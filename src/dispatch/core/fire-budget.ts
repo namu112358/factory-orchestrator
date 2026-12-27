@@ -14,7 +14,7 @@ import type { Job, RefineLane } from "../../flow/core/types.ts";
  * 合わせて数え、「口の残り」と「アカウントの残り」の小さいほうで絞る。アカウントの名前の無い口は、口ごとの上限だけ。
  */
 import { maskAccountName } from "./account-name.ts";
-import type { PortAccounts } from "./ports.ts";
+import { isFallbackPort, type PortAccounts } from "./ports.ts";
 import type { SlotKind } from "./slot.ts";
 
 /**
@@ -235,8 +235,16 @@ export function fireHoldUntil(
   return until;
 }
 
-/** 登録の順に並ぶ。remaining: 口の残りとアカウントの残りの小さいほう */
-export type PortRoom = { port: string; remaining: number; room: boolean; limited: boolean };
+/** 登録の順に並ぶ。remaining: 口の残りとアカウントの残りの小さいほう・fallback: 仕事を指定した口の後に試す口 */
+export type PortRoom = {
+  port: string;
+  remaining: number;
+  room: boolean;
+  limited: boolean;
+  fallback: boolean;
+};
+
+const byRemaining = (a: PortRoom, b: PortRoom): number => b.remaining - a.remaining;
 
 /**
  * 環境変数 FIRE_PORT_ORDER。起動の受け手は、並べた順に、使い切っていない・429 で待っていない最初の口を呼ぶ
@@ -249,7 +257,8 @@ export const FIRE_PORT_ORDERS = {
     ...ports.filter((p) => !p.room),
   ],
   "most-room": (ports: readonly PortRoom[]): PortRoom[] => [
-    ...ports.filter((p) => !p.limited).toSorted((a, b) => b.remaining - a.remaining),
+    ...ports.filter((p) => !p.limited && p.room && !p.fallback).toSorted(byRemaining),
+    ...ports.filter((p) => !p.limited && !(p.room && !p.fallback)).toSorted(byRemaining),
     ...ports.filter((p) => p.limited),
   ],
 } as const satisfies Record<string, (ports: readonly PortRoom[]) => PortRoom[]>;
@@ -291,6 +300,7 @@ export function orderByRoom(
       remaining: remainingOfCount(count, budget),
       room: roomOf(count, work, budget),
       limited: (limited.get(port) ?? 0) > now,
+      fallback: isFallbackPort(port, candidates),
     };
   });
   return FIRE_PORT_ORDERS[order](rooms).map((p) => p.port);

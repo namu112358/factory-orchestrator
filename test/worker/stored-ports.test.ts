@@ -67,7 +67,10 @@ describe("D1 に登録した起動の口", () => {
     );
     expect(candidatePorts("Dev-A", "implement", book)).toEqual(["login:dev-a"]);
     expect(portOf("login:dev-a", book)).toEqual({ url: URL_A, token: TOKEN });
-    expect(candidatePorts("dev-a", "refine", book)).toEqual(["login:dev-a/refine"]);
+    expect(candidatePorts("dev-a", "refine", book), "種類を分けない口は後に試す").toEqual([
+      "login:dev-a/refine",
+      "login:dev-a",
+    ]);
     expect(portOf("login:dev-a/refine", book)?.url).toBe("https://fire.invalid/stored-refine");
   });
 

@@ -21,7 +21,7 @@ export type PortKind = "refine" | "implement";
 
 export const PORT_KINDS: readonly PortKind[] = ["refine", "implement"];
 
-/** 仕事の種類の並び（kinds）があればそれを、無ければ種類を分けない並び（shared）を使う */
+/** 仕事の種類の並び（kinds）を先に試し、無いか、どれも使えなければ、種類を分けない並び（shared。画面では「フォールバック」）を試す */
 export type PortSet = {
   shared: readonly PortSlot[] | null;
   kinds: Partial<Record<PortKind, readonly PortSlot[]>>;
@@ -56,6 +56,7 @@ const hasAny = (set: PortSet): boolean =>
 
 export function unusable(set: PortSet, what: string): string[] {
   if (!hasAny(set)) return [`${what}に使える口が無いので、その人の Issue は起動しません`];
+  if ((set.shared?.length ?? 0) > 0) return [];
   return PORT_KINDS.filter((kind) => set.kinds[kind]?.length === 0).map(
     (kind) => `${what}の ${kind} に使える口が無いので、その人の ${kind} の仕事は起動しません`,
   );
