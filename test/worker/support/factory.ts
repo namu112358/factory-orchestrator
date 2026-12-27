@@ -764,6 +764,7 @@ export async function clearRecords(): Promise<void> {
       "pull_outcomes",
       "session_pulls",
       "session_works",
+      "pull_issues",
       "issue_label_runs",
       "issue_splits",
       "issue_split_children",

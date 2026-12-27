@@ -31,6 +31,28 @@ export function closingIssues(body: string | null, repository: string | null): n
   return [...found];
 }
 
+/** `Refs #1, #2`。GitHub の言葉ではないので、文の途中で触れただけのものを拾わないよう、行の頭だけを読む */
+const REFS = /^\s*(?:[-*]\s+)?refs?:?\s+(#\d+(?:\s*[,、・]\s*#\d+)*)/iu;
+
+/** 行の頭の結びの行（閉じる言葉か Refs の後に、番号が続くもの） */
+const LINK_LINE =
+  /^\s*(?:[-*]\s+)?(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?|refs?)(?:\s*:\s*|\s+)[\w./-]*#\d/iu;
+
+/**
+ * 本文が結んでいる Issue。`Refs` は大きい Issue の一部という意味でも使うので、閉じる Issue があれば、そちらだけにする。
+ * 行の頭に結びの行があれば、文の途中の閉じる言葉（ほかの PR の話など）は見ない
+ */
+export function bodyIssues(body: string | null, repository: string | null): number[] {
+  if (body === null) return [];
+  const lines = proseLines(body).filter((line) => LINK_LINE.test(line));
+  const closing = closingIssues(lines.length > 0 ? lines.join("\n") : body, repository);
+  if (closing.length > 0) return closing;
+  const listed = lines.flatMap((line) => [...(REFS.exec(line)?.[1] ?? "").matchAll(/#(\d+)/gu)]);
+  return [...new Set(listed.map((m) => Number(m[1])))].filter(
+    (n) => Number.isSafeInteger(n) && n > 0,
+  );
+}
+
 const bodyShape = record({ body: text });
 
 /**

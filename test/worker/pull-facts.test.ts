@@ -13,25 +13,28 @@ const given = { ...env, GITHUB_READ_TOKEN: "test-token-not-real", GITHUB_REPOSIT
 afterEach(async () => {
   await env.DB.exec("DELETE FROM pull_facts");
   await env.DB.exec("DELETE FROM check_results");
+  await env.DB.exec("DELETE FROM pull_issues");
 });
 
-const merged = (number: number) => ({
+const merged = (number: number, body = "") => ({
   number,
   title: "feat: 題",
+  body,
   merged_at: "2026-12-19T00:00:00Z",
   updated_at: "2026-12-19T00:00:00Z",
   head: { ref: "claude/x" },
+  base: { ref: "main", repo: { full_name: REPOSITORY } },
 });
 
 /** 頭の commit c2 だけを Pullfrog と SonarQube Cloud が落とした PR。broken の PR は読めない */
-function github(pulls: readonly number[], broken?: number) {
+function github(pulls: readonly number[], broken?: number, bodies: Record<number, string> = {}) {
   const asked: string[] = [];
   const fetcher = ((input: RequestInfo | URL) => {
     const url = new URL(input instanceof Request ? input.url : String(input));
     const path = url.pathname.replace(`/repos/${REPOSITORY}`, "");
     asked.push(path);
     const answer = (): unknown => {
-      if (path === "/pulls") return pulls.map(merged);
+      if (path === "/pulls") return pulls.map((number) => merged(number, bodies[number]));
       if (path.endsWith("/reviews")) return [];
       if (path.endsWith("/commits")) {
         return ["c1", "c2"].map((sha, i) => ({
@@ -89,6 +92,29 @@ it("題を残す前に記録した PR は、一覧から題だけを埋める", 
   await keepPullFacts(given, NOW, fetcher);
   expect(asked).toEqual(["/pulls"]);
   expect(await saved()).toMatchObject([{ title: "feat: 題", by_person: 1 }]);
+});
+
+it("本文が結ぶ Issue を残し、後で本文を直したら合わせ直す", async () => {
+  const links = async () =>
+    (await env.DB.prepare("SELECT pr, issue FROM pull_issues ORDER BY pr, issue").all()).results;
+  await keepPullFacts(
+    given,
+    NOW,
+    github([1, 2, 3], undefined, { 1: "Refs #7", 2: "Closes #8\nCloses #9" }).fetcher,
+  );
+  expect(await links()).toEqual([
+    { pr: 1, issue: 7 },
+    { pr: 2, issue: 8 },
+    { pr: 2, issue: 9 },
+  ]);
+  // 事実はもう記録してある PR でも、結びは読み直す
+  const { asked, fetcher } = github([1, 2, 3], undefined, { 1: "Closes #6", 3: "Refs #5" });
+  await keepPullFacts(given, NOW, fetcher);
+  expect(asked).toEqual(["/pulls"]);
+  expect(await links()).toEqual([
+    { pr: 1, issue: 6 },
+    { pr: 3, issue: 5 },
+  ]);
 });
 
 it("force push で消えた commit の不合格は、届いた記録から足す", async () => {

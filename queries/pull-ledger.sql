@@ -7,7 +7,8 @@
 -- 読み方（マージの新しい順）:
 --   driver       auto: 自動の回が commit を積んだ PR・other: ほか（人と進めたセッションなど）
 --   job          その PR を最初に積んだ回の仕事（other は NULL）
---   risk・effort マージの時点の Issue のラベル（Issue をブランチの名前から引けない PR・ラベルの無い Issue は NULL）
+--   risk・effort マージの時点の Issue のラベル。Issue は、ブランチの名前か、本文の結びの行から引く。いくつもあれば、いちばん重いもの
+--                （どの Issue にも結べない PR・ラベルの無い Issue は NULL）
 --   cost_usd     Claude Code が見積もった費用（米ドル）。請求の額とは限らない。記録が無ければ 0 でなく NULL
 --   tokens       やりとりしたトークンの全部（キャッシュの読み書きも）。cached_tokens: そのうち、単価の安いキャッシュの読み取り。
 --                どちらも、記録が無ければ NULL
@@ -52,13 +53,16 @@ drivers AS (
   FROM pushed
 ),
 labels AS (
-  SELECT m.repository, m.pr, t.risk, t.difficulty,
-    ROW_NUMBER() OVER (
-      PARTITION BY m.repository, m.pr ORDER BY t.received_at DESC, t.rowid DESC
-    ) AS n
-  FROM merged AS m
-  JOIN tasks AS t
-    ON t.repository = m.repository AND t.issue = m.issue AND t.received_at <= m.merged_at
+  SELECT DISTINCT repository, pr,
+    FIRST_VALUE(risk) OVER (
+      PARTITION BY repository, pr
+      ORDER BY CASE risk WHEN 'minor' THEN 1 WHEN 'moderate' THEN 2 WHEN 'severe' THEN 3 WHEN 'critical' THEN 4 ELSE 0 END DESC
+    ) AS risk,
+    FIRST_VALUE(effort) OVER (
+      PARTITION BY repository, pr
+      ORDER BY CASE effort WHEN 'low' THEN 1 WHEN 'medium' THEN 2 WHEN 'high' THEN 3 WHEN 'huge' THEN 4 ELSE 0 END DESC
+    ) AS effort
+  FROM pull_estimates
 ),
 issue_costs AS (
   SELECT
@@ -107,7 +111,7 @@ SELECT
   CASE WHEN d.pr IS NULL THEN 'other' ELSE 'auto' END AS driver,
   d.job AS job,
   l.risk AS risk,
-  REPLACE(l.difficulty, 'effort:', '') AS effort,
+  l.effort AS effort,
   CASE
     WHEN a.cost_usd IS NULL AND s.cost_usd IS NULL THEN NULL
     ELSE ROUND(COALESCE(a.cost_usd, 0) + COALESCE(s.cost_usd, 0), 6)
@@ -135,7 +139,7 @@ SELECT
 FROM merged AS m
 JOIN span
 LEFT JOIN drivers AS d ON d.repository = m.repository AND d.pr = m.pr AND d.n = 1
-LEFT JOIN labels AS l ON l.repository = m.repository AND l.pr = m.pr AND l.n = 1
+LEFT JOIN labels AS l ON l.repository = m.repository AND l.pr = m.pr
 LEFT JOIN auto_costs AS a ON a.repository = m.repository AND a.pr = m.pr
 LEFT JOIN session_costs AS s ON s.repository = m.repository AND s.pr = m.pr
 LEFT JOIN after_merge AS o ON o.repository = m.repository AND o.pr = m.pr
