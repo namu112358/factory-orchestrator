@@ -157,6 +157,7 @@ const DIRECTOR_OP_OF: Readonly<Record<string, DirectorOp>> = {
   beginLabel: "label",
   endLabel: "label",
   readyFailed: "label",
+  lastMarker: "label",
   claim: "routine",
   finish: "routine",
   checkDone: "routine",
