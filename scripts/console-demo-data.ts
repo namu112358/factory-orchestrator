@@ -159,6 +159,7 @@ const snapshot = (now: number): Row => [
       snapshotIssue(25, { phase: "review-wait" }),
       snapshotIssue(26, { phase: "refining", labels: ["risk:minor", "effort:low"] }),
     ],
+    stoppedUntil: now + 25 * 60_000,
   }),
   now,
 ];

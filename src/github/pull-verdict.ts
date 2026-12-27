@@ -6,8 +6,10 @@ import { type CheckRun, mergeFacts, onLowerLayer, type PullFacts } from "./core/
 import {
   CONFIG_PATHS,
   judge,
+  judgeAutoMerge,
   CHECK_NAME,
-  protectionsOf,
+  type Config,
+  configFrom,
   type Verdict,
 } from "./core/merge-protections.ts";
 import type { Facts } from "./core/mergify-condition.ts";
@@ -48,7 +50,7 @@ async function brokenConfigOf(read: Read, pull: Pull, facts: Facts): Promise<str
   if (!CONFIG_PATHS.some((path) => paths.includes(path))) return undefined;
   const source = await configOf(read, pull.head.sha);
   try {
-    if (source !== null) protectionsOf(source);
+    if (source !== null) configFrom(source);
     return undefined;
   } catch (error) {
     return String(error);
@@ -148,22 +150,32 @@ async function factsOf(read: Read, pull: Pull): Promise<Facts> {
 /** 列のツールの PR は、元の PR が通っているので、決まりを当てずに通す */
 const IGNORED: Verdict = { outcome: "met", rules: [] };
 
-const worst = (verdicts: readonly Verdict[]): Verdict =>
-  (["unmet", "unknown", "waiting", "met"] as const)
+function worst(verdicts: readonly Verdict[]): Verdict {
+  const found = (["unmet", "unknown", "waiting", "met"] as const)
     .map((o) => verdicts.find((x) => x.outcome === o))
     .find((x) => x !== undefined) ?? { outcome: "none", rules: [] };
+  return { ...found, autoMerge: verdicts.flatMap((x) => x.autoMerge ?? []) };
+}
+
+/** 設定が無くても、組み込みの決まり（Depends-On・下の層・変えた後の設定を読めるか）は当てる */
+const NO_CONFIG: Config = { protections: [], autoMerge: null };
 
 async function verdictOn(
   read: Read,
   pull: Pull,
-  protections: ReturnType<typeof protectionsOf>,
+  { protections, autoMerge }: Config,
 ): Promise<Verdict> {
   const facts = await factsOf(read, pull);
-  return judge(protections, facts, {
+  const verdict = judge(protections, facts, {
     body: pull.body ?? "",
     stacked: onLowerLayer(pull),
     brokenConfig: await brokenConfigOf(read, pull, facts),
   });
+  if (autoMerge === null) return verdict;
+  return {
+    ...verdict,
+    autoMerge: [judgeAutoMerge(autoMerge, facts, { pr: pull.number, own: verdict.outcome })],
+  };
 }
 
 /** その commit を頭に持つ、開いている PR */
@@ -182,13 +194,12 @@ export async function verdictOf(
   const [source, open] = await Promise.all([configOf(read), numbersAt(read, sha)]);
   const pulls = [...also, ...open];
   if (pulls.length === 0) return null;
-  // 設定が無くても、組み込みの決まり（Depends-On・下の層・変えた後の設定を読めるか）は当てる
-  const protections = source === null ? [] : protectionsOf(source);
+  const config = source === null ? NO_CONFIG : configFrom(source);
   const one = async (number: number): Promise<Verdict> => {
     // 一覧の答えには、変えたファイルの数が無い
     const pull = await read<Pull>(`pulls/${number}`);
     if (pull.head.sha !== sha) throw new Error("読んでいる間に、頭の commit が替わった");
-    return isQueuePull(pull) ? IGNORED : verdictOn(read, pull, protections);
+    return isQueuePull(pull) ? IGNORED : verdictOn(read, pull, config);
   };
   return worst(await Promise.all([...new Set(pulls)].map(one)));
 }

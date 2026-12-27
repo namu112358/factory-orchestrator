@@ -30,6 +30,7 @@ import { baseAdvanced } from "../../src/github/core/github.ts";
 import {
   carryConflict,
   needsConflictRead,
+  nextConflictSha,
   observe,
   readChecks,
   readMergeable,
@@ -426,6 +427,17 @@ describe("衝突が計算中（mergeable が null・unknown）のとき（Issue 
     assert.equal(carryConflict(pending, "z9").pull?.conflict, false);
     assert.equal(carryConflict(observed(), "a1").pull?.conflict, false);
     assert.equal(plan(ledger(), carryConflict(pending, null), NOW).phase, "approve-wait");
+  });
+
+  it("nextConflictSha: 開いた PR が無ければ消し、計算中なら前の控えのまま、衝突していれば今の頭、していなければ消す", () => {
+    assert.equal(nextConflictSha(null, "z9"), null);
+    const closed = pull({ state: "closed", conflict: true, conflictPending: true });
+    assert.equal(nextConflictSha(closed, "z9"), null);
+    const pending = pull({ conflict: true, conflictPending: true });
+    assert.equal(nextConflictSha(pending, "z9"), "z9");
+    assert.equal(nextConflictSha(pending, null), null);
+    assert.equal(nextConflictSha(pull({ conflict: true }), "z9"), "a1");
+    assert.equal(nextConflictSha(pull(), "z9"), null);
   });
 
   it("conflictRecheck: 計算中なら少し後に読み直す。上限で止め、計算中でなくなれば数えを戻す", () => {

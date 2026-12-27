@@ -224,6 +224,28 @@ describe("D1 に書けないとき（Issue #249）", () => {
   });
 });
 
+describe("D1 にもオーケストレーターの送り待ちにも書けないとき", () => {
+  it("受け口は 500 を返し、その後の頼みを積まない", async () => {
+    const f = await Factory.create("live");
+    const labeled = issueLabel(4907, "type:feat", f.now);
+    const opened = { ...labeled, payload: { ...labeled.payload, action: "opened" } };
+    d1Down(f, true);
+    f.directorDown = true;
+    const failed = await f.webhook(opened);
+
+    expect(failed.status).toBe(500);
+    expect(failed.body).toEqual({ error: "記録を残せませんでした" });
+    expect(f.labelRequests, "ラベル付けを頼まない").toEqual([]);
+
+    // 送り待ちに積めれば、同じ出来事で頼みまで進む
+    f.directorDown = false;
+    const kept = await f.webhook(opened, failed.delivery);
+    expect(kept.status).toBe(200);
+    expect(kept.body).toEqual({ stored: true, deferred: true });
+    expect(f.labelRequests).toEqual([{ kind: "issue-label", issue: 4907 }]);
+  });
+});
+
 type Sql = { exec: (...args: unknown[]) => { rowsRead: number }; original?: Sql["exec"] };
 
 /** fn の間に、オーケストレーターが SQLite から読んだ行の数（cursor.rowsRead の和） */

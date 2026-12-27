@@ -163,6 +163,7 @@ describe("repositoryEnv（そのリポジトリの仕事で読む環境変数）
       WIP_LIMIT_TOTAL: "3",
       MERGE_MODE: undefined,
       TRUNK_MERGE_PROTECTION: undefined,
+      TRUNK_AUTO_MERGE: undefined,
       directorName: "owner/two",
     });
     assert.equal(env.GITHUB_REPOSITORY, "owner/one", "もとの env は変えない");

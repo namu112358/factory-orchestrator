@@ -16,13 +16,20 @@ import {
   fireGaveUp,
   fired,
   heldByAi,
+  heldUntil,
   liftRuns,
   ownerOfRun,
   planOne,
   planSettings,
   waiting,
 } from "../../src/director/core/plan-ledger.ts";
-import { plan, type Ledger, type PlanAction, type RunRow } from "../../src/director/core/plan.ts";
+import {
+  plan,
+  type Ledger,
+  type PlanAction,
+  type RunRow,
+  type WaitRow,
+} from "../../src/director/core/plan.ts";
 import { LABELS } from "../../src/flow/core/labels.ts";
 import { MAX_FIRE_WAIT_MS } from "../../src/flow/core/rules.ts";
 import type { Observed } from "../../src/github/core/observe.ts";
@@ -54,6 +61,18 @@ const runRow = (o: Partial<RunRow> & Pick<RunRow, "run" | "job">): RunRow => ({
   end: null,
   endedAt: null,
   madePr: null,
+  ...o,
+});
+
+const waitRow = (o: Partial<WaitRow> = {}): WaitRow => ({
+  reason: "missing",
+  since: T0,
+  labelWrittenAt: T0,
+  releasedAt: null,
+  labelClearedAt: null,
+  run: 1,
+  sha: null,
+  toldAt: null,
   ...o,
 });
 
@@ -134,6 +153,65 @@ describe("applyPlan（plan の台帳に書くことを、そのまま当てる�
     assert.deepEqual(l.heads, [{ pr: 3, sha: "a", firstSeenAt: T0 + 2 * MIN }]);
     l = applyPlan(l, [{ type: "close", issue: ISSUE }], T0 + 4 * MIN);
     assert.equal(l.closedAt, T0 + 4 * MIN);
+  });
+
+  it("理由のラベルをまだ書けていない人待ちは、書いた時刻を空のままにする", () => {
+    const l = applyPlan(
+      emptyLedger(ISSUE),
+      [{ type: "wait", issue: ISSUE, reason: "missing", labelWritten: false, run: 1, sha: null }],
+      T0,
+    );
+    assert.deepEqual(l.waits, [waitRow({ labelWrittenAt: null })]);
+  });
+
+  it("ラベルをまだ外せていない人待ちは、解いた時刻だけが入る", () => {
+    const l = applyPlan(
+      { ...emptyLedger(ISSUE), waits: [waitRow()] },
+      [{ type: "unwait", issue: ISSUE, labelCleared: false }],
+      T0 + MIN,
+    );
+    assert.deepEqual(l.waits, [waitRow({ releasedAt: T0 + MIN })]);
+  });
+
+  describe("今の人待ちが無ければ、解いても知らせても台帳は変わらない", () => {
+    const ledgers: [string, Ledger][] = [
+      ["人待ちの行が無い", emptyLedger(ISSUE)],
+      ["もう解いた", { ...emptyLedger(ISSUE), waits: [waitRow({ releasedAt: T0 + MIN })] }],
+      [
+        "閉じた時刻以前の行だけ",
+        {
+          ...emptyLedger(ISSUE),
+          waits: [waitRow(), waitRow({ since: T0 + MIN })],
+          closedAt: T0 + MIN,
+        },
+      ],
+    ];
+    const actions: PlanAction[] = [
+      { type: "unwait", issue: ISSUE, labelCleared: true },
+      { type: "tell", issue: ISSUE, missing: ["next:implement"] },
+    ];
+    for (const [name, ledger] of ledgers) {
+      for (const action of actions) {
+        it(`${action.type}: ${name}`, () => {
+          assert.deepEqual(applyPlan(ledger, [action], T0 + 2 * MIN), ledger);
+        });
+      }
+    }
+  });
+
+  it("ラベルを外し終えた時刻は、同じ時刻に入って解けた、まだ外していない人待ちだけに入る", () => {
+    const target = waitRow({ releasedAt: T0 + MIN });
+    const others = [
+      waitRow({ since: T0 - MIN, releasedAt: T0 + MIN }),
+      waitRow(),
+      waitRow({ releasedAt: T0 + MIN, labelClearedAt: T0 + 2 * MIN }),
+    ];
+    const l = applyPlan(
+      { ...emptyLedger(ISSUE), waits: [target, ...others] },
+      [{ type: "label-cleared", issue: ISSUE, since: T0 }],
+      T0 + 3 * MIN,
+    );
+    assert.deepEqual(l.waits, [{ ...target, labelClearedAt: T0 + 3 * MIN }, ...others]);
   });
 
   it("回を終える・PR を結ぶ。終わった回は書き直さない", () => {
@@ -255,6 +333,19 @@ describe("回の行（GitHub から読めないこと）", () => {
     assert.equal(ownerOfRun({ run: 1, outcome: null }, newer), "stale");
   });
 
+  it("台帳に無い回: 起動を待たず、終わりを受けず、/owner は stale", () => {
+    const l = withRuns(runRow({ run: 1, job: "implement", claimedAt: T0 }));
+    assert.equal(awaitingFire(l, 2, "implement"), false);
+    const done = finished(l, 2, "pr-created", T0 + MIN);
+    assert.equal(done.stale, true);
+    assert.equal(done.ledger, l);
+    assert.equal(ownerOfRun({ run: 2, outcome: null }, l), "stale");
+    // 回が 1 つも無い台帳では、0 が「いちばん新しい回」と同じ番号になる
+    const none = emptyLedger(ISSUE);
+    assert.deepEqual(finished(none, 0, "pr-created", T0), { ledger: none, stale: true });
+    assert.equal(ownerOfRun({ run: 0, outcome: null }, none), "stale");
+  });
+
   it("起動する回は、台帳を作る前に使っていた回の番号より上にする", () => {
     const p = plan(emptyLedger(ISSUE), observed(), T0);
     const lifted = liftRuns(p, 4);
@@ -363,6 +454,22 @@ describe("planOne（関門を含めて 1 つの Issue を決める）", () => {
     });
     assert.ok(!total.actions.some((a) => a.type === "fire"));
   });
+});
+
+describe("読む回数の上限で見直しを回す先（heldUntil）", () => {
+  const HOUR = 60 * MIN;
+  const cases: [string, number, boolean, number, number | null][] = [
+    ["急がない: 上限の直前", 9, false, T0, null],
+    ["急がない: 上限ちょうど", 10, false, T0, T0 + HOUR],
+    ["急ぐ: 上限ちょうど", 10, true, T0, null],
+    ["急ぐ: 上限の 2 倍の直前", 19, true, T0, null],
+    ["急ぐ: 上限の 2 倍ちょうど", 20, true, T0 + 32 * MIN, T0 + HOUR],
+    ["毎時 0 分の直前は、すぐ後の 0 分", 20, true, T0 + HOUR - 1, T0 + HOUR],
+    ["毎時 0 分ちょうどは、次の 0 分", 20, true, T0 + HOUR, T0 + 2 * HOUR],
+  ];
+  for (const [name, spent, urgent, now, until] of cases) {
+    it(name, () => assert.equal(heldUntil({ spent, limit: 10, urgent }, now), until));
+  }
 });
 
 describe("AI がその Issue を進めているか（heldByAi）", () => {

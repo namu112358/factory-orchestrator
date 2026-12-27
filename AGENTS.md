@@ -73,6 +73,7 @@ CI（`.github/workflows/ci.yml` の `check`）が、PR ごとに同じ 4 つを�
 | `scripts/annotations.ts`・`scripts/node-test-annotations.ts`                              | CI で落ちた場所を PR に出す注釈（Fallow・Qlty・node:test。整形・dependency-cruiser・gitleaks は検査の名前だけ）                                           |
 | `scripts/compare-guides.ts`・`scripts/guide-trial/`                                       | 手順書の 2 つの版を、過去の Issue の見本で流して比べる（人が頼んだときだけ流す。`docs/results/compare-guides.md`）                                        |
 | `src/dispatch/merge-protections.ts`・`src/github/pull-verdict.ts`                         | 同じ決まりを本体の Worker で判定し、App のチェックに書く（今は比べるだけ。`docs/design/worker.md` の「マージの決まりのチェック」）                        |
+| `src/dispatch/trunk-enqueue.ts`                                                           | 決まりと `auto_merge_conditions` を満たした PR を、コメントで Trunk の列に入れる（`docs/design/worker.md` の「自分で列に入れる」）                        |
 | `scripts/merge-protections.ts`・`src/github/core/merge-protections.ts`                    | 既定のブランチの `.mergify.yml` の決まりを PR に当て、commit status に書く（Mergify の無いリポジトリでも使う。`docs/design/merge-protections.md`）        |
 | `socket.yml`                                                                              | Socket for GitHub の設定（必須チェックの PR Alerts をダッシュボードで切らせない。どれで落とすかはダッシュボードの Policies）                              |
 | `sgconfig.yml`・`ast-grep/`                                                               | AGENTS.md の決まりを構文木で確かめる規則（`rules/`）と、その見本（`rule-tests/`）                                                                         |
