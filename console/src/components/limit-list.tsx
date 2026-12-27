@@ -65,9 +65,9 @@ export function LimitList({ account, repository }: Props) {
   if (data !== undefined && row === undefined) return null;
   return (
     <section className="grid gap-2" aria-label="同時に進める Issue の数">
-      <h3 className="text-sm font-medium">
-        同時に進める Issue の数
-        <span className="ml-2 text-xs font-normal text-muted-foreground">1 人あたり</span>
+      <h3 className="flex flex-wrap items-baseline gap-x-2 text-sm font-medium">
+        同時に進める Issue の数{" "}
+        <span className="text-xs font-normal text-muted-foreground">1 人あたり</span>
       </h3>
       <QueryErrorNote error={error} />
       {data !== undefined && row !== undefined && (
