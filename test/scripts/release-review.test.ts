@@ -52,6 +52,23 @@ describe("reviewComment", () => {
     assert.equal(text.match(/\[止めるべきだった\]\(/gu)?.length, 6);
   });
 
+  it("コメントの字数の上限に収まるまで、軽い区分から番号だけにし、どの PR の番号も落とさない", () => {
+    const many = (count: number, reason: string) =>
+      ["大きい", "小さい", "変わらない"].flatMap((kind, k) =>
+        Array.from({ length: count }, (_, i) =>
+          pull(1000 * (k + 1) + i, `区分: ${kind} — ${reason}`),
+        ),
+      );
+    for (const pulls of [many(100, "あ".repeat(100)), many(300, "あ".repeat(300))]) {
+      const text = reviewComment(pulls, "o/r");
+      assert.ok(text.length <= 65_000, `${text.length} 字`);
+      for (const { number } of pulls) assert.match(text, new RegExp(`#${number}\\b`, "u"));
+    }
+    const text = reviewComment(many(100, "あ".repeat(100)), "o/r");
+    assert.ok(text.includes("| #1000 |"));
+    assert.ok(!text.includes("| #3000 |"));
+  });
+
   it("大きい変更が無ければ、無いと書く", () => {
     assert.match(reviewComment([], "o/r"), /区分が「大きい」の PR はありません/u);
   });
