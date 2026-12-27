@@ -108,10 +108,11 @@ describe("入り口", () => {
     expect(await screen.findByText(new RegExp(`${read} に読み込んだ内容です`, "u"))).toBeTruthy();
   });
 
-  it("端末がオフラインの間も、読み直せなかったことと、切り替えを送れなかったことを伝える", async () => {
+  it("端末がオフラインの間も、読み直しと切り替えの失敗を伝え、戻ったら自動で読み直す", async () => {
     const api = adminApi();
     await openAt("/");
     const stop = await screen.findByRole("button", { name: "止める" });
+    const answers = new Map(api.answers);
     api.answers.clear();
     window.dispatchEvent(new Event("offline"));
     try {
@@ -119,9 +120,11 @@ describe("入り口", () => {
       expect(await screen.findByText(/に読み込んだ内容です/u)).toBeTruthy();
       // 画面の上の知らせと、押した切り替えの下
       expect(screen.getAllByText("通信できませんでした")).toHaveLength(2);
+      for (const [asked, answer] of answers) api.answers.set(asked, answer);
     } finally {
       window.dispatchEvent(new Event("online"));
     }
+    await waitFor(() => expect(screen.queryByText(/に読み込んだ内容です/u)).toBeNull());
   });
 
   it("Access の期限が切れたら、ログインし直すよう伝える", async () => {

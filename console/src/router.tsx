@@ -24,9 +24,9 @@ export function getRouter() {
       },
     }),
     mutationCache: new MutationCache({ onError }),
-    // 既定（online）は、端末がオフラインの間の要求を黙って待たせる。古い中身と、送れていない切り替えに気づけない
+    // 既定（online）は、端末がオフラインの間の要求を黙って待たせる。古い中身と、送れていない切り替えに気づけない。always にすると、戻ったときの読み直しが既定で切れるので、入れ直す
     defaultOptions: {
-      queries: { retry: false, staleTime: 10_000, networkMode: "always" },
+      queries: { retry: false, staleTime: 10_000, networkMode: "always", refetchOnReconnect: true },
       mutations: { networkMode: "always" },
     },
   });

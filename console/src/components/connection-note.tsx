@@ -17,6 +17,12 @@ import { formatTime } from "../lib/words.ts";
 const unreached = (cache: QueryCache) =>
   cache.getAll().filter((query) => query.isActive() && isUnreachable(query.state.error));
 
+/** 期限切れは、読み込み直しても直らないので先に出す */
+const problem = (cache: QueryCache): Error | null | undefined => {
+  const errors = unreached(cache).map((query) => query.state.error);
+  return errors.find((error) => error instanceof AccessExpired) ?? errors[0];
+};
+
 /** いちばん古い中身の時刻。一度も読めていない読み込みは、見せている中身が無いので数えない */
 const oldestRead = (cache: QueryCache): number | undefined =>
   unreached(cache)
@@ -35,7 +41,7 @@ function useCache<T>(read: (cache: QueryCache) => T): T | undefined {
 
 /** サーバーに届かないことを、画面に 1 つだけ出す（読み込みごとに出すと、同じ文が並ぶ） */
 export function ConnectionNote() {
-  const error = useCache((cache) => unreached(cache)[0]?.state.error);
+  const error = useCache(problem);
   const readAt = useCache(oldestRead);
   if (!error) return null;
   return (
