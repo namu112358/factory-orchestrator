@@ -5,11 +5,11 @@
 import { type CheckRun, mergeFacts, onLowerLayer, type PullFacts } from "./core/merge-facts.ts";
 import {
   CONFIG_PATHS,
-  autoMergeOf,
   judge,
   judgeAutoMerge,
   CHECK_NAME,
-  protectionsOf,
+  type Config,
+  configFrom,
   type Verdict,
 } from "./core/merge-protections.ts";
 import type { Facts } from "./core/mergify-condition.ts";
@@ -50,7 +50,7 @@ async function brokenConfigOf(read: Read, pull: Pull, facts: Facts): Promise<str
   if (!CONFIG_PATHS.some((path) => paths.includes(path))) return undefined;
   const source = await configOf(read, pull.head.sha);
   try {
-    if (source !== null) protectionsOf(source);
+    if (source !== null) configFrom(source);
     return undefined;
   } catch (error) {
     return String(error);
@@ -157,16 +157,8 @@ function worst(verdicts: readonly Verdict[]): Verdict {
   return { ...found, autoMerge: verdicts.flatMap((x) => x.autoMerge ?? []) };
 }
 
-type Config = {
-  protections: ReturnType<typeof protectionsOf>;
-  autoMerge: ReturnType<typeof autoMergeOf>;
-};
-
 /** 設定が無くても、組み込みの決まり（Depends-On・下の層・変えた後の設定を読めるか）は当てる */
-const parsed = (source: string | null): Config =>
-  source === null
-    ? { protections: [], autoMerge: null }
-    : { protections: protectionsOf(source), autoMerge: autoMergeOf(source) };
+const NO_CONFIG: Config = { protections: [], autoMerge: null };
 
 async function verdictOn(
   read: Read,
@@ -199,7 +191,7 @@ export async function verdictOf(
   const [source, open] = await Promise.all([configOf(read), numbersAt(read, sha)]);
   const pulls = [...also, ...open];
   if (pulls.length === 0) return null;
-  const config = parsed(source);
+  const config = source === null ? NO_CONFIG : configFrom(source);
   const one = async (number: number): Promise<Verdict> => {
     // 一覧の答えには、変えたファイルの数が無い
     const pull = await read<Pull>(`pulls/${number}`);
