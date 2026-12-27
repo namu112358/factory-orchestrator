@@ -1,19 +1,18 @@
 import * as v from "valibot";
 
 import { LABELS } from "../../flow/core/labels.ts";
-import { login, loginKey } from "../../flow/core/person.ts";
-import { nonEmptyText, positiveInt, record } from "../../flow/core/schema.ts";
+import { isMark, login, loginKey } from "../../flow/core/person.ts";
+import { positiveInt, record } from "../../flow/core/schema.ts";
 import { id, nested, present, read, rows, text } from "./schema.ts";
 
 /**
  * 作業中（`state:working`）なのに担当者が空の Issue に、担当者を入れる頼み。受け口（ingest）と毎時の突き合わせ（reconcile）が積み、
- * 写しの受け手（dispatch）が Issue を引き直して書く。
- * by: ラベルを付けた人（bot と、突き合わせで見つけたときは null）
+ * 写しの受け手（dispatch）が Issue を引き直して書く。だれがラベルを付けたかは載せない（突き合わせからは分からないので、どちらの
+ * 頼みでも、受け手が Issue の出来事から読む）
  */
 const WorkingAssigneeRequestSchema = record({
   kind: v.literal("working-assignee"),
   issue: positiveInt,
-  by: v.nullable(nonEmptyText()),
 });
 
 export type WorkingAssigneeRequest = v.InferOutput<typeof WorkingAssigneeRequestSchema>;
@@ -42,7 +41,6 @@ function unassigned(issue: v.InferOutput<typeof issueShape>): boolean {
 const eventShape = record({
   action: text,
   label: nested({ name: text }),
-  sender: nested({ login: text }),
   issue: record(issueFields),
 });
 
@@ -59,9 +57,7 @@ export function workingAssigneeRequestOf(
   if (p === null || p.issue.number === null || !unassigned(p.issue)) return null;
   const started =
     p.action === "opened" || (p.action === "labeled" && p.label.name === LABELS.working);
-  return started
-    ? { kind: "working-assignee", issue: p.issue.number, by: login(p.sender.login) }
-    : null;
+  return started ? { kind: "working-assignee", issue: p.issue.number } : null;
 }
 
 /** 開いている Issue の一覧（`GET /repos/{owner}/{repo}/issues?state=open` のすべてのページの行）から、頼みを作る */
@@ -70,15 +66,30 @@ export const workingAssigneeRequests = (json: readonly unknown[]): WorkingAssign
     .parse(rows(issueShape), json)
     .filter(present)
     .flatMap((r) =>
-      r.number !== null && unassigned(r)
-        ? [{ kind: "working-assignee", issue: r.number, by: null }]
-        : [],
+      r.number !== null && unassigned(r) ? [{ kind: "working-assignee", issue: r.number }] : [],
     );
 
 /** `GET /issues/{n}` の答えが、今も担当者の要る姿なら、作った人（bot なら null）。要らなければ null */
 export function needsAssignee(json: unknown): { author: string | null } | null {
   const issue = read(issueShape, json);
   return issue !== null && unassigned(issue) ? { author: login(issue.user.login) } : null;
+}
+
+const labeledShape = record({
+  event: text,
+  label: nested({ name: text }),
+  actor: nested({ login: text }),
+});
+
+/** `GET /issues/{n}/events` の行（古い順）から、作業中のラベルか着手の札を最後に付けた人。いない・bot なら null */
+export function lastWorker(events: readonly unknown[]): string | null {
+  const last = v
+    .parse(rows(labeledShape), events)
+    .filter(present)
+    .findLast(
+      (r) => r.event === "labeled" && (r.label.name === LABELS.working || isMark(r.label.name)),
+    );
+  return login(last?.actor.login);
 }
 
 /** 試す順の人。同じ人は 1 回だけ */

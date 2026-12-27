@@ -7,6 +7,7 @@ import { describe, it } from "node:test";
 import {
   assigneeCandidates,
   isWorkingAssigneeRequest,
+  lastWorker,
   needsAssignee,
   workingAssigneeRequestOf,
   workingAssigneeRequests,
@@ -33,21 +34,16 @@ describe("workingAssigneeRequestOf", () => {
   const event = (over: Record<string, unknown> = {}) => ({
     action: "labeled",
     label: { name: "state:working" },
-    sender: { login: "dev-a" },
     issue: issue(),
     ...over,
   });
 
-  it("作業中のラベルが付いたときと、付けて開いたときに積む。bot が付けたら、付けた人を載せない", () => {
-    const request = { kind: "working-assignee", issue: 7, by: "dev-a" };
+  it("作業中のラベルが付いたときと、付けて開いたときに積む", () => {
+    const request = { kind: "working-assignee", issue: 7 };
     assert.deepEqual(workingAssigneeRequestOf("issues", event()), request);
     assert.deepEqual(
       workingAssigneeRequestOf("issues", event({ action: "opened", label: undefined })),
       request,
-    );
-    assert.deepEqual(
-      workingAssigneeRequestOf("issues", event({ sender: { login: "helper[bot]" } })),
-      { ...request, by: null },
     );
   });
 
@@ -63,7 +59,7 @@ describe("workingAssigneeRequestOf", () => {
 
 it("workingAssigneeRequests は、一覧から、作業中で担当者が空の Issue だけを選ぶ", () => {
   assert.deepEqual(workingAssigneeRequests([...NOT_EMPTY_WORKING, null, issue({ number: 8 })]), [
-    { kind: "working-assignee", issue: 8, by: null },
+    { kind: "working-assignee", issue: 8 },
   ]);
 });
 
@@ -78,6 +74,22 @@ it("assigneeCandidates は、順を保ち、同じ人を 1 回だけにする", 
 });
 
 it("isWorkingAssigneeRequest は、形の合う頼みだけを通す", () => {
-  assert.equal(isWorkingAssigneeRequest({ kind: "working-assignee", issue: 1, by: null }), true);
-  assert.equal(isWorkingAssigneeRequest({ kind: "working-assignee", issue: 0, by: null }), false);
+  assert.equal(isWorkingAssigneeRequest({ kind: "working-assignee", issue: 1 }), true);
+  assert.equal(isWorkingAssigneeRequest({ kind: "working-assignee", issue: 0 }), false);
+});
+
+it("lastWorker は、作業中のラベルか着手の札を最後に付けた人を返す。最後が bot なら、前の人に戻らない", () => {
+  const labeled = (login: string, name = "state:working", event = "labeled") => ({
+    event,
+    label: { name },
+    actor: { login },
+  });
+  const rows = [labeled("dev-a"), labeled("dev-b"), labeled("dev-c", "bug")];
+  assert.equal(
+    lastWorker([...rows, labeled("dev-d", "state:working", "unlabeled"), null]),
+    "dev-b",
+  );
+  assert.equal(lastWorker([...rows, labeled("helper[bot]")]), null);
+  assert.equal(lastWorker([...rows, labeled("dev-e", "next:implement")]), "dev-e");
+  assert.equal(lastWorker([]), null);
 });

@@ -27,8 +27,15 @@ async function working(mode: Mode = "live", author = "dev-z"): Promise<Factory> 
   return f;
 }
 
-const labeled = (f: Factory, sender: string, issue = ISSUE) =>
-  f.webhook({
+/** GitHub の出来事に、ラベルを付けた人を残す */
+function markedBy(f: Factory, login: string, issue = ISSUE, name = "state:working"): void {
+  const event = { event: "labeled", label: { name }, actor: { login } };
+  f.github.events.set(issue, [...(f.github.events.get(issue) ?? []), event]);
+}
+
+const labeled = (f: Factory, sender: string, issue = ISSUE, mark = "state:working") => {
+  markedBy(f, sender, issue, mark);
+  return f.webhook({
     event: "issues",
     payload: {
       action: "labeled",
@@ -40,10 +47,11 @@ const labeled = (f: Factory, sender: string, issue = ISSUE) =>
         assignees: (f.github.issueAssignees.get(issue) ?? []).map((login) => ({ login })),
         user: { login: f.github.authors.get(issue)?.login ?? "owner-person" },
       },
-      label: { name: "state:working" },
+      label: { name: mark },
       sender: { login: sender },
     },
   });
+};
 
 const assigneesOf = (f: Factory, issue = ISSUE) => f.github.issueAssignees.get(issue) ?? [];
 const writesTo = (f: Factory) =>
@@ -61,7 +69,7 @@ describe("作業中の Issue の担当者", () => {
     expect(writesTo(f)).toEqual(["POST"]);
   });
 
-  it("前からある空の Issue は、毎時の突き合わせで、作った人を入れる", async () => {
+  it("付けた人の分からない Issue は、毎時の突き合わせで、作った人を入れる", async () => {
     const f = await working();
     await f.cron();
     await f.pump();
@@ -70,6 +78,18 @@ describe("作業中の Issue の担当者", () => {
     await f.cron();
     await f.pump();
     expect(f.github.writes.length).toBe(before);
+  });
+
+  it("突き合わせだけで見つけても、作った人でなく、最後にラベルを付けた人を入れる。出来事が 100 件を超えても読む", async () => {
+    const f = await working();
+    markedBy(f, "dev-a");
+    f.github.events
+      .get(ISSUE)
+      ?.push(...Array.from({ length: 100 }, () => ({ event: "mentioned" })));
+    markedBy(f, "dev-b");
+    await f.cron();
+    await f.pump();
+    expect(assigneesOf(f)).toEqual(["dev-b"]);
   });
 
   it("担当者にできない人は飛ばして、作った人、リポジトリの持ち主の順に入れる", async () => {
@@ -107,6 +127,15 @@ describe("作業中の Issue の担当者", () => {
     await labeled(f, "dev-token");
     await f.pump();
     expect(assigneesOf(f)).toEqual([owner]);
+  });
+
+  it("続けて別の人が着手の札を付けたら、まとめて処理しても、後の人が担当者になる", async () => {
+    const f = await working();
+    await labeled(f, "dev-a");
+    f.github.addLabel(ISSUE, "next:implement");
+    await labeled(f, "dev-b", ISSUE, "next:implement");
+    await f.pump();
+    expect(assigneesOf(f)).toEqual(["dev-b"]);
   });
 
   it("積んだ後に人が担当者を入れたら書かない", async () => {
