@@ -196,6 +196,24 @@ const mergeModesSchema = v.object({
 export type MergeModes = v.InferOutput<typeof mergeModesSchema>;
 export type RepositoryMergeMode = MergeModes["repositories"][number];
 
+const trunkSchema = v.object({
+  admin: v.boolean(),
+  repositories: v.array(
+    v.object({
+      repository: v.string(),
+      /** まだ選んでいなければ false（切として動く） */
+      features: v.object({ "merge-protection": v.boolean() }),
+      /** マージの列が Mergify か（Trunk 向けの機能は要らない） */
+      mergify: v.boolean(),
+      changed_by: v.nullable(v.string()),
+      changed_at: v.nullable(v.number()),
+    }),
+  ),
+});
+export type Trunk = v.InferOutput<typeof trunkSchema>;
+export type RepositoryTrunk = Trunk["repositories"][number];
+export type TrunkFeature = keyof RepositoryTrunk["features"];
+
 const SLOTS = ["implement", "refine-scope", "refine-priority"] as const;
 /** 同時に進める数を、分けて数える仕事 */
 export type Slot = (typeof SLOTS)[number];
@@ -389,6 +407,12 @@ export const mergeModesQuery = (account: string) =>
     queryFn: async () => v.parse(mergeModesSchema, await request(accountPath(account, "merge"))),
   });
 
+export const trunkQuery = (account: string) =>
+  queryOptions({
+    queryKey: ["account", account, "trunk"],
+    queryFn: async () => v.parse(trunkSchema, await request(accountPath(account, "trunk"))),
+  });
+
 export const labelInstructionsQuery = (account: string) =>
   queryOptions({
     queryKey: ["account", account, "instructions"],
@@ -473,6 +497,17 @@ export type MergeModeRequest = {
 
 export const saveMergeMode = (account: string, body: MergeModeRequest): Promise<unknown> =>
   request(accountPath(account, "merge"), { method: "PUT", body });
+
+/** shown: 選んだときに画面に出ていた、今の入・切 */
+export type TrunkRequest = {
+  repository: string;
+  feature: TrunkFeature;
+  on: boolean;
+  shown: boolean;
+};
+
+export const saveTrunk = (account: string, body: TrunkRequest): Promise<unknown> =>
+  request(accountPath(account, "trunk"), { method: "PUT", body });
 
 type InstructionsRequest = { repository: string; base: number; instructions: string };
 

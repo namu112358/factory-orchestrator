@@ -84,6 +84,18 @@ const mergeModes: Row[] = [
   ],
 ];
 
+const trunkFeatures: Row = [
+  `INSERT INTO trunk_feature_changes (repository, feature, from_on, to_on, changed_by, changed_at)
+   VALUES ('acme/website', 'merge-protection', NULL, 1, 'demo-user', ?)`,
+  AT,
+];
+
+/** acme/website は Trunk を使う（Trunk は PR に列のチェックを付けないので、列のチェックは無しにする） */
+const SETTINGS = [
+  '{"ISSUE_LABEL_WRITE":"false","MERGE_MODE":"hotl"}',
+  '{"MERGE_QUEUE_CHECK":"none","TRUNK_MERGE_PROTECTION":"true"}',
+];
+
 const pull = (repository: string, pr: number): Row => [
   "INSERT INTO pull_requests (repository, pr, author, opened_at) VALUES (?, ?, 'demo-user', ?)",
   repository,
@@ -168,7 +180,7 @@ export const demoRows = (key: { keyId: string; publicJwk: string }, now: number)
     "INSERT INTO repositories (repository, mode, settings, updated_at) VALUES (?, ?, ?, ?)",
     repository,
     ["live", "shadow", "paused"][i] ?? "shadow",
-    i === 0 ? '{"ISSUE_LABEL_WRITE":"false","MERGE_MODE":"hotl"}' : "{}",
+    SETTINGS[i] ?? "{}",
     AT,
   ]),
   [
@@ -194,6 +206,7 @@ export const demoRows = (key: { keyId: string; publicJwk: string }, now: number)
     AT,
   ],
   ...mergeModes,
+  trunkFeatures,
   modeChange("shadow", "live", 0),
   modeChange("live", "paused", 1),
   modeChange("paused", "live", 2),

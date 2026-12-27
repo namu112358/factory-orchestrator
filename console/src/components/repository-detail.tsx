@@ -9,6 +9,7 @@ import { PortOrder } from "@/components/port-order";
 import { PortRow } from "@/components/port-row";
 import { RepositoryHeading } from "@/components/repository-heading";
 import { ToolList } from "@/components/tool-list";
+import { TrunkFeatures } from "@/components/trunk-features";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -50,6 +51,7 @@ export function RepositoryDetail({ account, view, className, ...props }: Readonl
           <PortList account={account} view={view} onRegister={props.onRegister} />
           {repository !== undefined && <ToolList tools={repository.tools} />}
           <MergeModeChoice account={account} repository={name} />
+          <TrunkFeatures account={account} repository={name} mode={repository?.mode} />
           <LimitList account={account} repository={name} />
           <Warnings view={view} />
         </CardContent>

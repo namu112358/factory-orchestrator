@@ -21,6 +21,12 @@ export const MALFORMED = refuse(
   "台帳の設定（settings）が JSON のオブジェクトでないので、書き足せません",
 );
 
+/** GitHub はリポジトリの名前の大文字と小文字を区別しない */
+export const rowNamed = <R extends { repository: string }>(
+  rows: readonly R[],
+  repository: string,
+): R | undefined => rows.find((r) => r.repository.toLowerCase() === repository.toLowerCase());
+
 type Setting = {
   row: { repository: string; settings: string };
   name: string;
