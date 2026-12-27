@@ -67,6 +67,48 @@ describe("閉じる言葉（closingIssues）", () => {
     assert.deepEqual(closingIssues("Closes #3abc", REPO), []);
     assert.deepEqual(closingIssues(null, REPO), []);
   });
+
+  it("例として書いたもの（文中のコード・隠しコメント・コードの囲み）は数えない", () => {
+    for (const body of [
+      "`Closes #12` と書く",
+      "<!-- Closes #12 -->",
+      "<!--\nCloses #12\n-->",
+      "```\nCloses #12\n```",
+      "~~~text\r\nCloses #12\r\n~~~",
+    ]) {
+      assert.deepEqual(closingIssues(body, REPO), [], body);
+    }
+  });
+
+  it("例の外に書いたものは、同じ本文に例があっても数える", () => {
+    const body = [
+      "`Closes #12` と書く",
+      "<!-- Closes #13 -->",
+      "```",
+      "Closes #14",
+      "```",
+      "Closes #15",
+    ].join("\n");
+    assert.deepEqual(closingIssues(body, REPO), [15]);
+    assert.deepEqual(closingIssues("> Closes #15", REPO), [15], "引用");
+  });
+
+  it("囲みの中の閉じていない <!-- と、隠しコメントの中の囲みの印は、後ろの本文を消さない", () => {
+    for (const body of [
+      "```html\n<!-- 例\nCloses #12\n```\nCloses #15",
+      "``` <!--\nCloses #12\n```\nCloses #15",
+      "<!--\n```\nCloses #12\n-->\nCloses #15",
+      "<!-- ``` -->\nCloses #15",
+      "```\n<!--\n```\n<!-- Closes #12 -->\nCloses #15",
+    ]) {
+      assert.deepEqual(closingIssues(body, REPO), [15], body);
+    }
+  });
+
+  it("閉じる言葉と番号が改行で分かれていても数える", () => {
+    assert.deepEqual(closingIssues("Closes\n#12", REPO), [12]);
+    assert.deepEqual(closingIssues("Closes\r\n#12", REPO), [12]);
+  });
 });
 
 describe("閉じる言葉で Issue を指す PR（pickLinkedPull）", () => {
