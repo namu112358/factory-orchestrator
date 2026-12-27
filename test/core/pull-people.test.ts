@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 
 import {
   assigned,
+  firstAssignee,
   lastPusher,
   peopleStep,
   pullPeople,
@@ -141,4 +142,11 @@ describe("最後に push した人（lastPusher）", () => {
     for (const body of [[], [row("mergify[bot]")], {}, null, undefined])
       assert.equal(lastPusher(body), null);
   });
+});
+
+it("Issue の 1 人めの担当者を読み、bot は飛ばす（firstAssignee）", () => {
+  const issue = (...names: string[]) => ({ assignees: names.map((login) => ({ login })) });
+  assert.equal(firstAssignee(issue("helper[bot]", "someone", "other")), "someone");
+  for (const body of [issue(), issue("helper[bot]"), {}, null, undefined])
+    assert.equal(firstAssignee(body), null);
 });

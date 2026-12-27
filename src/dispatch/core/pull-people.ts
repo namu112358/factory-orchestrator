@@ -1,5 +1,6 @@
 /**
- * AI が作った PR の担当者とレビュアー。担当者は回の持ち主（runOwner）を足すだけで、人が付けた担当者は外さない。
+ * bot が作った PR の担当者とレビュアー。担当者は、回の持ち主（runOwner。人と進めるセッションの PR では push した人）を足すだけで、
+ * 人が付けた担当者は外さない。
  * レビューは、危険度の高い Issue の PR と、本文の区分で人の Approve を待つ PR だけ、回の持ち主に頼む（人の Approve を待つことに、
  * 誰も気付かないまま止まらないように。CODEOWNERS に当たる PR は、Ready のときに GitHub が Code Owners に頼む）。
  * GitHub は PR の作者その人にはレビューを頼ませない（422）ので、作者と同じなら頼まない。
@@ -89,6 +90,11 @@ export function assigned(body: unknown, login: string): boolean {
   const r = readShape(assigneesAnswer, body);
   return r !== null && listed(logins(r.assignees), login);
 }
+
+/** `GET /repos/{owner}/{repo}/issues/{n}` の答えの、1 人めの担当者（bot は飛ばす。無ければ null） */
+export const firstAssignee = (body: unknown): string | null =>
+  logins(readShape(assigneesAnswer, body)?.assignees ?? []).find((l) => personLogin(l) !== null) ??
+  null;
 
 const activityRows = rows(record({ activity_type: text, actor: person }));
 

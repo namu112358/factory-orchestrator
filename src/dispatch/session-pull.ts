@@ -14,7 +14,7 @@ import { directorOf } from "../repository/scope.ts";
 import { issueOfBranch, parseSessionPull, prCreator, type SessionPull } from "./core/open-pull.ts";
 import { defaultDeps, type Deps } from "./deps.ts";
 import { openPull, type OpenPullEnv } from "./open-pull.ts";
-import { pusherOf } from "./pusher.ts";
+import { pullPersonOf } from "./pull-person.ts";
 
 /** 任意の秘密の値なので、生成した Env の型には無い（無ければすべて断る） */
 export type SessionKeyEnv = { SESSION_PULL_KEY?: string };
@@ -71,13 +71,24 @@ async function recordSession(
   }
 }
 
+/**
+ * 担当者を足せなかった答え。PR はもうできているので断らず、呼んだセッションに足させる（だれの PR か分からないまま残さない）。
+ * セッションの gh は、頼んだ人の資格で動く
+ */
+function unassigned(env: SessionPullEnv, pr: number, status: number | undefined) {
+  console.error("PR の担当者を足せませんでした", { pr, status });
+  const url = `repos/${repositoryOf(env)}/issues/${pr}/assignees`;
+  const todo = `PR の担当者を足せませんでした。空なら、頼んだ人を足してから進めます: gh api -X POST ${url} -f "assignees[]=$(gh api user --jq .login)"`;
+  return { assignee: null, todo };
+}
+
 /** 同じブランチの PR がもう開いていれば、その番号を返し、呼んだセッションを結ぶ（別のセッションが PR を続けるとき） */
 async function create(env: SessionPullEnv, input: SessionPull, deps: Deps): Promise<Response> {
   const base = input.base ?? namingOf(env).baseBranch;
   // 向き先を渡さずに続けるとき、積んだ PR を、既定のブランチに向けて作り直さない
   const reuse = input.base === undefined;
   // 影では、ほかの書き込みと同じく担当者を足さない（routine.ts の openPullForDone と同じ）
-  const assignee = isShadow(env.DIRECTOR_MODE) ? null : await pusherOf(env, deps, input.pull.head);
+  const assignee = isShadow(env.DIRECTOR_MODE) ? null : await pullPersonOf(env, deps, input.pull);
   const opened = await openPull(env, deps, input.pull, { base, reuse, assignee });
   if (!opened.ok) {
     console.error("人と進めるセッションの PR を作れませんでした", { reason: opened.reason });
@@ -85,11 +96,10 @@ async function create(env: SessionPullEnv, input: SessionPull, deps: Deps): Prom
     return Response.json(body, { status: 502 });
   }
   const { number: pr, assignment } = opened;
-  if (assignment?.assigned === false)
-    console.error("PR の担当者に足せませんでした", { pr, status: assignment.status });
   const { sessionId, pull } = input;
   const recorded = await recordSession(env, { pr, title: pull.title, sessionId, at: deps.now() });
-  return Response.json({ pull_request: pr, recorded });
+  const people = assignment?.assigned ? { assignee } : unassigned(env, pr, assignment?.status);
+  return Response.json({ pull_request: pr, recorded, ...people });
 }
 
 export async function handleSessionPull(
