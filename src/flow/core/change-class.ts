@@ -41,6 +41,9 @@ const withoutComments = (body: string): string => {
   return [head, ...rest.map((part) => part.split("-->").slice(1).join("-->"))].join("");
 };
 
+/** 記号と空白を除いた文。行と「:」「—」の区切りは残す */
+const bare = (text: string): string => text.replaceAll(/[^\p{L}\p{N}\r\n:：—]/gu, "");
+
 /** ひな形の説明（HTML のコメント）と、囲みの中の例は読まない */
 const visibleLines = (body: string): string[] => {
   const text = withoutComments(body.replaceAll("\r\n", "\n"));
@@ -73,16 +76,17 @@ export const saysWeaker = (body: string): boolean =>
 
 /** 「区分」と名前の間が、記号・「は」・括弧書きだけの形 */
 const LOOSE_RISKY =
-  /区分(?:は|[（(][^）)\r\n]*[）)])?[^\p{L}\p{N}\r\n]*(?:見えないが)?リスクが高い/u;
+  /区分(?:は|[（(][^）)\r\n]{0,40}[）)])?[^\p{L}\p{N}\r\n]*(?:見えないが)?リスクが高い/u;
 
 /**
  * 待つ区分の行があれば、いちばん重いもの。太字・かぎ括弧・囲み・コメント・引用・箇条書き・差分の形でも数える（saysWeaker と同じ理由）。
  * 「大きい」などは普通の言葉なので、saysWeaker ほど広げず、「区分:」（間は記号だけ）から「—」までに限る。「リスクが高い」は
- * 表の行やコロンの無い形でも数える。行の途中のコメントで読み落とさないように、コメントを除いた文も読む
+ * 表の行やコロンの無い形でも数える。行や名前の途中のコメント・記号・空白で読み落とさないように、除いた文も読む
  */
 const waitingKindIn = (body: string, mode: MergeMode): ChangeKind | undefined => {
-  if (saysWeaker(body)) return "守りを弱める";
-  const texts = [body, withoutComments(body)];
+  const shown = withoutComments(body);
+  const texts = [body, shown, bare(shown)];
+  if (texts.some(saysWeaker)) return "守りを弱める";
   if (texts.some((text) => LOOSE_RISKY.test(text))) return "リスクが高い";
   const found = new Set(
     texts.flatMap((text) =>
@@ -97,14 +101,10 @@ const waitingKindIn = (body: string, mode: MergeMode): ChangeKind | undefined =>
 /** classify.md の「流れ」の 4 で、サブエージェントを呼べなかったときに付ける前置き */
 const saysSelfDecided = (body: string): boolean => /書いた\s*AI\s*が決めた/u.test(body);
 
-/** 表に無い名前の区分の行があるか（書いていないひな形の行は数えない）。行の頭と名前の中の記号は読み飛ばす */
+/** 表に無い名前の区分の行があるか（書いていないひな形の行は数えない） */
 const hasUnknownKind = (body: string): boolean =>
   visibleLines(body).some((line) => {
-    const name =
-      /^[^\p{L}\p{N}]*区分[^\p{L}\p{N}:：]*[:：](.*)$/u
-        .exec(line)?.[1]
-        ?.split("—")[0]
-        ?.replaceAll(/[^\p{L}\p{N}]/gu, "") ?? "";
+    const name = /^[^\p{L}]*区分[^\p{L}\p{N}:：]*[:：]([^—]*)/u.exec(line)?.[1]?.trim() ?? "";
     return name !== "" && kindOf(name) === undefined;
   });
 
@@ -120,7 +120,10 @@ const pastReason = (past: string | null, mode: MergeMode): string | undefined =>
   if (past === null) return "本文の前の版に、読めないものがある";
   const kind = waitingKindIn(past, mode);
   if (kind !== undefined) return `本文の前の版で、区分が「${kind}」だった`;
-  return hasUnknownKind(past) ? "本文の前の版で、区分が表に無い名前だった" : undefined;
+  // 名前の飾りを直しただけの PR は待たせない
+  return hasUnknownKind(bare(withoutComments(past)))
+    ? "本文の前の版で、区分が表に無い名前だった"
+    : undefined;
 };
 
 /** 承認を待たせる理由。待たせなければ undefined。history は本文の過去の版で、読めなかった版は null */
