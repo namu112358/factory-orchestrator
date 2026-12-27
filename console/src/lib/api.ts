@@ -201,10 +201,14 @@ const trunkSchema = v.object({
   repositories: v.array(
     v.object({
       repository: v.string(),
-      /** まだ選んでいなければ false（切として動く） */
-      features: v.object({ "merge-protection": v.boolean() }),
-      /** マージの列が Mergify か（Trunk 向けの機能は要らない） */
-      mergify: v.boolean(),
+      /** 今の入・切。queue は、マージの列に Trunk を使うか（使わなければ、ほかの 2 つは要らない） */
+      features: v.object({
+        queue: v.boolean(),
+        "merge-protection": v.boolean(),
+        "auto-merge": v.boolean(),
+      }),
+      /** Mergify でも Trunk でもない列の、チェックの名前 */
+      other_queue: v.nullable(v.string()),
       changed_by: v.nullable(v.string()),
       changed_at: v.nullable(v.number()),
     }),

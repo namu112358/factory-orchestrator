@@ -200,14 +200,16 @@ Claude API が選んだラベルを GitHub に付けるか、記録だけにす�
 
 ## Trunk 向けの機能を入・切する
 
-「リポジトリ」の画面の詳細で、Trunk Merge Protection（[worker.md](worker.md) の「マージの決まりのチェック」）を入・切できます。台帳の `settings` の `TRUNK_MERGE_PROTECTION`（`true`・`false`）を書き換えます。
+「リポジトリ」の画面の詳細で、Trunk Merge Protection と Trunk Auto Merge（[merge-protections.md](merge-protections.md)）と、マージの列に Trunk を使うかを入・切できます。台帳の `settings` の `TRUNK_MERGE_PROTECTION`・`TRUNK_AUTO_MERGE`（`true`・`false`）と `MERGE_QUEUE_CHECK` を書き換えます。
 
-- **Merge Mode とは別の設定**です。Merge Mode は「人の承認が要るか」だけを決め、Trunk Merge Protection は、それも含めた `.mergify.yml` の決まり全部の合否を出します。
-- **値の元は台帳だけ**で、選ぶまでは切です。台帳に行のあるリポジトリは、本体の Worker の環境の値を継ぎません。
-- **Mergify を使うリポジトリ**（列のチェックが Mergify のもの）では、要らない機能だと出します。入れるのは止めません。Trunk に移す前に、Mergify の答えと比べるのに使うためです。
-- **入れるときも切るときも、確かめてから**送ります。切ると、付いた合否が古いまま残り、新しい commit には付かなくなるので、必須チェックにしたままだと PR がマージできなくなります。
+- **Merge Mode とは別の設定**です。Merge Mode は「人の承認が要るか」だけを決めます。Trunk Merge Protection は、それも含めた `.mergify.yml` の決まり全部の合否を出し、Trunk Auto Merge は、満たした PR を Trunk の列に入れます。
+- **2 つの機能の値の元は台帳だけ**で、選ぶまでは切です。台帳に行のあるリポジトリは、本体の Worker の環境の値を継ぎません。
+- **マージの列に Trunk を使うか**も選べるのは、Trunk が PR に列のチェックを付けず、列のツールをチェックから見分けられないためです。選ぶまでは、本体の Worker の環境の値か、既定の Mergify です。入れると `MERGE_QUEUE_CHECK` は `none` になり、列で落ちた・外れたは読みません（列の無いリポジトリと同じ値です）。Mergify でも `none` でもない列の名前を置いたリポジトリでは、入・切で表せず、名前も消えるので、変えさせません。
+- **Mergify の列を使うリポジトリ**では、Trunk Auto Merge は入れられません（同じ PR が 2 つの列に入るため）。Trunk Merge Protection は、要らない機能だと出しますが、止めません。Trunk に移す前に、Mergify の答えと比べるのに使うためです。
+- **Trunk Auto Merge は、Trunk Merge Protection を入れてから**だけ入れられます。合否のチェックが無いと、列を止められないためです。条件を崩す切り替え（Trunk Merge Protection か、マージの列に Trunk を使うことを切る）は、Trunk Auto Merge も一緒に切にします。入のまま残すと、条件が戻ったときに、確かめ無しに自動のマージが始まるためです。D1 を直に変えて条件が崩れていたら、動かない理由を出し、切ることだけできます。
+- **確かめてから**送ります。すぐ送るのは、Trunk Auto Merge を切るときだけです（自動のマージを止めるのを待たせない）。Trunk Merge Protection を切ると、付いた合否が古いまま残り、新しい commit には付かなくなるので、必須チェックにしたままだと PR がマージできなくなります。
 - **変えられるのは管理する人だけ**です。
-- **記録**: だれが、いつ、どの機能を入・切したかを、D1 の `trunk_feature_changes` に残します。
+- **記録**: だれが、いつ、どれを入・切したかを、D1 の `trunk_feature_changes` に残します。
 
 ## ラベル付けの指示
 
