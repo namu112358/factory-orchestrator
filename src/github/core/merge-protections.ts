@@ -23,6 +23,9 @@ export const CONFIG_PATHS = [
   ".github/mergify.yaml",
 ] as const;
 
+/** Factory の答えの名前（スクリプトの commit status と、App のチェック）。自分の答えを条件に数えないように、事実から外す */
+export const CHECK_NAME = "Trunk Merge Protection";
+
 type Protection = {
   name: string;
   when: readonly Condition[];
@@ -122,3 +125,29 @@ export function judge(protections: readonly Protection[], facts: Facts, builtIn:
   const rules = [...rows, ...builtInRows(builtIn)];
   return { outcome: SEVEREST.find((o) => rules.some((r) => r.outcome === o)) ?? "none", rules };
 }
+
+const MARK: Readonly<Record<Outcome, string>> = {
+  met: "満たした",
+  waiting: "チェックを待っている",
+  unmet: "満たしていない",
+  unknown: "判定できない",
+};
+
+export const summaryOf = ({ rules }: Verdict): string =>
+  rules
+    .map(({ name, outcome, left }) =>
+      [`### ${MARK[outcome]}: ${name}`, ...left.map((c) => `- \`${c}\``)].join("\n"),
+    )
+    .join("\n\n");
+
+export const TITLE: Readonly<Record<Verdict["outcome"], string>> = {
+  ...MARK,
+  met: "マージの決まりをすべて満たした",
+  none: "当たる決まりが無い",
+};
+
+/** 読めなかったときの答え。前の success を残さないために書く */
+export const UNREADABLE: Verdict = {
+  outcome: "unknown",
+  rules: [{ name: "設定か PR を読めなかった", outcome: "unknown", left: [] }],
+};

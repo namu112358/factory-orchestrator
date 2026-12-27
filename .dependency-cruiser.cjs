@@ -33,6 +33,7 @@ const EXPOSED = {
     "client.ts",
     "observe.ts",
     "pull-ledger.ts",
+    "pull-verdict.ts",
     "read-token.ts",
     "reader.ts",
     "reviewer-permissions.ts",

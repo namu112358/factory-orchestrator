@@ -15,8 +15,8 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 
+import { bindingsOf, type WorkerBinding } from "../src/repository/core/env-bindings.ts";
 import {
-  bindingsOf,
   checkPlacement,
   displayEnvName,
   ENV_NAMES,
@@ -24,7 +24,6 @@ import {
   githubPlace,
   type EnvName,
   type ProvidedNames,
-  type WorkerBinding,
 } from "../src/repository/core/env-names.ts";
 import {
   DEFAULT_PORT_TOKEN,
