@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 
+import { APPROVAL_CHECK_NAME } from "../../src/dispatch/core/approval.ts";
 import {
   GITHUB_SYNC_MAX_ATTEMPTS,
   graphqlError,
@@ -13,7 +14,6 @@ import {
   readyCheck,
   writeResult,
 } from "../../src/dispatch/core/dispatch.ts";
-import { CLASS_CHECK_NAME } from "../../src/flow/core/change-class.ts";
 import { byCodeUnit } from "../../src/flow/core/order.ts";
 import {
   CI_CHECK_NAMES,
@@ -122,7 +122,8 @@ function codeOwnersPattern(source: string, owner: string): string {
   return `^(${alternatives.join("|")})`;
 }
 
-const CLASS_CHECK = `check-success=@${CI_APP_SLUG}/${CLASS_CHECK_NAME}`;
+/** 本体の Worker が、PR を作る bot と同じ App の名前で書く */
+const CLASS_CHECK = `check-success=@${ROUTINE_PR_AUTHOR.replace("[bot]", "")}/${APPROVAL_CHECK_NAME}`;
 
 /** 1 つでも欠ければ投げる */
 function checkGates(c: MergifyConfig): void {
@@ -368,8 +369,14 @@ describe("A. Mergify の門を縛る（.mergify.yml）", () => {
       ".pullfrog/review.md",
       "docs/jobs/classify.md",
       "src/flow/core/change-class.ts",
-      "scripts/check-change-class.ts",
       "scripts/release-review.ts",
+      "src/dispatch/approval-check.ts",
+      "src/dispatch/core/approval.ts",
+      "src/github/core/approval-check.ts",
+      "src/reconcile/approval-recheck.ts",
+      "src/repository/repository.ts",
+      "src/console/merge-mode-api.ts",
+      "src/console/core/merge-mode.ts",
     ];
     const free = [
       "migrations/0033_repositories.sql",
@@ -387,32 +394,6 @@ describe("A. Mergify の門を縛る（.mergify.yml）", () => {
     ];
     for (const path of guarded) assert.match(path, pattern, path);
     for (const path of free) assert.doesNotMatch(path, pattern, path);
-  });
-
-  it("change-class が読み込むファイルは、どれも番人のパスで、依存を読まない（PR 側の版を、チェックを書く権限で流すため）", () => {
-    const pattern = new RegExp(codeOwnersPattern(read(".github/CODEOWNERS"), "namu112358"), "u");
-    const root = new URL("../../", import.meta.url).href;
-    const seen = new Set<string>();
-    const visit = (path: string): void => {
-      if (seen.has(path)) return;
-      seen.add(path);
-      assert.match(path, pattern, path);
-      const text = read(path);
-      assert.doesNotMatch(text, /\bimport\(|\brequire\(/u, `${path} の動的な読み込み`);
-      for (const [, from] of text.matchAll(
-        /^(?:import|(?:import|export|\}) .*from) "([^"]+)";$/gmu,
-      )) {
-        if (from.startsWith("node:")) continue;
-        assert.ok(from.startsWith("."), `${path} が依存 ${from} を読む`);
-        visit(new URL(from, `${root}${path}`).href.slice(root.length));
-      }
-    };
-    visit("scripts/check-change-class.ts");
-    assert.deepEqual([...seen].toSorted(byCodeUnit), [
-      "scripts/check-change-class.ts",
-      "scripts/release-review.ts",
-      "src/flow/core/change-class.ts",
-    ]);
   });
 
   it("CODEOWNERS のパスは、どれもリポジトリにある", () => {
