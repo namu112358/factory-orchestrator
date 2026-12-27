@@ -78,6 +78,24 @@ describe("証拠の commit", () => {
     assert.deepEqual(evidenceCommits(written.join(" "), commits).candidates, written.slice(-5));
   });
 
+  it("PR に無い 40 字の SHA は、後ろに数字の並びがいくつあっても候補に残し、書かれた順に並べる", () => {
+    const digits = Array.from({ length: 6 }, (_, i) => `${i}`.repeat(11));
+    const html = [digits[0], C, ...digits.slice(1)].join(" ");
+    assert.deepEqual(evidenceCommits(html, commits).candidates, [C, ...digits.slice(-4)]);
+    const between = [...digits.slice(0, 5), C, digits[5]].join(" ");
+    assert.deepEqual(evidenceCommits(between, commits).candidates, [
+      ...digits.slice(2, 5),
+      C,
+      digits[5],
+    ]);
+  });
+
+  it("PR に無い 40 字の SHA が 6 つ以上なら、その後ろの 5 つだけを候補にする", () => {
+    const full = Array.from({ length: 7 }, (_, i) => `c${i}`.repeat(20));
+    const html = [...full, "1234567"].join(" ");
+    assert.deepEqual(evidenceCommits(html, commits).candidates, full.slice(-5));
+  });
+
   it("親が 2 つある commit を、取り込みと読む", () => {
     assert.deepEqual(
       pullCommits([{ sha: A, parents: [{}] }, { sha: B, parents: [{}, {}] }, {}]),
