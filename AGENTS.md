@@ -71,6 +71,7 @@ CI（`.github/workflows/ci.yml` の `check`）が、PR ごとに同じ 4 つを�
 | `socket.yml`                                                                          | Socket for GitHub の設定（必須チェックの PR Alerts をダッシュボードで切らせない。どれで落とすかはダッシュボードの Policies）                              |
 | `sgconfig.yml`・`ast-grep/`                                                           | AGENTS.md の決まりを構文木で確かめる規則（`rules/`）と、その見本（`rule-tests/`）                                                                         |
 | `scripts/debt-gate.ts`・`scripts/qlty-smells.ts`・`.qlty/qlty.toml`・`.fallowrc.json` | 変更が持ち込んだ負債だけで落とす検査（Fallow の audit・Qlty の smells。今ある負債は土台との比べで数えない）                                               |
+| `.oxlint-complexity.json`・`scripts/complexity-ratchet.ts`                            | 複雑度の上限を超えてよいファイルの一覧と、それを減るだけにする検査（直したら一覧から消す。足せない）                                                      |
 | `test/core/`・`test/hooks/`・`test/scripts/`                                          | `node:test` のテスト                                                                                                                                      |
 | `test/console/`・`test/built/`                                                        | 管理画面の画面のテスト（jsdom）と、組み立てた Worker のテスト（CSP・静的なファイル）                                                                      |
 | `test/worker/`                                                                        | Worker のテスト（Vitest。`support/` は偽の `/fire`・偽の GitHub・壊す試験の台）                                                                           |

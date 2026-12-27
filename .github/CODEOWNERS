@@ -35,3 +35,5 @@
 /.fallowrc.json @namu112358
 /scripts/debt-gate.ts @namu112358
 /scripts/qlty-smells.ts @namu112358
+/scripts/complexity-ratchet.ts @namu112358
+/test/scripts/complexity-ratchet.test.ts @namu112358
