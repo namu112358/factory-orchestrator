@@ -17,6 +17,8 @@
 --   2. 0025 の前の行は、どれも 1 つめのリポジトリの行（D1 を共有する前なので）。
 --   3. 主キーにリポジトリを含む表（runs・pull_requests・pr_revisions・director_inbox・slack_notices・rejected_requests）も、
 --      ぶつからない。0031 を当てるまでは、前の鍵の一意の索引（*_single）があるので、同じ前の鍵の '' の行と埋まった行は並ばない。
+--   4. OTel の記録を vcs.* でリポジトリに分ける Worker（Issue #1155）が動き始めた後は、otel_events・otel_metrics・otel_spans・
+--      sessions の 4 行を外して流す。その '' は台帳に無いリポジトリの記録で、埋めると、その費用がこのリポジトリに混ざる。
 UPDATE github_events SET repository = '__REPOSITORY__' WHERE repository = '';
 UPDATE session_signals SET repository = '__REPOSITORY__' WHERE repository = '';
 UPDATE tasks SET repository = '__REPOSITORY__' WHERE repository = '';
