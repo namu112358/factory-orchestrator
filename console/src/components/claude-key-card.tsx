@@ -20,7 +20,8 @@ export function ClaudeKeyCard({ account, claude }: Props) {
           <h2>Claude API のキー</h2>
         </CardTitle>
         <CardDescription>
-          登録すると、このアカウントのリポジトリに作られた Issue の題と本文を Claude API
+          登録すると、このアカウントのリポジトリに作られた Issue と、リファインメントを終えた Issue
+          の題と本文を Claude API
           に送り、危険度・手間・優先度のラベルを選びます。複数登録すると、上から順に使い、上限・残高不足・無効で使えないときは次のキーに回ります。登録・並べ替え・削除は、管理する人だけです。
         </CardDescription>
       </CardHeader>
@@ -73,7 +74,8 @@ function KeyForm({ account }: Readonly<{ account: string }>) {
           />
           <FieldDescription>
             登録した後は、末尾 4
-            文字しか出ません。回数と月の上限は組織ごとなので、フォールバックにするキーは、別の組織のものにします。
+            文字しか出ません。組織の上限と残高は、同じ組織のキーでは一緒に尽きるので、フォールバックには別の組織のキーをお勧めします。workspace
+            の月の上限だけなら、別の workspace のキーでも避けられます。
           </FieldDescription>
         </Field>
         <ErrorNote error={problem} />

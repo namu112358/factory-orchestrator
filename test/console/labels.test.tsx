@@ -133,7 +133,7 @@ describe("ラベル付け", () => {
       failure: "billing",
       failed_status: 402,
       failed_at: 1_800_000_000_000,
-      rest_until: 1_800_003_600_000,
+      rest_until: Date.now() + 3_600_000,
     };
     const next = { ...KEY, id: 2, key_tail: "ZW88", used_at: 1_800_000_000_000 };
     const api = labelsApi()
@@ -149,6 +149,21 @@ describe("ラベル付け", () => {
     await userEvent.click(screen.getByRole("button", { name: "…ZW88 を 1 番めにする" }));
     expect(await screen.findByText(/1 番め.*…ZW88/u)).toBeTruthy();
     expect(api.sent).toMatchObject([{ path: CLAUDE, method: "PUT", body: { first: 2 } }]);
+  });
+
+  it("ほかのキーが無い・後に回す時刻を過ぎたキーには、ほかのキーを先に使うと出さない", async () => {
+    const failed = { ...KEY, failure: "billing", failed_status: 402, failed_at: 1_700_000_000_000 };
+    const resting = { ...failed, rest_until: Date.now() + 3_600_000 };
+    const api = labelsApi().on(`GET ${CLAUDE}`, claude({ keys: [resting] }));
+    await openAt("/labels");
+    const alone = await screen.findByText(/使えませんでした/u);
+    expect(alone.textContent).not.toContain("先に使います");
+    cleanup();
+    const rested = { ...failed, rest_until: Date.now() - 1 };
+    api.on(`GET ${CLAUDE}`, claude({ keys: [rested, { ...KEY, id: 2, key_tail: "ZW88" }] }));
+    await openAt("/labels");
+    const past = await screen.findByText(/使えませんでした/u);
+    expect(past.textContent).not.toContain("先に使います");
   });
 
   it("管理しない人には、登録も削除も出さず、記録は出す", async () => {

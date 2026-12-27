@@ -18,7 +18,11 @@ export function ClaudeKeyList({
       {keys.map((key, index) => (
         <li key={key.id} className="grid gap-2 py-3 not-first:border-t">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <State stored={key} place={index === 0 ? "1 番め" : `フォールバック ${index}`} />
+            <State
+              stored={key}
+              place={index === 0 ? "1 番め" : `フォールバック ${index}`}
+              only={keys.length === 1}
+            />
             {admin && (
               <Actions
                 account={account}
@@ -34,7 +38,9 @@ export function ClaudeKeyList({
   );
 }
 
-function State({ stored: key, place }: Readonly<{ stored: ClaudeKey; place: string }>) {
+type StateProps = Readonly<{ stored: ClaudeKey; place: string; only: boolean }>;
+
+function State({ stored: key, place, only }: StateProps) {
   return (
     <div className="min-w-0">
       <p className="font-medium">
@@ -47,20 +53,21 @@ function State({ stored: key, place }: Readonly<{ stored: ClaudeKey; place: stri
       {!key.current && (
         <p className="text-warning-text">鍵が替わって使えないので、登録し直してください。</p>
       )}
-      <Trouble stored={key} />
+      <Trouble stored={key} only={only} />
     </div>
   );
 }
 
-function Trouble({ stored: key }: Readonly<{ stored: ClaudeKey }>) {
+function Trouble({ stored: key, only }: Readonly<{ stored: ClaudeKey; only: boolean }>) {
   if (key.failure === null || key.failed_at === null) return null;
   const status = key.failed_status === null ? "" : `（${key.failed_status}）`;
+  const rest = only ? null : key.rest_until;
   return (
     <p className="text-sm text-warning-text">
       {formatTime(key.failed_at)} に使えませんでした:{" "}
       {KEY_FAILURE_WORDS[key.failure] ?? key.failure}
       {status}
-      {key.rest_until !== null && `。${formatTime(key.rest_until)} まで、ほかのキーを先に使います`}
+      {rest !== null && rest > Date.now() && `。${formatTime(rest)} まで、ほかのキーを先に使います`}
     </p>
   );
 }
