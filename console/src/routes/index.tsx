@@ -80,6 +80,7 @@ function Panes({ account, ports, modes }: Readonly<PanesProps>) {
   return (
     <div className="grid items-start gap-4 @3xl/main:grid-cols-[19rem_minmax(0,1fr)]">
       <RepositoryList
+        account={account}
         views={views}
         shown={view.name}
         className={chosen === undefined ? "grid" : "hidden @3xl/main:grid"}

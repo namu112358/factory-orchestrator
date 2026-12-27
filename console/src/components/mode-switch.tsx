@@ -1,4 +1,4 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useMutationState, useQueryClient } from "@tanstack/react-query";
 
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { ErrorNote } from "@/components/error-note";
@@ -28,9 +28,26 @@ const withMode = (modes: Modes, repository: string, mode: Mode): Modes => ({
   repositories: modes.repositories.map((r) => (r.repository === repository ? { ...r, mode } : r)),
 });
 
+const saveKey = (account: string, repository: string) => ["mode", account, repository];
+
+/** 最後に頼んだ切り替え。返事を待つ間に別のリポジトリの詳細に移っても、断られたことを残す */
+function useLastSave(account: string, repository: string) {
+  const filters = { mutationKey: saveKey(account, repository), exact: true };
+  return useMutationState({ filters, select: (mutation) => mutation.state }).at(-1);
+}
+
+/** 断られた・確かめの答えを待っている・届いたか分からない切り替えがあるか */
+export const useUnsaved = (account: string, repository: string): boolean =>
+  useLastSave(account, repository)?.status === "error";
+
 function useSaveMode(account: string, repository: string) {
   const queryClient = useQueryClient();
-  return useMutation({
+  const last = useLastSave(account, repository);
+  const mutationKey = saveKey(account, repository);
+  const { mutate } = useMutation({
+    mutationKey,
+    // 既定（5 分）では、ほかのリポジトリを見ている間に、断られたことが黙って消える
+    gcTime: Infinity,
     mutationFn: (asked: { mode: Mode; confirmed: boolean }) =>
       saveMode(account, { repository, ...asked }),
     onSuccess: (_, { mode }) =>
@@ -49,6 +66,11 @@ function useSaveMode(account: string, repository: string) {
       }
     },
   });
+  const forget = () => {
+    const cache = queryClient.getMutationCache();
+    for (const mutation of cache.findAll({ mutationKey, exact: true })) cache.remove(mutation);
+  };
+  return { mutate, forget, error: last?.error ?? null, isPending: last?.status === "pending" };
 }
 
 export function ModeSwitch({
@@ -91,7 +113,7 @@ export function ModeSwitch({
           action="このまま動かす"
           pending={save.isPending}
           onConfirm={() => save.mutate({ mode: "live", confirmed: true })}
-          onClose={() => save.reset()}
+          onClose={() => save.forget()}
         />
       )}
     </>

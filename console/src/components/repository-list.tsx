@@ -3,6 +3,7 @@ import { cn } from "cn";
 import { CircleAlertIcon, CircleCheckIcon } from "lucide-react";
 import { type ReactNode, useState } from "react";
 
+import { useUnsaved } from "@/components/mode-switch";
 import { ModeBadge } from "@/components/repository-heading";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -13,12 +14,18 @@ import type { RepositoryView } from "../lib/repository-view.ts";
 /** これより多ければ、名前で絞り込む欄を出す */
 const FEW = 8;
 
-type Props = { views: readonly RepositoryView[]; shown: string; className: string };
+type Props = {
+  account: string;
+  views: readonly RepositoryView[];
+  shown: string;
+  className: string;
+};
 
 /** 選ぶと、URL に名前が残る（狭い画面で、ブラウザの「戻る」で一覧に戻れるように） */
-export function RepositoryList({ views, shown, className }: Readonly<Props>) {
+export function RepositoryList({ account, views, shown, className }: Readonly<Props>) {
   const [typed, setTyped] = useState("");
-  const word = typed.trim().toLowerCase();
+  // 絞り込んだまま数が減って欄が消えたら、絞り込みも外す
+  const word = views.length > FEW ? typed.trim().toLowerCase() : "";
   const found = views.filter(({ name }) => shortName(name).toLowerCase().includes(word));
   return (
     <section aria-labelledby="repositories" className={cn("content-start gap-3", className)}>
@@ -42,7 +49,7 @@ export function RepositoryList({ views, shown, className }: Readonly<Props>) {
         <ul>
           {found.map((view) => (
             <li key={view.name} className="not-first:border-t">
-              <Item view={view} current={view.name === shown} />
+              <Item account={account} view={view} current={view.name === shown} />
             </li>
           ))}
         </ul>
@@ -54,11 +61,13 @@ export function RepositoryList({ views, shown, className }: Readonly<Props>) {
 /** アカウントは左上に出ているので、持ち主の名前は省く */
 const shortName = (name: string): string => name.split("/").slice(1).join("/");
 
-function Item({ view, current }: Readonly<{ view: RepositoryView; current: boolean }>) {
+type ItemProps = { account: string; view: RepositoryView; current: boolean };
+
+function Item({ account, view, current }: Readonly<ItemProps>) {
   return (
     <Link
       to="/"
-      search={({ account }) => ({ account, repository: view.name })}
+      search={(before) => ({ account: before.account, repository: view.name })}
       className={cn(
         "grid gap-1 px-4 py-3 outline-none focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:ring-inset",
         // 狭い画面では、一覧を出している間は、どれも選んでいない
@@ -69,19 +78,21 @@ function Item({ view, current }: Readonly<{ view: RepositoryView; current: boole
         <span className="min-w-0 font-medium wrap-anywhere">{shortName(view.name)}</span>
         {view.repository !== undefined && <ModeBadge mode={view.repository.mode} />}
       </span>
-      <Signs view={view} />
+      <Signs view={view} unsaved={useUnsaved(account, view.name)} />
     </Link>
   );
 }
 
 /** 開かなくても分かるようにする、気がかりの数 */
-function Signs({ view: { repository, ports, without } }: Readonly<{ view: RepositoryView }>) {
+function Signs({ view, unsaved }: Readonly<{ view: RepositoryView; unsaved: boolean }>) {
+  const { repository, ports, without } = view;
   const care = ports.filter(needsCare).length;
   const tools = repository?.tools ?? [];
   const missing = tools.filter((tool) => tool.state === "missing").length;
   const running = tools.some((tool) => tool.state === "running");
   return (
     <span className="flex flex-wrap gap-x-3 gap-y-1 text-xs">
+      {unsaved && <Alarm className="text-destructive">切り替えが未完了</Alarm>}
       {care > 0 && <Alarm className="text-destructive">起動先 {care} 件が要確認</Alarm>}
       {without && <Alarm className="text-warning-text">あなたの起動先なし</Alarm>}
       {missing > 0 && <Alarm className="text-warning-text">ツール {missing} つが未着</Alarm>}

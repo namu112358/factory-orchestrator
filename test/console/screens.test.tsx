@@ -310,6 +310,24 @@ describe("リポジトリの一覧", () => {
     expect(screen.getByRole("heading", { name: "Acme/app-0" })).toBeTruthy();
   });
 
+  it("返事を待つ間に別のリポジトリに移っても、断られたことを一覧に出し、戻ると理由を出す", async () => {
+    const refusal = Promise.withResolvers<Response>();
+    adminApi().on(`GET ${MODES}`, modesAnswer({ repositories: named(2) }));
+    const answer = fetch;
+    vi.stubGlobal("fetch", (path: string, init: RequestInit = {}) =>
+      init.method === "PUT" ? refusal.promise : answer(path, init),
+    );
+    await openAt("/");
+    await userEvent.click(await screen.findByRole("button", { name: "止める" }));
+    await userEvent.click((await list()).getByRole("link", { name: /^app-1/u }));
+    await screen.findByRole("heading", { name: "Acme/app-1" });
+    refusal.resolve(Response.json({ error: "台帳に書けません" }, { status: 500 }));
+    const row = await screen.findByRole("link", { name: /^app-0.*切り替えが未完了/u });
+    expect(screen.queryByText("台帳に書けません")).toBeNull();
+    await userEvent.click(row);
+    expect(await screen.findByText("台帳に書けません")).toBeTruthy();
+  });
+
   it("一覧に無い名前の URL は、最初のリポジトリになる", async () => {
     adminApi();
     await openAt("/?repository=Acme%2Fgone");
@@ -329,6 +347,10 @@ describe("リポジトリの一覧", () => {
     expect((await list()).getAllByRole("listitem")).toHaveLength(3);
     await userEvent.type(screen.getByRole("searchbox"), "x");
     expect(screen.getByText("この名前のリポジトリはありません。")).toBeTruthy();
+
+    api.on(`GET ${MODES}`, modesAnswer({ repositories: named(8) }));
+    focusLater();
+    await waitFor(async () => expect((await list()).getAllByRole("listitem")).toHaveLength(8));
   });
 });
 
