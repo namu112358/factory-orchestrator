@@ -4,6 +4,8 @@
   "ignorePatterns": ["console/src/routeTree.gen.ts"],
   "plugins": ["typescript", "unicorn", "oxc", "import"],
   "jsPlugins": ["eslint-plugin-regexp"],
+  // complexity の例外は、減らすだけの一覧に分ける（増やす PR は、持ち主の Approve を待つ）
+  "extends": ["./.oxlint-complexity.json"],
   "categories": { "correctness": "error", "suspicious": "error", "perf": "error" },
   "rules": {
     "prefer-string-replace-all": "error",
@@ -140,7 +142,6 @@
           "error",
           { "max": 150, "skipBlankLines": true, "skipComments": true }
         ],
-        "complexity": ["error", { "max": 15 }],
         "max-depth": ["error", { "max": 3 }],
         "max-params": ["error", { "max": 4 }],
         "max-nested-callbacks": ["error", { "max": 4 }]
@@ -153,8 +154,7 @@
         "max-lines-per-function": [
           "error",
           { "max": 70, "skipBlankLines": true, "skipComments": true }
-        ],
-        "complexity": ["error", { "max": 25 }]
+        ]
       }
     },
     {
@@ -165,7 +165,6 @@
           "error",
           { "max": 125, "skipBlankLines": true, "skipComments": true }
         ],
-        "complexity": ["error", { "max": 33 }],
         "max-depth": ["error", { "max": 5 }]
       }
     },
@@ -176,7 +175,6 @@
           "error",
           { "max": 90, "skipBlankLines": true, "skipComments": true }
         ],
-        "complexity": ["error", { "max": 16 }],
         "max-params": ["error", { "max": 5 }]
       }
     },
@@ -186,8 +184,7 @@
         "max-lines-per-function": [
           "error",
           { "max": 70, "skipBlankLines": true, "skipComments": true }
-        ],
-        "complexity": ["error", { "max": 21 }]
+        ]
       }
     },
     {
@@ -196,8 +193,7 @@
         "max-lines-per-function": [
           "error",
           { "max": 140, "skipBlankLines": true, "skipComments": true }
-        ],
-        "complexity": ["error", { "max": 28 }]
+        ]
       }
     },
     {
@@ -225,19 +221,7 @@
     },
     {
       "files": ["src/github/core/github.ts"],
-      "rules": { "complexity": ["error", { "max": 27 }], "max-params": ["error", { "max": 5 }] }
-    },
-    {
-      "files": ["src/director/core/label-of.ts"],
-      "rules": { "complexity": ["error", { "max": 22 }] }
-    },
-    {
-      "files": ["src/repository/core/naming.ts"],
-      "rules": { "complexity": ["error", { "max": 17 }] }
-    },
-    {
-      "files": ["src/github/core/observe.ts"],
-      "rules": { "complexity": ["error", { "max": 20 }] }
+      "rules": { "max-params": ["error", { "max": 5 }] }
     },
     {
       "files": ["src/telemetry/core/otlp.ts"],
@@ -247,14 +231,12 @@
           "error",
           { "max": 75, "skipBlankLines": true, "skipComments": true }
         ],
-        "complexity": ["error", { "max": 27 }],
         "max-depth": ["error", { "max": 5 }]
       }
     },
     {
       "files": ["src/director/core/plan-ledger.ts"],
       "rules": {
-        "complexity": ["error", { "max": 19 }],
         "max-depth": ["error", { "max": 4 }],
         "max-params": ["error", { "max": 9 }]
       }
@@ -267,13 +249,11 @@
           "error",
           { "max": 265, "skipBlankLines": true, "skipComments": true }
         ],
-        "complexity": ["error", { "max": 114 }],
         "max-depth": ["error", { "max": 5 }],
         "max-params": ["error", { "max": 6 }]
       }
     },
     { "files": ["src/dispatch/core/ports.ts"], "rules": { "max-params": ["error", { "max": 5 }] } },
-    { "files": ["src/github/core/pulls.ts"], "rules": { "complexity": ["error", { "max": 17 }] } },
     {
       "files": ["src/slack/core/slack.ts"],
       "rules": {
@@ -294,7 +274,6 @@
     {
       "files": ["src/ingest/forward.ts"],
       "rules": {
-        "complexity": ["error", { "max": 18 }],
         "max-depth": ["error", { "max": 4 }],
         "max-params": ["error", { "max": 5 }]
       }
@@ -305,8 +284,7 @@
         "max-lines-per-function": [
           "error",
           { "max": 135, "skipBlankLines": true, "skipComments": true }
-        ],
-        "complexity": ["error", { "max": 40 }]
+        ]
       }
     },
     {
@@ -316,7 +294,6 @@
           "error",
           { "max": 105, "skipBlankLines": true, "skipComments": true }
         ],
-        "complexity": ["error", { "max": 31 }],
         "max-depth": ["error", { "max": 5 }],
         "max-params": ["error", { "max": 5 }]
       }
@@ -324,7 +301,7 @@
     { "files": ["src/reconcile/reconcile.ts"], "rules": { "max-params": ["error", { "max": 6 }] } },
     {
       "files": ["src/slack/slack.ts"],
-      "rules": { "complexity": ["error", { "max": 18 }], "max-params": ["error", { "max": 6 }] }
+      "rules": { "max-params": ["error", { "max": 6 }] }
     },
     {
       "files": ["test/core/axiom.test.ts"],
@@ -341,7 +318,7 @@
     },
     {
       "files": ["test/core/mergify.ts"],
-      "rules": { "complexity": ["error", { "max": 19 }], "max-depth": ["error", { "max": 4 }] }
+      "rules": { "max-depth": ["error", { "max": 4 }] }
     },
     {
       "files": ["test/core/observe.test.ts"],
@@ -441,7 +418,7 @@
     },
     {
       "files": ["test/worker/otel-queries.test.ts"],
-      "rules": { "complexity": ["error", { "max": 17 }], "max-params": ["error", { "max": 5 }] }
+      "rules": { "max-params": ["error", { "max": 5 }] }
     },
     {
       "files": ["test/worker/otlp-traces.test.ts"],
@@ -572,10 +549,6 @@
     {
       "files": ["test/worker/support/factory.ts"],
       "rules": { "max-params": ["error", { "max": 5 }] }
-    },
-    {
-      "files": ["test/worker/support/fake-github.ts"],
-      "rules": { "complexity": ["error", { "max": 38 }] }
     }
   ]
 }

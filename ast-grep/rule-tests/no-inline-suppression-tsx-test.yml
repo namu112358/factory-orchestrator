@@ -1,0 +1,6 @@
+id: no-inline-suppression-tsx
+valid:
+  - "// 理由を書いたコメント\nconst a = <p>b</p>;"
+invalid:
+  - "/* eslint-disable complexity */\nconst a = <p>b</p>;"
+  - "const a = <p>{/* oxlint-disable-line */}</p>;"
