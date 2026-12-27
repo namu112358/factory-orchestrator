@@ -175,34 +175,45 @@ describe("ラベルを付けるかの切り替え", () => {
     );
   });
 
-  it("Pullfrog が入っていれば推奨を出し、付けるときは注意を読ませる。やめれば何も送らない", async () => {
+  it("Pullfrog が入っていれば、付けるときに、先に Pullfrog を切る案内を読ませる。やめれば何も送らない", async () => {
     const pullfrog = { found: true, labeled_at: 1_800_000_000_000 };
     const api = labelsApi()
       .on(`GET ${CLAUDE}`, claude())
       .on(`GET ${LABELS}`, writes({ pullfrog }))
       .on(`PUT ${LABELS}`, { changed: true });
     await openAt("/labels");
-    expect(await screen.findByText("推奨: Pullfrog でラベルを付ける")).toBeTruthy();
+    expect(await screen.findByText("Pullfrog: 導入されています")).toBeTruthy();
     expect(screen.getByText(/最後に Issue にラベルを付けた/u)).toBeTruthy();
     await userEvent.click(await button("GitHub に付ける"));
     const dialog = await screen.findByRole("alertdialog");
-    expect(dialog.textContent).toMatch(/Pullfrog が入っています.*2 つ付く.*Label issues/u);
+    expect(dialog.textContent).toMatch(/Label issues.*Pullfrog が入っています.*2 つ付く/u);
     expect(dialog.textContent).toContain("label.enabled false --repo Acme/app");
     await userEvent.click(within(dialog).getByRole("button", { name: "やめる" }));
     expect(api.sent).toEqual([]);
 
     await userEvent.click(await button("GitHub に付ける"));
-    api.on(`GET ${LABELS}`, writes({ pullfrog, write: true }));
-    await userEvent.click(await button("それでも GitHub に付ける"));
+    api.on(`GET ${LABELS}`, writes({ pullfrog, write: true, changed_at: pullfrog.labeled_at }));
+    await userEvent.click(await button("切ったので、GitHub に付ける"));
     await waitFor(() => expect(api.sent.at(-1)?.body).toMatchObject({ write: true }));
-    expect(await screen.findByText(/「GitHub に付ける」になっています/u)).toBeTruthy();
+    await waitFor(async () =>
+      expect((await button("GitHub に付ける")).getAttribute("aria-pressed")).toBe("true"),
+    );
+    expect(screen.queryByText(/にした後も/u)).toBeNull();
+  });
+
+  it("切り替えた後に Pullfrog が付けていれば、切るように出す", async () => {
+    const pullfrog = { found: true, labeled_at: 1_800_000_000_001 };
+    labelsApi()
+      .on(`GET ${CLAUDE}`, claude())
+      .on(`GET ${LABELS}`, writes({ pullfrog, write: true, changed_at: 1_800_000_000_000 }));
+    await openAt("/labels");
+    expect(await screen.findByText(/にした後も、Pullfrog がラベルを付けています/u)).toBeTruthy();
   });
 
   it("Pullfrog の跡が無ければ、入っていないとは言わず、分からないと出す", async () => {
     labelsApi().on(`GET ${CLAUDE}`, claude());
     await openAt("/labels");
     expect(await screen.findByText(/^Pullfrog: 分かりません/u)).toBeTruthy();
-    expect(screen.queryByText(/推奨/u)).toBeNull();
     await userEvent.click(await button("GitHub に付ける"));
     expect((await screen.findByRole("alertdialog")).textContent).toContain("分かりません");
   });

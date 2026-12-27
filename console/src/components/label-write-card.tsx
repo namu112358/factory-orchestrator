@@ -28,7 +28,8 @@ export function LabelWriteCard({ account }: Readonly<{ account: string }>) {
           <h2>GitHub にラベルを付けるか</h2>
         </CardTitle>
         <CardDescription>
-          「記録だけ」では、選んだラベルを下の一覧に残すだけで、GitHub
+          「GitHub
+          に付ける」を推奨します。「記録だけ」では、選んだラベルを下の一覧に残すだけで、GitHub
           には付けません。切り替えられるのは、管理する人だけです。次に作られる Issue から効きます。
         </CardDescription>
       </CardHeader>
@@ -52,7 +53,7 @@ function Repository({ account, repository, canSwitch }: RowProps) {
   return (
     <>
       <RepositoryHeading name={repository.repository} mode={mode} />
-      <PullfrogNote pullfrog={repository.pullfrog} write={write} />
+      <PullfrogNote repository={repository} />
       {canSwitch ? (
         <Switch account={account} repository={repository} />
       ) : (

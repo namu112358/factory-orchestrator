@@ -26,14 +26,14 @@ export function LabelWriteDialog({ repository, ...handlers }: Readonly<Props>) {
   }
   return (
     <ConfirmDialog
-      title={`${name} には Pullfrog が入っています`}
-      description="このリポジトリでは、Pullfrog でラベルを付けるのを推奨します。両方が付けると、危険度・手間・優先度に、同じ種類のラベルが 2 つ付くことがあります。"
+      title="先に Pullfrog の「Label issues」を切ってください"
+      description={`${name} には Pullfrog が入っています。${WRITES}Pullfrog も付けていると、同じ種類のラベルが 2 つ付くことがあります。`}
       warnings={[
-        "続けるなら、先に Pullfrog の画面の Automations で「Label issues」を切ってください。",
-        `コマンドで切るとき: npx pullfrog@latest config set label.enabled false --repo ${name}`,
+        "画面で切る: Pullfrog の画面でこのリポジトリを開き、Automations の「Label issues」をオフにします。",
+        `コマンドで切る: npx pullfrog@latest config set label.enabled false --repo ${name}`,
+        `切れたかを確かめる（false なら切れています）: npx pullfrog@latest config get label.enabled --repo ${name}`,
       ]}
-      action="それでも GitHub に付ける"
-      destructive
+      action="切ったので、GitHub に付ける"
       {...handlers}
     />
   );
