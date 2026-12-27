@@ -88,6 +88,8 @@ describe("条件の読み方", () => {
     "approved-reviews-by=@org/team",
     "-approved-reviews-by=@org/team",
     "author={{ author }}",
+    "base==main",
+    "base=~^main$",
     'label="bug"',
     "#label=many",
     "title~=(",
@@ -116,10 +118,17 @@ describe("条件の読み方", () => {
     assert.equal(outcome({ or: ["base=x", "milestone=v1"] }), "unknown");
     assert.equal(outcome({ and: ["base=main", "milestone=v1"] }), "unknown");
     assert.equal(outcome({ not: { and: ["base=main", "base=x"] } }), "met");
-    assert.equal(outcome({ not: ["milestone=v1"] }), "unknown");
+    assert.equal(outcome({ not: "milestone=v1" }), "unknown");
   });
 
-  for (const raw of [{ xor: ["base=main"] }, { or: [] }, { or: ["a"], and: ["b"] }, 1, null])
+  for (const raw of [
+    { xor: ["base=main"] },
+    { or: [] },
+    { or: ["a"], and: ["b"] },
+    { not: ["a"] },
+    1,
+    null,
+  ])
     it(`${JSON.stringify(raw)} は読まずに投げる`, () => assert.throws(() => conditionsOf([raw])));
 });
 

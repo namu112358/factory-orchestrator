@@ -43,9 +43,7 @@ function conditionOf(raw: unknown): Condition {
 function groupOf(kind: string, inner: unknown): Condition {
   if (kind !== "and" && kind !== "or" && kind !== "not")
     throw new Error(`知らない組み合わせ ${kind}`);
-  // not の中は、並びのほかに、and・or を 1 つだけ直に書ける
-  const single = kind === "not" && !Array.isArray(inner);
-  const of = single ? [conditionOf(inner)] : conditionsOf(inner);
+  const of = kind === "not" ? [conditionOf(inner)] : conditionsOf(inner);
   // 空の or は偽、空の and は真と読めてしまう。書き損じとして断る
   if (of.length === 0) throw new Error(`${kind} が空`);
   return { kind, of };
@@ -163,9 +161,9 @@ function texts(values: readonly string[], operator: string, expected: string): b
   return values.some((v) => pattern.test(v));
 }
 
-/** 引用符・`{{ author }}` の置き換え・チームの名前（`@org/team`）は読まない。チェックの `@` は `@<App>/<名前>` の形だけ */
+/** 演算子の書き損じ（`==`・`=~`）・引用符・`{{ author }}` の置き換え・チームの名前（`@org/team`）は読まない。チェックの `@` は `@<App>/<名前>` の形だけ */
 function literal(expected: string, name: string): boolean {
-  if (expected === "" || /^["']|\{\{/u.test(expected)) return false;
+  if (expected === "" || /^["'=~]/u.test(expected) || expected.includes("{{")) return false;
   if (!expected.startsWith("@")) return true;
   return name.startsWith("check") && /^@[^/]+\/./u.test(expected);
 }
