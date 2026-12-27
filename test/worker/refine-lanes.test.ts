@@ -90,6 +90,7 @@ describe("枠が空いたときに見直す待ち", () => {
   it.each([
     ["列が変わった", ["priority:p2", "risk:severe", "effort:low"]],
     ["並びの順が下がった", ["priority:p3", "risk:minor", "effort:low"]],
+    ["仕事が実装に変わった", [...SCOPE, "next:implement"]],
   ])("空きに入るはずの待ちの%sときも、次を見直して起動する", async (_, changed) => {
     const f = await factory({ WIP_LIMIT_REFINE_SCOPE_PER_OWNER: "1" });
     await put(f, [61361], ["priority:p3"]);
@@ -97,7 +98,7 @@ describe("枠が空いたときに見直す待ち", () => {
     expect(fired(f, [61362, 61363, 61364])).toEqual([61362]);
     f.github.labels.set(61363, new Set(changed));
     await put(f, [61362], [...SCOPE, "next:human"]);
-    expect(fired(f, [61363, 61364])).toEqual([61364]);
+    expect(fired(f, [61364])).toEqual([61364]);
   });
 
   it("起動の口の残りが少ない間に枠が空いても、口が空いた時刻に起動する", async () => {
