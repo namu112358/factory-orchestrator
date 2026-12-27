@@ -162,12 +162,16 @@ Sub issues は、閉じた親の Issue に開いた子が足されたときに�
 
 上げ直すのは、`.claude/hooks/prereview-bridge/` を変えたとき（`settings.json` に新しい種類の出来事を足したときを含む）だけです。フックの中身や `settings.json` の変更は、clone から読むのでそのまま効きます。
 
-## どのリポジトリでも、bot の名前で PR を作る（持ち主の作業・試し）
+## オーケストレーターの入ったリポジトリで、bot の名前で PR を作る（持ち主の作業・試し）
 
-下の「人と進めるセッションを、自動の回とそろえる」の手順は、このリポジトリの `AGENTS.md` とスクリプトに頼ります。`.claude/hooks/factory-pull/` のプラグインは、同じことを、手順（スキル）と `gh pr create` を止めて案内するフックで、どのリポジトリでもできるようにします。`FACTORY_WORKER_URL` の無い環境では止めません。鍵が合わない・リポジトリが台帳に無いときは、スクリプトが、フックを通る `gh` の形を答えます。
+下の「人と進めるセッションを、自動の回とそろえる」の手順は、このリポジトリの `AGENTS.md` とスクリプトに頼ります。`.claude/hooks/factory-pull/` のプラグインは、同じことを、手順（スキル）と `gh pr create` を止めて案内するフックで、オーケストレーターの入ったリポジトリならどこでもできるようにします。
 
-1. 自分だけで試すなら、`(cd .claude/hooks/factory-pull && zip -r /tmp/factory-pull.zip .)` を流し、上と同じ画面で zip を上げます。
-2. 組織に配るなら、Owner が [Organization settings > Claude Code > Managed settings](https://claude.ai/admin-settings/claude-code) に次を足します（今ある設定に混ぜる）。Team では、組織の全員の手元の端末とクラウドのセッションに効きます（プロジェクトのスレッドに入るかは、配った後に `claude plugin list` で確かめる。入らなければ、1 の zip を Owner が [Plugins & skills](https://claude.ai/admin-settings/skills?tab=inventory) に上げる）。`ref` は、プラグインの入った版のタグにします。main にすると、マージした変更が、試さないまま全員のセッションで動きます。上げるときは、`ref` を書き換えます。`autoUpdate` は、書き換えた版を手元の端末にも入れ直させるためです。
+**効くのは、オーケストレーターの入ったリポジトリだけです。** 配るのは組織でも、フックが PR を作るたびに Worker（`GET /installed`）に聞き、台帳に無い・App を外した・確かめられないリポジトリと、`FACTORY_WORKER_URL` の無い環境では何もしません。スキルの説明の 1 行だけは、どのリポジトリの一覧にも出ます。リポジトリを台帳に足せば効き始め、足すときの作業は増えません。
+
+リポジトリの `.claude/settings.json`（`extraKnownMarketplaces`・`enabledPlugins`）で有効にする形にはしません。クラウドのセッションは、信頼を確かめる画面を出せないので、リポジトリが指す配布元を足さないためです（[公式の説明](https://code.claude.com/docs/en/plugins/loading)）。手元でも、入れる操作が人ごとに要ります。
+
+1. 自分だけで試すなら、`(cd .claude/hooks/factory-pull && zip -r /tmp/factory-pull.zip .)` を流し、上と同じ画面で zip を上げます。前に上げたものがあれば、先に消します。
+2. 組織に配るなら、Owner が [Organization settings > Claude Code > Managed settings](https://claude.ai/admin-settings/claude-code) に次を足します（今ある設定に混ぜる）。Team では、組織の全員の手元の端末とクラウドのセッションに効きます（プロジェクトのスレッドに入るかは、配った後に `claude plugin list` で確かめる。入らなければ、1 の zip を Owner が [Plugins & skills](https://claude.ai/admin-settings/skills?tab=inventory) に上げる）。`ref` は、`GET /installed` の入った版（0.21.0 より後）のタグにします。0.21.0 までのプラグインは、どのリポジトリでも止めます。main にすると、マージした変更が、試さないまま全員のセッションで動きます。上げるときは、`ref` を書き換えます。`autoUpdate` は、書き換えた版を手元の端末にも入れ直させるためです。
 
    ```json
    {
