@@ -64,9 +64,9 @@ D1 に登録のある人は、環境の値の口（`ROUTINE_FIRE_PORTS_BY_LOGIN`
 
 ## 7. リポジトリを動かす・止める
 
-`CONSOLE_SECRET_CONSOLE_ADMINS` に入れた人は、画面の「リポジトリ」で、見るリポジトリを「shadow モード」（`shadow`）・「動かす」（`live`）・「止める」（`paused`）に切り替えられます。`live` にする前の気がかりは、本体の Worker が毎時置く様子から出ます（本体の Worker を配ってから 1 時間以内に出る。App の権限を足して承認した後も、次の毎時の仕事まで前のまま）。本体の Worker に GitHub App も `GITHUB_ACCOUNT` も置いていないアカウントは、様子が置かれません。
+`CONSOLE_SECRET_CONSOLE_ADMINS` に入れた人は、画面の「リポジトリ」で、見るリポジトリを「shadow」・「running」（`live`）・「stop」（`paused`）に切り替えられます。`live` にする前の気がかりは、本体の Worker が毎時置く様子から出ます（本体の Worker を配ってから 1 時間以内に出る。App の権限を足して承認した後も、次の毎時の仕事まで前のまま）。本体の Worker に GitHub App も `GITHUB_ACCOUNT` も置いていないアカウントは、様子が置かれません。
 
-リポジトリから GitHub App を外すときは、外す**前に**、管理する人（`CONSOLE_ADMINS`）が画面でそのリポジトリを「止める」にしてから、全員の起動用 API を消します。App の入っていないリポジトリは画面に出なくなり、起動用 API が残ったままになるためです（外した後に消すには、App を入れ直す）。
+リポジトリから GitHub App を外すときは、外す**前に**、管理する人（`CONSOLE_ADMINS`）が画面でそのリポジトリを「stop」にしてから、全員の起動用 API を消します。App の入っていないリポジトリは画面に出なくなり、起動用 API が残ったままになるためです（外した後に消すには、App を入れ直す）。
 
 ## 8. 新しいアカウントの GitHub App を作る
 
