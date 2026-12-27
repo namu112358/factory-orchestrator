@@ -368,6 +368,34 @@ describe("設定があるとき、受けた記録を Axiom へ流す", () => {
   });
 });
 
+describe("Axiom に付けるリポジトリ", () => {
+  it("名乗っていないセッションの factory.repository は、作業フォルダのリポジトリが台帳にあれば台帳の名前、無ければ付かない。数は、今までのオーケストレーターに足す", async () => {
+    const { e } = await working(3221);
+    const name = `axiom-${Date.now()}`;
+    await env.DB.prepare(
+      "INSERT INTO repositories (repository, mode, settings, updated_at) VALUES (?, 'shadow', '{}', 0)",
+    )
+      .bind(`Owner/${name}`)
+      .run();
+    const vcs = (owner: string) => [
+      str("vcs.owner.name", owner),
+      str("vcs.repository.name", name),
+      str("vcs.provider.name", "github"),
+    ];
+    const axiom = stubAxiom();
+    for (const owner of ["owner", "stranger"]) {
+      const body = logs([record("tool_result", newSession(), 1, vcs(owner))]);
+      expect((await handleOtlpLogs(request("/otlp/v1/logs", body), e)).status).toBe(200);
+    }
+    await env.DB.exec("DELETE FROM repositories");
+    expect(axiom.calls.map((c) => resourceAttrs(c.body)["factory.repository"])).toEqual([
+      { stringValue: `Owner/${name}` },
+      undefined,
+    ]);
+    expect((await stateOf(e)).axiom).toMatchObject({ attempted: 2, sent: 2 });
+  });
+});
+
 describe("Axiom が落ちているとき", () => {
   it("受け口は今と同じ成功を返し、生存の印はオーケストレーターに渡り、諦めた数が増える", async () => {
     const issue = 3205;

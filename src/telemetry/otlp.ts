@@ -4,7 +4,8 @@ import type { IssueTurnEvent } from "../github/core/github.ts";
 import { handOver } from "../ingest/forward.ts";
 import { checkKey } from "../ingest/ingest.ts";
 import { rejectJson } from "../ingest/rejection.ts";
-import { scopedRoute } from "../repository/core/registry.ts";
+import { findWatched, scopedRoute } from "../repository/core/registry.ts";
+import { watchedRepositoriesOf } from "../repository/registry.ts";
 import { repositoryOf } from "../repository/repository.ts";
 import { directorOf, scopeOfSession } from "../repository/scope.ts";
 import { type AxiomEnv, type SessionLookup, sendAxiom } from "./axiom.ts";
@@ -46,23 +47,42 @@ async function sha256Hex(text: string): Promise<string> {
   return new Uint8Array(digest).toHex();
 }
 
-type Sessioned = { sessionId: string | null; ccrSessionId?: string | null };
+type Sessioned = {
+  sessionId: string | null;
+  ccrSessionId?: string | null;
+  origin: string | null;
+};
+
+/** env: オーケストレーターを引く環境変数・rowEnv: 残す行と Axiom のリポジトリを決める環境変数 */
+type RecordScope = { env: OtlpEnv; rowEnv: OtlpEnv };
 
 /**
  * 頭（`/r/<owner>/<name>`）の無い受け口に届いた記録を、そのセッションが回を取ったリポジトリのものにする（Routine の環境の
  * 送り先を、Worker ごとに 1 つで済ませる）。1 回の送信は 1 つのセッションのものなので、まとめて 1 つのリポジトリに決める。
- * 引けなければ（`/claim` の前・自動で起動したものでないセッション）、今までどおり環境変数のリポジトリのものとして受ける
+ * 回を取っていなければ（`/claim` の前・自動で起動したものでないセッション）、行だけを作業フォルダのリポジトリのものにする。
+ * 名乗りだけで生存の印の届く先まで変えないため
  */
-async function claimedScope(
+async function recordScope(
   request: Request,
   env: OtlpEnv,
   records: readonly Sessioned[],
-): Promise<OtlpEnv> {
-  if (scopedRoute(new URL(request.url).pathname).repository !== null) return env;
+): Promise<RecordScope> {
+  if (scopedRoute(new URL(request.url).pathname).repository !== null) return { env, rowEnv: env };
   const ids = records
     .flatMap((r) => [r.sessionId, r.ccrSessionId ?? null])
     .filter((id): id is string => id !== null);
-  return (await scopeOfSession(env, [...new Set(ids)])) ?? env;
+  const claimed = await scopeOfSession(env, [...new Set(ids)]);
+  if (claimed !== null) return { env: claimed, rowEnv: claimed };
+  const origin = records.find((r) => r.origin !== null)?.origin ?? null;
+  return { env, rowEnv: origin === null ? env : await originEnv(env, origin) };
+}
+
+/** 台帳に無いリポジトリは、非公開かもしれない名前を残さず、環境変数のリポジトリの費用にも混ぜない（リポジトリの無い行にする） */
+async function originEnv(env: OtlpEnv, origin: string): Promise<OtlpEnv> {
+  const { repositories, unavailable } = await watchedRepositoriesOf(env);
+  const watched = findWatched(repositories, origin);
+  if (watched === undefined && unavailable) return env;
+  return { ...env, GITHUB_REPOSITORY: watched?.repository ?? "" } as OtlpEnv;
 }
 
 async function readOtlp(
@@ -263,7 +283,7 @@ export async function handleOtlpLogs(
   const events = parseLogs(read.input, receivedAt);
   if (events === null) return rejectJson("OTLP の logs の形が合いません", 400, "bad-shape");
   if (events === TOO_MANY) return rejectJson("記録が多すぎます", 413, "too-many");
-  const env = await claimedScope(request, base, events);
+  const { env, rowEnv } = await recordScope(request, base, events);
 
   const lookup = sessionLookup(env);
   const heartbeats = heartbeatsFrom(events, receivedAt);
@@ -274,14 +294,14 @@ export async function handleOtlpLogs(
   const sessionIds = [...new Set(kept.flatMap((e) => (e.sessionId === null ? [] : [e.sessionId])))];
   const dropped = await writeOrDrop("記録", kept.length, async (column) => {
     const statements = await Promise.all(
-      kept.map((e) => eventStatement(env, e, receivedAt, column)),
+      kept.map((e) => eventStatement(rowEnv, e, receivedAt, column)),
     );
     // セッションの行は、記録を入れた後に otel_events から書き直す（マイグレーション 0019 の前の D1 には表が無い）
-    if (column === "run") statements.push(...sessionIds.map((id) => sessionStatement(env, id)));
+    if (column === "run") statements.push(...sessionIds.map((id) => sessionStatement(rowEnv, id)));
     await runInBatches(env, statements);
   });
   // Axiom へは答えを返した後に送る（送れなくても、答え・生存の印は変えない）
-  await afterAnswer(later, sendAxiom(env, "logs", read.input, { lookup }));
+  await afterAnswer(later, sendAxiom(rowEnv, "logs", read.input, { lookup }));
 
   let forwarded = true;
   for (const h of heartbeats) {
@@ -349,14 +369,17 @@ export async function handleOtlpMetrics(
   const points = parseMetrics(read.input, receivedAt);
   if (points === null) return rejectJson("OTLP の metrics の形が合いません", 400, "bad-shape");
   if (points === TOO_MANY) return rejectJson("点が多すぎます", 413, "too-many");
-  const env = await claimedScope(request, base, points);
+  const { env, rowEnv } = await recordScope(request, base, points);
   const dropped = await writeOrDrop("メトリクスの点", points.length, async (column) =>
     runInBatches(
       env,
-      await Promise.all(points.map((p) => metricStatement(env, p, receivedAt, column))),
+      await Promise.all(points.map((p) => metricStatement(rowEnv, p, receivedAt, column))),
     ),
   );
-  await afterAnswer(later, sendAxiom(env, "metrics", read.input, { lookup: sessionLookup(env) }));
+  await afterAnswer(
+    later,
+    sendAxiom(rowEnv, "metrics", read.input, { lookup: sessionLookup(env) }),
+  );
   return json(partial("rejectedDataPoints", dropped));
 }
 
@@ -418,14 +441,14 @@ export async function handleOtlpTraces(
   const spans = parseTraces(read.input, receivedAt);
   if (spans === null) return rejectJson("OTLP の traces の形が合いません", 400, "bad-shape");
   if (spans === TOO_MANY) return rejectJson("スパンが多すぎます", 413, "too-many");
-  const env = await claimedScope(request, base, spans);
+  const { env, rowEnv } = await recordScope(request, base, spans);
   const dropped = await writeOrDrop("スパン", spans.length, async (column) =>
     runInBatches(
       env,
-      await Promise.all(spans.map((s) => spanStatement(env, s, receivedAt, column))),
+      await Promise.all(spans.map((s) => spanStatement(rowEnv, s, receivedAt, column))),
     ),
   );
-  await afterAnswer(later, sendAxiom(env, "traces", read.input, { lookup: sessionLookup(env) }));
+  await afterAnswer(later, sendAxiom(rowEnv, "traces", read.input, { lookup: sessionLookup(env) }));
   // ExportTraceServiceResponse（全部受けたら partialSuccess は無し）
   return json(partial("rejectedSpans", dropped));
 }
