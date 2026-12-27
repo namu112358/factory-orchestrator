@@ -39,12 +39,13 @@ function github(pulls: readonly number[], broken?: number) {
         }));
       }
       if (path.endsWith("/check-runs")) {
-        const slug =
-          url.searchParams.get("check_name") === "pullfrog-approval"
-            ? "pullfrog"
-            : "sonarqubecloud";
         const conclusion = path.includes("/c2/") ? "failure" : "success";
-        return { check_runs: [{ app: { slug }, conclusion }] };
+        return {
+          check_runs: [
+            { app: { slug: "pullfrog" }, name: "pullfrog-approval", conclusion },
+            { app: { slug: "sonarqubecloud" }, name: "SonarCloud Code Analysis", conclusion },
+          ],
+        };
       }
       return { merged_by: { login: "mergify[bot]", type: "Bot" } };
     };
@@ -109,4 +110,25 @@ it("1 回に足す数を抑え、残りは次の回に足す", async () => {
   expect(await saved()).toHaveLength(60);
   await keepPullFacts(given, NOW, fetcher);
   expect(await saved()).toHaveLength(70);
+});
+
+/** Workers の無料の枠のように、limit 回を超えた呼び出しを断る */
+const limited = (fetcher: typeof fetch, limit: number): typeof fetch => {
+  let calls = 0;
+  return (input, init) =>
+    ++calls > limit
+      ? Promise.reject(new Error("Too many subrequests by single Worker invocation."))
+      : fetcher(input, init);
+};
+
+it("外への呼び出しを使い切ったら、誤りにせずに終え、残りは次の回に足す", async () => {
+  const { asked, fetcher } = github([1, 2, 3, 4]);
+  // 一覧に 1 回、1 件に 5 回（PR・レビュー・commit の一覧・commit 2 つ）
+  await keepPullFacts(given, NOW, limited(fetcher, 13));
+  expect(await saved()).toMatchObject([{ pr: 1 }, { pr: 2 }]);
+  expect(asked).toHaveLength(13);
+  // 同じ起動の、次のリポジトリは、一覧も読めない
+  await keepPullFacts(given, NOW, limited(fetcher, 0));
+  await keepPullFacts(given, NOW, limited(fetcher, 13));
+  expect(await saved()).toHaveLength(4);
 });

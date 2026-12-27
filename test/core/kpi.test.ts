@@ -129,11 +129,18 @@ describe("GitHub から読むもの", () => {
     assert.equal(commitsOf([]).firstAt, null);
   });
 
-  it("流し直して通った不合格も数え、別の App の同じ名前は数えない", () => {
-    const run = (slug: string, conclusion: string) => ({ app: { slug }, conclusion });
-    const runs = { check_runs: [run("pullfrog", "success"), run("pullfrog", "failure")] };
-    assert.equal(failedOnce(runs, "pullfrog"), true);
-    assert.equal(failedOnce(runs, "sonarqubecloud"), false);
-    assert.equal(failedOnce({ check_runs: [run("pullfrog", "success")] }, "pullfrog"), false);
+  it("流し直して通った不合格も数え、別の App や別の名前のチェックは数えない", () => {
+    const check = { name: "pullfrog-approval", appSlug: "pullfrog" };
+    const run = (slug: string, name: string, conclusion: string) => ({
+      app: { slug },
+      name,
+      conclusion,
+    });
+    const passed = run("pullfrog", check.name, "success");
+    const failed = (...runs: unknown[]) => failedOnce({ check_runs: [passed, ...runs] }, check);
+    assert.equal(failed(), false);
+    assert.equal(failed(run("pullfrog", check.name, "failure")), true);
+    assert.equal(failed(run("other-app", check.name, "failure")), false);
+    assert.equal(failed(run("pullfrog", "pullfrog", "failure")), false);
   });
 });

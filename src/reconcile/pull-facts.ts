@@ -7,7 +7,7 @@ import { githubConfig, type ReconcileEnv } from "./sweep.ts";
 const DAY = 24 * 60 * 60 * 1000;
 /** ダッシュボードの 30 日と、その前の 30 日と、いちばん古い配布の前の 7 日 */
 const KEEP_DAYS = 67;
-/** 1 件に GitHub を 10 回ほど読む。過去の分は、毎時少しずつ埋める */
+/** 1 件に GitHub を「3 + commit の数」回読む。過去の分は、毎時少しずつ埋める */
 const MAX_PULLS = 60;
 const MAX_PAGES = 30;
 const PER_PAGE = 100;
@@ -39,11 +39,25 @@ async function unrecorded(env: ReconcileEnv, reader: GithubReader, since: number
   return found.slice(0, MAX_PULLS);
 }
 
+type Runs = { sha: string; json: unknown };
+
+/** 外への呼び出しを減らすため、commit のチェックは名前で絞らず、commit ごとに 1 回で読む */
+async function runsOf(reader: GithubReader, shas: readonly string[]): Promise<Runs[]> {
+  const runs: Runs[] = [];
+  for (const sha of shas) {
+    const { data } = await reader.client.request(
+      "GET /repos/{owner}/{repo}/commits/{ref}/check-runs",
+      { ...reader.repository, ref: sha, filter: "all", per_page: 100 },
+    );
+    runs.push({ sha, json: data });
+  }
+  return runs;
+}
+
 /** check が不合格にした commit。force push で消えた commit は、GitHub の一覧に無いので、届いた記録から足す */
 async function failedShas(
   env: ReconcileEnv,
-  reader: GithubReader,
-  { pr, shas }: { pr: number; shas: readonly string[] },
+  { pr, runs }: { pr: number; runs: readonly Runs[] },
   check: Check | null,
 ): Promise<Set<string>> {
   if (check === null) return new Set();
@@ -54,16 +68,8 @@ async function failedShas(
   )
     .bind(env.GITHUB_REPOSITORY, pr, check.name, check.appSlug)
     .all<{ sha: string }>();
-  const failed = new Set(results.map(({ sha }) => sha));
-  for (const sha of shas) {
-    if (failed.has(sha)) continue;
-    const { data } = await reader.client.request(
-      "GET /repos/{owner}/{repo}/commits/{ref}/check-runs",
-      { ...reader.repository, ref: sha, check_name: check.name, filter: "all", per_page: 100 },
-    );
-    if (failedOnce(data, check.appSlug)) failed.add(sha);
-  }
-  return failed;
+  const listed = runs.filter(({ json }) => failedOnce(json, check));
+  return new Set([...results, ...listed].map(({ sha }) => sha));
 }
 
 async function record(
@@ -83,8 +89,9 @@ async function record(
     { ...at, per_page: 100 },
   );
   const { shas, firstAt } = commitsOf(commits.data);
-  const review = await failedShas(env, reader, { pr, shas }, reviewCheck);
-  const sonar = await failedShas(env, reader, { pr, shas }, SONAR_CHECK);
+  const runs = await runsOf(reader, shas);
+  const review = await failedShas(env, { pr, runs }, reviewCheck);
+  const sonar = await failedShas(env, { pr, runs }, SONAR_CHECK);
   await env.DB.prepare(
     `INSERT INTO pull_facts (repository, pr, merged_at, by_person, first_commit_at, review_failed,
        sonar_failed, returned) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
@@ -106,11 +113,7 @@ async function record(
  * マージした PR のうち、まだ記録していないものを GitHub から読んで足す（docs/design/console.md の「ダッシュボード」）。
  * 読めない PR は飛ばし、次の毎時の仕事でもう一度読む。そこで止めると、その後ろの PR がいつまでも埋まらない
  */
-export async function keepPullFacts(
-  env: ReconcileEnv,
-  now: number,
-  fetcher: typeof fetch = (input, init) => fetch(input, init),
-): Promise<void> {
+async function fill(env: ReconcileEnv, now: number, fetcher: typeof fetch): Promise<void> {
   const config = await githubConfig(env, fetcher);
   if ("skipped" in config) return;
   const reader = new GithubReader(config.token, config.repository, fetcher);
@@ -121,9 +124,29 @@ export async function keepPullFacts(
     try {
       await record(env, reader, pull, reviewCheck);
     } catch (error) {
-      if (!(error instanceof GithubApiError) || error.rateLimited) throw error;
+      if (!(error instanceof GithubApiError) || error.rateLimited || outOfCalls(error)) throw error;
       failed = error;
     }
   }
   if (failed !== undefined) throw failed;
+}
+
+/** 1 回の起動で外へ呼べる回数（Workers の無料の枠は 50 回。有料は既定で 10,000 回）を使い切った */
+const outOfCalls = (error: unknown): boolean => String(error).includes("Too many subrequests");
+
+/** 外への呼び出しを使い切ったら、誤りにせずに終え、残りは次の回に足す（起動の最後に流すので、ほかの仕事は落ちない） */
+export async function keepPullFacts(
+  env: ReconcileEnv,
+  now: number,
+  fetcher: typeof fetch = (input, init) => fetch(input, init),
+): Promise<void> {
+  try {
+    await fill(env, now, fetcher);
+  } catch (error) {
+    if (!outOfCalls(error)) throw error;
+    console.warn(
+      "外への呼び出しを使い切ったので、残りの PR は次の回に足します",
+      env.GITHUB_REPOSITORY,
+    );
+  }
 }

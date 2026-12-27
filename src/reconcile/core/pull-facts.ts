@@ -55,8 +55,11 @@ export function commitsOf(json: unknown): { shas: string[]; firstAt: number | nu
 }
 
 /** その App の、そのチェックが、1 度でも不合格にしたか（同じ commit で流し直して通っても、突き返しは起きている） */
-export function failedOnce(json: unknown, appSlug: string): boolean {
+export function failedOnce(json: unknown, check: { name: string; appSlug: string }): boolean {
   return (read(runsShape, json)?.check_runs ?? [])
     .filter(present)
-    .some(({ app, conclusion }) => app.slug === appSlug && conclusion === "failure");
+    .some(
+      ({ app, name, conclusion }) =>
+        app.slug === check.appSlug && name === check.name && conclusion === "failure",
+    );
 }
