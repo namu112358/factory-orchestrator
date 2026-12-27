@@ -9,8 +9,10 @@ import {
   onLowerLayer,
   type PullFacts,
 } from "../../src/github/core/merge-facts.ts";
-import { judge, protectionsOf } from "../../src/github/core/merge-protections.ts";
+import { configFrom, judge } from "../../src/github/core/merge-protections.ts";
 import { conditionsOf, outcomeOf } from "../../src/github/core/mergify-condition.ts";
+
+const protectionsOf = (source: string) => configFrom(source).protections;
 
 const REPO = "test-owner/test-repo";
 
