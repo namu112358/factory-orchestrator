@@ -12,7 +12,14 @@ import { changeLabelSetting, listLabelWrites } from "./label-write-api.ts";
 import { changeLimit, listLimits } from "./limits-api.ts";
 import { changeMergeMode, listMergeModes } from "./merge-mode-api.ts";
 import { changeMode, listModes } from "./modes-api.ts";
-import { type ApiAnswer, listPorts, type PortsEnv, registerPort, removePort } from "./ports-api.ts";
+import {
+  type ApiAnswer,
+  listPorts,
+  type PortsEnv,
+  registerPort,
+  removePort,
+  renamePort,
+} from "./ports-api.ts";
 import {
   cookieOf,
   expiryOf,
@@ -217,11 +224,12 @@ type Handlers = {
 const RESOURCES: Record<string, Handlers> = {
   ports: {
     list: (env, at, now) => listPorts(env, at.who, at.account, now),
-    write: (request, env, at, given) =>
-      request.method === "PUT"
-        ? registerPort(env, at.who, at.account, given)
-        : removePort(env, at.who, at.account, given.body),
-    methods: ["PUT", "DELETE"],
+    write: (request, env, at, given) => {
+      if (request.method === "PUT") return registerPort(env, at.who, at.account, given);
+      const change = request.method === "PATCH" ? renamePort : removePort;
+      return change(env, at.who, at.account, given.body);
+    },
+    methods: ["PUT", "PATCH", "DELETE"],
   },
   repositories: {
     list: (env, at, now) => listModes(env, at.who, at.account, now),
