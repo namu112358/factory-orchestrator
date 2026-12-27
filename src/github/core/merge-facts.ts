@@ -11,6 +11,8 @@ export type CheckRun = {
   completed_at: string | null;
   app: { slug: string } | null;
   check_suite: { id: number } | null;
+  /** GitHub Actions のジョブが付けたものなら、そのワークフロー。API で付けたもの・ほかの App のものには無い */
+  workflow?: { path: string; event: string };
 };
 
 export type PullFacts = {
@@ -66,6 +68,8 @@ const later = (a: CheckRun, b: CheckRun): boolean =>
   a.conclusion === null ||
   (b.conclusion !== null && (a.completed_at ?? "") > (b.completed_at ?? ""));
 
+const appNameOf = (run: CheckRun): string => `@${run.app?.slug ?? ""}/${run.name}`;
+
 /** 鍵ごとに、wins が勝つと言うものを残す */
 function pick(
   runs: Iterable<CheckRun>,
@@ -85,7 +89,7 @@ function pick(
  * 名前だけのほうには入れず、unclearNames で「決められない」とする
  */
 function verdicts({ runs, statuses }: PullFacts): Map<string, string | null> {
-  const byApp = pick(runs, (run) => `@${run.app?.slug ?? ""}/${run.name}`, newer);
+  const byApp = pick(runs, appNameOf, newer);
   const named = [...byApp.values()].filter((run) => !run.name.startsWith("@"));
   const bare = pick(named, (run) => run.name, later);
   const out = new Map([...bare, ...byApp].map(([key, run]) => [key, run.conclusion]));
@@ -100,8 +104,28 @@ function verdicts({ runs, statuses }: PullFacts): Map<string, string | null> {
   return out;
 }
 
-const unclearNames = ({ runs, statuses }: PullFacts): string[] =>
-  [...runs.map((r) => r.name), ...statuses.map((s) => s.context)].filter((n) => n.startsWith("@"));
+/**
+ * 同じ App の同じ名前のジョブが、別のワークフロー（か別の出来事）にあり、それぞれの最新の結果が食い違う名前。どちらかを選ぶと、
+ * 別のワークフローに同じ名前のジョブを足して、元のジョブの失敗を隠せるので、「決められない」とする
+ */
+function clashingNames(runs: readonly CheckRun[]): string[] {
+  const jobOf = (run: CheckRun) =>
+    `${appNameOf(run)} ${run.workflow?.path ?? ""} ${run.workflow?.event ?? ""}`;
+  const known = new Map<string, string | null>();
+  return [...pick(runs, jobOf, newer).values()].flatMap((run) => {
+    const name = appNameOf(run);
+    const clashes = known.has(name) && known.get(name) !== run.conclusion;
+    known.set(name, run.conclusion);
+    return clashes ? [name, run.name] : [];
+  });
+}
+
+const unclearNames = ({ runs, statuses }: PullFacts): string[] => [
+  ...[...runs.map((r) => r.name), ...statuses.map((s) => s.context)].filter((n) =>
+    n.startsWith("@"),
+  ),
+  ...clashingNames(runs),
+];
 
 function checkFacts(input: PullFacts): [string, Fact][] {
   const found = verdicts(input);
