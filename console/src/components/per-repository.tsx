@@ -1,7 +1,7 @@
 import type { UseQueryResult } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 
-import { ErrorNote } from "@/components/error-note";
+import { QueryErrorNote } from "@/components/error-note";
 
 type Props<T> = {
   query: Pick<UseQueryResult<T>, "data" | "error">;
@@ -17,7 +17,7 @@ export function PerRepository<T extends { repositories: readonly unknown[] }>({
     return error === null ? (
       <p className="text-muted-foreground">読み込んでいます…</p>
     ) : (
-      <ErrorNote error={error} />
+      <QueryErrorNote error={error} />
     );
   }
   if (data.repositories.length === 0) {
@@ -25,7 +25,7 @@ export function PerRepository<T extends { repositories: readonly unknown[] }>({
   }
   return (
     <>
-      <ErrorNote error={error} />
+      <QueryErrorNote error={error} />
       {children(data)}
     </>
   );

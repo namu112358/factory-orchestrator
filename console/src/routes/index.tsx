@@ -3,7 +3,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { type ReactNode, useState } from "react";
 
 import { AccountOnly } from "@/components/account-only";
-import { ErrorNote } from "@/components/error-note";
+import { QueryErrorNote } from "@/components/error-note";
 import { PortRow } from "@/components/port-row";
 import { RegisterDialog } from "@/components/register-dialog";
 import { RepositoryCard } from "@/components/repository-card";
@@ -33,8 +33,8 @@ function Repositories({ account }: Readonly<{ account: string }>) {
   const modes = useQuery(modesQuery(account));
   return (
     <>
-      <ErrorNote error={modes.error} />
-      <ErrorNote error={ports.error} />
+      <QueryErrorNote error={modes.error} />
+      <QueryErrorNote error={ports.error} />
       {(ports.isPending || modes.isPending) && (
         <p className="text-muted-foreground">読み込んでいます…</p>
       )}
