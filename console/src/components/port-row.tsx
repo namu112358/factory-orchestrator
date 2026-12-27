@@ -15,7 +15,8 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 
 import { needsCare, type Port, removePort } from "../lib/api.ts";
-import { FIRE_RESULT_WORDS, formatTime, JOB_WORDS, KIND_WORDS } from "../lib/words.ts";
+import { isNumbered } from "../lib/port-order.ts";
+import { FIRE_RESULT_WORDS, formatShortTime, JOB_WORDS, KIND_WORDS } from "../lib/words.ts";
 
 type Look = { tone: string; Icon: LucideIcon };
 
@@ -33,15 +34,22 @@ function lookOf(port: Port): Look {
 
 function fireText({ current, last }: Port): string {
   if (!current) return "鍵が替わったので、登録し直してください";
-  if (last === null) return "登録してから、まだ起動していません";
+  if (last === null) return "まだ起動していません";
   const status = last.http_status === null ? "" : `（${last.http_status}）`;
   const result =
     last.result === null ? "結果なし" : (FIRE_RESULT_WORDS[last.result] ?? last.result);
   const job = JOB_WORDS[last.job] ?? last.job;
-  return `最後の起動: ${formatTime(last.called_at)}　${job}　${result}${status}`;
+  return `最後の起動: ${formatShortTime(last.called_at)}　${job}　${result}${status}`;
 }
 
-export function PortRow({ account, port }: Readonly<{ account: string; port: Port }>) {
+type Props = {
+  account: string;
+  port: Port;
+  /** 並べて出す起動用 API の全部 */
+  ports: readonly Port[];
+};
+
+export function PortRow({ account, port, ports }: Readonly<Props>) {
   const queryClient = useQueryClient();
   const [asking, setAsking] = useState(false);
   const remove = useMutation({
@@ -55,20 +63,21 @@ export function PortRow({ account, port }: Readonly<{ account: string; port: Por
   const kind = KIND_WORDS[port.kind] ?? port.kind;
   return (
     <li className="grid gap-2 border-t px-(--card-spacing) py-3">
-      <div className="flex items-start gap-3">
-        <div className="grid min-w-0 flex-1 gap-1">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="mr-1 font-medium wrap-anywhere">
-              {port.label === "" ? port.login : port.label}
-            </span>
-            <Badge variant="outline">{kind}</Badge>
-            <Badge variant="outline">{port.slot + 1} 番め</Badge>
+      <div className="flex items-center gap-3">
+        <div className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-x-4 gap-y-1">
+          <div className="grid gap-1">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="mr-1 font-medium wrap-anywhere">
+                {port.label === "" ? port.login : port.label}
+              </span>
+              <Badge variant="outline">{kind}</Badge>
+              {isNumbered(port, ports) && <Badge variant="outline">{port.slot + 1} 番め</Badge>}
+            </div>
+            <p className="flex flex-wrap gap-x-3 text-xs text-muted-foreground">
+              <span>{port.login}</span>
+              <span>トークン …{port.token_tail}</span>
+            </p>
           </div>
-          <p className="flex flex-wrap gap-x-3 text-xs text-muted-foreground">
-            <span>{port.login}</span>
-            <span>トークン …{port.token_tail}</span>
-            <span>更新 {formatTime(port.updated_at)}</span>
-          </p>
           <p className={cn("flex gap-1.5 text-xs text-muted-foreground", look.tone)}>
             <look.Icon className="mt-px size-3.5 shrink-0" />
             {fireText(port)}

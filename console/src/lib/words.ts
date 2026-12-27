@@ -58,5 +58,17 @@ export const LABEL_WRITE_WORDS = { false: "記録だけ", true: "GitHub に付�
 /** Claude Code の見積もり（米ドル） */
 export const formatCost = (usd: number): string => `$${usd.toFixed(2)}`;
 
+/** 並べて出す日時。今年のものは年を省く（一覧で同じ年が続くと、読む所が埋もれる） */
+export const formatShortTime = (ms: number, now = Date.now()): string => {
+  const date = new Date(ms);
+  if (date.getFullYear() !== new Date(now).getFullYear()) return formatTime(ms);
+  return date.toLocaleString("ja-JP", {
+    month: "numeric",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+};
+
 export const formatTime = (ms: number): string =>
   new Date(ms).toLocaleString("ja-JP", { dateStyle: "medium", timeStyle: "short" });
