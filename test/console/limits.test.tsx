@@ -129,6 +129,6 @@ describe("同時に進める Issue の数", () => {
     fake.on(`GET ${LIMITS}`, { error: "マイグレーションがまだです" }, 503);
     await openAt("/");
     expect(await screen.findByText("マイグレーションがまだです")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "止める" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "stop" })).toBeTruthy();
   });
 });

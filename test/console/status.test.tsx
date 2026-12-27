@@ -133,10 +133,10 @@ describe("今の状況", () => {
         .on(STATUS, answer({ mode }))
         .on(`GET ${MODES}`, modesAnswer({ repositories: [repository({ mode })] }))
         .on(`PUT ${MODES}`, { ok: true });
-    /** 「リポジトリ」で「shadow モード」にして、「今の状況」に戻る。戻った後の答えは after が返す */
+    /** 「リポジトリ」で「shadow」にして、「今の状況」に戻る。戻った後の答えは after が返す */
     const switchAndReturn = async (after: () => void) => {
       await userEvent.click(await screen.findByRole("link", { name: "リポジトリ" }));
-      const shadow = await screen.findByRole("button", { name: "shadow モード" });
+      const shadow = await screen.findByRole("button", { name: "shadow" });
       after();
       await userEvent.click(shadow);
       await waitFor(() => expect(shadow.getAttribute("aria-pressed")).toBe("true"));
@@ -146,23 +146,23 @@ describe("今の状況", () => {
     it("読み直しが遅くても、切り替える前の姿を出さない", async () => {
       apiIn("paused");
       await openAt("/status");
-      expect(await screen.findByText("止めています")).toBeTruthy();
+      expect(await screen.findByText("stop")).toBeTruthy();
       await switchAndReturn(() => apiIn("shadow").hang(STATUS));
       expect(await screen.findByText("読み込んでいます…")).toBeTruthy();
-      expect(screen.queryByText("止めています")).toBeNull();
+      expect(screen.queryByText("stop")).toBeNull();
     });
 
     it("切り替えが届かなかったときは、読めていた中身を残し、いつの内容かを添える", async () => {
       const api = apiIn("paused");
       await openAt("/status");
-      expect(await screen.findByText("止めています")).toBeTruthy();
+      expect(await screen.findByText("stop")).toBeTruthy();
       await userEvent.click(screen.getByRole("link", { name: "リポジトリ" }));
-      const shadow = await screen.findByRole("button", { name: "shadow モード" });
+      const shadow = await screen.findByRole("button", { name: "shadow" });
       api.expireAccess();
       await userEvent.click(shadow);
       await screen.findByText(/に読み込んだ内容です/u);
       await userEvent.click(screen.getByRole("link", { name: "今の状況" }));
-      expect(await screen.findByText("止めています")).toBeTruthy();
+      expect(await screen.findByText("stop")).toBeTruthy();
       expect(await screen.findByText(/に読み込んだ内容です/u)).toBeTruthy();
     });
 
@@ -170,7 +170,7 @@ describe("今の状況", () => {
       apiIn("paused").hang(STATUS);
       await openAt("/status");
       await switchAndReturn(() => apiIn("shadow"));
-      expect(await screen.findByText("shadow モード")).toBeTruthy();
+      expect(await screen.findByText("shadow")).toBeTruthy();
     });
   });
 
