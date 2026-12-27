@@ -134,7 +134,7 @@ export type MergifyConfig = {
 type QueueRule = {
   name: string;
   mergeMethod: string;
-  keys: string[];
+  checksTimeout: Yaml | undefined;
   /** queue_conditions のうち、`or` の外の条件 */
   queue: string[];
   /** queue_conditions の `or` ごとの、中の条件 */
@@ -149,7 +149,7 @@ function queueRule(rules: Yaml[], name: string): QueueRule {
   return {
     name: String(rule.name),
     mergeMethod: String(rule.merge_method),
-    keys: Object.keys(rule),
+    checksTimeout: rule.checks_timeout,
     queue: queue.all,
     queueAny: queue.any,
     merge: strings(rule.merge_conditions, `${name}.merge_conditions`),

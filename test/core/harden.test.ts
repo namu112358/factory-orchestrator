@@ -274,6 +274,12 @@ function checkGates(c: MergifyConfig): void {
     ],
     "main の必須チェック",
   );
+  // 既定（auto）に戻ると、ジョブの順番待ちだけで列から外れる。版の PR の列は検査を待たない
+  assert.deepEqual(
+    [c.queue, c.ownerQueue, c.releaseQueue].map((q) => q.checksTimeout),
+    ["45 min", "45 min", undefined],
+    "検査の時間切れ",
+  );
   checkReleaseQueue(c, releaseGates);
   checkOwnerQueue(c, all, onTrial, guarded);
 }

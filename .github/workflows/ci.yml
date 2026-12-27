@@ -3,7 +3,7 @@ name: CI
 # 型チェック・テスト・整形・lint を確かめる（check は秘密の値を使わない。秘密の値は、sonar のジョブの SONAR_TOKEN、
 # dynamic-ci のジョブの TRUNK_API_TOKEN、flaky-tests のジョブの TRUNK_FLAKY_TESTS_TOKEN だけ）。
 # PR の題の形は pr-title.yml が確かめる。edited で流すと、Mergify が列の試しの PR の本文を書き換えるたびに check が
-# 流れ直し、合格で落ち着かずに列の時間切れ（10 分）に掛かるため、ここでは edited で流さない（Issue #467）
+# 流れ直し、合格で落ち着かずに列の時間切れに掛かるため、ここでは edited で流さない（Issue #467）
 on:
   pull_request:
     types: [opened, synchronize, reopened]
