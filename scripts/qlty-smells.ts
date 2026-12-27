@@ -23,7 +23,7 @@ const SYSTEMS: Readonly<Record<string, string>> = {
   linux: "unknown-linux-musl",
   darwin: "apple-darwin",
 };
-const SOURCE = /\.[cm]?[jt]s$/u;
+const SOURCE = /\.[cm]?[jt]sx?$/u;
 const CACHE = resolve(import.meta.dirname, "..", "node_modules", ".cache", "qlty", VERSION);
 
 export const qltyTarget = (os: string, cpu: string): string | undefined => {
