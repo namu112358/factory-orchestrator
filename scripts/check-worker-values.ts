@@ -73,39 +73,43 @@ const namesOf = (value: unknown): GivenNames | null => {
 
 type PlaceRow = { cells: string[]; present: boolean; required: boolean };
 
+const githubName = (row: EnvName): string => {
+  if (row.prefix) return PORTS_BY_LOGIN;
+  if (DEPLOY_SET_VARS.has(row.name)) return row.name;
+  return `${row.kind === "secret" ? SECRET_PREFIX : VAR_PREFIX}${row.name}`;
+};
+
+const placeLabel = (row: EnvName): string => {
+  if (DEPLOY_SET_VARS.has(row.name)) return "置かない（配りが入れる）";
+  return githubPlace(row) === "Secrets" ? "Secrets" : "Variables（Secrets でも通る）";
+};
+
+const needLabel = (row: EnvName, given: GivenNames): string => {
+  if (row.need === "required") return "必ず";
+  return given.requiredVars.includes(row.name) ? "必ず（配りが要る）" : "任意";
+};
+
+const foundIn = (row: EnvName, bindings: readonly WorkerBinding[], given: GivenNames): string[] => {
+  const key = row.prefix ? PORTS_BY_LOGIN : row.name;
+  // 人ごとの口は、どの人の名前でも表の同じ行になる（envNameRow は前置きの行より先に ROUTINE_FIRE_PORTS_DEFAULT を当てる）
+  return [
+    given.fromSecrets.includes(key) ? "GitHub の Secrets" : "",
+    given.fromVariables.includes(key) ? "GitHub の Variables" : "",
+    bindings.some((b) => envNameRow(b.name) === row) ? "Cloudflare" : "",
+  ].filter((w) => w !== "");
+};
+
 const placeRow = (
   row: EnvName,
   bindings: readonly WorkerBinding[],
   given: GivenNames,
 ): PlaceRow => {
-  const key = row.prefix ? PORTS_BY_LOGIN : row.name;
-  const deploySet = DEPLOY_SET_VARS.has(row.name);
-  const name = row.prefix
-    ? PORTS_BY_LOGIN
-    : deploySet
-      ? row.name
-      : `${row.kind === "secret" ? SECRET_PREFIX : VAR_PREFIX}${row.name}`;
-  const place = deploySet
-    ? "置かない（配りが入れる）"
-    : githubPlace(row) === "Secrets"
-      ? "Secrets"
-      : "Variables（Secrets でも通る）";
-  // 人ごとの口は、どの人の名前でも表の同じ行になる（envNameRow は前置きの行より先に ROUTINE_FIRE_PORTS_DEFAULT を当てる）
-  const where = [
-    given.fromSecrets.includes(key) ? "GitHub の Secrets" : "",
-    given.fromVariables.includes(key) ? "GitHub の Variables" : "",
-    bindings.some((b) => envNameRow(b.name) === row) ? "Cloudflare" : "",
-  ].filter((w) => w !== "");
-  const need =
-    row.need === "required"
-      ? "必ず"
-      : given.requiredVars.includes(row.name)
-        ? "必ず（配りが要る）"
-        : "任意";
+  const where = foundIn(row, bindings, given);
+  const need = needLabel(row, given);
   return {
     cells: [
-      `\`${name}\``,
-      place,
+      `\`${githubName(row)}\``,
+      placeLabel(row),
       row.kind === "secret" ? "秘密の値" : "変数",
       need,
       where.length > 0 ? where.join("・") : "無い",

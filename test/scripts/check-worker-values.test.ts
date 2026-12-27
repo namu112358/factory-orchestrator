@@ -252,6 +252,18 @@ describe("placeList（まとめに出す置き場の一覧）", () => {
     assert.ok(!text.includes("example-user"), "ログイン名を出さない");
   });
 
+  it("3 つともにある名前は、GitHub の Secrets・GitHub の Variables・Cloudflare の順で出す", () => {
+    const text = placeList([{ name: "DIRECTOR_MODE", type: "plain_text" }], {
+      ...none,
+      fromSecrets: ["DIRECTOR_MODE"],
+      fromVariables: ["DIRECTOR_MODE"],
+    });
+    assert.match(
+      rowOf(text, "WORKER_VAR_DIRECTOR_MODE"),
+      /\| GitHub の Secrets・GitHub の Variables・Cloudflare \|$/u,
+    );
+  });
+
   it("配りの設定から作った名前で、値とログイン名を出さない", () => {
     const base = parseJsonc(
       readFileSync(new URL("../../wrangler.jsonc", import.meta.url), "utf8"),
