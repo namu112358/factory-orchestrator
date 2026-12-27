@@ -56,7 +56,8 @@
         "migrations/**",
         "src/d1/**",
         "scripts/d1-writes.ts",
-        "scripts/estimate-d1-writes.ts"
+        "scripts/estimate-d1-writes.ts",
+        "scripts/sql-statements.ts"
       ]
     },
     {

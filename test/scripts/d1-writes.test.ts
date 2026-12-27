@@ -15,9 +15,8 @@ import {
   priorMigrations,
   renderReport,
   rowsOfWranglerCounts,
-  splitStatements,
-  type Statement,
 } from "../../scripts/d1-writes.ts";
+import { splitStatements, type Statement } from "../../scripts/sql-statements.ts";
 
 const FIXTURES = new URL("fixtures/d1-writes/", import.meta.url);
 const SCHEMA = new URL("schema/", FIXTURES);
@@ -395,7 +394,7 @@ describe("renderReport", () => {
 
 describe("道具はつながない", () => {
   it("fetch・child_process を使わない", () => {
-    for (const f of ["d1-writes.ts", "estimate-d1-writes.ts"]) {
+    for (const f of ["d1-writes.ts", "sql-statements.ts", "estimate-d1-writes.ts"]) {
       const src = read(new URL(`../../scripts/${f}`, import.meta.url));
       assert.doesNotMatch(src, /\bfetch\s*\(|child_process/u, f);
     }
