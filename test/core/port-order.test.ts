@@ -41,7 +41,7 @@ function workerOrder(rows: readonly Row[], kind: PortKind): string[] {
 const portName = ({ kind, slot }: Row): string =>
   `login:dev-a${kind === "" ? "" : `/${kind}`}${slot === 0 ? "" : `#${slot + 1}`}`;
 
-describe("管理画面に出す、起動先を使う順", () => {
+describe("管理画面に出す、起動用 API を使う順", () => {
   it("どの組でも、本体の Worker が試す順と同じ", () => {
     for (const rows of SETS) {
       for (const kind of ["refine", "implement"] as const) {
