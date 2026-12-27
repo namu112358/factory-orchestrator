@@ -46,7 +46,7 @@ function github(options: {
     return part === "files" ? [{ filename: file }] : reviews;
   };
   const config = (url: URL): unknown => {
-    const source = configs[url.searchParams.get("ref") ?? ""];
+    const source = configs[url.searchParams.get("ref") ?? "main"];
     return source && { content: Buffer.from(source).toString("base64") };
   };
   const answer = (url: URL): unknown => {
@@ -57,6 +57,7 @@ function github(options: {
       pulls,
       "collaborators/owner/permission": { permission: "admin" },
       "commits/abc/check-runs": { check_runs: [] },
+      "actions/runs": { workflow_runs: [] },
       "commits/abc/statuses": (options.statuses ?? []).map((context) => ({
         context,
         state: "success",

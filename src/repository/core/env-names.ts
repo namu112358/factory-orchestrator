@@ -8,6 +8,7 @@
  */
 
 import { byCodeUnit } from "../../flow/core/order.ts";
+import type { WorkerBinding } from "./env-bindings.ts";
 
 /** 値は Worker ごとの GitHub の環境に置く（secret は `WORKER_SECRET_<名前>`、var は `WORKER_VAR_<名前>`。docs/runbooks/deploy.md） */
 type EnvKind = "secret" | "var";
@@ -351,6 +352,14 @@ export const ENV_NAMES: readonly EnvName[] = [
   },
   { name: "MERGE_MODE", kind: "var", need: "optional", use: "hitl か hotl", perRepository: true },
   {
+    name: "MERGE_PROTECTION",
+    kind: "var",
+    need: "optional",
+    use: "Trunk を使うリポジトリで、.mergify.yml の決まりを判定してチェックを書くか",
+    flag: true,
+    perRepository: true,
+  },
+  {
     name: "PLAN_AUTO_REFINE",
     kind: "var",
     need: "optional",
@@ -495,9 +504,6 @@ function missingOf(rows: readonly EnvName[], present: ReadonlySet<string>): Miss
   return { required: required.sort(byCodeUnit), optional: optional.sort(byCodeUnit) };
 }
 
-/** Cloudflare の Worker の設定の答え（`result.bindings`）から、名前と種類だけを写したもの */
-export type WorkerBinding = { name: string; type: string };
-
 /** GitHub の環境から配る名前（値は持たない） */
 export type ProvidedNames = { vars: readonly string[]; secrets: readonly string[] };
 
@@ -562,21 +568,5 @@ export function checkPlacement(
     sets.map((set) => set.join("・")).join(" か "),
   );
   for (const list of Object.values(out)) list.sort(byCodeUnit);
-  return out;
-}
-
-/**
- * Cloudflare の Worker の設定の答えを、名前と種類だけの配列に読む（値は捨てる）。
- * Worker がまだ無い（初めての配り）ときは、ワークフローが `[]` を渡す。形が違えば null
- */
-export function bindingsOf(value: unknown): WorkerBinding[] | null {
-  if (!Array.isArray(value)) return null;
-  const out: WorkerBinding[] = [];
-  for (const item of value) {
-    if (typeof item !== "object" || item === null) return null;
-    const { name, type } = item as { name?: unknown; type?: unknown };
-    if (typeof name !== "string" || typeof type !== "string" || name.trim() === "") return null;
-    out.push({ name, type });
-  }
   return out;
 }

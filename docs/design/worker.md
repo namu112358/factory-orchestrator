@@ -140,6 +140,13 @@ PR が持ち主の Approve を待つか（[classify.md](../jobs/classify.md)）�
 - 開いている PR は、毎時の突き合わせで判定し直します（`src/reconcile/approval-recheck.ts`）。型を替えたときは、PR に何も起きなくても答えが変わるためです。同じ答えがもう付いていれば書きません。
 - App に Checks の Read and write が要ります。無ければチェックは付きません。条件を替えた後は、付かない PR は持ち主を待ちます。
 
+### マージの決まりのチェック（Merge Protection）
+
+`.mergify.yml` の `merge_protections` を満たすか（[merge-protections.md](merge-protections.md)）を、本体の Worker が判定し、App の名前のチェック `Merge Protection` に書きます（`src/dispatch/merge-protections.ts`）。Trunk を使うリポジトリのための機能で、リポジトリの設定 `MERGE_PROTECTION` を `true` にしたときだけ動きます。Mergify を使うリポジトリは Mergify に任せ、移す前に答えを比べたいときだけ入れます（マージの条件は、必須チェックを人が替えるまで変わりません）。Merge Mode が決めるのは「人の承認が要るか」だけで、このチェックは、それも条件の 1 つとして読みます。
+
+- 判定し直すのは、PR・レビュー・チェックの組の終わりの出来事と、毎時の突き合わせです。main の設定が替わったときと commit status が付いたときは、次の毎時まで古い答えが残ります。同じ答えは書きません。
+- App の権限は承認の要否のチェックと同じです。非公開のリポジトリでは commit status とワークフローの実行を読めないので、「判定できない」になります。
+
 ## だれの操作か（Issue #70）
 
 持ち主（人）・Routine のセッション・自動の書き込みが同じ GitHub のアカウントで動くことがあります。受け口は送り手（sender）で出来事を捨てません。オーケストレーターは出来事を見直しの合図にするだけで、自動の書き込みの Webhook も、見直しが今の姿を読み直すだけです（前の決まりの「こだまの見分け」は Issue #154 で消しました）。捨てた出来事は、`github_events.ignored` に理由（`no-permission`・`fork`・`wrong-app`）を残します（`migrations/0015_actor.sql`）。

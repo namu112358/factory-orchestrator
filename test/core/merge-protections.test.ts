@@ -148,6 +148,23 @@ describe("チェックの読み方", () => {
     assert.equal(outcome(TEST, input({ runs: [rerun, run("test", "success")] })), "waiting");
   });
 
+  it("同じ名前のジョブが別のワークフローにあれば、どれも通るのを求める。同じワークフローなら、新しいものだけ", () => {
+    const job = (id: number, conclusion: string | null, path: string, event = "pull_request") =>
+      run("test", conclusion, { id, check_suite: { id }, workflow: { path, event } });
+    const cases: [CheckRun[], string][] = [
+      [[job(1, "failure", "ci"), job(2, "success", "other")], "unmet"],
+      [[job(1, null, "ci"), job(2, "success", "other")], "waiting"],
+      [[job(1, "skipped", "ci"), job(2, "success", "other")], "unmet"],
+      [[job(1, "知らない", "ci"), job(2, "success", "other")], "unmet"],
+      [[job(1, "failure", "ci"), run("test", "success", { id: 9 })], "unmet"],
+      [[job(1, "success", "ci"), job(2, "success", "other")], "met"],
+      [[job(1, "failure", "ci"), job(2, "success", "ci")], "met"],
+      [[job(1, "success", "ci"), job(2, "failure", "ci", "workflow_dispatch")], "met"],
+      [[job(2, "failure", "ci", "workflow_dispatch")], "unmet"],
+    ];
+    for (const [runs, expected] of cases) assert.equal(outcome(TEST, input({ runs })), expected);
+  });
+
   it("別の App の同じ名前のチェックは数えない", () => {
     const other = run("test", "success", { app: { slug: "other" }, id: 9, check_suite: { id: 9 } });
     assert.equal(outcome(TEST, input({ runs: [other] })), "waiting");

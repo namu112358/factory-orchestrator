@@ -11,6 +11,8 @@ export type CheckRun = {
   completed_at: string | null;
   app: { slug: string } | null;
   check_suite: { id: number } | null;
+  /** GitHub Actions のジョブが付けたものなら、そのワークフロー。API で付けたもの・ほかの App のものには無い */
+  workflow?: { path: string; event: string };
 };
 
 export type PullFacts = {
@@ -66,6 +68,25 @@ const later = (a: CheckRun, b: CheckRun): boolean =>
   a.conclusion === null ||
   (b.conclusion !== null && (a.completed_at ?? "") > (b.completed_at ?? ""));
 
+/** 人が手で・時刻で動かした実行。ほかの出来事の実行もあれば、GitHub はマージの判断に数えない */
+const ASIDE = new Set(["schedule", "workflow_dispatch", "repository_dispatch"]);
+
+/** 並べた前のものほど通しにくい。知らない結果は失敗とみなす */
+const LENIENT = ["success", "skipped", "neutral", null];
+
+/**
+ * 同じ App の同じ名前のチェックのうち、答えにするもの。ワークフローごとに最新のものを取り、いちばん通しにくいものを選ぶ。
+ * 別のワークフローに同じ名前のジョブを足しても、元のジョブの失敗を隠せないようにするため（GitHub の必須チェックと同じ読み方）
+ */
+function strictest(runs: readonly CheckRun[]): CheckRun[] {
+  const groups = [...pick(runs, ({ workflow: w }) => (w ? `${w.path} ${w.event}` : ""), newer)];
+  const main = groups.filter(([, run]) => !ASIDE.has(run.workflow?.event ?? ""));
+  const rank = (run: CheckRun) => LENIENT.indexOf(run.conclusion);
+  const order = (run: CheckRun) => (rank(run) === -1 ? LENIENT.length : rank(run));
+  const all = (main.length > 0 ? main : groups).map(([, run]) => run);
+  return all.toSorted((a, b) => order(b) - order(a)).slice(0, 1);
+}
+
 /** 鍵ごとに、wins が勝つと言うものを残す */
 function pick(
   runs: Iterable<CheckRun>,
@@ -85,7 +106,8 @@ function pick(
  * 名前だけのほうには入れず、unclearNames で「決められない」とする
  */
 function verdicts({ runs, statuses }: PullFacts): Map<string, string | null> {
-  const byApp = pick(runs, (run) => `@${run.app?.slug ?? ""}/${run.name}`, newer);
+  const nameOf = (run: CheckRun) => `@${run.app?.slug ?? ""}/${run.name}`;
+  const byApp = pick([...Map.groupBy(runs, nameOf).values()].flatMap(strictest), nameOf, newer);
   const named = [...byApp.values()].filter((run) => !run.name.startsWith("@"));
   const bare = pick(named, (run) => run.name, later);
   const out = new Map([...bare, ...byApp].map(([key, run]) => [key, run.conclusion]));
