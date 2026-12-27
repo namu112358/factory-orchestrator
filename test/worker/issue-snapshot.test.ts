@@ -119,8 +119,6 @@ const review = (repository: string, issue: number, at: number, over: object = {}
     run: null,
     statusName: null,
     statusCategory: null,
-    wantCategory: null,
-    statusDiffers: null,
     readMs: 1,
     totalMs: 1,
     ...over,
@@ -150,7 +148,7 @@ describe("今の状況の API", () => {
     await review(REPOSITORY, 1, NOW + 5, {
       phase: "review-wait",
       wait: null,
-      actions: JSON.stringify([{ type: "status", name: "x" }, update]),
+      actions: JSON.stringify([{ type: "close", issue: 1 }, update]),
     });
     await review(REPOSITORY, 1, NOW + 9, { phase: "approve-wait", wait: null, actions: "[]" });
     const { repositories } = await read("code-a");

@@ -22,7 +22,6 @@ export type IssueRow = {
   phase_since: number | null;
   labels_key: string | null;
   labels_seq: number | null;
-  status_key: string | null;
   ready_key: string | null;
   mode_add: string | null;
   assessed_at: number | null;
@@ -88,7 +87,7 @@ function createPlanTables(sql: PlanSql): void {
     -- Issue ごとの台帳の頭（仕事のまとまりの終わり closed_at）と、見直しの答えの控え（決めるのには使わない）。
     -- run_floor: 台帳を作った時に、その Issue で前に使っていた回の番号（起動する回をこれより上にする）。
     -- turn・waiting_since・passed: 関門で数える番（待ちの順は、待ちに入った時刻を持つ。#125 と同じ決め方）。
-    -- labels_key・labels_seq・status_key・ready_key: 送ったばかりの書き込み（同じ書き込みを 2 度送らない）。
+    -- labels_key・labels_seq・ready_key: 送ったばかりの書き込み（同じ書き込みを 2 度送らない）。status_key は使わない（前の版の列）。
     -- mode_add: 整えの回の終わり（/done の refined・refined-interactive）で 1 度だけ書くラベル（進め方の next:implement か next:human。
     -- カンマでつなぐ。前の名前の値も読める。書き終えるか、今の姿にあれば、そのラベルを消す。Issue #353）
     CREATE TABLE IF NOT EXISTS plan_issues (

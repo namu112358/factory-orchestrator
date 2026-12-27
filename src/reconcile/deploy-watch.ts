@@ -33,7 +33,6 @@ const SOURCES = [
      FROM github_writes WHERE result <> 'stale'`,
   ...(
     [
-      ["status", "status_writes"],
       ["comment", "comment_writes"],
       ["people", "pull_people_writes"],
     ] as const

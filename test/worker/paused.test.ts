@@ -18,7 +18,6 @@ import type {
   FireRequest,
   LabelSync,
   ReadyRequest,
-  StatusRequest,
 } from "../../src/dispatch/core/dispatch.ts";
 import type { UpdateBranchRequest } from "../../src/dispatch/core/update-branch.ts";
 import { FIRE_QUEUE_NAME, GITHUB_SYNC_QUEUE_NAME } from "../../src/dispatch/dispatch.ts";
@@ -129,7 +128,6 @@ function outbound(f: Factory, box: { notified: number }) {
 
 async function factory(mode: Mode) {
   const f = await Factory.create(mode);
-  f.extraVars = { PLAN_WRITE_STATUS: "true" };
   const box = { notified: 0 };
   await runInDurableObject(f.stub, (instance: Director) => {
     (instance as unknown as Patchable).notify = () =>
@@ -180,7 +178,6 @@ describe("止め札（DIRECTOR_MODE が paused）", () => {
         owner: "someone",
         review: true,
       } satisfies ReadyRequest,
-      { kind: "status", issue: 3202, name: "In review" } satisfies StatusRequest,
       { kind: "comment", issue: 3201, run: 1, body: "決まった文" } satisfies CommentRequest,
       { kind: "update-branch", issue: 3202, pr: 102, sha: SHA(3202) } satisfies UpdateBranchRequest,
       {
