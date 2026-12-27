@@ -38,11 +38,28 @@ export type Verdict = {
 const isRecord = (x: unknown): x is Record<string, unknown> =>
   typeof x === "object" && x !== null && !Array.isArray(x);
 
-/** 形が違う・ほかの設定を取り込む（extends）なら投げる。決まりの一部だけを読んで通さないため */
+/** 一番上に書ける鍵（https://docs.mergify.com/mergify-configuration-schema.json） */
+const KNOWN_KEYS = new Set([
+  "commands_restrictions",
+  "conflict_resolvers",
+  "defaults",
+  "merge_protections",
+  "merge_protections_settings",
+  "merge_queue",
+  "priority_rules",
+  "pull_request_rules",
+  "queue_rules",
+  "scopes",
+  "shared",
+]);
+
+/** 形が違う・ほかの設定を取り込む（extends）・知らない鍵があるなら投げる。決まりの一部だけを読んで通さないため */
 export function protectionsOf(source: string): Protection[] {
   const root: unknown = parse(source);
   if (!isRecord(root)) throw new Error("設定の一番上が対応でない");
-  if ("extends" in root) throw new Error("extends は読めない");
+  // 書き損じた鍵を読み飛ばすと、決まりが無いとみなして通してしまう
+  const strange = Object.keys(root).filter((key) => !KNOWN_KEYS.has(key));
+  if (strange.length > 0) throw new Error(`知らない鍵 ${strange.join("・")}`);
   const rules = root.merge_protections ?? [];
   if (!Array.isArray(rules)) throw new Error("merge_protections が並びでない");
   return rules.map((rule: unknown) => {

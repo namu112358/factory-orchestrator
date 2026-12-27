@@ -88,6 +88,8 @@ describe("条件の読み方", () => {
     "#label=many",
     "title~=(",
     String.raw`title~=\w`,
+    "check-success=@github-actions",
+    "-check-failure=@github-actions",
     "これは条件でない",
   ])
     it(`${text} は、否定しても判定できない`, () => assert.equal(outcome(text), "unknown"));
@@ -124,6 +126,29 @@ describe("チェックの読み方", () => {
     const other = run("test", "success", { app: { slug: "other" }, id: 9, check_suite: { id: 9 } });
     assert.equal(outcome(TEST, input({ runs: [other] })), "waiting");
     assert.equal(outcome(TEST, input({ runs: [other, run("test", "failure")] })), "unmet");
+  });
+
+  it("App の付いた名前に似せた、ほかの App のチェックと commit status は数えない", () => {
+    const fake = run("@github-actions/test", "success", { app: { slug: "other" }, id: 9 });
+    assert.equal(outcome(TEST, input({ runs: [fake] })), "waiting");
+    const statuses = ["someone", "other[bot]"].map((login) => ({
+      context: "@github-actions/test",
+      state: "success",
+      creator: { login },
+    }));
+    const failed = input({ runs: [fake, run("test", "failure")], statuses });
+    assert.equal(outcome(TEST, failed), "unmet");
+  });
+
+  it("待つのは、走っているチェックが終われば満たしうるときだけ", () => {
+    const running = input({ runs: [run("test", null)] });
+    const failed = input({ runs: [run("test", "failure")] });
+    assert.equal(outcome("-check-pending=test", running), "waiting");
+    assert.equal(outcome("-check-failure=test", failed), "unmet");
+    for (const text of ["check-success~=^test$", "#check-success>=1"]) {
+      assert.equal(outcome(text, running), "waiting");
+      assert.equal(outcome(text, failed), "unmet");
+    }
   });
 
   it("名前だけなら最後に終わった App のもの。commit status があれば、それが勝つ", () => {
@@ -206,6 +231,7 @@ describe("マージの決まりの判定", () => {
     "",
     "extends: .github",
     "merge_protections: 1",
+    "merge_protection: []",
     "merge_protections:\n  - if: true",
     "merge_protections:\n  - name: 例\n    success_conditions: true",
     "merge_protections: [",

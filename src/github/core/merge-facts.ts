@@ -80,15 +80,19 @@ function pick(
   return out;
 }
 
-/** チェックの名前（`@<App>/<名前>` と、名前だけの両方）→ 今の結果 */
+/**
+ * チェックの名前（`@<App>/<名前>` と、名前だけの両方）→ 今の結果。`@` で始まる名前は、App の付いた名前と見分けられないので、
+ * 名前だけのほうには入れない
+ */
 function verdicts({ runs, statuses }: PullFacts): Map<string, string | null> {
   const byApp = pick(runs, (run) => `@${run.app?.slug ?? ""}/${run.name}`, newer);
-  const bare = pick(byApp.values(), (run) => run.name, later);
+  const named = [...byApp.values()].filter((run) => !run.name.startsWith("@"));
+  const bare = pick(named, (run) => run.name, later);
   const out = new Map([...bare, ...byApp].map(([key, run]) => [key, run.conclusion]));
   for (const { context, state, creator } of statuses) {
     const conclusion = state === "pending" ? null : state;
     // 名前だけの条件では、commit status がチェックに勝つ
-    out.set(context, conclusion);
+    if (!context.startsWith("@")) out.set(context, conclusion);
     const app = /^(.+)\[bot\]$/u.exec(creator?.login ?? "")?.[1];
     const qualified = `@${app}/${context}`;
     if (app !== undefined && !byApp.has(qualified)) out.set(qualified, conclusion);

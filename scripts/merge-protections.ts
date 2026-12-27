@@ -43,7 +43,8 @@ const QUEUE_PULLS = [
 /** PR が設定を変えるなら、変えた後の設定を読めない理由。読めない設定が入ると、後の PR が全部止まるため */
 async function brokenConfigOf(call: Api, pull: Pull, facts: Facts): Promise<string | undefined> {
   const files = facts.get("files");
-  const paths = typeof files === "object" ? (files.values ?? []) : [];
+  const paths = typeof files === "object" ? files.values : undefined;
+  if (paths === undefined) return "変えたファイルが多く、設定を変えたかを確かめられない";
   if (!CONFIG_PATHS.some((path) => paths.includes(path))) return undefined;
   const source = await configOf(call, pull.head.sha);
   try {

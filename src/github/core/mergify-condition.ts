@@ -68,37 +68,59 @@ export function outcomeOf(condition: Condition, facts: Facts): Outcome {
 
 const TEST = /^(-?)(#?)([a-z][a-z-]*)(?:\s*(~=|\*=|!=|≠|>=|≥|<=|≤|[=:<>])(.*))?$/su;
 
-function testOutcome(text: string, facts: Facts): Outcome {
-  const [, minus, hash, name = "", operator, value = ""] = TEST.exec(text.trim()) ?? [];
-  const fact = facts.get(name);
-  if (fact === undefined) return "unknown";
-  const expected = value.trim();
-  const holds =
-    operator === undefined
-      ? flag(fact, hash)
-      : compared(hash === "#" ? countOf(fact) : fact, ALIAS[operator] ?? operator, expected, name);
-  if (holds === undefined) return "unknown";
-  const plain = holds ? "met" : unmetNow(name, expected, facts);
-  return minus === "-" ? inverted(plain) : plain;
-}
-
 const ALIAS: Readonly<Record<string, string>> = { ":": "=", "≠": "!=", "≥": ">=", "≤": "<=" };
 
-const flag = (fact: Fact, hash: string | undefined): boolean | undefined =>
-  typeof fact === "boolean" && hash === "" ? fact : undefined;
+/** 条件の 1 行を分けたもの。operator が無いのは、真偽の属性をそのまま書いたとき */
+type Test = {
+  negated: boolean;
+  counted: boolean;
+  name: string;
+  operator: string | undefined;
+  expected: string;
+};
+
+function testOf(text: string): Test | undefined {
+  const found = TEST.exec(text.trim());
+  if (found === null) return undefined;
+  const [, minus, hash, name = "", operator, value = ""] = found;
+  return {
+    negated: minus === "-",
+    counted: hash === "#",
+    name,
+    operator: operator && (ALIAS[operator] ?? operator),
+    expected: value.trim(),
+  };
+}
+
+function testOutcome(text: string, facts: Facts): Outcome {
+  const test = testOf(text);
+  const fact = test && facts.get(test.name);
+  if (test === undefined || fact === undefined) return "unknown";
+  const holds = holdsNow(test, fact);
+  if (holds === undefined) return "unknown";
+  if (holds !== test.negated) return "met";
+  return waits(test, facts) ? "waiting" : "unmet";
+}
+
+function holdsNow({ counted, name, operator, expected }: Test, fact: Fact): boolean | undefined {
+  if (operator !== undefined)
+    return compared(counted ? countOf(fact) : fact, operator, expected, name);
+  return typeof fact === "boolean" && !counted ? fact : undefined;
+}
 
 function countOf(fact: Fact): number | undefined {
   return typeof fact === "object" ? (fact.count ?? fact.values?.length) : undefined;
 }
 
-/** 走っているか、まだ付いていないチェックなら、人が動かなくても満たしうる */
-function unmetNow(name: string, expected: string, facts: Facts): Outcome {
-  const has = (attribute: string) => {
-    const fact = facts.get(attribute);
-    return typeof fact === "object" && fact.values?.includes(expected) === true;
-  };
-  const waits = name.startsWith("check-") && (has("check-pending") || !has("check"));
-  return waits ? "waiting" : "unmet";
+/** 満たしていない条件を、人が動かなくても、走っているチェックが終われば満たしうるか */
+function waits({ negated, counted, name, operator, expected }: Test, facts: Facts): boolean {
+  if (!name.startsWith("check-")) return false;
+  const running = valuesOf(facts.get("check-pending")) ?? [];
+  // 1 つのチェックを名前で指していなければ、どれかが走っている間は待つ
+  if (counted || operator !== "=") return running.length > 0;
+  // 否定が満たせないのは、そのチェックが今その結果だから。走っている結果だけが、ひとりでに変わる
+  if (negated) return name === "check-pending";
+  return running.includes(expected) || valuesOf(facts.get("check"))?.includes(expected) !== true;
 }
 
 /** undefined は判定できない */
@@ -125,9 +147,12 @@ function texts(values: readonly string[], operator: string, expected: string): b
   return pattern && values.some((v) => pattern.test(v));
 }
 
-/** 引用符・`{{ author }}` の置き換え・チームの名前（`@org/team`）は読まない。チェックの `@<App>/<名前>` は値そのもの */
-const literal = (expected: string, name: string): boolean =>
-  !/^["']|\{\{/u.test(expected) && (name.startsWith("check") || !expected.startsWith("@"));
+/** 引用符・`{{ author }}` の置き換え・チームの名前（`@org/team`）は読まない。チェックの `@` は `@<App>/<名前>` の形だけ */
+function literal(expected: string, name: string): boolean {
+  if (/^["']|\{\{/u.test(expected)) return false;
+  if (!expected.startsWith("@")) return true;
+  return name.startsWith("check") && /^@[^/]+\/./u.test(expected);
+}
 
 function numbers(actual: number, operator: string, raw: string): boolean | undefined {
   if (!/^-?\d+$/u.test(raw)) return undefined;
