@@ -25,6 +25,9 @@
    1. 前の環境の `WORKER_VAR_DIRECTOR_MODE` を `shadow` にして、`only` に前の環境を入れて配ります（新しい回を起動しなくなる）。台帳のリポジトリは行の `mode` で動くので、前の D1 の行も `shadow` にします。
    2. 前の Worker の `GET /state` で、動いている回が無くなるのを待ちます。
    3. Routine の環境の `FACTORY_WORKER_URL`・`FACTORY_SIGNAL_URL`・`OTEL_EXPORTER_OTLP_ENDPOINT` と、ネットワークの許可のホストを、新しい Worker に向けます。手順の 2 で新しく作った鍵があれば、[live.md](live.md) の「値の対応」にある Routine の側の値も替えます。Slack を使っていれば、App の Request URL も替えます（[slack.md](slack.md)）。
+      - **人と進めるセッションの環境も替えます。** [setup.md](setup.md) の「人と進めるセッションを、自動の回とそろえる」をしていなければ飛ばせます。クラウドの環境（同じ節の 2）と手元の Claude Code（同じ節の 4）に置いた、Worker の URL の入った値を、新しい Worker に向けます。クラウドの環境では、ネットワークの許可のホストと、ネットワークの秘密の値 `X-Factory-Pull-Key` のホストも替えます。
+      - その環境にフックの知らせの値も置いていれば（[setup.md](setup.md) の「フックの知らせを有効にする」）、その送り先も替えます。
+      - 手順の 2 で新しく作った鍵があれば、これらの環境に置いた同じ鍵の値も替えます（置き場所は、上の [setup.md](setup.md) の 2 つの節。`SESSION_PULL_KEY` は [live.md](live.md) の「値の対応」に無い）。
    4. 前の Worker を止めます。前の Worker は、Webhook を外しても、`WORKER_VAR_DIRECTOR_MODE` を `shadow` や `paused` にしても、毎時の Cron の突き合わせを続けます（台帳のリポジトリだけは、行の `mode` を `paused` にすると回らない）。どちらかを選びます。
       - **`paused` にする**: 前の環境の `WORKER_VAR_DIRECTOR_MODE` を `paused` にして配り、台帳の行の `mode` も `paused` にします。前の Worker に向いたままの Routine が残っていても、回を取れません。下の「戻す」を使えます。
       - **消す**: 毎時の Cron も止まります。先に前の環境の名前を `DEPLOY_ENVIRONMENTS` から外します（残すと、次の版の配りで作り直される）。消すと、下の「戻す」は使えません。
