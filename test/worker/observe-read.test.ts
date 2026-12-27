@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { readObserved } from "../../src/github/observe.ts";
 import { fetchWriter } from "../../src/github/writer.ts";
 import { MERGIFY } from "../../src/repository/core/merge-queue.ts";
-import { DEFAULT_NAMING } from "../../src/repository/core/naming.ts";
+import { DEFAULT_NAMING, parseNaming } from "../../src/repository/core/naming.ts";
 import { FAKE_REPOSITORY, FakeGithub } from "./support/fake-github.ts";
 
 const ENV = { GITHUB_READ_TOKEN: "read-token", GITHUB_REPOSITORY: FAKE_REPOSITORY };
@@ -100,6 +100,105 @@ describe("オーケストレーターの見直しの読み（readObserved）", (
       detail: `GitHub の API が 500 を返しました（${kind}）`,
       observed: null,
     });
+  });
+});
+
+/** 呼ばれた道から、リポジトリまでを除いたもの（呼ばれた順） */
+const paths = (g: FakeGithub) =>
+  g.calls.map((c) => c.path.replace(`/repos/${FAKE_REPOSITORY}`, ""));
+
+/** PR の一覧を `head=` で絞って読んだブランチ（読んだ順） */
+const headsRead = (g: FakeGithub) =>
+  g.queries
+    .filter((q) => q.path.endsWith("/pulls"))
+    .map((q) => new URLSearchParams(q.query).get("head"));
+
+/** 権限を聞くことになる人（author_association で数えない）の、頭の commit への「変更を求める」 */
+const outsiderReview = (login: string) => ({
+  state: "CHANGES_REQUESTED",
+  commit_id: SHA,
+  submitted_at: "2026-12-16T00:00:00Z",
+  author_association: "NONE",
+  user: { login },
+});
+
+describe("オーケストレーターの見直しが読むブランチ", () => {
+  // 既定の形（claude/issue-<番号>）は、設定に書かなくても読む
+  const byLogin = parseNaming({ ISSUE_BRANCH: "{login}/issue-{issue}" }).naming;
+
+  it("{login} を含む形は、回の持ち主・担当者・知っているブランチから作り、重ねずに読む", async () => {
+    const g = new FakeGithub({ [ISSUE]: [] });
+    g.issueAssignees.set(ISSUE, ["dev-b", "dev-a"]);
+    const read = await readObserved(ENV, ISSUE, byLogin, g.fetch, {
+      logins: ["dev-a"],
+      knownRefs: [`dev-c/issue-${ISSUE}-r2`, `dev-b/issue-${ISSUE}`, "dev-c/issue-999"],
+    });
+    expect(headsRead(g)).toEqual([
+      `owner:dev-a/issue-${ISSUE}`,
+      `owner:dev-b/issue-${ISSUE}`,
+      `owner:claude/issue-${ISSUE}`,
+      `owner:dev-c/issue-${ISSUE}-r2`,
+    ]);
+    expect(read).toMatchObject({ outcome: "ok", calls: 5 });
+  });
+
+  it("{login} を含む形で、人が分からなければ、{login} を含まない形だけを読む", async () => {
+    const g = new FakeGithub({ [ISSUE]: [] });
+    const read = await readObserved(ENV, ISSUE, byLogin, g.fetch);
+    expect(headsRead(g)).toEqual([`owner:claude/issue-${ISSUE}`]);
+    expect(read).toMatchObject({ outcome: "ok", calls: 2, observed: { pull: null } });
+  });
+});
+
+describe("オーケストレーターの見直しが、PR のチェックとレビューを読むとき", () => {
+  it.each([
+    ["PR が無い", null],
+    ["PR がマージされた", "2026-12-16T00:00:00Z"],
+  ])("%s ときは読まず、レビューした人の権限も聞かない", async (_name, mergedAt) => {
+    const g = passedPull();
+    g.reviews.set(PULL, [outsiderReview("someone")]);
+    if (mergedAt === null) g.pulls.length = 0;
+    else Object.assign(g.pulls[0] ?? {}, { state: "closed", mergedAt });
+    const isWriter = vi.fn(() => Promise.resolve({ writer: true, asked: true }));
+    const read = await readObserved(ENV, ISSUE, DEFAULT_NAMING, g.fetch, { isWriter });
+    expect(paths(g)).toEqual([`/issues/${ISSUE}`, "/pulls"]);
+    expect(isWriter).not.toHaveBeenCalled();
+    expect(read).toMatchObject({ outcome: "ok", calls: 2 });
+  });
+
+  it("チェック → レビュー → レビューした人の権限 → 衝突の順に読み、実際に聞いた権限だけを、途中で失敗しても数える", async () => {
+    const g = passedPull();
+    g.reviews.set(PULL, [outsiderReview("asked"), outsiderReview("remembered")]);
+    const isWriter = (login: string) => {
+      g.calls.push({ method: "ASK", path: login });
+      return Promise.resolve({ writer: false, asked: login === "asked" });
+    };
+    const conflict = `/pulls/${PULL}`;
+    const read = await readObserved(
+      ENV,
+      ISSUE,
+      DEFAULT_NAMING,
+      answering(
+        g,
+        (p) => p.endsWith(conflict),
+        () => {
+          g.calls.push({ method: "GET", path: conflict });
+          return Promise.resolve(Response.json({ message: "boom" }, { status: 500 }));
+        },
+      ),
+      { isWriter },
+    );
+    expect(paths(g)).toEqual([
+      `/issues/${ISSUE}`,
+      "/pulls",
+      `/commits/${SHA}/check-runs`,
+      `/pulls/${PULL}/reviews`,
+      "asked",
+      "remembered",
+      conflict,
+    ]);
+    // GitHub への要求 5 回と、聞いた権限 1 回
+    expect(read).toMatchObject({ outcome: "failed", calls: 6, observed: null });
   });
 });
 
