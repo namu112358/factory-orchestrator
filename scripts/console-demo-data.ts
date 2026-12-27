@@ -39,6 +39,13 @@ const labelRun = (issue: number, result: string, labels: string): Row => [
   AT + issue * 60_000,
 ];
 
+const instructions = (text: string, day: number): Row => [
+  `INSERT INTO label_instructions (repository, instructions, changed_by, changed_at)
+   VALUES ('acme/app', ?, 'demo-user', ?)`,
+  text,
+  AT + day * DAY,
+];
+
 const modeChange = (from: string, to: string, day: number): Row => [
   `INSERT INTO repository_mode_changes (repository, from_mode, to_mode, changed_by, changed_at)
    VALUES ('acme/app', ?, ?, 'demo-user', ?)`,
@@ -165,6 +172,11 @@ export const demoRows = (key: { keyId: string; publicJwk: string }, now: number)
      VALUES ('demo-label', 'issues', 'labeled', 21, 'risk:low', 'pullfrog[bot]', ?, 'acme/app')`,
     AT,
   ],
+  instructions("決済に触る Issue は、手間を 1 つ重くする。", 0),
+  instructions(
+    "決済に触る Issue は、文書だけの変更でも risk:severe にする。\n問い合わせから作った Issue は priority:p1 にする。",
+    1,
+  ),
   labelRun(12, "written", "risk:low,effort:s"),
   labelRun(13, "recorded", "risk:high,effort:l"),
 ];

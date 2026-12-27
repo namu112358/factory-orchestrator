@@ -2,10 +2,11 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 
 import { ErrorNote, QueryErrorNote } from "@/components/error-note";
+import { LabelModelSelect } from "@/components/label-model-select";
 import { LabelWriteDialog } from "@/components/label-write-dialog";
 import { PullfrogNote } from "@/components/pullfrog-note";
 import { RepositoryHeading } from "@/components/repository-heading";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { SettingsCard } from "@/components/settings-card";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 
 import { type LabelWrite, type LabelWrites, labelWritesQuery, saveLabelWrite } from "../lib/api.ts";
@@ -25,29 +26,20 @@ export function LabelWriteCard({ account }: Readonly<{ account: string }>) {
   const { data, error } = useQuery(labelWritesQuery(account));
   if (data === undefined) return <QueryErrorNote error={error} />;
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>
-          <h2>GitHub にラベルを付けるか</h2>
-        </CardTitle>
-        <CardDescription>
-          「GitHub
-          に付ける」を推奨します。「記録だけ」では、選んだラベルを下の一覧に残すだけで、GitHub
-          には付けません。切り替えられるのは、管理する人だけです。次に作られる Issue から効きます。
-        </CardDescription>
-      </CardHeader>
-      <CardContent>
-        <QueryErrorNote error={error} />
-        {data.repositories.length === 0 && <p>見ているリポジトリがありません。</p>}
-        <ul>
-          {data.repositories.map((repository) => (
-            <li key={repository.repository} className="grid gap-3 py-4 not-first:border-t">
-              <Repository account={account} repository={repository} canSwitch={data.admin} />
-            </li>
-          ))}
-        </ul>
-      </CardContent>
-    </Card>
+    <SettingsCard
+      title="GitHub にラベルを付けるか"
+      description="「GitHub に付ける」を推奨します。「記録だけ」では、選んだラベルを下の一覧に残すだけで、GitHub には付けません。切り替えられるのは、管理する人だけです。次に作られる Issue から効きます。"
+      error={error}
+    >
+      {data.repositories.length === 0 && <p>見ているリポジトリがありません。</p>}
+      <ul>
+        {data.repositories.map((repository) => (
+          <li key={repository.repository} className="grid gap-3 py-4 not-first:border-t">
+            <Repository account={account} repository={repository} canSwitch={data.admin} />
+          </li>
+        ))}
+      </ul>
+    </SettingsCard>
   );
 }
 
@@ -70,6 +62,7 @@ function Repository({ account, repository, canSwitch }: RowProps) {
       {write === true && mode !== "live" && (
         <p className="text-sm">動かし方が「動かす」でないので、今は GitHub に付きません。</p>
       )}
+      <LabelModelSelect account={account} repository={repository} canChange={canSwitch} />
       {at !== null && (
         <p className="text-xs text-muted-foreground">
           {formatTime(at)}　{by}

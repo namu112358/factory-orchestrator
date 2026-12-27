@@ -32,7 +32,7 @@ const answered = (over: Record<string, unknown> = {}): Response =>
     id: "msg_test",
     type: "message",
     role: "assistant",
-    model: "claude-opus-5-6",
+    model: "claude-sonnet-5-6",
     content: [{ type: "text", text: JSON.stringify(CHOSEN) }],
     stop_reason: "end_turn",
     usage: { input_tokens: 1200, output_tokens: 80 },
@@ -148,7 +148,7 @@ describe("Issue のラベル付け", () => {
     expect(await run(w)).toEqual(DONE);
     const [asked] = w.asked();
     expect(asked?.headers.get("authorization")).toBe(`Bearer ${API_KEY}`);
-    expect(asked?.body).toMatchObject({ model: "claude-opus-5-6", fallbacks: "default" });
+    expect(asked?.body).toMatchObject({ model: "claude-sonnet-5-6", fallbacks: "default" });
     expect(asked?.body.tools, "道具は渡さない").toBeUndefined();
     expect(asked?.body.system).toContain("risk:critical");
     expect(JSON.parse(asked?.body.messages[0].content)).toMatchObject({ title: "題", body: BODY });
@@ -159,7 +159,7 @@ describe("Issue のラベル付け", () => {
       result: "written",
       labels: LABELS.join(","),
       added: LABELS.join(","),
-      model: "claude-opus-5-6",
+      model: "claude-sonnet-5-6",
       calls: 1,
       input_tokens: 1200,
       output_tokens: 80,
@@ -167,6 +167,23 @@ describe("Issue のラベル付け", () => {
     });
     expect(JSON.stringify(saved)).not.toContain(BODY);
     expect(JSON.stringify(saved)).not.toContain(API_KEY);
+  });
+
+  it("管理画面で足した指示を、共通の基準の後に渡す。ほかのリポジトリの指示は渡さない", async () => {
+    await env.DB.exec(
+      "INSERT INTO label_instructions (repository, instructions, changed_by, changed_at) VALUES ('acme/app', '前の指示', 'boss', 0), ('acme/app', '決済は重く見る', 'boss', 1), ('acme/two', '別の指示', 'boss', 2)",
+    );
+    try {
+      const w = world();
+      await run(w);
+      const system = String(w.asked()[0]?.body.system);
+      expect(system).toMatch(
+        /risk:critical[\s\S]*追加の指示[\s\S]*決済は重く見る[\s\S]*<\/criteria>/u,
+      );
+      expect(system).not.toMatch(/前の指示|別の指示/u);
+    } finally {
+      await env.DB.exec("DELETE FROM label_instructions");
+    }
   });
 
   it("聞いている間に人が付けた種類は変えず、無い種類だけに付ける", async () => {
@@ -326,7 +343,7 @@ describe("Claude API の答えと誤り", () => {
       { type: "text", text: '{"risk":' },
       {
         type: "fallback",
-        from: { model: "claude-opus-5-6" },
+        from: { model: "claude-sonnet-5-6" },
         to: { model: "claude-opus-4-8" },
         trigger: { type: "refusal" },
       },
