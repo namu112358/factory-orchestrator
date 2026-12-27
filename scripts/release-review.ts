@@ -57,7 +57,7 @@ const guardPart = (rows: readonly Row[]): string =>
   `### 守りを弱める・権限や払うお金を増やす変更（${rows.length} 件）\n\n${table(rows)}`;
 
 const hiddenPart = (rows: readonly Row[]): string =>
-  folded(`見えないがリスクが高い変更（${rows.length} 件）`, table(rows));
+  folded(`リスクが高い変更（${rows.length} 件）`, table(rows));
 
 const unknownPart = (pulls: readonly Merged[]): string =>
   folded(
@@ -79,7 +79,7 @@ export const reviewComment = (pulls: readonly Merged[], direct = 0): string => {
     `${MARKER}\n## 配る前に見る変更`,
     bigPart(of("大きい")),
     ...ifAny(of("守りを弱める"), guardPart),
-    ...ifAny(of("見えないがリスクが高い"), hiddenPart),
+    ...ifAny(of("リスクが高い"), hiddenPart),
     ...ifAny(unknown, unknownPart),
     `ほかに、小さい変更が ${of("小さい").length} 件、動きの変わらない変更が ${of("変わらない").length} 件あります。`,
     ...(direct === 0

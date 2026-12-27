@@ -154,7 +154,7 @@ function humanWait(issue: SnapshotIssue): Standing {
 }
 
 /**
- * 控えには PR の中身が無いので、Mergify が進めるか、人の Approve（CODEOWNERS のパス・区分「守りを弱める」）かマージ（Mergify を使わない
+ * 控えには PR の中身が無いので、Mergify が進めるか、人の Approve（CODEOWNERS のパス・人を待つ区分）かマージ（Mergify を使わない
  * リポジトリ）が要るかを見分けられない。見落とすと止まったままなので、人の番に寄せる
  */
 function approveWait(issue: SnapshotIssue): Standing {

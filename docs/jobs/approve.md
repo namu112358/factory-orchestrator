@@ -7,7 +7,7 @@
 次のどれかに当たる PR だけです。当たらなければ、何も作らず、本文にも書きません（承認の要らない PR に、読むものを増やさない）。
 
 - 変えたファイルが、土台のブランチの `CODEOWNERS`（`.github/`・一番上・`docs/` の順に探し、最初に見つかったもの）で、持ち主のいるパスに当たる。
-- 区分が「守りを弱める」か、区分を自分で決めた（[classify.md](classify.md) の「流れ」の 4）。サブエージェントに頼む前には分からないので、頼みの文に「区分が「守りを弱める」になったら、これも作る」と添えます。
+- `.github/workflows/change-class.yml` があり、区分が、リポジトリの止め方で待つもの（[classify.md](classify.md)）か、区分を自分で決めた（[classify.md](classify.md) の「流れ」の 4）。サブエージェントに頼む前には分からないので、頼みの文に「区分が、待つものになったら、これも作る」と添えます。
 - 土台のブランチの決まりが、人の承認を求めている。`gh api "repos/{owner}/{repo}/rules/branches/<base>" --jq '[.[] | select(.type == "pull_request") | .parameters.required_approving_review_count] | max // 0'` が 1 以上。
 
 読めなかったものは、当たらないとします。
