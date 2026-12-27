@@ -315,7 +315,7 @@ export class AccessExpired extends Unreachable {
 
 export const isUnreachable = (error: Error | null): boolean => error instanceof Unreachable;
 
-type Send = { method: "PUT" | "POST" | "DELETE"; body: unknown };
+type Send = { method: "PUT" | "POST" | "PATCH" | "DELETE"; body: unknown };
 
 async function request(path: string, send?: Send): Promise<unknown> {
   // Access の期限が切れると、別のドメインへの転送が返る。追うと通信の失敗と区別できなくなる。この API は転送を返さない
@@ -412,6 +412,14 @@ export type NewPort = {
 
 export const savePort = (account: string, body: NewPort): Promise<unknown> =>
   request(accountPath(account, "ports"), { method: "PUT", body });
+
+export const renamePort = (account: string, port: Port, label: string): Promise<unknown> => {
+  const { repository, kind, slot } = port;
+  return request(accountPath(account, "ports"), {
+    method: "PATCH",
+    body: { repository, kind, slot, label },
+  });
+};
 
 export const removePort = (account: string, port: Port): Promise<unknown> => {
   const { login, repository, kind, slot } = port;
