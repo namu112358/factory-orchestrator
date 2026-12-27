@@ -65,7 +65,8 @@ const plain = (s: string): string =>
     .replaceAll(/[\\`*_[\]<>|~]/gu, String.raw`\$&`)
     .replaceAll("&", "&amp;")
     .replaceAll("@", "@\u200B")
-    .replaceAll("://", ":\u200B//");
+    .replaceAll("://", ":\u200B//")
+    .replaceAll(/www\./giu, "$&\u200B");
 
 type Row = Merged & { reason: string };
 
@@ -119,12 +120,29 @@ export const reviewComment = (pulls: readonly Merged[], direct = 0): string => {
   ].join("\n\n")}\n`;
 };
 
-type Api = <T>(path: string, init?: { method: string; body: unknown }) => Promise<T>;
+type Path = readonly (string | number)[];
+type Api = <T>(
+  path: Path,
+  query?: Record<string, string>,
+  init?: { method: string; body: unknown },
+) => Promise<T>;
+
+/** 環境と GitHub の答えから来る値で、送り先の道を変えさせない */
+const urlOf = (path: Path, query: Record<string, string>): string => {
+  const encoded = path.map((part) => encodeURIComponent(part)).join("/");
+  const url = new URL(`https://api.github.com/repos/${encoded}`);
+  url.search = new URLSearchParams(query).toString();
+  return url.href;
+};
 
 const api =
   (token: string, fetcher: typeof fetch): Api =>
-  async <T>(path: string, init?: { method: string; body: unknown }): Promise<T> => {
-    const response = await fetcher(`https://api.github.com/${path}`, {
+  async <T>(
+    path: Path,
+    query: Record<string, string> = {},
+    init?: { method: string; body: unknown },
+  ): Promise<T> => {
+    const response = await fetcher(urlOf(path, query), {
       method: init?.method ?? "GET",
       headers: {
         Accept: "application/vnd.github+json",
@@ -133,16 +151,17 @@ const api =
       },
       ...(init === undefined ? {} : { body: JSON.stringify(init.body) }),
     });
-    if (!response.ok) throw new Error(`${init?.method ?? "GET"} ${path}: HTTP ${response.status}`);
+    if (!response.ok)
+      throw new Error(`${init?.method ?? "GET"} ${path.join("/")}: HTTP ${response.status}`);
     return (await response.json()) as T;
   };
 
 const PAGE = 100;
 
-const allPages = async <T>(read: (page: number) => Promise<T[]>): Promise<T[]> => {
+const allPages = async <T>(read: (query: Record<string, string>) => Promise<T[]>): Promise<T[]> => {
   const out: T[] = [];
   for (let page = 1; ; page += 1) {
-    const items = await read(page);
+    const items = await read({ per_page: String(PAGE), page: String(page) });
     out.push(...items);
     if (items.length < PAGE) return out;
   }
@@ -152,6 +171,13 @@ type Pull = Omit<Merged, "body"> & { body: string | null };
 type VersionPull = { number: number; head: { ref: string }; user: { login: string } };
 type Comment = { id: number; body?: string; user: { login: string } | null };
 
+const repoPath = (repository: string): string[] => {
+  if (!/^[\w.-]+\/[\w.-]+$/u.test(repository)) {
+    throw new Error("GITHUB_REPOSITORY は owner/repo の形にする");
+  }
+  return repository.split("/");
+};
+
 /** 版の PR が開いていなければ何もしない（版を出した直後の push など） */
 export const writeReview = async (
   repository: string,
@@ -159,43 +185,41 @@ export const writeReview = async (
   fetcher: typeof fetch,
 ): Promise<string> => {
   const call = api(token, fetcher);
-  const repo = `repos/${repository}`;
-  const open = await allPages((page) =>
-    call<VersionPull[]>(`${repo}/pulls?state=open&base=main&per_page=${PAGE}&page=${page}`),
+  const repo = repoPath(repository);
+  const open = await allPages((paging) =>
+    call<VersionPull[]>([...repo, "pulls"], { state: "open", base: "main", ...paging }),
   );
   const version = open.find(
     (p) => p.head.ref.startsWith("release-please--") && p.user.login === AUTHOR,
   );
   if (version === undefined) return "版の PR が無い";
 
-  const { tag_name: tag } = await call<{ tag_name: string }>(`${repo}/releases/latest`);
-  const commits = await allPages(async (page) => {
-    const range = `${encodeURIComponent(tag)}...main`;
+  const { tag_name: tag } = await call<{ tag_name: string }>([...repo, "releases", "latest"]);
+  const commits = await allPages(async (paging) => {
     const found = await call<{ commits: { sha: string; commit: { message: string } }[] }>(
-      `${repo}/compare/${range}?per_page=${PAGE}&page=${page}`,
+      [...repo, "compare", `${tag}...main`],
+      paging,
     );
     return found.commits;
   });
   const pulls: Merged[] = [];
   const messages = commits.map((c) => c.commit.message);
   for (const number of pullNumbers(messages)) {
-    const { title, body } = await call<Pull>(`${repo}/pulls/${number}`);
+    const { title, body } = await call<Pull>([...repo, "pulls", number]);
     pulls.push({ number, title, body: body ?? "" });
   }
 
-  const comments = await allPages((page) =>
-    call<Comment[]>(`${repo}/issues/${version.number}/comments?per_page=${PAGE}&page=${page}`),
-  );
+  const thread = [...repo, "issues", version.number, "comments"];
+  const comments = await allPages((paging) => call<Comment[]>(thread, paging));
   const mine = comments.find((c) => c.user?.login === AUTHOR && c.body?.startsWith(MARKER));
   const direct = messages.filter((m) => pullNumbers([m]).length === 0).length;
   // 書き直しが落ちて前の一覧が残ったときに、古いと分かるようにする
   const upTo = commits.at(-1)?.sha.slice(0, 7);
-  const body = {
-    body: `${reviewComment(pulls, direct)}\n${upTo === undefined ? "前の版からの変更はありません。" : `${upTo} までの一覧です。`}\n`,
-  };
+  const range = upTo === undefined ? "前の版からの変更はありません。" : `${upTo} までの一覧です。`;
+  const body = { body: `${reviewComment(pulls, direct)}\n${range}\n` };
   await (mine === undefined
-    ? call(`${repo}/issues/${version.number}/comments`, { method: "POST", body })
-    : call(`${repo}/issues/comments/${mine.id}`, { method: "PATCH", body }));
+    ? call(thread, {}, { method: "POST", body })
+    : call([...repo, "issues", "comments", mine.id], {}, { method: "PATCH", body }));
   return `#${version.number} に ${pulls.length} 件の PR から書いた`;
 };
 
@@ -205,7 +229,8 @@ if (process.argv[1] !== undefined && resolve(process.argv[1]) === import.meta.fi
     if (!repository || !token) throw new Error("GITHUB_REPOSITORY と GH_TOKEN が要る");
     console.log(await writeReview(repository, token, fetch));
   } catch (error) {
-    console.error(error instanceof Error ? error.message : error);
+    // 改行を残すと、GitHub の答えの値で、ログに別の行（Actions のコマンド）を作れる
+    console.error(String(error).replaceAll(/[\r\n]/gu, " "));
     process.exitCode = 1;
   }
 }

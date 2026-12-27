@@ -85,12 +85,12 @@ describe("reviewComment", () => {
     const text = reviewComment([
       {
         number: 1,
-        title: "a | b",
+        title: "a | b www.example.com",
         body: "区分: 大きい — @someone &#64;someone <img src=x> [x](https://example.com)",
       },
     ]);
     assert.ok(text.includes(String.raw`a \| b`));
-    assert.doesNotMatch(text, /@someone|&#64;|[^\\]<img|[^\\]\[x|https:\/\//u);
+    assert.doesNotMatch(text, /@someone|&#64;|[^\\]<img|[^\\]\[x|https:\/\/|www\.example/u);
   });
 });
 
@@ -171,6 +171,16 @@ describe("writeReview", () => {
     const { sent, fetcher } = github({ "/pulls?state=open": [] });
     await writeReview("o/r", "t", fetcher);
     assert.deepEqual(sent, []);
+  });
+
+  it("リポジトリの名前と GitHub の答えの値で、送り先の道を変えさせない", async () => {
+    const { sent, fetcher } = github({
+      "/releases/latest": { tag_name: "../../x?y" },
+      "/compare/..%2F..%2Fx%3Fy...main": { commits: [] },
+    });
+    await writeReview("o/r", "t", fetcher);
+    assert.equal(sent.length, 1);
+    await assert.rejects(writeReview("o/r/../x", "t", fetcher), /owner\/repo の形/u);
   });
 
   it("読めなければ失敗にする（一部だけの一覧を書かない）", async () => {
