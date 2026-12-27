@@ -112,7 +112,7 @@ Worker が外に見せる口（道）と、オーケストレーターから外�
 
 `"live"` のときの「ラベルを写す」は、写しのキュー（`routines-metrics-github-sync`）に `{ "issue": 7, "add": [...], "remove": [...], "seq": 3 }` を入れます。受け手（`handleGithubSyncBatch`）は、GitHub の REST API で外してから付けます（`DELETE /repos/{owner}/{repo}/issues/{n}/labels/{name}` → `POST /repos/{owner}/{repo}/issues/{n}/labels`）。
 
-- 写しは、見直しで決めた今の姿との差分です（`src/director/core/label-of.ts` の `writesOf`）。オーケストレーターが書くのは `state:working` と `state:needs-*` だけで、人の入力（`next:*`）は、決まった場面のほかは書きません（[docs/design/director.md](director.md) の「状態の名前とラベル・ステータス」）。付けるのが先、外すのが後です（Issue #66）。外すのは、付けた後の答え（POST が返すラベルの一覧）でまだ付いているものだけです。付けるものが無い写しは、先に `GET /repos/{owner}/{repo}/issues/{n}/labels` で付いているラベルを読み、まだ付いているものだけを外します。
+- 写しは、見直しで決めた今の姿との差分です（`src/director/core/label-of.ts` の `writesOf`）。オーケストレーターが書くのは `state:working` と `state:needs-*` だけで、人の入力（`next:*`）は、決まった場面のほかは書きません（[docs/design/director.md](director.md) の「状態の名前とラベル」）。付けるのが先、外すのが後です（Issue #66）。外すのは、付けた後の答え（POST が返すラベルの一覧）でまだ付いているものだけです。付けるものが無い写しは、先に `GET /repos/{owner}/{repo}/issues/{n}/labels` で付いているラベルを読み、まだ付いているものだけを外します。
 - `seq` は、オーケストレーターが Issue ごとに付ける写しの番号です。受け手は書く前にオーケストレーターに聞き（`beginLabel`）、もっと新しい写しがある・もう書いた写しは捨てます。同じ Issue の別の写しを書いている間（3 分）は、後で受け直します。書き終えたら（書けなくても）オーケストレーターに知らせます（`endLabel`）。5xx で遅れた古い写しが、新しい写しの後に GitHub を上書きすることはありません。書き終えないまま 10 分過ぎた写しは、次の見直しで送り直します。
 
 - 外すときの 404（もう付いていない）は成功に数え、付けるのは付いていても同じ結果なので、同じ写しを 2 回受けても結果は同じです。
