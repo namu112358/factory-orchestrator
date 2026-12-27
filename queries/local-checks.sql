@@ -1,4 +1,4 @@
--- push の前の検査に、手元で何分かかっているか（週と検査ごと。local_checks。migrations/0051_local_checks.sql）
+-- push の前の検査に、手元で何分かかっているか（週と検査ごと。local_checks。migrations/0052_local_checks.sql）
 --
 -- 何が分かるか:
 --   検査を毎回流す時間の合計と、そのうち何回が push を止めたか。検査を足す・外すときに、突き返しが減った分と比べる。
