@@ -13,7 +13,7 @@ const people = (o: Partial<PullPeople> = {}): PullPeople => ({
   author: BOT,
   assignees: [],
   requested: [],
-  weaker: false,
+  guarded: false,
   ...o,
 });
 
@@ -28,16 +28,20 @@ describe("PR の答えの人の欄（pullPeople）", () => {
       author: BOT,
       assignees: ["maintainer"],
       requested: ["someone"],
-      weaker: false,
+      guarded: false,
     });
     assert.deepEqual(pullPeople({}), {
       author: null,
       assignees: [],
       requested: [],
-      weaker: false,
+      guarded: false,
     });
     assert.equal(pullPeople(null), null);
-    assert.equal(pullPeople({ body: "区分: 守りを弱める — 検査を外す" })?.weaker, true);
+    const guarded = (text: string) => pullPeople({ body: text })?.guarded;
+    assert.equal(guarded("区分: 守りを弱める — 検査を外す"), true);
+    assert.equal(guarded("区分:"), true, "ひな形のまま");
+    assert.equal(guarded("区分: 小さい — 文言"), false);
+    assert.equal(guarded("Fix a typo"), false, "区分を書かないリポジトリ");
   });
 });
 
@@ -57,8 +61,8 @@ describe("担当者とレビューの頼み方（peopleStep）", () => {
     assert.deepEqual(peopleStep({}, people()), { assign: null, review: null });
   });
 
-  it("危険度が低くても、本文の区分が「守りを弱める」なら、レビューを頼む", () => {
-    assert.deepEqual(peopleStep({ owner: "someone", review: false }, people({ weaker: true })), {
+  it("危険度が低くても、本文の区分で Approve を待つなら、レビューを頼む", () => {
+    assert.deepEqual(peopleStep({ owner: "someone", review: false }, people({ guarded: true })), {
       assign: "someone",
       review: { kind: "request", login: "someone" },
     });

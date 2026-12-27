@@ -54,7 +54,13 @@ describe("approvalReason", () => {
   });
 
   it("区分が無い・ひな形のまま・表に無い名前・「守りを弱める」なら、待たせる", () => {
-    const bodies = ["", read(".github/pull_request_template.md"), "区分: 軽い — 理由", weaker];
+    const bodies = [
+      "",
+      read(".github/pull_request_template.md"),
+      "区分: 軽い — 理由",
+      `${small}\n区分: 守りを弱くする`,
+      weaker,
+    ];
     for (const body of bodies) assert.ok(approvalReason(body, []), body);
   });
 

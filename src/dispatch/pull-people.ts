@@ -28,7 +28,7 @@ type Row = {
 };
 
 /**
- * AI が作った PR に回の持ち主を担当者として足し、危険度の高い Issue か、守りを弱める PR ならレビューを頼む（core/pull-people.ts の peopleStep）。
+ * AI が作った PR に回の持ち主を担当者として足し、危険度の高い Issue か、区分で Approve を待つ PR ならレビューを頼む（core/pull-people.ts の peopleStep）。
  * pull は、さっき読んだ PR の答え。結果は D1 の pull_people_writes に残す。一時的な失敗があれば、受け直す遅れ（秒）を返す
  * （受け直しても、もう付いている担当者・頼んであるレビューは頼み直さない）
  */

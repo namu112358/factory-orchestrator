@@ -37,7 +37,7 @@ const visibleLines = (body: string): string[] => {
   });
 };
 
-/** 行が 2 つ以上あれば重いほう。無い・表に無い名前なら undefined */
+/** 行が 2 つ以上あれば重いほう。無いか、表に無い名前だけなら undefined */
 export const classificationOf = (body: string): Classified | undefined => {
   const found = visibleLines(body).flatMap((line) => {
     const [name, ...reason] = (/^区分[:：](.*)$/u.exec(line)?.[1] ?? "").split("—");
@@ -57,8 +57,16 @@ export const saysWeaker = (body: string): boolean =>
 /** classify.md の「流れ」の 4 で、サブエージェントを呼べなかったときに付ける前置き */
 const saysSelfDecided = (body: string): boolean => /書いた\s*AI\s*が決めた/u.test(body);
 
+/** 表に無い名前の区分の行があるか（書いていないひな形の行は数えない） */
+const hasUnknownKind = (body: string): boolean =>
+  visibleLines(body).some((line) => {
+    const name = /^区分[:：](.*)$/u.exec(line)?.[1]?.split("—")[0]?.trim() ?? "";
+    return name !== "" && !KINDS.some((kind) => kind === name);
+  });
+
 const bodyReason = (body: string): string | undefined => {
-  if (classificationOf(body) === undefined) return "本文に、区分の行が無いか、読めない";
+  if (classificationOf(body) === undefined || hasUnknownKind(body))
+    return "本文に、区分の行が無いか、読めない";
   if (saysWeaker(body)) return "区分が「守りを弱める」";
   return saysSelfDecided(body) ? "区分を、この変更を書いた AI が自分で決めている" : undefined;
 };

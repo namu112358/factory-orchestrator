@@ -1,10 +1,10 @@
 /**
  * AI が作った PR の担当者とレビュアー。担当者は回の持ち主（runOwner）を足すだけで、人が付けた担当者は外さない。
- * レビューは、危険度の高い Issue の PR と、本文の区分が「守りを弱める」の PR だけ、回の持ち主に頼む（人の Approve を待つことに、
+ * レビューは、危険度の高い Issue の PR と、本文の区分で人の Approve を待つ PR だけ、回の持ち主に頼む（人の Approve を待つことに、
  * 誰も気付かないまま止まらないように。CODEOWNERS に当たる PR は、Ready のときに GitHub が Code Owners に頼む）。
  * GitHub は PR の作者その人にはレビューを頼ませない（422）ので、作者と同じなら頼まない。
  */
-import { saysWeaker } from "../../flow/core/change-class.ts";
+import { approvalReason } from "../../flow/core/change-class.ts";
 import { listed } from "../../flow/core/person.ts";
 import { record } from "../../flow/core/schema.ts";
 import { nested, read as readShape, rows, text } from "../../github/core/schema.ts";
@@ -14,8 +14,8 @@ export type PullPeople = {
   author: string | null;
   assignees: readonly string[];
   requested: readonly string[];
-  /** 本文の区分が「守りを弱める」 */
-  weaker: boolean;
+  /** 本文の区分だけで、人の Approve を待つと分かる（区分を書かないリポジトリの PR は false） */
+  guarded: boolean;
 };
 
 const person = nested({ login: text });
@@ -30,6 +30,9 @@ const peopleShape = record({
 const logins = (list: readonly ({ login: string | null } | null)[]): string[] =>
   list.flatMap((p) => (p?.login ? [p.login] : []));
 
+const awaitsApproval = (body: string): boolean =>
+  body.includes("区分") && approvalReason(body, []) !== undefined;
+
 /** 読めなければ null（担当者もレビューも頼まない） */
 export function pullPeople(body: unknown): PullPeople | null {
   const r = readShape(peopleShape, body);
@@ -38,7 +41,7 @@ export function pullPeople(body: unknown): PullPeople | null {
     author: r.user.login,
     assignees: logins(r.assignees),
     requested: logins(r.requested_reviewers),
-    weaker: saysWeaker(r.body ?? ""),
+    guarded: awaitsApproval(r.body ?? ""),
   };
 }
 
@@ -64,7 +67,7 @@ export type PeopleRequest = { owner?: string | null | undefined; review?: boolea
 export function peopleStep(request: PeopleRequest, people: PullPeople): PeopleStep {
   const owner = request.owner ?? null;
   const assign = owner === null || listed(people.assignees, owner) ? null : owner;
-  const review = request.review === true || people.weaker;
+  const review = request.review === true || people.guarded;
   return { assign, review: review ? reviewStep(owner, people) : null };
 }
 

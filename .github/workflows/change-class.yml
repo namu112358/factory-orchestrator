@@ -9,9 +9,9 @@ on:
 
 permissions: {}
 
-# 1 つの PR の実行を重ねない（先に始まった実行が、後から古い結果を書かないように）
+# チェックは commit に付くので、同じ頭の commit の実行を重ねない（先に始まった実行が、後から古い結果を書かないように）
 concurrency:
-  group: change-class-${{ github.event.pull_request.number }}
+  group: change-class-${{ github.event.pull_request.head.sha }}
   cancel-in-progress: false
 
 jobs:
