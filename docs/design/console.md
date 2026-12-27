@@ -112,7 +112,7 @@
 
 ## 分析の画面は持たない
 
-KPI・PR ごとの費用・作業ごとの費用の画面は、作ったあとで外しました（2026-12-27）。知りたいことは毎回変わり、画面を足しても追い付かないためです。分析は、画面の外から D1 の記録を `queries/` の問い合わせ（`pull-kpi.sql`・`pull-ledger.sql`・`pull-stages.sql`・`pull-timeline.sql`・`session-costs.sql`・`session-works.sql`）で読んでします。管理画面には、動かすために見るもの（今の状況・動かし方・口・ラベル付けなど）だけを置きます。
+KPI・PR ごとの費用・作業ごとの費用の画面は、作ったあとで外しました（2026-12-27）。知りたいことは毎回変わり、画面を足しても追い付かないためです。分析は、画面の外から D1 の記録を `queries/` の問い合わせ（`pull-kpi.sql`・`pull-ledger.sql`・`pull-stages.sql`・`pull-timeline.sql`・`session-costs.sql`・`session-works.sql`・`estimate-vs-actual.sql`）で読んでします。管理画面には、動かすために見るもの（今の状況・動かし方・口・ラベル付けなど）だけを置きます。
 
 ## GitHub App を作る
 

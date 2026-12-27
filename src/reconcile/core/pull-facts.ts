@@ -1,4 +1,5 @@
 import { record } from "../../flow/core/schema.ts";
+import { bodyIssues } from "../../github/core/linked.ts";
 import {
   checkRunShape,
   isoTime,
@@ -12,6 +13,7 @@ import {
   userShape,
 } from "../../github/core/schema.ts";
 
+const bodyShape = record({ body: text });
 const mergedShape = nested({ merged_by: userShape });
 const commitShape = record({
   sha: text,
@@ -19,21 +21,43 @@ const commitShape = record({
 });
 const runsShape = record({ check_runs: rows(checkRunShape) });
 
-export type MergedPull = { pr: number; mergedAt: number; title: string | null };
+/** issues: 本文が結んでいる Issue */
+export type MergedPull = {
+  pr: number;
+  mergedAt: number;
+  title: string | null;
+  issues: number[];
+};
 
 const isRelease = (ref: string | null): boolean => ref?.startsWith("release-please--") === true;
 
 /** 閉じた PR の一覧の 1 ページから、since の後にマージしたもの（版の PR は除く）。done: 続きのページに、もう無い */
 export function mergedPulls(json: unknown, since: number): { pulls: MergedPull[]; done: boolean } {
-  const page = (read(rows(pullShape), json) ?? []).filter(present);
+  // rows は形の合わない行も null で残すので、2 つの読みの行は同じ並び
+  const bodies = read(rows(bodyShape), json) ?? [];
+  const page = read(rows(pullShape), json) ?? [];
   return {
-    pulls: page.flatMap(({ number, merged_at, head, title }) => {
-      if (number === null || merged_at === null || merged_at < since) return [];
-      return isRelease(head.ref) ? [] : [{ pr: number, mergedAt: merged_at, title }];
+    pulls: page.flatMap((pull, i) => {
+      if (pull?.number == null || pull.merged_at === null || pull.merged_at < since) return [];
+      if (isRelease(pull.head.ref)) return [];
+      const issues = bodyIssues(bodies[i]?.body ?? null, pull.base.repo.full_name);
+      return [{ pr: pull.number, mergedAt: pull.merged_at, title: pull.title, issues }];
     }),
     // 更新の新しい順。マージの後にしか更新は進まないので、since より前の更新から先に、since の後のマージは無い
-    done: page.some(({ updated_at }) => (updated_at ?? since) < since),
+    done: page.filter(present).some(({ updated_at }) => (updated_at ?? since) < since),
   };
+}
+
+/** 控え（known）と結びの違う PR だけ（毎時読み直すので、同じものは書かない） */
+export function changedLinks(
+  pulls: readonly MergedPull[],
+  known: readonly { pr: number; issue: number }[],
+): { pr: number; issues: number[] }[] {
+  const linked = (pr: number): number[] => known.filter((k) => k.pr === pr).map((k) => k.issue);
+  const key = (issues: readonly number[]): string => issues.toSorted((a, b) => a - b).join(",");
+  return pulls
+    .filter(({ pr, issues }) => key(issues) !== key(linked(pr)))
+    .map(({ pr, issues }) => ({ pr, issues }));
 }
 
 /** bot でない人がマージした・承認した（取り消された承認は数えない）。マージした人が分からなければ、自動とは数えない */
