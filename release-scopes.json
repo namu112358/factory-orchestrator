@@ -141,6 +141,7 @@
         ".mergify.yml",
         ".pullfrog/**",
         "scripts/annotations.ts",
+        "scripts/changed-workflows.ts",
         "scripts/check-change-class.ts",
         "scripts/check-pr-title.ts",
         "scripts/complexity-ratchet.ts",

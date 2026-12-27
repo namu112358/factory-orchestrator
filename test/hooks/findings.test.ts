@@ -277,11 +277,10 @@ describe("push-check が見る場所", () => {
     decide(dir, "git push", 1);
     assert.deepEqual(times(), [["typecheck", "stop"]]);
     decide(dir, "git push");
-    assert.deepEqual(times().slice(1), [
-      ["typecheck", "pass"],
-      ["format:check", "pass"],
-      ["lint", "pass"],
-    ]);
+    assert.deepEqual(
+      times().slice(1),
+      pushCheck.CHECKS.map((name: string) => [name, "pass"]),
+    );
   });
 
   it("時間の記録の時刻は、まとめて残した時刻でなく、その検査が終わった時刻にする", () => {
@@ -293,7 +292,7 @@ describe("push-check が見る場所", () => {
     };
     pushCheck.decide(push("git push", dir), { root: dir, exists: () => true, run });
     const ends = findings(dir, "work").map((f: { at: string }) => Date.parse(f.at));
-    assert.equal(ends.length, 3);
+    assert.equal(ends.length, pushCheck.CHECKS.length);
     assert.ok(ends[1] - ends[0] >= 190 && ends[2] - ends[1] >= 190, String(ends));
   });
 

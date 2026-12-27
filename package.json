@@ -12,6 +12,7 @@
     "lint:oxlint": "oxlint --type-aware --deny-warnings",
     "lint:knip": "knip",
     "lint:modules": "depcruise src",
+    "lint:workflows": "node --experimental-strip-types --no-warnings scripts/changed-workflows.ts",
     "lint:rules": "ast-grep scan --no-ignore hidden",
     "format": "oxfmt",
     "format:check": "oxfmt --check",

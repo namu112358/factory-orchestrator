@@ -541,7 +541,7 @@ const EVENT_TIMES: ReadonlyMap<string, (p: GithubEvent) => number | null> = new 
 /**
  * UNIX 時刻のミリ秒（GitHub の本文の時刻なので秒の精度）。
  * 受けた時刻ではなくこちらを番の出来事の時刻に使うのは、送り直し（GitHub の再配送を含む）・届く順の入れ替わりでも、
- * 出来事の前後が変わらないようにするため（src/core/order.ts の決まりで、古い出来事を捨てる）。
+ * 出来事の前後が変わらないようにするため（src/flow/core/order.ts の決まりで、古い出来事を捨てる）。
  */
 export function githubEventTime(event: string, payload: unknown): number | null {
   const timeOf = EVENT_TIMES.get(event);
