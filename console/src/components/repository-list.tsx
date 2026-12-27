@@ -8,7 +8,7 @@ import { ModeBadge } from "@/components/repository-heading";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 
-import { needsCare } from "../lib/api.ts";
+import { needsCare, type Repository } from "../lib/api.ts";
 import type { RepositoryView } from "../lib/repository-view.ts";
 
 /** これより多ければ、名前で絞り込む欄を出す */
@@ -78,21 +78,29 @@ function Item({ account, view, current }: Readonly<ItemProps>) {
         <span className="min-w-0 font-medium wrap-anywhere">{shortName(view.name)}</span>
         {view.repository !== undefined && <ModeBadge mode={view.repository.mode} />}
       </span>
-      <Signs view={view} unsaved={useUnsaved(account, view.name)} />
+      <Signs view={view} />
+      {view.repository !== undefined && <Unsaved account={account} repository={view.repository} />}
     </Link>
   );
 }
 
+function Unsaved({ account, repository }: Readonly<{ account: string; repository: Repository }>) {
+  if (!useUnsaved(account, repository)) return null;
+  return (
+    <span className="text-xs">
+      <Alarm className="text-destructive">切り替えが未完了</Alarm>
+    </span>
+  );
+}
+
 /** 開かなくても分かるようにする、気がかりの数 */
-function Signs({ view, unsaved }: Readonly<{ view: RepositoryView; unsaved: boolean }>) {
-  const { repository, ports, without } = view;
+function Signs({ view: { repository, ports, without } }: Readonly<{ view: RepositoryView }>) {
   const care = ports.filter(needsCare).length;
   const tools = repository?.tools ?? [];
   const missing = tools.filter((tool) => tool.state === "missing").length;
   const running = tools.some((tool) => tool.state === "running");
   return (
     <span className="flex flex-wrap gap-x-3 gap-y-1 text-xs">
-      {unsaved && <Alarm className="text-destructive">切り替えが未完了</Alarm>}
       {care > 0 && <Alarm className="text-destructive">起動先 {care} 件が要確認</Alarm>}
       {without && <Alarm className="text-warning-text">あなたの起動先なし</Alarm>}
       {missing > 0 && <Alarm className="text-warning-text">ツール {missing} つが未着</Alarm>}

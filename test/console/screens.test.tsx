@@ -328,6 +328,19 @@ describe("リポジトリの一覧", () => {
     expect(await screen.findByText("台帳に書けません")).toBeTruthy();
   });
 
+  it("切り替えが届いていて、返事だけが失われたときは、読み直したら未完了の印を消す", async () => {
+    const api = adminApi();
+    await openAt("/");
+    const stop = await screen.findByRole("button", { name: "止める" });
+    await userEvent.click(stop);
+    expect(await screen.findByRole("link", { name: /切り替えが未完了/u })).toBeTruthy();
+    api.on(`GET ${MODES}`, modesAnswer({ repositories: [repository({ mode: "paused" })] }));
+    focusLater();
+    await waitFor(() => expect(stop.getAttribute("aria-pressed")).toBe("true"));
+    expect(screen.queryByText("切り替えが未完了")).toBeNull();
+    expect(screen.queryByText("通信できませんでした")).toBeNull();
+  });
+
   it("一覧に無い名前の URL は、最初のリポジトリになる", async () => {
     adminApi();
     await openAt("/?repository=Acme%2Fgone");
