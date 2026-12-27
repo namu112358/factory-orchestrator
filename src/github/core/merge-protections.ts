@@ -40,7 +40,13 @@ export type Verdict = {
   autoMerge?: readonly AutoMerge[];
 };
 
-type AutoMerge = { pr: number; outcome: Outcome; left: readonly string[] };
+/** own は、その PR だけの決まりの合否（Verdict の合否は、同じ commit の PR をまとめたもの） */
+type AutoMerge = {
+  pr: number;
+  own: Verdict["outcome"];
+  outcome: Outcome;
+  left: readonly string[];
+};
 
 const isRecord = (x: unknown): x is Record<string, unknown> =>
   typeof x === "object" && x !== null && !Array.isArray(x);
@@ -120,15 +126,17 @@ const leftOf = (conditions: readonly Condition[], facts: Facts): string[] =>
 export function judgeAutoMerge(
   conditions: readonly Condition[],
   facts: Facts,
-  pr: number,
+  pull: Pick<AutoMerge, "pr" | "own">,
 ): AutoMerge {
   const all: Condition[] = [...conditions, { kind: "test", text: "-draft" }];
-  return { pr, outcome: allMet(all, facts), left: [...new Set(leftOf(all, facts))] };
+  return { ...pull, outcome: allMet(all, facts), left: [...new Set(leftOf(all, facts))] };
 }
 
 /** 今、列に入れる PR。1 つ以上の決まりが当たってすべて満たし、列に入れる条件にも合うもの。当たる決まりが無ければ、確かめた物が無いので入れない */
 export const entering = ({ outcome, autoMerge = [] }: Verdict): number[] =>
-  outcome === "met" ? autoMerge.filter((a) => a.outcome === "met").map((a) => a.pr) : [];
+  outcome === "met"
+    ? autoMerge.filter((a) => a.own === "met" && a.outcome === "met").map((a) => a.pr)
+    : [];
 
 type Row = Verdict["rules"][number];
 
@@ -182,9 +190,10 @@ export function summaryOf(verdict: Verdict): string {
   const enters = entering(verdict);
   return [
     ...verdict.rules.map(({ name, outcome, left }) => section(`${MARK[outcome]}: ${name}`, left)),
-    ...(verdict.autoMerge ?? []).map(({ pr, outcome, left }) => {
+    ...(verdict.autoMerge ?? []).map(({ pr, own, outcome, left }) => {
       const answer = enters.includes(pr) ? "列に入れる" : "まだ入れない";
-      return section(`Trunk Auto Merge #${pr}: ${answer}（条件は${MARK[outcome]}）`, left);
+      const why = own === "none" ? "・当たる決まりが無い" : "";
+      return section(`Trunk Auto Merge #${pr}: ${answer}（条件は${MARK[outcome]}${why}）`, left);
     }),
   ].join("\n\n");
 }
