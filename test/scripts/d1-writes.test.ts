@@ -59,6 +59,24 @@ describe("autoIndexCount", () => {
     assert.equal(autoIndexCount("id INTEGER, x TEXT, PRIMARY KEY (id)"), 0);
     assert.equal(autoIndexCount("id TEXT PRIMARY KEY, x TEXT, UNIQUE (x, id)"), 2);
   });
+
+  const cases: [body: string, count: number][] = [
+    ["a TEXT, b TEXT, CONSTRAINT u UNIQUE (a, b)", 1],
+    ["a TEXT, b TEXT, CONSTRAINT p PRIMARY KEY (a, b)", 1],
+    ["id INTEGER, CONSTRAINT p PRIMARY KEY (id)", 0],
+    ["a TEXT, CHECK (a <> ''), FOREIGN KEY (a) REFERENCES t (id)", 0],
+    ["id INTEGER PRIMARY KEY", 0],
+    ["id INT PRIMARY KEY", 1],
+    ["id INT, PRIMARY KEY (id)", 1],
+    ['"id" INTEGER, PRIMARY KEY ("id" DESC)', 0],
+    ["a INTEGER, b INTEGER, PRIMARY KEY (a, b)", 1],
+    ["id TEXT PRIMARY KEY UNIQUE", 2],
+  ];
+  for (const [body, count] of cases) {
+    it(`${body} は ${count}`, () => {
+      assert.equal(autoIndexCount(body), count);
+    });
+  }
 });
 
 describe("estimate", () => {
