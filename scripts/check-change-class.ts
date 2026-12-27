@@ -101,7 +101,7 @@ const report = (call: Api, sha: string, reason: string | undefined): Promise<unk
           title: reason === undefined ? "承認を待たずにマージできる" : "持ち主の Approve を待つ",
           summary:
             reason ??
-            "区分は「守りを弱める」ではない（守りのファイルに触っていれば、別の規則で Approve を待つ）",
+            "区分は「守りを弱める」ではない（番人のパス（CODEOWNERS）に触っていれば、別の規則で Approve を待つ）",
         },
       },
     },

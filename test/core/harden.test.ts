@@ -354,6 +354,7 @@ describe("A. Mergify の門を縛る（.mergify.yml）", () => {
       ".mergify.yml",
       ".github/CODEOWNERS",
       ".github/workflows/ci.yml",
+      ".pullfrog/review.md",
       "docs/jobs/classify.md",
       "src/flow/core/change-class.ts",
       "scripts/check-change-class.ts",
@@ -369,7 +370,7 @@ describe("A. Mergify の門を縛る（.mergify.yml）", () => {
       // 守りを弱めるかが中身で決まるファイルは、区分に任せる
       "package.json",
       ".claude/hooks/owner-guard.mjs",
-      ".pullfrog/review.md",
+      ".pullfrog/label.md",
       "src/flow/core/rules.ts",
       "docs/jobs/implement.md",
     ];
