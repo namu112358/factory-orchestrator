@@ -174,40 +174,54 @@ const splitTop = (s: string): string[] => {
   return parts.map((p) => p.trim()).filter((p) => p !== "");
 };
 
+/** 表の制約（列の定義でないもの）の頭 */
+const TABLE_CONSTRAINT = /^(?:CONSTRAINT\s+\S+\s+)?(PRIMARY\s+KEY|UNIQUE|CHECK|FOREIGN\s+KEY)\b/iu;
+
+/** 列の名前 → 型（大文字に揃える。型が無ければ空） */
+type ColumnTypes = ReadonlyMap<string, string>;
+
+const columnTypesOf = (parts: string[]): ColumnTypes => {
+  const columns = parts.filter((p) => !TABLE_CONSTRAINT.test(p)).map((p) => columnOf(p));
+  const typeOf = (rest: string): string => /^[A-Za-z]+/u.exec(rest)?.[0].toUpperCase() ?? "";
+  return new Map(columns.flatMap((c) => (c ? [[c.name, typeOf(c.rest)] as const] : [])));
+};
+
+/** 表の制約の PRIMARY KEY (…) が、INTEGER の 1 列だけ（rowid の別名）か */
+const isRowidPrimaryKey = (constraint: string, types: ColumnTypes): boolean => {
+  const open = constraint.indexOf("(");
+  if (open === -1) return false;
+  const cols = splitTop(constraint.slice(open + 1, matchParen(constraint, open)));
+  const only = cols.length === 1 ? /^\S+/u.exec(cols[0]!)?.[0] : undefined;
+  return only !== undefined && types.get(unquote(only)) === "INTEGER";
+};
+
+/** 表の制約が作る索引の数。kind は TABLE_CONSTRAINT が読んだ種類 */
+const constraintIndexCount = (kind: string, constraint: string, types: ColumnTypes): number => {
+  if (/^UNIQUE$/iu.test(kind)) return 1;
+  if (/^PRIMARY/iu.test(kind)) return isRowidPrimaryKey(constraint, types) ? 0 : 1;
+  return 0;
+};
+
+/** 列の定義が作る索引の数 */
+const columnIndexCount = (part: string, types: ColumnTypes): number => {
+  const column = columnOf(part);
+  if (!column) return 0;
+  const uniques = column.rest.match(/\bUNIQUE\b/giu)?.length ?? 0;
+  const keyed = /\bPRIMARY\s+KEY\b/iu.test(column.rest) && types.get(column.name) !== "INTEGER";
+  return keyed ? uniques + 1 : uniques;
+};
+
 /**
  * CREATE TABLE の本体から、自動で作られる索引の数を数える。UNIQUE は 1 つずつ、PRIMARY KEY は 1 つ
  * （INTEGER PRIMARY KEY の 1 列だけのものは rowid なので数えない）。
  */
 export const autoIndexCount = (body: string): number => {
   const parts = splitTop(body);
-  const types = new Map<string, string>();
-  const constraintRe = /^(?:CONSTRAINT\s+\S+\s+)?(PRIMARY\s+KEY|UNIQUE|CHECK|FOREIGN\s+KEY)\b/iu;
-  for (const part of parts) {
-    if (constraintRe.test(part)) continue;
-    const column = columnOf(part);
-    if (!column) continue;
-    const type = /^([A-Za-z]+)/u.exec(column.rest.trim())?.[1] ?? "";
-    types.set(column.name, type.toUpperCase());
-  }
+  const types = columnTypesOf(parts);
   let n = 0;
   for (const part of parts) {
-    const c = constraintRe.exec(part);
-    if (c) {
-      const kind = c[1]!.toUpperCase().replaceAll(/\s+/gu, " ");
-      if (kind === "UNIQUE") n++;
-      if (kind === "PRIMARY KEY") {
-        const open = part.indexOf("(");
-        const cols = open === -1 ? [] : splitTop(part.slice(open + 1, matchParen(part, open)));
-        const only = cols.length === 1 ? /^\S+/u.exec(cols[0]!)?.[0] : undefined;
-        const rowid = only !== undefined && types.get(unquote(only)) === "INTEGER";
-        if (!rowid) n++;
-      }
-      continue;
-    }
-    const column = columnOf(part);
-    if (!column) continue;
-    if (/\bPRIMARY\s+KEY\b/iu.test(column.rest) && types.get(column.name) !== "INTEGER") n++;
-    n += (column.rest.match(/\bUNIQUE\b/giu) ?? []).length;
+    const kind = TABLE_CONSTRAINT.exec(part)?.[1];
+    n += kind ? constraintIndexCount(kind, part, types) : columnIndexCount(part, types);
   }
   return n;
 };
