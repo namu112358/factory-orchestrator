@@ -68,7 +68,9 @@ describe("条件の読み方", () => {
     ["#label >= 2", "met"],
     ["#label < 2", "unmet"],
     ["base:main", "met"],
-    ["title ~= (?i)^FEAT", "met"],
+    ["base ~= (?i)^MAIN$", "met"],
+    ["title ~= (?i)^FEAT: 例", "met"],
+    [String.raw`base ~= ^(?:ma|x)[a-i]n$|\.`, "met"],
     ["-draft", "met"],
     ["queue-position=-1", "met"],
     ["#commits-behind=0", "met"],
@@ -90,16 +92,23 @@ describe("条件の読み方", () => {
     "#label=many",
     "title~=(",
     String.raw`title~=\w`,
+    String.raw`title~=(a)?\1b`,
+    String.raw`title~=\p{L}`,
+    "-title~=[]a[]",
+    "title~=(?=feat)",
     "check-success=@github-actions",
     "-check-failure=@github-actions",
     "これは条件でない",
   ])
     it(`${text} は、否定しても判定できない`, () => assert.equal(outcome(text), "unknown"));
 
-  it("終わりに改行のある値と `$` は、Python と答えが違いうるので判定できない", () => {
+  it("改行の扱いと大文字の畳み方で、Python と答えが違いうるものは判定できない", () => {
     const facts = input({}, { body: "止める\n" });
     assert.equal(outcome("-body-raw~=止める$", facts), "unknown");
     assert.equal(outcome("body-raw~=止める", facts), "met");
+    const crlf = input({}, { body: "区分: 重い\r\n理由" });
+    assert.equal(outcome("-body-raw~=重い.*\n", crlf), "unknown");
+    assert.equal(outcome("-title~=(?i)ı", input({}, { title: "I" })), "unknown");
   });
 
   it("or は 1 つ、and は全部。not は逆にし、判定できないものは残す", () => {

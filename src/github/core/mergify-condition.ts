@@ -158,10 +158,9 @@ function valuesOf(fact: Fact | undefined): readonly string[] | undefined {
 function texts(values: readonly string[], operator: string, expected: string): boolean | undefined {
   if (operator === "=") return values.includes(expected);
   if (operator === "!=") return !values.includes(expected);
-  // Python の `$` は、終わりの改行の前にも当たる
-  if (expected.includes("$") && values.some((v) => v.endsWith("\n"))) return undefined;
   const pattern = operator === "~=" ? regexOf(expected) : undefined;
-  return pattern && values.some((v) => pattern.test(v));
+  if (pattern === undefined || values.some((v) => readsApart(expected, v))) return undefined;
+  return values.some((v) => pattern.test(v));
 }
 
 /** 引用符・`{{ author }}` の置き換え・チームの名前（`@org/team`）は読まない。チェックの `@` は `@<App>/<名前>` の形だけ */
@@ -185,17 +184,32 @@ function numbers(actual: number, operator: string, raw: string): boolean | undef
   return answers[operator];
 }
 
+const NO_CASE = "(?i)";
+
 /**
- * Mergify の正規表現は Python のもの。JavaScript と意味の違いうる書き方（`\w` は Python では日本語にも当たるなど）は、
- * 違う答えを出さないよう判定できないとする
+ * Mergify の正規表現は Python のもの（https://docs.mergify.com/configuration/data-types/）。JavaScript と同じ意味になる書き方だけを
+ * 読む: 文字そのもの・`^`・`$`・`.`・`|`・`( )`・`(?: )`・`[ ]`・繰り返し・記号のエスケープ・先頭の `(?i)`。ほか（`\w`・`\1`・先読みなど）は
+ * 違う答えを出しうるので判定できない
  */
 function regexOf(source: string): RegExp | undefined {
-  const ignoreCase = source.startsWith("(?i)");
-  const body = ignoreCase ? source.slice(4) : source;
-  if (/\\[wWdDsSbB]/u.test(body.replaceAll(String.raw`\\`, ""))) return undefined;
+  const ignoreCase = source.startsWith(NO_CASE);
+  const body = ignoreCase ? source.slice(NO_CASE.length) : source;
+  const bare = body.replaceAll(/\\[^\p{L}\p{N}]/gu, "x").replaceAll("(?:", "(");
+  // `[]` と `[^]` は、Python では `]` を含む集合の始まり、JavaScript では空の集合
+  if (/\\|\(\?|\[\^?\]/u.test(bare)) return undefined;
   try {
     return new RegExp(body, ignoreCase ? "iu" : "u");
   } catch {
     return undefined;
   }
+}
+
+/** 大文字と小文字のある、ASCII の外の文字（日本語は入らない） */
+const FOREIGN_CASE = /(?!\p{ASCII})\p{Changes_When_Casemapped}/u;
+
+/** 値によって Python と答えの違いうる組み合わせ: 終わりの改行と `$`、改行に似た文字と `.`、ASCII の外の大文字と小文字 */
+function readsApart(source: string, value: string): boolean {
+  if (source.includes("$") && value.endsWith("\n")) return true;
+  if (source.includes(".") && /[\r\u2028\u2029]/u.test(value)) return true;
+  return source.startsWith(NO_CASE) && FOREIGN_CASE.test(source + value);
 }
