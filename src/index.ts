@@ -12,6 +12,7 @@ import { forwardPendingSafely } from "./ingest/forward.ts";
 import { handleGithub, handleSignal } from "./ingest/ingest.ts";
 import { recordRejection, registryUnavailable, reject, rejectJson } from "./ingest/rejection.ts";
 import { watchDeploy } from "./reconcile/deploy-watch.ts";
+import { keepPullFacts } from "./reconcile/pull-facts.ts";
 import { recordReconcile, type ReconcileResult, runReconcile } from "./reconcile/reconcile.ts";
 import { queueKind } from "./repository/core/queues.ts";
 import { scopedRoute } from "./repository/core/registry.ts";
@@ -249,6 +250,16 @@ export default withCoverage({
       console.error("配った後の見張りができませんでした", error);
       reportCaughtError(error, "scheduled");
     });
+    // 過去の分を埋める間は長くかかるので、ほかの仕事を待たせないよう、最後に流す
+    await eachWatched(
+      env,
+      (scoped) => keepPullFacts(scoped, Date.now()),
+      (repository, error) => {
+        console.error("マージした PR の記録を足せませんでした", repository, error);
+        reportCaughtError(error, "scheduled");
+      },
+      skip,
+    );
   },
 
   /**

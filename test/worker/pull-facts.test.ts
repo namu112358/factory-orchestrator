@@ -1,0 +1,112 @@
+/**
+ * マージした PR の記録（src/reconcile/pull-facts.ts）。読み分けは test/core/kpi.test.ts が確かめる
+ */
+import { env } from "cloudflare:workers";
+import { afterEach, expect, it } from "vitest";
+
+import { keepPullFacts } from "../../src/reconcile/pull-facts.ts";
+
+const NOW = Date.parse("2026-12-20T00:00:00Z");
+const REPOSITORY = "owner/repo";
+const given = { ...env, GITHUB_READ_TOKEN: "test-token-not-real", GITHUB_REPOSITORY: REPOSITORY };
+
+afterEach(async () => {
+  await env.DB.exec("DELETE FROM pull_facts");
+  await env.DB.exec("DELETE FROM check_results");
+});
+
+const merged = (number: number) => ({
+  number,
+  merged_at: "2026-12-19T00:00:00Z",
+  updated_at: "2026-12-19T00:00:00Z",
+  head: { ref: "claude/x" },
+});
+
+/** 頭の commit c2 だけを Pullfrog と SonarQube Cloud が落とした PR。broken の PR は読めない */
+function github(pulls: readonly number[], broken?: number) {
+  const asked: string[] = [];
+  const fetcher = ((input: RequestInfo | URL) => {
+    const url = new URL(input instanceof Request ? input.url : String(input));
+    const path = url.pathname.replace(`/repos/${REPOSITORY}`, "");
+    asked.push(path);
+    const answer = (): unknown => {
+      if (path === "/pulls") return pulls.map(merged);
+      if (path.endsWith("/reviews")) return [];
+      if (path.endsWith("/commits")) {
+        return ["c1", "c2"].map((sha, i) => ({
+          sha,
+          commit: { author: { date: `2026-12-18T0${i}:00:00Z` } },
+        }));
+      }
+      if (path.endsWith("/check-runs")) {
+        const slug =
+          url.searchParams.get("check_name") === "pullfrog-approval"
+            ? "pullfrog"
+            : "sonarqubecloud";
+        const conclusion = path.includes("/c2/") ? "failure" : "success";
+        return { check_runs: [{ app: { slug }, conclusion }] };
+      }
+      return { merged_by: { login: "mergify[bot]", type: "Bot" } };
+    };
+    return Promise.resolve(
+      path === `/pulls/${broken}` ? Response.json({}, { status: 500 }) : Response.json(answer()),
+    );
+  }) as typeof fetch;
+  return { asked, fetcher };
+}
+
+const saved = async () =>
+  (await env.DB.prepare("SELECT * FROM pull_facts ORDER BY pr").all()).results;
+
+it("だれが通したか・着手・突き返しを残し、2 度は読まない", async () => {
+  const { asked, fetcher } = github([1]);
+  await keepPullFacts(given, NOW, fetcher);
+  expect(await saved()).toEqual([
+    {
+      repository: REPOSITORY,
+      pr: 1,
+      merged_at: Date.parse("2026-12-19T00:00:00Z"),
+      by_person: 0,
+      first_commit_at: Date.parse("2026-12-18T00:00:00Z"),
+      review_failed: 1,
+      sonar_failed: 1,
+      // 同じ commit が両方で落ちた
+      returned: 1,
+    },
+  ]);
+  asked.length = 0;
+  await keepPullFacts(given, NOW, fetcher);
+  expect(asked).toEqual(["/pulls"]);
+});
+
+it("force push で消えた commit の不合格は、届いた記録から足す", async () => {
+  await env.DB.batch(
+    [
+      ["gone", "pullfrog", "failure"],
+      ["passed", "pullfrog", "success"],
+      ["fake", "other-app", "failure"],
+    ].map(([sha, app, conclusion]) =>
+      env.DB.prepare(
+        `INSERT INTO check_results (repository, pr, sha, name, app_slug, conclusion)
+         VALUES (?, 1, ?, 'pullfrog-approval', ?, ?)`,
+      ).bind(REPOSITORY, sha, app, conclusion),
+    ),
+  );
+  await keepPullFacts(given, NOW, github([1]).fetcher);
+  expect(await saved()).toMatchObject([{ review_failed: 2, sonar_failed: 1, returned: 2 }]);
+});
+
+it("読めない PR を飛ばして続け、次の回でもう一度読む", async () => {
+  await expect(keepPullFacts(given, NOW, github([1, 2, 3], 2).fetcher)).rejects.toThrow("500");
+  expect(await saved()).toMatchObject([{ pr: 1 }, { pr: 3 }]);
+  await keepPullFacts(given, NOW, github([1, 2, 3]).fetcher);
+  expect(await saved()).toHaveLength(3);
+});
+
+it("1 回に足す数を抑え、残りは次の回に足す", async () => {
+  const { fetcher } = github(Array.from({ length: 70 }, (_, i) => i + 1));
+  await keepPullFacts(given, NOW, fetcher);
+  expect(await saved()).toHaveLength(60);
+  await keepPullFacts(given, NOW, fetcher);
+  expect(await saved()).toHaveLength(70);
+});

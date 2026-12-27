@@ -204,57 +204,71 @@ const results = (now: number): Row[] => [
   ...merged(45, now - 2 * DAY),
 ];
 
-/** 配布の前後の画面の、1 回の自動の回。止まった回は、費用も所要時間も持たない */
-const finished = (n: number, at: number, minutes: number | null, cost: number): Row[] => [
-  [
-    `INSERT INTO runs (repository, issue, run, job, fired_at, claimed_at, ended_at, end_kind)
-     VALUES ('acme/website', ?, 1, 'implement', ?, ?, ?, ?)`,
-    1000 + n,
-    at,
-    at,
-    at + (minutes ?? 240) * 60_000,
-    minutes === null ? "expired" : "done",
-  ],
-  [
-    `INSERT INTO otel_events (repository, id, name, at, session_id, cost_usd, attributes,
-       attribute_keys, resource, resource_keys, received_at)
-     VALUES ('acme/website', ?1, 'claude_code.api_request', 1, ?1, ?2, '{}', '[]', '{}', '[]', 1)`,
-    `demo-run-${n}`,
-    cost,
-  ],
-  [
-    "INSERT INTO sessions (repository, session_id, issue, run) VALUES ('acme/website', ?, ?, 1)",
-    `demo-run-${n}`,
-    1000 + n,
-  ],
-];
-
-const deployed = (at: number, version: string, guides: string): Row => [
-  "INSERT INTO deploys (worker, deployed_at, version, sha, guides) VALUES (?, ?, ?, ?, ?)",
+const deployed = (at: number, version: string): Row => [
+  "INSERT INTO deploys (worker, deployed_at, version, sha, guides) VALUES (?, ?, ?, ?, '1')",
   DEMO_WORKER,
   at,
   version,
   version.repeat(40),
-  guides,
 ];
 
-/** 16 日前の配布で、所要時間と費用がはっきり下がった形。ほかの配布では、差があるとは言えない */
-const deploys = (now: number): Row[] => [
-  deployed(now - 40 * DAY, "a", "1"),
-  deployed(now - 16 * DAY, "b", "2"),
-  deployed(now - 6 * DAY - 2 * 3_600_000, "c", "2"),
-  deployed(now - 6 * DAY - 3_600_000, "d", "2"),
-  deployed(now - 6 * DAY, "e", "3"),
-  ...[5, 4, 3, 2].map((days) => deployed(now - days * DAY, String(days), "3")),
-  deployed(now - DAY, "d", "2"),
-  ...Array.from({ length: 68 }, (_, n) => {
-    const before = n < 32;
-    const wobble = (n * 7) % 11;
-    const minutes = (before ? 48 : 27) + wobble * 2;
-    const at = now - (29 - n * 0.42) * DAY;
-    const cost = (before ? 4.2 : 2.3) + wobble * 0.15;
-    return finished(n, at, n % 9 === 4 ? null : minutes, cost);
-  }).flat(),
+/** ダッシュボードの PR。後の PR ほど、AI だけで作ったものが増え、突き返しが減る */
+const fact = (n: number, now: number): Row[] => {
+  const wobble = (n * 7) % 11;
+  const at = now - (55 - n * 0.6) * DAY;
+  const pr = 1000 + n;
+  const alone = wobble < n / 12;
+  const [review, sonar] = [wobble % 3 === 0 && n < 70 ? 1 : 0, wobble === 5 ? 1 : 0];
+  return [
+    [
+      `INSERT INTO pull_facts (repository, pr, merged_at, by_person, first_commit_at, review_failed,
+         sonar_failed, returned) VALUES ('acme/website', ?, ?, ?, ?, ?, ?, ?)`,
+      pr,
+      at,
+      !alone && n % 4 === 0 ? 1 : 0,
+      at - (40 + wobble * 25) * 60_000,
+      review,
+      sonar,
+      Math.max(review, sonar),
+    ],
+    [
+      `INSERT INTO pull_requests (repository, pr, issue, author, opened_at, merged_at)
+       VALUES ('acme/website', ?1, ?1, 'demo-user', ?2, ?2)`,
+      pr,
+      at,
+    ],
+    ...(alone
+      ? ([
+          [
+            `INSERT INTO runs (repository, issue, run, job, claimed_at)
+             VALUES ('acme/website', ?, 1, 'implement', ?)`,
+            pr,
+            at - (30 + wobble * 10) * 60_000,
+          ],
+          [
+            `INSERT INTO pr_revisions (repository, pr, sha, seq, issue, run, first_seen_at)
+             VALUES ('acme/website', ?1, 'demo', 1, ?1, 1, ?2)`,
+            pr,
+            at,
+          ],
+        ] satisfies Row[])
+      : []),
+  ];
+};
+
+const dashboard = (now: number): Row[] => [
+  deployed(now - 40 * DAY, "a"),
+  deployed(now - 10 * DAY, "b"),
+  deployed(now - 3 * DAY, "c"),
+  deployed(now - 3 * DAY + 3_600_000, "d"),
+  ...Array.from({ length: 91 }, (_, n) => fact(n, now)).flat(),
+  ...[43, 44, 45].map((pr, i): Row => [
+    `INSERT INTO pull_facts (repository, pr, merged_at, by_person, first_commit_at, review_failed,
+       sonar_failed, returned) VALUES ('acme/app', ?, ?, 0, ?, 0, 0, 0)`,
+    pr,
+    now - [17, 3, 2][i]! * DAY,
+    now - [17, 3, 2][i]! * DAY - 3_600_000,
+  ]),
 ];
 
 export const demoRows = (key: { keyId: string; publicJwk: string }, now: number): Row[] => [
@@ -292,7 +306,7 @@ export const demoRows = (key: { keyId: string; publicJwk: string }, now: number)
   modeChange("paused", "live", 2),
   snapshot(now),
   ...results(now),
-  ...deploys(now),
+  ...dashboard(now),
   labelRun(12, "written", "risk:low,effort:s"),
   labelRun(13, "recorded", "risk:high,effort:l"),
 ];

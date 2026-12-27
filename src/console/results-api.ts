@@ -5,7 +5,7 @@ import type { Session } from "./session.ts";
 
 const DAYS = 30;
 
-/** PR の結果（docs/design/console.md） */
+/** PR ごとの費用と結果（docs/design/console.md） */
 export async function showResults(
   env: PortsEnv,
   who: Session,

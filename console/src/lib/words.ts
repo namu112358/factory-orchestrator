@@ -68,5 +68,10 @@ export const formatDay = (ms: number): string =>
 export const formatClock = (ms: number): string =>
   new Date(ms).toLocaleTimeString("ja-JP", { timeZone: JST, hour: "numeric", minute: "2-digit" });
 
-export const formatMinutes = (minutes: number): string =>
-  minutes < 100 ? `${Math.round(minutes)} 分` : `${(minutes / 60).toFixed(1)} 時間`;
+export const formatMinutes = (minutes: number): string => {
+  if (minutes < 60) return `${Math.round(minutes)} 分`;
+  const hours = minutes / 60;
+  return hours < 48 ? `${hours.toFixed(1)} 時間` : `${(hours / 24).toFixed(1)} 日`;
+};
+export const formatRate = (rate: number): string => `${Math.round(rate * 100)}%`;
+export const formatTimes = (times: number): string => `${times.toFixed(2)} 回`;

@@ -1,7 +1,7 @@
 /**
- * 管理画面の「PR の結果」（console/src/routes/results.tsx）
+ * ダッシュボードの「PR ごとの費用と結果」（console/src/components/pull-results.tsx）
  */
-import { cleanup, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { adminApi, openAt } from "./support.tsx";
@@ -58,12 +58,20 @@ const cellsOf = async (name: string) => {
     .map((cell) => cell.textContent);
 };
 
-describe("PR の結果", () => {
+/** 開くまで、費用の記録は読まない */
+async function openResults(api: ReturnType<typeof adminApi>): Promise<void> {
+  api.on("GET /api/accounts/acme/dashboard", { until: 1, now: 0, days: [], pulls: [] });
+  await openAt("/dashboard");
+  fireEvent.click(await screen.findByText("PR ごとの費用と結果"));
+}
+
+describe("PR ごとの費用と結果", () => {
   it("自動と人の数を並べ、記録の無い費用を 0 と見せない", async () => {
     const auto = summary({ merged: 3, costed: 2, partial: 1, average_usd: 3.456, fix_runs: 2 });
     const other = summary({ merged: 4, unsettled: 2, fix_runs: null });
-    adminApi().on(RESULTS, answer({ summary: { auto, other }, pulls: [pull()] }));
-    await openAt("/results");
+    await openResults(
+      adminApi().on(RESULTS, answer({ summary: { auto, other }, pulls: [pull()] })),
+    );
     expect(await cellsOf("マージした PR")).toEqual([
       "3 件",
       "4 件うち 2 件は 14 日たっておらず、結果はまだ変わりうる",
@@ -76,7 +84,7 @@ describe("PR の結果", () => {
   });
 
   it("戻された・直しを生んだ PR だけを、開かなくても見える所に出す", async () => {
-    adminApi().on(
+    const api = adminApi().on(
       RESULTS,
       answer({
         pulls: [
@@ -86,7 +94,7 @@ describe("PR の結果", () => {
         ],
       }),
     );
-    await openAt("/results");
+    await openResults(api);
     const region = await screen.findByRole("region", { name: "戻された・直しを生んだ PR" });
     const [first, second, ...rest] = within(region).getAllByRole("listitem");
     expect(rest).toEqual([]);
@@ -102,11 +110,11 @@ describe("PR の結果", () => {
 
   it("マージした PR が無い・読めないことを伝える", async () => {
     const api = adminApi().on(RESULTS, answer());
-    await openAt("/results");
+    await openResults(api);
     expect(await screen.findByText("この期間にマージした PR はありません。")).toBeTruthy();
     cleanup();
     api.on(RESULTS, { error: "読めません" }, 500);
-    await openAt("/results");
+    await openResults(api);
     expect(await screen.findByText("読めません")).toBeTruthy();
   });
 });

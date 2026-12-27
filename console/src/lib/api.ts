@@ -243,54 +243,32 @@ const resultsSchema = v.object({
 });
 export type RepositoryResults = v.InferOutput<typeof resultsSchema>["repositories"][number];
 
-const verdictSchema = v.picklist(["few", "open", "same", "up", "down"]);
-const rateSchema = v.object({ hit: v.number(), total: v.number() });
-const middleSchema = v.object({ value: v.nullable(v.number()), total: v.number() });
-const comparisonSchema = v.variant("measure", [
-  v.object({
-    measure: v.picklist(["stopped", "troubled"]),
-    before: rateSchema,
-    after: rateSchema,
-    verdict: verdictSchema,
-  }),
-  v.object({
-    measure: v.picklist(["minutes", "cost"]),
-    before: middleSchema,
-    after: middleSchema,
-    verdict: verdictSchema,
-  }),
-]);
-export type Comparison = v.InferOutput<typeof comparisonSchema>;
-
 const deployDaySchema = v.object({
+  start: v.number(),
   from: v.number(),
   to: v.number(),
   deploys: v.array(v.object({ at: v.number(), sha: v.nullable(v.string()) })),
-  guides_changed: v.boolean(),
-  returned: v.boolean(),
-  before_sha: v.nullable(v.string()),
-  others: v.number(),
-  comparisons: v.array(comparisonSchema),
 });
 export type DeployDay = v.InferOutput<typeof deployDaySchema>;
-
-const deploysSchema = v.object({
-  from: v.number(),
+const dashboardSchema = v.object({
   until: v.number(),
   now: v.number(),
-  window_days: v.number(),
   days: v.array(deployDaySchema),
-  runs: v.array(
+  pulls: v.array(
     v.object({
+      repository: v.string(),
       at: v.number(),
-      stopped: v.boolean(),
-      minutes: v.nullable(v.number()),
-      cost: v.nullable(v.number()),
+      auto: v.boolean(),
+      unattended: v.boolean(),
+      lead: v.nullable(v.number()),
+      review_failed: v.number(),
+      sonar_failed: v.number(),
+      returned: v.number(),
+      troubled: v.boolean(),
     }),
   ),
-  pulls: v.array(v.object({ at: v.number(), troubled: v.boolean(), settled: v.boolean() })),
 });
-export type Deploys = v.InferOutput<typeof deploysSchema>;
+export type Dashboard = v.InferOutput<typeof dashboardSchema>;
 
 const manifestSchema = v.object({ action: v.string(), manifest: v.string() });
 const errorSchema = v.object({ error: v.string(), warnings: v.optional(v.array(v.string())) });
@@ -380,11 +358,11 @@ export const resultsQuery = (account: string) =>
     staleTime: 5 * 60_000,
   });
 
-export const deploysQuery = (account: string) =>
+export const dashboardQuery = (account: string) =>
   queryOptions({
-    queryKey: ["account", account, "deploys"],
-    queryFn: async () => v.parse(deploysSchema, await request(accountPath(account, "deploys"))),
-    // 「PR の結果」と同じ記録を読む
+    queryKey: ["account", account, "dashboard"],
+    queryFn: async () => v.parse(dashboardSchema, await request(accountPath(account, "dashboard"))),
+    // 「PR ごとの費用と結果」と同じ記録を読む
     staleTime: 5 * 60_000,
   });
 
