@@ -8,11 +8,11 @@ description: GitHub の PR を作るとき、または別のセッションが�
 作者を bot にすると、頼んだ人が自分の頼んだ PR を Approve でき、費用も PR に結ばれます。
 
 1. ブランチを push します。
-2. 本文を、一時のディレクトリ（`/tmp` など）のファイルに書きます。見出しと題の形は、そのリポジトリの決まりに合わせます。
+2. 本文を、一時のディレクトリ（`echo "${TMPDIR:-/tmp}"` の中）のファイルに書きます。見出しと題の形は、そのリポジトリの決まりに合わせます。
 3. clone の中で流します。積む PR では `--base <下の層のブランチ>` を足します。
 
    ```bash
-   NODE_USE_ENV_PROXY=1 node "${CLAUDE_PLUGIN_ROOT}/scripts/open-pull.mjs" --title "<題>" --body-file /tmp/<本文のファイル>
+   NODE_USE_ENV_PROXY=1 node "${CLAUDE_PLUGIN_ROOT}/scripts/open-pull.mjs" --title "<題>" --body-file "${TMPDIR:-/tmp}/<本文のファイル>"
    ```
 
 4. 終了コードで分けます。

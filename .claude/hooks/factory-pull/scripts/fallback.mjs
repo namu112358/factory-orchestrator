@@ -2,7 +2,7 @@
 // リポジトリの中に置かないのは、スレッドが clone の 1 つ上で始まり、フックからはどの clone の PR か決めきれないため。
 
 import { mkdirSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir } from "node:os";
 import { join } from "node:path";
 
 /** 直った後の PR が bot の名前に戻るよう、短く切る */
@@ -10,11 +10,12 @@ const LIFETIME_MS = 10 * 60_000;
 
 /** @typedef {Record<string, string | undefined>} Env */
 
-/** TMPDIR は、道具の中とフックで違うことがある（Bash のサンドボックス）。同じ場所を見るため、頼らない */
-export const SHARED_TEMP = process.platform === "win32" ? tmpdir() : "/tmp";
-
-/** @param {Env} env */
-const dirOf = (env) => env.FACTORY_PULL_STATE_DIR || join(SHARED_TEMP, "factory-pull");
+/**
+ * 一時のディレクトリに置かないのは、ほかの利用者も書けることと、道具の中とフックで TMPDIR が違うことがあるため
+ * （Bash のサンドボックス）
+ * @param {Env} env
+ */
+const dirOf = (env) => env.FACTORY_PULL_STATE_DIR || join(homedir(), ".claude", "factory-pull");
 /** @param {Env} env */
 const fileOf = (env) =>
   join(dirOf(env), (env.CLAUDE_CODE_SESSION_ID || "none").replaceAll(/[^\w-]/gu, "_"));

@@ -8,7 +8,7 @@ import { sep } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
 
-import { allowGh, forbidGh, SHARED_TEMP } from "./fallback.mjs";
+import { allowGh, forbidGh } from "./fallback.mjs";
 
 const USAGE = "--title <題> --body-file <一時のディレクトリのファイル> [--base <ブランチ>]";
 const REMOTE = /[/:]([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/u;
@@ -48,8 +48,7 @@ function git(...args) {
 function readBody(path) {
   if (!existsSync(path)) throw new InputError(`本文のファイルが無い: ${path}`);
   const file = realpathSync(path);
-  const temps = [tmpdir(), SHARED_TEMP].map((dir) => realpathSync(dir) + sep);
-  if (!temps.some((dir) => file.startsWith(dir)))
+  if (!file.startsWith(realpathSync(tmpdir()) + sep))
     throw new InputError(`本文は一時のディレクトリ（${tmpdir()}）に置く: ${path}`);
   return readFileSync(file, "utf8");
 }

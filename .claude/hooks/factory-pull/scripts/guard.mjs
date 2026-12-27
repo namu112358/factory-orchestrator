@@ -2,14 +2,23 @@
 // 守りではなく案内なので、シェルを完全には読まない（回り込めても、作者が人になるだけ）。
 // 断り方（終了コード 2 と、理由の標準エラー）は https://code.claude.com/docs/en/hooks-reference による。
 
-import { existsSync, realpathSync } from "node:fs";
+import { lstatSync, realpathSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { text } from "node:stream/consumers";
 
 import { ghAllowed } from "./fallback.mjs";
 
-/** AI の回が `/claim` の答えを置く所。回の PR の作り方は指示文が決める（試験は FACTORY_CLAIM_FILE で替える） */
-const claimFile = () => process.env.FACTORY_CLAIM_FILE || "/tmp/claim.json";
+/**
+ * AI の回か（`/claim` の答えを置いてあるか）。回の PR の作り方は指示文が決める。
+ * だれでも書ける場所なので、ほかの利用者が置いたファイル・シンボリックリンクは見ない
+ * @param {Record<string, string | undefined>} env 試験は FACTORY_CLAIM_FILE で替える
+ */
+function isClaimed(env) {
+  const file = env.FACTORY_CLAIM_FILE || join(tmpdir(), "claim.json");
+  const stat = lstatSync(file, { throwIfNoEntry: false });
+  return stat !== undefined && stat.isFile() && stat.uid === process.getuid?.();
+}
 /** コマンドの頭。文の中に出てくるだけのものを止めない */
 const START = String.raw`(?:^|[;&|(\n])[ \t]*(?:\w+=\S*\s+)*gh\s+`;
 const PR_CREATE = new RegExp(String.raw`${START}pr\s+(?:create|new)\b`, "u");
@@ -66,7 +75,7 @@ NODE_USE_ENV_PROXY=1 node "${script}" --title "<題>" --body-file <一時のデ�
 if (process.argv[1] && realpathSync(process.argv[1]) === import.meta.filename) {
   try {
     const input = JSON.parse(await text(process.stdin));
-    const place = { env: process.env, now: Date.now(), claimed: existsSync(claimFile()) };
+    const place = { env: process.env, now: Date.now(), claimed: isClaimed(process.env) };
     const reason = refusal(input, place);
     if (reason !== null) {
       process.stderr.write(`${reason}\n`);
