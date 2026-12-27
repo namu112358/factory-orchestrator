@@ -559,6 +559,9 @@ describe("起動先の登録と削除", () => {
     await userEvent.type(screen.getByLabelText("トークン"), "test-token-1");
     const label = screen.getByLabelText("Claude のアカウント（任意）");
     await userEvent.type(label, "me@example");
+    // 打っている途中の、まだ正しくないメールアドレスには出さない
+    expect(screen.getByRole("alert").textContent).toBe("");
+    await userEvent.tab();
     expect(screen.getByRole("alert").textContent).toMatch(/メールアドレスか/u);
     await userEvent.click(screen.getByRole("button", { name: "登録する" }));
     expect(api.sent).toEqual([]);

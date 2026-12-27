@@ -138,7 +138,7 @@ function LabelField() {
     const label = event.target.value.trim();
     const bad = label !== "" && !isAccountName(label);
     event.target.setCustomValidity(bad ? LABEL_WRONG : "");
-    setWrong(bad);
+    if (!bad) setWrong(false);
   };
   return (
     <Field data-invalid={wrong}>
@@ -152,6 +152,7 @@ function LabelField() {
         spellCheck={false}
         maxLength={ACCOUNT_NAME_MAX}
         onChange={check}
+        onBlur={(event) => setWrong(!event.target.validity.valid)}
         aria-invalid={wrong}
         aria-describedby="label-help label-wrong"
       />
