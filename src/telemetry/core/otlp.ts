@@ -224,7 +224,7 @@ function attributesOf(list: unknown): { all: Map<string, Scalar | undefined>; ke
 
 function pick(all: Map<string, Scalar | undefined>, allowed: ReadonlySet<string>): Attributes {
   const kept: Attributes = {};
-  for (const [key, value] of [...all].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
+  for (const [key, value] of [...all].sort(([a], [b]) => byCodeUnit(a, b))) {
     if (!allowed.has(key) || value === undefined) continue;
     if (BOOLEAN_ONLY.has(key) && typeof value !== "boolean") continue;
     kept[key] = value;
@@ -592,16 +592,16 @@ function statusOf(status: unknown): SpanStatus {
   return "unset";
 }
 
+function nanosOf(v: unknown): bigint | null {
+  if (typeof v === "string" && /^\d{1,20}$/u.test(v)) return BigInt(v);
+  if (typeof v === "number" && Number.isSafeInteger(v) && v > 0) return BigInt(v);
+  return null;
+}
+
 /** 始まりと終わり（ナノ秒）から、かかった時間（ミリ秒）。読めない・終わりが前なら null */
 function spanMillis(start: unknown, end: unknown): number | null {
-  const nanos = (v: unknown) =>
-    typeof v === "string" && /^\d{1,20}$/u.test(v)
-      ? BigInt(v)
-      : typeof v === "number" && Number.isSafeInteger(v) && v > 0
-        ? BigInt(v)
-        : null;
-  const s = nanos(start);
-  const e = nanos(end);
+  const s = nanosOf(start);
+  const e = nanosOf(end);
   if (s === null || e === null || s === 0n || e < s) return null;
   return Number(e - s) / 1_000_000;
 }
@@ -682,7 +682,7 @@ export function fingerprint(value: OtelEvent | OtelMetricPoint | OtelSpan): stri
   // 中の属性の表は、名前の順に入れてある（pick）。上の段だけ名前の順に並べ直す
   const entries = Object.entries(value)
     .filter(([key]) => key !== "origin" && (value.timeKnown || key !== "at"))
-    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+    .sort(([a], [b]) => byCodeUnit(a, b));
   return JSON.stringify(Object.fromEntries(entries));
 }
 
