@@ -94,7 +94,7 @@ push AS MATERIALIZED (
 ci AS MATERIALIZED (
   SELECT p.repo, p.pr, c.sha, c.name, c.conclusion, c.started_at AS a, MIN(c.completed_at, p.end_at) AS z
   FROM p JOIN check_results AS c ON c.repository = p.repo AND c.pr = p.pr
-  WHERE c.name IN ('check', 'sonar', 'SonarCloud Code Analysis', 'pullfrog', 'pullfrog-approval')
+  WHERE (c.name IN ('check', 'sonar', 'SonarCloud Code Analysis', 'pullfrog', 'pullfrog-approval') OR c.name GLOB 'check-*')
     AND c.started_at IS NOT NULL AND c.completed_at IS NOT NULL
 ),
 -- マージの列に最後に入った時刻
@@ -189,7 +189,7 @@ bar AS (
   UNION ALL SELECT 'sub', CASE WHEN b.verdict IS NOT NULL OR (b.job IN ('implement', 'fix') AND b.n = 1) THEN 'review' ELSE 'verify' END, b.a, b.z, c.usd,
       CASE WHEN b.verdict = 'stop' THEN 'fail' WHEN c.many > 1 THEN 'shared' END
     FROM sub_ AS b LEFT JOIN sub_cost AS c ON c.session_id = b.session_id AND c.n = b.n
-  UNION ALL SELECT CASE name WHEN 'check' THEN 'ci' WHEN 'pullfrog' THEN 'pullfrog' ELSE 'sonar' END, name, a, z, NULL,
+  UNION ALL SELECT CASE WHEN name = 'check' OR name GLOB 'check-*' THEN 'ci' WHEN name = 'pullfrog' THEN 'pullfrog' ELSE 'sonar' END, name, a, z, NULL,
       CASE WHEN conclusion = 'failure' OR (name = 'pullfrog' AND EXISTS (SELECT 1 FROM ci AS x WHERE x.sha = ci.sha AND x.name = 'pullfrog-approval' AND x.conclusion = 'failure')) THEN 'fail' END
     FROM ci WHERE name <> 'pullfrog-approval'
   UNION ALL SELECT 'mark', 'push ' || n, t, t, NULL, NULL FROM push
