@@ -5,14 +5,17 @@
  *   - Qlty: 変えたファイルの smells を、土台の同じファイル（名前を変えたら元の名前）と比べ、増えた・悪化したものを出す
  *     （比べ方は scripts/qlty-smells.ts の addedSmells）
  *
+ * 引数に fallow か qlty を渡すと、その 1 つだけを見る（CI が、どちらで落ちたかを分けて出すため）。
+ *
  * 土台は、環境変数 DEBT_BASE（CI は PR の merge commit の元の HEAD^1）、無ければ origin/main との merge-base。
  * ブランチの upstream に比べると、push の後は自分の前の commit が土台になり、PR の差分の全部を見なくなるので使わない。
  */
 import { spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
+import { annotate, fallowAnnotations } from "./annotations.ts";
 import { addedSmells, changesOf, measureSmells, type Change, type Smell } from "./qlty-smells.ts";
 
 const ROOT = resolve(import.meta.dirname, "..");
@@ -95,22 +98,53 @@ const qltyGate = (base: string): boolean => {
     "Qlty: 変更で増えた・悪化した smell（同じ組の土台より値が大きいもの。前からある smell の悪化も出る）",
   );
   for (const s of added) console.error(`  ${s.path}:${s.line}  ${s.message}`);
+  annotate(
+    added.map(({ path, line, rule, message }) => ({ title: `Qlty: ${rule}`, message, path, line })),
+  );
   return false;
 };
 
 const fallowGate = (base: string): boolean => {
   const fallow = join(ROOT, "node_modules", ".bin", "fallow");
-  const result = spawnSync(fallow, ["audit", "--base", base], { cwd: ROOT, stdio: "inherit" });
-  if (result.error !== undefined) throw result.error;
-  return result.status === 0;
+  const dir = mkdtempSync(join(tmpdir(), "debt-fallow-"));
+  const report = join(dir, "report.json");
+  try {
+    const result = spawnSync(fallow, ["audit", "--base", base, "--json-file", report], {
+      cwd: ROOT,
+      stdio: "inherit",
+    });
+    if (result.error !== undefined) throw result.error;
+    if (result.status !== 0) annotateFallow(report);
+    return result.status === 0;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
+/** 場所を出せないだけで、落ちたことは変わらないので、読めなくても投げない */
+const annotateFallow = (report: string): void => {
+  try {
+    annotate(fallowAnnotations(JSON.parse(readFileSync(report, "utf8"))));
+  } catch (error) {
+    console.error(`Fallow の結果のファイルを読めない: ${String(error)}`);
+  }
+};
+
+const GATES = { fallow: fallowGate, qlty: qltyGate };
+
+const gatesOf = (name: string | undefined): ((base: string) => boolean)[] => {
+  if (name === undefined) return Object.values(GATES);
+  if (name === "fallow" || name === "qlty") return [GATES[name]];
+  throw new Error(`知らない検査: ${name}（fallow か qlty）`);
 };
 
 const main = (): number => {
+  const gates = gatesOf(process.argv[2]);
   const base = resolveBase();
   console.log(`土台: ${base}`);
-  const fallow = fallowGate(base);
-  const qlty = qltyGate(base);
-  return fallow && qlty ? 0 : 1;
+  // 片方が落ちても、もう片方も見る
+  const passed = gates.map((gate) => gate(base));
+  return passed.every(Boolean) ? 0 : 1;
 };
 
 if (process.argv[1] !== undefined && resolve(process.argv[1]) === import.meta.filename) {

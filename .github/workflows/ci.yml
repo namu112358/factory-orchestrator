@@ -70,33 +70,93 @@ jobs:
         with:
           node-version: "26"
           cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm run typecheck
-      # pnpm test と同じテストに、SonarQube Cloud に送るカバレッジ（coverage/）を足したもの
-      - run: pnpm run test:coverage
-      - run: pnpm run format:check
+      - id: install
+        run: pnpm install --frozen-lockfile
+      # ここから下の検査は、前が落ちても最後まで流し、落ちたものを一度に全部見せる。1 つでも落ちれば check は失敗になる
+      # （continue-on-error を付けると、落ちても通るので使わない）。id は「落ちた検査をまとめる」に出る名前。
+      # typecheck は、後の検査が読む型のファイル（wrangler types）も作るので先に置く。時間のかかるテストは最後に置く
+      - id: typecheck
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: pnpm run typecheck
+      - id: format
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: pnpm run format:check
+      - id: oxlint
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: pnpm run lint:oxlint
+      - id: knip
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: pnpm run lint:knip
+      - id: dependency-cruiser
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: pnpm run lint:modules
+      - id: ast-grep
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: pnpm run lint:rules
       # 負債の検査（scripts/debt-gate.ts）の土台。PR では merge commit の元（base の頭）、main への push では 1 つ前の commit。
       # どちらも fetch-depth: 2 で取れている
-      - run: pnpm run lint
+      - id: fallow
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: pnpm run debt:fallow
+        env:
+          DEBT_BASE: HEAD^1
+      - id: qlty
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: pnpm run debt:qlty
         env:
           DEBT_BASE: HEAD^1
       # 3 つの検査は、公開のリポジトリで配りのワークフローが秘密の値を扱うので、レビューの前に止める。
       # 道具は版（Go のモジュールは checksum DB が確かめる。zizmor は hash）で固定する。秘密の値は使わない
       - name: actionlint（ワークフローの構文と式）
+        id: actionlint
+        if: ${{ !cancelled() }}
         run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 -color
       - name: zizmor（権限・インジェクション・固定していない Action）
+        id: zizmor
+        if: ${{ !cancelled() }}
         run: |
           python3 -m venv "$RUNNER_TEMP/zizmor"
           "$RUNNER_TEMP/zizmor/bin/pip" install --quiet --require-hashes -r .github/tools/zizmor-requirements.txt
           "$RUNNER_TEMP/zizmor/bin/zizmor" --offline .github/workflows
       # 今の木と、PR の差分（merge commit と base の差）だけに掛ける。過去の履歴の全部には掛けない
       - name: gitleaks（秘密の値の書き込み）
+        id: gitleaks
+        if: ${{ !cancelled() }}
         run: |
           gitleaks="go run github.com/zricethezav/gitleaks/v8@v8.30.1"
           $gitleaks dir . --no-banner --redact
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
             $gitleaks git . --no-banner --redact --log-opts="-m --first-parent -1"
           fi
+      # 下の 4 つで pnpm run test:coverage と同じ（pnpm test のテストに、SonarQube Cloud に送るカバレッジ（coverage/）を足したもの）
+      - id: test-worker
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: pnpm run coverage:worker
+      - id: test-console
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: pnpm run coverage:console
+      - id: test-node
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: pnpm run coverage:node
+      - id: test-rules
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: pnpm run test:rules
+      # 注釈の題は、後から数えるときに検査を見分ける名前にもなる（1 つの検査に 1 つ）
+      - name: 落ちた検査をまとめる
+        if: failure()
+        env:
+          STEPS: ${{ toJSON(steps) }}
+        run: |
+          names() { jq -r --arg outcome "$1" 'to_entries[] | select(.value.outcome == $outcome) | .key' <<< "$STEPS"; }
+          {
+            echo "## 落ちた検査"
+            names failure | sed 's/.*/- `&`/'
+            if [ -n "$(names skipped)" ]; then
+              echo "## 流せなかった検査"
+              names skipped | sed 's/.*/- `&`/'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          names failure | sed 's/.*/::error title=落ちた検査: &::検査「&」が落ちました。場所は、ほかの注釈かログにあります。/'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: coverage
