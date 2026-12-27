@@ -36,7 +36,11 @@ export type Verdict = {
   /** none は、当たる規則が無い（Mergify は neutral にし、GitHub は通す） */
   outcome: Outcome | "none";
   rules: readonly { name: string; outcome: Outcome; left: readonly string[] }[];
+  /** 自分で列に入れる条件（auto_merge_conditions）を、PR ごとに当てた答え。設定に無ければ付かない */
+  autoMerge?: readonly AutoMerge[];
 };
+
+type AutoMerge = { pr: number; outcome: Outcome; left: readonly string[] };
 
 const isRecord = (x: unknown): x is Record<string, unknown> =>
   typeof x === "object" && x !== null && !Array.isArray(x);
@@ -82,11 +86,38 @@ export function protectionsOf(source: string): Protection[] {
   });
 }
 
+/** 自分で列に入れる条件（https://docs.mergify.com/merge-protections/auto-merge/）。書いていなければ null で、自分では入れない */
+export function autoMergeOf(source: string): readonly Condition[] | null {
+  const root: unknown = parse(source);
+  const settings = isRecord(root) ? root.merge_protections_settings : undefined;
+  const conditions = isRecord(settings) ? settings.auto_merge_conditions : undefined;
+  return conditions === undefined || conditions === null ? null : conditionsOf(conditions);
+}
+
 /** 人が読む 1 行 */
 const show = (condition: Condition): string =>
   condition.kind === "test"
     ? condition.text
     : `${condition.kind}(${condition.of.map(show).join(", ")})`;
+
+const leftOf = (conditions: readonly Condition[], facts: Facts): string[] =>
+  conditions.filter((c) => outcomeOf(c, facts) !== "met").map(show);
+
+/** draft は、設定に書いていなくても入れない（Mergify の列と同じ） */
+export function judgeAutoMerge(
+  conditions: readonly Condition[],
+  facts: Facts,
+  pr: number,
+): AutoMerge {
+  const all: Condition[] = [...conditions, { kind: "test", text: "-draft" }];
+  return { pr, outcome: allMet(all, facts), left: [...new Set(leftOf(all, facts))] };
+}
+
+/** 今、列に入れる PR。決まりをすべて満たし（当たる決まりが無いのも含む）、列に入れる条件にも合うもの */
+export const entering = ({ outcome, autoMerge = [] }: Verdict): number[] =>
+  outcome === "met" || outcome === "none"
+    ? autoMerge.filter((a) => a.outcome === "met").map((a) => a.pr)
+    : [];
 
 type Row = Verdict["rules"][number];
 
@@ -120,7 +151,7 @@ export function judge(protections: readonly Protection[], facts: Facts, builtIn:
     .map(({ name, success }): Row => ({
       name,
       outcome: allMet(success, facts),
-      left: success.filter((c) => outcomeOf(c, facts) !== "met").map(show),
+      left: leftOf(success, facts),
     }));
   const rules = [...rows, ...builtInRows(builtIn)];
   return { outcome: SEVEREST.find((o) => rules.some((r) => r.outcome === o)) ?? "none", rules };
@@ -133,12 +164,19 @@ const MARK: Readonly<Record<Outcome, string>> = {
   unknown: "判定できない",
 };
 
-export const summaryOf = ({ rules }: Verdict): string =>
-  rules
-    .map(({ name, outcome, left }) =>
-      [`### ${MARK[outcome]}: ${name}`, ...left.map((c) => `- \`${c}\``)].join("\n"),
-    )
-    .join("\n\n");
+const section = (title: string, left: readonly string[]): string =>
+  [`### ${title}`, ...left.map((c) => `- \`${c}\``)].join("\n");
+
+export function summaryOf(verdict: Verdict): string {
+  const enters = entering(verdict);
+  return [
+    ...verdict.rules.map(({ name, outcome, left }) => section(`${MARK[outcome]}: ${name}`, left)),
+    ...(verdict.autoMerge ?? []).map(({ pr, outcome, left }) => {
+      const answer = enters.includes(pr) ? "列に入れる" : "まだ入れない";
+      return section(`Trunk Auto Merge #${pr}: ${answer}（条件は${MARK[outcome]}）`, left);
+    }),
+  ].join("\n\n");
+}
 
 export const TITLE: Readonly<Record<Verdict["outcome"], string>> = {
   ...MARK,

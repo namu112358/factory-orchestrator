@@ -258,6 +258,19 @@ describe("マージの決まりのチェック", () => {
     expect(github.answers).toEqual(["success", "failure"]);
   });
 
+  it("自分で列に入れる条件に合うかを、チェックの中身に出す。合否は変えない", async () => {
+    const { f, github } = await setUp();
+    github.config = `${CONFIG}merge_protections_settings:\n  auto_merge_conditions:\n    - base=main\n`;
+    await receive(f);
+    github.config = github.config.replace("- base=main", "- base=other");
+    await receive(f);
+    expect(github.answers).toEqual(["success", "success"]);
+    expect(github.written.map((run) => run.output.summary.split("### ").at(-1))).toEqual([
+      "Trunk Auto Merge #41: 列に入れる（条件は満たした）",
+      "Trunk Auto Merge #41: まだ入れない（条件は満たしていない）\n- `base=other`",
+    ]);
+  });
+
   it("設定を消したら、前の failure を残さない", async () => {
     const { f, github } = await setUp();
     github.labels = [];
