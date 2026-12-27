@@ -5,15 +5,27 @@
 import type { LabelSync } from "../dispatch/core/dispatch.ts";
 import {
   type AssessDiff,
+  assessDiff,
+  assessedLabels,
   type Assessment,
   encodeAssessment,
   wroteAssessment,
 } from "../flow/core/assessment.ts";
 import { LABELS } from "../flow/core/labels.ts";
 import { WRITTEN_LABELS } from "../flow/core/rules.ts";
+import { handsOver } from "../flow/core/triage.ts";
 import type { DoneOutcome, Job, Phase, StatusLabel, WrittenLabel } from "../flow/core/types.ts";
 import type { Observed } from "../github/core/observe.ts";
-import { addingNow, askedAgain, type HandedBack, handedNext } from "./core/label-of.ts";
+import {
+  addingLeft,
+  addingNow,
+  askedAgain,
+  encodeAdding,
+  type HandedBack,
+  handedNext,
+  parseAdding,
+  refinedLabels,
+} from "./core/label-of.ts";
 import type { Plan } from "./core/plan.ts";
 import type { IssueRow } from "./plan-store.ts";
 
@@ -55,6 +67,33 @@ export function handBack(sql: Sql, issue: number, run: number, outcome: DoneOutc
   const handed = outcome === "refined-interactive";
   setHanded(sql, issue, handed ? "wrote" : null);
   if (handed) sql.exec("UPDATE plan_issues SET note_run = ? WHERE issue = ?", run, issue);
+}
+
+/**
+ * 整えの回が実装に回した Issue の、確定した見立て（確定の後に人が替えたラベルも含む）が自動の範囲の外なら、人に渡した終わり方に
+ * 書き替える。next:implement を書く前の 1 度だけ見る（後から人が付けた next:implement には従うため）。閉じた Issue には何も
+ * 書かないので、渡さない
+ */
+export function handOver(sql: Sql, head: IssueRow, seen: Pick<Observed, "open" | "labels">): void {
+  const { issue } = head;
+  if (!seen.open || !addingLeft(parseAdding(head.mode_add), seen.labels).includes(LABELS.implement))
+    return;
+  if (!handsOver(assessedLabels(seen.labels, assessDiff(head.assess_labels, seen.labels)))) return;
+  const [last] = sql
+    .exec<{ run: number; end: string | null }>(
+      "SELECT run, end FROM plan_runs WHERE issue = ? ORDER BY run DESC LIMIT 1",
+      issue,
+    )
+    .toArray();
+  if (last?.end !== "refined") return;
+  const outcome = "refined-interactive";
+  sql.exec("UPDATE plan_runs SET end = ? WHERE issue = ? AND run = ?", outcome, issue, last.run);
+  sql.exec(
+    "UPDATE plan_issues SET mode_add = ? WHERE issue = ?",
+    encodeAdding(refinedLabels(outcome)),
+    issue,
+  );
+  handBack(sql, issue, last.run, outcome);
 }
 
 /** 前の見直しが送った写し（labels_key）が、next:human を外すものか */

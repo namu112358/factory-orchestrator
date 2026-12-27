@@ -143,7 +143,7 @@
       "heading": "仕事の手順",
       "emoji": "📋",
       "description": "Routine の仕事ごとの手順",
-      "paths": ["docs/jobs/**"]
+      "paths": ["docs/jobs/**", "scripts/compare-guides.ts", "scripts/guide-trial/**"]
     },
     {
       "scope": "hooks",

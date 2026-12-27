@@ -37,7 +37,13 @@ import type { Ledger } from "./core/plan.ts";
 import { PlanDecide } from "./plan-decide.ts";
 import { knownGates } from "./plan-gates.ts";
 import type { PlanHost } from "./plan-host.ts";
-import { assessmentWritten, handBack, handedWritten, settleAssessment } from "./plan-labels.ts";
+import {
+  assessmentWritten,
+  handBack,
+  handedWritten,
+  handOver,
+  settleAssessment,
+} from "./plan-labels.ts";
 import { limitsRaised, planLimits, waitersToWake } from "./plan-refine.ts";
 import { initPlanTables, issueRow, type IssueRow, loadLedger, saveLedger } from "./plan-store.ts";
 import { dropTouch } from "./plan-touch.ts";
@@ -349,6 +355,7 @@ export class PlanEngine {
         this.host.enqueue(this.decider.reviewRecord(read, { issue, cause, now, timing }, null));
         return;
       }
+      handOver(this.sql, this.ensure(issue), read.observed);
       this.decider.decide(read, read.observed, { issue, cause, now, timing });
     });
     return read.calls;

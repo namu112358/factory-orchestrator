@@ -1,0 +1,19 @@
+{
+  "issue": 482,
+  "commit": "5fd495eabcb1e0e5c976e0196fea7645f5c0d49e",
+  "title": "Valibot: flow.json の形をスキーマで確かめる",
+  "labels": [],
+  "parent": null,
+  "body": "親: #459(3 つめ・最後。環境変数は #462、GitHub の答えは #479 でマージ済み)\n\n## すること\n\n- `src/flow/core/flow.json` の形を Valibot のスキーマ(`src/flow/core/`)で表し、読む所(`src/flow/core/flow.ts`)でスキーマを通す。型は、できる所はスキーマから作る(`v.InferOutput`)。\n- 今 `test/core/flow.test.ts` が確かめている「コードの種類の一覧と JSON の一致」は残す(`AGENTS.md` の決まり)。スキーマで置き換えられる検査だけを置き換え、どれを置き換えたかを PR に書く。\n- `flow.json` の中身は変えない。\n\n## 考えること\n\n- `flow.json` は束に入る静的なデータなので、Worker の起動のたびにスキーマを通すと、起動の時間と束の大きさが増える。通すのをテストのときだけにするか、モジュールの読み込みのときにもするかを、束の大きさと起動の重さを測って決め、PR に理由を書く。測って得が無いなら「スキーマはテストでだけ使う」形でよい。\n\n## しないこと\n\n- 流れの定義の変更。`oxlint-disable`・例外の追加。\n\n## 受入条件\n\n- `npm run typecheck`・`npm test`・`npm run format:check`・`npm run lint` が通る。\n- `wrangler deploy --dry-run` の束の大きさの前後を PR に書く(配りはしない)。\n- 題は `AGENTS.md` の決まりの形。",
+  "comments": [
+    {
+      "login": "pullfrog[bot]",
+      "created_at": "2026-12-18T00:50:18Z",
+      "body": "**見立て:** 実現できます。`src/flow/core/flow.ts` の手書きの形の検査（`SHAPE`・`fieldError`・`shapeErrors`、約 50 行）が、置き換える対象です。`flowErrors` の残り（コードの種類の一覧と JSON の一致、`sameSet`・`within`・`UNLOCKS` との突き合わせ）は、スキーマでは書けない照合なので残します。これは Issue の方針どおりです。\n\n**推奨する形:**\n1. `schema.ts` の `record` を使い、`flow.ts` に `FlowSchema` を置く。`v.strictObject` と、`labels`・`jobs`・`ends`・`waits`・`slack` の各行のスキーマを使う。\n   - 空でない文字列は `v.pipe(v.string(), v.trim(), v.nonEmpty())`、`text?` は `v.nullable(...)`、`by` は `v.picklist([\"routine\",\"director\"])`、`addedBy`・`jobs`・`adds` は文字列の配列にする。\n   - 重複する id の検査は、スキーマでは書きにくいので、今の `shapeErrors` の小さな関数として残す（または `v.check`）。\n2. 型は、形が文字列そのままの所（`color`・`description`・`meaning`・`cause`・`todo`・`text`・`action`・`humanRelease`・`by`・`addedBy`）だけ `v.InferOutput` から作る。`id`・`phase`・`wait`・`kind`・`slack`・`jobs` は、今 `types.ts` の狭い型（`Job`・`WaitReason` など）で持っているので、`v.custom` で広げずに、テストの照合（`within`・`sameSet`）に任せる。今の `Flow` 型と `data as Flow` の形は崩さない。\n3. `flowErrors` の先頭の `shapeErrors(raw)` を `v.safeParse(FlowSchema, raw)` の `issues` から作る文言に替える。`test/core/flow.test.ts` が見ている壊れた入力への文言の期待は、置き換えた分だけ書き直し、PR に「どの検査をスキーマに移したか」を書く。\n\n**起動時にスキーマを通すか:** 推奨は「テストでだけ使う」形です。`flow.ts` は、今も `data as Flow` で JSON を読むだけで、一覧との一致は `flowErrors` をテストが呼んで確かめています。スキーマを `flowErrors` からだけ参照すれば、Worker の束には `FlowSchema` が入りません（Valibot は `schema.ts` ですでに束に入っています）。ただし、`flowErrors` を `flow.ts` に置いたままだと束に入る場合があります。その場合は、`FlowSchema` と `flowErrors` を `test/` 側か、Worker から読まれない別ファイルに移すのが筋です（`knip`・`dependency-cruiser` が孤立と判定しないか確認が要ります）。`wrangler deploy --dry-run` の束の大きさを前後で測り、差が小さければモジュールの読み込みで通す形でもよいですが、`flow.json` は束に入る静的なデータで、通す利得は無いので、テストだけを推奨します。\n\n**実装の手順（案）:**\n1. `FlowSchema` を書く（`flow.ts` か、新しい `flow-schema.ts`）。\n2. `shapeErrors`・`SHAPE`・`fieldError`・`isText` を消し、`flowErrors` を `safeParse` に繋ぐ。\n3. `test/core/flow.test.ts` の形の検査の期待を直し、残した検査と置き換えた検査を分ける。\n4. `npm run typecheck`・`npm test`・`npm run format:check`・`npm run lint` を通す。`wrangler deploy --dry-run` の束の大きさを前後で測り、PR に書く。\n\n回避策は要りません（現状の検査は動いています）。"
+    }
+  ],
+  "expected": {
+    "outcome": "refined",
+    "files": ["src/flow/core/flow.ts", "test/core/flow.test.ts"]
+  }
+}

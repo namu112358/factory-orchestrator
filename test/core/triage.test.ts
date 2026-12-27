@@ -4,6 +4,7 @@ import { describe, it } from "node:test";
 import { LABELS } from "../../src/flow/core/labels.ts";
 import {
   autoRefinable,
+  handsOver,
   inAutoScope,
   needsReview,
   queueRank,
@@ -39,6 +40,19 @@ describe("自動の範囲に入るか（inAutoScope）", () => {
   it("同じ種類が 2 つ付いたら重い側で数える", () => {
     assert.equal(inAutoScope(["risk:minor", "risk:severe", "effort:low"]), false);
     assert.equal(inAutoScope(["risk:minor", "risk:moderate", "effort:low", "effort:medium"]), true);
+  });
+});
+
+describe("整えの回が実装に回しても人に渡すか（handsOver）", () => {
+  it("範囲の外なら渡し、内なら渡さない", () => {
+    assert.equal(handsOver(["risk:severe", "effort:low"]), true);
+    assert.equal(handsOver(["risk:minor", "effort:high"]), true);
+    assert.equal(handsOver(["risk:moderate", "effort:medium"]), false);
+  });
+
+  it("人だけが付ける priority:p0 は、範囲の外でも渡さない", () => {
+    assert.equal(handsOver(["risk:severe", "effort:low", "priority:p0"]), false);
+    assert.equal(handsOver(["risk:severe", "effort:low", "priority:p1"]), true);
   });
 });
 
