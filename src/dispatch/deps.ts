@@ -11,12 +11,14 @@ export type FireDirector = {
 /**
  * 写しの受け手がオーケストレーターに聞く口（テストで、別の名前のオーケストレーターに差し替える）。
  * endLabel の gaveUp: 写しをあきらめた（`GET /state` に出す）。
- * readyFailed: PR を Ready にするのをあきらめた（人待ちにする）
+ * readyFailed: PR を Ready にするのをあきらめた（人待ちにする）。
+ * heldByAi: AI の回がその Issue を持っているか
  */
 export type LabelDirector = {
   beginLabel(sync: LabelSync): Promise<BeginLabel>;
   endLabel(sync: LabelSync, written: boolean, gaveUp?: boolean): Promise<void>;
   readyFailed(request: ReadyRequest): Promise<void>;
+  heldByAi(issue: number): Promise<boolean>;
 };
 
 /** 受け手が外に出るときに使うもの（テストで、偽の `/fire`・偽の GitHub に差し替える） */
