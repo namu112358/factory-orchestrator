@@ -53,13 +53,13 @@
    - 違う: 動かして、主張と違うものを見た
    - 確かめられなかった: 動かせなかった。理由と、足りなかったものを書く
 5. /tmp/evidence.html に、1 つの HTML でまとめる。上から、主な主張と結果、そのすぐ下に変更前と変更後を左右に並べた証拠、ほかの主張（違うもの・確かめられなかったものを先に）、見つけた別の問題、確かめた 2 つの commit の SHA、動かし方と、代わりのもので済ませた相手（偽の API・見本のデータなど）。
-   画面の見た目が変わったときは、変更前と変更後の画像を、次の形で置く（押すと同じ場所で入れ替わる。スクリプトは使えないので CSS だけで動かす）。2 枚は、同じ画面・同じ幅・同じ位置で撮る。組ごとに、name と id の c1 を c2・c3 に替え、上に「何が変わったか」を 1 文で書く。画像以外の証拠と、録ったものには使わない。
+   画面の見た目が変わったときは、変更前と変更後の画像を、次の形で置く（押すと同じ場所で入れ替わる。スクリプトは使えないので CSS だけで動かす）。2 枚は、同じ操作の後に、同じ幅・同じ位置で撮る。変更前では作れない状態は、この形にせず、変更後の 1 枚だけを置いて、そう書く。スマートフォンでも読めるように、HTML には viewport の meta を入れる。組ごとに、name と id の c1 を c2・c3 に替え、上に「何が変わったか」を 1 文で書く。画像以外の証拠と、録ったものには使わない。
    <style>
    .cmp>input{position:absolute;opacity:0}
    .cmp>label{display:inline-block;padding:6px 14px;margin:0 6px 10px 0;border:1px solid #d1d9e0;border-radius:6px;cursor:pointer}
    .cmp>input:checked+label{background:#0969da;color:#fff}
    .cmp>input:focus-visible+label{outline:3px solid #54aeff}
-   .cmp>div{display:grid;grid-template-columns:1fr 1fr;gap:12px;align-items:start}
+   .cmp>div{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:12px;align-items:start}
    .cmp figure{margin:0}
    .cmp img{display:block;width:100%;height:auto}
    .cmp>.b:checked~div,.cmp>.a:checked~div{grid-template-columns:1fr}
