@@ -7,14 +7,18 @@ import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 
 // @ts-expect-error: プラグインは依存を持たない .mjs（型の宣言は無い）
-import { allowGh, ghAllowed } from "../../.claude/hooks/factory-pull/scripts/fallback.mjs";
+import * as fallback from "../../.claude/hooks/factory-pull/scripts/fallback.mjs";
 // @ts-expect-error: 同上
 import { createsPull, refusal } from "../../.claude/hooks/factory-pull/scripts/guard.mjs";
 // @ts-expect-error: 同上
 import { openPull } from "../../.claude/hooks/factory-pull/scripts/open-pull.mjs";
 
+const { allowGh, forbidGh, ghAllowed } = fallback;
 const GUARD = fileURLToPath(
   new URL("../../.claude/hooks/factory-pull/scripts/guard.mjs", import.meta.url),
+);
+const OPEN_PULL = fileURLToPath(
+  new URL("../../.claude/hooks/factory-pull/scripts/open-pull.mjs", import.meta.url),
 );
 const HOOKS = fileURLToPath(
   new URL("../../.claude/hooks/factory-pull/hooks/hooks.json", import.meta.url),
@@ -86,6 +90,26 @@ describe("案内", () => {
     const old = (Date.now() - 11 * 60_000) / 1000;
     utimesSync(join(place.FACTORY_PULL_STATE_DIR, "s-1"), old, old);
     assert.equal(ghAllowed(place, Date.now()), false);
+  });
+
+  it("スクリプトとフックの TMPDIR が違っても、gh を通す", () => {
+    const place = { ...process.env, ...env, CLAUDE_CODE_SESSION_ID: `test-${process.pid}` };
+    const run = (script: string, over: object, args: string[] = []) =>
+      spawnSync(process.execPath, [script, ...args], {
+        input: JSON.stringify(bash("gh pr create")),
+        encoding: "utf8",
+        env: { ...place, FACTORY_CLAIM_FILE: join(scratch(), "none.json"), ...over },
+      }).status;
+    const file = join(scratch(), "body.md");
+    writeFileSync(file, "本文");
+    try {
+      assert.equal(run(GUARD, {}), 2);
+      const args = ["--title", "題", "--body-file", file];
+      assert.equal(run(OPEN_PULL, { TMPDIR: scratch(), FACTORY_WORKER_URL: "" }, args), 3);
+      assert.equal(run(GUARD, {}), 0);
+    } finally {
+      forbidGh(place);
+    }
   });
 
   it("コマンドとして流すと、終了コード 2 で断る", () => {
@@ -169,6 +193,15 @@ describe("PR を頼む", () => {
     const { code, text } = await ask([[502, "pr-create-failed"]], { pushed: false });
     assert.equal(code, 1);
     assert.match(text, /push してから/u);
+    const later = await ask(
+      [
+        [502, "director-unavailable"],
+        [502, "director-unavailable"],
+        [502, "pr-create-failed"],
+      ],
+      { pushed: false },
+    );
+    assert.equal(later.code, 1);
     // origin に push できない、台帳に無いリポジトリでは gh で作れる
     const unknown = await ask([[404, ""]], { pushed: false });
     assert.deepEqual([unknown.code, ghAllowed(unknown.place, Date.now())], [3, true]);
@@ -184,6 +217,22 @@ describe("PR を頼む", () => {
     assert.equal(ghAllowed(place, Date.now()), true);
     await ask([[409, "held-by-ai"]], { env: place });
     assert.equal(ghAllowed(place, Date.now()), false);
+  });
+
+  it("Worker が答えなければ、時間で諦めて gh で作れるようにする", async () => {
+    const file = join(scratch(), "body.md");
+    writeFileSync(file, "本文");
+    const place = { ...env, FACTORY_PULL_STATE_DIR: scratch() };
+    let signal: unknown;
+    const result = await openPull(["--title", "題", "--body-file", file], place, {
+      git: (...args: string[]) => (args[0] === "remote" ? "http://proxy/git/o/r.git" : "work"),
+      fetch: (_url: string, init: { signal: unknown }) => {
+        signal = init.signal;
+        return Promise.reject(new DOMException("timeout", "TimeoutError"));
+      },
+    });
+    assert.ok(signal instanceof AbortSignal);
+    assert.deepEqual([result.code, ghAllowed(place, Date.now())], [3, true]);
   });
 
   it("本文のファイルが無ければ、直させる", async () => {
