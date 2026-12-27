@@ -9,7 +9,8 @@
 --   total_s      auto は起動を頼んだ時刻から、attended は AI がはじめに動いた時刻から、マージまで（開いている PR は今まで）。秒
 --   *_s          段階ごとの秒。足すと total_s になる。1 つの瞬間は 1 つの段階だけに数え、重なったら上を取る:
 --                queue: マージの列 → plan・build・fix: 本人の AI かコマンド（整える回なら plan、はじめの push の前なら build、
---                後なら fix）→ verify: サブエージェントだけ、または push の前の検査 → ci: check・Pullfrog・SonarQube Cloud →
+--                後なら fix）→ verify: サブエージェントだけ、または push の前の検査 → ci: check（分けた check-* も）・
+--                Pullfrog・SonarQube Cloud →
 --                wait: どれも動いていない
 --   ai_s         上のうち、AI が答えを作っていた秒
 --   *_usd        段階ごとの費用（米ドル。Claude Code の見積もり）。verify_usd はサブエージェントの全部
@@ -105,7 +106,7 @@ push AS MATERIALIZED (
 ci AS MATERIALIZED (
   SELECT p.repo, p.pr, c.sha, c.name, c.conclusion, c.started_at AS a, MIN(c.completed_at, p.end_at) AS z
   FROM p JOIN check_results AS c ON c.repository = p.repo AND c.pr = p.pr
-  WHERE c.name IN ('check', 'sonar', 'SonarCloud Code Analysis', 'pullfrog', 'pullfrog-approval')
+  WHERE (c.name IN ('check', 'sonar', 'SonarCloud Code Analysis', 'pullfrog', 'pullfrog-approval') OR c.name GLOB 'check-*')
     AND c.started_at IS NOT NULL AND c.completed_at IS NOT NULL
 ),
 -- マージの列に最後に入った時刻

@@ -321,10 +321,21 @@ function reviewOf(runs: CheckRun[], naming: Naming): Check {
 }
 
 /**
+ * 分けたジョブ（`check-*`。.github/workflows/ci.yml）は付いたのに、まとめのジョブ（`check`）がまだ無い。`needs` のあるジョブは、
+ * 待つジョブが終わるまでチェックとして現れないので、流れている途中と読む（ほかの門だけが先に通って、CI の合格と読まれないように）
+ */
+const awaitsSummary = (runs: CheckRun[], name: string): boolean =>
+  !runs.some((r) => r.name === name) &&
+  runs.some((r) => r.app.slug === "github-actions" && r.name?.startsWith(`${name}-`) === true);
+
+/**
  * レビュー役を使わないと、CI だけが Ready の門になる。後から付くチェック（`needs` のあるジョブなど）を待たずに通さないよう、
  * 設定の名前がそろうまでは、通ったものだけでも none と読む
  */
 function ciOf(runs: CheckRun[], naming: Naming): Check {
+  if (naming.ciChecks.some((name) => awaitsSummary(runs, name))) {
+    return { state: "pending", completedAt: null };
+  }
   const ci = combine(
     latest(runs.filter((r) => isCiCheck(r.name, naming) || isGateCheck(r.name, r.app.slug))),
   );
