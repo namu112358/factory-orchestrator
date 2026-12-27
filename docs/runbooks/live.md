@@ -58,6 +58,7 @@
 | `OTEL_TRACES_EXPORTER`                | `otlp`（トレースを `/v1/traces` へ送る）                 | 同上                                    |
 | `OTEL_EXPORTER_OTLP_PROTOCOL`         | `http/json`                                              | 同上                                    |
 | `OTEL_EXPORTER_OTLP_ENDPOINT`         | `<Worker の URL>/otlp`（送り手が `/v1/logs` などを足す） | 同上                                    |
+| `OTEL_METRICS_INCLUDE_REPOSITORY`     | `true`                                                   | 同上                                    |
 | `OTEL_EXPORTER_OTLP_HEADERS`          | `Authorization=Bearer <OTLP の鍵>`                       | 同上                                    |
 
 - 指示文が読む送り先の名前は `FACTORY_WORKER_URL` です（`/fire` の本文の `claim_url` が、この URL の直下か、その下の `/r/<repository>/` にあるかを確かめる）。
