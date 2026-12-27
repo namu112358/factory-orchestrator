@@ -5,7 +5,7 @@
  * 欠番（番号の飛び）は落とさない。
  */
 
-import { byCodeUnit } from "../../flow/core/order.ts";
+import { byCodeUnit } from "../../../src/flow/core/order.ts";
 
 /**
  * 本物の D1 に当て済みで、名前を変えられない重なり（ファイル名で持つ）。

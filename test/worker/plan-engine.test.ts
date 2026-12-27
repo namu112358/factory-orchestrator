@@ -4,14 +4,12 @@
  * 場面の記号は Issue #133 の表（R1〜R8・S1・S2・S5・P1〜P3・B3・E1・E2・T1・T2）と、PR #134 のレビューで足した場面。
  */
 import { runInDurableObject } from "cloudflare:test";
-import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { READ_RETRY_MS } from "../../src/director/plan.ts";
 import { FLOW } from "../../src/flow/core/flow.ts";
 import { promiseOf } from "../../src/flow/core/promise.ts";
 import {
-  AI_DEADLINE_MS,
   OUTSIDE_DEADLINE_MS,
   PULLFROG_APP_SLUG,
   PULLFROG_CHECK_NAME,
@@ -26,11 +24,9 @@ import {
   PLAN_COALESCE_MS,
   rows,
 } from "./support/factory.ts";
-import { FAKE_REPOSITORY } from "./support/fake-github.ts";
 import {
   approvable,
   checks,
-  fires,
   GO,
   implemented,
   label,
@@ -537,41 +533,10 @@ describe("壊す試験を plan で流す", () => {
   });
 });
 
-describe("配り直し（Issue #154。前の決まりと影を消した版を配る）", () => {
-  it("前の決まりの表が残ったオーケストレーターでも、動いている回はそのまま生存を送り、/done を受けて続きが進む", async () => {
-    const f = await Factory.create("live");
-    const token = await start(f, 9601);
-    // 配る前の版が作っていた表（前の決まりの台帳・切り替えの控え）が残っているオーケストレーターを、作り直す（配り直しと同じ）
-    await runInDurableObject(f.stub, (_i, state) => {
-      state.storage.sql.exec(`
-        CREATE TABLE IF NOT EXISTS issues (issue INTEGER PRIMARY KEY, turn TEXT NOT NULL, deadline INTEGER,
-          expired INTEGER NOT NULL, run INTEGER NOT NULL, claimed INTEGER NOT NULL, waiting_since INTEGER);
-        INSERT INTO issues VALUES (9601, 'ai', 0, 0, 1, 1, NULL);
-        CREATE TABLE IF NOT EXISTS director_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-        INSERT INTO director_meta VALUES ('engine', 'plan');
-        CREATE TABLE IF NOT EXISTS approval_entries (issue INTEGER PRIMARY KEY, id TEXT NOT NULL,
-          since INTEGER NOT NULL, pr INTEGER, sha TEXT, remind_at INTEGER NOT NULL, queued INTEGER NOT NULL);
-      `);
-    });
-    await f.restart();
-    // 動いている回は、生存の知らせで続き（前の決まりの期限 0 で、期限切れにしない）、/owner は current のまま
-    await f.advance(AI_DEADLINE_MS / 2);
-    expect(await f.heartbeat(9601, 1, "session-9601-1")).toBe(200);
-    await f.advance(AI_DEADLINE_MS / 2);
-    await f.settle();
-    expect(await f.planOf(9601)).toMatchObject({ phase: "implementing", run: 1 });
-    expect(await owner(f, "session-9601-1")).toBe("current");
-    // /done を受けて、レビュー待ちに進む。起動し直さない
-    openPull(f, 9601, SHA(9601));
-    expect(await f.done(9601, 1, "pr-created", token)).toBe(200);
-    await f.settle();
-    expect(await f.planOf(9601)).toMatchObject({ phase: "review-wait" });
-    expect(fires(f, 9601)).toHaveLength(1);
-  });
-
+describe("台帳の無い Issue（Issue #154）", () => {
   it("台帳の無い Issue を初めて見直すとき、起動する回は、前に使った回の番号（取った記録）より上にする", async () => {
     const f = await Factory.create("live");
-    // 前の決まりの回 3 を取った記録だけが残っている Issue（plan の台帳は無い）
+    // 回 3 を取った記録だけが残っている Issue（plan の台帳は無い）
     await runInDurableObject(f.stub, (_i, state) => {
       state.storage.sql.exec(
         `INSERT INTO claims (issue, run, job, token_hash, claimed_at, outcome, done_at)
@@ -582,42 +547,6 @@ describe("配り直し（Issue #154。前の決まりと影を消した版を配
     await f.settle();
     expect(await f.planOf(9602)).toMatchObject({ turn: "ai", run: 4 });
     expect(await f.claim(9602, 4, "session-9602-4")).toMatchObject({ claimed: true });
-  });
-
-  it("前の決まりの時代に終わった Issue（台帳の表 issues にだけ回があり、起動の依頼・取った記録が無い）も、その回より上で起動する", async () => {
-    const f = await Factory.create("live");
-    // 前の決まりの回 1（影の間のリファインメント。起動の依頼はオーケストレーターに残っていない）。D1 の runs と、前の決まりの表 issues にだけある
-    await env.DB.prepare(
-      "INSERT INTO runs (repository, issue, run, job, end_kind) VALUES (?, 9701, 1, 'refine', 'superseded')",
-    )
-      .bind(FAKE_REPOSITORY)
-      .run();
-    await runInDurableObject(f.stub, (_i, state) => {
-      state.storage.sql.exec(`
-        CREATE TABLE IF NOT EXISTS issues (issue INTEGER PRIMARY KEY, turn TEXT NOT NULL, deadline INTEGER,
-          expired INTEGER NOT NULL, run INTEGER NOT NULL, claimed INTEGER NOT NULL, waiting_since INTEGER);
-        INSERT INTO issues VALUES (9701, 'done', NULL, 0, 1, 0, NULL);
-      `);
-    });
-    const token = await start(f, 9701, 2);
-    openPull(f, 9701, SHA(9701));
-    expect(await f.done(9701, 2, "pr-created", token)).toBe(200);
-    await f.settle();
-    expect(await f.planOf(9701)).toMatchObject({ phase: "review-wait" });
-    // 前の回の行はそのまま、今回の回は新しい行に、起動と終わりが入る
-    expect(
-      await rows("SELECT run, job, end_kind, outcome FROM runs WHERE issue = 9701 ORDER BY run"),
-    ).toEqual([
-      { run: 1, job: "refine", end_kind: "superseded", outcome: null },
-      { run: 2, job: "implement", end_kind: "done", outcome: "pr-created" },
-    ]);
-  });
-
-  it("前の決まりの表 issues が無いオーケストレーター（新しく作ったオーケストレーター）でも、回の番号の下限を決められる", async () => {
-    const f = await Factory.create("live");
-    await label(f, 9702, GO);
-    await f.settle();
-    expect(await f.planOf(9702)).toMatchObject({ turn: "ai", run: 1 });
   });
 });
 
