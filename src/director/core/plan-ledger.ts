@@ -350,6 +350,16 @@ export function ownerOfRun(
   return "current";
 }
 
+/** 関門の材料（ほかの Issue・枠の上限・待たせるか） */
+type PlanGate = {
+  others: readonly IssueState[];
+  waitingSince: number;
+  owners?: Owners;
+  limits?: Limits;
+  options?: Omit<PlanOptions, "room">;
+  held?: (first: Plan & { job: Job }) => boolean;
+};
+
 /**
  * 1 つの Issue を、関門を含めて決める（planAll と同じ数え方）。ほかの Issue は、オーケストレーターが前に導いた状態（others）で数える。
  * held が真の仕事（起動の口の残りが少ない・自動で拾う 1 日の上限に届いたなど）は、枠が空いていても起動せず、待ちのままにする
@@ -358,12 +368,7 @@ export function planOne(
   ledger: Ledger,
   observed: Observed,
   now: number,
-  others: readonly IssueState[],
-  waitingSince: number,
-  owners?: Owners,
-  limits?: Limits,
-  options: Omit<PlanOptions, "room"> = {},
-  held: (first: Plan & { job: Job }) => boolean = () => false,
+  { others, waitingSince, owners, limits, options = {}, held = () => false }: PlanGate,
 ): Planned {
   const first = plan(ledger, observed, now, { ...options, room: false });
   // 書いた人で拾わない Issue は仕事にならないので、枠の有無で変わらない

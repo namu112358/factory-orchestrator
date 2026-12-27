@@ -334,17 +334,14 @@ export class PlanDecide {
     const held = (first: Plan & { job: Job }) =>
       overlap.held(first.job) || this.startHeld(first, now);
     const p = liftRuns(
-      planOne(
-        ledger,
-        observed,
-        now,
+      planOne(ledger, observed, now, {
         others,
         waitingSince,
         owners,
-        planLimits(this.host),
-        { adding: pending, autoRefine: this.engine.settings().autoRefine },
+        limits: planLimits(this.host),
+        options: { adding: pending, autoRefine: this.engine.settings().autoRefine },
         held,
-      ),
+      }),
       Math.max(head.run_floor, 0),
     );
     return { ledger, p, waitingSince, pending };
