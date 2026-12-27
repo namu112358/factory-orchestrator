@@ -11,11 +11,11 @@ import {
   reopenCommentsSince,
   reopenVerdict,
 } from "../github/core/parent-issue.ts";
-import { DEFAULT_RETRY_AFTER_SECONDS, type GithubVerdict, writeResult } from "./core/dispatch.ts";
+import type { GithubVerdict } from "./core/dispatch.ts";
 import type { Deps } from "./deps.ts";
-import { githubCall, writeClient, writeTokenFor } from "./github-call.ts";
+import { githubCall, type writeClient } from "./github-call.ts";
+import { settleWrite, writeTarget } from "./issue-write.ts";
 import { SplitStore } from "./split-store.ts";
-import { REPOSITORY } from "./write.ts";
 
 type Outcome = { verdict: GithubVerdict; detail: "written" | "unchanged"; reason: string };
 
@@ -73,30 +73,9 @@ async function handle<R extends { child: number }>(
   request: R,
   context: Context,
 ): Promise<void> {
-  let outcome: Outcome;
-  try {
-    outcome = await run(step, context, request, message.attempts);
-  } catch (error) {
-    console.error("親の Issue を確かめられませんでした", error);
-    outcome = {
-      verdict: { kind: "retry", delaySeconds: DEFAULT_RETRY_AFTER_SECONDS },
-      detail: "written",
-      reason: "error",
-    };
-  }
-  const result = writeResult(outcome.verdict, outcome.detail, message.attempts);
-  console.log(`${step.name}頼み`, {
-    child: request.child,
-    reason: outcome.reason,
-    result,
-    attempts: message.attempts,
-  });
-  if (result === "retry" && outcome.verdict.kind === "retry") {
-    message.retry({ delaySeconds: outcome.verdict.delaySeconds });
-    return;
-  }
-  if (result === "gave-up") console.error(`${step.name}のをあきらめました`, message.id);
-  message.ack();
+  await settleWrite(message, { name: step.name, about: { child: request.child } }, () =>
+    run(step, context, request, message.attempts),
+  );
 }
 
 async function run<R>(
@@ -105,12 +84,10 @@ async function run<R>(
   request: R,
   attempts: number,
 ): Promise<Outcome> {
-  const token = await writeTokenFor(env, d, "issue");
-  if (!token || !REPOSITORY.test(env.GITHUB_REPOSITORY ?? "")) {
-    console.error("GitHub の書き込みのトークンかリポジトリの名前が置かれていません");
+  const github = await writeTarget(env, d, "issue");
+  if (github === null)
     return { verdict: { kind: "fatal" }, detail: "written", reason: "not-configured" };
-  }
-  const call: Call = { env, github: writeClient(env, token, d), attempts, d };
+  const call: Call = { env, github, attempts, d };
   const plan = await step.plan(call, request);
   if (!("parent" in plan)) return plan;
   if (isShadow(env.DIRECTOR_MODE)) {
