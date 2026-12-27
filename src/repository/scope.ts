@@ -79,6 +79,22 @@ export async function lookupScope<E extends ScopeEnv & Queues>(
 }
 
 /**
+ * 受け口のパスの頭（`/r/<owner>/<name>`）のリポジトリの環境変数。頭の無いもの（null）は環境変数のリポジトリのもので、台帳を
+ * 読めなくても Worker の環境変数で受ける。unknown: 台帳に無い・unavailable: 台帳を読めない
+ */
+export async function scopeOfPrefix<E extends ScopeEnv & Queues>(
+  env: E,
+  repository: string | null,
+): Promise<Scoped<E> | "unknown" | "unavailable"> {
+  const own = env.GITHUB_REPOSITORY?.trim() ?? "";
+  if (repository === null && own === "") return env;
+  const found = await lookupScope(env, repository ?? own);
+  if (found.env !== null) return found.env;
+  if (repository === null) return env;
+  return found.unavailable ? "unavailable" : "unknown";
+}
+
+/**
  * 対象のリポジトリごとの環境変数（毎時の仕事を、リポジトリごとに回すのに使う）。環境変数のリポジトリも台帳の行も無ければ、
  * 渡した env だけ（リポジトリの名前を置いていない配りも、今までどおり 1 回は回す）。台帳を読めなければ、環境変数のリポジトリだけ。
  * 台帳の行で止めたリポジトリ（paused）は入れない。行の無い環境変数のリポジトリは、止め札でも今までどおり入れる
