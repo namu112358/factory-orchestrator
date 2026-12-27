@@ -7,6 +7,7 @@
 - **決まりは `.mergify.yml` に置く**。独自の書き方を作ると、Mergify と並べて使う間、同じ決まりを 2 か所に書くことになる。Merge Mode（人の承認がいるかの判定）は、決まりの中身ではなく、`check-success` で読む 1 つのチェックとして扱う。
 - **既定のブランチの設定だけを読む**。Mergify と同じ。
 - **判定できないものは通さない**。知らない属性・Python と JavaScript で意味の違いうる正規表現・チームの名前などは「判定できない」とし、否定しても真にしない。
+- **GitHub Actions から出す答えは、チェックでなく commit status にする**。Actions のトークンで作ったチェックは、同じ commit のほかのワークフローの組に入ることがあり、そのワークフローがもう一度動くと、必須チェックとして数えられない（[GitHub の説明](https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks)）。試しのリポジトリで、成功のチェックが付いているのにマージできないことを確かめた。
 - **列は作らない**。`queue_rules`・`auto_merge_conditions` は読まない。列のツールが作る試しの PR には、決まりを当てない（元の PR が通っている）。
 
 ## Mergify と違うところ

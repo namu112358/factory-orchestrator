@@ -5,7 +5,7 @@
  *   GH_TOKEN=… GITHUB_REPOSITORY=<owner>/<repo> node --experimental-strip-types scripts/merge-protections.ts --pr <番号> [--publish]
  *   … --sha <commit>   その commit を頭に持つ、開いている PR
  *   … --all            開いている PR の全部
- *   --publish          チェック「Merge Protections」を付ける（無ければ表示だけ）
+ *   --publish          commit status「Merge Protections」を付ける（無ければ表示だけ）。中身は、実行のログに出る
  */
 import { resolve } from "node:path";
 
@@ -118,10 +118,10 @@ async function factsOf(call: Api, pull: Pull): Promise<Facts> {
     files,
     reviews,
     writers: await writersOf(call, approvers),
-    // 自分のチェックを条件に数えない
+    // 自分の答えを条件に数えない
     runs: runs.filter((r) => r.name !== CHECK_NAME),
     // 新しい順に届くので、古い順にして、後のもので上書きする
-    statuses: statuses.toReversed(),
+    statuses: statuses.filter((s) => s.context !== CHECK_NAME).toReversed(),
     commitsBehind: compared.behind_by,
     // Trunk の列の位置は GitHub から読めない。列にいないとみなすと、決まりを当て続ける（厳しい側）
     queuePosition: -1,
@@ -148,29 +148,46 @@ const TITLE: Readonly<Record<Verdict["outcome"], string>> = {
   none: "当たる決まりが無い",
 };
 
-/** 満たしていないときの出し分けは Mergify と同じ。判定できないときは通さない */
-const STATUS: Readonly<Record<Verdict["outcome"], object>> = {
-  met: { status: "completed", conclusion: "success" },
-  none: { status: "completed", conclusion: "neutral" },
-  waiting: { status: "in_progress" },
-  unmet: { status: "completed", conclusion: "failure" },
-  unknown: { status: "completed", conclusion: "failure" },
+/** 判定できないときは通さない */
+const STATE: Readonly<Record<Verdict["outcome"], string>> = {
+  met: "success",
+  none: "success",
+  waiting: "pending",
+  unmet: "failure",
+  unknown: "failure",
 };
 
+/** GitHub が受け取る説明の長さの上限 */
+const DESCRIPTION_MAX = 140;
+
+function descriptionOf({ outcome, rules }: Verdict): string {
+  const names = rules.filter((r) => r.outcome === outcome).map((r) => r.name);
+  const text = outcome === "met" ? TITLE.met : [TITLE[outcome], ...names].join(" / ");
+  return [...text].slice(0, DESCRIPTION_MAX).join("");
+}
+
+/** この判定のログ。Actions の外では無い */
+const { GITHUB_SERVER_URL, GITHUB_RUN_ID, GITHUB_REPOSITORY: RUN_REPOSITORY } = process.env;
+const LOG =
+  GITHUB_RUN_ID === undefined
+    ? {}
+    : { target_url: `${GITHUB_SERVER_URL}/${RUN_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}` };
+
+/**
+ * チェック（check run）でなく commit status にする。Actions のトークンで作ったチェックは、同じ commit のどれかのワークフローの組に入り、
+ * そのワークフローがもう一度動くと、必須チェックとして数えられなくなる。
+ */
 const publish = (call: Api, sha: string, verdict: Verdict): Promise<unknown> =>
   call(
-    "check-runs",
+    `statuses/${sha}`,
     {},
     {
       method: "POST",
       body: {
-        name: CHECK_NAME,
-        head_sha: sha,
-        ...STATUS[verdict.outcome],
-        output: {
-          title: TITLE[verdict.outcome],
-          summary: summaryOf(verdict) || TITLE[verdict.outcome],
-        },
+        context: CHECK_NAME,
+        state: STATE[verdict.outcome],
+        description: descriptionOf(verdict),
+        ...LOG,
       },
     },
   );
@@ -183,7 +200,7 @@ const worst = (verdicts: readonly Verdict[]): Verdict =>
     .map((o) => verdicts.find((x) => x.outcome === o))
     .find((x) => x !== undefined) ?? { outcome: "none", rules: [] };
 
-/** チェックは commit に付くので、同じ頭の commit の開いている PR を全部見て、いちばん厳しいものを返す */
+/** 答えは commit に付くので、同じ頭の commit の開いている PR を全部見て、いちばん厳しいものを返す */
 async function verdictOf(call: Api, target: Pull): Promise<Verdict> {
   const source = await configOf(call, target.base.repo.default_branch);
   const protections = source === null ? [] : protectionsOf(source);

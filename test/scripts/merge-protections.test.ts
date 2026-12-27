@@ -13,7 +13,7 @@ const CONFIG = `merge_protections:
       - approved-reviews-by=owner
 `;
 
-type Written = { head_sha: string; status: string; conclusion?: string };
+type Written = { path: string; state: string; description: string };
 
 const pull = (number: number, over: object = {}) => ({
   number,
@@ -34,6 +34,7 @@ function github(options: {
   configs?: Record<string, string>;
   approved?: number[];
   file?: string;
+  statuses?: string[];
 }) {
   const { pulls = [pull(1)], configs = { main: CONFIG }, approved = [], file = "a.ts" } = options;
   const written: Written[] = [];
@@ -56,7 +57,11 @@ function github(options: {
       pulls,
       "collaborators/owner/permission": { permission: "admin" },
       "commits/abc/check-runs": { check_runs: [] },
-      "commits/abc/statuses": [],
+      "commits/abc/statuses": (options.statuses ?? []).map((context) => ({
+        context,
+        state: "success",
+        creator: null,
+      })),
       "compare/main...abc": { behind_by: 0 },
     };
     return path === "contents/.mergify.yml" ? config(url) : fixed[path];
@@ -64,7 +69,8 @@ function github(options: {
   const fetcher = (async (href: string, init: RequestInit) => {
     await Promise.resolve();
     if (init.method === "POST") {
-      written.push(JSON.parse(String(init.body)) as Written);
+      const body = JSON.parse(String(init.body)) as Omit<Written, "path">;
+      written.push({ ...body, path: new URL(href).pathname });
       return Response.json({});
     }
     const body = answer(new URL(href));
@@ -80,19 +86,29 @@ describe("merge-protections", () => {
     const bad = github({});
     await checkPull(bad.call, 1, true);
     assert.deepEqual(
-      [...good.written, ...bad.written].map((w) => [w.head_sha, w.conclusion]),
+      [...good.written, ...bad.written].map((w) => [w.path, w.state, w.description]),
       [
-        ["abc", "success"],
-        ["abc", "failure"],
+        [`/repos/${REPO}/statuses/abc`, "success", "マージの決まりをすべて満たした"],
+        [`/repos/${REPO}/statuses/abc`, "failure", "満たしていない / 例"],
       ],
     );
   });
 
-  it("チェックを待つ間は in_progress にし、結果を付けない", async () => {
+  it("自分が前に付けた答えと、長すぎる説明に左右されない", async () => {
+    const own = CONFIG.replace("name: 例", `name: ${"長".repeat(200)}`).replace(
+      "approved-reviews-by=owner",
+      "check-success=Merge Protections",
+    );
+    const { call, written } = github({ configs: { main: own }, statuses: ["Merge Protections"] });
+    assert.notEqual((await checkPull(call, 1, true)).outcome, "met");
+    assert.equal(written[0]?.description.length, 140);
+  });
+
+  it("チェックを待つ間は pending にする", async () => {
     const waiting = CONFIG.replace("approved-reviews-by=owner", "check-success=ci");
     const { call, written } = github({ configs: { main: waiting } });
     await checkPull(call, 1, true);
-    assert.deepEqual([written[0]?.status, written[0]?.conclusion], ["in_progress", undefined]);
+    assert.equal(written[0]?.state, "pending");
   });
 
   it("PR の側の設定では決めない。読めない設定に変える PR は止める", async () => {
@@ -118,10 +134,10 @@ describe("merge-protections", () => {
   it("main の設定を読めなければ、failure を付けてから投げる", async () => {
     const { call, written } = github({ configs: { main: "merge_protections: 1" } });
     await assert.rejects(checkPull(call, 1, true));
-    assert.equal(written[0]?.conclusion, "failure");
+    assert.equal(written[0]?.state, "failure");
   });
 
-  it("設定が無ければ neutral。列のツールの PR は、作者とリポジトリも見て通す", async () => {
+  it("設定が無ければ「当たる決まりが無い」。列のツールの PR は、作者とリポジトリも見て通す", async () => {
     assert.equal((await checkPull(github({ configs: {} }).call, 1, false)).outcome, "none");
     const queue = (login: string, repo: string) => {
       const head = { ref: "trunk-merge/pr-1/x", sha: "abc", repo: { full_name: repo } };
