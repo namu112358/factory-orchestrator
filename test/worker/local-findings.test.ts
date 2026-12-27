@@ -4,6 +4,7 @@
 import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import localChecks from "../../queries/local-checks.sql?raw";
 import localFindings from "../../queries/local-findings.sql?raw";
 import { clearRecords, Factory, MIN, rows } from "./support/factory.ts";
 
@@ -16,6 +17,9 @@ const one = (label: string, verdict: string, at: string, output: string) =>
 const LINT = one("検査（lint）", "突き返し", "2026-12-20T10:00:00.000Z", "a.ts:1 警告");
 const REVIEW = one("レビュー（prereview）", "突き返し", "2026-12-21T10:00:00.000Z", "差し戻し");
 const PASS = one("レビュー（prereview）", "合格", "2026-12-21T11:00:00.000Z", "合格");
+
+const time = (name: string, verdict: string, seconds: string, at: string) =>
+  `| ${name} | ${verdict} | ${seconds} | 15abe61 | ${at} |`;
 
 const comment = (
   details: string[],
@@ -104,6 +108,24 @@ describe("手元の指摘を D1 に写す", () => {
       // 2026-12-20 は日曜、2026-12-21 は月曜
       { week: "2026-12-21", ...review, stops: 2, passes: 1, prs: 2 },
       { week: "2026-12-14", kind: "check", name: "lint", stops: 1, passes: 0, prs: 1 },
+    ]);
+  });
+
+  it("検査の時間だけのコメントも写して重ねず、local-checks.sql で週と検査ごとに出す", async () => {
+    const f = await Factory.create("live");
+    const first = [
+      time("typecheck", "合格", "10.0", "2026-12-21T10:00:00.000Z"),
+      time("lint", "突き返し", "20.5", "2026-12-21T10:00:30.000Z"),
+    ];
+    await f.webhook(comment([first.join("\n")]));
+    const again = time("lint", "合格", "39.5", "2026-12-21T10:05:00.000Z");
+    await f.webhook(comment([[...first, again].join("\n")], { action: "edited" }));
+    expect(await stored()).toEqual([]);
+    const { results } = await env.DB.prepare(localChecks).all();
+    const week = "2026-12-21";
+    expect(results).toMatchObject([
+      { week, name: "lint", runs: 2, stops: 1, avg_seconds: 30, max_seconds: 39.5, minutes: 1 },
+      { week, name: "typecheck", runs: 1, stops: 0, avg_seconds: 10, minutes: 0.2 },
     ]);
   });
 });
