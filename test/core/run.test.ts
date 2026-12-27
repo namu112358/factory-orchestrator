@@ -69,11 +69,19 @@ describe("範囲の外にした仕事（leftovers）", () => {
     assert.match(kept[9] ?? "", /^ほか 3 件/u);
   });
 
-  it("どんなに長くても、コメントの頼みの上限に収まる。隠しコメントは書けない", () => {
+  it("どんなに長くても、コメントの頼みの上限に収まる。長い文は切ったと分かる", () => {
     const long = parsed(Array.from({ length: 30 }, () => "<!--".repeat(500)))?.leftovers ?? [];
     const body = leftoversNote(2, long);
     assert.equal(body.match(/<!--/gu)?.length, 1);
+    assert.ok(long[0]?.endsWith("…"));
     assert.ok(isCommentRequest({ kind: "comment", note: "leftovers", issue: 7, run: 2, body }));
+  });
+});
+
+describe("範囲の外にした仕事の文", () => {
+  it("呼び出し・タグ・隠しコメントとして働かせない", () => {
+    const given = { issue: 7, run: 2, outcome: "failed", leftovers: ["@octocat <details> a < b"] };
+    assert.deepEqual(parseDoneInput(given)?.leftovers, ["@\u200Boctocat <\u200Bdetails> a < b"]);
   });
 });
 

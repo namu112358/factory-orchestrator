@@ -4,14 +4,19 @@ const MAX_ITEMS = 10;
 /** MAX_ITEMS 件を並べても、コメントの頼みの上限（MAX_NOTE_LENGTH）を超えない長さ */
 const MAX_ITEM_LENGTH = 300;
 
-/** 隠しコメントの頭を崩す（中の印で、オーケストレーターが書いた別の種類のコメントに見えないように） */
-const oneLine = (text: string): string =>
-  text
+/**
+ * `<` と `@` の後に幅の無い空白を挟み、タグ・隠しコメント・呼び出しとして働かせない（関係のない人に知らせが飛ぶ・後ろの文が
+ * 畳まれるのを防ぐ）。文字の参照にしないのは、`…` の中でそのまま見えるため
+ */
+function oneLine(text: string): string {
+  const line = text
     .replaceAll(/\s+/gu, " ")
-    .replaceAll("<!--", "&lt;!--")
     .trim()
-    .slice(0, MAX_ITEM_LENGTH)
-    .toWellFormed();
+    .replaceAll(/[<@](?=\S)/gu, "$&\u200B");
+  return line.length <= MAX_ITEM_LENGTH
+    ? line
+    : `${line.slice(0, MAX_ITEM_LENGTH - 1).toWellFormed()}…`;
+}
 
 /** 入りきらない件数も最後の 1 行で伝える（黙って落とすと、知らせるための仕組みで漏れる） */
 function capped(items: string[]): string[] {
