@@ -1,0 +1,83 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { describe, it } from "node:test";
+
+import {
+  approvalReason,
+  classificationOf,
+  KINDS,
+  saysWeaker,
+  SELF_DECIDED,
+} from "../../src/flow/core/change-class.ts";
+
+const read = (path: string) => readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
+
+describe("classificationOf", () => {
+  it("区分の名前と順は、docs/jobs/classify.md の表と同じ", () => {
+    const section = read("docs/jobs/classify.md").split("\n## 区分\n")[1]!.split("\n## ")[0]!;
+    const names = [...section.matchAll(/^\| ([^\s-]+) +\|/gmu)].map((m) => m[1]);
+    assert.deepEqual(names, ["区分", ...KINDS]);
+  });
+
+  it("本文の 1 行から、名前と理由を読む", () => {
+    assert.deepEqual(classificationOf("表\r\n\r\n区分: 大きい — 担当者も替わる\r\n\r\n## 証拠"), {
+      kind: "大きい",
+      reason: "担当者も替わる",
+    });
+    assert.deepEqual(classificationOf("区分: 小さい"), { kind: "小さい", reason: "" });
+  });
+
+  it("ひな形のまま・表に無い名前・囲みや説明の中の例は、区分が無いとする", () => {
+    assert.equal(classificationOf(read(".github/pull_request_template.md")), undefined);
+    assert.equal(classificationOf("区分: とても大きい — 理由"), undefined);
+    assert.equal(classificationOf("```text\n区分: 大きい — 例\n```"), undefined);
+    assert.equal(classificationOf("<!--\n区分: 大きい — 例\n-->"), undefined);
+    assert.equal(classificationOf("~~~\n区分: 大きい — 例\n~~~\n区分: 小さい — a")?.kind, "小さい");
+    assert.equal(
+      classificationOf("````\n```\n区分: 大きい — 例\n```\n````\n区分: 小さい — a")?.kind,
+      "小さい",
+    );
+  });
+
+  it("2 行あれば重いほうにする", () => {
+    assert.equal(classificationOf("区分: 小さい — a\n区分: 大きい — b")?.kind, "大きい");
+  });
+});
+
+describe("approvalReason", () => {
+  const small = "区分: 小さい — 文言だけ";
+  const weaker = "区分: 守りを弱める — 検査を外す";
+
+  it("「守りを弱める」のほかの区分なら、承認を待たせない", () => {
+    for (const kind of KINDS.slice(1)) {
+      assert.equal(approvalReason(`区分: ${kind} — 理由`, ["区分:", small]), undefined, kind);
+    }
+  });
+
+  it("区分が無い・ひな形のまま・表に無い名前・「守りを弱める」なら、待たせる", () => {
+    const bodies = ["", read(".github/pull_request_template.md"), "区分: 軽い — 理由", weaker];
+    for (const body of bodies) assert.ok(approvalReason(body, []), body);
+  });
+
+  it("前の版で「守りを弱める」だったら、軽く書き換えても待たせる（版が差分の形でも）", () => {
+    assert.ok(approvalReason(small, [small, weaker]));
+    assert.ok(approvalReason(small, [`@@ -1 +1 @@\n-${weaker}\n+${small}`]));
+  });
+
+  it("読めない版があれば待たせる", () => {
+    assert.ok(approvalReason(small, [null, small]));
+  });
+
+  it("書いた AI が自分で決めた区分なら待たせる。前置きは classify.md と同じ", () => {
+    assert.ok(approvalReason(`区分: 小さい — ${SELF_DECIDED}。文言だけ`, []));
+    assert.ok(read("docs/jobs/classify.md").includes(`「${SELF_DECIDED}。」`));
+  });
+
+  it("囲み・コメント・引用に隠した「守りを弱める」も数える", () => {
+    const hidden = [`<!--\n${weaker}\n-->`, `\`\`\`\n${weaker}\n\`\`\``, `> ${weaker}`];
+    for (const line of hidden) {
+      assert.equal(saysWeaker(line), true, line);
+      assert.ok(approvalReason(`${small}\n\n${line}`, []), line);
+    }
+  });
+});

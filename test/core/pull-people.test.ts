@@ -13,6 +13,7 @@ const people = (o: Partial<PullPeople> = {}): PullPeople => ({
   author: BOT,
   assignees: [],
   requested: [],
+  weaker: false,
   ...o,
 });
 
@@ -27,9 +28,16 @@ describe("PR の答えの人の欄（pullPeople）", () => {
       author: BOT,
       assignees: ["maintainer"],
       requested: ["someone"],
+      weaker: false,
     });
-    assert.deepEqual(pullPeople({}), { author: null, assignees: [], requested: [] });
+    assert.deepEqual(pullPeople({}), {
+      author: null,
+      assignees: [],
+      requested: [],
+      weaker: false,
+    });
     assert.equal(pullPeople(null), null);
+    assert.equal(pullPeople({ body: "区分: 守りを弱める — 検査を外す" })?.weaker, true);
   });
 });
 
@@ -47,6 +55,13 @@ describe("担当者とレビューの頼み方（peopleStep）", () => {
       review: null,
     });
     assert.deepEqual(peopleStep({}, people()), { assign: null, review: null });
+  });
+
+  it("危険度が低くても、本文の区分が「守りを弱める」なら、レビューを頼む", () => {
+    assert.deepEqual(peopleStep({ owner: "someone", review: false }, people({ weaker: true })), {
+      assign: "someone",
+      review: { kind: "request", login: "someone" },
+    });
   });
 
   it("PR の作者が持ち主なら、レビューは頼めない（大文字と小文字は区別しない）", () => {
