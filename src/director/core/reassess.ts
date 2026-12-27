@@ -33,7 +33,7 @@ export function fixNext(
   if (asked.some((r) => r.sha === head)) return null;
   // 期限切れ・起動の失敗で出し直した直しは数えない（直しを終えた回だけを数える）
   const counted = fixes.filter((r) => r.end !== "expired" && r.end !== "fire-failed").length;
-  if (counted < MAX_FIXES) return { job: "fix", limit: false };
-  if (decided(runs) < MAX_REASSESS) return { job: "reassess", limit: false };
-  return { job: "fix", limit: true };
+  const fixable = counted < MAX_FIXES;
+  const limit = !fixable && decided(runs) >= MAX_REASSESS;
+  return { job: fixable || limit ? "fix" : "reassess", limit };
 }
