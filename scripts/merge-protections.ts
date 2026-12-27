@@ -192,6 +192,15 @@ const publish = (call: Api, sha: string, verdict: Verdict): Promise<unknown> =>
     },
   );
 
+/** 今の答えと同じか。同じ commit に書ける数には上限（1,000 件）があり、当たると、満たさなくなっても前の success が残る */
+async function saidAlready(call: Api, sha: string, verdict: Verdict): Promise<boolean> {
+  const statuses = await allPages<{ context: string; state: string; description: string | null }>(
+    (q) => call(`commits/${sha}/statuses`, q),
+  );
+  const last = statuses.find((s) => s.context === CHECK_NAME);
+  return last?.state === STATE[verdict.outcome] && last.description === descriptionOf(verdict);
+}
+
 /** 列のツールの PR は、元の PR が通っているので、決まりを当てずに通す */
 const IGNORED: Verdict = { outcome: "met", rules: [] };
 
@@ -235,7 +244,8 @@ export async function checkPull(call: Api, number: number, writes: boolean): Pro
   const target = await call<Pull>(`pulls/${number}`);
   try {
     const verdict = await verdictOf(call, target);
-    if (writes) await publish(call, target.head.sha, verdict);
+    if (writes && !(await saidAlready(call, target.head.sha, verdict)))
+      await publish(call, target.head.sha, verdict);
     return verdict;
   } catch (error) {
     if (writes) await publish(call, target.head.sha, UNREADABLE);

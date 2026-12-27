@@ -1,4 +1,4 @@
-/** 偽の GitHub に当てて、読む設定・書くチェックを確かめる */
+/** 偽の GitHub に当てて、読む設定・書く答えを確かめる */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
@@ -60,6 +60,7 @@ function github(options: {
       "commits/abc/statuses": (options.statuses ?? []).map((context) => ({
         context,
         state: "success",
+        description: "マージの決まりをすべて満たした",
         creator: null,
       })),
       "compare/main...abc": { behind_by: 0 },
@@ -102,6 +103,12 @@ describe("merge-protections", () => {
     const { call, written } = github({ configs: { main: own }, statuses: ["Merge Protections"] });
     assert.notEqual((await checkPull(call, 1, true)).outcome, "met");
     assert.equal(written[0]?.description.length, 140);
+  });
+
+  it("今の答えと同じなら、書き足さない", async () => {
+    const { call, written } = github({ approved: [1], statuses: ["Merge Protections"] });
+    assert.equal((await checkPull(call, 1, true)).outcome, "met");
+    assert.deepEqual(written, []);
   });
 
   it("チェックを待つ間は pending にする", async () => {
