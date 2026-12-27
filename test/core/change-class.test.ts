@@ -90,8 +90,27 @@ describe("approvalReason", () => {
       assert.ok(approvalReason(line, [], "hotl"), line);
       assert.ok(approvalReason(small, [line], "hotl"), line);
     }
-    for (const past of ["区分: リスクが高い変更", "区分: 大きい・リスクが高い — a"])
+    for (const extra of [
+      "区分: リスクが 高い — a",
+      "区分: リスク**が高い** — a",
+      "区分: 守りを 弱める — a",
+    ]) {
+      assert.ok(approvalReason(`${small}\n${extra}`, [], "hotl"), extra);
+      assert.ok(approvalReason(small, [extra], "hotl"), extra);
+    }
+    for (const past of [
+      "1. 区分: とても危ない — a",
+      "区分: リスクが高い変更",
+      "区分: 大きい・リスクが高い — a",
+      "区分 リスクが高い",
+      "| 区分 | リスクが高い |",
+      "区分は、リスクが高い",
+      "区分（変更）: リスクが高い",
+      "区分: とても危ない — a",
+      "- **区分**: とても危ない — a",
+    ])
       assert.ok(approvalReason(small, [past], "hotl"), past);
+    assert.equal(approvalReason(small, ["- **区分**: **小さい** — a"], "hotl"), undefined);
     // 理由の中の言葉は読まない
     assert.equal(approvalReason("区分: 小さい — リスクが高い所は触らない", [], "hotl"), undefined);
   });
