@@ -5,32 +5,41 @@
  *   GH_TOKEN=… GITHUB_REPOSITORY=<owner>/<repo> PR_NUMBER=… node --experimental-strip-types scripts/check-change-class.ts
  *
  * 本文は出来事の中身でなく今のものを読む（続けて書き換えられたとき、後から終わった古い実行が、古い本文で決めないように）。
+ * チェックは commit に付くので、同じ頭の commit の開いている PR も全部見る（軽い区分の PR をもう 1 つ開いて、success を付けられないように）。
  */
 import { resolve } from "node:path";
 
-import { approvalReason } from "../src/flow/core/change-class.ts";
-import { CLASS_CHECK_NAME } from "../src/flow/core/rules.ts";
+import { approvalReason, CLASS_CHECK_NAME } from "../src/flow/core/change-class.ts";
 import { type Api, api } from "./release-review.ts";
 
 /** これより多く書き換えた本文は、全部の版を確かめられないので、承認を待たせる */
 const MAX_EDITS = 100;
 
-const QUERY = `query($owner: String!, $name: String!, $number: Int!) {
+/** これより多い PR が同じ commit を含めば、全部は確かめられないので、承認を待たせる */
+const MAX_PULLS = 50;
+
+const PULL = `number headRefOid body userContentEdits(first: ${MAX_EDITS}) { totalCount nodes { diff } }`;
+const QUERY = `query($owner: String!, $name: String!, $number: Int!, $sha: GitObjectID!) {
   repository(owner: $owner, name: $name) {
-    pullRequest(number: $number) {
-      body
-      userContentEdits(first: ${MAX_EDITS}) { totalCount nodes { diff } }
+    pullRequest(number: $number) { ${PULL} }
+    object(oid: $sha) {
+      ... on Commit { associatedPullRequests(first: ${MAX_PULLS}) { totalCount nodes { ${PULL} } } }
     }
   }
 }`;
 
+type Pull = {
+  number: number;
+  headRefOid: string;
+  body: string;
+  userContentEdits: { totalCount: number; nodes: ({ diff: string | null } | null)[] } | null;
+};
+
 type Answer = {
   data?: {
     repository?: {
-      pullRequest?: {
-        body: string;
-        userContentEdits: { totalCount: number; nodes: ({ diff: string | null } | null)[] } | null;
-      } | null;
+      pullRequest?: Pull | null;
+      object?: { associatedPullRequests?: { totalCount: number; nodes: Pull[] } | null } | null;
     } | null;
   };
   errors?: unknown;
@@ -38,17 +47,7 @@ type Answer = {
 
 type Target = { repository: string; number: number; sha: string; token: string };
 
-const reasonOf = async (target: Target, fetcher: typeof fetch): Promise<string | undefined> => {
-  const [owner, name] = target.repository.split("/");
-  const response = await fetcher("https://api.github.com/graphql", {
-    method: "POST",
-    headers: { Authorization: `Bearer ${target.token}` },
-    body: JSON.stringify({ query: QUERY, variables: { owner, name, number: target.number } }),
-  });
-  if (!response.ok) throw new Error(`GraphQL: HTTP ${response.status}`);
-  const answer = (await response.json()) as Answer;
-  const pull = answer.data?.repository?.pullRequest;
-  if (answer.errors !== undefined || !pull) throw new Error("GraphQL の答えを読めない");
+const pullReason = (pull: Pull): string | undefined => {
   // 1 度も書き換えていなければ、nodes は空で totalCount は 0
   const edits = pull.userContentEdits;
   if (edits === null || edits.totalCount !== edits.nodes.length) {
@@ -58,6 +57,33 @@ const reasonOf = async (target: Target, fetcher: typeof fetch): Promise<string |
     pull.body,
     edits.nodes.map((edit) => edit?.diff ?? null),
   );
+};
+
+const read = async (target: Target, fetcher: typeof fetch) => {
+  const [owner, name] = target.repository.split("/");
+  const variables = { owner, name, number: target.number, sha: target.sha };
+  const response = await fetcher("https://api.github.com/graphql", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${target.token}` },
+    body: JSON.stringify({ query: QUERY, variables }),
+  });
+  if (!response.ok) throw new Error(`GraphQL: HTTP ${response.status}`);
+  const answer = (await response.json()) as Answer;
+  const repository = answer.data?.repository;
+  const own = repository?.pullRequest;
+  const sharing = repository?.object?.associatedPullRequests;
+  if (answer.errors !== undefined || !own || !sharing) throw new Error("GraphQL の答えを読めない");
+  return { own, sharing };
+};
+
+const reasonOf = async (target: Target, fetcher: typeof fetch): Promise<string | undefined> => {
+  const { own, sharing } = await read(target, fetcher);
+  if (sharing.totalCount !== sharing.nodes.length) return "同じ commit の PR を、全部は読めない";
+  const sameHead = sharing.nodes.filter(
+    (pull) => pull.number !== own.number && pull.headRefOid === target.sha,
+  );
+  const waiting = sameHead.find((pull) => pullReason(pull) !== undefined);
+  return pullReason(own) ?? (waiting && `同じ commit の #${waiting.number} が、承認を待っている`);
 };
 
 const report = (call: Api, sha: string, reason: string | undefined): Promise<unknown> =>

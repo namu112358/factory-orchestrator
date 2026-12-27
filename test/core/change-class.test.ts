@@ -7,7 +7,6 @@ import {
   classificationOf,
   KINDS,
   saysWeaker,
-  SELF_DECIDED,
 } from "../../src/flow/core/change-class.ts";
 
 const read = (path: string) => readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
@@ -69,12 +68,21 @@ describe("approvalReason", () => {
   });
 
   it("書いた AI が自分で決めた区分なら待たせる。前置きは classify.md と同じ", () => {
-    assert.ok(approvalReason(`区分: 小さい — ${SELF_DECIDED}。文言だけ`, []));
-    assert.ok(read("docs/jobs/classify.md").includes(`「${SELF_DECIDED}。」`));
+    const prefix = /「(書いた AI が決めた。)」/u.exec(read("docs/jobs/classify.md"))?.[1];
+    assert.ok(prefix);
+    assert.ok(approvalReason(`区分: 小さい — ${prefix}文言だけ`, []));
+    assert.ok(approvalReason(`${small}\n区分: 小さい — 書いたAIが決めた`, []));
   });
 
-  it("囲み・コメント・引用に隠した「守りを弱める」も数える", () => {
-    const hidden = [`<!--\n${weaker}\n-->`, `\`\`\`\n${weaker}\n\`\`\``, `> ${weaker}`];
+  it("囲み・コメント・引用・太字などの「守りを弱める」も数える", () => {
+    const hidden = [
+      `<!--\n${weaker}\n-->`,
+      `\`\`\`\n${weaker}\n\`\`\``,
+      `> ${weaker}`,
+      "区分: **守りを弱める**",
+      "**区分**: 「守りを弱める」",
+      "1. 区分: 守りを弱める",
+    ];
     for (const line of hidden) {
       assert.equal(saysWeaker(line), true, line);
       assert.ok(approvalReason(`${small}\n\n${line}`, []), line);

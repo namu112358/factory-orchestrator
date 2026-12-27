@@ -21,16 +21,27 @@ const github = (answer: unknown, status = 200) => {
   return { fetcher, runs };
 };
 
-const pull = (body: string, versions: (string | null)[], totalCount = versions.length) => ({
+const pullOf = (number: number, body: string, versions: (string | null)[], total?: number) => ({
+  number,
+  headRefOid: target.sha,
+  body,
+  userContentEdits: {
+    totalCount: total ?? versions.length,
+    nodes: versions.map((diff) => ({ diff })),
+  },
+});
+
+const answerOf = (own: unknown, others: unknown[] = [], total = others.length + 1) => ({
   data: {
     repository: {
-      pullRequest: {
-        body,
-        userContentEdits: { totalCount, nodes: versions.map((diff) => ({ diff })) },
-      },
+      pullRequest: own,
+      object: { associatedPullRequests: { totalCount: total, nodes: [own, ...others] } },
     },
   },
 });
+
+const pull = (body: string, versions: (string | null)[], total?: number) =>
+  answerOf(pullOf(7, body, versions, total));
 
 describe("checkChangeClass", () => {
   const cases: [string, unknown, string][] = [
@@ -41,6 +52,17 @@ describe("checkChangeClass", () => {
     ["区分の行を消した", pull("本文", [SMALL]), "neutral"],
     ["読めない版がある", pull(SMALL, [null]), "neutral"],
     ["版が多くて全部は読めない", pull(SMALL, [SMALL], 101), "neutral"],
+    [
+      "同じ頭の commit の別の PR が守りを弱める",
+      answerOf(pullOf(7, SMALL, []), [pullOf(6, WEAKER, [])]),
+      "neutral",
+    ],
+    [
+      "同じ commit を途中に含むだけの PR は数えない",
+      answerOf(pullOf(7, SMALL, []), [{ ...pullOf(6, WEAKER, []), headRefOid: "b" }]),
+      "success",
+    ],
+    ["同じ commit の PR を全部は読めない", answerOf(pullOf(7, SMALL, []), [], 51), "neutral"],
   ];
   for (const [name, answer, conclusion] of cases) {
     it(`${name}: ${conclusion}`, async () => {
@@ -58,6 +80,7 @@ describe("checkChangeClass", () => {
       [{}, 500],
       [{ errors: [{ message: "x" }] }, 200],
       [{ data: { repository: null } }, 200],
+      [{ data: { repository: { pullRequest: pullOf(7, SMALL, []), object: null } } }, 200],
     ];
     for (const [answer, status] of broken) {
       const { fetcher, runs } = github(answer, status);

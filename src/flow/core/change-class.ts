@@ -1,7 +1,15 @@
 /**
  * PR の本文の `区分:` の行（docs/jobs/classify.md）の読み手と、人の承認を待たせるかの判定。
  * 本文は PR を書いた AI も書き換えられるので、読めないもの・前に「守りを弱める」と書いたものは、承認を待つ側に倒す。
+ * scripts/check-change-class.ts が PR 側の版のまま、チェックを書く権限で読むので、番人のパスの外のファイルも依存も読まない
+ * （test/core/harden.test.ts が確かめる）。
  */
+
+/**
+ * scripts/check-change-class.ts が GitHub Actions の名前で書くチェック。success でなければ、`.mergify.yml` が持ち主の Approve を待つ。
+ * 失敗ではなく承認の待ちなので、AI に直させるチェック（rules.ts の CI_CHECK_NAMES）には入れない
+ */
+export const CLASS_CHECK_NAME = "change-class";
 
 /** 重い順。docs/jobs/classify.md の表と同じ（一致は test/core/change-class.test.ts が確かめる） */
 export const KINDS = [
@@ -40,22 +48,19 @@ export const classificationOf = (body: string): Classified | undefined => {
 };
 
 /**
- * 「守りを弱める」と書いた行があるか。囲み・コメント・引用の中も、差分の形（行の頭の + と -）も数える。
- * 見落とすと承認を待たずにマージされるので、classificationOf より広く読む
+ * 「区分」と「守りを弱める」が同じ行にあるか。太字・かぎ括弧・囲み・コメント・引用・差分の形でも数える。
+ * 見落とすと承認を待たずにマージされるので、classificationOf より広く読む（説明の文に当たっても、承認を待つだけで済む）
  */
 export const saysWeaker = (body: string): boolean =>
-  body.split(/[\r\n]/u).some((line) => /^[\s>+*-]*区分\s*[:：]\s*守りを弱める/u.test(line));
+  body.split(/[\r\n]/u).some((line) => line.includes("区分") && line.includes("守りを弱める"));
 
 /** classify.md の「流れ」の 4 で、サブエージェントを呼べなかったときに付ける前置き */
-export const SELF_DECIDED = "書いた AI が決めた";
+const saysSelfDecided = (body: string): boolean => /書いた\s*AI\s*が決めた/u.test(body);
 
 const bodyReason = (body: string): string | undefined => {
-  const found = classificationOf(body);
-  if (found === undefined) return "本文に、区分の行が無いか、読めない";
+  if (classificationOf(body) === undefined) return "本文に、区分の行が無いか、読めない";
   if (saysWeaker(body)) return "区分が「守りを弱める」";
-  return found.reason.startsWith(SELF_DECIDED)
-    ? "区分を、この変更を書いた AI が自分で決めている"
-    : undefined;
+  return saysSelfDecided(body) ? "区分を、この変更を書いた AI が自分で決めている" : undefined;
 };
 
 const pastReason = (past: string | null): string | undefined => {

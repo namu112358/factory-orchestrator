@@ -13,10 +13,10 @@ import {
   readyCheck,
   writeResult,
 } from "../../src/dispatch/core/dispatch.ts";
+import { CLASS_CHECK_NAME } from "../../src/flow/core/change-class.ts";
 import { byCodeUnit } from "../../src/flow/core/order.ts";
 import {
   CI_CHECK_NAMES,
-  CLASS_CHECK_NAME,
   GATE_CHECKS,
   TITLE_CHECK_NAME,
   PULLFROG_APP_SLUG,
@@ -374,6 +374,32 @@ describe("A. Mergify の門を縛る（.mergify.yml）", () => {
     ];
     for (const path of guarded) assert.match(path, pattern, path);
     for (const path of free) assert.doesNotMatch(path, pattern, path);
+  });
+
+  it("change-class が読み込むファイルは、どれも番人のパスで、依存を読まない（PR 側の版を、チェックを書く権限で流すため）", () => {
+    const pattern = new RegExp(codeOwnersPattern(read(".github/CODEOWNERS"), "namu112358"), "u");
+    const root = new URL("../../", import.meta.url).href;
+    const seen = new Set<string>();
+    const visit = (path: string): void => {
+      if (seen.has(path)) return;
+      seen.add(path);
+      assert.match(path, pattern, path);
+      const text = read(path);
+      assert.doesNotMatch(text, /\bimport\(|\brequire\(/u, `${path} の動的な読み込み`);
+      for (const [, from] of text.matchAll(
+        /^(?:import|(?:import|export|\}) .*from) "([^"]+)";$/gmu,
+      )) {
+        if (from.startsWith("node:")) continue;
+        assert.ok(from.startsWith("."), `${path} が依存 ${from} を読む`);
+        visit(new URL(from, `${root}${path}`).href.slice(root.length));
+      }
+    };
+    visit("scripts/check-change-class.ts");
+    assert.deepEqual([...seen].toSorted(byCodeUnit), [
+      "scripts/check-change-class.ts",
+      "scripts/release-review.ts",
+      "src/flow/core/change-class.ts",
+    ]);
   });
 
   it("CODEOWNERS のパスは、どれもリポジトリにある", () => {
