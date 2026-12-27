@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
@@ -60,19 +60,25 @@ describe("案内", () => {
     assert.equal(asked({ claimed: true }), null);
   });
 
+  const run = (command: string, claim = join(scratch(), "none.json")) =>
+    spawnSync(process.execPath, [GUARD], {
+      input: JSON.stringify(bash(command)),
+      encoding: "utf8",
+      env: { ...process.env, ...env, FACTORY_CLAIM_FILE: claim },
+    }).status;
+
   it("コマンドとして流すと、終了コード 2 で断る", () => {
-    const run = (command: string) =>
-      spawnSync(process.execPath, [GUARD], {
-        input: JSON.stringify(bash(command)),
-        encoding: "utf8",
-        env: {
-          ...process.env,
-          ...env,
-          FACTORY_CLAIM_FILE: join(scratch(), "none.json"),
-        },
-      }).status;
     assert.equal(run("gh pr create"), 2);
     assert.equal(run("git status"), 0);
+  });
+
+  it("自分が置いた /claim の答えがあれば通し、シンボリックリンクなら断る", () => {
+    const claim = join(scratch(), "claim.json");
+    writeFileSync(claim, "{}");
+    assert.equal(run("gh pr create", claim), 0);
+    const link = join(scratch(), "claim.json");
+    symlinkSync(claim, link);
+    assert.equal(run("gh pr create", link), 2);
   });
 });
 
