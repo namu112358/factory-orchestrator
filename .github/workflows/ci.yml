@@ -218,6 +218,9 @@ jobs:
         run: pnpm run coverage:worker --shard="$SHARD"
         env:
           SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
+          # D1 と Durable Object の仮の置き場をメモリの上に作る。ランナーのディスクは fsync が遅くなることがあり、書き込みの多い
+          # テストが時間切れ（5 秒）で落ちるため
+          TMPDIR: /dev/shm
       - *summary
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
