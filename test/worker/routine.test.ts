@@ -98,6 +98,14 @@ describe("手順の文（/claim の guides）", () => {
 });
 
 describe("POST /claim", () => {
+  it("選んだ Merge Mode を、迷ったときの進め方として渡す", async () => {
+    const f = await seed(4002);
+    f.extraVars = { ...f.extraVars, MERGE_MODE: "hotl" };
+    const response = await claim(f, 4002, 1);
+    expect(await response.json()).toMatchObject({ claimed: true, merge_mode: "hotl" });
+    await f.settle();
+  });
+
   it("管理画面で足した指示を、見立ての基準に足して返す。読めなくても、回は取らせる", async () => {
     const f = await seed(4002);
     await env.DB.prepare(
@@ -147,6 +155,7 @@ describe("POST /claim", () => {
       risk: "risk:moderate",
       effort: "effort:medium",
     });
+    expect(won[0].merge_mode, "選んでいなければ慎重型").toBe("hitl");
     expect(won[0].tools).toEqual({
       ci: ["check", "pr-title"],
       review: { check: "pullfrog-approval", bot: "pullfrog[bot]" },

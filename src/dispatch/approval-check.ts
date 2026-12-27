@@ -7,6 +7,8 @@ import type { ApprovalCheckRequest } from "../github/core/approval-check.ts";
 import { namingOf } from "../repository/naming.ts";
 import { chosenMergeMode } from "../repository/repository.ts";
 import {
+  alreadyAnswered,
+  APPROVAL_CHECK_NAME,
   APPROVAL_QUERY,
   approvalCheckRun,
   approvalPullOf,
@@ -41,10 +43,11 @@ class Unanswered extends Error {
  */
 export async function handleApprovalCheck(
   message: Message<unknown>,
-  { pr, sha }: ApprovalCheckRequest,
+  request: ApprovalCheckRequest,
   env: Env,
   d: Deps,
 ): Promise<void> {
+  const { pr } = request;
   const mode = chosenMergeMode(env);
   if (mode === undefined || isShadow(env.DIRECTOR_MODE)) {
     message.ack();
@@ -53,7 +56,7 @@ export async function handleApprovalCheck(
   let verdict: GithubVerdict = { kind: "ok" };
   try {
     const github = await githubFor(env, pr, message.attempts, d);
-    await settle(github, { mode, base: namingOf(env).baseBranch }, sha);
+    await settle(github, { mode, base: namingOf(env).baseBranch }, request);
   } catch (error) {
     console.error("承認の要否を確かめられませんでした", pr, error);
     verdict = error instanceof Unanswered ? error.verdict : RETRY;
@@ -74,6 +77,8 @@ type Github = {
   /** 2xx でなければ Unanswered を投げる。ファイルの 404 は null */
   compare: (base: string, head: string) => Promise<unknown>;
   file: (path: string, ref: string) => Promise<string | null>;
+  /** 同じ答えのチェックが、この App の名前でもう付いているか */
+  has: (answer: Judged) => Promise<boolean>;
   read: () => Promise<Answer>;
   write: (sha: string, reason: string | undefined) => Promise<Answer>;
 };
@@ -90,6 +95,17 @@ async function githubFor(env: Env, pr: number, attempts: number, d: Deps): Promi
   const variables = { owner: repo.owner, name: repo.repo, number: pr };
   return {
     read: () => ask("POST /graphql", { query: APPROVAL_QUERY, variables }),
+    has: async ({ sha, reason }) => {
+      const found = await ask("GET /repos/{owner}/{repo}/commits/{ref}/check-runs", {
+        ref: sha,
+        check_name: APPROVAL_CHECK_NAME,
+        per_page: 100,
+      });
+      return alreadyAnswered(bodyOf(found), {
+        appId: (env as { GITHUB_APP_ID?: string }).GITHUB_APP_ID,
+        reason,
+      });
+    },
     write: (sha, reason) =>
       ask("POST /repos/{owner}/{repo}/check-runs", approvalCheckRun(sha, reason)),
     compare: async (base, head) =>
@@ -144,8 +160,13 @@ async function answerNow(
 }
 
 /** 書いた後にもう一度読む。読んでから書くまでに本文が替わると、後の頼みの neutral を、先の頼みの success が上書きするため */
-async function writeUntilSame(github: Github, rule: Rule, seen: { sha: string }): Promise<void> {
+async function writeUntilSame(
+  github: Github,
+  rule: Rule,
+  { seen, recheck }: { seen: { sha: string }; recheck: boolean },
+): Promise<void> {
   let now = await answerNow(github, rule, seen);
+  if (recheck && now !== null && (await github.has(now))) return;
   for (let pass = 0; now !== null; pass++) {
     if (pass === PASSES) throw new Unanswered(RETRY);
     bodyOf(await github.write(now.sha, now.reason));
@@ -155,11 +176,15 @@ async function writeUntilSame(github: Github, rule: Rule, seen: { sha: string })
   }
 }
 
-/** 確かめ終えずに抜けるときは、前に書いた success を残さないように neutral を書く。received は、頼みを積んだときの頭の commit */
-async function settle(github: Github, rule: Rule, received: string): Promise<void> {
-  const seen = { sha: received };
+/** 確かめ終えずに抜けるときは、前に書いた success を残さないように neutral を書く */
+async function settle(
+  github: Github,
+  rule: Rule,
+  { sha, recheck = false }: ApprovalCheckRequest,
+): Promise<void> {
+  const seen = { sha };
   try {
-    await writeUntilSame(github, rule, seen);
+    await writeUntilSame(github, rule, { seen, recheck });
   } catch (error) {
     const { verdict } = await github.write(seen.sha, "区分を確かめられなかった");
     throw verdict.kind === "retry" ? new Unanswered(verdict) : error;

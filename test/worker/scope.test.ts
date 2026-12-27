@@ -9,7 +9,14 @@ import type { Director } from "../../src/director/director.ts";
 import { candidatePorts, portOf } from "../../src/dispatch/core/ports.ts";
 import { limitsOf, portBookOf, refineLimitsOf } from "../../src/dispatch/ports.ts";
 import worker from "../../src/index.ts";
-import { directorOf, repositoryOfMessage, scopeFor } from "../../src/repository/scope.ts";
+import {
+  directorOf,
+  repositoryOfMessage,
+  scopeFor,
+  scopeOfPrefix,
+  watchedScopes,
+  withOwnMergeMode,
+} from "../../src/repository/scope.ts";
 import { newKey, register, STORED_URL } from "./support/stored-port.ts";
 
 type Sent = { body: unknown };
@@ -89,6 +96,36 @@ describe("scopeFor（台帳のリポジトリの環境変数）", () => {
     ]);
     expect(sent[0]?.body).toEqual({ ...body, repository: "owner/two" });
     expect(body, "もとの依頼").toEqual({ issue: 1, run: 1, job: "implement" });
+  });
+});
+
+describe("Merge Mode（行の値と Worker の値）", () => {
+  const autonomous = { ...own, MERGE_MODE: "hotl" };
+  const modesOf = async (given: typeof autonomous) => {
+    const scopes = await Promise.all([
+      scopeOfPrefix(given, null),
+      scopeFor(given, "owner/one"),
+      withOwnMergeMode(given),
+    ]);
+    return [...scopes, ...(await watchedScopes(given))].map(
+      (scoped) => (scoped as { MERGE_MODE?: string }).MERGE_MODE,
+    );
+  };
+
+  it("行が無ければ Worker の値、行があれば行の値で、どの入り口も同じ", async () => {
+    expect(await modesOf(autonomous)).toEqual(["hotl", "hotl", "hotl", "hotl"]);
+    await insert("owner/one", "live", JSON.stringify({ MERGE_MODE: "hitl" }));
+    expect(await modesOf(autonomous)).toEqual(["hitl", "hitl", "hitl", "hitl"]);
+  });
+
+  it("台帳を読めない間は、Worker の値が自律型でも慎重型にする", async () => {
+    await insert("owner/one", "live", JSON.stringify({ MERGE_MODE: "hitl" }));
+    const DB = {
+      prepare: () => {
+        throw new Error("D1_ERROR");
+      },
+    } as unknown as D1Database;
+    expect(await modesOf({ ...autonomous, DB })).toEqual(["hitl", "hitl", "hitl", "hitl"]);
   });
 });
 
