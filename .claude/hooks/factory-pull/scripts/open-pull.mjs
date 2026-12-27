@@ -32,7 +32,10 @@ class InputError extends Error {}
 /** @param {string[]} args */
 function git(...args) {
   const result = spawnSync("/usr/bin/git", args, { encoding: "utf8" });
-  if (result.status !== 0) throw new Error(`git ${args.join(" ")}: ${result.stderr}`);
+  if (result.status !== 0)
+    throw new Error(
+      `git ${args.join(" ")}: ${result.stderr}clone があるなら、その中で流し直す`,
+    );
   return result.stdout.trim();
 }
 
@@ -72,9 +75,6 @@ function readValues(args) {
 function readInput(args, ports) {
   const values = readValues(args);
   const head = ports.git("symbolic-ref", "--short", "HEAD");
-  // push 忘れも Worker の答えは 502 で、ほかの失敗と見分けられないので、先に確かめる
-  if (ports.git("ls-remote", "origin", `refs/heads/${head}`) === "")
-    throw new InputError(`${head} が origin に無い。push してから流し直す`);
   const repository = REMOTE.exec(ports.git("remote", "get-url", "origin"))?.[1];
   if (repository === undefined) throw new Error("origin から owner/name を読めない");
   return { repository, pull: { ...values, head } };
@@ -87,9 +87,11 @@ const directorDown = ({ status, text }) => status === 502 && text.includes("dire
  * 502 は GitHub やオーケストレーターの一時的な失敗のことがあるので、流し直す（同じブランチの PR は重ならない）
  * @param {() => Promise<Answer>} send
  * @param {Ports["sleep"]} wait
+ * @param {() => void} checkPushed
  */
-async function sendWithRetry(send, wait) {
+async function sendWithRetry(send, wait, checkPushed) {
   let answer = await send();
+  if (answer.status === 502 && !directorDown(answer)) checkPushed();
   for (const ms of RETRY_WAITS_MS) {
     if (answer.status !== 502) break;
     await wait(ms);
@@ -137,7 +139,12 @@ async function ask(args, env, ports) {
       return { status: 0, text: `Worker に届かない（${error}）` };
     }
   };
-  return verdictOf(await sendWithRetry(send, ports.sleep));
+  // push 忘れも Worker の答えは 502 になる。聞く前に見ないのは、origin に push できない、台帳に無いリポジトリまで止めないため
+  const checkPushed = () => {
+    if (ports.git("ls-remote", "origin", `refs/heads/${pull.head}`) === "")
+      throw new InputError(`${pull.head} が origin に無い。push してから流し直す`);
+  };
+  return verdictOf(await sendWithRetry(send, ports.sleep, checkPushed));
 }
 
 /**

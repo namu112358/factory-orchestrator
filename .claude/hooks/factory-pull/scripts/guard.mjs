@@ -20,7 +20,7 @@ const API_PULLS = new RegExp(
 const READS = /(?:-X|--method)[\s=]*GET\b/iu;
 const WRITES = /(?:-X|--method)[\s=]*POST\b|\s(?:-f|-F|--field|--raw-field|--input)\b/iu;
 
-const HEREDOC = /<<-?\s*(?<quote>["']?)(?<end>\w+)\k<quote>/u;
+const HEREDOC = /(?<!<)<<-?\s*(?<quote>["']?)(?<end>\w+)\k<quote>/u;
 
 /**
  * ヒアドキュメントの中身（PR の本文や手順書）を除く

@@ -48,6 +48,7 @@ describe("PR を作るコマンドの見分け", () => {
     ])
       assert.equal(createsPull(bash(command)), false, command);
     assert.equal(createsPull(bash("cat <<EOF\nx\nEOF\ngh pr create")), true);
+    assert.equal(createsPull(bash("cat <<< foo\ngh pr create")), true);
     const { matcher } = JSON.parse(readFileSync(HOOKS, "utf8")).hooks.PreToolUse[0];
     for (const [name, found] of [
       ["mcp__github__create_pull_request", true],
@@ -164,10 +165,13 @@ describe("PR を頼む", () => {
     assert.equal((await ask([], { env: {} })).code, 3);
   });
 
-  it("push していなければ、頼まない", async () => {
-    const { code, text, sent } = await ask([[200, "{}"]], { pushed: false });
-    assert.deepEqual([code, sent.length], [1, 0]);
+  it("push 忘れは、直させる", async () => {
+    const { code, text } = await ask([[502, "pr-create-failed"]], { pushed: false });
+    assert.equal(code, 1);
     assert.match(text, /push してから/u);
+    // origin に push できない、台帳に無いリポジトリでは gh で作れる
+    const unknown = await ask([[404, ""]], { pushed: false });
+    assert.deepEqual([unknown.code, ghAllowed(unknown.place, Date.now())], [3, true]);
   });
 
   it("clone を読めなければ、gh で作れるようにする", async () => {
