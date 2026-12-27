@@ -45,10 +45,13 @@ function peopleOn(json: unknown): Pick<Observed, "labels" | "assignees"> {
 
 const PASSED: Check = { state: "success", completedAt: null };
 
-/** `GET /repos/{owner}/{repo}/pulls/{n}` の答えから読む。直しを受け持たない PR なら null */
+/**
+ * `GET /repos/{owner}/{repo}/pulls/{n}` の答えから読む。直しを受け持てない PR は outside にし、衝突を読まない（受け持った後で
+ * 向き先が替わったときに、台帳の回と人待ちを終えられるように、姿は返す）
+ */
 export function readAttended(json: unknown, naming: Naming = DEFAULT_NAMING): Observed | null {
   const pull = read(pullShape, json);
-  if (pull === null || !attendable(pull, naming)) return null;
+  if (pull === null) return null;
   const { number, head } = pull;
   if (number === null || head.sha === null) return null;
   return {
@@ -58,7 +61,7 @@ export function readAttended(json: unknown, naming: Naming = DEFAULT_NAMING): Ob
     ...peopleOn(json),
     status: null,
     fields: {},
-    pull: observedPull(json, { ...pull, number }, head.sha),
+    pull: observedPull(json, { ...pull, number }, head.sha, !attendable(pull, naming)),
   };
 }
 
@@ -66,9 +69,10 @@ function observedPull(
   json: unknown,
   pull: Pull & { number: number },
   headSha: string,
+  outside: boolean,
 ): ObservedPull {
   const open = pull.state === "open";
-  const mergeable = open ? readMergeable(json, headSha) : "clean";
+  const mergeable = open && !outside ? readMergeable(json, headSha) : "clean";
   return {
     number: pull.number,
     state: open ? "open" : pull.merged_at === null ? "closed" : "merged",
@@ -84,6 +88,6 @@ function observedPull(
     queueFailed: false,
     queueLeft: false,
     behind: false,
-    attended: { quietAt: null },
+    attended: { quietAt: null, outside },
   };
 }

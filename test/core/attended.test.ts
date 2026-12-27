@@ -93,7 +93,8 @@ describe("直しを受け持つ PR", () => {
       },
     };
     for (const [name, over] of Object.entries(no)) {
-      assert.equal(readAttended(pullJson(over)), null, name);
+      const { pull } = seen(over);
+      assert.deepEqual([pull?.attended?.outside, pull?.conflict], [true, false], name);
     }
   });
 
@@ -211,6 +212,29 @@ describe("会話で進めた PR の決め方", () => {
     assert.equal(fired(decide(runs, seen()).actions).length, 1);
     const p = decide(runs, seen(CLEAN));
     assert.deepEqual([p.phase, fired(p.actions)], ["human-driven", []]);
+  });
+
+  it("別の PR の上に積み直されたら、動いている回を止め、人待ちを解いて手を離す", () => {
+    const stacked = { base: { ref: "someone/lower", repo: { full_name: "owner/repo" } } };
+    const running = decide(
+      ledger([run(1, null)]),
+      seen({ ...stacked, ...labelled(LABELS.working) }),
+    );
+    assert.equal(running.phase, "human-driven");
+    assert.ok(running.actions.some((a) => a.type === "stop-run"));
+    assert.ok(running.actions.some((a) => a.type === "end-run" && a.end === "stopped"));
+    const waiting = decide(
+      ledger([run(1, "blocked")], [wait("answer", 1)]),
+      seen({ ...stacked, ...labelled(LABELS.answer) }),
+    );
+    assert.deepEqual([waiting.phase, waiting.wait], ["human-driven", null]);
+    assert.ok(waiting.actions.some((a) => a.type === "unwait"));
+    assert.deepEqual(
+      waiting.actions.flatMap((a) => (a.type === "labels" ? a.remove : [])),
+      [LABELS.answer],
+    );
+    const queued = decide(ledger(), seen(stacked));
+    assert.deepEqual([queued.phase, queued.job, fired(queued.actions)], ["human-driven", null, []]);
   });
 
   it("閉じた PR は、台帳を閉じる", () => {

@@ -69,7 +69,7 @@ export type FieldValues = Readonly<Record<string, string | number | null>>;
  * gateMissing: そのリポジトリで付くはず（Reads.knownGates）なのに、頭の commit に付いていない門のチェック。付いていないものは
  * ci のまとめに入らない（まだと読まない）ので、別に持つ。どちらも無ければ空と読む。
  * attended: 会話で進めた PR（attended.ts）。土台との衝突だけを直す。quietAt は会話が手を離したと見る時刻（衝突しているときだけ、
- * オーケストレーターが入れる）
+ * オーケストレーターが入れる）。outside: 直しを受け持てない PR（向き先が土台でないなど。直しの途中で積み直されることもある）
  */
 export type ObservedPull = {
   number: number;
@@ -88,7 +88,7 @@ export type ObservedPull = {
   behind: boolean;
   gateSeen?: readonly string[];
   gateMissing?: readonly string[];
-  attended?: { quietAt: number | null };
+  attended?: { quietAt: number | null; outside?: boolean };
 };
 
 /**

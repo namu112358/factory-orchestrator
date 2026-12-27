@@ -149,47 +149,6 @@ describe("会話で進めた PR が土台と衝突した", () => {
     expect(f.github.labelsOf(7104)).toEqual([]);
   });
 
-  it("PR に書いた問いに、人が PR へのコメントで答えたら、直しを続ける", async () => {
-    const f = await Factory.create("live");
-    const pull = await opened(f, 7110);
-    await f.advance(ATTENDED_QUIET_MS);
-    conflicts(pull, true);
-    await baseMoves(f);
-    const { token } = await f.claim(7110, 1, "session-fix");
-    expect(await f.done(7110, 1, "blocked", token as string, { comment_id: 800 })).toBe(200);
-    await f.settle();
-    await f.advance(1000);
-    const at = new Date(f.now).toISOString();
-    const comment = (number: number, labels: string[]) => ({
-      event: "issue_comment",
-      payload: {
-        action: "created",
-        issue: {
-          number,
-          updated_at: at,
-          user: { login: ROUTINE_PR_AUTHOR },
-          labels: labels.map((name) => ({ name })),
-          pull_request: { url: "x" },
-        },
-        comment: {
-          id: 801,
-          created_at: at,
-          user: { login: "someone", type: "User" },
-          author_association: "OWNER",
-          body: "両方残してください",
-        },
-        sender: { login: "someone" },
-      },
-    });
-    await f.webhook(comment(7110, f.github.labelsOf(7110)));
-    await f.settle();
-    expect(fires(f, 7110)).toHaveLength(2);
-
-    await f.webhook(comment(7199, ["state:needs-answer"]));
-    await f.settle();
-    expect(await f.planOf(7199), "受け持っていない PR").toBeUndefined();
-  });
-
   it("push の Webhook を取りこぼした頭も、見てから 30 分は待つ", async () => {
     const f = await Factory.create("live");
     const pull = await opened(f, 7111);
@@ -232,5 +191,80 @@ describe("会話で進めた PR が土台と衝突した", () => {
       await count("SELECT COUNT(*) AS n FROM plan_shadow WHERE issue = 7106"),
       "人の PR は読まない",
     ).toBe(0);
+  });
+});
+
+describe("会話で進めた PR の直しが始まった後", () => {
+  it("PR に書いた問いに、人が PR へのコメントで答えたら、直しを続ける", async () => {
+    const f = await Factory.create("live");
+    const pull = await opened(f, 7110);
+    await f.advance(ATTENDED_QUIET_MS);
+    conflicts(pull, true);
+    await baseMoves(f);
+    const { token } = await f.claim(7110, 1, "session-fix");
+    expect(await f.done(7110, 1, "blocked", token as string, { comment_id: 800 })).toBe(200);
+    await f.settle();
+    await f.advance(1000);
+    const at = new Date(f.now).toISOString();
+    const comment = (number: number, labels: string[]) => ({
+      event: "issue_comment",
+      payload: {
+        action: "created",
+        issue: {
+          number,
+          updated_at: at,
+          user: { login: ROUTINE_PR_AUTHOR },
+          labels: labels.map((name) => ({ name })),
+          pull_request: { url: "x" },
+        },
+        comment: {
+          id: 801,
+          created_at: at,
+          user: { login: "someone", type: "User" },
+          author_association: "OWNER",
+          body: "両方残してください",
+        },
+        sender: { login: "someone" },
+      },
+    });
+    await f.webhook(comment(7110, f.github.labelsOf(7110)));
+    await f.settle();
+    expect(fires(f, 7110)).toHaveLength(2);
+
+    await f.webhook(comment(7199, ["state:needs-answer"]));
+    await f.settle();
+    expect(await f.planOf(7199), "受け持っていない PR").toBeUndefined();
+  });
+
+  it("直しの途中で別の PR の上に積み直されたら、枠とラベルを手放し、閉じたら終わる", async () => {
+    const f = await Factory.create("live");
+    const running = await opened(f, 7112);
+    const asking = await opened(f, 7113);
+    await f.advance(ATTENDED_QUIET_MS);
+    conflicts(running, true);
+    conflicts(asking, true);
+    await baseMoves(f);
+    await f.claim(7112, 1, "session-running");
+    const { token } = await f.claim(7113, 1, "session-asking");
+    expect(await f.done(7113, 1, "blocked", token as string)).toBe(200);
+    await f.settle();
+
+    running.base = "someone/lower";
+    asking.base = "someone/lower";
+    await f.advance(60 * 60_000);
+    await f.cron();
+    await f.settle();
+    for (const pull of [running, asking]) {
+      expect(await f.planOf(pull.number)).toMatchObject({
+        phase: "human-driven",
+        turn: "human",
+        wait: null,
+      });
+      expect(f.github.labelsOf(pull.number)).toEqual([]);
+      pull.state = "closed";
+      await deliver(f, pull, "closed");
+      await f.settle();
+      expect(await f.planOf(pull.number)).toMatchObject({ phase: "done" });
+    }
   });
 });

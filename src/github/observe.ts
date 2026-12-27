@@ -236,7 +236,7 @@ const readerOf = (env: ReadEnv, fetcher: typeof fetch): Promise<Reader | null> =
     timeoutMs: READ_TIMEOUT_MS,
   });
 
-/** 会話で進めた PR の今の姿を読む（1 回）。直しを受け持たない PR は not-found */
+/** 会話で進めた PR の今の姿を読む（1 回） */
 export async function readAttendedPull(
   env: ReadEnv,
   pr: number,
@@ -255,7 +255,7 @@ export async function readAttendedPull(
     const { data } = await client.request(route, { ...repo, pull_number: pr });
     const observed = readAttended(data, naming);
     return observed === null
-      ? { outcome: "not-found", detail: "直しを受け持つ PR ではありません", calls, observed }
+      ? { outcome: "not-found", detail: "PR の答えを読めません", calls, observed }
       : { outcome: "ok", detail: null, calls, observed };
   } catch (error) {
     if (!(error instanceof ReadError)) throw error;

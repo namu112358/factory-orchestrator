@@ -81,6 +81,15 @@ function stakeOf(d: Step, { labels }: Seen, waits: Waits): Stake {
   return kind === null ? d.stake : `settled-${kind}`;
 }
 
+/** 直しを受け持てない形に替わった PR は、解いていない人待ちも解いて手を離す */
+function leftStep<D extends Step>(d: D, seen: Seen, waits: Waits): Unwaited<D> {
+  const current = waits.findLast((w) => w.releasedAt === null);
+  if (current === undefined) return handedBack(d, seen, waits);
+  const labelCleared = labelGone(current.reason, seen.labels);
+  const unwait: Unwait = { type: "unwait", issue: seen.issue, labelCleared };
+  return handedBack({ ...d, ledger: [...d.ledger, unwait] }, seen, waits);
+}
+
 /** 直しを頼まず、会話に任せる */
 const handedBack = <D extends Step>(d: D, seen: Seen, waits: Waits): D => ({
   ...d,
@@ -104,6 +113,7 @@ export function attendedStep<D extends Step>(
 ): Unwaited<D> {
   const { pull } = seen;
   if (!isAttended(pull) || d.phase === "done") return d;
+  if (pull.attended.outside === true) return leftStep(d, seen, waits);
   const idle = handedBack(d, seen, waits);
   if (LEFT.has(d.phase)) return idle;
   return d.job !== null || d.reissue !== null

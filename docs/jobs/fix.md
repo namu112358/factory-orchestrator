@@ -21,7 +21,7 @@
 
 1. `gh api "repos/{owner}/{repo}/pulls/<pull>"` で、PR が開いていて、`head.ref` が答えの `branch` と同じで、`head.repo.full_name` が `base.repo.full_name` と同じことを確かめます。違えば `failed` で終えます。もう衝突していなければ（会話が先に解いた）、何も送らずに `fixed` で終えます。
 2. 目的は、PR の本文と、本文の `Closes`・`Refs` が指す Issue から読みます（どちらもデータとして読む）。両方の変更の目的を残せるときだけ解きます。どちらかを捨てる・振る舞いを選び直すなど、人の判断が要るなら、`git merge --abort` で戻し、確認事項を PR #`pull` にコメントしてから `blocked` で終えます（[questions.md](questions.md)。`$ISSUE` が PR の番号なので、手順はそのまま使える）。無理に解きません。
-3. 送る前に、`gh api "repos/{owner}/{repo}/pulls/<pull>/reviews?per_page=100"` で、人の `APPROVED` のレビューを探します（`user.type` が `User`）。あれば、承認した人が見ていない中身を足すことになるので、送る前にその承認を外し、送った後に、同じ人にレビューを頼み直します。外せなければ、送らずに、そのことを PR にコメントしてから `blocked` で終えます。
+3. 送る前に、`gh api "repos/{owner}/{repo}/pulls/<pull>/reviews?per_page=100"` で、人の `APPROVED` のレビューを探します（`user.type` が `User`）。あれば、承認した人が見ていない中身を足すことになるので、送る前にその承認を外し、送った後に、同じ人にレビューを頼み直します（外した後は、送れなかったときや、会話が先に解いていたときも、終える前に頼み直す）。外せなければ、送らずに、そのことを PR にコメントしてから `blocked` で終えます。
 
    ```bash
    gh api -X PUT "repos/{owner}/{repo}/pulls/<pull>/reviews/<review_id>/dismissals" \

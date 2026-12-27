@@ -280,6 +280,10 @@ const recordable = (reason: WaitReason, looped: boolean, f: LabelFlags): boolean
 const drivenByAi = (runs: readonly RunRow[], pull: ObservedPull | null): boolean =>
   pull?.attended !== undefined || runs.some((r) => r.job === "implement");
 
+/** 会話で進めた PR が、直しを受け持てない形に替わったときも、人が引き取ったのと同じに回を止める */
+const handsOff = (f: LabelFlags, pull: ObservedPull | null): boolean =>
+  f.human || pull?.attended?.outside === true;
+
 function derive(ledger: Ledger, obs: Observed, now: number, autoRefine: boolean): Derived {
   const issue = obs.issue;
   const acts: PlanAction[] = [];
@@ -380,7 +384,7 @@ function derive(ledger: Ledger, obs: Observed, now: number, autoRefine: boolean)
   const headSeenAt = seen?.firstSeenAt ?? now;
 
   // 3. 人が引き取った
-  if (f.human) return result({ phase: "human-driven", ledger: stop() });
+  if (handsOff(f, obs.pull)) return result({ phase: "human-driven", ledger: stop() });
 
   // 4. 人待ち。解いた後にまだ外し終えていない理由のラベルは、自動で付けたものとして読む（人が止めたと読まない）。
   // 今の姿にもう無ければ、外し終えたとして記録する（写しが捨てられても、後で人が付けたラベルを自動で付けたものと読まない）
