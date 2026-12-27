@@ -107,7 +107,7 @@ async function workers(env: Env, call: Call): Promise<(string | null)[] | Outcom
   ]);
   if (held) return [marker, runOwner];
   const events = await readEvents(call);
-  return Array.isArray(events) ? [lastWorker(events), runOwner] : events;
+  return Array.isArray(events) ? [lastWorker(events)] : events;
 }
 
 async function readEvents({ send, at }: Call): Promise<unknown[] | Outcome> {
