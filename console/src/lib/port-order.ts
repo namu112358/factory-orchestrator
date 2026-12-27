@@ -13,3 +13,13 @@ export const portsFor = <P extends Pick<Port, "kind" | "slot" | "current">>(
   const usable = own.filter((port) => port.current).toSorted((a, b) => a.slot - b.slot);
   return [...usable.filter((p) => p.kind === kind), ...usable.filter((p) => p.kind === "")];
 };
+
+const sameWork = (a: Port, b: Port): boolean =>
+  a.repository === b.repository && a.login === b.login && a.kind === b.kind;
+
+/**
+ * 何番めかを出すか。1 番めだけなら、番号は読む物を増やすだけなので出さない。
+ * 2 番め以降は、1 つだけ残っていても出す（登録し直すときに、空いている番が分かるように）
+ */
+export const isNumbered = (port: Port, ports: readonly Port[]): boolean =>
+  port.slot > 0 || ports.filter((other) => sameWork(port, other)).length > 1;

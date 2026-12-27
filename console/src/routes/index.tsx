@@ -145,6 +145,7 @@ function StrayPorts({ account, ports }: Readonly<{ account: string; ports: reado
             key={`${port.repository} ${port.login} ${port.kind} ${port.slot}`}
             account={account}
             port={port}
+            ports={ports}
           />
         ))}
       </ul>
