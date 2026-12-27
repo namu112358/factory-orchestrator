@@ -12,6 +12,8 @@ import { FAKE_REPOSITORY as REPO } from "./support/fake-github.ts";
 import { labels, merged, outcome, revision, run, spent } from "./support/pull-rows.ts";
 
 const DAY = 86_400_000;
+const HOUR = 3_600_000;
+const old = Date.now() - 30 * DAY;
 
 beforeEach(clearRecords);
 
@@ -23,8 +25,6 @@ const linked = (pr: number, issue: number) =>
   );
 
 describe("見立てと実際の問い合わせ", () => {
-  const old = Date.now() - 30 * DAY;
-
   it("pull-ledger.sql・pull-outcomes.sql: 本文で結んだ PR にも見立てを出し、いくつもあれば重いほうを出す。行も費用も増えない", async () => {
     await env.DB.batch([
       merged(1, null, old),
@@ -55,7 +55,6 @@ describe("見立てと実際の問い合わせ", () => {
   });
 
   it("estimate-vs-actual.sql: 始める前の見立てごとに、仕事を 1 件ずつ数えて実際を並べる", async () => {
-    const HOUR = 3_600_000;
     const fact = (pr: number, at: number, hours: number, returned: number) =>
       env.DB.prepare(
         `INSERT INTO pull_facts (repository, pr, merged_at, by_person, first_commit_at, review_failed,
@@ -150,8 +149,10 @@ describe("見立てと実際の問い合わせ", () => {
       },
     ]);
   });
+});
 
-  it("work_results: 自動の回のある仕事は、Issue のすべての回と、PR に結べたセッションの費用を足し、記録の無い回を数える", async () => {
+describe("仕事ごとのビュー（work_results）", () => {
+  it("自動の回のある仕事は、Issue のすべての回と、PR に結べたセッションの費用を足し、記録の無い回を数える", async () => {
     const session = (id: string, n: number) =>
       env.DB.prepare(
         "INSERT INTO sessions (repository, session_id, issue, run) VALUES (?, ?, 21, ?)",
@@ -176,5 +177,38 @@ describe("見立てと実際の問い合わせ", () => {
       { issue: 21, first_pr: 5, driver: "auto", cost_usd: 7, missing_runs: 1 },
     ]);
     expect(results).toHaveLength(1);
+  });
+
+  it("自動の回が作った仕事の着手は、回が受け取った時刻。最初の PR のマージの後に付いた見立ても拾う", async () => {
+    const fact = (pr: number, at: number) =>
+      env.DB.prepare(
+        `INSERT INTO pull_facts (repository, pr, merged_at, by_person, first_commit_at, review_failed,
+           sonar_failed, returned) VALUES (?, ?, ?, 0, ?, 0, 0, 0)`,
+      ).bind(REPO, pr, at, at - HOUR);
+    await env.DB.batch([
+      env.DB.prepare("DELETE FROM pull_facts"),
+      merged(6, 22, old),
+      run(22, 1, "implement", old - 4 * HOUR),
+      revision(6, 22, 1, 1),
+      fact(6, old),
+      // 人が作った PR を、自動の回が直しただけ
+      merged(7, 23, old),
+      run(23, 1, "fix", old - 4 * HOUR),
+      revision(7, 23, 1, 1),
+      fact(7, old),
+      merged(8, null, old - 2 * HOUR),
+      merged(9, null, old),
+      linked(8, 24),
+      linked(9, 24),
+      ...labels("z", 24, "severe", old - HOUR / 2),
+      fact(8, old - 2 * HOUR),
+      fact(9, old),
+    ]);
+    const { results } = await env.DB.prepare("SELECT * FROM work_results ORDER BY issue").all();
+    expect(results).toMatchObject([
+      { issue: 22, driver: "auto", started_at: old - 4 * HOUR },
+      { issue: 23, driver: "auto", started_at: old - HOUR },
+      { issue: 24, first_risk: "severe", estimated_at: old - HOUR / 2, started_at: old - 3 * HOUR },
+    ]);
   });
 });

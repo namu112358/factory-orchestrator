@@ -58,7 +58,7 @@ FROM linked AS l;
 --   estimated_at: 始める前の見立てがそろった時刻。started_at より後なら、始めた後に付けたもの
 --   cost_usd: Issue のすべての回と、PR に結べたセッションの費用（米ドルの見積もり。記録が無ければ 0 でなく NULL）
 --   missing_runs: 費用の記録が無い自動の回の数（1 以上なら、cost_usd は実際より安い）
---   started_at: 最初の commit の時刻（pull_facts に無ければ NULL）・finished_at: 最後のマージの時刻
+--   started_at: 着手の時刻。自動の回が作った PR は、回が仕事を受け取った時刻、ほかは最初の commit の時刻（分からなければ NULL）・finished_at: 最後のマージの時刻
 --   returned: レビューか SonarQube Cloud が不合格にした commit の数（pull_facts に無ければ NULL）
 --   troubled: マージから 14 日の内に、戻された・直しの原因と指された（1）
 CREATE VIEW IF NOT EXISTS work_results AS
@@ -80,19 +80,13 @@ works AS (
   LEFT JOIN pull_estimates AS e ON e.repository = p.repository AND e.pr = p.pr
   WHERE p.merged_at IS NOT NULL AND COALESCE(p.head_ref, '') NOT LIKE 'release-please--%'
 ),
--- PR ごとに見立てを引いたので、同じ Issue でも PR によって違うことがある。始める前は最初の PR、終わりは最後の PR のものにする
+-- PR ごとに見立てを引いたので、同じ Issue でも PR によって違うことがある。最後の PR のものは、最初の見立ても、
+-- 前の PR のマージの後に付いたものまで含めて見ている
 estimates AS (
-  SELECT DISTINCT repository, work,
-    FIRST_VALUE(first_risk) OVER first_pull AS first_risk,
-    FIRST_VALUE(first_effort) OVER first_pull AS first_effort,
-    FIRST_VALUE(estimated_at) OVER first_pull AS estimated_at,
-    LAST_VALUE(risk) OVER first_pull AS risk,
-    LAST_VALUE(effort) OVER first_pull AS effort
-  FROM works
-  WINDOW first_pull AS (
-    PARTITION BY repository, work ORDER BY merged_at, pr
-    ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING
-  )
+  SELECT * FROM (
+    SELECT *, ROW_NUMBER() OVER (PARTITION BY repository, work ORDER BY merged_at DESC, pr DESC) AS n
+    FROM works
+  ) WHERE n = 1
 ),
 auto_costs AS (
   SELECT repository, 'issue-' || issue AS work,
@@ -104,7 +98,20 @@ auto_costs AS (
 session_costs AS (
   SELECT repository, pr, cost_usd FROM session_pull_costs WHERE pr IS NOT NULL
 ),
-driven AS (SELECT DISTINCT repository, pr FROM pr_revisions WHERE run IS NOT NULL),
+-- 着手の決め方は queries/pull-kpi.sql と同じ（ほかの仕事が最初に積んだ PR は、人が作った PR を直しただけ）
+driven AS (
+  SELECT repository, pr,
+    MAX(n = 1 AND job IN ('implement', 'reassess')) AS made,
+    MIN(claimed_at) AS claimed_at
+  FROM (
+    SELECT v.repository, v.pr, r.job, r.claimed_at,
+      ROW_NUMBER() OVER (PARTITION BY v.repository, v.pr ORDER BY v.seq) AS n
+    FROM pr_revisions AS v
+    LEFT JOIN runs AS r ON r.repository = v.repository AND r.issue = v.issue AND r.run = v.run
+    WHERE v.run IS NOT NULL
+  )
+  GROUP BY repository, pr
+),
 troubles AS (
   SELECT DISTINCT o.repository, o.pr
   FROM pull_outcomes AS o
@@ -120,7 +127,8 @@ pulled AS (
     COUNT(*) AS pulls,
     MAX(d.pr IS NOT NULL) AS auto,
     SUM(s.cost_usd * w.share) AS cost,
-    MIN(f.first_commit_at) AS started_at,
+    MIN(CASE WHEN d.made = 1 THEN COALESCE(d.claimed_at, f.first_commit_at) ELSE f.first_commit_at END)
+      AS started_at,
     MAX(w.merged_at) AS finished_at,
     SUM(f.returned * w.share) AS returned,
     MAX(t.pr IS NOT NULL) AS troubled

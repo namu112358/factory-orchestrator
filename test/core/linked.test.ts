@@ -44,6 +44,8 @@ const openPull = (
 describe("本文が結んでいる Issue（bodyIssues）", () => {
   it("閉じる Issue があればそれだけ、無ければ行の頭の Refs", () => {
     assert.deepEqual(bodyIssues("Refs #2\n\nCloses #1", REPO), [1]);
+    assert.deepEqual(bodyIssues("Closes #1, #2\nRefs #3", REPO), [1, 2]);
+    assert.deepEqual(bodyIssues(`Refs #2\nCloses ${REPO}#5`, REPO), [5]);
     assert.deepEqual(bodyIssues("本文\n\nRefs #2、#3\n- refs: #3", REPO), [2, 3]);
     assert.deepEqual(bodyIssues(null, REPO), []);
   });
