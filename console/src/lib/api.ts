@@ -230,21 +230,39 @@ export class ApiError extends Error {
   }
 }
 
+/** サーバーに届かなかった */
+class Unreachable extends ApiError {
+  constructor(message: string) {
+    super(0, message);
+  }
+}
+
+/** Cloudflare Access のログインの期限が切れ、サーバーの手前で止められた */
+export class AccessExpired extends Unreachable {
+  constructor() {
+    super("ログインの期限が切れました。ページを開き直すと、ログインし直せます");
+  }
+}
+
+export const isUnreachable = (error: Error | null): boolean => error instanceof Unreachable;
+
 type Send = { method: "PUT" | "DELETE"; body: unknown };
 
 async function request(path: string, send?: Send): Promise<unknown> {
+  // Access の期限が切れると、別のドメインへの転送が返る。追うと通信の失敗と区別できなくなる。この API は転送を返さない
   const init: RequestInit =
     send === undefined
-      ? {}
+      ? { redirect: "manual" }
       : {
+          redirect: "manual",
           method: send.method,
           headers: { "content-type": "application/json", "x-factory-console": "1" },
           body: JSON.stringify(send.body),
         };
-  // Access の期限が切れると別のドメインへ飛ばされ、通信そのものが失敗する。読み込み直せば Access が通し直す
   const response = await fetch(path, init).catch(() => {
-    throw new ApiError(0, "通信できませんでした。読み込み直してください");
+    throw new Unreachable("通信できませんでした");
   });
+  if (response.type === "opaqueredirect") throw new AccessExpired();
   const answer: unknown = await response.json().catch(() => null);
   if (response.ok) return answer;
   const refused = v.safeParse(errorSchema, answer);

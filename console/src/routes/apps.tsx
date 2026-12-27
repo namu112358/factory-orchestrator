@@ -3,7 +3,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { type FormEvent, useState } from "react";
 
 import { ConfirmDialog } from "@/components/confirm-dialog";
-import { ErrorNote } from "@/components/error-note";
+import { ErrorNote, QueryErrorNote } from "@/components/error-note";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -17,7 +17,7 @@ export const Route = createFileRoute("/apps")({ component: Apps });
 
 function Apps() {
   const { data, error } = useQuery(appsQuery);
-  if (data === undefined) return <ErrorNote error={error} />;
+  if (data === undefined) return <QueryErrorNote error={error} />;
   if (!data.admin) {
     return <p className="text-muted-foreground">GitHub App を扱えるのは、管理する人だけです。</p>;
   }

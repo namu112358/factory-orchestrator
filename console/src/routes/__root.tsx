@@ -5,8 +5,9 @@ import type { ReactNode } from "react";
 import * as v from "valibot";
 
 import { Brand } from "@/components/brand";
+import { ConnectionNote } from "@/components/connection-note";
 import { ConsoleFrame } from "@/components/console-frame";
-import { ErrorNote } from "@/components/error-note";
+import { QueryErrorNote } from "@/components/error-note";
 import { buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 
@@ -59,7 +60,8 @@ function Console() {
       {me.isError && shown === undefined && <SignedOut error={me.error} />}
       {shown !== undefined && (
         <ConsoleFrame login={shown.login} accounts={shown.accounts} others={shown.others}>
-          <ErrorNote error={me.error} />
+          <ConnectionNote />
+          <QueryErrorNote error={me.error} />
           <Outlet />
         </ConsoleFrame>
       )}
@@ -73,9 +75,18 @@ function SignedOut({ error }: Readonly<{ error: Error }>) {
     <main className="flex min-h-svh flex-col items-center justify-center gap-4 bg-muted p-6 dark:bg-background">
       <Brand />
       <div className="w-full max-w-sm">
-        {signedOut(error) ? <LoginCard /> : <ErrorNote error={error} />}
+        {signedOut(error) ? <LoginCard /> : <ReadProblem error={error} />}
       </div>
     </main>
+  );
+}
+
+function ReadProblem({ error }: Readonly<{ error: Error }>) {
+  return (
+    <>
+      <ConnectionNote />
+      <QueryErrorNote error={error} />
+    </>
   );
 }
 

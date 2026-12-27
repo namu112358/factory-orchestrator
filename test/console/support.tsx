@@ -17,6 +17,7 @@ type Sent = { path: string; method: string; headers: Headers; body: unknown };
 /** 偽の API（src/console/ の答えの形）。`<method> <道>` ごとの答えを、テストが足す・替える */
 export class FakeApi {
   readonly answers = new Map<string, () => Answer>();
+  private expired = false;
   private readonly hanging = new Set<string>();
   /** 書き込みの要求 */
   readonly sent: Sent[] = [];
@@ -24,6 +25,11 @@ export class FakeApi {
   on(asked: string, body: unknown, status = 200): this {
     this.answers.set(asked, () => ({ status, body }));
     return this;
+  }
+
+  /** Cloudflare Access が、ログインの画面へ転送する */
+  expireAccess(): void {
+    this.expired = true;
   }
 
   /** 答えを返さないままにする */
@@ -34,6 +40,10 @@ export class FakeApi {
 
   install(): this {
     vi.stubGlobal("fetch", (path: string, init: RequestInit = {}) => {
+      if (this.expired) {
+        if (init.redirect !== "manual") return Promise.reject(new TypeError("Failed to fetch"));
+        return Promise.resolve({ type: "opaqueredirect", ok: false, status: 0 });
+      }
       const method = init.method ?? "GET";
       if (method !== "GET") {
         const body: unknown = JSON.parse(String(init.body));
