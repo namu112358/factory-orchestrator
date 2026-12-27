@@ -10,6 +10,7 @@ import { appGithub, RETRY, Unanswered } from "./app-github.ts";
 import { type GithubVerdict, writeResult } from "./core/dispatch.ts";
 import { protectionsCheckRun, sameAnswer, splitChecks } from "./core/protections.ts";
 import type { Deps } from "./deps.ts";
+import { enqueueReady } from "./trunk-enqueue.ts";
 
 /** 書いた後に読み直して、答えが替わっていれば書き直す回数。これでも替わり続ければ、後で受け直す */
 const PASSES = 2;
@@ -41,11 +42,11 @@ async function githubFor(env: Env, attempts: number, d: Deps): Promise<Github> {
   };
 }
 
-/** 書いた後にもう一度判定する。読んでから書くまでに PR が替わると、後の頼みの答えを、先の頼みの古い答えが上書きするため */
-async function writeUntilSame({ read, has, write }: Github, sha: string): Promise<void> {
+/** 書いた後にもう一度判定する。読んでから書くまでに PR が替わると、後の頼みの答えを、先の頼みの古い答えが上書きするため。書き終えた答えを返す */
+async function writeUntilSame({ read, has, write }: Github, sha: string): Promise<Verdict | null> {
   for (let pass = 0; ; pass++) {
     const verdict = await verdictOf(read, sha);
-    if (verdict === null || (await has(sha, verdict))) return;
+    if (verdict === null || (await has(sha, verdict))) return verdict;
     if (pass === PASSES) throw new Unanswered(RETRY);
     const written = await write(sha, verdict);
     if (written.kind !== "ok") throw new Unanswered(written);
@@ -56,9 +57,9 @@ async function writeUntilSame({ read, has, write }: Github, sha: string): Promis
  * 確かめ終えずに抜けるときは、前に書いた success を残さないように「判定できない」を書く。もう書いてあれば書かない
  * （書くとチェックの組の終わりの出来事が届き、読めない設定のままだと、書き続ける）。PR の無い commit（main など）にも書かない
  */
-async function settle(github: Github, sha: string): Promise<void> {
+async function settle(github: Github, sha: string): Promise<Verdict | null> {
   try {
-    await writeUntilSame(github, sha);
+    return await writeUntilSame(github, sha);
   } catch (error) {
     const pulls = await numbersAt(github.read, sha).catch(() => null);
     const needless = pulls?.length === 0 || (await github.has(sha, UNREADABLE).catch(() => false));
@@ -112,7 +113,10 @@ export async function handleProtectionsCheck(
   let verdict: GithubVerdict = { kind: "ok" };
   try {
     const github = await githubFor(env, message.attempts, d);
-    await (sha === null ? askApart(env, await headsToJudge(github.read), 0) : settle(github, sha));
+    // settle の外で列に入れる。入れられなくても、合否の答えは「判定できない」に替えない
+    await (sha === null
+      ? askApart(env, await headsToJudge(github.read), 0)
+      : enqueueReady(env, message.attempts, d, { sha, verdict: await settle(github, sha) }));
   } catch (error) {
     console.error("マージの決まりを判定できませんでした", sha, error);
     verdict = error instanceof Unanswered ? error.verdict : RETRY;
