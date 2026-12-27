@@ -161,9 +161,24 @@ describe("repositoryEnv（そのリポジトリの仕事で読む環境変数）
       DIRECTOR_MODE: "shadow",
       BASE_BRANCH: "develop",
       WIP_LIMIT_TOTAL: "3",
+      MERGE_MODE: undefined,
       directorName: "owner/two",
     });
     assert.equal(env.GITHUB_REPOSITORY, "owner/one", "もとの env は変えない");
+  });
+});
+
+describe("repositoryEnv の MERGE_MODE", () => {
+  const env = { GITHUB_REPOSITORY: "owner/one", MERGE_MODE: "hotl" };
+  const modeOf = (repository: string, settings: object) => {
+    const [watched] = watchedRepositories([row(repository, "live", JSON.stringify(settings))], {});
+    return repositoryEnv(env, watched!).MERGE_MODE;
+  };
+
+  it("Worker の値は環境変数のリポジトリだけに効き、ほかは自分の行で決める", () => {
+    assert.equal(modeOf("owner/one", {}), "hotl");
+    assert.equal(modeOf("owner/two", {}), undefined);
+    assert.equal(modeOf("owner/two", { MERGE_MODE: "hitl" }), "hitl");
   });
 });
 

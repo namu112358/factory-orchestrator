@@ -2,6 +2,7 @@ import { keepGithubEvent } from "../d1/core/d1-writes.ts";
 import { withRunColumn } from "../d1/run-column.ts";
 import { type RecordStatement } from "../director/contract.ts";
 import { type People, peopleOf } from "../flow/core/person.ts";
+import { approvalCheckRequestOf } from "../github/core/approval-check.ts";
 import {
   EVIDENCE_CHECK_DELAY_SECONDS,
   evidenceCheckRequestOf,
@@ -31,7 +32,7 @@ import { splitRequestOf } from "../github/core/split-approval.ts";
 import { fetchWriter } from "../github/writer.ts";
 import { isInstallationEvent } from "../repository/core/installation.ts";
 import { namingOf } from "../repository/naming.ts";
-import { repositoryOf } from "../repository/repository.ts";
+import { chosenMergeMode, repositoryOf } from "../repository/repository.ts";
 import { directorOf, lookupScope } from "../repository/scope.ts";
 import { writesCheckDirectly } from "./core/checks.ts";
 import { keyReason, type RejectReason } from "./core/rejection.ts";
@@ -309,6 +310,7 @@ export async function handleGithub(
   await askIssueWrites(env, event, payload, delivery);
   await askLabels(env, event, payload, delivery);
   await askEvidenceCheck(env, event, payload, delivery);
+  await askApprovalCheck(env, event, payload, delivery);
   await keepFindings(env, { event, payload, delivery, receivedAt }, (login) =>
     askWriter(env, login, fetcher, permissionTimeoutMs),
   );
@@ -380,6 +382,22 @@ async function askEvidenceCheck(
     ]);
   } catch (error) {
     console.error("証拠の印の確かめを積めませんでした", delivery, request, error);
+  }
+}
+
+/** 積めなくても受け口は落とさない */
+async function askApprovalCheck(
+  env: Env,
+  event: string,
+  payload: unknown,
+  delivery: string,
+): Promise<void> {
+  const request = approvalCheckRequestOf(event, payload);
+  if (request === null || chosenMergeMode(env) === undefined) return;
+  try {
+    await env.GITHUB_SYNC_QUEUE.sendBatch([{ body: request }]);
+  } catch (error) {
+    console.error("承認の要否の確かめを積めませんでした", delivery, request, error);
   }
 }
 

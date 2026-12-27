@@ -349,6 +349,7 @@ export const ENV_NAMES: readonly EnvName[] = [
     flag: true,
     perRepository: true,
   },
+  { name: "MERGE_MODE", kind: "var", need: "optional", use: "hitl か hotl", perRepository: true },
   {
     name: "PLAN_AUTO_REFINE",
     kind: "var",
