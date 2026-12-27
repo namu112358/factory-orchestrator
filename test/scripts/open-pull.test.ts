@@ -96,7 +96,8 @@ describe("流す", () => {
 
   it("push していない・一時のディレクトリの外の本文・足りない引数・値が無いときは、送らない", async () => {
     const p = ports();
-    const outside = import.meta.filename;
+    // このリポジトリは、一時のディレクトリの中の worktree のことがある
+    const outside = process.execPath;
     const unpushed = ports({ pushed: false });
     await assert.rejects(openPull(args(), env, unpushed), /push してから/u);
     await assert.rejects(openPull(args(outside), env, p), /ディレクトリ.*の外/u);
