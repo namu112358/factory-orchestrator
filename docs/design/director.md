@@ -100,6 +100,7 @@ Routine が動いている間に人が止めたら（`state:needs-*` を付け�
 リファインメントの回は、危険度・手間・優先度を `/done` で返し、オーケストレーターが 1 度だけラベルに書きます（`src/flow/core/assessment.ts`。Issue #611）。
 
 - 整え終えた終わり方で見立てが欠けていれば、`prereview`・`comment_id` と違って捨てずに 400 で断る。見立ての無いまま実装へ進むと、自動の範囲（`flow.json` の `scope`）を後から判定できないため。回は終わらないので、足して呼び直せる。
+- 確定する値は、回の見立てと、ラベル付けの AI の見立ての重いほう（[worker.md](worker.md) の「リファインメントの後の 2 つめの見立て」）。
 - 確定は 1 度だけ（`plan_issues.assessed_at`）。後の回が別の見立てを返しても 200 で受けて捨てる。列の順と範囲が途中で動かないようにするためで、断らないのは、見立てのために回の終わりを落とさないため。解くのは、人が `next:refine` を付けて整え直しを頼んだとき（起動するときに解き、その回の見立てで確定し直す。範囲の外と見立てた Issue を人が小さくしても、前の見立てが残り続けないように）。自動で拾った整えでは解かない。ほかには、書き終える前に Issue が閉じたとき、書けなかった確定を取り消す（開き直して整え直したら、新しい見立てで確定する）。
 - 同じ種類の別のラベルを外すのは、確定を書くその 1 度だけ。書き終えたら控え（`plan_issues.assess_labels`）を消すので、後から人が替えたラベルは戻さない。
 - `priority:p0` は人だけの印なので、付いていれば優先度を書かず、外しもしない。
@@ -290,6 +291,8 @@ CodeQL の既定の設定は、PR を開いた push で解析が始まらない�
 - 開いていて、合図のラベル（`next:refine`、または `next:implement`）か、自動で付けるラベル（`state:working`・`state:needs-*`）がある Issue
 
 - 網（Issue #202）: 直近 1 時間に、自分のリポジトリ（`github_events.repository`）で Issue の出来事（受け口で捨てた `ignored` の出来事を除く）を受けたのに、その Issue の最後の出来事より後の見直しの記録（`plan_shadow` の `engine = plan`・同じリポジトリ）が無い Issue。ラベルで拾われない Issue（自動で付けるラベルの無い、人が進めている Issue など）でも拾い、オーケストレーターに届かなかった合図や、見直しの前に落ちた合図を見直します。D1 から読むのは `src/reconcile/sweep.ts` の `readNetIssues`、ラベルで拾った Issue と合わせて上限（`NET_LIMIT`。50 件）で切るのは `src/reconcile/core/reconcile.ts` の `withNet` です。網から足すのは古い出来事の順に上限まで。超えた分は、その回の記録（`reconcile_runs.detail`）に件数を書き、次の回に任せます。
+
+作業中なのに担当者が空の Issue には、同じ一覧から、担当者も入れます（[routines.md](routines.md) の「回の持ち主の決め方」）。入れると Issue の動いた時刻が進むので、下の「3 日動きが無い」は数え直しになります。数え直しを避けるため、印を外す頼みを先に積みます。
 
 同じ一覧から、止まった会話の `state:working` も外します（`src/github/core/stale-session.ts`。書くのは `src/dispatch/stale-session.ts`）。
 

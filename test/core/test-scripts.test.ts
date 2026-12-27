@@ -1,6 +1,7 @@
 // CI は pnpm test ではなく pnpm run test:coverage を流すので、テストの一覧が package.json の 2 か所にある。
 // 片方だけを直して、手元では流れるのに CI では流れないテストができないように、2 つを突き合わせる
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 
@@ -53,19 +54,35 @@ describe("CI のテスト（pnpm run test:coverage）は、pnpm test と同じ�
   });
 });
 
-describe("CI の check は、検査を 1 つずつ最後まで流す", () => {
-  const workflow = readFileSync(new URL("../../.github/workflows/ci.yml", import.meta.url), "utf8");
-  const check = workflow
-    .slice(workflow.indexOf("\n  check:\n"), workflow.indexOf("\n  sonar:\n"))
+describe("CI は、検査をジョブに分け、1 つずつ最後まで流す", () => {
+  const read = (path: string) => readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
+  const [, ...jobs] = read(".github/workflows/ci.yml")
     .split("\n")
     .filter((line) => !line.trimStart().startsWith("#"))
-    .join("\n");
-  const steps = check
-    .slice(check.indexOf("\n    steps:\n"))
-    .split(/\n {6}- /u)
-    .slice(1);
+    .join("\n")
+    .split(/\n(?= {2}[\w-]+:\n {4}name: )/u);
+  const jobOf = (id: string): string => {
+    const job = jobs.find((text) => text.startsWith(`  ${id}:\n`));
+    assert.ok(job, id);
+    return job;
+  };
+  const split = jobs
+    .map((job) => /^ {2}([\w-]+):/u.exec(job)?.[1] ?? "")
+    .filter((id) => id.startsWith("check-"));
+  const needsOf = (id: string): string[] =>
+    /\n {4}needs: \[(.*)\]\n/u.exec(jobOf(id))?.[1].split(", ") ?? [];
+  const checks = split.map(jobOf).join("\n");
+  const steps = split.flatMap((id) => {
+    const job = jobOf(id);
+    return job
+      .slice(job.indexOf("\n    steps:\n"))
+      .split(/\n {6}- (?:&\w+\n {8})?/u)
+      .slice(1);
+  });
   const ran = [
-    ...check.matchAll(/^ *(?:run:|-) *pnpm run (\S+)(?: --(?:reporter|format) github.*)?$/gmu),
+    ...checks.matchAll(
+      /^ *(?:run:|-) *pnpm run (\S+)(?: --(?:reporter|format) github.*| --shard="\$SHARD")?$/gmu,
+    ),
   ].map((m) => m[1]);
 
   it("手元の typecheck・format:check・lint・テストの全部を流す", () => {
@@ -80,7 +97,7 @@ describe("CI の check は、検査を 1 つずつ最後まで流す", () => {
   });
 
   it("落ちたのに通る書き方が無い", () => {
-    assert.doesNotMatch(check, /continue-on-error|\|\| *(?:true|:)/u);
+    assert.doesNotMatch(checks + jobOf("check"), /continue-on-error|\|\| *(?:true|:)/u);
   });
 
   it("コマンドを流す段は、まとめに出る id を持ち、前が落ちても流れる（用意とまとめを除く）", () => {
@@ -92,5 +109,52 @@ describe("CI の check は、検査を 1 つずつ最後まで流す", () => {
       if (step.startsWith("id: install")) continue;
       assert.match(step, /^ {8}if: \$\{\{ !cancelled\(\) /mu, step);
     }
+  });
+
+  it("分けたジョブは、どれも落ちた検査をまとめる", () => {
+    for (const id of split) assert.match(jobOf(id), /\n {6}- (?:&|\*)summary\n/u, id);
+  });
+
+  it("check と sonar は、分けたジョブの全部を待つ", () => {
+    assert.deepEqual(needsOf("check"), split);
+    assert.deepEqual(needsOf("sonar"), [...split, "dynamic-ci"]);
+    for (const id of split) {
+      assert.match(jobOf("sonar"), new RegExp(`needs\\.${id}\\.result == 'success'`, "u"));
+    }
+  });
+
+  it("check は、分けたジョブが落ちても流れ、全部が success のときだけ通る", () => {
+    const check = jobOf("check");
+    assert.match(check, /\n {4}if: \$\{\{ !cancelled\(\) \}\}\n/u);
+    const script = check.slice(check.indexOf("run: |\n") + "run: |\n".length);
+    const passes = (...results: string[]): boolean => {
+      const needs = Object.fromEntries(results.map((result, i) => [`check-${i}`, { result }]));
+      const { status } = spawnSync("/bin/bash", ["-e", "-c", script], {
+        env: { PATH: process.env.PATH, NEEDS: JSON.stringify(needs) },
+      });
+      return status === 0;
+    };
+    assert.equal(passes("success", "success"), true);
+    assert.equal(passes(), false);
+    for (const result of ["failure", "cancelled", "skipped"]) {
+      assert.equal(passes("success", result), false, result);
+      assert.equal(passes(result, "success"), false, result);
+    }
+  });
+
+  it("sonar は、分けた Worker のテストの全部のカバレッジを読む", () => {
+    const shards = /\n {8}shard: \[(.*)\]\n/u.exec(jobOf("check-worker"))?.[1].split(", ") ?? [];
+    assert.deepEqual(
+      shards,
+      shards.map((_, i) => String(i + 1)),
+    );
+    const paths = /^sonar\.javascript\.lcov\.reportPaths=(.*)$/mu.exec(
+      read("sonar-project.properties"),
+    );
+    assert.deepEqual(paths?.[1].split(","), [
+      ...shards.map((shard) => `coverage/coverage-worker-${shard}/lcov.info`),
+      "coverage/coverage-node/console/lcov.info",
+      "coverage/coverage-node/node.lcov",
+    ]);
   });
 });

@@ -104,3 +104,28 @@ jobs:
     secrets: inherit
     with:
       target: ${{ vars.CONSOLE_ENVIRONMENT }}
+
+  # 落ちた配りの Issue を作る。直しは AI が進め、配り直しは人がする（docs/runbooks/deploy.md の「落ちたとき」）。
+  # 環境を持たないので、Worker の値と鍵は読めない
+  report:
+    name: 落ちた配りの Issue を作る
+    needs: [targets, deploy, console]
+    if: failure()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26"
+          package-manager-cache: false
+      - name: Issue を作る
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node --experimental-strip-types --no-warnings scripts/deploy-failure.ts

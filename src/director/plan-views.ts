@@ -1,3 +1,4 @@
+import type { CheckResult, DoneCheck } from "../dispatch/claim-store.ts";
 import type { FireRequest } from "../dispatch/core/dispatch.ts";
 import type { FireWork } from "../dispatch/core/fire-budget.ts";
 import { combineOwner, type OwnerAnswer } from "../dispatch/core/owner.ts";
@@ -199,6 +200,11 @@ export function waitingNowOf(sql: PlanSql, issue: number): boolean {
 export function waitingRunOf(sql: PlanSql, issue: number): number | null {
   return waitingNowOf(sql, issue) ? lastRun(loadLedger(sql, issue)) : null;
 }
+
+export const withAssessed = (sql: PlanSql, issue: number, checked: CheckResult): DoneCheck => ({
+  ...checked,
+  assessed: (issueRow(sql, issue)?.assessed_at ?? null) !== null,
+});
 
 export function heldByAiOf(sql: PlanSql, issue: number): boolean {
   const row = issueRow(sql, issue);

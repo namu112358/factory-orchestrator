@@ -28,7 +28,7 @@ export function LabelWriteCard({ account }: Readonly<{ account: string }>) {
   return (
     <SettingsCard
       title="GitHub にラベルを付けるか"
-      description="「GitHub に付ける」を推奨します。「記録だけ」では、選んだラベルを下の一覧に残すだけで、GitHub には付けません。切り替えられるのは、管理する人だけです。次に作られる Issue から効きます。"
+      description="「GitHub に付ける」を推奨します。「記録だけ」では、選んだラベルを下の一覧に残すだけで、GitHub には付けません。切り替えられるのは、管理する人だけです。次に作られる Issue と、次に終わるリファインメントから効きます。"
       error={error}
     >
       {data.repositories.length === 0 && <p>見ているリポジトリがありません。</p>}
@@ -62,12 +62,12 @@ function Repository({ account, repository, canSwitch }: RowProps) {
       {write === true && mode !== "live" && (
         <p className="text-sm">動かし方が「動かす」でないので、今は GitHub に付きません。</p>
       )}
-      <LabelModelSelect account={account} repository={repository} canChange={canSwitch} />
       {at !== null && (
         <p className="text-xs text-muted-foreground">
           {formatTime(at)}　{by}
         </p>
       )}
+      <LabelModelSelect account={account} repository={repository} canChange={canSwitch} />
     </>
   );
 }

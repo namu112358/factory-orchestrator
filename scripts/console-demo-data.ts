@@ -39,6 +39,16 @@ const labelRun = (issue: number, result: string, labels: string): Row => [
   AT + issue * 60_000,
 ];
 
+const opinion = (issue: number, result: string, seen: [string, string, string]): Row => [
+  `INSERT INTO label_reviews (repository, issue, run, result, refined, opinion, adopted, model, calls,
+     updated_at)
+   VALUES ('acme/app', ?, 1, ?, ?, ?, ?, 'demo-model', 1, ?)`,
+  issue,
+  result,
+  ...seen,
+  AT + issue * 60_000,
+];
+
 const instructions = (text: string, day: number): Row => [
   `INSERT INTO label_instructions (repository, instructions, changed_by, changed_at)
    VALUES ('acme/app', ?, 'demo-user', ?)`,
@@ -188,6 +198,16 @@ export const demoRows = (key: { keyId: string; publicJwk: string }, now: number)
   ),
   labelRun(12, "written", "risk:low,effort:s"),
   labelRun(13, "recorded", "risk:high,effort:l"),
+  opinion(12, "raised", [
+    "risk:minor,effort:low,priority:p2",
+    "risk:severe,effort:low,priority:p1",
+    "risk:severe,effort:low,priority:p2",
+  ]),
+  opinion(13, "no-key", [
+    "risk:moderate,effort:medium,priority:p2",
+    "",
+    "risk:moderate,effort:medium,priority:p2",
+  ]),
 ];
 
 const GITHUB_API = "https://api.github.com";

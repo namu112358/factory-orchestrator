@@ -32,11 +32,23 @@ async function storedKey(env: PortsEnv, account: string, current: string | undef
   return { ...shown, current: keyId === current };
 }
 
-async function recentRuns(env: PortsEnv, who: Session, account: string): Promise<unknown[]> {
-  const found = await env.DB.prepare(
-    `SELECT repository, issue, result, labels, added, model, input_tokens, output_tokens,
+const RECENT = {
+  runs: `SELECT repository, issue, result, labels, added, model, input_tokens, output_tokens,
        http_status, updated_at
-     FROM issue_label_runs
+     FROM issue_label_runs`,
+  opinions: `SELECT repository, issue, run, result, refined, opinion, adopted, model, http_status,
+       updated_at
+     FROM label_reviews`,
+};
+
+async function recent(
+  env: PortsEnv,
+  who: Session,
+  account: string,
+  kind: keyof typeof RECENT,
+): Promise<unknown[]> {
+  const found = await env.DB.prepare(
+    `${RECENT[kind]}
      WHERE lower(repository) LIKE ?1 AND ${visible("repository", { id: "?3", account: "?4" })}
      ORDER BY updated_at DESC LIMIT ?2`,
   )
@@ -53,9 +65,10 @@ export async function showClaudeKey(
   const own = await keyOf(env, account);
   try {
     const key = await storedKey(env, account, own?.keyId);
-    const runs = await recentRuns(env, who, account);
+    const runs = await recent(env, who, account, "runs");
+    const opinions = await recent(env, who, account, "opinions");
     const admin = isAdmin(env.CONSOLE_ADMINS, who.login);
-    return { status: 200, body: { admin, ready: own !== null, key, runs } };
+    return { status: 200, body: { admin, ready: own !== null, key, runs, opinions } };
   } catch (error) {
     if (missingTable(error)) return refuse(503, NOT_READY);
     throw error;
