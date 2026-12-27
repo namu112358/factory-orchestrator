@@ -66,3 +66,30 @@ jobs:
     uses: ./.github/workflows/deploy.yml
     # 渡さないと、Worker の環境の Secrets が deploy-worker.yml に届かない
     secrets: inherit
+
+  # 版を配る前に人がまとめて見る一覧を、版の PR のコメントに書き直す。落ちても、版の PR も配りも止めない（deploy は待たない）
+  review-list:
+    name: 配る前に見る一覧
+    needs: release-please
+    if: needs.release-please.outputs.release_created != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: release-review-list
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26"
+          package-manager-cache: false
+      - name: 一覧を書き直す
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node --experimental-strip-types --no-warnings scripts/release-review.ts

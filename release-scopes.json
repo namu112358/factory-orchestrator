@@ -135,7 +135,8 @@
         "scripts/debt-gate.ts",
         "scripts/qlty-smells.ts",
         "scripts/release-config.ts",
-        "scripts/release-notes.ts"
+        "scripts/release-notes.ts",
+        "scripts/release-review.ts"
       ]
     },
     {
