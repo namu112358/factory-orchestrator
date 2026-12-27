@@ -4,6 +4,7 @@ import { describe, it } from "node:test";
 import { initialState, selectToStart } from "../../src/director/core/gate.ts";
 import { DEFAULT_LIMITS } from "../../src/dispatch/core/ports.ts";
 import { WIP_LIMIT } from "../../src/flow/core/rules.ts";
+import { queueRank } from "../../src/flow/core/triage.ts";
 import type { IssueState, Turn } from "../../src/flow/core/types.ts";
 
 const T = Date.UTC(2026, 11, 15, 1, 0, 0);
@@ -200,6 +201,45 @@ describe("リファインメントと実装の枠を分ける（Issue #204）", 
       assert.deepEqual(selectToStart(full, owners, lanes), [4]);
       const other = [refining(1), refineWait(2, T), scopeWait(3, T + MIN)];
       assert.deepEqual(selectToStart(other, owners, lanes), [3]);
+    });
+  });
+
+  describe("人が急がせた Issue（priority:p0。Issue #616）", () => {
+    const urgent = (state: IssueState): IssueState => ({
+      ...state,
+      rank: queueRank(["priority:p0"], true),
+    });
+    const owners = who([1, 2, 3, 4, 5, 6, 7]);
+    const full = [at(1, "ai"), at(2, "ai"), at(3, "ai")];
+
+    it("直しの後、ほかの実装の先に入る", () => {
+      const fix = { ...waiting(6, T + 2 * MIN), work: "fix" as const };
+      const states = [waiting(4, T), urgent(waiting(5, T + MIN)), fix];
+      assert.deepEqual(selectToStart(states, owners, split), [6, 5, 4]);
+    });
+
+    it("枠が埋まっていても 1 本だけ起動する。急がせていなければ待つ", () => {
+      const states = [...full, urgent(waiting(4, T)), urgent(waiting(5, T + MIN)), waiting(6, T)];
+      assert.deepEqual(selectToStart(states, owners, split), [4]);
+      assert.deepEqual(selectToStart([...full, waiting(6, T)], owners, split), []);
+    });
+
+    it("予備は種類を合わせて 1 本（実装で使っていれば、リファインメントは枠を超えない）", () => {
+      const refines = [refining(4), refining(5), refining(6)];
+      const wait = urgent(refineWait(7, T));
+      assert.deepEqual(selectToStart([...full, ...refines, wait], owners, split), [7]);
+      const spent = [...full, at(8, "ai"), ...refines, wait];
+      assert.deepEqual(selectToStart(spent, who([1, 2, 3, 4, 5, 6, 7, 8]), split), []);
+    });
+
+    it("種類を分けないときも、超えるのは 1 本だけ", () => {
+      const states = [...full, urgent(waiting(4, T)), urgent(waiting(5, T))];
+      assert.deepEqual(selectToStart(states, owners), [4]);
+    });
+
+    it("全体の上限は超えない", () => {
+      const states = [...full, urgent(waiting(4, T))];
+      assert.deepEqual(selectToStart(states, owners, { ...split, total: 3 }), []);
     });
   });
 

@@ -64,6 +64,29 @@ describe("リファインメントの 2 つの列", () => {
   });
 });
 
+describe("人が急がせた Issue（priority:p0。Issue #616）", () => {
+  it("優先度の列が埋まっていても 1 本だけ起動し、2 本めと急がせていない待ちは待つ", async () => {
+    const f = await factory();
+    await put(f, [61601], ["priority:p1"]);
+    await put(f, [61602], ["priority:p2"]);
+    await put(f, [61603, 61604], ["priority:p0", "risk:severe"]);
+    expect(fired(f, [61601, 61602, 61603, 61604])).toEqual([61601, 61603]);
+  });
+
+  it("起動の口の残りが少なくても、1 日の上限に届いていても待たせない", async () => {
+    const f = await factory({
+      FIRE_LIMIT: "2",
+      FIRE_HOLD_REFINE_AT: "1",
+      PLAN_AUTO_PICK_PER_DAY: "1",
+      WIP_LIMIT_REFINE_PRIORITY_PER_OWNER: "3",
+    });
+    await put(f, [61611], ["priority:p1"]);
+    await put(f, [61612], ["priority:p1"]);
+    await put(f, [61613], ["priority:p0"]);
+    expect(fired(f, [61611, 61612, 61613])).toEqual([61611, 61613]);
+  });
+});
+
 describe("枠の上限を変えたとき", () => {
   /** 枠の待ちとは関係の無い Issue の出来事 */
   const elsewhere = (f: Factory) => put(f, [61399], ["next:human"]);
