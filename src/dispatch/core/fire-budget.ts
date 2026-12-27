@@ -107,14 +107,14 @@ export function parseFireBudget(vars: FireBudgetVars): { budget: FireBudget; pro
 export type FireWork = { job: Job; lane?: RefineLane; rank?: number };
 
 /**
- * 残りがこの数以下なら待たせる。直し・レビューの起こし直しと、人が急がせた Issue は絞らない（null）。自動の範囲の列は、そのまま実装まで進む見込みなので、
- * 実装と同じ所まで起動する
+ * 残りがこの数以下なら待たせる。直し・レビューの起こし直しは絞らない（null）。自動の範囲の列は、そのまま実装まで進む見込みなので、
+ * 実装と同じ所まで起動する。人が急がせた Issue は、呼べる口が 1 つも無いときだけ待たせる（起動の受け手に任せると、429 が
+ * 長引いたときに人待ちになる）
  */
 function holdAtOf({ job, lane, rank }: FireWork, budget: FireBudget): number | null {
-  if (rank !== undefined && urgentRank(rank)) return null;
-  if (job === "refine" && lane !== "scope") return budget.holdRefineAt;
-  if (job === "refine" || job === "implement") return budget.holdImplementAt;
-  return null;
+  if (job !== "refine" && job !== "implement") return null;
+  if (rank !== undefined && urgentRank(rank)) return 0;
+  return job === "refine" && lane !== "scope" ? budget.holdRefineAt : budget.holdImplementAt;
 }
 
 /** アカウントの名前の無い口は、accountCalls が undefined */
