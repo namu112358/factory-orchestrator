@@ -64,11 +64,21 @@ class ProtectionsGithub {
   /** この口は、置いた status で失敗する */
   readonly broken = new Map<string, number>();
   onWrite = (): void => undefined;
+  /** コメントの一覧を読まれたとき */
+  onComments = (): void => undefined;
+  head = HEAD;
+  comments: { body: string; performed_via_github_app: { id: number } | null }[] = [];
 
   async answer(path: string, request: Request): Promise<Response | null> {
     const status = this.broken.get(path);
     if (status !== undefined) return new Response(null, { status });
     if (path === "/check-runs") return this.write(await request.json<Omit<Run, "app">>());
+    if (path === "/issues/41/comments" && request.method === "POST") {
+      const { body } = await request.json<{ body: string }>();
+      this.comments.push({ body, performed_via_github_app: { id: APP_ID } });
+      return Response.json({}, { status: 201 });
+    }
+    if (path === "/issues/41/comments") this.onComments();
     if (path.startsWith("/contents/"))
       return path === "/contents/.mergify.yml" && this.config !== null
         ? Response.json({ content: base64(this.config) })
@@ -95,7 +105,7 @@ class ProtectionsGithub {
       changed_files: 1,
       user: { login: "someone" },
       labels: this.labels.map((name) => ({ name })),
-      head: { ref: "topic", sha: HEAD, repo },
+      head: { ref: "topic", sha: this.head, repo },
       base: { ref: "main", repo },
     };
     const answers: Record<string, unknown> = {
@@ -112,6 +122,7 @@ class ProtectionsGithub {
           { check_suite_id: 9, path: ".github/workflows/other.yml", event: "pull_request" },
         ],
       },
+      "/issues/41/comments": this.comments,
       [`/commits/${HEAD}/statuses`]: [],
       [`/compare/main...${HEAD}`]: { behind_by: 0 },
     };
@@ -302,5 +313,77 @@ describe("マージの決まりのチェック", () => {
     github.extra = [{ ...ci("success"), id: 9, check_suite: { id: 9 } }];
     await receive(f);
     expect(github.answers).toEqual(["failure"]);
+  });
+});
+
+describe("Trunk Auto Merge", () => {
+  const AUTO = `${CONFIG}merge_protections_settings:\n  auto_merge_conditions:\n    - base=main\n`;
+
+  async function setUpAuto(vars: Record<string, string> = {}, mode: Mode = "live") {
+    const { f, github } = await setUp(mode);
+    f.extraVars = { ...f.extraVars, TRUNK_AUTO_MERGE: "true", MERGE_QUEUE_CHECK: "none", ...vars };
+    github.config = AUTO;
+    return { f, github };
+  }
+
+  it("決まりと条件を満たした PR を、頭の commit ごとに 1 回だけ、コメントで列に入れる", async () => {
+    const { f, github } = await setUpAuto();
+    github.labels = [];
+    await receive(f);
+    expect(github.comments).toEqual([]);
+    github.labels = ["ok"];
+    await receive(f);
+    await receive(f, "check_suite", "completed");
+    expect(github.comments).toHaveLength(1);
+    expect(github.comments[0]?.body).toMatch(new RegExp(`^/trunk merge\n[^]*${HEAD}`, "u"));
+  });
+
+  it("前の commit の頼みと、ほかの人の書いた印は、頼んだことに数えない", async () => {
+    const { f, github } = await setUpAuto();
+    await receive(f);
+    const [asked] = github.comments;
+    github.comments = [
+      { body: asked!.body, performed_via_github_app: null },
+      { ...asked!, body: asked!.body.replace(HEAD, "b2".repeat(20)) },
+    ];
+    await receive(f);
+    expect(github.comments).toHaveLength(3);
+  });
+
+  it("書く直前に頭の commit が替わっていれば、頼まない", async () => {
+    const { f, github } = await setUpAuto();
+    github.onComments = () => {
+      github.head = "b2".repeat(20);
+    };
+    await receive(f);
+    expect(github.comments).toEqual([]);
+  });
+
+  it("条件に合わない・Mergify の列・設定が切・影では、入れない", async () => {
+    const other = await setUpAuto();
+    other.github.config = AUTO.replace("- base=main", "- base=other");
+    const cases = [
+      other,
+      await setUpAuto({ MERGE_QUEUE_CHECK: "Mergify Merge Queue" }),
+      await setUpAuto({ TRUNK_AUTO_MERGE: "false" }),
+      await setUpAuto({ TRUNK_MERGE_PROTECTION: "false" }),
+      await setUpAuto({}, "shadow"),
+    ];
+    for (const { f, github } of cases) {
+      await receive(f);
+      expect(github.comments).toEqual([]);
+    }
+  });
+
+  it("コメントを書けなければ、合否の答えは変えず、後で頼み直す", async () => {
+    const { f, github } = await setUpAuto();
+    github.broken.set("/issues/41/comments", 502);
+    await receive(f);
+    expect(github.answers).toEqual(["success"]);
+    github.broken.clear();
+    await f.advance(15 * 60_000);
+    await f.pump();
+    expect(github.answers).toEqual(["success"]);
+    expect(github.comments).toHaveLength(1);
   });
 });

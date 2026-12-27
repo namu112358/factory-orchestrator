@@ -172,7 +172,10 @@ async function verdictOn(
     brokenConfig: await brokenConfigOf(read, pull, facts),
   });
   if (autoMerge === null) return verdict;
-  return { ...verdict, autoMerge: [judgeAutoMerge(autoMerge, facts, pull.number)] };
+  return {
+    ...verdict,
+    autoMerge: [judgeAutoMerge(autoMerge, facts, { pr: pull.number, own: verdict.outcome })],
+  };
 }
 
 /** その commit を頭に持つ、開いている PR */

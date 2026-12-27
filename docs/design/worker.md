@@ -142,11 +142,22 @@ PR が持ち主の Approve を待つか（[classify.md](../jobs/classify.md)）�
 
 ### マージの決まりのチェック（Trunk Merge Protection）
 
-`.mergify.yml` の `merge_protections` を満たすか（[merge-protections.md](merge-protections.md)）を、本体の Worker が判定し、App の名前のチェック `Trunk Merge Protection` に書きます（`src/dispatch/merge-protections.ts`）。Trunk を使うリポジトリのための機能で、リポジトリの設定 `TRUNK_MERGE_PROTECTION` を `true` にしたときだけ動きます。Mergify を使うリポジトリは Mergify に任せ、移す前に答えを比べたいときだけ入れます（マージの条件は、必須チェックを人が替えるまで変わりません）。Merge Mode が決めるのは「人の承認が要るか」だけで、このチェックは、それも条件の 1 つとして読みます。設定に `auto_merge_conditions` があれば、自分で列に入れるはずの PR か（Trunk Auto Merge）も、チェックの中身に出します。合否は変えません。
+`.mergify.yml` の `merge_protections` を満たすか（[merge-protections.md](merge-protections.md)）を、本体の Worker が判定し、App の名前のチェック `Trunk Merge Protection` に書きます（`src/dispatch/merge-protections.ts`）。Trunk を使うリポジトリのための機能で、リポジトリの設定 `TRUNK_MERGE_PROTECTION` を `true` にしたときだけ動きます。Mergify を使うリポジトリは Mergify に任せ、移す前に答えを比べたいときだけ入れます（マージの条件は、必須チェックを人が替えるまで変わりません）。Merge Mode が決めるのは「人の承認が要るか」だけで、このチェックは、それも条件の 1 つとして読みます。設定に `auto_merge_conditions` があれば、自分で列に入れるはずの PR か（Trunk Auto Merge）も、チェックの中身に出します。条件に合うかで合否は変わりませんが、この条件を読めなければ、設定全体を読めないので通しません。
 
 - 判定し直すのは、PR・レビュー・チェックの組の終わりの出来事と、毎時の突き合わせです。main の設定が替わったときと commit status が付いたときは、次の毎時まで古い答えが残ります。同じ答えは書きません。
 - 1 件の判定で GitHub を 12 回から 25 回ほど読みます。Workers の無料の枠は外への呼び出しが 1 回の起動で 50 回までなので、キューの 1 回の受け取りで判定するのは、リポジトリごとに 1 つの commit だけにし、ほかは 10 秒ずつ空けて積み直します。
 - App の権限は承認の要否のチェックと同じです。非公開のリポジトリでは commit status とワークフローの実行を読めないので、「判定できない」になります。
+
+### 自分で列に入れる（Trunk Auto Merge）
+
+決まりをすべて満たし、`.mergify.yml` の `auto_merge_conditions` にも合う PR に、App が `/trunk merge` とコメントし、Trunk の列に入れます（`src/dispatch/trunk-enqueue.ts`）。リポジトリの設定 `TRUNK_AUTO_MERGE` と `TRUNK_MERGE_PROTECTION` が `true` で、`MERGE_QUEUE_CHECK` を `none` にしたときだけ動きます。Trunk は PR に列のチェックを付けないので `none` にし、既定（Mergify の列）のままなら、2 つの列に入れないように動きません。
+
+- API でなくコメントにしたのは、API の鍵が Trunk の組織の全部のリポジトリに効くためです。Trunk は、許していない bot のコメントを断るので、先に Trunk の組織の設定の Bots で、この App の bot を許します（組織の管理者だけができる）。
+- 頼むのは、頭の commit ごとに 1 回だけです。人が列から外した・列のテストで落ちた PR を、同じ commit のまま入れ直さないためです。もう一度入れるときは、人が `/trunk merge` と書くか、commit を足します。commit を足しても入れたくない PR は、draft にするか、決まりで止めます。
+- 頭の commit がほぼ同時に 2 回判定されると、コメントが 2 つ付くことがあります。その後は増えません。bot を許す前に断られた PR も、同じ commit では頼み直さないので、許した後に人が `/trunk merge` と書きます。
+- 書く直前に、判定した commit のまま開いているかを確かめます。その後の push で、`auto_merge_conditions` にだけある条件から外れることは止められないので、必ず守る条件は `merge_protections` に書きます。
+- 入れた後に決まりを満たさなくなった PR を止めるのは、Trunk の側です（必須チェックに `Trunk Merge Protection` を入れておく）。
+- GitHub の Allow auto-merge は使いません。
 
 ## だれの操作か（Issue #70）
 

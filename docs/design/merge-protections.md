@@ -8,12 +8,13 @@
 - **既定のブランチの設定だけを読む**。Mergify と同じ。
 - **判定できないものは通さない**。知らない属性・Python と JavaScript で意味の違いうる正規表現・チームの名前などは「判定できない」とし、否定しても真にしない。
 - **GitHub Actions から出す答えは、チェックでなく commit status にする**。Actions のトークンで作ったチェックは、同じ commit のほかのワークフローの組に入ることがあり、そのワークフローがもう一度動くと、必須チェックとして数えられない（[GitHub の説明](https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks)）。試しのリポジトリで、成功のチェックが付いているのにマージできないことを確かめた。
-- **自分で列に入れる PR（Trunk Auto Merge）は、`auto_merge_conditions` で決める**。決まりをすべて満たし、この条件にも合う PR が当たる。今は、答えをチェックの中身に出すだけで、列には入れない。Mergify が列に入れる前に見る `queue_conditions` は読まないので、移すときは、そこにだけある条件を `merge_protections` か `auto_merge_conditions` に写す。draft は、書いていなくても入れない（Mergify の列と同じ）。この条件を読めない設定（`false` など。Mergify も断る）は、設定全体を読めないとみなす。そうする PR は「変えた後の設定を読める」の決まりで止まる。
+- **自分で列に入れる PR（Trunk Auto Merge）は、`auto_merge_conditions` で決める**。決まりをすべて満たし、この条件にも合う PR が当たる。答えはチェックの中身に出し、設定 `TRUNK_AUTO_MERGE` を入れたリポジトリでは、列に入れる（[worker.md](worker.md) の「自分で列に入れる」）。Mergify が列に入れる前に見る `queue_conditions` は読まないので、移すときは、そこにだけある条件を `merge_protections` か `auto_merge_conditions` に写す。draft は、書いていなくても入れない（Mergify の列と同じ）。この条件を読めない設定（`false` など。Mergify も断る）は、設定全体を読めないとみなす。そうする PR は「変えた後の設定を読める」の決まりで止まる。
 - **列は作らない**。`queue_rules` は読まない。列のツールが作る試しの PR には、決まりを当てない（元の PR が通っている）。
 
 ## Mergify と違うところ
 
 - 当たる決まりの無い PR は、neutral でなく success にする（commit status に neutral が無い）。
+- 当たる決まりが 1 つも無い PR は、`auto_merge_conditions` に合っても列に入れない。Mergify は列に入れ、`queue_conditions` で決める。Factory はそれを読まないので、確かめるものが無いまま入れないようにした。すべての PR に当てる決まりは `if: true` と書く。
 - `queue-position` は、いつも列にいない（`-1`）とみなす。列にいる間に外す条件も当て続けるので、厳しい側になる。
 - 本文の `Depends-On`・`Merge-After` は判定できないので、書いてあれば止める。
 - 同じ名前のジョブが、別々のワークフローか別々の出来事（`pull_request`・`workflow_dispatch` など）にあり、最新の結果が食い違えば、「判定できない」とする。Mergify がすべての成功を求めるのは ruleset の必須チェックだけで、ほかは新しいほうだけを読む。Factory の答えを必須チェックにすると、元のジョブは ruleset に載らないので、別のワークフローに同じ名前のジョブを足して失敗を隠せないようにした。片方が走っている間も「判定できない」になり、終わってそろえば通る。
