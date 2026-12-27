@@ -1,6 +1,7 @@
 import * as v from "valibot";
 
 import { record } from "../../flow/core/schema.ts";
+import { isAccountName } from "./account-name.ts";
 
 /**
  * 口の並びの形と、1 組の読み方（環境の値の口の core/ports.ts と、D1 に登録した口の core/stored-ports.ts が共に使う）
@@ -14,12 +15,6 @@ export type RoutinePort = { url: string; token: string };
  * 口の名前の番号（`#<index + 1>`）はこの位置から作るので、形の合わない口を飛ばしても、D1 の番号と JSON の中の位置がずれない。
  */
 export type PortSlot = { index: number; port: RoutinePort; account?: string };
-
-/**
- * 設定で付ける短い名前（実物のアカウント名ではない）。
- * 同じ名前の口は、起動の回数をアカウントの段（FIRE_LIMIT_PER_ACCOUNT）で合わせて数える
- */
-const ACCOUNT_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$/u;
 
 /** 直しとレビューの起こし直しは、実装と同じブランチと権限を使うので implement から分けない */
 export type PortKind = "refine" | "implement";
@@ -46,8 +41,9 @@ const routinePortSchema = record({
   token: v.pipe(v.string(), v.trim(), v.minLength(1)),
 });
 
+/** 同じアカウントを、書き方の違い（大文字と小文字・前後の空白）で別に数えないように、そろえて返す */
 export const accountSchema = record({
-  account: v.optional(v.pipe(v.string(), v.regex(ACCOUNT_NAME))),
+  account: v.optional(v.pipe(v.string(), v.trim(), v.check(isAccountName), v.toLowerCase())),
 });
 
 export function routinePort(x: unknown): RoutinePort | null {

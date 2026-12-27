@@ -40,14 +40,12 @@ function storedSlot(
   const read = routinePort(port);
   if (read === null) return { slot: null, problems: [`${label}の形が合いません`] };
   const account = v.safeParse(accountSchema, { account: port.label });
-  if (port.label === undefined || !account.success) {
+  if (!account.success || account.output.account === undefined) {
     const problems =
-      port.label === undefined
-        ? []
-        : [`${label}の、Claude のアカウントを見分ける名前の形が合いません`];
+      port.label === undefined ? [] : [`${label}の、Claude のアカウントの形が合いません`];
     return { slot: { index: port.slot, port: read }, problems };
   }
-  return { slot: { index: port.slot, port: read, account: port.label }, problems: [] };
+  return { slot: { index: port.slot, port: read, account: account.output.account }, problems: [] };
 }
 
 /** 種類ごとに、slot の順で上限まで使う */

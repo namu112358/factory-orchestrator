@@ -390,6 +390,29 @@ describe("どのアカウントも休みになったら、持ち主に 1 回だ�
     ]);
   });
 
+  it("名前がメールアドレスなら、大文字と小文字の違いは同じアカウントとして休ませ、/state・知らせ・起動の依頼・記録にはそのまま出さない", async () => {
+    const logs = (["log", "warn", "error", "info"] as const).map((level) =>
+      vi.spyOn(console, level).mockImplementation(() => undefined),
+    );
+    const f = await Factory.create("live");
+    const [p1] = setup(f);
+    f.extraVars = {
+      ...TWO,
+      ROUTINE_FIRE_PORTS_DEV_A: TWO.ROUTINE_FIRE_PORTS_DEV_A.replace(
+        '"a1"',
+        '"Mail.User@example.com"',
+      ).replace('"a2"', '"mail.user@example.com"'),
+    };
+    const box = await restBox(f);
+    await twoUnclaimed(f, 32621);
+    expect(box.notices).toHaveLength(1);
+    const { text, body } = await state(f);
+    expect(body.accountRests.map((r) => r.account)).toEqual(["ma…@…"]);
+    const seen = JSON.stringify([text, box.notices, p1.calls, logs.map((l) => l.mock.calls)]);
+    expect(seen).not.toMatch(/mail\.user/iu);
+    for (const log of logs) log.mockRestore();
+  });
+
   it("account を書かない人は、休みにならないので知らせない", async () => {
     const f = await Factory.create("live");
     f.extraVars = {

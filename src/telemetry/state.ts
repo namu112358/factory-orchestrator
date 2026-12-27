@@ -1,5 +1,6 @@
 import { isMissingMethodError } from "../d1/core/retry.ts";
 import { d1UsageSafely } from "../d1/d1-usage.ts";
+import { maskAccountName } from "../dispatch/core/account-name.ts";
 import { firePortOrderOf } from "../dispatch/ports.ts";
 import { byCodeUnit } from "../flow/core/order.ts";
 import { checkKey } from "../ingest/ingest.ts";
@@ -22,6 +23,9 @@ async function repositoriesView(env: AxiomEnv, unavailable: string[]) {
     malformed: w.malformed,
   }));
 }
+
+const masked = <T extends { account: string }>(rows: readonly T[]): T[] =>
+  rows.map((row) => ({ ...row, account: maskAccountName(row.account) }));
 
 /**
  * GET /state: 読むだけの鍵（`Authorization: Bearer <鍵>`。`STATE_READ_KEY`）が合えば、オーケストレーターの今を JSON で返す。合わなければ 401。
@@ -87,9 +91,9 @@ export async function handleState(request: Request, env: AxiomEnv): Promise<Resp
         }),
     ...(limits === undefined
       ? {}
-      : { ports: limits.ports, accountRests: limits.accountRests ?? [] }),
+      : { ports: limits.ports, accountRests: masked(limits.accountRests ?? []) }),
     ...(firePorts === undefined ? {} : { firePorts }),
-    ...(fireAccounts === undefined ? {} : { fireAccounts }),
+    ...(fireAccounts === undefined ? {} : { fireAccounts: masked(fireAccounts) }),
     firePortOrder: firePortOrderOf(env),
     ...(d1 === undefined ? {} : { d1 }),
     ...sqlUsage,

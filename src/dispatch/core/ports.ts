@@ -173,8 +173,7 @@ function slotAt(
   const account = accountOf(item);
   if (typeof account === "string") return { slot: { index, port, account }, problems: [] };
   // 名前そのものは記録に出さない。口は使い、アカウントの段では数えない
-  const problems =
-    account === null ? [`${label}の、Claude のアカウントを見分ける名前の形が合いません`] : [];
+  const problems = account === null ? [`${label}の、Claude のアカウントの形が合いません`] : [];
   return { slot: { index, port }, problems };
 }
 

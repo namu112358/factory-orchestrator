@@ -15,13 +15,13 @@ export const MODE_NOW: Record<Mode, string> = {
 
 export const KIND_WORDS: Record<string, string> = {
   "": "すべての仕事",
-  refine: "設計",
+  refine: "リファインメント",
   implement: "実装",
 };
 
 /** 自動の回の仕事（src/flow/core/flow.json） */
 export const JOB_WORDS: Record<string, string> = {
-  refine: "設計",
+  refine: "リファインメント",
   implement: "実装",
   fix: "直し",
   rereview: "レビューのやり直し",

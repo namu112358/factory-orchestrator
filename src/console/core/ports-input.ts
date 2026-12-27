@@ -1,13 +1,14 @@
 import * as v from "valibot";
 
+import { isAccountName } from "../../dispatch/core/account-name.ts";
 import { record } from "../../flow/core/schema.ts";
 
 /**
  * 管理画面から来る、口の登録の中身の確かめ（docs/design/console.md）
  */
 const REPOSITORY = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u;
-/** 口の値の `account` と同じ形（src/dispatch/core/port-shapes.ts）。空は「付けない」 */
-const LABEL = /^(?:[A-Za-z0-9][A-Za-z0-9_-]{0,31})?$/u;
+/** 空は「付けない」 */
+const isLabel = (label: string): boolean => label === "" || isAccountName(label);
 const KIND = v.picklist(["", "refine", "implement"]);
 /** 本体の Worker が使うのは FIRE_PORTS_PER_OWNER（既定 3）まで。上限を上げた配りのために、少し広く受ける */
 const SLOT = v.pipe(v.number(), v.safeInteger(), v.minValue(0), v.maxValue(9));
@@ -22,7 +23,7 @@ const registerSchema = record({
   ...placeEntries,
   url: v.pipe(v.string(), v.maxLength(2000)),
   token: v.pipe(v.string(), v.minLength(8), v.maxLength(4000), v.regex(/^\S+$/u)),
-  label: v.optional(v.pipe(v.string(), v.regex(LABEL)), ""),
+  label: v.optional(v.pipe(v.string(), v.trim(), v.check(isLabel)), ""),
 });
 
 const removeSchema = record({ ...placeEntries, login: v.optional(v.string()) });
