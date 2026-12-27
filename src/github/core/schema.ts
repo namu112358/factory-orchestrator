@@ -64,6 +64,7 @@ const side = nested({
 export const pullShape = record({
   number: id,
   node_id: text,
+  title: text,
   head: side,
   base: side,
   /** 欄が無い（undefined）ことと、形が合わない（null）ことを分けて読む所があるので、無いときは undefined のまま */
