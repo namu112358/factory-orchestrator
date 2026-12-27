@@ -292,37 +292,45 @@ const NOT_CONFIGURED: ObservedRead = {
   observed: null,
 };
 
-const readerOf = (env: ReadEnv, fetcher: typeof fetch): Promise<Reader | null> =>
-  repositoryClient(env, fetcher, {
+/** 読む相手を作り、読んだ回数を数え、読めなかったことを答えの形にそろえる */
+async function reading(
+  env: ReadEnv,
+  fetcher: typeof fetch,
+  read: (reader: Reader, count: { calls: number }) => Promise<ObservedRead>,
+): Promise<ObservedRead> {
+  const reader = await repositoryClient(env, fetcher, {
     userAgent: "routines-metrics-director",
     timeoutMs: READ_TIMEOUT_MS,
   });
+  if (reader === null) return NOT_CONFIGURED;
+  const count = { calls: 0 };
+  watchRequests(reader.client, () => {
+    count.calls++;
+  });
+  try {
+    return await read(reader, count);
+  } catch (error) {
+    if (!(error instanceof ReadError)) throw error;
+    return { outcome: error.outcome, detail: error.message, calls: count.calls, observed: null };
+  }
+}
 
 /** 会話で進めた PR の今の姿を読む（1 回） */
-export async function readAttendedPull(
+export function readAttendedPull(
   env: ReadEnv,
   pr: number,
   naming: Naming,
   fetcher: typeof fetch,
 ): Promise<ObservedRead> {
-  const reader = await readerOf(env, fetcher);
-  if (reader === null) return NOT_CONFIGURED;
-  const { client, repo } = reader;
-  let calls = 0;
-  watchRequests(client, () => {
-    calls++;
-  });
-  try {
+  return reading(env, fetcher, async (reader, count) => {
+    const { client, repo } = reader;
     const route = "GET /repos/{owner}/{repo}/pulls/{pull_number}";
     const { data } = await client.request(route, { ...repo, pull_number: pr });
     const observed = readAttended(data, naming);
     return observed === null
-      ? { outcome: "not-found", detail: "PR の答えを読めません", calls, observed }
-      : { outcome: "ok", detail: null, calls, observed };
-  } catch (error) {
-    if (!(error instanceof ReadError)) throw error;
-    return { outcome: error.outcome, detail: error.message, calls, observed: null };
-  }
+      ? { outcome: "not-found", detail: "PR の答えを読めません", calls: count.calls, observed }
+      : { outcome: "ok", detail: null, calls: count.calls, observed };
+  });
 }
 
 /** 要求ごとに onRequest を呼び、失敗は ReadError にそろえる */
@@ -353,7 +361,7 @@ function watchRequests(client: GithubClient, onRequest: () => void): void {
  * wantLinked（AI の実装の回がまだ無い）なら、閉じる言葉でこの Issue を指す人の PR を、開いた PR の一覧で読む（readLinked。
  * 答えは Observed.linkedPull）
  */
-export async function readObserved(
+export function readObserved(
   env: ReadEnv,
   issue: number,
   naming: Naming,
@@ -369,14 +377,8 @@ export async function readObserved(
     wantLinked?: "signal" | "any" | null;
   } = {},
 ): Promise<ObservedRead> {
-  const reader = await readerOf(env, fetcher);
-  if (reader === null) return NOT_CONFIGURED;
-  const { client, repo } = reader;
-  let calls = 0;
-  watchRequests(client, () => {
-    calls++;
-  });
-  try {
+  return reading(env, fetcher, async (reader, count) => {
+    const { client, repo } = reader;
     const issueJson = (
       await client.request("GET /repos/{owner}/{repo}/issues/{issue_number}", {
         ...repo,
@@ -389,19 +391,21 @@ export async function readObserved(
     const row = pickPull(pulls, issue, naming);
     const detail = await readPullDetail(row, from.knownGates, reader);
     const { writers, asked } = await askReviewWriters(detail.reviews, row, naming, from.isWriter);
-    calls += asked;
+    count.calls += asked;
     const author = await authorWriter(issueJson, row, from);
-    if (author.asked) calls++;
+    if (author.asked) count.calls++;
     const base = { issue: issueJson, pulls, ...detail, writers, authorWriter: author.writer };
     const reads = { ...base, linked: await readLinked(issueJson, row, from, reader) };
     const observed =
       row === null ? observe(reads, naming) : await readMore(reads, row, naming, reader);
     if (observed === null)
-      return { outcome: "not-found", detail: "Issue ではありません", calls, observed: null };
+      return {
+        outcome: "not-found",
+        detail: "Issue ではありません",
+        calls: count.calls,
+        observed: null,
+      };
     const touch = await readTouch(issueJson, row, from, reader);
-    return { outcome: "ok", detail: null, calls, observed, touch };
-  } catch (error) {
-    if (!(error instanceof ReadError)) throw error;
-    return { outcome: error.outcome, detail: error.message, calls, observed: null };
-  }
+    return { outcome: "ok", detail: null, calls: count.calls, observed, touch };
+  });
 }
