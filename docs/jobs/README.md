@@ -24,10 +24,10 @@
 
 ## 整える仕事の流れ（Issue #50）
 
-1. 人が、ラベル `next:refine` を付けて Issue を作る（後から付けてもよい）。
+1. 人が Issue を作る。自動で拾うリポジトリ（`PLAN_AUTO_REFINE`）では、書き込みの権限がある人の Issue は、これだけでよい。ほかのリポジトリと、外の人の Issue では、ラベル `next:refine` を付ける（後から付けてもよい）。
 2. オーケストレーターは、その Issue を待ちの番にし、次の仕事を `refine` にする。枠は、実装と同じ人ごとの 3 つを分け合う（待ち始めた順に通す。[../routines.md](../design/routines.md)）。
 3. 関門を通ると、オーケストレーターが Routine を起動する。`/claim` の答えの `job` は `refine`。
-4. Routine は Issue の本文を整える（[refine.md](refine.md)）。回を取ると、オーケストレーターは `next:refine` を外す（`state:working` だけにする）。決められない点が残れば、質問をコメントして `blocked` で終える。オーケストレーターは人の番にし、`state:needs-answer` を写す。人が答えて `state:needs-answer` を外すと、整えの待ちに戻す（`next:refine` は付け直さない。台帳で、整えの回が整い終えていないと分かるため）。
+4. Routine は Issue の本文を整える（[refine.md](refine.md)）。回を取ると、オーケストレーターは `next:refine` を外す（`state:working` だけにする）。決められない点が残れば、質問をコメントして `blocked` で終える。オーケストレーターは人の番にし、`state:needs-answer` を写す。人が Issue にコメントで答えると（`state:needs-answer` を外してもよい）、整えの待ちに戻す（`next:refine` は付け直さない。台帳で、整えの回が整い終えていないと分かるため）。
 5. 整え終えたら、AI の実装を勧めるときは `refined` で終える。オーケストレーターは `next:implement` を写し、待ちの番・次の仕事を `implement` にする（見立てが自動の範囲より重ければ、人の番にする）。後は今までの流れ（関門 → 実装 → `pr-created`）。仕組みのファイルに触るときなどは、理由と次の手を Issue にコメントで書いてから `refined-interactive` で終える（コメントの雛形は [refine.md](refine.md)。書き忘れに備え、オーケストレーターが決まった文を 1 回書く）。オーケストレーターは `next:human` を写し、人の番にする（起動しない）。線の引き方は [refine.md](refine.md) の「実装の進め方を決める」。
 
 回の番号・着手の合言葉・期限・古い回を受け流す決まりは、実装と同じに働きます。整えの期限は、実装と同じ値（着手まで 15 分・取った後は 20 分で、生存の知らせで延びる。#48）です。整えは実装より短く終わる見込みですが、値を分ける根拠がまだ無いので、同じにしています（測ってから変えます）。
@@ -42,7 +42,7 @@
 
 - やめた回の起動・`/claim`・`/done` は、回の番号が合わないので受け流します。
 - 着手の合図は、`next:implement` があり、`next:human`・`state:needs-answer`・`state:needs-help` が無いことです（`src/flow/core/labels.ts` の `startSignal`）。人が合図を直にそろえた Issue（`next:refine` が無い）は、実装へ進みます。合図と `next:refine` が両方あれば、合図が勝ちます（実装へ進む）。
-- 整えが `blocked` で止まった後（人の番）に、質問に答えて先へ進めるには、`state:needs-answer` を外す（もう一度整える）か、`state:needs-answer` を外して合図をそろえる（実装へ進む）。
+- 整えが `blocked` で止まった後（人の番）に、先へ進めるには、質問にコメントで答える（もう一度整える。`state:needs-answer` を外しても同じ）か、`state:needs-answer` を外して合図をそろえる（実装へ進む）。
 - 整えの AI の番の間に、PR やレビューの出来事が来ても、番を動かしません（整えは PR を作らない）。
 - オーケストレーターが写した `next:implement` の Webhook が戻ってきても、実装の待ち・実装の AI の番は動きません。
 - 毎時の突き合わせは、Webhook を落としたときのために、`next:refine` を見ます。まだ着手していない人の番の Issue に `next:refine` があれば整えの待ちへ、整えの待ちで `next:refine` が無ければ人の番へ、合図がそろっていれば実装の待ちへ直します。オーケストレーターが写した `next:implement`・`next:refine` を GitHub にまだ書いていない間（影の間・キューの遅れ）は、無くても人の番に戻さず、記録（`ready-unwritten`・`refine-unwritten`）だけにします。

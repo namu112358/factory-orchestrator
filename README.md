@@ -6,13 +6,13 @@ GitHub の Issue を、リファインメント・実装・直し・レビュー
 
 ## できること
 
-- **起こす**: Issue のラベル（`next:refine`・`next:implement`）を合図に、仕事（リファインメント・実装・直し・レビューの起こし直し）の Routine を起動します。同じ回を 2 つのセッションが取ることはありません。
+- **起こす**: 開いた Issue を自動で拾うか（リポジトリごとに切り替える）、ラベル（`next:refine`・`next:implement`）を合図に、仕事（リファインメント・実装・直し・レビューの起こし直し）の Routine を起動します。同じ回を 2 つのセッションが取ることはありません。
 - **見張る**: 起動した回が着手しない・途中で止まったら出し直し、やり直しても進まなければ人の番にします（`state:needs-help`・`state:needs-answer`）。人の番は Slack に知らせます。
 - **進める**: PR の頭の commit で CI とレビューの合否が通ったら、PR を Ready for Review にします。落ちたら直しの回を起こします。マージされたら Issue を終わりにします。
 - **取りこぼしから戻る**: Webhook が落ちても、毎時の突き合わせが GitHub の今の姿を読んで番を合わせます。
 - **残す**: 起動・着手・終わり・PR・レビュー・費用（OpenTelemetry）を D1 に残し、`queries/` の SQL で集計します。Issue や PR の本文は残しません。
 
-仕事・ラベル・終わり方・人待ちの理由の定義は `src/flow/core/flow.json` にあります。
+仕事・ラベル・終わり方・人待ちの理由の定義は `src/flow/core/flow.json` にあります。ラベルをだれが付けるかは [docs/design/director.md](docs/design/director.md) の「状態の名前とラベル・ステータス」にあります。自動で拾うリポジトリで人が付けるのは、ふだんは急ぎの `priority:p0` だけです。
 
 ## 仕組み
 

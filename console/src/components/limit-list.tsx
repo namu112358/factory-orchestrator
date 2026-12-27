@@ -168,7 +168,7 @@ function Notes({ row, canChange, total }: Pick<WorksProps, "row" | "canChange" |
       <p className="text-xs text-muted-foreground">
         増やすと、Claude
         の使用量と費用も早く増えます。減らしても、動いている分は最後まで進みます。人が priority:p0
-        を付けた Issue は、1 人につき 1 件だけ、この数を超えて進みます。
+        を付けた Issue は、3 つの仕事を合わせて 1 人 1 件だけ、この数を超えて進みます。
         {total !== null &&
           `このほかに、全部の仕事と全員を合わせて ${total} 件までの上限があります。`}
         {!canChange && "変えられるのは、管理する人だけです。"}
