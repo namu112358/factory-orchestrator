@@ -23,10 +23,21 @@ import {
 } from "../src/github/core/merge-protections.ts";
 import type { Facts, Outcome } from "../src/github/core/mergify-condition.ts";
 import { readArgs } from "./args.ts";
-import { allPages, type Api, api } from "./release-review.ts";
+import { type Api, api } from "./release-review.ts";
 
 const CHECK_NAME = "Merge Protections";
 const USAGE = "--pr <番号> | --sha <commit> | --all [--publish]";
+
+const PAGE = 100;
+
+/** 全部のページ。途中で読めなければ投げる（一部だけで決めない） */
+async function allPages<T>(
+  read: (query: Record<string, string>) => Promise<T[]>,
+  page = 1,
+): Promise<T[]> {
+  const items = await read({ per_page: String(PAGE), page: String(page) });
+  return items.length < PAGE ? items : [...items, ...(await allPages(read, page + 1))];
+}
 
 type Pull = PullFacts["pull"] & {
   state: string;

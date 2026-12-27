@@ -79,6 +79,8 @@ describe("条件の読み方", () => {
     "milestone=v1",
     "-milestone=v1",
     "label",
+    "label=",
+    "-check-failure=",
     "draft=true",
     "label *= work*",
     "approved-reviews-by=@org/team",
@@ -93,6 +95,12 @@ describe("条件の読み方", () => {
     "これは条件でない",
   ])
     it(`${text} は、否定しても判定できない`, () => assert.equal(outcome(text), "unknown"));
+
+  it("終わりに改行のある値と `$` は、Python と答えが違いうるので判定できない", () => {
+    const facts = input({}, { body: "止める\n" });
+    assert.equal(outcome("-body-raw~=止める$", facts), "unknown");
+    assert.equal(outcome("body-raw~=止める", facts), "met");
+  });
 
   it("or は 1 つ、and は全部。not は逆にし、判定できないものは残す", () => {
     assert.equal(outcome({ or: ["base=x", "base=main", "milestone=v1"] }), "met");

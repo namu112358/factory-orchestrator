@@ -158,13 +158,15 @@ function valuesOf(fact: Fact | undefined): readonly string[] | undefined {
 function texts(values: readonly string[], operator: string, expected: string): boolean | undefined {
   if (operator === "=") return values.includes(expected);
   if (operator === "!=") return !values.includes(expected);
+  // Python の `$` は、終わりの改行の前にも当たる
+  if (expected.includes("$") && values.some((v) => v.endsWith("\n"))) return undefined;
   const pattern = operator === "~=" ? regexOf(expected) : undefined;
   return pattern && values.some((v) => pattern.test(v));
 }
 
 /** 引用符・`{{ author }}` の置き換え・チームの名前（`@org/team`）は読まない。チェックの `@` は `@<App>/<名前>` の形だけ */
 function literal(expected: string, name: string): boolean {
-  if (/^["']|\{\{/u.test(expected)) return false;
+  if (expected === "" || /^["']|\{\{/u.test(expected)) return false;
   if (!expected.startsWith("@")) return true;
   return name.startsWith("check") && /^@[^/]+\/./u.test(expected);
 }
