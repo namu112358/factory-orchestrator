@@ -126,6 +126,7 @@ export type MergifyConfig = {
   /** queue_rules の owner（持ち主の PR） */
   ownerQueue: QueueRule;
   queueCount: number;
+  priorityRules: Record<string, Yaml>[];
   /** commands_restrictions.queue.conditions */
   queueCommand: string[];
 };
@@ -206,6 +207,7 @@ export function readMergify(source: string): MergifyConfig {
     releaseQueue: queueRule(rules, "release"),
     ownerQueue: queueRule(rules, "owner"),
     queueCount: rules.length,
+    priorityRules: Array.isArray(root.priority_rules) ? root.priority_rules.filter(isMap) : [],
     queueCommand: strings(queueCommand.conditions, "commands_restrictions.queue.conditions"),
   };
 }

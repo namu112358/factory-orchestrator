@@ -134,7 +134,13 @@ function checkGates(c: MergifyConfig): void {
   };
   assert.deepEqual(
     c.top.toSorted(byCodeUnit),
-    ["commands_restrictions", "merge_protections", "merge_protections_settings", "queue_rules"],
+    [
+      "commands_restrictions",
+      "merge_protections",
+      "merge_protections_settings",
+      "priority_rules",
+      "queue_rules",
+    ],
     "一番上の鍵",
   );
   assert.equal(
@@ -283,6 +289,19 @@ const ownerOf = (c: MergifyConfig): string =>
 function checkReleaseQueue(c: MergifyConfig, releaseGates: readonly string[]): void {
   const repo = repoCondition(c);
   const release = c.releaseQueue;
+  // 先に出すのは版の PR だけ。走っている試しを止めないと、前の PR のマージで main が進み、列から外れる
+  assert.deepEqual(
+    c.priorityRules,
+    [
+      {
+        name: "版の PR",
+        conditions: ["head~=^release-please--", `author=${RELEASE_PR_AUTHOR}`, repo],
+        priority: "high",
+        allow_checks_interruption: "true",
+      },
+    ],
+    "優先する PR",
+  );
   assert.equal(release.mergeMethod, "squash");
   assert.deepEqual(
     release.queue.toSorted(byCodeUnit),

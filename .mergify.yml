@@ -140,9 +140,22 @@ merge_protections_settings:
         - author=n-factory-orchestrator[bot]
         - check-success=@github-actions/change-class
 
+# 持ち主が列に入れた版の PR を、先に並んだ PR より前に出し、走っている試しを止めてマージする。後ろに並ぶと、前の PR がマージされて
+# main が進み、release の列の `#commits-behind=0` で外れる。止めた試しは、main が進んだ後にどのみち流し直す（Issue #1328）
+priority_rules:
+  - name: 版の PR
+    conditions:
+      - head~=^release-please--
+      - author=github-actions[bot]
+      - head-repo-full-name=namu112358/factory-orchestrator
+    priority: high
+    allow_checks_interruption: true
+
 queue_rules:
   - name: default
     merge_method: squash
+    # 既定（auto）は最近の実行の長さから決まり（10 分 30 秒だった）、GitHub Actions のジョブが順番を待っているだけの PR を外す（#1285）
+    checks_timeout: 45 min
     queue_conditions:
       - base=main
       - -draft
@@ -195,6 +208,7 @@ queue_rules:
   # できないので、Approve は求めない。番人のパスに当たるか区分の重い PR は、持ち主のコメントでだけ入る（auto_merge_conditions）
   - name: owner
     merge_method: squash
+    checks_timeout: 45 min
     queue_conditions:
       - base=main
       - -draft
