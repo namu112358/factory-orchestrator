@@ -5,7 +5,7 @@
   "plugins": [
     {
       "name": "factory-pull",
-      "description": "人と進めるセッションの PR を、どのリポジトリでも、オーケストレーターの bot の名前で作る",
+      "description": "人と進めるセッションの PR を、オーケストレーターの入ったリポジトリで、その bot の名前で作る",
       "source": "./.claude/hooks/factory-pull"
     }
   ]

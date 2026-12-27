@@ -7,7 +7,6 @@ import { describe, it } from "node:test";
 import { gateState, plan, planAll } from "../../src/director/core/plan.ts";
 import { LABELS } from "../../src/flow/core/labels.ts";
 import { readIssue } from "../../src/github/core/observe.ts";
-import { renderBoard } from "../../src/telemetry/core/board.ts";
 import {
   FAIL,
   GO,
@@ -124,31 +123,5 @@ describe("前提が開いている間は着手しない", () => {
       [other],
     );
     assert.equal(plans.find((p) => p.issue === ISSUE)?.blockedBy, 1);
-  });
-
-  it("盤面は、止めた理由（開いている前提の数）を出す", () => {
-    const html = renderBoard(
-      {
-        rows: [
-          {
-            issue: ISSUE,
-            phase: "implement-wait",
-            wait: null,
-            job: null,
-            run: null,
-            turn: "human",
-            slot: null,
-            owner: null,
-            nextAt: null,
-            reviewedAt: null,
-            blockedBy: 2,
-          },
-        ],
-        reads: { calls: 0, limit: 1200 },
-        limits: { perOwner: 3, refinePerOwner: { priority: 3, scope: 3 }, total: null },
-      },
-      NOW,
-    );
-    assert.match(html, /実装の待ち（前提の Issue が 2 本開いている）/u);
   });
 });

@@ -285,7 +285,7 @@ CodeQL の既定の設定は、PR を開いた push で解析が始まらない�
 ### 前提の Issue（Issue #762）
 
 - 前提は GitHub の Issue の依存（blocked by）だけで読みます。Issue の答えの `issue_dependencies_summary.blocked_by` が開いている前提の数（閉じたものも含む数は `total_blocked_by`）で、今も読んでいる Issue の答えに載るので、読む回数は増えません。依存を変えた直後の数秒は前の数を返します（2026-12-21 に #762 で確かめた）。本文の「前提: #N」は書き方がそろっておらず（範囲・散文）、オーケストレーターは本文を読まないので使いません。サブ Issue は Epic の子を表すのに使っているので、前提に数えません。
-- 止めるのは新しい着手（リファインメント・実装）だけで、直し・起こし直し・期限切れの出し直しは止めません。止めた待ちは人待ちでないので、ラベルも Slack も足さず、`GET /state`・盤面に開いている前提の数（`blockedBy`）を出します。
+- 止めるのは新しい着手（リファインメント・実装）だけで、直し・起こし直し・期限切れの出し直しは止めません。止めた待ちは人待ちでないので、ラベルも Slack も足さず、`GET /state` に開いている前提の数（`blockedBy`）を出します。
 - 前提を閉じた出来事は前提の側の Issue に届き、待っている Issue には届きません。待っている Issue は台帳で待ちの状態にあるので、毎時の突き合わせが見直しに積みます（着手が最大 1 時間遅れる代わりに、読みを足さない）。
 
 ### 枝の形に合わない人の PR（Issue #868）
@@ -317,24 +317,6 @@ CodeQL の既定の設定は、PR を開いた push で解析が始まらない�
 ### 読む回数の上限
 
 1 時間に GitHub を読む回数に上限 `PLAN_READS_PER_HOUR`（既定 1,200）を置きます。超えたら、急がない見直し（毎時の突き合わせ）を次の時間帯に回します。急ぐ見直し（人の操作・PR の出来事・`/claim`・`/done`・期限）は先に流し、上限の 2 倍（既定で 2,400）で同じく回します。読み取りのトークンは毎時の突き合わせ・書き手の権限の問い合わせと分け合うので（1 時間 5,000 回）、合わせて超えない値にします。
-
-### 盤面（`GET /board`。Issue #172）
-
-オーケストレーターが今、どの Issue をどの状態と見ているかを、1 枚の HTML の表で返します（`src/telemetry/board.ts`。並べ替え・数え・組み立ては `src/telemetry/core/board.ts`）。読むだけで、盤面から何かを変える操作はありません。
-
-- 鍵: `GET /state` と同じ読むだけの鍵（`STATE_READ_KEY`）を、`Authorization: Bearer <鍵>` のヘッダーだけで受けます。クエリ（`?key=`）では受けません（鍵を URL・履歴・ログに残さない）。鍵が無い・合わなければ 401 です。
-- 表の上: 枠の使われ方（人ごとに 実装の本数 / `WIP_LIMIT_PER_OWNER`・リファインメントの列ごとの本数 / `WIP_LIMIT_REFINE_PRIORITY_PER_OWNER`・`WIP_LIMIT_REFINE_SCOPE_PER_OWNER`。`WIP_LIMIT_TOTAL` があれば全体の 本数 / 上限）と、この 1 時間の GitHub の読みの回数 / `PLAN_READS_PER_HOUR`（台帳の `plan_reads`）。本数は、作業中と、Approve 待ちでない外の番を数えます（関門の数えと同じ）。
-- 列: Issue の番号・状態（`phase` の名前と、人待ちの理由 `wait`）・仕事（`job`）・回の番号（動いている回）・持ち主（待ちは今の持ち主・ほかは回の持ち主。無ければ空）・次に見直す時刻（`nextAt`）・最後に見直した時刻（`reviewedAt`）。時刻は UTC です。
-- 並び: 作業中 → 待ち（次に見直す時刻の順）→ 外の番 → 人待ち → 終わり（最後に見直した時刻の新しい順に、直近の 20 件だけ）。
-- 作り: 文字列はすべてエスケープし、外のスクリプト・フォント・画像は読み込みません（埋め込みの CSS だけ）。`<meta http-equiv="refresh" content="30">` で 30 秒ごとに読み直します。答えには `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'`・`Cache-Control: no-store`・`Referrer-Policy: no-referrer` を付けます。鍵・合言葉・起動の口の値は HTML に入れません。
-
-ブラウザでの見方の例（ヘッダーを付けるブラウザ拡張を使うか、保存して開く）:
-
-```bash
-curl -H "Authorization: Bearer $STATE_READ_KEY" https://<worker>/board > board.html
-```
-
-保存したファイルは自動では読み直されないので（`refresh` は保存したファイルを開き直すだけ）、新しい姿は、もう一度保存して見ます。
 
 ## 読む回数
 
@@ -492,7 +474,7 @@ Queues でなくオーケストレーターに移した理由: 配送の ID で�
 
 - **数え方**: オーケストレーターの SQL は、どれも 1 か所の薄い包み（`src/d1/sql-meter.ts` の `SqlMeter`）を通します（`src/director/director.ts` の `sql` と、`src/director/plan.ts` に渡す `sql`。スキーマ作成も）。包みは `exec` が返したカーソルを覚えておき、合図の終わりに、カーソルの `rowsRead`・`rowsWritten`（カーソルを読み進めた後に確定する）を合計します。呼び出し側の読み方は変えません。
 - **1 合図 1 文**: 合図は、オーケストレーターの RPC の 1 回の呼び出しと `alarm()` の 1 回です（`Director` の prototype のメソッドを包む。中から呼ぶメソッドは入れ子で数え、外側の終わりで 1 回だけ書く）。合図の終わりに 1 回だけ、`sql_usage_ops` の日と動きの行へ、1 つの `INSERT ... ON CONFLICT(day, op) DO UPDATE SET rows_read = rows_read + excluded.rows_read, ...` で足します。ふつうは 1 合図で 1 行です（アラームは見直し・書き戻し・`alarm` の 3 行まで）。この書き込み自体の行も、次の書き出しで動き `meter` として数えます（数え漏れにしない）。別の行にすると 1 合図の書き込みが 2 行になるので、次の合図の動きの行の `meter_written` に足します。合図がほかに行を使っていなければ、書かずに次へ持ち越します。合図が重なった（前の合図の `await` の間に次の合図が来た）ときは、全部が終わったときに 1 回だけ書きます。数えの書き込みが落ちても、オーケストレーターは止めません（ログ「オーケストレーターの読み書きの行を書けませんでした」）。
-- **動き**: 合図の外側のメソッドの名前で分けます（`src/d1/core/sql-usage.ts` の `directorOpOf`）。`signal`（合図の受け取り: `receive`・`defer`）・`review`（見直し: アラームの中の時刻の来た見直し・毎時の突き合わせ `planSweep`）・`outbox`（送り待ちの書き戻し: アラームの中の D1 への書き込みと「すること」の送り）・`alarm`（アラームのうち、次のアラームを掛けるなど）・`state`（`GET /state`・`GET /board` の読み）・`fire`（起動）・`label`（ラベルの写し・Ready の失敗）・`routine`（`/claim`・`/done`・`/owner`）・`digest`（毎時のまとめ・人待ちの知らせ）・`axiom`（Axiom へ流した数の足し込みと読み。Issue #320）・`meter`（数えそのもの）・`schema`（オーケストレーターを作ったときのスキーマ作成。次の合図で数える）・`other`（そのほか）。アラームの 1 回は、中で `SqlMeter.label` を呼んで、見直し・書き戻し・そのほかに分けます。合図が重なったときは、後から入った合図の動きに寄せます（合計は変わらない）。
+- **動き**: 合図の外側のメソッドの名前で分けます（`src/d1/core/sql-usage.ts` の `directorOpOf`）。`signal`（合図の受け取り: `receive`・`defer`）・`review`（見直し: アラームの中の時刻の来た見直し・毎時の突き合わせ `planSweep`）・`outbox`（送り待ちの書き戻し: アラームの中の D1 への書き込みと「すること」の送り）・`alarm`（アラームのうち、次のアラームを掛けるなど）・`state`（`GET /state` の読み）・`fire`（起動）・`label`（ラベルの写し・Ready の失敗）・`routine`（`/claim`・`/done`・`/owner`）・`digest`（毎時のまとめ・人待ちの知らせ）・`axiom`（Axiom へ流した数の足し込みと読み。Issue #320）・`meter`（数えそのもの）・`schema`（オーケストレーターを作ったときのスキーマ作成。次の合図で数える）・`other`（そのほか）。アラームの 1 回は、中で `SqlMeter.label` を呼んで、見直し・書き戻し・そのほかに分けます。合図が重なったときは、後から入った合図の動きに寄せます（合計は変わらない）。
 - **日の境**: 行の日付は、書き出したときの時刻の UTC の日付（`src/d1/core/sql-usage.ts` の `usageDay`。例 `2026-12-16`）です。日が替われば別の行なので、新しい日の数えは 0 から始まります。
 - **表**: `sql_usage_ops(day TEXT, op TEXT, rows_read INTEGER, rows_written INTEGER, meter_written INTEGER, PRIMARY KEY (day, op)) WITHOUT ROWID`。オーケストレーターのスキーマ作成で作ります（D1 の `migrations/` には足さない）。1 日に動きの数の行で、古い日の行は残します。前の形の `sql_usage(day, rows_read, rows_written)`（Issue #285）は、もう書きません。配った日の前の版の分は、今日の合計に足して読みます。
 - **見える所**: `GET /state` の `sqlUsage`（`day`・`rowsRead`・`rowsWritten`・`readLimit`・`writtenLimit`・`readRatio`・`writtenRatio`・`alertRatio`・`byOp`。割合は上限に対する比で、上限が 0 以下なら `null`。`byOp` は動きごとの `{ rowsRead, rowsWritten }` で、行が 0 の動きは出さず、読みの多い順に並べる。`meter` の `rowsWritten` は `meter_written` の合計）。書いた行に、まだ書いていない今の合図の分を足して返します。`/state` を読むこと自体も今日の数えに入ります。毎時のまとめには、読み・書きのどちらかの割合がしきい値を**超えた**ときだけ 1 行足します（ちょうどしきい値は足さない。[slack.md](../runbooks/slack.md)）。
@@ -531,7 +513,7 @@ Queues でなくオーケストレーターに移した理由: 配送の ID で�
 本物で、配ってから 25 分で読み約 148,000 行・書き約 4,800 行（1 日に直すと上限を超えるペース）だったので、試験の台で動きごとに測り、多い所から直しました。数は `test/worker/sql-usage.test.ts` で測った値です（`GET /state` 1 回は、オーケストレーターへの 5 つの呼び出し `planSnapshot`・`fireLimits`・`firePorts`・`d1Status`・`sqlUsage` の合計）。
 
 1. **送り待ちの数**（`d1Status` が読む `src/director/outbox.ts` の `counts`）: `SELECT COUNT(*) FROM outbox` は送り待ちを全部読んでいました。今は `OUTBOX_COUNT_CAP`（50）行までだけを数え、それより多ければ番号の幅（最後の番号 − 最初の番号 + 1。主キーの両端だけを読む）を使います。送り待ちは古い順に消すので、幅は数と同じです（途中が抜けていれば、幅は数より大きい見積もり）。まだ決めていない数（`undispatched`）は、索引 `outbox_dispatched` でその行だけを読みます（変えていない）。
-2. **見直しの答えの控え**（`planSnapshot`・`boardSnapshot` の `views()`）: `plan_issues` を済んだ Issue も含めて全部読み、Issue ごとに `plan_runs` を引いていました。今は、済んでいない Issue（`turn != 'done'`）は全部、済んだ Issue は見直した新しい順に `VIEW_DONE_LIMIT`（20）件までを、部分索引（`plan_issues_open`・`plan_issues_done`）で読みます。`GET /state` の `plan` と `GET /board` に出る済んだ Issue は、この 20 件までです。
+2. **見直しの答えの控え**（`planSnapshot` の `views()`）: `plan_issues` を済んだ Issue も含めて全部読み、Issue ごとに `plan_runs` を引いていました。今は、済んでいない Issue（`turn != 'done'`）は全部、済んだ Issue は見直した新しい順に `VIEW_DONE_LIMIT`（20）件までを、部分索引（`plan_issues_open`・`plan_issues_done`）で読みます。`GET /state` の `plan` に出る済んだ Issue は、この 20 件までです。
 3. **数えそのものの書き込み**: 数えの書き込み自体を別の行（動き `meter`）にすると 1 合図で 2 行を書くので、次の合図の動きの行の `meter_written` に足し、1 合図 1 行にしました（Issue #285 の形と同じ行数）。
 
 | 測ったもの（済んだ Issue・送り待ちの行） | 直す前（読み） | 直した後（読み） |
@@ -571,4 +553,4 @@ Queues でなくオーケストレーターに移した理由: 配送の ID で�
 
 - 受け口（`POST /github`・`POST /signal`）の渡し（`src/ingest/forward.ts` の `handOver`）は、オーケストレーターの `receive` が「関数が無い」で落ちたときだけ、決まった回数（`src/d1/core/retry.ts` の `MISSING_METHOD_RETRIES`。3 回・1 回ごとに 2 秒）だけ待ってやり直します。やり直しても渡せなければ、今までどおり受け箱（`director_inbox`）に入れ、毎時の Cron が渡し直します。ほかの誤りは、やり直さずにすぐ受け箱に入れます。
 - `GET /state` は、オーケストレーターへの呼び出し（`planSnapshot`・`fireLimits`・`firePorts`・`d1Status`・`sqlUsage`）を 1 つずつ受け、「関数が無い」で落ちた項目を答えから抜き、その名前を `unavailable`（文字列の配列）に入れて 200 を返します（`fireLimits` が落ちたら `ports` を抜き、`plan` の各行の `fireWait` は `null`）。ほかの誤りは、今までどおり 500 です。`missingEnv`（値の入っていない秘密の値・変数の名前。Issue #323。[repositories.md](repositories.md)）はオーケストレーターに聞かず Worker の環境だけで決めるので、抜けません。
-- 決まり: **受け口・キューの受け手・`/claim`・`/done` が、新しく足したオーケストレーターの関数を呼ぶ変更は、2 回に分けて配ります**（1 回目: オーケストレーターに関数を足すだけで、呼ばない。2 回目: 呼ぶ側を足す）。読むだけの口（`GET /state`・`GET /board`）は、項目を抜いて返すので 1 回で配ってかまいません。
+- 決まり: **受け口・キューの受け手・`/claim`・`/done` が、新しく足したオーケストレーターの関数を呼ぶ変更は、2 回に分けて配ります**（1 回目: オーケストレーターに関数を足すだけで、呼ばない。2 回目: 呼ぶ側を足す）。読むだけの口（`GET /state`）は、項目を抜いて返すので 1 回で配ってかまいません。

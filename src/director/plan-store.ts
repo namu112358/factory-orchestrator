@@ -75,7 +75,7 @@ type WaitTableRow = {
 export function initPlanTables(sql: PlanSql): void {
   createPlanTables(sql);
   addPlanColumns(sql);
-  // 控え（views。GET /state・GET /board）が、済んだ Issue を全部は読まないための部分索引
+  // 控え（views。GET /state）が、済んだ Issue を全部は読まないための部分索引
   sql.exec(`
     CREATE INDEX IF NOT EXISTS plan_issues_open ON plan_issues (issue) WHERE turn != 'done';
     CREATE INDEX IF NOT EXISTS plan_issues_done ON plan_issues (reviewed_at) WHERE turn = 'done';

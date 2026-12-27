@@ -8,7 +8,6 @@ import type { OwnerStore } from "../dispatch/owner-store.ts";
 import type { IssueState, Job, RefineLane, Turn } from "../flow/core/types.ts";
 import type { CurrentRun } from "../github/core/pulls.ts";
 import { type QueueStats, queueStats } from "../slack/core/slack.ts";
-import type { BoardSnapshot } from "../telemetry/core/board.ts";
 import { initialState } from "./core/gate.ts";
 import { awaitingFire, heldByAi, lastRun, ownerOfRun, waiting } from "./core/plan-ledger.ts";
 import { gateWork } from "./core/plan.ts";
@@ -68,21 +67,6 @@ const queuedOf = (r: Queued): { lane?: RefineLane; rank?: number } => ({
   ...(r.queue_rank === null ? {} : { rank: r.queue_rank }),
 });
 
-/** 古い時間帯の行は消さない */
-export function readsInHourOf(
-  sql: PlanSql,
-  now: number,
-  limit: number,
-): { calls: number; limit: number } {
-  const calls =
-    sql
-      .exec<{
-        calls: number;
-      }>("SELECT calls FROM plan_reads WHERE hour = ?", Math.floor(now / HOUR_MS))
-      .toArray()[0]?.calls ?? 0;
-  return { calls, limit };
-}
-
 /**
  * 関門の入力: ほかの Issue の番と枠の種類（前の見直しの控え）と、持ち主。起動の口の残りが少なくて待たせている待ちの Issue は、候補から外す（枠を取らせない。
  * 直しや、口に空きのあるほかの人の Issue を先に通す）。時刻が null なら外さない（数えるだけのとき）
@@ -121,23 +105,6 @@ export function gateInputs(
     [issue, host.owners().currentOwner(issue)],
   ]);
   return { others, owners };
-}
-
-/** `GET /board` に要る値。持ち主は、待ちは今の持ち主・ほかは回の持ち主（枠の数えと同じ選び方） */
-export function boardOf(
-  planner: { views(): PlanView[]; readsInHour(now: number): BoardSnapshot["reads"] },
-  owners: ReturnType<GateHost["owners"]>,
-  limits: BoardSnapshot["limits"],
-  now: number,
-): BoardSnapshot {
-  return {
-    rows: planner.views().map((v) => ({
-      ...v,
-      owner: v.turn === "waiting" ? owners.currentOwner(v.issue) : owners.runOwner(v.issue),
-    })),
-    reads: planner.readsInHour(now),
-    limits,
-  };
 }
 
 /**

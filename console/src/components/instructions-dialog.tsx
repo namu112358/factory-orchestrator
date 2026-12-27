@@ -2,6 +2,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
 
 import { ErrorNote } from "@/components/error-note";
+import { LabelTrial } from "@/components/label-trial";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -77,6 +78,7 @@ export function InstructionsDialog({ account, repository, versions, onClose }: P
                 空にして保存すると、共通の基準だけに戻ります。秘密の値は書かないでください。
               </FieldDescription>
             </Field>
+            <LabelTrial account={account} repository={repository} instructions={text} />
             <History versions={before} onPick={setText} />
             <ErrorNote error={save.error} />
             <Button type="submit" className="h-10 sm:h-8 sm:w-fit" disabled={save.isPending}>
