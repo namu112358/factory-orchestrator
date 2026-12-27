@@ -124,7 +124,7 @@ export type ReceiveResult = { duplicate: boolean; accepted: boolean };
  */
 export class Director extends DurableObject<Env> {
   private readonly planner: PlanEngine;
-  /** 合図の終わりに sql_usage へ 1 回書く */
+  /** 合図の終わりに sql_usage_ops へ 1 回書く */
   private readonly meter: SqlMeter;
   private readonly accountRest: AccountRestStore;
   private readonly fires: FireStore;
