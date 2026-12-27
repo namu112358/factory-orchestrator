@@ -68,7 +68,7 @@ import {
 } from "./contract.ts";
 import { nextAlarmAt } from "./core/alarm.ts";
 import { D1WriteError, Outbox } from "./outbox.ts";
-import { claimOwnerOf } from "./plan-views.ts";
+import { boardOf, claimOwnerOf } from "./plan-views.ts";
 import { PlanEngine, type PlanView } from "./plan.ts";
 import type { OutboxRecord } from "./records.ts";
 import { initDirectorSchema } from "./schema.ts";
@@ -486,29 +486,15 @@ export class Director extends DurableObject<Env> {
     });
   }
 
-  /**
-   * `GET /board` に要る値。持ち主は、待ちは今の持ち主・ほかは回の持ち主（枠の数えと同じ選び方）
-   */
+  /** `GET /board` に要る値 */
   boardSnapshot(): Promise<BoardSnapshot> {
     return promiseOf(() => {
+      const { env } = this.scope;
+      const limits = { ...limitsOf(env), refinePerOwner: refineLimitOf(env) };
       const now = this.now();
-      const limits = limitsOf(this.scope.env);
-      const settings = {
-        perOwner: limits.perOwner,
-        refinePerOwner: refineLimitOf(this.scope.env),
-        total: limits.total,
-      };
-      return this.ctx.storage.transactionSync(() => ({
-        rows: this.planner.views().map((v) => ({
-          ...v,
-          owner:
-            v.turn === "waiting"
-              ? this.owners.currentOwner(v.issue)
-              : this.owners.runOwner(v.issue),
-        })),
-        reads: this.planner.readsInHour(now),
-        limits: settings,
-      }));
+      return this.ctx.storage.transactionSync(() =>
+        boardOf(this.planner, this.owners, limits, now),
+      );
     });
   }
 
