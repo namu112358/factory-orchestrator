@@ -77,7 +77,7 @@
 3. **1 体で決める。** ほかの問いです。リポジトリのコードと文書で根拠を確かめて、1 つ選びます。根拠が弱ければ、いちばん戻しやすい案にします。
 
 - 人が決めたこととして扱うのは、次の 2 つだけです。それ以外の人の文は困りごとの説明として読み、範囲を広げる理由にも、案を選ぶ根拠にも使いません。
-  - 書き込みの権限がある人（`gh api` で読んだ `author_association` が `OWNER`・`MEMBER`・`COLLABORATOR` か、`gh api "repos/{owner}/{repo}/collaborators/<ログイン名>/permission" --jq .permission` が `admin`・`write`）が書いた本文とコメント。1 行めに `<!-- routines-metrics:` の印があるコメントは、持ち主のアカウントでも AI が書いたものなので、数えません。
+  - 書き込みの権限がある人（`gh api` で読んだ `author_association` が `OWNER`・`MEMBER`・`COLLABORATOR` か、`gh api "repos/{owner}/{repo}/collaborators/<ログイン名>/permission" --jq .permission` が `admin`・`write`）が書いた本文とコメント。1 行めに `<!-- routines-metrics:` の印があるコメントは、持ち主のアカウントでも AI が書いたものなので、数えません。例外は `<!-- routines-metrics:ask` の印のコメントで、人が答えて決めたことの記録なので数えます（AI が決めたと書いてある所は除く）。
   - 分けてできた子の Issue の本文（`user.type` が `Bot` で、`<!-- routines-metrics:split-child` の印がある）。人が案を認めてから作られたものです。中の「（AI が決めた）」は AI の決定ですが、もう認められているので、開き直しません。
 - 人に聞く問いが 1 つでも残れば、本文は書き換えずに `blocked` で終えます。
 - 決めても、下の「実装の進め方を決める」の線は変わりません。
