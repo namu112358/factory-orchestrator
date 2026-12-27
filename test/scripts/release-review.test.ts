@@ -75,7 +75,7 @@ describe("reviewComment", () => {
   });
 });
 
-describe("人が見ていない PR の抜き取り", () => {
+describe("持ち主のレビューが無い PR の抜き取り", () => {
   const source = { repository: "o/r", tag: "v1.0.0" };
   const pulls = (answered: boolean) =>
     [1, 2, 3, 4, 5].map((number) => ({ number, title: `題${number}`, body: "", answered }));

@@ -76,7 +76,7 @@ const unknownPart = (pulls: readonly Merged[]): string =>
 const ifAny = <T>(rows: readonly T[], part: (rows: readonly T[]) => string): string[] =>
   rows.length === 0 ? [] : [part(rows)];
 
-/** 版ごとに、人が見ていない PR から選んで聞く数 */
+/** 版ごとに、持ち主のレビューが無い PR から選んで聞く数 */
 const SAMPLES = 3;
 
 /** main への push のたびに書き直しても、選んだものが入れ替わりにくいよう、乱数でなく版と番号から選ぶ */
@@ -94,7 +94,7 @@ const samplesOf = (pulls: readonly Merged[], tag: string): Merged[] => {
 const missedUrl = (repository: string, number: number): string => {
   const query = new URLSearchParams({
     title: `#${number} を、マージの前に止めるべきだった`,
-    body: `## 目的\n\n#${number} は、人が見ないままマージされた。同じ種類の変更を、次は見逃さないようにする。\n\n止めるべきだった理由: \n\n## 受入条件\n\n- 同じ種類の変更を、検査・AI のレビューの基準・人への問いのどれかで止める。\n`,
+    body: `## 目的\n\n#${number} は、持ち主のレビューが無いままマージされた。同じ種類の変更を、次は見逃さないようにする。\n\n止めるべきだった理由: \n\n## 受入条件\n\n- 同じ種類の変更を、検査・AI のレビューの基準・人への問いのどれかで止める。\n`,
   });
   return `https://github.com/${repository}/issues/new?${query.toString()}`;
 };
@@ -106,8 +106,8 @@ const samplePart = (pulls: readonly Merged[], { repository, tag }: Source): stri
       `| #${p.number} | ${plain(p.title)} | [止めるべきだった](${missedUrl(repository, p.number)}) |`,
   );
   return [
-    `### 人が見ていない PR の抜き取り（${unseen} 件から ${rows.length} 件）`,
-    "検査と AI のレビューだけでマージされたものです。マージの前に聞いてほしかったものだけ、右を押してください。答えなくても配れます。",
+    `### 持ち主のレビューが無い PR の抜き取り（${unseen} 件から ${rows.length} 件）`,
+    "持ち主のレビューが残らないままマージされたものです。マージの前に聞いてほしかったものだけ、右を押してください。答えなくても配れます。",
     ["| PR | 変更 | 違ったら |", "| -- | -- | -- |", ...rows].join("\n"),
   ].join("\n\n");
 };

@@ -11,6 +11,7 @@ import { spawnSync } from "node:child_process";
 import { resolve } from "node:path";
 
 import {
+  approvalOutput,
   approvalReason,
   CLASS_CHECK_NAME,
   exceptionReason,
@@ -159,15 +160,7 @@ const report = (call: Api, sha: string, reason: string | undefined): Promise<unk
         head_sha: sha,
         status: "completed",
         conclusion: reason === undefined ? "success" : "neutral",
-        output: {
-          title:
-            reason === undefined
-              ? "人は見ていない（承認を待たずにマージできる）"
-              : "持ち主の答えを待つ",
-          summary:
-            reason ??
-            "人を待たせる区分ではない（番人のパス（CODEOWNERS）に触っていれば、別の規則で Approve を待つ）",
-        },
+        output: approvalOutput(reason),
       },
     },
   );
