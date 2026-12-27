@@ -12,6 +12,13 @@ WITH works AS (
   UNION ALL
   SELECT repository, session_id, at, NULL, title, pr FROM session_pulls
   WHERE session_id NOT IN (SELECT session_id FROM session_works)
+),
+-- 期間の中に動いたセッション。ビューの session_id をこれで絞ると、終わったセッションの記録を、開くたびに全部は読まない
+active AS MATERIALIZED (
+  SELECT DISTINCT w.session_id FROM works AS w
+  WHERE (w.at >= ?4 OR EXISTS (
+      SELECT 1 FROM otel_events AS x WHERE x.session_id = w.session_id AND x.at >= ?4))
+    AND w.session_id NOT IN (SELECT session_id FROM routine_claims WHERE session_id IS NOT NULL)
 )
 SELECT w.repository, w.kind, w.title, w.pr,
   (COALESCE(r.at, w.at) + 32400000) / 86400000 * 86400000 - 32400000 AS at,
@@ -19,10 +26,8 @@ SELECT w.repository, w.kind, w.title, w.pr,
 FROM works AS w
 LEFT JOIN session_requests AS r
   ON r.session_id = w.session_id
+  AND r.session_id IN (SELECT session_id FROM active)
   AND CASE WHEN w.kind IS NULL THEN r.pr = w.pr AND r.repository = w.repository ELSE r.work_at = w.at END
 WHERE COALESCE(r.at, w.at) >= ?4
-  -- 終わったセッションの記録を、開くたびに全部は読まない
-  AND (w.at >= ?4 OR EXISTS (
-    SELECT 1 FROM otel_events AS x WHERE x.session_id = w.session_id AND x.at >= ?4))
-  AND w.session_id NOT IN (SELECT session_id FROM routine_claims WHERE session_id IS NOT NULL)
+  AND w.session_id IN (SELECT session_id FROM active)
 GROUP BY w.repository, w.session_id, w.at, w.kind, w.title, w.pr, 5

@@ -5,6 +5,7 @@ import costByJob from "../../queries/cost-by-job.sql?raw";
 import costByIssue from "../../queries/otel-cost-by-issue.sql?raw";
 import stopReasons from "../../queries/otel-stop-reasons.sql?raw";
 import sessionCosts from "../../queries/session-costs.sql?raw";
+import sessionWorks from "../../queries/session-works.sql?raw";
 
 // 問い合わせは queries/*.sql をそのまま流す（ここには書き写さない）。期待の値は、下の見本の行から手で計算したもの。
 const run = async <T = Record<string, unknown>>(sql: string): Promise<T[]> =>
@@ -529,5 +530,17 @@ describe("queries/session-costs.sql（人と進めるセッションの、PR ご
   it("PR を作る前の記録も後の記録も無い PR は、0 の行を出さない", async () => {
     await env.DB.batch([pull("a", 1, 1), spent("a", 5, 2), pull("a", 2, 3)]);
     expect(await costs()).toEqual({ 2: 5 });
+  });
+
+  it("作業ごとの費用（session-works.sql）は、期間の前に終わったセッションの記録を読まない", async () => {
+    await env.DB.batch([
+      work("old", 1),
+      ...Array.from({ length: 300 }, (_, i) => spent("old", 1, 2 + i)),
+      work("new", 1000),
+      spent("new", 7, 1001),
+    ]);
+    const { results, meta } = await env.DB.prepare(sessionWorks).bind(null, null, null, 1000).all();
+    expect(results).toMatchObject([{ title: "作業 1000", cost: 7 }]);
+    expect(meta.rows_read).toBeLessThan(100);
   });
 });
