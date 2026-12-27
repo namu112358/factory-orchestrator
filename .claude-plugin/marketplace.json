@@ -1,0 +1,12 @@
+{
+  "name": "factory",
+  "description": "複数のリポジトリで同じ開発の手順を使うためのプラグイン",
+  "owner": { "name": "factory-orchestrator" },
+  "plugins": [
+    {
+      "name": "factory-pull",
+      "description": "人と進めるセッションの PR を、どのリポジトリでも、オーケストレーターの bot の名前で作る",
+      "source": "./.claude/hooks/factory-pull"
+    }
+  ]
+}
