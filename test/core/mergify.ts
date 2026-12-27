@@ -44,30 +44,35 @@ const inlineValue = (m: RegExpExecArray): string => (m[2] ?? "").trimStart();
 function block(ls: Line[], at: number, indent: number): [Yaml, number] {
   const first = ls[at];
   if (first === undefined || first.indent !== indent) throw new Error("空の塊");
-  if (first.text.startsWith("- ")) {
-    const list: Yaml[] = [];
-    let i = at;
-    while (i < ls.length && ls[i].indent === indent) {
-      const line = ls[i];
-      if (!line.text.startsWith("- ")) throw new Error(`${line.no} 行: 並びの中に並びでない行`);
-      const item = line.text.slice(2);
-      if (KEY.test(item)) {
-        // 「- key: value」で始まる対応。続きの鍵は、「- 」の後ろの位置にそろう
-        const inner = indent + 2;
-        const rest: Line[] = [{ indent: inner, text: item, no: line.no }];
-        let j = i + 1;
-        while (j < ls.length && ls[j].indent >= inner) rest.push(ls[j++]);
-        const [map, used] = block(rest, 0, inner);
-        if (used !== rest.length) throw new Error(`${line.no} 行: 読み残し`);
-        list.push(map);
-        i = j;
-      } else {
-        list.push(scalar(item, line.no));
-        i++;
-      }
+  return first.text.startsWith("- ") ? listBlock(ls, at, indent) : mapBlock(ls, at, indent);
+}
+
+function listBlock(ls: Line[], at: number, indent: number): [Yaml[], number] {
+  const list: Yaml[] = [];
+  let i = at;
+  while (i < ls.length && ls[i].indent === indent) {
+    const line = ls[i];
+    if (!line.text.startsWith("- ")) throw new Error(`${line.no} 行: 並びの中に並びでない行`);
+    const item = line.text.slice(2);
+    if (KEY.test(item)) {
+      // 「- key: value」で始まる対応。続きの鍵は、「- 」の後ろの位置にそろう
+      const inner = indent + 2;
+      const rest: Line[] = [{ indent: inner, text: item, no: line.no }];
+      let j = i + 1;
+      while (j < ls.length && ls[j].indent >= inner) rest.push(ls[j++]);
+      const [map, used] = block(rest, 0, inner);
+      if (used !== rest.length) throw new Error(`${line.no} 行: 読み残し`);
+      list.push(map);
+      i = j;
+    } else {
+      list.push(scalar(item, line.no));
+      i++;
     }
-    return [list, i];
   }
+  return [list, i];
+}
+
+function mapBlock(ls: Line[], at: number, indent: number): [Record<string, Yaml>, number] {
   const map: Record<string, Yaml> = {};
   let i = at;
   while (i < ls.length && ls[i].indent === indent) {
