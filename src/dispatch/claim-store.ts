@@ -7,6 +7,7 @@ import type { AccountRestStore } from "./account-rest-store.ts";
 import { launchVerdict, type ClaimAuth, type LaunchVerdict } from "./core/launch-token.ts";
 import type { OwnerAnswer } from "./core/owner.ts";
 import type { PreReview } from "./core/prereview.ts";
+import type { Refusal } from "./core/refuse.ts";
 import { outcomeFits, type ClaimInput, type DoneInput } from "./core/run.ts";
 
 /**
@@ -329,6 +330,24 @@ export class ClaimStore {
     );
     const pullRef = this.host.pulls().openPullRef(input.issue);
     return { claimed: true, job: held.job, token, owner: this.host.runOwner(input.issue), pullRef };
+  }
+
+  /** 札のハッシュが、その回のいちばん新しい起動のものか（宛先違いの知らせ。札は使ったことにしない） */
+  launchFits({ issue, run, tokenHash }: Refusal): boolean {
+    const row = this.sql
+      .exec<{ token_hash: string }>(
+        "SELECT token_hash FROM launch_tokens WHERE issue = ? AND run = ?",
+        issue,
+        run,
+      )
+      .toArray()[0];
+    return (
+      row !== undefined &&
+      crypto.subtle.timingSafeEqual(
+        Uint8Array.fromHex(row.token_hash),
+        Uint8Array.fromHex(tokenHash),
+      )
+    );
   }
 
   /** 終わりを受ける。given: 渡された合言葉の SHA-256 */

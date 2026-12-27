@@ -16,6 +16,7 @@ const REASONS = [
   "check-halted",
   "expired",
   "fire-failed",
+  "fire-mismatch",
   "fix-limit",
   "human",
   "missing",

@@ -96,6 +96,7 @@ reasons(reason) AS (
     ('routine-failed'),
     ('expired'),
     ('fire-failed'),
+    ('fire-mismatch'),
     ('check-halted'),
     ('fix-limit'),
     ('ready-failed'),

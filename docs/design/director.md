@@ -383,6 +383,7 @@ curl -H "Authorization: Bearer $STATE_READ_KEY" https://<worker>/board > board.h
 | `superseded`（人が止めた）        | 同じく `end-run`（`end` = `stopped`）                                                                                                            |
 | `fire-failed`（起動を待ちすぎ）   | 同じく `end-run`（`end` = `fire-failed`）                                                                                                        |
 | `fire-failed`（起動をあきらめた） | `plan_shadow` で `wait` = `fire-failed` になった回（`run`）のうち、`routine_fire_attempts` に起動した試み（`fired`）が無く、`end-run` も無いもの |
+| `fire-failed`（宛先が合わない）   | `plan_shadow` で `wait` = `fire-mismatch` になった回（`run`）のうち、`end-run` が無いもの                                                        |
 
 `turn_transitions` の `reason` が `plan:` で始まる移りからは、終わりを作りません（前の決まりの `reason` の読み方では、`plan` の期限切れ・起動の失敗が `superseded` に化けるため）。
 

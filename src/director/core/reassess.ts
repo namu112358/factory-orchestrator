@@ -7,6 +7,9 @@ type Run = { job: Job; pr: number | null; sha: string | null; end: RunEnd | null
 export const makesPull = (r: { job: Job }): boolean =>
   r.job === "implement" || r.job === "reassess";
 
+/** 仕事をせずに終わった回の終わり方 */
+const NOT_WORKED: ReadonlySet<RunEnd> = new Set(["expired", "fire-failed", "fire-mismatch"]);
+
 /** 見直しの回のうち、決めて終えたもの（続けて直した・作り直した）の数。Issue ごと（PR をまたぐ） */
 const decided = (runs: readonly Run[]): number =>
   runs.filter((r) => r.job === "reassess" && (r.end === "fixed" || r.end === "pr-created")).length;
@@ -29,7 +32,7 @@ export function fixNext(
   const asked = [...fixes, ...onPull.filter((r) => r.job === "reassess" && r.end !== "blocked")];
   if (asked.some((r) => r.sha === head)) return null;
   // 期限切れ・起動の失敗で出し直した直しは数えない（直しを終えた回だけを数える）
-  const counted = fixes.filter((r) => r.end !== "expired" && r.end !== "fire-failed").length;
+  const counted = fixes.filter((r) => r.end === null || !NOT_WORKED.has(r.end)).length;
   if (counted < MAX_FIXES) return { job: "fix", limit: false };
   if (decided(runs) < MAX_REASSESS) return { job: "reassess", limit: false };
   return { job: "fix", limit: true };
