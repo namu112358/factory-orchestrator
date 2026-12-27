@@ -71,7 +71,7 @@ export class D1Health {
    */
   note(error: unknown): void {
     const failing = error !== null;
-    if (this.failing === null) this.failing = this.row()?.failing === 1;
+    this.failing ??= this.row()?.failing === 1;
     const now = this.host.now();
     const changed = this.failing !== failing;
     if (changed) this.change(error, failing, now);
