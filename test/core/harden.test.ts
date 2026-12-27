@@ -354,13 +354,10 @@ describe("A. Mergify の門を縛る（.mergify.yml）", () => {
       ".mergify.yml",
       ".github/CODEOWNERS",
       ".github/workflows/ci.yml",
-      ".claude/hooks/owner-guard.mjs",
       "docs/jobs/classify.md",
       "src/flow/core/change-class.ts",
-      "src/flow/core/rules.ts",
-      "package.json",
       "scripts/check-change-class.ts",
-      "scripts/check-pr-title.ts",
+      "scripts/release-review.ts",
     ];
     const free = [
       "migrations/0033_repositories.sql",
@@ -369,7 +366,11 @@ describe("A. Mergify の門を縛る（.mergify.yml）", () => {
       "src/director/plan.ts",
       "docs/design/routines.md",
       "x.mergify.yml",
-      "package.json.bak",
+      // 守りを弱めるかが中身で決まるファイルは、区分に任せる
+      "package.json",
+      ".claude/hooks/owner-guard.mjs",
+      ".pullfrog/review.md",
+      "src/flow/core/rules.ts",
       "docs/jobs/implement.md",
     ];
     for (const path of guarded) assert.match(path, pattern, path);
