@@ -248,7 +248,7 @@ describe("Issue のラベル付け", () => {
     expect(await row()).toMatchObject({ result: "written", calls: 1 });
   });
 
-  it("前の 1 日の回数の上限（50 回）を超えても聞く（費用の上限は、キーの側で持つ）", async () => {
+  it("前の 1 日の回数の上限（50 回）を超えても聞く（費用の上限は、Claude Console で持つ）", async () => {
     await env.DB.prepare(
       `INSERT INTO issue_label_runs (repository, issue, result, calls, called_at, updated_at)
        VALUES (?1, 900, 'written', 50, ?2, ?2)`,
@@ -308,7 +308,7 @@ describe("Claude API の答えと誤り", () => {
   it.each([
     OWN_LIMIT,
     "You have reached your specified workspace API usage limits. You will regain access on 2027-01-01.",
-  ])("キーに付けた月の上限の 400 は、受け直さず、月の上限と残す: %s", async (message) => {
+  ])("自分で決めた月の上限の 400 は、受け直さず、月の上限と残す: %s", async (message) => {
     const error = { type: "invalid_request_error", message };
     const w = world({ claude: () => Response.json({ type: "error", error }, { status: 400 }) });
     expect(await run(w)).toEqual(DONE);
