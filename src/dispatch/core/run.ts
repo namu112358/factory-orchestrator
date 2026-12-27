@@ -45,21 +45,21 @@ type DoneExtras = {
   comment_id?: number | undefined;
   pull_request?: PullRequestInput | undefined;
   split?: unknown;
-  leftovers?: string[] | undefined;
 };
 const optionalOf = ({
   prereview,
   comment_id: commentId,
   pull_request: pullRequest,
   split,
-  leftovers,
 }: DoneExtras) => ({
   ...(prereview ? { prereview } : {}),
   ...(commentId === undefined ? {} : { commentId }),
   ...(pullRequest === undefined ? {} : { pullRequest }),
   ...(split === undefined ? {} : { split }),
-  ...(leftovers?.length ? { leftovers } : {}),
 });
+
+const leftoversOf = (leftovers: string[] | undefined): { leftovers?: string[] } =>
+  leftovers?.length ? { leftovers } : {};
 
 /** 見立ての要らない終わり方では読まずに捨てる */
 function assessmentOf(outcome: DoneOutcome, given: unknown): { assessment?: Assessment } {
@@ -103,6 +103,7 @@ const DoneInputSchema = v.pipe(
     run,
     outcome,
     ...optionalOf(rest),
+    ...leftoversOf(rest.leftovers),
     ...assessmentOf(outcome, rest),
   })),
   v.check(
