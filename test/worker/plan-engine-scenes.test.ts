@@ -286,7 +286,7 @@ describe("場面の表（Issue #133）を plan で流す", () => {
     });
     await f.settle();
     expect(await f.planOf(9121)).toMatchObject({ phase: "approve-wait" });
-    expect(f.github.writes.length).toBe(writes);
+    expect(f.github.writes).toHaveLength(writes);
     expect(f.fire.fired).toBe(1);
   });
 
@@ -371,45 +371,6 @@ describe("場面の表（Issue #133）を plan で流す", () => {
     await f.settle();
     expect(await f.planOf(9143)).toMatchObject({ phase: "human-wait", wait: "expired" });
     expect(fires(f, 9143)).toHaveLength(2);
-  });
-
-  it("T1・T2: ステータス（PLAN_WRITE_STATUS=true）。担当者で Todo になっても起動しない。オーケストレーターが書いた後の status_changed では何もしない", async () => {
-    const f = await Factory.create("live");
-    f.extraVars = { PLAN_WRITE_STATUS: "true" };
-    f.github.labels.set(9151, new Set());
-    f.github.statuses.set(9151, { id: 1, name: "Todo", category: "planned" });
-    await poke(f, 9151);
-    await f.settle();
-    expect(await f.planOf(9151)).toMatchObject({ phase: "human-driven" });
-    expect(f.github.writes).toEqual([]);
-
-    await start(f, 9152);
-    expect(f.github.statuses.get(9152)).toMatchObject({ name: "In progress" });
-    expect(await rows("SELECT name, result FROM status_writes WHERE issue = 9152")).toEqual([
-      { name: "Todo", result: "written" },
-      { name: "In progress", result: "written" },
-    ]);
-    const writes = f.github.writes.length;
-    await f.webhook({
-      event: "issues",
-      payload: {
-        action: "status_changed",
-        issue: { number: 9152, labels: [] },
-        sender: { login: "someone" },
-      },
-    });
-    await f.settle();
-    expect(f.github.writes.length).toBe(writes);
-  });
-
-  it("ステータスは、PLAN_WRITE_STATUS が無ければ書かない（することには残す）", async () => {
-    const f = await Factory.create("live");
-    await start(f, 9153);
-    expect(f.github.writes.filter((w) => w.method === "PATCH")).toEqual([]);
-    const [row] = await rows<{ actions: string }>(
-      "SELECT actions FROM plan_shadow WHERE issue = 9153 AND engine = 'plan' ORDER BY at DESC LIMIT 1",
-    );
-    expect(JSON.parse(row.actions).some((a: { type: string }) => a.type === "status")).toBe(true);
   });
 });
 

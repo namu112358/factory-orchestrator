@@ -58,7 +58,6 @@ import {
   ownerOf,
   type PlanView,
   queueStatsOf,
-  readsInHourOf,
   sessionRunOf,
   viewsOf,
   waitingNowOf,
@@ -219,11 +218,6 @@ export class PlanEngine {
         .exec<{ calls: number }>("SELECT calls FROM plan_reads WHERE hour = ?", hour)
         .toArray()[0]?.calls ?? 0
     );
-  }
-
-  /** 盤面が読む */
-  readsInHour(now: number): { calls: number; limit: number } {
-    return readsInHourOf(this.sql, now, this.settings().readsPerHour);
   }
 
   private countReads(now: number, calls: number): void {

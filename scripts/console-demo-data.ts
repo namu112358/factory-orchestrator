@@ -6,14 +6,14 @@ const DAY = 24 * 60 * 60 * 1000;
 /** 変更の前と後の画面を見比べたときに、時刻の違いが混ざらないように固定する */
 const AT = Date.UTC(2026, 11, 1, 1, 0);
 
+/** 本体の Worker の代わり。過去の Issue での試しを、作り物の結果で終える */
+export const DEMO_WORKER = "https://worker.demo.example";
 export const DEMO_TEAM = "https://demo.cloudflareaccess.com";
 /** Worker は `<ここ>/login/oauth/…` を GitHub として使う。人のブラウザは、見本のサーバーがそのまま送り返す */
 export const DEMO_GITHUB = "/demo-github";
 const REPOSITORIES = ["acme/app", "acme/website", "acme/legacy"];
 /** 左上の切り替えから、もう 1 つの App でログインして足すアカウント */
 export const DEMO_SECOND = "demo-second";
-
-const DEMO_WORKER = "https://demo.example";
 
 export type Row = readonly [sql: string, ...values: (string | number | null)[]];
 
@@ -29,9 +29,9 @@ const port = (repository: string, kind: string, tail: string, keyId: string): Ro
 ];
 
 const labelRun = (issue: number, result: string, labels: string): Row => [
-  `INSERT INTO issue_label_runs (repository, issue, result, labels, added, model, calls, input_tokens,
-     output_tokens, updated_at)
-   VALUES ('acme/app', ?, ?, ?, ?, 'demo-model', 1, 1200, 80, ?)`,
+  `INSERT INTO issue_label_runs (repository, issue, result, labels, added, model, key_tail, calls,
+     input_tokens, output_tokens, updated_at)
+   VALUES ('acme/app', ?, ?, ?, ?, 'demo-model', 'GH78', 1, 1200, 80, ?)`,
   issue,
   result,
   labels,
@@ -47,6 +47,18 @@ const opinion = (issue: number, result: string, seen: [string, string, string]):
   result,
   ...seen,
   AT + issue * 60_000,
+];
+
+const claudeKey = (keyId: string, rank: number, tail: string, failed: boolean): Row => [
+  `INSERT INTO claude_keys (account, rank, key_id, wrapped_key, iv, ciphertext, key_tail, updated_at,
+     updated_by, used_at, failure, failed_status, failed_at, rest_until)
+   VALUES ('acme', ?, ?, 'demo', 'demo', 'demo', ?, ?, 'demo-user', ?, ?, ?, ?, ?)`,
+  rank,
+  keyId,
+  tail,
+  AT,
+  failed ? AT : AT + DAY,
+  ...(failed ? ["billing", 402, AT + DAY, AT + DAY + 60 * 60_000] : [null, null, null, null]),
 ];
 
 const instructions = (text: string, day: number): Row => [
@@ -196,6 +208,8 @@ export const demoRows = (key: { keyId: string; publicJwk: string }, now: number)
     "決済に触る Issue は、文書だけの変更でも risk:severe にする。\n問い合わせから作った Issue は priority:p1 にする。",
     1,
   ),
+  claudeKey(key.keyId, 0, "EF56", true),
+  claudeKey(key.keyId, 1, "GH78", false),
   labelRun(12, "written", "risk:low,effort:s"),
   labelRun(13, "recorded", "risk:high,effort:l"),
   opinion(12, "raised", [
@@ -207,6 +221,32 @@ export const demoRows = (key: { keyId: string; publicJwk: string }, now: number)
     "risk:moderate,effort:medium,priority:p2",
     "",
     "risk:moderate,effort:medium,priority:p2",
+  ]),
+];
+
+const trialAnswer = (issue: number, current: string, ...chosen: (string | null)[]) => ({
+  issue,
+  title: `見本の Issue ${issue}`,
+  current,
+  chosen,
+});
+
+export const demoTrial = (): Row => [
+  "UPDATE label_trials SET result = 'done', answers = ? WHERE result = 'queued'",
+  JSON.stringify([
+    trialAnswer(
+      21,
+      "risk:moderate,effort:medium,priority:p2",
+      "risk:severe,effort:medium,priority:p2",
+      "risk:severe,effort:medium,priority:p2",
+    ),
+    trialAnswer(
+      20,
+      "risk:minor,effort:low,priority:p3",
+      "risk:minor,effort:low,priority:p3",
+      "risk:minor,effort:medium,priority:p3",
+    ),
+    trialAnswer(18, "risk:minor,effort:low,priority:p2", "risk:minor,effort:low,priority:p2", null),
   ]),
 ];
 

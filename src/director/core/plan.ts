@@ -52,15 +52,7 @@ import type { Observed, ObservedPull } from "../../github/core/observe.ts";
 import { waitOfEnd } from "./end-wait.ts";
 import { initialState, selectToStart } from "./gate.ts";
 import { handover } from "./handover.ts";
-import {
-  DEFAULT_STATUS_NAMES,
-  LABEL_SINK,
-  type Sink,
-  type Stake,
-  type StatusNames,
-  type Write,
-  writesOf,
-} from "./label-of.ts";
+import { LABEL_SINK, type Sink, type Stake, type Write, writesOf } from "./label-of.ts";
 import { autoPick, blockedStart, excludedStart, linkedPlan, nextWork } from "./next-work.ts";
 import { failed, halted, headChanged, passed, noLongerPassing } from "./pull-state.ts";
 import { fixNext, makesPull } from "./reassess.ts";
@@ -224,7 +216,6 @@ export type Plan = {
 export type PlanOptions = {
   room?: boolean;
   sink?: Sink;
-  statusNames?: StatusNames;
   adding?: readonly string[];
   /** 合図の無い Issue も自動のリファインメントで拾うか（PLAN_AUTO_REFINE）。切なら、拾った待ちも、起動する前なら外れる */
   autoRefine?: boolean;
@@ -687,14 +678,7 @@ export function plan(ledger: Ledger, obs: Observed, now: number, options: PlanOp
     actions.push({ type: "tell", issue: obs.issue, missing: missingOf(labelFlags(seen.labels)) });
   }
   const wait = d.wait === null ? null : WAIT_KIND[d.wait];
-  actions.push(
-    ...writesOf(
-      { phase: d.writePhase, wait, mode: null, stake: d.stake },
-      obs,
-      sink,
-      options.statusNames ?? DEFAULT_STATUS_NAMES,
-    ),
-  );
+  actions.push(...writesOf({ phase: d.writePhase, wait, mode: null, stake: d.stake }, obs, sink));
   const { phase, job, nextAt } = d;
   const auto = d.auto === true;
   const queued = { rank: queueRank(seen.labels, auto), lane: refineLaneOf(seen.labels), auto };

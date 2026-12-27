@@ -113,7 +113,6 @@ function applyAction(
     case "field":
     case "labels":
     case "ready":
-    case "status":
     case "stop-run": {
       break;
     }
@@ -415,7 +414,6 @@ export type Planned = Plan & { autoSkip: AutoSkip | null; linkedHold: number | n
 export type PlanVars = {
   PLAN_COALESCE_MS?: string;
   PLAN_READS_PER_HOUR?: string;
-  PLAN_WRITE_STATUS?: string;
   PLAN_CONFLICT_RECHECK_MS?: string;
   PLAN_AUTO_REFINE?: string;
   PLAN_AUTO_PICK_PER_DAY?: string;
@@ -433,7 +431,6 @@ export type PlanVars = {
 export type PlanSettings = {
   coalesceMs: number;
   readsPerHour: number;
-  writeStatus: boolean;
   conflictRecheckMs: number;
   autoRefine: boolean;
   autoPickPerDay: number | null;
@@ -458,7 +455,6 @@ export function planSettings(vars: PlanVars): PlanSettings {
   return {
     coalesceMs: nonNegative(vars.PLAN_COALESCE_MS, DEFAULT_COALESCE_MS),
     readsPerHour: Math.max(1, nonNegative(vars.PLAN_READS_PER_HOUR, DEFAULT_READS_PER_HOUR)),
-    writeStatus: vars.PLAN_WRITE_STATUS === "true",
     conflictRecheckMs: Math.max(
       1_000,
       nonNegative(vars.PLAN_CONFLICT_RECHECK_MS, DEFAULT_CONFLICT_RECHECK_MS),

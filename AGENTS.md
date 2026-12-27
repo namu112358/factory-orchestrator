@@ -84,7 +84,7 @@ CI（`.github/workflows/ci.yml` の `check`）が、PR ごとに同じ 4 つを�
 | `test/console/`・`test/built/`                                                            | 管理画面の画面のテスト（jsdom）と、組み立てた Worker のテスト（CSP・静的なファイル）                                                                      |
 | `test/worker/`                                                                            | Worker のテスト（Vitest。`support/` は偽の `/fire`・偽の GitHub・壊す試験の台）                                                                           |
 | `docs/design/`                                                                            | 決めた理由                                                                                                                                                |
-| `docs/runbooks/`                                                                          | 人の手順（配り・live と影・リポジトリを足す・Worker を寄せる・Webhook を App に寄せる・アカウントを移す・Slack・Axiom・Fallow・ダッシュボード・管理画面） |
+| `docs/runbooks/`                                                                          | 人の手順（配り・live と影・リポジトリを足す・Worker を寄せる・Webhook を App に寄せる・アカウントを移す・Slack・Axiom・Fallow・Issue との結び・管理画面） |
 | `docs/results/`                                                                           | 試しの記録                                                                                                                                                |
 | `docs/routine/prompt.md`                                                                  | Routine に貼る指示文                                                                                                                                      |
 | `docs/jobs/`                                                                              | Routine の仕事ごとの手順（指示文がこのパスを読むので動かさない。仕事を足すときはここ）                                                                    |
@@ -95,7 +95,7 @@ CI（`.github/workflows/ci.yml` の `check`）が、PR ごとに同じ 4 つを�
 | `.pullfrog/review.md`                                                                     | Pullfrog のレビューの基準                                                                                                                                 |
 | `.claude/agents/`                                                                         | push の前のレビュー役の定義（基準は `.pullfrog/review.md`）                                                                                               |
 | `.claude/skills/`                                                                         | エージェントの skill（`gh skill install` で入れたもの。手で直さず、`gh skill update` で上げる）                                                           |
-| `.claude-plugin/marketplace.json`・`.claude/hooks/factory-pull/`                          | どのリポジトリでも bot の名前で PR を作るプラグインと、その配布元の定義（`docs/runbooks/setup.md`）                                                       |
+| `.claude-plugin/marketplace.json`・`.claude/hooks/factory-pull/`                          | 台帳のリポジトリで bot の名前で PR を作るプラグインと、その配布元の定義（`docs/runbooks/setup.md`）                                                       |
 | `.dependency-cruiser.cjs`                                                                 | モジュールの向きの規則（向きの表・外へ見せる殻・core の純粋さ・director は contract.ts だけ・循環・孤立）と、型だけの名指しの例外                         |
 
 ## 決まり

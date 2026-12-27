@@ -2,16 +2,13 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import {
-  DEFAULT_STATUS_NAMES,
   LABEL_SINK,
   labelDiff,
   labelOf,
   type Sink,
-  statusOf,
   writesOf,
 } from "../../src/director/core/label-of.ts";
 import { LABELS } from "../../src/flow/core/labels.ts";
-import { PHASES } from "../../src/flow/core/types.ts";
 import {
   authorToAsk,
   observe,
@@ -373,7 +370,7 @@ describe("CI のほかの App のチェック（GATE_CHECKS）", () => {
   });
 });
 
-describe("状態の名前から書くもの（labelOf・statusOf）", () => {
+describe("状態の名前から書くもの（labelOf）", () => {
   it("自動で付けるラベル（state:working・state:needs-*）は 1 つにする。人の入力には触らない（next:refine は受け取ったら、合図は閉じたら外す）", () => {
     const set = (label: string | null, also: string[] = []) => ({ kind: "set", label, also });
     assert.deepEqual(labelOf("implement-wait", null), set(null));
@@ -402,31 +399,13 @@ describe("状態の名前から書くもの（labelOf・statusOf）", () => {
     );
   });
 
-  it("ステータス: Backlog・Todo・In progress・In review。人待ち・人が進めている・終わりは書かない", () => {
-    const table = Object.fromEntries(PHASES.map((p) => [p, statusOf(p)?.name ?? null]));
-    assert.deepEqual(table, {
-      "refine-wait": "Backlog",
-      refining: "Backlog",
-      "implement-wait": "Todo",
-      implementing: "In progress",
-      "review-wait": "In review",
-      "approve-wait": "In review",
-      "fix-wait": "In progress",
-      fixing: "In progress",
-      "human-wait": null,
-      "human-driven": null,
-      done: null,
-    });
-    assert.equal(DEFAULT_STATUS_NAMES.planned, "Todo");
-  });
-
   it("人待ちの理由と進め方の書き先は、対応表だけで替えられる（フィールドなら、番のラベルに触らない）", () => {
     const field: Sink = {
       kind: "field",
       wait: { field: "Waiting", values: { answer: "Answer", help: "Help" } },
       mode: { field: "Mode", values: { auto: "Auto", human: "Human" } },
     };
-    const current = { issue: 7, labels: [LABELS.working], status: null, fields: {} };
+    const current = { issue: 7, labels: [LABELS.working], fields: {} };
     assert.deepEqual(writesOf({ phase: "human-wait", wait: "help", mode: null }, current, field), [
       { type: "field", issue: 7, field: "Waiting", value: "Help" },
     ]);
@@ -441,7 +420,6 @@ describe("状態の名前から書くもの（labelOf・statusOf）", () => {
       field,
     );
     assert.deepEqual(out, [
-      { type: "status", issue: 7, name: "Todo", category: "planned" },
       { type: "field", issue: 7, field: "Waiting", value: null },
       { type: "field", issue: 7, field: "Mode", value: "Auto" },
     ]);

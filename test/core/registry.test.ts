@@ -67,9 +67,9 @@ describe("parseSettings（行の設定の JSON）", () => {
 
   it("文字列でない値と、入・切の名前の true・false でない値は読まない", () => {
     const parsed = parseSettings(
-      JSON.stringify({ BASE_BRANCH: 1, PLAN_AUTO_REFINE: "yes", PLAN_WRITE_STATUS: "false" }),
+      JSON.stringify({ BASE_BRANCH: 1, PLAN_AUTO_REFINE: "yes", PLAN_OVERLAP_GATE: "false" }),
     );
-    assert.deepEqual(parsed.settings, { PLAN_WRITE_STATUS: "false" });
+    assert.deepEqual(parsed.settings, { PLAN_OVERLAP_GATE: "false" });
     assert.deepEqual(parsed.ignored, ["BASE_BRANCH", "PLAN_AUTO_REFINE"]);
   });
 

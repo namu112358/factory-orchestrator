@@ -227,11 +227,11 @@ describe("renderConfig", () => {
     const r = renderConfig(base(), {
       ...FULL,
       WORKER_VAR_WIP_LIMIT_TOTAL: "3",
-      WORKER_VAR_PLAN_WRITE_STATUS: "true",
+      WORKER_VAR_PLAN_AUTO_REFINE: "true",
     });
     assert.ok(r.ok);
     assert.equal(r.config.vars["WIP_LIMIT_TOTAL"], "3");
-    assert.equal(r.config.vars["PLAN_WRITE_STATUS"], "true");
+    assert.equal(r.config.vars["PLAN_AUTO_REFINE"], "true");
     assert.ok(r.names.vars.includes("WIP_LIMIT_TOTAL"));
   });
 
@@ -296,11 +296,11 @@ describe("renderConfig", () => {
 
   it("入・切は true・false だけ（1 や yes は止める）", () => {
     for (const v of ["1", "yes", "TRUE"]) {
-      assert.deepEqual(errorsOf({ ...FULL, WORKER_VAR_PLAN_WRITE_STATUS: v }), [
-        "WORKER_VAR_PLAN_WRITE_STATUS の形が違う（true か false にする）",
+      assert.deepEqual(errorsOf({ ...FULL, WORKER_VAR_PLAN_AUTO_REFINE: v }), [
+        "WORKER_VAR_PLAN_AUTO_REFINE の形が違う（true か false にする）",
       ]);
     }
-    assert.ok(renderConfig(base(), { ...FULL, WORKER_VAR_PLAN_WRITE_STATUS: "false" }).ok);
+    assert.ok(renderConfig(base(), { ...FULL, WORKER_VAR_PLAN_AUTO_REFINE: "false" }).ok);
   });
 
   it("人ごとの口は ROUTINE_FIRE_PORTS_BY_LOGIN から、人ごとの秘密の値に分ける", () => {
