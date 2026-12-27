@@ -231,6 +231,22 @@ describe("行数の入力", () => {
     assert.throws(() => rowsOfWranglerCounts('[{"results":[{"name":"a;b","n":1}]}]'), /表の名前/u);
   });
 
+  it("wrangler の出力は、JSON の前の文を飛ばし、文ごとの結果をつなぐ。JSON・results が無ければ落とす", () => {
+    const out = `wrangler の知らせ\n${JSON.stringify([
+      { results: [{ name: "a", n: 1 }], success: true },
+      { results: [{ name: "b", n: 2 }], success: true },
+    ])}`;
+    assert.deepEqual(
+      [...rowsOfWranglerCounts(out)],
+      [
+        ["a", 1],
+        ["b", 2],
+      ],
+    );
+    assert.throws(() => rowsOfWranglerCounts("error"), /JSON/u);
+    assert.throws(() => rowsOfWranglerCounts("[{}]"), /results/u);
+  });
+
   it("--rows の 表=行数 を読む", () => {
     assert.deepEqual(parseRowsArg("Runs=1234"), ["runs", 1234]);
     assert.throws(() => parseRowsArg("runs"), /表=行数/u);
