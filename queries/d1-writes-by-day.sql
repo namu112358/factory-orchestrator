@@ -12,10 +12,11 @@
 --   writes      rows ×（1 + indexes）。索引を含めて書いた行の見積もり
 --
 -- 前提:
---   1. 行を入れた日は、行の時刻の列で決める（受けた時刻・記録の時刻。表ごとに下の inserted に書いた列）。check_results・reviews は
---      GitHub の時刻（終わった・出した時刻）、runs は依頼の時刻、sessions は最初の記録の時刻なので、入れた日とずれることがある。
+--   1. 行を入れた日は、行の時刻の列で決める（受けた時刻・記録の時刻。表ごとに下の inserted に書いた列）。check_results・reviews・
+--      findings は GitHub や SonarQube Cloud の時刻（終わった・出した・付いた時刻）、runs は依頼の時刻、sessions は最初の記録の時刻なので、入れた日とずれることがある。
 --   2. 行を書き換えた分（UPDATE・ON CONFLICT DO UPDATE。runs・pull_requests・sessions の書き直し・受け箱の渡せた印など）は入らない。
 --      消した行（削除・作り直した表の前の行）も入らない。本当の数は Cloudflare のダッシュボードの D1 の Metrics（Rows written）で見る。
+--      時刻の列が無い表（finding_reads）も入らない。
 --   3. 索引は、今ある索引で数える（消す前の日の分も、今の索引の数を掛ける）。条件付きの索引（WHERE の付いたもの）も、全部の行に
 --      書いたとみなす（多めに出る）。
 --   4. 表を全部読む（行の多い表は読む行が多い）。1 日に何度も流さない。今日の分だけなら GET /state の d1Writes が軽い。
@@ -107,6 +108,9 @@ counts(doc) AS (
     'reviews', (SELECT json_group_object(day, n) FROM (
       SELECT date(submitted_at / 1000, 'unixepoch') AS day, COUNT(*) AS n FROM reviews, since
       WHERE submitted_at >= since.t GROUP BY day)),
+    'findings', (SELECT json_group_object(day, n) FROM (
+      SELECT date(at / 1000, 'unixepoch') AS day, COUNT(*) AS n FROM findings, since
+      WHERE at >= since.t GROUP BY day)),
     'pr_revisions', (SELECT json_group_object(day, n) FROM (
       SELECT date(first_seen_at / 1000, 'unixepoch') AS day, COUNT(*) AS n FROM pr_revisions, since
       WHERE first_seen_at >= since.t GROUP BY day)),
