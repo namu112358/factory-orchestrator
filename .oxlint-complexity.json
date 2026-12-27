@@ -34,17 +34,6 @@
       }
     },
     {
-      "files": ["src/github/core/github.ts"],
-      "rules": {
-        "complexity": [
-          "error",
-          {
-            "max": 19
-          }
-        ]
-      }
-    },
-    {
       "files": ["test/core/mergify.ts"],
       "rules": {
         "complexity": [
