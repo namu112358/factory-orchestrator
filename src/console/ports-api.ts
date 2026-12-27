@@ -231,7 +231,7 @@ export async function removePort(
   const me = who.login.toLowerCase();
   const target = (input.login ?? me).toLowerCase();
   if (target !== me && !isAdmin(env.CONSOLE_ADMINS, me)) {
-    return refuse(403, "ほかの人の起動先は消せません");
+    return refuse(403, "ほかの人の起動用 API は消せません");
   }
   // 自分の口は、見られなくなったリポジトリのものでも消せる（自分のトークンを片付けられるようにする）
   const done = await env.DB.prepare(

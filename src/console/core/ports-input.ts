@@ -56,7 +56,7 @@ export function parseRegister(
   hosts: readonly string[],
 ): RegisterInput | { problem: string } {
   const read = v.safeParse(registerSchema, body);
-  if (!read.success) return { problem: "起動先の中身の形が合いません" };
+  if (!read.success) return { problem: "起動用 API の中身の形が合いません" };
   if (!isFireUrl(read.output.url, hosts)) {
     return { problem: "起動の URL は、https で、許したホストのものだけです" };
   }
@@ -65,7 +65,7 @@ export function parseRegister(
 
 export function parseRemove(body: unknown): RemoveInput | { problem: string } {
   const read = v.safeParse(removeSchema, body);
-  return read.success ? read.output : { problem: "起動先の場所の形が合いません" };
+  return read.success ? read.output : { problem: "起動用 API の場所の形が合いません" };
 }
 
 /** 管理する人（コンマ区切りのログイン名）。小文字で比べる */

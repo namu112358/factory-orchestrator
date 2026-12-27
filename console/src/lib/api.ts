@@ -32,7 +32,7 @@ const portSchema = v.object({
 });
 export type Port = v.InferOutput<typeof portSchema>;
 
-/** 人が直すまで起動できない起動先。起動の上限と一時の失敗は、本体の Worker がやり直すので入れない */
+/** 人が直すまで起動できない起動用 API。起動の上限と一時の失敗は、本体の Worker がやり直すので入れない */
 export const needsCare = ({ current, last }: Port): boolean => !current || last?.result === "fatal";
 
 const portsSchema = v.object({
@@ -58,7 +58,7 @@ export type Tool = v.InferOutput<typeof toolSchema>;
 const repositorySchema = v.object({
   repository: v.string(),
   mode,
-  /** 全員が登録した、今の鍵で開ける起動先の数（自分のほかの人の分は、管理する人にしか中身が見えない） */
+  /** 全員が登録した、今の鍵で開ける起動用 API の数（自分のほかの人の分は、管理する人にしか中身が見えない） */
   ports: v.number(),
   tools: v.array(toolSchema),
   warnings: v.array(v.string()),
@@ -129,6 +129,12 @@ const labelWriteSchema = v.object({
   mode,
   /** 台帳に設定が無ければ null（本体の Worker の環境の値で決まる） */
   write: v.nullable(v.boolean()),
+  pullfrog: v.object({
+    /** false は「入っていない」でなく、分からない */
+    found: v.boolean(),
+    /** 直近の Issue に、最後にラベルを付けた時刻 */
+    labeled_at: v.nullable(v.number()),
+  }),
   changed_by: v.nullable(v.string()),
   changed_at: v.nullable(v.number()),
 });

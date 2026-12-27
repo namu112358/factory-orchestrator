@@ -1,14 +1,14 @@
 import type { Mode } from "./api.ts";
 
 export const MODE_WORDS: Record<Mode, string> = {
-  shadow: "見るだけ",
+  shadow: "shadow モード",
   live: "動かす",
   paused: "止める",
 };
 
 /** 今の動かし方 */
 export const MODE_NOW: Record<Mode, string> = {
-  shadow: "見るだけ",
+  shadow: "shadow モード",
   live: "動いています",
   paused: "止めています",
 };

@@ -116,10 +116,10 @@ describe("今の状況", () => {
         .on(STATUS, answer({ mode }))
         .on(`GET ${MODES}`, modesAnswer({ repositories: [repository({ mode })] }))
         .on(`PUT ${MODES}`, { ok: true });
-    /** 「リポジトリ」で「見るだけ」にして、「今の状況」に戻る。戻った後の答えは after が返す */
+    /** 「リポジトリ」で「shadow モード」にして、「今の状況」に戻る。戻った後の答えは after が返す */
     const switchAndReturn = async (after: () => void) => {
       await userEvent.click(await screen.findByRole("link", { name: "リポジトリ" }));
-      const shadow = await screen.findByRole("button", { name: "見るだけ" });
+      const shadow = await screen.findByRole("button", { name: "shadow モード" });
       after();
       await userEvent.click(shadow);
       await waitFor(() => expect(shadow.getAttribute("aria-pressed")).toBe("true"));
@@ -140,7 +140,7 @@ describe("今の状況", () => {
       await openAt("/status");
       expect(await screen.findByText("止めています")).toBeTruthy();
       await userEvent.click(screen.getByRole("link", { name: "リポジトリ" }));
-      const shadow = await screen.findByRole("button", { name: "見るだけ" });
+      const shadow = await screen.findByRole("button", { name: "shadow モード" });
       api.expireAccess();
       await userEvent.click(shadow);
       await screen.findByText(/に読み込んだ内容です/u);
@@ -153,7 +153,7 @@ describe("今の状況", () => {
       apiIn("paused").hang(STATUS);
       await openAt("/status");
       await switchAndReturn(() => apiIn("shadow"));
-      expect(await screen.findByText("見るだけ")).toBeTruthy();
+      expect(await screen.findByText("shadow モード")).toBeTruthy();
     });
   });
 

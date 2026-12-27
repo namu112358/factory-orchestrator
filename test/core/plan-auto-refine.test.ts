@@ -67,26 +67,26 @@ describe("自動のリファインメント（next:refine の札なしに拾う�
     }
   });
 
-  it("枠が 1 つなら、人が頼んだもの（優先度なし）を、自動で拾ったもの（緊急）より先に起動する", () => {
+  it("枠が 1 つなら、人が頼んだもの（優先度なし）を、自動で拾ったものより先に起動する。人だけが付ける priority:p0 は、自動で拾ったものでも先", () => {
     const asked = 8;
-    const plans = planAll(
-      [
-        { ledger: ledger(), observed: observed({ labels: ["priority:p0", "risk:minor"] }) },
-        {
-          ledger: { ...ledger(), issue: asked },
-          observed: observed({ issue: asked, labels: [LABELS.refine] }),
-        },
-      ],
-      NOW,
-      undefined,
-      { perOwner: 1, total: null },
-      { autoRefine: true },
-    );
-    assert.deepEqual(
-      plans.filter((p) => fires(p).length > 0).map((p) => p.issue),
-      [asked],
-    );
-    assert.equal(plans.find((p) => p.issue === ISSUE)?.job, "refine");
+    const started = (priority: string) =>
+      planAll(
+        [
+          { ledger: ledger(), observed: observed({ labels: [priority, "risk:minor"] }) },
+          {
+            ledger: { ...ledger(), issue: asked },
+            observed: observed({ issue: asked, labels: [LABELS.refine] }),
+          },
+        ],
+        NOW,
+        undefined,
+        { perOwner: 1, total: null },
+        { autoRefine: true },
+      )
+        .filter((p) => fires(p).length > 0)
+        .map((p) => [p.issue, p.job]);
+    assert.deepEqual(started("priority:p1"), [[asked, "refine"]]);
+    assert.deepEqual(started("priority:p0"), [[ISSUE, "refine"]]);
   });
 });
 

@@ -307,6 +307,11 @@ export const demoRows = (key: { keyId: string; publicJwk: string }, now: number)
   snapshot(now),
   ...results(now),
   ...dashboard(now),
+  [
+    `INSERT INTO github_events (delivery_id, event, action, issue, label, sender, received_at, repository)
+     VALUES ('demo-label', 'issues', 'labeled', 21, 'risk:low', 'pullfrog[bot]', ?, 'acme/app')`,
+    AT,
+  ],
   labelRun(12, "written", "risk:low,effort:s"),
   labelRun(13, "recorded", "risk:high,effort:l"),
 ];

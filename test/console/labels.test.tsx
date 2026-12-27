@@ -18,6 +18,7 @@ const writes = (over: Record<string, unknown> = {}, admin = true) => ({
       repository: "Acme/app",
       mode: "live",
       write: null,
+      pullfrog: { found: false, labeled_at: null },
       changed_by: null,
       changed_at: null,
       ...over,
@@ -76,12 +77,12 @@ describe("ラベル付け", () => {
     await openAt("/labels");
     expect(await screen.findByText("止めています")).toBeTruthy();
     await userEvent.click(screen.getByRole("link", { name: "リポジトリ" }));
-    const shadow = await screen.findByRole("button", { name: "見るだけ" });
+    const shadow = await screen.findByRole("button", { name: "shadow モード" });
     apiIn("shadow");
     await userEvent.click(shadow);
     await waitFor(() => expect(shadow.getAttribute("aria-pressed")).toBe("true"));
     await userEvent.click(screen.getByRole("link", { name: "ラベル付け" }));
-    expect(await screen.findByText("見るだけ")).toBeTruthy();
+    expect(await screen.findByText("shadow モード")).toBeTruthy();
     expect(screen.queryByText("止めています")).toBeNull();
   });
 
@@ -172,6 +173,65 @@ describe("ラベルを付けるかの切り替え", () => {
         [LABELS, { repository: "Acme/app", write: false }],
       ]),
     );
+  });
+
+  it("Pullfrog が入っていれば、付けるときに、先に Pullfrog を切る案内を読ませる。やめれば何も送らない", async () => {
+    const pullfrog = { found: true, labeled_at: 1_800_000_000_000 };
+    const api = labelsApi()
+      .on(`GET ${CLAUDE}`, claude())
+      .on(`GET ${LABELS}`, writes({ pullfrog }))
+      .on(`PUT ${LABELS}`, { changed: true });
+    await openAt("/labels");
+    expect(await screen.findByText("Pullfrog: 導入されています")).toBeTruthy();
+    expect(screen.getByText(/最後に Issue にラベルを付けた/u)).toBeTruthy();
+    await userEvent.click(await button("GitHub に付ける"));
+    const dialog = await screen.findByRole("alertdialog");
+    expect(dialog.textContent).toMatch(/Label issues.*Pullfrog が入っています.*2 つ付く/u);
+    expect(dialog.textContent).toContain("label.enabled false --repo Acme/app");
+    await userEvent.click(within(dialog).getByRole("button", { name: "やめる" }));
+    expect(api.sent).toEqual([]);
+
+    await userEvent.click(await button("GitHub に付ける"));
+    api.on(`GET ${LABELS}`, writes({ pullfrog, write: true, changed_at: pullfrog.labeled_at }));
+    await userEvent.click(await button("切ったので、GitHub に付ける"));
+    await waitFor(() => expect(api.sent.at(-1)?.body).toMatchObject({ write: true }));
+    await waitFor(async () =>
+      expect((await button("GitHub に付ける")).getAttribute("aria-pressed")).toBe("true"),
+    );
+    expect(screen.queryByText(/にした後も/u)).toBeNull();
+  });
+
+  it("切り替えた後に Pullfrog が付けていれば、切るように出す", async () => {
+    const pullfrog = { found: true, labeled_at: 1_800_000_000_001 };
+    labelsApi()
+      .on(`GET ${CLAUDE}`, claude())
+      .on(`GET ${LABELS}`, writes({ pullfrog, write: true, changed_at: 1_800_000_000_000 }));
+    await openAt("/labels");
+    expect(await screen.findByText(/にした後も、Pullfrog がラベルを付けています/u)).toBeTruthy();
+  });
+
+  it("前の切り替えの後に Pullfrog が付けていても、切り替えた直後は「した後も」と出さない", async () => {
+    const pullfrog = { found: true, labeled_at: 1_800_000_000_001 };
+    const api = labelsApi()
+      .on(`GET ${CLAUDE}`, claude())
+      .on(`GET ${LABELS}`, writes({ pullfrog, write: false, changed_at: 1_800_000_000_000 }))
+      .on(`PUT ${LABELS}`, { changed: true });
+    await openAt("/labels");
+    await userEvent.click(await button("GitHub に付ける"));
+    api.hang(`GET ${LABELS}`);
+    await userEvent.click(await button("切ったので、GitHub に付ける"));
+    await waitFor(async () =>
+      expect((await button("GitHub に付ける")).getAttribute("aria-pressed")).toBe("true"),
+    );
+    expect(screen.queryByText(/にした後も/u)).toBeNull();
+  });
+
+  it("Pullfrog の跡が無ければ、入っていないとは言わず、分からないと出す", async () => {
+    labelsApi().on(`GET ${CLAUDE}`, claude());
+    await openAt("/labels");
+    expect(await screen.findByText(/^Pullfrog: 分かりません/u)).toBeTruthy();
+    await userEvent.click(await button("GitHub に付ける"));
+    expect((await screen.findByRole("alertdialog")).textContent).toContain("分かりません");
   });
 
   it.each(["遅い", "失敗した"])("切り替えの後の読み直しが%sときも、すぐ戻せる", async (how) => {

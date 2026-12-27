@@ -1,6 +1,7 @@
 /** リファインメントの 2 つの列と、自動で拾う 1 日の上限（docs/design/routines.md・director.md。Issue #613） */
 import type { Limits } from "../dispatch/core/ports.ts";
 import { refineLimitsOf } from "../dispatch/ports.ts";
+import { urgentRank } from "../flow/core/triage.ts";
 import type { Job, RefineLane, Turn } from "../flow/core/types.ts";
 import { nextAutoPickDayAt } from "./core/auto-pick.ts";
 import { selectToStart } from "./core/gate.ts";
@@ -49,16 +50,15 @@ export function laneKept(head: IssueRow, p: Plan, turn: Turn): RefineLane {
   return (running ? head.refine_lane : null) ?? p.lane;
 }
 
-/** 自動で拾う 1 日の上限に届いていれば、日が替わる時刻（人が頼んだものは数えず、止めない） */
+/** 自動で拾う 1 日の上限に届いていれば、日が替わる時刻（人が頼んだものは数えず、止めない。急がせたものも止めない） */
 export function autoPickHold(
   sql: PlanSql,
-  { auto }: Pick<Plan, "auto">,
+  { auto, rank }: Pick<Plan, "auto" | "rank">,
   limit: number | null,
   now: number,
 ): number | null {
-  return auto && limit !== null && autoPicksToday(sql, now) >= limit
-    ? nextAutoPickDayAt(now)
-    : null;
+  if (!auto || urgentRank(rank)) return null;
+  return limit !== null && autoPicksToday(sql, now) >= limit ? nextAutoPickDayAt(now) : null;
 }
 
 /** 自動で拾ったものを起動したときだけ数える（待ちは数えない） */

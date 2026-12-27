@@ -78,7 +78,7 @@ export function PortRow({ account, port }: Readonly<{ account: string; port: Por
           variant="ghost"
           size="icon"
           className="size-10 text-muted-foreground sm:size-8"
-          aria-label={`${port.login} の起動先（${kind}・${port.slot + 1} 番め）を消す`}
+          aria-label={`${port.login} の起動用 API（${kind}・${port.slot + 1} 番め）を消す`}
           onClick={() => setAsking(true)}
         >
           <Trash2Icon />
@@ -87,8 +87,8 @@ export function PortRow({ account, port }: Readonly<{ account: string; port: Por
       <ErrorNote error={remove.error} />
       {asking && (
         <ConfirmDialog
-          title="起動先を消しますか？"
-          description={`${port.repository} の、${port.login} の起動先（${kind}・${port.slot + 1} 番め）を消します。戻すには、URL とトークンの登録がもう一度要ります。`}
+          title="起動用 API を消しますか？"
+          description={`${port.repository} の、${port.login} の起動用 API（${kind}・${port.slot + 1} 番め）を消します。戻すには、URL とトークンの登録がもう一度要ります。`}
           action="消す"
           destructive
           pending={remove.isPending}

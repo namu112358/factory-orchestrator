@@ -58,9 +58,8 @@ export function RepositoryDetail({ account, view, className, ...props }: Readonl
 function WithoutPort() {
   return (
     <p className="text-sm text-muted-foreground">
-      あなたの起動先がありません。1
-      つでも登録した人は、環境の値の起動先を使わないので、ここでは、あなたの Issue
-      は起動されず、人の番になります。
+      あなたの起動用 API がありません。1 つでも登録した人は、環境の値の起動用 API
+      を使わないので、ここでは、あなたの Issue は起動されず、人の番になります。
     </p>
   );
 }
@@ -70,9 +69,9 @@ type PortListProps = Pick<Props, "account" | "view" | "onRegister">;
 function PortList({ account, view, onRegister }: Readonly<PortListProps>) {
   const { repository, ports } = view;
   return (
-    <section className="grid content-start gap-1.5" aria-label="起動先">
+    <section className="grid content-start gap-1.5" aria-label="起動用 API">
       <h3 className="text-xs text-muted-foreground">
-        起動先{repository !== undefined && `（全員で ${repository.ports} 件）`}
+        起動用 API{repository !== undefined && `（全員で ${repository.ports} 件）`}
       </h3>
       <PortOrder ports={ports} />
       {ports.length > 0 && (
@@ -85,7 +84,7 @@ function PortList({ account, view, onRegister }: Readonly<PortListProps>) {
       {onRegister !== null && (
         <Button variant="outline" className="h-10 w-fit sm:h-8" onClick={onRegister}>
           <PlusIcon />
-          起動先を登録
+          起動用 API を登録
         </Button>
       )}
     </section>

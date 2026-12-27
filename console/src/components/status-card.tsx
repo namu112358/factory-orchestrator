@@ -49,7 +49,7 @@ function Freshness({ status }: Readonly<{ status: RepositoryStatus }>) {
     return (
       <p className="text-muted-foreground">
         {paused
-          ? "止めているので、読み取りません。見るには「リポジトリ」の画面で「見るだけ」か「動かす」にします。"
+          ? "止めているので、読み取りません。見るには「リポジトリ」の画面で「shadow モード」か「動かす」にします。"
           : "まだ読み取っていません。本体の Worker が毎時読み取ります。"}
       </p>
     );
