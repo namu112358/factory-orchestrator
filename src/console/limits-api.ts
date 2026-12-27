@@ -9,7 +9,7 @@ import { parseFacts } from "./core/modes.ts";
 import { isAdmin } from "./core/ports-input.ts";
 import { type ApiAnswer, type PortsEnv, refuse } from "./ports-api.ts";
 import type { Session } from "./session.ts";
-import { MALFORMED, whenReady, writeSetting } from "./settings-store.ts";
+import { CONFLICT, MALFORMED, whenReady, writeSetting } from "./settings-store.ts";
 import { visible } from "./view.ts";
 
 /**
@@ -67,13 +67,14 @@ async function change(
   { asked, now }: { asked: LimitChange; now: number },
 ): Promise<ApiAnswer> {
   const { repository, kind, limit } = asked;
-  const { rows } = await read(env, who, account);
+  const { rows, base } = await read(env, who, account);
   const row = rows.find((r) => r.repository.toLowerCase() === repository.toLowerCase());
   if (row === undefined) return refuse(400, "本体の Worker が見ていないリポジトリです");
-  const { saved, malformed } = limitsOf(row.settings, null);
+  const { limits, saved, malformed } = limitsOf(row.settings, base);
   if (malformed) return MALFORMED;
   const from = saved[kind];
   if (from === limit) return { status: 200, body: { changed: false, limit } };
+  if (limits[kind] !== asked.shown) return CONFLICT;
   const note = env.DB.prepare(
     `INSERT INTO limit_changes (repository, kind, from_limit, to_limit, changed_by, changed_at)
      SELECT ?1, ?2, ?3, ?4, ?5, ?6 WHERE changes() > 0`,

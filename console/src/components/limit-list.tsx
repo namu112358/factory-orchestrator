@@ -60,6 +60,8 @@ export function LimitList({ account, repository }: Props) {
   const { data, error } = useQuery(limitsQuery(account));
   const status = useQuery(statusQuery(account));
   const row = data?.repositories.find((r) => r.repository === repository);
+  // 台帳に行の無いリポジトリには、変える先が無い
+  if (data !== undefined && row === undefined) return null;
   return (
     <section className="grid gap-2" aria-label="同時に進める Issue の数">
       <h3 className="text-xs text-muted-foreground">同時に進める Issue の数（1 人あたり）</h3>
@@ -105,8 +107,9 @@ type WorksProps = Readonly<{
 function Works({ account, row, canChange, total, status }: WorksProps) {
   const [asking, setAsking] = useState<{ work: Work; limit: number } | null>(null);
   const save = useSaveLimit(account, () => setAsking(null));
-  const { repository, limits, changed_at: at, changed_by: by } = row;
-  const send = (work: Work, limit: number) => save.mutate({ repository, kind: work.kind, limit });
+  const { repository, limits } = row;
+  const send = (work: Work, limit: number) =>
+    save.mutate({ repository, kind: work.kind, limit, shown: limits[work.kind] });
   // 減らすのは、確かめずにすぐ効かせる（費用を抑えるのを待たせない）
   const choose = (work: Work, limit: number) => {
     const now = limits[work.kind];
@@ -138,6 +141,25 @@ function Works({ account, row, canChange, total, status }: WorksProps) {
         ))}
       </ul>
       <ErrorNote error={save.error} />
+      <Notes row={row} canChange={canChange} total={total} />
+      {asking !== null && (
+        <ConfirmDialog
+          title={`${asking.work.title}を、同時に ${asking.limit} 件まで進めますか？`}
+          description={`${repository} で、1 人につき ${asking.limit} 件まで AI が同時に動きます（${limits[asking.work.kind] === null ? "今の数は不明" : `今は ${limits[asking.work.kind]} 件まで`}）。同時に動く数が増えると、Claude の使用量と費用が早く増え、使用量の上限に早く届くことがあります。`}
+          action={`${asking.limit} 件にする`}
+          pending={save.isPending}
+          onConfirm={() => send(asking.work, asking.limit)}
+          onClose={() => setAsking(null)}
+        />
+      )}
+    </>
+  );
+}
+
+function Notes({ row, canChange, total }: Pick<WorksProps, "row" | "canChange" | "total">) {
+  const { changed_at: at, changed_by: by } = row;
+  return (
+    <>
       <p className="text-xs text-muted-foreground">
         増やすほど、Claude
         の使用量と費用が早く増えます。減らしても、動いている分は止めず、終わってから減ります。
@@ -149,16 +171,6 @@ function Works({ account, row, canChange, total, status }: WorksProps) {
         <p className="text-xs text-muted-foreground">
           最後に変えた: {formatTime(at)}　{by}
         </p>
-      )}
-      {asking !== null && (
-        <ConfirmDialog
-          title={`${asking.work.title}を、同時に ${asking.limit} 件まで進めますか？`}
-          description={`${repository} で、1 人につき ${asking.limit} 件まで AI が同時に動きます（${limits[asking.work.kind] === null ? "今の数は分かりません" : `今は ${limits[asking.work.kind]} 件まで`}）。同時に動く数が増えると、Claude の使用量と費用が早く増え、使用量の上限に早く届くことがあります。`}
-          action={`${asking.limit} 件にする`}
-          pending={save.isPending}
-          onConfirm={() => send(asking.work, asking.limit)}
-          onClose={() => setAsking(null)}
-        />
       )}
     </>
   );
@@ -190,7 +202,7 @@ function Limit({ title, limit, disabled, onChoose }: LimitProps) {
       >
         {limit === null && (
           <NativeSelectOption value="" disabled>
-            未設定
+            不明
           </NativeSelectOption>
         )}
         {listed.map((n) => (

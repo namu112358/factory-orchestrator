@@ -21,6 +21,8 @@ export const MALFORMED = refuse(
   "台帳の設定（settings）が JSON のオブジェクトでないので、書き足せません",
 );
 
+export const CONFLICT = refuse(409, "ほかの人が設定を変えました。読み直してください");
+
 type Setting = {
   row: { repository: string; settings: string };
   name: string;
@@ -44,7 +46,5 @@ export async function writeSetting(
     ).bind(name, value, now, row.repository, row.settings),
     note,
   ]);
-  return (updated?.meta.changes ?? 0) === 0
-    ? refuse(409, "ほかの人が設定を変えました。読み直してください")
-    : null;
+  return (updated?.meta.changes ?? 0) === 0 ? CONFLICT : null;
 }

@@ -389,7 +389,13 @@ export const saveLabelWrite = (
   body: { repository: string; write: boolean },
 ): Promise<unknown> => request(accountPath(account, "labels"), { method: "PUT", body });
 
-export type LimitRequest = { repository: string; kind: Slot; limit: number };
+/** shown: 選んだときに画面に出ていた、今の数 */
+export type LimitRequest = {
+  repository: string;
+  kind: Slot;
+  limit: number;
+  shown: number | null;
+};
 
 export const saveLimit = (account: string, body: LimitRequest): Promise<unknown> =>
   request(accountPath(account, "limits"), { method: "PUT", body });

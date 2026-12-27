@@ -41,14 +41,21 @@ const changes = async () =>
       "SELECT repository, kind, from_limit, to_limit, changed_by, changed_at FROM limit_changes ORDER BY id",
     ).all()
   ).results;
-const put = (who: Call, limit: unknown, kind = "implement", repository = "acme/app") =>
-  call(LIMITS, { ...who, method: "PUT", body: { repository, kind, limit } });
 const shown = async (who: Call) => (await call(LIMITS, who)).json();
 const limits = (implement: number | null, scope: number | null, priority: number | null) => ({
   implement,
   "refine-scope": scope,
   "refine-priority": priority,
 });
+
+type Listed = { repositories?: { limits: Record<string, number | null> }[] };
+/** 画面と同じく、今出ている数を添えて送る */
+async function put(who: Call, limit: unknown, kind = "implement", over: object = {}) {
+  const now = (await shown(who)) as Listed;
+  const seen = now.repositories?.[0]?.limits[kind] ?? null;
+  const body = { repository: "acme/app", kind, limit, shown: seen, ...over };
+  return call(LIMITS, { ...who, method: "PUT", body });
+}
 
 beforeAll(prepareConsole);
 beforeEach(seed);
@@ -116,7 +123,10 @@ describe("同時に進める数の変更", () => {
       expect((await put(boss, limit)).status, String(limit)).toBe(400);
     }
     expect((await put(boss, 2, "refine")).status, "知らない仕事").toBe(400);
-    expect((await put(boss, 2, "implement", "acme/unknown")).status, "台帳に無い").toBe(400);
+    expect(
+      (await put(boss, 2, "implement", { repository: "acme/unknown" })).status,
+      "台帳に無い",
+    ).toBe(400);
     expect(await settings()).toBe("{}");
     expect(await changes()).toEqual([]);
   });
@@ -137,6 +147,15 @@ describe("同時に進める数の変更", () => {
     } as unknown as D1Database;
     expect((await put({ ...boss, env: consoleEnv({ DB: raced }) }, 2)).status).toBe(409);
     expect(await settings()).toBe('{"BASE_BRANCH":"next"}');
+    expect(await changes()).toEqual([]);
+  });
+
+  it("画面に出ていた数が今の数と違えば、増えることを確かめていないので、書かずに 409 を返す", async () => {
+    await settle('{"WIP_LIMIT_PER_OWNER":"3"}');
+    const boss = await signIn("code-admin");
+    expect((await put(boss, 5, "implement", { shown: 8 })).status).toBe(409);
+    expect((await put(boss, 5, "implement", { shown: undefined })).status).toBe(400);
+    expect(await settings()).toBe('{"WIP_LIMIT_PER_OWNER":"3"}');
     expect(await changes()).toEqual([]);
   });
 

@@ -91,7 +91,7 @@ describe("同時に進める Issue の数", () => {
     await userEvent.click(await screen.findByRole("button", { name: "5 件にする" }));
     await waitFor(async () => expect((await choice()).value).toBe("5"));
     expect(fake.sent).toMatchObject([
-      { path: LIMITS, body: { repository: "Acme/app", kind: "implement", limit: 5 } },
+      { path: LIMITS, body: { repository: "Acme/app", kind: "implement", limit: 5, shown: 3 } },
     ]);
     expect(await screen.findByText(/最後に変えた: .*boss/u)).toBeTruthy();
   });
@@ -106,18 +106,18 @@ describe("同時に進める Issue の数", () => {
     expect((await choice()).value).toBe("3");
   });
 
-  it("今の数が分からないときは、未設定と出し、選ぶと確かめる。10 より多い今の数も、そのまま出す", async () => {
+  it("今の数が分からないときは、不明と出し、選ぶと確かめる。10 より多い今の数も、そのまま出す", async () => {
     const limits = { implement: null, "refine-scope": 15, "refine-priority": 1 };
     api()
       .on(`GET ${LIMITS}`, limitsAnswer({}, { limits }))
       .on(`GET ${STATUS}`, statusAnswer([], null));
     await openAt("/");
     const select = await choice();
-    expect(select.selectedOptions[0]?.textContent).toBe("未設定");
+    expect(select.selectedOptions[0]?.textContent).toBe("不明");
     expect(screen.getByRole("option", { name: "15 件" })).toBeTruthy();
     expect(await screen.findAllByText("今の件数は、まだ分かりません")).toHaveLength(3);
     await userEvent.selectOptions(select, "2");
-    expect((await screen.findByRole("alertdialog")).textContent).toContain("今の数は分かりません");
+    expect((await screen.findByRole("alertdialog")).textContent).toContain("今の数は不明");
   });
 
   it("管理しない人には、今の件数と上限だけを出す。数を読めなくても、起動先と動かし方は使える", async () => {
