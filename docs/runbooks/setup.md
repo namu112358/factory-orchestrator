@@ -165,7 +165,7 @@ Sub issues は、閉じた親の Issue に開いた子が足されたときに�
 
 ## どのリポジトリでも、bot の名前で PR を作る（持ち主の作業・試し）
 
-下の「人と進めるセッションを、自動の回とそろえる」の手順は、このリポジトリの `AGENTS.md` とスクリプトに頼ります。`.claude/hooks/factory-pull/` のプラグインは、同じことを、手順（スキル）と `gh pr create` を止めて案内するフックで、どのリポジトリでもできるようにします。`FACTORY_WORKER_URL` の無い環境では止めません。鍵が合わない・リポジトリが台帳に無いときは、スクリプトが 1 度断られた後の 10 分だけ `gh` を通します。
+下の「人と進めるセッションを、自動の回とそろえる」の手順は、このリポジトリの `AGENTS.md` とスクリプトに頼ります。`.claude/hooks/factory-pull/` のプラグインは、同じことを、手順（スキル）と `gh pr create` を止めて案内するフックで、どのリポジトリでもできるようにします。`FACTORY_WORKER_URL` の無い環境では止めません。鍵が合わない・リポジトリが台帳に無いときは、スクリプトが、フックを通る `gh` の形を答えます。
 
 1. 自分だけで試すなら、`(cd .claude/hooks/factory-pull && zip -r /tmp/factory-pull.zip .)` を流し、上と同じ画面で zip を上げます。
 2. 組織に配るなら、Owner が [Organization settings > Claude Code > Managed settings](https://claude.ai/admin-settings/claude-code) に次を足します（今ある設定に混ぜる）。Team では、組織の全員の手元の端末とクラウドのセッションに効きます（プロジェクトのスレッドに入るかは、配った後に `claude plugin list` で確かめる。入らなければ、1 の zip を Owner が [Plugins & skills](https://claude.ai/admin-settings/skills?tab=inventory) に上げる）。`ref` は、プラグインの入った版のタグにします。main にすると、マージした変更が、試さないまま全員のセッションで動きます。上げるときは、`ref` を書き換えます。`autoUpdate` は、書き換えた版を手元の端末にも入れ直させるためです。

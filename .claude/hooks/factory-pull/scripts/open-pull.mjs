@@ -8,13 +8,13 @@ import { sep } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
 
-import { allowGh, forbidGh } from "./fallback.mjs";
+import { USE_GH_MARK } from "./guard.mjs";
 
 const USAGE = "--title <題> --body-file <一時のディレクトリのファイル> [--base <ブランチ>]";
 const REMOTE = /[/:]([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/u;
 /** gh で作り直しても直らない答え（渡した値の誤り・AI が進めている） */
 const FINAL = new Set([400, 409]);
-/** Bash の時間切れで止められると、gh を通す印を置けないので、先に諦める */
+/** Bash の時間切れで止められると、gh で作る形を案内できないので、先に諦める */
 const TIMEOUT_MS = 20_000;
 const RETRY_WAITS_MS = [3_000, 10_000];
 
@@ -152,7 +152,7 @@ async function ask(args, env, ports) {
 }
 
 /**
- * 頼み、gh で作ってよいかの印を、終わり方に合わせる
+ * 頼み、gh で作ってよいときは、フックを通る形を案内する
  * @param {string[]} args
  * @param {Record<string, string | undefined>} env
  * @param {Ports} ports
@@ -163,12 +163,9 @@ export async function openPull(args, env, ports) {
     code: error instanceof InputError ? STOP : USE_GH,
     text: String(error?.message ?? error),
   }));
-  if (result.code !== USE_GH) {
-    forbidGh(env);
-    return result;
-  }
-  allowGh(env);
-  return { ...result, text: `${result.text}\nbot の名前で作れないので、gh で作り、頼んだ人に伝える` };
+  if (result.code !== USE_GH) return result;
+  const how = `bot の名前で作れないので、頭に ${USE_GH_MARK} を付けた gh（${USE_GH_MARK} gh pr create …）で作り、頼んだ人に伝える`;
+  return { ...result, text: `${result.text}\n${how}` };
 }
 
 if (process.argv[1] && realpathSync(process.argv[1]) === import.meta.filename) {

@@ -7,8 +7,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { text } from "node:stream/consumers";
 
-import { ghAllowed } from "./fallback.mjs";
-
 /**
  * AI の回か（`/claim` の答えを置いてあるか）。回の PR の作り方は指示文が決める。
  * だれでも書ける場所なので、ほかの利用者が置いたファイル・シンボリックリンクは見ない
@@ -19,6 +17,12 @@ function isClaimed(env) {
   const stat = lstatSync(file, { throwIfNoEntry: false });
   return stat !== undefined && stat.isFile() && stat.uid === process.getuid?.();
 }
+
+/**
+ * スクリプトが断られたときに、gh の頭に付けさせる印。ファイルの印にしないのは、書けない・道具の中とフックで場所が違う環境
+ * （Bash のサンドボックス）で、gh まで使えなくなるため
+ */
+export const USE_GH_MARK = "FACTORY_PULL_USE_GH=1";
 /** コマンドの頭。文の中に出てくるだけのものを止めない */
 const START = String.raw`(?:^|[;&|(\n])[ \t]*(?:\w+=\S*\s+)*gh\s+`;
 const PR_CREATE = new RegExp(String.raw`${START}pr\s+(?:create|new)\b`, "u");
@@ -28,7 +32,7 @@ const API_PULLS = new RegExp(
 );
 const READS = /(?:-X|--method)[\s=]*GET\b/iu;
 const WRITES = /(?:-X|--method)[\s=]*POST\b|\s(?:-f|-F|--field|--raw-field|--input)\b/iu;
-
+const MARKED = new RegExp(String.raw`(?:^|[;&|(\n])[ \t]*(?:\w+=\S*\s+)*${USE_GH_MARK}\s`, "u");
 const HEREDOC = /(?<!<)<<-?\s*(?<quote>["']?)(?<end>\w+)\k<quote>/u;
 
 /**
@@ -50,9 +54,9 @@ function withoutHeredocs(command) {
 
 /** @param {any} input */
 export function createsPull(input) {
-  if (input.tool_name !== "Bash") return String(input.tool_name).endsWith("__create_pull_request");
   // 行の継ぎ目をつなぐ
   const command = withoutHeredocs(String(input.tool_input?.command ?? "")).replaceAll("\\\n", " ");
+  if (MARKED.test(command)) return false;
   if (PR_CREATE.test(command)) return true;
   const rest = API_PULLS.exec(command)?.groups?.rest;
   return rest !== undefined && WRITES.test(` ${rest}`) && !READS.test(rest);
@@ -60,22 +64,22 @@ export function createsPull(input) {
 
 /**
  * @param {any} input フックの標準入力の JSON
- * @param {{ env: Record<string, string | undefined>, now: number, claimed: boolean }} place
+ * @param {{ env: Record<string, string | undefined>, claimed: boolean }} place
  * @returns {string | null} 断る理由
  */
-export function refusal(input, { env, now, claimed }) {
+export function refusal(input, { env, claimed }) {
   if (!env.FACTORY_WORKER_URL || claimed) return null;
-  if (!createsPull(input) || ghAllowed(env, now)) return null;
+  if (!createsPull(input)) return null;
   const script = join(import.meta.dirname, "open-pull.mjs");
   return `PR は、オーケストレーターの bot の名前で作る（人の名前で作ると、頼んだ本人がその PR を Approve できなくなる）。push した後に、clone の中で次を流す:
 NODE_USE_ENV_PROXY=1 node "${script}" --title "<題>" --body-file <一時のディレクトリの本文のファイル> [--base <ブランチ>]
-作れない環境なら、スクリプトがそう答え、その後は gh で作れる。`;
+作れない環境なら、スクリプトが、gh で作る形を答える。`;
 }
 
 if (process.argv[1] && realpathSync(process.argv[1]) === import.meta.filename) {
   try {
     const input = JSON.parse(await text(process.stdin));
-    const place = { env: process.env, now: Date.now(), claimed: isClaimed(process.env) };
+    const place = { env: process.env, claimed: isClaimed(process.env) };
     const reason = refusal(input, place);
     if (reason !== null) {
       process.stderr.write(`${reason}\n`);
