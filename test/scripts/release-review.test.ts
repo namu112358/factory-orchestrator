@@ -5,6 +5,7 @@ import { describe, it } from "node:test";
 import {
   classificationOf,
   KINDS,
+  lastTag,
   MARKER,
   pullNumbers,
   reviewComment,
@@ -50,6 +51,10 @@ it("pullNumbers は、題の終わりの番号だけを、重ねずに読む", (
     pullNumbers(["feat: a (#12)\n\nRefs #3", "fix: #5 を直す (#13)", "docs: 番号なし", "b (#12)"]),
     [12, 13],
   );
+});
+
+it("lastTag は、release-please の台帳の版に v を付ける", () => {
+  assert.match(lastTag(), /^v\d+\.\d+\.\d+$/u);
 });
 
 describe("reviewComment", () => {
@@ -107,7 +112,6 @@ describe("writeReview", () => {
           user: { login: "github-actions[bot]" },
         },
       ],
-      "/releases/latest": { tag_name: "v1.0.0" },
       "/compare/v1.0.0...main": {
         commits: [{ sha: "0123456789", commit: { message: "feat: a (#2)" } }],
       },
@@ -130,7 +134,7 @@ describe("writeReview", () => {
 
   it("release-please の版の PR に、コメントを 1 つ書く", async () => {
     const { sent, fetcher } = github({});
-    await writeReview("o/r", "t", fetcher);
+    await writeReview("o/r", "v1.0.0", "t", fetcher);
     assert.deepEqual(
       sent.map((s) => [s.method, s.path]),
       [["POST", "/issues/9/comments"]],
@@ -145,7 +149,7 @@ describe("writeReview", () => {
         { id: 71, body: `${MARKER}\n前`, user: { login: "github-actions[bot]" } },
       ],
     });
-    await writeReview("o/r", "t", fetcher);
+    await writeReview("o/r", "v1.0.0", "t", fetcher);
     assert.deepEqual(
       sent.map((s) => [s.method, s.path]),
       [["PATCH", "/issues/comments/71"]],
@@ -161,7 +165,7 @@ describe("writeReview", () => {
       "/compare/v1.0.0...main?per_page=100&page=2": page(1, "feat: a (#2)"),
       "/compare/v1.0.0...main": undefined,
     });
-    await writeReview("o/r", "t", fetcher);
+    await writeReview("o/r", "v1.0.0", "t", fetcher);
     assert.match(sent[0]!.body, /\| #2 \|/u);
     assert.match(sent[0]!.body, /番号が無い commit が 100 件/u);
     assert.match(sent[0]!.body, /0123456 までの一覧/u);
@@ -169,19 +173,16 @@ describe("writeReview", () => {
 
   it("版の PR が無ければ、何も書かない", async () => {
     const { sent, fetcher } = github({ "/pulls?state=open": [] });
-    await writeReview("o/r", "t", fetcher);
+    await writeReview("o/r", "v1.0.0", "t", fetcher);
     assert.deepEqual(sent, []);
   });
 
-  it("リポジトリの名前と GitHub の答えの値で、送り先の道を変えさせない", async () => {
-    const { sent, fetcher } = github({
-      "/releases/latest": { tag_name: "../../x?y" },
-      "/compare/..%2F..%2Fx%3Fy...main": { commits: [] },
-    });
-    await writeReview("o/r", "t", fetcher);
+  it("リポジトリの名前とタグの値で、送り先の道を変えさせない", async () => {
+    const { sent, fetcher } = github({ "/compare/..%2F..%2Fx%3Fy...main": { commits: [] } });
+    await writeReview("o/r", "../../x?y", "t", fetcher);
     assert.equal(sent.length, 1);
     for (const name of ["o/r/../x", "../r", "o/.."]) {
-      await assert.rejects(writeReview(name, "t", fetcher), /owner\/repo の形/u);
+      await assert.rejects(writeReview(name, "v1.0.0", "t", fetcher), /owner\/repo の形/u);
     }
   });
 
@@ -191,7 +192,7 @@ describe("writeReview", () => {
         commits: [{ sha: "0123456789", commit: { message: "a (#404)" } }],
       },
     });
-    await assert.rejects(writeReview("o/r", "t", fetcher), /HTTP 404/u);
+    await assert.rejects(writeReview("o/r", "v1.0.0", "t", fetcher), /HTTP 404/u);
     assert.deepEqual(sent, []);
   });
 });

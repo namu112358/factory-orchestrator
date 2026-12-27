@@ -6,6 +6,7 @@
  *
  * 版の PR の本文に書かないのは、release-please が本文を毎回作り直すため。
  */
+import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 /** 重い順。docs/jobs/classify.md の表と同じ（一致は test/scripts/release-review.test.ts が確かめる） */
@@ -166,9 +167,19 @@ type Pull = Omit<Merged, "body"> & { body: string | null };
 type VersionPull = { number: number; head: { ref: string }; user: { login: string } };
 type Comment = { id: number; body?: string; user: { login: string } | null };
 
+/** 前の版のタグ。release-please が、版の PR で書き換える */
+export const lastTag = (): string => {
+  const manifest = readFileSync(
+    new URL("../.release-please-manifest.json", import.meta.url),
+    "utf8",
+  );
+  return `v${(JSON.parse(manifest) as { ".": string })["."]}`;
+};
+
 /** 版の PR が開いていなければ何もしない（版を出した直後の push など） */
 export const writeReview = async (
   repository: string,
+  tag: string,
   token: string,
   fetcher: typeof fetch,
 ): Promise<string> => {
@@ -181,7 +192,6 @@ export const writeReview = async (
   );
   if (version === undefined) return "版の PR が無い";
 
-  const { tag_name: tag } = await call<{ tag_name: string }>("releases/latest");
   const commits = await allPages(async (paging) => {
     const found = await call<{ commits: { sha: string; commit: { message: string } }[] }>(
       `compare/${encodeURIComponent(tag)}...main`,
@@ -214,7 +224,7 @@ if (process.argv[1] !== undefined && resolve(process.argv[1]) === import.meta.fi
   try {
     const { GITHUB_REPOSITORY: repository, GH_TOKEN: token } = process.env;
     if (!repository || !token) throw new Error("GITHUB_REPOSITORY と GH_TOKEN が要る");
-    console.log(await writeReview(repository, token, fetch));
+    console.log(await writeReview(repository, lastTag(), token, fetch));
   } catch (error) {
     // 改行を残すと、GitHub の答えの値で、ログに別の行（Actions のコマンド）を作れる
     console.error(String(error).replaceAll(/[\r\n]/gu, " "));
