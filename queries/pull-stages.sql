@@ -9,7 +9,8 @@
 --   total_s      auto は起動を頼んだ時刻から、attended は AI がはじめに動いた時刻から、マージまで（開いている PR は今まで）。秒
 --   *_s          段階ごとの秒。足すと total_s になる。1 つの瞬間は 1 つの段階だけに数え、重なったら上を取る:
 --                queue: マージの列 → plan・build・fix: 本人の AI かコマンド（整える回なら plan、はじめの push の前なら build、
---                後なら fix）→ verify: サブエージェントだけ、または push の前の検査 → ci: check（分けたジョブ check-* も）・Pullfrog・SonarQube Cloud →
+--                後なら fix）→ verify: サブエージェントだけ、または push の前の検査 → ci: check（分けた check-* も）・
+--                Pullfrog・SonarQube Cloud →
 --                wait: どれも動いていない
 --   ai_s         上のうち、AI が答えを作っていた秒
 --   *_usd        段階ごとの費用（米ドル。Claude Code の見積もり）。verify_usd はサブエージェントの全部

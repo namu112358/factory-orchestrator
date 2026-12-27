@@ -1,6 +1,6 @@
 import * as v from "valibot";
 
-import { GATE_CHECKS, REVIEW_WRITERS } from "../../flow/core/rules.ts";
+import { GATE_CHECKS, REVIEW_WRITERS, TITLE_CHECK_NAME } from "../../flow/core/rules.ts";
 import { intAtLeast, record } from "../../flow/core/schema.ts";
 import { autoRefinable } from "../../flow/core/triage.ts";
 import { isQueueCheck, queueExit } from "../../repository/core/merge-queue.ts";
@@ -321,15 +321,20 @@ function reviewOf(runs: CheckRun[], naming: Naming): Check {
 }
 
 /**
- * レビュー役を使わないと、CI だけが Ready の門になる。後から付くチェック（`needs` のあるジョブなど）を待たずに通さないよう、
- * 設定の名前がそろうまでは、通ったものだけでも none と読む
+ * 後から付くチェック（`needs` のあるジョブは、待つジョブが終わるまでチェックが無い。このリポジトリの check もそう）を待たずに
+ * 通さないよう、設定の名前がそろうまでは、通ったものだけでも none と読む。pending にしないのは、衝突した PR では CI が起動せず、
+ * App の門だけが通って名前がそろわないので、衝突を読ませるため（needsConflictRead）。
+ * レビュー役がいるリポジトリでは、題の検査（push と同時に付き、数秒で終わる）が欠けても待たない
  */
 function ciOf(runs: CheckRun[], naming: Naming): Check {
   const ci = combine(
     latest(runs.filter((r) => isCiCheck(r.name, naming) || isGateCheck(r.name, r.app.slug))),
   );
-  if (naming.reviewCheck !== null || ci.state !== "success") return ci;
-  const whole = naming.ciChecks.every((name) => runs.some((r) => r.name === name));
+  if (ci.state !== "success") return ci;
+  const awaited = naming.ciChecks.filter(
+    (name) => naming.reviewCheck === null || name !== TITLE_CHECK_NAME,
+  );
+  const whole = awaited.every((name) => runs.some((r) => r.name === name));
   return whole ? ci : { state: "none", completedAt: null };
 }
 
