@@ -1,39 +1,15 @@
-# 番人（承認・検査そのものか、マージの後すぐ書き込みの権限で動くもの）のパス。AI が作った PR がここに当たると、区分に関わらず、Mergify は
-# 持ち主の Approve を待つ（.mergify.yml。パスの正規表現との一致は test/core/harden.test.ts が確かめる）。持ち主の PR は、持ち主の
-# `@mergifyio queue` を待つ（作者は自分の PR を Approve できない）。AI への手順書・配りの設定・migrations/ は、中身で決まるので区分
-# （docs/jobs/classify.md）に任せる。配りとマイグレーションは人が始める。pnpm-lock.yaml は Socket が見る
+# 番人（PR を止めるかを決める仕組みそのもの）のパス。AI が作った PR がここに当たると、区分に関わらず、Mergify は持ち主の Approve を
+# 待つ（.mergify.yml。パスの正規表現との一致は test/core/harden.test.ts が確かめる）。持ち主の PR は、持ち主の `@mergifyio queue` を
+# 待つ（作者は自分の PR を Approve できない）。区分のチェックは PR 側の版で動くので、ここを外すと、守りを弱める PR が自分で待ちを外せる。
+# ほかの守りのファイル（検査の設定・フック・AI への手順書など）は、守りを弱めるかが中身で決まるので、区分（docs/jobs/classify.md）に任せる
 
-# マージの門・CI・版
+# マージの条件と、チェックを書けるワークフロー
 /.mergify.yml @namu112358
 /.github/ @namu112358
-/release-please-config.json @namu112358
-/scripts/check-change-class.ts @namu112358
-/scripts/check-pr-title.ts @namu112358
-/scripts/release-config.ts @namu112358
-/scripts/release-notes.ts @namu112358
-/scripts/release-review.ts @namu112358
 
-# エージェントの柵（フック・区分の決め方）
-/.claude/ @namu112358
+# 区分の決め方・差分より軽い区分を断るレビューの基準・区分の読み手（release-review.ts は check-change-class.ts が読み込む）
+/.pullfrog/review.md @namu112358
 /docs/jobs/classify.md @namu112358
-
-# 自動化の決まり（区分の読み方・作者・チェックの名前・期限）
+/scripts/check-change-class.ts @namu112358
+/scripts/release-review.ts @namu112358
 /src/flow/core/change-class.ts @namu112358
-/src/flow/core/rules.ts @namu112358
-
-# 検査の番人（package.json の scripts は CI の check が流す検査の呼び出し）
-/package.json @namu112358
-/.pullfrog/ @namu112358
-/socket.yml @namu112358
-/sonar-project.properties @namu112358
-/.oxlintrc.json @namu112358
-/knip.json @namu112358
-/.dependency-cruiser.cjs @namu112358
-/sgconfig.yml @namu112358
-/ast-grep/ @namu112358
-/.qlty/ @namu112358
-/.fallowrc.json @namu112358
-/scripts/debt-gate.ts @namu112358
-/scripts/qlty-smells.ts @namu112358
-/scripts/complexity-ratchet.ts @namu112358
-/test/scripts/complexity-ratchet.test.ts @namu112358

@@ -1,7 +1,6 @@
 /**
  * 複雑度（oxlint の complexity）の上限を超えてよいファイルの一覧（.oxlint-complexity.json）を、減るだけにする。
  *
- * 一覧は番人のパスに入れない（1 件減らすたびに持ち主の Approve を待たせないため）。その代わり、中身はここで縛る。
  * .oxlintrc.json が一覧を設定として読むので、複雑度の例外のほかに何か書けると、どの規則でも外せてしまう。
  */
 import { spawnSync } from "node:child_process";
