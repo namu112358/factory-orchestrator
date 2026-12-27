@@ -13,6 +13,13 @@ on:
 permissions:
   contents: read
 
+# 同時に走れるジョブの数（GitHub の無料のプランで 20）を、もう結果を使わない実行で埋めない（Issue #1328）。
+# PR は、push し直したら前の頭の実行を止める。main は、走っている実行は最後まで流し、順番を待っている実行だけを新しいものに入れ替える
+# （間の commit は、マージの列の試しで同じ中身を確かめてある）
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   # Trunk Dynamic CI に、この変更で流すジョブを聞く。Trunk のリポジトリの設定が Learning のモードの間は、答えを記録するだけで
   # 何も飛ばさない。鍵（TRUNK_API_TOKEN）が無い・Trunk に届かない・答えが無いときは、出力が空になり全部流れる（fork の PR も）。
@@ -253,12 +260,14 @@ jobs:
   # SonarQube Cloud に解析とカバレッジを送る（Quality Gate の合否は、SonarQube Cloud の App がチェックに付ける）。
   # check と分けるのは、SonarQube Cloud に届かないときに check を落とさないため。SONAR_TOKEN が無ければ送らない。
   # 分けたジョブのカバレッジを読むので、全部が通ったときだけ流す（!cancelled() が needs の既定の「すべて success」を外すため）。
-  # まとめの check を待たないのは、その起動の待ち（約 10 秒）を足さないため
+  # まとめの check を待たないのは、その起動の待ち（約 10 秒）を足さないため。
+  # マージの列の試しでは流さない（解析は元の PR で門を通っていて、列の条件は試しの解析を見ない）
   sonar:
     name: sonar
     needs: [check-static, check-node, check-worker, dynamic-ci]
     if: >-
       !cancelled() &&
+      !startsWith(github.head_ref, 'mergify/merge-queue/') &&
       needs.dynamic-ci.outputs.sonar != 'false' &&
       needs.check-static.result == 'success' &&
       needs.check-node.result == 'success' &&
