@@ -1,0 +1,159 @@
+/**
+ * Mergify の条件（https://docs.mergify.com/configuration/conditions/）を読み、PR の事実に当てる。
+ * 読めない条件・持っていない属性は、真とも偽とも言わずに「判定できない」（unknown）にする。呼ぶ側は、それを通さない
+ */
+
+/** waiting は、今は満たしていないが、走っているチェックが終われば満たしうる */
+export type Outcome = "met" | "waiting" | "unmet" | "unknown";
+
+/** 並びは「どれかが当たる」。count は `#` で数えた値（並びの長さと違うか、並びを持たないとき） */
+export type Fact = boolean | string | number | { values?: readonly string[]; count?: number };
+
+/** 属性の名前 → 値。無い名前は unknown になる */
+export type Facts = ReadonlyMap<string, Fact>;
+
+export type Condition =
+  | { kind: "test"; text: string }
+  | { kind: "and" | "or" | "not"; of: readonly Condition[] };
+
+const isRecord = (x: unknown): x is Record<string, unknown> =>
+  typeof x === "object" && x !== null && !Array.isArray(x);
+
+/** 設定の並び（`true` は「条件なし」）を読む。形が違えば投げる */
+export function conditionsOf(raw: unknown): Condition[] {
+  if (raw === true) return [];
+  if (!Array.isArray(raw)) throw new Error("条件が並びでない");
+  return raw.map(conditionOf);
+}
+
+function conditionOf(raw: unknown): Condition {
+  if (typeof raw === "string") return { kind: "test", text: raw };
+  const [entry, ...rest] = isRecord(raw) ? Object.entries(raw) : [];
+  if (entry === undefined || rest.length > 0) throw new Error("条件を読めない");
+  return groupOf(...entry);
+}
+
+function groupOf(kind: string, inner: unknown): Condition {
+  if (kind !== "and" && kind !== "or" && kind !== "not")
+    throw new Error(`知らない組み合わせ ${kind}`);
+  // not の中は、並びのほかに、and・or を 1 つだけ直に書ける
+  const single = kind === "not" && !Array.isArray(inner);
+  const of = single ? [conditionOf(inner)] : conditionsOf(inner);
+  // 空の or は偽、空の and は真と読めてしまう。書き損じとして断る
+  if (of.length === 0) throw new Error(`${kind} が空`);
+  return { kind, of };
+}
+
+const allOf = (outcomes: readonly Outcome[]): Outcome =>
+  (["unmet", "unknown", "waiting"] as const).find((o) => outcomes.includes(o)) ?? "met";
+
+const anyOf = (outcomes: readonly Outcome[]): Outcome =>
+  (["met", "unknown", "waiting"] as const).find((o) => outcomes.includes(o)) ?? "unmet";
+
+/** waiting は「今は満たしていない」なので、否定すると満たす */
+const inverted = (outcome: Outcome): Outcome => {
+  if (outcome === "unknown") return outcome;
+  return outcome === "met" ? "unmet" : "met";
+};
+
+export const allMet = (conditions: readonly Condition[], facts: Facts): Outcome =>
+  allOf(conditions.map((c) => outcomeOf(c, facts)));
+
+export function outcomeOf(condition: Condition, facts: Facts): Outcome {
+  if (condition.kind === "test") return testOutcome(condition.text, facts);
+  if (condition.kind === "or") return anyOf(condition.of.map((c) => outcomeOf(c, facts)));
+  const all = allMet(condition.of, facts);
+  return condition.kind === "not" ? inverted(all) : all;
+}
+
+const TEST = /^(-?)(#?)([a-z][a-z-]*)(?:\s*(~=|\*=|!=|≠|>=|≥|<=|≤|[=:<>])(.*))?$/su;
+
+function testOutcome(text: string, facts: Facts): Outcome {
+  const [, minus, hash, name = "", operator, value = ""] = TEST.exec(text.trim()) ?? [];
+  const fact = facts.get(name);
+  if (fact === undefined) return "unknown";
+  const expected = value.trim();
+  const holds =
+    operator === undefined
+      ? flag(fact, hash)
+      : compared(hash === "#" ? countOf(fact) : fact, ALIAS[operator] ?? operator, expected, name);
+  if (holds === undefined) return "unknown";
+  const plain = holds ? "met" : unmetNow(name, expected, facts);
+  return minus === "-" ? inverted(plain) : plain;
+}
+
+const ALIAS: Readonly<Record<string, string>> = { ":": "=", "≠": "!=", "≥": ">=", "≤": "<=" };
+
+const flag = (fact: Fact, hash: string | undefined): boolean | undefined =>
+  typeof fact === "boolean" && hash === "" ? fact : undefined;
+
+function countOf(fact: Fact): number | undefined {
+  return typeof fact === "object" ? (fact.count ?? fact.values?.length) : undefined;
+}
+
+/** 走っているか、まだ付いていないチェックなら、人が動かなくても満たしうる */
+function unmetNow(name: string, expected: string, facts: Facts): Outcome {
+  const has = (attribute: string) => {
+    const fact = facts.get(attribute);
+    return typeof fact === "object" && fact.values?.includes(expected) === true;
+  };
+  const waits = name.startsWith("check-") && (has("check-pending") || !has("check"));
+  return waits ? "waiting" : "unmet";
+}
+
+/** undefined は判定できない */
+function compared(
+  fact: Fact | undefined,
+  operator: string,
+  expected: string,
+  name: string,
+): boolean | undefined {
+  if (typeof fact === "number") return numbers(fact, operator, expected);
+  const values = valuesOf(fact);
+  return values && literal(expected, name) ? texts(values, operator, expected) : undefined;
+}
+
+function valuesOf(fact: Fact | undefined): readonly string[] | undefined {
+  if (typeof fact === "string") return [fact];
+  return typeof fact === "object" ? fact.values : undefined;
+}
+
+function texts(values: readonly string[], operator: string, expected: string): boolean | undefined {
+  if (operator === "=") return values.includes(expected);
+  if (operator === "!=") return !values.includes(expected);
+  const pattern = operator === "~=" ? regexOf(expected) : undefined;
+  return pattern && values.some((v) => pattern.test(v));
+}
+
+/** 引用符・`{{ author }}` の置き換え・チームの名前（`@org/team`）は読まない。チェックの `@<App>/<名前>` は値そのもの */
+const literal = (expected: string, name: string): boolean =>
+  !/^["']|\{\{/u.test(expected) && (name.startsWith("check") || !expected.startsWith("@"));
+
+function numbers(actual: number, operator: string, raw: string): boolean | undefined {
+  if (!/^-?\d+$/u.test(raw)) return undefined;
+  const expected = Number(raw);
+  const answers: Readonly<Record<string, boolean>> = {
+    "=": actual === expected,
+    "!=": actual !== expected,
+    ">=": actual >= expected,
+    ">": actual > expected,
+    "<=": actual <= expected,
+    "<": actual < expected,
+  };
+  return answers[operator];
+}
+
+/**
+ * Mergify の正規表現は Python のもの。JavaScript と意味の違いうる書き方（`\w` は Python では日本語にも当たるなど）は、
+ * 違う答えを出さないよう判定できないとする
+ */
+function regexOf(source: string): RegExp | undefined {
+  const ignoreCase = source.startsWith("(?i)");
+  const body = ignoreCase ? source.slice(4) : source;
+  if (/\\[wWdDsSbB]/u.test(body.replaceAll(String.raw`\\`, ""))) return undefined;
+  try {
+    return new RegExp(body, ignoreCase ? "iu" : "u");
+  } catch {
+    return undefined;
+  }
+}

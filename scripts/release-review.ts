@@ -125,7 +125,7 @@ export const api = (repository: string, token: string, fetcher: typeof fetch): A
 
 const PAGE = 100;
 
-const allPages = async <T>(read: (query: Query) => Promise<T[]>): Promise<T[]> => {
+export const allPages = async <T>(read: (query: Query) => Promise<T[]>): Promise<T[]> => {
   const out: T[] = [];
   for (let page = 1; ; page += 1) {
     const items = await read({ per_page: String(PAGE), page: String(page) });
