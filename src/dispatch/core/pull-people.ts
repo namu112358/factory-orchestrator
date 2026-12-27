@@ -30,7 +30,7 @@ const peopleShape = record({
 const logins = (list: readonly ({ login: string | null } | null)[]): string[] =>
   list.flatMap((p) => (p?.login ? [p.login] : []));
 
-/** リポジトリの止め方（慎重か任せるか）はここから読めないので、どちらでも待つものだけに頼む */
+/** リポジトリの止め方（慎重型か自律型か）はここから読めないので、どちらでも待つものだけに頼む */
 const awaitsApproval = (body: string): boolean =>
   body.includes("区分") && approvalReason(body, [], "hotl") !== undefined;
 

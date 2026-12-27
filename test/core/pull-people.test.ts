@@ -39,6 +39,7 @@ describe("PR の答えの人の欄（pullPeople）", () => {
     assert.equal(pullPeople(null), null);
     const guarded = (text: string) => pullPeople({ body: text })?.guarded;
     assert.equal(guarded("区分: 守りを弱める — 検査を外す"), true);
+    assert.equal(guarded("区分: リスクが高い — 判定が変わる"), true);
     assert.equal(guarded("区分:"), true, "ひな形のまま");
     assert.equal(guarded("区分: 小さい — 文言"), false);
     assert.equal(guarded("Fix a typo"), false, "区分を書かないリポジトリ");

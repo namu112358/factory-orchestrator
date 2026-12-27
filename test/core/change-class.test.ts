@@ -48,14 +48,14 @@ describe("approvalReason", () => {
   const small = "区分: 小さい — 文言だけ";
   const weaker = "区分: 守りを弱める — 検査を外す";
 
-  it("止め方ごとに待たせる区分。慎重は、振る舞いが変わらないもののほか全部", () => {
+  it("止め方ごとに待たせる区分。慎重型は、振る舞いが変わらないもののほか全部", () => {
     const waiting = (mode: "hitl" | "hotl") =>
       KINDS.filter((kind) => approvalReason(`区分: ${kind} — 理由`, [], mode) !== undefined);
     assert.deepEqual(waiting("hotl"), ["守りを弱める", "リスクが高い"]);
     assert.deepEqual(waiting("hitl"), ["守りを弱める", "リスクが高い", "大きい", "小さい"]);
   });
 
-  it("止め方を決めていないか、読めなければ慎重にする", () => {
+  it("止め方を決めていないか、読めなければ慎重型にする", () => {
     assert.deepEqual(["hotl", "hitl", "hootl", "", undefined].map(mergeModeOf), [
       "hotl",
       "hitl",
@@ -72,10 +72,15 @@ describe("approvalReason", () => {
     }
     assert.ok(approvalReason(none, ["+区分: 小さい — a"], "hitl"));
     assert.equal(approvalReason(none, ["+区分: 小さい — a", none], "hotl"), undefined);
+    // 説明の文は、区分の行と読まない
+    assert.equal(
+      approvalReason(`${none}\n区分の名前は「リスクが高い」など`, [], "hotl"),
+      undefined,
+    );
     assert.equal(classificationOf("区分: 見えないがリスクが高い — a")?.kind, "リスクが高い");
   });
 
-  it("任せる止め方では、「大きい」より軽い区分なら待たせない", () => {
+  it("自律型では、「大きい」より軽い区分なら待たせない", () => {
     for (const kind of KINDS.slice(2)) {
       assert.equal(
         approvalReason(`区分: ${kind} — 理由`, ["区分:", small], "hotl"),
@@ -124,6 +129,9 @@ describe("approvalReason", () => {
     for (const line of hidden) {
       assert.equal(saysWeaker(line), true, line);
       assert.ok(approvalReason(`${small}\n\n${line}`, [], "hotl"), line);
+      const risky = line.replace("守りを弱める", "リスクが高い");
+      assert.ok(approvalReason(`${small}\n\n${risky}`, [], "hotl"), risky);
+      assert.ok(approvalReason(small, [risky], "hotl"), risky);
     }
   });
 });

@@ -37,7 +37,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          # マージの止め方。hitl（慎重）: 振る舞いが変わる PR は全部、持ち主を待つ。hotl（任せる）: 守りを弱める PR と
+          # マージの止め方。hitl（慎重型）: 振る舞いが変わる PR は全部、持ち主を待つ。hotl（自律型）: 守りを弱める PR と
           # リスクの高い PR だけ待つ。無ければ hitl。ここを変える PR は、番人のパスなので持ち主を待つ
           MERGE_MODE: hotl
         run: node --experimental-strip-types --no-warnings scripts/check-change-class.ts

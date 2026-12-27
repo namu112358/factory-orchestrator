@@ -81,7 +81,7 @@ describe("checkChangeClass", () => {
     });
   }
 
-  it("慎重な止め方では、見える変更も待たせる", async () => {
+  it("慎重型では、見える変更も待たせる", async () => {
     const { fetcher, runs } = github(pull(SMALL, []));
     await checkChangeClass({ ...target, mode: "hitl" }, fetcher);
     assert.deepEqual(

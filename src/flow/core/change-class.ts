@@ -15,17 +15,19 @@ export const CLASS_CHECK_NAME = "change-class";
 export const KINDS = ["守りを弱める", "リスクが高い", "大きい", "小さい", "変わらない"] as const;
 export type ChangeKind = (typeof KINDS)[number];
 
+const FORMER_RISKY = "見えないがリスクが高い";
+
 /** 前の名前で書いた PR も、版を配る前の一覧に出るまで読む */
 const kindOf = (name: string): ChangeKind | undefined =>
-  name === "見えないがリスクが高い" ? "リスクが高い" : KINDS.find((kind) => kind === name);
+  name === FORMER_RISKY ? "リスクが高い" : KINDS.find((kind) => kind === name);
 
 /**
- * マージの止め方。慎重（HITL: human in the loop）は振る舞いが変わる PR を全部、任せる（HOTL: human on the loop）は守りを弱める PR と
+ * マージの止め方。慎重型（HITL: human in the loop）は振る舞いが変わる PR を全部、自律型（HOTL: human on the loop）は守りを弱める PR と
  * リスクの高い PR だけを、持ち主に待たせる。HOOTL（human out of the loop。守りを弱める PR も人を通さない）は選べない（docs/jobs/classify.md）
  */
 export type MergeMode = "hitl" | "hotl";
 
-/** 決めていないか読めなければ、慎重に倒す（書き忘れで、人が見ないままマージされないように） */
+/** 決めていないか読めなければ、慎重型に倒す（書き忘れで、人が見ないままマージされないように） */
 export const mergeModeOf = (value: string | undefined): MergeMode =>
   value === "hotl" ? "hotl" : "hitl";
 
@@ -65,6 +67,20 @@ export const classificationOf = (body: string): Classified | undefined => {
 export const saysWeaker = (body: string): boolean =>
   body.split(/[\r\n]/u).some((line) => line.includes("区分") && line.includes("守りを弱める"));
 
+/**
+ * 待つ区分の行があれば、いちばん重いもの。太字・かぎ括弧・囲み・コメント・引用・箇条書き・差分の形でも数える（saysWeaker と同じ理由）。
+ * 「大きい」などは普通の言葉なので、saysWeaker ほど広げず、「区分」と名前の間が記号だけの行に限る
+ */
+const waitingKindIn = (body: string, mode: MergeMode): ChangeKind | undefined => {
+  if (saysWeaker(body)) return "守りを弱める";
+  const found = new Set(
+    [...body.matchAll(/区分([^\p{L}\p{N}\r\n]*)(\p{L}+)/gu)].flatMap(([, marks, name]) =>
+      /[:：]/u.test(marks!) ? [kindOf(name!)] : [],
+    ),
+  );
+  return KINDS.find((kind) => found.has(kind) && waits(kind, mode));
+};
+
 /** classify.md の「流れ」の 4 で、サブエージェントを呼べなかったときに付ける前置き */
 const saysSelfDecided = (body: string): boolean => /書いた\s*AI\s*が決めた/u.test(body);
 
@@ -76,23 +92,16 @@ const hasUnknownKind = (body: string): boolean =>
   });
 
 const bodyReason = (body: string, mode: MergeMode): string | undefined => {
-  const kind = classificationOf(body)?.kind;
-  if (kind === undefined || hasUnknownKind(body)) return "本文に、区分の行が無いか、読めない";
-  if (saysWeaker(body)) return "区分が「守りを弱める」";
-  if (waits(kind, mode)) return `区分が「${kind}」`;
+  if (classificationOf(body) === undefined || hasUnknownKind(body))
+    return "本文に、区分の行が無いか、読めない";
+  const kind = waitingKindIn(body, mode);
+  if (kind !== undefined) return `区分が「${kind}」`;
   return saysSelfDecided(body) ? "区分を、この変更を書いた AI が自分で決めている" : undefined;
 };
 
-/** 版は差分の形のこともある。囲みの中でも数える（見落とすより、待つほうがよい） */
-const waitingKindIn = (past: string, mode: MergeMode): ChangeKind | undefined =>
-  past
-    .split(/[\r\n]/u)
-    .map((line) => kindOf(/^[-+ ]?区分[:：]([^—]*)/u.exec(line)?.[1]?.trim() ?? ""))
-    .find((kind) => kind !== undefined && waits(kind, mode));
-
 const pastReason = (past: string | null, mode: MergeMode): string | undefined => {
   if (past === null) return "本文の前の版に、読めないものがある";
-  const kind = saysWeaker(past) ? "守りを弱める" : waitingKindIn(past, mode);
+  const kind = waitingKindIn(past, mode);
   return kind === undefined ? undefined : `本文の前の版で、区分が「${kind}」だった`;
 };
 
