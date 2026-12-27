@@ -40,6 +40,8 @@ const snapshotSchema = v.object({
   /** 合図の無い Issue も自動のリファインメントで拾う設定（PLAN_AUTO_REFINE）か */
   autoRefine: v.boolean(),
   issues: v.array(issueSchema),
+  /** 見直しが読む回数の上限で全部止まっているとき、動き出す見込みの時刻（過ぎた時刻も残る。前の版の控えには無い） */
+  stoppedUntil: v.optional(v.fallback(v.nullable(v.number()), null), null),
 });
 export type IssueSnapshot = v.InferOutput<typeof snapshotSchema>;
 

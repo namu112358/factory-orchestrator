@@ -24,6 +24,7 @@ import {
   finished,
   fireGaveUp,
   fired,
+  heldUntil,
   lastRun,
   planSettings,
   readyCleared,
@@ -45,7 +46,16 @@ import {
   settleAssessment,
 } from "./plan-labels.ts";
 import { limitsRaised, planLimits, waitersToWake } from "./plan-refine.ts";
-import { initPlanTables, issueRow, type IssueRow, loadLedger, saveLedger } from "./plan-store.ts";
+import {
+  countReads,
+  initPlanTables,
+  issueRow,
+  type IssueRow,
+  loadLedger,
+  readsThisHour,
+  saveLedger,
+  stopChanged,
+} from "./plan-store.ts";
 import { dropTouch } from "./plan-touch.ts";
 import {
   approvalsOf,
@@ -53,7 +63,6 @@ import {
   canFinishOf,
   currentRunOf,
   heldByAiOf,
-  HOUR_MS,
   jobOfRun,
   ownerOf,
   type PlanView,
@@ -210,23 +219,13 @@ export class PlanEngine {
 
   // ---- 見直し ----
 
-  private readsThisHour(now: number): number {
-    const hour = Math.floor(now / HOUR_MS);
-    this.sql.exec("DELETE FROM plan_reads WHERE hour < ?", hour);
-    return (
-      this.sql
-        .exec<{ calls: number }>("SELECT calls FROM plan_reads WHERE hour = ?", hour)
-        .toArray()[0]?.calls ?? 0
-    );
-  }
-
-  private countReads(now: number, calls: number): void {
-    this.sql.exec(
-      `INSERT INTO plan_reads (hour, calls) VALUES (?, ?)
-       ON CONFLICT (hour) DO UPDATE SET calls = calls + excluded.calls`,
-      Math.floor(now / HOUR_MS),
-      calls,
-    );
+  /** 見直しが全部止まったか（急ぐ見直しも次の時間帯に回すか）を見て、変わったときだけ、管理画面が読む控えに書く */
+  private noteStopped(now: number): void {
+    const limit = this.settings().readsPerHour;
+    const until = heldUntil({ spent: readsThisHour(this.sql, now), limit, urgent: true }, now);
+    if (stopChanged(this.host.kv, until, now)) {
+      this.host.enqueue({ kind: "plan-stopped", until, at: now });
+    }
   }
 
   /**
@@ -247,17 +246,17 @@ export class PlanEngine {
           )
           .toArray()[0];
         if (!due) return null;
-        const spent = this.readsThisHour(now);
+        const spent = readsThisHour(this.sql, now);
         const limit = this.settings().readsPerHour;
-        if (spent >= (due.urgent ? limit * 2 : limit)) {
-          // 上限: 次の時間帯に回す（急がないものから。急ぐものも、上限の 2 倍で回す）
-          const next = (Math.floor(now / HOUR_MS) + 1) * HOUR_MS;
+        const next = heldUntil({ spent, limit, urgent: due.urgent === 1 }, now);
+        if (next !== null) {
           this.sql.exec(
             "UPDATE plan_pending SET due_at = ? WHERE issue = ? OR (urgent = 0 AND due_at <= ?)",
             next,
             due.issue,
             now,
           );
+          this.noteStopped(now);
           return { skip: true as const };
         }
         // 見直しを始めた印を付ける（行は、決め終えてから消す。見直しの間に届いた合図は印を外し、次の 1 回にする）
@@ -324,7 +323,8 @@ export class PlanEngine {
     const now = this.host.now();
     const timing = { started, readMs: now - started };
     this.host.transaction(() => {
-      this.countReads(now, read.calls);
+      countReads(this.sql, now, read.calls);
+      this.noteStopped(now);
       // 見直しの間に合図が届いた行は残す
       this.sql.exec("DELETE FROM plan_pending WHERE issue = ? AND taken = 1", issue);
       if (read.observed === null) {
