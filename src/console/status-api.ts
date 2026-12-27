@@ -51,10 +51,10 @@ async function reviewsSince(
   return reviews;
 }
 
-async function statusOf(env: PortsEnv, { snapshot: text, recorded, ...row }: Row) {
+async function statusOf(env: PortsEnv, { snapshot: text, recorded, ...row }: Row, now: number) {
   const snapshot = parseSnapshot(text);
   if (snapshot === null || recorded === null || row.read_at === null) {
-    return { ...row, read_at: null, issues: [] };
+    return { ...row, read_at: null, stopped_until: null, issues: [] };
   }
   const numbers = snapshot.issues.map((i) => i.issue);
   const reviews = await reviewsSince(env, recorded, numbers, row.read_at);
@@ -70,10 +70,16 @@ async function statusOf(env: PortsEnv, { snapshot: text, recorded, ...row }: Row
     const at = { issue: issue.issue, title, since, retry_at, slot, owner };
     return [{ ...at, ...standingOf(issue, setting) }];
   });
-  return { ...row, issues };
+  const until = snapshot.stoppedUntil;
+  return { ...row, stopped_until: until !== null && until > now ? until : null, issues };
 }
 
-export async function showStatus(env: PortsEnv, who: Session, account: string): Promise<ApiAnswer> {
+export async function showStatus(
+  env: PortsEnv,
+  who: Session,
+  account: string,
+  now: number,
+): Promise<ApiAnswer> {
   const found = await env.DB.prepare(
     `SELECT r.repository, r.mode, s.repository AS recorded, s.snapshot, s.read_at,
        (SELECT MAX(fired_at) FROM runs WHERE repository = s.repository) AS last_fired_at
@@ -85,6 +91,6 @@ export async function showStatus(env: PortsEnv, who: Session, account: string): 
   )
     .bind(account, `${account}/%`, who.view)
     .all<Row>();
-  const repositories = await Promise.all(found.results.map((row) => statusOf(env, row)));
+  const repositories = await Promise.all(found.results.map((row) => statusOf(env, row, now)));
   return { status: 200, body: { repositories } };
 }

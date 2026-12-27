@@ -3,6 +3,7 @@ import { runInDurableObject } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { hourOf } from "../../src/d1/core/d1-pace.ts";
+import { publishIssues } from "../../src/telemetry/issue-snapshot.ts";
 import { clearRecords, Factory, HOUR, MIN, rows } from "./support/factory.ts";
 import { GO, label } from "./support/plan-flow.ts";
 
@@ -37,6 +38,14 @@ const spend = (f: Factory, calls: number) =>
       calls,
     );
   });
+
+/** 管理画面が読む控えの、見直しが全部止まっている時刻 */
+const stopped = async () =>
+  (
+    await rows<{ until: number | null }>(
+      "SELECT json_extract(snapshot, '$.stoppedUntil') AS until FROM issue_snapshots",
+    )
+  )[0]?.until;
 
 /** その Issue を見直した回数 */
 const reviews = async (issue: number) =>
@@ -114,6 +123,16 @@ describe("GitHub の読みの残りで見直しを後に回す", () => {
       detail,
       { ...detail, until: new Date(nextReset).toISOString(), remaining: 0 },
     ]);
+  });
+
+  it("管理画面の控えには、急ぐ見直しも止まったときだけ、枠の戻る時刻を書く", async () => {
+    watchHeld();
+    const f = await Factory.create("live");
+    await publishIssues(f.workerEnv(), { issueMeta: [], issueLabels: [] });
+    const resetAt = await remaining(f, LIMIT * 0.4 - 1);
+    expect(await stopped(), "急がない見直しだけが止まっている").toBeNull();
+    await remaining(f, LIMIT * 0.1 - 1, resetAt);
+    expect(await stopped()).toBe(resetAt);
   });
 
   it("GitHub が上限で断った答え（403）の残りも控え、枠の戻る時刻まで読まない", async () => {

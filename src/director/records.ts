@@ -12,7 +12,7 @@ import type {
 } from "../github/pull-ledger.ts";
 import type { NoticeRecord } from "../slack/human-entries.ts";
 import type { RecordStatement } from "./contract.ts";
-import type { PlanReviewRecord, RunEndRecord } from "./plan-host.ts";
+import type { PlanReviewRecord, PlanStoppedRecord, RunEndRecord } from "./plan-host.ts";
 
 /** 番の移り・することを D1 に書くまで、オーケストレーターの中に溜めておく記録 */
 export type OutboxRecord =
@@ -22,6 +22,7 @@ export type OutboxRecord =
   | PlanReviewRecord
   /** plan の回の終わり（期限切れ・起動の失敗・止めた。D1 の runs だけに書く） */
   | RunEndRecord
+  | PlanStoppedRecord
   | {
       kind: "transition";
       id: string;

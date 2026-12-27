@@ -1,8 +1,8 @@
 /** 見直しが GitHub を読んだ回数と、読みのトークンの枠の残りの控え（docs/design/director.md の「読みの残りで止める」） */
-import { hourOf } from "../d1/core/d1-pace.ts";
 import { latestRateLimit, type RateLimit } from "../github/core/rate-limit.ts";
 import { type ReadHold, readHold } from "./core/read-hold.ts";
 import type { PlanHost } from "./plan-host.ts";
+import { countReads, readsThisHour } from "./plan-store.ts";
 
 /** 急ぐ見直しを後に回したとログに出した、理由ごとの動き出す時刻（それまでは、もう出さない） */
 const TOLD_KEY = "plan.readHoldTold";
@@ -24,12 +24,7 @@ export class PlanReads {
 
   /** 見直しの終わりに、読んだ回数と、見た残りを控える */
   count(now: number, calls: number): void {
-    this.host.sql.exec(
-      `INSERT INTO plan_reads (hour, calls) VALUES (?, ?)
-       ON CONFLICT (hour) DO UPDATE SET calls = calls + excluded.calls`,
-      hourOf(now),
-      calls,
-    );
+    countReads(this.host.sql, now, calls);
     if (this.seen === null) return;
     const { limit, remaining, resetAt } = latestRateLimit(this.rate(), this.seen);
     this.seen = null;
@@ -46,9 +41,23 @@ export class PlanReads {
   /** 後に回すなら、理由と動き出す時刻。急ぐ見直しを回すときは、同じ時間帯に 1 回だけログに出す */
   hold(urgent: boolean, perHour: number | null, now: number): ReadHold | null {
     const rate = this.rate();
-    const held = readHold(urgent, { rate, spent: this.spent(now), perHour }, now);
+    const held = this.judge(urgent, rate, perHour, now);
     if (held !== null && urgent) this.tell(held, rate, now);
     return held;
+  }
+
+  /** 急ぐ見直しも後に回す間なら、動き出す時刻（見るだけで、ログに出さない） */
+  stoppedUntil(perHour: number | null, now: number): number | null {
+    return this.judge(true, this.rate(), perHour, now)?.until ?? null;
+  }
+
+  private judge(
+    urgent: boolean,
+    rate: RateLimit | null,
+    perHour: number | null,
+    now: number,
+  ): ReadHold | null {
+    return readHold(urgent, { rate, spent: readsThisHour(this.host.sql, now), perHour }, now);
   }
 
   private tell({ reason, until }: ReadHold, rate: RateLimit | null, now: number): void {
@@ -70,16 +79,6 @@ export class PlanReads {
           'SELECT max AS "limit", remaining, reset_at AS "resetAt" FROM plan_rate_limit',
         )
         .toArray()[0] ?? null
-    );
-  }
-
-  private spent(now: number): number {
-    const hour = hourOf(now);
-    this.host.sql.exec("DELETE FROM plan_reads WHERE hour < ?", hour);
-    return (
-      this.host.sql
-        .exec<{ calls: number }>("SELECT calls FROM plan_reads WHERE hour = ?", hour)
-        .toArray()[0]?.calls ?? 0
     );
   }
 }

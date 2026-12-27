@@ -83,5 +83,11 @@ describe("見直しを後に回すか", () => {
     assert.equal(hold(true, { spent: 19, perHour: 10 }), null);
     assert.deepEqual(hold(true, { spent: 20, perHour: 10 }), byHour);
     assert.deepEqual(hold(true, { spent: 20, perHour: 10, rate: rate(5000) }), byHour);
+    // 毎時 0 分の直前は、すぐ後の 0 分。ちょうどは、次の 0 分
+    assert.deepEqual(hold(true, { spent: 20, perHour: 10 }, NEXT_HOUR - 1), byHour);
+    assert.deepEqual(hold(true, { spent: 20, perHour: 10 }, NEXT_HOUR), {
+      ...byHour,
+      until: NEXT_HOUR + 3_600_000,
+    });
   });
 });

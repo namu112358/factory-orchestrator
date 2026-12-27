@@ -47,7 +47,14 @@ import {
 } from "./plan-labels.ts";
 import { PlanReads } from "./plan-reads.ts";
 import { limitsRaised, planLimits, waitersToWake } from "./plan-refine.ts";
-import { initPlanTables, issueRow, type IssueRow, loadLedger, saveLedger } from "./plan-store.ts";
+import {
+  initPlanTables,
+  issueRow,
+  type IssueRow,
+  loadLedger,
+  saveLedger,
+  stopChanged,
+} from "./plan-store.ts";
 import { dropTouch } from "./plan-touch.ts";
 import {
   approvalsOf,
@@ -218,6 +225,14 @@ export class PlanEngine {
     this.reads.saw(rate);
   }
 
+  /** 見直しが全部止まったか（急ぐ見直しも後に回すか）を見て、変わったときだけ、管理画面が読む控えに書く */
+  private noteStopped(now: number): void {
+    const until = this.reads.stoppedUntil(this.settings().readsPerHour, now);
+    if (stopChanged(this.host.kv, until, now)) {
+      this.host.enqueue({ kind: "plan-stopped", until, at: now });
+    }
+  }
+
   /** GitHub の読みの残りが少なければ、見直しを枠が戻る時刻まで後に回す（急がないものから。core/read-hold.ts） */
   async runDue(): Promise<number> {
     this.host.transaction(() => this.wakeIfRaised(this.host.now()));
@@ -242,6 +257,7 @@ export class PlanEngine {
             due.issue,
             now,
           );
+          this.noteStopped(now);
           return { skip: true as const };
         }
         // 見直しを始めた印を付ける（行は、決め終えてから消す。見直しの間に届いた合図は印を外し、次の 1 回にする）
@@ -310,6 +326,7 @@ export class PlanEngine {
     const timing = { started, readMs: now - started };
     this.host.transaction(() => {
       this.reads.count(now, read.calls);
+      this.noteStopped(now);
       // 見直しの間に合図が届いた行は残す
       this.sql.exec("DELETE FROM plan_pending WHERE issue = ? AND taken = 1", issue);
       if (read.observed === null) {

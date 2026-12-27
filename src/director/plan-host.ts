@@ -41,10 +41,14 @@ export type RunEndRecord = {
   at: number;
 };
 
+/** GitHub の読みの残りか任意の上限で見直しが全部止まった・早く動き出した（until が null）。D1 の issue_snapshots の控えに書く */
+export type PlanStoppedRecord = { kind: "plan-stopped"; until: number | null; at: number };
+
 /** 形は src/director/records.ts の OutboxRecord に合わせる */
 type PlanOutbox =
   | PlanReviewRecord
   | RunEndRecord
+  | PlanStoppedRecord
   | {
       kind: "approval-enter";
       id: string;

@@ -23,17 +23,6 @@
       }
     },
     {
-      "files": ["scripts/release-notes.ts"],
-      "rules": {
-        "complexity": [
-          "error",
-          {
-            "max": 21
-          }
-        ]
-      }
-    },
-    {
       "files": ["scripts/render-wrangler-config.ts"],
       "rules": {
         "complexity": [
@@ -73,17 +62,6 @@
           "error",
           {
             "max": 19
-          }
-        ]
-      }
-    },
-    {
-      "files": ["src/ingest/ingest.ts"],
-      "rules": {
-        "complexity": [
-          "error",
-          {
-            "max": 28
           }
         ]
       }

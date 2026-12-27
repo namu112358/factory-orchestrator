@@ -6,6 +6,7 @@ import {
   RefreshCwIcon,
   UserIcon,
 } from "lucide-react";
+import type { ReactNode } from "react";
 
 import { RepositoryHeading } from "@/components/repository-heading";
 import { Badge } from "@/components/ui/badge";
@@ -63,17 +64,35 @@ function Freshness({ status }: Readonly<{ status: RepositoryStatus }>) {
         </p>
       )}
       {stale && !paused && (
-        <p className="flex gap-1.5 font-medium text-destructive">
-          <CircleAlertIcon className="mt-0.5 size-4 shrink-0" />
-          毎時の読み取りが止まっています。下の一覧は古い可能性があります。
-        </p>
+        <Stopped>毎時の読み取りが止まっています。下の一覧は古い可能性があります。</Stopped>
       )}
+      {!paused && <ReviewsStopped until={status.stopped_until} />}
       <p className="text-xs text-muted-foreground">
         {formatShortTime(status.read_at)} の一覧　開いている Issue {status.issues.length}{" "}
         件　最後の自動の起動{" "}
         {status.last_fired_at === null ? "なし" : formatShortTime(status.last_fired_at)}
       </p>
     </>
+  );
+}
+
+/** 開いたままの画面で、過ぎた時刻を出し続けないよう、描くたびに今の時刻と比べる */
+function ReviewsStopped({ until }: Readonly<{ until: number | null }>) {
+  if (until === null || until <= Date.now()) return null;
+  return (
+    <Stopped>
+      見直しが止まっています（GitHub の読みの上限に近いか、届いたため）。
+      {formatShortTime(until)} ごろに動き出す見込みです。
+    </Stopped>
+  );
+}
+
+function Stopped({ children }: Readonly<{ children: ReactNode }>) {
+  return (
+    <p className="flex gap-1.5 font-medium text-destructive">
+      <CircleAlertIcon className="mt-0.5 size-4 shrink-0" />
+      <span>{children}</span>
+    </p>
   );
 }
 

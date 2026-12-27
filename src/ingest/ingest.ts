@@ -10,7 +10,6 @@ import {
 import {
   baseAdvanced,
   githubEventTime,
-  githubRecord,
   ignoredReason,
   type IssueTurnEvent,
   payloadRepository,
@@ -22,13 +21,7 @@ import {
 import { issueLabelRequestOf } from "../github/core/issue-label-request.ts";
 import { parentIssueRequestOf, parentReopenRequestOf } from "../github/core/parent-issue.ts";
 import { protectionsCheckRequestOf } from "../github/core/protections-check.ts";
-import {
-  checkResultStatement,
-  eventDiffSize,
-  eventSha,
-  type PrFact,
-  prFact,
-} from "../github/core/pulls.ts";
+import { type PrFact, prFact } from "../github/core/pulls.ts";
 import { splitRequestOf } from "../github/core/split-approval.ts";
 import { workingAssigneeRequestOf } from "../github/core/working-assignee.ts";
 import { fetchWriter } from "../github/writer.ts";
@@ -43,8 +36,9 @@ import { directorOf, lookupScope } from "../repository/scope.ts";
 import { writesCheckDirectly } from "./core/checks.ts";
 import { keyReason, type RejectReason } from "./core/rejection.ts";
 import { parseSignal, signalToTurnEvent, type Signal } from "./core/signal.ts";
+import { type EventReading, eventRecords, type OpenedEvent, saveRecords } from "./event-records.ts";
 import { keepFindings } from "./findings.ts";
-import { handOver, type InboxInput, prepareRecord } from "./forward.ts";
+import { handOver, type Handover, type InboxInput } from "./forward.ts";
 import { handleInstallation } from "./installation.ts";
 import { keepOutcomes } from "./outcomes.ts";
 import { rejectJson } from "./rejection.ts";
@@ -145,8 +139,6 @@ async function scopeOfEvent(env: Env, delivery: string, payload: unknown): Promi
   return json({ stored: false, unwatched: true });
 }
 
-type OpenedEvent = { env: Env; delivery: string; event: string; payload: unknown };
-
 /** 署名・ヘッダ・本文を確かめ、出来事のリポジトリの環境変数を決める。受けないときは、その答え */
 async function openEvent(
   request: Request,
@@ -206,83 +198,9 @@ export async function handleGithub(
   if (opened instanceof Response) return opened;
   const { env, delivery, event, payload } = opened;
   const receivedAt = Date.now();
-  const naming = namingOf(env);
-  const author = writerToAsk(event, payload, naming);
-  const writer =
-    author === null ? null : await askWriter(env, author, fetcher, permissionTimeoutMs);
-  const check: PermissionCheck | null =
-    author === null ? null : writer === null ? "unverified" : writer ? "write" : "denied";
-  const ignored = writer === true ? null : ignoredReason(event, payload, naming);
-  const r = githubRecord(event, payload);
-  const fact = prFact(event, payload, naming);
-  const diff = eventDiffSize(event, payload);
-  const records: RecordStatement[] = [
-    {
-      sql: `INSERT INTO github_events
-         (delivery_id, event, action, issue, pr, label, check_name, check_conclusion,
-          review_state, merged, sender, ignored, received_at,
-          sha, additions, deletions, changed_files, fact, repository)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT (delivery_id) DO NOTHING`,
-      params: [
-        delivery,
-        r.event,
-        r.action,
-        r.issue,
-        r.pr,
-        r.label,
-        r.checkName,
-        r.checkConclusion,
-        r.reviewState,
-        r.merged === null ? null : Number(r.merged),
-        r.sender,
-        ignored,
-        receivedAt,
-        eventSha(event, payload),
-        diff.additions,
-        diff.deletions,
-        diff.changedFiles,
-        fact === null ? null : JSON.stringify(fact),
-        repositoryOf(env),
-      ],
-    },
-  ];
-  const task = taskLabels(event, payload);
-  if (task) {
-    records.push({
-      sql: `INSERT INTO tasks (delivery_id, issue, type, risk, difficulty, received_at, repository)
-         VALUES (?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT (delivery_id) DO NOTHING`,
-      params: [
-        delivery,
-        task.issue,
-        task.type,
-        task.risk,
-        task.difficulty,
-        receivedAt,
-        repositoryOf(env),
-      ],
-    });
-  }
-  // 番の出来事の時刻は GitHub で起きた時刻（読めなければ受けた時刻）。古い出来事で番が巻き戻らないため
-  const turn = toTurnEvent(
-    event,
-    payload,
-    githubEventTime(event, payload) ?? receivedAt,
-    { writer: writer === true, unverified: check === "unverified" },
-    naming,
-  );
-  // 見直しが読まないチェックはオーケストレーターへ渡さず、記録をここで書く（core/checks.ts）
-  const direct = turn === null && writesCheckDirectly(fact, naming, forwardsAllChecks(env));
-  if (direct) records.push(checkResultStatement(repositoryOf(env), fact));
-  const input = deliveryInput(
-    turn,
-    // オーケストレーターが回の持ち主を決める材料（送り手・担当者・作った人。src/flow/core/person.ts）
-    turn ? peopleOf(event, payload) : null,
-    direct ? null : fact,
-    // 土台のブランチが進んだ（土台へ向けた PR のマージ・土台への送り）。オーケストレーターが、開いた PR のある Issue を見直す
-    baseAdvanced(event, payload, naming),
-  );
+  const check = await checkAuthor(opened, fetcher, permissionTimeoutMs);
+  const reading = classifyEvent(opened, receivedAt, check);
+  const { turn, fact, task, ignored, direct } = reading;
 
   // 読まれない出来事（番にも事実にもならず、捨てた理由も無い）は D1 に書かない（core/d1-writes.ts）
   const keep = keepGithubEvent({
@@ -291,27 +209,10 @@ export async function handleGithub(
     task: task !== null,
     ignored: ignored !== null,
   });
-
-  // 書けなければオーケストレーターの送り待ちに積む。書かない出来事でも、オーケストレーターへ渡すもの（土台が進んだ合図）は渡す
-  let duplicate = false;
-  let deferred = false;
-  if (keep) {
-    try {
-      const [inserted] = await env.DB.batch(records.map((x) => prepareRecord(env.DB, x)));
-      duplicate = inserted.meta.changes === 0;
-      if (check !== null && !duplicate) await writePermissionCheck(env, delivery, check);
-    } catch (error) {
-      console.error("出来事の記録を D1 に書けないので、送り待ちに積みます", delivery, error);
-      deferred = true;
-      if (check !== null) records.push(permissionRecord(delivery, check));
-      try {
-        await directorOf(env).defer(records);
-      } catch (deferError) {
-        console.error("出来事の記録を D1 にも送り待ちにも残せませんでした", delivery, deferError);
-        return json({ error: "記録を残せませんでした" }, 500);
-      }
-    }
-  }
+  const saved = keep
+    ? await saveRecords(env, delivery, eventRecords(opened, receivedAt, reading), check)
+    : { duplicate: false, deferred: false };
+  if (saved === null) return json({ error: "記録を残せませんでした" }, 500);
 
   await askIssueWrites(env, event, payload, delivery);
   await askLabels(env, event, payload, delivery);
@@ -323,15 +224,77 @@ export async function handleGithub(
   );
   await keepOutcomes(env, { event, payload, delivery, receivedAt });
 
-  if (input) {
-    const handed = await handOver(env, delivery, input, receivedAt);
-    if (handed === "duplicate") duplicate = true;
-    // 事実だけの出来事は、受け箱に入れられれば 200 を返す（番は動かさない。毎時の Cron が渡し直す）
-    if (handed === "failed" || (handed === "inbox" && turn)) {
-      return json({ error: "オーケストレーターへ渡せませんでした" }, 500);
-    }
+  // D1 に書かない出来事・D1 で重複した出来事でも、オーケストレーターへ渡すものは渡す
+  const input = deliveryInput(
+    turn,
+    // オーケストレーターが回の持ち主を決める材料（送り手・担当者・作った人。src/flow/core/person.ts）
+    turn ? peopleOf(event, payload) : null,
+    direct ? null : fact,
+    // 土台のブランチが進んだ（土台へ向けた PR のマージ・土台への送り）。オーケストレーターが、開いた PR のある Issue を見直す
+    baseAdvanced(event, payload, namingOf(env)),
+  );
+  const handed = input === null ? "delivered" : await handEvent(env, delivery, input, receivedAt);
+  if (handed instanceof Response) return handed;
+  return json(
+    storedAnswer({
+      duplicate: saved.duplicate || handed === "duplicate",
+      keep,
+      deferred: saved.deferred,
+    }),
+  );
+}
+
+/** 書き手の権限を聞いた結果（`permission_check` の値）。聞く相手がいない出来事は null */
+async function checkAuthor(
+  { env, event, payload }: OpenedEvent,
+  fetcher: typeof fetch,
+  timeoutMs: number,
+): Promise<PermissionCheck | null> {
+  const author = writerToAsk(event, payload, namingOf(env));
+  if (author === null) return null;
+  const writer = await askWriter(env, author, fetcher, timeoutMs);
+  if (writer === null) return "unverified";
+  return writer ? "write" : "denied";
+}
+
+function classifyEvent(
+  { env, event, payload }: OpenedEvent,
+  receivedAt: number,
+  check: PermissionCheck | null,
+): EventReading {
+  const naming = namingOf(env);
+  const fact = prFact(event, payload, naming);
+  // 番の出来事の時刻は GitHub で起きた時刻（読めなければ受けた時刻）。古い出来事で番が巻き戻らないため
+  const turn = toTurnEvent(
+    event,
+    payload,
+    githubEventTime(event, payload) ?? receivedAt,
+    { writer: check === "write", unverified: check === "unverified" },
+    naming,
+  );
+  const direct = turn === null && writesCheckDirectly(fact, naming, forwardsAllChecks(env));
+  return {
+    ignored: check === "write" ? null : ignoredReason(event, payload, naming),
+    fact,
+    task: taskLabels(event, payload),
+    turn,
+    direct: direct ? fact : null,
+  };
+}
+
+/** 出来事をオーケストレーターへ渡す。渡せなかったとみなすときは、500 の答えを返す */
+async function handEvent(
+  env: Env,
+  delivery: string,
+  input: InboxInput,
+  receivedAt: number,
+): Promise<Handover | Response> {
+  const handed = await handOver(env, delivery, input, receivedAt);
+  // 事実だけの出来事は、受け箱に入れられれば 200 を返す（番は動かさない。毎時の Cron が渡し直す）
+  if (handed === "failed" || (handed === "inbox" && input.event !== null)) {
+    return json({ error: "オーケストレーターへ渡せませんでした" }, 500);
   }
-  return json(storedAnswer({ duplicate, keep, deferred }));
+  return handed;
 }
 
 /**
@@ -484,32 +447,6 @@ async function askWriter(
     console.error("書き手の権限をオーケストレーターに覚えさせられませんでした", error);
   }
   return writer;
-}
-
-/**
- * 権限を聞いた結果を github_events.permission_check に書く（migrations/0020_reviewer_permission.sql）。
- * 出来事の行とは別に書き、書けなくても（マイグレーションを当てる前の D1 など）受け口は落とさない
- */
-async function writePermissionCheck(
-  env: Env,
-  delivery: string,
-  check: PermissionCheck,
-): Promise<void> {
-  const record = permissionRecord(delivery, check);
-  try {
-    await env.DB.prepare(record.sql)
-      .bind(...record.params)
-      .run();
-  } catch (error) {
-    console.warn("権限を聞いた結果を D1 に書けませんでした", delivery, check, error);
-  }
-}
-
-function permissionRecord(delivery: string, check: PermissionCheck): RecordStatement {
-  return {
-    sql: "UPDATE github_events SET permission_check = ? WHERE delivery_id = ?",
-    params: [check, delivery],
-  };
 }
 
 /**
