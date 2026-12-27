@@ -59,10 +59,10 @@ function byStartOrder(a: IssueState, b: IssueState): number {
 const slotKey = (owner: string, kind: SlotKind, limits: Limits): string =>
   limits.refinePerOwner === undefined ? owner : `${kind}:${owner}`;
 
-const perOwnerOf = (kind: SlotKind, limits: Limits): number =>
-  kind === "implement" || limits.refinePerOwner === undefined
-    ? limits.perOwner
-    : limits.refinePerOwner[kind === "refine-scope" ? "scope" : "priority"];
+function perOwnerOf(kind: SlotKind, limits: Limits): number {
+  if (kind === "implement" || limits.refinePerOwner === undefined) return limits.perOwner;
+  return limits.refinePerOwner[kind === "refine-scope" ? "scope" : "priority"];
+}
 
 /** 全体は種類を合わせて数える */
 function busy(states: readonly IssueState[], owners: Owners, limits: Limits) {
