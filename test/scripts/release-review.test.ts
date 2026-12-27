@@ -180,8 +180,9 @@ describe("writeReview", () => {
     });
     await writeReview("o/r", "t", fetcher);
     assert.equal(sent.length, 1);
-    await assert.rejects(writeReview("o/r/../x", "t", fetcher), /owner\/repo の形/u);
-    await assert.rejects(writeReview("../..", "t", fetcher), /owner\/repo の形/u);
+    for (const name of ["o/r/../x", "../r", "o/.."]) {
+      await assert.rejects(writeReview(name, "t", fetcher), /owner\/repo の形/u);
+    }
   });
 
   it("読めなければ失敗にする（一部だけの一覧を書かない）", async () => {

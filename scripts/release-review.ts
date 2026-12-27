@@ -120,29 +120,24 @@ export const reviewComment = (pulls: readonly Merged[], direct = 0): string => {
   ].join("\n\n")}\n`;
 };
 
-type Path = readonly (string | number)[];
-type Api = <T>(
-  path: Path,
-  query?: Record<string, string>,
-  init?: { method: string; body: unknown },
-) => Promise<T>;
+type Query = Record<string, string>;
+type Api = <T>(path: string, query?: Query, init?: { method: string; body: unknown }) => Promise<T>;
 
-/** 環境と GitHub の答えから来る値で、送り先の道を変えさせない */
-const urlOf = (path: Path, query: Record<string, string>): string => {
-  const encoded = path.map((part) => encodeURIComponent(part)).join("/");
-  const url = new URL(`https://api.github.com/repos/${encoded}`);
-  url.search = new URLSearchParams(query).toString();
-  return url.href;
-};
-
-const api =
-  (token: string, fetcher: typeof fetch): Api =>
-  async <T>(
-    path: Path,
-    query: Record<string, string> = {},
+/** path に入れる GitHub の答えの値は、送り先の道を変えないよう、呼ぶ側で Number か encodeURIComponent に通す */
+const api = (repository: string, token: string, fetcher: typeof fetch): Api => {
+  if (!/^(?!\.)[\w.-]+\/(?!\.{1,2}$)[\w.-]+$/u.test(repository)) {
+    throw new Error("GITHUB_REPOSITORY は owner/repo の形にする");
+  }
+  const [owner = "", name = ""] = repository.split("/");
+  const base = `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`;
+  return async <T>(
+    path: string,
+    query: Query = {},
     init?: { method: string; body: unknown },
   ): Promise<T> => {
-    const response = await fetcher(urlOf(path, query), {
+    const url = new URL(`${base}/${path}`);
+    url.search = new URLSearchParams(query).toString();
+    const response = await fetcher(url.href, {
       method: init?.method ?? "GET",
       headers: {
         Accept: "application/vnd.github+json",
@@ -151,14 +146,14 @@ const api =
       },
       ...(init === undefined ? {} : { body: JSON.stringify(init.body) }),
     });
-    if (!response.ok)
-      throw new Error(`${init?.method ?? "GET"} ${path.join("/")}: HTTP ${response.status}`);
+    if (!response.ok) throw new Error(`${init?.method ?? "GET"} ${path}: HTTP ${response.status}`);
     return (await response.json()) as T;
   };
+};
 
 const PAGE = 100;
 
-const allPages = async <T>(read: (query: Record<string, string>) => Promise<T[]>): Promise<T[]> => {
+const allPages = async <T>(read: (query: Query) => Promise<T[]>): Promise<T[]> => {
   const out: T[] = [];
   for (let page = 1; ; page += 1) {
     const items = await read({ per_page: String(PAGE), page: String(page) });
@@ -171,33 +166,25 @@ type Pull = Omit<Merged, "body"> & { body: string | null };
 type VersionPull = { number: number; head: { ref: string }; user: { login: string } };
 type Comment = { id: number; body?: string; user: { login: string } | null };
 
-const repoPath = (repository: string): string[] => {
-  if (!/^(?!\.)[\w.-]+\/(?!\.{1,2}$)[\w.-]+$/u.test(repository)) {
-    throw new Error("GITHUB_REPOSITORY は owner/repo の形にする");
-  }
-  return repository.split("/");
-};
-
 /** 版の PR が開いていなければ何もしない（版を出した直後の push など） */
 export const writeReview = async (
   repository: string,
   token: string,
   fetcher: typeof fetch,
 ): Promise<string> => {
-  const call = api(token, fetcher);
-  const repo = repoPath(repository);
+  const call = api(repository, token, fetcher);
   const open = await allPages((paging) =>
-    call<VersionPull[]>([...repo, "pulls"], { state: "open", base: "main", ...paging }),
+    call<VersionPull[]>("pulls", { state: "open", base: "main", ...paging }),
   );
   const version = open.find(
     (p) => p.head.ref.startsWith("release-please--") && p.user.login === AUTHOR,
   );
   if (version === undefined) return "版の PR が無い";
 
-  const { tag_name: tag } = await call<{ tag_name: string }>([...repo, "releases", "latest"]);
+  const { tag_name: tag } = await call<{ tag_name: string }>("releases/latest");
   const commits = await allPages(async (paging) => {
     const found = await call<{ commits: { sha: string; commit: { message: string } }[] }>(
-      [...repo, "compare", `${tag}...main`],
+      `compare/${encodeURIComponent(tag)}...main`,
       paging,
     );
     return found.commits;
@@ -205,11 +192,11 @@ export const writeReview = async (
   const pulls: Merged[] = [];
   const messages = commits.map((c) => c.commit.message);
   for (const number of pullNumbers(messages)) {
-    const { title, body } = await call<Pull>([...repo, "pulls", number]);
+    const { title, body } = await call<Pull>(`pulls/${number}`);
     pulls.push({ number, title, body: body ?? "" });
   }
 
-  const thread = [...repo, "issues", version.number, "comments"];
+  const thread = `issues/${Number(version.number)}/comments`;
   const comments = await allPages((paging) => call<Comment[]>(thread, paging));
   const mine = comments.find((c) => c.user?.login === AUTHOR && c.body?.startsWith(MARKER));
   const direct = messages.filter((m) => pullNumbers([m]).length === 0).length;
@@ -219,7 +206,7 @@ export const writeReview = async (
   const body = { body: `${reviewComment(pulls, direct)}\n${range}\n` };
   await (mine === undefined
     ? call(thread, {}, { method: "POST", body })
-    : call([...repo, "issues", "comments", mine.id], {}, { method: "PATCH", body }));
+    : call(`issues/comments/${Number(mine.id)}`, {}, { method: "PATCH", body }));
   return `#${version.number} に ${pulls.length} 件の PR から書いた`;
 };
 
