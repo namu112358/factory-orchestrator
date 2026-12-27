@@ -642,6 +642,9 @@ function requeued(d: Derived, ledger: Ledger, obs: Observed, now: number): Deriv
   return { ...d, ...step, job: null, reissue: null, ledger: [...d.ledger, ...step.ledger] };
 }
 
+const derivedStep = (ledger: Ledger, seen: Observed, now: number, auto: boolean) =>
+  attendedStep(derive(ledger, seen, now, auto), seen, ledger.waits, now);
+
 /** 今の PR に向けて起動する仕事（PR と頭を渡す） */
 const PULL_JOBS: ReadonlySet<Job> = new Set<Job>(["fix", "rereview", "reassess"]);
 
@@ -651,12 +654,7 @@ export function plan(ledger: Ledger, obs: Observed, now: number, options: PlanOp
   // この見直しで書き足すラベルは、付いたものとして決める（書くことの差分は、本当の今の姿 obs と比べる）
   const adding = (options.adding ?? []).filter((l) => !obs.labels.includes(l));
   const seen: Observed = adding.length === 0 ? obs : { ...obs, labels: [...obs.labels, ...adding] };
-  const derived = attendedStep(
-    derive(ledger, seen, now, autoPick(options, obs)),
-    seen,
-    ledger.waits,
-    now,
-  );
+  const derived = derivedStep(ledger, seen, now, autoPick(options, obs));
   const all = requeued(derived, ledger, obs, now);
   // 止めた待ちは job を持たないので、起動せず、関門の枠も取らない。前提が閉じても、この Issue の出来事は届かないので、
   // 毎時の突き合わせが合図のラベルを見て見直しに積む
