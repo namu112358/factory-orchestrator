@@ -78,17 +78,6 @@
       }
     },
     {
-      "files": ["src/ingest/ingest.ts"],
-      "rules": {
-        "complexity": [
-          "error",
-          {
-            "max": 28
-          }
-        ]
-      }
-    },
-    {
       "files": ["test/core/mergify.ts"],
       "rules": {
         "complexity": [
