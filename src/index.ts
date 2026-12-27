@@ -4,7 +4,7 @@ import { handleGithubSyncBatch } from "./dispatch/github-sync.ts";
 import { handleIssueLabelBatch } from "./dispatch/issue-label.ts";
 import { handleRefuse } from "./dispatch/refuse.ts";
 import { handleClaim, handleDone, handleOwner } from "./dispatch/routine.ts";
-import { handleSessionPull } from "./dispatch/session-pull.ts";
+import { handleInstalled, handleSessionPull } from "./dispatch/session-pull.ts";
 import { handleSessionWork } from "./dispatch/session-work.ts";
 import { recheckStoredApp, withStoredApp } from "./dispatch/stored-app.ts";
 import { publishToConsole } from "./dispatch/stored-ports.ts";
@@ -72,6 +72,7 @@ const ROUTES: Record<string, Route> = {
   "/refuse": { method: "POST", handle: handleRefuse, unscoped: true },
   "/owner": { method: "POST", handle: handleOwner },
   "/pull": { method: "POST", handle: (request, env) => handleSessionPull(request, env) },
+  "/installed": { method: "GET", handle: (_request, env) => handleInstalled(env) },
   "/work": { method: "POST", handle: (request, env) => handleSessionWork(request, env) },
   "/slack": {
     method: "POST",

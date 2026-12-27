@@ -63,6 +63,8 @@ Webhook を GitHub App で受けている Worker（[app-webhook.md](app-webhook.
 
 5. **確かめる**: `GET /state`・`GET /board` に頭（`/r/example-owner/example-repo`）を付けると、そのリポジトリのオーケストレーターを読みます。影の確かめ方は [shadow.md](shadow.md) の「配って確かめる」です。
 
+   人と進めるセッションの PR を bot の名前で作るプラグインを配ってあれば（[setup.md](setup.md) の「オーケストレーターの入ったリポジトリで、bot の名前で PR を作る」）、台帳に足したリポジトリで自動で効きます。そのリポジトリに足す設定はありません。
+
 6. **動かし方を書く（人。勧める）**: そのリポジトリの `AGENTS.md` に「動かし方」の節を置くと、AI が PR ごとに変更前と変更後を動かして証拠を付けやすくなります。書くことは [verify.md](../jobs/verify.md) の「動かし方をリポジトリに書いておく」です。無くても動きますが、画面の証拠が「確かめられなかった」になりやすくなります。PR の Artifacts のタブは、見る人が GitHub の Feature preview で有効にします。
 
 D1 の書き込みの上限（`D1_WRITE_ROWS_PER_HOUR`・`D1_DAILY_WRITE_LIMIT`）と見直しの読みの上限（`PLAN_READS_PER_HOUR`）は、オーケストレーター（リポジトリ）ごとに数えます。置いているなら、リポジトリを足すときに、数で割った値に置き直します。
