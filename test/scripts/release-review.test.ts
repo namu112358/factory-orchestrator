@@ -4,6 +4,7 @@ import { describe, it } from "node:test";
 import {
   lastTag,
   MARKER,
+  pickSamples,
   pullNumbers,
   reviewComment,
   writeReview,
@@ -25,9 +26,8 @@ describe("reviewComment", () => {
     number,
     title: `題${number}`,
     body: line,
-    answered: true,
   });
-  const source = { repository: "o/r", tag: "v1.0.0" };
+  const source = { repository: "o/r", samples: [] };
 
   it("大きい変更とリスクが高い変更を畳まずに出し、区分の無い PR を畳み、残りは数だけにする", () => {
     const text = reviewComment(
@@ -65,7 +65,6 @@ describe("reviewComment", () => {
           number: 1,
           title: "a | b www.example.com",
           body: "区分: 大きい — @someone &#64;someone <img src=x> [x](https://example.com)",
-          answered: true,
         },
       ],
       source,
@@ -76,26 +75,37 @@ describe("reviewComment", () => {
 });
 
 describe("持ち主のレビューが無い PR の抜き取り", () => {
-  const source = { repository: "o/r", tag: "v1.0.0" };
-  const pulls = (answered: boolean) =>
-    [1, 2, 3, 4, 5].map((number) => ({ number, title: `題${number}`, body: "", answered }));
-  const picked = (text: string) =>
-    [...text.matchAll(/^\| #(\d+) \|.*issues\/new/gmu)].map((m) => Number(m[1]));
+  const pulls = [1, 2, 3, 4, 5].map((number) => ({ number, title: `題${number}`, body: "" }));
+  const pick = async (from: typeof pulls, answered: readonly number[] = []) => {
+    const read: number[] = [];
+    const picked = await pickSamples(from, "v1.0.0", (number) => {
+      read.push(number);
+      return Promise.resolve(answered.includes(number));
+    });
+    return { read, picked: picked.map((p) => p.number) };
+  };
 
-  it("3 件を選び、書き直しても、持ち主が答えた PR が増えても、残りの選び方は変わらない", () => {
-    const first = picked(reviewComment(pulls(false), source));
-    assert.equal(first.length, 3);
-    assert.deepEqual(picked(reviewComment(pulls(false).toReversed(), source)), first);
-    const answered = pulls(false).map((p) => ({ ...p, answered: p.number === first[0] }));
-    assert.deepEqual(picked(reviewComment(answered, source)).slice(0, 2), first.slice(1));
+  it("3 件を選び、書き直しても、持ち主が答えた PR が増えても、残りの選び方は変わらない", async () => {
+    const first = await pick(pulls);
+    assert.equal(first.picked.length, 3);
+    assert.deepEqual((await pick(pulls.toReversed())).picked, first.picked);
+    const later = await pick(pulls, [first.picked[0]!]);
+    assert.deepEqual(later.picked.slice(0, 2), first.picked.slice(1));
   });
 
-  it("持ち主が全部に答えていれば、出さない", () => {
-    assert.doesNotMatch(reviewComment(pulls(true), source), /抜き取り/u);
+  it("足りたら、残りの PR のレビューは読まない", async () => {
+    const { read, picked } = await pick(pulls);
+    assert.deepEqual(read, picked);
+  });
+
+  it("持ち主が全部に答えていれば、出さない", async () => {
+    const { picked } = await pick(pulls, [1, 2, 3, 4, 5]);
+    assert.deepEqual(picked, []);
+    assert.doesNotMatch(reviewComment(pulls, { repository: "o/r", samples: [] }), /抜き取り/u);
   });
 
   it("押すと、目的と受入条件の入った Issue の下書きが開く", () => {
-    const text = reviewComment(pulls(false).slice(0, 1), source);
+    const text = reviewComment(pulls, { repository: "o/r", samples: pulls.slice(0, 1) });
     const url = new URL(/\((https:[^)]+)\)/u.exec(text)![1]!);
     assert.equal(url.origin + url.pathname, "https://github.com/o/r/issues/new");
     assert.match(url.searchParams.get("title")!, /#1 /u);
@@ -150,7 +160,7 @@ describe("writeReview", () => {
   it("持ち主のレビューだけを、人の答えに数える", async () => {
     const byBot = github({});
     await writeReview("o/r", "v1.0.0", "t", byBot.fetcher);
-    assert.match(byBot.sent[0]!.body, /1 件から 1 件/u);
+    assert.match(byBot.sent[0]!.body, /抜き取り（1 件）/u);
     const byOwner = github({ "/pulls/2/reviews": [{ state: "APPROVED", user: { login: "o" } }] });
     await writeReview("o/r", "v1.0.0", "t", byOwner.fetcher);
     assert.doesNotMatch(byOwner.sent[0]!.body, /抜き取り/u);

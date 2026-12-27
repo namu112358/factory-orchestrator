@@ -16,8 +16,6 @@ export type Merged = {
   number: number;
   title: string;
   body: string;
-  /** 持ち主がレビューで答えた（持ち主が作った PR は、自分ではレビューできないので false） */
-  answered: boolean;
 };
 
 export const MARKER = "<!-- factory:release-review -->";
@@ -79,15 +77,27 @@ const ifAny = <T>(rows: readonly T[], part: (rows: readonly T[]) => string): str
 /** 版ごとに、持ち主のレビューが無い PR から選んで聞く数 */
 const SAMPLES = 3;
 
-/** main への push のたびに書き直しても、選んだものが入れ替わりにくいよう、乱数でなく版と番号から選ぶ */
-const samplesOf = (pulls: readonly Merged[], tag: string): Merged[] => {
-  const order = (p: Merged) => createHash("sha256").update(`${tag}#${p.number}`).digest("hex");
+/** main への push のたびに書き直しても、選んだものが入れ替わりにくいよう、乱数でなく版と番号で並べる */
+const shuffled = (pulls: readonly Merged[], tag: string): Merged[] => {
+  const key = (p: Merged) => createHash("sha256").update(`${tag}#${p.number}`).digest("hex");
   return pulls
-    .filter((p) => !p.answered)
-    .map((p) => ({ p, key: order(p) }))
+    .map((p) => ({ p, key: key(p) }))
     .toSorted((a, b) => (a.key < b.key ? -1 : 1))
-    .slice(0, SAMPLES)
     .map(({ p }) => p);
+};
+
+/** GitHub の読み取りの上限を release-please などと分け合うので、足りたらレビューを読むのをやめる */
+export const pickSamples = async (
+  pulls: readonly Merged[],
+  tag: string,
+  answered: (number: number) => Promise<boolean>,
+): Promise<Merged[]> => {
+  const picked: Merged[] = [];
+  for (const pull of shuffled(pulls, tag)) {
+    if (picked.length === SAMPLES) break;
+    if (!(await answered(pull.number))) picked.push(pull);
+  }
+  return picked;
 };
 
 /** 押すと、目的と受入条件の入った Issue の下書きが開く（docs/jobs/record.md の形） */
@@ -99,20 +109,19 @@ const missedUrl = (repository: string, number: number): string => {
   return `https://github.com/${repository}/issues/new?${query.toString()}`;
 };
 
-const samplePart = (pulls: readonly Merged[], { repository, tag }: Source): string => {
-  const unseen = pulls.filter((p) => !p.answered).length;
-  const rows = samplesOf(pulls, tag).map(
+const samplePart = (samples: readonly Merged[], repository: string): string => {
+  const rows = samples.map(
     (p) =>
       `| #${p.number} | ${plain(p.title)} | [止めるべきだった](${missedUrl(repository, p.number)}) |`,
   );
   return [
-    `### 持ち主のレビューが無い PR の抜き取り（${unseen} 件から ${rows.length} 件）`,
-    "持ち主のレビューが残らないままマージされたものです。マージの前に聞いてほしかったものだけ、右を押してください。答えなくても配れます。",
+    `### 持ち主のレビューが無い PR の抜き取り（${rows.length} 件）`,
+    "持ち主のレビューが残らないままマージされたものから選びました。マージの前に聞いてほしかったものだけ、右を押してください。答えなくても配れます。",
     ["| PR | 変更 | 違ったら |", "| -- | -- | -- |", ...rows].join("\n"),
   ].join("\n\n");
 };
 
-export type Source = { repository: string; tag: string };
+export type Source = { repository: string; samples: readonly Merged[] };
 
 /** direct は、題に PR の番号が無い commit の数（一覧から黙って落とさない） */
 export const reviewComment = (pulls: readonly Merged[], source: Source, direct = 0): string => {
@@ -126,7 +135,7 @@ export const reviewComment = (pulls: readonly Merged[], source: Source, direct =
     ...ifAny(of("守りを弱める"), guardPart),
     ...ifAny(of("リスクが高い"), riskyPart),
     ...ifAny(unknown, unknownPart),
-    ...(pulls.every((p) => p.answered) ? [] : [samplePart(pulls, source)]),
+    ...ifAny(source.samples, (rows) => samplePart(rows, source.repository)),
     `ほかに、小さい変更が ${of("小さい").length} 件、動きの変わらない変更が ${of("変わらない").length} 件あります。`,
     ...(direct === 0
       ? []
@@ -222,12 +231,14 @@ export const writeReview = async (
   const messages = commits.map((c) => c.commit.message);
   for (const number of pullNumbers(messages)) {
     const { title, body } = await call<Pull>(`pulls/${number}`);
+    pulls.push({ number, title, body: body ?? "" });
+  }
+  const samples = await pickSamples(pulls, tag, async (number) => {
     const reviews = await allPages((paging) => call<Review[]>(`pulls/${number}/reviews`, paging));
-    const answered = reviews.some(
+    return reviews.some(
       (r) => r.user?.login === owner && ["APPROVED", "CHANGES_REQUESTED"].includes(r.state),
     );
-    pulls.push({ number, title, body: body ?? "", answered });
-  }
+  });
 
   const thread = `issues/${Number(version.number)}/comments`;
   const comments = await allPages((paging) => call<Comment[]>(thread, paging));
@@ -236,7 +247,7 @@ export const writeReview = async (
   // 書き直しが落ちて前の一覧が残ったときに、古いと分かるようにする
   const upTo = commits.at(-1)?.sha.slice(0, 7);
   const range = upTo === undefined ? "前の版からの変更はありません。" : `${upTo} までの一覧です。`;
-  const body = { body: `${reviewComment(pulls, { repository, tag }, direct)}\n${range}\n` };
+  const body = { body: `${reviewComment(pulls, { repository, samples }, direct)}\n${range}\n` };
   await (mine === undefined
     ? call(thread, {}, { method: "POST", body })
     : call(`issues/comments/${Number(mine.id)}`, {}, { method: "PATCH", body }));

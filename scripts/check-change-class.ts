@@ -203,7 +203,7 @@ if (process.argv[1] !== undefined && resolve(process.argv[1]) === import.meta.fi
     const reason = await checkChangeClass(target, fetch, () =>
       listReason(resolve(import.meta.dirname, ".."), env("BASE_REF")),
     );
-    console.log(oneLine(reason ?? "承認を待たずにマージできる"));
+    console.log(oneLine(reason ?? approvalOutput(undefined).title));
   } catch (error) {
     console.error(oneLine(String(error)));
     process.exitCode = 1;
