@@ -113,27 +113,75 @@ describe("複雑度の例外の一覧（listReason）", () => {
   const put = (name: string, text: string) => (dir: string) => writeFileSync(join(dir, name), text);
   const code = put("old.ts", "export const a = 1;\n".repeat(5));
 
-  /** 1 段を 1 つの commit にし、1 つめを origin/main とする */
-  const read = (steps: readonly ((dir: string) => void)[]): string | undefined => {
+  type Repository = {
+    git: (...args: string[]) => string;
+    commit: (step: (dir: string) => void) => string;
+    reasonFor: (base: string, sha: string) => string | undefined;
+  };
+
+  const inRepository = <T>(use: (repository: Repository) => T): T => {
     const dir = mkdtempSync(join(tmpdir(), "class-git-"));
-    const git = (...args: string[]): void => {
-      const name = ["-c", "user.name=t", "-c", "user.email=t@example.com"];
-      const result = spawnSync("/usr/bin/git", [...name, ...args], { cwd: dir, encoding: "utf8" });
+    const git = (...args: string[]): string => {
+      const settings = ["user.name=t", "user.email=t@example.com", "core.hooksPath=/dev/null"];
+      const options = settings.flatMap((setting) => ["-c", setting]);
+      const result = spawnSync("/usr/bin/git", [...options, ...args], {
+        cwd: dir,
+        encoding: "utf8",
+      });
       assert.equal(result.status, 0, result.stderr);
+      return result.stdout.trim();
+    };
+    const commit = (step: (dir: string) => void): string => {
+      step(dir);
+      git("add", "-A");
+      git("commit", "-qm", "t");
+      return git("rev-parse", "HEAD");
     };
     try {
-      git("init", "-q");
-      for (const [i, step] of steps.entries()) {
-        step(dir);
-        git("add", "-A");
-        git("-c", "core.hooksPath=/dev/null", "commit", "-qm", "t");
-        if (i === 0) git("update-ref", "refs/remotes/origin/main", "HEAD");
-      }
-      return listReason(dir);
+      git("init", "-q", "-b", "main");
+      return use({ git, commit, reasonFor: (base, sha) => listReason(dir, { base, sha }) });
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
   };
+
+  const setMain = ({ git }: Repository, sha: string): string =>
+    git("update-ref", "refs/remotes/origin/main", sha);
+
+  /** 1 段を 1 つの commit にし、1 つめを origin/main とする */
+  const read = (steps: readonly ((dir: string) => void)[]): string | undefined =>
+    inRepository((repository) => {
+      const [main = "", ...rest] = steps.map(repository.commit);
+      setMain(repository, main);
+      return repository.reasonFor("main", rest.at(-1) ?? main);
+    });
+
+  it("増やした分を打ち消す枝に向けた PR でも、待たせる", () => {
+    inRepository((repository) => {
+      const { git, commit, reasonFor } = repository;
+      setMain(repository, commit(put(LIST, listOf("a.ts", 20))));
+      const raised = commit(put(LIST, listOf("a.ts", 21)));
+      const sha = commit(put("b.ts", "1;\n"));
+      git("checkout", "-q", "-b", "side", raised);
+      commit(put(LIST, listOf("a.ts", 20)));
+      git("merge", "-q", "--no-edit", sha);
+      assert.match(git("show", `HEAD:${LIST}`), /"max":20/u);
+      assert.match(reasonFor("side", sha) ?? "", /a\.ts: 21/u);
+    });
+  });
+
+  it("main に向けた PR は、main で減った分を合わせてから比べる", () => {
+    inRepository((repository) => {
+      const { git, commit, reasonFor } = repository;
+      const old = commit(put(LIST, listOf("a.ts", 20)));
+      setMain(repository, commit(put(LIST, listOf("a.ts", 18))));
+      git("checkout", "-q", "-b", "work", old);
+      const sha = commit(put("b.ts", "1;\n"));
+      git("checkout", "-q", "main");
+      git("merge", "-q", "--no-edit", sha);
+      assert.equal(reasonFor("main", sha), undefined);
+    });
+  });
 
   it("同じか減っていれば待たせない。main に一覧がまだ無いときも", () => {
     const start = put(LIST, listOf("a.ts", 20));

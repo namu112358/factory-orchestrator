@@ -93,21 +93,20 @@ const git = (root: string, ...args: string[]): string => {
   return result.stdout;
 };
 
-/** root の HEAD（PR を向き先に合わせた commit）の例外の一覧が、origin/main より増えたか */
-export const listReason = (root: string): string | undefined => {
+/**
+ * PR の例外の一覧が、origin/main より増えたか。向き先が main なら、main に合わせた commit（root の HEAD）で見る。
+ * ほかの枝に合わせた commit では、増やした分をその枝が打ち消せるので、頭の commit で見る（main より古い枝は、増やしていなくても待つ）
+ */
+export const listReason = (
+  root: string,
+  pull: { base: string; sha: string },
+): string | undefined => {
+  const now = pull.base === "main" ? "HEAD" : pull.sha;
   const at = (ref: string): string | null =>
     git(root, "ls-tree", "--name-only", ref, LIST) === ""
       ? null
       : git(root, "show", `${ref}:${LIST}`);
-  const renames = git(
-    root,
-    "diff",
-    "--name-status",
-    "-M",
-    "--diff-filter=R",
-    "origin/main",
-    "HEAD",
-  );
+  const renames = git(root, "diff", "--name-status", "-M", "--diff-filter=R", "origin/main", now);
   const renamed = renames
     .split("\n")
     .filter((line) => line !== "")
@@ -115,7 +114,7 @@ export const listReason = (root: string): string | undefined => {
       const [, before = "", after = ""] = line.split("\t");
       return [after, before];
     });
-  return exceptionReason(at("origin/main"), at("HEAD"), new Map(renamed));
+  return exceptionReason(at("origin/main"), at(now), new Map(renamed));
 };
 
 const reasonOf = async (
@@ -175,6 +174,9 @@ export const checkChangeClass = async (
   return reason;
 };
 
+/** 改行を残すと、GitHub の答えの値やファイルの名前で、ログに別の行（Actions のコマンド）を作れる */
+const oneLine = (text: string): string => text.replaceAll(/[\r\n]/gu, " ");
+
 if (process.argv[1] !== undefined && resolve(process.argv[1]) === import.meta.filename) {
   try {
     const env = (name: string): string => {
@@ -189,12 +191,11 @@ if (process.argv[1] !== undefined && resolve(process.argv[1]) === import.meta.fi
       token: env("GH_TOKEN"),
     };
     const reason = await checkChangeClass(target, fetch, () =>
-      listReason(resolve(import.meta.dirname, "..")),
+      listReason(resolve(import.meta.dirname, ".."), { base: env("BASE_REF"), sha: target.sha }),
     );
-    console.log(reason ?? "承認を待たずにマージできる");
+    console.log(oneLine(reason ?? "承認を待たずにマージできる"));
   } catch (error) {
-    // 改行を残すと、GitHub の答えの値で、ログに別の行（Actions のコマンド）を作れる
-    console.error(String(error).replaceAll(/[\r\n]/gu, " "));
+    console.error(oneLine(String(error)));
     process.exitCode = 1;
   }
 }
