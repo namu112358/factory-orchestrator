@@ -7,6 +7,7 @@ import {
   type PortPlace,
   privatePortKey,
   publicPortKey,
+  sealClaudeKey,
   sealPort,
 } from "../../../src/dispatch/port-crypto.ts";
 
@@ -58,4 +59,28 @@ export async function register(
       secret.token.slice(-4),
     )
     .run();
+}
+
+/** Claude API のキーを、管理画面の Worker がするのと同じに、公開鍵で暗号にして足す。使う順は入れた順 */
+export async function storeClaudeKeys(
+  publicJwk: string,
+  account: string,
+  ...apiKeys: string[]
+): Promise<void> {
+  for (const apiKey of apiKeys) {
+    const sealed = await sealClaudeKey((await publicPortKey(publicJwk))!, account, apiKey);
+    await env.DB.prepare(
+      `INSERT INTO claude_keys (account, rank, key_id, wrapped_key, iv, ciphertext, key_tail,
+         updated_at, updated_by) VALUES (?, 1, ?, ?, ?, ?, ?, 0, 'boss')`,
+    )
+      .bind(
+        account,
+        sealed.keyId,
+        sealed.wrappedKey,
+        sealed.iv,
+        sealed.ciphertext,
+        apiKey.slice(-4),
+      )
+      .run();
+  }
 }

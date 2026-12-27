@@ -1,7 +1,7 @@
 import { isPaused, isShadow } from "../director/contract.ts";
 import type { Assessment } from "../flow/core/assessment.ts";
 import { isIssueLabelRequest } from "../github/core/issue-label-request.ts";
-import { claudeClient, claudeRetryAfter, claudeStatus } from "./claude.ts";
+import { claudeClient, claudeErrorOf } from "./claude.ts";
 import {
   claudeFailure,
   hasEveryKind,
@@ -29,7 +29,7 @@ import {
   type LabelReply,
   usedBy,
 } from "./label-ask.ts";
-import { claudeKeyOf } from "./stored-claude-key.ts";
+import { type ClaudeKey, claudeKeysOf, withClaudeKeys } from "./stored-claude-key.ts";
 import { REPOSITORY } from "./write.ts";
 
 const CLAUDE_TIMEOUT_MS = 120_000;
@@ -70,8 +70,11 @@ async function readIssue(run: Run): Promise<Step<OpenIssue | null>> {
 }
 
 /** 使える答えなら、選んだものを残してから返す（GitHub に書けずに受け直しても、もう一度は聞かない） */
-async function keepAnswer(run: Run, answer: LabelReply): Promise<Step<Assessment>> {
-  const used = usedBy(answer);
+async function keepAnswer(
+  run: Run,
+  { reply: answer, keyTail }: { reply: LabelReply; keyTail: string },
+): Promise<Step<Assessment>> {
+  const used = { ...usedBy(answer), keyTail };
   const chosen = assessmentIn(answer);
   if (chosen !== null) {
     await note(run, { result: "chosen", labels: labelList(chosen), ...used });
@@ -88,7 +91,7 @@ async function keepAnswer(run: Run, answer: LabelReply): Promise<Step<Assessment
   };
 }
 
-async function choose(run: Run, apiKey: string, issue: OpenIssue): Promise<Step<Assessment>> {
+async function choose(run: Run, keys: ClaudeKey[], issue: OpenIssue): Promise<Step<Assessment>> {
   const { env, d, settings } = run;
   // 読めなかった回を、呼んだ回数に数えない
   const guide = await labelGuideOf(env);
@@ -96,20 +99,23 @@ async function choose(run: Run, apiKey: string, issue: OpenIssue): Promise<Step<
     console.warn("Issue のラベル付けの、24 時間の上限に達しました", run.issue);
     return { stop: await finish(run, "over-limit") };
   }
-  let answer: LabelReply;
+  let answer: { reply: LabelReply; keyTail: string };
   try {
-    answer = await askLabels(claudeClient(apiKey, d.fetch, CLAUDE_TIMEOUT_MS), {
-      model: settings.model,
-      guide,
-      issue,
-    });
+    answer = await withClaudeKeys({ env, now: d.now() }, keys, (apiKey) =>
+      askLabels(claudeClient(apiKey, d.fetch, CLAUDE_TIMEOUT_MS), {
+        model: settings.model,
+        guide,
+        issue,
+      }),
+    );
   } catch (error) {
-    const status = claudeStatus(error);
-    const result = claudeFailure(status);
+    const failure = claudeErrorOf(error);
+    const { status } = failure;
+    const result = claudeFailure(failure);
     // 誤りの文は、問いの中身を含みうるので出さない
     console.error("Claude API を呼べませんでした", run.issue, status, result);
     if (result !== "retry") return { stop: await finish(run, result, status) };
-    const delaySeconds = labelRetryDelay(run.attempts, claudeRetryAfter(error));
+    const delaySeconds = labelRetryDelay(run.attempts, failure.retryAfter);
     return { stop: { kind: "retry", delaySeconds, httpStatus: status } };
   }
   return keepAnswer(run, answer);
@@ -148,22 +154,22 @@ async function apply(run: Run, chosen: Assessment): Promise<Stop> {
 }
 
 /** 受け直しの間に付ける要が無くなったら、前の「受け直し中」の記録（started）を終わりに書き換える */
-async function decide(run: Run, apiKey: string, started: boolean): Promise<Step<Assessment>> {
+async function decide(run: Run, keys: ClaudeKey[], started: boolean): Promise<Step<Assessment>> {
   const issue = await readIssue(run);
   if ("stop" in issue) return issue;
   if (issue.value === null || hasEveryKind(issue.value.labels)) {
     return { stop: started ? await finish(run, "unchanged") : END };
   }
-  return choose(run, apiKey, issue.value);
+  return choose(run, keys, issue.value);
 }
 
 async function labelIssue(run: Run): Promise<Stop> {
   const before = await readLabelRun(run.env, run.issue);
   if (before !== null && isFinished(before.result)) return END;
-  const apiKey = await claudeKeyOf(run.env, accountOf(run.env));
-  if (apiKey === null) return END;
+  const keys = await claudeKeysOf(run.env, accountOf(run.env), run.d.now());
+  if (keys.length === 0) return END;
   const kept = storedAnswer(before?.labels ?? "");
-  const chosen = kept === null ? await decide(run, apiKey, before !== null) : { value: kept };
+  const chosen = kept === null ? await decide(run, keys, before !== null) : { value: kept };
   return "stop" in chosen ? chosen.stop : apply(run, chosen.value);
 }
 

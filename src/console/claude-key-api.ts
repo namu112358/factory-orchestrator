@@ -1,6 +1,6 @@
 import { claudeClient, claudeStatus } from "../dispatch/claude.ts";
 import { sealClaudeKey } from "../dispatch/port-crypto.ts";
-import { parseClaudeKey } from "./core/claude-key-input.ts";
+import { parseClaudeKey, parseClaudeKeyId, parseClaudeKeyOrder } from "./core/claude-key-input.ts";
 import { isAdmin } from "./core/ports-input.ts";
 import { type ApiAnswer, keyOf, type PortsEnv, refuse } from "./ports-api.ts";
 import type { Session } from "./session.ts";
@@ -8,35 +8,35 @@ import { visible } from "./view.ts";
 
 /**
  * Claude API のキーを登録する API（docs/design/console.md の「Claude API のキー」）。
- * キーはアカウントに 1 つ。登録・差し替え・削除は、管理する人（CONSOLE_ADMINS）だけ。登録したキーは返さない（末尾だけ）
+ * キーはアカウントに複数置け、順に使う。登録・並べ替え・削除は、管理する人（CONSOLE_ADMINS）だけ。登録したキーは返さない（末尾だけ）
  */
 const TAIL = 4;
 const CHECK_TIMEOUT_MS = 10_000;
 const RECENT_RUNS = 10;
-
-type Stored = { key_id: string; key_tail: string; updated_at: number; updated_by: string };
+const MAX_KEYS = 5;
 
 const missingTable = (error: unknown): boolean =>
   error instanceof Error && error.message.includes("no such table");
 
 const NOT_READY = "D1 のマイグレーションがまだです（docs/runbooks/deploy.md）";
 
-async function storedKey(env: PortsEnv, account: string, current: string | undefined) {
-  const row = await env.DB.prepare(
-    "SELECT key_id, key_tail, updated_at, updated_by FROM claude_api_keys WHERE account = ?",
+/** 使う順。今、先に使うものを上に出すのでなく、決めた順のまま出し、休ませているかを添える */
+async function storedKeys(env: PortsEnv, account: string, current: string | undefined) {
+  const { results } = await env.DB.prepare(
+    `SELECT id, key_id, key_tail, updated_at, updated_by, used_at, failure, failed_status, failed_at,
+       rest_until
+     FROM claude_keys WHERE account = ? ORDER BY rank, id`,
   )
     .bind(account)
-    .first<Stored>();
-  if (row === null) return null;
-  const { key_id: keyId, ...shown } = row;
-  return { ...shown, current: keyId === current };
+    .all<{ key_id: string }>();
+  return results.map(({ key_id: keyId, ...shown }) => ({ ...shown, current: keyId === current }));
 }
 
 const RECENT = {
-  runs: `SELECT repository, issue, result, labels, added, model, input_tokens, output_tokens,
-       http_status, updated_at
+  runs: `SELECT repository, issue, result, labels, added, model, key_tail, input_tokens,
+       output_tokens, http_status, updated_at
      FROM issue_label_runs`,
-  opinions: `SELECT repository, issue, run, result, refined, opinion, adopted, model, http_status,
+  opinions: `SELECT repository, issue, run, result, refined, opinion, adopted, model, key_tail, http_status,
        updated_at
      FROM label_reviews`,
 };
@@ -64,11 +64,11 @@ export async function showClaudeKey(
 ): Promise<ApiAnswer> {
   const own = await keyOf(env, account);
   try {
-    const key = await storedKey(env, account, own?.keyId);
+    const keys = await storedKeys(env, account, own?.keyId);
     const runs = await recent(env, who, account, "runs");
     const opinions = await recent(env, who, account, "opinions");
     const admin = isAdmin(env.CONSOLE_ADMINS, who.login);
-    return { status: 200, body: { admin, ready: own !== null, key, runs, opinions } };
+    return { status: 200, body: { admin, ready: own !== null, keys, runs, opinions } };
   } catch (error) {
     if (missingTable(error)) return refuse(503, NOT_READY);
     throw error;
@@ -108,41 +108,63 @@ async function accept(
   return refused === null ? { apiKey, own } : { refused };
 }
 
+const inTable = async (run: () => Promise<ApiAnswer>): Promise<ApiAnswer> => {
+  try {
+    return await run();
+  } catch (error) {
+    if (missingTable(error)) return refuse(503, NOT_READY);
+    throw error;
+  }
+};
+
+/** 後ろに足す。同じ末尾の行は、鍵が替わって開けなくなったものだけを、順を変えずに入れ直す */
 async function store(
   env: PortsEnv,
   at: { account: string; by: string; now: number },
   { apiKey, own }: Accepted,
 ): Promise<ApiAnswer> {
   const sealed = await sealClaudeKey(own, at.account, apiKey);
-  try {
-    await env.DB.prepare(
-      `INSERT INTO claude_api_keys (account, key_id, wrapped_key, iv, ciphertext, key_tail,
-         updated_at, updated_by)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT (account) DO UPDATE SET key_id = excluded.key_id,
-         wrapped_key = excluded.wrapped_key, iv = excluded.iv, ciphertext = excluded.ciphertext,
-         key_tail = excluded.key_tail, updated_at = excluded.updated_at,
-         updated_by = excluded.updated_by`,
+  const done = await env.DB.prepare(
+    `INSERT INTO claude_keys (account, rank, key_id, wrapped_key, iv, ciphertext, key_tail,
+       updated_at, updated_by)
+     SELECT ?1, (SELECT COALESCE(MAX(rank), 0) + 1 FROM claude_keys WHERE account = ?1), ?2, ?3, ?4,
+       ?5, ?6, ?7, ?8
+     WHERE (SELECT COUNT(*) FROM claude_keys WHERE account = ?1 AND key_tail <> ?6) < ?9
+     ON CONFLICT (account, key_tail) DO UPDATE SET key_id = excluded.key_id,
+       wrapped_key = excluded.wrapped_key, iv = excluded.iv, ciphertext = excluded.ciphertext,
+       updated_at = excluded.updated_at, updated_by = excluded.updated_by, used_at = NULL,
+       failure = NULL, failed_status = NULL, failed_at = NULL, rest_until = NULL
+       WHERE claude_keys.key_id <> excluded.key_id`,
+  )
+    .bind(
+      at.account,
+      sealed.keyId,
+      sealed.wrappedKey,
+      sealed.iv,
+      sealed.ciphertext,
+      apiKey.slice(-TAIL),
+      at.now,
+      at.by,
+      MAX_KEYS,
     )
-      .bind(
-        at.account,
-        sealed.keyId,
-        sealed.wrappedKey,
-        sealed.iv,
-        sealed.ciphertext,
-        apiKey.slice(-TAIL),
-        at.now,
-        at.by,
-      )
-      .run();
-  } catch (error) {
-    if (missingTable(error)) return refuse(503, NOT_READY);
-    throw error;
-  }
-  return { status: 200, body: { saved: true } };
+    .run();
+  return done.meta.changes > 0
+    ? { status: 200, body: { saved: true } }
+    : refuse(409, `同じ末尾のキーがもう登録されているか、${MAX_KEYS} つまでの上限に達しています`);
 }
 
-export async function registerClaudeKey(
+async function putFirst(env: PortsEnv, account: string, id: number): Promise<ApiAnswer> {
+  const done = await env.DB.prepare(
+    `UPDATE claude_keys SET rank = (SELECT MIN(rank) - 1 FROM claude_keys WHERE account = ?1)
+     WHERE account = ?1 AND id = ?2`,
+  )
+    .bind(account, id)
+    .run();
+  return { status: 200, body: { changed: done.meta.changes } };
+}
+
+/** キーを足すか（key）、もう登録したキーを 1 番めにする（first） */
+export async function changeClaudeKeys(
   env: PortsEnv,
   who: Session,
   account: string,
@@ -151,26 +173,34 @@ export async function registerClaudeKey(
   if (!isAdmin(env.CONSOLE_ADMINS, who.login)) {
     return refuse(403, "Claude API のキーを登録できるのは、管理する人だけです");
   }
+  const first = parseClaudeKeyOrder(given.body);
+  if (first !== null) return inTable(() => putFirst(env, account, first));
   const accepted = await accept(env, account, given);
   if ("refused" in accepted) return accepted.refused;
-  return store(env, { account, by: who.login.toLowerCase(), now: given.now }, accepted);
+  const at = { account, by: who.login.toLowerCase(), now: given.now };
+  return inTable(() => store(env, at, accepted));
 }
 
 export async function removeClaudeKey(
   env: PortsEnv,
   who: Session,
   account: string,
+  body: unknown,
 ): Promise<ApiAnswer> {
   if (!isAdmin(env.CONSOLE_ADMINS, who.login)) {
     return refuse(403, "Claude API のキーを消せるのは、管理する人だけです");
   }
-  try {
-    const done = await env.DB.prepare("DELETE FROM claude_api_keys WHERE account = ?")
-      .bind(account)
-      .run();
-    return { status: 200, body: { removed: done.meta.changes } };
-  } catch (error) {
-    if (missingTable(error)) return refuse(503, NOT_READY);
-    throw error;
-  }
+  const id = parseClaudeKeyId(body);
+  if (id === null) return refuse(400, "消すキーの指定の形が合いません");
+  return await inTable(async () => {
+    // 1 つだけ置けたころの表にも、暗号文を残さない
+    const [, done] = await env.DB.batch([
+      env.DB.prepare(
+        `DELETE FROM claude_api_keys WHERE account = ?1
+           AND key_tail = (SELECT key_tail FROM claude_keys WHERE account = ?1 AND id = ?2)`,
+      ).bind(account, id),
+      env.DB.prepare("DELETE FROM claude_keys WHERE account = ? AND id = ?").bind(account, id),
+    ]);
+    return { status: 200, body: { removed: done?.meta.changes ?? 0 } };
+  });
 }

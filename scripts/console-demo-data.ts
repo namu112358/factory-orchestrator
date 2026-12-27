@@ -29,9 +29,9 @@ const port = (repository: string, kind: string, tail: string, keyId: string): Ro
 ];
 
 const labelRun = (issue: number, result: string, labels: string): Row => [
-  `INSERT INTO issue_label_runs (repository, issue, result, labels, added, model, calls, input_tokens,
-     output_tokens, updated_at)
-   VALUES ('acme/app', ?, ?, ?, ?, 'demo-model', 1, 1200, 80, ?)`,
+  `INSERT INTO issue_label_runs (repository, issue, result, labels, added, model, key_tail, calls,
+     input_tokens, output_tokens, updated_at)
+   VALUES ('acme/app', ?, ?, ?, ?, 'demo-model', 'GH78', 1, 1200, 80, ?)`,
   issue,
   result,
   labels,
@@ -47,6 +47,18 @@ const opinion = (issue: number, result: string, seen: [string, string, string]):
   result,
   ...seen,
   AT + issue * 60_000,
+];
+
+const claudeKey = (keyId: string, rank: number, tail: string, failed: boolean): Row => [
+  `INSERT INTO claude_keys (account, rank, key_id, wrapped_key, iv, ciphertext, key_tail, updated_at,
+     updated_by, used_at, failure, failed_status, failed_at, rest_until)
+   VALUES ('acme', ?, ?, 'demo', 'demo', 'demo', ?, ?, 'demo-user', ?, ?, ?, ?, ?)`,
+  rank,
+  keyId,
+  tail,
+  AT,
+  failed ? AT : AT + DAY,
+  ...(failed ? ["billing", 402, AT + DAY, AT + DAY + 60 * 60_000] : [null, null, null, null]),
 ];
 
 const instructions = (text: string, day: number): Row => [
@@ -196,6 +208,8 @@ export const demoRows = (key: { keyId: string; publicJwk: string }, now: number)
     "決済に触る Issue は、文書だけの変更でも risk:severe にする。\n問い合わせから作った Issue は priority:p1 にする。",
     1,
   ),
+  claudeKey(key.keyId, 0, "EF56", true),
+  claudeKey(key.keyId, 1, "GH78", false),
   labelRun(12, "written", "risk:low,effort:s"),
   labelRun(13, "recorded", "risk:high,effort:l"),
   opinion(12, "raised", [

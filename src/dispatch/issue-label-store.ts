@@ -41,6 +41,8 @@ type Note = {
   added?: readonly string[];
   /** 実際に答えたモデル（断られて、別のモデルが答えることがある） */
   model?: string;
+  /** 答えたキーの末尾 */
+  keyTail?: string;
   usage?: { input: number; output: number };
   httpStatus?: number | null;
 };
@@ -53,12 +55,12 @@ export async function noteLabelRun(
 ): Promise<void> {
   await env.DB.prepare(
     `INSERT INTO issue_label_runs (repository, issue, result, labels, added, model, input_tokens,
-       output_tokens, http_status, updated_at)
-     VALUES (?1, ?2, ?3, COALESCE(?4, ''), COALESCE(?5, ''), ?6, ?7, ?8, ?9, ?10)
+       output_tokens, http_status, updated_at, key_tail)
+     VALUES (?1, ?2, ?3, COALESCE(?4, ''), COALESCE(?5, ''), ?6, ?7, ?8, ?9, ?10, ?11)
      ON CONFLICT (repository, issue) DO UPDATE SET result = ?3, labels = COALESCE(?4, labels),
        added = COALESCE(?5, added), model = COALESCE(?6, model),
        input_tokens = input_tokens + ?7, output_tokens = output_tokens + ?8,
-       http_status = ?9, updated_at = ?10`,
+       http_status = ?9, updated_at = ?10, key_tail = COALESCE(?11, key_tail)`,
   )
     .bind(
       repositoryOf(env),
@@ -71,6 +73,7 @@ export async function noteLabelRun(
       note.usage?.output ?? 0,
       note.httpStatus ?? null,
       at.now,
+      note.keyTail ?? null,
     )
     .run();
 }

@@ -62,7 +62,7 @@ function Run({ run }: Readonly<{ run: LabelRun }>) {
         <p className="text-xs text-muted-foreground wrap-anywhere">
           {formatTime(run.updated_at)}
           {run.model !== null &&
-            `　${run.model}　入力 ${run.input_tokens} / 出力 ${run.output_tokens} トークン`}
+            `　${run.model}${run.key_tail === null ? "" : `（キー …${run.key_tail}）`}　入力 ${run.input_tokens} / 出力 ${run.output_tokens} トークン`}
         </p>
       </div>
       <p className="flex flex-wrap items-center gap-1.5">
