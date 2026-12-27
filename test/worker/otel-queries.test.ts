@@ -445,6 +445,9 @@ describe("queries/cost-by-job.sql（仕事ごとの費用とトークン・そ�
   });
 });
 
+const HOUR = 60 * 60 * 1000;
+const DAY = 24 * HOUR;
+
 describe("queries/session-costs.sql（人と進めるセッションの、PR ごとの費用）", () => {
   beforeEach(async () => {
     await env.DB.batch(
@@ -543,5 +546,33 @@ describe("queries/session-costs.sql（人と進めるセッションの、PR ご
     const { results, meta } = await env.DB.prepare(sessionWorks).all();
     expect(results).toMatchObject([{ title: `作業 ${now}`, cost: 7 }]);
     expect(meta.rows_read).toBeLessThan(100);
+  });
+
+  it("作業ごとの費用を日本時間の日で分け、伝えなかったセッションは PR ごとに出し、自動の回は除く", async () => {
+    const midnight = Math.floor((Date.now() + 9 * HOUR) / DAY) * DAY - 9 * HOUR;
+    const [today, before] = [midnight, midnight - DAY].map((at) =>
+      new Date(at + 9 * HOUR).toISOString().slice(0, 10),
+    );
+    await env.DB.batch([
+      work("a", midnight - 10),
+      spent("a", 1, midnight - 5),
+      spent("a", 2, midnight + 1),
+      work("silent", midnight - 10), // 費用の記録が無い
+      spent("b", 4, midnight - 5),
+      pull("b", 7, midnight - 1),
+      work("routine", midnight - 10),
+      spent("routine", 9, midnight - 5),
+      env.DB.prepare(
+        `INSERT INTO routine_claims (id, issue, run, job, claimed, session_id, received_at)
+         VALUES ('c1', 1, 1, 'implement', 1, 'routine', 0)`,
+      ),
+    ]);
+    const found = await run(sessionWorks);
+    expect(found.map((r) => [r["day"], r["kind"], r["pr"], r["cost"]])).toEqual([
+      [today, "fix", null, 2],
+      [before, null, 7, 4],
+      [before, "fix", null, 1],
+      [before, "fix", null, null],
+    ]);
   });
 });

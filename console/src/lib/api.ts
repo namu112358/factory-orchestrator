@@ -313,7 +313,7 @@ export const dashboardQuery = (account: string) =>
   queryOptions({
     queryKey: ["account", account, "dashboard"],
     queryFn: async () => v.parse(dashboardSchema, await request(accountPath(account, "dashboard"))),
-    // 「PR ごとの費用と結果」と同じ記録を読む
+    // 数え直しは、たまった費用の記録を全部読む。画面に戻るたびには流さない（D1 の読み取りの上限）
     staleTime: 5 * 60_000,
   });
 
