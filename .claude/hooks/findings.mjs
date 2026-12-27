@@ -1,4 +1,4 @@
-// push の前に手元で突き返されたもの（検査とレビュー）の記録。PR のコメント（push-report.mjs）の元にする。
+// push の前に手元で突き返されたもの（検査とレビュー）と、検査にかかった時間の記録。PR のコメント（push-report.mjs）の元にする。
 // PR がまだ無いうちに突き返されることが多いので、手元に貯めておく。commit に入らず、worktree をまたいで同じ場所を
 // 見られるよう、git の共通のディレクトリに置く。
 
@@ -12,7 +12,7 @@ import { stripVTControlCharacters } from "node:util";
 import { readClaim } from "./owner-guard.mjs";
 
 /** 1 件に残す長さ。検査は落ちた理由が末尾に、レビューは指摘が頭に出る */
-const KEEP_CHARS = { check: 2_000, review: 8_000 };
+const KEEP_CHARS = { check: 2_000, review: 8_000, time: 0 };
 /** ID は秘密ではないが、セッションやアカウントを公開の PR に出さない。URL は、Worker のホスト名や、合言葉を含む送り先のことがあるので、ホスト名だけの表記も伏せる */
 const SECRET_SUFFIX = /_(?:URL|ID|UUID|OWNER|PAT)$/iu;
 /** AUTHOR（git の書き手の名前）は外し、AUTHORIZATION は入れる */
@@ -22,7 +22,8 @@ const MIN_SECRET_CHARS = 8;
 const SHA = /^[0-9a-f]{40}$/u;
 
 /**
- * @typedef {{ kind: "check" | "review", name: string, verdict: "stop" | "pass", head: string, at: string, output: string }} Finding
+ * kind が time のものは、検査を 1 回流した時間（ms。通ったときも残す）。突き返しの中身は、check のほうに残す
+ * @typedef {{ kind: "check" | "review" | "time", name: string, verdict: "stop" | "pass", head: string, at: string, output: string, ms?: number }} Finding
  */
 
 /**

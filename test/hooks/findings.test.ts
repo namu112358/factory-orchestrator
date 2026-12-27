@@ -264,6 +264,26 @@ describe("push-check が見る場所", () => {
     assert.equal(decide(dir, "git push", 1).decision, "deny");
   });
 
+  it("流した検査ごとの時間を、通ったときも、落ちた所まで残す", () => {
+    const { dir } = fakeRepo();
+    git(dir, "config", "core.hooksPath", pushCheck.HOOKS_PATH);
+    const times = () =>
+      findings(dir, "work")
+        .filter((f: { kind: string }) => f.kind === "time")
+        .map((f: { name: string; verdict: string; ms: number }) => {
+          assert.ok(Number.isInteger(f.ms) && f.ms >= 0);
+          return [f.name, f.verdict];
+        });
+    decide(dir, "git push", 1);
+    assert.deepEqual(times(), [["typecheck", "stop"]]);
+    decide(dir, "git push");
+    assert.deepEqual(times().slice(1), [
+      ["typecheck", "pass"],
+      ["format:check", "pass"],
+      ["lint", "pass"],
+    ]);
+  });
+
   it("worktree から送るときは、その worktree で検査を流し、そのブランチに記録する", () => {
     const { dir } = fakeRepo();
     git(dir, "config", "core.hooksPath", pushCheck.HOOKS_PATH);
@@ -280,7 +300,8 @@ describe("push-check が見る場所", () => {
     assert.deepEqual([roots[0], roots.at(-1)], [tree, dir]);
     const [found] = findings(dir, "side");
     assert.deepEqual([found.kind, found.name, found.output], ["check", "typecheck", "壊れた"]);
-    assert.deepEqual(findings(dir, "work"), []);
+    const stops = findings(dir, "work").filter((f: { kind: string }) => f.kind === "check");
+    assert.deepEqual(stops, []);
   });
 
   it("プロジェクトをシンボリックリンク越しに開いても、worktree を同じリポジトリと見る", () => {
@@ -409,6 +430,25 @@ describe("PR のコメント（push-report）", () => {
     assert.ok(body.startsWith(markerOf("c")));
     assert.match(body, /\| 検査（lint） \| 1 \|/u);
     assert.match(body, /\| レビュー（prereview） \| 2 \|/u);
+  });
+
+  it("時間は回数に数えず、中身が上限まであっても GitHub の上限に収まるだけ載せる", () => {
+    const time = {
+      kind: "time",
+      name: "format:check",
+      verdict: "pass",
+      head: "a".repeat(40),
+      at: "2026-12-22T06:31:23.945Z",
+      output: "",
+      ms: 12_340,
+    };
+    const body = commentBody([time], markerOf("c"));
+    assert.match(body, /突き返しは無い/u);
+    assert.match(body, /\| format:check \| 合格 \| 12\.3 \| aaaaaaa \|/u);
+    const full = { ...check("x".repeat(MAX_DETAILS - 200)), at: "t" };
+    const long = commentBody([full, ...Array.from({ length: 500 }, () => time)], markerOf("c"));
+    assert.ok(long.length < 65_536);
+    assert.ok(long.includes("x".repeat(1_000)));
   });
 
   it("囲みの外に出る文・bot 向けの @ を崩し、長ければ古いものから中身を省く", () => {
