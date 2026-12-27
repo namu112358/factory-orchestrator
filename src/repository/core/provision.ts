@@ -186,9 +186,8 @@ export const renderPlan = (repo: string, diff: ProvisionDiff, apply: boolean): s
   }
   for (const name of diff.labels.ok) lines.push(`  - ある: ${name}`);
 
-  lines.push("Webhook:", ...webhookLines(diff.webhook, verb));
+  lines.push("Webhook:", ...webhookLines(diff.webhook, verb), "");
 
-  lines.push("");
   const n = pendingCount(diff);
   lines.push(
     n === 0

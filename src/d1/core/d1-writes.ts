@@ -62,7 +62,7 @@ export function keepGithubEvent(r: {
 /** 空・無し・合わない値は既定 */
 export function parseD1WriteLimit(raw: string | undefined): number {
   const v = (raw ?? "").trim();
-  return /^[1-9][0-9]{0,9}$/u.test(v) ? Number(v) : DEFAULT_D1_DAILY_WRITE_LIMIT;
+  return /^[1-9]\d{0,9}$/u.test(v) ? Number(v) : DEFAULT_D1_DAILY_WRITE_LIMIT;
 }
 
 const DAY_MS = 24 * 60 * 60_000;
