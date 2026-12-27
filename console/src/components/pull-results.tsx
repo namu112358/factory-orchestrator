@@ -1,28 +1,36 @@
 import { useQuery } from "@tanstack/react-query";
-import { createFileRoute } from "@tanstack/react-router";
+import { useState } from "react";
 
-import { AccountOnly } from "@/components/account-only";
 import { PerRepository } from "@/components/per-repository";
 import { ResultsCard } from "@/components/results-card";
 
 import { resultsQuery } from "../lib/api.ts";
 
-export const Route = createFileRoute("/results")({
-  component: () => <AccountOnly>{(account) => <Results account={account} />}</AccountOnly>,
-});
+/** 費用の記録を全部読むので、開くまで聞かない */
+export function PullResults({ account }: Readonly<{ account: string }>) {
+  const [open, setOpen] = useState(false);
+  return (
+    <details onToggle={(event) => setOpen(event.currentTarget.open)}>
+      <summary className="cursor-pointer text-sm font-medium">PR ごとの費用と結果</summary>
+      {open && (
+        <div className="grid gap-4 pt-4">
+          <Results account={account} />
+        </div>
+      )}
+    </details>
+  );
+}
 
 function Results({ account }: Readonly<{ account: string }>) {
   return (
     <PerRepository query={useQuery(resultsQuery(account))}>
       {({ days, repositories }) => (
         <>
-          <p className="text-muted-foreground">
-            この {days} 日にマージした PR が、いくらかかり、マージの後どうなったかを並べます。
-          </p>
           {repositories.map((results) => (
             <ResultsCard key={results.repository} results={results} />
           ))}
           <ul className="grid list-disc gap-1 pl-4 text-xs text-muted-foreground">
+            <li>この {days} 日にマージした PR です。「自動」は、AI の回が作った PR です。</li>
             <li>費用は Claude Code の見積もりです。請求の額とは限りません。</li>
             <li>
               「戻された」「直しを生んだ」は、マージから 14 日の内に、ほかの PR や Issue

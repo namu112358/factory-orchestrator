@@ -22,6 +22,7 @@ const REPO: string = env.GITHUB_REPOSITORY;
 const CHANNEL = "C0123ABCD";
 const TABLES = [
   "deploy_watches",
+  "deploys",
   "reconcile_runs",
   "routine_fire_attempts",
   "github_writes",
@@ -129,6 +130,23 @@ describe("配った後の見張り", () => {
     expect(await env.DB.prepare("SELECT * FROM deploy_watches").all()).toMatchObject({
       results: [{ version: "v1", deployed_at: at(4), notified_at: null }],
     });
+  });
+
+  it("版が変わるたびに、commit と手順書の指紋を付けて記録を 1 行ずつ足す", async () => {
+    await watchDeploy(setup("v1").env, at(1));
+    await watchDeploy(setup("v1").env, at(2));
+    await watchDeploy(setup("v2", { GIT_SHA: "" }).env, at(3));
+    await watchDeploy(setup("v1").env, at(4));
+    const { results } = await env.DB.prepare("SELECT * FROM deploys ORDER BY deployed_at").all();
+    const guides = results[0]?.["guides"];
+    expect(guides).toMatch(/^[0-9a-f]{16}$/u);
+    const sha = "b".repeat(40);
+    const mine = env.WORKER_PUBLIC_URL;
+    expect(results).toEqual([
+      { worker: mine, deployed_at: DEPLOYED, version: "v1", sha, guides },
+      { worker: mine, deployed_at: at(2), version: "v2", sha: null, guides },
+      { worker: mine, deployed_at: at(3), version: "v1", sha, guides },
+    ]);
   });
 
   it("起動・ラベル・渡せなかった出来事を、それぞれ配る前と比べる。429 と結果待ちは数えない", async () => {

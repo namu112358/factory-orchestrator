@@ -249,6 +249,33 @@ const resultsSchema = v.object({
 });
 export type RepositoryResults = v.InferOutput<typeof resultsSchema>["repositories"][number];
 
+const deployDaySchema = v.object({
+  start: v.number(),
+  from: v.number(),
+  to: v.number(),
+  deploys: v.array(v.object({ at: v.number(), sha: v.nullable(v.string()) })),
+});
+export type DeployDay = v.InferOutput<typeof deployDaySchema>;
+const dashboardSchema = v.object({
+  until: v.number(),
+  now: v.number(),
+  days: v.array(deployDaySchema),
+  pulls: v.array(
+    v.object({
+      repository: v.string(),
+      at: v.number(),
+      auto: v.boolean(),
+      unattended: v.boolean(),
+      lead: v.nullable(v.number()),
+      review_failed: v.number(),
+      sonar_failed: v.number(),
+      returned: v.number(),
+      troubled: v.boolean(),
+    }),
+  ),
+});
+export type Dashboard = v.InferOutput<typeof dashboardSchema>;
+
 const manifestSchema = v.object({ action: v.string(), manifest: v.string() });
 const errorSchema = v.object({ error: v.string(), warnings: v.optional(v.array(v.string())) });
 
@@ -334,6 +361,14 @@ export const resultsQuery = (account: string) =>
     queryKey: ["account", account, "results"],
     queryFn: async () => v.parse(resultsSchema, await request(accountPath(account, "results"))),
     // 数え直しは、たまった費用の記録を全部読む。画面に戻るたびには流さない（D1 の読み取りの上限）
+    staleTime: 5 * 60_000,
+  });
+
+export const dashboardQuery = (account: string) =>
+  queryOptions({
+    queryKey: ["account", account, "dashboard"],
+    queryFn: async () => v.parse(dashboardSchema, await request(accountPath(account, "dashboard"))),
+    // 「PR ごとの費用と結果」と同じ記録を読む
     staleTime: 5 * 60_000,
   });
 
