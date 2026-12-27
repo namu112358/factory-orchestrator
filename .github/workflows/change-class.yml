@@ -1,0 +1,40 @@
+name: Change class
+
+# PR の区分（docs/jobs/classify.md）を読み、人の承認を待たずにマージしてよいかを、チェック `change-class` に書く。
+# Mergify は、これが success でない PR を、持ち主の Approve まで列に入れない（.mergify.yml）。
+# チェックは頭の commit ごとに要るので synchronize でも、本文の書き換えで変わるので edited でも流す。
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+
+permissions: {}
+
+# チェックは commit に付くので、同じ頭の commit の実行を重ねない（先に始まった実行が、後から古い結果を書かないように）
+concurrency:
+  group: change-class-${{ github.event.pull_request.head.sha }}
+  cancel-in-progress: false
+
+jobs:
+  read-class:
+    name: 区分を読む
+    # 列の試しの PR と版の PR は、本文を AI が書かない。fork の PR はチェックを書く権限が無く、自動でもマージしない
+    if: ${{ !startsWith(github.head_ref, 'mergify/merge-queue/') && !startsWith(github.head_ref, 'release-please--') && github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+      checks: write # change-class を書く
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26"
+      - name: 区分を読んで、チェックを書く
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: node --experimental-strip-types --no-warnings scripts/check-change-class.ts

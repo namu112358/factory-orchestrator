@@ -236,9 +236,10 @@ describe("マージした PR の問い合わせ", () => {
       run(5, 1, "implement"),
       revision(5, 5, 1, 1),
       merged(6, null, old - 4),
-      // 人と進めた PR で、トークンの記録だけがあり、費用が無い
+      // 人と進めた PR で、トークンの記録だけがあり、費用もキャッシュの読み取りも無い
       merged(9, null, old - 5),
       spent("m3", null),
+      env.DB.prepare("UPDATE otel_events SET cache_read_tokens = NULL WHERE session_id = 'm3'"),
       opened("m3", 9),
       // 逆に、費用だけがある
       merged(10, null, old - 6),
@@ -287,7 +288,7 @@ describe("マージした PR の問い合わせ", () => {
         missing_runs: 1,
       },
       { pr: 6, ...other, cost_usd: null, tokens: null, cost_from: "unlinked" },
-      { pr: 9, ...other, cost_usd: null, tokens: 100, cost_from: "sessions" },
+      { pr: 9, ...other, cost_usd: null, tokens: 10, cached_tokens: null },
       { pr: 10, ...other, cost_usd: 2, tokens: null, cached_tokens: null },
     ]);
   });

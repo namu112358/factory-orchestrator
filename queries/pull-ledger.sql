@@ -117,7 +117,7 @@ SELECT
     ELSE COALESCE(a.tokens, 0) + COALESCE(s.tokens, 0)
   END AS tokens,
   CASE
-    WHEN a.tokens IS NULL AND s.tokens IS NULL THEN NULL
+    WHEN a.tokens IS NULL AND s.cached_tokens IS NULL THEN NULL
     ELSE COALESCE(a.cached_tokens, 0) + COALESCE(s.cached_tokens, 0)
   END AS cached_tokens,
   CASE
