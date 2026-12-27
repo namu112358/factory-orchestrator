@@ -7,7 +7,8 @@ import { accessConfig } from "./core/access.ts";
 import { readAppClients } from "./core/app-clients.ts";
 import { accountName } from "./core/manifest.ts";
 import { authorizeUrl, type LoginEnv, type Person, whoIs } from "./github-login.ts";
-import { changeLabelWrite, listLabelWrites } from "./label-write-api.ts";
+import { changeLabelInstructions, listLabelInstructions } from "./label-instructions-api.ts";
+import { changeLabelSetting, listLabelWrites } from "./label-write-api.ts";
 import { changeLimit, listLimits } from "./limits-api.ts";
 import { changeMergeMode, listMergeModes } from "./merge-mode-api.ts";
 import { changeMode, listModes } from "./modes-api.ts";
@@ -250,9 +251,14 @@ const RESOURCES: Record<string, Handlers> = {
     write: (_request, env, at, given) => changeMergeMode(env, at.who, at.account, given),
     methods: ["PUT"],
   },
+  instructions: {
+    list: (env, at) => listLabelInstructions(env, at.who, at.account),
+    write: (_request, env, at, given) => changeLabelInstructions(env, at.who, at.account, given),
+    methods: ["PUT"],
+  },
   labels: {
     list: (env, at) => listLabelWrites(env, at.who, at.account),
-    write: (_request, env, at, given) => changeLabelWrite(env, at.who, at.account, given),
+    write: (_request, env, at, given) => changeLabelSetting(env, at.who, at.account, given),
     methods: ["PUT"],
   },
 };

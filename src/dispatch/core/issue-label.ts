@@ -36,7 +36,10 @@ export const isFinished = (result: string): boolean => !UNFINISHED.includes(resu
 /** wrangler.jsonc の routines-metrics-issue-label の max_retries と同じ（test/core/issue-label.test.ts が確かめる） */
 export const ISSUE_LABEL_MAX_ATTEMPTS = 10;
 
-const DEFAULT_MODEL = "claude-opus-5-6";
+/** 管理画面で選べるモデル。答えの深さ（effort）をいつも送るので、受けるモデルだけを並べる */
+export const LABEL_MODELS = ["claude-sonnet-5-6", "claude-opus-5-6", "claude-haiku-5-5"] as const;
+
+const DEFAULT_MODEL = "claude-sonnet-5-6" satisfies (typeof LABEL_MODELS)[number];
 const DEFAULT_DAILY_LIMIT = 50;
 
 const modelText = v.pipe(v.string(), v.regex(/^claude-[a-z0-9-]+$/u));

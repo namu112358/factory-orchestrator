@@ -20,6 +20,7 @@ import { JOBS } from "../../src/flow/core/types.ts";
 import { JOB_GUIDES } from "../../src/flow/guides.ts";
 import worker from "../../src/index.ts";
 import { clearRecords, Factory, MIN, type Mode, rows } from "./support/factory.ts";
+import { FAKE_REPOSITORY } from "./support/fake-github.ts";
 import { fires, GO, implemented, label, openPull, SHA } from "./support/plan-flow.ts";
 
 beforeEach(async () => {
@@ -103,6 +104,32 @@ describe("POST /claim", () => {
     const response = await claim(f, 4002, 1);
     expect(await response.json()).toMatchObject({ claimed: true, merge_mode: "hotl" });
     await f.settle();
+  });
+
+  it("管理画面で足した指示を、見立ての基準に足して返す。読めなくても、回は取らせる", async () => {
+    const f = await seed(4002);
+    await env.DB.prepare(
+      "INSERT INTO label_instructions (repository, instructions, changed_by, changed_at) VALUES (?, '決済は重く見る', 'boss', 0)",
+    )
+      .bind(FAKE_REPOSITORY)
+      .run();
+    try {
+      const { guides } = await (await claim(f, 4002, 1)).json<{ guides: Record<string, string> }>();
+      expect(guides["assess.md"]).toMatch(/risk:critical[\s\S]*決済は重く見る/u);
+      expect({ ...guides, "assess.md": "" }).toEqual({ ...JOB_GUIDES, "assess.md": "" });
+      const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+      await env.DB.exec("ALTER TABLE label_instructions RENAME COLUMN instructions TO later");
+      const other = await seed(4003);
+      expect(await (await claim(other, 4003, 1)).json()).toMatchObject({
+        claimed: true,
+        guides: JOB_GUIDES,
+      });
+      expect(errors).toHaveBeenCalled();
+      await env.DB.exec("ALTER TABLE label_instructions RENAME COLUMN later TO instructions");
+    } finally {
+      vi.restoreAllMocks();
+      await env.DB.exec("DELETE FROM label_instructions");
+    }
   });
 
   it("2 つが同時に呼んでも、取れるのは 1 つだけ。取れた方に仕事の中身と合言葉を返す", async () => {

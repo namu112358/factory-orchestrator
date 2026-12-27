@@ -53,7 +53,7 @@ describe("labelSettings（設定の読み方）", () => {
   it("何も置いていなければ、付けずに記録だけ・既定のモデル・50 回", () => {
     assert.deepEqual(labelSettings({}), {
       write: false,
-      model: "claude-opus-5-6",
+      model: "claude-sonnet-5-6",
       dailyLimit: 50,
     });
   });
@@ -68,7 +68,7 @@ describe("labelSettings（設定の読み方）", () => {
     const broken = { ISSUE_LABEL_MODEL: "https://x", ISSUE_LABEL_DAILY_LIMIT: "5 回" };
     assert.deepEqual(labelSettings(broken), {
       write: false,
-      model: "claude-opus-5-6",
+      model: "claude-sonnet-5-6",
       dailyLimit: 0,
     });
   });

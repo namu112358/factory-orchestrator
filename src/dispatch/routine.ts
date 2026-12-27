@@ -1,12 +1,14 @@
 import { isPaused, isShadow } from "../director/contract.ts";
+import { withInstructions } from "../flow/core/assess-guide.ts";
 import { FLOW } from "../flow/core/flow.ts";
 import { leftoversNote } from "../flow/core/leftovers.ts";
 import { parseSplitPlan, type SplitPlan } from "../flow/core/split.ts";
-import { JOB_GUIDES } from "../flow/guides.ts";
+import { ASSESS_GUIDE, JOB_GUIDES } from "../flow/guides.ts";
 import type { RejectReason } from "../ingest/core/rejection.ts";
 import { checkKey, credential } from "../ingest/ingest.ts";
 import { reject, rejectJson } from "../ingest/rejection.ts";
 import { claimBranch, claimTools } from "../repository/core/naming.ts";
+import { labelInstructionsOf } from "../repository/label-instructions.ts";
 import { namingOf } from "../repository/naming.ts";
 import { chosenMergeMode } from "../repository/repository.ts";
 import { directorOf } from "../repository/scope.ts";
@@ -89,8 +91,22 @@ export async function handleClaim(request: Request, env: Env): Promise<Response>
     run: input.run,
     auth: claimToken ? "token" : "key",
   });
-  const exit = { claimed: false, action: "exit" };
-  return json(result.claimed ? workOf(input, result, request.url, env) : exit);
+  return json(
+    result.claimed
+      ? { ...workOf(input, result, request.url, env), guides: await guidesOf(env) }
+      : { claimed: false, action: "exit" },
+  );
+}
+
+/** 取れた回を落とさないよう、追加の指示を読めなければ、共通の基準で進める */
+async function guidesOf(env: Env): Promise<Record<string, string>> {
+  try {
+    const instructions = await labelInstructionsOf(env);
+    return { ...JOB_GUIDES, "assess.md": withInstructions(ASSESS_GUIDE, instructions) };
+  } catch (error) {
+    console.error("ラベル付けの追加の指示を読めませんでした", error);
+    return { ...JOB_GUIDES };
+  }
 }
 
 /** 取れた回に返す、仕事の中身 */
@@ -116,7 +132,6 @@ function workOf(
     tools: claimTools(naming),
     auto_scope: FLOW.scope.auto,
     merge_mode: chosenMergeMode(env) ?? "hitl",
-    guides: JOB_GUIDES,
   };
 }
 

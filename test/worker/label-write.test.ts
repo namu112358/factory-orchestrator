@@ -45,6 +45,7 @@ beforeEach(seed);
 afterEach(async () => {
   await cleanConsole();
   await env.DB.exec("DELETE FROM label_write_changes");
+  await env.DB.exec("DELETE FROM label_model_changes");
   await env.DB.exec("DELETE FROM github_events");
   await env.DB.exec("DELETE FROM issue_snapshots");
 });
@@ -118,6 +119,7 @@ describe("ラベルを付けるかの切り替え", () => {
           repository: REPOSITORY,
           mode: "shadow",
           write: null,
+          model: "claude-sonnet-5-6",
           pullfrog: { found: true, labeled_at: null },
           changed_by: null,
           changed_at: null,
@@ -208,5 +210,48 @@ describe("ラベルを付けるかの切り替え", () => {
     } finally {
       await env.DB.exec("ALTER TABLE label_write_changes_later RENAME TO label_write_changes");
     }
+  });
+});
+
+describe("ラベル付けのモデルの選択", () => {
+  const choose = (who: Call, model: unknown) =>
+    call(LABELS, { ...who, method: "PUT", body: { repository: "acme/app", model } });
+  const modelChanges = async () =>
+    (
+      await env.DB.prepare(
+        "SELECT repository, from_model, to_model, changed_by, changed_at FROM label_model_changes ORDER BY id",
+      ).all()
+    ).results;
+
+  it("ほかの設定を残して選び、本体の Worker がそのモデルで動き、だれがいつ変えたかを残す", async () => {
+    await settle('{"ISSUE_LABEL_WRITE":"true"}');
+    const boss = await signIn("code-admin");
+    expect(await shown(boss)).toMatchObject({ repositories: [{ write: true, model: null }] });
+    const [opus, haiku] = ["claude-opus-5-6", "claude-haiku-5-5"];
+    expect(await (await choose(boss, opus)).json()).toEqual({ changed: true, model: opus });
+    expect(await (await choose(boss, opus)).json()).toEqual({ changed: false, model: opus });
+    expect((await choose(boss, haiku)).status).toBe(200);
+    expect(await scopeFor(env, REPOSITORY)).toMatchObject({
+      ISSUE_LABEL_WRITE: "true",
+      ISSUE_LABEL_MODEL: haiku,
+    });
+    const by = { repository: REPOSITORY, changed_by: "boss", changed_at: NOW };
+    expect(await modelChanges()).toEqual([
+      { ...by, from_model: null, to_model: opus },
+      { ...by, from_model: opus, to_model: haiku },
+    ]);
+    expect(await changes(), "付けるかの記録には混ぜない").toEqual([]);
+  });
+
+  it("管理しない人・一覧に無いモデル・付けるかと一緒に送ったモデルは断る", async () => {
+    expect((await choose(await signIn("code-a"), "claude-opus-5-6")).status).toBe(403);
+    const boss = await signIn("code-admin");
+    for (const model of ["claude-haiku-4-5", "", null]) {
+      expect((await choose(boss, model)).status, String(model)).toBe(400);
+    }
+    const both = { repository: "acme/app", write: true, model: "claude-opus-5-6" };
+    expect((await call(LABELS, { ...boss, method: "PUT", body: both })).status).toBe(400);
+    expect(await settings()).toBe("{}");
+    expect(await modelChanges()).toEqual([]);
   });
 });
