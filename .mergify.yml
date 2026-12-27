@@ -87,7 +87,7 @@ merge_protections:
       - head-repo-full-name=namu112358/factory-orchestrator
       - author=n-factory-orchestrator[bot]
       - queue-position=-1
-      - files~=^(\.mergify\.yml$|\.github/|release-please-config\.json$|scripts/check-change-class\.ts$|scripts/check-pr-title\.ts$|scripts/release-config\.ts$|scripts/release-notes\.ts$|scripts/release-review\.ts$|\.claude/|docs/jobs/classify\.md$|src/flow/core/change-class\.ts$|src/flow/core/rules\.ts$|package\.json$|\.pullfrog/|socket\.yml$|sonar-project\.properties$|\.oxlintrc\.json$|knip\.json$|\.dependency-cruiser\.cjs$|sgconfig\.yml$|ast-grep/|\.qlty/|\.fallowrc\.json$|scripts/debt-gate\.ts$|scripts/qlty-smells\.ts$)
+      - files~=^(\.mergify\.yml$|\.github/|\.pullfrog/review\.md$|docs/jobs/classify\.md$|scripts/check-change-class\.ts$|scripts/release-review\.ts$|src/flow/core/change-class\.ts$)
     success_conditions:
       - approved-reviews-by=namu112358
   # 変更の区分（docs/jobs/classify.md）が「守りを弱める」か、読めない AI が作った PR も、持ち主の Approve を待つ。本文は PR を書いた
@@ -119,7 +119,7 @@ merge_protections_settings:
     # 持ち主が `@mergifyio queue` とコメントすると、owner の列に入る（それが Approve の代わり）
     - or:
         - author=n-factory-orchestrator[bot]
-        - -files~=^(\.mergify\.yml$|\.github/|release-please-config\.json$|scripts/check-change-class\.ts$|scripts/check-pr-title\.ts$|scripts/release-config\.ts$|scripts/release-notes\.ts$|scripts/release-review\.ts$|\.claude/|docs/jobs/classify\.md$|src/flow/core/change-class\.ts$|src/flow/core/rules\.ts$|package\.json$|\.pullfrog/|socket\.yml$|sonar-project\.properties$|\.oxlintrc\.json$|knip\.json$|\.dependency-cruiser\.cjs$|sgconfig\.yml$|ast-grep/|\.qlty/|\.fallowrc\.json$|scripts/debt-gate\.ts$|scripts/qlty-smells\.ts$)
+        - -files~=^(\.mergify\.yml$|\.github/|\.pullfrog/review\.md$|docs/jobs/classify\.md$|scripts/check-change-class\.ts$|scripts/release-review\.ts$|src/flow/core/change-class\.ts$)
     - or:
         - author=n-factory-orchestrator[bot]
         - check-success=@github-actions/change-class
@@ -145,7 +145,7 @@ queue_rules:
       # 積んだ commit で Approve を消すのは ruleset（docs/runbooks/setup.md）。merge_conditions には置かない（列の試しの PR に
       # Approve は引き継がれない。Issue #467 の pr-title と同じ）
       - or:
-          - -files~=^(\.mergify\.yml$|\.github/|release-please-config\.json$|scripts/check-change-class\.ts$|scripts/check-pr-title\.ts$|scripts/release-config\.ts$|scripts/release-notes\.ts$|scripts/release-review\.ts$|\.claude/|docs/jobs/classify\.md$|src/flow/core/change-class\.ts$|src/flow/core/rules\.ts$|package\.json$|\.pullfrog/|socket\.yml$|sonar-project\.properties$|\.oxlintrc\.json$|knip\.json$|\.dependency-cruiser\.cjs$|sgconfig\.yml$|ast-grep/|\.qlty/|\.fallowrc\.json$|scripts/debt-gate\.ts$|scripts/qlty-smells\.ts$)
+          - -files~=^(\.mergify\.yml$|\.github/|\.pullfrog/review\.md$|docs/jobs/classify\.md$|scripts/check-change-class\.ts$|scripts/release-review\.ts$|src/flow/core/change-class\.ts$)
           - approved-reviews-by=namu112358
       # 区分が「守りを弱める」か、読めなければ、持ち主の Approve が要る（上の merge_protections の最後の規則と同じ）
       - or:
