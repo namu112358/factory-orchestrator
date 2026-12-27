@@ -64,6 +64,42 @@ describe("リファインメントの 2 つの列", () => {
   });
 });
 
+describe("枠の上限を変えたとき", () => {
+  /** 枠の待ちとは関係の無い Issue の出来事 */
+  const elsewhere = (f: Factory) => put(f, [61399], ["next:human"]);
+
+  it("増やすと、枠が空かなくても、次の出来事で待ちを起動する", async () => {
+    const f = await factory({ WIP_LIMIT_PER_OWNER: "1", WIP_LIMIT_REFINE_SCOPE_PER_OWNER: "1" });
+    const implement = [61391, 61392, 61393];
+    await put(f, implement, ["next:implement"]);
+    await put(f, [61394, 61395], SCOPE);
+    await elsewhere(f);
+    expect(fired(f, [...implement, 61394, 61395])).toEqual([61391, 61394]);
+
+    f.extraVars["WIP_LIMIT_PER_OWNER"] = "2";
+    await elsewhere(f);
+    expect(fired(f, implement)).toEqual([61391, 61392]);
+    expect(fired(f, [61395]), "増やしていない列").toEqual([]);
+    f.extraVars["WIP_LIMIT_REFINE_SCOPE_PER_OWNER"] = "2";
+    await elsewhere(f);
+    expect(fired(f, [61395])).toEqual([61395]);
+  });
+
+  it("減らしても動いている回は止めず、減らした数を下回るまで次を起動しない", async () => {
+    const f = await factory({ WIP_LIMIT_PER_OWNER: "2" });
+    const issues = [61396, 61397, 61398];
+    await put(f, issues, ["next:implement"]);
+    f.extraVars["WIP_LIMIT_PER_OWNER"] = "1";
+    await elsewhere(f);
+    expect(await f.planOf(61396)).toMatchObject({ turn: "ai" });
+    expect(await f.planOf(61397)).toMatchObject({ turn: "ai" });
+    await put(f, [61396], ["next:human"]);
+    expect(fired(f, issues)).toEqual([61396, 61397]);
+    await put(f, [61397], ["next:human"]);
+    expect(fired(f, issues)).toEqual(issues);
+  });
+});
+
 describe("枠が空いたときに見直す待ち", () => {
   const reviews = async (issue: number) =>
     (

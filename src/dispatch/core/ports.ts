@@ -173,7 +173,7 @@ function slotAt(
   const account = accountOf(item);
   if (typeof account === "string") return { slot: { index, port, account }, problems: [] };
   // 名前そのものは記録に出さない。口は使い、アカウントの段では数えない
-  const problems = account === null ? [`${label}のアカウントの名前の形が合いません`] : [];
+  const problems = account === null ? [`${label}の、Claude のアカウントの形が合いません`] : [];
   return { slot: { index, port }, problems };
 }
 
@@ -524,6 +524,13 @@ export const REFINE_LIMIT_VARS = {
   priority: "WIP_LIMIT_REFINE_PRIORITY_PER_OWNER",
   scope: "WIP_LIMIT_REFINE_SCOPE_PER_OWNER",
 } as const satisfies Record<RefineLane, string>;
+
+/** 本体の Worker が、環境に置いた値を管理画面に伝える名前（src/dispatch/stored-ports.ts） */
+export const LIMIT_VARS = [
+  "WIP_LIMIT_PER_OWNER",
+  ...Object.values(REFINE_LIMIT_VARS),
+  "WIP_LIMIT_TOTAL",
+] as const;
 
 /** どれも秘密でない。空・無しなら既定 */
 export type LimitVars = {

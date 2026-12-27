@@ -76,7 +76,14 @@ const checked = (repository: string, pr: number, count: number): Row[] => [
 /** 本体の Worker が毎時置く様子。古いと気がかりが増えるので、置いた時刻だけは今にする */
 const facts = (now: number): Row => [
   "INSERT INTO worker_status (account, facts, checked_at) VALUES ('acme', ?, ?)",
-  JSON.stringify({ app: true, app_missing: [], claim_key: true, otlp_key: true, port_key: true }),
+  JSON.stringify({
+    app: true,
+    app_missing: [],
+    claim_key: true,
+    otlp_key: true,
+    port_key: true,
+    limits: {},
+  }),
   now,
 ];
 
@@ -109,6 +116,8 @@ const snapshot = (now: number): Row => [
         retry: { tries: 5, nextAt: AT + 8 * 60 * 60_000 },
       }),
       snapshotIssue(24, { phase: "implementing" }),
+      snapshotIssue(25, { phase: "review-wait" }),
+      snapshotIssue(26, { phase: "refining", labels: ["risk:minor", "effort:low"] }),
     ],
   }),
   now,

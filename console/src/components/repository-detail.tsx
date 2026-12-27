@@ -2,6 +2,7 @@ import { Link } from "@tanstack/react-router";
 import { cn } from "cn";
 import { ChevronLeftIcon, PlusIcon, TriangleAlertIcon } from "lucide-react";
 
+import { LimitList } from "@/components/limit-list";
 import { ModeSwitch } from "@/components/mode-switch";
 import { PortRow } from "@/components/port-row";
 import { RepositoryHeading } from "@/components/repository-heading";
@@ -45,6 +46,7 @@ export function RepositoryDetail({ account, view, className, ...props }: Readonl
             {repository !== undefined && <ToolList tools={repository.tools} />}
             <PortList account={account} view={view} onRegister={props.onRegister} />
           </div>
+          <LimitList account={account} repository={name} />
           <Warnings view={view} />
         </CardContent>
       </Card>

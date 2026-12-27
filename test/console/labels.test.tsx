@@ -210,6 +210,22 @@ describe("ラベルを付けるかの切り替え", () => {
     expect(await screen.findByText(/にした後も、Pullfrog がラベルを付けています/u)).toBeTruthy();
   });
 
+  it("前の切り替えの後に Pullfrog が付けていても、切り替えた直後は「した後も」と出さない", async () => {
+    const pullfrog = { found: true, labeled_at: 1_800_000_000_001 };
+    const api = labelsApi()
+      .on(`GET ${CLAUDE}`, claude())
+      .on(`GET ${LABELS}`, writes({ pullfrog, write: false, changed_at: 1_800_000_000_000 }))
+      .on(`PUT ${LABELS}`, { changed: true });
+    await openAt("/labels");
+    await userEvent.click(await button("GitHub に付ける"));
+    api.hang(`GET ${LABELS}`);
+    await userEvent.click(await button("切ったので、GitHub に付ける"));
+    await waitFor(async () =>
+      expect((await button("GitHub に付ける")).getAttribute("aria-pressed")).toBe("true"),
+    );
+    expect(screen.queryByText(/にした後も/u)).toBeNull();
+  });
+
   it("Pullfrog の跡が無ければ、入っていないとは言わず、分からないと出す", async () => {
     labelsApi().on(`GET ${CLAUDE}`, claude());
     await openAt("/labels");

@@ -11,9 +11,12 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { type LabelWrite, type LabelWrites, labelWritesQuery, saveLabelWrite } from "../lib/api.ts";
 import { formatTime, LABEL_WRITE_WORDS } from "../lib/words.ts";
 
+/** 切り替えた時刻は読み直すまで分からない。前の時刻を残すと、Pullfrog の注意（pullfrog-note.tsx）を誤って出す */
 const withWrite = (all: LabelWrites, repository: string, write: boolean): LabelWrites => ({
   ...all,
-  repositories: all.repositories.map((r) => (r.repository === repository ? { ...r, write } : r)),
+  repositories: all.repositories.map((r) =>
+    r.repository === repository ? { ...r, write, changed_by: null, changed_at: null } : r,
+  ),
 });
 
 type RowProps = Readonly<{ account: string; repository: LabelWrite; canSwitch: boolean }>;
