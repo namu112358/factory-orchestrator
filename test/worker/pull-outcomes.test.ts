@@ -59,6 +59,13 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+const spent = (id: string, cost: number | null, tokens: number | null = 10) =>
+  env.DB.prepare(
+    `INSERT INTO otel_events (repository, id, name, at, session_id, cost_usd, input_tokens,
+       cache_read_tokens, attributes, attribute_keys, resource, resource_keys, received_at)
+     VALUES (?, ?, 'claude_code.api_request', 1, ?, ?, ?, ? * 9, '{}', '[]', '{}', '[]', 1)`,
+  ).bind(REPO, `e-${id}`, id, cost, tokens, tokens);
+
 describe("マージした PR のその後を D1 に残す", () => {
   it("番号とマージの commit のどちらの指し方でも結び、2 回届いても増えない", async () => {
     await target(9201);
@@ -195,12 +202,6 @@ describe("マージした PR の問い合わせ", () => {
       env.DB.prepare(
         "INSERT INTO sessions (repository, session_id, issue, run) VALUES (?, ?, ?, ?)",
       ).bind(REPO, id, issue, n);
-    const spent = (id: string, cost: number) =>
-      env.DB.prepare(
-        `INSERT INTO otel_events (repository, id, name, at, session_id, cost_usd, attributes, attribute_keys,
-           resource, resource_keys, received_at)
-         VALUES (?, ?, 'claude_code.api_request', 1, ?, ?, '{}', '[]', '{}', '[]', 1)`,
-      ).bind(REPO, `e-${id}`, id, cost);
     const opened = (id: string, pr: number) =>
       env.DB.prepare(
         "INSERT INTO session_pulls (repository, session_id, pr, title, at) VALUES (?, ?, ?, '題', 1)",
@@ -235,6 +236,15 @@ describe("マージした PR の問い合わせ", () => {
       run(5, 1, "implement"),
       revision(5, 5, 1, 1),
       merged(6, null, old - 4),
+      // 人と進めた PR で、トークンの記録だけがあり、費用もキャッシュの読み取りも無い
+      merged(9, null, old - 5),
+      spent("m3", null),
+      env.DB.prepare("UPDATE otel_events SET cache_read_tokens = NULL WHERE session_id = 'm3'"),
+      opened("m3", 9),
+      // 逆に、費用だけがある
+      merged(10, null, old - 6),
+      spent("m4", 2, null),
+      opened("m4", 10),
       // 出さない: 版の PR・マージしていない PR
       merged(7, null, old, "release-please--branches--main"),
       env.DB.prepare("INSERT INTO pull_requests (repository, pr) VALUES (?, 8)").bind(REPO),
@@ -251,12 +261,14 @@ describe("マージした PR の問い合わせ", () => {
     const quiet = { reverted: 0, caused_fix: 0, settled: 1 };
     const other = { ...row, ...quiet, driver: "other", job: null };
     expect(results).toMatchObject([
-      { pr: 4, ...other, cost_usd: 5, cost_from: "sessions", settled: 0 },
+      { pr: 4, ...other, cost_usd: 5, tokens: 100, cost_from: "sessions", settled: 0 },
       {
         pr: 1,
         ...row,
         ...quiet,
         cost_usd: 7,
+        tokens: 300,
+        cached_tokens: 270,
         cost_from: "runs",
         risk: "minor",
         effort: "low",
@@ -265,9 +277,19 @@ describe("マージした PR の問い合わせ", () => {
         reverted: 1,
       },
       { pr: 2, ...row, ...quiet, cost_usd: 3, cost_from: "runs" },
-      { pr: 3, ...row, ...quiet, cost_usd: 13, cost_from: "both" },
-      { pr: 5, ...row, ...quiet, cost_usd: null, cost_from: "no-otel", missing_runs: 1 },
-      { pr: 6, ...other, cost_usd: null, cost_from: "unlinked" },
+      { pr: 3, ...row, ...quiet, cost_usd: 13, tokens: 150, cost_from: "both" },
+      {
+        pr: 5,
+        ...row,
+        ...quiet,
+        cost_usd: null,
+        tokens: null,
+        cost_from: "no-otel",
+        missing_runs: 1,
+      },
+      { pr: 6, ...other, cost_usd: null, tokens: null, cost_from: "unlinked" },
+      { pr: 9, ...other, cost_usd: null, tokens: 10, cached_tokens: null, cost_from: "sessions" },
+      { pr: 10, ...other, cost_usd: 2, tokens: null, cached_tokens: null },
     ]);
   });
 });
