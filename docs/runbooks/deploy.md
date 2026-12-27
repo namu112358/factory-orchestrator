@@ -9,7 +9,7 @@ Worker を配るのは、GitHub Actions のワークフロー `.github/workflows
 main への push では配りません。配るのは、版を出したときと、手で起動したとき（下の「起動する」）だけです。
 
 1. main への push ごとに、`.github/workflows/release.yml`（Release）の release-please が、版の PR（題は `chore(main): release <版>`）を作り直します。版の PR には、前の版からの変更履歴（`CHANGELOG.md`）と、`package.json` の版の上げが入ります。
-2. 版の PR は `GITHUB_TOKEN` で作るので、CI と Pullfrog は動かず、Mergify も自分ではマージしません。**配ると決めるのは人**です。「配る前に見る変更」のコメント（前の版からの大きい変更の一覧。main への push のたびに `scripts/release-review.ts` が書き直す）と変更履歴を読み、当てていないマイグレーション（`migrations/`）が無いかを確かめてから、持ち主が版の PR に `@mergifyio queue` とコメントします。Mergify が版の PR 用の列（`.mergify.yml` の `release`）に入れ、Socket が通っていればマージします。コメントできるのは持ち主だけです。版の PR が main より遅れると列から外れるので、release-please が作り直した後にコメントし直します。main の ruleset は更新の制限で Mergify と迂回した管理者しか main を更新できないので、マージボタンで入れるには bypass が要ります。
+2. 版の PR は `GITHUB_TOKEN` で作るので、CI と Pullfrog は動かず、Mergify も自分ではマージしません。**配ると決めるのは人**です。「配る前に見る変更」のコメント（前の版からの大きい変更・守りを弱める変更・リスクが高い変更の一覧と、畳んだ残りの全部。main への push のたびに `scripts/release-review.ts` が書き直す）と変更履歴を読み（マージの前に聞いてほしかったものがあれば、その行の「止めるべきだった」を押すと、Issue の下書きが開く）、当てていないマイグレーション（`migrations/`）が無いかを確かめてから、持ち主が版の PR に `@mergifyio queue` とコメントします。Mergify が版の PR 用の列（`.mergify.yml` の `release`）に入れ、Socket が通っていればマージします。コメントできるのは持ち主だけです。版の PR が main より遅れると列から外れるので、release-please が作り直した後にコメントし直します。main の ruleset は更新の制限で Mergify と迂回した管理者しか main を更新できないので、マージボタンで入れるには bypass が要ります。
 3. マージした push で、release-please がタグと GitHub Release を作り、同じ実行の中で Deploy を呼びます（`GITHUB_TOKEN` で作った Release は、`release` の出来事でほかのワークフローを起こさないため）。
 
 版と変更履歴は、PR の題（squash の commit の題）から作ります。題は `<種類>(<scope>): <題>` にします。種類は `release-please-config.json` の `changelog-sections` に、scope は `release-scopes.json` にあるものだけで、PR の CI の `check` が確かめます。`feat`（版の 2 つ目の数を上げる）・`fix`・`perf`・`revert` が変更履歴に出て、scope が要ります。ほか（`docs`・`ci`・`chore` など）は出ず、scope を省けます。
@@ -138,6 +138,18 @@ Worker を足すときは、3 と 4 だけを行います（[add-repository.md](
 
 - マイグレーションのファイルの頭に「Worker を先に配り、その後で当てる」と書いてあるもの（`0019_runs.sql` など。[setup.md](setup.md) の「D1 の表を作る」）は、このワークフローでは当てません。`estimate` のまとめにそのファイルが出たら Reject し、ファイルの頭の手順に従って人が当てます。
 - 当てる前後に人が流す問い合わせがあるもの（`0025_repository.sql` の確かめと埋め直し。[repositories.md](../design/repositories.md)）も、そのファイルの手順に従います。
+
+## 落ちたとき
+
+配りが落ちると、`deploy.yml` の最後のジョブが、落ちた段とログへのリンクを書いた Issue を作ります（`scripts/deploy-failure.ts`。もう開いた Issue のある段は除き、残らなければ作らない）。そこからは、ふだんの Issue と同じです。
+
+- **コードで直せる失敗**: AI が直して PR を出し、マージまで進めます（`.github/` に触る直しと、重い直しは、ふだんどおり人の番になる）。Issue が閉じると、持ち主に配り直しを頼むコメントが付きます（`.github/workflows/deploy-fixed.yml`）。配り直しと承認は、持ち主がします。
+- **コードで直せない失敗**（鍵の期限切れ・権限・環境の値・外の障害）: AI は直さず、人がすることを問いとして Issue に書きます。Slack の人の番の知らせが届きます。
+
+承認の環境で Reject したとき・実行を取り消したとき・時間切れや実行の環境の途切れで落ちた段が残らないときは、作りません。版の PR を作る `release-please` の失敗も対象の外です（配りが始まっていない）。Issue ができるのは配りの実行が終わってからなので、次の Worker が承認を待っている間は、前の Worker の失敗の Issue はまだできません。
+
+- 作るのをワークフローにしたのは、Worker が `workflow_run` の出来事を受ける形だと、GitHub App に出来事と権限を足す作業が持ち主に要り、落ちた配りで届かなかった Worker の側に直しを頼ることになるためです。
+- Issue にログを写さないのは、公開の本文に値が残るのと、AI が最初に読む文に外から来た文が混ざるのを避けるためです。
 
 ## 止まったとき
 

@@ -10,6 +10,7 @@ import { reject, rejectJson } from "../ingest/rejection.ts";
 import { claimBranch, claimTools } from "../repository/core/naming.ts";
 import { labelInstructionsOf } from "../repository/label-instructions.ts";
 import { namingOf } from "../repository/naming.ts";
+import { chosenMergeMode } from "../repository/repository.ts";
 import { directorOf } from "../repository/scope.ts";
 import { sha256, type ClaimResult } from "./claim-store.ts";
 import type { CommentRequest } from "./core/dispatch.ts";
@@ -70,6 +71,7 @@ async function claimUnlessPaused(
  * 取れたら、手順の文（`guides`。docs/jobs/ のファイル名 → 中身）も返す。Routine は、リポジトリの docs/jobs/ ではなく、これを読む。
  * 仕事の手順は互いを参照するので、仕事ごとに絞らず全部を返す（Routine は答えをファイルに置き、要る手順だけを取り出して読む）。
  * auto_scope: 自動で進める危険度・手間の上限。実装の回が、見立てより重いと分かったときに止まる線にする（docs/jobs/implement.md）。
+ * merge_mode: 慎重型（hitl）か自律型（hotl）か。迷ったときに、人に聞くか AI が決めるかを分ける（docs/jobs/doubt.md）。
  * pr_creator: app なら、Routine は PR を作らず、`/done` の pull_request で渡す（オーケストレーターの App が作る。src/dispatch/core/open-pull.ts）。
  */
 export async function handleClaim(request: Request, env: Env): Promise<Response> {
@@ -130,6 +132,7 @@ function workOf(
     pr_creator: prCreator(env as Env & OpenPullEnv),
     tools: claimTools(naming),
     auto_scope: FLOW.scope.auto,
+    merge_mode: chosenMergeMode(env) ?? "hitl",
   };
 }
 

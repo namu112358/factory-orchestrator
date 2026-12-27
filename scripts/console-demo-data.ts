@@ -76,6 +76,14 @@ const modeChange = (from: string, to: string, day: number): Row => [
   AT + day * DAY,
 ];
 
+const mergeModes: Row[] = [
+  [
+    `INSERT INTO merge_mode_changes (repository, from_mode, to_mode, changed_by, changed_at)
+     VALUES ('acme/app', NULL, 'hotl', 'demo-user', ?)`,
+    AT,
+  ],
+];
+
 const pull = (repository: string, pr: number): Row => [
   "INSERT INTO pull_requests (repository, pr, author, opened_at) VALUES (?, ?, 'demo-user', ?)",
   repository,
@@ -160,7 +168,7 @@ export const demoRows = (key: { keyId: string; publicJwk: string }, now: number)
     "INSERT INTO repositories (repository, mode, settings, updated_at) VALUES (?, ?, ?, ?)",
     repository,
     ["live", "shadow", "paused"][i] ?? "shadow",
-    i === 0 ? '{"ISSUE_LABEL_WRITE":"false"}' : "{}",
+    i === 0 ? '{"ISSUE_LABEL_WRITE":"false","MERGE_MODE":"hotl"}' : "{}",
     AT,
   ]),
   [
@@ -185,6 +193,7 @@ export const demoRows = (key: { keyId: string; publicJwk: string }, now: number)
      VALUES ('acme/website', 8, 'pullfrog[bot]', 'pullfrog', 'commented', ?)`,
     AT,
   ],
+  ...mergeModes,
   modeChange("shadow", "live", 0),
   modeChange("live", "paused", 1),
   modeChange("paused", "live", 2),

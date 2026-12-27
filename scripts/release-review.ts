@@ -11,7 +11,11 @@ import { resolve } from "node:path";
 
 import { type ChangeKind, classificationOf } from "../src/flow/core/change-class.ts";
 
-export type Merged = { number: number; title: string; body: string };
+export type Merged = {
+  number: number;
+  title: string;
+  body: string;
+};
 
 export const MARKER = "<!-- factory:release-review -->";
 /** release.yml の GITHUB_TOKEN で書くコメントの作者。印だけでは、ほかの人が同じ印のコメントを置ける */
@@ -36,56 +40,93 @@ const plain = (s: string): string =>
     .replaceAll("://", ":\u200B//")
     .replaceAll(/www(?=\.)/giu, "$&\u200B");
 
-type Row = Merged & { reason: string };
+/** 押すと、Issue の下書きが開く。コメントの字数の上限があるので、本文は URL に入れず雛形に任せる */
+const missed = (repository: string, number: number): string => {
+  const query = new URLSearchParams({
+    template: "task.md",
+    title: `#${number} を止めるべきだった`,
+  });
+  return `[止めるべきだった](https://github.com/${repository}/issues/new?${query.toString()})`;
+};
+
+type Row = Merged & { reason: string; missed: string };
 
 const table = (rows: readonly Row[]): string =>
   [
-    "| PR | 変更 | 何が変わるか |",
-    "| -- | -- | -- |",
-    ...rows.map((r) => `| #${r.number} | ${plain(r.title)} | ${plain(r.reason)} |`),
+    "| PR | 変更 | 何が変わるか | 違ったら |",
+    "| -- | -- | -- | -- |",
+    ...rows.map((r) => `| #${r.number} | ${plain(r.title)} | ${plain(r.reason)} | ${r.missed} |`),
   ].join("\n");
 
 const folded = (summary: string, content: string): string =>
   `<details>\n<summary>${summary}</summary>\n\n${content}\n\n</details>`;
 
-const bigPart = (rows: readonly Row[]): string =>
+/** 節の外側。中身は、収まるなら表、収まらなければ番号だけ */
+type Section = { wrap: (content: string) => string; full: string; short: string };
+
+const section = (rows: readonly Row[], wrap: Section["wrap"], full = table(rows)): Section[] =>
   rows.length === 0
-    ? "区分が「大きい」の PR はありません（下のほかの区分に、使う人に見える変更が混ざっていることがあります）。"
-    : `使う人にとって大きい変更が ${rows.length} 件あります。変更前後の証拠は、それぞれの PR にあります。\n\n${table(rows)}`;
+    ? []
+    : [{ wrap, full, short: `（長いので番号だけ）${rows.map((r) => `#${r.number}`).join(" ")}` }];
 
-const guardPart = (rows: readonly Row[]): string =>
-  `### 守りを弱める・権限や払うお金を増やす変更（${rows.length} 件）\n\n${table(rows)}`;
+/** GitHub のコメントは 65,536 字まで。超えると書き込みごと断られるので、後から足す行の分も空けておく */
+const LIMIT = 65_000;
 
-const hiddenPart = (rows: readonly Row[]): string =>
-  folded(`リスクが高い変更（${rows.length} 件）`, table(rows));
-
-const unknownPart = (pulls: readonly Merged[]): string =>
-  folded(
-    `区分の無い PR（${pulls.length} 件。大きい変更が混ざっていることがある）`,
-    pulls.map((p) => `- #${p.number} ${plain(p.title)}`).join("\n"),
-  );
-
-/** 1 件も無い節は出さない */
-const ifAny = <T>(rows: readonly T[], part: (rows: readonly T[]) => string): string[] =>
-  rows.length === 0 ? [] : [part(rows)];
+/** 上限に収まるまで、後ろ（軽い区分）の節から順に番号だけにする。どの PR も番号は落とさない */
+const fitted = (sections: readonly Section[], room: number): string[] => {
+  const full = sections.map((s) => s.wrap(s.full));
+  const short = sections.map((s) => s.wrap(s.short));
+  for (let kept = sections.length; kept > 0; kept -= 1) {
+    const out = [...full.slice(0, kept), ...short.slice(kept)];
+    if (out.join("\n\n").length <= room) return out;
+  }
+  return short;
+};
 
 /** direct は、題に PR の番号が無い commit の数（一覧から黙って落とさない） */
-export const reviewComment = (pulls: readonly Merged[], direct = 0): string => {
-  const read = pulls.map((p) => ({ ...p, found: classificationOf(p.body) }));
+export const reviewComment = (pulls: readonly Merged[], repository: string, direct = 0): string => {
+  const read = pulls.map((p) => ({
+    ...p,
+    found: classificationOf(p.body),
+    missed: missed(repository, p.number),
+  }));
   const of = (kind: ChangeKind): Row[] =>
     read.filter((p) => p.found?.kind === kind).map((p) => ({ ...p, reason: p.found!.reason }));
-  const unknown = read.filter((p) => p.found === undefined);
-  return `${[
+  const [big, guard, risky] = [of("大きい"), of("守りを弱める"), of("リスクが高い")];
+  const [small, same] = [of("小さい"), of("変わらない")];
+  const unknown = read.filter((p) => p.found === undefined).map((p) => ({ ...p, reason: "" }));
+  const head = [
     `${MARKER}\n## 配る前に見る変更`,
-    bigPart(of("大きい")),
-    ...ifAny(of("守りを弱める"), guardPart),
-    ...ifAny(of("リスクが高い"), hiddenPart),
-    ...ifAny(unknown, unknownPart),
-    `ほかに、小さい変更が ${of("小さい").length} 件、動きの変わらない変更が ${of("変わらない").length} 件あります。`,
+    "マージの前に聞いてほしかったものがあれば、右の「止めるべきだった」を押してください（Issue の下書きが開きます）。無ければ、何もしなくて配れます。",
     ...(direct === 0
       ? []
       : [`PR の番号が無い commit が ${direct} 件あり、この一覧には入っていません。`]),
-  ].join("\n\n")}\n`;
+    big.length === 0
+      ? "区分が「大きい」の PR はありません（下のほかの区分に、使う人に見える変更が混ざっていることがあります）。"
+      : `使う人にとって大きい変更が ${big.length} 件あります。変更前後の証拠は、それぞれの PR にあります。`,
+  ].join("\n\n");
+  const sections = [
+    ...section(big, (content) => content),
+    ...section(
+      guard,
+      (content) =>
+        `### 守りを弱める・権限や払うお金を増やす変更（${guard.length} 件）\n\n${content}`,
+    ),
+    ...section(risky, (content) => `### リスクが高い変更（${risky.length} 件）\n\n${content}`),
+    ...section(
+      unknown,
+      (content) =>
+        folded(
+          `区分の無い PR（${unknown.length} 件。大きい変更が混ざっていることがある）`,
+          content,
+        ),
+      unknown.map((p) => `- #${p.number} ${plain(p.title)} ${p.missed}`).join("\n"),
+    ),
+    // AI が軽い区分に付け間違えた PR を、人が見つけられるように、数だけにせず全部並べる
+    ...section(small, (content) => folded(`小さい変更（${small.length} 件）`, content)),
+    ...section(same, (content) => folded(`動きの変わらない変更（${same.length} 件）`, content)),
+  ];
+  return `${[head, ...fitted(sections, LIMIT - head.length)].join("\n\n")}\n`;
 };
 
 type Query = Record<string, string>;
@@ -134,7 +175,7 @@ const allPages = async <T>(read: (query: Query) => Promise<T[]>): Promise<T[]> =
   }
 };
 
-type Pull = Omit<Merged, "body"> & { body: string | null };
+type Pull = { title: string; body: string | null };
 type VersionPull = { number: number; head: { ref: string }; user: { login: string } };
 type Comment = { id: number; body?: string; user: { login: string } | null };
 
@@ -176,7 +217,6 @@ export const writeReview = async (
     const { title, body } = await call<Pull>(`pulls/${number}`);
     pulls.push({ number, title, body: body ?? "" });
   }
-
   const thread = `issues/${Number(version.number)}/comments`;
   const comments = await allPages((paging) => call<Comment[]>(thread, paging));
   const mine = comments.find((c) => c.user?.login === AUTHOR && c.body?.startsWith(MARKER));
@@ -184,7 +224,7 @@ export const writeReview = async (
   // 書き直しが落ちて前の一覧が残ったときに、古いと分かるようにする
   const upTo = commits.at(-1)?.sha.slice(0, 7);
   const range = upTo === undefined ? "前の版からの変更はありません。" : `${upTo} までの一覧です。`;
-  const body = { body: `${reviewComment(pulls, direct)}\n${range}\n` };
+  const body = { body: `${reviewComment(pulls, repository, direct)}\n${range}\n` };
   await (mine === undefined
     ? call(thread, {}, { method: "POST", body })
     : call(`issues/comments/${Number(mine.id)}`, {}, { method: "PATCH", body }));

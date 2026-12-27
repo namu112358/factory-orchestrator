@@ -163,6 +163,34 @@ Sub issues は、閉じた親の Issue に開いた子が足されたときに�
 
 上げ直すのは、`.claude/hooks/prereview-bridge/` を変えたとき（`settings.json` に新しい種類の出来事を足したときを含む）だけです。フックの中身や `settings.json` の変更は、clone から読むのでそのまま効きます。
 
+## どのリポジトリでも、bot の名前で PR を作る（持ち主の作業・試し）
+
+下の「人と進めるセッションを、自動の回とそろえる」の手順は、このリポジトリの `AGENTS.md` とスクリプトに頼ります。`.claude/hooks/factory-pull/` のプラグインは、同じことを、手順（スキル）と `gh pr create` を止めて案内するフックで、どのリポジトリでもできるようにします。`FACTORY_WORKER_URL` の無い環境では止めません。鍵が合わない・リポジトリが台帳に無いときは、スクリプトが、フックを通る `gh` の形を答えます。
+
+1. 自分だけで試すなら、`(cd .claude/hooks/factory-pull && zip -r /tmp/factory-pull.zip .)` を流し、上と同じ画面で zip を上げます。
+2. 組織に配るなら、Owner が [Organization settings > Claude Code > Managed settings](https://claude.ai/admin-settings/claude-code) に次を足します（今ある設定に混ぜる）。Team では、組織の全員の手元の端末とクラウドのセッションに効きます（プロジェクトのスレッドに入るかは、配った後に `claude plugin list` で確かめる。入らなければ、1 の zip を Owner が [Plugins & skills](https://claude.ai/admin-settings/skills?tab=inventory) に上げる）。`ref` は、プラグインの入った版のタグにします。main にすると、マージした変更が、試さないまま全員のセッションで動きます。上げるときは、`ref` を書き換えます。`autoUpdate` は、書き換えた版を手元の端末にも入れ直させるためです。
+
+   ```json
+   {
+     "extraKnownMarketplaces": {
+       "factory": {
+         "source": {
+           "source": "github",
+           "repo": "namu112358/factory-orchestrator",
+           "ref": "<版のタグ>",
+           "sparsePaths": [".claude-plugin", ".claude/hooks/factory-pull"]
+         },
+         "autoUpdate": true
+       }
+     },
+     "enabledPlugins": { "factory-pull@factory": true }
+   }
+   ```
+
+   claude.ai の「Sync from GitHub」は使いません。非公開のリポジトリしか受けないためです（[公式の条件](https://claude.com/docs/plugins/org-sync)）。
+
+3. 環境ごとに、下の「人と進めるセッションを、自動の回とそろえる」の 1 と 2 の鍵と値を置きます。鍵は Worker ごとに分けます。環境を使える人は全員、その Worker の台帳にあるリポジトリすべてに draft の PR を作れます。Worker は、だれが頼んだかを確かめません。
+
 ## OTLP の受け口を使う（持ち主の作業）
 
 1. Worker の GitHub の環境の Secrets に `WORKER_SECRET_OTLP_KEY` で鍵を置き、配ります（影なら無くても配れるので `secrets.required` には書かない。置かなければ受け口はすべて断る）。**`live` にするなら要ります。** 動いている回の生存の知らせは、OTLP の記録か上のフックの知らせから取ります。フックの知らせを足していなければ、ほかに取る所が無く、動いている回が期限切れになって出し直されます。
@@ -177,11 +205,12 @@ Sub issues は、閉じた親の Issue に開いた子が足されたときに�
 | `OTEL_TRACES_EXPORTER`                | `otlp`（トレースを `/v1/traces` へ送る）                                                  |
 | `OTEL_EXPORTER_OTLP_PROTOCOL`         | `http/json`                                                                               |
 | `OTEL_EXPORTER_OTLP_ENDPOINT`         | `https://<Worker の URL>/otlp`（送り手が `/v1/logs`・`/v1/metrics`・`/v1/traces` を足す） |
+| `OTEL_METRICS_INCLUDE_REPOSITORY`     | `true`（必須。無いと、人と進めるセッションの費用がどのリポジトリのものか分からない）      |
 | `OTEL_RESOURCE_ATTRIBUTES`            | 任意。`factory.issue=<Issue の番号>,factory.round=<回>`                                   |
 
 3. 鍵は環境変数 `OTEL_EXPORTER_OTLP_HEADERS` に `Authorization=Bearer <OTLP_KEY>` の形で置きます。ネットワークの秘密の値では届きません。Claude Code の記録の送信は代理を通らず、秘密の値が付かないためです（[公式の説明](https://code.claude.com/docs/en/cloud-environments#requests-that-never-get-the-credential)）。環境変数は、その環境を使う人なら読めるので、公式は資格を置かず、組織で配る設定（server-managed settings）を使うよう勧めています。ここでは、環境を持ち主だけが使う個人のものにし、この鍵でできるのを記録を送ることだけにして（ほかの口と使い回さない）、環境変数に置きます。Worker のホストをネットワークの許可にも足します。
 
-`OTEL_EXPORTER_OTLP_ENDPOINT` にリポジトリの頭（`/r/<owner>/<repo>`）は入れません。頭の無い受け口は、記録を、セッションが回を取ったリポジトリに結びます。頭を入れると、同じ環境を使うほかのリポジトリの記録と生存の印まで、頭のリポジトリに届きます（[add-repository.md](add-repository.md) の「台帳に足す」の 4）。
+`OTEL_EXPORTER_OTLP_ENDPOINT` にリポジトリの頭（`/r/<owner>/<repo>`）は入れません。頭の無い受け口は、記録を、セッションが回を取ったリポジトリに結びます。回を取っていないセッションは、`OTEL_METRICS_INCLUDE_REPOSITORY` で付く作業フォルダのリポジトリに結びます（台帳にあるものだけ）。頭を入れると、同じ環境を使うほかのリポジトリの記録と生存の印まで、頭のリポジトリに届きます（[add-repository.md](add-repository.md) の「台帳に足す」の 4）。
 
 ## 人と進めるセッションを、自動の回とそろえる（持ち主の作業）
 

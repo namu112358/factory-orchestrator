@@ -693,6 +693,26 @@ const inboxOf = (deliveryId: string) =>
       skipped_at: number | null;
     }>();
 
+/** 受け箱に、まだ渡していない行を入れる。broken の行は渡せない（event が JSON として読めない） */
+async function putPending(
+  pending: { id: string; issue: number; receivedAt: number; broken?: true }[],
+  at: number,
+): Promise<void> {
+  await env.DB.batch(
+    pending.map((r) =>
+      env.DB.prepare(
+        "INSERT INTO director_inbox (repository, delivery_id, issue, event, received_at) VALUES (?, ?, ?, ?, ?)",
+      ).bind(
+        FAKE_REPOSITORY,
+        r.id,
+        r.issue,
+        r.broken ? "{" : JSON.stringify({ type: "ready", at }),
+        r.receivedAt,
+      ),
+    ),
+  );
+}
+
 describe("古い出来事と渡し直し", () => {
   it("ready の合図をオーケストレーターへ渡せず、人が next:implement を外した後で渡し直しても、今の姿で決めるので起動しない", async () => {
     const f = await Factory.create("live");
@@ -798,5 +818,64 @@ describe("古い出来事と渡し直し", () => {
     });
     expect((await inboxOf(ids[2]))?.forwarded_at, "残りは次の回").toBeNull();
     expect(await forwardPending(workerEnv)).toMatchObject({ forwarded: 1, more: false });
+  });
+
+  it("受けた時刻が同じ行がページの境目をまたいでも、飛ばさず、2 度試さない", async () => {
+    const f = await Factory.create("live");
+    const ids = [1, 2, 3].map((i) => `same-${f.now}-${i}`);
+    // 渡せた行は次の問い合わせに出ないので、2 度読む誤りは、渡せない行でしか見えない
+    await putPending(
+      [
+        { id: ids[0], issue: 2501, receivedAt: 20, broken: true },
+        { id: ids[1], issue: 2502, receivedAt: 20 },
+        { id: ids[2], issue: 2503, receivedAt: 20 },
+      ],
+      f.now,
+    );
+    expect(await forwardPending(f.workerEnv(), { pageSize: 1 })).toEqual({
+      forwarded: 2,
+      failed: 1,
+      skipped: 0,
+      more: false,
+    });
+    expect(await inboxOf(ids[0])).toMatchObject({ forwarded_at: null, attempts: 1 });
+    for (const id of ids.slice(1)) expect((await inboxOf(id))?.forwarded_at, id).not.toBeNull();
+  });
+
+  it("渡せなかった行も、1 回に試す行の数に入る", async () => {
+    const f = await Factory.create("live");
+    const ids = [1, 2, 3].map((i) => `tried-${f.now}-${i}`);
+    await putPending(
+      [
+        { id: ids[0], issue: 2601, receivedAt: 30, broken: true },
+        { id: ids[1], issue: 2602, receivedAt: 31 },
+        { id: ids[2], issue: 2603, receivedAt: 32 },
+      ],
+      f.now,
+    );
+    expect(await forwardPending(f.workerEnv(), { maxRows: 2 })).toEqual({
+      forwarded: 1,
+      failed: 1,
+      skipped: 0,
+      more: true,
+    });
+    expect((await inboxOf(ids[1]))?.forwarded_at, "2 行めは渡した").not.toBeNull();
+    expect((await inboxOf(ids[2]))?.forwarded_at, "3 行めは次の回").toBeNull();
+  });
+
+  it("行の数がちょうど上限のときは、残りが無くても、残りがあると返す", async () => {
+    const f = await Factory.create("live");
+    const ids = [1, 2].map((i) => `exact-${f.now}-${i}`);
+    await putPending(
+      ids.map((id, i) => ({ id, issue: 2701 + i, receivedAt: 40 + i })),
+      f.now,
+    );
+    expect(await forwardPending(f.workerEnv(), { maxRows: 2 })).toEqual({
+      forwarded: 2,
+      failed: 0,
+      skipped: 0,
+      more: true,
+    });
+    expect(await forwardPending(f.workerEnv())).toEqual(NO_FORWARD);
   });
 });

@@ -27,6 +27,8 @@ export type OtelEvent = {
   sequence: number | null;
   issue: number | null;
   round: number | null;
+  /** 作業フォルダのリポジトリ（originOf）。残す行のリポジトリを決めるのに使う */
+  origin: string | null;
   toolName: string | null;
   success: boolean | null;
   durationMs: number | null;
@@ -70,6 +72,7 @@ export type OtelMetricPoint = {
   sessionId: string | null;
   issue: number | null;
   round: number | null;
+  origin: string | null;
   attributes: Attributes;
   attributeKeys: string[];
   resource: Attributes;
@@ -269,6 +272,20 @@ function eventNameOf(record: Json, attrs: Map<string, Scalar | undefined>): stri
   return UNKNOWN_EVENT;
 }
 
+const REPOSITORY_PART = /^[\w.-]+$/u;
+
+/**
+ * 記録の vcs.* の属性（OTEL_METRICS_INCLUDE_REPOSITORY。作業フォルダの origin から、小文字で届く）を owner/name に直す。
+ * 台帳は GitHub のリポジトリなので、ほかのホストの同じ名前とは結ばない
+ */
+function originOf(get: (key: string) => Scalar | undefined): string | null {
+  if (get("vcs.provider.name") !== "github") return null;
+  const parts = [get("vcs.owner.name"), get("vcs.repository.name")];
+  return parts.every((part) => typeof part === "string" && REPOSITORY_PART.test(part))
+    ? parts.join("/")
+    : null;
+}
+
 type Resource = ReturnType<typeof resourceOf>;
 
 function resourceOf(resource: unknown) {
@@ -353,6 +370,7 @@ function toEvent(record: Json, res: Resource, receivedAt: number): OtelEvent {
     // Issue と回は resource の属性にも記録の属性にも届く（試しでは両方に文字列で届いた）。記録の属性を先に見る
     issue: intAtLeast(all.get("factory.issue"), 1) ?? res.issue,
     round: intAtLeast(all.get("factory.round"), 0) ?? res.round,
+    origin: originOf(get),
     toolName: textOf(all.get("tool_name")),
     success: boolOf(all.get("success")),
     durationMs: numOf(all.get("duration_ms")),
@@ -437,6 +455,7 @@ function toPoint(
     sessionId: textOf(get("session.id")) ?? textOf(get("ccr.session.id")),
     issue: res.issue,
     round: res.round,
+    origin: originOf(get),
     attributes: pick(all, METRIC_ATTRIBUTES),
     attributeKeys: keys,
   };
@@ -495,6 +514,7 @@ export type OtelSpan = {
   ccrSessionId: string | null;
   issue: number | null;
   round: number | null;
+  origin: string | null;
   toolName: string | null;
   model: string | null;
   inputTokens: number | null;
@@ -620,6 +640,7 @@ function toSpan(span: Json, res: Resource, receivedAt: number): OtelSpan {
     ccrSessionId: textOf(get("ccr.session.id")),
     issue: intAtLeast(all.get("factory.issue"), 1) ?? res.issue,
     round: intAtLeast(all.get("factory.round"), 0) ?? res.round,
+    origin: originOf(get),
     toolName: textOf(all.get("tool_name")),
     model: textOf(all.get("model")),
     inputTokens: numOf(all.get("input_tokens")),
@@ -660,7 +681,7 @@ export function parseTraces(
 export function fingerprint(value: OtelEvent | OtelMetricPoint | OtelSpan): string {
   // 中の属性の表は、名前の順に入れてある（pick）。上の段だけ名前の順に並べ直す
   const entries = Object.entries(value)
-    .filter(([key]) => value.timeKnown || key !== "at")
+    .filter(([key]) => key !== "origin" && (value.timeKnown || key !== "at"))
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
   return JSON.stringify(Object.fromEntries(entries));
 }

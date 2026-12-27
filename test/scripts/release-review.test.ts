@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 
 import {
@@ -21,45 +22,83 @@ it("lastTag は、release-please の台帳の版に v を付ける", () => {
 });
 
 describe("reviewComment", () => {
-  const pull = (number: number, line: string) => ({ number, title: `題${number}`, body: line });
+  const pull = (number: number, line: string) => ({
+    number,
+    title: `題${number}`,
+    body: line,
+  });
 
-  it("大きい変更を先に出し、区分の無い PR と、見えない変更を畳み、残りは数だけにする", () => {
-    const text = reviewComment([
-      pull(1, "区分: 小さい — x"),
-      pull(2, "区分: 大きい — 担当者が替わる"),
-      pull(3, "区分: 守りを弱める — 上限が増える"),
-      pull(4, "区分: 見えないがリスクが高い — 判定が変わる"),
-      pull(5, "区分なし"),
-      pull(6, "区分: 変わらない — y"),
-    ]);
+  it("大きい変更とリスクが高い変更を畳まずに出し、残りは畳んで、どの PR も 1 回ずつ並べる", () => {
+    const text = reviewComment(
+      [
+        pull(1, "区分: 小さい — x"),
+        pull(2, "区分: 大きい — 担当者が替わる"),
+        pull(3, "区分: 守りを弱める — 上限が増える"),
+        pull(4, "区分: 見えないがリスクが高い — 判定が変わる"),
+        pull(5, "区分なし"),
+        pull(6, "区分: 変わらない — y"),
+      ],
+      "o/r",
+    );
     assert.ok(text.startsWith(MARKER));
-    const order = ["| #2 |", "| #3 |", "<details>", "| #4 |", "- #5 題5"].map((s) =>
-      text.indexOf(s),
+    const order = ["| #2 |", "| #3 |", "| #4 |", "<details>", "- #5 題5", "| #1 |", "| #6 |"].map(
+      (s) => text.indexOf(s),
     );
     assert.ok(!order.includes(-1));
     assert.deepEqual(
       order,
       order.toSorted((a, b) => a - b),
     );
-    assert.match(text, /小さい変更が 1 件、動きの変わらない変更が 1 件/u);
-    assert.doesNotMatch(text, /#1 |#6 /u);
+    assert.equal(text.match(/\[止めるべきだった\]\(/gu)?.length, 6);
+  });
+
+  it("コメントの字数の上限に収まるまで、軽い区分から番号だけにし、どの PR の番号も落とさない", () => {
+    const many = (count: number, reason: string) =>
+      ["大きい", "小さい", "変わらない"].flatMap((kind, k) =>
+        Array.from({ length: count }, (_, i) =>
+          pull(1000 * (k + 1) + i, `区分: ${kind} — ${reason}`),
+        ),
+      );
+    for (const pulls of [many(100, "あ".repeat(100)), many(300, "あ".repeat(300))]) {
+      const text = reviewComment(pulls, "o/r");
+      assert.ok(text.length <= 65_000, `${text.length} 字`);
+      for (const { number } of pulls) assert.match(text, new RegExp(`#${number}\\b`, "u"));
+    }
+    const text = reviewComment(many(100, "あ".repeat(100)), "o/r");
+    assert.ok(text.includes("| #1000 |"));
+    assert.ok(!text.includes("| #3000 |"));
   });
 
   it("大きい変更が無ければ、無いと書く", () => {
-    assert.match(reviewComment([]), /区分が「大きい」の PR はありません/u);
+    assert.match(reviewComment([], "o/r"), /区分が「大きい」の PR はありません/u);
   });
 
   it("題と理由の書式・HTML・人への知らせを働かせない", () => {
-    const text = reviewComment([
-      {
-        number: 1,
-        title: "a | b www.example.com",
-        body: "区分: 大きい — @someone &#64;someone <img src=x> [x](https://example.com)",
-      },
-    ]);
+    const text = reviewComment(
+      [
+        {
+          number: 1,
+          title: "a | b www.example.com",
+          body: "区分: 大きい — @someone &#64;someone <img src=x> [x](https://example.com)",
+        },
+      ],
+      "o/r",
+    );
     assert.ok(text.includes(String.raw`a \| b`));
-    assert.doesNotMatch(text, /@someone|&#64;|[^\\]<img|[^\\]\[x|https:\/\/|www\./u);
+    assert.doesNotMatch(text, /@someone|&#64;|[^\\]<img|[^\\]\[x|https:\/\/example|www\./u);
   });
+});
+
+it("「止めるべきだった」は、目的と受入条件のある雛形の、題の入った Issue の下書きを開く", () => {
+  const text = reviewComment([{ number: 7, title: "a", body: "" }], "o/r");
+  const url = new URL(/\((https:[^)]+)\)/u.exec(text)![1]!);
+  assert.equal(url.origin + url.pathname, "https://github.com/o/r/issues/new");
+  assert.match(url.searchParams.get("title")!, /^#7 /u);
+  const template = new URL(
+    `../../.github/ISSUE_TEMPLATE/${url.searchParams.get("template")}`,
+    import.meta.url,
+  );
+  assert.match(readFileSync(template, "utf8"), /^## 目的$[^]*^## 受入条件$/mu);
 });
 
 describe("writeReview", () => {

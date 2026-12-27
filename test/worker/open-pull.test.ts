@@ -47,6 +47,18 @@ function tokenAnswer(path: string, body: unknown, minted: unknown[]): Response |
   return Response.json({ token: "pr-token", expires_at: expires }, { status: 201 });
 }
 
+/** 担当者を決めるための読み（GET /activity・GET /issues/{n}）。置いていなければ null */
+const personAnswer = (
+  path: string,
+  { pushers, holders }: { pushers?: string[]; holders?: Record<number, string[]> },
+): Response | null => {
+  if (path === `/repos/${REPO}/activity` && pushers)
+    return Response.json(pushers.map((login) => ({ activity_type: "push", actor: { login } })));
+  const issue = new RegExp(`^/repos/${REPO}/issues/(\\d+)$`, "u").exec(path)?.[1];
+  const logins = issue === undefined ? undefined : holders?.[Number(issue)];
+  return logins ? Response.json({ assignees: logins.map((login) => ({ login })) }) : null;
+};
+
 /** Octokit は JWT でないトークンを token の形で送る（GitHub は Bearer と同じに受ける） */
 const isPrToken = (init: RequestInit): boolean =>
   /^(?:bearer|token) pr-token$/iu.test(new Headers(init.headers).get("authorization") ?? "");
@@ -55,7 +67,8 @@ const isPrToken = (init: RequestInit): boolean =>
  * 偽の GitHub。pulls: POST /pulls の status（201 なら number 77 の PR を作る）・open: 同じブランチの開いた PR の番号・
  * unreadable: 開いた PR の一覧を読めない（500）・
  * unassignable: 担当者に足せない（本物と同じに、201 で、足せない人を外した担当者を返す）・
- * artifact: PUT /pulls/{n}/artifacts/{name} の status
+ * artifact: PUT /pulls/{n}/artifacts/{name} の status・pushers: ブランチに push した人（新しい順。無ければ、読めない）・
+ * holders: Issue の番号ごとの担当者
  */
 function fakeGithub(
   opts: {
@@ -64,6 +77,8 @@ function fakeGithub(
     unreadable?: boolean;
     unassignable?: boolean;
     artifact?: number;
+    pushers?: string[];
+    holders?: Record<number, string[]>;
   } = {},
 ): Fake {
   const asked: string[] = [];
@@ -87,12 +102,15 @@ function fakeGithub(
     placed.push({ path, body });
     return Response.json({}, { status: opts.artifact ?? 201 });
   };
+  /** PR を作る前に呼ぶ口（トークンと、担当者を決めるための読み）。ほかは null */
+  const readAnswer = (path: string, body: unknown): Response | null =>
+    tokenAnswer(path, body, minted) ?? personAnswer(path, opts);
   const answer = (url: URL, init: RequestInit = {}): Response => {
     const method = init.method ?? "GET";
     asked.push(`${method} ${url.pathname}${url.search}`);
     const body: unknown = init.body ? JSON.parse(String(init.body)) : undefined;
-    const token = tokenAnswer(url.pathname, body, minted);
-    if (token !== null) return token;
+    const ready = readAnswer(url.pathname, body);
+    if (ready !== null) return ready;
     const authorized = isPrToken(init);
     const added = authorized ? addAnswer(`${method} ${url.pathname}`, body) : null;
     if (added !== null) return added;
@@ -519,6 +537,8 @@ const ask = (workerEnv: Env, fake: Fake, body: unknown, headers: Record<string, 
     workerEnv,
     { fetch: fake.fetcher, now: () => Date.now() },
   );
+/** 担当者を足せなかった答え */
+const UNASSIGNED = { assignee: null, todo: expect.stringContaining("/issues/") as string };
 const withKey = { "x-factory-pull-key": PULL_KEY };
 
 describe("POST /pull（人と進めるセッションの PR）", () => {
@@ -532,11 +552,78 @@ describe("POST /pull（人と進めるセッションの PR）", () => {
     const answer = await ask(await sessionEnv(), fake, input, withKey);
     expect([answer.status, await answer.json()]).toEqual([
       200,
-      { pull_request: 77, recorded: true },
+      { pull_request: 77, recorded: true, ...UNASSIGNED },
     ]);
     const { session_id: sessionId, ...given } = input;
     expect(fake.sent).toEqual([{ ...given, base: "main", draft: true }]);
     expect(await linked()).toEqual([{ session_id: sessionId, pr: 77, title: input.title }]);
+  });
+
+  it("担当者に、ブランチへ最後に push した人を足す。もう開いた PR を続けたときも足す", async () => {
+    const workerEnv = await sessionEnv();
+    for (const { open, pr } of [
+      { open: [], pr: 77 },
+      { open: [66], pr: 66 },
+    ]) {
+      const fake = fakeGithub({ open, pushers: ["mergify[bot]", "someone", "other"] });
+      const answer = await ask(workerEnv, fake, input, withKey);
+      expect(await answer.json()).toEqual({
+        pull_request: pr,
+        recorded: true,
+        assignee: "someone",
+      });
+      expect(fake.asked).toContain(
+        `GET /repos/${REPO}/activity?ref=refs%2Fheads%2Fsomeone%2Ffeature&per_page=30`,
+      );
+      expect(fake.assigned).toEqual([{ pr, body: { assignees: ["someone"] } }]);
+    }
+  });
+
+  it("push した人が分からなければ、本文が閉じる Issue の担当者にする", async () => {
+    const fake = fakeGithub({ pushers: ["mergify[bot]"], holders: { 1: [], 2: ["holder"] } });
+    const body = { ...input, body: "Closes #1\nCloses #2" };
+    const answer = await ask(await sessionEnv(), fake, body, withKey);
+    expect(await answer.json()).toMatchObject({ pull_request: 77, assignee: "holder" });
+    expect(fake.assigned).toEqual([{ pr: 77, body: { assignees: ["holder"] } }]);
+  });
+
+  it("担当者を決められない・足せないときは、PR を作り、足すコマンドを答える", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const workerEnv = await sessionEnv();
+    const noToken = await sessionEnv({ GITHUB_READ_TOKEN: "" });
+    const tries: [Env, Parameters<typeof fakeGithub>[0], number][] = [
+      [workerEnv, {}, 0],
+      [workerEnv, { pushers: [], holders: { 1: [] } }, 0],
+      [noToken, { pushers: ["someone"] }, 0],
+      [workerEnv, { pushers: ["someone"], unassignable: true }, 1],
+    ];
+    for (const [given, opts, assigning] of tries) {
+      const fake = fakeGithub(opts);
+      const answer = await (await ask(given, fake, input, withKey)).json<{ todo: string }>();
+      expect(answer).toEqual({ pull_request: 77, recorded: true, ...UNASSIGNED });
+      expect(answer.todo).toContain(`gh api -X POST repos/${REPO}/issues/77/assignees`);
+      expect(fake.assigned).toHaveLength(assigning);
+    }
+  });
+
+  it("ブランチの記録が返らなくても、待つのをやめて PR を作る", { timeout: 15_000 }, async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const fake = fakeGithub();
+    const hung = ((url: RequestInfo | URL, init?: RequestInit) =>
+      String(url).includes("/activity")
+        ? new Promise<Response>(() => undefined)
+        : fake.fetcher(url, init)) as typeof fetch;
+    const answer = await ask(await sessionEnv(), { ...fake, fetcher: hung }, input, withKey);
+    expect(await answer.json()).toEqual({ pull_request: 77, recorded: true, ...UNASSIGNED });
+    expect(fake.assigned).toEqual([]);
+  });
+
+  it("影では PR を作るが、push した人を調べず、担当者も足さない", async () => {
+    const fake = fakeGithub({ pushers: ["someone"] });
+    await ask(await sessionEnv({ DIRECTOR_MODE: "shadow" }), fake, input, withKey);
+    expect(fake.sent).toHaveLength(1);
+    expect(fake.asked.filter((a) => a.includes("/activity"))).toEqual([]);
+    expect(fake.assigned).toEqual([]);
   });
 
   it("積む PR は、渡した base に向ける", async () => {
@@ -553,7 +640,7 @@ describe("POST /pull（人と進めるセッションの PR）", () => {
     for (const body of [continued, { ...continued, base: "someone/lower" }]) {
       const fake = fakeGithub({ pulls: 422, open: [77] });
       const answer = await ask(workerEnv, fake, body, withKey);
-      expect(await answer.json()).toEqual({ pull_request: 77, recorded: true });
+      expect(await answer.json()).toEqual({ pull_request: 77, recorded: true, ...UNASSIGNED });
       expect(fake.sent).toHaveLength("base" in body ? 1 : 0);
     }
     expect((await linked()).map((r) => r.session_id)).toEqual(["session-a", "session-b"]);
@@ -603,7 +690,7 @@ describe("POST /pull（人と進めるセッションの PR）", () => {
     };
     const workerEnv = { ...(await sessionEnv()), DB } as unknown as Env;
     const answer = await ask(workerEnv, fakeGithub(), input, withKey);
-    expect(await answer.json()).toEqual({ pull_request: 77, recorded: false });
+    expect(await answer.json()).toEqual({ pull_request: 77, recorded: false, ...UNASSIGNED });
   });
 
   it("GitHub が作らなければ 502 で、結びも残さない", async () => {

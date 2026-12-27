@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 
 import { ConfirmDialog } from "@/components/confirm-dialog";
@@ -15,6 +15,7 @@ import {
   type Slot,
   statusQuery,
 } from "../lib/api.ts";
+import { useSave } from "../lib/use-save.ts";
 import { formatShortTime } from "../lib/words.ts";
 
 const WORKS = [
@@ -82,23 +83,6 @@ export function LimitList({ account, repository }: Props) {
   );
 }
 
-function useSaveLimit(account: string, onDone: () => void) {
-  const queryClient = useQueryClient();
-  const { queryKey } = limitsQuery(account);
-  return useMutation({
-    mutationFn: (asked: LimitRequest) => saveLimit(account, asked),
-    onSuccess: (_, asked) =>
-      queryClient.setQueryData(queryKey, (before) =>
-        before === undefined ? before : withLimit(before, asked),
-      ),
-    // 待たない。読み直しが遅い・失敗したときも、すぐ減らせるようにする
-    onSettled: () => {
-      onDone();
-      void queryClient.invalidateQueries({ queryKey });
-    },
-  });
-}
-
 type WorksProps = Readonly<{
   account: string;
   row: RepositoryLimits;
@@ -109,7 +93,12 @@ type WorksProps = Readonly<{
 
 function Works({ account, row, canChange, total, status }: WorksProps) {
   const [asking, setAsking] = useState<{ work: Work; limit: number } | null>(null);
-  const save = useSaveLimit(account, () => setAsking(null));
+  const save = useSave({
+    queryKey: limitsQuery(account).queryKey,
+    save: (asked: LimitRequest) => saveLimit(account, asked),
+    apply: withLimit,
+    onDone: () => setAsking(null),
+  });
   const { repository, limits } = row;
   const send = (work: Work, limit: number) =>
     save.mutate({ repository, kind: work.kind, limit, shown: limits[work.kind] });

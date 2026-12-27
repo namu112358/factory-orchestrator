@@ -61,8 +61,11 @@ jobs:
   deploy:
     needs: release-please
     if: needs.release-please.outputs.release_created == 'true'
+    # 呼ばれる側のジョブは、ここに並べた権限までしか持てない。actions と issues は、落ちた配りの Issue を作るジョブだけが使う
     permissions:
+      actions: read
       contents: read
+      issues: write
     uses: ./.github/workflows/deploy.yml
     # 渡さないと、Worker の環境の Secrets が deploy-worker.yml に届かない
     secrets: inherit

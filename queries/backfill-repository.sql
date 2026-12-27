@@ -9,7 +9,8 @@
 --     sed 's#__REPOSITORY__#owner/name#g' queries/backfill-repository.sql > /tmp/backfill.sql
 --     grep -c "__REPOSITORY__" /tmp/backfill.sql   # 0 であること
 --     npx wrangler d1 execute routines-metrics --remote --file /tmp/backfill.sql
---   流した後に queries/repository-values.sql で、どの表も値が 1 つだけ（'' が無く、新しい Worker の行と同じ値）なのを確かめる。
+--   流した後に queries/repository-values.sql で、どの表も値が 1 つだけ（'' が無く、新しい Worker の行と同じ値）なのを確かめる
+--   （前提 4 の後は、otel_events と sessions の '' は残っていてよい）。
 --   2 つめのリポジトリの Worker を配る前に済ませる（それより後だと、2 つめのリポジトリの行と見分けられない）。
 --
 -- 前提:
@@ -17,6 +18,8 @@
 --   2. 0025 の前の行は、どれも 1 つめのリポジトリの行（D1 を共有する前なので）。
 --   3. 主キーにリポジトリを含む表（runs・pull_requests・pr_revisions・director_inbox・slack_notices・rejected_requests）も、
 --      ぶつからない。0031 を当てるまでは、前の鍵の一意の索引（*_single）があるので、同じ前の鍵の '' の行と埋まった行は並ばない。
+--   4. OTel の記録を vcs.* でリポジトリに分ける Worker（Issue #1155）が動き始めた後は、otel_events・otel_metrics・otel_spans・
+--      sessions の 4 行を外して流す。その '' は台帳に無いリポジトリの記録で、埋めると、その費用がこのリポジトリに混ざる。
 UPDATE github_events SET repository = '__REPOSITORY__' WHERE repository = '';
 UPDATE session_signals SET repository = '__REPOSITORY__' WHERE repository = '';
 UPDATE tasks SET repository = '__REPOSITORY__' WHERE repository = '';

@@ -178,6 +178,24 @@ const labelWritesSchema = v.object({
 });
 export type LabelWrites = v.InferOutput<typeof labelWritesSchema>;
 
+const mergeMode = v.picklist(["hitl", "hotl"]);
+export type MergeMode = v.InferOutput<typeof mergeMode>;
+
+const mergeModesSchema = v.object({
+  admin: v.boolean(),
+  repositories: v.array(
+    v.object({
+      repository: v.string(),
+      /** まだ選んでいなければ null（慎重型として動く） */
+      merge_mode: v.nullable(mergeMode),
+      changed_by: v.nullable(v.string()),
+      changed_at: v.nullable(v.number()),
+    }),
+  ),
+});
+export type MergeModes = v.InferOutput<typeof mergeModesSchema>;
+export type RepositoryMergeMode = MergeModes["repositories"][number];
+
 const SLOTS = ["implement", "refine-scope", "refine-priority"] as const;
 /** 同時に進める数を、分けて数える仕事 */
 export type Slot = (typeof SLOTS)[number];
@@ -351,6 +369,12 @@ export const limitsQuery = (account: string) =>
     queryFn: async () => v.parse(limitsSchema, await request(accountPath(account, "limits"))),
   });
 
+export const mergeModesQuery = (account: string) =>
+  queryOptions({
+    queryKey: ["account", account, "merge"],
+    queryFn: async () => v.parse(mergeModesSchema, await request(accountPath(account, "merge"))),
+  });
+
 export const labelInstructionsQuery = (account: string) =>
   queryOptions({
     queryKey: ["account", account, "instructions"],
@@ -417,6 +441,16 @@ export type LimitRequest = {
 
 export const saveLimit = (account: string, body: LimitRequest): Promise<unknown> =>
   request(accountPath(account, "limits"), { method: "PUT", body });
+
+/** shown: 選んだときに画面に出ていた、今の型 */
+export type MergeModeRequest = {
+  repository: string;
+  merge_mode: MergeMode;
+  shown: MergeMode | null;
+};
+
+export const saveMergeMode = (account: string, body: MergeModeRequest): Promise<unknown> =>
+  request(accountPath(account, "merge"), { method: "PUT", body });
 
 type InstructionsRequest = { repository: string; base: number; instructions: string };
 

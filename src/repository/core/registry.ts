@@ -116,7 +116,7 @@ export function findWatched(
   return watched.find((w) => sameRepository(w.repository, repository));
 }
 
-/** ほかのリポジトリには継がない Worker の値。止め方は、リポジトリごとに持ち主が選ぶ（docs/jobs/classify.md） */
+/** 台帳に行のあるリポジトリには継がない Worker の値。止め方は持ち主が行で選び、画面も行だけを見せる（docs/design/console.md） */
 const NOT_INHERITED = { MERGE_MODE: undefined };
 
 /**
@@ -131,7 +131,7 @@ export function repositoryEnv<E extends RegistryEnv>(
   const own = sameRepository(watched.repository, env.GITHUB_REPOSITORY ?? "");
   return {
     ...env,
-    ...(own ? {} : NOT_INHERITED),
+    ...(watched.source === "env" ? {} : NOT_INHERITED),
     ...watched.settings,
     GITHUB_REPOSITORY: watched.repository,
     DIRECTOR_MODE: watched.mode,
@@ -144,8 +144,8 @@ const SCOPED_ROUTE = /^\/r\/([^/]+\/[^/]+)(\/.*)$/u;
 /**
  * 台帳のリポジトリの受け口は、パスの頭にリポジトリを持つ（`/r/<owner>/<name>/claim`）。Routine は、起動の文の `claim_url` と
  * `/claim` の答えの `done_url` で頭を知るので、Routine の環境の URL には頭を入れなくてよい（頭まで入れた前の形の環境も動く）。
- * 頭の無いパスは、環境変数のリポジトリのもの（repository は null）。頭の無い OTLP だけは、セッションが回を取ったリポジトリに結ぶ
- * （src/repository/scope.ts の scopeOfSession）
+ * 頭の無いパスは、環境変数のリポジトリのもの（repository は null）。頭の無い OTLP だけは、セッションのリポジトリに結ぶ
+ * （src/telemetry/otlp.ts の recordScope）
  */
 export function scopedRoute(pathname: string): { repository: string | null; path: string } {
   const [, repository, path] = SCOPED_ROUTE.exec(pathname) ?? [];

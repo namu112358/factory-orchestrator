@@ -48,7 +48,7 @@ PR とその版（頭の commit）を実体の表に、チェックとレビュ�
 - 外部キーの制約は付けません。チェックやレビューが PR の出来事より先に届くことがあり、制約があると書き込みが落ちる（D1 の batch が丸ごと止まる）ためです。表の間は `pr`・`(pr, sha)` で結びます。
 - Pullfrog の本文の数え方: 頭の引用（`> `）の 1 行めの印が `✅`・`ℹ️`・`P2` なら止める指摘は 0、`[!IMPORTANT]`・`P0`・`P1` なら続く引用の行の数（`### Blocking` があればその項目の数）。止めない指摘は `### Non-blocking` の下の上の段の項目の数です。止める指摘の数は、要約の行の数で近く数えたもので、行の指摘（P1 など）そのものは数えません（要約 1 行に 2 つの指摘がまとまると、少なく出る）。
 - 台帳の `pulls` は、PR ごとに Issue・頭の commit・開いているかを持ちます。Issue の今の PR は、いちばん新しい（番号の大きい）開いた PR です。マージせずに閉じた PR（`pr-closed`）が今の PR でなければ、番は動かしません（前の PR を人が閉じても、今の PR の番は止めない）。直しの回数・合否の通った commit は、まだ Issue の行にあります（移すのは別の Issue）。
-- ビュー `review_rounds` は、1 行 = PR の版で、差分の大きさ・CI のチェック（`check`）の結論と時間（`check_ms`）・Pullfrog の合否と指摘の件数を出します（同じ版で何度か終わったものは、いちばん後のもの）。
+- ビュー `review_rounds` は、1 行 = PR の版で、差分の大きさ・CI のチェック（`check`）の結論と時間（`check_ms`。検査をジョブに分けた後は、まとめのジョブだけの数秒なので、CI の時間には使わない）・Pullfrog の合否と指摘の件数を出します（同じ版で何度か終わったものは、いちばん後のもの）。
 - 4 つの表は、`queries/rebuild-pull-requests.sql`・`rebuild-pr-revisions.sql`・`rebuild-check-results.sql`・`rebuild-reviews.sql` で `github_events` から作り直せます。読むのは `fact` の列なので、0016 を当てる前に受けた行からは作れません。`run` は台帳が無いので `routine_claims`・`turn_transitions` から近い値を出します（同じミリ秒の前後は見分けない）。
 
 ## マージした PR のその後（`pull_outcomes`。Issue #901）

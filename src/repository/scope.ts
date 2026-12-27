@@ -54,6 +54,20 @@ function withTaggedQueues<E extends Queues>(env: E, repository: string): E {
 }
 
 /**
+ * 対象のリポジトリの環境変数。行の無いリポジトリは、渡した env そのもの。台帳を読めない間は、行で慎重型を選んでいるかも
+ * しれないので、Worker の値によらず慎重型にする
+ */
+function scopedEnv<E extends ScopeEnv & Queues>(
+  env: E,
+  watched: WatchedRepository,
+  unavailable: boolean,
+): Scoped<E> {
+  if (watched.source === "registry")
+    return withTaggedQueues(repositoryEnv(env, watched), watched.repository);
+  return unavailable ? { ...env, MERGE_MODE: "hitl" } : env;
+}
+
+/**
  * env: 対象でないリポジトリは null・unavailable: 台帳を読めなかった（env は環境変数だけで決めたもの）・
  * empty: 対象のリポジトリが 1 つも無い
  */
@@ -61,7 +75,7 @@ type ScopeLookup<E> = { env: Scoped<E> | null; unavailable: boolean; empty: bool
 
 /**
  * そのリポジトリの仕事で使う環境変数を引く。台帳に行があれば、行を重ねたもの。行が無く、環境変数のリポジトリなら、
- * 渡した env そのもの（重ねない）。env には、重ねる前の Worker の環境変数を渡す
+ * 渡した env そのもの（重ねない。台帳を読めない間の Merge Mode だけは scopedEnv が決める）。env には、重ねる前の Worker の環境変数を渡す
  */
 export async function lookupScope<E extends ScopeEnv & Queues>(
   env: E,
@@ -70,12 +84,7 @@ export async function lookupScope<E extends ScopeEnv & Queues>(
   const { repositories, unavailable } = await watchedRepositoriesOf(env);
   const watched = findWatched(repositories, repository);
   if (watched === undefined) return { env: null, unavailable, empty: repositories.length === 0 };
-  if (watched.source === "env") return { env, unavailable, empty: false };
-  return {
-    env: withTaggedQueues(repositoryEnv(env, watched), watched.repository),
-    unavailable,
-    empty: false,
-  };
+  return { env: scopedEnv(env, watched, unavailable), unavailable, empty: false };
 }
 
 /**
@@ -94,6 +103,16 @@ export async function scopeOfPrefix<E extends ScopeEnv & Queues>(
   return found.unavailable ? "unavailable" : "unknown";
 }
 
+/**
+ * リポジトリの載っていない依頼（環境変数のリポジトリのもの）の環境変数。台帳を読めない間に積んだ依頼も載っていないので、
+ * 行があれば Merge Mode だけは行の値にする
+ */
+export async function withOwnMergeMode<E extends ScopeEnv & Queues>(env: E): Promise<E> {
+  const scoped = await scopeOfPrefix(env, null);
+  if (typeof scoped === "string") return env;
+  return { ...env, MERGE_MODE: (scoped as { MERGE_MODE?: string }).MERGE_MODE };
+}
+
 export type SkipRepository = (repository: string) => Promise<boolean>;
 const skipNone: SkipRepository = () => Promise.resolve(false);
 
@@ -107,15 +126,11 @@ export async function watchedScopes<E extends ScopeEnv & Queues>(
   env: E,
   skip: SkipRepository = skipNone,
 ): Promise<Scoped<E>[]> {
-  const { repositories } = await watchedRepositoriesOf(env);
+  const { repositories, unavailable } = await watchedRepositoriesOf(env);
   if (repositories.length === 0) return [env];
   const scopes: Scoped<E>[] = repositories
     .filter((watched) => watched.source === "env" || watched.mode !== "paused")
-    .map((watched) =>
-      watched.source === "env"
-        ? env
-        : withTaggedQueues(repositoryEnv(env, watched), watched.repository),
-    );
+    .map((watched) => scopedEnv(env, watched, unavailable));
   const kept: Scoped<E>[] = [];
   for (const scoped of scopes) {
     const own = (scoped.directorName ?? OWN_DIRECTOR) === OWN_DIRECTOR;
@@ -167,11 +182,8 @@ export async function scopeOfSession<E extends ScopeEnv & Queues & DirectorEnv>(
   sessionIds: readonly string[],
 ): Promise<Scoped<E> | null> {
   if (sessionIds.length === 0) return null;
-  const { repositories } = await watchedRepositoriesOf(env);
-  const scopeOf = (watched: WatchedRepository): Scoped<E> =>
-    watched.source === "env"
-      ? env
-      : withTaggedQueues(repositoryEnv(env, watched), watched.repository);
+  const { repositories, unavailable } = await watchedRepositoriesOf(env);
+  const scopeOf = (watched: WatchedRepository) => scopedEnv(env, watched, unavailable);
   const known = sessionIds.map((id) => claimedRepositories.get(id)).find((r) => r !== undefined);
   const remembered = repositories.find((watched) => watched.repository === known);
   if (remembered !== undefined) return scopeOf(remembered);

@@ -99,7 +99,7 @@ async function sendChunk(
 
 /**
  * resource に factory.issue・factory.round が無ければ、セッションの ID からオーケストレーターに聞いた回を足す（聞けない・分からなければ足さない）。
- * どの resource にも、この Worker のリポジトリを factory.repository として足す。
+ * どの resource にも、env のリポジトリを factory.repository として足す。
  * 本文が大きければ記録の件数で分け、分けた本文を並べて Axiom へ送る。1 件の記録だけで上限を超えるものは送らずに数える。
  * 数は 1 回の受け取りにつき 1 回、オーケストレーターに足す。
  * 決して投げない（送れなくても、受け口の答え・生存の印・D1 への書き込みは変わらない）
