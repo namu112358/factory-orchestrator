@@ -65,6 +65,10 @@ describe("flow.json", () => {
     );
   });
 
+  it("いちばん上の誤りは、場所を flow.json と書く", () => {
+    assert.match(errorsOf((f) => delete f.waits).join("\n"), /^flow\.json に waits が無い/mu);
+  });
+
   it("壊すと誤りになる（値とつながり）", () => {
     const scope = (f: object) => (f as { scope: Record<string, Record<string, string>> }).scope;
     const at = (section: string, id: string) => (f: Record<string, Record<string, unknown>[]>) =>
