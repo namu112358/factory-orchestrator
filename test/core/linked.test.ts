@@ -151,7 +151,7 @@ describe("observe が linkedPull を入れる", () => {
 
 describe("人の PR が閉じる言葉で指す Issue は起動しない", () => {
   const plan1 = (l = ledger(), o = observed({ labels: GO, linkedPull: 50 })) =>
-    planOne(l, o, NOW, [], NOW, undefined, undefined, {});
+    planOne(l, o, NOW, { others: [], waitingSince: NOW });
 
   it("next:implement があっても起動せず、実装の待ちのまま job を持たず、止めた PR が linkedHold に出る", () => {
     const p = plan1();
@@ -173,7 +173,11 @@ describe("人の PR が閉じる言葉で指す Issue は起動しない", () =>
 
   it("自動で拾いうる Issue も拾わない", () => {
     const o = observed({ labels: ["priority:p1"], linkedPull: 50, authorTrust: "trusted" });
-    const p = planOne(ledger(), o, NOW, [], NOW, undefined, undefined, { autoRefine: true });
+    const p = planOne(ledger(), o, NOW, {
+      others: [],
+      waitingSince: NOW,
+      options: { autoRefine: true },
+    });
     assert.equal(p.job, null);
     assert.equal(p.linkedHold, 50);
   });

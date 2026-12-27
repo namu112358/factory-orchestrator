@@ -145,7 +145,7 @@ describe("前提が開いている間は着手しない", () => {
           },
         ],
         reads: { calls: 0, limit: 1200 },
-        limits: { perOwner: 3, refinePerOwner: 3, total: null },
+        limits: { perOwner: 3, refinePerOwner: { priority: 3, scope: 3 }, total: null },
       },
       NOW,
     );

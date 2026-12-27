@@ -2,7 +2,13 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import { LABELS } from "../../src/flow/core/labels.ts";
-import { autoRefinable, inAutoScope, needsReview, queueRank } from "../../src/flow/core/triage.ts";
+import {
+  autoRefinable,
+  inAutoScope,
+  needsReview,
+  queueRank,
+  refineLaneOf,
+} from "../../src/flow/core/triage.ts";
 
 describe("自動の範囲に入るか（inAutoScope）", () => {
   it("危険度が minor・moderate かつ手間が low・medium なら内", () => {
@@ -37,21 +43,17 @@ describe("自動の範囲に入るか（inAutoScope）", () => {
 });
 
 describe("自動のリファインメントで拾うか（autoRefinable）", () => {
-  it("優先度のラベルがあれば拾う。無ければ拾わない", () => {
-    assert.equal(autoRefinable(["priority:p3"]), true);
-    assert.equal(autoRefinable(["priority:p0", "risk:minor", "effort:high"]), true);
-    assert.equal(autoRefinable([]), false);
-    assert.equal(autoRefinable(["risk:minor", "effort:low"]), false);
+  it("見立てによらず拾う（無くても、自動の範囲の外でも）", () => {
+    for (const names of [[], ["priority:p3"], ["risk:critical"], ["priority:p1", "effort:huge"]]) {
+      assert.equal(autoRefinable(names), true, names.join(","));
+    }
   });
 
-  it("未決の点を AI が決めない危険度・実装しない種類（type:epic・spike・kaizen）・人待ち・人が進める・もう流れに乗ったものは拾わない", () => {
+  it("実装しない種類（type:epic・spike・kaizen）・人待ち・人が進める・もう流れに乗ったものは拾わない", () => {
     for (const label of [
-      "risk:severe",
-      "risk:critical",
       "type:epic",
       "type:spike",
       "type:kaizen",
-      "effort:huge",
       LABELS.answer,
       LABELS.help,
       LABELS.human,
@@ -60,6 +62,15 @@ describe("自動のリファインメントで拾うか（autoRefinable）", () 
       LABELS.working,
     ]) {
       assert.equal(autoRefinable(["priority:p1", label]), false, label);
+    }
+  });
+});
+
+describe("リファインメントの枠の列（refineLaneOf）", () => {
+  it("自動の範囲に入れば scope。範囲の外と、見立ての無いものは priority", () => {
+    assert.equal(refineLaneOf(["risk:moderate", "effort:medium"]), "scope");
+    for (const names of [[], ["priority:p0"], ["risk:minor"], ["risk:severe", "effort:low"]]) {
+      assert.equal(refineLaneOf(names), "priority", names.join(","));
     }
   });
 });
@@ -102,7 +113,7 @@ describe("待ちの並びの順（queueRank）", () => {
     );
   });
 
-  it("拾わない危険度・手間は、その種類で最も重い値より後に並ぶ", () => {
+  it("上限より重い危険度・手間は、その種類で最も重い値より後に並ぶ", () => {
     const asked = (...names: string[]) =>
       queueRank([LABELS.refine, "priority:p1", ...names], false);
     assert.ok(asked("effort:huge") > asked("effort:high"));
@@ -110,7 +121,7 @@ describe("待ちの並びの順（queueRank）", () => {
     assert.ok(asked("risk:critical", "effort:huge") > asked("risk:moderate", "effort:high"));
   });
 
-  it("拾う上限より重い危険度は、severe と critical で並びを分けない", () => {
+  it("上限より重い危険度は、severe と critical で並びを分けない", () => {
     assert.equal(
       queueRank(["priority:p1", "risk:severe", "effort:low"], true),
       queueRank(["priority:p1", "risk:critical", "effort:low"], true),

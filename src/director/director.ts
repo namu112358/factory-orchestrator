@@ -30,7 +30,7 @@ import {
   directorThrottleOf,
   directorUsageLimitsOf,
   limitsOf,
-  refineLimitOf,
+  refineLimitsOf,
 } from "../dispatch/ports.ts";
 import type { People } from "../flow/core/person.ts";
 import { promiseOf } from "../flow/core/promise.ts";
@@ -168,7 +168,7 @@ export class Director extends DurableObject<Env> {
       currentOwner: (issue) => this.owners.currentOwner(issue),
       runOwner: (issue) => this.owners.runOwner(issue),
       fixRunOwner: (issue) => this.owners.fixRunOwner(issue),
-      fireHold: (issue, job, now) => this.fires.fireHold(issue, job, now),
+      fireHold: (issue, work, now) => this.fires.fireHold(issue, work, now),
       knownRefs: (issue) => this.pulls.knownRefs(issue),
       runFloor: (issue) => this.scope.floors.floor(this.sql, issue),
       enterHuman: (issue, why, now) => this.humans.enter(issue, why, now),
@@ -490,7 +490,7 @@ export class Director extends DurableObject<Env> {
   boardSnapshot(): Promise<BoardSnapshot> {
     return promiseOf(() => {
       const { env } = this.scope;
-      const limits = { ...limitsOf(env), refinePerOwner: refineLimitOf(env) };
+      const limits = { ...limitsOf(env), refinePerOwner: refineLimitsOf(env) };
       const now = this.now();
       return this.ctx.storage.transactionSync(() =>
         boardOf(this.planner, this.owners, limits, now),

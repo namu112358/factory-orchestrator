@@ -1,13 +1,13 @@
-import type { IssueState } from "../../flow/core/types.ts";
+import type { IssueState, RefineLane } from "../../flow/core/types.ts";
 
 /**
  * implement は、実装・直し・見直しの回と、レビューと CI を待つ PR のある Issue。
  * 種類を分けて数えるのは、limits.refinePerOwner があるときだけ（無ければ 1 つの枠）
  */
-export type SlotKind = "refine" | "implement";
+export type SlotKind = `refine-${RefineLane}` | "implement";
 
-export const slotKindOf = (state: IssueState): SlotKind =>
-  state.work === "refine" ? "refine" : "implement";
+export const slotKindOf = (state: Pick<IssueState, "work" | "lane">): SlotKind =>
+  state.work === "refine" ? `refine-${state.lane ?? "priority"}` : "implement";
 
 /**
  * 作業中の Issue は、その回を起動したときの持ち主、待ちの番の Issue は、今の持ち主（オーケストレーターの台帳。core/person.ts）。

@@ -1,6 +1,7 @@
 import type { RunEndKind } from "../d1/core/runs.ts";
+import type { FireWork } from "../dispatch/core/fire-budget.ts";
 import type { Limits } from "../dispatch/core/ports.ts";
-import type { Action, HumanReason, Job, Turn, Work } from "../flow/core/types.ts";
+import type { Action, HumanReason, Turn, Work } from "../flow/core/types.ts";
 import type { ObservedRead, WriterAnswer } from "../github/observe.ts";
 import type { Naming } from "../repository/core/naming.ts";
 import type { Question } from "./core/plan-ledger.ts";
@@ -97,7 +98,7 @@ export type PlanHost = {
   runOwner(issue: number): string | null;
   fixRunOwner(issue: number): string | null;
   /** 起動を待たせるなら、口が空くいちばん早い時刻（待たせないなら null） */
-  fireHold(issue: number, job: Job, now: number): number | null;
+  fireHold(issue: number, work: FireWork, now: number): number | null;
   knownRefs(issue: number): string[];
   /** その Issue で前に使った回の番号のいちばん大きいもの（台帳を作るとき、起動する回をこれより上にする） */
   runFloor(issue: number): number;

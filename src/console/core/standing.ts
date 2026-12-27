@@ -2,17 +2,11 @@
  * 管理画面の「今の状況」: 1 つの Issue が、どこで止まり（か進み）、なぜで、次にだれが何をするか（docs/design/console.md）。
  * 人待ちの理由と、することの文は flow.json から引く
  */
-import { FLOW, SLACK_DEF, WAIT_DEF } from "../../flow/core/flow.ts";
+import { SLACK_DEF, WAIT_DEF } from "../../flow/core/flow.ts";
 import type { GateRetry, Reviewed, SnapshotIssue } from "../../flow/core/issue-snapshot.ts";
 import { LABELS, labelFlags } from "../../flow/core/labels.ts";
 import { PHASE_NAME } from "../../flow/core/phase-words.ts";
-import {
-  autoRefinable,
-  excluded,
-  needsReview,
-  overRefineLine,
-  prioritized,
-} from "../../flow/core/triage.ts";
+import { autoRefinable, excluded, needsReview } from "../../flow/core/triage.ts";
 import type { Phase } from "../../flow/core/types.ts";
 
 /**
@@ -72,14 +66,9 @@ function holdOf(issue: SnapshotIssue): Why | null {
   return null;
 }
 
-/** 上限より重いラベル（overRefineLine）は、危険度か手間のどちらか */
-const tooHeavy = (label: string): string =>
-  FLOW.triage.find((t) => t.name === label)?.kind === "effort" ? "手間が大きい" : "危険度が高い";
-
-const ASK = `${LABELS.refine} を付けて頼むか、人と対話するセッションで進める`;
 const AUTO_OFF: Why = {
   reason: "このリポジトリでは、合図の無い Issue を自動で拾わない",
-  todo: ASK,
+  todo: `${LABELS.refine} を付けて頼むか、人と対話するセッションで進める`,
 };
 const EXCLUDED: Why = {
   reason: "実装しない種類の Issue（Epic・調べもの・改善の記録）",
@@ -88,10 +77,6 @@ const EXCLUDED: Why = {
 const HUMAN: Why = {
   reason: `人が進める印（${LABELS.human}）が付いている`,
   todo: SLACK_DEF.interactive.action,
-};
-const NO_PRIORITY: Why = {
-  reason: "優先度のラベルが無いので、自動で拾わない",
-  todo: `priority:* を付けるか、${LABELS.refine} を付ける`,
 };
 
 const skipped = (why: string): Why => ({
@@ -103,17 +88,9 @@ const skipped = (why: string): Why => ({
 });
 
 /** 合図の無い Issue を、自動で拾わない理由 */
-function unpickedWhys({ labels, autoSkip }: SnapshotIssue, autoRefine: boolean): Why[] {
+function unpickedWhys({ autoSkip }: SnapshotIssue, autoRefine: boolean): Why[] {
   if (!autoRefine) return [AUTO_OFF];
-  const over = overRefineLine(labels).map((label) => ({
-    reason: `${tooHeavy(label)}（${label}）ので、自動で拾わない`,
-    todo: ASK,
-  }));
-  return [
-    ...over,
-    ...(prioritized(labels) ? [] : [NO_PRIORITY]),
-    ...(autoSkip === null ? [] : [skipped(autoSkip)]),
-  ];
+  return autoSkip === null ? [] : [skipped(autoSkip)];
 }
 
 /** 自動に回らない理由の全部（片付ける順） */
@@ -221,7 +198,7 @@ function startWait(issue: Listed, setting: Setting, phase: Phase): Standing {
       ? `同じファイルに触る ${numbers(issue.overlapWith)} が終わるのを待っている`
       : issue.changed === true
         ? "着手を待っている（順番か、前提か、触るファイルの重なり。次の毎時の一覧で分かる）"
-        : "起動の順番を待っている（同時に動かす数か、起動の回数の上限）";
+        : "起動の順番を待っている（同時に動かす数か、起動の回数か、自動で拾う 1 日の数の上限）";
   return { place: "waiting", state, reasons: [reason], todo: null, people: [] };
 }
 

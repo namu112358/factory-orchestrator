@@ -60,9 +60,9 @@ const slotKey = (owner: string, kind: SlotKind, limits: Limits): string =>
   limits.refinePerOwner === undefined ? owner : `${kind}:${owner}`;
 
 const perOwnerOf = (kind: SlotKind, limits: Limits): number =>
-  kind === "refine" && limits.refinePerOwner !== undefined
-    ? limits.refinePerOwner
-    : limits.perOwner;
+  kind === "implement" || limits.refinePerOwner === undefined
+    ? limits.perOwner
+    : limits.refinePerOwner[kind === "refine-scope" ? "scope" : "priority"];
 
 /** 全体は種類を合わせて数える */
 function busy(states: readonly IssueState[], owners: Owners, limits: Limits) {
@@ -78,7 +78,7 @@ function busy(states: readonly IssueState[], owners: Owners, limits: Limits) {
 
 /**
  * 1 人の枠が埋まっても、ほかの人の Issue は選ぶ。直しの待ちが先に枠を取るだけで、枠の数え方は変えない。
- * 種類を分けるときは、実装の枠が埋まっていても、リファインメントの枠が空いていればリファインメントの待ちを選ぶ（逆も同じ）
+ * 種類を分けるときは、ある種類の枠が埋まっていても、ほかの種類の枠が空いていればその待ちを選ぶ。空いた枠はほかの種類に貸さない
  */
 export function selectToStart(
   states: readonly IssueState[],

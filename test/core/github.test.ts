@@ -221,14 +221,25 @@ describe("toTurnEvent（GitHub の出来事 → 番の出来事）", () => {
     });
   });
 
-  it("優先度のラベルを付けて開いた Issue は見直しの合図にする（自動のリファインメント）。優先度が無ければ合図にしない", () => {
+  it("見立てのラベルのある Issue は、開く・ラベルが付くと見直しの合図にする（自動のリファインメント）。見立てが無ければ、付くのを待つ", () => {
     assert.deepEqual(toTurnEvent("issues", issuePayload("opened", undefined, ["priority:p3"]), T), {
       issue: 7,
       event: { type: "touch", at: T },
     });
-    assert.equal(toTurnEvent("issues", issuePayload("opened", undefined, ["risk:minor"]), T), null);
+    for (const [action, label] of [
+      ["opened", undefined],
+      ["labeled", "type:feat"],
+    ] as const) {
+      const event = (labels: string[]) =>
+        toTurnEvent("issues", issuePayload(action, label, labels), T)?.event.type;
+      assert.equal(event(["type:feat"]), undefined, action);
+      assert.equal(event(["type:feat", "risk:minor"]), "touch", action);
+    }
+    // 拾わない種類が付いたら、待たずに見直して止める
+    const epic = issuePayload("labeled", "type:epic", ["type:epic"]);
+    assert.equal(toTurnEvent("issues", epic, T)?.event.type, "touch");
     assert.equal(
-      toTurnEvent("issues", issuePayload("opened", undefined, ["priority:p3", "risk:critical"]), T),
+      toTurnEvent("issues", issuePayload("opened", undefined, ["priority:p3", "type:epic"]), T),
       null,
     );
   });

@@ -36,6 +36,7 @@ CI（`.github/workflows/ci.yml` の `check`）が、PR ごとに同じ 4 つを�
 | `src/director/plan-store.ts`・`plan-views.ts`・`plan-decide.ts`・`plan-host.ts`       | 見直しの部品（台帳の表・読むだけの口・1 回の見直しで決めて書く・口の型）                                                                                  |
 | `src/director/plan-gates.ts`                                                          | このリポジトリの PR に付いた門のチェックを覚える（付くはずの門だけを、欠けたと読む）                                                                      |
 | `src/director/plan-touch.ts`                                                          | 触るファイルの重なりを台帳につなぐ（判定は `core/overlap.ts`）                                                                                            |
+| `src/director/plan-refine.ts`                                                         | リファインメントの 2 つの列と、自動で拾う 1 日の上限（日の区切りは `core/auto-pick.ts`）                                                                  |
 | `src/director/plan-labels.ts`                                                         | 見直しのラベルの書き込みに足すもの（進め方・見立ての確定）と、その控え（判定は `src/flow/core/assessment.ts`）                                            |
 | `src/ingest/ingest.ts`・`src/ingest/forward.ts`                                       | 受け口（`POST /github`・`POST /signal`）と、オーケストレーターへ渡す・受け箱から渡し直す                                                                  |
 | `src/reconcile/reconcile.ts`・`src/reconcile/sweep.ts`・`src/reconcile/deliveries.ts` | 毎時の突き合わせと、書けない状態から戻ったときの追いつき                                                                                                  |
@@ -60,6 +61,7 @@ CI（`.github/workflows/ci.yml` の `check`）が、PR ごとに同じ 4 つを�
 | `src/flow/core/flow.json`                                                             | 流れの定義（ラベル・仕事・終わり方・人待ちの理由・Slack の理由）。コードとの一致は `test/core/flow.test.ts` が確かめる                                    |
 | `sonar-project.properties`                                                            | SonarQube Cloud の解析の範囲（本体とテストの分け方）とカバレッジ（CI の `sonar` のジョブが送る。自動解析は使わない）                                      |
 | `scripts/console-demo.ts`・`scripts/console-demo-data.ts`                             | 見本のデータで動く管理画面（`docs/design/console.md`）                                                                                                    |
+| `scripts/compare-guides.ts`・`scripts/guide-trial/`                                   | 手順書の 2 つの版を、過去の Issue の見本で流して比べる（人が頼んだときだけ流す。`docs/results/compare-guides.md`）                                        |
 | `socket.yml`                                                                          | Socket for GitHub の設定（必須チェックの PR Alerts をダッシュボードで切らせない。どれで落とすかはダッシュボードの Policies）                              |
 | `sgconfig.yml`・`ast-grep/`                                                           | AGENTS.md の決まりを構文木で確かめる規則（`rules/`）と、その見本（`rule-tests/`）                                                                         |
 | `scripts/debt-gate.ts`・`scripts/qlty-smells.ts`・`.qlty/qlty.toml`・`.fallowrc.json` | 変更が持ち込んだ負債だけで落とす検査（Fallow の audit・Qlty の smells。今ある負債は土台との比べで数えない）                                               |

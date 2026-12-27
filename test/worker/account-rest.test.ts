@@ -8,6 +8,7 @@ import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Director } from "../../src/director/director.ts";
+import { initAccountRestTables } from "../../src/dispatch/account-rest-store.ts";
 import { promiseOf } from "../../src/flow/core/promise.ts";
 import { START_DEADLINE_MS } from "../../src/flow/core/rules.ts";
 import type { RestNotice, SlackNotice } from "../../src/slack/core/slack.ts";
@@ -411,6 +412,20 @@ describe("どのアカウントも休みになったら、持ち主に 1 回だ�
     const seen = JSON.stringify([text, box.notices, p1.calls, logs.map((l) => l.mock.calls)]);
     expect(seen).not.toMatch(/mail\.user/iu);
     for (const log of logs) log.mockRestore();
+  });
+
+  it("名前を小文字にそろえる前に書いた休みの行も、起こし直した後は、今の名前の休みとして扱う", async () => {
+    const f = await Factory.create("live");
+    const accounts = await runInDurableObject(f.stub, (_instance: Director, ds) => {
+      const { sql } = ds.storage;
+      sql.exec("INSERT INTO account_rests VALUES ('dev-a', 'Main', 2, 1), ('dev-a', 'sub', 3, 1)");
+      initAccountRestTables(sql);
+      return sql.exec("SELECT account, until FROM account_rests ORDER BY account").toArray();
+    });
+    expect(accounts).toEqual([
+      { account: "main", until: 2 },
+      { account: "sub", until: 3 },
+    ]);
   });
 
   it("account を書かない人は、休みにならないので知らせない", async () => {

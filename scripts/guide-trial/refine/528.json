@@ -1,0 +1,25 @@
+{
+  "issue": 528,
+  "commit": "14bcab7edc9fd91cf9c228295db737d2bc37c997",
+  "title": "docs: 割ったテストの古いファイル名を指す所を直す(queries.test.ts)",
+  "labels": [],
+  "parent": null,
+  "body": "PR #513(#505)で `test/worker/queries.test.ts` を 4 ファイルに割りました。古いファイル名を指す所が残っています(Pullfrog の指摘)。\n\n- `README.md`・`docs/runbooks/shadow.md`・`test/worker/human-waits-queries.test.ts` のコメント。ほかにもあれば合わせて(`git grep -n \"queries.test.ts\"`)。\n- 同じ流れで割られた `test/worker/plan-engine.test.ts`(#504)・`test/core/plan.test.ts`(#506)も、main に入っていれば、古い名前を指す所を合わせて直す。まだなら触らない。\n\n文書とコメントだけを直します。題は `docs: …`。",
+  "comments": [
+    {
+      "login": "pullfrog[bot]",
+      "created_at": "2026-12-18T02:09:42Z",
+      "body": "**Assessment:** `test/worker/queries.test.ts` no longer exists, so the references are stale. Replacing the filename is a docs and comment change only.\n\n**Stale `queries.test.ts` references** (from `git grep`):\n- `README.md:326` lists the old file. The split files are `launch-queries`, `plan-queries`, `shadow-writes-queries`, `phase-durations-queries`, `review-fix-queries`, `human-waits-queries` and `otel-queries`, all `.test.ts` under `test/worker/`. The list should be checked against which of these cover the SQL this paragraph describes.\n- `docs/runbooks/shadow.md:110` describes the `queries/shadow-writes.sql` test, which is now `test/worker/shadow-writes-queries.test.ts`.\n- `test/worker/human-waits-queries.test.ts:8` has the comment \"queries.test.ts とぶつからないよう…\". The reason it gives is gone, so reword it or delete it.\n- `docs/results/cloudflare-factory-poc.md:51`, `:88` and `:139` also name it. These are records of past trials, so a rename would be anachronistic. Recommended: leave them as they are, or add a short \"今は〜に割った\" note. The issue doesn't list this file.\n\n**Other split files:**\n- `test/core/plan.test.ts` no longer exists in `main`, so the #506 split has landed. These references are stale:\n  - `docs/design/director.md:17` says the scenario table is in `test/core/plan.test.ts`. It needs the new file name, and the table's real location needs checking.\n  - `test/core/plan-154.test.ts:3` lists `plan.test.ts` in a comment.\n- `test/worker/plan-engine.test.ts` still exists in `main`, so the #504 split hasn't landed. Per the issue, leave its references alone: `reconcile.test.ts:4`, `director.test.ts:3`, `docs/design/director.md` lines 120, 134 and 174, and `.oxlintrc.json:485`.\n\n**Implementation plan:**\n1. Run `git grep -n \"queries.test.ts\"` and `git grep -n \"plan.test.ts\"` and fix the references above. Leave `docs/results/` as a record.\n2. Point `shadow.md:110` at `shadow-writes-queries.test.ts`.\n3. Update the `README.md:326` list.\n4. Reword the `human-waits-queries.test.ts` comment.\n5. Fix `director.md:17` and the `plan-154.test.ts` comment.\n6. Run `npm run format:check` and `npm run lint`.\n7. Title the PR `docs: …` as the issue asks, and check the `docs` kind and scope rules in `release-please-config.json` and `release-scopes.json`."
+    }
+  ],
+  "expected": {
+    "outcome": "refined",
+    "files": [
+      "README.md",
+      "docs/design/director.md",
+      "docs/runbooks/shadow.md",
+      "test/core/plan-154.test.ts",
+      "test/worker/human-waits-queries.test.ts"
+    ]
+  }
+}

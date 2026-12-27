@@ -8,14 +8,14 @@ import { backoffSeconds, MAX_FIRE_FAILURES } from "../../src/dispatch/core/dispa
 import {
   candidatePorts,
   DEFAULT_LIMITS,
-  DEFAULT_REFINE_LIMIT,
+  DEFAULT_REFINE_LIMITS,
   DEFAULT_PORT,
   fireRetryDelay,
   fireWaitOf,
   fireWaitPort,
   loginOfVarSuffix,
   parseLimits,
-  parseRefineLimit,
+  parseRefineLimits,
   parsePortBook,
   pickPort,
   formatPort,
@@ -439,13 +439,15 @@ describe("parseLimits（枠の設定）", () => {
     assert.equal(bad.problems.length, 2);
   });
 
-  it("リファインメントの枠（WIP_LIMIT_REFINE_PER_OWNER。Issue #204）は、無ければ 3・合わない値は既定", () => {
-    assert.deepEqual(parseRefineLimit(undefined), { limit: DEFAULT_REFINE_LIMIT, problems: [] });
-    assert.equal(DEFAULT_REFINE_LIMIT, 3);
-    assert.deepEqual(parseRefineLimit(" 5 "), { limit: 5, problems: [] });
-    const bad = parseRefineLimit("0");
-    assert.equal(bad.limit, 3);
-    assert.equal(bad.problems.length, 1);
+  it("リファインメントの枠は、列ごとに読む。無ければ優先度 1・自動の範囲 2 で、合わない値はその列だけ既定", () => {
+    assert.deepEqual(DEFAULT_REFINE_LIMITS, { priority: 1, scope: 2 });
+    assert.deepEqual(parseRefineLimits({ priority: undefined, scope: undefined }), {
+      limits: DEFAULT_REFINE_LIMITS,
+      problems: [],
+    });
+    const read = parseRefineLimits({ priority: " 5 ", scope: "0" });
+    assert.deepEqual(read.limits, { priority: 5, scope: 2 });
+    assert.deepEqual(read.problems, ["WIP_LIMIT_REFINE_SCOPE_PER_OWNER が合いません"]);
   });
 });
 
