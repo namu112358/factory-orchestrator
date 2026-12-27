@@ -46,7 +46,7 @@ function github(options: {
     return part === "files" ? [{ filename: file }] : reviews;
   };
   const config = (url: URL): unknown => {
-    const source = configs[url.searchParams.get("ref") ?? ""];
+    const source = configs[url.searchParams.get("ref") ?? "main"];
     return source && { content: Buffer.from(source).toString("base64") };
   };
   const answer = (url: URL): unknown => {
@@ -57,6 +57,7 @@ function github(options: {
       pulls,
       "collaborators/owner/permission": { permission: "admin" },
       "commits/abc/check-runs": { check_runs: [] },
+      "actions/runs": { workflow_runs: [] },
       "commits/abc/statuses": (options.statuses ?? []).map((context) => ({
         context,
         state: "success",
@@ -98,15 +99,18 @@ describe("merge-protections", () => {
   it("自分が前に付けた答えと、長すぎる説明に左右されない", async () => {
     const own = CONFIG.replace("name: 例", `name: ${"長".repeat(200)}`).replace(
       "approved-reviews-by=owner",
-      "check-success=Merge Protection",
+      "check-success=Trunk Merge Protection",
     );
-    const { call, written } = github({ configs: { main: own }, statuses: ["Merge Protection"] });
+    const { call, written } = github({
+      configs: { main: own },
+      statuses: ["Trunk Merge Protection"],
+    });
     assert.notEqual((await checkPull(call, 1, true)).outcome, "met");
     assert.equal(written[0]?.description.length, 140);
   });
 
   it("今の答えと同じなら、書き足さない", async () => {
-    const { call, written } = github({ approved: [1], statuses: ["Merge Protection"] });
+    const { call, written } = github({ approved: [1], statuses: ["Trunk Merge Protection"] });
     assert.equal((await checkPull(call, 1, true)).outcome, "met");
     assert.deepEqual(written, []);
   });
