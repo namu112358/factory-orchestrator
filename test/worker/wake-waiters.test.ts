@@ -289,6 +289,22 @@ describe("触るファイルの重なりが解けたとき", () => {
   });
 });
 
+describe("重なりで止めた待ちがあるところから、重なりの関門を切ったとき", () => {
+  it("次に枠が空いたら、止めていた待ちも並びの順に起動する", async () => {
+    const f = await factory({ WIP_LIMIT_PER_OWNER: "2" });
+    f.github.bodies.set(5331, estimate("src/a.ts"));
+    await implemented(f, 5331);
+    await put(f, [5332], GO);
+    f.github.bodies.set(5333, estimate("src/a.ts"));
+    await put(f, [5333, 5334], GO);
+    expect(await f.planOf(5333)).toMatchObject({ turn: "waiting", overlapWith: [5331] });
+
+    f.extraVars = { ...f.extraVars, PLAN_OVERLAP_GATE: "false" };
+    await put(f, [5332], STOP);
+    expect(fired(f, [5333, 5334])).toEqual([5333]);
+  });
+});
+
 describe("同じファイルを触る待ちが並んでいるとき", () => {
   it("先頭が動き出した後に枠が空いても、重なる待ちは 1 件も見直さず、重ならない待ちが入る", async () => {
     const f = await factory({ WIP_LIMIT_PER_OWNER: "2" });

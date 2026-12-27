@@ -158,3 +158,8 @@ export function holdOverlapped(sql: PlanSql): void {
     .toArray();
   rejudge(sql, waits);
 }
+
+/** 関門を切にした後も、前に止めた待ちが候補と関門の数えから外れたままにならないようにする */
+export function forgetOverlaps(sql: PlanSql): void {
+  sql.exec("UPDATE plan_issues SET overlap_with = NULL WHERE overlap_with IS NOT NULL");
+}
