@@ -1,7 +1,9 @@
 import { type LabelWriteChange, labelWriteOf, parseLabelWriteChange } from "./core/label-write.ts";
 import { isAdmin } from "./core/ports-input.ts";
 import { type ApiAnswer, type PortsEnv, refuse } from "./ports-api.ts";
+import { NO_TRACE, pullfrogTraces } from "./pullfrog.ts";
 import type { Session } from "./session.ts";
+import { RECORDED } from "./tools.ts";
 import { visible } from "./view.ts";
 
 /**
@@ -15,6 +17,7 @@ type Row = {
   settings: string;
   changed_by: string | null;
   changed_at: number | null;
+  recorded: string;
 };
 
 const missingTable = (error: unknown): boolean =>
@@ -24,7 +27,7 @@ const NOT_READY = "D1 のマイグレーションがまだです（docs/runbooks
 
 async function rowsOf(env: PortsEnv, who: Session, account: string): Promise<Row[]> {
   const found = await env.DB.prepare(
-    `SELECT r.repository, r.mode, r.settings, c.changed_by, c.changed_at
+    `SELECT r.repository, r.mode, r.settings, c.changed_by, c.changed_at, ${RECORDED}
      FROM repositories r
      LEFT JOIN label_write_changes c ON c.id =
        (SELECT MAX(id) FROM label_write_changes WHERE repository = r.repository)
@@ -48,14 +51,19 @@ async function ready(run: () => Promise<ApiAnswer>): Promise<ApiAnswer> {
 export const listLabelWrites = (env: PortsEnv, who: Session, account: string): Promise<ApiAnswer> =>
   ready(async () => {
     const rows = await rowsOf(env, who, account);
+    const traces = await pullfrogTraces(
+      env,
+      rows.map((r) => r.recorded),
+    );
     return {
       status: 200,
       body: {
         admin: isAdmin(env.CONSOLE_ADMINS, who.login),
         // 設定の中身は返さない（この切り替えに要らない値が入っている）
-        repositories: rows.map(({ settings, ...shown }) => ({
+        repositories: rows.map(({ settings, recorded, ...shown }) => ({
           ...shown,
           write: labelWriteOf(settings).write,
+          pullfrog: traces.get(recorded) ?? NO_TRACE,
         })),
       },
     };

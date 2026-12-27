@@ -18,6 +18,7 @@ const writes = (over: Record<string, unknown> = {}, admin = true) => ({
       repository: "Acme/app",
       mode: "live",
       write: null,
+      pullfrog: { found: false, labeled_at: null },
       changed_by: null,
       changed_at: null,
       ...over,
@@ -172,6 +173,38 @@ describe("ラベルを付けるかの切り替え", () => {
         [LABELS, { repository: "Acme/app", write: false }],
       ]),
     );
+  });
+
+  it("Pullfrog が入っていれば推奨を出し、付けるときは注意を読ませる。やめれば何も送らない", async () => {
+    const pullfrog = { found: true, labeled_at: 1_800_000_000_000 };
+    const api = labelsApi()
+      .on(`GET ${CLAUDE}`, claude())
+      .on(`GET ${LABELS}`, writes({ pullfrog }))
+      .on(`PUT ${LABELS}`, { changed: true });
+    await openAt("/labels");
+    expect(await screen.findByText("推奨: Pullfrog でラベルを付ける")).toBeTruthy();
+    expect(screen.getByText(/最後に Issue にラベルを付けた/u)).toBeTruthy();
+    await userEvent.click(await button("GitHub に付ける"));
+    const dialog = await screen.findByRole("alertdialog");
+    expect(dialog.textContent).toMatch(/Pullfrog が入っています.*2 つ付く.*Label issues/u);
+    expect(dialog.textContent).toContain("label.enabled false --repo Acme/app");
+    await userEvent.click(within(dialog).getByRole("button", { name: "やめる" }));
+    expect(api.sent).toEqual([]);
+
+    await userEvent.click(await button("GitHub に付ける"));
+    api.on(`GET ${LABELS}`, writes({ pullfrog, write: true }));
+    await userEvent.click(await button("それでも GitHub に付ける"));
+    await waitFor(() => expect(api.sent.at(-1)?.body).toMatchObject({ write: true }));
+    expect(await screen.findByText(/「GitHub に付ける」になっています/u)).toBeTruthy();
+  });
+
+  it("Pullfrog の跡が無ければ、入っていないとは言わず、分からないと出す", async () => {
+    labelsApi().on(`GET ${CLAUDE}`, claude());
+    await openAt("/labels");
+    expect(await screen.findByText(/^Pullfrog: 分かりません/u)).toBeTruthy();
+    expect(screen.queryByText(/推奨/u)).toBeNull();
+    await userEvent.click(await button("GitHub に付ける"));
+    expect((await screen.findByRole("alertdialog")).textContent).toContain("分かりません");
   });
 
   it.each(["遅い", "失敗した"])("切り替えの後の読み直しが%sときも、すぐ戻せる", async (how) => {

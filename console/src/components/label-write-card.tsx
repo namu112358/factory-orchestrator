@@ -1,8 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 
-import { ConfirmDialog } from "@/components/confirm-dialog";
 import { ErrorNote, QueryErrorNote } from "@/components/error-note";
+import { LabelWriteDialog } from "@/components/label-write-dialog";
+import { PullfrogNote } from "@/components/pullfrog-note";
 import { RepositoryHeading } from "@/components/repository-heading";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
@@ -51,6 +52,7 @@ function Repository({ account, repository, canSwitch }: RowProps) {
   return (
     <>
       <RepositoryHeading name={repository.repository} mode={mode} />
+      <PullfrogNote pullfrog={repository.pullfrog} write={write} />
       {canSwitch ? (
         <Switch account={account} repository={repository} />
       ) : (
@@ -113,10 +115,8 @@ function Switch({ account, repository }: Omit<RowProps, "canSwitch">) {
       </ToggleGroup>
       <ErrorNote error={save.error} />
       {asking && (
-        <ConfirmDialog
-          title={`${repository.repository} の Issue にラベルを付けますか？`}
-          description="Claude API が選んだ危険度・手間・優先度のうち、まだ付いていない種類を GitHub に付けます。Pullfrog なども Issue にラベルを付けているなら、先にそちらを切ってください（同じ種類が 2 つ付くことがあります）。"
-          action="付ける"
+        <LabelWriteDialog
+          repository={repository}
           pending={save.isPending}
           onConfirm={() => save.mutate(true)}
           onClose={() => setAsking(false)}

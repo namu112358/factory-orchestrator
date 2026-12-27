@@ -86,7 +86,7 @@ D1 に登録のある人は、環境の値の口（`ROUTINE_FIRE_PORTS_BY_LOGIN`
 2. [Claude Console](https://platform.claude.com/) で、この用途だけの workspace を作り、月の利用の上限を付けてから、その workspace のキーを作ります（漏れても・Issue を大量に作られても、上限で止まる）。既定のモデル（Claude Opus 5.6）は、データを 30 日保持する設定の組織でしか使えません。
 3. 管理する人が、メニューの「ラベル付け」の画面でキーを貼って登録します。
 4. Issue を 1 つ作り、画面の一覧に「記録だけ」と、選んだラベルが出るのを見ます。この段では GitHub には付きません。
-5. 見立てに納得したら、Pullfrog を使っていれば、先に Pullfrog の画面の「Label issues」を切ります。その後、管理する人が、同じ画面でそのリポジトリを「GitHub に付ける」に切り替えます。台帳に無い（環境の値で指す）リポジトリは画面に出ないので、変数 `WORKER_VAR_ISSUE_LABEL_WRITE` を置いて配ります。
+5. 見立てに納得したら、Pullfrog を使っていれば、先に Pullfrog の画面の「Label issues」を切ります（コマンドなら `npx pullfrog@latest config set label.enabled false --repo <owner>/<repo>`。`gh auth login` で入った、書き込める人の GitHub のトークンを使う）。その後、管理する人が、同じ画面でそのリポジトリを「GitHub に付ける」に切り替えます。台帳に無い（環境の値で指す）リポジトリは画面に出ないので、変数 `WORKER_VAR_ISSUE_LABEL_WRITE` を置いて配ります。
 
 付けるのをやめるときは「記録だけ」に戻します。Claude API に送るのもやめるときは、キーを消します。
 
