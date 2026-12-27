@@ -49,7 +49,7 @@ export type Check = { state: CheckState; completedAt: number | null };
 /** GitHub の Issue の `status.category` */
 type StatusCategory = "backlog" | "planned" | "started" | "completed" | "not_planned";
 
-/** 名前は表示のため。比べるのは分類 */
+/** 見直しの記録（plan_shadow）に残すだけで、判定には使わない */
 type IssueStatus = { name: string; category: StatusCategory };
 
 /** `issue_field_values`（名前 → 値）。個人のリポジトリでは空 */

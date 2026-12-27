@@ -1,7 +1,7 @@
 /**
  * 影（DIRECTOR_MODE が live でない）の経路をまとめて確かめる。出来事を受けてから、見直し・送る口・キューの受け手・
  * 人待ちの知らせと再通知・毎時の突き合わせとまとめまで通し、偽の GitHub の書き込み・偽の `/fire`・Slack が 1 回も呼ばれないこと、
- * しようとした書き込み（起動・ラベル・ステータス）が `queries/shadow-writes.sql` で引けることを確かめる。値はすべて作り物。
+ * しようとした書き込み（起動・ラベル・Ready）が `queries/shadow-writes.sql` で引けることを確かめる。値はすべて作り物。
  */
 import {
   createExecutionContext,
