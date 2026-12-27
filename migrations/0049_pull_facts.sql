@@ -1,6 +1,6 @@
--- マージした PR の、だれが通したか・いつ始めたか・何回突き返されたか（docs/design/console.md の「ダッシュボード」）。
+-- マージした PR の、だれが通したか・いつ始めたか・何回突き返されたか（docs/design/records.md の「マージした PR の KPI」）。
 -- 毎時の仕事が GitHub から読んで足す。Webhook の記録が無い、始める前の PR も入る。
--- 配る順: どちらが先でもよい。表が無い間、本体の Worker は記録せず（ログに出すだけ）、管理画面は記録が無いと出す。
+-- 配る順: どちらが先でもよい。表が無い間、本体の Worker は記録せず（ログに出すだけ）。
 CREATE TABLE IF NOT EXISTS pull_facts (
   repository TEXT NOT NULL,
   pr INTEGER NOT NULL,

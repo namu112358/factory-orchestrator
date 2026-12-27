@@ -1,5 +1,5 @@
 /**
- * マージした PR の記録（src/reconcile/pull-facts.ts）。読み分けは test/core/kpi.test.ts が確かめる
+ * マージした PR の記録（src/reconcile/pull-facts.ts）。読み分けは test/core/pull-facts.test.ts が確かめる
  */
 import { env } from "cloudflare:workers";
 import { afterEach, expect, it } from "vitest";

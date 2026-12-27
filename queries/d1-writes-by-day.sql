@@ -89,6 +89,9 @@ counts(doc) AS (
     'session_pulls', (SELECT json_group_object(day, n) FROM (
       SELECT date(at / 1000, 'unixepoch') AS day, COUNT(*) AS n FROM session_pulls, since
       WHERE at >= since.t GROUP BY day)),
+    'session_works', (SELECT json_group_object(day, n) FROM (
+      SELECT date(at / 1000, 'unixepoch') AS day, COUNT(*) AS n FROM session_works, since
+      WHERE at >= since.t GROUP BY day)),
     'issue_label_runs', (SELECT json_group_object(day, n) FROM (
       SELECT date(updated_at / 1000, 'unixepoch') AS day, COUNT(*) AS n FROM issue_label_runs, since
       WHERE updated_at >= since.t GROUP BY day)),
