@@ -276,7 +276,7 @@ describe("displayEnvName（ログに出す名前）", () => {
 describe("入・切の名前", () => {
   it("入・切の印は変数にだけ付く", () => {
     const flags = ENV_NAMES.filter((r) => r.flag === true);
-    assert.ok(flags.some((r) => r.name === "PLAN_WRITE_STATUS"));
+    assert.ok(flags.some((r) => r.name === "PLAN_AUTO_REFINE"));
     for (const r of flags) assert.equal(r.kind, "var", r.name);
   });
 });

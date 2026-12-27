@@ -79,7 +79,6 @@ type TurnMarks = {
   waitingSince: number;
   labelsKey: string | null;
   labelsSeq: number | null;
-  statusKey: string | null;
   readyKey: string | null;
   adding: StatusLabel[];
 };
@@ -135,12 +134,9 @@ function planDetail(plan: ReviewPlan | null) {
       actions: null,
       nextAt: null,
       run: null,
-      statusAct: undefined,
-      statusDiffers: null,
     };
   }
   const { p, gate, extra } = plan;
-  const statusAct = p.actions.find((a) => a.type === "status");
   return {
     phase: p.phase,
     wait: p.wait,
@@ -148,8 +144,6 @@ function planDetail(plan: ReviewPlan | null) {
     actions: JSON.stringify([...p.actions, ...extra]),
     nextAt: p.nextAt,
     run: lastRun(gate.next),
-    statusAct,
-    statusDiffers: statusAct ? 1 : 0,
   };
 }
 
@@ -176,13 +170,9 @@ export class PlanDecide {
     return this.host.sql;
   }
 
-  /** plan の動きのうち、送り先のあるものを送る。ready・status は、書いた印を返す */
-  private sendActions(
-    p: Plan,
-    c: SendContext,
-  ): { readyKey: string | null; statusKey: string | null } {
+  /** plan の動きのうち、送り先のあるものを送る。ready は、書いた印を返す */
+  private sendActions(p: Plan, c: SendContext): string | null {
     const { issue, head, owner, send } = c;
-    let statusKey: string | null = null;
     let readyKey: string | null = null;
     for (const a of p.actions) {
       if (!sends(a)) continue;
@@ -205,12 +195,6 @@ export class PlanDecide {
           send({ type: "update-branch", issue, pr: a.pr, sha: a.sha, empty: pushesEmpty(a) });
           break;
         }
-        case "status": {
-          if (!this.engine.settings().writeStatus) break;
-          statusKey = a.name;
-          if (head.status_key !== statusKey) send({ type: "status", issue, name: a.name });
-          break;
-        }
         case "end-run": {
           this.endRun(a, c);
           break;
@@ -221,7 +205,7 @@ export class PlanDecide {
         }
       }
     }
-    return { readyKey, statusKey };
+    return readyKey;
   }
 
   private endRun(a: Extract<PlanAction, { type: "end-run" }>, c: SendContext): void {
@@ -268,7 +252,7 @@ export class PlanDecide {
     const handed = noteHanded(this.sql, head, observed.labels, pending);
     const change = labelChange(p, { pending, assess, handed }, observed.labels);
     const c: SendContext = { issue, head, ledger, owner, now, send };
-    const { readyKey, statusKey } = this.sendActions(p, c);
+    const readyKey = this.sendActions(p, c);
     const labels = this.sendLabels(c, change);
     dropSettled(this.sql, head, p.phase, assess);
     reopenAssessment(this.sql, head, fire?.job, observed.labels);
@@ -279,7 +263,7 @@ export class PlanDecide {
     const turn: Turn = fire ? "ai" : gateState(p, next).turn;
     const passed = p.phase === "approve-wait";
     const d: Decided = { issue, head, now, reason, p, next, fire, turn, passed };
-    this.recordTurn(d, { waitingSince, ...labels, statusKey, readyKey, adding: change.adding });
+    this.recordTurn(d, { waitingSince, ...labels, readyKey, adding: change.adding });
     noteTouch(this.sql, (w) => this.engine.signal(w, "overlap", true, now), {
       issue,
       head,
@@ -441,7 +425,7 @@ export class PlanDecide {
     this.sql.exec(
       `UPDATE plan_issues SET phase = ?, wait = ?, job = ?, next_at = ?, reviewed_at = ?, turn = ?,
          waiting_since = ?, passed = ?, phase_since = CASE WHEN phase = ? THEN phase_since ELSE ? END,
-         labels_key = ?, labels_seq = ?, status_key = ?, ready_key = ?, mode_add = ?, queue_rank = ?,
+         labels_key = ?, labels_seq = ?, ready_key = ?, mode_add = ?, queue_rank = ?,
          blocked_by = ?, excluded = ?, auto_skip = ?, linked_hold = ?, refine_lane = ?
        WHERE issue = ?`,
       p.phase,
@@ -456,7 +440,6 @@ export class PlanDecide {
       now,
       marks.labelsKey,
       marks.labelsSeq,
-      marks.statusKey,
       marks.readyKey,
       encodeAdding(marks.adding),
       p.rank,
@@ -547,9 +530,6 @@ export class PlanDecide {
       run: d.run,
       statusName: status?.name ?? null,
       statusCategory: status?.category ?? null,
-      wantCategory:
-        d.statusAct?.type === "status" ? d.statusAct.category : (status?.category ?? null),
-      statusDiffers: d.statusDiffers,
       readMs: meta.timing.readMs,
       totalMs: this.host.now() - meta.timing.started,
     };

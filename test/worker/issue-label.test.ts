@@ -5,9 +5,8 @@ import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { handleIssueLabelBatch } from "../../src/dispatch/issue-label.ts";
-import { publicPortKey, sealClaudeKey } from "../../src/dispatch/port-crypto.ts";
 import { clearRecords, Factory } from "./support/factory.ts";
-import { newKey } from "./support/stored-port.ts";
+import { newKey, storeClaudeKeys } from "./support/stored-port.ts";
 
 const REPO = "Acme/app";
 const API_KEY = "sk-ant-test-not-a-real-key-QX77";
@@ -21,7 +20,7 @@ type Call = { url: string; method: string; headers: Headers; body: any };
 type World = {
   /** Issue を読むたびの、付いているラベル（最後のものを使い続ける） */
   labels?: string[][];
-  claude?: () => Response;
+  claude?: (call: Call) => Response;
   /** ラベルを付ける呼び出しの答え（順に） */
   writes?: number[];
   issue?: Record<string, unknown>;
@@ -52,7 +51,8 @@ function world(w: World = {}) {
   const reads = [...(w.labels ?? [[]])];
   const writes = [...(w.writes ?? [])];
   const answer = (call: Call): Response => {
-    if (call.url.startsWith("https://api.anthropic.com/")) return (w.claude ?? answered)();
+    if (call.url.startsWith("https://api.anthropic.com/"))
+      return (w.claude ?? (() => answered()))(call);
     if (call.method === "POST") return Response.json([], { status: writes.shift() ?? 200 });
     const labels = (reads.length > 1 ? reads.shift() : reads[0]) ?? [];
     return Response.json({
@@ -84,6 +84,7 @@ function world(w: World = {}) {
 }
 
 let privateJwk = "";
+let publicJwk = "";
 
 const LIVE = { DIRECTOR_MODE: "live", ISSUE_LABEL_WRITE: "true" };
 
@@ -127,19 +128,13 @@ beforeEach(async () => {
   vi.spyOn(console, "error").mockImplementation(() => undefined);
   await clearRecords();
   const key = await newKey();
-  privateJwk = key.privateJwk;
-  const sealed = await sealClaudeKey((await publicPortKey(key.publicJwk))!, "acme", API_KEY);
-  await env.DB.prepare(
-    `INSERT OR REPLACE INTO claude_api_keys (account, key_id, wrapped_key, iv, ciphertext, key_tail,
-       updated_at, updated_by) VALUES ('acme', ?, ?, ?, ?, 'QX77', 0, 'boss')`,
-  )
-    .bind(sealed.keyId, sealed.wrappedKey, sealed.iv, sealed.ciphertext)
-    .run();
+  ({ privateJwk, publicJwk } = key);
+  await storeClaudeKeys(publicJwk, "acme", API_KEY);
 });
 
 afterEach(async () => {
   vi.restoreAllMocks();
-  await env.DB.exec("DELETE FROM claude_api_keys");
+  await env.DB.exec("DELETE FROM claude_keys");
 });
 
 describe("Issue のラベル付け", () => {
@@ -363,5 +358,100 @@ describe("受け口", () => {
     expect((await f.webhook({ event: "issues", payload })).status).toBe(200);
     await f.webhook({ event: "issues", payload: { ...payload, action: "edited" } });
     expect(f.labelRequests).toEqual([{ kind: "issue-label", issue: 7 }]);
+  });
+});
+
+const SECOND = "sk-ant-test-not-a-real-key-ZW88";
+const HOUR = 60 * 60 * 1000;
+
+const states = async () =>
+  (
+    await env.DB.prepare(
+      "SELECT key_tail, failure, failed_status, rest_until, used_at FROM claude_keys ORDER BY rank, id",
+    ).all()
+  ).results;
+
+describe("Claude API のキーを順に使う", () => {
+  const keyIn = (headers: Headers) => (headers.get("authorization") ?? "").slice("Bearer ".length);
+  /** キーごとの答え。無いキーは通る */
+  const byKey = (answers: Record<string, () => Response>) =>
+    world({ claude: ({ headers }) => (answers[keyIn(headers)] ?? answered)() });
+  const used = (w: ReturnType<typeof world>) => w.asked().map((c) => keyIn(c.headers));
+  const spent = (): Response =>
+    Response.json(
+      {
+        type: "error",
+        error: {
+          type: "rate_limit_error",
+          message: "x",
+          details: { error_code: "enforced_spend_limit_reached" },
+        },
+      },
+      { status: 429 },
+    );
+
+  beforeEach(() => storeClaudeKeys(publicJwk, "acme", SECOND));
+
+  it("1 番めが通れば、2 番めは使わない", async () => {
+    const w = byKey({});
+    await run(w);
+    expect(used(w)).toEqual([API_KEY]);
+    expect(await row()).toMatchObject({ result: "written", key_tail: "QX77" });
+    expect(await states()).toMatchObject([
+      { failure: null, used_at: NOW },
+      { failure: null, used_at: null },
+    ]);
+  });
+
+  it.each([
+    ["無効", failed(401), "bad-key", HOUR],
+    ["残高不足", failed(402), "billing", HOUR],
+    ["組織の上限", spent, "spend-limit", HOUR],
+    ["回数の上限", failed(429, { "retry-after": "90" }), "rate-limited", 90_000],
+    ["ほかの断り", failed(400), "refused", HOUR],
+  ])(
+    "1 番めが%sなら 2 番めで 1 回だけ付け、理由と休ませる間を残す",
+    async (_, answer, failure, rest) => {
+      const w = byKey({ [API_KEY]: answer });
+      expect(await run(w)).toEqual(DONE);
+      expect(used(w)).toEqual([API_KEY, SECOND]);
+      expect(w.added()).toEqual([LABELS]);
+      expect(await row()).toMatchObject({ result: "written", key_tail: "ZW88" });
+      expect(await states()).toMatchObject([
+        { key_tail: "QX77", failure, rest_until: NOW + rest },
+        { key_tail: "ZW88", failure: null, used_at: NOW },
+      ]);
+    },
+  );
+
+  it("休ませている間は 2 番めから使い、明ければ 1 番めに戻る", async () => {
+    await run(byKey({ [API_KEY]: failed(402) }));
+    const resting = byKey({});
+    await run(resting, LIVE, { issue: 8 });
+    expect(used(resting)).toEqual([SECOND]);
+    const back = byKey({});
+    await run(back, LIVE, { issue: 9, now: NOW + HOUR });
+    expect(used(back)).toEqual([API_KEY]);
+    expect((await states())[0]).toMatchObject({ failure: null, rest_until: null });
+  });
+
+  it("サーバーの誤りでは次のキーに回さず、受け直す", async () => {
+    const w = byKey({ [API_KEY]: failed(529) });
+    expect((await run(w)).acked).toBe(false);
+    expect(used(w)).toEqual([API_KEY]);
+    expect(await states()).toMatchObject([{ failure: null }, { failure: null }]);
+  });
+
+  it("どれも同じ 400 なら問いの誤りと読み、キーを休ませない", async () => {
+    const w = byKey({ [API_KEY]: failed(400), [SECOND]: failed(400) });
+    expect(await run(w)).toEqual(DONE);
+    expect(await row()).toMatchObject({ result: "rejected", key_tail: null });
+    expect(await states()).toMatchObject([{ failure: null }, { failure: null }]);
+  });
+
+  it("どれも使えなくても、待てば通るものがあれば受け直す", async () => {
+    const w = byKey({ [API_KEY]: failed(401), [SECOND]: failed(429, { "retry-after": "90" }) });
+    expect(await run(w)).toEqual({ acked: false, retried: 90 });
+    expect(w.added()).toEqual([]);
   });
 });

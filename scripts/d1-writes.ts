@@ -16,7 +16,6 @@
  */
 import { byCodeUnit } from "../src/flow/core/order.ts";
 import { readArgs } from "./args.ts";
-import { rowsOfWranglerJson } from "./dashboard.ts";
 
 /** D1 の無料枠の 1 日の書き込みの上限（行） */
 export const DAILY_WRITE_LIMIT = 100_000;
@@ -567,6 +566,21 @@ export const parseRowsArg = (arg: string): [string, number] => {
   const m = /^([^=]+)=(\d+)$/u.exec(arg);
   if (!m || !TABLE_NAME.test(m[1]!)) throw new Error(`--rows は 表=行数 の形: ${arg}`);
   return [m[1]!.toLowerCase(), count(Number(m[2]), m[1]!)];
+};
+
+/** `wrangler d1 execute --json` の出力から行を取り出す（文ごとの結果をつなぐ） */
+const rowsOfWranglerJson = (stdout: string): Record<string, unknown>[] => {
+  const start = stdout.indexOf("[");
+  if (start === -1) throw new Error("wrangler の出力に JSON が無い");
+  const parsed: unknown = JSON.parse(stdout.slice(start));
+  if (!Array.isArray(parsed)) throw new Error("wrangler の出力が配列でない");
+  const rows: Record<string, unknown>[] = [];
+  for (const result of parsed) {
+    const r = (result as { results?: unknown } | null)?.results;
+    if (!Array.isArray(r)) throw new Error("wrangler の出力に results が無い");
+    rows.push(...(r as Record<string, unknown>[]));
+  }
+  return rows;
 };
 
 /** `npx wrangler d1 execute … --json` の出力（name と n の行）を読む */

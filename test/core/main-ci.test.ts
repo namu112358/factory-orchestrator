@@ -228,6 +228,6 @@ describe("キューに積む頼み（isMainCiRequest）", () => {
         body: "b",
       }),
     );
-    assert.ok(!isMainCiRequest({ kind: "status", issue: 3, name: "Todo" }));
+    assert.ok(!isMainCiRequest({ kind: "comment", issue: 3 }));
   });
 });

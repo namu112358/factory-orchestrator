@@ -8,7 +8,6 @@ import { excludedStart } from "../../src/director/core/next-work.ts";
 import { gateState, plan, planAll } from "../../src/director/core/plan.ts";
 import { FLOW } from "../../src/flow/core/flow.ts";
 import { LABELS } from "../../src/flow/core/labels.ts";
-import { renderBoard } from "../../src/telemetry/core/board.ts";
 import {
   FAIL,
   GO,
@@ -118,31 +117,5 @@ describe("合図があっても、実装しない種類には起動しない", (
       [other],
     );
     assert.equal(plans.find((p) => p.issue === ISSUE)?.excluded, true);
-  });
-
-  it("盤面は、止めた理由（実装しない種類）を出す", () => {
-    const html = renderBoard(
-      {
-        rows: [
-          {
-            issue: ISSUE,
-            phase: "implement-wait",
-            wait: null,
-            job: null,
-            run: null,
-            turn: "human",
-            slot: null,
-            owner: null,
-            nextAt: null,
-            reviewedAt: null,
-            excluded: true,
-          },
-        ],
-        reads: { calls: 0, limit: 1200 },
-        limits: { perOwner: 3, refinePerOwner: { priority: 3, scope: 3 }, total: null },
-      },
-      NOW,
-    );
-    assert.match(html, /実装の待ち（実装しない種類）/u);
   });
 });

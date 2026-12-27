@@ -85,7 +85,7 @@ describe("scopeFor（台帳のリポジトリの環境変数）", () => {
     );
     const body = { issue: 1, run: 1, job: "implement" };
     await scoped?.FIRE_QUEUE.sendBatch([{ body }]);
-    await scoped?.GITHUB_SYNC_QUEUE.sendBatch([{ body: { kind: "status", issue: 2, name: "x" } }]);
+    await scoped?.GITHUB_SYNC_QUEUE.sendBatch([{ body: { kind: "comment", issue: 2 } }]);
     await scoped?.SLACK_QUEUE.send({ kind: "digest", id: "d" });
     await scoped?.ISSUE_LABEL_QUEUE.send({ kind: "issue-label", issue: 3 });
     expect(sent.map((s) => repositoryOfMessage(s.body))).toEqual([

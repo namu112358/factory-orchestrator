@@ -1,6 +1,6 @@
 import type { Phase } from "./types.ts";
 
-/** 人に見せる、状態の名前（盤面と管理画面） */
+/** 人に見せる、状態の名前（管理画面） */
 export const PHASE_NAME: Readonly<Record<Phase, string>> = {
   "refine-wait": "リファインメントの待ち",
   refining: "リファインメント中",

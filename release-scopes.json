@@ -44,14 +44,8 @@
       "scope": "telemetry",
       "heading": "観測",
       "emoji": "📈",
-      "description": "Axiom・/state・/health・盤面・ダッシュボード・実行時カバレッジ",
-      "paths": [
-        "src/telemetry/**",
-        "scripts/dashboard.ts",
-        "scripts/collect-dashboard.ts",
-        "scripts/instrument-coverage.ts",
-        "scripts/bundled-packages.ts"
-      ]
+      "description": "Axiom・/state・/health・実行時カバレッジ",
+      "paths": ["src/telemetry/**", "scripts/instrument-coverage.ts", "scripts/bundled-packages.ts"]
     },
     {
       "scope": "d1",

@@ -101,6 +101,8 @@ const labelRunSchema = v.object({
   /** そのうち、GitHub に付けたもの */
   added: v.string(),
   model: v.nullable(v.string()),
+  /** 答えたキーの末尾 */
+  key_tail: v.nullable(v.string()),
   input_tokens: v.number(),
   output_tokens: v.number(),
   http_status: v.nullable(v.number()),
@@ -119,23 +121,34 @@ const opinionSchema = v.object({
   opinion: v.string(),
   adopted: v.string(),
   model: v.nullable(v.string()),
+  key_tail: v.nullable(v.string()),
   http_status: v.nullable(v.number()),
   updated_at: v.number(),
 });
 export type LabelOpinion = v.InferOutput<typeof opinionSchema>;
 
+const claudeKeySchema = v.object({
+  id: v.number(),
+  key_tail: v.string(),
+  updated_at: v.number(),
+  updated_by: v.string(),
+  current: v.boolean(),
+  used_at: v.nullable(v.number()),
+  /** 使えなかった理由。次に使えたら null に戻る */
+  failure: v.nullable(v.string()),
+  failed_status: v.nullable(v.number()),
+  failed_at: v.nullable(v.number()),
+  /** この時刻まで、ほかのキーを先に使う */
+  rest_until: v.nullable(v.number()),
+});
+export type ClaudeKey = v.InferOutput<typeof claudeKeySchema>;
+
 const claudeSchema = v.object({
   admin: v.boolean(),
   /** 本体の Worker が、キーに封をする公開鍵を置いたか */
   ready: v.boolean(),
-  key: v.nullable(
-    v.object({
-      key_tail: v.string(),
-      updated_at: v.number(),
-      updated_by: v.string(),
-      current: v.boolean(),
-    }),
-  ),
+  /** 使う順 */
+  keys: v.array(claudeKeySchema),
   runs: v.array(labelRunSchema),
   opinions: v.array(opinionSchema),
 });
@@ -224,6 +237,20 @@ const labelInstructionsSchema = v.object({
   ),
 });
 
+const labelTrialSchema = v.object({
+  models: v.array(v.string()),
+  answers: v.array(
+    v.object({
+      issue: v.number(),
+      title: v.string(),
+      current: v.string(),
+      /** models の順。取れなければ null */
+      chosen: v.array(v.nullable(v.string())),
+    }),
+  ),
+});
+export type LabelTrial = v.InferOutput<typeof labelTrialSchema>;
+
 const standingSchema = v.object({
   issue: v.number(),
   title: v.string(),
@@ -288,7 +315,7 @@ export class AccessExpired extends Unreachable {
 
 export const isUnreachable = (error: Error | null): boolean => error instanceof Unreachable;
 
-type Send = { method: "PUT" | "DELETE"; body: unknown };
+type Send = { method: "PUT" | "POST" | "DELETE"; body: unknown };
 
 async function request(path: string, send?: Send): Promise<unknown> {
   // Access の期限が切れると、別のドメインへの転送が返る。追うと通信の失敗と区別できなくなる。この API は転送を返さない
@@ -402,8 +429,11 @@ export const saveMode = (account: string, body: ModeRequest): Promise<unknown> =
 export const saveClaudeKey = (account: string, key: string): Promise<unknown> =>
   request(accountPath(account, "claude"), { method: "PUT", body: { key } });
 
-export const removeClaudeKey = (account: string): Promise<unknown> =>
-  request(accountPath(account, "claude"), { method: "DELETE", body: {} });
+export const putClaudeKeyFirst = (account: string, id: number): Promise<unknown> =>
+  request(accountPath(account, "claude"), { method: "PUT", body: { first: id } });
+
+export const removeClaudeKey = (account: string, id: number): Promise<unknown> =>
+  request(accountPath(account, "claude"), { method: "DELETE", body: { id } });
 
 export const saveLabelWrite = (
   account: string,
@@ -442,6 +472,14 @@ export const saveLabelInstructions = (
   account: string,
   body: InstructionsRequest,
 ): Promise<unknown> => request(accountPath(account, "instructions"), { method: "PUT", body });
+
+type TrialRequest = { repository: string; instructions: string; models: readonly string[] };
+
+export const tryLabels = async (account: string, body: TrialRequest): Promise<LabelTrial> =>
+  v.parse(
+    labelTrialSchema,
+    await request(accountPath(account, "trials"), { method: "POST", body }),
+  );
 
 export type AppRequest = { account: string; personal: boolean; confirmed: boolean };
 

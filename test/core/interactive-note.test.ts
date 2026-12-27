@@ -19,7 +19,7 @@ describe("interactiveNote（refined-interactive の決まった文。Issue #332�
     assert.equal(isCommentRequest(ok), true);
     assert.equal(isCommentRequest({ ...ok, body: "" }), false);
     assert.equal(isCommentRequest({ ...ok, run: 0 }), false);
-    assert.equal(isCommentRequest({ ...ok, kind: "status" }), false);
+    assert.equal(isCommentRequest({ ...ok, kind: "ready" }), false);
     assert.equal(isCommentRequest({ ...ok, body: "x".repeat(MAX_NOTE_LENGTH + 1) }), false);
   });
 });

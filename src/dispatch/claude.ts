@@ -1,5 +1,7 @@
 import Anthropic, { APIError } from "@anthropic-ai/sdk";
 
+import type { ClaudeError } from "./core/claude-keys.ts";
+
 /**
  * Claude API の口。送り先は固定で、環境の値でも画面からでも変えられない（登録したキーを、よそへ送らせない）。
  * やり直しは呼ぶ側（キュー）が数えるので、SDK にはさせない。SDK のログは、要求の中身を出しうるので切る
@@ -27,8 +29,14 @@ export function claudeStatus(error: unknown): number | null {
 }
 
 /** 答えの Retry-After（秒）。無い・数でなければ null */
-export function claudeRetryAfter(error: unknown): number | null {
+function claudeRetryAfter(error: unknown): number | null {
   if (!(error instanceof APIError)) return null;
   const seconds = Number(error.headers?.get("retry-after") ?? Number.NaN);
   return Number.isFinite(seconds) && seconds > 0 ? seconds : null;
 }
+
+export const claudeErrorOf = (error: unknown): ClaudeError => ({
+  status: claudeStatus(error),
+  code: error instanceof APIError ? error.errorCode : null,
+  retryAfter: claudeRetryAfter(error),
+});

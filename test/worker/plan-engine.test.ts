@@ -150,8 +150,8 @@ describe("plan の流れ（端から端まで）", () => {
       await poke(f, 9003);
       await f.settle();
     }
-    expect(f.fire.calls.length).toBe(before.fires);
-    expect(f.github.writes.length).toBe(before.writes);
+    expect(f.fire.calls).toHaveLength(before.fires);
+    expect(f.github.writes).toHaveLength(before.writes);
     expect(await count("SELECT COUNT(*) AS n FROM director_actions WHERE issue = 9003")).toBe(
       before.actions,
     );
@@ -380,7 +380,7 @@ describe("壊す試験を plan で流す", () => {
     const writes = f.github.writes.length;
     await f.webhook(issueLabel(9202, "next:implement", f.now - HOUR));
     await f.settle();
-    expect(f.github.writes.length).toBe(writes);
+    expect(f.github.writes).toHaveLength(writes);
     expect(f.fire.fired).toBe(1);
   });
 

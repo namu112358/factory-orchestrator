@@ -21,6 +21,8 @@ import {
   DEMO_TEAM,
   demoOutside,
   demoRows,
+  demoTrial,
+  DEMO_WORKER,
   type Row,
 } from "./console-demo-data.ts";
 
@@ -100,6 +102,21 @@ async function pass(
   response.end(Buffer.from(await answer.arrayBuffer()));
 }
 
+/** Worker の fetch の相手。本体の Worker への頼みだけは、D1 に作り物の結果を置いて答える */
+function fetchOf(server: Harness, accessKey: object): typeof fetch {
+  const outside = demoOutside(accessKey);
+  return async (input, init) => {
+    const asked = new Request(input, init);
+    if (asked.url.startsWith(`${DEMO_WORKER}/`)) {
+      const { DB: db } = (await server.getWorker().getEnv()) as { DB: Database };
+      await fill(db, [demoTrial()]);
+      return Response.json({ finished: true });
+    }
+    const sent = `${asked.headers.get("authorization") ?? ""} ${await asked.text()}`;
+    return outside(new URL(asked.url), sent);
+  };
+}
+
 export type Demo = { url: string; close: () => Promise<void> };
 
 /** Worker の fetch はこのプロセスの fetch を通るので、閉じるまで差し替える */
@@ -131,12 +148,7 @@ export async function startDemo({ port = 0 }: { port?: number } = {}): Promise<D
   };
   try {
     await server.listen();
-    const outside = demoOutside(gate.publicKey);
-    globalThis.fetch = async (input, init) => {
-      const asked = new Request(input, init);
-      const sent = `${asked.headers.get("authorization") ?? ""} ${await asked.text()}`;
-      return outside(new URL(asked.url), sent);
-    };
+    globalThis.fetch = fetchOf(server, gate.publicKey);
     const worker = server.getWorker();
     await worker.applyD1Migrations("DB");
     const { DB: db } = (await worker.getEnv()) as { DB: Database };

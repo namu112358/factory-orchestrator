@@ -23,7 +23,7 @@ describe("missingLabels", () => {
 describe("ラベルを作る頼み", () => {
   it("作った頼みを見分け、ほかの依頼とは混ぜない", () => {
     assert.equal(isLabelSetupRequest(labelSetupRequest("owner/two")), true);
-    assert.equal(isLabelSetupRequest({ kind: "status", issue: 1, name: "x" }), false);
+    assert.equal(isLabelSetupRequest({ kind: "comment", issue: 1 }), false);
     assert.equal(isLabelSetupRequest({ kind: "label-setup" }), false);
   });
 });

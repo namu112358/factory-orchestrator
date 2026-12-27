@@ -1,7 +1,7 @@
 /**
  * 影（DIRECTOR_MODE が live でない）の経路をまとめて確かめる。出来事を受けてから、見直し・送る口・キューの受け手・
  * 人待ちの知らせと再通知・毎時の突き合わせとまとめまで通し、偽の GitHub の書き込み・偽の `/fire`・Slack が 1 回も呼ばれないこと、
- * しようとした書き込み（起動・ラベル・ステータス）が `queries/shadow-writes.sql` で引けることを確かめる。値はすべて作り物。
+ * しようとした書き込み（起動・ラベル・Ready）が `queries/shadow-writes.sql` で引けることを確かめる。値はすべて作り物。
  */
 import {
   createExecutionContext,
@@ -14,12 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import shadowWrites from "../../queries/shadow-writes.sql?raw";
 import type { Director } from "../../src/director/director.ts";
-import type {
-  FireRequest,
-  LabelSync,
-  ReadyRequest,
-  StatusRequest,
-} from "../../src/dispatch/core/dispatch.ts";
+import type { FireRequest, LabelSync, ReadyRequest } from "../../src/dispatch/core/dispatch.ts";
 import { FIRE_QUEUE_NAME, GITHUB_SYNC_QUEUE_NAME } from "../../src/dispatch/dispatch.ts";
 import { handleFireBatch } from "../../src/dispatch/fire.ts";
 import { handleGithubSyncBatch } from "../../src/dispatch/github-sync.ts";
@@ -83,12 +78,11 @@ async function deliver(
 }
 
 /**
- * 影の試験の台。ステータスを書く設定（PLAN_WRITE_STATUS）と Slack の設定を置き、DM の知らせを送る口（notify）を数える。
+ * 影の試験の台。Slack の設定を置き、DM の知らせを送る口（notify）を数える。
  * live なら書き込み・起動・送信が起きる設定にしておき、影がそれを止めることを確かめる
  */
 async function shadowFactory() {
   const f = await Factory.create("shadow");
-  f.extraVars = { PLAN_WRITE_STATUS: "true" };
   const box = { notified: 0 };
   await runInDurableObject(f.stub, (instance: Director) => {
     (instance as unknown as Patchable).notify = () =>
@@ -131,7 +125,7 @@ describe("影の経路（Issue #286）", () => {
     expect(f.fireQueue, "起動の依頼を出さない").toEqual([]);
     expect(f.syncQueue, "ラベルの写しを出さない").toEqual([]);
     expect(f.readyQueue, "Ready の頼みを出さない").toEqual([]);
-    expect(f.statusQueue, "ステータスの頼みを出さない").toEqual([]);
+    expect(f.statusQueue, "ほかの写しの頼みを出さない").toEqual([]);
     expect(box.notified, "DM の知らせを渡さない").toBe(0);
 
     // キューの受け手: live の間に積まれて遅れて届いた頼みでも、影なら外へ出さずに受け取る
@@ -145,18 +139,17 @@ describe("影の経路（Issue #286）", () => {
       owner: "someone",
       review: true,
     };
-    const status: StatusRequest = { kind: "status", issue: 3002, name: "In review" };
     const fireOut = counter();
     const fired = await deliver(FIRE_QUEUE_NAME, [fire], (b) =>
       handleFireBatch(b, f.workerEnv(), { fetch: fireOut.fetch, director: f.stub }),
     );
     expect(fired.retryMessages).toEqual([]);
     const githubOut = counter();
-    const synced = await deliver(GITHUB_SYNC_QUEUE_NAME, [sync, ready, status], (b) =>
+    const synced = await deliver(GITHUB_SYNC_QUEUE_NAME, [sync, ready], (b) =>
       handleGithubSyncBatch(b, f.workerEnv(), { fetch: githubOut.fetch, director: f.stub }),
     );
     expect(synced.retryMessages).toEqual([]);
-    expect(synced.explicitAcks, "みな受け取って終える").toHaveLength(3);
+    expect(synced.explicitAcks, "みな受け取って終える").toHaveLength(2);
     expect(fireOut.calls, "/fire を呼ばない").toEqual([]);
     expect(githubOut.calls, "GitHub を呼ばない").toEqual([]);
 
@@ -211,7 +204,7 @@ describe("影の経路（Issue #286）", () => {
     ).toEqual([{ result: "skipped", detail: "not-live" }]);
   });
 
-  it("影のときにしようとした起動・ラベル・ステータスの書き込みが、queries/shadow-writes.sql で Issue・時刻・種類・中身として引ける", async () => {
+  it("影のときにしようとした起動・ラベル・Ready の書き込みが、queries/shadow-writes.sql で Issue・時刻・種類・中身として引ける", async () => {
     const { f } = await shadowFactory();
     const t0 = f.now;
     await runShadowFlow(f);
@@ -228,9 +221,7 @@ describe("影の経路（Issue #286）", () => {
       label_remove: string | null;
       pr: number | null;
       sha: string | null;
-      status_name: string | null;
       reason: string;
-      source: string;
     };
     const found = (await env.DB.prepare(shadowWrites).all<Row>()).results;
 
@@ -246,7 +237,6 @@ describe("影の経路（Issue #286）", () => {
       expect.objectContaining({
         job: "implement",
         run: 1,
-        source: "director_actions",
         reason: expect.stringMatching(/^plan:/u),
       }),
     ]);
@@ -260,16 +250,7 @@ describe("影の経路（Issue #286）", () => {
     expect(labels3001).toContainEqual({ add: ["state:working"], remove: [] });
     expect(labels3001.some((l) => l.add.includes("state:needs-help"))).toBe(true);
 
-    const statuses3001 = of(3001, "status");
-    expect(statuses3001.length).toBeGreaterThan(0);
-    expect(statuses3001.every((r) => r.source === "plan_shadow" && r.status_name !== null)).toBe(
-      true,
-    );
-    expect(statuses3001.map((r) => r.status_name)).toContain("In progress");
-
-    expect(of(3002, "ready")).toEqual([
-      expect.objectContaining({ pr: 102, sha: SHA(3002), source: "director_actions" }),
-    ]);
+    expect(of(3002, "ready")).toEqual([expect.objectContaining({ pr: 102, sha: SHA(3002) })]);
 
     expect(found.map((r) => r.at)).toEqual(found.map((r) => r.at).sort((a, b) => a - b));
   });

@@ -2,12 +2,13 @@ import { byCodeUnit } from "../flow/core/order.ts";
 import { verifyAccess } from "./access.ts";
 import { APP_STATE_COOKIE, finishApp, listCreated, startApp } from "./app-api.ts";
 import { clientOf, listApps } from "./app-store.ts";
-import { registerClaudeKey, removeClaudeKey, showClaudeKey } from "./claude-key-api.ts";
+import { changeClaudeKeys, removeClaudeKey, showClaudeKey } from "./claude-key-api.ts";
 import { accessConfig } from "./core/access.ts";
 import { readAppClients } from "./core/app-clients.ts";
 import { accountName } from "./core/manifest.ts";
 import { authorizeUrl, type LoginEnv, type Person, whoIs } from "./github-login.ts";
 import { changeLabelInstructions, listLabelInstructions } from "./label-instructions-api.ts";
+import { tryLabels } from "./label-trial-api.ts";
 import { changeLabelSetting, listLabelWrites } from "./label-write-api.ts";
 import { changeLimit, listLimits } from "./limits-api.ts";
 import { changeMergeMode, listMergeModes } from "./merge-mode-api.ts";
@@ -237,8 +238,8 @@ const RESOURCES: Record<string, Handlers> = {
     list: (env, at) => showClaudeKey(env, at.who, at.account),
     write: (request, env, at, given) =>
       request.method === "PUT"
-        ? registerClaudeKey(env, at.who, at.account, given)
-        : removeClaudeKey(env, at.who, at.account),
+        ? changeClaudeKeys(env, at.who, at.account, given)
+        : removeClaudeKey(env, at.who, at.account, given.body),
     methods: ["PUT", "DELETE"],
   },
   limits: {
@@ -255,6 +256,11 @@ const RESOURCES: Record<string, Handlers> = {
     list: (env, at) => listLabelInstructions(env, at.who, at.account),
     write: (_request, env, at, given) => changeLabelInstructions(env, at.who, at.account, given),
     methods: ["PUT"],
+  },
+  trials: {
+    list: () => Promise.resolve({ status: 405, body: { error: "使えないメソッドです" } }),
+    write: (_request, env, at, given) => tryLabels(env, at.who, at.account, given),
+    methods: ["POST"],
   },
   labels: {
     list: (env, at) => listLabelWrites(env, at.who, at.account),
