@@ -44,13 +44,15 @@ let asked: Asked[] = [];
 let written: string[] = [];
 let workerCalls: { url: string; body: string }[] = [];
 let mode = "live";
+let githubStatus = 200;
 let privateJwk = "";
 
 async function outside(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   const request = new Request(input, init);
   if (request.method !== "GET" && !request.url.startsWith("https://api.anthropic.com/"))
     written.push(request.url);
-  if (!request.url.startsWith("https://api.anthropic.com/")) return Response.json(issues);
+  if (!request.url.startsWith("https://api.anthropic.com/"))
+    return Response.json(issues, { status: githubStatus });
   const body = await request.json<Asked>();
   asked.push(body);
   if (body.messages[0]?.content.includes("題 9")) return Response.json({}, { status: 500 });
@@ -135,6 +137,7 @@ beforeEach(async () => {
   written = [];
   workerCalls = [];
   mode = "live";
+  githubStatus = 200;
 });
 afterEach(async () => {
   vi.restoreAllMocks();
@@ -184,6 +187,7 @@ describe("過去の Issue で試す", () => {
     ["止めている", () => (mode = "paused"), /止めている/u],
     ["キーが無い", () => (privateJwk = ""), /キーがありません/u],
     ["そろった Issue が無い", () => (issues = []), /そろった Issue/u],
+    ["GitHub から読めない", () => (githubStatus = 403), /GitHub から/u],
   ])("%sなら、Claude API を呼ばず、理由を返す", async (_, given, reason) => {
     given();
     const { status, body } = await attempt("code-admin", {});
@@ -239,6 +243,41 @@ describe("POST /trial", () => {
     expect([first.status, await first.json()]).toEqual([200, { finished: true }]);
     expect((await knock(id)).status).toBe(404);
     expect(asked).toHaveLength(1);
+  });
+
+  it("同時に送るのは 6 件までで、期限を過ぎたら残りを待たずに、取れた分を返す", async () => {
+    await place();
+    await env.DB.prepare("UPDATE label_trials SET models = ?").bind(`${SONNET},${OPUS}`).run();
+    issues = [20, 19, 18, 17, 16].map((n) => issue(n, LABELED));
+    let now = NOW;
+    let [open, most] = [0, 0];
+    const slow: typeof fetch = async (input, init) => {
+      if (!new Request(input, init).url.startsWith("https://api.anthropic.com/"))
+        return outside(input, init);
+      open += 1;
+      most = Math.max(most, open);
+      await scheduler.wait(20);
+      open -= 1;
+      if (asked.length < 6) {
+        now = NOW + 74_950;
+        return outside(input, init);
+      }
+      return new Promise((_, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(new Error("期限")));
+      });
+    };
+    const request = new Request("https://worker.example/trial", {
+      method: "POST",
+      body: JSON.stringify({ id }),
+    });
+    await handleLabelTrial(request, workerEnv(), { fetch: slow, now: () => now });
+    expect(most).toBe(6);
+    const [row] = await rows();
+    const answers = JSON.parse(String(row?.["answers"])) as { chosen: (string | null)[] }[];
+    const chosen = answers.flatMap((answer) => answer.chosen);
+    expect(chosen).toHaveLength(10);
+    expect(chosen.slice(0, 6)).toEqual([0, 1, 2].flatMap(() => [list(LIGHT), list(HEAVY)]));
+    expect(chosen.slice(6)).toEqual([null, null, null, null]);
   });
 
   it("知らない ID・形の違う ID・ほかのリポジトリの頼み・1 分を過ぎた頼みは受けない", async () => {

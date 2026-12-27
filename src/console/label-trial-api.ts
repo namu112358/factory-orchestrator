@@ -19,7 +19,7 @@ import { originOf } from "./worker-url.ts";
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** 1 回で、最大 5 件 × モデルの数だけ Claude API を呼ぶ */
 const DAILY_LIMIT = 20;
-/** 本体の Worker が Claude API を待つ 60 秒に、前後の分を足す */
+/** 本体の Worker が Claude API を待つ 75 秒に、前後の分を足す */
 const TIMEOUT_MS = 90_000;
 
 type Target = { repository: string; url: string | null };
