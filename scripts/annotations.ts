@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+
 /**
  * GitHub Actions の注釈（`::error file=…::…`）。落ちた場所を、ログを開かなくても PR で読めるようにする。
  * 手元で流すときは、画面が読みにくくなるだけなので出さない。
@@ -19,7 +21,8 @@ const escapeProperty = (text: string): string =>
 
 export const annotationOf = ({ title, message, path, line }: Annotation): string => {
   const place = path === undefined ? [] : [`file=${escapeProperty(path)}`, `line=${line ?? 1}`];
-  return `::error ${[...place, `title=${escapeProperty(title)}`].join(",")}::${escapeData(message)}`;
+  const properties = [...place, `title=${escapeProperty(title)}`].join(",");
+  return `::error ${properties}::${escapeData(message)}`;
 };
 
 export const annotate = (annotations: readonly Annotation[]): void => {
@@ -36,7 +39,13 @@ const recordsIn = (value: unknown): Record<string, unknown>[] =>
   Array.isArray(value) ? value.filter(isRecord) : [];
 
 /** 場所を 1 つに決めない指摘（重複の写し・循環の辺・依存を読む側）が、場所の一覧を持つ欄 */
-const PLACES = ["instances", "edges", "imported_from", "used_in"];
+const PLACES = ["instances", "edges", "imported_from", "used_in", "locations"];
+
+/** ファイルの名前だけを並べる指摘（再エクスポートの循環）と、場所を自分で持つ指摘 */
+const filesOf = (found: Record<string, unknown>): Record<string, unknown>[] =>
+  Array.isArray(found.files) && found.files.length > 0
+    ? found.files.map((path: unknown) => ({ path }))
+    : [found];
 
 const NAMES = ["package_name", "binary_name", "export_name", "member_name", "name"];
 
@@ -47,8 +56,8 @@ const annotationsAt = (
   found: Record<string, unknown>,
 ): Annotation[] => {
   const listed = PLACES.flatMap((key) => recordsIn(found[key]));
-  return (listed.length === 0 ? [found] : listed).map((at) => {
-    const path = textOf(at.path) || textOf(at.file);
+  return (listed.length === 0 ? filesOf(found) : listed).map((at) => {
+    const path = textOf(at.path) || textOf(at.file) || textOf(found.path);
     return {
       title,
       message,
@@ -97,4 +106,13 @@ export const fallowAnnotations = (json: unknown): Annotation[] => {
       .flatMap((found) => fallowFinding("duplication", found)),
     ...gateAnnotations(report.gate_outcomes),
   ];
+};
+
+/** `fallow audit --json-file` のファイルから出す。場所を出せないだけで、落ちたことは変わらないので、読めなくても投げない */
+export const annotateFallowReport = (file: string): void => {
+  try {
+    annotate(fallowAnnotations(JSON.parse(readFileSync(file, "utf8"))));
+  } catch (error) {
+    console.error(`Fallow の結果のファイルを読めない: ${String(error)}`);
+  }
 };

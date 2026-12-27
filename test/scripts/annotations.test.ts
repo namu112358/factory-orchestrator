@@ -1,7 +1,14 @@
 import assert from "node:assert/strict";
-import { describe, it } from "node:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, it, mock } from "node:test";
 
-import { annotationOf, fallowAnnotations } from "../../scripts/annotations.ts";
+import {
+  annotateFallowReport,
+  annotationOf,
+  fallowAnnotations,
+} from "../../scripts/annotations.ts";
 
 describe("GitHub Actions の注釈", () => {
   it("場所と題を付け、区切りの字を逃がす", () => {
@@ -102,6 +109,31 @@ describe("Fallow の結果の注釈", () => {
     ]);
   });
 
+  it("場所の欄の名前が違っても、ファイルの名前だけでも、場所を出す", () => {
+    const json = {
+      dead_code: {
+        duplicate_exports: [
+          { introduced: true, export_name: "x", locations: [{ path: "src/a.ts", line: 4 }] },
+        ],
+        // 場所の欄に、行だけがある
+        duplicate_export_aliases: [
+          { introduced: true, path: "src/d.ts", line: 1, locations: [{ line: 5 }, { line: 6 }] },
+        ],
+        re_export_cycles: [{ introduced: true, files: ["src/b.ts", "src/c.ts"] }],
+      },
+    };
+    assert.deepEqual(
+      fallowAnnotations(json).map(({ path, line }) => [path, line]),
+      [
+        ["src/a.ts", 4],
+        ["src/d.ts", 5],
+        ["src/d.ts", 6],
+        ["src/b.ts", 1],
+        ["src/c.ts", 1],
+      ],
+    );
+  });
+
   it("指摘が無くても、落とす門が落ちたら名前を出す", () => {
     const fail = { status: "fail", enforced: true };
     const json = {
@@ -123,5 +155,49 @@ describe("Fallow の結果の注釈", () => {
   it("読めない形なら空", () => {
     assert.deepEqual(fallowAnnotations(null), []);
     assert.deepEqual(fallowAnnotations({ dead_code: [] }), []);
+  });
+});
+
+describe("Fallow の結果のファイル", () => {
+  const before = process.env.GITHUB_ACTIONS;
+  let dir = "";
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "annotations-"));
+  });
+  afterEach(() => {
+    mock.restoreAll();
+    rmSync(dir, { recursive: true, force: true });
+    if (before === undefined) delete process.env.GITHUB_ACTIONS;
+    else process.env.GITHUB_ACTIONS = before;
+  });
+
+  const printed = (text: string, actions: string): { out: unknown[]; err: unknown[] } => {
+    process.env.GITHUB_ACTIONS = actions;
+    const file = join(dir, "report.json");
+    writeFileSync(file, text);
+    const out = mock.method(console, "log", () => {});
+    const err = mock.method(console, "error", () => {});
+    annotateFallowReport(file);
+    return {
+      out: out.mock.calls.flatMap((call) => call.arguments),
+      err: err.mock.calls.flatMap((call) => call.arguments),
+    };
+  };
+  const report = JSON.stringify({
+    dead_code: { unused_files: [{ path: "src/a.ts", introduced: true }] },
+  });
+
+  it("GitHub Actions の中でだけ、注釈を出す", () => {
+    assert.deepEqual(printed(report, "true").out, [
+      "::error file=src/a.ts,line=1,title=Fallow%3A unused_files::unused_files",
+    ]);
+    mock.restoreAll();
+    assert.deepEqual(printed(report, "").out, []);
+  });
+
+  it("読めないファイルでは投げず、読めないことを出す", () => {
+    const { out, err } = printed("{", "true");
+    assert.deepEqual(out, []);
+    assert.match(String(err[0]), /読めない/u);
   });
 });

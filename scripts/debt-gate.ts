@@ -11,11 +11,11 @@
  * ブランチの upstream に比べると、push の後は自分の前の commit が土台になり、PR の差分の全部を見なくなるので使わない。
  */
 import { spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
-import { annotate, fallowAnnotations } from "./annotations.ts";
+import { annotate, annotateFallowReport } from "./annotations.ts";
 import { addedSmells, changesOf, measureSmells, type Change, type Smell } from "./qlty-smells.ts";
 
 const ROOT = resolve(import.meta.dirname, "..");
@@ -114,25 +114,16 @@ const fallowGate = (base: string): boolean => {
       stdio: "inherit",
     });
     if (result.error !== undefined) throw result.error;
-    if (result.status !== 0) annotateFallow(report);
+    if (result.status !== 0) annotateFallowReport(report);
     return result.status === 0;
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 };
 
-/** 場所を出せないだけで、落ちたことは変わらないので、読めなくても投げない */
-const annotateFallow = (report: string): void => {
-  try {
-    annotate(fallowAnnotations(JSON.parse(readFileSync(report, "utf8"))));
-  } catch (error) {
-    console.error(`Fallow の結果のファイルを読めない: ${String(error)}`);
-  }
-};
-
 const GATES = { fallow: fallowGate, qlty: qltyGate };
 
-const gatesOf = (name: string | undefined): ((base: string) => boolean)[] => {
+export const gatesOf = (name: string | undefined): ((base: string) => boolean)[] => {
   if (name === undefined) return Object.values(GATES);
   if (name === "fallow" || name === "qlty") return [GATES[name]];
   throw new Error(`知らない検査: ${name}（fallow か qlty）`);
