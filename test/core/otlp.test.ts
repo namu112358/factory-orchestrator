@@ -404,6 +404,34 @@ describe("parseMetrics（OTLP の metrics を残す形に直す）", () => {
   });
 });
 
+describe("作業フォルダのリポジトリ（vcs.*）", () => {
+  const vcs = (owner: string, name: string, provider = "github") => [
+    str("vcs.owner.name", owner),
+    str("vcs.repository.name", name),
+    str("vcs.provider.name", provider),
+  ];
+  const originOf = (attributes: unknown[], resource?: unknown[]) =>
+    eventsOf(logs([record("tool_result", attributes)], resource), T)[0].origin;
+
+  it("記録の属性から owner/name を読む。無ければ resource の属性から読む", () => {
+    assert.equal(originOf(vcs("owner", "repo.js")), "owner/repo.js");
+    assert.equal(originOf([], vcs("owner", "repo")), "owner/repo");
+    assert.equal(originOf([]), null);
+  });
+
+  it("GitHub でないもの・片方しか無いもの・名前の形でないものは読まない", () => {
+    assert.equal(originOf(vcs("owner", "repo", "gitlab")), null);
+    assert.equal(originOf(vcs("owner", "repo").slice(1)), null);
+    assert.equal(originOf(vcs("group/sub", "repo")), null);
+    assert.equal(originOf(vcs("owner", "")), null);
+  });
+
+  it("値は残す属性に入らない", () => {
+    const [event] = eventsOf(logs([record("tool_result", vcs("owner", "private-name"))]), T);
+    assert.ok(!JSON.stringify({ ...event, origin: null }).includes("private-name"));
+  });
+});
+
 describe("fingerprint", () => {
   it("時刻の無い記録・点は、受けた時刻が違っても同じ", () => {
     const [a] = eventsOf(logs([{ body: { stringValue: "claude_code.x" } }]), T);
@@ -829,6 +857,7 @@ describe("parseMetrics の dataPoints", () => {
             sessionId: "s1",
             issue: 7,
             round: null,
+            origin: null,
             attributes: {},
             attributeKeys: [],
           },
