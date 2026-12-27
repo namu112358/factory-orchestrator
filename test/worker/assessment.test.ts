@@ -4,6 +4,7 @@
 import { runInDurableObject } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { interactiveNote } from "../../src/flow/core/interactive-note.ts";
 import { byCodeUnit } from "../../src/flow/core/order.ts";
 import { queueRank } from "../../src/flow/core/triage.ts";
 import { clearRecords, Factory, PLAN_COALESCE_MS } from "./support/factory.ts";
@@ -179,5 +180,61 @@ describe("リファインメントの見立ての確定（Issue #611）", () => 
     await f.settle();
     expect(labelsOf(f, 61105)).toEqual(["risk:minor", "state:needs-answer"]);
     expect(await ledgerOf(f, 61105)).toEqual({ assessed_at: null, assess_labels: null });
+  });
+});
+
+describe("見立てが自動の範囲の外の整え（Issue #614）", () => {
+  it("見立てが自動の範囲の外なら、refined でも人に渡してコメントを書く。人が next:implement を付けて next:human を外せば従う", async () => {
+    const f = await Factory.create("live");
+    const token = await claimRefine(f, 61401, 1, []);
+    const heavy = { ...SEEN, risk: "risk:severe" };
+    expect(await f.done(61401, 1, "refined", token, heavy)).toBe(200);
+    await f.settle();
+    expect(labelsOf(f, 61401)).toEqual(
+      ["next:human", ...Object.values(heavy)].toSorted(byCodeUnit),
+    );
+    expect(f.github.comments.get(61401)).toEqual([interactiveNote(1)]);
+    expect(await f.planOf(61401)).toMatchObject({ phase: "human-driven" });
+
+    f.github.removeLabel(61401, "next:human");
+    f.github.addLabel(61401, "next:implement");
+    await poke(f, 61401);
+    await f.settle();
+    expect(await f.claim(61401, 2, "session-61401-2")).toMatchObject({
+      claimed: true,
+      job: "implement",
+    });
+  });
+
+  it("範囲の外でも、priority:p0 が付いていれば実装に進む", async () => {
+    const f = await Factory.create("live");
+    const token = await claimRefine(f, 61402, 1, ["priority:p0"]);
+    expect(await f.done(61402, 1, "refined", token, { ...SEEN, risk: "risk:severe" })).toBe(200);
+    await f.settle();
+    expect(labelsOf(f, 61402)).toEqual(expect.arrayContaining(["next:implement", "risk:severe"]));
+    expect(await f.claim(61402, 2, "session-61402-2")).toMatchObject({ job: "implement" });
+  });
+
+  it("確定が範囲の外なら、後の整えの回が軽い見立てを返しても人に渡す", async () => {
+    const f = await Factory.create("live");
+    f.extraVars = { PLAN_AUTO_REFINE: "true" };
+    const heavy = { ...SEEN, effort: "effort:high" };
+    const token = await claimRefine(f, 61403, 1, []);
+    expect(await f.done(61403, 1, "refined-interactive", token, heavy)).toBe(200);
+    await f.settle();
+    f.github.closed.add(61403);
+    await poke(f, 61403);
+    await f.settle();
+    f.github.closed.delete(61403);
+    await label(f, 61403, Object.values(heavy));
+    await f.settle();
+    const again = await f.claim(61403, 2, "session-61403-2");
+    expect(again).toMatchObject({ claimed: true, job: "refine" });
+    await f.settle();
+    expect(await f.done(61403, 2, "refined", again.token as string, SEEN)).toBe(200);
+    await f.settle();
+    expect(labelsOf(f, 61403)).toEqual(
+      ["next:human", ...Object.values(heavy)].toSorted(byCodeUnit),
+    );
   });
 });
