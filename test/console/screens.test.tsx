@@ -523,7 +523,9 @@ describe("リポジトリ", () => {
     expect(screen.getByText(/結果なし/u)).toBeTruthy();
     expect(screen.getByRole("heading", { name: "見ていないリポジトリの起動先" })).toBeTruthy();
   });
+});
 
+describe("起動先の登録と削除", () => {
   it("起動先を登録する。送った後は閉じ、断られたら理由を出して開いたままにする", async () => {
     const api = adminApi().on(`PUT ${PORTS}`, { error: "許していない URL です" }, 400);
     await openAt("/");
@@ -547,6 +549,28 @@ describe("リポジトリ", () => {
       url: "https://fire.example/x",
       token: "test-token-1",
     });
+  });
+
+  it("Claude のアカウントに、メールアドレスを入れられる。形の合わない値は、その場で伝えて送らない", async () => {
+    const api = adminApi().on(`PUT ${PORTS}`, { ok: true });
+    await openAt("/");
+    await userEvent.click(await screen.findByRole("button", { name: "起動先を登録" }));
+    await userEvent.type(screen.getByLabelText("起動の URL"), "https://fire.example/x");
+    await userEvent.type(screen.getByLabelText("トークン"), "test-token-1");
+    const label = screen.getByLabelText("Claude のアカウント（任意）");
+    await userEvent.type(label, "me@example");
+    // 打っている途中の、まだ正しくないメールアドレスには出さない
+    expect(screen.getByRole("alert").textContent).toBe("");
+    await userEvent.tab();
+    expect(screen.getByRole("alert").textContent).toMatch(/メールアドレスか/u);
+    await userEvent.click(screen.getByRole("button", { name: "登録する" }));
+    expect(api.sent).toEqual([]);
+
+    await userEvent.type(label, ".com");
+    expect(screen.getByRole("alert").textContent).toBe("");
+    await userEvent.click(screen.getByRole("button", { name: "登録する" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(api.sent.at(-1)?.body).toMatchObject({ label: "me@example.com" });
   });
 
   it("起動先は、確かめてから消す", async () => {
@@ -599,7 +623,7 @@ describe("切り替えの記録と GitHub App", () => {
     expect(
       (await screen.findByRole("link", { name: "このアカウントでログイン" })).getAttribute("href"),
     ).toBe("/auth/login?account=acme");
-    await userEvent.type(screen.getByLabelText("アカウントの名前"), "newacct");
+    await userEvent.type(screen.getByLabelText("GitHub のアカウントの名前"), "newacct");
     await userEvent.click(screen.getByRole("checkbox", { name: "個人のアカウント" }));
     await userEvent.click(screen.getByRole("button", { name: "GitHub App を作る" }));
     expect(await screen.findByText("もう App があります")).toBeTruthy();

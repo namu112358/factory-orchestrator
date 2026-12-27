@@ -57,7 +57,9 @@ export function PortRow({ account, port }: Readonly<{ account: string; port: Por
       <div className="flex items-start gap-3">
         <div className="grid min-w-0 flex-1 gap-1">
           <div className="flex flex-wrap items-center gap-1.5">
-            <span className="mr-1 font-medium">{port.label === "" ? port.login : port.label}</span>
+            <span className="mr-1 font-medium wrap-anywhere">
+              {port.label === "" ? port.login : port.label}
+            </span>
             <Badge variant="outline">{kind}</Badge>
             <Badge variant="outline">{port.slot + 1} 番め</Badge>
           </div>
