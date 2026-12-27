@@ -88,6 +88,21 @@ const healthy = () => hours(-24, 0).map((h) => reconciled(h, "ok"));
 const at = (hour: number) => DEPLOYED + hour * HOUR;
 
 describe("配った後の見張り", () => {
+  it("別の Worker が受け持つリポジトリの失敗は、数えない", async () => {
+    const registered = [REPO, "their/app"].map((repository) =>
+      env.DB.prepare(
+        "INSERT INTO repositories (repository, mode, settings, updated_at) VALUES (?, 'live', '{}', 0)",
+      ).bind(repository),
+    );
+    const failures = hours(1, 4).map((h) => reconciled(h, "failed", "their/app"));
+    await env.DB.batch([...registered, ...healthy(), ...failures]);
+    const t = setup();
+    await watchDeploy(t.env, at(4), (repository) => Promise.resolve(repository === "their/app"));
+    expect(t.sent).toEqual([]);
+    await watchDeploy(t.env, at(4));
+    expect(t.sent, "受け持つなら知らせる").toHaveLength(1);
+  });
+
   it("突き合わせが 3 時間続けて落ちたら 1 度だけ知らせ、次の版では新しく見張る", async () => {
     await env.DB.batch([...healthy(), ...hours(1, 5).map((h) => reconciled(h, "failed"))]);
     const v2 = setup();

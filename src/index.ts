@@ -234,6 +234,7 @@ export default withCoverage({
       console.error("管理画面に渡す公開鍵と様子を置けませんでした", error);
       reportCaughtError(error, "scheduled");
     });
+    const skip = otherAccountCheck(env);
     await eachWatched(
       env,
       (scoped) => runHourly(scoped, controller.scheduledTime, rowids),
@@ -241,10 +242,10 @@ export default withCoverage({
         console.error("毎時の仕事が落ちました", repository, error);
         reportCaughtError(error, "scheduled");
       },
-      otherAccountCheck(env),
+      skip,
     );
     // この回の突き合わせの記録も比べるので、最後に見る
-    await watchDeploy(env, Date.now()).catch((error: unknown) => {
+    await watchDeploy(env, Date.now(), skip).catch((error: unknown) => {
       console.error("配った後の見張りができませんでした", error);
       reportCaughtError(error, "scheduled");
     });

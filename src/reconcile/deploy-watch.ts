@@ -1,6 +1,6 @@
 import { isShadow } from "../director/contract.ts";
 import { repositoryOf } from "../repository/repository.ts";
-import { watchedScopes } from "../repository/scope.ts";
+import { type SkipRepository, watchedScopes } from "../repository/scope.ts";
 import { type DeployNotice, deployNoticeId } from "../slack/core/deploy-notice.ts";
 import { digestChannel } from "../slack/core/slack.ts";
 import {
@@ -129,9 +129,14 @@ async function saveWatch(db: D1Database, worker: string, watch: DeployWatch): Pr
 
 /**
  * 配った後の見張り（docs/design/worker.md）。毎時の仕事の終わりに 1 回呼ぶ。配布はどのリポジトリにも効くので、
- * リポジトリごとではなく、見ている全部をまとめて比べ、知らせも 1 通にする
+ * リポジトリごとではなく、見ている全部をまとめて比べ、知らせも 1 通にする。
+ * D1 を共有する別の Worker の失敗を、この配布のせいにしないよう、skip（毎時の仕事と同じ判定）のリポジトリは数えない
  */
-export async function watchDeploy(env: WatchEnv, now: number): Promise<void> {
+export async function watchDeploy(
+  env: WatchEnv,
+  now: number,
+  skip?: SkipRepository,
+): Promise<void> {
   const worker = env.WORKER_PUBLIC_URL;
   const { id, timestamp } = env.CF_VERSION_METADATA;
   const current = { version: id, createdAt: Date.parse(timestamp) };
@@ -139,7 +144,7 @@ export async function watchDeploy(env: WatchEnv, now: number): Promise<void> {
   await saveWatch(env.DB, worker, watch);
   if (!isWatching(watch, now)) return;
 
-  const scopes = await watchedScopes(env);
+  const scopes = await watchedScopes(env, skip);
   const tallies = await readTallies(env.DB, scopes.map(repositoryOf), watch.deployedAt, now);
   const worsened = worsenedChecks(tallies, watch, now);
   // 送れる設定のリポジトリが無ければ、どれか 1 つに渡す（受け手が、送らなかった理由を slack_notices に残す）

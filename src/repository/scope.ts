@@ -94,37 +94,45 @@ export async function scopeOfPrefix<E extends ScopeEnv & Queues>(
   return found.unavailable ? "unavailable" : "unknown";
 }
 
+export type SkipRepository = (repository: string) => Promise<boolean>;
+const skipNone: SkipRepository = () => Promise.resolve(false);
+
 /**
  * 対象のリポジトリごとの環境変数（毎時の仕事を、リポジトリごとに回すのに使う）。環境変数のリポジトリも台帳の行も無ければ、
  * 渡した env だけ（リポジトリの名前を置いていない配りも、今までどおり 1 回は回す）。台帳を読めなければ、環境変数のリポジトリだけ。
- * 台帳の行で止めたリポジトリ（paused）は入れない。行の無い環境変数のリポジトリは、止め札でも今までどおり入れる
+ * 台帳の行で止めたリポジトリ（paused）は入れない。行の無い環境変数のリポジトリは、止め札でも今までどおり入れる。
+ * skip: 別の Worker が受け持つリポジトリか（src/github/other-account.ts）。環境変数のリポジトリには聞かない
  */
-export async function watchedScopes<E extends ScopeEnv & Queues>(env: E): Promise<Scoped<E>[]> {
+export async function watchedScopes<E extends ScopeEnv & Queues>(
+  env: E,
+  skip: SkipRepository = skipNone,
+): Promise<Scoped<E>[]> {
   const { repositories } = await watchedRepositoriesOf(env);
   if (repositories.length === 0) return [env];
-  return repositories
+  const scopes: Scoped<E>[] = repositories
     .filter((watched) => watched.source === "env" || watched.mode !== "paused")
     .map((watched) =>
       watched.source === "env"
         ? env
         : withTaggedQueues(repositoryEnv(env, watched), watched.repository),
     );
+  const kept: Scoped<E>[] = [];
+  for (const scoped of scopes) {
+    const own = (scoped.directorName ?? OWN_DIRECTOR) === OWN_DIRECTOR;
+    if (own || !(await skip(scoped.GITHUB_REPOSITORY ?? ""))) kept.push(scoped);
+  }
+  return kept;
 }
 
-/**
- * リポジトリごとに順に回す。1 つのリポジトリで落ちても、ほかのリポジトリは続ける。
- * skip: 別の Worker が受け持つリポジトリか（src/github/other-account.ts）。環境変数のリポジトリには聞かない
- */
+/** リポジトリごとに順に回す。1 つのリポジトリで落ちても、ほかのリポジトリは続ける（skip は watchedScopes と同じ） */
 export async function eachWatched<E extends ScopeEnv & Queues>(
   env: E,
   run: (scoped: Scoped<E>) => Promise<void>,
   failed: (repository: string, error: unknown) => void,
-  skip: (repository: string) => Promise<boolean> = () => Promise.resolve(false),
+  skip: SkipRepository = skipNone,
 ): Promise<void> {
-  for (const scoped of await watchedScopes(env)) {
-    const own = (scoped.directorName ?? OWN_DIRECTOR) === OWN_DIRECTOR;
+  for (const scoped of await watchedScopes(env, skip)) {
     try {
-      if (!own && (await skip(scoped.GITHUB_REPOSITORY ?? ""))) continue;
       await run(scoped);
     } catch (error) {
       failed(scoped.GITHUB_REPOSITORY ?? "", error);
