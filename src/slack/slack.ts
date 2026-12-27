@@ -431,6 +431,51 @@ function handlePlain(
 }
 
 /**
+ * D1・オーケストレーターに届かない。受け直しの上限なら、キューが黙って捨てる前に、何を捨てたかをログに残して受け取る
+ * （D1 に書けないので、記録はログだけになる。配るときはマイグレーションを先に当てる）
+ */
+function retryOrGiveUp(message: Message<unknown>, notice: SlackNotice, error: unknown): void {
+  if (message.attempts >= SLACK_MAX_ATTEMPTS) {
+    console.error(
+      "知らせをあきらめました（D1・オーケストレーターに届かない）",
+      JSON.stringify({
+        kind: notice.kind,
+        id: notice.id,
+        issue: notice.kind === "dm" ? notice.issue : null,
+        count: notice.kind === "digest" ? notice.count : null,
+      }),
+      error,
+    );
+    message.ack();
+    return;
+  }
+  console.error("知らせを処理できませんでした", message.id, error);
+  message.retry({ delaySeconds: DEFAULT_RETRY_AFTER_SECONDS });
+}
+
+/** 失敗を投げない（1 通の失敗で、同じ batch の後ろの知らせを止めない） */
+async function handleMessage(
+  message: Message<unknown>,
+  env: SlackEnv,
+  d: SlackDeps,
+  director: NoticeDirector,
+): Promise<void> {
+  const notice = message.body;
+  if (!isSlackNotice(notice)) {
+    console.error("知らせの形が合いません", message.id);
+    message.ack();
+    return;
+  }
+  try {
+    await (notice.kind === "dm"
+      ? handleDm(message, notice, env, d, director)
+      : handlePlain(message, notice, env, d));
+  } catch (error) {
+    retryOrGiveUp(message, notice, error);
+  }
+}
+
+/**
  * Slack に書けなくても、番の移り・起動・ラベルの写しには関わらない（別のキュー。オーケストレーターは知らせを渡すだけ）。
  * D1 に書けない（印を取れない）ときは、後で受け直す。
  */
@@ -441,38 +486,7 @@ export async function handleSlackBatch(
 ): Promise<void> {
   const d = { ...defaultDeps(), ...deps };
   const director = deps.director ?? directorOf(env);
-  for (const message of batch.messages) {
-    const notice = message.body;
-    if (!isSlackNotice(notice)) {
-      console.error("知らせの形が合いません", message.id);
-      message.ack();
-      continue;
-    }
-    try {
-      await (notice.kind === "dm"
-        ? handleDm(message, notice, env, d, director)
-        : handlePlain(message, notice, env, d));
-    } catch (error) {
-      // D1・オーケストレーターに届かない。受け直しの上限なら、キューが黙って捨てる前に、何を捨てたかをログに残して受け取る
-      // （D1 に書けないので、記録はログだけになる。配るときはマイグレーションを先に当てる）
-      if (message.attempts >= SLACK_MAX_ATTEMPTS) {
-        console.error(
-          "知らせをあきらめました（D1・オーケストレーターに届かない）",
-          JSON.stringify({
-            kind: notice.kind,
-            id: notice.id,
-            issue: notice.kind === "dm" ? notice.issue : null,
-            count: notice.kind === "digest" ? notice.count : null,
-          }),
-          error,
-        );
-        message.ack();
-        continue;
-      }
-      console.error("知らせを処理できませんでした", message.id, error);
-      message.retry({ delaySeconds: DEFAULT_RETRY_AFTER_SECONDS });
-    }
-  }
+  for (const message of batch.messages) await handleMessage(message, env, d, director);
 }
 
 /** テストで、別の名前のオーケストレーターに差し替える */
