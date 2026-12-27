@@ -113,7 +113,7 @@ async function rowsOf(env: StoredEnv, account: string): Promise<Row[]> {
 
 /** 鍵が無い・鍵を替えた後の前の鍵の行・壊れた行は null（その口を使わない） */
 async function storedPortOf(key: PortKey | null, row: Row): Promise<StoredPort | null> {
-  if (key === null || row.key_id !== key.keyId) return null;
+  if (row.key_id !== key?.keyId) return null;
   const secret = await open(key, row);
   if (secret === null) return null;
   const label = row.label === "" ? {} : { label: row.label };

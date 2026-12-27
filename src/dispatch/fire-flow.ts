@@ -139,7 +139,7 @@ export class FireFlow {
     this.recordAttempt(request, result);
     this.notePort(request, result, now);
     const row = this.fires.loadFire(request);
-    if (!row || row.status !== "pending") return { gaveUp: false, delaySeconds: null };
+    if (row?.status !== "pending") return { gaveUp: false, delaySeconds: null };
     if (result.kind === "fired") {
       this.fires.updateFire({
         request,
