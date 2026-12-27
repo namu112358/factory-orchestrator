@@ -6,10 +6,16 @@
  *
  * 本文は出来事の中身でなく今のものを読む（続けて書き換えられたとき、後から終わった古い実行が、古い本文で決めないように）。
  * チェックは commit に付くので、同じ頭の commit の開いている PR も全部見る（軽い区分の PR をもう 1 つ開いて、success を付けられないように）。
+ * 複雑度の例外の一覧は、PR の向き先でなく main と比べる（一覧の大きい枝に向けた PR をもう 1 つ開いて、success を付けられないように）。
  */
+import { spawnSync } from "node:child_process";
 import { resolve } from "node:path";
 
-import { approvalReason, CLASS_CHECK_NAME } from "../src/flow/core/change-class.ts";
+import {
+  approvalReason,
+  CLASS_CHECK_NAME,
+  exceptionReason,
+} from "../src/flow/core/change-class.ts";
 import { type Api, api } from "./release-review.ts";
 
 /** これより多く書き換えた本文は、全部の版を確かめられないので、承認を待たせる */
@@ -76,14 +82,58 @@ const read = async (target: Target, fetcher: typeof fetch) => {
   return { own, sharing };
 };
 
-const reasonOf = async (target: Target, fetcher: typeof fetch): Promise<string | undefined> => {
+const LIST = ".oxlint-complexity.json";
+/** PATH から探さない理由は scripts/debt-gate.ts の GIT と同じ */
+const GIT = "/usr/bin/git";
+
+const git = (root: string, ...args: string[]): string => {
+  const result = spawnSync(GIT, args, { cwd: root, encoding: "utf8" });
+  if (result.error !== undefined) throw result.error;
+  if (result.status !== 0) throw new Error(`git ${args.join(" ")}: ${result.stderr}`);
+  return result.stdout;
+};
+
+/** root の HEAD（PR を向き先に合わせた commit）の例外の一覧が、origin/main より増えたか */
+export const listReason = (root: string): string | undefined => {
+  const at = (ref: string): string | null =>
+    git(root, "ls-tree", "--name-only", ref, LIST) === ""
+      ? null
+      : git(root, "show", `${ref}:${LIST}`);
+  const renames = git(
+    root,
+    "diff",
+    "--name-status",
+    "-M",
+    "--diff-filter=R",
+    "origin/main",
+    "HEAD",
+  );
+  const renamed = renames
+    .split("\n")
+    .filter((line) => line !== "")
+    .map((line): [string, string] => {
+      const [, before = "", after = ""] = line.split("\t");
+      return [after, before];
+    });
+  return exceptionReason(at("origin/main"), at("HEAD"), new Map(renamed));
+};
+
+const reasonOf = async (
+  target: Target,
+  fetcher: typeof fetch,
+  list: () => string | undefined,
+): Promise<string | undefined> => {
   const { own, sharing } = await read(target, fetcher);
   if (sharing.totalCount !== sharing.nodes.length) return "同じ commit の PR を、全部は読めない";
   const sameHead = sharing.nodes.filter(
     (pull) => pull.number !== own.number && pull.headRefOid === target.sha,
   );
   const waiting = sameHead.find((pull) => pullReason(pull) !== undefined);
-  return pullReason(own) ?? (waiting && `同じ commit の #${waiting.number} が、承認を待っている`);
+  return (
+    pullReason(own) ??
+    list() ??
+    (waiting && `同じ commit の #${waiting.number} が、承認を待っている`)
+  );
 };
 
 const report = (call: Api, sha: string, reason: string | undefined): Promise<unknown> =>
@@ -111,11 +161,12 @@ const report = (call: Api, sha: string, reason: string | undefined): Promise<unk
 export const checkChangeClass = async (
   target: Target,
   fetcher: typeof fetch,
+  list: () => string | undefined,
 ): Promise<string | undefined> => {
   const call = api(target.repository, target.token, fetcher);
   let reason: string | undefined;
   try {
-    reason = await reasonOf(target, fetcher);
+    reason = await reasonOf(target, fetcher, list);
   } catch (error) {
     await report(call, target.sha, "区分を確かめられなかった");
     throw error;
@@ -137,7 +188,9 @@ if (process.argv[1] !== undefined && resolve(process.argv[1]) === import.meta.fi
       sha: env("HEAD_SHA"),
       token: env("GH_TOKEN"),
     };
-    const reason = await checkChangeClass(target, fetch);
+    const reason = await checkChangeClass(target, fetch, () =>
+      listReason(resolve(import.meta.dirname, "..")),
+    );
     console.log(reason ?? "承認を待たずにマージできる");
   } catch (error) {
     // 改行を残すと、GitHub の答えの値で、ログに別の行（Actions のコマンド）を作れる
