@@ -21,8 +21,8 @@ const COMMENTS_PER_PAGE = 100;
 export const markerOf = (id) => `<!-- push-check-findings clone=${id} -->`;
 /** GitHub の上限（65,536 字）に、見出しと表の分の余りを残した長さ */
 export const MAX_DETAILS = 60_000;
-/** 時間の表に出す行の数。1 回の push で 3 行。超えた古い分は、前のコメントで D1 に写っている（PR ができる前の分は落ちる） */
-export const MAX_TIMES = 45;
+/** 時間の表に出す行の数。1 回の push で 5 行（15 回分）。超えた古い分は、前のコメントで D1 に写っている（PR ができる前の分は落ちる） */
+export const MAX_TIMES = 75;
 /** 直の URL と、プロキシ越しの URL（…/git/<owner>/<repo>） */
 const REMOTES = [
   /github\.com[/:]([^/]+)\/([^/]+?)(?:\.git)?$/u,

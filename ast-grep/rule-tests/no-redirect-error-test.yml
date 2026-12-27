@@ -5,3 +5,4 @@ valid:
 invalid:
   - 'fetch(url, { redirect: "error" });'
   - "const init = { method: 'GET', redirect: 'error' };"
+  - 'const init = { redirect: "error" as const };'

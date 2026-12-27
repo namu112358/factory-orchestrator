@@ -333,26 +333,53 @@ const HEADING = /^#{1,6}\s(.*)$/u;
 /** 上の段の項目（字下げの無い `- `・`* `・`1. `） */
 const ITEM = /^(?:[-*]|\d+\.)\s+\S/u;
 
-/** 見出しの下の、上の段の項目の数（次の見出し・HTML のコメントまで） */
+/** 見出しの下の、上の段の項目の数 */
 function itemsUnder(lines: readonly string[], heading: RegExp): number | null {
+  return sectionUnder(lines, heading)?.filter((line) => ITEM.test(line)).length ?? null;
+}
+
+/** 見出しの下の行（次の見出し・HTML のコメントまで） */
+function sectionUnder(lines: readonly string[], heading: RegExp): string[] | null {
   const start = lines.findIndex((line) => {
     const text = HEADING.exec(line.trim())?.[1];
     return text !== undefined && heading.test(text.trim());
   });
   if (start === -1) return null;
-  let n = 0;
-  for (const line of lines.slice(start + 1)) {
-    if (HEADING.test(line.trim()) || line.startsWith("<!--")) break;
-    if (ITEM.test(line)) n++;
+  const rest = lines.slice(start + 1);
+  const end = rest.findIndex((line) => HEADING.test(line.trim()) || line.startsWith("<!--"));
+  return end === -1 ? rest : rest.slice(0, end);
+}
+
+/** 止めない指摘の項目の文（字下げした補足も含む）。数え方は countFindings と同じ */
+export function nonblockingItems(body: string): string[] {
+  const items: string[] = [];
+  for (const line of sectionUnder(body.replaceAll(/\r\n?/gu, "\n").split("\n"), NONBLOCKING) ??
+    []) {
+    if (ITEM.test(line)) items.push(line);
+    else if (items.length > 0) items.push(`${items.pop()}\n${line}`);
   }
-  return n;
+  return items;
 }
 
 const NONBLOCKING = /^non[- ]?blocking\b/iu;
 const BLOCKING = /^blocking\b/iu;
 /** 頭の引用（`> `）の 1 行めの印 */
-const CLEAR = /^(?:✅|ℹ️|ℹ)/u;
-const IMPORTANT = /^\[!(?:IMPORTANT|CAUTION|WARNING)\]/iu;
+const CLEAR = /^(?:✅|ℹ️|ℹ|P2\b)/u;
+const IMPORTANT = /^(?:\[!(?:IMPORTANT|CAUTION|WARNING)\]|P[01]\b)/iu;
+/** 2026-12-25 からの書式は、印を画像で置く。印の名前は alt にある */
+const BADGE = /^(?:<a [^>]*>)?<picture>.*?\balt="(?<alt>[^"]+)".*?<\/picture>(?:<\/a>)?\s*/u;
+
+/** 本文の頭の引用（空の行は飛ばす）。引用で始まらなければ空 */
+function quoteAtTop(lines: readonly string[]): string[] {
+  const quote: string[] = [];
+  const first = lines.findIndex((line) => line.trim() !== "");
+  for (const line of lines.slice(Math.max(first, 0))) {
+    const text = /^>\s?(.*)$/u.exec(line.trim())?.[1];
+    if (text === undefined) break;
+    quote.push(text.trim());
+  }
+  return quote;
+}
 
 /**
  * Pullfrog のレビューの本文から、止める指摘と止めない指摘の件数を数える（本文は残さない）。
@@ -361,6 +388,7 @@ const IMPORTANT = /^\[!(?:IMPORTANT|CAUTION|WARNING)\]/iu;
  * - 本文は、頭の引用（`> `）で始まる。1 行めが `✅`・`ℹ️` なら、止める指摘は 0。
  *   `[!IMPORTANT]`（`CAUTION`・`WARNING` も）なら、止める指摘がある。指摘そのものは行の指摘（P1 など）に書かれ、本文には、
  *   続く引用の行に 1 つずつ短く書かれるので、その行の数を止める指摘の数にする（`### Blocking` の見出しがあれば、その下の項目の数）。
+ *   印が画像の書式では、alt の `P2`・`✅` を止める指摘 0、`P0`・`P1` を止める指摘ありと読む（要約は印と同じ行に書かれる）。
  * - 止めない指摘は、`### Non-blocking` の見出しの下の、上の段の項目の数（見出しが無ければ 0）。
  * - 頭の引用が無い・印が分からない書式は、読めないとして件数を null、parsed を 0 にする。
  */
@@ -368,21 +396,15 @@ export function countFindings(body: unknown): Findings {
   const unreadable: Findings = { blocking: null, nonblocking: null, parsed: 0 };
   if (!v.is(v.string(), body)) return unreadable;
   const lines = body.replaceAll(/\r\n?/gu, "\n").split("\n");
-  const first = lines.findIndex((line) => line.trim() !== "");
-  if (first === -1) return unreadable;
-  const quote: string[] = [];
-  for (const line of lines.slice(first)) {
-    const text = /^>\s?(.*)$/u.exec(line.trim())?.[1];
-    if (text === undefined) break;
-    quote.push(text.trim());
-  }
-  const [head] = quote;
-  if (head === undefined) return unreadable;
+  const quote = quoteAtTop(lines);
+  const head = (quote[0] ?? "").replace(BADGE, "$<alt> ");
   const nonblocking = itemsUnder(lines, NONBLOCKING) ?? 0;
   if (CLEAR.test(head)) return { blocking: 0, nonblocking, parsed: 1 };
   if (IMPORTANT.test(head)) {
     const listed = itemsUnder(lines, BLOCKING);
-    const summary = quote.slice(1).filter((line) => line !== "").length;
+    const summary = [head.replace(IMPORTANT, ""), ...quote.slice(1)].filter(
+      (line) => line.trim() !== "",
+    ).length;
     const blocking = listed !== null && listed > 0 ? listed : summary;
     return blocking > 0 ? { blocking, nonblocking, parsed: 1 } : unreadable;
   }
