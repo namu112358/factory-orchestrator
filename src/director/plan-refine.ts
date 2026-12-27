@@ -42,19 +42,22 @@ export function noteAutoPick(sql: PlanSql, { auto, actions }: Plan, now: number)
   if (auto && actions.some((a) => a.type === "fire")) countAutoPick(sql, now);
 }
 
-/** 控えの順で、今の空きに入るリファインメントの待ち */
-function refinesToStart(sql: PlanSql, host: PlanHost, now: number): number[] {
+/**
+ * 控えの順で、列の空きに入るリファインメントの待ち。起動の口の残りが少なくて待たせるものも入れる（見直しが、口が空く時刻の
+ * 合図を積むため）。全体の上限も見ない（見直しの関門が確かめる）
+ */
+function refinesToStart(sql: PlanSql, host: PlanHost): number[] {
   // Issue の番号は 1 からなので、0 を渡して、除く Issue を無しにする
-  const { others, owners } = gateInputs(sql, host, 0, now);
-  const refining = new Set(others.filter((s) => s.work === "refine").map((s) => s.issue));
-  return selectToStart(others, owners, planLimits(host)).filter((n) => refining.has(n));
+  const { others, owners } = gateInputs(sql, host, 0, null);
+  const states = others.filter((s) => s.turn !== "waiting" || s.work === "refine");
+  return selectToStart(states, owners, { ...planLimits(host), total: null });
 }
 
 /**
  * 枠が空いたときに見直す待ち。リファインメントは、空きに入るものだけにする（自動で拾うと、開いた Issue のほとんどが待ちに入り、
  * 全部を見直すと、GitHub の読みの上限を使い切るため）
  */
-export function waitersToWake(sql: PlanSql, host: PlanHost, issue: number, now: number): number[] {
+export function waitersToWake(sql: PlanSql, host: PlanHost, issue: number): number[] {
   const rest = sql
     .exec<{ issue: number; phase: string | null; job: Job | null }>(
       "SELECT issue, phase, job FROM plan_issues WHERE turn = 'waiting' AND issue != ?",
@@ -62,16 +65,24 @@ export function waitersToWake(sql: PlanSql, host: PlanHost, issue: number, now: 
     )
     .toArray()
     .filter((r) => !refineSlot(r));
-  return [...rest.map((r) => r.issue), ...refinesToStart(sql, host, now)];
+  return [...rest.map((r) => r.issue), ...refinesToStart(sql, host)];
 }
 
-/** 空きに入るはずのリファインメントが、起動せずに待ちを抜けたら（閉じた・人の番になった）、次の待ちを見直す */
+/**
+ * 空きに入るはずのリファインメントが、控えと違っていて（待ちを抜けた・列か並びの順が変わった）起動しなかったら、選び直して見直す。
+ * 控えが変わったときだけなので、同じ待ちを起こし続けない
+ */
 export function refineSuccessors(
   sql: PlanSql,
   host: PlanHost,
-  { head, turn }: { head: IssueRow; turn: Turn },
-  now: number,
+  { head, p, turn }: { head: IssueRow; p: Plan; turn: Turn },
 ): number[] {
-  const waited = head.turn === "waiting" && refineSlot(head);
-  return waited && !["waiting", "ai"].includes(turn) ? refinesToStart(sql, host, now) : [];
+  if (turn === "ai" || head.turn !== "waiting" || !refineSlot(head)) return [];
+  const same = [
+    turn === "waiting",
+    refineSlot(p),
+    head.refine_lane === p.lane,
+    head.queue_rank === p.rank,
+  ].every(Boolean);
+  return same ? [] : refinesToStart(sql, host);
 }

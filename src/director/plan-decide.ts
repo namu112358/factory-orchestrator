@@ -504,8 +504,8 @@ export class PlanDecide {
       (!isOccupying ||
         refineSlot(head) !== refineSlot({ phase: p.phase, job: fire?.job ?? p.job }));
     for (const w of freed
-      ? waitersToWake(this.sql, this.host, issue, now)
-      : refineSuccessors(this.sql, this.host, { head, turn }, now))
+      ? waitersToWake(this.sql, this.host, issue)
+      : refineSuccessors(this.sql, this.host, d))
       this.engine.signal(w, "gate", true, now);
   }
 

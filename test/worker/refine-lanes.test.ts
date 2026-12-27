@@ -86,6 +86,35 @@ describe("枠が空いたときに見直す待ち", () => {
     expect(fired(f, [next, second, third])).toEqual([second]);
     expect(await reviews(third), "空きに入らない待ちは見直さない").toBe(before);
   });
+
+  it.each([
+    ["列が変わった", ["priority:p2", "risk:severe", "effort:low"]],
+    ["並びの順が下がった", ["priority:p3", "risk:minor", "effort:low"]],
+  ])("空きに入るはずの待ちの%sときも、次を見直して起動する", async (_, changed) => {
+    const f = await factory({ WIP_LIMIT_REFINE_SCOPE_PER_OWNER: "1" });
+    await put(f, [61361], ["priority:p3"]);
+    await put(f, [61362, 61363, 61364], SCOPE);
+    expect(fired(f, [61362, 61363, 61364])).toEqual([61362]);
+    f.github.labels.set(61363, new Set(changed));
+    await put(f, [61362], [...SCOPE, "next:human"]);
+    expect(fired(f, [61363, 61364])).toEqual([61364]);
+  });
+
+  it("起動の口の残りが少ない間に枠が空いても、口が空いた時刻に起動する", async () => {
+    const f = await factory({
+      FIRE_LIMIT: "4",
+      FIRE_HOLD_REFINE_AT: "2",
+      FIRE_HOLD_IMPLEMENT_AT: "1",
+    });
+    await put(f, [61371, 61372], ["priority:p3"]);
+    await put(f, [61373], ["next:implement"]);
+    expect(fired(f, [61371, 61372, 61373])).toEqual([61371, 61373]);
+    await put(f, [61371, 61373], ["next:human"]);
+    expect(fired(f, [61372])).toEqual([]);
+    await f.advance(65 * MIN);
+    await f.settle();
+    expect(fired(f, [61372])).toEqual([61372]);
+  });
 });
 
 describe("自動で拾う 1 日の上限（PLAN_AUTO_PICK_PER_DAY）", () => {
