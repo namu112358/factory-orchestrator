@@ -104,7 +104,7 @@ export async function startApp(
   const account = accountName(body.account);
   const consoleUrl = originOf(given.consoleUrl);
   if (account === null || consoleUrl === null)
-    return refuse(400, "アカウントの名前の形が合いません");
+    return refuse(400, "GitHub のアカウントの名前の形が合いません");
   const place = await placeOf(env, account, body.confirmed === true);
   if ("status" in place) return place;
   const nonce = crypto.getRandomValues(new Uint8Array(24)).toBase64({
