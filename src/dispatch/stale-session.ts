@@ -45,13 +45,15 @@ export async function handleStaleSession(
 
 const skipped = (reason: string): Outcome => ({ verdict: { kind: "ok" }, reason });
 
+/** 触らない理由。触ってよければ null */
+async function untouchedReason({ env, director }: Context, issue: number): Promise<string | null> {
+  if (isShadow(env.DIRECTOR_MODE)) return "shadow";
+  return (await director.heldByAi(issue)) ? "held-by-ai" : null;
+}
+
 async function release(context: Context, issue: number, attempts: number): Promise<Outcome> {
-  const { env, director, d } = context;
-  const untouched = isShadow(env.DIRECTOR_MODE)
-    ? "shadow"
-    : (await director.heldByAi(issue))
-      ? "held-by-ai"
-      : null;
+  const { env, d } = context;
+  const untouched = await untouchedReason(context, issue);
   if (untouched !== null) return skipped(untouched);
   const target = await writeTarget(env, d, "session");
   if (target === null) return { verdict: { kind: "fatal" }, reason: "not-configured" };
