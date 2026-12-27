@@ -16,8 +16,6 @@ const changeSchema = record({
   repository: v.string(),
   feature: v.picklist(Object.keys(TRUNK_SETTINGS) as TrunkFeature[]),
   on: v.boolean(),
-  /** 画面に出ていた今の姿。違っていたら、何を変えるのかを人が見誤っているので、書かない */
-  shown: v.boolean(),
 });
 
 export type TrunkChange = v.InferOutput<typeof changeSchema>;

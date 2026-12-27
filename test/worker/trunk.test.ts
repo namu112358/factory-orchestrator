@@ -35,7 +35,7 @@ const put = (who: Call, on: unknown, over: Record<string, unknown> = {}) =>
   call(PATH, {
     ...who,
     method: "PUT",
-    body: { repository: "acme/app", feature: "merge-protection", on, shown: on !== true, ...over },
+    body: { repository: "acme/app", feature: "merge-protection", on, ...over },
   });
 const shown = async (who: Call) => (await call(PATH, who)).json();
 const one = (row: Record<string, unknown>) => ({ repositories: [row] });
@@ -94,7 +94,7 @@ describe("Trunk 向けの機能を入・切する", () => {
     expect(await shown(boss)).toMatchObject(one({ mergify: true }));
   });
 
-  it("管理しない人は見るだけ。形の合わない要求・見ていないリポジトリ・古い画面からの要求は断る", async () => {
+  it("管理しない人は見るだけ。形の合わない要求・見ていないリポジトリは断る", async () => {
     const member = await signIn("code-a");
     expect((await put(member, true)).status).toBe(403);
     expect(await shown(member)).toMatchObject({ admin: false });
@@ -102,7 +102,6 @@ describe("Trunk 向けの機能を入・切する", () => {
     expect((await put(boss, "true")).status).toBe(400);
     expect((await put(boss, true, { feature: "toString" })).status, "知らない機能").toBe(400);
     expect((await put(boss, true, { repository: "acme/unknown" })).status).toBe(400);
-    expect((await put(boss, true, { shown: true })).status, "画面が古い").toBe(409);
     await settle("[]");
     expect((await put(boss, true)).status, "設定が壊れている").toBe(409);
     expect(await settings()).toBe("[]");

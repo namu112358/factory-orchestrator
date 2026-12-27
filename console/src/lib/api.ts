@@ -498,12 +498,10 @@ export type MergeModeRequest = {
 export const saveMergeMode = (account: string, body: MergeModeRequest): Promise<unknown> =>
   request(accountPath(account, "merge"), { method: "PUT", body });
 
-/** shown: 選んだときに画面に出ていた、今の入・切 */
 export type TrunkRequest = {
   repository: string;
   feature: TrunkFeature;
   on: boolean;
-  shown: boolean;
 };
 
 export const saveTrunk = (account: string, body: TrunkRequest): Promise<unknown> =>

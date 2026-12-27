@@ -87,18 +87,6 @@ async function store(
   return refused ?? { status: 200, body: { changed: true, on } };
 }
 
-/** 書かない理由（無ければ null）。もう頼んだ姿なら、画面が古くても断らない（返事だけが失われた後の送り直し） */
-function refusal(
-  { on: from, malformed }: ReturnType<typeof savedTrunk>,
-  { on, shown }: TrunkChange,
-): ApiAnswer | null {
-  if (malformed) return MALFORMED;
-  const now = from ?? false;
-  return now === on || now === shown
-    ? null
-    : refuse(409, "画面の入・切が、今の設定と違います。読み直してください");
-}
-
 async function change(
   env: PortsEnv,
   who: Session,
@@ -109,10 +97,8 @@ async function change(
   const rows = await rowsOf(env, who, account);
   const row = rowNamed(rows, repository);
   if (row === undefined) return refuse(400, "本体の Worker が見ていないリポジトリです");
-  const saved = savedTrunk(row.settings, feature);
-  const refused = refusal(saved, asked);
-  if (refused !== null) return refused;
-  const from = saved.on;
+  const { on: from, malformed } = savedTrunk(row.settings, feature);
+  if (malformed) return MALFORMED;
   if ((from ?? false) === on) return { status: 200, body: { changed: false, on } };
   return store(env, who, { row, from, asked, now });
 }

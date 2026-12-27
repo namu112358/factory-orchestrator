@@ -118,7 +118,6 @@ function Switches({ account, row, mode, canChange }: SwitchesProps) {
               repository,
               feature: asking.feature.feature,
               on: asking.on,
-              shown: features[asking.feature.feature],
             })
           }
           onClose={() => setAsking(null)}

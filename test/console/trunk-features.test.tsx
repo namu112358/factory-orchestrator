@@ -54,7 +54,7 @@ describe("Trunk 向けの機能", () => {
     expect(fake.sent).toMatchObject([
       {
         path: PATH,
-        body: { repository: "Acme/app", feature: "merge-protection", on: true, shown: false },
+        body: { repository: "Acme/app", feature: "merge-protection", on: true },
       },
     ]);
     expect(await screen.findByText(/最後に変えた: .*boss/u)).toBeTruthy();
