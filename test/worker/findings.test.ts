@@ -173,6 +173,16 @@ it("1 つが読めなくても、同じ出どころの残りを読む", async ()
   expect(await saved()).toMatchObject([{ id: "6:0" }]);
 });
 
+it("レート制限に当たったら、残りを読まずに止め、次の回でもう一度読む", async () => {
+  await env.DB.batch([failedCheck(5, NOW - 1), failedCheck(6, NOW - 2)]);
+  const path = "/check-runs/5/annotations";
+  const limited = outside({ [path]: 429 });
+  await expect(keepFindings(given, NOW, limited.fetcher)).rejects.toThrow("読めない出どころ");
+  expect(limited.asked).toEqual([path]);
+  await keepFindings(given, NOW, outside({ [path]: [annotation] }).fetcher);
+  expect(await saved()).toMatchObject([{ id: "5:0" }]);
+});
+
 it("もう無いチェックと、鍵が無いと読めない SonarQube Cloud は、読み直し続けない", async () => {
   await env.DB.batch([failedCheck(5), mergedPull(7), failedCheck(6, NOW - DAY, "sonarqubecloud")]);
   const { asked, fetcher } = outside({ "/check-runs/5/annotations": 404, [SONAR]: 403 });

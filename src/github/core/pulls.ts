@@ -369,6 +369,18 @@ const IMPORTANT = /^(?:\[!(?:IMPORTANT|CAUTION|WARNING)\]|P[01]\b)/iu;
 /** 2026-12-25 からの書式は、印を画像で置く。印の名前は alt にある */
 const BADGE = /^(?:<a [^>]*>)?<picture>.*?\balt="(?<alt>[^"]+)".*?<\/picture>(?:<\/a>)?\s*/u;
 
+/** 本文の頭の引用（空の行は飛ばす）。引用で始まらなければ空 */
+function quoteAtTop(lines: readonly string[]): string[] {
+  const quote: string[] = [];
+  const first = lines.findIndex((line) => line.trim() !== "");
+  for (const line of lines.slice(Math.max(first, 0))) {
+    const text = /^>\s?(.*)$/u.exec(line.trim())?.[1];
+    if (text === undefined) break;
+    quote.push(text.trim());
+  }
+  return quote;
+}
+
 /**
  * Pullfrog のレビューの本文から、止める指摘と止めない指摘の件数を数える（本文は残さない）。
  * 止める指摘の件数は、本文の頭の要約の行の数で近く数えたもの（行の指摘そのものは数えない。下の書式）。
@@ -384,16 +396,8 @@ export function countFindings(body: unknown): Findings {
   const unreadable: Findings = { blocking: null, nonblocking: null, parsed: 0 };
   if (!v.is(v.string(), body)) return unreadable;
   const lines = body.replaceAll(/\r\n?/gu, "\n").split("\n");
-  const first = lines.findIndex((line) => line.trim() !== "");
-  if (first === -1) return unreadable;
-  const quote: string[] = [];
-  for (const line of lines.slice(first)) {
-    const text = /^>\s?(.*)$/u.exec(line.trim())?.[1];
-    if (text === undefined) break;
-    quote.push(text.trim());
-  }
-  const head = quote[0]?.replace(BADGE, "$<alt> ");
-  if (head === undefined) return unreadable;
+  const quote = quoteAtTop(lines);
+  const head = (quote[0] ?? "").replace(BADGE, "$<alt> ");
   const nonblocking = itemsUnder(lines, NONBLOCKING) ?? 0;
   if (CLEAR.test(head)) return { blocking: 0, nonblocking, parsed: 1 };
   if (IMPORTANT.test(head)) {

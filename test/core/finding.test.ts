@@ -34,6 +34,7 @@ describe("注釈の題から、検査と規則を読む", () => {
     ["core-clock-as-argument", "check", "core-clock-as-argument"],
     // 文章は、中身が混ざりうるので残さない
     ["値 abc が見つかりました", "check", null],
+    ["rejects password abc for someone", "check", null],
   ];
   for (const [title, tool, kind] of cases) {
     it(title, () => assert.deepEqual(toolOf(title, "check"), { tool, kind }));

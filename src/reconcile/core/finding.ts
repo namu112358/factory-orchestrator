@@ -72,7 +72,10 @@ const ruleName = (kind: string): string | null => {
   return RULE.test(name) ? name : null;
 };
 
-/** 注釈の題から、検査と規則の名前。知らない形は、チェックの名前と、規則に見える題だけにする */
+/**
+ * 注釈の題から、検査と規則の名前。知らない形は、チェックの名前と、規則に見える題だけにする。知らない題の空白は `-` に替えない
+ * （英語の文が、規則に見える形で残ってしまう）
+ */
 export function toolOf(title: string, check: string): { tool: string; kind: string | null } {
   const summary = SUMMARY.exec(title)?.groups?.["tool"];
   if (summary !== undefined) return { tool: summary, kind: "failed" };
@@ -80,7 +83,7 @@ export function toolOf(title: string, check: string): { tool: string; kind: stri
     const kind = pattern.exec(title)?.groups?.["kind"];
     if (kind !== undefined) return { tool, kind: ruleName(kind) };
   }
-  return { tool: ruleName(check) ?? "other", kind: ruleName(title) };
+  return { tool: ruleName(check) ?? "other", kind: RULE.test(title) ? title : null };
 }
 
 const annotationShape = record({ path: text, annotation_level: text, title: text });

@@ -70,6 +70,10 @@ async function keep(
   ]);
 }
 
+/** 続けて呼んでも断られるだけの誤り。残りは次の回が読む */
+const stopsReading = (error: unknown): boolean =>
+  outOfCalls(error) || (error instanceof GithubApiError && error.rateLimited);
+
 /** 1 つずつ読む。読めないものは飛ばして続け、次の回でもう一度読む（1 つの失敗で、後ろを読まないままにしない） */
 async function eachOf<T>(subjects: readonly T[], one: (subject: T) => Promise<void>) {
   const errors: unknown[] = [];
@@ -77,7 +81,7 @@ async function eachOf<T>(subjects: readonly T[], one: (subject: T) => Promise<vo
     try {
       await one(subject);
     } catch (error) {
-      if (outOfCalls(error)) throw error;
+      if (stopsReading(error)) throw error;
       errors.push(error);
     }
   }
@@ -218,18 +222,12 @@ export async function keepFindings(
   if ("skipped" in config) return;
   const reader = new GithubReader(config.token, config.repository, fetcher);
   const at = { env, reader, repository: config.repository, since: now - KEEP_DAYS * DAY, fetcher };
-  const errors: unknown[] = [];
-  for (const readSource of [readChecks, readComments, readReviews, readSonar]) {
-    try {
-      await readSource(at);
-    } catch (error) {
-      if (outOfCalls(error)) return;
-      errors.push(error);
-    }
-  }
-  if (errors.length > 0)
-    throw new AggregateError(
-      errors,
-      `読めない出どころがありました: ${errors.map(String).join(" / ")}`,
+  try {
+    await eachOf([readChecks, readComments, readReviews, readSonar], (readSource) =>
+      readSource(at),
     );
+  } catch (error) {
+    if (outOfCalls(error)) return;
+    throw new Error(`読めない出どころがありました: ${String(error)}`, { cause: error });
+  }
 }
