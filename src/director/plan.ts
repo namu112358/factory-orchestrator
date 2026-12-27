@@ -37,8 +37,14 @@ import type { Ledger } from "./core/plan.ts";
 import { PlanDecide } from "./plan-decide.ts";
 import { knownGates } from "./plan-gates.ts";
 import type { PlanHost } from "./plan-host.ts";
-import { assessmentWritten, handBack, handedWritten, settleAssessment } from "./plan-labels.ts";
-import { planLimits } from "./plan-refine.ts";
+import {
+  assessmentWritten,
+  handBack,
+  handedWritten,
+  handOver,
+  settleAssessment,
+} from "./plan-labels.ts";
+import { limitsRaised, planLimits, waitersToWake } from "./plan-refine.ts";
 import { initPlanTables, issueRow, type IssueRow, loadLedger, saveLedger } from "./plan-store.ts";
 import { dropTouch } from "./plan-touch.ts";
 import {
@@ -193,6 +199,15 @@ export class PlanEngine {
     return issues.length;
   }
 
+  /** 枠の上限を増やしたら、待ちを見直す（次に枠が空くか、毎時の突き合わせまで待たせない） */
+  wakeIfRaised(now: number): void {
+    if (!limitsRaised(this.host.kv, planLimits(this.host))) return;
+    // Issue の番号は 1 からなので、0 を渡して、除く Issue を無しにする
+    for (const issue of waitersToWake(this.sql, this.host, 0)) {
+      this.signal(issue, "limit-raised", true, now, now);
+    }
+  }
+
   // ---- 見直し ----
 
   private readsThisHour(now: number): number {
@@ -223,6 +238,7 @@ export class PlanEngine {
    * 読む回数の上限を超えたら、急がない見直しを次の時間帯に回す（急ぐ見直しは、上限の 2 倍で同じく回す）
    */
   async runDue(): Promise<number> {
+    this.host.transaction(() => this.wakeIfRaised(this.host.now()));
     let done = 0;
     let reads = 0;
     for (let i = 0; i < REVIEWS_PER_ALARM && reads < READS_PER_ALARM; i++) {
@@ -339,6 +355,7 @@ export class PlanEngine {
         this.host.enqueue(this.decider.reviewRecord(read, { issue, cause, now, timing }, null));
         return;
       }
+      handOver(this.sql, this.ensure(issue), read.observed);
       this.decider.decide(read, read.observed, { issue, cause, now, timing });
     });
     return read.calls;

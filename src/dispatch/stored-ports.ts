@@ -9,6 +9,7 @@ import {
   STORED_PORTS,
   type StoredPort,
   type StoredPorts,
+  LIMIT_VARS,
 } from "./core/ports.ts";
 import { openPort, type PortKey, privatePortKey } from "./port-crypto.ts";
 import { accountOf } from "./stored-app.ts";
@@ -204,6 +205,8 @@ function workerFacts(env: object, read: { portKey: boolean; appMissing: string[]
   const people = Object.keys(env).some(
     (name) => name.startsWith(PORTS_PREFIX) && name !== DEFAULT_PORTS_NAME && has(name),
   );
+  const placed = (names: readonly string[]) =>
+    Object.fromEntries(names.filter(has).map((name) => [name, String(values[name])]));
   return {
     app_missing: read.appMissing,
     // 管理画面が、もう App のあるアカウントに App を作る前の確かめに読む
@@ -217,9 +220,9 @@ function workerFacts(env: object, read: { portKey: boolean; appMissing: string[]
     // 管理画面が、GitHub App の Webhook の送り先を作るのに読む（秘密の値ではない）
     url: has("WORKER_PUBLIC_URL") ? String(values["WORKER_PUBLIC_URL"]).trim() : "",
     // 管理画面が、推奨するツールの動きを読むのに使う（チェックの名前。秘密の値ではない）
-    tools: Object.fromEntries(
-      TOOL_SETTINGS.filter(has).map((name) => [name, String(values[name])]),
-    ),
+    tools: placed(TOOL_SETTINGS),
+    // 管理画面が、リポジトリごとの設定が無いときの、同時に進める数を出すのに使う
+    limits: placed(LIMIT_VARS),
   };
 }
 
