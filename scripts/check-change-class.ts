@@ -2,7 +2,7 @@
  * PR の区分（docs/jobs/classify.md）を読み、人の承認を待たずにマージしてよければ、チェック `change-class` を success にする。
  * 待つなら neutral にする（赤くしない）。Mergify（.mergify.yml）は、success でなければ持ち主の Approve を待つ。
  *
- *   GH_TOKEN=… GITHUB_REPOSITORY=<owner>/<repo> PR_NUMBER=… HEAD_SHA=… MERGE_MODE=careful|trusted node --experimental-strip-types scripts/check-change-class.ts
+ *   GH_TOKEN=… GITHUB_REPOSITORY=<owner>/<repo> PR_NUMBER=… HEAD_SHA=… MERGE_MODE=hitl|hotl node --experimental-strip-types scripts/check-change-class.ts
  *
  * 本文は出来事の中身でなく今のものを読む（続けて書き換えられたとき、後から終わった古い実行が、古い本文で決めないように）。
  * チェックは commit に付くので、同じ頭の commit の開いている PR も全部見る（軽い区分の PR をもう 1 つ開いて、success を付けられないように）。

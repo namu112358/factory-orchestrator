@@ -32,7 +32,7 @@ const logins = (list: readonly ({ login: string | null } | null)[]): string[] =>
 
 /** リポジトリの止め方（慎重か任せるか）はここから読めないので、どちらでも待つものだけに頼む */
 const awaitsApproval = (body: string): boolean =>
-  body.includes("区分") && approvalReason(body, [], "trusted") !== undefined;
+  body.includes("区分") && approvalReason(body, [], "hotl") !== undefined;
 
 /** 読めなければ null（担当者もレビューも頼まない） */
 export function pullPeople(body: unknown): PullPeople | null {

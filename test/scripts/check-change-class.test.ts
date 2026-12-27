@@ -8,7 +8,7 @@ const target = {
   number: 7,
   sha: "a".repeat(40),
   token: "t",
-  mode: "trusted" as const,
+  mode: "hotl" as const,
 };
 const SMALL = "区分: 小さい — 文言だけ";
 const WEAKER = "区分: 守りを弱める — 検査を外す";
@@ -83,7 +83,7 @@ describe("checkChangeClass", () => {
 
   it("慎重な止め方では、見える変更も待たせる", async () => {
     const { fetcher, runs } = github(pull(SMALL, []));
-    await checkChangeClass({ ...target, mode: "careful" }, fetcher);
+    await checkChangeClass({ ...target, mode: "hitl" }, fetcher);
     assert.deepEqual(
       runs.map((r) => r.conclusion),
       ["neutral"],

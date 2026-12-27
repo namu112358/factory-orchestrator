@@ -20,17 +20,17 @@ const kindOf = (name: string): ChangeKind | undefined =>
   name === "見えないがリスクが高い" ? "リスクが高い" : KINDS.find((kind) => kind === name);
 
 /**
- * マージの止め方。careful（慎重）は振る舞いが変わる PR を全部、trusted（任せる）は守りを弱める PR とリスクの高い PR だけを、
- * 持ち主に待たせる
+ * マージの止め方。慎重（HITL: human in the loop）は振る舞いが変わる PR を全部、任せる（HOTL: human on the loop）は守りを弱める PR と
+ * リスクの高い PR だけを、持ち主に待たせる。HOOTL（human out of the loop。守りを弱める PR も人を通さない）は選べない（docs/jobs/classify.md）
  */
-export type MergeMode = "careful" | "trusted";
+export type MergeMode = "hitl" | "hotl";
 
 /** 決めていないか読めなければ、慎重に倒す（書き忘れで、人が見ないままマージされないように） */
 export const mergeModeOf = (value: string | undefined): MergeMode =>
-  value === "trusted" ? "trusted" : "careful";
+  value === "hotl" ? "hotl" : "hitl";
 
 const waits = (kind: ChangeKind, mode: MergeMode): boolean =>
-  mode === "careful" ? kind !== "変わらない" : kind === "守りを弱める" || kind === "リスクが高い";
+  mode === "hitl" ? kind !== "変わらない" : kind === "守りを弱める" || kind === "リスクが高い";
 
 type Classified = { kind: ChangeKind; reason: string };
 
