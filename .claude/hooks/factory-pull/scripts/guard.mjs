@@ -1,11 +1,15 @@
 // gh で PR を作る前に止め、bot の名前で作るスクリプトへ案内する。
 // 守りではなく案内なので、シェルを完全には読まない（回り込めても、作者が人になるだけ）。
+// 案内するのは、オーケストレーターの入っているリポジトリだけ。確かめられないときは通す。
 // 断り方（終了コード 2 と、理由の標準エラー）は https://code.claude.com/docs/en/hooks-reference による。
 
+import { spawnSync } from "node:child_process";
 import { lstatSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { text } from "node:stream/consumers";
+
+import { findPull } from "./command.mjs";
 
 /**
  * AI の回か（`/claim` の答えを置いてあるか）。回の PR の作り方は指示文が決める。
@@ -23,55 +27,50 @@ function isClaimed(env) {
  * （Bash のサンドボックス）で、gh まで使えなくなるため
  */
 export const USE_GH_MARK = "FACTORY_PULL_USE_GH=1";
-/** コマンドの頭。文の中に出てくるだけのものを止めない */
-const START = String.raw`(?:^|[;&|(\n])[ \t]*(?:\w+=\S*\s+)*gh\s+`;
-const PR_CREATE = new RegExp(String.raw`${START}pr\s+(?:create|new)\b`, "u");
-const API_PULLS = new RegExp(
-  String.raw`${START}api\s(?<rest>[^;&|\n]*\brepos/[^/\s]+/[^/\s]+/pulls(?=["'\s]|$)[^;&|\n]*)`,
-  "u",
-);
-const READS = /(?:-X|--method)[\s=]*GET\b/iu;
-const WRITES = /(?:-X|--method)[\s=]*POST\b|\s(?:-f|-F|--field|--raw-field|--input)\b/iu;
-const MARKED = new RegExp(String.raw`(?:^|[;&|(\n])[ \t]*(?:\w+=\S*\s+)*${USE_GH_MARK}\s`, "u");
-const HEREDOC = /(?<!<)<<-?\s*(?<quote>["']?)(?<end>\w+)\k<quote>/u;
+const REMOTE = /[/:](?<name>[\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/u;
+/** @param {string} url */
+export const nameOfRemote = (url) => REMOTE.exec(url.trim())?.groups?.name;
+
+/** @param {string} dir */
+const readOrigin = (dir) =>
+  spawnSync("/usr/bin/git", ["-C", dir, "remote", "get-url", "origin"], { encoding: "utf8" }).stdout ?? "";
+
+/** フックの時間切れ（hooks.json の timeout）より先に諦める */
+const ASK_TIMEOUT_MS = 5_000;
 
 /**
- * ヒアドキュメントの中身（PR の本文や手順書）を除く
- * @param {string} command
+ * オーケストレーターが入っているか（本体の Worker の `GET /installed`。台帳に無ければ 404）
+ * @param {string} worker
+ * @param {string} repository
+ * @param {typeof fetch} send
  */
-function withoutHeredocs(command) {
-  /** @type {string | undefined} */
-  let end;
-  const kept = [];
-  for (const line of command.split("\n")) {
-    if (end === undefined) {
-      kept.push(line);
-      end = HEREDOC.exec(line)?.groups?.end;
-    } else if (line.trim() === end) end = undefined;
-  }
-  return kept.join("\n");
-}
-
-/** @param {any} input */
-export function createsPull(input) {
-  // 行の継ぎ目をつなぐ
-  const command = withoutHeredocs(String(input.tool_input?.command ?? "")).replaceAll("\\\n", " ");
-  if (MARKED.test(command)) return false;
-  if (PR_CREATE.test(command)) return true;
-  const rest = API_PULLS.exec(command)?.groups?.rest;
-  return rest !== undefined && WRITES.test(` ${rest}`) && !READS.test(rest);
+async function isInstalled(worker, repository, send) {
+  const response = await send(`${worker.replace(/\/$/u, "")}/r/${repository}/installed`, {
+    redirect: "error",
+    signal: AbortSignal.timeout(ASK_TIMEOUT_MS),
+  });
+  if (response.status === 404) return false;
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  return (await response.json()).installed === true;
 }
 
 /**
  * @param {any} input フックの標準入力の JSON
- * @param {{ env: Record<string, string | undefined>, claimed: boolean }} place
- * @returns {string | null} 断る理由
+ * @param {{ env: Record<string, string | undefined>, claimed: boolean, originOf?: (dir: string) => string, fetch?: typeof fetch }} place
+ * @returns {Promise<string | null>} 断る理由
  */
-export function refusal(input, { env, claimed }) {
+export async function refusal(
+  input,
+  { env, claimed, originOf = readOrigin, fetch: send = fetch },
+) {
   if (!env.FACTORY_WORKER_URL || claimed) return null;
-  if (!createsPull(input)) return null;
+  const command = String(input.tool_input?.command ?? "");
+  const target = findPull(command, input.cwd ?? process.cwd(), USE_GH_MARK);
+  if (target === null) return null;
+  const repository = "dir" in target ? nameOfRemote(originOf(target.dir)) : target.name;
+  if (!repository || !(await isInstalled(env.FACTORY_WORKER_URL, repository, send))) return null;
   const script = join(import.meta.dirname, "open-pull.mjs");
-  return `PR は、オーケストレーターの bot の名前で作る（人の名前で作ると、頼んだ本人がその PR を Approve できなくなる）。push した後に、clone の中で次を流す:
+  return `PR は、オーケストレーターの bot の名前で作る（人の名前で作ると、頼んだ本人がその PR を Approve できなくなる）。push した後に、${repository} の clone の中で次を流す:
 NODE_USE_ENV_PROXY=1 node "${script}" --title "<題>" --body-file <一時のディレクトリの本文のファイル> [--base <ブランチ>]
 作れない環境なら、スクリプトが、gh で作る形を答える。`;
 }
@@ -80,7 +79,7 @@ if (process.argv[1] && realpathSync(process.argv[1]) === import.meta.filename) {
   try {
     const input = JSON.parse(await text(process.stdin));
     const place = { env: process.env, claimed: isClaimed(process.env) };
-    const reason = refusal(input, place);
+    const reason = await refusal(input, place);
     if (reason !== null) {
       process.stderr.write(`${reason}\n`);
       process.exitCode = 2;
