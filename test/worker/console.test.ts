@@ -301,6 +301,8 @@ describe("口の API", () => {
     expect(await put(port({ slot: -1 }))).toBe(400);
     expect(await put(port({ token: "has space in it" }))).toBe(400);
     expect(await put(port({ label: "bad label!" }))).toBe(400);
+    expect(await put(port({ label: "me@example" }))).toBe(400);
+    expect(await put(port({ label: " Me+1@Example.com " }))).toBe(200);
     expect(await put([port()])).toBe(400);
     expect(await put(port())).toBe(200);
   });

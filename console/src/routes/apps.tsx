@@ -92,7 +92,7 @@ function CreateApp() {
         <form onSubmit={submit}>
           <FieldGroup>
             <Field>
-              <FieldLabel htmlFor="account">アカウントの名前</FieldLabel>
+              <FieldLabel htmlFor="account">GitHub のアカウントの名前</FieldLabel>
               <Input
                 className="h-10 text-base sm:h-8 sm:text-sm"
                 id="account"
