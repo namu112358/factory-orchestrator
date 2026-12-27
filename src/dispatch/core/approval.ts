@@ -4,7 +4,7 @@
  */
 import * as v from "valibot";
 
-import { approvalReason, type MergeMode } from "../../flow/core/change-class.ts";
+import { approvalOutput, approvalReason, type MergeMode } from "../../flow/core/change-class.ts";
 import { positiveInt, record } from "../../flow/core/schema.ts";
 import { read, text } from "../../github/core/schema.ts";
 
@@ -157,12 +157,7 @@ export const approvalCheckRun = (sha: string, reason: string | undefined) => ({
   head_sha: sha,
   status: "completed" as const,
   conclusion: reason === undefined ? ("success" as const) : ("neutral" as const),
-  output: {
-    title: reason === undefined ? "承認を待たずにマージできる" : "持ち主の Approve を待つ",
-    summary:
-      reason ??
-      "人を待たせる区分ではない（番人のパス（CODEOWNERS）に触っていれば、別の規則で Approve を待つ）",
-  },
+  output: approvalOutput(reason),
 });
 
 const runsShape = record({
