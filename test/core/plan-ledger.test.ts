@@ -10,7 +10,6 @@ import {
   claimed,
   DEFAULT_COALESCE_MS,
   DEFAULT_CONFLICT_RECHECK_MS,
-  DEFAULT_READS_PER_HOUR,
   emptyLedger,
   finished,
   fireGaveUp,
@@ -81,7 +80,7 @@ describe("設定", () => {
   it("plan の設定は、読めない値なら既定", () => {
     assert.deepEqual(planSettings({}), {
       coalesceMs: DEFAULT_COALESCE_MS,
-      readsPerHour: DEFAULT_READS_PER_HOUR,
+      readsPerHour: null,
       conflictRecheckMs: DEFAULT_CONFLICT_RECHECK_MS,
       autoRefine: false,
       autoPickPerDay: null,
@@ -106,6 +105,7 @@ describe("設定", () => {
     assert.equal(planSettings({ PLAN_AUTO_REFINE: "1" }).autoRefine, false);
     assert.equal(planSettings({ PLAN_COALESCE_MS: "-1" }).coalesceMs, DEFAULT_COALESCE_MS);
     assert.equal(planSettings({ PLAN_READS_PER_HOUR: "0" }).readsPerHour, 1);
+    assert.equal(planSettings({ PLAN_READS_PER_HOUR: "many" }).readsPerHour, null);
     // 重なりの関門は既定で入。false だけが切
     assert.equal(planSettings({ PLAN_OVERLAP_GATE: "false" }).overlapGate, false);
     assert.equal(planSettings({ PLAN_OVERLAP_GATE: "0" }).overlapGate, true);

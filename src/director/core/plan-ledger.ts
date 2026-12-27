@@ -427,7 +427,7 @@ export type PlanVars = {
 
 /**
  * coalesceMs: 合図から見直すまで待つ長さ（同じ Issue の合図を 1 回の見直しにまとめる）。readsPerHour: 1 時間に GitHub を読む
- * 回数の上限（超えたら、急がない見直しを次の時間帯に回す。急ぐ見直しは、この 2 倍で止める）。conflictRecheckMs: 衝突を
+ * 回数の上限（無い・読めなければ null で、上限無し。効き方は core/read-hold.ts）。conflictRecheckMs: 衝突を
  * 読んだら GitHub が計算中だったとき、もう一度見直すまでの間。autoRefine: 合図の無い Issue も自動のリファインメントで拾うか
  * （flow/core/triage.ts。リポジトリごとに明示して入れる。既定は切）。autoPickPerDay: その 1 日の件数の
  * 上限（無い・読めなければ null で、上限無し）。overlapGate: 触るファイルが重なる仕事が動いている間、
@@ -435,7 +435,7 @@ export type PlanVars = {
  */
 export type PlanSettings = {
   coalesceMs: number;
-  readsPerHour: number;
+  readsPerHour: number | null;
   conflictRecheckMs: number;
   autoRefine: boolean;
   autoPickPerDay: number | null;
@@ -446,7 +446,6 @@ export const DEFAULT_COALESCE_MS = 3_000;
 export const DEFAULT_CONFLICT_RECHECK_MS = 45_000;
 /** 衝突が計算中で続けて読み直す回数の上限（超えたら、毎時の突き合わせに任せる） */
 export const MAX_CONFLICT_RECHECKS = 5;
-export const DEFAULT_READS_PER_HOUR = 1_200;
 
 const nonNegative = <T>(raw: string | undefined, fallback: T): number | T => {
   const v = (raw ?? "").trim();
@@ -457,9 +456,10 @@ const nonNegative = <T>(raw: string | undefined, fallback: T): number | T => {
 
 /** 読めない値は既定 */
 export function planSettings(vars: PlanVars): PlanSettings {
+  const readsPerHour = nonNegative(vars.PLAN_READS_PER_HOUR, null);
   return {
     coalesceMs: nonNegative(vars.PLAN_COALESCE_MS, DEFAULT_COALESCE_MS),
-    readsPerHour: Math.max(1, nonNegative(vars.PLAN_READS_PER_HOUR, DEFAULT_READS_PER_HOUR)),
+    readsPerHour: readsPerHour === null ? null : Math.max(1, readsPerHour),
     conflictRecheckMs: Math.max(
       1_000,
       nonNegative(vars.PLAN_CONFLICT_RECHECK_MS, DEFAULT_CONFLICT_RECHECK_MS),
