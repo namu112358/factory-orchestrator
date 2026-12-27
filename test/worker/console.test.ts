@@ -357,7 +357,7 @@ describe("画面", () => {
     };
     expect([listed.registered, listed.without]).toEqual([true, ["Acme/Second"]]);
     expect(listed.ports.map((p) => p.last)).toEqual([
-      { result: null, http_status: null, called_at: NOW + 1000 },
+      { result: null, http_status: null, called_at: NOW + 1000, job: "implement" },
     ]);
     await env.DB.exec("DELETE FROM routine_fire_attempts WHERE id = 'c-9'");
     await env.DB.exec("DELETE FROM repositories WHERE repository = 'Acme/Second'");
@@ -399,7 +399,7 @@ describe("画面", () => {
       ports: { kind: string; last: unknown }[];
     };
     expect(listed.ports.map((p) => [p.kind, p.last])).toEqual([
-      ["", { result: "fatal", http_status: 401, called_at: NOW + 2000 }],
+      ["", { result: "fatal", http_status: 401, called_at: NOW + 2000, job: "implement" }],
       ["refine", null],
     ]);
     await env.DB.exec("DELETE FROM routine_fire_attempts WHERE id LIKE 'c-%'");

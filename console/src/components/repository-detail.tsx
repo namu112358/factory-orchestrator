@@ -3,6 +3,7 @@ import { cn } from "cn";
 import { ChevronLeftIcon, PlusIcon, TriangleAlertIcon } from "lucide-react";
 
 import { ModeSwitch } from "@/components/mode-switch";
+import { PortOrder } from "@/components/port-order";
 import { PortRow } from "@/components/port-row";
 import { RepositoryHeading } from "@/components/repository-heading";
 import { ToolList } from "@/components/tool-list";
@@ -71,6 +72,7 @@ function PortList({ account, view, onRegister }: Readonly<PortListProps>) {
       <h3 className="text-xs text-muted-foreground">
         起動先{repository !== undefined && `（全員で ${repository.ports} 件）`}
       </h3>
+      <PortOrder ports={ports} />
       {ports.length > 0 && (
         <ul className="rounded-lg border [--card-spacing:--spacing(4)] *:first:border-t-0">
           {ports.map((port) => (

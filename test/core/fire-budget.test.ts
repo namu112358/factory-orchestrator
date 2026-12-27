@@ -15,7 +15,9 @@ import {
   parseFireBudget,
   parseFirePortOrder,
   type FireBudget,
+  type FireCalls,
 } from "../../src/dispatch/core/fire-budget.ts";
+import { isFallbackPort } from "../../src/dispatch/core/ports.ts";
 
 const MIN = 60_000;
 const T0 = Date.UTC(2031, 0, 6, 9, 0);
@@ -407,6 +409,28 @@ describe("口の選び方（Issue #306）", () => {
       })[0],
       "login:dev-a#2",
     );
+  });
+
+  it("フォールバック（種類を分けない口）は、残りが多くても、指定した口が呼べるうちは後ろ。呼べなければ先に出す", () => {
+    const own = ["login:dev-a/refine", "login:dev-a/refine#2", "login:dev-a"];
+    const used = (first: number, second: number) =>
+      new Map([
+        ["login:dev-a/refine", times(first)],
+        ["login:dev-a/refine#2", times(second)],
+      ]);
+    const order = (made: FireCalls, how: "first" | "most-room") =>
+      orderByRoom(own, { job: "refine" }, T0, { calls: made, budget: SMALL, order: how });
+    assert.deepEqual(order(used(2, 1), "first"), own);
+    assert.deepEqual(order(used(2, 1), "most-room"), [
+      "login:dev-a/refine#2",
+      "login:dev-a/refine",
+      "login:dev-a",
+    ]);
+    const full = used(SMALL.limit, SMALL.limit);
+    assert.equal(order(full, "first")[0], "login:dev-a");
+    assert.equal(order(full, "most-room")[0], "login:dev-a");
+    // ほかの種類の口を書いていない人の口は、フォールバックと扱わない
+    assert.equal(isFallbackPort("login:dev-a", ["login:dev-a", "login:dev-a#2"]), false);
   });
 
   it("残りはアカウントの残りも含める（most-room は、アカウントの残りの多い口を先に）", () => {

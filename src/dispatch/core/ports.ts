@@ -232,15 +232,11 @@ function parseValue(
   return { set: { shared: null, kinds }, problems, elsewhere };
 }
 
-/** kind: 口の名前に付ける種類（種類を分けない並びなら null） */
-function listFor(
-  set: PortSet,
-  kind: PortKind,
-): { kind: PortKind | null; slots: readonly PortSlot[] } {
-  const own = set.kinds[kind];
-  if (own !== undefined) return { kind, slots: own };
-  return { kind: null, slots: set.shared ?? [] };
-}
+/** その仕事で試す口を、試す順に。kind: 口の名前に付ける種類（種類を分けない並びの口なら null） */
+const slotsFor = (set: PortSet, kind: PortKind): { kind: PortKind | null; slot: PortSlot }[] => [
+  ...(set.kinds[kind] ?? []).map((slot) => ({ kind, slot })),
+  ...(set.shared ?? []).map((slot) => ({ kind: null, slot })),
+];
 
 /**
  * 起動の口の設定（環境変数の文字列）。people: `ROUTINE_FIRE_PORTS_` で始まる値（DEFAULT を除く）の名前の後ろと中身・
@@ -305,7 +301,7 @@ function fallbackSet(
  * 人の値が壊れていても、ほかの人には響かない。その人は空の並びにし、起動せずに人の番にする（既定の口はほかの人の
  * アカウントなので、本人が登録したつもりの Issue をそこで起動しない）。種類ごとに書いた人の、書いていない種類の仕事も同じ。
  * 既定の口: ROUTINE_FIRE_URL・ROUTINE_FIRE_TOKEN は種類を分けない並びの 1 つめ。ROUTINE_FIRE_PORTS_DEFAULT が並びなら、その後ろに足す。
- * 種類ごとの並びなら、書いた種類の仕事はその並びを使い、書いていない種類の仕事は ROUTINE_FIRE_URL を使う。
+ * 種類ごとの並びなら、書いた種類の仕事はその並びの後に、書いていない種類の仕事は初めから、ROUTINE_FIRE_URL を使う。
  * 台帳のリポジトリの帳面では、ROUTINE_FIRE_URL も使わない（`repository` を書いていない口と同じ）。そのリポジトリの口を
  * 書いていない人は、空の並びになる（既定の口には移らない）
  */
@@ -343,8 +339,15 @@ export function candidatePorts(owner: string | null, job: Job, book: PortBook): 
   const own = key === null ? undefined : book.people.get(key);
   const set = own ?? book.fallback;
   const who = own === undefined ? null : key;
-  const { kind, slots } = listFor(set, portKindOf(job));
-  return slots.map(({ index }) => formatPort({ owner: who, kind, index }));
+  return slotsFor(set, portKindOf(job)).map(({ kind, slot }) =>
+    formatPort({ owner: who, kind, index: slot.index }),
+  );
+}
+
+/** 試す口の並びの中で、仕事を指定した口の後に試す、種類を分けない口か（指定した口が無い並びでは、どれも違う） */
+export function isFallbackPort(port: string, candidates: readonly string[]): boolean {
+  const named = (name: string) => (parsePort(name)?.kind ?? null) !== null;
+  return !named(port) && candidates.some(named);
 }
 
 /** 口の名前 → アカウントの名前。アカウントの名前の無い口は入れない */
@@ -381,8 +384,7 @@ export function ownerAccounts(owner: string | null, book: PortBook): (string | n
   const seen = new Set<string>();
   const accounts: (string | null)[] = [];
   for (const kind of PORT_KINDS) {
-    const { kind: listKind, slots } = listFor(set, kind);
-    for (const slot of slots) {
+    for (const { kind: listKind, slot } of slotsFor(set, kind)) {
       const name = formatPort({ owner, kind: listKind, index: slot.index });
       if (seen.has(name)) continue;
       seen.add(name);

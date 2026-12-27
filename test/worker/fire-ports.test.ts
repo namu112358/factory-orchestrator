@@ -183,6 +183,41 @@ describe("D1 に登録した口で起動する", () => {
     expect(text).not.toContain(STORED_URL);
   });
 
+  it.each([
+    ["429", new FakeFire("rate-limited", { retryAfterSeconds: 600 }), "rate-limited", 1],
+    ["断り（401）", new FakeFire("ok", { expectedToken: "another-token" }), "fatal", 1],
+    ["5xx", new FakeFire("server-error"), "error", MAX_FIRE_FAILURES],
+  ])(
+    "仕事を指定した口が %s で使えなければ、次の口に移るのと同じ条件で、フォールバック（種類を分けない口）で起動する",
+    async (_, named, result, calls) => {
+      const key = await newKey();
+      await register(
+        key.publicJwk,
+        { ...place, kind: "implement" },
+        { url: URL_1, token: "test-token-1" },
+      );
+      await register(key.publicJwk, place);
+      const f = await Factory.create("live");
+      f.extraVars = await overlaid({ FIRE_PORTS_PRIVATE_KEY: key.privateJwk });
+      const fallback = new FakeFire("ok", { expectedToken: STORED_TOKEN });
+      ports(f, [URL_1, named], [STORED_URL, fallback]);
+      await start(f, 85511, "dev-a");
+      for (let i = 0; i < 20 && fallback.calls.length === 0; i++) {
+        await f.settle();
+        await f.advance(5 * 60_000);
+      }
+      const last = { port: "login:dev-a", result: "fired", http_status: 200 };
+      expect([named.calls.length, fallback.calls.length]).toEqual([calls, 1]);
+      const all = await attempts(85511);
+      expect(all.at(-1)).toEqual(last);
+      expect(all.slice(0, -1)).toEqual(
+        Array.from({ length: calls }, () =>
+          expect.objectContaining({ port: "login:dev-a/implement", result }),
+        ),
+      );
+    },
+  );
+
   it("登録した口を開けない人（鍵を替えた）は、既定の口で起動せず、人の番にする", async () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     const [before, after] = [await newKey(), await newKey()];
