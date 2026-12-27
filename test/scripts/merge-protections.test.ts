@@ -128,12 +128,15 @@ describe("merge-protections", () => {
       file: ".mergify.yml",
     });
     assert.equal((await checkPull(loose.call, 1, false)).outcome, "unmet");
-    const broken = github({
-      configs: { main: CONFIG, abc: "merge_protections: 1" },
-      file: ".mergify.yml",
-      approved: [1],
-    });
-    assert.equal((await checkPull(broken.call, 1, false)).outcome, "unmet");
+    const unreadable = "merge_protections_settings: { auto_merge_conditions: false }";
+    for (const abc of ["merge_protections: 1", unreadable]) {
+      const broken = github({
+        configs: { main: CONFIG, abc },
+        file: ".mergify.yml",
+        approved: [1],
+      });
+      assert.equal((await checkPull(broken.call, 1, false)).outcome, "unmet", abc);
+    }
     assert.deepEqual(loose.written, []);
   });
 
