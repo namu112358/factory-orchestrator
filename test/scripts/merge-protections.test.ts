@@ -88,6 +88,13 @@ describe("merge-protections", () => {
     );
   });
 
+  it("チェックを待つ間は in_progress にし、結果を付けない", async () => {
+    const waiting = CONFIG.replace("approved-reviews-by=owner", "check-success=ci");
+    const { call, written } = github({ configs: { main: waiting } });
+    await checkPull(call, 1, true);
+    assert.deepEqual([written[0]?.status, written[0]?.conclusion], ["in_progress", undefined]);
+  });
+
   it("PR の側の設定では決めない。読めない設定に変える PR は止める", async () => {
     const loose = github({
       configs: { main: CONFIG, abc: "merge_protections: []" },

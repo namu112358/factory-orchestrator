@@ -53,17 +53,24 @@ const KNOWN_KEYS = new Set([
   "shared",
 ]);
 
+const RULE_KEYS = new Set(["name", "description", "if", "success_conditions"]);
+
+function refuseUnknown(record: Record<string, unknown>, known: ReadonlySet<string>): void {
+  const strange = Object.keys(record).filter((key) => !known.has(key));
+  if (strange.length > 0) throw new Error(`知らない鍵 ${strange.join("・")}`);
+}
+
 /** 形が違う・ほかの設定を取り込む（extends）・知らない鍵があるなら投げる。決まりの一部だけを読んで通さないため */
 export function protectionsOf(source: string): Protection[] {
   const root: unknown = parse(source);
   if (!isRecord(root)) throw new Error("設定の一番上が対応でない");
   // 書き損じた鍵を読み飛ばすと、決まりが無いとみなして通してしまう
-  const strange = Object.keys(root).filter((key) => !KNOWN_KEYS.has(key));
-  if (strange.length > 0) throw new Error(`知らない鍵 ${strange.join("・")}`);
-  const rules = root.merge_protections ?? [];
+  refuseUnknown(root, KNOWN_KEYS);
+  const rules = "merge_protections" in root ? root.merge_protections : [];
   if (!Array.isArray(rules)) throw new Error("merge_protections が並びでない");
   return rules.map((rule: unknown) => {
     if (!isRecord(rule) || typeof rule.name !== "string") throw new Error("規則に name が無い");
+    refuseUnknown(rule, RULE_KEYS);
     return {
       name: rule.name,
       when: conditionsOf(rule.if),

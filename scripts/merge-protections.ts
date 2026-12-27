@@ -34,7 +34,7 @@ type Pull = PullFacts["pull"] & {
   base: { sha: string; repo: { default_branch: string; full_name: string } };
 };
 
-/** 列のツールが、まとめて試すために作る PR。元の PR が決まりを通っているので当てない（Mergify と同じ） */
+/** 列のツールが、まとめて試すために作る PR。元の PR が決まりを通っているので当てない */
 const QUEUE_PULLS = [
   { author: "trunk-io[bot]", head: "trunk-merge/" },
   { author: "mergify[bot]", head: "mergify/merge-queue/" },

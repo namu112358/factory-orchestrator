@@ -6,8 +6,15 @@
 /** waiting は、今は満たしていないが、走っているチェックが終われば満たしうる */
 export type Outcome = "met" | "waiting" | "unmet" | "unknown";
 
-/** 並びは「どれかが当たる」。count は `#` で数えた値（並びの長さと違うか、並びを持たないとき） */
-export type Fact = boolean | string | number | { values?: readonly string[]; count?: number };
+/**
+ * 並びは「どれかが当たる」。count は `#` で数えた値（並びの長さと違うか、並びを持たないとき）。unclear は、並びに入れるべきかを
+ * 決められない値で、これに左右される条件は判定できない
+ */
+export type Fact =
+  | boolean
+  | string
+  | number
+  | { values?: readonly string[]; count?: number; unclear?: readonly string[] };
 
 /** 属性の名前 → 値。無い名前は unknown になる */
 export type Facts = ReadonlyMap<string, Fact>;
@@ -102,7 +109,15 @@ function testOutcome(text: string, facts: Facts): Outcome {
   return waits(test, facts) ? "waiting" : "unmet";
 }
 
-function holdsNow({ counted, name, operator, expected }: Test, fact: Fact): boolean | undefined {
+/** 1 つの値を `=` で指す条件は、その値が決められないときだけ左右される */
+const unclearFor = ({ counted, operator, expected }: Test, fact: Fact): boolean => {
+  const unclear = typeof fact === "object" ? (fact.unclear ?? []) : [];
+  return counted || operator !== "=" ? unclear.length > 0 : unclear.includes(expected);
+};
+
+function holdsNow(test: Test, fact: Fact): boolean | undefined {
+  if (unclearFor(test, fact)) return undefined;
+  const { counted, name, operator, expected } = test;
   if (operator !== undefined)
     return compared(counted ? countOf(fact) : fact, operator, expected, name);
   return typeof fact === "boolean" && !counted ? fact : undefined;

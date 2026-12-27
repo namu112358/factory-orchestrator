@@ -82,7 +82,7 @@ function pick(
 
 /**
  * チェックの名前（`@<App>/<名前>` と、名前だけの両方）→ 今の結果。`@` で始まる名前は、App の付いた名前と見分けられないので、
- * 名前だけのほうには入れない
+ * 名前だけのほうには入れず、unclearNames で「決められない」とする
  */
 function verdicts({ runs, statuses }: PullFacts): Map<string, string | null> {
   const byApp = pick(runs, (run) => `@${run.app?.slug ?? ""}/${run.name}`, newer);
@@ -100,18 +100,26 @@ function verdicts({ runs, statuses }: PullFacts): Map<string, string | null> {
   return out;
 }
 
+const unclearNames = ({ runs, statuses }: PullFacts): string[] =>
+  [...runs.map((r) => r.name), ...statuses.map((s) => s.context)].filter((n) => n.startsWith("@"));
+
 function checkFacts(input: PullFacts): [string, Fact][] {
   const found = verdicts(input);
+  const unclear = unclearNames(input);
   const matching = (attribute: string) =>
     [...found].filter(([, conclusion]) => {
       if (attribute === "check") return true;
       if (conclusion === null) return attribute === "check-pending";
-      return MATCHED[conclusion]?.includes(attribute) === true;
+      // 知らない結果は、落ちたとみなす
+      return (MATCHED[conclusion] ?? ["check-failure"]).includes(attribute);
     });
   return CHECK_ATTRIBUTES.map((attribute) => {
     const values = matching(attribute).map(([name]) => name);
     // 数えるのは名前だけのほう（App 付きの名前と二重に数えない）
-    return [attribute, { values, count: values.filter((name) => !name.startsWith("@")).length }];
+    return [
+      attribute,
+      { values, count: values.filter((name) => !name.startsWith("@")).length, unclear },
+    ];
   });
 }
 
