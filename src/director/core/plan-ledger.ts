@@ -363,26 +363,32 @@ export function ownerOfRun(
   return "current";
 }
 
+/** 関門の材料（ほかの Issue・枠の上限・待たせるか） */
+type PlanGate = {
+  others: readonly IssueState[];
+  waitingSince: number;
+  owners?: Owners;
+  limits?: Limits;
+  options?: Omit<PlanOptions, "room">;
+  held?: (first: Plan & { job: Job }) => boolean;
+};
+
 /**
  * 1 つの Issue を、関門を含めて決める（planAll と同じ数え方）。ほかの Issue は、オーケストレーターが前に導いた状態（others）で数える。
- * held が真の仕事（起動の口の残りが少ない。core/fire-budget.ts）は、枠が空いていても起動せず、待ちのままにする
+ * held が真の仕事（起動の口の残りが少ない・自動で拾う 1 日の上限に届いたなど）は、枠が空いていても起動せず、待ちのままにする
  */
 export function planOne(
   ledger: Ledger,
   observed: Observed,
   now: number,
-  others: readonly IssueState[],
-  waitingSince: number,
-  owners?: Owners,
-  limits?: Limits,
-  options: Omit<PlanOptions, "room"> = {},
-  held: (job: Job) => boolean = () => false,
+  { others, waitingSince, owners, limits, options = {}, held = () => false }: PlanGate,
 ): Planned {
   const first = plan(ledger, observed, now, { ...options, room: false });
   // 書いた人で拾わない Issue は仕事にならないので、枠の有無で変わらない
   const autoSkip = autoSkipOf(first, observed, ledger, options);
   const linkedHold = linkedHoldOf(first, observed, ledger);
-  if (first.job === null || held(first.job)) return { ...first, autoSkip, linkedHold };
+  const { job } = first;
+  if (job === null || held({ ...first, job })) return { ...first, autoSkip, linkedHold };
   const mine: IssueState = { ...gateState(first, ledger), waitingSince };
   const states = [...others.filter((s) => s.issue !== observed.issue), mine];
   const chosen = selectToStart(states, owners, limits);
@@ -405,14 +411,16 @@ export type PlanVars = {
   PLAN_WRITE_STATUS?: string;
   PLAN_CONFLICT_RECHECK_MS?: string;
   PLAN_AUTO_REFINE?: string;
+  PLAN_AUTO_PICK_PER_DAY?: string;
   PLAN_OVERLAP_GATE?: string;
 };
 
 /**
  * coalesceMs: 合図から見直すまで待つ長さ（同じ Issue の合図を 1 回の見直しにまとめる）。readsPerHour: 1 時間に GitHub を読む
  * 回数の上限（超えたら、急がない見直しを次の時間帯に回す。急ぐ見直しは、この 2 倍で止める）。conflictRecheckMs: 衝突を
- * 読んだら GitHub が計算中だったとき、もう一度見直すまでの間。autoRefine: 優先度のラベルで自動のリファインメントを拾うか
- * （flow/core/triage.ts。リポジトリごとに明示して入れる。既定は切）。overlapGate: 触るファイルが重なる仕事が動いている間、
+ * 読んだら GitHub が計算中だったとき、もう一度見直すまでの間。autoRefine: 合図の無い Issue も自動のリファインメントで拾うか
+ * （flow/core/triage.ts。リポジトリごとに明示して入れる。既定は切）。autoPickPerDay: その 1 日の件数の
+ * 上限（無い・読めなければ null で、上限無し）。overlapGate: 触るファイルが重なる仕事が動いている間、
  * 実装に着手しないか（core/overlap.ts。既定は入）
  */
 export type PlanSettings = {
@@ -421,6 +429,7 @@ export type PlanSettings = {
   writeStatus: boolean;
   conflictRecheckMs: number;
   autoRefine: boolean;
+  autoPickPerDay: number | null;
   overlapGate: boolean;
 };
 
@@ -430,7 +439,7 @@ export const DEFAULT_CONFLICT_RECHECK_MS = 45_000;
 export const MAX_CONFLICT_RECHECKS = 5;
 export const DEFAULT_READS_PER_HOUR = 1_200;
 
-const nonNegative = (raw: string | undefined, fallback: number): number => {
+const nonNegative = <T>(raw: string | undefined, fallback: T): number | T => {
   const v = (raw ?? "").trim();
   if (!/^\d+$/u.test(v)) return fallback;
   const n = Number(v);
@@ -448,6 +457,7 @@ export function planSettings(vars: PlanVars): PlanSettings {
       nonNegative(vars.PLAN_CONFLICT_RECHECK_MS, DEFAULT_CONFLICT_RECHECK_MS),
     ),
     autoRefine: vars.PLAN_AUTO_REFINE === "true",
+    autoPickPerDay: nonNegative(vars.PLAN_AUTO_PICK_PER_DAY, null),
     overlapGate: vars.PLAN_OVERLAP_GATE !== "false",
   };
 }

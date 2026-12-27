@@ -7,6 +7,7 @@ import {
   fireAccountViews,
   fireHoldUntil,
   firePortViews,
+  type FireWork,
   orderByRoom,
   type FireAccountView,
   type FireCalls,
@@ -309,26 +310,23 @@ export class FireStore {
    * 残りはアカウントの残りも含める）
    */
   byRoom(candidates: readonly string[], job: Job, now: number): string[] {
-    return orderByRoom(
-      candidates,
-      this.fireCalls(now),
-      job,
-      fireBudgetOf(this.host.env()),
-      now,
-      portAccountsOf(this.host.env()),
-      firePortOrderOf(this.host.env()),
-      this.limitedPorts(now),
-    );
+    return orderByRoom(candidates, { job }, now, {
+      calls: this.fireCalls(now),
+      budget: fireBudgetOf(this.host.env()),
+      accounts: portAccountsOf(this.host.env()),
+      order: firePortOrderOf(this.host.env()),
+      limited: this.limitedPorts(now),
+    });
   }
 
   /**
    * 見直しが起動を決める前に聞く: 今の持ち主のその仕事の口が、どれも残りが少ない（429 の待ちの中を含む）なら、
    * 空くいちばん早い時刻（待たせる）。待たせないなら null（src/dispatch/core/fire-budget.ts）
    */
-  fireHold(issue: number, job: Job, now: number): number | null {
+  fireHold(issue: number, work: FireWork, now: number): number | null {
     const candidates = candidatePorts(
       this.host.currentOwner(issue),
-      job,
+      work.job,
       portBookOf(this.host.env()),
     );
     // どのアカウントも休みなら、いちばん早く休みが解ける時刻まで待たせる（人待ちにしない）。
@@ -337,15 +335,12 @@ export class FireStore {
     const blocked = new Map(this.limitedPorts(now));
     for (const [port, until] of resting) blocked.set(port, Math.max(blocked.get(port) ?? 0, until));
     return (
-      fireHoldUntil(
-        candidates,
-        this.fireCalls(now),
-        job,
-        fireBudgetOf(this.host.env()),
-        now,
-        blocked,
-        portAccountsOf(this.host.env()),
-      ) ?? allRestingUntil(candidates, resting)
+      fireHoldUntil(candidates, work, now, {
+        calls: this.fireCalls(now),
+        budget: fireBudgetOf(this.host.env()),
+        limited: blocked,
+        accounts: portAccountsOf(this.host.env()),
+      }) ?? allRestingUntil(candidates, resting)
     );
   }
 

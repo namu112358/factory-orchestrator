@@ -100,7 +100,7 @@ export function linkedPlan<
 export type AutoSkip = Exclude<AuthorTrust, "trusted">;
 
 /**
- * 優先度のラベルで自動で拾ってよいか。書いた人を信頼できない Issue は、自動では拾わない（人が付けた next:refine などの札は、
+ * 合図の無い Issue を自動で拾ってよいか。書いた人を信頼できない Issue は、自動では拾わない（人が付けた next:refine などの札は、
  * 書いた人を問わず進める）。信頼が無い姿は確かめられなかったとして拾わない
  */
 export const autoPick = (options: { autoRefine?: boolean }, issue: { authorTrust?: AuthorTrust }) =>
