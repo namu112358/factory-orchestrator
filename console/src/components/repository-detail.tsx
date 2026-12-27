@@ -39,14 +39,15 @@ export function RepositoryDetail({ account, view, className, ...props }: Readonl
         一覧に戻る
       </Link>
       <Card>
-        <CardContent className="@container/detail grid gap-5">
-          <RepositoryHeading name={name} mode={canSwitch ? undefined : repository?.mode} />
-          {canSwitch && <ModeSwitch account={account} repository={repository} />}
+        <CardContent className="@container/detail grid gap-7">
+          {canSwitch ? (
+            <ModeSwitch account={account} repository={repository} />
+          ) : (
+            <RepositoryHeading name={name} mode={repository?.mode} />
+          )}
           {without && <WithoutPort />}
-          <div className="grid gap-5 @2xl/detail:grid-cols-2">
-            {repository !== undefined && <ToolList tools={repository.tools} />}
-            <PortList account={account} view={view} onRegister={props.onRegister} />
-          </div>
+          <PortList account={account} view={view} onRegister={props.onRegister} />
+          {repository !== undefined && <ToolList tools={repository.tools} />}
           <LimitList account={account} repository={name} />
           <Warnings view={view} />
         </CardContent>
@@ -69,24 +70,31 @@ type PortListProps = Pick<Props, "account" | "view" | "onRegister">;
 function PortList({ account, view, onRegister }: Readonly<PortListProps>) {
   const { repository, ports } = view;
   return (
-    <section className="grid content-start gap-1.5" aria-label="起動用 API">
-      <h3 className="text-xs text-muted-foreground">
-        起動用 API{repository !== undefined && `（全員で ${repository.ports} 件）`}
-      </h3>
-      <PortOrder ports={ports} />
+    <section className="grid gap-2" aria-label="起動用 API">
+      <div className="flex min-h-8 items-center justify-between gap-3">
+        <h3 className="text-sm font-medium">
+          起動用 API
+          {repository !== undefined && (
+            <span className="ml-2 text-xs font-normal text-muted-foreground">
+              全員で {repository.ports} 件
+            </span>
+          )}
+        </h3>
+        {onRegister !== null && (
+          <Button variant="outline" className="h-10 w-fit sm:h-8" onClick={onRegister}>
+            <PlusIcon />
+            起動用 API を登録
+          </Button>
+        )}
+      </div>
       {ports.length > 0 && (
         <ul className="rounded-lg border [--card-spacing:--spacing(4)] *:first:border-t-0">
           {ports.map((port) => (
-            <PortRow key={portKey(port)} account={account} port={port} />
+            <PortRow key={portKey(port)} account={account} port={port} ports={ports} />
           ))}
         </ul>
       )}
-      {onRegister !== null && (
-        <Button variant="outline" className="h-10 w-fit sm:h-8" onClick={onRegister}>
-          <PlusIcon />
-          起動用 API を登録
-        </Button>
-      )}
+      <PortOrder ports={ports} />
     </section>
   );
 }

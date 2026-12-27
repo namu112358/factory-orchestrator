@@ -401,7 +401,7 @@ describe("推奨するツール", () => {
     const list = await screen.findByRole("region", { name: "推奨するツール" });
     const rows = within(list).getAllByRole("listitem");
     expect(rows.map((row) => row.textContent)).toEqual([
-      expect.stringMatching(/^CI動作中（最後に届いた .+）$/u),
+      expect.stringMatching(/^CI動作中最後に届いた .+$/u),
       "Pullfrog届いていない合否のチェックが届いていません",
       "Mergify使わない設定",
     ]);
@@ -488,7 +488,7 @@ describe("リポジトリ", () => {
         modesAnswer({ admin: false, repositories: [repository({ mode: "live" })] }),
       );
     await openAt("/");
-    expect(await screen.findByText("起動用 API（全員で 1 件）")).toBeTruthy();
+    expect(await screen.findByText("全員で 1 件")).toBeTruthy();
     // 一覧と、詳細の見出し
     expect(screen.getAllByText("動いています")).toHaveLength(2);
     expect(screen.queryByRole("button", { name: "動かす" })).toBeNull();
@@ -598,10 +598,33 @@ describe("起動用 API の登録と削除", () => {
     await openAt("/");
     const order = await screen.findByRole("region", { name: "dev-a の起動用 API を使う順" });
     expect([...order.querySelectorAll("dd")].map((dd) => dd.textContent)).toEqual([
-      "main（リファインメント・1 番め） → spare（フォールバック・1 番め）",
-      "main（実装・1 番め） → sub（実装・2 番め） → spare（フォールバック・1 番め）",
+      "main（リファインメント） → spare（フォールバック）",
+      "main（実装・1 番め） → sub（実装・2 番め） → spare（フォールバック）",
     ]);
     expect(screen.getByText(/最後の起動: .* 直し 起動した（200）/u)).toBeTruthy();
+  });
+
+  it("どの仕事も使う起動用 API が 1 つに決まっていれば、使う順も何番めかも出さない", async () => {
+    const ports = [portOf({ kind: "refine", label: "main" }), portOf({ kind: "implement" })];
+    adminApi().on(`GET ${PORTS}`, portsAnswer({ ports }));
+    await openAt("/");
+    const list = await screen.findByRole("region", { name: "起動用 API" });
+    expect(within(list).getAllByRole("listitem")).toHaveLength(2);
+    expect(within(list).queryByText(/使う順|番め/u)).toBeNull();
+  });
+
+  it("使えない起動用 API の代わりにフォールバックを使うときは、1 つに決まっていても順を出す", async () => {
+    const ports = [
+      portOf({ kind: "implement", label: "old", current: false }),
+      portOf({ kind: "", label: "spare" }),
+    ];
+    adminApi().on(`GET ${PORTS}`, portsAnswer({ ports }));
+    await openAt("/");
+    const order = await screen.findByRole("region", { name: "dev-a の起動用 API を使う順" });
+    expect([...order.querySelectorAll("dd")].map((dd) => dd.textContent)).toEqual([
+      "spare（フォールバック）",
+      "spare（フォールバック）",
+    ]);
   });
 
   it("起動用 API は、確かめてから消す", async () => {
