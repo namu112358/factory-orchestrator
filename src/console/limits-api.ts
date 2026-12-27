@@ -9,7 +9,7 @@ import { parseFacts } from "./core/modes.ts";
 import { isAdmin } from "./core/ports-input.ts";
 import { type ApiAnswer, type PortsEnv, refuse } from "./ports-api.ts";
 import type { Session } from "./session.ts";
-import { CONFLICT, MALFORMED, whenReady, writeSetting } from "./settings-store.ts";
+import { MALFORMED, whenReady, writeSetting } from "./settings-store.ts";
 import { visible } from "./view.ts";
 
 /**
@@ -60,6 +60,33 @@ export const listLimits = (env: PortsEnv, who: Session, account: string): Promis
     };
   });
 
+async function store(
+  env: PortsEnv,
+  who: Session,
+  given: { row: Row; from: number | null; asked: LimitChange; now: number },
+): Promise<ApiAnswer> {
+  const { row, from, now } = given;
+  const { kind, limit } = given.asked;
+  const note = env.DB.prepare(
+    `INSERT INTO limit_changes (repository, kind, from_limit, to_limit, changed_by, changed_at)
+     SELECT ?1, ?2, ?3, ?4, ?5, ?6 WHERE changes() > 0`,
+  ).bind(row.repository, kind, from, limit, who.login.toLowerCase(), now);
+  const setting = { row, name: LIMIT_NAMES[kind], value: String(limit), now };
+  const refused = await writeSetting(env, setting, note);
+  return refused ?? { status: 200, body: { changed: true, limit } };
+}
+
+/** 書かない理由（無ければ null）。もう頼んだ数になっていれば、画面の数が古くても断らない（返事だけが失われた後の送り直し） */
+function refusal(
+  { limits, saved, malformed }: ReturnType<typeof limitsOf>,
+  { kind, limit, shown }: LimitChange,
+): ApiAnswer | null {
+  if (malformed) return MALFORMED;
+  return saved[kind] === limit || limits[kind] === shown
+    ? null
+    : refuse(409, "画面の数が、今の数と違います。読み直してください");
+}
+
 async function change(
   env: PortsEnv,
   who: Session,
@@ -70,19 +97,12 @@ async function change(
   const { rows, base } = await read(env, who, account);
   const row = rows.find((r) => r.repository.toLowerCase() === repository.toLowerCase());
   if (row === undefined) return refuse(400, "本体の Worker が見ていないリポジトリです");
-  const { limits, saved, malformed } = limitsOf(row.settings, base);
-  if (malformed) return MALFORMED;
-  const from = saved[kind];
+  const current = limitsOf(row.settings, base);
+  const refused = refusal(current, asked);
+  if (refused !== null) return refused;
+  const from = current.saved[kind];
   if (from === limit) return { status: 200, body: { changed: false, limit } };
-  if (limits[kind] !== asked.shown) return CONFLICT;
-  const note = env.DB.prepare(
-    `INSERT INTO limit_changes (repository, kind, from_limit, to_limit, changed_by, changed_at)
-     SELECT ?1, ?2, ?3, ?4, ?5, ?6 WHERE changes() > 0`,
-  ).bind(row.repository, kind, from, limit, who.login.toLowerCase(), now);
-  const setting = { row, name: LIMIT_NAMES[kind], value: String(limit), now };
-  return (
-    (await writeSetting(env, setting, note)) ?? { status: 200, body: { changed: true, limit } }
-  );
+  return store(env, who, { row, from, asked, now });
 }
 
 export async function changeLimit(
