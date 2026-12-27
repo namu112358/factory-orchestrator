@@ -10,7 +10,6 @@
  */
 import { resolve } from "node:path";
 
-import { byCodeUnit } from "../src/flow/core/order.ts";
 import { api } from "./release-review.ts";
 
 /** `.github/workflows/deploy-fixed.yml` も、この印で見分ける */
@@ -19,7 +18,7 @@ export const MARKER = "<!-- factory:deploy-failure";
 const AUTHOR = "github-actions[bot]";
 
 type Step = { name: string; conclusion: string | null };
-export type Job = { name: string; html_url: string; steps?: Step[] };
+export type Job = { name: string; html_url: string; conclusion: string | null; steps?: Step[] };
 type OpenIssue = { number: number; body: string | null };
 
 export type Failure = { job: string; step: string; url: string };
@@ -31,7 +30,8 @@ const keyOf = ({ job, step }: Failure): string => `${job}/${step}`;
  * ジョブの名前は `deploy / deploy (<環境の名前>) / estimate` の形で届く。環境の名前を Issue に出さないよう、終わりだけを使う
  */
 export const failuresOf = (jobs: readonly Job[]): Failure[] => {
-  const failed = jobs.flatMap(({ name, html_url: url, steps = [] }) => {
+  const failed = jobs.flatMap(({ name, html_url: url, conclusion, steps = [] }) => {
+    if (conclusion !== "failure") return [];
     const job = name
       .split(" / ")
       .at(-1)!
@@ -41,14 +41,14 @@ export const failuresOf = (jobs: readonly Job[]): Failure[] => {
   return failed.filter((f, i) => failed.findIndex((other) => keyOf(other) === keyOf(f)) === i);
 };
 
-const markerOf = (failures: readonly Failure[]): string =>
-  `${MARKER} ${failures.map(keyOf).toSorted(byCodeUnit).join("|")} -->`;
+/** 段ごとに 1 つ。次に落ちた段の組が違っても、もう Issue のある段が分かる */
+const markerOf = (failure: Failure): string => `${MARKER} ${keyOf(failure)} -->`;
 
 export const issueOf = (failures: readonly Failure[]): { title: string; body: string } => {
   const rest = failures.length > 1 ? `（ほか ${failures.length - 1} 段）` : "";
   return {
     title: `本番への配りが「${failures[0]!.step}」で落ちた${rest}`,
-    body: `${markerOf(failures)}
+    body: `${failures.map(markerOf).join("\n")}
 ## 目的
 
 本番への配りが途中で止まり、新しい版が届いていない Worker があります。配り直せば通る状態にします。
@@ -82,8 +82,8 @@ export const reportFailure = async (
     `actions/runs/${Number(run.id)}/attempts/${Number(run.attempt)}/jobs`,
     { per_page: "100" },
   );
-  const failures = failuresOf(jobs);
-  if (failures.length === 0) return "落ちた段が無い（承認されなかったなど）ので、Issue を作らない";
+  const failed = failuresOf(jobs);
+  if (failed.length === 0) return "落ちた段が無い（承認されなかったなど）ので、Issue を作らない";
 
   const open = await call<OpenIssue[]>("issues", {
     state: "open",
@@ -91,8 +91,8 @@ export const reportFailure = async (
     per_page: "100",
   });
   // リファインメントは元の本文を折りたたみに移すので、印は先頭とは限らない
-  const same = open.find((issue) => issue.body?.includes(markerOf(failures)));
-  if (same !== undefined) return `同じ段で落ちた #${same.number} が開いているので、作らない`;
+  const failures = failed.filter((f) => !open.some(({ body }) => body?.includes(markerOf(f))));
+  if (failures.length === 0) return "落ちた段の Issue がどれも開いているので、作らない";
 
   // 担当者は、どの起動の口で AI を動かすか・問いをだれに知らせるかを決める（作者が bot なので、無いと決まらない）
   const assignees = [run.repository.split("/")[0]];

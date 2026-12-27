@@ -6,6 +6,7 @@ import { failuresOf, issueOf, type Job, reportFailure } from "../../scripts/depl
 const step = (name: string, conclusion: string | null) => ({ name, conclusion });
 const job = (name: string, ...steps: ReturnType<typeof step>[]): Job => ({
   name,
+  conclusion: steps.some((s) => s.conclusion === "failure") ? "failure" : "success",
   html_url: `https://github.com/o/r/actions/runs/5/job/${name.length}`,
   steps,
 });
@@ -53,7 +54,7 @@ describe("落ちた配りの Issue", () => {
     const { body } = issueOf(failuresOf(broken));
     const refined = `## 目的\n\n<details>\n\n${body}\n</details>`;
     const { made, report } = github(broken, [{ number: 3, body: refined }]);
-    assert.match(await report(), /#3 が開いている/u);
+    assert.match(await report(), /作らない/u);
     assert.deepEqual(made, []);
   });
 
@@ -64,8 +65,33 @@ describe("落ちた配りの Issue", () => {
     assert.equal(made.length, 1);
   });
 
+  it("一部の段だけ Issue が開いていれば、残りの段だけで作る。開いた Issue に載る段だけなら作らない", async () => {
+    const [x, y] = [step("x", "failure"), step("y", "failure")];
+    const bodyOf = (...steps: (typeof x)[]) =>
+      issueOf(failuresOf([job("estimate", ...steps)])).body;
+    const more = github([job("estimate", x, y)], [{ number: 3, body: bodyOf(x) }]);
+    await more.report();
+    assert.equal(more.made[0]?.title, "本番への配りが「y」で落ちた");
+    assert.ok(!more.made[0].body.includes("estimate/x"));
+
+    const less = github([job("estimate", y)], [{ number: 3, body: bodyOf(x, y) }]);
+    await less.report();
+    const split = github(
+      [job("estimate", x, y)],
+      [
+        { number: 3, body: bodyOf(x) },
+        { number: 4, body: bodyOf(y) },
+      ],
+    );
+    await split.report();
+    assert.deepEqual([...less.made, ...split.made], []);
+  });
+
   it("落ちた段の無い失敗（承認しなかったとき）では作らない", async () => {
-    const { made, report } = github([job("deploy / deploy (worker-one) / approve")], []);
+    const { made, report } = github(
+      [{ ...job("deploy / deploy (worker-one) / approve"), conclusion: "failure" }],
+      [],
+    );
     assert.match(await report(), /作らない/u);
     assert.deepEqual(made, []);
   });
