@@ -15,7 +15,7 @@
     {
       "name": "next:human",
       "color": "d4c5f9",
-      "description": "人と対話するセッションで進める（自動では起動しない。next:implement より勝つ）",
+      "description": "人が決めるか、会話で進めるまで進まない（自動では起動しない。next:implement より勝つ）",
       "addedBy": ["human", "director"]
     },
     {
@@ -33,8 +33,8 @@
     {
       "name": "state:working",
       "color": "fbca04",
-      "description": "AI が回を取って作業中（自動で付け外しする。人は触らない）",
-      "addedBy": ["director"]
+      "description": "AI が作業中（AI の回は自動で付け外しする。会話の AI は自分で付け、終わったら外す）",
+      "addedBy": ["human", "director"]
     }
   ],
   "jobs": [

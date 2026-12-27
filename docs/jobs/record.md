@@ -6,15 +6,24 @@
 
 1. 同じ目的の Issue を探します（`gh api -X GET search/issues -F q='repo:{owner}/{repo} is:issue <語>'`）。あれば使い、無ければ作ります。1 つの目的に 1 つで、PR が増えても同じ Issue に結びます。
 2. 作るときは、「目的」（なぜ始めるか・だれが何に困っているか）と「受入条件」（何が確かめられたら終わりか）の見出しで書きます。誤字のような小さな直しは、どちらも 1 行で足ります。
-3. **`next:human` を、作る呼び出しの中で付けます。** 後から付けると、その間にオーケストレーターが拾って、同じものを実装し始めることがあります。
+3. **`state:working` を、作る呼び出しの中で付けます。** 会話の AI が進めている印で、AI の回はこの Issue を拾いません。後から付けると、その間にオーケストレーターが拾って、同じものを実装し始めることがあります。
 
    ```bash
-   gh api -X POST "repos/{owner}/{repo}/issues" -f title="<題>" -F body=@/tmp/issue.md -f "labels[]=next:human" --jq .number
+   gh api -X POST "repos/{owner}/{repo}/issues" -f title="<題>" -F body=@/tmp/issue.md -f "labels[]=state:working" --jq .number
    ```
 
-4. 今ある Issue を使うときは、先に `state:working` と開いている PR を見ます。どちらかがあれば AI が進めているので、引き取ってよいかを頼んだ人に確かめるまで、ラベルを変えません（`next:human` を付けると、動いている回が止まる）。無ければ、`next:human` を付けてから `next:implement`・`next:refine` を外します。
-5. AI の回に任せるための Issue と、後でやることを書く Issue には、`next:human` を付けません。
-6. このセッションで作るものは、作り始める前に、[ask.md](ask.md) のとおりに人に聞き、認識をそろえます。
+4. 今ある Issue を使うときは、先に `state:working` と開いている PR を見ます。どちらかがあれば AI が進めているので、引き取ってよいかを頼んだ人に確かめるまで、ラベルを変えません。無ければ、AI の回が 1 度でもあったかを、ラベルの出来事で見ます。
+
+   ```bash
+   gh api --paginate "repos/{owner}/{repo}/issues/<番号>/events?per_page=100" --jq '.[] | select(.event == "labeled" and .label.name == "state:working") | .actor.login | select(endswith("[bot]"))'
+   ```
+
+   - 何も出ず、`next:*` も `state:needs-*` も付いていない: `state:working` を付けます。
+   - それ以外: `next:human` を付けてから（付いていればそのまま）`next:implement`・`next:refine` を外し、会話で進めていることをコメントに書きます。回のあった Issue では、オーケストレーターが `state:working` を外し、回を起動し直すことがあるためです。
+
+5. AI の回に任せるための Issue と、後でやることを書く Issue には、どちらも付けません。
+6. **それ以外で `next:human` を付けるのは、人が決めるか手を動かすまで進めないときだけです。** 待っている問いか作業を 1 つ、コメントに書いてから付け、`state:working` を外します。何を待っているかを書けない Issue には付けません。会話の中ですぐ答えが返るなら要りません。答えが出たら、`state:working` を付けてから `next:human` を外します（4 の後のほうに当たる Issue では、`next:human` を残します）。
+7. このセッションで作るものは、作り始める前に、[ask.md](ask.md) のとおりに人に聞き、認識をそろえます。
 
 ## 決まったとき
 
@@ -34,7 +43,8 @@
 - PR の本文の終わりに、行の頭から書きます。受入条件をすべて満たすなら `Closes #<番号>`、一部だけか、マージの後に確かめることが残るなら `Refs #<番号>` です。
 - 結ぶ行が無い・結んだ Issue に目的か受入条件が無い PR は、チェック `issue-link` が落ち、マージできません。Issue の側を直したときは、PR の本文を直すか、落ちた実行を流し直すと、確かめ直します。
 - 機械が作る PR（版・依存の更新・マージの列の試し）は、作者で見分けて外します。それ以外を外す印はありません。
-- `Refs` で結んだ Issue は、残りが終わったら、結果をコメントに書いて閉じます。
+- `Refs` で結んだ Issue は、最後の PR がマージされたときに、会話の AI が結果をコメントに書いて閉じます。残りを別の Issue に移すなら、番号を書いて閉じます。残りをこの Issue で AI の回に任せるなら、残りを本文に書いて、付けた印を外します（`next:human` は、`next:implement` か `next:refine` を付けてから外す）。
+- 途中でやめるときも、どこまで進んだかをコメントに書いて、付けた印を同じように外します。`state:working` は、外し忘れても、3 日動きが無く、開いた PR の本文に番号が出てこなければ、毎時の突き合わせが外してコメントします（`src/github/core/stale-session.ts`）。
 
 ## 公開のリポジトリに書かないもの
 

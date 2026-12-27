@@ -163,6 +163,8 @@ export class FakeGithub {
   readonly files = new Map<number, unknown[]>();
   /** 番号 → `GET /issues/{n}/events` の答え。古い順 */
   readonly events = new Map<number, unknown[]>();
+  /** 置いた Issue だけ、Issue の答えに updated_at が入る（UNIX 時刻のミリ秒） */
+  readonly updatedAt = new Map<number, number>();
   /** Issue を書いた人。置かない Issue は、持ち主（OWNER）が書いたものとして答える */
   readonly authors = new Map<number, { login: string; association: string; type?: string }>();
   /** 書き手の login（小文字）→ role_name（admin・maintain・write・triage・read）。無い人は read */
@@ -551,6 +553,7 @@ export class FakeGithub {
       assignees: this.assigneesJson(issue),
       ...(this.bodies.has(issue) ? { body: this.bodies.get(issue) } : {}),
       ...(this.statuses.has(issue) ? { status: this.statuses.get(issue) } : {}),
+      ...this.updatedJson(issue),
       ...this.closedJson(issue),
       ...(this.parents.has(issue)
         ? {
@@ -568,6 +571,11 @@ export class FakeGithub {
     if (body.state !== "closed") return;
     this.closed.add(issue);
     this.closeInfo.set(issue, { reason: body.state_reason ?? "completed", at: Date.now() });
+  }
+
+  private updatedJson(issue: number) {
+    const at = this.updatedAt.get(issue);
+    return at === undefined ? {} : { updated_at: new Date(at).toISOString() };
   }
 
   private closedJson(issue: number) {
