@@ -3,6 +3,8 @@ import { describe, it } from "node:test";
 
 import {
   assigned,
+  firstAssignee,
+  lastPusher,
   peopleStep,
   pullPeople,
   type PullPeople,
@@ -115,4 +117,36 @@ describe("担当者に入ったか（assigned）", () => {
     assert.equal(assigned({ assignees: [{ login: "maintainer" }] }, "someone"), false);
     assert.equal(assigned(undefined, "someone"), false);
   });
+});
+
+describe("最後に push した人（lastPusher）", () => {
+  const row = (login: string | null, type = "push") => ({
+    activity_type: type,
+    actor: login === null ? null : { login },
+  });
+
+  it("新しい順のいちばん上の人を返し、bot と、push でない出来事と、形の合わない行は飛ばす", () => {
+    const list = [
+      null,
+      row("mergify[bot]", "force_push"),
+      row("closer", "branch_deletion"),
+      row(null),
+      row("someone"),
+      row("creator", "branch_creation"),
+    ];
+    assert.equal(lastPusher(list), "someone");
+    assert.equal(lastPusher(list.slice(-1)), "creator");
+  });
+
+  it("人の push が無い・読めない答えなら null", () => {
+    for (const body of [[], [row("mergify[bot]")], {}, null, undefined])
+      assert.equal(lastPusher(body), null);
+  });
+});
+
+it("Issue の 1 人めの担当者を読み、bot は飛ばす（firstAssignee）", () => {
+  const issue = (...names: string[]) => ({ assignees: names.map((login) => ({ login })) });
+  assert.equal(firstAssignee(issue("helper[bot]", "someone", "other")), "someone");
+  for (const body of [issue(), issue("helper[bot]"), {}, null, undefined])
+    assert.equal(firstAssignee(body), null);
 });
