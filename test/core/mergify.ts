@@ -117,8 +117,8 @@ export type MergifyConfig = {
   mainProtections: { name: string; if: string[]; success: string[] }[];
   /** merge_protections_settings.auto_merge_conditions のうち、`or` の外の条件 */
   autoMerge: string[];
-  /** auto_merge_conditions の `or` の中の条件（`or` は 1 つまで） */
-  autoMergeAny: string[];
+  /** auto_merge_conditions の `or` ごとの、中の条件 */
+  autoMergeAny: string[][];
   /** queue_rules の default */
   queue: QueueRule;
   /** queue_rules の release（版の PR。`@mergifyio queue` のコメントでだけ入る） */
@@ -136,8 +136,8 @@ type QueueRule = {
   keys: string[];
   /** queue_conditions のうち、`or` の外の条件 */
   queue: string[];
-  /** queue_conditions の `or` の中の条件（`or` は 1 つまで） */
-  queueAny: string[];
+  /** queue_conditions の `or` ごとの、中の条件 */
+  queueAny: string[][];
   merge: string[];
 };
 
@@ -155,19 +155,17 @@ function queueRule(rules: Yaml[], name: string): QueueRule {
   };
 }
 
-/** 条件の並びを、`or` の外の条件と `or` の中の条件に分ける。`or` が 2 つ以上・ほかの入れ子があれば投げる */
-function splitOr(v: Yaml | undefined, what: string): { all: string[]; any: string[] } {
+/** 条件の並びを、`or` の外の条件と、`or` ごとの中の条件に分ける。`or` のほかの入れ子があれば投げる */
+function splitOr(v: Yaml | undefined, what: string): { all: string[]; any: string[][] } {
   if (!Array.isArray(v)) throw new Error(`${what} が並びでない`);
-  const groups = v.filter((x) => typeof x !== "string");
-  if (groups.length > 1) throw new Error(`${what} の入れ子が 2 つ以上`);
-  const [group] = groups;
-  if (group !== undefined && (!isMap(group) || Object.keys(group).join(",") !== "or")) {
-    throw new Error(`${what} の入れ子が or でない`);
+  const all: string[] = [];
+  const any: string[][] = [];
+  for (const x of v) {
+    if (typeof x === "string") all.push(x);
+    else if (isMap(x) && Object.keys(x).join(",") === "or") any.push(strings(x.or, `${what}.or`));
+    else throw new Error(`${what} の入れ子が or でない`);
   }
-  return {
-    all: v.filter((x) => typeof x === "string"),
-    any: group === undefined ? [] : strings(group.or, `${what}.or`),
-  };
+  return { all, any };
 }
 
 /** 形が違えば投げる */

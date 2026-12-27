@@ -9,46 +9,13 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
-/** 重い順。docs/jobs/classify.md の表と同じ（一致は test/scripts/release-review.test.ts が確かめる） */
-export const KINDS = [
-  "守りを弱める",
-  "大きい",
-  "見えないがリスクが高い",
-  "小さい",
-  "変わらない",
-] as const;
-type Kind = (typeof KINDS)[number];
+import { type ChangeKind, classificationOf } from "../src/flow/core/change-class.ts";
 
 export type Merged = { number: number; title: string; body: string };
-type Classified = { kind: Kind; reason: string };
 
 export const MARKER = "<!-- factory:release-review -->";
 /** release.yml の GITHUB_TOKEN で書くコメントの作者。印だけでは、ほかの人が同じ印のコメントを置ける */
 const AUTHOR = "github-actions[bot]";
-
-/** ひな形の説明（HTML のコメント）と、囲みの中の例は読まない */
-const visibleLines = (body: string): string[] => {
-  const [head, ...rest] = body.replaceAll("\r\n", "\n").split("<!--");
-  const text = [head, ...rest.map((part) => part.split("-->").slice(1).join("-->"))].join("");
-  let fence = "";
-  return text.split("\n").filter((line) => {
-    const mark = /^(?:`{3,}|~{3,})/u.exec(line)?.[0];
-    if (mark === undefined) return fence === "";
-    if (fence === "") fence = mark;
-    else if (mark.startsWith(fence)) fence = "";
-    return false;
-  });
-};
-
-/** 行が 2 つ以上あれば重いほう */
-export const classificationOf = (body: string): Classified | undefined => {
-  const found = visibleLines(body).flatMap((line) => {
-    const [name, ...reason] = (/^区分[:：](.*)$/u.exec(line)?.[1] ?? "").split("—");
-    const kind = KINDS.find((k) => k === name!.trim());
-    return kind === undefined ? [] : [{ kind, reason: reason.join("—").trim() }];
-  });
-  return found.toSorted((a, b) => KINDS.indexOf(a.kind) - KINDS.indexOf(b.kind))[0];
-};
 
 /** squash の commit の題の終わりの `(#<番号>)` */
 export const pullNumbers = (messages: readonly string[]): number[] => [
@@ -105,7 +72,7 @@ const ifAny = <T>(rows: readonly T[], part: (rows: readonly T[]) => string): str
 /** direct は、題に PR の番号が無い commit の数（一覧から黙って落とさない） */
 export const reviewComment = (pulls: readonly Merged[], direct = 0): string => {
   const read = pulls.map((p) => ({ ...p, found: classificationOf(p.body) }));
-  const of = (kind: Kind): Row[] =>
+  const of = (kind: ChangeKind): Row[] =>
     read.filter((p) => p.found?.kind === kind).map((p) => ({ ...p, reason: p.found!.reason }));
   const unknown = read.filter((p) => p.found === undefined);
   return `${[
@@ -122,10 +89,14 @@ export const reviewComment = (pulls: readonly Merged[], direct = 0): string => {
 };
 
 type Query = Record<string, string>;
-type Api = <T>(path: string, query?: Query, init?: { method: string; body: unknown }) => Promise<T>;
+export type Api = <T>(
+  path: string,
+  query?: Query,
+  init?: { method: string; body: unknown },
+) => Promise<T>;
 
 /** path に入れる GitHub の答えの値は、送り先の道を変えないよう、呼ぶ側で Number か encodeURIComponent に通す */
-const api = (repository: string, token: string, fetcher: typeof fetch): Api => {
+export const api = (repository: string, token: string, fetcher: typeof fetch): Api => {
   if (!/^(?!\.)[\w.-]+\/(?!\.{1,2}$)[\w.-]+$/u.test(repository)) {
     throw new Error("GITHUB_REPOSITORY は owner/repo の形にする");
   }
