@@ -6,6 +6,7 @@
  *   ときは起動しない
  * 値はすべて作り物。
  */
+import { runInDurableObject } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -294,5 +295,54 @@ describe("土台が進んだ直後、GitHub が衝突を計算中（mergeable �
     await f.settle();
     expect(await f.planOf(9833)).toMatchObject({ phase: "fix-wait" });
     expect(fires(f, 9833), "枠が空くまで起動しない").toHaveLength(1);
+  });
+
+  /** 次の見直しに控えた、衝突を読んだ頭の commit */
+  const keptConflict = (f: Factory, issue: number) =>
+    runInDurableObject(
+      f.stub,
+      (_, state) =>
+        state.storage.sql
+          .exec<{ conflict_sha: string | null }>(
+            "SELECT conflict_sha FROM plan_issues WHERE issue = ?",
+            issue,
+          )
+          .one().conflict_sha,
+    );
+
+  it("衝突していないと読んだら控えを消す。その後に計算中を読んでも、直しの待ちに戻さない", async () => {
+    const f = await Factory.create("live");
+    f.extraVars = { WIP_LIMIT_TOTAL: "1" };
+    await approvable(f, 9835);
+    await start(f, 9836);
+    setMergeable(f, 9835, "dirty");
+    await poke(f, 9835);
+    await f.settle();
+    expect(await f.planOf(9835)).toMatchObject({ phase: "fix-wait" });
+    expect(await keptConflict(f, 9835)).toBe(SHA(9835));
+    setMergeable(f, 9835, "clean");
+    await poke(f, 9835);
+    await f.settle();
+    expect(await keptConflict(f, 9835)).toBeNull();
+    setMergeable(f, 9835, "unknown");
+    await poke(f, 9835);
+    await f.settle();
+    expect(await f.planOf(9835)).toMatchObject({ phase: "approve-wait" });
+  });
+
+  it("開いた PR が無くなったら控えを消す", async () => {
+    const f = await Factory.create("live");
+    f.extraVars = { WIP_LIMIT_TOTAL: "1" };
+    await approvable(f, 9837);
+    await start(f, 9838);
+    setMergeable(f, 9837, "dirty");
+    await poke(f, 9837);
+    await f.settle();
+    expect(await keptConflict(f, 9837)).toBe(SHA(9837));
+    const pull = pullOf(f, 9837);
+    if (pull) pull.state = "closed";
+    await poke(f, 9837);
+    await f.settle();
+    expect(await keptConflict(f, 9837)).toBeNull();
   });
 });

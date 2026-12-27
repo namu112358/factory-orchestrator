@@ -78,17 +78,6 @@
       }
     },
     {
-      "files": ["src/github/observe.ts"],
-      "rules": {
-        "complexity": [
-          "error",
-          {
-            "max": 23
-          }
-        ]
-      }
-    },
-    {
       "files": ["src/ingest/ingest.ts"],
       "rules": {
         "complexity": [

@@ -49,7 +49,7 @@ export const LABEL_RESULT_WORDS: Record<string, string> = {
   "over-limit": "見送り（前の 1 日の上限）",
   "bad-key": "キーを断られた",
   billing: "支払いの問題",
-  "spend-limit": "キーの月の上限",
+  "spend-limit": "月の上限",
   rejected: "要求を断られた",
   unusable: "使えない答え",
   "gave-up": "あきらめた",
@@ -61,7 +61,7 @@ export const KEY_FAILURE_WORDS: Readonly<Record<string, string>> = {
   billing: "残高か支払いに問題があります",
   "spend-limit": "月の上限に達しました",
   "rate-limited": "短い間の回数の上限に達しました",
-  refused: "断られました（キーの月の上限に達したときも、こうなることがあります）",
+  refused: "断られました（月の上限に達したときも、こうなることがあります）",
 };
 
 /** リファインメントの後の 2 つめの見立ての結果（src/dispatch/core/second-opinion.ts の OpinionResult） */
@@ -77,7 +77,7 @@ export const OPINION_RESULT_WORDS: Readonly<Record<string, string>> = {
   "over-limit": "2 つめなし（前の 1 日の上限）",
   "bad-key": "2 つめなし（キーを断られた）",
   billing: "2 つめなし（支払いの問題）",
-  "spend-limit": "2 つめなし（キーの月の上限）",
+  "spend-limit": "2 つめなし（月の上限）",
   rejected: "2 つめなし（要求を断られた）",
   unusable: "2 つめなし（使えない答え）",
 };

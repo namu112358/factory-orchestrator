@@ -5,6 +5,7 @@ import { describe, it } from "node:test";
 import {
   approvalReason,
   classificationOf,
+  exceptionReason,
   KINDS,
   mergeModeOf,
   saysWeaker,
@@ -168,5 +169,22 @@ describe("approvalReason", () => {
       assert.ok(approvalReason(`${small}\n\n${risky}`, [], "hotl"), risky);
       assert.ok(approvalReason(small, [risky], "hotl"), risky);
     }
+  });
+});
+
+describe("exceptionReason", () => {
+  const listOf = (file: string, max: number): string =>
+    JSON.stringify({ overrides: [{ files: [file], rules: { complexity: ["error", { max }] } }] });
+  const before = listOf("old.ts", 20);
+
+  it("一覧を読めない形にしたら待たせる", () => {
+    const shapes = ["{}", "[", '{ "overrides": [{ "files": ["a.ts", "b.ts"] }] }'];
+    for (const after of shapes) assert.ok(exceptionReason(before, after, new Map()), after);
+  });
+
+  it("名前を変えたファイルは、元の名前の例外を引き継ぐ。値を上げれば待たせる", () => {
+    const renamed = new Map([["new.ts", "old.ts"]]);
+    assert.equal(exceptionReason(before, listOf("new.ts", 20), renamed), undefined);
+    assert.match(exceptionReason(before, listOf("new.ts", 21), renamed) ?? "", /new\.ts: 21/u);
   });
 });

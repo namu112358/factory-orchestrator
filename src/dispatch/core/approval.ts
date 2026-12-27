@@ -8,7 +8,10 @@ import { approvalOutput, approvalReason, type MergeMode } from "../../flow/core/
 import { positiveInt, record } from "../../flow/core/schema.ts";
 import { read, text } from "../../github/core/schema.ts";
 
-/** 今の `change-class`（.github/workflows/change-class.yml）と並べて動かし、合うことを確かめてから、マージの条件をこちらに替える */
+/**
+ * success でなければ、`.mergify.yml` が持ち主の Approve を待つ。失敗ではなく承認の待ちなので、AI に直させるチェック
+ * （rules.ts の CI_CHECK_NAMES）には入れない
+ */
 export const APPROVAL_CHECK_NAME = "merge-approval";
 
 /** これより多く書き換えた本文は、全部の版を確かめられないので、承認を待たせる */
