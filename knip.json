@@ -6,13 +6,21 @@
     "console/src/router.tsx",
     "scripts/*.ts",
     ".claude/hooks/*.mjs",
+    ".github/actions/*/*.mjs",
     "test/**/*.test.ts",
     "test/worker/support/**"
   ],
   "vite": { "config": ["console/vite.config.ts"] },
   // TanStack Router が組み立てのたびに書く
   "ignoreIssues": { "console/src/routeTree.gen.ts": ["types"] },
-  "project": ["src/**", "console/src/**", "scripts/**", ".claude/hooks/*.mjs", "test/**"],
+  "project": [
+    "src/**",
+    "console/src/**",
+    "scripts/**",
+    ".claude/hooks/*.mjs",
+    ".github/actions/**/*.mjs",
+    "test/**"
+  ],
   // @swc/core は dependency-cruiser が parser: "swc" で読み込む（.dependency-cruiser.cjs）。fallow は scripts/debt-gate.ts が
   // node_modules/.bin から起こす。どちらも import されないので knip からは見えない
   "ignoreDependencies": ["@swc/core", "fallow"]
