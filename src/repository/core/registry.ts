@@ -62,7 +62,7 @@ export function parseSettings(text: string): ParsedSettings {
     if (accepts(name, value)) settings[name] = value;
     else ignored.push(name);
   }
-  return { settings, ignored: ignored.sort(byCodeUnit), malformed: false };
+  return { settings, ignored: ignored.toSorted(byCodeUnit), malformed: false };
 }
 
 /**
