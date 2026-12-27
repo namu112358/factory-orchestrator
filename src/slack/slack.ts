@@ -256,6 +256,17 @@ async function idleReason(
   return (await isAutoSplit(env, issue, commentId)) ? "auto-split" : null;
 }
 
+async function targetUnlessIdle(
+  env: SlackEnv,
+  notice: DmNotice,
+  o: { d: SlackDeps; director: NoticeDirector; attempts: number },
+): ReturnType<typeof dmTarget> {
+  const idle = await idleReason(env, notice, o.director);
+  if (idle !== null) return { kind: "skip", detail: idle };
+  const github = await slackGithub(env, o.d.fetch, CALL_TIMEOUT_MS);
+  return dmTarget(github, notice.issue, o.attempts);
+}
+
 /** DM を送れる設定か。送れなければ、送らずに残す理由 */
 function dmSetting(env: SlackEnv): { token: string } | { skip: string } {
   const token = env.SLACK_BOT_TOKEN;
@@ -287,10 +298,7 @@ async function handleDm(
   };
   const setting = dmSetting(env);
   if ("skip" in setting) return skip(setting.skip);
-  const idle = await idleReason(env, notice, director);
-  if (idle !== null) return skip(idle);
-  const github = await slackGithub(env, d.fetch, CALL_TIMEOUT_MS);
-  const target = await dmTarget(github, notice.issue, message.attempts);
+  const target = await targetUnlessIdle(env, notice, { d, director, attempts: message.attempts });
   if (target.kind === "retry") {
     message.retry({ delaySeconds: target.delaySeconds });
     return;
