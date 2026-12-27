@@ -13,6 +13,8 @@ const REPOSITORIES = ["acme/app", "acme/website", "acme/legacy"];
 /** 左上の切り替えから、もう 1 つの App でログインして足すアカウント */
 export const DEMO_SECOND = "demo-second";
 
+const DEMO_WORKER = "https://demo.example";
+
 export type Row = readonly [sql: string, ...values: (string | number | null)[]];
 
 const port = (repository: string, kind: string, tail: string, keyId: string): Row => [
@@ -76,7 +78,14 @@ const checked = (repository: string, pr: number, count: number): Row[] => [
 /** 本体の Worker が毎時置く様子。古いと気がかりが増えるので、置いた時刻だけは今にする */
 const facts = (now: number): Row => [
   "INSERT INTO worker_status (account, facts, checked_at) VALUES ('acme', ?, ?)",
-  JSON.stringify({ app: true, app_missing: [], claim_key: true, otlp_key: true, port_key: true }),
+  JSON.stringify({
+    app: true,
+    app_missing: [],
+    claim_key: true,
+    otlp_key: true,
+    port_key: true,
+    url: DEMO_WORKER,
+  }),
   now,
 ];
 
@@ -192,6 +201,59 @@ const results = (now: number): Row[] => [
   ...merged(45, now - 2 * DAY),
 ];
 
+/** 配布の前後の画面の、1 回の自動の回。止まった回は、費用も所要時間も持たない */
+const finished = (n: number, at: number, minutes: number | null, cost: number): Row[] => [
+  [
+    `INSERT INTO runs (repository, issue, run, job, fired_at, claimed_at, ended_at, end_kind)
+     VALUES ('acme/website', ?, 1, 'implement', ?, ?, ?, ?)`,
+    1000 + n,
+    at,
+    at,
+    at + (minutes ?? 240) * 60_000,
+    minutes === null ? "expired" : "done",
+  ],
+  [
+    `INSERT INTO otel_events (repository, id, name, at, session_id, cost_usd, attributes,
+       attribute_keys, resource, resource_keys, received_at)
+     VALUES ('acme/website', ?1, 'claude_code.api_request', 1, ?1, ?2, '{}', '[]', '{}', '[]', 1)`,
+    `demo-run-${n}`,
+    cost,
+  ],
+  [
+    "INSERT INTO sessions (repository, session_id, issue, run) VALUES ('acme/website', ?, ?, 1)",
+    `demo-run-${n}`,
+    1000 + n,
+  ],
+];
+
+const deployed = (at: number, version: string, guides: string): Row => [
+  "INSERT INTO deploys (worker, deployed_at, version, sha, guides) VALUES (?, ?, ?, ?, ?)",
+  DEMO_WORKER,
+  at,
+  version,
+  version.repeat(40),
+  guides,
+];
+
+/** 16 日前の配布で、所要時間と費用がはっきり下がった形。ほかの配布では、差があるとは言えない */
+const deploys = (now: number): Row[] => [
+  deployed(now - 40 * DAY, "a", "1"),
+  deployed(now - 16 * DAY, "b", "2"),
+  deployed(now - 6 * DAY - 2 * 3_600_000, "c", "2"),
+  deployed(now - 6 * DAY - 3_600_000, "d", "2"),
+  deployed(now - 6 * DAY, "e", "3"),
+  ...[5, 4, 3, 2].map((days) => deployed(now - days * DAY, String(days), "3")),
+  deployed(now - DAY, "d", "2"),
+  ...Array.from({ length: 68 }, (_, n) => {
+    const before = n < 32;
+    const wobble = (n * 7) % 11;
+    const minutes = (before ? 48 : 27) + wobble * 2;
+    const at = now - (29 - n * 0.42) * DAY;
+    const cost = (before ? 4.2 : 2.3) + wobble * 0.15;
+    return finished(n, at, n % 9 === 4 ? null : minutes, cost);
+  }).flat(),
+];
+
 export const demoRows = (key: { keyId: string; publicJwk: string }, now: number): Row[] => [
   ...REPOSITORIES.map((repository, i): Row => [
     "INSERT INTO repositories (repository, mode, settings, updated_at) VALUES (?, ?, ?, ?)",
@@ -227,6 +289,7 @@ export const demoRows = (key: { keyId: string; publicJwk: string }, now: number)
   modeChange("paused", "live", 2),
   snapshot(now),
   ...results(now),
+  ...deploys(now),
   labelRun(12, "written", "risk:low,effort:s"),
   labelRun(13, "recorded", "risk:high,effort:l"),
 ];

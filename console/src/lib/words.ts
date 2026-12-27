@@ -60,3 +60,13 @@ export const formatCost = (usd: number): string => `$${usd.toFixed(2)}`;
 
 export const formatTime = (ms: number): string =>
   new Date(ms).toLocaleString("ja-JP", { dateStyle: "medium", timeStyle: "short" });
+
+/** 配布の記録は、日本時間の日ごとにまとまって届く */
+const JST = "Asia/Tokyo";
+export const formatDay = (ms: number): string =>
+  new Date(ms).toLocaleDateString("ja-JP", { timeZone: JST, month: "numeric", day: "numeric" });
+export const formatClock = (ms: number): string =>
+  new Date(ms).toLocaleTimeString("ja-JP", { timeZone: JST, hour: "numeric", minute: "2-digit" });
+
+export const formatMinutes = (minutes: number): string =>
+  minutes < 100 ? `${Math.round(minutes)} 分` : `${(minutes / 60).toFixed(1)} 時間`;

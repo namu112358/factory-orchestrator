@@ -5,6 +5,7 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as AppsRouteImport } from './routes/apps'
+import { Route as DeploysRouteImport } from './routes/deploys'
 import { Route as HistoryRouteImport } from './routes/history'
 import { Route as LabelsRouteImport } from './routes/labels'
 import { Route as ResultsRouteImport } from './routes/results'
@@ -18,6 +19,11 @@ const IndexRoute = IndexRouteImport.update({
 const AppsRoute = AppsRouteImport.update({
   id: '/apps',
   path: '/apps',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const DeploysRoute = DeploysRouteImport.update({
+  id: '/deploys',
+  path: '/deploys',
   getParentRoute: () => rootRouteImport,
 } as any)
 const HistoryRoute = HistoryRouteImport.update({
@@ -44,6 +50,7 @@ const StatusRoute = StatusRouteImport.update({
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/apps': typeof AppsRoute
+  '/deploys': typeof DeploysRoute
   '/history': typeof HistoryRoute
   '/labels': typeof LabelsRoute
   '/results': typeof ResultsRoute
@@ -52,6 +59,7 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/apps': typeof AppsRoute
+  '/deploys': typeof DeploysRoute
   '/history': typeof HistoryRoute
   '/labels': typeof LabelsRoute
   '/results': typeof ResultsRoute
@@ -61,6 +69,7 @@ export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/apps': typeof AppsRoute
+  '/deploys': typeof DeploysRoute
   '/history': typeof HistoryRoute
   '/labels': typeof LabelsRoute
   '/results': typeof ResultsRoute
@@ -68,16 +77,26 @@ export interface FileRoutesById {
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/apps' | '/history' | '/labels' | '/results' | '/status'
+  fullPaths:
+    '/' | '/apps' | '/deploys' | '/history' | '/labels' | '/results' | '/status'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/apps' | '/history' | '/labels' | '/results' | '/status'
+  to:
+    '/' | '/apps' | '/deploys' | '/history' | '/labels' | '/results' | '/status'
   id:
-    '__root__' | '/' | '/apps' | '/history' | '/labels' | '/results' | '/status'
+    | '__root__'
+    | '/'
+    | '/apps'
+    | '/deploys'
+    | '/history'
+    | '/labels'
+    | '/results'
+    | '/status'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   AppsRoute: typeof AppsRoute
+  DeploysRoute: typeof DeploysRoute
   HistoryRoute: typeof HistoryRoute
   LabelsRoute: typeof LabelsRoute
   ResultsRoute: typeof ResultsRoute
@@ -98,6 +117,13 @@ declare module '@tanstack/react-router' {
       path: '/apps'
       fullPath: '/apps'
       preLoaderRoute: typeof AppsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/deploys': {
+      id: '/deploys'
+      path: '/deploys'
+      fullPath: '/deploys'
+      preLoaderRoute: typeof DeploysRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/history': {
@@ -134,6 +160,7 @@ declare module '@tanstack/react-router' {
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   AppsRoute: AppsRoute,
+  DeploysRoute: DeploysRoute,
   HistoryRoute: HistoryRoute,
   LabelsRoute: LabelsRoute,
   ResultsRoute: ResultsRoute,

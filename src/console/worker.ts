@@ -6,6 +6,7 @@ import { registerClaudeKey, removeClaudeKey, showClaudeKey } from "./claude-key-
 import { accessConfig } from "./core/access.ts";
 import { readAppClients } from "./core/app-clients.ts";
 import { accountName } from "./core/manifest.ts";
+import { showDeploys } from "./deploys-api.ts";
 import { authorizeUrl, type LoginEnv, type Person, whoIs } from "./github-login.ts";
 import { changeLabelWrite, listLabelWrites } from "./label-write-api.ts";
 import { changeMode, listModes } from "./modes-api.ts";
@@ -233,6 +234,11 @@ const RESOURCES: Record<string, Handlers> = {
   },
   results: {
     list: (env, at, now) => showResults(env, at.who, at.account, now),
+    write: () => Promise.resolve({ status: 405, body: { error: "使えないメソッドです" } }),
+    methods: [],
+  },
+  deploys: {
+    list: (env, at, now) => showDeploys(env, at.who, at.account, now),
     write: () => Promise.resolve({ status: 405, body: { error: "使えないメソッドです" } }),
     methods: [],
   },
