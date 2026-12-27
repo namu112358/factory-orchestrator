@@ -5,7 +5,7 @@ import { byPerson, commitsOf, failedOnce, mergedPulls } from "./core/pull-facts.
 import { githubConfig, type ReconcileEnv } from "./sweep.ts";
 
 const DAY = 24 * 60 * 60 * 1000;
-/** ダッシュボードの 30 日と、その前の 30 日と、いちばん古い配布の前の 7 日 */
+/** 30 日ずつの 2 つの期間を、7 日前とも比べられる長さ */
 const KEEP_DAYS = 67;
 /** 1 件に GitHub を「3 + commit の数」回読む。過去の分は、毎時少しずつ埋める */
 const MAX_PULLS = 60;
@@ -110,7 +110,7 @@ async function record(
 }
 
 /**
- * マージした PR のうち、まだ記録していないものを GitHub から読んで足す（docs/design/console.md の「ダッシュボード」）。
+ * マージした PR のうち、まだ記録していないものを GitHub から読んで足す（docs/design/records.md の「マージした PR の KPI」）。
  * 読めない PR は飛ばし、次の毎時の仕事でもう一度読む。そこで止めると、その後ろの PR がいつまでも埋まらない
  */
 async function fill(env: ReconcileEnv, now: number, fetcher: typeof fetch): Promise<void> {
