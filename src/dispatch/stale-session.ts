@@ -8,10 +8,10 @@ import {
   staleSessionComment,
   type StaleSessionRequest,
 } from "../github/core/stale-session.ts";
-import { DEFAULT_RETRY_AFTER_SECONDS, type GithubVerdict, writeResult } from "./core/dispatch.ts";
+import type { GithubVerdict } from "./core/dispatch.ts";
 import type { Deps, LabelDirector } from "./deps.ts";
-import { githubCall, writeClient, writeTokenFor } from "./github-call.ts";
-import { REPOSITORY } from "./write.ts";
+import { githubCall } from "./github-call.ts";
+import { settleWrite, writeTarget } from "./issue-write.ts";
 
 type Outcome = { verdict: GithubVerdict; reason: string };
 
@@ -38,24 +38,9 @@ export async function handleStaleSession(
   request: StaleSessionRequest,
   context: Context,
 ): Promise<void> {
-  let outcome: Outcome;
-  try {
-    outcome = await release(context, request.issue, message.attempts);
-  } catch (error) {
-    console.error("止まった会話の Issue を確かめられませんでした", error);
-    outcome = {
-      verdict: { kind: "retry", delaySeconds: DEFAULT_RETRY_AFTER_SECONDS },
-      reason: "error",
-    };
-  }
-  const result = writeResult(outcome.verdict, "written", message.attempts);
-  console.log("止まった会話の印を外す頼み", { ...request, reason: outcome.reason, result });
-  if (result === "retry" && outcome.verdict.kind === "retry") {
-    message.retry({ delaySeconds: outcome.verdict.delaySeconds });
-    return;
-  }
-  if (result === "gave-up") console.error("止まった会話の印を外すのをあきらめました", message.id);
-  message.ack();
+  await settleWrite(message, { name: "止まった会話の印を外す", about: { ...request } }, () =>
+    release(context, request.issue, message.attempts),
+  );
 }
 
 const skipped = (reason: string): Outcome => ({ verdict: { kind: "ok" }, reason });
@@ -68,12 +53,9 @@ async function release(context: Context, issue: number, attempts: number): Promi
       ? "held-by-ai"
       : null;
   if (untouched !== null) return skipped(untouched);
-  const token = await writeTokenFor(env, d, "session");
-  if (!token || !REPOSITORY.test(env.GITHUB_REPOSITORY ?? "")) {
-    console.error("GitHub の書き込みのトークンかリポジトリの名前が置かれていません");
-    return { verdict: { kind: "fatal" }, reason: "not-configured" };
-  }
-  const { client, repo } = writeClient(env, token, d);
+  const target = await writeTarget(env, d, "session");
+  if (target === null) return { verdict: { kind: "fatal" }, reason: "not-configured" };
+  const { client, repo } = target;
   const call: Call = { client, at: { ...repo, issue_number: issue }, d, attempts };
   return (await keep(call)) ?? removeLabel(call);
 }

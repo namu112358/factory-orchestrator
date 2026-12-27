@@ -121,9 +121,9 @@ describe("着手の札を付けた人に担当者を替える", () => {
     f.github.failAssignees = 1;
     await mark(f, "dev-a");
     await f.pump();
-    expect(await f.stub.lastMarker(ISSUE)).toBe("dev-a");
+    expect(await f.stub.issueOwners(ISSUE)).toMatchObject({ marker: "dev-a" });
     await mark(f, "dev-d", "next:refine");
-    expect(await f.stub.lastMarker(ISSUE)).toBe("dev-d");
+    expect(await f.stub.issueOwners(ISSUE)).toMatchObject({ marker: "dev-d" });
     await f.advance(MIN);
     await f.pump();
     expect(assigneesOf(f)).toEqual(["dev-d"]);
