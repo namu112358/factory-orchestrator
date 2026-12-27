@@ -81,11 +81,11 @@ describe("reviewComment", () => {
       {
         number: 1,
         title: "a | b",
-        body: "区分: 大きい — @someone <img src=x> [x](https://example.com)",
+        body: "区分: 大きい — @someone &#64;someone <img src=x> [x](https://example.com)",
       },
     ]);
     assert.ok(text.includes(String.raw`a \| b`));
-    assert.doesNotMatch(text, /@someone|[^\\]<img|[^\\]\[x|https:\/\//u);
+    assert.doesNotMatch(text, /@someone|&#64;|[^\\]<img|[^\\]\[x|https:\/\//u);
   });
 });
 
@@ -111,7 +111,7 @@ describe("writeReview", () => {
     const fetcher = ((url: string, init: { method: string; body?: string }) => {
       const path = url.replace("https://api.github.com/repos/o/r", "");
       if (init.method !== "GET") sent.push({ method: init.method, path, body: init.body ?? "" });
-      const key = Object.keys(answers).find((k) => path.startsWith(k));
+      const key = Object.keys(answers).find((k) => answers[k] !== undefined && path.startsWith(k));
       if (key === undefined)
         return init.method === "GET"
           ? Promise.resolve(new Response("", { status: 404 }))
@@ -143,6 +143,20 @@ describe("writeReview", () => {
       sent.map((s) => [s.method, s.path]),
       [["PATCH", "/issues/comments/71"]],
     );
+  });
+
+  it("100 件を超える commit も、次の頁まで読む。PR の番号が無い commit は数だけ出す", async () => {
+    const page = (n: number, message: string) => ({
+      commits: Array.from({ length: n }, () => ({ commit: { message } })),
+    });
+    const { sent, fetcher } = github({
+      "/compare/v1.0.0...main?per_page=100&page=1": page(100, "docs: 直接の push"),
+      "/compare/v1.0.0...main?per_page=100&page=2": page(1, "feat: a (#2)"),
+      "/compare/v1.0.0...main": undefined,
+    });
+    await writeReview("o/r", "t", fetcher);
+    assert.match(sent[0]!.body, /\| #2 \|/u);
+    assert.match(sent[0]!.body, /番号が無い commit が 100 件/u);
   });
 
   it("版の PR が無ければ、何も書かない", async () => {

@@ -53,6 +53,7 @@ export const pullNumbers = (messages: readonly string[]): number[] => [
 const plain = (s: string): string =>
   s
     .replaceAll(/[\\`*_[\]<>|~]/gu, String.raw`\$&`)
+    .replaceAll("&", "&amp;")
     .replaceAll("@", "@\u200B")
     .replaceAll("://", ":\u200B//");
 
@@ -89,7 +90,8 @@ const unknownPart = (pulls: readonly Merged[]): string =>
 const ifAny = <T>(rows: readonly T[], part: (rows: readonly T[]) => string): string[] =>
   rows.length === 0 ? [] : [part(rows)];
 
-export const reviewComment = (pulls: readonly Merged[]): string => {
+/** direct は、題に PR の番号が無い commit の数（一覧から黙って落とさない） */
+export const reviewComment = (pulls: readonly Merged[], direct = 0): string => {
   const read = pulls.map((p) => ({ ...p, found: classificationOf(p.body) }));
   const of = (kind: Kind): Row[] =>
     read.filter((p) => p.found?.kind === kind).map((p) => ({ ...p, reason: p.found!.reason }));
@@ -101,6 +103,9 @@ export const reviewComment = (pulls: readonly Merged[]): string => {
     ...ifAny(of("見えないがリスクが高い"), hiddenPart),
     ...ifAny(unknown, unknownPart),
     `ほかに、小さい変更が ${of("小さい").length} 件、動きの変わらない変更が ${of("変わらない").length} 件あります。`,
+    ...(direct === 0
+      ? []
+      : [`PR の番号が無い commit が ${direct} 件あり、この一覧には入っていません。`]),
   ].join("\n\n")}\n`;
 };
 
@@ -162,7 +167,8 @@ export const writeReview = async (
     return found.commits;
   });
   const pulls: Merged[] = [];
-  for (const number of pullNumbers(commits.map((c) => c.commit.message))) {
+  const messages = commits.map((c) => c.commit.message);
+  for (const number of pullNumbers(messages)) {
     const { title, body } = await call<Pull>(`${repo}/pulls/${number}`);
     pulls.push({ number, title, body: body ?? "" });
   }
@@ -171,7 +177,8 @@ export const writeReview = async (
     call<Comment[]>(`${repo}/issues/${version.number}/comments?per_page=${PAGE}&page=${page}`),
   );
   const mine = comments.find((c) => c.user?.login === AUTHOR && c.body?.startsWith(MARKER));
-  const body = { body: reviewComment(pulls) };
+  const direct = messages.filter((m) => pullNumbers([m]).length === 0).length;
+  const body = { body: reviewComment(pulls, direct) };
   await (mine === undefined
     ? call(`${repo}/issues/${version.number}/comments`, { method: "POST", body })
     : call(`${repo}/issues/comments/${mine.id}`, { method: "PATCH", body }));
