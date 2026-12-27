@@ -15,8 +15,6 @@ const REPOSITORIES = ["acme/app", "acme/website", "acme/legacy"];
 /** 左上の切り替えから、もう 1 つの App でログインして足すアカウント */
 export const DEMO_SECOND = "demo-second";
 
-const DEMO_WORKER = "https://demo.example";
-
 export type Row = readonly [sql: string, ...values: (string | number | null)[]];
 
 const port = (repository: string, kind: string, tail: string, keyId: string): Row => [
@@ -125,7 +123,6 @@ const facts = (now: number): Row => [
     port_key: true,
     url: DEMO_WORKER,
     limits: {},
-    url: DEMO_WORKER,
   }),
   now,
 ];

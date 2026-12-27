@@ -219,6 +219,7 @@ describe("過去の Issue で試す", () => {
       .bind(NOW - 86_400_000)
       .run();
     expect((await attempt("code-admin", {})).status).toBe(200);
+    expect(await rows(), "上限を数え終えた頼みは消す").toHaveLength(1);
   });
 });
 
