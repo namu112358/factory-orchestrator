@@ -160,7 +160,10 @@ const report = (call: Api, sha: string, reason: string | undefined): Promise<unk
         status: "completed",
         conclusion: reason === undefined ? "success" : "neutral",
         output: {
-          title: reason === undefined ? "承認を待たずにマージできる" : "持ち主の Approve を待つ",
+          title:
+            reason === undefined
+              ? "人は見ていない（承認を待たずにマージできる）"
+              : "持ち主の答えを待つ",
           summary:
             reason ??
             "人を待たせる区分ではない（番人のパス（CODEOWNERS）に触っていれば、別の規則で Approve を待つ）",

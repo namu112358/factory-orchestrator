@@ -21,17 +21,26 @@ it("lastTag は、release-please の台帳の版に v を付ける", () => {
 });
 
 describe("reviewComment", () => {
-  const pull = (number: number, line: string) => ({ number, title: `題${number}`, body: line });
+  const pull = (number: number, line: string) => ({
+    number,
+    title: `題${number}`,
+    body: line,
+    answered: true,
+  });
+  const source = { repository: "o/r", tag: "v1.0.0" };
 
   it("大きい変更を先に出し、区分の無い PR と、見えない変更を畳み、残りは数だけにする", () => {
-    const text = reviewComment([
-      pull(1, "区分: 小さい — x"),
-      pull(2, "区分: 大きい — 担当者が替わる"),
-      pull(3, "区分: 守りを弱める — 上限が増える"),
-      pull(4, "区分: 見えないがリスクが高い — 判定が変わる"),
-      pull(5, "区分なし"),
-      pull(6, "区分: 変わらない — y"),
-    ]);
+    const text = reviewComment(
+      [
+        pull(1, "区分: 小さい — x"),
+        pull(2, "区分: 大きい — 担当者が替わる"),
+        pull(3, "区分: 守りを弱める — 上限が増える"),
+        pull(4, "区分: 見えないがリスクが高い — 判定が変わる"),
+        pull(5, "区分なし"),
+        pull(6, "区分: 変わらない — y"),
+      ],
+      source,
+    );
     assert.ok(text.startsWith(MARKER));
     const order = ["| #2 |", "| #3 |", "<details>", "| #4 |", "- #5 題5"].map((s) =>
       text.indexOf(s),
@@ -46,19 +55,51 @@ describe("reviewComment", () => {
   });
 
   it("大きい変更が無ければ、無いと書く", () => {
-    assert.match(reviewComment([]), /区分が「大きい」の PR はありません/u);
+    assert.match(reviewComment([], source), /区分が「大きい」の PR はありません/u);
   });
 
   it("題と理由の書式・HTML・人への知らせを働かせない", () => {
-    const text = reviewComment([
-      {
-        number: 1,
-        title: "a | b www.example.com",
-        body: "区分: 大きい — @someone &#64;someone <img src=x> [x](https://example.com)",
-      },
-    ]);
+    const text = reviewComment(
+      [
+        {
+          number: 1,
+          title: "a | b www.example.com",
+          body: "区分: 大きい — @someone &#64;someone <img src=x> [x](https://example.com)",
+          answered: true,
+        },
+      ],
+      source,
+    );
     assert.ok(text.includes(String.raw`a \| b`));
     assert.doesNotMatch(text, /@someone|&#64;|[^\\]<img|[^\\]\[x|https:\/\/|www\./u);
+  });
+});
+
+describe("人が見ていない PR の抜き取り", () => {
+  const source = { repository: "o/r", tag: "v1.0.0" };
+  const pulls = (answered: boolean) =>
+    [1, 2, 3, 4, 5].map((number) => ({ number, title: `題${number}`, body: "", answered }));
+  const picked = (text: string) =>
+    [...text.matchAll(/^\| #(\d+) \|.*issues\/new/gmu)].map((m) => Number(m[1]));
+
+  it("3 件を選び、書き直しても、持ち主が答えた PR が増えても、残りの選び方は変わらない", () => {
+    const first = picked(reviewComment(pulls(false), source));
+    assert.equal(first.length, 3);
+    assert.deepEqual(picked(reviewComment(pulls(false).toReversed(), source)), first);
+    const answered = pulls(false).map((p) => ({ ...p, answered: p.number === first[0] }));
+    assert.deepEqual(picked(reviewComment(answered, source)).slice(0, 2), first.slice(1));
+  });
+
+  it("持ち主が全部に答えていれば、出さない", () => {
+    assert.doesNotMatch(reviewComment(pulls(true), source), /抜き取り/u);
+  });
+
+  it("押すと、目的と受入条件の入った Issue の下書きが開く", () => {
+    const text = reviewComment(pulls(false).slice(0, 1), source);
+    const url = new URL(/\((https:[^)]+)\)/u.exec(text)![1]!);
+    assert.equal(url.origin + url.pathname, "https://github.com/o/r/issues/new");
+    assert.match(url.searchParams.get("title")!, /#1 /u);
+    assert.match(url.searchParams.get("body")!, /^## 目的\n[^]*^## 受入条件\n/mu);
   });
 });
 
@@ -78,6 +119,7 @@ describe("writeReview", () => {
       "/compare/v1.0.0...main": {
         commits: [{ sha: "0123456789", commit: { message: "feat: a (#2)" } }],
       },
+      "/pulls/2/reviews": [{ state: "APPROVED", user: { login: "pullfrog[bot]" } }],
       "/pulls/2": { number: 2, title: "a", body: "区分: 大きい — b" },
       "/issues/9/comments": [],
       ...over,
@@ -103,6 +145,15 @@ describe("writeReview", () => {
       [["POST", "/issues/9/comments"]],
     );
     assert.match(sent[0]!.body, /\| #2 \|/u);
+  });
+
+  it("持ち主のレビューだけを、人の答えに数える", async () => {
+    const byBot = github({});
+    await writeReview("o/r", "v1.0.0", "t", byBot.fetcher);
+    assert.match(byBot.sent[0]!.body, /1 件から 1 件/u);
+    const byOwner = github({ "/pulls/2/reviews": [{ state: "APPROVED", user: { login: "o" } }] });
+    await writeReview("o/r", "v1.0.0", "t", byOwner.fetcher);
+    assert.doesNotMatch(byOwner.sent[0]!.body, /抜き取り/u);
   });
 
   it("自分のコメントがあれば書き直し、ほかの人の同じ印のコメントには触らない", async () => {
