@@ -22,7 +22,7 @@ import {
   planSettings,
   waiting,
 } from "../../src/director/core/plan-ledger.ts";
-import { plan, type Ledger, type RunRow } from "../../src/director/core/plan.ts";
+import { plan, type Ledger, type PlanAction, type RunRow } from "../../src/director/core/plan.ts";
 import { LABELS } from "../../src/flow/core/labels.ts";
 import { MAX_FIRE_WAIT_MS } from "../../src/flow/core/rules.ts";
 import type { Observed } from "../../src/github/core/observe.ts";
@@ -155,17 +155,35 @@ describe("applyPlan（plan の台帳に書くことを、そのまま当てる�
     assert.equal(l.runs[0].madePr, 5);
   });
 
-  it("GitHub に書くことは台帳を変えない", () => {
-    const l = emptyLedger(ISSUE);
-    const next = applyPlan(
-      l,
-      [
-        { type: "labels", issue: ISSUE, add: [LABELS.working], remove: [] },
-        { type: "ready", issue: ISSUE, pr: 1, sha: "a", review: false },
+  describe("GitHub に書くことと stop-run は、行の入った台帳を変えない", () => {
+    const filled: Ledger = {
+      ...withRuns(runRow({ run: 1, job: "implement", firedAt: T0, claimedAt: T0 })),
+      waits: [
+        {
+          reason: "missing",
+          since: T0,
+          labelWrittenAt: T0,
+          releasedAt: null,
+          labelClearedAt: null,
+          run: 1,
+          sha: "a",
+          toldAt: null,
+        },
       ],
-      T0,
-    );
-    assert.deepEqual(next, l);
+      heads: [{ pr: 1, sha: "a", firstSeenAt: T0 }],
+    };
+    const cases: PlanAction[] = [
+      { type: "labels", issue: ISSUE, add: [LABELS.working], remove: [LABELS.implement] },
+      { type: "ready", issue: ISSUE, pr: 1, sha: "a", review: false },
+      { type: "field", issue: ISSUE, field: "Priority", value: "P1" },
+      { type: "status", issue: ISSUE, name: "In Progress", category: "started" },
+      { type: "stop-run", issue: ISSUE, run: 1 },
+    ];
+    for (const action of cases) {
+      it(action.type, () => {
+        assert.deepEqual(applyPlan(filled, [action], T0 + MIN), filled);
+      });
+    }
   });
 });
 

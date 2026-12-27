@@ -103,9 +103,7 @@ function applyAction(
       break;
     }
     case "see-head": {
-      if (!next.heads.some((h) => h.pr === a.pr && h.sha === a.sha)) {
-        next.heads.push({ pr: a.pr, sha: a.sha, firstSeenAt: now });
-      }
+      seeHead(next, a, now);
       break;
     }
     case "close": {
@@ -119,7 +117,16 @@ function applyAction(
     case "stop-run": {
       break;
     }
+    default: {
+      a satisfies never;
+    }
   }
+}
+
+/** 最初に見た時刻を残すため、もう見た頭なら足さない */
+function seeHead(next: Draft, a: Extract<PlanAction, { type: "see-head" }>, now: number): void {
+  if (next.heads.some((h) => h.pr === a.pr && h.sha === a.sha)) return;
+  next.heads.push({ pr: a.pr, sha: a.sha, firstSeenAt: now });
 }
 
 function applyRunAction(
