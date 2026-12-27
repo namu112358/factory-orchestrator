@@ -34,17 +34,6 @@
       }
     },
     {
-      "files": ["test/worker/otel-queries.test.ts"],
-      "rules": {
-        "complexity": [
-          "error",
-          {
-            "max": 17
-          }
-        ]
-      }
-    },
-    {
       "files": ["test/worker/support/fake-github.ts"],
       "rules": {
         "complexity": [
