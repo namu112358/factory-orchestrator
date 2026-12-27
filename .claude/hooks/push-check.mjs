@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // commit を送る前に、CI の check と同じ検査（typecheck・format:check・lint）を手元で流し、落ちたら送らせない。PreToolUse の Bash で動く。
 // レビュー役の合格は、git の pre-push フック（prereview-push.mjs）が見る。ここでは、それが入っていることだけを確かめる。
-// 突き返したものは記録し、push-report.mjs が PR に残す。
+// 突き返したものと、検査ごとにかかった時間は記録し、push-report.mjs が PR に残す。
 // 断り方（終了コード 2 と、理由の標準エラー）は https://code.claude.com/docs/en/hooks-reference による。
 // テスト（pnpm test）は時間がかかるので流さず、CI に任せる。
 
@@ -159,29 +159,41 @@ function setupRefusal({ ours, root }, command, exists) {
 
 /**
  * @param {string} dir
- * @param {{ script: string, output: string }} failed
+ * @param {readonly CheckRun[]} runs
  */
-function saveFailure(dir, { script, output }) {
+function saveRuns(dir, runs) {
   const head = git(dir, ["rev-parse", "HEAD"]) ?? "";
+  const branch = currentBranch(dir);
   try {
-    record(dir, currentBranch(dir), { kind: "check", name: script, verdict: "stop", head, output });
+    for (const { script, passed, output, ms, at } of runs) {
+      const verdict = passed ? "pass" : "stop";
+      if (!passed) record(dir, branch, { kind: "check", name: script, verdict, head, output });
+      record(dir, branch, { kind: "time", name: script, verdict, head, output: "", ms, at });
+    }
   } catch (error) {
-    // 記録できなくても、断りは返す（ここで投げると、main が検査を流せなかったと見て通す）
+    // 記録できなくても、検査の答えは変えない（ここで投げると、main が検査を流せなかったと見て通す）
     process.stderr.write(`push-check: 記録できなかった（${error}）\n`);
   }
 }
 
+/** @typedef {{ script: string, passed: boolean, output: string, ms: number, at: string }} CheckRun at は終わった時刻 */
+
 /**
  * @param {string} root
  * @param {typeof runScript} run
- * @returns {{ script: string, output: string } | null} 初めに落ちた検査
+ * @returns {CheckRun[]} 流した検査。落ちたら、そこで止める
  */
-function firstFailure(root, run) {
+function runChecks(root, run) {
+  const runs = [];
   for (const script of CHECKS) {
+    const from = performance.now();
     const { status, output } = run(script, root);
-    if (status !== 0) return { script, output };
+    const passed = status === 0;
+    const ms = Math.round(performance.now() - from);
+    runs.push({ script, passed, output, ms, at: new Date().toISOString() });
+    if (!passed) break;
   }
-  return null;
+  return runs;
 }
 
 /** @param {any} input */
@@ -209,10 +221,10 @@ function placeOf(command, cwd, project) {
  * @returns {string | null} 断る理由
  */
 function checkRefusal({ dir, ours, root }, run) {
-  const failed = firstFailure(root, run);
-  if (failed === null) return null;
-  if (ours) saveFailure(dir, failed);
-  return failReason(failed.script, failed.output);
+  const runs = runChecks(root, run);
+  if (ours) saveRuns(dir, runs);
+  const failed = runs.find(({ passed }) => !passed);
+  return failed ? failReason(failed.script, failed.output) : null;
 }
 
 /**

@@ -3,7 +3,7 @@ import { record } from "../../flow/core/schema.ts";
 import { id, nested, orNull, read, text } from "../../github/core/schema.ts";
 
 /**
- * push の前に手元で突き返された記録のコメント（`.claude/hooks/push-report.mjs` の commentBody が書く）を読む。
+ * push の前に手元で突き返された記録と、検査にかかった時間のコメント（`.claude/hooks/push-report.mjs` の commentBody が書く）を読む。
  * 形が合うことは、本物の commentBody で作った本文を読み戻して確かめる（test/core/findings.test.ts）
  */
 type Finding = {
@@ -16,11 +16,22 @@ type Finding = {
   output: string;
 };
 
+/** 検査を 1 回流した時間（通ったときも） */
+type CheckTime = {
+  name: string;
+  verdict: "stop" | "pass";
+  head: string;
+  /** 終わった時刻 */
+  at: number;
+  durationMs: number;
+};
+
 export type FindingsComment = {
   pr: number;
   /** 記録の置き場（セッションのコンテナごと） */
   clone: string;
   findings: Finding[];
+  times: CheckTime[];
   login: string | null;
   /** author_association だけで、書き込みの権限のある人と分かるか */
   trusted: boolean;
@@ -29,6 +40,8 @@ export type FindingsComment = {
 const MARKER = /^<!-- push-check-findings clone=([0-9a-f-]{36}) -->$/u;
 const SUMMARY =
   /^<details><summary>(?<stage>検査|レビュー)（(?<name>[^）]+)）・(?<verdict>突き返し|合格)・(?<head>[0-9a-f]{7})・(?<iso>[0-9TZ:.-]+)<\/summary>$/u;
+const TIME =
+  /^\| (?<name>[\w:-]+) \| (?<verdict>突き返し|合格) \| (?<seconds>\d+\.\d) \| (?<head>[0-9a-f]{7}) \| (?<iso>[0-9TZ:.-]+) \|$/u;
 const FENCE = /^(`{3,})text$/u;
 
 const WRITTEN: ReadonlySet<string | null> = new Set(["created", "edited"]);
@@ -39,6 +52,16 @@ const commentShape = record({
   comment: nested({ body: text, author_association: text, user: nested({ login: text }) }),
 });
 
+const verdictOf = (word: string | undefined) => (word === "合格" ? "pass" : "stop");
+
+function timeOf(line: string | undefined): CheckTime | null {
+  const { name = "", verdict, seconds, head = "", iso = "" } = TIME.exec(line ?? "")?.groups ?? {};
+  const at = Date.parse(iso);
+  if (Number.isNaN(at)) return null;
+  const durationMs = Math.round(Number(seconds) * 1000);
+  return { name, verdict: verdictOf(verdict), head, at, durationMs };
+}
+
 function summaryOf(line: string | undefined): Omit<Finding, "output"> | null {
   const { stage, name = "", verdict, head = "", iso = "" } = SUMMARY.exec(line ?? "")?.groups ?? {};
   const at = Date.parse(iso);
@@ -46,7 +69,7 @@ function summaryOf(line: string | undefined): Omit<Finding, "output"> | null {
   return {
     kind: stage === "レビュー" ? "review" : "check",
     name,
-    verdict: verdict === "合格" ? "pass" : "stop",
+    verdict: verdictOf(verdict),
     head,
     at,
   };
@@ -75,14 +98,18 @@ function findingAt(
   return body && { finding: { ...summary, output: body.output }, next: body.next };
 }
 
-function findingsIn(lines: readonly string[]): Finding[] {
-  const found: Finding[] = [];
+/** 時間の行は、突き返しの中身（囲みの中）にある同じ形の行を数えないよう、囲みの外だけで読む */
+function recordsIn(lines: readonly string[]): { findings: Finding[]; times: CheckTime[] } {
+  const findings: Finding[] = [];
+  const times: CheckTime[] = [];
   for (let i = 0; i < lines.length;) {
     const one = findingAt(lines, i);
-    if (one !== null) found.push(one.finding);
+    if (one !== null) findings.push(one.finding);
+    const time = one === null ? timeOf(lines[i]) : null;
+    if (time !== null) times.push(time);
     i = one?.next ?? i + 1;
   }
-  return found;
+  return { findings, times };
 }
 
 /** PR に書いた・書き直したコメント */
@@ -104,7 +131,7 @@ export function findingsComment(event: string, payload: unknown): FindingsCommen
   return {
     pr,
     clone,
-    findings: findingsIn(lines),
+    ...recordsIn(lines),
     login: comment.user.login,
     trusted: REVIEW_WRITERS.includes(comment.author_association ?? ""),
   };
