@@ -1,6 +1,6 @@
 import Anthropic, { APIError } from "@anthropic-ai/sdk";
 
-import type { ClaudeError } from "./core/claude-keys.ts";
+import { claudeErrorCode, type ClaudeError } from "./core/claude-keys.ts";
 
 /**
  * Claude API の口。送り先は固定で、環境の値でも画面からでも変えられない（登録したキーを、よそへ送らせない）。
@@ -35,8 +35,15 @@ function claudeRetryAfter(error: unknown): number | null {
   return Number.isFinite(seconds) && seconds > 0 ? seconds : null;
 }
 
+/** 答えの中の誤りの文。問いの中身を含みうるので、見分けるだけに使い、出さない */
+function claudeMessage(error: APIError): string {
+  const body = error.error as { error?: { message?: unknown } } | undefined;
+  const message = body?.error?.message;
+  return typeof message === "string" ? message : "";
+}
+
 export const claudeErrorOf = (error: unknown): ClaudeError => ({
   status: claudeStatus(error),
-  code: error instanceof APIError ? error.errorCode : null,
+  code: error instanceof APIError ? claudeErrorCode(error.errorCode, claudeMessage(error)) : null,
   retryAfter: claudeRetryAfter(error),
 });

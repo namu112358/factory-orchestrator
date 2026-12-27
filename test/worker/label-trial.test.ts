@@ -219,7 +219,7 @@ describe("過去の Issue で試す", () => {
     expect(workerCalls).toEqual([]);
   });
 
-  it("リポジトリごとに 24 時間で 20 回まで", async () => {
+  it("前の頼みがいくつあっても試せる。24 時間を過ぎた頼みは消す", async () => {
     await env.DB.prepare(
       `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 20)
        INSERT INTO label_trials (id, repository, instructions, models, result, created_by, created_at)
@@ -227,12 +227,13 @@ describe("過去の Issue で試す", () => {
     )
       .bind(NOW - 1000)
       .run();
-    expect((await attempt("code-admin", {})).status).toBe(429);
+    expect((await attempt("code-admin", {})).status).toBe(200);
+    expect(await rows()).toHaveLength(21);
     await env.DB.prepare("UPDATE label_trials SET created_at = ?")
       .bind(NOW - 86_400_000)
       .run();
     expect((await attempt("code-admin", {})).status).toBe(200);
-    expect(await rows(), "上限を数え終えた頼みは消す").toHaveLength(1);
+    expect(await rows()).toHaveLength(1);
   });
 });
 

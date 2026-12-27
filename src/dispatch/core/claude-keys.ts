@@ -1,6 +1,6 @@
 /**
  * Claude API のキーが使えなかった理由。
- * refused: ほかの理由で断られたが、同じ問いが次のキーでは通った（キーに付けた月の上限に達すると、番号も符号も問いの誤りと同じ 400 になる）
+ * refused: ほかの理由で断られたが、同じ問いが次のキーでは通った（問いの誤りと同じ 400 で断られ、文でも見分けられないもの）
  */
 type KeyFailure = "bad-key" | "billing" | "spend-limit" | "rate-limited" | "refused";
 
@@ -9,6 +9,21 @@ export type KeyTrouble = { failure: KeyFailure; restMs: number };
 const HOUR_MS = 60 * 60 * 1000;
 /** Retry-After の無い 429 */
 const SHORT_REST_MS = 60 * 1000;
+
+const TIER_LIMIT = "enforced_spend_limit_reached";
+/** Claude API の符号ではなく、文から見分けたときに使う値 */
+const OWN_LIMIT = "own_spend_limit";
+const OWN_LIMIT_MESSAGE = /^You have reached your specified (?:workspace )?API usage limits/u;
+
+/**
+ * 失敗の符号。自分で決めた月の上限に達した 400 には符号が無く、問いの誤りと見分けられるのは文の始まりだけ
+ * （https://platform.claude.com/docs/en/api/rate-limits の「Setting your own spend limit」）。文が変わったら、ただの 400 に戻る
+ */
+export const claudeErrorCode = (code: string | null, message: string): string | null =>
+  code ?? (OWN_LIMIT_MESSAGE.test(message) ? OWN_LIMIT : null);
+
+export const isSpendLimit = (code: string | null): boolean =>
+  code === TIER_LIMIT || code === OWN_LIMIT;
 
 const BY_STATUS: Readonly<Record<number, KeyFailure>> = {
   401: "bad-key",
@@ -28,13 +43,13 @@ export type ClaudeError = { status: number | null; code: string | null; retryAft
  */
 export function keyTrouble({ status, code, retryAfter }: ClaudeError): KeyTrouble | null {
   if (status === null || !isRefusal(status)) return null;
-  if (status !== 429) return { failure: BY_STATUS[status] ?? "refused", restMs: HOUR_MS };
-  return code === "enforced_spend_limit_reached"
-    ? { failure: "spend-limit", restMs: HOUR_MS }
-    : {
+  if (isSpendLimit(code)) return { failure: "spend-limit", restMs: HOUR_MS };
+  return status === 429
+    ? {
         failure: "rate-limited",
         restMs: retryAfter === null ? SHORT_REST_MS : retryAfter * 1000,
-      };
+      }
+    : { failure: BY_STATUS[status] ?? "refused", restMs: HOUR_MS };
 }
 
 /** どのキーでも駄目だったとき、待てば通るもの（回数の上限）があれば、それを全体の結果にする */
