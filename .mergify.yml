@@ -79,6 +79,19 @@ merge_protections:
       - check-success=@sonarqubecloud/SonarCloud Code Analysis
       - "check-success=@socket-security/Socket Security: Pull Request Alerts"
       - check-success=@github-actions/issue-link
+  # 版の PR と列の試しの PR は、名前だけでなく作者も見る（機械の PR を外す条件を、人や AI が名乗れないように。Issue #1087）
+  - name: 機械が作っていない PR は、ブランチの名前を問わず CI・SonarQube Cloud・Socket・Issue の結びを通す
+    if:
+      - base=main
+      - head~=^(release-please--|mergify/merge-queue/)
+      - -author=github-actions[bot]
+      - -author=mergify[bot]
+      - queue-position=-1
+    success_conditions:
+      - check-success=@github-actions/check
+      - check-success=@sonarqubecloud/SonarCloud Code Analysis
+      - "check-success=@socket-security/Socket Security: Pull Request Alerts"
+      - check-success=@github-actions/issue-link
   # AI が作った PR が .github/CODEOWNERS のパス（番人）に当たれば、持ち主の Approve を待つ（Issue #618）。門の本体は default の列の
   # queue_conditions で、この規則は待ちを PR のチェックに見せ、人が手で押すマージも止める。GitHub の ruleset の
   # 「Require review from Code Owners」にしないのは、ruleset で Mergify を exempt にしているので Mergify のマージに当たらず、

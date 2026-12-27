@@ -139,8 +139,8 @@ function checkGates(c: MergifyConfig): void {
   );
   assert.equal(
     c.protectionCount,
-    6,
-    "merge_protections の規則は、AI が作った PR と main の必須チェック（版の PR・それ以外・fork の PR）と、CODEOWNERS と区分の Approve",
+    7,
+    "merge_protections の規則は、AI が作った PR と main の必須チェック（版の PR・それ以外・fork の PR・機械の PR の名前だけのもの）と、CODEOWNERS と区分の Approve",
   );
   assert.equal(c.queueCount, 3, "列は AI が作った PR・版の PR・持ち主の PR の 3 つ");
   assert.equal(c.queue.mergeMethod, "squash");
@@ -230,6 +230,17 @@ function checkGates(c: MergifyConfig): void {
       // fork から版の PR・列の試しの PR と同じ名前のブランチで出しても、門が外れない
       {
         if: [`-${repoCondition(c)}`, "base=main"],
+        success: [`check-success=@${CI_APP_SLUG}/check`, ...gates].toSorted(byCodeUnit),
+      },
+      // 機械の PR を外す条件を、同じリポジトリのブランチの名前だけで名乗っても、門が外れない
+      {
+        if: [
+          "-author=github-actions[bot]",
+          "-author=mergify[bot]",
+          "base=main",
+          "head~=^(release-please--|mergify/merge-queue/)",
+          "queue-position=-1",
+        ],
         success: [`check-success=@${CI_APP_SLUG}/check`, ...gates].toSorted(byCodeUnit),
       },
       // CODEOWNERS の Approve の待ちを、列に入る前の AI が作った PR のチェックに見せる
