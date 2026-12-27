@@ -125,13 +125,12 @@ export type WaitDef = Narrow<
 >;
 export type SlackDef = Narrow<Row<"SlackRow">, { id: HumanReason }>;
 /**
- * 自動のリファインメントの拾い方を決めるラベル（オーケストレーターは書かない）。優先度は人が付ける（拾ってよい印にするため）。危険度と難しさは、
- * 人か見立てが付ける。rank は小さいほど先（exclude は null）
+ * リファインメントの枠と並びの順を決めるラベル。人か見立てが付ける。rank は小さいほど先（exclude は null）
  */
 type TriageDef = Narrow<Row<"TriageRow">, { kind: TriageKind }>;
 /**
  * 危険度と手間の線（triage のラベルの名前。その rank 以下が内）。auto: AI が実装からマージまで進めてよい範囲。
- * refine: 自動のリファインメントで拾う上限。名前で持つのは、rank の並びを直しても線が静かにずれないため
+ * refine: 待ちの並びの順で重さを分ける上限（それより重いものは、並びを分けない）。名前で持つのは、rank の並びを直しても線が静かにずれないため
  */
 export type ScopeLine = "auto" | "refine";
 type ScopeDef = Readonly<Record<ScopeLine, Readonly<Record<ScopedKind, string>>>>;

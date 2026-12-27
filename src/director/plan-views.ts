@@ -1,8 +1,9 @@
 import type { FireRequest } from "../dispatch/core/dispatch.ts";
+import type { FireWork } from "../dispatch/core/fire-budget.ts";
 import { combineOwner, type OwnerAnswer } from "../dispatch/core/owner.ts";
 import type { Limits } from "../dispatch/core/ports.ts";
-import type { SlotKind } from "../dispatch/core/slot.ts";
-import type { IssueState, Job, Turn } from "../flow/core/types.ts";
+import { type SlotKind, slotKindOf } from "../dispatch/core/slot.ts";
+import type { IssueState, Job, RefineLane, Turn } from "../flow/core/types.ts";
 import type { CurrentRun } from "../github/core/pulls.ts";
 import { type QueueStats, queueStats } from "../slack/core/slack.ts";
 import { initialState } from "./core/gate.ts";
@@ -16,7 +17,7 @@ type PlanSql = Pick<SqlStorage, "exec">;
 
 /** 関門の入力の持ち主と、起動を待たせるか（src/director/plan-host.ts の PlanHost の一部） */
 type GateHost = {
-  fireHold(issue: number, job: Job, now: number): number | null;
+  fireHold(issue: number, work: FireWork, now: number): number | null;
   currentOwner(issue: number): string | null;
   runOwner(issue: number): string | null;
 };
@@ -58,6 +59,9 @@ export type PlanView = {
 export const occupies = (turn: Turn, passed: boolean) =>
   turn === "ai" || (turn === "outside" && !passed);
 
+const laneOf = (r: Pick<IssueRow, "refine_lane">): { lane?: RefineLane } =>
+  r.refine_lane === null ? {} : { lane: r.refine_lane };
+
 /** 古い時間帯の行は消さない */
 export function readsInHourOf(
   sql: PlanSql,
@@ -92,7 +96,8 @@ export function gateInputs(
       r.turn !== "waiting" ||
       r.job === null ||
       now === null ||
-      (r.overlap_with === null && host.fireHold(r.issue, r.job, now) === null),
+      (r.overlap_with === null &&
+        host.fireHold(r.issue, { job: r.job, ...laneOf(r) }, now) === null),
   );
   const others = rows.map((r): IssueState => ({
     ...initialState(r.issue),
@@ -101,6 +106,7 @@ export function gateInputs(
     work: gateWork(r),
     passed: r.passed === 1,
     ...(r.queue_rank === null ? {} : { rank: r.queue_rank }),
+    ...laneOf(r),
   }));
   const owners = new Map<number, string | null>([
     ...others.map((s): [number, string | null] => [
@@ -260,9 +266,7 @@ export function viewsOf(sql: PlanSql): PlanView[] {
       turn: r.turn,
       slot:
         r.turn === "waiting" || occupies(r.turn, r.passed === 1)
-          ? gateWork(r) === "refine"
-            ? "refine"
-            : "implement"
+          ? slotKindOf({ work: gateWork(r), ...laneOf(r) })
           : null,
       nextAt: r.next_at,
       reviewedAt: r.reviewed_at,

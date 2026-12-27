@@ -156,6 +156,11 @@ describe("認めるコメント", () => {
     expect(f.github.dependencies.get(store)).toBeUndefined();
     expect([f.github.parents.get(api), f.github.parents.get(store)]).toEqual([9811, 9811]);
     expect(f.github.labelsOf(api)).toEqual(["effort:medium", "priority:p2", "risk:moderate"]);
+    // 前提と優先度が付くまで、自動で拾われないように止めておく
+    expect(f.github.created.every((c) => c.labels.includes("next:human"))).toBe(true);
+    const onApi = f.github.writes.filter((w) => w.path.includes(`/issues/${api}/`));
+    expect(onApi.at(-1)).toMatchObject({ method: "DELETE" });
+    expect(onApi.at(-1)?.path).toMatch(/next(:|%3A)human$/u);
     expect(f.github.labelsOf(9811)).toEqual(["priority:p2", "type:epic"]);
     await f.advance(2 * HOUR);
     await f.settle();

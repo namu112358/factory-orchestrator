@@ -67,6 +67,7 @@ describe("設定", () => {
       writeStatus: false,
       conflictRecheckMs: DEFAULT_CONFLICT_RECHECK_MS,
       autoRefine: false,
+      autoPickPerDay: null,
       overlapGate: true,
     });
     assert.deepEqual(
@@ -81,6 +82,7 @@ describe("設定", () => {
         writeStatus: true,
         conflictRecheckMs: DEFAULT_CONFLICT_RECHECK_MS,
         autoRefine: false,
+        autoPickPerDay: null,
         overlapGate: true,
       },
     );
@@ -285,7 +287,7 @@ describe("planOne（関門を含めて 1 つの Issue を決める）", () => {
   });
 
   it("リファインメントと実装の枠を分ける（Issue #204）", () => {
-    const split = { perOwner: 3, total: null, refinePerOwner: 3 };
+    const split = { perOwner: 3, total: null, refinePerOwner: { priority: 3, scope: 3 } };
     const refining = (issue: number) => ({ ...busy(issue), work: "refine" as const });
     const refineObs = observed({ labels: [LABELS.refine] });
     // 実装の枠が埋まっていても、リファインメントの待ちは起動する

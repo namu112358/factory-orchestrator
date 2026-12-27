@@ -37,7 +37,7 @@ const issueSchema = v.object({
 export type SnapshotIssue = v.InferOutput<typeof issueSchema>;
 
 const snapshotSchema = v.object({
-  /** 優先度のラベルで自動のリファインメントを拾う設定（PLAN_AUTO_REFINE）か */
+  /** 合図の無い Issue も自動のリファインメントで拾う設定（PLAN_AUTO_REFINE）か */
   autoRefine: v.boolean(),
   issues: v.array(issueSchema),
 });

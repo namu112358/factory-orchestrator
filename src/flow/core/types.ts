@@ -13,6 +13,11 @@ export type TriageKind = (typeof TRIAGE_KINDS)[number];
 export const SCOPED_KINDS = ["risk", "effort"] as const satisfies readonly TriageKind[];
 export type ScopedKind = (typeof SCOPED_KINDS)[number];
 
+/**
+ * リファインメントの枠の列。scope: 見立てが自動の範囲（flow.json の scope.auto）に入る・priority: 範囲の外か、見立てがまだ無い
+ */
+export type RefineLane = "priority" | "scope";
+
 /** AI の番で台帳に持つ「次に起動する仕事」（レビューの起こし直し・見直しは直しの枠に数える） */
 export type Work = Exclude<Job, "rereview" | "reassess">;
 
@@ -125,7 +130,7 @@ export type HumanReason = (typeof HUMAN_REASONS)[number];
 
 /**
  * 関門で数える Issue の番（plan の見直しの答えから作る。core/plan.ts の gateState）。
- * 関門が読むのは issue・turn・waitingSince・passed と work（枠の種類）だけ。ほかの欄は使わない埋め草（core/gate.ts の
+ * 関門が読むのは issue・turn・waitingSince・passed と work・lane（枠の種類）だけ。ほかの欄は使わない埋め草（core/gate.ts の
  * initialState の値）。時刻は UNIX 時刻のミリ秒。
  * 待ちの順は、waitingSince の古い順（同じなら番号の小さい順）。
  * passed: Approve 待ち（外の番で、PR の頭の commit で両方が通り、Ready にした後）か。Approve 待ちは枠を使わない。
@@ -147,6 +152,8 @@ export type IssueState = {
   expiredHuman: boolean;
   /** 関門の待ちの並びの順（小さいほど先。無ければ同じ順として数える） */
   rank?: number;
+  /** リファインメントの枠の列（無ければ priority として数える） */
+  lane?: RefineLane;
 };
 
 /** sha は、PR の頭と同じと確かめたチェックの commit */

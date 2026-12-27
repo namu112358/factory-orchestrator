@@ -33,10 +33,11 @@ import {
   waitsWritten,
 } from "./core/plan-ledger.ts";
 import type { Ledger } from "./core/plan.ts";
-import { PlanDecide, planLimits } from "./plan-decide.ts";
+import { PlanDecide } from "./plan-decide.ts";
 import { knownGates } from "./plan-gates.ts";
 import type { PlanHost } from "./plan-host.ts";
 import { assessmentWritten, handBack, handedWritten, settleAssessment } from "./plan-labels.ts";
+import { planLimits } from "./plan-refine.ts";
 import { initPlanTables, issueRow, type IssueRow, loadLedger, saveLedger } from "./plan-store.ts";
 import { dropTouch } from "./plan-touch.ts";
 import {

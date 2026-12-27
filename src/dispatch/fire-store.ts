@@ -7,6 +7,7 @@ import {
   fireAccountViews,
   fireHoldUntil,
   firePortViews,
+  type FireWork,
   orderByRoom,
   type FireAccountView,
   type FireCalls,
@@ -312,7 +313,7 @@ export class FireStore {
     return orderByRoom(
       candidates,
       this.fireCalls(now),
-      job,
+      { job },
       fireBudgetOf(this.host.env()),
       now,
       portAccountsOf(this.host.env()),
@@ -325,10 +326,10 @@ export class FireStore {
    * 見直しが起動を決める前に聞く: 今の持ち主のその仕事の口が、どれも残りが少ない（429 の待ちの中を含む）なら、
    * 空くいちばん早い時刻（待たせる）。待たせないなら null（src/dispatch/core/fire-budget.ts）
    */
-  fireHold(issue: number, job: Job, now: number): number | null {
+  fireHold(issue: number, work: FireWork, now: number): number | null {
     const candidates = candidatePorts(
       this.host.currentOwner(issue),
-      job,
+      work.job,
       portBookOf(this.host.env()),
     );
     // どのアカウントも休みなら、いちばん早く休みが解ける時刻まで待たせる（人待ちにしない）。
@@ -340,7 +341,7 @@ export class FireStore {
       fireHoldUntil(
         candidates,
         this.fireCalls(now),
-        job,
+        work,
         fireBudgetOf(this.host.env()),
         now,
         blocked,

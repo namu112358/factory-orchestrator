@@ -4,7 +4,7 @@ import { byCodeUnit } from "../../flow/core/order.ts";
 import { login, loginKey } from "../../flow/core/person.ts";
 import { WIP_LIMIT } from "../../flow/core/rules.ts";
 import { decimalInt, envValue } from "../../flow/core/schema.ts";
-import type { Job } from "../../flow/core/types.ts";
+import type { Job, RefineLane } from "../../flow/core/types.ts";
 /**
  * 人ごとの起動の口と、人ごとの枠の設定（docs/design/routines.md）。
  *
@@ -510,14 +510,20 @@ export function fireRetryDelay(
 /**
  * perOwner: 人ごとの作業中（AI の番と、Approve 待ちでない外の番）の上限・total: null は上限無し・
  * refinePerOwner: あれば、perOwner は実装の枠（実装・直し・見直しと、レビューと CI を待つ PR）の上限になり、
- * リファインメントと分けて数える。無ければ 1 つの枠
+ * リファインメントの 2 つの列と分けて数える。無ければ 1 つの枠
  */
-export type Limits = { perOwner: number; total: number | null; refinePerOwner?: number };
+export type Limits = { perOwner: number; total: number | null; refinePerOwner?: RefineLimits };
+
+export type RefineLimits = Readonly<Record<RefineLane, number>>;
 
 export const DEFAULT_LIMITS: Limits = { perOwner: WIP_LIMIT, total: null };
 
-/** WIP_LIMIT_REFINE_PER_OWNER の既定 */
-export const DEFAULT_REFINE_LIMIT = 3;
+export const DEFAULT_REFINE_LIMITS: RefineLimits = { priority: 1, scope: 2 };
+
+export const REFINE_LIMIT_VARS = {
+  priority: "WIP_LIMIT_REFINE_PRIORITY_PER_OWNER",
+  scope: "WIP_LIMIT_REFINE_SCOPE_PER_OWNER",
+} as const satisfies Record<RefineLane, string>;
 
 /** どれも秘密でない。空・無しなら既定 */
 export type LimitVars = {
@@ -545,11 +551,17 @@ export function parseLimits(vars: LimitVars): { limits: Limits; problems: string
   };
 }
 
-export function parseRefineLimit(raw: string | undefined): { limit: number; problems: string[] } {
-  const n = count(raw);
-  if (n === null)
-    return { limit: DEFAULT_REFINE_LIMIT, problems: ["WIP_LIMIT_REFINE_PER_OWNER が合いません"] };
-  return { limit: n ?? DEFAULT_REFINE_LIMIT, problems: [] };
+export function parseRefineLimits(vars: Readonly<Record<RefineLane, string | undefined>>): {
+  limits: RefineLimits;
+  problems: string[];
+} {
+  const problems: string[] = [];
+  const pick = (lane: RefineLane): number => {
+    const n = count(vars[lane]);
+    if (n === null) problems.push(`${REFINE_LIMIT_VARS[lane]} が合いません`);
+    return n ?? DEFAULT_REFINE_LIMITS[lane];
+  };
+  return { limits: { priority: pick("priority"), scope: pick("scope") }, problems };
 }
 
 /**

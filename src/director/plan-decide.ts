@@ -1,6 +1,4 @@
 import type { RunEndKind } from "../d1/core/runs.ts";
-import type { Limits } from "../dispatch/core/ports.ts";
-import { refineLimitOf } from "../dispatch/ports.ts";
 import { assessDiff, assessedLabels } from "../flow/core/assessment.ts";
 import { WAIT_DEF } from "../flow/core/flow.ts";
 import { interactiveNote } from "../flow/core/interactive-note.ts";
@@ -20,7 +18,7 @@ import {
   type PlanSettings,
   waiting,
 } from "./core/plan-ledger.ts";
-import { gateState, gateWork, type Ledger, type Plan, type PlanAction } from "./core/plan.ts";
+import { gateState, type Ledger, type Plan, type PlanAction } from "./core/plan.ts";
 import { pushesEmpty } from "./core/requeue.ts";
 import { noteGates } from "./plan-gates.ts";
 import type { PlanHost, PlanReviewRecord } from "./plan-host.ts";
@@ -31,6 +29,7 @@ import {
   removesHuman,
   reopenAssessment,
 } from "./plan-labels.ts";
+import { autoPickHold, laneKept, noteAutoPick, planLimits, refineSlot } from "./plan-refine.ts";
 import type { IssueRow } from "./plan-store.ts";
 import { noteTouch, overlapHold, type OverlapHold } from "./plan-touch.ts";
 import { gateInputs, occupies } from "./plan-views.ts";
@@ -146,11 +145,6 @@ function planDetail(plan: ReviewPlan | null) {
   };
 }
 
-/** リファインメントと実装の枠を分けて数える */
-export function planLimits(host: Pick<PlanHost, "limits" | "env">): Limits {
-  return { ...host.limits(), refinePerOwner: refineLimitOf(host.env()) };
-}
-
 /** 決めるのに使う台帳と合図の口（src/director/plan.ts の PlanEngine） */
 type PlanLedgers = {
   settings(): PlanSettings;
@@ -259,6 +253,7 @@ export class PlanDecide {
     const owner = fire ? this.host.fixRunOwner(issue) : null;
     const next = applyPlan(ledger, p.actions, now, owner);
     this.engine.save(next);
+    noteAutoPick(this.sql, p, now);
 
     const reason = `plan:${p.phase}`;
     const send = this.sender(reason, now);
@@ -336,13 +331,8 @@ export class PlanDecide {
     // 整えの回の終わりで書くラベル（1 度だけ。今の姿にあるものは書かない）。plan は、これを付いたものとして決める
     // （書き終える前の見直しでも、整えの後の待ちに進む）
     const pending = addingLeft(parseAdding(head.mode_add), observed.labels);
-    // 起動の口の残りが少なければ、リファインメントと実装を待たせ、口が空く時刻に見直す
-    const hold: { until: number | null } = { until: null };
-    const held = (job: Job) => {
-      if (overlap.held(job)) return true;
-      hold.until = this.host.fireHold(issue, job, now);
-      return hold.until !== null;
-    };
+    const held = (first: Plan & { job: Job }) =>
+      overlap.held(first.job) || this.startHeld(first, now);
     const p = liftRuns(
       planOne(
         ledger,
@@ -357,8 +347,16 @@ export class PlanDecide {
       ),
       Math.max(head.run_floor, 0),
     );
-    if (hold.until !== null) this.engine.signal(issue, "fire-budget", true, now, hold.until);
     return { ledger, p, waitingSince, pending };
+  }
+
+  /** 1 日の上限か起動の口の残りで待たせるなら、空く時刻に見直す */
+  private startHeld(first: Plan & { job: Job }, now: number): boolean {
+    const pickAt = autoPickHold(this.sql, first, this.engine.settings().autoPickPerDay, now);
+    const at = pickAt ?? this.host.fireHold(first.issue, first, now);
+    const cause = pickAt === null ? "fire-budget" : "auto-pick";
+    if (at !== null) this.engine.signal(first.issue, cause, pickAt === null, now, at);
+    return at !== null;
   }
 
   private sender(reason: string, now: number): Send {
@@ -439,7 +437,7 @@ export class PlanDecide {
       `UPDATE plan_issues SET phase = ?, wait = ?, job = ?, next_at = ?, reviewed_at = ?, turn = ?,
          waiting_since = ?, passed = ?, phase_since = CASE WHEN phase = ? THEN phase_since ELSE ? END,
          labels_key = ?, labels_seq = ?, status_key = ?, ready_key = ?, mode_add = ?, queue_rank = ?,
-         blocked_by = ?, excluded = ?, auto_skip = ?, linked_hold = ?
+         blocked_by = ?, excluded = ?, auto_skip = ?, linked_hold = ?, refine_lane = ?
        WHERE issue = ?`,
       p.phase,
       p.wait,
@@ -458,6 +456,7 @@ export class PlanDecide {
       encodeAdding(marks.adding),
       p.rank,
       ...held,
+      laneKept(head, p, turn),
       issue,
     );
   }
@@ -495,7 +494,6 @@ export class PlanDecide {
     // 同じ見直しで実装を起動した）ときも、リファインメントの枠が空くので見直す
     const wasOccupying = occupies(head.turn, head.passed === 1);
     const isOccupying = occupies(turn, passed);
-    const refineSlot = (x: { phase: string | null; job: Job | null }) => gateWork(x) === "refine";
     if (
       wasOccupying &&
       (!isOccupying || refineSlot(head) !== refineSlot({ phase: p.phase, job: fire?.job ?? p.job }))

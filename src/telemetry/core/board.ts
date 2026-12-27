@@ -1,3 +1,4 @@
+import type { RefineLimits } from "../../dispatch/core/ports.ts";
 import type { SlotKind } from "../../dispatch/core/slot.ts";
 /**
  * 盤面（`GET /board`）: 決め方 plan の台帳を、人がブラウザで見る 1 枚の HTML の表にする。
@@ -31,8 +32,8 @@ export type BoardSnapshot = {
   rows: BoardRow[];
   /** plan_reads・PLAN_READS_PER_HOUR */
   reads: { calls: number; limit: number };
-  /** WIP_LIMIT_PER_OWNER・WIP_LIMIT_REFINE_PER_OWNER・WIP_LIMIT_TOTAL */
-  limits: { perOwner: number; refinePerOwner: number; total: number | null };
+  /** WIP_LIMIT_PER_OWNER・WIP_LIMIT_REFINE_PRIORITY_PER_OWNER と WIP_LIMIT_REFINE_SCOPE_PER_OWNER・WIP_LIMIT_TOTAL */
+  limits: { perOwner: number; refinePerOwner: RefineLimits; total: number | null };
 };
 
 /** 終わりの行は、最後に見直した時刻の新しい順にこの件数だけ出す */
@@ -75,7 +76,7 @@ export function orderBoard(rows: readonly BoardRow[]): BoardRow[] {
 const occupies = (r: BoardRow): boolean => r.slot !== null && r.turn !== "waiting";
 
 /** 持ち主の無い行は空の名前にまとめる */
-export type OwnerUsage = { owner: string; implement: number; refine: number };
+export type OwnerUsage = { owner: string; used: Record<SlotKind, number> };
 
 /**
  * ログイン名の大文字と小文字は区別しない（名前は最初に出た書き方）。持ち主の無い行は最後
@@ -84,9 +85,11 @@ export function usageByOwner(rows: readonly BoardRow[]): OwnerUsage[] {
   const byKey = new Map<string, OwnerUsage>();
   for (const r of rows.filter(occupies)) {
     const key = r.owner === null ? "" : loginKey(r.owner);
-    const usage = byKey.get(key) ?? { owner: r.owner ?? "", implement: 0, refine: 0 };
-    if (r.slot === "refine") usage.refine++;
-    else usage.implement++;
+    const usage = byKey.get(key) ?? {
+      owner: r.owner ?? "",
+      used: { implement: 0, "refine-priority": 0, "refine-scope": 0 },
+    };
+    if (r.slot !== null) usage.used[r.slot]++;
     byKey.set(key, usage);
   }
   return [...byKey.entries()]
@@ -168,7 +171,7 @@ export function renderBoard(snapshot: BoardSnapshot, now: number): string {
   const usage = usageByOwner(snapshot.rows);
   const usageRows = usage.map(
     (u) =>
-      `<tr>${cell(u.owner === "" ? "（持ち主なし）" : u.owner)}${cell(`${u.implement} / ${limits.perOwner}`)}${cell(`${u.refine} / ${limits.refinePerOwner}`)}</tr>`,
+      `<tr>${cell(u.owner === "" ? "（持ち主なし）" : u.owner)}${cell(`${u.used.implement} / ${limits.perOwner}`)}${cell(`${u.used["refine-priority"]} / ${limits.refinePerOwner.priority}`)}${cell(`${u.used["refine-scope"]} / ${limits.refinePerOwner.scope}`)}</tr>`,
   );
   const total =
     limits.total === null
@@ -184,7 +187,7 @@ export function renderBoard(snapshot: BoardSnapshot, now: number): string {
       ? "<p>作業中の Issue はありません。</p>"
       : [
           "<table>",
-          "<thead><tr><th>持ち主</th><th>実装（本数 / 上限）</th><th>リファインメント（本数 / 上限）</th></tr></thead>",
+          "<thead><tr><th>持ち主</th><th>実装（本数 / 上限）</th><th>リファインメント・優先度（本数 / 上限）</th><th>リファインメント・自動の範囲（本数 / 上限）</th></tr></thead>",
           `<tbody>${usageRows.join("\n")}</tbody>`,
           "</table>",
         ].join("\n"),

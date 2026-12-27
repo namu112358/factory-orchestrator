@@ -20,6 +20,13 @@ import {
 } from "../../flow/core/schema.ts";
 import { HUMAN_REASONS, type HumanReason, type IssueState } from "../../flow/core/types.ts";
 import { boldLine, cutMrkdwn, escapeSlack, inlineMrkdwn, toMrkdwn } from "./mrkdwn.ts";
+import {
+  emptySlots,
+  type OwnerSlots,
+  OwnerSlotsSchema,
+  ownerSlotsText,
+  slotUseOf,
+} from "./owner-slots.ts";
 import { parseQuestionDoc } from "./questions.ts";
 import { type ActionButton, actionButtons, type DmInput } from "./slack-action.ts";
 
@@ -315,21 +322,6 @@ const ApprovalGroupSchema = groupOf(ApprovalItemSchema);
 /** 超えた分は件数だけ */
 export const MAX_DIGEST_ITEMS = 20;
 
-const SlotUseSchema = record({ used: count, limit: positiveInt });
-
-const OwnerSlotsSchema = record({
-  login: v.nullable(nonEmptyText()),
-  used: count,
-  limit: positiveInt,
-  refine: v.optional(SlotUseSchema),
-});
-
-/**
- * login: 持ち主の分からない Issue は null にまとめる・used と limit: リファインメントの枠を分けて数えるときは実装の枠・
- * refine: 分けて数えるときだけ
- */
-type OwnerSlots = v.InferOutput<typeof OwnerSlotsSchema>;
-
 const QueueStatsSchema = record({
   working: count,
   waiting: count,
@@ -355,21 +347,14 @@ export function queueStats(
   owners: Owners,
   limits: Limits,
 ): QueueStats {
-  const split = limits.refinePerOwner !== undefined;
   const byOwner = new Map<string, OwnerSlots>();
   let working = 0;
   for (const state of states.filter(occupiesSlot)) {
     working++;
     const login = owners.get(state.issue) ?? null;
     const key = login === null ? "" : loginKey(login);
-    const slots: OwnerSlots = byOwner.get(key) ?? {
-      login,
-      used: 0,
-      limit: limits.perOwner,
-      ...(split ? { refine: { used: 0, limit: limits.refinePerOwner ?? 0 } } : {}),
-    };
-    if (slots.refine && slotKindOf(state) === "refine") slots.refine.used++;
-    else slots.used++;
+    const slots = byOwner.get(key) ?? emptySlots(login, limits);
+    slotUseOf(slots, slotKindOf(state)).used++;
     byOwner.set(key, slots);
   }
   const waits = states.filter((s) => s.turn === "waiting");
@@ -395,14 +380,8 @@ export function longestWait(q: QueueStats, now: number): number | null {
 /** 例: `作業中 3 本（枠 alice 2/3・bob 1/3・全体 3/10）・待ち 2 本（最長 1 時間・重なりで止めている #12）` */
 export function queueLine(q: QueueStats, now: number): string | null {
   if (q.working === 0 && q.waiting === 0) return null;
-  const owner = (o: OwnerSlots) => {
-    const who = o.login === null ? "持ち主なし" : escapeSlack(o.login);
-    return o.refine
-      ? `${who} 実装 ${o.used}/${o.limit} リファインメント ${o.refine.used}/${o.refine.limit}`
-      : `${who} ${o.used}/${o.limit}`;
-  };
   const slots = [
-    ...q.owners.map(owner),
+    ...q.owners.map(ownerSlotsText),
     ...(q.total === null ? [] : [`全体 ${q.working}/${q.total}`]),
   ];
   const wait = longestWait(q, now);

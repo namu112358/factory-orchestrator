@@ -139,7 +139,7 @@ describe("合図があっても、実装しない種類には起動しない", (
           },
         ],
         reads: { calls: 0, limit: 1200 },
-        limits: { perOwner: 3, refinePerOwner: 3, total: null },
+        limits: { perOwner: 3, refinePerOwner: { priority: 3, scope: 3 }, total: null },
       },
       NOW,
     );

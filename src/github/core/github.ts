@@ -11,7 +11,7 @@ import {
 import { byCodeUnit } from "../../flow/core/order.ts";
 import { PERMISSION_CACHE_MS, REVIEW_WRITERS, WRITE_ROLES } from "../../flow/core/rules.ts";
 import { record } from "../../flow/core/schema.ts";
-import { autoRefinable } from "../../flow/core/triage.ts";
+import { autoRefinable, prioritized } from "../../flow/core/triage.ts";
 import type { TurnEvent } from "../../flow/core/types.ts";
 import {
   DEFAULT_NAMING,
@@ -167,8 +167,14 @@ function issueLabelNames(p: GithubEvent): string[] {
   return p.issue.labels.map((label) => label?.name ?? null).filter(present);
 }
 
+/**
+ * 優先度の無いまま開いた Issue は、すぐには見直さない（見立てのラベルが付けばその出来事で、付かなければ毎時の突き合わせで見直す。
+ * すぐに拾うと、見立てが付く前に、範囲の外として数えてしまう）
+ */
 const touched = (action: string | null, labels: readonly string[]): boolean =>
-  action === "labeled" || action === "unlabeled" || (action === "opened" && autoRefinable(labels));
+  action === "opened"
+    ? prioritized(labels) && autoRefinable(labels)
+    : action === "labeled" || action === "unlabeled";
 
 /** issue.labels は、ラベルを付けた・外した後のラベルの一覧 */
 function fromIssues(p: GithubEvent, time: number): IssueTurnEvent | null {

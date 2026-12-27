@@ -221,14 +221,14 @@ describe("toTurnEvent（GitHub の出来事 → 番の出来事）", () => {
     });
   });
 
-  it("優先度のラベルを付けて開いた Issue は見直しの合図にする（自動のリファインメント）。優先度が無ければ合図にしない", () => {
+  it("優先度のラベルを付けて開いた Issue は見直しの合図にする（自動のリファインメント）。優先度が無ければ、見立てが付くのを待つ", () => {
     assert.deepEqual(toTurnEvent("issues", issuePayload("opened", undefined, ["priority:p3"]), T), {
       issue: 7,
       event: { type: "touch", at: T },
     });
     assert.equal(toTurnEvent("issues", issuePayload("opened", undefined, ["risk:minor"]), T), null);
     assert.equal(
-      toTurnEvent("issues", issuePayload("opened", undefined, ["priority:p3", "risk:critical"]), T),
+      toTurnEvent("issues", issuePayload("opened", undefined, ["priority:p3", "type:epic"]), T),
       null,
     );
   });

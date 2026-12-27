@@ -16,8 +16,8 @@ import type { Owners } from "../../dispatch/core/slot.ts";
  * 7. PR の事実（PR を開いた実装の回が、まだ終わりを知らせず生きている間は、その回に任せてレビュー待ち）。マージされて Issue が
  *    開いたまま → 仕事のまとまりを終える（Issue は閉じない）。作ったと終えた PR がまだ見えない → 外の番の期限まで待ち、過ぎたら
  *    人待ち。AI の回が無いのに開いた PR → 人が進めている。
- * 8. 次の仕事: 合図（今の姿のラベルだけ）と、最後に終わった回の仕事と終わり方。オーケストレーターがまだ回を起こしていず、優先度のラベルが
- *    あって拾ってよい Issue（flow/core/triage.ts）は、リファインメントの待ちにする。オーケストレーターが着手した後で合図が足りなければ人待ち
+ * 8. 次の仕事: 合図（今の姿のラベルだけ）と、最後に終わった回の仕事と終わり方。オーケストレーターがまだ回を起こしていず、
+ *    自動で拾ってよい Issue（flow/core/triage.ts）は、リファインメントの待ちにする。オーケストレーターが着手した後で合図が足りなければ人待ち
  *    （足りないものを 1 回だけ知らせる）。どれも無ければ人が進めている。
  *
  * 整えの回が終わった直後は、自動で 1 度だけ付けるラベル（options.adding）を、今の姿に付いたものとして決める（書き終える前の見直しでも、
@@ -35,11 +35,12 @@ import {
   OUTSIDE_DEADLINE_MS,
   START_DEADLINE_MS,
 } from "../../flow/core/rules.ts";
-import { needsReview, queueRank } from "../../flow/core/triage.ts";
+import { needsReview, queueRank, refineLaneOf } from "../../flow/core/triage.ts";
 import {
   type IssueState,
   type Job,
   type Phase,
+  type RefineLane,
   type RunEnd,
   type Turn,
   WAIT_REASONS,
@@ -205,6 +206,10 @@ export type Plan = {
   nextAt: number | null;
   /** 関門の待ちの並びの順（flow/core/triage.ts の queueRank。小さいほど先） */
   rank: number;
+  /** リファインメントなら数える枠の列 */
+  lane: RefineLane;
+  /** 合図なしに自動で拾ったリファインメント */
+  auto: boolean;
   /** 前提の Issue が開いていて着手を止めたときの、開いている前提の数。止めていなければ 0 */
   blockedBy: number;
   /** 実装しない種類（flow.json の triage の exclude）なので着手を止めた */
@@ -220,7 +225,7 @@ export type PlanOptions = {
   sink?: Sink;
   statusNames?: StatusNames;
   adding?: readonly string[];
-  /** 優先度のラベルで自動のリファインメントを拾うか（PLAN_AUTO_REFINE）。切なら、拾った待ちも、起動する前なら外れる */
+  /** 合図の無い Issue も自動のリファインメントで拾うか（PLAN_AUTO_REFINE）。切なら、拾った待ちも、起動する前なら外れる */
   autoRefine?: boolean;
 };
 
@@ -234,7 +239,7 @@ type Derived = {
   nextAt: number | null;
   /** AI の回が作業中に書いた state:working を外すか（labelOf） */
   stake: Stake;
-  /** 人の札なしに、優先度のラベルで拾ったリファインメント（flow/core/triage.ts） */
+  /** 人の札なしに拾ったリファインメント（flow/core/triage.ts） */
   auto?: boolean;
 };
 type Partial_ = Partial<Derived> & { phase: Phase };
@@ -687,8 +692,10 @@ export function plan(ledger: Ledger, obs: Observed, now: number, options: PlanOp
     ),
   );
   const { phase, job, nextAt } = d;
-  const rank = queueRank(seen.labels, d.auto === true);
-  return { issue: obs.issue, phase, wait: d.wait, job, actions, nextAt, rank, blockedBy, excluded };
+  const auto = d.auto === true;
+  const queued = { rank: queueRank(seen.labels, auto), lane: refineLaneOf(seen.labels), auto };
+  const stopped = { blockedBy, excluded };
+  return { issue: obs.issue, phase, wait: d.wait, job, actions, nextAt, ...queued, ...stopped };
 }
 
 /** 関門の枠の種類（直し・見直し・レビュー待ちは実装の枠） */
@@ -721,6 +728,7 @@ export function gateState(p: Plan, ledger: Ledger): IssueState {
     work: gateWork(p),
     passed: p.phase === "approve-wait",
     rank: p.rank,
+    lane: p.lane,
   };
 }
 

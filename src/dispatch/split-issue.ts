@@ -178,13 +178,16 @@ async function create(w: Work, child: SplitChild): Promise<SplitChildRow> {
     (await w.github.create({
       title: child.title,
       body: childBody(w.issue, id, child),
-      labels: [child.risk, child.effort],
+      labels: [child.risk, child.effort, CHILD_HOLD],
     }));
   await w.store.addChild(id, child.key, made);
   return { key: child.key, child: made.number, child_id: made.id, linked_at: null };
 }
 
-/** 優先度は最後に付ける（付くと自動で拾えるので、前提を結ぶ前に着手させない） */
+/** 前提を結び終えるまで、自動で拾わせない印 */
+const CHILD_HOLD = LABELS.human;
+
+/** 止める印は最後に外す（外れると自動で拾えるので、前提を結ぶ前に着手させない） */
 async function link(
   w: Work,
   child: SplitChild,
@@ -198,6 +201,7 @@ async function link(
   await w.github.addSubIssue(w.row.parent ?? w.issue, row.child_id);
   const priority = childPriority(w.labels);
   if (priority !== null) await w.github.addLabels(row.child, [priority]);
+  await w.github.removeLabel(row.child, CHILD_HOLD);
   await w.store.linked(w.row.plan_id, child.key, w.d.now());
 }
 

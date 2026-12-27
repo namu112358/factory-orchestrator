@@ -599,6 +599,7 @@ describe("待ちの列と枠（Issue #193）", () => {
     [3, "bob"],
     [4, "alice"],
     [7, "carol"],
+    [10, "alice"],
   ]);
 
   it("作業中・待ち・いちばん古い待ち・人ごとの使用数と上限を、関門と同じ数え方で数える", () => {
@@ -617,16 +618,43 @@ describe("待ちの列と枠（Issue #193）", () => {
   });
 
   it("リファインメントの枠を分けるときは、種類ごとに数える。持ち主の分からないものは最後にまとめる", () => {
-    const q = queueStats([...states, state(9, { turn: "ai" })], owners, {
+    const split = [
+      ...states,
+      state(9, { turn: "ai" }),
+      state(10, { turn: "ai", work: "refine", lane: "scope" }),
+    ];
+    const q = queueStats(split, owners, {
       perOwner: 3,
       total: null,
-      refinePerOwner: 2,
+      refinePerOwner: { priority: 1, scope: 2 },
     });
     assert.deepEqual(q.owners, [
-      { login: "alice", used: 0, limit: 3, refine: { used: 1, limit: 2 } },
-      { login: "Bob", used: 2, limit: 3, refine: { used: 0, limit: 2 } },
-      { login: null, used: 1, limit: 3, refine: { used: 0, limit: 2 } },
+      {
+        login: "alice",
+        used: 0,
+        limit: 3,
+        refinePriority: { used: 1, limit: 1 },
+        refineScope: { used: 1, limit: 2 },
+      },
+      {
+        login: "Bob",
+        used: 2,
+        limit: 3,
+        refinePriority: { used: 0, limit: 1 },
+        refineScope: { used: 0, limit: 2 },
+      },
+      {
+        login: null,
+        used: 1,
+        limit: 3,
+        refinePriority: { used: 0, limit: 1 },
+        refineScope: { used: 0, limit: 2 },
+      },
     ]);
+    assert.match(
+      queueLine(q, T)!,
+      /alice 実装 0\/3 リファインメント 優先度 1\/1 自動の範囲 1\/2・Bob/u,
+    );
   });
 
   it("文面の先頭に、作業中・人ごとの枠・待ち（最長の時間）の行が出る", () => {
