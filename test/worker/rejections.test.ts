@@ -95,6 +95,11 @@ const tooManyLogs = JSON.stringify({
 });
 
 const CASES: Case[] = [
+  {
+    name: "/trial 知らない ID（鍵の無い口なので、当てる試みを数える）",
+    request: () => post("/trial", JSON.stringify({ id: crypto.randomUUID() })),
+    expect: { port: "other", method: "POST", status: 404, reason: "not-found", key_kind: "none" },
+  },
   // POST /github
   {
     name: "/github 署名が無い",
