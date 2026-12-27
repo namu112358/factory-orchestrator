@@ -1,0 +1,23 @@
+# 一度きりの確かめ。Issue を作れる人をコラボレーターに絞った後も、App のトークンで Issue を作れるかを見る。main には入れない
+name: Probe issue creation
+
+on:
+  push:
+    branches: [namu112358/project-thread-izvvjb-probe]
+
+permissions: {}
+
+jobs:
+  probe:
+    name: probe
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    permissions:
+      issues: write # 確かめの Issue を 1 件作って、すぐ閉じる
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          number=$(gh api -X POST "repos/$REPO/issues" -f title="確かめ: bot が Issue を作れるか（すぐ閉じます）" -f body="Issue を作れる人を絞った後の確かめです。することはありません。" -f "labels[]=state:working" --jq .number)
+          gh api -X PATCH "repos/$REPO/issues/$number" -f state=closed -f state_reason=not_planned --jq '[.number, .user.login, .state]'
