@@ -38,18 +38,18 @@ flowchart LR
 
 ## 文書
 
-| 知りたいこと                                              | 文書                                                                                                                                                         |
-| --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| オーケストレーターの決め方・台帳・D1 に書けないときの動き | [docs/design/director.md](docs/design/director.md)                                                                                                           |
-| Worker の口（道）の約束・起動・GitHub への写し            | [docs/design/worker.md](docs/design/worker.md)                                                                                                               |
-| D1 の記録の表・集計の問い合わせ                           | [docs/design/records.md](docs/design/records.md)・[docs/design/d1-writes.md](docs/design/d1-writes.md)                                                       |
-| 人ごとの起動の口と枠・ブランチや PR の名前の設定          | [docs/design/routines.md](docs/design/routines.md)・[docs/design/naming.md](docs/design/naming.md)                                                           |
-| 初めて入れる前に用意するもの（必須と任意の一覧も）        | [docs/runbooks/setup.md](docs/runbooks/setup.md)                                                                                                             |
-| 配る・戻す                                                | [docs/runbooks/deploy.md](docs/runbooks/deploy.md)                                                                                                           |
-| 影で入れて確かめる・書き込みありに替える                  | [docs/runbooks/shadow.md](docs/runbooks/shadow.md)・[docs/runbooks/live.md](docs/runbooks/live.md)                                                           |
-| リポジトリを足す・Cloudflare のアカウントを移す           | [docs/runbooks/add-repository.md](docs/runbooks/add-repository.md)・[docs/runbooks/move-account.md](docs/runbooks/move-account.md)                           |
-| Slack・Axiom・ダッシュボード                              | [docs/runbooks/slack.md](docs/runbooks/slack.md)・[docs/runbooks/axiom.md](docs/runbooks/axiom.md)・[docs/runbooks/dashboard.md](docs/runbooks/dashboard.md) |
-| Routine に貼る指示文と、仕事ごとの手順                    | [docs/routine/prompt.md](docs/routine/prompt.md)・[docs/jobs/](docs/jobs/README.md)                                                                          |
+| 知りたいこと                                              | 文書                                                                                                                               |
+| --------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| オーケストレーターの決め方・台帳・D1 に書けないときの動き | [docs/design/director.md](docs/design/director.md)                                                                                 |
+| Worker の口（道）の約束・起動・GitHub への写し            | [docs/design/worker.md](docs/design/worker.md)                                                                                     |
+| D1 の記録の表・集計の問い合わせ                           | [docs/design/records.md](docs/design/records.md)・[docs/design/d1-writes.md](docs/design/d1-writes.md)                             |
+| 人ごとの起動の口と枠・ブランチや PR の名前の設定          | [docs/design/routines.md](docs/design/routines.md)・[docs/design/naming.md](docs/design/naming.md)                                 |
+| 初めて入れる前に用意するもの（必須と任意の一覧も）        | [docs/runbooks/setup.md](docs/runbooks/setup.md)                                                                                   |
+| 配る・戻す                                                | [docs/runbooks/deploy.md](docs/runbooks/deploy.md)                                                                                 |
+| 影で入れて確かめる・書き込みありに替える                  | [docs/runbooks/shadow.md](docs/runbooks/shadow.md)・[docs/runbooks/live.md](docs/runbooks/live.md)                                 |
+| リポジトリを足す・Cloudflare のアカウントを移す           | [docs/runbooks/add-repository.md](docs/runbooks/add-repository.md)・[docs/runbooks/move-account.md](docs/runbooks/move-account.md) |
+| Slack・Axiom                                              | [docs/runbooks/slack.md](docs/runbooks/slack.md)・[docs/runbooks/axiom.md](docs/runbooks/axiom.md)                                 |
+| Routine に貼る指示文と、仕事ごとの手順                    | [docs/routine/prompt.md](docs/routine/prompt.md)・[docs/jobs/](docs/jobs/README.md)                                                |
 
 ## 開発
 
