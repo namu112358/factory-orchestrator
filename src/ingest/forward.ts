@@ -1,5 +1,6 @@
 import {
   afterForwardFailure,
+  errorMessage,
   FORWARD_MAX_PER_RUN,
   FORWARD_PAGE_SIZE,
   isMissingMethodError,
@@ -100,10 +101,66 @@ export type Sleep = (ms: number) => Promise<void>;
 
 const sleep: Sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+/** receive に渡す中身。people・pull・baseMoved は、あるときだけキーを付ける */
+function deliveryOf(deliveryId: string, input: InboxInput, receivedAt: number) {
+  return {
+    deliveryId,
+    issue: input.issue,
+    event: input.event,
+    ...(input.people ? { people: input.people } : {}),
+    ...(input.pull ? { pull: input.pull } : {}),
+    ...(input.baseMoved ? { baseMoved: true as const } : {}),
+    receivedAt,
+  };
+}
+
 /**
- * 出来事をオーケストレーターへ直に渡す（D1 に書けなくても渡る）。重複は、オーケストレーターが配送の ID で捨てる。
  * オーケストレーターが「関数が無い」で落ちたら（配り直しの直後に、オーケストレーターが前の版のまま動いている）、決まった回数
  * （src/d1/core/retry.ts の MISSING_METHOD_RETRIES）だけ少し待ってやり直す。ほかの誤りは、やり直さない。
+ * 届かなければ null
+ */
+async function receiveWithRetry(
+  env: Env,
+  delivery: ReturnType<typeof deliveryOf>,
+  wait: Sleep,
+): Promise<"delivered" | "duplicate" | null> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const result = await directorOf(env).receive(delivery);
+      return result.duplicate ? "duplicate" : "delivered";
+    } catch (error) {
+      if (!isMissingMethodError(errorMessage(error)) || attempt >= MISSING_METHOD_RETRIES) {
+        console.error("オーケストレーターへ渡せませんでした", delivery.deliveryId, error);
+        return null;
+      }
+      console.warn(
+        "オーケストレーターに関数が無いので、待ってやり直します",
+        delivery.deliveryId,
+        attempt + 1,
+      );
+      await wait(MISSING_METHOD_RETRY_WAIT_MS);
+    }
+  }
+}
+
+/** オーケストレーターに届かなかった出来事を、受け箱に残す（毎時の Cron が渡し直す） */
+async function keepInInbox(
+  env: Env,
+  deliveryId: string,
+  input: InboxInput,
+  receivedAt: number,
+): Promise<"inbox" | "failed"> {
+  try {
+    await inboxStatement(env, deliveryId, input, receivedAt).run();
+    return "inbox";
+  } catch (error) {
+    console.error("オーケストレーターへ渡せず、受け箱にも入れられませんでした", deliveryId, error);
+    return "failed";
+  }
+}
+
+/**
+ * 出来事をオーケストレーターへ直に渡す（D1 に書けなくても渡る）。重複は、オーケストレーターが配送の ID で捨てる。
  * オーケストレーターに届かなければ、D1 の受け箱に入れ、毎時の Cron が渡し直す（D1 にも書けなければ failed）。
  * o.sleep: テストで実時間を待たないために差し替える
  */
@@ -114,41 +171,9 @@ export async function handOver(
   receivedAt: number,
   o: { sleep?: Sleep } = {},
 ): Promise<Handover> {
-  const wait = o.sleep ?? sleep;
-  for (let attempt = 0; ; attempt++) {
-    try {
-      const result = await directorOf(env).receive({
-        deliveryId,
-        issue: input.issue,
-        event: input.event,
-        ...(input.people ? { people: input.people } : {}),
-        ...(input.pull ? { pull: input.pull } : {}),
-        ...(input.baseMoved ? { baseMoved: true as const } : {}),
-        receivedAt,
-      });
-      return result.duplicate ? "duplicate" : "delivered";
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      if (isMissingMethodError(message) && attempt < MISSING_METHOD_RETRIES) {
-        console.warn(
-          "オーケストレーターに関数が無いので、待ってやり直します",
-          deliveryId,
-          attempt + 1,
-        );
-        await wait(MISSING_METHOD_RETRY_WAIT_MS);
-        continue;
-      }
-      console.error("オーケストレーターへ渡せませんでした", deliveryId, error);
-      break;
-    }
-  }
-  try {
-    await inboxStatement(env, deliveryId, input, receivedAt).run();
-    return "inbox";
-  } catch (error) {
-    console.error("オーケストレーターへ渡せず、受け箱にも入れられませんでした", deliveryId, error);
-    return "failed";
-  }
+  const delivery = deliveryOf(deliveryId, input, receivedAt);
+  const received = await receiveWithRetry(env, delivery, o.sleep ?? sleep);
+  return received ?? (await keepInInbox(env, deliveryId, input, receivedAt));
 }
 
 /** 渡せた印を付ける。D1 に書けなくても渡せたことにする（印が無ければ次の Cron が渡し直し、オーケストレーターが重複として捨てる） */
