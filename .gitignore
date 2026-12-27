@@ -6,6 +6,7 @@ worker-configuration.d.ts
 .vitest/
 wrangler.*.local.jsonc
 coverage/
+test-results/
 # 配りが束ねた Worker と source map（deploy-worker.yml の wrangler deploy --outdir）
 dist/
 
