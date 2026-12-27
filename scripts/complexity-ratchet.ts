@@ -51,7 +51,9 @@ const growth = (path: string, max: number, before: number | undefined): string[]
 
 const drift = (path: string, max: number, value: number | undefined): string[] => {
   if (value === undefined) return [`${path}: もう例外が要らない。${LIST} から消す`];
-  return value === max ? [] : [`${path}: 複雑度は ${value}。${LIST} の ${max} を直す`];
+  // 上がったときに「一覧の値を直す」と出すと、値を上げて、次は「増やせない」で落ちる
+  if (value > max) return [`${path}: 複雑度 ${value}。${max} 以下に分ける`];
+  return value === max ? [] : [`${path}: 複雑度は ${value} に減った。${LIST} の ${max} を下げる`];
 };
 
 /** 一覧と、測った値・土台の一覧の食い違い。renamed は「今の名前 → 土台の名前」。土台に一覧が無ければ base は null */
@@ -128,13 +130,16 @@ const renamesSince = (root: string, base: string): Map<string, string> =>
       }),
   );
 
-/** 土台の一覧と、土台から名前の変わったファイル。CI は merge commit の元、手元は origin/main との merge-base */
+/**
+ * 土台の一覧と、土台から名前の変わったファイル。CI の check は merge commit の元、ほかは origin/main との merge-base
+ * （Actions でも、PR の頭を取り出す実行では、HEAD^1 が自分の前の commit になる）
+ */
 export const readBase = (
   env: Readonly<Record<string, string | undefined>> = process.env,
   root: string = ROOT,
 ): { list: Exceptions | null; renamed: ReadonlyMap<string, string> } => {
   const base =
-    env.GITHUB_ACTIONS === "true"
+    env.GITHUB_JOB === "check"
       ? git(root, "rev-parse", "--verify", "HEAD^1")
       : git(root, "merge-base", "HEAD", "origin/main");
   // 一覧を足す最初の PR の土台にだけ、一覧が無い

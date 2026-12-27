@@ -71,9 +71,17 @@ describe("一覧の食い違い（problemsOf）", () => {
     assert.match(problemsOf(list({}), now, list({}), NONE).join("\n"), /15 以下に分ける/u);
   });
 
+  it("例外のあるファイルがもっと複雑になったら、一覧の値でなくコードを直させる", () => {
+    const problems = problemsOf(now, list({ "a.ts": 25 }), now, NONE);
+    assert.deepEqual(problems, ["a.ts: 複雑度 25。20 以下に分ける"]);
+  });
+
   it("直したのに残した例外と、実際より大きい値は落とす（空いた分だけ、また複雑にできるため）", () => {
     assert.match(problemsOf(now, list({}), now, NONE).join("\n"), /もう例外が要らない/u);
-    assert.match(problemsOf(now, list({ "a.ts": 18 }), now, NONE).join("\n"), /複雑度は 18/u);
+    assert.match(
+      problemsOf(now, list({ "a.ts": 18 }), now, NONE).join("\n"),
+      /18 に減った。.* 20 を下げる/u,
+    );
   });
 });
 
@@ -145,56 +153,61 @@ describe("土台（readBase）", () => {
   const LIST = ".oxlint-complexity.json";
   const listOf = (path: string, max: number): string =>
     JSON.stringify({ overrides: [{ files: [path], rules: { complexity: ["error", { max }] } }] });
+  const put = (name: string, text: string) => (dir: string) => writeFileSync(join(dir, name), text);
 
-  /** 土台の commit に first を、頭の commit に second をしてから読む */
-  const read = (first: (dir: string) => void, second: (dir: string) => void) => {
+  /** 1 段を 1 つの commit にし、1 つめを origin/main とする。CI の check・Actions のほかの実行・手元の順に読む */
+  const read = (steps: readonly ((dir: string) => void)[]) => {
     const dir = mkdtempSync(join(tmpdir(), "ratchet-git-"));
     const git = (...args: string[]): void => {
       const name = ["-c", "user.name=t", "-c", "user.email=t@example.com"];
       const result = spawnSync("/usr/bin/git", [...name, ...args], { cwd: dir, encoding: "utf8" });
       assert.equal(result.status, 0, result.stderr);
     };
-    const commit = (): void => {
-      git("add", "-A");
-      git("-c", "core.hooksPath=/dev/null", "commit", "-qm", "t");
-    };
     try {
       git("init", "-q");
-      first(dir);
-      commit();
-      git("update-ref", "refs/remotes/origin/main", "HEAD");
-      second(dir);
-      commit();
-      const [ci, local] = [readBase({ GITHUB_ACTIONS: "true" }, dir), readBase({}, dir)];
-      assert.deepEqual(ci, local);
-      return ci;
+      for (const [i, step] of steps.entries()) {
+        step(dir);
+        git("add", "-A");
+        git("-c", "core.hooksPath=/dev/null", "commit", "-qm", "t");
+        if (i === 0) git("update-ref", "refs/remotes/origin/main", "HEAD");
+      }
+      return [{ GITHUB_ACTIONS: "true", GITHUB_JOB: "check" }, { GITHUB_ACTIONS: "true" }, {}].map(
+        (env) => readBase(env, dir),
+      );
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
   };
 
   it("一覧は頭でなく土台の commit のものを読み、名前を変えたファイルを元の名前に結ぶ", () => {
-    const base = read(
+    const bases = read([
       (dir) => {
-        writeFileSync(join(dir, "old.ts"), "export const a = 1;\n".repeat(5));
-        writeFileSync(join(dir, LIST), listOf("old.ts", 20));
+        put("old.ts", "export const a = 1;\n".repeat(5))(dir);
+        put(LIST, listOf("old.ts", 20))(dir);
       },
       (dir) => {
         renameSync(join(dir, "old.ts"), join(dir, "new.ts"));
-        writeFileSync(join(dir, LIST), listOf("new.ts", 30));
+        put(LIST, listOf("new.ts", 30))(dir);
       },
-    );
-    assert.deepEqual(base, {
-      list: list({ "old.ts": 20 }),
-      renamed: new Map([["new.ts", "old.ts"]]),
-    });
+    ]);
+    const base = { list: list({ "old.ts": 20 }), renamed: new Map([["new.ts", "old.ts"]]) };
+    assert.deepEqual(bases, [base, base, base]);
+  });
+
+  it("HEAD^1 を土台にするのは CI の check だけ。ほかは、自分の前の commit で足した例外も増えたと見る", () => {
+    const lists = read([
+      put(LIST, listOf("a.ts", 20)),
+      put(LIST, listOf("a.ts", 30)),
+      put("b.ts", "1;\n"),
+    ]).map((base) => base.list?.get("a.ts"));
+    assert.deepEqual(lists, [30, 20, 20]);
   });
 
   it("土台に一覧が無ければ null", () => {
-    const base = read(
-      (dir) => writeFileSync(join(dir, "a.ts"), "1;\n"),
-      (dir) => writeFileSync(join(dir, LIST), listOf("a.ts", 20)),
+    const bases = read([put("a.ts", "1;\n"), put(LIST, listOf("a.ts", 20))]);
+    assert.deepEqual(
+      bases.map((base) => base.list),
+      [null, null, null],
     );
-    assert.equal(base.list, null);
   });
 });
