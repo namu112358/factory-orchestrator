@@ -1,5 +1,72 @@
 # Changelog
 
+## [0.21.0](https://github.com/namu112358/factory-orchestrator/compare/v0.20.0...v0.21.0) (2026-12-27)
+
+
+### 足したこと
+
+* **console:** 「起動先」を「起動用 API」、「見るだけ」を「shadow モード」と書く ([#1051](https://github.com/namu112358/factory-orchestrator/issues/1051)) ([5b38e7c](https://github.com/namu112358/factory-orchestrator/commit/5b38e7c7b90a0983ac92d558837a2c738d8b6ced))
+* **console:** Merge Mode を管理画面で選べるようにする ([#1157](https://github.com/namu112358/factory-orchestrator/issues/1157)) ([ad66971](https://github.com/namu112358/factory-orchestrator/commit/ad66971615cba8307d1be3434376e8a265d80378))
+* **console:** PR ごとの費用と、マージの後の結果を見る画面を足す ([#1004](https://github.com/namu112358/factory-orchestrator/issues/1004)) ([957c9cd](https://github.com/namu112358/factory-orchestrator/commit/957c9cd109563f72e648033feff34346abc4b76e))
+* **console:** ラベル付けの指示とモデルを、リポジトリごとに画面で変えられるようにする ([#1059](https://github.com/namu112358/factory-orchestrator/issues/1059)) ([c0bb1f4](https://github.com/namu112358/factory-orchestrator/commit/c0bb1f49fc4c6a134e588bf9c387b0a2319faab5))
+* **console:** ラベル付けの画面に Pullfrog の有無を出し、切り替える前に Pullfrog を切るよう案内する ([#1040](https://github.com/namu112358/factory-orchestrator/issues/1040)) ([3e18e2c](https://github.com/namu112358/factory-orchestrator/commit/3e18e2c8a68a45417f4904f30d6b2cd4ac0c7056))
+* **console:** リポジトリを、左の一覧と右の詳細に分けて出す ([#1026](https://github.com/namu112358/factory-orchestrator/issues/1026)) ([3c0d39e](https://github.com/namu112358/factory-orchestrator/commit/3c0d39ecde17a9be60075f6688433a7c941bf21f))
+* **console:** 分析の画面をやめ、費用と KPI を問い合わせで出せるようにする ([#1084](https://github.com/namu112358/factory-orchestrator/issues/1084)) ([a980737](https://github.com/namu112358/factory-orchestrator/commit/a980737020b664f548f1c61a3353a9142c16b933))
+* **console:** 同時に進める Issue の数を、リポジトリごとに画面で変える ([#1036](https://github.com/namu112358/factory-orchestrator/issues/1036)) ([43d00af](https://github.com/namu112358/factory-orchestrator/commit/43d00affb4fb6aa1162714e0fbcff0099dec8319))
+* **console:** 推奨するツールが動いているかを、リポジトリごとに出す ([#987](https://github.com/namu112358/factory-orchestrator/issues/987)) ([9731870](https://github.com/namu112358/factory-orchestrator/commit/97318703a08de7da9ff2cb77504902cd88ede17a))
+* **console:** 自動マージ率などの KPI を、ダッシュボードで見られるようにする ([#1041](https://github.com/namu112358/factory-orchestrator/issues/1041)) ([91ed421](https://github.com/namu112358/factory-orchestrator/commit/91ed421f6d032db40ab81a75778330aad9376f2a))
+* **console:** 起動先の Claude のアカウントに、メールアドレスも入れられるようにする ([#1034](https://github.com/namu112358/factory-orchestrator/issues/1034)) ([d5ac743](https://github.com/namu112358/factory-orchestrator/commit/d5ac74340acaebcfc995d9a8ec493de0a118a22d))
+* **d1:** PR ごとの段階の時間と費用を出す問い合わせを足す ([#1130](https://github.com/namu112358/factory-orchestrator/issues/1130)) ([8ed6fdc](https://github.com/namu112358/factory-orchestrator/commit/8ed6fdca5ca8fd9836ea70fbed7a57af2db5f162))
+* **d1:** PR を本文の結びから Issue に結び、始める前の見立てと実際を比べられるようにする ([#1150](https://github.com/namu112358/factory-orchestrator/issues/1150)) ([e6f94c1](https://github.com/namu112358/factory-orchestrator/commit/e6f94c1dce3b551547377e5dca8326c0a2e1c6f3))
+* **director:** next:human を、人が決めるか手を動かす Issue だけに付ける ([#1141](https://github.com/namu112358/factory-orchestrator/issues/1141)) ([0dd2746](https://github.com/namu112358/factory-orchestrator/commit/0dd27462920b9d251f30b64658a41646ce685786))
+* **director:** リファインメントの枠を、優先度と自動の範囲の 2 つの列に分ける ([#1012](https://github.com/namu112358/factory-orchestrator/issues/1012)) ([60b4eac](https://github.com/namu112358/factory-orchestrator/commit/60b4eac0e7c35fde7e1cb089fd0abb6e55cb0cce))
+* **director:** 人が付けた priority:p0 を、直しの次に、枠を 1 本だけ超えて進める ([#1038](https://github.com/namu112358/factory-orchestrator/issues/1038)) ([93164ea](https://github.com/namu112358/factory-orchestrator/commit/93164ea5d7c759145eb540271b6825381a5ab453))
+* **director:** 見立てが自動の範囲の外なら、整えの回が実装に回しても人に渡す ([#1033](https://github.com/namu112358/factory-orchestrator/issues/1033)) ([4feeb40](https://github.com/namu112358/factory-orchestrator/commit/4feeb408d7237b9f01dbfe56bab23418c12158ca)), closes [#614](https://github.com/namu112358/factory-orchestrator/issues/614)
+* **dispatch:** AI の回が範囲の外にした仕事を、Issue のコメントで担当者に知らせる ([#1080](https://github.com/namu112358/factory-orchestrator/issues/1080)) ([1b6fdfe](https://github.com/namu112358/factory-orchestrator/commit/1b6fdfebaa33c8f2bca21e170f02ecd43cac5dba))
+* **dispatch:** 危険度が高い判断を、3 体の案と別の 1 体の選び方で決め、PR に記録する ([#1021](https://github.com/namu112358/factory-orchestrator/issues/1021)) ([2f77ae0](https://github.com/namu112358/factory-orchestrator/commit/2f77ae0e191b347b54203db8df3b6c1ada771999))
+* **dispatch:** 変更の区分を、書いた本人ではない目が決め、PR に 1 行で残す ([#1039](https://github.com/namu112358/factory-orchestrator/issues/1039)) ([1ed351c](https://github.com/namu112358/factory-orchestrator/commit/1ed351c9afacb8289f75f2fce4149ab0108c3492))
+* **dispatch:** 実装の回が、見立てより重いと分かったら止まって聞く ([#1019](https://github.com/namu112358/factory-orchestrator/issues/1019)) ([87f1baa](https://github.com/namu112358/factory-orchestrator/commit/87f1baa9c84a1365d210b3c8ebdb240cfd478d76)), closes [#614](https://github.com/namu112358/factory-orchestrator/issues/614)
+* **dispatch:** 払うお金を増やす変更を、いちばん高い危険度に入れる ([#1032](https://github.com/namu112358/factory-orchestrator/issues/1032)) ([b568a61](https://github.com/namu112358/factory-orchestrator/commit/b568a619b87e5ed712442bee7f56ef513c3fcfa4))
+* **dispatch:** 承認の要否を本体の Worker で判定し、App のチェックに書く ([#1151](https://github.com/namu112358/factory-orchestrator/issues/1151)) ([76efc16](https://github.com/namu112358/factory-orchestrator/commit/76efc16e0a15128cb7978c0c42f39bf719e45e56))
+* **dispatch:** 担当者でない人が着手の札を付けたら、担当者をその人に替える ([#1013](https://github.com/namu112358/factory-orchestrator/issues/1013)) ([2543d94](https://github.com/namu112358/factory-orchestrator/commit/2543d94e8863e8da2c2faea4d17f9e8b489c94db))
+* **dispatch:** 指定した起動先がどれも使えないとき、フォールバックの起動先で起動する ([#1046](https://github.com/namu112358/factory-orchestrator/issues/1046)) ([7e67b00](https://github.com/namu112358/factory-orchestrator/commit/7e67b00da5919d7f944af3c76ea5dc21593eb269))
+* **dispatch:** 画面の動きがある変更に、動く証拠を付ける ([#988](https://github.com/namu112358/factory-orchestrator/issues/988)) ([b5ca50c](https://github.com/namu112358/factory-orchestrator/commit/b5ca50c7b41980c17033851a1b8c9c0d9b76d890))
+* **dispatch:** 画面の証拠を切り替えて見比べ、承認を待つ PR の先頭に決めてほしいことを出す ([#1068](https://github.com/namu112358/factory-orchestrator/issues/1068)) ([ad3e8a4](https://github.com/namu112358/factory-orchestrator/commit/ad3e8a403df976f6f75415b60c5a364ac4555c46))
+* **dispatch:** 証拠が今のコードのものでなくなったら、証拠の先頭に印を出す ([#1044](https://github.com/namu112358/factory-orchestrator/issues/1044)) ([1ff7cde](https://github.com/namu112358/factory-orchestrator/commit/1ff7cded2f138d87c4570d66afd1f08466ed3941))
+* **dispatch:** 起動の口の宛先が合わないとき、15 分を待たずに人待ちにする ([#1010](https://github.com/namu112358/factory-orchestrator/issues/1010)) ([c4ed052](https://github.com/namu112358/factory-orchestrator/commit/c4ed052952bcbe4bcdee83aeed05d7042493485f))
+* **ingest:** push の前の検査にかかった時間を D1 に残す ([#1114](https://github.com/namu112358/factory-orchestrator/issues/1114)) ([0e69ef0](https://github.com/namu112358/factory-orchestrator/commit/0e69ef0d8c88c916e1ac93297aa6b47ed93e3807))
+* **jobs:** 400 行を目安に Issue を分け、自動の範囲なら承認を待たない ([#1107](https://github.com/namu112358/factory-orchestrator/issues/1107)) ([1dbfa41](https://github.com/namu112358/factory-orchestrator/commit/1dbfa41743a0ea0915140dcef9e6851c6d89958c))
+* **jobs:** push の前のレビューの見せ直しを減らす ([#1121](https://github.com/namu112358/factory-orchestrator/issues/1121)) ([acf9bfb](https://github.com/namu112358/factory-orchestrator/commit/acf9bfb1308f36592f3a56ef026af7a03c69896b)), closes [#1116](https://github.com/namu112358/factory-orchestrator/issues/1116)
+* **jobs:** 人と進める仕事で、作る前に疑問が無くなるまで人に質問する ([#1113](https://github.com/namu112358/factory-orchestrator/issues/1113)) ([1a018ef](https://github.com/namu112358/factory-orchestrator/commit/1a018ef921d3967fcd05193638ccbe1637ae55de))
+* **jobs:** 手順書の 2 つの版を、過去の Issue の見本で比べるスクリプトを足す ([#1011](https://github.com/namu112358/factory-orchestrator/issues/1011)) ([3404bf9](https://github.com/namu112358/factory-orchestrator/commit/3404bf92f0bdd61a6f7a04819e8e659aa0beb91b))
+* **jobs:** 自律型のリファインメントで、迷いを AI が決めて Issue に残す ([#1134](https://github.com/namu112358/factory-orchestrator/issues/1134)) ([7abbd30](https://github.com/namu112358/factory-orchestrator/commit/7abbd30f741ceb09da7a5b014e34501d39766dc3))
+* **reconcile:** 検査とレビューの指摘を、種類と場所だけ D1 に残す ([#1146](https://github.com/namu112358/factory-orchestrator/issues/1146)) ([4d992a7](https://github.com/namu112358/factory-orchestrator/commit/4d992a74ac87b60bb1b7f74a2abf3b4f193c0893))
+* **reconcile:** 配った後に失敗が増えたら Slack に知らせる ([#1006](https://github.com/namu112358/factory-orchestrator/issues/1006)) ([4170dcf](https://github.com/namu112358/factory-orchestrator/commit/4170dcf46a27e297be7d3cd788c73704d0078ed9))
+* **release:** PR が、目的と受入条件のある Issue に結ばれているかを確かめる ([#1094](https://github.com/namu112358/factory-orchestrator/issues/1094)) ([54024a9](https://github.com/namu112358/factory-orchestrator/commit/54024a94fbfad73ab79e265c2890b62238cd18e7))
+* **release:** マージの前の承認を、変更の区分で決める ([#1086](https://github.com/namu112358/factory-orchestrator/issues/1086)) ([431c604](https://github.com/namu112358/factory-orchestrator/commit/431c6045529d0e713d14b22900434d9198baf309))
+* **release:** 人を待たせる PR を、慎重型と自律型の 2 つから選べるようにする ([#1129](https://github.com/namu112358/factory-orchestrator/issues/1129)) ([362135d](https://github.com/namu112358/factory-orchestrator/commit/362135d26f03ffc3d70e8743abd9fb4d3c11d025))
+* **release:** 待つ PR では問いを 1 つ見せ、版を配る前の一覧に全部の PR を並べる ([#1163](https://github.com/namu112358/factory-orchestrator/issues/1163)) ([d946833](https://github.com/namu112358/factory-orchestrator/commit/d9468339259a8eb296fbb22913f6cbe062932cb3))
+* **release:** 版を配る前に見る変更の一覧を、版の PR のコメントに出す ([#1048](https://github.com/namu112358/factory-orchestrator/issues/1048)) ([da4fd57](https://github.com/namu112358/factory-orchestrator/commit/da4fd57022a64030b88302e464b4379318558006))
+* **release:** 触ったファイルではなく、守りを弱めるかで承認を待つ ([#1119](https://github.com/namu112358/factory-orchestrator/issues/1119)) ([51ed26a](https://github.com/namu112358/factory-orchestrator/commit/51ed26a97659a9271e89d8e21e06bd95bb6437bf))
+* **telemetry:** 人と進めるセッションの OTel の記録を、リポジトリごとに分ける ([#1159](https://github.com/namu112358/factory-orchestrator/issues/1159)) ([d58206c](https://github.com/namu112358/factory-orchestrator/commit/d58206c1fe09cea4695520559a6b0ddfb45b861b))
+
+
+### 直したこと
+
+* **console:** リポジトリと今の状況の情報を、縦 1 列にそろえて減らす ([#1057](https://github.com/namu112358/factory-orchestrator/issues/1057)) ([66833ce](https://github.com/namu112358/factory-orchestrator/commit/66833ce499475ab169165f51c7d58cd7cdf44fc8))
+* **console:** 動かし方を切り替えてすぐほかの画面に戻っても、切り替えた後の姿を出す ([#997](https://github.com/namu112358/factory-orchestrator/issues/997)) ([f3c0060](https://github.com/namu112358/factory-orchestrator/commit/f3c006073b41db16f742e04ab487ebdc122c6db7))
+* **console:** 開いたままの画面が、いつの内容かを伝える ([#1023](https://github.com/namu112358/factory-orchestrator/issues/1023)) ([331fc82](https://github.com/namu112358/factory-orchestrator/commit/331fc82bce5e5f3a2ea08dbe674d59e3bb05dabf))
+* **director:** 例として書いた Closes #N で Issue の着手を止めない ([#1098](https://github.com/namu112358/factory-orchestrator/issues/1098)) ([77db67e](https://github.com/namu112358/factory-orchestrator/commit/77db67e411aa0c5c9259cf31cf1ce17352022758)), closes [#1092](https://github.com/namu112358/factory-orchestrator/issues/1092)
+* **director:** 宛先違いで断られたレビューの起こし直しを、回数に数えない ([#1015](https://github.com/namu112358/factory-orchestrator/issues/1015)) ([5932cdb](https://github.com/namu112358/factory-orchestrator/commit/5932cdb9cd774465a2bb6eabfd7e304f07e848d9))
+* **director:** 整えの回が付けた next:human が残っていても、next:refine だけで整え直す ([#999](https://github.com/namu112358/factory-orchestrator/issues/999)) ([9ca8dbc](https://github.com/namu112358/factory-orchestrator/commit/9ca8dbcc313cb441fe3706d5eb2064cac1b0ba8c))
+* **dispatch:** 人の PR を Issue のブランチから作れるようにし、AI が進めている間だけ断る ([#973](https://github.com/namu112358/factory-orchestrator/issues/973)) ([803ecb3](https://github.com/namu112358/factory-orchestrator/commit/803ecb38a7a455f414a859584b4dd7394e72b998))
+* **dispatch:** 証拠の 40 字の SHA が、後ろに並ぶ数字に押し出されないようにする ([#1081](https://github.com/namu112358/factory-orchestrator/issues/1081)) ([f43fe79](https://github.com/namu112358/factory-orchestrator/commit/f43fe790177a557c78af6abe5237a539ad8d9f89)), closes [#1077](https://github.com/namu112358/factory-orchestrator/issues/1077)
+* **jobs:** AI の決定が人の答えと合ったかを、後から数えられるように残す ([#1149](https://github.com/namu112358/factory-orchestrator/issues/1149)) ([07a15f2](https://github.com/namu112358/factory-orchestrator/commit/07a15f2e6680cefbdf3396ed9e33e93dc56d6792))
+* **reconcile:** App に Webhook が無いとき、落とした配達を数えられない理由を正しく出す ([#1063](https://github.com/namu112358/factory-orchestrator/issues/1063)) ([542a4de](https://github.com/namu112358/factory-orchestrator/commit/542a4de39145df5d72a121f2548cc3d199f7980f))
+* **reconcile:** 毎時の仕事で、別の Worker が受け持つリポジトリを回さない ([#1008](https://github.com/namu112358/factory-orchestrator/issues/1008)) ([6ba4408](https://github.com/namu112358/factory-orchestrator/commit/6ba440861b8d411dc1b3bf8d4d039eab185bb11f))
+* **slack:** 囲みと隠しコメントを行の順に読み、後ろの問いをコードに入れない ([#1131](https://github.com/namu112358/factory-orchestrator/issues/1131)) ([c30b9a8](https://github.com/namu112358/factory-orchestrator/commit/c30b9a8a637cfa2efb5e2a107b1e465c54103350)), closes [#1126](https://github.com/namu112358/factory-orchestrator/issues/1126)
+* **slack:** 閉じていない &lt;!-- の後ろの問いが DM から消えないようにする ([#1170](https://github.com/namu112358/factory-orchestrator/issues/1170)) ([784b1f4](https://github.com/namu112358/factory-orchestrator/commit/784b1f42895efd8b00af0d283a4ad04920d4746b)), closes [#1161](https://github.com/namu112358/factory-orchestrator/issues/1161)
+
 ## [0.20.0](https://github.com/namu112358/factory-orchestrator/compare/v0.19.0...v0.20.0) (2026-12-26)
 
 
