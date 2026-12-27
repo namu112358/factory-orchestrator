@@ -100,12 +100,13 @@ describe("案内", () => {
         encoding: "utf8",
         env: { ...place, FACTORY_CLAIM_FILE: join(scratch(), "none.json"), ...over },
       }).status;
-    const file = join(scratch(), "body.md");
+    const other = scratch();
+    const file = join(other, "body.md");
     writeFileSync(file, "本文");
     try {
       assert.equal(run(GUARD, {}), 2);
       const args = ["--title", "題", "--body-file", file];
-      assert.equal(run(OPEN_PULL, { TMPDIR: scratch(), FACTORY_WORKER_URL: "" }, args), 3);
+      assert.equal(run(OPEN_PULL, { TMPDIR: other, FACTORY_WORKER_URL: "" }, args), 3);
       assert.equal(run(GUARD, {}), 0);
     } finally {
       forbidGh(place);
