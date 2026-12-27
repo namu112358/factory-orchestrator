@@ -1,6 +1,8 @@
 import { queryOptions } from "@tanstack/react-query";
 import * as v from "valibot";
 
+import { isWorkKind } from "../../../src/dispatch/core/session-work.ts";
+
 const MODES = ["shadow", "live", "paused"] as const;
 export type Mode = (typeof MODES)[number];
 const mode = v.picklist(MODES);
@@ -271,6 +273,16 @@ const dashboardSchema = v.object({
       sonar_failed: v.number(),
       returned: v.number(),
       troubled: v.boolean(),
+    }),
+  ),
+  works: v.array(
+    v.object({
+      repository: v.string(),
+      kind: v.nullable(v.pipe(v.string(), v.guard(isWorkKind))),
+      title: v.string(),
+      pr: v.nullable(v.number()),
+      at: v.number(),
+      cost: v.nullable(v.number()),
     }),
   ),
 });

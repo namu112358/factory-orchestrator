@@ -160,7 +160,10 @@ function Cost({ pull }: Readonly<{ pull: PullResult }>) {
 }
 
 /** GitHub は、/issues/ に PR の番号を渡しても PR へ送る */
-function GitHubLink({ repository, number }: Readonly<{ repository: string; number: number }>) {
+export function GitHubLink({
+  repository,
+  number,
+}: Readonly<{ repository: string; number: number }>) {
   return (
     <a
       href={`https://github.com/${repository}/issues/${number}`}

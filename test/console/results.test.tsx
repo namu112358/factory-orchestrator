@@ -60,7 +60,7 @@ const cellsOf = async (name: string) => {
 
 /** 開くまで、費用の記録は読まない */
 async function openResults(api: ReturnType<typeof adminApi>): Promise<void> {
-  api.on("GET /api/accounts/acme/dashboard", { until: 1, now: 0, days: [], pulls: [] });
+  api.on("GET /api/accounts/acme/dashboard", { until: 1, now: 0, days: [], pulls: [], works: [] });
   await openAt("/dashboard");
   fireEvent.click(await screen.findByText("PR ごとの費用と結果"));
 }

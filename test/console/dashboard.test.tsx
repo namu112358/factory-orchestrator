@@ -37,6 +37,7 @@ const answer = (over: Record<string, unknown> = {}) => ({
   now: NOW,
   days: [],
   pulls: [pull()],
+  works: [],
   ...over,
 });
 
@@ -46,7 +47,9 @@ afterEach(() => {
 });
 
 const tile = async (title: string): Promise<string> =>
-  (await screen.findByRole("heading", { level: 2, name: title })).parentElement?.textContent ?? "";
+  (await screen.findByRole("heading", { level: 2, name: title })).closest(
+    "[data-slot=card-content]",
+  )?.textContent ?? "";
 
 describe("ダッシュボード", () => {
   it("3 つの数字を、前の同じ長さの期間と並べ、作るところから無人の PR を分ける", async () => {
@@ -118,6 +121,46 @@ describe("ダッシュボード", () => {
       target: { value: "acme/web" },
     });
     expect(await tile("自動マージ率")).toContain("1 件のうち 1 件");
+  });
+
+  it("人と進めた作業の費用を、種類ごとに高い順で出し、記録が無いものを 0 と出さない", async () => {
+    const work = (kind: string | null, title: string, cost: number | null, over = {}) => ({
+      repository: "acme/app",
+      kind,
+      title,
+      pr: null,
+      at: UNTIL - DAY,
+      cost,
+      ...over,
+    });
+    const works = [
+      work("survey", "調べる", 1),
+      work("build", "作る", 2, { pr: 7 }),
+      work("build", "作る", 3, { pr: 7, at: UNTIL - 2 * DAY }),
+      work("build", "記録の無い作業", null),
+      work("fix", "直す", null),
+      work(null, "題だけ", 0.5),
+      work("talk", "前の話", 9, { at: UNTIL - 8 * DAY }),
+    ];
+    adminApi().on(DASHBOARD, answer({ pulls: [], works }));
+    await openAt("/dashboard");
+    expect(await tile("人と進めた作業の費用")).toContain("$6.50");
+    const kinds = screen.getAllByRole("group").map((group) => group.textContent);
+    expect(kinds.slice(1, 5)).toEqual([
+      "実装 2 件（うち記録なし 1 件）$5.00作る #7$5.00記録の無い作業記録なし",
+      "調査 1 件$1.00調べる$1.00",
+      "種類なし 1 件$0.50題だけ$0.50",
+      "直し 1 件記録なし直す記録なし",
+    ]);
+    fireEvent.click(screen.getByRole("button", { name: "30 日" }));
+    expect(await tile("人と進めた作業の費用")).toContain("$15.50");
+  });
+
+  it("人と進めた作業の記録が無い期間は、0 と出さない", async () => {
+    adminApi().on(DASHBOARD, answer());
+    await openAt("/dashboard");
+    expect(await screen.findByText("この期間の記録はありません。")).toBeTruthy();
+    expect(await tile("人と進めた作業の費用")).toContain("—");
   });
 
   it("記録がまだ無い・読めないことを伝える", async () => {

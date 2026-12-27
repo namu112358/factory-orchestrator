@@ -271,6 +271,54 @@ const dashboard = (now: number): Row[] => [
   ]),
 ];
 
+/** 人と進めたセッション。works は伝えた作業（費用が null なら記録なし） */
+const attended = (
+  session: string,
+  at: number,
+  works: readonly (readonly [kind: string, title: string, cost: number | null])[],
+): Row[] =>
+  works.flatMap(([kind, title, cost], i): Row[] => [
+    [
+      `INSERT INTO session_works (repository, session_id, at, kind, title)
+       VALUES ('acme/website', ?, ?, ?, ?)`,
+      session,
+      at + i * 3_600_000,
+      kind,
+      title,
+    ],
+    ...(cost === null ? [] : [request(session, at + i * 3_600_000, cost)]),
+  ]);
+
+const request = (session: string, at: number, cost: number): Row => [
+  `INSERT INTO otel_events (repository, id, name, at, session_id, cost_usd, attributes,
+     attribute_keys, resource, resource_keys, received_at)
+   VALUES ('', ?, 'claude_code.api_request', ?, ?, ?, '{}', '[]', '{}', '[]', 1)`,
+  `${session}-${at}`,
+  at,
+  session,
+  cost,
+];
+
+const sessionWorks = (now: number): Row[] => [
+  ...attended("demo-work-1", now - 6 * DAY, [
+    ["survey", "支払いの画面が遅い原因を調べる", 3.18],
+    ["fix", "支払いの画面で同じ問い合わせを 2 回しない", 5.42],
+  ]),
+  ...attended("demo-work-2", now - 4 * DAY, [
+    ["design", "通知の設定の画面の案を比べる", 6.75],
+    ["build", "通知の設定を画面から変えられるようにする", 14.9],
+  ]),
+  ...attended("demo-work-3", now - 3 * DAY, [["talk", "次に進める作業の順番を決める", 1.12]]),
+  ...attended("demo-work-4", now - 5 * DAY, [["build", "検索の結果を絞り込めるようにする", null]]),
+  ...attended("demo-work-5", now - 2 * DAY, [["survey", "ログインの記録の残し方を調べる", 2.36]]),
+  request("demo-work-6", now - 1 * DAY, 2.07),
+  [
+    `INSERT INTO session_pulls (repository, session_id, pr, title, at)
+     VALUES ('acme/website', 'demo-work-6', 1091, 'docs: 引っ越しの手順を直す', ?)`,
+    now - DAY,
+  ],
+];
+
 export const demoRows = (key: { keyId: string; publicJwk: string }, now: number): Row[] => [
   ...REPOSITORIES.map((repository, i): Row => [
     "INSERT INTO repositories (repository, mode, settings, updated_at) VALUES (?, ?, ?, ?)",
@@ -307,6 +355,7 @@ export const demoRows = (key: { keyId: string; publicJwk: string }, now: number)
   snapshot(now),
   ...results(now),
   ...dashboard(now),
+  ...sessionWorks(now),
   [
     `INSERT INTO github_events (delivery_id, event, action, issue, label, sender, received_at, repository)
      VALUES ('demo-label', 'issues', 'labeled', 21, 'risk:low', 'pullfrog[bot]', ?, 'acme/app')`,
