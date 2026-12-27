@@ -208,6 +208,32 @@ async function noteFailure(env: Env, row: PendingRow, error: unknown): Promise<b
   return next.skip;
 }
 
+/** 前のページの最後の行。received_at は重なるので、delivery_id と組で位置を決める */
+type PendingCursor = { receivedAt: number; deliveryId: string };
+
+async function readPending(
+  env: Env,
+  cursor: PendingCursor | null,
+  limit: number,
+): Promise<PendingRow[]> {
+  const { results } = await env.DB.prepare(
+    `SELECT delivery_id, issue, event, people, pull, received_at, attempts FROM director_inbox
+     WHERE repository = ? AND forwarded_at IS NULL AND skipped_at IS NULL
+       AND (? IS NULL OR received_at > ? OR (received_at = ? AND delivery_id > ?))
+     ORDER BY received_at, delivery_id LIMIT ?`,
+  )
+    .bind(
+      repositoryOf(env),
+      cursor?.receivedAt ?? null,
+      cursor?.receivedAt ?? null,
+      cursor?.receivedAt ?? null,
+      cursor?.deliveryId ?? null,
+      limit,
+    )
+    .all<PendingRow>();
+  return results;
+}
+
 /**
  * まだオーケストレーターに渡していない出来事を、受けた順に渡す（毎時の Cron から呼ぶ）。D1 を別のリポジトリの Worker と共有するので、
  * 自分のリポジトリ（GITHUB_REPOSITORY）の行だけを渡す。
@@ -222,7 +248,7 @@ export async function forwardPending(
   const pageSize = o.pageSize ?? FORWARD_PAGE_SIZE;
   const maxRows = o.maxRows ?? FORWARD_MAX_PER_RUN;
   const result: ForwardResult = { forwarded: 0, failed: 0, skipped: 0, more: false };
-  let cursor: { receivedAt: number; deliveryId: string } | null = null;
+  let cursor: PendingCursor | null = null;
   let tried = 0;
   for (;;) {
     const limit = Math.min(pageSize, maxRows - tried);
@@ -230,21 +256,7 @@ export async function forwardPending(
       result.more = true;
       return result;
     }
-    const { results }: D1Result<PendingRow> = await env.DB.prepare(
-      `SELECT delivery_id, issue, event, people, pull, received_at, attempts FROM director_inbox
-       WHERE repository = ? AND forwarded_at IS NULL AND skipped_at IS NULL
-         AND (? IS NULL OR received_at > ? OR (received_at = ? AND delivery_id > ?))
-       ORDER BY received_at, delivery_id LIMIT ?`,
-    )
-      .bind(
-        repositoryOf(env),
-        cursor?.receivedAt ?? null,
-        cursor?.receivedAt ?? null,
-        cursor?.receivedAt ?? null,
-        cursor?.deliveryId ?? null,
-        limit,
-      )
-      .all<PendingRow>();
+    const results = await readPending(env, cursor, limit);
     for (const row of results) {
       tried++;
       try {
@@ -257,7 +269,7 @@ export async function forwardPending(
       }
     }
     if (results.length < limit) return result;
-    const last: PendingRow = results.at(-1)!;
+    const last = results.at(-1)!;
     cursor = { receivedAt: last.received_at, deliveryId: last.delivery_id };
   }
 }
