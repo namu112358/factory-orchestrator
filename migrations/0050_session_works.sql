@@ -82,10 +82,10 @@ SELECT
   COUNT(DISTINCT r.session_id) AS sessions,
   COUNT(*) AS requests,
   ROUND(SUM(r.cost_usd), 6) AS cost_usd,
-  SUM(COALESCE(r.input_tokens, 0)) AS input_tokens,
-  SUM(COALESCE(r.output_tokens, 0)) AS output_tokens,
-  SUM(COALESCE(r.cache_read_tokens, 0)) AS cache_read_tokens,
-  SUM(COALESCE(r.cache_creation_tokens, 0)) AS cache_creation_tokens,
+  SUM(r.input_tokens) AS input_tokens,
+  SUM(r.output_tokens) AS output_tokens,
+  SUM(r.cache_read_tokens) AS cache_read_tokens,
+  SUM(r.cache_creation_tokens) AS cache_creation_tokens,
   MIN(r.at) AS first_at,
   MAX(r.at) AS last_at
 FROM session_requests AS r

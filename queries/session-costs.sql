@@ -9,7 +9,7 @@
 --   sessions その PR のために動いたセッションの数
 --   cost_usd Claude Code が見積もった費用（米ドル）。請求の額とは限らない
 --   input_tokens・output_tokens・cache_read_tokens・cache_creation_tokens
---            4 つは重ならない（足すと、やりとりしたトークンの全部）。大半は、単価の安い cache_read
+--            4 つは重ならない（足すと、やりとりしたトークンの全部）。NULL は記録なし。大半は、単価の安い cache_read
 --
 -- 前提:
 --   1. 1 つのセッションが PR をいくつも作ったら、時刻で分ける（決め方は migrations/0050_session_works.sql の session_requests）。

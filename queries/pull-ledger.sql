@@ -83,7 +83,8 @@ auto_costs AS (
 ),
 session_costs AS (
   SELECT repository, pr, cost_usd,
-    NULLIF(input_tokens + output_tokens + cache_read_tokens + cache_creation_tokens, 0) AS tokens,
+    NULLIF(COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0) + COALESCE(cache_read_tokens, 0)
+      + COALESCE(cache_creation_tokens, 0), 0) AS tokens,
     cache_read_tokens AS cached_tokens
   FROM session_pull_costs
   WHERE pr IS NOT NULL

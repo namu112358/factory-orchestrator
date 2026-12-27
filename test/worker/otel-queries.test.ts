@@ -530,6 +530,17 @@ describe("queries/session-costs.sql（人と進めるセッションの、PR ご
     ]);
   });
 
+  it("値の無いトークンは、0 でなく NULL にする", async () => {
+    await env.DB.batch([
+      spent("a", 1, 1),
+      env.DB.prepare("UPDATE otel_events SET input_tokens = NULL"),
+      pull("a", 1, 2),
+    ]);
+    expect(await run(sessionCosts)).toMatchObject([
+      { input_tokens: null, output_tokens: 10, cache_read_tokens: null },
+    ]);
+  });
+
   it("PR を作る前の記録も後の記録も無い PR は、0 の行を出さない", async () => {
     await env.DB.batch([pull("a", 1, 1), spent("a", 5, 2), pull("a", 2, 3)]);
     expect(await costs()).toEqual({ 2: 5 });
