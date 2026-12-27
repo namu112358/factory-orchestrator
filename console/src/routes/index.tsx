@@ -13,7 +13,7 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Card, CardContent, CardTitle } from "@/components/ui/card";
 
 import { type Modes, modesQuery, type Port, type Ports, portsQuery } from "../lib/api.ts";
-import { viewsOf } from "../lib/repository-view.ts";
+import { type RepositoryView, viewsOf } from "../lib/repository-view.ts";
 
 const searchSchema = v.object({ repository: v.optional(v.fallback(v.string(), "")) });
 
@@ -56,16 +56,26 @@ function Repositories({ account }: Readonly<{ account: string }>) {
   );
 }
 
+/** 初めに先頭だったリポジトリ。読み直しで並びが替わっても、見ている詳細と「止める」の対象を替えない */
+function useFirst(views: readonly RepositoryView[] | undefined): RepositoryView | undefined {
+  const [name, setName] = useState<string | null>(null);
+  const first = views?.find((view) => view.name === name) ?? views?.[0];
+  if (first !== undefined && first.name !== name) setName(first.name);
+  return first;
+}
+
 type PanesProps = { account: string; ports: Ports | undefined; modes: Modes | undefined };
 
 /** 左の一覧と、右の 1 つの詳細。狭い画面では、選ぶまで一覧だけ、選んだら詳細だけを出す */
 function Panes({ account, ports, modes }: Readonly<PanesProps>) {
   const { repository: asked } = Route.useSearch();
-  const [registering, setRegistering] = useState(false);
+  // 開いたときの名前を持つ。入力の途中で「戻る」を押しても、登録先を替えない
+  const [registering, setRegistering] = useState<string | null>(null);
   const views = viewsOf(ports, modes);
+  const first = useFirst(views);
   if (views === undefined) return null;
   const chosen = views.find((view) => view.name === asked);
-  const view = chosen ?? views[0];
+  const view = chosen ?? first;
   if (view === undefined) return <Notice>見ているリポジトリがありません。</Notice>;
   return (
     <div className="grid items-start gap-4 @3xl/main:grid-cols-[19rem_minmax(0,1fr)]">
@@ -79,14 +89,14 @@ function Panes({ account, ports, modes }: Readonly<PanesProps>) {
         account={account}
         view={view}
         canSwitch={modes?.admin === true}
-        onRegister={ports?.ready === true ? () => setRegistering(true) : null}
+        onRegister={ports?.ready === true ? () => setRegistering(view.name) : null}
         className={chosen === undefined ? "hidden @3xl/main:grid" : "grid"}
       />
-      {registering && (
+      {registering !== null && (
         <RegisterDialog
           account={account}
-          repository={view.name}
-          onClose={() => setRegistering(false)}
+          repository={registering}
+          onClose={() => setRegistering(null)}
         />
       )}
     </div>

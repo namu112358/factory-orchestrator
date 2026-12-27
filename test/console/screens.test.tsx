@@ -275,6 +275,41 @@ describe("リポジトリの一覧", () => {
     expect(router.state.location.search).toEqual({ account: "acme" });
   });
 
+  it("詳細から一覧に戻ると、URL から名前が消える", async () => {
+    adminApi();
+    const router = await openAt("/?account=acme&repository=Acme%2Fapp");
+    await userEvent.click(await screen.findByRole("link", { name: "一覧に戻る" }));
+    await waitFor(() => expect(router.state.location.search).toEqual({ account: "acme" }));
+  });
+
+  it("起動先の入力の途中で「戻る」を押しても、開いたときのリポジトリに登録する", async () => {
+    const api = adminApi()
+      .on(`GET ${MODES}`, modesAnswer({ repositories: named(2) }))
+      .on(`PUT ${PORTS}`, { ok: true });
+    const router = await openAt("/");
+    await userEvent.click((await list()).getByRole("link", { name: /^app-1/u }));
+    await screen.findByRole("heading", { name: "Acme/app-1" });
+    await userEvent.click(screen.getByRole("button", { name: "起動先を登録" }));
+    await userEvent.type(screen.getByLabelText("起動の URL"), "https://fire.example/x");
+    await userEvent.type(screen.getByLabelText("トークン"), "test-token-1");
+    router.history.back();
+    await waitFor(() => expect(router.state.location.search).toEqual({}));
+    await userEvent.click(screen.getByRole("button", { name: "登録する" }));
+    await waitFor(() => expect(api.sent).toHaveLength(1));
+    expect(api.sent[0]?.body).toMatchObject({ repository: "Acme/app-1" });
+  });
+
+  it("読み直しで並びの先頭が替わっても、見ている詳細を替えない", async () => {
+    const [before, added] = named(2);
+    const api = adminApi().on(`GET ${MODES}`, modesAnswer({ repositories: [before] }));
+    await openAt("/");
+    expect(await screen.findByRole("heading", { name: "Acme/app-0" })).toBeTruthy();
+    api.on(`GET ${MODES}`, modesAnswer({ repositories: [added, before] }));
+    focusLater();
+    await waitFor(async () => expect((await list()).getAllByRole("listitem")).toHaveLength(2));
+    expect(screen.getByRole("heading", { name: "Acme/app-0" })).toBeTruthy();
+  });
+
   it("一覧に無い名前の URL は、最初のリポジトリになる", async () => {
     adminApi();
     await openAt("/?repository=Acme%2Fgone");

@@ -6,6 +6,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 
 import {
   ApiError,
+  isUnreachable,
   labelWritesQuery,
   type Mode,
   type Modes,
@@ -27,27 +28,34 @@ const withMode = (modes: Modes, repository: string, mode: Mode): Modes => ({
   repositories: modes.repositories.map((r) => (r.repository === repository ? { ...r, mode } : r)),
 });
 
+function useSaveMode(account: string, repository: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (asked: { mode: Mode; confirmed: boolean }) =>
+      saveMode(account, { repository, ...asked }),
+    onSuccess: (_, { mode }) =>
+      queryClient.setQueryData(modesQuery(account).queryKey, (before) =>
+        before === undefined ? before : withMode(before, repository, mode),
+      ),
+    // 待たない。読み直しが遅い間も、次の切り替え（止める）を押せるようにする
+    onSettled: (_, error) => {
+      void queryClient.invalidateQueries({ queryKey: modesQuery(account).queryKey });
+      // ほかの画面も動かし方を出す。読み直すだけでは、読み終わるまで切り替える前の姿が残るので、控えごと捨てる
+      for (const { queryKey } of [statusQuery(account), labelWritesQuery(account)]) {
+        // 届かなかったときに捨てると、読み直しも届かず、読めていた中身まで消える
+        void (isUnreachable(error)
+          ? queryClient.invalidateQueries({ queryKey })
+          : queryClient.resetQueries({ queryKey }));
+      }
+    },
+  });
+}
+
 export function ModeSwitch({
   account,
   repository,
 }: Readonly<{ account: string; repository: Repository }>) {
-  const queryClient = useQueryClient();
-  const save = useMutation({
-    mutationFn: (asked: { mode: Mode; confirmed: boolean }) =>
-      saveMode(account, { repository: repository.repository, ...asked }),
-    onSuccess: (_, { mode }) =>
-      queryClient.setQueryData(modesQuery(account).queryKey, (before) =>
-        before === undefined ? before : withMode(before, repository.repository, mode),
-      ),
-    // 待たない。読み直しが遅い間も、次の切り替え（止める）を押せるようにする
-    onSettled: () => {
-      void queryClient.invalidateQueries({ queryKey: modesQuery(account).queryKey });
-      // ほかの画面も動かし方を出す。読み直すだけでは、読み終わるまで切り替える前の姿が残るので、控えごと捨てる
-      for (const { queryKey } of [statusQuery(account), labelWritesQuery(account)]) {
-        void queryClient.resetQueries({ queryKey });
-      }
-    },
-  });
+  const save = useSaveMode(account, repository.repository);
   const warnings = warningsOf(save.error);
   return (
     <>
