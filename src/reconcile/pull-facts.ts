@@ -16,7 +16,7 @@ type Check = { name: string; appSlug: string };
 
 async function unrecorded(env: ReconcileEnv, reader: GithubReader, since: number, base: string) {
   const { results } = await env.DB.prepare(
-    "SELECT pr FROM pull_facts WHERE repository = ? AND merged_at >= ?",
+    "SELECT pr FROM pull_facts WHERE repository = ? AND merged_at >= ? AND title IS NOT NULL",
   )
     .bind(env.GITHUB_REPOSITORY, since)
     .all<{ pr: number }>();
@@ -94,7 +94,8 @@ async function record(
   const sonar = await failedShas(env, { pr, runs }, SONAR_CHECK);
   await env.DB.prepare(
     `INSERT INTO pull_facts (repository, pr, merged_at, by_person, first_commit_at, review_failed,
-       sonar_failed, returned) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
+       sonar_failed, returned, title) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT DO UPDATE SET title = excluded.title`,
   )
     .bind(
       env.GITHUB_REPOSITORY,
@@ -105,6 +106,7 @@ async function record(
       review.size,
       sonar.size,
       new Set([...review, ...sonar]).size,
+      pull.data.title,
     )
     .run();
 }

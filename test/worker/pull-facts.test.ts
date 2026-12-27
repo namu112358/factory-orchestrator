@@ -47,7 +47,7 @@ function github(pulls: readonly number[], broken?: number) {
           ],
         };
       }
-      return { merged_by: { login: "mergify[bot]", type: "Bot" } };
+      return { title: "feat: 題", merged_by: { login: "mergify[bot]", type: "Bot" } };
     };
     return Promise.resolve(
       path === `/pulls/${broken}` ? Response.json({}, { status: 500 }) : Response.json(answer()),
@@ -73,11 +73,19 @@ it("だれが通したか・着手・突き返しを残し、2 度は読まな�
       sonar_failed: 1,
       // 同じ commit が両方で落ちた
       returned: 1,
+      title: "feat: 題",
     },
   ]);
   asked.length = 0;
   await keepPullFacts(given, NOW, fetcher);
   expect(asked).toEqual(["/pulls"]);
+});
+
+it("題を残す前に記録した PR は、もう一度読んで題だけを埋める", async () => {
+  await keepPullFacts(given, NOW, github([1]).fetcher);
+  await env.DB.exec("UPDATE pull_facts SET title = NULL, by_person = 1");
+  await keepPullFacts(given, NOW, github([1]).fetcher);
+  expect(await saved()).toMatchObject([{ title: "feat: 題", by_person: 1 }]);
 });
 
 it("force push で消えた commit の不合格は、届いた記録から足す", async () => {
