@@ -1,0 +1,134 @@
+/**
+ * 「リポジトリ」の画面の、同時に進める Issue の数（console/src/components/limit-list.tsx）
+ */
+import { cleanup, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { adminApi, openAt } from "./support.tsx";
+
+const LIMITS = "/api/accounts/acme/limits";
+const STATUS = "/api/accounts/acme/status";
+
+const limitsAnswer = (over: Record<string, unknown> = {}, row: Record<string, unknown> = {}) => ({
+  admin: true,
+  total: null,
+  repositories: [
+    {
+      repository: "Acme/app",
+      limits: { implement: 3, "refine-scope": 2, "refine-priority": 1 },
+      changed_by: null,
+      changed_at: null,
+      ...row,
+    },
+  ],
+  ...over,
+});
+const running = (issue: number, slot: string | null, owner: string | null = "dev-a") => ({
+  issue,
+  title: `題 ${issue}`,
+  since: null,
+  place: "running",
+  state: "実装中",
+  reasons: [],
+  todo: null,
+  people: [],
+  slot,
+  owner,
+  retry_at: null,
+});
+const statusAnswer = (issues: unknown[], read_at: number | null = 1_800_000_000_000) => ({
+  repositories: [{ repository: "Acme/app", mode: "live", read_at, last_fired_at: null, issues }],
+});
+const api = () =>
+  adminApi().on(`GET ${LIMITS}`, limitsAnswer()).on(`GET ${STATUS}`, statusAnswer([]));
+
+const section = () => screen.findByRole("region", { name: "同時に進める Issue の数" });
+const choice = () => screen.findByRole<HTMLSelectElement>("combobox", { name: "実装の上限" });
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+describe("同時に進める Issue の数", () => {
+  it("仕事ごとに、今の件数と上限を並べる。2 人以上なら人ごとの内訳を添える", async () => {
+    api()
+      .on(`GET ${LIMITS}`, limitsAnswer({ total: 4 }))
+      .on(
+        `GET ${STATUS}`,
+        statusAnswer([
+          running(1, "implement"),
+          running(2, "implement", "dev-b"),
+          running(3, "refine-scope"),
+          running(4, null),
+        ]),
+      );
+    await openAt("/");
+    const list = await section();
+    expect(await within(list).findByText("今 2 件（dev-a 1・dev-b 1）")).toBeTruthy();
+    expect(within(list).getByText("今 1 件")).toBeTruthy();
+    expect(within(list).getByText("今 0 件")).toBeTruthy();
+    expect((await choice()).value).toBe("3");
+    expect(list.textContent).toContain("全員を合わせて 4 件まで");
+  });
+
+  it("増やすときは、使用量と費用が増えることを確かめてから送る。やめれば元のまま", async () => {
+    const fake = api().on(`PUT ${LIMITS}`, { changed: true, limit: 5 });
+    await openAt("/");
+    await userEvent.selectOptions(await choice(), "5");
+    const dialog = await screen.findByRole("alertdialog");
+    expect(dialog.textContent).toContain("今は 3 件まで");
+    expect(dialog.textContent).toContain("費用");
+    await userEvent.click(within(dialog).getByRole("button", { name: "やめる" }));
+    expect(fake.sent).toEqual([]);
+    expect((await choice()).value).toBe("3");
+
+    await userEvent.selectOptions(await choice(), "5");
+    const after = { limits: { implement: 5, "refine-scope": 2, "refine-priority": 1 } };
+    const by = { changed_by: "boss", changed_at: 1_800_000_000_000 };
+    fake.on(`GET ${LIMITS}`, limitsAnswer({}, { ...after, ...by }));
+    await userEvent.click(await screen.findByRole("button", { name: "5 件にする" }));
+    await waitFor(async () => expect((await choice()).value).toBe("5"));
+    expect(fake.sent).toMatchObject([
+      { path: LIMITS, body: { repository: "Acme/app", kind: "implement", limit: 5, shown: 3 } },
+    ]);
+    expect(await screen.findByText(/最後に変えた: .*boss/u)).toBeTruthy();
+  });
+
+  it("減らすときは、確かめずにすぐ送る。断られたら、理由を出して元の数に戻す", async () => {
+    const fake = api().on(`PUT ${LIMITS}`, { error: "ほかの人が設定を変えました" }, 409);
+    await openAt("/");
+    await userEvent.selectOptions(await choice(), "1");
+    expect(await screen.findByText("ほかの人が設定を変えました")).toBeTruthy();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(fake.sent).toMatchObject([{ body: { limit: 1 } }]);
+    expect((await choice()).value).toBe("3");
+  });
+
+  it("今の数が分からないときは、不明と出し、選ぶと確かめる。10 より多い今の数も、そのまま出す", async () => {
+    const limits = { implement: null, "refine-scope": 15, "refine-priority": 1 };
+    api()
+      .on(`GET ${LIMITS}`, limitsAnswer({}, { limits }))
+      .on(`GET ${STATUS}`, statusAnswer([], null));
+    await openAt("/");
+    const select = await choice();
+    expect(select.selectedOptions[0]?.textContent).toBe("不明");
+    expect(screen.getByRole("option", { name: "15 件" })).toBeTruthy();
+    expect(await screen.findAllByText("今の件数は、まだ分かりません")).toHaveLength(3);
+    await userEvent.selectOptions(select, "2");
+    expect((await screen.findByRole("alertdialog")).textContent).toContain("今の数は不明");
+  });
+
+  it("管理しない人には、今の件数と上限だけを出す。数を読めなくても、起動先と動かし方は使える", async () => {
+    const fake = api().on(`GET ${LIMITS}`, limitsAnswer({ admin: false }));
+    await openAt("/");
+    expect(await screen.findByText("上限 3 件")).toBeTruthy();
+    expect(screen.queryByRole("combobox")).toBeNull();
+    cleanup();
+    fake.on(`GET ${LIMITS}`, { error: "マイグレーションがまだです" }, 503);
+    await openAt("/");
+    expect(await screen.findByText("マイグレーションがまだです")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "止める" })).toBeTruthy();
+  });
+});

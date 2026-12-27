@@ -15,6 +15,30 @@ export function planLimits(host: Pick<PlanHost, "limits" | "env">): Limits {
   return { ...host.limits(), refinePerOwner: refineLimitsOf(host.env()) };
 }
 
+const LIMITS_KEY = "plan.limits";
+
+const grown = (before: number | null, after: number | null): boolean =>
+  before !== null && (after === null || after > before);
+
+/**
+ * 前に見たときより、枠の上限が増えたか。オーケストレーターは出来事の間に作り直されるので、前の値は控えに残す。
+ * 初めて見たときは、増えたとしない
+ */
+export function limitsRaised(kv: SyncKvStorage, now: Limits): boolean {
+  const before = kv.get<Limits>(LIMITS_KEY);
+  if (JSON.stringify(before) === JSON.stringify(now)) return false;
+  kv.put(LIMITS_KEY, now);
+  if (before === undefined) return false;
+  const lanes = ["priority", "scope"] as const;
+  return [
+    grown(before.perOwner, now.perOwner),
+    grown(before.total, now.total),
+    ...lanes.map((lane) =>
+      grown(before.refinePerOwner?.[lane] ?? null, now.refinePerOwner?.[lane] ?? null),
+    ),
+  ].some(Boolean);
+}
+
 export const refineSlot = (x: { phase: string | null; job: Job | null }) =>
   gateWork(x) === "refine";
 

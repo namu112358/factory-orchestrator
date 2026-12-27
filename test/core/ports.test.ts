@@ -567,6 +567,29 @@ describe("口の種類（refine・implement。Issue #129）", () => {
 });
 
 describe("口のアカウントの名前（account。Issue #306）", () => {
+  it("メールアドレスも名前になり、大文字と小文字・前後の空白の違いは同じアカウントにする（環境の値・登録した口）", () => {
+    const names = ["Me+1@Example.com", " me+1@example.com ", "Main"];
+    const ports = [URL_A, URL_B, URL_C].map((url, i) => ({
+      url,
+      token: `token-${i}`,
+      account: names[i],
+    }));
+    const expected = ["me+1@example.com", "me+1@example.com", "main"];
+    const fromEnv = book({ people: [["DEV_A", JSON.stringify(ports)]] });
+    assert.deepEqual(fromEnv.problems, []);
+    assert.deepEqual([...portAccounts(fromEnv.book).values()], expected);
+
+    const stored = ports.map(({ account, ...rest }, i) => ({
+      ...rest,
+      kind: null,
+      slot: i,
+      label: account ?? "",
+    }));
+    const fromD1 = book({ stored: [{ login: "dev-a", ports: stored, broken: 0 }] });
+    assert.deepEqual(fromD1.problems, []);
+    assert.deepEqual([...portAccounts(fromD1.book).values()], expected);
+  });
+
   it("正しい名前は口に持たせ、口の名前 → アカウントの名前の引きを作る（人の口・既定の口・種類ごとの並び）", () => {
     const { book: b, problems } = book({
       people: [
@@ -619,7 +642,7 @@ describe("口のアカウントの名前（account。Issue #306）", () => {
     assert.ok(b.people.get("dev-a")?.shared?.every((s) => !("account" in s)));
     assert.deepEqual(portAccounts(b), new Map());
     assert.equal(problems.length, bad.length);
-    assert.match(problems[0] ?? "", /1 番めの口のアカウントの名前の形が合いません/u);
+    assert.match(problems[0] ?? "", /1 番めの口の、Claude のアカウントの形が合いません/u);
     for (const problem of problems) {
       for (const secret of ["dev-a", "fire-a", "token", "a b", "-a"]) {
         assert.ok(!problem.includes(secret), `${problem} に ${secret} が無い`);

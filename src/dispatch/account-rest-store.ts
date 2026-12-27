@@ -1,4 +1,5 @@
 import type { SqlExec } from "../d1/sql-meter.ts";
+import { maskAccountName } from "./core/account-name.ts";
 import {
   allAccountsResting,
   judgeAccountRest,
@@ -82,6 +83,9 @@ export function initAccountRestTables(sql: SqlExec): void {
         until INTEGER NOT NULL,
         queued INTEGER NOT NULL
       );
+      -- 口の値の account は小文字にそろえて引く（accountSchema）。そろえる前に書いた行も、同じアカウントとして休み・解けるようにする
+      UPDATE run_ports SET account = lower(account) WHERE account <> lower(account);
+      UPDATE OR REPLACE account_rests SET account = lower(account) WHERE account <> lower(account);
     `);
 }
 
@@ -133,7 +137,7 @@ export class AccountRestStore {
       .toArray()
       .map((r) => ({
         owner: r.owner === "" ? null : r.owner,
-        account: r.account,
+        account: maskAccountName(r.account),
         until: r.until,
         resting: r.until > now,
       }));

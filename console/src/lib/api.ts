@@ -139,6 +139,28 @@ const labelWritesSchema = v.object({
 });
 export type LabelWrites = v.InferOutput<typeof labelWritesSchema>;
 
+const SLOTS = ["implement", "refine-scope", "refine-priority"] as const;
+/** 同時に進める数を、分けて数える仕事 */
+export type Slot = (typeof SLOTS)[number];
+const limit = v.nullable(v.number());
+
+const limitsSchema = v.object({
+  admin: v.boolean(),
+  /** すべての仕事と人を合わせた上限（無ければ null） */
+  total: limit,
+  repositories: v.array(
+    v.object({
+      repository: v.string(),
+      /** 1 人あたり。null は、まだ決めておらず、本体の Worker の値も伝わっていない */
+      limits: v.object({ implement: limit, "refine-scope": limit, "refine-priority": limit }),
+      changed_by: v.nullable(v.string()),
+      changed_at: v.nullable(v.number()),
+    }),
+  ),
+});
+export type Limits = v.InferOutput<typeof limitsSchema>;
+export type RepositoryLimits = Limits["repositories"][number];
+
 const standingSchema = v.object({
   issue: v.number(),
   title: v.string(),
@@ -150,6 +172,10 @@ const standingSchema = v.object({
   /** 自動で進むなら null */
   todo: v.nullable(v.string()),
   people: v.array(v.string()),
+  /** 今、どの仕事の数に入っているか（動いていなければ null） */
+  slot: v.nullable(v.picklist(SLOTS)),
+  /** 担当者（いなければ作った人）。people は、次に動く人 */
+  owner: v.nullable(v.string()),
   /** 必須の検査を、次に自動で動かし直す時刻（動かし直していなければ null） */
   retry_at: v.nullable(v.number()),
 });
@@ -316,6 +342,12 @@ export const labelWritesQuery = (account: string) =>
     queryFn: async () => v.parse(labelWritesSchema, await request(accountPath(account, "labels"))),
   });
 
+export const limitsQuery = (account: string) =>
+  queryOptions({
+    queryKey: ["account", account, "limits"],
+    queryFn: async () => v.parse(limitsSchema, await request(accountPath(account, "limits"))),
+  });
+
 export const appsQuery = queryOptions({
   queryKey: ["apps"],
   queryFn: async () => v.parse(appsSchema, await request("/api/apps")),
@@ -356,6 +388,17 @@ export const saveLabelWrite = (
   account: string,
   body: { repository: string; write: boolean },
 ): Promise<unknown> => request(accountPath(account, "labels"), { method: "PUT", body });
+
+/** shown: 選んだときに画面に出ていた、今の数 */
+export type LimitRequest = {
+  repository: string;
+  kind: Slot;
+  limit: number;
+  shown: number | null;
+};
+
+export const saveLimit = (account: string, body: LimitRequest): Promise<unknown> =>
+  request(accountPath(account, "limits"), { method: "PUT", body });
 
 export type AppRequest = { account: string; personal: boolean; confirmed: boolean };
 
