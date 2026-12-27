@@ -1,7 +1,7 @@
 name: CI
 
-# 型チェック・テスト・整形・lint を確かめる（check は秘密の値を使わない。秘密の値は、sonar のジョブの SONAR_TOKEN と、
-# dynamic-ci のジョブの TRUNK_API_TOKEN だけ）。
+# 型チェック・テスト・整形・lint を確かめる（check は秘密の値を使わない。秘密の値は、sonar のジョブの SONAR_TOKEN、
+# dynamic-ci のジョブの TRUNK_API_TOKEN、flaky-tests のジョブの TRUNK_FLAKY_TESTS_TOKEN だけ）。
 # PR の題の形は pr-title.yml が確かめる。edited で流すと、Mergify が列の試しの PR の本文を書き換えるたびに check が
 # 流れ直し、合格で落ち着かずに列の時間切れ（10 分）に掛かるため、ここでは edited で流さない（Issue #467）
 on:
@@ -224,6 +224,13 @@ jobs:
           name: coverage-worker-${{ matrix.shard }}
           path: coverage/lcov.info
           retention-days: 1
+      # 落ちた結果こそ flaky-tests が要るので、テストが落ちても残す
+      - if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-results-worker-${{ matrix.shard }}
+          path: test-results/worker.xml
+          retention-days: 1
 
   # 門（.mergify.yml・オーケストレーター）が見る名前。上のジョブが全部 success のときだけ通す（失敗・取り消し・飛ばしは落とす）。
   # 既定の「needs がすべて success」のままだと、分けたジョブが落ちたときに check が飛ばされ（skipped）、落ちたと読まれない。
@@ -280,3 +287,38 @@ jobs:
         uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079 # v9.0.0
         with:
           args: -Dsonar.projectVersion=${{ steps.version.outputs.version }}
+
+  # Worker のテストの結果を Trunk Flaky Tests に送り、同じコードで通ったり落ちたりするテストを見つける。
+  # check-worker と分けるのは、PR のコードと依存が動くジョブに鍵を渡さないためと、Trunk に届かないときに check を落とさないため。
+  # 送るのは main とマージの列の試しだけ。どちらも PR で通った後に流れるので、落ちたら不安定なテストの疑いが濃い。
+  # PR の分と node:test も送ると、Trunk の無料の枠（公開のリポジトリで月 500 万件）を超える。
+  # 鍵（TRUNK_FLAKY_TESTS_TOKEN）が無ければ送らない
+  flaky-tests:
+    name: flaky-tests
+    needs: [check-worker]
+    if: >-
+      !cancelled() &&
+      (github.event_name == 'push' || startsWith(github.head_ref, 'mergify/merge-queue/')) &&
+      (needs.check-worker.result == 'success' || needs.check-worker.result == 'failure')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      TOKEN: ${{ secrets.TRUNK_FLAKY_TESTS_TOKEN }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: test-results-*
+          path: test-results
+      - if: env.TOKEN != ''
+        uses: trunk-io/analytics-uploader@c0ad426226d6f3fe31f1e26f400ee9a7b470882a # v3.0.1
+        with:
+          junit-paths: test-results/**/*.xml
+          org-slug: ${{ github.repository_owner }}
+          # Trunk の画面（Flaky Tests → Collections）に出る ID。秘密ではない（送るには鍵が要る）
+          test-collection-id: jdU8Tqjv
+          token: ${{ env.TOKEN }}
+          # 落ちたテストを Trunk の判断で通ったことにさせない
+          quarantine: false

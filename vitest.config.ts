@@ -39,6 +39,23 @@ export default defineConfig({
   test: {
     include: ["test/worker/**/*.test.ts"],
     setupFiles: ["./test/worker/setup.ts"],
+    // CI の flaky-tests のジョブが Trunk に送る結果。テストの出したログは、送る先を増やさないように入れない。
+    // reporters を書くと既定が消えるので、CI の既定の 2 つも並べる
+    reporters:
+      process.env.GITHUB_ACTIONS === "true"
+        ? [
+            "default",
+            "github-actions",
+            [
+              "junit",
+              {
+                outputFile: "test-results/worker.xml",
+                addFileAttribute: true,
+                includeConsoleOutput: false,
+              },
+            ],
+          ]
+        : ["default"],
     // pnpm run test:coverage（CI）が SonarQube Cloud に送るカバレッジ。Workers の実行環境では v8 が使えないので istanbul。
     // coverage/ を消してから書くので、node:test の分（coverage/node.lcov）は後で足す
     coverage: {
