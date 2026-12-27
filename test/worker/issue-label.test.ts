@@ -38,6 +38,9 @@ const answered = (over: Record<string, unknown> = {}): Response =>
     ...over,
   });
 
+const OWN_LIMIT =
+  "You have reached your specified API usage limits. You will regain access on 2027-01-01.";
+
 const failed =
   (status: number, headers: Record<string, string> = {}) =>
   (): Response =>
@@ -245,19 +248,16 @@ describe("Issue のラベル付け", () => {
     expect(await row()).toMatchObject({ result: "written", calls: 1 });
   });
 
-  it("24 時間の上限に達したら聞かない。過ぎれば、また聞く。ほかのリポジトリの分は数えない", async () => {
-    const over = { ...LIVE, ISSUE_LABEL_DAILY_LIMIT: "1" };
-    await run(world(), over, { issue: 1 });
-    const second = world();
-    expect(await run(second, over, { issue: 2 })).toEqual(DONE);
-    expect(second.asked()).toEqual([]);
-    expect(await row(2)).toMatchObject({ result: "over-limit", calls: 0 });
-    const elsewhere = world();
-    await run(elsewhere, { ...over, GITHUB_REPOSITORY: "acme/two" }, { issue: 3 });
-    expect(elsewhere.asked()).toHaveLength(1);
-    const nextDay = world();
-    await run(nextDay, over, { issue: 4, now: NOW + 25 * 60 * 60 * 1000 });
-    expect(nextDay.asked()).toHaveLength(1);
+  it("前の 1 日の回数の上限（50 回）を超えても聞く（費用の上限は、キーの側で持つ）", async () => {
+    await env.DB.prepare(
+      `INSERT INTO issue_label_runs (repository, issue, result, calls, called_at, updated_at)
+       VALUES (?1, 900, 'written', 50, ?2, ?2)`,
+    )
+      .bind(REPO, NOW)
+      .run();
+    const w = world();
+    expect(await run(w)).toEqual(DONE);
+    expect(w.added()).toEqual([LABELS]);
   });
 
   it("設定したモデルで聞く。Haiku には、別のモデルに回す指定を付けない", async () => {
@@ -303,6 +303,20 @@ describe("Claude API の答えと誤り", () => {
     const logged = JSON.stringify(errors.mock.calls);
     expect(logged).not.toContain(BODY);
     expect(logged).not.toContain(API_KEY);
+  });
+
+  it.each([
+    OWN_LIMIT,
+    "You have reached your specified workspace API usage limits. You will regain access on 2027-01-01.",
+  ])("キーに付けた月の上限の 400 は、受け直さず、月の上限と残す: %s", async (message) => {
+    const error = { type: "invalid_request_error", message };
+    const w = world({ claude: () => Response.json({ type: "error", error }, { status: 400 }) });
+    expect(await run(w)).toEqual(DONE);
+    expect(w.added()).toEqual([]);
+    expect(await row()).toMatchObject({ result: "spend-limit", http_status: 400 });
+    expect(await env.DB.prepare("SELECT failure FROM claude_keys").first()).toEqual({
+      failure: "spend-limit",
+    });
   });
 
   it("断り・途中で切れた答え・一覧の外の値は使わない。形が合わなかっただけなら聞き直す", async () => {
@@ -390,6 +404,11 @@ describe("Claude API のキーを順に使う", () => {
       { status: 429 },
     );
 
+  const ownLimit = (): Response =>
+    Response.json(
+      { type: "error", error: { type: "invalid_request_error", message: OWN_LIMIT } },
+      { status: 400 },
+    );
   beforeEach(() => storeClaudeKeys(publicJwk, "acme", SECOND));
 
   it("1 番めが通れば、2 番めは使わない", async () => {
@@ -407,6 +426,7 @@ describe("Claude API のキーを順に使う", () => {
     ["無効", failed(401), "bad-key", HOUR],
     ["残高不足", failed(402), "billing", HOUR],
     ["組織の上限", spent, "spend-limit", HOUR],
+    ["自分で決めた月の上限", ownLimit, "spend-limit", HOUR],
     ["回数の上限", failed(429, { "retry-after": "90" }), "rate-limited", 90_000],
     ["ほかの断り", failed(400), "refused", HOUR],
   ])(

@@ -39,7 +39,7 @@ type Asking = {
   at: OpinionAt;
   refined: Assessment;
   settings: LabelSettings;
-  /** Claude API を呼ぶ回数を取ったか */
+  /** 聞く番を取ったか */
   taken: boolean;
 };
 
@@ -92,21 +92,17 @@ async function ask(asking: Asking): Promise<Opinion> {
   if (issue === null)
     return { result: status === 200 ? "not-open" : "unreachable", httpStatus: status };
   const guide = await labelGuideOf(env);
-  const { model, dailyLimit } = settings;
-  asking.taken = await takeOpinionCall(env, { ...at, now: d.now() }, { refined, dailyLimit });
-  if (asking.taken) {
-    // 何本のキーを試しても、合わせて 60 秒で終える
-    const deadline = d.now() + CLAUDE_TIMEOUT_MS;
-    return withClaudeKeys({ env, now: at.now }, keys, (apiKey) =>
-      askLabels(claudeClient(apiKey, d.fetch, Math.max(deadline - d.now(), 1)), {
-        model,
-        guide,
-        issue,
-      }),
-    ).then(opinionIn, failed);
-  }
-  const other = await opinionBefore(env, at);
-  return { result: other.asking || other.adopted !== null ? "calling" : "over-limit" };
+  asking.taken = await takeOpinionCall(env, { ...at, now: d.now() }, refined);
+  if (!asking.taken) return { result: "calling" };
+  // 何本のキーを試しても、合わせて 60 秒で終える
+  const deadline = d.now() + CLAUDE_TIMEOUT_MS;
+  return withClaudeKeys({ env, now: at.now }, keys, (apiKey) =>
+    askLabels(claudeClient(apiKey, d.fetch, Math.max(deadline - d.now(), 1)), {
+      model: settings.model,
+      guide,
+      issue,
+    }),
+  ).then(opinionIn, failed);
 }
 
 async function askSafely(asking: Asking): Promise<Opinion> {

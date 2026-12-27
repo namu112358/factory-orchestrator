@@ -17,8 +17,6 @@ import { originOf } from "./worker-url.ts";
  * この Worker は、登録したキーを開けず、GitHub の Issue も読めないので、頼みを D1 に置いて本体の Worker に知らせる
  */
 const DAY_MS = 24 * 60 * 60 * 1000;
-/** 1 回で、最大 5 件 × モデルの数だけ Claude API を呼ぶ */
-const DAILY_LIMIT = 20;
 /** 本体の Worker が Claude API を待つ 75 秒に、前後の分を足す */
 const TIMEOUT_MS = 90_000;
 
@@ -47,16 +45,15 @@ async function place(
   env: PortsEnv,
   who: Session,
   { trial, now }: { trial: LabelTrial; now: number },
-): Promise<string | null> {
-  // 保存していない指示と Issue の題を、上限を数え終えた後まで残さない
+): Promise<string> {
+  // 保存していない指示と Issue の題を、残し続けない
   await env.DB.prepare("DELETE FROM label_trials WHERE created_at <= ?")
     .bind(now - DAY_MS)
     .run();
   const id = crypto.randomUUID();
-  const done = await env.DB.prepare(
+  await env.DB.prepare(
     `INSERT INTO label_trials (id, repository, instructions, models, result, created_by, created_at)
-     SELECT ?1, ?2, ?3, ?4, 'queued', ?5, ?6
-     WHERE (SELECT COUNT(*) FROM label_trials WHERE repository = ?2 AND created_at > ?7) < ?8`,
+     VALUES (?, ?, ?, ?, 'queued', ?, ?)`,
   )
     .bind(
       id,
@@ -65,11 +62,9 @@ async function place(
       trial.models.join(","),
       who.login.toLowerCase(),
       now,
-      now - DAY_MS,
-      DAILY_LIMIT,
     )
     .run();
-  return done.meta.changes > 0 ? id : null;
+  return id;
 }
 
 /** 届いたかは、本体の Worker の答えでなく、D1 の結果で見る */
@@ -115,8 +110,6 @@ export async function tryLabels(
     if (target === null) return refuse(400, "本体の Worker が見ていないリポジトリです");
     if (target.url === null) return refuse(409, "本体の Worker が、まだ URL を置いていません");
     const id = await place(env, who, { trial, now: given.now });
-    if (id === null)
-      return refuse(429, `試せるのは、リポジトリごとに 24 時間で ${DAILY_LIMIT} 回までです`);
     await notify(`${target.url}/r/${target.repository}/trial`, id, given.fetch);
     return resultOf(env, id, trial.models);
   });
