@@ -355,7 +355,7 @@ export const ENV_NAMES: readonly EnvName[] = [
     name: "TRUNK_AUTO_MERGE",
     kind: "var",
     need: "optional",
-    use: "auto_merge_conditions に合う PR を、自分で Trunk の列に入れるか（TRUNK_MERGE_PROTECTION も要る）",
+    use: "auto_merge_conditions に合う PR を、自分で Trunk の列に入れるか（TRUNK_MERGE_PROTECTION を true、MERGE_QUEUE_CHECK を none にしたときだけ）",
     flag: true,
     perRepository: true,
   },
