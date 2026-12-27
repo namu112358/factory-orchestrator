@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
@@ -15,6 +15,9 @@ import { openPull } from "../../.claude/hooks/factory-pull/scripts/open-pull.mjs
 
 const GUARD = fileURLToPath(
   new URL("../../.claude/hooks/factory-pull/scripts/guard.mjs", import.meta.url),
+);
+const HOOKS = fileURLToPath(
+  new URL("../../.claude/hooks/factory-pull/hooks/hooks.json", import.meta.url),
 );
 const bash = (command: string) => ({ tool_name: "Bash", tool_input: { command } });
 const scratch = () => mkdtempSync(join(tmpdir(), "factory-pull-test-"));
@@ -41,8 +44,19 @@ describe("PR を作るコマンドの見分け", () => {
       "gh api -X PATCH repos/o/r/pulls/1 -f title=x",
       "gh api repos/o/r/pulls/1/comments -f body=x",
       'git commit -m "gh pr create を止める"',
+      "cat > /tmp/b.md <<'EOF'\ngh pr create\nEOF\nls",
     ])
       assert.equal(createsPull(bash(command)), false, command);
+    assert.equal(createsPull(bash("cat <<EOF\nx\nEOF\ngh pr create")), true);
+    const { matcher } = JSON.parse(readFileSync(HOOKS, "utf8")).hooks.PreToolUse[0];
+    for (const [name, found] of [
+      ["mcp__github__create_pull_request", true],
+      ["mcp__github__create_pull_request_review", false],
+      ["mcp__github__create_pull_request_with_copilot", false],
+    ] as const) {
+      assert.equal(new RegExp(matcher, "u").test(name), found, name);
+      assert.equal(createsPull({ tool_name: name }), found, name);
+    }
   });
 });
 
@@ -78,7 +92,12 @@ describe("案内", () => {
       spawnSync(process.execPath, [GUARD], {
         input: JSON.stringify(bash(command)),
         encoding: "utf8",
-        env: { ...process.env, ...env, FACTORY_PULL_STATE_DIR: scratch() },
+        env: {
+          ...process.env,
+          ...env,
+          FACTORY_PULL_STATE_DIR: scratch(),
+          FACTORY_CLAIM_FILE: join(scratch(), "none.json"),
+        },
       }).status;
     assert.equal(run("gh pr create"), 2);
     assert.equal(run("git status"), 0);
@@ -87,12 +106,17 @@ describe("案内", () => {
 
 describe("PR を頼む", () => {
   /** answers: Worker の答えを順に。尽きたら最後のものを返す */
-  async function ask(answers: [number, string][], over: { pushed?: boolean; env?: object } = {}) {
+  async function ask(
+    answers: [number, string][],
+    over: { pushed?: boolean; clone?: boolean; env?: Record<string, string> } = {},
+  ) {
     const file = join(scratch(), "body.md");
     writeFileSync(file, "本文");
+    const place = { FACTORY_PULL_STATE_DIR: scratch(), ...(over.env ?? env) };
     const sent: { url: string; body: unknown }[] = [];
-    const result = await openPull(["--title", "題", "--body-file", file], over.env ?? env, {
+    const result = await openPull(["--title", "題", "--body-file", file], place, {
       git: (...args: string[]) => {
+        if (over.clone === false) throw new Error("not a git repository");
         if (args[0] === "symbolic-ref") return "work";
         if (args[0] === "ls-remote") return over.pushed === false ? "" : "sha";
         return "http://proxy/git/o/r.git";
@@ -104,7 +128,7 @@ describe("PR を頼む", () => {
       },
       sleep: () => Promise.resolve(),
     });
-    return { code: result.code, sent };
+    return { code: result.code, text: result.text, sent, place };
   }
 
   it("origin のリポジトリの口に送る", async () => {
@@ -141,6 +165,27 @@ describe("PR を頼む", () => {
   });
 
   it("push していなければ、頼まない", async () => {
-    await assert.rejects(ask([[200, "{}"]], { pushed: false }), /push してから/u);
+    const { code, text, sent } = await ask([[200, "{}"]], { pushed: false });
+    assert.deepEqual([code, sent.length], [1, 0]);
+    assert.match(text, /push してから/u);
+  });
+
+  it("clone を読めなければ、gh で作れるようにする", async () => {
+    const { code, place } = await ask([[200, "{}"]], { clone: false });
+    assert.deepEqual([code, ghAllowed(place, Date.now())], [3, true]);
+  });
+
+  it("gh で作ってよい印は、次に 3 以外で終われば消える", async () => {
+    const { place } = await ask([[404, ""]]);
+    assert.equal(ghAllowed(place, Date.now()), true);
+    await ask([[409, "held-by-ai"]], { env: place });
+    assert.equal(ghAllowed(place, Date.now()), false);
+  });
+
+  it("本文のファイルが無ければ、直させる", async () => {
+    const none = join(scratch(), "none.md");
+    const args = ["--title", "題", "--body-file", none];
+    const result = await openPull(args, { FACTORY_PULL_STATE_DIR: scratch() }, {});
+    assert.equal(result.code, 1);
   });
 });

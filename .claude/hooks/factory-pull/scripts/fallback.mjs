@@ -1,7 +1,7 @@
 // bot の名前で作れなかったことの印。スクリプトが置き、フックが読む（作れない環境で、gh まで止めないため）。
 // リポジトリの中に置かないのは、スレッドが clone の 1 つ上で始まり、フックからはどの clone の PR か決めきれないため。
 
-import { mkdirSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -21,6 +21,9 @@ export function allowGh(env) {
   mkdirSync(dirOf(env), { recursive: true });
   writeFileSync(fileOf(env), "");
 }
+
+/** @param {Env} env */
+export const forbidGh = (env) => rmSync(fileOf(env), { force: true });
 
 /**
  * @param {Env} env

@@ -8,8 +8,8 @@ import { text } from "node:stream/consumers";
 
 import { ghAllowed } from "./fallback.mjs";
 
-/** AI の回が `/claim` の答えを置く所。回の PR の作り方は指示文が決める */
-const CLAIM_FILE = "/tmp/claim.json";
+/** AI の回が `/claim` の答えを置く所。回の PR の作り方は指示文が決める（試験は FACTORY_CLAIM_FILE で替える） */
+const claimFile = () => process.env.FACTORY_CLAIM_FILE || "/tmp/claim.json";
 /** コマンドの頭。文の中に出てくるだけのものを止めない */
 const START = String.raw`(?:^|[;&|(\n])[ \t]*(?:\w+=\S*\s+)*gh\s+`;
 const PR_CREATE = new RegExp(String.raw`${START}pr\s+(?:create|new)\b`, "u");
@@ -20,11 +20,30 @@ const API_PULLS = new RegExp(
 const READS = /(?:-X|--method)[\s=]*GET\b/iu;
 const WRITES = /(?:-X|--method)[\s=]*POST\b|\s(?:-f|-F|--field|--raw-field|--input)\b/iu;
 
+const HEREDOC = /<<-?\s*(?<quote>["']?)(?<end>\w+)\k<quote>/u;
+
+/**
+ * ヒアドキュメントの中身（PR の本文や手順書）を除く
+ * @param {string} command
+ */
+function withoutHeredocs(command) {
+  /** @type {string | undefined} */
+  let end;
+  const kept = [];
+  for (const line of command.split("\n")) {
+    if (end === undefined) {
+      kept.push(line);
+      end = HEREDOC.exec(line)?.groups?.end;
+    } else if (line.trim() === end) end = undefined;
+  }
+  return kept.join("\n");
+}
+
 /** @param {any} input */
 export function createsPull(input) {
-  if (input.tool_name !== "Bash") return true;
+  if (input.tool_name !== "Bash") return String(input.tool_name).endsWith("__create_pull_request");
   // 行の継ぎ目をつなぐ
-  const command = String(input.tool_input?.command ?? "").replaceAll("\\\n", " ");
+  const command = withoutHeredocs(String(input.tool_input?.command ?? "")).replaceAll("\\\n", " ");
   if (PR_CREATE.test(command)) return true;
   const rest = API_PULLS.exec(command)?.groups?.rest;
   return rest !== undefined && WRITES.test(` ${rest}`) && !READS.test(rest);
@@ -47,7 +66,7 @@ NODE_USE_ENV_PROXY=1 node "${script}" --title "<題>" --body-file <一時のデ�
 if (process.argv[1] && realpathSync(process.argv[1]) === import.meta.filename) {
   try {
     const input = JSON.parse(await text(process.stdin));
-    const place = { env: process.env, now: Date.now(), claimed: existsSync(CLAIM_FILE) };
+    const place = { env: process.env, now: Date.now(), claimed: existsSync(claimFile()) };
     const reason = refusal(input, place);
     if (reason !== null) {
       process.stderr.write(`${reason}\n`);

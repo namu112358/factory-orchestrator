@@ -2,13 +2,13 @@
 // リポジトリの外（claude.ai のアカウント）に置かれるので、scripts/ から import しない。
 
 import { spawnSync } from "node:child_process";
-import { readFileSync, realpathSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { sep } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
 
-import { allowGh } from "./fallback.mjs";
+import { allowGh, forbidGh } from "./fallback.mjs";
 
 const USAGE = "--title <題> --body-file <一時のディレクトリのファイル> [--base <ブランチ>]";
 const REMOTE = /[/:]([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/u;
@@ -26,6 +26,9 @@ const USE_GH = 3;
  * @typedef {{ git: (...args: string[]) => string, fetch: typeof fetch, sleep: (ms: number) => Promise<unknown> }} Ports
  */
 
+/** 渡した値の誤り。gh で作り直しても直らないので、ほかの失敗（リポジトリやブランチを読めない）と分ける */
+class InputError extends Error {}
+
 /** @param {string[]} args */
 function git(...args) {
   const result = spawnSync("/usr/bin/git", args, { encoding: "utf8" });
@@ -38,10 +41,28 @@ function git(...args) {
  * @param {string} path
  */
 function readBody(path) {
+  if (!existsSync(path)) throw new InputError(`本文のファイルが無い: ${path}`);
   const file = realpathSync(path);
   if (!file.startsWith(realpathSync(tmpdir()) + sep))
-    throw new Error(`本文は一時のディレクトリ（${tmpdir()}）に置く: ${path}`);
+    throw new InputError(`本文は一時のディレクトリ（${tmpdir()}）に置く: ${path}`);
   return readFileSync(file, "utf8");
+}
+
+const OPTIONS = /** @type {const} */ ({
+  title: { type: "string" },
+  "body-file": { type: "string" },
+  base: { type: "string" },
+});
+
+/** @param {string[]} args */
+function readValues(args) {
+  try {
+    const { title, base, "body-file": file } = parseArgs({ args, options: OPTIONS }).values;
+    if (title && file) return { title, base, body: readBody(file) };
+  } catch (error) {
+    throw error instanceof InputError ? error : new InputError(`${USAGE}（${error}）`);
+  }
+  throw new InputError(USAGE);
 }
 
 /**
@@ -49,23 +70,14 @@ function readBody(path) {
  * @param {Ports} ports
  */
 function readInput(args, ports) {
-  const { values } = parseArgs({
-    args,
-    options: {
-      title: { type: "string" },
-      "body-file": { type: "string" },
-      base: { type: "string" },
-    },
-  });
-  if (!values.title || !values["body-file"]) throw new Error(USAGE);
+  const values = readValues(args);
   const head = ports.git("symbolic-ref", "--short", "HEAD");
   // push 忘れも Worker の答えは 502 で、ほかの失敗と見分けられないので、先に確かめる
   if (ports.git("ls-remote", "origin", `refs/heads/${head}`) === "")
-    throw new Error(`${head} が origin に無い。push してから流し直す`);
+    throw new InputError(`${head} が origin に無い。push してから流し直す`);
   const repository = REMOTE.exec(ports.git("remote", "get-url", "origin"))?.[1];
   if (repository === undefined) throw new Error("origin から owner/name を読めない");
-  const body = readBody(values["body-file"]);
-  return { repository, pull: { title: values.title, body, head, base: values.base } };
+  return { repository, pull: { ...values, head } };
 }
 
 /** @param {Answer} answer */
@@ -102,7 +114,7 @@ function verdictOf(answer) {
  * @param {Ports} ports
  * @returns {Promise<{ code: number, text: string }>}
  */
-export async function openPull(args, env, ports) {
+async function ask(args, env, ports) {
   const { repository, pull } = readInput(args, ports);
   const { FACTORY_WORKER_URL: worker, CLAUDE_CODE_SESSION_ID: session } = env;
   if (!worker || !session)
@@ -128,15 +140,28 @@ export async function openPull(args, env, ports) {
   return verdictOf(await sendWithRetry(send, ports.sleep));
 }
 
-if (process.argv[1] && realpathSync(process.argv[1]) === import.meta.filename) {
-  try {
-    const { code, text } = await openPull(process.argv.slice(2), process.env, { git, fetch, sleep });
-    if (code === USE_GH) allowGh(process.env);
-    const note = code === USE_GH ? "\nbot の名前で作れないので、gh で作り、頼んだ人に伝える" : "";
-    (code === OK ? process.stdout : process.stderr).write(`${text}${note}\n`);
-    process.exitCode = code;
-  } catch (error) {
-    process.stderr.write(`open-pull: ${error instanceof Error ? error.message : error}\n`);
-    process.exitCode = STOP;
+/**
+ * 頼み、gh で作ってよいかの印を、終わり方に合わせる
+ * @param {string[]} args
+ * @param {Record<string, string | undefined>} env
+ * @param {Ports} ports
+ * @returns {Promise<{ code: number, text: string }>}
+ */
+export async function openPull(args, env, ports) {
+  const result = await ask(args, env, ports).catch((error) => ({
+    code: error instanceof InputError ? STOP : USE_GH,
+    text: String(error?.message ?? error),
+  }));
+  if (result.code !== USE_GH) {
+    forbidGh(env);
+    return result;
   }
+  allowGh(env);
+  return { ...result, text: `${result.text}\nbot の名前で作れないので、gh で作り、頼んだ人に伝える` };
+}
+
+if (process.argv[1] && realpathSync(process.argv[1]) === import.meta.filename) {
+  const { code, text } = await openPull(process.argv.slice(2), process.env, { git, fetch, sleep });
+  (code === OK ? process.stdout : process.stderr).write(`${text}\n`);
+  process.exitCode = code;
 }
