@@ -83,7 +83,7 @@
         "complexity": [
           "error",
           {
-            "max": 23
+            "max": 19
           }
         ]
       }

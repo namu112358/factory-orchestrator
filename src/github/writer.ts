@@ -2,12 +2,10 @@
  * レビューの書き手に、このリポジトリへの書き込みの権限があるかを GitHub に聞く。
  * 受け口（src/ingest/ingest.ts の askWriter）とオーケストレーターの見直し（src/director/director.ts の isWriter）が使う。答えの読み方は core の writerFromPermission
  */
-import { githubClient, shownError } from "./client.ts";
+import { shownError } from "./client.ts";
 import { writerFromPermission } from "./core/github.ts";
 import type { ReadEnv } from "./observe.ts";
-import { readToken } from "./read-token.ts";
-
-const REPOSITORY = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u;
+import { repositoryClient } from "./repository-client.ts";
 
 /**
  * 1 回だけ呼ぶ。トークン・リポジトリの名前が無い・届かない・timeoutMs の間に返らない・2xx でない（上限の 403・429 を含む）・
@@ -19,21 +17,12 @@ export async function fetchWriter(
   fetcher: typeof fetch,
   timeoutMs: number,
 ): Promise<boolean | null> {
-  const token = await readToken(env, fetcher);
-  const repository = env.GITHUB_REPOSITORY ?? "";
-  if (!token || !REPOSITORY.test(repository)) return null;
-  const [owner = "", repo = ""] = repository.split("/");
-  const client = githubClient({
-    token,
-    fetcher,
-    userAgent: "routines-metrics",
-    baseUrl: env.GITHUB_API_URL,
-    timeoutMs,
-  });
+  const reader = await repositoryClient(env, fetcher, { userAgent: "routines-metrics", timeoutMs });
+  if (reader === null) return null;
   try {
-    const { data } = await client.request(
+    const { data } = await reader.client.request(
       "GET /repos/{owner}/{repo}/collaborators/{username}/permission",
-      { owner, repo, username: login },
+      { ...reader.repo, username: login },
     );
     return writerFromPermission(data);
   } catch (error) {

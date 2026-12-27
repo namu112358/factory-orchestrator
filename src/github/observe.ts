@@ -5,7 +5,8 @@
 import { RequestError } from "@octokit/request-error";
 
 import type { Naming } from "../repository/core/naming.ts";
-import { type GithubClient, githubClient } from "./client.ts";
+import type { GithubClient } from "./client.ts";
+import { readAttended } from "./core/attended.ts";
 import { needsLinkedRead } from "./core/linked.ts";
 import {
   authorToAsk,
@@ -24,14 +25,13 @@ import {
 } from "./core/observe.ts";
 import { pageRows } from "./core/schema.ts";
 import { estimateOfIssue, pullFilesOf } from "./core/touches.ts";
-import { readToken, type ReadTokenEnv } from "./read-token.ts";
+import type { ReadTokenEnv } from "./read-token.ts";
+import { repositoryClient, type RepositoryClient as Reader } from "./repository-client.ts";
 
 /** 読むのに使う設定（どれも任意。生成した Env の型には無い） */
 export type ReadEnv = ReadTokenEnv;
 
 export const READ_TIMEOUT_MS = 10_000;
-
-const REPOSITORY = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u;
 
 /**
  * 書き手の書き込みの権限を答える口。writer は、聞けなければ null。
@@ -103,8 +103,6 @@ function readErrorOf(error: unknown, path: string): ReadError {
     response.status === 404 ? "not-found" : limited ? "rate-limited" : "failed",
   );
 }
-
-type Reader = { client: GithubClient; repo: { owner: string; repo: string } };
 
 /**
  * 決め手になりうるときだけ、もう少し読む。土台との衝突は、PR 1 つの答えにしか無い。衝突が決め手になりうるとき（チェックが通った・
@@ -225,8 +223,48 @@ async function readLinked(
   return page.data;
 }
 
+const NOT_CONFIGURED: ObservedRead = {
+  outcome: "skipped",
+  detail: "GITHUB_READ_TOKEN か GITHUB_REPOSITORY がありません",
+  calls: 0,
+  observed: null,
+};
+
+const readerOf = (env: ReadEnv, fetcher: typeof fetch): Promise<Reader | null> =>
+  repositoryClient(env, fetcher, {
+    userAgent: "routines-metrics-director",
+    timeoutMs: READ_TIMEOUT_MS,
+  });
+
+/** 会話で進めた PR の今の姿を読む（1 回）。直しを受け持たない PR は not-found */
+export async function readAttendedPull(
+  env: ReadEnv,
+  pr: number,
+  naming: Naming,
+  fetcher: typeof fetch,
+): Promise<ObservedRead> {
+  const reader = await readerOf(env, fetcher);
+  if (reader === null) return NOT_CONFIGURED;
+  const { client, repo } = reader;
+  let calls = 0;
+  watchRequests(client, () => {
+    calls++;
+  });
+  try {
+    const route = "GET /repos/{owner}/{repo}/pulls/{pull_number}";
+    const { data } = await client.request(route, { ...repo, pull_number: pr });
+    const observed = readAttended(data, naming);
+    return observed === null
+      ? { outcome: "not-found", detail: "直しを受け持つ PR ではありません", calls, observed }
+      : { outcome: "ok", detail: null, calls, observed };
+  } catch (error) {
+    if (!(error instanceof ReadError)) throw error;
+    return { outcome: error.outcome, detail: error.message, calls, observed: null };
+  }
+}
+
 /** 要求ごとに onRequest を呼び、失敗は ReadError にそろえる */
-function watchRequests(client: ReturnType<typeof githubClient>, onRequest: () => void): void {
+function watchRequests(client: GithubClient, onRequest: () => void): void {
   client.hook.wrap("request", async (request, options) => {
     onRequest();
     try {
@@ -269,25 +307,10 @@ export async function readObserved(
     wantLinked?: "signal" | "any" | null;
   } = {},
 ): Promise<ObservedRead> {
-  const token = await readToken(env, fetcher);
-  const repository = env.GITHUB_REPOSITORY ?? "";
-  if (!token || !REPOSITORY.test(repository)) {
-    return {
-      outcome: "skipped",
-      detail: "GITHUB_READ_TOKEN か GITHUB_REPOSITORY がありません",
-      calls: 0,
-      observed: null,
-    };
-  }
-  const [owner = "", name = ""] = repository.split("/");
-  const repo = { owner, repo: name };
-  const client = githubClient({
-    token,
-    fetcher,
-    userAgent: "routines-metrics-director",
-    baseUrl: env.GITHUB_API_URL,
-    timeoutMs: READ_TIMEOUT_MS,
-  });
+  const reader = await readerOf(env, fetcher);
+  if (reader === null) return NOT_CONFIGURED;
+  const { client, repo } = reader;
+  const { owner } = repo;
   let calls = 0;
   watchRequests(client, () => {
     calls++;

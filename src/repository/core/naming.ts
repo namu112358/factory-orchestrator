@@ -178,6 +178,10 @@ function regexOf(pattern: string): RegExp | null {
   return compiled.get(pattern) ?? null;
 }
 
+/** 手順書の確かめに通る名前（シェルに渡しても、文字のまま読まれる）か */
+export const safeBranch = (ref: string | null): ref is string =>
+  ref !== null && ROUTINE_BRANCH.test(ref);
+
 export function matchBranch(ref: unknown, naming: Naming = DEFAULT_NAMING): BranchMatch | null {
   if (typeof ref !== "string") return null;
   for (const pattern of naming.branches) {

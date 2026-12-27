@@ -49,6 +49,7 @@ import {
   type Work,
 } from "../../flow/core/types.ts";
 import type { Observed, ObservedPull } from "../../github/core/observe.ts";
+import { attendedStep } from "./attended.ts";
 import { waitOfEnd } from "./end-wait.ts";
 import { initialState, selectToStart } from "./gate.ts";
 import { handover } from "./handover.ts";
@@ -284,6 +285,10 @@ const releasedByHuman = (row: WaitRow, f: LabelFlags): boolean =>
 const recordable = (reason: WaitReason, looped: boolean, f: LabelFlags): boolean =>
   looped || labelled(WAIT_KIND[reason], f);
 
+/** 開いた PR を今の PR として進めるか。会話で進めた PR は、実装の回が無くても、衝突だけを直す（attended.ts） */
+const drivenByAi = (runs: readonly RunRow[], pull: ObservedPull | null): boolean =>
+  pull?.attended !== undefined || runs.some((r) => r.job === "implement");
+
 function derive(ledger: Ledger, obs: Observed, now: number, autoRefine: boolean): Derived {
   const issue = obs.issue;
   const acts: PlanAction[] = [];
@@ -306,7 +311,7 @@ function derive(ledger: Ledger, obs: Observed, now: number, autoRefine: boolean)
   const heads = ledger.heads.filter((h) => h.firstSeenAt > opened);
   const current = waits.findLast((w) => w.releasedAt === null) ?? null;
   const f = labelFlags(obs.labels);
-  const mine = runs.some((r) => r.job === "implement");
+  const mine = drivenByAi(runs, obs.pull);
 
   // PR を作った回が無くても、AI の実装の回があれば、開いた PR を今の PR とする（回が PR を作って、まだ終わりを知らせていない）
   const made = runs.filter((r) => makesPull(r) && r.end === "pr-created");
@@ -594,7 +599,7 @@ function pullPhase(
   const head = pull.headSha;
   // raise は決めるだけ（書かない）なので、先に当たったものだけを使う
   const halt = halted(pull.ci) || halted(pull.review) ? raise("check-halted", null, head) : null;
-  const next = fixNext(runs, failed(pull), pull.number, head);
+  const next = fixNext(runs, failed(pull), pull);
   // 上限の人待ちを人が同じ頭で解いた後は、直しを頼む
   const fix = next
     ? ((next.limit ? raise("fix-limit", null, head) : null) ?? {
@@ -655,7 +660,8 @@ export function plan(ledger: Ledger, obs: Observed, now: number, options: PlanOp
   // この見直しで書き足すラベルは、付いたものとして決める（書くことの差分は、本当の今の姿 obs と比べる）
   const adding = (options.adding ?? []).filter((l) => !obs.labels.includes(l));
   const seen: Observed = adding.length === 0 ? obs : { ...obs, labels: [...obs.labels, ...adding] };
-  const all = requeued(derive(ledger, seen, now, autoPick(options, obs)), ledger, obs, now);
+  const derived = attendedStep(derive(ledger, seen, now, autoPick(options, obs)), seen, now);
+  const all = requeued(derived, ledger, obs, now);
   // 止めた待ちは job を持たないので、起動せず、関門の枠も取らない。前提が閉じても、この Issue の出来事は届かないので、
   // 毎時の突き合わせが合図のラベルを見て見直しに積む
   const blockedBy = blockedStart(all.job, obs.blockedBy);

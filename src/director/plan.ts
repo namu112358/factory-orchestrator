@@ -10,11 +10,10 @@ import type { OwnerAnswer } from "../dispatch/core/owner.ts";
 import type { DoneInput } from "../dispatch/core/run.ts";
 import { AI_DEADLINE_MS, START_DEADLINE_MS } from "../flow/core/rules.ts";
 import type { Job, TurnEvent } from "../flow/core/types.ts";
-import type { CurrentRun } from "../github/core/pulls.ts";
-import { readObserved, type ObservedRead, type ReadEnv } from "../github/observe.ts";
+import type { CurrentRun, PrFact } from "../github/core/pulls.ts";
+import type { ObservedRead } from "../github/observe.ts";
 import type { QueueStats } from "../slack/core/slack.ts";
 import { addingLeft, encodeAdding, parseAdding, refinedLabels } from "./core/label-of.ts";
-import { linkedWant, noRunsYet } from "./core/next-work.ts";
 import {
   alive,
   answered,
@@ -35,7 +34,6 @@ import {
 } from "./core/plan-ledger.ts";
 import type { Ledger } from "./core/plan.ts";
 import { PlanDecide } from "./plan-decide.ts";
-import { knownGates } from "./plan-gates.ts";
 import type { PlanHost } from "./plan-host.ts";
 import {
   assessmentWritten,
@@ -44,6 +42,7 @@ import {
   handOver,
   settleAssessment,
 } from "./plan-labels.ts";
+import { PlanReads } from "./plan-reads.ts";
 import { limitsRaised, planLimits, waitersToWake } from "./plan-refine.ts";
 import { initPlanTables, issueRow, type IssueRow, loadLedger, saveLedger } from "./plan-store.ts";
 import { dropTouch } from "./plan-touch.ts";
@@ -90,10 +89,12 @@ export const BASE_MOVED_DELAY_MS = 60_000;
 export class PlanEngine {
   private readonly host: PlanHost;
   private readonly decider: PlanDecide;
+  private readonly reads: PlanReads;
 
   constructor(host: PlanHost) {
     this.host = host;
     this.decider = new PlanDecide(host, this);
+    this.reads = new PlanReads(host, this);
   }
 
   private get sql(): Pick<SqlStorage, "exec"> {
@@ -164,7 +165,7 @@ export class PlanEngine {
   /**
    * 毎時の突き合わせ: 台帳に終わっていない回・解いていない人待ちがある Issue、前の見直しでオーケストレーターが進めている状態（終わり・人が
    * 進めている、のほか。マージ・閉じたの Webhook が落ちても拾う）だった Issue、触るファイルの重なりで動いている側に数えている
-   * Issue（人が進めている PR も。落ちた合図で待ちを止めたままにしない）と、渡された Issue を、急がない見直しに積む
+   * Issue（人が進めている PR も。落ちた合図で待ちを止めたままにしない）と、会話で進めた PR と、渡された Issue を、急がない見直しに積む
    */
   sweep(issues: readonly number[], now: number): number {
     const open = this.sql
@@ -178,13 +179,13 @@ export class PlanEngine {
       )
       .toArray()
       .map((r) => r.issue);
-    const all = [...new Set([...open, ...issues])].filter((n) => n > 0);
+    const all = [...new Set([...open, ...this.reads.unbound(), ...issues])].filter((n) => n > 0);
     for (const issue of all) this.signal(issue, "reconcile", false, now, now);
     return all.length;
   }
 
   /**
-   * 土台のブランチが進んだ: 開いた PR のある Issue（前の見直しでレビュー待ち・Approve 待ち）を、急がない見直しに積む。
+   * 土台のブランチが進んだ: 開いた PR のある Issue（前の見直しでレビュー待ち・Approve 待ち）と、会話で進めた PR を、急がない見直しに積む。
    * 合図は Issue ごとに 1 行にまとまるので、同じマージの出来事や続いたマージが何度届いても、見直しは Issue ごとに 1 回。
    * GitHub が衝突を計算し終えるのを待つため、BASE_MOVED_DELAY_MS 後に見直す
    */
@@ -195,9 +196,18 @@ export class PlanEngine {
       )
       .toArray()
       .map((r) => r.issue);
-    for (const issue of issues)
+    const moved = new Set([...issues, ...this.reads.unbound()]);
+    for (const issue of moved)
       this.signal(issue, "base-moved", false, now, now + BASE_MOVED_DELAY_MS);
-    return issues.length;
+    return moved.size;
+  }
+
+  /** 出来事が、ほかの Issue や会話で進めた PR の見直しにもなるなら積む（積んだら true） */
+  moved({ baseMoved, pull }: { baseMoved?: true; pull?: PrFact }, now: number): boolean {
+    const others = baseMoved === true && this.baseMoved(now) > 0;
+    if (pull?.kind !== "pull" || !this.reads.followed(pull.pr)) return others;
+    this.signal(pull.pr, "pull", true, now);
+    return true;
   }
 
   /** 枠の上限を増やしたら、待ちを見直す（次に枠が空くか、毎時の突き合わせまで待たせない） */
@@ -282,47 +292,13 @@ export class PlanEngine {
     return done;
   }
 
-  /** PR の変更ファイルは、重なりを確かめる実装の待ちがあるときだけ読む（頭ごとに 1 回。無ければ見積もりで数える） */
-  private wantFiles(issue: number): boolean {
-    if (!this.settings().overlapGate) return false;
-    return (
-      this.sql
-        .exec(
-          "SELECT 1 FROM plan_issues WHERE turn = 'waiting' AND job = 'implement' AND issue != ? LIMIT 1",
-          issue,
-        )
-        .toArray().length > 0
-    );
-  }
-
-  /** 書いた人は、新しい Issue を自動で拾うかだけに使う（動いている Issue では聞かない） */
-  private askAuthor(issue: number): boolean {
-    return this.settings().autoRefine && noRunsYet(this.load(issue));
-  }
-
   /** 答えは、GitHub を読んだ回数 */
   async review(issue: number, cause: string, attempts = 0, urgent = true): Promise<number> {
-    const env = this.host.env() as unknown as ReadEnv;
     const started = this.host.now();
     const verifyCalls = await this.verifyAnswers(issue);
     let read: ObservedRead;
     try {
-      read = await readObserved(
-        env,
-        issue,
-        this.host.naming(),
-        (input, init) => this.host.githubFetch(input, init),
-        {
-          logins: [this.host.runOwner(issue)].flatMap((l) => (l === null ? [] : [l])),
-          knownRefs: this.host.knownRefs(issue),
-          knownGates: knownGates(this.sql, started),
-          isWriter: (login) => this.host.isWriter(login),
-          wantFiles: this.wantFiles(issue),
-          touchSha: this.issueRow(issue)?.touch_sha ?? null,
-          askAuthor: this.askAuthor(issue),
-          wantLinked: linkedWant(this.load(issue)),
-        },
-      );
+      read = await this.reads.read(issue, started);
     } catch (error) {
       read = { outcome: "failed", detail: String(error), calls: 0, observed: null };
     }
@@ -333,33 +309,40 @@ export class PlanEngine {
       this.countReads(now, read.calls);
       // 見直しの間に合図が届いた行は残す
       this.sql.exec("DELETE FROM plan_pending WHERE issue = ? AND taken = 1", issue);
-      if (read.observed === null) {
-        // 読めなかった: 何も決めず、少し後にもう一度見直す（上限を超えたら、記録して毎時の突き合わせに任せる）
-        const again =
-          (read.outcome === "failed" || read.outcome === "rate-limited") &&
-          attempts + 1 < MAX_READ_ATTEMPTS;
-        if (again) {
-          this.sql.exec(
-            `INSERT INTO plan_pending (issue, due_at, urgent, attempts, cause, taken) VALUES (?, ?, ?, ?, ?, 0)
-             ON CONFLICT (issue) DO UPDATE SET due_at = MIN(plan_pending.due_at, excluded.due_at),
-               attempts = MAX(plan_pending.attempts, excluded.attempts)`,
-            issue,
-            now + READ_RETRY_MS * (attempts + 1),
-            urgent ? 1 : 0,
-            attempts + 1,
-            cause,
-          );
-        }
-        if (read.outcome === "not-found") {
-          dropTouch(this.sql, issue, (w) => this.signal(w, "overlap", true, now));
-        }
+      if (read.observed === null || this.reads.untouched(issue, read.observed)) {
+        this.retryRead(read, { issue, cause, attempts, urgent, now });
         this.host.enqueue(this.decider.reviewRecord(read, { issue, cause, now, timing }, null));
         return;
       }
+      this.reads.noteOwner(issue, read.observed, now);
       handOver(this.sql, this.ensure(issue), read.observed);
       this.decider.decide(read, read.observed, { issue, cause, now, timing });
     });
     return read.calls;
+  }
+
+  /** 読めなかった見直しは、何も決めず、少し後にもう一度見直す（上限を超えたら、記録して毎時の突き合わせに任せる） */
+  private retryRead(
+    { outcome }: ObservedRead,
+    r: { issue: number; cause: string; attempts: number; urgent: boolean; now: number },
+  ): void {
+    const { issue, now } = r;
+    const attempts = r.attempts + 1;
+    if (outcome === "not-found") {
+      dropTouch(this.sql, issue, (w) => this.signal(w, "overlap", true, now));
+    }
+    const retried = outcome === "failed" || outcome === "rate-limited";
+    if (!retried || attempts >= MAX_READ_ATTEMPTS) return;
+    this.sql.exec(
+      `INSERT INTO plan_pending (issue, due_at, urgent, attempts, cause, taken) VALUES (?, ?, ?, ?, ?, 0)
+       ON CONFLICT (issue) DO UPDATE SET due_at = MIN(plan_pending.due_at, excluded.due_at),
+         attempts = MAX(plan_pending.attempts, excluded.attempts)`,
+      issue,
+      now + READ_RETRY_MS * attempts,
+      r.urgent ? 1 : 0,
+      attempts,
+      r.cause,
+    );
   }
 
   /** 毎時のまとめ */

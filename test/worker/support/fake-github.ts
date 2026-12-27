@@ -460,6 +460,7 @@ export class FakeGithub {
       mergeable: p.mergeable === undefined ? true : p.mergeable,
       mergeable_state: p.mergeableState ?? "clean",
       user: { login: p.author ?? "n-factory-orchestrator[bot]" },
+      labels: this.labelsOf(p.number).map((name) => ({ name })),
       assignees: (p.assignees ?? []).map((login) => ({ login })),
       requested_reviewers: (p.requested ?? []).map((login) => ({ login })),
       ...this.repos(p),

@@ -4,6 +4,7 @@ import type { FireWork } from "../dispatch/core/fire-budget.ts";
 import { combineOwner, type OwnerAnswer } from "../dispatch/core/owner.ts";
 import type { Limits } from "../dispatch/core/ports.ts";
 import { type SlotKind, slotKindOf } from "../dispatch/core/slot.ts";
+import type { OwnerStore } from "../dispatch/owner-store.ts";
 import type { IssueState, Job, RefineLane, Turn } from "../flow/core/types.ts";
 import type { CurrentRun } from "../github/core/pulls.ts";
 import { type QueueStats, queueStats } from "../slack/core/slack.ts";
@@ -20,8 +21,7 @@ type PlanSql = Pick<SqlStorage, "exec">;
 /** 関門の入力の持ち主と、起動を待たせるか（src/director/plan-host.ts の PlanHost の一部） */
 type GateHost = {
   fireHold(issue: number, work: FireWork, now: number): number | null;
-  currentOwner(issue: number): string | null;
-  runOwner(issue: number): string | null;
+  owners(): Pick<OwnerStore, "currentOwner" | "runOwner">;
 };
 
 /** 控え（views）に出す済んだ Issue は、見直した新しい順にこの数まで */
@@ -116,9 +116,9 @@ export function gateInputs(
   const owners = new Map<number, string | null>([
     ...others.map((s): [number, string | null] => [
       s.issue,
-      s.turn === "waiting" ? host.currentOwner(s.issue) : host.runOwner(s.issue),
+      s.turn === "waiting" ? host.owners().currentOwner(s.issue) : host.owners().runOwner(s.issue),
     ]),
-    [issue, host.currentOwner(issue)],
+    [issue, host.owners().currentOwner(issue)],
   ]);
   return { others, owners };
 }
@@ -126,7 +126,7 @@ export function gateInputs(
 /** `GET /board` に要る値。持ち主は、待ちは今の持ち主・ほかは回の持ち主（枠の数えと同じ選び方） */
 export function boardOf(
   planner: { views(): PlanView[]; readsInHour(now: number): BoardSnapshot["reads"] },
-  owners: Pick<GateHost, "currentOwner" | "runOwner">,
+  owners: ReturnType<GateHost["owners"]>,
   limits: BoardSnapshot["limits"],
   now: number,
 ): BoardSnapshot {

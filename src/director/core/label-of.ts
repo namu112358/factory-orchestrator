@@ -118,9 +118,16 @@ export type LabelWant =
 
 /**
  * この仕事のまとまりと AI の回のかかわり。none: このまとまりの回が台帳に無い（人が自分で進めている）・ran: 回がある（作業中に
- * オーケストレーターが state:working を書いた）・merged: AI の回が作った PR がマージされ、Issue が開いたまま
+ * オーケストレーターが state:working を書いた）・merged: AI の回が作った PR がマージされ、Issue が開いたまま・
+ * settled: 会話で進めた PR の衝突が解け、会話に戻した（人待ちのラベルも外す）
  */
-export type Stake = "none" | "ran" | "merged";
+export type Stake = "none" | "ran" | "merged" | "settled";
+
+const DROPS: Readonly<Record<Exclude<Stake, "none">, StatusLabel[]>> = {
+  ran: [LABELS.working],
+  merged: [LABELS.working, LABELS.implement],
+  settled: [LABELS.working, LABELS.answer, LABELS.help],
+};
 
 const set = (label: StatusLabel | null, also: StatusLabel[] = []): LabelWant => ({
   kind: "set",
@@ -139,11 +146,7 @@ export function labelOf(
   stake: Stake = "none",
 ): LabelWant {
   const afterRuns = (): LabelWant =>
-    stake === "merged"
-      ? { kind: "drop", labels: [LABELS.working, LABELS.implement] }
-      : stake === "ran"
-        ? { kind: "drop", labels: [LABELS.working] }
-        : { kind: "keep" };
+    stake === "none" ? { kind: "keep" } : { kind: "drop", labels: DROPS[stake] };
   switch (phase) {
     case "refine-wait":
     case "implement-wait": {
