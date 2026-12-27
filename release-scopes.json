@@ -26,7 +26,12 @@
       "heading": "起動",
       "emoji": "🚀",
       "description": "キューの受け手・Routine の起動・POST /claim・POST /done",
-      "paths": ["src/dispatch/**", "scripts/generate-fire-ports-key.ts", "scripts/open-pull.ts"]
+      "paths": [
+        "src/dispatch/**",
+        "scripts/generate-fire-ports-key.ts",
+        "scripts/open-pull.ts",
+        "scripts/session-*.ts"
+      ]
     },
     {
       "scope": "slack",
@@ -114,8 +119,12 @@
       "emoji": "🏷️",
       "description": "CI・版・マージの条件・PR の題の検査",
       "paths": [
+        ".github/workflows/change-class.yml",
         ".github/workflows/ci.yml",
         ".github/workflows/pr-title.yml",
+        ".github/workflows/issue-link.yml",
+        ".github/actions/**",
+        ".github/ISSUE_TEMPLATE/**",
         ".github/workflows/release.yml",
         ".github/workflows/pullfrog.yml",
         ".github/zizmor.yml",
@@ -131,11 +140,13 @@
         "release-scopes.json",
         ".mergify.yml",
         ".pullfrog/**",
+        "scripts/check-change-class.ts",
         "scripts/check-pr-title.ts",
         "scripts/debt-gate.ts",
         "scripts/qlty-smells.ts",
         "scripts/release-config.ts",
-        "scripts/release-notes.ts"
+        "scripts/release-notes.ts",
+        "scripts/release-review.ts"
       ]
     },
     {

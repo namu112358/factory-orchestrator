@@ -1,5 +1,6 @@
 # Mergify の設定（Issue #51・#76）。AI が main に向けて作った PR を、門（CI・Pullfrog の合否・App のチェック）が通ったら squash でマージする。
-# 持ち主の PR も、門が通ったら owner の列でマージする（ruleset の更新の制限を bypass せずに入れるため）。ほかの人が出す PR は
+# 持ち主の PR も、門が通ったら owner の列でマージする（ruleset の更新の制限を bypass せずに入れるため。AI が作った PR なら Approve の
+# 要るものは、持ち主が `@mergifyio queue` とコメントしたときだけ）。ほかの人が出す PR は
 # 自動でマージしない（門は下の main の必須チェックで縛る）。Mergify は draft を入れないので、
 # Ready for Review にすることが「門が通ったらマージしてよい」の合図になる。オーケストレーターが draft の PR を作り、頭の commit で門が通ったら Ready にする。
 # オーケストレーターは、マージされた出来事（pull_request の closed・merged）を受けて Issue を終わりにする。
@@ -86,7 +87,19 @@ merge_protections:
       - head-repo-full-name=namu112358/factory-orchestrator
       - author=n-factory-orchestrator[bot]
       - queue-position=-1
-      - files~=^(\.mergify\.yml$|\.github/|wrangler\.jsonc$|wrangler\.console\.jsonc$|console/vite\.config\.ts$|release-please-config\.json$|release-scopes\.json$|scripts/check-pr-title\.ts$|scripts/release-config\.ts$|scripts/release-notes\.ts$|scripts/render-wrangler-config\.ts$|scripts/render-console-config\.ts$|scripts/deploy-lookups\.ts$|scripts/tag-resources\.ts$|scripts/instrument-coverage\.ts$|scripts/check-worker-values\.ts$|scripts/estimate-d1-writes\.ts$|scripts/bundled-packages\.ts$|\.claude/|AGENTS\.md$|CLAUDE\.md$|docs/jobs/|src/flow/core/rules\.ts$|src/flow/core/flow\.json$|package\.json$|\.pullfrog/|socket\.yml$|sonar-project\.properties$|\.oxlintrc\.json$|knip\.json$|\.dependency-cruiser\.cjs$|sgconfig\.yml$|ast-grep/|\.qlty/|\.fallowrc\.json$|scripts/debt-gate\.ts$|scripts/qlty-smells\.ts$)
+      - files~=^(\.mergify\.yml$|\.github/|release-please-config\.json$|scripts/check-change-class\.ts$|scripts/check-pr-title\.ts$|scripts/release-config\.ts$|scripts/release-notes\.ts$|scripts/release-review\.ts$|\.claude/|docs/jobs/classify\.md$|src/flow/core/change-class\.ts$|src/flow/core/rules\.ts$|package\.json$|\.pullfrog/|socket\.yml$|sonar-project\.properties$|\.oxlintrc\.json$|knip\.json$|\.dependency-cruiser\.cjs$|sgconfig\.yml$|ast-grep/|\.qlty/|\.fallowrc\.json$|scripts/debt-gate\.ts$|scripts/qlty-smells\.ts$)
+    success_conditions:
+      - approved-reviews-by=namu112358
+  # 変更の区分（docs/jobs/classify.md）が「守りを弱める」か、読めない AI が作った PR も、持ち主の Approve を待つ。本文は PR を書いた
+  # AI も書き換えられるので、Mergify に本文を読ませず、書き換えの履歴まで見るチェック（.github/workflows/change-class.yml）で決める。
+  # 待つときのチェックは neutral なので、success でないことで見る（まだ付いていないときも待つ）。番人のパスは、区分に関わらず上の規則が見る
+  - name: 守りを弱めるか、区分の読めない AI が作った PR は持ち主の Approve を待つ
+    if:
+      - base=main
+      - head-repo-full-name=namu112358/factory-orchestrator
+      - author=n-factory-orchestrator[bot]
+      - queue-position=-1
+      - -check-success=@github-actions/change-class
     success_conditions:
       - approved-reviews-by=namu112358
 
@@ -102,6 +115,14 @@ merge_protections_settings:
     - or:
         - author=n-factory-orchestrator[bot]
         - author=namu112358
+    # 持ち主は自分の PR を Approve できないので、番人のパスに当たるか、区分が「守りを弱める」・読めない持ち主の PR は、自分では入れない。
+    # 持ち主が `@mergifyio queue` とコメントすると、owner の列に入る（それが Approve の代わり）
+    - or:
+        - author=n-factory-orchestrator[bot]
+        - -files~=^(\.mergify\.yml$|\.github/|release-please-config\.json$|scripts/check-change-class\.ts$|scripts/check-pr-title\.ts$|scripts/release-config\.ts$|scripts/release-notes\.ts$|scripts/release-review\.ts$|\.claude/|docs/jobs/classify\.md$|src/flow/core/change-class\.ts$|src/flow/core/rules\.ts$|package\.json$|\.pullfrog/|socket\.yml$|sonar-project\.properties$|\.oxlintrc\.json$|knip\.json$|\.dependency-cruiser\.cjs$|sgconfig\.yml$|ast-grep/|\.qlty/|\.fallowrc\.json$|scripts/debt-gate\.ts$|scripts/qlty-smells\.ts$)
+    - or:
+        - author=n-factory-orchestrator[bot]
+        - check-success=@github-actions/change-class
 
 queue_rules:
   - name: default
@@ -120,11 +141,15 @@ queue_rules:
       - "check-success=@socket-security/Socket Security: Pull Request Alerts"
       # 人が変更を求めたレビューがあれば入れない
       - "#changes-requested-reviews-by=0"
-      # CODEOWNERS のパスに当たれば、持ち主の Approve が要る（上の merge_protections の最後の規則と同じ正規表現）。Approve の後に
+      # CODEOWNERS のパスに当たれば、持ち主の Approve が要る（上の merge_protections の規則と同じ正規表現）。Approve の後に
       # 積んだ commit で Approve を消すのは ruleset（docs/runbooks/setup.md）。merge_conditions には置かない（列の試しの PR に
       # Approve は引き継がれない。Issue #467 の pr-title と同じ）
       - or:
-          - -files~=^(\.mergify\.yml$|\.github/|wrangler\.jsonc$|wrangler\.console\.jsonc$|console/vite\.config\.ts$|release-please-config\.json$|release-scopes\.json$|scripts/check-pr-title\.ts$|scripts/release-config\.ts$|scripts/release-notes\.ts$|scripts/render-wrangler-config\.ts$|scripts/render-console-config\.ts$|scripts/deploy-lookups\.ts$|scripts/tag-resources\.ts$|scripts/instrument-coverage\.ts$|scripts/check-worker-values\.ts$|scripts/estimate-d1-writes\.ts$|scripts/bundled-packages\.ts$|\.claude/|AGENTS\.md$|CLAUDE\.md$|docs/jobs/|src/flow/core/rules\.ts$|src/flow/core/flow\.json$|package\.json$|\.pullfrog/|socket\.yml$|sonar-project\.properties$|\.oxlintrc\.json$|knip\.json$|\.dependency-cruiser\.cjs$|sgconfig\.yml$|ast-grep/|\.qlty/|\.fallowrc\.json$|scripts/debt-gate\.ts$|scripts/qlty-smells\.ts$)
+          - -files~=^(\.mergify\.yml$|\.github/|release-please-config\.json$|scripts/check-change-class\.ts$|scripts/check-pr-title\.ts$|scripts/release-config\.ts$|scripts/release-notes\.ts$|scripts/release-review\.ts$|\.claude/|docs/jobs/classify\.md$|src/flow/core/change-class\.ts$|src/flow/core/rules\.ts$|package\.json$|\.pullfrog/|socket\.yml$|sonar-project\.properties$|\.oxlintrc\.json$|knip\.json$|\.dependency-cruiser\.cjs$|sgconfig\.yml$|ast-grep/|\.qlty/|\.fallowrc\.json$|scripts/debt-gate\.ts$|scripts/qlty-smells\.ts$)
+          - approved-reviews-by=namu112358
+      # 区分が「守りを弱める」か、読めなければ、持ち主の Approve が要る（上の merge_protections の最後の規則と同じ）
+      - or:
+          - check-success=@github-actions/change-class
           - approved-reviews-by=namu112358
     merge_conditions:
       - head-repo-full-name=namu112358/factory-orchestrator
@@ -149,8 +174,8 @@ queue_rules:
     merge_conditions:
       - head-repo-full-name=namu112358/factory-orchestrator
       - author=github-actions[bot]
-  # 持ち主が出す PR。Ready で門が通ったら、Mergify が自分で入れる（default は AI が作った PR だけなので、こちら）。
-  # AI が作った PR と同じ門を求める。持ち主は自分の PR を Approve できないので、人の Approve は求めない
+  # 持ち主が出す PR。AI が作った PR と同じ門を求める（default は AI が作った PR だけなので、こちら）。持ち主は自分の PR を Approve
+  # できないので、Approve は求めない。番人のパスに当たるか区分の重い PR は、持ち主のコメントでだけ入る（auto_merge_conditions）
   - name: owner
     merge_method: squash
     queue_conditions:

@@ -33,6 +33,7 @@ describe("changesOf", () => {
       "M\tsrc/a.ts",
       "A\tsrc/b.ts",
       "R087\tsrc/old.ts\tsrc/new.ts",
+      "M\tconsole/src/panel.tsx",
       "M\tdocs/x.md",
       "M\t.claude/hooks/notify.mjs",
       "",
@@ -41,6 +42,7 @@ describe("changesOf", () => {
       { path: "src/a.ts", before: "src/a.ts" },
       { path: "src/b.ts", before: undefined },
       { path: "src/new.ts", before: "src/old.ts" },
+      { path: "console/src/panel.tsx", before: "console/src/panel.tsx" },
       { path: ".claude/hooks/notify.mjs", before: ".claude/hooks/notify.mjs" },
       { path: "scripts/c.ts", before: undefined },
     ]);

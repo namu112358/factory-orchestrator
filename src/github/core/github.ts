@@ -5,6 +5,7 @@ import {
   isHumanLabel,
   isSignalLabel,
   LABELS,
+  type LabelFlags,
   labelFlags,
   startSignal,
 } from "../../flow/core/labels.ts";
@@ -178,46 +179,103 @@ function touched(action: string | null, labels: readonly string[]): boolean {
   return action === "unlabeled";
 }
 
-/** issue.labels は、ラベルを付けた・外した後のラベルの一覧 */
+/**
+ * ほかのラベルの付け外しと、見立てのラベルを付けて開いたもの（自動のリファインメントで拾う。flow/core/triage.ts）は、
+ * 番を動かさない見直しの合図にする
+ */
+function touchEvent(
+  action: "opened" | "labeled" | "unlabeled",
+  labels: readonly string[],
+  time: number,
+): TurnEvent | null {
+  return touched(action, labels) ? { type: "touch", at: time } : null;
+}
+
+function refineEvent(flags: LabelFlags, time: number): TurnEvent | null {
+  return humanHeld(flags) ? null : { type: "refine", at: time };
+}
+
+function signalEvent(flags: LabelFlags, time: number): TurnEvent {
+  return { type: startSignal(flags) ? "ready" : "unready", at: time };
+}
+
+function openedEvent(labels: readonly string[], time: number): TurnEvent | null {
+  const flags = labelFlags(labels);
+  // next:refine を先に見る。人待ちで null になったものを、touch の判定に落とさない
+  return flags.refine ? refineEvent(flags, time) : touchEvent("opened", labels, time);
+}
+
+function labeledEvent(
+  label: string | null,
+  labels: readonly string[],
+  time: number,
+): TurnEvent | null {
+  const flags = labelFlags(labels);
+  if (label === LABELS.refine) return refineEvent(flags, time);
+  if (label === LABELS.answer) return { type: "blocked", at: time };
+  if (label === LABELS.help) return { type: "hold", at: time };
+  if (label !== null && isSignalLabel(label)) return signalEvent(flags, time);
+  return touchEvent("labeled", labels, time);
+}
+
+/**
+ * 人の番のラベルを外した。もう 1 つの人の番のラベルが残っていれば、まだ人の番なので動かさない。next:refine があれば、
+ * 着手の合図が並んでいても、整えを先にする（resume にすると、整える前に実装の待ちへ戻る）
+ */
+function releasedEvent(flags: LabelFlags, time: number): TurnEvent | null {
+  if (humanHeld(flags)) return null;
+  if (flags.refine) return { type: "refine", at: time };
+  return { type: "resume", auto: autoImplement(flags), ready: decided(flags), at: time };
+}
+
+function unlabeledEvent(
+  label: string | null,
+  labels: readonly string[],
+  time: number,
+): TurnEvent | null {
+  const flags = labelFlags(labels);
+  if (label === LABELS.refine) {
+    // 出来事の後のラベルにまだ refine があれば（付け直しと前後した）、外したと読まない
+    return flags.refine ? null : { type: "unrefine", at: time };
+  }
+  if (label !== null && isHumanLabel(label)) return releasedEvent(flags, time);
+  if (label !== null && isSignalLabel(label)) return signalEvent(flags, time);
+  return touchEvent("unlabeled", labels, time);
+}
+
+/**
+ * action とラベルで読み手を 1 つに決め、その答えをそのまま返す。読み手の null は「番を動かさない」で、「次の判定へ」ではない
+ * （`??` でつなぐと、動かさないはずの出来事が touch になる）
+ */
+function issueEvent(p: GithubEvent, time: number): TurnEvent | null {
+  // issue.labels は、ラベルを付けた・外した後のラベルの一覧
+  const labels = issueLabelNames(p);
+  switch (p.action) {
+    case "closed": {
+      return { type: "closed", at: time };
+    }
+    case "opened": {
+      return openedEvent(labels, time);
+    }
+    case "labeled": {
+      return labeledEvent(p.label.name, labels, time);
+    }
+    case "unlabeled": {
+      return unlabeledEvent(p.label.name, labels, time);
+    }
+    case null:
+    default: {
+      return null;
+    }
+  }
+}
+
 function fromIssues(p: GithubEvent, time: number): IssueTurnEvent | null {
   const issue = p.issue.number;
   if (issue === null) return null;
-  const action = p.action;
-  const raw = p.label.name;
   // 送り手（sender）では捨てない。人もオーケストレーターも同じアカウントで動く（出来事は見直しの合図にするだけで、中身で番を変えない）
-  if (action === "closed") return { issue, event: { type: "closed", at: time } };
-  const flags = labelFlags(issueLabelNames(p));
-  const label = raw;
-  if ((action === "opened" && flags.refine) || (action === "labeled" && label === LABELS.refine)) {
-    return humanHeld(flags) ? null : { issue, event: { type: "refine", at: time } };
-  }
-  if (action === "unlabeled" && label === LABELS.refine) {
-    // 出来事の後のラベルにまだ refine があれば（付け直しと前後した）、外したと読まない
-    return flags.refine ? null : { issue, event: { type: "unrefine", at: time } };
-  }
-  if (action === "labeled" && label === LABELS.answer) {
-    return { issue, event: { type: "blocked", at: time } };
-  }
-  if (action === "labeled" && label === LABELS.help) {
-    return { issue, event: { type: "hold", at: time } };
-  }
-  if (action === "unlabeled" && raw !== null && isHumanLabel(raw)) {
-    if (humanHeld(flags)) return null;
-    if (flags.refine) return { issue, event: { type: "refine", at: time } };
-    return {
-      issue,
-      event: { type: "resume", auto: autoImplement(flags), ready: decided(flags), at: time },
-    };
-  }
-  if ((action === "labeled" || action === "unlabeled") && raw !== null && isSignalLabel(raw)) {
-    return { issue, event: { type: startSignal(flags) ? "ready" : "unready", at: time } };
-  }
-  // ほかのラベルの付け外しと、見立てのラベルを付けて開いたもの（自動のリファインメントで拾う。flow/core/triage.ts）は、
-  // 番を動かさない見直しの合図にする
-  if (touched(action, issueLabelNames(p))) {
-    return { issue, event: { type: "touch", at: time } };
-  }
-  return null;
+  const event = issueEvent(p, time);
+  return event === null ? null : { issue, event };
 }
 
 /**

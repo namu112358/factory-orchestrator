@@ -5,6 +5,7 @@ import costByJob from "../../queries/cost-by-job.sql?raw";
 import costByIssue from "../../queries/otel-cost-by-issue.sql?raw";
 import stopReasons from "../../queries/otel-stop-reasons.sql?raw";
 import sessionCosts from "../../queries/session-costs.sql?raw";
+import sessionWorks from "../../queries/session-works.sql?raw";
 
 // 問い合わせは queries/*.sql をそのまま流す（ここには書き写さない）。期待の値は、下の見本の行から手で計算したもの。
 const run = async <T = Record<string, unknown>>(sql: string): Promise<T[]> =>
@@ -444,31 +445,45 @@ describe("queries/cost-by-job.sql（仕事ごとの費用とトークン・そ�
   });
 });
 
+const HOUR = 60 * 60 * 1000;
+const DAY = 24 * HOUR;
+
 describe("queries/session-costs.sql（人と進めるセッションの、PR ごとの費用）", () => {
   beforeEach(async () => {
     await env.DB.batch(
-      ["session_pulls", "routine_claims"].map((table) => env.DB.prepare(`DELETE FROM ${table}`)),
+      ["session_pulls", "session_works", "routine_claims"].map((table) =>
+        env.DB.prepare(`DELETE FROM ${table}`),
+      ),
     );
   });
 
   const spent = (session: string, cost: number, at: number) =>
     event({ name: "claude_code.api_request", at, session, cost, input: 100, output: 10 });
-  const pull = (session: string, pr: number) =>
+  const pull = (session: string, pr: number, at: number) =>
     env.DB.prepare(
-      "INSERT INTO session_pulls (repository, session_id, pr, title, at) VALUES ('o/r', ?, ?, ?, 0)",
-    ).bind(session, pr, `題 ${pr}`);
+      "INSERT INTO session_pulls (repository, session_id, pr, title, at) VALUES ('o/r', ?, ?, ?, ?)",
+    ).bind(session, pr, `題 ${pr}`, at);
+  const work = (session: string, at: number, pr: number | null = null) =>
+    env.DB.prepare(
+      `INSERT INTO session_works (repository, session_id, at, kind, title, pr)
+       VALUES ('o/r', ?, ?, 'fix', ?, ?)`,
+    ).bind(session, at, `作業 ${at}`, pr);
+  const costs = async () =>
+    Object.fromEntries((await run(sessionCosts)).map((r) => [String(r["pr"]), r["cost_usd"]]));
 
-  it("PR に結び、いくつもの PR は等分し、結べない分は 1 行にまとめ、自動の回は除く", async () => {
+  it("PR を作った時刻で分け、結べない分は 1 行にまとめ、自動の回は除く", async () => {
     await env.DB.batch([
       spent("a", 3, 1),
-      spent("b", 4, 2), // PR 1 を続けた別のセッション。PR 2 も作った
+      pull("a", 1, 2),
+      spent("b", 4, 1), // PR 1 を続けた別のセッション。その後で PR 2 も作った
+      pull("b", 1, 2),
+      spent("b", 2, 3),
+      pull("b", 2, 4),
+      spent("b", 1, 5),
       spent("talk", 1, 3),
       spent("talk2", 0.5, 4),
       spent("routine", 9, 5),
       spent("refused", 7, 6),
-      pull("a", 1),
-      pull("b", 1),
-      pull("b", 2),
       env.DB.prepare(
         `INSERT INTO routine_claims (id, issue, run, job, claimed, session_id, received_at)
          VALUES ('c1', 1, 1, 'implement', 1, 'routine', 0), ('c2', 1, 1, 'implement', 0, 'refused', 0)`,
@@ -478,10 +493,97 @@ describe("queries/session-costs.sql（人と進めるセッションの、PR ご
     expect(
       found.map((r) => [r["repository"], r["pr"], r["title"], r["sessions"], r["cost_usd"]]),
     ).toEqual([
-      ["o/r", 1, "題 1", 2, 5],
-      ["o/r", 2, "題 2", 1, 2],
+      ["o/r", 1, "題 1", 2, 7],
+      ["o/r", 2, "題 2", 1, 3],
       ["", null, null, 2, 1.5],
     ]);
-    expect(found[0]?.["input_tokens"]).toBe(150);
+    expect(found[0]?.["input_tokens"]).toBe(200);
+  });
+
+  it("作業を伝えたセッションは、PR を作った後の直しを、次の PR でなくその PR に入れる", async () => {
+    await env.DB.batch([
+      work("a", 10), // 調査。PR を作らずに次へ移った
+      spent("a", 1, 11),
+      work("a", 20), // PR 1 を作って、指摘を直した
+      spent("a", 2, 21),
+      pull("a", 1, 22),
+      spent("a", 4, 23),
+      work("a", 30), // PR 2
+      spent("a", 8, 31),
+      pull("a", 2, 32),
+      work("a", 40, 1), // 名指しして PR 1 に戻った
+      spent("a", 16, 41),
+      work("a", 50), // PR のためでない、最後の作業
+      spent("a", 32, 51),
+    ]);
+    expect(await costs()).toEqual({ 1: 1 + 2 + 4 + 16, 2: 8, null: 32 });
+  });
+
+  it("キャッシュのトークンも数える", async () => {
+    await env.DB.batch([
+      spent("a", 1, 1),
+      env.DB.prepare("UPDATE otel_events SET cache_read_tokens = 900, cache_creation_tokens = 50"),
+      pull("a", 1, 2),
+    ]);
+    expect(await run(sessionCosts)).toMatchObject([
+      { input_tokens: 100, output_tokens: 10, cache_read_tokens: 900, cache_creation_tokens: 50 },
+    ]);
+  });
+
+  it("値の無いトークンは、0 でなく NULL にする", async () => {
+    await env.DB.batch([
+      spent("a", 1, 1),
+      env.DB.prepare("UPDATE otel_events SET input_tokens = NULL"),
+      pull("a", 1, 2),
+    ]);
+    expect(await run(sessionCosts)).toMatchObject([
+      { input_tokens: null, output_tokens: 10, cache_read_tokens: null },
+    ]);
+  });
+
+  it("PR を作る前の記録も後の記録も無い PR は、0 の行を出さない", async () => {
+    await env.DB.batch([pull("a", 1, 1), spent("a", 5, 2), pull("a", 2, 3)]);
+    expect(await costs()).toEqual({ 2: 5 });
+  });
+
+  it("作業ごとの費用（session-works.sql）は、期間の前に終わったセッションの記録を読まない", async () => {
+    const now = Date.now();
+    await env.DB.batch([
+      work("old", 1),
+      ...Array.from({ length: 300 }, (_, i) => spent("old", 1, 2 + i)),
+      work("new", now),
+      spent("new", 7, now + 1),
+    ]);
+    const { results, meta } = await env.DB.prepare(sessionWorks).all();
+    expect(results).toMatchObject([{ title: `作業 ${now}`, cost: 7 }]);
+    expect(meta.rows_read).toBeLessThan(100);
+  });
+
+  it("作業ごとの費用を日本時間の日で分け、伝えなかったセッションは PR ごとに出し、自動の回は除く", async () => {
+    const midnight = Math.floor((Date.now() + 9 * HOUR) / DAY) * DAY - 9 * HOUR;
+    const [today, before] = [midnight, midnight - DAY].map((at) =>
+      new Date(at + 9 * HOUR).toISOString().slice(0, 10),
+    );
+    await env.DB.batch([
+      work("a", midnight - 10),
+      spent("a", 1, midnight - 5),
+      spent("a", 2, midnight + 1),
+      work("silent", midnight - 10), // 費用の記録が無い
+      spent("b", 4, midnight - 5),
+      pull("b", 7, midnight - 1),
+      work("routine", midnight - 10),
+      spent("routine", 9, midnight - 5),
+      env.DB.prepare(
+        `INSERT INTO routine_claims (id, issue, run, job, claimed, session_id, received_at)
+         VALUES ('c1', 1, 1, 'implement', 1, 'routine', 0)`,
+      ),
+    ]);
+    const found = await run(sessionWorks);
+    expect(found.map((r) => [r["day"], r["kind"], r["pr"], r["cost"]])).toEqual([
+      [today, "fix", null, 2],
+      [before, null, 7, 4],
+      [before, "fix", null, 1],
+      [before, "fix", null, null],
+    ]);
   });
 });

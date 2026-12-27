@@ -3,7 +3,6 @@ import { Link, useRouterState } from "@tanstack/react-router";
 import {
   BlocksIcon,
   FolderGit2Icon,
-  GitMergeIcon,
   HistoryIcon,
   ListTodoIcon,
   type LucideIcon,
@@ -33,7 +32,7 @@ import { appsQuery } from "../lib/api.ts";
 import { useAccount } from "../lib/use-account.ts";
 
 type Screen = {
-  to: "/" | "/status" | "/results" | "/history" | "/labels" | "/apps";
+  to: "/" | "/status" | "/history" | "/labels" | "/apps";
   label: string;
   Icon: LucideIcon;
   adminOnly?: true;
@@ -43,7 +42,6 @@ type Screen = {
 const SCREENS: readonly Screen[] = [
   { to: "/", label: "リポジトリ", Icon: FolderGit2Icon },
   { to: "/status", label: "今の状況", Icon: ListTodoIcon },
-  { to: "/results", label: "PR の結果", Icon: GitMergeIcon },
   { to: "/history", label: "切り替えの記録", Icon: HistoryIcon },
   { to: "/labels", label: "ラベル付け", Icon: TagsIcon },
   { to: "/apps", label: "GitHub App", Icon: BlocksIcon, adminOnly: true },

@@ -13,6 +13,7 @@ import {
   readyCheck,
   writeResult,
 } from "../../src/dispatch/core/dispatch.ts";
+import { CLASS_CHECK_NAME } from "../../src/flow/core/change-class.ts";
 import { byCodeUnit } from "../../src/flow/core/order.ts";
 import {
   CI_CHECK_NAMES,
@@ -121,6 +122,8 @@ function codeOwnersPattern(source: string, owner: string): string {
   return `^(${alternatives.join("|")})`;
 }
 
+const CLASS_CHECK = `check-success=@${CI_APP_SLUG}/${CLASS_CHECK_NAME}`;
+
 /** 1 つでも欠ければ投げる */
 function checkGates(c: MergifyConfig): void {
   const sections = {
@@ -136,8 +139,8 @@ function checkGates(c: MergifyConfig): void {
   );
   assert.equal(
     c.protectionCount,
-    5,
-    "merge_protections の規則は、AI が作った PR と main の必須チェック（版の PR・それ以外・fork の PR）と、CODEOWNERS の Approve",
+    6,
+    "merge_protections の規則は、AI が作った PR と main の必須チェック（版の PR・それ以外・fork の PR）と、CODEOWNERS と区分の Approve",
   );
   assert.equal(c.queueCount, 3, "列は AI が作った PR・版の PR・持ち主の PR の 3 つ");
   assert.equal(c.queue.mergeMethod, "squash");
@@ -165,10 +168,18 @@ function checkGates(c: MergifyConfig): void {
   }
   for (const name of ["auto", "queue"] as const) assert.ok(sections[name].includes("-draft"), name);
   assert.ok(c.queue.queue.includes("#changes-requested-reviews-by=0"), "変更を求めるレビューが 0");
-  // CODEOWNERS のパスに当たる AI が作った PR は、持ち主の Approve の後にだけ列に入る（持ち主の列・版の列には置かない）
+  // CODEOWNERS のパスに当たるか、区分のチェックが success でない AI が作った PR は、持ち主の Approve の後にだけ列に入る
+  // （持ち主の列・版の列には置かない）
   const guarded = `files~=${codeOwnersPattern(read(".github/CODEOWNERS"), ownerOf(c))}`;
   const approved = `approved-reviews-by=${ownerOf(c)}`;
-  assert.deepEqual(c.queue.queueAny, [`-${guarded}`, approved], "CODEOWNERS の Approve");
+  assert.deepEqual(
+    c.queue.queueAny,
+    [
+      [`-${guarded}`, approved],
+      [CLASS_CHECK, approved],
+    ],
+    "CODEOWNERS と区分の Approve",
+  );
   assert.deepEqual([c.ownerQueue.queueAny, c.releaseQueue.queueAny], [[], []], "ほかの列の or");
   // チェックは、付けた App まで縛る（列に入れる・マージする）
   // 題の検査と Pullfrog の合否は列の試しの PR で付かないことがあるので、そこでも確かめるマージの条件と規則の成功の条件には置かない
@@ -232,11 +243,22 @@ function checkGates(c: MergifyConfig): void {
         ].toSorted(byCodeUnit),
         success: [approved],
       },
+      // 区分の Approve の待ちも同じ
+      {
+        if: [
+          `-${CLASS_CHECK}`,
+          `author=${ROUTINE_PR_AUTHOR}`,
+          "base=main",
+          repoCondition(c),
+          "queue-position=-1",
+        ].toSorted(byCodeUnit),
+        success: [approved],
+      },
     ],
     "main の必須チェック",
   );
   checkReleaseQueue(c, releaseGates);
-  checkOwnerQueue(c, all, onTrial);
+  checkOwnerQueue(c, all, onTrial, guarded);
 }
 
 /** release-please が GITHUB_TOKEN で版の PR を作る */
@@ -276,18 +298,26 @@ function checkReleaseQueue(c: MergifyConfig, releaseGates: readonly string[]): v
   assert.deepEqual(c.queueCommand, [`sender=${ownerOf(c)}`], "列に入れるコメントの送り手");
 }
 
-/** 持ち主の PR の列: AI が作った PR と同じく、Ready で門が通ったら Mergify が自分で入れ、AI が作った PR と同じ門を求める */
+/**
+ * 持ち主の PR の列: AI が作った PR と同じ門を求める。AI が作った PR なら Approve の要るものは、自分では入れず、持ち主のコメントで入る
+ */
 function checkOwnerQueue(
   c: MergifyConfig,
   all: readonly string[],
   onTrial: readonly string[],
+  guarded: string,
 ): void {
   const repo = repoCondition(c);
   const owner = ownerOf(c);
+  const bot = `author=${ROUTINE_PR_AUTHOR}`;
   assert.deepEqual(
-    c.autoMergeAny.toSorted(byCodeUnit),
-    [`author=${ROUTINE_PR_AUTHOR}`, `author=${owner}`].toSorted(byCodeUnit),
-    "自分で列に入れる PR の作った人（PR を作る bot と持ち主）",
+    c.autoMergeAny,
+    [
+      [bot, `author=${owner}`],
+      [bot, `-${guarded}`],
+      [bot, CLASS_CHECK],
+    ],
+    "自分で列に入れる PR（PR を作る bot と、番人のパスに当たらず区分のチェックが success の持ち主の PR）",
   );
   const ownerQueue = c.ownerQueue;
   assert.equal(ownerQueue.mergeMethod, "squash");
@@ -325,10 +355,11 @@ describe("A. Mergify の門を縛る（.mergify.yml）", () => {
       ".github/CODEOWNERS",
       ".github/workflows/ci.yml",
       ".claude/hooks/owner-guard.mjs",
-      "docs/jobs/implement.md",
+      "docs/jobs/classify.md",
+      "src/flow/core/change-class.ts",
       "src/flow/core/rules.ts",
-      "wrangler.jsonc",
       "package.json",
+      "scripts/check-change-class.ts",
       "scripts/check-pr-title.ts",
     ];
     const free = [
@@ -338,10 +369,37 @@ describe("A. Mergify の門を縛る（.mergify.yml）", () => {
       "src/director/plan.ts",
       "docs/design/routines.md",
       "x.mergify.yml",
-      "wrangler.jsonc.bak",
+      "package.json.bak",
+      "docs/jobs/implement.md",
     ];
     for (const path of guarded) assert.match(path, pattern, path);
     for (const path of free) assert.doesNotMatch(path, pattern, path);
+  });
+
+  it("change-class が読み込むファイルは、どれも番人のパスで、依存を読まない（PR 側の版を、チェックを書く権限で流すため）", () => {
+    const pattern = new RegExp(codeOwnersPattern(read(".github/CODEOWNERS"), "namu112358"), "u");
+    const root = new URL("../../", import.meta.url).href;
+    const seen = new Set<string>();
+    const visit = (path: string): void => {
+      if (seen.has(path)) return;
+      seen.add(path);
+      assert.match(path, pattern, path);
+      const text = read(path);
+      assert.doesNotMatch(text, /\bimport\(|\brequire\(/u, `${path} の動的な読み込み`);
+      for (const [, from] of text.matchAll(
+        /^(?:import|(?:import|export|\}) .*from) "([^"]+)";$/gmu,
+      )) {
+        if (from.startsWith("node:")) continue;
+        assert.ok(from.startsWith("."), `${path} が依存 ${from} を読む`);
+        visit(new URL(from, `${root}${path}`).href.slice(root.length));
+      }
+    };
+    visit("scripts/check-change-class.ts");
+    assert.deepEqual([...seen].toSorted(byCodeUnit), [
+      "scripts/check-change-class.ts",
+      "scripts/release-review.ts",
+      "src/flow/core/change-class.ts",
+    ]);
   });
 
   it("CODEOWNERS のパスは、どれもリポジトリにある", () => {

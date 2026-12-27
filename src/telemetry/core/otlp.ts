@@ -90,6 +90,11 @@ const EVENT_ATTRIBUTES: ReadonlySet<string> = new Set([
   "event.name",
   "event.sequence",
   "event.timestamp",
+  // どのサブエージェントの分か（本体の分には付かない）。利用者が付けた名前は、送る側が custom に伏せる
+  "agent_id",
+  "parent_agent_id",
+  "agent.name",
+  "agent_type",
   "app.version",
   "terminal.type",
   "tool_name",
@@ -264,6 +269,8 @@ function eventNameOf(record: Json, attrs: Map<string, Scalar | undefined>): stri
   return UNKNOWN_EVENT;
 }
 
+type Resource = ReturnType<typeof resourceOf>;
+
 function resourceOf(resource: unknown) {
   const { all, keys } = attributesOf(isObject(resource) ? resource.attributes : undefined);
   return {
@@ -275,7 +282,51 @@ function resourceOf(resource: unknown) {
   };
 }
 
-function toEvent(record: Json, res: ReturnType<typeof resourceOf>, receivedAt: number): OtelEvent {
+/** 読むのをやめる理由（形が合わなければ null）。続けるときは undefined */
+type Stop = typeof TOO_MANY | null | undefined;
+
+/**
+ * parent[key] の要素を、先頭から 1 つずつ確かめて visit に渡す。
+ * 先に配列の全体を確かめないのは、崩れた要素と上限の、先に当たったほうを返すため。
+ */
+function eachObject(parent: Json, key: string, visit: (child: Json) => Stop): Stop {
+  const list = listOf(parent, key);
+  if (list === null) return null;
+  for (const child of list) {
+    if (!isObject(child)) return null;
+    const stop = visit(child);
+    if (stop !== undefined) return stop;
+  }
+  return undefined;
+}
+
+/**
+ * 「resource → scope → 記録」の入れ子をたどり、read が add に渡した行を集める。
+ * 1 つの記録から複数の行が出る（メトリクスの点）ので、上限は記録でなく行で数える。
+ */
+function collectRows<Row>(
+  input: unknown,
+  [resources, scopes, records]: readonly [string, string, string],
+  maxRows: number,
+  read: (record: Json, res: Resource, add: (row: Row) => Stop) => Stop,
+): Row[] | typeof TOO_MANY | null {
+  if (!isObject(input)) return null;
+  const rows: Row[] = [];
+  const add = (row: Row): Stop => {
+    if (rows.length >= maxRows) return TOO_MANY;
+    rows.push(row);
+    return undefined;
+  };
+  const stop = eachObject(input, resources, (r) => {
+    const res = resourceOf(r.resource);
+    return eachObject(r, scopes, (scope) =>
+      eachObject(scope, records, (record) => read(record, res, add)),
+    );
+  });
+  return stop === undefined ? rows : stop;
+}
+
+function toEvent(record: Json, res: Resource, receivedAt: number): OtelEvent {
   const { all, keys } = attributesOf(record.attributes);
   const get = (key: string) => (all.has(key) ? all.get(key) : res.all.get(key));
   const name = eventNameOf(record, all);
@@ -333,27 +384,12 @@ export function parseLogs(
   receivedAt: number,
   maxRecords = MAX_RECORDS,
 ): OtelEvent[] | typeof TOO_MANY | null {
-  if (!isObject(input)) return null;
-  const resourceLogs = listOf(input, "resourceLogs");
-  if (resourceLogs === null) return null;
-  const events: OtelEvent[] = [];
-  for (const rl of resourceLogs) {
-    if (!isObject(rl)) return null;
-    const res = resourceOf(rl.resource);
-    const scopeLogs = listOf(rl, "scopeLogs");
-    if (scopeLogs === null) return null;
-    for (const sl of scopeLogs) {
-      if (!isObject(sl)) return null;
-      const records = listOf(sl, "logRecords");
-      if (records === null) return null;
-      for (const record of records) {
-        if (!isObject(record)) return null;
-        if (events.length >= maxRecords) return TOO_MANY;
-        events.push(toEvent(record, res, receivedAt));
-      }
-    }
-  }
-  return events;
+  return collectRows<OtelEvent>(
+    input,
+    ["resourceLogs", "scopeLogs", "logRecords"],
+    maxRecords,
+    (record, res, add) => add(toEvent(record, res, receivedAt)),
+  );
 }
 
 const METRIC_KINDS: readonly Exclude<MetricKind, "unknown">[] = [
@@ -371,6 +407,55 @@ function pointValue(kind: MetricKind, p: Json): { value: number | null; count: n
   return { value: numberOf(p.sum), count: numberOf(p.count) };
 }
 
+/** メトリクス 1 つの、どの点にも共通の項目 */
+function metricHead(metric: Json, kind: MetricKind, data: Json) {
+  const name = typeof metric.name === "string" ? metric.name.slice(0, MAX_TEXT) : "";
+  return {
+    name: name || UNKNOWN_EVENT,
+    unit: typeof metric.unit === "string" && metric.unit ? metric.unit.slice(0, MAX_TEXT) : null,
+    kind,
+    temporality: intAtLeast(numberOf(data.aggregationTemporality) ?? undefined, 0),
+  };
+}
+
+function toPoint(
+  head: ReturnType<typeof metricHead>,
+  p: Json,
+  res: Resource,
+  receivedAt: number,
+): OtelMetricPoint {
+  const { all, keys } = attributesOf(p.attributes);
+  const get = (key: string) => all.get(key) ?? res.all.get(key);
+  const time = nanosToMillis(p.timeUnixNano);
+  return {
+    ...head,
+    resource: res.kept,
+    ...pointValue(head.kind, p),
+    startAt: nanosToMillis(p.startTimeUnixNano),
+    at: time ?? receivedAt,
+    timeKnown: time !== null,
+    sessionId: textOf(get("session.id")) ?? textOf(get("ccr.session.id")),
+    issue: res.issue,
+    round: res.round,
+    attributes: pick(all, METRIC_ATTRIBUTES),
+    attributeKeys: keys,
+  };
+}
+
+/** メトリクス 1 つを点の並びに直す。点が無い・dataPoints が配列でないときは、空の点として値の無い 1 行を残す */
+function addPoints(
+  metric: Json,
+  res: Resource,
+  receivedAt: number,
+  add: (point: OtelMetricPoint) => Stop,
+): Stop {
+  const kind: MetricKind = METRIC_KINDS.find((k) => isObject(metric[k])) ?? "unknown";
+  const data = kind === "unknown" ? {} : (metric[kind] as Json);
+  const head = metricHead(metric, kind, data);
+  if (!listOf(data, "dataPoints")?.length) return add(toPoint(head, {}, res, receivedAt));
+  return eachObject(data, "dataPoints", (p) => add(toPoint(head, p, res, receivedAt)));
+}
+
 /**
  * ExportMetricsServiceRequest（JSON）を、残す点の一覧に直す。形が合わなければ null。
  * 知らない種類のメトリクス（データの欄が分からない）も、値の無い 1 行として残す。点が maxRecords を超えたら TOO_MANY。
@@ -380,71 +465,12 @@ export function parseMetrics(
   receivedAt: number,
   maxRecords = MAX_RECORDS,
 ): OtelMetricPoint[] | typeof TOO_MANY | null {
-  if (!isObject(input)) return null;
-  const resourceMetrics = listOf(input, "resourceMetrics");
-  if (resourceMetrics === null) return null;
-  const points: OtelMetricPoint[] = [];
-  for (const rm of resourceMetrics) {
-    if (!isObject(rm)) return null;
-    const res = resourceOf(rm.resource);
-    const scopeMetrics = listOf(rm, "scopeMetrics");
-    if (scopeMetrics === null) return null;
-    for (const sm of scopeMetrics) {
-      if (!isObject(sm)) return null;
-      const metrics = listOf(sm, "metrics");
-      if (metrics === null) return null;
-      for (const metric of metrics) {
-        if (!isObject(metric)) return null;
-        const name = typeof metric.name === "string" ? metric.name.slice(0, MAX_TEXT) : "";
-        const unit =
-          typeof metric.unit === "string" && metric.unit ? metric.unit.slice(0, MAX_TEXT) : null;
-        const kind: MetricKind = METRIC_KINDS.find((k) => isObject(metric[k])) ?? "unknown";
-        const data = kind === "unknown" ? {} : (metric[kind] as Json);
-        const temporality = intAtLeast(numberOf(data.aggregationTemporality) ?? undefined, 0);
-        const dataPoints = kind === "unknown" ? null : listOf(data, "dataPoints");
-        const base = { name: name || UNKNOWN_EVENT, unit, kind, temporality, resource: res.kept };
-        const sessionOf = (all: Map<string, Scalar | undefined>) =>
-          textOf(all.get("session.id") ?? res.all.get("session.id")) ??
-          textOf(all.get("ccr.session.id") ?? res.all.get("ccr.session.id"));
-        if (dataPoints === null || dataPoints.length === 0) {
-          if (points.length >= maxRecords) return TOO_MANY;
-          points.push({
-            ...base,
-            value: null,
-            count: null,
-            startAt: null,
-            at: receivedAt,
-            timeKnown: false,
-            sessionId: sessionOf(new Map()),
-            issue: res.issue,
-            round: res.round,
-            attributes: {},
-            attributeKeys: [],
-          });
-          continue;
-        }
-        for (const p of dataPoints) {
-          if (!isObject(p)) return null;
-          if (points.length >= maxRecords) return TOO_MANY;
-          const { all, keys } = attributesOf(p.attributes);
-          const time = nanosToMillis(p.timeUnixNano);
-          points.push({
-            ...base,
-            ...pointValue(kind, p),
-            startAt: nanosToMillis(p.startTimeUnixNano),
-            at: time ?? receivedAt,
-            timeKnown: time !== null,
-            sessionId: sessionOf(all),
-            issue: res.issue,
-            round: res.round,
-            attributes: pick(all, METRIC_ATTRIBUTES),
-            attributeKeys: keys,
-          });
-        }
-      }
-    }
-  }
-  return points;
+  return collectRows<OtelMetricPoint>(
+    input,
+    ["resourceMetrics", "scopeMetrics", "metrics"],
+    maxRecords,
+    (metric, res, add) => addPoints(metric, res, receivedAt, add),
+  );
 }
 
 /** スパンの状態（OTLP の Status.code。無ければ unset） */
@@ -571,7 +597,7 @@ function eventNamesOf(events: unknown): string[] {
   return [...names].sort(byCodeUnit).slice(0, MAX_KEYS);
 }
 
-function toSpan(span: Json, res: ReturnType<typeof resourceOf>, receivedAt: number): OtelSpan {
+function toSpan(span: Json, res: Resource, receivedAt: number): OtelSpan {
   const { all, keys } = attributesOf(span.attributes);
   const get = (key: string) => (all.has(key) ? all.get(key) : res.all.get(key));
   const traceId = idOf(span.traceId, TRACE_ID);
@@ -619,27 +645,12 @@ export function parseTraces(
   receivedAt: number,
   maxRecords = MAX_RECORDS,
 ): OtelSpan[] | typeof TOO_MANY | null {
-  if (!isObject(input)) return null;
-  const resourceSpans = listOf(input, "resourceSpans");
-  if (resourceSpans === null) return null;
-  const spans: OtelSpan[] = [];
-  for (const rs of resourceSpans) {
-    if (!isObject(rs)) return null;
-    const res = resourceOf(rs.resource);
-    const scopeSpans = listOf(rs, "scopeSpans");
-    if (scopeSpans === null) return null;
-    for (const ss of scopeSpans) {
-      if (!isObject(ss)) return null;
-      const list = listOf(ss, "spans");
-      if (list === null) return null;
-      for (const span of list) {
-        if (!isObject(span)) return null;
-        if (spans.length >= maxRecords) return TOO_MANY;
-        spans.push(toSpan(span, res, receivedAt));
-      }
-    }
-  }
-  return spans;
+  return collectRows<OtelSpan>(
+    input,
+    ["resourceSpans", "scopeSpans", "spans"],
+    maxRecords,
+    (span, res, add) => add(toSpan(span, res, receivedAt)),
+  );
 }
 
 /**

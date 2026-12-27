@@ -68,10 +68,22 @@ const writtenShas = (html: string): string[] => [
 ];
 
 const MAX_CANDIDATES = 5;
+const FULL_SHA_LENGTH = 40;
+
+/**
+ * 40 字のものを先に、同じ組では後ろに書かれたものを先に選ぶ（短いものには、実行の ID や時刻の数字も混ざる）。
+ * 受け手は前から順に比べるので、選んだ順でなく書かれた順で返す
+ */
+function likelyShas(written: readonly string[]): string[] {
+  const isFull = (sha: string) => Number(sha.length === FULL_SHA_LENGTH);
+  const latestFirst = written.toReversed().toSorted((a, b) => isFull(b) - isFull(a));
+  const chosen = new Set(latestFirst.slice(0, MAX_CANDIDATES));
+  return written.filter((sha) => chosen.has(sha));
+}
 
 /**
  * 証拠の commit かもしれないもの。書かれた SHA が PR にあれば、そのいちばん新しい 1 つ。無ければ、rebase で PR から外れた commit の
- * ことがあるので、書かれた SHA の後ろの数個（どれが証拠の commit かは、GitHub に聞いて絞る）。
+ * ことがあるので、書かれた SHA から選んだ数個（どれが証拠の commit かは、GitHub に聞いて絞る）。
  * mergedOnly: 証拠の後に足されたのが、取り込みの commit だけ
  */
 export function evidenceCommits(
@@ -82,7 +94,7 @@ export function evidenceCommits(
   const at = commits.findLastIndex(({ sha }) => written.some((w) => sha.startsWith(w)));
   const found = commits[at];
   return found === undefined
-    ? { candidates: written.slice(-MAX_CANDIDATES), mergedOnly: false }
+    ? { candidates: likelyShas(written), mergedOnly: false }
     : { candidates: [found.sha], mergedOnly: commits.slice(at + 1).every((c) => c.merge) };
 }
 

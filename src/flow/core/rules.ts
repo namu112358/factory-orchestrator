@@ -115,6 +115,8 @@ export const CI_CHECK_NAMES: readonly string[] = ["check", TITLE_CHECK_NAME];
 export const PULLFROG_CHECK_NAME = "pullfrog-approval";
 export const PULLFROG_APP_SLUG = "pullfrog";
 
+export const SONAR_CHECK = { name: "SonarCloud Code Analysis", appSlug: "sonarqubecloud" } as const;
+
 /**
  * CI のほかに、成功を求める App のチェック（`.mergify.yml` の main の必須チェックの規則と同じもの）。付けた App まで縛り、
  * 失敗したら CI と同じく AI の番に戻す。列の試しの PR で流れるかを確かめていないので、列の試しでも確かめる条件には置かない
@@ -125,7 +127,7 @@ export const PULLFROG_APP_SLUG = "pullfrog";
  * （PR #895）。設定は Aikido の画面にしか無く、ここからは直せない
  */
 export const GATE_CHECKS: readonly { name: string; appSlug: string; release: boolean }[] = [
-  { name: "SonarCloud Code Analysis", appSlug: "sonarqubecloud", release: false },
+  { ...SONAR_CHECK, release: false },
   { name: "Socket Security: Pull Request Alerts", appSlug: "socket-security", release: true },
 ];
 

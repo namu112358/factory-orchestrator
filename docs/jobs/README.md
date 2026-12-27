@@ -12,9 +12,13 @@
 
 レビューに合格した（または呼べずに飛ばした）後、動くものを変えた回は、別のサブエージェントに変更前と変更後を動かして確かめさせます（[verify.md](verify.md)）。結果は PR に見せるだけで、番も Ready も動かしません。
 
-動かして確かめたかどうかに関わらず、書いた本人ではないサブエージェントが、変更の区分（大きい・小さい・守りを弱めるなど）を決め、PR の本文に 1 行で残します（[classify.md](classify.md)）。これも、マージの条件には使いません。
+動かして確かめたかどうかに関わらず、書いた本人ではないサブエージェントが、変更の区分（大きい・小さい・守りを弱めるなど）を決め、PR の本文に 1 行で残します（[classify.md](classify.md)）。こちらはマージの条件に使い、「守りを弱める」か読めない PR は、持ち主の Approve を待ちます。
+
+人の承認を待つ PR だけは、同じサブエージェントが「承認の前に見る所」（決めてほしいこと・承認すると起きること・戻し方）を、証拠の先頭に置きます（[approve.md](approve.md)）。証拠と別のものにしないのは、承認する人が読むものを 1 つにするためです。
 
 危険度が高い Issue の実装で、選び間違えると直しが大きい判断に当たった回は、3 体に案を出させ、別の 1 体に選ばせて、記録を PR に残します（[decide.md](decide.md)）。
+
+人と進めるセッションが、作り始める前に人に聞いて認識をそろえる手順は [ask.md](ask.md) です（AI の回ではありません）。
 
 人が Slack の DM から自分のセッションで相談するときの手順は [consult.md](consult.md) です（AI の回ではありません）。オーケストレーターが貼る文にそのまま入れるので、コードの囲み（` ``` `）を使いません。
 
@@ -24,10 +28,10 @@
 
 ## 整える仕事の流れ（Issue #50）
 
-1. 人が、ラベル `next:refine` を付けて Issue を作る（後から付けてもよい）。
+1. 人が Issue を作る。自動で拾うリポジトリ（`PLAN_AUTO_REFINE`）では、書き込みの権限がある人の Issue は、これだけでよい。ほかのリポジトリと、外の人の Issue では、ラベル `next:refine` を付ける（後から付けてもよい）。
 2. オーケストレーターは、その Issue を待ちの番にし、次の仕事を `refine` にする。枠は、実装と同じ人ごとの 3 つを分け合う（待ち始めた順に通す。[../routines.md](../design/routines.md)）。
 3. 関門を通ると、オーケストレーターが Routine を起動する。`/claim` の答えの `job` は `refine`。
-4. Routine は Issue の本文を整える（[refine.md](refine.md)）。回を取ると、オーケストレーターは `next:refine` を外す（`state:working` だけにする）。決められない点が残れば、質問をコメントして `blocked` で終える。オーケストレーターは人の番にし、`state:needs-answer` を写す。人が答えて `state:needs-answer` を外すと、整えの待ちに戻す（`next:refine` は付け直さない。台帳で、整えの回が整い終えていないと分かるため）。
+4. Routine は Issue の本文を整える（[refine.md](refine.md)）。回を取ると、オーケストレーターは `next:refine` を外す（`state:working` だけにする）。決められない点が残れば、質問をコメントして `blocked` で終える。オーケストレーターは人の番にし、`state:needs-answer` を写す。人が Issue にコメントで答えると（`state:needs-answer` を外してもよい）、整えの待ちに戻す（`next:refine` は付け直さない。台帳で、整えの回が整い終えていないと分かるため）。
 5. 整え終えたら、AI の実装を勧めるときは `refined` で終える。オーケストレーターは `next:implement` を写し、待ちの番・次の仕事を `implement` にする（見立てが自動の範囲より重ければ、人の番にする）。後は今までの流れ（関門 → 実装 → `pr-created`）。仕組みのファイルに触るときなどは、理由と次の手を Issue にコメントで書いてから `refined-interactive` で終える（コメントの雛形は [refine.md](refine.md)。書き忘れに備え、オーケストレーターが決まった文を 1 回書く）。オーケストレーターは `next:human` を写し、人の番にする（起動しない）。線の引き方は [refine.md](refine.md) の「実装の進め方を決める」。
 
 回の番号・着手の合言葉・期限・古い回を受け流す決まりは、実装と同じに働きます。整えの期限は、実装と同じ値（着手まで 15 分・取った後は 20 分で、生存の知らせで延びる。#48）です。整えは実装より短く終わる見込みですが、値を分ける根拠がまだ無いので、同じにしています（測ってから変えます）。
@@ -42,7 +46,7 @@
 
 - やめた回の起動・`/claim`・`/done` は、回の番号が合わないので受け流します。
 - 着手の合図は、`next:implement` があり、`next:human`・`state:needs-answer`・`state:needs-help` が無いことです（`src/flow/core/labels.ts` の `startSignal`）。人が合図を直にそろえた Issue（`next:refine` が無い）は、実装へ進みます。合図と `next:refine` が両方あれば、合図が勝ちます（実装へ進む）。
-- 整えが `blocked` で止まった後（人の番）に、質問に答えて先へ進めるには、`state:needs-answer` を外す（もう一度整える）か、`state:needs-answer` を外して合図をそろえる（実装へ進む）。
+- 整えが `blocked` で止まった後（人の番）に、先へ進めるには、質問にコメントで答える（もう一度整える。`state:needs-answer` を外しても同じ）か、`state:needs-answer` を外して合図をそろえる（実装へ進む）。
 - 整えの AI の番の間に、PR やレビューの出来事が来ても、番を動かしません（整えは PR を作らない）。
 - オーケストレーターが写した `next:implement` の Webhook が戻ってきても、実装の待ち・実装の AI の番は動きません。
 - 毎時の突き合わせは、Webhook を落としたときのために、`next:refine` を見ます。まだ着手していない人の番の Issue に `next:refine` があれば整えの待ちへ、整えの待ちで `next:refine` が無ければ人の番へ、合図がそろっていれば実装の待ちへ直します。オーケストレーターが写した `next:implement`・`next:refine` を GitHub にまだ書いていない間（影の間・キューの遅れ）は、無くても人の番に戻さず、記録（`ready-unwritten`・`refine-unwritten`）だけにします。
@@ -55,7 +59,7 @@
 4. Routine（[fix.md](fix.md)）は、PR のブランチを取り、土台と衝突していれば土台を merge で取り込んで解き、指摘と落ちた検査を直して（draft のまま）ブランチに送り、指摘のスレッドに返事を書いて、`/done` を `fixed` で呼ぶ。オーケストレーターは外の番に戻す（期限 4 時間。直す前に通った commit は忘れる）。
 5. 2〜4 をくり返す。直しが 3 回（`MAX_FIXES`）続いた後に、また失敗したら、オーケストレーターは人の番の前に見直し（`reassess`。[reassess.md](reassess.md)）を起動する。見直しの回は、直しを続ける（`fixed`）・PR を閉じて作り直す（`pr-created`。ブランチの末尾 `-r<n>`）・人に渡す（`blocked`）のどれかを決め、理由を Issue に残す。見直しは Issue ごとに 1 回（`MAX_REASSESS`。決めて終えた回だけを数える）で、続けても作り直しても、その後にまた上限で失敗したら、オーケストレーターは人の番にし、`state:needs-help` を写す。
 6. PR の頭の commit で、`check`・`pr-title`・App のチェック（SonarQube Cloud・Socket。`src/flow/core/rules.ts` の `GATE_CHECKS`）と `pullfrog-approval` がどれも成功したら、オーケストレーターが PR を Ready for Review にする（Routine は起動しない）。GraphQL の `markPullRequestReadyForReview` を、GitHub への写しのキュー（github-sync）の受け手が呼ぶ。受け手は、呼ぶ前に PR を読み、まだ開いていて、頭がその commit で、draft のときだけ呼ぶ。影のときは呼ばない。オーケストレーターは外の番のまま、人の Approve を待つ（Approve 待ち。Issue #122。期限は持たず、`state:needs-help` にしない。Ready から 24 時間（`APPROVAL_REMIND_MS`）動かなければ、担当者に Slack の DM を 1 回送る。毎時のまとめにも「Approve を待っている PR」として出す。Approve 待ちは関門の枠を使わない）。
-7. Mergify（`.mergify.yml`）は draft を入れない（`-draft`）。Ready になった PR を、Mergify が自分で列に入れ（`merge_protections_settings` の `auto_merge_conditions`。Issue #76）、`queue_rules` の条件（`check`・`pr-title`（PR の題の形）・App のチェック・`pullfrog-approval` の成功・変更を求めるレビューが 0。列の試しの PR でも確かめるマージの条件と規則の成功の条件には `pr-title`・`pullfrog-approval`・App のチェックを置かない。列の試しの PR では付かないことがある・流れるかを確かめていないため）が通ったら squash でマージする。`auto_merge_conditions` は `merge_protections` の規則が無いと効かないので、列に入れる PR に当たる規則を 1 つ置く（成功の条件は `check`）。チェックは付けた App まで縛る（`@github-actions/check`・`@github-actions/pr-title`・`@pullfrog/pullfrog-approval`）。列に入れるのは、このリポジトリのブランチから Routine のアカウントが出した PR で、ブランチの名前は問わない（人の PR も、Ready にすれば門が通ったところでマージされる。版の PR は外す。アカウントの設定を替えたら、`.mergify.yml` も合わせる。[../naming.md](../design/naming.md)）。bot 向けのコマンドで列に入れることはしない。マージされると、オーケストレーターは「終わり」にする。
+7. Mergify（`.mergify.yml`）は draft を入れない（`-draft`）。Ready になった PR を、Mergify が自分で列に入れ（`merge_protections_settings` の `auto_merge_conditions`。Issue #76）、`queue_rules` の条件（`check`・`pr-title`（PR の題の形）・App のチェック・`pullfrog-approval` の成功・変更を求めるレビューが 0。列の試しの PR でも確かめるマージの条件と規則の成功の条件には `pr-title`・`pullfrog-approval`・App のチェックを置かない。列の試しの PR では付かないことがある・流れるかを確かめていないため）が通ったら squash でマージする。`auto_merge_conditions` は `merge_protections` の規則が無いと効かないので、列に入れる PR に当たる規則を 1 つ置く（成功の条件は `check`）。チェックは付けた App まで縛る（`@github-actions/check`・`@github-actions/pr-title`・`@pullfrog/pullfrog-approval`）。列に入れるのは、このリポジトリのブランチから Routine のアカウントが出した PR で、ブランチの名前は問わない（持ち主の PR も、Ready にすれば門が通ったところでマージされる。番人のパス（`CODEOWNERS`）に当たるか、変更の区分のチェック `change-class` が成功でない PR は、AI が作ったものは持ち主の Approve、持ち主のものは持ち主の `@mergifyio queue` のコメントを待つ。版の PR は外す。アカウントの設定を替えたら、`.mergify.yml` も合わせる。[../naming.md](../design/naming.md)）。Routine が bot 向けのコマンドで列に入れることはしない。マージされると、オーケストレーターは「終わり」にする。
 8. Ready の後に push があり、チェックが失敗に変わったら、直す仕事を起動する（draft には戻さない）。
 
 決めたこと:

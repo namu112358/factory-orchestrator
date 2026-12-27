@@ -64,7 +64,7 @@ describe("見本の管理画面", () => {
     assert.equal(await modeOf("acme/app"), "paused");
   });
 
-  it("登録した起動先は、見本の鍵で開けるものとして並ぶ", async () => {
+  it("登録した起動用 API は、見本の鍵で開けるものとして並ぶ", async () => {
     const given = { repository: "acme/website", kind: "", slot: 0, token: "demo-token-EF56" };
     const url = "https://api.anthropic.com/v1/claude_code/routines/demo/fire";
     const saved = await write(PORTS, { ...given, url });

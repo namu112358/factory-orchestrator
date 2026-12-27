@@ -9,7 +9,7 @@ Worker を配るのは、GitHub Actions のワークフロー `.github/workflows
 main への push では配りません。配るのは、版を出したときと、手で起動したとき（下の「起動する」）だけです。
 
 1. main への push ごとに、`.github/workflows/release.yml`（Release）の release-please が、版の PR（題は `chore(main): release <版>`）を作り直します。版の PR には、前の版からの変更履歴（`CHANGELOG.md`）と、`package.json` の版の上げが入ります。
-2. 版の PR は `GITHUB_TOKEN` で作るので、CI と Pullfrog は動かず、Mergify も自分ではマージしません。**配ると決めるのは人**です。変更履歴と、当てていないマイグレーション（`migrations/`）が入っていないかを読んでから、持ち主が版の PR に `@mergifyio queue` とコメントします。Mergify が版の PR 用の列（`.mergify.yml` の `release`）に入れ、Socket が通っていればマージします。コメントできるのは持ち主だけです。版の PR が main より遅れると列から外れるので、release-please が作り直した後にコメントし直します。main の ruleset は更新の制限で Mergify と迂回した管理者しか main を更新できないので、マージボタンで入れるには bypass が要ります。
+2. 版の PR は `GITHUB_TOKEN` で作るので、CI と Pullfrog は動かず、Mergify も自分ではマージしません。**配ると決めるのは人**です。「配る前に見る変更」のコメント（前の版からの大きい変更の一覧。main への push のたびに `scripts/release-review.ts` が書き直す）と変更履歴を読み、当てていないマイグレーション（`migrations/`）が無いかを確かめてから、持ち主が版の PR に `@mergifyio queue` とコメントします。Mergify が版の PR 用の列（`.mergify.yml` の `release`）に入れ、Socket が通っていればマージします。コメントできるのは持ち主だけです。版の PR が main より遅れると列から外れるので、release-please が作り直した後にコメントし直します。main の ruleset は更新の制限で Mergify と迂回した管理者しか main を更新できないので、マージボタンで入れるには bypass が要ります。
 3. マージした push で、release-please がタグと GitHub Release を作り、同じ実行の中で Deploy を呼びます（`GITHUB_TOKEN` で作った Release は、`release` の出来事でほかのワークフローを起こさないため）。
 
 版と変更履歴は、PR の題（squash の commit の題）から作ります。題は `<種類>(<scope>): <題>` にします。種類は `release-please-config.json` の `changelog-sections` に、scope は `release-scopes.json` にあるものだけで、PR の CI の `check` が確かめます。`feat`（版の 2 つ目の数を上げる）・`fix`・`perf`・`revert` が変更履歴に出て、scope が要ります。ほか（`docs`・`ci`・`chore` など）は出ず、scope を省けます。
@@ -111,7 +111,7 @@ Worker を足すときは、3 と 4 だけを行います（[add-repository.md](
 アカウントと API トークンは Worker の環境ごとの値なので、環境を分ければ、アカウントの違う Worker を 1 回の Deploy で並べて配れます。今の Worker を別のアカウントへ引っ越す手順は [move-account.md](move-account.md) です。
 
 - D1 とキューは、アカウントをまたいで束ねられません。アカウントごとに D1 を 1 つとキュー 4 つを作り（キューは `scripts/provision-repository.ts` に `--account-id` を渡す）、API トークンもそのアカウントで作ります。D1 の ID と Worker の URL は、環境の `CLOUDFLARE_ACCOUNT_ID` のアカウントから引くので、アカウントごとに置き分けなくて済みます。
-- 記録は D1 ごとに分かれます。問い合わせ（`queries/`）とダッシュボードは 1 つの D1 しか読まないので、アカウントをまたいだ分析はできません。D1 の 1 日の書き込みの上限も、アカウントごとに効きます。
+- 記録は D1 ごとに分かれます。問い合わせ（`queries/`）は 1 つの D1 しか読まないので、アカウントをまたいだ分析はできません。D1 の 1 日の書き込みの上限も、アカウントごとに効きます。
 - 空の D1 への初めての配りは、`estimate` が最初のマイグレーションから全部を出し、承認の後に当ててから Worker を配ります。表がまだ無いので、行数は読まず 0 行と数えます。下の「マイグレーションの順」の、人が当てるファイルの決まりは、動いている Worker と行のある D1 のためのもので、空の D1 では承認して構いません。
 
 ## Cloudflare に置いた値を移す

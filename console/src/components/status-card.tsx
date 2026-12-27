@@ -12,7 +12,7 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
 
 import type { RepositoryStatus, Standing } from "../lib/api.ts";
-import { formatTime } from "../lib/words.ts";
+import { formatShortTime } from "../lib/words.ts";
 
 const PLACES = [
   { place: "person", title: "人の番", Icon: UserIcon, tone: "destructive" },
@@ -49,7 +49,7 @@ function Freshness({ status }: Readonly<{ status: RepositoryStatus }>) {
     return (
       <p className="text-muted-foreground">
         {paused
-          ? "止めているので、読み取りません。見るには「リポジトリ」の画面で「見るだけ」か「動かす」にします。"
+          ? "止めているので、読み取りません。見るには「リポジトリ」の画面で「shadow モード」か「動かす」にします。"
           : "まだ読み取っていません。本体の Worker が毎時読み取ります。"}
       </p>
     );
@@ -69,9 +69,9 @@ function Freshness({ status }: Readonly<{ status: RepositoryStatus }>) {
         </p>
       )}
       <p className="text-xs text-muted-foreground">
-        {formatTime(status.read_at)} の一覧　開いている Issue {status.issues.length}{" "}
+        {formatShortTime(status.read_at)} の一覧　開いている Issue {status.issues.length}{" "}
         件　最後の自動の起動{" "}
-        {status.last_fired_at === null ? "なし" : formatTime(status.last_fired_at)}
+        {status.last_fired_at === null ? "なし" : formatShortTime(status.last_fired_at)}
       </p>
     </>
   );
@@ -98,16 +98,20 @@ type SectionProps = IssuesProps & Omit<HeadingProps, "count">;
 function Section({ title, Icon, tone, repository, issues }: Readonly<SectionProps>) {
   if (issues.length === 0) return null;
   return (
-    <section className="grid gap-3 border-t px-(--card-spacing) py-4" aria-label={title}>
+    <section className="grid gap-1 border-t px-(--card-spacing) py-4" aria-label={title}>
       <SectionHeading title={title} Icon={Icon} tone={tone} count={issues.length} />
-      <ul className="grid gap-4">
+      <ul>
         {issues.map((issue) => (
-          <li key={issue.issue} className="grid gap-1">
+          <li key={issue.issue} className="grid gap-1 py-3 not-first:border-t last:pb-0">
             <div className="flex flex-wrap items-center gap-2">
               <IssueLink repository={repository} issue={issue} />
               <Badge variant={tone}>{issue.state}</Badge>
+              {issue.since !== null && (
+                <span className="text-xs text-muted-foreground tabular-nums sm:ml-auto">
+                  {formatShortTime(issue.since)} から
+                </span>
+              )}
             </div>
-            <p className="text-muted-foreground wrap-anywhere">{issue.reasons.join("。")}</p>
             <Next issue={issue} />
           </li>
         ))}
@@ -116,20 +120,31 @@ function Section({ title, Icon, tone, repository, issues }: Readonly<SectionProp
   );
 }
 
+/** 人がすることがあれば、それを先に出し、理由は畳む。無ければ、理由だけを出す */
 function Next({ issue }: Readonly<{ issue: Standing }>) {
   const who = issue.people.length === 0 ? "" : `（${issue.people.join("・")}）`;
+  const reason = issue.reasons.join("。");
   return (
     <>
-      <p className="wrap-anywhere">
-        {issue.todo === null ? "次: 自動で進みます" : `次${who}: ${issue.todo}`}
-      </p>
-      {issue.retry_at !== null && (
+      {issue.todo !== null && (
         <p className="wrap-anywhere">
-          次の動かし直し: {formatTime(issue.retry_at)} ごろ（検査が付けば、しません）
+          次{who}: {issue.todo}
         </p>
       )}
-      {issue.since !== null && (
-        <p className="text-xs text-muted-foreground">{formatTime(issue.since)} から</p>
+      {/* 進行中は見出しで分かる。待ちには、人がすることのある Issue も混ざるので書く */}
+      {issue.todo === null && issue.place === "waiting" && <p>次: 自動で進みます</p>}
+      {issue.retry_at !== null && (
+        <p className="text-muted-foreground wrap-anywhere">
+          次の動かし直し: {formatShortTime(issue.retry_at)} ごろ（検査が付けば、しません）
+        </p>
+      )}
+      {issue.todo === null ? (
+        <p className="text-muted-foreground wrap-anywhere">{reason}</p>
+      ) : (
+        <details className="text-muted-foreground">
+          <summary className="w-fit cursor-pointer text-xs">理由</summary>
+          <p className="pt-1 wrap-anywhere">{reason}</p>
+        </details>
       )}
     </>
   );

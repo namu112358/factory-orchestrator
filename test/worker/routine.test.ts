@@ -8,6 +8,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { MAX_RECLAIMS } from "../../src/dispatch/claim-store.ts";
 import { handleClaim } from "../../src/dispatch/routine.ts";
+import { interactiveNote } from "../../src/flow/core/interactive-note.ts";
+import { leftoversNote } from "../../src/flow/core/leftovers.ts";
 import { byCodeUnit } from "../../src/flow/core/order.ts";
 import {
   AI_DEADLINE_MS,
@@ -720,5 +722,55 @@ describe("起動の札と止め札", () => {
       { "x-factory-done-token": "not-a-run-token" },
     );
     expect(wrong.status, "止めていても、合わない札は 401").toBe(401);
+  });
+});
+
+describe("POST /done の leftovers（範囲の外にした仕事の知らせ）", () => {
+  it("leftovers は、担当者に知らせるコメントを Issue に 1 つだけ書く。決まった文のコメントとは別に書く", async () => {
+    const f = await Factory.create("live");
+    await label(f, 4106, ["next:refine"]);
+    await f.settle();
+    const { token = "" } = await f.claim(4106, 1);
+    const finish = () =>
+      f.done(4106, 1, "refined-interactive", token, { leftovers: ["手順 3 が古いまま"] });
+    expect(await finish()).toBe(200);
+    await f.settle();
+    expect(await finish(), "呼び直し").toBe(200);
+    await f.settle();
+    expect((f.github.comments.get(4106) ?? []).toSorted(byCodeUnit)).toEqual([
+      interactiveNote(1),
+      leftoversNote(1, ["手順 3 が古いまま"]),
+    ]);
+  });
+
+  it("leftovers を積めなければ、終わりは受けたまま failed と答え、呼び直しで積む", async () => {
+    const f = await seed(4107);
+    const token = await claimToken(f, 4107, 1);
+    openPull(f, 4107, SHA(4107));
+    const body = { issue: 4107, run: 1, outcome: "pr-created", leftovers: ["残り"] };
+    f.queueDown = true;
+    const failed = await call(f, "/done", body, bearer(token));
+    expect(failed.status).toBe(200);
+    expect(await failed.json()).toMatchObject({ done: true, leftovers: "failed" });
+    f.queueDown = false;
+    const again = await call(f, "/done", body, bearer(token));
+    expect(await again.json()).toMatchObject({ done: true, leftovers: "queued" });
+    await f.settle();
+    expect(f.github.comments.get(4107)).toEqual([leftoversNote(1, ["残り"])]);
+  });
+
+  it("受けない /done の leftovers と、影のときは、コメントを書かない", async () => {
+    const f = await seed(4108);
+    await claimToken(f, 4108, 1);
+    const body = { issue: 4108, run: 1, outcome: "pr-created", leftovers: ["残り"] };
+    expect((await call(f, "/done", body, bearer("wrong"))).status).toBe(401);
+    await f.settle();
+    expect(f.github.comments.get(4108)).toBeUndefined();
+
+    const g = await seed(4109, "shadow");
+    const token = await claimToken(g, 4109, 1);
+    expect((await call(g, "/done", { ...body, issue: 4109 }, bearer(token))).status).toBe(200);
+    await g.settle();
+    expect(g.github.comments.get(4109)).toBeUndefined();
   });
 });

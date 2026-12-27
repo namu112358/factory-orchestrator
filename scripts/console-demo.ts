@@ -46,7 +46,7 @@ async function accessGate() {
   return { token, publicKey: await crypto.subtle.exportKey("jwk", pair.publicKey) };
 }
 
-/** 起動先に封をする公開鍵。開ける人はいないので、秘密鍵は捨てる。ID の作り方は src/dispatch/port-crypto.ts と同じ */
+/** 起動用 API に封をする公開鍵。開ける人はいないので、秘密鍵は捨てる。ID の作り方は src/dispatch/port-crypto.ts と同じ */
 async function portKey() {
   const algorithm = { name: "RSA-OAEP", hash: "SHA-256", ...RSA };
   const pair = await crypto.subtle.generateKey(algorithm, true, ["encrypt", "decrypt"]);

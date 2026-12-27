@@ -1,6 +1,7 @@
 import { isPaused, isShadow } from "../director/contract.ts";
 import { withInstructions } from "../flow/core/assess-guide.ts";
 import { FLOW } from "../flow/core/flow.ts";
+import { leftoversNote } from "../flow/core/leftovers.ts";
 import { parseSplitPlan, type SplitPlan } from "../flow/core/split.ts";
 import { ASSESS_GUIDE, JOB_GUIDES } from "../flow/guides.ts";
 import type { RejectReason } from "../ingest/core/rejection.ts";
@@ -11,6 +12,7 @@ import { labelInstructionsOf } from "../repository/label-instructions.ts";
 import { namingOf } from "../repository/naming.ts";
 import { directorOf } from "../repository/scope.ts";
 import { sha256, type ClaimResult } from "./claim-store.ts";
+import type { CommentRequest } from "./core/dispatch.ts";
 import { evidenceFits, type EvidenceResult, headFitsIssue, prCreator } from "./core/open-pull.ts";
 import { type OwnerAnswer, parseOwnerInput } from "./core/owner.ts";
 import { type ClaimInput, type DoneInput, parseClaimInput, parseDoneInput } from "./core/run.ts";
@@ -254,6 +256,7 @@ async function recordSplit(
  * 400（回は終わらないので、足して呼び直せる）。確定した後に届いた見立ては、受けて捨てる。ほかの終わり方では読まない。
  * 任意の `pull_request`（`{ head, title, body, evidence? }`。pr-created だけ）があれば、受ける前にオーケストレーターの App が PR を作る（openPullForDone）。
  * 任意の `split`（リファインメントの blocked だけ）は、大きい Issue を分ける案（splitForDone）。
+ * 任意の `leftovers`（範囲の外にした仕事のうち、扱う Issue の無いもの）は、終わりを受けた後に Issue のコメントで人に知らせる（announceLeftovers）。
  * 同じ `/done` を 2 回受けても、答えは同じ。
  */
 export async function handleDone(
@@ -266,7 +269,7 @@ export async function handleDone(
   const raw = await readJson(request);
   const parsed = parseDoneInput(raw);
   if (!parsed) return badInput(raw, BAD_DONE);
-  const { pullRequest, split, ...input } = parsed;
+  const { pullRequest, split, leftovers, ...input } = parsed;
   const opened =
     pullRequest === undefined
       ? null
@@ -275,16 +278,46 @@ export async function handleDone(
   const proposed = split === undefined ? null : await splitForDone(parsed, token, env, deps);
   return proposed instanceof Response
     ? proposed
-    : finishDone(input, { token, opened, commentId: proposed }, env);
+    : finishDone(input, { token, opened, commentId: proposed, leftovers }, env);
+}
+
+/**
+ * 範囲の外にした仕事を知らせるコメントを、GitHub への写しのキューに積む。本文に書くだけでは、だれにも知らせが行かない。
+ * 積めなくても終わりは受けたままにし、答えで伝える（同じ `/done` を呼び直せば積み直す。受け手が 2 つめを書かない）
+ */
+async function announceLeftovers(
+  { issue, run }: Pick<DoneInput, "issue" | "run">,
+  items: readonly string[],
+  env: Env,
+): Promise<"queued" | "failed"> {
+  const body: CommentRequest = {
+    kind: "comment",
+    note: "leftovers",
+    issue,
+    run,
+    body: leftoversNote(run, items),
+  };
+  try {
+    await env.GITHUB_SYNC_QUEUE.sendBatch([{ body }]);
+    return "queued";
+  } catch (error) {
+    console.error("範囲の外にした仕事の知らせを積めませんでした", issue, error);
+    return "failed";
+  }
 }
 
 /** opened・commentId: 終わりを受ける前に作った PR と、書いた分割の案のコメント */
 async function finishDone(
-  input: Omit<DoneInput, "pullRequest" | "split">,
-  given: { token: string; opened: Opened | null; commentId: number | null },
+  input: Omit<DoneInput, "pullRequest" | "split" | "leftovers">,
+  given: {
+    token: string;
+    opened: Opened | null;
+    commentId: number | null;
+    leftovers: string[] | undefined;
+  },
   env: Env,
 ): Promise<Response> {
-  const { token, opened, commentId } = given;
+  const { token, opened, commentId, leftovers } = given;
   const result = await directorOf(env).finish({
     ...input,
     ...(commentId === null ? {} : { commentId }),
@@ -297,6 +330,7 @@ async function finishDone(
     run: input.run,
     outcome: result.outcome,
     ...opened,
+    ...(leftovers ? { leftovers: await announceLeftovers(input, leftovers, env) } : {}),
   });
 }
 

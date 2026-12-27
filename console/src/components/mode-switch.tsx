@@ -8,6 +8,7 @@ import {
 
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { ErrorNote } from "@/components/error-note";
+import { RepositoryHeading } from "@/components/repository-heading";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 
 import {
@@ -88,6 +89,7 @@ function useSaveMode(account: string, row: Repository) {
   return { mutate, forget, ...last };
 }
 
+/** リポジトリの名前と、動かし方の切り替え */
 export function ModeSwitch({
   account,
   repository,
@@ -95,30 +97,37 @@ export function ModeSwitch({
   const save = useSaveMode(account, repository);
   const warnings = warningsOf(save.error);
   return (
-    <>
-      <ToggleGroup
-        aria-label={`${repository.repository} の動かし方`}
-        className="grid w-full grid-cols-3 rounded-lg bg-muted p-1"
-        disabled={save.isPending}
-        value={[repository.mode]}
-        onValueChange={([mode]) => {
-          if (mode !== undefined) save.mutate({ mode: mode as Mode, confirmed: false });
-        }}
-      >
-        {CHOICES.map((mode) => {
-          const { Icon, pressed } = MODE_LOOK[mode];
-          return (
-            <ToggleGroupItem
-              key={mode}
-              value={mode}
-              className={`h-10 text-muted-foreground aria-pressed:shadow-sm sm:h-8 ${pressed}`}
-            >
-              <Icon />
-              {MODE_WORDS[mode]}
-            </ToggleGroupItem>
-          );
-        })}
-      </ToggleGroup>
+    <div className="grid gap-2">
+      <div className="grid items-center gap-3 @2xl/detail:grid-cols-[minmax(0,1fr)_24rem]">
+        <RepositoryHeading name={repository.repository} mode={undefined} />
+        <ToggleGroup
+          aria-label={`${repository.repository} の動かし方`}
+          className="grid w-full grid-cols-[auto_1fr_1fr] rounded-lg bg-muted p-1"
+          disabled={save.isPending}
+          value={[repository.mode]}
+          onValueChange={([mode]) => {
+            if (mode !== undefined) save.mutate({ mode: mode as Mode, confirmed: false });
+          }}
+        >
+          {CHOICES.map((mode) => {
+            const { Icon, pressed } = MODE_LOOK[mode];
+            return (
+              <ToggleGroupItem
+                key={mode}
+                value={mode}
+                className={`h-10 px-1.5 text-muted-foreground aria-pressed:shadow-sm sm:h-8 ${pressed}`}
+              >
+                <Icon />
+                {MODE_WORDS[mode]}
+              </ToggleGroupItem>
+            );
+          })}
+        </ToggleGroup>
+      </div>
+      <p className="text-xs text-muted-foreground">
+        shadow モードは、することを記録するだけで、新しい AI の起動も GitHub
+        への書き込みもしません。もう動いている AI は、そのまま続きます。
+      </p>
       {warnings.length === 0 && <ErrorNote error={save.error} />}
       {warnings.length > 0 && (
         <ConfirmDialog
@@ -131,6 +140,6 @@ export function ModeSwitch({
           onClose={() => save.forget()}
         />
       )}
-    </>
+    </div>
   );
 }

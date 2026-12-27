@@ -229,7 +229,7 @@ describe("リポジトリの一覧", () => {
   const named = (count: number) =>
     Array.from({ length: count }, (_, i) => repository({ repository: `Acme/app-${i}` }));
 
-  it("リポジトリごとに、動かし方と、気がかりの数を出す。読めていない起動先は、要確認とも無事とも書かない", async () => {
+  it("リポジトリごとに、動かし方と、気がかりの数を出す。読めていない起動用 API は、要確認とも無事とも書かない", async () => {
     const last = {
       result: "fatal",
       http_status: 401,
@@ -254,16 +254,16 @@ describe("リポジトリの一覧", () => {
     await openAt("/");
     await waitFor(async () =>
       expect(await rows()).toEqual([
-        "a動いています起動先 2 件が要確認ツールは動作中",
-        "b見るだけツール 2 つが未着",
-        "c止めていますあなたの起動先なし",
+        "a動いています起動用 API 2 件が要確認ツールは動作中",
+        "bshadow モードツール 2 つが未着",
+        "c止めていますあなたの起動用 API なし",
       ]),
     );
     cleanup();
 
-    api.on(`GET ${PORTS}`, { error: "起動先を読めません" }, 500);
+    api.on(`GET ${PORTS}`, { error: "起動用 API を読めません" }, 500);
     await openAt("/");
-    await screen.findByText("起動先を読めません");
+    await screen.findByText("起動用 API を読めません");
     await waitFor(async () => expect((await rows())[0]).toBe("a動いていますツールは動作中"));
   });
 
@@ -287,16 +287,16 @@ describe("リポジトリの一覧", () => {
     await waitFor(() => expect(router.state.location.search).toEqual({ account: "acme" }));
   });
 
-  it("起動先の入力の途中で「戻る」を押しても、開いたときのリポジトリに登録する", async () => {
+  it("起動用 API の入力の途中で「戻る」を押しても、開いたときのリポジトリに登録する", async () => {
     const api = adminApi()
       .on(`GET ${MODES}`, modesAnswer({ repositories: named(2) }))
       .on(`PUT ${PORTS}`, { ok: true });
     const router = await openAt("/");
     await userEvent.click((await list()).getByRole("link", { name: /^app-1/u }));
     await screen.findByRole("heading", { name: "Acme/app-1" });
-    await userEvent.click(screen.getByRole("button", { name: "起動先を登録" }));
-    await userEvent.type(screen.getByLabelText("起動の URL"), "https://fire.example/x");
-    await userEvent.type(screen.getByLabelText("トークン"), "test-token-1");
+    await userEvent.click(screen.getByRole("button", { name: "起動用 API を登録" }));
+    await userEvent.type(screen.getByLabelText("起動の URL（Fire URL）"), "https://fire.example/x");
+    await userEvent.type(screen.getByLabelText("トークン（Token）"), "test-token-1");
     router.history.back();
     await waitFor(() => expect(router.state.location.search).toEqual({}));
     await userEvent.click(screen.getByRole("button", { name: "登録する" }));
@@ -385,7 +385,7 @@ describe("最後の起動の印", () => {
     await openAt("/");
     const line = await screen.findByText((text) => text.endsWith(` ${words}`));
     expect(line.querySelector("svg")?.classList).toContain(`lucide-${mark}`);
-    expect(screen.queryByText("起動先 1 件が要確認") !== null).toBe(care);
+    expect(screen.queryByText("起動用 API 1 件が要確認") !== null).toBe(care);
   });
 });
 
@@ -401,7 +401,7 @@ describe("推奨するツール", () => {
     const list = await screen.findByRole("region", { name: "推奨するツール" });
     const rows = within(list).getAllByRole("listitem");
     expect(rows.map((row) => row.textContent)).toEqual([
-      expect.stringMatching(/^CI動作中（最後に届いた .+）$/u),
+      expect.stringMatching(/^CI動作中最後に届いた .+$/u),
       "Pullfrog届いていない合否のチェックが届いていません",
       "Mergify使わない設定",
     ]);
@@ -453,11 +453,11 @@ describe("リポジトリ", () => {
     });
   });
 
-  it("起動先を読めない・返らないときも、止められる。読み直しに失敗しても、切り替えた後の姿になる", async () => {
-    const api = adminApi().on(`GET ${PORTS}`, { error: "起動先を読めません" }, 500);
+  it("起動用 API を読めない・返らないときも、止められる。読み直しに失敗しても、切り替えた後の姿になる", async () => {
+    const api = adminApi().on(`GET ${PORTS}`, { error: "起動用 API を読めません" }, 500);
     api.on(`PUT ${MODES}`, { ok: true });
     await openAt("/");
-    expect(await screen.findByText("起動先を読めません")).toBeTruthy();
+    expect(await screen.findByText("起動用 API を読めません")).toBeTruthy();
     const stop = await screen.findByRole("button", { name: "止める" });
     api.on(`GET ${MODES}`, { error: "動かし方を読めません" }, 500);
     await userEvent.click(stop);
@@ -472,12 +472,12 @@ describe("リポジトリ", () => {
     expect(await screen.findByRole("button", { name: "止める" })).toBeTruthy();
   });
 
-  it("動かし方を読めないときも、起動先は見て、登録できる", async () => {
+  it("動かし方を読めないときも、起動用 API は見て、登録できる", async () => {
     adminApi().on(`GET ${MODES}`, { error: "動かし方を読めません" }, 500);
     await openAt("/");
     expect(await screen.findByText("動かし方を読めません")).toBeTruthy();
     expect(await screen.findByText("work")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "起動先を登録" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "起動用 API を登録" })).toBeTruthy();
   });
 
   it("管理する人でなければ、今の動かし方を見せるだけで、切り替えも GitHub App も出さない", async () => {
@@ -488,26 +488,26 @@ describe("リポジトリ", () => {
         modesAnswer({ admin: false, repositories: [repository({ mode: "live" })] }),
       );
     await openAt("/");
-    expect(await screen.findByText("起動先（全員で 1 件）")).toBeTruthy();
+    expect(await screen.findByText("全員で 1 件")).toBeTruthy();
     // 一覧と、詳細の見出し
     expect(screen.getAllByText("動いています")).toHaveLength(2);
     expect(screen.queryByRole("button", { name: "動かす" })).toBeNull();
     expect(screen.queryByRole("link", { name: "GitHub App" })).toBeNull();
   });
 
-  it("起動先が足りない・鍵がまだ無いことを出す。鍵が無い間は、登録のボタンを出さない", async () => {
+  it("起動用 API が足りない・鍵がまだ無いことを出す。鍵が無い間は、登録のボタンを出さない", async () => {
     adminApi().on(
       `GET ${PORTS}`,
       portsAnswer({ ready: false, registered: false, without: ["Acme/app"], ports: [] }),
     );
     await openAt("/");
     expect(await screen.findByText(/まだ鍵を置いていません/u)).toBeTruthy();
-    expect(screen.getByText(/起動先を登録していません/u)).toBeTruthy();
-    expect(screen.getByText(/あなたの起動先がありません/u)).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "起動先を登録" })).toBeNull();
+    expect(screen.getByText(/起動用 API を登録していません/u)).toBeTruthy();
+    expect(screen.getByText(/あなたの起動用 API がありません/u)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "起動用 API を登録" })).toBeNull();
   });
 
-  it("起動先ごとに、最後の起動の結果を出す。見ていないリポジトリの分も、消せるように残す", async () => {
+  it("起動用 API ごとに、最後の起動の結果を出す。見ていないリポジトリの分も、消せるように残す", async () => {
     const last = {
       result: "fatal",
       http_status: 401,
@@ -531,20 +531,20 @@ describe("リポジトリ", () => {
     expect(screen.getByText(/起動できなかった（401）/u)).toBeTruthy();
     expect(screen.getByText(/登録し直してください/u)).toBeTruthy();
     expect(screen.getByText(/結果なし/u)).toBeTruthy();
-    expect(screen.getByRole("heading", { name: "見ていないリポジトリの起動先" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "見ていないリポジトリの起動用 API" })).toBeTruthy();
   });
 });
 
-describe("起動先の登録と削除", () => {
-  it("起動先を登録する。送った後は閉じ、断られたら理由を出して開いたままにする", async () => {
+describe("起動用 API の登録と削除", () => {
+  it("起動用 API を登録する。送った後は閉じ、断られたら理由を出して開いたままにする", async () => {
     const api = adminApi().on(`PUT ${PORTS}`, { error: "許していない URL です" }, 400);
     await openAt("/");
-    await userEvent.click(await screen.findByRole("button", { name: "起動先を登録" }));
+    await userEvent.click(await screen.findByRole("button", { name: "起動用 API を登録" }));
     await userEvent.selectOptions(screen.getByLabelText("仕事"), "refine");
     await userEvent.clear(screen.getByLabelText("順（1 が先）"));
     await userEvent.type(screen.getByLabelText("順（1 が先）"), "2");
-    await userEvent.type(screen.getByLabelText("起動の URL"), "https://fire.example/x");
-    await userEvent.type(screen.getByLabelText("トークン"), "test-token-1");
+    await userEvent.type(screen.getByLabelText("起動の URL（Fire URL）"), "https://fire.example/x");
+    await userEvent.type(screen.getByLabelText("トークン（Token）"), "test-token-1");
     await userEvent.click(screen.getByRole("button", { name: "登録する" }));
     expect(await screen.findByText("許していない URL です")).toBeTruthy();
 
@@ -564,9 +564,9 @@ describe("起動先の登録と削除", () => {
   it("Claude のアカウントに、メールアドレスを入れられる。形の合わない値は、その場で伝えて送らない", async () => {
     const api = adminApi().on(`PUT ${PORTS}`, { ok: true });
     await openAt("/");
-    await userEvent.click(await screen.findByRole("button", { name: "起動先を登録" }));
-    await userEvent.type(screen.getByLabelText("起動の URL"), "https://fire.example/x");
-    await userEvent.type(screen.getByLabelText("トークン"), "test-token-1");
+    await userEvent.click(await screen.findByRole("button", { name: "起動用 API を登録" }));
+    await userEvent.type(screen.getByLabelText("起動の URL（Fire URL）"), "https://fire.example/x");
+    await userEvent.type(screen.getByLabelText("トークン（Token）"), "test-token-1");
     const label = screen.getByLabelText("Claude のアカウント（任意）");
     await userEvent.type(label, "me@example");
     // 打っている途中の、まだ正しくないメールアドレスには出さない
@@ -583,7 +583,7 @@ describe("起動先の登録と削除", () => {
     expect(api.sent.at(-1)?.body).toMatchObject({ label: "me@example.com" });
   });
 
-  it("仕事ごとに、どの起動先から使うかを出す。フォールバックは最後", async () => {
+  it("仕事ごとに、どの起動用 API から使うかを出す。フォールバックは最後", async () => {
     const ports = [
       portOf({
         kind: "",
@@ -596,18 +596,43 @@ describe("起動先の登録と削除", () => {
     ];
     adminApi().on(`GET ${PORTS}`, portsAnswer({ ports }));
     await openAt("/");
-    const order = await screen.findByRole("region", { name: "dev-a の起動先を使う順" });
+    const order = await screen.findByRole("region", { name: "dev-a の起動用 API を使う順" });
     expect([...order.querySelectorAll("dd")].map((dd) => dd.textContent)).toEqual([
-      "main（リファインメント・1 番め） → spare（フォールバック・1 番め）",
-      "main（実装・1 番め） → sub（実装・2 番め） → spare（フォールバック・1 番め）",
+      "main（リファインメント） → spare（フォールバック）",
+      "main（実装・1 番め） → sub（実装・2 番め） → spare（フォールバック）",
     ]);
     expect(screen.getByText(/最後の起動: .* 直し 起動した（200）/u)).toBeTruthy();
   });
 
-  it("起動先は、確かめてから消す", async () => {
+  it("どの仕事も使う起動用 API が 1 つに決まっていれば、使う順も何番めかも出さない", async () => {
+    const ports = [portOf({ kind: "refine", label: "main" }), portOf({ kind: "implement" })];
+    adminApi().on(`GET ${PORTS}`, portsAnswer({ ports }));
+    await openAt("/");
+    const list = await screen.findByRole("region", { name: "起動用 API" });
+    expect(within(list).getAllByRole("listitem")).toHaveLength(2);
+    expect(within(list).queryByText(/使う順|番め/u)).toBeNull();
+  });
+
+  it("使えない起動用 API の代わりにフォールバックを使うときは、1 つに決まっていても順を出す", async () => {
+    const ports = [
+      portOf({ kind: "implement", label: "old", current: false }),
+      portOf({ kind: "", label: "spare" }),
+    ];
+    adminApi().on(`GET ${PORTS}`, portsAnswer({ ports }));
+    await openAt("/");
+    const order = await screen.findByRole("region", { name: "dev-a の起動用 API を使う順" });
+    expect([...order.querySelectorAll("dd")].map((dd) => dd.textContent)).toEqual([
+      "spare（フォールバック）",
+      "spare（フォールバック）",
+    ]);
+  });
+
+  it("起動用 API は、確かめてから消す", async () => {
     const api = adminApi().on(`DELETE ${PORTS}`, { ok: true });
     await openAt("/");
-    await userEvent.click(await screen.findByRole("button", { name: /dev-a の起動先.*を消す/u }));
+    await userEvent.click(
+      await screen.findByRole("button", { name: /dev-a の起動用 API.*を消す/u }),
+    );
     expect(api.sent).toEqual([]);
     await userEvent.click(await screen.findByRole("button", { name: "消す" }));
     await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
@@ -633,7 +658,7 @@ describe("切り替えの記録と GitHub App", () => {
     api.on(`GET ${MODES}`, modesAnswer({ changes: [change] }));
     await openAt("/history");
     expect(await screen.findByText(/boss/u)).toBeTruthy();
-    expect(screen.getByText("見るだけ")).toBeTruthy();
+    expect(screen.getByText("shadow モード")).toBeTruthy();
     expect(screen.getByText("動かす")).toBeTruthy();
   });
 

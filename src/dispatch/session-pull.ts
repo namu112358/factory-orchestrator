@@ -1,6 +1,7 @@
 /**
- * POST /pull: 人と進めるセッションの PR を、オーケストレーターの App が作る。AI の回（`/done`）と作者をそろえ、番人のパス
- * （.github/CODEOWNERS）に触る PR が、どちらでも持ち主の Approve を待つようにするため（持ち主の名前の PR は、本人が Approve できない）。
+ * POST /pull: 人と進めるセッションの PR を、オーケストレーターの App が作る。AI の回（`/done`）と作者をそろえ、守りに
+ * 関わる PR（.github/CODEOWNERS のパス・区分「守りを弱める」）を、どちらでも持ち主が Approve で進められるようにするため（持ち主の
+ * 名前の PR は、本人が Approve できない）。
  */
 import { isPaused } from "../director/contract.ts";
 import { LABELS } from "../flow/core/labels.ts";
@@ -14,10 +15,11 @@ import { defaultDeps, type Deps } from "./deps.ts";
 import { openPull, type OpenPullEnv } from "./open-pull.ts";
 
 /** 任意の秘密の値なので、生成した Env の型には無い（無ければすべて断る） */
-type SessionPullEnv = Env & OpenPullEnv & { SESSION_PULL_KEY?: string };
+export type SessionKeyEnv = { SESSION_PULL_KEY?: string };
+type SessionPullEnv = Env & OpenPullEnv & SessionKeyEnv;
 
 /** `Authorization` は見ない（同じホストへの `Authorization` には、プロキシが OTLP の鍵を差し込む） */
-const PULL_KEY_HEADER = "x-factory-pull-key";
+export const PULL_KEY_HEADER = "x-factory-pull-key";
 
 const unavailable = (error: string, reason: string) =>
   Response.json({ error, reason }, { status: 503 });

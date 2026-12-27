@@ -13,6 +13,8 @@ const REPOSITORIES = ["acme/app", "acme/website", "acme/legacy"];
 /** 左上の切り替えから、もう 1 つの App でログインして足すアカウント */
 export const DEMO_SECOND = "demo-second";
 
+const DEMO_WORKER = "https://demo.example";
+
 export type Row = readonly [sql: string, ...values: (string | number | null)[]];
 
 const port = (repository: string, kind: string, tail: string, keyId: string): Row => [
@@ -89,6 +91,7 @@ const facts = (now: number): Row => [
     claim_key: true,
     otlp_key: true,
     port_key: true,
+    url: DEMO_WORKER,
     limits: {},
   }),
   now,
@@ -130,84 +133,6 @@ const snapshot = (now: number): Row => [
   now,
 ];
 
-type Merged = { issue?: number; jobs?: readonly string[]; cost?: number };
-
-/** マージした PR。jobs は、その PR に積んだ自動の回の仕事（書かなければ、人と進めた PR） */
-const merged = (pr: number, at: number, { issue, jobs = [], cost }: Merged = {}): Row[] => [
-  [
-    `INSERT INTO pull_requests (repository, pr, issue, author, opened_at, merged_at)
-     VALUES ('acme/app', ?, ?, 'demo-user', ?, ?)`,
-    pr,
-    issue ?? null,
-    at - DAY,
-    at,
-  ],
-  ...jobs.flatMap((job, i): Row[] => [
-    [
-      "INSERT INTO runs (repository, issue, run, job, claimed_at) VALUES ('acme/app', ?, ?, ?, ?)",
-      issue ?? null,
-      i + 1,
-      job,
-      at - DAY,
-    ],
-    [
-      `INSERT INTO pr_revisions (repository, pr, sha, seq, issue, run, first_seen_at)
-       VALUES ('acme/app', ?, ?, ?, ?, ?, ?)`,
-      pr,
-      `demo-${i}`,
-      i + 1,
-      issue ?? null,
-      i + 1,
-      at - DAY,
-    ],
-  ]),
-  ...(cost === undefined ? [] : spent(pr, cost, issue)),
-];
-
-/** 費用の記録。自動の回は回に、人と進めたセッションは作った PR に結ぶ */
-const spent = (pr: number, cost: number, issue?: number): Row[] => [
-  [
-    `INSERT INTO otel_events (repository, id, name, at, session_id, cost_usd, attributes,
-       attribute_keys, resource, resource_keys, received_at)
-     VALUES ('acme/app', ?1, 'claude_code.api_request', 1, ?1, ?2, '{}', '[]', '{}', '[]', 1)`,
-    `demo-${pr}`,
-    cost,
-  ],
-  issue === undefined
-    ? [
-        `INSERT INTO session_pulls (repository, session_id, pr, title, at)
-         VALUES ('acme/app', ?, ?, '見本', 1)`,
-        `demo-${pr}`,
-        pr,
-      ]
-    : [
-        "INSERT INTO sessions (repository, session_id, issue, run) VALUES ('acme/app', ?, ?, 1)",
-        `demo-${pr}`,
-        issue,
-      ],
-];
-
-const outcome = (pr: number, kind: string, source: number, at: number): Row => [
-  `INSERT INTO pull_outcomes (repository, pr, kind, source_kind, source, at, received_at)
-   VALUES ('acme/app', ?, ?, 'pull', ?, ?, ?)`,
-  pr,
-  kind,
-  source,
-  at,
-  at,
-];
-
-/** この 30 日だけを出す画面なので、時刻は今から数える */
-const results = (now: number): Row[] => [
-  ...merged(41, now - 20 * DAY, { issue: 31, jobs: ["implement"], cost: 2.41 }),
-  ...merged(42, now - 18 * DAY, { issue: 32, jobs: ["implement", "fix"], cost: 5.3 }),
-  outcome(42, "caused-fix", 44, now - 16 * DAY),
-  ...merged(43, now - 17 * DAY, { cost: 11.8 }),
-  outcome(43, "reverted", 45, now - 16 * DAY),
-  ...merged(44, now - 3 * DAY, { cost: 4.05 }),
-  ...merged(45, now - 2 * DAY),
-];
-
 export const demoRows = (key: { keyId: string; publicJwk: string }, now: number): Row[] => [
   ...REPOSITORIES.map((repository, i): Row => [
     "INSERT INTO repositories (repository, mode, settings, updated_at) VALUES (?, ?, ?, ?)",
@@ -242,7 +167,6 @@ export const demoRows = (key: { keyId: string; publicJwk: string }, now: number)
   modeChange("live", "paused", 1),
   modeChange("paused", "live", 2),
   snapshot(now),
-  ...results(now),
   [
     `INSERT INTO github_events (delivery_id, event, action, issue, label, sender, received_at, repository)
      VALUES ('demo-label', 'issues', 'labeled', 21, 'risk:low', 'pullfrog[bot]', ?, 'acme/app')`,
