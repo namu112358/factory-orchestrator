@@ -19,6 +19,7 @@ import {
   record,
 } from "../../flow/core/schema.ts";
 import { HUMAN_REASONS, type HumanReason, type IssueState } from "../../flow/core/types.ts";
+import { DeployNoticeSchema } from "./deploy-notice.ts";
 import { boldLine, cutMrkdwn, escapeSlack, inlineMrkdwn, toMrkdwn } from "./mrkdwn.ts";
 import { parseQuestionDoc } from "./questions.ts";
 import { type ActionButton, actionButtons, type DmInput } from "./slack-action.ts";
@@ -601,7 +602,12 @@ const RestNoticeSchema = record({
   until: finiteNumber,
 });
 
-const SlackNoticeSchema = v.union([DmNoticeSchema, DigestNoticeSchema, RestNoticeSchema]);
+const SlackNoticeSchema = v.union([
+  DmNoticeSchema,
+  DigestNoticeSchema,
+  RestNoticeSchema,
+  DeployNoticeSchema,
+]);
 
 /**
  * Slack の知らせのキュー（routines-metrics-slack）の中身。
@@ -609,6 +615,7 @@ const SlackNoticeSchema = v.union([DmNoticeSchema, DigestNoticeSchema, RestNotic
  *   （reason は approval。id は Approve 待ちの入りごと）。remind: 人待ちが HUMAN_REMIND_MS 続いたときの再通知
  *   （id は入りの id に `:remind` を付けたもの）。
  * digest: id は時間帯で決まる。
+ * deploy: 配った後に失敗が増えた知らせ（deploy-notice.ts）。
  */
 export type DmNotice = v.InferOutput<typeof DmNoticeSchema>;
 export type DigestNotice = v.InferOutput<typeof DigestNoticeSchema>;

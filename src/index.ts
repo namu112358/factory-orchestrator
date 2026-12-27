@@ -11,7 +11,8 @@ import { otherAccountCheck } from "./github/other-account.ts";
 import { forwardPendingSafely } from "./ingest/forward.ts";
 import { handleGithub, handleSignal } from "./ingest/ingest.ts";
 import { recordRejection, registryUnavailable, reject, rejectJson } from "./ingest/rejection.ts";
-import { recordReconcile, runReconcile } from "./reconcile/reconcile.ts";
+import { watchDeploy } from "./reconcile/deploy-watch.ts";
+import { recordReconcile, type ReconcileResult, runReconcile } from "./reconcile/reconcile.ts";
 import { queueKind } from "./repository/core/queues.ts";
 import { scopedRoute } from "./repository/core/registry.ts";
 import {
@@ -162,7 +163,23 @@ async function runHourly(
   const startedAt = Date.now();
   // 渡し直しが落ちても（受け箱を読めないなど）、突き合わせは続ける
   const forward = await forwardPendingSafely(env);
-  const result = await runReconcile(env);
+  const record = async (result: ReconcileResult): Promise<void> => {
+    try {
+      await recordReconcile(env, scheduledTime, startedAt, result, forward, rowids);
+    } catch (error) {
+      // D1 に書けなくても、突き合わせ（見直しに積む）は済んでいる。記録は落とす
+      console.error("突き合わせの記録を D1 に書けませんでした", error);
+      reportCaughtError(error, "scheduled");
+    }
+  };
+  let result: ReconcileResult;
+  try {
+    result = await runReconcile(env);
+  } catch (error) {
+    // 行を残さないと、配った後の見張りが、落ち続けていることに気付けない
+    await record({ status: "failed", detail: "例外で落ちた", apiCalls: 0, issues: null });
+    throw error;
+  }
   if (result.status !== "ok")
     console.error("突き合わせをしませんでした", result.status, result.detail);
   try {
@@ -181,13 +198,7 @@ async function runHourly(
     console.error("人待ちのまとめを出せませんでした", error);
     reportCaughtError(error, "scheduled");
   }
-  try {
-    await recordReconcile(env, scheduledTime, startedAt, result, forward, rowids);
-  } catch (error) {
-    // D1 に書けなくても、突き合わせ（見直しに積む）は済んでいる。記録は落とす
-    console.error("突き合わせの記録を D1 に書けませんでした", error);
-    reportCaughtError(error, "scheduled");
-  }
+  await record(result);
 }
 
 export default withCoverage({
@@ -207,7 +218,8 @@ export default withCoverage({
 
   /**
    * 毎時: 表ごとの rowid の最大を読み（1 日の書き込みの見積もりの目印。src/d1/d1-usage.ts）、対象のリポジトリごとに、
-   * 渡し直し・突き合わせ・人待ちのまとめを回す（runHourly）。1 つのリポジトリで落ちても、ほかのリポジトリは続ける
+   * 渡し直し・突き合わせ・人待ちのまとめを回す（runHourly）。1 つのリポジトリで落ちても、ほかのリポジトリは続ける。終わりに、配った後に
+   * 失敗が増えていないかを見る（src/reconcile/deploy-watch.ts）
    */
   async scheduled(controller, given): Promise<void> {
     const env = await withStoredApp(given, controller.scheduledTime);
@@ -222,6 +234,7 @@ export default withCoverage({
       console.error("管理画面に渡す公開鍵と様子を置けませんでした", error);
       reportCaughtError(error, "scheduled");
     });
+    const skip = otherAccountCheck(env);
     await eachWatched(
       env,
       (scoped) => runHourly(scoped, controller.scheduledTime, rowids),
@@ -229,8 +242,13 @@ export default withCoverage({
         console.error("毎時の仕事が落ちました", repository, error);
         reportCaughtError(error, "scheduled");
       },
-      otherAccountCheck(env),
+      skip,
     );
+    // この回の突き合わせの記録も比べるので、最後に見る
+    await watchDeploy(env, Date.now(), skip).catch((error: unknown) => {
+      console.error("配った後の見張りができませんでした", error);
+      reportCaughtError(error, "scheduled");
+    });
   },
 
   /**

@@ -145,7 +145,7 @@ describe("毎時の仕事", () => {
     expect(await recorded()).toEqual([{ repository: env.GITHUB_REPOSITORY, status: "skipped" }]);
   });
 
-  it("1 つのリポジトリの毎時の仕事が落ちても、記録に出して終える", async () => {
+  it("1 つのリポジトリの毎時の仕事が落ちても、失敗を残して終える", async () => {
     vi.stubGlobal("fetch", () => Promise.resolve(Response.json([])));
     const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
     const broken = {
@@ -163,5 +163,8 @@ describe("毎時の仕事", () => {
       env.GITHUB_REPOSITORY,
       expect.any(Error),
     );
+    expect(await recorded(), "落ちた回も、失敗として残す").toEqual([
+      { repository: env.GITHUB_REPOSITORY, status: "failed" },
+    ]);
   });
 });

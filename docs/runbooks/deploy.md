@@ -158,4 +158,6 @@ Worker を足すときは、3 と 4 だけを行います（[add-repository.md](
 
 ## 戻す
 
+配った後の 24 時間に失敗がはっきり増えると、Slack のまとめのチャンネルに「Worker を配った後に、失敗が増えています」と 1 度だけ出ます（[worker.md](../design/worker.md) の「配った後の見張り」）。並んだ種類の失敗を Worker のログで見て、配布のせいなら、次の手順で戻します。GitHub や Claude の障害なら、戻さずに待ちます。
+
 元に戻す PR（revert。題は `revert: <題>`）をマージし、版を出します。急ぐときは、マージの後に Run workflow で配ります。マイグレーションは戻しません（当てたものは当てたまま）。動き方だけを戻すとき（`live` → `shadow`）は、Worker の環境の `WORKER_VAR_DIRECTOR_MODE` を `shadow` に替えて、Run workflow で配り直します（[live.md](live.md) の「止め方」）。
