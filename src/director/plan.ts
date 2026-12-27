@@ -62,6 +62,7 @@ import {
   sessionRunOf,
   viewsOf,
   waitingNowOf,
+  waitingRunOf,
 } from "./plan-views.ts";
 
 export type { PlanView } from "./plan-views.ts";
@@ -623,6 +624,11 @@ export class PlanEngine {
   /** Slack の知らせの受け手が、送る前に聞く */
   waitingNow(issue: number): boolean {
     return waitingNowOf(this.sql, issue);
+  }
+
+  /** 承認を待たずに分ける前に、その案を出した回の人待ちのままかを、分割の受け手が聞く */
+  waitingRun(issue: number): number | null {
+    return waitingRunOf(this.sql, issue);
   }
 
   /** 人の PR を Issue のブランチから作る前に、`POST /pull` が聞く */

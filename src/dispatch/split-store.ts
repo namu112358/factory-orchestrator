@@ -1,4 +1,4 @@
-import type { SplitPlan } from "../flow/core/split.ts";
+import { AUTO_APPROVER, type SplitPlan } from "../flow/core/split.ts";
 import { repositoryOf } from "../repository/repository.ts";
 
 /** 作っている間の印の長さ。落ちても、これが過ぎれば流し直せる */
@@ -12,6 +12,8 @@ export type SplitRow = {
   comment_id: number | null;
   author: string | null;
   proposed_at: number;
+  /** 自動で分ける案なら、出したときから AUTO_APPROVER が入る（作り始めたかは approved_at で見る） */
+  approved_by: string | null;
   approved_at: number | null;
   finished_at: number | null;
 };
@@ -57,17 +59,18 @@ export class SplitStore {
   }
 
   async propose(
-    o: { id: string; run: number; plan: SplitPlan; parent: number | null },
+    o: { id: string; run: number; plan: SplitPlan; parent: number | null; auto: boolean },
     now: number,
   ): Promise<void> {
     await this.run(
-      `INSERT INTO issue_splits (repository, issue, plan_id, run, plan, parent, proposed_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
+      `INSERT INTO issue_splits (repository, issue, plan_id, run, plan, parent, proposed_at, approved_by)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
       o.id,
       o.run,
       JSON.stringify(o.plan),
       o.parent,
       now,
+      o.auto ? AUTO_APPROVER : null,
     );
   }
 
@@ -85,7 +88,7 @@ export class SplitStore {
   latest(): Promise<SplitRow | null> {
     return this.db
       .prepare(
-        `SELECT plan_id, run, plan, parent, comment_id, author, proposed_at, approved_at, finished_at
+        `SELECT plan_id, run, plan, parent, comment_id, author, proposed_at, approved_by, approved_at, finished_at
          FROM issue_splits WHERE repository = ? AND issue = ? ORDER BY run DESC, proposed_at DESC, rowid DESC LIMIT 1`,
       )
       .bind(this.repository, this.issue)

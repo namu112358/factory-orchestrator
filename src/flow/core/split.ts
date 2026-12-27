@@ -1,11 +1,12 @@
 /**
- * 大きい Issue を子の Issue に分ける案。リファインメントの回が `/done`（blocked）の split で渡し、人が Issue のコメントで認めたら、
- * オーケストレーターが子の Issue を作る。案はオーケストレーターが D1 に持ち、GitHub の本文からは読まない（起票者が直せる本文を、認めた案として読まないため）。
+ * 大きい Issue を子の Issue に分ける案。リファインメントの回が `/done`（blocked）の split で渡し、オーケストレーターが
+ * 子の Issue を作る。自動で進める範囲の Issue は人の承認を待たず、ほかは人が Issue のコメントで認めてから作る。案はオーケストレーターが D1 に持ち、GitHub の本文からは読まない（起票者が直せる本文を、認めた案として読まないため）。
  */
 import * as v from "valibot";
 
 import { ASSESSABLE } from "./assessment.ts";
 import { positiveInt, record } from "./schema.ts";
+import { excluded, inAutoScope } from "./triage.ts";
 
 /** 1 回の分割で作る Issue の数の上限 */
 const MAX_CHILDREN = 8;
@@ -46,16 +47,33 @@ const REST = "rest";
 
 /**
  * rest: もう Epic の子である Issue を分けるとき、元の Issue に残す仕事（孫を作らず、同じ Epic に兄弟を足す）。元の Issue は
- * 足した兄弟がすべて終わってから進める。covers: 元の受入条件を、どの子が満たすか
+ * 足した兄弟がすべて終わってから進める。covers: 元の受入条件を、どの子が満たすか。whole: 分ける前の Issue の見立て（無ければ、
+ * 人が認めるのを待つ）
  */
 const PlanSchema = v.strictObject({
   children: v.pipe(v.array(ChildSchema), v.minLength(1), v.maxLength(MAX_CHILDREN)),
   rest: v.optional(v.strictObject(work)),
   covers: v.pipe(v.array(CoverSchema), v.minLength(1), v.maxLength(30)),
+  whole: v.optional(
+    v.strictObject({ risk: v.picklist(ASSESSABLE.risk), effort: v.picklist(ASSESSABLE.effort) }),
+  ),
 });
 
 export type SplitPlan = v.InferOutput<typeof PlanSchema>;
 export type SplitChild = SplitPlan["children"][number];
+
+/** 人のログインと重ならない、自動で認めた印（issue_splits の approved_by と、頼みの login） */
+export const AUTO_APPROVER = "(auto)";
+
+/** 人の承認を待たずに分けてよいか。labels は Issue に今付いているラベルで、見立てと食い違えば重い側で決める */
+export function splitsAlone(plan: SplitPlan, labels: readonly string[]): boolean {
+  if (plan.whole === undefined || excluded(labels)) return false;
+  const { risk, effort } = plan.whole;
+  return (
+    inAutoScope([...labels, risk, effort]) &&
+    plan.children.every((c) => inAutoScope([c.risk, c.effort]))
+  );
+}
 
 /** 前の子が先に来る順。循環していれば null */
 export function splitOrder(children: readonly SplitChild[]): SplitChild[] | null {
@@ -149,8 +167,44 @@ const details = (summary: string, body: readonly string[]): string[] => [
   "",
 ];
 
-/** 認めてもらうための案のコメント */
-export function splitComment(o: { issue: number; id: string; plan: SplitPlan }): string {
+/** 案の後に書く、これからどうなるか。auto は、承認を待たずに分けるとき */
+function nextLines(id: string, rest: boolean, auto: boolean): string[] {
+  const command = ["  ```", `  /split ${id}`, "  ```", ""];
+  if (auto) {
+    return [
+      rest
+        ? "このあと、上の Issue を同じ Epic に足します。この Issue は残りの仕事に狭め、上がすべて終わってから進めます。"
+        : "このあと、この Issue は Epic（`type:epic`）になり、上の Issue がその子になります。",
+      "",
+      "危険度と手間が自動で進める範囲なので、承認を待たずに分けます。することはありません。",
+      "",
+      "- しばらく待っても分かれなければ、次の 1 行だけのコメントで分けられます（書き込みの権限がある人だけ）。",
+      "",
+      ...command,
+    ];
+  }
+  return [
+    rest
+      ? "認めると、上の Issue を同じ Epic に足します。この Issue は残りの仕事に狭め、上がすべて終わってから進めます。"
+      : "認めると、この Issue は Epic（`type:epic`）になり、上の Issue がその子になります。",
+    "",
+    "### 決めてください",
+    "",
+    "- 認めるなら、次の 1 行だけをコメントします（書き込みの権限がある人だけ）。",
+    "",
+    ...command,
+    "- 直してほしいなら、直す点をふつうの文でコメントします。案を作り直します。",
+    "",
+  ];
+}
+
+/** 案のコメント。auto は、承認を待たずに分けるとき */
+export function splitComment(o: {
+  issue: number;
+  id: string;
+  plan: SplitPlan;
+  auto?: boolean;
+}): string {
   const { children, rest, covers } = o.plan;
   const at = new Map([
     ...children.map((c, i): [string, string] => [c.key, String(i + 1)]),
@@ -166,20 +220,7 @@ export function splitComment(o: { issue: number; id: string; plan: SplitPlan }):
       return `${i + 1}. **${c.title}**（\`${c.effort}\`・\`${c.risk}\`${after}）`;
     }),
     "",
-    rest === undefined
-      ? "認めると、この Issue は Epic（`type:epic`）になり、上の Issue がその子になります。"
-      : "認めると、上の Issue を同じ Epic に足します。この Issue は残りの仕事に狭め、上がすべて終わってから進めます。",
-    "",
-    "### 決めてください",
-    "",
-    "- 認めるなら、次の 1 行だけをコメントします（書き込みの権限がある人だけ）。",
-    "",
-    "  ```",
-    `  /split ${o.id}`,
-    "  ```",
-    "",
-    "- 直してほしいなら、直す点をふつうの文でコメントします。案を作り直します。",
-    "",
+    ...nextLines(o.id, rest !== undefined, o.auto === true),
     ...details(
       "元の受入条件の割り当て",
       bullets(covers.map((c) => `${c.criterion} → ${names(c.by)}`)),
@@ -234,7 +275,7 @@ const SplitRequestSchema = record({
   login: v.pipe(v.string(), v.minLength(1), v.maxLength(39)),
 });
 
-/** 認めるコメントから、写しのキューに積む頼み。書き手の権限は受け手が確かめる */
+/** 写しのキューに積む、分ける頼み。認めるコメントからなら、書き手の権限は受け手が確かめる。自動なら login は AUTO_APPROVER */
 export type SplitRequest = v.InferOutput<typeof SplitRequestSchema>;
 
 export const isSplitRequest = (x: unknown): x is SplitRequest => v.is(SplitRequestSchema, x);

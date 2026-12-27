@@ -1,6 +1,7 @@
 import { isShadow } from "../director/contract.ts";
-import { humanHeld, labelFlags, LABELS } from "../flow/core/labels.ts";
+import { humanHeld, labelFlags, LABELS, onlyAnswer } from "../flow/core/labels.ts";
 import {
+  AUTO_APPROVER,
   childBody,
   childMarker,
   childPriority,
@@ -8,10 +9,12 @@ import {
   restBody,
   type SplitChild,
   splitOrder,
+  splitsAlone,
   type SplitPlan,
   type SplitRequest,
 } from "../flow/core/split.ts";
 import { fetchWriter } from "../github/writer.ts";
+import { directorOf } from "../repository/scope.ts";
 import { DEFAULT_RETRY_AFTER_SECONDS, writeResult } from "./core/dispatch.ts";
 import type { Deps } from "./deps.ts";
 import { CALL_TIMEOUT_MS } from "./github-call.ts";
@@ -31,7 +34,8 @@ type Work = {
 };
 
 /**
- * 分割の案を認めるコメント（`/split <案の番号>`）の受け手（積むのは受け口）。書き込みの権限を確かめ、いちばん新しい案のとおりに
+ * 分ける頼みの受け手。積むのは、認めるコメント（`/split <案の番号>`）を受けた受け口か、自動で分ける案を残したところ
+ * （split-propose.ts）。コメントなら書き込みの権限を確かめ、いちばん新しい案のとおりに
  * 子の Issue・sub-issue・依存を作る。進みを D1 に書くので、途中で失敗しても、受け直しか同じコメントの書き直しで続きから進む
  */
 export async function handleSplit(
@@ -77,7 +81,10 @@ const GAVE_UP = (id: string): string =>
   `分割の途中で失敗しました。できた分は残っています。もう一度 \`/split ${id}\` とコメントすると、続きから作ります。`;
 
 const STALE =
-  "その案では分けられません（新しい案があるか、この Issue がもう答え待ちでないか、親の Issue が変わりました）。このコメントでは何も作っていません。";
+  "その案では分けられません（新しい案があるか、この Issue がもう答え待ちでないか、親の Issue が変わりました）。今回は何も作っていません。";
+
+const CHANGED = (id: string): string =>
+  `ラベルが変わったので、承認を待たずに分けるのをやめました。まだ何も作っていません。この案で分けるなら、\`/split ${id}\` とコメントしてください。`;
 
 async function approve(
   request: SplitRequest,
@@ -92,15 +99,59 @@ async function approve(
   if (refused !== null) return refused;
   const github = await SplitClient.open(env, d, attempts);
   const issue = await github.issue(request.issue);
-  if (!approvable(request, row, issue) || (await moved(github, request.issue, row))) {
-    await github.comment(request.issue, notice(STALE));
-    return "stale";
-  }
   const parsed = parseSplitPlan(JSON.parse(row.plan));
   if (!parsed.ok) throw new SplitStopped("残した案を読めません", { kind: "fatal" });
-  const work = { issue: request.issue, row, plan: parsed.plan, labels: issue.labels };
+  const { plan } = parsed;
+  const unfit = await unfitReason({ request, row, issue, plan, github }, env, d.now());
+  if (unfit !== null) return unfit;
+  const work = { issue: request.issue, row, plan, labels: issue.labels };
   await buildAlone({ ...work, github, store, d }, issue.body ?? "", request.login);
   return "split";
+}
+
+/** 自動で分けるときに、答え待ちになるのを待つ長さ。過ぎたら、人が答えて次の回に移ったと見て何もしない */
+const WAIT_MS = 5 * 60_000;
+
+type Seen = { state: string | null; labels: string[] };
+type Look = {
+  request: SplitRequest;
+  row: SplitRow;
+  issue: Seen;
+  plan: SplitPlan;
+  github: SplitClient;
+};
+
+/** 今の Issue では作らない理由。無ければ null。人がすることの残るときは、Issue に知らせる */
+async function unfitReason(o: Look, env: Env, now: number): Promise<string | null> {
+  const { request, row, issue, github } = o;
+  const early =
+    request.login === AUTO_APPROVER && row.approved_at === null
+      ? await autoUnfit(o, env, now)
+      : null;
+  if (early !== null) return early;
+  if (approvable(request, row, issue) && !(await moved(github, request.issue, row))) return null;
+  await github.comment(request.issue, notice(STALE));
+  return "stale";
+}
+
+/**
+ * 案を出してから作るまでに、人が答えた・止めた・見立てを変えたなら、承認なしでは作らない。答え待ちになる前に作ると、
+ * 作り終えた Issue に後から答え待ちのラベルが付いて止まるので、なるまで待つ
+ */
+async function autoUnfit(
+  { request, row, issue, plan, github }: Look,
+  env: Env,
+  now: number,
+): Promise<string | null> {
+  if (issue.state !== "open") return "closed";
+  const held = humanHeld(labelFlags(issue.labels));
+  if (!held || (await directorOf(env).waitingRun(request.issue)) !== row.run) {
+    if (now - row.proposed_at > WAIT_MS) return "not-waiting";
+    throw new SplitStopped("案を出した回の答え待ちになっていません", retry);
+  }
+  if (onlyAnswer(labelFlags(issue.labels)) && splitsAlone(plan, issue.labels)) return null;
+  await github.comment(request.issue, notice(CHANGED(row.plan_id)));
+  return "changed";
 }
 
 /** Issue を読まずに分かる、作らない理由。無ければ null */
@@ -111,6 +162,9 @@ async function refusal(
   d: Deps,
 ): Promise<string | null> {
   if (row.plan_id === request.plan && row.finished_at !== null) return "finished";
+  // 自動の印は、オーケストレーターが案を出したときにだけ付ける
+  if (request.login === AUTO_APPROVER)
+    return row.approved_by === AUTO_APPROVER && row.plan_id === request.plan ? null : "not-auto";
   const writer = await fetchWriter(env, request.login, d.fetch as typeof fetch, CALL_TIMEOUT_MS);
   if (writer === null) throw new SplitStopped("書き手の権限を聞けませんでした", retry);
   return writer ? null : "no-permission";
@@ -121,11 +175,7 @@ const moved = async (github: SplitClient, issue: number, row: SplitRow): Promise
   row.approved_at === null && (await github.parent(issue)) !== row.parent;
 
 /** コメントを書き終えたいちばん新しい案で、開いた Issue がまだ答えを待っているか（作り始めた後の続きなら、ラベルは問わない） */
-function approvable(
-  request: SplitRequest,
-  row: SplitRow,
-  issue: { state: string | null; labels: string[] },
-): boolean {
+function approvable(request: SplitRequest, row: SplitRow, issue: Seen): boolean {
   if (row.plan_id !== request.plan || row.comment_id === null || issue.state !== "open")
     return false;
   return row.approved_at !== null || humanHeld(labelFlags(issue.labels));

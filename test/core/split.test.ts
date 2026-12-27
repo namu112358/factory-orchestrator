@@ -10,6 +10,7 @@ import {
   restBody,
   splitComment,
   splitOrder,
+  splitsAlone,
 } from "../../src/flow/core/split.ts";
 import { splitRequestOf } from "../../src/github/core/split-approval.ts";
 
@@ -40,6 +41,19 @@ const parsedPlan = (input: unknown) => {
   assert.ok(parsed.ok);
   return parsed.plan;
 };
+
+describe("splitsAlone", () => {
+  const whole = { risk: "risk:moderate", effort: "effort:medium" };
+
+  it("分ける前の Issue と子の見立てが、どれも自動で進める範囲のときだけ", () => {
+    assert.equal(splitsAlone(parsedPlan(plan({ whole })), ["priority:p2"]), true);
+    assert.equal(splitsAlone(parsedPlan(plan()), []), false);
+    assert.equal(splitsAlone(parsedPlan(plan({ whole })), ["effort:high"]), false);
+    assert.equal(splitsAlone(parsedPlan(plan({ whole })), ["type:spike"]), false);
+    const heavy = { ...whole, effort: "effort:high" };
+    assert.equal(splitsAlone(parsedPlan(plan({ whole: heavy })), []), false);
+  });
+});
 
 describe("parseSplitPlan", () => {
   it("形の合う案を受け、前の子が先に来る順に並べる", () => {
