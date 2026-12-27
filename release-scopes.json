@@ -77,7 +77,7 @@
       "heading": "GitHub の読み書き",
       "emoji": "🐙",
       "description": "GitHub の今の姿を読む・GitHub へ書く",
-      "paths": ["src/github/**"]
+      "paths": ["src/github/**", "scripts/merge-protections.ts"]
     },
     {
       "scope": "repository",
