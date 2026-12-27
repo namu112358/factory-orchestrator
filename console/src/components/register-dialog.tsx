@@ -153,11 +153,11 @@ function LabelField() {
       />
       <p id="label-wrong" role="alert" className="text-sm text-destructive empty:hidden">
         {wrong &&
-          "使えるのは英数字と - _ だけで、メールアドレスは入りません。main のような短い名前にするか、空のままにしてください。"}
+          "メールアドレスは入りません。英数字で始まり、英数字と - _ だけの短い名前（例: main）にするか、空のままにしてください。"}
       </p>
       <FieldDescription id="label-help">
-        自分で決める短い名前です。Claude のアカウントが 1 つなら、空のままで構いません。2
-        つ以上なら、同じアカウントの起動先に同じ名前を付けます。
+        自分で決める短い名前です。Claude のアカウントが 1 つで、起動先が 3
+        つまでなら、空のままで構いません。それより多いときは、同じアカウントの起動先に同じ名前を付けます。
       </FieldDescription>
     </Field>
   );
