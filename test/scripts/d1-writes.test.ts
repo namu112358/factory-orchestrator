@@ -331,4 +331,18 @@ describe("行数を取る手順", () => {
     for (const s of statements)
       assert.match(s, /^\s*SELECT '\w+' AS name, COUNT\(\*\) AS n FROM \w+\s*$/u);
   });
+
+  // 抜けていると、版を配る途中の見積もりで初めて落ちる（0.21.0 の 0050）。0045 までは本番に当て終わっている
+  it("0046 から後のマイグレーションの見積もりに要る表を、どれも数える", () => {
+    const sql = read(new URL("../../queries/table-row-counts.sql", import.meta.url));
+    const counted = new Map([...sql.matchAll(/ FROM (\w+);/gu)].map((m) => [m[1] ?? "", 1]));
+    const files = readdirSync(MIGRATIONS).filter((f) => f.endsWith(".sql"));
+    const targets = files.filter((f) => f >= "0046");
+    assert.ok(targets.length > 0);
+    for (const f of targets) {
+      const prior = priorMigrations(files, f).map((p) => read(new URL(p, MIGRATIONS)));
+      const e = estimate(read(new URL(f, MIGRATIONS)), prior, counted);
+      assert.deepEqual(e.ok ? [] : e.missing, [], f);
+    }
+  });
 });
