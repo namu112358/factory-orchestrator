@@ -1,4 +1,11 @@
-import { type LabelWriteChange, labelWriteOf, parseLabelWriteChange } from "./core/label-write.ts";
+import {
+  type LabelModelChange,
+  labelModelOf,
+  type LabelWriteChange,
+  labelWriteOf,
+  parseLabelModelChange,
+  parseLabelWriteChange,
+} from "./core/label-write.ts";
 import { isAdmin } from "./core/ports-input.ts";
 import { type ApiAnswer, type PortsEnv, refuse } from "./ports-api.ts";
 import { NO_TRACE, pullfrogTraces } from "./pullfrog.ts";
@@ -8,8 +15,8 @@ import { RECORDED } from "./tools.ts";
 import { visible } from "./view.ts";
 
 /**
- * Claude API が選んだ見立てのラベルを GitHub に付けるか（台帳の settings の ISSUE_LABEL_WRITE）を、リポジトリごとに切り替える
- * （docs/design/console.md の「ラベルを付けるかを切り替える」）。見るのは、そのリポジトリを GitHub で見られる人、
+ * Claude API が選んだ見立てのラベルを GitHub に付けるか（台帳の settings の ISSUE_LABEL_WRITE）と、選ぶモデル（ISSUE_LABEL_MODEL）を、リポジトリごとに切り替える
+ * （docs/design/console.md の「ラベルを付けるかを切り替える」「ラベル付けのモデル」）。見るのは、そのリポジトリを GitHub で見られる人、
  * 切り替えるのは、管理する人（CONSOLE_ADMINS）だけ
  */
 type Row = {
@@ -50,18 +57,36 @@ export const listLabelWrites = (env: PortsEnv, who: Session, account: string): P
         repositories: rows.map(({ settings, recorded, ...shown }) => ({
           ...shown,
           write: labelWriteOf(settings).write,
+          model: labelModelOf(settings),
           pullfrog: traces.get(recorded) ?? NO_TRACE,
         })),
       },
     };
   });
 
-async function store(
+type Asked = { repository: string; now: number };
+
+/** 台帳の行を引き、設定を書き換えられる形かを確かめてから、書く */
+async function onRow(
   env: PortsEnv,
   who: Session,
-  given: { row: Row; from: boolean | null; write: boolean; now: number },
+  account: string,
+  { repository, write }: { repository: string; write: (row: Row) => Promise<ApiAnswer> },
 ): Promise<ApiAnswer> {
-  const { row, from, write, now } = given;
+  const rows = await rowsOf(env, who, account);
+  const row = rows.find((r) => r.repository.toLowerCase() === repository.toLowerCase());
+  if (row === undefined) return refuse(400, "本体の Worker が見ていないリポジトリです");
+  return labelWriteOf(row.settings).malformed ? MALFORMED : write(row);
+}
+
+async function storeWrite(
+  env: PortsEnv,
+  who: Session,
+  row: Row,
+  { write, now }: LabelWriteChange & Asked,
+): Promise<ApiAnswer> {
+  const from = labelWriteOf(row.settings).write;
+  if (from === write) return { status: 200, body: { changed: false, write } };
   const note = env.DB.prepare(
     `INSERT INTO label_write_changes (repository, from_write, to_write, changed_by, changed_at)
      SELECT ?1, ?2, ?3, ?4, ?5 WHERE changes() > 0`,
@@ -77,32 +102,45 @@ async function store(
   return refused ?? { status: 200, body: { changed: true, write } };
 }
 
-async function change(
+async function storeModel(
   env: PortsEnv,
   who: Session,
-  account: string,
-  given: { change: LabelWriteChange; now: number },
+  row: Row,
+  { model, now }: LabelModelChange & Asked,
 ): Promise<ApiAnswer> {
-  const { repository, write } = given.change;
-  const rows = await rowsOf(env, who, account);
-  const row = rows.find((r) => r.repository.toLowerCase() === repository.toLowerCase());
-  if (row === undefined) return refuse(400, "本体の Worker が見ていないリポジトリです");
-  const before = labelWriteOf(row.settings);
-  if (before.malformed) return MALFORMED;
-  if (before.write === write) return { status: 200, body: { changed: false, write } };
-  return store(env, who, { row, from: before.write, write, now: given.now });
+  const from = labelModelOf(row.settings);
+  if (from === model) return { status: 200, body: { changed: false, model } };
+  const note = env.DB.prepare(
+    `INSERT INTO label_model_changes (repository, from_model, to_model, changed_by, changed_at)
+     SELECT ?1, ?2, ?3, ?4, ?5 WHERE changes() > 0`,
+  ).bind(row.repository, from, model, who.login.toLowerCase(), now);
+  const refused = await writeSetting(
+    env,
+    { row, name: "ISSUE_LABEL_MODEL", value: model, now },
+    note,
+  );
+  return refused ?? { status: 200, body: { changed: true, model } };
 }
 
-export async function changeLabelWrite(
+export async function changeLabelSetting(
   env: PortsEnv,
   who: Session,
   account: string,
   given: { body: unknown; now: number },
 ): Promise<ApiAnswer> {
   if (!isAdmin(env.CONSOLE_ADMINS, who.login)) {
-    return refuse(403, "ラベルを付けるかを切り替えられるのは、管理する人だけです");
+    return refuse(403, "ラベル付けの設定を変えられるのは、管理する人だけです");
   }
-  const asked = parseLabelWriteChange(given.body);
-  if (asked === null) return refuse(400, "切り替えの中身の形が合いません");
-  return await whenReady(() => change(env, who, account, { change: asked, now: given.now }));
+  const { now } = given;
+  const toWrite = parseLabelWriteChange(given.body);
+  const toModel = parseLabelModelChange(given.body);
+  if (toWrite !== null && toModel === null) {
+    const write = (row: Row) => storeWrite(env, who, row, { ...toWrite, now });
+    return await whenReady(() => onRow(env, who, account, { ...toWrite, write }));
+  }
+  if (toModel !== null && toWrite === null) {
+    const write = (row: Row) => storeModel(env, who, row, { ...toModel, now });
+    return await whenReady(() => onRow(env, who, account, { ...toModel, write }));
+  }
+  return refuse(400, "切り替えの中身の形が合いません");
 }
