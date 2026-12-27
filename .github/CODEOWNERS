@@ -1,15 +1,25 @@
 # 番人（PR を止めるかを決める仕組みそのもの）のパス。AI が作った PR がここに当たると、区分に関わらず、Mergify は持ち主の Approve を
 # 待つ（.mergify.yml。パスの正規表現との一致は test/core/harden.test.ts が確かめる）。持ち主の PR は、持ち主の `@mergifyio queue` を
-# 待つ（作者は自分の PR を Approve できない）。区分のチェックは PR 側の版で動くので、ここを外すと、守りを弱める PR が自分で待ちを外せる。
+# 待つ（作者は自分の PR を Approve できない）。承認の要否のチェックは、配った本体の Worker が書くので、
+# PR の中身では変わらないが、判定そのものを変える PR は、マージされて配られると、後の PR の待ちを外せる。
 # ほかの守りのファイル（検査の設定・フック・AI への手順書など）は、守りを弱めるかが中身で決まるので、区分（docs/jobs/classify.md）に任せる
 
 # マージの条件と、チェックを書けるワークフロー
 /.mergify.yml @namu112358
 /.github/ @namu112358
 
-# 区分の決め方・差分より軽い区分を断るレビューの基準・区分の読み手（release-review.ts は check-change-class.ts が読み込む）
+# 区分の決め方・差分より軽い区分を断るレビューの基準・区分の読み手・版を配る前に人が見る一覧
 /.pullfrog/review.md @namu112358
 /docs/jobs/classify.md @namu112358
-/scripts/check-change-class.ts @namu112358
 /scripts/release-review.ts @namu112358
 /src/flow/core/change-class.ts @namu112358
+
+# 承認の要否を判定してチェックを書く所と、Merge Mode を読む・替える所。設定を引く共通の部品（src/repository/scope.ts など）は、
+# 関わらない変更が多いので、区分に任せる
+/src/github/core/approval-check.ts @namu112358
+/src/dispatch/approval-check.ts @namu112358
+/src/dispatch/core/approval.ts @namu112358
+/src/reconcile/approval-recheck.ts @namu112358
+/src/repository/repository.ts @namu112358
+/src/console/merge-mode-api.ts @namu112358
+/src/console/core/merge-mode.ts @namu112358
