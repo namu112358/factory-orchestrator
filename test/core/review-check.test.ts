@@ -142,15 +142,19 @@ describe("レビュー役を使わない", () => {
     assert.equal(seen([CI, TITLE, gate], T0 + MIN).phase, "approve-wait");
   });
 
-  it("レビュー役がいても、まとめの check がまだ無ければ、合否が先に通っても通さない", () => {
+  it("分けた CI のジョブが付いて、まとめの check がまだ無ければ、ほかの門が先に通っても通さない", () => {
     const gate = checkRun("Socket Security: Pull Request Alerts", "socket-security");
-    const split = checkRun("check-worker-1", "github-actions", null);
-    const early = [TITLE, gate, PULLFROG, split];
-    assert.equal(readChecks({ check_runs: early }).ci.state, "none");
-    assert.equal(seen(early, T0 + MIN, DEFAULT_NAMING).phase, "review-wait");
-    assert.equal(seen([...early, CI], T0 + MIN, DEFAULT_NAMING).phase, "approve-wait");
-    // 題の検査は、欠けても待たない
-    assert.equal(seen([CI, PULLFROG], T0 + MIN, DEFAULT_NAMING).phase, "approve-wait");
+    const others = [TITLE, gate, PULLFROG];
+    for (const conclusion of [null, "success", "failure"]) {
+      const early = [...others, checkRun("check-worker-1", "github-actions", conclusion)];
+      assert.equal(readChecks({ check_runs: early }).ci.state, "pending");
+      assert.equal(seen(early, T0 + MIN, DEFAULT_NAMING).phase, "review-wait");
+      assert.equal(seen([...early, CI], T0 + MIN, DEFAULT_NAMING).phase, "approve-wait");
+    }
+    // 分けたジョブの無い PR と、同じ形の名前のほかの App のチェックでは、今までどおり待たない
+    for (const runs of [others, [...others, checkRun("check-worker-1", "other-app", null)]]) {
+      assert.equal(readChecks({ check_runs: runs }).ci.state, "success");
+    }
   });
 
   it("CI が期限まで動かなければ、レビューを起こし直さず人の番にする", () => {

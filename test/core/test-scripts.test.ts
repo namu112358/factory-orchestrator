@@ -123,9 +123,9 @@ describe("CI は、検査をジョブに分け、1 つずつ最後まで流す",
     }
   });
 
-  it("check は、いつも流れ、全部が success のときだけ通る", () => {
+  it("check は、分けたジョブが落ちても流れ、全部が success のときだけ通る", () => {
     const check = jobOf("check");
-    assert.match(check, /\n {4}if: always\(\)\n/u);
+    assert.match(check, /\n {4}if: \$\{\{ !cancelled\(\) \}\}\n/u);
     const script = check.slice(check.indexOf("run: |\n") + "run: |\n".length);
     const passes = (...results: string[]): boolean => {
       const needs = Object.fromEntries(results.map((result, i) => [`check-${i}`, { result }]));

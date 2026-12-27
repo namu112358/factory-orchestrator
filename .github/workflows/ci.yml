@@ -47,7 +47,8 @@ jobs:
           token: ${{ secrets.TRUNK_API_TOKEN }}
 
   # 検査は、待ち時間を縮めるために 3 つのジョブに分けて並べ、結果を check にまとめる。用意（checkout と install）が重なるので、
-  # いちばん長いジョブが短くなるときだけ分ける。ジョブの id は check- で始める（CI の時間の集計 queries/pull-stages.sql が名前で拾う）。
+  # いちばん長いジョブが短くなるときだけ分ける。ジョブの id は check- で始める（CI の時間の集計 queries/pull-stages.sql と、check がまだ無い間を
+  # 途中と読むオーケストレーター src/github/core/observe.ts が、名前で拾う）。
   # 飛ばすのは出力が 'false' のときだけ（空は答えが無いので流す）。!cancelled() が無いと、dynamic-ci が飛んだ（main への push）・
   # 落ちたときに、GitHub がこのジョブも飛ばす
   check-static:
@@ -225,12 +226,13 @@ jobs:
           retention-days: 1
 
   # 門（.mergify.yml・オーケストレーター）が見る名前。上のジョブが全部 success のときだけ通す（失敗・取り消し・飛ばしは落とす）。
-  # always() にするのは、飛ばされた（skipped）ジョブを GitHub が通ったものとして扱うため。
+  # 既定の「needs がすべて success」のままだと、分けたジョブが落ちたときに check が飛ばされ（skipped）、落ちたと読まれない。
+  # always() にしないのは、人が実行を取り消したときに失敗で終わり、直すものが無いのに AI の直しの回が起動するため
   # 注釈に題を付けないのは、落ちた検査を元のジョブの注釈と二重に数えないため（src/reconcile/core/finding.ts）
   check:
     name: check
     needs: [check-static, check-node, check-worker]
-    if: always()
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
