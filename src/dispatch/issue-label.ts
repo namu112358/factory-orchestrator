@@ -19,7 +19,7 @@ import {
 } from "./core/issue-label.ts";
 import { defaultDeps, type Deps } from "./deps.ts";
 import { githubCall, writeClient, writeTokenFor } from "./github-call.ts";
-import { noteLabelRun, readLabelRun, takeCall } from "./issue-label-store.ts";
+import { noteCall, noteLabelRun, readLabelRun } from "./issue-label-store.ts";
 import {
   accountOf,
   askLabels,
@@ -95,10 +95,7 @@ async function choose(run: Run, keys: ClaudeKey[], issue: OpenIssue): Promise<St
   const { env, d, settings } = run;
   // 読めなかった回を、呼んだ回数に数えない
   const guide = await labelGuideOf(env);
-  if (!(await takeCall(env, { issue: run.issue, now: d.now() }, settings))) {
-    console.warn("Issue のラベル付けの、24 時間の上限に達しました", run.issue);
-    return { stop: await finish(run, "over-limit") };
-  }
+  await noteCall(env, { issue: run.issue, now: d.now() }, settings.model);
   let answer: { reply: LabelReply; keyTail: string };
   try {
     answer = await withClaudeKeys({ env, now: d.now() }, keys, (apiKey) =>
