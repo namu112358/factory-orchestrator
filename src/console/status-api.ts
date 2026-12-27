@@ -65,7 +65,7 @@ async function statusOf(env: PortsEnv, { snapshot: text, recorded, ...row }: Row
     const { title, since } = issue;
     const retry_at = gateRetryOf(issue, setting)?.nextAt ?? null;
     const slot = slotOf(issue, setting);
-    // bot は持ち主と読まない。本体は作った人を持ち主にするが、控えには作った人が無い
+    // bot は持ち主と読まない。本体は作った人を持ち主にするが、担当者がいる Issue の控えには作った人が無い
     const owner = login(issue.people[0]);
     const at = { issue: issue.issue, title, since, retry_at, slot, owner };
     return [{ ...at, ...standingOf(issue, setting) }];
