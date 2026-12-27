@@ -1,4 +1,10 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import {
+  type Mutation,
+  type QueryClient,
+  useMutation,
+  useMutationState,
+  useQueryClient,
+} from "@tanstack/react-query";
 
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { ErrorNote } from "@/components/error-note";
@@ -6,6 +12,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 
 import {
   ApiError,
+  isUnreachable,
   labelWritesQuery,
   type Mode,
   type Modes,
@@ -27,27 +34,65 @@ const withMode = (modes: Modes, repository: string, mode: Mode): Modes => ({
   repositories: modes.repositories.map((r) => (r.repository === repository ? { ...r, mode } : r)),
 });
 
+const saveKey = (account: string, repository: string) => ["mode", account, repository];
+
+type Asked = { mode: Mode; confirmed: boolean };
+
+/** 最後に頼んだ切り替え。返事を待つ間に別のリポジトリの詳細に移っても、断られたことを残す */
+function useLastSave(account: string, { repository, mode }: Repository) {
+  const filters = { mutationKey: saveKey(account, repository), exact: true };
+  const select = ({ state: { status, error, variables } }: Mutation) => ({
+    // 届いていて返事だけが失われたときは、読み直した動かし方が、頼んだものと同じになる
+    error: (variables as Asked | undefined)?.mode === mode ? null : error,
+    isPending: status === "pending",
+  });
+  return useMutationState({ filters, select }).at(-1) ?? { error: null, isPending: false };
+}
+
+/** 断られた・確かめの答えを待っている・届いたか分からない切り替えがあるか */
+export const useUnsaved = (account: string, repository: Repository): boolean =>
+  useLastSave(account, repository).error !== null;
+
+/** 待たない。読み直しが遅い間も、次の切り替え（止める）を押せるようにする */
+function reread(queryClient: QueryClient, account: string, error: Error | null): void {
+  void queryClient.invalidateQueries({ queryKey: modesQuery(account).queryKey });
+  // ほかの画面も動かし方を出す。読み直すだけでは、読み終わるまで切り替える前の姿が残るので、控えごと捨てる
+  for (const { queryKey } of [statusQuery(account), labelWritesQuery(account)]) {
+    // 届かなかったときに捨てると、読み直しも届かず、読めていた中身まで消える
+    void (isUnreachable(error)
+      ? queryClient.invalidateQueries({ queryKey })
+      : queryClient.resetQueries({ queryKey }));
+  }
+}
+
+function useSaveMode(account: string, row: Repository) {
+  const { repository } = row;
+  const queryClient = useQueryClient();
+  const last = useLastSave(account, row);
+  const mutationKey = saveKey(account, repository);
+  const { mutate } = useMutation({
+    mutationKey,
+    // 既定（5 分）では、ほかのリポジトリを見ている間に、断られたことが黙って消える
+    gcTime: Infinity,
+    mutationFn: (asked: Asked) => saveMode(account, { repository, ...asked }),
+    onSuccess: (_, { mode }) =>
+      queryClient.setQueryData(modesQuery(account).queryKey, (before) =>
+        before === undefined ? before : withMode(before, repository, mode),
+      ),
+    onSettled: (_, error) => reread(queryClient, account, error),
+  });
+  const forget = () => {
+    const cache = queryClient.getMutationCache();
+    for (const mutation of cache.findAll({ mutationKey, exact: true })) cache.remove(mutation);
+  };
+  return { mutate, forget, ...last };
+}
+
 export function ModeSwitch({
   account,
   repository,
 }: Readonly<{ account: string; repository: Repository }>) {
-  const queryClient = useQueryClient();
-  const save = useMutation({
-    mutationFn: (asked: { mode: Mode; confirmed: boolean }) =>
-      saveMode(account, { repository: repository.repository, ...asked }),
-    onSuccess: (_, { mode }) =>
-      queryClient.setQueryData(modesQuery(account).queryKey, (before) =>
-        before === undefined ? before : withMode(before, repository.repository, mode),
-      ),
-    // 待たない。読み直しが遅い間も、次の切り替え（止める）を押せるようにする
-    onSettled: () => {
-      void queryClient.invalidateQueries({ queryKey: modesQuery(account).queryKey });
-      // ほかの画面も動かし方を出す。読み直すだけでは、読み終わるまで切り替える前の姿が残るので、控えごと捨てる
-      for (const { queryKey } of [statusQuery(account), labelWritesQuery(account)]) {
-        void queryClient.resetQueries({ queryKey });
-      }
-    },
-  });
+  const save = useSaveMode(account, repository);
   const warnings = warningsOf(save.error);
   return (
     <>
@@ -83,7 +128,7 @@ export function ModeSwitch({
           action="このまま動かす"
           pending={save.isPending}
           onConfirm={() => save.mutate({ mode: "live", confirmed: true })}
-          onClose={() => save.reset()}
+          onClose={() => save.forget()}
         />
       )}
     </>
