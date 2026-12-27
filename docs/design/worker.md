@@ -140,12 +140,12 @@ PR が持ち主の Approve を待つか（[classify.md](../jobs/classify.md)）�
 - 開いている PR は、毎時の突き合わせで判定し直します（`src/reconcile/approval-recheck.ts`）。型を替えたときは、PR に何も起きなくても答えが変わるためです。同じ答えがもう付いていれば書きません。
 - App に Checks の Read and write が要ります。無ければチェックは付きません。条件を替えた後は、付かない PR は持ち主を待ちます。
 
-### マージの決まりのチェック（Merge Protection）
+### マージの決まりのチェック（Trunk Merge Protection）
 
-`.mergify.yml` の `merge_protections` を満たすか（[merge-protections.md](merge-protections.md)）を、本体の Worker が判定し、App の名前のチェック `Merge Protection` に書きます（`src/dispatch/merge-protections.ts`）。Trunk を使うリポジトリのための機能で、リポジトリの設定 `MERGE_PROTECTION` を `true` にしたときだけ動きます。Mergify を使うリポジトリは Mergify に任せ、移す前に答えを比べたいときだけ入れます（マージの条件は、必須チェックを人が替えるまで変わりません）。Merge Mode が決めるのは「人の承認が要るか」だけで、このチェックは、それも条件の 1 つとして読みます。
+`.mergify.yml` の `merge_protections` を満たすか（[merge-protections.md](merge-protections.md)）を、本体の Worker が判定し、App の名前のチェック `Trunk Merge Protection` に書きます（`src/dispatch/merge-protections.ts`）。Trunk を使うリポジトリのための機能で、リポジトリの設定 `TRUNK_MERGE_PROTECTION` を `true` にしたときだけ動きます。Mergify を使うリポジトリは Mergify に任せ、移す前に答えを比べたいときだけ入れます（マージの条件は、必須チェックを人が替えるまで変わりません）。Merge Mode が決めるのは「人の承認が要るか」だけで、このチェックは、それも条件の 1 つとして読みます。
 
 - 判定し直すのは、PR・レビュー・チェックの組の終わりの出来事と、毎時の突き合わせです。main の設定が替わったときと commit status が付いたときは、次の毎時まで古い答えが残ります。同じ答えは書きません。
-- 1 件の判定で GitHub を 12 回から 25 回ほど読みます。Workers の無料の枠は外への呼び出しが 1 回の起動で 50 回までなので、キューの 1 回の受け取りで判定するのは 1 つの commit だけにし、ほかは 10 秒ずつ空けて積み直します。
+- 1 件の判定で GitHub を 12 回から 25 回ほど読みます。Workers の無料の枠は外への呼び出しが 1 回の起動で 50 回までなので、キューの 1 回の受け取りで判定するのは、リポジトリごとに 1 つの commit だけにし、ほかは 10 秒ずつ空けて積み直します。
 - App の権限は承認の要否のチェックと同じです。非公開のリポジトリでは commit status とワークフローの実行を読めないので、「判定できない」になります。
 
 ## だれの操作か（Issue #70）

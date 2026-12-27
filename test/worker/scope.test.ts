@@ -118,9 +118,9 @@ describe("Merge Mode（行の値と Worker の値）", () => {
     expect(await modesOf(autonomous)).toEqual(["hitl", "hitl", "hitl", "hitl"]);
   });
 
-  it("Merge Protection も、リポジトリの載っていない依頼では行の値にする", async () => {
-    await insert("owner/one", "live", JSON.stringify({ MERGE_PROTECTION: "true" }));
-    expect(await withOwnSettings(own)).toMatchObject({ MERGE_PROTECTION: "true" });
+  it("Trunk Merge Protection も、リポジトリの載っていない依頼では行の値にする", async () => {
+    await insert("owner/one", "live", JSON.stringify({ TRUNK_MERGE_PROTECTION: "true" }));
+    expect(await withOwnSettings(own)).toMatchObject({ TRUNK_MERGE_PROTECTION: "true" });
   });
 
   it("台帳を読めない間は、Worker の値が自律型でも慎重型にする", async () => {

@@ -352,7 +352,7 @@ export const ENV_NAMES: readonly EnvName[] = [
   },
   { name: "MERGE_MODE", kind: "var", need: "optional", use: "hitl か hotl", perRepository: true },
   {
-    name: "MERGE_PROTECTION",
+    name: "TRUNK_MERGE_PROTECTION",
     kind: "var",
     need: "optional",
     use: "Trunk を使うリポジトリで、.mergify.yml の決まりを判定してチェックを書くか",

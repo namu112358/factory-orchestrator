@@ -5,7 +5,7 @@
  *   GH_TOKEN=… GITHUB_REPOSITORY=<owner>/<repo> node --experimental-strip-types scripts/merge-protections.ts --pr <番号> [--publish]
  *   … --sha <commit>   その commit を頭に持つ、開いている PR
  *   … --all            開いている PR の全部
- *   --publish          commit status「Merge Protection」を付ける（無ければ表示だけ）。中身は、実行のログに出る
+ *   --publish          commit status「Trunk Merge Protection」を付ける（無ければ表示だけ）。中身は、実行のログに出る
  */
 import { resolve } from "node:path";
 

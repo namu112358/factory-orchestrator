@@ -99,15 +99,18 @@ describe("merge-protections", () => {
   it("自分が前に付けた答えと、長すぎる説明に左右されない", async () => {
     const own = CONFIG.replace("name: 例", `name: ${"長".repeat(200)}`).replace(
       "approved-reviews-by=owner",
-      "check-success=Merge Protection",
+      "check-success=Trunk Merge Protection",
     );
-    const { call, written } = github({ configs: { main: own }, statuses: ["Merge Protection"] });
+    const { call, written } = github({
+      configs: { main: own },
+      statuses: ["Trunk Merge Protection"],
+    });
     assert.notEqual((await checkPull(call, 1, true)).outcome, "met");
     assert.equal(written[0]?.description.length, 140);
   });
 
   it("今の答えと同じなら、書き足さない", async () => {
-    const { call, written } = github({ approved: [1], statuses: ["Merge Protection"] });
+    const { call, written } = github({ approved: [1], statuses: ["Trunk Merge Protection"] });
     assert.equal((await checkPull(call, 1, true)).outcome, "met");
     assert.deepEqual(written, []);
   });

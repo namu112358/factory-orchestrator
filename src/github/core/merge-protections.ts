@@ -24,7 +24,7 @@ export const CONFIG_PATHS = [
 ] as const;
 
 /** Factory の答えの名前（スクリプトの commit status と、App のチェック）。自分の答えを条件に数えないように、事実から外す */
-export const CHECK_NAME = "Merge Protection";
+export const CHECK_NAME = "Trunk Merge Protection";
 
 type Protection = {
   name: string;

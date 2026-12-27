@@ -1,7 +1,7 @@
 import { beforeD1RowidsMigration, type RowidSnapshot } from "../d1/core/d1-writes.ts";
 import type { ProtectionsCheckRequest } from "../github/core/protections-check.ts";
 import { GithubReader, type RunStatus } from "../github/reader.ts";
-import { repositoryOf, usesMergeProtection } from "../repository/repository.ts";
+import { repositoryOf, usesTrunkMergeProtection } from "../repository/repository.ts";
 import { directorOf } from "../repository/scope.ts";
 import { reconcileWindow } from "../slack/core/reconcile-window.ts";
 import type { IssueMeta } from "../slack/core/slack.ts";
@@ -36,7 +36,7 @@ export type ReconcileResult = {
  * 受けられなかったときも、答えが変わるため。積めなくても突き合わせは止めない（次の回にまた積む）
  */
 async function recheckProtections(env: ReconcileEnv): Promise<void> {
-  if (!usesMergeProtection(env)) return;
+  if (!usesTrunkMergeProtection(env)) return;
   const body: ProtectionsCheckRequest = { kind: "protections-check", sha: null };
   try {
     await env.GITHUB_SYNC_QUEUE.sendBatch([{ body }]);

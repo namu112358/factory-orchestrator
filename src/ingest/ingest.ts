@@ -34,7 +34,11 @@ import { workingAssigneeRequestOf } from "../github/core/working-assignee.ts";
 import { fetchWriter } from "../github/writer.ts";
 import { isInstallationEvent } from "../repository/core/installation.ts";
 import { namingOf } from "../repository/naming.ts";
-import { chosenMergeMode, repositoryOf, usesMergeProtection } from "../repository/repository.ts";
+import {
+  chosenMergeMode,
+  repositoryOf,
+  usesTrunkMergeProtection,
+} from "../repository/repository.ts";
 import { directorOf, lookupScope } from "../repository/scope.ts";
 import { writesCheckDirectly } from "./core/checks.ts";
 import { keyReason, type RejectReason } from "./core/rejection.ts";
@@ -418,7 +422,7 @@ async function askProtectionsCheck(
   delivery: string,
 ): Promise<void> {
   const request = protectionsCheckRequestOf(event, payload);
-  if (request === null || !usesMergeProtection(env)) return;
+  if (request === null || !usesTrunkMergeProtection(env)) return;
   try {
     await env.GITHUB_SYNC_QUEUE.sendBatch([{ body: request }]);
   } catch (error) {

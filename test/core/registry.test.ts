@@ -162,7 +162,7 @@ describe("repositoryEnv（そのリポジトリの仕事で読む環境変数）
       BASE_BRANCH: "develop",
       WIP_LIMIT_TOTAL: "3",
       MERGE_MODE: undefined,
-      MERGE_PROTECTION: undefined,
+      TRUNK_MERGE_PROTECTION: undefined,
       directorName: "owner/two",
     });
     assert.equal(env.GITHUB_REPOSITORY, "owner/one", "もとの env は変えない");

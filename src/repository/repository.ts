@@ -17,6 +17,6 @@ export const chosenMergeMode = (env: object): MergeMode | undefined => {
   return MERGE_MODE ? mergeModeOf(MERGE_MODE) : undefined;
 };
 
-/** Merge Protection を入れたか。chosenMergeMode と同じく、任意の設定 */
-export const usesMergeProtection = (env: object): boolean =>
-  (env as { MERGE_PROTECTION?: string }).MERGE_PROTECTION === "true";
+/** Trunk Merge Protection を入れたか。chosenMergeMode と同じく、任意の設定 */
+export const usesTrunkMergeProtection = (env: object): boolean =>
+  (env as { TRUNK_MERGE_PROTECTION?: string }).TRUNK_MERGE_PROTECTION === "true";

@@ -3,6 +3,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { runReconcile } from "../../src/reconcile/reconcile.ts";
 import { testAppPem } from "./support/app-key.ts";
 import { clearRecords, Factory, type Mode } from "./support/factory.ts";
 
@@ -125,7 +126,7 @@ class ProtectionsGithub {
 async function setUp(mode: Mode = "live") {
   const f = await Factory.create(mode);
   f.extraVars = {
-    MERGE_PROTECTION: "true",
+    TRUNK_MERGE_PROTECTION: "true",
     GITHUB_APP_ID: String(APP_ID),
     GITHUB_APP_PRIVATE_KEY: await testAppPem(),
   };
@@ -162,10 +163,11 @@ describe("マージの決まりのチェック", () => {
     await receive(f);
     github.ci = ci(null);
     await receive(f);
+    await receive(f, "check_suite", "completed");
     github.labels = [];
     await receive(f);
     expect(github.answers).toEqual(["success", "in_progress", "failure"]);
-    expect(github.written[2]).toMatchObject({ name: "Merge Protection", head_sha: HEAD });
+    expect(github.written[2]).toMatchObject({ name: "Trunk Merge Protection", head_sha: HEAD });
     expect(github.written[2]?.output.summary).toContain("日本語の名前");
   });
 
@@ -227,7 +229,7 @@ describe("マージの決まりのチェック", () => {
 
   it("設定を入れていないリポジトリには書かない", async () => {
     const { f, github } = await setUp();
-    delete f.extraVars["MERGE_PROTECTION"];
+    delete f.extraVars["TRUNK_MERGE_PROTECTION"];
     await receive(f);
     expect(github.written).toEqual([]);
   });
@@ -240,13 +242,20 @@ describe("マージの決まりのチェック", () => {
     expect(github.answers).toEqual(["failure"]);
   });
 
-  it("毎時の頼みでは、開いている PR の頭の commit を判定し直す", async () => {
+  it("毎時の突き合わせは、main の設定だけが替わった PR を判定し直し、設定を入れていなければ積まない", async () => {
     const { f, github } = await setUp();
-    await f
-      .workerEnv()
-      .GITHUB_SYNC_QUEUE.sendBatch([{ body: { kind: "protections-check", sha: null } }]);
-    await f.pump();
-    expect(github.answers).toEqual(["success"]);
+    await receive(f);
+    const recheck = async () => {
+      await runReconcile(f.workerEnv(), f.github.fetch);
+      await f.pump();
+    };
+    github.config = CONFIG.replace("label=ok", "label=other");
+    await recheck();
+    expect(github.answers).toEqual(["success", "failure"]);
+    github.config = CONFIG;
+    delete f.extraVars["TRUNK_MERGE_PROTECTION"];
+    await recheck();
+    expect(github.answers).toEqual(["success", "failure"]);
   });
 
   it("設定を消したら、前の failure を残さない", async () => {

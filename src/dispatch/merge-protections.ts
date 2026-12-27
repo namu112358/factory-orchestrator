@@ -5,7 +5,7 @@ import { isShadow } from "../director/contract.ts";
 import { UNREADABLE, type Verdict } from "../github/core/merge-protections.ts";
 import type { ProtectionsCheckRequest } from "../github/core/protections-check.ts";
 import { headsToJudge, NotFound, numbersAt, type Read, verdictOf } from "../github/pull-verdict.ts";
-import { usesMergeProtection } from "../repository/repository.ts";
+import { usesTrunkMergeProtection } from "../repository/repository.ts";
 import { appGithub, RETRY, Unanswered } from "./app-github.ts";
 import { type GithubVerdict, writeResult } from "./core/dispatch.ts";
 import { protectionsCheckRun, sameAnswer, splitChecks } from "./core/protections.ts";
@@ -105,7 +105,7 @@ export async function handleProtectionsCheck(
   env: Env,
   d: Deps,
 ): Promise<void> {
-  if (!usesMergeProtection(env) || isShadow(env.DIRECTOR_MODE)) {
+  if (!usesTrunkMergeProtection(env) || isShadow(env.DIRECTOR_MODE)) {
     message.ack();
     return;
   }
