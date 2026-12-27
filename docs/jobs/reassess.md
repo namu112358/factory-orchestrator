@@ -61,3 +61,5 @@
 | `failed`     | PR が見つからない・ブランチを取れない・送れないなど、続けられない失敗                         |
 
 `/done` を呼ぶとき、push の前のレビューを始めていたら、本文に `prereview`（回数と結果）を足します。形は [prereview.md](prereview.md) の「終わりの知らせ方」にあります。
+
+正しいと認めた指摘を範囲の外にして `fixed`・`pr-created` で終えるときは、`leftovers` も足します（[start.md](start.md) の「範囲の外にした仕事を知らせる」）。
