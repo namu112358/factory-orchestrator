@@ -2,11 +2,11 @@ import { WEBHOOK_EVENTS } from "../../repository/core/provision.ts";
 
 /**
  * GitHub App を App Manifest で作るときの中身（docs/design/console.md の「GitHub App を作る」）。
- * 権限は、本体の Worker が頼むもの（docs/runbooks/setup.md の「GitHub App」。読む: Checks・Metadata、書く: Contents・Issues・
+ * 権限は、本体の Worker が頼むもの（docs/runbooks/setup.md の「GitHub App」。読む: Metadata、書く: Checks・Contents・Issues・
  * Pull requests）。出来事は、本体の Worker が Webhook で受けるもの
  */
 export const MANIFEST_PERMISSIONS: Readonly<Record<string, "read" | "write">> = {
-  checks: "read",
+  checks: "write",
   contents: "write",
   issues: "write",
   metadata: "read",

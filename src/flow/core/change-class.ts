@@ -71,15 +71,21 @@ export const classificationOf = (body: string): Classified | undefined => {
 export const saysWeaker = (body: string): boolean =>
   body.split(/[\r\n]/u).some((line) => line.includes("区分") && line.includes("守りを弱める"));
 
+/** 「区分」と名前の間が、記号・「は」・括弧書きだけの形 */
+const LOOSE_RISKY =
+  /区分(?:は|[（(][^）)\r\n]*[）)])?[^\p{L}\p{N}\r\n]*(?:見えないが)?リスクが高い/u;
+
 /**
  * 待つ区分の行があれば、いちばん重いもの。太字・かぎ括弧・囲み・コメント・引用・箇条書き・差分の形でも数える（saysWeaker と同じ理由）。
- * 「大きい」などは普通の言葉なので、saysWeaker ほど広げず、「区分:」（間は記号だけ）から「—」までに限る。行の途中のコメントで
- * 読み落とさないように、コメントを除いた文も読む
+ * 「大きい」などは普通の言葉なので、saysWeaker ほど広げず、「区分:」（間は記号だけ）から「—」までに限る。「リスクが高い」は
+ * 表の行やコロンの無い形でも数える。行の途中のコメントで読み落とさないように、コメントを除いた文も読む
  */
 const waitingKindIn = (body: string, mode: MergeMode): ChangeKind | undefined => {
   if (saysWeaker(body)) return "守りを弱める";
+  const texts = [body, withoutComments(body)];
+  if (texts.some((text) => LOOSE_RISKY.test(text))) return "リスクが高い";
   const found = new Set(
-    [body, withoutComments(body)].flatMap((text) =>
+    texts.flatMap((text) =>
       [...text.matchAll(/区分[^\p{L}\p{N}\r\n:：]*[:：]([^—\r\n]*)/gu)].flatMap(([, names]) =>
         KINDS.filter((kind) => names!.includes(kind)),
       ),
@@ -91,10 +97,14 @@ const waitingKindIn = (body: string, mode: MergeMode): ChangeKind | undefined =>
 /** classify.md の「流れ」の 4 で、サブエージェントを呼べなかったときに付ける前置き */
 const saysSelfDecided = (body: string): boolean => /書いた\s*AI\s*が決めた/u.test(body);
 
-/** 表に無い名前の区分の行があるか（書いていないひな形の行は数えない） */
+/** 表に無い名前の区分の行があるか（書いていないひな形の行は数えない）。行の頭と名前の中の記号は読み飛ばす */
 const hasUnknownKind = (body: string): boolean =>
   visibleLines(body).some((line) => {
-    const name = /^区分[:：](.*)$/u.exec(line)?.[1]?.split("—")[0]?.trim() ?? "";
+    const name =
+      /^[^\p{L}\p{N}]*区分[^\p{L}\p{N}:：]*[:：](.*)$/u
+        .exec(line)?.[1]
+        ?.split("—")[0]
+        ?.replaceAll(/[^\p{L}\p{N}]/gu, "") ?? "";
     return name !== "" && kindOf(name) === undefined;
   });
 
@@ -109,7 +119,8 @@ const bodyReason = (body: string, mode: MergeMode): string | undefined => {
 const pastReason = (past: string | null, mode: MergeMode): string | undefined => {
   if (past === null) return "本文の前の版に、読めないものがある";
   const kind = waitingKindIn(past, mode);
-  return kind === undefined ? undefined : `本文の前の版で、区分が「${kind}」だった`;
+  if (kind !== undefined) return `本文の前の版で、区分が「${kind}」だった`;
+  return hasUnknownKind(past) ? "本文の前の版で、区分が表に無い名前だった" : undefined;
 };
 
 /** 承認を待たせる理由。待たせなければ undefined。history は本文の過去の版で、読めなかった版は null */

@@ -1,11 +1,13 @@
 import { isShadow, type BeginLabel } from "../director/contract.ts";
 import { isSplitRequest } from "../flow/core/split.ts";
+import { isApprovalCheckRequest } from "../github/core/approval-check.ts";
 import { isEvidenceCheckRequest } from "../github/core/evidence-check.ts";
 import { isMainCiRequest } from "../github/core/main-ci-request.ts";
 import { isParentIssueRequest, isParentReopenRequest } from "../github/core/parent-issue.ts";
 import { isStaleSessionRequest } from "../github/core/stale-session.ts";
 import { isLabelSetupRequest } from "../repository/core/installation.ts";
 import { directorOf } from "../repository/scope.ts";
+import { handleApprovalCheck } from "./approval-check.ts";
 import { handleAssign } from "./assign.ts";
 import { handleComment } from "./comment.ts";
 import { isAssignRequest } from "./core/assign.ts";
@@ -33,7 +35,7 @@ import { handleStatus } from "./status.ts";
 import { handleUpdateBranch } from "./update-branch.ts";
 import { failedCall, recordWrite, type WriteOutcome } from "./write.ts";
 
-/** ラベルの写しでない件（Ready・状態・コメント・土台の取り込み・土台の CI の Issue・親の Issue・分割・ラベルを作る頼み・担当者・証拠の印）を受けたら true */
+/** ラベルの写しでない件（Ready・状態・コメント・土台の取り込み・土台の CI の Issue・親の Issue・分割・ラベルを作る頼み・担当者・証拠の印・承認の要否）を受けたら true */
 async function handleOtherKind(
   message: Message<unknown>,
   env: Env,
@@ -48,6 +50,7 @@ async function handleOtherKind(
   else if (isLabelSetupRequest(body)) await handleLabelSetup(message, env, d);
   else if (isAssignRequest(body)) await handleAssign(message, body, env, d);
   else if (isEvidenceCheckRequest(body)) await handleEvidenceCheck(message, body, env, d);
+  else if (isApprovalCheckRequest(body)) await handleApprovalCheck(message, body, env, d);
   else return handleIssueKind(message, env, director, d);
   return true;
 }

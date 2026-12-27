@@ -1,3 +1,5 @@
+import { type MergeMode, mergeModeOf } from "../flow/core/change-class.ts";
+
 /**
  * D1 の記録の表のリポジトリの列（owner/name）に入れる値（docs/design/repositories.md）。
  * 同じコードをリポジトリごとに分けて配り、D1 は 1 つを共有するので、記録を書く所はどこも、この値を入れ、
@@ -6,3 +8,11 @@
 export function repositoryOf(env: { GITHUB_REPOSITORY?: string }): string {
   return env.GITHUB_REPOSITORY ?? "";
 }
+
+/**
+ * 選んだ Merge Mode（知らない値は慎重型）。選んでいなければ undefined。wrangler.jsonc に書かない任意の設定なので、生成した Env の型には無い
+ */
+export const chosenMergeMode = (env: object): MergeMode | undefined => {
+  const { MERGE_MODE } = env as { MERGE_MODE?: string };
+  return MERGE_MODE ? mergeModeOf(MERGE_MODE) : undefined;
+};
