@@ -68,7 +68,7 @@ import {
 } from "./contract.ts";
 import { nextAlarmAt } from "./core/alarm.ts";
 import { D1WriteError, Outbox } from "./outbox.ts";
-import { claimOwnerOf } from "./plan-views.ts";
+import { boardOf, claimOwnerOf } from "./plan-views.ts";
 import { PlanEngine, type PlanView } from "./plan.ts";
 import type { OutboxRecord } from "./records.ts";
 import { initDirectorSchema } from "./schema.ts";
@@ -184,7 +184,7 @@ export class Director extends DurableObject<Env> {
       enqueue: (record) => this.enqueue(record),
       shadow: () => isShadow(this.scope.env.DIRECTOR_MODE),
     });
-    this.owners = new OwnerStore({ sql: this.meter.sql });
+    this.owners = Director.ownersOf(this);
     this.fires = new FireStore({
       sql: this.meter.sql,
       env: () => this.scope.env,
@@ -212,6 +212,14 @@ export class Director extends DurableObject<Env> {
   }
 
   // 部品は static で作る（prototype のメソッドは meterMethods が包むので、作る途中で呼ぶと数えを書き出してしまう）
+  private static ownersOf(self: Director): OwnerStore {
+    return new OwnerStore({
+      sql: self.meter.sql,
+      enqueue: (record) => self.enqueue(record),
+      shadow: () => isShadow(self.scope.env.DIRECTOR_MODE),
+    });
+  }
+
   private static fireFlowOf(self: Director): FireFlow {
     return new FireFlow({
       env: () => self.scope.env,
@@ -378,9 +386,12 @@ export class Director extends DurableObject<Env> {
       now,
     );
     if (delivery.pull) this.pulls.note(delivery.pull, delivery.receivedAt ?? now);
-    if (delivery.event !== null && delivery.people) {
-      this.owners.notePeople(delivery.issue, delivery.people, delivery.event.at);
-    }
+    if (delivery.event !== null && delivery.people)
+      this.owners.notePeople(delivery.issue, delivery.people, {
+        at: delivery.event.at,
+        now,
+        ownMarkAt: this.labels.markAt(delivery.issue),
+      });
     return true;
   }
 
@@ -475,29 +486,15 @@ export class Director extends DurableObject<Env> {
     });
   }
 
-  /**
-   * `GET /board` に要る値。持ち主は、待ちは今の持ち主・ほかは回の持ち主（枠の数えと同じ選び方）
-   */
+  /** `GET /board` に要る値 */
   boardSnapshot(): Promise<BoardSnapshot> {
     return promiseOf(() => {
+      const { env } = this.scope;
+      const limits = { ...limitsOf(env), refinePerOwner: refineLimitOf(env) };
       const now = this.now();
-      const limits = limitsOf(this.scope.env);
-      const settings = {
-        perOwner: limits.perOwner,
-        refinePerOwner: refineLimitOf(this.scope.env),
-        total: limits.total,
-      };
-      return this.ctx.storage.transactionSync(() => ({
-        rows: this.planner.views().map((v) => ({
-          ...v,
-          owner:
-            v.turn === "waiting"
-              ? this.owners.currentOwner(v.issue)
-              : this.owners.runOwner(v.issue),
-        })),
-        reads: this.planner.readsInHour(now),
-        limits: settings,
-      }));
+      return this.ctx.storage.transactionSync(() =>
+        boardOf(this.planner, this.owners, limits, now),
+      );
     });
   }
 
@@ -578,6 +575,11 @@ export class Director extends DurableObject<Env> {
       this.labels.end(sync, written, gaveUp, now);
     });
     await this.scheduleAlarm(now, false);
+  }
+
+  /** 着手の札を最後に付けた人（担当者を替える受け手が、書く前に聞く） */
+  lastMarker(issue: number): Promise<string | null> {
+    return promiseOf(() => this.owners.lastMarker(issue));
   }
 
   /**
