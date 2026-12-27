@@ -67,6 +67,59 @@ describe("Fallow の結果の注釈", () => {
     ]);
   });
 
+  it("循環と依存は、場所の一覧とパッケージの名前から出す", () => {
+    const cause = { introduced: true, effective_severity: "error" };
+    const json = {
+      dead_code: {
+        circular_dependencies: [
+          {
+            ...cause,
+            line: 1,
+            edges: [
+              { path: "src/a.ts", line: 1 },
+              { path: "src/b.ts", line: 2 },
+            ],
+          },
+        ],
+        unlisted_dependencies: [
+          { ...cause, package_name: "pkg", imported_from: [{ path: "src/c.ts", line: 3 }] },
+        ],
+      },
+    };
+    const circular = {
+      title: "Fallow: circular_dependencies",
+      message: "circular_dependencies",
+    };
+    assert.deepEqual(fallowAnnotations(json), [
+      { ...circular, path: "src/a.ts", line: 1 },
+      { ...circular, path: "src/b.ts", line: 2 },
+      {
+        title: "Fallow: unlisted_dependencies",
+        message: "unlisted_dependencies: pkg",
+        path: "src/c.ts",
+        line: 3,
+      },
+    ]);
+  });
+
+  it("指摘が無くても、落とす門が落ちたら名前を出す", () => {
+    const fail = { status: "fail", enforced: true };
+    const json = {
+      gate_outcomes: {
+        "audit-verdict": fail,
+        "guardrail-weakening": fail,
+        "parse-error": { status: "fail", enforced: false },
+        "stale-baseline": { status: "pass", enforced: true },
+      },
+    };
+    assert.deepEqual(fallowAnnotations(json), [
+      {
+        title: "Fallow: guardrail-weakening",
+        message: "guardrail-weakening（場所はログにあります）",
+      },
+    ]);
+  });
+
   it("読めない形なら空", () => {
     assert.deepEqual(fallowAnnotations(null), []);
     assert.deepEqual(fallowAnnotations({ dead_code: [] }), []);

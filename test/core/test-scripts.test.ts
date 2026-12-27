@@ -64,9 +64,9 @@ describe("CI の check は、検査を 1 つずつ最後まで流す", () => {
     .slice(check.indexOf("\n    steps:\n"))
     .split(/\n {6}- /u)
     .slice(1);
-  const ran = [...check.matchAll(/ pnpm run (\S+)(?: --(?:reporter|format) github.*)?$/gmu)].map(
-    (m) => m[1],
-  );
+  const ran = [
+    ...check.matchAll(/^ *(?:run:|-) *pnpm run (\S+)(?: --(?:reporter|format) github.*)?$/gmu),
+  ].map((m) => m[1]);
 
   it("手元の typecheck・format:check・lint・テストの全部を流す", () => {
     const lint = runsOf(scripts.lint).filter((name) => name !== "debt");

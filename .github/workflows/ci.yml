@@ -58,7 +58,8 @@ jobs:
       # wrangler の利用の記録を Cloudflare へ送らない
       WRANGLER_SEND_METRICS: "false"
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           # PR の差分の検査（gitleaks）と負債の検査（pnpm run lint）が、merge commit とその元を読むのに足りる深さ
@@ -92,7 +93,7 @@ jobs:
         run: pnpm run lint:modules
       - id: ast-grep
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        run: pnpm run lint:rules --format github
+        run: pnpm run lint:rules --format github || { pnpm run lint:rules; exit 1; }
       # 負債の検査（scripts/debt-gate.ts）の土台。PR では merge commit の元（base の頭）、main への push では 1 つ前の commit。
       # どちらも fetch-depth: 2 で取れている
       - id: fallow
@@ -109,13 +110,13 @@ jobs:
       # 道具は版（Go のモジュールは checksum DB が確かめる。zizmor は hash）で固定する。秘密の値は使わない
       - name: actionlint（ワークフローの構文と式）
         id: actionlint
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
         run: |
           go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 \
-            -format '{{range .}}::error file={{.Filepath}},line={{.Line}},col={{.Column}},title=actionlint::{{.Message}}\n{{end}}'
+            -format '{{range .}}::error file={{.Filepath}},line={{.Line}},col={{.Column}},title=actionlint::{{.Filepath}}:{{.Line}} {{.Message}}\n{{end}}'
       - name: zizmor（権限・インジェクション・固定していない Action）
         id: zizmor
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
         run: |
           python3 -m venv "$RUNNER_TEMP/zizmor"
           "$RUNNER_TEMP/zizmor/bin/pip" install --quiet --require-hashes -r .github/tools/zizmor-requirements.txt
@@ -123,7 +124,7 @@ jobs:
       # 今の木と、PR の差分（merge commit と base の差）だけに掛ける。過去の履歴の全部には掛けない
       - name: gitleaks（秘密の値の書き込み）
         id: gitleaks
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
         run: |
           gitleaks="go run github.com/zricethezav/gitleaks/v8@v8.30.1"
           $gitleaks dir . --no-banner --redact
