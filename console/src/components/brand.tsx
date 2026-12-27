@@ -6,7 +6,7 @@ export function Brand() {
       <span className="grid size-8 place-items-center rounded-lg bg-primary text-primary-foreground">
         <WorkflowIcon className="size-4.5" />
       </span>
-      管理画面
+      <span>管理画面</span>
     </p>
   );
 }
