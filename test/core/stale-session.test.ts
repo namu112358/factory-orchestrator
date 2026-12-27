@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import {
+  hasLivePull,
   isStaleSession,
   isStaleSessionRequest,
   STALE_SESSION_MS,
@@ -19,9 +20,6 @@ const issue = (number: number, extra: Record<string, unknown> = {}) => ({
   updated_at: OLD,
   ...extra,
 });
-const pull = (number: number, body: string | null) =>
-  issue(number, { pull_request: {}, labels: [], body });
-const found = (rows: unknown[]) => staleSessionRequests(rows, NOW).map((r) => r.issue);
 
 describe("staleSessionRequests", () => {
   it("ちょうど 3 日動きの無い、印の付いた Issue だけを選ぶ", () => {
@@ -35,15 +33,28 @@ describe("staleSessionRequests", () => {
     ];
     assert.deepEqual(staleSessionRequests(rows, NOW), [{ kind: "stale-session", issue: 1 }]);
   });
+});
 
-  it("開いた PR の本文に番号があれば、結び方を問わず選ばない", () => {
-    const rows = [1, 2, 3, 12].map((n) => issue(n));
-    const bodies = ["Closes #1", "Refs https://github.com/o/r/issues/2", "ref: #123", null];
-    assert.deepEqual(found([...rows, ...bodies.map((b, i) => pull(50 + i, b))]), [3, 12]);
+describe("hasLivePull", () => {
+  const from = (extra: Record<string, unknown>) => ({
+    event: "cross-referenced",
+    source: { issue: { pull_request: {}, ...extra } },
   });
 
-  it("Issue の本文に出てくる番号は数えない", () => {
-    assert.deepEqual(found([issue(1), issue(2, { labels: [], body: "#1 の続き" })]), [1]);
+  it("開いた PR か、閉じてから 3 日たっていない PR の参照があれば、続いていると読む", () => {
+    assert.equal(hasLivePull([from({ state: "open", closed_at: null })], NOW), true);
+    const closed = (ms: number) => [from({ state: "closed", closed_at: at(NOW - ms) })];
+    assert.equal(hasLivePull(closed(STALE_SESSION_MS - 1), NOW), true);
+    assert.equal(hasLivePull(closed(STALE_SESSION_MS), NOW), false);
+  });
+
+  it("Issue からの参照と、ほかの出来事は数えない", () => {
+    const rows = [
+      from({ state: "open", pull_request: undefined }),
+      { event: "labeled" },
+      "壊れた行",
+    ];
+    assert.equal(hasLivePull(rows, NOW), false);
   });
 });
 

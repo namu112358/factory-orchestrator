@@ -3,9 +3,9 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { MAX_ISSUE_PAGES } from "../../src/reconcile/reconcile.ts";
 import { clearRecords, Factory } from "./support/factory.ts";
-import { start } from "./support/plan-flow.ts";
+import type { FakePull } from "./support/fake-github.ts";
+import { SHA, start } from "./support/plan-flow.ts";
 
 const DAY = 86_400_000;
 const ISSUE = 8800;
@@ -88,11 +88,29 @@ describe("止まった会話の印", () => {
     expect(f.github.comments.get(ISSUE)).toHaveLength(1);
   });
 
-  it("一覧を読み切れない回は積まない", async () => {
+  it("Refs の PR が開いている間と、マージの直後は外さず、マージから 3 日たったら外す", async () => {
     const f = await Factory.create("live");
-    for (let i = 0; i < 100 * MAX_ISSUE_PAGES; i++) f.github.labels.set(20_000 + i, new Set());
-    session(f, 30_000, 4);
-    await f.cron();
-    expect(asked(f)).toEqual([]);
+    session(f, ISSUE, 4);
+    const pull: FakePull = {
+      number: 900,
+      ref: "claude/session",
+      sha: SHA(900),
+      state: "open",
+      draft: false,
+      mergedAt: null,
+      body: `Refs #${ISSUE}`,
+    };
+    f.github.pulls.push(pull);
+    const hour = async () => {
+      await f.cron();
+      await f.pump();
+      return f.github.labelsOf(ISSUE);
+    };
+    expect(await hour()).toEqual(["state:working"]);
+    pull.state = "closed";
+    pull.mergedAt = new Date(Date.now()).toISOString();
+    expect(await hour()).toEqual(["state:working"]);
+    vi.setSystemTime(Date.now() + 3 * DAY);
+    expect(await hour()).toEqual([]);
   });
 });

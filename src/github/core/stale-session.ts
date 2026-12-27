@@ -27,7 +27,6 @@ const issueShape = record({
   state: text,
   labels: rows(nested({ name: text })),
   updated_at: isoTime,
-  body: text,
 });
 
 type IssueRow = v.InferOutput<typeof issueShape>;
@@ -47,30 +46,40 @@ export function isStaleSession(json: unknown, now: number): boolean {
   return issue !== null && stale(issue, now);
 }
 
-const MENTION = /(?:#|\/issues\/)(\d+)\b/gu;
+/** 開いている Issue の一覧（`GET /repos/{owner}/{repo}/issues?state=open` のすべてのページの行）から、頼みを作る */
+export function staleSessionRequests(json: readonly unknown[], now: number): StaleSessionRequest[] {
+  return v
+    .parse(rows(issueShape), json)
+    .flatMap((r) =>
+      r !== null && r.number !== null && stale(r, now)
+        ? [{ kind: "stale-session", issue: r.number }]
+        : [],
+    );
+}
+
+const referenceShape = record({
+  source: nested({
+    issue: nested({ pull_request: v.optional(v.unknown()), state: text, closed_at: isoTime }),
+  }),
+});
 
 /**
- * 開いている Issue と PR の一覧（`GET /repos/{owner}/{repo}/issues?state=open` のすべてのページの行）から、頼みを作る。
- * 開いた PR の本文に番号が出てくる Issue は、結び方（`Closes`・`Refs`）を問わず外す（承認を何日も待つ PR があるため）
+ * `GET /issues/{n}/timeline` の行に、開いているか、閉じてから STALE_SESSION_MS たっていない PR からの参照があるか。
+ * PR の動きは Issue の updated_at に出ない。承認を何日も待つ PR と、マージの後に会話の AI が結果を書くまでの間を守るため、結び方
+ * （`Closes`・`Refs`）は問わない
  */
-export function staleSessionRequests(json: readonly unknown[], now: number): StaleSessionRequest[] {
-  const all = v.parse(rows(issueShape), json).filter((r) => r !== null);
-  const inPulls = new Set(
-    all
-      .filter((r) => r.pull_request !== undefined)
-      .flatMap((r) => [...(r.body ?? "").matchAll(MENTION)].map((m) => Number(m[1]))),
-  );
-  return all.flatMap((r) =>
-    r.number !== null && stale(r, now) && !inPulls.has(r.number)
-      ? [{ kind: "stale-session", issue: r.number }]
-      : [],
-  );
+export function hasLivePull(timeline: readonly unknown[], now: number): boolean {
+  return v.parse(rows(referenceShape), timeline).some((r) => {
+    const from = r?.source.issue;
+    if (from?.pull_request === undefined) return false;
+    return from.state === "open" || now - (from.closed_at ?? now) < STALE_SESSION_MS;
+  });
 }
 
 export const staleSessionComment = (): string =>
   [
     "<!-- routines-metrics:stale-session -->",
-    `${DAYS} 日のあいだ動きが無く、開いている PR も無いので、\`${LABELS.working}\` を外しました。この後、AI の回がこの Issue を拾うことがあります。`,
+    `${DAYS} 日のあいだ、この Issue にも、触れている PR にも動きが無いので、\`${LABELS.working}\` を外しました。この後、AI の回がこの Issue を拾うことがあります。`,
     "",
     `- 会話で続けるなら、\`${LABELS.working}\` を付け直してください。`,
     "- 終わっているなら、結果をコメントに書いて閉じてください。",

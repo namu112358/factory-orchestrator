@@ -113,8 +113,6 @@ type Extras = {
   metas: IssueMeta[];
   mainCi: number[];
   rows: unknown[];
-  /** 最後のページまで読めた */
-  whole: boolean;
 };
 
 /**
@@ -129,10 +127,7 @@ async function readOpenIssues(reader: GithubReader, extras: Extras): Promise<Iss
     extras.metas.push(...issueMetas(json));
     extras.mainCi.push(...mainCiIssues(json));
     extras.rows.push(...json);
-    if (json.length < 100) {
-      extras.whole = true;
-      break;
-    }
+    if (json.length < 100) break;
   }
   return issues;
 }
@@ -187,7 +182,7 @@ export async function readSweep(
     };
   }
   const reader = new GithubReader(config.token, config.repository, fetcher);
-  const extras: Extras = { metas: [], mainCi: [], rows: [], whole: false };
+  const extras: Extras = { metas: [], mainCi: [], rows: [] };
   let issues: IssueView[];
   try {
     issues = await readOpenIssues(reader, extras);
@@ -213,10 +208,6 @@ export async function readSweep(
     issueMeta: extras.metas,
     issueLabels: issues,
     mainCiIssues: extras.mainCi,
-    issueFixes: [
-      ...parentReopenRequests(extras.rows),
-      // 読み残した PR が結んでいるかもしれないので、一覧を読み切れない回は外さない
-      ...(extras.whole ? staleSessionRequests(extras.rows, now) : []),
-    ],
+    issueFixes: [...parentReopenRequests(extras.rows), ...staleSessionRequests(extras.rows, now)],
   };
 }
