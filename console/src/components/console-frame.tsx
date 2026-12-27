@@ -104,7 +104,13 @@ function Screens({ path }: Readonly<{ path: string }>) {
                 <SidebarMenuItem key={to}>
                   <SidebarMenuButton
                     isActive={path === to}
-                    render={<Link to={to} search={true} onClick={() => setOpenMobile(false)} />}
+                    render={
+                      <Link
+                        to={to}
+                        search={({ account }) => ({ account })}
+                        onClick={() => setOpenMobile(false)}
+                      />
+                    }
                   >
                     <Icon />
                     <span>{label}</span>

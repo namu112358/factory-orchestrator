@@ -133,6 +133,20 @@ describe("今の状況", () => {
       expect(screen.queryByText("止めています")).toBeNull();
     });
 
+    it("切り替えが届かなかったときは、読めていた中身を残し、いつの内容かを添える", async () => {
+      const api = apiIn("paused");
+      await openAt("/status");
+      expect(await screen.findByText("止めています")).toBeTruthy();
+      await userEvent.click(screen.getByRole("link", { name: "リポジトリ" }));
+      const shadow = await screen.findByRole("button", { name: "見るだけ" });
+      api.expireAccess();
+      await userEvent.click(shadow);
+      await screen.findByText(/に読み込んだ内容です/u);
+      await userEvent.click(screen.getByRole("link", { name: "今の状況" }));
+      expect(await screen.findByText("止めています")).toBeTruthy();
+      expect(await screen.findByText(/に読み込んだ内容です/u)).toBeTruthy();
+    });
+
     it("最初の読み込みが終わる前に切り替えても、読み直して切り替えた後の姿を出す", async () => {
       apiIn("paused").hang(STATUS);
       await openAt("/status");

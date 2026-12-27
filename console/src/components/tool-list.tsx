@@ -13,7 +13,7 @@ const LOOK: Record<Tool["state"], { Icon: LucideIcon; tone: string; text: string
 export function ToolList({ tools }: Readonly<{ tools: readonly Tool[] }>) {
   if (tools.length === 0) return null;
   return (
-    <section className="grid gap-1.5" aria-label="推奨するツール">
+    <section className="grid content-start gap-1.5" aria-label="推奨するツール">
       <h3 className="text-xs text-muted-foreground">推奨するツール</h3>
       <ul className="grid gap-1.5 text-sm">
         {tools.map((tool) => (
