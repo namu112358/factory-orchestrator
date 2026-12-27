@@ -12,8 +12,8 @@
  *   土台より遅れていない（`behindBy` が 0）なら 422。取り込めたら、頭の commit を `mergedSha` にし、遅れを 0 にして 202。
  * - `GET /git/commits/{sha}`・`POST /git/commits`・`PATCH /git/refs/heads/{branch}`: 頭に空の commit を積む。頭が親でなければ
  *   （早送りにならない）422。頭は `emptySha` になる
- * - `POST /repos/{owner}/{repo}/issues/{n}/assignees`（`{ assignees }`）: PR の担当者に足して 201（本物と同じに、`unassignable` の人は
- *   黙って外す）。
+ * - `POST /repos/{owner}/{repo}/issues/{n}/assignees`（`{ assignees }`）: PR か Issue（`issueAssignees`）の担当者に足して 201（本物と
+ *   同じに、`unassignable` の人は黙って外す）。DELETE は外して 200。
  * - `POST /repos/{owner}/{repo}/pulls/{n}/requested_reviewers`（`{ reviewers }`）: レビューを頼んで 201。PR の作者（`author`。
  *   無ければPR を作る bot）その人なら、本物と同じに 422。
  * - `POST /repos/{owner}/{repo}/issues/{n}/sub_issues`・`.../dependencies/blocked_by`（番号でなく Issue の id を渡す）: 親（`parents`）・
@@ -202,6 +202,10 @@ export class FakeGithub {
 
   /** `PUT /pulls/{n}/update-branch` が受けた頼み（断ったものも） */
   readonly branchUpdates: { pr: number; expectedHeadSha: string | undefined }[] = [];
+  /** Issue の番号 → 担当者 */
+  readonly issueAssignees = new Map<number, string[]>();
+  /** 置いた回数だけ、`DELETE /issues/{n}/assignees` が 503 で失敗する */
+  failUnassign = 0;
   /** 担当者に足せない人（小文字のログイン名） */
   readonly unassignable = new Set<string>();
   /** 置いた回数だけ、`POST /issues/{n}/assignees` が 503 で失敗する */
@@ -285,7 +289,7 @@ export class FakeGithub {
     if (request.method === "POST" && pathname === "/graphql") return this.graphql(request);
     if (request.method === "POST" && pathname === ACCESS_TOKENS_PATH) return installationToken();
     const assigning = /^\/repos\/[^/]+\/[^/]+\/issues\/(\d+)\/assignees$/u.exec(pathname);
-    if (request.method === "POST" && assigning) return this.assign(Number(assigning[1]), request);
+    if (assigning) return this.changeAssignees(Number(assigning[1]), request);
     const reviewing = /^\/repos\/[^/]+\/[^/]+\/pulls\/(\d+)\/requested_reviewers$/u.exec(pathname);
     if (request.method === "POST" && reviewing)
       return this.requestReviewers(Number(reviewing[1]), request);
@@ -466,17 +470,41 @@ export class FakeGithub {
       return new Response(null, { status: 503 });
     }
     const pull = this.pulls.find((p) => p.number === number);
-    if (!pull) return Response.json({ message: "Not Found" }, { status: 404 });
+    if (!pull && !this.labels.has(number))
+      return Response.json({ message: "Not Found" }, { status: 404 });
     const body = await request.json<{ assignees: string[] }>();
-    const now = pull.assignees ?? [];
+    const now = (pull ? pull.assignees : this.issueAssignees.get(number)) ?? [];
     const adding = body.assignees.filter(
       (l) => !this.unassignable.has(l.toLowerCase()) && !now.includes(l),
     );
-    pull.assignees = [...now, ...adding];
-    return Response.json(
-      { assignees: pull.assignees.map((login) => ({ login })) },
-      { status: 201 },
+    const next = [...now, ...adding];
+    if (pull) pull.assignees = next;
+    else this.issueAssignees.set(number, next);
+    return Response.json({ assignees: next.map((login) => ({ login })) }, { status: 201 });
+  }
+
+  private changeAssignees(number: number, request: Request): Promise<Response> {
+    return request.method === "DELETE"
+      ? this.unassign(number, request)
+      : this.assign(number, request);
+  }
+
+  private assigneesJson(issue: number) {
+    return (this.issueAssignees.get(issue) ?? []).map((login) => ({ login }));
+  }
+
+  private async unassign(issue: number, request: Request): Promise<Response> {
+    if (this.failUnassign > 0) {
+      this.failUnassign--;
+      return new Response(null, { status: 503 });
+    }
+    const body = await request.json<{ assignees: string[] }>();
+    const now = this.issueAssignees.get(issue) ?? [];
+    this.issueAssignees.set(
+      issue,
+      now.filter((l) => !body.assignees.includes(l)),
     );
+    return Response.json(this.issueJson(issue));
   }
 
   /** 本物と同じに、PR の作者その人には頼ませない（422） */
@@ -520,6 +548,7 @@ export class FakeGithub {
         type: this.authors.get(issue)?.type ?? "User",
       },
       author_association: this.authors.get(issue)?.association ?? "OWNER",
+      assignees: this.assigneesJson(issue),
       ...(this.bodies.has(issue) ? { body: this.bodies.get(issue) } : {}),
       ...(this.statuses.has(issue) ? { status: this.statuses.get(issue) } : {}),
       ...this.closedJson(issue),

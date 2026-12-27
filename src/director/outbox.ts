@@ -322,7 +322,8 @@ export class Outbox {
     const rows = decided.slice(0, pace.take);
     const batch = statements.slice(0, pace.take).flat();
     try {
-      await this.host.env().DB.batch(batch);
+      // D1 に残す文の無い記録だけなら、呼ばずに消す（空の batch は誤りになり、書けない状態と読み違える）
+      if (batch.length > 0) await this.host.env().DB.batch(batch);
     } catch (error) {
       // 一時的でない誤りなら、先頭の記録だけを書いてみて、何度書いても落ちる記録なら別の表へ移す（後ろを止めない）
       if (
@@ -335,7 +336,7 @@ export class Outbox {
       health.note(error);
       throw new D1WriteError(errorMessage(error));
     }
-    health.note(null);
+    if (batch.length > 0) health.note(null);
     this.host.transaction(() => {
       health.noteWritten(now, batch.length, rows.length);
       this.sql.exec(
