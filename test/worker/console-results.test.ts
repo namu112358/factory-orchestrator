@@ -1,5 +1,5 @@
 /**
- * 管理画面の「PR の結果」（src/console/results-api.ts）。数え方そのものは pull-outcomes.test.ts が確かめる
+ * ダッシュボードの「PR ごとの費用と結果」（src/console/results-api.ts）。数え方そのものは pull-outcomes.test.ts が確かめる
  */
 import { env } from "cloudflare:workers";
 import { afterEach, beforeAll, beforeEach, expect, it } from "vitest";

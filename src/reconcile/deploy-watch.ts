@@ -1,4 +1,5 @@
 import { isShadow } from "../director/contract.ts";
+import { CONSULT_GUIDE, JOB_GUIDES } from "../flow/guides.ts";
 import { repositoryOf } from "../repository/repository.ts";
 import { type SkipRepository, watchedScopes } from "../repository/scope.ts";
 import { type DeployNotice, deployNoticeId } from "../slack/core/deploy-notice.ts";
@@ -114,8 +115,8 @@ async function readWatch(db: D1Database, worker: string): Promise<DeployWatch | 
       };
 }
 
-async function saveWatch(db: D1Database, worker: string, watch: DeployWatch): Promise<void> {
-  await db
+const watchRow = (db: D1Database, worker: string, watch: DeployWatch): D1PreparedStatement =>
+  db
     .prepare(
       `INSERT INTO deploy_watches (worker, version, deployed_at, checked_at, notified_at)
        VALUES (?, ?, ?, ?, ?)
@@ -123,8 +124,30 @@ async function saveWatch(db: D1Database, worker: string, watch: DeployWatch): Pr
          deployed_at = excluded.deployed_at, checked_at = excluded.checked_at,
          notified_at = excluded.notified_at`,
     )
-    .bind(worker, watch.version, watch.deployedAt, watch.checkedAt, watch.notifiedAt)
-    .run();
+    .bind(worker, watch.version, watch.deployedAt, watch.checkedAt, watch.notifiedAt);
+
+/** 手順書が変わった配布を見分けるための指紋。どこが変わったかは、commit の差分で見る */
+async function guidesPrint(): Promise<string> {
+  const text = new TextEncoder().encode(JSON.stringify([JOB_GUIDES, CONSULT_GUIDE]));
+  return new Uint8Array(await crypto.subtle.digest("SHA-256", text)).toHex().slice(0, 16);
+}
+
+/** 今の版を控える。版が変わっていたら配布の記録も足す（控えだけが進んで、記録が抜けないように、まとめて書く） */
+async function keepWatch(
+  env: WatchEnv,
+  previous: DeployWatch | null,
+  watch: DeployWatch,
+): Promise<void> {
+  const worker = env.WORKER_PUBLIC_URL;
+  const row = watchRow(env.DB, worker, watch);
+  if (previous?.version === watch.version) {
+    await row.run();
+    return;
+  }
+  const deploy = env.DB.prepare(
+    "INSERT OR REPLACE INTO deploys (worker, deployed_at, version, sha, guides) VALUES (?, ?, ?, ?, ?)",
+  ).bind(worker, watch.deployedAt, watch.version, env.GIT_SHA || null, await guidesPrint());
+  await env.DB.batch([row, deploy]);
 }
 
 /**
@@ -140,8 +163,9 @@ export async function watchDeploy(
   const worker = env.WORKER_PUBLIC_URL;
   const { id, timestamp } = env.CF_VERSION_METADATA;
   const current = { version: id, createdAt: Date.parse(timestamp) };
-  const watch = nextWatch(await readWatch(env.DB, worker), current, now);
-  await saveWatch(env.DB, worker, watch);
+  const previous = await readWatch(env.DB, worker);
+  const watch = nextWatch(previous, current, now);
+  await keepWatch(env, previous, watch);
   if (!isWatching(watch, now)) return;
 
   const scopes = await watchedScopes(env, skip);
@@ -163,5 +187,5 @@ export async function watchDeploy(
   };
   // 印を書けずに次の回でもう 1 度渡しても、受け手が同じ ID の 2 通めを捨てる
   await target.SLACK_QUEUE.send(notice);
-  await saveWatch(env.DB, worker, { ...watch, notifiedAt: now });
+  await watchRow(env.DB, worker, { ...watch, notifiedAt: now }).run();
 }
