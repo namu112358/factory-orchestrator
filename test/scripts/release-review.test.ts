@@ -108,7 +108,9 @@ describe("writeReview", () => {
         },
       ],
       "/releases/latest": { tag_name: "v1.0.0" },
-      "/compare/v1.0.0...main": { commits: [{ commit: { message: "feat: a (#2)" } }] },
+      "/compare/v1.0.0...main": {
+        commits: [{ sha: "0123456789", commit: { message: "feat: a (#2)" } }],
+      },
       "/pulls/2": { number: 2, title: "a", body: "区分: 大きい — b" },
       "/issues/9/comments": [],
       ...over,
@@ -152,7 +154,7 @@ describe("writeReview", () => {
 
   it("100 件を超える commit も、次の頁まで読む。PR の番号が無い commit は数だけ出す", async () => {
     const page = (n: number, message: string) => ({
-      commits: Array.from({ length: n }, () => ({ commit: { message } })),
+      commits: Array.from({ length: n }, () => ({ sha: "0123456789", commit: { message } })),
     });
     const { sent, fetcher } = github({
       "/compare/v1.0.0...main?per_page=100&page=1": page(100, "docs: 直接の push"),
@@ -162,6 +164,7 @@ describe("writeReview", () => {
     await writeReview("o/r", "t", fetcher);
     assert.match(sent[0]!.body, /\| #2 \|/u);
     assert.match(sent[0]!.body, /番号が無い commit が 100 件/u);
+    assert.match(sent[0]!.body, /0123456 までの一覧/u);
   });
 
   it("版の PR が無ければ、何も書かない", async () => {
@@ -172,7 +175,9 @@ describe("writeReview", () => {
 
   it("読めなければ失敗にする（一部だけの一覧を書かない）", async () => {
     const { sent, fetcher } = github({
-      "/compare/v1.0.0...main": { commits: [{ commit: { message: "a (#404)" } }] },
+      "/compare/v1.0.0...main": {
+        commits: [{ sha: "0123456789", commit: { message: "a (#404)" } }],
+      },
     });
     await assert.rejects(writeReview("o/r", "t", fetcher), /HTTP 404/u);
     assert.deepEqual(sent, []);

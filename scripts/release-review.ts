@@ -25,13 +25,24 @@ export const MARKER = "<!-- factory:release-review -->";
 /** release.yml の GITHUB_TOKEN で書くコメントの作者。印だけでは、ほかの人が同じ印のコメントを置ける */
 const AUTHOR = "github-actions[bot]";
 
-/** 左から順に当てるので、HTML のコメントと囲みは丸ごと読み飛ばし、その外の区分の行だけが 2 つ目の組に残る */
-const LINE = /<!--[\s\S]*?-->|^(`{3,}|~{3,})[\s\S]*?^\1|^区分[:：](.*)$/gmu;
+/** ひな形の説明（HTML のコメント）と、囲みの中の例は読まない */
+const visibleLines = (body: string): string[] => {
+  const [head, ...rest] = body.replaceAll("\r\n", "\n").split("<!--");
+  const text = [head, ...rest.map((part) => part.split("-->").slice(1).join("-->"))].join("");
+  let fence = "";
+  return text.split("\n").filter((line) => {
+    const mark = /^(?:`{3,}|~{3,})/u.exec(line)?.[0];
+    if (mark === undefined) return fence === "";
+    if (fence === "") fence = mark;
+    else if (mark.startsWith(fence)) fence = "";
+    return false;
+  });
+};
 
-/** ひな形の説明（HTML のコメント）と、囲みの中の例は読まない。行が 2 つ以上あれば重いほう */
+/** 行が 2 つ以上あれば重いほう */
 export const classificationOf = (body: string): Classified | undefined => {
-  const found = [...body.replaceAll("\r\n", "\n").matchAll(LINE)].flatMap((m) => {
-    const [name, ...reason] = (m[2] ?? "").split("—");
+  const found = visibleLines(body).flatMap((line) => {
+    const [name, ...reason] = (/^区分[:：](.*)$/u.exec(line)?.[1] ?? "").split("—");
     const kind = KINDS.find((k) => k === name!.trim());
     return kind === undefined ? [] : [{ kind, reason: reason.join("—").trim() }];
   });
@@ -160,7 +171,7 @@ export const writeReview = async (
   const { tag_name: tag } = await call<{ tag_name: string }>(`${repo}/releases/latest`);
   const commits = await allPages(async (page) => {
     const range = `${encodeURIComponent(tag)}...main`;
-    const found = await call<{ commits: { commit: { message: string } }[] }>(
+    const found = await call<{ commits: { sha: string; commit: { message: string } }[] }>(
       `${repo}/compare/${range}?per_page=${PAGE}&page=${page}`,
     );
     return found.commits;
@@ -177,7 +188,11 @@ export const writeReview = async (
   );
   const mine = comments.find((c) => c.user?.login === AUTHOR && c.body?.startsWith(MARKER));
   const direct = messages.filter((m) => pullNumbers([m]).length === 0).length;
-  const body = { body: reviewComment(pulls, direct) };
+  // 書き直しが落ちて前の一覧が残ったときに、古いと分かるようにする
+  const upTo = commits.at(-1)?.sha.slice(0, 7);
+  const body = {
+    body: `${reviewComment(pulls, direct)}\n${upTo === undefined ? "前の版からの変更はありません。" : `${upTo} までの一覧です。`}\n`,
+  };
   await (mine === undefined
     ? call(`${repo}/issues/${version.number}/comments`, { method: "POST", body })
     : call(`${repo}/issues/comments/${mine.id}`, { method: "PATCH", body }));

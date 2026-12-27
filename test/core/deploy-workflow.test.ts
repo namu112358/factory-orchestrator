@@ -711,6 +711,16 @@ describe("release.yml（版を作ったときに配る）", () => {
     assert.equal(release.match(/workflows\/deploy\.yml/gu)?.length, 1);
   });
 
+  it("配る前に見る一覧は、版を作らなかった push でだけ書き、配りはそれを待たない", () => {
+    const list = j.get("review-list") ?? "";
+    assert.equal(ifOf(list), "needs.release-please.outputs.release_created != 'true'");
+    assert.match(
+      list,
+      /\n {4}permissions:\n {6}contents: read\n {6}issues: write\n {6}pull-requests: write\n/u,
+    );
+    assert.match(j.get("deploy") ?? "", /\n {4}needs: release-please\n/u);
+  });
+
   it("版を作ったときだけ、Release の本文を機能ごとに括り直す。失敗しても配りを止めない", () => {
     const job = j.get("release-please") ?? "";
     const added = steps(job).slice(1);
