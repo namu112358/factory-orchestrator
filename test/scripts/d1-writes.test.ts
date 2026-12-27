@@ -140,6 +140,26 @@ describe("estimate", () => {
     assert.equal(e.statements[0]!.kind, "unknown");
   });
 
+  it("VIEW・TRIGGER を作る・消す文は 0 行と数え、数えられない文にしない", () => {
+    const trigger = "TRIGGER t AFTER INSERT ON items BEGIN DELETE FROM logs; END;";
+    const sql = [
+      "CREATE VIEW v AS SELECT id FROM items;",
+      "CREATE TEMP VIEW v AS SELECT id FROM items;",
+      "CREATE TEMPORARY VIEW v AS SELECT id FROM items;",
+      `CREATE ${trigger}`,
+      `CREATE TEMP ${trigger}`,
+      `create temporary ${trigger}`,
+      "DROP VIEW v;",
+      "DROP TRIGGER IF EXISTS t;",
+    ];
+    const e = ok(estimate(sql.join("\n"), [INIT], new Map()));
+    assert.deepEqual(
+      e.statements.map((s) => [s.kind, s.rows]),
+      sql.map(() => ["schema", 0]),
+    );
+    assert.equal(e.unknown, 0);
+  });
+
   it("INSERT … WITH … SELECT は、CTE でない最初の FROM の表を元にする", () => {
     const sql =
       "CREATE TABLE r (id TEXT PRIMARY KEY); INSERT INTO r (id) WITH c AS (SELECT id FROM logs) SELECT id FROM c;";
