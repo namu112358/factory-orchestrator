@@ -2,6 +2,7 @@ import * as v from "valibot";
 
 import { byCodeUnit } from "../../flow/core/order.ts";
 import { decimalInt, envValue } from "../../flow/core/schema.ts";
+import { urgentRank } from "../../flow/core/triage.ts";
 import type { Job, RefineLane } from "../../flow/core/types.ts";
 /**
  * 起動の口ごとの回数の見積もり（docs/design/routines.md の「起動の回数を数える」）。
@@ -102,14 +103,15 @@ export function parseFireBudget(vars: FireBudgetVars): { budget: FireBudget; pro
   };
 }
 
-/** 絞る重さを決める、起動する仕事。リファインメントの lane は、列が分からなければ持たない（priority として絞る） */
-export type FireWork = { job: Job; lane?: RefineLane };
+/** 絞る重さを決める、起動する仕事。リファインメントの lane は、列が分からなければ持たない（priority として絞る）。rank は待ちの並びの順（flow/core/triage.ts） */
+export type FireWork = { job: Job; lane?: RefineLane; rank?: number };
 
 /**
- * 残りがこの数以下なら待たせる。直し・レビューの起こし直しは絞らない（null）。自動の範囲の列は、そのまま実装まで進む見込みなので、
+ * 残りがこの数以下なら待たせる。直し・レビューの起こし直しと、人が急がせた Issue は絞らない（null）。自動の範囲の列は、そのまま実装まで進む見込みなので、
  * 実装と同じ所まで起動する
  */
-function holdAtOf({ job, lane }: FireWork, budget: FireBudget): number | null {
+function holdAtOf({ job, lane, rank }: FireWork, budget: FireBudget): number | null {
+  if (rank !== undefined && urgentRank(rank)) return null;
   if (job === "refine" && lane !== "scope") return budget.holdRefineAt;
   if (job === "refine" || job === "implement") return budget.holdImplementAt;
   return null;

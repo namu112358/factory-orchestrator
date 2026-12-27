@@ -16,6 +16,7 @@ import {
   parseFirePortOrder,
   type FireBudget,
 } from "../../src/dispatch/core/fire-budget.ts";
+import { queueRank } from "../../src/flow/core/triage.ts";
 
 const MIN = 60_000;
 const T0 = Date.UTC(2031, 0, 6, 9, 0);
@@ -115,6 +116,11 @@ describe("仕事の重さの順に絞る", () => {
     assert.equal(hasRoom(8, { job: "implement" }, SMALL), false);
     assert.equal(hasRoom(8, { job: "fix" }, SMALL), true);
     assert.equal(hasRoom(9, { job: "rereview" }, SMALL), true);
+    // 人が急がせた Issue は、直しと同じに待たせない
+    for (const job of ["refine", "implement"] as const) {
+      assert.equal(hasRoom(9, { job, rank: queueRank(["priority:p0"], false) }, SMALL), true);
+      assert.equal(hasRoom(9, { job, rank: queueRank(["priority:p1"], false) }, SMALL), false);
+    }
     // 上限に達したら、直しも後ろに回す（待たせはしない。429 の今の動きに任せる）
     assert.equal(hasRoom(10, { job: "fix" }, SMALL), false);
   });
