@@ -1,6 +1,7 @@
 import { beforeD1RowidsMigration, type RowidSnapshot } from "../d1/core/d1-writes.ts";
+import type { ProtectionsCheckRequest } from "../github/core/protections-check.ts";
 import { GithubReader, type RunStatus } from "../github/reader.ts";
-import { repositoryOf } from "../repository/repository.ts";
+import { repositoryOf, usesTrunkMergeProtection } from "../repository/repository.ts";
 import { directorOf } from "../repository/scope.ts";
 import { reconcileWindow } from "../slack/core/reconcile-window.ts";
 import type { IssueMeta } from "../slack/core/slack.ts";
@@ -31,6 +32,20 @@ export type ReconcileResult = {
 };
 
 /**
+ * マージの決まりを判定し直す頼み。main の設定が替わったとき・commit status（Webhook を受けていない）が付いたとき・出来事を
+ * 受けられなかったときも、答えが変わるため。積めなくても突き合わせは止めない（次の回にまた積む）
+ */
+async function recheckProtections(env: ReconcileEnv): Promise<void> {
+  if (!usesTrunkMergeProtection(env)) return;
+  const body: ProtectionsCheckRequest = { kind: "protections-check", sha: null };
+  try {
+    await env.GITHUB_SYNC_QUEUE.sendBatch([{ body }]);
+  } catch (error) {
+    console.error("マージの決まりを判定し直す頼みを積めませんでした", error);
+  }
+}
+
+/**
  * 毎時の突き合わせ。開いている Issue の一覧を読み、見直しに積む（docs/design/director.md の「毎時の突き合わせ」）。
  * 積むのは、開いていて合図のラベルか自動で付けるラベルがある Issue（sweepIssues）と、直近 1 時間に出来事があったのに見直しの記録が
  * 無い Issue（網。readNetIssues）と、オーケストレーターの台帳に終わっていない回・解いていない
@@ -54,6 +69,7 @@ export async function runReconcile(
   const swept = await director.planSweep(sweep);
   const reader = new GithubReader(config.token, config.repository, fetcher);
   await recheckApprovals(env, reader);
+  await recheckProtections(env);
   if (mainCiIssues !== undefined) {
     await askIssueFixes(env, issueFixes ?? []);
     await checkMainCi(env, reader, mainCiIssues, Date.now());
