@@ -57,10 +57,14 @@ export async function publishIssues(
   const snapshot: IssueSnapshot = {
     autoRefine: env.PLAN_AUTO_REFINE === "true",
     issues,
+    stoppedUntil: null,
   };
+  // 止まっている時刻はオーケストレーターが同じ行に書くので、読んでから書き直さず、1 つの文で引き継ぐ
   await env.DB.prepare(
     `INSERT INTO issue_snapshots (repository, snapshot, read_at) VALUES (?, ?, ?)
-     ON CONFLICT (repository) DO UPDATE SET snapshot = excluded.snapshot, read_at = excluded.read_at`,
+     ON CONFLICT (repository) DO UPDATE SET read_at = excluded.read_at,
+       snapshot = json_set(excluded.snapshot, '$.stoppedUntil',
+         json_extract(issue_snapshots.snapshot, '$.stoppedUntil'))`,
   )
     .bind(repositoryOf(env), JSON.stringify(snapshot), readAt)
     .run();

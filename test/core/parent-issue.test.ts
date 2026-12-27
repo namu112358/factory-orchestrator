@@ -6,6 +6,7 @@ import {
   hasUncheckedItem,
   isParentIssueRequest,
   isParentReopenRequest,
+  parentAskComment,
   parentCloseComment,
   parentIssueRequestOf,
   parentReopenComment,
@@ -55,6 +56,21 @@ describe("parentVerdict", () => {
       reason: "bad-shape",
     });
   });
+});
+
+describe("parentAskComment", () => {
+  const cases: [string, number[], string][] = [
+    ["1 件なら、その番号だけを書く", [12], "#12"],
+    ["2 件以上なら、番号を「・」でつなぐ", [12, 15, 18], "#12・#15・#18"],
+  ];
+  for (const [name, dropped, numbers] of cases) {
+    it(name, () => {
+      assert.equal(
+        parentAskComment(dropped),
+        `子の Issue がすべて閉じましたが、${numbers} は見送りか重複で閉じています。残りの仕事が無ければ、この Issue を閉じてください。あれば、子の Issue を足してください。`,
+      );
+    });
+  }
 });
 
 describe("hasUncheckedItem", () => {

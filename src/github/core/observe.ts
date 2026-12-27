@@ -27,6 +27,7 @@ import {
   nested,
   orNull,
   present,
+  type Pull,
   pullShape,
   read,
   reviewShape,
@@ -193,7 +194,8 @@ export function authorToAsk(json: unknown): string | null {
 function authorTrustOf(json: unknown, writer: boolean | null | undefined): AuthorTrust {
   const r = read(issueShape, json);
   if (r !== null && trustedByLook(r)) return "trusted";
-  return writer === true ? "trusted" : writer === false ? "outside" : "unverified";
+  if (writer === true) return "trusted";
+  return writer === false ? "outside" : "unverified";
 }
 
 /** 形は組織ごとに確かめていない（このリポジトリには無い）ので、名前と値の置き場を広く読む */
@@ -243,6 +245,11 @@ export type PullRow = Omit<
   | "attended"
 >;
 
+function pullStateOf(state: Pull["state"], mergedAt: number | null): PullRow["state"] {
+  if (state === "open") return "open";
+  return mergedAt === null ? "closed" : "merged";
+}
+
 /** `GET /repos/{owner}/{repo}/pulls?state=all` の答えから、Issue のブランチの PR を選ぶ。fork から出た PR は数えない */
 export function pickPull(
   json: unknown,
@@ -255,7 +262,7 @@ export function pickPull(
     if (r === null || number === null || sha === null || !ownPull(r)) return [];
     if (matchBranch(r.head.ref, naming)?.issue !== issue) return [];
     const mergedAt = r.merged_at;
-    const state = r.state === "open" ? "open" : mergedAt !== null ? "merged" : "closed";
+    const state = pullStateOf(r.state, mergedAt);
     return [
       {
         number,

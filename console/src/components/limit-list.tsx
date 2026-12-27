@@ -52,8 +52,12 @@ function runningWords(status: RepositoryStatus | undefined, kind: Slot): string 
   const mine = status.issues.filter((issue) => issue.slot === kind);
   const people = [...Map.groupBy(mine, (issue) => issue.owner ?? "担当者なし")];
   const each = people.map(([name, issues]) => `${name} ${issues.length}`).join("・");
-  return `今 ${mine.length} 件${people.length > 1 ? `（${each}）` : ""}`;
+  const breakdown = people.length > 1 ? `（${each}）` : "";
+  return `今 ${mine.length} 件${breakdown}`;
 }
+
+const currentLimitWords = (limit: number | null): string =>
+  limit === null ? "今の数は不明" : `今は ${limit} 件まで`;
 
 type Props = Readonly<{ account: string; repository: string }>;
 
@@ -139,7 +143,7 @@ function Works({ account, row, canChange, total, status }: WorksProps) {
       {asking !== null && (
         <ConfirmDialog
           title={`${asking.work.title}を、同時に ${asking.limit} 件まで進めますか？`}
-          description={`${repository} で、1 人につき ${asking.limit} 件まで AI が同時に動きます（${limits[asking.work.kind] === null ? "今の数は不明" : `今は ${limits[asking.work.kind]} 件まで`}）。同時に動く数が増えると、Claude の使用量と費用が早く増え、使用量の上限に早く届くことがあります。`}
+          description={`${repository} で、1 人につき ${asking.limit} 件まで AI が同時に動きます（${currentLimitWords(limits[asking.work.kind])}）。同時に動く数が増えると、Claude の使用量と費用が早く増え、使用量の上限に早く届くことがあります。`}
           action={`${asking.limit} 件にする`}
           pending={save.isPending}
           onConfirm={() => send(asking.work, asking.limit)}

@@ -450,10 +450,24 @@ describe("A. Mergify の門を縛る（.mergify.yml）", () => {
     assert.throws(() => parseYaml("a:\n  - b\n - c"));
     assert.throws(() => parseYaml("a: b\na: c"));
     assert.throws(() => readMergify("queue_rules:\n  - name: default\n"));
+    for (const [text, message] of [
+      ["", "空の塊"],
+      ["- a\nb: c", "2 行: 並びの中に並びでない行"],
+      ["- e: f\n    g: h", "1 行: 読み残し"],
+      ["a: b\nfoo", "2 行: 鍵の行でない foo"],
+      ["a:", "1 行: a が空"],
+    ]) {
+      assert.throws(() => parseYaml(text), { message });
+    }
     assert.deepEqual(parseYaml('a:\n  - b\n  - "#c"\nd:\n  - e: f\n    g:\n      - h'), {
       a: ["b", "#c"],
       d: [{ e: "f", g: ["h"] }],
     });
+    assert.deepEqual(parseYaml("- a\n- b: c\n  d:\n    - e\n- f"), [
+      "a",
+      { b: "c", d: ["e"] },
+      "f",
+    ]);
   });
 });
 

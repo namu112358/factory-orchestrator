@@ -26,8 +26,6 @@ type GateHost = {
 /** 控え（views）に出す済んだ Issue は、見直した新しい順にこの数まで */
 const VIEW_DONE_LIMIT = 20;
 
-export const HOUR_MS = 3_600_000;
-
 /** 決めるのには使わない（関門のほかの Issue の数え・GET /state・テストが読む） */
 export type PlanView = {
   issue: number;
