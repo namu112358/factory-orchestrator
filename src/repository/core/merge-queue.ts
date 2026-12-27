@@ -39,6 +39,13 @@ export function mergeQueueOf(
   };
 }
 
+/**
+ * Trunk の列に入れてよいリポジトリか。Trunk は PR に列のチェックを付けないので、列のチェックが Mergify のもの（既定）でないことで
+ * 見分ける。Mergify の列と Trunk の列に、同じ PR を入れないため
+ */
+export const mayUseTrunk = (check: string | undefined): boolean =>
+  mergeQueueOf(check, [])?.check !== MERGIFY.check;
+
 export const isQueueCheck = (name: unknown, queue: MergeQueue | null): boolean =>
   queue !== null && name === queue.check;
 
