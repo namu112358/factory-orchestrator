@@ -68,19 +68,7 @@ const later = (a: CheckRun, b: CheckRun): boolean =>
   a.conclusion === null ||
   (b.conclusion !== null && (a.completed_at ?? "") > (b.completed_at ?? ""));
 
-/** 後ろのものほど通しにくい。並びに無い結果は、いちばん通しにくい失敗とみなす */
-const LENIENT = ["success", "skipped", "neutral", null];
-
-/**
- * 同じ App の同じ名前のチェックのうち、答えにするもの。ワークフローごとに最新のものを取り、いちばん通しにくいものを選ぶ。
- * 別のワークフローに同じ名前のジョブを足しても、元のジョブの失敗を隠せないようにするため
- */
-function strictest(runs: readonly CheckRun[]): CheckRun[] {
-  const groups = pick(runs, ({ workflow: w }) => (w ? `${w.path} ${w.event}` : ""), newer);
-  const rank = (run: CheckRun) => LENIENT.indexOf(run.conclusion);
-  const order = (run: CheckRun) => (rank(run) === -1 ? LENIENT.length : rank(run));
-  return [...groups.values()].toSorted((a, b) => order(b) - order(a)).slice(0, 1);
-}
+const appNameOf = (run: CheckRun): string => `@${run.app?.slug ?? ""}/${run.name}`;
 
 /** 鍵ごとに、wins が勝つと言うものを残す */
 function pick(
@@ -101,8 +89,7 @@ function pick(
  * 名前だけのほうには入れず、unclearNames で「決められない」とする
  */
 function verdicts({ runs, statuses }: PullFacts): Map<string, string | null> {
-  const nameOf = (run: CheckRun) => `@${run.app?.slug ?? ""}/${run.name}`;
-  const byApp = pick([...Map.groupBy(runs, nameOf).values()].flatMap(strictest), nameOf, newer);
+  const byApp = pick(runs, appNameOf, newer);
   const named = [...byApp.values()].filter((run) => !run.name.startsWith("@"));
   const bare = pick(named, (run) => run.name, later);
   const out = new Map([...bare, ...byApp].map(([key, run]) => [key, run.conclusion]));
@@ -117,8 +104,28 @@ function verdicts({ runs, statuses }: PullFacts): Map<string, string | null> {
   return out;
 }
 
-const unclearNames = ({ runs, statuses }: PullFacts): string[] =>
-  [...runs.map((r) => r.name), ...statuses.map((s) => s.context)].filter((n) => n.startsWith("@"));
+/**
+ * 同じ App の同じ名前のジョブが、別のワークフロー（か別の出来事）にあり、それぞれの最新の結果が食い違う名前。どちらかを選ぶと、
+ * 別のワークフローに同じ名前のジョブを足して、元のジョブの失敗を隠せるので、「決められない」とする
+ */
+function clashingNames(runs: readonly CheckRun[]): string[] {
+  const jobOf = (run: CheckRun) =>
+    `${appNameOf(run)} ${run.workflow?.path ?? ""} ${run.workflow?.event ?? ""}`;
+  const known = new Map<string, string | null>();
+  return [...pick(runs, jobOf, newer).values()].flatMap((run) => {
+    const name = appNameOf(run);
+    const clashes = known.has(name) && known.get(name) !== run.conclusion;
+    known.set(name, run.conclusion);
+    return clashes ? [name, run.name] : [];
+  });
+}
+
+const unclearNames = ({ runs, statuses }: PullFacts): string[] => [
+  ...[...runs.map((r) => r.name), ...statuses.map((s) => s.context)].filter((n) =>
+    n.startsWith("@"),
+  ),
+  ...clashingNames(runs),
+];
 
 function checkFacts(input: PullFacts): [string, Fact][] {
   const found = verdicts(input);

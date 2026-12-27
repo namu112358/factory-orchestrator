@@ -18,7 +18,7 @@ export const isProtectionsCheckRequest = (x: unknown): x is ProtectionsCheckRequ
   v.is(ProtectionsCheckRequestSchema, x);
 
 /**
- * 答えが変わりうる出来事。チェックは 1 つずつ（check_run）でなく組の終わりで見る。1 回の判定で GitHub を 10 回ほど読むため。
+ * 答えが変わりうる出来事。チェックは 1 つずつ（check_run）でなく組の終わりで見る。1 回の判定で GitHub を何度も読むため。
  * 自分の書いたチェックの組の終わりでも判定し直すが、同じ答えは書かないので止まる
  */
 export function protectionsCheckRequestOf(
