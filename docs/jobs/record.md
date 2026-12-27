@@ -4,7 +4,7 @@
 
 ## 始めるとき
 
-1. 同じ目的の Issue を探します（`gh api -X GET search/issues -f q='repo:{owner}/{repo} is:issue <語>'`）。あれば使い、無ければ作ります。1 つの目的に 1 つで、PR が増えても同じ Issue に結びます。
+1. 同じ目的の Issue を探します（`gh api -X GET search/issues -F q='repo:{owner}/{repo} is:issue <語>'`）。あれば使い、無ければ作ります。1 つの目的に 1 つで、PR が増えても同じ Issue に結びます。
 2. 作るときは、「目的」（なぜ始めるか・だれが何に困っているか）と「受入条件」（何が確かめられたら終わりか）の見出しで書きます。誤字のような小さな直しは、どちらも 1 行で足ります。
 3. **`next:human` を、作る呼び出しの中で付けます。** 後から付けると、その間にオーケストレーターが拾って、同じものを実装し始めることがあります。
 
@@ -12,7 +12,7 @@
    gh api -X POST "repos/{owner}/{repo}/issues" -f title="<題>" -F body=@/tmp/issue.md -f "labels[]=next:human" --jq .number
    ```
 
-4. 今ある Issue を使うときは、先に `next:human` を付けて `next:implement`・`next:refine` を外します。`state:working` が付いているか、その Issue の PR が開いていれば、AI が進めています。引き取ってよいかを、頼んだ人に確かめます。
+4. 今ある Issue を使うときは、先に `state:working` と開いている PR を見ます。どちらかがあれば AI が進めているので、引き取ってよいかを頼んだ人に確かめるまで、ラベルを変えません（`next:human` を付けると、動いている回が止まる）。無ければ、`next:human` を付けてから `next:implement`・`next:refine` を外します。
 5. AI の回に任せるための Issue と、後でやることを書く Issue には、`next:human` を付けません。
 
 ## 決まったとき

@@ -27,17 +27,22 @@ const afterComment = (part) => {
   return end === -1 ? `<!--${part}` : part.slice(end + 3);
 };
 
+/** 囲みは箇条書きの行でも始まる（見落とすと、閉じる行を始まりと取り違え、後ろをすべて隠す） */
+const FENCE_OPEN = /^\s*(?:(?:[-*+]|\d+[.)])\s+)*(`{3,}|~{3,})/u;
+const FENCE_CLOSE = /^\s*(`{3,}|~{3,})\s*$/u;
+
 /** ひな形の説明（HTML のコメント）と、囲みの中の例は読まない。閉じていない `<!--` は、文の中で触れただけなので残す */
 const visibleLines = (text) => {
   const [head, ...rest] = text.replaceAll("\r\n", "\n").split("<!--");
   const shown = [head, ...rest.map(afterComment)].join("");
   let fence = "";
   return shown.split("\n").filter((line) => {
-    const mark = /^ {0,3}(`{3,}|~{3,})/u.exec(line)?.[1];
-    if (mark === undefined) return fence === "";
-    if (fence === "") fence = mark;
-    else if (mark.startsWith(fence)) fence = "";
-    return false;
+    if (fence !== "") {
+      if (FENCE_CLOSE.exec(line)?.[1].startsWith(fence)) fence = "";
+      return false;
+    }
+    fence = FENCE_OPEN.exec(line)?.[1] ?? "";
+    return fence === "";
   });
 };
 
@@ -102,7 +107,7 @@ export const linkProblem = async (pull, read) => {
   if (isExempt(pull)) return undefined;
   const numbers = linkedIssues(pull.body ?? "");
   if (numbers.length === 0) {
-    return "PR の本文に、Issue に結ぶ行（`Closes #番号` か `Refs #番号`）がありません";
+    return "PR の本文に、行の頭から書いた Issue に結ぶ行（`Closes #番号` か `Refs #番号`）がありません";
   }
   const problems = [];
   for (const number of numbers.slice(0, MAX_LINKS)) {

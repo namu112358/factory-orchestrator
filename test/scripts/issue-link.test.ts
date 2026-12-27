@@ -30,6 +30,15 @@ describe("結ぶ行を読む", () => {
     assert.deepEqual(linkedIssues("ひな形の `<!--` を足した\n\nCloses #1"), [1]);
   });
 
+  it("箇条書きの行で始まる囲みは、閉じた後ろだけを読む", () => {
+    for (const mark of ["- ", "1. ", "  - "])
+      assert.deepEqual(
+        linkedIssues(`${mark}\`\`\`sh\n  Closes #1\n  - \`\`\`\n    \`\`\`\n\nCloses #2`),
+        [2],
+        mark,
+      );
+  });
+
   it("触れただけの番号・ひな形の説明・囲みの中・番号の無い行は数えない", () => {
     const body =
       "#5 で見つけた。前は Closes #6 だった\n原因: #7\n<!-- Closes #8 -->\n```\nCloses #9\n```\nCloses #\nRefs other/repo#1";
