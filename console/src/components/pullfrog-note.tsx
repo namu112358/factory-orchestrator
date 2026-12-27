@@ -24,9 +24,9 @@ export function PullfrogNote({ repository }: Readonly<{ repository: LabelWrite }
 }
 
 function Overlap({ repository }: Readonly<{ repository: LabelWrite }>) {
-  const { write, changed_at: since, pullfrog } = repository;
-  const { labeled_at: at } = pullfrog;
-  if (write !== true || since === null || at === null || at <= since) return null;
+  const { write, changed_at, pullfrog } = repository;
+  const since = write === true ? changed_at : null;
+  if (since === null || (pullfrog.labeled_at ?? 0) <= since) return null;
   return (
     <p className="text-warning-text">
       「GitHub に付ける」にした後も、Pullfrog がラベルを付けています。Pullfrog の「Label
