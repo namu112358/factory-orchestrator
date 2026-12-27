@@ -86,6 +86,15 @@ const refusal = (status: number): string => {
   return `HTTP ${status}`;
 };
 
+/** 一覧の 1 ページから、キューの名前と ID の組を取り出す。どちらかが読めない要素は飛ばす */
+const queueEntriesOf = (list: readonly unknown[]): [name: string, id: string][] =>
+  list.flatMap((q) => {
+    if (!isObject(q)) return [];
+    const name = text(q["queue_name"]);
+    const id = text(q["queue_id"]);
+    return name === undefined || id === undefined ? [] : [[name, id]];
+  });
+
 /** キューの名前 → ID。読めなければ理由 */
 const queueIds = async (
   account: string,
@@ -97,11 +106,8 @@ const queueIds = async (
     if (answer.status !== 200) return { ids, reason: refusal(answer.status) };
     const result = resultOf(answer.body);
     if (!Array.isArray(result)) return { ids, reason: "キューの一覧の答えを読めない" };
-    for (const q of result) {
-      const name = isObject(q) ? text(q["queue_name"]) : undefined;
-      const id = isObject(q) ? text(q["queue_id"]) : undefined;
-      if (name !== undefined && id !== undefined) ids.set(name, id);
-    }
+    for (const [name, id] of queueEntriesOf(result)) ids.set(name, id);
+    // 飛ばした要素があっても次のページを読むように、取り出した組の数では決めない
     if (result.length < PAGE) break;
   }
   return { ids };
