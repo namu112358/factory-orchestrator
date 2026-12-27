@@ -1,4 +1,5 @@
 import { parseRetry, parseReviewed, parseSnapshot } from "../flow/core/issue-snapshot.ts";
+import { login } from "../flow/core/person.ts";
 import { slotOf } from "./core/limits.ts";
 import { gateRetryOf, type Review, standingOf, withReviews } from "./core/standing.ts";
 import type { ApiAnswer, PortsEnv } from "./ports-api.ts";
@@ -64,7 +65,8 @@ async function statusOf(env: PortsEnv, { snapshot: text, recorded, ...row }: Row
     const { title, since } = issue;
     const retry_at = gateRetryOf(issue, setting)?.nextAt ?? null;
     const slot = slotOf(issue, setting);
-    const owner = issue.people[0] ?? null;
+    // 本体の枠の数え方と同じく、bot は持ち主と読まない
+    const owner = login(issue.people[0]);
     const at = { issue: issue.issue, title, since, retry_at, slot, owner };
     return [{ ...at, ...standingOf(issue, setting) }];
   });
