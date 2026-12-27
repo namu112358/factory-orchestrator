@@ -32,6 +32,7 @@ CI（`.github/workflows/ci.yml` の `check`）が、PR ごとに同じ 4 つを�
 | `scripts/release-review.ts`                                                               | 版を配る前に人がまとめて見る一覧を、版の PR のコメントに書く（PR の本文の区分の行を読む）                                                                 |
 | `.github/workflows/change-class.yml`・`scripts/check-change-class.ts`                     | PR の区分を読み、人の承認を待たずにマージしてよいかをチェック `change-class` に書く（判定は `src/flow/core/change-class.ts`）                             |
 | `.github/workflows/deploy.yml`・`deploy-worker.yml`                                       | 配りのワークフロー（版を出したときと手の起動で全 Worker に配る。マイグレーションは人の承認の後に当てる。`docs/runbooks/deploy.md`）                       |
+| `scripts/deploy-failure.ts`・`.github/workflows/deploy-fixed.yml`                         | 落ちた配りの Issue を作る・直って閉じたら配り直しを持ち主に頼む（`docs/runbooks/deploy.md` の「落ちたとき」）                                             |
 | `scripts/render-wrangler-config.ts`・`scripts/deploy-lookups.ts`                          | 配りの設定のファイル（commit しない）を、`wrangler.jsonc` と環境変数から作る。置いていない値は Cloudflare から引く                                        |
 | `scripts/tag-resources.ts`                                                                | 配った物（Worker・キュー・D1）に Cloudflare のタグを付ける（付けられなくても配りは止めない）                                                              |
 | `src/index.ts`                                                                            | Worker の入り口                                                                                                                                           |

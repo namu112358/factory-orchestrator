@@ -1,0 +1,35 @@
+name: Deploy fixed
+
+# 落ちた配りの Issue（scripts/deploy-failure.ts が作る）が直って閉じたら、持ち主に配り直しを頼む（docs/runbooks/deploy.md の「落ちたとき」）。
+# 配り直しは自動でしない。本番に配ると決めるのは人なので
+on:
+  issues:
+    types: [closed]
+
+permissions: {}
+
+jobs:
+  ask:
+    name: 配り直しを頼む
+    if: >-
+      ${{ github.event.issue.state_reason == 'completed' && github.event.issue.user.login == 'github-actions[bot]'
+      && contains(github.event.issue.body, '<!-- factory:deploy-failure') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Issue にコメントする
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ISSUE: ${{ github.event.issue.number }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          pulls="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/pulls?q=is%3Aopen+label%3A%22autorelease%3A+pending%22"
+          deploy="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/workflows/deploy.yml"
+          gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$ISSUE/comments" --silent -f body="@$OWNER この Issue が閉じました。まだ配り直していなければ、次のどちらかで配ってください。
+
+          - 直しが新しい版に入るとき: [版の PR]($pulls) に \`@mergifyio queue\` とコメントする
+          - 版の PR が無いか、急ぐとき: [Deploy]($deploy) の Run workflow を押す（main の先頭を配る）
+
+          当てていないマイグレーションがあれば、途中で承認を待ちます。"
