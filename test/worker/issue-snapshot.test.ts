@@ -161,6 +161,22 @@ describe("今の状況の API", () => {
     ]);
   });
 
+  it("同時に進める数の、どの仕事に入るかと担当者を出す。bot は担当者と読まない", async () => {
+    await seed();
+    await live();
+    await put(REPOSITORY, [
+      listed(1),
+      listed(2, { people: ["helper[bot]"], phase: "refining" }),
+      listed(3, { people: [], phase: "approve-wait" }),
+    ]);
+    const { repositories } = await read("code-a");
+    expect(repositories.find((r) => r.repository === REPOSITORY)?.issues).toMatchObject([
+      { issue: 1, slot: "implement", owner: "dev-a" },
+      { issue: 2, slot: "refine-priority", owner: null },
+      { issue: 3, slot: null, owner: null },
+    ]);
+  });
+
   it("控えより後の見直しだけを重ね、閉じた Issue を除く", async () => {
     await seed();
     await live();
