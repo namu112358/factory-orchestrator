@@ -10,8 +10,11 @@ const LIFETIME_MS = 10 * 60_000;
 
 /** @typedef {Record<string, string | undefined>} Env */
 
+/** TMPDIR は、道具の中とフックで違うことがある（Bash のサンドボックス）。同じ場所を見るため、頼らない */
+export const SHARED_TEMP = process.platform === "win32" ? tmpdir() : "/tmp";
+
 /** @param {Env} env */
-const dirOf = (env) => env.FACTORY_PULL_STATE_DIR || join(tmpdir(), "factory-pull");
+const dirOf = (env) => env.FACTORY_PULL_STATE_DIR || join(SHARED_TEMP, "factory-pull");
 /** @param {Env} env */
 const fileOf = (env) =>
   join(dirOf(env), (env.CLAUDE_CODE_SESSION_ID || "none").replaceAll(/[^\w-]/gu, "_"));

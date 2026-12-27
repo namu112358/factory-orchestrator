@@ -8,12 +8,14 @@ import { sep } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
 
-import { allowGh, forbidGh } from "./fallback.mjs";
+import { allowGh, forbidGh, SHARED_TEMP } from "./fallback.mjs";
 
 const USAGE = "--title <題> --body-file <一時のディレクトリのファイル> [--base <ブランチ>]";
 const REMOTE = /[/:]([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/u;
 /** gh で作り直しても直らない答え（渡した値の誤り・AI が進めている） */
 const FINAL = new Set([400, 409]);
+/** Bash の時間切れで止められると、gh を通す印を置けないので、先に諦める */
+const TIMEOUT_MS = 20_000;
 const RETRY_WAITS_MS = [3_000, 10_000];
 
 /** 終了コード */
@@ -46,7 +48,8 @@ function git(...args) {
 function readBody(path) {
   if (!existsSync(path)) throw new InputError(`本文のファイルが無い: ${path}`);
   const file = realpathSync(path);
-  if (!file.startsWith(realpathSync(tmpdir()) + sep))
+  const temps = [tmpdir(), SHARED_TEMP].map((dir) => realpathSync(dir) + sep);
+  if (!temps.some((dir) => file.startsWith(dir)))
     throw new InputError(`本文は一時のディレクトリ（${tmpdir()}）に置く: ${path}`);
   return readFileSync(file, "utf8");
 }
@@ -133,6 +136,7 @@ async function ask(args, env, ports) {
         },
         body: JSON.stringify({ ...pull, session_id: session }),
         redirect: "error",
+        signal: AbortSignal.timeout(TIMEOUT_MS),
       });
       return { status: response.status, text: await response.text() };
     } catch (error) {
