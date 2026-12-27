@@ -36,7 +36,7 @@ export type Verdict = {
   /** none は、当たる規則が無い（Mergify は neutral にし、GitHub は通す） */
   outcome: Outcome | "none";
   rules: readonly { name: string; outcome: Outcome; left: readonly string[] }[];
-  /** 自分で列に入れる条件（auto_merge_conditions）を、PR ごとに当てた答え。設定に無ければ付かない */
+  /** 自分で列に入れる条件（auto_merge_conditions）を、PR ごとに当てた答え。設定に無ければ、無いか空 */
   autoMerge?: readonly AutoMerge[];
 };
 
