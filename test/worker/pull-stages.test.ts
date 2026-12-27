@@ -57,17 +57,21 @@ const push = (pr: number, n: number, minute: number) =>
     first_seen_at: at(minute),
   });
 
-const check = (pr: number, n: number, [from, to]: number[], conclusion: string) =>
-  insert("check_results", {
-    repository: REPOSITORY,
-    id: ++seq,
-    pr,
-    sha: `sha${n}`,
-    name: "check",
-    conclusion,
-    started_at: at(from ?? 0),
-    completed_at: at(to ?? 0),
-  });
+const checkOf =
+  (name: string) =>
+  (pr: number, n: number, [from, to]: number[], conclusion: string) =>
+    insert("check_results", {
+      repository: REPOSITORY,
+      id: ++seq,
+      pr,
+      sha: `sha${n}`,
+      name,
+      conclusion,
+      started_at: at(from ?? 0),
+      completed_at: at(to ?? 0),
+    });
+
+const check = checkOf("check");
 
 type Event = { name?: string; tool?: string; usd?: number; sub?: boolean };
 
@@ -265,6 +269,21 @@ describe("queries/pull-stages.sql", () => {
     expect(await run(pullStages)).toMatchObject([
       { pr: 5, made_by: "attended", record: "none", ci_s: 240, wait_s: 360, total_usd: null },
     ]);
+  });
+});
+
+describe("分けた CI のジョブ", () => {
+  const split = [
+    pull(6, "feat/f", 0, 10),
+    push(6, 1, 0),
+    checkOf("check-static")(6, 1, [1, 4], "failure"),
+    checkOf("check-worker-1")(6, 1, [2, 5], "success"),
+    check(6, 1, [5, 6], "failure"),
+  ];
+
+  it("重なりを 1 度だけ数えて CI の時間にし、突き返しはまとめの check だけで数える", async () => {
+    await env.DB.batch(split);
+    expect(await run(pullStages)).toMatchObject([{ pr: 6, ci_s: 5 * 60, ci_stops: 1 }]);
   });
 });
 
