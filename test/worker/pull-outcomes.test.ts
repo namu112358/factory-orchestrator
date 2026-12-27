@@ -59,6 +59,13 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+const spent = (id: string, cost: number | null, tokens: number | null = 10) =>
+  env.DB.prepare(
+    `INSERT INTO otel_events (repository, id, name, at, session_id, cost_usd, input_tokens,
+       cache_read_tokens, attributes, attribute_keys, resource, resource_keys, received_at)
+     VALUES (?, ?, 'claude_code.api_request', 1, ?, ?, ?, ? * 9, '{}', '[]', '{}', '[]', 1)`,
+  ).bind(REPO, `e-${id}`, id, cost, tokens, tokens);
+
 describe("マージした PR のその後を D1 に残す", () => {
   it("番号とマージの commit のどちらの指し方でも結び、2 回届いても増えない", async () => {
     await target(9201);
@@ -195,12 +202,6 @@ describe("マージした PR の問い合わせ", () => {
       env.DB.prepare(
         "INSERT INTO sessions (repository, session_id, issue, run) VALUES (?, ?, ?, ?)",
       ).bind(REPO, id, issue, n);
-    const spent = (id: string, cost: number | null) =>
-      env.DB.prepare(
-        `INSERT INTO otel_events (repository, id, name, at, session_id, cost_usd, input_tokens,
-           cache_read_tokens, attributes, attribute_keys, resource, resource_keys, received_at)
-         VALUES (?, ?, 'claude_code.api_request', 1, ?, ?, 10, 90, '{}', '[]', '{}', '[]', 1)`,
-      ).bind(REPO, `e-${id}`, id, cost);
     const opened = (id: string, pr: number) =>
       env.DB.prepare(
         "INSERT INTO session_pulls (repository, session_id, pr, title, at) VALUES (?, ?, ?, '題', 1)",
@@ -239,6 +240,10 @@ describe("マージした PR の問い合わせ", () => {
       merged(9, null, old - 5),
       spent("m3", null),
       opened("m3", 9),
+      // 逆に、費用だけがある
+      merged(10, null, old - 6),
+      spent("m4", 2, null),
+      opened("m4", 10),
       // 出さない: 版の PR・マージしていない PR
       merged(7, null, old, "release-please--branches--main"),
       env.DB.prepare("INSERT INTO pull_requests (repository, pr) VALUES (?, 8)").bind(REPO),
@@ -283,6 +288,7 @@ describe("マージした PR の問い合わせ", () => {
       },
       { pr: 6, ...other, cost_usd: null, tokens: null, cost_from: "unlinked" },
       { pr: 9, ...other, cost_usd: null, tokens: 100, cost_from: "sessions" },
+      { pr: 10, ...other, cost_usd: 2, tokens: null, cached_tokens: null },
     ]);
   });
 });

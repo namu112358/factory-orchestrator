@@ -65,8 +65,8 @@ issue_costs AS (
     repository,
     issue,
     SUM(CASE WHEN api_requests > 0 THEN cost_usd END) AS cost_usd,
-    SUM(CASE WHEN api_requests > 0
-      THEN input_tokens + output_tokens + cache_read_tokens + cache_creation_tokens END) AS tokens,
+    NULLIF(SUM(CASE WHEN api_requests > 0
+      THEN input_tokens + output_tokens + cache_read_tokens + cache_creation_tokens END), 0) AS tokens,
     SUM(CASE WHEN api_requests > 0 THEN cache_read_tokens END) AS cached_tokens,
     SUM(claimed_at IS NOT NULL AND api_requests = 0) AS missing_runs
   FROM run_costs
@@ -83,7 +83,7 @@ auto_costs AS (
 ),
 session_costs AS (
   SELECT repository, pr, cost_usd,
-    input_tokens + output_tokens + cache_read_tokens + cache_creation_tokens AS tokens,
+    NULLIF(input_tokens + output_tokens + cache_read_tokens + cache_creation_tokens, 0) AS tokens,
     cache_read_tokens AS cached_tokens
   FROM session_pull_costs
   WHERE pr IS NOT NULL
@@ -112,11 +112,11 @@ SELECT
     ELSE ROUND(COALESCE(a.cost_usd, 0) + COALESCE(s.cost_usd, 0), 6)
   END AS cost_usd,
   CASE
-    WHEN a.tokens IS NULL AND s.pr IS NULL THEN NULL
+    WHEN a.tokens IS NULL AND s.tokens IS NULL THEN NULL
     ELSE COALESCE(a.tokens, 0) + COALESCE(s.tokens, 0)
   END AS tokens,
   CASE
-    WHEN a.tokens IS NULL AND s.pr IS NULL THEN NULL
+    WHEN a.tokens IS NULL AND s.tokens IS NULL THEN NULL
     ELSE COALESCE(a.cached_tokens, 0) + COALESCE(s.cached_tokens, 0)
   END AS cached_tokens,
   CASE
