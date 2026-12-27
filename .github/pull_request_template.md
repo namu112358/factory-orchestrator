@@ -26,6 +26,6 @@
 
 <!-- 入れなかったもの、影響する機能・データ・運用、マージの後に人がすること -->
 
-<!-- 目的と受入条件のある Issue に、行の頭から Closes か Refs で必ず結ぶ（無いと `issue-link` のチェックが落ちる。書き方: docs/jobs/record.md）。前の PR が生んだ不具合の直しで、その PR が分かるときは「原因: #<PR の番号>」の行も書く（docs/jobs/implement.md） -->
+<!-- 目的と受入条件のある Issue に、行の頭から Closes か Refs で必ず結ぶ（無いと `issue-link` のチェックが落ち、マージできない。書き方: docs/jobs/record.md）。前の PR が生んだ不具合の直しで、その PR が分かるときは「原因: #<PR の番号>」の行も書く（docs/jobs/implement.md） -->
 
 Closes #
