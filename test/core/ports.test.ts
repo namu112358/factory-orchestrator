@@ -617,7 +617,10 @@ describe("口のアカウントの名前（account。Issue #306）", () => {
     assert.ok(b.people.get("dev-a")?.shared?.every((s) => !("account" in s)));
     assert.deepEqual(portAccounts(b), new Map());
     assert.equal(problems.length, bad.length);
-    assert.match(problems[0] ?? "", /1 番めの口のアカウントの名前の形が合いません/u);
+    assert.match(
+      problems[0] ?? "",
+      /1 番めの口の、Claude のアカウントを見分ける名前の形が合いません/u,
+    );
     for (const problem of problems) {
       for (const secret of ["dev-a", "fire-a", "token", "a b", "-a"]) {
         assert.ok(!problem.includes(secret), `${problem} に ${secret} が無い`);

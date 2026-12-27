@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import type { FormEvent } from "react";
+import { type FormEvent, useState } from "react";
 
 import { ErrorNote } from "@/components/error-note";
 import { Button } from "@/components/ui/button";
@@ -19,6 +19,8 @@ import { KIND_WORDS } from "../lib/words.ts";
 
 /** src/console/core/ports-input.ts の LABEL と同じ形。送る前にブラウザが止める */
 const LABEL = String.raw`[A-Za-z0-9][A-Za-z0-9_\-]*`;
+
+const LABEL_SHAPE = new RegExp(`^(?:${LABEL})?$`, "u");
 
 const control = "h-10 text-base sm:h-8 sm:text-sm";
 
@@ -126,13 +128,37 @@ function SecretFields() {
         />
         <FieldDescription>登録した後は、末尾 4 文字しか出ません。</FieldDescription>
       </Field>
-      <Field>
-        <FieldLabel htmlFor="label">アカウントの名前（任意）</FieldLabel>
-        <Input className={control} id="label" name="label" maxLength={32} pattern={LABEL} />
-        <FieldDescription>
-          英数字と - _ だけ。同じ Claude のアカウントの起動先には、同じ名前を付けます。
-        </FieldDescription>
-      </Field>
+      <LabelField />
     </>
+  );
+}
+
+function LabelField() {
+  const [label, setLabel] = useState("");
+  const wrong = !LABEL_SHAPE.test(label);
+  return (
+    <Field data-invalid={wrong}>
+      <FieldLabel htmlFor="label">Claude のアカウントを見分ける名前（任意）</FieldLabel>
+      <Input
+        className={control}
+        id="label"
+        name="label"
+        placeholder="例: main"
+        maxLength={32}
+        pattern={LABEL}
+        value={label}
+        onChange={(event) => setLabel(event.target.value)}
+        aria-invalid={wrong}
+        aria-describedby="label-help label-wrong"
+      />
+      <p id="label-wrong" role="alert" className="text-sm text-destructive empty:hidden">
+        {wrong &&
+          "使えるのは英数字と - _ だけで、メールアドレスは入りません。main のような短い名前にするか、空のままにしてください。"}
+      </p>
+      <FieldDescription id="label-help">
+        自分で決める短い名前です。Claude のアカウントが 1 つなら、空のままで構いません。2
+        つ以上なら、同じアカウントの起動先に同じ名前を付けます。
+      </FieldDescription>
+    </Field>
   );
 }
