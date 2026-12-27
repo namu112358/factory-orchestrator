@@ -113,3 +113,44 @@ export const approvalReason = (
 ): string | undefined =>
   bodyReason(body, mode) ??
   history.map((past) => pastReason(past, mode)).find((reason) => reason !== undefined);
+
+/** ファイルごとの上限。1 件に 1 ファイルと 1 つの数でなければ投げる（ほかの形は test/scripts/complexity-ratchet.test.ts が断る） */
+const maxima = (text: string): Map<string, number> => {
+  const { overrides } = JSON.parse(text) as {
+    overrides: { files: string[]; rules: { complexity: [string, { max: number }] } }[];
+  };
+  return new Map(
+    overrides.map(({ files, rules }) => {
+      const [file, ...more] = files;
+      const { max } = rules.complexity[1];
+      if (file === undefined || more.length > 0 || !Number.isInteger(max))
+        throw new Error("形が違う");
+      return [file, max];
+    }),
+  );
+};
+
+/**
+ * 複雑度の例外の一覧（.oxlint-complexity.json）が main より増えたので、承認を待たせる理由。増えていなければ undefined。
+ * CI で落とすと、例外を減らした PR の取り消しと急ぎの直しも通せないので、持ち主の Approve を待つ側に置く。
+ * renamed は「今の名前 → main の名前」。main に一覧がまだ無ければ before は null
+ */
+export const exceptionReason = (
+  before: string | null,
+  after: string | null,
+  renamed: ReadonlyMap<string, string>,
+): string | undefined => {
+  if (before === null) return undefined;
+  if (after === null) return "複雑度の例外の一覧が無い";
+  try {
+    const old = maxima(before);
+    const grown = [...maxima(after)].filter(
+      ([file, max]) => max > (old.get(renamed.get(file) ?? file) ?? 0),
+    );
+    return grown.length === 0
+      ? undefined
+      : `複雑度の例外が、main より増えている（${grown.map(([file, max]) => `${file}: ${max}`).join("、")}）`;
+  } catch {
+    return "複雑度の例外の一覧を読めない";
+  }
+};

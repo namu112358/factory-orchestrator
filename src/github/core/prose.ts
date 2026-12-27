@@ -5,16 +5,16 @@ const CODE_SPAN = /(?<!`)`[^`\n]+`(?!`)/gu;
 const COMMENT_START = "<!--";
 const CLOSED_COMMENT = /<!--[\s\S]*?-->/gu;
 
-type Fence = { kind: "fence"; mark: string; indent: number };
+export type Fence = { kind: "fence"; mark: string; indent: number };
 /** 次の行へ続くもの。隠しコメントの before は、その前にあった文（閉じた後の文とつなげて 1 行にする） */
 type Open = Fence | { kind: "comment"; before: string } | null;
 
-function fenceOf(line: string): Fence | null {
+export function fenceOf(line: string): Fence | null {
   const [, { length: indent } = "", mark] = FENCE.exec(line) ?? [];
   return mark === undefined ? null : { kind: "fence", mark, indent };
 }
 
-function closesFence(line: string, fence: Fence): boolean {
+export function closesFence(line: string, fence: Fence): boolean {
   const end = fenceOf(line);
   if (end === null || line.trim() !== end.mark) return false;
   // それより深い字下げの「```」は、GitHub では囲みの中身

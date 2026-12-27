@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, it } from "node:test";
 
-import { checkChangeClass } from "../../scripts/check-change-class.ts";
+import { checkChangeClass, listReason } from "../../scripts/check-change-class.ts";
 
 const target = {
   repository: "acme/app",
@@ -73,7 +77,7 @@ describe("checkChangeClass", () => {
   for (const [name, answer, conclusion] of cases) {
     it(`${name}: ${conclusion}`, async () => {
       const { fetcher, runs } = github(answer);
-      await checkChangeClass(target, fetcher);
+      await checkChangeClass(target, fetcher, () => undefined);
       assert.deepEqual(
         runs.map((r) => [r.name, r.head_sha, r.conclusion]),
         [["change-class", target.sha, conclusion]],
@@ -83,7 +87,16 @@ describe("checkChangeClass", () => {
 
   it("慎重型では、見える変更も待たせる", async () => {
     const { fetcher, runs } = github(pull(SMALL, []));
-    await checkChangeClass({ ...target, mode: "hitl" }, fetcher);
+    await checkChangeClass({ ...target, mode: "hitl" }, fetcher, () => undefined);
+    assert.deepEqual(
+      runs.map((r) => r.conclusion),
+      ["neutral"],
+    );
+  });
+
+  it("区分が軽くても、複雑度の例外が増えていれば neutral", async () => {
+    const { fetcher, runs } = github(pull(SMALL, []));
+    assert.equal(await checkChangeClass(target, fetcher, () => "増えた"), "増えた");
     assert.deepEqual(
       runs.map((r) => r.conclusion),
       ["neutral"],
@@ -99,11 +112,114 @@ describe("checkChangeClass", () => {
     ];
     for (const [answer, status] of broken) {
       const { fetcher, runs } = github(answer, status);
-      await assert.rejects(checkChangeClass(target, fetcher));
+      await assert.rejects(checkChangeClass(target, fetcher, () => undefined));
       assert.deepEqual(
         runs.map((r) => r.conclusion),
         ["neutral"],
       );
     }
+  });
+});
+
+describe("複雑度の例外の一覧（listReason）", () => {
+  const LIST = ".oxlint-complexity.json";
+  const listOf = (path: string, max: number): string =>
+    JSON.stringify({ overrides: [{ files: [path], rules: { complexity: ["error", { max }] } }] });
+  const put = (name: string, text: string) => (dir: string) => writeFileSync(join(dir, name), text);
+  const code = put("old.ts", "export const a = 1;\n".repeat(5));
+
+  type Repository = {
+    git: (...args: string[]) => string;
+    commit: (step: (dir: string) => void) => string;
+    reasonFor: (base: string) => string | undefined;
+  };
+
+  const inRepository = <T>(use: (repository: Repository) => T): T => {
+    const dir = mkdtempSync(join(tmpdir(), "class-git-"));
+    const git = (...args: string[]): string => {
+      const settings = ["user.name=t", "user.email=t@example.com", "core.hooksPath=/dev/null"];
+      const options = settings.flatMap((setting) => ["-c", setting]);
+      const result = spawnSync("/usr/bin/git", [...options, ...args], {
+        cwd: dir,
+        encoding: "utf8",
+      });
+      assert.equal(result.status, 0, result.stderr);
+      return result.stdout.trim();
+    };
+    const commit = (step: (dir: string) => void): string => {
+      step(dir);
+      git("add", "-A");
+      git("commit", "-qm", "t");
+      return git("rev-parse", "HEAD");
+    };
+    try {
+      git("init", "-q", "-b", "main");
+      return use({ git, commit, reasonFor: (base) => listReason(dir, base) });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+
+  const setMain = ({ git }: Repository, sha: string): string =>
+    git("update-ref", "refs/remotes/origin/main", sha);
+
+  /** 1 段を 1 つの commit にし、1 つめを origin/main とする */
+  const read = (steps: readonly ((dir: string) => void)[]): string | undefined =>
+    inRepository((repository) => {
+      const [main = ""] = steps.map(repository.commit);
+      setMain(repository, main);
+      return repository.reasonFor("main");
+    });
+
+  it("main でない枝に向けた PR は、増えていなくても待たせる", () => {
+    inRepository((repository) => {
+      setMain(repository, repository.commit(put(LIST, listOf("a.ts", 20))));
+      assert.equal(repository.reasonFor("main"), undefined);
+      assert.ok(repository.reasonFor("side"));
+    });
+  });
+
+  it("main に向けた PR は、main で減った分を合わせてから比べる", () => {
+    inRepository((repository) => {
+      const { git, commit, reasonFor } = repository;
+      const old = commit(put(LIST, listOf("a.ts", 20)));
+      setMain(repository, commit(put(LIST, listOf("a.ts", 18))));
+      git("checkout", "-q", "-b", "work", old);
+      const sha = commit(put("b.ts", "1;\n"));
+      git("checkout", "-q", "main");
+      git("merge", "-q", "--no-edit", sha);
+      assert.equal(reasonFor("main"), undefined);
+    });
+  });
+
+  it("同じか減っていれば待たせない。main に一覧がまだ無いときも", () => {
+    const start = put(LIST, listOf("a.ts", 20));
+    assert.equal(read([start, put("b.ts", "1;\n")]), undefined);
+    assert.equal(read([start, put(LIST, listOf("a.ts", 19))]), undefined);
+    assert.equal(read([start, put(LIST, JSON.stringify({ overrides: [] }))]), undefined);
+    assert.equal(read([code, start]), undefined);
+  });
+
+  it("値を上げた・ファイルを足した・一覧を消した・読めない形にしたら待たせる。頭の 1 つ前の commit で変えていても", () => {
+    const start = put(LIST, listOf("a.ts", 20));
+    const more = put("b.ts", "1;\n");
+    assert.match(read([start, put(LIST, listOf("a.ts", 21)), more]) ?? "", /a\.ts: 21/u);
+    assert.match(read([start, put(LIST, listOf("b.ts", 16)), more]) ?? "", /b\.ts: 16/u);
+    assert.ok(read([start, (dir) => rmSync(join(dir, LIST)), more]));
+    assert.ok(read([start, put(LIST, "{}"), more]));
+    assert.ok(read([start, put(LIST, '{ "overrides": [{ "files": ["a.ts", "b.ts"] }] }'), more]));
+  });
+
+  it("名前を変えたファイルは、元の名前の例外を引き継ぐ。値を上げれば待たせる", () => {
+    const start = (dir: string): void => {
+      code(dir);
+      put(LIST, listOf("old.ts", 20))(dir);
+    };
+    const moveWith = (max: number) => (dir: string) => {
+      renameSync(join(dir, "old.ts"), join(dir, "new.ts"));
+      put(LIST, listOf("new.ts", max))(dir);
+    };
+    assert.equal(read([start, moveWith(20)]), undefined);
+    assert.ok(read([start, moveWith(21)]));
   });
 });

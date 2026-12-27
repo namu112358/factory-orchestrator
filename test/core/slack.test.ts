@@ -454,6 +454,58 @@ describe("問いのコメントの読み方", () => {
     // 読まなかった 2 行は、問い 1 の下の文（markdown）として出る
     assert.deepEqual(questionSections(body), ["*1. どれ*\n• 案\n\n• \n*2.*"]);
   });
+
+  const FORMS: [string, string[], string][] = [
+    [
+      "箇条書きの行で始まる囲み",
+      ["- ```sh", "  a", "### 8. 中", "- 中", "  ```"],
+      "```\n  a\n### 8. 中\n- 中\n```",
+    ],
+    ["1 行で閉じる形", ["```pnpm test``` を流す"], "```pnpm test``` を流す"],
+    [
+      "囲みの中の違う印",
+      ["```", "~~~", "### 8. 中", "- 中", "```"],
+      "```\n~~~\n### 8. 中\n- 中\n```",
+    ],
+    [
+      "4 つの囲みの中の 3 つの囲み",
+      ["````", "```", "### 8. 中", "- 中", "```", "````"],
+      "```\n```\n### 8. 中\n- 中\n```\n```",
+    ],
+    ["隠しコメントの中の印", ["<!-- 隠す", "```", "### 8. 中", "- 中", "-->"], ""],
+    ["文中のコードの <!--", ["`<!--` を書く"], "`&lt;!--` を書く"],
+  ];
+  for (const [name, form, shown] of FORMS) {
+    it(`${name}があっても、後ろの問いと選択肢を読む`, () => {
+      const mark = "<!-- routines-metrics:questions run=1 -->";
+      const first = ["### 1. **どれ**", "- 案 A"];
+      const second = ["### 2. 次", "- 案 B"];
+      const FIRST = "*1. どれ*\n• 案 A";
+      const SECOND = "*2. 次*\n• 案 B";
+      assert.deepEqual(
+        questionSections([mark, ...form, ...first, ...second].join("\n")),
+        [shown, FIRST, SECOND].filter((text) => text !== ""),
+        "最初の問いの前",
+      );
+      assert.deepEqual(
+        questionSections([mark, ...first, ...form, ...second].join("\n")),
+        [shown === "" ? FIRST : `${FIRST}\n\n${shown}`, SECOND],
+        "問いの間",
+      );
+    });
+  }
+
+  it("問いと選択肢の行の隠しコメントは、行をまたいでも出さない", () => {
+    const body = [
+      "<!-- routines-metrics:questions run=1 -->",
+      "### 1. どれ <!-- 隠す",
+      "```",
+      "隠す -->",
+      "- 案 <!-- 隠す -->",
+      "### 2. 次",
+    ].join("\n");
+    assert.deepEqual(questionSections(body), ["*1. どれ*\n• 案", "*2. 次*"]);
+  });
 });
 
 describe("DM のブロックの題", () => {

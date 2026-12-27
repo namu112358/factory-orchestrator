@@ -12,7 +12,7 @@ pnpm run format:check  # Oxfmt（直すときは pnpm run format）
 pnpm run lint          # Oxlint（警告も落とす）・knip・dependency-cruiser（モジュールの向き）・ast-grep（決まり）・負債の増え（Fallow・Qlty）
 ```
 
-CI（`.github/workflows/ci.yml` の `check`）が、PR ごとに同じ 4 つを流します（`pnpm test` の代わりに、同じテストにカバレッジを足した `pnpm run test:coverage`）。
+CI（`.github/workflows/ci.yml` の `check`）が、PR ごとに同じ 4 つを流します（`pnpm test` の代わりに、同じテストにカバレッジを足した `pnpm run test:coverage`）。CI は検査を 1 つずつ段に分け、落ちても最後まで流し、落ちた検査の名前と場所を PR の注釈と実行のまとめに出します。
 
 `pnpm run lint` の負債の検査（`scripts/debt-gate.ts`）は、`origin/main` との merge-base を土台にして、変更が足した負債（Fallow の audit・Qlty の smells）だけで落とします。`origin/main` が古いと関係ない差分まで見るので、先に `git fetch origin main` をします。Qlty CLI は初回に `qlty-releases.s3.amazonaws.com` から取ります（版と hash は `scripts/qlty-smells.ts`）。
 
@@ -58,7 +58,7 @@ CI（`.github/workflows/ci.yml` の `check`）が、PR ごとに同じ 4 つを�
 | `src/repository/naming.ts`・`src/dispatch/ports.ts`・`src/repository/repository.ts`       | 環境変数の設定を読む（`docs/design/naming.md`・`docs/design/routines.md`・`docs/design/repositories.md`）                                                 |
 | `src/repository/registry.ts`・`migrations/0033_repositories.sql`                          | 対象のリポジトリの台帳（D1。行の無いリポジトリは環境変数で動く。`docs/design/repositories.md`）                                                           |
 | `src/ingest/installation.ts`                                                              | GitHub App のインストールの出来事で、台帳にリポジトリを足す・止める（`docs/design/repositories.md`）                                                      |
-| `src/ingest/findings.ts`・`migrations/0038_local_findings.sql`                            | push の前に手元で突き返された記録（PR のコメント）を D1 に写す（数え方は `queries/local-findings.sql`）                                                   |
+| `src/ingest/findings.ts`・`migrations/0038_local_findings.sql`                            | push の前に手元で突き返された記録と検査の時間（PR のコメント）を D1 に写す（`queries/local-findings.sql`・`local-checks.sql`）                            |
 | `src/ingest/outcomes.ts`・`migrations/0043_pull_outcomes.sql`                             | マージした PR が、後で戻された・直しを生んだことを、本文の参照から D1 に残す（割合は `queries/pull-outcomes.sql`）                                        |
 | `src/repository/scope.ts`・`src/director/scope.ts`                                        | 台帳の行を重ねた、リポジトリ用の環境変数（オーケストレーターの引き方・キューの依頼に載せるリポジトリ。`docs/design/repositories.md`）                     |
 | `src/<モジュール>/`                                                                       | モジュールの殻（`flow`・`repository`・`github`・`d1` は共有の部品、ほかは機能。向きは Epic #379 の構成 C）                                                |
@@ -66,10 +66,12 @@ CI（`.github/workflows/ci.yml` の `check`）が、PR ごとに同じ 4 つを�
 | `src/flow/core/flow.json`                                                                 | 流れの定義（ラベル・仕事・終わり方・人待ちの理由・Slack の理由）。コードとの一致は `test/core/flow.test.ts` が確かめる                                    |
 | `sonar-project.properties`                                                                | SonarQube Cloud の解析の範囲（本体とテストの分け方）とカバレッジ（CI の `sonar` のジョブが送る。自動解析は使わない）                                      |
 | `scripts/console-demo.ts`・`scripts/console-demo-data.ts`                                 | 見本のデータで動く管理画面（`docs/design/console.md`）                                                                                                    |
+| `scripts/annotations.ts`・`scripts/node-test-annotations.ts`                              | CI で落ちた場所を PR に出す注釈（Fallow・Qlty・node:test。整形・dependency-cruiser・gitleaks は検査の名前だけ）                                           |
 | `scripts/compare-guides.ts`・`scripts/guide-trial/`                                       | 手順書の 2 つの版を、過去の Issue の見本で流して比べる（人が頼んだときだけ流す。`docs/results/compare-guides.md`）                                        |
 | `socket.yml`                                                                              | Socket for GitHub の設定（必須チェックの PR Alerts をダッシュボードで切らせない。どれで落とすかはダッシュボードの Policies）                              |
 | `sgconfig.yml`・`ast-grep/`                                                               | AGENTS.md の決まりを構文木で確かめる規則（`rules/`）と、その見本（`rule-tests/`）                                                                         |
 | `scripts/debt-gate.ts`・`scripts/qlty-smells.ts`・`.qlty/qlty.toml`・`.fallowrc.json`     | 変更が持ち込んだ負債だけで落とす検査（Fallow の audit・Qlty の smells。今ある負債は土台との比べで数えない）                                               |
+| `.oxlint-complexity.json`・`scripts/complexity-ratchet.ts`                                | 複雑度の上限を超えてよいファイルの一覧と、それを今の値に合わせる検査（直したら一覧から消す。増やす PR は持ち主の Approve を待つ）                         |
 | `test/core/`・`test/hooks/`・`test/scripts/`                                              | `node:test` のテスト                                                                                                                                      |
 | `test/console/`・`test/built/`                                                            | 管理画面の画面のテスト（jsdom）と、組み立てた Worker のテスト（CSP・静的なファイル）                                                                      |
 | `test/worker/`                                                                            | Worker のテスト（Vitest。`support/` は偽の `/fire`・偽の GitHub・壊す試験の台）                                                                           |
@@ -91,7 +93,7 @@ CI（`.github/workflows/ci.yml` の `check`）が、PR ごとに同じ 4 つを�
 
 - 応答と文書は日本語で書く。
 - PR の題は `<種類>(<scope>): <題>`（題は日本語）。種類は `release-please-config.json` の `changelog-sections` から、scope は `release-scopes.json` から選ぶ。変更履歴に出ない種類（`hidden`）は scope を省いてよい（CI の `check` が確かめる。版と変更履歴と Release の本文の括りは題から作る）。
-- 仕事は、小さな直しも、目的と受入条件を書いた Issue から始める。始める前に作るか今あるものを使い、決めたこと（選んだ案・捨てた案と理由・頼んだ人の判断）は、決まるたびに Issue のコメントに残す。手順と、公開の Issue に書かないものは `docs/jobs/record.md`。人と進めるセッションでは、作り始める前に、頼まれなくても、疑問が無くなるまで人に質問する（`docs/jobs/ask.md`。聞くことが無ければ聞かない）。Issue に結ばれていない PR は、チェック `issue-link` が落ちる。PR には、やったこととその理由を書く。次の作業でも前提になる決定は、`docs/design/` に置く。
+- 仕事は、小さな直しも、目的と受入条件を書いた Issue から始める。始める前に作るか今あるものを使い、決めたこと（選んだ案・捨てた案と理由・頼んだ人の判断）は、決まるたびに Issue のコメントに残す。手順と、公開の Issue に書かないものは `docs/jobs/record.md`。人と進めるセッションでは、作り始める前に、頼まれなくても、疑問が無くなるまで人に質問する（`docs/jobs/ask.md`。聞くことが無ければ聞かない）。Issue に結ばれていない PR は、チェック `issue-link` が落ち、マージできない。PR には、やったこととその理由を書く。次の作業でも前提になる決定は、`docs/design/` に置く。
 - PR の本文は `.github/pull_request_template.md` の見出しで書く（API で作る PR には自動で入らないので、読んで写す）。証拠の選び方と、画像や長い出力を PR の Artifacts のタブに置く手順は、`docs/jobs/implement.md` の「証拠を付ける」にある（人と進めるセッションでは、`/done` を読み飛ばし、自分で置く。置いた後に動きに関わる変更を足したら、置き直す）。変更の区分は、書いた本人でないサブエージェントに決めさせ、本文に 1 行で書く（`docs/jobs/classify.md`）。
 - 人と進めるセッションでも、PR を作る前に「コマンド」の 4 つが通ることを確かめ、Issue の結び方（`Closes`・`Refs`）と `原因:`・`Reverts` の書き方は `docs/jobs/implement.md` に合わせる。
 - 人と進めるセッションの PR は、push した後に `NODE_USE_ENV_PROXY=1 node --experimental-strip-types --no-warnings scripts/open-pull.ts --title "<題>" --body-file <一時のディレクトリ（/tmp など）の本文のファイル>` で作る（積む PR では `--base <下の層のブランチ>` を足す。作者が自動の回と同じ bot になり、守りに関わる PR を持ち主が Approve で進められる。費用も PR に結ばれる）。開いている PR を別のセッションが続けるときも、同じブランチで 1 回流す。環境に値が無い・Worker が断る（400・409 のほか）・Worker に届かないために作れないときだけ `gh` で作り、そのことと理由を頼んだ人に伝える（400 は渡した値の誤りなので、直して流し直す。409 はその Issue を AI が進めているためなので、`gh` でも作らず、頼んだ人に伝える。502 は GitHub やオーケストレーターの一時的な失敗のことがあるので、2 回まで流し直してから。ただし `director-unavailable` の 502 は、2 回流し直しても続いたら、AI が進めているかを確かめられないので、`gh` でも作らず、頼んだ人に伝える。流し直しても PR は重ならない）。
@@ -111,4 +113,4 @@ CI（`.github/workflows/ci.yml` の `check`）が、PR ごとに同じ 4 つを�
 - PreToolUse の `.claude/hooks/push-check.mjs` は、commit を送るコマンド（`git push`・`gh stack` の `push`・`submit`・`sync`）の前に、「コマンド」の `typecheck`・`format:check`・`lint` を流し、落ちたら断る（テストは CI に任せる）。断られたら、直して commit してから送り直す。回り込まない。`node_modules` が無いときも断るので、`pnpm install` を流してから送り直す。
 - レビュー役（`.claude/agents/prereview.md`）の合格が無い commit は、git の `pre-push` フック（`.claude/git-hooks/pre-push`）が断る（Claude Code のセッションだけ。AI の回は、差し戻された commit だけ）。clone ごとに 1 回 `git config core.hooksPath .claude/git-hooks` を流して入れる。断られたら、サブエージェントに見せてから送り直す。`--no-verify` で回り込まない。
 - プロジェクトのクラウドのスレッドは、`.claude/settings.json` のフックを動かさない。持ち主の claude.ai に入れたプラグイン（`.claude/hooks/prereview-bridge/`）が、同じ `settings.json` を読んで代わりに動かす（`docs/runbooks/setup.md`）。スレッドで `git push` が検査を流さずに通ったら、プラグインが古いか入っていないので、「コマンド」の `typecheck`・`format:check`・`lint` を自分で流し、持ち主に知らせる。
-- 手元で突き返されたもの（検査とレビュー）は、`.git/push-check/` に貯まり、PostToolUse と Stop の `.claude/hooks/push-report.mjs` が、PR のコメント（clone ごとに 1 つ）に回数と中身を残す。公開されるので、秘密の値（環境変数と AI の回の合言葉）とホームのパスは伏せる。
+- 手元で突き返されたもの（検査とレビュー）と、検査にかかった時間は、`.git/push-check/` に貯まり、PostToolUse と Stop の `.claude/hooks/push-report.mjs` が、PR のコメント（clone ごとに 1 つ）に回数と中身を残す。公開されるので、秘密の値（環境変数と AI の回の合言葉）とホームのパスは伏せる。

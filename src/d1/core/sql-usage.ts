@@ -165,6 +165,7 @@ const DIRECTOR_OP_OF: Readonly<Record<string, DirectorOp>> = {
   owner: "routine",
   sessionRun: "routine",
   heldByAi: "routine",
+  waitingRun: "routine",
   approvalEntries: "digest",
   queueStats: "digest",
   humanEntries: "digest",
