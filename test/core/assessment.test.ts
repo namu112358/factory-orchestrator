@@ -10,6 +10,7 @@ import {
   assessDiff,
   assessedLabels,
   encodeAssessment,
+  heavierOf,
   HUMAN_PRIORITY,
   wroteAssessment,
 } from "../../src/flow/core/assessment.ts";
@@ -19,6 +20,16 @@ import { DONE_OUTCOMES } from "../../src/flow/core/types.ts";
 
 const seen = { risk: "risk:moderate", effort: "effort:low", priority: "priority:p2" } as const;
 const pending = encodeAssessment(seen);
+
+describe("2 つの見立ての重いほう", () => {
+  it("危険度と手間は別々に重いほうを採り、優先度はリファインメントのまま", () => {
+    const opinion = { risk: "risk:severe", effort: "effort:low", priority: "priority:p1" } as const;
+    const refined = { risk: "risk:minor", effort: "effort:high", priority: "priority:p3" } as const;
+    const heavier = { risk: "risk:severe", effort: "effort:high", priority: "priority:p3" };
+    assert.deepEqual(heavierOf(refined, opinion), heavier);
+    assert.deepEqual(heavierOf(opinion, refined), { ...heavier, priority: "priority:p1" });
+  });
+});
 
 describe("/done の見立て", () => {
   for (const outcome of ["refined", "refined-interactive"] as const) {

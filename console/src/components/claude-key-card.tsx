@@ -21,7 +21,8 @@ export function ClaudeKeyCard({ account, claude }: Props) {
           <h2>Claude API のキー</h2>
         </CardTitle>
         <CardDescription>
-          登録すると、このアカウントのリポジトリに作られた Issue の題と本文を Claude API
+          登録すると、このアカウントのリポジトリに作られた Issue と、リファインメントを終えた Issue
+          の題と本文を Claude API
           に送り、危険度・手間・優先度のラベルを選びます。登録・差し替え・削除は、管理する人だけです。
         </CardDescription>
       </CardHeader>
