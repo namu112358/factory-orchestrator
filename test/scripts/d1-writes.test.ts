@@ -16,6 +16,7 @@ import {
   renderReport,
   rowsOfWranglerCounts,
   splitStatements,
+  type Statement,
 } from "../../scripts/d1-writes.ts";
 
 const FIXTURES = new URL("fixtures/d1-writes/", import.meta.url);
@@ -50,6 +51,53 @@ describe("splitStatements", () => {
     assert.equal(st.length, 2);
     assert.match(st[0]!.text, /END$/u);
   });
+
+  const same = (text: string): Statement => ({ text, masked: text });
+  const trigger = (temp: string): string =>
+    `CREATE ${temp} TRIGGER t AFTER INSERT ON a BEGIN DELETE FROM b; END`;
+  const cases: [what: string, sql: string, statements: Statement[]][] = [
+    [
+      "'' は文字列の中の引用符",
+      "SELECT 'it''s;x'; SELECT 2;",
+      [{ text: "SELECT 'it''s;x'", masked: "SELECT ''" }, same("SELECT 2")],
+    ],
+    [
+      '"" は名前の中の引用符',
+      'SELECT "a"";b"; SELECT 2;',
+      [same('SELECT "a"";b"'), same("SELECT 2")],
+    ],
+    ["`…` の中の ;", "SELECT `a;b`; SELECT 2;", [same("SELECT `a;b`"), same("SELECT 2")]],
+    ["[…] の中の ;", "SELECT [a;b]; SELECT 2;", [same("SELECT [a;b]"), same("SELECT 2")]],
+    [
+      "文字列の中の注釈の記号",
+      "SELECT '--x', '/*y*/'; SELECT 2",
+      [{ text: "SELECT '--x', '/*y*/'", masked: "SELECT '', ''" }, same("SELECT 2")],
+    ],
+    ["1 つだけの - と /", "SELECT 1 - 2 / 3", [same("SELECT 1 - 2 / 3")]],
+    ["改行なしで終わる --", "SELECT 1 -- a;b", [same("SELECT 1")]],
+    ["閉じていない /*", "SELECT 1 /* a;b", [same("SELECT 1")]],
+    ["閉じていない '", "SELECT 'a;b", [{ text: "SELECT 'a;b", masked: "SELECT ''" }]],
+    ['閉じていない "', 'SELECT "a;b', [same('SELECT "a;b')]],
+    ["閉じていない [", "SELECT [a;b", [same("SELECT [a;b")]],
+    ["TEMP TRIGGER", `${trigger("TEMP")}; SELECT 1;`, [same(trigger("TEMP")), same("SELECT 1")]],
+    [
+      "TEMPORARY TRIGGER",
+      `${trigger("TEMPORARY")}; SELECT 1;`,
+      [same(trigger("TEMPORARY")), same("SELECT 1")],
+    ],
+    [
+      "END の無い TRIGGER",
+      "CREATE TRIGGER t AFTER INSERT ON a BEGIN DELETE FROM b",
+      [same("CREATE TRIGGER t AFTER INSERT ON a BEGIN DELETE FROM b")],
+    ],
+    ["; だけ", "; ;", []],
+    ["空の文字列", "", []],
+  ];
+  for (const [what, sql, statements] of cases) {
+    it(`${what}: ${sql}`, () => {
+      assert.deepEqual(splitStatements(sql), statements);
+    });
+  }
 });
 
 describe("autoIndexCount", () => {
