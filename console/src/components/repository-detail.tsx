@@ -70,7 +70,7 @@ function WithoutPort() {
 type PortListProps = Pick<Props, "account" | "view" | "onRegister">;
 
 function PortList({ account, view, onRegister }: Readonly<PortListProps>) {
-  const { repository, ports } = view;
+  const { repository, ports, me } = view;
   return (
     <section className="grid gap-2" aria-label="起動用 API">
       <div className="flex min-h-8 items-center justify-between gap-3">
@@ -92,7 +92,13 @@ function PortList({ account, view, onRegister }: Readonly<PortListProps>) {
       {ports.length > 0 && (
         <ul className="rounded-lg border [--card-spacing:--spacing(4)] *:first:border-t-0">
           {ports.map((port) => (
-            <PortRow key={portKey(port)} account={account} port={port} ports={ports} />
+            <PortRow
+              key={portKey(port)}
+              account={account}
+              port={port}
+              ports={ports}
+              renamable={port.login === me}
+            />
           ))}
         </ul>
       )}

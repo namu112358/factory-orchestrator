@@ -633,6 +633,29 @@ describe("起動用 API の登録と削除", () => {
     ]);
   });
 
+  it("起動用 API の名前だけを、URL とトークンを入れずに変えられる", async () => {
+    const api = adminApi().on(`PATCH ${PORTS}`, { renamed: true });
+    await openAt("/");
+    await userEvent.click(await screen.findByRole("button", { name: /dev-a .*の名前を変える/u }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).queryByLabelText(/トークン/u)).toBeNull();
+    const name = within(dialog).getByLabelText(/Claude のアカウント/u);
+    await userEvent.clear(name);
+    await userEvent.type(name, "me@example.com");
+    await userEvent.click(within(dialog).getByRole("button", { name: "名前を変える" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(api.sent.map((s) => s.body)).toEqual([
+      { repository: "acme/app", kind: "implement", slot: 0, label: "me@example.com" },
+    ]);
+  });
+
+  it("ほかの人の起動用 API は、管理する人にも、名前を変えるボタンを出さない", async () => {
+    adminApi().on(`GET ${PORTS}`, portsAnswer({ ports: [portOf({ login: "dev-b" })] }));
+    await openAt("/");
+    expect(await screen.findByRole("button", { name: /dev-b .*を消す/u })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /の名前を変える/u })).toBeNull();
+  });
+
   it("起動用 API は、確かめてから消す", async () => {
     const api = adminApi().on(`DELETE ${PORTS}`, { ok: true });
     await openAt("/");

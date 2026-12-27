@@ -5,6 +5,8 @@ export type RepositoryView = {
   /** 動かし方。まだ読めていなければ undefined */
   repository: Repository | undefined;
   ports: readonly Port[];
+  /** 自分のログイン名。起動用 API をまだ読めていなければ undefined */
+  me: string | undefined;
   /** 自分の起動用 API が無いので、自分の Issue が起動されない */
   without: boolean;
 };
@@ -23,6 +25,7 @@ export function viewsOf(
     name,
     repository: modes?.repositories.find((r) => r.repository === name),
     ports: portsOf(ports?.ports ?? [], name),
+    me: ports?.login,
     without: ports?.without.includes(name) === true,
   }));
 }
