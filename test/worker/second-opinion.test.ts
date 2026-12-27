@@ -187,16 +187,13 @@ describe("リファインメントの後の 2 つめの見立て", () => {
     });
   });
 
-  it.each([
-    ["上限に達していれば", { ISSUE_LABEL_DAILY_LIMIT: "0" }, "over-limit"],
-    ["キーを開けなければ", { FIRE_PORTS_PRIVATE_KEY: "" }, "no-key"],
-  ])("%s聞かずに進め、理由を残す", async (_, over, result) => {
+  it("キーを開けなければ、聞かずに進め、理由を残す", async () => {
     const { asked, labels } = await refine(71007, answered(HEAVY), {
-      over: { ...WRITES, ...over },
+      over: { ...WRITES, FIRE_PORTS_PRIVATE_KEY: "" },
     });
     expect(asked).toEqual([]);
     expect(labels).toContain("next:implement");
-    expect(await recorded()).toMatchObject({ result, calls: 0 });
+    expect(await recorded()).toMatchObject({ result: "no-key", calls: 0 });
   });
 
   it("答えの記録を残せなくても、重いほうを採る", async () => {

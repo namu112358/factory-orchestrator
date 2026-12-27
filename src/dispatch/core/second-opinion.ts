@@ -16,7 +16,4 @@ export type OpinionResult =
   | "unreachable"
   | "not-open"
   | "paused"
-  | Extract<
-      LabelRunResult,
-      "over-limit" | "bad-key" | "billing" | "spend-limit" | "rejected" | "unusable"
-    >;
+  | Extract<LabelRunResult, "bad-key" | "billing" | "spend-limit" | "rejected" | "unusable">;

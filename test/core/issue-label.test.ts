@@ -50,26 +50,22 @@ describe("issueLabelRequestOf（受け口が積む頼み）", () => {
 });
 
 describe("labelSettings（設定の読み方）", () => {
-  it("何も置いていなければ、付けずに記録だけ・既定のモデル・50 回", () => {
+  it("何も置いていなければ、付けずに記録だけ・既定のモデル", () => {
     assert.deepEqual(labelSettings({}), {
       write: false,
       model: "claude-sonnet-5-6",
-      dailyLimit: 50,
     });
   });
 
-  it("置いた値を読む。読めない上限は 0（呼ばない）、読めないモデルは既定に倒す", () => {
+  it("置いた値を読む。読めないモデルは既定に倒す", () => {
     const set = { ISSUE_LABEL_WRITE: "true", ISSUE_LABEL_MODEL: "claude-haiku-5-5" };
-    assert.deepEqual(labelSettings({ ...set, ISSUE_LABEL_DAILY_LIMIT: "5" }), {
+    assert.deepEqual(labelSettings(set), {
       write: true,
       model: "claude-haiku-5-5",
-      dailyLimit: 5,
     });
-    const broken = { ISSUE_LABEL_MODEL: "https://x", ISSUE_LABEL_DAILY_LIMIT: "5 回" };
-    assert.deepEqual(labelSettings(broken), {
+    assert.deepEqual(labelSettings({ ISSUE_LABEL_MODEL: "https://x" }), {
       write: false,
       model: "claude-sonnet-5-6",
-      dailyLimit: 0,
     });
   });
 });
