@@ -372,8 +372,6 @@ CodeQL の既定の設定は、PR を開いた push で解析が始まらない�
 
 取った記録の合言葉・セッションの ID（`claims`）・起動の依頼（`fires`）・PR の版（`pulls`・`pull_revisions`）・回の持ち主（`issue_owners`）・人待ちの入り（`human_entries`）・起動の口を呼んだ時刻（`fire_calls`。口ごとの回数を数えて、残りが少なければリファインメントと実装を待たせる。Issue #238。[routines.md](routines.md) の「起動の回数を数えて絞る」）も、オーケストレーターの表に持ちます。
 
-前の決まり（Issue #154 で消した）だけが使っていた表（`issues`・`issue_clock`・`echo_expected`・`issue_labels`・`approval_entries`・`director_meta`）は、作らず、読み書きもしません。配り直す前からあるオーケストレーターでは表が残りますが、読みません（表を落とすのは別の Issue）。
-
 ## 記録（D1）
 
 前の決まりのときと同じ表に残します（分析の問い合わせを続けて使えます）。
@@ -476,7 +474,7 @@ Queues でなくオーケストレーターに移した理由: 配送の ID で�
 - **1 合図 1 文**: 合図は、オーケストレーターの RPC の 1 回の呼び出しと `alarm()` の 1 回です（`Director` の prototype のメソッドを包む。中から呼ぶメソッドは入れ子で数え、外側の終わりで 1 回だけ書く）。合図の終わりに 1 回だけ、`sql_usage_ops` の日と動きの行へ、1 つの `INSERT ... ON CONFLICT(day, op) DO UPDATE SET rows_read = rows_read + excluded.rows_read, ...` で足します。ふつうは 1 合図で 1 行です（アラームは見直し・書き戻し・`alarm` の 3 行まで）。この書き込み自体の行も、次の書き出しで動き `meter` として数えます（数え漏れにしない）。別の行にすると 1 合図の書き込みが 2 行になるので、次の合図の動きの行の `meter_written` に足します。合図がほかに行を使っていなければ、書かずに次へ持ち越します。合図が重なった（前の合図の `await` の間に次の合図が来た）ときは、全部が終わったときに 1 回だけ書きます。数えの書き込みが落ちても、オーケストレーターは止めません（ログ「オーケストレーターの読み書きの行を書けませんでした」）。
 - **動き**: 合図の外側のメソッドの名前で分けます（`src/d1/core/sql-usage.ts` の `directorOpOf`）。`signal`（合図の受け取り: `receive`・`defer`）・`review`（見直し: アラームの中の時刻の来た見直し・毎時の突き合わせ `planSweep`）・`outbox`（送り待ちの書き戻し: アラームの中の D1 への書き込みと「すること」の送り）・`alarm`（アラームのうち、次のアラームを掛けるなど）・`state`（`GET /state` の読み）・`fire`（起動）・`label`（ラベルの写し・Ready の失敗）・`routine`（`/claim`・`/done`・`/owner`）・`digest`（毎時のまとめ・人待ちの知らせ）・`axiom`（Axiom へ流した数の足し込みと読み。Issue #320）・`meter`（数えそのもの）・`schema`（オーケストレーターを作ったときのスキーマ作成。次の合図で数える）・`other`（そのほか）。アラームの 1 回は、中で `SqlMeter.label` を呼んで、見直し・書き戻し・そのほかに分けます。合図が重なったときは、後から入った合図の動きに寄せます（合計は変わらない）。
 - **日の境**: 行の日付は、書き出したときの時刻の UTC の日付（`src/d1/core/sql-usage.ts` の `usageDay`。例 `2026-12-16`）です。日が替われば別の行なので、新しい日の数えは 0 から始まります。
-- **表**: `sql_usage_ops(day TEXT, op TEXT, rows_read INTEGER, rows_written INTEGER, meter_written INTEGER, PRIMARY KEY (day, op)) WITHOUT ROWID`。オーケストレーターのスキーマ作成で作ります（D1 の `migrations/` には足さない）。1 日に動きの数の行で、古い日の行は残します。前の形の `sql_usage(day, rows_read, rows_written)`（Issue #285）は、もう書きません。配った日の前の版の分は、今日の合計に足して読みます。
+- **表**: `sql_usage_ops(day TEXT, op TEXT, rows_read INTEGER, rows_written INTEGER, meter_written INTEGER, PRIMARY KEY (day, op)) WITHOUT ROWID`。オーケストレーターのスキーマ作成で作ります（D1 の `migrations/` には足さない）。1 日に動きの数の行で、古い日の行は残します。
 - **見える所**: `GET /state` の `sqlUsage`（`day`・`rowsRead`・`rowsWritten`・`readLimit`・`writtenLimit`・`readRatio`・`writtenRatio`・`alertRatio`・`byOp`。割合は上限に対する比で、上限が 0 以下なら `null`。`byOp` は動きごとの `{ rowsRead, rowsWritten }` で、行が 0 の動きは出さず、読みの多い順に並べる。`meter` の `rowsWritten` は `meter_written` の合計）。書いた行に、まだ書いていない今の合図の分を足して返します。`/state` を読むこと自体も今日の数えに入ります。毎時のまとめには、読み・書きのどちらかの割合がしきい値を**超えた**ときだけ 1 行足します（ちょうどしきい値は足さない。[slack.md](../runbooks/slack.md)）。
 
 | 設定（任意。環境変数）        | 既定      | 意味                                                          |
@@ -543,7 +541,7 @@ Queues でなくオーケストレーターに移した理由: 配送の ID で�
 前の決まりと影を消した版を配ると、次のようになります。
 
 - 動いている回（取られている・生存の知らせが届いている）は、そのまま `/claim`・`/done`・生存の知らせを受けます（`plan` の台帳の形は変えていません）。
-- 前の決まりで動いていた Issue でも、`plan` の台帳が無ければ、次の合図で空の台帳を作って見直します。起動する回は、その Issue の起動の依頼（`fires`）・取った記録（`claims`）・前の決まりの台帳の表 `issues`（残っていれば）の回の番号より上にします（`claims` の `(issue, run)` と D1 の `runs` で重ならない）。D1 の `runs` は、回を振った跡の無いオーケストレーター（Worker を寄せた・D1 ごと移した後の、空から始まるオーケストレーター）だけが、動き出すときに 1 回読んで控えます（`src/director/run-floors.ts`。台帳を作るのはオーケストレーターのトランザクションの中で、D1 は待たないと読めないので、先に控える）。読めるまで、そのオーケストレーターは見直しません（読めないまま台帳を作ると、前の回と番号が重なる）。
+- `plan` の台帳が無い Issue は、次の合図で空の台帳を作って見直します。起動する回は、その Issue の起動の依頼（`fires`）・取った記録（`claims`）の回の番号より上にします（`claims` の `(issue, run)` と D1 の `runs` で重ならない）。D1 の `runs` は、回を振った跡の無いオーケストレーター（Worker を寄せた・D1 ごと移した後の、空から始まるオーケストレーター）だけが、動き出すときに 1 回読んで控えます（`src/director/run-floors.ts`。台帳を作るのはオーケストレーターのトランザクションの中で、D1 は待たないと読めないので、先に控える）。読めるまで、そのオーケストレーターは見直しません（読めないまま台帳を作ると、前の回と番号が重なる）。
 - 送り待ちに、前の決まりだけの記録（こだま・古い出来事）が残っていれば、D1 に書かずに捨てます。
 - 配る前に `DIRECTOR_ENGINE` が `plan` でなかった（前の決まりで動いていた）なら、前の決まりの台帳の番は引き継ぎません。そのときは、配る前の版で `DIRECTOR_ENGINE` を `plan` にして台帳を移しておくか、配った後に `GET /state` で見直しの答えを確かめ、人がラベルで合わせます。
 

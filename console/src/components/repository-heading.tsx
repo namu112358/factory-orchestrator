@@ -3,7 +3,7 @@ import { CardTitle } from "@/components/ui/card";
 
 import type { Mode } from "../lib/api.ts";
 import { MODE_LOOK } from "../lib/mode.ts";
-import { MODE_NOW } from "../lib/words.ts";
+import { MODE_WORDS } from "../lib/words.ts";
 
 type Props = {
   name: string;
@@ -31,7 +31,7 @@ export function ModeBadge({ mode }: Readonly<{ mode: Mode }>) {
   return (
     <Badge variant={tone} className="shrink-0">
       <Icon />
-      {MODE_NOW[mode]}
+      {MODE_WORDS[mode]}
     </Badge>
   );
 }

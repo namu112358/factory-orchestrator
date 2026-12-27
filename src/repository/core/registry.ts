@@ -62,7 +62,7 @@ export function parseSettings(text: string): ParsedSettings {
     if (accepts(name, value)) settings[name] = value;
     else ignored.push(name);
   }
-  return { settings, ignored: ignored.sort(byCodeUnit), malformed: false };
+  return { settings, ignored: ignored.toSorted(byCodeUnit), malformed: false };
 }
 
 /**
@@ -117,7 +117,7 @@ export function findWatched(
 }
 
 /** 台帳に行のあるリポジトリには継がない Worker の値。止め方は持ち主が行で選び、画面も行だけを見せる（docs/design/console.md） */
-const NOT_INHERITED = { MERGE_MODE: undefined };
+const NOT_INHERITED = { MERGE_MODE: undefined, TRUNK_MERGE_PROTECTION: undefined };
 
 /**
  * そのリポジトリの仕事で読む環境変数。台帳の設定と動かし方を、Worker の環境変数に重ねる。

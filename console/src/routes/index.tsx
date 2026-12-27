@@ -56,7 +56,7 @@ function Repositories({ account }: Readonly<{ account: string }>) {
   );
 }
 
-/** 初めに先頭だったリポジトリ。読み直しで並びが替わっても、見ている詳細と「止める」の対象を替えない */
+/** 初めに先頭だったリポジトリ。読み直しで並びが替わっても、見ている詳細と「stop」の対象を替えない */
 function useFirst(views: readonly RepositoryView[] | undefined): RepositoryView | undefined {
   const [name, setName] = useState<string | null>(null);
   const first = views?.find((view) => view.name === name) ?? views?.[0];

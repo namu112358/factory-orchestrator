@@ -102,15 +102,15 @@ describe("ラベル付け", () => {
         .on(`PUT ${MODES}`, { ok: true });
     apiIn("paused");
     await openAt("/labels");
-    expect(await screen.findByText("止めています")).toBeTruthy();
+    expect(await screen.findByText("stop")).toBeTruthy();
     await userEvent.click(screen.getByRole("link", { name: "リポジトリ" }));
-    const shadow = await screen.findByRole("button", { name: "shadow モード" });
+    const shadow = await screen.findByRole("button", { name: "shadow" });
     apiIn("shadow");
     await userEvent.click(shadow);
     await waitFor(() => expect(shadow.getAttribute("aria-pressed")).toBe("true"));
     await userEvent.click(screen.getByRole("link", { name: "ラベル付け" }));
-    expect(await screen.findByText("shadow モード")).toBeTruthy();
-    expect(screen.queryByText("止めています")).toBeNull();
+    expect(await screen.findByText("shadow")).toBeTruthy();
+    expect(screen.queryByText("stop")).toBeNull();
   });
 
   it("消す前に確かめる", async () => {

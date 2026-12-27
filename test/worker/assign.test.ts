@@ -138,7 +138,7 @@ describe("着手の札を付けた人に担当者を替える", () => {
     expect(assigneesOf(f)).toEqual(["dev-x"]);
   });
 
-  it("shadow モード・止めるのときは書かない。動かしている間に積んだ頼みも、書く前に捨てる", async () => {
+  it("shadow・stop のときは書かない。動かしている間に積んだ頼みも、書く前に捨てる", async () => {
     for (const mode of ["shadow", "paused"] as const) {
       const f = await open(["dev-d"], mode);
       await mark(f, "dev-a");

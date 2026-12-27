@@ -41,19 +41,29 @@ const OWN = {
 
 type Put = { resource_type: string; resource_id: string; tags: Record<string, string> };
 
-/** 偽の API。今のタグを `current`（鍵は resource_id）から答え、PUT の本文を残す */
+/**
+ * 偽の API。今のタグを `current`（鍵は resource_id）から答え、PUT の本文とキューの一覧を読んだパスを残す。
+ * `queues` を配列で渡すと、ページごとに答えを変える（無いページは 404）
+ */
 const fake = (opts: {
   current?: Record<string, Record<string, string>>;
-  queues?: Answer;
+  queues?: Answer | Answer[];
   putStatus?: number;
 }) => {
   const puts: Put[] = [];
+  const queueReads: string[] = [];
   const call: Call = (method, path, body) => {
     if (method === "PUT") {
       puts.push(body as Put);
       return Promise.resolve({ status: opts.putStatus ?? 200, body: undefined });
     }
-    if (path.includes("/queues?"))
+    const query = new URLSearchParams(path.split("?")[1]);
+    if (path.includes("/queues?")) {
+      queueReads.push(path);
+      if (Array.isArray(opts.queues))
+        return Promise.resolve(
+          opts.queues[Number(query.get("page")) - 1] ?? { status: 404, body: undefined },
+        );
       return Promise.resolve(
         opts.queues ??
           ok([
@@ -62,11 +72,27 @@ const fake = (opts: {
             { queue_id: "q-other", queue_name: "factory-second-app-fire" },
           ]),
       );
-    const id = new URLSearchParams(path.split("?")[1]).get("resource_id") ?? "";
+    }
+    const id = query.get("resource_id") ?? "";
     return Promise.resolve(ok({ tags: opts.current?.[id] ?? {} }));
   };
-  return { puts, call };
+  return { puts, queueReads, call };
 };
+
+const FIRE = { queue_id: "q-fire", queue_name: "factory-example-app-fire" };
+const SLACK = { queue_id: "q-slack", queue_name: "factory-example-app-slack" };
+
+/** `first` の後を、ほかのキューで 100 件まで埋めた 1 ページ */
+const fullPage = (...first: unknown[]): Answer =>
+  ok([
+    ...first,
+    ...Array.from({ length: 100 - first.length }, (_, i) => ({
+      queue_id: `q-other-${i}`,
+      queue_name: `factory-other-${i}`,
+    })),
+  ]);
+const queuesPath = (page: number): string =>
+  `/accounts/${ACCOUNT}/queues?per_page=100&page=${page}`;
 
 describe("targetsOf", () => {
   it("Worker とキューには見るリポジトリも付け、共有の D1 には付けない", () => {
@@ -151,6 +177,62 @@ describe("tagAll", () => {
     assert.deepEqual(outcome.failed, [
       "factory-example-app-slack: その名前のキューがアカウントに無い",
     ]);
+  });
+
+  it("キューの一覧が 100 件なら次のページも読み、100 件に満たないページで止める", async () => {
+    const api = fake({ queues: [fullPage(FIRE), ok([SLACK]), ok([])] });
+    const outcome = await tagAll(ACCOUNT, targetsOf(config), api.call);
+    assert.deepEqual(outcome.failed, []);
+    assert.deepEqual(
+      api.puts.map((p) => p.resource_id),
+      ["factory-example-app", "q-fire", "q-slack", D1_ID],
+    );
+    assert.deepEqual(api.queueReads, [queuesPath(1), queuesPath(2)]);
+  });
+
+  it("2 ページ目を読めなければ、見つけたキューには付け、残りのキューにはその理由を返す", async () => {
+    const api = fake({ queues: [fullPage(FIRE), { status: 500, body: undefined }] });
+    const outcome = await tagAll(ACCOUNT, targetsOf(config), api.call);
+    assert.deepEqual(outcome.tagged, [
+      "factory-example-app",
+      "factory-example-app-fire",
+      "factory-records",
+    ]);
+    assert.deepEqual(outcome.failed, ["factory-example-app-slack: HTTP 500"]);
+  });
+
+  it("キューの一覧が配列でなければ、読めないと返す", async () => {
+    const api = fake({ queues: ok({ queues: [FIRE, SLACK] }) });
+    const outcome = await tagAll(ACCOUNT, targetsOf(config), api.call);
+    assert.deepEqual(outcome.failed, [
+      "factory-example-app-fire: キューの一覧の答えを読めない",
+      "factory-example-app-slack: キューの一覧の答えを読めない",
+    ]);
+  });
+
+  it("読めない要素は飛ばし、ほかの要素と次のページは読む", async () => {
+    const broken = [
+      null,
+      "factory-example-app-slack",
+      [SLACK],
+      { queue_id: "q-no-name" },
+      { queue_id: "q-empty-name", queue_name: "" },
+      { queue_name: SLACK.queue_name },
+      { queue_id: "", queue_name: SLACK.queue_name },
+    ];
+    const first = await tagAll(
+      ACCOUNT,
+      targetsOf(config),
+      fake({ queues: ok([...broken, FIRE]) }).call,
+    );
+    assert.deepEqual(first.failed, [
+      "factory-example-app-slack: その名前のキューがアカウントに無い",
+    ]);
+    // 次のページを読むかは、飛ばす前の件数で決める
+    const api = fake({ queues: [fullPage(...broken, FIRE), ok([SLACK])] });
+    const outcome = await tagAll(ACCOUNT, targetsOf(config), api.call);
+    assert.deepEqual(outcome.failed, []);
+    assert.deepEqual(api.queueReads, [queuesPath(1), queuesPath(2)]);
   });
 });
 
