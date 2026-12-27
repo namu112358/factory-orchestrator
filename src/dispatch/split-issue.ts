@@ -1,5 +1,5 @@
 import { isShadow } from "../director/contract.ts";
-import { humanHeld, labelFlags, LABELS } from "../flow/core/labels.ts";
+import { humanHeld, labelFlags, LABELS, onlyAnswer } from "../flow/core/labels.ts";
 import {
   AUTO_APPROVER,
   childBody,
@@ -9,10 +9,12 @@ import {
   restBody,
   type SplitChild,
   splitOrder,
+  splitsAlone,
   type SplitPlan,
   type SplitRequest,
 } from "../flow/core/split.ts";
 import { fetchWriter } from "../github/writer.ts";
+import { directorOf } from "../repository/scope.ts";
 import { DEFAULT_RETRY_AFTER_SECONDS, writeResult } from "./core/dispatch.ts";
 import type { Deps } from "./deps.ts";
 import { CALL_TIMEOUT_MS } from "./github-call.ts";
@@ -81,6 +83,9 @@ const GAVE_UP = (id: string): string =>
 const STALE =
   "その案では分けられません（新しい案があるか、この Issue がもう答え待ちでないか、親の Issue が変わりました）。今回は何も作っていません。";
 
+const CHANGED = (id: string): string =>
+  `ラベルが変わったので、承認を待たずに分けるのをやめました。まだ何も作っていません。この案で分けるなら、\`/split ${id}\` とコメントしてください。`;
+
 async function approve(
   request: SplitRequest,
   env: Env,
@@ -94,38 +99,59 @@ async function approve(
   if (refused !== null) return refused;
   const github = await SplitClient.open(env, d, attempts);
   const issue = await github.issue(request.issue);
-  const unfit = await unfitReason(request, row, issue, { github, now: d.now() });
-  if (unfit !== null) return unfit;
   const parsed = parseSplitPlan(JSON.parse(row.plan));
   if (!parsed.ok) throw new SplitStopped("残した案を読めません", { kind: "fatal" });
-  const work = { issue: request.issue, row, plan: parsed.plan, labels: issue.labels };
+  const { plan } = parsed;
+  const unfit = await unfitReason({ request, row, issue, plan, github }, env, d.now());
+  if (unfit !== null) return unfit;
+  const work = { issue: request.issue, row, plan, labels: issue.labels };
   await buildAlone({ ...work, github, store, d }, issue.body ?? "", request.login);
   return "split";
 }
 
-/** 自動で分けるときに、答え待ちのラベルを待つ長さ。過ぎたら、人が答えて次の回に移ったと見て何もしない */
-const LABEL_WAIT_MS = 5 * 60_000;
+/** 自動で分けるときに、答え待ちになるのを待つ長さ。過ぎたら、人が答えて次の回に移ったと見て何もしない */
+const WAIT_MS = 5 * 60_000;
 
 type Seen = { state: string | null; labels: string[] };
+type Look = {
+  request: SplitRequest;
+  row: SplitRow;
+  issue: Seen;
+  plan: SplitPlan;
+  github: SplitClient;
+};
 
-/** 今の Issue では作らない理由。無ければ null。人のコメントから来た頼みか、親が変わったときは、Issue に知らせる */
-async function unfitReason(
-  request: SplitRequest,
-  row: SplitRow,
-  issue: Seen,
-  { github, now }: { github: SplitClient; now: number },
-): Promise<string | null> {
-  const auto = request.login === AUTO_APPROVER;
-  if (approvable(request, row, issue)) {
-    if (!(await moved(github, request.issue, row))) return null;
-  } else if (auto) {
-    // 付く前に作ると、作り終えた Issue に後から答え待ちのラベルが付いて止まる
-    if (issue.state === "open" && now - row.proposed_at <= LABEL_WAIT_MS)
-      throw new SplitStopped("答え待ちのラベルがまだ付いていません", retry);
-    return "not-waiting";
-  }
+/** 今の Issue では作らない理由。無ければ null。人がすることの残るときは、Issue に知らせる */
+async function unfitReason(o: Look, env: Env, now: number): Promise<string | null> {
+  const { request, row, issue, github } = o;
+  const early =
+    request.login === AUTO_APPROVER && row.approved_at === null
+      ? await autoUnfit(o, env, now)
+      : null;
+  if (early !== null) return early;
+  if (approvable(request, row, issue) && !(await moved(github, request.issue, row))) return null;
   await github.comment(request.issue, notice(STALE));
   return "stale";
+}
+
+/**
+ * 案を出してから作るまでに、人が答えた・止めた・見立てを変えたなら、承認なしでは作らない。答え待ちになる前に作ると、
+ * 作り終えた Issue に後から答え待ちのラベルが付いて止まるので、なるまで待つ
+ */
+async function autoUnfit(
+  { request, row, issue, plan, github }: Look,
+  env: Env,
+  now: number,
+): Promise<string | null> {
+  if (issue.state !== "open") return "closed";
+  const held = humanHeld(labelFlags(issue.labels));
+  if (!held || (await directorOf(env).waitingRun(request.issue)) !== row.run) {
+    if (now - row.proposed_at > WAIT_MS) return "not-waiting";
+    throw new SplitStopped("案を出した回の答え待ちになっていません", retry);
+  }
+  if (onlyAnswer(labelFlags(issue.labels)) && splitsAlone(plan, issue.labels)) return null;
+  await github.comment(request.issue, notice(CHANGED(row.plan_id)));
+  return "changed";
 }
 
 /** Issue を読まずに分かる、作らない理由。無ければ null */

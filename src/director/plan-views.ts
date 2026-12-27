@@ -228,6 +228,11 @@ export function waitingNowOf(sql: PlanSql, issue: number): boolean {
   return issueRow(sql, issue) !== null && waiting(loadLedger(sql, issue));
 }
 
+/** 人待ちなら、その前に終えたいちばん新しい回。人待ちでなければ null */
+export function waitingRunOf(sql: PlanSql, issue: number): number | null {
+  return waitingNowOf(sql, issue) ? lastRun(loadLedger(sql, issue)) : null;
+}
+
 export function heldByAiOf(sql: PlanSql, issue: number): boolean {
   const row = issueRow(sql, issue);
   return row !== null && heldByAi(loadLedger(sql, issue), row.phase);

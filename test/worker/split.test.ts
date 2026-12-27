@@ -2,10 +2,12 @@
  * 大きい Issue を分ける案（`/done` の split）と、認めた後に子の Issue を作るところ。受け口からキュー・受け手・偽の GitHub まで通す。
  * 値はすべて作り物
  */
+import { runInDurableObject } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import type { Director } from "../../src/director/director.ts";
 import { GITHUB_SYNC_MAX_ATTEMPTS } from "../../src/dispatch/core/dispatch.ts";
-import { clearRecords, Factory, HOUR, rows } from "./support/factory.ts";
+import { clearRecords, Factory, HOUR, MIN, rows } from "./support/factory.ts";
 import { FAKE_ID_BASE } from "./support/fake-github.ts";
 import { GO, label } from "./support/plan-flow.ts";
 
@@ -335,6 +337,43 @@ describe("自動で進める範囲の Issue", () => {
     await f.settle();
     expect(f.github.created).toEqual([]);
   });
+
+  it("注文の後の回が質問で止まっても、前の回の案では作らず、その質問の答え待ちを外さない", async () => {
+    const f = await live();
+    await propose(f, 9856, AUTO);
+    const waiting = () => runInDurableObject(f.stub, (d: Director) => d.waitingRun(9856));
+    expect(await waiting()).toBe(1);
+    await comment(f, 9856, "分けないで");
+    await f.settle();
+    expect(await waiting()).toBeNull();
+    const claim = await f.claim(9856, 2);
+    expect(claim).toMatchObject({ claimed: true, job: "refine" });
+    expect(await f.done(9856, 2, "blocked", claim.token ?? "")).toBe(200);
+    await f.settle();
+    expect(f.github.labelsOf(9856)).toContain("state:needs-answer");
+    expect(await waiting()).toBe(2);
+    for (let i = 0; i < 10; i++) {
+      await f.advance(MIN);
+      await f.settle();
+    }
+    expect(f.github.created).toEqual([]);
+    expect(f.github.labelsOf(9856)).toContain("state:needs-answer");
+  });
+
+  it.each(["state:needs-help", "next:human", "next:implement", "risk:severe", "type:spike"])(
+    "分ける前に人が %s を付けたら、作らずに知らせ、人のラベルを外さない",
+    async (added) => {
+      const f = await live();
+      const id = await propose(f, 9857, AUTO);
+      f.github.labels.get(9857)?.add(added);
+      await f.advance(HOUR);
+      await f.settle();
+      expect(f.github.created).toEqual([]);
+      expect(f.github.labelsOf(9857)).toContain(added);
+      expect(f.github.comments.get(9857)?.at(-1)).toContain(`/split ${id}`);
+      expect(f.github.comments.get(9857)).toHaveLength(2);
+    },
+  );
 });
 
 describe("途中の失敗", () => {
