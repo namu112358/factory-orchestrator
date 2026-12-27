@@ -67,10 +67,29 @@ export const labelGuideOf = async (env: Env): Promise<string> =>
   withInstructions(ASSESS_GUIDE, await labelInstructionsOf(env));
 
 /** 影では書くトークンを置いていないことがあるので、読むトークンで読む */
-export async function fetchIssue(env: Env, d: Deps, issue: number, attempts: number) {
+async function readerOf(env: Env, d: Deps) {
   const token = (await readToken(env, d.fetch, d.now())) ?? (await writeTokenFor(env, d, "issue"));
   if (token === undefined) throw new Error("GitHub を読むトークンがありません");
-  const { client, repo } = writeClient(env, token, d);
+  return writeClient(env, token, d);
+}
+
+/** 新しい順の Issue（PR も混ざる） */
+export async function fetchRecentIssues(env: Env, d: Deps, count: number) {
+  const { client, repo } = await readerOf(env, d);
+  return githubCall(
+    d,
+    () =>
+      client.request("GET /repos/{owner}/{repo}/issues", {
+        ...repo,
+        state: "all",
+        per_page: count,
+      }),
+    1,
+  );
+}
+
+export async function fetchIssue(env: Env, d: Deps, issue: number, attempts: number) {
+  const { client, repo } = await readerOf(env, d);
   return githubCall(
     d,
     () =>

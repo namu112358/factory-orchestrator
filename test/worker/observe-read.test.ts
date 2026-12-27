@@ -161,7 +161,7 @@ describe("書き手の権限を聞く（fetchWriter）", () => {
 
   it("読みのトークンかリポジトリの名前が無ければ、GitHub を呼ばずに null", async () => {
     const g = new FakeGithub();
-    for (const env of UNSET) expect(await fetchWriter(env, "someone", g.fetch, 1000)).toBe(null);
+    for (const env of UNSET) expect(await fetchWriter(env, "someone", g.fetch, 1000)).toBeNull();
     expect(g.calls).toEqual([]);
   });
 
@@ -180,7 +180,7 @@ describe("書き手の権限を聞く（fetchWriter）", () => {
   ])("%s ときは null で、status か元の誤りだけを出す", async (_name, answer, shown) => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const g = new FakeGithub();
-    expect(await fetchWriter(ENV, "someone", answering(g, isPermission, answer), 1000)).toBe(null);
+    expect(await fetchWriter(ENV, "someone", answering(g, isPermission, answer), 1000)).toBeNull();
     expect(warn).toHaveBeenCalledOnce();
     const logged = warn.mock.calls[0]?.[1];
     expect(typeof logged === "number" ? logged : String(logged)).toBe(shown);

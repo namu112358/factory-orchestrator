@@ -114,3 +114,12 @@ export async function handleSessionPull(
   if (input === null) return rejectJson("本文の形が合いません", 400, "bad-shape");
   return unfit(env) ?? (await heldAnswer(env, input.pull.head)) ?? (await create(env, input, deps));
 }
+
+/**
+ * GET /installed: オーケストレーターが入っているリポジトリか。プラグイン（`.claude/hooks/factory-pull/`）が、入っていない
+ * リポジトリで何もしないために聞く。台帳に無ければ、ここへ来る前に 404 になる。App を外したリポジトリの行は止め札で残るので、
+ * 入っていないと答える。鍵は見ない（分かるのは、台帳にあって止まっていないかだけ）
+ */
+export function handleInstalled(env: Pick<Env, "DIRECTOR_MODE">): Response {
+  return Response.json({ installed: !isPaused(env.DIRECTOR_MODE) });
+}

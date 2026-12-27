@@ -8,6 +8,7 @@ import { readAppClients } from "./core/app-clients.ts";
 import { accountName } from "./core/manifest.ts";
 import { authorizeUrl, type LoginEnv, type Person, whoIs } from "./github-login.ts";
 import { changeLabelInstructions, listLabelInstructions } from "./label-instructions-api.ts";
+import { tryLabels } from "./label-trial-api.ts";
 import { changeLabelSetting, listLabelWrites } from "./label-write-api.ts";
 import { changeLimit, listLimits } from "./limits-api.ts";
 import { changeMergeMode, listMergeModes } from "./merge-mode-api.ts";
@@ -255,6 +256,11 @@ const RESOURCES: Record<string, Handlers> = {
     list: (env, at) => listLabelInstructions(env, at.who, at.account),
     write: (_request, env, at, given) => changeLabelInstructions(env, at.who, at.account, given),
     methods: ["PUT"],
+  },
+  trials: {
+    list: () => Promise.resolve({ status: 405, body: { error: "使えないメソッドです" } }),
+    write: (_request, env, at, given) => tryLabels(env, at.who, at.account, given),
+    methods: ["POST"],
   },
   labels: {
     list: (env, at) => listLabelWrites(env, at.who, at.account),

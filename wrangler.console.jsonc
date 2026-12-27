@@ -5,8 +5,9 @@
   "compatibility_date": "2026-12-01",
   "account_id": "00000000000000000000000000000000",
   "send_metrics": false,
-  // TanStack Start が node: を読む
-  "compatibility_flags": ["nodejs_compat"],
+  // nodejs_compat: TanStack Start が node: を読む
+  // global_fetch_strictly_public: 同じアカウントの本体の Worker を、公開の URL で呼ぶ（無いと 1042 で断られる）
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
   // 静的なファイルも、Cloudflare Access の印を確かめてから返す（false にすると、確かめる前に返る）
   "assets": { "binding": "ASSETS", "run_worker_first": true },
   "observability": {
