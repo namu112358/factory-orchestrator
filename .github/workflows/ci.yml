@@ -112,7 +112,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 \
-            -format '{{range $e := .}}::error file={{$e.Filepath}},line={{$e.Line}},col={{$e.Column}},title=actionlint::{{$e.Message}}\n{{end}}'
+            -format '{{range .}}::error file={{.Filepath}},line={{.Line}},col={{.Column}},title=actionlint::{{.Message}}\n{{end}}'
       - name: zizmor（権限・インジェクション・固定していない Action）
         id: zizmor
         if: ${{ !cancelled() }}
@@ -152,12 +152,12 @@ jobs:
           names() { jq -r --arg outcome "$1" 'to_entries[] | select(.value.outcome == $outcome) | .key' <<< "$STEPS"; }
           {
             echo "## 落ちた検査"
-            names failure | sed 's/.*/- `&`/'
+            names failure | sed 's/^/- /'
             # id の無い段（checkout・setup-node など）
             [ -n "$(names failure)" ] || echo "- 検査の前の用意"
             if [ -n "$(names skipped)" ]; then
               echo "## 流せなかった検査"
-              names skipped | sed 's/.*/- `&`/'
+              names skipped | sed 's/^/- /'
             fi
           } >> "$GITHUB_STEP_SUMMARY"
           names failure | sed 's/.*/::error title=落ちた検査: &::検査「&」が落ちました。場所は、ほかの注釈かログにあります。/'
