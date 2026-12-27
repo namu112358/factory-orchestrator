@@ -1,7 +1,12 @@
 import { join } from "node:path";
 
 import { cloudflareTest, readD1Migrations } from "@cloudflare/vitest-plugin";
-import { defineConfig } from "vitest/config";
+import { configDefaults, defineConfig } from "vitest/config";
+
+const JUNIT: ["junit", object] = [
+  "junit",
+  { outputFile: "test-results/worker.xml", addFileAttribute: true, includeConsoleOutput: false },
+];
 
 export default defineConfig({
   plugins: [
@@ -39,6 +44,11 @@ export default defineConfig({
   test: {
     include: ["test/worker/**/*.test.ts"],
     setupFiles: ["./test/worker/setup.ts"],
+    // CI の flaky-tests のジョブが Trunk に送る結果。テストの出したログは、送るものを増やさないように入れない
+    reporters: [
+      ...configDefaults.reporters,
+      ...(process.env.GITHUB_ACTIONS === "true" ? [JUNIT] : []),
+    ],
     // pnpm run test:coverage（CI）が SonarQube Cloud に送るカバレッジ。Workers の実行環境では v8 が使えないので istanbul。
     // coverage/ を消してから書くので、node:test の分（coverage/node.lcov）は後で足す
     coverage: {

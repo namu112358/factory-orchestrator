@@ -142,6 +142,15 @@ describe("CI は、検査をジョブに分け、1 つずつ最後まで流す",
     }
   });
 
+  it("flaky-tests は、main のテストが落ちても結果を送り、落ちたテストを通ったことにしない", () => {
+    const job = jobOf("flaky-tests");
+    assert.match(job, /github\.event_name == 'push' &&/u);
+    assert.match(job, /needs\.check-worker\.result == 'failure'/u);
+    assert.match(job, /\n {10}quarantine: false\n/u);
+    // 鍵を、テストのコードが動くジョブに渡さない
+    assert.doesNotMatch(checks, /secrets\./u);
+  });
+
   it("sonar は、分けた Worker のテストの全部のカバレッジを読む", () => {
     const shards = /\n {8}shard: \[(.*)\]\n/u.exec(jobOf("check-worker"))?.[1].split(", ") ?? [];
     assert.deepEqual(
