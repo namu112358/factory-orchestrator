@@ -1,5 +1,6 @@
 import assess from "../../docs/jobs/assess.md";
 import consult from "../../docs/jobs/consult.md";
+import decide from "../../docs/jobs/decide.md";
 import fix from "../../docs/jobs/fix.md";
 import implement from "../../docs/jobs/implement.md";
 import prereview from "../../docs/jobs/prereview.md";
@@ -16,6 +17,7 @@ import verify from "../../docs/jobs/verify.md";
  */
 export const JOB_GUIDES: Readonly<Record<string, string>> = {
   "assess.md": assess,
+  "decide.md": decide,
   "fix.md": fix,
   "implement.md": implement,
   "prereview.md": prereview,
