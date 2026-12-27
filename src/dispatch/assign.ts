@@ -68,7 +68,7 @@ export async function handleAssign(
 
 /** 受け直しの間に別の人が札を付けていれば、古い頼みで上書きしない */
 async function superseded(env: Env, request: AssignRequest): Promise<boolean> {
-  const marker = await directorOf(env).lastMarker(request.issue);
+  const { marker } = await directorOf(env).issueOwners(request.issue);
   return marker === null || loginKey(marker) !== loginKey(request.login);
 }
 
@@ -93,7 +93,7 @@ async function assign(
   const step = assignStep(request, found.body);
   if (step.kind !== "go") return settled(step.kind);
   // 付いたと確かめてから外す（担当者にできない人のときに、担当者のいない Issue にしない）
-  const stopped = step.add ? await add(call, issue, request.login) : null;
+  const stopped = step.add ? await addAssignee(call, issue, request.login) : null;
   return stopped ?? remove(call, issue, step.remove);
 }
 
@@ -104,7 +104,11 @@ type Call = (
 type Issue = { owner: string; repo: string; issue_number: number };
 
 /** 付いたら null。付かなければ、そのときの結果 */
-async function add(call: Call, issue: Issue, login: string): Promise<Outcome | null> {
+export async function addAssignee(
+  call: Call,
+  issue: Issue,
+  login: string,
+): Promise<Outcome | null> {
   const added = await call((c) =>
     c.request("POST /repos/{owner}/{repo}/issues/{issue_number}/assignees", {
       ...issue,
