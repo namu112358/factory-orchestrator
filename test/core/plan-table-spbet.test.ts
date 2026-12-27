@@ -195,6 +195,21 @@ describe("場面の表 B・E", () => {
     assert.equal(second.wait, "expired");
   });
 
+  it("E1: 続いた期限切れの人待ちを人が解いた → 出し直しも同じ人待ちもせず、PR の事実で決める", () => {
+    const expired = (n: number, at: number) =>
+      run({ run: n, job: "fix", pr: 20, sha: "a1", end: "expired", endedAt: at });
+    const since = T0 + 3 * HOUR;
+    const l = ledger(
+      [implemented(), expired(2, T0 + 2 * HOUR), expired(3, since)],
+      [waitRow({ reason: "expired", since, run: 3, sha: "a1", releasedAt: since + HOUR })],
+    );
+    const p = plan(l, observed({ labels: WORKING, pull: pull() }), since + HOUR + MIN);
+    assert.equal(p.phase, "review-wait");
+    assert.equal(p.wait, null);
+    assert.equal(p.nextAt, since + HOUR + OUTSIDE_DEADLINE_MS);
+    assert.deepEqual(p.actions, []);
+  });
+
   it("E1: 起動が 60 分通らない（上限で待った）→ 起動の失敗で人待ち", () => {
     const l = ledger([run({ run: 1, job: "implement", firedAt: null, claimedAt: null })]);
     const p = plan(l, observed({ labels: GO }), T0 + MAX_FIRE_WAIT_MS);
