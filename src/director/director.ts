@@ -19,6 +19,7 @@ import {
 import { type FireRequest, type LabelSync, type ReadyRequest } from "../dispatch/core/dispatch.ts";
 import type { FireAccountView, FirePortView } from "../dispatch/core/fire-budget.ts";
 import type { OwnerAnswer } from "../dispatch/core/owner.ts";
+import type { Refusal, RefuseResult } from "../dispatch/core/refuse.ts";
 import type { ClaimInput, DoneInput } from "../dispatch/core/run.ts";
 import { sendActions } from "../dispatch/dispatch.ts";
 import { FireFlow } from "../dispatch/fire-flow.ts";
@@ -646,6 +647,14 @@ export class Director extends DurableObject<Env> {
   async claim(input: ClaimInput & { launch?: ArrayBuffer }): Promise<ClaimResult> {
     const issued = await newSecret();
     return this.written((now) => this.claims.claim(input, issued, now));
+  }
+
+  /** 起動したセッションが、宛先が合わないので回を取らずに終えた（`POST /refuse`） */
+  refuse(input: Refusal): Promise<RefuseResult> {
+    return this.written((now) => {
+      if (!this.claims.launchFits(input)) return "unauthorized";
+      return this.planner.refuse(input.issue, input.run, now) ? "refused" : "stale";
+    });
   }
 
   /** `GET /state` の claimAuth */

@@ -27,7 +27,7 @@ const BAD_DONE =
   "本文の形が合いません（refined・refined-interactive には risk・effort・priority のラベルの名前が要ります。priority は p1〜p3）";
 
 const BAD_BODY = Symbol("bad-body");
-async function readJson(request: Request): Promise<unknown> {
+export async function readJson(request: Request): Promise<unknown> {
   try {
     return await request.json();
   } catch {
@@ -35,7 +35,7 @@ async function readJson(request: Request): Promise<unknown> {
   }
 }
 
-const badInput = (raw: unknown, error = "本文の形が合いません") =>
+export const badInput = (raw: unknown, error = "本文の形が合いません") =>
   rejectJson(error, 400, raw === BAD_BODY ? "bad-body" : "bad-shape");
 
 /** 起動の札で名乗った /claim を断る理由（断らなければ null） */

@@ -218,14 +218,27 @@ export function fireGaveUp(ledger: Ledger, run: number, job: Job, at: number): L
   return patchRun(ledger, run, (r) => ({ ...r, end: "fire-failed", endedAt: at }));
 }
 
+/** まだ取られていない、いちばん新しい回 */
+function claimable(ledger: Ledger, run: number): RunRow | null {
+  const r = ledger.runs.find((x) => x.run === run);
+  if (!r || run !== lastRun(ledger) || r.end !== null || r.claimedAt !== null) return null;
+  return r;
+}
+
+/** 起動したセッションが宛先違いで断った。起動の結果より先に届くこともある。取られた回・終わった回・古い回なら null */
+export function refused(ledger: Ledger, run: number, at: number): Ledger | null {
+  if (claimable(ledger, run) === null) return null;
+  return patchRun(ledger, run, (x) => ({ ...x, end: "fire-mismatch", endedAt: at }));
+}
+
 /** `/claim`。起動の結果より先に届いたら、取った時刻を起動した時刻にもする */
 export function claimed(
   ledger: Ledger,
   run: number,
   at: number,
 ): { ledger: Ledger; job: Job } | null {
-  const r = ledger.runs.find((x) => x.run === run);
-  if (!r || run !== lastRun(ledger) || r.end !== null || r.claimedAt !== null) return null;
+  const r = claimable(ledger, run);
+  if (r === null) return null;
   return {
     job: r.job,
     ledger: patchRun(ledger, run, (x) => ({ ...x, claimedAt: at, firedAt: x.firedAt ?? at })),

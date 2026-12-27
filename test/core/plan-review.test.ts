@@ -210,6 +210,26 @@ describe("止める指摘の場面（レビューで見つかったもの）", (
     );
     assert.equal(p.phase, "fix-wait");
   });
+
+  it("宛先違いで断られた直しの回は、直しの回数に入れず、人が解いたら同じ頭でも頼み直す", () => {
+    const at = (n: number) => T0 + n * HOUR;
+    const fixes = [
+      run({ run: 2, job: "fix", pr: 20, sha: "f2", end: "fixed", endedAt: at(2) }),
+      run({ run: 3, job: "fix", pr: 20, sha: "f3", end: "fixed", endedAt: at(3) }),
+      run({ run: 4, job: "fix", pr: 20, sha: "f4", end: "fire-mismatch", endedAt: at(4) }),
+    ];
+    const failing = pull({ headSha: "f4", ci: FAIL(T0) });
+    const refused = ledger([implemented(), ...fixes]);
+    const waiting = step(refused, observed({ labels: WORKING, pull: failing }), at(4));
+    assert.equal(waiting.p.wait, "fire-mismatch");
+    const written = {
+      ...waiting.ledger,
+      waits: waiting.ledger.waits.map((w) => ({ ...w, labelWrittenAt: at(4) })),
+    };
+    const released = plan(written, observed({ labels: WORKING, pull: failing }), at(5));
+    assert.equal(released.phase, "fix-wait");
+    assert.equal(released.job, "fix");
+  });
 });
 
 describe("親のレビューの止める指摘・止めない指摘（cebd40f の後）", () => {
