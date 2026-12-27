@@ -238,7 +238,7 @@ const RESOURCES: Record<string, Handlers> = {
     methods: ["PUT"],
   },
   status: {
-    list: (env, at) => showStatus(env, at.who, at.account),
+    list: (env, at, now) => showStatus(env, at.who, at.account, now),
     write: () => Promise.resolve({ status: 405, body: { error: "使えないメソッドです" } }),
     methods: [],
   },

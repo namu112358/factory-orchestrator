@@ -38,7 +38,16 @@ const running = (issue: number, slot: string | null, owner: string | null = "dev
   retry_at: null,
 });
 const statusAnswer = (issues: unknown[], read_at: number | null = 1_800_000_000_000) => ({
-  repositories: [{ repository: "Acme/app", mode: "live", read_at, last_fired_at: null, issues }],
+  repositories: [
+    {
+      repository: "Acme/app",
+      mode: "live",
+      read_at,
+      last_fired_at: null,
+      stopped_until: null,
+      issues,
+    },
+  ],
 });
 const api = () =>
   adminApi().on(`GET ${LIMITS}`, limitsAnswer()).on(`GET ${STATUS}`, statusAnswer([]));

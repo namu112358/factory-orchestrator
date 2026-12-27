@@ -1,3 +1,4 @@
+import { hourOf } from "../d1/core/d1-pace.ts";
 import type { Job, RefineLane, RunEnd, Turn, WaitReason } from "../flow/core/types.ts";
 import { autoPickDay } from "./core/auto-pick.ts";
 import type { HandedBack } from "./core/label-of.ts";
@@ -259,6 +260,37 @@ export function countAutoPick(sql: PlanSql, now: number): void {
      ON CONFLICT (day) DO UPDATE SET picks = picks + 1`,
     day,
   );
+}
+
+export function readsThisHour(sql: PlanSql, now: number): number {
+  const hour = hourOf(now);
+  sql.exec("DELETE FROM plan_reads WHERE hour < ?", hour);
+  return (
+    sql.exec<{ calls: number }>("SELECT calls FROM plan_reads WHERE hour = ?", hour).toArray()[0]
+      ?.calls ?? 0
+  );
+}
+
+export function countReads(sql: PlanSql, now: number, calls: number): void {
+  sql.exec(
+    `INSERT INTO plan_reads (hour, calls) VALUES (?, ?)
+     ON CONFLICT (hour) DO UPDATE SET calls = calls + excluded.calls`,
+    hourOf(now),
+    calls,
+  );
+}
+
+const STOPPED_KEY = "plan.stoppedUntil";
+
+/**
+ * 見直しが全部止まっている時刻（止まっていなければ null）を控え、D1 に書き直すなら true。止まっている間に何度も書かない。
+ * 過ぎた時刻は、読む側が捨てるので消さない
+ */
+export function stopChanged(kv: SyncKvStorage, until: number | null, now: number): boolean {
+  const before = kv.get<number | null>(STOPPED_KEY) ?? null;
+  if (until === null ? before === null || before <= now : until === before) return false;
+  kv.put(STOPPED_KEY, until);
+  return true;
 }
 
 /** JSON の配列の文字列（壊れていれば null） */

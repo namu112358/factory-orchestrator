@@ -5,6 +5,7 @@ import { cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { formatShortTime } from "../../console/src/lib/words.ts";
 import { adminApi, MODES, modesAnswer, openAt, repository } from "./support.tsx";
 
 const STATUS = "GET /api/accounts/acme/status";
@@ -29,6 +30,7 @@ const answer = (over: Record<string, unknown> = {}) => ({
       mode: "live",
       read_at: Date.now(),
       last_fired_at: null,
+      stopped_until: null,
       issues: [issue()],
       ...over,
     },
@@ -113,6 +115,26 @@ describe("今の状況", () => {
     api.on(STATUS, answer({ read_at: null, issues: [] }));
     await openAt("/status");
     expect(await screen.findByText(/まだ読み取っていません/u)).toBeTruthy();
+  });
+
+  it("見直しが全部止まっている間だけ、理由と動き出す見込みの時刻を出す", async () => {
+    const soon = Date.now() + 20 * 60_000;
+    const api = adminApi().on(STATUS, answer({ stopped_until: soon }));
+    await openAt("/status");
+    const shown = await screen.findByText(/見直しが止まっています/u);
+    expect(shown.textContent).toContain("GitHub の読みの上限");
+    expect(shown.textContent).toContain(`${formatShortTime(soon)} ごろに動き出す`);
+    for (const over of [
+      { stopped_until: null },
+      { stopped_until: Date.now() - 1 },
+      { stopped_until: soon, mode: "paused" },
+    ]) {
+      cleanup();
+      api.on(STATUS, answer(over));
+      await openAt("/status");
+      await screen.findByRole("region", { name: "人の番" });
+      expect(screen.queryByText(/見直しが止まっています/u), JSON.stringify(over)).toBeNull();
+    }
   });
 
   it("わざと止めたリポジトリは、読み取りの故障と見せない", async () => {
