@@ -2,6 +2,7 @@ import { readRowids } from "./d1/d1-usage.ts";
 import { handleFireBatch } from "./dispatch/fire.ts";
 import { handleGithubSyncBatch } from "./dispatch/github-sync.ts";
 import { handleIssueLabelBatch } from "./dispatch/issue-label.ts";
+import { handleLabelTrial } from "./dispatch/label-trial.ts";
 import { handleRefuse } from "./dispatch/refuse.ts";
 import { handleClaim, handleDone, handleOwner } from "./dispatch/routine.ts";
 import { handleSessionPull } from "./dispatch/session-pull.ts";
@@ -72,6 +73,7 @@ const ROUTES: Record<string, Route> = {
   "/owner": { method: "POST", handle: handleOwner },
   "/pull": { method: "POST", handle: (request, env) => handleSessionPull(request, env) },
   "/work": { method: "POST", handle: (request, env) => handleSessionWork(request, env) },
+  "/trial": { method: "POST", handle: (request, env) => handleLabelTrial(request, env) },
   "/slack": {
     method: "POST",
     handle: (request, env) => handleSlackRequest(request, env, { reject: rejectJson }),

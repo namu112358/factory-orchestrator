@@ -219,6 +219,20 @@ const labelInstructionsSchema = v.object({
   ),
 });
 
+const labelTrialSchema = v.object({
+  models: v.array(v.string()),
+  answers: v.array(
+    v.object({
+      issue: v.number(),
+      title: v.string(),
+      current: v.string(),
+      /** models の順。取れなければ null */
+      chosen: v.array(v.nullable(v.string())),
+    }),
+  ),
+});
+export type LabelTrial = v.InferOutput<typeof labelTrialSchema>;
+
 const standingSchema = v.object({
   issue: v.number(),
   title: v.string(),
@@ -283,7 +297,7 @@ export class AccessExpired extends Unreachable {
 
 export const isUnreachable = (error: Error | null): boolean => error instanceof Unreachable;
 
-type Send = { method: "PUT" | "DELETE"; body: unknown };
+type Send = { method: "PUT" | "POST" | "DELETE"; body: unknown };
 
 async function request(path: string, send?: Send): Promise<unknown> {
   // Access の期限が切れると、別のドメインへの転送が返る。追うと通信の失敗と区別できなくなる。この API は転送を返さない
@@ -424,6 +438,14 @@ export const saveLabelInstructions = (
   account: string,
   body: InstructionsRequest,
 ): Promise<unknown> => request(accountPath(account, "instructions"), { method: "PUT", body });
+
+type TrialRequest = { repository: string; instructions: string; models: readonly string[] };
+
+export const tryLabels = async (account: string, body: TrialRequest): Promise<LabelTrial> =>
+  v.parse(
+    labelTrialSchema,
+    await request(accountPath(account, "trials"), { method: "POST", body }),
+  );
 
 export type AppRequest = { account: string; personal: boolean; confirmed: boolean };
 

@@ -6,6 +6,8 @@ const DAY = 24 * 60 * 60 * 1000;
 /** 変更の前と後の画面を見比べたときに、時刻の違いが混ざらないように固定する */
 const AT = Date.UTC(2026, 11, 1, 1, 0);
 
+/** 本体の Worker の代わり。過去の Issue での試しを、作り物の結果で終える */
+export const DEMO_WORKER = "https://worker.demo.example";
 export const DEMO_TEAM = "https://demo.cloudflareaccess.com";
 /** Worker は `<ここ>/login/oauth/…` を GitHub として使う。人のブラウザは、見本のサーバーがそのまま送り返す */
 export const DEMO_GITHUB = "/demo-github";
@@ -115,6 +117,7 @@ const facts = (now: number): Row => [
     port_key: true,
     url: DEMO_WORKER,
     limits: {},
+    url: DEMO_WORKER,
   }),
   now,
 ];
@@ -212,6 +215,32 @@ export const demoRows = (key: { keyId: string; publicJwk: string }, now: number)
     "risk:moderate,effort:medium,priority:p2",
     "",
     "risk:moderate,effort:medium,priority:p2",
+  ]),
+];
+
+const trialAnswer = (issue: number, current: string, ...chosen: (string | null)[]) => ({
+  issue,
+  title: `見本の Issue ${issue}`,
+  current,
+  chosen,
+});
+
+export const demoTrial = (): Row => [
+  "UPDATE label_trials SET result = 'done', answers = ? WHERE result = 'queued'",
+  JSON.stringify([
+    trialAnswer(
+      21,
+      "risk:moderate,effort:medium,priority:p2",
+      "risk:severe,effort:medium,priority:p2",
+      "risk:severe,effort:medium,priority:p2",
+    ),
+    trialAnswer(
+      20,
+      "risk:minor,effort:low,priority:p3",
+      "risk:minor,effort:low,priority:p3",
+      "risk:minor,effort:medium,priority:p3",
+    ),
+    trialAnswer(18, "risk:minor,effort:low,priority:p2", "risk:minor,effort:low,priority:p2", null),
   ]),
 ];
 
