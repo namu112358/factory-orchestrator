@@ -86,6 +86,7 @@ type PlanOutbox =
 export type PlanHost = {
   /** オーケストレーターの数える包み（読み書きの行を数える） */
   sql: Pick<SqlStorage, "exec">;
+  kv: SyncKvStorage;
   env(): Env;
   now(): number;
   transaction<T>(fn: () => T): T;

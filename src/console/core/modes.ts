@@ -38,6 +38,8 @@ const factsSchema = v.object({
   url: v.optional(v.string(), ""),
   /** ツールの名前の設定（TOOL_SETTINGS）のうち、環境の値に置いたもの */
   tools: v.optional(v.fallback(v.record(v.string(), v.string()), {}), {}),
+  /** 同時に進める数（LIMIT_VARS）のうち、環境の値に置いたもの。null は、まだ伝えていない（前の版の本体の Worker） */
+  limits: v.optional(v.fallback(v.nullable(v.record(v.string(), v.string())), null), null),
 });
 
 type WorkerFacts = v.InferOutput<typeof factsSchema>;
