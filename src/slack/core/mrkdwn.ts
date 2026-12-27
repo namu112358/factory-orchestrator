@@ -3,7 +3,7 @@
  * `<…|…>` の形は、ここで組み立てたリンクだけにする（`<!channel>`・`<@U…>` を呼び出しにしない）
  */
 
-import { readMarkdown } from "./fences.ts";
+import { type MarkdownLine, readMarkdown } from "./fences.ts";
 
 /** 題に書かれたメンションを効かせない */
 export function escapeSlack(text: string): string {
@@ -64,9 +64,9 @@ export function boldLine(text: string): string {
 type Part = { fenced: boolean; lines: string[] };
 
 /** コードの囲みとそれ以外に分ける。囲みの始まりと閉じの行は入れない（始まりの行の箇条書きの記号と言語の名前は落ちる） */
-function split(markdown: string): Part[] {
+function split(lines: MarkdownLine[]): Part[] {
   const parts: Part[] = [];
-  for (const { kind, shown } of readMarkdown(markdown)) {
+  for (const { kind, shown } of lines) {
     if (kind === "start") parts.push({ fenced: true, lines: [] });
     if (kind === "start" || kind === "end") continue;
     const fenced = kind === "fenced";
@@ -115,7 +115,12 @@ function convertLine(line: string): string {
  * `**太字**` を `*太字*` に、`[文](URL)` を `<URL|文>` にする。コードの囲みと `` `…` `` の中は逃がすだけ
  */
 export function toMrkdwn(markdown: string): string {
-  const parts = dropFooter(split(markdown));
+  return linesToMrkdwn(readMarkdown(markdown));
+}
+
+/** 読んだ行の一部だけを抜き出した後でも、読み直さずに直す */
+export function linesToMrkdwn(lines: MarkdownLine[]): string {
+  const parts = dropFooter(split(lines));
   const out = parts.flatMap((part) =>
     part.fenced ? ["```", ...part.lines.map(escapeSlack), "```"] : part.lines.map(convertLine),
   );

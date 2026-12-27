@@ -3,12 +3,15 @@
  * その下の箇条書きの選択肢。読めなければ null
  */
 
-import { readMarkdown } from "./fences.ts";
+import { type MarkdownLine, readMarkdown } from "./fences.ts";
 
 type Question = { number: number; text: string; choices: string[] };
 
-/** DM に出すための読み取り。preface: 最初の見出しの前の文（印の行を含む）・notes: 問いの下の、選択肢でない行（markdown のまま） */
-export type QuestionDoc = { preface: string; questions: (Question & { notes: string })[] };
+/** DM に出すための読み取り。preface: 最初の見出しの前の行・notes: 問いの下の、選択肢でない行 */
+export type QuestionDoc = {
+  preface: MarkdownLine[];
+  questions: (Question & { notes: MarkdownLine[] })[];
+};
 
 const MARK = /^<!--\s*routines-metrics:questions\s+run=\d+\s*-->/u;
 const HEADING = /^###\s+(\d{1,4})\.\s(.*)$/u;
@@ -30,23 +33,20 @@ function choiceOf(line: string): string | null {
 export function parseQuestionDoc(body: string): QuestionDoc | null {
   const text = body.trimStart();
   if (!MARK.test(text)) return null;
-  const preface: string[] = [];
-  const questions: (Question & { notes: string[] })[] = [];
-  for (const { kind, raw, shown } of readMarkdown(text)) {
+  const { preface, questions }: QuestionDoc = { preface: [], questions: [] };
+  for (const line of readMarkdown(text)) {
+    const { kind, shown } = line;
     const current = questions.at(-1);
     const heading = kind === "text" ? headingOf(shown) : null;
     const choice = kind === "text" ? choiceOf(shown) : null;
     if (heading) {
       questions.push({ ...heading, choices: [], notes: [] });
-    } else if (!current) preface.push(raw);
+    } else if (!current) preface.push(line);
     else if (choice) current.choices.push(choice);
-    else current.notes.push(raw);
+    else current.notes.push(line);
   }
   if (questions.length === 0) return null;
   const numbers = new Set(questions.map((q) => q.number));
   if (numbers.size !== questions.length) return null;
-  return {
-    preface: preface.join("\n"),
-    questions: questions.map((q) => ({ ...q, notes: q.notes.join("\n") })),
-  };
+  return { preface, questions };
 }
