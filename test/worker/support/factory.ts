@@ -29,7 +29,6 @@ import {
   type LabelSync,
   type ReadyRequest,
   readyRequestOf,
-  type StatusRequest,
   type CommentRequest,
 } from "../../../src/dispatch/core/dispatch.ts";
 import {
@@ -203,7 +202,6 @@ export class Factory {
    * 確かめも、ここに入る
    */
   readonly statusQueue: Queued<
-    | StatusRequest
     | CommentRequest
     | UpdateBranchRequest
     | AssignRequest
@@ -279,11 +277,6 @@ export class Factory {
               this.readyQueue.push({
                 ...common,
                 body: readyRequestOf(a),
-              });
-            else if (a.type === "status")
-              this.statusQueue.push({
-                ...common,
-                body: { kind: "status", issue: a.issue, name: a.name },
               });
             else if (a.type === "update-branch")
               this.statusQueue.push({
