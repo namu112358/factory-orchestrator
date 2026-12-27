@@ -45,5 +45,7 @@
 /ast-grep/ @namu112358
 /.qlty/ @namu112358
 /.fallowrc.json @namu112358
+/scripts/annotations.ts @namu112358
 /scripts/debt-gate.ts @namu112358
+/scripts/node-test-annotations.ts @namu112358
 /scripts/qlty-smells.ts @namu112358

@@ -86,13 +86,13 @@ jobs:
         run: pnpm run lint:oxlint
       - id: knip
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        run: pnpm run lint:knip
+        run: pnpm run lint:knip --reporter github-actions --no-config-hints
       - id: dependency-cruiser
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: pnpm run lint:modules
       - id: ast-grep
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        run: pnpm run lint:rules
+        run: pnpm run lint:rules --format github
       # 負債の検査（scripts/debt-gate.ts）の土台。PR では merge commit の元（base の頭）、main への push では 1 つ前の commit。
       # どちらも fetch-depth: 2 で取れている
       - id: fallow
