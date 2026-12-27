@@ -9,4 +9,4 @@ rule:
   kind: pair
   all:
     - has: { field: key, regex: ^redirect$ }
-    - has: { field: value, regex: '^["'']error["'']$' }
+    - has: { field: value, regex: '^["'']error["''](\s+as\s+const)?$' }
