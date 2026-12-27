@@ -24,7 +24,7 @@ import {
   lookupScope,
   repositoryOfMessage,
   scopeOfPrefix,
-  withOwnMergeMode,
+  withOwnSettings,
 } from "./repository/scope.ts";
 import { handleSlackPress, handleSlackRequest } from "./slack/slack-action.ts";
 import { handleSlackBatch, runDigest } from "./slack/slack.ts";
@@ -292,7 +292,7 @@ export default withCoverage({
         retryAll: (options) => messages.forEach((message) => message.retry(options)),
       };
       if (repository === undefined) {
-        await handleBatch(part, await withOwnMergeMode(env));
+        await handleBatch(part, await withOwnSettings(env));
         continue;
       }
       const found = await lookupScope(env, repository);

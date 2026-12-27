@@ -8,6 +8,7 @@
  */
 
 import { byCodeUnit } from "../../flow/core/order.ts";
+import type { WorkerBinding } from "./env-bindings.ts";
 
 /** 値は Worker ごとの GitHub の環境に置く（secret は `WORKER_SECRET_<名前>`、var は `WORKER_VAR_<名前>`。docs/runbooks/deploy.md） */
 type EnvKind = "secret" | "var";
@@ -336,6 +337,14 @@ export const ENV_NAMES: readonly EnvName[] = [
   },
   { name: "MERGE_MODE", kind: "var", need: "optional", use: "hitl か hotl", perRepository: true },
   {
+    name: "TRUNK_MERGE_PROTECTION",
+    kind: "var",
+    need: "optional",
+    use: "Trunk を使うリポジトリで、.mergify.yml の決まりを判定してチェックを書くか",
+    flag: true,
+    perRepository: true,
+  },
+  {
     name: "PLAN_AUTO_REFINE",
     kind: "var",
     need: "optional",
@@ -477,11 +486,8 @@ function missingOf(rows: readonly EnvName[], present: ReadonlySet<string>): Miss
     if (row.prefix || present.has(row.name)) continue;
     (row.need === "required" ? required : optional).push(row.name);
   }
-  return { required: required.sort(byCodeUnit), optional: optional.sort(byCodeUnit) };
+  return { required: required.toSorted(byCodeUnit), optional: optional.toSorted(byCodeUnit) };
 }
-
-/** Cloudflare の Worker の設定の答え（`result.bindings`）から、名前と種類だけを写したもの */
-export type WorkerBinding = { name: string; type: string };
 
 /** GitHub の環境から配る名前（値は持たない） */
 export type ProvidedNames = { vars: readonly string[]; secrets: readonly string[] };
@@ -509,59 +515,50 @@ export type PlacementCheck = {
 const VAR_BINDINGS: ReadonlySet<string> = new Set(["plain_text", "json"]);
 const SECRET_BINDINGS: ReadonlySet<string> = new Set(["secret_text"]);
 
+function bindingKind(type: string): "var" | "secret" | null {
+  if (VAR_BINDINGS.has(type)) return "var";
+  return SECRET_BINDINGS.has(type) ? "secret" : null;
+}
+
+/** 配る名前と重なるものを拾うので、GitHub から配る名前を除く前の、全部の秘密の値を渡す */
+const secretsBlocking = (cloudflareSecrets: readonly string[], vars: readonly string[]): string[] =>
+  cloudflareSecrets.filter((name) => vars.includes(name));
+
+function splitNotProvided(cloudflare: readonly WorkerBinding[], given: ReadonlySet<string>) {
+  const rest = cloudflare.filter(({ name }) => !given.has(name));
+  const namesOf = (kind: "var" | "secret", known: boolean): string[] =>
+    rest
+      .filter(({ name, type }) => bindingKind(type) === kind && isKnownEnvName(name) === known)
+      .map(({ name }) => name);
+  return {
+    cloudflareOnlyVars: namesOf("var", true),
+    cloudflareOnlySecrets: namesOf("secret", true),
+    unknownVars: namesOf("var", false),
+    unknownSecrets: namesOf("secret", false),
+  };
+}
+
 /** Worker の今の名前と、GitHub の環境から配る名前を突き合わせる */
 export function checkPlacement(
   cloudflare: readonly WorkerBinding[],
   provided: ProvidedNames,
 ): PlacementCheck {
-  const given = new Set([...provided.vars, ...provided.secrets]);
-  const out: PlacementCheck = {
-    cloudflareOnlyVars: [],
-    cloudflareOnlySecrets: [],
-    unknownVars: [],
-    unknownSecrets: [],
-    missingRequired: [],
-    missingEither: [],
-    secretsBlockingVars: [],
-  };
-  const providedVars = new Set(provided.vars);
-  const cloudflareSecrets = new Set<string>();
-  for (const { name, type } of cloudflare) {
-    const isVar = VAR_BINDINGS.has(type);
-    const isSecret = SECRET_BINDINGS.has(type);
-    if (!isVar && !isSecret) continue;
-    if (isSecret) cloudflareSecrets.add(name);
-    if (isSecret && providedVars.has(name)) out.secretsBlockingVars.push(name);
-    if (given.has(name)) continue;
-    const known = isKnownEnvName(name);
-    if (isVar) (known ? out.cloudflareOnlyVars : out.unknownVars).push(name);
-    else (known ? out.cloudflareOnlySecrets : out.unknownSecrets).push(name);
-  }
+  const cloudflareSecrets = cloudflare
+    .filter(({ type }) => bindingKind(type) === "secret")
+    .map(({ name }) => name);
   const secrets = new Set([...provided.secrets, ...cloudflareSecrets]);
-  out.missingRequired = missingOf(
-    ENV_NAMES.filter((row) => row.kind === "secret" && row.need === "required"),
-    secrets,
-  ).required;
-  // Cloudflare にだけある変数は配ると消えるので、数えない
-  out.missingEither = lackingEither(new Set([...provided.vars, ...secrets])).map((sets) =>
-    sets.map((set) => set.join("・")).join(" か "),
-  );
+  const out: PlacementCheck = {
+    ...splitNotProvided(cloudflare, new Set([...provided.vars, ...provided.secrets])),
+    missingRequired: missingOf(
+      ENV_NAMES.filter((row) => row.kind === "secret" && row.need === "required"),
+      secrets,
+    ).required,
+    // Cloudflare にだけある変数は配ると消えるので、数えない
+    missingEither: lackingEither(new Set([...provided.vars, ...secrets])).map((sets) =>
+      sets.map((set) => set.join("・")).join(" か "),
+    ),
+    secretsBlockingVars: secretsBlocking(cloudflareSecrets, provided.vars),
+  };
   for (const list of Object.values(out)) list.sort(byCodeUnit);
-  return out;
-}
-
-/**
- * Cloudflare の Worker の設定の答えを、名前と種類だけの配列に読む（値は捨てる）。
- * Worker がまだ無い（初めての配り）ときは、ワークフローが `[]` を渡す。形が違えば null
- */
-export function bindingsOf(value: unknown): WorkerBinding[] | null {
-  if (!Array.isArray(value)) return null;
-  const out: WorkerBinding[] = [];
-  for (const item of value) {
-    if (typeof item !== "object" || item === null) return null;
-    const { name, type } = item as { name?: unknown; type?: unknown };
-    if (typeof name !== "string" || typeof type !== "string" || name.trim() === "") return null;
-    out.push({ name, type });
-  }
   return out;
 }
