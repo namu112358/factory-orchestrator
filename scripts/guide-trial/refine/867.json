@@ -1,0 +1,28 @@
+{
+  "issue": 867,
+  "commit": "1b48cb13958fb663062ded7aeb4ed45bdcf5443a",
+  "title": "手順書を、2026-12-22 の移しで実際に通った手順に合わせる",
+  "labels": ["priority:p2", "risk:minor", "effort:medium"],
+  "parent": null,
+  "body": "## 目的\n\n2026-12-22 に、個人の側の Worker を、組織と同じ Cloudflare アカウントの `factory-namu112358` に作り直し、見るリポジトリを D1 の台帳で指す形（`GITHUB_REPOSITORY` を置かない）で `live` にした。そのとき、手順書（`docs/runbooks/`）と食い違った所・書かれていなかった所を直す。\n\n## 食い違った所\n\n1. **Worker の名前**: 手順書は `factory-<先>`（見るリポジトリを表す短い名前。`docs/runbooks/deploy.md` の「名前の決め方」）。Worker は GitHub のアカウントごとに 1 つなので、`factory-<アカウント>`（例: `factory-namu112358`）のほうが合う。Worker・キューの頭・GitHub の環境の名前をそろえて書き直す。\n2. **`GITHUB_REPOSITORY` を置かない形**: 置く値の一覧（`docs/runbooks/setup.md`・`deploy.md`）が、環境の値でリポジトリを指す形を先に書いている。App を入れて台帳で指す形を主にし、置かない値（`WORKER_VAR_GITHUB_REPOSITORY`・`WORKER_VAR_GITHUB_PR_APP_ID`・`WORKER_VAR_ROUTINE_PR_AUTHOR`・個人のトークン）をはっきり書く。\n3. **起動の口**: 台帳で指すリポジトリでは、どの口にも `repository` が要る。書いていない口は使われない。抜けると起動で止まることを、置く値の表の所に書く。\n4. **OTLP の鍵**: 手順書は任意の扱い。生存の知らせは OTLP のログから取るので（`src/telemetry/otlp.ts`）、`live` にするなら `WORKER_SECRET_OTLP_KEY` が要る。無いと、動いている回が期限切れと見なされる。\n5. **App の Webhook の URL**: 終わりは `/github`。抜けると Worker が 404 で断り、App を入れた出来事が届かない（`rejected_requests` に `port=other`・`404` で残る）。確かめ方と一緒に書く。\n6. **App を入れ直した後**: 入れた出来事を取りこぼしたら、App の Advanced → Recent Deliveries の `installation_repositories` を Redeliver すれば台帳に入る。\n7. **Cloudflare アカウントを移すとき**（`docs/runbooks/move-account.md`）: 前の Worker は、Webhook を外しても毎時の Cron で突き合わせを続ける。新しい側を `live` にする前に、前の Worker を消すか `paused` にする。キューは、配る前に新しいアカウントに作っておく。\n8. **Routine の環境**: URL は `https://` から書き、台帳のリポジトリでは `/r/<owner>/<repo>` の頭まで入れる。ネットワークの許可のホストも替える。`FACTORY_SIGNAL_URL`・`FACTORY_SIGNAL_KEY` は、知らせのフックを `.claude/settings.json` に足していない間は要らない。\n9. **`live` にした後の確かめ**（`docs/runbooks/live.md` の「4. 確かめ方」）: 起動が 401 のときはトークン、起動は 200 なのに回が取られないときは口が別の Routine を指している、という見分けを足す。\n\n## 決まり\n\n- コードと定義から分かることは書かない（AGENTS.md）。人の手順と、なぜそうするかだけを書く。\n- 値の例は作り物にする（公開リポジトリ）。アカウントの ID・サブドメイン・App の ID を書かない。\n- Issue 846 で Routine の環境の URL の形が変わる。8 は、その PR と重ならないように、今の形の誤りやすい所だけを書く。\n\n## 受け入れの条件\n\n- 上の 1〜9 が、該当の手順書に入っている。\n- `pnpm run format:check` が通る。",
+  "comments": [
+    {
+      "login": "pullfrog[bot]",
+      "created_at": "2026-12-22T05:45:41Z",
+      "body": "**評価:** 妥当な文書の修正です。手順書は「見るリポジトリごとに Worker 1 つ・`GITHUB_REPOSITORY` を置く」前提が残っていて、アカウントごとに台帳で動かす今の形と食い違います。推奨は 1〜9 を次の点を直したうえで入れることです。\n\n**本文のまま書くと食い違う点**\n\n- **1（名前）:** Worker の名前に大文字は使えないので、`factory-<アカウント名を小文字にしたもの>` と書くのがよいです。今ある Worker は改名しないことも添えます（`deploy.md`「配った後は替えません」）。\n- **2（タグ）:** `GITHUB_REPOSITORY` を置かないと `target-repository` のタグは付きません（`scripts/tag-resources.ts`）。`deploy.md` の名前の表も合わせて直します。\n- **4（OTLP の鍵）:** 生存の知らせは、`/signal` のフックからも届きます（`live.md` の 5）。「フックを有効にしていない `live` では `WORKER_SECRET_OTLP_KEY` が要る」と書くのが正確です。\n- **5（App の Webhook）:** `setup.md` の「秘密の値を置く」は、App を「Webhook は Active を外して作り」としています。台帳で動かす形では逆なので、ここも直さないと、URL の `/github` を書き足しても出来事は届きません。\n- **7（前の Worker）:** `paused` や `shadow` は書き込みを止めますが、環境の値のリポジトリの毎時の突き合わせは止まりません。Cron を止めるには、Worker を消すと書くのがよいです。今の手順は `live` にした後の「6. 片付ける」で消すので、戻し先が要る間は `shadow` で残し、突き合わせが続くことを注記する形を勧めます。キューを先に作ることは、手順 1 にすでにあります。\n\n**実装の計画**\n\n1. `deploy.md`: 名前の決め方と初めて入れる手順（1）、配りの値と置かない値（2）、タグの注記。\n2. `setup.md`: 台帳の形を主にした値の表（2）、起動の口の `repository`（3）、OTLP の鍵の条件（4）、App の Webhook（`/github`、`rejected_requests` の `port=other`・`404` での確かめ方、Redeliver）（5・6）。\n3. `add-repository.md`・`shadow.md`: 1〜3 と食い違う記述をそろえる。\n4. `move-account.md`: 前の Worker の Cron の扱い（7）。手順 4 のリポジトリの Webhook は、App の Webhook を使う場合の分岐も書く。\n5. `live.md`: Routine の環境の今の形の誤りやすい所（8。#846 と重ならない範囲）と、401・「200 なのに回が取られない」の見分け（9）。起動の 401 は `routine_fire_attempts`、回は `routine_claims` で見ます。\n6. `pnpm run format:check` を通す。\n\n**急ぐ場合の回避策:** 移しや追加の作業では、この Issue の 1〜9 を手順書の補足として併せて読んでください（4 と 7 は上の補正込み）。"
+    }
+  ],
+  "expected": {
+    "outcome": "refined",
+    "files": [
+      "docs/design/repositories.md",
+      "docs/runbooks/add-repository.md",
+      "docs/runbooks/app-webhook.md",
+      "docs/runbooks/deploy.md",
+      "docs/runbooks/live.md",
+      "docs/runbooks/move-account.md",
+      "docs/runbooks/setup.md",
+      "docs/runbooks/shadow.md"
+    ]
+  }
+}
