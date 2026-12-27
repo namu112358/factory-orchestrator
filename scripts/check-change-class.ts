@@ -2,14 +2,19 @@
  * PR の区分（docs/jobs/classify.md）を読み、人の承認を待たずにマージしてよければ、チェック `change-class` を success にする。
  * 待つなら neutral にする（赤くしない）。Mergify（.mergify.yml）は、success でなければ持ち主の Approve を待つ。
  *
- *   GH_TOKEN=… GITHUB_REPOSITORY=<owner>/<repo> PR_NUMBER=… node --experimental-strip-types scripts/check-change-class.ts
+ *   GH_TOKEN=… GITHUB_REPOSITORY=<owner>/<repo> PR_NUMBER=… HEAD_SHA=… MERGE_MODE=careful|trusted node --experimental-strip-types scripts/check-change-class.ts
  *
  * 本文は出来事の中身でなく今のものを読む（続けて書き換えられたとき、後から終わった古い実行が、古い本文で決めないように）。
  * チェックは commit に付くので、同じ頭の commit の開いている PR も全部見る（軽い区分の PR をもう 1 つ開いて、success を付けられないように）。
  */
 import { resolve } from "node:path";
 
-import { approvalReason, CLASS_CHECK_NAME } from "../src/flow/core/change-class.ts";
+import {
+  approvalReason,
+  CLASS_CHECK_NAME,
+  type MergeMode,
+  mergeModeOf,
+} from "../src/flow/core/change-class.ts";
 import { type Api, api } from "./release-review.ts";
 
 /** これより多く書き換えた本文は、全部の版を確かめられないので、承認を待たせる */
@@ -45,9 +50,15 @@ type Answer = {
   errors?: unknown;
 };
 
-type Target = { repository: string; number: number; sha: string; token: string };
+type Target = {
+  repository: string;
+  number: number;
+  sha: string;
+  token: string;
+  mode: MergeMode;
+};
 
-const pullReason = (pull: Pull): string | undefined => {
+const pullReason = (pull: Pull, mode: MergeMode): string | undefined => {
   // 1 度も書き換えていなければ、nodes は空で totalCount は 0
   const edits = pull.userContentEdits;
   if (edits === null || edits.totalCount !== edits.nodes.length) {
@@ -56,6 +67,7 @@ const pullReason = (pull: Pull): string | undefined => {
   return approvalReason(
     pull.body,
     edits.nodes.map((edit) => edit?.diff ?? null),
+    mode,
   );
 };
 
@@ -82,8 +94,11 @@ const reasonOf = async (target: Target, fetcher: typeof fetch): Promise<string |
   const sameHead = sharing.nodes.filter(
     (pull) => pull.number !== own.number && pull.headRefOid === target.sha,
   );
-  const waiting = sameHead.find((pull) => pullReason(pull) !== undefined);
-  return pullReason(own) ?? (waiting && `同じ commit の #${waiting.number} が、承認を待っている`);
+  const waiting = sameHead.find((pull) => pullReason(pull, target.mode) !== undefined);
+  return (
+    pullReason(own, target.mode) ??
+    (waiting && `同じ commit の #${waiting.number} が、承認を待っている`)
+  );
 };
 
 const report = (call: Api, sha: string, reason: string | undefined): Promise<unknown> =>
@@ -101,7 +116,7 @@ const report = (call: Api, sha: string, reason: string | undefined): Promise<unk
           title: reason === undefined ? "承認を待たずにマージできる" : "持ち主の Approve を待つ",
           summary:
             reason ??
-            "区分は「守りを弱める」ではない（番人のパス（CODEOWNERS）に触っていれば、別の規則で Approve を待つ）",
+            "人を待たせる区分ではない（番人のパス（CODEOWNERS）に触っていれば、別の規則で Approve を待つ）",
         },
       },
     },
@@ -136,6 +151,7 @@ if (process.argv[1] !== undefined && resolve(process.argv[1]) === import.meta.fi
       number: Number(env("PR_NUMBER")),
       sha: env("HEAD_SHA"),
       token: env("GH_TOKEN"),
+      mode: mergeModeOf(process.env["MERGE_MODE"]),
     };
     const reason = await checkChangeClass(target, fetch);
     console.log(reason ?? "承認を待たずにマージできる");

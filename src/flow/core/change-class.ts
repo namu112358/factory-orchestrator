@@ -1,6 +1,6 @@
 /**
  * PR の本文の `区分:` の行（docs/jobs/classify.md）の読み手と、人の承認を待たせるかの判定。
- * 本文は PR を書いた AI も書き換えられるので、読めないもの・前に「守りを弱める」と書いたものは、承認を待つ側に倒す。
+ * 本文は PR を書いた AI も書き換えられるので、読めないもの・前に承認を待つ区分を書いたものは、承認を待つ側に倒す。
  * scripts/check-change-class.ts が PR 側の版のまま、チェックを書く権限で読むので、番人のパスの外のファイルも依存も読まない
  * （test/core/harden.test.ts が確かめる）。
  */
@@ -12,14 +12,25 @@
 export const CLASS_CHECK_NAME = "change-class";
 
 /** 重い順。docs/jobs/classify.md の表と同じ（一致は test/core/change-class.test.ts が確かめる） */
-export const KINDS = [
-  "守りを弱める",
-  "大きい",
-  "見えないがリスクが高い",
-  "小さい",
-  "変わらない",
-] as const;
+export const KINDS = ["守りを弱める", "リスクが高い", "大きい", "小さい", "変わらない"] as const;
 export type ChangeKind = (typeof KINDS)[number];
+
+/** 前の名前で書いた PR も、版を配る前の一覧に出るまで読む */
+const kindOf = (name: string): ChangeKind | undefined =>
+  name === "見えないがリスクが高い" ? "リスクが高い" : KINDS.find((kind) => kind === name);
+
+/**
+ * マージの止め方。careful（慎重）は振る舞いが変わる PR を全部、trusted（任せる）は守りを弱める PR とリスクの高い PR だけを、
+ * 持ち主に待たせる
+ */
+export type MergeMode = "careful" | "trusted";
+
+/** 決めていないか読めなければ、慎重に倒す（書き忘れで、人が見ないままマージされないように） */
+export const mergeModeOf = (value: string | undefined): MergeMode =>
+  value === "trusted" ? "trusted" : "careful";
+
+const waits = (kind: ChangeKind, mode: MergeMode): boolean =>
+  mode === "careful" ? kind !== "変わらない" : kind === "守りを弱める" || kind === "リスクが高い";
 
 type Classified = { kind: ChangeKind; reason: string };
 
@@ -41,7 +52,7 @@ const visibleLines = (body: string): string[] => {
 export const classificationOf = (body: string): Classified | undefined => {
   const found = visibleLines(body).flatMap((line) => {
     const [name, ...reason] = (/^区分[:：](.*)$/u.exec(line)?.[1] ?? "").split("—");
-    const kind = KINDS.find((k) => k === name!.trim());
+    const kind = kindOf(name!.trim());
     return kind === undefined ? [] : [{ kind, reason: reason.join("—").trim() }];
   });
   return found.toSorted((a, b) => KINDS.indexOf(a.kind) - KINDS.indexOf(b.kind))[0];
@@ -61,24 +72,35 @@ const saysSelfDecided = (body: string): boolean => /書いた\s*AI\s*が決め�
 const hasUnknownKind = (body: string): boolean =>
   visibleLines(body).some((line) => {
     const name = /^区分[:：](.*)$/u.exec(line)?.[1]?.split("—")[0]?.trim() ?? "";
-    return name !== "" && !KINDS.some((kind) => kind === name);
+    return name !== "" && kindOf(name) === undefined;
   });
 
-const bodyReason = (body: string): string | undefined => {
-  if (classificationOf(body) === undefined || hasUnknownKind(body))
-    return "本文に、区分の行が無いか、読めない";
+const bodyReason = (body: string, mode: MergeMode): string | undefined => {
+  const kind = classificationOf(body)?.kind;
+  if (kind === undefined || hasUnknownKind(body)) return "本文に、区分の行が無いか、読めない";
   if (saysWeaker(body)) return "区分が「守りを弱める」";
+  if (waits(kind, mode)) return `区分が「${kind}」`;
   return saysSelfDecided(body) ? "区分を、この変更を書いた AI が自分で決めている" : undefined;
 };
 
-const pastReason = (past: string | null): string | undefined => {
+/** 版は差分の形のこともある。囲みの中でも数える（見落とすより、待つほうがよい） */
+const waitingKindIn = (past: string, mode: MergeMode): ChangeKind | undefined =>
+  past
+    .split(/[\r\n]/u)
+    .map((line) => kindOf(/^[-+ ]?区分[:：]([^—]*)/u.exec(line)?.[1]?.trim() ?? ""))
+    .find((kind) => kind !== undefined && waits(kind, mode));
+
+const pastReason = (past: string | null, mode: MergeMode): string | undefined => {
   if (past === null) return "本文の前の版に、読めないものがある";
-  return saysWeaker(past) ? "本文の前の版で、区分が「守りを弱める」だった" : undefined;
+  const kind = saysWeaker(past) ? "守りを弱める" : waitingKindIn(past, mode);
+  return kind === undefined ? undefined : `本文の前の版で、区分が「${kind}」だった`;
 };
 
 /** 承認を待たせる理由。待たせなければ undefined。history は本文の過去の版で、読めなかった版は null */
 export const approvalReason = (
   body: string,
   history: readonly (string | null)[],
+  mode: MergeMode,
 ): string | undefined =>
-  bodyReason(body) ?? history.map(pastReason).find((reason) => reason !== undefined);
+  bodyReason(body, mode) ??
+  history.map((past) => pastReason(past, mode)).find((reason) => reason !== undefined);

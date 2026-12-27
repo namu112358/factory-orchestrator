@@ -6,6 +6,7 @@ import {
   approvalReason,
   classificationOf,
   KINDS,
+  mergeModeOf,
   saysWeaker,
 } from "../../src/flow/core/change-class.ts";
 
@@ -47,9 +48,40 @@ describe("approvalReason", () => {
   const small = "区分: 小さい — 文言だけ";
   const weaker = "区分: 守りを弱める — 検査を外す";
 
-  it("「守りを弱める」のほかの区分なら、承認を待たせない", () => {
-    for (const kind of KINDS.slice(1)) {
-      assert.equal(approvalReason(`区分: ${kind} — 理由`, ["区分:", small]), undefined, kind);
+  it("止め方ごとに待たせる区分。慎重は、振る舞いが変わらないもののほか全部", () => {
+    const waiting = (mode: "careful" | "trusted") =>
+      KINDS.filter((kind) => approvalReason(`区分: ${kind} — 理由`, [], mode) !== undefined);
+    assert.deepEqual(waiting("trusted"), ["守りを弱める", "リスクが高い"]);
+    assert.deepEqual(waiting("careful"), ["守りを弱める", "リスクが高い", "大きい", "小さい"]);
+  });
+
+  it("止め方を決めていないか、読めなければ慎重にする", () => {
+    assert.deepEqual(["trusted", "careful", "Trusted", "", undefined].map(mergeModeOf), [
+      "trusted",
+      "careful",
+      "careful",
+      "careful",
+      "careful",
+    ]);
+  });
+
+  it("前の版で待つ区分だったら、軽く書き換えても待たせる（前の名前でも）", () => {
+    const none = "区分: 変わらない — 整理";
+    for (const past of ["区分: リスクが高い — a", "-区分: 見えないがリスクが高い — a"]) {
+      assert.ok(approvalReason(none, [past], "trusted"), past);
+    }
+    assert.ok(approvalReason(none, ["+区分: 小さい — a"], "careful"));
+    assert.equal(approvalReason(none, ["+区分: 小さい — a", none], "trusted"), undefined);
+    assert.equal(classificationOf("区分: 見えないがリスクが高い — a")?.kind, "リスクが高い");
+  });
+
+  it("任せる止め方では、「大きい」より軽い区分なら待たせない", () => {
+    for (const kind of KINDS.slice(2)) {
+      assert.equal(
+        approvalReason(`区分: ${kind} — 理由`, ["区分:", small], "trusted"),
+        undefined,
+        kind,
+      );
     }
   });
 
@@ -61,23 +93,23 @@ describe("approvalReason", () => {
       `${small}\n区分: 守りを弱くする`,
       weaker,
     ];
-    for (const body of bodies) assert.ok(approvalReason(body, []), body);
+    for (const body of bodies) assert.ok(approvalReason(body, [], "trusted"), body);
   });
 
   it("前の版で「守りを弱める」だったら、軽く書き換えても待たせる（版が差分の形でも）", () => {
-    assert.ok(approvalReason(small, [small, weaker]));
-    assert.ok(approvalReason(small, [`@@ -1 +1 @@\n-${weaker}\n+${small}`]));
+    assert.ok(approvalReason(small, [small, weaker], "trusted"));
+    assert.ok(approvalReason(small, [`@@ -1 +1 @@\n-${weaker}\n+${small}`], "trusted"));
   });
 
   it("読めない版があれば待たせる", () => {
-    assert.ok(approvalReason(small, [null, small]));
+    assert.ok(approvalReason(small, [null, small], "trusted"));
   });
 
   it("書いた AI が自分で決めた区分なら待たせる。前置きは classify.md と同じ", () => {
     const prefix = /「(書いた AI が決めた。)」/u.exec(read("docs/jobs/classify.md"))?.[1];
     assert.ok(prefix);
-    assert.ok(approvalReason(`区分: 小さい — ${prefix}文言だけ`, []));
-    assert.ok(approvalReason(`${small}\n区分: 小さい — 書いたAIが決めた`, []));
+    assert.ok(approvalReason(`区分: 小さい — ${prefix}文言だけ`, [], "trusted"));
+    assert.ok(approvalReason(`${small}\n区分: 小さい — 書いたAIが決めた`, [], "trusted"));
   });
 
   it("囲み・コメント・引用・太字などの「守りを弱める」も数える", () => {
@@ -91,7 +123,7 @@ describe("approvalReason", () => {
     ];
     for (const line of hidden) {
       assert.equal(saysWeaker(line), true, line);
-      assert.ok(approvalReason(`${small}\n\n${line}`, []), line);
+      assert.ok(approvalReason(`${small}\n\n${line}`, [], "trusted"), line);
     }
   });
 });

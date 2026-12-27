@@ -3,7 +3,13 @@ import { describe, it } from "node:test";
 
 import { checkChangeClass } from "../../scripts/check-change-class.ts";
 
-const target = { repository: "acme/app", number: 7, sha: "a".repeat(40), token: "t" };
+const target = {
+  repository: "acme/app",
+  number: 7,
+  sha: "a".repeat(40),
+  token: "t",
+  mode: "trusted" as const,
+};
 const SMALL = "区分: 小さい — 文言だけ";
 const WEAKER = "区分: 守りを弱める — 検査を外す";
 
@@ -74,6 +80,15 @@ describe("checkChangeClass", () => {
       );
     });
   }
+
+  it("慎重な止め方では、見える変更も待たせる", async () => {
+    const { fetcher, runs } = github(pull(SMALL, []));
+    await checkChangeClass({ ...target, mode: "careful" }, fetcher);
+    assert.deepEqual(
+      runs.map((r) => r.conclusion),
+      ["neutral"],
+    );
+  });
 
   it("GitHub から読めなければ、neutral を書いてから落ちる（前の success を残さない）", async () => {
     const broken: [unknown, number][] = [

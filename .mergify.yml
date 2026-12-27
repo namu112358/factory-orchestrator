@@ -90,10 +90,10 @@ merge_protections:
       - files~=^(\.mergify\.yml$|\.github/|\.pullfrog/review\.md$|docs/jobs/classify\.md$|scripts/check-change-class\.ts$|scripts/release-review\.ts$|src/flow/core/change-class\.ts$)
     success_conditions:
       - approved-reviews-by=namu112358
-  # 変更の区分（docs/jobs/classify.md）が「守りを弱める」か、読めない AI が作った PR も、持ち主の Approve を待つ。本文は PR を書いた
+  # 変更の区分（docs/jobs/classify.md）で待つ AI が作った PR も、持ち主の Approve を待つ（どの区分が待つかは change-class.yml の MERGE_MODE）。本文は PR を書いた
   # AI も書き換えられるので、Mergify に本文を読ませず、書き換えの履歴まで見るチェック（.github/workflows/change-class.yml）で決める。
   # 待つときのチェックは neutral なので、success でないことで見る（まだ付いていないときも待つ）。番人のパスは、区分に関わらず上の規則が見る
-  - name: 守りを弱めるか、区分の読めない AI が作った PR は持ち主の Approve を待つ
+  - name: 区分で待つ AI が作った PR は持ち主の Approve を待つ
     if:
       - base=main
       - head-repo-full-name=namu112358/factory-orchestrator
@@ -115,7 +115,7 @@ merge_protections_settings:
     - or:
         - author=n-factory-orchestrator[bot]
         - author=namu112358
-    # 持ち主は自分の PR を Approve できないので、番人のパスに当たるか、区分が「守りを弱める」・読めない持ち主の PR は、自分では入れない。
+    # 持ち主は自分の PR を Approve できないので、番人のパスに当たるか、区分で待つ持ち主の PR は、自分では入れない。
     # 持ち主が `@mergifyio queue` とコメントすると、owner の列に入る（それが Approve の代わり）
     - or:
         - author=n-factory-orchestrator[bot]
@@ -147,7 +147,7 @@ queue_rules:
       - or:
           - -files~=^(\.mergify\.yml$|\.github/|\.pullfrog/review\.md$|docs/jobs/classify\.md$|scripts/check-change-class\.ts$|scripts/release-review\.ts$|src/flow/core/change-class\.ts$)
           - approved-reviews-by=namu112358
-      # 区分が「守りを弱める」か、読めなければ、持ち主の Approve が要る（上の merge_protections の最後の規則と同じ）
+      # 区分で待つ PR なら、持ち主の Approve が要る（上の merge_protections の最後の規則と同じ）
       - or:
           - check-success=@github-actions/change-class
           - approved-reviews-by=namu112358

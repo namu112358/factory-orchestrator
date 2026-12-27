@@ -1,6 +1,6 @@
 /**
  * POST /pull: 人と進めるセッションの PR を、オーケストレーターの App が作る。AI の回（`/done`）と作者をそろえ、守りに
- * 関わる PR（.github/CODEOWNERS のパス・区分「守りを弱める」）を、どちらでも持ち主が Approve で進められるようにするため（持ち主の
+ * 関わる PR（.github/CODEOWNERS のパス・人を待つ区分）を、どちらでも持ち主が Approve で進められるようにするため（持ち主の
  * 名前の PR は、本人が Approve できない）。
  */
 import { isPaused } from "../director/contract.ts";
