@@ -136,7 +136,8 @@ Worker が外に見せる口（道）と、オーケストレーターから外�
 
 PR が持ち主の Approve を待つか（[classify.md](../jobs/classify.md)）を、本体の Worker が判定し、App の名前のチェック `merge-approval` に書きます（`src/dispatch/approval-check.ts`）。今はマージの条件に使っていません。GitHub Actions の `change-class` と同じ答えになることを確かめてから、条件をこちらに替え、`change-class` を消します。
 
-- Worker に置くのは、型（慎重型・自律型）をリポジトリごとの設定 `MERGE_MODE` から読めて、ほかのリポジトリでも、ワークフローを置かずに同じ判定を使えるためです。設定の無いリポジトリには書きません。Worker に置いた値は環境変数のリポジトリだけのもので、台帳のほかのリポジトリは、自分の行の設定だけを読みます。
+- Worker に置くのは、型（慎重型・自律型）をリポジトリごとの設定 `MERGE_MODE` から読めて、ほかのリポジトリでも、ワークフローを置かずに同じ判定を使えるためです。設定の無いリポジトリには書きません。Worker に置いた値は、台帳に行の無い環境変数のリポジトリだけに効きます。行があれば行の設定だけを読むので、管理画面の表示とずれません。台帳を読めない間は、行の値が分からないので、慎重型で判定します。
+- 開いている PR は、毎時の突き合わせで判定し直します（`src/reconcile/approval-recheck.ts`）。型を替えたときは、PR に何も起きなくても答えが変わるためです。同じ答えがもう付いていれば書きません。
 - App に Checks の Read and write が要ります。無ければチェックは付きません。条件を替えた後は、付かない PR は持ち主を待ちます。
 
 ## だれの操作か（Issue #70）
@@ -173,13 +174,13 @@ Issue が作られると、受け口がラベル付けのキュー（`routines-m
 `/claim` は、その回を取れたのが先の 1 つなら、仕事の中身（`job`・ブランチの名前 `branch`・PR の向き先 `base`。`docs/design/naming.md`）と、その回だけに効く合言葉を返します（オーケストレーターのトランザクションの中で、core の `claim` と、回ごとに 1 行の記録で決める）。取れなければ「何もせずに終える」を返します。どちらも 200 です。鍵が合わない・空なら 401、本文の形が合わなければ 400 です。
 
 ```json
-{ "claimed": true, "action": "work", "issue": 7, "run": 2, "job": "implement", "token": "<43 文字>", "done_url": "https://<Worker の URL>/done", "pr_creator": "routine", "auto_scope": { "risk": "<上限のラベル>", "effort": "<上限のラベル>" } }
+{ "claimed": true, "action": "work", "issue": 7, "run": 2, "job": "implement", "token": "<43 文字>", "done_url": "https://<Worker の URL>/done", "pr_creator": "routine", "auto_scope": { "risk": "<上限のラベル>", "effort": "<上限のラベル>" }, "merge_mode": "hitl" }
 { "claimed": false, "action": "exit" }
 ```
 
 `pr_creator` は、PR を作る App（`GITHUB_PR_APP_ID`。無ければ読み書きの App の `GITHUB_APP_ID`）と秘密鍵（読み書きの App と同じ App なら `GITHUB_APP_PRIVATE_KEY`、別の App なら `GITHUB_PR_APP_PRIVATE_KEY`）がそろい、`GITHUB_REPOSITORY` が読めれば `app`、ほかは `routine` です。`app` のとき、Routine は PR を作らず、`/done` の `pull_request` で渡します（下）。
 
-`auto_scope` は、自動で進める危険度と手間の上限（`src/flow/core/flow.json` の `scope.auto`）です。実装の回は、コードを読んで見立て直したときに、付いているラベルより重く、この上限も超えていれば、PR を作らずに `blocked` で止まります（Issue #614）。手順の文に値を写さず、答えで渡します（対象のリポジトリには `flow.json` が無いため）。
+`merge_mode` は、そのリポジトリの Merge Mode（`hitl` は慎重型・`hotl` は自律型。[console.md](console.md) の「Merge Mode を選ぶ」）です。`auto_scope` は、自動で進める危険度と手間の上限（`src/flow/core/flow.json` の `scope.auto`）です。実装の回は、コードを読んで見立て直したときに、付いているラベルより重く、この上限も超えていれば、PR を作らずに `blocked` で止まります（Issue #614）。手順の文に値を写さず、答えで渡します（対象のリポジトリには `flow.json` が無いため）。
 
 - 取れるのは、台帳のいちばん新しい回で、まだ終わらず取られていないときだけです。取った後は、生存の知らせで最後の生存の時刻を進めます（取ってから・最後の生存から 20 分で、見直しが期限切れとして出し直す）。
 - 合言葉は 32 バイトの乱数（base64url）です。オーケストレーターは SHA-256 だけを持ちます。

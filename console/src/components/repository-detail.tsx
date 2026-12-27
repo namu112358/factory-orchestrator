@@ -3,6 +3,7 @@ import { cn } from "cn";
 import { ChevronLeftIcon, PlusIcon, TriangleAlertIcon } from "lucide-react";
 
 import { LimitList } from "@/components/limit-list";
+import { MergeModeChoice } from "@/components/merge-mode-choice";
 import { ModeSwitch } from "@/components/mode-switch";
 import { PortOrder } from "@/components/port-order";
 import { PortRow } from "@/components/port-row";
@@ -48,6 +49,7 @@ export function RepositoryDetail({ account, view, className, ...props }: Readonl
           {without && <WithoutPort />}
           <PortList account={account} view={view} onRegister={props.onRegister} />
           {repository !== undefined && <ToolList tools={repository.tools} />}
+          <MergeModeChoice account={account} repository={name} />
           <LimitList account={account} repository={name} />
           <Warnings view={view} />
         </CardContent>

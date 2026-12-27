@@ -24,25 +24,34 @@ describe("PR の答えの人の欄（pullPeople）", () => {
       assignees: [{ login: "maintainer" }, null, { id: 1 }],
       requested_reviewers: [{ login: "someone" }],
     };
-    assert.deepEqual(pullPeople(body), {
+    assert.deepEqual(pullPeople(body, "hotl"), {
       author: BOT,
       assignees: ["maintainer"],
       requested: ["someone"],
       guarded: false,
     });
-    assert.deepEqual(pullPeople({}), {
+    assert.deepEqual(pullPeople({}, "hotl"), {
       author: null,
       assignees: [],
       requested: [],
       guarded: false,
     });
-    assert.equal(pullPeople(null), null);
-    const guarded = (text: string) => pullPeople({ body: text })?.guarded;
+    assert.equal(pullPeople(null, "hotl"), null);
+    const guarded = (text: string) => pullPeople({ body: text }, "hotl")?.guarded;
     assert.equal(guarded("区分: 守りを弱める — 検査を外す"), true);
     assert.equal(guarded("区分: リスクが高い — 判定が変わる"), true);
     assert.equal(guarded("区分:"), true, "ひな形のまま");
     assert.equal(guarded("区分: 小さい — 文言"), false);
     assert.equal(guarded("Fix a typo"), false, "区分を書かないリポジトリ");
+  });
+
+  it("慎重型を選ぶと「大きい」「小さい」でも待ち、選んでいなければ待たない", () => {
+    const guarded = (kind: string, mode: "hitl" | "hotl" | undefined) =>
+      pullPeople({ body: `区分: ${kind} — 理由` }, mode)?.guarded;
+    for (const kind of ["大きい", "小さい"]) {
+      assert.equal(guarded(kind, "hitl"), true, kind);
+      assert.equal(guarded(kind, undefined), false, kind);
+    }
   });
 });
 
