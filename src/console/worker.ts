@@ -269,6 +269,14 @@ const RESOURCES: Record<string, Handlers> = {
   },
 };
 
+function refuseWrite(request: Request, methods: Handlers["methods"]): ApiAnswer | null {
+  if (!methods.includes(request.method)) {
+    return { status: 405, body: { error: "使えないメソッドです" } };
+  }
+  if (!sameSite(request)) return { status: 403, body: { error: "画面から呼んでください" } };
+  return null;
+}
+
 async function resource(
   request: Request,
   env: ConsoleEnv,
@@ -280,11 +288,7 @@ async function resource(
     return { status: 403, body: { error: "入れないアカウントです" } };
   }
   if (request.method === "GET") return handlers.list(env, at, d.now());
-  const refused = handlers.methods.includes(request.method)
-    ? sameSite(request)
-      ? null
-      : { status: 403, body: { error: "画面から呼んでください" } }
-    : { status: 405, body: { error: "使えないメソッドです" } };
+  const refused = refuseWrite(request, handlers.methods);
   if (refused !== null) return refused;
   return handlers.write(request, env, at, {
     body: await readBody(request),
