@@ -1,0 +1,12 @@
+id: no-redirect-error
+language: TypeScript
+severity: error
+message: Worker の fetch に redirect の "error" は使えない（送る前に TypeError になる）
+note: redirect を "manual" にし、3xx を失敗として扱う。手元のテストは偽の fetch で通ってしまう
+files:
+  - src/**/*.ts
+rule:
+  kind: pair
+  all:
+    - has: { field: key, regex: ^redirect$ }
+    - has: { field: value, regex: '^["'']error["'']$' }

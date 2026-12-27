@@ -1,9 +1,9 @@
 #!/usr/bin/env node
-// commit を送る前に、CI の check と同じ検査（typecheck・format:check・lint）を手元で流し、落ちたら送らせない。PreToolUse の Bash で動く。
+// commit を送る前に、CI の check と同じ検査（typecheck・format:check・lint と、test:scripts・ワークフローを変えたときの zizmor）を手元で流し、落ちたら送らせない。PreToolUse の Bash で動く。
 // レビュー役の合格は、git の pre-push フック（prereview-push.mjs）が見る。ここでは、それが入っていることだけを確かめる。
 // 突き返したものと、検査ごとにかかった時間は記録し、push-report.mjs が PR に残す。
 // 断り方（終了コード 2 と、理由の標準エラー）は https://code.claude.com/docs/en/hooks-reference による。
-// テスト（pnpm test）は時間がかかるので流さず、CI に任せる。
+// テストは、数秒で済み、CI でよく落ちていた test:scripts だけを流し、ほかは CI に任せる（待つ時間のほうが長くなるため）。
 
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
@@ -15,7 +15,7 @@ import { isCommitPush, isMain, readInput, sendsCommits, splitCommands } from "./
 import { repositoryAt } from "./push-report.mjs";
 
 /** 流す順。lint は typecheck が書く型のファイル（wrangler types の worker-configuration.d.ts）が無いと落ちる */
-export const CHECKS = ["typecheck", "format:check", "lint"];
+export const CHECKS = ["typecheck", "format:check", "lint", "test:scripts", "lint:workflows"];
 /** 理由に載せる、出力の末尾の長さ */
 export const TAIL_CHARS = 4_000;
 

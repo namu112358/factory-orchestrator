@@ -1,5 +1,5 @@
 /**
- * 前の決まり（消した src/core/turn.ts・deadline.ts・run.ts ほか）のテストが確かめていた場面のうち、plan のテスト
+ * 前の決まりのテストが確かめていた場面のうち、plan のテスト
  * （plan-table-r.test.ts・plan-table-spbet.test.ts・plan-review.test.ts・plan-136.test.ts・plan-147.test.ts・plan-ledger.test.ts）に無かったものを、plan の場面として確かめる。
  * plan の決め方は変えない（今の決め方で、前の決まりと同じ答えになることを確かめる）。値はすべて作り物。
  */

@@ -57,7 +57,7 @@
 
 1. **当てる前の確かめ**: `queries/repository-precheck.sql` を流し、どの列も 0 なのを確かめます。0025 で受け箱の `delivery_id` と Slack の知らせの `id` が NOT NULL の主キーになるので、NULL の行・重なる行があると写しで落ちます。0 でなければ当てずに、その行を調べます。
    ```bash
-   npx wrangler d1 execute routines-metrics --remote --file queries/repository-precheck.sql
+   npx wrangler d1 execute routines-metrics --remote --command="$(cat queries/repository-precheck.sql)"
    ```
 2. **埋める値の確かめ**: 埋める値を、配る設定のファイルの `GITHUB_REPOSITORY` から写します（手で打たない）。1 字でも違うと、新しい Worker の行と別のリポジトリになります。
    ```bash

@@ -97,9 +97,10 @@ PR とその版（頭の commit）を実体の表に、チェックとレビュ�
 `queries/` に、D1 の記録から集計を出す SQL を 1 つの問いに 1 つずつ置いています（SQLite の方言。各ファイルの先頭に、分かること・読み方・前提を書いています）。`wrangler d1 execute` で、そのまま流せます。
 
 ```bash
-npx wrangler d1 execute routines-metrics --remote --file=queries/phase-durations.sql
+npx wrangler d1 execute routines-metrics --remote --command="$(cat queries/phase-durations.sql)"
 ```
 
+- `--file` は使いません。`--remote` と合わせると取り込みの API を使い、SELECT の行を返しません。
 - 手元の D1 に流すときは、`--remote` を `--local` に替えます（既定は手元です）。
 - 記録はリポジトリ（`repository`）ごとです。リポジトリで絞る・分ける形は `docs/design/repositories.md` の「問い合わせで絞る・分ける」にあります（#135）。結果の使い方は `docs/results/cloudflare-factory-poc.md` にあります。
 - テストは `test/worker/*-queries.test.ts`（問いのまとまりごと。`launch`・`plan`・`phase-durations`・`shadow-writes`・`review-fix`・`human-waits`・`otel`）で、同じ SQL のファイルを読んで、見本の行に流します。
