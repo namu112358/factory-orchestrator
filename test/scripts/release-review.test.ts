@@ -1,0 +1,161 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { describe, it } from "node:test";
+
+import {
+  classificationOf,
+  KINDS,
+  MARKER,
+  pullNumbers,
+  reviewComment,
+  writeReview,
+} from "../../scripts/release-review.ts";
+
+const read = (path: string) => readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
+
+describe("classificationOf", () => {
+  it("区分の名前と順は、docs/jobs/classify.md の表と同じ", () => {
+    const section = read("docs/jobs/classify.md").split("\n## 区分\n")[1]!.split("\n## ")[0]!;
+    const names = [...section.matchAll(/^\| ([^\s-]+) +\|/gmu)].map((m) => m[1]);
+    assert.deepEqual(names, ["区分", ...KINDS]);
+  });
+
+  it("本文の 1 行から、名前と理由を読む", () => {
+    assert.deepEqual(classificationOf("表\r\n\r\n区分: 大きい — 担当者も替わる\r\n\r\n## 証拠"), {
+      kind: "大きい",
+      reason: "担当者も替わる",
+    });
+    assert.deepEqual(classificationOf("区分: 小さい"), { kind: "小さい", reason: "" });
+  });
+
+  it("ひな形のまま・表に無い名前・囲みや説明の中の例は、区分が無いとする", () => {
+    assert.equal(classificationOf(read(".github/pull_request_template.md")), undefined);
+    assert.equal(classificationOf("区分: とても大きい — 理由"), undefined);
+    assert.equal(classificationOf("```text\n区分: 大きい — 例\n```"), undefined);
+    assert.equal(classificationOf("<!--\n区分: 大きい — 例\n-->"), undefined);
+  });
+
+  it("2 行あれば重いほうにする", () => {
+    assert.equal(classificationOf("区分: 小さい — a\n区分: 大きい — b")?.kind, "大きい");
+  });
+});
+
+it("pullNumbers は、題の終わりの番号だけを、重ねずに読む", () => {
+  assert.deepEqual(
+    pullNumbers(["feat: a (#12)\n\nRefs #3", "fix: #5 を直す (#13)", "docs: 番号なし", "b (#12)"]),
+    [12, 13],
+  );
+});
+
+describe("reviewComment", () => {
+  const pull = (number: number, line: string) => ({ number, title: `題${number}`, body: line });
+
+  it("大きい変更を先に出し、区分の無い PR と、見えない変更を畳み、残りは数だけにする", () => {
+    const text = reviewComment([
+      pull(1, "区分: 小さい — x"),
+      pull(2, "区分: 大きい — 担当者が替わる"),
+      pull(3, "区分: 守りを弱める — 上限が増える"),
+      pull(4, "区分: 見えないがリスクが高い — 判定が変わる"),
+      pull(5, "区分なし"),
+      pull(6, "区分: 変わらない — y"),
+    ]);
+    assert.ok(text.startsWith(MARKER));
+    const order = ["| #2 |", "| #3 |", "<details>", "| #4 |", "- #5 題5"].map((s) =>
+      text.indexOf(s),
+    );
+    assert.ok(!order.includes(-1));
+    assert.deepEqual(
+      order,
+      order.toSorted((a, b) => a - b),
+    );
+    assert.match(text, /小さい変更が 1 件、動きの変わらない変更が 1 件/u);
+    assert.doesNotMatch(text, /#1 |#6 /u);
+  });
+
+  it("大きい変更が無ければ、無いと書く", () => {
+    assert.match(reviewComment([]), /大きい変更は、区分のある PR の中にはありません/u);
+  });
+
+  it("題と理由の書式・HTML・人への知らせを働かせない", () => {
+    const text = reviewComment([
+      {
+        number: 1,
+        title: "a | b",
+        body: "区分: 大きい — @someone <img src=x> [x](https://example.com)",
+      },
+    ]);
+    assert.ok(text.includes(String.raw`a \| b`));
+    assert.doesNotMatch(text, /@someone|[^\\]<img|[^\\]\[x|https:\/\//u);
+  });
+});
+
+describe("writeReview", () => {
+  type Sent = { method: string; path: string; body: string };
+  const github = (over: Record<string, unknown>) => {
+    const sent: Sent[] = [];
+    const answers: Record<string, unknown> = {
+      "/pulls?state=open": [
+        { number: 8, head: { ref: "release-please--main" }, user: { login: "someone" } },
+        {
+          number: 9,
+          head: { ref: "release-please--main" },
+          user: { login: "github-actions[bot]" },
+        },
+      ],
+      "/releases/latest": { tag_name: "v1.0.0" },
+      "/compare/v1.0.0...main": { commits: [{ commit: { message: "feat: a (#2)" } }] },
+      "/pulls/2": { number: 2, title: "a", body: "区分: 大きい — b" },
+      "/issues/9/comments": [],
+      ...over,
+    };
+    const fetcher = ((url: string, init: { method: string; body?: string }) => {
+      const path = url.replace("https://api.github.com/repos/o/r", "");
+      if (init.method !== "GET") sent.push({ method: init.method, path, body: init.body ?? "" });
+      const key = Object.keys(answers).find((k) => path.startsWith(k));
+      if (key === undefined)
+        return init.method === "GET"
+          ? Promise.resolve(new Response("", { status: 404 }))
+          : Promise.resolve(Response.json({}));
+      return Promise.resolve(Response.json(answers[key]));
+    }) as unknown as typeof fetch;
+    return { sent, fetcher };
+  };
+
+  it("release-please の版の PR に、コメントを 1 つ書く", async () => {
+    const { sent, fetcher } = github({});
+    await writeReview("o/r", "t", fetcher);
+    assert.deepEqual(
+      sent.map((s) => [s.method, s.path]),
+      [["POST", "/issues/9/comments"]],
+    );
+    assert.match(sent[0]!.body, /\| #2 \|/u);
+  });
+
+  it("自分のコメントがあれば書き直し、ほかの人の同じ印のコメントには触らない", async () => {
+    const { sent, fetcher } = github({
+      "/issues/9/comments": [
+        { id: 70, body: `${MARKER}\n偽`, user: { login: "someone" } },
+        { id: 71, body: `${MARKER}\n前`, user: { login: "github-actions[bot]" } },
+      ],
+    });
+    await writeReview("o/r", "t", fetcher);
+    assert.deepEqual(
+      sent.map((s) => [s.method, s.path]),
+      [["PATCH", "/issues/comments/71"]],
+    );
+  });
+
+  it("版の PR が無ければ、何も書かない", async () => {
+    const { sent, fetcher } = github({ "/pulls?state=open": [] });
+    await writeReview("o/r", "t", fetcher);
+    assert.deepEqual(sent, []);
+  });
+
+  it("読めなければ失敗にする（一部だけの一覧を書かない）", async () => {
+    const { sent, fetcher } = github({
+      "/compare/v1.0.0...main": { commits: [{ commit: { message: "a (#404)" } }] },
+    });
+    await assert.rejects(writeReview("o/r", "t", fetcher), /HTTP 404/u);
+    assert.deepEqual(sent, []);
+  });
+});
