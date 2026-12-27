@@ -149,9 +149,11 @@ function splitPrefix(words) {
  * @param {string} long
  */
 function optionOf(words, short, long) {
-  const at = words.findIndex((word) => word === short || word === long);
+  // 値を取らない短い選択肢は、前にまとめて付くことがある（`-dR x`）
+  const last = new RegExp(String.raw`^(?:-[defiw]*${short}|--${long})$`, "u");
+  const at = words.findIndex((word) => last.test(word));
   if (at !== -1) return words[at + 1] ?? "";
-  const joined = new RegExp(String.raw`^(?:${short}|${long}=)=?(?<value>\S+)$`, "u");
+  const joined = new RegExp(String.raw`^(?:-[defiw]*${short}|--${long}=)=?(?<value>\S+)$`, "u");
   return words.map((word) => joined.exec(word)?.groups?.value).find((value) => value !== undefined);
 }
 
@@ -180,12 +182,13 @@ function targetOf(named, dir) {
 function apiPull(args, dir) {
   const name = args.map((arg) => API_PULLS.exec(arg)?.groups?.name).find(Boolean);
   if (name === undefined) return null;
-  const method = optionOf(args, "-X", "--method");
+  const method = optionOf(args, "X", "method");
   const creates =
     method === undefined
       ? args.some((arg) => API_BODY.test(arg))
       : method.toUpperCase() === "POST";
-  return creates ? targetOf(API_HERE.test(name) ? undefined : name, dir) : null;
+  if (!creates) return null;
+  return targetOf(API_HERE.test(name) ? undefined : name, dir);
 }
 
 /**
@@ -195,10 +198,10 @@ function apiPull(args, dir) {
  */
 function prPull(args, prefix, dir) {
   if (!args.includes("create") && !args.includes("new")) return null;
-  const verb = args.find((arg, i) => !arg.startsWith("-") && !/^(?:-R|--repo)$/u.test(args[i - 1] ?? ""));
+  const verb = args.find((arg, i) => !arg.startsWith("-") && !/^(?:-[defiw]*R|--repo)$/u.test(args[i - 1] ?? ""));
   if (verb !== "create" && verb !== "new") return null;
   const inherited = prefix.find((word) => word.startsWith("GH_REPO="))?.slice("GH_REPO=".length);
-  return targetOf(optionOf(args, "-R", "--repo") ?? inherited, dir);
+  return targetOf(optionOf(args, "R", "repo") ?? inherited, dir);
 }
 
 const HOME = /^(?:~|\$HOME|\$\{HOME\})(?=\/|$)/u;
@@ -226,6 +229,16 @@ function ghPull(prefix, [program, group, ...args], dir) {
 }
 
 /**
+ * コマンドが終わった後の場所。`popd` の戻る先は追わない
+ * @param {string[]} words
+ * @param {string | null} dir
+ */
+function dirAfter([program, to], dir) {
+  if (program === "cd" || program === "pushd") return moved(dir, to ?? "~");
+  return program === "popd" ? null : dir;
+}
+
+/**
  * コマンドごとに、流れる場所を添える
  * @param {Reader["items"]} items
  * @param {string} cwd
@@ -241,7 +254,7 @@ function* located(items, cwd) {
     else {
       const { prefix, rest } = splitPrefix(item);
       yield { prefix, rest, dir };
-      if (rest[0] === "cd") dir = moved(dir, rest[1] ?? "~");
+      dir = dirAfter(rest, dir);
     }
   }
 }

@@ -33,7 +33,7 @@ export const nameOfRemote = (url) => REMOTE.exec(url.trim())?.groups?.name;
 
 /** @param {string} dir */
 const readOrigin = (dir) =>
-  spawnSync("git", ["-C", dir, "remote", "get-url", "origin"], { encoding: "utf8" }).stdout ?? "";
+  spawnSync("/usr/bin/git", ["-C", dir, "remote", "get-url", "origin"], { encoding: "utf8" }).stdout ?? "";
 
 /** フックの時間切れ（hooks.json の timeout）より先に諦める */
 const ASK_TIMEOUT_MS = 5_000;
