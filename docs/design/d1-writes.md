@@ -47,13 +47,13 @@ Issue #271 の数（表の行）: `otel_events` 約 1 万・`github_events` 約 
 - **残す索引**: `github_events_issue`（毎時の突き合わせの網。`readNetIssues` が `repository`・`issue` で引く。消すと毎時 `github_events` を全部読む）・`otel_events_session`・`otel_spans_session`・`plan_shadow_issue_at`（網と見直しの記録を Issue で引く）。
 - **手で流す問い合わせ**: 次のものは消す索引を使っていて、消した後は表を全部読む形になります（読む行が増えるだけで、答えは同じ。1 日に何度も流すものではない）。
 
-  | 消す索引                                                                        | 使っていた手で流す問い合わせ                                                                                                   |
-  | ------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-  | `otel_events_name`                                                              | `otel-cost-by-issue.sql`・`otel-stop-reasons.sql`・`cost-by-job.sql`・`rebuild-sessions.sql`                                   |
-  | `otel_events_issue`                                                             | `dashboard-costs.sql`（`scripts/collect-dashboard.ts`）・`cost-by-job.sql`・`repository-values.sql`                            |
-  | `github_events_pr`                                                              | `rebuild-pull-requests.sql`・`rebuild-pr-revisions.sql`・`ignored-events.sql`・`d1-writes-by-day.sql`・`repository-values.sql` |
-  | `plan_shadow_at`                                                                | `shadow-writes.sql`・`d1-writes-by-day.sql`                                                                                    |
-  | `otel_metrics_name`・`otel_spans_trace`・`otel_spans_name`・`github_events_sha` | どれも使っていない                                                                                                             |
+  | 消す索引                                                                        | 使っていた手で流す問い合わせ                                                                          |
+  | ------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+  | `otel_events_name`                                                              | `otel-cost-by-issue.sql`・`otel-stop-reasons.sql`・`cost-by-job.sql`・`rebuild-sessions.sql`          |
+  | `otel_events_issue`                                                             | `dashboard-costs.sql`（`scripts/collect-dashboard.ts`）・`cost-by-job.sql`                            |
+  | `github_events_pr`                                                              | `rebuild-pull-requests.sql`・`rebuild-pr-revisions.sql`・`ignored-events.sql`・`d1-writes-by-day.sql` |
+  | `plan_shadow_at`                                                                | `shadow-writes.sql`・`d1-writes-by-day.sql`                                                           |
+  | `otel_metrics_name`・`otel_spans_trace`・`otel_spans_name`・`github_events_sha` | どれも使っていない                                                                                    |
 
 選ばなかったもの:
 
