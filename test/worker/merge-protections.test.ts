@@ -318,20 +318,21 @@ describe("マージの決まりのチェック", () => {
 });
 
 describe("古い答えを残さない", () => {
-  it("設定を変える PR がマージされたら、開いている PR を判定し直す。ほかの PR のマージではしない", async () => {
+  it("設定を変える PR がマージされたら、開いている PR を判定し直す。ほかの PR のマージと、マージせずに閉じたときはしない", async () => {
     const { f, github } = await setUp();
     await receive(f);
     github.config = CONFIG.replace("label=ok", "label=other");
-    const merge = async () => {
-      const pull = { ...PULL, state: "closed", merged: true };
+    const close = async (merged: boolean) => {
+      const pull = { ...PULL, state: "closed", merged };
       const payload = { action: "closed", pull_request: pull, sender: { login: "someone" } };
       await f.webhook({ event: "pull_request", payload });
       await f.pump();
     };
-    await merge();
-    expect(github.answers).toEqual(["success"]);
+    await close(true);
     github.file = ".mergify.yml";
-    await merge();
+    await close(false);
+    expect(github.answers).toEqual(["success"]);
+    await close(true);
     expect(github.answers).toEqual(["success", "failure"]);
   });
 

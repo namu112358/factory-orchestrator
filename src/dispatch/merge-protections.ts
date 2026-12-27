@@ -66,7 +66,7 @@ async function writeUntilSame(
 /**
  * 「判定できない」を書く commit か。もう書いてあれば書かない（書くとチェックの組の終わりの出来事が届き、読めない設定のままだと、
  * 書き続ける）。PR の無い commit（main など）にも書かない。PR の一覧を読めなければ、前に答えを書いた commit にだけ書く
- * （PR の無い commit に書いた答えは、後で消せない）
+ * （PR の無い commit に書いた答えは、後で消せない）。前の答えも読めなければ、古い success があるかもしれないので書く
  */
 async function needsUnreadable({ read, answer }: Github, sha: string): Promise<boolean> {
   const pulls = await numbersAt(read, sha).catch(() => null);

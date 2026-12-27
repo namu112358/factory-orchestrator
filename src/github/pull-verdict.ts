@@ -204,12 +204,14 @@ export async function verdictOf(
   return worst(await Promise.all([...new Set(pulls)].map(one)));
 }
 
-/** PR が設定のファイルを変えたか */
+/** GitHub が返す、変えたファイルの数の上限 */
+const MAX_FILES = 3000;
+
+/** PR が設定のファイルを変えたか。一覧が上限で切れていれば、変えたとみなす */
 export async function changesConfig(read: Read, number: number): Promise<boolean> {
   const files = await allPages<PullFacts["files"][number]>((q) => read(`pulls/${number}/files`, q));
-  return files.some((f) =>
-    CONFIG_PATHS.some((path) => path === f.filename || path === f.previous_filename),
-  );
+  const changed = new Set(files.flatMap((f) => [f.filename, f.previous_filename]));
+  return files.length >= MAX_FILES || CONFIG_PATHS.some((path) => changed.has(path));
 }
 
 /** 判定し直す commit（開いている PR の頭） */
