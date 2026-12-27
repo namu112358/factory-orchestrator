@@ -174,6 +174,37 @@ describe("会話で進めた PR の決め方", () => {
     assert.ok(!p.actions.some((a) => a.type === "labels"));
   });
 
+  it("直しの回があっても、人が付けた札は外さない（next:human の間も）", () => {
+    const removed = (...names: string[]) =>
+      decide(ledger([run(1, "fixed")]), seen({ ...CLEAN, ...labelled(...names) })).actions.flatMap(
+        (a) => (a.type === "labels" ? a.remove : []),
+      );
+    assert.deepEqual(removed(LABELS.help), []);
+    assert.deepEqual(removed(LABELS.human, LABELS.help), []);
+    assert.deepEqual(removed(LABELS.human, LABELS.working), [LABELS.working]);
+  });
+
+  it("解いた人待ちの消し残しは外し、別の理由で人が付けた札は残す", () => {
+    const left = { ...wait("answer", 1, OLD), releasedAt: NOW - 1 };
+    const only = decide(
+      ledger([run(1, "blocked")], [left]),
+      seen({ ...CLEAN, ...labelled(LABELS.answer) }),
+    );
+    assert.equal(only.phase, "human-driven");
+    assert.deepEqual(
+      only.actions.find((a) => a.type === "labels"),
+      { type: "labels", issue: PR, add: [], remove: [LABELS.answer] },
+    );
+    const both = decide(
+      ledger([run(1, "blocked")], [wait("answer", 1, OLD)]),
+      seen({ ...CLEAN, ...labelled(LABELS.answer, LABELS.help) }),
+    );
+    assert.deepEqual(
+      both.actions.flatMap((a) => (a.type === "labels" ? a.remove : [])),
+      [LABELS.answer],
+    );
+  });
+
   it("期限切れの回は、衝突が残っているときだけ出し直す", () => {
     assert.ok(MAX_EXPIRED > 1);
     const runs = ledger([run(1, "expired", HEAD)]);

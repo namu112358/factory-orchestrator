@@ -14,11 +14,11 @@ import type { Ledger } from "./core/plan.ts";
 import { knownGates } from "./plan-gates.ts";
 import type { PlanHost } from "./plan-host.ts";
 import { issueRow } from "./plan-store.ts";
-/** 見直しが読む今の姿（Issue か、会話で進めた PR）。判定は github/core/observe.ts と github/core/attended.ts */
 import { sessionActiveAt } from "./session-activity.ts";
 
 type Engine = { settings(): PlanSettings; load(issue: number): Ledger };
 
+/** 見直しが読む今の姿（Issue か、会話で進めた PR）。判定は github/core/observe.ts と github/core/attended.ts */
 export class PlanReads {
   private readonly host: PlanHost;
   private readonly engine: Engine;
@@ -100,9 +100,15 @@ export class PlanReads {
     return { ...read, observed: { ...read.observed, pull: { ...pull, attended } } };
   }
 
+  /** Webhook を取りこぼした頭は、見直しが最初に見た時刻（それも無ければ今）から数える */
+  private headSeenAt(pr: number, sha: string): number {
+    const head = this.engine.load(pr).heads.find((h) => h.pr === pr && h.sha === sha);
+    return this.pulls.headSeenAt(pr, sha) ?? head?.firstSeenAt ?? this.host.now();
+  }
+
   /** 会話の動きを読めないときは、今も動いているものとして待つ（会話と同じブランチを同時に直さない） */
   private async quietAt(pr: number, sha: string): Promise<number> {
-    const seenAt = this.pulls.headSeenAt(pr, sha);
+    const seenAt = this.headSeenAt(pr, sha);
     try {
       return quietAtOf(seenAt, await sessionActiveAt(this.host.env(), pr));
     } catch (error) {

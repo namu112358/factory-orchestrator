@@ -118,14 +118,15 @@ export type LabelWant =
 /**
  * この仕事のまとまりと AI の回のかかわり。none: このまとまりの回が台帳に無い（人が自分で進めている）・ran: 回がある（作業中に
  * オーケストレーターが state:working を書いた）・merged: AI の回が作った PR がマージされ、Issue が開いたまま・
- * settled: 会話で進めた PR の衝突が解け、会話に戻した（人待ちのラベルも外す）
+ * settled-*: 会話で進めた PR の人待ちを解き、会話に戻した（オーケストレーターが付けた、その理由のラベルも外す）
  */
-export type Stake = "none" | "ran" | "merged" | "settled";
+export type Stake = "none" | "ran" | "merged" | `settled-${WaitKind}`;
 
 const DROPS: Readonly<Record<Exclude<Stake, "none">, StatusLabel[]>> = {
   ran: [LABELS.working],
   merged: [LABELS.working, LABELS.implement],
-  settled: [LABELS.working, LABELS.answer, LABELS.help],
+  "settled-answer": [LABELS.working, LABELS.answer],
+  "settled-help": [LABELS.working, LABELS.help],
 };
 
 const set = (label: StatusLabel | null, also: StatusLabel[] = []): LabelWant => ({

@@ -7,10 +7,18 @@ const ANSWER_ASSOCIATIONS: ReadonlySet<string> = new Set(["OWNER", "MEMBER", "CO
 const same = (a: string | null, b: string | null): boolean =>
   a !== null && b !== null && a.toLowerCase() === b.toLowerCase();
 
-/** 新しく書いた（created）Issue へのコメントで、Bot でなく、自動コメントの印が無いもの（書き手はまだ問わない） */
+/** 答え待ちの印のある Issue か PR（権限を聞くのは、答えが要るものへのコメントだけ） */
+const awaitingAnswer = (p: GithubEvent): boolean =>
+  p.issue.labels.some((l) => l?.name === LABELS.answer);
+
+/**
+ * 新しく書いた（created）コメントで、Bot でなく、自動コメントの印が無いもの（書き手はまだ問わない）。PR へのコメントは、
+ * 答え待ちの印のあるものだけ（問いを PR に書くのは、会話で進めた PR の直しだけ。attended.ts）
+ */
 function answerShaped(event: string, p: GithubEvent): boolean {
   if (event !== "issue_comment" || p.action !== "created") return false;
-  if (p.issue.number === null || p.issue.pull_request !== null) return false;
+  if (p.issue.number === null || (p.issue.pull_request !== null && !awaitingAnswer(p)))
+    return false;
   const c = p.comment;
   if (c.id === null || c.created_at === null || c.marked !== false) return false;
   return c.user.type !== "Bot";
@@ -26,10 +34,6 @@ function byKnownAnswerer(p: GithubEvent): boolean {
     (association !== null && ANSWER_ASSOCIATIONS.has(association))
   );
 }
-
-/** 答え待ちの印のある Issue（権限を聞くのは、答えが要る Issue へのコメントだけ） */
-const awaitingAnswer = (p: GithubEvent): boolean =>
-  p.issue.labels.some((l) => l?.name === LABELS.answer);
 
 /**
  * 答え待ちを解く、人の答えのコメントか。新しく書いた（created）Issue へのコメントで、書き手が作成者・担当者か持ち主の側の人

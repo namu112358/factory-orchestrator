@@ -12,8 +12,8 @@ import type { Stake } from "./label-of.ts";
 export const ATTENDED_QUIET_MS = 30 * 60_000;
 
 /** seenAt: 頭の commit を最初に見た時刻。activeAt: PR を作った・続けた会話が最後に動いた時刻（分からなければ null） */
-export const quietAtOf = (seenAt: number | null, activeAt: number | null): number =>
-  Math.max(seenAt ?? 0, activeAt ?? 0) + ATTENDED_QUIET_MS;
+export const quietAtOf = (seenAt: number, activeAt: number | null): number =>
+  Math.max(seenAt, activeAt ?? 0) + ATTENDED_QUIET_MS;
 
 type Unwait = { type: "unwait"; issue: number; labelCleared: boolean };
 
@@ -30,6 +30,13 @@ type Step = {
 type Attended = ObservedPull & Required<Pick<ObservedPull, "attended">>;
 
 type Seen = { issue: number; labels: readonly string[]; pull: ObservedPull | null };
+
+/** 台帳の人待ちの行（plan.ts の WaitRow） */
+type Waits = readonly {
+  reason: WaitReason;
+  releasedAt: number | null;
+  labelClearedAt: number | null;
+}[];
 
 /** 理由のラベルがもう無い */
 const labelGone = (reason: WaitReason, labels: readonly string[]): boolean => {
@@ -52,35 +59,54 @@ const askedStep = <D extends Step>(d: D, idle: D, pull: Attended, now: number): 
   return quietAt !== null && now < quietAt ? { ...idle, nextAt: quietAt } : d;
 };
 
-function waitedStep<D extends Step>(d: D, idle: D, pull: Attended, seen: Seen): Unwaited<D> {
+function waitedStep<D extends Step>(d: D, pull: Attended, seen: Seen, waits: Waits): Unwaited<D> {
   const solved = pull.conflict || pull.conflictPending ? null : settledWait(d);
   if (solved === null) return d;
   const labelCleared = labelGone(solved, seen.labels);
   const unwait: Unwait = { type: "unwait", issue: seen.issue, labelCleared };
-  return { ...idle, ledger: [...d.ledger, unwait] };
+  return handedBack({ ...d, ledger: [...d.ledger, unwait] }, seen, waits);
+}
+
+/**
+ * 会話に戻すときに、自動で付けた人待ちのラベルのうち、まだ外し終えていないものも外す。人が付けた札は残す（next:human が
+ * 付いている間は、ラベルを人が触っているので、Issue と同じく触らない）
+ */
+function stakeOf(d: Step, { labels }: Seen, waits: Waits): Stake {
+  if (d.stake !== "ran" || labels.includes(LABELS.human)) return d.stake;
+  const releasing = d.ledger.some((a) => a.type === "unwait");
+  const left = waits.findLast(
+    (w) => w.labelClearedAt === null && (w.releasedAt !== null || releasing),
+  );
+  const kind = left === undefined ? null : WAIT_DEF[left.reason].kind;
+  return kind === null ? d.stake : `settled-${kind}`;
 }
 
 /** 直しを頼まず、会話に任せる */
-const handedBack = <D extends Step>(d: D): D => ({
+const handedBack = <D extends Step>(d: D, seen: Seen, waits: Waits): D => ({
   ...d,
   phase: "human-driven",
   wait: null,
   job: null,
   reissue: null,
   nextAt: null,
-  stake: d.stake === "ran" ? "settled" : d.stake,
+  stake: stakeOf(d, seen, waits),
 });
 
 const LEFT: ReadonlySet<Phase> = new Set(["human-driven", "approve-wait"]);
 
 const isAttended = (pull: ObservedPull | null): pull is Attended => pull?.attended !== undefined;
 
-export function attendedStep<D extends Step>(d: D, seen: Seen, now: number): Unwaited<D> {
+export function attendedStep<D extends Step>(
+  d: D,
+  seen: Seen,
+  waits: Waits,
+  now: number,
+): Unwaited<D> {
   const { pull } = seen;
   if (!isAttended(pull) || d.phase === "done") return d;
-  const idle = handedBack(d);
+  const idle = handedBack(d, seen, waits);
   if (LEFT.has(d.phase)) return idle;
   return d.job !== null || d.reissue !== null
     ? askedStep(d, idle, pull, now)
-    : waitedStep(d, idle, pull, seen);
+    : waitedStep(d, pull, seen, waits);
 }
