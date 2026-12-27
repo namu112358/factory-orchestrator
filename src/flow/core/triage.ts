@@ -89,5 +89,9 @@ export function queueRank(names: readonly string[], autoPicked: boolean): number
   return (behind + priority) * rankSpan() + weight("risk") + weight("effort");
 }
 
+/** 並びの順から分かる、自動で拾ったものか（人が急がせたものは、人が頼んだものと同じ順に入るので、含めない） */
+export const autoPickedRank = (rank: number): boolean =>
+  rank >= (maxRank("priority") + 2) * rankSpan();
+
 /** 並びの順から分かる、人が急がせた Issue（priority:p0。flow.json の rank 0）か */
 export const urgentRank = (rank: number): boolean => rank < rankSpan();
