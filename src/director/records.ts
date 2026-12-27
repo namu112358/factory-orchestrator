@@ -283,7 +283,7 @@ export function runStatement(db: D1Database, repository: string, p: RunPatch): D
 
 /**
  * 見直しの記録を D1 の plan_shadow に書く文（engine = plan。migrations/0024_plan_engine.sql）。前の影の決め方
- * だけが使っていた列（turn・work・passed・rule_phase・agree）は NULL
+ * だけが使っていた列（turn・work・passed・rule_phase・agree）と、ステータスを書いていた版の列（want_category・status_differs）は NULL
  */
 export function planReviewStatement(
   db: D1Database,
@@ -295,8 +295,8 @@ export function planReviewStatement(
       `INSERT INTO plan_shadow
          (repository, id, issue, at, cause, outcome, detail, api_calls, phase, wait, job, actions,
           next_at, turn, work, run, passed, rule_phase, agree, status_name, status_category,
-          want_category, status_differs, engine, read_ms, total_ms)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, NULL, NULL, NULL, ?, ?, ?, ?, 'plan', ?, ?)
+          engine, read_ms, total_ms)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, NULL, NULL, NULL, ?, ?, 'plan', ?, ?)
        ON CONFLICT (id) DO NOTHING`,
     )
     .bind(
@@ -316,8 +316,6 @@ export function planReviewStatement(
       r.run,
       r.statusName,
       r.statusCategory,
-      r.wantCategory,
-      r.statusDiffers,
       r.readMs,
       r.totalMs,
     );

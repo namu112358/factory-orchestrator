@@ -77,7 +77,7 @@ export function linkedHoldOf(
 
 /**
  * 前提・実装しない種類で止めた後に、人の PR で新しい着手を止める。人の PR で止めた Issue は、待ちの状態に残しても、
- * ステータスもラベルも人の進めに任せる（writePhase を human-driven と同じ書き込みにする）
+ * ラベルは人の進めに任せる（writePhase を human-driven と同じ書き込みにする）
  */
 export function linkedPlan<
   D extends { job: Job | null; reissue: Job | null; phase: Phase; wait: unknown },
