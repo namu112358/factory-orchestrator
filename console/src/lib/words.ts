@@ -55,9 +55,6 @@ export const LABEL_RESULT_WORDS: Record<string, string> = {
 /** 見立てのラベルを GitHub に付けるか */
 export const LABEL_WRITE_WORDS = { false: "記録だけ", true: "GitHub に付ける" } as const;
 
-/** Claude Code の見積もり（米ドル） */
-export const formatCost = (usd: number): string => `$${usd.toFixed(2)}`;
-
 /** 並べて出す日時。今年のものは年を省く（一覧で同じ年が続くと、読む所が埋もれる） */
 export const formatShortTime = (ms: number, now = Date.now()): string => {
   const date = new Date(ms);
@@ -69,10 +66,6 @@ export const formatShortTime = (ms: number, now = Date.now()): string => {
     minute: "2-digit",
   });
 };
-
-/** 1680万のように、大きい数を上から 3 桁にまるめる */
-export const formatCount = (count: number): string =>
-  count.toLocaleString("ja-JP", { notation: "compact", maximumSignificantDigits: 3 });
 
 export const formatTime = (ms: number): string =>
   new Date(ms).toLocaleString("ja-JP", { dateStyle: "medium", timeStyle: "short" });

@@ -533,14 +533,15 @@ describe("queries/session-costs.sql（人と進めるセッションの、PR ご
   });
 
   it("作業ごとの費用（session-works.sql）は、期間の前に終わったセッションの記録を読まない", async () => {
+    const now = Date.now();
     await env.DB.batch([
       work("old", 1),
       ...Array.from({ length: 300 }, (_, i) => spent("old", 1, 2 + i)),
-      work("new", 1000),
-      spent("new", 7, 1001),
+      work("new", now),
+      spent("new", 7, now + 1),
     ]);
-    const { results, meta } = await env.DB.prepare(sessionWorks).bind(null, null, null, 1000).all();
-    expect(results).toMatchObject([{ title: "作業 1000", cost: 7 }]);
+    const { results, meta } = await env.DB.prepare(sessionWorks).all();
+    expect(results).toMatchObject([{ title: `作業 ${now}`, cost: 7 }]);
     expect(meta.rows_read).toBeLessThan(100);
   });
 });

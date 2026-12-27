@@ -6,11 +6,9 @@ import { AccountOnly } from "@/components/account-only";
 import { DeployComparison } from "@/components/deploy-comparison";
 import { QueryErrorNote } from "@/components/error-note";
 import { KpiTiles } from "@/components/kpi-tiles";
-import { PullResults } from "@/components/pull-results";
 import { TrendChart } from "@/components/trend-chart";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { WorkCosts } from "@/components/work-costs";
 
 import { kpiOf } from "../../../src/console/core/kpi.ts";
 import { byCodeUnit } from "../../../src/flow/core/order.ts";
@@ -34,7 +32,7 @@ function Page({ account }: Readonly<{ account: string }>) {
   return (
     <>
       <QueryErrorNote error={error} />
-      {data.pulls.length === 0 && data.works.length === 0 ? (
+      {data.pulls.length === 0 ? (
         <p className="text-muted-foreground">
           マージした PR の記録がまだありません。過去 60 日の分から、1 時間ごとに少しずつ埋まります。
         </p>
@@ -42,7 +40,6 @@ function Page({ account }: Readonly<{ account: string }>) {
         <Overview key={account} dashboard={data} />
       )}
       <Counting />
-      <PullResults account={account} />
     </>
   );
 }
@@ -54,12 +51,13 @@ function Overview({ dashboard }: Readonly<{ dashboard: Dashboard }>) {
   const [repository, setRepository] = useState(EVERY);
   const [chosen, setChosen] = useState<number | null>(null);
   const { until, now } = dashboard;
-  const repositories = [
-    ...new Set([...dashboard.pulls, ...dashboard.works].map((row) => row.repository)),
-  ].toSorted(byCodeUnit);
-  const chosenOnly = <T extends { repository: string }>(rows: readonly T[]) =>
-    rows.filter((row) => repository === EVERY || row.repository === repository);
-  const pulls = chosenOnly(dashboard.pulls);
+  const repositories = [...new Set(dashboard.pulls.map((pull) => pull.repository))].toSorted(
+    byCodeUnit,
+  );
+  const pulls =
+    repository === EVERY
+      ? dashboard.pulls
+      : dashboard.pulls.filter((pull) => pull.repository === repository);
   const day = dashboard.days.find(({ start }) => start === chosen);
   const start = until - days * DAY;
   return (
@@ -97,7 +95,6 @@ function Overview({ dashboard }: Readonly<{ dashboard: Dashboard }>) {
       {day !== undefined && (
         <DeployComparison pulls={pulls} now={now} day={day} onClose={() => setChosen(null)} />
       )}
-      <WorkCosts works={chosenOnly(dashboard.works)} from={start} to={until} />
     </>
   );
 }
@@ -141,10 +138,6 @@ function Counting() {
         </li>
         <li>突き返し: Pullfrog か SonarQube が不合格にした commit の数。両方でも 1 回です。</li>
         <li>後で直しが要った: 14 日の内に、戻されたか、ほかの PR や Issue で原因とされた PR。</li>
-        <li>
-          人と進めた作業の費用: 種類は、セッションの中で AI が付けます。付けなければ、作った PR
-          の題から決めます。どちらも無い作業は入りません。
-        </li>
       </ul>
     </details>
   );

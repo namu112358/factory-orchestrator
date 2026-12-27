@@ -126,64 +126,13 @@ const snapshot = (now: number): Row => [
   now,
 ];
 
-type Merged = { issue?: number; jobs?: readonly string[]; cost?: number };
-
-/** マージした PR。jobs は、その PR に積んだ自動の回の仕事（書かなければ、人と進めた PR） */
-const merged = (pr: number, at: number, { issue, jobs = [], cost }: Merged = {}): Row[] => [
-  [
-    `INSERT INTO pull_requests (repository, pr, issue, author, opened_at, merged_at)
-     VALUES ('acme/app', ?, ?, 'demo-user', ?, ?)`,
-    pr,
-    issue ?? null,
-    at - DAY,
-    at,
-  ],
-  ...jobs.flatMap((job, i): Row[] => [
-    [
-      "INSERT INTO runs (repository, issue, run, job, claimed_at) VALUES ('acme/app', ?, ?, ?, ?)",
-      issue ?? null,
-      i + 1,
-      job,
-      at - DAY,
-    ],
-    [
-      `INSERT INTO pr_revisions (repository, pr, sha, seq, issue, run, first_seen_at)
-       VALUES ('acme/app', ?, ?, ?, ?, ?, ?)`,
-      pr,
-      `demo-${i}`,
-      i + 1,
-      issue ?? null,
-      i + 1,
-      at - DAY,
-    ],
-  ]),
-  ...(cost === undefined ? [] : spent(pr, cost, issue)),
-];
-
-/** 費用の記録。自動の回は回に、人と進めたセッションは作った PR に結ぶ */
-const spent = (pr: number, cost: number, issue?: number): Row[] => [
-  [
-    `INSERT INTO otel_events (repository, id, name, at, session_id, cost_usd, input_tokens,
-       output_tokens, cache_read_tokens, cache_creation_tokens, attributes, attribute_keys, resource,
-       resource_keys, received_at)
-     VALUES ('acme/app', ?1, 'claude_code.api_request', 1, ?1, ?2, ?3 * 20, ?3 * 30, ?3 * 4500,
-       ?3 * 200, '{}', '[]', '{}', '[]', 1)`,
-    `demo-${pr}`,
-    cost,
-    Math.round(cost * 300),
-  ],
-  issue === undefined
-    ? [
-        `INSERT INTO session_pulls (repository, session_id, pr, title, at)
-         VALUES ('acme/app', ?, ?, '見本', 1)`,
-        `demo-${pr}`,
-        pr,
-      ]
-    : [
-        "INSERT INTO sessions (repository, session_id, issue, run) VALUES ('acme/app', ?, ?, 1)",
-        `demo-${pr}`,
-        issue,
-      ],
+/** マージした PR（人と進めたもの） */
+const merged = (pr: number, at: number): Row => [
+  `INSERT INTO pull_requests (repository, pr, author, opened_at, merged_at)
+   VALUES ('acme/app', ?, 'demo-user', ?, ?)`,
+  pr,
+  at - DAY,
+  at,
 ];
 
 const outcome = (pr: number, kind: string, source: number, at: number): Row => [
@@ -196,15 +145,11 @@ const outcome = (pr: number, kind: string, source: number, at: number): Row => [
   at,
 ];
 
-/** この 30 日だけを出す画面なので、時刻は今から数える */
-const results = (now: number): Row[] => [
-  ...merged(41, now - 20 * DAY, { issue: 31, jobs: ["implement"], cost: 2.41 }),
-  ...merged(42, now - 18 * DAY, { issue: 32, jobs: ["implement", "fix"], cost: 5.3 }),
-  outcome(42, "caused-fix", 44, now - 16 * DAY),
-  ...merged(43, now - 17 * DAY, { cost: 11.8 }),
+const outcomes = (now: number): Row[] => [
+  merged(43, now - 17 * DAY),
   outcome(43, "reverted", 45, now - 16 * DAY),
-  ...merged(44, now - 3 * DAY, { cost: 4.05 }),
-  ...merged(45, now - 2 * DAY),
+  merged(44, now - 3 * DAY),
+  merged(45, now - 2 * DAY),
 ];
 
 const deployed = (at: number, version: string): Row => [
@@ -274,54 +219,6 @@ const dashboard = (now: number): Row[] => [
   ]),
 ];
 
-/** 人と進めたセッション。works は伝えた作業（費用が null なら記録なし） */
-const attended = (
-  session: string,
-  at: number,
-  works: readonly (readonly [kind: string, title: string, cost: number | null])[],
-): Row[] =>
-  works.flatMap(([kind, title, cost], i): Row[] => [
-    [
-      `INSERT INTO session_works (repository, session_id, at, kind, title)
-       VALUES ('acme/website', ?, ?, ?, ?)`,
-      session,
-      at + i * 3_600_000,
-      kind,
-      title,
-    ],
-    ...(cost === null ? [] : [request(session, at + i * 3_600_000, cost)]),
-  ]);
-
-const request = (session: string, at: number, cost: number): Row => [
-  `INSERT INTO otel_events (repository, id, name, at, session_id, cost_usd, attributes,
-     attribute_keys, resource, resource_keys, received_at)
-   VALUES ('', ?, 'claude_code.api_request', ?, ?, ?, '{}', '[]', '{}', '[]', 1)`,
-  `${session}-${at}`,
-  at,
-  session,
-  cost,
-];
-
-const sessionWorks = (now: number): Row[] => [
-  ...attended("demo-work-1", now - 6 * DAY, [
-    ["survey", "支払いの画面が遅い原因を調べる", 3.18],
-    ["fix", "支払いの画面で同じ問い合わせを 2 回しない", 5.42],
-  ]),
-  ...attended("demo-work-2", now - 4 * DAY, [
-    ["design", "通知の設定の画面の案を比べる", 6.75],
-    ["build", "通知の設定を画面から変えられるようにする", 14.9],
-  ]),
-  ...attended("demo-work-3", now - 3 * DAY, [["talk", "次に進める作業の順番を決める", 1.12]]),
-  ...attended("demo-work-4", now - 5 * DAY, [["build", "検索の結果を絞り込めるようにする", null]]),
-  ...attended("demo-work-5", now - 2 * DAY, [["survey", "ログインの記録の残し方を調べる", 2.36]]),
-  request("demo-work-6", now - 1 * DAY, 2.07),
-  [
-    `INSERT INTO session_pulls (repository, session_id, pr, title, at)
-     VALUES ('acme/website', 'demo-work-6', 1091, 'docs: 引っ越しの手順を直す', ?)`,
-    now - DAY,
-  ],
-];
-
 export const demoRows = (key: { keyId: string; publicJwk: string }, now: number): Row[] => [
   ...REPOSITORIES.map((repository, i): Row => [
     "INSERT INTO repositories (repository, mode, settings, updated_at) VALUES (?, ?, ?, ?)",
@@ -356,9 +253,8 @@ export const demoRows = (key: { keyId: string; publicJwk: string }, now: number)
   modeChange("live", "paused", 1),
   modeChange("paused", "live", 2),
   snapshot(now),
-  ...results(now),
+  ...outcomes(now),
   ...dashboard(now),
-  ...sessionWorks(now),
   [
     `INSERT INTO github_events (delivery_id, event, action, issue, label, sender, received_at, repository)
      VALUES ('demo-label', 'issues', 'labeled', 21, 'risk:low', 'pullfrog[bot]', ?, 'acme/app')`,

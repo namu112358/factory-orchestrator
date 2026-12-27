@@ -1,5 +1,5 @@
 /**
- * 人と進めるセッションの作業の種類。名前は管理画面、意味は scripts/session-work.ts の使い方に出す。
+ * 人と進めるセッションの作業の種類。scripts/session-work.ts の使い方に出す。
  * スクリプトは依存を入れる前の clone でも動かすので、このファイルは何も import しない
  */
 export const WORK_KINDS = {
@@ -11,6 +11,6 @@ export const WORK_KINDS = {
   talk: { name: "相談", meaning: "作る物の無いやりとり" },
 } as const;
 
-export type WorkKind = keyof typeof WORK_KINDS;
+type WorkKind = keyof typeof WORK_KINDS;
 
 export const isWorkKind = (kind: string): kind is WorkKind => Object.hasOwn(WORK_KINDS, kind);

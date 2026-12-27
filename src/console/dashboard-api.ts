@@ -3,13 +3,10 @@ import type { KpiPull } from "./core/kpi.ts";
 import { MINE, mineOf, readLedger } from "./ledger.ts";
 import type { ApiAnswer, PortsEnv } from "./ports-api.ts";
 import type { Session } from "./session.ts";
-import { readWorks } from "./works.ts";
 
 const DAY = 24 * 60 * 60 * 1000;
 /** この 30 日と、その前の 30 日 */
 const DAYS = 60;
-/** 作業ごとの費用は、前の期間と比べない */
-const WORK_DAYS = 30;
 /** いちばん古い配布の、前の 7 日 */
 const BEFORE_DAYS = 7;
 /** PR を作る仕事。ほかの仕事が最初に積んだ PR は、人が作った PR を直しただけ */
@@ -74,13 +71,10 @@ export async function showDashboard(
   const until = dayStartAt(now) + DAY;
   const from = until - DAYS * DAY;
   const since = from - BEFORE_DAYS * DAY;
-  const [deploys, facts, ledger, works] = await Promise.all([
+  const [deploys, facts, ledger] = await Promise.all([
     readDeploys(env, account, from),
     readFacts(env, who, account, since),
     readLedger(env, who, account, since),
-    hasTable(env, "session_works").then((has) =>
-      has ? readWorks(env, who, account, until - WORK_DAYS * DAY) : [],
-    ),
   ]);
   const later = new Map(ledger.map((row) => [keyOf(row), row]));
   const pulls = facts.map((fact): KpiPull => {
@@ -96,8 +90,8 @@ export async function showDashboard(
       review_failed: fact.review_failed,
       sonar_failed: fact.sonar_failed,
       returned: fact.returned,
-      troubled: row !== undefined && (row.reverted || row.caused_fix),
+      troubled: row !== undefined && (row.reverted === 1 || row.caused_fix === 1),
     };
   });
-  return { status: 200, body: { until, now, days: deployDays(deploys), pulls, works } };
+  return { status: 200, body: { until, now, days: deployDays(deploys), pulls } };
 }

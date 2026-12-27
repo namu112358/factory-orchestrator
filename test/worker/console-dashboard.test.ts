@@ -6,17 +6,7 @@ import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 
 import { call, cleanConsole, NOW, prepareConsole, seed, signIn } from "./support/console.ts";
 
-const TABLES = [
-  "deploys",
-  "pull_facts",
-  "runs",
-  "pr_revisions",
-  "pull_outcomes",
-  "session_works",
-  "session_pulls",
-  "otel_events",
-  "routine_claims",
-];
+const TABLES = ["deploys", "pull_facts", "runs", "pr_revisions", "pull_outcomes"];
 beforeAll(prepareConsole);
 beforeEach(seed);
 afterEach(async () => {
@@ -63,11 +53,7 @@ const pushed = (pr: number, job: string) => [
 const read = async () => {
   const response = await call("/api/accounts/acme/dashboard", await signIn("code-external"));
   expect(response.status).toBe(200);
-  return (await response.json()) as {
-    pulls: Record<string, unknown>[];
-    days: unknown[];
-    works: Record<string, unknown>[];
-  };
+  return (await response.json()) as { pulls: Record<string, unknown>[]; days: unknown[] };
 };
 
 it("見てよいリポジトリの、期間の中の PR だけを出す", async () => {
@@ -128,103 +114,11 @@ it("そのアカウントの Worker の配布だけを出す", async () => {
   ]);
 });
 
-const spent = (session: string, at: number, cost: number | null) =>
-  add(
-    `INSERT INTO otel_events (repository, id, name, at, session_id, cost_usd, attributes, attribute_keys,
-       resource, resource_keys, received_at)
-     VALUES ('', ?, 'claude_code.api_request', ?, ?, ?, '{}', '[]', '{}', '[]', 1)`,
-    `${session}-${at}`,
-    at,
-    session,
-    cost,
-  );
-const told = (session: string, at: number, kind: string, title: string) =>
-  add(
-    `INSERT INTO session_works (repository, session_id, at, kind, title)
-     VALUES ('acme/APP', ?, ?, ?, ?)`,
-    session,
-    at,
-    kind,
-    title,
-  );
-const linked = (session: string, pr: number, title: string, at = NOW) =>
-  add(
-    `INSERT INTO session_pulls (repository, session_id, pr, title, at)
-     VALUES ('acme/APP', ?, ?, ?, ?)`,
-    session,
-    pr,
-    title,
-    at,
-  );
-const costs = async () =>
-  (await read()).works.map(({ kind, title, pr, cost }) => [kind, title, pr, cost]);
-
-it("作業を替えた時刻で費用を分け、はじめに伝える前の分は、はじめの作業に入れる", async () => {
-  await env.DB.batch([
-    spent("a", NOW - 5, 1),
-    told("a", NOW - 4, "survey", "調べる"),
-    spent("a", NOW - 3, 2),
-    told("a", NOW - 2, "fix", "直す"),
-    spent("a", NOW - 2, 4),
-    spent("a", NOW - 1, 8),
-    // 作業を伝えたセッションの PR は、作業のほうで数える
-    linked("a", 1, "fix(console): 直す"),
-  ]);
-  expect(await costs()).toEqual([
-    ["fix", "直す", null, 12],
-    ["survey", "調べる", null, 3],
-  ]);
-});
-
-it("作業を伝えずに PR を作ったセッションは、PR を作った時刻で分け、種類を題から読む", async () => {
-  await env.DB.batch([
-    spent("b", NOW - 3, 1),
-    linked("b", 1, "feat(console): 足す", NOW - 2),
-    spent("b", NOW - 1, 2),
-    linked("b", 2, "題だけ"),
-  ]);
-  expect(await costs()).toEqual([
-    ["build", "足す", 1, 1],
-    [null, "題だけ", 2, 2],
-  ]);
-});
-
-it("費用の記録が無い作業は、0 でなく null で返す", async () => {
-  await env.DB.batch([told("a", NOW, "talk", "話す")]);
-  expect(await costs()).toEqual([["talk", "話す", null, null]]);
-});
-
-it("自動の回・見てはいけないリポジトリ・30 日より前・どちらも無いセッションの費用は出さない", async () => {
-  await env.DB.batch([
-    told("run", NOW, "fix", "回"),
-    spent("run", NOW, 1),
-    add(
-      `INSERT INTO routine_claims (id, issue, run, job, claimed, session_id, received_at)
-       VALUES ('c', 1, 1, 'fix', 1, 'run', 0)`,
-    ),
-    told("secret", NOW, "fix", "秘密"),
-    add("UPDATE session_works SET repository = 'Acme/secret' WHERE session_id = 'secret'"),
-    spent("secret", NOW, 1),
-    told("old", NOW - 40 * DAY, "fix", "前"),
-    spent("old", NOW - 40 * DAY, 1),
-    spent("nobody", NOW, 1),
-  ]);
-  expect(await costs()).toEqual([]);
-});
-
-it("日をまたいだ作業は、期間に入る日の分だけを、日ごとに出す", async () => {
-  await env.DB.batch([
-    told("long", NOW - 40 * DAY, "build", "長い"),
-    ...[40, 3, 2].map((days) => spent("long", NOW - days * DAY, days)),
-  ]);
-  expect((await costs()).map(([, , , cost]) => cost)).toEqual([3, 2]);
-});
-
 it("表がまだ無くても、空で返す", async () => {
-  const names = ["deploys", "pull_facts", "session_works"];
+  const names = ["deploys", "pull_facts"];
   await env.DB.batch(names.map((n) => env.DB.prepare(`ALTER TABLE ${n} RENAME TO ${n}_away`)));
   try {
-    expect(await read()).toMatchObject({ days: [], pulls: [], works: [] });
+    expect(await read()).toMatchObject({ days: [], pulls: [] });
   } finally {
     await env.DB.batch(names.map((n) => env.DB.prepare(`ALTER TABLE ${n}_away RENAME TO ${n}`)));
   }

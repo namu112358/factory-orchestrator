@@ -65,6 +65,18 @@ const record = (name: string, attributes: unknown[], o: Record<string, unknown> 
   ...o,
 });
 
+it("どのサブエージェントの分かを残す", () => {
+  const agent = {
+    agent_id: "a-1",
+    parent_agent_id: "a-0",
+    "agent.name": "custom",
+    agent_type: "Explore",
+  };
+  const attributes = Object.entries(agent).map(([key, value]) => str(key, value));
+  const [event] = eventsOf(logs([record("subagent_completed", attributes)]), T);
+  assert.partialDeepStrictEqual(event?.attributes, agent);
+});
+
 describe("parseLogs（OTLP の logs を残す形に直す）", () => {
   it("tool_result の名前・時刻・セッション・Issue と回・道具・成功・所要時間を読む", () => {
     const [e] = eventsOf(
