@@ -87,8 +87,11 @@ describe("同時に進める Issue の数", () => {
     await openAt("/");
     await userEvent.selectOptions(await choice(), "5");
     const dialog = await screen.findByRole("alertdialog");
-    expect(dialog.textContent).toContain("今は 3 件まで");
-    expect(dialog.textContent).toContain("費用");
+    expect(
+      within(dialog).getByText(
+        "Acme/app で、1 人につき 5 件まで AI が同時に動きます（今は 3 件まで）。同時に動く数が増えると、Claude の使用量と費用が早く増え、使用量の上限に早く届くことがあります。",
+      ),
+    ).toBeTruthy();
     await userEvent.click(within(dialog).getByRole("button", { name: "やめる" }));
     expect(fake.sent).toEqual([]);
     expect((await choice()).value).toBe("3");
@@ -126,7 +129,12 @@ describe("同時に進める Issue の数", () => {
     expect(screen.getByRole("option", { name: "15 件" })).toBeTruthy();
     expect(await screen.findAllByText("今の件数は、まだ分かりません")).toHaveLength(3);
     await userEvent.selectOptions(select, "2");
-    expect((await screen.findByRole("alertdialog")).textContent).toContain("今の数は不明");
+    const dialog = await screen.findByRole("alertdialog");
+    expect(
+      within(dialog).getByText(
+        "Acme/app で、1 人につき 2 件まで AI が同時に動きます（今の数は不明）。同時に動く数が増えると、Claude の使用量と費用が早く増え、使用量の上限に早く届くことがあります。",
+      ),
+    ).toBeTruthy();
   });
 
   it("管理しない人には、今の件数と上限だけを出す。数を読めなくても、起動用 API と動かし方は使える", async () => {
