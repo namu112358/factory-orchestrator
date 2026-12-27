@@ -1,4 +1,5 @@
 import type { SqlExec } from "../d1/sql-meter.ts";
+import { maskAccountName } from "./core/account-name.ts";
 import {
   allAccountsResting,
   judgeAccountRest,
@@ -133,7 +134,7 @@ export class AccountRestStore {
       .toArray()
       .map((r) => ({
         owner: r.owner === "" ? null : r.owner,
-        account: r.account,
+        account: maskAccountName(r.account),
         until: r.until,
         resting: r.until > now,
       }));

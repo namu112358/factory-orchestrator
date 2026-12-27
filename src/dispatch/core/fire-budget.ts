@@ -12,6 +12,7 @@ import type { Job } from "../../flow/core/types.ts";
  * 起動の API は、アカウントごとにも 1 時間に約 100 回まで。同じアカウントの名前（core/ports.ts の portAccounts）の口の回数を
  * 合わせて数え、「口の残り」と「アカウントの残り」の小さいほうで絞る。アカウントの名前の無い口は、口ごとの上限だけ。
  */
+import { maskAccountName } from "./account-name.ts";
 import type { PortAccounts } from "./ports.ts";
 
 /**
@@ -326,7 +327,7 @@ export function fireAccountViews(
       const n = accountCallsOf(calls, accounts, account, budget, now).length;
       const left = budget.accountLimit - n;
       const holding = holdingOf((job) => left > (holdAtOf(job, budget) ?? 0));
-      return { account, calls: n, remaining: Math.max(0, left), holding };
+      return { account: maskAccountName(account), calls: n, remaining: Math.max(0, left), holding };
     })
     .filter((view) => view.calls > 0);
 }
