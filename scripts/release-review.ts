@@ -25,14 +25,13 @@ export const MARKER = "<!-- factory:release-review -->";
 /** release.yml の GITHUB_TOKEN で書くコメントの作者。印だけでは、ほかの人が同じ印のコメントを置ける */
 const AUTHOR = "github-actions[bot]";
 
+/** 左から順に当てるので、HTML のコメントと囲みは丸ごと読み飛ばし、その外の区分の行だけが 2 つ目の組に残る */
+const LINE = /<!--[\s\S]*?-->|^(`{3,}|~{3,})[\s\S]*?^\1|^区分[:：](.*)$/gmu;
+
 /** ひな形の説明（HTML のコメント）と、囲みの中の例は読まない。行が 2 つ以上あれば重いほう */
 export const classificationOf = (body: string): Classified | undefined => {
-  const text = body
-    .replaceAll("\r\n", "\n")
-    .replaceAll(/<!--[\s\S]*?-->/gu, "")
-    .replaceAll(/^```[\s\S]*?^```/gmu, "");
-  const found = [...text.matchAll(/^区分[:：](.*)$/gmu)].flatMap((m) => {
-    const [name, ...reason] = m[1]!.split("—");
+  const found = [...body.replaceAll("\r\n", "\n").matchAll(LINE)].flatMap((m) => {
+    const [name, ...reason] = (m[2] ?? "").split("—");
     const kind = KINDS.find((k) => k === name!.trim());
     return kind === undefined ? [] : [{ kind, reason: reason.join("—").trim() }];
   });

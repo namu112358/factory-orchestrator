@@ -33,6 +33,11 @@ describe("classificationOf", () => {
     assert.equal(classificationOf("区分: とても大きい — 理由"), undefined);
     assert.equal(classificationOf("```text\n区分: 大きい — 例\n```"), undefined);
     assert.equal(classificationOf("<!--\n区分: 大きい — 例\n-->"), undefined);
+    assert.equal(classificationOf("~~~\n区分: 大きい — 例\n~~~\n区分: 小さい — a")?.kind, "小さい");
+    assert.equal(
+      classificationOf("````\n```\n区分: 大きい — 例\n```\n````\n区分: 小さい — a")?.kind,
+      "小さい",
+    );
   });
 
   it("2 行あれば重いほうにする", () => {
