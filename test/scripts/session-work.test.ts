@@ -1,4 +1,8 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { cpSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, it } from "node:test";
 
 import { tellWork } from "../../scripts/session-work.ts";
@@ -41,5 +45,18 @@ describe("今の作業を伝える（scripts/session-work.ts）", () => {
     }
     await assert.rejects(tellWork(["--kind", "fix", "--title", "題"], {}, p), /作業を伝えません/u);
     assert.deepEqual(p.asked, []);
+  });
+
+  it("依存を入れる前の clone でも動く", (t) => {
+    const dir = mkdtempSync(join(tmpdir(), "session-work-"));
+    t.after(() => rmSync(dir, { recursive: true }));
+    for (const name of ["scripts", "src"]) {
+      cpSync(join(import.meta.dirname, "../..", name), join(dir, name), { recursive: true });
+    }
+    const script = join(dir, "scripts/session-work.ts");
+    const { stderr } = spawnSync(process.execPath, ["--experimental-strip-types", script], {
+      encoding: "utf8",
+    });
+    assert.match(stderr, /session-work: --kind .*survey（調査/u);
   });
 });

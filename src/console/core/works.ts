@@ -1,4 +1,4 @@
-import type { WorkKind } from "../../dispatch/core/session-work.ts";
+import type { WorkKind } from "../../dispatch/core/work-kinds.ts";
 
 /** 人と進めるセッションの、1 つの作業の 1 日分。cost が null なら記録なし */
 export type WorkCost = {

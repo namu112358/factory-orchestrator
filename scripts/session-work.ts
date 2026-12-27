@@ -6,7 +6,7 @@
 import { realpathSync } from "node:fs";
 import { resolve } from "node:path";
 
-import { isWorkKind, WORK_KINDS } from "../src/dispatch/core/session-work.ts";
+import { isWorkKind, WORK_KINDS } from "../src/dispatch/core/work-kinds.ts";
 import { readArgs } from "./args.ts";
 import { git, type Ports, runCall, sendCall, type Sent, sessionCall } from "./session-call.ts";
 

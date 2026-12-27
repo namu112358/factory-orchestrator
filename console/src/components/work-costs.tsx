@@ -3,7 +3,7 @@ import { ChevronRightIcon } from "lucide-react";
 import { Card, CardContent, CardTitle } from "@/components/ui/card";
 
 import { type WorkCost, type Works, worksOf } from "../../../src/console/core/works.ts";
-import { WORK_KINDS } from "../../../src/dispatch/core/session-work.ts";
+import { WORK_KINDS } from "../../../src/dispatch/core/work-kinds.ts";
 import { formatCost } from "../lib/words.ts";
 import { shown } from "./kpi-tiles.tsx";
 import { GitHubLink } from "./results-card.tsx";

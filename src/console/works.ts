@@ -1,5 +1,6 @@
 import sessionWorks from "../../queries/session-works.sql?raw";
-import { isWorkKind, workOfPull } from "../dispatch/core/session-work.ts";
+import { workOfPull } from "../dispatch/core/session-work.ts";
+import { isWorkKind } from "../dispatch/core/work-kinds.ts";
 import type { WorkCost } from "./core/works.ts";
 import { MINE, mineOf } from "./ledger.ts";
 import type { PortsEnv } from "./ports-api.ts";

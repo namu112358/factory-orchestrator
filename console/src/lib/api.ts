@@ -1,7 +1,7 @@
 import { queryOptions } from "@tanstack/react-query";
 import * as v from "valibot";
 
-import { isWorkKind } from "../../../src/dispatch/core/session-work.ts";
+import { isWorkKind } from "../../../src/dispatch/core/work-kinds.ts";
 
 const MODES = ["shadow", "live", "paused"] as const;
 export type Mode = (typeof MODES)[number];

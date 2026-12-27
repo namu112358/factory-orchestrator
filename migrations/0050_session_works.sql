@@ -6,7 +6,7 @@ CREATE TABLE IF NOT EXISTS session_works (
   repository TEXT NOT NULL,
   session_id TEXT NOT NULL,
   at INTEGER NOT NULL,
-  kind TEXT NOT NULL,                -- src/dispatch/core/session-work.ts の WORK_KINDS
+  kind TEXT NOT NULL,                -- src/dispatch/core/work-kinds.ts の WORK_KINDS
   title TEXT NOT NULL,
   PRIMARY KEY (session_id, at)
 );
