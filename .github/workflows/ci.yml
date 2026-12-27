@@ -290,15 +290,15 @@ jobs:
 
   # Worker のテストの結果を Trunk Flaky Tests に送り、同じコードで通ったり落ちたりするテストを見つける。
   # check-worker と分けるのは、PR のコードと依存が動くジョブに鍵を渡さないためと、Trunk に届かないときに check を落とさないため。
-  # 送るのは main とマージの列の試しだけ。どちらも PR で通った後に流れるので、落ちたら不安定なテストの疑いが濃い。
-  # PR の分と node:test も送ると、Trunk の無料の枠（公開のリポジトリで月 500 万件）を超える。
+  # 送るのは main だけ。PR とマージの列で通った後に流れるので、落ちたら不安定なテストの疑いが濃い。
+  # 列の試しも送ると、忙しい日が続いたときに Trunk の無料の枠（公開のリポジトリで月 500 万件）に届く。PR と node:test も送ると超える。
   # 鍵（TRUNK_FLAKY_TESTS_TOKEN）が無ければ送らない
   flaky-tests:
     name: flaky-tests
     needs: [check-worker]
     if: >-
       !cancelled() &&
-      (github.event_name == 'push' || startsWith(github.head_ref, 'mergify/merge-queue/')) &&
+      github.event_name == 'push' &&
       (needs.check-worker.result == 'success' || needs.check-worker.result == 'failure')
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -312,7 +312,9 @@ jobs:
         with:
           pattern: test-results-*
           path: test-results
+      # Trunk に届かないだけで main の CI を失敗に見せない
       - if: env.TOKEN != ''
+        continue-on-error: true
         uses: trunk-io/analytics-uploader@c0ad426226d6f3fe31f1e26f400ee9a7b470882a # v3.0.1
         with:
           junit-paths: test-results/**/*.xml
