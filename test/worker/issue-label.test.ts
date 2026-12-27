@@ -251,9 +251,9 @@ describe("Issue のラベル付け", () => {
   it("前の 1 日の回数の上限（50 回）を超えても聞く（費用の上限は、キーの側で持つ）", async () => {
     await env.DB.prepare(
       `INSERT INTO issue_label_runs (repository, issue, result, calls, called_at, updated_at)
-       VALUES ('acme/app', 900, 'written', 50, ?1, ?1)`,
+       VALUES (?1, 900, 'written', 50, ?2, ?2)`,
     )
-      .bind(NOW)
+      .bind(REPO, NOW)
       .run();
     const w = world();
     expect(await run(w)).toEqual(DONE);

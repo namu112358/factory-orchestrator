@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 
+import { claudeErrorCode, isSpendLimit } from "../../src/dispatch/core/claude-keys.ts";
 import {
   claudeFailure,
   hasEveryKind,
@@ -122,6 +123,13 @@ describe("問いと答え", () => {
 });
 
 describe("失敗の扱い", () => {
+  it("月の上限の文は、始まりだけで見分け、途中にあるだけなら使わない。符号があれば符号を使う", () => {
+    const text = "You have reached your specified API usage limits.";
+    assert.equal(isSpendLimit(claudeErrorCode(null, text)), true);
+    assert.equal(isSpendLimit(claudeErrorCode(null, `messages.0: ${text}`)), false);
+    assert.equal(claudeErrorCode("other_code", text), "other_code");
+  });
+
   it("届かない・上限・サーバーの誤りは受け直し、ほかは終える", () => {
     for (const status of [null, 408, 409, 429, 500, 529]) {
       assert.equal(claudeFailure({ status, code: null }), "retry", String(status));
