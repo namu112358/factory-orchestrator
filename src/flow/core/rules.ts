@@ -118,17 +118,20 @@ export const PULLFROG_APP_SLUG = "pullfrog";
 export const SONAR_CHECK = { name: "SonarCloud Code Analysis", appSlug: "sonarqubecloud" } as const;
 
 /**
- * CI のほかに、成功を求める App のチェック（`.mergify.yml` の main の必須チェックの規則と同じもの）。付けた App まで縛り、
+ * CI のほかに、成功を求める門のチェック（App のチェックと、Issue の結び。`.mergify.yml` の main の必須チェックの規則と同じもの）。付けた App まで縛り、
  * 失敗したら CI と同じく AI の番に戻す。列の試しの PR で流れるかを確かめていないので、列の試しでも確かめる条件には置かない
  * （test/core/fix.test.ts が確かめる）。Socket の Project Report は知らせだけなので数えない。CodeQL（code scanning の既定の設定）は
  * 求めない。PR を開いた最初の push で走らないことがあり、チェックが付かないまま、次の push までマージが止まった（PR #851・#871・#877）。
  * `release` は版の PR（release-please）にも求めるか。版の PR は CI が動かないので、CI から解析を送る SonarQube Cloud は付かない。
  * Aikido（PR の検査の App。aikido-pr-checks）も求めない。Aikido の側でスキャンが始まらず、チェックが付かないままマージが止まった
  * （PR #895）。設定は Aikido の画面にしか無く、ここからは直せない
+ * `issue-link`（PR が Issue に結ばれているか。.github/workflows/issue-link.yml）は CI と同じ App が付けるが、CI_CHECK_NAMES でなくここに置く。
+ * 入れていないリポジトリで、付かないチェックを待たせないため（ここのものは、付いたことのあるリポジトリでだけ欠けを数える）
  */
 export const GATE_CHECKS: readonly { name: string; appSlug: string; release: boolean }[] = [
   { ...SONAR_CHECK, release: false },
   { name: "Socket Security: Pull Request Alerts", appSlug: "socket-security", release: true },
+  { name: "issue-link", appSlug: "github-actions", release: false },
 ];
 
 /**

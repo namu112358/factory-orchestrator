@@ -1,7 +1,13 @@
 import { SONAR_CHECK } from "../flow/core/rules.ts";
 import { GithubApiError, GithubReader } from "../github/reader.ts";
 import { namingOf } from "../repository/naming.ts";
-import { byPerson, commitsOf, failedOnce, mergedPulls } from "./core/pull-facts.ts";
+import {
+  byPerson,
+  commitsOf,
+  failedOnce,
+  type MergedPull,
+  mergedPulls,
+} from "./core/pull-facts.ts";
 import { githubConfig, type ReconcileEnv } from "./sweep.ts";
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -14,14 +20,21 @@ const PER_PAGE = 100;
 
 type Check = { name: string; appSlug: string };
 
+/** 題を残す前に記録した行には、一覧の答えにある題を入れる（1 件ずつ読み直すと、呼び出しの枠を使い切る） */
+async function fillTitles(env: ReconcileEnv, pulls: readonly MergedPull[]): Promise<void> {
+  if (pulls.length === 0) return;
+  const update = env.DB.prepare("UPDATE pull_facts SET title = ? WHERE repository = ? AND pr = ?");
+  await env.DB.batch(pulls.map(({ pr, title }) => update.bind(title, env.GITHUB_REPOSITORY, pr)));
+}
+
 async function unrecorded(env: ReconcileEnv, reader: GithubReader, since: number, base: string) {
   const { results } = await env.DB.prepare(
-    "SELECT pr FROM pull_facts WHERE repository = ? AND merged_at >= ?",
+    "SELECT pr, title FROM pull_facts WHERE repository = ? AND merged_at >= ?",
   )
     .bind(env.GITHUB_REPOSITORY, since)
-    .all<{ pr: number }>();
-  const known = new Set(results.map(({ pr }) => pr));
-  const found: { pr: number; mergedAt: number }[] = [];
+    .all<{ pr: number; title: string | null }>();
+  const known = new Map(results.map(({ pr, title }) => [pr, title]));
+  const found: MergedPull[] = [];
   for (let page = 1; page <= MAX_PAGES && found.length < MAX_PULLS; page++) {
     const { data } = await reader.client.request("GET /repos/{owner}/{repo}/pulls", {
       ...reader.repository,
@@ -34,6 +47,10 @@ async function unrecorded(env: ReconcileEnv, reader: GithubReader, since: number
     });
     const { pulls, done } = mergedPulls(data, since);
     found.push(...pulls.filter(({ pr }) => !known.has(pr)));
+    await fillTitles(
+      env,
+      pulls.filter(({ pr, title }) => title !== null && known.get(pr) === null),
+    );
     if (done || data.length < PER_PAGE) break;
   }
   return found.slice(0, MAX_PULLS);
@@ -75,7 +92,7 @@ async function failedShas(
 async function record(
   env: ReconcileEnv,
   reader: GithubReader,
-  { pr, mergedAt }: { pr: number; mergedAt: number },
+  { pr, mergedAt, title }: MergedPull,
   reviewCheck: Check | null,
 ): Promise<void> {
   const at = { ...reader.repository, pull_number: pr };
@@ -94,7 +111,8 @@ async function record(
   const sonar = await failedShas(env, { pr, runs }, SONAR_CHECK);
   await env.DB.prepare(
     `INSERT INTO pull_facts (repository, pr, merged_at, by_person, first_commit_at, review_failed,
-       sonar_failed, returned) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
+       sonar_failed, returned, title) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT DO NOTHING`,
   )
     .bind(
       env.GITHUB_REPOSITORY,
@@ -105,6 +123,7 @@ async function record(
       review.size,
       sonar.size,
       new Set([...review, ...sonar]).size,
+      title,
     )
     .run();
 }

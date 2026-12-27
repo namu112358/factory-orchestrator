@@ -17,6 +17,7 @@ afterEach(async () => {
 
 const merged = (number: number) => ({
   number,
+  title: "feat: 題",
   merged_at: "2026-12-19T00:00:00Z",
   updated_at: "2026-12-19T00:00:00Z",
   head: { ref: "claude/x" },
@@ -73,11 +74,21 @@ it("だれが通したか・着手・突き返しを残し、2 度は読まな�
       sonar_failed: 1,
       // 同じ commit が両方で落ちた
       returned: 1,
+      title: "feat: 題",
     },
   ]);
   asked.length = 0;
   await keepPullFacts(given, NOW, fetcher);
   expect(asked).toEqual(["/pulls"]);
+});
+
+it("題を残す前に記録した PR は、一覧から題だけを埋める", async () => {
+  await keepPullFacts(given, NOW, github([1]).fetcher);
+  await env.DB.exec("UPDATE pull_facts SET title = NULL, by_person = 1");
+  const { asked, fetcher } = github([1]);
+  await keepPullFacts(given, NOW, fetcher);
+  expect(asked).toEqual(["/pulls"]);
+  expect(await saved()).toMatchObject([{ title: "feat: 題", by_person: 1 }]);
 });
 
 it("force push で消えた commit の不合格は、届いた記録から足す", async () => {

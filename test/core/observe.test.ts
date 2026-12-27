@@ -333,6 +333,14 @@ describe("CI のほかの App のチェック（GATE_CHECKS）", () => {
     assert.equal(readBranchCi({ check_runs: [passed, failedSonar] }).state, "success");
   });
 
+  it("Issue に結ばれていない PR（issue-link の失敗）は、CI の失敗と同じに読む", () => {
+    const passed = checkRun("check", "completed", "success");
+    const link = (conclusion: string) =>
+      checkRun("issue-link", "completed", conclusion, { app: { slug: "github-actions" } });
+    assert.equal(readChecks({ check_runs: [passed, link("failure")] }).ci.state, "failure");
+    assert.equal(readChecks({ check_runs: [passed, link("success")] }).ci.state, "success");
+  });
+
   it("CodeQL は、最初の push で付かないことがあるので、合否に数えない", () => {
     assert.equal(readsCheck({ name: "CodeQL", appSlug: "github-advanced-security" }), false);
   });
