@@ -9,7 +9,8 @@
 --     sed 's#__REPOSITORY__#owner/name#g' queries/backfill-repository.sql > /tmp/backfill.sql
 --     grep -c "__REPOSITORY__" /tmp/backfill.sql   # 0 であること
 --     npx wrangler d1 execute routines-metrics --remote --file /tmp/backfill.sql
---   流した後に queries/repository-values.sql で、どの表も値が 1 つだけ（'' が無く、新しい Worker の行と同じ値）なのを確かめる。
+--   流した後に queries/repository-values.sql で、どの表も値が 1 つだけ（'' が無く、新しい Worker の行と同じ値）なのを確かめる
+--   （前提 4 の後は、otel_events と sessions の '' は残っていてよい）。
 --   2 つめのリポジトリの Worker を配る前に済ませる（それより後だと、2 つめのリポジトリの行と見分けられない）。
 --
 -- 前提:

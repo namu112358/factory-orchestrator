@@ -70,7 +70,7 @@
 4. 続けて、`npx wrangler d1 execute routines-metrics --remote --file /tmp/backfill.sql` で埋めます。
 5. その後すぐに、新しい版の Worker を配ります。
 6. 配った直後に、`/tmp/backfill.sql` をもう 1 度流します。3 から 5 の間に前の版の Worker が書いた行（列を足しただけの表の `otel_*`・`sessions`・`session_signals`・`github_events`・`tasks` などと、作り直した表）は `''` のままなので、それを埋めます。
-7. `queries/repository-values.sql` を流し、どの表も値が 1 つだけ（`''` が無く、新しい Worker の行と同じ値）なのを確かめます。値が 2 つ並んでいたら、埋めた値が違っていたので、そのファイルの頭の手順で直します。
+7. `queries/repository-values.sql` を流し、どの表も値が 1 つだけ（`''` が無く、新しい Worker の行と同じ値。Issue #1155 の後の `otel_events` と `sessions` の `''` は残っていてよい）なのを確かめます。値が 2 つ並んでいたら、埋めた値が違っていたので、そのファイルの頭の手順で直します。
 8. 落ち着いたら（2 つめのリポジトリを配る前に）、`0031_repository_split.sql` を当てます。
 
 新しい版の Worker を、当てる前の D1 に配ると、リポジトリの列が無いので、記録の書き込みと受け口が落ちます。必ず 3 の後に 5 です。
