@@ -6,7 +6,6 @@
  *
  * 本文は出来事の中身でなく今のものを読む（続けて書き換えられたとき、後から終わった古い実行が、古い本文で決めないように）。
  * チェックは commit に付くので、同じ頭の commit の開いている PR も全部見る（軽い区分の PR をもう 1 つ開いて、success を付けられないように）。
- * 複雑度の例外の一覧は、PR の向き先でなく main と比べる（一覧の大きい枝に向けた PR をもう 1 つ開いて、success を付けられないように）。
  */
 import { spawnSync } from "node:child_process";
 import { resolve } from "node:path";
@@ -94,19 +93,24 @@ const git = (root: string, ...args: string[]): string => {
 };
 
 /**
- * PR の例外の一覧が、origin/main より増えたか。向き先が main なら、main に合わせた commit（root の HEAD）で見る。
- * ほかの枝に合わせた commit では、増やした分をその枝が打ち消せるので、頭の commit で見る（main より古い枝は、増やしていなくても待つ）
+ * PR を main に合わせた commit（root の HEAD）の例外の一覧が、origin/main より増えたか。
+ * ほかの枝に向けた PR は待たせる。合わせる枝の中身で、増やした分を隠せるため（main に向け直すと、edited で確かめ直す）
  */
-export const listReason = (
-  root: string,
-  pull: { base: string; sha: string },
-): string | undefined => {
-  const now = pull.base === "main" ? "HEAD" : pull.sha;
+export const listReason = (root: string, base: string): string | undefined => {
+  if (base !== "main") return "向き先が main でない";
   const at = (ref: string): string | null =>
     git(root, "ls-tree", "--name-only", ref, LIST) === ""
       ? null
       : git(root, "show", `${ref}:${LIST}`);
-  const renames = git(root, "diff", "--name-status", "-M", "--diff-filter=R", "origin/main", now);
+  const renames = git(
+    root,
+    "diff",
+    "--name-status",
+    "-M",
+    "--diff-filter=R",
+    "origin/main",
+    "HEAD",
+  );
   const renamed = renames
     .split("\n")
     .filter((line) => line !== "")
@@ -114,7 +118,7 @@ export const listReason = (
       const [, before = "", after = ""] = line.split("\t");
       return [after, before];
     });
-  return exceptionReason(at("origin/main"), at(now), new Map(renamed));
+  return exceptionReason(at("origin/main"), at("HEAD"), new Map(renamed));
 };
 
 const reasonOf = async (
@@ -191,7 +195,7 @@ if (process.argv[1] !== undefined && resolve(process.argv[1]) === import.meta.fi
       token: env("GH_TOKEN"),
     };
     const reason = await checkChangeClass(target, fetch, () =>
-      listReason(resolve(import.meta.dirname, ".."), { base: env("BASE_REF"), sha: target.sha }),
+      listReason(resolve(import.meta.dirname, ".."), env("BASE_REF")),
     );
     console.log(oneLine(reason ?? "承認を待たずにマージできる"));
   } catch (error) {

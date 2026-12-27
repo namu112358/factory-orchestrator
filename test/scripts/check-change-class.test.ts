@@ -116,7 +116,7 @@ describe("複雑度の例外の一覧（listReason）", () => {
   type Repository = {
     git: (...args: string[]) => string;
     commit: (step: (dir: string) => void) => string;
-    reasonFor: (base: string, sha: string) => string | undefined;
+    reasonFor: (base: string) => string | undefined;
   };
 
   const inRepository = <T>(use: (repository: Repository) => T): T => {
@@ -139,7 +139,7 @@ describe("複雑度の例外の一覧（listReason）", () => {
     };
     try {
       git("init", "-q", "-b", "main");
-      return use({ git, commit, reasonFor: (base, sha) => listReason(dir, { base, sha }) });
+      return use({ git, commit, reasonFor: (base) => listReason(dir, base) });
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -151,22 +151,16 @@ describe("複雑度の例外の一覧（listReason）", () => {
   /** 1 段を 1 つの commit にし、1 つめを origin/main とする */
   const read = (steps: readonly ((dir: string) => void)[]): string | undefined =>
     inRepository((repository) => {
-      const [main = "", ...rest] = steps.map(repository.commit);
+      const [main = ""] = steps.map(repository.commit);
       setMain(repository, main);
-      return repository.reasonFor("main", rest.at(-1) ?? main);
+      return repository.reasonFor("main");
     });
 
-  it("増やした分を打ち消す枝に向けた PR でも、待たせる", () => {
+  it("main でない枝に向けた PR は、増えていなくても待たせる", () => {
     inRepository((repository) => {
-      const { git, commit, reasonFor } = repository;
-      setMain(repository, commit(put(LIST, listOf("a.ts", 20))));
-      const raised = commit(put(LIST, listOf("a.ts", 21)));
-      const sha = commit(put("b.ts", "1;\n"));
-      git("checkout", "-q", "-b", "side", raised);
-      commit(put(LIST, listOf("a.ts", 20)));
-      git("merge", "-q", "--no-edit", sha);
-      assert.match(git("show", `HEAD:${LIST}`), /"max":20/u);
-      assert.match(reasonFor("side", sha) ?? "", /a\.ts: 21/u);
+      setMain(repository, repository.commit(put(LIST, listOf("a.ts", 20))));
+      assert.equal(repository.reasonFor("main"), undefined);
+      assert.ok(repository.reasonFor("side"));
     });
   });
 
@@ -179,7 +173,7 @@ describe("複雑度の例外の一覧（listReason）", () => {
       const sha = commit(put("b.ts", "1;\n"));
       git("checkout", "-q", "main");
       git("merge", "-q", "--no-edit", sha);
-      assert.equal(reasonFor("main", sha), undefined);
+      assert.equal(reasonFor("main"), undefined);
     });
   });
 
