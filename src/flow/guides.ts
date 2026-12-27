@@ -1,3 +1,4 @@
+import approve from "../../docs/jobs/approve.md";
 import assess from "../../docs/jobs/assess.md";
 import classify from "../../docs/jobs/classify.md";
 import consult from "../../docs/jobs/consult.md";
@@ -17,6 +18,7 @@ import verify from "../../docs/jobs/verify.md";
  * （手順と、それを読む Worker のコードを同じ版で配る。対象のリポジトリに書ける人に、オーケストレーターの手順を変えさせない）
  */
 export const JOB_GUIDES: Readonly<Record<string, string>> = {
+  "approve.md": approve,
   "assess.md": assess,
   "classify.md": classify,
   "decide.md": decide,
