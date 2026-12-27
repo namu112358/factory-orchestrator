@@ -6,7 +6,6 @@
  *
  * 版の PR の本文に書かないのは、release-please が本文を毎回作り直すため。
  */
-import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
@@ -41,13 +40,22 @@ const plain = (s: string): string =>
     .replaceAll("://", ":\u200B//")
     .replaceAll(/www(?=\.)/giu, "$&\u200B");
 
-type Row = Merged & { reason: string };
+/** 押すと、Issue の下書きが開く。長い URL を全部の行に付けるとコメントの字数の上限に近づくので、本文は雛形に任せる */
+const missed = (repository: string, number: number): string => {
+  const query = new URLSearchParams({
+    template: "task.md",
+    title: `#${number} は、マージの前に止めるべきだった`,
+  });
+  return `[止めるべきだった](https://github.com/${repository}/issues/new?${query.toString()})`;
+};
+
+type Row = Merged & { reason: string; missed: string };
 
 const table = (rows: readonly Row[]): string =>
   [
-    "| PR | 変更 | 何が変わるか |",
-    "| -- | -- | -- |",
-    ...rows.map((r) => `| #${r.number} | ${plain(r.title)} | ${plain(r.reason)} |`),
+    "| PR | 変更 | 何が変わるか | 違ったら |",
+    "| -- | -- | -- | -- |",
+    ...rows.map((r) => `| #${r.number} | ${plain(r.title)} | ${plain(r.reason)} | ${r.missed} |`),
   ].join("\n");
 
 const folded = (summary: string, content: string): string =>
@@ -64,79 +72,39 @@ const guardPart = (rows: readonly Row[]): string =>
 const riskyPart = (rows: readonly Row[]): string =>
   `### リスクが高い変更（${rows.length} 件）\n\n${table(rows)}`;
 
-const unknownPart = (pulls: readonly Merged[]): string =>
+const unknownPart = (pulls: readonly Omit<Row, "reason">[]): string =>
   folded(
     `区分の無い PR（${pulls.length} 件。大きい変更が混ざっていることがある）`,
-    pulls.map((p) => `- #${p.number} ${plain(p.title)}`).join("\n"),
+    pulls.map((p) => `- #${p.number} ${plain(p.title)} ${p.missed}`).join("\n"),
   );
+
+/** AI が軽い区分に付け間違えた PR を、人が見つけられるように、数だけにせず全部並べる */
+const lightPart = (name: string) => (rows: readonly Row[]) =>
+  folded(`${name}（${rows.length} 件）`, table(rows));
 
 /** 1 件も無い節は出さない */
 const ifAny = <T>(rows: readonly T[], part: (rows: readonly T[]) => string): string[] =>
   rows.length === 0 ? [] : [part(rows)];
 
-/** 版ごとに、持ち主のレビューが無い PR から選んで聞く数 */
-const SAMPLES = 3;
-
-/** main への push のたびに書き直しても、選んだものが入れ替わりにくいよう、乱数でなく版と番号で並べる */
-const shuffled = (pulls: readonly Merged[], tag: string): Merged[] => {
-  const key = (p: Merged) => createHash("sha256").update(`${tag}#${p.number}`).digest("hex");
-  return pulls
-    .map((p) => ({ p, key: key(p) }))
-    .toSorted((a, b) => (a.key < b.key ? -1 : 1))
-    .map(({ p }) => p);
-};
-
-/** GitHub の読み取りの上限を release-please などと分け合うので、足りたらレビューを読むのをやめる */
-export const pickSamples = async (
-  pulls: readonly Merged[],
-  tag: string,
-  answered: (number: number) => Promise<boolean>,
-): Promise<Merged[]> => {
-  const picked: Merged[] = [];
-  for (const pull of shuffled(pulls, tag)) {
-    if (picked.length === SAMPLES) break;
-    if (!(await answered(pull.number))) picked.push(pull);
-  }
-  return picked;
-};
-
-/** 押すと、目的と受入条件の入った Issue の下書きが開く（docs/jobs/record.md の形） */
-const missedUrl = (repository: string, number: number): string => {
-  const query = new URLSearchParams({
-    title: `#${number} を、マージの前に止めるべきだった`,
-    body: `## 目的\n\n#${number} は、持ち主のレビューが無いままマージされた。同じ種類の変更を、次は見逃さないようにする。\n\n止めるべきだった理由: \n\n## 受入条件\n\n- 同じ種類の変更を、検査・AI のレビューの基準・人への問いのどれかで止める。\n`,
-  });
-  return `https://github.com/${repository}/issues/new?${query.toString()}`;
-};
-
-const samplePart = (samples: readonly Merged[], repository: string): string => {
-  const rows = samples.map(
-    (p) =>
-      `| #${p.number} | ${plain(p.title)} | [止めるべきだった](${missedUrl(repository, p.number)}) |`,
-  );
-  return [
-    `### 持ち主のレビューが無い PR の抜き取り（${rows.length} 件）`,
-    "持ち主のレビューが残らないままマージされたものから選びました。マージの前に聞いてほしかったものだけ、右を押してください。答えなくても配れます。",
-    ["| PR | 変更 | 違ったら |", "| -- | -- | -- |", ...rows].join("\n"),
-  ].join("\n\n");
-};
-
-export type Source = { repository: string; samples: readonly Merged[] };
-
 /** direct は、題に PR の番号が無い commit の数（一覧から黙って落とさない） */
-export const reviewComment = (pulls: readonly Merged[], source: Source, direct = 0): string => {
-  const read = pulls.map((p) => ({ ...p, found: classificationOf(p.body) }));
+export const reviewComment = (pulls: readonly Merged[], repository: string, direct = 0): string => {
+  const read = pulls.map((p) => ({
+    ...p,
+    found: classificationOf(p.body),
+    missed: missed(repository, p.number),
+  }));
   const of = (kind: ChangeKind): Row[] =>
     read.filter((p) => p.found?.kind === kind).map((p) => ({ ...p, reason: p.found!.reason }));
   const unknown = read.filter((p) => p.found === undefined);
   return `${[
     `${MARKER}\n## 配る前に見る変更`,
+    "マージの前に聞いてほしかったものがあれば、右の「止めるべきだった」を押してください（Issue の下書きが開きます）。無ければ、何もしなくて配れます。",
     bigPart(of("大きい")),
     ...ifAny(of("守りを弱める"), guardPart),
     ...ifAny(of("リスクが高い"), riskyPart),
     ...ifAny(unknown, unknownPart),
-    ...ifAny(source.samples, (rows) => samplePart(rows, source.repository)),
-    `ほかに、小さい変更が ${of("小さい").length} 件、動きの変わらない変更が ${of("変わらない").length} 件あります。`,
+    ...ifAny(of("小さい"), lightPart("小さい変更")),
+    ...ifAny(of("変わらない"), lightPart("動きの変わらない変更")),
     ...(direct === 0
       ? []
       : [`PR の番号が無い commit が ${direct} 件あり、この一覧には入っていません。`]),
@@ -190,7 +158,6 @@ const allPages = async <T>(read: (query: Query) => Promise<T[]>): Promise<T[]> =
 };
 
 type Pull = { title: string; body: string | null };
-type Review = { state: string; user: { login: string } | null };
 type VersionPull = { number: number; head: { ref: string }; user: { login: string } };
 type Comment = { id: number; body?: string; user: { login: string } | null };
 
@@ -226,20 +193,12 @@ export const writeReview = async (
     );
     return found.commits;
   });
-  const owner = repository.split("/")[0];
   const pulls: Merged[] = [];
   const messages = commits.map((c) => c.commit.message);
   for (const number of pullNumbers(messages)) {
     const { title, body } = await call<Pull>(`pulls/${number}`);
     pulls.push({ number, title, body: body ?? "" });
   }
-  const samples = await pickSamples(pulls, tag, async (number) => {
-    const reviews = await allPages((paging) => call<Review[]>(`pulls/${number}/reviews`, paging));
-    return reviews.some(
-      (r) => r.user?.login === owner && ["APPROVED", "CHANGES_REQUESTED"].includes(r.state),
-    );
-  });
-
   const thread = `issues/${Number(version.number)}/comments`;
   const comments = await allPages((paging) => call<Comment[]>(thread, paging));
   const mine = comments.find((c) => c.user?.login === AUTHOR && c.body?.startsWith(MARKER));
@@ -247,7 +206,7 @@ export const writeReview = async (
   // 書き直しが落ちて前の一覧が残ったときに、古いと分かるようにする
   const upTo = commits.at(-1)?.sha.slice(0, 7);
   const range = upTo === undefined ? "前の版からの変更はありません。" : `${upTo} までの一覧です。`;
-  const body = { body: `${reviewComment(pulls, { repository, samples }, direct)}\n${range}\n` };
+  const body = { body: `${reviewComment(pulls, repository, direct)}\n${range}\n` };
   await (mine === undefined
     ? call(thread, {}, { method: "POST", body })
     : call(`issues/comments/${Number(mine.id)}`, {}, { method: "PATCH", body }));
