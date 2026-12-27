@@ -4,6 +4,7 @@ import { humanHeld, labelFlags } from "../../flow/core/labels.ts";
 import { record } from "../../flow/core/schema.ts";
 import { autoRefinable } from "../../flow/core/triage.ts";
 import { ownPull } from "./github.ts";
+import { proseLines } from "./prose.ts";
 import { pullShape, rows, text } from "./schema.ts";
 
 /**
@@ -15,12 +16,13 @@ import { pullShape, rows, text } from "./schema.ts";
 const CLOSING =
   /\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)(?:\s*:\s*|\s+)(?:([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+))?#(\d+)\b/giu;
 
-/** 本文が閉じる言葉で指す、このリポジトリ（repository。`owner/name`）の Issue の番号 */
+/** 本文が閉じる言葉で指す、このリポジトリ（repository。`owner/name`）の Issue の番号。例として書いたものは数えない */
 export function closingIssues(body: string | null, repository: string | null): number[] {
   if (body === null) return [];
   const here = repository?.toLowerCase() ?? null;
   const found = new Set<number>();
-  for (const m of body.matchAll(CLOSING)) {
+  // 閉じる言葉と番号の間の改行も受けるので、行ごとには照合しない
+  for (const m of proseLines(body).join("\n").matchAll(CLOSING)) {
     const target = m[1]?.toLowerCase();
     if (target !== undefined && target !== here) continue;
     const n = Number(m[2]);
