@@ -6,7 +6,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { MANIFEST_PERMISSIONS } from "../../src/console/core/manifest.ts";
 import { handleConsole } from "../../src/console/worker.ts";
-import { candidatePorts, portOf } from "../../src/dispatch/core/ports.ts";
+import { candidatePorts, portAccounts, portOf } from "../../src/dispatch/core/ports.ts";
 import { portBookOf } from "../../src/dispatch/ports.ts";
 import { forgetStoredApps, withStoredApp } from "../../src/dispatch/stored-app.ts";
 import { withStoredPorts } from "../../src/dispatch/stored-ports.ts";
@@ -322,6 +322,52 @@ describe("口の API", () => {
     await env.DB.exec("UPDATE fire_ports SET key_id = 'before-rotation'");
     const listed = (await (await call(PORTS, a)).json()) as { ports: { current: boolean }[] };
     expect(listed.ports.map((p) => p.current)).toEqual([false]);
+  });
+});
+
+describe("口の名前だけを変える", () => {
+  it("名前だけを変えても、本体の Worker は登録した URL とトークンを開けて、新しい名前で使う。最後の起動も残る", async () => {
+    await seed();
+    const a = await signIn("code-a");
+    await call(PORTS, { ...a, method: "PUT", body: port({ label: "team-a" }) });
+    const before = await env.DB.prepare("SELECT * FROM fire_ports").first();
+    const place = { repository: REPOSITORY, kind: "", slot: 0 };
+    const label = " me@example.com ";
+    const renamed = await call(PORTS, { ...a, method: "PATCH", body: { ...place, label } });
+    expect(await renamed.json()).toEqual({ renamed: true });
+    const after = await env.DB.prepare("SELECT * FROM fire_ports").first();
+    expect(after, "名前のほかは変えない").toEqual({ ...before, label: "me@example.com" });
+
+    const worker = {
+      ...env,
+      GITHUB_REPOSITORY: REPOSITORY,
+      directorName: REPOSITORY,
+      FIRE_PORTS_PRIVATE_KEY: portKey.privateJwk,
+    } as unknown as Env;
+    const book = portBookOf(await withStoredPorts(worker));
+    expect(portOf("login:dev-a", book)).toEqual({ url: FIRE_URL, token: TOKEN });
+    expect(portAccounts(book).get("login:dev-a")).toBe("me@example.com");
+  });
+
+  it("名前を変えられるのは自分の口だけ（管理する人も、ほかの人の口は変えられない）。使えない名前・無い口は断る", async () => {
+    await seed();
+    const a = await signIn("code-a");
+    await call(PORTS, { ...a, method: "PUT", body: port({ label: "team-a" }) });
+    const place = { repository: "acme/app", kind: "", slot: 0 };
+    const patch = async (who: Awaited<ReturnType<typeof signIn>>, body: unknown) =>
+      (await call(PORTS, { ...who, method: "PATCH", body })).status;
+    const boss = await signIn("code-admin");
+    const given = { ...place, login: "dev-a", label: "taken" };
+    expect(await patch(boss, given), "管理する人").toBe(404);
+    expect(await patch(await signIn("code-b"), given), "ほかの人").toBe(404);
+    expect(await patch(await signIn("code-outsider"), given), "入れない人").toBe(403);
+    expect(await patch(a, { ...place, slot: 1, label: "main" }), "無い口").toBe(404);
+    for (const label of ["日本語", "a b", undefined]) {
+      expect(await patch(a, { ...place, label }), String(label)).toBe(400);
+    }
+    const row = await env.DB.prepare("SELECT label FROM fire_ports").first();
+    expect(row).toEqual({ label: "team-a" });
+    expect(await patch(a, { ...place, label: "" }), "空にして、名前を外せる").toBe(200);
   });
 });
 
