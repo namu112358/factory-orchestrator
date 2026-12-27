@@ -69,18 +69,3 @@ export const formatShortTime = (ms: number, now = Date.now()): string => {
 
 export const formatTime = (ms: number): string =>
   new Date(ms).toLocaleString("ja-JP", { dateStyle: "medium", timeStyle: "short" });
-
-/** 配布の記録は、日本時間の日ごとにまとまって届く */
-const JST = "Asia/Tokyo";
-export const formatDay = (ms: number): string =>
-  new Date(ms).toLocaleDateString("ja-JP", { timeZone: JST, month: "numeric", day: "numeric" });
-export const formatClock = (ms: number): string =>
-  new Date(ms).toLocaleTimeString("ja-JP", { timeZone: JST, hour: "numeric", minute: "2-digit" });
-
-export const formatMinutes = (minutes: number): string => {
-  if (minutes < 60) return `${Math.round(minutes)} 分`;
-  const hours = minutes / 60;
-  return hours < 48 ? `${hours.toFixed(1)} 時間` : `${(hours / 24).toFixed(1)} 日`;
-};
-export const formatRate = (rate: number): string => `${Math.round(rate * 100)}%`;
-export const formatTimes = (times: number): string => `${times.toFixed(2)} 回`;

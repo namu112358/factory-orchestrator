@@ -1,7 +1,6 @@
 -- 人と進めるセッションが POST /work で伝えた、今の作業の種類と題（docs/design/worker.md の「POST /work」）と、
 -- 費用の記録を作業と PR に結ぶビュー。会話の中身は入れない。
--- 配る順: 先にこのマイグレーションを当て、その後で Worker と管理画面を配る（逆にすると、作り直すビューの新しい列が無いので、
---   当てるまで管理画面のダッシュボードが読めない）。前の版の Worker と管理画面は、作り直した後のビューでもそのまま動く。
+-- 配る順: どちらが先でもよい。表が無い間、本体の Worker は伝えられた作業を断る（伝えるコマンドは失敗しても、作業は続く）。
 CREATE TABLE IF NOT EXISTS session_works (
   repository TEXT NOT NULL,
   session_id TEXT NOT NULL,
