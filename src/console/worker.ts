@@ -9,6 +9,7 @@ import { accountName } from "./core/manifest.ts";
 import { showDeploys } from "./deploys-api.ts";
 import { authorizeUrl, type LoginEnv, type Person, whoIs } from "./github-login.ts";
 import { changeLabelWrite, listLabelWrites } from "./label-write-api.ts";
+import { changeLimit, listLimits } from "./limits-api.ts";
 import { changeMode, listModes } from "./modes-api.ts";
 import { type ApiAnswer, listPorts, type PortsEnv, registerPort, removePort } from "./ports-api.ts";
 import { showResults } from "./results-api.ts";
@@ -249,6 +250,11 @@ const RESOURCES: Record<string, Handlers> = {
         ? registerClaudeKey(env, at.who, at.account, given)
         : removeClaudeKey(env, at.who, at.account),
     methods: ["PUT", "DELETE"],
+  },
+  limits: {
+    list: (env, at) => listLimits(env, at.who, at.account),
+    write: (_request, env, at, given) => changeLimit(env, at.who, at.account, given),
+    methods: ["PUT"],
   },
   labels: {
     list: (env, at) => listLabelWrites(env, at.who, at.account),

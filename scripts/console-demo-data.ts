@@ -85,6 +85,7 @@ const facts = (now: number): Row => [
     otlp_key: true,
     port_key: true,
     url: DEMO_WORKER,
+    limits: {},
   }),
   now,
 ];
@@ -118,6 +119,8 @@ const snapshot = (now: number): Row => [
         retry: { tries: 5, nextAt: AT + 8 * 60 * 60_000 },
       }),
       snapshotIssue(24, { phase: "implementing" }),
+      snapshotIssue(25, { phase: "review-wait" }),
+      snapshotIssue(26, { phase: "refining", labels: ["risk:minor", "effort:low"] }),
     ],
   }),
   now,

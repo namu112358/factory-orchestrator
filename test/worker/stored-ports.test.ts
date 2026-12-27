@@ -261,6 +261,7 @@ describe("管理画面に渡す公開鍵と様子を D1 に置く", () => {
       ROUTINE_FIRE_URL: "",
       ROUTINE_FIRE_PORTS_DEV_A: "[]",
       REVIEW_CHECK: "none",
+      WIP_LIMIT_PER_OWNER: "5",
     } as unknown as Env;
     await publishToConsole(worker, owner("Acme"), 100);
     await publishToConsole(worker, owner("Acme"), 200);
@@ -280,6 +281,7 @@ describe("管理画面に渡す公開鍵と様子を D1 に置く", () => {
       default_port: false,
       default_ports: false,
       env_ports: true,
+      limits: { WIP_LIMIT_PER_OWNER: "5" },
       tools: { REVIEW_CHECK: "none" },
       url: env.WORKER_PUBLIC_URL,
     });
