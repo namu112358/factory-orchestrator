@@ -23,17 +23,6 @@
       }
     },
     {
-      "files": ["scripts/render-wrangler-config.ts"],
-      "rules": {
-        "complexity": [
-          "error",
-          {
-            "max": 22
-          }
-        ]
-      }
-    },
-    {
       "files": ["src/director/core/label-of.ts"],
       "rules": {
         "complexity": [

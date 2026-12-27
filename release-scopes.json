@@ -106,6 +106,7 @@
         "scripts/deploy-failure.ts",
         "scripts/tag-resources.ts",
         "scripts/render-wrangler-config.ts",
+        "scripts/ports-by-login.ts",
         "scripts/check-worker-values.ts",
         "scripts/args.ts",
         "scripts/paths.ts"
