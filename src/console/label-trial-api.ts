@@ -48,6 +48,10 @@ async function place(
   who: Session,
   { trial, now }: { trial: LabelTrial; now: number },
 ): Promise<string | null> {
+  // 保存していない指示と Issue の題を、上限を数え終えた後まで残さない
+  await env.DB.prepare("DELETE FROM label_trials WHERE created_at <= ?")
+    .bind(now - DAY_MS)
+    .run();
   const id = crypto.randomUUID();
   const done = await env.DB.prepare(
     `INSERT INTO label_trials (id, repository, instructions, models, result, created_by, created_at)
