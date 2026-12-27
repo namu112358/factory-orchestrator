@@ -10,9 +10,9 @@ import {
   ClaimStore,
   newSecret,
   sha256,
-  type CheckResult,
   type ClaimAuthSummary,
   type ClaimResult,
+  type DoneCheck,
   type OwnerByToken,
   type FinishResult,
 } from "../dispatch/claim-store.ts";
@@ -68,7 +68,7 @@ import {
 } from "./contract.ts";
 import { nextAlarmAt } from "./core/alarm.ts";
 import { D1WriteError, Outbox } from "./outbox.ts";
-import { boardOf, claimOwnerOf } from "./plan-views.ts";
+import { boardOf, claimOwnerOf, withAssessed } from "./plan-views.ts";
 import { PlanEngine, type PlanView } from "./plan.ts";
 import type { OutboxRecord } from "./records.ts";
 import { initDirectorSchema } from "./schema.ts";
@@ -680,9 +680,11 @@ export class Director extends DurableObject<Env> {
     return this.written((now) => this.claims.finish(input, given, now));
   }
 
-  /** 終わりを受けられるかだけを答える（`POST /done` が AI の PR を作る前。何も書かない） */
-  async checkDone(input: DoneInput & { token: string }): Promise<CheckResult> {
-    return this.claims.check(input, await sha256(input.token));
+  /**
+   * 終わりを受けられるかだけを答える（`POST /done` が AI の PR を作る前と、2 つめの見立てを聞く前。何も書かない）
+   */
+  async checkDone(input: DoneInput & { token: string }): Promise<DoneCheck> {
+    return withAssessed(this.sql, input.issue, this.claims.check(input, await sha256(input.token)));
   }
 
   /**

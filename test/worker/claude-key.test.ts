@@ -111,6 +111,7 @@ afterEach(async () => {
   checked.length = 0;
   await env.DB.exec("DELETE FROM claude_api_keys");
   await env.DB.exec("DELETE FROM issue_label_runs");
+  await env.DB.exec("DELETE FROM label_reviews");
   await env.DB.exec("DELETE FROM fire_port_keys");
   await env.DB.exec("DELETE FROM console_views");
 });
@@ -135,6 +136,7 @@ describe("Claude API のキーの登録", () => {
       ready: true,
       key: { key_tail: "QX77", updated_at: NOW, updated_by: "boss", current: true },
       runs: [],
+      opinions: [],
     });
     expect(await opened()).toBe(API_KEY);
   });
@@ -195,8 +197,14 @@ describe("Claude API のキーの登録", () => {
       )
         .bind(repository)
         .run();
+      await env.DB.prepare(
+        "INSERT INTO label_reviews (repository, issue, run, result, refined, adopted, updated_at) VALUES (?, 7, 1, 'no-key', '', '', 1)",
+      )
+        .bind(repository)
+        .run();
     }
-    const shown = await (await call("GET")).json<{ runs: unknown[] }>();
+    const shown = await (await call("GET")).json<{ runs: unknown[]; opinions: unknown[] }>();
+    expect(shown.opinions).toMatchObject([{ repository: "Acme/app", issue: 7, result: "no-key" }]);
     expect(shown.runs).toMatchObject([{ repository: "Acme/app", issue: 7, result: "bad-key" }]);
   });
 

@@ -108,6 +108,22 @@ const labelRunSchema = v.object({
 });
 export type LabelRun = v.InferOutput<typeof labelRunSchema>;
 
+const opinionSchema = v.object({
+  repository: v.string(),
+  issue: v.number(),
+  run: v.number(),
+  result: v.string(),
+  /** リファインメントの回の見立て */
+  refined: v.string(),
+  /** 2 つめの見立て。取れなければ空 */
+  opinion: v.string(),
+  adopted: v.string(),
+  model: v.nullable(v.string()),
+  http_status: v.nullable(v.number()),
+  updated_at: v.number(),
+});
+export type LabelOpinion = v.InferOutput<typeof opinionSchema>;
+
 const claudeSchema = v.object({
   admin: v.boolean(),
   /** 本体の Worker が、キーに封をする公開鍵を置いたか */
@@ -121,6 +137,7 @@ const claudeSchema = v.object({
     }),
   ),
   runs: v.array(labelRunSchema),
+  opinions: v.array(opinionSchema),
 });
 export type Claude = v.InferOutput<typeof claudeSchema>;
 

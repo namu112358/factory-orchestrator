@@ -84,7 +84,7 @@ D1 に登録のある人は、環境の値の口（`ROUTINE_FIRE_PORTS_BY_LOGIN`
 
 登録すると、そのアカウントのリポジトリに作られた Issue の題と本文を Claude API に送り、見立てのラベルを選びます（[worker.md](../design/worker.md) の「Issue のラベル付け」）。登録しなければ、何も送りません。
 
-1. **先に、キューを作り、マイグレーションを当てます**。この版より前から動いている本体の Worker には、キューが 1 つ足りません。配る前に `npx wrangler queues create <頭>-issue-label` で作ります（無いと配りが失敗する）。表は `claude_api_keys` と `issue_label_runs` です。
+1. **先に、キューを作り、マイグレーションを当てます**。この版より前から動いている本体の Worker には、キューが 1 つ足りません。配る前に `npx wrangler queues create <頭>-issue-label` で作ります（無いと配りが失敗する）。表は `claude_api_keys`・`issue_label_runs`・`label_reviews` です。
 2. [Claude Console](https://platform.claude.com/) で、この用途だけの workspace を作り、月の利用の上限を付けてから、その workspace のキーを作ります（漏れても・Issue を大量に作られても、上限で止まる）。画面で Claude Opus 5.6 を選ぶなら、データを 30 日保持する設定の組織でしか使えません。
 3. 管理する人が、メニューの「ラベル付け」の画面でキーを貼って登録します。
 4. Issue を 1 つ作り、画面の一覧に「記録だけ」と、選んだラベルが出るのを見ます。この段では GitHub には付きません。

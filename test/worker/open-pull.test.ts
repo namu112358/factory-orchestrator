@@ -201,14 +201,17 @@ describe("checkDone（終わりを受けられるかだけを答える）", () =
       repeated: false,
       owner: "someone",
       job: "implement",
+      assessed: false,
     });
     expect(await check({ ...base, outcome: "refined" })).toEqual({
       ok: false,
       reason: "mismatch",
+      assessed: false,
     });
     expect(await check({ ...base, token: "wrong", outcome: "pr-created" })).toEqual({
       ok: false,
       reason: "unauthorized",
+      assessed: false,
     });
     await f.settle();
     expect(await doneResults(4720)).toEqual([]);
