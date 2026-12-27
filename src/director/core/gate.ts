@@ -1,7 +1,7 @@
 import { DEFAULT_LIMITS, type Limits } from "../../dispatch/core/ports.ts";
 import { occupiesSlot, type Owners, type SlotKind, slotKindOf } from "../../dispatch/core/slot.ts";
 import { loginKey } from "../../flow/core/person.ts";
-import { queueRank } from "../../flow/core/triage.ts";
+import { queueRank, urgentRank } from "../../flow/core/triage.ts";
 import type { IssueState } from "../../flow/core/types.ts";
 
 /**
@@ -76,9 +76,21 @@ function busy(states: readonly IssueState[], owners: Owners, limits: Limits) {
   return { byOwner, total };
 }
 
+const SLOT_KINDS = ["refine-priority", "refine-scope", "implement"] as const satisfies SlotKind[];
+
+/**
+ * 人が急がせた Issue だけが使える、人ごとに 1 本の予備が空いているか。種類を合わせて 1 本なので、どの種類も上限を超えていない
+ * ときだけ空いている（使っている Issue を別に覚えない）
+ */
+const spareLeft = (byOwner: ReadonlyMap<string, number>, owner: string, limits: Limits): boolean =>
+  SLOT_KINDS.every(
+    (kind) => (byOwner.get(slotKey(owner, kind, limits)) ?? 0) <= perOwnerOf(kind, limits),
+  );
+
 /**
  * 1 人の枠が埋まっても、ほかの人の Issue は選ぶ。直しの待ちが先に枠を取るだけで、枠の数え方は変えない。
- * 種類を分けるときは、ある種類の枠が埋まっていても、ほかの種類の枠が空いていればその待ちを選ぶ。空いた枠はほかの種類に貸さない
+ * 種類を分けるときは、ある種類の枠が埋まっていても、ほかの種類の枠が空いていればその待ちを選ぶ。空いた枠はほかの種類に貸さない。
+ * 人が急がせた Issue（priority:p0）は、人ごとの上限を 1 本だけ超えてよい（全体の上限は超えない）
  */
 export function selectToStart(
   states: readonly IssueState[],
@@ -86,14 +98,17 @@ export function selectToStart(
   limits: Limits = DEFAULT_LIMITS,
 ): number[] {
   const counted = busy(states, owners, limits);
+  const spareOf = (state: IssueState, owner: string): number =>
+    Number(urgentRank(state.rank ?? UNRANKED) && spareLeft(counted.byOwner, owner, limits));
   let total = counted.total;
   const chosen: number[] = [];
   for (const state of states.filter((s) => s.turn === "waiting").toSorted(byStartOrder)) {
     if (limits.total !== null && total >= limits.total) break;
     const kind = slotKindOf(state);
-    const key = slotKey(ownerKey(owners, state.issue), kind, limits);
+    const owner = ownerKey(owners, state.issue);
+    const key = slotKey(owner, kind, limits);
     const mine = counted.byOwner.get(key) ?? 0;
-    if (mine >= perOwnerOf(kind, limits)) continue;
+    if (mine >= perOwnerOf(kind, limits) + spareOf(state, owner)) continue;
     counted.byOwner.set(key, mine + 1);
     total++;
     chosen.push(state.issue);
