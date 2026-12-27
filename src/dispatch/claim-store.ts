@@ -43,6 +43,9 @@ export type CheckResult =
   | { ok: true; outcome: DoneOutcome; repeated: boolean; owner: string | null; job: Job | null }
   | { ok: false; reason: "unauthorized" | "stale" | "conflict" | "mismatch" };
 
+/** assessed: 見立てをもう確定したので、来た見立ては捨てる */
+export type DoneCheck = CheckResult & { assessed: boolean };
+
 type Verdict = "unauthorized" | "fresh" | "duplicate" | "conflict" | "stale" | "mismatch";
 
 const resultOf = (verdict: Verdict, outcome: DoneOutcome): FinishResult =>

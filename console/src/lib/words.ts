@@ -52,6 +52,23 @@ export const LABEL_RESULT_WORDS: Record<string, string> = {
   "gave-up": "あきらめた",
 };
 
+/** リファインメントの後の 2 つめの見立ての結果（src/dispatch/core/second-opinion.ts の OpinionResult） */
+export const OPINION_RESULT_WORDS: Readonly<Record<string, string>> = {
+  calling: "途中",
+  agreed: "そのまま",
+  raised: "重いほうを採った",
+  ignored: "重かったが、記録だけ",
+  "no-key": "2 つめなし（キーが無い）",
+  unreachable: "2 つめなし（届かない）",
+  "not-open": "2 つめなし（Issue が閉じている）",
+  paused: "2 つめなし（止めている間は聞かない）",
+  "over-limit": "2 つめなし（24 時間の上限）",
+  "bad-key": "2 つめなし（キーを断られた）",
+  billing: "2 つめなし（支払いの問題）",
+  rejected: "2 つめなし（要求を断られた）",
+  unusable: "2 つめなし（使えない答え）",
+};
+
 /** ラベル付けで選べるモデル（src/dispatch/core/issue-label.ts の LABEL_MODELS と同じ） */
 export const LABEL_MODEL_WORDS: Readonly<Record<string, string>> = {
   "claude-sonnet-5-6": "Sonnet 5.6（既定）",

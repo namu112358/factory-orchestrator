@@ -4,7 +4,9 @@ import { createFileRoute } from "@tanstack/react-router";
 import { AccountOnly } from "@/components/account-only";
 import { ClaudeKeyCard } from "@/components/claude-key-card";
 import { QueryErrorNote } from "@/components/error-note";
+import { LabelBadges } from "@/components/label-badges";
 import { LabelInstructionsCard } from "@/components/label-instructions-card";
+import { LabelOpinionsCard } from "@/components/label-opinions-card";
 import { LabelWriteCard } from "@/components/label-write-card";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
@@ -29,6 +31,7 @@ function Labels({ account }: Readonly<{ account: string }>) {
       <LabelWriteCard account={account} />
       <LabelInstructionsCard account={account} />
       {data !== undefined && <Runs runs={data.runs} />}
+      {data !== undefined && <LabelOpinionsCard opinions={data.opinions} />}
     </>
   );
 }
@@ -63,14 +66,7 @@ function Run({ run }: Readonly<{ run: LabelRun }>) {
         </p>
       </div>
       <p className="flex flex-wrap items-center gap-1.5">
-        {labels
-          .split(",")
-          .filter(Boolean)
-          .map((label) => (
-            <Badge key={label} variant="outline">
-              {label}
-            </Badge>
-          ))}
+        <LabelBadges labels={labels} />
         <Badge variant="secondary">
           {run.http_status === null ? word : `${word}（${run.http_status}）`}
         </Badge>
