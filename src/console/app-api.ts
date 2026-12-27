@@ -177,7 +177,7 @@ export async function finishApp(
   if ("error" in asked) return asked;
   const app = await convert(env, asked.code, d.fetch).catch(() => null);
   // 作成の画面で、別のアカウントに作り替えられる。選んだアカウントの App だけを置く
-  if (app === null || app.owner !== asked.account) {
+  if (app?.owner !== asked.account) {
     return app === null
       ? { status: 502, error: "GitHub から App の値を受け取れませんでした" }
       : {
