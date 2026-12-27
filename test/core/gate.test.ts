@@ -202,6 +202,12 @@ describe("リファインメントと実装の枠を分ける（Issue #204）", 
       const other = [refining(1), refineWait(2, T), scopeWait(3, T + MIN)];
       assert.deepEqual(selectToStart(other, owners, lanes), [3]);
     });
+
+    it("実装の待ちは、2 つの列の上限ではなく、人ごとの上限で数える", () => {
+      const waits = [waiting(1, T), waiting(2, T + MIN), waiting(3, T + 2 * MIN)];
+      const states = [...waits, waiting(4, T + 3 * MIN)];
+      assert.deepEqual(selectToStart(states, who([1, 2, 3, 4]), lanes), [1, 2, 3]);
+    });
   });
 
   describe("人が急がせた Issue（priority:p0。Issue #616）", () => {
