@@ -99,6 +99,15 @@ counts(doc) AS (
     'label_reviews', (SELECT json_group_object(day, n) FROM (
       SELECT date(updated_at / 1000, 'unixepoch') AS day, COUNT(*) AS n FROM label_reviews, since
       WHERE updated_at >= since.t GROUP BY day)),
+    'label_instructions', (SELECT json_group_object(day, n) FROM (
+      SELECT date(changed_at / 1000, 'unixepoch') AS day, COUNT(*) AS n FROM label_instructions, since
+      WHERE changed_at >= since.t GROUP BY day)),
+    'claude_keys', (SELECT json_group_object(day, n) FROM (
+      SELECT date(updated_at / 1000, 'unixepoch') AS day, COUNT(*) AS n FROM claude_keys, since
+      WHERE updated_at >= since.t GROUP BY day)),
+    'label_trials', (SELECT json_group_object(day, n) FROM (
+      SELECT date(created_at / 1000, 'unixepoch') AS day, COUNT(*) AS n FROM label_trials, since
+      WHERE created_at >= since.t GROUP BY day)),
     'github_writes', (SELECT json_group_object(day, n) FROM (
       SELECT date(at / 1000, 'unixepoch') AS day, COUNT(*) AS n FROM github_writes, since
       WHERE at >= since.t GROUP BY day)),

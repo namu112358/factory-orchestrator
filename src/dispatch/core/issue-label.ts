@@ -2,7 +2,7 @@ import * as v from "valibot";
 
 import { ASSESSABLE, type Assessment } from "../../flow/core/assessment.ts";
 import { decimalInt, envValue, record } from "../../flow/core/schema.ts";
-import { nested, present, read, rows, text } from "../../github/core/schema.ts";
+import { id, nested, present, read, rows, text } from "../../github/core/schema.ts";
 import type { ClaudeError } from "./claude-keys.ts";
 import { DEFAULT_RETRY_AFTER_SECONDS, MAX_DELAY_SECONDS } from "./dispatch.ts";
 
@@ -66,6 +66,7 @@ export function labelSettings(env: Readonly<Record<string, unknown>>): LabelSett
 const KINDS = ["risk", "effort", "priority"] as const satisfies readonly (keyof Assessment)[];
 
 const issueShape = record({
+  number: id,
   state: text,
   title: text,
   body: text,
@@ -82,6 +83,22 @@ export function openIssueOf(json: unknown): OpenIssue | null {
   const labels = p.labels.filter(present).flatMap((label) => label.name ?? []);
   return { title: p.title ?? "", body: p.body ?? "", labels };
 }
+
+export type LabeledIssue = OpenIssue & { number: number };
+
+/** `GET /repos/{owner}/{repo}/issues` の答えのうち、見立てのラベルが 3 種類ともそろった Issue。閉じたものも含め、PR は除く */
+export const labeledIssues = (json: unknown): LabeledIssue[] =>
+  v.parse(rows(issueShape), json).flatMap((p) => {
+    if (p === null || p.number === null || p.pull_request !== undefined) return [];
+    const labels = p.labels.filter(present).flatMap((label) => label.name ?? []);
+    return hasEveryKind(labels)
+      ? [{ number: p.number, title: p.title ?? "", body: p.body ?? "", labels }]
+      : [];
+  });
+
+/** 付いているラベルのうち、見立ての 3 種類だけ */
+export const assessedOf = (labels: readonly string[]): string =>
+  KINDS.flatMap((kind) => labels.filter((name) => name.startsWith(`${kind}:`))).join(",");
 
 /** 選んだもののうち、その種類のラベルがまだ 1 つも無いもの。人が付けたもの（`priority:p0` も）と、確定した見立ては変えない */
 export const labelsToAdd = (chosen: Assessment, labels: readonly string[]): string[] =>
