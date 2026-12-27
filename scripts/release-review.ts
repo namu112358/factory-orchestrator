@@ -66,7 +66,7 @@ const plain = (s: string): string =>
     .replaceAll("&", "&amp;")
     .replaceAll("@", "@\u200B")
     .replaceAll("://", ":\u200B//")
-    .replaceAll(/www\./giu, "$&\u200B");
+    .replaceAll(/www(?=\.)/giu, "$&\u200B");
 
 type Row = Merged & { reason: string };
 
@@ -172,7 +172,7 @@ type VersionPull = { number: number; head: { ref: string }; user: { login: strin
 type Comment = { id: number; body?: string; user: { login: string } | null };
 
 const repoPath = (repository: string): string[] => {
-  if (!/^[\w.-]+\/[\w.-]+$/u.test(repository)) {
+  if (!/^(?!\.)[\w.-]+\/(?!\.{1,2}$)[\w.-]+$/u.test(repository)) {
     throw new Error("GITHUB_REPOSITORY は owner/repo の形にする");
   }
   return repository.split("/");

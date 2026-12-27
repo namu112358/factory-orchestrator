@@ -90,7 +90,7 @@ describe("reviewComment", () => {
       },
     ]);
     assert.ok(text.includes(String.raw`a \| b`));
-    assert.doesNotMatch(text, /@someone|&#64;|[^\\]<img|[^\\]\[x|https:\/\/|www\.example/u);
+    assert.doesNotMatch(text, /@someone|&#64;|[^\\]<img|[^\\]\[x|https:\/\/|www\./u);
   });
 });
 
@@ -181,6 +181,7 @@ describe("writeReview", () => {
     await writeReview("o/r", "t", fetcher);
     assert.equal(sent.length, 1);
     await assert.rejects(writeReview("o/r/../x", "t", fetcher), /owner\/repo の形/u);
+    await assert.rejects(writeReview("../..", "t", fetcher), /owner\/repo の形/u);
   });
 
   it("読めなければ失敗にする（一部だけの一覧を書かない）", async () => {
