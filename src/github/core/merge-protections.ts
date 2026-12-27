@@ -126,11 +126,9 @@ export function judgeAutoMerge(
   return { pr, outcome: allMet(all, facts), left: [...new Set(leftOf(all, facts))] };
 }
 
-/** 今、列に入れる PR。決まりをすべて満たし（当たる決まりが無いのも含む）、列に入れる条件にも合うもの */
+/** 今、列に入れる PR。1 つ以上の決まりが当たってすべて満たし、列に入れる条件にも合うもの。当たる決まりが無ければ、確かめた物が無いので入れない */
 export const entering = ({ outcome, autoMerge = [] }: Verdict): number[] =>
-  outcome === "met" || outcome === "none"
-    ? autoMerge.filter((a) => a.outcome === "met").map((a) => a.pr)
-    : [];
+  outcome === "met" ? autoMerge.filter((a) => a.outcome === "met").map((a) => a.pr) : [];
 
 type Row = Verdict["rules"][number];
 

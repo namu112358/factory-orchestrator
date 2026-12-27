@@ -14,6 +14,7 @@
 ## Mergify と違うところ
 
 - 当たる決まりの無い PR は、neutral でなく success にする（commit status に neutral が無い）。
+- 当たる決まりが 1 つも無い PR は、`auto_merge_conditions` に合っても列に入れない。Mergify は列に入れ、`queue_conditions` で決める。Factory はそれを読まないので、確かめるものが無いまま入れないようにした。すべての PR に当てる決まりは `if: true` と書く。
 - `queue-position` は、いつも列にいない（`-1`）とみなす。列にいる間に外す条件も当て続けるので、厳しい側になる。
 - 本文の `Depends-On`・`Merge-After` は判定できないので、書いてあれば止める。
 - 同じ名前のジョブが、別々のワークフローか別々の出来事（`pull_request`・`workflow_dispatch` など）にあり、最新の結果が食い違えば、「判定できない」とする。Mergify がすべての成功を求めるのは ruleset の必須チェックだけで、ほかは新しいほうだけを読む。Factory の答えを必須チェックにすると、元のジョブは ruleset に載らないので、別のワークフローに同じ名前のジョブを足して失敗を隠せないようにした。片方が走っている間も「判定できない」になり、終わってそろえば通る。

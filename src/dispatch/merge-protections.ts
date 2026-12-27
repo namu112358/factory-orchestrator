@@ -118,7 +118,11 @@ export async function handleProtectionsCheck(
       ? askApart(env, await headsToJudge(github.read), 0)
       : enqueueReady(env, message.attempts, d, { sha, verdict: await settle(github, sha) }));
   } catch (error) {
-    console.error("マージの決まりを判定できませんでした", sha, error);
+    console.error(
+      "マージの決まりのチェックか、Trunk の列への頼みを終えられませんでした",
+      sha,
+      error,
+    );
     verdict = error instanceof Unanswered ? error.verdict : RETRY;
   }
   const result = writeResult(verdict, "written", message.attempts);
@@ -126,6 +130,7 @@ export async function handleProtectionsCheck(
     message.retry({ delaySeconds: verdict.delaySeconds });
     return;
   }
-  if (result === "gave-up") console.error("マージの決まりの答えを書くのをあきらめました", sha);
+  if (result === "gave-up")
+    console.error("マージの決まりのチェックか、Trunk の列への頼みをあきらめました", sha);
   message.ack();
 }
