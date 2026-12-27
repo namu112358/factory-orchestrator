@@ -2,8 +2,14 @@
  * PR が持ち主の Approve を待つかのチェックを、App の名前で書く。受け口から写しのキュー・受け手・偽の GitHub まで通して確かめる。
  * 値はすべて作り物。
  */
+import { createMessageBatch } from "cloudflare:test";
+import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { GithubReader } from "../../src/github/reader.ts";
+import worker from "../../src/index.ts";
+import { recheckApprovals } from "../../src/reconcile/approval-recheck.ts";
+import { runReconcile } from "../../src/reconcile/reconcile.ts";
 import { testAppPem } from "./support/app-key.ts";
 import { clearRecords, Factory, type Mode } from "./support/factory.ts";
 
@@ -16,6 +22,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+const APP_ID = 12_345;
 const PR = 41;
 const HEAD = "a1".repeat(20);
 const NEXT = "b2".repeat(20);
@@ -48,11 +55,17 @@ class ApprovalGithub {
   commit: string | null = null;
   /** 次の読みから順に使う答え */
   readonly broken: (() => Response)[] = [];
+  /** 前から付いているチェック（`GET /check-runs` の答え）。null なら、書いたものを返す */
+  existing: object[] | null = null;
   readonly runs: { name: string; head_sha: string; conclusion: string; summary: string }[] = [];
   /** `GET /compare` の files。一覧の中身は、commit → ファイルごとの上限 */
   files: { filename: string; previous_filename?: string }[] = [{ filename: "src/a.ts" }];
   lists: Record<string, Record<string, number>> = {};
   compareStatus = 200;
+  /** 決まった答えを返す口 */
+  readonly fixed: Record<string, () => Response> = {
+    "/pulls": () => Response.json([{ number: PR, head: { sha: HEAD } }]),
+  };
   onWrite = (): void => undefined;
   writeStatus = 201;
 
@@ -70,6 +83,16 @@ class ApprovalGithub {
         rules: { complexity: ["error", { max }] },
       }));
       return Response.json({ overrides });
+    }
+    const fixed = this.fixed[path];
+    if (fixed !== undefined) return fixed();
+    if (path === `/commits/${HEAD}/check-runs`) {
+      const mine = this.runs.map(({ summary, ...run }) => ({
+        ...run,
+        app: { id: APP_ID },
+        output: { summary },
+      }));
+      return Response.json({ check_runs: this.existing ?? mine.slice(-1) });
     }
     if (path !== "/check-runs") return null;
     if (this.writeStatus !== 201) return new Response(null, { status: this.writeStatus });
@@ -110,7 +133,7 @@ class ApprovalGithub {
 
 async function setUp(mode: Mode = "live", mergeMode: string | null = "hotl") {
   const f = await Factory.create(mode);
-  const app = { GITHUB_APP_ID: "12345", GITHUB_APP_PRIVATE_KEY: await testAppPem() };
+  const app = { GITHUB_APP_ID: String(APP_ID), GITHUB_APP_PRIVATE_KEY: await testAppPem() };
   f.extraVars = mergeMode === null ? app : { ...app, MERGE_MODE: mergeMode };
   const github = new ApprovalGithub();
   const rest = f.github.fetch;
@@ -212,6 +235,86 @@ describe("承認の要否のチェック", () => {
     expect(github.runs).toHaveLength(5);
     await receive(f, "labeled");
     expect(github.runs).toHaveLength(5);
+  });
+});
+
+describe("毎時の判定し直し", () => {
+  const recheck = async (f: Factory, github: ApprovalGithub) => {
+    await runReconcile(f.workerEnv(), f.github.fetch);
+    await f.pump();
+    return github.conclusions;
+  };
+
+  it("型を替えたら開いている PR に書き直し、答えが同じなら書かない", async () => {
+    const { f, github } = await setUp();
+    await receive(f);
+    expect(await recheck(f, github)).toEqual(["success"]);
+    f.extraVars = { ...f.extraVars, MERGE_MODE: "hitl" };
+    expect(await recheck(f, github)).toEqual(["success", "neutral"]);
+    expect(await recheck(f, github)).toEqual(["success", "neutral"]);
+  });
+
+  it("ほかの App の同じ名前のチェックは、付いていないとみなす", async () => {
+    const { f, github } = await setUp();
+    await receive(f);
+    const summary = github.runs[0]?.summary;
+    const run = { name: "merge-approval", conclusion: "success", output: { summary } };
+    github.existing = [{ ...run, app: { id: 1 } }];
+    expect(await recheck(f, github)).toEqual(["success", "success"]);
+  });
+
+  it("Issue の一覧を読めない回でも、判定し直す", async () => {
+    const { f, github } = await setUp();
+    github.fixed["/issues"] = () => new Response(null, { status: 403 });
+    expect(await recheck(f, github)).toEqual(["success"]);
+  });
+
+  it("100 件を超える PR も、最後のページまで積む", async () => {
+    const { f } = await setUp();
+    const sent: number[] = [];
+    const queue = {
+      sendBatch: (batch: { body: { pr: number } }[]) => {
+        sent.push(...batch.map(({ body }) => body.pr));
+        return Promise.resolve();
+      },
+    };
+    const reader = new GithubReader("token", "owner/one", (input, init) => {
+      const page = Number(new URL(new Request(input, init).url).searchParams.get("page"));
+      const count = page === 1 ? 100 : 1;
+      const pulls = Array.from({ length: count }, (_, i) => ({
+        number: page * 1000 + i,
+        head: { sha: HEAD },
+      }));
+      return Promise.resolve(Response.json(pulls));
+    });
+    await recheckApprovals({ ...f.workerEnv(), GITHUB_SYNC_QUEUE: queue as never }, reader);
+    expect(sent).toHaveLength(101);
+    expect(sent.at(-1)).toBe(2000);
+  });
+
+  it("リポジトリの載っていない依頼も、台帳の行の型で判定する", async () => {
+    const { f, github } = await setUp();
+    const given = f.workerEnv();
+    await env.DB.prepare(
+      "INSERT INTO repositories (repository, mode, settings, updated_at) VALUES (?, 'live', ?, 0)",
+    )
+      .bind(given.GITHUB_REPOSITORY, JSON.stringify({ MERGE_MODE: "hitl" }))
+      .run();
+    vi.stubGlobal("fetch", f.github.fetch);
+    try {
+      const body = { kind: "approval-check", pr: PR, sha: HEAD };
+      const message = { id: "m0", timestamp: new Date(), body, attempts: 1 };
+      await worker.queue(createMessageBatch("routines-metrics-github-sync", [message]), given);
+    } finally {
+      vi.unstubAllGlobals();
+      await env.DB.exec("DELETE FROM repositories");
+    }
+    expect(github.conclusions).toEqual(["neutral"]);
+  });
+
+  it("型を選んでいないリポジトリでは積まない", async () => {
+    const { f, github } = await setUp("live", null);
+    expect(await recheck(f, github)).toEqual([]);
   });
 });
 

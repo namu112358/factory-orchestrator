@@ -3,6 +3,7 @@ import assess from "../../docs/jobs/assess.md";
 import classify from "../../docs/jobs/classify.md";
 import consult from "../../docs/jobs/consult.md";
 import decide from "../../docs/jobs/decide.md";
+import doubt from "../../docs/jobs/doubt.md";
 import fix from "../../docs/jobs/fix.md";
 import implement from "../../docs/jobs/implement.md";
 import prereview from "../../docs/jobs/prereview.md";
@@ -22,6 +23,7 @@ export const JOB_GUIDES: Readonly<Record<string, string>> = {
   "assess.md": assess,
   "classify.md": classify,
   "decide.md": decide,
+  "doubt.md": doubt,
   "fix.md": fix,
   "implement.md": implement,
   "prereview.md": prereview,

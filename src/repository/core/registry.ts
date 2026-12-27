@@ -116,7 +116,7 @@ export function findWatched(
   return watched.find((w) => sameRepository(w.repository, repository));
 }
 
-/** ほかのリポジトリには継がない Worker の値。止め方は、リポジトリごとに持ち主が選ぶ（docs/jobs/classify.md） */
+/** 台帳に行のあるリポジトリには継がない Worker の値。止め方は持ち主が行で選び、画面も行だけを見せる（docs/design/console.md） */
 const NOT_INHERITED = { MERGE_MODE: undefined };
 
 /**
@@ -131,7 +131,7 @@ export function repositoryEnv<E extends RegistryEnv>(
   const own = sameRepository(watched.repository, env.GITHUB_REPOSITORY ?? "");
   return {
     ...env,
-    ...(own ? {} : NOT_INHERITED),
+    ...(watched.source === "env" ? {} : NOT_INHERITED),
     ...watched.settings,
     GITHUB_REPOSITORY: watched.repository,
     DIRECTOR_MODE: watched.mode,

@@ -12,6 +12,8 @@ const ApprovalCheckRequestSchema = record({
   kind: v.literal("approval-check"),
   pr: positiveInt,
   sha: v.string(),
+  /** 毎時の判定し直し。同じ答えがもう付いていれば書かない */
+  recheck: v.optional(v.boolean()),
 });
 
 export type ApprovalCheckRequest = v.InferOutput<typeof ApprovalCheckRequestSchema>;
@@ -37,5 +39,20 @@ export function approvalCheckRequestOf(
   const { number: pr, head } = pull;
   return ACTIONS.has(action) && pr !== null && head.sha !== null
     ? { kind: "approval-check", pr, sha: head.sha }
+    : null;
+}
+
+const openPulls = v.array(record({ number: positiveInt, head: record({ sha: v.string() }) }));
+
+/** `GET /pulls` の答えから、判定し直す頼み。読めなければ null */
+export function approvalRechecks(json: unknown): ApprovalCheckRequest[] | null {
+  const read = v.safeParse(openPulls, json);
+  return read.success
+    ? read.output.map((pull) => ({
+        kind: "approval-check",
+        pr: pull.number,
+        sha: pull.head.sha,
+        recheck: true,
+      }))
     : null;
 }

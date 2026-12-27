@@ -9,6 +9,7 @@ import { accountName } from "./core/manifest.ts";
 import { authorizeUrl, type LoginEnv, type Person, whoIs } from "./github-login.ts";
 import { changeLabelWrite, listLabelWrites } from "./label-write-api.ts";
 import { changeLimit, listLimits } from "./limits-api.ts";
+import { changeMergeMode, listMergeModes } from "./merge-mode-api.ts";
 import { changeMode, listModes } from "./modes-api.ts";
 import { type ApiAnswer, listPorts, type PortsEnv, registerPort, removePort } from "./ports-api.ts";
 import {
@@ -242,6 +243,11 @@ const RESOURCES: Record<string, Handlers> = {
   limits: {
     list: (env, at) => listLimits(env, at.who, at.account),
     write: (_request, env, at, given) => changeLimit(env, at.who, at.account, given),
+    methods: ["PUT"],
+  },
+  merge: {
+    list: (env, at) => listMergeModes(env, at.who, at.account),
+    write: (_request, env, at, given) => changeMergeMode(env, at.who, at.account, given),
     methods: ["PUT"],
   },
   labels: {

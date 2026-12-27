@@ -9,7 +9,7 @@ import { positiveInt, record } from "../../flow/core/schema.ts";
 import { read, text } from "../../github/core/schema.ts";
 
 /** 今の `change-class`（.github/workflows/change-class.yml）と並べて動かし、合うことを確かめてから、マージの条件をこちらに替える */
-const APPROVAL_CHECK_NAME = "merge-approval";
+export const APPROVAL_CHECK_NAME = "merge-approval";
 
 /** これより多く書き換えた本文は、全部の版を確かめられないので、承認を待たせる */
 const MAX_EDITS = 100;
@@ -164,3 +164,26 @@ export const approvalCheckRun = (sha: string, reason: string | undefined) => ({
       "人を待たせる区分ではない（番人のパス（CODEOWNERS）に触っていれば、別の規則で Approve を待つ）",
   },
 });
+
+const runsShape = record({
+  check_runs: v.array(
+    record({
+      name: text,
+      conclusion: text,
+      app: record({ id: v.nullable(v.number()) }),
+      output: record({ summary: text }),
+    }),
+  ),
+});
+
+/** `GET /check-runs` の答え（App ごとに最新の 1 件）に、この App の同じ答えがあるか。読めなければ、無いとみなして書き直す */
+export const alreadyAnswered = (
+  json: unknown,
+  { appId, reason }: { appId: string | undefined; reason: string | undefined },
+): boolean => {
+  const { conclusion, output } = approvalCheckRun("", reason);
+  const mine = read(runsShape, json)?.check_runs.filter(
+    (run) => run.name === APPROVAL_CHECK_NAME && String(run.app.id) === appId,
+  );
+  return mine?.[0]?.conclusion === conclusion && mine[0].output.summary === output.summary;
+};
