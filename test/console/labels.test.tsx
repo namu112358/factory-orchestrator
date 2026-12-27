@@ -393,6 +393,50 @@ describe("ラベルを付けるかの切り替え", () => {
   });
 });
 
+describe("過去の Issue で試す", () => {
+  const TRIALS = "/api/accounts/acme/trials";
+  const open = async () => {
+    await openAt("/labels");
+    await userEvent.click(await screen.findByRole("button", { name: "Acme/app の指示を直す" }));
+    await userEvent.type(await screen.findByLabelText("足す指示"), "決済は重く");
+  };
+
+  it("書いている指示を、選んだモデルで試し、今のラベルと違うところを出す。保存はしない", async () => {
+    const answers = [
+      {
+        issue: 7,
+        title: "決済の題",
+        current: "risk:minor,effort:low,priority:p2",
+        chosen: ["risk:severe,effort:low,priority:p2", null],
+      },
+    ];
+    const models = ["claude-sonnet-5-6", "claude-haiku-5-5"];
+    const api = labelsApi().on(`GET ${CLAUDE}`, claude()).on(`POST ${TRIALS}`, { models, answers });
+    await open();
+    await userEvent.click(screen.getByRole("checkbox", { name: /Opus/u }));
+    await userEvent.click(screen.getByRole("checkbox", { name: /Haiku/u }));
+    await userEvent.click(screen.getByRole("button", { name: "試す" }));
+    const list = await screen.findByRole("list", { name: "試した結果" });
+    expect(list.textContent).toMatch(/決済の題.*今と違う: risk:severe.*見立てを取れませんでした/u);
+    expect(screen.queryByText(/書き換える前に試した/u)).toBeNull();
+    await userEvent.type(screen.getByLabelText("足す指示"), "見る");
+    expect(screen.getByText(/書き換える前に試した/u)).toBeTruthy();
+    expect(api.sent).toMatchObject([
+      { path: TRIALS, method: "POST", body: { instructions: "決済は重く", models } },
+    ]);
+  });
+
+  it("試せなければ理由を出し、書いた文は残す", async () => {
+    labelsApi()
+      .on(`GET ${CLAUDE}`, claude())
+      .on(`POST ${TRIALS}`, { error: "使える Claude API のキーがありません" }, 502);
+    await open();
+    await userEvent.click(screen.getByRole("button", { name: "試す" }));
+    expect(await screen.findByText("使える Claude API のキーがありません")).toBeTruthy();
+    expect(screen.getByLabelText<HTMLTextAreaElement>("足す指示").value).toBe("決済は重く");
+  });
+});
+
 describe("リファインメントの後の見立て", () => {
   it("両方の見立てと採ったものを並べ、2 つめが無ければその理由を出す", async () => {
     const raised = {
