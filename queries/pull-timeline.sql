@@ -7,7 +7,7 @@
 --   lane     stage: 段階（分け方は queries/pull-stages.sql）・ai: 本人の AI の応答・tool: コマンド（1 秒より短いものと、
 --            サブエージェントを呼んだものは除く）・sub: サブエージェント・ci・pullfrog・sonar: チェック・mark: push
 --   what     段階・道具・チェックの名前。段階の hook は push の前の検査で、pull-stages.sql では verify に入る。
---            sub の review は push の前のレビュー役、verify はほかの確かめ
+--            sub の review は push の前のレビュー役（Issue #1160 からは、PR でレビュー役が見ないリポジトリだけ）、verify はほかの確かめ
 --   start_s・end_s
 --            始めてからの秒
 --   usd      費用（米ドル）。ai と sub だけ
@@ -163,6 +163,11 @@ seg AS MATERIALIZED (
 sub_ AS (
   SELECT e.repo, e.pr, e.job, e.session_id, e.z - e.d AS a, e.z,
     (SELECT f.verdict FROM local_findings AS f WHERE f.repository = e.repo AND f.pr = e.pr AND f.kind = 'review' AND ABS(f.at - e.z) < 4000 LIMIT 1) AS verdict,
+    -- push の前のレビューをした回だけが、/done で回数を知らせる
+    EXISTS (
+      SELECT 1 FROM routine_claims AS c JOIN routine_dones AS d ON d.repository = c.repository AND d.issue = c.issue AND d.run = c.run
+      WHERE c.session_id = e.session_id AND c.claimed = 1 AND d.prereview_rounds >= 1
+    ) AS reviewed,
     ROW_NUMBER() OVER (PARTITION BY e.session_id ORDER BY e.z - e.d, e.z) AS n
   FROM ev AS e WHERE e.name = 'claude_code.subagent_completed'
 ),
@@ -186,7 +191,7 @@ bar AS (
       CASE name WHEN 'claude_code.tool_result' THEN tool_name WHEN 'claude_code.compaction' THEN 'compaction' ELSE 'request' END,
       z - d, z, cost_usd, CASE WHEN success = 0 THEN 'fail' END
     FROM ev WHERE NOT sub AND name <> 'claude_code.subagent_completed' AND (name <> 'claude_code.tool_result' OR (tool_name <> 'Agent' AND d >= 1000))
-  UNION ALL SELECT 'sub', CASE WHEN b.verdict IS NOT NULL OR (b.job IN ('implement', 'fix') AND b.n = 1) THEN 'review' ELSE 'verify' END, b.a, b.z, c.usd,
+  UNION ALL SELECT 'sub', CASE WHEN b.verdict IS NOT NULL OR (b.reviewed AND b.n = 1) THEN 'review' ELSE 'verify' END, b.a, b.z, c.usd,
       CASE WHEN b.verdict = 'stop' THEN 'fail' WHEN c.many > 1 THEN 'shared' END
     FROM sub_ AS b LEFT JOIN sub_cost AS c ON c.session_id = b.session_id AND c.n = b.n
   UNION ALL SELECT CASE name WHEN 'check' THEN 'ci' WHEN 'pullfrog' THEN 'pullfrog' ELSE 'sonar' END, name, a, z, NULL,

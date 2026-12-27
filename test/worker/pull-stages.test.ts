@@ -279,7 +279,7 @@ describe("queries/pull-timeline.sql", () => {
     expect(events).toMatchObject([
       { lane: "ai", what: "request", start_s: 60, end_s: 360, usd: 1 },
       { lane: "tool", what: "Bash", start_s: 360, end_s: 660, usd: null },
-      { lane: "sub", what: "review", start_s: 660, end_s: 840, usd: 0.5 },
+      { lane: "sub", what: "verify", start_s: 660, end_s: 840, usd: 0.5 },
       { lane: "ai", start_s: 840, end_s: 900 },
       { lane: "mark", what: "push 1", start_s: 900 },
       { lane: "ci", what: "check", start_s: 900, end_s: 1200, note: "fail" },
@@ -288,6 +288,24 @@ describe("queries/pull-timeline.sql", () => {
       { lane: "ci", what: "check", start_s: 1320, end_s: 1560, note: null },
     ]);
     expect(await timelineOf(2)).toEqual([]);
+  });
+
+  it("/done で push の前のレビューの回数を知らせた回だけ、最初のサブエージェントを review と出す", async () => {
+    const done = insert("routine_dones", {
+      id: nextId(),
+      repository: REPOSITORY,
+      issue: 1001,
+      run: 1,
+      outcome: "pr-created",
+      result: "accepted",
+      received_at: at(15),
+      prereview_rounds: 1,
+    });
+    await env.DB.batch([...autoPull(), done]);
+    const second = event("auto", [14, 14.5], { name: "subagent_completed" });
+    await env.DB.batch([second]);
+    const subs = (await timelineOf(1)).filter(({ lane }) => lane === "sub");
+    expect(subs.map(({ what }) => what)).toEqual(["review", "verify"]);
   });
 
   it("続いた同じ段階は 1 行にまとめ、間にほかの段階があれば分ける", async () => {
