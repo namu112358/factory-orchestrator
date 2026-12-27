@@ -147,14 +147,14 @@ const told = (session: string, at: number, kind: string, title: string) =>
     kind,
     title,
   );
-const linked = (session: string, pr: number, title: string) =>
+const linked = (session: string, pr: number, title: string, at = NOW) =>
   add(
     `INSERT INTO session_pulls (repository, session_id, pr, title, at)
      VALUES ('acme/APP', ?, ?, ?, ?)`,
     session,
     pr,
     title,
-    NOW,
+    at,
   );
 const costs = async () =>
   (await read()).works.map(({ kind, title, pr, cost }) => [kind, title, pr, cost]);
@@ -176,15 +176,16 @@ it("作業を替えた時刻で費用を分け、はじめに伝える前の分�
   ]);
 });
 
-it("作業を伝えずに PR を作ったセッションは、PR で等分し、種類を題から読む", async () => {
+it("作業を伝えずに PR を作ったセッションは、PR を作った時刻で分け、種類を題から読む", async () => {
   await env.DB.batch([
-    spent("b", NOW, 3),
-    linked("b", 1, "feat(console): 足す"),
+    spent("b", NOW - 3, 1),
+    linked("b", 1, "feat(console): 足す", NOW - 2),
+    spent("b", NOW - 1, 2),
     linked("b", 2, "題だけ"),
   ]);
   expect(await costs()).toEqual([
-    ["build", "足す", 1, 1.5],
-    [null, "題だけ", 2, 1.5],
+    ["build", "足す", 1, 1],
+    [null, "題だけ", 2, 2],
   ]);
 });
 

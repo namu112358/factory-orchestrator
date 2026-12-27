@@ -5,30 +5,22 @@
 --   cost  Claude Code が見積もった費用（米ドル）。請求の額ではない。NULL は記録なし
 --
 -- 前提:
---   1. 作業を伝えたセッションは、次に伝えた時刻までの費用をその作業に入れる。はじめに伝える前の分は、はじめの作業に入れる。
---   2. 伝えずに PR を n 個作ったセッションは、n 等分する（queries/session-costs.sql と同じ）。
---   3. 伝えず、PR も作らなかったセッションは、どのリポジトリのものか分からないので入らない（session-costs.sql の pr が NULL の行）。
---   4. /claim を呼んだセッション（自動の回）は除く。
+--   1. 費用をどの作業・PR に入れるかは、ビュー session_requests（migrations/0050_session_works.sql）が時刻で決める。
+--   2. 伝えず、PR も作らなかったセッションは、どのリポジトリのものか分からないので入らない（session-costs.sql の pr が NULL の行）。
 WITH works AS (
-  SELECT repository, session_id, at, kind, title, NULL AS pr, 1.0 AS share,
-    CASE WHEN LAG(at) OVER told IS NULL THEN 0 ELSE at END AS since,
-    LEAD(at) OVER told AS until
-  FROM session_works
-  WINDOW told AS (PARTITION BY session_id ORDER BY at)
+  SELECT repository, session_id, at, kind, title, NULL AS pr FROM session_works
   UNION ALL
-  SELECT repository, session_id, at, NULL, title, pr,
-    1.0 / COUNT(*) OVER (PARTITION BY session_id), 0, NULL
-  FROM session_pulls
+  SELECT repository, session_id, at, NULL, title, pr FROM session_pulls
   WHERE session_id NOT IN (SELECT session_id FROM session_works)
 )
 SELECT w.repository, w.kind, w.title, w.pr,
-  (COALESCE(e.at, w.at) + 32400000) / 86400000 * 86400000 - 32400000 AS at,
-  SUM(e.cost_usd * w.share) AS cost
+  (COALESCE(r.at, w.at) + 32400000) / 86400000 * 86400000 - 32400000 AS at,
+  SUM(r.cost_usd) AS cost
 FROM works AS w
-LEFT JOIN otel_events AS e
-  ON e.session_id = w.session_id AND e.name = 'claude_code.api_request'
-  AND e.at >= w.since AND (w.until IS NULL OR e.at < w.until)
-WHERE COALESCE(e.at, w.at) >= ?4
+LEFT JOIN session_requests AS r
+  ON r.session_id = w.session_id
+  AND CASE WHEN w.kind IS NULL THEN r.pr = w.pr AND r.repository = w.repository ELSE r.work_at = w.at END
+WHERE COALESCE(r.at, w.at) >= ?4
   -- 終わったセッションの記録を、開くたびに全部は読まない
   AND (w.at >= ?4 OR EXISTS (
     SELECT 1 FROM otel_events AS x WHERE x.session_id = w.session_id AND x.at >= ?4))

@@ -27,6 +27,8 @@ const pull = (over: Record<string, unknown> = {}) => ({
   risk: null,
   effort: null,
   cost_usd: null,
+  tokens: null,
+  cached_tokens: null,
   missing_runs: 0,
   fix_runs: 0,
   reverted: false,
@@ -89,7 +91,15 @@ describe("PR ごとの費用と結果", () => {
       answer({
         pulls: [
           pull({ pr: 1 }),
-          pull({ pr: 2, reverted: true, cost_usd: 1.5, missing_runs: 1, issue: 9 }),
+          pull({
+            pr: 2,
+            reverted: true,
+            cost_usd: 1.5,
+            tokens: 12_300,
+            cached_tokens: 45_600_000,
+            missing_runs: 1,
+            issue: 9,
+          }),
           pull({ pr: 3, caused_fix: true }),
         ],
       }),
@@ -100,6 +110,8 @@ describe("PR ごとの費用と結果", () => {
     expect(rest).toEqual([]);
     expect(first?.textContent).toContain("#2自動戻された");
     expect(first?.textContent).toContain("$1.50 以上");
+    expect(first?.textContent).toContain("1.23万 トークン");
+    expect(first?.textContent).toContain("うちキャッシュ 4560万");
     expect(second?.textContent).toContain("#3自動直しを生んだ");
     expect(second?.textContent).toContain("費用の記録なし");
     expect(within(region).getByRole("link", { name: "#9" }).getAttribute("href")).toBe(

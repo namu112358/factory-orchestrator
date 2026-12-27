@@ -163,11 +163,14 @@ const merged = (pr: number, at: number, { issue, jobs = [], cost }: Merged = {})
 /** 費用の記録。自動の回は回に、人と進めたセッションは作った PR に結ぶ */
 const spent = (pr: number, cost: number, issue?: number): Row[] => [
   [
-    `INSERT INTO otel_events (repository, id, name, at, session_id, cost_usd, attributes,
-       attribute_keys, resource, resource_keys, received_at)
-     VALUES ('acme/app', ?1, 'claude_code.api_request', 1, ?1, ?2, '{}', '[]', '{}', '[]', 1)`,
+    `INSERT INTO otel_events (repository, id, name, at, session_id, cost_usd, input_tokens,
+       output_tokens, cache_read_tokens, cache_creation_tokens, attributes, attribute_keys, resource,
+       resource_keys, received_at)
+     VALUES ('acme/app', ?1, 'claude_code.api_request', 1, ?1, ?2, ?3 * 20, ?3 * 30, ?3 * 4500,
+       ?3 * 200, '{}', '[]', '{}', '[]', 1)`,
     `demo-${pr}`,
     cost,
+    Math.round(cost * 300),
   ],
   issue === undefined
     ? [

@@ -70,6 +70,10 @@ export const formatShortTime = (ms: number, now = Date.now()): string => {
   });
 };
 
+/** 1680万のように、大きい数を上から 3 桁にまるめる */
+export const formatCount = (count: number): string =>
+  count.toLocaleString("ja-JP", { notation: "compact", maximumSignificantDigits: 3 });
+
 export const formatTime = (ms: number): string =>
   new Date(ms).toLocaleString("ja-JP", { dateStyle: "medium", timeStyle: "short" });
 

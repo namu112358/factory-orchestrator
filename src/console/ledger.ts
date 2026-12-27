@@ -21,7 +21,7 @@ export async function readLedger(
 ): Promise<(LedgerPull & { repository: string })[]> {
   const { results } = await env.DB.prepare(
     `SELECT l.repository, l.pr, l.issue, unixepoch(l.merged_at_utc) * 1000 AS merged_at, l.driver,
-       l.job, l.risk, l.effort, l.cost_usd, l.missing_runs, l.fix_runs, l.reverted, l.caused_fix, l.settled
+       l.job, l.risk, l.effort, l.cost_usd, l.tokens, l.cached_tokens, l.missing_runs, l.fix_runs, l.reverted, l.caused_fix, l.settled
      FROM (${pullLedger}) AS l
      WHERE l.merged_at_utc >= datetime(?4 / 1000, 'unixepoch')
        AND lower(l.repository) IN (SELECT lower(r.repository) FROM repositories r WHERE ${MINE})

@@ -215,7 +215,10 @@ const resultSchema = v.object({
   effort: v.nullable(v.string()),
   /** 記録が無ければ null（0 ドルではない） */
   cost_usd: v.nullable(v.number()),
-  /** 1 以上なら、cost_usd は実際より安い */
+  tokens: v.nullable(v.number()),
+  /** tokens のうち、キャッシュの読み取り */
+  cached_tokens: v.nullable(v.number()),
+  /** 1 以上なら、cost_usd と tokens は実際より少ない */
   missing_runs: v.number(),
   fix_runs: v.number(),
   reverted: v.boolean(),

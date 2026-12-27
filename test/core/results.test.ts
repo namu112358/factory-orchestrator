@@ -12,6 +12,8 @@ const pull = (over: Partial<LedgerPull>): LedgerPull => ({
   risk: null,
   effort: null,
   cost_usd: null,
+  tokens: null,
+  cached_tokens: null,
   missing_runs: 0,
   fix_runs: 0,
   reverted: false,

@@ -9,6 +9,8 @@
 --   job          その PR を最初に積んだ回の仕事（other は NULL）
 --   risk・effort マージの時点の Issue のラベル（Issue をブランチの名前から引けない PR・ラベルの無い Issue は NULL）
 --   cost_usd     Claude Code が見積もった費用（米ドル）。請求の額とは限らない。記録が無ければ 0 でなく NULL
+--   tokens       やりとりしたトークンの全部（キャッシュの読み書きも）。cached_tokens: そのうち、単価の安いキャッシュの読み取り。
+--                どちらも、記録が無ければ NULL
 --   cost_from    費用の出どころ。runs: 自動の回・sessions: 人と進めたセッション・both: 両方・
 --                no-otel: 自動の回が積んだ PR だが、OTel の記録が無い・unlinked: 回にもセッションにも結べない（OTel の値を置いていない環境、
 --                POST /pull を通さずに作った PR、記録を始める前の PR）
@@ -22,7 +24,7 @@
 -- 前提:
 --   1. 自動の回の費用は、その Issue のすべての回（見立て・見直し・PR にならなかった回も）を足し、同じ Issue からマージした PR が n 個なら
 --      n 等分する。まだどの PR もマージしていない Issue の費用は、どの行にも出ない。
---   2. 人と進めたセッションの費用も、作った PR の数で等分してある（queries/session-costs.sql）。
+--   2. 人と進めたセッションの費用は、どの PR のために使ったかを時刻で分けてある（queries/session-costs.sql）。
 --   3. 版の PR（release-please）は除く。
 --   4. 戻された・直しを生んだの記録を始める（0043 を当てる）前にマージした PR は、指したものが残っていないことがある。その行の
 --      reverted・caused_fix の 0 は「何も起きなかった」とは読めない。
@@ -63,15 +65,28 @@ issue_costs AS (
     repository,
     issue,
     SUM(CASE WHEN api_requests > 0 THEN cost_usd END) AS cost_usd,
+    SUM(CASE WHEN api_requests > 0
+      THEN input_tokens + output_tokens + cache_read_tokens + cache_creation_tokens END) AS tokens,
+    SUM(CASE WHEN api_requests > 0 THEN cache_read_tokens END) AS cached_tokens,
     SUM(claimed_at IS NOT NULL AND api_requests = 0) AS missing_runs
   FROM run_costs
   GROUP BY repository, issue
 ),
 auto_costs AS (
   SELECT m.repository, m.pr, c.missing_runs,
-    c.cost_usd / COUNT(*) OVER (PARTITION BY m.repository, m.issue) AS cost_usd
+    c.cost_usd / COUNT(*) OVER same_issue AS cost_usd,
+    c.tokens / COUNT(*) OVER same_issue AS tokens,
+    c.cached_tokens / COUNT(*) OVER same_issue AS cached_tokens
   FROM merged AS m
   JOIN issue_costs AS c ON c.repository = m.repository AND c.issue = m.issue
+  WINDOW same_issue AS (PARTITION BY m.repository, m.issue)
+),
+session_costs AS (
+  SELECT repository, pr, cost_usd,
+    input_tokens + output_tokens + cache_read_tokens + cache_creation_tokens AS tokens,
+    cache_read_tokens AS cached_tokens
+  FROM session_pull_costs
+  WHERE pr IS NOT NULL
 ),
 after_merge AS (
   SELECT m.repository, m.pr,
@@ -93,9 +108,17 @@ SELECT
   l.risk AS risk,
   REPLACE(l.difficulty, 'effort:', '') AS effort,
   CASE
-    WHEN a.cost_usd IS NULL AND s.pr IS NULL THEN NULL
+    WHEN a.cost_usd IS NULL AND s.cost_usd IS NULL THEN NULL
     ELSE ROUND(COALESCE(a.cost_usd, 0) + COALESCE(s.cost_usd, 0), 6)
   END AS cost_usd,
+  CASE
+    WHEN a.tokens IS NULL AND s.pr IS NULL THEN NULL
+    ELSE COALESCE(a.tokens, 0) + COALESCE(s.tokens, 0)
+  END AS tokens,
+  CASE
+    WHEN a.tokens IS NULL AND s.pr IS NULL THEN NULL
+    ELSE COALESCE(a.cached_tokens, 0) + COALESCE(s.cached_tokens, 0)
+  END AS cached_tokens,
   CASE
     WHEN a.cost_usd IS NOT NULL AND s.pr IS NOT NULL THEN 'both'
     WHEN a.cost_usd IS NOT NULL THEN 'runs'
@@ -113,6 +136,6 @@ JOIN span
 LEFT JOIN drivers AS d ON d.repository = m.repository AND d.pr = m.pr AND d.n = 1
 LEFT JOIN labels AS l ON l.repository = m.repository AND l.pr = m.pr AND l.n = 1
 LEFT JOIN auto_costs AS a ON a.repository = m.repository AND a.pr = m.pr
-LEFT JOIN session_pull_costs AS s ON s.repository = m.repository AND s.pr = m.pr
+LEFT JOIN session_costs AS s ON s.repository = m.repository AND s.pr = m.pr
 LEFT JOIN after_merge AS o ON o.repository = m.repository AND o.pr = m.pr
 ORDER BY m.merged_at DESC, m.repository, m.pr

@@ -195,11 +195,11 @@ describe("マージした PR の問い合わせ", () => {
       env.DB.prepare(
         "INSERT INTO sessions (repository, session_id, issue, run) VALUES (?, ?, ?, ?)",
       ).bind(REPO, id, issue, n);
-    const spent = (id: string, cost: number) =>
+    const spent = (id: string, cost: number | null) =>
       env.DB.prepare(
-        `INSERT INTO otel_events (repository, id, name, at, session_id, cost_usd, attributes, attribute_keys,
-           resource, resource_keys, received_at)
-         VALUES (?, ?, 'claude_code.api_request', 1, ?, ?, '{}', '[]', '{}', '[]', 1)`,
+        `INSERT INTO otel_events (repository, id, name, at, session_id, cost_usd, input_tokens,
+           cache_read_tokens, attributes, attribute_keys, resource, resource_keys, received_at)
+         VALUES (?, ?, 'claude_code.api_request', 1, ?, ?, 10, 90, '{}', '[]', '{}', '[]', 1)`,
       ).bind(REPO, `e-${id}`, id, cost);
     const opened = (id: string, pr: number) =>
       env.DB.prepare(
@@ -235,6 +235,10 @@ describe("マージした PR の問い合わせ", () => {
       run(5, 1, "implement"),
       revision(5, 5, 1, 1),
       merged(6, null, old - 4),
+      // 人と進めた PR で、トークンの記録だけがあり、費用が無い
+      merged(9, null, old - 5),
+      spent("m3", null),
+      opened("m3", 9),
       // 出さない: 版の PR・マージしていない PR
       merged(7, null, old, "release-please--branches--main"),
       env.DB.prepare("INSERT INTO pull_requests (repository, pr) VALUES (?, 8)").bind(REPO),
@@ -251,12 +255,14 @@ describe("マージした PR の問い合わせ", () => {
     const quiet = { reverted: 0, caused_fix: 0, settled: 1 };
     const other = { ...row, ...quiet, driver: "other", job: null };
     expect(results).toMatchObject([
-      { pr: 4, ...other, cost_usd: 5, cost_from: "sessions", settled: 0 },
+      { pr: 4, ...other, cost_usd: 5, tokens: 100, cost_from: "sessions", settled: 0 },
       {
         pr: 1,
         ...row,
         ...quiet,
         cost_usd: 7,
+        tokens: 300,
+        cached_tokens: 270,
         cost_from: "runs",
         risk: "minor",
         effort: "low",
@@ -265,9 +271,18 @@ describe("マージした PR の問い合わせ", () => {
         reverted: 1,
       },
       { pr: 2, ...row, ...quiet, cost_usd: 3, cost_from: "runs" },
-      { pr: 3, ...row, ...quiet, cost_usd: 13, cost_from: "both" },
-      { pr: 5, ...row, ...quiet, cost_usd: null, cost_from: "no-otel", missing_runs: 1 },
-      { pr: 6, ...other, cost_usd: null, cost_from: "unlinked" },
+      { pr: 3, ...row, ...quiet, cost_usd: 13, tokens: 150, cost_from: "both" },
+      {
+        pr: 5,
+        ...row,
+        ...quiet,
+        cost_usd: null,
+        tokens: null,
+        cost_from: "no-otel",
+        missing_runs: 1,
+      },
+      { pr: 6, ...other, cost_usd: null, tokens: null, cost_from: "unlinked" },
+      { pr: 9, ...other, cost_usd: null, tokens: 100, cost_from: "sessions" },
     ]);
   });
 });

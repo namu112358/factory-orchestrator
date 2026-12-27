@@ -18,14 +18,14 @@ export async function handleSessionWork(
   try {
     // 同じ作業を続けて伝えても、行を分けない
     await env.DB.prepare(
-      `INSERT INTO session_works (repository, session_id, at, kind, title)
-       SELECT ?1, ?2, ?3, ?4, ?5
-       WHERE (?1, ?4, ?5) IS NOT (SELECT repository, kind, title FROM session_works
+      `INSERT INTO session_works (repository, session_id, at, kind, title, pr)
+       SELECT ?1, ?2, ?3, ?4, ?5, ?6
+       WHERE (?1, ?4, ?5, ?6) IS NOT (SELECT repository, kind, title, pr FROM session_works
          WHERE session_id = ?2 ORDER BY at DESC LIMIT 1)
        ON CONFLICT DO UPDATE SET repository = excluded.repository, kind = excluded.kind,
-         title = excluded.title`,
+         title = excluded.title, pr = excluded.pr`,
     )
-      .bind(repositoryOf(env), work.session_id, now(), work.kind, work.title)
+      .bind(repositoryOf(env), work.session_id, now(), work.kind, work.title, work.pr ?? null)
       .run();
   } catch (error) {
     console.error("セッションの作業を D1 に書けませんでした", error);

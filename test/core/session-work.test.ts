@@ -16,7 +16,10 @@ describe("セッションの作業（POST /work）", () => {
       { title: "1 行め\n2 行め" },
       { session_id: "" },
       { transcript: "会話" },
+      { pr: 0 },
+      { pr: "7" },
     ];
+    assert.deepEqual(parseSessionWork({ ...work, pr: 7 }), { ...work, pr: 7 });
     for (const over of bad) assert.equal(parseSessionWork({ ...work, ...over }), null);
   });
 

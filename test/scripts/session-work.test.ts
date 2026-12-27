@@ -33,6 +33,12 @@ describe("今の作業を伝える（scripts/session-work.ts）", () => {
     ]);
   });
 
+  it("前に作った PR の番号を足す", async () => {
+    const p = ports();
+    await tellWork(["--kind", "fix", "--title", "直す", "--pr", "7"], env, p);
+    assert.deepEqual(p.asked[0]?.body, { kind: "fix", title: "直す", pr: 7, session_id: "s-1" });
+  });
+
   it("断られた答えを返す", async () => {
     const sent = await tellWork(["--kind", "fix", "--title", "直す"], env, ports(401));
     assert.deepEqual(sent, { ok: false, answer: "HTTP 401: answer" });
@@ -40,7 +46,13 @@ describe("今の作業を伝える（scripts/session-work.ts）", () => {
 
   it("種類が無い・違うときは一覧を、送り先が無いときは理由を出し、送らない", async () => {
     const p = ports();
-    for (const args of [[], ["--kind", "other", "--title", "題"], ["--kind", "fix"]]) {
+    const bad = [
+      [],
+      ["--kind", "other", "--title", "題"],
+      ["--kind", "fix"],
+      ["--kind", "fix", "--title", "題", "--pr", "#7"],
+    ];
+    for (const args of bad) {
       await assert.rejects(tellWork(args, env, p), /survey（調査/u);
     }
     await assert.rejects(tellWork(["--kind", "fix", "--title", "題"], {}, p), /作業を伝えません/u);

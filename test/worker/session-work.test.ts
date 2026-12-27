@@ -38,6 +38,15 @@ it("作業を替えるたびに 1 行足し、同じ作業を続けて伝えて�
   ]);
 });
 
+it("前に作った PR を名指しすると、同じ題でも別の作業として残す", async () => {
+  await tell(work);
+  await tell({ ...work, pr: 7 });
+  expect(await rows("SELECT at, pr FROM session_works ORDER BY at")).toEqual([
+    { at: 1, pr: null },
+    { at: 2, pr: 7 },
+  ]);
+});
+
 it("鍵が違う・置いていない・形が合わないときは断り、残さない", async () => {
   expect((await tell(work, {}, "bad")).status).toBe(401);
   expect((await tell(work, { SESSION_PULL_KEY: "" })).status).toBe(401);

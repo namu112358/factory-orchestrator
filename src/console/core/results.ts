@@ -8,6 +8,8 @@ export type LedgerPull = {
   risk: string | null;
   effort: string | null;
   cost_usd: number | null;
+  tokens: number | null;
+  cached_tokens: number | null;
   missing_runs: number;
   fix_runs: number;
   reverted: boolean;

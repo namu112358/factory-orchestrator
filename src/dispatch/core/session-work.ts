@@ -16,6 +16,7 @@ const SessionWorkSchema = v.strictObject({
     v.maxLength(MAX_TITLE),
     v.regex(/^\P{Cc}+$/u),
   ),
+  pr: v.optional(v.pipe(v.number(), v.safeInteger(), v.minValue(1))),
 });
 
 type SessionWork = v.InferOutput<typeof SessionWorkSchema>;

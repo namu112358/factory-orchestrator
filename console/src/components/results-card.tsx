@@ -5,7 +5,7 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
 
 import type { PullResult, RepositoryResults, ResultSummary } from "../lib/api.ts";
-import { formatCost, formatTime, JOB_WORDS } from "../lib/words.ts";
+import { formatCost, formatCount, formatTime, JOB_WORDS } from "../lib/words.ts";
 
 const MEASURES: readonly { label: string; of: (summary: ResultSummary) => ReactNode }[] = [
   { label: "マージした PR", of: (s) => <Merged summary={s} /> },
@@ -151,11 +151,20 @@ function Cost({ pull }: Readonly<{ pull: PullResult }>) {
   if (pull.cost_usd === null) {
     return <p className="shrink-0 text-xs text-muted-foreground">費用の記録なし</p>;
   }
+  const { tokens, cached_tokens: cached } = pull;
   return (
-    <p className="shrink-0 tabular-nums">
-      {formatCost(pull.cost_usd)}
-      {pull.missing_runs > 0 && " 以上"}
-    </p>
+    <div className="shrink-0 text-right tabular-nums">
+      <p>
+        {formatCost(pull.cost_usd)}
+        {pull.missing_runs > 0 && " 以上"}
+      </p>
+      {tokens !== null && cached !== null && (
+        <p className="text-xs text-muted-foreground">
+          {formatCount(tokens)} トークン
+          <span className="block">うちキャッシュ {formatCount(cached)}</span>
+        </p>
+      )}
+    </div>
   );
 }
 
