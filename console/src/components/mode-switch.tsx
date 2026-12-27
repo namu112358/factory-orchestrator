@@ -5,6 +5,7 @@ import {
   useMutationState,
   useQueryClient,
 } from "@tanstack/react-query";
+import { Fragment } from "react";
 
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { ErrorNote } from "@/components/error-note";
@@ -23,7 +24,7 @@ import {
   statusQuery,
 } from "../lib/api.ts";
 import { MODE_LOOK } from "../lib/mode.ts";
-import { MODE_WORDS } from "../lib/words.ts";
+import { MODE_NOTES, MODE_WORDS } from "../lib/words.ts";
 
 const CHOICES: readonly Mode[] = ["shadow", "live", "paused"];
 
@@ -54,7 +55,7 @@ function useLastSave(account: string, { repository, mode }: Repository) {
 export const useUnsaved = (account: string, repository: Repository): boolean =>
   useLastSave(account, repository).error !== null;
 
-/** 待たない。読み直しが遅い間も、次の切り替え（止める）を押せるようにする */
+/** 待たない。読み直しが遅い間も、次の切り替え（stop）を押せるようにする */
 function reread(queryClient: QueryClient, account: string, error: Error | null): void {
   void queryClient.invalidateQueries({ queryKey: modesQuery(account).queryKey });
   // ほかの画面も動かし方を出す。読み直すだけでは、読み終わるまで切り替える前の姿が残るので、控えごと捨てる
@@ -102,7 +103,7 @@ export function ModeSwitch({
         <RepositoryHeading name={repository.repository} mode={undefined} />
         <ToggleGroup
           aria-label={`${repository.repository} の動かし方`}
-          className="grid w-full grid-cols-[auto_1fr_1fr] rounded-lg bg-muted p-1"
+          className="grid w-full grid-cols-3 rounded-lg bg-muted p-1"
           disabled={save.isPending}
           value={[repository.mode]}
           onValueChange={([mode]) => {
@@ -124,17 +125,21 @@ export function ModeSwitch({
           })}
         </ToggleGroup>
       </div>
-      <p className="text-xs text-muted-foreground">
-        shadow モードは、することを記録するだけで、新しい AI の起動も GitHub
-        への書き込みもしません。もう動いている AI は、そのまま続きます。
-      </p>
+      <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs text-muted-foreground">
+        {CHOICES.map((mode) => (
+          <Fragment key={mode}>
+            <dt className="font-medium text-foreground">{MODE_WORDS[mode]}</dt>
+            <dd>{MODE_NOTES[mode]}</dd>
+          </Fragment>
+        ))}
+      </dl>
       {warnings.length === 0 && <ErrorNote error={save.error} />}
       {warnings.length > 0 && (
         <ConfirmDialog
-          title={`${repository.repository} を動かしますか？`}
+          title={`${repository.repository} を running にしますか？`}
           description="GitHub に書き込み、AI を起動するようになります。先に、次の点を確かめてください。"
           warnings={warnings}
-          action="このまま動かす"
+          action="running にする"
           pending={save.isPending}
           onConfirm={() => save.mutate({ mode: "live", confirmed: true })}
           onClose={() => save.forget()}

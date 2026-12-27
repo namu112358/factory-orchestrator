@@ -40,11 +40,11 @@ const NOT_STARTED: ReadonlySet<string | null> = new Set([
 
 const PAUSED_WHY: Why = {
   reason: "リポジトリを止めている",
-  todo: "続けるなら「リポジトリ」の画面で「動かす」にする",
+  todo: "続けるなら「リポジトリ」の画面で「running」にする",
 };
 const SHADOW_WHY: Why = {
-  reason: "リポジトリが「shadow モード」なので、起動も GitHub への書き込みもしない",
-  todo: "自動で進めるなら「リポジトリ」の画面で「動かす」にする",
+  reason: "リポジトリが「shadow」なので、起動も GitHub への書き込みもしない",
+  todo: "自動で進めるなら「リポジトリ」の画面で「running」にする",
 };
 
 const numbers = (issues: readonly number[]): string => issues.map((n) => `#${n}`).join("・");
