@@ -6,6 +6,7 @@ import {
   approvalReason,
   classificationOf,
   KINDS,
+  mergeModeOf,
   saysWeaker,
 } from "../../src/flow/core/change-class.ts";
 
@@ -47,9 +48,61 @@ describe("approvalReason", () => {
   const small = "区分: 小さい — 文言だけ";
   const weaker = "区分: 守りを弱める — 検査を外す";
 
-  it("「守りを弱める」のほかの区分なら、承認を待たせない", () => {
-    for (const kind of KINDS.slice(1)) {
-      assert.equal(approvalReason(`区分: ${kind} — 理由`, ["区分:", small]), undefined, kind);
+  it("止め方ごとに待たせる区分。慎重型は、振る舞いが変わらないもののほか全部", () => {
+    const waiting = (mode: "hitl" | "hotl") =>
+      KINDS.filter((kind) => approvalReason(`区分: ${kind} — 理由`, [], mode) !== undefined);
+    assert.deepEqual(waiting("hotl"), ["守りを弱める", "リスクが高い"]);
+    assert.deepEqual(waiting("hitl"), ["守りを弱める", "リスクが高い", "大きい", "小さい"]);
+  });
+
+  it("止め方を決めていないか、読めなければ慎重型にする", () => {
+    assert.deepEqual(["hotl", "hitl", "hootl", "", undefined].map(mergeModeOf), [
+      "hotl",
+      "hitl",
+      "hitl",
+      "hitl",
+      "hitl",
+    ]);
+  });
+
+  it("前の版で待つ区分だったら、軽く書き換えても待たせる（前の名前でも）", () => {
+    const none = "区分: 変わらない — 整理";
+    for (const past of ["区分: リスクが高い — a", "-区分: 見えないがリスクが高い — a"]) {
+      assert.ok(approvalReason(none, [past], "hotl"), past);
+    }
+    assert.ok(approvalReason(none, ["+区分: 小さい — a"], "hitl"));
+    assert.equal(approvalReason(none, ["+区分: 小さい — a", none], "hotl"), undefined);
+    // 説明の文は、区分の行と読まない
+    assert.equal(
+      approvalReason(`${none}\n区分の名前は「リスクが高い」など`, [], "hotl"),
+      undefined,
+    );
+    assert.equal(classificationOf("区分: 見えないがリスクが高い — a")?.kind, "リスクが高い");
+  });
+
+  it("待つ区分の名前の前後に、コメントやほかの言葉があっても待たせる", () => {
+    for (const line of [
+      "区分: <!-- どれか 1 つ --> リスクが高い — 列を消す",
+      "区分<!-- x -->: リスクが高い — 列を消す",
+      "区分: リスク<!-- x -->が高い — 列を消す",
+    ]) {
+      assert.equal(classificationOf(line)?.kind, "リスクが高い", line);
+      assert.ok(approvalReason(line, [], "hotl"), line);
+      assert.ok(approvalReason(small, [line], "hotl"), line);
+    }
+    for (const past of ["区分: リスクが高い変更", "区分: 大きい・リスクが高い — a"])
+      assert.ok(approvalReason(small, [past], "hotl"), past);
+    // 理由の中の言葉は読まない
+    assert.equal(approvalReason("区分: 小さい — リスクが高い所は触らない", [], "hotl"), undefined);
+  });
+
+  it("自律型では、「大きい」より軽い区分なら待たせない", () => {
+    for (const kind of KINDS.slice(2)) {
+      assert.equal(
+        approvalReason(`区分: ${kind} — 理由`, ["区分:", small], "hotl"),
+        undefined,
+        kind,
+      );
     }
   });
 
@@ -61,23 +114,23 @@ describe("approvalReason", () => {
       `${small}\n区分: 守りを弱くする`,
       weaker,
     ];
-    for (const body of bodies) assert.ok(approvalReason(body, []), body);
+    for (const body of bodies) assert.ok(approvalReason(body, [], "hotl"), body);
   });
 
   it("前の版で「守りを弱める」だったら、軽く書き換えても待たせる（版が差分の形でも）", () => {
-    assert.ok(approvalReason(small, [small, weaker]));
-    assert.ok(approvalReason(small, [`@@ -1 +1 @@\n-${weaker}\n+${small}`]));
+    assert.ok(approvalReason(small, [small, weaker], "hotl"));
+    assert.ok(approvalReason(small, [`@@ -1 +1 @@\n-${weaker}\n+${small}`], "hotl"));
   });
 
   it("読めない版があれば待たせる", () => {
-    assert.ok(approvalReason(small, [null, small]));
+    assert.ok(approvalReason(small, [null, small], "hotl"));
   });
 
   it("書いた AI が自分で決めた区分なら待たせる。前置きは classify.md と同じ", () => {
     const prefix = /「(書いた AI が決めた。)」/u.exec(read("docs/jobs/classify.md"))?.[1];
     assert.ok(prefix);
-    assert.ok(approvalReason(`区分: 小さい — ${prefix}文言だけ`, []));
-    assert.ok(approvalReason(`${small}\n区分: 小さい — 書いたAIが決めた`, []));
+    assert.ok(approvalReason(`区分: 小さい — ${prefix}文言だけ`, [], "hotl"));
+    assert.ok(approvalReason(`${small}\n区分: 小さい — 書いたAIが決めた`, [], "hotl"));
   });
 
   it("囲み・コメント・引用・太字などの「守りを弱める」も数える", () => {
@@ -91,7 +144,10 @@ describe("approvalReason", () => {
     ];
     for (const line of hidden) {
       assert.equal(saysWeaker(line), true, line);
-      assert.ok(approvalReason(`${small}\n\n${line}`, []), line);
+      assert.ok(approvalReason(`${small}\n\n${line}`, [], "hotl"), line);
+      const risky = line.replace("守りを弱める", "リスクが高い");
+      assert.ok(approvalReason(`${small}\n\n${risky}`, [], "hotl"), risky);
+      assert.ok(approvalReason(small, [risky], "hotl"), risky);
     }
   });
 });
