@@ -17,6 +17,7 @@ afterEach(async () => {
 
 const merged = (number: number) => ({
   number,
+  title: "feat: 題",
   merged_at: "2026-12-19T00:00:00Z",
   updated_at: "2026-12-19T00:00:00Z",
   head: { ref: "claude/x" },
@@ -47,7 +48,7 @@ function github(pulls: readonly number[], broken?: number) {
           ],
         };
       }
-      return { title: "feat: 題", merged_by: { login: "mergify[bot]", type: "Bot" } };
+      return { merged_by: { login: "mergify[bot]", type: "Bot" } };
     };
     return Promise.resolve(
       path === `/pulls/${broken}` ? Response.json({}, { status: 500 }) : Response.json(answer()),
@@ -81,10 +82,12 @@ it("だれが通したか・着手・突き返しを残し、2 度は読まな�
   expect(asked).toEqual(["/pulls"]);
 });
 
-it("題を残す前に記録した PR は、もう一度読んで題だけを埋める", async () => {
+it("題を残す前に記録した PR は、一覧から題だけを埋める", async () => {
   await keepPullFacts(given, NOW, github([1]).fetcher);
   await env.DB.exec("UPDATE pull_facts SET title = NULL, by_person = 1");
-  await keepPullFacts(given, NOW, github([1]).fetcher);
+  const { asked, fetcher } = github([1]);
+  await keepPullFacts(given, NOW, fetcher);
+  expect(asked).toEqual(["/pulls"]);
   expect(await saved()).toMatchObject([{ title: "feat: 題", by_person: 1 }]);
 });
 

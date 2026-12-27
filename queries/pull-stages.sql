@@ -44,7 +44,7 @@ p AS MATERIALIZED (
     AND COALESCE(r.head_ref, '') NOT LIKE 'dependabot/%'
 ),
 run_ AS MATERIALIZED (
-  SELECT p.repo, p.pr, r.run, r.job, r.requested_at, r.claimed_at, COALESCE(r.ended_at, p.end_at) AS ended_at
+  SELECT p.repo, p.pr, r.run, r.job, r.requested_at
   FROM p JOIN runs AS r ON r.repository = p.repo AND r.issue = p.issue AND r.requested_at < p.end_at
   WHERE p.auto
 ),
@@ -127,7 +127,7 @@ span AS MATERIALIZED (
 iv AS (
   SELECT repo, pr, CASE name WHEN 'claude_code.subagent_completed' THEN 'sub' WHEN 'claude_code.tool_result' THEN 'tool' ELSE 'main' END AS k,
     z - d AS a, z FROM ev WHERE NOT sub
-  UNION ALL SELECT repo, pr, 'plan', COALESCE(claimed_at, requested_at), ended_at FROM run_ WHERE job = 'refine'
+  UNION ALL SELECT repo, pr, 'plan', MIN(z - d), MAX(z) FROM ev WHERE job = 'refine' GROUP BY repo, pr, session_id
   UNION ALL SELECT repo, pr, 'ci', a, z FROM ci WHERE name <> 'pullfrog-approval'
   UNION ALL SELECT repo, pr, 'queue', a, z FROM queue
 ),
@@ -164,7 +164,7 @@ seg AS MATERIALIZED (
         SELECT 1 FROM push WHERE push.repo = l.repo AND push.pr = l.pr AND push.t BETWEEN l.z AND l.z + 8000
       ) THEN 'hook'
       WHEN l.ci > 0 THEN 'ci'
-      WHEN s.traced AND l.z - l.t < 3000 THEN CASE WHEN l.t < s.pushed THEN 'build' ELSE 'fix' END
+      WHEN s.traced AND l.z - l.t < 3000 THEN CASE WHEN l.plan > 0 THEN 'plan' WHEN l.t < s.pushed THEN 'build' ELSE 'fix' END
       ELSE 'wait'
     END AS stage,
     CASE WHEN l.main > 0 THEN 'ai' WHEN l.sub > 0 THEN 'ai' WHEN l.tool > 0 THEN 'machine' ELSE '' END AS who

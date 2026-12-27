@@ -19,7 +19,7 @@ const commitShape = record({
 });
 const runsShape = record({ check_runs: rows(checkRunShape) });
 
-type MergedPull = { pr: number; mergedAt: number };
+export type MergedPull = { pr: number; mergedAt: number; title: string | null };
 
 const isRelease = (ref: string | null): boolean => ref?.startsWith("release-please--") === true;
 
@@ -27,9 +27,9 @@ const isRelease = (ref: string | null): boolean => ref?.startsWith("release-plea
 export function mergedPulls(json: unknown, since: number): { pulls: MergedPull[]; done: boolean } {
   const page = (read(rows(pullShape), json) ?? []).filter(present);
   return {
-    pulls: page.flatMap(({ number, merged_at, head }) => {
+    pulls: page.flatMap(({ number, merged_at, head, title }) => {
       if (number === null || merged_at === null || merged_at < since) return [];
-      return isRelease(head.ref) ? [] : [{ pr: number, mergedAt: merged_at }];
+      return isRelease(head.ref) ? [] : [{ pr: number, mergedAt: merged_at, title }];
     }),
     // 更新の新しい順。マージの後にしか更新は進まないので、since より前の更新から先に、since の後のマージは無い
     done: page.some(({ updated_at }) => (updated_at ?? since) < since),

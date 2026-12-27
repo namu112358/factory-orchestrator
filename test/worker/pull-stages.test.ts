@@ -222,6 +222,44 @@ describe("queries/pull-stages.sql", () => {
     ]);
   });
 
+  it("整える回は、受け取る前・終えた後の応答と、間の短い空きも plan に数える", async () => {
+    const planned = (n: number, job: string, [requested, claimed, ended]: number[]) =>
+      insert("runs", {
+        repository: REPOSITORY,
+        issue: 1006,
+        run: n,
+        job,
+        requested_at: at(requested ?? 0),
+        claimed_at: at(claimed ?? 0),
+        ended_at: at(ended ?? 0),
+      });
+    const claim = (n: number, session: string) =>
+      insert("routine_claims", {
+        id: nextId(),
+        repository: REPOSITORY,
+        issue: 1006,
+        run: n,
+        claimed: 1,
+        session_id: session,
+        received_at: at(0),
+      });
+    await env.DB.batch([
+      pull(6, "claude/issue-1006", 10, 12),
+      planned(1, "refine", [0, 1, 3]),
+      planned(2, "implement", [5, 6, 10]),
+      claim(1, "refine"),
+      claim(2, "implement"),
+      event("refine", [0, 2], { usd: 1 }),
+      // 2 秒の空き
+      event("refine", [2 + 2 / 60, 4], { usd: 1 }),
+      event("implement", [5, 10], { usd: 4 }),
+      push(6, 1, 10),
+    ]);
+    expect(await run(pullStages)).toMatchObject([
+      { pr: 6, total_s: 720, plan_s: 240, build_s: 300, wait_s: 180, plan_usd: 2, build_usd: 4 },
+    ]);
+  });
+
   it("費用の記録が無い PR は、GitHub から分かる時間だけを出す", async () => {
     await env.DB.batch([pull(5, "feat/e", 0, 10), push(5, 1, 0), check(5, 1, [0, 4], "success")]);
     expect(await run(pullStages)).toMatchObject([
