@@ -154,7 +154,7 @@ jobs:
           {
             echo "## 落ちた検査"
             names failure | sed 's/^/- /'
-            # id の無い段（checkout・setup-node など）
+            # id の無い段（setup-node など）
             [ -n "$(names failure)" ] || echo "- 検査の前の用意"
             if [ -n "$(names skipped)" ]; then
               echo "## 流せなかった検査"
