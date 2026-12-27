@@ -525,6 +525,13 @@ export const REFINE_LIMIT_VARS = {
   scope: "WIP_LIMIT_REFINE_SCOPE_PER_OWNER",
 } as const satisfies Record<RefineLane, string>;
 
+/** 本体の Worker が、環境に置いた値を管理画面に伝える名前（src/dispatch/stored-ports.ts） */
+export const LIMIT_VARS = [
+  "WIP_LIMIT_PER_OWNER",
+  ...Object.values(REFINE_LIMIT_VARS),
+  "WIP_LIMIT_TOTAL",
+] as const;
+
 /** どれも秘密でない。空・無しなら既定 */
 export type LimitVars = {
   WIP_LIMIT_PER_OWNER?: string | undefined;

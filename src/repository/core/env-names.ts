@@ -285,18 +285,26 @@ export const ENV_NAMES: readonly EnvName[] = [
   // 起動の口・枠・起動の回数・休みの設定（src/dispatch/ports.ts。docs/design/routines.md）
   { name: "FIRE_PORTS_PER_OWNER", kind: "var", need: "optional", use: "人ごとの口の数" },
   { name: "FIRE_PORT_ORDER", kind: "var", need: "optional", use: "口の選び方" },
-  { name: "WIP_LIMIT_PER_OWNER", kind: "var", need: "optional", use: "人ごとの作業中の上限" },
+  {
+    name: "WIP_LIMIT_PER_OWNER",
+    kind: "var",
+    need: "optional",
+    use: "人ごとの作業中の上限",
+    perRepository: true,
+  },
   {
     name: "WIP_LIMIT_REFINE_PRIORITY_PER_OWNER",
     kind: "var",
     need: "optional",
     use: "人ごとのリファインメントの上限（自動の範囲の外と、見立ての無いもの）",
+    perRepository: true,
   },
   {
     name: "WIP_LIMIT_REFINE_SCOPE_PER_OWNER",
     kind: "var",
     need: "optional",
     use: "人ごとのリファインメントの上限（自動の範囲）",
+    perRepository: true,
   },
   { name: "WIP_LIMIT_TOTAL", kind: "var", need: "optional", use: "全体の作業中の上限" },
   { name: "FIRE_LIMIT", kind: "var", need: "optional", use: "口ごとの起動の回数の上限" },

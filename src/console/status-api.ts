@@ -1,4 +1,5 @@
 import { parseRetry, parseReviewed, parseSnapshot } from "../flow/core/issue-snapshot.ts";
+import { slotOf } from "./core/limits.ts";
 import { gateRetryOf, type Review, standingOf, withReviews } from "./core/standing.ts";
 import type { ApiAnswer, PortsEnv } from "./ports-api.ts";
 import type { Session } from "./session.ts";
@@ -62,7 +63,10 @@ async function statusOf(env: PortsEnv, { snapshot: text, recorded, ...row }: Row
     if (issue === null) return [];
     const { title, since } = issue;
     const retry_at = gateRetryOf(issue, setting)?.nextAt ?? null;
-    return [{ issue: issue.issue, title, since, retry_at, ...standingOf(issue, setting) }];
+    const slot = slotOf(issue, setting);
+    const owner = issue.people[0] ?? null;
+    const at = { issue: issue.issue, title, since, retry_at, slot, owner };
+    return [{ ...at, ...standingOf(issue, setting) }];
   });
   return { ...row, issues };
 }
