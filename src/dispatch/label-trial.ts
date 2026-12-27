@@ -93,6 +93,8 @@ async function compare(
   const chosen = await inTurn(
     issues.flatMap((issue) => models.map((model) => () => choose(timed, model, issue))),
   );
+  // 全部の行が空のまま並ぶと、キーを直すのか、待つのかが分からない
+  if (chosen.every((labels) => labels === null)) return { result: "no-answers" };
   const answers = issues.map((issue, index) => ({
     issue: issue.number,
     title: issue.title,

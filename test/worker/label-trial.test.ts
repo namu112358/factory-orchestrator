@@ -196,6 +196,15 @@ describe("過去の Issue で試す", () => {
     expect(asked).toEqual([]);
   });
 
+  it("見立てを 1 件も取れなければ、成功にせず、理由を返す", async () => {
+    issues = [issue(9, LABELED)];
+    const { status, body } = await attempt("code-admin", { models: [SONNET, OPUS] });
+    expect(status).toBe(502);
+    expect(body["error"]).toMatch(/1 件も取れませんでした/u);
+    expect(asked).toHaveLength(2);
+    expect(await rows()).toMatchObject([{ result: "no-answers", answers: null }]);
+  });
+
   it("本体の Worker に届かなければ、やり直すように返す", async () => {
     const down = () => Promise.reject(new Error("届かない"));
     expect(await attempt("code-admin", {}, down)).toMatchObject({ status: 502 });

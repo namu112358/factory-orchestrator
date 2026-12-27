@@ -12,6 +12,7 @@ export type TrialResult =
   | "paused"
   | "no-key"
   | "no-issues"
+  | "no-answers"
   | "unreachable";
 
 /** コンマでつないだラベル。取れなければ null */

@@ -31,6 +31,8 @@ const PROBLEMS: Readonly<Partial<Record<TrialResult, string>>> = {
   paused: "このリポジトリは止めているので、試せません",
   "no-key": "使える Claude API のキーがありません",
   "no-issues": "危険度・手間・優先度のそろった Issue が、最近の 100 件にありません",
+  "no-answers":
+    "Claude API から見立てを 1 件も取れませんでした。「Claude API のキー」の状態を確かめ、問題が無ければ時間をおいてやり直してください",
   unreachable:
     "GitHub から Issue を読めなかったか、途中で失敗しました。時間をおいてやり直してください",
 };
