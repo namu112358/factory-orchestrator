@@ -1,16 +1,32 @@
 import type { SqlExec } from "../d1/sql-meter.ts";
 import {
   EMPTY_OWNER,
+  type Handoff,
+  handoffOf,
   noteOwner,
   ownerOf as runOwnerOf,
   type OwnerRecord,
   type People,
 } from "../flow/core/person.ts";
+import type { Action } from "../flow/core/types.ts";
+
+type AssignRecord = {
+  kind: "action";
+  id: string;
+  action: Extract<Action, { type: "assign" }>;
+  reason: string;
+  deliveryId: null;
+  at: number;
+  processedAt: number;
+  shadow: false;
+};
 
 /** オーケストレーターが渡すもの */
 export type OwnerStoreHost = {
   /** オーケストレーターの数える包み */
   sql: SqlExec;
+  enqueue(record: AssignRecord): void;
+  shadow(): boolean;
 };
 
 export function initOwnerTables(sql: SqlExec): void {
@@ -65,10 +81,18 @@ export class OwnerStore {
     };
   }
 
-  /** Issue の出来事の人を、回の持ち主の材料に足す（src/flow/core/person.ts の noteOwner） */
-  notePeople(issue: number, people: People, at: number): void {
+  /**
+   * Issue の出来事の人を、回の持ち主の材料に足す（src/flow/core/person.ts の noteOwner）。担当者でない人が着手の札を付けていれば、
+   * 担当者を替える頼みを積む（影のときは積まない）。at は GitHub で起きた時刻
+   */
+  notePeople(
+    issue: number,
+    people: People,
+    { at, now, ownMarkAt }: { at: number; now: number; ownMarkAt: number | null },
+  ): void {
     const known = this.loadOwner(issue);
-    const next = noteOwner(known ?? EMPTY_OWNER, people, at);
+    const record = known ?? EMPTY_OWNER;
+    const next = noteOwner(record, people, at);
     this.sql.exec(
       `INSERT INTO issue_owners (issue, marked_by, marked_at, assignee, author, seen_at, run_owner)
        VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -83,6 +107,25 @@ export class OwnerStore {
       next.seenAt,
       known?.runOwner ?? null,
     );
+    const handoff = handoffOf(record, people, at, ownMarkAt);
+    if (handoff !== null && !this.host.shadow()) this.enqueueHandoff(issue, handoff, now);
+  }
+
+  private enqueueHandoff(issue: number, handoff: Handoff, now: number): void {
+    this.host.enqueue({
+      kind: "action",
+      id: crypto.randomUUID(),
+      action: { type: "assign", issue, ...handoff },
+      reason: "marked",
+      deliveryId: null,
+      at: now,
+      processedAt: now,
+      shadow: false,
+    });
+  }
+
+  lastMarker(issue: number): string | null {
+    return this.loadOwner(issue)?.markedBy ?? null;
   }
 
   /** 今の持ち主（札を付けた人 → 担当者 → 作った人。分からなければ null） */
