@@ -391,6 +391,20 @@ describe("どのアカウントも休みになったら、持ち主に 1 回だ�
     ]);
   });
 
+  it("account を書かない人は、休みにならないので知らせない", async () => {
+    const f = await Factory.create("live");
+    f.extraVars = {
+      ROUTINE_FIRE_PORTS_DEV_A: JSON.stringify([{ url: URL_1, token: "test-token-1" }]),
+      WIP_LIMIT_PER_OWNER: "9",
+    };
+    const box = await restBox(f);
+    await twoUnclaimed(f, 32641);
+    expect(box.notices).toEqual([]);
+    expect(await restSpells(f)).toEqual([]);
+  });
+});
+
+describe("アカウントの名前の書き方", () => {
   it("名前がメールアドレスなら、大文字と小文字の違いは同じアカウントとして休ませ、/state・知らせ・起動の依頼・記録にはそのまま出さない", async () => {
     const logs = (["log", "warn", "error", "info"] as const).map((level) =>
       vi.spyOn(console, level).mockImplementation(() => undefined),
@@ -414,29 +428,24 @@ describe("どのアカウントも休みになったら、持ち主に 1 回だ�
     for (const log of logs) log.mockRestore();
   });
 
-  it("名前を小文字にそろえる前に書いた休みの行も、起こし直した後は、今の名前の休みとして扱う", async () => {
+  it("名前を小文字にそろえる前に書いた行も、起こし直した後は、今の名前の行として扱う", async () => {
     const f = await Factory.create("live");
     const accounts = await runInDurableObject(f.stub, (_instance: Director, ds) => {
       const { sql } = ds.storage;
       sql.exec("INSERT INTO account_rests VALUES ('dev-a', 'Main', 2, 1), ('dev-a', 'sub', 3, 1)");
+      sql.exec("INSERT INTO run_ports VALUES (1, 1, 'login:dev-a', 'dev-a', 'Main', 1, NULL)");
       initAccountRestTables(sql);
-      return sql.exec("SELECT account, until FROM account_rests ORDER BY account").toArray();
+      return {
+        rests: sql.exec("SELECT account, until FROM account_rests ORDER BY account").toArray(),
+        runs: sql.exec("SELECT account FROM run_ports").toArray(),
+      };
     });
-    expect(accounts).toEqual([
-      { account: "main", until: 2 },
-      { account: "sub", until: 3 },
-    ]);
-  });
-
-  it("account を書かない人は、休みにならないので知らせない", async () => {
-    const f = await Factory.create("live");
-    f.extraVars = {
-      ROUTINE_FIRE_PORTS_DEV_A: JSON.stringify([{ url: URL_1, token: "test-token-1" }]),
-      WIP_LIMIT_PER_OWNER: "9",
-    };
-    const box = await restBox(f);
-    await twoUnclaimed(f, 32641);
-    expect(box.notices).toEqual([]);
-    expect(await restSpells(f)).toEqual([]);
+    expect(accounts).toEqual({
+      rests: [
+        { account: "main", until: 2 },
+        { account: "sub", until: 3 },
+      ],
+      runs: [{ account: "main" }],
+    });
   });
 });
