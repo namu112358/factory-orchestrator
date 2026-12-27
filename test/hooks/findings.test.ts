@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdtempSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -9,15 +9,11 @@ import { describe, it } from "node:test";
 // @ts-expect-error: フックは依存を持たない .mjs（型の宣言は無い）
 import * as store from "../../.claude/hooks/findings.mjs";
 // @ts-expect-error: フックは依存を持たない .mjs（型の宣言は無い）
-import * as prereviewPush from "../../.claude/hooks/prereview-push.mjs";
-// @ts-expect-error: フックは依存を持たない .mjs（型の宣言は無い）
-import * as prereview from "../../.claude/hooks/prereview-record.mjs";
-// @ts-expect-error: フックは依存を持たない .mjs（型の宣言は無い）
 import * as pushCheck from "../../.claude/hooks/push-check.mjs";
 // @ts-expect-error: フックは依存を持たない .mjs（型の宣言は無い）
 import * as pushReport from "../../.claude/hooks/push-report.mjs";
 
-const { findings, record, redact, saveVerdict, verdictOf } = store;
+const { findings, record, redact } = store;
 const { commentBody, isDue, markerOf, MAX_DETAILS, report } = pushReport;
 
 const git = (dir: string, ...args: string[]) =>
@@ -44,13 +40,6 @@ const check = (output: string) => ({
   verdict: "stop",
   head: "a".repeat(40),
   output,
-});
-const reply = (verdict: string, head: string) =>
-  `差し戻し\n- src/a.ts:1 — テストが無い — 壊れる\nprereview: verdict=${verdict} head=${head}`;
-const stopEvent = (text: string) => ({
-  hook_event_name: "SubagentStop",
-  agent_type: "prereview",
-  last_assistant_message: text,
 });
 const push = (command: string, cwd: string) => ({
   tool_name: "Bash",
@@ -87,18 +76,7 @@ describe("突き返しの記録（findings）", () => {
     assert.equal(redact(text, "/repo", env), "***:9 *** ***");
   });
 
-  it("レビューの間に commit が足されても、そのブランチに残す", () => {
-    const { dir } = fakeRepo("main");
-    const tree = `${dir}-tree`;
-    git(dir, "worktree", "add", "-q", "-b", "side", tree);
-    const shown = commit(tree);
-    commit(tree);
-    prereview.handle(stopEvent(reply("stop", shown)), dir);
-    assert.equal(findings(dir, "side").length, 1);
-    assert.deepEqual(findings(dir, "main"), []);
-  });
-
-  it("レビューで見せた worktree の道を残さない", () => {
+  it("検査を流した worktree の道を残さない", () => {
     const { dir } = fakeRepo();
     git(dir, "worktree", "add", "-q", "-b", "side", `${dir}-tree`);
     record(dir, "work", check(`${dir}-tree/src/a.ts と ${dir}/src/b.ts`));
@@ -124,102 +102,6 @@ describe("突き返しの記録（findings）", () => {
   });
 });
 
-describe("レビュー役の返事の記録（prereview-record）", () => {
-  it("合否を commit に、指摘をブランチに残す。同じ返事が 2 回届いても 1 件", () => {
-    const { dir, head } = fakeRepo();
-    const text = reply("stop", head);
-    prereview.handle(stopEvent(text), dir);
-    prereview.handle(
-      { agent_type: "prereview", tool_name: "SubagentHandback", tool_input: { message: text } },
-      dir,
-    );
-    assert.equal(verdictOf(dir, head), "stop");
-    assert.equal(findings(dir, "work").length, 1);
-  });
-
-  it("ほかの役の返事・決まった行の無い返事・知らない commit は残さない", () => {
-    const { dir, head } = fakeRepo();
-    prereview.handle({ ...stopEvent(reply("pass", head)), agent_type: "claude" }, dir);
-    prereview.handle(stopEvent("合格"), dir);
-    prereview.handle(stopEvent(`${reply("pass", head)}\n以上です`), dir);
-    prereview.handle(stopEvent(reply("pass", "b".repeat(40))), dir);
-    assert.equal(verdictOf(dir, head), null);
-    assert.deepEqual(findings(dir, "work"), []);
-  });
-});
-
-describe("レビュー役の合否での断り（git の pre-push）", () => {
-  const ZERO = "0".repeat(40);
-  const refusal = (dir: string, sha: string, inRun = false): string | null =>
-    prereviewPush.refusal(dir, `refs/heads/x ${sha} refs/heads/x ${ZERO}\n`, inRun);
-
-  it("合格の無い commit は断り、合格した commit は通す。足した commit には効かない", () => {
-    const { dir, head } = fakeRepo();
-    assert.match(refusal(dir, head) ?? "", /合格が無い/u);
-    saveVerdict(dir, head, "pass");
-    assert.equal(refusal(dir, head), null);
-    assert.match(refusal(dir, commit(dir)) ?? "", /合格が無い/u);
-  });
-
-  it("手元の ref に空白があっても、送る commit を見る", () => {
-    const { dir, head } = fakeRepo();
-    const line = `HEAD@{0 days ago} ${head} refs/heads/z ${ZERO}\n`;
-    assert.match(prereviewPush.refusal(dir, line, false) ?? "", /合格が無い/u);
-  });
-
-  it("AI の回は、記録が無くても通すが、差し戻された commit は断る", () => {
-    const { dir, head } = fakeRepo();
-    assert.equal(refusal(dir, head, true), null);
-    saveVerdict(dir, head, "stop");
-    assert.match(refusal(dir, head, true) ?? "", /差し戻した/u);
-  });
-
-  it("もう origin にある commit・ブランチを消すだけの push は通す", () => {
-    const { dir, head } = fakeRepo();
-    assert.equal(refusal(dir, ZERO), null);
-    git(dir, "update-ref", "refs/remotes/origin/work", head);
-    assert.equal(refusal(dir, head), null);
-  });
-
-  it("origin/main を取り込んだだけのマージは、取り込む前の合否で見る", () => {
-    const { dir, head } = fakeRepo();
-    git(dir, "checkout", "-q", "-b", "main2");
-    git(dir, "update-ref", "refs/remotes/origin/main", commit(dir));
-    git(dir, "checkout", "-q", "work");
-    const own = commit(dir);
-    git(dir, ...WHO, "merge", "-q", "--no-ff", "--no-gpg-sign", "-m", "m", "main2");
-    const merged = git(dir, "rev-parse", "HEAD");
-    assert.match(refusal(dir, merged) ?? "", /合格が無い/u);
-    saveVerdict(dir, own, "pass");
-    assert.equal(refusal(dir, merged), null);
-    assert.notEqual(own, head);
-  });
-
-  it("commit と push を 1 つのコマンドで流しても、実際に送る commit を見て断る", () => {
-    const { dir, head } = fakeRepo();
-    const remote = mkdtempSync(join(tmpdir(), "findings-remote-"));
-    git(remote, "init", "-q", "--bare");
-    git(dir, "remote", "set-url", "origin", remote);
-    git(dir, "config", "core.hooksPath", join(import.meta.dirname, "../../.claude/git-hooks"));
-    saveVerdict(dir, head, "pass");
-    const run = (command: string, env: Record<string, string>) =>
-      spawnSync("/bin/sh", ["-c", command], {
-        cwd: dir,
-        encoding: "utf8",
-        env: { ...process.env, FACTORY_CLAIM_FILE: "/nonexistent", ...env },
-      });
-    const both = `git ${WHO.join(" ")} commit -q --allow-empty --no-gpg-sign -m y && git push -q origin work`;
-    const refused = run(both, { CLAUDECODE: "1" });
-    assert.notEqual(refused.status, 0);
-    assert.match(refused.stderr, /合格が無い/u);
-    assert.equal(
-      run("git push -q origin work", { CLAUDECODE: "" }).status,
-      0,
-      "人の push は見ない",
-    );
-  });
-});
-
 describe("push-check が見る場所", () => {
   const roots: string[] = [];
   const decide = (dir: string, command: string, status = 0) =>
@@ -232,41 +114,18 @@ describe("push-check が見る場所", () => {
       },
     });
 
-  it("git の pre-push フックが入っていない・--no-verify なら断る", () => {
+  it("レビュー役の合格も git のフックも無くても、検査が通れば送らせる", () => {
     const { dir } = fakeRepo();
-    assert.match(decide(dir, "git push").reason, /core\.hooksPath/u);
-    git(dir, "config", "core.hooksPath", pushCheck.HOOKS_PATH);
     assert.equal(decide(dir, "git push").decision, "pass");
-    for (const skip of [
-      "git push --no-verify",
-      "git push --no-verif",
-      "bash -c 'git push --no-verify'",
-      "git push --no-verify; cd /tmp",
-      "git -c core.hooksPath=/x push",
-    ])
-      assert.match(decide(dir, skip).reason, /--no-verify/u);
-    const mention = 'git commit -m "docs: --no-verify を禁止" && git push';
-    assert.equal(decide(dir, mention).decision, "pass");
-  });
-
-  it("pre-push の無い worktree からは送らせない（git は黙って飛ばす）", () => {
-    const { dir } = fakeRepo();
-    git(dir, "config", "core.hooksPath", pushCheck.HOOKS_PATH);
-    const exists = (path: string) => !path.endsWith("/pre-push");
-    const run = () => ({ status: 0, output: "" });
-    const { reason } = pushCheck.decide(push("git push", dir), { root: dir, exists, run });
-    assert.match(reason, /origin\/main を取り込んで/u);
   });
 
   it("記録できなくても、落ちた検査の断りは返す", () => {
     const { dir } = fakeRepo("あ".repeat(60));
-    git(dir, "config", "core.hooksPath", pushCheck.HOOKS_PATH);
     assert.equal(decide(dir, "git push", 1).decision, "deny");
   });
 
   it("流した検査ごとの時間を、通ったときも、落ちた所まで残す", () => {
     const { dir } = fakeRepo();
-    git(dir, "config", "core.hooksPath", pushCheck.HOOKS_PATH);
     const times = () =>
       findings(dir, "work")
         .filter((f: { kind: string }) => f.kind === "time")
@@ -285,7 +144,6 @@ describe("push-check が見る場所", () => {
 
   it("時間の記録の時刻は、まとめて残した時刻でなく、その検査が終わった時刻にする", () => {
     const { dir } = fakeRepo();
-    git(dir, "config", "core.hooksPath", pushCheck.HOOKS_PATH);
     const run = () => {
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 200);
       return { status: 0, output: "" };
@@ -298,7 +156,6 @@ describe("push-check が見る場所", () => {
 
   it("worktree から送るときは、その worktree で検査を流し、そのブランチに記録する", () => {
     const { dir } = fakeRepo();
-    git(dir, "config", "core.hooksPath", pushCheck.HOOKS_PATH);
     const tree = `${dir}-tree`;
     git(dir, "worktree", "add", "-q", "-b", "side", tree);
     for (const command of [`cd ${tree} && git push`, `git -C ${tree} push`]) {
@@ -322,14 +179,15 @@ describe("push-check が見る場所", () => {
     symlinkSync(dir, link);
     git(dir, "worktree", "add", "-q", "-b", "side", `${dir}-tree`);
     const input = push(`cd ${dir}-tree && git push`, link);
-    const run = () => ({ status: 0, output: "" });
-    const { reason } = pushCheck.decide(input, { root: link, exists: () => true, run });
-    assert.match(reason, /core\.hooksPath/u);
+    const run = () => ({ status: 1, output: "壊れた" });
+    pushCheck.decide(input, { root: link, exists: () => true, run });
+    assert.equal(findings(dir, "side")[0].kind, "check");
   });
 
-  it("ほかのリポジトリの push には、このプロジェクトのフックを求めない", () => {
-    const { dir } = fakeRepo();
-    assert.equal(decide(dir, `cd ${fakeRepo().dir} && git push`).decision, "pass");
+  it("ほかの clone から送るときの突き返しは、このプロジェクトの記録に入れない", () => {
+    const [{ dir }, other] = [fakeRepo(), fakeRepo()];
+    decide(dir, `cd ${other.dir} && git push`, 1);
+    assert.deepEqual([findings(dir, "work"), findings(other.dir, "work")], [[], []]);
   });
 });
 

@@ -155,7 +155,7 @@ Sub issues は、閉じた親の Issue に開いた子が足されたときに�
 
 ## プロジェクトのスレッドでも、フックを動かす（持ち主の作業）
 
-プロジェクトのクラウドのスレッドは、リポジトリの `.claude/settings.json` のフックを動かしません（[公式の表](https://code.claude.com/docs/en/claude-projects#what-threads-pick-up-from-your-repositories)）。そのままだと、push の前の検査が流れず、レビュー役の合格も記録されません。claude.ai のアカウントに入れたプラグインのフックは動くので、`.claude/hooks/prereview-bridge/` が、clone の `settings.json` を読んで同じフックを動かします。手元の端末と、リポジトリが 1 つのクラウドのセッションでは何もしません（2 回流さないため）。
+プロジェクトのクラウドのスレッドは、リポジトリの `.claude/settings.json` のフックを動かしません（[公式の表](https://code.claude.com/docs/en/claude-projects#what-threads-pick-up-from-your-repositories)）。そのままだと、push の前の検査が流れません。claude.ai のアカウントに入れたプラグインのフックは動くので、`.claude/hooks/prereview-bridge/` が、clone の `settings.json` を読んで同じフックを動かします。手元の端末と、リポジトリが 1 つのクラウドのセッションでは何もしません（2 回流さないため）。
 
 1. リポジトリの一番上で `(cd .claude/hooks/prereview-bridge && zip -r /tmp/prereview-bridge.zip .)` を流します。
 2. [Customize > Plugins](https://claude.ai/customize/plugins) の「Add > Upload plugin」で zip を上げ、有効にします。前の版があれば外します。

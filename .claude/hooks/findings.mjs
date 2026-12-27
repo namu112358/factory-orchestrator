@@ -1,4 +1,4 @@
-// push の前に手元で突き返されたもの（検査とレビュー）と、検査にかかった時間の記録。PR のコメント（push-report.mjs）の元にする。
+// push の前に手元で突き返されたもの（検査）と、検査にかかった時間の記録。PR のコメント（push-report.mjs）の元にする。
 // PR がまだ無いうちに突き返されることが多いので、手元に貯めておく。commit に入らず、worktree をまたいで同じ場所を
 // 見られるよう、git の共通のディレクトリに置く。
 
@@ -11,18 +11,18 @@ import { stripVTControlCharacters } from "node:util";
 
 import { readClaim } from "./owner-guard.mjs";
 
-/** 1 件に残す長さ。検査は落ちた理由が末尾に、レビューは指摘が頭に出る */
-const KEEP_CHARS = { check: 2_000, review: 8_000, time: 0 };
+/** 検査の出力に残す長さ。落ちた理由は末尾に出る */
+const KEEP_CHARS = 2_000;
 /** ID は秘密ではないが、セッションやアカウントを公開の PR に出さない。URL は、Worker のホスト名や、合言葉を含む送り先のことがあるので、ホスト名だけの表記も伏せる */
 const SECRET_SUFFIX = /_(?:URL|ID|UUID|OWNER|PAT)$/iu;
 /** AUTHOR（git の書き手の名前）は外し、AUTHORIZATION は入れる */
 const SECRET_WORD = /TOKEN|KEY|SECRET|PASS|CREDENTIAL|AUTH(?!OR)|AUTHORIZ|WEBHOOK|DSN|PROXY|EMAIL/iu;
 /** これより短い値を伏せると、ふつうの語まで消える */
 const MIN_SECRET_CHARS = 8;
-const SHA = /^[0-9a-f]{40}$/u;
 
 /**
  * kind が time のものは、検査を 1 回流した時間（ms。通ったときも残す）。突き返しの中身は、check のほうに残す
+ * review は、push の前に AI のレビュー役へ見せていたころの記録。もう足さないが、clone に残っていれば、PR のコメントに出す
  * @typedef {{ kind: "check" | "review" | "time", name: string, verdict: "stop" | "pass", head: string, at: string, output: string, ms?: number }} Finding
  */
 
@@ -93,7 +93,7 @@ export function redact(text, root, env = process.env) {
 }
 
 /**
- * worktree の道を消す。レビュー役の返事には、見せた worktree の道が入ることがある
+ * worktree の道を消す。検査の出力には、流した worktree の道が入ることがある
  * @param {string} dir
  * @param {string} text
  */
@@ -153,50 +153,7 @@ export function record(dir, branch, finding) {
   if (branch === null || file === null) return;
   // 伏せてから切る。先に切ると、途中で切れた秘密の値を見つけられない
   const text = redact(withoutTrees(dir, finding.output), git(dir, ["rev-parse", "--show-toplevel"]) ?? dir).trim();
-  const keep = KEEP_CHARS[finding.kind];
-  const output = finding.kind === "check" ? text.slice(-keep) : text.slice(0, keep);
-  // 同じレビューの返事が 2 つのフック（SubagentStop と SubagentHandback）から届く
-  const same = (/** @type {Finding} */ f) =>
-    f.kind === "review" && f.head === finding.head && f.output === output;
-  if (finding.kind === "review" && findings(dir, branch).some(same)) return;
+  const output = text.slice(-KEEP_CHARS);
   mkdirSync(dirname(file), { recursive: true });
   appendFileSync(file, `${JSON.stringify({ at: new Date().toISOString(), ...finding, output })}\n`);
-}
-
-/**
- * @param {string} dir
- * @param {string} sha
- */
-const verdictFile = (dir, sha) => {
-  const store = storeDir(dir);
-  return store === null || !SHA.test(sha) ? null : join(store, "reviews", sha);
-};
-
-/**
- * レビューの合否は commit ごとに残す。レビューの後に足した commit には効かない
- * @param {string} dir
- * @param {string} sha
- * @param {"pass" | "stop"} verdict
- */
-export function saveVerdict(dir, sha, verdict) {
-  const file = verdictFile(dir, sha);
-  if (file === null) return;
-  mkdirSync(dirname(file), { recursive: true });
-  writeFileSync(file, `${verdict}\n`);
-}
-
-/**
- * @param {string} dir
- * @param {string} sha
- * @returns {"pass" | "stop" | null}
- */
-export function verdictOf(dir, sha) {
-  const file = verdictFile(dir, sha);
-  if (file === null) return null;
-  try {
-    const verdict = readFileSync(file, "utf8").trim();
-    return verdict === "pass" || verdict === "stop" ? verdict : null;
-  } catch {
-    return null;
-  }
 }

@@ -13,7 +13,7 @@
    - PR の本文の終わりで、Issue に結びます（Issue #239）。PR で Issue の終わりの条件（受入条件）を**すべて**満たしたときは、`Closes #<issue>` と書きます（マージで GitHub が Issue を閉じる）。**一部だけ**のときは、`Refs #<issue>` と書き、残り（満たしていない条件）を本文に書きます。迷ったら `Refs` にします（閉じる側に倒さない）。行の頭から書きます。結んだ Issue の本文に「目的」と「受入条件」の見出しと中身が無いと、`issue-link` のチェックが落ちるので、無ければ Issue の本文の終わりに足します（今ある文は消さない）。
    - 仕事の途中で決めたこと（選んだ案・捨てた案と理由）は、PR の「採用しなかった案」に書きます。受入条件やスコープを変える決定は、Issue のコメントにも短く残します（[record.md](https://github.com/namu112358/factory-orchestrator/blob/main/docs/jobs/record.md)）。
    - 前にマージした PR が生んだ不具合の直しで、その PR が Issue・履歴（`git log`・`git blame`）から分かるときは、本文に `原因: #<PR の番号>` を 1 行で書きます（マージした PR のその後を数えるため）。推測では書きません。その PR を戻すときは、`Reverts #<PR の番号>` を 1 行で書きます。
-   - commit の後、push の前に、差分をサブエージェントに見せます（[prereview.md](prereview.md)）。合格（または呼べずに飛ばした）なら、別のサブエージェントに変更前と変更後を動かして確かめさせ（[verify.md](verify.md)）、変更の区分を決めさせ（[classify.md](classify.md)。人の承認を待つ PR では、[approve.md](approve.md) の「承認の前に見る所」も）、push して PR を作ります。3 回続けて差し戻されたら、push も PR の作成もせずに、Issue にコメントしてから `blocked` で終えます。
+   - commit の後、サブエージェントに変更前と変更後を動かして確かめさせ（[verify.md](verify.md)）、変更の区分を決めさせ（[classify.md](classify.md)。人の承認を待つ PR では、[approve.md](approve.md) の「承認の前に見る所」も）、push して PR を作ります。差分のレビューは PR で受けるので、push の前には挟みません。`/claim` の答えの `tools.review` が `null` のリポジトリだけは、動かして確かめる前に [prereview.md](prereview.md) を行います。
    - draft のまま終えます。Ready for Review にしません（PR の頭の commit で CI とレビューの合否が通ったら、オーケストレーターが Ready にします）。マージもしません（Ready になった PR のマージは、そのリポジトリのマージの列か人がします）。
    - 指摘や落ちた検査は、オーケストレーターが別の回（仕事 `fix`、[fix.md](fix.md)）として直させます。
    - **PR を作ったら、ほかの何より先に `/done`（`pr-created`）を呼びます。** 先にしてよいのは、証拠を置くこと（下の「証拠を付ける」）だけです。PR の購読などは、その後にします。`/done` の後は、この PR に push しません（オーケストレーターが持ち主になり、push はフックに断られます）。`/done` が来ないと、オーケストレーターは PR を見てから 5 分で回を引き取ります。
@@ -87,8 +87,6 @@
 | `blocked`    | 人に確かめることがあって止まった（確認事項を Issue に書いた後）。見立てより重いと分かったときも、これ |
 | `failed`     | 続けられない失敗で止まった                                                                            |
 
-push の前のレビューで 3 回続けて差し戻されたときも `blocked` です（通らなかった指摘の要点を Issue に書いた後）。
-
-`/done` を呼ぶとき、push の前のレビューを始めていたら、本文に `prereview`（回数と結果）を足します。形は [prereview.md](prereview.md) の「終わりの知らせ方」にあります。
+push の前のレビュー（`tools.review` が `null` のリポジトリだけ）を始めていたら、`/done` の本文に `prereview`（回数と結果）を足します。形は [prereview.md](prereview.md) の「終わりの知らせ方」にあります。
 
 要る仕事を範囲の外にしたなら、`leftovers` も足します（[start.md](start.md) の「範囲の外にした仕事を知らせる」）。

@@ -8,9 +8,9 @@
 
 仕事に合わない終わり方（例: `refine` の回の `pr-created`）は、Worker が 409 で受けません。そのときは、同じ合言葉で `failed` を送り直せます。
 
-`implement` と `fix` は、commit の後・push の前に、差分を別の文脈のサブエージェントに見せます（[prereview.md](prereview.md)。Issue #68）。3 回続けて差し戻されたら、push せずに `blocked` で終えます。回数と結果は `/done` の任意の項目 `prereview` で知らせ、オーケストレーターは D1 の `routine_dones` の `prereview_*` の列に残します（項目が無い `/done` も、今までどおり受けます）。
+差分のレビューは、PR でレビュー役（Pullfrog など）が行い、push の前には挟みません（Issue #1160）。レビュー役を使わないリポジトリ（`REVIEW_CHECK` が `none`）だけは、`implement` と `fix` が、commit の後・push の前に、差分を別の文脈のサブエージェントに見せます（[prereview.md](prereview.md)。Issue #68）。3 回続けて差し戻されたら、push せずに `blocked` で終えます。回数と結果は `/done` の任意の項目 `prereview` で知らせ、オーケストレーターは D1 の `routine_dones` の `prereview_*` の列に残します（項目が無い `/done` も、今までどおり受けます）。
 
-レビューに合格した（または呼べずに飛ばした）後、動くものを変えた回は、別のサブエージェントに変更前と変更後を動かして確かめさせます（[verify.md](verify.md)）。結果は PR に見せるだけで、番も Ready も動かしません。
+動くものを変えた回は、別のサブエージェントに変更前と変更後を動かして確かめさせます（[verify.md](verify.md)）。結果は PR に見せるだけで、番も Ready も動かしません。
 
 動かして確かめたかどうかに関わらず、書いた本人ではないサブエージェントが、変更の区分（大きい・小さい・守りを弱めるなど）を決め、PR の本文に 1 行で残します（[classify.md](classify.md)）。こちらはマージの条件に使い、どの区分が持ち主の Approve を待つかは、リポジトリの止め方（慎重型・自律型）で決まります。読めない PR は、いつも待ちます。
 

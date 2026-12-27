@@ -1,6 +1,5 @@
 #!/usr/bin/env node
 // commit を送る前に、CI の check と同じ検査（typecheck・format:check・lint と、test:scripts・ワークフローを変えたときの zizmor）を手元で流し、落ちたら送らせない。PreToolUse の Bash で動く。
-// レビュー役の合格は、git の pre-push フック（prereview-push.mjs）が見る。ここでは、それが入っていることだけを確かめる。
 // 突き返したものと、検査ごとにかかった時間は記録し、push-report.mjs が PR に残す。
 // 断り方（終了コード 2 と、理由の標準エラー）は https://code.claude.com/docs/en/hooks-reference による。
 // テストは、数秒で済み、CI でよく落ちていた test:scripts だけを流し、ほかは CI に任せる（待つ時間のほうが長くなるため）。
@@ -81,42 +80,8 @@ export function pushDir(command, cwd) {
   return dir;
 }
 
-export const HOOKS_PATH = ".claude/git-hooks";
-const SET_UP = `レビュー役の合格を確かめる git の pre-push フックが入っていない。\`git config core.hooksPath ${HOOKS_PATH}\` を流してから送り直す（clone ごとに 1 回）。`;
-const NO_VERIFY =
-  "--no-verify は、レビュー役の合格の確かめを飛ばすので付けない。外してから送り直す（フックを回り込まない）。";
-
-const OLD_TREE = `この worktree に ${HOOKS_PATH}/pre-push が無いので、レビュー役の合格を確かめられない。origin/main を取り込んでから送り直す。`;
-
-/** git は、紛れない長さまで縮めた選択肢も受ける */
-const SKIPS_HOOK = /(?:^|\s)--no-veri|core\.hooksPath=/iu;
-
 /**
- * @param {string} command
- * @returns {boolean} git push の語に、フックを飛ばすものがあるか（commit の文に出てくるだけのものは見ない）
- */
-const skipsHook = (command) =>
-  splitCommands(command).some(
-    (words) =>
-      isCommitPush(words) && words.some((/** @type {string} */ word) => SKIPS_HOOK.test(word)),
-  );
-
-/**
- * git の pre-push フックが動くか。設定を自動で書かないのは、人が手元に入れたフックを黙って止めないため
- * @param {string} root 送る worktree の一番上
- * @param {string} command
- * @param {(path: string) => boolean} exists
- * @returns {string | null} 断る理由
- */
-function gitHookRefusal(root, command, exists) {
-  if (skipsHook(command)) return NO_VERIFY;
-  // ファイルが無いと、git は何も言わずに飛ばす
-  if (!exists(join(root, HOOKS_PATH, "pre-push"))) return OLD_TREE;
-  return git(root, ["config", "--get", "core.hooksPath"]) === HOOKS_PATH ? null : SET_UP;
-}
-
-/**
- * 送る場所が、このプロジェクトの worktree か。ほかのリポジトリの push に、このプロジェクトのレビューを求めない
+ * 送る場所が、このプロジェクトの worktree か。ほかのリポジトリの push を、このプロジェクトの記録に入れない
  * @param {string} dir
  * @param {string} root
  */
@@ -144,17 +109,6 @@ function isForeignPush(command, cwd, project) {
   if (!existsSync(dir)) return false;
   const [there, here] = [dir, project].map((place) => repositoryAt(place)?.path.toLowerCase());
   return there !== undefined && here !== undefined && there !== here;
-}
-
-/**
- * @param {{ ours: boolean, root: string }} place
- * @param {string} command
- * @param {(path: string) => boolean} exists
- * @returns {string | null} 検査を流す前に断る理由
- */
-function setupRefusal({ ours, root }, command, exists) {
-  if (!exists(join(root, "node_modules"))) return NO_DEPS;
-  return ours ? gitHookRefusal(root, command, exists) : null;
 }
 
 /**
@@ -240,8 +194,7 @@ export function decide(input, { root, run = runScript, exists = existsSync } = {
   const cwd = input.cwd ?? project;
   if (isForeignPush(command, cwd, project)) return { decision: "pass" };
   const place = placeOf(command, cwd, project);
-  const reason =
-    setupRefusal(place, command, exists) ?? checkRefusal(place, run);
+  const reason = exists(join(place.root, "node_modules")) ? checkRefusal(place, run) : NO_DEPS;
   return reason === null ? { decision: "pass" } : { decision: "deny", reason };
 }
 

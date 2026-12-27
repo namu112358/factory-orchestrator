@@ -1,21 +1,13 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import {
-  cpSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  realpathSync,
-  writeFileSync,
-} from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 
 // @ts-expect-error: フックは依存を持たない .mjs（型の宣言は無い）
-import { forward, headOf, repositoryAt } from "../../.claude/hooks/prereview-bridge/bridge.mjs";
+import { forward, repositoryAt } from "../../.claude/hooks/prereview-bridge/bridge.mjs";
 
 const CLAUDE = fileURLToPath(new URL("../../.claude", import.meta.url));
 const HOOKS = join(CLAUDE, "hooks");
@@ -35,17 +27,8 @@ function thread(origin = OURS) {
   cpSync(join(CLAUDE, "settings.json"), join(repo, ".claude/settings.json"));
   const who = ["-c", "user.name=t", "-c", "user.email=t@example.com"];
   git(repo, ...who, "commit", "-q", "--allow-empty", "--no-gpg-sign", "-m", "x");
-  return { start, repo, head: git(repo, "rev-parse", "HEAD") };
+  return { start, repo };
 }
-
-const reply = (verdict: string, head: string) => `合格\nprereview: verdict=${verdict} head=${head}`;
-const handback = (cwd: string, message: string, agent = "prereview") => ({
-  hook_event_name: "PostToolUse",
-  tool_name: "SubagentHandback",
-  agent_type: agent,
-  tool_input: { message },
-  cwd,
-});
 
 const envOf = (project: string, inThread: string) => ({
   ...process.env,
@@ -76,60 +59,11 @@ const eventsIn = (file: string) =>
     { matcher?: string; hooks: { timeout: number }[] }[]
   >;
 
-function verdictAt(repo: string, head: string) {
-  const file = join(repo, ".git/push-check/reviews", head);
-  return existsSync(file) ? readFileSync(file, "utf8").trim() : null;
-}
-
 describe("settings.json のフックを代わりに動かすプラグイン（prereview-bridge）", () => {
-  it("clone の 1 つ上で始まったスレッドでも、合否を commit に残す", () => {
-    for (const verdict of ["pass", "stop"]) {
-      const { start, repo, head } = thread();
-      send(handback(start, reply(verdict, head)), start);
-      assert.equal(verdictAt(repo, head), verdict);
-    }
-  });
-
-  it("hooks.json のとおりにプロセスとして動かしても残す", () => {
-    const { start, repo, head } = thread();
-    const result = runBridge(handback(start, reply("pass", head)), start);
-    assert.deepEqual([result.status, result.stderr], [0, ""]);
-    assert.equal(verdictAt(repo, head), "pass");
-  });
-
-  it("SubagentStop の返事も渡す", () => {
-    const { start, repo, head } = thread();
-    const input = {
-      hook_event_name: "SubagentStop",
-      agent_type: "prereview",
-      last_assistant_message: reply("pass", head),
-      cwd: repo,
-    };
-    send(input, start);
-    assert.equal(verdictAt(repo, head), "pass");
-  });
-
-  it("ほかの役・形の違う返事・知らない commit では残さない", () => {
-    const { start, repo, head } = thread();
-    send(handback(start, reply("pass", head), "general-purpose"), start);
-    send(handback(start, "合格"), start);
-    send(handback(start, reply("pass", "1".repeat(40))), start);
-    assert.equal(verdictAt(repo, head), null);
-    assert.equal(existsSync(join(repo, ".git/push-check")), false);
-    assert.equal(headOf(handback(start, "合格")), null);
-  });
-
   it("ほかのリポジトリの、同じ名前のファイルは動かさない", () => {
-    const { start, repo, head } = thread("https://github.com/o/factory-orchestrator.git");
-    send(handback(start, reply("pass", head)), start);
-    assert.equal(repositoryAt(repo, head), null);
-    assert.equal(verdictAt(repo, head), null);
-  });
-
-  it("リポジトリのフックも動くセッションでは、渡さない", () => {
-    const { repo, head } = thread();
-    send(handback(repo, reply("pass", head)), repo, "");
-    assert.equal(verdictAt(repo, head), null);
+    const { start, repo } = thread("https://github.com/o/factory-orchestrator.git");
+    assert.equal(repositoryAt(repo), null);
+    assert.equal(send(bash(start, `cd ${repo} && git push`), start), 0);
   });
 
   it("push の前の検査が断ったら、理由を添えて断る（clone の 1 つ上から cd して送るときも）", () => {
