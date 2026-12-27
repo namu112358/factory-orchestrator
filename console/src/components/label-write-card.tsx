@@ -60,7 +60,7 @@ function Repository({ account, repository, canSwitch }: RowProps) {
         </p>
       )}
       {write === true && mode !== "live" && (
-        <p className="text-sm">動かし方が「動かす」でないので、今は GitHub に付きません。</p>
+        <p className="text-sm">動かし方が「running」でないので、今は GitHub に付きません。</p>
       )}
       {at !== null && (
         <p className="text-xs text-muted-foreground">
