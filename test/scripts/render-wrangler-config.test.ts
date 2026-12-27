@@ -483,6 +483,102 @@ describe("renderConfig（名前の既定）", () => {
   });
 });
 
+describe("renderConfig（並び）", () => {
+  it("いくつもの区分で誤ったら、区分の順に並べる。形の違う変数も、配る名前には残す", () => {
+    const c = base();
+    c.queues.consumers = [{ queue: "routines-metrics-other" }];
+    const env: Env = {
+      ROUTINE_FIRE_PORTS_BY_LOGIN: "[]",
+      WORKER_VAR_WIP_LIMIT_TOTAL: "3",
+      WORKER_VAR_PLAN_AUTO_REFINE: "yes",
+      WORKER_VAR_DIRECTR_MODE: "live",
+      WORKER_SECRET_ROUTINE_FIRE_TOKEN: "example-fire-token",
+      WORKER_SECRET_SIGNAL_KY: "x",
+      WORKER_VAR_WORKER_PUBLIC_URL: "http://worker.example.test",
+      WORKER_VAR_DIRECTOR_MODE: "Live",
+      QUEUE_PREFIX: "ends-with-",
+      D1_DATABASE_ID: "not-a-uuid",
+      D1_DATABASE_NAME: "Bad_Db",
+      WORKER_NAME: "Bad_Name",
+      CLOUDFLARE_ACCOUNT_ID: "bad-account",
+    };
+    const r = renderConfig(c, env, new Set(["WORKER_VAR_DIRECTOR_MODE"]));
+    assert.ok(!r.ok);
+    assert.deepEqual(r.errors, [
+      "CLOUDFLARE_ACCOUNT_ID の形が違う（小文字の 16 進で 32 文字にする）",
+      "WORKER_NAME の形が違う（小文字・数字・- にする）",
+      "D1_DATABASE_NAME の形が違う（小文字・数字・- にする）",
+      "D1_DATABASE_ID の形が違う（小文字の UUID にする）",
+      "QUEUE_PREFIX の形が違う（小文字・数字・- にする（- で終わらない））",
+      "元の設定のキュー routines-metrics-other の終わりが -github-sync・-fire・-issue-label・-slack のどれでもない",
+      "WORKER_VAR_DIRECTOR_MODE の形が違う（live・shadow・paused のどれかにする）",
+      "WORKER_VAR_WORKER_PUBLIC_URL の形が違う（https:// の URL にする）",
+      missing("WORKER_VAR_GITHUB_REPOSITORY"),
+      "WORKER_SECRET_SIGNAL_KY は表（src/repository/core/env-names.ts）に無い名前（書き間違い？）",
+      "WORKER_VAR_DIRECTR_MODE は表（src/repository/core/env-names.ts）に無い名前（書き間違い？）",
+      "WORKER_VAR_PLAN_AUTO_REFINE の形が違う（true か false にする）",
+      'ROUTINE_FIRE_PORTS_BY_LOGIN が {"<ログイン名>": [口の並び]} の形の JSON でない',
+      "WORKER_SECRET_ROUTINE_FIRE_TOKEN はあるが WORKER_VAR_ROUTINE_FIRE_URL が無い（既定の口は 2 つで 1 組。使わないなら両方を消す）",
+    ]);
+    assert.deepEqual(r.names, {
+      vars: [
+        "BUNDLED_PACKAGES",
+        "DIRECTOR_MODE",
+        "GITHUB_API_URL",
+        "GIT_SHA",
+        "PLAN_AUTO_REFINE",
+        "ROUTINE_FIRE_BETA",
+        "ROUTINE_FIRE_URL",
+        "WIP_LIMIT_TOTAL",
+        "WORKER_PUBLIC_URL",
+      ],
+      secrets: ["ROUTINE_FIRE_TOKEN"],
+      fromSecrets: [
+        "PLAN_AUTO_REFINE",
+        "ROUTINE_FIRE_PORTS_BY_LOGIN",
+        "ROUTINE_FIRE_TOKEN",
+        "WIP_LIMIT_TOTAL",
+        "WORKER_PUBLIC_URL",
+      ],
+      fromVariables: ["DIRECTOR_MODE"],
+      requiredVars: ["GITHUB_REPOSITORY"],
+    });
+  });
+
+  it("差し込んだ値の名前は、区分の順に並べる", () => {
+    const r = renderConfig(
+      base(),
+      {
+        ROUTINE_FIRE_PORTS_BY_LOGIN: JSON.stringify({ "example-user": [] }),
+        WORKER_VAR_WIP_LIMIT_TOTAL: "3",
+        WORKER_SECRET_SIGNAL_KEY: "k",
+        ...without(without(FULL, "WORKER_VAR_WORKER_PUBLIC_URL"), "D1_DATABASE_ID"),
+      },
+      new Set(),
+      {
+        workerPublicUrl: "https://worker.example.test",
+        d1DatabaseId: "12345678-90ab-cdef-1234-567890abcdef",
+      },
+    );
+    assert.ok(r.ok);
+    assert.deepEqual(r.given, [
+      "CLOUDFLARE_ACCOUNT_ID",
+      "WORKER_NAME",
+      "D1_DATABASE_NAME",
+      "D1_DATABASE_ID（Cloudflare から名前で引いた ID）",
+      "QUEUE_PREFIX",
+      "WORKER_VAR_DIRECTOR_MODE",
+      "WORKER_VAR_ROUTINE_FIRE_URL",
+      "WORKER_VAR_WORKER_PUBLIC_URL（Cloudflare から組み立てた）",
+      "WORKER_VAR_GITHUB_REPOSITORY",
+      "WORKER_SECRET_ROUTINE_FIRE_TOKEN",
+      "WORKER_SECRET_SIGNAL_KEY",
+      "WORKER_VAR_WIP_LIMIT_TOTAL",
+      "ROUTINE_FIRE_PORTS_BY_LOGIN（1 人）",
+    ]);
+  });
+});
+
 describe("valuesOf（ワークフローが渡す環境の Secrets・Variables）", () => {
   it("両方の JSON を 1 つの表にする。渡されていなければ環境変数のまま", () => {
     const { values, errors } = valuesOf({
