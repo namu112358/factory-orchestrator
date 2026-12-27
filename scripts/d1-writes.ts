@@ -302,7 +302,7 @@ const cteNames = (masked: string): Set<string> => {
   if (!/\bWITH\b/iu.test(masked)) return names;
   // 名前の途中（名前に使う字・引用の記号の直後）からは読み始めない。続く字の数だけ試し直して遅くなるため
   const re = new RegExp(
-    `(?<![\\w$"\\x60[])${NAME}\\s*(?:\\([^()]*\\)\\s*)?AS\\s*(?:(?:NOT\\s+)?MATERIALIZED\\s*)?\\(`,
+    String.raw`(?<![\w$"\x60[])${NAME}\s*(?:\([^()]*\)\s*)?AS\s*(?:(?:NOT\s+)?MATERIALIZED\s*)?\(`,
     "giu",
   );
   for (const m of masked.matchAll(re)) names.add(unquote(m[1]!));
@@ -340,7 +340,7 @@ const apply = (ctx: Ctx, st: Statement): Result => {
   let m: RegExpExecArray | null;
 
   m = new RegExp(
-    `^CREATE\\s+(?:TEMP\\s+|TEMPORARY\\s+)?TABLE\\s+(IF\\s+NOT\\s+EXISTS\\s+)?${NAME}\\s*`,
+    String.raw`^CREATE\s+(?:TEMP\s+|TEMPORARY\s+)?TABLE\s+(IF\s+NOT\s+EXISTS\s+)?${NAME}\s*`,
     "iu",
   ).exec(s);
   if (m) {
@@ -365,7 +365,7 @@ const apply = (ctx: Ctx, st: Statement): Result => {
   }
 
   m = new RegExp(
-    `^CREATE\\s+(?:UNIQUE\\s+)?INDEX\\s+(IF\\s+NOT\\s+EXISTS\\s+)?${NAME}\\s+ON\\s+${NAME}`,
+    String.raw`^CREATE\s+(?:UNIQUE\s+)?INDEX\s+(IF\s+NOT\s+EXISTS\s+)?${NAME}\s+ON\s+${NAME}`,
     "iu",
   ).exec(s);
   if (m) {
@@ -378,7 +378,7 @@ const apply = (ctx: Ctx, st: Statement): Result => {
     return { kind: "create-index", rows: n, detail: `${table} ${n} 行` };
   }
 
-  m = new RegExp(`^DROP\\s+INDEX\\s+${IF_EXISTS}${NAME}`, "iu").exec(s);
+  m = new RegExp(String.raw`^DROP\s+INDEX\s+${IF_EXISTS}${NAME}`, "iu").exec(s);
   if (m) {
     const index = unquote(m[1]!);
     const table = ctx.schema.indexes.get(index);
@@ -387,20 +387,20 @@ const apply = (ctx: Ctx, st: Statement): Result => {
     return { kind: "schema", rows: 0, detail: "" };
   }
 
-  m = new RegExp(`^DROP\\s+TABLE\\s+${IF_EXISTS}${NAME}`, "iu").exec(s);
+  m = new RegExp(String.raw`^DROP\s+TABLE\s+${IF_EXISTS}${NAME}`, "iu").exec(s);
   if (m) {
     dropTable(ctx, unquote(m[1]!));
     return { kind: "schema", rows: 0, detail: "" };
   }
 
-  if (/^(?:CREATE\s+(?:TEMP\s+|TEMPORARY\s+)?(?:VIEW|TRIGGER)|DROP\s+(?:VIEW|TRIGGER))\b/iu.test(s))
+  if (/^(?:CREATE(?:\s+TEMP(?:ORARY)?)?|DROP)\s+(?:VIEW|TRIGGER)\b/iu.test(s))
     return { kind: "schema", rows: 0, detail: "" };
 
-  m = new RegExp(`^ALTER\\s+TABLE\\s+${NAME}\\s+`, "iu").exec(s);
+  m = new RegExp(String.raw`^ALTER\s+TABLE\s+${NAME}\s+`, "iu").exec(s);
   if (m) {
     const from = unquote(m[1]!);
     const rest = s.slice(m[0].length);
-    const rename = new RegExp(`^RENAME\\s+TO\\s+${NAME}`, "iu").exec(rest);
+    const rename = new RegExp(String.raw`^RENAME\s+TO\s+${NAME}`, "iu").exec(rest);
     if (rename) {
       const to = unquote(rename[1]!);
       const t = tableOf(ctx, from);
@@ -419,7 +419,7 @@ const apply = (ctx: Ctx, st: Statement): Result => {
   if (!ctx.counting) return { kind: "schema", rows: 0, detail: "" };
 
   // WITH … INSERT は数えられない文にする
-  m = new RegExp(`^(?:INSERT\\s+(?:OR\\s+\\w+\\s+)?|REPLACE\\s+)INTO\\s+${NAME}`, "iu").exec(s);
+  m = new RegExp(String.raw`^(?:INSERT\s+(?:OR\s+\w+\s+)?|REPLACE\s+)INTO\s+${NAME}`, "iu").exec(s);
   if (m) {
     const table = unquote(m[1]!);
     let rest = s.slice(m[0].length).trimStart();
@@ -439,7 +439,7 @@ const apply = (ctx: Ctx, st: Statement): Result => {
     }
     const ctes = cteNames(rest);
     let source: string | undefined;
-    for (const f of rest.matchAll(new RegExp(`\\bFROM\\s+${NAME}`, "giu"))) {
+    for (const f of rest.matchAll(new RegExp(String.raw`\bFROM\s+${NAME}`, "giu"))) {
       const name = unquote(f[1]!);
       if (!ctes.has(name)) {
         source = name;
@@ -453,14 +453,14 @@ const apply = (ctx: Ctx, st: Statement): Result => {
     return { kind: "insert-select", rows: w.rows, detail: `${w.detail} → ${table}` };
   }
 
-  m = new RegExp(`^UPDATE\\s+(?:OR\\s+\\w+\\s+)?${NAME}`, "iu").exec(s);
+  m = new RegExp(String.raw`^UPDATE\s+(?:OR\s+\w+\s+)?${NAME}`, "iu").exec(s);
   if (m) {
     const table = unquote(m[1]!);
     const w = writes(ctx, table, rowsOf(ctx, table), table);
     return { kind: "update", rows: w.rows, detail: w.detail };
   }
 
-  m = new RegExp(`^DELETE\\s+FROM\\s+${NAME}`, "iu").exec(s);
+  m = new RegExp(String.raw`^DELETE\s+FROM\s+${NAME}`, "iu").exec(s);
   if (m) {
     const table = unquote(m[1]!);
     const w = writes(ctx, table, rowsOf(ctx, table), table);
@@ -660,7 +660,8 @@ export const renderReport = (file: string, e: Estimate, remaining: number | unde
   for (const s of e.statements) {
     const rows = s.kind === "unknown" ? "?".padStart(width) : String(s.rows).padStart(width);
     const note = s.kind === "unknown" ? "数えられない文" : s.detail;
-    lines.push(`${String(s.index).padStart(3)}  ${rows}  ${s.head}${note ? `  （${note}）` : ""}`);
+    const suffix = note ? `  （${note}）` : "";
+    lines.push(`${String(s.index).padStart(3)}  ${rows}  ${s.head}${suffix}`);
   }
   lines.push(`合計: ${e.total} 行（索引の行を含む）`);
   if (e.unknown > 0) lines.push(`数えられない文: ${e.unknown}（合計に入れていない。手で確かめる）`);
