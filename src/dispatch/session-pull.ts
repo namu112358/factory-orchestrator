@@ -15,10 +15,11 @@ import { defaultDeps, type Deps } from "./deps.ts";
 import { openPull, type OpenPullEnv } from "./open-pull.ts";
 
 /** 任意の秘密の値なので、生成した Env の型には無い（無ければすべて断る） */
-type SessionPullEnv = Env & OpenPullEnv & { SESSION_PULL_KEY?: string };
+export type SessionKeyEnv = { SESSION_PULL_KEY?: string };
+type SessionPullEnv = Env & OpenPullEnv & SessionKeyEnv;
 
 /** `Authorization` は見ない（同じホストへの `Authorization` には、プロキシが OTLP の鍵を差し込む） */
-const PULL_KEY_HEADER = "x-factory-pull-key";
+export const PULL_KEY_HEADER = "x-factory-pull-key";
 
 const unavailable = (error: string, reason: string) =>
   Response.json({ error, reason }, { status: 503 });

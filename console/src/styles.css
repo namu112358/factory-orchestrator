@@ -43,7 +43,6 @@
   --color-warning-foreground: var(--warning-foreground);
   --color-warning-text: var(--warning-text);
   --color-info: var(--info);
-  --color-chart: var(--chart);
   --color-sidebar: var(--sidebar);
   --color-sidebar-foreground: var(--sidebar-foreground);
   --color-sidebar-accent: var(--sidebar-accent);
@@ -92,8 +91,6 @@
   --warning-foreground: oklch(0.145 0 0);
   --warning-text: oklch(0.473 0.137 46.201);
   --info: var(--primary);
-  /* グラフの印。主の色は、暗い地の上の細い印には暗すぎる */
-  --chart: var(--primary);
 }
 
 @media (prefers-color-scheme: dark) {
@@ -116,7 +113,6 @@
     --border: oklch(1 0 0 / 10%);
     --input: oklch(1 0 0 / 15%);
     --ring: oklch(0.552 0.016 285.938);
-    --chart: oklch(0.673 0.182 276.935);
     --sidebar: oklch(0.21 0.006 285.885);
     --sidebar-foreground: oklch(0.985 0 0);
     --sidebar-accent: oklch(0.274 0.006 286.033);

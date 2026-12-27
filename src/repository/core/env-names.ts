@@ -104,7 +104,7 @@ export const ENV_NAMES: readonly EnvName[] = [
     name: "SESSION_PULL_KEY",
     kind: "secret",
     need: "optional",
-    use: "POST /pull の鍵（人と進めるセッションの PR を App が作る）",
+    use: "POST /pull・POST /work の鍵（人と進めるセッションの PR を App が作る・作業の種類を受ける）",
   },
   // 5 つそろったときだけ Axiom へ流す（docs/runbooks/axiom.md）。秘密はトークンだけ
   { name: "AXIOM_DOMAIN", kind: "var", need: "optional", use: "Axiom の取り込み先のドメイン" },

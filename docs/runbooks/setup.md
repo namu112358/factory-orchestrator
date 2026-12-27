@@ -194,4 +194,4 @@ PR の作者を bot にし、費用を PR ごとに見られるようにしま�
    - ネットワークの秘密の値（Worker のホスト）: `X-Factory-Pull-Key` に 1 の鍵（頭の `Bearer` は消す）。同じホストに 2 つ置くと 1 つしか付かないので、これだけにします。
 3. プロジェクトの設定の Environment で、その環境を選びます。新しいスレッドから効きます。
 4. 手元の Claude Code には、同じ環境変数と `FACTORY_PULL_KEY`・`OTEL_EXPORTER_OTLP_HEADERS`（`Authorization=Bearer <OTLP_KEY>`）を、リポジトリの外（シェルの設定など）に置きます。
-5. 新しいスレッドで小さな PR を作り、作者が bot になることと、`queries/session-costs.sql` に PR の行が出ることを確かめます。
+5. 新しいスレッドで小さな PR を作り、作者が bot になることと、`queries/session-costs.sql` に PR の行が出ることを確かめます。作業の種類は、セッションが `AGENTS.md` のとおりに自分で伝えるので、足す設定はありません。

@@ -90,6 +90,11 @@ const EVENT_ATTRIBUTES: ReadonlySet<string> = new Set([
   "event.name",
   "event.sequence",
   "event.timestamp",
+  // どのサブエージェントの分か（本体の分には付かない）。利用者が付けた名前は、送る側が custom に伏せる
+  "agent_id",
+  "parent_agent_id",
+  "agent.name",
+  "agent_type",
   "app.version",
   "terminal.type",
   "tool_name",
