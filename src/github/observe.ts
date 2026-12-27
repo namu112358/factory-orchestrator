@@ -1,5 +1,5 @@
 /**
- * 指揮の見直しが、1 つの Issue の今の姿を、読み取りのトークン（GITHUB_READ_TOKEN）で GitHub から読む（読むだけ。docs/design/director.md の
+ * オーケストレーターの見直しが、1 つの Issue の今の姿を、読み取りのトークン（GITHUB_READ_TOKEN）で GitHub から読む（読むだけ。docs/design/director.md の
  * 「読む回数」）。判定は src/github/core/observe.ts（読んだ答えを今の姿に直す）と src/director/core/plan.ts（決める）。
  */
 import { RequestError } from "@octokit/request-error";
@@ -109,8 +109,8 @@ type Reader = { client: GithubClient; repo: { owner: string; repo: string } };
 /**
  * 決め手になりうるときだけ、もう少し読む。土台との衝突は、PR 1 つの答えにしか無い。衝突が決め手になりうるとき（チェックが通った・
  * CI のチェックが無い）だけ読む。開き直した時刻は、PR が通った（Approve 待ちになりうる）ときだけ読む。出来事は古い順に並ぶので、
- * 2 ページ以上あれば、いちばん後ろのページも読み、新しいほうの reopened を使う。土台より遅れているかは、列から外れた PR が
- * 通っているときだけ読む（1 回）
+ * 2 ページ以上あれば、いちばん後ろのページも読み、新しいほうの reopened を使う。土台より遅れているかは、列から外れた・門の
+ * チェックが欠けた PR が通っているときだけ読む（1 回）
  */
 async function readMore(
   reads: Reads,
@@ -128,7 +128,7 @@ async function readMore(
   ).data;
   observed = observe({ ...reads, pull }, naming);
   let events: unknown[] | undefined;
-  if (needsReopenRead(observed?.pull ?? null)) {
+  if (needsReopenRead(observed?.pull ?? null, naming)) {
     const route = "GET /repos/{owner}/{repo}/issues/{issue_number}/events";
     const params = { ...repo, issue_number: row.number, per_page: 100 };
     const first = await client.request(route, params);
@@ -203,7 +203,7 @@ function authorWriter(
 
 /**
  * 枝の形に合わない人の PR が、閉じる言葉でこの Issue を指しているかを読むための、開いた PR の一覧（1 回。100 件まで。
- * 新しい順なので、溢れるのは古い PR）。wantLinked（指揮の linkedWant。係の実装の回があれば無い）があり、core の needsLinkedRead
+ * 新しい順なので、溢れるのは古い PR）。wantLinked（オーケストレーターの linkedWant。AI の実装の回があれば無い）があり、core の needsLinkedRead
  * のときだけ
  */
 async function readLinked(
@@ -225,19 +225,32 @@ async function readLinked(
   return page.data;
 }
 
+/** 要求ごとに onRequest を呼び、失敗は ReadError にそろえる */
+function watchRequests(client: ReturnType<typeof githubClient>, onRequest: () => void): void {
+  client.hook.wrap("request", async (request, options) => {
+    onRequest();
+    try {
+      return await request(options);
+    } catch (error) {
+      throw readErrorOf(error, options.url);
+    }
+  });
+}
+
 /**
  * 1 つの Issue の今の姿を読む。Issue（1 回）・その Issue のブランチの PR（`head=` で絞って、ブランチの名前ごとに 1 回。既定の形なら
  * 1 回）と、開いた PR があれば頭の commit のチェック（1 回）とレビュー（1 回）。チェックが通った・CI のチェックが無いときは、
- * 土台と衝突しているかを PR 1 つの答えで読む（1 回。一覧の答えには無い。needsConflictRead）。列から外れた PR が通っていれば、
+ * 土台と衝突しているかを PR 1 つの答えで読む（1 回。一覧の答えには無い。needsConflictRead）。列から外れた・門のチェックが欠けた PR が通っていれば、
  * 土台より遅れているかを比べる答えで読む（1 回。needsBehindRead）。`{login}` を含む形は、回の持ち主（from.logins）と
- * 担当者で作る。係が知っている PR のブランチ（from.knownRefs）も読む。
- * from.isWriter があれば、頭の commit にレビューした人のうち author_association で数えない人（Pullfrog を除く）の書き込みの権限を
+ * 担当者で作る。台帳が知っている PR のブランチ（from.knownRefs）も読む。
+ * 門のチェックの欠けは、from.knownGates（このリポジトリの PR に最近付いたもの）だけで読む。
+ * from.isWriter があれば、頭の commit にレビューした人のうち author_association で数えない人（レビュー役の bot を除く）の書き込みの権限を
  * 人ごとに聞き、権限がある人のレビューも数える（聞けない・権限が無い人は数えない）。GitHub に実際に聞いた回数は calls に足す。
- * isWriter が無ければ聞かない（author_association で数える人と Pullfrog だけ）。
+ * isWriter が無ければ聞かない（author_association で数える人とレビュー役の bot だけ）。
  * from.wantFiles が真で、開いた PR の頭が from.touchSha（前に変更ファイルを読んだ頭）と違えば、変更ファイルも読む（1 回）
  * askAuthor（自動のリファインメントで拾う設定）なら、PR の無い、自動で拾いうる Issue を書いた人のうち、内の人にも bot にも
  * 見えない人の権限も isWriter で聞く（core の authorToAsk。答えは Observed.authorTrust）
- * wantLinked（係の実装の回がまだ無い）なら、閉じる言葉でこの Issue を指す人の PR を、開いた PR の一覧で読む（readLinked。
+ * wantLinked（AI の実装の回がまだ無い）なら、閉じる言葉でこの Issue を指す人の PR を、開いた PR の一覧で読む（readLinked。
  * 答えは Observed.linkedPull）
  */
 export async function readObserved(
@@ -248,6 +261,7 @@ export async function readObserved(
   from: {
     logins?: readonly string[];
     knownRefs?: readonly string[];
+    knownGates?: readonly string[];
     isWriter?: (login: string) => Promise<WriterAnswer>;
     wantFiles?: boolean;
     touchSha?: string | null;
@@ -275,13 +289,8 @@ export async function readObserved(
     timeoutMs: READ_TIMEOUT_MS,
   });
   let calls = 0;
-  client.hook.wrap("request", async (request, options) => {
+  watchRequests(client, () => {
     calls++;
-    try {
-      return await request(options);
-    } catch (error) {
-      throw readErrorOf(error, options.url);
-    }
   });
   try {
     const issueJson = (
@@ -304,6 +313,7 @@ export async function readObserved(
     const row = pickPull(pulls, issue, naming);
     const detail = needsPullDetail(row)
       ? {
+          knownGates: from.knownGates,
           checks: (
             await client.request("GET /repos/{owner}/{repo}/commits/{ref}/check-runs", {
               ...repo,
@@ -322,7 +332,7 @@ export async function readObserved(
       : {};
     const writers = new Set<string>();
     if (from.isWriter && row !== null && detail.reviews !== undefined) {
-      for (const login of reviewersToAsk(detail.reviews, row.headSha)) {
+      for (const login of reviewersToAsk(detail.reviews, row.headSha, naming)) {
         const answer = await from.isWriter(login);
         if (answer.asked) calls++;
         if (answer.writer === true) writers.add(login);

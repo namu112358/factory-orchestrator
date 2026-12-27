@@ -18,7 +18,7 @@ type Taken =
 
 /**
  * PR を開いた実装の回が、まだ終わりを知らせない間は、PR をその回に任せる（直しも Ready もしない。holdingDue まで）。
- * その回が着手した後に係が初めて見た PR なら、見てから HANDOVER_GRACE_MS で係が引き取る: 回を pr-created で終えて PR を結ぶ
+ * その回が着手した後に初めて見た PR なら、見てから HANDOVER_GRACE_MS で自動で引き取る: 回を pr-created で終えて PR を結ぶ
  * （expired で終えると、plan.ts の 6. が実装を出し直す）。終えた回は /owner で stale になり、その後の push は断られる。
  * 猶予を push や生存の知らせで延ばさないのは、任せている間は、衝突など回に届かない事実を読んでも動かないから。
  * 着手の前からある PR（出し直した実装の回）は、PR を作る回ではないので、取った・最後の生存から AI_DEADLINE_MS 任せる。

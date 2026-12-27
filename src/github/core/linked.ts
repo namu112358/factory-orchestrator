@@ -4,10 +4,11 @@ import { humanHeld, labelFlags } from "../../flow/core/labels.ts";
 import { record } from "../../flow/core/schema.ts";
 import { autoRefinable } from "../../flow/core/triage.ts";
 import { ownPull } from "./github.ts";
+import { proseLines } from "./prose.ts";
 import { pullShape, rows, text } from "./schema.ts";
 
 /**
- * 枝の形に合わない PR のうち、本文の閉じる言葉で Issue を指すもの（Issue #868）。係はその PR を引き取らず、Issue の回を
+ * 枝の形に合わない PR のうち、本文の閉じる言葉で Issue を指すもの（Issue #868）。オーケストレーターはその PR を引き取らず、Issue の回を
  * 起動しないだけにする。本文を読むのはここだけで、閉じる言葉と番号のほかは読まない。
  */
 
@@ -15,12 +16,13 @@ import { pullShape, rows, text } from "./schema.ts";
 const CLOSING =
   /\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)(?:\s*:\s*|\s+)(?:([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+))?#(\d+)\b/giu;
 
-/** 本文が閉じる言葉で指す、このリポジトリ（repository。`owner/name`）の Issue の番号 */
+/** 本文が閉じる言葉で指す、このリポジトリ（repository。`owner/name`）の Issue の番号。例として書いたものは数えない */
 export function closingIssues(body: string | null, repository: string | null): number[] {
   if (body === null) return [];
   const here = repository?.toLowerCase() ?? null;
   const found = new Set<number>();
-  for (const m of body.matchAll(CLOSING)) {
+  // 閉じる言葉と番号の間の改行も受けるので、行ごとには照合しない
+  for (const m of proseLines(body).join("\n").matchAll(CLOSING)) {
     const target = m[1]?.toLowerCase();
     if (target !== undefined && target !== here) continue;
     const n = Number(m[2]);
@@ -48,11 +50,11 @@ export function pickLinkedPull(json: unknown, issue: number): number | null {
 }
 
 /**
- * 開いた PR の一覧を読むか。読んだ答えで変わるのは「係がまだ実装していない Issue に、新しく整え・実装を起動するか」だけなので、
+ * 開いた PR の一覧を読むか。読んだ答えで変わるのは「オーケストレーターがまだ実装していない Issue に、新しく整え・実装を起動するか」だけなので、
  * 開いた Issue に枝の形の開いた PR が無く（あれば、もう起動しない）、next:human が無いときで、次のどれかのときだけ読む。
- * - want が any: このまとまりに係の回がもうある（整えの後の実装・答えの後の整えの出し直しは、合図のラベルが GitHub に無くても
+ * - want が any: このまとまりに AI の回がもうある（整えの後の実装・答えの後の整えの出し直しは、合図のラベルが GitHub に無くても
  *   起動するため）
- * - 人待ちのラベルが無く、着手の合図か next:refine があるか、自動で拾いうる（autoPick: 自動で拾う設定で、まだ係の回が無い）
+ * - 人待ちのラベルが無く、着手の合図か next:refine があるか、自動で拾いうる（autoPick: 自動で拾う設定で、まだ AI の回が無い）
  */
 export function needsLinkedRead(
   issue: { open: boolean; labels: readonly string[] } | null,
@@ -62,7 +64,7 @@ export function needsLinkedRead(
 ): boolean {
   if (issue === null || !issue.open || pull?.state === "open") return false;
   if (labelFlags(issue.labels).human) return false;
-  // 答えのコメントで人待ちが解ける見直しは、state:needs-* が付いたまま起動するので、係の回があれば人待ちのラベルでも読む
+  // 答えのコメントで人待ちが解ける見直しは、state:needs-* が付いたまま起動するので、AI の回があれば人待ちのラベルでも読む
   return want === "any" || signalled(issue.labels, autoPick);
 }
 

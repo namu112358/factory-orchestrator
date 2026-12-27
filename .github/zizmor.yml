@@ -6,16 +6,18 @@ rules:
   overprovisioned-secrets:
     ignore:
       - deploy-worker.yml:70
-  # 呼ばれる側（deploy-worker.yml）が環境の Secrets を読むので、呼ぶ側が全部を渡す必要がある。
-  # 呼ぶのは同じリポジトリの、人が承認した版の配りだけ
+  # 呼ばれる側（deploy-worker.yml・deploy-console.yml）が環境の Secrets を読むので、呼ぶ側が全部を渡す必要がある。
+  # 呼ぶのは同じリポジトリの、人が承認した版の配りだけ。deploy-console.yml は、受けた中から使う名前だけを取り出す
   secrets-inherit:
     ignore:
       - deploy.yml:94
+      - deploy.yml:104
       - release.yml:68
   # `./` の形は、今の配りの書き方と、test/core/deploy-workflow.test.ts が読む形に合わせる
   self-repository:
     ignore:
       - deploy.yml:91
+      - deploy.yml:103
       - release.yml:66
   # pullfrog.yml は Pullfrog が入れたファイルで、手で編集しない（Issue #381）。
   # 指摘は Action を commit の SHA で固定していないことだけで、こちらでは直せないので、このファイルの分だけ除く

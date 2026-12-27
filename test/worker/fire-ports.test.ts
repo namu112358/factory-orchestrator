@@ -1,6 +1,6 @@
 /**
  * 人ごとの起動の口に控えを登録し、先頭の口で起動できないときに次の口で起動する。
- * 受け口から指揮・起動の受け手・/claim まで端から端まで流す。外は偽の /fire（口ごとに分ける）と偽の GitHub だけ。
+ * 受け口からオーケストレーター・起動の受け手・/claim まで端から端まで流す。外は偽の /fire（口ごとに分ける）と偽の GitHub だけ。
  * ログイン名・URL・トークンはすべて作り物。
  */
 import { runInDurableObject } from "cloudflare:test";
@@ -68,7 +68,7 @@ const labeled = (
 
 /**
  * sender が next:implement を付ける（着手の合図）。偽の GitHub のラベルも変える
- * （指揮は今の姿を読んで決める。Webhook は見直しの合図と、回の持ち主の材料）
+ * （オーケストレーターは今の姿を読んで決める。Webhook は見直しの合図と、回の持ち主の材料）
  */
 async function start(f: Factory, issue: number, sender: string) {
   const at = f.now;
@@ -145,15 +145,15 @@ describe("D1 に登録した口で起動する", () => {
   } as const;
 
   /**
-   * 試験の台の指揮は、台帳を読まずに渡した値で動くので、指揮が重ねるのと同じ形（src/director/scope.ts）を渡す。
-   * 指揮が重ねることは scope.test.ts、受け手が重ねることは dispatch.test.ts が確かめる
+   * 試験の台のオーケストレーターは、台帳を読まずに渡した値で動くので、本番で重ねるのと同じ形（src/director/scope.ts）を渡す。
+   * オーケストレーターが重ねることは scope.test.ts、受け手が重ねることは dispatch.test.ts が確かめる
    */
   const overlaid = async (vars: Record<string, string>) => {
     const read = (await withStoredPorts({ ...env, ...vars })) as unknown as Record<string, string>;
     return { ...vars, [STORED_PORTS]: read[STORED_PORTS] ?? "" };
   };
 
-  it("指揮は登録した口を選び、受け手はその URL とトークンで /fire を呼ぶ。/state にトークンは出ない", async () => {
+  it("オーケストレーターは登録した口を選び、受け手はその URL とトークンで /fire を呼ぶ。/state にトークンは出ない", async () => {
     const key = await newKey();
     await register(key.publicJwk, place);
     const f = await Factory.create("live");
@@ -182,6 +182,41 @@ describe("D1 に登録した口で起動する", () => {
     expect(text).not.toContain(STORED_TOKEN);
     expect(text).not.toContain(STORED_URL);
   });
+
+  it.each([
+    ["429", new FakeFire("rate-limited", { retryAfterSeconds: 600 }), "rate-limited", 1],
+    ["断り（401）", new FakeFire("ok", { expectedToken: "another-token" }), "fatal", 1],
+    ["5xx", new FakeFire("server-error"), "error", MAX_FIRE_FAILURES],
+  ])(
+    "仕事を指定した口が %s で使えなければ、次の口に移るのと同じ条件で、フォールバック（種類を分けない口）で起動する",
+    async (_, named, result, calls) => {
+      const key = await newKey();
+      await register(
+        key.publicJwk,
+        { ...place, kind: "implement" },
+        { url: URL_1, token: "test-token-1" },
+      );
+      await register(key.publicJwk, place);
+      const f = await Factory.create("live");
+      f.extraVars = await overlaid({ FIRE_PORTS_PRIVATE_KEY: key.privateJwk });
+      const fallback = new FakeFire("ok", { expectedToken: STORED_TOKEN });
+      ports(f, [URL_1, named], [STORED_URL, fallback]);
+      await start(f, 85511, "dev-a");
+      for (let i = 0; i < 20 && fallback.calls.length === 0; i++) {
+        await f.settle();
+        await f.advance(5 * 60_000);
+      }
+      const last = { port: "login:dev-a", result: "fired", http_status: 200 };
+      expect([named.calls.length, fallback.calls.length]).toEqual([calls, 1]);
+      const all = await attempts(85511);
+      expect(all.at(-1)).toEqual(last);
+      expect(all.slice(0, -1)).toEqual(
+        Array.from({ length: calls }, () =>
+          expect.objectContaining({ port: "login:dev-a/implement", result }),
+        ),
+      );
+    },
+  );
 
   it("登録した口を開けない人（鍵を替えた）は、既定の口で起動せず、人の番にする", async () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
@@ -489,7 +524,7 @@ describe("GET /state の上限（429）の待ち（Issue #201）", () => {
   const fireWaitOf = (body: StateBody, issue: number) =>
     body.plan.find((row) => row.issue === issue)?.fireWait;
 
-  /** 指揮の SQLite の行（口の待ちと、起動の依頼の借りの終わり） */
+  /** オーケストレーターの SQLite の行（口の待ちと、起動の依頼の借りの終わり） */
   const director = (f: Factory) =>
     runInDurableObject(f.stub, (_instance, s) => ({
       ports: s.storage.sql

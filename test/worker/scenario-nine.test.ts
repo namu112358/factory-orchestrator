@@ -1,6 +1,6 @@
 /**
  * 2026-12-16 に本物で流した複雑な流れ（9 件を同時に合図 → 枠 3 つで待ちの列 → 人の操作・PR・CI・リファインメントが重なる）を、
- * 1 本の通しのテストに固定する。受け口から指揮・キュー・/claim・/done・偽の GitHub まで通す。
+ * 1 本の通しのテストに固定する。受け口からオーケストレーター・キュー・/claim・/done・偽の GitHub まで通す。
  *
  * 段は 1 段に 1 件、順に起こす。段ごとに、次の不変条件を確かめる（`invariants`）。
  * - 作業中（AI の番と、Approve 待ちでない外の番）の件数が 3 以下
@@ -183,7 +183,7 @@ describe("9 件を同時に流した本物の流れ（Issue #194）", () => {
     await waiting(2, "implement-wait", "implement");
     expect(firesOf(2)).toEqual([`${I(2)}:1`]);
 
-    // ---- 段 5: PR を閉じて開き直す（I(3)。Approve 待ちの係の PR） ----
+    // ---- 段 5: PR を閉じて開き直す（I(3)。Approve 待ちの AI が作った PR） ----
     await prCreated(3);
     // レビュー待ちは枠を使うので、待ちの I(6) はまだ起動しない
     await waiting(6, "implement-wait", "implement");
@@ -282,7 +282,7 @@ describe("9 件を同時に流した本物の流れ（Issue #194）", () => {
     await merged(1);
     await done(9, "refined");
     await step("段 8（refined）");
-    // 係が next:implement を写し、同じ見直しで実装を起動する（人の門は無い）。
+    // 自動で next:implement を写し、同じ見直しで実装を起動する（人の門は無い）。
     // 作業中は I(2)・I(7) の 2 件なので、空いた 3 つめの枠に入る
     expect(f.github.labelsOf(I(9))).toEqual(expect.arrayContaining(["next:implement"]));
     await startedRun(9, 3, "implement");

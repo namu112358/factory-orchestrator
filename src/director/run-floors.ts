@@ -2,17 +2,17 @@ import type { SqlExec } from "../d1/sql-meter.ts";
 
 const READY_KEY = "runFloors.ready";
 
-/** 指揮が回の番号を振った跡の残る表（issues は前の決まりの台帳で、無い指揮もある） */
+/** オーケストレーターが回の番号を振った跡の残る表（issues は前の決まりの台帳で、無いオーケストレーターもある） */
 const HISTORY = ["fires", "claims", "plan_issues", "issues"];
 
 /**
- * 空から始まる指揮が、D1 の runs にある回の番号より上から数えるための控え。
- * Worker を寄せた・別のアカウントへ D1 ごと移したときは、指揮の台帳は移らず D1 の記録だけが残るので、
+ * 空から始まるオーケストレーターが、D1 の runs にある回の番号より上から数えるための控え。
+ * Worker を寄せた・別のアカウントへ D1 ごと移したときは、オーケストレーターの台帳は移らず D1 の記録だけが残るので、
  * 控えが無いと新しい回が前の回と (repository, issue, run) で重なる。
- * 跡のある指揮は自分の台帳が D1 の回を超えているので、読まない
+ * 跡のあるオーケストレーターは自分の台帳が D1 の回を超えているので、読まない
  */
 export class RunFloors {
-  /** D1 を読めるまで true。この間に台帳を作ると番号が重なるので、指揮は見直さない */
+  /** D1 を読めるまで true。この間に台帳を作ると番号が重なるので、オーケストレーターは見直さない */
   blocked = false;
 
   private readonly ctx: DurableObjectState;
@@ -53,7 +53,11 @@ export class RunFloors {
         .all<{ issue: number; run: number }>();
       rows = read.results;
     } catch (error) {
-      console.warn("D1 の回の番号を読めないので、指揮は見直しを待ちます", repository, error);
+      console.warn(
+        "D1 の回の番号を読めないので、オーケストレーターは見直しを待ちます",
+        repository,
+        error,
+      );
       return;
     }
     storage.transactionSync(() => {

@@ -1,7 +1,7 @@
 /**
- * 係の PR がマージされたのに Issue が開いたまま。
- * - 係の回が作った PR がマージ済みで Issue が開いていれば、人待ち pr-merged（state:needs-help）にして知らせる。台帳のまとまりは閉じない
- * - 係は自分では解かない。人が state:needs-help を外すと解け、同じ回・頭では出し直さず、next:implement が外れたのを見てまとまりを閉じる
+ * AI が作った PR がマージされたのに Issue が開いたまま。
+ * - AI の回が作った PR がマージ済みで Issue が開いていれば、人待ち pr-merged（state:needs-help）にして知らせる。台帳のまとまりは閉じない
+ * - 自動では解かない。人が state:needs-help を外すと解け、同じ回・頭では出し直さず、next:implement が外れたのを見てまとまりを閉じる
  * - 人が Issue を閉じたら済み。人が作った PR（台帳に implement の回が無い）には当てない
  */
 import assert from "node:assert/strict";
@@ -70,7 +70,7 @@ const run = (o: Partial<RunRow> & Pick<RunRow, "run" | "job">): RunRow => ({
   ...o,
 });
 
-/** 係の実装の回が PR #20 を作って終えた台帳 */
+/** AI の実装の回が PR #20 を作って終えた台帳 */
 const implemented: Ledger = {
   ...emptyLedger(ISSUE),
   runs: [
@@ -107,7 +107,7 @@ function step(l: Ledger, o: Observed, now: number) {
   return { p, ledger, observed: { ...o, labels } };
 }
 
-describe("係の PR がマージされ、Issue が開いたまま（Issue #310）", () => {
+describe("AI が作った PR がマージされ、Issue が開いたまま（Issue #310）", () => {
   const o = observed({ labels: [...GO, LABELS.working], pull: pullOf() });
   const now = T0 + 3 * HOUR;
 
@@ -136,14 +136,14 @@ describe("係の PR がマージされ、Issue が開いたまま（Issue #310�
     );
   });
 
-  it("ほかの理由と区別できる: マージされずに閉じた係の PR は pr-closed、Slack の文も別", () => {
+  it("ほかの理由と区別できる: マージされずに閉じた AI が作った PR は pr-closed、Slack の文も別", () => {
     const closed = plan(implemented, { ...o, pull: pullOf({ state: "closed" }) }, now);
     assert.equal(closed.wait, "pr-closed");
     assert.notEqual(REASON_TEXT["pr-merged"], REASON_TEXT["pr-closed"]);
     assert.equal(REASON_TEXT["pr-merged"], "PR はマージされたが Issue が開いたまま");
   });
 
-  it("人待ちの間は、state:needs-help が付いたまま待つ（係は解かない・書かない・閉じない）", () => {
+  it("人待ちの間は、state:needs-help が付いたまま待つ（自動では解かない・書かない・閉じない）", () => {
     const first = step(implemented, o, now);
     const held = plan(first.ledger, first.observed, now + HOUR);
     assert.equal(held.phase, "human-wait");

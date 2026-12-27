@@ -1,5 +1,5 @@
 /**
- * Issue #460: マージの列（Mergify）から外れたが、頭の commit は合格の係の PR を、土台の取り込み（update-branch）で列に戻す。
+ * Issue #460: マージの列（Mergify）から外れたが、頭の commit は合格の AI が作った PR を、土台の取り込み（update-branch）で列に戻す。
  * 1 つの PR に 1 回まで。取り込めない・取り込んでも戻らないときは人待ち（reopened）、列のテストで落ちたら今の直しの流れ。
  * 値はすべて作り物。
  */
@@ -25,7 +25,7 @@ import {
   updateBranchStale,
 } from "../../src/dispatch/core/update-branch.ts";
 import { LABELS } from "../../src/flow/core/labels.ts";
-import { MERGE_QUEUE_CHECK, REQUEUE_HOLD_MS } from "../../src/flow/core/rules.ts";
+import { REQUEUE_HOLD_MS } from "../../src/flow/core/rules.ts";
 import {
   needsBehindRead,
   needsConflictRead,
@@ -35,6 +35,7 @@ import {
   type Observed,
   type ObservedPull,
 } from "../../src/github/core/observe.ts";
+import { MERGIFY } from "../../src/repository/core/merge-queue.ts";
 
 const T0 = Date.UTC(2026, 11, 18, 0, 0, 0);
 const MIN = 60_000;
@@ -48,7 +49,7 @@ const TIMEOUT = "Dequeued — checks timeout";
 const WORKING = [LABELS.implement, LABELS.working];
 const PASS = { state: "success", completedAt: T0 + HOUR } as const;
 
-/** 列から外れた（時間切れ）・頭は合格・土台より遅れている係の PR */
+/** 列から外れた（時間切れ）・頭は合格・土台より遅れている AI が作った PR */
 const pull = (o: Partial<ObservedPull> = {}): ObservedPull => ({
   number: 20,
   state: "open",
@@ -111,10 +112,11 @@ const requested = (o: Partial<Requested> = {}): Requested => ({
   pr: 20,
   sha: SHA_A,
   at: NOW,
+  tries: 0,
   ...o,
 });
 
-describe("列から外れた・頭は合格・土台より遅れている係の PR に、土台の取り込みを頼む", () => {
+describe("列から外れた・頭は合格・土台より遅れている AI が作った PR に、土台の取り込みを頼む", () => {
   it("取り込みを 1 つ頼み、レビュー待ちで頭が替わるのを待つ（Approve 待ちにしない・Ready も頼まない）", () => {
     const p = plan(ledger(), observed(), NOW);
     assert.deepEqual(updates(p), [{ type: "update-branch", issue: ISSUE, pr: 20, sha: SHA_A }]);
@@ -136,6 +138,9 @@ describe("列から外れた・頭は合格・土台より遅れている係の 
     const next = applyPlan(ledger(), p.actions, NOW);
     assert.deepEqual(next.updateRequested, requested());
     assert.deepEqual(parseRequested(encodeRequested(next.updateRequested)), requested());
+    assert.deepEqual(parseRequested(`20:${SHA_A}:${NOW}`), requested(), "前の版の形");
+    const tried = requested({ tries: 3 });
+    assert.deepEqual(parseRequested(encodeRequested(tried)), tried);
     assert.equal(parseRequested(null), null);
     assert.equal(parseRequested("x:y:z"), null);
   });
@@ -232,13 +237,13 @@ describe("取り込みを頼まないとき", () => {
     assert.equal(p.job, "fix");
   });
 
-  it("係の PR でない（係の回が無い）→ 人が進めている。何もしない", () => {
+  it("AI が作った PR でない（AI の回が無い）→ 人が進めている。何もしない", () => {
     const p = plan(emptyLedger(ISSUE), observed({}, [LABELS.implement]), NOW);
     assert.equal(p.phase, "human-driven");
     assert.deepEqual(updates(p), []);
   });
 
-  it("係の回が動いている間は、その回に任せる", () => {
+  it("AI の回が動いている間は、その回に任せる", () => {
     const fix = run({ run: 2, job: "fix", pr: 20, sha: SHA_A, requestedAt: NOW - MIN });
     const p = plan(ledger({}, fix), observed(), NOW);
     assert.deepEqual(updates(p), []);
@@ -257,7 +262,7 @@ const checkRuns = (title: string) => ({
       app: { slug: "pullfrog" },
     },
     {
-      name: MERGE_QUEUE_CHECK,
+      name: MERGIFY.check,
       status: "completed",
       conclusion: "neutral",
       app: { slug: "mergify" },
@@ -283,7 +288,7 @@ describe("列から外れたこと・土台より遅れていることの読み"
     ]) {
       assert.equal(readChecks(checkRuns(title)).queueLeft, false, title);
     }
-    const check = { name: MERGE_QUEUE_CHECK, appSlug: "mergify" };
+    const check = { name: MERGIFY.check, appSlug: "mergify" };
     assert.equal(readsCheck({ ...check, title: TIMEOUT }), true);
     assert.equal(readsCheck({ ...check, title: "Waiting for queue conditions to match" }), false);
   });

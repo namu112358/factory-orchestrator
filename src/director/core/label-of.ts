@@ -1,6 +1,7 @@
 /**
- * 状態の名前から、係が書くもの（ラベル・Issue のステータス・人待ちの理由・進め方）を決める。書くのは、今の姿との差分だけ。
- * 人が付けるラベルと合図は読むだけにする。例外は、整えの回が終わったときに 1 度だけ書くもの（refinedLabels）。
+ * 状態の名前から、オーケストレーターが書くもの（ラベル・Issue のステータス・人待ちの理由・進め方）を決める。書くのは、今の姿との差分だけ。
+ * 人が付けるラベルと合図は読むだけにする。例外は、整えの回が終わったときに 1 度だけ書くもの（refinedLabels と、見立ての確定。flow/core/assessment.ts）と、
+ * 整え直しの頼みで外す next:human（askedAgain）。
  */
 import { END_DEF, FLOW } from "../../flow/core/flow.ts";
 import { LABELS } from "../../flow/core/labels.ts";
@@ -33,14 +34,14 @@ export const LABEL_SINK: Sink = {
 };
 
 /**
- * 係が書く番のラベル。ほかのラベルは読むだけにする。例外: refine はリファインメントを始めたら外し、合図は Issue が閉じたら
+ * オーケストレーターが書く番のラベル。ほかのラベルは読むだけにする。例外: refine はリファインメントを始めたら外し、合図は Issue が閉じたら
  * 外す（開き直したら、人が合図を付け直すまで待つ）。整えの回の終わりに書くラベル（refinedLabels）は番のラベルではないので、
  * ここには入れない
  */
 export const OWN_LABELS: readonly string[] = [LABELS.working, LABELS.answer, LABELS.help];
 
 /**
- * 係が 1 度だけ書くラベル（flow.json の ends の adds）。進め方は、整えの回がリスクと難易度で決める（docs/jobs/refine.md）
+ * 自動で 1 度だけ付けるラベル（flow.json の ends の adds）。進め方は、整えの回がリスクと難易度で決める（docs/jobs/refine.md）
  */
 export function refinedLabels(outcome: DoneOutcome): StatusLabel[] {
   return [...END_DEF[outcome].adds];
@@ -55,7 +56,7 @@ const RENAMED: Readonly<Record<string, StatusLabel>> = {
 };
 
 /**
- * 控え（指揮の SQLite の plan_issues.mode_add。`,` でつなぐ）を読む
+ * 控え（オーケストレーターの SQLite の plan_issues.mode_add。`,` でつなぐ）を読む
  */
 export function parseAdding(text: string | null): StatusLabel[] {
   if (text === null) return [];
@@ -76,6 +77,30 @@ export function addingLeft(adding: readonly StatusLabel[], done: readonly string
   return adding.filter((l) => !done.includes(l));
 }
 
+/**
+ * 整えの回が付けた next:human の控え（plan_issues.handed_back）。wrote: 付けると決めた・alone: next:refine の無い姿で
+ * 付いているのを見た・null: 整えの回が付けたものではない（または、もう外れた）
+ */
+export type HandedBack = "wrote" | "alone" | null;
+
+/**
+ * 今の姿で控えを進める。alone を経るのは、next:refine の外し残りを、人の新しい頼みと読まないため。一度でも外れたら null に
+ * するのは、その後に付いた next:human が、人が止めたものだから
+ */
+export function handedNext(
+  handed: HandedBack,
+  labels: readonly string[],
+  pending: readonly StatusLabel[],
+): HandedBack {
+  if (handed === null) return null;
+  if (!labels.includes(LABELS.human)) return pending.includes(LABELS.human) ? handed : null;
+  return labels.includes(LABELS.refine) ? handed : "alone";
+}
+
+/** 整えの回が付けた next:human が残ったまま、人が next:refine を足した（整え直しの頼み） */
+export const askedAgain = (handed: HandedBack, labels: readonly string[]): boolean =>
+  handed === "alone" && labels.includes(LABELS.human) && labels.includes(LABELS.refine);
+
 /** done（Issue が閉じた）なら書かない（控えも捨てる。閉じた Issue に着手の合図を付けない） */
 export function addingNow(
   phase: Phase,
@@ -85,15 +110,15 @@ export function addingNow(
   return phase === "done" ? [] : addingLeft(adding, labels);
 }
 
-/** set: 係のラベルをこれ 1 つにする（null なら全部外す）。also は一緒に外す人の入力。drop: 挙げたラベルだけを外す */
+/** set: 自動で付けるラベルをこれ 1 つにする（null なら全部外す）。also は一緒に外す人の入力。drop: 挙げたラベルだけを外す */
 export type LabelWant =
   | { kind: "set"; label: StatusLabel | null; also: StatusLabel[] }
   | { kind: "drop"; labels: StatusLabel[] }
   | { kind: "keep" };
 
 /**
- * この仕事のまとまりと係の回のかかわり。none: このまとまりの回が台帳に無い（人が自分で進めている）・ran: 回がある（作業中に
- * 係が state:working を書いた）・merged: 係の回が作った PR がマージされ、Issue が開いたまま
+ * この仕事のまとまりと AI の回のかかわり。none: このまとまりの回が台帳に無い（人が自分で進めている）・ran: 回がある（作業中に
+ * オーケストレーターが state:working を書いた）・merged: AI の回が作った PR がマージされ、Issue が開いたまま
  */
 export type Stake = "none" | "ran" | "merged";
 
@@ -104,7 +129,7 @@ const set = (label: StatusLabel | null, also: StatusLabel[] = []): LabelWant => 
 });
 
 /**
- * 理由のラベルを書かない人待ちと人が進めているは、係の回があれば、係が作業中に書いた state:working だけを外す（係の回が
+ * 理由のラベルを書かない人待ちと人が進めているは、AI の回があれば、作業中に自動で書いた state:working だけを外す（AI の回が
  * 無ければ、人が付けたものとして触らない）。merged なら着手の合図 next:implement も外す（仕事のまとまりを終える。Issue は閉じない）
  */
 export function labelOf(

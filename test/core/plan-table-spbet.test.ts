@@ -43,7 +43,7 @@ describe("場面の表 S（人待ちの出口）", () => {
       [implemented()],
       [waitRow({ reason: "ready-failed", since: T0 + 2 * HOUR, sha: "a1" })],
     );
-    // ラベルが付いている間は人待ち（PR はまだ draft で、頭も同じなので、係は自分で解かない）
+    // ラベルが付いている間は人待ち（PR はまだ draft で、頭も同じなので、自動で解かない）
     const held = plan(l, observed({ labels: [...GO, LABELS.help], pull: passed }), T0 + 3 * HOUR);
     assert.equal(held.phase, "human-wait");
     assert.deepEqual(held.actions, []);
@@ -132,7 +132,7 @@ describe("場面の表 P（出来事の順・遅れ・落ち）", () => {
       "approve-wait",
     );
     const merged = pull({ state: "merged", draft: false, closedAt: T0 + 2 * HOUR });
-    // 係の PR がマージされ、Issue が開いたまま: 人待ち pr-merged で知らせる
+    // AI が作った PR がマージされ、Issue が開いたまま: 人待ち pr-merged で知らせる
     const open = plan(l, { ...base, pull: merged }, T0 + 5 * HOUR);
     assert.equal(open.phase, "human-wait");
     assert.equal(open.wait, "pr-merged");
@@ -142,7 +142,7 @@ describe("場面の表 P（出来事の順・遅れ・落ち）", () => {
 });
 
 describe("場面の表 B・E", () => {
-  it("B3: 係の回が無いのに、Issue のブランチに PR が開いた（人のセッション）→ 人が進めている。起動しない", () => {
+  it("B3: AI の回が無いのに、Issue のブランチに PR が開いた（人のセッション）→ 人が進めている。起動しない", () => {
     const o = observed({ labels: GO, pull: pull({ ci: FAIL(T0 + HOUR) }) });
     const p = plan(ledger(), o, T0 + 2 * HOUR);
     assert.equal(p.phase, "human-driven");
@@ -228,7 +228,7 @@ describe("場面の表 B・E", () => {
 describe("場面の表 T（Issue のステータス）", () => {
   it("T1: 人が画面で担当者を付けて、GitHub がステータスを Todo に動かした（合図のラベルは無い）→ 起動しない。ステータスを戻す", () => {
     const todo = { name: "Todo", category: "planned" as const };
-    // 係が持っていない Issue: 人が進めているので、ステータスも書かない
+    // オーケストレーターが持っていない Issue: 人が進めているので、ステータスも書かない
     const fresh = plan(ledger(), observed({ assignees: ["someone"], status: todo }), T0);
     assert.equal(fresh.phase, "human-driven");
     assert.deepEqual(fresh.actions, []);
@@ -260,7 +260,7 @@ describe("場面の表 T（Issue のステータス）", () => {
     ]);
   });
 
-  it("T2: 係がステータスを書いた後に、その status_changed が届く → 今の姿は変わらないので、何もしない", () => {
+  it("T2: オーケストレーターがステータスを書いた後に、その status_changed が届く → 今の姿は変わらないので、何もしない", () => {
     const working = ledger([run({ run: 1, job: "implement" })]);
     const s = step(
       working,

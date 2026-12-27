@@ -5,7 +5,7 @@ import { LABELS } from "../../flow/core/labels.ts";
 import type { DoneOutcome, IssueState, Job } from "../../flow/core/types.ts";
 import type { Observed } from "../../github/core/observe.ts";
 /**
- * plan の台帳を、指揮の中で書き換える純関数。plan の「台帳に書くこと」を当てる applyPlan と、GitHub からは読めないこと
+ * plan の台帳を、オーケストレーターの中で書き換える純関数。plan の「台帳に書くこと」を当てる applyPlan と、GitHub からは読めないこと
  * （起動した・取った・生存・終わり）を回の行に書く関数。
  */
 import { selectToStart } from "./gate.ts";
@@ -21,6 +21,7 @@ import {
   type RunRow,
   type WaitRow,
 } from "./plan.ts";
+import { isRequeueWrite, requestedAfter, type RequeueWrite } from "./requeue.ts";
 
 export function emptyLedger(issue: number): Ledger {
   return { issue, runs: [], waits: [], heads: [], closedAt: null };
@@ -55,14 +56,22 @@ export function applyPlan(
     closedAt: ledger.closedAt,
     ...(ledger.updateRequested === undefined ? {} : { updateRequested: ledger.updateRequested }),
   };
-  for (const a of actions) applyAction(next, a, now, owner);
+  for (const a of actions) {
+    if (isRequeueWrite(a)) next.updateRequested = requestedAfter(next.updateRequested, a, now);
+    else applyAction(next, a, now, owner);
+  }
   return next;
 }
 
 /** applyPlan が写した台帳。写しだけを書き換える */
 type Draft = Ledger & { runs: RunRow[]; waits: WaitRow[]; heads: HeadRow[] };
 
-function applyAction(next: Draft, a: PlanAction, now: number, owner: string | null): void {
+function applyAction(
+  next: Draft,
+  a: Exclude<PlanAction, RequeueWrite>,
+  now: number,
+  owner: string | null,
+): void {
   switch (a.type) {
     case "fire": {
       next.runs.push({
@@ -101,10 +110,6 @@ function applyAction(next: Draft, a: PlanAction, now: number, owner: string | nu
     }
     case "close": {
       next.closedAt = now;
-      break;
-    }
-    case "update-branch": {
-      next.updateRequested = { pr: a.pr, sha: a.sha, at: now };
       break;
     }
     case "field":
@@ -175,7 +180,7 @@ function applyWaitAction(
 
 /**
  * 起動する回の番号を、床（台帳を作った時に、その Issue で前に使っていた回の番号）より上にする。D1 の回の行（runs）と、
- * 指揮の取った記録（claims）で、前の回と重ならないため
+ * オーケストレーターの取った記録（claims）で、前の回と重ならないため
  */
 export function liftRuns<P extends Plan>(p: P, floor: number): P {
   if (floor <= 0) return p;
@@ -213,14 +218,27 @@ export function fireGaveUp(ledger: Ledger, run: number, job: Job, at: number): L
   return patchRun(ledger, run, (r) => ({ ...r, end: "fire-failed", endedAt: at }));
 }
 
+/** まだ取られていない、いちばん新しい回 */
+function claimable(ledger: Ledger, run: number): RunRow | null {
+  const r = ledger.runs.find((x) => x.run === run);
+  if (!r || run !== lastRun(ledger) || r.end !== null || r.claimedAt !== null) return null;
+  return r;
+}
+
+/** 起動したセッションが宛先違いで断った。起動の結果より先に届くこともある。取られた回・終わった回・古い回なら null */
+export function refused(ledger: Ledger, run: number, at: number): Ledger | null {
+  if (claimable(ledger, run) === null) return null;
+  return patchRun(ledger, run, (x) => ({ ...x, end: "fire-mismatch", endedAt: at }));
+}
+
 /** `/claim`。起動の結果より先に届いたら、取った時刻を起動した時刻にもする */
 export function claimed(
   ledger: Ledger,
   run: number,
   at: number,
 ): { ledger: Ledger; job: Job } | null {
-  const r = ledger.runs.find((x) => x.run === run);
-  if (!r || run !== lastRun(ledger) || r.end !== null || r.claimedAt !== null) return null;
+  const r = claimable(ledger, run);
+  if (r === null) return null;
   return {
     job: r.job,
     ledger: patchRun(ledger, run, (x) => ({ ...x, claimedAt: at, firedAt: x.firedAt ?? at })),
@@ -276,9 +294,35 @@ export function answered(
   };
 }
 
+const waitLabel = (w: WaitRow): string | null => {
+  if (w.reason === "human" || w.reason === "missing") return null;
+  return w.reason === "answer" ? LABELS.answer : LABELS.help;
+};
+
+function waitWritten(w: WaitRow, label: string, sync: LabelNames, now: number): WaitRow {
+  const wrote = w.labelWrittenAt === null && sync.add.includes(label);
+  if (w.releasedAt === null) return wrote ? { ...w, labelWrittenAt: now } : w;
+  // 理由のラベルを書く写しが、人待ちを解いた後に流れた（書く前に原因が消えた）: 付いたラベルは消し残しとして、
+  // 外し終えていないことにする（次の見直しが外す。人が止めたと読まない）
+  if (wrote) return { ...w, labelWrittenAt: now, labelClearedAt: null };
+  const cleared = w.labelClearedAt === null && sync.remove.includes(label);
+  return cleared ? { ...w, labelClearedAt: now } : w;
+}
+
+type LabelNames = { add: readonly string[]; remove: readonly string[] };
+
+/** 人待ちの理由のラベルを書き終えた・外し終えた時刻を、今のまとまりの行に書く */
+export function waitsWritten(ledger: Ledger, sync: LabelNames, now: number): WaitRow[] {
+  const opened = ledger.closedAt ?? Number.NEGATIVE_INFINITY;
+  return ledger.waits.map((w) => {
+    const label = waitLabel(w);
+    return label === null || w.since <= opened ? w : waitWritten(w, label, sync, now);
+  });
+}
+
 /**
- * 係が next:implement を外し終えた（ラベルの写しを書き終えた）。前の見直し（phase）が「人が進めている」で、このまとまりに
- * 係の回があるなら、係の回の PR がマージされて Issue が開いたままの、仕事のまとまりの終わり（plan が next:implement を外すのは、
+ *  next:implement を外し終えた（ラベルの写しを書き終えた）。前の見直し（phase）が「人が進めている」で、このまとまりに
+ * AI の回があるなら、AI の回の PR がマージされて Issue が開いたままの、仕事のまとまりの終わり（plan が next:implement を外すのは、
  * ほかに閉じたときだけ）なので、ここで台帳のまとまりを閉じる。外し終えた後に人が付け直した next:implement は、次の見直しで
  * 新しいまとまりの合図として読む（もう一度外さない）
  */
@@ -294,6 +338,19 @@ export function readyCleared(
   return { ...ledger, closedAt: at };
 }
 
+/**
+ * AI がこの Issue を進めているか（人の PR を同じブランチから作らせない）。回が終わった後も、実装の回のあるまとまりは、
+ * 人が引き取る（human-driven）まで、AI が PR の直しと人待ちの続きを受け持つ。引き取った後は、終わりを知らせずに落ちた
+ * rereview の回の行が開いたまま残っていても、数えない（この行は期限でも引き取りでも閉じない）
+ */
+export function heldByAi(ledger: Ledger, phase: string | null): boolean {
+  const opened = ledger.closedAt ?? Number.NEGATIVE_INFINITY;
+  if (phase === "human-driven") return false;
+  return ledger.runs.some(
+    (r) => r.requestedAt > opened && (r.end === null || r.job === "implement"),
+  );
+}
+
 /** `/owner` の答え。人が止めた回は stale になり、セッションは外へ送る前に降りる */
 export function ownerOfRun(
   claim: { run: number; outcome: string | null } | null,
@@ -306,26 +363,32 @@ export function ownerOfRun(
   return "current";
 }
 
+/** 関門の材料（ほかの Issue・枠の上限・待たせるか） */
+type PlanGate = {
+  others: readonly IssueState[];
+  waitingSince: number;
+  owners?: Owners;
+  limits?: Limits;
+  options?: Omit<PlanOptions, "room">;
+  held?: (first: Plan & { job: Job }) => boolean;
+};
+
 /**
- * 1 つの Issue を、関門を含めて決める（planAll と同じ数え方）。ほかの Issue は、指揮が前に導いた状態（others）で数える。
- * held が真の仕事（起動の口の残りが少ない。core/fire-budget.ts）は、枠が空いていても起動せず、待ちのままにする
+ * 1 つの Issue を、関門を含めて決める（planAll と同じ数え方）。ほかの Issue は、オーケストレーターが前に導いた状態（others）で数える。
+ * held が真の仕事（起動の口の残りが少ない・自動で拾う 1 日の上限に届いたなど）は、枠が空いていても起動せず、待ちのままにする
  */
 export function planOne(
   ledger: Ledger,
   observed: Observed,
   now: number,
-  others: readonly IssueState[],
-  waitingSince: number,
-  owners?: Owners,
-  limits?: Limits,
-  options: Omit<PlanOptions, "room"> = {},
-  held: (job: Job) => boolean = () => false,
+  { others, waitingSince, owners, limits, options = {}, held = () => false }: PlanGate,
 ): Planned {
   const first = plan(ledger, observed, now, { ...options, room: false });
   // 書いた人で拾わない Issue は仕事にならないので、枠の有無で変わらない
   const autoSkip = autoSkipOf(first, observed, ledger, options);
   const linkedHold = linkedHoldOf(first, observed, ledger);
-  if (first.job === null || held(first.job)) return { ...first, autoSkip, linkedHold };
+  const { job } = first;
+  if (job === null || held({ ...first, job })) return { ...first, autoSkip, linkedHold };
   const mine: IssueState = { ...gateState(first, ledger), waitingSince };
   const states = [...others.filter((s) => s.issue !== observed.issue), mine];
   const chosen = selectToStart(states, owners, limits);
@@ -348,14 +411,16 @@ export type PlanVars = {
   PLAN_WRITE_STATUS?: string;
   PLAN_CONFLICT_RECHECK_MS?: string;
   PLAN_AUTO_REFINE?: string;
+  PLAN_AUTO_PICK_PER_DAY?: string;
   PLAN_OVERLAP_GATE?: string;
 };
 
 /**
  * coalesceMs: 合図から見直すまで待つ長さ（同じ Issue の合図を 1 回の見直しにまとめる）。readsPerHour: 1 時間に GitHub を読む
  * 回数の上限（超えたら、急がない見直しを次の時間帯に回す。急ぐ見直しは、この 2 倍で止める）。conflictRecheckMs: 衝突を
- * 読んだら GitHub が計算中だったとき、もう一度見直すまでの間。autoRefine: 優先度のラベルで自動のリファインメントを拾うか
- * （flow/core/triage.ts。リポジトリごとに明示して入れる。既定は切）。overlapGate: 触るファイルが重なる仕事が動いている間、
+ * 読んだら GitHub が計算中だったとき、もう一度見直すまでの間。autoRefine: 合図の無い Issue も自動のリファインメントで拾うか
+ * （flow/core/triage.ts。リポジトリごとに明示して入れる。既定は切）。autoPickPerDay: その 1 日の件数の
+ * 上限（無い・読めなければ null で、上限無し）。overlapGate: 触るファイルが重なる仕事が動いている間、
  * 実装に着手しないか（core/overlap.ts。既定は入）
  */
 export type PlanSettings = {
@@ -364,6 +429,7 @@ export type PlanSettings = {
   writeStatus: boolean;
   conflictRecheckMs: number;
   autoRefine: boolean;
+  autoPickPerDay: number | null;
   overlapGate: boolean;
 };
 
@@ -373,7 +439,7 @@ export const DEFAULT_CONFLICT_RECHECK_MS = 45_000;
 export const MAX_CONFLICT_RECHECKS = 5;
 export const DEFAULT_READS_PER_HOUR = 1_200;
 
-const nonNegative = (raw: string | undefined, fallback: number): number => {
+const nonNegative = <T>(raw: string | undefined, fallback: T): number | T => {
   const v = (raw ?? "").trim();
   if (!/^\d+$/u.test(v)) return fallback;
   const n = Number(v);
@@ -391,6 +457,7 @@ export function planSettings(vars: PlanVars): PlanSettings {
       nonNegative(vars.PLAN_CONFLICT_RECHECK_MS, DEFAULT_CONFLICT_RECHECK_MS),
     ),
     autoRefine: vars.PLAN_AUTO_REFINE === "true",
+    autoPickPerDay: nonNegative(vars.PLAN_AUTO_PICK_PER_DAY, null),
     overlapGate: vars.PLAN_OVERLAP_GATE !== "false",
   };
 }

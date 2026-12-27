@@ -1,6 +1,6 @@
 # 新しいリポジトリを足す（Issue #349）
 
-係を新しいリポジトリに入れるときの流れを、順に 1 本で示します。そのリポジトリのアカウント（個人・組織）の Worker がもう動いていれば、下の「台帳に足す」だけで済みます。「流れ」は、そのアカウントの最初の Worker を配るときのものです。中身は、それぞれの段の文書にあります。この文書は、どの段でどれを読むかと、何をスクリプトで作り何を人が手で行うかだけを書きます。
+オーケストレーターを新しいリポジトリに入れるときの流れを、順に 1 本で示します。そのリポジトリのアカウント（個人・組織）の Worker がもう動いていれば、下の「台帳に足す」だけで済みます。「流れ」は、そのアカウントの最初の Worker を配るときのものです。中身は、それぞれの段の文書にあります。この文書は、どの段でどれを読むかと、何をスクリプトで作り何を人が手で行うかだけを書きます。
 
 この文書の値（リポジトリの名前・キューの名前・URL）は、どれも作り物です。本物の値は、リポジトリに書きません。
 
@@ -8,7 +8,7 @@
 
 | だれが                                                          | 何を                                                                                |
 | --------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
-| スクリプト（`scripts/provision-repository.ts`。人が手元で流す） | キュー 3 つ・見るリポジトリのラベル 7 つ・見るリポジトリの Webhook 1 つ             |
+| スクリプト（`scripts/provision-repository.ts`。人が手元で流す） | キュー 4 つ・見るリポジトリのラベル 7 つ・見るリポジトリの Webhook 1 つ             |
 | 人の手                                                          | GitHub App を入れる・GitHub の環境と値・配る・Routine・クラウドの環境・Slack・Axiom |
 
 D1 は作りません（同じアカウントの Worker は 1 つを共有する。[repositories.md](../design/repositories.md)）。別の Cloudflare アカウントに置くときだけ、そのアカウントに D1 を作ります（[deploy.md](deploy.md) の「別の Cloudflare アカウントに配る」）。
@@ -17,7 +17,7 @@ D1 は作りません（同じアカウントの Worker は 1 つを共有する
 
 1. **決める**: 見るリポジトリ（`owner/name`）・Worker の名前・キューの名前の頭（`QUEUE_PREFIX`）を決めます（付け方は [deploy.md](deploy.md) の「名前の決め方」）。分けて配る考え方とキューの名前の付け方は [repositories.md](../design/repositories.md) の「決めたこと」「Worker をもう 1 つ配る手順」にあります。今の仕組みが動いているリポジトリに影で並べるときは、先に [shadow.md](shadow.md) の「先に結論」「前提」を読みます。
 2. **D1 の形を確かめる**: 2 つめのリポジトリを配る前に済ませておくマイグレーション（`0025`・`0031`）は、[repositories.md](../design/repositories.md) の「当てる順」にあります。
-3. **GitHub App を入れる（人）**: 見るリポジトリのアカウントの GitHub App（非公開。アカウントごとに 1 つ）を、見るリポジトリに入れます。そのアカウントにまだ App が無ければ、[setup.md](setup.md) の「秘密の値を置く」の権限で作ります。係は、この App のインストールのトークンで読み書きし（`GITHUB_APP_ID`・`GITHUB_APP_PRIVATE_KEY`）、係の PR も作ります（App の Pull requests は Read and write。`GITHUB_PR_APP_ID` は、PR を別の App に作らせるときだけ置きます）。個人のトークン（`GITHUB_READ_TOKEN`・`GITHUB_WRITE_TOKEN`）は、App を使わないときだけ置きます。
+3. **GitHub App を入れる（人）**: 見るリポジトリのアカウントの GitHub App（非公開。アカウントごとに 1 つ）を、見るリポジトリに入れます。そのアカウントにまだ App が無ければ、[setup.md](setup.md) の「秘密の値を置く」の権限で作ります。オーケストレーターは、この App のインストールのトークンで読み書きし（`GITHUB_APP_ID`・`GITHUB_APP_PRIVATE_KEY`）、AI が作った PR も作ります（App の Pull requests は Read and write。`GITHUB_PR_APP_ID` は、PR を別の App に作らせるときだけ置きます）。個人のトークン（`GITHUB_READ_TOKEN`・`GITHUB_WRITE_TOKEN`）は、App を使わないときだけ置きます。
 4. **GitHub の環境と値（人）**: [deploy.md](deploy.md) の「初めて入れる」の 3 に従い、Worker の GitHub の環境を作り、配りの値と Worker の値（`WORKER_SECRET_<名前>`・`WORKER_VAR_<名前>`）を置きます。どの値を置くか（台帳で指すときに置かない値も）は [setup.md](setup.md) の「見るリポジトリの指し方」と、[repositories.md](../design/repositories.md) の「環境に置く値」「秘密の値」です。
 5. **キューを作る（スクリプト）**: 下の「スクリプトで作る」を、まず dry-run で流し、`--apply` で作ります。この段で、ラベルと Webhook も一緒に作れます。Webhook の秘密の値がまだ無ければ、Webhook だけ後（7 で配った後）で、もう一度流して作ります。
 6. **配る Worker に並べる（人）**: 環境の名前を、リポジトリの変数 `DEPLOY_ENVIRONMENTS` に足します。配りは、必ず要る秘密の値か、GitHub に書く資格（App の 2 つか `GITHUB_WRITE_TOKEN`）が環境に無いと止まります（名前・要るかどうか・用途は `src/repository/core/env-names.ts` の表 1 か所）。
@@ -41,7 +41,7 @@ Webhook を GitHub App で受けている Worker（[app-webhook.md](app-webhook.
      "INSERT INTO repositories (repository, mode, settings, updated_at) VALUES ('example-owner/example-repo', 'shadow', '{\"BASE_BRANCH\":\"develop\"}', unixepoch() * 1000) ON CONFLICT (repository) DO UPDATE SET mode = excluded.mode, settings = excluded.settings, updated_at = excluded.updated_at"
    ```
 
-   足した後、`GET /state` の `repositories` で、その行の `mode` と、読まれた設定の名前（`settings`）・読まれなかった名前（`ignored`）・JSON の壊れ（`malformed`）を確かめます。書き換えた `mode` は、配り直さずに効きます。キューの受け手と受け口には次の依頼・呼び出しから、指揮には次の出来事かアラームで効きます（指揮は、前に読んでから 30 秒より近ければ読み直さない）。
+   足した後、`GET /state` の `repositories` で、その行の `mode` と、読まれた設定の名前（`settings`）・読まれなかった名前（`ignored`）・JSON の壊れ（`malformed`）を確かめます。書き換えた `mode` は、配り直さずに効きます。キューの受け手と受け口には次の依頼・呼び出しから、オーケストレーターには次の出来事かアラームで効きます（オーケストレーターは、前に読んでから 30 秒より近ければ読み直さない）。
 
 3. **ラベルと Webhook を作る（スクリプト）**: 下の「スクリプトで作る」を、`--queue-prefix`・`--account-id` の代わりに `--registry` を付けて流します（キューは作らない）。`--worker-url` は Worker の URL そのまま（頭を付けない）、Webhook の秘密の値は、その Worker の `GITHUB_WEBHOOK_SECRET` です。Webhook を GitHub App で受けている Worker では、`--no-webhook` も付けます（リポジトリの Webhook を作ると、同じ出来事が 2 回届く）。
 4. **Routine を向ける（人）**: Routine と起動の口は、リポジトリごとに 1 つ作ります（1 つの Routine に複数のリポジトリを付けると、リポジトリのフックが効かない。Issue #846）。環境は、その Worker の Routine の環境を、そのまま使います（URL に頭を入れない）。
@@ -56,13 +56,15 @@ Webhook を GitHub App で受けている Worker（[app-webhook.md](app-webhook.
 
    頭まで入れた URL の環境（前の形）から移すときは、次の順にします。逆にすると、Routine が毎回何もせずに終わるか、生存の印が届かずに期限切れになります。
    1. 起動の文に `repository` を入れる版の Worker を配る。
-   2. 係が見る各リポジトリの既定のブランチのフック（`.claude/hooks/owner-guard.mjs`）が、`done_url` を読む版であることを確かめる（写しを置いているリポジトリは、写しも替える）。古いままだと、頭の無い `/owner` に聞いて断られ、フックは通すので、古い回の push を止められません。
+   2. 対象の各リポジトリの既定のブランチのフック（`.claude/hooks/owner-guard.mjs`）が、`done_url` を読む版であることを確かめる（写しを置いているリポジトリは、写しも替える）。古いままだと、頭の無い `/owner` に聞いて断られ、フックは通すので、古い回の push を止められません。
    3. 各 Routine の指示文を、[prompt.md](../routine/prompt.md) の今の版に貼り替える。
    4. Routine の環境を、頭の無い 1 つにまとめる。
 
-5. **確かめる**: `GET /state`・`GET /board` に頭（`/r/example-owner/example-repo`）を付けると、そのリポジトリの指揮を読みます。影の確かめ方は [shadow.md](shadow.md) の「配って確かめる」です。
+5. **確かめる**: `GET /state`・`GET /board` に頭（`/r/example-owner/example-repo`）を付けると、そのリポジトリのオーケストレーターを読みます。影の確かめ方は [shadow.md](shadow.md) の「配って確かめる」です。
 
-D1 の書き込みの上限（`D1_WRITE_ROWS_PER_HOUR`・`D1_DAILY_WRITE_LIMIT`）と見直しの読みの上限（`PLAN_READS_PER_HOUR`）は、指揮（リポジトリ）ごとに数えます。置いているなら、リポジトリを足すときに、数で割った値に置き直します。
+6. **動かし方を書く（人。勧める）**: そのリポジトリの `AGENTS.md` に「動かし方」の節を置くと、AI が PR ごとに変更前と変更後を動かして証拠を付けやすくなります。書くことは [verify.md](../jobs/verify.md) の「動かし方をリポジトリに書いておく」です。無くても動きますが、画面の証拠が「確かめられなかった」になりやすくなります。PR の Artifacts のタブは、見る人が GitHub の Feature preview で有効にします。
+
+D1 の書き込みの上限（`D1_WRITE_ROWS_PER_HOUR`・`D1_DAILY_WRITE_LIMIT`）と見直しの読みの上限（`PLAN_READS_PER_HOUR`）は、オーケストレーター（リポジトリ）ごとに数えます。置いているなら、リポジトリを足すときに、数で割った値に置き直します。
 
 ## スクリプトで作る（`scripts/provision-repository.ts`）
 
@@ -90,7 +92,7 @@ node --experimental-strip-types scripts/provision-repository.ts \
 
 - 値は、引数の代わりに環境変数 `PROVISION_REPOSITORY`・`QUEUE_PREFIX`・`WORKER_PUBLIC_URL`・`CLOUDFLARE_ACCOUNT_ID` でも渡せます。欠けたら、何も読まずに止まります。
 - 作るもの:
-  - キュー: `<頭>-github-sync`・`<頭>-fire`・`<頭>-slack`（名前の終わりは `src/repository/core/queues.ts` から取る）。
+  - キュー: `<頭>-github-sync`・`<頭>-fire`・`<頭>-issue-label`・`<頭>-slack`（名前の終わりは `src/repository/core/queues.ts` から取る）。
   - ラベル: `src/flow/core/labels.ts` の `LABEL_SPECS`（色と説明は `src/flow/core/flow.json` の `labels`）。
   - Webhook: 送り先 `<Worker の URL>/github`・Content type `json`・出来事は Issues・Pull requests・Pull request reviews・Issue comments・Check runs・Check suites・Sub issues（[setup.md](setup.md) の「GitHub の Webhook を置く」と同じ）。今ある Webhook は送り先の URL で見分けます。
 - 何度流しても同じ結果になります。あるものは作り直しません。ラベルの色・説明がずれていれば、dry-run で出し、`--apply` で直します（`PATCH`）。

@@ -12,6 +12,7 @@ import { join, resolve } from "node:path";
 
 import { currentBranch, git, record, storeDir } from "./findings.mjs";
 import { isCommitPush, isMain, readInput, sendsCommits, splitCommands } from "./owner-guard.mjs";
+import { repositoryAt } from "./push-report.mjs";
 
 /** 流す順。lint は typecheck が書く型のファイル（wrangler types の worker-configuration.d.ts）が無いと落ちる */
 export const CHECKS = ["typecheck", "format:check", "lint"];
@@ -124,6 +125,27 @@ const sameRepository = (dir, root) => {
   return store !== null && store === storeDir(root);
 };
 
+/** 送る場所を確かに読める、ただの push（前に付くのは cd が 1 つまで） */
+const PLAIN_PUSH =
+  /^\s*(?:cd (?<cd>[\w./][\w./-]*) && )?git (?:-C (?<at>[\w./][\w./-]*) )?push(?: [\w./:+=-]+)*\s*$/u;
+
+/**
+ * 確かに、ほかのリポジトリの push か。ほかのリポジトリの push に、このプロジェクトの検査を求めない。
+ * 決まった形だけを受けるのは、シェルを読み違えて、このリポジトリの push を検査なしで通さないため。
+ * origin で比べるのは、このリポジトリの 2 つめの clone を見送らないため
+ * @param {string} command
+ * @param {string} cwd
+ * @param {string} project
+ */
+function isForeignPush(command, cwd, project) {
+  const plain = PLAIN_PUSH.exec(command)?.groups;
+  if (plain === undefined) return false;
+  const dir = resolve(cwd, plain.cd ?? ".", plain.at ?? ".");
+  if (!existsSync(dir)) return false;
+  const [there, here] = [dir, project].map((place) => repositoryAt(place)?.path.toLowerCase());
+  return there !== undefined && here !== undefined && there !== here;
+}
+
 /**
  * @param {{ ours: boolean, root: string }} place
  * @param {string} command
@@ -203,7 +225,9 @@ export function decide(input, { root, run = runScript, exists = existsSync } = {
   const command = pushCommand(input);
   if (command === null) return { decision: "pass" };
   const project = root || process.env.CLAUDE_PROJECT_DIR || process.cwd();
-  const place = placeOf(command, input.cwd ?? project, project);
+  const cwd = input.cwd ?? project;
+  if (isForeignPush(command, cwd, project)) return { decision: "pass" };
+  const place = placeOf(command, cwd, project);
   const reason =
     setupRefusal(place, command, exists) ?? checkRefusal(place, run);
   return reason === null ? { decision: "pass" } : { decision: "deny", reason };

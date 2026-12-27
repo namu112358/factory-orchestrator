@@ -129,7 +129,7 @@ describe("GitHub の出来事 → 番の出来事（ラベル）", () => {
     assert.equal(labelEvent("unlabeled", "next:refine", [])?.type, "unrefine");
   });
 
-  it("指揮が書くラベル（next:implement・next:human を含む）の出来事は、送り手で捨てない（こだまは指揮が中身で見分ける。#70）", () => {
+  it("オーケストレーターが書くラベル（next:implement・next:human を含む）の出来事は、送り手で捨てない（こだまはオーケストレーターが中身で見分ける。#70）", () => {
     for (const label of WRITTEN_LABELS) {
       for (const action of ["labeled", "unlabeled"] as const) {
         const labels = action === "labeled" ? [label, "next:implement"] : ["next:implement"];
@@ -152,11 +152,9 @@ describe("整える仕事の終わり方（/done の refined・refined-interacti
     for (const job of ["implement", "fix", "rereview"] as const) {
       assert.equal(outcomeFits(job, "refined-interactive"), false, job);
     }
-    assert.deepEqual(parseDoneInput({ issue: 7, run: 1, outcome: "refined-interactive" }), {
-      issue: 7,
-      run: 1,
-      outcome: "refined-interactive",
-    });
+    const assessment = { risk: "risk:minor", effort: "effort:low", priority: "priority:p2" };
+    const done = { issue: 7, run: 1, outcome: "refined-interactive" };
+    assert.deepEqual(parseDoneInput({ ...done, ...assessment }), { ...done, assessment });
   });
 });
 

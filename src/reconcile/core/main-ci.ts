@@ -1,7 +1,7 @@
 import { mainCiMarker } from "../../github/core/main-ci-request.ts";
 import type { CheckState, FailedCheck } from "../../github/core/observe.ts";
 
-/** open: 係が作った開いている Issue（mainCiIssues） */
+/** open: 自動で作った開いている Issue（mainCiIssues） */
 export type MainCiInput = {
   branch: string;
   sha: string | null;
@@ -16,7 +16,7 @@ export type MainCiDecision =
   | { kind: "none" };
 
 /**
- * 土台のブランチの CI が落ちていたら Issue を作り、通ったら係が作った Issue を閉じる。落ち続けている間は、頭の commit が
+ * 土台のブランチの CI が落ちていたら Issue を作り、通ったら自動で作った Issue を閉じる。落ち続けている間は、頭の commit が
  * 変わっても 1 つにまとめる（作るのは開いている Issue が無いときだけ）。pending・none・cancelled・action_required は、
  * 通ったとも落ちたとも読まない
  */
@@ -40,7 +40,7 @@ export function decideMainCi(input: MainCiInput, now: number): MainCiDecision {
     "",
     ...checks,
     "",
-    `\`${input.branch}\` の CI が通ったら、係がこの Issue を閉じます。`,
+    `\`${input.branch}\` の CI が通ったら、この Issue は自動で閉じます。`,
   ].join("\n");
   return {
     kind: "create",

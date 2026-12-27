@@ -29,16 +29,16 @@ export type CatchUpView = {
   } | null;
 };
 
-/** 指揮が渡すもの。差し替えの口を引けるよう、env・githubFetch などは呼ぶたびに指揮から引く */
+/** オーケストレーターが渡すもの。差し替えの口を引けるよう、env・githubFetch などは呼ぶたびにオーケストレーターから引く */
 export type CatchUpHost = {
-  /** 指揮の数える包み（catch_up_last） */
+  /** オーケストレーターの数える包み（catch_up_last） */
   sql: SqlExec;
   /** 数えに入れない本物の SQLite（catch_up。数えの書き出しの関門の中からも読み書きする） */
   real: SqlExec;
   env(): Env;
   now(): number;
   githubFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response>;
-  /** 指揮の SQLite のトランザクション */
+  /** オーケストレーターの SQLite のトランザクション */
   transaction<T>(fn: () => T): T;
   /** 毎時の突き合わせと同じ積み方で見直しに積む（積んだ数） */
   sweep(issues: readonly number[], now: number): number;
@@ -132,7 +132,7 @@ export class CatchUpStore {
 
   /**
    * 書けない状態から戻ったので、追いつき待ちの印を立てる。使う前の印があれば重ねる（core/catch-up.ts の mergeMark）。
-   * 印は永続させ、指揮が作り直されても、印がある最初のアラームで 1 回だけ使う
+   * 印は永続させ、オーケストレーターが作り直されても、印がある最初のアラームで 1 回だけ使う
    */
   raise(mark: CatchUpMark): void {
     const next = mergeMark(this.mark(), mark);
@@ -153,7 +153,7 @@ export class CatchUpStore {
 
   /**
    * 追いつき待ちの印があれば、毎時の突き合わせと同じ読み方（sweep.ts の readSweep）で開いている Issue と網の Issue を読み、
-   * 同じ積み方（指揮の planSweep）で見直しに積み、印を下ろす。同じ回に、書けなくなった時刻以降に失敗した Webhook の
+   * 同じ積み方（オーケストレーターの planSweep）で見直しに積み、印を下ろす。同じ回に、書けなくなった時刻以降に失敗した Webhook の
    * 配達を数えて残す。一覧・配達を読めなくても、台帳と網の Issue は積み、印は下ろす（何度も読み直さない）。
    * 読んでいる間に新しい戻りで印が重なったら、その印は残す（次のアラームで使う）
    */

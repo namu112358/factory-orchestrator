@@ -1,6 +1,6 @@
 /**
  * GET /board: 決め方 plan の台帳を HTML の表で返す。鍵は GET /state と同じ読むだけの鍵を、ヘッダーだけで受ける。
- * 指揮は試験ごとの指揮（test/worker/support/factory.ts）。ログイン名はすべて作り物。
+ * オーケストレーターは試験ごとに別のもの（test/worker/support/factory.ts）。ログイン名はすべて作り物。
  */
 import { runInDurableObject } from "cloudflare:test";
 import { env, exports } from "cloudflare:workers";
@@ -84,7 +84,7 @@ describe("GET /board", () => {
   });
 });
 
-/** 指揮の台帳の、この時間帯の読みの回数 */
+/** オーケストレーターの台帳の、この時間帯の読みの回数 */
 function planReads(f: Factory): Promise<number[]> {
   return runInDurableObject(f.stub, (_instance, state) =>
     state.storage.sql

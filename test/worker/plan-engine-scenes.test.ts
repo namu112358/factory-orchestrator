@@ -1,5 +1,5 @@
 /**
- * 指揮の決め方の流れ（場面の表と、その後に足した場面）。
+ * オーケストレーターの決め方の流れ（場面の表と、その後に足した場面）。
  */
 import { runInDurableObject } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -107,7 +107,7 @@ describe("場面の表（Issue #133）を plan で流す", () => {
     expect(fires(f, 9104)).toHaveLength(2);
   });
 
-  it("R5: 係の PR がマージされずに閉じた → 人待ち → 人が PR を開き直した → レビュー待ち", async () => {
+  it("R5: AI が作った PR がマージされずに閉じた → 人待ち → 人が PR を開き直した → レビュー待ち", async () => {
     const f = await Factory.create("live");
     await implemented(f, 9105);
     const pull = pullOf(f, 9105);
@@ -314,7 +314,7 @@ describe("場面の表（Issue #133）を plan で流す", () => {
     expect(f.fire.fired).toBe(1);
   });
 
-  it("B3: 係の回が無いのに、Issue のブランチに PR が開いた → 人が進めている。起動しない", async () => {
+  it("B3: AI の回が無いのに、Issue のブランチに PR が開いた → 人が進めている。起動しない", async () => {
     const f = await Factory.create("live");
     openPull(f, 9131, SHA(31));
     checks(f, SHA(31), "failure");
@@ -373,7 +373,7 @@ describe("場面の表（Issue #133）を plan で流す", () => {
     expect(fires(f, 9143)).toHaveLength(2);
   });
 
-  it("T1・T2: ステータス（PLAN_WRITE_STATUS=true）。担当者で Todo になっても起動しない。係が書いた後の status_changed では何もしない", async () => {
+  it("T1・T2: ステータス（PLAN_WRITE_STATUS=true）。担当者で Todo になっても起動しない。オーケストレーターが書いた後の status_changed では何もしない", async () => {
     const f = await Factory.create("live");
     f.extraVars = { PLAN_WRITE_STATUS: "true" };
     f.github.labels.set(9151, new Set());
@@ -429,7 +429,7 @@ describe("親のレビュー（PR #137）で足した場面を plan で流す", 
     expect(f.github.labelsOf(9401)).not.toContain("state:needs-answer");
   });
 
-  it("/done blocked が先（係が state:needs-answer を書いた後に Routine も付けた）: 人が 1 回外せば進む", async () => {
+  it("/done blocked が先（オーケストレーターが state:needs-answer を書いた後に Routine も付けた）: 人が 1 回外せば進む", async () => {
     const f = await Factory.create("live");
     const token = await start(f, 9402);
     expect(await f.done(9402, 1, "blocked", token)).toBe(200);
@@ -458,7 +458,7 @@ describe("親のレビュー（PR #137）で足した場面を plan で流す", 
     expect(await f.planOf(9403)).toMatchObject({ turn: "ai", run: 2 });
   });
 
-  it("係が人待ちを解いて state:needs-help を外す写しを出した後、流れる前に人も外した: 後で人が付けた state:needs-help を外さない", async () => {
+  it("オーケストレーターが人待ちを解いて state:needs-help を外す写しを出した後、流れる前に人も外した: 後で人が付けた state:needs-help を外さない", async () => {
     const f = await Factory.create("live");
     await implemented(f, 9404);
     checks(f, SHA(9404), "cancelled", "pending");
@@ -551,7 +551,7 @@ describe("親のレビュー（PR #137）で足した場面を plan で流す", 
 });
 
 describe("親のレビュー（PR #137）で足した場面を plan で流す", () => {
-  it("理由のラベルを書く写しが流れる前に原因が消えた: 後から付いたラベルは係の消し残しとして外す（人が止めたと読まない）", async () => {
+  it("理由のラベルを書く写しが流れる前に原因が消えた: 後から付いたラベルは消し残しとして外す（人が止めたと読まない）", async () => {
     const f = await Factory.create("live");
     await implemented(f, 9412);
     checks(f, SHA(9412), "cancelled", "pending");
@@ -563,7 +563,7 @@ describe("親のレビュー（PR #137）で足した場面を plan で流す", 
     await poke(f, 9412);
     await f.advance(5_000);
     expect(await f.planOf(9412)).toMatchObject({ phase: "approve-wait" });
-    // 写しが流れて state:needs-help が付く → 係の消し残しとして外す
+    // 写しが流れて state:needs-help が付く → 消し残しとして外す
     await f.settle();
     expect(await f.planOf(9412)).toMatchObject({ phase: "approve-wait" });
     expect(f.github.labelsOf(9412)).not.toContain("state:needs-help");

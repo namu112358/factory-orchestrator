@@ -90,7 +90,7 @@ describe("targetsOf", () => {
 });
 
 describe("tagAll", () => {
-  it("今のタグを残して、係の鍵だけを足す", async () => {
+  it("今のタグを残して、この仕組みのタグだけを足す", async () => {
     const api = fake({ current: { "q-fire": { team: "platform", "managed-by": "old" } } });
     const outcome = await tagAll(ACCOUNT, targetsOf(config), api.call);
     assert.deepEqual(outcome.failed, []);

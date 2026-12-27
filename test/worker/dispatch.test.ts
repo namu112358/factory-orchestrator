@@ -1,5 +1,5 @@
 /**
- * キューの受け手（起動の /fire・GitHub のラベルの写し）と、指揮の送る口。受け手には、試験の台（factory.ts）の指揮
+ * キューの受け手（起動の /fire・GitHub のラベルの写し）と、オーケストレーターの送る口。受け手には、試験の台（factory.ts）のオーケストレーター
  * （今の姿を読んで決める形）を渡し、キューの batch は自分で作って渡す（受け直しの秒数を確かめるため）。
  */
 import {
@@ -230,7 +230,7 @@ describe("D1 に登録した口の起動", () => {
     slot: 0,
   } as const;
 
-  it("受け手は、指揮が決めた口の URL とトークンを D1 から引いて /fire を呼ぶ", async () => {
+  it("受け手は、オーケストレーターが決めた口の URL とトークンを D1 から引いて /fire を呼ぶ", async () => {
     const key = await newKey();
     await register(key.publicJwk, place);
     const fake = new FakeFire("ok", { expectedToken: STORED_TOKEN });
@@ -339,7 +339,7 @@ describe("起動の受け手（/fire）", () => {
   });
 
   it("答えの上限のヘッダーを、起動でも 429 でも D1 に残し、返らなければ NULL にする（口の URL・トークンは残さない。#186）", async () => {
-    // 429 はその口を待たせる（同じ指揮のほかの依頼も呼ばずに待つ）ので、Issue ごとに指揮を分ける
+    // 429 はその口を待たせる（同じオーケストレーターのほかの依頼も呼ばずに待つ）ので、Issue ごとにオーケストレーターを分ける
     const fireOnce = async (issue: number, fake: FakeFire) => {
       const f = await Factory.create("live");
       const request = await started(f, issue);
@@ -628,7 +628,7 @@ describe("送る口と、影から切り替えるときの穴", () => {
 
   it("影で判定したものは、live に替えた後に書き直しても送らない。live で判定したものは送る", async () => {
     const f = await Factory.create("shadow");
-    // 影のまま判定（D1 に書けず、記録が指揮に溜まる）
+    // 影のまま判定（D1 に書けず、記録がオーケストレーターに溜まる）
     f.directorDbDown = true;
     await label(f, 2101, GO);
     await f.advance(PLAN_COALESCE_MS);
@@ -659,7 +659,7 @@ describe("送る口と、影から切り替えるときの穴", () => {
   it("live で送る口に渡した後に例外が出て同じものをもう一度送っても、受け手で重複を捨てる（/fire は 1 回・ラベルは同じ）", async () => {
     const f = await Factory.create("live");
     let failures = 1;
-    // 送る口がキューに渡した後で例外を投げる（渡せたかが分からないので、指揮は次に送り直す）
+    // 送る口がキューに渡した後で例外を投げる（渡せたかが分からないので、オーケストレーターは次に送り直す）
     await runInDurableObject(f.stub, (instance: Director) => {
       const target = instance as unknown as Patchable;
       const passOn = target.dispatch;

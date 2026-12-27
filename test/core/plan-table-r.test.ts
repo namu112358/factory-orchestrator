@@ -87,7 +87,7 @@ describe("場面の表 R（今の決まりでは戻れない・戻り先を誤�
     });
   });
 
-  it("R1: 取り消しのまま・流し直してまだ結果が出ていない → 人待ちのまま（通るまで係は解かない）", () => {
+  it("R1: 取り消しのまま・流し直してまだ結果が出ていない → 人待ちのまま（通るまで自動では解かない）", () => {
     const l = ledger(
       [implemented()],
       [waitRow({ reason: "check-halted", since: T0 + HOUR, sha: "a1" })],
@@ -333,7 +333,7 @@ describe("場面の表 R（今の決まりでは戻れない・戻り先を誤�
     const working = ledger([run({ run: 1, job: "implement" })]);
     const s = step(working, observed({ labels: [...WORKING, LABELS.human] }), T0 + 5 * MIN);
     assert.equal(s.p.phase, "human-driven");
-    // 係の回が書いた state:working を外す（人が付けた next:human などには触らない）
+    // AI の回が書いた state:working を外す（人が付けた next:human などには触らない）
     assert.deepEqual(s.p.actions, [
       { type: "end-run", issue: ISSUE, run: 1, end: "stopped", at: T0 + 5 * MIN },
       { type: "stop-run", issue: ISSUE, run: 1 },
@@ -357,7 +357,7 @@ describe("場面の表 R（今の決まりでは戻れない・戻り先を誤�
     );
     assert.equal(s.p.phase, "human-wait");
     assert.equal(s.p.wait, "human");
-    // 人が付けたもの（state:needs-help・next:implement）に触らない。係の回が書いた state:working は外す
+    // 人が付けたもの（state:needs-help・next:implement）に触らない。AI の回が書いた state:working は外す
     assert.deepEqual(s.p.actions, [
       { type: "wait", issue: ISSUE, reason: "human", labelWritten: true, run: null, sha: "a1" },
       { type: "labels", issue: ISSUE, add: [], remove: [LABELS.working] },

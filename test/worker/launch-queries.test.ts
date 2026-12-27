@@ -28,7 +28,7 @@ clearQueryTables();
 describe("問い合わせ: 二重の着手の数", () => {
   it("同じ Issue の同じ回を 2 つ以上が取った組を数え、重なりの跡（帰した呼び出し・2 回めの起動・依頼の重なり）も数える", async () => {
     await env.DB.batch([
-      claimRow(20, 1, 0), // Issue 20 の回 1 は 3 つが取った（指揮の誤りがあったときの形）
+      claimRow(20, 1, 0), // Issue 20 の回 1 は 3 つが取った（オーケストレーターの誤りがあったときの形）
       claimRow(20, 1, MIN),
       claimRow(20, 1, 2 * MIN),
       claimRow(20, 2, 3 * MIN), // 回 2 は 1 つだけ

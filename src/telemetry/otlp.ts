@@ -51,7 +51,7 @@ type Sessioned = { sessionId: string | null; ccrSessionId?: string | null };
 /**
  * 頭（`/r/<owner>/<name>`）の無い受け口に届いた記録を、そのセッションが回を取ったリポジトリのものにする（Routine の環境の
  * 送り先を、Worker ごとに 1 つで済ませる）。1 回の送信は 1 つのセッションのものなので、まとめて 1 つのリポジトリに決める。
- * 引けなければ（`/claim` の前・係の仕事でないセッション）、今までどおり環境変数のリポジトリのものとして受ける
+ * 引けなければ（`/claim` の前・自動で起動したものでないセッション）、今までどおり環境変数のリポジトリのものとして受ける
  */
 async function claimedScope(
   request: Request,
@@ -246,9 +246,9 @@ async function metricStatement(
 /**
  * POST /otlp/v1/logs。断っていない許可の判定（claude_code.tool_decision）は残さない（D1 の 1 日の書き込みの上限のため）。
  * resource の factory.round は、回の列 run に入れる。
- * 生存にする記録で Issue と回の分かるものは、指揮へ heartbeat として渡す（1 分に 1 回まで）。Issue と回の属性が無い記録
- * （Routine では起動ごとに付けられない）は、セッションの ID で指揮に「今その回を取っているセッションか」を聞き、取っていれば、
- * その回の heartbeat にする。heartbeat は指揮へ直に渡す（重複は、指揮が 1 分ごとの配送の ID で捨てる）。指揮に届かなければ
+ * 生存にする記録で Issue と回の分かるものは、オーケストレーターへ heartbeat として渡す（1 分に 1 回まで）。Issue と回の属性が無い記録
+ * （Routine では起動ごとに付けられない）は、セッションの ID でオーケストレーターに「今その回を取っているセッションか」を聞き、取っていれば、
+ * その回の heartbeat にする。heartbeat はオーケストレーターへ直に渡す（重複は、オーケストレーターが 1 分ごとの配送の ID で捨てる）。オーケストレーターに届かなければ
  * 受け箱に入れ（毎時の Cron が渡し直す）、503 を返す（OTLP の送り手が送り直す。記録は重複として捨てる）。
  * D1 に書けなければ記録を落とし、heartbeat だけを渡す。
  */
@@ -288,13 +288,13 @@ export async function handleOtlpLogs(
     const handed = await handOver(env, h.deliveryId, h.turn, receivedAt);
     if (handed !== "delivered" && handed !== "duplicate") forwarded = false;
   }
-  if (!forwarded) return json({ error: "指揮へ渡せませんでした" }, 503);
+  if (!forwarded) return json({ error: "オーケストレーターへ渡せませんでした" }, 503);
   // ExportLogsServiceResponse（全部受けたら partialSuccess は無し）
   return json(partial("rejectedLogRecords", dropped));
 }
 
 /**
- * セッションの ID から、指揮が知っている回を引く口（1 回の受け取りの間だけ答えを覚える）。指揮に聞けなかったときは undefined を
+ * セッションの ID から、オーケストレーターが知っている回を引く口（1 回の受け取りの間だけ答えを覚える）。オーケストレーターに聞けなかったときは undefined を
  * 返し、覚えない（次に聞いたとき、また聞く）
  */
 function sessionLookup(env: Env): SessionLookup {
@@ -307,13 +307,13 @@ function sessionLookup(env: Env): SessionLookup {
       known.set(id, found);
       return found;
     } catch (error) {
-      console.error("セッションの回を指揮に聞けませんでした", error);
+      console.error("セッションの回をオーケストレーターに聞けませんでした", error);
       return undefined;
     }
   };
 }
 
-/** 指揮に聞けなかった記録は、heartbeat にしない（記録は残す。次の記録で、また聞く） */
+/** オーケストレーターに聞けなかった記録は、heartbeat にしない（記録は残す。次の記録で、また聞く） */
 async function sessionHeartbeats(
   lookup: SessionLookup,
   events: readonly OtelEvent[],
@@ -406,7 +406,7 @@ async function spanStatement(
   );
 }
 
-/** スパンから指揮へは何も渡さない（生存は logs から渡す） */
+/** スパンからオーケストレーターへは何も渡さない（生存は logs から渡す） */
 export async function handleOtlpTraces(
   request: Request,
   base: OtlpEnv,

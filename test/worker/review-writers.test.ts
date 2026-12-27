@@ -1,8 +1,8 @@
 /**
- * 書き込みの権限を持つ人のレビューを、籍の見え方に関係なく、指揮の見直し（readObserved）でも数える。
+ * 書き込みの権限を持つ人のレビューを、籍の見え方に関係なく、オーケストレーターの見直し（readObserved）でも数える。
  *
  * 受け口を通さず（Webhook のレビューは届かない）、偽の GitHub のレビューだけを置いて見直しの合図を送る。見直しは、
- * author_association で数えない人（Pullfrog を除く）の書き込みの権限を、指揮の覚え → 無ければ偽の GitHub
+ * author_association で数えない人（Pullfrog を除く）の書き込みの権限を、オーケストレーターの覚え → 無ければ偽の GitHub
  * （`collaborators/{username}/permission`）の順に知る。ログイン名はどれも作り物。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -108,7 +108,7 @@ describe("見直しが、書き込みの権限を持つ人のレビューを数�
     expect(await f.stub.reviewerPermission("reader"), "答えを覚えた").toBe(false);
   });
 
-  it("指揮が権限を覚えているときは、問い合わせを送らず、覚えで数える（読みの回数も今のまま）", async () => {
+  it("オーケストレーターが権限を覚えているときは、問い合わせを送らず、覚えで数える（読みの回数も今のまま）", async () => {
     const f = await Factory.create("live");
     await implemented(f, 9803);
     await f.stub.rememberPermission("remembered", true);

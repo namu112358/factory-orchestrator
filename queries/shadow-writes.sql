@@ -1,7 +1,7 @@
--- 影のときに、係がしようとした書き込み（起動・ラベル・Ready・ステータス）を、Issue・時刻・種類・中身で引く（Issue #286）
+-- 影のときに、オーケストレーターがしようとした書き込み（起動・ラベル・Ready・ステータス）を、Issue・時刻・種類・中身で引く（Issue #286）
 --
 -- 何が分かるか:
---   DIRECTOR_MODE が live でない（影の）間に、係が GitHub と Routine に送るはずだったこと。人が、GitHub に残る今の仕組みの結果
+--   DIRECTOR_MODE が live でない（影の）間に、オーケストレーターが GitHub と Routine に送るはずだったこと。人が、GitHub に残る今の仕組みの結果
 --   （ラベル・ステータスの変化）と、この結果を突き合わせる（docs/runbooks/shadow.md）。記録は、今の 2 か所を合わせて引く。
 --   - 起動・ラベル・Ready: D1 の director_actions の shadow = 1 の行
 --   - ステータス: D1 の plan_shadow（engine = 'plan' の見直しの記録）の actions（JSON の配列）の type = 'status' の要素

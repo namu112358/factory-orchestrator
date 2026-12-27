@@ -110,7 +110,7 @@ describe("突き返しの記録（findings）", () => {
     assert.equal(redact("x tokenabcdefgh1234", "/repo", env), "x ***");
   });
 
-  it("URL のホスト名だけの表記と、係の回の合言葉も伏せる", () => {
+  it("URL のホスト名だけの表記と、AI の回の合言葉も伏せる", () => {
     const claim = join(mkdtempSync(join(tmpdir(), "findings-claim-")), "claim.json");
     writeFileSync(claim, JSON.stringify({ token: "claim-token-value" }));
     const env = { FACTORY_WORKER_URL: "https://worker.example.dev/x", FACTORY_CLAIM_FILE: claim };
@@ -167,7 +167,7 @@ describe("レビュー役の合否での断り（git の pre-push）", () => {
     assert.match(prereviewPush.refusal(dir, line, false) ?? "", /合格が無い/u);
   });
 
-  it("係の回は、記録が無くても通すが、差し戻された commit は断る", () => {
+  it("AI の回は、記録が無くても通すが、差し戻された commit は断る", () => {
     const { dir, head } = fakeRepo();
     assert.equal(refusal(dir, head, true), null);
     saveVerdict(dir, head, "stop");
@@ -338,7 +338,7 @@ describe("PR のコメント（push-report）", () => {
     assert.equal(github.calls.length, before);
   });
 
-  it("App が PR を作る係の回は、push のときに PR が無くても、ターンの終わりに残す", () => {
+  it("App が PR を作る AI の回は、push のときに PR が無くても、ターンの終わりに残す", () => {
     const { dir } = fakeRepo();
     const pulls: { number: number }[] = [];
     const github = fakeGithub(pulls);

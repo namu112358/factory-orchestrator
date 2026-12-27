@@ -74,10 +74,10 @@ function stateOf(dir, local) {
 }
 
 /**
- * 係の回は、レビュー役を呼べなければ飛ばして進む決まり（docs/jobs/prereview.md）なので、記録が無いだけでは止めない
+ * AI の回は、レビュー役を呼べなければ飛ばして進む決まり（docs/jobs/prereview.md）なので、記録が無いだけでは止めない
  * @param {string} dir
  * @param {string} lines
- * @param {boolean} inRun 係の回か
+ * @param {boolean} inRun AI の回か
  * @returns {string | null} 断る理由
  */
 export function refusal(dir, lines, inRun) {

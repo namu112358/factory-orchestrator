@@ -34,7 +34,7 @@ const row = (issue: number, over: Partial<BoardRow> = {}): BoardRow => ({
 const snapshot = (rows: BoardRow[], over: Partial<BoardSnapshot> = {}): BoardSnapshot => ({
   rows,
   reads: { calls: 0, limit: 1200 },
-  limits: { perOwner: 3, refinePerOwner: 3, total: null },
+  limits: { perOwner: 3, refinePerOwner: { priority: 3, scope: 3 }, total: null },
   ...over,
 });
 
@@ -72,7 +72,9 @@ describe("人ごとの作業中の本数", () => {
     const rows = [
       row(1, { turn: "ai", slot: "implement", owner: "dev-a" }),
       row(2, { turn: "outside", slot: "implement", owner: "Dev-A" }),
-      row(3, { turn: "ai", slot: "refine", owner: "dev-a" }),
+      row(3, { turn: "ai", slot: "refine-priority", owner: "dev-a" }),
+      row(9, { turn: "ai", slot: "refine-scope", owner: "dev-a" }),
+      row(10, { turn: "ai", slot: "refine-scope", owner: "dev-a" }),
       row(4, { turn: "waiting", slot: "implement", owner: "dev-a" }),
       row(5, { turn: "outside", slot: null, owner: "dev-a" }),
       row(6, { turn: "ai", slot: "implement", owner: "dev-b" }),
@@ -80,20 +82,22 @@ describe("人ごとの作業中の本数", () => {
       row(8, { turn: "ai", slot: "implement", owner: null }),
     ];
     assert.deepEqual(usageByOwner(rows), [
-      { owner: "dev-a", implement: 2, refine: 1 },
-      { owner: "dev-b", implement: 1, refine: 0 },
-      { owner: "", implement: 1, refine: 0 },
+      { owner: "dev-a", used: { implement: 2, "refine-priority": 1, "refine-scope": 2 } },
+      { owner: "dev-b", used: { implement: 1, "refine-priority": 0, "refine-scope": 0 } },
+      { owner: "", used: { implement: 1, "refine-priority": 0, "refine-scope": 0 } },
     ]);
-    assert.equal(totalUsage(rows), 5);
+    assert.equal(totalUsage(rows), 7);
   });
 
   it("枠の上限と、全体の上限（あるときだけ）を出す", () => {
     const rows = [row(1, { slot: "implement", owner: "dev-a" })];
     const html = renderBoard(
-      snapshot(rows, { limits: { perOwner: 2, refinePerOwner: 1, total: 5 } }),
+      snapshot(rows, {
+        limits: { perOwner: 2, refinePerOwner: { priority: 1, scope: 2 }, total: 5 },
+      }),
       NOW,
     );
-    assert.match(html, /<td>dev-a<\/td><td>1 \/ 2<\/td><td>0 \/ 1<\/td>/u);
+    assert.match(html, /<td>dev-a<\/td><td>1 \/ 2<\/td><td>0 \/ 1<\/td><td>0 \/ 2<\/td>/u);
     assert.match(html, /全体: 1 \/ 5/u);
     assert.doesNotMatch(renderBoard(snapshot(rows), NOW), /全体:/u);
   });

@@ -11,6 +11,7 @@ export function namingOf(env: object): Naming {
     ROUTINE_PR_AUTHOR: str(vars.ROUTINE_PR_AUTHOR),
     BASE_BRANCH: str(vars.BASE_BRANCH),
     CI_CHECK_NAMES: str(vars.CI_CHECK_NAMES),
+    REVIEW_CHECK: str(vars.REVIEW_CHECK),
     MERGE_QUEUE_CHECK: str(vars.MERGE_QUEUE_CHECK),
     MERGE_QUEUE_FAILED_TITLES: str(vars.MERGE_QUEUE_FAILED_TITLES),
   });

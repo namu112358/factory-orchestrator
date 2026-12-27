@@ -11,6 +11,9 @@ import {
   readTokenRequest,
   appOwnerOf,
   installationIdOf,
+  installationPermissionsOf,
+  INSTALLATIONS_PER_PAGE,
+  installedAccountsOf,
   jwtOf,
   jwtSigningInput,
   pkcs8Of,
@@ -90,6 +93,28 @@ describe("答えの読み方", () => {
     assert.equal(appOwnerOf({ owner: { login: "" } }), null);
     assert.equal(appOwnerOf({ owner: null }), null);
     assert.equal(appOwnerOf(undefined), null);
+  });
+
+  it("そのアカウントのインストールの権限（大文字小文字は見ない。入っていない・形が違えば null）", () => {
+    const list = [
+      { account: { login: "elsewhere" }, permissions: { issues: "read" } },
+      { account: { login: "Example-Org" }, permissions: { issues: "write" } },
+    ];
+    assert.deepEqual(installationPermissionsOf(list, "example-org"), { issues: "write" });
+    assert.equal(installationPermissionsOf(list, "nobody"), null);
+    assert.equal(installationPermissionsOf([{ account: { login: "nobody" } }], "nobody"), null);
+    assert.equal(installationPermissionsOf({ message: "Bad credentials" }, "example-org"), null);
+  });
+
+  it("App の入っているアカウント（言い切れない答えは null）", () => {
+    const on = (login: string) => ({ account: { login } });
+    assert.deepEqual(installedAccountsOf([on("Example-Org")]), new Set(["example-org"]));
+    assert.deepEqual(installedAccountsOf([]), new Set());
+    assert.equal(installedAccountsOf({ message: "Bad credentials" }), null);
+    assert.equal(installedAccountsOf([on("a"), { account: null }]), null);
+    const full = Array.from({ length: INSTALLATIONS_PER_PAGE }, (_, i) => on(`a${i}`));
+    assert.equal(installedAccountsOf(full), null, "続きがあるかもしれない");
+    assert.equal(installedAccountsOf(full.slice(1))?.size, INSTALLATIONS_PER_PAGE - 1);
   });
 
   it("トークンと期限", () => {

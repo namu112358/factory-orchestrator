@@ -7,21 +7,21 @@ const D1_LOG_INTERVAL_MS = 10 * 60_000;
 
 export type D1Row = { failing: number; since: number; error: string | null };
 
-/** 指揮が渡すもの。差し替えの口を引けるよう、env などは呼ぶたびに指揮から引く */
+/** オーケストレーターが渡すもの。差し替えの口を引けるよう、env などは呼ぶたびにオーケストレーターから引く */
 export type D1HealthHost = {
-  /** 指揮の数える包み */
+  /** オーケストレーターの数える包み */
   sql: SqlExec;
   env(): Env;
   now(): number;
   /** 書けないときのログに添える送り待ちの数 */
   outboxCounts(): { pending: number; undispatched: number };
-  /** 書けない状態から書けるに戻った（d1_status を書き換えた後に呼ぶ。追いつきの印は指揮が立てる） */
+  /** 書けない状態から書けるに戻った（d1_status を書き換えた後に呼ぶ。追いつきの印はオーケストレーターが立てる） */
   recovered(before: { failing: boolean; since: number }, now: number): void;
 };
 
 export function initD1StatusTable(sql: SqlExec): void {
   sql.exec(`
-      -- 指揮が D1 に書けているか（Issue #249。1 行だけ）。状態（書ける ⇔ 書けない）が変わったときだけ書く。
+      -- オーケストレーターが D1 に書けているか（Issue #249。1 行だけ）。状態（書ける ⇔ 書けない）が変わったときだけ書く。
       -- failing: 1 なら書けない・since: その状態になった時刻・error: 書けなくなったときの誤り
       CREATE TABLE IF NOT EXISTS d1_status (
         id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -43,7 +43,7 @@ export function initD1WritesTable(sql: SqlExec): void {
     `);
 }
 
-/** 指揮が D1 に書けているか（表 d1_status）と、書いたペース（表 d1_writes） */
+/** オーケストレーターが D1 に書けているか（表 d1_status）と、書いたペース（表 d1_writes） */
 export class D1Health {
   private readonly host: D1HealthHost;
   /** D1 に書けないか（d1_status の写し。null は、まだ読んでいない） */
@@ -65,7 +65,7 @@ export class D1Health {
   }
 
   /**
-   * D1 に書けた（error が null）・書けなかったことを覚える（指揮の `d1Status`）。状態（書ける ⇔ 書けない）が変わったときだけ書く
+   * D1 に書けた（error が null）・書けなかったことを覚える（オーケストレーターの `d1Status`）。状態（書ける ⇔ 書けない）が変わったときだけ書く
    * （D1 が元気な日に、出来事のたびに書かない）。
    * 書けないときのログは、書けなくなったときと、D1_LOG_INTERVAL_MS ごとに出す（送り待ちの数を添える）
    */
@@ -76,12 +76,16 @@ export class D1Health {
     const changed = this.failing !== failing;
     if (changed) this.change(error, failing, now);
     if (!failing) {
-      if (changed) console.log("指揮が D1 に書けるようになりました");
+      if (changed) console.log("オーケストレーターが D1 に書けるようになりました");
       return;
     }
     if (changed || now - this.loggedAt >= D1_LOG_INTERVAL_MS) {
       this.loggedAt = now;
-      console.error("指揮の記録を D1 に書けませんでした", this.host.outboxCounts(), error);
+      console.error(
+        "オーケストレーターの記録を D1 に書けませんでした",
+        this.host.outboxCounts(),
+        error,
+      );
     }
   }
 

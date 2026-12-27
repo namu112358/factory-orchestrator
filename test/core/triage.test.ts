@@ -2,7 +2,14 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import { LABELS } from "../../src/flow/core/labels.ts";
-import { autoRefinable, inAutoScope, needsReview, queueRank } from "../../src/flow/core/triage.ts";
+import {
+  autoRefinable,
+  handsOver,
+  inAutoScope,
+  needsReview,
+  queueRank,
+  refineLaneOf,
+} from "../../src/flow/core/triage.ts";
 
 describe("自動の範囲に入るか（inAutoScope）", () => {
   it("危険度が minor・moderate かつ手間が low・medium なら内", () => {
@@ -36,22 +43,31 @@ describe("自動の範囲に入るか（inAutoScope）", () => {
   });
 });
 
-describe("自動のリファインメントで拾うか（autoRefinable）", () => {
-  it("優先度のラベルがあれば拾う。無ければ拾わない", () => {
-    assert.equal(autoRefinable(["priority:p3"]), true);
-    assert.equal(autoRefinable(["priority:p0", "risk:minor", "effort:high"]), true);
-    assert.equal(autoRefinable([]), false);
-    assert.equal(autoRefinable(["risk:minor", "effort:low"]), false);
+describe("整えの回が実装に回しても人に渡すか（handsOver）", () => {
+  it("範囲の外なら渡し、内なら渡さない", () => {
+    assert.equal(handsOver(["risk:severe", "effort:low"]), true);
+    assert.equal(handsOver(["risk:minor", "effort:high"]), true);
+    assert.equal(handsOver(["risk:moderate", "effort:medium"]), false);
   });
 
-  it("未決の点を AI が決めない危険度・実装しない種類（type:epic・spike・kaizen）・人待ち・人が進める・もう流れに乗ったものは拾わない", () => {
+  it("人だけが付ける priority:p0 は、範囲の外でも渡さない", () => {
+    assert.equal(handsOver(["risk:severe", "effort:low", "priority:p0"]), false);
+    assert.equal(handsOver(["risk:severe", "effort:low", "priority:p1"]), true);
+  });
+});
+
+describe("自動のリファインメントで拾うか（autoRefinable）", () => {
+  it("見立てによらず拾う（無くても、自動の範囲の外でも）", () => {
+    for (const names of [[], ["priority:p3"], ["risk:critical"], ["priority:p1", "effort:huge"]]) {
+      assert.equal(autoRefinable(names), true, names.join(","));
+    }
+  });
+
+  it("実装しない種類（type:epic・spike・kaizen）・人待ち・人が進める・もう流れに乗ったものは拾わない", () => {
     for (const label of [
-      "risk:severe",
-      "risk:critical",
       "type:epic",
       "type:spike",
       "type:kaizen",
-      "effort:huge",
       LABELS.answer,
       LABELS.help,
       LABELS.human,
@@ -64,17 +80,27 @@ describe("自動のリファインメントで拾うか（autoRefinable）", () 
   });
 });
 
+describe("リファインメントの枠の列（refineLaneOf）", () => {
+  it("自動の範囲に入れば scope。範囲の外と、見立ての無いものは priority", () => {
+    assert.equal(refineLaneOf(["risk:moderate", "effort:medium"]), "scope");
+    for (const names of [[], ["priority:p0"], ["risk:minor"], ["risk:severe", "effort:low"]]) {
+      assert.equal(refineLaneOf(names), "priority", names.join(","));
+    }
+  });
+});
+
 describe("待ちの並びの順（queueRank）", () => {
   const order = (items: [string, readonly string[], boolean][]) =>
     items.toSorted((a, b) => queueRank(a[1], a[2]) - queueRank(b[1], b[2])).map(([n]) => n);
 
-  it("人が頼んだもの・合図のそろったものは、自動で拾ったものより先", () => {
+  it("人が頼んだもの・合図のそろったものは、自動で拾ったものより先。人だけが付ける priority:p0 は、自動で拾っても先頭", () => {
     assert.deepEqual(
       order([
-        ["auto-urgent", ["priority:p0", "risk:minor", "effort:low"], true],
+        ["auto-first", ["priority:p1", "risk:minor", "effort:low"], true],
+        ["auto-urgent", ["priority:p0", "risk:critical", "effort:high"], true],
         ["asked-none", [LABELS.refine, "risk:critical", "effort:high"], false],
       ]),
-      ["asked-none", "auto-urgent"],
+      ["auto-urgent", "asked-none", "auto-first"],
     );
   });
 
@@ -102,7 +128,7 @@ describe("待ちの並びの順（queueRank）", () => {
     );
   });
 
-  it("拾わない危険度・手間は、その種類で最も重い値より後に並ぶ", () => {
+  it("上限より重い危険度・手間は、その種類で最も重い値より後に並ぶ", () => {
     const asked = (...names: string[]) =>
       queueRank([LABELS.refine, "priority:p1", ...names], false);
     assert.ok(asked("effort:huge") > asked("effort:high"));
@@ -110,7 +136,7 @@ describe("待ちの並びの順（queueRank）", () => {
     assert.ok(asked("risk:critical", "effort:huge") > asked("risk:moderate", "effort:high"));
   });
 
-  it("拾う上限より重い危険度は、severe と critical で並びを分けない", () => {
+  it("上限より重い危険度は、severe と critical で並びを分けない", () => {
     assert.equal(
       queueRank(["priority:p1", "risk:severe", "effort:low"], true),
       queueRank(["priority:p1", "risk:critical", "effort:low"], true),
@@ -122,7 +148,7 @@ describe("待ちの並びの順（queueRank）", () => {
   });
 });
 
-describe("係の PR に人のレビューを頼むか（needsReview）", () => {
+describe("AI が作った PR に人のレビューを頼むか（needsReview）", () => {
   it("危険度が flow.json の review の線（risk:severe）以上なら頼む", () => {
     assert.equal(needsReview(["risk:severe"]), true);
     assert.equal(needsReview(["risk:critical", "priority:p2"]), true);

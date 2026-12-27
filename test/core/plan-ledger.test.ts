@@ -15,6 +15,7 @@ import {
   finished,
   fireGaveUp,
   fired,
+  heldByAi,
   liftRuns,
   ownerOfRun,
   planOne,
@@ -66,6 +67,7 @@ describe("設定", () => {
       writeStatus: false,
       conflictRecheckMs: DEFAULT_CONFLICT_RECHECK_MS,
       autoRefine: false,
+      autoPickPerDay: null,
       overlapGate: true,
     });
     assert.deepEqual(
@@ -80,6 +82,7 @@ describe("設定", () => {
         writeStatus: true,
         conflictRecheckMs: DEFAULT_CONFLICT_RECHECK_MS,
         autoRefine: false,
+        autoPickPerDay: null,
         overlapGate: true,
       },
     );
@@ -250,9 +253,12 @@ describe("planOne（関門を含めて 1 つの Issue を決める）", () => {
   const busy = (issue: number) => ({ ...initialState(issue), turn: "ai" as const });
 
   it("枠に空きがあれば起動し、埋まっていれば待ちのまま", () => {
-    const free = planOne(emptyLedger(ISSUE), observed(), T0, [], T0);
+    const free = planOne(emptyLedger(ISSUE), observed(), T0, { others: [], waitingSince: T0 });
     assert.ok(free.actions.some((a) => a.type === "fire"));
-    const full = planOne(emptyLedger(ISSUE), observed(), T0, [busy(1), busy(2), busy(3)], T0);
+    const full = planOne(emptyLedger(ISSUE), observed(), T0, {
+      others: [busy(1), busy(2), busy(3)],
+      waitingSince: T0,
+    });
     assert.equal(full.phase, "implement-wait");
     assert.ok(!full.actions.some((a) => a.type === "fire"));
   });
@@ -260,12 +266,19 @@ describe("planOne（関門を含めて 1 つの Issue を決める）", () => {
   it("先に待っている Issue があれば、後から待った Issue は起動しない（待ちの順は台帳の時刻）", () => {
     const earlier = { ...initialState(1), turn: "waiting" as const, waitingSince: T0 - MIN };
     const others = [busy(2), busy(3), earlier];
-    const p = planOne(emptyLedger(ISSUE), observed(), T0, others, T0, undefined, {
-      perOwner: 3,
-      total: null,
+    const p = planOne(emptyLedger(ISSUE), observed(), T0, {
+      others,
+      waitingSince: T0,
+      limits: {
+        perOwner: 3,
+        total: null,
+      },
     });
     assert.ok(!p.actions.some((a) => a.type === "fire"));
-    const first = planOne(emptyLedger(ISSUE), observed(), T0, others, T0 - 2 * MIN);
+    const first = planOne(emptyLedger(ISSUE), observed(), T0, {
+      others,
+      waitingSince: T0 - 2 * MIN,
+    });
     assert.ok(
       first.actions.some((a) => a.type === "fire"),
       "自分のほうが先に待っていた",
@@ -279,36 +292,101 @@ describe("planOne（関門を含めて 1 つの Issue を決める）", () => {
       [3, "a"],
       [ISSUE, "b"],
     ]);
-    const p = planOne(emptyLedger(ISSUE), observed(), T0, [busy(1), busy(2), busy(3)], T0, owners);
+    const p = planOne(emptyLedger(ISSUE), observed(), T0, {
+      others: [busy(1), busy(2), busy(3)],
+      waitingSince: T0,
+      owners,
+    });
     assert.ok(p.actions.some((a) => a.type === "fire"));
   });
 
   it("リファインメントと実装の枠を分ける（Issue #204）", () => {
-    const split = { perOwner: 3, total: null, refinePerOwner: 3 };
+    const split = { perOwner: 3, total: null, refinePerOwner: { priority: 3, scope: 3 } };
     const refining = (issue: number) => ({ ...busy(issue), work: "refine" as const });
     const refineObs = observed({ labels: [LABELS.refine] });
     // 実装の枠が埋まっていても、リファインメントの待ちは起動する
     const implFull = [busy(1), busy(2), busy(3)];
-    const r = planOne(emptyLedger(ISSUE), refineObs, T0, implFull, T0, undefined, split);
+    const r = planOne(emptyLedger(ISSUE), refineObs, T0, {
+      others: implFull,
+      waitingSince: T0,
+      limits: split,
+    });
     assert.ok(r.actions.some((a) => a.type === "fire" && a.job === "refine"));
     // 分けない（refinePerOwner 無し）なら待つ
-    const one = planOne(emptyLedger(ISSUE), refineObs, T0, implFull, T0, undefined, {
-      perOwner: 3,
-      total: null,
+    const one = planOne(emptyLedger(ISSUE), refineObs, T0, {
+      others: implFull,
+      waitingSince: T0,
+      limits: {
+        perOwner: 3,
+        total: null,
+      },
     });
     assert.equal(one.phase, "refine-wait");
     assert.ok(!one.actions.some((a) => a.type === "fire"));
     // リファインメントが 3 本動いていれば、4 本めのリファインメントは待ち、実装は起動する
     const refineFull = [refining(1), refining(2), refining(3)];
-    const fourth = planOne(emptyLedger(ISSUE), refineObs, T0, refineFull, T0, undefined, split);
+    const fourth = planOne(emptyLedger(ISSUE), refineObs, T0, {
+      others: refineFull,
+      waitingSince: T0,
+      limits: split,
+    });
     assert.ok(!fourth.actions.some((a) => a.type === "fire"));
-    const impl = planOne(emptyLedger(ISSUE), observed(), T0, refineFull, T0, undefined, split);
+    const impl = planOne(emptyLedger(ISSUE), observed(), T0, {
+      others: refineFull,
+      waitingSince: T0,
+      limits: split,
+    });
     assert.ok(impl.actions.some((a) => a.type === "fire" && a.job === "implement"));
     // 全体の上限は合わせて数える
-    const total = planOne(emptyLedger(ISSUE), refineObs, T0, implFull, T0, undefined, {
-      ...split,
-      total: 3,
+    const total = planOne(emptyLedger(ISSUE), refineObs, T0, {
+      others: implFull,
+      waitingSince: T0,
+      limits: {
+        ...split,
+        total: 3,
+      },
     });
     assert.ok(!total.actions.some((a) => a.type === "fire"));
   });
+});
+
+describe("AI がその Issue を進めているか（heldByAi）", () => {
+  const made = runRow({ run: 1, job: "implement", end: "pr-created" });
+  const cases: [string, RunRow[], number | null, string | null, boolean][] = [
+    ["回が無い", [], null, "implement-wait", false],
+    [
+      "整えの回が動いている",
+      [runRow({ run: 1, job: "refine", end: null })],
+      null,
+      "refining",
+      true,
+    ],
+    [
+      "整えだけ終わった",
+      [runRow({ run: 1, job: "refine", end: "refined" })],
+      null,
+      "implement-wait",
+      false,
+    ],
+    ["実装が終わって PR を待つ", [made], null, "review-wait", true],
+    ["実装の後の人待ち", [made], null, "human-wait", true],
+    ["人が引き取った", [made], null, "human-driven", false],
+    [
+      "引き取った後に、落ちた rereview の行が開いたまま残る",
+      [
+        made,
+        runRow({ run: 2, job: "rereview", end: null }),
+        runRow({ run: 3, job: "fix", end: "fixed" }),
+      ],
+      null,
+      "human-driven",
+      false,
+    ],
+    ["閉じて開き直した前のまとまりの回は数えない", [made], T0 + MIN, "implement-wait", false],
+  ];
+  for (const [name, runs, closedAt, phase, held] of cases) {
+    it(name, () => {
+      assert.equal(heldByAi({ ...emptyLedger(ISSUE), runs, closedAt }, phase), held);
+    });
+  }
 });

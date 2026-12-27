@@ -7,7 +7,7 @@ const ANSWER_ASSOCIATIONS: ReadonlySet<string> = new Set(["OWNER", "MEMBER", "CO
 const same = (a: string | null, b: string | null): boolean =>
   a !== null && b !== null && a.toLowerCase() === b.toLowerCase();
 
-/** 新しく書いた（created）Issue へのコメントで、Bot でなく、係の印が無いもの（書き手はまだ問わない） */
+/** 新しく書いた（created）Issue へのコメントで、Bot でなく、自動コメントの印が無いもの（書き手はまだ問わない） */
 function answerShaped(event: string, p: GithubEvent): boolean {
   if (event !== "issue_comment" || p.action !== "created") return false;
   if (p.issue.number === null || p.issue.pull_request !== null) return false;
@@ -33,7 +33,7 @@ const awaitingAnswer = (p: GithubEvent): boolean =>
 
 /**
  * 答え待ちを解く、人の答えのコメントか。新しく書いた（created）Issue へのコメントで、書き手が作成者・担当者か持ち主の側の人
- * （author_association）で、Bot でなく、係の印が無いもの。答えで足りるかは次の回が決める（文は読まない）。
+ * （author_association）で、Bot でなく、自動コメントの印が無いもの。答えで足りるかは次の回が決める（文は読まない）。
  * writer: 書き手に書き込みの権限があると GitHub に聞いて確かめた（answererToAsk の人。籍を非公開にした内の人は
  * author_association が CONTRIBUTOR・NONE に見える）。答え待ちの印のある Issue へのコメントだけ、それで数える
  */

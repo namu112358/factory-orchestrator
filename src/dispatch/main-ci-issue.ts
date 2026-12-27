@@ -6,8 +6,8 @@ import { githubCall, writeClient, writeTokenFor } from "./github-call.ts";
 import { REPOSITORY } from "./write.ts";
 
 /**
- * 土台のブランチの CI の落ちで、係が Issue を作る・閉じる頼みの受け手（積むのは毎時の突き合わせ。src/reconcile/main-ci.ts）。
- * 影のときは書かずに捨てる。作る前に、係が作った開いている Issue をもう一度読み、あれば作らない（遅れて受け直した頼みや、
+ * 土台のブランチの CI の落ちで、オーケストレーターが Issue を作る・閉じる頼みの受け手（積むのは毎時の突き合わせ。src/reconcile/main-ci.ts）。
+ * 影のときは書かずに捨てる。作る前に、自動で作った開いている Issue をもう一度読み、あれば作らない（遅れて受け直した頼みや、
  * 次の回の頼みと重ねて作らないため）。上限と 5xx は遅らせて受け直し、ほかの失敗はあきらめる。結果はログに残す
  * （D1 の github_writes の kind は CHECK で label・ready に限られる）
  */

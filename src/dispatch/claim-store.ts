@@ -7,6 +7,7 @@ import type { AccountRestStore } from "./account-rest-store.ts";
 import { launchVerdict, type ClaimAuth, type LaunchVerdict } from "./core/launch-token.ts";
 import type { OwnerAnswer } from "./core/owner.ts";
 import type { PreReview } from "./core/prereview.ts";
+import type { Refusal } from "./core/refuse.ts";
 import { outcomeFits, type ClaimInput, type DoneInput } from "./core/run.ts";
 
 /**
@@ -20,7 +21,7 @@ export type ClaimResult =
       claimed: true;
       job: Job;
       token: string;
-      /** どちらで通したか（起動の札で名乗ったのに無ければ、札を見ない前の版の指揮が答えた） */
+      /** どちらで通したか（起動の札で名乗ったのに無ければ、札を見ない前の版のオーケストレーターが答えた） */
       auth?: ClaimAuth;
       /** 回の持ち主のログイン名（分からなければ null） */
       owner?: string | null;
@@ -38,8 +39,8 @@ export type FinishResult =
 
 /** repeated: 前に同じ終わり方を受けた（呼び直し） */
 export type CheckResult =
-  /** owner: 回の持ち主（係の PR の担当者に足す。分からなければ null） */
-  | { ok: true; outcome: DoneOutcome; repeated: boolean; owner: string | null }
+  /** owner: 回の持ち主（AI が作った PR の担当者に足す。分からなければ null） */
+  | { ok: true; outcome: DoneOutcome; repeated: boolean; owner: string | null; job: Job | null }
   | { ok: false; reason: "unauthorized" | "stale" | "conflict" | "mismatch" };
 
 type Verdict = "unauthorized" | "fresh" | "duplicate" | "conflict" | "stale" | "mismatch";
@@ -82,9 +83,9 @@ type ClaimRow = {
   session_id: string | null;
 };
 
-/** 指揮が渡すもの。差し替えの口を引けるよう、enqueue などは呼ぶたびに指揮から引く */
+/** オーケストレーターが渡すもの。差し替えの口を引けるよう、enqueue などは呼ぶたびにオーケストレーターから引く */
 export type ClaimStoreHost = {
-  /** 指揮の数える包み */
+  /** オーケストレーターの数える包み */
   sql: SqlExec;
   enqueue(record: ClaimRecord | DoneRecord): void;
   /** 台帳でその回を取る。取れたら仕事の種類（取れなければ null） */
@@ -92,7 +93,7 @@ export type ClaimStoreHost = {
   /** 台帳でその回の終わりを受けられるか */
   canFinish(issue: number, run: number): boolean;
   /** 台帳にその回の終わりを書く */
-  finish(issue: number, run: number, outcome: DoneOutcome, now: number): void;
+  finish(done: Pick<DoneInput, "issue" | "run" | "outcome" | "assessment">, now: number): void;
   runOwner(issue: number): string | null;
   accountRest(): AccountRestStore;
   pulls(): PullLedger;
@@ -173,7 +174,7 @@ function newToken(): string {
     .toBase64({ alphabet: "base64url", omitPadding: true });
 }
 
-/** 合言葉・札と、指揮が持つ SHA-256（16 進） */
+/** 合言葉・札と、オーケストレーターが持つ SHA-256（16 進） */
 export async function newSecret(): Promise<{ token: string; hash: string }> {
   const token = newToken();
   return { token, hash: toHex(await sha256(token)) };
@@ -210,7 +211,7 @@ export function issueLaunch(
 
 /**
  * 回を取る・終える（表 claims）。
- * トランザクションは張らない（呼ぶ側の指揮の RPC の口が張る）
+ * トランザクションは張らない（呼ぶ側のオーケストレーターの RPC の口が張る）
  */
 export class ClaimStore {
   private readonly host: ClaimStoreHost;
@@ -331,6 +332,24 @@ export class ClaimStore {
     return { claimed: true, job: held.job, token, owner: this.host.runOwner(input.issue), pullRef };
   }
 
+  /** 札のハッシュが、その回のいちばん新しい起動のものか（宛先違いの知らせ。札は使ったことにしない） */
+  launchFits({ issue, run, tokenHash }: Refusal): boolean {
+    const row = this.sql
+      .exec<{ token_hash: string }>(
+        "SELECT token_hash FROM launch_tokens WHERE issue = ? AND run = ?",
+        issue,
+        run,
+      )
+      .toArray()[0];
+    return (
+      row !== undefined &&
+      crypto.subtle.timingSafeEqual(
+        Uint8Array.fromHex(row.token_hash),
+        Uint8Array.fromHex(tokenHash),
+      )
+    );
+  }
+
   /** 終わりを受ける。given: 渡された合言葉の SHA-256 */
   finish(input: DoneInput & { token: string }, given: ArrayBuffer, now: number): FinishResult {
     const verdict = this.judge(input, given);
@@ -350,14 +369,19 @@ export class ClaimStore {
   }
 
   /**
-   * 終わりを受けられるかだけを答える（記録も番も書かない）。`/done` が係の PR を作る前に、合言葉と回を確かめる
+   * 終わりを受けられるかだけを答える（記録も番も書かない）。`/done` が AI の PR を作る前に、合言葉と回を確かめる
    * （受けられない `/done` で PR を作らない）
    */
   check(input: DoneInput & { token: string }, given: ArrayBuffer): CheckResult {
     const verdict = this.judge(input, given);
     const result = resultOf(verdict, input.outcome);
     if (!result.ok) return result;
-    return { ...result, repeated: verdict === "duplicate", owner: this.host.runOwner(input.issue) };
+    return {
+      ...result,
+      repeated: verdict === "duplicate",
+      owner: this.host.runOwner(input.issue),
+      job: this.loadClaim(input.issue, input.run)?.job ?? null,
+    };
   }
 
   /** fresh: まだ終わりを受けていない回に、仕事に合う終わり方が届いた */
@@ -380,7 +404,7 @@ export class ClaimStore {
         input.run,
       );
     }
-    this.host.finish(input.issue, input.run, input.outcome, now);
+    this.host.finish(input, now);
     this.sql.exec(
       "UPDATE claims SET outcome = ?, done_at = ? WHERE issue = ? AND run = ?",
       input.outcome,

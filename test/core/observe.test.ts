@@ -340,9 +340,15 @@ describe("CI のほかの App のチェック（GATE_CHECKS）", () => {
   it("Aikido は、チェックが付かないことがあるので、合否に数えない", () => {
     const aikido = "Aikido Security: check code";
     assert.equal(readsCheck({ name: aikido, appSlug: "aikido-pr-checks" }), false);
-    const passed = checkRun("check", "completed", "success");
-    const failed = checkRun(aikido, "completed", "failure", { app: { slug: "aikido-pr-checks" } });
-    assert.equal(readBranchCi({ check_runs: [passed, failed] }).state, "success");
+    const app = (name: string, conclusion: string, slug: string) =>
+      checkRun(name, "completed", conclusion, { app: { slug } });
+    const runs = [
+      checkRun("check", "completed", "success"),
+      app("SonarCloud Code Analysis", "success", "sonarqubecloud"),
+      app("Socket Security: Pull Request Alerts", "success", "socket-security"),
+      app(aikido, "failure", "aikido-pr-checks"),
+    ];
+    assert.equal(readChecks({ check_runs: runs }).ci.state, "success");
   });
 
   it("App のチェックは、飛ばした（skipped）ものを通ったと読まない", () => {
@@ -360,7 +366,7 @@ describe("CI のほかの App のチェック（GATE_CHECKS）", () => {
 });
 
 describe("状態の名前から書くもの（labelOf・statusOf）", () => {
-  it("係のラベル（state:working・state:needs-*）は 1 つにする。人の入力には触らない（next:refine は受け取ったら、合図は閉じたら外す）", () => {
+  it("自動で付けるラベル（state:working・state:needs-*）は 1 つにする。人の入力には触らない（next:refine は受け取ったら、合図は閉じたら外す）", () => {
     const set = (label: string | null, also: string[] = []) => ({ kind: "set", label, also });
     assert.deepEqual(labelOf("implement-wait", null), set(null));
     assert.deepEqual(labelOf("refine-wait", null), set(null));
@@ -459,7 +465,7 @@ describe("Issue を書いた人の信頼（Issue #783）", () => {
     }
     assert.equal(authorToAsk(issue({ login: "app[bot]", type: "Bot" }, "NONE")), null, "bot");
     assert.equal(
-      authorToAsk(issue({ login: "x", type: "User" }, "NONE", ["type:feat"])),
+      authorToAsk(issue({ login: "x", type: "User" }, "NONE", ["type:epic"])),
       null,
       "拾わない Issue",
     );

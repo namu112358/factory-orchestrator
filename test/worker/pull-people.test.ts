@@ -1,5 +1,5 @@
 /**
- * 係の PR を Ready にするときに、回の持ち主を担当者に足し、危険度の高い Issue なら持ち主にレビューを頼む。
+ * AI が作った PR を Ready にするときに、回の持ち主を担当者に足し、危険度の高い Issue なら持ち主にレビューを頼む。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 

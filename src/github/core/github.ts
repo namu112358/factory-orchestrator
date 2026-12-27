@@ -5,25 +5,21 @@ import {
   isHumanLabel,
   isSignalLabel,
   LABELS,
+  type LabelFlags,
   labelFlags,
   startSignal,
 } from "../../flow/core/labels.ts";
 import { byCodeUnit } from "../../flow/core/order.ts";
-import {
-  PULLFROG_APP_SLUG,
-  PULLFROG_CHECK_NAME,
-  PERMISSION_CACHE_MS,
-  PULLFROG_REVIEWER,
-  REVIEW_WRITERS,
-  WRITE_ROLES,
-} from "../../flow/core/rules.ts";
+import { PERMISSION_CACHE_MS, REVIEW_WRITERS, WRITE_ROLES } from "../../flow/core/rules.ts";
 import { record } from "../../flow/core/schema.ts";
-import { autoRefinable } from "../../flow/core/triage.ts";
+import { assessed, autoRefinable } from "../../flow/core/triage.ts";
 import type { TurnEvent } from "../../flow/core/types.ts";
 import {
   DEFAULT_NAMING,
   isCiCheck,
   isGateCheck,
+  isReviewBot,
+  isReviewCheck,
   matchBranch,
   type Naming,
 } from "../../repository/core/naming.ts";
@@ -79,8 +75,8 @@ export type PermissionCheck = "write" | "denied" | "unverified";
 /**
  * writer: 変更を求めるレビューか答えのコメントの書き手に、書き込みの権限があると GitHub に聞いて確かめた
  * （author_association に依らず数える）。
- * unverified: 答えのコメントの書き手の権限を聞けなかった。答えとは数えず、聞き直す人（verify）を付けた answered を指揮へ渡す
- * （指揮が見直しで聞き直す。レビューは見直しが毎回読み直すので付けない）
+ * unverified: 答えのコメントの書き手の権限を聞けなかった。答えとは数えず、聞き直す人（verify）を付けた answered をオーケストレーターへ渡す
+ * （オーケストレーターが見直しで聞き直す。レビューは見直しが毎回読み直すので付けない）
  */
 export type Verified = { writer?: boolean; unverified?: boolean };
 
@@ -172,49 +168,114 @@ function issueLabelNames(p: GithubEvent): string[] {
   return p.issue.labels.map((label) => label?.name ?? null).filter(present);
 }
 
-const touched = (action: string | null, labels: readonly string[]): boolean =>
-  action === "labeled" || action === "unlabeled" || (action === "opened" && autoRefinable(labels));
+/**
+ * 見立ての無い Issue は、開いただけ・ほかのラベルが付いただけでは見直さない（見立てのラベルが付けばその出来事で、付かなければ
+ * 毎時の突き合わせで見直す。すぐに拾うと、見立てが付く前に、範囲の外として数えてしまう）
+ */
+function touched(action: string | null, labels: readonly string[]): boolean {
+  const fresh = autoRefinable(labels);
+  if (action === "opened") return fresh && assessed(labels);
+  if (action === "labeled") return !fresh || assessed(labels);
+  return action === "unlabeled";
+}
 
-/** issue.labels は、ラベルを付けた・外した後のラベルの一覧 */
+/**
+ * ほかのラベルの付け外しと、見立てのラベルを付けて開いたもの（自動のリファインメントで拾う。flow/core/triage.ts）は、
+ * 番を動かさない見直しの合図にする
+ */
+function touchEvent(
+  action: "opened" | "labeled" | "unlabeled",
+  labels: readonly string[],
+  time: number,
+): TurnEvent | null {
+  return touched(action, labels) ? { type: "touch", at: time } : null;
+}
+
+function refineEvent(flags: LabelFlags, time: number): TurnEvent | null {
+  return humanHeld(flags) ? null : { type: "refine", at: time };
+}
+
+function signalEvent(flags: LabelFlags, time: number): TurnEvent {
+  return { type: startSignal(flags) ? "ready" : "unready", at: time };
+}
+
+function openedEvent(labels: readonly string[], time: number): TurnEvent | null {
+  const flags = labelFlags(labels);
+  // next:refine を先に見る。人待ちで null になったものを、touch の判定に落とさない
+  return flags.refine ? refineEvent(flags, time) : touchEvent("opened", labels, time);
+}
+
+function labeledEvent(
+  label: string | null,
+  labels: readonly string[],
+  time: number,
+): TurnEvent | null {
+  const flags = labelFlags(labels);
+  if (label === LABELS.refine) return refineEvent(flags, time);
+  if (label === LABELS.answer) return { type: "blocked", at: time };
+  if (label === LABELS.help) return { type: "hold", at: time };
+  if (label !== null && isSignalLabel(label)) return signalEvent(flags, time);
+  return touchEvent("labeled", labels, time);
+}
+
+/**
+ * 人の番のラベルを外した。もう 1 つの人の番のラベルが残っていれば、まだ人の番なので動かさない。next:refine があれば、
+ * 着手の合図が並んでいても、整えを先にする（resume にすると、整える前に実装の待ちへ戻る）
+ */
+function releasedEvent(flags: LabelFlags, time: number): TurnEvent | null {
+  if (humanHeld(flags)) return null;
+  if (flags.refine) return { type: "refine", at: time };
+  return { type: "resume", auto: autoImplement(flags), ready: decided(flags), at: time };
+}
+
+function unlabeledEvent(
+  label: string | null,
+  labels: readonly string[],
+  time: number,
+): TurnEvent | null {
+  const flags = labelFlags(labels);
+  if (label === LABELS.refine) {
+    // 出来事の後のラベルにまだ refine があれば（付け直しと前後した）、外したと読まない
+    return flags.refine ? null : { type: "unrefine", at: time };
+  }
+  if (label !== null && isHumanLabel(label)) return releasedEvent(flags, time);
+  if (label !== null && isSignalLabel(label)) return signalEvent(flags, time);
+  return touchEvent("unlabeled", labels, time);
+}
+
+/**
+ * action とラベルで読み手を 1 つに決め、その答えをそのまま返す。読み手の null は「番を動かさない」で、「次の判定へ」ではない
+ * （`??` でつなぐと、動かさないはずの出来事が touch になる）
+ */
+function issueEvent(p: GithubEvent, time: number): TurnEvent | null {
+  // issue.labels は、ラベルを付けた・外した後のラベルの一覧
+  const labels = issueLabelNames(p);
+  switch (p.action) {
+    case "closed": {
+      return { type: "closed", at: time };
+    }
+    case "opened": {
+      return openedEvent(labels, time);
+    }
+    case "labeled": {
+      return labeledEvent(p.label.name, labels, time);
+    }
+    case "unlabeled": {
+      return unlabeledEvent(p.label.name, labels, time);
+    }
+    case null:
+    default: {
+      return null;
+    }
+  }
+}
+
 function fromIssues(p: GithubEvent, time: number): IssueTurnEvent | null {
   const issue = p.issue.number;
   if (issue === null) return null;
-  const action = p.action;
-  const raw = p.label.name;
-  // 送り手（sender）では捨てない。人も係も同じアカウントで動く（出来事は見直しの合図にするだけで、中身で番を変えない）
-  if (action === "closed") return { issue, event: { type: "closed", at: time } };
-  const flags = labelFlags(issueLabelNames(p));
-  const label = raw;
-  if ((action === "opened" && flags.refine) || (action === "labeled" && label === LABELS.refine)) {
-    return humanHeld(flags) ? null : { issue, event: { type: "refine", at: time } };
-  }
-  if (action === "unlabeled" && label === LABELS.refine) {
-    // 出来事の後のラベルにまだ refine があれば（付け直しと前後した）、外したと読まない
-    return flags.refine ? null : { issue, event: { type: "unrefine", at: time } };
-  }
-  if (action === "labeled" && label === LABELS.answer) {
-    return { issue, event: { type: "blocked", at: time } };
-  }
-  if (action === "labeled" && label === LABELS.help) {
-    return { issue, event: { type: "hold", at: time } };
-  }
-  if (action === "unlabeled" && raw !== null && isHumanLabel(raw)) {
-    if (humanHeld(flags)) return null;
-    if (flags.refine) return { issue, event: { type: "refine", at: time } };
-    return {
-      issue,
-      event: { type: "resume", auto: autoImplement(flags), ready: decided(flags), at: time },
-    };
-  }
-  if ((action === "labeled" || action === "unlabeled") && raw !== null && isSignalLabel(raw)) {
-    return { issue, event: { type: startSignal(flags) ? "ready" : "unready", at: time } };
-  }
-  // ほかのラベルの付け外しと、優先度のラベルを付けて開いたもの（自動のリファインメントで拾う。flow/core/triage.ts）は、
-  // 番を動かさない見直しの合図にする
-  if (touched(action, issueLabelNames(p))) {
-    return { issue, event: { type: "touch", at: time } };
-  }
-  return null;
+  // 送り手（sender）では捨てない。人もオーケストレーターも同じアカウントで動く（出来事は見直しの合図にするだけで、中身で番を変えない）
+  const event = issueEvent(p, time);
+  return event === null ? null : { issue, event };
 }
 
 /**
@@ -268,8 +329,9 @@ function checkPull(
   return null;
 }
 
-function isPullfrogApproval(run: CheckRun | null): boolean {
-  return run?.name === PULLFROG_CHECK_NAME && run.app.slug === PULLFROG_APP_SLUG;
+function isVerdict(run: CheckRun | null, naming: Naming, anyApp = false): boolean {
+  const slug = anyApp ? naming.reviewCheck?.appSlug : run?.app.slug;
+  return isReviewCheck(run?.name, slug, naming);
 }
 
 /**
@@ -285,16 +347,15 @@ function checkEvent(
   const conclusion = run?.conclusion ?? "";
   const sha = run?.head_sha ?? null;
   if (sha !== null && pull.headSha !== null && sha !== pull.headSha) return null;
-  const ci =
-    isCiCheck(run?.name, loose.naming ?? DEFAULT_NAMING) || isGateCheck(run?.name, run?.app.slug);
-  const approval = loose.anyApp ? run?.name === PULLFROG_CHECK_NAME : isPullfrogApproval(run);
-  if (!ci && !approval) return null;
+  const naming = loose.naming ?? DEFAULT_NAMING;
+  const ci = isCiCheck(run?.name, naming) || isGateCheck(run?.name, run?.app.slug);
+  if (!ci && !isVerdict(run, naming, loose.anyApp)) return null;
   if (HALTED_CONCLUSIONS.has(conclusion)) return { type: "check-halted", at: time };
   const head = sha !== null && pull.pr !== null ? { pr: pull.pr, sha } : null;
   return verdictEvent(ci, conclusion, head, time);
 }
 
-/** CI（App のチェックを含む）か Pullfrog の合否の結論。通ったことは、どの PR のどの commit かが分かるときだけ数える */
+/** CI（App のチェックを含む）かレビューの合否の結論。通ったことは、どの PR のどの commit かが分かるときだけ数える */
 function verdictEvent(
   ci: boolean,
   conclusion: string,
@@ -317,12 +378,10 @@ function fromCheckRun(p: GithubEvent, time: number, loose: Loosen = {}): IssueTu
   return pull === null || event === null ? null : { issue: pull.issue, event };
 }
 
-/** login は大文字と小文字を区別しないので、そろえて比べる */
-function countedReviewer(review: Review): boolean {
+function countedReviewer(review: Review, naming: Naming = DEFAULT_NAMING): boolean {
   const association = review.author_association;
   if (association !== null && REVIEW_WRITERS.includes(association)) return true;
-  const login = review.user.login;
-  return login !== null && login.toLowerCase() === PULLFROG_REVIEWER;
+  return isReviewBot(review.user.login, naming);
 }
 
 /**
@@ -333,17 +392,17 @@ function fromReview(p: GithubEvent, time: number, loose: Loosen = {}): IssueTurn
   const issue = ownPullIssue(p, loose);
   if (issue === null || p.action !== "submitted") return null;
   const review = p.review;
-  if (review.state !== "changes_requested") return null;
-  if (!loose.anyReviewer && !countedReviewer(review)) return null;
   const commit = review.commit_id;
-  if (commit === null || commit !== p.pull_request.head.sha) return null;
+  const changes =
+    review.state === "changes_requested" && commit !== null && commit === p.pull_request.head.sha;
+  if (!changes || !(loose.anyReviewer || countedReviewer(review, loose.naming))) return null;
   return { issue, event: { type: "review-changes", at: time } };
 }
 
 /**
  * time は出来事の時刻（UNIX 時刻のミリ秒。受け口は githubEventTime、読めなければ受けた時刻を渡す）。
- * 送り手（sender）では捨てない（出来事は見直しの合図にするだけ。係の書き込みも、見直しが今の姿を読み直すだけ）。
- * Pullfrog の合否の success は、人が確かめる PR ではない、として読む。承認・コメントだけのレビューは直さない（合否はチェックで読む）。
+ * 送り手（sender）では捨てない（出来事は見直しの合図にするだけ。自動の書き込みも、見直しが今の姿を読み直すだけ）。
+ * レビューの合否の success は、人が確かめる PR ではない、として読む。承認・コメントだけのレビューは直さない（合否はチェックで読む）。
  * fork から出た PR は、どの出来事も直さない（他人が、名前の合うブランチで番を動かせないように）。
  */
 export function toTurnEvent(

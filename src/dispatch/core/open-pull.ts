@@ -1,13 +1,14 @@
 /**
- * 係の PR を、指揮の GitHub App が作る（係の PR の作者を、持ち主でなく bot にする）。クラウドのセッションは GitHub への呼び出しの
- * 資格を持ち主のものに差し替えるので、係が自分で作ると作者が持ち主になり、持ち主が Code Owner として Approve できない。
- * 係は push して、`/done`（pr-created）の pull_request でブランチ・題・本文を渡す。
+ * AI の PR を、オーケストレーターの GitHub App が作る（AI が作った PR の作者を、持ち主でなく bot にする）。クラウドのセッションは GitHub への呼び出しの
+ * 資格を持ち主のものに差し替えるので、Routine が自分で PR を作ると作者が持ち主になり、持ち主が Code Owner として Approve できない。
+ * Routine は push して、`/done`（pr-created）の pull_request でブランチ・題・本文を渡す。
  */
 import * as v from "valibot";
 
 import { isRepositoryName } from "../../github/core/app-token.ts";
 import { id, nested, rows } from "../../github/core/schema.ts";
 import { matchBranch, type Naming } from "../../repository/core/naming.ts";
+import { SessionIdSchema } from "./session-id.ts";
 
 /** PR を作るトークンに頼む権限。App にも Pull requests の Read and write を入れる（App に無い権限を頼むと作れない） */
 export const OPEN_PULL_PERMISSIONS = { pull_requests: "write" } as const;
@@ -15,6 +16,8 @@ export const OPEN_PULL_PERMISSIONS = { pull_requests: "write" } as const;
 /** GitHub の題の上限 256 字・本文の上限 65,536 字 */
 const MAX_TITLE = 256;
 const MAX_BODY = 65_536;
+/** 証拠の長さの上限。GitHub の文書に上限の記載が無いので、PR の Artifacts に置けると試した長さにする */
+const MAX_EVIDENCE = 900_000;
 /** git の決まりのうち素直なもの（区切りの頭に `.` を置かない・`..` を含まない） */
 const HEAD = /^(?!.*\.\.)[A-Za-z0-9_-][A-Za-z0-9._-]*(?:\/[A-Za-z0-9_-][A-Za-z0-9._-]*)*$/u;
 
@@ -22,9 +25,26 @@ export const PullRequestInputSchema = v.strictObject({
   head: v.pipe(v.string(), v.maxLength(255), v.regex(HEAD)),
   title: v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(MAX_TITLE)),
   body: v.pipe(v.string(), v.maxLength(MAX_BODY)),
+  evidence: v.optional(v.string()),
 });
 
 export type PullRequestInput = v.InferOutput<typeof PullRequestInputSchema>;
+
+/** `POST /pull` の本文。base は、積む PR で下の層のブランチを指すときだけ。証拠はセッションが自分で置くので受けない */
+const SessionPullSchema = v.strictObject({
+  ...v.omit(PullRequestInputSchema, ["evidence"]).entries,
+  base: v.optional(PullRequestInputSchema.entries.head),
+  session_id: SessionIdSchema,
+});
+
+export type SessionPull = { pull: PullRequestInput; base?: string; sessionId: string };
+
+export function parseSessionPull(input: unknown): SessionPull | null {
+  const parsed = v.safeParse(SessionPullSchema, input);
+  if (!parsed.success) return null;
+  const { session_id: sessionId, base, ...pull } = parsed.output;
+  return { pull, sessionId, ...(base === undefined ? {} : { base }) };
+}
 
 export type PrAppEnv = {
   GITHUB_PR_APP_ID?: string;
@@ -56,7 +76,7 @@ export const prAppKey = (env: PrAppEnv): string => {
 
 /**
  * `/claim` の答えの pr_creator。PR を作る App の ID と秘密鍵がそろい、PR を作る先のリポジトリ（GITHUB_REPOSITORY）が読めれば app
- * （係は PR を作らず、`/done` の pull_request で渡す）、ほかは routine（係が PR を作る）。`/done` で作れない設定で app と答えない
+ * （Routine は PR を作らず、`/done` の pull_request で渡す）、ほかは routine（Routine が PR を作る）。`/done` で作れない設定で app と答えない
  */
 export const prCreator = (env: PrAppEnv): "app" | "routine" =>
   prAppId(env) !== "" && prAppKey(env) !== "" && isRepositoryName(env.GITHUB_REPOSITORY)
@@ -67,7 +87,14 @@ export const prCreator = (env: PrAppEnv): "app" | "routine" =>
 export const headFitsIssue = (head: string, issue: number, naming: Naming): boolean =>
   matchBranch(head, naming)?.issue === issue;
 
-/** `POST /repos/{owner}/{repo}/pulls` の本文。係の PR は draft で作る（Ready にするのは指揮） */
+/**
+ * Issue のブランチなら、その Issue の番号（ほかのブランチは null）。
+ * `refs/heads/`・`heads/` を付けた名前も GitHub が同じブランチと読むかもしれないので、外して見る
+ */
+export const issueOfBranch = (head: string, naming: Naming): number | null =>
+  matchBranch(head.replace(/^(?:refs\/)?heads\//u, ""), naming)?.issue ?? null;
+
+/** `POST /repos/{owner}/{repo}/pulls` の本文。AI の PR は draft で作る（Ready にするのはオーケストレーター） */
 export const openPullBody = (input: PullRequestInput, base: string) => ({
   title: input.title,
   head: input.head,
@@ -75,6 +102,15 @@ export const openPullBody = (input: PullRequestInput, base: string) => ({
   body: input.body,
   draft: true,
 });
+
+/** `PUT /repos/{owner}/{repo}/pulls/{pull_number}/artifacts/{identifier}` の値 */
+export const EVIDENCE_NAME = "evidence";
+/** commit_oid は付けない（付けると、次の push の後に既定の一覧から外れる） */
+export const evidenceBody = (html: string) => ({ type: "embedded_html", body: html }) as const;
+export const evidenceFits = (html = ""): boolean => html.length <= MAX_EVIDENCE;
+
+/** 証拠を置いた結果。`/done` の答えの evidence */
+export type EvidenceResult = "placed" | "failed";
 
 const numbered = nested({ number: id });
 

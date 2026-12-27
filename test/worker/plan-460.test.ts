@@ -1,5 +1,5 @@
 /**
- * Issue #460: マージの列から外れたが頭の commit は合格の係の PR を、受け口から指揮・写しの受け手・偽の GitHub まで通して確かめる。
+ * Issue #460: マージの列から外れたが頭の commit は合格の AI が作った PR を、受け口からオーケストレーター・写しの受け手・偽の GitHub まで通して確かめる。
  * - 列のチェックの題が時間切れで外れ、土台より遅れていれば、`PUT /pulls/{n}/update-branch` が expected_head_sha 付きで 1 回届く
  * - 取り込んだ後にまた外れても、2 度目は呼ばず人待ち（reopened）にする
  * - 影のときは呼ばない
@@ -11,11 +11,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { UpdateBranchRequest } from "../../src/dispatch/core/update-branch.ts";
 import { GITHUB_SYNC_QUEUE_NAME } from "../../src/dispatch/dispatch.ts";
 import { handleGithubSyncBatch } from "../../src/dispatch/github-sync.ts";
-import {
-  MERGE_QUEUE_CHECK,
-  PULLFROG_APP_SLUG,
-  PULLFROG_CHECK_NAME,
-} from "../../src/flow/core/rules.ts";
+import { PULLFROG_APP_SLUG, PULLFROG_CHECK_NAME } from "../../src/flow/core/rules.ts";
+import { MERGIFY } from "../../src/repository/core/merge-queue.ts";
 import { clearRecords, Factory } from "./support/factory.ts";
 import { FAKE_REPOSITORY, FakeGithub } from "./support/fake-github.ts";
 import { approvable, fires, implemented, poke, pullOf, SHA } from "./support/plan-flow.ts";
@@ -45,7 +42,7 @@ function queueChecks(f: Factory, sha: string, title?: string): void {
       ? []
       : [
           {
-            name: MERGE_QUEUE_CHECK,
+            name: MERGIFY.check,
             status: "completed",
             conclusion: "neutral",
             app: { slug: "mergify" },
@@ -62,7 +59,7 @@ const queueCheckRun = (issue: number, pr: number, sha: string, title: string) =>
     action: "completed",
     check_run: {
       id: 760_000 + pr,
-      name: MERGE_QUEUE_CHECK,
+      name: MERGIFY.check,
       head_sha: sha,
       status: "completed",
       conclusion: "neutral",
@@ -88,7 +85,7 @@ const updateCalls = (f: Factory | FakeGithub, pr: number) =>
     (w) => w.method === "PUT" && w.path.endsWith(`/pulls/${pr}/update-branch`),
   );
 
-describe("列から外れた係の PR に、土台を取り込む（Issue #460）", () => {
+describe("列から外れた AI が作った PR に、土台を取り込む（Issue #460）", () => {
   it("時間切れで外れ、土台より遅れている → update-branch が expected_head_sha 付きで 1 回届き、頭が替わると Approve 待ちに戻る", async () => {
     const f = await Factory.create("live");
     await approvable(f, 9861);

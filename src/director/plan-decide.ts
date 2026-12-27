@@ -1,14 +1,13 @@
 import type { RunEndKind } from "../d1/core/runs.ts";
-import type { Limits } from "../dispatch/core/ports.ts";
-import { refineLimitOf } from "../dispatch/ports.ts";
+import { assessDiff, assessedLabels } from "../flow/core/assessment.ts";
 import { WAIT_DEF } from "../flow/core/flow.ts";
 import { interactiveNote } from "../flow/core/interactive-note.ts";
 import { byCodeUnit } from "../flow/core/order.ts";
-import { MAX_FIRE_WAIT_MS, WRITTEN_LABELS } from "../flow/core/rules.ts";
-import type { Action, Job, StatusLabel, Turn, Work } from "../flow/core/types.ts";
+import { MAX_FIRE_WAIT_MS } from "../flow/core/rules.ts";
+import type { Action, Job, StatusLabel, Turn, Work, WrittenLabel } from "../flow/core/types.ts";
 import { carryConflict, type Observed } from "../github/core/observe.ts";
 import type { ObservedRead } from "../github/observe.ts";
-import { addingLeft, addingNow, encodeAdding, parseAdding } from "./core/label-of.ts";
+import { addingLeft, encodeAdding, parseAdding } from "./core/label-of.ts";
 import {
   applyPlan,
   conflictRecheck,
@@ -19,8 +18,26 @@ import {
   type PlanSettings,
   waiting,
 } from "./core/plan-ledger.ts";
-import { gateState, gateWork, type Ledger, type Plan, type PlanAction } from "./core/plan.ts";
+import { gateState, type Ledger, type Plan, type PlanAction } from "./core/plan.ts";
+import { pushesEmpty } from "./core/requeue.ts";
+import { noteGates } from "./plan-gates.ts";
 import type { PlanHost, PlanReviewRecord } from "./plan-host.ts";
+import {
+  dropSettled,
+  labelChange,
+  noteHanded,
+  removesHuman,
+  reopenAssessment,
+} from "./plan-labels.ts";
+import {
+  autoPickHold,
+  laneKept,
+  noteAutoPick,
+  planLimits,
+  refineSlot,
+  refineSuccessors,
+  waitersToWake,
+} from "./plan-refine.ts";
 import type { IssueRow } from "./plan-store.ts";
 import { noteTouch, overlapHold, type OverlapHold } from "./plan-touch.ts";
 import { gateInputs, occupies } from "./plan-views.ts";
@@ -68,7 +85,7 @@ type TurnMarks = {
 };
 
 /** 止めた回は、人の操作で先へ進んだ回として superseded */
-/** 係が引き取った実装の回（pr-created）は、/done を受けていないので superseded として残す */
+/** 自動で引き取った実装の回（pr-created）は、/done を受けていないので superseded として残す */
 const END_KIND: Readonly<Record<"expired" | "fire-failed" | "stopped" | "pr-created", RunEndKind>> =
   {
     expired: "expired",
@@ -88,6 +105,7 @@ type QuietType =
   | "bind-pr"
   | "close"
   | "field"
+  | "gates-settled"
   | "label-cleared"
   | "labels"
   | "see-head"
@@ -98,6 +116,7 @@ const QUIET: ReadonlySet<PlanAction["type"]> = new Set<QuietType>([
   "bind-pr",
   "close",
   "field",
+  "gates-settled",
   "label-cleared",
   "labels",
   "see-head",
@@ -106,26 +125,6 @@ const QUIET: ReadonlySet<PlanAction["type"]> = new Set<QuietType>([
   "unwait",
 ]);
 const sends = (a: PlanAction): a is Exclude<PlanAction, { type: QuietType }> => !QUIET.has(a.type);
-
-/** plan のラベルの書き込みに、整えの回の終わりで書くラベルを足す */
-function labelChange(
-  p: Plan,
-  pending: StatusLabel[],
-  labels: Observed["labels"],
-): { add: StatusLabel[]; remove: StatusLabel[]; adding: StatusLabel[] } {
-  const labelWrite = p.actions.find((a) => a.type === "labels");
-  const add: StatusLabel[] = labelWrite?.type === "labels" ? [...labelWrite.add] : [];
-  const remove: StatusLabel[] =
-    labelWrite?.type === "labels"
-      ? (labelWrite.remove.filter((l) =>
-          WRITTEN_LABELS.includes(l as StatusLabel),
-        ) as StatusLabel[])
-      : [];
-  // 閉じた Issue には書かない（控えも捨てる）
-  const adding = addingNow(p.phase, pending, labels);
-  for (const label of adding) if (!add.includes(label)) add.push(label);
-  return { add, remove, adding };
-}
 
 function planDetail(plan: ReviewPlan | null) {
   if (plan === null) {
@@ -152,11 +151,6 @@ function planDetail(plan: ReviewPlan | null) {
     statusAct,
     statusDiffers: statusAct ? 1 : 0,
   };
-}
-
-/** リファインメントと実装の枠を分けて数える */
-export function planLimits(host: Pick<PlanHost, "limits" | "env">): Limits {
-  return { ...host.limits(), refinePerOwner: refineLimitOf(host.env()) };
 }
 
 /** 決めるのに使う台帳と合図の口（src/director/plan.ts の PlanEngine） */
@@ -206,9 +200,9 @@ export class PlanDecide {
           }
           break;
         }
-        // 台帳（update_key）に書いたので、plan は同じ PR に 2 度出さない
+        // 台帳（update_key）に書いたので、plan は次の時刻まで出さない
         case "update-branch": {
-          send({ type: "update-branch", issue, pr: a.pr, sha: a.sha });
+          send({ type: "update-branch", issue, pr: a.pr, sha: a.sha, empty: pushesEmpty(a) });
           break;
         }
         case "status": {
@@ -252,26 +246,32 @@ export class PlanDecide {
   decide(read: ObservedRead, seen: Observed, meta: ReviewMeta): void {
     const { issue, now } = meta;
     const head = this.engine.ensure(issue);
+    noteGates(this.sql, seen.pull, now);
     const observed = this.noteConflict(issue, seen, head, now);
     // 触るファイルが重なる仕事が動いていれば、実装を起動せず待たせる（動いている側が動かなくなったら、合図で見直す）
     const estimate = this.engine.settings().overlapGate ? (read.touch?.estimate ?? null) : null;
     const overlap = overlapHold(this.sql, issue, estimate);
+    const assess = assessDiff(head.assess_labels, observed.labels);
     const { ledger, p, waitingSince, pending } = this.planIssue(
       { issue, now, overlap },
-      observed,
+      { ...observed, labels: assessedLabels(observed.labels, assess) },
       head,
     );
     const fire = p.actions.find((a) => a.type === "fire");
     const owner = fire ? this.host.fixRunOwner(issue) : null;
     const next = applyPlan(ledger, p.actions, now, owner);
     this.engine.save(next);
+    noteAutoPick(this.sql, p, now);
 
     const reason = `plan:${p.phase}`;
     const send = this.sender(reason, now);
-    const change = labelChange(p, pending, observed.labels);
+    const handed = noteHanded(this.sql, head, observed.labels, pending);
+    const change = labelChange(p, { pending, assess, handed }, observed.labels);
     const c: SendContext = { issue, head, ledger, owner, now, send };
     const { readyKey, statusKey } = this.sendActions(p, c);
     const labels = this.sendLabels(c, change);
+    dropSettled(this.sql, head, p.phase, assess);
+    reopenAssessment(this.sql, head, fire?.job, observed.labels);
     const noteAction = this.sendNote(c);
     if (!waiting(next)) this.sql.exec("DELETE FROM human_entries WHERE issue = ?", issue);
 
@@ -339,29 +339,29 @@ export class PlanDecide {
     // 整えの回の終わりで書くラベル（1 度だけ。今の姿にあるものは書かない）。plan は、これを付いたものとして決める
     // （書き終える前の見直しでも、整えの後の待ちに進む）
     const pending = addingLeft(parseAdding(head.mode_add), observed.labels);
-    // 起動の口の残りが少なければ、リファインメントと実装を待たせ、口が空く時刻に見直す
-    const hold: { until: number | null } = { until: null };
-    const held = (job: Job) => {
-      if (overlap.held(job)) return true;
-      hold.until = this.host.fireHold(issue, job, now);
-      return hold.until !== null;
-    };
+    const held = (first: Plan & { job: Job }) =>
+      overlap.held(first.job) || this.startHeld(first, now);
     const p = liftRuns(
-      planOne(
-        ledger,
-        observed,
-        now,
+      planOne(ledger, observed, now, {
         others,
         waitingSince,
         owners,
-        planLimits(this.host),
-        { adding: pending, autoRefine: this.engine.settings().autoRefine },
+        limits: planLimits(this.host),
+        options: { adding: pending, autoRefine: this.engine.settings().autoRefine },
         held,
-      ),
+      }),
       Math.max(head.run_floor, 0),
     );
-    if (hold.until !== null) this.engine.signal(issue, "fire-budget", true, now, hold.until);
     return { ledger, p, waitingSince, pending };
+  }
+
+  /** 1 日の上限か起動の口の残りで待たせるなら、空く時刻に見直す */
+  private startHeld(first: Plan & { job: Job }, now: number): boolean {
+    const pickAt = autoPickHold(this.sql, first, this.engine.settings().autoPickPerDay, now);
+    const at = pickAt ?? this.host.fireHold(first.issue, first, now);
+    const cause = pickAt === null ? "fire-budget" : "auto-pick";
+    if (at !== null) this.engine.signal(first.issue, cause, pickAt === null, now, at);
+    return at !== null;
   }
 
   private sender(reason: string, now: number): Send {
@@ -382,10 +382,9 @@ export class PlanDecide {
 
   private sendLabels(
     c: SendContext,
-    change: { add: StatusLabel[]; remove: StatusLabel[] },
+    { add, remove }: { add: WrittenLabel[]; remove: WrittenLabel[] },
   ): { labelsKey: string | null; labelsSeq: number | null } {
     const { issue, head, now, send } = c;
-    const { add, remove } = change;
     let labelsKey: string | null = null;
     let labelsSeq = head.labels_seq;
     if (add.length > 0 || remove.length > 0) {
@@ -398,6 +397,9 @@ export class PlanDecide {
         send({ type: "label", issue, add, remove, seq: labelsSeq });
         this.sql.exec("UPDATE plan_issues SET labels_at = ? WHERE issue = ?", now, issue);
       }
+    } else if (removesHuman(head.labels_key)) {
+      // 受け直しを待っている写しを、番号を進めて古くする（遅れて届くと、この後に人が付けた next:human を外す）
+      this.host.nextLabelSeq(issue);
     }
     return { labelsKey, labelsSeq };
   }
@@ -440,7 +442,7 @@ export class PlanDecide {
       `UPDATE plan_issues SET phase = ?, wait = ?, job = ?, next_at = ?, reviewed_at = ?, turn = ?,
          waiting_since = ?, passed = ?, phase_since = CASE WHEN phase = ? THEN phase_since ELSE ? END,
          labels_key = ?, labels_seq = ?, status_key = ?, ready_key = ?, mode_add = ?, queue_rank = ?,
-         blocked_by = ?, excluded = ?, auto_skip = ?, linked_hold = ?
+         blocked_by = ?, excluded = ?, auto_skip = ?, linked_hold = ?, refine_lane = ?
        WHERE issue = ?`,
       p.phase,
       p.wait,
@@ -459,6 +461,7 @@ export class PlanDecide {
       encodeAdding(marks.adding),
       p.rank,
       ...held,
+      laneKept(head, p, turn),
       issue,
     );
   }
@@ -496,19 +499,14 @@ export class PlanDecide {
     // 同じ見直しで実装を起動した）ときも、リファインメントの枠が空くので見直す
     const wasOccupying = occupies(head.turn, head.passed === 1);
     const isOccupying = occupies(turn, passed);
-    const refineSlot = (x: { phase: string | null; job: Job | null }) => gateWork(x) === "refine";
-    if (
+    const freed =
       wasOccupying &&
-      (!isOccupying || refineSlot(head) !== refineSlot({ phase: p.phase, job: fire?.job ?? p.job }))
-    ) {
-      const waitingIssues = this.sql
-        .exec<{ issue: number }>(
-          "SELECT issue FROM plan_issues WHERE turn = 'waiting' AND issue != ? ORDER BY waiting_since, issue",
-          issue,
-        )
-        .toArray();
-      for (const w of waitingIssues) this.engine.signal(w.issue, "gate", true, now);
-    }
+      (!isOccupying ||
+        refineSlot(head) !== refineSlot({ phase: p.phase, job: fire?.job ?? p.job }));
+    for (const w of freed
+      ? waitersToWake(this.sql, this.host, issue)
+      : refineSuccessors(this.sql, this.host, d))
+      this.engine.signal(w, "gate", true, now);
   }
 
   /**

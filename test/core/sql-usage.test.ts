@@ -35,7 +35,7 @@ describe("日付のキー", () => {
   });
 
   it("日が替われば別のキーなので、新しい日の数えは 0 から始まる", () => {
-    // 日付のキーごとに足し込む（指揮の sql_usage と同じ形）
+    // 日付のキーごとに足し込む（オーケストレーターの sql_usage と同じ形）
     const table = new Map<string, number>();
     const add = (at: number, rows: number) => {
       const day = usageDay(at);
@@ -136,11 +136,11 @@ describe("毎時のまとめの 1 行", () => {
   it("しきい値を超えたときだけ 1 行（3 桁ごとの区切り・切り捨ての百分率）", () => {
     assert.equal(
       sqlUsageLine(usage(10, 85_000)),
-      "指揮の SQLite: 今日の書きの行が上限の 85%（85,000 / 100,000）",
+      "オーケストレーターの SQLite: 今日の書きの行が上限の 85%（85,000 / 100,000）",
     );
     assert.equal(
       sqlUsageLine(usage(4_600_000, 85_000)),
-      "指揮の SQLite: 今日の読みの行が上限の 92%（4,600,000 / 5,000,000）・書きの行が上限の 85%（85,000 / 100,000）",
+      "オーケストレーターの SQLite: 今日の読みの行が上限の 92%（4,600,000 / 5,000,000）・書きの行が上限の 85%（85,000 / 100,000）",
     );
     assert.equal(sqlUsageLine(usage(10, 80_000)), null, "ちょうどしきい値は出さない");
     assert.equal(sqlUsageLine(usage(0, 0)), null);
@@ -154,7 +154,10 @@ describe("毎時のまとめの 1 行", () => {
     assert.equal(text(80_000), plain, "ちょうどしきい値でも同じ");
     const over = text(90_000);
     const lines = over.split("\n");
-    assert.equal(lines[0], "指揮の SQLite: 今日の書きの行が上限の 90%（90,000 / 100,000）");
+    assert.equal(
+      lines[0],
+      "オーケストレーターの SQLite: 今日の書きの行が上限の 90%（90,000 / 100,000）",
+    );
     assert.deepEqual(lines.slice(1), ["", ...plain.split("\n")], "ほかの行は同じ");
   });
 
@@ -168,7 +171,7 @@ describe("毎時のまとめの 1 行", () => {
 });
 
 describe("動きの分け方（Issue #309）", () => {
-  it("指揮の合図の名前を動きに分け、知らない名前（中から呼ぶメソッド）は null", () => {
+  it("オーケストレーターの合図の名前を動きに分け、知らない名前（中から呼ぶメソッド）は null", () => {
     assert.equal(directorOpOf("receive"), "signal");
     assert.equal(directorOpOf("defer"), "signal");
     assert.equal(directorOpOf("planSweep"), "review");

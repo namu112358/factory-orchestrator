@@ -12,7 +12,7 @@ export const REPOSITORY = /^[\w.-]+\/[\w.-]+$/u;
 
 export type SlackActionEnv = SlackEnv & { SLACK_SIGNING_SECRET?: string };
 
-/** テストで、偽の Slack・偽の GitHub・別の名前の指揮に差し替える */
+/** テストで、偽の Slack・偽の GitHub・別の名前のオーケストレーターに差し替える */
 export type SlackActionDeps = {
   fetch: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
   now: () => number;

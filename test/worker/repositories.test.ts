@@ -194,7 +194,7 @@ describe("2 つのリポジトリの記録（同じ D1・migrations/ をすべ�
     ]);
   });
 
-  it("受け箱の渡し直しは、自分のリポジトリ（GITHUB_REPOSITORY）の行だけを指揮に渡す", async () => {
+  it("受け箱の渡し直しは、自分のリポジトリ（GITHUB_REPOSITORY）の行だけをオーケストレーターに渡す", async () => {
     // vitest.config.ts の値（wrangler.jsonc の仮の値 "" の型なので、文字列として読む）
     const mine: string = env.GITHUB_REPOSITORY;
     const other = mine === A ? B : A;

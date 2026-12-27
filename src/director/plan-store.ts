@@ -1,9 +1,11 @@
-import type { Job, RunEnd, Turn, WaitReason } from "../flow/core/types.ts";
+import type { Job, RefineLane, RunEnd, Turn, WaitReason } from "../flow/core/types.ts";
+import { autoPickDay } from "./core/auto-pick.ts";
+import type { HandedBack } from "./core/label-of.ts";
 import type { Ledger, RunRow, WaitRow } from "./core/plan.ts";
 import { encodeRequested, parseRequested } from "./core/requeue.ts";
 
-/** 台帳の表（src/director/plan.ts の PlanEngine が持つ）。指揮の数える包みを受ける */
-type PlanSql = Pick<SqlStorage, "exec">;
+/** 台帳の表（src/director/plan.ts の PlanEngine が持つ）。オーケストレーターの数える包みを受ける */
+export type PlanSql = Pick<SqlStorage, "exec">;
 
 export type IssueRow = {
   issue: number;
@@ -23,6 +25,9 @@ export type IssueRow = {
   status_key: string | null;
   ready_key: string | null;
   mode_add: string | null;
+  assessed_at: number | null;
+  assess_labels: string | null;
+  handed_back: HandedBack;
   note_run: number | null;
   approval_id: string | null;
   labels_at: number | null;
@@ -38,6 +43,7 @@ export type IssueRow = {
   auto_skip: string | null;
   linked_hold: number | null;
   excluded: number | null;
+  refine_lane: RefineLane | null;
 };
 
 type RunTableRow = {
@@ -128,6 +134,10 @@ function createPlanTables(sql: PlanSql): void {
       issue INTEGER NOT NULL, comment_id INTEGER NOT NULL, login TEXT NOT NULL, at INTEGER NOT NULL,
       PRIMARY KEY (issue, comment_id)
     );
+    -- このリポジトリの PR に付いた門のチェック（GATE_CHECKS の名前）と、最後に見た時刻（GATE_KNOWN_MS）
+    CREATE TABLE IF NOT EXISTS plan_gates (name TEXT PRIMARY KEY, seen_at INTEGER NOT NULL);
+    -- 自動のリファインメントで拾った件数（day は core/auto-pick.ts の autoPickDay。今日の 1 行だけ）
+    CREATE TABLE IF NOT EXISTS plan_auto_picks (day INTEGER PRIMARY KEY, picks INTEGER NOT NULL);
   `);
 }
 
@@ -141,7 +151,7 @@ const PLAN_COLUMNS: readonly (readonly [name: string, type: string])[] = [
   // 続けて読み直した回数
   ["conflict_sha", "TEXT"],
   ["conflict_rechecks", "INTEGER NOT NULL DEFAULT 0"],
-  // update_key: 係が最後に土台の取り込みを頼んだ PR・頭の commit・時刻（core/requeue.ts。消さない）
+  // update_key: オーケストレーターが最後に土台の取り込みを頼んだ PR・頭の commit・時刻（core/requeue.ts。消さない）
   ["update_key", "TEXT"],
   // note_run: refined-interactive を受けた回（決まった文のコメントを 1 回書くまで残す）
   ["note_run", "INTEGER"],
@@ -159,6 +169,14 @@ const HOLD_COLUMNS: readonly (readonly [name: string, type: string])[] = [
   ["linked_hold", "INTEGER"],
   // excluded: 実装しない種類なので着手を止めた（core/plan.ts の Plan.excluded）
   ["excluded", "INTEGER"],
+  // assessed_at: リファインメントの見立てを確定した時刻（あれば、後から届いた見立ては捨てる）
+  ["assessed_at", "INTEGER"],
+  // assess_labels: 確定した見立てのうち、まだ書き終えていないもの（カンマでつなぐ。書き終えるか、今の姿がそろえば消す）
+  ["assess_labels", "TEXT"],
+  // handed_back: 整えの回が付けた next:human が、付いたままか（core/label-of.ts の HandedBack）
+  ["handed_back", "TEXT"],
+  // refine_lane: リファインメントの枠の列。動いている回は、起動したときの列のまま（plan-refine.ts の laneKept）
+  ["refine_lane", "TEXT"],
 ];
 
 function addColumns(
@@ -206,16 +224,42 @@ export function issueRow(sql: PlanSql, issue: number): IssueRow | null {
 /** 関門の入力に読む、済んでいない Issue の控え（除く Issue のほか） */
 export type GateRow = Pick<
   IssueRow,
-  "issue" | "turn" | "waiting_since" | "passed" | "phase" | "job" | "queue_rank" | "overlap_with"
+  | "issue"
+  | "turn"
+  | "waiting_since"
+  | "passed"
+  | "phase"
+  | "job"
+  | "queue_rank"
+  | "refine_lane"
+  | "overlap_with"
 >;
 
 export function gateRows(sql: PlanSql, except: number): GateRow[] {
   return sql
     .exec<GateRow>(
-      "SELECT issue, turn, waiting_since, passed, phase, job, queue_rank, overlap_with FROM plan_issues WHERE turn != 'done' AND issue != ?",
+      "SELECT issue, turn, waiting_since, passed, phase, job, queue_rank, refine_lane, overlap_with FROM plan_issues WHERE turn != 'done' AND issue != ?",
       except,
     )
     .toArray();
+}
+
+export function autoPicksToday(sql: PlanSql, now: number): number {
+  return (
+    sql
+      .exec<{ picks: number }>("SELECT picks FROM plan_auto_picks WHERE day = ?", autoPickDay(now))
+      .toArray()[0]?.picks ?? 0
+  );
+}
+
+export function countAutoPick(sql: PlanSql, now: number): void {
+  const day = autoPickDay(now);
+  sql.exec("DELETE FROM plan_auto_picks WHERE day < ?", day);
+  sql.exec(
+    `INSERT INTO plan_auto_picks (day, picks) VALUES (?, 1)
+     ON CONFLICT (day) DO UPDATE SET picks = picks + 1`,
+    day,
+  );
 }
 
 /** JSON の配列の文字列（壊れていれば null） */

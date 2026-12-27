@@ -40,7 +40,7 @@ describe("isPermanentD1Error（Issue #249）", () => {
 });
 
 describe("isMissingMethodError（Issue #272）", () => {
-  it("指揮に関数が無い誤りを真と返す（大文字小文字は問わない）", () => {
+  it("オーケストレーターに関数が無い誤りを真と返す（大文字小文字は問わない）", () => {
     for (const message of [
       'The RPC receiver does not implement the method "xxx".',
       'Error: the rpc receiver DOES NOT IMPLEMENT THE METHOD "receive".',
@@ -51,8 +51,8 @@ describe("isMissingMethodError（Issue #272）", () => {
 
   it("ほかの誤りは偽と返す", () => {
     for (const message of [
-      "指揮に届かない",
-      "指揮に届かない（テストで起こす）",
+      "オーケストレーターに届かない",
+      "オーケストレーターに届かない（テストで起こす）",
       "Network connection lost.",
       "D1_ERROR: no such table: x: SQLITE_ERROR",
       "",

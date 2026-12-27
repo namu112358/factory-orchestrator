@@ -81,7 +81,7 @@ const ConsultValueSchema = record({
 
 /**
  * entry: 押したときに、まだ同じ人の番かを確かめるのに使う。
- * repository: 台帳のリポジトリの知らせだけに載せる（押しを、そのリポジトリの指揮と GitHub で確かめる）。
+ * repository: 台帳のリポジトリの知らせだけに載せる（押しを、そのリポジトリのオーケストレーターと GitHub で確かめる）。
  * 載っていない押し（環境変数のリポジトリ・載せる前に出した知らせ）は、環境変数のリポジトリのもの
  */
 export type ConsultValue = v.InferOutput<typeof ConsultValueSchema>;

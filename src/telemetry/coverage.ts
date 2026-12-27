@@ -27,7 +27,7 @@ type CoverageEnv = Env & { [K in keyof CoverageVars]?: string };
 type Telemetry = { beacon: CloudflareBeacon; routes: RouteUsage };
 
 /**
- * isolate に 1 つ。Worker の呼び出しと指揮（Durable Object）が同じ isolate で動いても、同じ計数の差分を 2 度送らない。
+ * isolate に 1 つ。Worker の呼び出しとオーケストレーター（Durable Object）が同じ isolate で動いても、同じ計数の差分を 2 度送らない。
  * まだ決めていなければ undefined、送らないと決めたら null
  */
 let telemetry: Telemetry | null | undefined;

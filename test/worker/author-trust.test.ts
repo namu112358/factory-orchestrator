@@ -1,6 +1,6 @@
 /**
  * 外の人が書いた Issue を、自動のリファインメントで拾わない（Issue #783）。書いた人が内の人に見えなければ、書き込みの権限を
- * 偽の GitHub に聞き（`collaborators/{username}/permission`。答えは指揮が人ごとに覚える）、確かめられたときだけ拾う。
+ * 偽の GitHub に聞き（`collaborators/{username}/permission`。答えはオーケストレーターが人ごとに覚える）、確かめられたときだけ拾う。
  * ログイン名はどれも作り物
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -20,7 +20,7 @@ afterEach(() => {
 
 const PRIORITY = ["priority:p2"];
 
-/** 自動のリファインメントで拾う設定の係 */
+/** 自動のリファインメントで拾う設定のオーケストレーター */
 async function factory(): Promise<Factory> {
   const f = await Factory.create("live");
   f.extraVars = { PLAN_AUTO_REFINE: "true" };
@@ -143,7 +143,7 @@ describe("自動のリファインメントで拾う Issue を書いた人（Iss
     });
   }
 
-  it("動いている Issue（係の回がある）の見直しでは、書いた人を聞かない", async () => {
+  it("動いている Issue（AI の回がある）の見直しでは、書いた人を聞かない", async () => {
     const f = await factory();
     await opened(f, 8308, { login: "stranger", association: "NONE" }, ["next:implement"]);
     expect(await f.planOf(8308)).toMatchObject({ job: "implement" });

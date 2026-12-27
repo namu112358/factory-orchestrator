@@ -10,10 +10,14 @@
  * - `POST /repos/{owner}/{repo}/issues`（`{ title, body, labels }`）: 次の番号で Issue を作り、`created` に積んで 201。
  * - `PUT /repos/{owner}/{repo}/pulls/{n}/update-branch`（`{ expected_head_sha }`）: 本物と同じに、頭が expected_head_sha と違う・
  *   土台より遅れていない（`behindBy` が 0）なら 422。取り込めたら、頭の commit を `mergedSha` にし、遅れを 0 にして 202。
- * - `POST /repos/{owner}/{repo}/issues/{n}/assignees`（`{ assignees }`）: PR の担当者に足して 201（本物と同じに、`unassignable` の人は
- *   黙って外す）。
+ * - `GET /git/commits/{sha}`・`POST /git/commits`・`PATCH /git/refs/heads/{branch}`: 頭に空の commit を積む。頭が親でなければ
+ *   （早送りにならない）422。頭は `emptySha` になる
+ * - `POST /repos/{owner}/{repo}/issues/{n}/assignees`（`{ assignees }`）: PR か Issue（`issueAssignees`）の担当者に足して 201（本物と
+ *   同じに、`unassignable` の人は黙って外す）。DELETE は外して 200。
  * - `POST /repos/{owner}/{repo}/pulls/{n}/requested_reviewers`（`{ reviewers }`）: レビューを頼んで 201。PR の作者（`author`。
- *   無ければ係の bot）その人なら、本物と同じに 422。
+ *   無ければPR を作る bot）その人なら、本物と同じに 422。
+ * - `POST /repos/{owner}/{repo}/issues/{n}/sub_issues`・`.../dependencies/blocked_by`（番号でなく Issue の id を渡す）: 親（`parents`）・
+ *   前提（`dependencies`）を結んで 201。もう結んであれば 422。GET で一覧
  *
  * 読む口（毎時の突き合わせが呼ぶ。ラベルは書く口と同じものを返す）:
  * - `GET /repos/{owner}/{repo}/issues?state=open&per_page=&page=`: 開いている Issue とラベル（`bodies` に置いた Issue は本文も）
@@ -73,7 +77,7 @@ export type FakePull = {
    */
   mergeable?: boolean | null;
   mergeableState?: string;
-  /** PR の作者（無ければ係の bot） */
+  /** PR の作者（無ければPR を作る bot） */
   author?: string;
   /** 担当者（POST /issues/{n}/assignees で足す） */
   assignees?: string[];
@@ -85,11 +89,21 @@ export type FakePull = {
   body?: string;
   /** update-branch で取り込んだ後の頭の commit（無ければ取り込めない。422 を返す） */
   mergedSha?: string;
+  /** 空の commit を積んだ後の頭の commit */
+  emptySha?: string;
 };
 
 export const FAKE_REPOSITORY = "owner/repo";
 
 export const FAKE_INSTALLATION_ID = 77;
+
+/** 本体の Worker の App のアカウント（コメントと Issue を書く） */
+const FAKE_BOT = "n-factory-orchestrator[bot]";
+
+/** Issue の id は、番号と取り違えたら分かるようにずらす */
+export const FAKE_ID_BASE = 1_000_000;
+
+const JOIN_PATH = /^\/repos\/[^/]+\/[^/]+\/issues\/(\d+)\/(sub_issues|dependencies\/blocked_by)$/u;
 
 /** 本物のトークンではない */
 export const FAKE_INSTALLATION_TOKEN = "fake-installation-token";
@@ -131,6 +145,8 @@ export class FakeGithub {
       details_url?: string;
     }[]
   >();
+  /** Issue → 前提（POST /issues/{n}/dependencies/blocked_by で結んだもの） */
+  readonly dependencies = new Map<number, number[]>();
   /** 子 → 親 */
   readonly parents = new Map<number, number>();
   /** 置いた Issue だけ、Issue の答えに body が入る */
@@ -155,7 +171,7 @@ export class FakeGithub {
   readonly permissionFailures = new Map<string, number>();
   /**
    * 小文字のログイン名。権限を聞くと、呼んだ側の時間切れ（AbortSignal.timeout が切れた）と同じ誤りで、待たずに落とす
-   * （指揮の読む時間切れは 10 秒で、hangNext では試験が長くなるため）
+   * （オーケストレーターの読む時間切れは 10 秒で、hangNext では試験が長くなるため）
    */
   readonly permissionTimeouts = new Set<string>();
   readonly hooks: { id: number; config: { url: string } }[] = [];
@@ -181,8 +197,15 @@ export class FakeGithub {
   failNext: { count: number; status: number } = { count: 0, status: 502 };
   hangNext = 0;
 
+  /** 作った空の commit と、その親 */
+  private readonly emptyParents = new Map<string, string>();
+
   /** `PUT /pulls/{n}/update-branch` が受けた頼み（断ったものも） */
   readonly branchUpdates: { pr: number; expectedHeadSha: string | undefined }[] = [];
+  /** Issue の番号 → 担当者 */
+  readonly issueAssignees = new Map<number, string[]>();
+  /** 置いた回数だけ、`DELETE /issues/{n}/assignees` が 503 で失敗する */
+  failUnassign = 0;
   /** 担当者に足せない人（小文字のログイン名） */
   readonly unassignable = new Set<string>();
   /** 置いた回数だけ、`POST /issues/{n}/assignees` が 503 で失敗する */
@@ -260,14 +283,13 @@ export class FakeGithub {
       this.failNext.count--;
       return new Response(null, { status: this.failNext.status });
     }
+    const moved = this.moveHead(pathname, request);
+    if (moved) return moved;
     if (request.method === "GET") return this.read(pathname, url.searchParams, url);
     if (request.method === "POST" && pathname === "/graphql") return this.graphql(request);
     if (request.method === "POST" && pathname === ACCESS_TOKENS_PATH) return installationToken();
-    const updating = /^\/repos\/[^/]+\/[^/]+\/pulls\/(\d+)\/update-branch$/u.exec(pathname);
-    if (request.method === "PUT" && updating)
-      return this.updateBranch(Number(updating[1]), request);
     const assigning = /^\/repos\/[^/]+\/[^/]+\/issues\/(\d+)\/assignees$/u.exec(pathname);
-    if (request.method === "POST" && assigning) return this.assign(Number(assigning[1]), request);
+    if (assigning) return this.changeAssignees(Number(assigning[1]), request);
     const reviewing = /^\/repos\/[^/]+\/[^/]+\/pulls\/(\d+)\/requested_reviewers$/u.exec(pathname);
     if (request.method === "POST" && reviewing)
       return this.requestReviewers(Number(reviewing[1]), request);
@@ -276,17 +298,29 @@ export class FakeGithub {
       const issue = Number(commented[1]);
       const body = await request.json<{ body?: string }>();
       this.addComment(issue, String(body.body ?? ""));
-      return Response.json({ id: this.comments.get(issue)?.length }, { status: 201 });
+      return Response.json(
+        { id: this.comments.get(issue)?.length, user: { login: FAKE_BOT } },
+        { status: 201 },
+      );
     }
     if (request.method === "POST" && /^\/repos\/[^/]+\/[^/]+\/issues$/u.test(pathname)) {
       return this.createIssue(request);
     }
+    const joined = JOIN_PATH.exec(pathname);
+    if (request.method === "POST" && joined)
+      return this.join(Number(joined[1]), joined[2] === "sub_issues", request);
     const patched = /^\/repos\/[^/]+\/[^/]+\/issues\/(\d+)$/u.exec(pathname);
     if (request.method === "PATCH" && patched) {
       const issue = Number(patched[1]);
       if (!this.labels.has(issue)) return Response.json({ message: "Not Found" }, { status: 404 });
-      const body = await request.json<{ status?: string; state?: string; state_reason?: string }>();
+      const body = await request.json<{
+        status?: string;
+        state?: string;
+        state_reason?: string;
+        body?: string;
+      }>();
       this.patchState(issue, body);
+      if (body.body !== undefined) this.bodies.set(issue, body.body);
       const category: Record<string, string> = {
         Backlog: "backlog",
         Todo: "planned",
@@ -332,8 +366,22 @@ export class FakeGithub {
     const labels = body.labels ?? [];
     this.labels.set(number, new Set(labels));
     this.bodies.set(number, body.body);
+    this.authors.set(number, { login: FAKE_BOT, association: "NONE", type: "Bot" });
     this.created.push({ number, title: body.title, body: body.body, labels });
     return Response.json(this.issueJson(number), { status: 201 });
+  }
+
+  /** 親（sub_issues）・前提（blocked_by）を結ぶ。本物と同じに、もう結んであれば 422 */
+  private async join(issue: number, sub: boolean, request: Request): Promise<Response> {
+    const body = await request.json<{ sub_issue_id?: number; issue_id?: number }>();
+    const other = ((sub ? body.sub_issue_id : body.issue_id) ?? 0) - FAKE_ID_BASE;
+    if (!this.labels.has(other)) return Response.json({ message: "Not Found" }, { status: 404 });
+    const before = this.dependencies.get(issue) ?? [];
+    if (sub ? this.parents.has(other) : before.includes(other))
+      return Response.json({ message: "Validation Failed" }, { status: 422 });
+    if (sub) this.parents.set(other, issue);
+    else this.dependencies.set(issue, [...before, other]);
+    return Response.json(this.issueJson(issue), { status: 201 });
   }
 
   private echo(issue: number, label: string, action: "labeled" | "unlabeled"): void {
@@ -351,6 +399,39 @@ export class FakeGithub {
     return Response.json({
       data: { markPullRequestReadyForReview: { pullRequest: { isDraft: false } } },
     });
+  }
+
+  /** PR の頭を替える口。ほかの口なら null */
+  private moveHead(pathname: string, request: Request): Promise<Response> | null {
+    if (pathname.includes("/git/")) return this.git(pathname, request);
+    const updating = /^\/repos\/[^/]+\/[^/]+\/pulls\/(\d+)\/update-branch$/u.exec(pathname);
+    return updating && request.method === "PUT"
+      ? this.updateBranch(Number(updating[1]), request)
+      : null;
+  }
+
+  private async git(pathname: string, request: Request): Promise<Response> {
+    if (request.method === "GET") {
+      const sha = pathname.split("/").at(-1) ?? "";
+      return Response.json({ sha, tree: { sha: `tree-${sha}` } });
+    }
+    if (request.method === "POST") {
+      const made = await request.json<{ tree: string; parents: string[] }>();
+      const pull = this.pulls.find((p) => p.sha === made.parents[0]);
+      if (!pull?.emptySha || made.tree !== `tree-${pull.sha}`) {
+        return Response.json({ message: "Validation Failed" }, { status: 422 });
+      }
+      this.emptyParents.set(pull.emptySha, pull.sha);
+      return Response.json({ sha: pull.emptySha }, { status: 201 });
+    }
+    const branch = decodeURIComponent(pathname).split("/git/refs/heads/")[1];
+    const { sha, force } = await request.json<{ sha: string; force: boolean }>();
+    const pull = this.pulls.find((p) => p.ref === branch);
+    if (!pull || force || this.emptyParents.get(sha) !== pull.sha) {
+      return Response.json({ message: "Update is not a fast forward" }, { status: 422 });
+    }
+    pull.sha = sha;
+    return Response.json({ object: { sha } });
   }
 
   private async updateBranch(number: number, request: Request): Promise<Response> {
@@ -389,17 +470,41 @@ export class FakeGithub {
       return new Response(null, { status: 503 });
     }
     const pull = this.pulls.find((p) => p.number === number);
-    if (!pull) return Response.json({ message: "Not Found" }, { status: 404 });
+    if (!pull && !this.labels.has(number))
+      return Response.json({ message: "Not Found" }, { status: 404 });
     const body = await request.json<{ assignees: string[] }>();
-    const now = pull.assignees ?? [];
+    const now = (pull ? pull.assignees : this.issueAssignees.get(number)) ?? [];
     const adding = body.assignees.filter(
       (l) => !this.unassignable.has(l.toLowerCase()) && !now.includes(l),
     );
-    pull.assignees = [...now, ...adding];
-    return Response.json(
-      { assignees: pull.assignees.map((login) => ({ login })) },
-      { status: 201 },
+    const next = [...now, ...adding];
+    if (pull) pull.assignees = next;
+    else this.issueAssignees.set(number, next);
+    return Response.json({ assignees: next.map((login) => ({ login })) }, { status: 201 });
+  }
+
+  private changeAssignees(number: number, request: Request): Promise<Response> {
+    return request.method === "DELETE"
+      ? this.unassign(number, request)
+      : this.assign(number, request);
+  }
+
+  private assigneesJson(issue: number) {
+    return (this.issueAssignees.get(issue) ?? []).map((login) => ({ login }));
+  }
+
+  private async unassign(issue: number, request: Request): Promise<Response> {
+    if (this.failUnassign > 0) {
+      this.failUnassign--;
+      return new Response(null, { status: 503 });
+    }
+    const body = await request.json<{ assignees: string[] }>();
+    const now = this.issueAssignees.get(issue) ?? [];
+    this.issueAssignees.set(
+      issue,
+      now.filter((l) => !body.assignees.includes(l)),
     );
+    return Response.json(this.issueJson(issue));
   }
 
   /** 本物と同じに、PR の作者その人には頼ませない（422） */
@@ -434,6 +539,7 @@ export class FakeGithub {
 
   private issueJson(issue: number) {
     return {
+      id: FAKE_ID_BASE + issue,
       number: issue,
       state: this.closed.has(issue) ? "closed" : "open",
       labels: this.labelsOf(issue).map((name) => ({ name })),
@@ -442,6 +548,7 @@ export class FakeGithub {
         type: this.authors.get(issue)?.type ?? "User",
       },
       author_association: this.authors.get(issue)?.association ?? "OWNER",
+      assignees: this.assigneesJson(issue),
       ...(this.bodies.has(issue) ? { body: this.bodies.get(issue) } : {}),
       ...(this.statuses.has(issue) ? { status: this.statuses.get(issue) } : {}),
       ...this.closedJson(issue),
@@ -471,6 +578,13 @@ export class FakeGithub {
 
   private belowIssue(issue: number, kind: string | undefined, query: URLSearchParams): Response {
     if (kind === "parent") return this.parentJson(issue);
+    if (kind === "sub_issues" || kind === "dependencies/blocked_by") {
+      const found =
+        kind === "sub_issues"
+          ? [...this.parents].filter(([, p]) => p === issue).map(([c]) => c)
+          : (this.dependencies.get(issue) ?? []);
+      return Response.json(found.map((n) => this.issueJson(n)));
+    }
     return this.commentsJson(issue, query.get("since"));
   }
 
@@ -514,10 +628,11 @@ export class FakeGithub {
     if (path === "/issues") {
       const perPage = Number(query.get("per_page") ?? 30);
       const page = Number(query.get("page") ?? 1);
+      const all = query.get("state") === "all";
       const closed = query.get("state") === "closed";
       const wanted = (query.get("labels") ?? "").split(",").filter((l) => l !== "");
       const found = [...this.labels.keys()]
-        .filter((issue) => this.closed.has(issue) === closed)
+        .filter((issue) => all || this.closed.has(issue) === closed)
         .filter((issue) => wanted.every((l) => this.labels.get(issue)?.has(l)))
         .toSorted((a, b) => b - a);
       return Response.json(
@@ -540,7 +655,9 @@ export class FakeGithub {
       const issue = Number(issueLabels[1]);
       return Response.json(this.labelsOf(issue).map((name) => ({ name })));
     }
-    const below = /^\/issues\/(\d+)\/(parent|comments)$/u.exec(path);
+    const below = /^\/issues\/(\d+)\/(parent|comments|sub_issues|dependencies\/blocked_by)$/u.exec(
+      path,
+    );
     if (below) return this.belowIssue(Number(below[1]), below[2], query);
     const one = /^\/issues\/(\d+)$/u.exec(path);
     if (one) {

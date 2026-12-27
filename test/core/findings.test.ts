@@ -1,0 +1,137 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+
+// @ts-expect-error: フックは依存を持たない .mjs（型の宣言は無い）
+import * as pushReport from "../../.claude/hooks/push-report.mjs";
+import { findingsComment } from "../../src/ingest/core/findings.ts";
+
+const CLONE = "0b6f3c1e-8a55-4c8e-9d3a-2f1f6f0f7a11";
+const AT = "2026-12-22T06:31:23.945Z";
+const HEAD = "15abe61776fb7651148cdd48a2d766b6a0902377";
+
+type Local = {
+  kind: string;
+  name: string;
+  verdict: string;
+  head: string;
+  at: string;
+  output: string;
+};
+
+const stop = (output: string, more: Partial<Local> = {}): Local => ({
+  kind: "check",
+  name: "lint",
+  verdict: "stop",
+  head: HEAD,
+  at: AT,
+  output,
+  ...more,
+});
+
+/** 本物のフックが書く本文 */
+const bodyOf = (...all: Local[]): string => pushReport.commentBody(all, pushReport.markerOf(CLONE));
+
+const payload = (body: string, more: object = {}) => ({
+  action: "edited",
+  issue: { number: 874, pull_request: { url: "x" } },
+  comment: { body, author_association: "OWNER", user: { login: "someone" } },
+  ...more,
+});
+
+const read = (body: string) => findingsComment("issue_comment", payload(body))?.findings;
+
+describe("手元の指摘のコメントを読む", () => {
+  it("フックが書いた本文を、書いた順にそのまま読み戻す", () => {
+    const review = stop("差し戻し\n- a.ts:1 — 漏れ", {
+      kind: "review",
+      name: "prereview",
+      at: "2026-12-22T06:40:00.000Z",
+    });
+    const passed = { ...review, verdict: "pass", output: "合格" };
+    assert.deepEqual(
+      findingsComment("issue_comment", payload(bodyOf(stop("1 行め\n\n3 行め"), review, passed))),
+      {
+        pr: 874,
+        clone: CLONE,
+        login: "someone",
+        trusted: true,
+        findings: [
+          {
+            kind: "check",
+            name: "lint",
+            verdict: "stop",
+            head: "15abe61",
+            at: Date.parse(AT),
+            output: "1 行め\n\n3 行め",
+          },
+          {
+            kind: "review",
+            name: "prereview",
+            verdict: "stop",
+            head: "15abe61",
+            at: Date.parse(review.at),
+            output: "差し戻し\n- a.ts:1 — 漏れ",
+          },
+          {
+            kind: "review",
+            name: "prereview",
+            verdict: "pass",
+            head: "15abe61",
+            at: Date.parse(review.at),
+            output: "合格",
+          },
+        ],
+      },
+    );
+  });
+
+  it("中身に、囲み・別の 1 件の形・閉じのタグがあっても、1 件として読む", () => {
+    const inner = `${bodyOf(stop("中の 1 件"))}\n</details>\n\`\`\`\`\nおわり`;
+    const found = read(bodyOf(stop(inner), stop("次", { name: "typecheck" })));
+    assert.deepEqual(
+      found?.map((f) => f.name),
+      ["lint", "typecheck"],
+    );
+    assert.ok(found?.[0]?.output.endsWith("おわり"));
+  });
+
+  it("CRLF の本文も読む", () => {
+    assert.equal(read(bodyOf(stop("a\nb")).replaceAll("\n", "\r\n"))?.[0]?.output, "a\nb");
+  });
+
+  it("囲みが閉じていない・時刻が読めない 1 件は飛ばす", () => {
+    assert.deepEqual(read(bodyOf(stop("a")).replace("a\n```", "a\n")), []);
+    assert.deepEqual(read(bodyOf(stop("a")).replace(AT, "2026-99-99")), []);
+  });
+
+  it("記録のコメントでないものは読まない", () => {
+    const body = bodyOf(stop("a"));
+    assert.equal(findingsComment("pull_request_review", payload(body)), null);
+    assert.equal(findingsComment("issue_comment", payload(body, { action: "deleted" })), null);
+    assert.equal(findingsComment("issue_comment", payload(body, { issue: { number: 1 } })), null);
+    assert.equal(findingsComment("issue_comment", payload(`> ${body}`)), null);
+    assert.equal(findingsComment("issue_comment", payload("ふつうのコメント")), null);
+    assert.equal(findingsComment("issue_comment", null), null);
+  });
+
+  it("OWNER・MEMBER・COLLABORATOR のほかは、author_association だけでは信じない", () => {
+    const by = (association: string | null) =>
+      findingsComment(
+        "issue_comment",
+        payload("", {
+          comment: {
+            body: bodyOf(stop("a")),
+            author_association: association,
+            user: { login: "x" },
+          },
+        }),
+      )?.trusted;
+    assert.deepEqual(["MEMBER", "COLLABORATOR", "CONTRIBUTOR", "NONE", null].map(by), [
+      true,
+      true,
+      false,
+      false,
+      false,
+    ]);
+  });
+});

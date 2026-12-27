@@ -19,13 +19,21 @@ import {
   record,
 } from "../../flow/core/schema.ts";
 import { HUMAN_REASONS, type HumanReason, type IssueState } from "../../flow/core/types.ts";
+import { DeployNoticeSchema } from "./deploy-notice.ts";
 import { boldLine, cutMrkdwn, escapeSlack, inlineMrkdwn, toMrkdwn } from "./mrkdwn.ts";
+import {
+  emptySlots,
+  type OwnerSlots,
+  OwnerSlotsSchema,
+  ownerSlotsText,
+  slotUseOf,
+} from "./owner-slots.ts";
 import { parseQuestionDoc } from "./questions.ts";
 import { type ActionButton, actionButtons, type DmInput } from "./slack-action.ts";
 
 /**
  * 文面には、Issue の番号・題・人の番の理由・Issue と PR の URL だけを入れる（本文・コードは入れない）。DM の URL はリンクのボタンに置く。
- * 例外は、答え待ちの人の番の DM と再通知に出す問いの文（送るときに GitHub から読み、D1・指揮には残さない）。
+ * 例外は、答え待ちの人の番の DM と再通知に出す問いの文（送るときに GitHub から読み、D1・オーケストレーターには残さない）。
  */
 
 const fromFlow = (pick: (r: HumanReason) => string): Record<HumanReason, string> =>
@@ -315,21 +323,6 @@ const ApprovalGroupSchema = groupOf(ApprovalItemSchema);
 /** 超えた分は件数だけ */
 export const MAX_DIGEST_ITEMS = 20;
 
-const SlotUseSchema = record({ used: count, limit: positiveInt });
-
-const OwnerSlotsSchema = record({
-  login: v.nullable(nonEmptyText()),
-  used: count,
-  limit: positiveInt,
-  refine: v.optional(SlotUseSchema),
-});
-
-/**
- * login: 持ち主の分からない Issue は null にまとめる・used と limit: リファインメントの枠を分けて数えるときは実装の枠・
- * refine: 分けて数えるときだけ
- */
-type OwnerSlots = v.InferOutput<typeof OwnerSlotsSchema>;
-
 const QueueStatsSchema = record({
   working: count,
   waiting: count,
@@ -355,21 +348,14 @@ export function queueStats(
   owners: Owners,
   limits: Limits,
 ): QueueStats {
-  const split = limits.refinePerOwner !== undefined;
   const byOwner = new Map<string, OwnerSlots>();
   let working = 0;
   for (const state of states.filter(occupiesSlot)) {
     working++;
     const login = owners.get(state.issue) ?? null;
     const key = login === null ? "" : loginKey(login);
-    const slots: OwnerSlots = byOwner.get(key) ?? {
-      login,
-      used: 0,
-      limit: limits.perOwner,
-      ...(split ? { refine: { used: 0, limit: limits.refinePerOwner ?? 0 } } : {}),
-    };
-    if (slots.refine && slotKindOf(state) === "refine") slots.refine.used++;
-    else slots.used++;
+    const slots = byOwner.get(key) ?? emptySlots(login, limits);
+    slotUseOf(slots, slotKindOf(state)).used++;
     byOwner.set(key, slots);
   }
   const waits = states.filter((s) => s.turn === "waiting");
@@ -395,14 +381,8 @@ export function longestWait(q: QueueStats, now: number): number | null {
 /** 例: `作業中 3 本（枠 alice 2/3・bob 1/3・全体 3/10）・待ち 2 本（最長 1 時間・重なりで止めている #12）` */
 export function queueLine(q: QueueStats, now: number): string | null {
   if (q.working === 0 && q.waiting === 0) return null;
-  const owner = (o: OwnerSlots) => {
-    const who = o.login === null ? "持ち主なし" : escapeSlack(o.login);
-    return o.refine
-      ? `${who} 実装 ${o.used}/${o.limit} リファインメント ${o.refine.used}/${o.refine.limit}`
-      : `${who} ${o.used}/${o.limit}`;
-  };
   const slots = [
-    ...q.owners.map(owner),
+    ...q.owners.map(ownerSlotsText),
     ...(q.total === null ? [] : [`全体 ${q.working}/${q.total}`]),
   ];
   const wait = longestWait(q, now);
@@ -452,7 +432,7 @@ const GROUPED = new Intl.NumberFormat("en-US");
 /** 85000 → `85,000` */
 const grouped = (n: number): string => GROUPED.format(Math.round(n));
 
-/** 例 `指揮の SQLite: 今日の書きの行が上限の 85%（85,000 / 100,000）`。しきい値を超えていなければ null */
+/** 例 `オーケストレーターの SQLite: 今日の書きの行が上限の 85%（85,000 / 100,000）`。しきい値を超えていなければ null */
 export function sqlUsageLine(u: SqlUsage): string | null {
   const alerts = usageAlerts(u, u.alertRatio);
   if (alerts.length === 0) return null;
@@ -461,7 +441,7 @@ export function sqlUsageLine(u: SqlUsage): string | null {
       `${a.kind === "read" ? "読み" : "書き"}の行が上限の ${Math.floor(a.ratio * 100)}%` +
       `（${grouped(a.rows)} / ${grouped(a.limit)}）`,
   );
-  return `指揮の SQLite: 今日の${parts.join("・")}`;
+  return `オーケストレーターの SQLite: 今日の${parts.join("・")}`;
 }
 
 type Entry = { issue: number; since: number };
@@ -601,14 +581,20 @@ const RestNoticeSchema = record({
   until: finiteNumber,
 });
 
-const SlackNoticeSchema = v.union([DmNoticeSchema, DigestNoticeSchema, RestNoticeSchema]);
+const SlackNoticeSchema = v.union([
+  DmNoticeSchema,
+  DigestNoticeSchema,
+  RestNoticeSchema,
+  DeployNoticeSchema,
+]);
 
 /**
  * Slack の知らせのキュー（routines-metrics-slack）の中身。
- * dm: id は指揮が入りごとに付ける（配り直しでも同じ）。Approve 待ちが APPROVAL_REMIND_MS 動かないときの知らせも dm
+ * dm: id はオーケストレーターが入りごとに付ける（配り直しでも同じ）。Approve 待ちが APPROVAL_REMIND_MS 動かないときの知らせも dm
  *   （reason は approval。id は Approve 待ちの入りごと）。remind: 人待ちが HUMAN_REMIND_MS 続いたときの再通知
  *   （id は入りの id に `:remind` を付けたもの）。
  * digest: id は時間帯で決まる。
+ * deploy: 配った後に失敗が増えた知らせ（deploy-notice.ts）。
  */
 export type DmNotice = v.InferOutput<typeof DmNoticeSchema>;
 export type DigestNotice = v.InferOutput<typeof DigestNoticeSchema>;

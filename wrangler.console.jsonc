@@ -1,0 +1,31 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "factory-console",
+  "main": "console/src/server.ts",
+  "compatibility_date": "2026-12-01",
+  "account_id": "00000000000000000000000000000000",
+  "send_metrics": false,
+  // TanStack Start が node: を読む
+  "compatibility_flags": ["nodejs_compat"],
+  // 静的なファイルも、Cloudflare Access の印を確かめてから返す（false にすると、確かめる前に返る）
+  "assets": { "binding": "ASSETS", "run_worker_first": true },
+  "observability": {
+    "logs": { "enabled": true, "invocation_logs": true, "head_sampling_rate": 1 },
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "factory-records",
+      "database_id": "00000000-0000-0000-0000-000000000000",
+    },
+  ],
+  "secrets": {
+    "required": [
+      "ACCESS_TEAM_DOMAIN",
+      "ACCESS_AUD",
+      "CONSOLE_SESSION_KEY",
+      "GITHUB_APP_CLIENT_ID",
+      "GITHUB_APP_CLIENT_SECRET",
+    ],
+  },
+}

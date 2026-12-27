@@ -1,5 +1,5 @@
 /**
- * 指揮が 1 日の書き込みの上限に当たって止まらないための、溜め置きの上限と書く量の絞り。
+ * オーケストレーターが 1 日の書き込みの上限に当たって止まらないための、溜め置きの上限と書く量の絞り。
  * 溜め置きが上限に達した後は細かい記録（kind: "d1"）を溜めず、番を変える記録は溜める・捨てた数を数える・
  * 書き込みの割合がしきい値を超えた後は 1 つの合図で書く行が減る・日が替わると戻る・GET /state に絞りが出る。
  */
@@ -36,7 +36,7 @@ const outboxKinds = (f: Factory) =>
     return Object.fromEntries(kinds);
   });
 
-/** 番を変える記録（番の移り）を、指揮の送り待ちへ積む（private の enqueue を直に呼ぶ） */
+/** 番を変える記録（番の移り）を、オーケストレーターの送り待ちへ積む（private の enqueue を直に呼ぶ） */
 type Enqueueable = { enqueue: (record: Record<string, unknown>) => void };
 const enqueueTransition = (f: Factory, id: string) =>
   runInDurableObject(f.stub, (instance: Director) => {
@@ -55,7 +55,7 @@ const enqueueTransition = (f: Factory, id: string) =>
 
 type Sql = { exec: (...args: unknown[]) => { rowsWritten: number }; original?: Sql["exec"] };
 
-/** fn の間に、指揮が SQLite に書いた行の数（cursor.rowsWritten の和。数えの書き込みも含む） */
+/** fn の間に、オーケストレーターが SQLite に書いた行の数（cursor.rowsWritten の和。数えの書き込みも含む） */
 async function rowsWrittenDuring(f: Factory, fn: () => Promise<unknown>): Promise<number> {
   const cursors: { rowsWritten: number }[] = [];
   await runInDurableObject(f.stub, (_instance, state) => {

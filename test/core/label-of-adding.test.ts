@@ -1,5 +1,5 @@
 /**
- * 整えの回の終わりに係が 1 度だけ書くラベル（進め方）と、その控えの読み書き
+ * 整えの回の終わりに自動で 1 度だけ付けるラベル（進め方）と、その控えの読み書き
  */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
@@ -13,7 +13,7 @@ import {
 } from "../../src/director/core/label-of.ts";
 import { LABELS } from "../../src/flow/core/labels.ts";
 
-describe("refinedLabels: 整えの回の終わり方から、係が 1 度だけ書くラベル", () => {
+describe("refinedLabels: 整えの回の終わり方から、自動で 1 度だけ付けるラベル", () => {
   it("refined: next:implement", () => {
     assert.deepEqual(refinedLabels("refined"), [LABELS.implement]);
   });

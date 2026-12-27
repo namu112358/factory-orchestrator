@@ -1,12 +1,12 @@
 /**
- * 指揮の見直しの読み（readObserved）と書き手の権限（fetchWriter）が、GitHub に届かない・誤りを返すときに何を返すか。
+ * オーケストレーターの見直しの読み（readObserved）と書き手の権限（fetchWriter）が、GitHub に届かない・誤りを返すときに何を返すか。
  * Issue・PR・トークンはどれも作り物。
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { MERGE_QUEUE_CHECK, MERGE_QUEUE_LEFT_TITLES } from "../../src/flow/core/rules.ts";
 import { readObserved } from "../../src/github/observe.ts";
 import { fetchWriter } from "../../src/github/writer.ts";
+import { MERGIFY } from "../../src/repository/core/merge-queue.ts";
 import { DEFAULT_NAMING } from "../../src/repository/core/naming.ts";
 import { FAKE_REPOSITORY, FakeGithub } from "./support/fake-github.ts";
 
@@ -48,9 +48,9 @@ function passedPull(): FakeGithub {
     done("check"),
     done("pullfrog-approval", "pullfrog"),
     {
-      ...done(MERGE_QUEUE_CHECK, "mergify"),
+      ...done(MERGIFY.check, "mergify"),
       conclusion: "neutral",
-      output: { title: MERGE_QUEUE_LEFT_TITLES[0] ?? null },
+      output: { title: MERGIFY.leftTitles[0] ?? null },
     },
   ]);
   return g;
@@ -64,7 +64,7 @@ const answering =
 
 const isIssue = (path: string) => path.endsWith(`/issues/${ISSUE}`);
 
-describe("指揮の見直しの読み（readObserved）", () => {
+describe("オーケストレーターの見直しの読み（readObserved）", () => {
   it("通った・列から外れた PR は、7 回読んで今の姿を返す", async () => {
     const g = passedPull();
     const read = await readObserved(ENV, ISSUE, DEFAULT_NAMING, g.fetch);
@@ -103,7 +103,7 @@ describe("指揮の見直しの読み（readObserved）", () => {
   });
 });
 
-describe("指揮の見直しの読みの誤りの種類", () => {
+describe("オーケストレーターの見直しの読みの誤りの種類", () => {
   it.each([
     [404, {}, "not-found"],
     [429, {}, "rate-limited"],

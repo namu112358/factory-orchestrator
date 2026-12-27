@@ -1,4 +1,8 @@
+import approve from "../../docs/jobs/approve.md";
+import assess from "../../docs/jobs/assess.md";
+import classify from "../../docs/jobs/classify.md";
 import consult from "../../docs/jobs/consult.md";
+import decide from "../../docs/jobs/decide.md";
 import fix from "../../docs/jobs/fix.md";
 import implement from "../../docs/jobs/implement.md";
 import prereview from "../../docs/jobs/prereview.md";
@@ -7,12 +11,17 @@ import reassess from "../../docs/jobs/reassess.md";
 import refine from "../../docs/jobs/refine.md";
 import rereview from "../../docs/jobs/rereview.md";
 import start from "../../docs/jobs/start.md";
+import verify from "../../docs/jobs/verify.md";
 
 /**
- * 手順の文を Worker に束ねる。仕事をするリポジトリに docs/jobs/ が無くても、係が `/claim` の答えと相談の文で渡せるようにするため
- * （手順と、それを読む Worker のコードを同じ版で配る。対象のリポジトリに書ける人に、係の手順を変えさせない）
+ * 手順の文を Worker に束ねる。仕事をするリポジトリに docs/jobs/ が無くても、オーケストレーターが `/claim` の答えと相談の文で渡せるようにするため
+ * （手順と、それを読む Worker のコードを同じ版で配る。対象のリポジトリに書ける人に、オーケストレーターの手順を変えさせない）
  */
 export const JOB_GUIDES: Readonly<Record<string, string>> = {
+  "approve.md": approve,
+  "assess.md": assess,
+  "classify.md": classify,
+  "decide.md": decide,
   "fix.md": fix,
   "implement.md": implement,
   "prereview.md": prereview,
@@ -21,6 +30,10 @@ export const JOB_GUIDES: Readonly<Record<string, string>> = {
   "refine.md": refine,
   "rereview.md": rereview,
   "start.md": start,
+  "verify.md": verify,
 };
 
 export const CONSULT_GUIDE: string = consult;
+
+/** 見立ての基準。Claude API でラベルを選ぶときにも、同じ文を渡す */
+export const ASSESS_GUIDE: string = assess;

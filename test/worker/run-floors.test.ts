@@ -1,5 +1,5 @@
 /**
- * 空から始まる指揮が、D1 の runs にある回の番号より上から数える（src/director/run-floors.ts）
+ * 空から始まるオーケストレーターが、D1 の runs にある回の番号より上から数える（src/director/run-floors.ts）
  */
 import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
@@ -42,7 +42,7 @@ afterEach(async () => {
 });
 
 describe("回の番号の控え", () => {
-  it("新しい指揮は、D1 にあるそのリポジトリの回より上から数える（ほかのリポジトリの回は数えない）", async () => {
+  it("新しいオーケストレーターは、D1 にあるそのリポジトリの回より上から数える（ほかのリポジトリの回は数えない）", async () => {
     const name = `owner/floors-${crypto.randomUUID()}`;
     await record(name, 7, 1);
     await record(name, 7, 3);
@@ -78,7 +78,7 @@ describe("回の番号の控え", () => {
     expect(floor).toBe(2);
   });
 
-  it("回を振った跡のある指揮は、D1 を読まない", async () => {
+  it("回を振った跡のあるオーケストレーターは、D1 を読まない", async () => {
     const name = `owner/floors-${crypto.randomUUID()}`;
     const floor = await inside(name, async (d) => {
       const real = d.env;
@@ -96,7 +96,7 @@ describe("回の番号の控え", () => {
     expect(floor).toBe(4);
   });
 
-  it("リポジトリの名前の形でない名前の指揮は、D1 を読まずに数える", async () => {
+  it("リポジトリの名前の形でない名前のオーケストレーターは、D1 を読まずに数える", async () => {
     await record(env.GITHUB_REPOSITORY, 7, 9);
     const floor = await inside(`plain-${crypto.randomUUID()}`, async (d) => {
       await d.scope.refresh(Date.now());

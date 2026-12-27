@@ -67,6 +67,48 @@ describe("閉じる言葉（closingIssues）", () => {
     assert.deepEqual(closingIssues("Closes #3abc", REPO), []);
     assert.deepEqual(closingIssues(null, REPO), []);
   });
+
+  it("例として書いたもの（文中のコード・隠しコメント・コードの囲み）は数えない", () => {
+    for (const body of [
+      "`Closes #12` と書く",
+      "<!-- Closes #12 -->",
+      "<!--\nCloses #12\n-->",
+      "```\nCloses #12\n```",
+      "~~~text\r\nCloses #12\r\n~~~",
+    ]) {
+      assert.deepEqual(closingIssues(body, REPO), [], body);
+    }
+  });
+
+  it("例の外に書いたものは、同じ本文に例があっても数える", () => {
+    const body = [
+      "`Closes #12` と書く",
+      "<!-- Closes #13 -->",
+      "```",
+      "Closes #14",
+      "```",
+      "Closes #15",
+    ].join("\n");
+    assert.deepEqual(closingIssues(body, REPO), [15]);
+    assert.deepEqual(closingIssues("> Closes #15", REPO), [15], "引用");
+  });
+
+  it("囲みの中の閉じていない <!-- と、隠しコメントの中の囲みの印は、後ろの本文を消さない", () => {
+    for (const body of [
+      "```html\n<!-- 例\nCloses #12\n```\nCloses #15",
+      "``` <!--\nCloses #12\n```\nCloses #15",
+      "<!--\n```\nCloses #12\n-->\nCloses #15",
+      "<!-- ``` -->\nCloses #15",
+      "```\n<!--\n```\n<!-- Closes #12 -->\nCloses #15",
+    ]) {
+      assert.deepEqual(closingIssues(body, REPO), [15], body);
+    }
+  });
+
+  it("閉じる言葉と番号が改行で分かれていても数える", () => {
+    assert.deepEqual(closingIssues("Closes\n#12", REPO), [12]);
+    assert.deepEqual(closingIssues("Closes\r\n#12", REPO), [12]);
+  });
 });
 
 describe("閉じる言葉で Issue を指す PR（pickLinkedPull）", () => {
@@ -107,7 +149,7 @@ describe("開いた PR の一覧を読むか（needsLinkedRead）", () => {
     assert.equal(needsLinkedRead(issue([]), null, "signal", false), false);
   });
 
-  it("このまとまりに係の回があれば、合図のラベルが無くても読む（整えの後の実装・答えの後の整えの出し直し）", () => {
+  it("このまとまりに AI の回があれば、合図のラベルが無くても読む（整えの後の実装・答えの後の整えの出し直し）", () => {
     assert.equal(needsLinkedRead(issue([]), null, "any", false), true);
     assert.equal(needsLinkedRead(issue([LABELS.working]), null, "any", false), true);
     assert.equal(needsLinkedRead(issue([]), { state: "open" }, "any", false), false);
@@ -121,7 +163,7 @@ describe("開いた PR の一覧を読むか（needsLinkedRead）", () => {
     }
   });
 
-  it("人待ちのラベルは、係の回が無いまとまりでだけ読まない（答えのコメントで解ける見直しは、ラベルが付いたまま起動する）", () => {
+  it("人待ちのラベルは、AI の回が無いまとまりでだけ読まない（答えのコメントで解ける見直しは、ラベルが付いたまま起動する）", () => {
     assert.equal(needsLinkedRead(issue([...GO, LABELS.answer]), null, "signal", false), false);
     assert.equal(needsLinkedRead(issue([LABELS.answer]), null, "any", false), true);
   });
@@ -132,8 +174,8 @@ describe("開いた PR の一覧を読むか（needsLinkedRead）", () => {
   });
 });
 
-describe("読むかの指揮の側（linkedWant）", () => {
-  it("係の回が無ければ signal・整えの回だけなら any・実装の回があれば読まない", () => {
+describe("読むかのオーケストレーターの側（linkedWant）", () => {
+  it("AI の回が無ければ signal・整えの回だけなら any・実装の回があれば読まない", () => {
     assert.equal(linkedWant(ledger()), "signal");
     assert.equal(linkedWant(ledger([run({ run: 1, job: "refine", requestedAt: T0 })])), "any");
     assert.equal(linkedWant(ledger([implemented()])), null);
@@ -151,7 +193,7 @@ describe("observe が linkedPull を入れる", () => {
 
 describe("人の PR が閉じる言葉で指す Issue は起動しない", () => {
   const plan1 = (l = ledger(), o = observed({ labels: GO, linkedPull: 50 })) =>
-    planOne(l, o, NOW, [], NOW, undefined, undefined, {});
+    planOne(l, o, NOW, { others: [], waitingSince: NOW });
 
   it("next:implement があっても起動せず、実装の待ちのまま job を持たず、止めた PR が linkedHold に出る", () => {
     const p = plan1();
@@ -173,7 +215,11 @@ describe("人の PR が閉じる言葉で指す Issue は起動しない", () =>
 
   it("自動で拾いうる Issue も拾わない", () => {
     const o = observed({ labels: ["priority:p1"], linkedPull: 50, authorTrust: "trusted" });
-    const p = planOne(ledger(), o, NOW, [], NOW, undefined, undefined, { autoRefine: true });
+    const p = planOne(ledger(), o, NOW, {
+      others: [],
+      waitingSince: NOW,
+      options: { autoRefine: true },
+    });
     assert.equal(p.job, null);
     assert.equal(p.linkedHold, 50);
   });
@@ -216,7 +262,7 @@ describe("人の PR が閉じる言葉で指す Issue は起動しない", () =>
     assert.ok(!p.actions.some((a) => a.type === "status"));
   });
 
-  it("係の実装の回があれば、人の PR が指していても今までどおり係の PR を進める", () => {
+  it("AI の実装の回があれば、人の PR が指していても今までどおり AI が作った PR を進める", () => {
     const o = observed({ labels: GO, pull: pull(), linkedPull: 50 });
     const p = plan1(ledger([implemented()]), o);
     assert.notEqual(p.phase, "human-driven");
@@ -234,7 +280,7 @@ describe("止めた理由（linkedHoldOf）", () => {
   };
   const linked = { pull: null, linkedPull: 50, labels: GO };
 
-  it("待ちのまま job を持たず、人の PR があり、係の実装の回が無いときだけ答える", () => {
+  it("待ちのまま job を持たず、人の PR があり、AI の実装の回が無いときだけ答える", () => {
     assert.equal(linkedHoldOf(held, linked, ledger()), 50);
     assert.equal(linkedHoldOf({ ...held, phase: "refine-wait" }, linked, ledger()), 50);
     assert.equal(linkedHoldOf(held, { ...linked, linkedPull: null }, ledger()), null);
@@ -253,7 +299,7 @@ describe("止めた理由（linkedHoldOf）", () => {
     assert.equal(linkedHoldOf(held, { ...linked, labels }, ledger()), null);
   });
 
-  it("閉じた後の係の回は数えない（開き直した Issue は、新しいまとまり）", () => {
+  it("閉じた後の AI の回は数えない（開き直した Issue は、新しいまとまり）", () => {
     const l = ledger([implemented(T0 - 2 * HOUR)], [], { closedAt: T0 - HOUR });
     assert.equal(linkedHoldOf(held, linked, l), 50);
   });
@@ -274,7 +320,7 @@ describe("新しい着手だけを止める（linkedStart）", () => {
     assert.equal(linkedStart(d({ job: "refine" }), linked, ledger()).job, null);
   });
 
-  it("出し直し・直し・人の PR が無いとき・枝の形の開いた PR があるとき・next:human・係の実装の回があるときは変えない", () => {
+  it("出し直し・直し・人の PR が無いとき・枝の形の開いた PR があるとき・next:human・AI の実装の回があるときは変えない", () => {
     const again = d({ job: null, reissue: "refine" });
     assert.equal(linkedStart(again, linked, ledger()), again);
     const fix = d({ job: "fix" });

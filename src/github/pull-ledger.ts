@@ -35,11 +35,11 @@ export type ReviewRecord = { kind: "review"; fact: ReviewFact };
 type RevisionRow = { seq: number; issue: number | null; run: number | null; first_seen_at: number };
 
 /**
- * 指揮が渡すもの。差し替えの口を引けるよう、enqueue などは呼ぶたびに指揮から引く。
+ * オーケストレーターが渡すもの。差し替えの口を引けるよう、enqueue などは呼ぶたびにオーケストレーターから引く。
  * github は d1 を読まない（向きの表）ので、sql の型（d1 の SqlExec と同じ形）はここに書く
  */
 export type PullLedgerHost = {
-  /** 指揮の数える包み */
+  /** オーケストレーターの数える包み */
   sql: Pick<SqlStorage, "exec">;
   enqueue(record: PullRecord | RevisionRecord | CheckRecord | ReviewRecord): void;
   /** 台帳のその Issue のいちばん新しい回（無ければ null） */
@@ -50,7 +50,7 @@ export type PullLedgerHost = {
 
 // PR ごとの台帳（Issue #79）。issue: ブランチから引いた Issue（引けなければ NULL）・head_sha: 頭の commit・
 // open: 開いているか（1・0）・at: 書き直しに使った出来事の updated_at（古い出来事では書き直さない）
-// pull_revisions: 指揮が見た PR の版（D1 の pr_revisions の seq・run・最初に見た時刻を、ここで 1 度だけ決める）
+// pull_revisions: オーケストレーターが見た PR の版（D1 の pr_revisions の seq・run・最初に見た時刻を、ここで 1 度だけ決める）
 export function initPullTables(sql: Pick<SqlStorage, "exec">): void {
   sql.exec(`
       CREATE TABLE IF NOT EXISTS pulls (
@@ -81,7 +81,7 @@ export function addPullColumns(
 
 /**
  * PR の台帳（表 pulls・pull_revisions）。
- * トランザクションは張らない（呼ぶ側の指揮の RPC の口が張る）
+ * トランザクションは張らない（呼ぶ側のオーケストレーターの RPC の口が張る）
  */
 export class PullLedger {
   private readonly host: PullLedgerHost;
@@ -204,7 +204,7 @@ export class PullLedger {
       .toArray()[0];
   }
 
-  /** その Issue の、係が知っている PR のブランチ（作り直しの `-r<n>` など、形から作れないものを含む） */
+  /** その Issue の、台帳が知っている PR のブランチ（作り直しの `-r<n>` など、形から作れないものを含む） */
   knownRefs(issue: number): string[] {
     return this.sql
       .exec<{ head_ref: string | null }>("SELECT head_ref FROM pulls WHERE issue = ?", issue)

@@ -19,6 +19,7 @@ import {
 import { type FireRequest, type LabelSync, type ReadyRequest } from "../dispatch/core/dispatch.ts";
 import type { FireAccountView, FirePortView } from "../dispatch/core/fire-budget.ts";
 import type { OwnerAnswer } from "../dispatch/core/owner.ts";
+import type { Refusal, RefuseResult } from "../dispatch/core/refuse.ts";
 import type { ClaimInput, DoneInput } from "../dispatch/core/run.ts";
 import { sendActions } from "../dispatch/dispatch.ts";
 import { FireFlow } from "../dispatch/fire-flow.ts";
@@ -29,7 +30,7 @@ import {
   directorThrottleOf,
   directorUsageLimitsOf,
   limitsOf,
-  refineLimitOf,
+  refineLimitsOf,
 } from "../dispatch/ports.ts";
 import type { People } from "../flow/core/person.ts";
 import { promiseOf } from "../flow/core/promise.ts";
@@ -67,7 +68,7 @@ import {
 } from "./contract.ts";
 import { nextAlarmAt } from "./core/alarm.ts";
 import { D1WriteError, Outbox } from "./outbox.ts";
-import { claimOwnerOf } from "./plan-views.ts";
+import { boardOf, claimOwnerOf } from "./plan-views.ts";
 import { PlanEngine, type PlanView } from "./plan.ts";
 import type { OutboxRecord } from "./records.ts";
 import { initDirectorSchema } from "./schema.ts";
@@ -79,7 +80,7 @@ export const RETRY_MS = 60_000;
 /**
  * deliveryId で重複を捨てる。出来事は「この Issue を見直せ」という合図としてだけ使う（docs/design/director.md）。
  * event が null のときは、事実だけを書く（番の出来事にならない出来事。issue は、引けなければ 0）。
- * receivedAt: PR の版を最初に見た時刻に使う（無ければ指揮の時刻）
+ * receivedAt: PR の版を最初に見た時刻に使う（無ければオーケストレーターの時刻）
  */
 export type Delivery = {
   deliveryId: string;
@@ -121,7 +122,7 @@ export const DRAIN_MS = 1_000;
 export type ReceiveResult = { duplicate: boolean; accepted: boolean };
 
 /**
- * 指揮。決め方は、今の姿を読んで決める形（src/director/plan.ts。判定は src/director/core/plan.ts・plan-ledger.ts。docs/design/director.md）。
+ * オーケストレーター。決め方は、今の姿を読んで決める形（src/director/plan.ts。判定は src/director/core/plan.ts・plan-ledger.ts。docs/design/director.md）。
  * 出来事・`/claim`・`/done`・起動の結果・ラベルを書き終えたことを、Issue ごとの見直しの合図にし、アラームで見直す。
  * 取った記録・起動の依頼・PR の版・回の持ち主・送る口は、ここに持つ。
  * 台帳と「書くはずの記録」は 1 つのトランザクションで SQLite に入れ、その後で D1 に書く。
@@ -161,13 +162,14 @@ export class Director extends DurableObject<Env> {
       transaction: (fn) => this.ctx.storage.transactionSync(fn),
       enqueue: (record) => this.enqueue(record),
       shadow: () => isShadow(this.scope.env.DIRECTOR_MODE),
+      kv: this.ctx.storage.kv,
       limits: () => limitsOf(this.scope.env),
       naming: () => namingOf(this.scope.env),
       nextLabelSeq: (issue) => this.labels.nextLabelSeq(issue),
       currentOwner: (issue) => this.owners.currentOwner(issue),
       runOwner: (issue) => this.owners.runOwner(issue),
       fixRunOwner: (issue) => this.owners.fixRunOwner(issue),
-      fireHold: (issue, job, now) => this.fires.fireHold(issue, job, now),
+      fireHold: (issue, work, now) => this.fires.fireHold(issue, work, now),
       knownRefs: (issue) => this.pulls.knownRefs(issue),
       runFloor: (issue) => this.scope.floors.floor(this.sql, issue),
       enterHuman: (issue, why, now) => this.humans.enter(issue, why, now),
@@ -183,7 +185,7 @@ export class Director extends DurableObject<Env> {
       enqueue: (record) => this.enqueue(record),
       shadow: () => isShadow(this.scope.env.DIRECTOR_MODE),
     });
-    this.owners = new OwnerStore({ sql: this.meter.sql });
+    this.owners = Director.ownersOf(this);
     this.fires = new FireStore({
       sql: this.meter.sql,
       env: () => this.scope.env,
@@ -211,6 +213,14 @@ export class Director extends DurableObject<Env> {
   }
 
   // 部品は static で作る（prototype のメソッドは meterMethods が包むので、作る途中で呼ぶと数えを書き出してしまう）
+  private static ownersOf(self: Director): OwnerStore {
+    return new OwnerStore({
+      sql: self.meter.sql,
+      enqueue: (record) => self.enqueue(record),
+      shadow: () => isShadow(self.scope.env.DIRECTOR_MODE),
+    });
+  }
+
   private static fireFlowOf(self: Director): FireFlow {
     return new FireFlow({
       env: () => self.scope.env,
@@ -239,7 +249,7 @@ export class Director extends DurableObject<Env> {
       enqueue: (record) => self.enqueue(record),
       claim: (issue, run, now) => self.planner.claim(issue, run, now),
       canFinish: (issue, run) => self.planner.canFinish(issue, run),
-      finish: (issue, run, outcome, now) => self.planner.finish(issue, run, outcome, now),
+      finish: (done, now) => self.planner.finish(done, now),
       runOwner: (issue) => self.owners.runOwner(issue),
       accountRest: () => self.accountRest,
       pulls: () => self.pulls,
@@ -266,7 +276,7 @@ export class Director extends DurableObject<Env> {
     });
   }
 
-  // 数えの書き出しの関門の中から呼ぶので、口から指揮の prototype のメソッド（now のほか）を呼ばない
+  // 数えの書き出しの関門の中から呼ぶので、口からオーケストレーターの prototype のメソッド（now のほか）を呼ばない
   private static throttleOf(self: Director): ThrottleGate {
     return new ThrottleGate({
       real: self.ctx.storage.sql,
@@ -324,7 +334,7 @@ export class Director extends DurableObject<Env> {
     });
   }
 
-  /** 今の時刻。指揮が時計を読むのはここだけ（テストで差し替える） */
+  /** 今の時刻。オーケストレーターが時計を読むのはここだけ（テストで差し替える） */
   protected now(): number {
     return Date.now();
   }
@@ -336,9 +346,10 @@ export class Director extends DurableObject<Env> {
   async receive(delivery: Delivery): Promise<ReceiveResult> {
     await this.scope.refresh(this.now());
     const now = this.now();
-    const result = this.ctx.storage.transactionSync((): ReceiveResult =>
-      this.receiveSync(delivery, now),
-    );
+    const result = this.ctx.storage.transactionSync((): ReceiveResult => {
+      this.planner.wakeIfRaised(now);
+      return this.receiveSync(delivery, now);
+    });
     await this.afterWrite(now);
     return result;
   }
@@ -377,9 +388,12 @@ export class Director extends DurableObject<Env> {
       now,
     );
     if (delivery.pull) this.pulls.note(delivery.pull, delivery.receivedAt ?? now);
-    if (delivery.event !== null && delivery.people) {
-      this.owners.notePeople(delivery.issue, delivery.people, delivery.event.at);
-    }
+    if (delivery.event !== null && delivery.people)
+      this.owners.notePeople(delivery.issue, delivery.people, {
+        at: delivery.event.at,
+        now,
+        ownMarkAt: this.labels.markAt(delivery.issue),
+      });
     return true;
   }
 
@@ -439,7 +453,7 @@ export class Director extends DurableObject<Env> {
       else await this.planner.runDue();
     } catch (error) {
       failed = true;
-      console.error("指揮のアラームの見直しが失敗しました", error);
+      console.error("オーケストレーターのアラームの見直しが失敗しました", error);
       reportCaughtError(error, "alarm");
     }
     this.meter.label("outbox");
@@ -458,7 +472,7 @@ export class Director extends DurableObject<Env> {
     } finally {
       this.meter.label("alarm");
       await this.scheduleAlarm(this.now(), failed);
-      // 出来事などの合図はアラームで見直すので、指揮の中で動いた分は、ここでまとめて数える
+      // 出来事などの合図はアラームで見直すので、オーケストレーターの中で動いた分は、ここでまとめて数える
       recordCoverage(this.scope.env, this.ctx);
     }
   }
@@ -474,29 +488,15 @@ export class Director extends DurableObject<Env> {
     });
   }
 
-  /**
-   * `GET /board` に要る値。持ち主は、待ちは今の持ち主・ほかは回の持ち主（枠の数えと同じ選び方）
-   */
+  /** `GET /board` に要る値 */
   boardSnapshot(): Promise<BoardSnapshot> {
     return promiseOf(() => {
+      const { env } = this.scope;
+      const limits = { ...limitsOf(env), refinePerOwner: refineLimitsOf(env) };
       const now = this.now();
-      const limits = limitsOf(this.scope.env);
-      const settings = {
-        perOwner: limits.perOwner,
-        refinePerOwner: refineLimitOf(this.scope.env),
-        total: limits.total,
-      };
-      return this.ctx.storage.transactionSync(() => ({
-        rows: this.planner.views().map((v) => ({
-          ...v,
-          owner:
-            v.turn === "waiting"
-              ? this.owners.currentOwner(v.issue)
-              : this.owners.runOwner(v.issue),
-        })),
-        reads: this.planner.readsInHour(now),
-        limits: settings,
-      }));
+      return this.ctx.storage.transactionSync(() =>
+        boardOf(this.planner, this.owners, limits, now),
+      );
     });
   }
 
@@ -522,7 +522,7 @@ export class Director extends DurableObject<Env> {
    */
   async beginFire(request: FireRequest): Promise<BeginFire> {
     const now = this.now();
-    // 起動の札は、呼ぶたびに作り直す（起動し直しで、前の札を効かなくする）。指揮が持つのは SHA-256 だけ
+    // 起動の札は、呼ぶたびに作り直す（起動し直しで、前の札を効かなくする）。オーケストレーターが持つのは SHA-256 だけ
     const launch = await newSecret();
     const begin = this.ctx.storage.transactionSync((): BeginFire =>
       this.fireFlow.begin(request, now, launch),
@@ -579,6 +579,11 @@ export class Director extends DurableObject<Env> {
     await this.scheduleAlarm(now, false);
   }
 
+  /** 着手の札を最後に付けた人（担当者を替える受け手が、書く前に聞く） */
+  lastMarker(issue: number): Promise<string | null> {
+    return promiseOf(() => this.owners.lastMarker(issue));
+  }
+
   /**
    * PR を Ready にする書き込みを、受け手があきらめた。Ready の失敗の人待ちに入り、見直す（今が人待ちなら入らない）
    */
@@ -594,6 +599,11 @@ export class Director extends DurableObject<Env> {
    */
   sessionRun(sessionId: string): Promise<{ issue: number; run: number } | null> {
     return promiseOf(() => this.planner.sessionRun(sessionId));
+  }
+
+  /** AI がこの Issue を進めているか（`POST /pull` が、Issue のブランチから人の PR を作る前。読むだけ） */
+  heldByAi(issue: number): Promise<boolean> {
+    return promiseOf(() => this.planner.heldByAi(issue));
   }
 
   /**
@@ -617,7 +627,7 @@ export class Director extends DurableObject<Env> {
     return promiseOf(() => this.permissions.get(login, this.now()));
   }
 
-  /** GitHub に聞けた書き手の書き込みの権限を覚える（聞いた時刻は指揮の時計） */
+  /** GitHub に聞けた書き手の書き込みの権限を覚える（聞いた時刻はオーケストレーターの時計） */
   rememberPermission(login: string, writer: boolean): Promise<void> {
     return promiseOf(() => this.permissions.remember(login, writer, this.now()));
   }
@@ -635,12 +645,20 @@ export class Director extends DurableObject<Env> {
 
   /**
    * 回を取る（`POST /claim`）。取れるのは、その回の先の 1 つだけ（台帳の回の行と、回ごとに 1 行の記録で決める）。
-   * 取れたら、その回だけに効く合言葉を返す。指揮には、比べるための形（SHA-256）だけを持つ。
+   * 取れたら、その回だけに効く合言葉を返す。オーケストレーターには、比べるための形（SHA-256）だけを持つ。
    * launch: 起動の札で名乗ったときの、札の SHA-256（無ければ共有の合言葉で通した）
    */
   async claim(input: ClaimInput & { launch?: ArrayBuffer }): Promise<ClaimResult> {
     const issued = await newSecret();
     return this.written((now) => this.claims.claim(input, issued, now));
+  }
+
+  /** 起動したセッションが、宛先が合わないので回を取らずに終えた（`POST /refuse`） */
+  refuse(input: Refusal): Promise<RefuseResult> {
+    return this.written((now) => {
+      if (!this.claims.launchFits(input)) return "unauthorized";
+      return this.planner.refuse(input.issue, input.run, now) ? "refused" : "stale";
+    });
   }
 
   /** `GET /state` の claimAuth */
@@ -657,7 +675,7 @@ export class Director extends DurableObject<Env> {
     return this.written((now) => this.claims.finish(input, given, now));
   }
 
-  /** 終わりを受けられるかだけを答える（`POST /done` が係の PR を作る前。何も書かない） */
+  /** 終わりを受けられるかだけを答える（`POST /done` が AI の PR を作る前。何も書かない） */
   async checkDone(input: DoneInput & { token: string }): Promise<CheckResult> {
     return this.claims.check(input, await sha256(input.token));
   }
@@ -781,7 +799,7 @@ export class Director extends DurableObject<Env> {
   }
 
   /**
-   * 台帳に書いた後の続き。先にアラームを張り（D1 に書く間に指揮が作り直されても、見直しの待ちが残ったまま眠らない）、
+   * 台帳に書いた後の続き。先にアラームを張り（D1 に書く間にオーケストレーターが作り直されても、見直しの待ちが残ったまま眠らない）、
    * 記録を D1 に書いてから、いちばん近い期限に掛け直す
    */
   private async afterWrite(now: number): Promise<void> {
@@ -792,7 +810,7 @@ export class Director extends DurableObject<Env> {
 
   /**
    * 見直しの待ち（plan_pending）があるのに、アラームが無いか、いちばん近い待ちより遅ければ、その時刻に掛け直す（早めるだけで、
-   * 外さない・遅らせない）。期限が過ぎた待ちは、すぐ鳴る。指揮を作ったときと、台帳に書いた直後（D1 に書く前）に呼ぶ
+   * 外さない・遅らせない）。期限が過ぎた待ちは、すぐ鳴る。オーケストレーターを作ったときと、台帳に書いた直後（D1 に書く前）に呼ぶ
    */
   private async ensureAlarm(): Promise<void> {
     // 追いつき待ちの印が残っていれば（印を立てた後に作り直された）、すぐ鳴らす
@@ -810,7 +828,8 @@ export class Director extends DurableObject<Env> {
     try {
       await this.flush(o);
     } catch (error) {
-      if (!(error instanceof D1WriteError)) console.error("指揮の記録を送れませんでした", error);
+      if (!(error instanceof D1WriteError))
+        console.error("オーケストレーターの記録を送れませんでした", error);
     }
   }
 

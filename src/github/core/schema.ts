@@ -1,6 +1,7 @@
 import * as v from "valibot";
 
 import { intAtLeast, positiveInt, record } from "../../flow/core/schema.ts";
+import { approvedPlan } from "../../flow/core/split.ts";
 
 /**
  * GitHub の答え・Webhook の本文の欄のスキーマ。欄ごとに、無い・形が合わないなら null にする（1 つの欄の誤りで、ほかの欄の値を
@@ -116,13 +117,13 @@ export const reviewShape = record({
 export type Review = v.InferOutput<typeof reviewShape>;
 
 /**
- * 係が書くコメントの印（`docs/jobs/questions.md`・`src/flow/core/interactive-note.ts` が付ける隠しコメント）。
- * PoC では持ち主と Routine が同じアカウントなので、書き手でなく印で係のコメントを見分ける
+ * オーケストレーターが書くコメントの印（`docs/jobs/questions.md`・`src/flow/core/interactive-note.ts`・`leftovers.ts` が付ける隠しコメント）。
+ * PoC では持ち主と Routine が同じアカウントなので、書き手でなく印で自動コメントを見分ける
  */
 const MARK = /<!--\s*routines-metrics:/u;
 
 /**
- * issue_comment のコメント。本文は、係の印があるか（marked）の真偽にして読み、文そのものは持たない（本文が読めなければ null）
+ * issue_comment のコメント。本文は、自動コメントの印があるか・分割の案を認めるものか（marked）の真偽にして読み、文そのものは持たない（本文が読めなければ null）
  */
 const commentShape = orEmpty(
   v.pipe(
@@ -134,7 +135,8 @@ const commentShape = orEmpty(
       body: orNull(
         v.pipe(
           v.string(),
-          v.transform((body) => MARK.test(body)),
+          // 分割の案を認めるコメントも、問いへの答えと数えない（数えると、認めた Issue の整えがもう一度始まる）
+          v.transform((body) => MARK.test(body) || approvedPlan(body) !== null),
         ),
       ),
     }),

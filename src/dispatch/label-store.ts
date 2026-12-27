@@ -1,5 +1,6 @@
 import type { SqlExec } from "../d1/sql-meter.ts";
 import type { BeginLabel } from "../director/contract.ts";
+import { isMark } from "../flow/core/person.ts";
 import type { LabelSync } from "./core/dispatch.ts";
 
 /** ラベルを写す手が空いた時間。この間に同じ Issue の別の写しが来たら、後で受け直す（写しを 1 つずつ書く） */
@@ -13,9 +14,9 @@ type LabelRow = {
   lease_until: number | null;
 };
 
-/** 指揮が渡すもの */
+/** オーケストレーターが渡すもの */
 export type LabelStoreHost = {
-  /** 指揮の数える包み */
+  /** オーケストレーターの数える包み */
   sql: SqlExec;
   /** 人待ちの理由のラベルを書き終えた・外し終えた時刻を台帳に書く */
   labelWritten(sync: LabelSync, now: number): void;
@@ -40,11 +41,13 @@ export function addLabelColumns(
 ): void {
   addColumn("labels", "gave_up_seq", "INTEGER");
   addColumn("labels", "gave_up_at", "INTEGER");
+  // labels.mark_at: 着手の札を付ける写しを書き始めた、いちばん新しい時刻
+  addColumn("labels", "mark_at", "INTEGER");
 }
 
 /**
  * ラベルの写し（表 labels）。
- * トランザクションは張らない（呼ぶ側の指揮の RPC の口が張る）
+ * トランザクションは張らない（呼ぶ側のオーケストレーターの RPC の口が張る）
  */
 export class LabelStore {
   private readonly host: LabelStoreHost;
@@ -73,7 +76,18 @@ export class LabelStore {
       now + LABEL_LEASE_MS,
       sync.issue,
     );
+    // 札の Webhook は、書き終えた知らせ（end）より先に届きうるので、書く前に残す
+    if (sync.add.some(isMark))
+      this.sql.exec("UPDATE labels SET mark_at = ? WHERE issue = ?", now, sync.issue);
     return { go: true };
+  }
+
+  /** オーケストレーターが着手の札を書き始めた、いちばん新しい時刻 */
+  markAt(issue: number): number | null {
+    const [row] = this.sql
+      .exec<{ mark_at: number | null }>("SELECT mark_at FROM labels WHERE issue = ?", issue)
+      .toArray();
+    return row?.mark_at ?? null;
   }
 
   end(sync: LabelSync, written: boolean, gaveUp: boolean, now: number): void {

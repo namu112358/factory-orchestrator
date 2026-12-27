@@ -1,9 +1,9 @@
 /**
- * 内の人のレビューを、author_association の見え方で捨てないことを、受け口から指揮まで流す。
+ * 内の人のレビューを、author_association の見え方で捨てないことを、受け口からオーケストレーターまで流す。
  *
  * 組織のリポジトリでは、籍を非公開にした内の人の author_association が CONTRIBUTOR・NONE で届くことがある。
  * 受け口は、author_association で数えなかった「変更を求める」レビューの書き手について、書き込みの権限を偽の GitHub に聞き
- * （`collaborators/{username}/permission`）、答えを指揮に人ごとに覚える（PERMISSION_CACHE_MS の間は聞き直さない）。
+ * （`collaborators/{username}/permission`）、答えをオーケストレーターに人ごとに覚える（PERMISSION_CACHE_MS の間は聞き直さない）。
  * ログイン名はどれも作り物。
  */
 import { env } from "cloudflare:workers";
@@ -27,7 +27,7 @@ afterEach(() => {
 const SHA1 = SHA(1);
 
 /**
- * このリポジトリのブランチから出た PR の、頭の commit へのレビュー。偽の GitHub のレビューに足し（指揮の見直しが読む今の姿）、
+ * このリポジトリのブランチから出た PR の、頭の commit へのレビュー。偽の GitHub のレビューに足し（オーケストレーターの見直しが読む今の姿）、
  * 同じレビューの Webhook を返す
  */
 const review = (f: Factory, issue: number, login: string, association: string, at: number) => {

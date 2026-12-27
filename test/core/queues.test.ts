@@ -10,6 +10,7 @@ describe("queueKind", () => {
   it("今の名前（1 つめのリポジトリ）を見分ける", () => {
     assert.equal(queueKind("routines-metrics-fire"), "fire");
     assert.equal(queueKind("routines-metrics-github-sync"), "github-sync");
+    assert.equal(queueKind("routines-metrics-issue-label"), "issue-label");
     assert.equal(queueKind("routines-metrics-slack"), "slack");
   });
 

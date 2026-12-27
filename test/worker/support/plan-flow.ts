@@ -1,5 +1,5 @@
 /**
- * 指揮（今の姿を読んで決める形）を、試験の台（factory.ts）で流すための手助け。偽の GitHub の今の姿を人の手の代わりに変え、
+ * オーケストレーター（今の姿を読んで決める形）を、試験の台（factory.ts）で流すための手助け。偽の GitHub の今の姿を人の手の代わりに変え、
  * Webhook を「この Issue を見直せ」の合図として 1 つ届ける。値はすべて作り物。
  */
 import { expect } from "vitest";
@@ -44,7 +44,7 @@ export async function start(f: Factory, issue: number, run = 1): Promise<string>
   return claim.token as string;
 }
 
-/** 係の PR を開く（draft）。sha は頭の commit */
+/** AI が作った PR を開く（draft）。sha は頭の commit */
 export function openPull(f: Factory, issue: number, sha: string, draft = true): void {
   f.github.pulls.push({
     number: PR(issue),

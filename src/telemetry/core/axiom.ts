@@ -124,7 +124,7 @@ export function sessionIdsByResource(kind: AxiomKind, input: unknown): string[][
   });
 }
 
-/** セッションが取っている回（指揮に聞いた答え） */
+/** セッションが取っている回（オーケストレーターに聞いた答え） */
 export type SessionRun = { issue: number; run: number };
 
 /**
@@ -301,8 +301,8 @@ export const AXIOM_ATTEMPTS = 3;
 export const AXIOM_TIMEOUT_MS = 5_000;
 
 /**
- * 送り始めてから送り終える期限（ミリ秒）。答えを返した後に waitUntil で続けられるのは 30 秒までなので、数を指揮に足す分を残す。
- * 期限に間に合わない試し直しはしない（打ち切られると、送れた数も指揮に足せないため）
+ * 送り始めてから送り終える期限（ミリ秒）。答えを返した後に waitUntil で続けられるのは 30 秒までなので、数をオーケストレーターに足す分を残す。
+ * 期限に間に合わない試し直しはしない（打ち切られると、送れた数もオーケストレーターに足せないため）
  */
 export const AXIOM_DEADLINE_MS = 25_000;
 
@@ -336,7 +336,7 @@ export function axiomVerdict(
 }
 
 /**
- * 指揮が持つ数（`GET /state` の axiom の元）。列の名前は、キューを通していた頃のまま（指揮の表 axiom_counts の列と合わせる）
+ * オーケストレーターが持つ数（`GET /state` の axiom の元）。列の名前は、キューを通していた頃のまま（オーケストレーターの表 axiom_counts の列と合わせる）
  */
 export type AxiomCounts = {
   /** 送ろうとした本文の数 */
@@ -378,7 +378,7 @@ export function axiomView(enabled: boolean, c: AxiomCounts): AxiomView {
   };
 }
 
-/** 指揮が受ける足し分の確かめ（負でない整数に揃える） */
+/** オーケストレーターが受ける足し分の確かめ（負でない整数に揃える） */
 export function axiomDelta(delta: Partial<AxiomCounts>): AxiomCounts {
   const n = (x: unknown) => (typeof x === "number" && Number.isSafeInteger(x) && x > 0 ? x : 0);
   return {

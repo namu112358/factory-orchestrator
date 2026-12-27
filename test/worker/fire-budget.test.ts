@@ -1,6 +1,6 @@
 /**
- * 起動の口ごとの回数を指揮が数え、残りが少ないときは直しと実装を先に通す（core/fire-budget.ts）。
- * 受け口から指揮・起動の受け手・/claim まで流す。外は偽の /fire と偽の GitHub だけ。値はすべて作り物。
+ * 起動の口ごとの回数をオーケストレーターが数え、残りが少ないときは直しと実装を先に通す（core/fire-budget.ts）。
+ * 受け口からオーケストレーター・起動の受け手・/claim まで流す。外は偽の /fire と偽の GitHub だけ。値はすべて作り物。
  */
 import { runInDurableObject } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -24,12 +24,12 @@ const SMALL = {
   FIRE_HOLD_REFINE_AT: "3",
   FIRE_HOLD_IMPLEMENT_AT: "1",
   WIP_LIMIT_PER_OWNER: "9",
-  WIP_LIMIT_REFINE_PER_OWNER: "9",
+  WIP_LIMIT_REFINE_PRIORITY_PER_OWNER: "9",
 };
 
 /**
  * リファインメントを起動し、取って refined-interactive で終える（その後は人が対話のセッションで進めるので、起動しない）。
- * refined で終えると、係が着手の合図を写して同じ見直しで実装を起動するので、起動の回数を数えるこの試験では使わない
+ * refined で終えると、オーケストレーターが着手の合図を写して同じ見直しで実装を起動するので、起動の回数を数えるこの試験では使わない
  */
 async function refined(f: Factory, issue: number): Promise<void> {
   await label(f, issue, ["next:refine"]);
@@ -80,7 +80,12 @@ describe("起動の回数を数えて絞る", () => {
     expect(fires(f, 23806)).toHaveLength(0);
 
     expect(await f.stub.firePorts()).toEqual([
-      { port: "default", calls: 5, remaining: 1, holding: ["refine", "implement"] },
+      {
+        port: "default",
+        calls: 5,
+        remaining: 1,
+        holding: ["refine-priority", "refine-scope", "implement"],
+      },
     ]);
 
     // 1 時間たつと、呼んだ回数が幅の外へ出て、待たせた起動が出る（作業中の回は生存を知らせ続ける）
@@ -106,7 +111,7 @@ describe("起動の回数を数えて絞る", () => {
       FIRE_HOLD_REFINE_AT: "2",
       FIRE_HOLD_IMPLEMENT_AT: "1",
       WIP_LIMIT_PER_OWNER: "2",
-      WIP_LIMIT_REFINE_PER_OWNER: "9",
+      WIP_LIMIT_REFINE_PRIORITY_PER_OWNER: "9",
     };
     // 1 回め: 実装（レビュー待ちで枠を 1 つ取る）。2 回め: リファインメント。3 回め: 実装（作業中で枠を 1 つ取る。残り 1）
     await implemented(f, 23811);

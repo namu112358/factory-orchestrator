@@ -1,12 +1,12 @@
 /**
- * refined-interactive を受けたときの、係が決まった文のコメントを Issue に 1 回だけ書く扱い。
- * 受け口から指揮・キュー・/claim・/done・偽の GitHub まで通す。影では書かず、書くはずだった中身を見直しの記録に残す。
+ * refined-interactive を受けたときの、オーケストレーターが決まった文のコメントを Issue に 1 回だけ書く扱い。
+ * 受け口からオーケストレーター・キュー・/claim・/done・偽の GitHub まで通す。影では書かず、書くはずだった中身を見直しの記録に残す。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { interactiveNote } from "../../src/flow/core/interactive-note.ts";
 import { byCodeUnit } from "../../src/flow/core/order.ts";
-import { clearRecords, Factory, rows } from "./support/factory.ts";
+import { ASSESSED, clearRecords, Factory, rows } from "./support/factory.ts";
 import { label, poke } from "./support/plan-flow.ts";
 
 beforeEach(async () => {
@@ -66,7 +66,9 @@ describe("refined-interactive の決まった文のコメント（Issue #332）"
   it("next:human を 1 度だけ書き、人が進めている（起動しない。Issue #353）", async () => {
     const f = await Factory.create("live");
     await refineUntilDone(f, 33205, "refined-interactive");
-    expect(f.github.labelsOf(33205).toSorted(byCodeUnit)).toEqual(["next:human"]);
+    expect(f.github.labelsOf(33205).toSorted(byCodeUnit)).toEqual(
+      ["next:human", ...Object.values(ASSESSED)].toSorted(byCodeUnit),
+    );
     expect(await f.planOf(33205)).toMatchObject({ phase: "human-driven" });
     expect(f.fire.fired).toBe(1);
     // 人が next:implement を付けてから next:human を外したら、実装へ進む

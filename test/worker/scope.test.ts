@@ -1,5 +1,5 @@
 /**
- * 台帳のリポジトリの仕事で使う環境変数（src/repository/scope.ts）と、リポジトリの名前の指揮・リポジトリを載せた依頼
+ * 台帳のリポジトリの仕事で使う環境変数（src/repository/scope.ts）と、リポジトリの名前のオーケストレーター・リポジトリを載せた依頼
  */
 import { createMessageBatch, runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { Director } from "../../src/director/director.ts";
 import { candidatePorts, portOf } from "../../src/dispatch/core/ports.ts";
-import { portBookOf } from "../../src/dispatch/ports.ts";
+import { limitsOf, portBookOf, refineLimitsOf } from "../../src/dispatch/ports.ts";
 import worker from "../../src/index.ts";
 import { directorOf, repositoryOfMessage, scopeFor } from "../../src/repository/scope.ts";
 import { newKey, register, STORED_URL } from "./support/stored-port.ts";
@@ -40,7 +40,7 @@ afterEach(async () => {
 });
 
 describe("scopeFor（台帳のリポジトリの環境変数）", () => {
-  it("行があれば、動かし方・設定・リポジトリを重ね、指揮の名前をリポジトリの名前にする", async () => {
+  it("行があれば、動かし方・設定・リポジトリを重ね、オーケストレーターの名前をリポジトリの名前にする", async () => {
     await insert("owner/two", "shadow", JSON.stringify({ BASE_BRANCH: "develop" }));
     const scoped = (await scopeFor(own, "Owner/Two")) as unknown as Record<string, unknown>;
     expect(scoped.GITHUB_REPOSITORY).toBe("owner/two");
@@ -55,7 +55,7 @@ describe("scopeFor（台帳のリポジトリの環境変数）", () => {
     expect(await scopeFor(own, "Owner/One")).toBe(own);
   });
 
-  it("環境変数のリポジトリに行があれば、行を重ね、指揮の名前は main のまま", async () => {
+  it("環境変数のリポジトリに行があれば、行を重ね、オーケストレーターの名前は main のまま", async () => {
     await insert("owner/one", "paused");
     const scoped = (await scopeFor(own, "owner/one")) as unknown as Record<string, unknown>;
     expect(scoped.DIRECTOR_MODE).toBe("paused");
@@ -67,14 +67,22 @@ describe("scopeFor（台帳のリポジトリの環境変数）", () => {
     const sent: Sent[] = [];
     const queue = recordingQueue(sent);
     const scoped = await scopeFor(
-      { ...own, FIRE_QUEUE: queue, GITHUB_SYNC_QUEUE: queue, SLACK_QUEUE: queue },
+      {
+        ...own,
+        FIRE_QUEUE: queue,
+        GITHUB_SYNC_QUEUE: queue,
+        ISSUE_LABEL_QUEUE: queue,
+        SLACK_QUEUE: queue,
+      },
       "owner/two",
     );
     const body = { issue: 1, run: 1, job: "implement" };
     await scoped?.FIRE_QUEUE.sendBatch([{ body }]);
     await scoped?.GITHUB_SYNC_QUEUE.sendBatch([{ body: { kind: "status", issue: 2, name: "x" } }]);
     await scoped?.SLACK_QUEUE.send({ kind: "digest", id: "d" });
+    await scoped?.ISSUE_LABEL_QUEUE.send({ kind: "issue-label", issue: 3 });
     expect(sent.map((s) => repositoryOfMessage(s.body))).toEqual([
+      "owner/two",
       "owner/two",
       "owner/two",
       "owner/two",
@@ -94,8 +102,8 @@ describe("repositoryOfMessage（依頼に載ったリポジトリ）", () => {
   });
 });
 
-describe("directorOf（指揮を引く口）", () => {
-  it("重ねていない環境変数は main、重ねた環境変数はリポジトリの名前の指揮を引く", async () => {
+describe("directorOf（オーケストレーターを引く口）", () => {
+  it("重ねていない環境変数は main、重ねた環境変数はリポジトリの名前のオーケストレーターを引く", async () => {
     const names: string[] = [];
     const DIRECTOR = {
       getByName: (name: string) => {
@@ -122,7 +130,7 @@ const scopeOf = (name: string, now = Date.now()): Promise<Scope> =>
     return { ...scope.env };
   });
 
-describe("リポジトリの名前の指揮", () => {
+describe("リポジトリの名前のオーケストレーター", () => {
   it("台帳の行の動かし方・設定で動く", async () => {
     const name = `owner/scope-${crypto.randomUUID()}`;
     await insert(name, "live", JSON.stringify({ BASE_BRANCH: "develop" }));
@@ -130,6 +138,20 @@ describe("リポジトリの名前の指揮", () => {
     expect(scope.GITHUB_REPOSITORY).toBe(name);
     expect(scope.DIRECTOR_MODE).toBe("live");
     expect(scope.BASE_BRANCH).toBe("develop");
+  });
+
+  it("同時に進める数は、台帳の行が Worker の環境の値に勝ち、行に無いものは環境の値のまま", async () => {
+    const name = `owner/limits-${crypto.randomUUID()}`;
+    await insert(name, "live", JSON.stringify({ WIP_LIMIT_PER_OWNER: "5" }));
+    const placed = {
+      ...own,
+      WIP_LIMIT_PER_OWNER: "2",
+      WIP_LIMIT_REFINE_SCOPE_PER_OWNER: "4",
+      WIP_LIMIT_TOTAL: "9",
+    };
+    const scoped = (await scopeFor(placed, name)) ?? {};
+    expect(limitsOf(scoped)).toEqual({ perOwner: 5, total: 9 });
+    expect(refineLimitsOf(scoped)).toEqual({ priority: 1, scope: 4 });
   });
 
   it("D1 に登録した口を重ねる。D1 の口を読めない間は、前に読めた口のまま動く", async () => {
@@ -176,7 +198,7 @@ describe("リポジトリの名前の指揮", () => {
     expect(scope.DIRECTOR_MODE).toBe("paused");
   });
 
-  it("指揮 main は、環境変数のリポジトリの行があれば、その動かし方で動く（行を消すと環境変数に戻る）", async () => {
+  it("オーケストレーター main は、環境変数のリポジトリの行があれば、その動かし方で動く（行を消すと環境変数に戻る）", async () => {
     await insert(env.GITHUB_REPOSITORY.toUpperCase(), "paused");
     const scope = await scopeOf("main");
     expect(scope.GITHUB_REPOSITORY).toBe(env.GITHUB_REPOSITORY);
@@ -186,7 +208,7 @@ describe("リポジトリの名前の指揮", () => {
     expect(held.DIRECTOR_MODE).toBe(env.DIRECTOR_MODE);
   });
 
-  it("リポジトリの名前の形でない名前の指揮は、Worker の環境変数のまま（台帳を読まない）", async () => {
+  it("リポジトリの名前の形でない名前のオーケストレーターは、Worker の環境変数のまま（台帳を読まない）", async () => {
     await insert("owner/two", "paused");
     const scope = await scopeOf(`plain-${crypto.randomUUID()}`);
     expect(scope.GITHUB_REPOSITORY).toBe(env.GITHUB_REPOSITORY);

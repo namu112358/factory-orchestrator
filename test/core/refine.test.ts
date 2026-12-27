@@ -24,10 +24,12 @@ describe("台帳の次の仕事", () => {
 describe("/done refined（整え終えた）", () => {
   it("refined は /done の本文として受ける", () => {
     assert.ok(DONE_OUTCOMES.includes("refined"));
-    assert.deepEqual(parseDoneInput({ issue: 7, run: 1, outcome: "refined" }), {
+    const assessment = { risk: "risk:minor", effort: "effort:low", priority: "priority:p2" };
+    assert.deepEqual(parseDoneInput({ issue: 7, run: 1, outcome: "refined", ...assessment }), {
       issue: 7,
       run: 1,
       outcome: "refined",
+      assessment,
     });
   });
 });

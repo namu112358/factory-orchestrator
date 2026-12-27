@@ -1,6 +1,6 @@
 /**
  * 使用量の上限で休んだアカウントを見分け、同じ人のもう 1 つのアカウントの口に移る。
- * 受け口から指揮・起動の受け手・/claim まで流す。外は偽の /fire（口ごとに分ける）と偽の GitHub だけ。
+ * 受け口からオーケストレーター・起動の受け手・/claim まで流す。外は偽の /fire（口ごとに分ける）と偽の GitHub だけ。
  * ログイン名・URL・トークン・アカウントの名前はすべて作り物。
  */
 import { runInDurableObject } from "cloudflare:test";
@@ -8,6 +8,7 @@ import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Director } from "../../src/director/director.ts";
+import { initAccountRestTables } from "../../src/dispatch/account-rest-store.ts";
 import { promiseOf } from "../../src/flow/core/promise.ts";
 import { START_DEADLINE_MS } from "../../src/flow/core/rules.ts";
 import type { RestNotice, SlackNotice } from "../../src/slack/core/slack.ts";
@@ -209,7 +210,7 @@ describe("使用量の上限で休んだアカウントの口を飛ばす", () =
     });
     expect(f.github.labelsOf(30833)).not.toContain("state:needs-help");
 
-    // いちばん早く解ける a1 の休みの終わりに、係が自分で 1 つめのアカウントの口で起動する
+    // いちばん早く解ける a1 の休みの終わりに、オーケストレーターが自分で 1 つめのアカウントの口で起動する
     await f.advanceTo(earliest);
     await f.settle();
     expect(await firedPorts(30833)).toEqual(["login:dev-a"]);
@@ -234,7 +235,7 @@ describe("account を書かない人は今と同じ", () => {
   });
 });
 
-/** 指揮が知らせのキューに渡す口を差し替え、渡した休みの知らせを箱に入れる（人待ちの DM は数えない） */
+/** オーケストレーターが知らせのキューに渡す口を差し替え、渡した休みの知らせを箱に入れる（人待ちの DM は数えない） */
 async function restBox(f: Factory) {
   const box = { notices: [] as RestNotice[], restCalls: 0 };
   await runInDurableObject(f.stub, (instance: Director) => {
@@ -248,7 +249,7 @@ async function restBox(f: Factory) {
   return box;
 }
 
-/** 指揮の全部休みの行 */
+/** オーケストレーターの全部休みの行 */
 const restSpells = (f: Factory) =>
   runInDurableObject(f.stub, (_instance: Director, ds) =>
     ds.storage.sql
@@ -400,5 +401,51 @@ describe("どのアカウントも休みになったら、持ち主に 1 回だ�
     await twoUnclaimed(f, 32641);
     expect(box.notices).toEqual([]);
     expect(await restSpells(f)).toEqual([]);
+  });
+});
+
+describe("アカウントの名前の書き方", () => {
+  it("名前がメールアドレスなら、大文字と小文字の違いは同じアカウントとして休ませ、/state・知らせ・起動の依頼・記録にはそのまま出さない", async () => {
+    const logs = (["log", "warn", "error", "info"] as const).map((level) =>
+      vi.spyOn(console, level).mockImplementation(() => undefined),
+    );
+    const f = await Factory.create("live");
+    const [p1] = setup(f);
+    f.extraVars = {
+      ...TWO,
+      ROUTINE_FIRE_PORTS_DEV_A: TWO.ROUTINE_FIRE_PORTS_DEV_A.replace(
+        '"a1"',
+        '"Mail.User@example.com"',
+      ).replace('"a2"', '"mail.user@example.com"'),
+    };
+    const box = await restBox(f);
+    await twoUnclaimed(f, 32621);
+    expect(box.notices).toHaveLength(1);
+    const { text, body } = await state(f);
+    expect(body.accountRests.map((r) => r.account)).toEqual(["ma…@…"]);
+    const seen = JSON.stringify([text, box.notices, p1.calls, logs.map((l) => l.mock.calls)]);
+    expect(seen).not.toMatch(/mail\.user/iu);
+    for (const log of logs) log.mockRestore();
+  });
+
+  it("名前を小文字にそろえる前に書いた行も、起こし直した後は、今の名前の行として扱う", async () => {
+    const f = await Factory.create("live");
+    const accounts = await runInDurableObject(f.stub, (_instance: Director, ds) => {
+      const { sql } = ds.storage;
+      sql.exec("INSERT INTO account_rests VALUES ('dev-a', 'Main', 2, 1), ('dev-a', 'sub', 3, 1)");
+      sql.exec("INSERT INTO run_ports VALUES (1, 1, 'login:dev-a', 'dev-a', 'Main', 1, NULL)");
+      initAccountRestTables(sql);
+      return {
+        rests: sql.exec("SELECT account, until FROM account_rests ORDER BY account").toArray(),
+        runs: sql.exec("SELECT account FROM run_ports").toArray(),
+      };
+    });
+    expect(accounts).toEqual({
+      rests: [
+        { account: "main", until: 2 },
+        { account: "sub", until: 3 },
+      ],
+      runs: [{ account: "main" }],
+    });
   });
 });

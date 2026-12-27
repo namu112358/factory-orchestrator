@@ -112,7 +112,9 @@ describe("releaseScopes", () => {
       /heading が重なる/u,
     );
     assert.throws(() => releaseScopes({ scopes: [one("a", OTHER_HEADING)] }));
-    assert.throws(() => releaseScopes({ scopes: [one("指揮", "指揮")] }));
+    assert.throws(() =>
+      releaseScopes({ scopes: [one("オーケストレーター", "オーケストレーター")] }),
+    );
     assert.throws(() => releaseScopes({ scopes: [one("A", "甲")] }));
     assert.throws(() =>
       releaseScopes({
@@ -245,7 +247,7 @@ describe("道具として流す", () => {
     assert.match(r.stderr, /形でない.*: "手順を足す"/u);
     assert.match(r.stderr, /種類: feat, fix, /u);
     assert.match(r.stderr, /scope が要る種類: feat, fix, perf, revert/u);
-    assert.match(r.stderr, /\n {2}director（指揮）: .*src\/director\/\*\*/u);
+    assert.match(r.stderr, /\n {2}director（オーケストレーター）: .*src\/director\/\*\*/u);
     assert.match(run("feat: 題").stderr, /\n {2}hooks（フック）: .*\.claude\/hooks\//u);
   });
 });
@@ -257,7 +259,7 @@ describe("pr-title.yml と ci.yml", () => {
   const ci = read("ci.yml");
   const job = workflow.slice(workflow.indexOf("\n  pr-title:\n"));
 
-  it("ジョブの名前が、係と Mergify の読む題の検査のチェックの名前", () => {
+  it("ジョブの名前が、オーケストレーターと Mergify の読む題の検査のチェックの名前", () => {
     assert.match(job, new RegExp(`\\n {4}name: ${TITLE_CHECK_NAME}\\n`, "u"));
   });
 

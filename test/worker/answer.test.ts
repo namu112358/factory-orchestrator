@@ -1,5 +1,5 @@
 /**
- * 答え待ちを、人の答えのコメントで解く（Issue #615）。受け口 → 指揮 → 見直し → ラベルの写し、を端から端まで流す。
+ * 答え待ちを、人の答えのコメントで解く（Issue #615）。受け口 → オーケストレーター → 見直し → ラベルの写し、を端から端まで流す。
  * 籍を非公開にした内の人の答えは、書き込みの権限を偽の GitHub に聞いて数える（Issue #782）。ログイン名はどれも作り物
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -84,7 +84,7 @@ describe("答え待ちを人のコメントで解く", () => {
     await claimNext(f, 9701, 2);
   });
 
-  it("係の印・Bot・権限の無い人・問いより前のコメントでは、ラベルも回も変わらない", async () => {
+  it("自動コメントの印・Bot・権限の無い人・問いより前のコメントでは、ラベルも回も変わらない", async () => {
     const f = await Factory.create("live");
     await block(f, 9702, 1, await start(f, 9702));
     const writes = f.github.writes.length;
@@ -267,7 +267,7 @@ describe("author_association で数えなかった答えの書き手に、書き
   });
 
   for (const status of [403, 502]) {
-    it(`聞けなかった（${status}）答えは数えず、聞けなかった印を残し、指揮が見直しで聞き直す`, async () => {
+    it(`聞けなかった（${status}）答えは数えず、聞けなかった印を残し、オーケストレーターが見直しで聞き直す`, async () => {
       const f = await Factory.create("live");
       await block(f, 9727, 1, await start(f, 9727));
       f.github.permissions.set("hidden-member", "write");
@@ -292,7 +292,7 @@ describe("author_association で数えなかった答えの書き手に、書き
     expect(row).toEqual({ ignored: "no-permission", permission_check: "unverified" });
     await expectWaiting(f, 9728);
     const tries = asked(f, "hidden-member");
-    expect(tries, "受け口と指揮の見直しが聞いた").toBe(2);
+    expect(tries, "受け口とオーケストレーターの見直しが聞いた").toBe(2);
 
     f.github.permissionFailures.delete("hidden-member");
     await f.advance(60 * MIN);
@@ -316,7 +316,7 @@ describe("author_association で数えなかった答えの書き手に、書き
     expect(asked(f, "stranger")).toBe(2);
   });
 
-  it("GitHub が答えを返さないときは、時間切れで聞けなかったとして残し、指揮が見直しで聞き直す", async () => {
+  it("GitHub が答えを返さないときは、時間切れで聞けなかったとして残し、オーケストレーターが見直しで聞き直す", async () => {
     const f = await Factory.create("live");
     await block(f, 9730, 1, await start(f, 9730));
     f.github.permissions.set("hidden-member", "write");

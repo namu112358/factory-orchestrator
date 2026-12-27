@@ -1,17 +1,17 @@
-import { carryStoredPorts } from "../dispatch/ports.ts";
+import { carryStoredPorts, withStoredApp } from "../dispatch/ports.ts";
 import { namesRepository, OWN_DIRECTOR } from "../repository/core/registry.ts";
 import { lookupScope } from "../repository/scope.ts";
 import { RunFloors } from "./run-floors.ts";
 
 const SCOPE_NAME_KEY = "scope.name";
 
-/** 台帳の行を読み直す間（動かし方を書き換えてから、指揮に効くまでの長さ） */
+/** 台帳の行を読み直す間（動かし方を書き換えてから、オーケストレーターに効くまでの長さ） */
 const RESCOPE_MS = 30_000;
 
 /**
- * 指揮のリポジトリ用の環境変数。Worker の環境変数に、台帳の行（動かし方・設定）を重ねたもので動く。
- * OWN_DIRECTOR は環境変数のリポジトリの行を、リポジトリの名前（owner/name）の指揮はその名前の行を読む。
- * ほかの名前の指揮（試験）は、Worker の環境変数のまま（D1 を読まない）
+ * オーケストレーターのリポジトリ用の環境変数。Worker の環境変数に、台帳の行（動かし方・設定）を重ねたもので動く。
+ * OWN_DIRECTOR は環境変数のリポジトリの行を、リポジトリの名前（owner/name）のオーケストレーターはその名前の行を読む。
+ * ほかの名前のオーケストレーター（試験）は、Worker の環境変数のまま（D1 を読まない）
  */
 export class DirectorScope {
   private scoped: Env | null = null;
@@ -52,7 +52,7 @@ export class DirectorScope {
 
   /**
    * 台帳は人が書き換えるので、合図とアラームのたびに読み直す（RESCOPE_MS より近ければ読まない）。
-   * 台帳を読めない間は、前に読んだもののまま動く。リポジトリの名前の指揮は、行が無い・まだ 1 回も読めていないときは、
+   * 台帳を読めない間は、前に読んだもののまま動く。リポジトリの名前のオーケストレーターは、行が無い・まだ 1 回も読めていないときは、
    * 止め札として動く（外へ出さない）
    */
   async refresh(now: number): Promise<void> {
@@ -65,7 +65,9 @@ export class DirectorScope {
 
   private async rescope(name: string, repository: string, now: number): Promise<void> {
     if (this.scopedAt !== 0 && now - this.scopedAt < RESCOPE_MS) return;
-    const base = this.base();
+    const raw = this.base();
+    // 管理画面から作った App で動く Worker は、App の鍵も D1 から重ねる
+    const base = await withStoredApp(raw, now);
     const found = await lookupScope(base, repository);
     this.scopedAt = now;
     if (found.unavailable && (this.scoped !== null || name === OWN_DIRECTOR)) return;
@@ -75,6 +77,6 @@ export class DirectorScope {
     // 口の帳面は、関門と起動のたびに待たずに読むので、D1 に登録した口は、ここで読んで重ねておく
     const env = await carryStoredPorts(found.env ?? (paused as unknown as Env), this.scoped);
     // 行の無い環境変数のリポジトリは、控えずに Worker の環境変数を毎回読む
-    this.scoped = env === base ? null : env;
+    this.scoped = env === raw ? null : env;
   }
 }

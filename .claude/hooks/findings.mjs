@@ -72,7 +72,7 @@ const withParts = (value) => {
 /** @param {Record<string, string | undefined>} env */
 function secretsOf(env) {
   const named = Object.entries(env).filter(([name]) => SECRET_WORD.test(name) || SECRET_SUFFIX.test(name));
-  // 係の回の合言葉は、環境変数でなくファイルにある
+  // AI の回の合言葉は、環境変数でなくファイルにある
   const values = [...named.map(([, value]) => value ?? ""), String(readClaim(env)?.token ?? "")];
   return values.flatMap(withParts).filter((value) => value.length >= MIN_SECRET_CHARS);
 }

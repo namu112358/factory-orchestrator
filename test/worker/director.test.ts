@@ -1,5 +1,5 @@
 /**
- * 指揮（src/director/director.ts）の、決め方に依らない性質。重複の捨て方・アラームの掛け直し・D1 に書けないとき・影・GET /state。
+ * オーケストレーター（src/director/director.ts）の、決め方に依らない性質。重複の捨て方・アラームの掛け直し・D1 に書けないとき・影・GET /state。
  * 決め方（今の姿を読んで決める形）の場面は test/worker/plan-engine.test.ts で確かめる。
  */
 import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
@@ -23,7 +23,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-/** 指揮の中を差し替える（private の flush） */
+/** オーケストレーターの中を差し替える（private の flush） */
 type Patchable = { flush?: () => Promise<void> };
 const patch = (f: Factory, change: (instance: Patchable) => void) =>
   runInDurableObject(f.stub, (instance: Director) => change(instance as unknown as Patchable));
@@ -36,7 +36,7 @@ const actions = (issue: number) =>
     issue,
   );
 
-describe("指揮: 出来事を受ける", () => {
+describe("オーケストレーター: 出来事を受ける", () => {
   it("同じ配送の ID を 2 回受けても、2 回めは見直しの合図にせず、状態も記録も変えない", async () => {
     const f = await Factory.create("live");
     f.github.labels.set(1002, new Set(GO));
@@ -93,7 +93,7 @@ describe("指揮: 出来事を受ける", () => {
   });
 });
 
-describe("指揮: アラーム", () => {
+describe("オーケストレーター: アラーム", () => {
   it("アラームの処理が例外を出しても、次のアラームを RETRY_MS 後に掛け、記録は後で書く", async () => {
     const f = await Factory.create("live");
     await label(f, 1013, GO);
@@ -125,7 +125,7 @@ describe("指揮: アラーム", () => {
   });
 });
 
-describe("指揮: 影", () => {
+describe("オーケストレーター: 影", () => {
   it("設定の値が live のときだけ影でない", () => {
     expect(isShadow("shadow")).toBe(true);
     expect(isShadow(undefined)).toBe(true);
@@ -162,7 +162,7 @@ describe("指揮: 影", () => {
   });
 });
 
-describe("指揮: 送り待ちの印", () => {
+describe("オーケストレーター: 送り待ちの印", () => {
   /** flush を止めて、積んだときの印を読む */
   const queued = async (f: Factory) =>
     (
@@ -237,7 +237,7 @@ describe("GET /state", () => {
     expect(Object.keys(body.d1Writes as object).sort(byCodeUnit)).toEqual(
       ["limit", "ratio", "rows", "since", "tables", "uncounted", "writes"].sort(byCodeUnit),
     );
-    expect(body.unavailable, "指揮に関数が揃っていれば空（Issue #272）").toEqual([]);
+    expect(body.unavailable, "オーケストレーターに関数が揃っていれば空（Issue #272）").toEqual([]);
     // Axiom の設定が無いテストの env では、流していない
     expect(body.axiom).toMatchObject({ enabled: false });
     expect(Array.isArray(body.plan)).toBe(true);
@@ -293,7 +293,7 @@ describe("GET /state", () => {
     expect(typeof issue?.reviewedAt, "見直した時刻がある").toBe("number");
     expect(
       body.plan.map(({ fireWait: _fireWait, ...row }) => row),
-      "fireWait のほかは、指揮の planSnapshot と同じ",
+      "fireWait のほかは、オーケストレーターの planSnapshot と同じ",
     ).toEqual(JSON.parse(JSON.stringify(await f.stub.planSnapshot())));
   });
 

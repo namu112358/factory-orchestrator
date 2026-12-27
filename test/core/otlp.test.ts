@@ -481,7 +481,7 @@ describe("heartbeatsFrom（tool_result・api_request を生存に直す）", () 
     );
   });
 
-  it("Issue か回が無い tool_result は、セッションの ID（session.id、次に ccr.session.id）を、指揮に聞く並びにする", () => {
+  it("Issue か回が無い tool_result は、セッションの ID（session.id、次に ccr.session.id）を、オーケストレーターに聞く並びにする", () => {
     const events = parse(
       [
         record("tool_result", []),
@@ -740,5 +740,105 @@ describe("parseTraces", () => {
     const [c] = spansOf(traces([span("timed", [])]), T);
     const [d] = spansOf(traces([span("timed", [])]), T + 90_000);
     assert.equal(fingerprint(c), fingerprint(d));
+  });
+});
+
+// 空の記録 {} は、どの関数でもちょうど 1 行になる（メトリクスは、種類の分からない 1 行）
+for (const { parse, keys } of [
+  { parse: parseLogs, keys: ["resourceLogs", "scopeLogs", "logRecords"] },
+  { parse: parseMetrics, keys: ["resourceMetrics", "scopeMetrics", "metrics"] },
+  { parse: parseTraces, keys: ["resourceSpans", "scopeSpans", "spans"] },
+]) {
+  /** depth 段めの一覧を list にした要求（0 が resource、2 が記録） */
+  const requestWith = (depth: number, list: unknown) =>
+    keys
+      .slice(0, depth)
+      .reduceRight<unknown>((inner, key) => ({ [key]: [inner] }), { [keys[depth]]: list });
+  const [resources, scopes, records] = keys;
+
+  describe(`${parse.name} の入れ子と上限`, () => {
+    keys.forEach((key, depth) => {
+      it(`${key} が配列でない・要素がオブジェクトでないときは null。無い・null は空の一覧`, () => {
+        for (const list of [{}, "x", 1, false, [1], [null], [[]], [{}, "x"]]) {
+          assert.equal(parse(requestWith(depth, list), T), null, JSON.stringify(list));
+        }
+        for (const list of [undefined, null, []]) {
+          assert.deepEqual(parse(requestWith(depth, list), T), [], JSON.stringify(list));
+        }
+      });
+    });
+
+    it("上限ちょうどは全件を返し、1 件超えは TOO_MANY。resource と scope をまたいで数える", () => {
+      const scope = { [records]: [{}] };
+      const exact = [{ [scopes]: [scope, scope] }, { [scopes]: [scope] }];
+      const rows = parse({ [resources]: exact }, T, 3);
+      assert.ok(Array.isArray(rows), "上限ちょうどは一覧になる");
+      assert.equal(rows.length, 3);
+      assert.equal(parse({ [resources]: [...exact, { [scopes]: [scope] }] }, T, 3), TOO_MANY);
+    });
+
+    it("崩れた記録と上限は、先に当たったほうを返す", () => {
+      assert.equal(parse(requestWith(2, [{}, {}, "x"]), T, 2), null);
+      assert.equal(parse(requestWith(2, [{}, {}, {}, "x"]), T, 2), TOO_MANY);
+      const over = { [scopes]: [{ [records]: [{}, {}, {}] }] };
+      assert.equal(parse({ [resources]: [over, 1] }, T, 2), TOO_MANY);
+      assert.equal(parse({ [resources]: [1, over] }, T, 2), null);
+    });
+  });
+}
+
+describe("parseMetrics の dataPoints", () => {
+  const request = (...metrics: unknown[]) => ({
+    resourceMetrics: [
+      {
+        resource: { attributes: [int("factory.issue", 7), str("session.id", "s1")] },
+        scopeMetrics: [{ metrics }],
+      },
+    ],
+  });
+  const gauge = (dataPoints: unknown) => ({ name: "g", unit: "1", gauge: { dataPoints } });
+
+  it("配列でない・無い・空のときは、値の無い 1 行を残す", () => {
+    for (const dataPoints of [{}, "x", 1, undefined, null, []]) {
+      assert.deepEqual(
+        parseMetrics(request(gauge(dataPoints)), T),
+        [
+          {
+            name: "g",
+            unit: "1",
+            kind: "gauge",
+            temporality: null,
+            resource: { "factory.issue": 7, "session.id": "s1" },
+            value: null,
+            count: null,
+            startAt: null,
+            at: T,
+            timeKnown: false,
+            sessionId: "s1",
+            issue: 7,
+            round: null,
+            attributes: {},
+            attributeKeys: [],
+          },
+        ],
+        JSON.stringify(dataPoints),
+      );
+    }
+  });
+
+  it("値の無い 1 行も、点と合わせて上限に数える", () => {
+    const metrics = [gauge([{}]), gauge("x"), gauge([]), { name: "new.kind" }];
+    assert.equal(pointsOf(request(...metrics), T).length, 4);
+    assert.equal((parseMetrics(request(...metrics), T, 4) as unknown[]).length, 4);
+    assert.equal(parseMetrics(request(...metrics), T, 3), TOO_MANY);
+    assert.equal(parseMetrics(request(gauge("x"), gauge([{}])), T, 1), TOO_MANY);
+  });
+
+  it("要素がオブジェクトでないときは null。上限とは、先に当たったほうを返す", () => {
+    for (const bad of [1, "x", null, []]) {
+      assert.equal(parseMetrics(request(gauge([bad])), T), null, JSON.stringify(bad));
+    }
+    assert.equal(parseMetrics(request(gauge([{}, 1])), T, 1), null);
+    assert.equal(parseMetrics(request(gauge([{}, {}, 1])), T, 1), TOO_MANY);
   });
 });

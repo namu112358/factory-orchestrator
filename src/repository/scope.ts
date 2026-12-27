@@ -8,7 +8,12 @@ import { watchedRepositoriesOf } from "./registry.ts";
 
 type ScopeEnv = { DB: D1Database; GITHUB_REPOSITORY?: string; DIRECTOR_MODE?: string };
 
-type Queues = { FIRE_QUEUE?: Queue; GITHUB_SYNC_QUEUE?: Queue; SLACK_QUEUE?: Queue };
+type Queues = {
+  FIRE_QUEUE?: Queue;
+  GITHUB_SYNC_QUEUE?: Queue;
+  ISSUE_LABEL_QUEUE?: Queue;
+  SLACK_QUEUE?: Queue;
+};
 
 type DirectorEnv = { DIRECTOR: Env["DIRECTOR"]; directorName?: string };
 
@@ -43,13 +48,14 @@ function withTaggedQueues<E extends Queues>(env: E, repository: string): E {
   const queues: Queues = {};
   if (env.FIRE_QUEUE) queues.FIRE_QUEUE = tagged(env.FIRE_QUEUE, repository);
   if (env.GITHUB_SYNC_QUEUE) queues.GITHUB_SYNC_QUEUE = tagged(env.GITHUB_SYNC_QUEUE, repository);
+  if (env.ISSUE_LABEL_QUEUE) queues.ISSUE_LABEL_QUEUE = tagged(env.ISSUE_LABEL_QUEUE, repository);
   if (env.SLACK_QUEUE) queues.SLACK_QUEUE = tagged(env.SLACK_QUEUE, repository);
   return { ...env, ...queues };
 }
 
 /**
- * env: 係が見ていないリポジトリは null・unavailable: 台帳を読めなかった（env は環境変数だけで決めたもの）・
- * empty: 係が見るリポジトリが 1 つも無い
+ * env: 対象でないリポジトリは null・unavailable: 台帳を読めなかった（env は環境変数だけで決めたもの）・
+ * empty: 対象のリポジトリが 1 つも無い
  */
 type ScopeLookup<E> = { env: Scoped<E> | null; unavailable: boolean; empty: boolean };
 
@@ -73,29 +79,59 @@ export async function lookupScope<E extends ScopeEnv & Queues>(
 }
 
 /**
- * 係が見るリポジトリごとの環境変数（毎時の仕事を、リポジトリごとに回すのに使う）。環境変数のリポジトリも台帳の行も無ければ、
- * 渡した env だけ（リポジトリの名前を置いていない配りも、今までどおり 1 回は回す）。台帳を読めなければ、環境変数のリポジトリだけ。
- * 台帳の行で止めたリポジトリ（paused）は入れない。行の無い環境変数のリポジトリは、止め札でも今までどおり入れる
+ * 受け口のパスの頭（`/r/<owner>/<name>`）のリポジトリの環境変数。頭の無いもの（null）は環境変数のリポジトリのもので、台帳を
+ * 読めなくても Worker の環境変数で受ける。unknown: 台帳に無い・unavailable: 台帳を読めない
  */
-export async function watchedScopes<E extends ScopeEnv & Queues>(env: E): Promise<Scoped<E>[]> {
+export async function scopeOfPrefix<E extends ScopeEnv & Queues>(
+  env: E,
+  repository: string | null,
+): Promise<Scoped<E> | "unknown" | "unavailable"> {
+  const own = env.GITHUB_REPOSITORY?.trim() ?? "";
+  if (repository === null && own === "") return env;
+  const found = await lookupScope(env, repository ?? own);
+  if (found.env !== null) return found.env;
+  if (repository === null) return env;
+  return found.unavailable ? "unavailable" : "unknown";
+}
+
+export type SkipRepository = (repository: string) => Promise<boolean>;
+const skipNone: SkipRepository = () => Promise.resolve(false);
+
+/**
+ * 対象のリポジトリごとの環境変数（毎時の仕事を、リポジトリごとに回すのに使う）。環境変数のリポジトリも台帳の行も無ければ、
+ * 渡した env だけ（リポジトリの名前を置いていない配りも、今までどおり 1 回は回す）。台帳を読めなければ、環境変数のリポジトリだけ。
+ * 台帳の行で止めたリポジトリ（paused）は入れない。行の無い環境変数のリポジトリは、止め札でも今までどおり入れる。
+ * skip: 別の Worker が受け持つリポジトリか（src/github/other-account.ts）。環境変数のリポジトリには聞かない
+ */
+export async function watchedScopes<E extends ScopeEnv & Queues>(
+  env: E,
+  skip: SkipRepository = skipNone,
+): Promise<Scoped<E>[]> {
   const { repositories } = await watchedRepositoriesOf(env);
   if (repositories.length === 0) return [env];
-  return repositories
+  const scopes: Scoped<E>[] = repositories
     .filter((watched) => watched.source === "env" || watched.mode !== "paused")
     .map((watched) =>
       watched.source === "env"
         ? env
         : withTaggedQueues(repositoryEnv(env, watched), watched.repository),
     );
+  const kept: Scoped<E>[] = [];
+  for (const scoped of scopes) {
+    const own = (scoped.directorName ?? OWN_DIRECTOR) === OWN_DIRECTOR;
+    if (own || !(await skip(scoped.GITHUB_REPOSITORY ?? ""))) kept.push(scoped);
+  }
+  return kept;
 }
 
-/** リポジトリごとに順に回す。1 つのリポジトリで落ちても、ほかのリポジトリは続ける */
+/** リポジトリごとに順に回す。1 つのリポジトリで落ちても、ほかのリポジトリは続ける（skip は watchedScopes と同じ） */
 export async function eachWatched<E extends ScopeEnv & Queues>(
   env: E,
   run: (scoped: Scoped<E>) => Promise<void>,
   failed: (repository: string, error: unknown) => void,
+  skip: SkipRepository = skipNone,
 ): Promise<void> {
-  for (const scoped of await watchedScopes(env)) {
+  for (const scoped of await watchedScopes(env, skip)) {
     try {
       await run(scoped);
     } catch (error) {
@@ -122,9 +158,9 @@ function remember(sessionIds: readonly string[], repository: string): void {
 
 /**
  * セッションが `/claim` で回を取ったリポジトリの環境変数。パスの頭でリポジトリを名乗れない呼び出し（Routine の環境に 1 つだけ置く
- * OTLP の送り先）を、リポジトリに結ぶ。係が見るリポジトリの指揮に順に聞く（止めたリポジトリも。終わり際の記録が届く）。
- * 指揮の `sessionRun` は `/done` の後に null になるので、取ったことがあるかを答える `owner` で引く。
- * どのリポジトリでも回を取っていない・指揮に聞けない・台帳を読めないなら null
+ * OTLP の送り先）を、リポジトリに結ぶ。対象のリポジトリのオーケストレーターに順に聞く（止めたリポジトリも。終わり際の記録が届く）。
+ * オーケストレーターの `sessionRun` は `/done` の後に null になるので、取ったことがあるかを答える `owner` で引く。
+ * どのリポジトリでも回を取っていない・オーケストレーターに聞けない・台帳を読めないなら null
  */
 export async function scopeOfSession<E extends ScopeEnv & Queues & DirectorEnv>(
   env: E,
@@ -157,7 +193,7 @@ async function hasClaimed(
     const answer = await directorOf(env).owner(sessionIds);
     return answer === "current" || answer === "stale";
   } catch (error) {
-    console.error("セッションの持ち主を指揮に聞けませんでした", repository, error);
+    console.error("セッションの持ち主をオーケストレーターに聞けませんでした", repository, error);
     return false;
   }
 }

@@ -1,5 +1,5 @@
 /**
- * 指揮の決め方（今の姿を読んで決める形）の流れ。受け口から指揮・キュー・
+ * オーケストレーターの決め方（今の姿を読んで決める形）の流れ。受け口からオーケストレーター・キュー・
  * /claim・/done・偽の GitHub まで通す。確かめるのは、起動の回数・GitHub への書き込み・台帳（plan の答え）。
  * 場面の記号は Issue #133 の表（R1〜R8・S1・S2・S5・P1〜P3・B3・E1・E2・T1・T2）と、PR #134 のレビューで足した場面。
  */
@@ -96,7 +96,7 @@ describe("plan の流れ（端から端まで）", () => {
     expect(await f.planOf(9001)).toMatchObject({ phase: "done" });
     expect(
       f.github.labelsOf(9001),
-      "係のラベルと人の入力（next:implement）を外した（Issue #155）",
+      "自動で付けるラベルと人の入力（next:implement）を外した（Issue #155）",
     ).toEqual([]);
     expect(f.fire.fired, "起動は 1 回だけ").toBe(1);
 
@@ -248,7 +248,7 @@ describe("PR #134 のレビューで足した場面を plan で流す", () => {
   });
   it("関門: リファインメントと実装の枠を分けて数える（Issue #204）。/state と見直しの記録で、どちらの枠で待つかが分かる", async () => {
     const f = await Factory.create("live");
-    f.extraVars = { WIP_LIMIT_PER_OWNER: "1", WIP_LIMIT_REFINE_PER_OWNER: "1" };
+    f.extraVars = { WIP_LIMIT_PER_OWNER: "1", WIP_LIMIT_REFINE_PRIORITY_PER_OWNER: "1" };
     await label(f, 9173, GO);
     await f.settle();
     await label(f, 9174, GO);
@@ -259,7 +259,7 @@ describe("PR #134 のレビューで足した場面を plan で流す", () => {
     // 実装の枠が埋まっていても、リファインメントの待ちは起動する
     await label(f, 9175, ["next:refine"]);
     await f.settle();
-    expect(await f.planOf(9175)).toMatchObject({ turn: "ai", slot: "refine" });
+    expect(await f.planOf(9175)).toMatchObject({ turn: "ai", slot: "refine-priority" });
     expect(f.fire.fired).toBe(2);
     // リファインメントの枠も埋まったので、次のリファインメントは待つ
     await label(f, 9176, ["next:refine"]);
@@ -267,7 +267,7 @@ describe("PR #134 のレビューで足した場面を plan で流す", () => {
     expect(await f.planOf(9176)).toMatchObject({
       phase: "refine-wait",
       turn: "waiting",
-      slot: "refine",
+      slot: "refine-priority",
     });
     expect(f.fire.fired).toBe(2);
     // 見直しの記録では、状態の名前と待ちの仕事で分かる（turn・work の列は書かない）
@@ -279,19 +279,19 @@ describe("PR #134 のレビューで足した場面を plan で流す", () => {
     f.github.close(9175);
     await poke(f, 9175);
     await f.settle();
-    expect(await f.planOf(9176)).toMatchObject({ turn: "ai", slot: "refine" });
+    expect(await f.planOf(9176)).toMatchObject({ turn: "ai", slot: "refine-priority" });
     expect(await f.planOf(9174)).toMatchObject({ turn: "waiting", slot: "implement" });
     expect(f.fire.fired).toBe(3);
   });
 
   it("関門: リファインメントが refined で終わり、同じ見直しで実装に移ったら、リファインメントの待ちを見直して起動する（Issue #204）", async () => {
     const f = await Factory.create("live");
-    f.extraVars = { WIP_LIMIT_REFINE_PER_OWNER: "1" };
+    f.extraVars = { WIP_LIMIT_REFINE_PRIORITY_PER_OWNER: "1" };
     await label(f, 9177, ["next:refine", ...GO]);
     await f.settle();
     await label(f, 9178, ["next:refine"]);
     await f.settle();
-    expect(await f.planOf(9178)).toMatchObject({ turn: "waiting", slot: "refine" });
+    expect(await f.planOf(9178)).toMatchObject({ turn: "waiting", slot: "refine-priority" });
     const claim = await f.claim(9177, 1, "session-9177");
     expect(claim).toMatchObject({ claimed: true, job: "refine" });
     await f.settle();
@@ -299,7 +299,7 @@ describe("PR #134 のレビューで足した場面を plan で流す", () => {
     await f.settle();
     // 9177 は作業中のまま（リファインメント → 実装）。リファインメントの枠は空いたので、9178 を起動する
     expect(await f.planOf(9177)).toMatchObject({ turn: "ai", slot: "implement" });
-    expect(await f.planOf(9178)).toMatchObject({ turn: "ai", slot: "refine" });
+    expect(await f.planOf(9178)).toMatchObject({ turn: "ai", slot: "refine-priority" });
     expect(f.fire.fired).toBe(3);
   });
 });
@@ -482,7 +482,7 @@ describe("壊す試験を plan で流す", () => {
     expect(await f.planOf(9205)).toMatchObject({ turn: "ai", run: 2 });
   });
 
-  it("指揮が途中で作り直されても、台帳と見直しの待ちが残り、続きから進む", async () => {
+  it("オーケストレーターが途中で作り直されても、台帳と見直しの待ちが残り、続きから進む", async () => {
     const f = await Factory.create("live");
     f.github.labels.set(9206, new Set(GO));
     await poke(f, 9206);
@@ -538,10 +538,10 @@ describe("壊す試験を plan で流す", () => {
 });
 
 describe("配り直し（Issue #154。前の決まりと影を消した版を配る）", () => {
-  it("前の決まりの表が残った指揮でも、動いている回はそのまま生存を送り、/done を受けて続きが進む", async () => {
+  it("前の決まりの表が残ったオーケストレーターでも、動いている回はそのまま生存を送り、/done を受けて続きが進む", async () => {
     const f = await Factory.create("live");
     const token = await start(f, 9601);
-    // 配る前の版が作っていた表（前の決まりの台帳・切り替えの控え）が残っている指揮を、作り直す（配り直しと同じ）
+    // 配る前の版が作っていた表（前の決まりの台帳・切り替えの控え）が残っているオーケストレーターを、作り直す（配り直しと同じ）
     await runInDurableObject(f.stub, (_i, state) => {
       state.storage.sql.exec(`
         CREATE TABLE IF NOT EXISTS issues (issue INTEGER PRIMARY KEY, turn TEXT NOT NULL, deadline INTEGER,
@@ -586,7 +586,7 @@ describe("配り直し（Issue #154。前の決まりと影を消した版を配
 
   it("前の決まりの時代に終わった Issue（台帳の表 issues にだけ回があり、起動の依頼・取った記録が無い）も、その回より上で起動する", async () => {
     const f = await Factory.create("live");
-    // 前の決まりの回 1（影の間のリファインメント。起動の依頼は指揮に残っていない）。D1 の runs と、前の決まりの表 issues にだけある
+    // 前の決まりの回 1（影の間のリファインメント。起動の依頼はオーケストレーターに残っていない）。D1 の runs と、前の決まりの表 issues にだけある
     await env.DB.prepare(
       "INSERT INTO runs (repository, issue, run, job, end_kind) VALUES (?, 9701, 1, 'refine', 'superseded')",
     )
@@ -613,7 +613,7 @@ describe("配り直し（Issue #154。前の決まりと影を消した版を配
     ]);
   });
 
-  it("前の決まりの表 issues が無い指揮（新しく作った指揮）でも、回の番号の下限を決められる", async () => {
+  it("前の決まりの表 issues が無いオーケストレーター（新しく作ったオーケストレーター）でも、回の番号の下限を決められる", async () => {
     const f = await Factory.create("live");
     await label(f, 9702, GO);
     await f.settle();
@@ -719,7 +719,7 @@ describe("本物で見つかった小さな残り（Issue #155）を plan で流
     expect(await f.planOf(9602)).toMatchObject({ phase: "approve-wait" });
   });
 
-  it("3: 係の回の後に Issue を閉じた → next:implement も外す。開き直しても、合図を付け直すまで起動しない", async () => {
+  it("3: AI の回の後に Issue を閉じた → next:implement も外す。開き直しても、合図を付け直すまで起動しない", async () => {
     const f = await Factory.create("live");
     await implemented(f, 9603);
     f.github.close(9603);

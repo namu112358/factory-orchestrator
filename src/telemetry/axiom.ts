@@ -26,12 +26,12 @@ export function axiomConfig(env: AxiomEnv): AxiomConfig | null {
 }
 
 /**
- * 分からなければ null、指揮に聞けなければ undefined
+ * 分からなければ null、オーケストレーターに聞けなければ undefined
  * （src/telemetry/otlp.ts が、生存の印と共用する。聞けた答えは 1 回の受け取りの間だけ覚える）
  */
 export type SessionLookup = (sessionId: string) => Promise<SessionRun | null | undefined>;
 
-/** 1 回の受け取りで指揮に聞くセッションの数の上限（聞きすぎないため） */
+/** 1 回の受け取りでオーケストレーターに聞くセッションの数の上限（聞きすぎないため） */
 const MAX_LOOKUPS = 10;
 
 /** 届かなくても受け口は止めない（数が少なめになるだけ） */
@@ -40,7 +40,7 @@ async function count(env: Env, delta: Partial<AxiomCounts>): Promise<void> {
   try {
     await directorOf(env).axiomCount(delta);
   } catch (error) {
-    console.error("Axiom へ流した数を指揮に足せませんでした", delta, error);
+    console.error("Axiom へ流した数をオーケストレーターに足せませんでした", delta, error);
   }
 }
 
@@ -98,10 +98,10 @@ async function sendChunk(
 }
 
 /**
- * resource に factory.issue・factory.round が無ければ、セッションの ID から指揮に聞いた回を足す（聞けない・分からなければ足さない）。
+ * resource に factory.issue・factory.round が無ければ、セッションの ID からオーケストレーターに聞いた回を足す（聞けない・分からなければ足さない）。
  * どの resource にも、この Worker のリポジトリを factory.repository として足す。
  * 本文が大きければ記録の件数で分け、分けた本文を並べて Axiom へ送る。1 件の記録だけで上限を超えるものは送らずに数える。
- * 数は 1 回の受け取りにつき 1 回、指揮に足す。
+ * 数は 1 回の受け取りにつき 1 回、オーケストレーターに足す。
  * 決して投げない（送れなくても、受け口の答え・生存の印・D1 への書き込みは変わらない）
  */
 export async function sendAxiom(

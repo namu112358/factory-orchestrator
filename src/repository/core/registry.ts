@@ -1,5 +1,5 @@
 /**
- * 係が見るリポジトリの台帳（D1 の `repositories`）の読み方。
+ * 対象のリポジトリの台帳（D1 の `repositories`）の読み方。
  * 台帳に行のあるリポジトリは、行の動かし方と設定で動く。行の無いリポジトリは、Worker の環境変数（`GITHUB_REPOSITORY`）の
  * 1 つだけで、設定も環境変数のまま（台帳が空なら、リポジトリごとに配る今までの形と同じ）。
  */
@@ -73,7 +73,7 @@ const sameRepository = (a: string, b: string): boolean =>
   a.trim().toLowerCase() === b.trim().toLowerCase();
 
 /**
- * 係が見るリポジトリ（名前の順）。環境変数のリポジトリは、台帳に行が無ければ環境変数のまま足す
+ * 対象のリポジトリ（名前の順）。環境変数のリポジトリは、台帳に行が無ければ環境変数のまま足す
  * （台帳に 2 つめを足しても、もとのリポジトリの動きを変えない）。
  */
 export function watchedRepositories(
@@ -100,12 +100,12 @@ export function watchedRepositories(
   return watched.sort((a, b) => byCodeUnit(a.repository, b.repository));
 }
 
-/** 環境変数のリポジトリの指揮（Durable Object）の名前。台帳を足す前からの中身が、この名前に付いている */
+/** 環境変数のリポジトリのオーケストレーター（Durable Object）の名前。台帳を足す前からの中身が、この名前に付いている */
 export const OWN_DIRECTOR = "main";
 
 /**
- * 指揮の名前が、台帳のリポジトリのものか。リポジトリの名前（owner/name）をそのまま指揮の名前にするので、"/" の有無で分かる。
- * OWN_DIRECTOR と、"/" の無い名前の指揮は、Worker の環境変数のまま動く
+ * オーケストレーターの名前が、台帳のリポジトリのものか。リポジトリの名前（owner/name）をそのままオーケストレーターの名前にするので、"/" の有無で分かる。
+ * OWN_DIRECTOR と、"/" の無い名前のオーケストレーターは、Worker の環境変数のまま動く
  */
 export const namesRepository = (director: string): boolean => director.includes("/");
 
@@ -118,7 +118,7 @@ export function findWatched(
 
 /**
  * そのリポジトリの仕事で読む環境変数。台帳の設定と動かし方を、Worker の環境変数に重ねる。
- * directorName は指揮の名前。環境変数のリポジトリは OWN_DIRECTOR のまま（名前を変えると台帳が空になる）、
+ * directorName はオーケストレーターの名前。環境変数のリポジトリは OWN_DIRECTOR のまま（名前を変えると台帳が空になる）、
  * ほかはリポジトリの名前。env には、重ねる前の Worker の環境変数を渡す
  */
 export function repositoryEnv<E extends RegistryEnv>(

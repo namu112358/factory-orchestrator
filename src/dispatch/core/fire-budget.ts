@@ -2,20 +2,23 @@ import * as v from "valibot";
 
 import { byCodeUnit } from "../../flow/core/order.ts";
 import { decimalInt, envValue } from "../../flow/core/schema.ts";
-import type { Job } from "../../flow/core/types.ts";
+import { urgentRank } from "../../flow/core/triage.ts";
+import type { Job, RefineLane } from "../../flow/core/types.ts";
 /**
  * 起動の口ごとの回数の見積もり（docs/design/routines.md の「起動の回数を数える」）。
  *
- * Routine の起動の API は、1 つの口で 1 時間に約 30 回まで。上限に当たるまで残りが分からないので、指揮が口ごとに
+ * Routine の起動の API は、1 つの口で 1 時間に約 30 回まで。上限に当たるまで残りが分からないので、オーケストレーターが口ごとに
  * 呼んだ回数を自分で数え、残りが少なくなったら仕事の重さの順に絞る（直し・レビューの起こし直しは絞らない）。
  * 待たせた起動は、枠の待ちと同じに、空く時刻に見直しで起動し直す（人待ちにしない）。
  * 起動の API は、アカウントごとにも 1 時間に約 100 回まで。同じアカウントの名前（core/ports.ts の portAccounts）の口の回数を
  * 合わせて数え、「口の残り」と「アカウントの残り」の小さいほうで絞る。アカウントの名前の無い口は、口ごとの上限だけ。
  */
-import type { PortAccounts } from "./ports.ts";
+import { maskAccountName } from "./account-name.ts";
+import { isFallbackPort, type PortAccounts } from "./ports.ts";
+import type { SlotKind } from "./slot.ts";
 
 /**
- * holdRefineAt・holdImplementAt: 残りがこの回数以下なら、その仕事を待たせる
+ * 残りがこの回数以下なら待たせる。holdRefineAt: 優先度の列のリファインメント・holdImplementAt: 自動の範囲の列のリファインメントと実装
  */
 export type FireBudget = {
   limit: number;
@@ -101,11 +104,18 @@ export function parseFireBudget(vars: FireBudgetVars): { budget: FireBudget; pro
   };
 }
 
-/** 残りがこの数以下なら待たせる。直し・レビューの起こし直しは絞らない（null） */
-function holdAtOf(job: Job, budget: FireBudget): number | null {
-  if (job === "refine") return budget.holdRefineAt;
-  if (job === "implement") return budget.holdImplementAt;
-  return null;
+/** 絞る重さを決める、起動する仕事。リファインメントの lane は、列が分からなければ持たない（priority として絞る）。rank は待ちの並びの順（flow/core/triage.ts） */
+export type FireWork = { job: Job; lane?: RefineLane; rank?: number };
+
+/**
+ * 残りがこの数以下なら待たせる。直し・レビューの起こし直しは絞らない（null）。自動の範囲の列は、そのまま実装まで進む見込みなので、
+ * 実装と同じ所まで起動する。人が急がせた Issue は、呼べる口が 1 つも無いときだけ待たせる（起動の受け手に任せると、429 が
+ * 長引いたときに人待ちになる）
+ */
+function holdAtOf({ job, lane, rank }: FireWork, budget: FireBudget): number | null {
+  if (job !== "refine" && job !== "implement") return null;
+  if (rank !== undefined && urgentRank(rank)) return 0;
+  return job === "refine" && lane !== "scope" ? budget.holdRefineAt : budget.holdImplementAt;
 }
 
 /** アカウントの名前の無い口は、accountCalls が undefined */
@@ -118,11 +128,11 @@ const remainingOf = (calls: number, budget: FireBudget, accountCalls?: number): 
 /** 直しは上限まで呼んでよい */
 export function hasRoom(
   calls: number,
-  job: Job,
+  work: FireWork,
   budget: FireBudget,
   accountCalls?: number,
 ): boolean {
-  return remainingOf(calls, budget, accountCalls) > (holdAtOf(job, budget) ?? 0);
+  return remainingOf(calls, budget, accountCalls) > (holdAtOf(work, budget) ?? 0);
 }
 
 /** 古い順 */
@@ -161,8 +171,8 @@ const countOf = (
   };
 };
 
-const roomOf = (count: PortCount, job: Job, budget: FireBudget): boolean =>
-  hasRoom(count.portTimes.length, job, budget, count.accountTimes?.length);
+const roomOf = (count: PortCount, work: FireWork, budget: FireBudget): boolean =>
+  hasRoom(count.portTimes.length, work, budget, count.accountTimes?.length);
 
 const remainingOfCount = (count: PortCount, budget: FireBudget): number =>
   remainingOf(count.portTimes.length, budget, count.accountTimes?.length);
@@ -183,8 +193,16 @@ const freeAt = (
   return (times[times.length - keep - 1] ?? now) + budget.windowMs;
 };
 
+/** 口の使われ方。limited: 起動の上限（429）で待っている口と、待つ終わりの時刻 */
+type PortUse = {
+  calls: FireCalls;
+  budget: FireBudget;
+  limited?: ReadonlyMap<string, number>;
+  accounts?: PortAccounts;
+};
+
 /**
- * 起動を待たせるなら、候補の口のどれかが空くいちばん早い時刻（係の時計のミリ秒。口ごとに、429 の待ちの終わりと、
+ * 起動を待たせるなら、候補の口のどれかが空くいちばん早い時刻（Worker の時計のミリ秒。口ごとに、429 の待ちの終わりと、
  * 口の側・アカウントの側の数えで空く時刻のうち遅いほう）。待たせないなら null。
  * 429 の待ちの中の口は、数えが少なくても残りが無いと扱う（起動の受け手はその口を飛ばすので、残りの少ない控えの口を、
  * 直しのために取っておく）。
@@ -193,21 +211,18 @@ const freeAt = (
  */
 export function fireHoldUntil(
   candidates: readonly string[],
-  calls: FireCalls,
-  job: Job,
-  budget: FireBudget,
+  work: FireWork,
   now: number,
-  limited: ReadonlyMap<string, number> = new Map(),
-  accounts: PortAccounts = new Map(),
+  { calls, budget, limited = new Map(), accounts = new Map() }: PortUse,
 ): number | null {
-  const holdAt = holdAtOf(job, budget);
+  const holdAt = holdAtOf(work, budget);
   if (holdAt === null || candidates.length === 0) return null;
   let until: number | null = null;
   for (const port of candidates) {
     const count = countOf(port, calls, accounts, budget, now);
     const limitedUntil = limited.get(port);
     const blocked = limitedUntil !== undefined && limitedUntil > now;
-    if (roomOf(count, job, budget) && !blocked) return null;
+    if (roomOf(count, work, budget) && !blocked) return null;
     const byPort = freeAt(count.portTimes, budget.limit, holdAt, budget, now);
     const byAccount =
       count.accountTimes === null
@@ -220,8 +235,16 @@ export function fireHoldUntil(
   return until;
 }
 
-/** 登録の順に並ぶ。remaining: 口の残りとアカウントの残りの小さいほう */
-export type PortRoom = { port: string; remaining: number; room: boolean; limited: boolean };
+/** 登録の順に並ぶ。remaining: 口の残りとアカウントの残りの小さいほう・fallback: 仕事を指定した口の後に試す口 */
+export type PortRoom = {
+  port: string;
+  remaining: number;
+  room: boolean;
+  limited: boolean;
+  fallback: boolean;
+};
+
+const byRemaining = (a: PortRoom, b: PortRoom): number => b.remaining - a.remaining;
 
 /**
  * 環境変数 FIRE_PORT_ORDER。起動の受け手は、並べた順に、使い切っていない・429 で待っていない最初の口を呼ぶ
@@ -234,7 +257,8 @@ export const FIRE_PORT_ORDERS = {
     ...ports.filter((p) => !p.room),
   ],
   "most-room": (ports: readonly PortRoom[]): PortRoom[] => [
-    ...ports.filter((p) => !p.limited).toSorted((a, b) => b.remaining - a.remaining),
+    ...ports.filter((p) => !p.limited && p.room && !p.fallback).toSorted(byRemaining),
+    ...ports.filter((p) => !p.limited && !(p.room && !p.fallback)).toSorted(byRemaining),
     ...ports.filter((p) => p.limited),
   ],
 } as const satisfies Record<string, (ports: readonly PortRoom[]) => PortRoom[]>;
@@ -257,34 +281,42 @@ export function parseFirePortOrder(raw: string | undefined): {
   };
 }
 
-/** limited: 起動の上限（429）で待っている口と、待つ終わりの時刻 */
 export function orderByRoom(
   candidates: readonly string[],
-  calls: FireCalls,
-  job: Job,
-  budget: FireBudget,
+  work: FireWork,
   now: number,
-  accounts: PortAccounts = new Map(),
-  order: FirePortOrder = DEFAULT_FIRE_PORT_ORDER,
-  limited: ReadonlyMap<string, number> = new Map(),
+  {
+    calls,
+    budget,
+    limited = new Map(),
+    accounts = new Map(),
+    order = DEFAULT_FIRE_PORT_ORDER,
+  }: PortUse & { order?: FirePortOrder },
 ): string[] {
   const rooms = candidates.map((port): PortRoom => {
     const count = countOf(port, calls, accounts, budget, now);
     return {
       port,
       remaining: remainingOfCount(count, budget),
-      room: roomOf(count, job, budget),
+      room: roomOf(count, work, budget),
       limited: (limited.get(port) ?? 0) > now,
+      fallback: isFallbackPort(port, candidates),
     };
   });
   return FIRE_PORT_ORDERS[order](rooms).map((p) => p.port);
 }
 
-const holdingOf = (room: (job: Job) => boolean): Job[] =>
-  (["refine", "implement"] as const).filter((job) => !room(job));
+const HOLDABLE = [
+  ["refine-priority", { job: "refine", lane: "priority" }],
+  ["refine-scope", { job: "refine", lane: "scope" }],
+  ["implement", { job: "implement" }],
+] as const satisfies readonly (readonly [SlotKind, FireWork])[];
+
+const holdingOf = (room: (work: FireWork) => boolean): SlotKind[] =>
+  HOLDABLE.filter(([, work]) => !room(work)).map(([kind]) => kind);
 
 /** `GET /state`。holding はアカウントの残りも含めて決める */
-export type FirePortView = { port: string; calls: number; remaining: number; holding: Job[] };
+export type FirePortView = { port: string; calls: number; remaining: number; holding: SlotKind[] };
 
 /** 呼んだ口だけ */
 export function firePortViews(
@@ -298,7 +330,7 @@ export function firePortViews(
     .map((port) => {
       const count = countOf(port, calls, accounts, budget, now);
       const n = count.portTimes.length;
-      const holding = holdingOf((job) => roomOf(count, job, budget));
+      const holding = holdingOf((work) => roomOf(count, work, budget));
       return { port, calls: n, remaining: Math.max(0, budget.limit - n), holding };
     })
     .filter((view) => view.calls > 0);
@@ -309,7 +341,7 @@ export type FireAccountView = {
   account: string;
   calls: number;
   remaining: number;
-  holding: Job[];
+  holding: SlotKind[];
 };
 
 /** 呼んだアカウントだけ */
@@ -325,8 +357,8 @@ export function fireAccountViews(
     .map((account) => {
       const n = accountCallsOf(calls, accounts, account, budget, now).length;
       const left = budget.accountLimit - n;
-      const holding = holdingOf((job) => left > (holdAtOf(job, budget) ?? 0));
-      return { account, calls: n, remaining: Math.max(0, left), holding };
+      const holding = holdingOf((work) => left > (holdAtOf(work, budget) ?? 0));
+      return { account: maskAccountName(account), calls: n, remaining: Math.max(0, left), holding };
     })
     .filter((view) => view.calls > 0);
 }

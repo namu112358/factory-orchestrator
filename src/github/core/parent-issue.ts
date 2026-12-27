@@ -55,7 +55,7 @@ type ParentVerdict =
   | { close: true; parent: number }
   | { close: false; reason: "bad-shape" | KeepReason };
 
-/** 係の流れのラベルを持つ Issue は、流れ（flow.json）に任せて触らない */
+/** オーケストレーターの流れのラベルを持つ Issue は、流れ（flow.json）に任せて触らない */
 const FLOW_LABEL = /^(?:next|state):/u;
 
 const FENCE = /^(?:`{3}|~{3})/u;
@@ -95,11 +95,27 @@ export function parentVerdict(json: unknown): ParentVerdict {
   return reason === null ? { close: true, parent: p.number } : { close: false, reason };
 }
 
+/** 仕事を終えずに閉じた理由 */
+const DROPPED: ReadonlySet<string> = new Set(["not_planned", "duplicate"]);
+
+const childRows = rows(nested({ number: id, state_reason: text }));
+
+/** `GET /repos/{owner}/{repo}/issues/{親}/sub_issues` の答えから、見送り（not planned）か重複（duplicate）で閉じた子の番号 */
+export const droppedChildren = (json: unknown): number[] =>
+  v
+    .parse(childRows, json)
+    .filter(present)
+    .flatMap((c) => (DROPPED.has(c.state_reason ?? "") && c.number !== null ? [c.number] : []));
+
+/** 見送った子がある親は、目的を満たしたかが自動では分からないので、閉じずに人に聞く */
+export const parentAskComment = (dropped: readonly number[]): string =>
+  `子の Issue がすべて閉じましたが、${dropped.map((n) => `#${n}`).join("・")} は見送りか重複で閉じています。残りの仕事が無ければ、この Issue を閉じてください。あれば、子の Issue を足してください。`;
+
 /** 親に残す理由 */
 export const parentCloseComment = (child: number): string =>
   `子の Issue #${child} が閉じ、子の Issue がすべて閉じたので、この Issue を閉じます。`;
 
-/** parentCloseComment の文の形。係が閉じた親かを、このコメントで見分ける */
+/** parentCloseComment の文の形。自動で閉じた親かを、このコメントで見分ける */
 const CLOSE_COMMENT =
   /^子の Issue #\d+ が閉じ、子の Issue がすべて閉じたので、この Issue を閉じます。$/u;
 
@@ -184,12 +200,12 @@ type ReopenVerdict =
   | { reopen: true; parent: number }
   | { reopen: false; reason: "bad-shape" | StayReason };
 
-/** 係はコメントを書いてすぐ閉じる。人が手で閉じた親では、係のコメントと閉じた時刻がこの幅に収まらない */
+/** オーケストレーターはコメントを書いてすぐ閉じる。人が手で閉じた親では、自動コメントと閉じた時刻がこの幅に収まらない */
 export const CLOSE_COMMENT_WINDOW_MS = 600_000;
 
 /**
  * `GET /repos/{owner}/{repo}/issues/{子}/parent` の答えのうち、コメントを読まずに分かる条件（閉じている・completed・
- * 流れのラベルが無い・開いた子がある）。当たれば、係が閉じたかを確かめる材料（親の番号と閉じた時刻）を返す
+ * 流れのラベルが無い・開いた子がある）。当たれば、自動で閉じたかを確かめる材料（親の番号と閉じた時刻）を返す
  */
 export function reopenCheck(json: unknown): ReopenCheck {
   const p = read(reopenParentShape, json);
@@ -214,7 +230,7 @@ export const reopenCommentsSince = (closedAt: number | null): string | null =>
 
 type CommentRow = v.InferOutput<typeof commentRows>[number];
 
-/** 係が閉じた印: parentCloseComment の形のコメントが、閉じた時刻以前・CLOSE_COMMENT_WINDOW_MS 以内に書かれた */
+/** 自動で閉じた印: parentCloseComment の形のコメントが、閉じた時刻以前・CLOSE_COMMENT_WINDOW_MS 以内に書かれた */
 function isCloseComment(c: CommentRow, closedAt: number): boolean {
   if (c?.created_at === null || c?.created_at === undefined) return false;
   const age = closedAt - c.created_at;
@@ -228,7 +244,7 @@ function closedByFactory(closedAt: number | null, comments: unknown): boolean {
 
 /**
  * 親を開け直すか（parentVerdict と対）。parent は `GET /issues/{子}/parent` の答え、comments は親のコメントの一覧。
- * 係が completed で閉じ、流れのラベルを持たず、開いた子がある親だけを開け直す
+ * 自動で completed で閉じ、流れのラベルを持たず、開いた子がある親だけを開け直す
  */
 export function reopenVerdict(parent: unknown, comments: unknown): ReopenVerdict {
   const check = reopenCheck(parent);

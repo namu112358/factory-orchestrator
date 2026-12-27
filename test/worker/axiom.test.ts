@@ -191,7 +191,7 @@ async function stateOf(e: OtlpEnv) {
   return (await response.json()) as { axiom?: Record<string, unknown>; unavailable: string[] };
 }
 
-/** 回 1 を取った実装中の Issue と、その指揮に向けた受け口の env（Axiom の設定付き） */
+/** 回 1 を取った実装中の Issue と、そのオーケストレーターに向けた受け口の env（Axiom の設定付き） */
 async function working(issue: number, vars: Record<string, string> = AXIOM) {
   const f = await Factory.create("live");
   await start(f, issue);
@@ -369,7 +369,7 @@ describe("設定があるとき、受けた記録を Axiom へ流す", () => {
 });
 
 describe("Axiom が落ちているとき", () => {
-  it("受け口は今と同じ成功を返し、生存の印は指揮に渡り、諦めた数が増える", async () => {
+  it("受け口は今と同じ成功を返し、生存の印はオーケストレーターに渡り、諦めた数が増える", async () => {
     const issue = 3205;
     const { f, e, session } = await working(issue);
     const axiom = stubAxiom([403]);

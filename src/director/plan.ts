@@ -1,15 +1,15 @@
 /**
- * 指揮の決め方（今の姿を読んで決める形。docs/design/director.md）。指揮（src/director/director.ts）の中で動き、台帳（plan の Ledger を
- * そのまま表にしたもの）を指揮の SQLite に持つ。
+ * オーケストレーターの決め方（今の姿を読んで決める形。docs/design/director.md）。オーケストレーター（src/director/director.ts）の中で動き、台帳（plan の Ledger を
+ * そのまま表にしたもの）をオーケストレーターの SQLite に持つ。
  *
  * 合図を Issue ごとにまとめ（plan_pending）、アラームで 1 回ずつ、今の姿を読み・決め・台帳を書き、差分を送る口に渡す。
  * 決めることと台帳の書き込みは、1 つのトランザクションの中で済ませる。
  */
 import type { FireRequest, LabelSync, ReadyRequest } from "../dispatch/core/dispatch.ts";
 import type { OwnerAnswer } from "../dispatch/core/owner.ts";
-import { LABELS } from "../flow/core/labels.ts";
+import type { DoneInput } from "../dispatch/core/run.ts";
 import { AI_DEADLINE_MS, START_DEADLINE_MS } from "../flow/core/rules.ts";
-import type { DoneOutcome, Job, TurnEvent } from "../flow/core/types.ts";
+import type { Job, TurnEvent } from "../flow/core/types.ts";
 import type { CurrentRun } from "../github/core/pulls.ts";
 import { readObserved, type ObservedRead, type ReadEnv } from "../github/observe.ts";
 import type { QueueStats } from "../slack/core/slack.ts";
@@ -27,13 +27,24 @@ import {
   lastRun,
   planSettings,
   readyCleared,
+  refused,
   type PlanSettings,
   type PlanVars,
   waiting,
+  waitsWritten,
 } from "./core/plan-ledger.ts";
-import type { Ledger, WaitRow } from "./core/plan.ts";
-import { PlanDecide, planLimits } from "./plan-decide.ts";
+import type { Ledger } from "./core/plan.ts";
+import { PlanDecide } from "./plan-decide.ts";
+import { knownGates } from "./plan-gates.ts";
 import type { PlanHost } from "./plan-host.ts";
+import {
+  assessmentWritten,
+  handBack,
+  handedWritten,
+  handOver,
+  settleAssessment,
+} from "./plan-labels.ts";
+import { limitsRaised, planLimits, waitersToWake } from "./plan-refine.ts";
 import { initPlanTables, issueRow, type IssueRow, loadLedger, saveLedger } from "./plan-store.ts";
 import { dropTouch } from "./plan-touch.ts";
 import {
@@ -41,6 +52,7 @@ import {
   awaitingFireOf,
   canFinishOf,
   currentRunOf,
+  heldByAiOf,
   HOUR_MS,
   jobOfRun,
   ownerOf,
@@ -66,7 +78,7 @@ const REVIEWS_PER_ALARM = 20;
  * それより増える）と、GitHub App のトークンを作る 2 回を残して切り上げる（残りは次のアラーム）
  */
 export const READS_PER_ALARM = 30;
-/** 見直しが終わらないまま（指揮が落ちた）、もう一度見直すまでの間 */
+/** 見直しが終わらないまま（オーケストレーターが落ちた）、もう一度見直すまでの間 */
 export const TAKEN_LEASE_MS = 5 * 60_000;
 /**
  * GitHub は、土台が進んだ後の衝突（`mergeable`）を裏で計算し直すので、すぐに読むと計算中（衝突していないものとして読む）に
@@ -87,7 +99,7 @@ export class PlanEngine {
     return this.host.sql;
   }
 
-  /** 指揮を作るたびに呼ぶ。今ある表は変えない */
+  /** オーケストレーターを作るたびに呼ぶ。今ある表は変えない */
   init(): void {
     initPlanTables(this.sql);
   }
@@ -149,7 +161,7 @@ export class PlanEngine {
   }
 
   /**
-   * 毎時の突き合わせ: 台帳に終わっていない回・解いていない人待ちがある Issue、前の見直しで係が進めている状態（終わり・人が
+   * 毎時の突き合わせ: 台帳に終わっていない回・解いていない人待ちがある Issue、前の見直しでオーケストレーターが進めている状態（終わり・人が
    * 進めている、のほか。マージ・閉じたの Webhook が落ちても拾う）だった Issue、触るファイルの重なりで動いている側に数えている
    * Issue（人が進めている PR も。落ちた合図で待ちを止めたままにしない）と、渡された Issue を、急がない見直しに積む
    */
@@ -187,6 +199,15 @@ export class PlanEngine {
     return issues.length;
   }
 
+  /** 枠の上限を増やしたら、待ちを見直す（次に枠が空くか、毎時の突き合わせまで待たせない） */
+  wakeIfRaised(now: number): void {
+    if (!limitsRaised(this.host.kv, planLimits(this.host))) return;
+    // Issue の番号は 1 からなので、0 を渡して、除く Issue を無しにする
+    for (const issue of waitersToWake(this.sql, this.host, 0)) {
+      this.signal(issue, "limit-raised", true, now, now);
+    }
+  }
+
   // ---- 見直し ----
 
   private readsThisHour(now: number): number {
@@ -217,6 +238,7 @@ export class PlanEngine {
    * 読む回数の上限を超えたら、急がない見直しを次の時間帯に回す（急ぐ見直しは、上限の 2 倍で同じく回す）
    */
   async runDue(): Promise<number> {
+    this.host.transaction(() => this.wakeIfRaised(this.host.now()));
     let done = 0;
     let reads = 0;
     for (let i = 0; i < REVIEWS_PER_ALARM && reads < READS_PER_ALARM; i++) {
@@ -292,6 +314,7 @@ export class PlanEngine {
         {
           logins: [this.host.runOwner(issue)].flatMap((l) => (l === null ? [] : [l])),
           knownRefs: this.host.knownRefs(issue),
+          knownGates: knownGates(this.sql, started),
           isWriter: (login) => this.host.isWriter(login),
           wantFiles: this.wantFiles(issue),
           touchSha: this.issueRow(issue)?.touch_sha ?? null,
@@ -332,6 +355,7 @@ export class PlanEngine {
         this.host.enqueue(this.decider.reviewRecord(read, { issue, cause, now, timing }, null));
         return;
       }
+      handOver(this.sql, this.ensure(issue), read.observed);
       this.decider.decide(read, read.observed, { issue, cause, now, timing });
     });
     return read.calls;
@@ -471,7 +495,17 @@ export class PlanEngine {
     return true;
   }
 
-  /** `/claim`。取った記録は指揮が claims に書く */
+  /** 回を宛先違いで終え、見直す（plan が人待ちを決める）。D1 の終わりは、着手しなかった起動の失敗に入れる */
+  refuse(issue: number, run: number, now: number): boolean {
+    const after = this.issueRow(issue) ? refused(this.load(issue), run, now) : null;
+    if (after === null) return false;
+    this.save(after);
+    this.host.enqueue({ kind: "run-end", issue, run, end: "fire-failed", at: now });
+    this.signal(issue, "fire-mismatch", true, now);
+    return true;
+  }
+
+  /** `/claim`。取った記録はオーケストレーターが claims に書く */
   claim(issue: number, run: number, now: number): Job | null {
     this.ensure(issue);
     const got = claimed(this.load(issue), run, now);
@@ -483,9 +517,17 @@ export class PlanEngine {
 
   /**
    * `/done`。stale: 回が無い・もう終わった・新しい回がある。整えの回の終わりなら、そのラベル（refinedLabels）を 1 度だけ書く
-   * （次の見直しのラベルの書き込みに足す）
+   * （次の見直しのラベルの書き込みに足す）。見立ては、まだ確定していなければ確定する
    */
-  finish(issue: number, run: number, outcome: DoneOutcome, now: number): boolean {
+  finish(
+    {
+      issue,
+      run,
+      outcome,
+      assessment,
+    }: Pick<DoneInput, "issue" | "run" | "outcome" | "assessment">,
+    now: number,
+  ): boolean {
     this.ensure(issue);
     const got = finished(this.load(issue), run, outcome, now);
     if (got.stale) return false;
@@ -494,9 +536,8 @@ export class PlanEngine {
     if (adding !== null) {
       this.sql.exec("UPDATE plan_issues SET mode_add = ? WHERE issue = ?", adding, issue);
     }
-    if (outcome === "refined-interactive") {
-      this.sql.exec("UPDATE plan_issues SET note_run = ? WHERE issue = ?", run, issue);
-    }
+    settleAssessment(this.sql, issue, assessment, now);
+    handBack(this.sql, issue, run, outcome);
     this.signal(issue, `done:${outcome}`, true, now);
     return true;
   }
@@ -548,38 +589,7 @@ export class PlanEngine {
   labelWritten(sync: LabelSync, now: number): void {
     if (!this.issueRow(sync.issue)) return;
     const ledger = this.load(sync.issue);
-    const kinds = (labels: readonly string[]) =>
-      new Set(
-        labels.flatMap((l) =>
-          l === LABELS.answer ? ["answer"] : l === LABELS.help ? ["help"] : [],
-        ),
-      );
-    const added = kinds(sync.add);
-    const removed = kinds(sync.remove);
-    const kindOf = (w: WaitRow) =>
-      w.reason === "answer"
-        ? "answer"
-        : w.reason === "human" || w.reason === "missing"
-          ? null
-          : "help";
-    const opened = ledger.closedAt ?? Number.NEGATIVE_INFINITY;
-    const waits = ledger.waits.map((w) => {
-      if (w.since <= opened) return w;
-      const k = kindOf(w);
-      if (k === null) return w;
-      if (w.releasedAt === null && w.labelWrittenAt === null && added.has(k)) {
-        return { ...w, labelWrittenAt: now };
-      }
-      // 理由のラベルを書く写しが、人待ちを解いた後に流れた（書く前に原因が消えた）: 付いたラベルは係の消し残しとして、
-      // 外し終えていないことにする（次の見直しが外す。人が止めたと読まない）
-      if (w.releasedAt !== null && w.labelWrittenAt === null && added.has(k)) {
-        return { ...w, labelWrittenAt: now, labelClearedAt: null };
-      }
-      if (w.releasedAt !== null && w.labelClearedAt === null && removed.has(k)) {
-        return { ...w, labelClearedAt: now };
-      }
-      return w;
-    });
+    const waits = waitsWritten(ledger, sync, now);
     // マージの後に next:implement を外し終えたら、ここで仕事のまとまりを閉じる（後で人が付け直したものは、新しい合図）
     const phase = this.issueRow(sync.issue)?.phase ?? null;
     this.save(readyCleared({ ...ledger, waits }, sync.remove, phase, now));
@@ -593,6 +603,8 @@ export class PlanEngine {
         sync.issue,
       );
     }
+    assessmentWritten(this.sql, sync);
+    handedWritten(this.sql, sync);
     this.signal(sync.issue, "label-written", true, now);
   }
 
@@ -611,6 +623,11 @@ export class PlanEngine {
   /** Slack の知らせの受け手が、送る前に聞く */
   waitingNow(issue: number): boolean {
     return waitingNowOf(this.sql, issue);
+  }
+
+  /** 人の PR を Issue のブランチから作る前に、`POST /pull` が聞く */
+  heldByAi(issue: number): boolean {
+    return heldByAiOf(this.sql, issue);
   }
 
   approvals(): { issue: number; pr: number | null; since: number }[] {

@@ -8,14 +8,14 @@ import { backoffSeconds, MAX_FIRE_FAILURES } from "../../src/dispatch/core/dispa
 import {
   candidatePorts,
   DEFAULT_LIMITS,
-  DEFAULT_REFINE_LIMIT,
+  DEFAULT_REFINE_LIMITS,
   DEFAULT_PORT,
   fireRetryDelay,
   fireWaitOf,
   fireWaitPort,
   loginOfVarSuffix,
   parseLimits,
-  parseRefineLimit,
+  parseRefineLimits,
   parsePortBook,
   pickPort,
   formatPort,
@@ -439,13 +439,15 @@ describe("parseLimits（枠の設定）", () => {
     assert.equal(bad.problems.length, 2);
   });
 
-  it("リファインメントの枠（WIP_LIMIT_REFINE_PER_OWNER。Issue #204）は、無ければ 3・合わない値は既定", () => {
-    assert.deepEqual(parseRefineLimit(undefined), { limit: DEFAULT_REFINE_LIMIT, problems: [] });
-    assert.equal(DEFAULT_REFINE_LIMIT, 3);
-    assert.deepEqual(parseRefineLimit(" 5 "), { limit: 5, problems: [] });
-    const bad = parseRefineLimit("0");
-    assert.equal(bad.limit, 3);
-    assert.equal(bad.problems.length, 1);
+  it("リファインメントの枠は、列ごとに読む。無ければ優先度 1・自動の範囲 2 で、合わない値はその列だけ既定", () => {
+    assert.deepEqual(DEFAULT_REFINE_LIMITS, { priority: 1, scope: 2 });
+    assert.deepEqual(parseRefineLimits({ priority: undefined, scope: undefined }), {
+      limits: DEFAULT_REFINE_LIMITS,
+      problems: [],
+    });
+    const read = parseRefineLimits({ priority: " 5 ", scope: "0" });
+    assert.deepEqual(read.limits, { priority: 5, scope: 2 });
+    assert.deepEqual(read.problems, ["WIP_LIMIT_REFINE_SCOPE_PER_OWNER が合いません"]);
   });
 });
 
@@ -546,7 +548,7 @@ describe("口の種類（refine・implement。Issue #129）", () => {
     ]);
   });
 
-  it("既定の口も種類で分けられる。書いた種類はその並び、書いていない種類は ROUTINE_FIRE_URL", () => {
+  it("既定の口も種類で分けられる。書いた種類はその並びの後に、書いていない種類は初めから、ROUTINE_FIRE_URL", () => {
     const { book: b } = book({
       defaultUrl: URL_A,
       defaultToken: "tok-1",
@@ -557,7 +559,11 @@ describe("口の種類（refine・implement。Issue #129）", () => {
         ],
       }),
     });
-    assert.deepEqual(candidatePorts(null, "refine", b), ["default/refine", "default/refine#2"]);
+    assert.deepEqual(candidatePorts(null, "refine", b), [
+      "default/refine",
+      "default/refine#2",
+      "default",
+    ]);
     assert.deepEqual(candidatePorts("dev-b", "implement", b), ["default"]);
     assert.deepEqual(portOf("default/refine#2", b), port(URL_C, "tok-r2"));
     assert.deepEqual(portOf("default", b), port(URL_A, "tok-1"));
@@ -565,6 +571,29 @@ describe("口の種類（refine・implement。Issue #129）", () => {
 });
 
 describe("口のアカウントの名前（account。Issue #306）", () => {
+  it("メールアドレスも名前になり、大文字と小文字・前後の空白の違いは同じアカウントにする（環境の値・登録した口）", () => {
+    const names = ["Me+1@Example.com", " me+1@example.com ", "Main"];
+    const ports = [URL_A, URL_B, URL_C].map((url, i) => ({
+      url,
+      token: `token-${i}`,
+      account: names[i],
+    }));
+    const expected = ["me+1@example.com", "me+1@example.com", "main"];
+    const fromEnv = book({ people: [["DEV_A", JSON.stringify(ports)]] });
+    assert.deepEqual(fromEnv.problems, []);
+    assert.deepEqual([...portAccounts(fromEnv.book).values()], expected);
+
+    const stored = ports.map(({ account, ...rest }, i) => ({
+      ...rest,
+      kind: null,
+      slot: i,
+      label: account ?? "",
+    }));
+    const fromD1 = book({ stored: [{ login: "dev-a", ports: stored, broken: 0 }] });
+    assert.deepEqual(fromD1.problems, []);
+    assert.deepEqual([...portAccounts(fromD1.book).values()], expected);
+  });
+
   it("正しい名前は口に持たせ、口の名前 → アカウントの名前の引きを作る（人の口・既定の口・種類ごとの並び）", () => {
     const { book: b, problems } = book({
       people: [
@@ -617,7 +646,7 @@ describe("口のアカウントの名前（account。Issue #306）", () => {
     assert.ok(b.people.get("dev-a")?.shared?.every((s) => !("account" in s)));
     assert.deepEqual(portAccounts(b), new Map());
     assert.equal(problems.length, bad.length);
-    assert.match(problems[0] ?? "", /1 番めの口のアカウントの名前の形が合いません/u);
+    assert.match(problems[0] ?? "", /1 番めの口の、Claude のアカウントの形が合いません/u);
     for (const problem of problems) {
       for (const secret of ["dev-a", "fire-a", "token", "a b", "-a"]) {
         assert.ok(!problem.includes(secret), `${problem} に ${secret} が無い`);

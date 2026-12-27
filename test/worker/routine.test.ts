@@ -8,6 +8,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { MAX_RECLAIMS } from "../../src/dispatch/claim-store.ts";
 import { handleClaim } from "../../src/dispatch/routine.ts";
+import { interactiveNote } from "../../src/flow/core/interactive-note.ts";
+import { leftoversNote } from "../../src/flow/core/leftovers.ts";
 import { byCodeUnit } from "../../src/flow/core/order.ts";
 import {
   AI_DEADLINE_MS,
@@ -29,7 +31,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-/** 合図から実装の回 1 を起動する（まだ取られていない）。指揮は試験ごとの指揮 */
+/** 合図から実装の回 1 を起動する（まだ取られていない）。オーケストレーターは試験ごとに別のもの */
 async function seed(issue: number, mode: Mode = "live", f?: Factory): Promise<Factory> {
   const factory = f ?? (await Factory.create(mode));
   await label(factory, issue, GO);
@@ -38,7 +40,7 @@ async function seed(issue: number, mode: Mode = "live", f?: Factory): Promise<Fa
   return factory;
 }
 
-/** Worker の入り口を、試験の指揮に向けた env で呼ぶ */
+/** Worker の入り口を、試験のオーケストレーターに向けた env で呼ぶ */
 async function call(f: Factory, path: string, body: unknown, headers: Record<string, string>) {
   const ctx = createExecutionContext();
   const response = await worker.fetch(
@@ -83,6 +85,15 @@ describe("手順の文（/claim の guides）", () => {
       }
     }
   });
+
+  it("ツールの名前を書かない（どのリポジトリにも同じ手順を渡すので、名前は答えの tools で渡す）", () => {
+    // 仕組みのファイルの一覧のパス（refine.md の `.mergify.yml`）は、ツールの読み方ではない
+    for (const [name, text] of Object.entries(JOB_GUIDES)) {
+      expect(text.replaceAll("`.mergify.yml`", ""), name).not.toMatch(
+        /pullfrog|mergify|sonar|socket|dequeued/iu,
+      );
+    }
+  });
 });
 
 describe("POST /claim", () => {
@@ -105,6 +116,15 @@ describe("POST /claim", () => {
     });
     expect(won[0].token).toMatch(/^[A-Za-z0-9_-]{43}$/u);
     expect(won[0].guides).toEqual(JOB_GUIDES);
+    expect(won[0].auto_scope, "実装の回が、見立てより重いと分かったときに止まる線").toEqual({
+      risk: "risk:moderate",
+      effort: "effort:medium",
+    });
+    expect(won[0].tools).toEqual({
+      ci: ["check", "pr-title"],
+      review: { check: "pullfrog-approval", bot: "pullfrog[bot]" },
+      queue: { check: "Mergify Merge Queue", failed_titles: ["Dequeued — checks failed"] },
+    });
     await f.settle();
     const view = await f.planOf(4001);
     expect(view).toMatchObject({ phase: "implementing", turn: "ai", run: 1 });
@@ -262,7 +282,7 @@ describe("POST /claim の呼び直し", () => {
 });
 
 describe("POST /done", () => {
-  it("合言葉が合えば終わり方を指揮に渡す。同じ /done を 2 回受けても、答えも状態も同じ", async () => {
+  it("合言葉が合えば終わり方をオーケストレーターに渡す。同じ /done を 2 回受けても、答えも状態も同じ", async () => {
     const f = await seed(4101);
     const token = await claimToken(f, 4101, 1);
     openPull(f, 4101, SHA(4101));
@@ -606,7 +626,7 @@ describe("起動の札（起動の文の claim_token で /claim を名乗る）"
     });
   });
 
-  it("札を見ない前の版の指揮（配った直後）が取らせた答えは、札で名乗った /claim では受けない", async () => {
+  it("札を見ない前の版のオーケストレーター（配った直後）が取らせた答えは、札で名乗った /claim では受けない", async () => {
     const oldDirector = {
       ...env,
       DIRECTOR: {
@@ -675,5 +695,55 @@ describe("起動の札と止め札", () => {
       { "x-factory-done-token": "not-a-run-token" },
     );
     expect(wrong.status, "止めていても、合わない札は 401").toBe(401);
+  });
+});
+
+describe("POST /done の leftovers（範囲の外にした仕事の知らせ）", () => {
+  it("leftovers は、担当者に知らせるコメントを Issue に 1 つだけ書く。決まった文のコメントとは別に書く", async () => {
+    const f = await Factory.create("live");
+    await label(f, 4106, ["next:refine"]);
+    await f.settle();
+    const { token = "" } = await f.claim(4106, 1);
+    const finish = () =>
+      f.done(4106, 1, "refined-interactive", token, { leftovers: ["手順 3 が古いまま"] });
+    expect(await finish()).toBe(200);
+    await f.settle();
+    expect(await finish(), "呼び直し").toBe(200);
+    await f.settle();
+    expect((f.github.comments.get(4106) ?? []).toSorted(byCodeUnit)).toEqual([
+      interactiveNote(1),
+      leftoversNote(1, ["手順 3 が古いまま"]),
+    ]);
+  });
+
+  it("leftovers を積めなければ、終わりは受けたまま failed と答え、呼び直しで積む", async () => {
+    const f = await seed(4107);
+    const token = await claimToken(f, 4107, 1);
+    openPull(f, 4107, SHA(4107));
+    const body = { issue: 4107, run: 1, outcome: "pr-created", leftovers: ["残り"] };
+    f.queueDown = true;
+    const failed = await call(f, "/done", body, bearer(token));
+    expect(failed.status).toBe(200);
+    expect(await failed.json()).toMatchObject({ done: true, leftovers: "failed" });
+    f.queueDown = false;
+    const again = await call(f, "/done", body, bearer(token));
+    expect(await again.json()).toMatchObject({ done: true, leftovers: "queued" });
+    await f.settle();
+    expect(f.github.comments.get(4107)).toEqual([leftoversNote(1, ["残り"])]);
+  });
+
+  it("受けない /done の leftovers と、影のときは、コメントを書かない", async () => {
+    const f = await seed(4108);
+    await claimToken(f, 4108, 1);
+    const body = { issue: 4108, run: 1, outcome: "pr-created", leftovers: ["残り"] };
+    expect((await call(f, "/done", body, bearer("wrong"))).status).toBe(401);
+    await f.settle();
+    expect(f.github.comments.get(4108)).toBeUndefined();
+
+    const g = await seed(4109, "shadow");
+    const token = await claimToken(g, 4109, 1);
+    expect((await call(g, "/done", { ...body, issue: 4109 }, bearer(token))).status).toBe(200);
+    await g.settle();
+    expect(g.github.comments.get(4109)).toBeUndefined();
   });
 });

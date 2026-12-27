@@ -1,5 +1,7 @@
 {
   "$schema": "./node_modules/oxfmt/configuration_schema.json",
+  // TanStack Router が組み立てのたびに書く
+  "ignorePatterns": ["console/src/routeTree.gen.ts"],
   "sortImports": {},
   "sortPackageJson": true
 }

@@ -1,5 +1,5 @@
 /**
- * 毎時のまとめの、待ちの列と枠の数字。指揮の queueStats() が、置いた Issue の状態と合うか、runDigest が待ちの列だけのときに出し、何も無いときに出さないかを確かめる。
+ * 毎時のまとめの、待ちの列と枠の数字。オーケストレーターの queueStats() が、置いた Issue の状態と合うか、runDigest が待ちの列だけのときに出し、何も無いときに出さないかを確かめる。
  * Slack は呼ばない（知らせのキューに渡した中身を見る）。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -61,7 +61,7 @@ describe("待ちの列と枠の数字（Issue #193）", () => {
 
   it("plan_issues から数え、リファインメントの枠を分ける", async () => {
     const f = await Factory.create("live");
-    f.extraVars = { WIP_LIMIT_PER_OWNER: "1", WIP_LIMIT_REFINE_PER_OWNER: "2" };
+    f.extraVars = { WIP_LIMIT_PER_OWNER: "1", WIP_LIMIT_REFINE_PRIORITY_PER_OWNER: "2" };
     await planReady(f, 9941);
     await planReady(f, 9942);
     expect(await f.planOf(9941)).toMatchObject({ turn: "ai" });
@@ -71,7 +71,12 @@ describe("待ちの列と枠の数字（Issue #193）", () => {
     expect(q).toMatchObject({ working: 1, waiting: 1, total: null });
     expect(q.oldestWaitingSince).not.toBeNull();
     expect(q.owners).toEqual([
-      expect.objectContaining({ used: 1, limit: 1, refine: { used: 0, limit: 2 } }),
+      expect.objectContaining({
+        used: 1,
+        limit: 1,
+        refinePriority: { used: 0, limit: 2 },
+        refineScope: { used: 0, limit: 2 },
+      }),
     ]);
   });
 

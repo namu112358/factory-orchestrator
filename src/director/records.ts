@@ -14,7 +14,7 @@ import type { NoticeRecord } from "../slack/human-entries.ts";
 import type { RecordStatement } from "./contract.ts";
 import type { PlanReviewRecord, RunEndRecord } from "./plan-host.ts";
 
-/** 番の移り・することを D1 に書くまで、指揮の中に溜めておく記録 */
+/** 番の移り・することを D1 に書くまで、オーケストレーターの中に溜めておく記録 */
 export type OutboxRecord =
   /** 受け口が D1 に書けなかった記録（文をそのまま後で書く） */
   | { kind: "d1"; statements: RecordStatement[]; at: number }
@@ -32,7 +32,7 @@ export type OutboxRecord =
       run: number;
       deliveryId: string | null;
       at: number;
-      /** 指揮が処理した時刻（指揮の時計）。at は出来事の時刻なので、処理した順と食い違うことがある */
+      /** オーケストレーターが処理した時刻（オーケストレーターの時計）。at は出来事の時刻なので、処理した順と食い違うことがある */
       processedAt?: number;
       /** 移った後の次の仕事（無い古い記録は implement として扱う） */
       work?: Work;
@@ -163,7 +163,7 @@ function revisionStatement(
   repository: string,
   record: RecordOf<"revision">,
 ): D1PreparedStatement {
-  // seq・run・最初に見た時刻は、指揮が 1 度だけ決めたもの。差分の大きさは、分かったときに埋める（後の出来事の値で書き直す）
+  // seq・run・最初に見た時刻は、オーケストレーターが 1 度だけ決めたもの。差分の大きさは、分かったときに埋める（後の出来事の値で書き直す）
   return db
     .prepare(
       `INSERT INTO pr_revisions

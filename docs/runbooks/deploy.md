@@ -9,7 +9,7 @@ Worker を配るのは、GitHub Actions のワークフロー `.github/workflows
 main への push では配りません。配るのは、版を出したときと、手で起動したとき（下の「起動する」）だけです。
 
 1. main への push ごとに、`.github/workflows/release.yml`（Release）の release-please が、版の PR（題は `chore(main): release <版>`）を作り直します。版の PR には、前の版からの変更履歴（`CHANGELOG.md`）と、`package.json` の版の上げが入ります。
-2. 版の PR は `GITHUB_TOKEN` で作るので、CI と Pullfrog は動かず、Mergify も自分ではマージしません。**配ると決めるのは人**です。変更履歴と、当てていないマイグレーション（`migrations/`）が入っていないかを読んでから、持ち主が版の PR に `@mergifyio queue` とコメントします。Mergify が版の PR 用の列（`.mergify.yml` の `release`）に入れ、Socket が通っていればマージします。コメントできるのは持ち主だけです。版の PR が main より遅れると列から外れるので、release-please が作り直した後にコメントし直します。main の ruleset は更新の制限で Mergify と迂回した管理者しか main を更新できないので、マージボタンで入れるには bypass が要ります。
+2. 版の PR は `GITHUB_TOKEN` で作るので、CI と Pullfrog は動かず、Mergify も自分ではマージしません。**配ると決めるのは人**です。「配る前に見る変更」のコメント（前の版からの大きい変更の一覧。main への push のたびに `scripts/release-review.ts` が書き直す）と変更履歴を読み、当てていないマイグレーション（`migrations/`）が無いかを確かめてから、持ち主が版の PR に `@mergifyio queue` とコメントします。Mergify が版の PR 用の列（`.mergify.yml` の `release`）に入れ、Socket が通っていればマージします。コメントできるのは持ち主だけです。版の PR が main より遅れると列から外れるので、release-please が作り直した後にコメントし直します。main の ruleset は更新の制限で Mergify と迂回した管理者しか main を更新できないので、マージボタンで入れるには bypass が要ります。
 3. マージした push で、release-please がタグと GitHub Release を作り、同じ実行の中で Deploy を呼びます（`GITHUB_TOKEN` で作った Release は、`release` の出来事でほかのワークフローを起こさないため）。
 
 版と変更履歴は、PR の題（squash の commit の題）から作ります。題は `<種類>(<scope>): <題>` にします。種類は `release-please-config.json` の `changelog-sections` に、scope は `release-scopes.json` にあるものだけで、PR の CI の `check` が確かめます。`feat`（版の 2 つ目の数を上げる）・`fix`・`perf`・`revert` が変更履歴に出て、scope が要ります。ほか（`docs`・`ci`・`chore` など）は出ず、scope を省けます。
@@ -36,7 +36,7 @@ Worker の値は、**Worker ごとの GitHub の環境（Environment）1 つ**�
 
 - `<名前>` に使える名前と、秘密の値か変数か・`hidden` か・要るか・用途は、`src/repository/core/env-names.ts` の表 1 か所にあります。表に無い名前・頭の違う名前（秘密の値を `WORKER_VAR_` に置いたなど）は、配る前に止まります。GitHub の名前は `GITHUB_` で始められないので、頭を付けています。
 - 入・切の値は、どれも `true` か `false` で書きます。ほかの値（`1` など）は止まります。
-- Worker ごとに要るもの: 秘密の値は `wrangler.jsonc` の `secrets.required` の 4 つ、変数は、GitHub App を入れたリポジトリを台帳で指すなら `WORKER_VAR_GITHUB_APP_ID`、環境の値で指すなら `WORKER_VAR_GITHUB_REPOSITORY` です。どちらの形にするかと、台帳の形で置かない値は [setup.md](setup.md) の「見るリポジトリの指し方」にあります。ほかは、使う機能のものだけ置きます。
+- Worker ごとに要るもの: 秘密の値は `wrangler.jsonc` の `secrets.required` の 4 つ、変数は、GitHub App を入れたリポジトリを台帳で指すなら `WORKER_VAR_GITHUB_APP_ID`、環境の値で指すなら `WORKER_VAR_GITHUB_REPOSITORY`、App を管理画面から作るなら `WORKER_VAR_GITHUB_ACCOUNT`（[console.md](console.md) の 8）です。どちらの形にするかと、台帳の形で置かない値は [setup.md](setup.md) の「見るリポジトリの指し方」にあります。ほかは、使う機能のものだけ置きます。
 - `WORKER_VAR_DIRECTOR_MODE` は、無ければ `shadow`（書き込まない側）です。`live` にするときだけ置きます。
 - 環境の値で指すリポジトリで、既定の口（登録の無い人の Issue を起動する Routine）を使うときだけ、`WORKER_VAR_ROUTINE_FIRE_URL` と `WORKER_SECRET_ROUTINE_FIRE_TOKEN` を 2 つとも置きます。どちらも無ければ、登録の無い人の Issue は起動せずに人の番にします（[routines.md](../design/routines.md)）。片方だけなら、配る前に止まります。
 - 人ごとの起動の口（`ROUTINE_FIRE_PORTS_<ログイン名>`）だけは、名前にログイン名が入るので、Secrets の `ROUTINE_FIRE_PORTS_BY_LOGIN` に、ログイン名を鍵にした JSON でまとめて置きます（配りが人ごとに分けて入れる。[routines.md](../design/routines.md) の「口を登録する手順」）。台帳のリポジトリの口には `repository` が要ります（[setup.md](setup.md) の「見るリポジトリの指し方」）。
@@ -52,11 +52,11 @@ Worker の値は、**Worker ごとの GitHub の環境（Environment）1 つ**�
 | `WORKER_NAME`           | Worker の名前。無ければ、環境の名前（下の「名前の決め方」）                                                                                                                                           |
 | `D1_DATABASE_NAME`      | D1 の名前。無ければ、`factory-records`（下の「名前の決め方」）                                                                                                                                        |
 | `D1_DATABASE_ID`        | D1 の ID（UUID）。無ければ、配りが Cloudflare の API から、上の名前と完全に同じ名前の D1 の ID を引く（無い・2 つ以上あるときは止まる）                                                               |
-| `QUEUE_PREFIX`          | キューの名前の頭。無ければ、Worker の名前。キューは `<頭>-fire`・`<頭>-github-sync`・`<頭>-slack`（終わりは変えない。受け手は終わりで見分ける）                                                       |
+| `QUEUE_PREFIX`          | キューの名前の頭。無ければ、Worker の名前。キューは `<頭>-fire`・`<頭>-github-sync`・`<頭>-issue-label`・`<頭>-slack`（終わりは変えない。受け手は終わりで見分ける）                                   |
 
 ### 名前の決め方
 
-係の物は `factory-` で始め、Cloudflare の画面と GitHub の環境の並びで、係の物と、どのアカウントの物かを見分けられるようにします。Worker は GitHub のアカウント（個人・組織）ごとに 1 つです（[repositories.md](../design/repositories.md) の「決めたこと」）。`<アカウント>` は、そのアカウントの名前を小文字にしたもの（例: `Example-Owner` なら `example-owner`）です。
+この仕組みの物は `factory-` で始め、Cloudflare の画面と GitHub の環境の並びで、この仕組みの物と、どのアカウントの物かを見分けられるようにします。Worker は GitHub のアカウント（個人・組織）ごとに 1 つです（[repositories.md](../design/repositories.md) の「決めたこと」）。`<アカウント>` は、そのアカウントの名前を小文字にしたもの（例: `Example-Owner` なら `example-owner`）です。
 
 | 物                           | 名前                                                                                                                                   | 範囲                                                                      |
 | ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
@@ -67,7 +67,7 @@ Worker の値は、**Worker ごとの GitHub の環境（Environment）1 つ**�
 | Cloudflare のタグ            | `managed-by` は `factory-orchestrator`、`target-repository` は環境の値で指すリポジトリ（`owner/repo`。台帳で指す Worker には付かない） | `managed-by` は Worker・キュー・D1、`target-repository` は Worker・キュー |
 
 - 環境の名前を `factory-<アカウント>`、D1 の名前を `factory-records` にすれば、`WORKER_NAME`・`QUEUE_PREFIX`・`D1_DATABASE_NAME`・`D1_DATABASE_ID`・`WORKER_VAR_WORKER_PUBLIC_URL` は置かなくて済みます（置いた値が先）。Worker の名前に使えない環境の名前（大文字・空白など）は、直さずに配る前に止まります。
-- 前の決め方（見るリポジトリごとの名前）で配った Worker は、名前を替えずに使います。環境の名前を替えると、別の Worker が新しくでき、前の Worker は残ります（指揮の台帳も別）。環境の名前だけを替えるときは `WORKER_NAME` と `QUEUE_PREFIX` に前の名前を置きます。配りのまとめは、Worker の名前が環境の名前のときにそう出します。
+- 前の決め方（見るリポジトリごとの名前）で配った Worker は、名前を替えずに使います。環境の名前を替えると、別の Worker が新しくでき、前の Worker は残ります（オーケストレーターの台帳も別）。環境の名前だけを替えるときは `WORKER_NAME` と `QUEUE_PREFIX` に前の名前を置きます。配りのまとめは、Worker の名前が環境の名前のときにそう出します。
 - `factory-records`・`factory-shared` は、Worker の名前に使いません（共有の物の名前と重なる）。アカウントの名前がこれに当たるときは、別の短い名前にします。
 - Worker の名前は URL（`https://factory-<アカウント>.<サブドメイン>.workers.dev`）に入り、Webhook と Routine の向け先になります。配った後は替えません。
 - `WORKER_VAR_WORKER_PUBLIC_URL` が無ければ、配りがアカウントの workers.dev のサブドメインを Cloudflare の API から読み、上の形の URL を Worker に渡します（`/health` の確かめも同じ URL を読む）。独自ドメインで受けるときは、その URL を置きます。サブドメインは、Cloudflare の画面で Workers & Pages を初めて開いたときに決まります。まだ無いアカウントでは、当て推量で配らずに止まります。
@@ -110,7 +110,7 @@ Worker を足すときは、3 と 4 だけを行います（[add-repository.md](
 
 アカウントと API トークンは Worker の環境ごとの値なので、環境を分ければ、アカウントの違う Worker を 1 回の Deploy で並べて配れます。今の Worker を別のアカウントへ引っ越す手順は [move-account.md](move-account.md) です。
 
-- D1 とキューは、アカウントをまたいで束ねられません。アカウントごとに D1 を 1 つとキュー 3 つを作り（キューは `scripts/provision-repository.ts` に `--account-id` を渡す）、API トークンもそのアカウントで作ります。D1 の ID と Worker の URL は、環境の `CLOUDFLARE_ACCOUNT_ID` のアカウントから引くので、アカウントごとに置き分けなくて済みます。
+- D1 とキューは、アカウントをまたいで束ねられません。アカウントごとに D1 を 1 つとキュー 4 つを作り（キューは `scripts/provision-repository.ts` に `--account-id` を渡す）、API トークンもそのアカウントで作ります。D1 の ID と Worker の URL は、環境の `CLOUDFLARE_ACCOUNT_ID` のアカウントから引くので、アカウントごとに置き分けなくて済みます。
 - 記録は D1 ごとに分かれます。問い合わせ（`queries/`）とダッシュボードは 1 つの D1 しか読まないので、アカウントをまたいだ分析はできません。D1 の 1 日の書き込みの上限も、アカウントごとに効きます。
 - 空の D1 への初めての配りは、`estimate` が最初のマイグレーションから全部を出し、承認の後に当ててから Worker を配ります。表がまだ無いので、行数は読まず 0 行と数えます。下の「マイグレーションの順」の、人が当てるファイルの決まりは、動いている Worker と行のある D1 のためのもので、空の D1 では承認して構いません。
 
@@ -157,5 +157,7 @@ Worker を足すときは、3 と 4 だけを行います（[add-repository.md](
 | `/health` の `version` が合わない  | 6 回読んでも合わなかった。置いた `WORKER_VAR_WORKER_PUBLIC_URL` がこの Worker の URL か・別の Worker に向いていないかを見る。手元で `curl <URL>/health` を読み、`version` が古いままなら、Cloudflare のダッシュボードで Worker の配りの履歴を見る。配りは済んでいるので、起動し直してよい                                                       |
 
 ## 戻す
+
+配った後の 24 時間に失敗がはっきり増えると、Slack のまとめのチャンネルに「Worker を配った後に、失敗が増えています」と 1 度だけ出ます（[worker.md](../design/worker.md) の「配った後の見張り」）。並んだ種類の失敗を Worker のログで見て、配布のせいなら、次の手順で戻します。GitHub や Claude の障害なら、戻さずに待ちます。
 
 元に戻す PR（revert。題は `revert: <題>`）をマージし、版を出します。急ぐときは、マージの後に Run workflow で配ります。マイグレーションは戻しません（当てたものは当てたまま）。動き方だけを戻すとき（`live` → `shadow`）は、Worker の環境の `WORKER_VAR_DIRECTOR_MODE` を `shadow` に替えて、Run workflow で配り直します（[live.md](live.md) の「止め方」）。

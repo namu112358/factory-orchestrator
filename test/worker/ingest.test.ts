@@ -154,7 +154,7 @@ describe("POST /github", () => {
       ],
       ["check_suite", { action: "completed", check_suite: { id: 902, head_sha: "abc" } }],
       ["issue_comment", { action: "created", issue: { number: 106 }, comment: { body: "x" } }],
-      // 土台が進んだ合図は指揮へ渡すが、D1 には書かない（見直しは test/worker/plan-270.test.ts）
+      // 土台が進んだ合図はオーケストレーターへ渡すが、D1 には書かない（見直しは test/worker/plan-270.test.ts）
       ["push", { ref: "refs/heads/main", deleted: false }],
     ] as const;
     for (const [event, payload] of skipped) {
@@ -405,7 +405,7 @@ describe("秘密の値が置かれていないとき", () => {
   });
 });
 
-describe("指揮へ渡す", () => {
+describe("オーケストレーターへ渡す", () => {
   beforeEach(async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     await clearRecords();
@@ -429,12 +429,12 @@ describe("指揮へ渡す", () => {
     countRows("SELECT COUNT(*) AS n FROM plan_shadow WHERE issue = ? AND engine = 'plan'", issue);
   const labeled = (issue: number) => ({ event: "issues", payload: labeledIssue(issue) });
 
-  /** 指揮へ渡す所だけが失敗する env（D1 はそのまま） */
+  /** オーケストレーターへ渡す所だけが失敗する env（D1 はそのまま） */
   const brokenDirector = {
     ...env,
     DIRECTOR: {
       getByName: () => ({
-        receive: () => Promise.reject(new Error("指揮に届かない（テストで起こす）")),
+        receive: () => Promise.reject(new Error("オーケストレーターに届かない（テストで起こす）")),
       }),
     } as unknown as Env["DIRECTOR"],
   };
@@ -452,15 +452,18 @@ describe("指揮へ渡す", () => {
     });
   }
 
-  it("番の出来事を指揮へ直に渡す（受け箱には入れない）。指揮は見直しの合図にする", async () => {
+  it("番の出来事をオーケストレーターへ直に渡す（受け箱には入れない）。オーケストレーターは見直しの合図にする", async () => {
     const f = await Factory.create("live");
     f.github.labels.set(1201, new Set(GO));
     const response = await f.webhook(labeled(1201));
 
     expect(response.status).toBe(200);
-    expect(await inbox(response.delivery), "指揮に渡せたので受け箱には入れない").toBeNull();
+    expect(
+      await inbox(response.delivery),
+      "オーケストレーターに渡せたので受け箱には入れない",
+    ).toBeNull();
     await f.settle();
-    expect(await reviews(1201), "指揮が見直した").toBe(1);
+    expect(await reviews(1201), "オーケストレーターが見直した").toBe(1);
     expect(f.fire.fired, "今の姿（合図のラベル）で起動した").toBe(1);
   });
 
@@ -474,14 +477,14 @@ describe("指揮へ渡す", () => {
     expect(await inbox(delivery)).toBeNull();
   });
 
-  it("保存の後に指揮へ渡せなければ受け箱に入れて 500。送り直しが重複でも渡し直し、見直しの合図は 1 回だけ", async () => {
+  it("保存の後にオーケストレーターへ渡せなければ受け箱に入れて 500。送り直しが重複でも渡し直し、見直しの合図は 1 回だけ", async () => {
     const f = await Factory.create("live");
     f.github.labels.set(1203, new Set(GO));
     f.directorDown = true;
     const failed = await f.webhook(labeled(1203));
     const delivery = failed.delivery;
 
-    expect(failed.status, "指揮に届かないので 500").toBe(500);
+    expect(failed.status, "オーケストレーターに届かないので 500").toBe(500);
     expect(await countEvents(delivery), "出来事は保存できた").toBe(1);
     const row = await inbox(delivery);
     expect(row?.issue).toBe(1203);
@@ -489,7 +492,7 @@ describe("指揮へ渡す", () => {
     expect(row?.change, "ラベルの出来事の中身（change）は書かない").toBeNull();
     expect(row?.forwarded_at, "まだ渡せていない").toBeNull();
     await f.settle();
-    expect(await f.planOf(1203), "指揮は知らない").toBeUndefined();
+    expect(await f.planOf(1203), "オーケストレーターは知らない").toBeUndefined();
     expect(f.fire.fired).toBe(0);
 
     f.directorDown = false;
@@ -497,9 +500,9 @@ describe("指揮へ渡す", () => {
     expect(resent.status, "送り直しは 200").toBe(200);
     expect(resent.body, "重複として答える").toEqual({ stored: false, duplicate: true });
     await f.settle();
-    expect(f.fire.fired, "指揮に届いて起動した").toBe(1);
+    expect(f.fire.fired, "オーケストレーターに届いて起動した").toBe(1);
     const reviewed = await reviews(1203);
-    // 受け箱の行は、毎時の渡し直しが渡し（指揮は重複として捨てる）、渡せた印を付ける
+    // 受け箱の行は、毎時の渡し直しが渡し（オーケストレーターは重複として捨てる）、渡せた印を付ける
     expect((await forwardPending(f.workerEnv())).forwarded).toBe(1);
     expect((await inbox(delivery))?.forwarded_at, "渡せた印").not.toBeNull();
 
@@ -510,7 +513,7 @@ describe("指揮へ渡す", () => {
     expect(f.fire.fired).toBe(1);
   });
 
-  it("送り直しが来なくても、毎時の渡し直しで指揮に届く", async () => {
+  it("送り直しが来なくても、毎時の渡し直しでオーケストレーターに届く", async () => {
     const f = await Factory.create("live");
     f.github.labels.set(1204, new Set(GO));
     f.directorDown = true;
@@ -535,7 +538,7 @@ describe("指揮へ渡す", () => {
     });
   });
 
-  it("渡し直しで指揮に届かなければ、印を付けず、失敗の回数を数える", async () => {
+  it("渡し直しでオーケストレーターに届かなければ、印を付けず、失敗の回数を数える", async () => {
     const delivery = newDelivery();
     await handleGithub(await signedRequest(delivery, labeledIssue(1205)), brokenDirector);
 
@@ -554,7 +557,7 @@ describe("指揮へ渡す", () => {
     expect(attempts?.attempts).toBe(1);
   });
 
-  it("生存の知らせを指揮へ渡し、回の生存の時刻を書く。AI の番の期限はその時刻から数える", async () => {
+  it("生存の知らせをオーケストレーターへ渡し、回の生存の時刻を書く。AI の番の期限はその時刻から数える", async () => {
     const f = await Factory.create("live");
     await start(f, 1206);
     const claimedAt = f.now;

@@ -19,9 +19,12 @@
   },
   "include": [
     "vitest.config.ts",
+    "console/vite.config.ts",
+    "console/vitest.config.ts",
     "src/*/core/**/*.ts",
     "test/core/**/*.ts",
     "test/hooks/**/*.ts",
+    "test/built/**/*.ts",
     "scripts/**/*.ts",
     "test/scripts/**/*.ts"
   ],

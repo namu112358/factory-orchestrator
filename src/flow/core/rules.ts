@@ -15,7 +15,7 @@ export const START_DEADLINE_MS = 15 * MINUTE_MS;
 export const AI_DEADLINE_MS = 20 * MINUTE_MS;
 
 /**
- * PR を開いた実装の回が /done を送るまで、PR をその回に任せる長さ。起点は、その PR を係が初めて見た時刻で、push や生存の
+ * PR を開いた実装の回が /done を送るまで、PR をその回に任せる長さ。起点は、その PR を初めて見た時刻で、push や生存の
  * 知らせでは延ばさない（任せている間は、衝突など回に届かない事実を読んでも動かない）。5 分にした根拠: 本物の記録で、PR が
  * 開いてから /done が届くまでは 85 件で最長 10.8 秒だった。その約 30 倍
  */
@@ -29,7 +29,7 @@ const HOUR_MS = 60 * MINUTE_MS;
  * 中央値 160 分・最大 764 分、最初のレビューまでは中央値 5 分・最大 182 分だった。30 分では、ふつうに待っている PR を
  * 起こし直してしまう。4 時間なら、最初のレビューの最大（約 3 時間）を 1 回で待て、2 回（8 時間）は、何も起きない間の
  * 中央値（160 分）の 3 倍になる。最大（約 13 時間）の PR は、2 回めで人の番になりうるが、
- * 頭の commit でチェックが両方通れば、係が人待ちを解いて Approve 待ちに進める（core/plan.ts）
+ * 頭の commit でチェックが両方通れば、オーケストレーターが人待ちを解いて Approve 待ちに進める（core/plan.ts）
  */
 export const OUTSIDE_DEADLINE_MS = 4 * HOUR_MS;
 
@@ -71,7 +71,7 @@ export const MAX_EXPIRED = 2;
 export const MAX_BLOCKED = 3;
 
 /**
- * 指揮が付ける・外すことのある、状態と番を表すラベル。写しの受け手が受けてよいラベルの検査に使う。
+ * オーケストレーターが付ける・外すことのある、状態と番を表すラベル。写しの受け手が受けてよいラベルの検査に使う。
  * next:implement・next:human は含まない（WRITTEN_LABELS で足す）。
  */
 export const STATUS_LABELS: readonly StatusLabel[] = [
@@ -81,7 +81,7 @@ export const STATUS_LABELS: readonly StatusLabel[] = [
   LABELS.refine,
 ];
 
-/** 送り手が指揮のこれらのラベルの出来事は、番の出来事にしない */
+/** 送り手がオーケストレーターのこれらのラベルの出来事は、番の出来事にしない */
 export const WRITTEN_LABELS: readonly StatusLabel[] = [
   ...STATUS_LABELS,
   LABELS.implement,
@@ -109,10 +109,13 @@ export const CI_CHECK_NAMES: readonly string[] = ["check", TITLE_CHECK_NAME];
 /**
  * この名前のチェックでも、この App が付けたものでなければ数えない。同じ App の実行そのもののチェック（`pullfrog`）は数えない。
  * `.mergify.yml` の条件のチェックの名前も、これに合わせる（test/core/fix.test.ts が確かめる）。Pullfrog は列の試しの PR を
- * 見ないことがあるので、`.mergify.yml` では元の PR で確かめる列に入れる条件にだけ置く（PR #622）
+ * 見ないことがあるので、`.mergify.yml` では元の PR で確かめる列に入れる条件にだけ置く（PR #622）。
+ * リポジトリごとの設定 REVIEW_CHECK で替えられる既定（repository/core/naming.ts）
  */
 export const PULLFROG_CHECK_NAME = "pullfrog-approval";
 export const PULLFROG_APP_SLUG = "pullfrog";
+
+export const SONAR_CHECK = { name: "SonarCloud Code Analysis", appSlug: "sonarqubecloud" } as const;
 
 /**
  * CI のほかに、成功を求める App のチェック（`.mergify.yml` の main の必須チェックの規則と同じもの）。付けた App まで縛り、
@@ -125,39 +128,43 @@ export const PULLFROG_APP_SLUG = "pullfrog";
  * （PR #895）。設定は Aikido の画面にしか無く、ここからは直せない
  */
 export const GATE_CHECKS: readonly { name: string; appSlug: string; release: boolean }[] = [
-  { name: "SonarCloud Code Analysis", appSlug: "sonarqubecloud", release: false },
+  { ...SONAR_CHECK, release: false },
   { name: "Socket Security: Pull Request Alerts", appSlug: "socket-security", release: true },
 ];
 
 /**
- * 係の PR の作者。指揮が PR を作る GitHub App の bot。環境変数で替えられる既定（core/naming.ts）。
+ * AI が作った PR の作者。オーケストレーターが PR を作る GitHub App の bot。環境変数で替えられる既定（core/naming.ts）。
  * Mergify が自分で列に入れるのは、この作者の PR と持ち主の PR だけ（持ち主の PR は owner の列に入る）。
  * `.mergify.yml` の `author=` を、これに合わせる（test/core/harden.test.ts が確かめる）。Mergify の設定は変数を読めないので、両方に書く。
  */
 export const ROUTINE_PR_AUTHOR = "n-factory-orchestrator[bot]";
 
 /**
- * マージの列のチェックの名前（Mergify が PR の頭の commit に付ける）と、「列のテストで落ちて外れた」と読む題
- * （チェックの `output.title` の頭）。どちらも環境変数で替えられる既定（core/naming.ts）。待っているだけ
- * （「Waiting for queue conditions to match」）・人が外した（「Dequeued — pull request dequeued」）・
- * 条件が外れた（「Dequeued — queue conditions no longer match」）は、落ちたと読まない
- */
-export const MERGE_QUEUE_CHECK = "Mergify Merge Queue";
-export const MERGE_QUEUE_FAILED_TITLES: readonly string[] = ["Dequeued — checks failed"];
-
-/**
- * 列から外れたと読む題のうち、落ちた題（MERGE_QUEUE_FAILED_TITLES）のほかのもの。本物で、列の試しの CI が Mergify の時間切れに
- * 掛かると、この題で外れ、頭の commit が合格のまま止まった（PR #464）。人が外した・条件が外れたは入れない（人の意図・直しの流れ）
- */
-export const MERGE_QUEUE_LEFT_TITLES: readonly string[] = ["Dequeued — checks timeout"];
-
-/**
- * 係が土台の取り込み（update-branch）を頼んでから、頭の commit が替わるのを待つ長さ。GitHub の取り込みは数秒で済むので、
+ * オーケストレーターが土台の取り込み（update-branch）を頼んでから、頭の commit が替わるのを待つ長さ。GitHub の取り込みは数秒で済むので、
  * 過ぎても替わらなければ、取り込めなかったとして人待ちにする
  */
 export const REQUEUE_HOLD_MS = 10 * MINUTE_MS;
 
-/** この書き手の「変更を求める」レビューは、書き込みの権限の有無にかかわらず数える */
+/**
+ * AI が作った PR の CI とレビューが通ってから、門のチェック（GATE_CHECKS）のどれかが付かないまま、この長さが過ぎたら、オーケストレーターが頭の
+ * commit を替えて、チェックを始めさせ直す。App のチェックは CI と同じ頃に付くので、過ぎても付かなければ、解析が始まっていないと読む
+ * （CodeQL の既定の設定で、PR を開いた push で解析が始まらなかった。Issue #878）。頭が替わるまで、App は解析し直さない
+ */
+export const GATE_MISSING_MS = 15 * MINUTE_MS;
+
+/** 動かし直しても門のチェックが付かないときの、次の動かし直しまでの間隔（GATE_MISSING_MS から倍に延ばす）の上限 */
+export const GATE_RETRY_MAX_MS = 24 * 60 * MINUTE_MS;
+
+/** この回数だけ動かし直しても門のチェックが付かなければ、次の動かし直しと一緒に、人にも 1 回知らせる */
+export const GATE_RETRY_TELL = 3;
+
+/**
+ * 門のチェック（GATE_CHECKS）を、そのリポジトリの PR に最後に付いてからこの長さの間だけ、付くはずのものと数える。GATE_CHECKS は
+ * 全リポジトリ共通なので、入れていない App のチェックを欠けたと読まないため。App を外したリポジトリは、過ぎれば数えなくなる
+ */
+export const GATE_KNOWN_MS = 7 * 24 * 60 * MINUTE_MS;
+
+/** Pullfrog のレビューの本文から指摘の件数を数えるときの書き手（github/core/pulls.ts） */
 export const PULLFROG_REVIEWER = "pullfrog[bot]";
 
 /**
@@ -173,5 +180,5 @@ export const REVIEW_WRITERS: readonly string[] = ["OWNER", "MEMBER", "COLLABORAT
  */
 export const WRITE_ROLES: readonly string[] = ["admin", "maintain", "write"];
 
-/** GitHub に聞いた書き手の権限を、指揮が覚えておく間（この間は同じ人について聞き直さない） */
+/** GitHub に聞いた書き手の権限を、オーケストレーターが覚えておく間（この間は同じ人について聞き直さない） */
 export const PERMISSION_CACHE_MS = 60 * 60 * 1000;

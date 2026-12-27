@@ -18,6 +18,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 
+import { CONSOLE_VALUES } from "../../scripts/render-console-config.ts";
 import { renderFile, type WranglerConfig } from "../../scripts/render-wrangler-config.ts";
 import { byCodeUnit } from "../../src/flow/core/order.ts";
 import { COVERAGE_PROJECT_ID } from "../../src/telemetry/core/coverage.ts";
@@ -638,6 +639,50 @@ describe("deploy.yml（起動のしかた）", () => {
   });
 });
 
+describe("deploy.yml（管理画面の Worker）", () => {
+  const consoleJob = jobs(caller).get("console") ?? "";
+  const called = read(".github/workflows/deploy-console.yml");
+
+  it("本体の Worker の後に、環境の名前を置いたときだけ配る。本体の Worker の配りが止まった・1 つに絞った起動では配らない", () => {
+    assert.match(consoleJob, /\n {4}needs: deploy\n/u);
+    assert.equal(
+      ifOf(consoleJob),
+      "${{ !cancelled() && needs.deploy.result == 'success' && vars.CONSOLE_ENVIRONMENT != '' && inputs.only == '' }}",
+    );
+    assert.match(consoleJob, /\n {4}secrets: inherit\n/u);
+    assert.match(consoleJob, /\n {4}uses: \.\/\.github\/workflows\/deploy-console\.yml\n/u);
+  });
+
+  it("管理画面の配りは、マイグレーションを当てず、値を秘密の値のファイルで渡して消す", () => {
+    const commands = called.split("\n").filter((l) => !l.trim().startsWith("#"));
+    assert.ok(!commands.some((l) => l.includes("migrations apply")));
+    assert.ok(
+      commands.some((l) => l.includes('--secrets-file "$RUNNER_TEMP/console-secrets.json"')),
+    );
+    const built = called.indexOf("run: pnpm run build:console");
+    assert.ok(built !== -1, "組み立ての段がある");
+    assert.ok(
+      built < called.indexOf("wrangler deploy -c console/"),
+      "値を差し込んだ設定で組み立ててから配る",
+    );
+    assert.match(called, /if: always\(\)\n {8}run: rm -f "\$RUNNER_TEMP\/console-secrets\.json"/u);
+    assert.deepEqual(
+      [...called.matchAll(/^ {2}([\w-]+):$/gmu)].map((m) => m[1]).filter((n) => n !== "run"),
+      ["workflow_call", "console"],
+    );
+  });
+
+  it("管理画面の配りは、Secrets をまるごと渡さず、管理画面の値の名前だけを、同じ名前の Secret から渡す", () => {
+    assert.ok(!called.includes("toJSON(secrets)"));
+    const passed = [...called.matchAll(/^ {10}(\w+): \$\{\{ secrets\.(\w+) \}\}$/gmu)];
+    assert.ok(passed.every((m) => m[1] === m[2]));
+    assert.deepEqual(
+      passed.map((m) => m[1] ?? "").filter((n) => n.startsWith("CONSOLE_SECRET_")),
+      [...CONSOLE_VALUES.required, ...CONSOLE_VALUES.optional].map((n) => `CONSOLE_SECRET_${n}`),
+    );
+  });
+});
+
 describe("release.yml（版を作ったときに配る）", () => {
   const j = jobs(release);
 
@@ -664,6 +709,16 @@ describe("release.yml（版を作ったときに配る）", () => {
     assert.match(deploy, /\n {4}permissions:\n {6}contents: read\n/u);
     // 呼ぶのはこのジョブだけ
     assert.equal(release.match(/workflows\/deploy\.yml/gu)?.length, 1);
+  });
+
+  it("配る前に見る一覧は、版を作らなかった push でだけ書き、配りはそれを待たない", () => {
+    const list = j.get("review-list") ?? "";
+    assert.equal(ifOf(list), "needs.release-please.outputs.release_created != 'true'");
+    assert.match(
+      list,
+      /\n {4}permissions:\n {6}contents: read\n {6}issues: write\n {6}pull-requests: write\n/u,
+    );
+    assert.match(j.get("deploy") ?? "", /\n {4}needs: release-please\n/u);
   });
 
   it("版を作ったときだけ、Release の本文を機能ごとに括り直す。失敗しても配りを止めない", () => {

@@ -1,5 +1,5 @@
 /**
- * 指揮が作り直されても、受けた合図は 1 回見直す。合図を台帳（plan_pending）に書いた後、アラームを張る前に
+ * オーケストレーターが作り直されても、受けた合図は 1 回見直す。合図を台帳（plan_pending）に書いた後、アラームを張る前に
  * 落ちた場面と、見直しの途中（taken = 1）で落ちた場面を、台帳を直に書いて作る。値はすべて作り物。
  */
 import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
@@ -45,7 +45,7 @@ async function pendingWithoutAlarm(
   });
 }
 
-describe("指揮の作り直しと見直しの待ち（Issue #202）", () => {
+describe("オーケストレーターの作り直しと見直しの待ち（Issue #202）", () => {
   it("合図を受けたら、D1 に書けなくても、アラームはいちばん近い見直しの時刻に張ってある", async () => {
     const f = await Factory.create("live");
     f.directorDbDown = true;

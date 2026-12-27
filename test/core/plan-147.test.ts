@@ -1,5 +1,5 @@
 /**
- * 係の回が終わった後に state:working が残る。台帳は applyPlan（src/director/core/plan-ledger.ts）で書き換え、
+ * AI の回が終わった後に state:working が残る。台帳は applyPlan（src/director/core/plan-ledger.ts）で書き換え、
  * GitHub への書き込みは今の姿に当てて、plan を順に呼ぶ。
  */
 import assert from "node:assert/strict";
@@ -75,7 +75,7 @@ const fires = (p: Plan) =>
   p.actions.filter((a): a is Extract<PlanAction, { type: "fire" }> => a.type === "fire");
 const types = (p: Plan) => p.actions.map((a) => a.type);
 
-/** 指揮の labelWritten の代わり */
+/** オーケストレーターの labelWritten の代わり */
 const labelsWritten = (l: Ledger, at: number): Ledger => ({
   ...l,
   waits: l.waits.map((w) => (w.labelWrittenAt === null ? { ...w, labelWrittenAt: at } : w)),
@@ -91,13 +91,13 @@ function step(l: Ledger, o: Observed, now: number, options: PlanOptions = {}) {
   return { p, ledger: applyPlan(l, p.actions, now), observed: { ...o, labels } };
 }
 
-describe("labelOf: 係の回の後の state:working（Issue #147）", () => {
-  it("係の回が無い（none）: 人待ち（理由のラベルなし）・人が進めているは触らない", () => {
+describe("labelOf: AI の回の後の state:working（Issue #147）", () => {
+  it("AI の回が無い（none）: 人待ち（理由のラベルなし）・人が進めているは触らない", () => {
     assert.deepEqual(labelOf("human-driven", null), { kind: "keep" });
     assert.deepEqual(labelOf("human-wait", null), { kind: "keep" });
   });
 
-  it("係の回がある（ran）: state:working だけを外す。理由のラベルを書く人待ちは今のまま", () => {
+  it("AI の回がある（ran）: state:working だけを外す。理由のラベルを書く人待ちは今のまま", () => {
     const drop = { kind: "drop", labels: [LABELS.working] };
     assert.deepEqual(labelOf("human-driven", null, undefined, "ran"), drop);
     assert.deepEqual(labelOf("human-wait", null, undefined, "ran"), drop);
@@ -108,7 +108,7 @@ describe("labelOf: 係の回の後の state:working（Issue #147）", () => {
     });
   });
 
-  it("係の PR がマージされた（merged）: state:working と next:implement を外す", () => {
+  it("AI が作った PR がマージされた（merged）: state:working と next:implement を外す", () => {
     assert.deepEqual(labelOf("human-driven", null, undefined, "merged"), {
       kind: "drop",
       labels: [LABELS.working, LABELS.implement],
@@ -122,7 +122,7 @@ describe("labelOf: 係の回の後の state:working（Issue #147）", () => {
   });
 });
 
-describe("係の回が作った PR がマージされ、Issue が開いたまま（#143 の場面）", () => {
+describe("AI の回が作った PR がマージされ、Issue が開いたまま（#143 の場面）", () => {
   const l = withRuns(
     run({ run: 1, job: "refine", end: "refined", endedAt: T0 + 10 * MIN }),
     run({
@@ -182,7 +182,7 @@ describe("係の回が作った PR がマージされ、Issue が開いたまま
     );
   });
 
-  it("ラベルの書き込みが届く前の見直し: 同じ差分のまま起動しない（送り直すかは指揮が決める）", () => {
+  it("ラベルの書き込みが届く前の見直し: 同じ差分のまま起動しない（送り直すかはオーケストレーターが決める）", () => {
     const first = plan(l, o, T0 + 3 * HOUR);
     const ledger = applyPlan(l, first.actions, T0 + 3 * HOUR);
     const before = plan(ledger, o, T0 + 3 * HOUR + MIN);
@@ -208,8 +208,8 @@ describe("係の回が作った PR がマージされ、Issue が開いたまま
 describe("リファインメントの回が整って終わる（#144・#353 の場面）", () => {
   const l = withRuns(run({ run: 1, job: "refine", end: "refined", endedAt: T0 + 10 * MIN }));
 
-  it("refined: 係が書き足す next:implement を付いたものとして決め、実装の待ちに進む（人の番にしない）", () => {
-    // /done の refined の後: 係が next:implement を書き足す（指揮が adding で渡す）
+  it("refined: 自動で書き足す next:implement を付いたものとして決め、実装の待ちに進む（人の番にしない）", () => {
+    // /done の refined の後: 自動で next:implement を書き足す（オーケストレーターが adding で渡す）
     const first = step(l, observed({ labels: [LABELS.working] }), T0 + 11 * MIN, {
       adding: [LABELS.implement],
     });
@@ -219,7 +219,7 @@ describe("リファインメントの回が整って終わる（#144・#353 の�
       fires(first.p).map((a) => [a.job, a.run]),
       [["implement", 2]],
     );
-    // 書くことの差分は本当の今の姿と比べる（書き足すラベルは指揮が足す。plan は state:working を外すだけ）
+    // 書くことの差分は本当の今の姿と比べる（書き足すラベルはオーケストレーターが足す。plan は state:working を外すだけ）
     assert.deepEqual(labelWrites(first.p), [
       { type: "labels", issue: ISSUE, add: [], remove: [LABELS.working] },
     ]);
@@ -243,7 +243,7 @@ describe("リファインメントの回が整って終わる（#144・#353 の�
     ]);
   });
 
-  it("refined-interactive: 係が書き足す next:human を付いたものとして決め、人が進めている（起動しない）", () => {
+  it("refined-interactive: 自動で書き足す next:human を付いたものとして決め、人が進めている（起動しない）", () => {
     const li = withRuns(
       run({ run: 1, job: "refine", end: "refined-interactive", endedAt: T0 + 10 * MIN }),
     );

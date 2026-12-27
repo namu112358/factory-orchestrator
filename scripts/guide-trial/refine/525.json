@@ -1,0 +1,24 @@
+{
+  "issue": 525,
+  "commit": "14bcab7edc9fd91cf9c228295db737d2bc37c997",
+  "title": "Slack の DM の Issue の番号をリンクにする",
+  "labels": [],
+  "parent": null,
+  "body": "## 目的\n\n人の番・Approve 待ちの Slack の DM の 1 行め（`#478 題`）の番号を、Issue へのリンクにする。毎時のまとめは、もうリンクになっている（`digestText`）。\n\n## 分かっていること（2026-12-18 の main）\n\n- DM の文は `src/slack/core/slack.ts` の `dmLines`・`dmText` が作り、ブロック（`mrkdwn` の section）と、通知に出る文（`text`）の両方に使っている。\n- まとめは `<${issueUrl}|#${issue}>` の形でリンクにしている。\n\n## すること\n\n- DM の 1 行めの番号を、まとめと同じ形のリンクにする（再通知・Approve 待ちの DM も）。\n- 題にリンクの記号が混ざっても崩れないことを確かめる（今の逃がし方で足りるかを見る）。\n- 通知に出る文（`text`）でリンクの記号がそのまま見えるなら、`text` は今の形のままにし、ブロックだけをリンクにする。どちらにしたかを PR に書く。\n- 「Issue を開く」のボタンは残す。\n\n## しないこと\n\n- DM のほかの文・ボタンを変えること。配ること。\n\n## 受入条件\n\n- `npm run typecheck`・`npm test`・`npm run format:check`・`npm run lint` が通る。\n- DM のブロックの 1 行めが、Issue の URL へのリンクになる（テスト）。\n- PR の題は `AGENTS.md` の決まりの形（例: `feat(slack): …`）。",
+  "comments": [
+    {
+      "login": "pullfrog[bot]",
+      "created_at": "2026-12-18T02:09:27Z",
+      "body": "**評価:** 小さく閉じた変更で、実現できます。重複する Issue はありません（#402 は DM を Block Kit にした元の Issue で、閉じています）。\n\n**原因:** `src/slack/core/slack.ts` の `dmLines`（133 行目）が 1 行めを `#${input.issue} ${shortTitle(input.title)}` と平文で作ります。`dmText` はこれを結合するだけで、`dmBlocks`（165 行目）の section と通知の `text` の両方に使われています。`digestText`（521 行目）は `<${issueUrl(...)}|#${item.issue}>` の形です。\n\n**推奨する修正:** ブロックだけをリンクにして、`text` は今の形のままにします。\n- `dmLines` に、1 行めの番号をリンクにするかどうかの引数を足します。`dmBlocks` はリンク形、`dmText` は今の平文を使います。通知には `<url|#478>` がそのまま見えてしまうので、この分け方にします。\n- 題の逃がしは今のままで足ります。`shortTitle` が `&`・`<`・`>` を逃がします。題はリンクの外（番号の後ろ）に置かれ、`|` はリンクの外では特別な意味を持ちません。リンクの表示名は `#番号` だけで、題は入りません。\n- 「Issue を開く」ボタンは変えません。\n\n**実装の手順:**\n1. `src/slack/core/slack.ts` で、`dmLines` に `link: boolean` を足します。真なら 1 行めを `<${issueUrl(input.repository, input.issue)}|#${input.issue}> ${shortTitle(input.title)}` にします。`dmText` は偽、`dmBlocks` の 1 つめの section は真で呼びます。\n2. DM のテストに、次の 3 点を足します（既存のテストファイルの置き場に合わせる）。\n   - ブロックの 1 行めが Issue の URL へのリンクになる。\n   - 再通知と Approve 待ちでも同じになる。\n   - 題に `<`・`>`・`&`・`|` が入ってもリンクが崩れない。\n3. `dmText` が平文のままであることを、既存か新規のテストで確かめます。PR の本文に、`text` を平文のままにしたことを書きます。\n4. `npm run typecheck`・`npm test`・`npm run format:check`・`npm run lint` を流します。PR の題は `feat(slack): …`（題は日本語）にします。\n\n足りない情報はありません。"
+    }
+  ],
+  "expected": {
+    "outcome": "refined",
+    "files": [
+      "src/slack/core/slack.ts",
+      "test/core/approval.test.ts",
+      "test/core/slack.test.ts",
+      "test/worker/slack.test.ts"
+    ]
+  }
+}

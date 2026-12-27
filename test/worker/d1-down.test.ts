@@ -1,6 +1,6 @@
 /**
- * D1 に書けないとき（1 日の書き込みの上限に当たり、読むのは通る）も、係が出来事を受け取って動くこと。
- * 受け口・Cron・指揮の D1 の書き込みをすべて落とし（`writeFailingD1`）、Webhook → 見直し → 起動、取る・生存・終わるが通り、
+ * D1 に書けないとき（1 日の書き込みの上限に当たり、読むのは通る）も、オーケストレーターが出来事を受け取って動くこと。
+ * 受け口・Cron・オーケストレーターの D1 の書き込みをすべて落とし（`writeFailingD1`）、Webhook → 見直し → 起動、取る・生存・終わるが通り、
  * D1 が戻ったら溜めた記録が古い順に書かれることを確かめる。
  */
 import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
@@ -34,7 +34,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-/** 受け口・Cron・指揮のどれからも D1 に書けなくする（読むのは通る） */
+/** 受け口・Cron・オーケストレーターのどれからも D1 に書けなくする（読むのは通る） */
 function d1Down(f: Factory, down: boolean): void {
   f.workerDbDown = down;
   f.directorDbDown = down;
@@ -49,7 +49,7 @@ function go(f: Factory, issue: number, delivery?: string) {
 const eventRows = (delivery: string) =>
   count("SELECT COUNT(*) AS n FROM github_events WHERE delivery_id = ?", delivery);
 
-/** 回の生存の時刻（指揮は、AI の番の期限をここから数える） */
+/** 回の生存の時刻（オーケストレーターは、AI の番の期限をここから数える） */
 const aliveAt = (f: Factory, issue: number, run: number) =>
   runInDurableObject(
     f.stub,
@@ -70,7 +70,10 @@ describe("D1 に書けないとき（Issue #249）", () => {
 
     const hook = await go(f, 4901);
     expect(hook.status, "受け口は 500 を返さない").toBe(200);
-    expect(hook.body, "記録は指揮の送り待ちに積んだ").toEqual({ stored: true, deferred: true });
+    expect(hook.body, "記録はオーケストレーターの送り待ちに積んだ").toEqual({
+      stored: true,
+      deferred: true,
+    });
     await f.settle();
     expect(f.fire.fired, "見直して起動した").toBe(1);
     expect(await eventRows(hook.delivery), "まだ D1 に書けていない").toBe(0);
@@ -128,7 +131,10 @@ describe("D1 に書けないとき（Issue #249）", () => {
     const second = await go(f, 4902, first.delivery);
 
     expect(second.status).toBe(200);
-    expect(second.body, "指揮が重複として捨てた").toEqual({ stored: false, duplicate: true });
+    expect(second.body, "オーケストレーターが重複として捨てた").toEqual({
+      stored: false,
+      duplicate: true,
+    });
     await f.settle();
     expect(f.fire.fired, "起動は 1 回").toBe(1);
     expect(await f.planOf(4902), "見直し直さない").toEqual(plan);
@@ -154,7 +160,7 @@ describe("D1 に書けないとき（Issue #249）", () => {
     expect((await f.stub.d1Status()).failing).toBe(true);
   });
 
-  it("移る前に D1 の受け箱に残った出来事は、D1 に書けない間も、毎時の Cron が指揮へ渡す。突き合わせも止まらない", async () => {
+  it("移る前に D1 の受け箱に残った出来事は、D1 に書けない間も、毎時の Cron がオーケストレーターへ渡す。突き合わせも止まらない", async () => {
     const f = await Factory.create("live");
     f.github.labels.set(4905, new Set(GO));
     const old = { type: "ready", at: f.now } as const;
@@ -220,7 +226,7 @@ describe("D1 に書けないとき（Issue #249）", () => {
 
 type Sql = { exec: (...args: unknown[]) => { rowsRead: number }; original?: Sql["exec"] };
 
-/** fn の間に、指揮が SQLite から読んだ行の数（cursor.rowsRead の和） */
+/** fn の間に、オーケストレーターが SQLite から読んだ行の数（cursor.rowsRead の和） */
 async function rowsReadDuring(f: Factory, fn: () => Promise<unknown>): Promise<number> {
   const cursors: { rowsRead: number }[] = [];
   await runInDurableObject(f.stub, (_instance, state) => {
@@ -278,7 +284,7 @@ async function ringOnce(f: Factory): Promise<void> {
 }
 
 describe("送り待ちが溜まったとき（Issue #249）", () => {
-  it("Webhook 1 つ・アラーム 1 回で指揮が読む行の数は、送り待ちの数に比例しない", async () => {
+  it("Webhook 1 つ・アラーム 1 回でオーケストレーターが読む行の数は、送り待ちの数に比例しない", async () => {
     const f = await Factory.create("live");
     d1Down(f, true);
     await fillOutbox(f, 20, "few");
@@ -381,7 +387,7 @@ describe("送り待ちが溜まったとき（Issue #249）", () => {
   });
 });
 
-/** 送り待ちに、D1 に書く記録（session_signals の 1 行）を 1 つ、指揮の defer で積む（アラームも掛かる） */
+/** 送り待ちに、D1 に書く記録（session_signals の 1 行）を 1 つ、オーケストレーターの defer で積む（アラームも掛かる） */
 const deferSignal = (f: Factory, session: string) =>
   f.stub.defer([
     {

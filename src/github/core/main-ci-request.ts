@@ -4,7 +4,7 @@ import { nonEmptyText, positiveInt, record } from "../../flow/core/schema.ts";
 import { id, present, read, rows, text } from "./schema.ts";
 
 /**
- * 土台のブランチの CI が落ちたときに係が作る Issue の印と、GitHub への写しのキューに積む頼み。突き合わせ（reconcile）が積み、
+ * 土台のブランチの CI が落ちたときにオーケストレーターが作る Issue の印と、GitHub への写しのキューに積む頼み。突き合わせ（reconcile）が積み、
  * 写しの受け手（dispatch）が書く。両方が読むので、共有の部品に置く
  */
 
@@ -21,7 +21,7 @@ export const mainCiMarker = (sha: string): string => `<!-- routines-metrics:main
 const FENCE = /^(?:`{3}|~{3})/u;
 
 /**
- * 印の行の SHA。係は 1 行めに書くが、リファインメントは元の本文を末尾の「元の本文」へ移す（docs/jobs/refine.md）ので、
+ * 印の行の SHA。オーケストレーターは 1 行めに書くが、リファインメントは元の本文を末尾の「元の本文」へ移す（docs/jobs/refine.md）ので、
  * どの行でも読む。コードの囲みの中は、人が印を写しただけと見て読まない
  */
 export function markedSha(body: string | null): string | null {
@@ -43,8 +43,8 @@ const issueRowShape = record({
 });
 
 /**
- * `GET /repos/{owner}/{repo}/issues` の答えのうち、係が作った Issue の番号。印だけでは数えない（誰でも本文に印を書いて係に
- * 閉じさせられるため）。ラベルは書き込みの権限がある人と係しか付けられないので、ラベルも要る
+ * `GET /repos/{owner}/{repo}/issues` の答えのうち、自動で作った Issue の番号。印だけでは数えない（誰でも本文に印を書いてオーケストレーターに
+ * 閉じさせられるため）。ラベルは書き込みの権限がある人とオーケストレーターしか付けられないので、ラベルも要る
  */
 export function mainCiIssues(json: unknown): number[] {
   const list = read(v.array(v.unknown()), json) ?? [];
@@ -74,7 +74,7 @@ const MainCiRequestSchema = v.union([
   }),
 ]);
 
-/** create の body の 1 行めは印。close は係が作った Issue（mainCiIssues で読んだもの）だけ */
+/** create の body の 1 行めは印。close は自動で作った Issue（mainCiIssues で読んだもの）だけ */
 export type MainCiRequest = v.InferOutput<typeof MainCiRequestSchema>;
 
 export function isMainCiRequest(x: unknown): x is MainCiRequest {

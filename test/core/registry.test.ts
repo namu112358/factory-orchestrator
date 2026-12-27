@@ -1,5 +1,5 @@
 /**
- * 係が見るリポジトリの台帳の読み方（src/repository/core/registry.ts）
+ * 対象のリポジトリの台帳の読み方（src/repository/core/registry.ts）
  */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
@@ -80,7 +80,7 @@ describe("parseSettings（行の設定の JSON）", () => {
   });
 });
 
-describe("watchedRepositories（係が見るリポジトリ）", () => {
+describe("watchedRepositories（対象のリポジトリ）", () => {
   it("台帳が空なら、環境変数のリポジトリ 1 つを環境変数の動かし方で返す", () => {
     assert.deepEqual(
       watchedRepositories([], { GITHUB_REPOSITORY: "owner/one", DIRECTOR_MODE: "live" }),
@@ -177,7 +177,7 @@ describe("リポジトリごとに変えられる名前（env-names の perRepos
   });
 });
 
-describe("指揮の名前（repositoryEnv の directorName・namesRepository・findWatched）", () => {
+describe("オーケストレーターの名前（repositoryEnv の directorName・namesRepository・findWatched）", () => {
   const watchedOf = (repository: string) => {
     const watched = watchedRepositories([row(repository, "live")], {
       GITHUB_REPOSITORY: "owner/one",
@@ -186,14 +186,14 @@ describe("指揮の名前（repositoryEnv の directorName・namesRepository・f
     return watched;
   };
 
-  it("環境変数のリポジトリの指揮は OWN_DIRECTOR のまま（綴りが違っても）、ほかはリポジトリの名前", () => {
+  it("環境変数のリポジトリのオーケストレーターは OWN_DIRECTOR のまま（綴りが違っても）、ほかはリポジトリの名前", () => {
     const env = { GITHUB_REPOSITORY: "owner/one" };
     assert.equal(repositoryEnv(env, watchedOf("Owner/One")).directorName, OWN_DIRECTOR);
     assert.equal(repositoryEnv(env, watchedOf("owner/two")).directorName, "owner/two");
     assert.equal(repositoryEnv({}, watchedOf("owner/two")).directorName, "owner/two");
   });
 
-  it("リポジトリの名前の形（owner/name）の指揮だけが、台帳を読む", () => {
+  it("リポジトリの名前の形（owner/name）のオーケストレーターだけが、台帳を読む", () => {
     assert.equal(namesRepository("owner/two"), true);
     assert.equal(namesRepository(OWN_DIRECTOR), false);
     assert.equal(namesRepository("chaos-1"), false);

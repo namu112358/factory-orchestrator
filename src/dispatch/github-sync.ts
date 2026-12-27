@@ -1,9 +1,13 @@
 import { isShadow, type BeginLabel } from "../director/contract.ts";
+import { isSplitRequest } from "../flow/core/split.ts";
+import { isEvidenceCheckRequest } from "../github/core/evidence-check.ts";
 import { isMainCiRequest } from "../github/core/main-ci-request.ts";
 import { isParentIssueRequest, isParentReopenRequest } from "../github/core/parent-issue.ts";
 import { isLabelSetupRequest } from "../repository/core/installation.ts";
 import { directorOf } from "../repository/scope.ts";
+import { handleAssign } from "./assign.ts";
 import { handleComment } from "./comment.ts";
+import { isAssignRequest } from "./core/assign.ts";
 import {
   DEFAULT_RETRY_AFTER_SECONDS,
   isCommentRequest,
@@ -16,16 +20,18 @@ import {
 } from "./core/dispatch.ts";
 import { isUpdateBranchRequest } from "./core/update-branch.ts";
 import { defaultDeps, type Deps, type LabelDirector } from "./deps.ts";
+import { handleEvidenceCheck } from "./evidence.ts";
 import { handleLabelSetup } from "./label-setup.ts";
 import { syncLabels } from "./labels.ts";
 import { handleMainCiIssue } from "./main-ci-issue.ts";
 import { handleParentIssue, handleParentReopen } from "./parent-issue.ts";
 import { handleReady } from "./ready.ts";
+import { handleSplit } from "./split-issue.ts";
 import { handleStatus } from "./status.ts";
 import { handleUpdateBranch } from "./update-branch.ts";
 import { failedCall, recordWrite, type WriteOutcome } from "./write.ts";
 
-/** ラベルの写しでない件（Ready・状態・コメント・土台の取り込み・土台の CI の Issue・親の Issue・ラベルを作る頼み）を受けたら true */
+/** ラベルの写しでない件（Ready・状態・コメント・土台の取り込み・土台の CI の Issue・親の Issue・分割・ラベルを作る頼み・担当者・証拠の印）を受けたら true */
 async function handleOtherKind(
   message: Message<unknown>,
   env: Env,
@@ -37,23 +43,33 @@ async function handleOtherKind(
   else if (isStatusRequest(body)) await handleStatus(message, body, env, d);
   else if (isCommentRequest(body)) await handleComment(message, body, env, d);
   else if (isUpdateBranchRequest(body)) await handleUpdateBranch(message, body, env, d);
-  else if (isMainCiRequest(body)) await handleMainCiIssue(message, body, env, d);
+  else if (isLabelSetupRequest(body)) await handleLabelSetup(message, env, d);
+  else if (isAssignRequest(body)) await handleAssign(message, body, env, d);
+  else if (isEvidenceCheckRequest(body)) await handleEvidenceCheck(message, body, env, d);
+  else return handleIssueKind(message, env, d);
+  return true;
+}
+
+/** Issue そのものを作る・閉じる・開ける件を受けたら true */
+async function handleIssueKind(message: Message<unknown>, env: Env, d: Deps): Promise<boolean> {
+  const body = message.body;
+  if (isMainCiRequest(body)) await handleMainCiIssue(message, body, env, d);
   else if (isParentIssueRequest(body)) await handleParentIssue(message, body, env, d);
   else if (isParentReopenRequest(body)) await handleParentReopen(message, body, env, d);
-  else if (isLabelSetupRequest(body)) await handleLabelSetup(message, env, d);
+  else if (isSplitRequest(body)) await handleSplit(message, body, env, d);
   else return false;
   return true;
 }
 
 /**
  * GitHub への写しの受け手（GitHub の REST API）。
- * 書く前に指揮に聞き（beginLabel）、もっと新しい写しがある・もう書いた写しは捨てる。同じ Issue の別の写しを書いている間は後で受け直す。
- * 書き終えたら（書けなくても）指揮に知らせる（endLabel）。いちばん新しい写しだけを書くので、
+ * 書く前にオーケストレーターに聞き（beginLabel）、もっと新しい写しがある・もう書いた写しは捨てる。同じ Issue の別の写しを書いている間は後で受け直す。
+ * 書き終えたら（書けなくても）オーケストレーターに知らせる（endLabel）。いちばん新しい写しだけを書くので、
  * 5xx で遅れた古い写しが、新しい写しの後に GitHub を上書きすることはない。
  * 影のときは、live の間に積まれて遅れて届いた写しでも GitHub に書かず、捨てたことを記録（ログ）に残して受け取る。
  * 外すときの 404（もう付いていない）は成功に数え、付けるのは付いていても同じ結果なので、同じ写しを 2 回受けても結果は同じ。
  * 上限と 5xx は遅らせて受け直す。ほかの失敗はやり直しても無駄なので、記録して受け取る。
- * あきらめた写しは、指揮に知らせて `GET /state` に出す（人待ちにはしない。人待ちの写しも、同じ理由で書けないことが多いため）。
+ * あきらめた写しは、オーケストレーターに知らせて `GET /state` に出す（人待ちにはしない。人待ちの写しも、同じ理由で書けないことが多いため）。
  * 書き終えないまま時間が過ぎた写しは、次の見直しで送り直す。
  * 結果は、受け取るたびに D1 の github_writes に残す（後回しにした受け取りは残さない）。
  * 同じキューに積まれる Slack の押しは、dispatch が slack を読めない（モジュールの向き）ので、呼ぶ側が `slackPress` で渡す
@@ -97,7 +113,7 @@ async function syncOne(
   try {
     begin = await director.beginLabel(sync);
   } catch (error) {
-    console.error("指揮に写してよいかを聞けませんでした", message.id, error);
+    console.error("オーケストレーターに写してよいかを聞けませんでした", message.id, error);
     message.retry({ delaySeconds: DEFAULT_RETRY_AFTER_SECONDS });
     return;
   }
@@ -129,7 +145,7 @@ async function syncOne(
     await director.endLabel(sync, result === "written", result === "gave-up");
   } catch (error) {
     // 書く手の印は LABEL_LEASE_MS で切れる。書けた印が残らないだけなので、写しは受け取ってよい
-    console.error("書き終えたことを指揮に知らせられませんでした", message.id, error);
+    console.error("書き終えたことをオーケストレーターに知らせられませんでした", message.id, error);
   }
   await recordWrite(env, {
     ...record,

@@ -155,7 +155,7 @@ describe("provision", () => {
     labels.splice(0, 2); // 2 つ無い
     labels[0] = { ...labels[0]!, description: "古い説明" }; // 1 つずれ
     const f = fakeOps({
-      queues: [desired.queues[0]!, desired.queues[2]!, "other-worker-fire"],
+      queues: [...desired.queues.filter((_, i) => i !== 1), "other-worker-fire"],
       labels,
       webhooks: [],
     });
@@ -224,7 +224,7 @@ describe("provision", () => {
     const code = await provision({ ...OPTS, apply: true }, f.ops, {}, c.out);
     assert.equal(code, 1);
     assert.equal(f.calls.filter((x) => x.op === "createWebhook").length, 0);
-    assert.equal(f.calls.filter((x) => x.op === "createQueue").length, 3);
+    assert.equal(f.calls.filter((x) => x.op === "createQueue").length, 4);
     assert.equal(f.calls.filter((x) => x.op === "createLabel").length, LABEL_SPECS.length);
     assert.match(c.text(), /Webhook は作らなかった: 環境変数 GITHUB_WEBHOOK_SECRET が無い/u);
   });

@@ -288,7 +288,7 @@ describe("POST /otlp/v1/traces の残し方", () => {
     expect(JSON.parse(rows[2].attributes as string)).toMatchObject({ decision: "accept" });
   });
 
-  it("スパンからは、指揮へ生存を渡さない（受け箱に入れない）", async () => {
+  it("スパンからは、オーケストレーターへ生存を渡さない（受け箱に入れない）", async () => {
     const trace = newTrace();
     const resource = [int("factory.issue", 4702), int("factory.round", 1)];
     const response = await post(

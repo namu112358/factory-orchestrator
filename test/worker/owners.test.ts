@@ -1,5 +1,5 @@
 /**
- * 人ごとの Routine を起動し、並行の上限を人ごとに数える。受け口から指揮・起動の受け手・/claim まで端から端まで流す。
+ * 人ごとの Routine を起動し、並行の上限を人ごとに数える。受け口からオーケストレーター・起動の受け手・/claim まで端から端まで流す。
  * 外は偽の /fire（口ごとに分けられる）と偽の GitHub だけ（test/worker/support/factory.ts）。ログイン名・URL・トークンはすべて作り物。
  */
 import { env } from "cloudflare:workers";
@@ -58,7 +58,7 @@ const labeled = (
 
 /**
  * sender が next:implement を付ける（着手の合図）。偽の GitHub のラベルも変える
- * （指揮は今の姿を読んで決める。Webhook は見直しの合図と、回の持ち主の材料）。見直しは f.settle() で流す
+ * （オーケストレーターは今の姿を読んで決める。Webhook は見直しの合図と、回の持ち主の材料）。見直しは f.settle() で流す
  */
 async function start(f: Factory, issue: number, sender: string, author = "dev-z") {
   const at = f.now;
@@ -208,7 +208,7 @@ describe("人ごとの枠", () => {
 });
 
 describe("整えの完了", () => {
-  it("係が next:implement を書き、同じ見直しで、整えを頼んだ人の Routine で実装を起動する（Issue #353）", async () => {
+  it("自動で next:implement を書き、同じ見直しで、整えを頼んだ人の Routine で実装を起動する（Issue #353）", async () => {
     const f = await Factory.create("live");
     f.extraVars = { ...PORTS };
     f.github.addLabel(12601, "next:refine");
@@ -220,7 +220,7 @@ describe("整えの完了", () => {
     await f.advance(60_000);
     expect(await f.done(12601, 1, "refined", refining.token!)).toBe(200);
     await f.settle();
-    // 係が next:implement を書く（人の門は無い）。持ち主は整えを頼んだ人のまま
+    // 自動で next:implement を書く（人の門は無い）。持ち主は整えを頼んだ人のまま
     expect(f.github.labelsOf(12601)).toEqual(expect.arrayContaining(["next:implement"]));
     expect(await f.planOf(12601)).toMatchObject({ turn: "ai", run: 2 });
     expect(fired(f.fire).map((c) => [c.issue, c.url])).toEqual([

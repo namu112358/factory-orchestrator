@@ -1,4 +1,5 @@
 import type { SqlExec } from "../d1/sql-meter.ts";
+import { maskAccountName } from "./core/account-name.ts";
 import {
   allAccountsResting,
   judgeAccountRest,
@@ -37,9 +38,9 @@ export type RestNoticeRecord = {
   at: number;
 };
 
-/** 指揮が渡すもの。差し替えの口を引けるよう、env・enqueue などは呼ぶたびに指揮から引く */
+/** オーケストレーターが渡すもの。差し替えの口を引けるよう、env・enqueue などは呼ぶたびにオーケストレーターから引く */
 export type AccountRestHost = {
-  /** 指揮の数える包み */
+  /** オーケストレーターの数える包み */
   sql: SqlExec;
   env(): Env;
   enqueue(record: RestNoticeRecord): void;
@@ -82,6 +83,9 @@ export function initAccountRestTables(sql: SqlExec): void {
         until INTEGER NOT NULL,
         queued INTEGER NOT NULL
       );
+      -- 口の値の account は小文字にそろえて引く（accountSchema）。そろえる前に書いた行も、同じアカウントとして休み・解けるようにする
+      UPDATE run_ports SET account = lower(account) WHERE account <> lower(account);
+      UPDATE OR REPLACE account_rests SET account = lower(account) WHERE account <> lower(account);
     `);
 }
 
@@ -95,7 +99,7 @@ type ResolvedRun = {
 
 /**
  * アカウントの休み（表 run_ports・account_rests と、rest_notices を書く側）。
- * トランザクションは張らない（呼ぶ側の指揮の RPC の口が張る）
+ * トランザクションは張らない（呼ぶ側のオーケストレーターの RPC の口が張る）
  */
 export class AccountRestStore {
   private readonly host: AccountRestHost;
@@ -133,7 +137,7 @@ export class AccountRestStore {
       .toArray()
       .map((r) => ({
         owner: r.owner === "" ? null : r.owner,
-        account: r.account,
+        account: maskAccountName(r.account),
         until: r.until,
         resting: r.until > now,
       }));

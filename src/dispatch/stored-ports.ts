@@ -1,7 +1,18 @@
 import { login } from "../flow/core/person.ts";
-import { appOwner } from "../github/read-token.ts";
-import { type PortKind, STORED_PORTS, type StoredPort, type StoredPorts } from "./core/ports.ts";
+import { appInstallationPermissions, appOwner } from "../github/read-token.ts";
+import { TOOL_SETTINGS } from "../repository/core/naming.ts";
+import { missingAppPermissions } from "./core/app-permissions.ts";
+import {
+  DEFAULT_PORTS_NAME,
+  type PortKind,
+  PORTS_PREFIX,
+  STORED_PORTS,
+  type StoredPort,
+  type StoredPorts,
+  LIMIT_VARS,
+} from "./core/ports.ts";
 import { openPort, type PortKey, privatePortKey } from "./port-crypto.ts";
+import { accountOf } from "./stored-app.ts";
 
 /**
  * D1 に登録した起動の口（fire_ports）を読んで開ける（docs/design/routines.md の「登録した口」）。
@@ -28,7 +39,7 @@ type Row = {
 /** 置いた値ごとに 1 回だけ読む。読めない値は、値が替わるまで 1 回だけ記録に出す */
 const keys = new Map<string, Promise<PortKey | null>>();
 
-function ownKey(env: StoredEnv): Promise<PortKey | null> {
+export function ownKey(env: Pick<StoredEnv, "FIRE_PORTS_PRIVATE_KEY">): Promise<PortKey | null> {
   const text = env.FIRE_PORTS_PRIVATE_KEY?.trim() ?? "";
   if (text === "") return Promise.resolve(null);
   const known = keys.get(text);
@@ -44,7 +55,7 @@ function ownKey(env: StoredEnv): Promise<PortKey | null> {
 }
 
 /**
- * 開けた口を、行ごとに覚える（指揮は 30 秒ごとに読み直すので、毎回 RSA で開けない）。開けなかった行は覚えない。
+ * 開けた口を、行ごとに覚える（オーケストレーターは 30 秒ごとに読み直すので、毎回 RSA で開けない）。開けなかった行は覚えない。
  * 覚えの鍵には、行の置き場も入れる（暗号文を別の人の行に写したものを、置き場の確かめを通さずに返さない）
  */
 const opened = new Map<string, { url: string; token: string }>();
@@ -82,7 +93,7 @@ const isMissingTable = (error: unknown): boolean =>
   error instanceof Error && error.message.includes("no such table");
 
 /**
- * 自分のアカウントの行。アカウントは、リポジトリの持ち主（係の Worker は GitHub のアカウントごとに 1 つで、
+ * 自分のアカウントの行。アカウントは、リポジトリの持ち主（本体の Worker は GitHub のアカウントごとに 1 つで、
  * 口を書く側も、リポジトリの持ち主とアカウントが同じ行だけを書く）
  */
 async function rowsOf(env: StoredEnv, account: string): Promise<Row[]> {
@@ -144,7 +155,7 @@ export async function withStoredPorts<E extends StoredEnv>(env: E): Promise<E> {
 }
 
 /**
- * 指揮が、リポジトリ用の環境変数を作り直すときに使う。D1 が答えないときは、前に読めた口のまま動く
+ * オーケストレーターが、リポジトリ用の環境変数を作り直すときに使う。D1 が答えないときは、前に読めた口のまま動く
  * （一時の失敗で、登録のある人を既定の口に移さない）
  */
 export async function carryStoredPorts<E extends StoredEnv>(
@@ -160,32 +171,84 @@ export async function carryStoredPorts<E extends StoredEnv>(
   }
 }
 
-type KeyEnv = StoredEnv & Parameters<typeof appOwner>[0];
+type KeyEnv = StoredEnv & Parameters<typeof appOwner>[0] & { GITHUB_ACCOUNT?: string };
 
-/**
- * 自分の公開鍵を D1 に置く（管理画面の Worker が、口を暗号にするのに読む）。同じ鍵がもう置いてあれば書かない。
- * アカウントは App の持ち主（非公開の App は、持ち主のアカウントにしか入らない）。答えは、置いた・もう有った・置けない理由
- */
-export async function publishPortKey(
-  env: KeyEnv,
-  fetcher: typeof fetch,
-  now: number,
-): Promise<"published" | "current" | "no-key" | "no-account"> {
+/** 自分の公開鍵を D1 に置く。同じ鍵がもう置いてあれば書かない */
+async function publishKey(env: KeyEnv, account: string, now: number): Promise<void> {
   const key = await ownKey(env);
-  if (key === null) return "no-key";
-  const owner = login(await appOwner(env, fetcher));
-  if (owner === null) return "no-account";
-  const account = owner.toLowerCase();
+  if (key === null) return;
   const current = await env.DB.prepare("SELECT key_id FROM fire_port_keys WHERE account = ?")
     .bind(account)
     .first<{ key_id: string }>();
-  if (current?.key_id === key.keyId) return "current";
+  if (current?.key_id === key.keyId) return;
   await env.DB.prepare(
     `INSERT INTO fire_port_keys (account, key_id, public_jwk, updated_at) VALUES (?, ?, ?, ?)
      ON CONFLICT (account) DO UPDATE SET key_id = excluded.key_id,
        public_jwk = excluded.public_jwk, updated_at = excluded.updated_at`,
   )
     .bind(account, key.keyId, key.publicJwk, now)
+    .run();
+}
+
+type Facts = Record<string, boolean | string | string[] | Record<string, string> | null>;
+
+/**
+ * 本体の Worker の様子（管理画面が、リポジトリを live にする前の確かめに出す。src/console/core/modes.ts が読む）。
+ * 秘密の値は入れず、置いてあるかどうか・App に足りない権限の名前・待つチェックの名前だけ（口の中身のリポジトリの名前も入れない）
+ */
+function workerFacts(env: object, read: { portKey: boolean; appMissing: string[] | null }): Facts {
+  const values = env as Record<string, unknown>;
+  const has = (name: string): boolean => {
+    const value = values[name];
+    return typeof value === "string" && value.trim() !== "";
+  };
+  const people = Object.keys(env).some(
+    (name) => name.startsWith(PORTS_PREFIX) && name !== DEFAULT_PORTS_NAME && has(name),
+  );
+  const placed = (names: readonly string[]) =>
+    Object.fromEntries(names.filter(has).map((name) => [name, String(values[name])]));
+  return {
+    app_missing: read.appMissing,
+    // 管理画面が、もう App のあるアカウントに App を作る前の確かめに読む
+    app: has("GITHUB_APP_ID"),
+    claim_key: has("ROUTINE_CLAIM_KEY"),
+    otlp_key: has("OTLP_KEY"),
+    port_key: read.portKey,
+    default_port: has("ROUTINE_FIRE_URL") && has("ROUTINE_FIRE_TOKEN"),
+    default_ports: has(DEFAULT_PORTS_NAME),
+    env_ports: people,
+    // 管理画面が、GitHub App の Webhook の送り先を作るのに読む（秘密の値ではない）
+    url: has("WORKER_PUBLIC_URL") ? String(values["WORKER_PUBLIC_URL"]).trim() : "",
+    // 管理画面が、推奨するツールの動きを読むのに使う（チェックの名前。秘密の値ではない）
+    tools: placed(TOOL_SETTINGS),
+    // 管理画面が、リポジトリごとの設定が無いときの、同時に進める数を出すのに使う
+    limits: placed(LIMIT_VARS),
+  };
+}
+
+/**
+ * 管理画面の Worker のために、公開鍵（口を暗号にする）と自分の様子を D1 に置く。アカウントは App の持ち主
+ * （非公開の App は、持ち主のアカウントにしか入らない）。App の持ち主が分からなければ、何も置かない
+ */
+export async function publishToConsole(
+  env: KeyEnv,
+  fetcher: typeof fetch,
+  now: number,
+): Promise<"published" | "no-account"> {
+  // App をまだ持たない Worker（管理画面から App を作る前）は、置いてあるアカウントの名前で置く
+  const account = login(await appOwner(env, fetcher))?.toLowerCase() ?? accountOf(env);
+  if (account === "") return "no-account";
+  await publishKey(env, account, now);
+  const granted = await appInstallationPermissions(env, fetcher, account, { now });
+  const facts = workerFacts(env, {
+    portKey: (await ownKey(env)) !== null,
+    appMissing: granted === null ? null : missingAppPermissions(granted),
+  });
+  await env.DB.prepare(
+    `INSERT INTO worker_status (account, facts, checked_at) VALUES (?, ?, ?)
+     ON CONFLICT (account) DO UPDATE SET facts = excluded.facts, checked_at = excluded.checked_at`,
+  )
+    .bind(account, JSON.stringify(facts), now)
     .run();
   return "published";
 }

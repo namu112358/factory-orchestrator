@@ -65,7 +65,7 @@ const claimRequest = (issue: number) =>
     body: JSON.stringify({ issue, run: 1 }),
   });
 
-/** 名前の設定を替えた試験の指揮 */
+/** 名前の設定を替えた試験のオーケストレーター */
 async function namedFactory(extra: Record<string, string> = {}): Promise<Factory> {
   const f = await Factory.create("live");
   f.extraVars = { ...NAMED, ...extra };
@@ -122,7 +122,7 @@ describe("/claim の答えのブランチと向き先", () => {
   it("開いている PR があれば、その PR のブランチを返す（直しの回が、今ある PR を探せる。Issue #125）", async () => {
     const f = await namedFactory();
     await seed(f, 12105, "dev-a");
-    // 係が知っている、作り直しのブランチの PR（PR を開いた Webhook）
+    // 台帳が知っている、作り直しのブランチの PR（PR を開いた Webhook）
     const { headRepo } = pullRepos();
     const at = new Date(f.now).toISOString();
     await f.webhook({
@@ -192,7 +192,7 @@ const opened = (pr: number, ref: string, headRepo = REPO) => ({
   sender: { login: "dev-a" },
 });
 
-/** 受け口が指揮へ渡した出来事を控える env（指揮には届けない） */
+/** 受け口がオーケストレーターへ渡した出来事を控える env（オーケストレーターには届けない） */
 const handed: Delivery[] = [];
 const capturing = (base: Env): Env => ({
   ...base,

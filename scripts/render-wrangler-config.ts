@@ -18,7 +18,7 @@
  * - WORKER_NAME: name（Worker の名前）。無ければ、GitHub の環境の名前（ワークフローが DEPLOY_ENVIRONMENT で渡す）
  * - D1_DATABASE_NAME・D1_DATABASE_ID: d1_databases の DB。名前が無ければ factory-records。ID が無ければ、Cloudflare の API から
  *   名前の完全一致で引く（scripts/deploy-lookups.ts）
- * - QUEUE_PREFIX: キューの名前の頭。無ければ、Worker の名前（終わりの `-fire`・`-github-sync`・`-slack` は wrangler.jsonc のまま）
+ * - QUEUE_PREFIX: キューの名前の頭。無ければ、Worker の名前（終わりの `-fire`・`-github-sync`・`-issue-label`・`-slack` は wrangler.jsonc のまま）
  * - WORKER_VAR_ROUTINE_FIRE_URL・WORKER_SECRET_ROUTINE_FIRE_TOKEN: 既定の口。2 つで 1 組で、どちらも無ければ既定の口は無い
  * - WORKER_VAR_<名前>: Worker の変数。WORKER_SECRET_<名前>: Worker の秘密の値（Secrets だけ）。
  *   どちらも src/repository/core/env-names.ts の表にある名前だけ（GitHub の名前は GITHUB_ で始められないため、頭を付ける）。
@@ -111,22 +111,21 @@ export const OPTIONAL_VARS: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * 別の変数を置けば渡さなくてよい vars（鍵 → その変数）。GitHub App を入れたリポジトリだけを台帳で動かす Worker は、
- * 環境変数のリポジトリを持たない。App も無ければ、何も見ない Worker を配ることになるので止める
+ * 別の変数のどれかを置けば渡さなくてよい vars（鍵 → その変数の並び）。GitHub App を入れたリポジトリだけを台帳で動かす
+ * Worker は、環境変数のリポジトリを持たない。App を管理画面から作る Worker は、App の ID の代わりにアカウントの名前を置く
+ * （docs/runbooks/console.md の 8）。どれも無ければ、何も見ない Worker を配ることになるので止める
  */
-const OPTIONAL_WITH: Readonly<Record<string, string>> = { GITHUB_REPOSITORY: "GITHUB_APP_ID" };
-
-const isNeeded = (key: string, read: (name: string) => string | undefined): boolean => {
-  const instead = OPTIONAL_WITH[key];
-  return (
-    !OPTIONAL_VARS.has(key) &&
-    (instead === undefined || read(`${VAR_PREFIX}${instead}`) === undefined)
-  );
+const OPTIONAL_WITH: Readonly<Record<string, readonly string[]>> = {
+  GITHUB_REPOSITORY: ["GITHUB_APP_ID", "GITHUB_ACCOUNT"],
 };
 
+const isNeeded = (key: string, read: (name: string) => string | undefined): boolean =>
+  !OPTIONAL_VARS.has(key) &&
+  !(OPTIONAL_WITH[key] ?? []).some((instead) => read(`${VAR_PREFIX}${instead}`) !== undefined);
+
 const missingVar = (key: string): string => {
-  const instead = OPTIONAL_WITH[key];
-  const hint = instead === undefined ? "" : `（${VAR_PREFIX}${instead} を置けば、無くてよい）`;
+  const instead = (OPTIONAL_WITH[key] ?? []).map((name) => `${VAR_PREFIX}${name}`);
+  const hint = instead.length === 0 ? "" : `（${instead.join(" か ")} を置けば、無くてよい）`;
   return `${VAR_PREFIX}${key} が無い${hint}`;
 };
 
@@ -139,7 +138,7 @@ const DERIVED_VARS: Readonly<Record<string, keyof Derived>> = {
 };
 
 /** キューの名前の終わり。受け手は名前の終わりで見分ける（src/repository/core/queues.ts）ので変えない */
-export const QUEUE_SUFFIXES = ["-github-sync", "-fire", "-slack"] as const;
+export const QUEUE_SUFFIXES = ["-github-sync", "-fire", "-issue-label", "-slack"] as const;
 
 const D1_BINDING = "DB";
 
@@ -582,6 +581,23 @@ export const parseArgs = (argv: readonly string[], cwd: string = process.cwd()):
   return opts;
 };
 
+/** 設定のファイルを作業の木に、秘密の値を作業の木の外（本人だけが読める権限）に書く */
+export const writeRendered = (
+  opts: Options,
+  rendered: { config: WranglerConfig; secrets: Record<string, string> },
+): void => {
+  writeInside(opts.out, process.cwd(), renderFile(rendered.config));
+  if (opts.secretsOut !== undefined)
+    writeInside(opts.secretsOut, tempDir(process.env), JSON.stringify(rendered.secrets), 0o600);
+};
+
+/** 作れなかった理由を出して、終わりの値 1 を返す */
+export const refuse = (title: string, errors: readonly string[]): number => {
+  console.error(title);
+  for (const e of errors) console.error(`- ${e}`);
+  return 1;
+};
+
 const main = async (): Promise<number> => {
   const opts = parseArgs(process.argv.slice(2));
   const { values, variables, errors } = valuesOf(process.env);
@@ -596,24 +612,25 @@ const main = async (): Promise<number> => {
   if (opts.namesOut !== undefined && rendered.names !== undefined)
     writeInside(opts.namesOut, tempDir(process.env), JSON.stringify(rendered.names));
   if (!rendered.ok || errors.length > 0) {
-    console.error(
+    return refuse(
       "配りの設定を作れない（値は Worker の GitHub の環境に置く。docs/runbooks/deploy.md）:",
+      errors,
     );
-    for (const e of errors) console.error(`- ${e}`);
-    return 1;
   }
-  writeInside(opts.out, process.cwd(), renderFile(rendered.config));
-  if (opts.secretsOut !== undefined)
-    writeInside(opts.secretsOut, tempDir(process.env), JSON.stringify(rendered.secrets), 0o600);
+  writeRendered(opts, rendered);
   console.log(`配りの設定を書いた: ${opts.out}（差し込んだ値: ${rendered.given.join("・")}）`);
   return 0;
 };
 
-if (process.argv[1] !== undefined && resolve(process.argv[1]) === import.meta.filename) {
+/** 道具として起こされたときだけ main を流す（試験が読み込んだときは流さない）。投げた誤りは、文だけを出して 1 で終える */
+export const runAsScript = async (filename: string, run: () => Promise<number>): Promise<void> => {
+  if (process.argv[1] === undefined || resolve(process.argv[1]) !== filename) return;
   try {
-    process.exitCode = await main();
+    process.exitCode = await run();
   } catch (error) {
     console.error(error instanceof Error ? error.message : error);
     process.exitCode = 1;
   }
-}
+};
+
+await runAsScript(import.meta.filename, main);

@@ -1,5 +1,5 @@
 /**
- * 配り直しの直後、Worker は新しい版で指揮（Durable Object）が前の版のまま動き、指揮に無い関数を呼ぶと
+ * 配り直しの直後、Worker は新しい版でオーケストレーター（Durable Object）が前の版のまま動き、オーケストレーターに無い関数を呼ぶと
  * 「The RPC receiver does not implement the method」で落ちる場面。
  * 受け口の渡し（handOver）は少し待ってやり直し、それでも渡せなければ受け箱に入れる。GET /state は項目を抜いて 200 を返す。
  */
@@ -14,7 +14,7 @@ import { clearRecords } from "./support/factory.ts";
 
 const MISSING = 'The RPC receiver does not implement the method "receive".';
 
-/** receive が、最初の failures 回だけ message で落ち、その後は渡せる偽の指揮 */
+/** receive が、最初の failures 回だけ message で落ち、その後は渡せる偽のオーケストレーター */
 function flakyDirector(failures: number, message: string) {
   let calls = 0;
   const workerEnv = {
@@ -60,7 +60,7 @@ describe("受け口の渡しが「関数が無い」に耐える（Issue #272）
     await clearRecords();
   });
 
-  it("最初の何回か「関数が無い」で落ち、次に渡せる指揮なら delivered。受け箱に行は残らない", async () => {
+  it("最初の何回か「関数が無い」で落ち、次に渡せるオーケストレーターなら delivered。受け箱に行は残らない", async () => {
     const director = flakyDirector(2, MISSING);
     const { waits, sleep } = recordingSleep();
     const delivery = newDelivery();
@@ -71,7 +71,7 @@ describe("受け口の渡しが「関数が無い」に耐える（Issue #272）
     expect(await inboxRows(delivery), "受け箱に入れない").toBe(0);
   });
 
-  it("ずっと「関数が無い」で落ちる指揮なら、決まった回数だけやり直した後、受け箱に入れる", async () => {
+  it("ずっと「関数が無い」で落ちるオーケストレーターなら、決まった回数だけやり直した後、受け箱に入れる", async () => {
     const director = flakyDirector(Number.POSITIVE_INFINITY, MISSING);
     const { waits, sleep } = recordingSleep();
     const delivery = newDelivery();
@@ -83,7 +83,7 @@ describe("受け口の渡しが「関数が無い」に耐える（Issue #272）
   });
 
   it("ほかの誤りでは、やり直さずに受け箱に入れる", async () => {
-    const director = flakyDirector(1, "指揮に届かない（テストで起こす）");
+    const director = flakyDirector(1, "オーケストレーターに届かない（テストで起こす）");
     const { waits, sleep } = recordingSleep();
     const delivery = newDelivery();
 
@@ -120,7 +120,7 @@ describe("GET /state が「関数が無い」に耐える（Issue #272）", () =
     });
   const missing = () =>
     Promise.reject(new Error('The RPC receiver does not implement the method "firePorts".'));
-  /** 指揮の関数の一部を差し替えた env */
+  /** オーケストレーターの関数の一部を差し替えた env */
   const directorWith = (overrides: Record<string, () => Promise<unknown>>) => ({
     ...env,
     DIRECTOR: {
@@ -158,7 +158,7 @@ describe("GET /state が「関数が無い」に耐える（Issue #272）", () =
     expect(Object.keys(body)).toEqual(STATE_KEYS);
     expect(body.unavailable).toEqual([]);
     expect(body.plan).toEqual([{ issue: 2722, run: 1, fireWait: { until: 5, port: "default" } }]);
-    // 前の版の指揮の fireLimits は accountRests を返さない。そのときは空の配列
+    // 前の版のオーケストレーターの fireLimits は accountRests を返さない。そのときは空の配列
     expect(body.accountRests).toEqual([]);
   });
 
@@ -225,8 +225,8 @@ describe("GET /state が「関数が無い」に耐える（Issue #272）", () =
 
   it("「関数が無い」以外の誤りは、今と同じく落とす", async () => {
     const env2 = directorWith({
-      d1Status: () => Promise.reject(new Error("指揮に届かない（テストで起こす）")),
+      d1Status: () => Promise.reject(new Error("オーケストレーターに届かない（テストで起こす）")),
     });
-    await expect(handleState(request(), env2)).rejects.toThrow("指揮に届かない");
+    await expect(handleState(request(), env2)).rejects.toThrow("オーケストレーターに届かない");
   });
 });

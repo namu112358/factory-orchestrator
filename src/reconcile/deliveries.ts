@@ -1,7 +1,7 @@
 import { appJwt } from "../github/read-token.ts";
 import { GithubApiError, GithubReader } from "../github/reader.ts";
 /**
- * 落とした Webhook を数える。指揮が書けない状態から戻ったときに、受け口へ送る Webhook の配達の一覧を読み、書けなくなった時刻以降の
+ * 落とした Webhook を数える。オーケストレーターが書けない状態から戻ったときに、受け口へ送る Webhook の配達の一覧を読み、書けなくなった時刻以降の
  * 失敗した配達を数える。読むのは、リポジトリの Webhook（`docs/runbooks/setup.md` の「GitHub の Webhook を置く」で置くもの）が
  * 1 つあればその配達、無い（または一覧の権限が無い）ときは、受け口を指す GitHub App の Webhook の配達（このリポジトリの分だけ）。
  * リポジトリの一覧は GITHUB_READ_TOKEN か App のインストールのトークン（Webhooks の read が要る）で、App の配達は App の JWT で読む。
@@ -90,9 +90,21 @@ async function countRepositoryHook(
   }
 }
 
+/** App の Webhook が受け口を指しているか。404 のほかの失敗は投げる */
+async function appHookReachesIngest(app: GithubReader): Promise<boolean> {
+  try {
+    const config = await app.client.request("GET /app/hook/config");
+    return appHookIsIngest(config.data);
+  } catch (error) {
+    // リポジトリの hooks と違い、App の JWT で読むこの口の 404 は、権限でなく、App に Webhook が無いこと
+    if (error instanceof GithubApiError && error.status === 404) return false;
+    throw error;
+  }
+}
+
 /**
  * App の Webhook が受け口を指していれば、その配達のうち、このリポジトリの分を数える。
- * App の値が無い・鍵を読めない・受け口を指していなければ null
+ * App の値が無い・鍵を読めない・App に Webhook が無い・受け口を指していなければ null
  */
 async function countAppHook(
   env: ReconcileEnv,
@@ -108,8 +120,7 @@ async function countAppHook(
     fetcher,
   );
   try {
-    const config = await app.client.request("GET /app/hook/config");
-    if (!appHookIsIngest(config.data)) return null;
+    if (!(await appHookReachesIngest(app))) return null;
     const repository = await reader.client.request("GET /repos/{owner}/{repo}", reader.repository);
     const repositoryId = repositoryIdOf(repository.data);
     if (repositoryId === null) return unreadable("api-error");

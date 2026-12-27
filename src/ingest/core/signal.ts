@@ -62,7 +62,7 @@ export function parseSignal(input: unknown): Signal | null {
 }
 
 /**
- * 知らせを、指揮が受ける番の出来事に直す。直せない知らせは null（「無し」）。
+ * 知らせを、オーケストレーターが受ける番の出来事に直す。直せない知らせは null（「無し」）。
  * 生きている知らせ（alive）で、Issue と回があるものだけを、その回の生存（heartbeat）にする。時刻は受けた時刻を使う。
  */
 export function signalToTurnEvent(signal: Signal, time: number): IssueTurnEvent | null {

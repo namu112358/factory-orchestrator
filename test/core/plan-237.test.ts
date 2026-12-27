@@ -1,7 +1,7 @@
 /**
- * 土台と衝突した係の PR。
+ * 土台と衝突した AI が作った PR。
  * - 今の姿に、PR が土台と衝突しているか（`mergeable`・`mergeable_state`）を足す。計算中（null・unknown）は衝突していないものとする
- * - 係の PR が衝突していたら直しの回を起動する。直しの上限・同じ頭に 2 度頼まないは、今の直しの決まりのまま
+ * - AI が作った PR が衝突していたら直しの回を起動する。直しの上限・同じ頭に 2 度頼まないは、今の直しの決まりのまま
  * - 人が進めている PR では起動しない
  * - 衝突を読むのは、衝突が決め手になりうるとき（チェックが通った・CI のチェックが無い開いた PR）だけ
  */
@@ -77,7 +77,7 @@ const run = (o: Partial<RunRow> & Pick<RunRow, "run" | "job">): RunRow => ({
   ...o,
 });
 
-/** 係の実装の回が PR 20 を作って終えた台帳（ほかの回を後ろに足せる） */
+/** AI の実装の回が PR 20 を作って終えた台帳（ほかの回を後ろに足せる） */
 const ledger = (...more: RunRow[]): Ledger => ({
   ...emptyLedger(ISSUE),
   runs: [
@@ -91,7 +91,7 @@ const fires = (p: Plan) =>
   p.actions.filter((a): a is Extract<PlanAction, { type: "fire" }> => a.type === "fire");
 const NOW = T0 + 3 * HOUR;
 
-describe("係の PR が土台と衝突した", () => {
+describe("AI が作った PR が土台と衝突した", () => {
   it("チェックが通っていても Approve 待ちにせず、直しの回を起動する（Ready も頼まない）", () => {
     const p = plan(ledger(), observed({ pull: pull({ conflict: true, draft: true }) }), NOW);
     assert.equal(p.phase, "fix-wait");
@@ -230,7 +230,7 @@ describe("係の PR が土台と衝突した", () => {
 });
 
 describe("人が進めている PR では起動しない（今のまま）", () => {
-  it("係の回が無いのに開いた PR が衝突している → 人が進めている。起動しない・人待ちにしない", () => {
+  it("AI の回が無いのに開いた PR が衝突している → 人が進めている。起動しない・人待ちにしない", () => {
     const p = plan(
       emptyLedger(ISSUE),
       observed({ labels: [LABELS.implement], pull: pull({ conflict: true }) }),

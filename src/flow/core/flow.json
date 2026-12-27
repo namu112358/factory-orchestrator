@@ -3,7 +3,7 @@
     {
       "name": "next:refine",
       "color": "c5def5",
-      "description": "リファインメントを頼む（回を取ったら係が外す）",
+      "description": "リファインメントを頼む（回を取ったら自動で外れる）",
       "addedBy": ["human"]
     },
     {
@@ -15,7 +15,7 @@
     {
       "name": "next:human",
       "color": "d4c5f9",
-      "description": "人と対話するセッションで進める（係は起動しない。next:implement より勝つ）",
+      "description": "人と対話するセッションで進める（自動では起動しない。next:implement より勝つ）",
       "addedBy": ["human", "director"]
     },
     {
@@ -33,7 +33,7 @@
     {
       "name": "state:working",
       "color": "fbca04",
-      "description": "AI が回を取って作業中（係だけが付け外しする）",
+      "description": "AI が回を取って作業中（自動で付け外しする。人は触らない）",
       "addedBy": ["director"]
     }
   ],
@@ -118,6 +118,14 @@
       "meaning": "起動を待つ上限を過ぎた"
     },
     {
+      "id": "fire-mismatch",
+      "by": "director",
+      "jobs": [],
+      "wait": "fire-mismatch",
+      "adds": [],
+      "meaning": "起動したセッションが、宛先（Worker の URL かリポジトリ）が合わないので回を取らないと知らせた"
+    },
+    {
       "id": "stopped",
       "by": "director",
       "jobs": [],
@@ -134,7 +142,7 @@
       "humanRelease": true,
       "unlock": null,
       "cause": "Routine が人に確かめることがあって blocked で終えた。確認事項は Issue のコメントにある",
-      "todo": "Issue のコメントで問いに答える（答えると係が同じ仕事を続ける）。本文を書き直したときは、その旨をコメントに書く。ラベルを外しても続く"
+      "todo": "Issue のコメントで問いに答える（答えると同じ仕事が自動で続く）。本文を書き直したときは、その旨をコメントに書く。ラベルを外しても続く"
     },
     {
       "id": "answer-loop",
@@ -143,7 +151,7 @@
       "humanRelease": true,
       "unlock": null,
       "cause": "同じ仕事の回が、続けて blocked で終えた回数が上限（MAX_BLOCKED）に達した（答えても同じ所で止まり続けている）",
-      "todo": "Issue と問いのコメントを読み、本文を書き直すか進め方を決める（人が進めるなら next:human を付ける）。係に続けさせるなら state:needs-help を外す"
+      "todo": "Issue と問いのコメントを読み、本文を書き直すか進め方を決める（人が進めるなら next:human を付ける）。自動で続けるなら state:needs-help を外す"
     },
     {
       "id": "routine-failed",
@@ -173,6 +181,15 @@
       "todo": "起動の口の設定（docs/design/routines.md）と Routine の状態を確かめて直し、state:needs-help を外す"
     },
     {
+      "id": "fire-mismatch",
+      "kind": "help",
+      "slack": "fire-mismatch",
+      "humanRelease": true,
+      "unlock": "今の PR が通った",
+      "cause": "起動の口が、別のリポジトリか別の Worker の Routine を指している（起動したセッションが、宛先が合わないので回を取らなかった）",
+      "todo": "口の Routine に付けたリポジトリと、その Routine の環境の FACTORY_WORKER_URL を、起動するリポジトリと Worker に合わせ、state:needs-help を外す"
+    },
+    {
       "id": "check-halted",
       "kind": "help",
       "slack": "help",
@@ -188,7 +205,7 @@
       "humanRelease": true,
       "unlock": "今の PR が通った、または頭の commit が入ったときと違う",
       "cause": "PR のチェックが落ちた（変更の要求・土台との衝突を含む）まま、直しの回数が上限（MAX_FIXES）に達し、見直し（reassess）の回数も上限（MAX_REASSESS）に達した",
-      "todo": "PR を自分で直して push する（衝突なら土台を merge で取り込む）か、方針を Issue に書き直す。係に続けさせるなら state:needs-help を外す"
+      "todo": "PR を自分で直して push する（衝突なら土台を merge で取り込む）か、方針を Issue に書き直す。自動で続けるなら state:needs-help を外す"
     },
     {
       "id": "ready-failed",
@@ -205,8 +222,8 @@
       "slack": "pr-closed",
       "humanRelease": true,
       "unlock": "今の PR が開いて見える",
-      "cause": "係の回が作った PR が、マージされずに閉じた",
-      "todo": "PR を開き直すか、進め方を決めて Issue に書く。係に続けさせるなら state:needs-help を外す"
+      "cause": "AI の回が作った PR が、マージされずに閉じた",
+      "todo": "PR を開き直すか、進め方を決めて Issue に書く。自動で続けるなら state:needs-help を外す"
     },
     {
       "id": "human",
@@ -223,7 +240,7 @@
       "slack": "missing",
       "humanRelease": false,
       "unlock": "合図がある（next:refine か next:implement）",
-      "cause": "係が着手した後で、続けるのに要る合図が足りなくなった（ふつうは人が next:implement を外したとき）",
+      "cause": "着手した後で、続けるのに要る合図が足りなくなった（ふつうは人が next:implement を外したとき）",
       "todo": "続けさせるなら next:refine か next:implement を付ける。人が進めるなら何もしない"
     },
     {
@@ -241,8 +258,17 @@
       "slack": "reopened",
       "humanRelease": true,
       "unlock": "頭の commit が替わった・PR が開いていない・直しが要る・チェックが止まった、のどれか（開き直しで CI が走り直す pending では解かない）",
-      "cause": "係の PR が、チェックは通っているのに Mergify の列に戻っていない。人が閉じて開き直した後に頭の commit が替わっていない（Mergify は新しい commit が積まれるまで列に入れ直さない）か、列から外れた後に、係の土台の取り込み（1 つの PR に 1 回）でも戻らない・取り込むものが無い",
+      "cause": "AI が作った PR が、チェックは通っているのにマージの列に戻っていない。人が閉じて開き直した後に頭の commit が替わっていない（新しい commit が積まれるまで列に入れ直されない）か、列から外れた後に、自動の土台の取り込み（1 つの PR に 1 回）でも戻らない・取り込むものが無い",
       "todo": "PR のブランチに土台の最新を取り込むか、空でない commit を積む。マージしないなら、PR を閉じるか進め方を Issue に書いて state:needs-help を外す"
+    },
+    {
+      "id": "gate-missing",
+      "kind": "help",
+      "slack": "gate-missing",
+      "humanRelease": true,
+      "unlock": "欠けていた門のチェックが付いて全部通った・PR が開いていない・直しが要る・チェックが止まった、のどれか",
+      "cause": "AI が作った PR が CI とレビューに通っているのに、門のチェック（rules.ts の GATE_CHECKS）のどれかが付かず、マージの列に入れない。自動で何度か動かし直しても付かない（間隔を延ばしながら、付くまで続けている）",
+      "todo": "付いていないチェックの App とワークフローの状態を確かめて直す（直れば、次の動かし直しで付く。待てなければ流し直す）。マージしないなら、PR を閉じるか進め方を Issue に書いて state:needs-help を外す"
     },
     {
       "id": "pr-merged",
@@ -250,7 +276,7 @@
       "slack": "pr-merged",
       "humanRelease": true,
       "unlock": null,
-      "cause": "係の回が作った PR が、Issue を閉じる結び方をせずにマージされ、Issue が開いたまま（受入条件を満たしたかは係には分からない）",
+      "cause": "AI の回が作った PR が、Issue を閉じる結び方をせずにマージされ、Issue が開いたまま（受入条件を満たしたかは自動では分からない）",
       "todo": "PR の差分が受入条件を満たしていれば Issue を閉じる。残りがあれば Issue に書いて state:needs-help を外す（AI に続けさせるなら、その後に next:implement を付け直す）"
     }
   ],
@@ -258,12 +284,12 @@
     {
       "id": "approval",
       "text": "Approve を待っている",
-      "action": "PR のチェック（check・pullfrog-approval）と Mergify の状態を確かめる。止まっていれば流し直す"
+      "action": "PR のチェック（CI とレビューの合否）とマージの列の状態を確かめる。止まっていれば流し直す"
     },
     {
       "id": "answer",
       "text": "問いへの答え待ち",
-      "action": "Issue のコメントで問いに答える（答えると係が続ける）"
+      "action": "Issue のコメントで問いに答える（答えると自動で続く）"
     },
     {
       "id": "help",
@@ -279,6 +305,11 @@
       "id": "fire",
       "text": "起動できなかった",
       "action": "起動の口の設定と Routine の状態を確かめて直し、state:needs-help を外す"
+    },
+    {
+      "id": "fire-mismatch",
+      "text": "起動の口の宛先が合わない",
+      "action": "口の Routine に付けたリポジトリと、その環境の FACTORY_WORKER_URL を直し、state:needs-help を外す"
     },
     {
       "id": "pr-closed",
@@ -302,8 +333,13 @@
     },
     {
       "id": "reopened",
-      "text": "係の PR が Mergify の列に戻っていない（開き直した・列から外れた）",
+      "text": "AI が作った PR がマージの列に戻っていない（開き直した・列から外れた）",
       "action": "PR のブランチに土台の最新を取り込むか、空でない commit を積む"
+    },
+    {
+      "id": "gate-missing",
+      "text": "AI が作った PR に、必須の App のチェックが付かない",
+      "action": "PR の Checks で付いていないチェックの App とワークフローの状態を確かめて直す（動かし直しは、間隔を延ばしながら自動で続けている）"
     },
     {
       "id": "pr-merged",
@@ -364,14 +400,14 @@
       "kind": "risk",
       "rank": 2,
       "color": "d93f0b",
-      "description": "危険度の見込み Severe（番人を変える。気付けなくなる）。自動のリファインメントで拾わない"
+      "description": "危険度の見込み Severe（番人を変える。気付けなくなる）。自動の範囲の外"
     },
     {
       "name": "risk:critical",
       "kind": "risk",
       "rank": 3,
       "color": "b60205",
-      "description": "危険度の見込み Critical（取り返しがつかない。戻せない・漏れる・外へ出る）。自動のリファインメントで拾わない"
+      "description": "危険度の見込み Critical（取り返しがつかない。戻せない・漏れる・外へ出る）。自動の範囲の外"
     },
     {
       "name": "type:epic",
@@ -420,7 +456,7 @@
       "kind": "effort",
       "rank": 3,
       "color": "3e1f8c",
-      "description": "手間の見込み 4 時間超。分けてから進める。自動のリファインメントで拾わない"
+      "description": "手間の見込み 4 時間超。分けてから進める。自動の範囲の外"
     }
   ],
   "scope": {

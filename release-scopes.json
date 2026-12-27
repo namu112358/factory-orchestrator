@@ -2,16 +2,16 @@
   "scopes": [
     {
       "scope": "director",
-      "heading": "指揮",
+      "heading": "オーケストレーター",
       "emoji": "🧭",
-      "description": "指揮の Durable Object と見直しの判定",
+      "description": "オーケストレーターの Durable Object と見直しの判定",
       "paths": ["src/director/**"]
     },
     {
       "scope": "ingest",
       "heading": "受け口",
       "emoji": "📥",
-      "description": "Worker の入り口・POST /github・POST /signal・指揮へ渡す",
+      "description": "Worker の入り口・POST /github・POST /signal・オーケストレーターへ渡す",
       "paths": ["src/index.ts", "src/ingest/**"]
     },
     {
@@ -26,7 +26,7 @@
       "heading": "起動",
       "emoji": "🚀",
       "description": "キューの受け手・Routine の起動・POST /claim・POST /done",
-      "paths": ["src/dispatch/**", "scripts/generate-fire-ports-key.ts"]
+      "paths": ["src/dispatch/**", "scripts/generate-fire-ports-key.ts", "scripts/open-pull.ts"]
     },
     {
       "scope": "slack",
@@ -83,6 +83,7 @@
         "src/repository/*.ts",
         "src/repository/core/naming.ts",
         "src/repository/core/installation.ts",
+        "src/repository/core/merge-queue.ts",
         "src/repository/core/provision.ts",
         "src/repository/core/queues.ts",
         "src/repository/core/registry.ts",
@@ -113,9 +114,13 @@
       "emoji": "🏷️",
       "description": "CI・版・マージの条件・PR の題の検査",
       "paths": [
+        ".github/workflows/change-class.yml",
         ".github/workflows/ci.yml",
         ".github/workflows/codeql.yml",
         ".github/workflows/pr-title.yml",
+        ".github/workflows/issue-link.yml",
+        ".github/actions/**",
+        ".github/ISSUE_TEMPLATE/**",
         ".github/workflows/release.yml",
         ".github/workflows/pullfrog.yml",
         ".github/zizmor.yml",
@@ -131,11 +136,13 @@
         "release-scopes.json",
         ".mergify.yml",
         ".pullfrog/**",
+        "scripts/check-change-class.ts",
         "scripts/check-pr-title.ts",
         "scripts/debt-gate.ts",
         "scripts/qlty-smells.ts",
         "scripts/release-config.ts",
-        "scripts/release-notes.ts"
+        "scripts/release-notes.ts",
+        "scripts/release-review.ts"
       ]
     },
     {
@@ -143,7 +150,7 @@
       "heading": "仕事の手順",
       "emoji": "📋",
       "description": "Routine の仕事ごとの手順",
-      "paths": ["docs/jobs/**"]
+      "paths": ["docs/jobs/**", "scripts/compare-guides.ts", "scripts/guide-trial/**"]
     },
     {
       "scope": "hooks",
@@ -151,6 +158,20 @@
       "emoji": "🪝",
       "description": "Claude Code のフック",
       "paths": [".claude/hooks/**"]
+    },
+    {
+      "scope": "console",
+      "heading": "管理画面",
+      "emoji": "🖥️",
+      "description": "起動の口を人が登録する画面の Worker",
+      "paths": [
+        "src/console/**",
+        "console/**",
+        "wrangler.console.jsonc",
+        ".github/workflows/deploy-console.yml",
+        "scripts/render-console-config.ts",
+        "scripts/console-*.ts"
+      ]
     }
   ]
 }

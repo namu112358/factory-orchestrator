@@ -66,7 +66,7 @@ export const ENV_NAMES: readonly EnvName[] = [
     name: "GITHUB_READ_TOKEN",
     kind: "secret",
     need: "optional",
-    use: "指揮の見直し・毎時の突き合わせで GitHub を読むトークン",
+    use: "オーケストレーターの見直し・毎時の突き合わせで GitHub を読むトークン",
   },
   // 2 つで 1 組。あれば個人のトークンより先に使う（非公開のリポジトリのチェックの結果は、App でしか読めない）
   {
@@ -74,6 +74,12 @@ export const ENV_NAMES: readonly EnvName[] = [
     kind: "var",
     need: "optional",
     use: "GitHub を読み書きする GitHub App の ID",
+  },
+  {
+    name: "GITHUB_ACCOUNT",
+    kind: "var",
+    need: "optional",
+    use: "対象の GitHub のアカウント（GITHUB_APP_ID を置かず、管理画面から作った App で動く Worker に置く）",
   },
   {
     name: "GITHUB_APP_PRIVATE_KEY",
@@ -85,15 +91,21 @@ export const ENV_NAMES: readonly EnvName[] = [
     name: "GITHUB_PR_APP_ID",
     kind: "var",
     need: "optional",
-    use: "係の PR を作る GitHub App の ID",
+    use: "AI の PR を作る GitHub App の ID",
   },
   {
     name: "GITHUB_PR_APP_PRIVATE_KEY",
     kind: "secret",
     need: "optional",
-    use: "係の PR を作る GitHub App の秘密鍵（PEM）",
+    use: "AI の PR を作る GitHub App の秘密鍵（PEM）",
   },
   { name: "OTLP_KEY", kind: "secret", need: "optional", use: "OpenTelemetry の受け口の鍵" },
+  {
+    name: "SESSION_PULL_KEY",
+    kind: "secret",
+    need: "optional",
+    use: "POST /pull の鍵（人と進めるセッションの PR を App が作る）",
+  },
   // 5 つそろったときだけ Axiom へ流す（docs/runbooks/axiom.md）。秘密はトークンだけ
   { name: "AXIOM_DOMAIN", kind: "var", need: "optional", use: "Axiom の取り込み先のドメイン" },
   { name: "AXIOM_TOKEN", kind: "secret", need: "optional", use: "Axiom に書くトークン" },
@@ -198,11 +210,34 @@ export const ENV_NAMES: readonly EnvName[] = [
     name: "GITHUB_REPOSITORY",
     kind: "var",
     need: "optional",
-    use: "指揮が読むリポジトリ（owner/name）",
+    use: "オーケストレーターが読むリポジトリ（owner/name）",
   },
   { name: "GITHUB_API_URL", kind: "var", need: "optional", use: "GitHub の API の URL" },
   { name: "GIT_SHA", kind: "var", need: "optional", use: "配った commit の SHA" },
   { name: "BUNDLED_PACKAGES", kind: "var", need: "optional", use: "束ねた npm パッケージ" },
+  // Issue のラベル付け（src/dispatch/issue-label.ts）
+  {
+    name: "ISSUE_LABEL_WRITE",
+    kind: "var",
+    need: "optional",
+    use: "Claude API が選んだ見立てのラベルを GitHub に付けるか（無ければ、選んだものを記録するだけ）",
+    flag: true,
+    perRepository: true,
+  },
+  {
+    name: "ISSUE_LABEL_MODEL",
+    kind: "var",
+    need: "optional",
+    use: "見立てのラベルを選ぶ Claude のモデル",
+    perRepository: true,
+  },
+  {
+    name: "ISSUE_LABEL_DAILY_LIMIT",
+    kind: "var",
+    need: "optional",
+    use: "見立てのラベルのために Claude API を呼ぶ、24 時間の回数の上限（0 なら呼ばない）",
+    perRepository: true,
+  },
   // 名前の設定（src/repository/naming.ts。docs/design/naming.md）
   {
     name: "ISSUE_BRANCH",
@@ -227,10 +262,17 @@ export const ENV_NAMES: readonly EnvName[] = [
     perRepository: true,
   },
   {
+    name: "REVIEW_CHECK",
+    kind: "var",
+    need: "optional",
+    use: "レビューの合否のチェック（<App の slug>/<チェックの名前>。none なら使わない）",
+    perRepository: true,
+  },
+  {
     name: "MERGE_QUEUE_CHECK",
     kind: "var",
     need: "optional",
-    use: "マージキューのチェックの名前",
+    use: "マージキューのチェックの名前（none なら使わない）",
     perRepository: true,
   },
   {
@@ -243,12 +285,26 @@ export const ENV_NAMES: readonly EnvName[] = [
   // 起動の口・枠・起動の回数・休みの設定（src/dispatch/ports.ts。docs/design/routines.md）
   { name: "FIRE_PORTS_PER_OWNER", kind: "var", need: "optional", use: "人ごとの口の数" },
   { name: "FIRE_PORT_ORDER", kind: "var", need: "optional", use: "口の選び方" },
-  { name: "WIP_LIMIT_PER_OWNER", kind: "var", need: "optional", use: "人ごとの作業中の上限" },
   {
-    name: "WIP_LIMIT_REFINE_PER_OWNER",
+    name: "WIP_LIMIT_PER_OWNER",
     kind: "var",
     need: "optional",
-    use: "人ごとのリファインメントの上限",
+    use: "人ごとの作業中の上限",
+    perRepository: true,
+  },
+  {
+    name: "WIP_LIMIT_REFINE_PRIORITY_PER_OWNER",
+    kind: "var",
+    need: "optional",
+    use: "人ごとのリファインメントの上限（自動の範囲の外と、見立ての無いもの）",
+    perRepository: true,
+  },
+  {
+    name: "WIP_LIMIT_REFINE_SCOPE_PER_OWNER",
+    kind: "var",
+    need: "optional",
+    use: "人ごとのリファインメントの上限（自動の範囲）",
+    perRepository: true,
   },
   { name: "WIP_LIMIT_TOTAL", kind: "var", need: "optional", use: "全体の作業中の上限" },
   { name: "FIRE_LIMIT", kind: "var", need: "optional", use: "口ごとの起動の回数の上限" },
@@ -262,9 +318,14 @@ export const ENV_NAMES: readonly EnvName[] = [
     name: "FIRE_HOLD_REFINE_AT",
     kind: "var",
     need: "optional",
-    use: "リファインメントを待たせる残り",
+    use: "優先度の枠のリファインメントを待たせる残り",
   },
-  { name: "FIRE_HOLD_IMPLEMENT_AT", kind: "var", need: "optional", use: "実装を待たせる残り" },
+  {
+    name: "FIRE_HOLD_IMPLEMENT_AT",
+    kind: "var",
+    need: "optional",
+    use: "実装と、自動の範囲の枠のリファインメントを待たせる残り",
+  },
   {
     name: "FIRE_LIMIT_PER_ACCOUNT",
     kind: "var",
@@ -272,7 +333,7 @@ export const ENV_NAMES: readonly EnvName[] = [
     use: "アカウントごとの起動の回数の上限",
   },
   { name: "ACCOUNT_REST_MINUTES", kind: "var", need: "optional", use: "アカウントの休みの長さ" },
-  // 指揮の設定（docs/design/director.md）
+  // オーケストレーターの設定（docs/design/director.md）
   { name: "PLAN_COALESCE_MS", kind: "var", need: "optional", use: "合図をまとめる時間" },
   {
     name: "PLAN_READS_PER_HOUR",
@@ -292,9 +353,15 @@ export const ENV_NAMES: readonly EnvName[] = [
     name: "PLAN_AUTO_REFINE",
     kind: "var",
     need: "optional",
-    use: "優先度のラベルで自動のリファインメントを拾うか",
+    use: "合図の無い Issue も、自動のリファインメントで拾うか",
     flag: true,
     perRepository: true,
+  },
+  {
+    name: "PLAN_AUTO_PICK_PER_DAY",
+    kind: "var",
+    need: "optional",
+    use: "自動のリファインメントで 1 日に拾う件数の上限（リポジトリごとに数える）",
   },
   {
     name: "PLAN_OVERLAP_GATE",
@@ -327,13 +394,13 @@ export const ENV_NAMES: readonly EnvName[] = [
     name: "DIRECTOR_ROWS_READ_LIMIT",
     kind: "var",
     need: "optional",
-    use: "指揮の 1 日の読みの行の上限",
+    use: "オーケストレーターの 1 日の読みの行の上限",
   },
   {
     name: "DIRECTOR_ROWS_WRITTEN_LIMIT",
     kind: "var",
     need: "optional",
-    use: "指揮の 1 日の書きの行の上限",
+    use: "オーケストレーターの 1 日の書きの行の上限",
   },
   {
     name: "DIRECTOR_ROWS_ALERT_RATIO",
@@ -352,7 +419,7 @@ export const ENV_NAMES: readonly EnvName[] = [
     name: "INGEST_FORWARD_ALL_CHECKS",
     kind: "var",
     need: "optional",
-    use: "見直しが読まないチェックも指揮へ渡すか",
+    use: "見直しが読まないチェックもオーケストレーターへ渡すか",
     flag: true,
   },
 ];
@@ -382,7 +449,12 @@ export function isKnownEnvName(name: string): boolean {
  */
 const EITHER: readonly (readonly (readonly string[])[])[] = [
   // GitHub に書く資格（src/github/read-token.ts の writeToken）
-  [["GITHUB_APP_ID", "GITHUB_APP_PRIVATE_KEY"], ["GITHUB_WRITE_TOKEN"]],
+  [
+    ["GITHUB_APP_ID", "GITHUB_APP_PRIVATE_KEY"],
+    ["GITHUB_WRITE_TOKEN"],
+    // 管理画面から作った App（D1 の github_apps。src/dispatch/stored-app.ts）
+    ["GITHUB_ACCOUNT", "FIRE_PORTS_PRIVATE_KEY"],
+  ],
 ];
 
 const lackingEither = (present: ReadonlySet<string>): (readonly (readonly string[])[])[] =>

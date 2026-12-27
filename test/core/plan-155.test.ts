@@ -147,7 +147,7 @@ describe("3. 閉じた Issue の進め方のラベル", () => {
     );
   });
 
-  it("係の回の後に閉じた Issue: plan が next:implement を外す。開き直しても、人が付け直すまで起動しない", () => {
+  it("AI の回の後に閉じた Issue: plan が next:implement を外す。開き直しても、人が付け直すまで起動しない", () => {
     const l: Ledger = {
       ...emptyLedger(ISSUE),
       runs: [run({ run: 1, job: "implement", end: "pr-created", endedAt: T0 + HOUR, madePr: 20 })],

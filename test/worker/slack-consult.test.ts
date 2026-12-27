@@ -206,7 +206,7 @@ describe("受け口: 「相談の文を出す」", () => {
     expect(world.writes).toEqual([]);
   });
 
-  it("指揮に聞けないときは、確かめられなかった文で断る", async () => {
+  it("オーケストレーターに聞けないときは、確かめられなかった文で断る", async () => {
     const world = new World();
     const broken: Director = { isHumanEntry: () => Promise.reject(new Error("届かない")) };
     const { response } = await press(world, { director: broken });
@@ -244,7 +244,7 @@ describe("受け口: 台帳のリポジトリの知らせの「相談の文を�
     expect(read.every((c) => c.url.includes(`/repos/${OTHER}/`))).toBe(true);
   });
 
-  it("人の番は、押しに載ったリポジトリの名前の指揮に聞く", async () => {
+  it("人の番は、押しに載ったリポジトリの名前のオーケストレーターに聞く", async () => {
     await env.DB.prepare(
       "INSERT INTO repositories (repository, mode, settings, updated_at) VALUES (?, 'live', '{}', 0)",
     )
