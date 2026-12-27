@@ -3,7 +3,7 @@ import { createFileRoute } from "@tanstack/react-router";
 
 import { AccountOnly } from "@/components/account-only";
 import { ClaudeKeyCard } from "@/components/claude-key-card";
-import { ErrorNote } from "@/components/error-note";
+import { QueryErrorNote } from "@/components/error-note";
 import { LabelWriteCard } from "@/components/label-write-card";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
@@ -21,7 +21,7 @@ function Labels({ account }: Readonly<{ account: string }>) {
   return (
     <>
       {data === undefined ? (
-        <ErrorNote error={error} />
+        <QueryErrorNote error={error} />
       ) : (
         <ClaudeKeyCard account={account} claude={data} />
       )}

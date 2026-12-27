@@ -5,6 +5,7 @@ import { cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { formatTime } from "../../console/src/lib/words.ts";
 import {
   adminApi,
   FakeApi,
@@ -23,6 +24,13 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+/** 時間を置いてから、画面に戻る */
+const focusLater = () => {
+  const later = Date.now() + 60_000;
+  vi.spyOn(Date, "now").mockReturnValue(later);
+  window.dispatchEvent(new Event("visibilitychange"));
+};
+
 describe("入り口", () => {
   it("ログインしていなければ、GitHub でのログインだけを出す", async () => {
     new FakeApi().on("GET /api/me", { error: "ログインしてください" }, 401).install();
@@ -37,9 +45,7 @@ describe("入り口", () => {
     await openAt("/");
     expect(await screen.findByRole("button", { name: "止める" })).toBeTruthy();
     api.on("GET /api/me", { error: "ログインしてください" }, 401);
-    const later = Date.now() + 60_000;
-    vi.spyOn(Date, "now").mockReturnValue(later);
-    window.dispatchEvent(new Event("visibilitychange"));
+    focusLater();
     expect(await screen.findByRole("link", { name: "GitHub でログイン" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "止める" })).toBeNull();
   });
@@ -49,9 +55,7 @@ describe("入り口", () => {
     await openAt("/");
     expect(await screen.findByRole("button", { name: "止める" })).toBeTruthy();
     api.on("GET /api/me", { error: "今は読めません" }, 503);
-    const later = Date.now() + 60_000;
-    vi.spyOn(Date, "now").mockReturnValue(later);
-    window.dispatchEvent(new Event("visibilitychange"));
+    focusLater();
     expect(await screen.findByText("今は読めません")).toBeTruthy();
     expect(screen.getByRole("button", { name: "止める" })).toBeTruthy();
     expect(screen.getAllByRole("main")).toHaveLength(1);
@@ -68,10 +72,70 @@ describe("入り口", () => {
     expect(screen.queryByRole("button", { name: "止める" })).toBeNull();
   });
 
-  it("通信が切れたときは、読み込み直すよう伝える", async () => {
-    new FakeApi().install();
+  it("初めから通信できないときは、もう一度読み込める", async () => {
+    const api = new FakeApi().install();
     await openAt("/");
-    expect(await screen.findByText("通信できませんでした。読み込み直してください")).toBeTruthy();
+    expect(await screen.findByText("通信できませんでした")).toBeTruthy();
+    api.on("GET /api/me", { error: "ログインしてください" }, 401);
+    await userEvent.click(screen.getByRole("button", { name: "もう一度読み込む" }));
+    expect(await screen.findByRole("link", { name: "GitHub でログイン" })).toBeTruthy();
+  });
+
+  it("開いたまま全部の読み込みが届かなくなったら、いつの内容かを 1 つだけ出し、届いたら消す", async () => {
+    const api = adminApi();
+    await openAt("/");
+    expect(await screen.findByRole("button", { name: "止める" })).toBeTruthy();
+    const read = formatTime(Date.now());
+    const answers = new Map(api.answers);
+    api.answers.clear();
+    focusLater();
+    const note = await screen.findByRole("alert");
+    expect(note.textContent).toContain("通信できませんでした");
+    expect(note.textContent).toContain(`${read} に読み込んだ内容です`);
+    expect(screen.getByRole("button", { name: "止める" })).toBeTruthy();
+    for (const [asked, answer] of answers) api.answers.set(asked, answer);
+    await userEvent.click(await screen.findByRole("button", { name: "もう一度読み込む" }));
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+  });
+
+  it("一度も読めていない読み込みがあっても、残っている中身の時刻を出す", async () => {
+    const api = adminApi().on(`GET ${PORTS}`, { error: "今は読めません" }, 503);
+    await openAt("/");
+    expect(await screen.findByRole("button", { name: "止める" })).toBeTruthy();
+    const read = formatTime(Date.now());
+    api.expireAccess();
+    focusLater();
+    expect(await screen.findByText(new RegExp(`${read} に読み込んだ内容です`, "u"))).toBeTruthy();
+  });
+
+  it("端末がオフラインの間も、読み直しと切り替えの失敗を伝え、戻ったら自動で読み直す", async () => {
+    const api = adminApi();
+    await openAt("/");
+    const stop = await screen.findByRole("button", { name: "止める" });
+    const answers = new Map(api.answers);
+    api.answers.clear();
+    window.dispatchEvent(new Event("offline"));
+    try {
+      await userEvent.click(stop);
+      expect(await screen.findByText(/に読み込んだ内容です/u)).toBeTruthy();
+      // 画面の上の知らせと、押した切り替えの下
+      expect(screen.getAllByText("通信できませんでした")).toHaveLength(2);
+      for (const [asked, answer] of answers) api.answers.set(asked, answer);
+    } finally {
+      window.dispatchEvent(new Event("online"));
+    }
+    await waitFor(() => expect(screen.queryByText(/に読み込んだ内容です/u)).toBeNull());
+  });
+
+  it("Access の期限が切れたら、ログインし直すよう伝える", async () => {
+    const api = adminApi();
+    await openAt("/");
+    expect(await screen.findByRole("button", { name: "止める" })).toBeTruthy();
+    api.expireAccess();
+    focusLater();
+    expect(await screen.findByRole("button", { name: "ログインし直す" })).toBeTruthy();
+    expect(screen.getAllByRole("alert")).toHaveLength(1);
+    expect(screen.getByRole("button", { name: "止める" })).toBeTruthy();
   });
 
   it("入れるアカウントが無い人には、使える人の条件を出す", async () => {

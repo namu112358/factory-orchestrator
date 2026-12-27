@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 
 import { ConfirmDialog } from "@/components/confirm-dialog";
-import { ErrorNote } from "@/components/error-note";
+import { ErrorNote, QueryErrorNote } from "@/components/error-note";
 import { RepositoryHeading } from "@/components/repository-heading";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
@@ -19,7 +19,7 @@ type RowProps = Readonly<{ account: string; repository: LabelWrite; canSwitch: b
 
 export function LabelWriteCard({ account }: Readonly<{ account: string }>) {
   const { data, error } = useQuery(labelWritesQuery(account));
-  if (data === undefined) return <ErrorNote error={error} />;
+  if (data === undefined) return <QueryErrorNote error={error} />;
   return (
     <Card>
       <CardHeader>
@@ -32,7 +32,7 @@ export function LabelWriteCard({ account }: Readonly<{ account: string }>) {
         </CardDescription>
       </CardHeader>
       <CardContent>
-        <ErrorNote error={error} />
+        <QueryErrorNote error={error} />
         {data.repositories.length === 0 && <p>見ているリポジトリがありません。</p>}
         <ul>
           {data.repositories.map((repository) => (
