@@ -12,7 +12,7 @@ pnpm run format:check  # Oxfmt（直すときは pnpm run format）
 pnpm run lint          # Oxlint（警告も落とす）・knip・dependency-cruiser（モジュールの向き）・ast-grep（決まり）・負債の増え（Fallow・Qlty）
 ```
 
-CI（`.github/workflows/ci.yml` の `check`）が、PR ごとに同じ 4 つを流します（`pnpm test` の代わりに、同じテストにカバレッジを足した `pnpm run test:coverage`）。
+CI（`.github/workflows/ci.yml` の `check`）が、PR ごとに同じ 4 つを流します（`pnpm test` の代わりに、同じテストにカバレッジを足した `pnpm run test:coverage`）。CI は検査を 1 つずつ段に分け、落ちても最後まで流し、落ちた検査の名前と場所を PR の注釈と実行のまとめに出します。
 
 `pnpm run lint` の負債の検査（`scripts/debt-gate.ts`）は、`origin/main` との merge-base を土台にして、変更が足した負債（Fallow の audit・Qlty の smells）だけで落とします。`origin/main` が古いと関係ない差分まで見るので、先に `git fetch origin main` をします。Qlty CLI は初回に `qlty-releases.s3.amazonaws.com` から取ります（版と hash は `scripts/qlty-smells.ts`）。
 
@@ -66,6 +66,7 @@ CI（`.github/workflows/ci.yml` の `check`）が、PR ごとに同じ 4 つを�
 | `src/flow/core/flow.json`                                                                 | 流れの定義（ラベル・仕事・終わり方・人待ちの理由・Slack の理由）。コードとの一致は `test/core/flow.test.ts` が確かめる                                    |
 | `sonar-project.properties`                                                                | SonarQube Cloud の解析の範囲（本体とテストの分け方）とカバレッジ（CI の `sonar` のジョブが送る。自動解析は使わない）                                      |
 | `scripts/console-demo.ts`・`scripts/console-demo-data.ts`                                 | 見本のデータで動く管理画面（`docs/design/console.md`）                                                                                                    |
+| `scripts/annotations.ts`・`scripts/node-test-annotations.ts`                              | CI で落ちた場所を PR に出す注釈（Fallow・Qlty・node:test。整形・dependency-cruiser・gitleaks は検査の名前だけ）                                           |
 | `scripts/compare-guides.ts`・`scripts/guide-trial/`                                       | 手順書の 2 つの版を、過去の Issue の見本で流して比べる（人が頼んだときだけ流す。`docs/results/compare-guides.md`）                                        |
 | `socket.yml`                                                                              | Socket for GitHub の設定（必須チェックの PR Alerts をダッシュボードで切らせない。どれで落とすかはダッシュボードの Policies）                              |
 | `sgconfig.yml`・`ast-grep/`                                                               | AGENTS.md の決まりを構文木で確かめる規則（`rules/`）と、その見本（`rule-tests/`）                                                                         |
