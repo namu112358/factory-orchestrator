@@ -4,6 +4,9 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, it } from "node:test";
+import type { TestEvent } from "node:test/reporters";
+
+import nodeTestJunit from "../../scripts/node-test-junit.ts";
 
 const REPORTER = resolve(import.meta.dirname, "../../scripts/node-test-junit.ts");
 const TESTS = `
@@ -35,9 +38,7 @@ describe("node:test の JUnit", () => {
         { cwd: dir, encoding: "utf8", env },
       );
       assert.equal(status, 1);
-      const cases = [...stdout.matchAll(/<testcase name="([^"]*)"/gu)].map(([, name]) =>
-        name.replaceAll("&gt;", ">"),
-      );
+      const cases = [...stdout.matchAll(/<testcase name="([^"]*)"/gu)].map(([, name]) => name);
       assert.deepEqual(
         cases,
         ["a.test.mjs", "b.test.mjs"].flatMap((file) => [
@@ -50,5 +51,32 @@ describe("node:test の JUnit", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  // 上のテストは別のプロセスで流すので、カバレッジに数えられない。同じ形の出来事を直に渡す
+  it("ファイルの分からないテストは、組と題だけにする", async () => {
+    const at = (type: string, name: string, nesting: number, file?: string) => ({
+      type,
+      data: { name, nesting, file, details: { duration_ms: 1 }, testNumber: 1 },
+    });
+    const events = [
+      at("test:start", "組", 0),
+      at("test:start", "題", 1),
+      at("test:pass", "題", 1),
+      at("test:pass", "組", 0),
+      at("test:start", "題", 0, join(process.cwd(), "test/a.test.ts")),
+      at("test:pass", "題", 0, join(process.cwd(), "test/a.test.ts")),
+      { type: "test:diagnostic", data: { message: "終わり", nesting: 0 } },
+    ];
+    async function* source() {
+      yield* events as TestEvent[];
+    }
+    let xml = "";
+    for await (const chunk of nodeTestJunit(source())) xml += chunk;
+    assert.deepEqual(
+      [...xml.matchAll(/<testcase name="([^"]*)"/gu)].map(([, name]) => name),
+      ["組 > 題", "test/a.test.ts > 題"],
+    );
+    assert.match(xml, /終わり/u);
   });
 });
