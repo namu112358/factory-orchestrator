@@ -37,6 +37,36 @@ describe("Fallow の結果の注釈", () => {
     ]);
   });
 
+  it("前からある複雑さの悪化と、重複の場所の全部も出す", () => {
+    const worse = { path: "src/a.ts", line: 9, name: "f", introduced: false };
+    const json = {
+      complexity: {
+        findings: [
+          { ...worse, attribution: "worsened", effective_severity: "error" },
+          { ...worse, attribution: "inherited", effective_severity: "error" },
+        ],
+      },
+      duplication: {
+        clone_groups: [
+          {
+            introduced: true,
+            effective_severity: "error",
+            instances: [
+              { file: "src/b.ts", start_line: 2 },
+              { file: "src/c.ts", start_line: 5 },
+            ],
+          },
+        ],
+        clone_regions: [{ introduced: true }],
+      },
+    };
+    assert.deepEqual(fallowAnnotations(json), [
+      { title: "Fallow: complexity", message: "complexity: f", path: "src/a.ts", line: 9 },
+      { title: "Fallow: duplication", message: "duplication", path: "src/b.ts", line: 2 },
+      { title: "Fallow: duplication", message: "duplication", path: "src/c.ts", line: 5 },
+    ]);
+  });
+
   it("読めない形なら空", () => {
     assert.deepEqual(fallowAnnotations(null), []);
     assert.deepEqual(fallowAnnotations({ dead_code: [] }), []);

@@ -45,20 +45,34 @@ const fallowAnnotation = (kind: string, found: Record<string, unknown>): Annotat
   };
 };
 
+/** 重複は、写しのある場所の全部を持つ。どれが足した側かは分からないので、全部に出す */
+const cloneAnnotations = (found: Record<string, unknown>): Annotation[] =>
+  recordsIn(found.instances).map((at) =>
+    fallowAnnotation("duplication", { path: at.file, line: at.start_line }),
+  );
+
+/** 足したものと、前からあって悪化したもの（.fallowrc.json の audit.worsened） */
+const isCause = (found: Record<string, unknown>): boolean =>
+  (found.introduced === true || found.attribution === "worsened") &&
+  found.effective_severity !== "warn";
+
 /**
- * `fallow audit --format json` の答えから、変更が足したもの（introduced）で、落とす重さのものだけを出す。ほかは落ちた理由でない。
+ * `fallow audit --format json` の答えから、落ちた理由だけを出す。
  * 形が変わって読めないときは空（合否は Fallow の終了コードで決める）
  */
 export const fallowAnnotations = (json: unknown): Annotation[] => {
   const report = isRecord(json) ? json : {};
-  // 複雑さは種類の名前を持たない（findings の 1 つだけ）
-  const complexity = isRecord(report.complexity) ? { complexity: report.complexity.findings } : {};
-  return [report.dead_code, complexity, report.duplication]
-    .filter(isRecord)
-    .flatMap((group) => Object.entries(group))
-    .flatMap(([kind, list]) =>
+  const [deadCode, complexity, duplication] = [
+    report.dead_code,
+    report.complexity,
+    report.duplication,
+  ].map((part) => (isRecord(part) ? part : {}));
+  return [
+    ...Object.entries({ ...deadCode, complexity: complexity.findings }).flatMap(([kind, list]) =>
       recordsIn(list)
-        .filter((found) => found.introduced === true && found.effective_severity !== "warn")
+        .filter(isCause)
         .map((found) => fallowAnnotation(kind, found)),
-    );
+    ),
+    ...recordsIn(duplication.clone_groups).filter(isCause).flatMap(cloneAnnotations),
+  ];
 };
