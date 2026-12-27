@@ -231,13 +231,6 @@ export const ENV_NAMES: readonly EnvName[] = [
     use: "見立てのラベルを選ぶ Claude のモデル",
     perRepository: true,
   },
-  {
-    name: "ISSUE_LABEL_DAILY_LIMIT",
-    kind: "var",
-    need: "optional",
-    use: "見立てのラベルのために Claude API を呼ぶ、24 時間の回数の上限（0 なら呼ばない）",
-    perRepository: true,
-  },
   // 名前の設定（src/repository/naming.ts。docs/design/naming.md）
   {
     name: "ISSUE_BRANCH",
