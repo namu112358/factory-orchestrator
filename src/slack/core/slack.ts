@@ -20,7 +20,14 @@ import {
 } from "../../flow/core/schema.ts";
 import { HUMAN_REASONS, type HumanReason, type IssueState } from "../../flow/core/types.ts";
 import { DeployNoticeSchema } from "./deploy-notice.ts";
-import { boldLine, cutMrkdwn, escapeSlack, inlineMrkdwn, toMrkdwn } from "./mrkdwn.ts";
+import {
+  boldLine,
+  cutMrkdwn,
+  escapeSlack,
+  inlineMrkdwn,
+  linesToMrkdwn,
+  toMrkdwn,
+} from "./mrkdwn.ts";
 import {
   emptySlots,
   type OwnerSlots,
@@ -28,7 +35,7 @@ import {
   ownerSlotsText,
   slotUseOf,
 } from "./owner-slots.ts";
-import { parseQuestionDoc } from "./questions.ts";
+import { parseQuestionDoc, type QuestionDoc } from "./questions.ts";
 import { type ActionButton, actionButtons, type DmInput } from "./slack-action.ts";
 
 /**
@@ -219,12 +226,14 @@ export const MAX_QUESTION_SECTIONS = 50 - 6;
 
 export const QUESTION_MORE = "\n…（続きは Issue）";
 
-const questionSection = (q: { number: number; text: string; choices: string[]; notes: string }) =>
-  [
+const questionSection = (q: QuestionDoc["questions"][number]) => {
+  const notes = linesToMrkdwn(q.notes);
+  return [
     boldLine(`${q.number}. ${q.text}`),
     ...q.choices.map((c) => `• ${inlineMrkdwn(c)}`),
-    ...(toMrkdwn(q.notes) === "" ? [] : ["", toMrkdwn(q.notes)]),
+    ...(notes === "" ? [] : ["", notes]),
   ].join("\n");
+};
 
 /**
  * 問いのコメントを、DM の section の文の並びにする。決まった形なら前置きと問いごとに 1 つ、合わなければ全体で 1 つ。
@@ -233,7 +242,9 @@ const questionSection = (q: { number: number; text: string; choices: string[]; n
 export function questionSections(body: string): string[] {
   const doc = parseQuestionDoc(body);
   const texts = (
-    doc === null ? [toMrkdwn(body)] : [toMrkdwn(doc.preface), ...doc.questions.map(questionSection)]
+    doc === null
+      ? [toMrkdwn(body)]
+      : [linesToMrkdwn(doc.preface), ...doc.questions.map(questionSection)]
   ).filter((t) => t !== "");
   const out: string[] = [];
   for (const [index, text] of texts.entries()) {
