@@ -206,7 +206,7 @@ export function splitComment(o: {
   auto?: boolean;
 }): string {
   const { children, rest, covers } = o.plan;
-  const at = new Map([
+  const at = new Map<string, string>([
     ...children.map((c, i): [string, string] => [c.key, String(i + 1)]),
     [REST, "この Issue"],
   ]);
