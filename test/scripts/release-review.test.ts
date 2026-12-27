@@ -29,7 +29,7 @@ describe("reviewComment", () => {
   });
   const source = { repository: "o/r", tag: "v1.0.0" };
 
-  it("大きい変更を先に出し、区分の無い PR と、見えない変更を畳み、残りは数だけにする", () => {
+  it("大きい変更とリスクが高い変更を畳まずに出し、区分の無い PR を畳み、残りは数だけにする", () => {
     const text = reviewComment(
       [
         pull(1, "区分: 小さい — x"),
@@ -42,7 +42,7 @@ describe("reviewComment", () => {
       source,
     );
     assert.ok(text.startsWith(MARKER));
-    const order = ["| #2 |", "| #3 |", "<details>", "| #4 |", "- #5 題5"].map((s) =>
+    const order = ["| #2 |", "| #3 |", "| #4 |", "<details>", "- #5 題5"].map((s) =>
       text.indexOf(s),
     );
     assert.ok(!order.includes(-1));
