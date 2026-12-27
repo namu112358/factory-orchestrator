@@ -113,4 +113,24 @@ describe("止まった会話の印", () => {
     vi.setSystemTime(Date.now() + 3 * DAY);
     expect(await hour()).toEqual([]);
   });
+
+  it("timeline を読み切れない Issue からは外さない", async () => {
+    const f = await Factory.create("live");
+    session(f, ISSUE, 4);
+    // 偽の GitHub はページを分けないので、1 ページ分を置けば、どのページにも続きがあるように見える
+    f.github.pulls.push(
+      ...Array.from({ length: 100 }, (_, i) => ({
+        number: 9000 + i,
+        ref: `claude/${i}`,
+        sha: SHA(900),
+        state: "closed" as const,
+        draft: false,
+        mergedAt: new Date(Date.now() - 10 * DAY).toISOString(),
+        body: `Refs #${ISSUE}`,
+      })),
+    );
+    await f.cron();
+    await f.pump();
+    expect(writesTo(f, ISSUE)).toEqual([]);
+  });
 });
