@@ -219,7 +219,7 @@ function attributesOf(list: unknown): { all: Map<string, Scalar | undefined>; ke
     }
   }
   const keys = [...all.keys()].filter((k) => !PERSON_KEY.test(k));
-  return { all, keys: keys.sort(byCodeUnit).slice(0, MAX_KEYS) };
+  return { all, keys: keys.toSorted(byCodeUnit).slice(0, MAX_KEYS) };
 }
 
 function pick(all: Map<string, Scalar | undefined>, allowed: ReadonlySet<string>): Attributes {
