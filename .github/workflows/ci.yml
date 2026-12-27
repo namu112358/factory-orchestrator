@@ -13,6 +13,9 @@ on:
 permissions:
   contents: read
 
+# 版の PR（release-please）では、どのジョブも流さない（sonar と flaky-tests は、前のジョブが飛ぶので飛ぶ）。main への push のたびに
+# 作り直され、中身は main で確かめ済みの変更と、版の番号・変更履歴だけ。門（.mergify.yml）も CI を求めない。GITHUB_TOKEN で作った PR でも、
+# 人が画面で実行を承認すると流れる。名前だけでなく作者も見るのは、人や AI がこの名前のブランチで CI を外せないように（Issue #1087）
 jobs:
   # Trunk Dynamic CI に、この変更で流すジョブを聞く。Trunk のリポジトリの設定が Learning のモードの間は、答えを記録するだけで
   # 何も飛ばさない。鍵（TRUNK_API_TOKEN）が無い・Trunk に届かない・答えが無いときは、出力が空になり全部流れる（fork の PR も）。
@@ -24,7 +27,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     if: >-
-      github.event_name == 'pull_request' ||
+      (github.event_name == 'pull_request' &&
+      !(startsWith(github.head_ref, 'release-please--') && github.event.pull_request.user.login == 'github-actions[bot]')) ||
       startsWith(github.ref, 'refs/heads/trunk-merge/')
     permissions:
       contents: read
@@ -56,6 +60,7 @@ jobs:
     needs: [dynamic-ci]
     if: >-
       !cancelled() &&
+      !(startsWith(github.head_ref, 'release-please--') && github.event.pull_request.user.login == 'github-actions[bot]') &&
       needs.dynamic-ci.outputs.check-static != 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -166,6 +171,7 @@ jobs:
     needs: [dynamic-ci]
     if: >-
       !cancelled() &&
+      !(startsWith(github.head_ref, 'release-please--') && github.event.pull_request.user.login == 'github-actions[bot]') &&
       needs.dynamic-ci.outputs.check-node != 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -199,6 +205,7 @@ jobs:
     needs: [dynamic-ci]
     if: >-
       !cancelled() &&
+      !(startsWith(github.head_ref, 'release-please--') && github.event.pull_request.user.login == 'github-actions[bot]') &&
       needs.dynamic-ci.outputs.check-worker != 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -239,7 +246,9 @@ jobs:
   check:
     name: check
     needs: [check-static, check-node, check-worker]
-    if: ${{ !cancelled() }}
+    if: >-
+      !cancelled() &&
+      !(startsWith(github.head_ref, 'release-please--') && github.event.pull_request.user.login == 'github-actions[bot]')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
