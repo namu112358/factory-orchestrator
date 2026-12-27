@@ -89,3 +89,5 @@
 push の前のレビューで 3 回続けて差し戻されたときも `blocked` です（通らなかった指摘の要点を Issue に書いた後）。
 
 `/done` を呼ぶとき、push の前のレビューを始めていたら、本文に `prereview`（回数と結果）を足します。形は [prereview.md](prereview.md) の「終わりの知らせ方」にあります。
+
+要る仕事を範囲の外にしたなら、`leftovers` も足します（[start.md](start.md) の「範囲の外にした仕事を知らせる」）。
