@@ -66,7 +66,7 @@ export function formatPort(ref: PortRef): string {
 
 /** formatPort の逆。形の合わない名前は null */
 export function parsePort(name: string): PortRef | null {
-  const m = /^(?:default|login:([^#/]+))(?:\/(refine|implement))?(?:#([2-9]|[1-9][0-9]))?$/u.exec(
+  const m = /^(?:default|login:([^#/]+))(?:\/(refine|implement))?(?:#([2-9]|[1-9]\d))?$/u.exec(
     name,
   );
   if (!m) return null;
