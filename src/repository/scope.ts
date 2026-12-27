@@ -105,13 +105,16 @@ export async function scopeOfPrefix<E extends ScopeEnv & Queues>(
 
 /**
  * リポジトリの載っていない依頼（環境変数のリポジトリのもの）の環境変数。台帳を読めない間に積んだ依頼も載っていないので、
- * 行があれば、マージに関わる設定（Merge Mode・Trunk の 2 つと、それが読む MERGE_QUEUE_CHECK）だけは行の値にする
+ * 行があれば、マージに関わる設定（Merge Mode・Trunk の 2 つと、それが読む MERGE_QUEUE_CHECK）だけは行の値にする。行で止めたリポジトリ（影も）では、列に入れない
  */
 export async function withOwnSettings<E extends ScopeEnv & Queues>(env: E): Promise<E> {
   const scoped = await scopeOfPrefix(env, null);
   if (typeof scoped === "string") return env;
-  const { MERGE_MODE, TRUNK_MERGE_PROTECTION, TRUNK_AUTO_MERGE, MERGE_QUEUE_CHECK } =
-    scoped as Record<string, unknown>;
+  const { MERGE_MODE, TRUNK_MERGE_PROTECTION, MERGE_QUEUE_CHECK, ...row } = scoped as Record<
+    string,
+    unknown
+  >;
+  const TRUNK_AUTO_MERGE = row["DIRECTOR_MODE"] === "live" ? row["TRUNK_AUTO_MERGE"] : undefined;
   return { ...env, MERGE_MODE, TRUNK_MERGE_PROTECTION, TRUNK_AUTO_MERGE, MERGE_QUEUE_CHECK };
 }
 

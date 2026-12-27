@@ -126,6 +126,8 @@ describe("Merge Mode（行の値と Worker の値）", () => {
     };
     await insert("owner/one", "live", JSON.stringify(settings));
     expect(await withOwnSettings(own)).toMatchObject(settings);
+    await env.DB.prepare("UPDATE repositories SET mode = 'paused'").run();
+    expect(await withOwnSettings(own)).toMatchObject({ TRUNK_AUTO_MERGE: undefined });
   });
 
   it("台帳を読めない間は、Worker の値が自律型でも慎重型にし、Trunk の列にも入れない", async () => {

@@ -154,6 +154,8 @@ PR が持ち主の Approve を待つか（[classify.md](../jobs/classify.md)）�
 
 - API でなくコメントにしたのは、API の鍵が Trunk の組織の全部のリポジトリに効くためです。Trunk は、許していない bot のコメントを断るので、先に Trunk の組織の設定の Bots で、この App の bot を許します（組織の管理者だけができる）。
 - 頼むのは、頭の commit ごとに 1 回だけです。人が列から外した・列のテストで落ちた PR を、同じ commit のまま入れ直さないためです。もう一度入れるときは、人が `/trunk merge` と書くか、commit を足します。commit を足しても入れたくない PR は、draft にするか、決まりで止めます。
+- 頭の commit がほぼ同時に 2 回判定されると、コメントが 2 つ付くことがあります。その後は増えません。bot を許す前に断られた PR も、同じ commit では頼み直さないので、許した後に人が `/trunk merge` と書きます。
+- 書く直前に、判定した commit のまま開いているかを確かめます。その後の push で、`auto_merge_conditions` にだけある条件から外れることは止められないので、必ず守る条件は `merge_protections` に書きます。
 - 入れた後に決まりを満たさなくなった PR を止めるのは、Trunk の側です（必須チェックに `Trunk Merge Protection` を入れておく）。
 - GitHub の Allow auto-merge は使いません。
 

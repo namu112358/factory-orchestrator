@@ -46,7 +46,7 @@ describe("Trunk Auto Merge の条件", () => {
       });
   });
 
-  it("決まりを満たした PR（当たる決まりが無いのも含む）だけを、条件に合えば入れる", () => {
+  it("決まりを満たした PR だけを、条件に合えば入れる。当たる決まりが無ければ入れない", () => {
     const met = judged("true");
     const other = { ...judged("[author=other]"), pr: 8 };
     const of = (outcome: Verdict["outcome"]): Verdict => ({
@@ -54,8 +54,8 @@ describe("Trunk Auto Merge の条件", () => {
       rules: [],
       autoMerge: [met, other],
     });
-    for (const outcome of ["met", "none"] as const) assert.deepEqual(entering(of(outcome)), [7]);
-    for (const outcome of ["waiting", "unmet", "unknown"] as const)
+    assert.deepEqual(entering(of("met")), [7]);
+    for (const outcome of ["none", "waiting", "unmet", "unknown"] as const)
       assert.deepEqual(entering(of(outcome)), []);
     assert.deepEqual(entering({ outcome: "met", rules: [] }), []);
     assert.match(summaryOf(of("met")), /#7: 列に入れる[^]*#8: まだ入れない[^]*`author=other`/u);
