@@ -24,4 +24,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ./.github/actions/issue-link
+      # Action として呼ばずに直に流す（同じリポジトリの Action を、zizmor は `$/`、今の actionlint は `./` でしか通さない）
+      - run: node .github/actions/issue-link/check.mjs
+        env:
+          INPUT_TOKEN: ${{ github.token }}
