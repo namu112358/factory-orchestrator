@@ -81,7 +81,7 @@ const folded = (summary: string, content: string): string =>
 
 const bigPart = (rows: readonly Row[]): string =>
   rows.length === 0
-    ? "使う人にとって大きい変更は、区分のある PR の中にはありません。"
+    ? "区分が「大きい」の PR はありません（下のほかの区分に、使う人に見える変更が混ざっていることがあります）。"
     : `使う人にとって大きい変更が ${rows.length} 件あります。変更前後の証拠は、それぞれの PR にあります。\n\n${table(rows)}`;
 
 const guardPart = (rows: readonly Row[]): string =>

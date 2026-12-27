@@ -58,6 +58,15 @@ jobs:
           node --experimental-strip-types --no-warnings scripts/release-notes.ts > "$RUNNER_TEMP/release-notes.md"
           gh release edit "$TAG_NAME" --repo "$GITHUB_REPOSITORY" --notes-file "$RUNNER_TEMP/release-notes.md"
 
+  deploy:
+    needs: release-please
+    if: needs.release-please.outputs.release_created == 'true'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/deploy.yml
+    # 渡さないと、Worker の環境の Secrets が deploy-worker.yml に届かない
+    secrets: inherit
+
   # 版を配る前に人がまとめて見る一覧を、版の PR のコメントに書き直す。落ちても、版の PR も配りも止めない（deploy は待たない）
   review-list:
     name: 配る前に見る一覧
@@ -84,12 +93,3 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: node --experimental-strip-types --no-warnings scripts/release-review.ts
-
-  deploy:
-    needs: release-please
-    if: needs.release-please.outputs.release_created == 'true'
-    permissions:
-      contents: read
-    uses: ./.github/workflows/deploy.yml
-    # 渡さないと、Worker の環境の Secrets が deploy-worker.yml に届かない
-    secrets: inherit

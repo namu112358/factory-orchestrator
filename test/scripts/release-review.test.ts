@@ -78,7 +78,7 @@ describe("reviewComment", () => {
   });
 
   it("大きい変更が無ければ、無いと書く", () => {
-    assert.match(reviewComment([]), /大きい変更は、区分のある PR の中にはありません/u);
+    assert.match(reviewComment([]), /区分が「大きい」の PR はありません/u);
   });
 
   it("題と理由の書式・HTML・人への知らせを働かせない", () => {
