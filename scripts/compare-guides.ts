@@ -3,7 +3,7 @@
  * （費用がかかるので CI には入れず、結果で PR を止めない）。
  *
  *   node --experimental-strip-types --no-warnings scripts/compare-guides.ts --before origin/main --after HEAD \
- *     --model <モデル> [--issue 525 --issue 778] [--times 3] [--jobs 3] [--budget 2] [--out <無いフォルダ>] [--go]
+ *     --model <モデル> [--issue 525 --issue 778] [--times 3] [--jobs 3] [--budget 2] [--go]
  *
  * `--go` が無ければ、流す回数と費用の上限だけを出す。見本は scripts/guide-trial/refine/ にある。
  *
@@ -17,12 +17,13 @@ import {
   appendFileSync,
   copyFileSync,
   mkdirSync,
+  mkdtempSync,
   readdirSync,
   readFileSync,
   realpathSync,
   writeFileSync,
 } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 
 import { readArgs } from "./args.ts";
@@ -38,7 +39,7 @@ import {
 import { tempDir } from "./paths.ts";
 
 const USAGE =
-  "compare-guides.ts --before <commit> --after <commit> --model <モデル> [--issue <番号>] [--times <回>] [--jobs <並べる数>] [--budget <1 回の上限の $>] [--out <無いフォルダ>] [--go]";
+  "compare-guides.ts --before <commit> --after <commit> --model <モデル> [--issue <番号>] [--times <回>] [--jobs <並べる数>] [--budget <1 回の上限の $>] [--go]";
 const ROOT = resolve(import.meta.dirname, "..");
 const PARTS = join(import.meta.dirname, "guide-trial");
 const SAMPLES = join(PARTS, "refine");
@@ -63,13 +64,12 @@ export type Options = {
   times: number;
   jobs: number;
   budget: number;
-  out: string | undefined;
   go: boolean;
 };
 
 const positive = (name: string, text: string, integer = true): number => {
   const value = Number(text);
-  if (!(value > 0) || (integer && !Number.isSafeInteger(value)))
+  if (Number.isNaN(value) || value <= 0 || (integer && !Number.isSafeInteger(value)))
     throw new Error(`--${name} は正の${integer ? "整数" : "数"}にする: ${text}`);
   return value;
 };
@@ -86,7 +86,6 @@ export function parseOptions(args: string[]): Options {
         times: { type: "string", default: "3" },
         jobs: { type: "string", default: "3" },
         budget: { type: "string", default: "2" },
-        out: { type: "string" },
         go: { type: "boolean", default: false },
       },
     },
@@ -101,19 +100,33 @@ export function parseOptions(args: string[]): Options {
     times: positive("times", values.times),
     jobs: positive("jobs", values.jobs),
     budget: positive("budget", values.budget, false),
-    out: values.out,
     go: values.go,
   };
 }
 
+/** PATH から探さない（PATH に置かれた別の git を動かさないため） */
+const GIT = "/usr/bin/git";
+
 const git = (...args: string[]): string =>
-  execFileSync("git", ["-C", ROOT, ...args], { encoding: "utf8", maxBuffer: 2 ** 28 });
+  execFileSync(GIT, ["-C", ROOT, ...args], { encoding: "utf8", maxBuffer: 2 ** 28 });
 
 type Guides = Record<string, string>;
 
+/** 引数の文字を git の引数にせず、標準入力で渡して引く（Sonar S8705） */
+function commitOf(ref: string): string {
+  const input = `${ref.replaceAll(/\s/gu, "")}^{commit}\n`;
+  const found = execFileSync(GIT, ["-C", ROOT, "cat-file", "--batch-check"], {
+    input,
+    encoding: "utf8",
+  });
+  const commit = /^([0-9a-f]{40}) commit \d+$/mu.exec(found)?.[1];
+  if (commit === undefined) throw new Error(`commit が見つからない: ${ref}`);
+  return commit;
+}
+
 /** その commit の手順の文。オーケストレーターが `/claim` で渡す形（ファイル名 → 中身）にする */
-function guidesAt(ref: string): Guides {
-  const commit = git("rev-parse", "--verify", "--end-of-options", `${ref}^{commit}`).trim();
+export function guidesAt(ref: string): Guides {
+  const commit = commitOf(ref);
   const files = git("ls-tree", "--name-only", commit, "docs/jobs/").split("\n");
   return Object.fromEntries(
     files
@@ -146,7 +159,10 @@ export const jobsOf = (samples: readonly Sample[], times: number): Job[] =>
 /** 手順は /tmp に物を置く。並べて流しても混ざらず、本物の `/tmp/claim.json` を上書きしないよう、回のフォルダに置き換える */
 export const localized = (guides: Guides, dir: string): Guides =>
   Object.fromEntries(
-    Object.entries(guides).map(([name, text]) => [name, text.replaceAll("/tmp/", `${dir}/tmp/`)]),
+    Object.entries(guides).map(([name, text]) => [
+      name,
+      text.replaceAll(/\/tmp\/(?=[\w.-])/gu, `${dir}/tmp/`),
+    ]),
   );
 
 export const firstState = (sample: Sample, token: string): State => ({
@@ -183,9 +199,8 @@ function placeRepository(dir: string, commit: string): void {
   mkdirSync(repo);
   const archive = join(dir, "start.tar");
   git("archive", "--output", archive, commit);
-  execFileSync("tar", ["-xf", archive, "-C", repo]);
-  const run = (...args: string[]) =>
-    execFileSync("git", ["-C", repo, ...args], { stdio: "ignore" });
+  execFileSync("/usr/bin/tar", ["-xf", archive, "-C", repo]);
+  const run = (...args: string[]) => execFileSync(GIT, ["-C", repo, ...args], { stdio: "ignore" });
   run("init", "--initial-branch", "main");
   run("remote", "add", "origin", `https://github.com/${REPOSITORY}.git`);
   run("add", "--all", "--force");
@@ -214,10 +229,13 @@ function placeTools(dir: string): void {
 
 /** GitHub の認証と FACTORY_* を渡さない。Claude Code が動くのに要るものだけを通す（起こした側のセッションの口は除く） */
 const PASSED =
-  /^(?:HOME|USER|LANG|LC_\w+|TERM|SHELL|(?:ANTHROPIC|CLAUDE)_(?!CODE_MESSAGING_)\w+|(?:https?|no|all)_proxy|NODE_EXTRA_CA_CERTS|SSL_CERT_FILE)$/iu;
+  /^(?:HOME|USER|LANG|LC_\w+|TERM|SHELL|NODE_EXTRA_CA_CERTS|SSL_CERT_FILE|\w+_proxy)$/iu;
+const PASSED_CLAUDE = /^(?:ANTHROPIC|CLAUDE)_(?!CODE_MESSAGING_)/u;
 
 export const childEnv = (env: NodeJS.ProcessEnv, bin: string): NodeJS.ProcessEnv => ({
-  ...Object.fromEntries(Object.entries(env).filter(([name]) => PASSED.test(name))),
+  ...Object.fromEntries(
+    Object.entries(env).filter(([name]) => PASSED.test(name) || PASSED_CLAUDE.test(name)),
+  ),
   PATH: `${bin}:${env["PATH"] ?? ""}`,
 });
 
@@ -271,8 +289,11 @@ export function answerOf(stdout: string): Answer {
     const result = JSON.parse(stdout) as Record<string, unknown>;
     const cost = Number(result["total_cost_usd"] ?? 0);
     const subtype = String(result["subtype"]);
+    const text = result["result"];
     const broken = result["is_error"] === true && !subtype.startsWith("error_max_");
-    return broken ? { cost, error: String(result["result"] ?? subtype).slice(0, 200) } : { cost };
+    return broken
+      ? { cost, error: (typeof text === "string" ? text : subtype).slice(0, 200) }
+      : { cost };
   } catch {
     return { cost: 0, error: "Claude Code の答えを読めない" };
   }
@@ -314,7 +335,7 @@ async function askClaude(dir: string, options: Options): Promise<Answer> {
 }
 
 function changedIn(repo: string): string[] {
-  const out = execFileSync("git", ["-C", repo, "diff", "--name-only", "start"], {
+  const out = execFileSync(GIT, ["-C", repo, "diff", "--name-only", "start"], {
     encoding: "utf8",
   });
   return out.split("\n").filter((line) => line !== "");
@@ -338,12 +359,6 @@ async function runJob(job: Job, guides: Guides, out: string, options: Options): 
   return { issue: sample.issue, version, attempt, problems, redone: redone(state.done), ...answer };
 }
 
-/** このリポジトリの中は回に読ませないので、置くと回が自分のフォルダも読めず、手順のせいでない不合格になる */
-export function assertOutside(out: string): void {
-  if (`${out}/`.startsWith(`${realpathSync(ROOT)}/`))
-    throw new Error(`--out は、このリポジトリの外にする: ${out}`);
-}
-
 /** 1 回の失敗で、残りの回の結果と表を失わない */
 const unrun = ({ sample, version, attempt }: Job, error: string): Run => ({
   issue: sample.issue,
@@ -355,15 +370,12 @@ const unrun = ({ sample, version, attempt }: Job, error: string): Run => ({
   error: error.slice(0, 200),
 });
 
-async function runAll(
+export async function runAll(
   jobs: readonly Job[],
   guides: Record<Version, Guides>,
   options: Options,
 ): Promise<Run[]> {
-  const out = resolve(options.out ?? join(tempDir(process.env), `compare-guides-${randomUUID()}`));
-  assertOutside(join(realpathSync(dirname(out)), basename(out)));
-  mkdirSync(out);
-  const real = realpathSync(out);
+  const real = realpathSync(mkdtempSync(join(tempDir(process.env), "compare-guides-")));
   console.error(`控え: ${real}`);
   const queue = [...jobs];
   const runs: Run[] = [];

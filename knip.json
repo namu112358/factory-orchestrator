@@ -15,7 +15,5 @@
   "project": ["src/**", "console/src/**", "scripts/**", ".claude/hooks/*.mjs", "test/**"],
   // @swc/core は dependency-cruiser が parser: "swc" で読み込む（.dependency-cruiser.cjs）。fallow は scripts/debt-gate.ts が
   // node_modules/.bin から起こす。どちらも import されないので knip からは見えない
-  "ignoreDependencies": ["@swc/core", "fallow"],
-  // 手順書の比べの偽の gh（scripts/guide-trial/fake-cli.ts）が --jq に使う、OS の道具
-  "ignoreBinaries": ["jq"]
+  "ignoreDependencies": ["@swc/core", "fallow"]
 }

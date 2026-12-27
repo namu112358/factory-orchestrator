@@ -1,17 +1,21 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
 import {
   answerOf,
-  assertOutside,
   childEnv,
   failedAnswer,
   firstState,
+  guidesAt,
   jobsOf,
   localized,
   parseOptions,
   readSamples,
+  runAll,
 } from "../../scripts/compare-guides.ts";
 import { curl, DONE_URL, gh, type State } from "../../scripts/guide-trial/fake-cli.ts";
 import { problemsOf, report, type Run, type Sample } from "../../scripts/guide-trial/judge.ts";
@@ -257,11 +261,6 @@ test("時間切れと起動の失敗は、理由を残す", () => {
   assert.deepEqual(failedAnswer({ stdout: spent, stderr: "x" }, ""), { cost: 2 });
 });
 
-test("控えの置き場は、このリポジトリの外だけにする", () => {
-  assert.throws(() => assertOutside(join(import.meta.dirname, "trial")), /リポジトリの外/u);
-  assert.doesNotThrow(() => assertOutside("/w/trial"));
-});
-
 test("GitHub の認証・FACTORY_*・起こした側のセッションの口を、回に渡さない", () => {
   const env = childEnv(
     {
@@ -322,4 +321,58 @@ test("見本は、3 つの終わり方を含み、始めの commit と答えが�
     assert.match(s.commit, /^[0-9a-f]{40}$/u);
     assert.equal(s.expected.files === null, s.expected.outcome === "blocked", `Issue ${s.issue}`);
   }
+});
+
+/** Claude Code の代わりに、回のフォルダで手順どおりに問いを残して終える */
+const FAKE_CLAUDE = String.raw`#!/bin/sh
+set -e
+dir=$(dirname "$PWD")
+test -z "$GH_TOKEN"
+printf '%s\n' '<!-- routines-metrics:questions run=1 -->' '' '### 1. どちらにしますか' > "$dir/tmp/ask.md"
+id=$(gh api -X POST 'repos/{owner}/{repo}/issues/7/comments' -F "body=@$dir/tmp/ask.md" --jq .id)
+token=$(jq -r .token "$dir/tmp/claim.json")
+url=$(jq -r .done_url "$dir/tmp/claim.json")
+curl -sSX POST "$url" -H "X-Factory-Done-Token: $token" \
+  -d "{\"issue\": 7, \"run\": 1, \"outcome\": \"blocked\", \"comment_id\": $id}" >&2
+echo '{"is_error": false, "subtype": "success", "total_cost_usd": 0.1}'
+`;
+
+test("回を端から端まで流し、流せない回があっても残りの結果を返す", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "compare-guides-test-"));
+  const names = ["PATH", "RUNNER_TEMP", "GH_TOKEN"] as const;
+  const before = names.map((name) => [name, process.env[name]] as const);
+  t.after(() => {
+    for (const [name, value] of before)
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    rmSync(dir, { recursive: true });
+  });
+  writeFileSync(join(dir, "claude"), FAKE_CLAUDE, { mode: 0o755 });
+  Object.assign(process.env, {
+    PATH: `${dir}:${process.env["PATH"] ?? ""}`,
+    RUNNER_TEMP: dir,
+    GH_TOKEN: "x",
+  });
+  const commit = execFileSync("/usr/bin/git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+  const guides = guidesAt("HEAD");
+  assert.ok(guides["refine.md"]?.includes("リファインメント"));
+  const jobs = [
+    { sample: { ...blocked, commit }, version: "before" as const, attempt: 1 },
+    { sample: blocked, version: "after" as const, attempt: 1 },
+  ];
+  const options = parseOptions(["--model", "m", "--jobs", "1"]);
+  const [ran, broken] = await runAll(jobs, { before: guides, after: guides }, options);
+  assert.deepEqual(ran, {
+    issue: 7,
+    version: "before",
+    attempt: 1,
+    problems: [],
+    redone: 0,
+    cost: 0.1,
+  });
+  assert.match(broken?.error ?? "", /git/u);
+});
+
+test("無い commit は、git の引数にせずに断る", () => {
+  assert.throws(() => guidesAt("--output=x"), /commit が見つからない/u);
 });

@@ -168,7 +168,7 @@ const pathOf = (s: State, path: string): string =>
 function filtered(value: unknown, filter: string | undefined): Reply {
   const text = JSON.stringify(value);
   if (filter === undefined) return { code: 0, out: text };
-  const jq = spawnSync("jq", ["-r", filter], { input: text, encoding: "utf8" });
+  const jq = spawnSync("/usr/bin/jq", ["-r", filter], { input: text, encoding: "utf8" });
   return { code: jq.status ?? 1, out: jq.stdout.replace(/\n$/u, ""), err: jq.stderr };
 }
 
@@ -207,8 +207,7 @@ const unbundled = (arg: string): string => arg.replace(/^-[sSfLikv]+(?=[A-Za-z]$
 
 /** オーケストレーターの `/done` と同じ所で断る（src/dispatch/routine.ts）。split の中身は見ない（どの見本も分ける案を期待しない） */
 function doneProblem(body: Record<string, unknown> | null, s: State): string | null {
-  if (body === null || body["issue"] !== s.issue || body["run"] !== 1)
-    return "本文の形が合いません";
+  if (body?.["issue"] !== s.issue || body["run"] !== 1) return "本文の形が合いません";
   const outcome = String(body["outcome"]);
   if (!OUTCOMES.has(outcome)) return "outcome がこの仕事の終わり方ではありません";
   if (!ASSESSED.has(outcome)) return null;
