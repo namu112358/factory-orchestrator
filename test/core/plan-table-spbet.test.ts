@@ -238,6 +238,19 @@ describe("場面の表 B・E", () => {
     );
     assert.equal(reviewed.phase, "human-wait");
   });
+
+  it("E2: 作ったはずの PR が見えない人待ちを人が解いた → 同じ人待ちを繰り返さず、合図のとおり次の実装を起動する", () => {
+    const made = run({ run: 1, job: "implement", end: "pr-created", endedAt: T0 + 30 * MIN });
+    const since = T0 + 30 * MIN + OUTSIDE_DEADLINE_MS;
+    const first = step(ledger([made], [], { heads: [] }), observed({ labels: WORKING }), since);
+    assert.equal(first.p.wait, "pr-missing");
+    const p = plan(first.ledger, { ...first.observed, labels: GO }, since + HOUR);
+    assert.equal(p.phase, "implement-wait");
+    assert.equal(p.wait, null);
+    assert.deepEqual(fires(p), [
+      { type: "fire", issue: ISSUE, run: 2, job: "implement", pr: null, sha: null },
+    ]);
+  });
 });
 
 describe("流れ（台帳と今の姿を順に進める）", () => {
