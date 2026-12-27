@@ -67,6 +67,8 @@ export type Opinion = {
   opinion?: Assessment;
   /** 実際に答えたモデル（断られて、別のモデルが答えることがある） */
   model?: string;
+  /** 答えたキーの末尾 */
+  keyTail?: string;
   usage?: { input: number; output: number };
   httpStatus?: number | null;
 };
@@ -80,11 +82,11 @@ export async function noteOpinion(
 ): Promise<boolean> {
   const done = await env.DB.prepare(
     `INSERT INTO label_reviews (repository, issue, run, result, refined, opinion, adopted, model,
-       input_tokens, output_tokens, http_status, updated_at)
-     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+       input_tokens, output_tokens, http_status, updated_at, key_tail)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?15)
      ON CONFLICT (repository, issue, run) DO UPDATE SET result = ?4, refined = ?5, opinion = ?6,
        adopted = ?7, model = ?8, input_tokens = input_tokens + ?9,
-       output_tokens = output_tokens + ?10, http_status = ?11, updated_at = ?12
+       output_tokens = output_tokens + ?10, http_status = ?11, updated_at = ?12, key_tail = ?15
        WHERE ?13 OR (label_reviews.result = 'calling' AND label_reviews.updated_at <= ?14)`,
   )
     .bind(
@@ -102,6 +104,7 @@ export async function noteOpinion(
       at.now,
       given.taken ? 1 : 0,
       at.now - CALLING_MS,
+      given.keyTail ?? null,
     )
     .run();
   return done.meta.changes > 0;

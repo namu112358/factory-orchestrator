@@ -47,6 +47,7 @@ function Opinion(shown: LabelOpinion) {
       <p className="text-xs text-muted-foreground wrap-anywhere">
         {formatTime(shown.updated_at)}
         {shown.model !== null && `　${shown.model}`}
+        {shown.key_tail !== null && `（キー …${shown.key_tail}）`}
       </p>
     </>
   );
