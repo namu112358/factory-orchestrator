@@ -83,56 +83,56 @@ describe("控えを置く", () => {
   });
 });
 
+const listed = (issue: number, over: Record<string, unknown> = {}) => ({
+  issue,
+  title: `題 ${issue}`,
+  people: ["dev-a"],
+  labels: [],
+  phase: "implementing",
+  wait: null,
+  since: 1,
+  blockedBy: 0,
+  overlapWith: [],
+  linkedHold: null,
+  autoSkip: null,
+  ...over,
+});
+const put = (repository: string, issues: unknown[]) =>
+  env.DB.prepare("INSERT INTO issue_snapshots VALUES (?, ?, ?)")
+    .bind(repository, JSON.stringify({ autoRefine: true, issues }), NOW)
+    .run();
+const review = (repository: string, issue: number, at: number, over: object = {}) =>
+  planReviewStatement(env.DB, repository, {
+    kind: "plan-review",
+    id: crypto.randomUUID(),
+    issue,
+    at,
+    cause: "touch",
+    outcome: "ok",
+    detail: null,
+    calls: 1,
+    phase: "human-wait",
+    wait: "answer",
+    job: null,
+    actions: null,
+    nextAt: null,
+    run: null,
+    statusName: null,
+    statusCategory: null,
+    wantCategory: null,
+    statusDiffers: null,
+    readMs: 1,
+    totalMs: 1,
+    ...over,
+  }).run();
+const live = () => env.DB.prepare("UPDATE repositories SET mode = 'live'").run();
+
 describe("今の状況の API", () => {
   beforeAll(prepareConsole);
   afterEach(async () => {
     await cleanConsole();
     await clean();
   });
-
-  const listed = (issue: number, over: Record<string, unknown> = {}) => ({
-    issue,
-    title: `題 ${issue}`,
-    people: ["dev-a"],
-    labels: [],
-    phase: "implementing",
-    wait: null,
-    since: 1,
-    blockedBy: 0,
-    overlapWith: [],
-    linkedHold: null,
-    autoSkip: null,
-    ...over,
-  });
-  const put = (repository: string, issues: unknown[]) =>
-    env.DB.prepare("INSERT INTO issue_snapshots VALUES (?, ?, ?)")
-      .bind(repository, JSON.stringify({ autoRefine: true, issues }), NOW)
-      .run();
-  const review = (repository: string, issue: number, at: number, over: object = {}) =>
-    planReviewStatement(env.DB, repository, {
-      kind: "plan-review",
-      id: crypto.randomUUID(),
-      issue,
-      at,
-      cause: "touch",
-      outcome: "ok",
-      detail: null,
-      calls: 1,
-      phase: "human-wait",
-      wait: "answer",
-      job: null,
-      actions: null,
-      nextAt: null,
-      run: null,
-      statusName: null,
-      statusCategory: null,
-      wantCategory: null,
-      statusDiffers: null,
-      readMs: 1,
-      totalMs: 1,
-      ...over,
-    }).run();
-  const live = () => env.DB.prepare("UPDATE repositories SET mode = 'live'").run();
 
   type Body = { repositories: { repository: string; read_at: number; issues: unknown[] }[] };
   const read = async (code: string) => {
@@ -158,6 +158,22 @@ describe("今の状況の API", () => {
     expect(shown?.issues).toMatchObject([
       { issue: 1, place: "running", retry_at: retry.nextAt },
       { issue: 2, retry_at: null },
+    ]);
+  });
+
+  it("同時に進める数の、どの仕事に入るかと担当者を出す。bot は担当者と読まない", async () => {
+    await seed();
+    await live();
+    await put(REPOSITORY, [
+      listed(1),
+      listed(2, { people: ["helper[bot]"], phase: "refining" }),
+      listed(3, { people: [], phase: "approve-wait" }),
+    ]);
+    const { repositories } = await read("code-a");
+    expect(repositories.find((r) => r.repository === REPOSITORY)?.issues).toMatchObject([
+      { issue: 1, slot: "implement", owner: "dev-a" },
+      { issue: 2, slot: "refine-priority", owner: null },
+      { issue: 3, slot: null, owner: null },
     ]);
   });
 

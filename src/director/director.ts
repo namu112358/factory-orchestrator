@@ -162,6 +162,7 @@ export class Director extends DurableObject<Env> {
       transaction: (fn) => this.ctx.storage.transactionSync(fn),
       enqueue: (record) => this.enqueue(record),
       shadow: () => isShadow(this.scope.env.DIRECTOR_MODE),
+      kv: this.ctx.storage.kv,
       limits: () => limitsOf(this.scope.env),
       naming: () => namingOf(this.scope.env),
       nextLabelSeq: (issue) => this.labels.nextLabelSeq(issue),
@@ -345,9 +346,10 @@ export class Director extends DurableObject<Env> {
   async receive(delivery: Delivery): Promise<ReceiveResult> {
     await this.scope.refresh(this.now());
     const now = this.now();
-    const result = this.ctx.storage.transactionSync((): ReceiveResult =>
-      this.receiveSync(delivery, now),
-    );
+    const result = this.ctx.storage.transactionSync((): ReceiveResult => {
+      this.planner.wakeIfRaised(now);
+      return this.receiveSync(delivery, now);
+    });
     await this.afterWrite(now);
     return result;
   }

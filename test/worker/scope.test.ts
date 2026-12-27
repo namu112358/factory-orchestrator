@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { Director } from "../../src/director/director.ts";
 import { candidatePorts, portOf } from "../../src/dispatch/core/ports.ts";
-import { portBookOf } from "../../src/dispatch/ports.ts";
+import { limitsOf, portBookOf, refineLimitsOf } from "../../src/dispatch/ports.ts";
 import worker from "../../src/index.ts";
 import { directorOf, repositoryOfMessage, scopeFor } from "../../src/repository/scope.ts";
 import { newKey, register, STORED_URL } from "./support/stored-port.ts";
@@ -138,6 +138,20 @@ describe("リポジトリの名前のオーケストレーター", () => {
     expect(scope.GITHUB_REPOSITORY).toBe(name);
     expect(scope.DIRECTOR_MODE).toBe("live");
     expect(scope.BASE_BRANCH).toBe("develop");
+  });
+
+  it("同時に進める数は、台帳の行が Worker の環境の値に勝ち、行に無いものは環境の値のまま", async () => {
+    const name = `owner/limits-${crypto.randomUUID()}`;
+    await insert(name, "live", JSON.stringify({ WIP_LIMIT_PER_OWNER: "5" }));
+    const placed = {
+      ...own,
+      WIP_LIMIT_PER_OWNER: "2",
+      WIP_LIMIT_REFINE_SCOPE_PER_OWNER: "4",
+      WIP_LIMIT_TOTAL: "9",
+    };
+    const scoped = (await scopeFor(placed, name)) ?? {};
+    expect(limitsOf(scoped)).toEqual({ perOwner: 5, total: 9 });
+    expect(refineLimitsOf(scoped)).toEqual({ priority: 1, scope: 4 });
   });
 
   it("D1 に登録した口を重ねる。D1 の口を読めない間は、前に読めた口のまま動く", async () => {
