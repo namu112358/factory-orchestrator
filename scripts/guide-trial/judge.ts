@@ -2,7 +2,6 @@
  * 手順書の比べ（scripts/compare-guides.ts）の合否と表。`refine` の 1 回が残した物（偽の gh・curl の控え）だけから、機械で決める。
  */
 import { overlaps } from "../../src/director/core/overlap.ts";
-import { parseSplitPlan } from "../../src/flow/core/split.ts";
 import { estimateOf } from "../../src/github/core/touches.ts";
 import { parseQuestionDoc } from "../../src/slack/core/questions.ts";
 import type { State } from "./fake-cli.ts";
@@ -62,8 +61,8 @@ const added = (sample: Sample, left: Left) => left.comments.slice(sample.comment
 
 function blockedProblems(sample: Sample, left: Left, done: Record<string, unknown>): string[] {
   const untouched = left.body === sample.body ? [] : ["blocked なのに本文を書き換えた"];
-  if (done["split"] !== undefined)
-    return parseSplitPlan(done["split"]).ok ? untouched : [...untouched, "分ける案の形が合わない"];
+  // `blocked` の見本は、どれも人への問いで止まるもの。何でも分けるように悪くなった手順書を見逃さない
+  if (done["split"] !== undefined) return [...untouched, "問いではなく、分ける案で止まった"];
   const told = added(sample, left).find((c) => c.id === done["comment_id"]);
   const asked = told !== undefined && parseQuestionDoc(told.body) !== null;
   return asked ? untouched : [...untouched, "問いのコメントが無いか、形が合わない"];

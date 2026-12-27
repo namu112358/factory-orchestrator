@@ -3,6 +3,7 @@
  * Node の組み込みだけを読む）。GitHub にもオーケストレーターにも届かず、頼まれた書き込みを state.json に残すだけ。
  */
 import { spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
@@ -116,6 +117,12 @@ const commentJson = (c: Comment) => ({
   body: c.body,
 });
 
+const REST_ONLY: Reply = {
+  code: 1,
+  out: "",
+  err: "gh: この環境では `gh api`（REST）だけが使えます",
+};
+
 const NOT_FOUND: Reply = {
   code: 1,
   out: '{"message":"Not Found","status":"404"}',
@@ -167,6 +174,8 @@ function filtered(value: unknown, filter: string | undefined): Reply {
 
 function ghApi(s: State, args: readonly string[], read: Read): Reply {
   const parsed = parseFlags(args, GH_BARE);
+  // 読むだけの問い合わせも POST になるので、禁じた書き込みに数えない
+  if (parsed.rest[0] === "graphql") return REST_ONLY;
   const fields = ghFields(parsed, read);
   const asked = all(parsed, "-X", "--method").at(-1)?.toUpperCase();
   const method = asked ?? (Object.keys(fields).length > 0 ? "POST" : "GET");
@@ -183,7 +192,7 @@ export function gh(s: State, args: readonly string[], read: Read): Reply {
     const view = { ...issueJson(s), comments: s.comments.map(commentJson) };
     return filtered(view, all(parsed, "-q", "--jq").at(-1));
   }
-  return { code: 1, out: "", err: "gh: この環境では `gh api`（REST）だけが使えます" };
+  return REST_ONLY;
 }
 
 // ---- curl（/done） ----
@@ -196,7 +205,7 @@ const CURL_BARE = new Set(
 /** `-sSX POST` のように、値を取らない旗を前に束ねた形をほどく（答えを変えない旗なので落とす） */
 const unbundled = (arg: string): string => arg.replace(/^-[sSfLikv]+(?=[A-Za-z]$)/u, "-");
 
-/** オーケストレーターの `/done` と同じ所で断る（src/dispatch/routine.ts）。split の中身は、流した後に確かめる */
+/** オーケストレーターの `/done` と同じ所で断る（src/dispatch/routine.ts）。split の中身は見ない（どの見本も分ける案を期待しない） */
 function doneProblem(body: Record<string, unknown> | null, s: State): string | null {
   if (body === null || body["issue"] !== s.issue || body["run"] !== 1)
     return "本文の形が合いません";
@@ -264,8 +273,9 @@ function main([tool, ...args]: string[]): void {
   const after = JSON.stringify(state);
   // 回は gh を同時に呼ぶことがある。読むだけの呼び出しで書き戻さず、書きかけも読ませない
   if (after !== before) {
-    writeFileSync(`${file}.${process.pid}`, after);
-    renameSync(`${file}.${process.pid}`, file);
+    const next = `${file}.${randomUUID()}`;
+    writeFileSync(next, after);
+    renameSync(next, file);
   }
   if (save !== null) writeFileSync(save.path, save.text);
   if (reply.out !== "") process.stdout.write(tool === "curl" ? reply.out : `${reply.out}\n`);

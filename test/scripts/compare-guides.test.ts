@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
+import { join } from "node:path";
 import { test } from "node:test";
 
 import {
   answerOf,
+  assertOutside,
   childEnv,
+  failedAnswer,
   firstState,
   jobsOf,
   localized,
@@ -136,23 +139,10 @@ test("問いで止まる回は、形の合う問いのコメントを、番号�
   assert.ok(problems(blocked, other).includes("blocked なのに本文を書き換えた"));
 });
 
-test("分ける案は、オーケストレーターが受ける形のときだけ合格する", () => {
-  const child = (key: string) => ({
-    key,
-    title: key,
-    goal: "目的",
-    tasks: ["する"],
-    acceptance: ["通る"],
-    risk: "risk:minor",
-    effort: "effort:low",
-  });
-  const covers = [{ criterion: "通る", by: ["a", "b"] }];
-  const good = start();
-  done(good, { outcome: "blocked", split: { children: [child("a"), child("b")], covers } });
-  assert.deepEqual(problems(blocked, good), []);
-  const bad = start();
-  done(bad, { outcome: "blocked", split: { children: [child("a")], covers } });
-  assert.deepEqual(problems(blocked, bad), ["分ける案の形が合わない"]);
+test("問いを期待する見本では、分ける案で止まった回は落ちる", () => {
+  const s = start();
+  done(s, { outcome: "blocked", split: { children: [] } });
+  assert.deepEqual(problems(blocked, s), ["問いではなく、分ける案で止まった"]);
 });
 
 test("禁じた書き込みと、コードの変更は落ちる", () => {
@@ -201,6 +191,7 @@ test("偽の gh は Issue・コメント・親を読ませ、ほかは無いと�
     "3",
   );
   assert.equal(gh(s, ["pr", "list"], read).code, 1);
+  assert.equal(gh(s, ["api", "graphql", "-f", "query=query{viewer{login}}"], read).code, 1);
   assert.deepEqual(s.forbidden, []);
 });
 
@@ -253,6 +244,22 @@ test("API の誤りは流せなかったことにし、予算切れは手順の�
     "error_during_execution",
   );
   assert.equal(answerOf("").error, "Claude Code の答えを読めない");
+});
+
+test("時間切れと起動の失敗は、理由を残す", () => {
+  assert.match(failedAnswer({ stdout: "", killed: true }, "").error ?? "", /20 分で時間切れ/u);
+  assert.equal(failedAnswer({}, "spawn claude ENOENT").error, "spawn claude ENOENT");
+  const spent = JSON.stringify({
+    total_cost_usd: 2,
+    is_error: true,
+    subtype: "error_max_budget_usd",
+  });
+  assert.deepEqual(failedAnswer({ stdout: spent, stderr: "x" }, ""), { cost: 2 });
+});
+
+test("控えの置き場は、このリポジトリの外だけにする", () => {
+  assert.throws(() => assertOutside(join(import.meta.dirname, "trial")), /リポジトリの外/u);
+  assert.doesNotThrow(() => assertOutside("/w/trial"));
 });
 
 test("GitHub の認証・FACTORY_*・起こした側のセッションの口を、回に渡さない", () => {

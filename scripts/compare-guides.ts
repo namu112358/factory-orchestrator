@@ -22,7 +22,7 @@ import {
   realpathSync,
   writeFileSync,
 } from "node:fs";
-import { join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 
 import { readArgs } from "./args.ts";
@@ -278,6 +278,20 @@ export function answerOf(stdout: string): Answer {
   }
 }
 
+/** Claude Code が 0 で終わらなかったとき。答えが読めれば答えから、読めなければ止まり方から理由を決める */
+export function failedAnswer(
+  { stdout, stderr, killed }: { stdout?: string; stderr?: string; killed?: boolean },
+  message: string,
+): Answer {
+  if (killed === true)
+    return {
+      cost: 0,
+      error: `${TIMEOUT_MS / 60_000} 分で時間切れ（費用は分からず、表に入っていない）`,
+    };
+  if (stdout) return answerOf(stdout);
+  return { cost: 0, error: (stderr || message).slice(0, 200) };
+}
+
 const execFileAsync = promisify(execFile);
 
 async function askClaude(dir: string, options: Options): Promise<Answer> {
@@ -293,12 +307,9 @@ async function askClaude(dir: string, options: Options): Promise<Answer> {
     writeFileSync(join(dir, "answer.json"), stdout);
     return answerOf(stdout);
   } catch (error) {
-    const { stdout, stderr } = error as { stdout?: string; stderr?: string };
-    writeFileSync(join(dir, "answer.json"), stdout ?? "");
-    const answer = answerOf(stdout ?? "");
-    return answer.error === undefined || !stderr
-      ? answer
-      : { ...answer, error: stderr.slice(0, 200) };
+    const failure = error as { stdout?: string; stderr?: string; killed?: boolean };
+    writeFileSync(join(dir, "answer.json"), failure.stdout ?? "");
+    return failedAnswer(failure, String(error));
   }
 }
 
@@ -327,6 +338,12 @@ async function runJob(job: Job, guides: Guides, out: string, options: Options): 
   return { issue: sample.issue, version, attempt, problems, redone: redone(state.done), ...answer };
 }
 
+/** このリポジトリの中は回に読ませないので、置くと回が自分のフォルダも読めず、手順のせいでない不合格になる */
+export function assertOutside(out: string): void {
+  if (`${out}/`.startsWith(`${realpathSync(ROOT)}/`))
+    throw new Error(`--out は、このリポジトリの外にする: ${out}`);
+}
+
 /** 1 回の失敗で、残りの回の結果と表を失わない */
 const unrun = ({ sample, version, attempt }: Job, error: string): Run => ({
   issue: sample.issue,
@@ -344,6 +361,7 @@ async function runAll(
   options: Options,
 ): Promise<Run[]> {
   const out = resolve(options.out ?? join(tempDir(process.env), `compare-guides-${randomUUID()}`));
+  assertOutside(join(realpathSync(dirname(out)), basename(out)));
   mkdirSync(out);
   const real = realpathSync(out);
   console.error(`控え: ${real}`);
