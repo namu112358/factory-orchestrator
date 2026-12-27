@@ -3,6 +3,8 @@
  * その下の箇条書きの選択肢。読めなければ null
  */
 
+import { readMarkdown } from "./fences.ts";
+
 type Question = { number: number; text: string; choices: string[] };
 
 /** DM に出すための読み取り。preface: 最初の見出しの前の文（印の行を含む）・notes: 問いの下の、選択肢でない行（markdown のまま） */
@@ -12,7 +14,6 @@ const MARK = /^<!--\s*routines-metrics:questions\s+run=\d+\s*-->/u;
 const HEADING = /^###\s+(\d{1,4})\.\s(.*)$/u;
 /** 字下げした箇条書きは、選択肢の補足として読み飛ばす */
 const CHOICE = /^[-*]\s(.*)$/u;
-const FENCE = /^\s*(```|~~~)/u;
 
 /** 問いの文・選択肢の文は、前後の空白を除いて空でないときだけ読む */
 function headingOf(line: string): { number: number; text: string } | null {
@@ -27,22 +28,19 @@ function choiceOf(line: string): string | null {
 
 /** 同じ番号の見出しが 2 つあれば、どちらに答えたか決められないので読めないとする */
 export function parseQuestionDoc(body: string): QuestionDoc | null {
-  const text = body.replaceAll("\r\n", "\n").trimStart();
+  const text = body.trimStart();
   if (!MARK.test(text)) return null;
   const preface: string[] = [];
   const questions: (Question & { notes: string[] })[] = [];
-  let fenced = false;
-  for (const line of text.split("\n")) {
+  for (const { kind, raw, shown } of readMarkdown(text)) {
     const current = questions.at(-1);
-    const fence = FENCE.test(line);
-    if (fence) fenced = !fenced;
-    const heading = fence || fenced ? null : headingOf(line);
-    const choice = fence || fenced ? null : choiceOf(line);
+    const heading = kind === "text" ? headingOf(shown) : null;
+    const choice = kind === "text" ? choiceOf(shown) : null;
     if (heading) {
       questions.push({ ...heading, choices: [], notes: [] });
-    } else if (!current) preface.push(line);
+    } else if (!current) preface.push(raw);
     else if (choice) current.choices.push(choice);
-    else current.notes.push(line);
+    else current.notes.push(raw);
   }
   if (questions.length === 0) return null;
   const numbers = new Set(questions.map((q) => q.number));
