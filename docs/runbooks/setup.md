@@ -177,11 +177,12 @@ Sub issues は、閉じた親の Issue に開いた子が足されたときに�
 | `OTEL_TRACES_EXPORTER`                | `otlp`（トレースを `/v1/traces` へ送る）                                                  |
 | `OTEL_EXPORTER_OTLP_PROTOCOL`         | `http/json`                                                                               |
 | `OTEL_EXPORTER_OTLP_ENDPOINT`         | `https://<Worker の URL>/otlp`（送り手が `/v1/logs`・`/v1/metrics`・`/v1/traces` を足す） |
+| `OTEL_METRICS_INCLUDE_REPOSITORY`     | `true`（必須。無いと、人と進めるセッションの費用がどのリポジトリのものか分からない）      |
 | `OTEL_RESOURCE_ATTRIBUTES`            | 任意。`factory.issue=<Issue の番号>,factory.round=<回>`                                   |
 
 3. 鍵は環境変数 `OTEL_EXPORTER_OTLP_HEADERS` に `Authorization=Bearer <OTLP_KEY>` の形で置きます。ネットワークの秘密の値では届きません。Claude Code の記録の送信は代理を通らず、秘密の値が付かないためです（[公式の説明](https://code.claude.com/docs/en/cloud-environments#requests-that-never-get-the-credential)）。環境変数は、その環境を使う人なら読めるので、公式は資格を置かず、組織で配る設定（server-managed settings）を使うよう勧めています。ここでは、環境を持ち主だけが使う個人のものにし、この鍵でできるのを記録を送ることだけにして（ほかの口と使い回さない）、環境変数に置きます。Worker のホストをネットワークの許可にも足します。
 
-`OTEL_EXPORTER_OTLP_ENDPOINT` にリポジトリの頭（`/r/<owner>/<repo>`）は入れません。頭の無い受け口は、記録を、セッションが回を取ったリポジトリに結びます。頭を入れると、同じ環境を使うほかのリポジトリの記録と生存の印まで、頭のリポジトリに届きます（[add-repository.md](add-repository.md) の「台帳に足す」の 4）。
+`OTEL_EXPORTER_OTLP_ENDPOINT` にリポジトリの頭（`/r/<owner>/<repo>`）は入れません。頭の無い受け口は、記録を、セッションが回を取ったリポジトリに結びます。回を取っていないセッションは、`OTEL_METRICS_INCLUDE_REPOSITORY` で付く作業フォルダのリポジトリに結びます（台帳にあるものだけ）。頭を入れると、同じ環境を使うほかのリポジトリの記録と生存の印まで、頭のリポジトリに届きます（[add-repository.md](add-repository.md) の「台帳に足す」の 4）。
 
 ## 人と進めるセッションを、自動の回とそろえる（持ち主の作業）
 

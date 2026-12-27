@@ -170,13 +170,14 @@ describe("repositoryEnv（そのリポジトリの仕事で読む環境変数）
 
 describe("repositoryEnv の MERGE_MODE", () => {
   const env = { GITHUB_REPOSITORY: "owner/one", MERGE_MODE: "hotl" };
-  const modeOf = (repository: string, settings: object) => {
-    const [watched] = watchedRepositories([row(repository, "live", JSON.stringify(settings))], {});
-    return repositoryEnv(env, watched!).MERGE_MODE;
-  };
+  const modeIn = (rows: Parameters<typeof watchedRepositories>[0], repository: string) =>
+    repositoryEnv(env, findWatched(watchedRepositories(rows, env), repository)!).MERGE_MODE;
+  const modeOf = (repository: string, settings: object) =>
+    modeIn([row(repository, "live", JSON.stringify(settings))], repository);
 
-  it("Worker の値は環境変数のリポジトリだけに効き、ほかは自分の行で決める", () => {
-    assert.equal(modeOf("owner/one", {}), "hotl");
+  it("Worker の値は、行の無い環境変数のリポジトリだけに効き、行があれば行で決める", () => {
+    assert.equal(modeIn([], "owner/one"), "hotl");
+    assert.equal(modeOf("owner/one", {}), undefined);
     assert.equal(modeOf("owner/two", {}), undefined);
     assert.equal(modeOf("owner/two", { MERGE_MODE: "hitl" }), "hitl");
   });

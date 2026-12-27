@@ -4,12 +4,13 @@ import { repositoryOf } from "../repository/repository.ts";
 import { directorOf } from "../repository/scope.ts";
 import { reconcileWindow } from "../slack/core/reconcile-window.ts";
 import type { IssueMeta } from "../slack/core/slack.ts";
+import { recheckApprovals } from "./approval-recheck.ts";
 import type { IssueView } from "./core/reconcile.ts";
 import { askIssueFixes } from "./issue-requests.ts";
 import { checkMainCi } from "./main-ci.ts";
 import { githubConfig, readSweep, type ReconcileEnv } from "./sweep.ts";
 
-export { MAX_ISSUE_PAGES, sweepIssues, type ReconcileEnv } from "./sweep.ts";
+export { MAX_ISSUE_PAGES, sweepIssues } from "./sweep.ts";
 
 /** 受け箱から渡し直した数。ingest の forwardPending の答えと同じ形（reconcile は ingest を読まないので、受ける形をここに持つ） */
 type ForwardCounts = { forwarded: number; failed: number; skipped: number; more: boolean };
@@ -51,10 +52,12 @@ export async function runReconcile(
   const director = directorOf(env);
   const { sweep, mainCiIssues, issueFixes, ...read } = await readSweep(env, fetcher, Date.now());
   const swept = await director.planSweep(sweep);
-  if (mainCiIssues === undefined) return { ...read, swept };
-  await askIssueFixes(env, issueFixes ?? []);
   const reader = new GithubReader(config.token, config.repository, fetcher);
-  await checkMainCi(env, reader, mainCiIssues, Date.now());
+  await recheckApprovals(env, reader);
+  if (mainCiIssues !== undefined) {
+    await askIssueFixes(env, issueFixes ?? []);
+    await checkMainCi(env, reader, mainCiIssues, Date.now());
+  }
   return { ...read, apiCalls: read.apiCalls + reader.calls, swept };
 }
 

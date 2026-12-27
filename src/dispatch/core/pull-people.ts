@@ -4,7 +4,7 @@
  * 誰も気付かないまま止まらないように。CODEOWNERS に当たる PR は、Ready のときに GitHub が Code Owners に頼む）。
  * GitHub は PR の作者その人にはレビューを頼ませない（422）ので、作者と同じなら頼まない。
  */
-import { approvalReason } from "../../flow/core/change-class.ts";
+import { approvalReason, type MergeMode } from "../../flow/core/change-class.ts";
 import { listed } from "../../flow/core/person.ts";
 import { record } from "../../flow/core/schema.ts";
 import { nested, read as readShape, rows, text } from "../../github/core/schema.ts";
@@ -30,19 +30,19 @@ const peopleShape = record({
 const logins = (list: readonly ({ login: string | null } | null)[]): string[] =>
   list.flatMap((p) => (p?.login ? [p.login] : []));
 
-/** リポジトリの止め方（慎重型か自律型か）はここから読めないので、どちらでも待つものだけに頼む */
-const awaitsApproval = (body: string): boolean =>
-  body.includes("区分") && approvalReason(body, [], "hotl") !== undefined;
+/** まだ選んでいないリポジトリの全部の PR で、持ち主に頼み始めないように、選んでいなければ狭いほうで見る */
+const awaitsApproval = (body: string, mode: MergeMode = "hotl"): boolean =>
+  body.includes("区分") && approvalReason(body, [], mode) !== undefined;
 
 /** 読めなければ null（担当者もレビューも頼まない） */
-export function pullPeople(body: unknown): PullPeople | null {
+export function pullPeople(body: unknown, mode: MergeMode | undefined): PullPeople | null {
   const r = readShape(peopleShape, body);
   if (r === null) return null;
   return {
     author: r.user.login,
     assignees: logins(r.assignees),
     requested: logins(r.requested_reviewers),
-    guarded: awaitsApproval(r.body ?? ""),
+    guarded: awaitsApproval(r.body ?? "", mode),
   };
 }
 

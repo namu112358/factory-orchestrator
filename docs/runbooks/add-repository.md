@@ -46,11 +46,12 @@ Webhook を GitHub App で受けている Worker（[app-webhook.md](app-webhook.
 3. **ラベルと Webhook を作る（スクリプト）**: 下の「スクリプトで作る」を、`--queue-prefix`・`--account-id` の代わりに `--registry` を付けて流します（キューは作らない）。`--worker-url` は Worker の URL そのまま（頭を付けない）、Webhook の秘密の値は、その Worker の `GITHUB_WEBHOOK_SECRET` です。Webhook を GitHub App で受けている Worker では、`--no-webhook` も付けます（リポジトリの Webhook を作ると、同じ出来事が 2 回届く）。
 4. **Routine を向ける（人）**: Routine と起動の口は、リポジトリごとに 1 つ作ります（1 つの Routine に複数のリポジトリを付けると、リポジトリのフックが効かない。Issue #846）。環境は、その Worker の Routine の環境を、そのまま使います（URL に頭を入れない）。
 
-   | 名前                          | 値                                   |
-   | ----------------------------- | ------------------------------------ |
-   | `FACTORY_WORKER_URL`          | `https://<Worker の URL>`            |
-   | `FACTORY_SIGNAL_URL`          | 同じ（フックの知らせを使うときだけ） |
-   | `OTEL_EXPORTER_OTLP_ENDPOINT` | `https://<Worker の URL>/otlp`       |
+   | 名前                              | 値                                   |
+   | --------------------------------- | ------------------------------------ |
+   | `FACTORY_WORKER_URL`              | `https://<Worker の URL>`            |
+   | `FACTORY_SIGNAL_URL`              | 同じ（フックの知らせを使うときだけ） |
+   | `OTEL_EXPORTER_OTLP_ENDPOINT`     | `https://<Worker の URL>/otlp`       |
+   | `OTEL_METRICS_INCLUDE_REPOSITORY` | `true`                               |
 
    起動の口には、`repository` に台帳の行と同じ綴りで書きます（[routines.md](../design/routines.md)）。ほかの誤りやすい所は [live.md](live.md) の 2-2 です。
 
