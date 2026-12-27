@@ -16,88 +16,10 @@
  */
 import { byCodeUnit } from "../src/flow/core/order.ts";
 import { readArgs } from "./args.ts";
+import { splitStatements, type Statement } from "./sql-statements.ts";
 
 /** D1 の無料枠の 1 日の書き込みの上限（行） */
 export const DAILY_WRITE_LIMIT = 100_000;
-
-// ---- 文に分ける ----
-
-/** 1 つの文。text は注釈を除いた文、masked は文字列の中身を空にした文（キーワードを探す用） */
-export type Statement = { text: string; masked: string };
-
-const isTriggerStart = (masked: string): boolean =>
-  /^\s*CREATE\s+(?:TEMP\s+|TEMPORARY\s+)?TRIGGER\b/iu.test(masked);
-
-/**
- * SQL を文に分ける。`--`・`/* *\/` の注釈は除き、文字列（'…'）・引用した名前（"…"・`…`・[…]）の中の `;` では
- * 区切らない。CREATE TRIGGER の本体の `;` は、END の後の `;` まで区切らない。
- */
-export const splitStatements = (sql: string): Statement[] => {
-  const out: Statement[] = [];
-  let text = "";
-  let masked = "";
-  const flush = (): void => {
-    if (text.trim() !== "") out.push({ text: text.trim(), masked: masked.trim() });
-    text = "";
-    masked = "";
-  };
-  let i = 0;
-  while (i < sql.length) {
-    const c = sql[i]!;
-    const next = sql[i + 1];
-    if (c === "-" && next === "-") {
-      const end = sql.indexOf("\n", i);
-      i = end === -1 ? sql.length : end;
-      text += " ";
-      masked += " ";
-      continue;
-    }
-    if (c === "/" && next === "*") {
-      const end = sql.indexOf("*/", i + 2);
-      i = end === -1 ? sql.length : end + 2;
-      text += " ";
-      masked += " ";
-      continue;
-    }
-    if (c === "'" || c === '"' || c === "`" || c === "[") {
-      const close = c === "[" ? "]" : c;
-      let j = i + 1;
-      while (j < sql.length) {
-        if (sql[j] === close) {
-          // '' と "" は中の引用符
-          if ((close === "'" || close === '"') && sql[j + 1] === close) {
-            j += 2;
-            continue;
-          }
-          break;
-        }
-        j++;
-      }
-      const lit = sql.slice(i, Math.min(j + 1, sql.length));
-      text += lit;
-      // 文字列は中身を空に、引用した名前はそのまま（名前として読む）
-      masked += c === "'" ? "''" : lit;
-      i = j + 1;
-      continue;
-    }
-    if (c === ";") {
-      if (isTriggerStart(masked) && !/\bEND\s*$/iu.test(masked)) {
-        text += c;
-        masked += c;
-        i++;
-        continue;
-      }
-      flush();
-      i++;
-      continue;
-    }
-    text += c;
-    masked += c;
-    i++;
-  }
-  flush();
-  return out;
-};
 
 // ---- 名前 ----
 
