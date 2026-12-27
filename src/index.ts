@@ -2,6 +2,7 @@ import { readRowids } from "./d1/d1-usage.ts";
 import { handleFireBatch } from "./dispatch/fire.ts";
 import { handleGithubSyncBatch } from "./dispatch/github-sync.ts";
 import { handleIssueLabelBatch } from "./dispatch/issue-label.ts";
+import { handleLabelTrial } from "./dispatch/label-trial.ts";
 import { handleRefuse } from "./dispatch/refuse.ts";
 import { handleClaim, handleDone, handleOwner } from "./dispatch/routine.ts";
 import { handleSessionPull } from "./dispatch/session-pull.ts";
@@ -27,7 +28,6 @@ import {
 } from "./repository/scope.ts";
 import { handleSlackPress, handleSlackRequest } from "./slack/slack-action.ts";
 import { handleSlackBatch, runDigest } from "./slack/slack.ts";
-import { handleBoard } from "./telemetry/board.ts";
 import { reportCaughtError, trackRoute, withCoverage } from "./telemetry/coverage.ts";
 import { handleHealth } from "./telemetry/health.ts";
 import { publishIssues } from "./telemetry/issue-snapshot.ts";
@@ -65,7 +65,6 @@ const ROUTES: Record<string, Route> = {
   "/github": { method: "POST", handle: receiveGithub, unscoped: true },
   "/signal": { method: "POST", handle: handleSignal },
   "/state": { method: "GET", handle: handleState },
-  "/board": { method: "GET", handle: handleBoard },
   "/claim": { method: "POST", handle: handleClaim },
   "/done": { method: "POST", handle: (request, env) => handleDone(request, env) },
   // どのリポジトリの回かは、本文の claim_url で決める（送るのは、宛先の合わない環境のセッション）
@@ -73,6 +72,7 @@ const ROUTES: Record<string, Route> = {
   "/owner": { method: "POST", handle: handleOwner },
   "/pull": { method: "POST", handle: (request, env) => handleSessionPull(request, env) },
   "/work": { method: "POST", handle: (request, env) => handleSessionWork(request, env) },
+  "/trial": { method: "POST", handle: (request, env) => handleLabelTrial(request, env) },
   "/slack": {
     method: "POST",
     handle: (request, env) => handleSlackRequest(request, env, { reject: rejectJson }),
