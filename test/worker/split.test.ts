@@ -49,8 +49,13 @@ async function refining(f: Factory, issue: number, labels = ["priority:p2"]): Pr
 }
 
 /** 案を出して答え待ちにし、案の番号を返す */
-async function propose(f: Factory, issue: number, plan: object = PLAN): Promise<string> {
-  const token = await refining(f, issue);
+async function propose(
+  f: Factory,
+  issue: number,
+  plan: object = PLAN,
+  labels?: string[],
+): Promise<string> {
+  const token = await refining(f, issue, labels);
   expect(await f.done(issue, 1, "blocked", token, { split: plan })).toBe(200);
   await f.settle();
   return planIdOf(f, issue);
@@ -249,6 +254,84 @@ describe("認めるコメント", () => {
     const id = await propose(f, 9817);
     f.mode = "shadow";
     await comment(f, 9817, `/split ${id}`);
+    await f.settle();
+    expect(f.github.created).toEqual([]);
+  });
+});
+
+describe("自動で進める範囲の Issue", () => {
+  const whole = { risk: "risk:moderate", effort: "effort:medium" };
+  const AUTO = { ...PLAN, whole };
+
+  it("認めるコメントを待たずに、子を作って元の Issue を Epic にし、回を起こさない", async () => {
+    const f = await live();
+    await propose(f, 9851, AUTO);
+    expect(f.github.comments.get(9851)?.at(-1)).toContain("承認を待たずに分けます");
+    const fired = f.fire.fired;
+    await f.advance(HOUR);
+    await f.settle();
+    expect(f.github.created).toHaveLength(2);
+    expect(f.github.labelsOf(9851)).toEqual(["priority:p2", "type:epic"]);
+    expect(f.fire.fired).toBe(fired);
+    expect(await rows("SELECT approved_by FROM issue_splits WHERE issue = ?", 9851)).toEqual([
+      { approved_by: "(auto)" },
+    ]);
+  });
+
+  it("Epic の子なら、兄弟を足して元の Issue を狭める", async () => {
+    const f = await live();
+    f.github.labels.set(9800, new Set(["type:epic"]));
+    f.github.parents.set(9852, 9800);
+    await propose(f, 9852, { ...REST_PLAN, whole });
+    await f.advance(HOUR);
+    await f.settle();
+    const store = numbers(f).get("store") ?? 0;
+    expect(f.github.parents.get(store)).toBe(9800);
+    expect(f.github.dependencies.get(9852)).toEqual([store]);
+    expect(f.github.labelsOf(9852)).not.toContain("state:needs-answer");
+  });
+
+  it.each([
+    { name: "手間が範囲の外", plan: { ...PLAN, whole: { ...whole, effort: "effort:high" } } },
+    { name: "危険度が範囲の外", plan: { ...PLAN, whole: { ...whole, risk: "risk:severe" } } },
+    { name: "付いているラベルのほうが重い", plan: AUTO, labels: ["risk:severe"] },
+    {
+      name: "子の危険度が範囲の外",
+      plan: { ...AUTO, children: [child("api"), { ...child("store"), risk: "risk:severe" }] },
+    },
+    { name: "見立てが無い", plan: PLAN },
+  ])("$name なら、人が認めるまで作らない", async ({ plan, labels }) => {
+    const f = await live();
+    const id = await propose(f, 9853, plan, labels);
+    expect(f.github.comments.get(9853)?.at(-1)).toContain("### 決めてください");
+    await f.advance(HOUR);
+    await f.settle();
+    expect(f.github.created).toEqual([]);
+    await comment(f, 9853, `/split ${id}`);
+    await f.settle();
+    expect(f.github.created).toHaveLength(2);
+  });
+
+  it("頼みを積めなければ 502 で回は終わらず、呼び直すと、コメントを増やさずに分ける", async () => {
+    const f = await live();
+    const token = await refining(f, 9854);
+    f.queueDown = true;
+    expect(await f.done(9854, 1, "blocked", token, { split: AUTO })).toBe(502);
+    f.queueDown = false;
+    expect(await f.done(9854, 1, "blocked", token, { split: AUTO })).toBe(200);
+    await f.settle();
+    await f.advance(HOUR);
+    await f.settle();
+    expect(f.github.comments.get(9854)).toHaveLength(1);
+    expect(f.github.created).toHaveLength(2);
+  });
+
+  it("分ける前に人が注文を書いたら、その案では作らない", async () => {
+    const f = await live();
+    await propose(f, 9855, AUTO);
+    await comment(f, 9855, "api をもっと小さく");
+    await f.settle();
+    await f.advance(HOUR);
     await f.settle();
     expect(f.github.created).toEqual([]);
   });

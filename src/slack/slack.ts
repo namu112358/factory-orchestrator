@@ -44,6 +44,7 @@ import {
 import {
   claimRow,
   finishRow,
+  isAutoSplit,
   type NoticeRow,
   type Posted,
   recordSkipped,
@@ -241,6 +242,20 @@ async function readQuestion(github: SlackGithub, notice: DmNotice): Promise<stri
 /** テストで、別の名前のオーケストレーターに差し替える */
 export type NoticeDirector = { isHumanEntry(issue: number, id: string): Promise<boolean> };
 
+/**
+ * 人がすることの無い知らせなら、送らない理由。left: もう今の人の番でない・auto-split: 承認を待たずに分ける案の答え待ち
+ * （分かれないまま残ったら、再通知で知らせる）
+ */
+async function idleReason(
+  env: SlackEnv,
+  { id, issue, commentId, remind }: DmNotice,
+  director: NoticeDirector,
+): Promise<string | null> {
+  if (!(await director.isHumanEntry(issue, id))) return "left";
+  if (remind === true || commentId === undefined) return null;
+  return (await isAutoSplit(env, issue, commentId)) ? "auto-split" : null;
+}
+
 /** DM を送れる設定か。送れなければ、送らずに残す理由 */
 function dmSetting(env: SlackEnv): { token: string } | { skip: string } {
   const token = env.SLACK_BOT_TOKEN;
@@ -272,7 +287,8 @@ async function handleDm(
   };
   const setting = dmSetting(env);
   if ("skip" in setting) return skip(setting.skip);
-  if (!(await director.isHumanEntry(notice.issue, notice.id))) return skip("left");
+  const idle = await idleReason(env, notice, director);
+  if (idle !== null) return skip(idle);
   const github = await slackGithub(env, d.fetch, CALL_TIMEOUT_MS);
   const target = await dmTarget(github, notice.issue, message.attempts);
   if (target.kind === "retry") {

@@ -102,7 +102,7 @@ DM は、次の形のコメントから問いと選択肢を読んで並べま�
 | `slack_id`    | 宛先の Slack の ID（DM は利用者・まとめはチャンネル。送らなかったときは NULL）                                                                                                                                  |
 | `reason`      | DM の理由（`answer`・`help`・`expired`・`fire`・`fire-mismatch`・`pr-closed`・`reopened`・`gate-missing`・`pr-merged`・`approve`・`interactive`・`other`・`approval`）。配った後に失敗が増えた知らせは `deploy` |
 | `result`      | `sent`・`skipped`・`retry`・`gave-up`（NULL は送っている途中）                                                                                                                                                  |
-| `detail`      | `skipped` の理由（`not-live`・`no-token`・`left`・`bad-slack-users`・`no-slack-user`・`no-channel`・`closed`・`github`）                                                                                        |
+| `detail`      | `skipped` の理由（`not-live`・`no-token`・`left`・`auto-split`・`bad-slack-users`・`no-slack-user`・`no-channel`・`closed`・`github`）                                                                          |
 | `http_status` | 最後に受けた Slack の応答の状態                                                                                                                                                                                 |
 | `slack_error` | Slack の答えの `error` の語                                                                                                                                                                                     |
 | `channel`     | 送った人の番の DM の会話の ID（後から DM を書き換えるため。`digest`・`rest`・答えに無いときは NULL）                                                                                                            |
