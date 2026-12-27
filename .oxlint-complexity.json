@@ -12,17 +12,6 @@
       }
     },
     {
-      "files": ["scripts/d1-writes.ts"],
-      "rules": {
-        "complexity": [
-          "error",
-          {
-            "max": 33
-          }
-        ]
-      }
-    },
-    {
       "files": ["src/director/core/label-of.ts"],
       "rules": {
         "complexity": [
