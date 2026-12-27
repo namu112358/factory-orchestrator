@@ -115,6 +115,15 @@ node --experimental-strip-types scripts/estimate-d1-writes.ts migrations/00NN_xx
 
 Sub issues は、閉じた親の Issue に開いた子が足されたときに、自動で閉じた親を開け直すのに使います（届かなくても、毎時の突き合わせが拾います）。前から動いている Webhook には、持ち主が Sub issues を足します（`scripts/provision-repository.ts` は「足りない出来事」と出すだけで直しません）。Webhook を GitHub App で受けているなら、App の Subscribe to events にも Sub issues を足し、Repository permissions の Issues が足りているかを確かめます。足した後、Webhook の Recent Deliveries で `sub_issues` の `sub_issue_added` の実物の本文を開き、`sub_issue`（`number`・`state`）と `parent_issue`（`state`）の欄があることを確かめます（オーケストレーターは GitHub の文書の形で読む）。
 
+## CodeQL を高度な設定にする（持ち主の作業）
+
+CodeQL は `.github/workflows/codeql.yml`（高度な設定）で流します。CodeQL はマージの門ではありません（#877）が、既定の設定が入っている間は、このワークフローの結果は拒まれ、`Analyze (<言語>)` が落ち、`CodeQL` のチェックは `neutral`（Error when processing the SARIF file）で付きます（PR #884 で確かめた）。そのため、既定の設定を先に切ります。
+
+1. Settings → Code security → Code scanning の「CodeQL analysis」の `…` から、既定の設定を切ります（Disable CodeQL）。ここから 2 までの間に開いた・push した PR は、CodeQL の解析がありません（マージは止まらない）。
+2. `codeql.yml` を入れる PR の CodeQL の実行を、Actions で流し直し（Re-run failed jobs）、`CodeQL` が success になったら main に入れます。
+3. main への push の CodeQL の実行が通ったことを確かめます（落ちていれば流し直す）。
+4. PR の `CodeQL` が `1 configuration not found`（`Default setup`）の `neutral` になるときは、Security → Code scanning の Tool status で、`Default setup` の構成を削除します。
+
 ## 秘密の値を置く
 
 秘密の値は、ファイルに書きません。`wrangler.jsonc` の `secrets.required` には名前だけを書きます。値は Worker の GitHub の環境の Secrets に `WORKER_SECRET_<名前>` で置き、配りが入れます（[docs/runbooks/deploy.md](deploy.md)）。手元で試すときは `.dev.vars` に書きます（`.gitignore` 済み。commit しない）。
@@ -195,12 +204,3 @@ PR の作者を bot にし、費用を PR ごとに見られるようにしま�
 3. プロジェクトの設定の Environment で、その環境を選びます。新しいスレッドから効きます。
 4. 手元の Claude Code には、同じ環境変数と `FACTORY_PULL_KEY`・`OTEL_EXPORTER_OTLP_HEADERS`（`Authorization=Bearer <OTLP_KEY>`）を、リポジトリの外（シェルの設定など）に置きます。
 5. 新しいスレッドで小さな PR を作り、作者が bot になることと、`queries/session-costs.sql` に PR の行が出ることを確かめます。作業の種類は、セッションが `AGENTS.md` のとおりに自分で伝えるので、足す設定はありません。
-
-## CodeQL を高度な設定にする（持ち主の作業）
-
-CodeQL は `.github/workflows/codeql.yml`（高度な設定）で流します。CodeQL はマージの門ではありません（#877）が、既定の設定が入っている間は、このワークフローの結果は拒まれ、`Analyze (<言語>)` が落ち、`CodeQL` のチェックは `neutral`（Error when processing the SARIF file）で付きます（PR #884 で確かめた）。そのため、既定の設定を先に切ります。
-
-1. Settings → Code security → Code scanning の「CodeQL analysis」の `…` から、既定の設定を切ります（Disable CodeQL）。ここから 2 までの間に開いた・push した PR は、CodeQL の解析がありません（マージは止まらない）。
-2. `codeql.yml` を入れる PR の CodeQL の実行を、Actions で流し直し（Re-run failed jobs）、`CodeQL` が success になったら main に入れます。
-3. main への push の CodeQL の実行が通ったことを確かめます（落ちていれば流し直す）。
-4. PR の `CodeQL` が `1 configuration not found`（`Default setup`）の `neutral` になるときは、Security → Code scanning の Tool status で、`Default setup` の構成を削除します。
