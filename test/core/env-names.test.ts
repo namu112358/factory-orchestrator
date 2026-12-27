@@ -8,8 +8,8 @@ import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { byCodeUnit } from "../../src/flow/core/order.ts";
+import { bindingsOf, type WorkerBinding } from "../../src/repository/core/env-bindings.ts";
 import {
-  bindingsOf,
   checkPlacement,
   displayEnvName,
   ENV_NAMES,
@@ -17,7 +17,6 @@ import {
   isKnownEnvName,
   missingEnv,
   presentEnvNames,
-  type WorkerBinding,
 } from "../../src/repository/core/env-names.ts";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
