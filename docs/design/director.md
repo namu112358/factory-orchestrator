@@ -2,9 +2,9 @@
 
 オーケストレーター（`src/director/director.ts`）は、GitHub の今の姿を読んで決めます（Issue #133 で試し、#136 で入れ、#154 で前の決まりと影を消して、この 1 つにしました）。
 
-- 判定: `src/director/core/plan.ts`（決める）・`src/director/core/plan-ledger.ts`（台帳を書き換える・関門を含めて 1 つの Issue を決める）・`src/director/core/label-of.ts`（ラベルとステータスの差分）・`src/github/core/observe.ts`（読んだ答えを今の姿に直す）。
+- 判定: `src/director/core/plan.ts`（決める）・`src/director/core/plan-ledger.ts`（台帳を書き換える・関門を含めて 1 つの Issue を決める）・`src/director/core/label-of.ts`（ラベルの差分）・`src/github/core/observe.ts`（読んだ答えを今の姿に直す）。
 - オーケストレーターの中の動き: `src/director/plan.ts`。GitHub を読む口: `src/github/observe.ts`。
-- `DIRECTOR_MODE`（`live`・影（`shadow`）・止め札（`paused`））: `live` 以外は影で、することを D1 の `director_actions` に残すだけで、起動・ラベル・Ready・ステータス・Slack は送りません。`paused` は、配り直さずに画面で替えて急いで止めるための値で、動いているセッションも止めます（`/owner` は `stale`・`/claim` は取らせない・`/done` の `pull_request` で AI が作った PR を作らない）。`shadow` でそうしないのは、影で試している間や影に戻した後も、動いているセッションを最後まで終えさせるためです（アカウントを移す・ラベルの名前を替える手順が、これを前提にしている）。
+- `DIRECTOR_MODE`（`live`・影（`shadow`）・止め札（`paused`））: `live` 以外は影で、することを D1 の `director_actions` に残すだけで、起動・ラベル・Ready・Slack は送りません。`paused` は、配り直さずに画面で替えて急いで止めるための値で、動いているセッションも止めます（`/owner` は `stale`・`/claim` は取らせない・`/done` の `pull_request` で AI が作った PR を作らない）。`shadow` でそうしないのは、影で試している間や影に戻した後も、動いているセッションを最後まで終えさせるためです（アカウントを移す・ラベルの名前を替える手順が、これを前提にしている）。
 
 ## 形
 
@@ -31,9 +31,9 @@ GitHub の時刻（チェックの `completed_at` など）と Worker の時計�
 
 同じ理由・回・頭の commit で人が解いた人待ちは、オーケストレーターは出し直しません。同じ頭の commit に、直しを 2 度頼みません（回の行の頭の commit で見分ける。人が止めた回・宛先違いで断られた回は、頼んだことに数えない）。レビュー待ちの「動かない」（4 時間で起こし直す）と、起こし直しの回数は、今の頭の commit について数えます（宛先違いで断られた起こし直しは数えない）。
 
-### 状態の名前とラベル・ステータス
+### 状態の名前とラベル
 
-ラベルは 2 つの軸に分けます。`next:*` は人の指示（次にだれが何をするか）、`state:*` は自動の表示（今どうなっているか）で、どちらも 1 つの Issue に 1 つだけ付けます（各リポジトリが Issue Type・Field に写せるように）。前の `status:ready`（整った）と `implement:auto`（AI に任せてよい）は、整えの回の終わりにいつも組で付けていたので `next:implement` 1 つにまとめました。「整ったが進め方は決めていない」の姿は持ちません。待ちの Issue に札は付けず、Issue のステータス（Backlog・Todo）で見せます（優先度の付いたバックログの大半に札が付き、付け外しと Webhook が増えるため）。
+ラベルは 2 つの軸に分けます。`next:*` は人の指示（次にだれが何をするか）、`state:*` は自動の表示（今どうなっているか）で、どちらも 1 つの Issue に 1 つだけ付けます（各リポジトリが Issue Type・Field に写せるように）。前の `status:ready`（整った）と `implement:auto`（AI に任せてよい）は、整えの回の終わりにいつも組で付けていたので `next:implement` 1 つにまとめました。「整ったが進め方は決めていない」の姿は持ちません。待ちの Issue に札は付けません（優先度の付いたバックログの大半に札が付き、付け外しと Webhook が増えるため）。
 
 自動で拾う Worker では、人はふだんラベルを付けません（#609）。`next:*`・`state:*` の書き手の正は `flow.json` の `addedBy` です。だれが付け、人の操作をどこに残してあるかは次のとおりです。
 
@@ -51,19 +51,19 @@ GitHub の時刻（チェックの `completed_at` など）と Worker の時計�
 
 オーケストレーターが番として書くラベルは、`state:working` と `state:needs-*` だけです（`state:needs-*` は人と Routine も付け、人が外すと続く）。`next:*` は、ほかの場面では読むだけにします。例外は、整えの回が終わったら整えの回が決めた進め方（`refined` なら `next:implement`・`refined-interactive` なら `next:human`）を 1 度だけ書く（Issue #353）ことと、`next:refine` をリファインメントを始めたときに外す（頼みを受け取った印）ことと、Issue が閉じたら `next:*` を全部外す（仕事のまとまりの終わり。Issue #155）ことと、AI の回が作った PR がマージされて Issue が開いたままなら `next:implement` を外す（人待ち `pr-merged` の間も外す。仕事のまとまりの終わり。Issue #147・#310）ことと、リファインメントの見立てを確定するときに `risk:*`・`effort:*`・`priority:*` を書くこと（下の「見立ての確定」）です。合図は今の姿のラベルだけで読みます。人が進め方を替えるときは、付けてから外します（外す → 付けるの順だと、間に合図の無い姿が見え、足りないものの人待ちになりうる）。`next:human` と `next:implement` が並んだら、人が進めるほうが勝ちます。`next:human` と `next:refine` も同じですが、整えの回が付けた `next:human` が残ったまま人が `next:refine` を足したときだけは、オーケストレーターが `next:human` を 1 度外し、整え直しに進めます。整えの回が付けたことと、`next:refine` の無い姿で付いていたことを台帳に控えて（`handed_back`）見分け、`next:human` が一度でも外れたら控えを消すので、その後に人が付けた `next:human` は止めたままにします。控えはラベルの出来事でなく見直しで見た姿で進めるので、見直しの間の数秒のうちに人が `next:human` を外して付け直すと見分けられません。逆に、整えの回が終わった直後の見直しより先に足した `next:refine` は頼みと読まず、付け直すまで動かしません。
 
-| 状態の名前（`Phase`）                | 番のラベル（`labelOf`）                            | ステータス（`statusOf`） |
-| ------------------------------------ | -------------------------------------------------- | ------------------------ |
-| リファインメントの待ち `refine-wait` | 自動で付けるラベルを外す                           | Backlog                  |
-| リファインメント中 `refining`        | `state:working`（`next:refine` を外す）            | Backlog                  |
-| 実装の待ち `implement-wait`          | 自動で付けるラベルを外す                           | Todo                     |
-| 実装中 `implementing`                | `state:working`                                    | In progress              |
-| レビュー待ち `review-wait`           | `state:working`                                    | In review                |
-| Approve 待ち `approve-wait`          | `state:working`                                    | In review                |
-| 直しの待ち `fix-wait`                | `state:working`                                    | In progress              |
-| 直し中 `fixing`                      | `state:working`                                    | In progress              |
-| 人待ち `human-wait`                  | 理由のラベル（人が止めた・足りないものは、下の注） | 書かない                 |
-| 人が進めている `human-driven`        | 下の注                                             | 書かない                 |
-| 終わり `done`                        | 自動で付けるラベルと人の入力のラベルを外す         | 書かない                 |
+| 状態の名前（`Phase`）                | 番のラベル（`labelOf`）                            |
+| ------------------------------------ | -------------------------------------------------- |
+| リファインメントの待ち `refine-wait` | 自動で付けるラベルを外す                           |
+| リファインメント中 `refining`        | `state:working`（`next:refine` を外す）            |
+| 実装の待ち `implement-wait`          | 自動で付けるラベルを外す                           |
+| 実装中 `implementing`                | `state:working`                                    |
+| レビュー待ち `review-wait`           | `state:working`                                    |
+| Approve 待ち `approve-wait`          | `state:working`                                    |
+| 直しの待ち `fix-wait`                | `state:working`                                    |
+| 直し中 `fixing`                      | `state:working`                                    |
+| 人待ち `human-wait`                  | 理由のラベル（人が止めた・足りないものは、下の注） |
+| 人が進めている `human-driven`        | 下の注                                             |
+| 終わり `done`                        | 自動で付けるラベルと人の入力のラベルを外す         |
 
 注（Issue #147）: 理由のラベルを書かない人待ち（人が止めた・足りないもの）と人が進めているは、台帳にこの仕事のまとまりの回があれば、作業中に自動で書いた `state:working` だけを外します（人が付けた `state:needs-*` や合図には触らない）。台帳にこのまとまりの回が無ければ（人が自分で進めている）、何も書きません（人が自分で付けた `state:working` に触らない）。外すのは今の姿との差分なので、外れた後の見直しでは、もう書きません。
 
@@ -71,7 +71,7 @@ AI の回が作った PR がマージされ、Issue が開いたまま（PR の�
 
 足りないもの（理由 `missing`）の知らせには、今の姿にあるラベルと、その見直しで書き足すラベル（整えの回の終わりの進め方のラベル。`plan` の設定 `adding`。plan はこれを付いたものとして決めるので、整えの直後に `missing` にはならない。Issue #353）を入れません。
 
-ステータスは自動で書くもので、分類（`category`）と名前の両方で比べます（In progress と In review は、どちらも分類が `started`）。人が手で動かしたら、次の見直しで導いた値に戻します。人待ちの理由（答え待ち・助け待ち）と進め方（自動・人）の書き先は、`label-of.ts` の対応表 `Sink` だけで、ラベルとフィールドを替えられます（今はラベル `LABEL_SINK`）。
+Issue のステータス（Backlog・Todo など）は書きません。書く切り替えを作りましたが、どのリポジトリでも入れないままだったので消しました（Issue #1209）。人待ちの理由（答え待ち・助け待ち）と進め方（自動・人）の書き先は、`label-of.ts` の対応表 `Sink` だけで、ラベルとフィールドを替えられます（今はラベル `LABEL_SINK`）。
 
 Routine が動いている間に人が止めたら（`state:needs-*` を付けた・`next:human` を付けた・Issue を閉じた）、動いている回を「止めた」（`stopped`）で終え、「次の生存の知らせで降ろす」（`stop-run`）を、すること（1 回だけ）に出します。止めた回は期限切れに数えず、出し直しません。人が解いたら、合図と関門で決めます。
 
@@ -161,11 +161,10 @@ Routine が動いている間に人が止めたら（`state:needs-*` を付け�
 | `/done` の refined-interactive | `next:human` を、refined と同じに 1 度だけ足す（人が進めている。オーケストレーターは起動しない。Issue #353）。あわせて、Routine が理由のコメントを書いていないときに備え、決まった文のコメント（人が進める形になったこと・`next:human` の意味・自動に回すラベル。`src/flow/core/interactive-note.ts`）を、その回に 1 回だけ Issue に書く。見直しが `comment` の「すること」を GitHub への写しのキューに送り、受け手が書く（同じ Issue・回・種類を書いていれば書かない。結果は D1 の `comment_writes`。`migrations/0030_comment_writes.sql`）。影では書かず、見直しの記録の `actions` に残す |
 | 人待ちとラベルの順             | 台帳に人待ちの行を書く → ラベルを書く → 書き終えた時刻を台帳に書く（`endLabel`）。解くときも同じ（台帳 → ラベル → 外し終えた時刻）                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | Ready                          | 今ある口。Ready の失敗は、受け手があきらめたら人待ち（Ready の失敗）に入る                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| ステータス                     | `PLAN_WRITE_STATUS` が `true` のときだけ、`statusOf` の差分を Issue の PATCH で書く（写しのキュー）。書けなくても記録するだけ                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | Slack                          | 人待ちに入ったとき（人が止めたものは知らせない）・足りないもの（理由 `missing`）。人待ちの行ごとに 1 回。DM には理由と、理由ごとのすること（`src/slack/core/slack.ts` の `ACTION_TEXT`）を入れる。理由のある人待ちが暦の 24 時間続いたら、再通知を入りごとに 1 回（[slack.md](../runbooks/slack.md)）                                                                                                                                                                                                                                                                                       |
 | 降ろす                         | 人が止めた回は「止めた」（`stopped`）で終える。そのセッションの `/owner` は `stale` になり、外へ送る前に降りる（Issue #65 の降ろし方）                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 
-同じ書き込み（ラベル・ステータス・Ready）は、受け手が書き終えるまで 2 度送りません。
+同じ書き込み（ラベル・Ready）は、受け手が書き終えるまで 2 度送りません。
 
 ### plan に足した決まり（オーケストレーターで動かして見つかったもの）
 
@@ -267,7 +266,7 @@ CodeQL の既定の設定は、PR を開いた push で解析が始まらない�
 - 理由のラベルを書かない人待ち（人が止めた・足りないもの）と人が進めているは、台帳にこの仕事のまとまりの回があれば、作業中に自動で書いた `state:working` を外す。台帳に回が無ければ、人が付けたものとして触らない。
 - AI の回が作った PR がマージされ、Issue が開いたままなら、まず人待ち `pr-merged`（`state:needs-help`）に入れて人に知らせる（Issue #310。起動しない・`next:implement` と `state:working` を外す・Issue は閉じない・台帳のまとまりは閉じない。自動では解かない）。人が Issue を閉じたら終わり。人が `state:needs-help` を外したら解き、同じ回・頭の commit では出し直さず、仕事のまとまりを終える。人がすることは `src/flow/core/flow.json` の `waits` の `pr-merged`、テストは `test/core/plan-310.test.ts`。`next:implement` を外し終えたとき（ラベルの写しを書き終えたとき。`src/director/core/plan-ledger.ts` の `readyCleared`。Issue #155）か、外れたのを見た見直しで台帳のまとまりを閉じ、人が着手の合図を付け直したら新しいまとまりとして始める（外し終えた後に付け直した `next:implement` は、もう一度外さない）。
 - Issue が閉じたら（終わり）、`next:refine`・`next:implement`・`next:human` を外す（閉じた Issue に進め方のラベルを残さない。開き直したら、人が合図を付け直す。Issue #155）。
-- 形と表は上の「状態の名前とラベル・ステータス」、テストは `test/core/plan-147.test.ts` と `test/worker/plan-engine-pulls.test.ts` にあります。
+- 形と表は上の「状態の名前とラベル」、テストは `test/core/plan-147.test.ts` と `test/worker/plan-engine-pulls.test.ts` にあります。
 
 ### 前提の Issue（Issue #762）
 
@@ -277,7 +276,7 @@ CodeQL の既定の設定は、PR を開いた push で解析が始まらない�
 
 ### 枝の形に合わない人の PR（Issue #868）
 
-- 人が自分の枝で `Closes #N` と書いた PR を出していれば、オーケストレーターは同じ Issue の新しい整え・実装を起動しません。PR は引き取りません（直し・Ready・列に触らない）。前提の Issue・実装しない種類と同じく、待ちの状態（`refine-wait`・`implement-wait`）のまま job を持たせず、`GET /state` の `plan[].linkedHold` に PR の番号を出します。状態を人が進めている（`human-driven`）にしないのは、毎時の突き合わせで見直して、PR がマージされずに閉じたら起動するためです。書き込みは `human-driven` と同じにし、ステータス（`PLAN_WRITE_STATUS`）を書かず、ラベルは AI の回があるときに `state:working` を外すだけです。人が動かした In progress や、AI の回の無いまとまりで人が付けた `state:working` を戻さないためです。答えの後に止めたときのオーケストレーターの `state:needs-answer` は、起動し直すときまで残ります。出し直し・直しは止めません。AI の実装の回がもうあるまとまりでは、人の PR があっても AI が作った PR を進めます。
+- 人が自分の枝で `Closes #N` と書いた PR を出していれば、オーケストレーターは同じ Issue の新しい整え・実装を起動しません。PR は引き取りません（直し・Ready・列に触らない）。前提の Issue・実装しない種類と同じく、待ちの状態（`refine-wait`・`implement-wait`）のまま job を持たせず、`GET /state` の `plan[].linkedHold` に PR の番号を出します。状態を人が進めている（`human-driven`）にしないのは、毎時の突き合わせで見直して、PR がマージされずに閉じたら起動するためです。書き込みは `human-driven` と同じにし、ラベルは AI の回があるときに `state:working` を外すだけです。AI の回の無いまとまりで人が付けた `state:working` を戻さないためです。答えの後に止めたときのオーケストレーターの `state:needs-answer` は、起動し直すときまで残ります。出し直し・直しは止めません。AI の実装の回がもうあるまとまりでは、人の PR があっても AI が作った PR を進めます。
 - 数えるのは、本文の閉じる言葉（GitHub の 9 つの言葉と `#N`・同じリポジトリの `owner/name#N`）で Issue を指す、同じリポジトリの枝の開いた PR だけです（`src/github/core/linked.ts`）。例として書いたもの（文中のコード・コードの囲み・隠しコメントの中）は数えません（Issue #1092）。同じリポジトリに枝を置けるのは書き込みの権限のある人だけなので、fork の PR を数えない今の扱い（`ownPull`）にそろえ、外の人が fork の PR の本文だけで実装を止められないようにします。
 - 読む回数: 開いた PR の一覧（`GET /pulls?state=open`。新しい順の 100 件まで）を、AI の実装の回がまだ無く、枝の形の開いた PR も `next:human` も無い Issue の見直しで 1 回足します。AI の回がまだ無いまとまりでは、人待ちのラベルが無く、着手の合図か `next:refine` があるか自動で拾いうるときだけです。AI の回（整え）がもうあるまとまりでは、合図と人待ちのラベルを問わず読みます（整えの後の実装と、答えのコメントの後の整えの出し直しは、合図のラベルが無い・`state:needs-answer` が付いたままの姿で起動するため。`needsLinkedRead`）。受け口は PR の本文を読まないので、人の PR を開いた・閉じた出来事では見直しません。
 
@@ -383,13 +382,12 @@ curl -H "Authorization: Bearer $STATE_READ_KEY" https://<worker>/board > board.h
 
 | 表                                                         | 書くもの                                                                                                                                                       |
 | ---------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `director_actions`                                         | 起動・ラベル・Ready（reason は `plan:<状態の名前>`）。ステータスは書かない（`type` の CHECK に無い。見直しの記録の actions にある）                            |
+| `director_actions`                                         | 起動・ラベル・Ready（reason は `plan:<状態の名前>`）                                                                                                           |
 | `runs`                                                     | 回の行（頼んだ・起動した・取った・終わり）。止めた回の `end_kind` は `superseded`（CHECK に `stopped` が無い。前の決まりの「人の操作で先へ進んだ回」と同じ値） |
 | `turn_transitions`                                         | 関門で数える番（`gateState`）が変わったとき。reason は `plan:<状態の名前>`                                                                                     |
 | `routine_fire_attempts`・`routine_claims`・`routine_dones` | 受けたことごとに 1 行                                                                                                                                          |
 | `approval_waits`                                           | Approve 待ちに入った・出た                                                                                                                                     |
 | `github_writes`                                            | ラベル・Ready の書き込み（受け手が書く）                                                                                                                       |
-| `status_writes`                                            | ステータスの書き込み（新しい表。`github_writes` の `kind` は CHECK で増やせないため）                                                                          |
 | `pull_people_writes`                                       | AI が作った PR の担当者・レビューの頼み（`/done` で PR を作ったときと Ready の受け手が書く。頼めなかった理由も。`src/dispatch/core/pull-people.ts`）           |
 | `plan_shadow`                                              | 見直しごとに 1 行（`engine` = `plan`。合図・読んだ回数・状態の名前・待ちの仕事・すること・回の番号。`turn`・`work`・`passed`・`rule_phase`・`agree` は NULL）  |
 
@@ -455,7 +453,7 @@ D1 は分析のための記録です。オーケストレーターを動かす�
 - **何度書いても落ちる記録**: アラームの flush で、50 行の batch が何度書いても落ちる誤り（制約に合わない・表や列が無い・文の誤り・値の型や数が合わない。`src/d1/core/retry.ts` の `isPermanentD1Error`）で落ちたら、先頭の記録だけを書いてみます。それも同じ類の誤りで落ちれば回数を数え、5 回（`D1_DEAD_AFTER`）続けて落ちたら、オーケストレーターの表 `outbox_dead` へ移して後ろへ進みます（ログ「何度書いても D1 に書けない記録を…」）。ここに無い誤り（上限・つながらない・時間切れ・知らない言い回し）は待てば通るとみなし、移しません。回数はアラームのときだけ数えるので、出来事が多くても、移すまでに `RETRY_MS` ごとの 5 回（5 分ほど）かかります。
 - **送り待ちが溜まっても読む行を増やさない**: 送り待ちに索引 `outbox_dispatched`（`dispatched, seq`）を張り、出来事・アラームのたびに読むのは、送り待ちの先頭の 50 行と、まだ決めていない行だけにします。残っているかは 1 行だけ読んで確かめ（`LIMIT 1`）、数は `GET /state` で聞かれたときと、書けない間のログ（10 分ごと）でだけ数えます。無料の枠の Durable Object にも 1 日の読み・書きの行の上限があるためです。
 - **見える所**: `GET /state` の `d1`（`failing`: 最後の書き込みが失敗した・`since`: 今の状態になった時刻・`error`: 書けなくなったときの誤り・`pending`: 送り待ちの数・`undispatched`: そのうち、まだ「すること」を送ったか決めていない数・`dead`: `outbox_dead` へ移した数・`writtenThisHour`: この時間帯に D1 に書いた行の数・`rowsPerHour`: 1 時間に書く行の上限・`drainEndsAt`: 今のペースで送り待ちを書き終える見込みの時刻（ミリ秒。送り待ちが空なら `null`。1 つの記録の行の数を、この時間帯に書いた行 ÷ 記録（書いていなければ 1）とみなし、この時間帯の残りの枠に収まれば今、収まらなければ 1 時間ごとの上限で割り付けた、最後の時間帯の始まり））。`d1_status` は、状態（書ける ⇔ 書けない）が変わったときだけ書きます。ログは、書けなくなったとき（送り待ちの数を添える）・その後 10 分ごと・書けるようになったときに出します。
-- 「すること」（起動・ラベル・Ready・ステータス）は、D1 に書くより先に送ります（Issue #79）。送り待ちが溜まっても、起動は止まりません。
+- 「すること」（起動・ラベル・Ready）は、D1 に書くより先に送ります（Issue #79）。送り待ちが溜まっても、起動は止まりません。
 
 ### 書けない状態から戻ったときの追いつき（Issue #327）
 
@@ -536,10 +534,10 @@ Queues でなくオーケストレーターに移した理由: 配送の ID で�
 ## 設定（人の作業）
 
 - 読み取りのトークン `GITHUB_READ_TOKEN`（秘密の値）と `GITHUB_REPOSITORY` を置きます。無いと何も読めず、何も決めません。
-- マイグレーション `migrations/0023_plan_shadow.sql`・`0024_plan_engine.sql` を当てます（見直しの記録 `plan_shadow` と `status_writes`）。
+- マイグレーション `migrations/0023_plan_shadow.sql`・`0024_plan_engine.sql` を当てます（見直しの記録 `plan_shadow`。`status_writes` は今は書かない）。
 - マイグレーション `migrations/0028_plan_review_durations.sql` を、Worker を配る前に当てます（見直しの時間の列 `read_ms`・`total_ms`。逆の順だと、見直しの記録の書き込みが無い列で落ちます）。
 - 任意: オーケストレーターの読み書きの行の上限としきい値（`DIRECTOR_ROWS_READ_LIMIT`・`DIRECTOR_ROWS_WRITTEN_LIMIT`・`DIRECTOR_ROWS_ALERT_RATIO`。「オーケストレーターの読み書きの行の数え」）と、溜め置きの上限・絞りのしきい値（`DIRECTOR_OUTBOX_LIMIT`・`DIRECTOR_THROTTLE_RATIO`。「溜め置きの上限と書く量の絞り」）。
-- 任意: `PLAN_COALESCE_MS`（合図から見直すまで。既定 3 秒）・`PLAN_READS_PER_HOUR`（1 時間に読む回数の上限。既定 1,200）・`PLAN_WRITE_STATUS`（`true` のときだけステータスを書く）・`PLAN_AUTO_REFINE`（`true` のときだけ、合図の無い Issue も自動のリファインメントで拾う。「自動のリファインメント」）・`PLAN_AUTO_PICK_PER_DAY`（その 1 日の件数の上限。既定は無し）・`PLAN_OVERLAP_GATE`（`false` のときだけ、触るファイルが重なっても実装を待たせない。「触るファイルが重なる仕事」）・`PLAN_CONFLICT_RECHECK_MS`（衝突が計算中だったとき、もう一度見直すまで。既定 45 秒。Issue #270）・`D1_WRITE_ROWS_PER_HOUR`（1 時間にオーケストレーターが D1 に書く行の上限。既定 5,000。数でない・1 未満の値は既定。Issue #284）・`INGEST_FORWARD_ALL_CHECKS`（`true` のときだけ、見直しが読まないチェックもオーケストレーターへ渡す。「見直さない出来事」）。値は `wrangler.jsonc` に書かず、Worker の GitHub の環境に `WORKER_VAR_<名前>` で置きます（[deploy.md](../runbooks/deploy.md)）。
+- 任意: `PLAN_COALESCE_MS`（合図から見直すまで。既定 3 秒）・`PLAN_READS_PER_HOUR`（1 時間に読む回数の上限。既定 1,200）・`PLAN_AUTO_REFINE`（`true` のときだけ、合図の無い Issue も自動のリファインメントで拾う。「自動のリファインメント」）・`PLAN_AUTO_PICK_PER_DAY`（その 1 日の件数の上限。既定は無し）・`PLAN_OVERLAP_GATE`（`false` のときだけ、触るファイルが重なっても実装を待たせない。「触るファイルが重なる仕事」）・`PLAN_CONFLICT_RECHECK_MS`（衝突が計算中だったとき、もう一度見直すまで。既定 45 秒。Issue #270）・`D1_WRITE_ROWS_PER_HOUR`（1 時間にオーケストレーターが D1 に書く行の上限。既定 5,000。数でない・1 未満の値は既定。Issue #284）・`INGEST_FORWARD_ALL_CHECKS`（`true` のときだけ、見直しが読まないチェックもオーケストレーターへ渡す。「見直さない出来事」）。値は `wrangler.jsonc` に書かず、Worker の GitHub の環境に `WORKER_VAR_<名前>` で置きます（[deploy.md](../runbooks/deploy.md)）。
 - 前の設定 `DIRECTOR_ENGINE`・`PLAN_SHADOW` は、もう読みません（置いたままでも効きません）。
 
 ## 配り直し（Issue #154）

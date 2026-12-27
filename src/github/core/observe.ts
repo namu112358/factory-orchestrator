@@ -47,10 +47,10 @@ export type CheckState =
 export type Check = { state: CheckState; completedAt: number | null };
 
 /** GitHub の Issue の `status.category` */
-export type StatusCategory = "backlog" | "planned" | "started" | "completed" | "not_planned";
+type StatusCategory = "backlog" | "planned" | "started" | "completed" | "not_planned";
 
 /** 名前は表示のため。比べるのは分類 */
-export type IssueStatus = { name: string; category: StatusCategory };
+type IssueStatus = { name: string; category: StatusCategory };
 
 /** `issue_field_values`（名前 → 値）。個人のリポジトリでは空 */
 export type FieldValues = Readonly<Record<string, string | number | null>>;

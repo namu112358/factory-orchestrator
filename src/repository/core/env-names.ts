@@ -341,14 +341,6 @@ export const ENV_NAMES: readonly EnvName[] = [
     need: "optional",
     use: "1 時間の GitHub の読みの上限",
   },
-  {
-    name: "PLAN_WRITE_STATUS",
-    kind: "var",
-    need: "optional",
-    use: "Issue のステータスを書くか",
-    flag: true,
-    perRepository: true,
-  },
   { name: "MERGE_MODE", kind: "var", need: "optional", use: "hitl か hotl", perRepository: true },
   {
     name: "PLAN_AUTO_REFINE",

@@ -50,7 +50,7 @@
         "complexity": [
           "error",
           {
-            "max": 22
+            "max": 17
           }
         ]
       }
@@ -127,7 +127,7 @@
         "complexity": [
           "error",
           {
-            "max": 35
+            "max": 33
           }
         ]
       }

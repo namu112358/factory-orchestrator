@@ -53,7 +53,7 @@ Issue #271 の数（表の行）: `otel_events` 約 1 万・`github_events` 約 
   | `otel_events_issue`                                                             | `dashboard-costs.sql`（`scripts/collect-dashboard.ts`）・`cost-by-job.sql`・`backfill-repository.sql`・`repository-values.sql`                            |
   | `otel_metrics_issue`・`otel_spans_issue`                                        | `backfill-repository.sql`                                                                                                                                 |
   | `github_events_pr`                                                              | `rebuild-pull-requests.sql`・`rebuild-pr-revisions.sql`・`ignored-events.sql`・`d1-writes-by-day.sql`・`backfill-repository.sql`・`repository-values.sql` |
-  | `plan_shadow_at`                                                                | `shadow-writes.sql`・`d1-writes-by-day.sql`                                                                                                               |
+  | `plan_shadow_at`                                                                | `d1-writes-by-day.sql`                                                                                                                                    |
   | `otel_metrics_name`・`otel_spans_trace`・`otel_spans_name`・`github_events_sha` | どれも使っていない                                                                                                                                        |
 
 選ばなかったもの:
