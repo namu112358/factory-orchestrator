@@ -93,13 +93,14 @@ describe("待ちの並びの順（queueRank）", () => {
   const order = (items: [string, readonly string[], boolean][]) =>
     items.toSorted((a, b) => queueRank(a[1], a[2]) - queueRank(b[1], b[2])).map(([n]) => n);
 
-  it("人が頼んだもの・合図のそろったものは、自動で拾ったものより先", () => {
+  it("人が頼んだもの・合図のそろったものは、自動で拾ったものより先。人だけが付ける priority:p0 は、自動で拾っても先頭", () => {
     assert.deepEqual(
       order([
-        ["auto-urgent", ["priority:p0", "risk:minor", "effort:low"], true],
+        ["auto-first", ["priority:p1", "risk:minor", "effort:low"], true],
+        ["auto-urgent", ["priority:p0", "risk:critical", "effort:high"], true],
         ["asked-none", [LABELS.refine, "risk:critical", "effort:high"], false],
       ]),
-      ["asked-none", "auto-urgent"],
+      ["auto-urgent", "asked-none", "auto-first"],
     );
   });
 
