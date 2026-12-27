@@ -1,5 +1,32 @@
 # Changelog
 
+## [0.22.0](https://github.com/namu112358/factory-orchestrator/compare/v0.21.0...v0.22.0) (2026-12-27)
+
+
+### 足したこと
+
+* **console:** 保存する前のラベル付けの指示とモデルを、過去の Issue で試せるようにする ([#1188](https://github.com/namu112358/factory-orchestrator/issues/1188)) ([2321af0](https://github.com/namu112358/factory-orchestrator/commit/2321af06e7f96c6ccd69224b6e075d13bb22800a))
+* **console:** 動かし方の名前を shadow・running・stop にし、それぞれの説明を添える ([#1272](https://github.com/namu112358/factory-orchestrator/issues/1272)) ([e33e50e](https://github.com/namu112358/factory-orchestrator/commit/e33e50e606382b45f56f9f48034e4665333c934b))
+* **console:** 登録済みの起動用 API の名前だけを変えられるようにする ([#1288](https://github.com/namu112358/factory-orchestrator/issues/1288)) ([4b6ee26](https://github.com/namu112358/factory-orchestrator/commit/4b6ee26fb25761996f7a3543e3b49c476b1374a3))
+* **deploy:** 配りが落ちたら Issue を作り、直ったら配り直しを頼む ([#1207](https://github.com/namu112358/factory-orchestrator/issues/1207)) ([8966b95](https://github.com/namu112358/factory-orchestrator/commit/8966b95e17e86b496461638e4d8915b65fe14345))
+* **dispatch:** bot が作る PR の担当者に、push した人を入れる ([#1205](https://github.com/namu112358/factory-orchestrator/issues/1205)) ([13f13e3](https://github.com/namu112358/factory-orchestrator/commit/13f13e3925d1c6791cfe5e7e815c84909366e2d1))
+* **dispatch:** Claude API のキーを複数登録し、上限や残高不足で使えないときに次のキーで聞く ([#1187](https://github.com/namu112358/factory-orchestrator/issues/1187)) ([92ca185](https://github.com/namu112358/factory-orchestrator/commit/92ca185522821cfb53b91bb3fd9e3399290359b1))
+* **dispatch:** Claude API を呼ぶ回数の、こちらで付けた 1 日の上限を外す ([#1287](https://github.com/namu112358/factory-orchestrator/issues/1287)) ([2d20797](https://github.com/namu112358/factory-orchestrator/commit/2d2079789419e7b495175f17248f49dd7cbf8f88))
+* **dispatch:** リファインメントの後に、ラベル付けの AI にも見立てさせ、食い違えば重いほうを採る ([#1186](https://github.com/namu112358/factory-orchestrator/issues/1186)) ([07eb31b](https://github.com/namu112358/factory-orchestrator/commit/07eb31bc1fff32d7bfed3bb0b50ab62f49180603))
+* **dispatch:** 作業中の Issue を、担当者が空のまま進めない ([#1233](https://github.com/namu112358/factory-orchestrator/issues/1233)) ([0831b10](https://github.com/namu112358/factory-orchestrator/commit/0831b101b7757b3d409b1397b4dc02ec2f18d109))
+* **github:** .mergify.yml のマージの決まりを、Mergify が無くても判定できるようにする ([#1178](https://github.com/namu112358/factory-orchestrator/issues/1178)) ([980f6dc](https://github.com/namu112358/factory-orchestrator/commit/980f6dca3212a524fa765e5d2ddbacdb882324a6))
+* **hooks:** bot の名前で PR を作るプラグインを、オーケストレーターの入ったリポジトリだけで効かせる ([#1268](https://github.com/namu112358/factory-orchestrator/issues/1268)) ([545c17f](https://github.com/namu112358/factory-orchestrator/commit/545c17fb528486351168764f4401ff2b4ffc5bea))
+* **hooks:** どのリポジトリでも bot の名前で PR を作るプラグインを足す（試し） ([#1194](https://github.com/namu112358/factory-orchestrator/issues/1194)) ([dd317de](https://github.com/namu112358/factory-orchestrator/commit/dd317dedc0ae0321b711e7638b056b911ab1f0ec))
+* **release:** Worker のテストの結果を Trunk に送り、不安定なテストを見つける ([#1259](https://github.com/namu112358/factory-orchestrator/issues/1259)) ([28e8fca](https://github.com/namu112358/factory-orchestrator/commit/28e8fcabb139e0785ac4e0c60f5a55edbd067c1d))
+
+
+### 直したこと
+
+* **console:** 見出しの語を空白で分け、文字列の型を明示する ([#1295](https://github.com/namu112358/factory-orchestrator/issues/1295)) ([090650c](https://github.com/namu112358/factory-orchestrator/commit/090650c0f97ec8c67258d367bd7edb77e9286474)), closes [#1208](https://github.com/namu112358/factory-orchestrator/issues/1208)
+* **jobs:** 分けた後に直された Issue の本文を、黙って案に戻さず人に聞く ([#1185](https://github.com/namu112358/factory-orchestrator/issues/1185)) ([bc90f97](https://github.com/namu112358/factory-orchestrator/commit/bc90f972a8617fb1fae383db2a94124309bd655d))
+* **release:** CI の検査をジョブに分けて並べ、待ち時間を縮める ([#1182](https://github.com/namu112358/factory-orchestrator/issues/1182)) ([1d27398](https://github.com/namu112358/factory-orchestrator/commit/1d2739822f8422229e12a1ae5fbf83eacfee15cf))
+* **release:** マイグレーションの見積もりに session_pulls の行数を渡す ([#1200](https://github.com/namu112358/factory-orchestrator/issues/1200)) ([4181eec](https://github.com/namu112358/factory-orchestrator/commit/4181eec4af9f7081a4bc24c1e4d97fb8f8c100d4)), closes [#1198](https://github.com/namu112358/factory-orchestrator/issues/1198)
+
 ## [0.21.0](https://github.com/namu112358/factory-orchestrator/compare/v0.20.0...v0.21.0) (2026-12-27)
 
 
