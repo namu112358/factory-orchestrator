@@ -137,6 +137,7 @@ describe("Issue の姿", () => {
       assignees: [],
     });
     assert.deepEqual(unassigned?.people, ["author"]);
+    assert.deepEqual(issueMeta({ number: 8, title: "t", assignees: [] })?.people, []);
   });
 
   it("PR と、形の合わない行は捨てる。閉じた Issue は open が false", () => {
@@ -228,6 +229,8 @@ describe("文面", () => {
       assert.equal(textOf(blocks[3]), lines[2]);
     }
     assert.equal(textOf(dmBlocks(inputs[2])[1]), "🙋 人の番 ・ 助けが要る");
+    const approval = { ...base, reason: "approval" } as const;
+    assert.equal(dmText({ ...approval, remind: true }), dmText(approval));
   });
 });
 
@@ -629,6 +632,14 @@ describe("毎時のまとめ", () => {
     );
   });
 
+  it("いちばん古い Issue が同じ人は、ログイン名の文字コードの順", () => {
+    const shared = [{ ...metas[0], people: ["alice", "bob", "Zoe"] }];
+    assert.deepEqual(
+      digest(entries, shared).groups.map((g) => g.login),
+      ["Zoe", "alice", "bob"],
+    );
+  });
+
   it("0 件（人の番が無い・どれも閉じた）なら、件数は 0", () => {
     assert.equal(digest([], metas).count, 0);
     assert.equal(digest([entries[3]], metas).count, 0);
@@ -742,6 +753,19 @@ describe("待ちの列と枠（Issue #193）", () => {
     assert.match(
       queueLine(q, T)!,
       /alice 実装 0\/3 リファインメント 優先度 1\/1 自動の範囲 1\/2・Bob/u,
+    );
+  });
+
+  it("持ち主は文字コードの順で、持ち主の分からないものは、先に数えても最後", () => {
+    const logins = [null, "dev_b", "dev1", "alice"];
+    const q = queueStats(
+      logins.map((_, i) => state(i + 1, { turn: "ai" })),
+      new Map(logins.map((login, i) => [i + 1, login])),
+      { perOwner: 3, total: null },
+    );
+    assert.deepEqual(
+      q.owners.map((o) => o.login),
+      ["alice", "dev1", "dev_b", null],
     );
   });
 
