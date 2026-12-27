@@ -17,8 +17,7 @@ beforeEach(async () => {
 
 let seq = 0;
 
-/** otel_events の 1 行（受け口が入れる形の、問い合わせに要る列だけ） */
-const event = (o: {
+type EventRow = {
   name: string;
   at: number;
   issue?: number | null;
@@ -37,7 +36,30 @@ const event = (o: {
   output?: number;
   cacheRead?: number;
   cacheCreation?: number;
-}) =>
+};
+
+/** 道具の列（INSERT の tool_name から decision_source までの順） */
+const toolColumns = (o: EventRow) => [
+  o.tool ?? null,
+  o.success === undefined ? null : Number(o.success),
+  o.errorType ?? null,
+  o.decision ?? null,
+  o.source ?? null,
+];
+
+/** API の列（INSERT の status_code から cache_creation_tokens までの順） */
+const apiColumns = (o: EventRow) => [
+  o.status ?? null,
+  o.model ?? null,
+  o.cost ?? null,
+  o.input ?? null,
+  o.output ?? null,
+  o.cacheRead ?? null,
+  o.cacheCreation ?? null,
+];
+
+/** otel_events の 1 行（受け口が入れる形の、問い合わせに要る列だけ） */
+const event = (o: EventRow) =>
   env.DB.prepare(
     `INSERT INTO otel_events
        (id, name, at, session_id, ccr_session_id, issue, run, tool_name, success, error_type,
@@ -53,18 +75,8 @@ const event = (o: {
     o.ccr ?? null,
     o.issue ?? null,
     o.run ?? null,
-    o.tool ?? null,
-    o.success === undefined ? null : Number(o.success),
-    o.errorType ?? null,
-    o.decision ?? null,
-    o.source ?? null,
-    o.status ?? null,
-    o.model ?? null,
-    o.cost ?? null,
-    o.input ?? null,
-    o.output ?? null,
-    o.cacheRead ?? null,
-    o.cacheCreation ?? null,
+    ...toolColumns(o),
+    ...apiColumns(o),
     o.at,
   );
 
