@@ -35,7 +35,7 @@ export function closingIssues(body: string | null, repository: string | null): n
 const LINK_LINE =
   /^\s*(?:[-*]\s+)?(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?|refs?)(?:\s*:\s*|\s+)[\w./-]*#\d/iu;
 const REFS_LINE = /^\s*(?:[-*]\s+)?refs?\b/iu;
-const LISTED = /\s(#\d+(?:\s*[,、・]\s*#\d+)*)/u;
+const LISTED = /^\s*(?:[-*]\s+)?[a-z]+(?:\s*:\s*|\s+)(#\d+(?:\s*[,、・]\s*#\d+)*)/iu;
 
 const listedIn = (line: string): number[] =>
   [...(LISTED.exec(line)?.[1] ?? "").matchAll(/#(\d+)/gu)]
