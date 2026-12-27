@@ -1,0 +1,30 @@
+name: Issue link
+
+# PR が、目的と受入条件のある Issue に結ばれているかを確かめる（経緯を Issue に残すため。docs/jobs/record.md）。秘密の値は使わない。
+# 本文を直したら確かめ直す（edited）ので、重い ci.yml の check と分ける。頭の commit ごとに結果が要るので synchronize でも流す。
+# ほかのリポジトリへの入れ方は docs/runbooks/issue-link.md。
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+
+permissions: {}
+
+jobs:
+  issue-link:
+    name: issue-link
+    # 列の試しの PR は Mergify が本文を何度も書き換えるので流さない。外す PR の判定は、流れる PR では check.mjs がする
+    if: ${{ github.event.pull_request.user.login != 'mergify[bot]' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Action として呼ばずに直に流す（同じリポジトリの Action を、zizmor は `$/`、今の actionlint は `./` でしか通さない）
+      - run: node .github/actions/issue-link/check.mjs
+        env:
+          INPUT_TOKEN: ${{ github.token }}

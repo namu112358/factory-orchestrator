@@ -6,8 +6,8 @@ import { writeOnce, writeTokenFor } from "./github-call.ts";
 import { failedCall, notConfigured, REPOSITORY, type WriteOutcome } from "./write.ts";
 
 /**
- * Issue にコメントを書く頼みを受ける（refined-interactive の決まった文）。影のときは、書かずに、書くはずだった
- * 中身を残して捨てる。同じ Issue・回のコメントを、もう書いていれば（comment_writes）書かない（同じ回で 2 回書かない）。
+ * Issue にコメントを書く頼みを受ける（refined-interactive の決まった文・範囲の外にした仕事の知らせ）。影のときは、書かずに、書くはずだった
+ * 中身を残して捨てる。同じ Issue・回・種類のコメントを、もう書いていれば（comment_writes）書かない（同じ回で 2 回書かない）。
  * 上限と 5xx は遅らせて受け直し、ほかの失敗はあきらめる。結果は D1 の comment_writes に残す。ほかの処理は止めない
  */
 export async function handleComment(
@@ -50,6 +50,7 @@ export async function handleComment(
     repository,
     issue: request.issue,
     run: request.run,
+    note: request.note,
     result,
     httpStatus: outcome.httpStatus,
     attempts: message.attempts,
@@ -60,12 +61,16 @@ export async function handleComment(
   } else message.ack();
 }
 
+/** 種類の列を足さずに、同じ回の決まった文のコメントと見分けるための、行の id の頭 */
+const LEFTOVERS_ID = "leftovers:";
+
 async function recordComment(
   env: Env,
   row: {
     repository: string;
     issue: number;
     run: number;
+    note: CommentRequest["note"];
     result: WriteResult;
     httpStatus: number | null;
     attempts: number;
@@ -79,7 +84,7 @@ async function recordComment(
     )
       .bind(
         row.repository,
-        crypto.randomUUID(),
+        `${row.note === "leftovers" ? LEFTOVERS_ID : ""}${crypto.randomUUID()}`,
         row.issue,
         row.run,
         row.result,
@@ -93,7 +98,7 @@ async function recordComment(
   }
 }
 
-/** 同じ Issue・回のコメントを、もう書いたか（読めなければ書いていないとして書く） */
+/** 同じ Issue・回・種類のコメントを、もう書いたか（読めなければ書いていないとして書く） */
 async function commentWritten(
   env: Env,
   repository: string,
@@ -102,9 +107,16 @@ async function commentWritten(
   try {
     const row = await env.DB.prepare(
       `SELECT 1 AS found FROM comment_writes
-       WHERE repository = ? AND issue = ? AND run = ? AND result = 'written' LIMIT 1`,
+       WHERE repository = ? AND issue = ? AND run = ? AND result = 'written'
+         AND (id LIKE ?) = ? LIMIT 1`,
     )
-      .bind(repository, request.issue, request.run)
+      .bind(
+        repository,
+        request.issue,
+        request.run,
+        `${LEFTOVERS_ID}%`,
+        request.note === "leftovers" ? 1 : 0,
+      )
       .first();
     return row !== null;
   } catch (error) {

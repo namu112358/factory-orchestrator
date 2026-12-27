@@ -10,7 +10,8 @@
    - PR を作る前に、`AGENTS.md` の「コマンド」の 4 つが通ることを確かめます。
    - PR の題は `<種類>(<scope>): <題>`（例 `fix(director): 期限の数え違いを直す`）にします。種類は `release-please-config.json` の `changelog-sections` から、scope は、変えたファイルが `release-scopes.json` の `paths` で入る機能から選びます。いくつもの機能にまたがるときは、変えた行がいちばん多い機能にします。変更履歴に出る種類（`hidden` でないもの）は scope が要り、出ない種類は `<種類>: <題>` と省いてよい（形が違うと CI の `check` が落ちる。squash の commit の題になり、版と変更履歴と、Release の本文の機能ごとの括りに使われる）。
    - PR の本文は、「変更前と変更後」「証拠」「なぜ」「採用しなかった案」「スコープと影響範囲」の順の見出しで書きます。リポジトリに PR のひな形（`.github/pull_request_template.md` など）があれば、そちらの見出しに従います。読むのは、経緯を知らない人です。「変更前と変更後」は、使う人から見た振る舞いの違いにし、節の終わりに区分の 1 行を書きます（[classify.md](classify.md)）。証拠は、下の「証拠を付ける」のとおりにします。
-   - PR の本文の終わりで、Issue に結びます（Issue #239）。PR で Issue の終わりの条件（受入条件）を**すべて**満たしたときは、`Closes #<issue>` と書きます（マージで GitHub が Issue を閉じる）。**一部だけ**のときは、`Refs #<issue>` と書き、残り（満たしていない条件）を本文に書きます。迷ったら `Refs` にします（閉じる側に倒さない）。
+   - PR の本文の終わりで、Issue に結びます（Issue #239）。PR で Issue の終わりの条件（受入条件）を**すべて**満たしたときは、`Closes #<issue>` と書きます（マージで GitHub が Issue を閉じる）。**一部だけ**のときは、`Refs #<issue>` と書き、残り（満たしていない条件）を本文に書きます。迷ったら `Refs` にします（閉じる側に倒さない）。行の頭から書きます。結んだ Issue の本文に「目的」と「受入条件」の見出しと中身が無いと、`issue-link` のチェックが落ちるので、無ければ Issue の本文の終わりに足します（今ある文は消さない）。
+   - 仕事の途中で決めたこと（選んだ案・捨てた案と理由）は、PR の「採用しなかった案」に書きます。受入条件やスコープを変える決定は、Issue のコメントにも短く残します（[record.md](https://github.com/namu112358/factory-orchestrator/blob/main/docs/jobs/record.md)）。
    - 前にマージした PR が生んだ不具合の直しで、その PR が Issue・履歴（`git log`・`git blame`）から分かるときは、本文に `原因: #<PR の番号>` を 1 行で書きます（マージした PR のその後を数えるため）。推測では書きません。その PR を戻すときは、`Reverts #<PR の番号>` を 1 行で書きます。
    - commit の後、push の前に、差分をサブエージェントに見せます（[prereview.md](prereview.md)）。合格（または呼べずに飛ばした）なら、別のサブエージェントに変更前と変更後を動かして確かめさせ（[verify.md](verify.md)）、変更の区分を決めさせ（[classify.md](classify.md)。人の承認を待つ PR では、[approve.md](approve.md) の「承認の前に見る所」も）、push して PR を作ります。3 回続けて差し戻されたら、push も PR の作成もせずに、Issue にコメントしてから `blocked` で終えます。
    - draft のまま終えます。Ready for Review にしません（PR の頭の commit で CI とレビューの合否が通ったら、オーケストレーターが Ready にします）。マージもしません（Ready になった PR のマージは、そのリポジトリのマージの列か人がします）。
@@ -89,3 +90,5 @@
 push の前のレビューで 3 回続けて差し戻されたときも `blocked` です（通らなかった指摘の要点を Issue に書いた後）。
 
 `/done` を呼ぶとき、push の前のレビューを始めていたら、本文に `prereview`（回数と結果）を足します。形は [prereview.md](prereview.md) の「終わりの知らせ方」にあります。
+
+要る仕事を範囲の外にしたなら、`leftovers` も足します（[start.md](start.md) の「範囲の外にした仕事を知らせる」）。

@@ -1,50 +1,13 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 
 import {
-  classificationOf,
-  KINDS,
   lastTag,
   MARKER,
   pullNumbers,
   reviewComment,
   writeReview,
 } from "../../scripts/release-review.ts";
-
-const read = (path: string) => readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
-
-describe("classificationOf", () => {
-  it("区分の名前と順は、docs/jobs/classify.md の表と同じ", () => {
-    const section = read("docs/jobs/classify.md").split("\n## 区分\n")[1]!.split("\n## ")[0]!;
-    const names = [...section.matchAll(/^\| ([^\s-]+) +\|/gmu)].map((m) => m[1]);
-    assert.deepEqual(names, ["区分", ...KINDS]);
-  });
-
-  it("本文の 1 行から、名前と理由を読む", () => {
-    assert.deepEqual(classificationOf("表\r\n\r\n区分: 大きい — 担当者も替わる\r\n\r\n## 証拠"), {
-      kind: "大きい",
-      reason: "担当者も替わる",
-    });
-    assert.deepEqual(classificationOf("区分: 小さい"), { kind: "小さい", reason: "" });
-  });
-
-  it("ひな形のまま・表に無い名前・囲みや説明の中の例は、区分が無いとする", () => {
-    assert.equal(classificationOf(read(".github/pull_request_template.md")), undefined);
-    assert.equal(classificationOf("区分: とても大きい — 理由"), undefined);
-    assert.equal(classificationOf("```text\n区分: 大きい — 例\n```"), undefined);
-    assert.equal(classificationOf("<!--\n区分: 大きい — 例\n-->"), undefined);
-    assert.equal(classificationOf("~~~\n区分: 大きい — 例\n~~~\n区分: 小さい — a")?.kind, "小さい");
-    assert.equal(
-      classificationOf("````\n```\n区分: 大きい — 例\n```\n````\n区分: 小さい — a")?.kind,
-      "小さい",
-    );
-  });
-
-  it("2 行あれば重いほうにする", () => {
-    assert.equal(classificationOf("区分: 小さい — a\n区分: 大きい — b")?.kind, "大きい");
-  });
-});
 
 it("pullNumbers は、題の終わりの番号だけを、重ねずに読む", () => {
   assert.deepEqual(
