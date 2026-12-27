@@ -6,7 +6,7 @@
 -- 読み方（1 行 = リポジトリ・作り手・仕事・危険度・手間の組。repository・driver・job・risk・effort の昇順。NULL が先）:
 --   driver           auto: 自動の回が commit を積んだ PR・other: ほか（人と進めたセッションなど）
 --   job              その PR を最初に積んだ回の仕事（other は NULL）
---   risk・effort     マージの時点の Issue のラベル（Issue をブランチの名前から引けない PR・ラベルの無い Issue は NULL）
+--   risk・effort     マージの時点の Issue のラベル（引き方は queries/pull-ledger.sql と同じ。結べない PR・ラベルの無い Issue は NULL）
 --   merged           分母。マージから 14 日たった PR の数
 --   reverted         マージから 14 日の内に戻された PR の数
 --   caused_fix       マージから 14 日の内に作られた PR・Issue が、原因として指した PR の数
@@ -39,13 +39,16 @@ first_runs AS (
   WHERE v.run IS NOT NULL
 ),
 labels AS (
-  SELECT m.repository, m.pr, t.risk, t.difficulty,
-    ROW_NUMBER() OVER (
-      PARTITION BY m.repository, m.pr ORDER BY t.received_at DESC, t.rowid DESC
-    ) AS n
-  FROM merged AS m
-  JOIN tasks AS t
-    ON t.repository = m.repository AND t.issue = m.issue AND t.received_at <= m.merged_at
+  SELECT DISTINCT repository, pr,
+    FIRST_VALUE(risk) OVER (
+      PARTITION BY repository, pr
+      ORDER BY CASE risk WHEN 'minor' THEN 1 WHEN 'moderate' THEN 2 WHEN 'severe' THEN 3 WHEN 'critical' THEN 4 ELSE 0 END DESC
+    ) AS risk,
+    FIRST_VALUE(effort) OVER (
+      PARTITION BY repository, pr
+      ORDER BY CASE effort WHEN 'low' THEN 1 WHEN 'medium' THEN 2 WHEN 'high' THEN 3 WHEN 'huge' THEN 4 ELSE 0 END DESC
+    ) AS effort
+  FROM pull_estimates
 ),
 after_merge AS (
   SELECT m.repository, m.pr,
@@ -62,7 +65,7 @@ SELECT
   CASE WHEN f.pr IS NULL THEN 'other' ELSE 'auto' END AS driver,
   f.job AS job,
   l.risk AS risk,
-  REPLACE(l.difficulty, 'effort:', '') AS effort,
+  l.effort AS effort,
   COUNT(*) AS merged,
   SUM(COALESCE(a.reverted, 0)) AS reverted,
   SUM(COALESCE(a.caused_fix, 0)) AS caused_fix,
@@ -71,7 +74,7 @@ SELECT
   ROUND(100.0 * SUM(COALESCE(a.caused_fix, 0)) / COUNT(*), 1) AS caused_fix_pct
 FROM merged AS m
 LEFT JOIN first_runs AS f ON f.repository = m.repository AND f.pr = m.pr AND f.n = 1
-LEFT JOIN labels AS l ON l.repository = m.repository AND l.pr = m.pr AND l.n = 1
+LEFT JOIN labels AS l ON l.repository = m.repository AND l.pr = m.pr
 LEFT JOIN after_merge AS a ON a.repository = m.repository AND a.pr = m.pr
 GROUP BY 1, 2, 3, 4, 5
 ORDER BY 1, 2, 3, 4, 5

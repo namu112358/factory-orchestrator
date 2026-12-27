@@ -3,6 +3,7 @@ import { GithubApiError, GithubReader } from "../github/reader.ts";
 import { namingOf } from "../repository/naming.ts";
 import {
   byPerson,
+  changedLinks,
   commitsOf,
   failedOnce,
   type MergedPull,
@@ -27,6 +28,27 @@ async function fillTitles(env: ReconcileEnv, pulls: readonly MergedPull[]): Prom
   await env.DB.batch(pulls.map(({ pr, title }) => update.bind(title, env.GITHUB_REPOSITORY, pr)));
 }
 
+/** 一覧の答えに本文も入っているので、外への呼び出しは増えない。マージの後に本文を直しても、次の回で合わせ直す */
+async function keepLinks(env: ReconcileEnv, pulls: readonly MergedPull[]): Promise<void> {
+  const { DB, GITHUB_REPOSITORY: repository } = env;
+  const { results } = await DB.prepare(
+    "SELECT pr, issue FROM pull_issues WHERE repository = ? AND pr IN (SELECT value FROM json_each(?))",
+  )
+    .bind(repository, JSON.stringify(pulls.map(({ pr }) => pr)))
+    .all<{ pr: number; issue: number }>();
+  const statements = changedLinks(pulls, results).flatMap(({ pr, issues }) => [
+    DB.prepare("DELETE FROM pull_issues WHERE repository = ? AND pr = ?").bind(repository, pr),
+    ...issues.map((issue) =>
+      DB.prepare("INSERT INTO pull_issues (repository, pr, issue) VALUES (?, ?, ?)").bind(
+        repository,
+        pr,
+        issue,
+      ),
+    ),
+  ]);
+  if (statements.length > 0) await DB.batch(statements);
+}
+
 async function unrecorded(env: ReconcileEnv, reader: GithubReader, since: number, base: string) {
   const { results } = await env.DB.prepare(
     "SELECT pr, title FROM pull_facts WHERE repository = ? AND merged_at >= ?",
@@ -46,6 +68,7 @@ async function unrecorded(env: ReconcileEnv, reader: GithubReader, since: number
       page,
     });
     const { pulls, done } = mergedPulls(data, since);
+    await keepLinks(env, pulls);
     found.push(...pulls.filter(({ pr }) => !known.has(pr)));
     await fillTitles(
       env,

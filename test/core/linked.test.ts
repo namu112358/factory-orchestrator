@@ -8,7 +8,12 @@ import { linkedHoldOf, linkedStart, linkedWant } from "../../src/director/core/n
 import { planOne } from "../../src/director/core/plan-ledger.ts";
 import { gateState } from "../../src/director/core/plan.ts";
 import { LABELS } from "../../src/flow/core/labels.ts";
-import { closingIssues, needsLinkedRead, pickLinkedPull } from "../../src/github/core/linked.ts";
+import {
+  bodyIssues,
+  closingIssues,
+  needsLinkedRead,
+  pickLinkedPull,
+} from "../../src/github/core/linked.ts";
 import { observe } from "../../src/github/core/observe.ts";
 import {
   GO,
@@ -34,6 +39,30 @@ const openPull = (
   body: o.body === undefined ? `Closes #${ISSUE}` : o.body,
   head: { ref: o.ref ?? "someone/work", sha: "h1", repo: { full_name: o.head ?? REPO, id: 1 } },
   base: { ref: "main", sha: "b1", repo: { full_name: REPO, id: 1 } },
+});
+
+describe("本文が結んでいる Issue（bodyIssues）", () => {
+  it("閉じる Issue があればそれだけ、無ければ行の頭の Refs", () => {
+    assert.deepEqual(bodyIssues("Refs #2\n\nCloses #1", REPO), [1]);
+    assert.deepEqual(bodyIssues("Closes #1, #2\nRefs #3", REPO), [1, 2]);
+    assert.deepEqual(bodyIssues("Refs:#2", REPO), [2]);
+    assert.deepEqual(bodyIssues("Closes other/repo#5 の続き #6", REPO), []);
+    assert.deepEqual(bodyIssues(`Refs #2\nCloses ${REPO}#5`, REPO), [5]);
+    assert.deepEqual(bodyIssues("本文\n\nRefs #2、#3\n- refs: #3", REPO), [2, 3]);
+    assert.deepEqual(bodyIssues(null, REPO), []);
+  });
+
+  it("行の頭の結びの行を、文の途中の閉じる言葉より優先する", () => {
+    assert.deepEqual(bodyIssues("前の PR が fixes #3 と書いていた\n\nRefs #2", REPO), [2]);
+    assert.deepEqual(bodyIssues("この PR が fixes #3 する", REPO), [3]);
+    assert.deepEqual(bodyIssues("Fix the bug\n\nThis fixes #3", REPO), [3]);
+  });
+
+  it("触れただけの番号・例・別のリポジトリは結ばない", () => {
+    const body =
+      "前は Refs #1\n原因: #2\n```\nRefs #3\n```\n<!-- Refs #4 -->\nRefs other/repo#5\nRefs #0";
+    assert.deepEqual(bodyIssues(body, REPO), []);
+  });
 });
 
 describe("閉じる言葉（closingIssues）", () => {
