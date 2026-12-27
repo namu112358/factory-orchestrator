@@ -1,9 +1,9 @@
 import * as v from "valibot";
 
 import { ASSESSABLE, type Assessment } from "../../flow/core/assessment.ts";
-import { decimalInt, envValue, record } from "../../flow/core/schema.ts";
+import { envValue, record } from "../../flow/core/schema.ts";
 import { id, nested, present, read, rows, text } from "../../github/core/schema.ts";
-import type { ClaudeError } from "./claude-keys.ts";
+import { type ClaudeError, isSpendLimit } from "./claude-keys.ts";
 import { DEFAULT_RETRY_AFTER_SECONDS, MAX_DELAY_SECONDS } from "./dispatch.ts";
 
 /** 作られた Issue の見立てのラベルを Claude API に選ばせるときの、問いの作り方と答えの読み方 */
@@ -19,7 +19,6 @@ export type LabelRunResult =
   | "written"
   | "recorded"
   | "unchanged"
-  | "over-limit"
   | "bad-key"
   | "billing"
   | "spend-limit"
@@ -42,24 +41,19 @@ export const ISSUE_LABEL_MAX_ATTEMPTS = 10;
 export const LABEL_MODELS = ["claude-sonnet-5-6", "claude-opus-5-6", "claude-haiku-5-5"] as const;
 
 const DEFAULT_MODEL = "claude-sonnet-5-6" satisfies (typeof LABEL_MODELS)[number];
-const DEFAULT_DAILY_LIMIT = 50;
 
 const modelText = v.pipe(v.string(), v.regex(/^claude-[a-z0-9-]+$/u));
-const limitText = decimalInt(0, 10_000);
 
-export type LabelSettings = { write: boolean; model: string; dailyLimit: number };
+export type LabelSettings = { write: boolean; model: string };
 
-/** 読めない上限は 0（呼ばない）に倒す。上限を下げたつもりの書き損じで、費用を使わない */
 export function labelSettings(env: Readonly<Record<string, unknown>>): LabelSettings {
   const value = (name: string): string | undefined => {
     const raw = env[name];
     return typeof raw === "string" ? raw : undefined;
   };
-  const limit = envValue(limitText, value("ISSUE_LABEL_DAILY_LIMIT"));
   return {
     write: value("ISSUE_LABEL_WRITE") === "true",
     model: envValue(modelText, value("ISSUE_LABEL_MODEL")) ?? DEFAULT_MODEL,
-    dailyLimit: limit === undefined ? DEFAULT_DAILY_LIMIT : (limit ?? 0),
   };
 }
 
@@ -179,13 +173,13 @@ const RETRIED: ReadonlySet<number> = new Set([408, 409, 429]);
 
 /**
  * Claude API の失敗の扱い。届かなかった（null）・回数の上限・サーバーの誤りは受け直し、ほかは受け直しても同じなので終える。
- * 月の上限も 429 だが、月が替わるまで続く
+ * 月の上限は 429 でも、月が替わるまで続く
  */
 export function claudeFailure({
   status,
   code,
 }: Pick<ClaudeError, "status" | "code">): LabelRunResult {
-  if (code === "enforced_spend_limit_reached") return "spend-limit";
+  if (isSpendLimit(code)) return "spend-limit";
   if (status === null || status >= 500 || RETRIED.has(status)) return "retry";
   return FINAL[status] ?? "rejected";
 }
