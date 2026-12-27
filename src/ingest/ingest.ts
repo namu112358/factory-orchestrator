@@ -21,6 +21,7 @@ import {
 } from "../github/core/github.ts";
 import { issueLabelRequestOf } from "../github/core/issue-label-request.ts";
 import { parentIssueRequestOf, parentReopenRequestOf } from "../github/core/parent-issue.ts";
+import { protectionsCheckRequestOf } from "../github/core/protections-check.ts";
 import {
   checkResultStatement,
   eventDiffSize,
@@ -33,7 +34,11 @@ import { workingAssigneeRequestOf } from "../github/core/working-assignee.ts";
 import { fetchWriter } from "../github/writer.ts";
 import { isInstallationEvent } from "../repository/core/installation.ts";
 import { namingOf } from "../repository/naming.ts";
-import { chosenMergeMode, repositoryOf } from "../repository/repository.ts";
+import {
+  chosenMergeMode,
+  repositoryOf,
+  usesTrunkMergeProtection,
+} from "../repository/repository.ts";
 import { directorOf, lookupScope } from "../repository/scope.ts";
 import { writesCheckDirectly } from "./core/checks.ts";
 import { keyReason, type RejectReason } from "./core/rejection.ts";
@@ -312,6 +317,7 @@ export async function handleGithub(
   await askLabels(env, event, payload, delivery);
   await askEvidenceCheck(env, event, payload, delivery);
   await askApprovalCheck(env, event, payload, delivery);
+  await askProtectionsCheck(env, event, payload, delivery);
   await keepFindings(env, { event, payload, delivery, receivedAt }, (login) =>
     askWriter(env, login, fetcher, permissionTimeoutMs),
   );
@@ -405,6 +411,22 @@ async function askApprovalCheck(
     await env.GITHUB_SYNC_QUEUE.sendBatch([{ body: request }]);
   } catch (error) {
     console.error("承認の要否の確かめを積めませんでした", delivery, request, error);
+  }
+}
+
+/** 積めなくても受け口は落とさない（毎時の突き合わせがまた積む） */
+async function askProtectionsCheck(
+  env: Env,
+  event: string,
+  payload: unknown,
+  delivery: string,
+): Promise<void> {
+  const request = protectionsCheckRequestOf(event, payload);
+  if (request === null || !usesTrunkMergeProtection(env)) return;
+  try {
+    await env.GITHUB_SYNC_QUEUE.sendBatch([{ body: request }]);
+  } catch (error) {
+    console.error("マージの決まりの判定を積めませんでした", delivery, request, error);
   }
 }
 
