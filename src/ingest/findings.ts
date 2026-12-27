@@ -25,8 +25,27 @@ function findingsRecord(env: Env, comment: FindingsComment, receivedAt: number):
   };
 }
 
+function timesRecord(env: Env, comment: FindingsComment, receivedAt: number): RecordStatement {
+  return {
+    sql: `INSERT INTO local_checks
+         (repository, pr, clone, name, verdict, head, duration_ms, at, received_at)
+       SELECT ?1, ?2, ?3, value ->> 'name', value ->> 'verdict', value ->> 'head',
+         value ->> 'durationMs', value ->> 'at', ?5
+       FROM json_each(?4)
+       WHERE true
+       ON CONFLICT DO NOTHING`,
+    params: [
+      repositoryOf(env),
+      comment.pr,
+      comment.clone,
+      JSON.stringify(comment.times),
+      receivedAt,
+    ],
+  };
+}
+
 /**
- * push の前に手元で突き返された記録（PR のコメント）を、D1 の local_findings に写す。
+ * push の前に手元で突き返された記録（PR のコメント）を、D1 の local_findings に、検査にかかった時間を local_checks に写す。
  * isWriter: 書き手に書き込みの権限があるか（聞けなければ null）。author_association で分からない人だけ聞く。
  * 写せなくても受け口は落とさない（コメントには残っていて、次に書き直されたときに、長くて省かれた古い分のほかは送り直す）
  */
@@ -36,12 +55,19 @@ export async function keepFindings(
   isWriter: (login: string) => Promise<boolean | null>,
 ): Promise<void> {
   const comment = findingsComment(delivered.event, delivered.payload);
-  if (comment === null || comment.findings.length === 0) return;
+  if (comment === null) return;
+  const { findings, times } = comment;
+  if (findings.length === 0 && times.length === 0) return;
   const { login, trusted } = comment;
   if (!trusted && (login === null || (await isWriter(login)) !== true)) {
     console.warn("書き込みの権限を確かめられない人の記録なので、写しません", delivered.delivery);
     return;
   }
-  const statement = findingsRecord(env, comment, delivered.receivedAt);
-  await keepAside(env, statement, "手元の指摘", delivered.delivery);
+  const { receivedAt, delivery } = delivered;
+  if (findings.length > 0) {
+    await keepAside(env, findingsRecord(env, comment, receivedAt), "手元の指摘", delivery);
+  }
+  if (times.length > 0) {
+    await keepAside(env, timesRecord(env, comment, receivedAt), "手元の検査の時間", delivery);
+  }
 }

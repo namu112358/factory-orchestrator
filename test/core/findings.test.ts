@@ -16,6 +16,7 @@ type Local = {
   head: string;
   at: string;
   output: string;
+  ms?: number;
 };
 
 const stop = (output: string, more: Partial<Local> = {}): Local => ({
@@ -55,6 +56,7 @@ describe("手元の指摘のコメントを読む", () => {
         clone: CLONE,
         login: "someone",
         trusted: true,
+        times: [],
         findings: [
           {
             kind: "check",
@@ -93,6 +95,18 @@ describe("手元の指摘のコメントを読む", () => {
       ["lint", "typecheck"],
     );
     assert.ok(found?.[0]?.output.endsWith("おわり"));
+  });
+
+  it("検査にかかった時間を読む。突き返しの中身にある同じ形の行は数えない", () => {
+    const time = stop("", { kind: "time", name: "format:check", verdict: "pass", ms: 12_340 });
+    const body = bodyOf(stop(bodyOf(time)), time, { ...time, name: "lint", verdict: "stop" });
+    const found = findingsComment("issue_comment", payload(body));
+    const row = { head: "15abe61", at: Date.parse(AT), durationMs: 12_300 };
+    assert.deepEqual(found?.times, [
+      { name: "format:check", verdict: "pass", ...row },
+      { name: "lint", verdict: "stop", ...row },
+    ]);
+    assert.equal(found?.findings.length, 1);
   });
 
   it("CRLF の本文も読む", () => {
