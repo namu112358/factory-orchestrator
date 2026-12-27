@@ -13,6 +13,7 @@ const UNRECORDED_ACTIONS: ReadonlySet<Action["type"]> = new Set([
   "status",
   "comment",
   "update-branch",
+  "assign",
 ]);
 
 /** 記録の表の文に、回の行（runs）を書き直す文を足す */
@@ -249,7 +250,7 @@ function actionStatement(
   shadow: boolean,
 ): D1PreparedStatement | null {
   // ステータス・コメント・土台の取り込みの書き込みは director_actions に入れない（type の CHECK に無い。見直しの記録の
-  // actions に残る）
+  // actions に残る）。担当者の付け替えも入れない（見直しで決めないので、残るのは受け手のログだけ）
   if (UNRECORDED_ACTIONS.has(record.action.type)) return null;
   const a = record.action;
   return db

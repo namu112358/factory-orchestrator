@@ -3,6 +3,7 @@
  * レビューは、危険度の高い Issue の PR だけ、回の持ち主に頼む（CODEOWNERS に当たる PR は、Ready のときに GitHub が Code Owners に頼む）。
  * GitHub は PR の作者その人にはレビューを頼ませない（422）ので、作者と同じなら頼まない。
  */
+import { listed } from "../../flow/core/person.ts";
 import { record } from "../../flow/core/schema.ts";
 import { nested, read as readShape, rows, text } from "../../github/core/schema.ts";
 
@@ -38,9 +39,6 @@ export function pullPeople(body: unknown): PullPeople | null {
 /** login は大文字と小文字を区別しない */
 const same = (a: string | null, b: string | null): boolean =>
   a !== null && b !== null && a.toLowerCase() === b.toLowerCase();
-
-const listed = (list: readonly string[], login: string): boolean =>
-  list.some((l) => same(l, login));
 
 /**
  * レビューの頼み方。request: 頼む・requested: もう頼んである（Code Owners として頼まれたときも）・
