@@ -56,17 +56,6 @@
       }
     },
     {
-      "files": ["src/director/core/plan-ledger.ts"],
-      "rules": {
-        "complexity": [
-          "error",
-          {
-            "max": 16
-          }
-        ]
-      }
-    },
-    {
       "files": ["src/director/core/plan.ts"],
       "rules": {
         "complexity": [
