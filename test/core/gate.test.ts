@@ -138,7 +138,7 @@ describe("人ごとの枠（Issue #125）", () => {
 });
 
 describe("リファインメントと実装の枠を分ける（Issue #204）", () => {
-  const split = { perOwner: 3, total: null, refinePerOwner: 3 };
+  const split = { perOwner: 3, total: null, refinePerOwner: { priority: 3, scope: 3 } };
   const refining = (issue: number) => at(issue, "ai", { work: "refine" });
   const refineWait = (issue: number, since: number) =>
     at(issue, "waiting", { waitingSince: since, work: "refine" });
@@ -177,6 +177,32 @@ describe("リファインメントと実装の枠を分ける（Issue #204）", 
     assert.deepEqual(selectToStart(states, owners, split), [13, 11, 20, 10]);
   });
 
+  describe("リファインメントの 2 つの列", () => {
+    const lanes = { perOwner: 3, total: null, refinePerOwner: { priority: 1, scope: 2 } };
+    const scopeWait = (issue: number, since: number) => ({
+      ...refineWait(issue, since),
+      lane: "scope" as const,
+    });
+
+    it("自動の範囲は 2 本・優先度は 1 本まで起動する。空いた枠をもう一方に貸さない", () => {
+      const scopes = [scopeWait(1, T), scopeWait(2, T + MIN), scopeWait(3, T + 2 * MIN)];
+      const priorities = [refineWait(4, T), refineWait(5, T + MIN)];
+      const owners = who([1, 2, 3, 4, 5]);
+      assert.deepEqual(selectToStart([...scopes, ...priorities], owners, lanes), [1, 4, 2]);
+      assert.deepEqual(selectToStart(scopes, owners, lanes), [1, 2]);
+      assert.deepEqual(selectToStart(priorities, owners, lanes), [4]);
+    });
+
+    it("自動の範囲の枠が埋まっていても、優先度の待ちは起動する（逆も同じ）", () => {
+      const inScope = (issue: number) => ({ ...refining(issue), lane: "scope" as const });
+      const owners = who([1, 2, 3, 4]);
+      const full = [inScope(1), inScope(2), scopeWait(3, T), refineWait(4, T + MIN)];
+      assert.deepEqual(selectToStart(full, owners, lanes), [4]);
+      const other = [refining(1), refineWait(2, T), scopeWait(3, T + MIN)];
+      assert.deepEqual(selectToStart(other, owners, lanes), [3]);
+    });
+  });
+
   it("全体の上限は、2 つの種類を合わせて数える", () => {
     const states = [at(1, "ai"), refining(2), refineWait(3, T), waiting(4, T + MIN)];
     const owners = who([1, 2, 3, 4]);
@@ -186,7 +212,7 @@ describe("リファインメントと実装の枠を分ける（Issue #204）", 
 });
 
 describe("実装の枠では直しの待ちを先に通す（Issue #253）", () => {
-  const split = { perOwner: 3, total: null, refinePerOwner: 3 };
+  const split = { perOwner: 3, total: null, refinePerOwner: { priority: 3, scope: 3 } };
   const fixWait = (issue: number, since: number) =>
     at(issue, "waiting", { waitingSince: since, work: "fix" });
   const refineWait = (issue: number, since: number) =>

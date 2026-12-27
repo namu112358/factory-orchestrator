@@ -94,8 +94,11 @@ describe("見直しに積む Issue（sweepIssues）", () => {
     const auto = [
       { issue: 10, labels: ["priority:p1"] },
       { issue: 11, labels: ["priority:p1", "risk:severe"] },
+      { issue: 12, labels: [] },
+      { issue: 13, labels: ["type:epic"] },
+      { issue: 14, labels: ["next:human"] },
     ];
-    expect(sweepIssues(auto, true)).toEqual([10]);
+    expect(sweepIssues(auto, true)).toEqual([10, 11, 12]);
   });
 });
 

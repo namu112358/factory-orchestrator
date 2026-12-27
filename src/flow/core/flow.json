@@ -400,14 +400,14 @@
       "kind": "risk",
       "rank": 2,
       "color": "d93f0b",
-      "description": "危険度の見込み Severe（番人を変える。気付けなくなる）。自動のリファインメントで拾わない"
+      "description": "危険度の見込み Severe（番人を変える。気付けなくなる）。自動の範囲の外"
     },
     {
       "name": "risk:critical",
       "kind": "risk",
       "rank": 3,
       "color": "b60205",
-      "description": "危険度の見込み Critical（取り返しがつかない。戻せない・漏れる・外へ出る）。自動のリファインメントで拾わない"
+      "description": "危険度の見込み Critical（取り返しがつかない。戻せない・漏れる・外へ出る）。自動の範囲の外"
     },
     {
       "name": "type:epic",
@@ -456,7 +456,7 @@
       "kind": "effort",
       "rank": 3,
       "color": "3e1f8c",
-      "description": "手間の見込み 4 時間超。分けてから進める。自動のリファインメントで拾わない"
+      "description": "手間の見込み 4 時間超。分けてから進める。自動の範囲の外"
     }
   ],
   "scope": {

@@ -18,7 +18,9 @@ import {
   DEFAULT_PORTS_NAME,
   parseLimits,
   parsePortBook,
-  parseRefineLimit,
+  parseRefineLimits,
+  REFINE_LIMIT_VARS,
+  type RefineLimits,
   portAccounts,
   PORTS_PREFIX,
   STORED_PORTS,
@@ -41,7 +43,7 @@ const bookMemo = new Map<string, PortBook>();
 /** 値を書き換えるたびに鍵が増えるので、溜めすぎない（リポジトリの数より十分に多い） */
 const BOOK_MEMO_MAX = 64;
 let limitsMemo: { key: string; limits: Limits } | null = null;
-let refineMemo: { key: string | undefined; limit: number } | null = null;
+let refineMemo: { key: string; limits: RefineLimits } | null = null;
 let budgetMemo: { key: string; budget: FireBudget } | null = null;
 let usageMemo: { key: string; limits: UsageLimits } | null = null;
 let throttleMemo: { key: string; limits: ThrottleLimits } | null = null;
@@ -126,21 +128,26 @@ export function limitsOf(env: object): Limits {
 }
 
 /**
- * 人ごとのリファインメントの枠の上限（無ければ 3）。plan のオーケストレーターだけが使う（limitsOf と合わせて関門に渡すと、リファインメントと
+ * 人ごとのリファインメントの枠の上限（列ごと）。plan のオーケストレーターだけが使う（limitsOf と合わせて関門に渡すと、リファインメントと
  * 実装の枠を分けて数える）
  */
-export function refineLimitOf(env: object): number {
-  const raw = str((env as Record<string, unknown>)["WIP_LIMIT_REFINE_PER_OWNER"]);
-  if (refineMemo && refineMemo.key === raw) return refineMemo.limit;
-  const { limit, problems } = parseRefineLimit(raw);
+export function refineLimitsOf(env: object): RefineLimits {
+  const vars = env as Record<string, unknown>;
+  const input = {
+    priority: str(vars[REFINE_LIMIT_VARS.priority]),
+    scope: str(vars[REFINE_LIMIT_VARS.scope]),
+  };
+  const key = JSON.stringify(input);
+  if (refineMemo && refineMemo.key === key) return refineMemo.limits;
+  const { limits, problems } = parseRefineLimits(input);
   for (const problem of problems) console.error(`枠の設定: ${problem}。既定を使います`);
-  refineMemo = { key: raw, limit };
-  return limit;
+  refineMemo = { key, limits };
+  return limits;
 }
 
 /**
- * 起動の回数の設定（無ければ 1 時間に口ごと 30 回・アカウントごと 100 回、残り 10 回でリファインメントを、残り 4 回で
- * 実装を待たせる）
+ * 起動の回数の設定（無ければ 1 時間に口ごと 30 回・アカウントごと 100 回、残り 10 回で優先度の列のリファインメントを、残り 4 回で
+ * 自動の範囲の列のリファインメントと実装を待たせる）
  */
 export function fireBudgetOf(env: object): FireBudget {
   const vars = env as Record<string, unknown>;

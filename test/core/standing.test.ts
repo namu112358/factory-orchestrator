@@ -42,17 +42,10 @@ describe("自動に回らない理由", () => {
     assert.match(s.todo!, /next:human を外す/u);
   });
 
-  it("印を外しても残る理由（危険度・手間・優先度）も並べる", () => {
-    const { reasons } = whys({ labels: ["next:human", "risk:severe", "effort:huge"] });
-    assert.equal(reasons.length, 4);
-    assert.match(reasons[1]!, /危険度が高い（risk:severe）/u);
-    assert.match(reasons[2]!, /手間が大きい（effort:huge）/u);
-    assert.match(reasons[3]!, /優先度/u);
-  });
-
-  it("拾う上限の中の手間（high）は、理由にしない", () => {
-    const { reasons } = whys({ labels: ["next:human", "priority:p2", "effort:high"] });
-    assert.equal(reasons.length, 1);
+  it("見立てが無くても、自動の範囲の外でも、拾われるのを待つ", () => {
+    for (const labels of [[], ["risk:severe", "effort:huge"]]) {
+      assert.equal(whys({ labels }).place, "waiting", labels.join(","));
+    }
   });
 
   it("実装しない種類は、合図が付いていても始まらない", () => {
