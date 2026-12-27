@@ -135,6 +135,15 @@ const set = (label: StatusLabel | null, also: StatusLabel[] = []): LabelWant => 
   also,
 });
 
+const afterRuns = (stake: Stake): LabelWant =>
+  stake === "none" ? { kind: "keep" } : { kind: "drop", labels: DROPS[stake] };
+
+/** 人待ちの理由のラベル（ラベルに書かない人待ちなら null） */
+const waiting = (wait: WaitKind | null, sink: Sink, stake: Stake): LabelWant | null =>
+  sink.kind === "labels" && wait !== null
+    ? set(sink.wait[wait], stake === "merged" ? [LABELS.implement] : [])
+    : null;
+
 /**
  * 理由のラベルを書かない人待ちと人が進めているは、AI の回があれば、作業中に自動で書いた state:working だけを外す（AI の回が
  * 無ければ、人が付けたものとして触らない）。merged なら着手の合図 next:implement も外す（仕事のまとまりを終える。Issue は閉じない）
@@ -145,8 +154,6 @@ export function labelOf(
   sink: Sink = LABEL_SINK,
   stake: Stake = "none",
 ): LabelWant {
-  const afterRuns = (): LabelWant =>
-    stake === "none" ? { kind: "keep" } : { kind: "drop", labels: DROPS[stake] };
   switch (phase) {
     case "refine-wait":
     case "implement-wait": {
@@ -162,13 +169,9 @@ export function labelOf(
     case "fixing": {
       return set(LABELS.working);
     }
-    case "human-wait": {
-      return sink.kind === "labels" && wait !== null
-        ? set(sink.wait[wait], stake === "merged" ? [LABELS.implement] : [])
-        : afterRuns();
-    }
+    case "human-wait":
     case "human-driven": {
-      return afterRuns();
+      return (phase === "human-wait" ? waiting(wait, sink, stake) : null) ?? afterRuns(stake);
     }
     case "done": {
       return set(null, [LABELS.refine, LABELS.implement, LABELS.human]);

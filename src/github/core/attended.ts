@@ -65,17 +65,22 @@ export function readAttended(json: unknown, naming: Naming = DEFAULT_NAMING): Ob
   };
 }
 
+function stateOf(pull: Pull): ObservedPull["state"] {
+  if (pull.state === "open") return "open";
+  return pull.merged_at === null ? "closed" : "merged";
+}
+
 function observedPull(
   json: unknown,
   pull: Pull & { number: number },
   headSha: string,
   outside: boolean,
 ): ObservedPull {
-  const open = pull.state === "open";
-  const mergeable = open && !outside ? readMergeable(json, headSha) : "clean";
+  const state = stateOf(pull);
+  const mergeable = state === "open" && !outside ? readMergeable(json, headSha) : "clean";
   return {
     number: pull.number,
-    state: open ? "open" : pull.merged_at === null ? "closed" : "merged",
+    state,
     draft: pull.draft === true,
     headSha,
     closedAt: pull.closed_at,

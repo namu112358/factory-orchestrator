@@ -71,14 +71,16 @@ function waitedStep<D extends Step>(d: D, pull: Attended, seen: Seen, waits: Wai
  * 会話に戻すときに、自動で付けた人待ちのラベルのうち、まだ外し終えていないものも外す。人が付けた札は残す（next:human が
  * 付いている間は、ラベルを人が触っているので、Issue と同じく触らない）
  */
-function stakeOf(d: Step, { labels }: Seen, waits: Waits): Stake {
-  if (d.stake !== "ran" || labels.includes(LABELS.human)) return d.stake;
-  const releasing = d.ledger.some((a) => a.type === "unwait");
+function stakeOf({ stake, ledger }: Step, { labels }: Seen, waits: Waits): Stake {
+  if (stake === "merged") return stake;
+  // 起動を待つ間に衝突が消えると、回の行が無いまま state:working だけが残るので、回が無くても外す
+  if (labels.includes(LABELS.human)) return "ran";
+  const releasing = ledger.some((a) => a.type === "unwait");
   const left = waits.findLast(
     (w) => w.labelClearedAt === null && (w.releasedAt !== null || releasing),
   );
   const kind = left === undefined ? null : WAIT_DEF[left.reason].kind;
-  return kind === null ? d.stake : `settled-${kind}`;
+  return kind === null ? "ran" : `settled-${kind}`;
 }
 
 /** 直しを受け持てない形に替わった PR は、解いていない人待ちも解いて手を離す */

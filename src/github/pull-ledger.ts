@@ -232,7 +232,7 @@ export class PullLedger {
   unboundPulls(author: string): number[] {
     return this.sql
       .exec<{ pr: number }>(
-        `SELECT pr FROM pulls WHERE issue IS NULL AND open = 1
+        `SELECT pr FROM pulls WHERE issue IS NULL AND open = 1 AND head_ref IS NOT NULL
            AND (author IS NULL OR LOWER(author) = LOWER(?)) ORDER BY pr`,
         author,
       )

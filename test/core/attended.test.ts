@@ -185,6 +185,14 @@ describe("会話で進めた PR の決め方", () => {
     assert.deepEqual(removed(LABELS.human, LABELS.working), [LABELS.working]);
   });
 
+  it("起動を待つ間に衝突が消えたら、回が無くても state:working を外す", () => {
+    const p = decide(ledger(), seen({ ...CLEAN, ...labelled(LABELS.working) }));
+    assert.deepEqual(
+      p.actions.flatMap((a) => (a.type === "labels" ? a.remove : [])),
+      [LABELS.working],
+    );
+  });
+
   it("解いた人待ちの消し残しは外し、別の理由で人が付けた札は残す", () => {
     const left = { ...wait("answer", 1, OLD), releasedAt: NOW - 1 };
     const only = decide(

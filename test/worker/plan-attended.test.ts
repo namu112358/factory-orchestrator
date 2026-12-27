@@ -206,7 +206,7 @@ describe("会話で進めた PR の直しが始まった後", () => {
     await f.settle();
     await f.advance(1000);
     const at = new Date(f.now).toISOString();
-    const comment = (number: number, labels: string[]) => ({
+    const comment = (number: number, labels: string[], body = "両方残してください") => ({
       event: "issue_comment",
       payload: {
         action: "created",
@@ -222,11 +222,16 @@ describe("会話で進めた PR の直しが始まった後", () => {
           created_at: at,
           user: { login: "someone", type: "User" },
           author_association: "OWNER",
-          body: "両方残してください",
+          body,
         },
         sender: { login: "someone" },
       },
     });
+    await f.webhook(
+      comment(7110, f.github.labelsOf(7110), "<!-- push-check-findings clone=0 -->\n### 記録"),
+    );
+    await f.settle();
+    expect(fires(f, 7110), "フックの記録は答えでない").toHaveLength(1);
     await f.webhook(comment(7110, f.github.labelsOf(7110)));
     await f.settle();
     expect(fires(f, 7110)).toHaveLength(2);
