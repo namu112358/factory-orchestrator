@@ -36,10 +36,14 @@ const waits = (kind: ChangeKind, mode: MergeMode): boolean =>
 
 type Classified = { kind: ChangeKind; reason: string };
 
+const withoutComments = (body: string): string => {
+  const [head, ...rest] = body.split("<!--");
+  return [head, ...rest.map((part) => part.split("-->").slice(1).join("-->"))].join("");
+};
+
 /** ひな形の説明（HTML のコメント）と、囲みの中の例は読まない */
 const visibleLines = (body: string): string[] => {
-  const [head, ...rest] = body.replaceAll("\r\n", "\n").split("<!--");
-  const text = [head, ...rest.map((part) => part.split("-->").slice(1).join("-->"))].join("");
+  const text = withoutComments(body.replaceAll("\r\n", "\n"));
   let fence = "";
   return text.split("\n").filter((line) => {
     const mark = /^(?:`{3,}|~{3,})/u.exec(line)?.[0];
@@ -69,13 +73,16 @@ export const saysWeaker = (body: string): boolean =>
 
 /**
  * 待つ区分の行があれば、いちばん重いもの。太字・かぎ括弧・囲み・コメント・引用・箇条書き・差分の形でも数える（saysWeaker と同じ理由）。
- * 「大きい」などは普通の言葉なので、saysWeaker ほど広げず、「区分」と名前の間が記号だけの行に限る
+ * 「大きい」などは普通の言葉なので、saysWeaker ほど広げず、「区分:」（間は記号だけ）から「—」までに限る。行の途中のコメントで
+ * 読み落とさないように、コメントを除いた文も読む
  */
 const waitingKindIn = (body: string, mode: MergeMode): ChangeKind | undefined => {
   if (saysWeaker(body)) return "守りを弱める";
   const found = new Set(
-    [...body.matchAll(/区分([^\p{L}\p{N}\r\n]*)(\p{L}+)/gu)].flatMap(([, marks, name]) =>
-      /[:：]/u.test(marks!) ? [kindOf(name!)] : [],
+    [body, withoutComments(body)].flatMap((text) =>
+      [...text.matchAll(/区分[^\p{L}\p{N}\r\n:：]*[:：]([^—\r\n]*)/gu)].flatMap(([, names]) =>
+        KINDS.filter((kind) => names!.includes(kind)),
+      ),
     ),
   );
   return KINDS.find((kind) => found.has(kind) && waits(kind, mode));

@@ -80,6 +80,22 @@ describe("approvalReason", () => {
     assert.equal(classificationOf("区分: 見えないがリスクが高い — a")?.kind, "リスクが高い");
   });
 
+  it("待つ区分の名前の前後に、コメントやほかの言葉があっても待たせる", () => {
+    for (const line of [
+      "区分: <!-- どれか 1 つ --> リスクが高い — 列を消す",
+      "区分<!-- x -->: リスクが高い — 列を消す",
+      "区分: リスク<!-- x -->が高い — 列を消す",
+    ]) {
+      assert.equal(classificationOf(line)?.kind, "リスクが高い", line);
+      assert.ok(approvalReason(line, [], "hotl"), line);
+      assert.ok(approvalReason(small, [line], "hotl"), line);
+    }
+    for (const past of ["区分: リスクが高い変更", "区分: 大きい・リスクが高い — a"])
+      assert.ok(approvalReason(small, [past], "hotl"), past);
+    // 理由の中の言葉は読まない
+    assert.equal(approvalReason("区分: 小さい — リスクが高い所は触らない", [], "hotl"), undefined);
+  });
+
   it("自律型では、「大きい」より軽い区分なら待たせない", () => {
     for (const kind of KINDS.slice(2)) {
       assert.equal(
