@@ -85,14 +85,23 @@ async function loginEnv(env: ConsoleEnv, key: string, account: string | null): P
   return { ...env, ...client };
 }
 
-/** その人がまだ入っていない、名指しでログインできるアカウント */
-async function othersOf(env: ConsoleEnv, who: Session): Promise<string[]> {
+/** 名指しでログインできるアカウント（App の値を置いてあるもの） */
+async function loginAccounts(env: ConsoleEnv): Promise<string[]> {
   const created = (await listApps(env)).map((app) => app.account);
   const placed = readAppClients(env.GITHUB_APP_CLIENTS).clients.keys();
-  return [...new Set([...created, ...placed])]
-    .filter((account) => !who.accounts.includes(account))
-    .toSorted(byCodeUnit);
+  return [...new Set([...created, ...placed])].toSorted(byCodeUnit);
 }
+
+/**
+ * 既定の App が非公開だと、ほかのアカウントの人は GitHub の画面で行き止まりになる。
+ * 認可を始める前に選べるように、行き先は画面にし、選べるアカウントの名前を添える
+ */
+const signInFirst = async (env: ConsoleEnv): Promise<Response> =>
+  json(401, {
+    error: "GitHub でログインしてください",
+    login: "/",
+    accounts: await loginAccounts(env),
+  });
 
 async function startLogin(request: Request, env: ConsoleEnv, signed: Checked): Promise<Response> {
   const account = accountName(new URL(request.url).searchParams.get("account"));
@@ -179,8 +188,7 @@ async function appCreated(
   d: Deps,
 ): Promise<Response> {
   const who = await openSession(signed.key, cookieOf(request, SESSION_COOKIE), signed.sub, d.now());
-  if (who === null)
-    return json(401, { error: "GitHub でログインしてください", login: "/auth/login" });
+  if (who === null) return signInFirst(env);
   const done = await finishApp(request, env, {
     who,
     sessionKey: signed.key,
@@ -328,10 +336,11 @@ async function apps(request: Request, env: ConsoleEnv, who: Session): Promise<Re
 async function api(request: Request, env: ConsoleEnv, who: Session, d: Deps): Promise<Response> {
   const { pathname } = new URL(request.url);
   if (pathname === "/api/me" && request.method === "GET") {
+    const named = await loginAccounts(env);
     return json(200, {
       login: who.login,
       accounts: who.accounts,
-      others: await othersOf(env, who),
+      others: named.filter((account) => !who.accounts.includes(account)),
     });
   }
   if (pathname === "/api/apps") return apps(request, env, who);
@@ -370,8 +379,7 @@ async function route(
   if (!pathname.startsWith("/api/")) return page(request, env, signed, d);
   const cookie = cookieOf(request, SESSION_COOKIE);
   const who = await openSession(signed.key, cookie, signed.sub, d.now());
-  if (who === null)
-    return json(401, { error: "GitHub でログインしてください", login: "/auth/login" });
+  if (who === null) return signInFirst(env);
   return api(request, env, who, d);
 }
 

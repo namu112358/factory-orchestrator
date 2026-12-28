@@ -10,7 +10,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 
-import { ApiError, type AppRequest, appsQuery, prepareApp } from "../lib/api.ts";
+import { ApiError, type AppRequest, appsQuery, loginPath, prepareApp } from "../lib/api.ts";
 import { formatTime } from "../lib/words.ts";
 
 export const Route = createFileRoute("/apps")({ component: Apps });
@@ -38,7 +38,7 @@ function Apps() {
                   </p>
                 </div>
                 <a
-                  href={`/auth/login?account=${encodeURIComponent(app.account)}`}
+                  href={loginPath(app.account)}
                   className={buttonVariants({ variant: "outline", className: "h-10 sm:h-8" })}
                 >
                   このアカウントでログイン
