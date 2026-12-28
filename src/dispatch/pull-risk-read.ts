@@ -16,7 +16,7 @@ import { readerOf } from "./label-ask.ts";
 /** 判定の材料を GitHub から読む口。読めなければ Unanswered を投げる */
 export type RiskReader = {
   pull: (pr: number) => Promise<unknown>;
-  /** 無いか、文字でなければ null */
+  /** 無いか、文字のファイルでなければ null */
   file: (path: string, ref: string) => Promise<string | null>;
   /** 大きすぎて返らなければ null */
   diff: (pr: number) => Promise<string | null>;
@@ -39,9 +39,8 @@ type Ask = (route: string, params: object, missing?: readonly number[]) => Promi
 async function fileAt(ask: Ask, path: string, ref: string): Promise<string | null> {
   const params = { path, ref, mediaType: { format: "raw" } };
   const body = await ask("GET /repos/{owner}/{repo}/contents/{path}", params, NOT_FOUND);
-  if (body === null || body instanceof ArrayBuffer) return null;
-  // Octokit は、JSON の形で返ったものを読み解いてしまう。ディレクトリなら、中の一覧になる
-  return typeof body === "string" ? body : JSON.stringify(body);
+  // ディレクトリの答えは一覧の JSON で、非公開のリポジトリでは、中身を取る URL に一時の鍵が入る。Claude に渡さない
+  return typeof body === "string" ? body : null;
 }
 
 async function diffOf(ask: Ask, pr: number): Promise<string | null> {

@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import compare from "../../queries/pull-risk.sql?raw";
 import { handleIssueLabelBatch } from "../../src/dispatch/issue-label.ts";
-import { clearRecords } from "./support/factory.ts";
+import { clearRecords, Factory, pullRequest } from "./support/factory.ts";
 import { newKey, storeClaudeKeys } from "./support/stored-port.ts";
 
 const REPO = "Acme/app";
@@ -66,7 +66,9 @@ function world(w: World = {}) {
       const text = files[path.slice("contents/".length)];
       return text === undefined
         ? Response.json({ message: "Not Found" }, { status: 404 })
-        : new Response(text, { headers: { "content-type": "text/plain; charset=utf-8" } });
+        : text === "LISTING"
+          ? Response.json([{ name: "a.ts", download_url: "https://example.test/a.ts?token=x" }])
+          : new Response(text, { headers: { "content-type": "text/plain; charset=utf-8" } });
     }
     if (path === "pulls/7/files")
       return Response.json(
@@ -212,6 +214,17 @@ describe("PR の危なさの判定", () => {
     expect(await rows()).toMatchObject([{ result: "gave-up", http_status: 529 }]);
   });
 
+  it("ディレクトリを頼まれても、GitHub の一覧（中身を取る URL を含む）を渡さない", async () => {
+    const w = world({
+      files: { src: "LISTING" },
+      claude: (_, nth) => (nth === 1 ? reading("src") : reply()),
+    });
+    await run(w);
+    const last = w.asked().at(-1)?.body["messages"] as Json[];
+    expect(last[2]?.["content"]).toMatchObject([{ is_error: true }]);
+    expect(JSON.stringify(last)).not.toContain("download_url");
+  });
+
   it("頼まれたファイルを向き先から読んで渡し、無いものは誤りとして返す", async () => {
     const w = world({
       files: { "src/b.ts": "b の中身" },
@@ -284,23 +297,32 @@ describe("PR の危なさの判定", () => {
 });
 
 describe("PR の危なさの判定が重なったとき", () => {
-  it("先の commit の判定が後から severe で終わっても、後の commit と、その次に効く", async () => {
-    const [second, third] = ["c".repeat(40), "d".repeat(40)];
-    const at = (sha: string) => ({ pull: { head: { ref: "dev/x", sha } } });
-    const first = world({
-      claude: async () => {
-        await run(world(at(second)), { sha: second, now: NOW + 1 });
-        expect(await levels()).toMatchObject({ [second]: "minor" });
-        return reply({}, "severe");
-      },
-    });
-    await run(first);
-    expect(await levels()).toEqual({ [SHA]: "severe", [second]: "severe" });
-    const w = world(at(third));
-    await run(w, { sha: third, now: NOW + 2 });
-    expect(w.asked()).toEqual([]);
-    expect(await levels()).toMatchObject({ [third]: "severe" });
-  });
+  it.each([
+    ["minor", "severe"],
+    ["severe", "critical"],
+  ])(
+    "後の commit が %s で終わった後に、先の commit が %s で終わっても、後の commit と、その次に効く",
+    async (light, heavy) => {
+      const [second, third] = ["c".repeat(40), "d".repeat(40)];
+      const at = (sha: string) => ({ pull: { head: { ref: "dev/x", sha } } });
+      const first = world({
+        claude: async () => {
+          await run(world({ ...at(second), claude: () => reply({}, light) }), {
+            sha: second,
+            now: NOW + 1,
+          });
+          expect(await levels()).toMatchObject({ [second]: light });
+          return reply({}, heavy);
+        },
+      });
+      await run(first);
+      expect(await levels()).toEqual({ [SHA]: heavy, [second]: heavy });
+      const w = world(at(third));
+      await run(w, { sha: third, now: NOW + 2 });
+      expect(w.asked()).toEqual([]);
+      expect(await levels()).toMatchObject({ [third]: heavy });
+    },
+  );
 
   it("後の commit が severe になっても、先の commit の軽い段は書き換えない", async () => {
     await run(world());
@@ -331,6 +353,15 @@ describe("PR の危なさの判定が重なったとき", () => {
     await run(world({ claude: () => Response.json({}, { status: 529 }) }));
     await run(world({ pull: { head: { ref: "dev/x", sha: "c".repeat(40) } } }), { attempts: 2 });
     expect(await rows()).toEqual([]);
+  });
+});
+
+describe("受け口", () => {
+  it("draft でない PR の Webhook で、番号と commit を積む", async () => {
+    const f = await Factory.create("live");
+    await f.webhook(pullRequest(3, 7, NOW, "opened"));
+    await f.webhook(pullRequest(3, 7, NOW, "closed"));
+    expect(f.labelRequests).toEqual([{ kind: "pull-risk", pr: 7, sha: "sha-7" }]);
   });
 });
 

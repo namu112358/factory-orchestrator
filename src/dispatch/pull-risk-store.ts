@@ -68,12 +68,16 @@ const WRITE = `INSERT INTO pull_risk_runs (repository, pr, sha, result, level, s
 
 /** 続けて push すると判定が重なり、終わる順も入れ替わるので、書くたびに、先の commit の重い段を後の commit に当てる */
 const KEEP = `UPDATE pull_risk_runs AS later
-  SET level = earlier.level, source = earlier.source, reasons = earlier.reasons
-  FROM (SELECT level, 'kept' AS source, ?3 AS reasons, asked_at FROM pull_risk_runs
-    WHERE repository = ?1 AND pr = ?2 AND level IN ('critical', 'severe')
-    ORDER BY asked_at LIMIT 1) AS earlier
-  WHERE later.repository = ?1 AND later.pr = ?2 AND later.level IN ('moderate', 'minor')
-    AND earlier.asked_at < later.asked_at`;
+  SET source = 'kept', reasons = ?3, level = (
+    SELECT level FROM pull_risk_runs AS earlier
+    WHERE earlier.repository = ?1 AND earlier.pr = ?2 AND earlier.asked_at < later.asked_at
+      AND level IS NOT NULL
+    ORDER BY ${weight("level")} DESC LIMIT 1)
+  WHERE repository = ?1 AND pr = ?2 AND level IS NOT NULL AND EXISTS (
+    SELECT 1 FROM pull_risk_runs AS earlier
+    WHERE earlier.repository = ?1 AND earlier.pr = ?2 AND earlier.asked_at < later.asked_at
+      AND earlier.level IN ('critical', 'severe')
+      AND ${weight("earlier.level")} > ${weight("later.level")})`;
 
 export async function noteRisk(env: Env, at: RiskAt, note: Note): Promise<void> {
   const { verdict, used = NOT_ASKED } = note;
