@@ -29,7 +29,7 @@ export type OwnerRecord = {
   seenAt: number | null;
 };
 
-export type Owner = { login: string; source: "mark" | "assignee" | "author" };
+type Owner = { login: string; source: "mark" | "assignee" | "author" };
 
 export const EMPTY_OWNER: OwnerRecord = {
   markedBy: null,

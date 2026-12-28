@@ -107,7 +107,7 @@ function isFailedDelivery(
 }
 
 /** reachedSince: since より前の配達に出会った（次のページは読まない） */
-export type DeliveryPage = { failed: number; reachedSince: boolean };
+type DeliveryPage = { failed: number; reachedSince: boolean };
 
 /**
  * 配達の一覧（`GET /repos/{owner}/{repo}/hooks/{id}/deliveries`・`GET /app/hook/deliveries`）の 1 ページは新しい順なので、

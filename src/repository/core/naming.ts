@@ -65,7 +65,7 @@ export const DEFAULT_NAMING: Naming = {
 };
 
 /** remake は作り直しの末尾 `-r<n>` の n */
-export type BranchMatch = { issue: number; login: string | null; remake: number | null };
+type BranchMatch = { issue: number; login: string | null; remake: number | null };
 
 const LOGIN = "[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?";
 /**
