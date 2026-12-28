@@ -14,6 +14,13 @@ export const portsFor = <P extends Pick<Port, "kind" | "slot" | "current">>(
   return [...usable.filter((p) => p.kind === kind), ...usable.filter((p) => p.kind === "")];
 };
 
+/** 登録した人ごとに分ける。人の順（最初に出てくる順）も、1 人の中の順も、渡された順のまま */
+export const byLogin = (ports: readonly Port[]): { login: string; own: Port[] }[] =>
+  [...new Set(ports.map((port) => port.login))].map((login) => ({
+    login,
+    own: ports.filter((port) => port.login === login),
+  }));
+
 const sameWork = (a: Port, b: Port): boolean =>
   a.repository === b.repository && a.login === b.login && a.kind === b.kind;
 

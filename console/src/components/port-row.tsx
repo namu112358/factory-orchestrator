@@ -60,9 +60,11 @@ type Props = {
   ports: readonly Port[];
   /** 名前を変えられるか。登録と同じく、本人の、今見ているリポジトリのものだけ */
   renamable?: boolean;
+  /** 登録した人の見出しの下に出すときの、行に残す名前（無ければ空）。渡すと、ログイン名も行に出さない */
+  ownLabel?: string;
 };
 
-export function PortRow({ account, port, ports, renamable = false }: Readonly<Props>) {
+export function PortRow({ account, port, ports, renamable = false, ownLabel }: Readonly<Props>) {
   const queryClient = useQueryClient();
   const [asking, setAsking] = useState(false);
   const remove = useMutation({
@@ -74,20 +76,19 @@ export function PortRow({ account, port, ports, renamable = false }: Readonly<Pr
   });
   const kind = KIND_WORDS[port.kind] ?? port.kind;
   const place = `${kind}・${port.slot + 1} 番め`;
+  const name = ownLabel ?? (port.label === "" ? port.login : port.label);
   return (
     <li className="grid gap-2 border-t px-(--card-spacing) py-3">
       <div className="flex items-center gap-3">
         <div className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-x-4 gap-y-1">
           <div className="grid gap-1">
             <div className="flex flex-wrap items-center gap-1.5">
-              <span className="mr-1 font-medium wrap-anywhere">
-                {port.label === "" ? port.login : port.label}
-              </span>
+              {name !== "" && <span className="mr-1 font-medium wrap-anywhere">{name}</span>}
               <Badge variant="outline">{kind}</Badge>
               {isNumbered(port, ports) && <Badge variant="outline">{port.slot + 1} 番め</Badge>}
             </div>
             <p className="flex flex-wrap gap-x-3 text-xs text-muted-foreground">
-              <span>{port.login}</span>
+              {ownLabel === undefined && <span>{port.login}</span>}
               <span>トークン …{port.token_tail}</span>
             </p>
           </div>
