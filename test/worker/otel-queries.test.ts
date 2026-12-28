@@ -2,6 +2,7 @@ import { env } from "cloudflare:workers";
 import { beforeEach, describe, expect, it } from "vitest";
 
 import costByJob from "../../queries/cost-by-job.sql?raw";
+import costByModel from "../../queries/cost-by-model.sql?raw";
 import costByIssue from "../../queries/otel-cost-by-issue.sql?raw";
 import stopReasons from "../../queries/otel-stop-reasons.sql?raw";
 import sessionCosts from "../../queries/session-costs.sql?raw";
@@ -36,6 +37,7 @@ type EventRow = {
   output?: number;
   cacheRead?: number;
   cacheCreation?: number;
+  agent?: string;
 };
 
 /** 道具の列（INSERT の tool_name から decision_source までの順） */
@@ -66,7 +68,7 @@ const event = (o: EventRow) =>
         decision, decision_source,
         status_code, model, cost_usd, input_tokens, output_tokens, cache_read_tokens,
         cache_creation_tokens, attributes, attribute_keys, resource, resource_keys, received_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '{}', '[]', '{}', '[]', ?)`,
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', '{}', '[]', ?)`,
   ).bind(
     `e-${++seq}`,
     o.name,
@@ -77,6 +79,7 @@ const event = (o: EventRow) =>
     o.run ?? null,
     ...toolColumns(o),
     ...apiColumns(o),
+    JSON.stringify(o.agent === undefined ? {} : { "agent.name": o.agent }),
     o.at,
   );
 
@@ -596,6 +599,60 @@ describe("queries/session-costs.sql（人と進めるセッションの、PR ご
       [before, null, 7, 4],
       [before, "fix", null, 1],
       [before, "fix", null, null],
+    ]);
+  });
+});
+
+describe("queries/cost-by-model.sql（本体とサブエージェントの、モデルごとの費用）", () => {
+  beforeEach(async () => {
+    await env.DB.batch([
+      env.DB.prepare("DELETE FROM runs"),
+      env.DB.prepare("DELETE FROM sessions"),
+      env.DB.prepare("DELETE FROM routine_claims"),
+    ]);
+  });
+
+  it("1 つの回を、役とモデルに分けて足す。回に結べないセッションは入れない", async () => {
+    const request = (session: string, model: string, cost: number, agent?: string) =>
+      event({
+        name: "claude_code.api_request",
+        at: 1,
+        session,
+        model,
+        cost,
+        output: 10,
+        ...(agent === undefined ? {} : { agent }),
+      });
+    await env.DB.batch([
+      env.DB.prepare("INSERT INTO runs (issue, run, job) VALUES (7, 1, 'implement')"),
+      env.DB.prepare("INSERT INTO sessions (session_id) VALUES ('sa'), ('other')"),
+      env.DB.prepare(
+        `INSERT INTO routine_claims (id, issue, run, job, claimed, session_id, received_at)
+         VALUES ('claim-sa', 7, 1, 'implement', 1, 'sa', 1)`,
+      ),
+      request("sa", "claude-opus-5-6", 0.4),
+      request("sa", "claude-opus-5-6", 0.5),
+      request("sa", "claude-opus-5-6", 0.2, "general-purpose"),
+      request("sa", "claude-sonnet-5-6", 0.3, "general-purpose"),
+      request("other", "claude-opus-5-6", 9),
+    ]);
+
+    const rows = await run<{ role: string; model: string; cost_usd: number }>(costByModel);
+    const row = (role: string, model: string, api_requests: number, cost_usd: number) => ({
+      repository: "",
+      issue: 7,
+      run: 1,
+      job: "implement",
+      role,
+      model,
+      api_requests,
+      output_tokens: api_requests * 10,
+      cost_usd,
+    });
+    expect(rows).toEqual([
+      row("main", "claude-opus-5-6", 2, 0.9),
+      row("general-purpose", "claude-sonnet-5-6", 1, 0.3),
+      row("general-purpose", "claude-opus-5-6", 1, 0.2),
     ]);
   });
 });
