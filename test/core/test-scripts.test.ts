@@ -86,13 +86,11 @@ describe("CI は、検査をジョブに分け、1 つずつ最後まで流す",
   ].map((m) => m[1]);
 
   it("手元の typecheck・format:check・lint・テストの全部を流す", () => {
-    const lint = runsOf(scripts.lint).filter((name) => name !== "debt");
-    assert.ok(runsOf(scripts.lint).includes("debt"));
+    // Fallow は、土台と出し方が手元と違うので、CI ではスクリプトを通さない（次のテスト）
+    const lint = runsOf(scripts.lint).filter((name) => name !== "debt:fallow");
     assert.deepEqual(
       ran.toSorted(byCodeUnit),
-      ["typecheck", "format:check", ...lint, "debt:fallow", "debt:qlty", ...COVERED].toSorted(
-        byCodeUnit,
-      ),
+      ["typecheck", "format:check", ...lint, ...COVERED].toSorted(byCodeUnit),
     );
   });
 

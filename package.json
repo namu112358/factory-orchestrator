@@ -9,7 +9,7 @@
     "types": "wrangler types",
     "build:console": "vite build console",
     "typecheck": "wrangler types && tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.core.json && tsc --noEmit -p console/tsconfig.json",
-    "lint": "node --run lint:oxlint && node --run lint:knip && node --run lint:modules && node --run lint:rules && node --run debt",
+    "lint": "node --run lint:oxlint && node --run lint:knip && node --run lint:modules && node --run lint:rules && node --run debt:fallow && node --run debt:qlty",
     "lint:oxlint": "oxlint --type-aware --deny-warnings",
     "lint:knip": "knip",
     "lint:modules": "depcruise src",
@@ -30,9 +30,8 @@
     "coverage:console": "vitest run -c console/vitest.config.ts --coverage",
     "coverage:node": "node --run build:console && node --experimental-strip-types --no-warnings --test --experimental-test-coverage --test-coverage-include=\"src/**\" --test-coverage-include=\"scripts/**\" --test-coverage-include=\".claude/hooks/**\" --test-coverage-include=\".github/actions/**\" --test-reporter=dot --test-reporter-destination=stdout --test-reporter=./scripts/node-test-annotations.ts --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=coverage/node.lcov --test-reporter=./scripts/node-test-junit.ts --test-reporter-destination=coverage/node.xml \"test/core/*.test.ts\" \"test/hooks/*.test.ts\" \"test/scripts/*.test.ts\" \"test/built/*.test.ts\"",
     "console:demo": "node --experimental-strip-types --no-warnings scripts/console-demo.ts",
-    "debt": "node --experimental-strip-types --no-warnings scripts/debt-gate.ts",
-    "debt:fallow": "node --run debt -- fallow",
-    "debt:qlty": "node --run debt -- qlty"
+    "debt:fallow": "fallow audit --base \"$(/usr/bin/git merge-base HEAD origin/main)\"",
+    "debt:qlty": "node --experimental-strip-types --no-warnings scripts/debt-gate.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "1.25.0",
@@ -70,7 +69,7 @@
     "@vitest/coverage-istanbul": "5.1.2",
     "dependency-cruiser": "18.9.1",
     "eslint-plugin-regexp": "3.3.3",
-    "fallow": "3.59.1",
+    "fallow": "4.0.1",
     "jsdom": "31.3.0",
     "jsonc-parser": "3.3.1",
     "knip": "6.55.0",
