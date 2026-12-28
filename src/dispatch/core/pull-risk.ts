@@ -50,9 +50,9 @@ export type RiskCapVars = { PULL_RISK_RUNS_PER_DAY?: string; PULL_RISK_RUNS_PER_
 export type RiskCaps = { perDay: number; perPull: number };
 
 const capOf = (raw: string | undefined, fallback: number): number => {
-  const text = (raw ?? "").trim();
-  const n = Number(text);
-  return text !== "" && Number.isSafeInteger(n) && n >= 0 ? n : fallback;
+  const value = (raw ?? "").trim();
+  const n = Number(value);
+  return value !== "" && Number.isSafeInteger(n) && n >= 0 ? n : fallback;
 };
 
 /** Claude に聞く回数の上限。読めない値は既定にし、上限が外れないようにする */

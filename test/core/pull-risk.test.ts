@@ -107,7 +107,7 @@ describe("Claude に聞く回数の上限（riskCaps）", () => {
   it("置いていない・読めない値は既定にし、0 は 1 回も聞かない", () => {
     const usual = { perDay: 30, perPull: 5 };
     assert.deepEqual(riskCaps({}), usual);
-    for (const bad of ["", "many", "-1", "1.5"])
+    for (const bad of ["", "many", "-1", "1.5", "Infinity"])
       assert.deepEqual(
         riskCaps({ PULL_RISK_RUNS_PER_DAY: bad, PULL_RISK_RUNS_PER_PULL: bad }),
         usual,
