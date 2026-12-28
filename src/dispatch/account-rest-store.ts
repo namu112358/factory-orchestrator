@@ -39,7 +39,7 @@ export type RestNoticeRecord = {
 };
 
 /** オーケストレーターが渡すもの。差し替えの口を引けるよう、env・enqueue などは呼ぶたびにオーケストレーターから引く */
-export type AccountRestHost = {
+type AccountRestHost = {
   /** オーケストレーターの数える包み */
   sql: SqlExec;
   env(): Env;
