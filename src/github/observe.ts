@@ -22,6 +22,7 @@ import {
   readIssue,
   reviewersToAsk,
 } from "./core/observe.ts";
+import type { RateLimit } from "./core/rate-limit.ts";
 import { pageRows } from "./core/schema.ts";
 import { estimateOfIssue, pullFilesOf } from "./core/touches.ts";
 import { readToken, type ReadTokenEnv } from "./read-token.ts";
@@ -314,6 +315,7 @@ function watchRequests(client: ReturnType<typeof githubClient>, onRequest: () =>
  * 見えない人の権限も isWriter で聞く（core の authorToAsk。答えは Observed.authorTrust）
  * wantLinked（AI の実装の回がまだ無い）なら、閉じる言葉でこの Issue を指す人の PR を、開いた PR の一覧で読む（readLinked。
  * 答えは Observed.linkedPull）
+ * onRateLimit には、答え（失敗も）ごとに、読みのトークンの枠の残りを渡す（トークンを作る呼び出しは別の枠なので渡さない）
  */
 export async function readObserved(
   env: ReadEnv,
@@ -329,6 +331,7 @@ export async function readObserved(
     touchSha?: string | null;
     askAuthor?: boolean;
     wantLinked?: "signal" | "any" | null;
+    onRateLimit?: (rate: RateLimit) => void;
   } = {},
 ): Promise<ObservedRead> {
   const token = await readToken(env, fetcher);
@@ -349,6 +352,7 @@ export async function readObserved(
     userAgent: "routines-metrics-director",
     baseUrl: env.GITHUB_API_URL,
     timeoutMs: READ_TIMEOUT_MS,
+    onRateLimit: from.onRateLimit,
   });
   const reader = { client, repo };
   let calls = 0;

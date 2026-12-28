@@ -25,13 +25,8 @@ import {
   type EnvName,
   type ProvidedNames,
 } from "../src/repository/core/env-names.ts";
-import {
-  DEFAULT_PORT_TOKEN,
-  DEPLOY_SET_VARS,
-  PORTS_BY_LOGIN,
-  SECRET_PREFIX,
-  VAR_PREFIX,
-} from "./render-wrangler-config.ts";
+import { PORTS_BY_LOGIN, SECRET_PREFIX } from "./ports-by-login.ts";
+import { DEFAULT_PORT_TOKEN, DEPLOY_SET_VARS, VAR_PREFIX } from "./render-wrangler-config.ts";
 
 export type CheckResult = { code: 0 | 1 | 2; report: string };
 

@@ -108,8 +108,10 @@ export const droppedChildren = (json: unknown): number[] =>
     .flatMap((c) => (DROPPED.has(c.state_reason ?? "") && c.number !== null ? [c.number] : []));
 
 /** 見送った子がある親は、目的を満たしたかが自動では分からないので、閉じずに人に聞く */
-export const parentAskComment = (dropped: readonly number[]): string =>
-  `子の Issue がすべて閉じましたが、${dropped.map((n) => `#${n}`).join("・")} は見送りか重複で閉じています。残りの仕事が無ければ、この Issue を閉じてください。あれば、子の Issue を足してください。`;
+export function parentAskComment(dropped: readonly number[]): string {
+  const droppedNumbers = dropped.map((n) => `#${n}`).join("・");
+  return `子の Issue がすべて閉じましたが、${droppedNumbers} は見送りか重複で閉じています。残りの仕事が無ければ、この Issue を閉じてください。あれば、子の Issue を足してください。`;
+}
 
 /** 親に残す理由 */
 export const parentCloseComment = (child: number): string =>

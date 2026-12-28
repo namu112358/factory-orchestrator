@@ -235,6 +235,8 @@ type Derived = {
   auto?: boolean;
 };
 type Partial_ = Partial<Derived> & { phase: Phase };
+/** 人待ちを決める（書かない）。原因がもう無いか、同じ理由・回・頭で人が解いた後なら null */
+type Raise = (reason: WaitReason, run: number | null, sha: string | null) => Partial_ | null;
 
 const max = (...xs: (number | null | undefined)[]): number | null => {
   const ns = xs.filter((x): x is number => typeof x === "number");
@@ -274,6 +276,172 @@ const releasedByHuman = (row: WaitRow, f: LabelFlags): boolean =>
 /** 終わり方が求める人待ちを、記録してよい（理由のラベルが付いているか、答え待ちのラベルを助けに書き替える） */
 const recordable = (reason: WaitReason, looped: boolean, f: LabelFlags): boolean =>
   looped || labelled(WAIT_KIND[reason], f);
+
+const closedPullWait = (pull: ObservedPull | null, raise: Raise): Partial_ | null =>
+  pull?.state === "closed" ? raise("pr-closed", null, pull.headSha) : null;
+
+/** 回の終わり方が求める人待ち。runs は、その回で終わる古い順の回 */
+function endWait(runs: readonly RunRow[], ended: RunRow, raise: Raise): Partial_ | null {
+  if (ended.end === null) return null;
+  const reason = waitOfEnd(runs, ended.end);
+  return reason === undefined ? null : raise(reason, ended.run, ended.sha);
+}
+
+/** pull: 今の PR */
+type Facts = {
+  runs: readonly RunRow[];
+  pull: ObservedPull | null;
+  now: number;
+  raise: Raise;
+};
+/** work: 起こし直しを除いた回。last: その最後の回 */
+type Ended = Facts & { work: readonly RunRow[]; last: RunRow | null };
+
+/** 最後の回が期限切れ: 出し直すか、人待ち */
+function expiredPhase({ runs, pull, now, raise }: Ended, last: RunRow): Partial_ | null {
+  if (last.end !== "expired") return null;
+  if (expiredTail(runs) >= MAX_EXPIRED) return raise("expired", last.run, last.sha);
+  // AI が作った PR がもう閉じていれば、閉じた PR に向けて出し直さない。人が解いた後は「7.」へ進む
+  if (pull?.state === "closed") return closedPullWait(pull, raise);
+  return { phase: phaseOfJob(last.job), reissue: last.job, nextAt: now + START_DEADLINE_MS };
+}
+
+/** 「6.」の判定。null なら「7.」へ進む */
+function lastEndPhase(e: Ended): Partial_ | null {
+  const lastAny = e.runs.at(-1) ?? null;
+  // 起こし直しの回が問いで止まった・失敗したときも、ほかの仕事と同じに人待ちにする
+  const rereview = lastAny?.job === "rereview" ? endWait(e.runs, lastAny, e.raise) : null;
+  if (rereview !== null || e.last === null) return rereview;
+  return expiredPhase(e, e.last) ?? endWait(e.work, e.last, e.raise);
+}
+
+/**
+ * seen: 見えている PR（今の PR でなくても入る）。mine: AI の実装の回がある。holdingDue: PR を回に任せている間の期限。
+ * lastMade: 最後に PR を作った回。signalled: next:implement が付いている
+ */
+type PullFacts = Facts & {
+  issue: number;
+  waits: readonly WaitRow[];
+  seen: ObservedPull | null;
+  mine: boolean;
+  holdingDue: number | null;
+  lastMade: RunRow | null;
+  headSeenAt: number;
+  signalled: boolean;
+};
+
+/**
+ * AI の回が作った PR がマージされ、Issue が開いたまま（PR の本文が Refs など）: 起動せず、仕事のまとまりを終える。
+ * next:implement が今の姿から外れたのを見てから台帳のまとまりを閉じる（外れる前に閉じると、残った合図を新しいまとまりの
+ * 着手の合図と読んでしまう）。外し終えたときは、写しを書き終えたところで閉じる（plan-ledger.ts の readyCleared）。
+ * 先に人待ち pr-merged に入れて人に知らせる。人が解いた後は、同じ回・頭では出し直さず、下の終わり方へ進む
+ */
+function mergedPhase(e: PullFacts, head: string): Partial_ {
+  const waited = e.raise("pr-merged", e.lastMade?.run ?? null, head);
+  if (waited) return { ...waited, stake: "merged" };
+  return {
+    phase: "human-driven",
+    stake: "merged",
+    ledger: e.signalled ? [] : [{ type: "close", issue: e.issue }],
+  };
+}
+
+/**
+ * 最後に PR を作った回の PR が、まだ見えない（結んだ番号の PR が無い・まだ結べる開いた PR が無い）: 外の番の期限まで待ち、
+ * 過ぎたら人待ち
+ */
+function unseenPhase({ lastMade, now, raise }: PullFacts): Partial_ | null {
+  if (lastMade === null || lastMade.endedAt === null) return null;
+  const due = lastMade.endedAt + OUTSIDE_DEADLINE_MS;
+  if (now < due) return { phase: "review-wait", nextAt: due };
+  return raise("pr-missing", lastMade.run, null);
+}
+
+/** 「7.」の判定。null なら「8.」へ進む */
+function pullFactPhase(e: PullFacts): Partial_ | null {
+  const { pull, raise } = e;
+  if (e.seen?.state === "open" && !e.mine) return { phase: "human-driven" };
+  if (pull === null) return unseenPhase(e);
+  if (pull.state === "merged") return mergedPhase(e, pull.headSha);
+  if (pull.state === "closed") return closedPullWait(pull, raise);
+  if (e.holdingDue !== null) return { phase: "review-wait", nextAt: e.holdingDue };
+  return pullPhase(e.runs, e.waits, pull, e.headSeenAt, e.now, raise);
+}
+
+/**
+ * 解いた後にまだ外し終えていない理由のラベル（clearing）は、自動で付けたものとして読む（人が止めたと読まない）。
+ * 今の姿にもう無ければ、外し終えたとして記録する（写しが捨てられても、後で人が付けたラベルを自動で付けたものと読まない）
+ */
+function clearingLabels(issue: number, waits: readonly WaitRow[], f: LabelFlags) {
+  const clearing = new Set<WaitKind | null>();
+  const cleared: PlanAction[] = [];
+  for (const w of waits) {
+    if (w.releasedAt === null || w.labelClearedAt !== null) continue;
+    if (labelled(WAIT_KIND[w.reason], f)) clearing.add(WAIT_KIND[w.reason]);
+    else cleared.push({ type: "label-cleared", issue, since: w.since });
+  }
+  return { clearing, cleared };
+}
+
+/** stop: 動いている回を降ろす。回の写しと期限を書き換えるので、その人待ちに決めた後にだけ呼ぶ */
+type HoldFacts = Pick<PullFacts, "issue" | "runs" | "waits"> & {
+  clearing: ReadonlySet<WaitKind | null>;
+  view: Now;
+  stop: () => PlanAction[];
+};
+
+/** 解いていない人待ちのまま。原因が消えたか人が解いたなら null */
+function stillWaiting({ view, stop }: HoldFacts, current: WaitRow): Partial_ | null {
+  const { reason } = current;
+  const causeGone = UNLOCKS[reason]?.(current, view) === true;
+  if (causeGone || (humanReleasable(reason) && releasedByHuman(current, view.flags))) return null;
+  return {
+    phase: "human-wait",
+    wait: reason,
+    ledger: stop(),
+    ...(reason === "pr-merged" ? { stake: "merged" as const } : {}),
+  };
+}
+
+/**
+ * 理由のラベルが、最後に終わった回の終わり方が求める人待ちのもの（Routine が自分で付けて止まった）なら、その理由の人待ち
+ * として記録する（ラベルは書き終えたもの。人が外したら答えたと読んで解く）。同じ理由・回・頭で解いたものは、人が止めたと読む。
+ * answer-loop は、Routine が付けた答え待ちのラベルをオーケストレーターが助けのラベルに書き替える（書き終えていないものとする）
+ */
+function heldByEnd({ issue, runs, waits, view }: HoldFacts): Partial_ | null {
+  const ended = runs.at(-1);
+  if (!ended?.end) return null;
+  const { run, sha } = ended;
+  const reason = waitOfEnd(runs, ended.end);
+  const looped = reason === "answer-loop" && view.flags.answer;
+  if (reason === undefined || !recordable(reason, looped, view.flags)) return null;
+  const same = (w: WaitRow) => w.reason === reason && w.run === run && w.sha === sha;
+  if (waits.some((w) => same(w) && w.releasedAt !== null)) return null;
+  const labelWritten = labelled(WAIT_KIND[reason], view.flags);
+  return {
+    phase: "human-wait",
+    wait: reason,
+    ledger: [{ type: "wait", issue, reason, labelWritten, run, sha }],
+  };
+}
+
+/** 台帳が人待ちでないのに、理由のラベルが付いている。付いていなければ null */
+function heldPhase(h: HoldFacts): Partial_ | null {
+  const { answer, help } = h.view.flags;
+  const held = (answer && !h.clearing.has("answer")) || (help && !h.clearing.has("help"));
+  if (!held) return null;
+  const sha = h.view.pull?.headSha ?? null;
+  return (
+    heldByEnd(h) ?? {
+      phase: "human-wait",
+      wait: "human",
+      ledger: [
+        { type: "wait", issue: h.issue, reason: "human", labelWritten: true, run: null, sha },
+        ...h.stop(),
+      ],
+    }
+  );
+}
 
 function derive(ledger: Ledger, obs: Observed, now: number, autoRefine: boolean): Derived {
   const issue = obs.issue;
@@ -324,7 +492,6 @@ function derive(ledger: Ledger, obs: Observed, now: number, autoRefine: boolean)
   const taken = handover({ issue, run: lastRow, pr: openPull?.number ?? null, heads, now });
   acts.push(...taken.actions);
   const holdingDue = taken.holdingDue;
-  const holding = holdingDue !== null;
   let active = runs.at(-1) ?? null;
   if (active !== null && (active.end !== null || active.job === "rereview" || handedOver(active))) {
     active = null;
@@ -364,7 +531,6 @@ function derive(ledger: Ledger, obs: Observed, now: number, autoRefine: boolean)
     return result({ phase: "done" });
   }
   const view: Now = { pull: openPull, flags: f };
-  const head = openPull?.headSha ?? null;
   const seen =
     openPull === null
       ? null
@@ -377,80 +543,20 @@ function derive(ledger: Ledger, obs: Observed, now: number, autoRefine: boolean)
   // 3. 人が引き取った
   if (f.human) return result({ phase: "human-driven", ledger: stop() });
 
-  // 4. 人待ち。解いた後にまだ外し終えていない理由のラベルは、自動で付けたものとして読む（人が止めたと読まない）。
-  // 今の姿にもう無ければ、外し終えたとして記録する（写しが捨てられても、後で人が付けたラベルを自動で付けたものと読まない）
+  // 4. 人待ち
+  const { clearing, cleared } = clearingLabels(issue, waits, f);
+  acts.push(...cleared);
   const present = (kind: WaitKind | null) => labelled(kind, f);
-  const clearing = new Set<WaitKind | null>();
-  for (const w of waits) {
-    if (w.releasedAt === null || w.labelClearedAt !== null) continue;
-    if (present(WAIT_KIND[w.reason])) clearing.add(WAIT_KIND[w.reason]);
-    else acts.push({ type: "label-cleared", issue, since: w.since });
-  }
-  const held = (f.answer && !clearing.has("answer")) || (f.help && !clearing.has("help"));
-  let releasedNow = false;
+  const holding: HoldFacts = { issue, runs, waits, clearing, view, stop };
+  const held = current === null ? heldPhase(holding) : stillWaiting(holding, current);
+  if (held) return result(held);
   if (current !== null) {
-    const unlock = UNLOCKS[current.reason];
-    const causeGone = unlock !== null && unlock(current, view);
-    const humanReleased = humanReleasable(current.reason) && releasedByHuman(current, f);
-    if (!causeGone && !humanReleased) {
-      const stopped = stop();
-      return result({
-        phase: "human-wait",
-        wait: current.reason,
-        nextAt: runNextAt,
-        ledger: stopped,
-        ...(current.reason === "pr-merged" ? { stake: "merged" as const } : {}),
-      });
-    }
     // 理由のラベルがもう無ければ、外し終えたとして記録する（あれば、外し終えた時刻を後で書く）
-    const kind = WAIT_KIND[current.reason];
-    const labelCleared = kind === null || !(kind === "answer" ? f.answer : f.help);
+    const labelCleared = !present(WAIT_KIND[current.reason]);
     acts.push({ type: "unwait", issue, labelCleared });
-    releasedNow = true;
-  } else if (held) {
-    // 理由のラベルが、最後に終わった回の終わり方が求める人待ちのもの（Routine が自分で付けて止まった）なら、その理由の人待ち
-    // として記録する（ラベルは書き終えたもの。人が外したら答えたと読んで解く）。同じ理由・回・頭で解いたものは、人が止めたと読む。
-    // answer-loop は、Routine が付けた答え待ちのラベルをオーケストレーターが助けのラベルに書き替える（書き終えていないものとする）
-    const ended = runs.at(-1) ?? null;
-    const endReason = ended?.end ? waitOfEnd(runs, ended.end) : undefined;
-    const looped = endReason === "answer-loop" && f.answer;
-    if (
-      ended !== null &&
-      endReason !== undefined &&
-      recordable(endReason, looped, f) &&
-      !waits.some(
-        (w) =>
-          w.reason === endReason &&
-          w.run === ended.run &&
-          w.sha === ended.sha &&
-          w.releasedAt !== null,
-      )
-    ) {
-      return result({
-        phase: "human-wait",
-        wait: endReason,
-        ledger: [
-          {
-            type: "wait",
-            issue,
-            reason: endReason,
-            labelWritten: present(WAIT_KIND[endReason]),
-            run: ended.run,
-            sha: ended.sha,
-          },
-        ],
-      });
-    }
-    return result({
-      phase: "human-wait",
-      wait: "human",
-      ledger: [
-        { type: "wait", issue, reason: "human", labelWritten: true, run: null, sha: head },
-        ...stop(),
-      ],
-    });
   }
-  const raise = (reason: WaitReason, run: number | null, sha: string | null): Partial_ | null => {
+  const releasedNow = current !== null;
+  const raise: Raise = (reason, run, sha) => {
     const row: WaitRow = {
       reason,
       since: now,
@@ -487,77 +593,29 @@ function derive(ledger: Ledger, obs: Observed, now: number, autoRefine: boolean)
     };
   };
 
-  const closedPullWait = (): Partial_ | null =>
-    pull?.state === "closed" ? raise("pr-closed", null, pull.headSha) : null;
-
   // 5. 進行中の回
   if (active !== null) return result({ phase: phaseOfJob(active.job), nextAt: runNextAt });
 
   // 6. 最後に終わった回の終わり方（止めた回は、期限切れに数えず、出し直さない。人が解いたら、合図と関門で決める）
   const work = runs.filter((r) => r.job !== "rereview");
   const last = work.at(-1) ?? null;
-  const lastAny = runs.at(-1) ?? null;
-  // 起こし直しの回が問いで止まった・失敗したときも、ほかの仕事と同じに人待ちにする
-  if (lastAny !== null && lastAny.job === "rereview" && lastAny.end !== null) {
-    const reason = waitOfEnd(runs, lastAny.end);
-    const waited = reason === undefined ? null : raise(reason, lastAny.run, lastAny.sha);
-    if (waited) return result(waited);
-  }
-  if (last !== null && last.end !== null) {
-    if (last.end === "expired") {
-      if (expiredTail(runs) < MAX_EXPIRED) {
-        // AI が作った PR がもう閉じていれば、閉じた PR に向けて出し直さない。人が解いた後は「7.」へ進む
-        if (pull?.state === "closed") {
-          const closed = closedPullWait();
-          if (closed) return result(closed);
-        } else {
-          return result({
-            phase: phaseOfJob(last.job),
-            reissue: last.job,
-            nextAt: now + START_DEADLINE_MS,
-          });
-        }
-      } else {
-        const waited = raise("expired", last.run, last.sha);
-        if (waited) return result(waited);
-      }
-    }
-    const reason = waitOfEnd(work, last.end);
-    if (reason !== undefined) {
-      const waited = raise(reason, last.run, last.sha);
-      if (waited) return result(waited);
-    }
-  }
+  const facts: Facts = { runs, pull, now, raise };
+  const ended = lastEndPhase({ ...facts, work, last });
+  if (ended) return result(ended);
 
   // 7. PR の事実
-  if (obs.pull?.state === "open" && !mine) return result({ phase: "human-driven" });
-  if (openPull !== null && holding) return result({ phase: "review-wait", nextAt: holdingDue });
-  if (openPull !== null) return result(pullPhase(runs, waits, openPull, headSeenAt, now, raise));
-  if (pull !== null) {
-    // AI の回が作った PR がマージされ、Issue が開いたまま（PR の本文が Refs など）: 起動せず、仕事のまとまりを終える。
-    // next:implement が今の姿から外れたのを見てから台帳のまとまりを閉じる（外れる前に閉じると、残った合図を新しいまとまりの
-    // 着手の合図と読んでしまう）。外し終えたときは、写しを書き終えたところで閉じる（plan-ledger.ts の readyCleared）。
-    // 先に人待ち pr-merged に入れて人に知らせる。人が解いた後は、同じ回・頭では出し直さず、下の終わり方へ進む
-    if (pull.state === "merged") {
-      const waited = raise("pr-merged", lastMade?.run ?? null, pull.headSha);
-      if (waited) return result({ ...waited, stake: "merged" });
-      return result({
-        phase: "human-driven",
-        stake: "merged",
-        ledger: f.implement ? [] : [{ type: "close", issue }],
-      });
-    }
-    const waited = closedPullWait();
-    if (waited) return result(waited);
-  }
-  // 最後に PR を作った回の PR が、まだ見えない（結んだ番号の PR が無い・まだ結べる開いた PR が無い）: 外の番の期限まで待ち、
-  // 過ぎたら人待ち
-  if (lastMade !== null && pull === null && lastMade.endedAt !== null) {
-    const due = lastMade.endedAt + OUTSIDE_DEADLINE_MS;
-    if (now < due) return result({ phase: "review-wait", nextAt: due });
-    const waited = raise("pr-missing", lastMade.run, null);
-    if (waited) return result(waited);
-  }
+  const fact = pullFactPhase({
+    ...facts,
+    issue,
+    waits,
+    seen: obs.pull,
+    mine,
+    holdingDue,
+    lastMade,
+    headSeenAt,
+    signalled: f.implement,
+  });
+  if (fact) return result(fact);
 
   // 8. 次の仕事
   const fresh = autoRefine && runs.length === 0 && obs.pull === null;
@@ -574,32 +632,32 @@ function derive(ledger: Ledger, obs: Observed, now: number, autoRefine: boolean)
 const rereviewed = (onHead: readonly RunRow[]): number =>
   onHead.filter((r) => r.job === "rereview" && r.end !== "fire-mismatch").length;
 
+/** 検査とレビューが通った PR。開き直しただけなら、Approve を待たずに人待ち */
+function approvePhase(reopened: boolean, head: string, raise: Raise): Partial_ {
+  const waited = reopened ? raise("reopened", null, head) : null;
+  return waited ?? { phase: "approve-wait" };
+}
+
 function pullPhase(
   runs: readonly RunRow[],
   waits: readonly WaitRow[],
   pull: ObservedPull,
   headSeenAt: number,
   now: number,
-  raise: (reason: WaitReason, run: number | null, sha: string | null) => Partial_ | null,
+  raise: Raise,
 ): Partial_ {
   const head = pull.headSha;
   // raise は決めるだけ（書かない）なので、先に当たったものだけを使う
   const halt = halted(pull.ci) || halted(pull.review) ? raise("check-halted", null, head) : null;
   const next = fixNext(runs, failed(pull), pull.number, head);
   // 上限の人待ちを人が同じ頭で解いた後は、直しを頼む
-  const fix = next
-    ? ((next.limit ? raise("fix-limit", null, head) : null) ?? {
-        phase: "fix-wait" as const,
-        job: next.job,
-      })
-    : null;
+  const limited = next?.limit ? raise("fix-limit", null, head) : null;
+  const fix = limited ?? (next && { phase: "fix-wait" as const, job: next.job });
   // 人が閉じて開き直した PR は、新しい commit が積まれるまで Mergify の列に戻らない。開き直した後に頭の commit が替わって
   // いなければ、Approve 待ちにせず人待ちにする。headSeenAt は Worker の時計、reopenedAt は GitHub の時刻なので、
   // ここだけは 2 つの時計を比べる（ずれは秒の単位。開き直しの前後に頭を替えた直後だけ、見分けを誤りうる）
   const reopened = pull.reopenedAt !== null && headSeenAt <= pull.reopenedAt;
-  const settled = passed(pull)
-    ? ((reopened ? raise("reopened", null, head) : null) ?? { phase: "approve-wait" as const })
-    : null;
+  const settled = passed(pull) ? approvePhase(reopened, head, raise) : null;
   const decided = halt ?? fix ?? settled;
   if (decided) return decided;
   // レビュー待ち: 今の頭の commit で、動かないまま OUTSIDE_DEADLINE_MS が過ぎたら、レビューを起こし直す（2 回めは人待ち）
@@ -694,18 +752,19 @@ export function gateWork(p: { phase: string | null; job: Job | null }): Work {
     : "implement";
 }
 
+const AI_PHASES: ReadonlySet<Phase> = new Set<Phase>(["refining", "implementing", "fixing"]);
+const OUTSIDE_PHASES: ReadonlySet<Phase> = new Set<Phase>(["review-wait", "approve-wait"]);
+
+function turnOf(p: Plan): Turn {
+  if (p.phase === "done") return "done";
+  if (p.job !== null) return "waiting";
+  if (AI_PHASES.has(p.phase)) return "ai";
+  return OUTSIDE_PHASES.has(p.phase) ? "outside" : "human";
+}
+
 /** gate.ts は今の決まりの IssueState で数えるので、導いた状態をその形にする */
 export function gateState(p: Plan, ledger: Ledger): IssueState {
-  const turn: Turn =
-    p.phase === "done"
-      ? "done"
-      : p.job !== null
-        ? "waiting"
-        : p.phase === "refining" || p.phase === "implementing" || p.phase === "fixing"
-          ? "ai"
-          : p.phase === "review-wait" || p.phase === "approve-wait"
-            ? "outside"
-            : "human";
+  const turn = turnOf(p);
   // 待ちの順は、台帳のいちばん新しい時刻（回が終わった・人待ちを解いた）。無ければ 0（番号の小さい順）
   const since =
     max(...ledger.runs.map((r) => r.endedAt), ...ledger.waits.map((w) => w.releasedAt)) ?? 0;

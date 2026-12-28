@@ -135,6 +135,11 @@ function reviewCheckOf(raw: string | undefined, problems: string[]): ReviewCheck
   return { appSlug: value.slice(0, slash), name: value.slice(slash + 1) };
 }
 
+function branchesOf(valid: string[]): Naming["branches"] {
+  if (valid.length === 0) return DEFAULT_NAMING.branches;
+  return valid.some((p) => !hasLogin(p)) ? valid : [...valid, DEFAULT_BRANCH];
+}
+
 /**
  * 合わない値は使わず既定にし、problems に理由を残す（Worker が記録に出す）。
  * ISSUE_BRANCH に `{login}` を含まない形が 1 つも無ければ、既定の形（DEFAULT_BRANCH）を後ろに足す（回の持ち主が分からない
@@ -156,12 +161,7 @@ export function parseNaming(vars: NamingVars): { naming: Naming; problems: strin
   const reviewCheck = reviewCheckOf(vars.REVIEW_CHECK, problems);
   return {
     naming: {
-      branches:
-        branches.length === 0
-          ? DEFAULT_NAMING.branches
-          : branches.some((p) => !hasLogin(p))
-            ? branches
-            : [...branches, DEFAULT_BRANCH],
+      branches: branchesOf(branches),
       prAuthor: author ?? DEFAULT_NAMING.prAuthor,
       baseBranch: base ?? DEFAULT_NAMING.baseBranch,
       ciChecks: checks.length > 0 ? checks : DEFAULT_NAMING.ciChecks,
