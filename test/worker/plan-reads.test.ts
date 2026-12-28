@@ -145,7 +145,7 @@ describe("GitHub の読みの残りで見直しを後に回す", () => {
     await f.settle();
     const reads = f.github.calls.length;
     await f.advanceTo(resetAt - 1);
-    expect(f.github.calls.length).toBe(reads);
+    expect(f.github.calls).toHaveLength(reads);
     await f.advanceTo(resetAt);
     await f.settle();
     expect(await f.planOf(9708)).toMatchObject({ turn: "ai", run: 1 });
