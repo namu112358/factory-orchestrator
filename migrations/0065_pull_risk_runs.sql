@@ -16,6 +16,7 @@ CREATE TABLE IF NOT EXISTS pull_risk_runs (
   http_status INTEGER,                -- 最後の失敗の番号
   runs INTEGER NOT NULL DEFAULT 0,   -- Claude に聞く判定を始めた回数（受け直しも数える）。上限はこの数で見る
   ran_at INTEGER,                  -- 最後に聞き始めた時刻
+  cost_micros INTEGER NOT NULL DEFAULT 0,  -- Claude の費用（100 万分の 1 ドル。単価からの計算）。聞いている間と、答えが届かなかったときは、多めの見積もり
   asked_at INTEGER NOT NULL,          -- 初めに判定を始めた時刻。続けて push したときの、commit の前後が分かる
   updated_at INTEGER NOT NULL,
   PRIMARY KEY (repository, pr, sha)

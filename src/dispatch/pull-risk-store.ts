@@ -1,8 +1,8 @@
 import { repositoryOf } from "../repository/repository.ts";
+import type { RiskCaps } from "./core/pull-risk-caps.ts";
 import {
   isSettled,
   KEPT_REASON,
-  type RiskCaps,
   type RiskRunResult,
   UNSETTLED,
   type Verdict,
@@ -46,6 +46,7 @@ export async function leaveUnfinished(env: Env, { pr, sha, now }: RiskAt): Promi
 const UNSETTLED_SQL = UNSETTLED.map((result) => `'${result}'`).join(", ");
 
 const DAY_RUNS = "(SELECT COALESCE(SUM(runs), 0) FROM pull_risk_runs WHERE ran_at >= ?1)";
+const DAY_COST = "(SELECT COALESCE(SUM(cost_micros), 0) FROM pull_risk_runs WHERE ran_at >= ?1)";
 const PULL_RUNS =
   "(SELECT COALESCE(SUM(runs), 0) FROM pull_risk_runs WHERE repository = ?2 AND pr = ?3)";
 
@@ -54,26 +55,38 @@ const PULL_RUNS =
  * 今日に数える（多めに数える側）
  */
 const TAKE = `INSERT INTO pull_risk_runs
-    (repository, pr, sha, result, runs, ran_at, asked_at, updated_at)
-  SELECT ?2, ?3, ?4, 'calling', 1, ?5, ?6, ?5
-  WHERE ${DAY_RUNS} < ?7 AND ${PULL_RUNS} < ?8
+    (repository, pr, sha, result, runs, ran_at, asked_at, updated_at, cost_micros)
+  SELECT ?2, ?3, ?4, 'calling', 1, ?5, ?6, ?5, ?9
+  WHERE ${DAY_RUNS} < ?7 AND ${PULL_RUNS} < ?8 AND ${DAY_COST} + ?9 <= ?10
   ON CONFLICT (repository, pr, sha) DO UPDATE SET result = 'calling', runs = runs + 1,
-    ran_at = excluded.ran_at, updated_at = excluded.updated_at
+    ran_at = excluded.ran_at, updated_at = excluded.updated_at,
+    cost_micros = cost_micros + excluded.cost_micros
   WHERE pull_risk_runs.result IN (${UNSETTLED_SQL})`;
 
 /**
  * Claude に 1 回聞く分を取る。取れなければ false で、上限に達したならその理由を残す（待つ間に同じ commit の判定が済んだなら残さない）。
- * dayStart: 1 日の数え始め
+ * reserved: 取り置く費用。聞き終わったら settleCost で、かかった額に直す。dayStart: 1 日の数え始め
  */
 export async function takeRun(
   env: Env,
   at: RiskAt,
-  { perDay, perPull }: RiskCaps,
-  dayStart: number,
+  { caps, reserved, dayStart }: { caps: RiskCaps; reserved: number; dayStart: number },
 ): Promise<boolean> {
+  const { perDay, perPull, costPerDay } = caps;
   const repository = repositoryOf(env);
   const { meta } = await env.DB.prepare(TAKE)
-    .bind(dayStart, repository, at.pr, at.sha, at.now, at.started, perDay, perPull)
+    .bind(
+      dayStart,
+      repository,
+      at.pr,
+      at.sha,
+      at.now,
+      at.started,
+      perDay,
+      perPull,
+      reserved,
+      costPerDay,
+    )
     .run();
   if (meta.changes > 0) return true;
   const now = await env.DB.prepare(
@@ -85,6 +98,20 @@ export async function takeRun(
   if (!isSettled(now?.result ?? null))
     await noteRisk(env, at, { result: (now?.runs ?? 0) >= perPull ? "pull-cap" : "daily-cap" });
   return false;
+}
+
+/** 取り置いた費用を、かかった額に直す。書けなくても答えは使う（多めに数えたまま残る） */
+export async function settleCost(env: Env, { pr, sha }: RiskAt, change: number): Promise<void> {
+  try {
+    await env.DB.prepare(
+      `UPDATE pull_risk_runs SET cost_micros = cost_micros + ?
+       WHERE repository = ? AND pr = ? AND sha = ?`,
+    )
+      .bind(change, repositoryOf(env), pr, sha)
+      .run();
+  } catch (error) {
+    console.error("PR の危なさの判定の費用を D1 に書けませんでした", pr, error);
+  }
 }
 
 export type RiskUse = {

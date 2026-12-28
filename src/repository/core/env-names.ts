@@ -351,6 +351,12 @@ export const ENV_NAMES: readonly EnvName[] = [
     use: "PR の危なさの判定で、1 つの PR について Claude へ聞く判定の回数の上限（既定 5。0 なら聞かない）",
   },
   {
+    name: "PULL_RISK_USD_PER_DAY",
+    kind: "var",
+    need: "optional",
+    use: "PR の危なさの判定で、1 日に Claude に使う費用の上限（ドルの整数。同じ D1 に書く分をまとめて数える。既定 20。0 なら聞かない）",
+  },
+  {
     name: "PLAN_OVERLAP_GATE",
     kind: "var",
     need: "optional",

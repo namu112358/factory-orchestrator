@@ -6,16 +6,15 @@ import { jstDay, jstDayStart } from "../flow/core/jst-day.ts";
 import type { PullRiskRequest } from "../github/core/pull-risk-request.ts";
 import { namingOf } from "../repository/naming.ts";
 import { Unanswered } from "./app-github.ts";
-import { claudeClient, claudeErrorOf } from "./claude.ts";
+import { claudeClient, claudeErrorOf, wasRefused } from "./claude.ts";
 import { ownedPaths } from "./core/codeowners.ts";
 import { claudeFailure, ISSUE_LABEL_MAX_ATTEMPTS, labelRetryDelay } from "./core/issue-label.ts";
+import { reserveFor, riskCaps, type RiskCapVars } from "./core/pull-risk-caps.ts";
 import {
   isSettled,
   keptVerdict,
   pathsOf,
   RISK_CRITERIA_PATH,
-  riskCaps,
-  type RiskCapVars,
   riskInstructions,
   riskQuestion,
   type RiskRunResult,
@@ -36,6 +35,7 @@ import {
   readRiskRuns,
   type RiskAt,
   type RiskUse,
+  settleCost,
   takeRun,
 } from "./pull-risk-store.ts";
 import { type ClaudeKey, claudeKeysOf, withClaudeKeys } from "./stored-claude-key.ts";
@@ -52,18 +52,28 @@ async function askClaude(
   { system, question }: { system: string; question: string },
 ): Promise<Judged | null> {
   const today = jstDayStart(jstDay(at.now));
-  if (!(await takeRun(env, at, riskCaps(env as Env & RiskCapVars), today))) return null;
-  const { reply, keyTail } = await withClaudeKeys({ env, now: at.now }, keys, (apiKey) =>
-    askRisk(claudeClient(apiKey, d.fetch, CLAUDE_TIMEOUT_MS), {
-      system,
-      question,
-      read: (path) => reader.file(path, pull.baseSha),
-      now: d.now,
-      started: at.started,
-    }),
-  );
-  const { verdict, ...used } = reply;
-  return { verdict, used: { ...used, keyTail } };
+  const reserved = reserveFor(system.length + question.length);
+  const caps = riskCaps(env as Env & RiskCapVars);
+  if (!(await takeRun(env, at, { caps, reserved, dayStart: today }))) return null;
+  const bill = { cost: 0 };
+  try {
+    const { reply, keyTail } = await withClaudeKeys({ env, now: at.now }, keys, (apiKey) =>
+      askRisk(claudeClient(apiKey, d.fetch, CLAUDE_TIMEOUT_MS), {
+        system,
+        question,
+        read: (path) => reader.file(path, pull.baseSha),
+        now: d.now,
+        started: at.started,
+        bill,
+      }),
+    );
+    await settleCost(env, at, bill.cost - reserved);
+    const { verdict, ...used } = reply;
+    return { verdict, used: { ...used, keyTail } };
+  } catch (error) {
+    if (wasRefused(error)) await settleCost(env, at, bill.cost - reserved);
+    throw error;
+  }
 }
 
 async function judge(run: Run, pull: TargetPull, criteria: string): Promise<Judged | null> {

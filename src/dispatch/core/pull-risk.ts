@@ -44,21 +44,6 @@ export const UNSETTLED = [
 export const isSettled = (result: string | null): boolean =>
   result !== null && !(UNSETTLED as readonly string[]).includes(result);
 
-export type RiskCapVars = { PULL_RISK_RUNS_PER_DAY?: string; PULL_RISK_RUNS_PER_PULL?: string };
-export type RiskCaps = { perDay: number; perPull: number };
-
-const capOf = (raw: string | undefined, fallback: number): number => {
-  const value = (raw ?? "").trim();
-  const n = Number(value);
-  return value !== "" && Number.isSafeInteger(n) && n >= 0 ? n : fallback;
-};
-
-/** Claude に聞く回数の上限。読めない値は既定にし、上限が外れないようにする */
-export const riskCaps = (vars: RiskCapVars): RiskCaps => ({
-  perDay: capOf(vars.PULL_RISK_RUNS_PER_DAY, 30),
-  perPull: capOf(vars.PULL_RISK_RUNS_PER_PULL, 5),
-});
-
 /** 人に回す側に倒すときの段 */
 const severe = (reason: string, source: "claude" | "rule" = "rule"): Verdict => ({
   level: "severe",
@@ -246,7 +231,9 @@ export const MAX_READS = 20;
 /** 問いのたびに差分ごと送り直すので、読む回数より少なくする。最後の 1 回は道具を渡さずに答えさせる */
 export const MAX_TURNS = 6;
 const MAX_FILE_CHARS = 100_000;
-const MAX_READ_CHARS = 300_000;
+export const MAX_READ_CHARS = 300_000;
+/** 1 つの答えの長さ（考えた分も入る） */
+export const MAX_ANSWER_TOKENS = 16_000;
 
 export const READ_TOOL = {
   name: "read_file",

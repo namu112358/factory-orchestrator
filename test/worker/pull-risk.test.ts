@@ -366,7 +366,7 @@ describe("PR の危なさの判定が重なったとき", () => {
   });
 });
 
-describe("Claude に聞く回数の上限", () => {
+describe("Claude に聞く回数と費用の上限", () => {
   const shaOf = (n: number) => String(n).repeat(40);
   const push = async (n: number, { over = {}, now = NOW, claude = () => reply() } = {}) => {
     const w = world({ pull: { head: { ref: "dev/x", sha: shaOf(n) } }, claude });
@@ -437,6 +437,49 @@ describe("Claude に聞く回数の上限", () => {
 
   it("同時に始まっても、上限を超えて聞かない", async () => {
     const over = { PULL_RISK_RUNS_PER_DAY: "1" };
+    const asked = await Promise.all([push(1, { over }), push(2, { over }), push(3, { over })]);
+    expect(asked.reduce((sum, n) => sum + n, 0)).toBe(1);
+  });
+
+  const cost = async (n: number) =>
+    (await rows()).find((r) => r["sha"] === shaOf(n))?.["cost_micros"];
+
+  it("聞き終わったら、費用をかかった額に直す。断られたら 0、届かなければ見積もりのまま", async () => {
+    await push(1);
+    // 1000 × 4 + 200 × 0.2 + 50 × 20
+    expect(await cost(1)).toBe(5040);
+    await push(2, { now: NOW + 1, claude: limited });
+    expect(await cost(2)).toBe(0);
+    const lost = world({
+      pull: { head: { ref: "dev/x", sha: shaOf(3) } },
+      claude: () => Promise.reject(new TypeError("切れた")),
+    });
+    expect((await run(lost, { sha: shaOf(3), now: NOW + 2 })).retried).toBeGreaterThan(0);
+    expect(await cost(3)).toBeGreaterThan(1_000_000);
+  });
+
+  it("途中の問いまで答えて断られたら、それまでの費用を残す", async () => {
+    const w = world({ claude: (_, nth) => (nth === 1 ? reading("none.ts") : limited()) });
+    await run(w);
+    expect(await rows()).toMatchObject([{ result: "spend-limit", cost_micros: 5040 }]);
+  });
+
+  it("その日の費用に、これから使いうる分を足して上限を超えるなら聞かず、次の日に戻る", async () => {
+    const over = { PULL_RISK_USD_PER_DAY: "20" };
+    await env.DB.prepare(
+      `INSERT INTO pull_risk_runs
+         (repository, pr, sha, result, cost_micros, ran_at, asked_at, updated_at)
+       VALUES ('Acme/other', 1, 'x', 'judged', 19000000, ?1, ?1, ?1)`,
+    )
+      .bind(NOW)
+      .run();
+    expect(await push(1, { over })).toBe(0);
+    expect(await results()).toMatchObject({ 1: "daily-cap" });
+    expect(await push(2, { over, now: NOW + 24 * 3_600_000 })).toBe(1);
+  });
+
+  it("同時に始まった判定は、取り置いた費用で止まる", async () => {
+    const over = { PULL_RISK_USD_PER_DAY: "6" };
     const asked = await Promise.all([push(1, { over }), push(2, { over }), push(3, { over })]);
     expect(asked.reduce((sum, n) => sum + n, 0)).toBe(1);
   });

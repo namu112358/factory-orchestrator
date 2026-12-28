@@ -1,6 +1,8 @@
 import type Anthropic from "@anthropic-ai/sdk";
 
+import { costOf } from "./core/pull-risk-caps.ts";
 import {
+  MAX_ANSWER_TOKENS,
   MAX_READS,
   MAX_TURNS,
   READ_TOOL,
@@ -12,9 +14,8 @@ import {
   type Verdict,
 } from "./core/pull-risk.ts";
 
-/** 今の判定と比べられるよう、同じモデルと同じ深さで聞く */
+/** 今の判定と比べられるよう、同じモデルと同じ深さで聞く。替えたら core/pull-risk-caps.ts の単価も替える */
 const MODEL = "claude-opus-5-5";
-const MAX_TOKENS = 16_000;
 
 /** キューの受け手は 15 分で切られるので、これを過ぎたら、道具を渡さずに答えさせる */
 const READING_LIMIT_MS = 6 * 60_000;
@@ -34,6 +35,8 @@ type Asking = {
   now: () => number;
   /** 受け手が動き始めた時刻。キーを替えて初めから聞き直しても、数え直さない */
   started: number;
+  /** 使った費用を足す所。途中で失敗しても、キーを替えても、それまでの分が残る */
+  bill: { cost: number };
 };
 
 async function readFor(
@@ -80,7 +83,7 @@ async function readAll(
 /** 1 本のキーで、初めから答えまで聞く */
 export async function askRisk(
   client: Anthropic,
-  { system, question, read, now, started }: Asking,
+  { system, question, read, now, started, bill }: Asking,
 ): Promise<RiskReply> {
   const spent: Spent = { reads: 0, chars: 0 };
   const used = { input: 0, output: 0 };
@@ -91,7 +94,7 @@ export async function askRisk(
     const last = mustAnswer(turn);
     const reply = await client.messages.create({
       model: MODEL,
-      max_tokens: MAX_TOKENS,
+      max_tokens: MAX_ANSWER_TOKENS,
       system,
       messages,
       tools: [READ_TOOL],
@@ -105,6 +108,12 @@ export async function askRisk(
     const { content, model, stop_reason: stop, usage } = reply;
     used.input += inputOf(usage);
     used.output += usage.output_tokens;
+    bill.cost += costOf({
+      input: usage.input_tokens,
+      cacheWrite: usage.cache_creation_input_tokens ?? 0,
+      cacheRead: usage.cache_read_input_tokens ?? 0,
+      output: usage.output_tokens,
+    });
     if (last || stop !== "tool_use")
       return { verdict: riskAnswer(stop, textIn(content)), model, reads: spent.reads, ...used };
     const results = await readAll(content, spent, read);
