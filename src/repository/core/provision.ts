@@ -193,8 +193,11 @@ export const renderPlan = (repo: string, diff: ProvisionDiff, apply: boolean): s
   }
   for (const name of diff.labels.ok) lines.push(`  - ある: ${name}`);
 
-  lines.push("Webhook:", ...webhookLines(diff.webhook, verb), "");
-
-  lines.push(countLine(pendingCount(diff), apply));
+  lines.push(
+    "Webhook:",
+    ...webhookLines(diff.webhook, verb),
+    "",
+    countLine(pendingCount(diff), apply),
+  );
   return lines.join("\n");
 };
