@@ -83,6 +83,7 @@ Worker が外に見せる口（道）と、オーケストレーターから外�
 | `receive({ deliveryId, issue, event })` | 出来事を「この Issue を見直せ」という合図として受ける（PR・チェック・レビュー・人の事実は台帳と D1 に書く）。生存の知らせは、回の行に最後の生存の時刻を書くだけ |
 | `planSnapshot()`                        | Issue ごとの見直しの答えの一覧（`GET /state` が使う）                                                                                                           |
 | `planSweep(issues)`                     | 毎時の突き合わせ。渡された Issue と台帳の Issue を急がない見直しに積む                                                                                          |
+| `restateStopped()`                      | 毎時の控えに動き出す時刻が無いときに呼ばれる。見直しが止まっている間だけ、その時刻を控えに書き直す                                                              |
 | `alarm()`（Cloudflare が呼ぶ）          | 時刻の来た見直しを流す（読む → 決める → 台帳と差分を書く）。期限は「次に見直す時刻」として積んである                                                            |
 
 - 影かどうかは、`wrangler.jsonc` の `vars` の `DIRECTOR_MODE` で切り替えます。`"live"` のときだけ、することを `src/dispatch/dispatch.ts` の `sendActions` に渡し、Queues に送ります。ほかの値は影で、することを D1 の `director_actions` に書くだけです（`shadow` = 1）。
