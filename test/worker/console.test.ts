@@ -797,9 +797,9 @@ describe("リポジトリを足す GitHub の画面", () => {
 
   it("足した後に戻る道は、GitHub の付けた値を読まずに、そのアカウントの App で認可を通り直す", async () => {
     const a = await signIn("code-a");
-    const back = await call("/app/installed/acme?installation_id=999&setup_action=update", a);
-    expect(back.status).toBe(302);
-    expect(back.headers.get("location")).toBe("/auth/login?account=acme");
+    const returned = await call("/app/installed/acme?installation_id=999&setup_action=update", a);
+    expect(returned.status).toBe(302);
+    expect(returned.headers.get("location")).toBe("/auth/login?account=acme");
     const odd = await call("/app/installed/-", a);
     expect(odd.headers.get("location"), "形の合わない名前は、画面の道として扱う").toBeNull();
   });

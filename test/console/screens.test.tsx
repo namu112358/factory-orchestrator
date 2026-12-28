@@ -170,6 +170,23 @@ describe("入り口", () => {
     expect(reread.getAttribute("href"), "ログインの後に初めて App を入れた人").toBe("/auth/login");
   });
 
+  it("アカウントを替えると URL に残り、そのアカウントを読む。入れない名前の URL は、最初のアカウントになる", async () => {
+    adminApi()
+      .on("GET /api/accounts/other/ports", portsAnswer({ repositories: ["Other/site"], ports: [] }))
+      .on(
+        "GET /api/accounts/other/repositories",
+        modesAnswer({ repositories: [repository({ repository: "Other/site" })] }),
+      );
+    const router = await openAt("/?account=stranger");
+    expect(await screen.findByRole("heading", { name: "Acme/app" })).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "アカウント: acme" }));
+    await userEvent.click(await screen.findByRole("menuitemradio", { name: "other" }));
+    expect(await screen.findByRole("heading", { name: "Other/site" })).toBeTruthy();
+    expect(router.state.location.search).toEqual({ account: "other" });
+  });
+});
+
+describe("リポジトリの追加", () => {
   it("「リポジトリを追加」は、選んでいるアカウントの GitHub App の画面を開く。入れるアカウントが無い人には、名前ごとに出す", async () => {
     const installs = ["acme", "other"].map((account) => ({
       account,
@@ -185,21 +202,6 @@ describe("入り口", () => {
     await openAt("/");
     const install = await screen.findByRole("link", { name: "other に GitHub App を入れる" });
     expect(install.getAttribute("href")).toBe(installs[1]?.url);
-  });
-
-  it("アカウントを替えると URL に残り、そのアカウントを読む。入れない名前の URL は、最初のアカウントになる", async () => {
-    adminApi()
-      .on("GET /api/accounts/other/ports", portsAnswer({ repositories: ["Other/site"], ports: [] }))
-      .on(
-        "GET /api/accounts/other/repositories",
-        modesAnswer({ repositories: [repository({ repository: "Other/site" })] }),
-      );
-    const router = await openAt("/?account=stranger");
-    expect(await screen.findByRole("heading", { name: "Acme/app" })).toBeTruthy();
-    await userEvent.click(screen.getByRole("button", { name: "アカウント: acme" }));
-    await userEvent.click(await screen.findByRole("menuitemradio", { name: "other" }));
-    expect(await screen.findByRole("heading", { name: "Other/site" })).toBeTruthy();
-    expect(router.state.location.search).toEqual({ account: "other" });
   });
 });
 
