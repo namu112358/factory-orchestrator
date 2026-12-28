@@ -46,16 +46,14 @@ export const UNSETTLED = [
 export const isSettled = (result: string | null): boolean =>
   result !== null && !(UNSETTLED as readonly string[]).includes(result);
 
+export type RiskCapVars = { PULL_RISK_RUNS_PER_DAY?: string; PULL_RISK_RUNS_PER_PULL?: string };
 export type RiskCaps = { perDay: number; perPull: number };
 
 const capOf = (raw: string | undefined, fallback: number): number =>
   /^\d{1,6}$/u.test((raw ?? "").trim()) ? Number(raw) : fallback;
 
 /** Claude に聞く回数の上限。読めない値は既定にし、上限が外れないようにする */
-export const riskCaps = (vars: {
-  PULL_RISK_RUNS_PER_DAY?: string;
-  PULL_RISK_RUNS_PER_PULL?: string;
-}): RiskCaps => ({
+export const riskCaps = (vars: RiskCapVars): RiskCaps => ({
   perDay: capOf(vars.PULL_RISK_RUNS_PER_DAY, 30),
   perPull: capOf(vars.PULL_RISK_RUNS_PER_PULL, 5),
 });

@@ -1,9 +1,9 @@
+import { jstDay, jstDayStart } from "../flow/core/jst-day.ts";
 /**
  * PR の危なさを Claude に判定させ、D1 に残す受け手（docs/design/worker.md の「PR の危なさの判定」）。今の判定と並べて比べる間は、
  * PR に何も書かない
  */
 import type { PullRiskRequest } from "../github/core/pull-risk-request.ts";
-import { jstDay, jstDayStart } from "../flow/core/jst-day.ts";
 import { namingOf } from "../repository/naming.ts";
 import { Unanswered } from "./app-github.ts";
 import { claudeClient, claudeErrorOf } from "./claude.ts";
@@ -16,6 +16,7 @@ import {
   RISK_CRITERIA_PATH,
   type RiskCap,
   riskCaps,
+  type RiskCapVars,
   riskInstructions,
   riskQuestion,
   type RiskRunResult,
@@ -52,7 +53,12 @@ async function askClaude(
   pull: TargetPull,
   { system, question }: { system: string; question: string },
 ): Promise<Judged | NotAsked> {
-  const taken = await takeRun(env, at, riskCaps(env), jstDayStart(jstDay(at.now)));
+  const taken = await takeRun(
+    env,
+    at,
+    riskCaps(env as Env & RiskCapVars),
+    jstDayStart(jstDay(at.now)),
+  );
   if (taken !== "taken") return taken;
   const { reply, keyTail } = await withClaudeKeys({ env, now: at.now }, keys, (apiKey) =>
     askRisk(claudeClient(apiKey, d.fetch, CLAUDE_TIMEOUT_MS), {
@@ -67,11 +73,7 @@ async function askClaude(
   return { verdict, used: { ...used, keyTail } };
 }
 
-async function judge(
-  run: Run,
-  pull: TargetPull,
-  criteria: string,
-): Promise<Judged | NotAsked> {
+async function judge(run: Run, pull: TargetPull, criteria: string): Promise<Judged | NotAsked> {
   const { reader } = run;
   const many = tooLarge(pull.changedFiles, "");
   if (many !== null) return { verdict: many };

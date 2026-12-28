@@ -112,10 +112,10 @@ describe("Claude に聞く回数の上限（riskCaps）", () => {
         riskCaps({ PULL_RISK_RUNS_PER_DAY: bad, PULL_RISK_RUNS_PER_PULL: bad }),
         usual,
       );
-    assert.deepEqual(
-      riskCaps({ PULL_RISK_RUNS_PER_DAY: "0", PULL_RISK_RUNS_PER_PULL: " 9 " }),
-      { perDay: 0, perPull: 9 },
-    );
+    assert.deepEqual(riskCaps({ PULL_RISK_RUNS_PER_DAY: "0", PULL_RISK_RUNS_PER_PULL: " 9 " }), {
+      perDay: 0,
+      perPull: 9,
+    });
   });
 });
 
