@@ -211,6 +211,29 @@ describe("作り直した（pr-created）見直し", () => {
     assert.equal(p.wait, null);
     assert.deepEqual(fires(p), []);
   });
+
+  it("結んだ番号（21）と違う開いた PR（22）が見えても、結び直さず、外の番の期限まで待つ", () => {
+    const bound = { ...remade, madePr: 21 };
+    const other = newPull({ number: 22 });
+    const p = plan(ledger([bound]), observed({ pull: other }), remade.endedAt! + HOUR);
+    assert.equal(p.phase, "review-wait");
+    assert.ok(!p.actions.some((a) => a.type === "bind-pr"));
+  });
+
+  it("前の回に結んだ PR（20）がまだ開いていても、見直しの回に結ばず、外の番の期限まで待つ", () => {
+    const p = plan(ledger([remade]), observed(), remade.endedAt! + HOUR);
+    assert.equal(p.phase, "review-wait");
+    assert.ok(!p.actions.some((a) => a.type === "bind-pr"));
+  });
+});
+
+describe("AI の実装の回が無い Issue の PR", () => {
+  it("リファインメントの回だけなら、開いた PR は人が進めていると読み、頭の commit を覚えない", () => {
+    const refined = run({ run: 1, job: "refine", end: "refined" });
+    const p = plan({ ...emptyLedger(ISSUE), runs: [refined] }, observed(), NOW);
+    assert.equal(p.phase, "human-driven");
+    assert.ok(!p.actions.some((a) => a.type === "see-head"));
+  });
 });
 
 describe("見直しの仕事の定義", () => {
