@@ -60,16 +60,16 @@ export async function handleState(request: Request, env: AxiomEnv): Promise<Resp
       return undefined;
     }
   };
-  const plan = await read("plan", () => director.planSnapshot());
-  const limits = await read("ports", () => director.fireLimits());
-  const firePorts = await read("firePorts", () => director.firePorts());
-  const fireAccounts = await read("fireAccounts", () => director.fireAccounts());
-  const d1 = await read("d1", () => director.d1Status());
   /** 読めた項目だけを、その名前で答えに入れる */
   const field = async <T>(name: string, call: () => Promise<T>) => {
     const value = await read(name, call);
     return value === undefined ? {} : { [name]: value };
   };
+  const plan = await read("plan", () => director.planSnapshot());
+  const limits = await read("ports", () => director.fireLimits());
+  const firePorts = await field("firePorts", () => director.firePorts());
+  const fireAccounts = await field("fireAccounts", () => director.fireAccounts());
+  const d1 = await field("d1", () => director.d1Status());
   const sqlUsage = await field("sqlUsage", () => director.sqlUsage());
   const catchUp = await field("catchUp", () => director.catchUpStatus());
   const axiom = await read("axiom", () => director.axiomCounts());
@@ -88,10 +88,10 @@ export async function handleState(request: Request, env: AxiomEnv): Promise<Resp
     ...(limits === undefined
       ? {}
       : { ports: limits.ports, accountRests: limits.accountRests ?? [] }),
-    ...(firePorts === undefined ? {} : { firePorts }),
-    ...(fireAccounts === undefined ? {} : { fireAccounts }),
+    ...firePorts,
+    ...fireAccounts,
     firePortOrder: firePortOrderOf(env),
-    ...(d1 === undefined ? {} : { d1 }),
+    ...d1,
     ...sqlUsage,
     ...catchUp,
     ...(axiom === undefined ? {} : { axiom: axiomView(axiomConfig(env) !== null, axiom) }),

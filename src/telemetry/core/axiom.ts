@@ -69,14 +69,20 @@ const arrayOf = (o: Json, key: string): unknown[] => {
   return Array.isArray(value) ? value : [];
 };
 
+/** 属性の値 1 つを文字列で読む。空の文字列とほかの型は、無いもの（null）とする */
+function textOfValue(value: Json): string | null {
+  if (typeof value.stringValue === "string" && value.stringValue !== "") return value.stringValue;
+  if (typeof value.intValue === "string" || typeof value.intValue === "number")
+    return String(value.intValue);
+  return null;
+}
+
 function attributeText(list: unknown, key: string): string | null {
   if (!Array.isArray(list)) return null;
   for (const kv of list) {
     if (!isObject(kv) || kv.key !== key || !isObject(kv.value)) continue;
-    const value = kv.value;
-    if (typeof value.stringValue === "string" && value.stringValue !== "") return value.stringValue;
-    if (typeof value.intValue === "string" || typeof value.intValue === "number")
-      return String(value.intValue);
+    const text = textOfValue(kv.value);
+    if (text !== null) return text;
   }
   return null;
 }
