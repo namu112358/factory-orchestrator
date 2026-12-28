@@ -78,6 +78,7 @@ CI（`.github/workflows/ci.yml` の `check`）が、PR ごとに同じ 4 つを�
 | `src/dispatch/merge-protections.ts`・`src/github/pull-verdict.ts`                         | 同じ決まりを本体の Worker で判定し、App のチェックに書く（`docs/design/worker.md` の「マージの決まりのチェック」）                                        |
 | `src/dispatch/trunk-enqueue.ts`                                                           | 決まりと `auto_merge_conditions` を満たした PR を、コメントで Trunk の列に入れる（`docs/design/worker.md` の「自分で列に入れる」）                        |
 | `scripts/merge-protections.ts`・`src/github/core/merge-protections.ts`                    | 既定のブランチの `.mergify.yml` の決まりを PR に当て、commit status に書く（Mergify の無いリポジトリでも使う。`docs/design/merge-protections.md`）        |
+| `THIRD-PARTY-NOTICES.md`                                                                  | ほかの所から写したものの、場所と元のライセンスの表示（`shadcn add` や `gh skill install` で出所を足したら、ここにも足す）                                 |
 | `socket.yml`                                                                              | Socket for GitHub の設定（必須チェックの PR Alerts をダッシュボードで切らせない。どれで落とすかはダッシュボードの Policies）                              |
 | `sgconfig.yml`・`ast-grep/`                                                               | AGENTS.md の決まりを構文木で確かめる規則（`rules/`）と、その見本（`rule-tests/`）                                                                         |
 | `scripts/changed-workflows.ts`                                                            | `.github/` を変えたときだけ、CI と同じ zizmor を push の前に流す                                                                                          |
