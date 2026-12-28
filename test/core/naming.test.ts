@@ -168,6 +168,16 @@ describe("matchBranch・issueOfBranch（ブランチから Issue を引く）", 
       remake: null,
     });
   });
+
+  it("安全な整数を超える番号は、Issue に引かない", () => {
+    assert.equal(matchBranch("claude/issue-99999999999999999999"), null);
+  });
+
+  it("先の形が当たっても番号が無効なら、次の形を試す", () => {
+    const { naming, problems } = parseNaming({ ISSUE_BRANCH: "x/{issue},x/0-{issue}" });
+    assert.deepEqual(problems, []);
+    assert.deepEqual(matchBranch("x/0-5", naming), { issue: 5, login: null, remake: null });
+  });
 });
 
 describe("branchFor・claimBranch（Routine に渡すブランチの名前。Issue #125）", () => {

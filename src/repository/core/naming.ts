@@ -87,13 +87,22 @@ const checkValue = v.pipe(v.string(), v.regex(/^[^,]+$/u));
 const NO_REVIEW = "none";
 const REVIEW_VALUE = /^(?:none|[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\/\S(?:.*\S)?)$/u;
 const reviewValue = v.pipe(v.string(), v.regex(REVIEW_VALUE));
-/** `{issue}`・`{login}` の穴の確かめは compile に残す（穴の数と並びは、正規表現の 1 つの形にならない） */
+/** `{issue}`・`{login}` の穴の確かめは holesFit に残す（穴の数と並びは、正規表現の 1 つの形にならない） */
 const branchPattern = v.pipe(
   v.string(),
   v.check((p) => compile(p) !== null),
 );
 
 const escape = (s: string): string => s.replaceAll(/[.*+?^${}()|[\]\\]/gu, String.raw`\$&`);
+
+/** `{login}{issue}` を断るのは、ログイン名の終わりの数字と番号の境が決まらないため */
+function holesFit(pattern: string, parts: readonly string[]): boolean {
+  const holes = parts.filter((p) => p.startsWith("{"));
+  if (holes.filter((h) => h === "{issue}").length !== 1) return false;
+  if (holes.filter((h) => h === "{login}").length > 1) return false;
+  if (holes.some((h) => h !== "{issue}" && h !== "{login}")) return false;
+  return !pattern.includes("{login}{issue}");
+}
 
 /**
  * 合わない形なら null。`{issue}` の後は、終わりか `-` か `/`（Issue 1 の形が `…issue-12` に当たらない）。
@@ -102,11 +111,7 @@ const escape = (s: string): string => s.replaceAll(/[.*+?^${}()|[\]\\]/gu, Strin
 function compile(pattern: string): RegExp | null {
   if (!pattern.endsWith("{issue}")) return null;
   const parts = pattern.split(/(\{[a-z]+\})/u);
-  const holes = parts.filter((p) => p.startsWith("{"));
-  if (holes.filter((h) => h === "{issue}").length !== 1) return null;
-  if (holes.filter((h) => h === "{login}").length > 1) return null;
-  if (holes.some((h) => h !== "{issue}" && h !== "{login}")) return null;
-  if (pattern.includes("{login}{issue}")) return null;
+  if (!holesFit(pattern, parts)) return null;
   let source = "^";
   for (const part of parts) {
     if (part === "{issue}") source += "(?<issue>[0-9]+)";
@@ -182,19 +187,24 @@ function regexOf(pattern: string): RegExp | null {
 export const safeBranch = (ref: string | null): ref is string =>
   ref !== null && ROUTINE_BRANCH.test(ref);
 
+/** 番号が Issue の番号にならない（0・安全な整数を超える）なら null */
+function readMatch(m: RegExpExecArray): BranchMatch | null {
+  const issue = Number(m.groups?.["issue"]);
+  if (!Number.isSafeInteger(issue) || issue <= 0) return null;
+  const remake = m.groups?.["remake"];
+  return {
+    issue,
+    login: m.groups?.["login"] ?? null,
+    remake: remake === undefined ? null : Number(remake),
+  };
+}
+
 export function matchBranch(ref: unknown, naming: Naming = DEFAULT_NAMING): BranchMatch | null {
   if (typeof ref !== "string") return null;
   for (const pattern of naming.branches) {
     const m = regexOf(pattern)?.exec(ref);
-    if (!m) continue;
-    const issue = Number(m.groups?.["issue"]);
-    if (!Number.isSafeInteger(issue) || issue <= 0) continue;
-    const remake = m.groups?.["remake"];
-    return {
-      issue,
-      login: m.groups?.["login"] ?? null,
-      remake: remake === undefined ? null : Number(remake),
-    };
+    const match = m ? readMatch(m) : null;
+    if (match !== null) return match;
   }
   return null;
 }
