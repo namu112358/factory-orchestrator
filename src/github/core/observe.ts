@@ -55,7 +55,7 @@ type StatusCategory = "backlog" | "planned" | "started" | "completed" | "not_pla
 type IssueStatus = { name: string; category: StatusCategory };
 
 /** `issue_field_values`（名前 → 値）。個人のリポジトリでは空 */
-export type FieldValues = Readonly<Record<string, string | number | null>>;
+type FieldValues = Readonly<Record<string, string | number | null>>;
 
 /**
  * changesRequestedAt: 頭の commit に対する、書き込みの権限のある人（とレビュー役の bot）の「変更を求める」レビューの、いちばん新しい
