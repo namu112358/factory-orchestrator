@@ -81,6 +81,8 @@ describe("Slack の連携", () => {
     adminApi().on(`GET ${SLACK}`, slack({ admin: false, source: "env" }));
     await openAt("/connections");
     expect(await screen.findByText(/配るときに置いた値で動いています/u)).toBeDefined();
+    expect(screen.getByText(/登録できるのは、リポジトリの Admin と/u)).toBeDefined();
+    expect(screen.queryByText(/ここで登録すると/u)).toBeNull();
     expect(screen.queryByRole("button", { name: "確かめて登録する" })).toBeNull();
   });
 });

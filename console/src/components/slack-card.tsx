@@ -44,9 +44,9 @@ function State({ account, slack: { admin, source, stored } }: Props) {
   if (stored === null) {
     return (
       <p>
-        {source === "env"
-          ? "配るときに置いた値で動いています。ここで登録すると、登録した値に切り替わります。"
-          : "まだつないでいません。"}
+        {source === "env" ? "配るときに置いた値で動いています。" : "まだつないでいません。"}
+        {source === "env" && admin && "ここで登録すると、登録した値に切り替わります。"}
+        {!admin && "登録できるのは、リポジトリの Admin と、管理する人です。"}
       </p>
     );
   }
