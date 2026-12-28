@@ -1,11 +1,11 @@
 # ほかの所から写したもの
 
-次のものには、このリポジトリの [LICENSE](LICENSE) ではなく、元のライセンスが掛かります。
+次のものには、元のライセンスが掛かります。
 
 ## shadcn/ui
 
 - 出所: <https://github.com/shadcn-ui/ui>
-- 場所: `console/src/components/ui/`・`console/src/hooks/use-mobile.ts`・`console/src/styles.css` と、公式の見本に倣った `console/src/components/console-frame.tsx`・`console/src/components/account-switcher.tsx`・`console/src/routes/__root.tsx`（どれも、元から変えた所はこのリポジトリのライセンス）
+- 場所: `console/src/components/ui/`・`console/src/hooks/use-mobile.ts`・`console/src/styles.css` と、公式の見本に倣った `console/src/components/console-frame.tsx`・`console/src/components/account-switcher.tsx`・`console/src/routes/__root.tsx`
 
 ```text
 MIT License
