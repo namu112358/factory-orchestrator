@@ -475,6 +475,16 @@ describe("/done の pull_request と、AI の回に変えさせないファイ�
     expect(comparisons(fake)).toEqual([]);
   });
 
+  it("台帳を読めない間は、Worker の値では断らない", async () => {
+    const f = await Factory.create("live");
+    const token = await claimed(f, 4739);
+    const fake = comparing({ filename: "AGENTS.md" });
+    const workerEnv = { ...(await guardedEnv(f)), unreadSettings: "unavailable" } as Env;
+    const body = { issue: 4739, run: 1, outcome: "pr-created", pull_request: pull(4739) };
+    expect((await done(workerEnv, fake, body, token)).status).toBe(200);
+    expect(comparisons(fake)).toEqual([]);
+  });
+
   it("差分を読めない・読み切れない・読めない項目があるだけなら、断らずに作る", async () => {
     const many = Array.from({ length: 300 }, (_, i) => ({ filename: `f${i}` }));
     const cases: [number, Fake, string?][] = [

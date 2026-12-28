@@ -17,7 +17,8 @@ export const protectionIn = (env: object): Protection =>
 
 /**
  * ブランチが変えた、変えさせないファイル。差分を読めない・読み切れないときは、読めた範囲だけで答える（一時的な失敗や大きい PR で
- * 回を失わないため。PR ができた後に、チェック `merge-approval` が確かめる）
+ * 回を失わないため。PR ができた後に、チェック `merge-approval` が確かめる）。
+ * 台帳を読めない間は、Worker の値が行の値と違うかもしれないので、断らない（チェックは必ず待たせる）
  */
 export async function protectedInBranch(
   env: Env,
@@ -25,7 +26,7 @@ export async function protectedInBranch(
   { base, head }: { base: string; head: string },
 ): Promise<string[]> {
   const protection = protectionIn(env);
-  if (protection.paths.length === 0) return [];
+  if (protection.paths.length === 0 || protection.unread === "unavailable") return [];
   try {
     const { ask } = await appGithub(env, 1, deps);
     const basehead = `${base}...${head}`;
