@@ -49,16 +49,26 @@ const dm = (issue: number): DmNotice => ({
 const digest: DigestNotice = { kind: "digest", id: "digest:test", at: T0, count: 3, groups: [] };
 const rest: RestNotice = { kind: "rest", id: "rest:test", owner: "alice", until: T0 };
 
-/** 知らせを 1 つの batch で受け手に渡し、キューへの答えと、呼んだ相手を返す。メッセージの id は m-0 から */
-async function deliver(bodies: readonly unknown[], attempts = 1, on = slackEnv) {
+const sent = () => Response.json({ ok: true, channel: "D0AAAAAAA", ts: "1.000100" });
+
+/**
+ * 知らせを 1 つの batch で受け手に渡し、キューへの答えと、呼んだ相手を返す。メッセージの id は m-0 から。
+ * answers は、Slack が順に返す答え（足りなければ送れたとする）
+ */
+async function deliver(
+  bodies: readonly unknown[],
+  attempts = 1,
+  on = slackEnv,
+  answers: readonly Response[] = [],
+) {
+  const slackAnswers = [...answers];
   const calls: string[] = [];
   const fetch = (input: RequestInfo | URL): Promise<Response> => {
     const url = String(input instanceof Request ? input.url : input);
     calls.push(url);
-    if (url === SLACK_POST_URL)
-      return Promise.resolve(Response.json({ ok: true, channel: "D0AAAAAAA", ts: "1.000100" }));
+    if (url === SLACK_POST_URL) return Promise.resolve(slackAnswers.shift() ?? sent());
     const issue = Number(url.split("/").at(-1));
-    const assignees = [{ login: "alice" }];
+    const assignees = [{ login: "alice" }, { login: "bob" }];
     return Promise.resolve(
       Response.json({ number: issue, title: "題", state: "open", user: assignees[0], assignees }),
     );
@@ -142,6 +152,24 @@ describe("Slack の知らせの batch の受け手", () => {
         expect.any(Error),
       ],
     ]);
+  });
+
+  it("宛先が 2 人とも受け直しなら、順に関わらず、大きいほうの秒数で受け直す", async () => {
+    const both = {
+      ...slackEnv,
+      SLACK_USERS: JSON.stringify({ alice: "U0AAAAAAA", bob: "U0BBBBBBB" }),
+    };
+    const limited = () => new Response("", { status: 429, headers: { "retry-after": "90" } });
+    const down = () => new Response("", { status: 503 });
+    for (const [issue, answers] of [
+      [906, [limited(), down()]],
+      [907, [down(), limited()]],
+    ] as const) {
+      const result = await deliver([dm(issue)], 1, both, answers);
+      expect(result.acks).toEqual([]);
+      expect(result.retries).toEqual([{ msgId: "m-0", delaySeconds: 90 }]);
+      expect(result.calls.filter((url) => url === SLACK_POST_URL)).toHaveLength(2);
+    }
   });
 
   it("形の合わない知らせや失敗した知らせの後ろの知らせも処理する", async () => {
