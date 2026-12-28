@@ -179,7 +179,7 @@ const snapshot = (now: number): Row => [
 const demoPorts = (keyId: string): Row[] => [
   port("acme/app", "refine", "AB12", keyId),
   port("acme/app", "implement", "CD34", keyId),
-  port("acme/app", "implement-small", "EF56", keyId),
+  port("acme/app", "implement-small", "JK90", keyId),
   port("acme/app", "fix", "GH78", keyId),
 ];
 

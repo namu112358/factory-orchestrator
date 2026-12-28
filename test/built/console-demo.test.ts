@@ -74,7 +74,7 @@ describe("見本の管理画面", () => {
     };
     const mine = ports.find((port) => port.repository === "acme/website");
     assert.equal(mine?.token_tail, "EF56");
-    assert.ok(ports.length === 3 && ports.every((port) => port.current));
+    assert.ok(ports.length === 5 && ports.every((port) => port.current));
   });
 
   it("もう 1 つの App でログインすると、前のアカウントを残したまま、足したアカウントで開く", async () => {

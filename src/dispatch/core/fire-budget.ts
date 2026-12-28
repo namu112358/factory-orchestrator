@@ -104,8 +104,7 @@ export function parseFireBudget(vars: FireBudgetVars): { budget: FireBudget; pro
   };
 }
 
-/** 絞る重さを決める、起動する仕事。リファインメントの lane は、列が分からなければ持たない（priority として絞る）。rank は待ちの並びの順（flow/core/triage.ts） */
-/** small: 「小さい Issue の実装」の口を使える（core/ports.ts の portKindOf） */
+/** 絞る重さを決める、起動する仕事。リファインメントの lane は、列が分からなければ持たない（priority として絞る）。rank は待ちの並びの順（flow/core/triage.ts）。small は「小さい Issue の実装」の口を使える（core/ports.ts の portKindOf） */
 export type FireWork = { job: Job; lane?: RefineLane; rank?: number; small?: boolean };
 
 /**
