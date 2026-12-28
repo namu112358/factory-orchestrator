@@ -36,12 +36,12 @@ export function InstalledNote({ names }: Readonly<{ names: readonly string[] }>)
 /** GitHub のトークンを持たないので、認可をもう一度通って読み直す。認可済みなら、GitHub は何も聞かずに戻す */
 export function RereadInstalled({ account }: Readonly<{ account?: string }>) {
   return (
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-sm text-muted-foreground">
-      GitHub App を入れたリポジトリが出ないとき
-      <a href={loginPath(account)} className={buttonVariants({ variant: "outline", size: "sm" })}>
-        <RefreshCwIcon />
-        GitHub から読み直す
-      </a>
-    </div>
+    <a
+      href={loginPath(account)}
+      className={buttonVariants({ variant: "outline", className: "h-10 sm:h-8" })}
+    >
+      <RefreshCwIcon />
+      GitHub から読み直す
+    </a>
   );
 }

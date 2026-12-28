@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
+import { cn } from "cn";
 import { type ReactNode, useState } from "react";
 import * as v from "valibot";
 
@@ -33,8 +34,14 @@ const strayPorts = (ports: readonly Port[], repositories: readonly string[]): Po
 function Repositories({ account }: Readonly<{ account: string }>) {
   const ports = useQuery(portsQuery(account));
   const modes = useQuery(modesQuery(account));
+  const { repository: asked } = Route.useSearch();
+  const chosen = viewsOf(ports.data, modes.data)?.some((view) => view.name === asked) === true;
   return (
     <>
+      {/* 狭い画面で 1 つの詳細だけを出している間は、一覧のためのボタンを出さない */}
+      <div className={cn("justify-end gap-2", chosen ? "hidden @3xl/main:flex" : "flex")}>
+        <RereadInstalled account={account} />
+      </div>
       <QueryErrorNote error={modes.error} />
       <QueryErrorNote error={ports.error} />
       {(ports.isPending || modes.isPending) && (
@@ -51,7 +58,6 @@ function Repositories({ account }: Readonly<{ account: string }>) {
           ports={strayPorts(ports.data.ports, ports.data.repositories)}
         />
       )}
-      <RereadInstalled account={account} />
       <p className="text-xs text-muted-foreground">
         動かし方を切り替えられるのは、管理する人だけです。反映まで 30 秒ほどかかります。
       </p>
