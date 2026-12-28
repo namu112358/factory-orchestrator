@@ -18,14 +18,14 @@
 2. **Worker の環境を作る。** [deploy.md](deploy.md) の「初めて入れる」の 3 に従い、終わりに `-next` を付けた名前の環境（例: `factory-example-owner-next`。[deploy.md](deploy.md) の「名前の決め方」）を作ります。
    - 配りの値のうち `CLOUDFLARE_API_TOKEN`・`CLOUDFLARE_ACCOUNT_ID` は新しいアカウントのものにします。D1 の ID と Worker の URL は、置かなければ配りが新しいアカウントから引きます（[deploy.md](deploy.md) の「配りの値」「名前の決め方」）。前の環境に `D1_DATABASE_ID`・`WORKER_VAR_WORKER_PUBLIC_URL` を置いていても、新しい環境には写しません（写すなら新しいアカウントの値にする）。
    - `WORKER_VAR_DIRECTOR_MODE` は `shadow` にします。
-   - ほかの値は、前の環境と同じものを置きます。GitHub の Secrets は読み出せないので、控えが無い鍵は新しく作り、同じ値を置く所（[live.md](live.md) の「値の対応」）も 5 で替えます。
+   - ほかの値は、前の環境と同じものを置きます。GitHub の Secrets は読み出せないので、控えが無い鍵は新しく作り（`SESSION_PULL_KEY` はすべての Worker で同じ値なので、新しく作ったら、[setup.md](setup.md) の「鍵を替えるとき」のとおりに全部を替えます）、同じ値を置く所（[live.md](live.md) の「値の対応」）も 5 で替えます。
 3. **影で配る。** 環境の名前を `DEPLOY_ENVIRONMENTS` に足し、`only` にその名前を入れて Deploy を起動します。`approve` で、空の D1 にすべてのマイグレーションを当てることを承認します。配った後、`GET /state` の `missingEnv` を確かめます。
 4. **Webhook を足す。** 見ているリポジトリに、新しい Worker 宛ての Webhook を足します（[add-repository.md](add-repository.md) のスクリプト。前の Webhook は残す）。影の Worker が出来事を受け、開いている Issue を決め直すのを、[shadow.md](shadow.md) の「配って確かめる」で確かめます。
 5. **入れ替える。**
    1. 前の環境の `WORKER_VAR_DIRECTOR_MODE` を `shadow` にして、`only` に前の環境を入れて配ります（新しい回を起動しなくなる）。台帳のリポジトリは行の `mode` で動くので、前の D1 の行も `shadow` にします。
    2. 前の Worker の `GET /state` で、動いている回が無くなるのを待ちます。
    3. Routine の環境の `FACTORY_WORKER_URL`・`FACTORY_SIGNAL_URL`・`OTEL_EXPORTER_OTLP_ENDPOINT` と、ネットワークの許可のホストを、新しい Worker に向けます。手順の 2 で新しく作った鍵があれば、[live.md](live.md) の「値の対応」にある Routine の側の値も替えます。Slack を使っていれば、App の Request URL も替えます（[slack.md](slack.md)）。
-      - **人と進めるセッションの環境も替えます。** [setup.md](setup.md) の「人と進めるセッションを、自動の回とそろえる」をしていなければ飛ばせます。クラウドの環境（同じ節の 2）と手元の Claude Code（同じ節の 4）に置いた、Worker の URL の入った値を、新しい Worker に向けます。クラウドの環境では、ネットワークの許可のホストも替えます。
+      - **人と進めるセッションの環境も替えます。** [setup.md](setup.md) の「人と進めるセッションを、自動の回とそろえる」をしていなければ飛ばせます。クラウドの環境（同じ節の 2）と手元の Claude Code（同じ節の 4）に置いた、Worker の URL の入った値を、新しい Worker に向けます。クラウドの環境では、ネットワークの許可のホスト（まだ `X-Factory-Pull-Key` をネットワークの秘密の値で置いていれば、そのホストも）を替えます。
       - 人と進めるセッションの環境にフックの知らせの値を置いていれば（[setup.md](setup.md) の「フックの知らせを有効にする」。上の節をしていなくても）、その送り先も替えます。
       - 手順の 2 で新しく作った鍵があれば、これらの環境に置いた同じ鍵の値も替えます（置き場所は、上の [setup.md](setup.md) の 2 つの節。`SESSION_PULL_KEY` は [live.md](live.md) の「値の対応」に無い）。
    4. 前の Worker を止めます。前の Worker は、Webhook を外しても、`WORKER_VAR_DIRECTOR_MODE` を `shadow` や `paused` にしても、毎時の Cron の突き合わせを続けます（台帳のリポジトリだけは、行の `mode` を `paused` にすると回らない）。どちらかを選びます。
