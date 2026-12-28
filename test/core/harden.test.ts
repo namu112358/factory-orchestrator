@@ -324,6 +324,11 @@ function checkReleaseQueue(c: MergifyConfig, releaseGates: readonly string[]): v
     ].toSorted(byCodeUnit),
     "版の PR の列に入れる条件",
   );
+  // 変更履歴に載らない変更だけが main に入ると、release-please は既定では版の PR を作り直さない。遅れたままで列に入れない
+  const releasePlease = JSON.parse(read("release-please-config.json")) as {
+    "always-update"?: boolean;
+  };
+  assert.equal(releasePlease["always-update"], true, "版の PR をいつも作り直す");
   assert.deepEqual(
     release.merge.toSorted(byCodeUnit),
     [`author=${RELEASE_PR_AUTHOR}`, repo].toSorted(byCodeUnit),
