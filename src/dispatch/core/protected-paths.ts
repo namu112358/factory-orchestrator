@@ -18,7 +18,7 @@ export type Protection = {
 };
 
 /** ほかの道具の書き方（否定・ワイルドカード・Windows の区切り・改行での並べ書き）は、何にも当たらずに守りが外れるので、読めない側に入れる */
-const FOREIGN = /^[/!]|[*\\\p{Cc}]/u;
+const FOREIGN = /(?:^[/!])|[*\\\p{Cc}]/u;
 
 const readable = (path: string): boolean =>
   !FOREIGN.test(path) && path.split("/").every((part) => !["", ".", ".."].includes(part));

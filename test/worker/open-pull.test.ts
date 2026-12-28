@@ -104,9 +104,12 @@ function fakeGithub(
     const answers = [opts.artifact ?? 201].flat();
     return Response.json({}, { status: answers[placed.length - 1] ?? answers.at(-1) });
   };
-  /** PR を作る前に呼ぶ口（トークンと、担当者を決めるための読み）。ほかは null */
+  /** 向き先との差分（GET /compare）。ほかは null */
+  const compareAnswer = (path: string): Response | null =>
+    path.startsWith(`/repos/${REPO}/compare/main...`) ? (opts.compare?.() ?? null) : null;
+  /** PR を作る前に呼ぶ口（トークンと、担当者を決めるための読みと、向き先との差分）。ほかは null */
   const readAnswer = (path: string, body: unknown): Response | null =>
-    tokenAnswer(path, body, minted) ?? personAnswer(path, opts);
+    tokenAnswer(path, body, minted) ?? personAnswer(path, opts) ?? compareAnswer(path);
   /** 開いた PR の一覧（GET /pulls）と、PR を作る口（POST /pulls） */
   const pullsAnswer = (method: string, body: unknown): Response => {
     if (method === "GET" && opts.unreadable) return new Response("{}", { status: 500 });
@@ -121,8 +124,6 @@ function fakeGithub(
     const body: unknown = init.body ? JSON.parse(String(init.body)) : undefined;
     const ready = readAnswer(url.pathname, body);
     if (ready !== null) return ready;
-    if (opts.compare && url.pathname.startsWith(`/repos/${REPO}/compare/main...`))
-      return opts.compare();
     const authorized = isPrToken(init);
     const added = authorized ? addAnswer(`${method} ${url.pathname}`, body) : null;
     if (added !== null) return added;
