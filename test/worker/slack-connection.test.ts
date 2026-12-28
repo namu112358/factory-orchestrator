@@ -18,7 +18,7 @@ import { newKey } from "./support/stored-port.ts";
 
 const NOW = 1_800_000_000_000;
 const TOKEN = "xoxb-test-not-a-real-token-QX77";
-const SECRET = "0123456789abcdef0123456789abcdef";
+const SECRET = "0123456789abcdef".repeat(2);
 const INPUT = { bot_token: TOKEN, signing_secret: SECRET };
 const OK = { ok: true, team: "Acme HQ", user: "factory-acme" };
 
