@@ -64,6 +64,28 @@ describe("Cloudflare Access の印", () => {
     expect(await refused(tampered.join(".")), "中身の書き換え").toBe(401);
   });
 
+  it("始まりの時刻が、時計のずれ（60 秒）の内なら受ける", async () => {
+    const token = await accessToken(team, { nbf: NOW / 1000 + 30, sub: "access-code-a" });
+    const { cookie } = await signIn("code-a");
+    expect((await call("/api/me", { token, cookie })).status).toBe(200);
+  });
+
+  it("断った理由だけを記録に出し、印の中身は出さない", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    await call("/api/me", { token: await accessToken(team, { aud: ["another-app"] }) });
+    expect(warn.mock.calls).toEqual([
+      ["Access の印を確かめられませんでした", "ERR_JWT_CLAIM_VALIDATION_FAILED aud"],
+    ]);
+  });
+
+  it("公開鍵は、印ごとに取り直さない", async () => {
+    const certs = () => asked.filter((url) => url.endsWith("/cdn-cgi/access/certs")).length;
+    const before = certs();
+    await call("/api/me");
+    await call("/api/me");
+    expect(certs() - before).toBe(1);
+  });
+
   it("印が通っても、GitHub でログインしていなければ API は使えない", async () => {
     const response = await call("/api/me");
     expect(response.status).toBe(401);
@@ -159,13 +181,14 @@ describe("GitHub でのログイン", () => {
     const later = NOW + 60 * 60 * 1000;
     const fresh = await accessToken(team, { sub: "access-code-a", exp: later / 1000 + 600 });
     expect((await call("/api/me", { ...a, token: fresh, now: later })).status, "期限").toBe(401);
-    const [body, mac] = a.cookie.split("=")[1]!.split(".");
-    const forged = b64({ login: "boss", accounts: ["acme"], sub: "access-code-a", exp: NOW * 2 });
-    expect(
-      (await call("/api/me", { ...a, cookie: `__Host-factory-console=${forged}.${mac}` })).status,
-      "書き換え",
-    ).toBe(401);
-    expect(body).not.toBe(forged);
+    const [head, body, mac] = a.cookie.split("=")[1]!.split(".");
+    const boss = { login: "boss", accounts: ["acme"], view: "", sub: "access-code-a" };
+    const forged = b64({ ...boss, exp: NOW / 1000 + 600 });
+    const statusOf = async (control: string) =>
+      (await call("/api/me", { ...a, cookie: `__Host-factory-console=${control}` })).status;
+    expect(await statusOf(`${head}.${body}.${mac}`), "そのまま").toBe(200);
+    expect(await statusOf(`${head}.${forged}.${mac}`), "書き換え").toBe(401);
+    expect(await statusOf(`${b64({ alg: "none" })}.${forged}.`), "署名が無い").toBe(401);
   });
 });
 

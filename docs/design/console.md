@@ -56,7 +56,7 @@
   - D1: 表の変更を配るときにまとめて当てられるのが利点だが、ここでは本体の Worker と D1 を共有し、変更は人が承認するので使えない。
   - 安定: TanStack Start は 1.0 で API の安定を約束している。Void は 2026-10 の 1.1 から約 10 週間で 1.20 まで進み、変化が速い。
   - 見直すとき: GitHub でのログインをやめて Access だけにするか、本体の Worker も含めて Void にそろえるとき。ただし、本体・スクリプト・ワークフローのうち Void で減らせるのは多くて約 8%（約 3.5 万行のうち、配りの設定とワークフロー約 2,000 行と、作り直す前の管理画面の入り口・ログイン・HTML 約 800 行。2026-12-26 の見積もり）で、アカウントごとに Worker を分けている間は効きにくい。
-- **ログインの処理は、まだ手書き**です（`src/console/`）。Access の署名の確かめを定番のライブラリ（jose など）に、控えの Cookie の読み書きを TanStack Start の部品に寄せる案がありますが、着手は決めていません。控えの中身と期限の決まりは、どちらでも自分で持ちます。
+- **Access の印とログインの控えの署名は、jose に任せます**（`src/console/access.ts`・`session.ts`）。Cloudflare が勧める `ctx.access` は、[静的なファイルを持つ Worker には渡らない](https://developers.cloudflare.com/workers/configuration/cloudflare-access/)ので使えません。渡るようになったら、印の確かめごと消せます。控えの中身と期限の決まりは、自分で持ちます。TanStack Start の `useSession` に寄せないのは、門が画面（TanStack Start）の手前で動くためです。
 - 画面では、口を「起動用 API」（Routine の API の URL とトークン。Claude の API キーと紛れないように「API」だけにはしない。入力欄には、写す元の Claude の画面と同じ「Fire URL」「Token」を添える）、`shadow`・`live`・`paused` を「shadow」「running」「stop」、種類を分けない口を「フォールバック」と書きます。
 - 起動用 API の「Claude のアカウント」は、メールアドレスも受け付けます（短い名前だけだと、使う人がメールアドレスを入れて断られた）。トークンと違って封をせずに D1 に置き、管理する人の画面にも出ます。記録（ログ）・Slack・GitHub には出しません。`GET /state` は、調べた記録として公開の場所に写されうるので、頭の 2 文字だけにします。
 

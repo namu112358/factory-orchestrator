@@ -1,125 +1,66 @@
-import {
-  type AccessConfig,
-  type AccessIdentity,
-  accessKeyId,
-  checkAccessClaims,
-} from "./core/access.ts";
+import { createRemoteJWKSet, customFetch, errors, jwtVerify } from "jose";
+
+import { type AccessConfig } from "./core/access.ts";
 
 /**
- * Cloudflare Access の印の署名を、チームの公開鍵（`/cdn-cgi/access/certs`）で確かめる。
- * 公開鍵は Access が入れ替えるので、覚えるのは 1 時間まで。知らない鍵の ID が来たら、1 度だけ取り直す
+ * Cloudflare Access の印を、チームの公開鍵（`/cdn-cgi/access/certs`）で確かめる。Access の設定が抜けても、管理画面の API が
+ * 丸見えにならないよう、Worker の側でも確かめる。
+ * Workers の `ctx.access` は使えない（静的なファイルを持つ Worker には渡らない）ので、印を自分で確かめる
  */
 const KEYS_TTL_MS = 60 * 60 * 1000;
-const RS256 = { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" } as const;
+/** 時計のずれの許し（秒） */
+const SKEW_SECONDS = 60;
 
-type Keys = { issuer: string; at: number; byId: Map<string, CryptoKey> };
+type Keys = { issuer: string; resolve: ReturnType<typeof createRemoteJWKSet> };
 let cached: Keys | null = null;
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
-
-type Parts = { kid: string; signed: string; signature: string; payload: Record<string, unknown> };
-
-function decodeJson(part: string): Record<string, unknown> | null {
-  try {
-    const bytes = Uint8Array.fromBase64(part, { alphabet: "base64url" });
-    const value: unknown = JSON.parse(new TextDecoder().decode(bytes));
-    return isRecord(value) ? value : null;
-  } catch {
-    return null;
-  }
-}
-
-function splitToken(token: string): Parts | null {
-  const [head = "", body = "", signature = "", ...rest] = token.split(".");
-  if (rest.length > 0 || signature === "") return null;
-  const header = decodeJson(head);
-  const payload = decodeJson(body);
-  const kid = header === null ? null : accessKeyId(header);
-  if (kid === null || payload === null) return null;
-  return { kid, signed: `${head}.${body}`, signature, payload };
-}
-
-const text = (value: unknown): string | null => (typeof value === "string" ? value : null);
-
-async function importKey(jwk: unknown): Promise<[string, CryptoKey] | null> {
-  if (!isRecord(jwk) || jwk["kty"] !== "RSA") return null;
-  const [kid, n, e] = [text(jwk["kid"]), text(jwk["n"]), text(jwk["e"])];
-  if (kid === null || n === null || e === null) return null;
-  try {
-    const key = await crypto.subtle.importKey("jwk", { kty: "RSA", n, e }, RS256, false, [
-      "verify",
-    ]);
-    return [kid, key];
-  } catch {
-    return null;
-  }
-}
-
-async function fetchKeys(issuer: string, fetcher: typeof fetch, now: number): Promise<Keys> {
-  const byId = new Map<string, CryptoKey>();
-  try {
-    const response = await fetcher(`${issuer}/cdn-cgi/access/certs`, {
-      signal: AbortSignal.timeout(5000),
-      redirect: "manual",
-    });
-    const body: unknown = response.ok ? await response.json() : null;
-    const keys = isRecord(body) && Array.isArray(body["keys"]) ? body["keys"] : [];
-    for (const jwk of keys) {
-      const read = await importKey(jwk);
-      if (read !== null) byId.set(...read);
-    }
-  } catch (error) {
-    console.error("Access の公開鍵を取れませんでした", error);
-  }
-  return { issuer, at: now, byId };
-}
-
-async function keyOf(
-  kid: string,
-  issuer: string,
-  fetcher: typeof fetch,
-  now: number,
-): Promise<CryptoKey | null> {
-  const fresh = cached !== null && cached.issuer === issuer && now - cached.at < KEYS_TTL_MS;
-  const known = fresh ? cached?.byId.get(kid) : undefined;
-  if (known !== undefined) return known;
-  cached = await fetchKeys(issuer, fetcher, now);
-  return cached.byId.get(kid) ?? null;
-}
 
 export const forgetAccessKeys = (): void => {
   cached = null;
 };
 
-async function signedBy(parts: Parts, key: CryptoKey): Promise<boolean> {
-  try {
-    const signature = Uint8Array.fromBase64(parts.signature, { alphabet: "base64url" });
-    return await crypto.subtle.verify(
-      RS256,
-      key,
-      signature,
-      new TextEncoder().encode(parts.signed),
-    );
-  } catch {
-    return false;
+function keysOf(issuer: string, fetcher: typeof fetch): Keys["resolve"] {
+  if (cached?.issuer !== issuer) {
+    const resolve = createRemoteJWKSet(new URL(`${issuer}/cdn-cgi/access/certs`), {
+      cacheMaxAge: KEYS_TTL_MS,
+      [customFetch]: (url, init) => fetcher(url, init),
+    });
+    cached = { issuer, resolve };
   }
+  return cached.resolve;
 }
 
-/** 印が無い・署名が合わない・中身が合わなければ null（理由は記録に出す。印そのものは出さない） */
+/** jose の誤りは印の中身（メールアドレスなど）を持つので、名前だけを出す */
+const reasonOf = (error: unknown): string => {
+  if (error instanceof errors.JWTClaimValidationFailed) return `${error.code} ${error.claim}`;
+  if (error instanceof errors.JOSEError) return error.code;
+  return error instanceof Error ? error.name : "unknown";
+};
+
+type AccessIdentity = { sub: string };
+
+/** 印が無い・署名が合わない・中身が合わなければ null */
 export async function verifyAccess(
   request: Request,
   config: AccessConfig,
   fetcher: typeof fetch,
   now: number,
 ): Promise<AccessIdentity | null> {
-  const parts = splitToken(request.headers.get("cf-access-jwt-assertion") ?? "");
-  const key = parts === null ? null : await keyOf(parts.kid, config.issuer, fetcher, now);
-  if (parts === null || key === null || !(await signedBy(parts, key))) return null;
-  const checked = checkAccessClaims(parts.payload, config, now);
-  if ("reason" in checked) {
-    console.warn("Access の印の中身が合いません", checked.reason);
+  const token = request.headers.get("cf-access-jwt-assertion");
+  if (token === null) return null;
+  try {
+    const { payload } = await jwtVerify(token, keysOf(config.issuer, fetcher), {
+      algorithms: ["RS256"],
+      issuer: config.issuer,
+      audience: config.audience,
+      requiredClaims: ["exp", "sub"],
+      clockTolerance: SKEW_SECONDS,
+      currentDate: new Date(now),
+    });
+    const { exp = 0, sub = "" } = payload;
+    // ずれの許しは、始まり（nbf）だけに効かせる。sub の空の印（サービストークン）は、人でないので断る
+    return exp * 1000 > now && sub !== "" ? { sub } : null;
+  } catch (error) {
+    console.warn("Access の印を確かめられませんでした", reasonOf(error));
     return null;
   }
-  return checked;
 }
