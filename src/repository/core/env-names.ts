@@ -342,7 +342,7 @@ export const ENV_NAMES: readonly EnvName[] = [
     name: "PULL_RISK_RUNS_PER_DAY",
     kind: "var",
     need: "optional",
-    use: "PR の危なさの判定で、1 日に Claude へ聞く判定の回数の上限（Worker でまとめて数える。既定 30。0 なら聞かない）",
+    use: "PR の危なさの判定で、1 日に Claude へ聞く判定の回数の上限（同じ D1 に書く分をまとめて数える。既定 30。0 なら聞かない）",
   },
   {
     name: "PULL_RISK_RUNS_PER_PULL",

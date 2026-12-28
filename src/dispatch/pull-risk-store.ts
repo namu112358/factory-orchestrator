@@ -50,7 +50,10 @@ const DAY_RUNS = "(SELECT COALESCE(SUM(runs), 0) FROM pull_risk_runs WHERE ran_a
 const PULL_RUNS =
   "(SELECT COALESCE(SUM(runs), 0) FROM pull_risk_runs WHERE repository = ?2 AND pr = ?3)";
 
-/** 判定が重なっても上限を超えないよう、数えるのと 1 回分を取るのを 1 つの文でする */
+/**
+ * 判定が重なっても上限を超えないよう、数えるのと 1 回分を取るのを 1 つの文でする。日をまたいで聞き直した commit は、前の日の分も
+ * 今日に数える（多めに数える側）
+ */
 const TAKE = `INSERT INTO pull_risk_runs
     (repository, pr, sha, result, runs, ran_at, asked_at, updated_at)
   SELECT ?2, ?3, ?4, 'calling', 1, ?5, ?6, ?5
@@ -114,14 +117,17 @@ const WRITE = `INSERT INTO pull_risk_runs (repository, pr, sha, result, level, s
     OR (excluded.result = 'judged' AND (pull_risk_runs.result <> 'judged'
       OR ${weight("excluded.level")} > ${weight("pull_risk_runs.level")}))`;
 
-/** 続けて push すると判定が重なり、終わる順も入れ替わるので、書くたびに、先の commit の重い段を後の commit に当てる */
+/**
+ * 続けて push すると判定が重なり、終わる順も入れ替わるので、書くたびに、先の commit の重い段を後の commit に当てる。
+ * 先の答えを待つ間に上限に達した commit にも当てる
+ */
 const KEEP = `UPDATE pull_risk_runs AS later
-  SET source = 'kept', reasons = ?3, level = (
+  SET result = 'judged', source = 'kept', reasons = ?3, level = (
     SELECT level FROM pull_risk_runs AS earlier
     WHERE earlier.repository = ?1 AND earlier.pr = ?2 AND earlier.asked_at < later.asked_at
       AND level IS NOT NULL
     ORDER BY ${weight("level")} DESC LIMIT 1)
-  WHERE repository = ?1 AND pr = ?2 AND level IS NOT NULL AND EXISTS (
+  WHERE repository = ?1 AND pr = ?2 AND (level IS NOT NULL OR result IN ('daily-cap', 'pull-cap')) AND EXISTS (
     SELECT 1 FROM pull_risk_runs AS earlier
     WHERE earlier.repository = ?1 AND earlier.pr = ?2 AND earlier.asked_at < later.asked_at
       AND earlier.level IN ('critical', 'severe')

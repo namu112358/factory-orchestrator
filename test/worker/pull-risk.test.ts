@@ -419,6 +419,22 @@ describe("Claude に聞く回数の上限", () => {
     expect(await levels()).toMatchObject({ [shaOf(2)]: "severe" });
   });
 
+  it("先の commit の答えを待つ間に上限に達した commit にも、後から重い段を当てる", async () => {
+    const over = { PULL_RISK_RUNS_PER_PULL: "1" };
+    const claude = async () => {
+      expect(await push(2, { over, now: NOW + 1 })).toBe(0);
+      expect(await results()).toMatchObject({ 2: "pull-cap" });
+      return reply({}, "severe");
+    };
+    const w = world({ pull: { head: { ref: "dev/x", sha: shaOf(1) } }, claude });
+    await run(w, { sha: shaOf(1), over });
+    expect((await rows()).find((r) => r["sha"] === shaOf(2))).toMatchObject({
+      result: "judged",
+      level: "severe",
+      source: "kept",
+    });
+  });
+
   it("同時に始まっても、上限を超えて聞かない", async () => {
     const over = { PULL_RISK_RUNS_PER_DAY: "1" };
     const asked = await Promise.all([push(1, { over }), push(2, { over }), push(3, { over })]);
