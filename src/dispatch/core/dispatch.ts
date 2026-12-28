@@ -109,7 +109,7 @@ export function isReadyRequest(x: unknown): x is ReadyRequest {
 }
 
 /** `GET /repos/{owner}/{repo}/pulls/{n}` の答えから、Ready にしてよいかを決める。stale は古い頼み */
-export type ReadyCheck = { kind: "go"; nodeId: string } | { kind: "done" } | { kind: "stale" };
+type ReadyCheck = { kind: "go"; nodeId: string } | { kind: "done" } | { kind: "stale" };
 
 export function readyCheck(
   request: ReadyRequest,
@@ -246,7 +246,7 @@ export function backoffSeconds(failures: number): number {
 }
 
 /** rate-limited は待ってやり直す・retry は間を空けてやり直す・fatal はやり直しても無駄 */
-export type FireStatusKind = "fired" | "rate-limited" | "retry" | "fatal";
+type FireStatusKind = "fired" | "rate-limited" | "retry" | "fatal";
 
 export function classifyFireStatus(status: number): FireStatusKind {
   if (status >= 200 && status < 300) return "fired";
@@ -265,7 +265,7 @@ export function parseFireResponse(body: unknown): {
   return { sessionId: r.claude_code_session_id, sessionUrl: r.claude_code_session_url };
 }
 
-export type GithubResponse = {
+type GithubResponse = {
   status: number;
   retryAfter: string | null;
   rateLimitRemaining: string | null;
@@ -277,6 +277,20 @@ export type GithubVerdict =
   | { kind: "retry"; delaySeconds: number }
   | { kind: "fatal" };
 
+/** 403 は、残りが 0（1 つめの上限）か、Retry-After が付いた（2 つめの上限）ときだけ上限として待つ */
+function isRateLimited(r: GithubResponse): boolean {
+  if (r.status === 429) return true;
+  return r.status === 403 && (r.rateLimitRemaining === "0" || r.retryAfter !== null);
+}
+
+function rateLimitDelaySeconds(r: GithubResponse, now: number): number {
+  if (r.retryAfter !== null) return retryAfterSeconds(r.retryAfter, now);
+  const reset = Number(r.rateLimitReset);
+  return Number.isFinite(reset) && reset > 0
+    ? clampDelay(reset - now / 1000)
+    : DEFAULT_RETRY_AFTER_SECONDS;
+}
+
 /** ラベルを外すときの 404 は「もう付いていない」なので成功に数える（同じ写しを 2 回受けても結果を同じにする） */
 export function classifyGithubResponse(
   r: GithubResponse,
@@ -285,20 +299,7 @@ export function classifyGithubResponse(
   now: number,
 ): GithubVerdict {
   if ((r.status >= 200 && r.status < 300) || (removing && r.status === 404)) return { kind: "ok" };
-  // 403 は、残りが 0（1 つめの上限）か、Retry-After が付いた（2 つめの上限）ときだけ上限として待つ
-  const limited =
-    r.status === 429 ||
-    (r.status === 403 && (r.rateLimitRemaining === "0" || r.retryAfter !== null));
-  if (limited) {
-    if (r.retryAfter !== null)
-      return { kind: "retry", delaySeconds: retryAfterSeconds(r.retryAfter, now) };
-    const reset = Number(r.rateLimitReset);
-    const delaySeconds =
-      Number.isFinite(reset) && reset > 0
-        ? clampDelay(reset - now / 1000)
-        : DEFAULT_RETRY_AFTER_SECONDS;
-    return { kind: "retry", delaySeconds };
-  }
+  if (isRateLimited(r)) return { kind: "retry", delaySeconds: rateLimitDelaySeconds(r, now) };
   if (r.status >= 500) return { kind: "retry", delaySeconds: backoffSeconds(attempts) };
   return { kind: "fatal" };
 }

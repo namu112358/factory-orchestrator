@@ -193,6 +193,15 @@ const freeAt = (
   return (times[times.length - keep - 1] ?? now) + budget.windowMs;
 };
 
+/** 口の側とアカウントの側の数えの、どちらも空く時刻 */
+const countFreeAt = (count: PortCount, holdAt: number, budget: FireBudget, now: number): number =>
+  Math.max(
+    freeAt(count.portTimes, budget.limit, holdAt, budget, now),
+    count.accountTimes === null
+      ? now
+      : freeAt(count.accountTimes, budget.accountLimit, holdAt, budget, now),
+  );
+
 /** 口の使われ方。limited: 起動の上限（429）で待っている口と、待つ終わりの時刻 */
 type PortUse = {
   calls: FireCalls;
@@ -220,23 +229,16 @@ export function fireHoldUntil(
   let until: number | null = null;
   for (const port of candidates) {
     const count = countOf(port, calls, accounts, budget, now);
-    const limitedUntil = limited.get(port);
-    const blocked = limitedUntil !== undefined && limitedUntil > now;
-    if (roomOf(count, work, budget) && !blocked) return null;
-    const byPort = freeAt(count.portTimes, budget.limit, holdAt, budget, now);
-    const byAccount =
-      count.accountTimes === null
-        ? now
-        : freeAt(count.accountTimes, budget.accountLimit, holdAt, budget, now);
-    const byCount = Math.max(byPort, byAccount);
-    const at = blocked ? Math.max(limitedUntil, byCount) : byCount;
+    const limitedUntil = limited.get(port) ?? now;
+    if (roomOf(count, work, budget) && limitedUntil <= now) return null;
+    const at = Math.max(limitedUntil, countFreeAt(count, holdAt, budget, now));
     until = until === null ? at : Math.min(until, at);
   }
   return until;
 }
 
 /** 登録の順に並ぶ。remaining: 口の残りとアカウントの残りの小さいほう・fallback: 仕事を指定した口の後に試す口 */
-export type PortRoom = {
+type PortRoom = {
   port: string;
   remaining: number;
   room: boolean;

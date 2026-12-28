@@ -28,7 +28,7 @@ const OwnerInputSchema = v.pipe(
   })),
 );
 
-export type OwnerInput = v.InferOutput<typeof OwnerInputSchema>;
+type OwnerInput = v.InferOutput<typeof OwnerInputSchema>;
 
 export function parseOwnerInput(input: unknown): OwnerInput | null {
   const parsed = v.safeParse(OwnerInputSchema, input);

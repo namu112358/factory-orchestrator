@@ -517,6 +517,22 @@ function raiser({
   };
 }
 
+/** 「2.」の判定。rows: 回の写し（引き取るときは、handover が最後の回を書き換える）。actions: 足す書き込み */
+function currentRun(o: {
+  issue: number;
+  rows: readonly RunRow[];
+  openPull: ObservedPull | null;
+  heads: readonly HeadRow[];
+  now: number;
+}) {
+  const { issue, rows, openPull, heads, now } = o;
+  const pr = openPull?.number ?? null;
+  const taken = handover({ issue, run: rows.at(-1) ?? null, pr, heads, now });
+  // handover が回の写しを書き換えた後に読む
+  const live = liveRun({ issue, runs: rows, pullOpen: openPull !== null, now });
+  return { ...live, holdingDue: taken.holdingDue, actions: [...taken.actions, ...live.actions] };
+}
+
 function derive(ledger: Ledger, obs: Observed, now: number, autoRefine: boolean): Derived {
   const issue = obs.issue;
   const acts: PlanAction[] = [];
@@ -548,14 +564,9 @@ function derive(ledger: Ledger, obs: Observed, now: number, autoRefine: boolean)
   const openPull = pull?.state === "open" ? pull : null;
 
   // 2. 進行中の回の期限
-  const pr = openPull?.number ?? null;
-  const taken = handover({ issue, run: rows.at(-1) ?? null, pr, heads, now });
-  acts.push(...taken.actions);
-  const holdingDue = taken.holdingDue;
-  // handover が回の写しを書き換えた後に読む
-  const live = liveRun({ issue, runs: rows, pullOpen: openPull !== null, now });
-  const { runs, active, nextAt: runNextAt, stopping } = live;
-  acts.push(...live.actions);
+  const running = currentRun({ issue, rows, openPull, heads, now });
+  const { runs, active, nextAt: runNextAt, stopping, holdingDue } = running;
+  acts.push(...running.actions);
 
   // 1. 終わり
   if (!obs.open) {
@@ -621,6 +632,33 @@ function approvePhase(reopened: boolean, head: string, raise: Raise): Partial_ {
   return waited ?? { phase: "approve-wait" };
 }
 
+/** 今の頭の commit で、動かないまま OUTSIDE_DEADLINE_MS が過ぎたら、レビューを起こし直す（2 回めは人待ち） */
+function reviewWait({
+  runs,
+  waits,
+  pull,
+  headSeenAt,
+  now,
+  raise,
+}: Pick<PullFacts, "runs" | "waits" | "headSeenAt" | "now" | "raise"> & {
+  pull: ObservedPull;
+}): Partial_ {
+  const head = pull.headSha;
+  const onHead = runs.filter((r) => r.sha === head);
+  const lastMove =
+    max(
+      headSeenAt,
+      ...onHead.flatMap((r) => [r.requestedAt, r.claimedAt, r.endedAt]),
+      ...waits.map((w) => w.releasedAt),
+    ) ?? now;
+  const due = lastMove + OUTSIDE_DEADLINE_MS;
+  if (now < due) return { phase: "review-wait", nextAt: due };
+  if (rereviewed(onHead) + 1 >= MAX_EXPIRED || pull.review.state === "success") {
+    return raise("expired", null, head) ?? { phase: "review-wait" };
+  }
+  return { phase: "review-wait", reissue: "rereview", nextAt: now + OUTSIDE_DEADLINE_MS };
+}
+
 function pullPhase(
   runs: readonly RunRow[],
   waits: readonly WaitRow[],
@@ -643,20 +681,7 @@ function pullPhase(
   const settled = passed(pull) ? approvePhase(reopened, head, raise) : null;
   const decided = halt ?? fix ?? settled;
   if (decided) return decided;
-  // レビュー待ち: 今の頭の commit で、動かないまま OUTSIDE_DEADLINE_MS が過ぎたら、レビューを起こし直す（2 回めは人待ち）
-  const onHead = runs.filter((r) => r.sha === head);
-  const lastMove =
-    max(
-      headSeenAt,
-      ...onHead.flatMap((r) => [r.requestedAt, r.claimedAt, r.endedAt]),
-      ...waits.map((w) => w.releasedAt),
-    ) ?? now;
-  const due = lastMove + OUTSIDE_DEADLINE_MS;
-  if (now < due) return { phase: "review-wait", nextAt: due };
-  if (rereviewed(onHead) + 1 >= MAX_EXPIRED || pull.review.state === "success") {
-    return raise("expired", null, head) ?? { phase: "review-wait" };
-  }
-  return { phase: "review-wait", reissue: "rereview", nextAt: now + OUTSIDE_DEADLINE_MS };
+  return reviewWait({ runs, waits, pull, headSeenAt, now, raise });
 }
 
 const nextRun = (ledger: Ledger): number => (max(...ledger.runs.map((r) => r.run)) ?? 0) + 1;
@@ -681,6 +706,15 @@ function requeued(d: Derived, ledger: Ledger, obs: Observed, now: number): Deriv
 /** 今の PR に向けて起動する仕事（PR と頭を渡す） */
 const PULL_JOBS: ReadonlySet<Job> = new Set<Job>(["fix", "rereview", "reassess"]);
 
+/** 起動の書き込み。job が null（起動しない）なら無い */
+function fireOf(job: Job | null, ledger: Ledger, obs: Observed): PlanAction[] {
+  if (job === null) return [];
+  const pull = obs.pull?.state === "open" ? obs.pull : null;
+  const pr = PULL_JOBS.has(job) ? (pull?.number ?? null) : null;
+  const sha = pull?.headSha ?? null;
+  return [{ type: "fire", issue: obs.issue, run: nextRun(ledger), job, pr, sha }];
+}
+
 /** 1 つの Issue を決める。関門をまたいで数えるのは planAll。書くことは、今の姿との差分だけ（label-of.ts） */
 export function plan(ledger: Ledger, obs: Observed, now: number, options: PlanOptions = {}): Plan {
   const sink = options.sink ?? LABEL_SINK;
@@ -696,20 +730,8 @@ export function plan(ledger: Ledger, obs: Observed, now: number, options: PlanOp
   const excluded = excludedStart(all.job, seen.labels);
   // 閉じる言葉でこの Issue を指す人の PR があれば、新しい着手の job を持たせず、書き込みも人に任せる（derive は Qlty の smell を持つので外で）
   const d = linkedPlan(all, { blockedBy, excluded }, obs, ledger);
-  const actions: PlanAction[] = [...d.ledger];
   const fire = d.reissue ?? (options.room !== false ? d.job : null);
-  if (fire !== null) {
-    const pull = obs.pull?.state === "open" ? obs.pull : null;
-    const onPull = PULL_JOBS.has(fire);
-    actions.push({
-      type: "fire",
-      issue: obs.issue,
-      run: nextRun(ledger),
-      job: fire,
-      pr: onPull ? (pull?.number ?? null) : null,
-      sha: pull?.headSha ?? null,
-    });
-  }
+  const actions: PlanAction[] = [...d.ledger, ...fireOf(fire, ledger, obs)];
   if (d.phase === "approve-wait" && obs.pull?.draft) {
     const { number: pr, headSha: sha } = obs.pull;
     actions.push({ type: "ready", issue: obs.issue, pr, sha, review: needsReview(seen.labels) });

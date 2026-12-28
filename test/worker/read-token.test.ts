@@ -2,6 +2,7 @@
  * GitHub を読む・書くトークンの決め方（GitHub App があれば App、無ければ個人のトークン）。鍵と値はすべて作り物。
  */
 import { env as workerVars } from "cloudflare:test";
+import { jwtVerify } from "jose";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { syncLabels } from "../../src/dispatch/labels.ts";
@@ -15,7 +16,7 @@ import {
   writeToken,
   type WriteTokenEnv,
 } from "../../src/github/read-token.ts";
-import { testAppPem as pem } from "./support/app-key.ts";
+import { testAppKey, testAppPem as pem } from "./support/app-key.ts";
 
 const NOW = Date.UTC(2026, 0, 1);
 const HOUR = 3_600_000;
@@ -31,6 +32,20 @@ const fake = (
   const requested: unknown[] = [];
   const wrote: string[] = [];
   let made = 0;
+  const installationAnswer = (): Response =>
+    Response.json(
+      { id: 42, ...(opts.permissions ? { permissions: opts.permissions } : {}) },
+      { status: opts.installation ?? 200 },
+    );
+  /** トークンを作る口。頼まれた本文を残し、作るたびに違うトークンを返す */
+  const mintAnswer = (body: unknown): Response => {
+    requested.push(typeof body === "string" ? JSON.parse(body) : null);
+    made++;
+    return Response.json(
+      { token: `app-token-${made}`, expires_at: new Date(NOW + HOUR).toISOString() },
+      { status: opts.token ?? 201 },
+    );
+  };
   const fetcher = ((input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input instanceof Request ? input.url : input);
     const headers = new Headers(input instanceof Request ? input.headers : init?.headers);
@@ -41,20 +56,8 @@ const fake = (
       return Promise.resolve(Response.json([]));
     }
     asked.push(`${init?.method ?? "GET"} ${new URL(url).pathname}`);
-    if (url.endsWith("/installation"))
-      return Promise.resolve(
-        Response.json(
-          { id: 42, ...(opts.permissions ? { permissions: opts.permissions } : {}) },
-          { status: opts.installation ?? 200 },
-        ),
-      );
-    requested.push(typeof init?.body === "string" ? JSON.parse(init.body) : null);
-    made++;
     return Promise.resolve(
-      Response.json(
-        { token: `app-token-${made}`, expires_at: new Date(NOW + HOUR).toISOString() },
-        { status: opts.token ?? 201 },
-      ),
+      url.endsWith("/installation") ? installationAnswer() : mintAnswer(init?.body),
     );
   }) as typeof fetch;
   return { asked, requested, wrote, fetcher };
@@ -186,8 +189,12 @@ describe("writeToken", () => {
 
 describe("App として呼ぶ口", () => {
   it("リポジトリの名前が無くても、App の JWT を作る", async () => {
-    const jwt = await appJwt({ GITHUB_APP_ID: "7", GITHUB_APP_PRIVATE_KEY: await pem() }, NOW);
-    expect(jwt?.split(".")).toHaveLength(3);
+    const key = await testAppKey();
+    const jwt = await appJwt({ GITHUB_APP_ID: "7", GITHUB_APP_PRIVATE_KEY: key.pem }, NOW);
+    const read = await jwtVerify(jwt ?? "", key.publicKey, { currentDate: new Date(NOW) });
+    expect(read.protectedHeader).toEqual({ alg: "RS256", typ: "JWT" });
+    const now = NOW / 1000;
+    expect(read.payload).toEqual({ iss: "7", iat: now - 60, exp: now + 540 });
     expect(await appJwt({ GITHUB_APP_ID: "7" }, NOW)).toBeNull();
   });
 

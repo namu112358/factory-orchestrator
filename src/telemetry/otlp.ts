@@ -85,6 +85,21 @@ async function originEnv(env: OtlpEnv, origin: string): Promise<OtlpEnv> {
   return { ...env, GITHUB_REPOSITORY: watched?.repository ?? "" } as OtlpEnv;
 }
 
+function unsupportedFormat(request: Request): "bad-type" | "bad-encoding" | null {
+  const type = (request.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
+  if (type !== "application/json") return "bad-type";
+  const encoding = (request.headers.get("content-encoding") ?? "identity").trim().toLowerCase();
+  return encoding === "identity" ? null : "bad-encoding";
+}
+
+/** 上限を超えたら null。申告の長さで断れるものは、本文を読まずに断る */
+async function readWithinLimit(request: Request): Promise<ArrayBuffer | null> {
+  const declared = Number(request.headers.get("content-length") ?? "0");
+  if (declared > MAX_OTLP_BODY) return null;
+  const raw = await request.arrayBuffer();
+  return raw.byteLength > MAX_OTLP_BODY ? null : raw;
+}
+
 async function readOtlp(
   request: Request,
   env: OtlpEnv,
@@ -93,19 +108,13 @@ async function readOtlp(
   const given = auth?.startsWith("Bearer ") ? auth.slice("Bearer ".length) : null;
   const keyFailure = await checkKey(env.OTLP_KEY, given);
   if (keyFailure) return { response: rejectJson("認められません", 401, keyFailure) };
-  const type = (request.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
-  const encoding = (request.headers.get("content-encoding") ?? "identity").trim().toLowerCase();
-  if (type !== "application/json" || encoding !== "identity") {
+  const formatFailure = unsupportedFormat(request);
+  if (formatFailure) {
     const error = "JSON（application/json、圧縮なし）だけを受けます";
-    return {
-      response: rejectJson(error, 415, type !== "application/json" ? "bad-type" : "bad-encoding"),
-    };
+    return { response: rejectJson(error, 415, formatFailure) };
   }
-  const tooLarge = () => ({ response: rejectJson("本文が大きすぎます", 413, "too-large") });
-  const length = Number(request.headers.get("content-length") ?? "0");
-  if (length > MAX_OTLP_BODY) return tooLarge();
-  const raw = await request.arrayBuffer();
-  if (raw.byteLength > MAX_OTLP_BODY) return tooLarge();
+  const raw = await readWithinLimit(request);
+  if (raw === null) return { response: rejectJson("本文が大きすぎます", 413, "too-large") };
   try {
     return { input: JSON.parse(new TextDecoder().decode(raw)) };
   } catch {
@@ -286,10 +295,7 @@ export async function handleOtlpLogs(
   const { env, rowEnv } = await recordScope(request, base, events);
 
   const lookup = sessionLookup(env);
-  const heartbeats = heartbeatsFrom(events, receivedAt);
-  for (const h of await sessionHeartbeats(lookup, events, receivedAt)) {
-    if (!heartbeats.some((x) => x.deliveryId === h.deliveryId)) heartbeats.push(h);
-  }
+  const heartbeats = await heartbeatsToSend(lookup, events, receivedAt);
   const kept = events.filter(keepOtelEvent);
   const sessionIds = [...new Set(kept.flatMap((e) => (e.sessionId === null ? [] : [e.sessionId])))];
   const dropped = await writeOrDrop("記録", kept.length, async (column) => {
@@ -333,13 +339,28 @@ function sessionLookup(env: Env): SessionLookup {
   };
 }
 
+type Heartbeat = { deliveryId: string; turn: IssueTurnEvent };
+
+/** 重なりは、足していく途中の一覧と比べて除く（別々のセッションの ID が、同じ回に結ばれることもある） */
+async function heartbeatsToSend(
+  lookup: SessionLookup,
+  events: readonly OtelEvent[],
+  receivedAt: number,
+): Promise<Heartbeat[]> {
+  const heartbeats: Heartbeat[] = heartbeatsFrom(events, receivedAt);
+  for (const h of await sessionHeartbeats(lookup, events, receivedAt)) {
+    if (!heartbeats.some((x) => x.deliveryId === h.deliveryId)) heartbeats.push(h);
+  }
+  return heartbeats;
+}
+
 /** オーケストレーターに聞けなかった記録は、heartbeat にしない（記録は残す。次の記録で、また聞く） */
 async function sessionHeartbeats(
   lookup: SessionLookup,
   events: readonly OtelEvent[],
   receivedAt: number,
-): Promise<{ deliveryId: string; turn: IssueTurnEvent }[]> {
-  const out: { deliveryId: string; turn: IssueTurnEvent }[] = [];
+): Promise<Heartbeat[]> {
+  const out: Heartbeat[] = [];
   for (const ids of sessionsToResolve(events)) {
     for (const id of ids) {
       const found = await lookup(id);

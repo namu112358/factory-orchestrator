@@ -10,6 +10,12 @@ const BULLET_PATH = /^\s*[-*]\s+`([^`]+)`/u;
 
 const normalize = (path: string): string => path.trim().replace(/^\.\//u, "");
 
+/** 箇条書きの行の最初の `パス`。箇条書きでない・パスが無い行は空文字 */
+function bulletPathOf(line: string): string {
+  const path = BULLET_PATH.exec(line)?.[1];
+  return path === undefined ? "" : normalize(path);
+}
+
 /**
  * Issue の本文の「## 触るファイルの見積もり」の箇条書きから、各行の最初の `パス` を読む。`/` で終わるものはディレクトリ。
  * 節が無い・パスが 1 つも無いなら null（分からない）
@@ -22,8 +28,7 @@ export function estimateOf(body: string | null | undefined): string[] | null {
   const paths: string[] = [];
   for (const line of lines.slice(start + 1)) {
     if (SECTION_END.test(line)) break;
-    const m = BULLET_PATH.exec(line);
-    const path = m?.[1] === undefined ? "" : normalize(m[1]);
+    const path = bulletPathOf(line);
     if (path !== "" && !paths.includes(path)) paths.push(path);
   }
   return paths.length > 0 ? paths : null;

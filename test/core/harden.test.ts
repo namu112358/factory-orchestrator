@@ -481,6 +481,10 @@ describe("A. Mergify の門を縛る（.mergify.yml）", () => {
       ["- e: f\n    g: h", "1 行: 読み残し"],
       ["a: b\nfoo", "2 行: 鍵の行でない foo"],
       ["a:", "1 行: a が空"],
+      ["a:\nb: c", "1 行: a が空"],
+      ["a: b\na: [c]", "2 行: 同じ鍵 a"],
+      ["- x\n- e: f\n  e: g", "3 行: 同じ鍵 e"],
+      ["- x\n- e:\n  f: g", "2 行: e が空"],
     ]) {
       assert.throws(() => parseYaml(text), { message });
     }

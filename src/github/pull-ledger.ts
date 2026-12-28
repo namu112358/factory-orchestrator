@@ -81,6 +81,9 @@ export function addPullColumns(
   addColumn("pulls", "author", "TEXT");
 }
 
+/** 差分の大きさが分からない（チェック・レビューから知った版）。0 行の差分と分ける */
+const UNSIZED = { additions: null, deletions: null, changedFiles: null };
+
 /**
  * PR の台帳（表 pulls・pull_revisions）。
  * トランザクションは張らない（呼ぶ側のオーケストレーターの RPC の口が張る）
@@ -129,6 +132,7 @@ export class PullLedger {
     const sized = fact.kind === "pull" && fact.additions !== null ? fact : null;
     // 前から知っている版で、足す中身（差分の大きさ）も無ければ、記録を積まない（送り待ちを、事実の記録で膨らませない）
     if (!created && sized === null) return;
+    const { additions, deletions, changedFiles } = sized ?? UNSIZED;
     this.host.enqueue({
       kind: "revision",
       pr: key.pr,
@@ -136,9 +140,9 @@ export class PullLedger {
       seq: revision.seq,
       issue: revision.issue ?? issue,
       run: revision.run,
-      additions: sized?.additions ?? null,
-      deletions: sized?.deletions ?? null,
-      changedFiles: sized?.changedFiles ?? null,
+      additions,
+      deletions,
+      changedFiles,
       firstSeenAt: revision.first_seen_at,
     });
   }
