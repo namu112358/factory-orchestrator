@@ -5,7 +5,7 @@ import { type ReactNode, useState } from "react";
 import * as v from "valibot";
 
 import { AccountOnly } from "@/components/account-only";
-import { AddRepository } from "@/components/add-repository";
+import { AddRepository, NotInstalled } from "@/components/add-repository";
 import { QueryErrorNote } from "@/components/error-note";
 import { InstalledNote, RereadInstalled } from "@/components/installed-note";
 import { PortRow } from "@/components/port-row";
@@ -44,6 +44,7 @@ function Repositories({ account }: Readonly<{ account: string }>) {
         <RereadInstalled account={account} />
         <AddRepository account={account} />
       </div>
+      <NotInstalled />
       <QueryErrorNote error={modes.error} />
       <QueryErrorNote error={ports.error} />
       {(ports.isPending || modes.isPending) && (

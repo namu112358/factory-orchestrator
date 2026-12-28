@@ -153,9 +153,8 @@ async function openConsole(
       error: "ログインの控えを置けませんでした。マイグレーションを確かめてください",
     });
   }
-  // 名指しでログインしたアカウントを、選んだ姿で開く
-  const chosen = session.accounts.find((name) => name === at.account);
-  return redirect(chosen === undefined ? "/" : `/?account=${chosen}`, [
+  // 名指しでログインしたアカウントを、選んだ姿で開く。入れなければ、画面が App を入れる道を出す
+  return redirect(at.account === null ? "/" : `/?account=${at.account}`, [
     setCookie(SESSION_COOKIE, await sealSession(at.signed.key, session), SESSION_MAX_AGE_SECONDS),
     setCookie(STATE_COOKIE, "", 0),
   ]);

@@ -795,6 +795,29 @@ describe("リポジトリを足す GitHub の画面", () => {
     }
   });
 
+  it("App をまだ入れていないアカウントの、入れる画面も返す。名指しでログインして入れなければ、名前を残して戻る", async () => {
+    await ready();
+    await env.DB.prepare(
+      "INSERT INTO worker_status (account, facts, checked_at) VALUES ('new-org', ?, 0), ('no-app', '{}', 0)",
+    )
+      .bind(JSON.stringify({ app: true, app_slug: "factory-new" }))
+      .run();
+    try {
+      const { installs: all } = (await (
+        await call("/api/apps", await signIn("code-a"))
+      ).json()) as { installs: { account: string }[] };
+      expect(all.filter((one) => one.account !== "acme")).toEqual([
+        { account: "new-org", url: "https://github.com/apps/factory-new/installations/new" },
+      ]);
+      const named = await signIn("code-a", "access-new", { account: "new-org" });
+      expect(named.location).toBe("/?account=new-org");
+    } finally {
+      await env.DB.prepare(
+        "DELETE FROM worker_status WHERE account IN ('new-org', 'no-app')",
+      ).run();
+    }
+  });
+
   it("足した後に戻る道は、GitHub の付けた値を読まずに、そのアカウントの App で認可を通り直す", async () => {
     const a = await signIn("code-a");
     const returned = await call("/app/installed/acme?installation_id=999&setup_action=update", a);
@@ -997,9 +1020,9 @@ describe("環境の値に置いた、ほかのアカウントの App でのロ�
     });
   });
 
-  it("名指しした App で入れるアカウントに無ければ、選ばずに開く", async () => {
+  it("名指しした App で入れるアカウントに無くても、名前を残して開く（画面が、App を入れる道を出す）", async () => {
     const done = await signIn("code-outsider", "access-z", { account: "acme", env: two() });
-    expect(done.location).toBe("/");
+    expect(done.location).toBe("/?account=acme");
     expect(await me(done)).toEqual({
       login: "outsider",
       accounts: ["elsewhere"],

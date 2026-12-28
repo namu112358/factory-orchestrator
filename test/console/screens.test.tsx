@@ -5,6 +5,7 @@ import { cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { modesQuery } from "../../console/src/lib/api.ts";
 import { formatTime } from "../../console/src/lib/words.ts";
 import {
   adminApi,
@@ -202,6 +203,46 @@ describe("リポジトリの追加", () => {
     await openAt("/");
     const install = await screen.findByRole("link", { name: "other に GitHub App を入れる" });
     expect(install.getAttribute("href")).toBe(installs[1]?.url);
+  });
+
+  it("名指しでログインしても入れなかったアカウントには、GitHub App を入れる道を出す", async () => {
+    const url = "https://github.com/apps/factory-new/installations/new";
+    const installs = [{ account: "new-org", url }];
+    adminApi().on("GET /api/apps", { admin: false, apps: [], installs });
+    await openAt("/?account=new-org");
+    const install = await screen.findByRole("link", { name: "new-org に GitHub App を入れる" });
+    expect(install.getAttribute("href")).toBe(url);
+    cleanup();
+    await openAt("/?account=acme");
+    await screen.findByRole("link", { name: "GitHub から読み直す" });
+    expect(screen.queryByRole("link", { name: /GitHub App を入れる/u })).toBeNull();
+  });
+
+  it("登録されていないものがある間は、少しして一覧を読み直し、出そろったら止める", async () => {
+    const api = adminApi().on(`GET ${MODES}`, modesAnswer({ unregistered: ["acme/new"] }));
+    await openAt("/");
+    await screen.findByText(/登録されていないリポジトリが 1 件/u);
+    api.on(
+      `GET ${MODES}`,
+      modesAnswer({ repositories: [repository(), repository({ repository: "acme/new" })] }),
+    );
+    await waitFor(
+      async () => expect((await repositoryList()).getAllByRole("listitem")).toHaveLength(2),
+      { timeout: 4500 },
+    );
+    expect(screen.queryByText(/登録されていないリポジトリ/u)).toBeNull();
+  }, 10_000);
+
+  it("登録されないままなら、読み直しを初めの数回で止める", () => {
+    const { refetchInterval } = modesQuery("acme");
+    const at = (dataUpdateCount: number, unregistered: string[]) =>
+      typeof refetchInterval === "function" &&
+      refetchInterval({
+        state: { data: modesAnswer({ unregistered }), dataUpdateCount },
+      } as unknown as Parameters<typeof refetchInterval>[0]);
+    expect(at(5, ["acme/new"])).toBe(3000);
+    expect(at(6, ["acme/new"])).toBe(false);
+    expect(at(1, [])).toBe(false);
   });
 });
 
