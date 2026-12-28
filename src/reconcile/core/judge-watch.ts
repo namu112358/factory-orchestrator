@@ -20,7 +20,7 @@ const NEWS_MS = DAY_MS;
 /** 判定のジョブが、判定できて終わったか（ok）・できずに落ちたか。時刻の順に渡す */
 export type JudgeRun = { id: number; pr: number; ok: boolean; at: number };
 
-/** pulls: 判定の無いまま残っている PR・since: 最初に落ちた時刻 */
+/** 止まりのひと続き。pulls: 判定の無いまま残っている PR と、落ちた時刻・since: 最初に落ちた時刻 */
 type Outage = {
   pulls: Map<number, number>;
   since: number;
@@ -29,40 +29,28 @@ type Outage = {
   recoveredAt: number | null;
 };
 
-function failed(now: Outage | null, run: JudgeRun): Outage {
-  const outage: Outage =
-    now === null || now.recoveredAt !== null || run.at - now.last.at > QUIET_MS
-      ? { pulls: new Map(), since: run.at, last: run, stopped: false, recoveredAt: null }
-      : now;
-  const pulls = new Map(outage.pulls).set(run.pr, run.at);
-  const recent = [...pulls.values()].filter((at) => run.at - at <= STOPPED_WITHIN_MS);
-  const stopped = outage.stopped || recent.length >= STOPPED_PULLS;
-  return { ...outage, pulls, last: run, stopped };
+function failed(outages: Outage[], run: JudgeRun): void {
+  let outage = outages.at(-1);
+  if (outage === undefined || outage.recoveredAt !== null || run.at - outage.last.at > QUIET_MS) {
+    outage = { pulls: new Map(), since: run.at, last: run, stopped: false, recoveredAt: null };
+    outages.push(outage);
+  }
+  outage.pulls.set(run.pr, run.at);
+  outage.last = run;
+  const recent = [...outage.pulls.values()].filter((at) => run.at - at <= STOPPED_WITHIN_MS);
+  outage.stopped ||= recent.length >= STOPPED_PULLS;
 }
 
 /**
  * 落ちていた PR で通ったときだけ、直ったと読む。Claude に聞かずに決まる PR（依存の更新など）は、止まっている間も通るため、
  * ほかの PR の成功は、直った証拠にならない
  */
-function passed(now: Outage | null, run: JudgeRun): Outage | null {
-  if (now === null || !now.pulls.has(run.pr)) return now;
-  const pulls = new Map(now.pulls);
-  pulls.delete(run.pr);
-  return { ...now, pulls, recoveredAt: now.recoveredAt ?? run.at };
+function passed(outages: Outage[], run: JudgeRun): void {
+  for (const outage of outages) if (outage.pulls.delete(run.pr)) outage.recoveredAt ??= run.at;
 }
 
-/** 今の姿から、出す知らせを決める。同じ姿なら ID も同じで、受け手が 2 通めを捨てる（止まっている間は、失敗のあった日に 1 通） */
-export function judgeNotice(
-  check: string,
-  runs: readonly JudgeRun[],
-  now: number,
-): JudgeNotice | null {
-  let outage: Outage | null = null;
-  for (const run of runs) outage = run.ok ? passed(outage, run) : failed(outage, run);
-  if (outage === null || !outage.stopped) return null;
-
+function noticeOf(check: string, outage: Outage): JudgeNotice {
   const { since, last, recoveredAt } = outage;
-  if (now - (recoveredAt ?? last.at) > NEWS_MS) return null;
   const state =
     recoveredAt === null
       ? `stopped:${Math.max(since, jstDayStart(jstDay(last.at)))}`
@@ -76,4 +64,16 @@ export function judgeNotice(
     pulls: [...outage.pulls.keys()].sort((a, b) => a - b),
     lastRun: last.id,
   };
+}
+
+/**
+ * 今の姿から、出す知らせを決める。同じ姿なら ID も同じで、受け手が 2 通めを捨てる（止まっている間は、失敗のあった日に 1 通）。
+ * 直った後の失敗が、まだ出していない直った知らせを消さないよう、ひと続きごとに出す
+ */
+export function judgeNotices(check: string, runs: readonly JudgeRun[], now: number): JudgeNotice[] {
+  const outages: Outage[] = [];
+  for (const run of runs) (run.ok ? passed : failed)(outages, run);
+  return outages
+    .filter((o) => o.stopped && now - (o.recoveredAt ?? o.last.at) <= NEWS_MS)
+    .map((o) => noticeOf(check, o));
 }

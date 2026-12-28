@@ -73,7 +73,7 @@ async function watch(over: Record<string, unknown> = {}): Promise<string[]> {
 describe("判定のチェックの見張り", () => {
   it("止まったら 1 通、直ったら 1 通だけ出し、理由を付けて残す", async () => {
     await judged(11, 3, "failure");
-    await judged(12, 2, "failure");
+    await judged(12, 2, "timed_out");
     expect(await watch()).toEqual([expect.stringContaining("止まっています")]);
     expect(await watch(), "次の回では出さない").toEqual([]);
     await judged(12, 1, "success");

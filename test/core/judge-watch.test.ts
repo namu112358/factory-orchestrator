@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { type JudgeRun, judgeNotice } from "../../src/reconcile/core/judge-watch.ts";
+import { type JudgeRun, judgeNotices } from "../../src/reconcile/core/judge-watch.ts";
 import { type JudgeNotice, judgeText } from "../../src/slack/core/judge-notice.ts";
 import { isSlackNotice } from "../../src/slack/core/slack.ts";
 
@@ -17,9 +17,15 @@ const run = (pr: number, hour: number, ok: boolean): JudgeRun => ({
 });
 const bad = (pr: number, hour: number) => run(pr, hour, false);
 const good = (pr: number, hour: number) => run(pr, hour, true);
-const notice = (runs: JudgeRun[], hour: number) => judgeNotice("judge", runs, at(hour));
+const notices = (runs: JudgeRun[], hour: number) => judgeNotices("judge", runs, at(hour));
+/** 1 通まで出る場面用 */
+function notice(runs: JudgeRun[], hour: number): JudgeNotice | null {
+  const all = notices(runs, hour);
+  assert.ok(all.length <= 1);
+  return all[0] ?? null;
+}
 
-describe("止まったと読むとき（judgeNotice）", () => {
+describe("止まったと読むとき（judgeNotices）", () => {
   it("違う PR が 2 つ続けて落ちたら、最初に落ちた時刻と PR を添えて知らせる", () => {
     assert.deepEqual(notice([good(1, 0), bad(3, 1), bad(2, 2)], 3), {
       kind: "judge",
@@ -65,7 +71,7 @@ describe("止まったと読むとき（judgeNotice）", () => {
   });
 });
 
-describe("直ったと読むとき（judgeNotice）", () => {
+describe("直ったと読むとき（judgeNotices）", () => {
   const down = [bad(1, 0), bad(2, 1), bad(3, 2)];
 
   it("落ちていた PR で通ったら、残りの PR を添えて 1 度知らせる", () => {
@@ -80,9 +86,18 @@ describe("直ったと読むとき（judgeNotice）", () => {
   });
 
   it("直った同じ日にまた止まったら、別の知らせにする", () => {
-    const again = notice([...down, good(2, 3), bad(4, 4), bad(5, 5)], 6);
-    assert.equal(again?.since, at(4));
+    const [recovered, again] = notices([...down, good(2, 3), bad(4, 4), bad(5, 5)], 6);
+    assert.equal(recovered?.recoveredAt, at(3));
+    assert.deepEqual([again?.since, again?.recoveredAt], [at(4), null]);
     assert.notEqual(again?.id, notice(down, 3)?.id);
+  });
+
+  it("直った後に別の PR が 1 つ落ちても、直った知らせは消えない", () => {
+    assert.equal(notice([...down, good(2, 3), bad(4, 4)], 5)?.recoveredAt, at(3));
+  });
+
+  it("3 日より長く空いて別の PR が落ちた後でも、前に落ちた PR で通れば直ったと知らせる", () => {
+    assert.equal(notice([...down, bad(4, 80), good(1, 81)], 82)?.recoveredAt, at(81));
   });
 
   it("1 日より前に直った話は、知らせない", () => {
