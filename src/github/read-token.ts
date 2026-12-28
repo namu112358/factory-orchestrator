@@ -6,6 +6,7 @@
  * AI の PR を作る App のトークン（src/dispatch/open-pull.ts）も、同じ作り方（mintAppToken）で作る。
  */
 import { RequestError } from "@octokit/request-error";
+import { SignJWT } from "jose";
 
 import { type GithubClient, githubClient } from "./client.ts";
 import {
@@ -16,8 +17,7 @@ import {
   installationIdOf,
   installationPermissionsOf,
   isRepositoryName,
-  jwtOf,
-  jwtSigningInput,
+  jwtTimes,
   pkcs8Of,
   readTokenRequest,
 } from "./core/app-token.ts";
@@ -64,13 +64,13 @@ async function signJwt(appId: string, pem: string, now: number): Promise<string 
       false,
       ["sign"],
     );
-    const input = jwtSigningInput(appId, now);
-    const signature = await crypto.subtle.sign(
-      "RSASSA-PKCS1-v1_5",
-      key,
-      new TextEncoder().encode(input),
-    );
-    return jwtOf(input, new Uint8Array(signature));
+    const { iat, exp } = jwtTimes(now);
+    return await new SignJWT()
+      .setProtectedHeader({ alg: "RS256", typ: "JWT" })
+      .setIssuer(appId)
+      .setIssuedAt(iat)
+      .setExpirationTime(exp)
+      .sign(key);
   } catch {
     return null;
   }
