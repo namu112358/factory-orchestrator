@@ -148,13 +148,14 @@ async function writeUntilSame(
 ): Promise<void> {
   let now = await answerNow(github, rule, seen);
   if (recheck && now !== null && (await github.has(now))) return;
-  for (let pass = 0; now !== null; pass++) {
-    if (pass === PASSES) throw new Unanswered(RETRY);
+  for (let pass = 0; pass < PASSES; pass++) {
+    if (now === null) return;
     bodyOf(await github.write(now.sha, now.reason));
     const next = await answerNow(github, rule, seen);
     if (next?.sha === now.sha && next.reason === now.reason) return;
     now = next;
   }
+  if (now !== null) throw new Unanswered(RETRY);
 }
 
 /** 確かめ終えずに抜けるときは、前に書いた success を残さないように neutral を書く */

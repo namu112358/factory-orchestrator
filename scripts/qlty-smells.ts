@@ -50,18 +50,23 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 
 const recordOf = (value: unknown): Record<string, unknown> => (isRecord(value) ? value : {});
 
+const textOf = (value: unknown): string => {
+  const found = value ?? "";
+  return typeof found === "string" ? found : JSON.stringify(found);
+};
+
 const toSmell = (issue: Record<string, unknown>): Smell => {
   const location = recordOf(issue.location);
-  const message = String(issue.message ?? "");
+  const message = textOf(issue.message);
   return {
-    path: String(location.path ?? ""),
+    path: textOf(location.path),
     line: Number(recordOf(location.range).startLine ?? 0),
-    rule: String(issue.ruleKey ?? ""),
+    rule: textOf(issue.ruleKey),
     message,
     name: /\): (\S+)$/u.exec(message)?.[1] ?? "",
     // 式の項の数と入れ子の深さは、value にしきい値が入り、測った値は properties.actual に入る
     value: Number(recordOf(issue.properties).actual ?? issue.value ?? 0),
-    code: String(issue.snippet ?? ""),
+    code: textOf(issue.snippet),
   };
 };
 

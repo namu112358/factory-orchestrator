@@ -29,13 +29,14 @@ describe("このリポジトリの複雑度の例外", () => {
   });
 });
 
-it("無効化のコメントを止める規則は、.ts と .tsx で同じ", () => {
+it(".ts 用と .tsx 用に分けた規則は、中身が同じ", () => {
   const rule = (name: string): string =>
     readFileSync(new URL(`../../ast-grep/rules/${name}.yml`, import.meta.url), "utf8").replace(
       /^[\s\S]*?\nlanguage: \w+\n|^id: .*\nlanguage: \w+\n/u,
       "",
     );
-  assert.equal(rule("no-inline-suppression-tsx"), rule("no-inline-suppression"));
+  for (const name of ["no-inline-suppression", "no-nested-template-literal"])
+    assert.equal(rule(`${name}-tsx`), rule(name));
 });
 
 describe("一覧の食い違い（problemsOf）", () => {
