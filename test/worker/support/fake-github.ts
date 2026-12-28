@@ -339,7 +339,7 @@ export class FakeGithub {
   private postShared(pathname: string, request: Request): Promise<Response> | Response | null {
     if (pathname === "/graphql") return this.graphql(request);
     if (pathname === ACCESS_TOKENS_PATH) return installationToken();
-    if (/^\/repos\/[^/]+\/[^/]+\/pulls$/u.test(pathname)) return this.createPull(request);
+    if (pathname.endsWith("/pulls")) return this.createPull(request);
     return /^\/repos\/[^/]+\/[^/]+\/issues$/u.test(pathname) ? this.createIssue(request) : null;
   }
 

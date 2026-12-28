@@ -38,6 +38,7 @@ async function withPull(over: Partial<FakePull> = {}, mode: Mode = "live") {
     ...over,
   };
   f.github.pulls.push(pull);
+  f.github.permissions.set("dev-a", "write");
   await f.webhook({
     event: "pull_request",
     payload: {
@@ -94,6 +95,17 @@ describe("人の名義で開いた Claude の PR", () => {
     const { f, pull } = await withPull({ body: "人が書いた本文" });
     await f.pump();
     expectUntouched(f, pull);
+  });
+
+  it("作った人に書き込みの権限が無いか、聞けなければ、触らない", async () => {
+    const outsider = await withPull({ author: "outsider" });
+    await outsider.f.pump();
+    expectUntouched(outsider.f, outsider.pull);
+
+    const unknown = await withPull();
+    unknown.f.github.permissionFailures.set("dev-a", 503);
+    await unknown.f.pump();
+    expectUntouched(unknown.f, unknown.pull);
   });
 
   it("届くまでに、レビューが付いた・人が列に入れるコメントをした・時間が過ぎた・人が閉じた PR には触らない", async () => {

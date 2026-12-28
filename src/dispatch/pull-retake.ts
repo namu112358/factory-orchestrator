@@ -12,13 +12,17 @@ import {
   retakeOf,
 } from "../github/core/pull-retake.ts";
 import { pageRows } from "../github/core/schema.ts";
+import { fetchWriter } from "../github/writer.ts";
 import { namingOf } from "../repository/naming.ts";
 import type { GithubVerdict } from "./core/dispatch.ts";
 import { prCreator } from "./core/open-pull.ts";
 import type { Deps } from "./deps.ts";
-import { githubCall } from "./github-call.ts";
+import { CALL_TIMEOUT_MS, githubCall } from "./github-call.ts";
 import { settleLiveWrite, writeTarget } from "./issue-write.ts";
 import { openPull, type OpenPullEnv } from "./open-pull.ts";
+
+/** 作ってから 2 分のうちに、もう一度聞ける間 */
+const RETRY_SECONDS = 30;
 
 type Outcome = { verdict: GithubVerdict; reason: string };
 type Target = NonNullable<Awaited<ReturnType<typeof writeTarget>>>;
@@ -66,7 +70,7 @@ async function retake(
   const pull = retakeOf(found.body, namingOf(env));
   if (pull === null) return settled("not-needed");
   const stopped = pull.open
-    ? await close(call, isFresh(found.body, d.now()))
+    ? ((await refusal(env, d, pull.author, isFresh(found.body, d.now()))) ?? (await close(call)))
     : await resumable(call, attempts);
   return stopped ?? (await remake(env, d, call, pull));
 }
@@ -100,9 +104,22 @@ async function underway({ send, repo, pr }: Call): Promise<Outcome | null> {
   return started ? settled("underway") : null;
 }
 
-/** 閉じたら null */
-async function close(call: Call, fresh: boolean): Promise<Outcome | null> {
+/**
+ * 作り直してはいけない PR なら、その結果。公開のリポジトリでは、書き込みの権限が無い人も、今あるブランチから PR を開ける。
+ * 権限を聞けなければ、閉じずに受け直す
+ */
+async function refusal(env: Env, d: Deps, author: string, fresh: boolean): Promise<Outcome | null> {
   if (!fresh) return settled("too-old");
+  const writer = await fetchWriter(env, author, d.fetch as typeof fetch, {
+    timeoutMs: CALL_TIMEOUT_MS,
+  });
+  if (writer === null)
+    return { verdict: { kind: "retry", delaySeconds: RETRY_SECONDS }, reason: "read-failed" };
+  return writer ? null : settled("no-permission");
+}
+
+/** 閉じたら null */
+async function close(call: Call): Promise<Outcome | null> {
   const moving = await underway(call);
   if (moving !== null) return moving;
   const closed = await patchState(call, "closed");
