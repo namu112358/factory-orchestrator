@@ -1,0 +1,30 @@
+{
+  "$schema": "../node_modules/fallow/rule-pack-schema.json",
+  "version": 1,
+  "name": "no-code-injection",
+  // fallow config rule-pack init --template ai-safe-repo のうち、no-shell は入れない。フックとテストが正しく使う
+  // spawn と、ただのタイマー（setTimeout）を指すため
+  "description": "文字列をコードとして実行する書き方と、生の HTML の書き込みを止める",
+  "rules": [
+    {
+      "id": "no-dynamic-code",
+      "kind": "banned-call",
+      "callees": ["eval", "Function", "*.eval", "*.Function"],
+      "message": "文字列をコードとして実行しない",
+      "severity": "error",
+    },
+    {
+      "id": "no-raw-html",
+      "kind": "banned-call",
+      "callees": [
+        "*.insertAdjacentHTML",
+        "document.write",
+        "document.writeln",
+        "*.document.write",
+        "*.document.writeln",
+      ],
+      "message": "生の HTML を書き込まない（React の要素で組み立てる）",
+      "severity": "error",
+    },
+  ],
+}
