@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Delivery } from "../../src/director/director.ts";
 import { promiseOf } from "../../src/flow/core/promise.ts";
 import { forwardPending } from "../../src/ingest/forward.ts";
+import type { SessionRun } from "../../src/telemetry/core/axiom.ts";
 import { MAX_RECORDS } from "../../src/telemetry/core/otlp.ts";
 import {
   handleOtlpLogs,
@@ -21,11 +22,11 @@ const OTLP_KEY = "test-otlp-key";
 const otlpEnv: OtlpEnv = { ...env, OTLP_KEY };
 /** 受け口がオーケストレーターへ渡した出来事を控える env（オーケストレーターには届けない） */
 const handed: Delivery[] = [];
-const capturingEnv: OtlpEnv = {
+const capturingEnvWith = (sessionRun: SessionRun | null): OtlpEnv => ({
   ...otlpEnv,
   DIRECTOR: {
     getByName: () => ({
-      sessionRun: () => Promise.resolve(null),
+      sessionRun: () => Promise.resolve(sessionRun),
       owner: () => Promise.resolve("unknown"),
       receive: (d: Delivery) =>
         promiseOf(() => {
@@ -34,7 +35,8 @@ const capturingEnv: OtlpEnv = {
         }),
     }),
   } as unknown as Env["DIRECTOR"],
-};
+});
+const capturingEnv = capturingEnvWith(null);
 const handedLike = (prefix: string) => handed.filter((d) => d.deliveryId.startsWith(prefix));
 const SECRET = "プロンプトに書いた秘密の文-ZQX81";
 const T = Date.UTC(2026, 11, 15, 1, 0, 0);
@@ -137,6 +139,16 @@ describe("POST /otlp/v1/logs・/otlp/v1/metrics の鍵と形", () => {
     expect((await postMetrics({ resourceMetrics: [1] })).status).toBe(400);
     const big = JSON.stringify({ resourceLogs: [], pad: "x".repeat(MAX_OTLP_BODY) });
     expect((await handleOtlpLogs(request("/otlp/v1/logs", big), otlpEnv)).status).toBe(413);
+  });
+
+  it("本文が小さくても、申告の長さ（content-length）が上限を超えたら 413", async () => {
+    const declared = (length: number) => {
+      const req = request("/otlp/v1/logs", JSON.stringify(logs([])));
+      req.headers.set("content-length", String(length));
+      return handleOtlpLogs(req, otlpEnv);
+    };
+    expect((await declared(MAX_OTLP_BODY)).status).toBe(200);
+    expect((await declared(MAX_OTLP_BODY + 1)).status).toBe(413);
   });
 
   it("記録・点の数が上限を超えたら 413 で、何も入れない", async () => {
@@ -599,6 +611,28 @@ describe("POST /otlp/v1/logs の残し方", () => {
       .bind(pending!.delivery_id)
       .first<{ forwarded_at: number | null }>();
     expect(after?.forwarded_at, "毎時の渡し直しで印を付けた").not.toBeNull();
+  });
+});
+
+describe("POST /otlp/v1/logs の生存の印の重なり", () => {
+  it("同じ回の生存の印が、Issue と回の属性からも、2 つのセッションの ID からも見つかっても、1 回だけ渡す", async () => {
+    const issue = 1304;
+    const knowingEnv = capturingEnvWith({ issue, run: 1 });
+    const attributed = logs(
+      [record("tool_result", newSession(), 1, [])],
+      [int("factory.issue", issue), int("factory.round", 1)],
+    );
+    const bySession = logs([
+      record("tool_result", newSession(), 2, []),
+      record("tool_result", newSession(), 3, []),
+    ]);
+    const send = (...parts: ReturnType<typeof logs>[]) =>
+      postLogs({ resourceLogs: parts.flatMap((p) => p.resourceLogs) }, {}, knowingEnv);
+
+    expect((await send(bySession)).status).toBe(200);
+    expect(handedLike(`otlp:${issue}:1:`), "セッションの ID どうしの重なり").toHaveLength(1);
+    expect((await send(attributed, bySession)).status).toBe(200);
+    expect(handedLike(`otlp:${issue}:1:`), "属性とセッションの ID の重なり").toHaveLength(2);
   });
 });
 

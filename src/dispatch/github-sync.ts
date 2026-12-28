@@ -110,18 +110,51 @@ export async function handleGithubSyncBatch(
   for (const message of await oneProtectionsCheck(batch.messages, env)) {
     if (deps.slackPress && (await deps.slackPress(message))) continue;
     if (await handleOtherKind(message, env, director, d)) continue;
-    if (!isLabelSync(message.body)) {
-      console.error("ラベルの写しの形が合いません", message.id);
-      message.ack();
-      continue;
-    }
-    if (isShadow(env.DIRECTOR_MODE)) {
-      console.warn("影なので、ラベルの写しを GitHub に書かずに捨てます", message.body);
-      message.ack();
-      continue;
-    }
-    await syncOne(message as Message<LabelSync>, env, director, d);
+    await handleLabelSync(message, env, director, d);
   }
+}
+
+async function handleLabelSync(
+  message: Message<unknown>,
+  env: Env,
+  director: LabelDirector,
+  d: Deps,
+): Promise<void> {
+  if (!isLabelSync(message.body)) {
+    console.error("ラベルの写しの形が合いません", message.id);
+    message.ack();
+    return;
+  }
+  if (isShadow(env.DIRECTOR_MODE)) {
+    console.warn("影なので、ラベルの写しを GitHub に書かずに捨てます", message.body);
+    message.ack();
+    return;
+  }
+  await syncOne(message as Message<LabelSync>, env, director, d);
+}
+
+/** オーケストレーターが書かせなかった写し。busy は後で受け直し、stale（古い・もう書いた）は記録して捨てる */
+async function skipSync(
+  message: Message<LabelSync>,
+  env: Env,
+  refusal: Extract<BeginLabel, { go: false }>,
+  d: Deps,
+): Promise<void> {
+  if (refusal.reason === "busy") {
+    message.retry({ delaySeconds: refusal.retryAfterSeconds });
+    return;
+  }
+  await recordWrite(env, {
+    issue: message.body.issue,
+    kind: "label",
+    seq: message.body.seq,
+    result: "stale",
+    httpStatus: null,
+    graphql: null,
+    attempts: message.attempts,
+    at: d.now(),
+  });
+  message.ack();
 }
 
 async function syncOne(
@@ -139,21 +172,8 @@ async function syncOne(
     message.retry({ delaySeconds: DEFAULT_RETRY_AFTER_SECONDS });
     return;
   }
-  const record = { issue: sync.issue, kind: "label" as const, seq: sync.seq };
   if (!begin.go) {
-    if (begin.reason === "busy") {
-      message.retry({ delaySeconds: begin.retryAfterSeconds });
-      return;
-    }
-    await recordWrite(env, {
-      ...record,
-      result: "stale",
-      httpStatus: null,
-      graphql: null,
-      attempts: message.attempts,
-      at: d.now(),
-    });
-    message.ack();
+    await skipSync(message, env, begin, d);
     return;
   }
   let outcome: WriteOutcome;
@@ -170,7 +190,9 @@ async function syncOne(
     console.error("書き終えたことをオーケストレーターに知らせられませんでした", message.id, error);
   }
   await recordWrite(env, {
-    ...record,
+    issue: sync.issue,
+    kind: "label",
+    seq: sync.seq,
     result,
     httpStatus: outcome.httpStatus,
     graphql: null,

@@ -510,26 +510,25 @@ describe("人の番に入ったときの DM", () => {
 
 describe("DM の宛先を読む GitHub の Issue", () => {
   it("Issue を読めないとき、上限・5xx・届かないは受け直し（受け直しの上限まで）、ほか（404 など）は github・閉じていれば closed で残す", async () => {
-    const cases: [string, () => Response, "retry" | "github" | "closed"][] = [
-      [
-        "上限",
-        () => new Response("", { status: 403, headers: { "x-ratelimit-remaining": "0" } }),
-        "retry",
-      ],
-      ["5xx", () => new Response("", { status: 502 }), "retry"],
+    const none = { "x-ratelimit-remaining": "0" };
+    // 受け直すものは、1 回めの受け取りで待つ秒数
+    const cases: [string, () => Response, number | "github" | "closed"][] = [
+      ["上限", () => new Response("", { status: 403, headers: none }), 60],
+      ["上限（429）", () => new Response("", { status: 429 }), 60],
+      ["5xx", () => new Response("", { status: 502 }), 60],
       [
         "届かない",
         () => {
           throw new TypeError("fetch failed");
         },
-        "retry",
+        30,
       ],
       [
         "時間切れ",
         () => {
           throw new DOMException("timed out", "AbortError");
         },
-        "retry",
+        30,
       ],
       ["無い", () => new Response("{}", { status: 404 }), "github"],
       ["権限が無い", () => new Response("{}", { status: 403 }), "github"],
@@ -537,7 +536,7 @@ describe("DM の宛先を読む GitHub の Issue", () => {
       ["閉じている", () => Response.json({ number: 1, state: "closed" }), "closed"],
     ];
     for (const [i, [name, answer, outcome]] of cases.entries()) {
-      const retry = outcome === "retry";
+      const retry = typeof outcome === "number";
       const fake = new FakeSlack();
       fake.issueAnswer = answer;
       const id = `n-14${i}`;
@@ -546,8 +545,10 @@ describe("DM の宛先を読む GitHub の Issue", () => {
       expect(fake.posts, name).toEqual([]);
       if (retry) {
         expect(result.retryMessages, name).toEqual([
-          expect.objectContaining({ delaySeconds: expect.any(Number) }),
+          expect.objectContaining({ delaySeconds: outcome }),
         ]);
+        const third = await deliver(fake, [notice], slackEnv(), 3);
+        expect(third.retryMessages[0]?.delaySeconds, name).toBe(120);
         expect(await rows("id = ?", id), name).toEqual([]);
       }
       // 受け直す誤りも、受け直しの上限では受け直さずに github で残す

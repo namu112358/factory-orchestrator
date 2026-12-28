@@ -429,6 +429,66 @@ function rowsInDirector(f: Factory, sql: string): Promise<unknown[]> {
   return runInDurableObject(f.stub, (_i, state) => state.storage.sql.exec(sql).toArray());
 }
 
+describe("PR の版の記録", () => {
+  it("知っている版にチェックとレビューが来ても、版の記録を積まない", async () => {
+    const f = await Factory.create("live");
+    const issue = 7907;
+    const pr = 7918;
+    await f.webhook(pullEvent(issue, pr, "opened", f.now));
+    await f.settle();
+
+    // D1 を止めて、送り待ちに積んだ記録を残す
+    f.directorDbDown = true;
+    await f.webhook(ci(issue, pr, "success", f.now, SHA1));
+    await f.webhook(reviewEvent(issue, pr, f.now, SHA1, BODY.clear, "approved"));
+
+    const waiting = (await rowsInDirector(f, "SELECT record FROM outbox ORDER BY seq")) as {
+      record: string;
+    }[];
+    const kinds = waiting.map((r) => (JSON.parse(r.record) as { kind: string }).kind);
+    expect(kinds).toEqual(expect.arrayContaining(["check", "review"]));
+    expect(kinds).not.toContain("revision");
+  });
+
+  it.each([
+    {
+      name: "チェック",
+      early: (f: Factory) => ci(7908, 7919, "success", f.now, SHA1),
+    },
+    {
+      name: "レビュー",
+      early: (f: Factory) => reviewEvent(7908, 7919, f.now, SHA1, BODY.clear, "approved"),
+    },
+  ])(
+    "$name が PR の出来事より先に来た版は、差分の大きさを 0 でなく null にする",
+    async ({ early }) => {
+      const f = await Factory.create("live");
+      await f.webhook(early(f));
+
+      expect(
+        await rows("SELECT pr, sha, seq, additions, deletions, changed_files FROM pr_revisions"),
+      ).toEqual([
+        { pr: 7919, sha: SHA1, seq: 1, additions: null, deletions: null, changed_files: null },
+      ]);
+    },
+  );
+
+  it("Issue を引けないまま覚えた版に、Issue の分かる出来事が来たら、記録にその Issue が入る", async () => {
+    const f = await Factory.create("live");
+    const issue = 7909;
+    const pr = 7920;
+    // head のリポジトリが分からないチェックは、fork と分けられないので Issue を引けない
+    const check = ci(issue, pr, "success", f.now, SHA1);
+    for (const row of check.payload.check_run.pull_requests)
+      Reflect.deleteProperty(row.head, "repo");
+    await f.webhook(check);
+    expect(await rows("SELECT pr, issue FROM pr_revisions")).toEqual([{ pr, issue: null }]);
+
+    await f.webhook(pullEvent(issue, pr, "opened", f.now));
+    expect(await rows("SELECT pr, issue FROM pr_revisions")).toEqual([{ pr, issue }]);
+  });
+});
+
 describe("閉じた PR の見分け", () => {
   it("前の PR が閉じた出来事が遅れて届いても、今の PR が開いていればレビュー待ちのまま。今の PR が閉じたら人待ち（PR が閉じた）", async () => {
     const f = await Factory.create("live");
