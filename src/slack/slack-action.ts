@@ -24,7 +24,7 @@ import {
  * 断る応答を作る。理由の印を付けて数えるのは ingest（src/ingest/rejection.ts）で、slack は ingest を読めない（モジュールの向き）ので、
  * src/index.ts が渡す
  */
-export type SlackReject = (
+type SlackReject = (
   error: string,
   status: number,
   reason: "not-configured" | "no-signature" | "too-large" | "bad-signature",

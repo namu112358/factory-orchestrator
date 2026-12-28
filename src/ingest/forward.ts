@@ -97,7 +97,7 @@ export async function keepAside(
 export type Handover = "delivered" | "duplicate" | "inbox" | "failed";
 
 /** 待つ（テストで差し替える） */
-export type Sleep = (ms: number) => Promise<void>;
+type Sleep = (ms: number) => Promise<void>;
 
 const sleep: Sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -202,7 +202,7 @@ async function forwardRow(env: Env, row: InboxRow): Promise<void> {
 }
 
 /** failed: 次の回に試す・skipped: 失敗が続いて飛ばした・more: 上限で止め、残りがある */
-export type ForwardResult = { forwarded: number; failed: number; skipped: number; more: boolean };
+type ForwardResult = { forwarded: number; failed: number; skipped: number; more: boolean };
 
 type PendingRow = InboxRow & { attempts: number };
 

@@ -375,7 +375,7 @@ export function axiomRetryDelayMs(attempts: number): number {
   return 1_000 * Math.max(1, Math.floor(attempts));
 }
 
-export type AxiomVerdict =
+type AxiomVerdict =
   | { action: "sent" }
   | { action: "retry"; delayMs: number }
   | { action: "give-up"; reason: "rejected" | "attempts" | "deadline" };
@@ -423,7 +423,7 @@ export const ZERO_AXIOM_COUNTS: AxiomCounts = {
 };
 
 /** `GET /state` の axiom */
-export type AxiomView = {
+type AxiomView = {
   enabled: boolean;
   attempted: number;
   sent: number;

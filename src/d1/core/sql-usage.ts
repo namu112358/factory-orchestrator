@@ -70,7 +70,7 @@ export function usageView(
   };
 }
 
-export type UsageAlert = { kind: "read" | "written"; rows: number; limit: number; ratio: number };
+type UsageAlert = { kind: "read" | "written"; rows: number; limit: number; ratio: number };
 
 export function usageAlerts(view: UsageView, alertRatio: number): UsageAlert[] {
   const alerts: UsageAlert[] = [];
@@ -138,7 +138,7 @@ export const DIRECTOR_OPS = [
   "schema",
   "other",
 ] as const;
-export type DirectorOp = (typeof DIRECTOR_OPS)[number];
+type DirectorOp = (typeof DIRECTOR_OPS)[number];
 
 /** ここに無い名前は、中から呼ぶメソッド（動きを変えない） */
 const DIRECTOR_OP_OF: Readonly<Record<string, DirectorOp>> = {

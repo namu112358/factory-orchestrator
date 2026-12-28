@@ -113,17 +113,17 @@ type Row<K extends Exclude<keyof Schemas, "flow">> = v.InferOutput<Schemas[K]>;
 type Narrow<T, N> = Omit<T, keyof N> & N;
 
 type LabelDef = Narrow<Row<"LabelRow">, { name: StatusLabel; addedBy: readonly Actor[] }>;
-export type JobDef = Narrow<Row<"JobRow">, { id: Job; phase: Phase }>;
-export type EndDef = Narrow<
+type JobDef = Narrow<Row<"JobRow">, { id: Job; phase: Phase }>;
+type EndDef = Narrow<
   Row<"EndRow">,
   { id: RunEnd; jobs: readonly Job[]; wait: WaitReason | null; adds: readonly StatusLabel[] }
 >;
 /** unlock: 自動で解く条件（null なら、人がラベルを外すまで待つ）・humanRelease: 人がラベルを外して解けるか */
-export type WaitDef = Narrow<
+type WaitDef = Narrow<
   Row<"WaitRow">,
   { id: WaitReason; kind: WaitKind | null; slack: HumanReason | null }
 >;
-export type SlackDef = Narrow<Row<"SlackRow">, { id: HumanReason }>;
+type SlackDef = Narrow<Row<"SlackRow">, { id: HumanReason }>;
 /**
  * リファインメントの枠と並びの順を決めるラベル。人か見立てが付ける。rank は小さいほど先（exclude は null）
  */
@@ -137,7 +137,7 @@ type ScopeDef = Readonly<Record<ScopeLine, Readonly<Record<ScopedKind, string>>>
 /** AI が作った PR に人のレビューを頼む危険度の線（triage のラベルの名前。その rank 以上が要る） */
 type ReviewDef = Readonly<{ risk: string }>;
 
-export type Flow = {
+type Flow = {
   labels: readonly LabelDef[];
   jobs: readonly JobDef[];
   ends: readonly EndDef[];

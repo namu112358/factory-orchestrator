@@ -30,7 +30,7 @@ export type CatchUpView = {
 };
 
 /** オーケストレーターが渡すもの。差し替えの口を引けるよう、env・githubFetch などは呼ぶたびにオーケストレーターから引く */
-export type CatchUpHost = {
+type CatchUpHost = {
   /** オーケストレーターの数える包み（catch_up_last） */
   sql: SqlExec;
   /** 数えに入れない本物の SQLite（catch_up。数えの書き出しの関門の中からも読み書きする） */
