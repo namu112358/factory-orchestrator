@@ -25,6 +25,8 @@ export type LabelDirector = {
 export type Deps = {
   fetch: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
   now: () => number;
+  /** 置き直すまで待つ（テストで、実時間を待たないために差し替える） */
+  sleep?: (ms: number) => Promise<void>;
 };
 
 export const defaultDeps = (): Deps => ({
