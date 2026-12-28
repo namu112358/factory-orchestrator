@@ -77,4 +77,4 @@ Copyright (C) 2026 namu112358
 
 GNU General Public License の version 3 だけです（SPDX: `GPL-3.0-only`。後の版は選べません）。全文は [LICENSE](LICENSE) にあります。
 
-ほかの所から写したもの（shadcn/ui の部品と gh-stack の skill）は、元のライセンスに従います。場所と元の表示は [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) にあります。
+ほかの所から写したもの（shadcn/ui の部品と、gh-stack・Fallow の skill）は、元のライセンスに従います。場所と元の表示は [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) にあります。
