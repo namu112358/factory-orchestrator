@@ -21,17 +21,6 @@
           }
         ]
       }
-    },
-    {
-      "files": ["test/worker/support/fake-github.ts"],
-      "rules": {
-        "complexity": [
-          "error",
-          {
-            "max": 33
-          }
-        ]
-      }
     }
   ]
 }
