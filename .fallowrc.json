@@ -51,6 +51,9 @@
     "route-collision": "error",
     "dynamic-segment-name-conflict": "error"
   },
+  // 見つからないもの: 名前を付け替えた呼び出し・innerHTML への代入・dangerouslySetInnerHTML・呼び出しの結果や添字に直に
+  // つなげた形（document.querySelector("a")?.insertAdjacentHTML(…)）・別の名前で持つ document（el.ownerDocument.write）など
+  "rulePacks": ["rule-packs/no-code-injection.jsonc"],
   // 重複を探す範囲と厳しさを、Fallow 3 の既定のままにする（4 の既定は、テストの台も外す）
   "duplication": {
     "mode": "exact",
