@@ -5,7 +5,7 @@ import { cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { modesQuery } from "../../console/src/lib/api.ts";
+import { modesQuery, type Port } from "../../console/src/lib/api.ts";
 import { formatTime } from "../../console/src/lib/words.ts";
 import {
   adminApi,
@@ -697,6 +697,101 @@ describe("リポジトリ", () => {
   });
 });
 
+describe("起動用 API の、登録した人ごとのまとまり", () => {
+  /** まとまりごとの、見出しと、行の文（最後の起動の結果まで） */
+  const groups = async () => {
+    const section = await screen.findByRole("region", { name: "起動用 API" });
+    return within(section)
+      .getAllByRole("list", { name: /の起動用 API$/u })
+      .map((list) => ({
+        head: list.previousElementSibling?.textContent,
+        rows: within(list)
+          .getAllByRole("listitem")
+          .map((row) => row.textContent),
+      }));
+  };
+  const openWith = async (...ports: Partial<Port>[]) => {
+    adminApi().on(`GET ${PORTS}`, portsAnswer({ ports: ports.map((port) => portOf(port)) }));
+    await openAt("/");
+  };
+
+  it("1 人の登録がいくつあっても、名前とログイン名は 1 回だけ出す", async () => {
+    await openWith({ kind: "refine", token_tail: "AA11" }, { token_tail: "BB22" });
+    expect(await groups()).toEqual([
+      {
+        head: "workdev-a",
+        rows: [
+          "リファインメントトークン …AA11まだ起動していません",
+          "実装トークン …BB22まだ起動していません",
+        ],
+      },
+    ]);
+  });
+
+  it("2 人の登録が交互に届いても、本人のまとまりにだけ、届いた順で入れる。操作は 1 件ずつ残す", async () => {
+    await openWith(
+      { login: "dev-b", label: "team", token_tail: "AA11" },
+      { token_tail: "BB22" },
+      { login: "dev-b", label: "team", kind: "refine", token_tail: "CC33", current: false },
+      { kind: "refine", token_tail: "DD44" },
+    );
+    const care = "鍵が替わったので、登録し直してください";
+    expect(await groups()).toEqual([
+      {
+        head: "teamdev-b",
+        rows: ["実装トークン …AA11まだ起動していません", `リファインメントトークン …CC33${care}`],
+      },
+      {
+        head: "workdev-a",
+        rows: [
+          "実装トークン …BB22まだ起動していません",
+          "リファインメントトークン …DD44まだ起動していません",
+        ],
+      },
+    ]);
+    expect(screen.getByText(care).className).toContain("text-destructive");
+    const names = (what: RegExp) =>
+      screen.getAllByRole("button", { name: what }).map((b) => b.getAttribute("aria-label"));
+    expect(names(/を消す$/u)).toEqual([
+      "dev-b の起動用 API（実装・1 番め）を消す",
+      "dev-b の起動用 API（リファインメント・1 番め）を消す",
+      "dev-a の起動用 API（実装・1 番め）を消す",
+      "dev-a の起動用 API（リファインメント・1 番め）を消す",
+    ]);
+    expect(names(/の名前を変える$/u)).toEqual([
+      "dev-a の起動用 API（実装・1 番め）の名前を変える",
+      "dev-a の起動用 API（リファインメント・1 番め）の名前を変える",
+    ]);
+  });
+
+  it("Claude のアカウントが登録ごとに違うか、空のものが混ざれば、行に出す。どれも空なら、ログイン名だけを出す", async () => {
+    await openWith(
+      { label: "main", token_tail: "AA11" },
+      { label: "me@example.com", slot: 1, token_tail: "BB22" },
+      { login: "dev-b", label: "", token_tail: "CC33" },
+      { login: "dev-b", label: "team", kind: "refine", token_tail: "DD44" },
+      { login: "dev-c", label: "", token_tail: "EE55" },
+    );
+    expect(await groups()).toEqual([
+      {
+        head: "dev-a",
+        rows: [
+          "main実装1 番めトークン …AA11まだ起動していません",
+          "me@example.com実装2 番めトークン …BB22まだ起動していません",
+        ],
+      },
+      {
+        head: "dev-b",
+        rows: [
+          "実装トークン …CC33まだ起動していません",
+          "teamリファインメントトークン …DD44まだ起動していません",
+        ],
+      },
+      { head: "dev-c", rows: ["実装トークン …EE55まだ起動していません"] },
+    ]);
+  });
+});
+
 describe("起動用 API の登録と削除", () => {
   it("起動用 API を登録する。送った後は閉じ、断られたら理由を出して開いたままにする", async () => {
     const api = adminApi().on(`PUT ${PORTS}`, { error: "許していない URL です" }, 400);
@@ -771,7 +866,8 @@ describe("起動用 API の登録と削除", () => {
     adminApi().on(`GET ${PORTS}`, portsAnswer({ ports }));
     await openAt("/");
     const list = await screen.findByRole("region", { name: "起動用 API" });
-    expect(within(list).getAllByRole("listitem")).toHaveLength(2);
+    const own = within(list).getByRole("list", { name: "dev-a の起動用 API" });
+    expect(within(own).getAllByRole("listitem")).toHaveLength(2);
     expect(within(list).queryByText(/使う順|番め/u)).toBeNull();
   });
 
