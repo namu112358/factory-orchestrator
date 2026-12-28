@@ -192,6 +192,24 @@ describe("Axiom のテスト送信", () => {
     expect(written.map(({ dataset }) => dataset)).toEqual(Object.values(SETS));
   });
 
+  it("登録した直後も、消した直後も、今の設定で試す", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      await tryIt();
+      vi.setSystemTime(Date.now() + 3_000);
+      await connect();
+      written = [];
+      await tryIt();
+      vi.setSystemTime(Date.now() + 3_000);
+      await disconnectAxiom(consoleEnv, BOSS, "acme");
+      await tryIt();
+      const hosts = written.map(({ url }) => new URL(url).host);
+      expect([...new Set(hosts)]).toEqual([DOMAIN, "axiom.invalid"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("登録が無ければ環境の値で試し、書けなければ理由を返す", async () => {
     statuses["traces"] = 403;
     const got = await tryIt();

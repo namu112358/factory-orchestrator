@@ -47,6 +47,8 @@ const slackUsersSchema = v.object({
   login: v.string(),
   /** ほかの人の宛先も変えられるか */
   admin: v.boolean(),
+  /** 配るときに置いた対応の形が合わず、DM が止まっているか */
+  broken: v.boolean(),
   /** 変えられない人には、自分の分だけ */
   users: v.array(
     v.object({

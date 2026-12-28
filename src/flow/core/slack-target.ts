@@ -22,6 +22,21 @@ export function parseSlackUsers(text: string | undefined): Map<string, string> {
   return users;
 }
 
+/** 誤りのときは、対応の無い人と分けて記録する（設定を直す手がかり） */
+export function slackUsersBroken(text: string | undefined): boolean {
+  if (!text) return false;
+  let json: unknown;
+  try {
+    json = JSON.parse(text);
+  } catch {
+    return true;
+  }
+  if (typeof json !== "object" || json === null || Array.isArray(json)) return true;
+  return Object.entries(json).some(
+    ([login, id]) => login.length === 0 || typeof id !== "string" || !SLACK_USER.test(id),
+  );
+}
+
 /** テスト送信の終わり方。Slack が断ったときは、Slack の誤りの名前がそのまま入る */
 export type SlackTestResult =
   | "sent"

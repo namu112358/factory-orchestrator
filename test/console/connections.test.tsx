@@ -31,6 +31,7 @@ const TESTS = "/api/accounts/acme/slack-tests";
 const usersOf = (admin: boolean, ...users: [string, string][]) => ({
   login: "dev-a",
   admin,
+  broken: false,
   placed: [{ login: "octocat", slack_id: "U0OCTOCAT" }],
   users: users.map(([login, id]) => ({ login, slack_id: id, updated_by: "boss", updated_at: 1 })),
 });
@@ -205,6 +206,12 @@ describe("Slack の宛先", () => {
       ]),
     );
   });
+});
+
+it("配るときに置いた対応の形が合わないときは、DM が止まっていると言う", async () => {
+  slackApi().on(`GET ${USERS}`, { ...usersOf(true), broken: true, placed: [] });
+  await openAt("/connections");
+  expect(await screen.findByText(/DM が止まっています/u)).toBeDefined();
 });
 
 describe("Axiom の連携", () => {

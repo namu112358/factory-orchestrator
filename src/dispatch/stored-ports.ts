@@ -1,5 +1,5 @@
 import { login } from "../flow/core/person.ts";
-import { parseSlackUsers } from "../flow/core/slack-target.ts";
+import { parseSlackUsers, slackUsersBroken } from "../flow/core/slack-target.ts";
 import { appInstallationPermissions, appOwner } from "../github/read-token.ts";
 import { TOOL_SETTINGS } from "../repository/core/naming.ts";
 import { missingAppPermissions } from "./core/app-permissions.ts";
@@ -220,6 +220,8 @@ function workerFacts(env: object, read: { portKey: boolean; appMissing: string[]
     axiom_env: axiomConfigOf(env as AxiomVars) !== null,
     // 管理画面が、環境の値の対応を出し、ほかの人の ID を取る登録を断るのに使う（ID は秘密の値ではない）
     slack_users: Object.fromEntries(parseSlackUsers(String(values["SLACK_USERS"] ?? ""))),
+    // 形の合わない組があると、登録が 1 人も無い間は DM が止まる（管理画面が、使っていると出さないため）
+    slack_users_broken: slackUsersBroken(String(values["SLACK_USERS"] ?? "")),
     port_key: read.portKey,
     default_port: has("ROUTINE_FIRE_URL") && has("ROUTINE_FIRE_TOKEN"),
     default_ports: has(DEFAULT_PORTS_NAME),

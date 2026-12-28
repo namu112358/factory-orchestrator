@@ -42,7 +42,10 @@ export const listSlackUsers = (env: PortsEnv, who: Session, account: string): Pr
     )
       .bind(account)
       .all<User>();
-    const placed = Object.entries((await factsOf(env, account))?.slack_users ?? {})
+    const facts = await factsOf(env, account);
+    // 登録が 1 人でもあれば、本体の Worker は形の合う組だけを重ねるので、DM は止まらない
+    const broken = facts?.slack_users_broken === true && results.length === 0;
+    const placed = Object.entries((broken ? null : facts?.slack_users) ?? {})
       .filter(([login, id]) => !results.some((u) => u.login === login || u.slack_id === id))
       .map(([login, id]) => ({ login, slack_id: id }));
     const shown = ({ login }: { login: string }) => admin || login === self;
@@ -51,6 +54,7 @@ export const listSlackUsers = (env: PortsEnv, who: Session, account: string): Pr
       body: {
         login: self,
         admin,
+        broken,
         users: results.filter(shown),
         placed: placed.filter(shown),
       },

@@ -2,7 +2,7 @@ import { RequestError } from "@octokit/request-error";
 
 import { isShadow } from "../director/contract.ts";
 import { DEFAULT_RETRY_AFTER_SECONDS } from "../dispatch/core/dispatch.ts";
-import { parseSlackUsers } from "../flow/core/slack-target.ts";
+import { parseSlackUsers, slackUsersBroken } from "../flow/core/slack-target.ts";
 import { type GithubClient, githubClient, shownError } from "../github/client.ts";
 import { readToken, type WriteTokenEnv } from "../github/read-token.ts";
 import { routePrefix } from "../repository/core/registry.ts";
@@ -36,7 +36,6 @@ import {
   type RestNotice,
   type SqlUsage,
   SLACK_MAX_ATTEMPTS,
-  slackUsersBroken,
   type SlackNotice,
   slackError,
   slackMessageRef,
