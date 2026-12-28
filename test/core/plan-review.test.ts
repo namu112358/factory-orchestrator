@@ -400,6 +400,24 @@ describe("親のレビューの止める指摘・止めない指摘（cebd40f �
     assert.ok(types(p).includes("stop-run"));
   });
 
+  for (const [name, seen] of [
+    ["next:human が付いた", { labels: [...WORKING, LABELS.human] }],
+    ["state:needs-help が付いた", { labels: [...WORKING, LABELS.help] }],
+    ["Issue が閉じた", { open: false, labels: WORKING }],
+  ] as const) {
+    it(`PR が開いたまま、起こし直しの回が終わっていないときに人が止めた（${name}）→ 起こし直しの回は降ろさない`, () => {
+      const at = T0 + 5 * HOUR;
+      const rereview = run({ run: 2, job: "rereview", pr: 20, sha: "a1", requestedAt: at });
+      const p = plan(
+        ledger([implemented(), rereview]),
+        observed({ ...seen, pull: pull() }),
+        at + MIN,
+      );
+      assert.ok(!types(p).includes("end-run"));
+      assert.ok(!types(p).includes("stop-run"));
+    });
+  }
+
   it("人が state:needs-* を外したが next:implement が無い → 人待ちのまま、足りないもの（next:implement）を 1 回知らせる", () => {
     const blocked = run({ run: 1, job: "implement", end: "blocked", endedAt: T0 + HOUR });
     const l = ledger([blocked], [waitRow({ reason: "answer", since: T0 + HOUR, run: 1 })]);
