@@ -28,13 +28,7 @@ import type { Owners } from "../../dispatch/core/slot.ts";
  */
 import { JOB_DEF, WAIT_DEF } from "../../flow/core/flow.ts";
 import { LABELS, type LabelFlags, labelFlags } from "../../flow/core/labels.ts";
-import {
-  AI_DEADLINE_MS,
-  MAX_EXPIRED,
-  MAX_FIRE_WAIT_MS,
-  OUTSIDE_DEADLINE_MS,
-  START_DEADLINE_MS,
-} from "../../flow/core/rules.ts";
+import { MAX_EXPIRED, OUTSIDE_DEADLINE_MS, START_DEADLINE_MS } from "../../flow/core/rules.ts";
 import { needsReview, queueRank, refineLaneOf } from "../../flow/core/triage.ts";
 import {
   type IssueState,
@@ -55,6 +49,7 @@ import { waitOfEnd } from "./end-wait.ts";
 import { initialState, selectToStart } from "./gate.ts";
 import { handover } from "./handover.ts";
 import { LABEL_SINK, type Sink, type Stake, type Write, writesOf } from "./label-of.ts";
+import { liveRun } from "./live-run.ts";
 import { autoPick, blockedStart, excludedStart, linkedPlan, nextWork } from "./next-work.ts";
 import { failed, halted, headChanged, passed, noLongerPassing } from "./pull-state.ts";
 import { fixNext, makesPull } from "./reassess.ts";
@@ -245,15 +240,6 @@ const max = (...xs: (number | null | undefined)[]): number | null => {
   return ns.length === 0 ? null : Math.max(...ns);
 };
 
-function runDeadline(run: RunRow): { at: number; end: "expired" | "fire-failed" } {
-  if (run.firedAt === null) return { at: run.requestedAt + MAX_FIRE_WAIT_MS, end: "fire-failed" };
-  if (run.claimedAt === null) return { at: run.firedAt + START_DEADLINE_MS, end: "expired" };
-  return {
-    at: (max(run.claimedAt, run.aliveAt) ?? run.claimedAt) + AI_DEADLINE_MS,
-    end: "expired",
-  };
-}
-
 function expiredTail(runs: readonly RunRow[]): number {
   let n = 0;
   for (const run of runs.toReversed()) {
@@ -402,22 +388,22 @@ function clearingLabels(issue: number, waits: readonly WaitRow[], f: LabelFlags)
   return { clearing, cleared };
 }
 
-/** stop: 動いている回を降ろす。回の写しと期限を書き換えるので、その人待ちに決めた後にだけ呼ぶ */
+/** stopping: 動いている回を降ろす書き込み。人待ちに決めたときにだけ足す */
 type HoldFacts = Pick<PullFacts, "issue" | "runs" | "waits"> & {
   clearing: ReadonlySet<WaitKind | null>;
   view: Now;
-  stop: () => PlanAction[];
+  stopping: readonly PlanAction[];
 };
 
 /** 解いていない人待ちのまま。原因が消えたか人が解いたなら null */
-function stillWaiting({ view, stop }: HoldFacts, current: WaitRow): Partial_ | null {
+function stillWaiting({ view, stopping }: HoldFacts, current: WaitRow): Partial_ | null {
   const { reason } = current;
   const causeGone = UNLOCKS[reason]?.(current, view) === true;
   if (causeGone || (humanReleasable(reason) && releasedByHuman(current, view.flags))) return null;
   return {
     phase: "human-wait",
     wait: reason,
-    ledger: stop(),
+    ledger: [...stopping],
     ...(reason === "pr-merged" ? { stake: "merged" as const } : {}),
   };
 }
@@ -456,7 +442,7 @@ function heldPhase(h: HoldFacts): Partial_ | null {
       wait: "human",
       ledger: [
         { type: "wait", issue: h.issue, reason: "human", labelWritten: true, run: null, sha },
-        ...h.stop(),
+        ...h.stopping,
       ],
     }
   );
@@ -476,7 +462,7 @@ function derive(ledger: Ledger, obs: Observed, now: number, autoRefine: boolean)
   });
   // 最後に閉じた後のものだけ（開き直しは、新しい仕事のまとまり）
   const opened = ledger.closedAt ?? Number.NEGATIVE_INFINITY;
-  const runs = ledger.runs
+  const rows = ledger.runs
     .filter((r) => r.requestedAt > opened)
     .toSorted((a, b) => a.run - b.run)
     .map((r) => ({ ...r }));
@@ -484,54 +470,27 @@ function derive(ledger: Ledger, obs: Observed, now: number, autoRefine: boolean)
   const heads = ledger.heads.filter((h) => h.firstSeenAt > opened);
   const current = waits.findLast((w) => w.releasedAt === null) ?? null;
   const f = labelFlags(obs.labels);
-  const mine = drivenByAi(runs, obs.pull);
+  const mine = drivenByAi(rows, obs.pull);
 
-  const made = runs.filter((r) => makesPull(r) && r.end === "pr-created");
+  const made = rows.filter((r) => makesPull(r) && r.end === "pr-created");
   const lastMade = made.at(-1) ?? null;
   const { pull, actions: bound } = currentPull({ issue, made, mine, seen: obs.pull });
   acts.push(...bound);
   const openPull = pull?.state === "open" ? pull : null;
 
   // 2. 進行中の回の期限
-  const handedOver = (r: RunRow) => r.job === "implement" && openPull !== null;
-  const lastRow = runs.at(-1) ?? null;
-  const taken = handover({ issue, run: lastRow, pr: openPull?.number ?? null, heads, now });
+  const pr = openPull?.number ?? null;
+  const taken = handover({ issue, run: rows.at(-1) ?? null, pr, heads, now });
   acts.push(...taken.actions);
   const holdingDue = taken.holdingDue;
-  let active = runs.at(-1) ?? null;
-  if (active !== null && (active.end !== null || active.job === "rereview" || handedOver(active))) {
-    active = null;
-  }
-  let runNextAt: number | null = null;
-  if (active !== null) {
-    const due = runDeadline(active);
-    if (now >= due.at) {
-      active.end = due.end;
-      active.endedAt = due.at;
-      acts.push({ type: "end-run", issue, run: active.run, end: due.end, at: due.at });
-      active = null;
-    } else {
-      runNextAt = due.at;
-    }
-  }
-  /** 人が止めたときに、動いている回を降ろす（終えたので 1 度だけ）。PR をその回に任せている /done の前の実装の回も降ろす */
-  const stop = (): PlanAction[] => {
-    const target =
-      active ?? (lastRow !== null && lastRow.end === null && handedOver(lastRow) ? lastRow : null);
-    if (target === null) return [];
-    const run = target.run;
-    target.end = "stopped";
-    active = null;
-    runNextAt = null;
-    return [
-      { type: "end-run", issue, run, end: "stopped", at: now },
-      { type: "stop-run", issue, run },
-    ];
-  };
+  // handover が回の写しを書き換えた後に読む
+  const live = liveRun({ issue, runs: rows, pullOpen: openPull !== null, now });
+  const { runs, active, nextAt: runNextAt, stopping } = live;
+  acts.push(...live.actions);
 
   // 1. 終わり
   if (!obs.open) {
-    acts.push(...stop());
+    acts.push(...stopping);
     if (current !== null) acts.push({ type: "unwait", issue, labelCleared: false });
     if (runs.length > 0 || waits.length > 0) acts.push({ type: "close", issue });
     return result({ phase: "done" });
@@ -547,13 +506,13 @@ function derive(ledger: Ledger, obs: Observed, now: number, autoRefine: boolean)
   const headSeenAt = seen?.firstSeenAt ?? now;
 
   // 3. 人が引き取った
-  if (handsOff(f, obs.pull)) return result({ phase: "human-driven", ledger: stop() });
+  if (handsOff(f, obs.pull)) return result({ phase: "human-driven", ledger: [...stopping] });
 
   // 4. 人待ち
   const { clearing, cleared } = clearingLabels(issue, waits, f);
   acts.push(...cleared);
   const present = (kind: WaitKind | null) => labelled(kind, f);
-  const holding: HoldFacts = { issue, runs, waits, clearing, view, stop };
+  const holding: HoldFacts = { issue, runs, waits, clearing, view, stopping };
   const held = current === null ? heldPhase(holding) : stillWaiting(holding, current);
   if (held) return result(held);
   if (current !== null) {
