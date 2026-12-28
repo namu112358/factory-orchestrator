@@ -4,6 +4,7 @@
 import { env } from "cloudflare:workers";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
+import { verifyAccess } from "../../src/console/access.ts";
 import { MANIFEST_PERMISSIONS } from "../../src/console/core/manifest.ts";
 import { handleConsole } from "../../src/console/worker.ts";
 import { candidatePorts, portAccounts, portOf } from "../../src/dispatch/core/ports.ts";
@@ -34,6 +35,7 @@ import {
   screen,
   seed,
   signIn,
+  signer,
   stranger,
   team,
   cleanConsole,
@@ -43,25 +45,65 @@ import {
 beforeAll(prepareConsole);
 afterEach(cleanConsole);
 
+/** ログインの控えが無くても 401 になるので、印だけの合否は門の関数で見る */
+const passes = async (token: string, keys = [team.jwk]) => {
+  const headers = { "cf-access-jwt-assertion": token };
+  const config = { issuer: TEAM, audience: AUD };
+  const certs = () => Promise.resolve(Response.json({ keys }));
+  return (await verifyAccess(new Request(HOST, { headers }), config, certs, NOW)) !== null;
+};
+
 describe("Cloudflare Access の印", () => {
   it("印の無い・署名の合わない・aud の違う・期限の切れた・発行元の違う・方式の違う要求は断る", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    const refused = async (token: string | null) => (await call("/api/me", { token })).status;
-    expect(await refused(null), "印が無い").toBe(401);
-    expect(await refused("a.b.c"), "形が合わない").toBe(401);
-    expect(await refused(await accessToken(stranger)), "よその鍵の署名").toBe(401);
-    expect(await refused(await accessToken(team, { aud: ["another-app"] })), "aud").toBe(401);
-    expect(await refused(await accessToken(team, { exp: NOW / 1000 - 1 })), "期限").toBe(401);
-    expect(await refused(await accessToken(team, { nbf: NOW / 1000 + 3600 })), "まだ").toBe(401);
+    expect((await call("/api/me", { token: null })).status, "印が無い").toBe(401);
+    expect(await passes(await accessToken(team)), "正しい印").toBe(true);
+    expect(await passes("a.b.c"), "形が合わない").toBe(false);
+    expect(await passes(await accessToken(stranger)), "よその鍵の署名").toBe(false);
+    expect(await passes(await accessToken(team, { aud: ["another-app"] })), "aud").toBe(false);
+    expect(await passes(await accessToken(team, { exp: NOW / 1000 - 1 })), "期限").toBe(false);
+    expect(await passes(await accessToken(team, { nbf: NOW / 1000 + 3600 })), "まだ").toBe(false);
     expect(
-      await refused(await accessToken(team, { iss: "https://evil.cloudflareaccess.com" })),
+      await passes(await accessToken(team, { iss: "https://evil.cloudflareaccess.com" })),
       "発行元",
-    ).toBe(401);
-    expect(await refused(await accessToken(team, { sub: "" })), "人でない印").toBe(401);
-    expect(await refused(await accessToken(team, {}, { alg: "none" })), "方式").toBe(401);
+    ).toBe(false);
+    expect(await passes(await accessToken(team, { sub: "" })), "人でない印").toBe(false);
+    expect(await passes(await accessToken(team, {}, { alg: "none" })), "方式").toBe(false);
     const tampered = (await accessToken(team)).split(".");
     tampered[1] = b64({ iss: TEAM, aud: [AUD], exp: NOW / 1000 + 600, sub: "someone-else" });
-    expect(await refused(tampered.join(".")), "中身の書き換え").toBe(401);
+    expect(await passes(tampered.join(".")), "中身の書き換え").toBe(false);
+  });
+
+  it("始まりの時刻が、時計のずれ（60 秒）の内なら受ける", async () => {
+    const token = await accessToken(team, { nbf: NOW / 1000 + 30, sub: "access-code-a" });
+    const { cookie } = await signIn("code-a");
+    expect((await call("/api/me", { token, cookie })).status).toBe(200);
+  });
+
+  it("断った理由だけを記録に出し、印の中身は出さない", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    await passes(await accessToken(team, { aud: ["another-app"] }));
+    await passes(await accessToken(team, { exp: NOW / 1000 - 1 }));
+    await passes(await accessToken(team, { sub: "" }));
+    await passes(await accessToken(team, {}, { kid: undefined }));
+    expect(warn.mock.calls).toEqual(
+      ["ERR_JWT_CLAIM_VALIDATION_FAILED aud", "expired", "subject", "kid"].map((reason) => [
+        "Access の印を確かめられませんでした",
+        reason,
+      ]),
+    );
+  });
+
+  it("鍵の ID の無い印は、公開鍵が 1 本でも断る", async () => {
+    expect(await passes(await accessToken(team, {}, { kid: undefined }))).toBe(false);
+  });
+
+  it("公開鍵を取った直後に鍵が入れ替わっても、取り直して新しい鍵の印を受ける", async () => {
+    const next = await signer("team-key-2");
+    const keys = [team.jwk];
+    expect(await passes(await accessToken(team), keys)).toBe(true);
+    keys[0] = next.jwk;
+    expect(await passes(await accessToken(next), keys)).toBe(true);
   });
 
   it("印が通っても、GitHub でログインしていなければ API は使えない", async () => {
@@ -159,13 +201,14 @@ describe("GitHub でのログイン", () => {
     const later = NOW + 60 * 60 * 1000;
     const fresh = await accessToken(team, { sub: "access-code-a", exp: later / 1000 + 600 });
     expect((await call("/api/me", { ...a, token: fresh, now: later })).status, "期限").toBe(401);
-    const [body, mac] = a.cookie.split("=")[1]!.split(".");
-    const forged = b64({ login: "boss", accounts: ["acme"], sub: "access-code-a", exp: NOW * 2 });
-    expect(
-      (await call("/api/me", { ...a, cookie: `__Host-factory-console=${forged}.${mac}` })).status,
-      "書き換え",
-    ).toBe(401);
-    expect(body).not.toBe(forged);
+    const [head, body, mac] = a.cookie.split("=")[1]!.split(".");
+    const boss = { login: "boss", accounts: ["acme"], view: "", sub: "access-code-a" };
+    const forged = b64({ ...boss, exp: NOW / 1000 + 600 });
+    const statusOf = async (control: string) =>
+      (await call("/api/me", { ...a, cookie: `__Host-factory-console=${control}` })).status;
+    expect(await statusOf(`${head}.${body}.${mac}`), "そのまま").toBe(200);
+    expect(await statusOf(`${head}.${forged}.${mac}`), "書き換え").toBe(401);
+    expect(await statusOf(`${b64({ alg: "none" })}.${forged}.`), "署名が無い").toBe(401);
   });
 });
 
