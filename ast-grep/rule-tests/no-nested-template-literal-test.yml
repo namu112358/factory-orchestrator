@@ -1,0 +1,12 @@
+id: no-nested-template-literal
+valid:
+  - "const a = `${b} と ${c}`;"
+  - 'const list = rows.map((r) => `#${r}`).join(" "); const a = `番号: ${list}`;'
+  - 'const a = `${b.replaceAll("`", "")}`;'
+  - |
+    const a = `一覧:
+    ${rows.map((r) => `- ${r}`).join("、")}`;
+invalid:
+  - 'const a = `番号: ${rows.map((r) => `#${r}`).join(" ")}`;'
+  - 'const a = `x${b ? `(${b})` : ""}`;'
+  - 'const a = `x\n${`y${b}`}`;'
