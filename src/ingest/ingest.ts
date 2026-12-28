@@ -21,6 +21,7 @@ import {
 import { issueLabelRequestOf } from "../github/core/issue-label-request.ts";
 import { parentIssueRequestOf, parentReopenRequestOf } from "../github/core/parent-issue.ts";
 import { protectionsCheckRequestOf } from "../github/core/protections-check.ts";
+import { pullRiskRequestOf } from "../github/core/pull-risk-request.ts";
 import { type PrFact, prFact } from "../github/core/pulls.ts";
 import { splitRequestOf } from "../github/core/split-approval.ts";
 import { workingAssigneeRequestOf } from "../github/core/working-assignee.ts";
@@ -218,6 +219,7 @@ export async function handleGithub(
   await askLabels(env, event, payload, delivery);
   await askEvidenceCheck(env, event, payload, delivery);
   await askApprovalCheck(env, event, payload, delivery);
+  await askPullRisk(env, event, payload, delivery);
   await askProtectionsCheck(env, event, payload, delivery);
   await keepFindings(env, { event, payload, delivery, receivedAt }, (login) =>
     askWriter(env, login, fetcher, permissionTimeoutMs),
@@ -340,6 +342,22 @@ async function askLabels(
     await env.ISSUE_LABEL_QUEUE.send(request);
   } catch (error) {
     console.error("Issue のラベル付けを積めませんでした", delivery, request, error);
+  }
+}
+
+/** 積めなくても受け口は落とさない（この commit の判定の記録が抜けるだけ） */
+async function askPullRisk(
+  env: Env,
+  event: string,
+  payload: unknown,
+  delivery: string,
+): Promise<void> {
+  const request = pullRiskRequestOf(event, payload, namingOf(env).baseBranch);
+  if (request === null) return;
+  try {
+    await env.ISSUE_LABEL_QUEUE.send(request);
+  } catch (error) {
+    console.error("PR の危なさの判定を積めませんでした", delivery, request, error);
   }
 }
 
