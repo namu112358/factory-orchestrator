@@ -1,12 +1,12 @@
 import { parseFacts } from "./core/modes.ts";
 import { isAdmin } from "./core/ports-input.ts";
 import {
+  cannotTurnOn,
   parseTrunkChange,
-  savedTrunk,
+  stopsAutoMerge,
   TRUNK_SETTINGS,
   type TrunkChange,
-  trunkFeatures,
-  usesMergify,
+  trunkOf,
 } from "./core/trunk.ts";
 import { type ApiAnswer, type PortsEnv, refuse } from "./ports-api.ts";
 import type { Session } from "./session.ts";
@@ -14,7 +14,7 @@ import { MALFORMED, rowNamed, whenReady, writeSetting } from "./settings-store.t
 import { visible } from "./view.ts";
 
 /**
- * Trunk 向けの機能（台帳の settings の TRUNK_*）を、リポジトリごとに入・切する（docs/design/console.md の
+ * Trunk 向けの機能と、マージの列に Trunk を使うか（台帳の settings の TRUNK_*・MERGE_QUEUE_CHECK）を、リポジトリごとに入・切する（docs/design/console.md の
  * 「Trunk 向けの機能を入・切する」）。見るのは、そのリポジトリを GitHub で見られる人、変えるのは、マージの守りに関わるので、
  * 管理する人（CONSOLE_ADMINS）だけ
  */
@@ -55,36 +55,60 @@ export const listTrunk = (env: PortsEnv, who: Session, account: string): Promise
       body: {
         admin: isAdmin(env.CONSOLE_ADMINS, who.login),
         // 設定の中身は返さない（ここに要らない値が入っている）
-        repositories: rows.map(({ settings, ...shown }) => ({
-          ...shown,
-          features: trunkFeatures(settings),
-          mergify: usesMergify(settings, base),
-        })),
+        repositories: rows.map(({ settings, ...shown }) => {
+          const { features, otherQueue } = trunkOf(settings, base);
+          return { ...shown, features, other_queue: otherQueue };
+        }),
       },
     };
   });
 
+type Turn = Readonly<{ feature: TrunkChange["feature"]; from: boolean | null; on: boolean }>;
+
 async function store(
   env: PortsEnv,
   who: Session,
-  given: { row: Row; from: boolean | null; asked: TrunkChange; now: number },
+  given: { row: Row; turn: Turn; stopsAuto: boolean; now: number },
 ): Promise<ApiAnswer> {
-  const { row, from, now } = given;
-  const { feature, on } = given.asked;
-  const note = env.DB.prepare(
-    `INSERT INTO trunk_feature_changes (repository, feature, from_on, to_on, changed_by, changed_at)
-     SELECT ?1, ?2, ?3, ?4, ?5, ?6 WHERE changes() > 0`,
-  ).bind(
-    row.repository,
-    feature,
-    from === null ? null : Number(from),
-    Number(on),
-    who.login.toLowerCase(),
-    now,
+  const { row, turn, stopsAuto, now } = given;
+  const noteOf = ({ feature, from, on }: Turn) =>
+    env.DB.prepare(
+      `INSERT INTO trunk_feature_changes (repository, feature, from_on, to_on, changed_by, changed_at)
+       SELECT ?1, ?2, ?3, ?4, ?5, ?6 WHERE changes() > 0`,
+    ).bind(
+      row.repository,
+      feature,
+      from === null ? null : Number(from),
+      Number(on),
+      who.login.toLowerCase(),
+      now,
+    );
+  const { name, value } = TRUNK_SETTINGS[turn.feature];
+  const auto = TRUNK_SETTINGS["auto-merge"];
+  const also = stopsAuto ? { [auto.name]: auto.value(false) } : {};
+  const stopped: Turn[] = stopsAuto ? [{ feature: "auto-merge", from: true, on: false }] : [];
+  const refused = await writeSetting(
+    env,
+    { row, name, value: value(turn.on), also, now },
+    ...[turn, ...stopped].map(noteOf),
   );
-  const setting = { row, name: TRUNK_SETTINGS[feature], value: String(on), now };
-  const refused = await writeSetting(env, setting, note);
-  return refused ?? { status: 200, body: { changed: true, on } };
+  return refused ?? { status: 200, body: { changed: true, on: turn.on } };
+}
+
+const NEEDS = refuse(
+  409,
+  "Trunk Auto Merge は、マージの列に Trunk を使い、Trunk Merge Protection を入れたリポジトリだけで入れられます",
+);
+
+const OTHER_QUEUE = refuse(
+  409,
+  "Mergify でも Trunk でもない列を使う設定なので、ここからは変えられません",
+);
+
+function refusalOf(now: ReturnType<typeof trunkOf>, asked: TrunkChange): ApiAnswer | null {
+  if (now.malformed) return MALFORMED;
+  if (asked.feature === "queue" && now.otherQueue !== null) return OTHER_QUEUE;
+  return cannotTurnOn(now.features, asked) ? NEEDS : null;
 }
 
 async function change(
@@ -93,14 +117,18 @@ async function change(
   account: string,
   { asked, now }: { asked: TrunkChange; now: number },
 ): Promise<ApiAnswer> {
-  const { repository, feature, on } = asked;
-  const rows = await rowsOf(env, who, account);
-  const row = rowNamed(rows, repository);
+  const { feature, on } = asked;
+  const [rows, base] = await Promise.all([rowsOf(env, who, account), baseOf(env, account)]);
+  const row = rowNamed(rows, asked.repository);
   if (row === undefined) return refuse(400, "本体の Worker が見ていないリポジトリです");
-  const { on: from, malformed } = savedTrunk(row.settings, feature);
-  if (malformed) return MALFORMED;
-  if ((from ?? false) === on) return { status: 200, body: { changed: false, on } };
-  return store(env, who, { row, from, asked, now });
+  const current = trunkOf(row.settings, base);
+  const { features, saved } = current;
+  const refused = refusalOf(current, asked);
+  if (refused !== null) return refused;
+  const from = features[feature];
+  if (from === on) return { status: 200, body: { changed: false, on } };
+  const turn = { feature, from: saved(feature) ? from : null, on };
+  return store(env, who, { row, turn, stopsAuto: stopsAutoMerge(features, asked), now });
 }
 
 export async function changeTrunk(
