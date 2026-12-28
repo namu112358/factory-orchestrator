@@ -26,7 +26,7 @@ import {
 import type { Deps } from "./deps.ts";
 import { accountOf } from "./label-ask.ts";
 import { askRisk } from "./pull-risk-ask.ts";
-import { codeownersAt, type RiskReader, riskReader } from "./pull-risk-read.ts";
+import { codeownersAt, type RiskReader, riskReader, ruleFile } from "./pull-risk-read.ts";
 import {
   dropUnfinished,
   noteRisk,
@@ -86,7 +86,7 @@ async function targetOf(
   base: string,
 ): Promise<{ pull: TargetPull; criteria: string } | null> {
   const pull = targetPullOf(await reader.pull(pr), { sha, into: base });
-  const criteria = pull && (await reader.file(RISK_CRITERIA_PATH, pull.baseSha));
+  const criteria = pull && (await ruleFile(reader, pull, RISK_CRITERIA_PATH));
   return pull === null || criteria === null ? null : { pull, criteria };
 }
 

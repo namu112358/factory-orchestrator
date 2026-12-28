@@ -51,7 +51,7 @@ async function diffOf(ask: Ask, pr: number): Promise<string | null> {
 
 async function filesOf(ask: Ask, pr: number): Promise<ChangedFile[]> {
   const files: ChangedFile[] = [];
-  for (let page = 1; files.length < MAX_FILES; page++) {
+  for (let page = 1; page * PAGE <= MAX_FILES; page++) {
     const params = { pull_number: pr, per_page: PAGE, page };
     const found = changedFilesOf(
       await ask("GET /repos/{owner}/{repo}/pulls/{pull_number}/files", params),
@@ -90,10 +90,16 @@ export async function riskReader(env: Env, d: Deps, attempts: number): Promise<R
   };
 }
 
-/** 判定の決まりは、PR で書き換えられないよう、向き先のブランチから読む */
+/**
+ * 判定の決まりは、PR で書き換えられないよう、向き先のブランチから読む。PR の base.sha は、PR を作ったときの
+ * commit のまま進まないことがあるので、ブランチの名前で読む
+ */
+export const ruleFile = (reader: RiskReader, pull: TargetPull, path: string) =>
+  reader.file(path, pull.baseRef);
+
 export async function codeownersAt(reader: RiskReader, pull: TargetPull): Promise<string> {
   for (const path of CODEOWNERS_PATHS) {
-    const found = await reader.file(path, pull.baseSha);
+    const found = await ruleFile(reader, pull, path);
     if (found !== null) return found;
   }
   return "";

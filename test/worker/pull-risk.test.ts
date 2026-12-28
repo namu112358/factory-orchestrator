@@ -188,7 +188,7 @@ describe("PR の危なさの判定", () => {
     const github = w.calls.filter((c) => c.url.host !== "api.anthropic.com");
     expect(github.every((c) => c.method === "GET")).toBe(true);
     const read = github.filter((c) => c.url.pathname.includes("/contents/"));
-    expect(read.every((c) => c.url.searchParams.get("ref") === BASE)).toBe(true);
+    expect(read.every((c) => c.url.searchParams.get("ref") === "main")).toBe(true);
     await run(w);
     expect(w.asked(), "同じ commit は 1 度だけ聞く").toHaveLength(1);
   });
@@ -234,6 +234,10 @@ describe("PR の危なさの判定", () => {
     await run(w);
     const last = w.asked().at(-1)?.body["messages"] as Json[];
     expect(last[2]?.["content"]).toMatchObject([{ content: "b の中身", is_error: false }]);
+    const refs = w.calls
+      .filter((c) => decodeURIComponent(c.url.pathname).endsWith("/src/b.ts"))
+      .map((c) => c.url.search);
+    expect(refs, "PR が変える前の中身").toEqual([`?ref=${BASE}`]);
     expect(last[4]?.["content"]).toMatchObject([{ is_error: true }]);
     expect(await rows()).toMatchObject([{ level: "critical", reads: 2, output_tokens: 150 }]);
   });
@@ -391,12 +395,16 @@ describe("今の判定との比べ（queries/pull-risk.sql）", () => {
       check(7, "s3", "risk-classify", "success"),
       check(8, "s3", "risk", "success"),
       mine(3, "s3", "minor"),
+      // 同じ PR の番号で例を埋めない
+      check(9, "s4", "risk-classify", "success"),
+      check(10, "s4", "risk", "success"),
+      mine(3, "s4", "minor"),
     ]);
     const { results } = await env.DB.prepare(compare).all();
     const pair = { repository: REPO, level: "minor", source: "claude", commits: 1, pulls: 1 };
     expect(results).toEqual([
+      { ...pair, current: "success", commits: 2, lighter: 0, examples: "#3" },
       { ...pair, current: "failure", lighter: 1, examples: "#1" },
-      { ...pair, current: "success", lighter: 0, examples: "#3" },
     ]);
   });
 });

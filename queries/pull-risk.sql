@@ -10,7 +10,7 @@
 --   commits      判定した commit の数
 --   pulls        その PR の数
 --   lighter      こちらのほうが軽ければ 1
---   examples     PR の番号の例（多くて 5 つ）
+--   examples     PR の番号の例（新しい順に、多くて 5 つ）
 --
 -- 前提:
 --   1. 今の判定のジョブ（risk-classify）が落ちた commit は除く。そのときのチェック risk の failure は、判定でなく「判定できなかった」。
@@ -33,9 +33,12 @@ pairs AS (
   SELECT r.repository, r.pr, c.conclusion AS current, r.level, r.source,
     CASE c.conclusion WHEN 'failure' THEN 2 WHEN 'neutral' THEN 1 ELSE 0 END
       > CASE r.level WHEN 'minor' THEN 0 WHEN 'moderate' THEN 1 ELSE 2 END AS lighter,
+    DENSE_RANK() OVER (
+      PARTITION BY r.repository, c.conclusion, r.level, r.source ORDER BY r.pr DESC
+    ) AS nth,
     ROW_NUMBER() OVER (
-      PARTITION BY r.repository, c.conclusion, r.level, r.source ORDER BY r.updated_at DESC
-    ) AS nth
+      PARTITION BY r.repository, c.conclusion, r.level, r.source, r.pr ORDER BY r.updated_at DESC
+    ) AS nth_of_pr
   FROM pull_risk_runs AS r
   JOIN current AS c ON c.repository = r.repository AND c.sha = r.sha AND c.nth = 1
   JOIN job AS j ON j.repository = r.repository AND j.sha = r.sha AND j.nth = 1
@@ -50,7 +53,7 @@ SELECT
   COUNT(*) AS commits,
   COUNT(DISTINCT pr) AS pulls,
   MAX(lighter) AS lighter,
-  group_concat(CASE WHEN nth <= 5 THEN '#' || pr END, ' ') AS examples
+  group_concat(CASE WHEN nth <= 5 AND nth_of_pr = 1 THEN '#' || pr END, ' ') AS examples
 FROM pairs
 GROUP BY repository, current, level, source
 ORDER BY repository, commits DESC, current, level;

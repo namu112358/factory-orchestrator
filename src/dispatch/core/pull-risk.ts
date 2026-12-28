@@ -42,6 +42,7 @@ export type TargetPull = {
   title: string;
   body: string;
   baseSha: string;
+  baseRef: string;
   changedFiles: number;
 };
 
@@ -68,6 +69,7 @@ export function targetPullOf(json: unknown, asked: Asked): TargetPull | null {
     title: pull.title ?? "",
     body: read(bodyShape, json)?.body ?? "",
     baseSha: base.sha,
+    baseRef: asked.into,
     // 読めなければ、多すぎるものとして扱う
     changedFiles: pull.changed_files ?? Number.POSITIVE_INFINITY,
   };
