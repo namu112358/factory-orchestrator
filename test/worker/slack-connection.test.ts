@@ -1,0 +1,201 @@
+/**
+ * 管理画面での Slack の登録（src/console/slack-api.ts）と、本体の Worker がその値で動くこと
+ * （src/dispatch/stored-connections.ts）。鍵・トークンはすべて作り物
+ */
+import { env } from "cloudflare:workers";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { connectSlack, disconnectSlack, showSlack } from "../../src/console/slack-api.ts";
+import {
+  forgetStoredConnections,
+  withStoredConnections,
+} from "../../src/dispatch/stored-connections.ts";
+import { newKey } from "./support/stored-port.ts";
+
+const NOW = 1_800_000_000_000;
+const TOKEN = "xoxb-test-not-a-real-token-QX77";
+const SECRET = "0123456789abcdef0123456789abcdef";
+const INPUT = { bot_token: TOKEN, signing_secret: SECRET };
+const OK = { ok: true, team: "Acme HQ", user: "factory-acme" };
+
+let mine: Awaited<ReturnType<typeof newKey>>;
+let other: Awaited<ReturnType<typeof newKey>>;
+
+beforeAll(async () => {
+  mine = await newKey();
+  other = await newKey();
+});
+
+const publish = (key: typeof mine) =>
+  env.DB.prepare(
+    `INSERT OR REPLACE INTO fire_port_keys (account, key_id, public_jwk, updated_at)
+     VALUES ('acme', ?, ?, 0)`,
+  )
+    .bind(key.keyId, key.publicJwk)
+    .run();
+
+beforeEach(() => publish(mine));
+
+afterEach(async () => {
+  vi.restoreAllMocks();
+  forgetStoredConnections();
+  await env.DB.exec("DELETE FROM connections");
+  await env.DB.exec("DELETE FROM fire_port_keys");
+  await env.DB.exec("DELETE FROM worker_status");
+});
+
+const consoleEnv = { DB: env.DB, CONSOLE_ADMINS: "boss" };
+const person = (login: string) => ({
+  login,
+  accounts: ["acme"],
+  view: "view",
+  sub: "access-user",
+  exp: NOW + 600_000,
+});
+const BOSS = person("Boss");
+
+type Reply = { body?: unknown; status?: number; scopes?: string | null };
+
+function slack({ body = OK, status = 200, scopes = "chat:write,im:write" }: Reply = {}) {
+  return vi.fn<typeof fetch>(() =>
+    Promise.resolve(
+      Response.json(body, {
+        status,
+        headers: scopes === null ? {} : { "x-oauth-scopes": scopes },
+      }),
+    ),
+  );
+}
+
+const connect = (reply?: Reply, body: unknown = INPUT, who = BOSS) => {
+  const fetcher = slack(reply);
+  return connectSlack(consoleEnv, who, "acme", { body, now: NOW, fetch: fetcher }).then(
+    (answer) => ({ ...answer, fetcher }),
+  );
+};
+
+const PLACED = { SLACK_BOT_TOKEN: "xoxb-from-env", SLACK_SIGNING_SECRET: "from-env" };
+const worker = (key = mine, over: object = {}) =>
+  ({ DB: env.DB, FIRE_PORTS_PRIVATE_KEY: key.privateJwk, ...PLACED, ...over }) as {
+    DB: D1Database;
+    SLACK_BOT_TOKEN?: string;
+    SLACK_SIGNING_SECRET?: string;
+  };
+
+const STORED = { SLACK_BOT_TOKEN: TOKEN, SLACK_SIGNING_SECRET: SECRET };
+
+describe("Slack の登録", () => {
+  it("確かめてから暗号で置き、本体の Worker だけが開ける。D1・答え・ログに値が出ない", async () => {
+    const logs = (["log", "warn", "error"] as const).map((level) =>
+      vi.spyOn(console, level).mockImplementation(() => undefined),
+    );
+    const { fetcher, ...saved } = await connect({}, { ...INPUT, bot_token: ` ${TOKEN}\n` });
+    expect(saved.status).toBe(200);
+    expect(fetcher).toHaveBeenCalledOnce();
+    expect(fetcher.mock.calls[0]?.[0]).toBe("https://slack.com/api/auth.test");
+    const shown = await showSlack(consoleEnv, person("dev-a"), "acme");
+    expect(shown.body).toMatchObject({
+      admin: false,
+      ready: true,
+      source: "stored",
+      stored: {
+        current: true,
+        shown: { team: "Acme HQ", bot: "factory-acme" },
+        updated_by: "boss",
+      },
+    });
+    const seen = JSON.stringify([
+      saved,
+      shown,
+      await env.DB.prepare("SELECT * FROM connections").all(),
+      logs.map((log) => log.mock.calls),
+    ]);
+    expect(seen).not.toContain(TOKEN);
+    expect(seen).not.toContain(SECRET);
+    expect(await withStoredConnections(worker())).toMatchObject(STORED);
+  });
+
+  it.each([
+    ["Slack が断る", { body: { ok: false, error: "invalid_auth" } }, 400, "invalid_auth"],
+    ["権限が足りない", { scopes: "chat:write" }, 400, "im:write"],
+    ["Slack が混んでいる", { body: { ok: false, error: "ratelimited" } }, 502, "時間をおいて"],
+    ["Slack の答えが読めない", { body: "x", status: 500 }, 502, "時間をおいて"],
+  ])("%sトークンは、置かずに断る", async (_, reply, status, words) => {
+    const answer = await connect(reply);
+    expect(answer.status).toBe(status);
+    expect(JSON.stringify(answer.body)).toContain(words);
+    expect(await env.DB.prepare("SELECT * FROM connections").first()).toBeNull();
+  });
+
+  it("管理しない人・形の合わない値・鍵の無いアカウントは、Slack に聞かずに断る", async () => {
+    const refused = [
+      await connect({}, INPUT, person("dev-a")),
+      await connect({}, { ...INPUT, bot_token: "xoxp-user-token-not-real" }),
+      await env.DB.exec("DELETE FROM fire_port_keys").then(() => connect()),
+    ];
+    expect(refused.map(({ status }) => status)).toEqual([403, 400, 409]);
+    for (const { fetcher } of refused) expect(fetcher).not.toHaveBeenCalled();
+    expect((await disconnectSlack(consoleEnv, person("dev-a"), "acme")).status).toBe(403);
+  });
+
+  it("登録が無ければ、環境の値で動いているかと、設定を入れ済みの App の作成の画面を出す", async () => {
+    await env.DB.prepare(
+      "INSERT INTO worker_status (account, facts, checked_at) VALUES ('acme', ?, 0)",
+    )
+      .bind(JSON.stringify({ url: "https://worker.example", slack_env: true }))
+      .run();
+    const { body } = await showSlack(consoleEnv, BOSS, "acme");
+    const { source, create_url: url } = body as { source: string; create_url: string };
+    expect(source).toBe("env");
+    const manifest: unknown = JSON.parse(new URL(url).searchParams.get("manifest_json") ?? "");
+    expect(manifest).toMatchObject({
+      oauth_config: { scopes: { bot: ["chat:write", "im:write"] } },
+      settings: { interactivity: { request_url: "https://worker.example/slack" } },
+    });
+  });
+});
+
+describe("登録した値で動く本体の Worker", () => {
+  it("登録が無い・鍵を置いていない Worker は、渡した環境の値のまま動く", async () => {
+    const plain = worker();
+    expect(await withStoredConnections(plain)).toBe(plain);
+    await connect();
+    const keyless = { ...worker(), FIRE_PORTS_PRIVATE_KEY: "" };
+    expect(await withStoredConnections(keyless)).toBe(keyless);
+  });
+
+  it("登録を消すと、1 分で環境の値に戻る", async () => {
+    await connect();
+    expect(await withStoredConnections(worker(), NOW)).toMatchObject(STORED);
+    await disconnectSlack(consoleEnv, BOSS, "acme");
+    expect(await withStoredConnections(worker(), NOW + 59_000)).toMatchObject(STORED);
+    expect(await withStoredConnections(worker(), NOW + 60_000)).toMatchObject(PLACED);
+  });
+
+  it("開けない登録では、前の環境の値に戻さず、送らない", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    await connect();
+    await publish(other);
+    const got = await withStoredConnections(worker(other));
+    expect(got.SLACK_BOT_TOKEN).toBeUndefined();
+    expect(got.SLACK_SIGNING_SECRET).toBeUndefined();
+    expect((await showSlack(consoleEnv, BOSS, "acme")).body).toMatchObject({
+      stored: { current: false },
+    });
+  });
+
+  it("D1 を読めない間は、前に読めた値のまま動く。1 度も読めていなければ、次の要求で読み直す", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    await connect();
+    const down = worker(mine, {
+      DB: {
+        prepare: () => {
+          throw new Error("D1_ERROR: Network connection lost.");
+        },
+      },
+    });
+    expect(await withStoredConnections(down, NOW)).toBe(down);
+    expect(await withStoredConnections(worker(), NOW + 1)).toMatchObject(STORED);
+    expect(await withStoredConnections(down, NOW + 120_000)).toMatchObject(STORED);
+  });
+});

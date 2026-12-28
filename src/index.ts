@@ -8,6 +8,7 @@ import { handleClaim, handleDone, handleOwner } from "./dispatch/routine.ts";
 import { handleInstalled, handleSessionPull } from "./dispatch/session-pull.ts";
 import { handleSessionWork } from "./dispatch/session-work.ts";
 import { recheckStoredApp, withStoredApp } from "./dispatch/stored-app.ts";
+import { withStoredConnections } from "./dispatch/stored-connections.ts";
 import { publishToConsole } from "./dispatch/stored-ports.ts";
 import { otherAccountCheck } from "./github/other-account.ts";
 import { forwardPendingSafely } from "./ingest/forward.ts";
@@ -96,8 +97,8 @@ async function scopeOfRoute(env: Env, repository: string | null): Promise<Env | 
 type Answer = { response: Response; env: Env; path: string };
 
 async function respond(request: Request, given: Env, ctx: ExecutionContext): Promise<Answer> {
-  // 管理画面から作った App で動く Worker は、App の鍵と Webhook の秘密の値を D1 から重ねる
-  const env = await withStoredApp(given);
+  // 管理画面で登録した設定と App の値を D1 から重ねる（App は、署名を確かめ直すときに見分けるので、後に重ねる）
+  const env = await withStoredApp(await withStoredConnections(given));
   const { repository, path } = scopedRoute(new URL(request.url).pathname);
   const route = Object.hasOwn(ROUTES, path) ? ROUTES[path] : undefined;
   if (!route || (repository !== null && route.unscoped)) {
@@ -228,7 +229,8 @@ export default withCoverage({
    * 失敗が増えていないかを見る（src/reconcile/deploy-watch.ts）
    */
   async scheduled(controller, given): Promise<void> {
-    const env = await withStoredApp(given, controller.scheduledTime);
+    const placed = await withStoredApp(given, controller.scheduledTime);
+    const env = await withStoredConnections(placed, controller.scheduledTime);
     // 1 日の書き込みの見積もりの目印は、書く前に読む（読めなければ残さない）
     const rowids = await readRowids(env.DB).catch((error: unknown) => {
       console.error("表ごとの rowid を読めませんでした", error);
@@ -236,7 +238,7 @@ export default withCoverage({
       return null;
     });
     // 管理画面の Worker が読む、口を暗号にする公開鍵と、この Worker の様子。置けなくても、毎時の仕事は続ける
-    await publishToConsole(env, fetch, controller.scheduledTime).catch((error: unknown) => {
+    await publishToConsole(placed, fetch, controller.scheduledTime).catch((error: unknown) => {
       console.error("管理画面に渡す公開鍵と様子を置けませんでした", error);
       reportCaughtError(error, "scheduled");
     });
@@ -281,7 +283,7 @@ export default withCoverage({
    * 台帳のリポジトリの依頼は、依頼に載ったリポジトリの環境変数（動かし方・設定・オーケストレーター）で受ける（src/repository/scope.ts）
    */
   async queue(batch, given): Promise<void> {
-    const env = await withStoredApp(given);
+    const env = await withStoredApp(await withStoredConnections(given));
     for (const [repository, messages] of byRepository(batch.messages)) {
       // 本物の MessageBatch の項目は列挙できないことがあるので、広げずに 1 つずつ写す
       const part: MessageBatch<unknown> = {

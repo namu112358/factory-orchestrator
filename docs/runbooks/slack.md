@@ -112,6 +112,8 @@ DM は、次の形のコメントから問いと選択肢を読んで並べま�
 
 ## 持ち主がすること
 
+App を作ってつなぐところ（下の 1・2 と、9 の Request URL・Signing Secret）は、管理画面の「連携」でもできます（配り直しは要らない）。画面で登録した値は、環境の値より先に使います。
+
 1. Slack の App を作ります（https://api.slack.com/apps の「Create New App」）。「OAuth & Permissions」の Bot Token Scopes に `chat:write` と `im:write` を足し、ワークスペースに入れます。「App Home」で Messages Tab を有効にします（DM を App とのメッセージに出すため）。
 2. bot のトークン（`xoxb-` で始まる）を、Worker の GitHub の環境の Secrets に `WORKER_SECRET_SLACK_BOT_TOKEN` で置きます（[deploy.md](deploy.md)）。ファイルには書きません。
 

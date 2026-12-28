@@ -6,6 +6,7 @@ import {
   HistoryIcon,
   ListTodoIcon,
   type LucideIcon,
+  PlugIcon,
   TagsIcon,
 } from "lucide-react";
 import type { ReactNode } from "react";
@@ -32,7 +33,7 @@ import { appsQuery } from "../lib/api.ts";
 import { useAccount } from "../lib/use-account.ts";
 
 type Screen = {
-  to: "/" | "/status" | "/history" | "/labels" | "/apps";
+  to: "/" | "/status" | "/history" | "/labels" | "/connections" | "/apps";
   label: string;
   Icon: LucideIcon;
   adminOnly?: true;
@@ -44,6 +45,7 @@ const SCREENS: readonly Screen[] = [
   { to: "/status", label: "今の状況", Icon: ListTodoIcon },
   { to: "/history", label: "切り替えの記録", Icon: HistoryIcon },
   { to: "/labels", label: "ラベル付け", Icon: TagsIcon },
+  { to: "/connections", label: "連携", Icon: PlugIcon },
   { to: "/apps", label: "GitHub App", Icon: BlocksIcon, adminOnly: true },
 ];
 

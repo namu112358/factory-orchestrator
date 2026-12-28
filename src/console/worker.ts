@@ -32,6 +32,7 @@ import {
   SESSION_MAX_AGE_SECONDS,
   setCookie,
 } from "./session.ts";
+import { connectSlack, disconnectSlack, showSlack } from "./slack-api.ts";
 import { showStatus } from "./status-api.ts";
 import { changeTrunk, listTrunk } from "./trunk-api.ts";
 import { saveView } from "./view.ts";
@@ -258,6 +259,14 @@ const RESOURCES: Record<string, Handlers> = {
       request.method === "PUT"
         ? changeClaudeKeys(env, at.who, at.account, given)
         : removeClaudeKey(env, at.who, at.account, given.body),
+    methods: ["PUT", "DELETE"],
+  },
+  slack: {
+    list: (env, at) => showSlack(env, at.who, at.account),
+    write: (request, env, at, given) =>
+      request.method === "PUT"
+        ? connectSlack(env, at.who, at.account, given)
+        : disconnectSlack(env, at.who, at.account),
     methods: ["PUT", "DELETE"],
   },
   limits: {
