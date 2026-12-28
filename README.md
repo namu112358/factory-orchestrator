@@ -70,3 +70,12 @@ PR の題は `<種類>(<scope>): <題>` の形にします。版と変更履歴�
 ## 配り
 
 Cloudflare へ配るのは、GitHub Actions の Deploy だけです。版の PR を人がマージすると版（Release）ができ、並べた Worker すべてに配ります。当てていないマイグレーションがあるときだけ、人の承認を待ちます。Worker の値と秘密の値は、Worker ごとの GitHub の環境に置き、リポジトリには書きません。
+
+## ライセンス
+
+GNU General Public License の version 3 だけです（SPDX: `GPL-3.0-only`。後の版は選べません）。全文は [LICENSE](LICENSE) にあります。
+
+ほかの所から写したものは、元のライセンスに従います。
+
+- `.claude/skills/gh-stack/`: [github/gh-stack](https://github.com/github/gh-stack) の写し（MIT License）
+- `console/src/components/ui/` と、`console/src/styles.css` のうち shadcn/ui から取り出した所: [shadcn/ui](https://github.com/shadcn-ui/ui) の部品（MIT License）
