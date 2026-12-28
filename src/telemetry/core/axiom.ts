@@ -108,27 +108,31 @@ function recordAttributeLists(kind: AxiomKind, entry: unknown): unknown[] {
   return out;
 }
 
+/** ID を探す属性の並びを、resource → 各記録（メトリクスは点）の順で。先に見つかった ID が前に並ぶ */
+function attributeListsOf(kind: AxiomKind, r: Json): unknown[] {
+  const layout = LAYOUT[kind];
+  const entries = arrayOf(r, layout.scopes)
+    .filter(isObject)
+    .flatMap((s) => arrayOf(s, layout.records));
+  return [
+    isObject(r.resource) ? r.resource.attributes : undefined,
+    ...entries.flatMap((entry) => recordAttributeLists(kind, entry)),
+  ];
+}
+
 /** resource ごとに、Issue と回を足す元のセッションの ID。factory.* が既にある resource は空（足さない） */
 export function sessionIdsByResource(kind: AxiomKind, input: unknown): string[][] {
   if (!isObject(input)) return [];
-  const layout = LAYOUT[kind];
-  return arrayOf(input, layout.resources).map((r) => {
+  return arrayOf(input, LAYOUT[kind].resources).map((r) => {
     if (!isObject(r) || hasFactory(r.resource)) return [];
-    const ids: string[] = [];
-    const add = (list: unknown) => {
+    const ids = new Set<string>();
+    for (const list of attributeListsOf(kind, r)) {
       for (const key of SESSION_KEYS) {
         const id = attributeText(list, key);
-        if (id !== null && !ids.includes(id)) ids.push(id);
-      }
-    };
-    add(isObject(r.resource) ? r.resource.attributes : undefined);
-    for (const s of arrayOf(r, layout.scopes)) {
-      if (!isObject(s)) continue;
-      for (const entry of arrayOf(s, layout.records)) {
-        for (const list of recordAttributeLists(kind, entry)) add(list);
+        if (id !== null) ids.add(id);
       }
     }
-    return ids;
+    return [...ids];
   });
 }
 
