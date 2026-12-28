@@ -56,7 +56,7 @@ export async function settleLiveWrite(
   write: () => Promise<Settled>,
 ): Promise<void> {
   if (!isShadow(env.DIRECTOR_MODE)) return await settleWrite(message, what, write);
-  console.warn(`影なので、${what.name}頼みを捨てます`, what.about);
+  console.warn("影なので、GitHub に書かずに捨てます", what.name, what.about);
   message.ack();
 }
 
