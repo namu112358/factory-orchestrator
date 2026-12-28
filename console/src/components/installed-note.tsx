@@ -15,7 +15,7 @@ export function InstalledNote({ names }: Readonly<{ names: readonly string[] }>)
     <Alert>
       <TriangleAlertIcon />
       <AlertTitle>
-        GitHub App は入っているのに、見ていないリポジトリが {names.length} 件あります
+        GitHub App は入っているのに、登録されていないリポジトリが {names.length} 件あります
       </AlertTitle>
       <AlertDescription className="grid gap-1 wrap-anywhere">
         <span>
@@ -23,8 +23,9 @@ export function InstalledNote({ names }: Readonly<{ names: readonly string[] }>)
           {rest > 0 && ` ほか ${rest} 件`}
         </span>
         <span>
-          入れた直後なら、少し待って読み込み直してください。それでも消えなければ、インストールの知らせが届いていません。GitHub
-          App の設定の「Advanced」で、失敗した配送を送り直してください。
+          入れた直後なら、少し待って読み込み直してください。それでも消えなければ、インストールの知らせが届いていないことがあります。GitHub
+          App の設定の「Advanced」で、失敗した配送を送り直してください。本体の Worker
+          の環境の値だけで動くリポジトリは、動いていてもここに出ます。
         </span>
       </AlertDescription>
     </Alert>
@@ -32,7 +33,7 @@ export function InstalledNote({ names }: Readonly<{ names: readonly string[] }>)
 }
 
 /** GitHub のトークンを持たないので、認可をもう一度通って読み直す。認可済みなら、GitHub は何も聞かずに戻す */
-export function RereadInstalled({ account }: Readonly<{ account: string }>) {
+export function RereadInstalled({ account }: Readonly<{ account?: string }>) {
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-sm text-muted-foreground">
       GitHub App を入れたリポジトリが出ないとき

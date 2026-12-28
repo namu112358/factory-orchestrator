@@ -61,7 +61,8 @@ async function requestLabels(env: InstallationEnv, added: readonly string[]): Pr
 /**
  * 個人のアカウントに入れたリポジトリを、ログイン中の持ち主の控え（管理画面の console_views）に足し、読み込み直すだけで出るようにする。
  * 個人のアカウントの控えは本人しか持てず、本人は自分のリポジトリを必ず見られるので、GitHub に聞かずに足せる
- * （組織では、だれが見られるかが分からないので足さない）。書けなくても台帳の行は残す（ログインし直せば出る）
+ * （組織では、だれが見られるかが分からないので足さない。初めて App を入れたアカウントには控えの行が無く、足せない）。
+ * 書けなくても台帳の行は残す（ログインし直せば出る）
  */
 async function showToOwner(
   db: D1Database,
