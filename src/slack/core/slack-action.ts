@@ -183,7 +183,7 @@ export type Refusal = "unknown-user" | "not-allowed" | "unverified" | "left";
 
 export const REFUSAL_TEXT: Record<Refusal, string> = {
   "unknown-user":
-    "あなたの Slack のアカウントが、GitHub のログイン名に結ばれていません（SLACK_USERS）。",
+    "あなたの Slack のアカウントが、GitHub のログイン名に結ばれていません（管理画面の「連携」で登録できます）。",
   "not-allowed":
     "この Issue の担当者（いなければ作った人）か、書き込みの権限のある人だけが押せます。",
   unverified: "押した人を GitHub で確かめられませんでした。少し待ってから押し直してください。",

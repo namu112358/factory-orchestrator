@@ -246,7 +246,7 @@ const trialAnswer = (issue: number, current: string, ...chosen: (string | null)[
   chosen,
 });
 
-export const demoTrial = (): Row => [
+const demoTrial = (): Row => [
   "UPDATE label_trials SET result = 'done', answers = ? WHERE result = 'queued'",
   JSON.stringify([
     trialAnswer(
@@ -263,6 +263,12 @@ export const demoTrial = (): Row => [
     ),
     trialAnswer(18, "risk:minor,effort:low,priority:p2", "risk:minor,effort:low,priority:p2", null),
   ]),
+];
+
+/** 本体の Worker に頼んだものの、作り物の結果 */
+export const demoAnswers = (): Row[] => [
+  demoTrial(),
+  ["UPDATE slack_tests SET result = 'sent' WHERE result = 'queued'"],
 ];
 
 const GITHUB_API = "https://api.github.com";

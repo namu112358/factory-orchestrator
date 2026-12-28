@@ -112,7 +112,7 @@ DM は、次の形のコメントから問いと選択肢を読んで並べま�
 
 ## 持ち主がすること
 
-App を作ってつなぐところ（下の 1・2 と、9 の Request URL・Signing Secret）は、管理画面の「連携」でもできます（配り直しは要らない）。画面で登録した値は、環境の値より先に使います。
+App を作ってつなぐところ（下の 1・2 と、9 の Request URL・Signing Secret）と、宛先（4）は、管理画面の「連携」でもできます（配り直しは要らない）。画面で登録した値は、環境の値より先に使います。同じ画面の「テスト送信」で、届くかを確かめられます。
 
 1. Slack の App を作ります（https://api.slack.com/apps の「Create New App」）。「OAuth & Permissions」の Bot Token Scopes に `chat:write` と `im:write` を足し、ワークスペースに入れます。「App Home」で Messages Tab を有効にします（DM を App とのメッセージに出すため）。
 2. bot のトークン（`xoxb-` で始まる）を、Worker の GitHub の環境の Secrets に `WORKER_SECRET_SLACK_BOT_TOKEN` で置きます（[deploy.md](deploy.md)）。ファイルには書きません。
@@ -143,7 +143,7 @@ App を作ってつなぐところ（下の 1・2 と、9 の Request URL・Sign
 
 DM の宛先を決めるために、受け手は GitHub の Issue を 1 件読みます（`GITHUB_READ_TOKEN`。無ければ `GITHUB_WRITE_TOKEN`）。毎時のまとめは、突き合わせ（`GITHUB_READ_TOKEN` が要る）が読んだ一覧を使います。
 
-D1 かオーケストレーターに届かない状態が受け直しの上限（20 回）まで続いた知らせは、D1 に書けないので、Worker のログ（「知らせをあきらめました」と、種類・ID・Issue・件数）にだけ残して受け取ります。
+登録した設定か D1 かオーケストレーターに届かない状態が受け直しの上限（20 回）まで続いた知らせは、D1 に書けないので、Worker のログ（「知らせをあきらめました」と、種類・ID・Issue・件数）にだけ残して受け取ります。
 
 ## 確かめ方
 

@@ -12,6 +12,7 @@ type ConnectionEnv = Parameters<typeof appOwner>[0] & {
   DB: D1Database;
   FIRE_PORTS_PRIVATE_KEY?: string;
   GITHUB_ACCOUNT?: string;
+  SLACK_USERS?: string;
 };
 
 type Row = {
@@ -22,6 +23,8 @@ type Row = {
   iv: string;
   ciphertext: string;
 };
+
+type UserRow = { account: string; login: string; slack_id: string };
 
 type Overlay = Readonly<Record<string, string | undefined>>;
 
@@ -73,11 +76,13 @@ async function valuesOf(own: PortKey | null, row: Row): Promise<Overlay> {
 }
 
 /**
- * 自分のアカウント。鍵を替えた直後は、公開鍵の行がまだ前の鍵のもの（置き直すのは毎時）なので、App の持ち主か、
+ * 自分のアカウント。名前を変えたアカウントでは前の名前の行も残るので、新しい行を使う。鍵を替えた直後は、公開鍵の行がまだ前の鍵のもの（置き直すのは毎時）なので、App の持ち主か、
  * 環境に置いた名前で引く。どれでも分からなければ、登録が無いのとは分けて、読めなかったものとして投げる
  */
 async function ownAccount(env: ConnectionEnv, own: PortKey | null): Promise<string> {
-  const published = await env.DB.prepare("SELECT account FROM fire_port_keys WHERE key_id = ?")
+  const published = await env.DB.prepare(
+    "SELECT account FROM fire_port_keys WHERE key_id = ? ORDER BY updated_at DESC",
+  )
     .bind(own?.keyId ?? "")
     .first<{ account: string }>();
   if (published !== null) return published.account;
@@ -87,16 +92,53 @@ async function ownAccount(env: ConnectionEnv, own: PortKey | null): Promise<stri
   return account;
 }
 
+/** 表がまだ無ければ（マイグレーションの前に配った Worker）、登録が無いのと同じ */
+async function rowsOf<R>(env: ConnectionEnv, sql: string): Promise<R[]> {
+  try {
+    return (await env.DB.prepare(sql).all<R>()).results;
+  } catch (error) {
+    if (isMissingTable(error)) return [];
+    throw error;
+  }
+}
+
+function placedUsers(text: string | undefined): object {
+  try {
+    const users: unknown = JSON.parse(text || "{}");
+    if (typeof users === "object" && users !== null && !Array.isArray(users)) return users;
+  } catch {
+    // 下で残す
+  }
+  console.error("SLACK_USERS が読めません（設定の誤り）。管理画面で登録した人だけに送ります");
+  return {};
+}
+
+/** 環境の値の対応に、管理画面で登録した人を重ねる。同じ人なら、登録を先に使う */
+function usersOf(env: ConnectionEnv, mine: readonly UserRow[]): Overlay {
+  if (mine.length === 0) return {};
+  const placed = Object.entries(placedUsers(env.SLACK_USERS));
+  const users = Object.fromEntries([
+    ...placed.map(([name, id]) => [name.toLowerCase(), id]),
+    ...mine.map((row) => [row.login, row.slack_id]),
+  ]);
+  return { SLACK_USERS: JSON.stringify(users) };
+}
+
 async function read(env: ConnectionEnv, own: PortKey | null): Promise<Overlay> {
-  const { results } = await env.DB.prepare(
-    "SELECT account, service, key_id, wrapped_key, iv, ciphertext FROM connections",
-  ).all<Row>();
+  const [rows, users] = await Promise.all([
+    rowsOf<Row>(
+      env,
+      "SELECT account, service, key_id, wrapped_key, iv, ciphertext FROM connections",
+    ),
+    rowsOf<UserRow>(env, "SELECT account, login, slack_id FROM slack_users"),
+  ]);
   // だれも登録していない間は、アカウントを調べない
-  if (results.length === 0) return {};
+  if (rows.length === 0 && users.length === 0) return {};
   const account = await ownAccount(env, own);
-  const mine = results.filter((row) => row.account === account);
-  const values = await Promise.all(mine.map((row) => valuesOf(own, row)));
-  return Object.assign({}, ...values) as Overlay;
+  const mine = <R extends { account: string }>(all: R[]) =>
+    all.filter((row) => row.account === account);
+  const values = await Promise.all(mine(rows).map((row) => valuesOf(own, row)));
+  return Object.assign(usersOf(env, mine(users)), ...values) as Overlay;
 }
 
 /** D1 を読めない間は、前に読めた設定のまま動く。まだ 1 度も読めていなければ null（次の要求で読み直す） */
@@ -109,7 +151,6 @@ async function overlayOf(
   const memo = known.get(id);
   if (memo !== undefined && now - memo.at < FRESH_MS) return memo.overlay;
   const overlay = await read(env, own).catch((error: unknown) => {
-    if (isMissingTable(error)) return {};
     console.error("登録した設定を読めませんでした", error);
     return memo?.overlay ?? null;
   });

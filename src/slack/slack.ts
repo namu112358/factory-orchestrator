@@ -82,7 +82,7 @@ export type SlackDeps = {
   now: () => number;
 };
 
-const defaultDeps = (): SlackDeps => ({
+export const defaultDeps = (): SlackDeps => ({
   fetch: (input, init) => fetch(input, init),
   now: Date.now,
 });
@@ -115,7 +115,7 @@ export async function slackGithub(
 type SlackMessage = { text: string; blocks?: DmBlock[] };
 
 /** 本文は残さない */
-async function postMessage(
+export async function postMessage(
   token: string,
   channel: string,
   message: SlackMessage,
@@ -472,6 +472,15 @@ async function handleMessage(
       : handlePlain(message, notice, env, d));
   } catch (error) {
     retryOrGiveUp(message, notice, error);
+  }
+}
+
+/** 登録した設定を読めない間は、トークンが無いものとして捨てずに、受け直す */
+export function deferSlackBatch(batch: MessageBatch<unknown>): void {
+  const error = new Error("登録した設定を読めません");
+  for (const message of batch.messages) {
+    if (isSlackNotice(message.body)) retryOrGiveUp(message, message.body, error);
+    else message.ack();
   }
 }
 

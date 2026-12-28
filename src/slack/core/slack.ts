@@ -19,6 +19,7 @@ import {
   positiveInt,
   record,
 } from "../../flow/core/schema.ts";
+import { SLACK_CHANNEL, SLACK_USER } from "../../flow/core/slack-target.ts";
 import { HUMAN_REASONS, type HumanReason, type IssueState } from "../../flow/core/types.ts";
 import { DeployNoticeSchema } from "./deploy-notice.ts";
 import {
@@ -51,9 +52,6 @@ const fromFlow = (pick: (r: HumanReason) => string): Record<HumanReason, string>
 export const REASON_TEXT = fromFlow((r) => SLACK_DEF[r].text);
 
 export const ACTION_TEXT = fromFlow((r) => SLACK_DEF[r].action);
-
-const SLACK_USER = /^[UW][A-Z0-9]{2,}$/u;
-const SLACK_CHANNEL = /^[CG][A-Z0-9]{2,}$/u;
 
 /** 変数 SLACK_USERS（例: `{"octocat":"U0123ABCD"}`）。形の合わない組・読めない JSON は捨てる */
 export function parseSlackUsers(text: string | undefined): Map<string, string> {

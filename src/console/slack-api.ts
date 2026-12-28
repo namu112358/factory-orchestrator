@@ -45,8 +45,9 @@ async function factsOf(env: PortsEnv, account: string) {
 }
 
 /** 登録が無ければ、本体の Worker が環境の値で動いているかを出す */
-const sourceOf = (stored: Stored | null, placed: boolean): "stored" | "env" | "none" => {
+const sourceOf = (stored: Stored | null, placed: boolean | null) => {
   if (stored !== null) return "stored";
+  if (placed === null) return "unknown";
   return placed ? "env" : "none";
 };
 
@@ -61,7 +62,7 @@ export const showSlack = (env: PortsEnv, who: Session, account: string): Promise
       body: {
         admin: await managesAccount(env, who, account),
         ready: own !== null,
-        source: sourceOf(stored, facts?.slack_env ?? false),
+        source: sourceOf(stored, facts?.slack_env ?? null),
         stored,
         create_url: workerUrl === null ? null : slackAppUrl(account, workerUrl),
       },

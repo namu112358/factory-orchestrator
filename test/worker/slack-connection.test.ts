@@ -238,6 +238,16 @@ describe("登録した値で動く本体の Worker", () => {
     });
   });
 
+  it("名前を変えたアカウントでは、新しい名前の登録を使う", async () => {
+    await env.DB.prepare(
+      "INSERT INTO fire_port_keys (account, key_id, public_jwk, updated_at) VALUES ('acme-old', ?, ?, -1)",
+    )
+      .bind(mine.keyId, mine.publicJwk)
+      .run();
+    await connect();
+    expect(await withStoredConnections(worker())).toMatchObject(STORED);
+  });
+
   it("自分のアカウントが分からない間（App の持ち主も名前も無い）は、環境の値に戻さない", async () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     await connect();

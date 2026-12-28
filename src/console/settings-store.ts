@@ -30,7 +30,8 @@ export const rowNamed = <R extends { repository: string }>(
 type Setting = {
   row: { repository: string; settings: string };
   name: string;
-  value: string;
+  /** null なら、設定を消して、本体の Worker の環境の値に任せる */
+  value: string | null;
   /** 一緒に変えないと食い違う、ほかの設定 */
   also?: Readonly<Record<string, string>>;
   now: number;
@@ -47,9 +48,9 @@ export async function writeSetting(
 ): Promise<ApiAnswer | null> {
   const [updated] = await env.DB.batch([
     env.DB.prepare(
-      `UPDATE repositories SET settings = json_patch(json_set(settings, '$.' || ?1, ?2), ?6), updated_at = ?3
-       WHERE repository = ?4 AND settings = ?5`,
-    ).bind(name, value, now, row.repository, row.settings, JSON.stringify(also)),
+      `UPDATE repositories SET settings = json_patch(settings, ?1), updated_at = ?2
+       WHERE repository = ?3 AND settings = ?4`,
+    ).bind(JSON.stringify({ [name]: value, ...also }), now, row.repository, row.settings),
     ...notes,
   ]);
   return (updated?.meta.changes ?? 0) === 0

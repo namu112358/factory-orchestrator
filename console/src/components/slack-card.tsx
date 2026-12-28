@@ -8,7 +8,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 
-import { connectSlack, disconnectSlack, type Slack, slackQuery } from "../lib/api.ts";
+import { connectSlack, disconnectSlack, type Slack, slackQuery } from "../lib/connections-api.ts";
 import { formatTime } from "../lib/words.ts";
 
 export function SlackCard({ account }: Readonly<{ account: string }>) {
@@ -40,13 +40,20 @@ export function SlackCard({ account }: Readonly<{ account: string }>) {
 
 type Props = Readonly<{ account: string; slack: Slack }>;
 
+const SOURCE_WORDS: Record<Slack["source"], string> = {
+  stored: "ここで登録した値で動いています。",
+  env: "配るときに置いた値で動いています。",
+  none: "まだつないでいません。",
+  unknown: "今つながっているかは、1 時間以内に出ます。",
+};
+
 function State({ account, slack: { admin, source, stored } }: Props) {
   if (stored === null) {
     return (
       <p>
-        {source === "env" ? "配るときに置いた値で動いています。" : "まだつないでいません。"}
+        {SOURCE_WORDS[source]}
         {source === "env" && admin && "ここで登録すると、登録した値に切り替わります。"}
-        {!admin && "登録できるのは、リポジトリの Admin と、管理する人です。"}
+        {!admin && "登録できるのは、この画面に出ているリポジトリの Admin と、管理する人です。"}
       </p>
     );
   }

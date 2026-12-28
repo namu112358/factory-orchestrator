@@ -1,0 +1,245 @@
+/**
+ * 管理画面での Slack の宛先の登録とテスト送信（src/console/slack-targets-api.ts）。本体の Worker の入り口まで通す。Slack は偽物
+ */
+import { createExecutionContext } from "cloudflare:test";
+import { env } from "cloudflare:workers";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+
+import {
+  changeSlackChannel,
+  changeSlackUser,
+  listSlackChannels,
+  listSlackUsers,
+  testSlack,
+} from "../../src/console/slack-targets-api.ts";
+import {
+  forgetStoredConnections,
+  withStoredConnections,
+} from "../../src/dispatch/stored-connections.ts";
+import app from "../../src/index.ts";
+import { SLACK_POST_URL } from "../../src/slack/slack.ts";
+import { newKey } from "./support/stored-port.ts";
+
+const consoleEnv = { DB: env.DB, CONSOLE_ADMINS: "boss" };
+const person = (login: string) => ({
+  login,
+  accounts: ["acme"],
+  view: "view",
+  sub: "access-user",
+  exp: Date.now() + 600_000,
+});
+const BOSS = person("Boss");
+const DEV = person("Dev-A");
+const LEAD = person("lead");
+
+let key: Awaited<ReturnType<typeof newKey>>;
+let posted: { channel: string; text: string; token: string | null }[] = [];
+let answer: object = { ok: true, channel: "D1", ts: "1.1" };
+let mode = "shadow";
+
+beforeAll(async () => {
+  key = await newKey();
+});
+
+const seen = (id: string, admin: string[]) =>
+  env.DB.prepare(
+    `INSERT INTO console_views (id, account, repositories, admin_repositories, expires_at)
+     VALUES (?, 'acme', '["acme/app","acme/web"]', ?, ?)`,
+  )
+    .bind(id, JSON.stringify(admin), Date.now() + 600_000)
+    .run();
+
+beforeEach(async () => {
+  posted = [];
+  answer = { ok: true, channel: "D1", ts: "1.1" };
+  mode = "shadow";
+  await env.DB.batch([
+    env.DB.prepare(
+      "INSERT INTO fire_port_keys (account, key_id, public_jwk, updated_at) VALUES ('acme', ?, ?, 0)",
+    ).bind(key.keyId, key.publicJwk),
+    env.DB.prepare(
+      "INSERT INTO worker_status (account, facts, checked_at) VALUES ('acme', ?, 0)",
+    ).bind(JSON.stringify({ url: "https://worker.example" })),
+    ...["Acme/app", "Acme/web"].map((name) =>
+      env.DB.prepare(
+        "INSERT INTO repositories (repository, mode, settings, updated_at) VALUES (?, 'shadow', ?, 0)",
+      ).bind(name, JSON.stringify({ MERGE_MODE: "hitl" })),
+    ),
+  ]);
+  await seen("view", []);
+  await seen("lead", ["acme/app"]);
+  vi.spyOn(console, "error").mockImplementation(() => undefined);
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    const request = new Request(input, init);
+    if (request.url !== SLACK_POST_URL) return Response.json({}, { status: 404 });
+    const { channel, text } = await request.json<{ channel: string; text: string }>();
+    posted.push({ channel, text, token: request.headers.get("authorization") });
+    return Response.json(answer);
+  });
+});
+
+afterEach(async () => {
+  vi.restoreAllMocks();
+  forgetStoredConnections();
+  for (const table of [
+    "slack_users",
+    "slack_tests",
+    "fire_port_keys",
+    "worker_status",
+    "console_views",
+    "repositories",
+  ]) {
+    await env.DB.exec(`DELETE FROM ${table}`);
+  }
+});
+
+const workerEnv = (over: object = {}) =>
+  ({
+    ...env,
+    FIRE_PORTS_PRIVATE_KEY: key.privateJwk,
+    SLACK_BOT_TOKEN: "xoxb-from-env",
+    GITHUB_REPOSITORY: "",
+    DIRECTOR_MODE: mode,
+    ...over,
+  }) as unknown as Env;
+
+const calls: string[] = [];
+const toWorker =
+  (over: object = {}): typeof fetch =>
+  (input, init) => {
+    const request = new Request<unknown, IncomingRequestCfProperties>(input as string, init as {});
+    calls.push(request.url);
+    return Promise.resolve(app.fetch(request, workerEnv(over), createExecutionContext()));
+  };
+
+const setUser = (who: typeof BOSS, login: string, id: string | null) =>
+  changeSlackUser(consoleEnv, who, "acme", { body: { login, slack_id: id }, now: 1 });
+const setChannel = (
+  who: typeof BOSS,
+  channel: string | null,
+  shown: string | null,
+  repository = "acme/app",
+) => changeSlackChannel(consoleEnv, who, "acme", { body: { repository, channel, shown }, now: 1 });
+const tryIt = (who: typeof BOSS, repository: string | null, over = {}) =>
+  testSlack(consoleEnv, who, "acme", {
+    body: { repository },
+    now: Date.now(),
+    fetch: toWorker(over),
+  });
+
+const lead = { ...LEAD, view: "lead" };
+
+describe("DM の宛先", () => {
+  it("自分の分はだれでも、ほかの人の分は、リポジトリの Admin か管理する人だけが変え、見られる", async () => {
+    expect((await setUser(DEV, "dev-a", "U0AAAAAAA")).status).toBe(200);
+    expect((await setUser(DEV, "lead", "U0BBBBBBB")).status).toBe(403);
+    expect((await setUser(lead, "someone", "U0CCCCCCC")).status).toBe(200);
+    expect((await setUser(BOSS, "Boss", "U0DDDDDDD")).status).toBe(200);
+    const mine = await listSlackUsers(consoleEnv, DEV, "acme");
+    expect(mine.body).toMatchObject({ login: "dev-a", admin: false, users: [{ login: "dev-a" }] });
+    const all = await listSlackUsers(consoleEnv, BOSS, "acme");
+    expect(all.body).toMatchObject({
+      admin: true,
+      users: [{ login: "boss" }, { login: "dev-a" }, { login: "someone", updated_by: "lead" }],
+    });
+  });
+
+  it("形の合わない値と、ほかの人の ID は断る", async () => {
+    await setUser(BOSS, "lead", "U0AAAAAAA");
+    expect((await setUser(DEV, "dev-a", "U0AAAAAAA")).status).toBe(409);
+    expect((await setUser(DEV, "dev-a", "@dev")).status).toBe(400);
+    expect((await setUser(BOSS, "not a login", "U0BBBBBBB")).status).toBe(400);
+  });
+
+  it("本体の Worker は、環境の値の対応に重ね、同じ人なら登録を使う。消すと環境の値に戻る", async () => {
+    const placed = { SLACK_USERS: JSON.stringify({ "Dev-A": "U0OLDOLD", lead: "U0LEAD00" }) };
+    const users = async (now: number) => {
+      const got = await withStoredConnections(workerEnv(placed), now);
+      return JSON.parse((got as { SLACK_USERS?: string }).SLACK_USERS ?? "null") as unknown;
+    };
+    await setUser(DEV, "dev-a", "U0NEWNEW");
+    expect(await users(0)).toEqual({ "dev-a": "U0NEWNEW", lead: "U0LEAD00" });
+    await setUser(DEV, "dev-a", null);
+    expect(await users(60_000)).toEqual({ "Dev-A": "U0OLDOLD", lead: "U0LEAD00" });
+  });
+});
+
+describe("まとめのチャンネル", () => {
+  it("管理する人だけがリポジトリごとに変え、消すと設定が無くなる。ほかの設定は残る", async () => {
+    expect((await setChannel(DEV, "C0AAAAAAA", null)).status).toBe(403);
+    expect((await setChannel(lead, "C0AAAAAAA", null, "acme/web")).status).toBe(403);
+    expect((await setChannel(lead, "C0AAAAAAA", null)).status).toBe(200);
+    expect((await listSlackChannels(consoleEnv, lead, "acme")).body).toEqual({
+      repositories: [
+        { repository: "Acme/app", admin: true, channel: "C0AAAAAAA" },
+        { repository: "Acme/web", admin: false, channel: null },
+      ],
+    });
+    expect((await setChannel(BOSS, "C0BBBBBBB", null)).status).toBe(409);
+    expect((await setChannel(BOSS, "#general", "C0AAAAAAA")).status).toBe(400);
+    expect((await setChannel(BOSS, null, "C0AAAAAAA")).status).toBe(200);
+    const row = await env.DB.prepare(
+      "SELECT settings FROM repositories WHERE repository = 'Acme/app'",
+    ).first<{ settings: string }>();
+    expect(JSON.parse(row?.settings ?? "")).toEqual({ MERGE_MODE: "hitl" });
+  });
+});
+
+describe("テスト送信", () => {
+  it("自分に、影の間も 1 通だけ送る。同じ頼みは 2 度受けない", async () => {
+    await setUser(DEV, "dev-a", "U0AAAAAAA");
+    expect(await tryIt(DEV, null)).toEqual({ status: 200, body: { sent: true } });
+    expect(posted).toMatchObject([{ channel: "U0AAAAAAA", token: "Bearer xoxb-from-env" }]);
+    expect(calls.at(-1)).toBe("https://worker.example/slack-test");
+    const row = await env.DB.prepare("SELECT id FROM slack_tests").first<{ id: string }>();
+    const again = await toWorker()("https://worker.example/slack-test", {
+      method: "POST",
+      body: JSON.stringify({ id: row?.id }),
+    });
+    expect(again.status).toBe(404);
+    expect(posted).toHaveLength(1);
+  });
+
+  it("リポジトリの管理する人が、そのリポジトリのチャンネルに送る", async () => {
+    await setChannel(lead, "C0AAAAAAA", null);
+    expect((await tryIt(DEV, "acme/app")).status).toBe(403);
+    expect((await tryIt(lead, "acme/web")).status).toBe(403);
+    expect((await tryIt(BOSS, "acme/none")).status).toBe(400);
+    expect((await tryIt(lead, "acme/app")).status).toBe(200);
+    expect(posted).toMatchObject([{ channel: "C0AAAAAAA" }]);
+    expect(posted[0]?.text).toContain("Acme/app");
+  });
+
+  it.each([
+    ["宛先が無い", {}, { ok: true }, "宛先がまだありません"],
+    ["トークンが無い", { SLACK_BOT_TOKEN: "" }, { ok: true }, "トークンがまだありません"],
+    ["止めている", { DIRECTOR_MODE: "paused" }, { ok: true }, "停止"],
+    [
+      "App を招いていない",
+      { SLACK_USERS: '{"dev-a":"U0AAAAAAA"}' },
+      { ok: false, error: "not_in_channel" },
+      "/invite",
+    ],
+    [
+      "Slack が知らない理由で断る",
+      { SLACK_USERS: '{"dev-a":"U0AAAAAAA"}' },
+      { ok: false, error: "team_access_not_granted" },
+      "team_access_not_granted",
+    ],
+  ])("送れなかった理由を返す（%s）", async (_, over, reply, words) => {
+    answer = reply;
+    const got = await tryIt(DEV, null, over);
+    expect(got.status).toBe(502);
+    expect(JSON.stringify(got.body)).toContain(words);
+  });
+
+  it("本体の Worker に届かなければ、結果が無いと言う", async () => {
+    const got = await testSlack(consoleEnv, DEV, "acme", {
+      body: { repository: null },
+      now: Date.now(),
+      fetch: () => Promise.reject(new TypeError("届かない")),
+    });
+    expect(got).toMatchObject({ status: 502 });
+    expect(JSON.stringify(got.body)).toContain("結果が届きません");
+  });
+});

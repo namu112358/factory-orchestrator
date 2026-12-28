@@ -33,6 +33,13 @@ import {
   setCookie,
 } from "./session.ts";
 import { connectSlack, disconnectSlack, showSlack } from "./slack-api.ts";
+import {
+  changeSlackChannel,
+  changeSlackUser,
+  listSlackChannels,
+  listSlackUsers,
+  testSlack,
+} from "./slack-targets-api.ts";
 import { showStatus } from "./status-api.ts";
 import { changeTrunk, listTrunk } from "./trunk-api.ts";
 import { saveView } from "./view.ts";
@@ -268,6 +275,21 @@ const RESOURCES: Record<string, Handlers> = {
         ? connectSlack(env, at.who, at.account, given)
         : disconnectSlack(env, at.who, at.account),
     methods: ["PUT", "DELETE"],
+  },
+  "slack-users": {
+    list: (env, at) => listSlackUsers(env, at.who, at.account),
+    write: (_request, env, at, given) => changeSlackUser(env, at.who, at.account, given),
+    methods: ["PUT"],
+  },
+  "slack-channels": {
+    list: (env, at) => listSlackChannels(env, at.who, at.account),
+    write: (_request, env, at, given) => changeSlackChannel(env, at.who, at.account, given),
+    methods: ["PUT"],
+  },
+  "slack-tests": {
+    list: () => Promise.resolve({ status: 405, body: { error: "使えないメソッドです" } }),
+    write: (_request, env, at, given) => testSlack(env, at.who, at.account, given),
+    methods: ["POST"],
   },
   limits: {
     list: (env, at) => listLimits(env, at.who, at.account),
