@@ -1,3 +1,4 @@
+import { limitFor, SLOT_KINDS } from "../../dispatch/core/owner-limits.ts";
 import { DEFAULT_LIMITS, type Limits } from "../../dispatch/core/ports.ts";
 import { occupiesSlot, type Owners, type SlotKind, slotKindOf } from "../../dispatch/core/slot.ts";
 import { loginKey } from "../../flow/core/person.ts";
@@ -59,11 +60,6 @@ function byStartOrder(a: IssueState, b: IssueState): number {
 const slotKey = (owner: string, kind: SlotKind, limits: Limits): string =>
   limits.refinePerOwner === undefined ? owner : `${kind}:${owner}`;
 
-const perOwnerOf = (kind: SlotKind, limits: Limits): number =>
-  kind === "implement" || limits.refinePerOwner === undefined
-    ? limits.perOwner
-    : limits.refinePerOwner[kind === "refine-scope" ? "scope" : "priority"];
-
 /** 全体は種類を合わせて数える */
 function busy(states: readonly IssueState[], owners: Owners, limits: Limits) {
   const byOwner = new Map<string, number>();
@@ -76,15 +72,13 @@ function busy(states: readonly IssueState[], owners: Owners, limits: Limits) {
   return { byOwner, total };
 }
 
-const SLOT_KINDS = ["refine-priority", "refine-scope", "implement"] as const satisfies SlotKind[];
-
 /**
  * 人が急がせた Issue だけが使える、人ごとに 1 本の予備が空いているか。種類を合わせて 1 本なので、どの種類も上限を超えていない
  * ときだけ空いている（使っている Issue を別に覚えない）
  */
 const spareLeft = (byOwner: ReadonlyMap<string, number>, owner: string, limits: Limits): boolean =>
   SLOT_KINDS.every(
-    (kind) => (byOwner.get(slotKey(owner, kind, limits)) ?? 0) <= perOwnerOf(kind, limits),
+    (kind) => (byOwner.get(slotKey(owner, kind, limits)) ?? 0) <= limitFor(limits, owner, kind),
   );
 
 /**
@@ -108,7 +102,7 @@ export function selectToStart(
     const owner = ownerKey(owners, state.issue);
     const key = slotKey(owner, kind, limits);
     const mine = counted.byOwner.get(key) ?? 0;
-    if (mine >= perOwnerOf(kind, limits) + spareOf(state, owner)) continue;
+    if (mine >= limitFor(limits, owner, kind) + spareOf(state, owner)) continue;
     counted.byOwner.set(key, mine + 1);
     total++;
     chosen.push(state.issue);

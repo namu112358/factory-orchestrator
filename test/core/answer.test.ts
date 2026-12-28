@@ -80,8 +80,16 @@ describe("答えと見なすコメント（isAnswer）", () => {
     }
     assert.equal(answers({ action: "edited" }), false, "edited");
     assert.equal(answers({ action: "deleted" }), false, "deleted");
-    assert.equal(answers({ pr: true, association: "OWNER" }), false, "PR へのコメント");
+    const pr = { ...comment({ pr: true, association: "OWNER" }) };
+    pr.issue = { ...pr.issue, labels: [] };
+    assert.equal(isAnswer("issue_comment", readEvent(pr)), false, "PR へのコメント");
     assert.equal(isAnswer("issues", readEvent(comment())), false, "issue_comment でない");
+  });
+
+  it("答え待ちの札の付いた PR へのコメントは、Issue と同じに答えと数える", () => {
+    assert.equal(answers({ pr: true, login: "other", association: "OWNER" }), true);
+    assert.equal(answers({ pr: true, login: "stranger" }), false);
+    assert.equal(answers({ pr: true, type: "Bot", association: "OWNER" }), false);
   });
 
   it("本文が読めないコメントは答えにしない", () => {

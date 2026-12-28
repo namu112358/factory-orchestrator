@@ -1,8 +1,11 @@
 /** 状況の投稿の、人ごとの枠（スキーマ・数え始め・文） */
 import * as v from "valibot";
 
+import { limitFor } from "../../dispatch/core/owner-limits.ts";
 import type { Limits } from "../../dispatch/core/ports.ts";
 import type { SlotKind } from "../../dispatch/core/slot.ts";
+import { byCodeUnit } from "../../flow/core/order.ts";
+import { loginKey } from "../../flow/core/person.ts";
 import { intAtLeast, nonEmptyText, positiveInt, record } from "../../flow/core/schema.ts";
 import { escapeSlack } from "./mrkdwn.ts";
 
@@ -24,28 +27,28 @@ export const OwnerSlotsSchema = record({
  */
 export type OwnerSlots = v.InferOutput<typeof OwnerSlotsSchema>;
 
-export const emptySlots = (
-  login: string | null,
-  { perOwner, refinePerOwner: refine }: Limits,
-): OwnerSlots => ({
-  login,
-  used: 0,
-  limit: perOwner,
-  ...(refine === undefined
-    ? {}
-    : {
-        refinePriority: { used: 0, limit: refine.priority },
-        refineScope: { used: 0, limit: refine.scope },
-      }),
-});
+export function emptySlots(login: string | null, limits: Limits): OwnerSlots {
+  const empty = (kind: SlotKind) => ({
+    used: 0,
+    limit: limitFor(limits, login === null ? "" : loginKey(login), kind),
+  });
+  if (limits.refinePerOwner === undefined) return { login, ...empty("implement") };
+  const [refinePriority, refineScope] = [empty("refine-priority"), empty("refine-scope")];
+  return { login, ...empty("implement"), refinePriority, refineScope };
+}
 
 /** 分けて数えないときは、どの種類も 1 つの枠 */
-export const slotUseOf = (slots: OwnerSlots, kind: SlotKind): { used: number } =>
-  (kind === "refine-priority"
-    ? slots.refinePriority
-    : kind === "refine-scope"
-      ? slots.refineScope
-      : undefined) ?? slots;
+export function slotUseOf(slots: OwnerSlots, kind: SlotKind): { used: number } {
+  if (kind === "refine-priority") return slots.refinePriority ?? slots;
+  if (kind === "refine-scope") return slots.refineScope ?? slots;
+  return slots;
+}
+
+/** 人の並び。持ち主の分からないもの（""）は最後 */
+export function byOwnerKey(a: string, b: string): number {
+  if (a === "") return 1;
+  return b === "" ? -1 : byCodeUnit(a, b);
+}
 
 export function ownerSlotsText(o: OwnerSlots): string {
   const who = o.login === null ? "持ち主なし" : escapeSlack(o.login);

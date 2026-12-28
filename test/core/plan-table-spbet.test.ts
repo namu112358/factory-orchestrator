@@ -195,6 +195,21 @@ describe("場面の表 B・E", () => {
     assert.equal(second.wait, "expired");
   });
 
+  it("E1: 続いた期限切れの人待ちを人が解いた → 出し直しも同じ人待ちもせず、PR の事実で決める", () => {
+    const expired = (n: number, at: number) =>
+      run({ run: n, job: "fix", pr: 20, sha: "a1", end: "expired", endedAt: at });
+    const since = T0 + 3 * HOUR;
+    const l = ledger(
+      [implemented(), expired(2, T0 + 2 * HOUR), expired(3, since)],
+      [waitRow({ reason: "expired", since, run: 3, sha: "a1", releasedAt: since + HOUR })],
+    );
+    const p = plan(l, observed({ labels: WORKING, pull: pull() }), since + HOUR + MIN);
+    assert.equal(p.phase, "review-wait");
+    assert.equal(p.wait, null);
+    assert.equal(p.nextAt, since + HOUR + OUTSIDE_DEADLINE_MS);
+    assert.deepEqual(p.actions, []);
+  });
+
   it("E1: 起動が 60 分通らない（上限で待った）→ 起動の失敗で人待ち", () => {
     const l = ledger([run({ run: 1, job: "implement", firedAt: null, claimedAt: null })]);
     const p = plan(l, observed({ labels: GO }), T0 + MAX_FIRE_WAIT_MS);
@@ -222,6 +237,19 @@ describe("場面の表 B・E", () => {
       seen + OUTSIDE_DEADLINE_MS,
     );
     assert.equal(reviewed.phase, "human-wait");
+  });
+
+  it("E2: 作ったはずの PR が見えない人待ちを人が解いた → 同じ人待ちを繰り返さず、合図のとおり次の実装を起動する", () => {
+    const made = run({ run: 1, job: "implement", end: "pr-created", endedAt: T0 + 30 * MIN });
+    const since = T0 + 30 * MIN + OUTSIDE_DEADLINE_MS;
+    const first = step(ledger([made], [], { heads: [] }), observed({ labels: WORKING }), since);
+    assert.equal(first.p.wait, "pr-missing");
+    const p = plan(first.ledger, { ...first.observed, labels: GO }, since + HOUR);
+    assert.equal(p.phase, "implement-wait");
+    assert.equal(p.wait, null);
+    assert.deepEqual(fires(p), [
+      { type: "fire", issue: ISSUE, run: 2, job: "implement", pr: null, sha: null },
+    ]);
   });
 });
 

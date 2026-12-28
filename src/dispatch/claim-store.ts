@@ -27,6 +27,8 @@ export type ClaimResult =
       owner?: string | null;
       /** その Issue の開いている PR のブランチ（いちばん新しい PR。無ければ null） */
       pullRef?: string | null;
+      /** 会話で進めた PR の直しなら、そのブランチ（番号は issue と同じ。ほかは null） */
+      attendedRef?: string | null;
     };
 
 /**
@@ -87,7 +89,7 @@ type ClaimRow = {
 };
 
 /** オーケストレーターが渡すもの。差し替えの口を引けるよう、enqueue などは呼ぶたびにオーケストレーターから引く */
-export type ClaimStoreHost = {
+type ClaimStoreHost = {
   /** オーケストレーターの数える包み */
   sql: SqlExec;
   enqueue(record: ClaimRecord | DoneRecord): void;
@@ -304,8 +306,16 @@ export class ClaimStore {
     );
     // 取る知らせが来た（そのアカウントの休みを解く・続いた期限切れを数え直す）
     this.host.accountRest().runResolved(input.issue, input.run, "claimed", now);
-    const pullRef = this.host.pulls().openPullRef(input.issue);
-    return { claimed: true, job, token, owner: this.host.runOwner(input.issue), pullRef };
+    return { claimed: true, job, token, ...this.workRefs(input.issue) };
+  }
+
+  private workRefs(issue: number) {
+    const pulls = this.host.pulls();
+    return {
+      owner: this.host.runOwner(issue),
+      pullRef: pulls.openPullRef(issue),
+      attendedRef: pulls.unboundRef(issue)?.ref ?? null,
+    };
   }
 
   /**
@@ -331,8 +341,7 @@ export class ClaimStore {
       input.run,
       tokenHash,
     );
-    const pullRef = this.host.pulls().openPullRef(input.issue);
-    return { claimed: true, job: held.job, token, owner: this.host.runOwner(input.issue), pullRef };
+    return { claimed: true, job: held.job, token, ...this.workRefs(input.issue) };
   }
 
   /** 札のハッシュが、その回のいちばん新しい起動のものか（宛先違いの知らせ。札は使ったことにしない） */

@@ -5,6 +5,7 @@ import {
   isAdmin,
   parseRegister,
   parseRemove,
+  parseRename,
   type RegisterInput,
 } from "./core/ports-input.ts";
 import type { Session } from "./session.ts";
@@ -62,7 +63,7 @@ const sinceRegistered = (last: LastFire | undefined, registeredAt: number): Last
   last !== undefined && last.called_at >= registeredAt ? last : null;
 
 /** 見られなくなったリポジトリの口も数える（本体の Worker は、その口があるだけで、環境の値の口を使わない） */
-async function hasPort(env: PortsEnv, account: string, login: string): Promise<boolean> {
+export async function hasPort(env: PortsEnv, account: string, login: string): Promise<boolean> {
   const row = await env.DB.prepare(
     "SELECT 1 FROM fire_ports WHERE account = ? AND login = ? LIMIT 1",
   )
@@ -218,6 +219,29 @@ export async function registerPort(
   const repository = await watchedName(env, who, account, input.repository);
   if (repository === null) return refuse(400, "本体の Worker が見ていないリポジトリです");
   return store(env, { account, login: who.login.toLowerCase(), repository }, input, given.now);
+}
+
+/**
+ * 名前（Claude のアカウント）だけを変える。名前は暗号文に結び付けていない（port-crypto.ts の置き場）ので、封をし直さない。
+ * 登録と同じく、自分の口だけ。登録の時刻は進めない（進めると、それより前の「最後の起動」が消える）
+ */
+export async function renamePort(
+  env: PortsEnv,
+  who: Session,
+  account: string,
+  body: unknown,
+): Promise<ApiAnswer> {
+  const input = parseRename(body);
+  if ("problem" in input) return refuse(400, input.problem);
+  const done = await env.DB.prepare(
+    `UPDATE fire_ports SET label = ?1 WHERE account = ?2 AND login = ?3
+       AND lower(repository) = lower(?4) AND kind = ?5 AND slot = ?6`,
+  )
+    .bind(input.label, account, who.login.toLowerCase(), input.repository, input.kind, input.slot)
+    .run();
+  return done.meta.changes === 0
+    ? refuse(404, "起動用 API が見つかりません。消されていないか、画面を読み直してください")
+    : { status: 200, body: { renamed: true } };
 }
 
 export async function removePort(

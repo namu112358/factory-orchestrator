@@ -5,7 +5,8 @@
 import { RequestError } from "@octokit/request-error";
 
 import type { Naming } from "../repository/core/naming.ts";
-import { type GithubClient, githubClient } from "./client.ts";
+import type { GithubClient } from "./client.ts";
+import { readAttended } from "./core/attended.ts";
 import { needsLinkedRead } from "./core/linked.ts";
 import {
   authorToAsk,
@@ -22,16 +23,16 @@ import {
   readIssue,
   reviewersToAsk,
 } from "./core/observe.ts";
+import type { RateLimit } from "./core/rate-limit.ts";
 import { pageRows } from "./core/schema.ts";
 import { estimateOfIssue, pullFilesOf } from "./core/touches.ts";
-import { readToken, type ReadTokenEnv } from "./read-token.ts";
+import type { ReadTokenEnv } from "./read-token.ts";
+import { repositoryClient, type RepositoryClient as Reader } from "./repository-client.ts";
 
 /** 読むのに使う設定（どれも任意。生成した Env の型には無い） */
 export type ReadEnv = ReadTokenEnv;
 
 export const READ_TIMEOUT_MS = 10_000;
-
-const REPOSITORY = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u;
 
 /**
  * 書き手の書き込みの権限を答える口。writer は、聞けなければ null。
@@ -87,6 +88,15 @@ class ReadError extends Error {
   }
 }
 
+function failedOutcome({
+  status,
+  headers,
+}: NonNullable<RequestError["response"]>): ObservedRead["outcome"] {
+  if (status === 404) return "not-found";
+  const limited = status === 429 || (status === 403 && headers["x-ratelimit-remaining"] === "0");
+  return limited ? "rate-limited" : "failed";
+}
+
 /** Octokit の誤りを ReadError に読み替える。GitHub の答えの本文は文に入れない */
 function readErrorOf(error: unknown, path: string): ReadError {
   // Octokit は、届かなかったときも status 500 の RequestError にする。答えが無ければ届かなかったと見る
@@ -95,29 +105,96 @@ function readErrorOf(error: unknown, path: string): ReadError {
     const cause = error instanceof RequestError && error.cause !== undefined ? error.cause : error;
     return new ReadError(`GitHub の API に届きません: ${String(cause)}`, "failed");
   }
-  const limited =
-    response.status === 429 ||
-    (response.status === 403 && response.headers["x-ratelimit-remaining"] === "0");
   return new ReadError(
     `GitHub の API が ${response.status} を返しました（${readKind(path)}）`,
-    response.status === 404 ? "not-found" : limited ? "rate-limited" : "failed",
+    failedOutcome(response),
   );
 }
 
-type Reader = { client: GithubClient; repo: { owner: string; repo: string } };
+/** ブランチ（core の candidateRefs）の PR の一覧。名前ごとに 1 回 */
+async function readBranchPulls(
+  refs: readonly string[],
+  { client, repo }: Reader,
+): Promise<unknown[]> {
+  const pulls: unknown[] = [];
+  for (const ref of refs) {
+    const page = await client.request("GET /repos/{owner}/{repo}/pulls", {
+      ...repo,
+      state: "all",
+      head: `${repo.owner}:${ref}`,
+      per_page: 100,
+    });
+    pulls.push(...pageRows(page.data));
+  }
+  return pulls;
+}
+
+/** 開いた PR の、頭の commit のチェックとレビュー（1 回ずつ）。開いた PR が無ければ読まない */
+async function readPullDetail(
+  row: PullRow | null,
+  knownGates: readonly string[] | undefined,
+  { client, repo }: Reader,
+): Promise<Pick<Reads, "knownGates" | "checks" | "reviews">> {
+  if (!needsPullDetail(row)) return {};
+  const checks = await client.request("GET /repos/{owner}/{repo}/commits/{ref}/check-runs", {
+    ...repo,
+    ref: row.headSha,
+    per_page: 100,
+  });
+  const reviews = await client.request("GET /repos/{owner}/{repo}/pulls/{pull_number}/reviews", {
+    ...repo,
+    pull_number: row.number,
+    per_page: 100,
+  });
+  return { knownGates, checks: checks.data, reviews: reviews.data };
+}
+
+/** 頭の commit にレビューした人（core の reviewersToAsk）のうち、書き込みの権限がある人。asked は GitHub に実際に聞いた回数 */
+async function askReviewWriters(
+  reviews: unknown,
+  row: PullRow | null,
+  naming: Naming,
+  isWriter: ((login: string) => Promise<WriterAnswer>) | undefined,
+): Promise<{ writers: Set<string>; asked: number }> {
+  const writers = new Set<string>();
+  let asked = 0;
+  if (isWriter === undefined || row === null || reviews === undefined) return { writers, asked };
+  for (const login of reviewersToAsk(reviews, row.headSha, naming)) {
+    const answer = await isWriter(login);
+    if (answer.asked) asked++;
+    if (answer.writer === true) writers.add(login);
+  }
+  return { writers, asked };
+}
+
+/**
+ * 開き直した時刻を読むための、PR の出来事。古い順に並ぶので、2 ページ以上あれば、いちばん後ろのページも読む
+ * （新しいほうの reopened を使うため）
+ */
+async function readReopenEvents(row: PullRow, { client, repo }: Reader): Promise<unknown[]> {
+  const route = "GET /repos/{owner}/{repo}/issues/{issue_number}/events";
+  const params = { ...repo, issue_number: row.number, per_page: 100 };
+  const first = await client.request(route, params);
+  const events: unknown[] = pageRows(first.data);
+  const last = lastPage(first.headers.link);
+  if (last !== null) {
+    events.push(...pageRows((await client.request(route, { ...params, page: last })).data));
+  }
+  return events;
+}
 
 /**
  * 決め手になりうるときだけ、もう少し読む。土台との衝突は、PR 1 つの答えにしか無い。衝突が決め手になりうるとき（チェックが通った・
- * CI のチェックが無い）だけ読む。開き直した時刻は、PR が通った（Approve 待ちになりうる）ときだけ読む。出来事は古い順に並ぶので、
- * 2 ページ以上あれば、いちばん後ろのページも読み、新しいほうの reopened を使う。土台より遅れているかは、列から外れた・門の
- * チェックが欠けた PR が通っているときだけ読む（1 回）
+ * CI のチェックが無い）だけ読む。開き直した時刻は、PR が通った（Approve 待ちになりうる）ときだけ読む。土台より遅れているかは、
+ * 列から外れた・門のチェックが欠けた PR が通っているときだけ読む（1 回）
  */
 async function readMore(
   reads: Reads,
   row: PullRow,
   naming: Naming,
-  { client, repo }: Reader,
+  reader: Reader,
 ): Promise<Observed | null> {
+  const { client, repo } = reader;
   let observed = observe(reads, naming);
   if (!needsConflictRead(observed?.pull ?? null)) return observed;
   const pull = (
@@ -129,14 +206,7 @@ async function readMore(
   observed = observe({ ...reads, pull }, naming);
   let events: unknown[] | undefined;
   if (needsReopenRead(observed?.pull ?? null, naming)) {
-    const route = "GET /repos/{owner}/{repo}/issues/{issue_number}/events";
-    const params = { ...repo, issue_number: row.number, per_page: 100 };
-    const first = await client.request(route, params);
-    events = pageRows(first.data);
-    const last = lastPage(first.headers.link);
-    if (last !== null) {
-      events.push(...pageRows((await client.request(route, { ...params, page: last })).data));
-    }
+    events = await readReopenEvents(row, reader);
     observed = observe({ ...reads, pull, events }, naming);
   }
   if (!needsBehindRead(observed?.pull ?? null)) return observed;
@@ -225,8 +295,60 @@ async function readLinked(
   return page.data;
 }
 
+type OnRateLimit = (rate: RateLimit) => void;
+type Via = { fetcher: typeof fetch; onRateLimit: OnRateLimit | undefined };
+
+const NOT_CONFIGURED: ObservedRead = {
+  outcome: "skipped",
+  detail: "GITHUB_READ_TOKEN か GITHUB_REPOSITORY がありません",
+  calls: 0,
+  observed: null,
+};
+
+/** 読む相手を作り、読んだ回数を数え、読めなかったことを答えの形にそろえる */
+async function reading(
+  env: ReadEnv,
+  { fetcher, onRateLimit }: Via,
+  read: (reader: Reader, count: { calls: number }) => Promise<ObservedRead>,
+): Promise<ObservedRead> {
+  const reader = await repositoryClient(env, fetcher, {
+    userAgent: "routines-metrics-director",
+    timeoutMs: READ_TIMEOUT_MS,
+    onRateLimit,
+  });
+  if (reader === null) return NOT_CONFIGURED;
+  const count = { calls: 0 };
+  watchRequests(reader.client, () => {
+    count.calls++;
+  });
+  try {
+    return await read(reader, count);
+  } catch (error) {
+    if (!(error instanceof ReadError)) throw error;
+    return { outcome: error.outcome, detail: error.message, calls: count.calls, observed: null };
+  }
+}
+
+/** 会話で進めた PR の今の姿を読む（1 回） */
+export function readAttendedPull(
+  env: ReadEnv,
+  pr: number,
+  naming: Naming,
+  via: Via,
+): Promise<ObservedRead> {
+  return reading(env, via, async (reader, count) => {
+    const { client, repo } = reader;
+    const route = "GET /repos/{owner}/{repo}/pulls/{pull_number}";
+    const { data } = await client.request(route, { ...repo, pull_number: pr });
+    const observed = readAttended(data, naming);
+    return observed === null
+      ? { outcome: "not-found", detail: "PR の答えを読めません", calls: count.calls, observed }
+      : { outcome: "ok", detail: null, calls: count.calls, observed };
+  });
+}
+
 /** 要求ごとに onRequest を呼び、失敗は ReadError にそろえる */
-function watchRequests(client: ReturnType<typeof githubClient>, onRequest: () => void): void {
+function watchRequests(client: GithubClient, onRequest: () => void): void {
   client.hook.wrap("request", async (request, options) => {
     onRequest();
     try {
@@ -252,8 +374,9 @@ function watchRequests(client: ReturnType<typeof githubClient>, onRequest: () =>
  * 見えない人の権限も isWriter で聞く（core の authorToAsk。答えは Observed.authorTrust）
  * wantLinked（AI の実装の回がまだ無い）なら、閉じる言葉でこの Issue を指す人の PR を、開いた PR の一覧で読む（readLinked。
  * 答えは Observed.linkedPull）
+ * onRateLimit には、答え（失敗も）ごとに、読みのトークンの枠の残りを渡す（トークンを作る呼び出しは別の枠なので渡さない）
  */
-export async function readObserved(
+export function readObserved(
   env: ReadEnv,
   issue: number,
   naming: Naming,
@@ -267,32 +390,12 @@ export async function readObserved(
     touchSha?: string | null;
     askAuthor?: boolean;
     wantLinked?: "signal" | "any" | null;
+    onRateLimit?: OnRateLimit;
   } = {},
 ): Promise<ObservedRead> {
-  const token = await readToken(env, fetcher);
-  const repository = env.GITHUB_REPOSITORY ?? "";
-  if (!token || !REPOSITORY.test(repository)) {
-    return {
-      outcome: "skipped",
-      detail: "GITHUB_READ_TOKEN か GITHUB_REPOSITORY がありません",
-      calls: 0,
-      observed: null,
-    };
-  }
-  const [owner = "", name = ""] = repository.split("/");
-  const repo = { owner, repo: name };
-  const client = githubClient({
-    token,
-    fetcher,
-    userAgent: "routines-metrics-director",
-    baseUrl: env.GITHUB_API_URL,
-    timeoutMs: READ_TIMEOUT_MS,
-  });
-  let calls = 0;
-  watchRequests(client, () => {
-    calls++;
-  });
-  try {
+  const { onRateLimit } = from;
+  return reading(env, { fetcher, onRateLimit }, async (reader, count) => {
+    const { client, repo } = reader;
     const issueJson = (
       await client.request("GET /repos/{owner}/{repo}/issues/{issue_number}", {
         ...repo,
@@ -300,56 +403,26 @@ export async function readObserved(
       })
     ).data;
     const logins = [...(from.logins ?? []), ...(readIssue(issueJson)?.assignees ?? [])];
-    const pulls: unknown[] = [];
-    for (const ref of candidateRefs(issue, naming, logins, from.knownRefs)) {
-      const page = await client.request("GET /repos/{owner}/{repo}/pulls", {
-        ...repo,
-        state: "all",
-        head: `${owner}:${ref}`,
-        per_page: 100,
-      });
-      pulls.push(...pageRows(page.data));
-    }
+    const refs = candidateRefs(issue, naming, logins, from.knownRefs);
+    const pulls = await readBranchPulls(refs, reader);
     const row = pickPull(pulls, issue, naming);
-    const detail = needsPullDetail(row)
-      ? {
-          knownGates: from.knownGates,
-          checks: (
-            await client.request("GET /repos/{owner}/{repo}/commits/{ref}/check-runs", {
-              ...repo,
-              ref: row.headSha,
-              per_page: 100,
-            })
-          ).data,
-          reviews: (
-            await client.request("GET /repos/{owner}/{repo}/pulls/{pull_number}/reviews", {
-              ...repo,
-              pull_number: row.number,
-              per_page: 100,
-            })
-          ).data,
-        }
-      : {};
-    const writers = new Set<string>();
-    if (from.isWriter && row !== null && detail.reviews !== undefined) {
-      for (const login of reviewersToAsk(detail.reviews, row.headSha, naming)) {
-        const answer = await from.isWriter(login);
-        if (answer.asked) calls++;
-        if (answer.writer === true) writers.add(login);
-      }
-    }
+    const detail = await readPullDetail(row, from.knownGates, reader);
+    const { writers, asked } = await askReviewWriters(detail.reviews, row, naming, from.isWriter);
+    count.calls += asked;
     const author = await authorWriter(issueJson, row, from);
-    if (author.asked) calls++;
+    if (author.asked) count.calls++;
     const base = { issue: issueJson, pulls, ...detail, writers, authorWriter: author.writer };
-    const reads = { ...base, linked: await readLinked(issueJson, row, from, { client, repo }) };
+    const reads = { ...base, linked: await readLinked(issueJson, row, from, reader) };
     const observed =
-      row === null ? observe(reads, naming) : await readMore(reads, row, naming, { client, repo });
+      row === null ? observe(reads, naming) : await readMore(reads, row, naming, reader);
     if (observed === null)
-      return { outcome: "not-found", detail: "Issue ではありません", calls, observed: null };
-    const touch = await readTouch(issueJson, row, from, { client, repo });
-    return { outcome: "ok", detail: null, calls, observed, touch };
-  } catch (error) {
-    if (!(error instanceof ReadError)) throw error;
-    return { outcome: error.outcome, detail: error.message, calls, observed: null };
-  }
+      return {
+        outcome: "not-found",
+        detail: "Issue ではありません",
+        calls: count.calls,
+        observed: null,
+      };
+    const touch = await readTouch(issueJson, row, from, reader);
+    return { outcome: "ok", detail: null, calls: count.calls, observed, touch };
+  });
 }

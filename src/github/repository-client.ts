@@ -1,0 +1,26 @@
+import { type GithubClient, githubClient } from "./client.ts";
+import type { RateLimit } from "./core/rate-limit.ts";
+import { readToken, type ReadTokenEnv } from "./read-token.ts";
+
+const REPOSITORY = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u;
+
+/** repo は、Octokit の道の `{owner}`・`{repo}` に渡す */
+export type RepositoryClient = { client: GithubClient; repo: { owner: string; repo: string } };
+
+/** 対象のリポジトリを、読み取りのトークンで読む口。トークンか、リポジトリの名前が無ければ null */
+export async function repositoryClient(
+  env: ReadTokenEnv,
+  fetcher: typeof fetch,
+  options: {
+    userAgent: string;
+    timeoutMs: number;
+    onRateLimit?: ((rate: RateLimit) => void) | undefined;
+  },
+): Promise<RepositoryClient | null> {
+  const token = await readToken(env, fetcher);
+  const repository = env.GITHUB_REPOSITORY ?? "";
+  if (!token || !REPOSITORY.test(repository)) return null;
+  const [owner = "", repo = ""] = repository.split("/");
+  const client = githubClient({ token, fetcher, baseUrl: env.GITHUB_API_URL, ...options });
+  return { client, repo: { owner, repo } };
+}

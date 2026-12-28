@@ -124,6 +124,16 @@ describe("Issue と回の足し方", () => {
     assert.deepEqual(sessionIdsByResource("metrics", input), [["s-9"]]);
   });
 
+  it("ID は intValue も文字列で読み、空の stringValue は飛ばして、後ろの同じキーの値を読む", () => {
+    const id = (value: unknown) => ({ key: "session.id", value });
+    const idsOf = (...attributes: unknown[]) =>
+      sessionIdsByResource("logs", logs([{ attrs: attributes, records: [] }]));
+    assert.deepEqual(idsOf(id({ intValue: 12 })), [["12"]]);
+    assert.deepEqual(idsOf(id({ intValue: "34" })), [["34"]]);
+    assert.deepEqual(idsOf(id({ stringValue: "" })), [[]]);
+    assert.deepEqual(idsOf(id({ stringValue: "" }), id({ stringValue: "s-1" })), [["s-1"]]);
+  });
+
   it("分かった回が 1 つなら resource に文字列で足す。元は変えない", () => {
     const input = logs([{ attrs: [str("service.name", "claude-code")], records: [rec("s-1")] }]);
     const before = JSON.stringify(input);
@@ -201,6 +211,8 @@ describe("リポジトリの足し方", () => {
   });
 });
 
+const bytes = (v: unknown) => new TextEncoder().encode(JSON.stringify(v)).byteLength;
+
 describe("splitOtlp", () => {
   const big = (n: number, size: number) =>
     logs([
@@ -210,7 +222,6 @@ describe("splitOtlp", () => {
       },
       { attrs: [str("service.name", "other")], records: [rec("s-2", "z".repeat(size))] },
     ]);
-  const bytes = (v: unknown) => new TextEncoder().encode(JSON.stringify(v)).byteLength;
 
   it("上限に収まれば、元のまま 1 件", () => {
     const input = big(3, 10);
@@ -314,6 +325,159 @@ describe("splitOtlp", () => {
       m.chunks.reduce((n, c) => n + recordCount("metrics", c), 0),
       20,
     );
+  });
+});
+
+// キーの順まで固定するため、本文は JSON の文字列で比べる
+const json = (values: unknown[]) => values.map((v) => JSON.stringify(v));
+const scopeOf = (name: string, logRecords: unknown[]) => ({
+  scope: { name },
+  logRecords,
+  schemaUrl: "scope-schema",
+});
+const resourceOf = (name: string, scopeLogs: unknown[]) => ({
+  resource: { attributes: [str("service.name", name)] },
+  scopeLogs,
+  schemaUrl: "resource-schema",
+});
+const bodyOf = (resourceLogs: unknown[]) => ({ before: 1, resourceLogs, after: { kept: true } });
+// 区切りの 1 バイトを足した大きさ。scope・resource の名前はどれも 2 文字にそろえる
+const TOP = bytes(bodyOf([]));
+const RESOURCE = bytes(resourceOf("r1", [])) + 1;
+const SCOPE = bytes(scopeOf("s1", [])) + 1;
+const item = (name: string) => ({ body: { stringValue: name.padEnd(400, ".") } });
+const RECORD = bytes(item("a")) + 1;
+const [a, b, c, d, e] = ["a", "b", "c", "d", "e"].map(item);
+const huge = { body: { stringValue: "h".repeat(5_000) } };
+
+describe("splitOtlp の本文の形と境目", () => {
+  it("resource と scope をまたいで分けても、外側のほかのキーと順を保ち、開いていた入れ物を作り直す", () => {
+    const input = bodyOf([
+      resourceOf("r1", [scopeOf("s1", [a, b, c]), scopeOf("s2", [d])]),
+      resourceOf("r2", [scopeOf("s3", [e])]),
+    ]);
+    const { chunks, tooLarge } = splitOtlp("logs", input, TOP + RESOURCE + SCOPE * 2 + RECORD * 2);
+    assert.equal(tooLarge, 0);
+    assert.deepEqual(
+      json(chunks),
+      json([
+        bodyOf([resourceOf("r1", [scopeOf("s1", [a, b])])]),
+        bodyOf([resourceOf("r1", [scopeOf("s1", [c]), scopeOf("s2", [d])])]),
+        bodyOf([resourceOf("r2", [scopeOf("s3", [e])])]),
+      ]),
+    );
+  });
+
+  it("中身が同じ resource・scope が続いても、1 つにまとめない", () => {
+    const resources = [
+      resourceOf("r1", [scopeOf("s1", [a]), scopeOf("s1", [b])]),
+      resourceOf("r1", [scopeOf("s1", [c])]),
+    ];
+    const input = bodyOf([...resources, resourceOf("r2", [scopeOf("s2", [huge])])]);
+    const { chunks, tooLarge } = splitOtlp("logs", input, 3_000);
+    assert.equal(tooLarge, 1);
+    assert.deepEqual(json(chunks), json([bodyOf(resources)]));
+  });
+
+  it("1 件の大きさは、外側・resource・scope・記録の合計が上限ちょうどなら入り、1 バイト超えると tooLarge", () => {
+    const input = bodyOf([resourceOf("r1", [scopeOf("s1", [a, b])])]);
+    const max = TOP + RESOURCE + SCOPE + RECORD;
+    const fits = splitOtlp("logs", input, max);
+    assert.equal(fits.tooLarge, 0);
+    assert.deepEqual(
+      json(fits.chunks),
+      json([a, b].map((x) => bodyOf([resourceOf("r1", [scopeOf("s1", [x])])]))),
+    );
+    assert.deepEqual(splitOtlp("logs", input, max - 1), { chunks: [], tooLarge: 2 });
+  });
+
+  it("本文に足すときも、上限ちょうどなら同じ本文に入り、1 バイト超えると次の本文に分ける", () => {
+    const inScope = (xs: unknown[]) => resourceOf("r1", [scopeOf("s1", xs)]);
+    const cases = [
+      {
+        title: "開いている scope に足す",
+        resources: [inScope([a, b, c, d])],
+        max: TOP + RESOURCE + SCOPE + RECORD * 2,
+        fits: [[inScope([a, b])], [inScope([c, d])]],
+        over: [[inScope([a])], [inScope([b])], [inScope([c])], [inScope([d])]],
+      },
+      {
+        title: "同じ resource の次の scope を開く",
+        resources: [resourceOf("r1", [scopeOf("s1", [a]), scopeOf("s2", [b, c])])],
+        max: TOP + RESOURCE + SCOPE * 2 + RECORD * 2,
+        fits: [
+          [resourceOf("r1", [scopeOf("s1", [a]), scopeOf("s2", [b])])],
+          [resourceOf("r1", [scopeOf("s2", [c])])],
+        ],
+        over: [[inScope([a])], [resourceOf("r1", [scopeOf("s2", [b, c])])]],
+      },
+      {
+        title: "次の resource を開く",
+        resources: [inScope([a]), resourceOf("r2", [scopeOf("s2", [b, c])])],
+        max: TOP + RESOURCE * 2 + SCOPE * 2 + RECORD * 2,
+        fits: [
+          [inScope([a]), resourceOf("r2", [scopeOf("s2", [b])])],
+          [resourceOf("r2", [scopeOf("s2", [c])])],
+        ],
+        over: [[inScope([a])], [resourceOf("r2", [scopeOf("s2", [b, c])])]],
+      },
+    ];
+    for (const { title, resources, max, fits, over } of cases) {
+      const input = bodyOf(resources);
+      assert.deepEqual(
+        json(splitOtlp("logs", input, max).chunks),
+        json(fits.map(bodyOf)),
+        `${title}: ちょうど`,
+      );
+      assert.deepEqual(
+        json(splitOtlp("logs", input, max - 1).chunks),
+        json(over.map(bodyOf)),
+        `${title}: 1 バイト超える`,
+      );
+    }
+  });
+
+  it("大きすぎる記録は飛ばすだけで、本文を区切らず、入る記録の無い resource・scope は落とす", () => {
+    const input = bodyOf([
+      resourceOf("r0", [scopeOf("s0", [huge])]),
+      resourceOf("r1", [
+        scopeOf("s1", [a, huge, b]),
+        scopeOf("s2", [huge]),
+        scopeOf("s3", []),
+        scopeOf("s4", [huge, c]),
+      ]),
+      resourceOf("r2", []),
+    ]);
+    const { chunks, tooLarge } = splitOtlp("logs", input, 3_000);
+    assert.equal(tooLarge, 4);
+    assert.deepEqual(
+      json(chunks),
+      json([bodyOf([resourceOf("r1", [scopeOf("s1", [a, b]), scopeOf("s4", [c])])])]),
+    );
+  });
+
+  it("すべての記録が大きすぎれば、本文は無く、件数だけを数える", () => {
+    const input = bodyOf([
+      resourceOf("r1", [scopeOf("s1", [huge, huge]), scopeOf("s2", [huge])]),
+      resourceOf("r2", [scopeOf("s3", [huge])]),
+    ]);
+    assert.deepEqual(splitOtlp("logs", input, 3_000), { chunks: [], tooLarge: 4 });
+  });
+
+  it("オブジェクトでない入力は空の結果、分けるときのオブジェクトでない resource・scope は飛ばす", () => {
+    for (const input of [null, undefined, "x", 1, [bodyOf([])]]) {
+      assert.deepEqual(splitOtlp("logs", input, 1), { chunks: [], tooLarge: 0 });
+    }
+    const input = bodyOf([
+      null,
+      "x",
+      [resourceOf("r0", [scopeOf("s0", [a])])],
+      resourceOf("r1", [null, 1, [scopeOf("s0", [b])], scopeOf("s1", [c, huge])]),
+      { resource: {}, scopeLogs: "x" },
+    ]);
+    const { chunks, tooLarge } = splitOtlp("logs", input, 3_000);
+    assert.equal(tooLarge, 1);
+    assert.deepEqual(json(chunks), json([bodyOf([resourceOf("r1", [scopeOf("s1", [c])])])]));
   });
 });
 

@@ -86,13 +86,11 @@ describe("CI は、検査をジョブに分け、1 つずつ最後まで流す",
   ].map((m) => m[1]);
 
   it("手元の typecheck・format:check・lint・テストの全部を流す", () => {
-    const lint = runsOf(scripts.lint).filter((name) => name !== "debt");
-    assert.ok(runsOf(scripts.lint).includes("debt"));
+    // Fallow は、土台と出し方が手元と違うので、CI ではスクリプトを通さない（次のテスト）
+    const lint = runsOf(scripts.lint).filter((name) => name !== "debt:fallow");
     assert.deepEqual(
       ran.toSorted(byCodeUnit),
-      ["typecheck", "format:check", ...lint, "debt:fallow", "debt:qlty", ...COVERED].toSorted(
-        byCodeUnit,
-      ),
+      ["typecheck", "format:check", ...lint, ...COVERED].toSorted(byCodeUnit),
     );
   });
 
@@ -123,9 +121,18 @@ describe("CI は、検査をジョブに分け、1 つずつ最後まで流す",
     }
   });
 
+  it("版の PR だけ、どのジョブも流さない（名前だけでは飛ばさない。sonar と flaky-tests は、飛んだジョブを待つので飛ぶ）", () => {
+    const release =
+      "!(startsWith(github.head_ref, 'release-please--') && github.event.pull_request.user.login == 'github-actions[bot]')";
+    for (const id of ["dynamic-ci", ...split, "check"]) {
+      assert.ok(jobOf(id).includes(`&&\n      ${release}`), id);
+    }
+    assert.equal(jobs.join("\n").split("release-please--").length - 1, split.length + 2);
+  });
+
   it("check は、分けたジョブが落ちても流れ、全部が success のときだけ通る", () => {
     const check = jobOf("check");
-    assert.match(check, /\n {4}if: \$\{\{ !cancelled\(\) \}\}\n/u);
+    assert.match(check, /\n {4}if: >-\n {6}!cancelled\(\) &&\n {6}!\(startsWith\(.*\)\n {4}\w/u);
     const script = check.slice(check.indexOf("run: |\n") + "run: |\n".length);
     const passes = (...results: string[]): boolean => {
       const needs = Object.fromEntries(results.map((result, i) => [`check-${i}`, { result }]));
@@ -149,6 +156,12 @@ describe("CI は、検査をジョブに分け、1 つずつ最後まで流す",
     assert.match(job, /\n {10}quarantine: false\n/u);
     // 鍵を、テストのコードが動くジョブに渡さない
     assert.doesNotMatch(checks, /secrets\./u);
+  });
+
+  it("Mergify に、落ちた Vitest のテストをやり直させない", () => {
+    const vitest = steps.filter((step) => /pnpm run coverage:(?:console|worker)/u.test(step));
+    assert.equal(vitest.length, 2);
+    for (const step of vitest) assert.match(step, /^ {10}MERGIFY_TEST_RETRY_ENABLE: "false"$/mu);
   });
 
   it("sonar は、分けた Worker のテストの全部のカバレッジを読む", () => {

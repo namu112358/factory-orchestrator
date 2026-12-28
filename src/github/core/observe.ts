@@ -27,6 +27,7 @@ import {
   nested,
   orNull,
   present,
+  type Pull,
   pullShape,
   read,
   reviewShape,
@@ -67,7 +68,9 @@ export type FieldValues = Readonly<Record<string, string | number | null>>;
  * behind: 土台より遅れている（needsBehindRead のときだけ読む。読まなければ false）。
  * gateSeen: 頭の commit に付いている門のチェック（GATE_CHECKS の名前）。オーケストレーターが、そのリポジトリで付くものとして覚える。
  * gateMissing: そのリポジトリで付くはず（Reads.knownGates）なのに、頭の commit に付いていない門のチェック。付いていないものは
- * ci のまとめに入らない（まだと読まない）ので、別に持つ。どちらも無ければ空と読む
+ * ci のまとめに入らない（まだと読まない）ので、別に持つ。どちらも無ければ空と読む。
+ * attended: 会話で進めた PR（attended.ts）。土台との衝突だけを直す。quietAt は会話が手を離したと見る時刻（衝突しているときだけ、
+ * オーケストレーターが入れる）。outside: 直しを受け持てない PR（向き先が土台でないなど。直しの途中で積み直されることもある）
  */
 export type ObservedPull = {
   number: number;
@@ -86,6 +89,7 @@ export type ObservedPull = {
   behind: boolean;
   gateSeen?: readonly string[];
   gateMissing?: readonly string[];
+  attended?: { quietAt: number | null; outside?: boolean };
 };
 
 /**
@@ -190,7 +194,8 @@ export function authorToAsk(json: unknown): string | null {
 function authorTrustOf(json: unknown, writer: boolean | null | undefined): AuthorTrust {
   const r = read(issueShape, json);
   if (r !== null && trustedByLook(r)) return "trusted";
-  return writer === true ? "trusted" : writer === false ? "outside" : "unverified";
+  if (writer === true) return "trusted";
+  return writer === false ? "outside" : "unverified";
 }
 
 /** 形は組織ごとに確かめていない（このリポジトリには無い）ので、名前と値の置き場を広く読む */
@@ -237,7 +242,13 @@ export type PullRow = Omit<
   | "behind"
   | "gateSeen"
   | "gateMissing"
+  | "attended"
 >;
+
+function pullStateOf(state: Pull["state"], mergedAt: number | null): PullRow["state"] {
+  if (state === "open") return "open";
+  return mergedAt === null ? "closed" : "merged";
+}
 
 /** `GET /repos/{owner}/{repo}/pulls?state=all` の答えから、Issue のブランチの PR を選ぶ。fork から出た PR は数えない */
 export function pickPull(
@@ -245,13 +256,14 @@ export function pickPull(
   issue: number,
   naming: Naming = DEFAULT_NAMING,
 ): PullRow | null {
-  const pulls = v.parse(rows(pullShape), json).flatMap((r): PullRow[] => {
-    const number = r?.number ?? null;
-    const sha = r?.head.sha ?? null;
-    if (r === null || number === null || sha === null || !ownPull(r)) return [];
+  const readable = v.parse(rows(pullShape), json).filter(present);
+  const pulls = readable.flatMap((r): PullRow[] => {
+    const { number } = r;
+    const { sha } = r.head;
+    if (number === null || sha === null || !ownPull(r)) return [];
     if (matchBranch(r.head.ref, naming)?.issue !== issue) return [];
     const mergedAt = r.merged_at;
-    const state = r.state === "open" ? "open" : mergedAt !== null ? "merged" : "closed";
+    const state = pullStateOf(r.state, mergedAt);
     return [
       {
         number,
@@ -504,9 +516,19 @@ export function readMergeable(json: unknown, headSha: string): "conflict" | "cle
  */
 export function carryConflict(observed: Observed, knownConflictSha: string | null): Observed {
   const pull = observed.pull;
-  if (pull === null || pull.state !== "open" || !pull.conflictPending) return observed;
+  if (pull?.state !== "open" || !pull.conflictPending) return observed;
   if (knownConflictSha === null || knownConflictSha !== pull.headSha) return observed;
   return { ...observed, pull: { ...pull, conflict: true } };
+}
+
+/** 次の見直しの carryConflict に渡す控え。計算中は、衝突が無くなったとは言えないので、前の控えを残す */
+export function nextConflictSha(
+  pull: ObservedPull | null,
+  knownConflictSha: string | null,
+): string | null {
+  if (pull?.state !== "open") return null;
+  if (pull.conflictPending) return knownConflictSha;
+  return pull.conflict ? pull.headSha : null;
 }
 
 /**
@@ -520,7 +542,7 @@ export function carryConflict(observed: Observed, knownConflictSha: string | nul
  * director/core/requeue.ts）
  */
 export function needsConflictRead(pull: ObservedPull | null): pull is ObservedPull {
-  if (pull === null || pull.state !== "open" || pull.changesRequestedAt !== null) return false;
+  if (pull?.state !== "open" || pull.changesRequestedAt !== null) return false;
   if (pull.ci.state === "success") return pull.review.state === "success";
   return pull.ci.state === "none" && ["none", "pending", "success"].includes(pull.review.state);
 }
@@ -541,7 +563,7 @@ export function needsReopenRead(
   pull: ObservedPull | null,
   naming: Naming = DEFAULT_NAMING,
 ): pull is ObservedPull {
-  if (naming.mergeQueue === null || pull === null || pull.state !== "open") return false;
+  if (naming.mergeQueue === null || pull?.state !== "open") return false;
   return checksPassed(pull) && !pull.conflict && !pull.queueFailed;
 }
 

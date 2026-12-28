@@ -1,0 +1,141 @@
+import { login } from "../flow/core/person.ts";
+import type { Observed } from "../github/core/observe.ts";
+import type { RateLimit } from "../github/core/rate-limit.ts";
+import {
+  readAttendedPull,
+  readObserved,
+  type ObservedRead,
+  type ReadEnv,
+} from "../github/observe.ts";
+import type { PullLedger } from "../github/pull-ledger.ts";
+import { quietAtOf } from "./core/attended.ts";
+import { linkedWant, noRunsYet } from "./core/next-work.ts";
+import type { PlanSettings } from "./core/plan-ledger.ts";
+import type { Ledger } from "./core/plan.ts";
+import { knownGates } from "./plan-gates.ts";
+import type { PlanHost } from "./plan-host.ts";
+import { issueRow } from "./plan-store.ts";
+import { sessionActiveAt } from "./session-activity.ts";
+
+type Engine = {
+  settings(): PlanSettings;
+  load(issue: number): Ledger;
+  sawRateLimit(rate: RateLimit): void;
+};
+
+/** 見直しが読む今の姿（Issue か、会話で進めた PR）。判定は github/core/observe.ts と github/core/attended.ts */
+export class PlanObserve {
+  private readonly host: PlanHost;
+  private readonly engine: Engine;
+
+  constructor(host: PlanHost, engine: Engine) {
+    this.host = host;
+    this.engine = engine;
+  }
+
+  private get pulls(): PullLedger {
+    return this.host.pulls();
+  }
+
+  read(issue: number, started: number): Promise<ObservedRead> {
+    return this.isUnbound(issue) ? this.readAttended(issue) : this.readIssue(issue, started);
+  }
+
+  /** 会話で進めた PR（github/core/attended.ts）の候補の番号 */
+  unbound(): number[] {
+    return this.pulls.unboundPulls(this.host.naming().prAuthor);
+  }
+
+  /** 会話で進めた PR のうち、直しを受け持ったことのあるもの（出来事のたびに見直す） */
+  followed(pr: number): boolean {
+    return this.isUnbound(pr) && issueRow(this.host.sql, pr) !== null;
+  }
+
+  /** 会話で進めた PR のうち、衝突したことが無く、台帳に行を作らないもの */
+  untouched(issue: number, { pull }: Observed): boolean {
+    if (pull?.attended === undefined || issueRow(this.host.sql, issue) !== null) return false;
+    return !pull.conflict && !pull.conflictPending;
+  }
+
+  /** 会話で進めた PR では、担当者を直しの回の持ち主にする（Issue の出来事が届かないので、読んだ姿から覚える） */
+  noteOwner(issue: number, { pull, assignees }: Observed, now: number): void {
+    if (pull?.attended === undefined) return;
+    const people = { sender: null, assignee: login(assignees[0]), author: null, mark: false };
+    this.host.owners().notePeople(issue, people, { at: now, now, ownMarkAt: null });
+  }
+
+  private isUnbound(number: number): boolean {
+    return this.pulls.unboundRef(number) !== null;
+  }
+
+  private readIssue(issue: number, started: number): Promise<ObservedRead> {
+    const { host } = this;
+    return readObserved(
+      host.env() as unknown as ReadEnv,
+      issue,
+      host.naming(),
+      (input, init) => host.githubFetch(input, init),
+      {
+        logins: [host.owners().runOwner(issue)].flatMap((l) => (l === null ? [] : [l])),
+        knownRefs: this.pulls.knownRefs(issue),
+        knownGates: knownGates(host.sql, started),
+        isWriter: (name) => host.isWriter(name),
+        wantFiles: this.wantFiles(issue),
+        touchSha: issueRow(host.sql, issue)?.touch_sha ?? null,
+        askAuthor: this.askAuthor(issue),
+        wantLinked: linkedWant(this.engine.load(issue)),
+        onRateLimit: (rate) => this.engine.sawRateLimit(rate),
+      },
+    );
+  }
+
+  /** 会話がいつ手を離したかは、衝突しているとき（直しを頼みうるとき）だけ聞く */
+  private async readAttended(pr: number): Promise<ObservedRead> {
+    const { host } = this;
+    const read = await readAttendedPull(host.env() as unknown as ReadEnv, pr, host.naming(), {
+      fetcher: (input, init) => host.githubFetch(input, init),
+      onRateLimit: (rate) => this.engine.sawRateLimit(rate),
+    });
+    const pull = read.observed?.pull ?? null;
+    if (read.observed === null || pull === null || !(pull.conflict || pull.conflictPending)) {
+      return read;
+    }
+    const attended = { quietAt: await this.quietAt(pr, pull.headSha) };
+    return { ...read, observed: { ...read.observed, pull: { ...pull, attended } } };
+  }
+
+  /** Webhook を取りこぼした頭は、見直しが最初に見た時刻（それも無ければ今）から数える */
+  private headSeenAt(pr: number, sha: string): number {
+    const head = this.engine.load(pr).heads.find((h) => h.pr === pr && h.sha === sha);
+    return this.pulls.headSeenAt(pr, sha) ?? head?.firstSeenAt ?? this.host.now();
+  }
+
+  /** 会話の動きを読めないときは、今も動いているものとして待つ（会話と同じブランチを同時に直さない） */
+  private async quietAt(pr: number, sha: string): Promise<number> {
+    const seenAt = this.headSeenAt(pr, sha);
+    try {
+      return quietAtOf(seenAt, await sessionActiveAt(this.host.env(), pr));
+    } catch (error) {
+      console.warn("会話が最後に動いた時刻を読めないので、直しを待ちます", { pr }, error);
+      return quietAtOf(seenAt, this.host.now());
+    }
+  }
+
+  /** PR の変更ファイルは、重なりを確かめる実装の待ちがあるときだけ読む（頭ごとに 1 回。無ければ見積もりで数える） */
+  private wantFiles(issue: number): boolean {
+    if (!this.engine.settings().overlapGate) return false;
+    return (
+      this.host.sql
+        .exec(
+          "SELECT 1 FROM plan_issues WHERE turn = 'waiting' AND job = 'implement' AND issue != ? LIMIT 1",
+          issue,
+        )
+        .toArray().length > 0
+    );
+  }
+
+  /** 書いた人は、新しい Issue を自動で拾うかだけに使う（動いている Issue では聞かない） */
+  private askAuthor(issue: number): boolean {
+    return this.engine.settings().autoRefine && noRunsYet(this.engine.load(issue));
+  }
+}

@@ -40,11 +40,11 @@ const NOT_STARTED: ReadonlySet<string | null> = new Set([
 
 const PAUSED_WHY: Why = {
   reason: "リポジトリを止めている",
-  todo: "続けるなら「リポジトリ」の画面で「動かす」にする",
+  todo: "続けるなら「リポジトリ」の画面で「running」にする",
 };
 const SHADOW_WHY: Why = {
-  reason: "リポジトリが「shadow モード」なので、起動も GitHub への書き込みもしない",
-  todo: "自動で進めるなら「リポジトリ」の画面で「動かす」にする",
+  reason: "リポジトリが「shadow」なので、起動も GitHub への書き込みもしない",
+  todo: "自動で進めるなら「リポジトリ」の画面で「running」にする",
 };
 
 const numbers = (issues: readonly number[]): string => issues.map((n) => `#${n}`).join("・");
@@ -187,19 +187,23 @@ const running: Read = (_issue, _setting, phase) => ({
   people: [],
 });
 
+function startReason(issue: Listed): string {
+  if (issue.overlapWith.length > 0) {
+    return `同じファイルに触る ${numbers(issue.overlapWith)} が終わるのを待っている`;
+  }
+  if (issue.changed === true) {
+    return "着手を待っている（順番か、前提か、触るファイルの重なり。次の毎時の一覧で分かる）";
+  }
+  return "起動の順番を待っている（同時に動かす数か、起動の回数か、自動で拾う 1 日の数の上限）";
+}
+
 function startWait(issue: Listed, setting: Setting, phase: Phase): Standing {
   // 実装しない種類は、合図があっても始まらない
   if (excluded(issue.labels)) return manual(issue, manualWhys(issue, setting));
   const state = PHASE_NAME[phase];
   const hold = holdOf(issue);
   if (hold !== null) return held(state, hold, issue.people);
-  const reason =
-    issue.overlapWith.length > 0
-      ? `同じファイルに触る ${numbers(issue.overlapWith)} が終わるのを待っている`
-      : issue.changed === true
-        ? "着手を待っている（順番か、前提か、触るファイルの重なり。次の毎時の一覧で分かる）"
-        : "起動の順番を待っている（同時に動かす数か、起動の回数か、自動で拾う 1 日の数の上限）";
-  return { place: "waiting", state, reasons: [reason], todo: null, people: [] };
+  return { place: "waiting", state, reasons: [startReason(issue)], todo: null, people: [] };
 }
 
 /** 会話の AI が付けた印（docs/jobs/record.md）。人が進める印も付いていれば、そちらを見せる */

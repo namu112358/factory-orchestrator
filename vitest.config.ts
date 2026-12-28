@@ -36,7 +36,7 @@ export default defineConfig({
           GITHUB_REPOSITORY: "test-owner/test-repo",
           GITHUB_API_URL: "https://github.invalid",
         },
-        // マイグレーションの前の行が、当てた後も読めることを確かめる、空の D1（test/worker/repositories.test.ts。Issue #135）
+        // マイグレーションを当てていない、空の D1（表がまだ無いときに落ちないことを test/worker/stored-ports.test.ts が確かめる）
         d1Databases: ["MIGRATION_DB"],
       },
     })),
@@ -48,6 +48,8 @@ export default defineConfig({
     reporters: [
       ...configDefaults.reporters,
       ...(process.env.GITHUB_ACTIONS === "true" ? [JUNIT] : []),
+      // CI の check-worker のジョブから Mergify Test Engine に送る（手元では何もしない）
+      "@mergifyio/vitest",
     ],
     // pnpm run test:coverage（CI）が SonarQube Cloud に送るカバレッジ。Workers の実行環境では v8 が使えないので istanbul。
     // coverage/ を消してから書くので、node:test の分（coverage/node.lcov）は後で足す

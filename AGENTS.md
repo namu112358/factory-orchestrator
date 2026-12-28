@@ -14,7 +14,7 @@ pnpm run lint          # Oxlint（警告も落とす）・knip・dependency-crui
 
 CI（`.github/workflows/ci.yml` の `check`）が、PR ごとに同じ 4 つを流します（`pnpm test` の代わりに、同じテストにカバレッジを足した `pnpm run test:coverage`）。CI は検査をジョブ（`check-*`）に分けて並べ、`check` に結果をまとめます。ジョブの中は 1 つずつ段に分け、落ちても最後まで流し、落ちた検査の名前と場所を PR の注釈と実行のまとめに出します。
 
-`pnpm run lint` の負債の検査（`scripts/debt-gate.ts`）は、`origin/main` との merge-base を土台にして、変更が足した負債（Fallow の audit・Qlty の smells）だけで落とします。`origin/main` が古いと関係ない差分まで見るので、先に `git fetch origin main` をします。Qlty CLI は初回に `qlty-releases.s3.amazonaws.com` から取ります（版と hash は `scripts/qlty-smells.ts`）。
+`pnpm run lint` の負債の検査（`fallow audit` と `scripts/debt-gate.ts`）は、`origin/main` との merge-base を土台にして、変更が足した負債（Fallow の audit・Qlty の smells）だけで落とします。`origin/main` が古いと関係ない差分まで見るので、先に `git fetch origin main` をします。Qlty CLI は初回に `qlty-releases.s3.amazonaws.com` から取ります（版と hash は `scripts/qlty-smells.ts`）。
 
 ## 動かし方
 
@@ -30,7 +30,6 @@ CI（`.github/workflows/ci.yml` の `check`）が、PR ごとに同じ 4 つを�
 | `.github/workflows/issue-link.yml`・`.github/actions/issue-link/`                         | PR が Issue に結ばれているかの検査（ほかのリポジトリからも使える。`docs/runbooks/issue-link.md`）                                                         |
 | `release-scopes.json`                                                                     | 機能（PR の題の scope）の一覧。題の検査と Release の本文の括り（`scripts/release-notes.ts`）が読む                                                        |
 | `scripts/release-review.ts`                                                               | 版を配る前に人がまとめて見る一覧を、版の PR のコメントに書く（PR の本文の区分の行を読む）                                                                 |
-| `.github/workflows/change-class.yml`・`scripts/check-change-class.ts`                     | PR の区分を読み、人の承認を待たずにマージしてよいかをチェック `change-class` に書く（判定は `src/flow/core/change-class.ts`）                             |
 | `.github/workflows/deploy.yml`・`deploy-worker.yml`                                       | 配りのワークフロー（版を出したときと手の起動で全 Worker に配る。マイグレーションは人の承認の後に当てる。`docs/runbooks/deploy.md`）                       |
 | `scripts/deploy-failure.ts`・`.github/workflows/deploy-fixed.yml`                         | 落ちた配りの Issue を作る・直って閉じたら配り直しを持ち主に頼む（`docs/runbooks/deploy.md` の「落ちたとき」）                                             |
 | `scripts/render-wrangler-config.ts`・`scripts/deploy-lookups.ts`                          | 配りの設定のファイル（commit しない）を、`wrangler.jsonc` と環境変数から作る。置いていない値は Cloudflare から引く                                        |
@@ -39,8 +38,10 @@ CI（`.github/workflows/ci.yml` の `check`）が、PR ごとに同じ 4 つを�
 | `src/director/director.ts`・`src/director/plan.ts`・`src/director/outbox.ts`              | オーケストレーターの Durable Object と、その見直し（読む → 決める → 差分を書く。`docs/design/director.md`）                                               |
 | `src/director/plan-store.ts`・`plan-views.ts`・`plan-decide.ts`・`plan-host.ts`           | 見直しの部品（台帳の表・読むだけの口・1 回の見直しで決めて書く・口の型）                                                                                  |
 | `src/director/plan-gates.ts`                                                              | このリポジトリの PR に付いた門のチェックを覚える（付くはずの門だけを、欠けたと読む）                                                                      |
+| `src/director/plan-observe.ts`                                                            | 見直しが読む今の姿（Issue か、会話で進めた PR。判定は `core/attended.ts` と `src/github/core/attended.ts`）                                               |
+| `src/director/plan-reads.ts`                                                              | GitHub の読みの残りを控え、少なければ見直しを後に回す（判定は `core/read-hold.ts`）                                                                       |
 | `src/director/plan-touch.ts`                                                              | 触るファイルの重なりを台帳につなぐ（判定は `core/overlap.ts`）                                                                                            |
-| `src/director/plan-refine.ts`                                                             | リファインメントの 2 つの列と、自動で拾う 1 日の上限（日の区切りは `core/auto-pick.ts`）                                                                  |
+| `src/director/plan-refine.ts`                                                             | リファインメントの 2 つの列・自動で拾う 1 日の上限（日の区切りは `core/auto-pick.ts`）と、枠が空いたときに見直す待ちの選び方                              |
 | `src/director/plan-labels.ts`                                                             | 見直しのラベルの書き込みに足すもの（進め方・見立ての確定）と、その控え（判定は `src/flow/core/assessment.ts`）                                            |
 | `src/ingest/ingest.ts`・`src/ingest/forward.ts`                                           | 受け口（`POST /github`・`POST /signal`）と、オーケストレーターへ渡す・受け箱から渡し直す                                                                  |
 | `src/reconcile/reconcile.ts`・`src/reconcile/sweep.ts`・`src/reconcile/deliveries.ts`     | 毎時の突き合わせと、書けない状態から戻ったときの追いつき                                                                                                  |
@@ -48,7 +49,7 @@ CI（`.github/workflows/ci.yml` の `check`）が、PR ごとに同じ 4 つを�
 | `src/reconcile/pull-facts.ts`・`migrations/0049_pull_facts.sql`                           | マージした PR の事実（通した人・着手・突き返し）を GitHub から毎時足す                                                                                    |
 | `src/dispatch/fire.ts`・`src/dispatch/github-sync.ts`・`src/slack/slack.ts`               | キューの受け手（起動・GitHub への書き込み・Slack。`docs/runbooks/slack.md`）                                                                              |
 | `src/dispatch/evidence.ts`                                                                | PR の Artifacts の証拠が古くなったら、証拠の先頭に印を出す（マージは止めない。`docs/design/worker.md` の「証拠が古くなった印」）                          |
-| `src/dispatch/approval-check.ts`                                                          | PR が持ち主の Approve を待つかを判定し、App のチェックに書く（`docs/design/worker.md` の「承認の要否のチェック」）                                        |
+| `src/dispatch/approval-check.ts`                                                          | PR が持ち主の Approve を待つかを判定し、App のチェック `merge-approval` に書く（`docs/design/worker.md` の「承認の要否のチェック」）                      |
 | `src/dispatch/routine.ts`                                                                 | `POST /claim`・`POST /done`                                                                                                                               |
 | `src/dispatch/issue-label.ts`・`src/dispatch/claude.ts`                                   | 作られた Issue の見立てのラベルを Claude API で選んで付ける（キーは管理画面で登録。`docs/design/worker.md` の「Issue のラベル付け」）                     |
 | `src/dispatch/stale-session.ts`                                                           | 止まった会話の印（`state:working`）を外す（判定は `src/github/core/stale-session.ts`。`docs/design/director.md` の「毎時の突き合わせ」）                  |
@@ -71,13 +72,18 @@ CI（`.github/workflows/ci.yml` の `check`）が、PR ごとに同じ 4 つを�
 | `src/flow/core/flow.json`                                                                 | 流れの定義（ラベル・仕事・終わり方・人待ちの理由・Slack の理由）。コードとの一致は `test/core/flow.test.ts` が確かめる                                    |
 | `sonar-project.properties`                                                                | SonarQube Cloud の解析の範囲（本体とテストの分け方）とカバレッジ（CI の `sonar` のジョブが送る。自動解析は使わない）                                      |
 | `scripts/console-demo.ts`・`scripts/console-demo-data.ts`                                 | 見本のデータで動く管理画面（`docs/design/console.md`）                                                                                                    |
-| `scripts/annotations.ts`・`scripts/node-test-annotations.ts`                              | CI で落ちた場所を PR に出す注釈（Fallow・Qlty・node:test。整形・dependency-cruiser・gitleaks は検査の名前だけ）                                           |
+| `scripts/annotations.ts`・`scripts/node-test-annotations.ts`                              | CI で落ちた場所を PR に出す注釈（Qlty・node:test。Fallow は `ci.yml` の段が出す。整形・dependency-cruiser・gitleaks は検査の名前だけ）                    |
+| `scripts/node-test-junit.ts`                                                              | node:test の結果を Mergify Test Engine に送る JUnit の形（`ci.yml` の `check-node` が送る。Vitest の分は `@mergifyio/vitest` が送る）                     |
 | `scripts/compare-guides.ts`・`scripts/guide-trial/`                                       | 手順書の 2 つの版を、過去の Issue の見本で流して比べる（人が頼んだときだけ流す。`docs/results/compare-guides.md`）                                        |
+| `src/dispatch/merge-protections.ts`・`src/github/pull-verdict.ts`                         | 同じ決まりを本体の Worker で判定し、App のチェックに書く（`docs/design/worker.md` の「マージの決まりのチェック」）                                        |
+| `src/dispatch/trunk-enqueue.ts`                                                           | 決まりと `auto_merge_conditions` を満たした PR を、コメントで Trunk の列に入れる（`docs/design/worker.md` の「自分で列に入れる」）                        |
 | `scripts/merge-protections.ts`・`src/github/core/merge-protections.ts`                    | 既定のブランチの `.mergify.yml` の決まりを PR に当て、commit status に書く（Mergify の無いリポジトリでも使う。`docs/design/merge-protections.md`）        |
+| `THIRD-PARTY-NOTICES.md`                                                                  | ほかの所から写したものの、場所と元のライセンスの表示（`shadcn add` や `gh skill install` で出所を足したら、ここにも足す）                                 |
 | `socket.yml`                                                                              | Socket for GitHub の設定（必須チェックの PR Alerts をダッシュボードで切らせない。どれで落とすかはダッシュボードの Policies）                              |
 | `sgconfig.yml`・`ast-grep/`                                                               | AGENTS.md の決まりを構文木で確かめる規則（`rules/`）と、その見本（`rule-tests/`）                                                                         |
 | `scripts/changed-workflows.ts`                                                            | `.github/` を変えたときだけ、CI と同じ zizmor を push の前に流す                                                                                          |
-| `scripts/debt-gate.ts`・`scripts/qlty-smells.ts`・`.qlty/qlty.toml`・`.fallowrc.json`     | 変更が持ち込んだ負債だけで落とす検査（Fallow の audit・Qlty の smells。今ある負債は土台との比べで数えない）                                               |
+| `scripts/debt-gate.ts`・`scripts/qlty-smells.ts`・`.qlty/qlty.toml`・`.fallowrc.json`     | 変更が持ち込んだ負債だけで落とす検査（Fallow の audit・Qlty の smells。Qlty の土台との比べは自作）                                                        |
+| `rule-packs/`                                                                             | 使ってはいけない呼び出しの決まり（Fallow の rule pack。`.fallowrc.json` の `rulePacks` が読む）                                                           |
 | `.oxlint-complexity.json`・`scripts/complexity-ratchet.ts`                                | 複雑度の上限を超えてよいファイルの一覧と、それを今の値に合わせる検査（直したら一覧から消す。増やす PR は持ち主の Approve を待つ）                         |
 | `test/core/`・`test/hooks/`・`test/scripts/`                                              | `node:test` のテスト                                                                                                                                      |
 | `test/console/`・`test/built/`                                                            | 管理画面の画面のテスト（jsdom）と、組み立てた Worker のテスト（CSP・静的なファイル）                                                                      |
@@ -93,8 +99,8 @@ CI（`.github/workflows/ci.yml` の `check`）が、PR ごとに同じ 4 つを�
 | `.github/pull_request_template.md`                                                        | PR の本文のひな形（見出しは `docs/jobs/implement.md` に合わせる）                                                                                         |
 | `.pullfrog/review.md`                                                                     | Pullfrog のレビューの基準                                                                                                                                 |
 | `.claude/agents/`                                                                         | push の前のレビュー役の定義（基準は `.pullfrog/review.md`）                                                                                               |
-| `.claude/skills/`                                                                         | エージェントの skill（`gh skill install` で入れたもの。手で直さず、`gh skill update` で上げる）                                                           |
-| `.claude-plugin/marketplace.json`・`.claude/hooks/factory-pull/`                          | どのリポジトリでも bot の名前で PR を作るプラグインと、その配布元の定義（`docs/runbooks/setup.md`）                                                       |
+| `.claude/skills/`                                                                         | エージェントの skill（`gh skill update` で上げる。`fallow` の入れ方は `docs/runbooks/fallow.md`。どれも手で直さない）                                     |
+| `.claude-plugin/marketplace.json`・`.claude/hooks/factory-pull/`                          | 台帳のリポジトリで bot の名前で PR を作るプラグインと、その配布元の定義（`docs/runbooks/setup.md`）                                                       |
 | `.dependency-cruiser.cjs`                                                                 | モジュールの向きの規則（向きの表・外へ見せる殻・core の純粋さ・director は contract.ts だけ・循環・孤立）と、型だけの名指しの例外                         |
 
 ## 決まり

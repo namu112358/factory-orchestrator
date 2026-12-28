@@ -109,7 +109,9 @@ export const adminApi = (): FakeApi =>
     .on(`GET ${PORTS}`, portsAnswer())
     .on(`GET ${MODES}`, modesAnswer())
     .on("GET /api/accounts/acme/limits", { admin: true, total: null, repositories: [] })
+    .on("GET /api/accounts/acme/own-limits", { registered: true, repositories: [] })
     .on("GET /api/accounts/acme/merge", { admin: true, repositories: [] })
+    .on("GET /api/accounts/acme/trunk", { admin: true, repositories: [] })
     .on("GET /api/accounts/acme/status", { repositories: [] })
     .install();
 

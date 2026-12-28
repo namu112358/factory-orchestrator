@@ -4,9 +4,10 @@
 import { env } from "cloudflare:workers";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
+import { verifyAccess } from "../../src/console/access.ts";
 import { MANIFEST_PERMISSIONS } from "../../src/console/core/manifest.ts";
 import { handleConsole } from "../../src/console/worker.ts";
-import { candidatePorts, portOf } from "../../src/dispatch/core/ports.ts";
+import { candidatePorts, portAccounts, portOf } from "../../src/dispatch/core/ports.ts";
 import { portBookOf } from "../../src/dispatch/ports.ts";
 import { forgetStoredApps, withStoredApp } from "../../src/dispatch/stored-app.ts";
 import { withStoredPorts } from "../../src/dispatch/stored-ports.ts";
@@ -34,6 +35,7 @@ import {
   screen,
   seed,
   signIn,
+  signer,
   stranger,
   team,
   cleanConsole,
@@ -43,31 +45,75 @@ import {
 beforeAll(prepareConsole);
 afterEach(cleanConsole);
 
+/** ログインの控えが無くても 401 になるので、印だけの合否は門の関数で見る */
+const passes = async (token: string, keys = [team.jwk]) => {
+  const headers = { "cf-access-jwt-assertion": token };
+  const config = { issuer: TEAM, audience: AUD };
+  const certs = () => Promise.resolve(Response.json({ keys }));
+  return (await verifyAccess(new Request(HOST, { headers }), config, certs, NOW)) !== null;
+};
+
 describe("Cloudflare Access の印", () => {
   it("印の無い・署名の合わない・aud の違う・期限の切れた・発行元の違う・方式の違う要求は断る", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    const refused = async (token: string | null) => (await call("/api/me", { token })).status;
-    expect(await refused(null), "印が無い").toBe(401);
-    expect(await refused("a.b.c"), "形が合わない").toBe(401);
-    expect(await refused(await accessToken(stranger)), "よその鍵の署名").toBe(401);
-    expect(await refused(await accessToken(team, { aud: ["another-app"] })), "aud").toBe(401);
-    expect(await refused(await accessToken(team, { exp: NOW / 1000 - 1 })), "期限").toBe(401);
-    expect(await refused(await accessToken(team, { nbf: NOW / 1000 + 3600 })), "まだ").toBe(401);
+    expect((await call("/api/me", { token: null })).status, "印が無い").toBe(401);
+    expect(await passes(await accessToken(team)), "正しい印").toBe(true);
+    expect(await passes("a.b.c"), "形が合わない").toBe(false);
+    expect(await passes(await accessToken(stranger)), "よその鍵の署名").toBe(false);
+    expect(await passes(await accessToken(team, { aud: ["another-app"] })), "aud").toBe(false);
+    expect(await passes(await accessToken(team, { exp: NOW / 1000 - 1 })), "期限").toBe(false);
+    expect(await passes(await accessToken(team, { nbf: NOW / 1000 + 3600 })), "まだ").toBe(false);
     expect(
-      await refused(await accessToken(team, { iss: "https://evil.cloudflareaccess.com" })),
+      await passes(await accessToken(team, { iss: "https://evil.cloudflareaccess.com" })),
       "発行元",
-    ).toBe(401);
-    expect(await refused(await accessToken(team, { sub: "" })), "人でない印").toBe(401);
-    expect(await refused(await accessToken(team, {}, { alg: "none" })), "方式").toBe(401);
+    ).toBe(false);
+    expect(await passes(await accessToken(team, { sub: "" })), "人でない印").toBe(false);
+    expect(await passes(await accessToken(team, {}, { alg: "none" })), "方式").toBe(false);
     const tampered = (await accessToken(team)).split(".");
     tampered[1] = b64({ iss: TEAM, aud: [AUD], exp: NOW / 1000 + 600, sub: "someone-else" });
-    expect(await refused(tampered.join(".")), "中身の書き換え").toBe(401);
+    expect(await passes(tampered.join(".")), "中身の書き換え").toBe(false);
+  });
+
+  it("始まりの時刻が、時計のずれ（60 秒）の内なら受ける", async () => {
+    const token = await accessToken(team, { nbf: NOW / 1000 + 30, sub: "access-code-a" });
+    const { cookie } = await signIn("code-a");
+    expect((await call("/api/me", { token, cookie })).status).toBe(200);
+  });
+
+  it("断った理由だけを記録に出し、印の中身は出さない", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    await passes(await accessToken(team, { aud: ["another-app"] }));
+    await passes(await accessToken(team, { exp: NOW / 1000 - 1 }));
+    await passes(await accessToken(team, { sub: "" }));
+    await passes(await accessToken(team, {}, { kid: undefined }));
+    expect(warn.mock.calls).toEqual(
+      ["ERR_JWT_CLAIM_VALIDATION_FAILED aud", "expired", "subject", "kid"].map((reason) => [
+        "Access の印を確かめられませんでした",
+        reason,
+      ]),
+    );
+  });
+
+  it("鍵の ID の無い印は、公開鍵が 1 本でも断る", async () => {
+    expect(await passes(await accessToken(team, {}, { kid: undefined }))).toBe(false);
+  });
+
+  it("公開鍵を取った直後に鍵が入れ替わっても、取り直して新しい鍵の印を受ける", async () => {
+    const next = await signer("team-key-2");
+    const keys = [team.jwk];
+    expect(await passes(await accessToken(team), keys)).toBe(true);
+    keys[0] = next.jwk;
+    expect(await passes(await accessToken(next), keys)).toBe(true);
   });
 
   it("印が通っても、GitHub でログインしていなければ API は使えない", async () => {
     const response = await call("/api/me");
     expect(response.status).toBe(401);
-    expect(await response.json()).toMatchObject({ login: "/auth/login" });
+    expect(await response.json()).toEqual({
+      error: "GitHub でログインしてください",
+      login: "/",
+      accounts: [],
+    });
   });
 
   it("設定（チームのドメイン・AUD・控えの鍵）が足りなければ、開けずに閉じる", async () => {
@@ -155,13 +201,14 @@ describe("GitHub でのログイン", () => {
     const later = NOW + 60 * 60 * 1000;
     const fresh = await accessToken(team, { sub: "access-code-a", exp: later / 1000 + 600 });
     expect((await call("/api/me", { ...a, token: fresh, now: later })).status, "期限").toBe(401);
-    const [body, mac] = a.cookie.split("=")[1]!.split(".");
-    const forged = b64({ login: "boss", accounts: ["acme"], sub: "access-code-a", exp: NOW * 2 });
-    expect(
-      (await call("/api/me", { ...a, cookie: `__Host-factory-console=${forged}.${mac}` })).status,
-      "書き換え",
-    ).toBe(401);
-    expect(body).not.toBe(forged);
+    const [head, body, mac] = a.cookie.split("=")[1]!.split(".");
+    const boss = { login: "boss", accounts: ["acme"], view: "", sub: "access-code-a" };
+    const forged = b64({ ...boss, exp: NOW / 1000 + 600 });
+    const statusOf = async (control: string) =>
+      (await call("/api/me", { ...a, cookie: `__Host-factory-console=${control}` })).status;
+    expect(await statusOf(`${head}.${body}.${mac}`), "そのまま").toBe(200);
+    expect(await statusOf(`${head}.${forged}.${mac}`), "書き換え").toBe(401);
+    expect(await statusOf(`${b64({ alg: "none" })}.${forged}.`), "署名が無い").toBe(401);
   });
 });
 
@@ -322,6 +369,52 @@ describe("口の API", () => {
     await env.DB.exec("UPDATE fire_ports SET key_id = 'before-rotation'");
     const listed = (await (await call(PORTS, a)).json()) as { ports: { current: boolean }[] };
     expect(listed.ports.map((p) => p.current)).toEqual([false]);
+  });
+});
+
+describe("口の名前だけを変える", () => {
+  it("名前だけを変えても、本体の Worker は登録した URL とトークンを開けて、新しい名前で使う。最後の起動も残る", async () => {
+    await seed();
+    const a = await signIn("code-a");
+    await call(PORTS, { ...a, method: "PUT", body: port({ label: "team-a" }) });
+    const before = await env.DB.prepare("SELECT * FROM fire_ports").first();
+    const place = { repository: REPOSITORY, kind: "", slot: 0 };
+    const label = " me@example.com ";
+    const renamed = await call(PORTS, { ...a, method: "PATCH", body: { ...place, label } });
+    expect(await renamed.json()).toEqual({ renamed: true });
+    const after = await env.DB.prepare("SELECT * FROM fire_ports").first();
+    expect(after, "名前のほかは変えない").toEqual({ ...before, label: "me@example.com" });
+
+    const worker = {
+      ...env,
+      GITHUB_REPOSITORY: REPOSITORY,
+      directorName: REPOSITORY,
+      FIRE_PORTS_PRIVATE_KEY: portKey.privateJwk,
+    } as unknown as Env;
+    const book = portBookOf(await withStoredPorts(worker));
+    expect(portOf("login:dev-a", book)).toEqual({ url: FIRE_URL, token: TOKEN });
+    expect(portAccounts(book).get("login:dev-a")).toBe("me@example.com");
+  });
+
+  it("名前を変えられるのは自分の口だけ（管理する人も、ほかの人の口は変えられない）。使えない名前・無い口は断る", async () => {
+    await seed();
+    const a = await signIn("code-a");
+    await call(PORTS, { ...a, method: "PUT", body: port({ label: "team-a" }) });
+    const place = { repository: "acme/app", kind: "", slot: 0 };
+    const patch = async (who: Awaited<ReturnType<typeof signIn>>, body: unknown) =>
+      (await call(PORTS, { ...who, method: "PATCH", body })).status;
+    const boss = await signIn("code-admin");
+    const given = { ...place, login: "dev-a", label: "taken" };
+    expect(await patch(boss, given), "管理する人").toBe(404);
+    expect(await patch(await signIn("code-b"), given), "ほかの人").toBe(404);
+    expect(await patch(await signIn("code-outsider"), given), "入れない人").toBe(403);
+    expect(await patch(a, { ...place, slot: 1, label: "main" }), "無い口").toBe(404);
+    for (const label of ["日本語", "a b", undefined]) {
+      expect(await patch(a, { ...place, label }), String(label)).toBe(400);
+    }
+    const row = await env.DB.prepare("SELECT label FROM fire_ports").first();
+    expect(row).toEqual({ label: "team-a" });
+    expect(await patch(a, { ...place, label: "" }), "空にして、名前を外せる").toBe(200);
   });
 });
 
@@ -815,6 +908,20 @@ describe("GitHub App を作る（App Manifest）", () => {
 describe("環境の値に置いた、ほかのアカウントの App でのログイン", () => {
   const two = () => consoleEnv({ GITHUB_APP_CLIENTS: "Acme:Iv1.acme-env:env-secret, broken" });
   const me = async (who: Call) => (await call("/api/me", { ...who, env: two() })).json();
+
+  it("ログインの前は、名指しでログインできるアカウントの名前だけを、Access を通った人に返す", async () => {
+    const token = await accessToken(team);
+    for (const path of ["/api/me", PORTS, "/app/created?code=x&state=y"]) {
+      const response = await call(path, { token, env: two() });
+      expect(response.status, path).toBe(401);
+      const body = await response.text();
+      expect(JSON.parse(body), path).toMatchObject({ login: "/", accounts: ["acme"] });
+      expect(body, path).not.toMatch(/Iv1|secret/u);
+    }
+    const outside = await call("/api/me", { token: "", env: two() });
+    expect(outside.status).toBe(401);
+    expect(await outside.text(), "Access を通っていない").not.toContain("acme");
+  });
 
   it("まだ入っていないアカウントとして名前だけを返し、名指しのログインで、その App を使って足す", async () => {
     const first = await signIn("code-outsider", "access-z", { env: two() });

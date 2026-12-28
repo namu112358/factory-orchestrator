@@ -34,7 +34,7 @@ merge_protections:
     success_conditions:
       - check-success=@github-actions/check
   # main の必須チェック（src/flow/core/rules.ts の GATE_CHECKS と CI の check）。人が手で押すマージも止めるため、GitHub の ruleset では
-  # このチェック（Mergify Merge Protections）だけを必須にする。版の PR（release-please）は CI が動かないので check を求めない。
+  # このチェック（Mergify Merge Protections）だけを必須にする。版の PR（release-please）では CI を流さないので check を求めない。
   # 列の試しでは App のチェックを求めない（Pullfrog と同じく、App のチェックが付かずに列が時間切れで外れないように。PR #622）。
   # 列は、元の PR に当たる規則の成功の条件を、列の試しの PR のチェックで確かめるので、元の PR が列にいる間（queue-position が 0 から）は、
   # この規則を当てない。
@@ -56,7 +56,7 @@ merge_protections:
       - check-success=@sonarqubecloud/SonarCloud Code Analysis
       - "check-success=@socket-security/Socket Security: Pull Request Alerts"
       - check-success=@github-actions/issue-link
-  # 版の PR は Actions が動かないので、CI から解析を送る SonarQube Cloud も付かない
+  # 版の PR では CI を流さない（ci.yml）ので、CI から解析を送る SonarQube Cloud も付かない
   # （src/flow/core/rules.ts の GATE_CHECKS の release）。
   # 列にいる間は当てない（列の試しの PR に Socket が付かずに時間切れで外れないように。上の規則と同じ）。元の PR は列に入る前に、
   # この規則と release の列の queue_conditions で Socket を通している
@@ -103,11 +103,11 @@ merge_protections:
       - head-repo-full-name=namu112358/factory-orchestrator
       - author=n-factory-orchestrator[bot]
       - queue-position=-1
-      - files~=^(\.mergify\.yml$|\.github/|\.pullfrog/review\.md$|docs/jobs/classify\.md$|scripts/check-change-class\.ts$|scripts/release-review\.ts$|src/flow/core/change-class\.ts$)
+      - files~=^(\.mergify\.yml$|\.github/|\.pullfrog/review\.md$|docs/jobs/classify\.md$|scripts/release-review\.ts$|src/flow/core/change-class\.ts$|src/github/core/approval-check\.ts$|src/dispatch/approval-check\.ts$|src/dispatch/core/approval\.ts$|src/reconcile/approval-recheck\.ts$|src/repository/repository\.ts$|src/console/merge-mode-api\.ts$|src/console/core/merge-mode\.ts$)
     success_conditions:
       - approved-reviews-by=namu112358
-  # 変更の区分（docs/jobs/classify.md）で待つ AI が作った PR も、持ち主の Approve を待つ（どの区分が待つかは change-class.yml の MERGE_MODE）。本文は PR を書いた
-  # AI も書き換えられるので、Mergify に本文を読ませず、書き換えの履歴まで見るチェック（.github/workflows/change-class.yml）で決める。
+  # 変更の区分（docs/jobs/classify.md）で待つ AI が作った PR も、持ち主の Approve を待つ（どの区分が待つかは、管理画面の Merge Mode）。本文は PR を書いた
+  # AI も書き換えられるので、Mergify に本文を読ませず、書き換えの履歴まで見るチェック（本体の Worker の src/dispatch/approval-check.ts が、App の名前で書く）で決める。
   # 待つときのチェックは neutral なので、success でないことで見る（まだ付いていないときも待つ）。番人のパスは、区分に関わらず上の規則が見る
   - name: 区分で待つ AI が作った PR は持ち主の Approve を待つ
     if:
@@ -115,7 +115,7 @@ merge_protections:
       - head-repo-full-name=namu112358/factory-orchestrator
       - author=n-factory-orchestrator[bot]
       - queue-position=-1
-      - -check-success=@github-actions/change-class
+      - -check-success=@n-factory-orchestrator/merge-approval
     success_conditions:
       - approved-reviews-by=namu112358
 
@@ -135,14 +135,27 @@ merge_protections_settings:
     # 持ち主が `@mergifyio queue` とコメントすると、owner の列に入る（それが Approve の代わり）
     - or:
         - author=n-factory-orchestrator[bot]
-        - -files~=^(\.mergify\.yml$|\.github/|\.pullfrog/review\.md$|docs/jobs/classify\.md$|scripts/check-change-class\.ts$|scripts/release-review\.ts$|src/flow/core/change-class\.ts$)
+        - -files~=^(\.mergify\.yml$|\.github/|\.pullfrog/review\.md$|docs/jobs/classify\.md$|scripts/release-review\.ts$|src/flow/core/change-class\.ts$|src/github/core/approval-check\.ts$|src/dispatch/approval-check\.ts$|src/dispatch/core/approval\.ts$|src/reconcile/approval-recheck\.ts$|src/repository/repository\.ts$|src/console/merge-mode-api\.ts$|src/console/core/merge-mode\.ts$)
     - or:
         - author=n-factory-orchestrator[bot]
-        - check-success=@github-actions/change-class
+        - check-success=@n-factory-orchestrator/merge-approval
+
+# 持ち主が列に入れた版の PR を、先に並んだ PR より前に出し、走っている試しを止めてマージする。後ろに並ぶと、前の PR がマージされて
+# main が進み、release の列の `#commits-behind=0` で外れる。止めた試しは、main が進んだ後にどのみち流し直す（Issue #1328）
+priority_rules:
+  - name: 版の PR
+    conditions:
+      - head~=^release-please--
+      - author=github-actions[bot]
+      - head-repo-full-name=namu112358/factory-orchestrator
+    priority: high
+    allow_checks_interruption: true
 
 queue_rules:
   - name: default
     merge_method: squash
+    # 既定（auto）は最近の実行の長さから決まり（10 分 30 秒だった）、GitHub Actions のジョブが順番を待っているだけの PR を外す（#1285）
+    checks_timeout: 45 min
     queue_conditions:
       - base=main
       - -draft
@@ -162,19 +175,19 @@ queue_rules:
       # 積んだ commit で Approve を消すのは ruleset（docs/runbooks/setup.md）。merge_conditions には置かない（列の試しの PR に
       # Approve は引き継がれない。Issue #467 の pr-title と同じ）
       - or:
-          - -files~=^(\.mergify\.yml$|\.github/|\.pullfrog/review\.md$|docs/jobs/classify\.md$|scripts/check-change-class\.ts$|scripts/release-review\.ts$|src/flow/core/change-class\.ts$)
+          - -files~=^(\.mergify\.yml$|\.github/|\.pullfrog/review\.md$|docs/jobs/classify\.md$|scripts/release-review\.ts$|src/flow/core/change-class\.ts$|src/github/core/approval-check\.ts$|src/dispatch/approval-check\.ts$|src/dispatch/core/approval\.ts$|src/reconcile/approval-recheck\.ts$|src/repository/repository\.ts$|src/console/merge-mode-api\.ts$|src/console/core/merge-mode\.ts$)
           - approved-reviews-by=namu112358
       # 区分で待つ PR なら、持ち主の Approve が要る（上の merge_protections の最後の規則と同じ）
       - or:
-          - check-success=@github-actions/change-class
+          - check-success=@n-factory-orchestrator/merge-approval
           - approved-reviews-by=namu112358
     merge_conditions:
       - head-repo-full-name=namu112358/factory-orchestrator
       - author=n-factory-orchestrator[bot]
       - check-success=@github-actions/check
   # 版の PR は auto_merge_conditions に合わないので、自分では列に入らない。`@mergifyio queue` のコメントで、queue_conditions の
-  # 合う最初の列（default は版の PR を外すので、こちら）に入る。版の PR は release-please が GITHUB_TOKEN で作るので
-  # CI が動かず、求めるのは版の門（src/flow/core/rules.ts の GATE_CHECKS の release）だけ。人が手で押すマージと同じ
+  # 合う最初の列（default は版の PR を外すので、こちら）に入る。版の PR では
+  # CI を流さない（ci.yml）ので、求めるのは版の門（src/flow/core/rules.ts の GATE_CHECKS の release）だけ。人が手で押すマージと同じ
   - name: release
     merge_method: squash
     queue_conditions:
@@ -195,6 +208,7 @@ queue_rules:
   # できないので、Approve は求めない。番人のパスに当たるか区分の重い PR は、持ち主のコメントでだけ入る（auto_merge_conditions）
   - name: owner
     merge_method: squash
+    checks_timeout: 45 min
     queue_conditions:
       - base=main
       - -draft

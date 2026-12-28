@@ -8,11 +8,20 @@ import { readAppClients } from "./core/app-clients.ts";
 import { accountName } from "./core/manifest.ts";
 import { authorizeUrl, type LoginEnv, type Person, whoIs } from "./github-login.ts";
 import { changeLabelInstructions, listLabelInstructions } from "./label-instructions-api.ts";
+import { tryLabels } from "./label-trial-api.ts";
 import { changeLabelSetting, listLabelWrites } from "./label-write-api.ts";
 import { changeLimit, listLimits } from "./limits-api.ts";
 import { changeMergeMode, listMergeModes } from "./merge-mode-api.ts";
 import { changeMode, listModes } from "./modes-api.ts";
-import { type ApiAnswer, listPorts, type PortsEnv, registerPort, removePort } from "./ports-api.ts";
+import { changeOwnLimit, listOwnLimits } from "./own-limits-api.ts";
+import {
+  type ApiAnswer,
+  listPorts,
+  type PortsEnv,
+  registerPort,
+  removePort,
+  renamePort,
+} from "./ports-api.ts";
 import {
   cookieOf,
   expiryOf,
@@ -24,6 +33,7 @@ import {
   setCookie,
 } from "./session.ts";
 import { showStatus } from "./status-api.ts";
+import { changeTrunk, listTrunk } from "./trunk-api.ts";
 import { saveView } from "./view.ts";
 
 /**
@@ -76,14 +86,23 @@ async function loginEnv(env: ConsoleEnv, key: string, account: string | null): P
   return { ...env, ...client };
 }
 
-/** その人がまだ入っていない、名指しでログインできるアカウント */
-async function othersOf(env: ConsoleEnv, who: Session): Promise<string[]> {
+/** 名指しでログインできるアカウント（App の値を置いてあるもの） */
+async function loginAccounts(env: ConsoleEnv): Promise<string[]> {
   const created = (await listApps(env)).map((app) => app.account);
   const placed = readAppClients(env.GITHUB_APP_CLIENTS).clients.keys();
-  return [...new Set([...created, ...placed])]
-    .filter((account) => !who.accounts.includes(account))
-    .toSorted(byCodeUnit);
+  return [...new Set([...created, ...placed])].toSorted(byCodeUnit);
 }
+
+/**
+ * 既定の App が非公開だと、ほかのアカウントの人は GitHub の画面で行き止まりになる。
+ * 認可を始める前に選べるように、行き先は画面にし、選べるアカウントの名前を添える
+ */
+const signInFirst = async (env: ConsoleEnv): Promise<Response> =>
+  json(401, {
+    error: "GitHub でログインしてください",
+    login: "/",
+    accounts: await loginAccounts(env),
+  });
 
 async function startLogin(request: Request, env: ConsoleEnv, signed: Checked): Promise<Response> {
   const account = accountName(new URL(request.url).searchParams.get("account"));
@@ -170,8 +189,7 @@ async function appCreated(
   d: Deps,
 ): Promise<Response> {
   const who = await openSession(signed.key, cookieOf(request, SESSION_COOKIE), signed.sub, d.now());
-  if (who === null)
-    return json(401, { error: "GitHub でログインしてください", login: "/auth/login" });
+  if (who === null) return signInFirst(env);
   const done = await finishApp(request, env, {
     who,
     sessionKey: signed.key,
@@ -217,11 +235,12 @@ type Handlers = {
 const RESOURCES: Record<string, Handlers> = {
   ports: {
     list: (env, at, now) => listPorts(env, at.who, at.account, now),
-    write: (request, env, at, given) =>
-      request.method === "PUT"
-        ? registerPort(env, at.who, at.account, given)
-        : removePort(env, at.who, at.account, given.body),
-    methods: ["PUT", "DELETE"],
+    write: (request, env, at, given) => {
+      if (request.method === "PUT") return registerPort(env, at.who, at.account, given);
+      const change = request.method === "PATCH" ? renamePort : removePort;
+      return change(env, at.who, at.account, given.body);
+    },
+    methods: ["PUT", "PATCH", "DELETE"],
   },
   repositories: {
     list: (env, at, now) => listModes(env, at.who, at.account, now),
@@ -229,7 +248,7 @@ const RESOURCES: Record<string, Handlers> = {
     methods: ["PUT"],
   },
   status: {
-    list: (env, at) => showStatus(env, at.who, at.account),
+    list: (env, at, now) => showStatus(env, at.who, at.account, now),
     write: () => Promise.resolve({ status: 405, body: { error: "使えないメソッドです" } }),
     methods: [],
   },
@@ -246,9 +265,19 @@ const RESOURCES: Record<string, Handlers> = {
     write: (_request, env, at, given) => changeLimit(env, at.who, at.account, given),
     methods: ["PUT"],
   },
+  "own-limits": {
+    list: (env, at) => listOwnLimits(env, at.who, at.account),
+    write: (_request, env, at, given) => changeOwnLimit(env, at.who, at.account, given),
+    methods: ["PUT"],
+  },
   merge: {
     list: (env, at) => listMergeModes(env, at.who, at.account),
     write: (_request, env, at, given) => changeMergeMode(env, at.who, at.account, given),
+    methods: ["PUT"],
+  },
+  trunk: {
+    list: (env, at) => listTrunk(env, at.who, at.account),
+    write: (_request, env, at, given) => changeTrunk(env, at.who, at.account, given),
     methods: ["PUT"],
   },
   instructions: {
@@ -256,12 +285,25 @@ const RESOURCES: Record<string, Handlers> = {
     write: (_request, env, at, given) => changeLabelInstructions(env, at.who, at.account, given),
     methods: ["PUT"],
   },
+  trials: {
+    list: () => Promise.resolve({ status: 405, body: { error: "使えないメソッドです" } }),
+    write: (_request, env, at, given) => tryLabels(env, at.who, at.account, given),
+    methods: ["POST"],
+  },
   labels: {
     list: (env, at) => listLabelWrites(env, at.who, at.account),
     write: (_request, env, at, given) => changeLabelSetting(env, at.who, at.account, given),
     methods: ["PUT"],
   },
 };
+
+function refuseWrite(request: Request, methods: Handlers["methods"]): ApiAnswer | null {
+  if (!methods.includes(request.method)) {
+    return { status: 405, body: { error: "使えないメソッドです" } };
+  }
+  if (!sameSite(request)) return { status: 403, body: { error: "画面から呼んでください" } };
+  return null;
+}
 
 async function resource(
   request: Request,
@@ -274,11 +316,7 @@ async function resource(
     return { status: 403, body: { error: "入れないアカウントです" } };
   }
   if (request.method === "GET") return handlers.list(env, at, d.now());
-  const refused = handlers.methods.includes(request.method)
-    ? sameSite(request)
-      ? null
-      : { status: 403, body: { error: "画面から呼んでください" } }
-    : { status: 405, body: { error: "使えないメソッドです" } };
+  const refused = refuseWrite(request, handlers.methods);
   if (refused !== null) return refused;
   return handlers.write(request, env, at, {
     body: await readBody(request),
@@ -304,14 +342,15 @@ async function apps(request: Request, env: ConsoleEnv, who: Session): Promise<Re
 async function api(request: Request, env: ConsoleEnv, who: Session, d: Deps): Promise<Response> {
   const { pathname } = new URL(request.url);
   if (pathname === "/api/me" && request.method === "GET") {
+    const named = await loginAccounts(env);
     return json(200, {
       login: who.login,
       accounts: who.accounts,
-      others: await othersOf(env, who),
+      others: named.filter((account) => !who.accounts.includes(account)),
     });
   }
   if (pathname === "/api/apps") return apps(request, env, who);
-  const m = /^\/api\/accounts\/([a-z0-9-]+)\/([a-z]+)$/u.exec(pathname);
+  const m = /^\/api\/accounts\/([a-z0-9-]+)\/([a-z-]+)$/u.exec(pathname);
   const name = m?.[2] ?? "";
   // constructor など、Object.prototype の名前を受け手として引かない
   const handlers = Object.hasOwn(RESOURCES, name) ? RESOURCES[name] : undefined;
@@ -346,8 +385,7 @@ async function route(
   if (!pathname.startsWith("/api/")) return page(request, env, signed, d);
   const cookie = cookieOf(request, SESSION_COOKIE);
   const who = await openSession(signed.key, cookie, signed.sub, d.now());
-  if (who === null)
-    return json(401, { error: "GitHub でログインしてください", login: "/auth/login" });
+  if (who === null) return signInFirst(env);
   return api(request, env, who, d);
 }
 

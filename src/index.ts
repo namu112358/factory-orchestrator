@@ -2,9 +2,10 @@ import { readRowids } from "./d1/d1-usage.ts";
 import { handleFireBatch } from "./dispatch/fire.ts";
 import { handleGithubSyncBatch } from "./dispatch/github-sync.ts";
 import { handleIssueLabelBatch } from "./dispatch/issue-label.ts";
+import { handleLabelTrial } from "./dispatch/label-trial.ts";
 import { handleRefuse } from "./dispatch/refuse.ts";
 import { handleClaim, handleDone, handleOwner } from "./dispatch/routine.ts";
-import { handleSessionPull } from "./dispatch/session-pull.ts";
+import { handleInstalled, handleSessionPull } from "./dispatch/session-pull.ts";
 import { handleSessionWork } from "./dispatch/session-work.ts";
 import { recheckStoredApp, withStoredApp } from "./dispatch/stored-app.ts";
 import { publishToConsole } from "./dispatch/stored-ports.ts";
@@ -23,11 +24,10 @@ import {
   lookupScope,
   repositoryOfMessage,
   scopeOfPrefix,
-  withOwnMergeMode,
+  withOwnSettings,
 } from "./repository/scope.ts";
 import { handleSlackPress, handleSlackRequest } from "./slack/slack-action.ts";
 import { handleSlackBatch, runDigest } from "./slack/slack.ts";
-import { handleBoard } from "./telemetry/board.ts";
 import { reportCaughtError, trackRoute, withCoverage } from "./telemetry/coverage.ts";
 import { handleHealth } from "./telemetry/health.ts";
 import { publishIssues } from "./telemetry/issue-snapshot.ts";
@@ -65,14 +65,15 @@ const ROUTES: Record<string, Route> = {
   "/github": { method: "POST", handle: receiveGithub, unscoped: true },
   "/signal": { method: "POST", handle: handleSignal },
   "/state": { method: "GET", handle: handleState },
-  "/board": { method: "GET", handle: handleBoard },
   "/claim": { method: "POST", handle: handleClaim },
   "/done": { method: "POST", handle: (request, env) => handleDone(request, env) },
   // どのリポジトリの回かは、本文の claim_url で決める（送るのは、宛先の合わない環境のセッション）
   "/refuse": { method: "POST", handle: handleRefuse, unscoped: true },
   "/owner": { method: "POST", handle: handleOwner },
   "/pull": { method: "POST", handle: (request, env) => handleSessionPull(request, env) },
+  "/installed": { method: "GET", handle: (_request, env) => handleInstalled(env) },
   "/work": { method: "POST", handle: (request, env) => handleSessionWork(request, env) },
+  "/trial": { method: "POST", handle: (request, env) => handleLabelTrial(request, env) },
   "/slack": {
     method: "POST",
     handle: (request, env) => handleSlackRequest(request, env, { reject: rejectJson }),
@@ -291,7 +292,7 @@ export default withCoverage({
         retryAll: (options) => messages.forEach((message) => message.retry(options)),
       };
       if (repository === undefined) {
-        await handleBatch(part, await withOwnMergeMode(env));
+        await handleBatch(part, await withOwnSettings(env));
         continue;
       }
       const found = await lookupScope(env, repository);

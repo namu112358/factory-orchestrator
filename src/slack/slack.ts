@@ -1,12 +1,13 @@
 import { RequestError } from "@octokit/request-error";
 
 import { isShadow } from "../director/contract.ts";
-import { backoffSeconds, DEFAULT_RETRY_AFTER_SECONDS } from "../dispatch/core/dispatch.ts";
+import { DEFAULT_RETRY_AFTER_SECONDS } from "../dispatch/core/dispatch.ts";
 import { type GithubClient, githubClient, shownError } from "../github/client.ts";
 import { readToken, type WriteTokenEnv } from "../github/read-token.ts";
 import { routePrefix } from "../repository/core/registry.ts";
 import { directorOf } from "../repository/scope.ts";
 import { type DeployNotice, deployText } from "./core/deploy-notice.ts";
+import { issueReadRetrySeconds } from "./core/issue-read.ts";
 import { reconcileWindow } from "./core/reconcile-window.ts";
 import {
   classifySlack,
@@ -183,16 +184,24 @@ type DmTarget =
   | { kind: "retry"; delaySeconds: number }
   | { kind: "skip"; detail: string };
 
-/** DM の宛先を決めるために Issue を読む（本文は使わない）。受け直しの上限では、受け直さずに残す */
+/** 受け直しの上限では、受け直さずに残す */
+function unreadIssue(error: unknown, issue: number, attempts: number): DmTarget {
+  const response = error instanceof RequestError ? error.response : undefined;
+  if (response === undefined) {
+    console.error("GitHub の Issue を読めませんでした", issue, shownError(error));
+  }
+  const delaySeconds = issueReadRetrySeconds(response, attempts);
+  return delaySeconds === null || attempts >= SLACK_MAX_ATTEMPTS
+    ? { kind: "skip", detail: "github" }
+    : { kind: "retry", delaySeconds };
+}
+
+/** DM の宛先を決めるために Issue を読む（本文は使わない） */
 async function dmTarget(
   github: SlackGithub | null,
   issue: number,
   attempts: number,
 ): Promise<DmTarget> {
-  const retry = (delaySeconds: number): DmTarget =>
-    attempts < SLACK_MAX_ATTEMPTS
-      ? { kind: "retry", delaySeconds }
-      : { kind: "skip", detail: "github" };
   if (github === null) return { kind: "skip", detail: "github" };
   try {
     const { data } = await github.client.request(
@@ -207,16 +216,7 @@ async function dmTarget(
       ? { kind: "send", meta, github }
       : { kind: "skip", detail: meta ? "closed" : "github" };
   } catch (error) {
-    const response = error instanceof RequestError ? error.response : undefined;
-    if (response === undefined) {
-      console.error("GitHub の Issue を読めませんでした", issue, shownError(error));
-      return retry(backoffSeconds(attempts));
-    }
-    const limited =
-      response.status === 429 ||
-      (response.status === 403 && response.headers["x-ratelimit-remaining"] === "0");
-    if (!limited && response.status < 500) return { kind: "skip", detail: "github" };
-    return retry(Math.max(DEFAULT_RETRY_AFTER_SECONDS, backoffSeconds(attempts)));
+    return unreadIssue(error, issue, attempts);
   }
 }
 
@@ -279,6 +279,26 @@ function dmSetting(env: SlackEnv): { token: string } | { skip: string } {
   return { token };
 }
 
+function dmMessage(
+  env: SlackEnv,
+  notice: DmNotice,
+  title: string,
+  question: string | null,
+): SlackMessage {
+  const input = {
+    repository: env.GITHUB_REPOSITORY ?? "",
+    scoped: routePrefix(env) !== "",
+    issue: notice.issue,
+    title,
+    reason: notice.reason,
+    pr: notice.pr,
+    remind: notice.remind === true,
+    entry: entryIdOf(notice.id),
+    ...(question === null ? {} : { question }),
+  };
+  return { text: dmText(input), blocks: dmBlocks(input) };
+}
+
 /**
  * 影・トークンが無いときは、Slack も GitHub も呼ばず、送るはずだった中身（宛先の種類・Issue・理由）だけを残す。
  * 送る前にオーケストレーターに聞き、その入りがもう今の人の番でない（人の番から出た・入り直した）なら送らない。
@@ -310,18 +330,7 @@ async function handleDm(
   ];
   if (ids.length === 0) return skip("no-slack-user");
   const question = await readQuestion(target.github, notice);
-  const input = {
-    repository: env.GITHUB_REPOSITORY ?? "",
-    scoped: routePrefix(env) !== "",
-    issue: notice.issue,
-    title: target.meta.title,
-    reason: notice.reason,
-    pr: notice.pr,
-    remind: notice.remind === true,
-    entry: entryIdOf(notice.id),
-    ...(question === null ? {} : { question }),
-  };
-  const dm = { text: dmText(input), blocks: dmBlocks(input) };
+  const dm = dmMessage(env, notice, target.meta.title, question);
   let delay: number | null = null;
   for (const slackId of ids) {
     const row = { ...base, id: `${notice.id}:${slackId}`, slackId };
@@ -431,6 +440,51 @@ function handlePlain(
 }
 
 /**
+ * D1・オーケストレーターに届かない。受け直しの上限なら、キューが黙って捨てる前に、何を捨てたかをログに残して受け取る
+ * （D1 に書けないので、記録はログだけになる。配るときはマイグレーションを先に当てる）
+ */
+function retryOrGiveUp(message: Message<unknown>, notice: SlackNotice, error: unknown): void {
+  if (message.attempts >= SLACK_MAX_ATTEMPTS) {
+    console.error(
+      "知らせをあきらめました（D1・オーケストレーターに届かない）",
+      JSON.stringify({
+        kind: notice.kind,
+        id: notice.id,
+        issue: notice.kind === "dm" ? notice.issue : null,
+        count: notice.kind === "digest" ? notice.count : null,
+      }),
+      error,
+    );
+    message.ack();
+    return;
+  }
+  console.error("知らせを処理できませんでした", message.id, error);
+  message.retry({ delaySeconds: DEFAULT_RETRY_AFTER_SECONDS });
+}
+
+/** 失敗を投げない（1 通の失敗で、同じ batch の後ろの知らせを止めない） */
+async function handleMessage(
+  message: Message<unknown>,
+  env: SlackEnv,
+  d: SlackDeps,
+  director: NoticeDirector,
+): Promise<void> {
+  const notice = message.body;
+  if (!isSlackNotice(notice)) {
+    console.error("知らせの形が合いません", message.id);
+    message.ack();
+    return;
+  }
+  try {
+    await (notice.kind === "dm"
+      ? handleDm(message, notice, env, d, director)
+      : handlePlain(message, notice, env, d));
+  } catch (error) {
+    retryOrGiveUp(message, notice, error);
+  }
+}
+
+/**
  * Slack に書けなくても、番の移り・起動・ラベルの写しには関わらない（別のキュー。オーケストレーターは知らせを渡すだけ）。
  * D1 に書けない（印を取れない）ときは、後で受け直す。
  */
@@ -441,38 +495,7 @@ export async function handleSlackBatch(
 ): Promise<void> {
   const d = { ...defaultDeps(), ...deps };
   const director = deps.director ?? directorOf(env);
-  for (const message of batch.messages) {
-    const notice = message.body;
-    if (!isSlackNotice(notice)) {
-      console.error("知らせの形が合いません", message.id);
-      message.ack();
-      continue;
-    }
-    try {
-      await (notice.kind === "dm"
-        ? handleDm(message, notice, env, d, director)
-        : handlePlain(message, notice, env, d));
-    } catch (error) {
-      // D1・オーケストレーターに届かない。受け直しの上限なら、キューが黙って捨てる前に、何を捨てたかをログに残して受け取る
-      // （D1 に書けないので、記録はログだけになる。配るときはマイグレーションを先に当てる）
-      if (message.attempts >= SLACK_MAX_ATTEMPTS) {
-        console.error(
-          "知らせをあきらめました（D1・オーケストレーターに届かない）",
-          JSON.stringify({
-            kind: notice.kind,
-            id: notice.id,
-            issue: notice.kind === "dm" ? notice.issue : null,
-            count: notice.kind === "digest" ? notice.count : null,
-          }),
-          error,
-        );
-        message.ack();
-        continue;
-      }
-      console.error("知らせを処理できませんでした", message.id, error);
-      message.retry({ delaySeconds: DEFAULT_RETRY_AFTER_SECONDS });
-    }
-  }
+  for (const message of batch.messages) await handleMessage(message, env, d, director);
 }
 
 /** テストで、別の名前のオーケストレーターに差し替える */

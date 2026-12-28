@@ -8,6 +8,8 @@ import { type IssueRow, liveTouches, parseList } from "./plan-store.ts";
 
 type PlanSql = Pick<SqlStorage, "exec">;
 
+type TouchPull = { state: string; headSha: string; attended?: unknown };
+
 export type OverlapHold = { held: (job: Job) => boolean; overlapWith: () => number[] };
 
 /** 実装の起動を、重なりで待たせるか。estimate が null（見積もりが無い・関門が切）なら待たせない */
@@ -27,17 +29,20 @@ export function overlapHold(
   };
 }
 
+/** 重なりが解けた待ちの受け手（空きに入るものだけを見直す） */
+type Released = (issues: readonly number[]) => void;
+
 /**
  * 見直した Issue の触るファイルと、動いているか・重なりで止めている Issue を覚える。動かなくなった・触るファイルが替わったら、
- * 重なりで止めている待ちの Issue に合図を送る（release）
+ * 重なりで止めている待ちを判定し直す。ask: 変更ファイルを読ませる Issue に合図を送る
  */
 export function noteTouch(
   sql: PlanSql,
-  release: (issue: number) => void,
+  { ask, released }: { ask: (issue: number) => void; released: Released },
   input: {
     issue: number;
     head: IssueRow;
-    pull: { state: string; headSha: string } | null;
+    pull: TouchPull | null;
     touch: ObservedTouch | undefined;
     /** この見直しで決めたこと（fired: 起動した仕事） */
     decided: { phase: Phase; job: Job | null; fired: Job | undefined; turn: Turn };
@@ -47,7 +52,7 @@ export function noteTouch(
   const { issue, head, decided } = input;
   const waiting = decided.turn === "waiting";
   // 実装の待ちが現れた: PR の変更ファイルをまだ読んでいない動いている Issue（実装中を除く）に読ませる（次の見直しで重なりに数える）
-  if (enteredImplementWait(head, decided)) askUnread(sql, issue, release);
+  if (enteredImplementWait(head, decided)) askUnread(sql, issue, ask);
   const before = { files: parseList<string>(head.touch), sha: head.touch_sha };
   const record = recordOf(input, before);
   const overlapWith = waiting ? input.overlapWith : [];
@@ -60,7 +65,7 @@ export function noteTouch(
     issue,
   );
   if (touchReleased({ files: before.files, live: head.touch_live === 1 }, record)) {
-    releaseBlocked(sql, issue, release);
+    releaseBlocked(sql, issue, released);
   }
 }
 
@@ -71,13 +76,17 @@ const enteredImplementWait = (head: IssueRow, decided: NoteInput["decided"]): bo
   decided.job === "implement" &&
   !(head.turn === "waiting" && head.job === "implement");
 
+/** 会話で進めた PR は、変更ファイルを読まないので重なりに数えない */
+const countedPull = (pull: TouchPull | null): TouchPull | null =>
+  pull?.state === "open" && pull.attended === undefined ? pull : null;
+
 function recordOf(
   { pull, touch, decided }: NoteInput,
   before: { files: string[] | null; sha: string | null },
 ): ReturnType<typeof touchRecord> {
   const files = touch?.files ?? null;
   return touchRecord({
-    pull: pull?.state === "open" ? pull : null,
+    pull: countedPull(pull),
     read: files === null ? null : { sha: files.sha, files: files.paths },
     before,
     estimate: touch?.estimate ?? null,
@@ -85,7 +94,7 @@ function recordOf(
   });
 }
 
-function askUnread(sql: PlanSql, issue: number, release: (issue: number) => void): void {
+function askUnread(sql: PlanSql, issue: number, ask: (issue: number) => void): void {
   const unread = sql
     .exec<{ issue: number }>(
       `SELECT issue FROM plan_issues WHERE touch_live = 1 AND touch_sha IS NULL
@@ -93,14 +102,14 @@ function askUnread(sql: PlanSql, issue: number, release: (issue: number) => void
       issue,
     )
     .toArray();
-  for (const w of unread) release(w.issue);
+  for (const w of unread) ask(w.issue);
 }
 
 /**
  * 読めない Issue（not-found。消えた・移された）は、動いている側から外す。外さないと、毎時の突き合わせで読み直しても解けず、
  * 重なる待ちが止まり続ける
  */
-export function dropTouch(sql: PlanSql, issue: number, release: (issue: number) => void): void {
+export function dropTouch(sql: PlanSql, issue: number, released: Released): void {
   const was = sql
     .exec<{ n: number }>(
       "SELECT COUNT(*) AS n FROM plan_issues WHERE issue = ? AND touch_live = 1",
@@ -109,15 +118,54 @@ export function dropTouch(sql: PlanSql, issue: number, release: (issue: number) 
     .one().n;
   if (was === 0) return;
   sql.exec("UPDATE plan_issues SET touch_live = 0 WHERE issue = ?", issue);
-  releaseBlocked(sql, issue, release);
+  releaseBlocked(sql, issue, released);
 }
 
-function releaseBlocked(sql: PlanSql, issue: number, release: (issue: number) => void): void {
+type WaitRow = { issue: number; touch: string | null; overlap_with: string | null };
+
+/** 待ちの重なりを、台帳の覚えだけで判定し直して覚える（GitHub は読まない）。答えは、重ならない待ち */
+function rejudge(sql: PlanSql, waits: readonly WaitRow[]): number[] {
+  if (waits.length === 0) return [];
+  const live = liveTouches(sql, 0);
+  const free: number[] = [];
+  for (const w of waits) {
+    const blockers = blockersOf(w.issue, parseList<string>(w.touch), live);
+    const next = blockers.length === 0 ? null : JSON.stringify(blockers);
+    if (next === null) free.push(w.issue);
+    if (next !== w.overlap_with) {
+      sql.exec("UPDATE plan_issues SET overlap_with = ? WHERE issue = ?", next, w.issue);
+    }
+  }
+  return free;
+}
+
+/** まだ重なるものは、止めている Issue を新しくするだけにし、解けたものを released に渡す */
+function releaseBlocked(sql: PlanSql, issue: number, released: Released): void {
   const blocked = sql
-    .exec<{ issue: number }>(
-      "SELECT issue FROM plan_issues WHERE turn = 'waiting' AND overlap_with IS NOT NULL AND issue != ? ORDER BY issue",
+    .exec<WaitRow>(
+      "SELECT issue, touch, overlap_with FROM plan_issues WHERE turn = 'waiting' AND overlap_with IS NOT NULL AND issue != ? ORDER BY issue",
       issue,
     )
     .toArray();
-  for (const w of blocked) release(w.issue);
+  const free = rejudge(sql, blocked);
+  if (free.length > 0) released(free);
+}
+
+/**
+ * 待ちに入った後で動き出した仕事と重なる実装の待ちを、止めたものとして覚える（同じファイルを触る待ちが並ぶときに、
+ * 1 件ずつ起こして読んでは止めないため）
+ */
+export function holdOverlapped(sql: PlanSql): void {
+  const waits = sql
+    .exec<WaitRow>(
+      `SELECT issue, touch, overlap_with FROM plan_issues
+       WHERE turn = 'waiting' AND job = 'implement' AND overlap_with IS NULL AND touch IS NOT NULL`,
+    )
+    .toArray();
+  rejudge(sql, waits);
+}
+
+/** 関門を切にした後も、前に止めた待ちが候補と関門の数えから外れたままにならないようにする */
+export function forgetOverlaps(sql: PlanSql): void {
+  sql.exec("UPDATE plan_issues SET overlap_with = NULL WHERE overlap_with IS NOT NULL");
 }

@@ -87,12 +87,12 @@ Queues は、`npx wrangler queues create <名前>` で先に作ります。名�
 
 ## D1 の表を作る
 
-`npx wrangler d1 migrations apply routines-metrics --remote` で、`migrations/` を当てます。初めて置くときは、Worker をデプロイする前に当てます（表が無いと、受け口が出来事・知らせ・記録を D1 に書けない）。動いている Worker に後から足したマイグレーションを当てるときは、そのファイルの頭に書いた配る順に従います（`0019_runs.sql` は **Worker を先に配り、その後で当てる**。先に当てると、配るまでの間、前の Worker の `/signal` が 500 を返し、OTel の記録の書き込みも 5xx で落ちる。`0022_owners.sql` は **先に当て、その後で Worker を配る**。逆にすると、受け箱（`director_inbox`）に新しい列で読み書きできず、受け箱に入れる GitHub の Webhook すべて・`/signal`・OTLP の記録・毎時の突き合わせと渡し直しが落ちる。`0025_repository.sql` は **`queries/repository-precheck.sql` で確かめてから当て、続けて `queries/backfill-repository.sql` を流し、すぐに Worker を配り、配った直後にもう 1 度 `backfill-repository.sql` を流す**。手順は `docs/design/repositories.md`。`0031_repository_split.sql` は **2 つめのリポジトリを配る前に当てる**。索引を消すだけなので、Worker と先後はどちらでもよい。`0027_fire_rate_limit.sql` は **先に当て、その後で Worker を配る**。逆にすると、配った Worker の `routine_fire_attempts` への書き込みが無い列で落ちる）。
+`npx wrangler d1 migrations apply routines-metrics --remote` で、`migrations/` を当てます。初めて置くときは、Worker をデプロイする前に当てます（表が無いと、受け口が出来事・知らせ・記録を D1 に書けない）。動いている Worker に後から足したマイグレーションを当てるときは、そのファイルの頭に書いた配る順に従います（`0019_runs.sql` は **Worker を先に配り、その後で当てる**。先に当てると、配るまでの間、前の Worker の `/signal` が 500 を返し、OTel の記録の書き込みも 5xx で落ちる。`0022_owners.sql` は **先に当て、その後で Worker を配る**。逆にすると、受け箱（`director_inbox`）に新しい列で読み書きできず、受け箱に入れる GitHub の Webhook すべて・`/signal`・OTLP の記録・毎時の突き合わせと渡し直しが落ちる。`0027_fire_rate_limit.sql` は **先に当て、その後で Worker を配る**。逆にすると、配った Worker の `routine_fire_attempts` への書き込みが無い列で落ちる）。
 
-**マイグレーションを足すときの番号の取り方（Issue #333）。** 新しいファイルの番号は、元のブランチ（PR の base）の `migrations/` の最新の番号 + 1 にします（例: 最新が `0029` なら `0030_xxx.sql`）。並んで進む PR が同じ番号を取ると、名前の順で当たり、番号で順を読む人が取り違えます。`pnpm test` の `test/core/migrations.test.ts` が、`migrations/` の番号の重なりで落ちます（判定は `src/d1/core/migrations.ts`。欠番は落とさない）。
+**マイグレーションを足すときの番号の取り方（Issue #333）。** 新しいファイルの番号は、元のブランチ（PR の base）の `migrations/` の最新の番号 + 1 にします（例: 最新が `0029` なら `0030_xxx.sql`）。並んで進む PR が同じ番号を取ると、名前の順で当たり、番号で順を読む人が取り違えます。`pnpm test` の `test/core/migrations.test.ts` が、`migrations/` の番号の重なりで落ちます（判定は `test/core/support/migrations.ts`。欠番は落とさない）。
 
 - 重なったら、**まだ本物の D1 に当てていない側**の番号を上げます（元のブランチの最新の番号 + 1 に付け直す）。当て済みのファイルの名前・中身は変えません（D1 は当てたファイルを名前で覚えているので、名前を変えると、もう一度当てようとする）。
-- 両方とも当て済みで変えられないときだけ、`src/d1/core/migrations.ts` の `APPLIED_OVERLAPS` にファイル名を足して許します。今は `0029_fewer_writes.sql` と `0029_rest_notice.sql` の 2 つです。例外はファイル名で持つので、同じ番号に 3 つめを足すと落ちます。
+- 両方とも当て済みで変えられないときだけ、`test/core/support/migrations.ts` の `APPLIED_OVERLAPS` にファイル名を足して許します。今は `0029_fewer_writes.sql` と `0029_rest_notice.sql` の 2 つです。例外はファイル名で持つので、同じ番号に 3 つめを足すと落ちます。
 - 元のブランチより古い番号を取ったまま、元のブランチに追いつかずに入ることがあります。重なりの検査は、元のブランチに追いついたときに落ちます（PR を作る前に、元のブランチの最新の番号を見て取り直す）。
 
 **当てる前に、書く行数を見積もります（Issue #299）。** D1 の無料枠の書き込みは 1 日 100,000 行で、索引に書く行も 1 行と数えます。表の作り直し・索引の作り直し・行の埋め直しをするマイグレーションは、1 回で上限に当たり、0 時 UTC まで記録を書けなくなることがあります。当てる前に見積もりを出し、1 日の残り（100,000 行から、Cloudflare のダッシュボードの D1 で見る今日の書き込みを引いた値）と比べます。超えるなら、ファイルを分けて、日をまたいで当てます。
@@ -135,7 +135,7 @@ Sub issues は、閉じた親の Issue に開いた子が足されたときに�
 - 読み書きの App があれば、AI の PR もその App が作ります（App には Pull requests の Read and write が要ります）。`GITHUB_PR_APP_ID` は置きません。秘密鍵は `GITHUB_APP_PRIVATE_KEY` を使います。
   - **Pull requests を Read-only にした App を置いている Worker は、配る前に Read and write に上げ、増えた権限を承認します。** `GITHUB_APP_ID` と秘密鍵があれば、オーケストレーターは `/claim` で PR を App に任せると答えます。権限が無いと `/done` が 502 になり、Routine は自分で PR を作らないので、実装の回が失敗で終わります（`GITHUB_WRITE_TOKEN` には倒れません）。
   - PR の作者は `<App の slug>[bot]` になります。見るリポジトリの `.mergify.yml` の `author=` は、この名前に合わせます。Mergify が自動でマージするのは bot の PR と持ち主の PR だけです（持ち主の PR は `.mergify.yml` の `owner` の列に入ります。次の行の Approve が要る変更に当たる持ち主の PR は、自分では入らず、持ち主が `@mergifyio queue` とコメントすると入ります）。
-  - bot の PR が `.github/CODEOWNERS` のパスに当たるか、チェック `change-class`（変更の区分。`docs/jobs/classify.md`）が成功でないと、Mergify は持ち主の Approve の後にだけ列に入れます（`.mergify.yml` の `default`）。Approve の後に積んだ commit で Approve を消すのは GitHub の側なので、持ち主が main の ruleset（Settings → Rules → Rulesets）に「Require a pull request before merging」を足し、必要な Approve を 0 にして「Dismiss stale pull request approvals when new commits are pushed」だけを有効にします（0 にするのは、持ち主の PR を止めないため。Mergify は bypass の exempt なので、どちらにしてもこの規則でマージを止められません）。
+  - bot の PR が `.github/CODEOWNERS` のパスに当たるか、チェック `merge-approval`（変更の区分。`docs/jobs/classify.md`）が成功でないと、Mergify は持ち主の Approve の後にだけ列に入れます（`.mergify.yml` の `default`）。Approve の後に積んだ commit で Approve を消すのは GitHub の側なので、持ち主が main の ruleset（Settings → Rules → Rulesets）に「Require a pull request before merging」を足し、必要な Approve を 0 にして「Dismiss stale pull request approvals when new commits are pushed」だけを有効にします（0 にするのは、持ち主の PR を止めないため。Mergify は bypass の exempt なので、どちらにしてもこの規則でマージを止められません）。
   - 危険度の高い Issue の PR で、実装した人（回の持ち主）にレビューを頼むには、App が PR を作る必要があります。Routine が PR を作ると作者が持ち主になり、GitHub は作者その人にレビューを頼ませないので、頼まずに D1 の `pull_people_writes` に `skipped`（`author`）を残します。
   - PR を別の App に作らせるときだけ、`GITHUB_PR_APP_ID`（変数）に、その App の ID を置きます。
   - 別の App にするなら、`GITHUB_PR_APP_PRIVATE_KEY`（秘密の値）も置きます。
@@ -162,12 +162,16 @@ Sub issues は、閉じた親の Issue に開いた子が足されたときに�
 
 上げ直すのは、`.claude/hooks/prereview-bridge/` を変えたとき（`settings.json` に新しい種類の出来事を足したときを含む）だけです。フックの中身や `settings.json` の変更は、clone から読むのでそのまま効きます。
 
-## どのリポジトリでも、bot の名前で PR を作る（持ち主の作業・試し）
+## オーケストレーターの入ったリポジトリで、bot の名前で PR を作る（持ち主の作業・試し）
 
-下の「人と進めるセッションを、自動の回とそろえる」の手順は、このリポジトリの `AGENTS.md` とスクリプトに頼ります。`.claude/hooks/factory-pull/` のプラグインは、同じことを、手順（スキル）と `gh pr create` を止めて案内するフックで、どのリポジトリでもできるようにします。`FACTORY_WORKER_URL` の無い環境では止めません。鍵が合わない・リポジトリが台帳に無いときは、スクリプトが、フックを通る `gh` の形を答えます。
+下の「人と進めるセッションを、自動の回とそろえる」の手順は、このリポジトリの `AGENTS.md` とスクリプトに頼ります。`.claude/hooks/factory-pull/` のプラグインは、同じことを、手順（スキル）と `gh pr create` を止めて案内するフックで、オーケストレーターの入ったリポジトリならどこでもできるようにします。
 
-1. 自分だけで試すなら、`(cd .claude/hooks/factory-pull && zip -r /tmp/factory-pull.zip .)` を流し、上と同じ画面で zip を上げます。
-2. 組織に配るなら、Owner が [Organization settings > Claude Code > Managed settings](https://claude.ai/admin-settings/claude-code) に次を足します（今ある設定に混ぜる）。Team では、組織の全員の手元の端末とクラウドのセッションに効きます（プロジェクトのスレッドに入るかは、配った後に `claude plugin list` で確かめる。入らなければ、1 の zip を Owner が [Plugins & skills](https://claude.ai/admin-settings/skills?tab=inventory) に上げる）。`ref` は、プラグインの入った版のタグにします。main にすると、マージした変更が、試さないまま全員のセッションで動きます。上げるときは、`ref` を書き換えます。`autoUpdate` は、書き換えた版を手元の端末にも入れ直させるためです。
+**効くのは、オーケストレーターの入ったリポジトリだけです。** 配るのは組織でも、フックが PR を作るたびに Worker（`GET /installed`）に聞き、台帳に無い・App を外した・確かめられないリポジトリと、`FACTORY_WORKER_URL` の無い環境では何もしません。スキルの説明の 1 行だけは、どのリポジトリの一覧にも出ます。リポジトリを台帳に足せば効き始め、足すときの作業は増えません。
+
+リポジトリの `.claude/settings.json`（`extraKnownMarketplaces`・`enabledPlugins`）で有効にする形にはしません。クラウドのセッションは、信頼を確かめる画面を出せないので、リポジトリが指す配布元を足さないためです（[公式の説明](https://code.claude.com/docs/en/plugins/loading)）。手元でも、入れる操作が人ごとに要ります。
+
+1. 自分だけで試すなら、`(cd .claude/hooks/factory-pull && zip -r /tmp/factory-pull.zip .)` を流し、上と同じ画面で zip を上げます。前に上げたものがあれば、先に消します。
+2. 組織に配るなら、Owner が [Organization settings > Claude Code > Managed settings](https://claude.ai/admin-settings/claude-code) に次を足します（今ある設定に混ぜる）。Team では、組織の全員の手元の端末とクラウドのセッションに効きます（プロジェクトのスレッドに入るかは、配った後に `claude plugin list` で確かめる。入らなければ、1 の zip を Owner が [Plugins & skills](https://claude.ai/admin-settings/skills?tab=inventory) に上げる）。`ref` は、`GET /installed` の入った版（0.21.0 より後）のタグにします。0.21.0 までのプラグインは、どのリポジトリでも止めます。main にすると、マージした変更が、試さないまま全員のセッションで動きます。上げるときは、`ref` を書き換えます。`autoUpdate` は、書き換えた版を手元の端末にも入れ直させるためです。
 
    ```json
    {

@@ -9,7 +9,7 @@ Worker を配るのは、GitHub Actions のワークフロー `.github/workflows
 main への push では配りません。配るのは、版を出したときと、手で起動したとき（下の「起動する」）だけです。
 
 1. main への push ごとに、`.github/workflows/release.yml`（Release）の release-please が、版の PR（題は `chore(main): release <版>`）を作り直します。版の PR には、前の版からの変更履歴（`CHANGELOG.md`）と、`package.json` の版の上げが入ります。
-2. 版の PR は `GITHUB_TOKEN` で作るので、CI と Pullfrog は動かず、Mergify も自分ではマージしません。**配ると決めるのは人**です。「配る前に見る変更」のコメント（前の版からの大きい変更・守りを弱める変更・リスクが高い変更の一覧と、畳んだ残りの全部。main への push のたびに `scripts/release-review.ts` が書き直す）と変更履歴を読み（マージの前に聞いてほしかったものがあれば、その行の「止めるべきだった」を押すと、Issue の下書きが開く）、当てていないマイグレーション（`migrations/`）が無いかを確かめてから、持ち主が版の PR に `@mergifyio queue` とコメントします。Mergify が版の PR 用の列（`.mergify.yml` の `release`）に入れ、Socket が通っていればマージします。コメントできるのは持ち主だけです。版の PR が main より遅れると列から外れるので、release-please が作り直した後にコメントし直します。main の ruleset は更新の制限で Mergify と迂回した管理者しか main を更新できないので、マージボタンで入れるには bypass が要ります。
+2. 版の PR では CI のジョブを流さず、Mergify も自分ではマージしません。画面に「Approve workflows to run」が出ても、押す必要はありません（押さなくても列に入ります）。**配ると決めるのは人**です。「配る前に見る変更」のコメント（前の版からの大きい変更・守りを弱める変更・リスクが高い変更の一覧と、畳んだ残りの全部。main への push のたびに `scripts/release-review.ts` が書き直す）と変更履歴を読み（マージの前に聞いてほしかったものがあれば、その行の「止めるべきだった」を押すと、Issue の下書きが開く）、当てていないマイグレーション（`migrations/`）が無いかを確かめてから、持ち主が版の PR に `@mergifyio queue` とコメントします。Mergify が版の PR 用の列（`.mergify.yml` の `release`）に入れ、Socket が通っていればマージします。コメントできるのは持ち主だけです。版の PR は、先に列にいる PR より前に出ます（`priority_rules`）。main より遅れると列に入らず、入った後でも外れるので、release-please が作り直した後にコメントし直します。main の ruleset は更新の制限で Mergify と迂回した管理者しか main を更新できないので、マージボタンで入れるには bypass が要ります。
 3. マージした push で、release-please がタグと GitHub Release を作り、同じ実行の中で Deploy を呼びます（`GITHUB_TOKEN` で作った Release は、`release` の出来事でほかのワークフローを起こさないため）。
 
 版と変更履歴は、PR の題（squash の commit の題）から作ります。題は `<種類>(<scope>): <題>` にします。種類は `release-please-config.json` の `changelog-sections` に、scope は `release-scopes.json` にあるものだけで、PR の CI の `check` が確かめます。`feat`（版の 2 つ目の数を上げる）・`fix`・`perf`・`revert` が変更履歴に出て、scope が要ります。ほか（`docs`・`ci`・`chore` など）は出ず、scope を省けます。
@@ -137,7 +137,7 @@ Worker を足すときは、3 と 4 だけを行います（[add-repository.md](
 ワークフローは、いつも **先に当て、その後で Worker を配り**ます。
 
 - マイグレーションのファイルの頭に「Worker を先に配り、その後で当てる」と書いてあるもの（`0019_runs.sql` など。[setup.md](setup.md) の「D1 の表を作る」）は、このワークフローでは当てません。`estimate` のまとめにそのファイルが出たら Reject し、ファイルの頭の手順に従って人が当てます。
-- 当てる前後に人が流す問い合わせがあるもの（`0025_repository.sql` の確かめと埋め直し。[repositories.md](../design/repositories.md)）も、そのファイルの手順に従います。
+- 当てる前後に人が流す問い合わせがあるものも、そのファイルの手順に従います。
 
 ## 落ちたとき
 
@@ -164,7 +164,7 @@ Worker を足すときは、3 と 4 だけを行います（[add-repository.md](
 | 版の PR ができない                 | Release の `release-please` のログを読む。PR を作れないと言われたら、上の「初めて入れる」の 1 を行う                                                                                                                                                                                                                                            |
 | `approve` が承認を待ったまま       | 承認の環境の Required reviewers の人が、Actions の画面で承認する。承認されないまま 30 日たつと、ジョブは取り消される                                                                                                                                                                                                                            |
 | `approve` が印で止まった           | 承認の環境 `deploy-approval` が無い（GitHub が保護なしで作った）か、印が無い。上の「初めて入れる」の 2 を行う                                                                                                                                                                                                                                   |
-| マイグレーションを当てる           | 途中で止まったときは、そのファイルの頭と [repositories.md](../design/repositories.md) の「0025 が途中で止まったとき」の考え方で、`d1_migrations` の表と表の形を見る。Worker はまだ配っていない                                                                                                                                                  |
+| マイグレーションを当てる           | 途中で止まったときは、そのファイルの頭の順を読み、`d1_migrations` の表と表の形を見る。Worker はまだ配っていない                                                                                                                                                                                                                                 |
 | 配る                               | wrangler の誤りを読む。キューが無い（`npx wrangler queues create <頭>-fire` などで先に作る）・トークンの権限が足りない                                                                                                                                                                                                                          |
 | `/health` の `version` が合わない  | 6 回読んでも合わなかった。置いた `WORKER_VAR_WORKER_PUBLIC_URL` がこの Worker の URL か・別の Worker に向いていないかを見る。手元で `curl <URL>/health` を読み、`version` が古いままなら、Cloudflare のダッシュボードで Worker の配りの履歴を見る。配りは済んでいるので、起動し直してよい                                                       |
 

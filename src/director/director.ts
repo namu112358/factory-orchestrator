@@ -26,12 +26,7 @@ import { FireFlow } from "../dispatch/fire-flow.ts";
 import { FireStore, type FireLimits } from "../dispatch/fire-store.ts";
 import { LabelStore } from "../dispatch/label-store.ts";
 import { type IssueOwners, OwnerStore } from "../dispatch/owner-store.ts";
-import {
-  directorThrottleOf,
-  directorUsageLimitsOf,
-  limitsOf,
-  refineLimitsOf,
-} from "../dispatch/ports.ts";
+import { directorThrottleOf, directorUsageLimitsOf, limitsOf } from "../dispatch/ports.ts";
 import type { People } from "../flow/core/person.ts";
 import { promiseOf } from "../flow/core/promise.ts";
 import type { Action, TurnEvent } from "../flow/core/types.ts";
@@ -56,7 +51,6 @@ import { HumanEntryStore } from "../slack/human-entries.ts";
 import { sendNotices } from "../slack/slack.ts";
 import { AxiomCountStore } from "../telemetry/axiom-counts.ts";
 import type { AxiomCounts } from "../telemetry/core/axiom.ts";
-import type { BoardSnapshot } from "../telemetry/core/board.ts";
 import { prepareTelemetry, recordCoverage, reportCaughtError } from "../telemetry/coverage.ts";
 import {
   isShadow,
@@ -68,7 +62,7 @@ import {
 } from "./contract.ts";
 import { nextAlarmAt } from "./core/alarm.ts";
 import { D1WriteError, Outbox } from "./outbox.ts";
-import { boardOf, claimOwnerOf, withAssessed } from "./plan-views.ts";
+import { claimOwnerOf, withAssessed } from "./plan-views.ts";
 import { PlanEngine, type PlanView } from "./plan.ts";
 import type { OutboxRecord } from "./records.ts";
 import { initDirectorSchema } from "./schema.ts";
@@ -130,7 +124,7 @@ export type ReceiveResult = { duplicate: boolean; accepted: boolean };
  */
 export class Director extends DurableObject<Env> {
   private readonly planner: PlanEngine;
-  /** 合図の終わりに sql_usage へ 1 回書く */
+  /** 合図の終わりに sql_usage_ops へ 1 回書く */
   private readonly meter: SqlMeter;
   private readonly accountRest: AccountRestStore;
   private readonly fires: FireStore;
@@ -166,11 +160,9 @@ export class Director extends DurableObject<Env> {
       limits: () => limitsOf(this.scope.env),
       naming: () => namingOf(this.scope.env),
       nextLabelSeq: (issue) => this.labels.nextLabelSeq(issue),
-      currentOwner: (issue) => this.owners.currentOwner(issue),
-      runOwner: (issue) => this.owners.runOwner(issue),
-      fixRunOwner: (issue) => this.owners.fixRunOwner(issue),
+      owners: () => this.owners,
       fireHold: (issue, work, now) => this.fires.fireHold(issue, work, now),
-      knownRefs: (issue) => this.pulls.knownRefs(issue),
+      pulls: () => this.pulls,
       runFloor: (issue) => this.scope.floors.floor(this.sql, issue),
       enterHuman: (issue, why, now) => this.humans.enter(issue, why, now),
       question: (issue, run) => this.claims.question(issue, run),
@@ -358,8 +350,8 @@ export class Director extends DurableObject<Env> {
   private receiveSync(delivery: Delivery, now: number): ReceiveResult {
     if (!this.noteDelivery(delivery, now)) return { duplicate: true, accepted: false };
     const issue = delivery.issue > 0 ? delivery.issue : (delivery.pull?.issue ?? 0);
-    const moved = delivery.baseMoved === true ? this.planner.baseMoved(now) : 0;
-    if (issue <= 0) return { duplicate: false, accepted: moved > 0 };
+    const moved = this.planner.moved(delivery, now);
+    if (issue <= 0) return { duplicate: false, accepted: moved };
     return this.signalIssue(delivery, issue, now);
   }
 
@@ -485,18 +477,6 @@ export class Director extends DurableObject<Env> {
     return promiseOf(() => {
       const gaveUp = this.labels.gaveUp();
       return this.planner.views().map((v) => ({ ...v, labelGaveUp: gaveUp.get(v.issue) ?? null }));
-    });
-  }
-
-  /** `GET /board` に要る値 */
-  boardSnapshot(): Promise<BoardSnapshot> {
-    return promiseOf(() => {
-      const { env } = this.scope;
-      const limits = { ...limitsOf(env), refinePerOwner: refineLimitsOf(env) };
-      const now = this.now();
-      return this.ctx.storage.transactionSync(() =>
-        boardOf(this.planner, this.owners, limits, now),
-      );
     });
   }
 
@@ -698,7 +678,7 @@ export class Director extends DurableObject<Env> {
       this.scope.env as unknown as ReadEnv,
       login,
       (input, init) => this.githubFetch(input, init),
-      READ_TIMEOUT_MS,
+      { timeoutMs: READ_TIMEOUT_MS, onRateLimit: (rate) => this.planner.sawRateLimit(rate) },
     );
     if (writer !== null) await this.rememberPermission(login, writer);
     return { writer, asked: true };

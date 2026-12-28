@@ -43,21 +43,45 @@ describe("入り口", () => {
   it("開いたままログインの期限が切れたら、前の画面を残さず、ログインだけを出す", async () => {
     const api = adminApi();
     await openAt("/");
-    expect(await screen.findByRole("button", { name: "止める" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "stop" })).toBeTruthy();
     api.on("GET /api/me", { error: "ログインしてください" }, 401);
     focusLater();
     expect(await screen.findByRole("link", { name: "GitHub でログイン" })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "止める" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "stop" })).toBeNull();
+  });
+
+  it("アカウントごとの App があれば、ログインの前に、どのアカウントでログインするかを選べる", async () => {
+    const answer = { error: "ログインしてください", accounts: ["org-a", "org-b"] };
+    new FakeApi().on("GET /api/me", answer, 401).install();
+    await openAt("/");
+    await screen.findByRole("link", { name: "org-a にログイン" });
+    const links = screen.getAllByRole("link");
+    expect(links.map((link) => link.getAttribute("href"))).toEqual([
+      "/auth/login?account=org-a",
+      "/auth/login?account=org-b",
+      "/auth/login",
+    ]);
+    expect(links.at(-1)?.textContent).toBe("ほかのアカウント");
+  });
+
+  it("開いたままログインの期限が切れたときも、アカウントを選べる", async () => {
+    const api = adminApi();
+    await openAt("/?account=other");
+    expect(await screen.findByRole("button", { name: "アカウント: other" })).toBeTruthy();
+    api.on("GET /api/me", { error: "ログインしてください", accounts: ["other"] }, 401);
+    focusLater();
+    const link = await screen.findByRole("link", { name: "other にログイン" });
+    expect(link.getAttribute("href")).toBe("/auth/login?account=other");
   });
 
   it("開いたまま通信が切れても、画面を残して知らせる", async () => {
     const api = adminApi();
     await openAt("/");
-    expect(await screen.findByRole("button", { name: "止める" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "stop" })).toBeTruthy();
     api.on("GET /api/me", { error: "今は読めません" }, 503);
     focusLater();
     expect(await screen.findByText("今は読めません")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "止める" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "stop" })).toBeTruthy();
     expect(screen.getAllByRole("main")).toHaveLength(1);
   });
 
@@ -65,11 +89,11 @@ describe("入り口", () => {
     const expired = { error: "GitHub でログインしてください" };
     const api = adminApi().on(`PUT ${MODES}`, expired, 401);
     await openAt("/");
-    const stop = await screen.findByRole("button", { name: "止める" });
+    const stop = await screen.findByRole("button", { name: "stop" });
     api.on("GET /api/me", expired, 401);
     await userEvent.click(stop);
     expect(await screen.findByRole("link", { name: "GitHub でログイン" })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "止める" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "stop" })).toBeNull();
   });
 
   it("初めから通信できないときは、もう一度読み込める", async () => {
@@ -84,7 +108,7 @@ describe("入り口", () => {
   it("開いたまま全部の読み込みが届かなくなったら、いつの内容かを 1 つだけ出し、届いたら消す", async () => {
     const api = adminApi();
     await openAt("/");
-    expect(await screen.findByRole("button", { name: "止める" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "stop" })).toBeTruthy();
     const read = formatTime(Date.now());
     const answers = new Map(api.answers);
     api.answers.clear();
@@ -92,7 +116,7 @@ describe("入り口", () => {
     const note = await screen.findByRole("alert");
     expect(note.textContent).toContain("通信できませんでした");
     expect(note.textContent).toContain(`${read} に読み込んだ内容です`);
-    expect(screen.getByRole("button", { name: "止める" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "stop" })).toBeTruthy();
     for (const [asked, answer] of answers) api.answers.set(asked, answer);
     await userEvent.click(await screen.findByRole("button", { name: "もう一度読み込む" }));
     await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
@@ -101,7 +125,7 @@ describe("入り口", () => {
   it("一度も読めていない読み込みがあっても、残っている中身の時刻を出す", async () => {
     const api = adminApi().on(`GET ${PORTS}`, { error: "今は読めません" }, 503);
     await openAt("/");
-    expect(await screen.findByRole("button", { name: "止める" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "stop" })).toBeTruthy();
     const read = formatTime(Date.now());
     api.expireAccess();
     focusLater();
@@ -111,7 +135,7 @@ describe("入り口", () => {
   it("端末がオフラインの間も、読み直しと切り替えの失敗を伝え、戻ったら自動で読み直す", async () => {
     const api = adminApi();
     await openAt("/");
-    const stop = await screen.findByRole("button", { name: "止める" });
+    const stop = await screen.findByRole("button", { name: "stop" });
     const answers = new Map(api.answers);
     api.answers.clear();
     window.dispatchEvent(new Event("offline"));
@@ -130,12 +154,12 @@ describe("入り口", () => {
   it("Access の期限が切れたら、ログインし直すよう伝える", async () => {
     const api = adminApi();
     await openAt("/");
-    expect(await screen.findByRole("button", { name: "止める" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "stop" })).toBeTruthy();
     api.expireAccess();
     focusLater();
     expect(await screen.findByRole("button", { name: "ログインし直す" })).toBeTruthy();
     expect(screen.getAllByRole("alert")).toHaveLength(1);
-    expect(screen.getByRole("button", { name: "止める" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "stop" })).toBeTruthy();
   });
 
   it("入れるアカウントが無い人には、使える人の条件を出す", async () => {
@@ -223,13 +247,13 @@ describe("アカウントの切り替え", () => {
   });
 });
 
-describe("リポジトリの一覧", () => {
-  const list = async () =>
-    within(await screen.findByRole("region", { name: /^見ているリポジトリ/u }));
-  const named = (count: number) =>
-    Array.from({ length: count }, (_, i) => repository({ repository: `Acme/app-${i}` }));
+const repositoryList = async () =>
+  within(await screen.findByRole("region", { name: /^見ているリポジトリ/u }));
+const named = (count: number) =>
+  Array.from({ length: count }, (_, i) => repository({ repository: `Acme/app-${i}` }));
 
-  it("リポジトリごとに、動かし方と、気がかりの数を出す。読めていない起動用 API は、要確認とも無事とも書かない", async () => {
+describe("リポジトリの一覧", () => {
+  it("リポジトリごとに、動かし方と、いちばん重い気がかりと残りの数を出す。読めていない起動用 API は、要確認とも無事とも書かない", async () => {
     const last = {
       result: "fatal",
       http_status: 401,
@@ -239,9 +263,9 @@ describe("リポジトリの一覧", () => {
     const tool = { name: "CI", state: "missing", at: null, note: null };
     const running = { ...tool, state: "running", at: 1_800_000_000_000 };
     const repositories = [
-      repository({ repository: "Acme/a", mode: "live", tools: [running] }),
+      repository({ repository: "Acme/a", mode: "live", tools: [running, tool] }),
       repository({ repository: "Acme/b", tools: [running, tool, tool] }),
-      repository({ repository: "Acme/c", mode: "paused" }),
+      repository({ repository: "Acme/c", mode: "paused", tools: [tool] }),
     ];
     const ports = [
       portOf({ repository: "acme/a", last }),
@@ -250,28 +274,42 @@ describe("リポジトリの一覧", () => {
     const api = adminApi()
       .on(`GET ${MODES}`, modesAnswer({ repositories }))
       .on(`GET ${PORTS}`, portsAnswer({ ports, without: ["Acme/c"] }));
-    const rows = async () => (await list()).getAllByRole("listitem").map((row) => row.textContent);
+    const rows = async () =>
+      (await repositoryList()).getAllByRole("listitem").map((row) => row.textContent);
     await openAt("/");
     await waitFor(async () =>
       expect(await rows()).toEqual([
-        "a動いています起動用 API 2 件が要確認ツールは動作中",
-        "bshadow モードツール 2 つが未着",
-        "c止めていますあなたの起動用 API なし",
+        "arunning·起動用 API 2 件が要確認ほか 1 件",
+        "bshadow·ツール 2 つが未着",
+        "cstop·あなたの起動用 API なしほか 1 件",
       ]),
     );
+    const red = (words: string) => screen.getByText(words).classList.contains("text-destructive");
+    expect(red("起動用 API 2 件が要確認")).toBe(true);
+    expect(red("ツール 2 つが未着")).toBe(false);
+    expect(red("あなたの起動用 API なし")).toBe(false);
     cleanup();
 
     api.on(`GET ${PORTS}`, { error: "起動用 API を読めません" }, 500);
     await openAt("/");
     await screen.findByText("起動用 API を読めません");
-    await waitFor(async () => expect((await rows())[0]).toBe("a動いていますツールは動作中"));
+    await waitFor(async () => expect((await rows())[0]).toBe("arunning·ツール 1 つが未着"));
+  });
+
+  it("動かし方を読めていない行にも、気がかりは出す", async () => {
+    adminApi()
+      .on(`GET ${MODES}`, { error: "動かし方を読めません" }, 500)
+      .on(`GET ${PORTS}`, portsAnswer({ ports: [portOf({ current: false })] }));
+    await openAt("/");
+    const [row] = (await repositoryList()).getAllByRole("listitem");
+    expect(row?.textContent).toBe("app起動用 API 1 件が要確認");
   });
 
   it("選ぶと、そのリポジトリの詳細に替わり、URL に残る。メニューから入り直すと、選ぶ前に戻る", async () => {
     adminApi().on(`GET ${MODES}`, modesAnswer({ repositories: named(2) }));
     const router = await openAt("/?account=acme");
     expect(await screen.findByRole("heading", { name: "Acme/app-0" })).toBeTruthy();
-    await userEvent.click((await list()).getByRole("link", { name: /^app-1/u }));
+    await userEvent.click((await repositoryList()).getByRole("link", { name: /^app-1/u }));
     expect(await screen.findByRole("heading", { name: "Acme/app-1" })).toBeTruthy();
     expect(screen.queryByRole("heading", { name: "Acme/app-0" })).toBeNull();
     expect(router.state.location.search).toEqual({ account: "acme", repository: "Acme/app-1" });
@@ -292,7 +330,7 @@ describe("リポジトリの一覧", () => {
       .on(`GET ${MODES}`, modesAnswer({ repositories: named(2) }))
       .on(`PUT ${PORTS}`, { ok: true });
     const router = await openAt("/");
-    await userEvent.click((await list()).getByRole("link", { name: /^app-1/u }));
+    await userEvent.click((await repositoryList()).getByRole("link", { name: /^app-1/u }));
     await screen.findByRole("heading", { name: "Acme/app-1" });
     await userEvent.click(screen.getByRole("button", { name: "起動用 API を登録" }));
     await userEvent.type(screen.getByLabelText("起動の URL（Fire URL）"), "https://fire.example/x");
@@ -311,39 +349,10 @@ describe("リポジトリの一覧", () => {
     expect(await screen.findByRole("heading", { name: "Acme/app-0" })).toBeTruthy();
     api.on(`GET ${MODES}`, modesAnswer({ repositories: [added, before] }));
     focusLater();
-    await waitFor(async () => expect((await list()).getAllByRole("listitem")).toHaveLength(2));
-    expect(screen.getByRole("heading", { name: "Acme/app-0" })).toBeTruthy();
-  });
-
-  it("返事を待つ間に別のリポジトリに移っても、断られたことを一覧に出し、戻ると理由を出す", async () => {
-    const refusal = Promise.withResolvers<Response>();
-    adminApi().on(`GET ${MODES}`, modesAnswer({ repositories: named(2) }));
-    const answer = fetch;
-    vi.stubGlobal("fetch", (path: string, init: RequestInit = {}) =>
-      init.method === "PUT" ? refusal.promise : answer(path, init),
+    await waitFor(async () =>
+      expect((await repositoryList()).getAllByRole("listitem")).toHaveLength(2),
     );
-    await openAt("/");
-    await userEvent.click(await screen.findByRole("button", { name: "止める" }));
-    await userEvent.click((await list()).getByRole("link", { name: /^app-1/u }));
-    await screen.findByRole("heading", { name: "Acme/app-1" });
-    refusal.resolve(Response.json({ error: "台帳に書けません" }, { status: 500 }));
-    const row = await screen.findByRole("link", { name: /^app-0.*切り替えが未完了/u });
-    expect(screen.queryByText("台帳に書けません")).toBeNull();
-    await userEvent.click(row);
-    expect(await screen.findByText("台帳に書けません")).toBeTruthy();
-  });
-
-  it("切り替えが届いていて、返事だけが失われたときは、読み直したら未完了の印を消す", async () => {
-    const api = adminApi();
-    await openAt("/");
-    const stop = await screen.findByRole("button", { name: "止める" });
-    await userEvent.click(stop);
-    expect(await screen.findByRole("link", { name: /切り替えが未完了/u })).toBeTruthy();
-    api.on(`GET ${MODES}`, modesAnswer({ repositories: [repository({ mode: "paused" })] }));
-    focusLater();
-    await waitFor(() => expect(stop.getAttribute("aria-pressed")).toBe("true"));
-    expect(screen.queryByText("切り替えが未完了")).toBeNull();
-    expect(screen.queryByText("通信できませんでした")).toBeNull();
+    expect(screen.getByRole("heading", { name: "Acme/app-0" })).toBeTruthy();
   });
 
   it("一覧に無い名前の URL は、最初のリポジトリになる", async () => {
@@ -355,20 +364,61 @@ describe("リポジトリの一覧", () => {
   it("多いときだけ、名前で絞り込める", async () => {
     const api = adminApi().on(`GET ${MODES}`, modesAnswer({ repositories: named(8) }));
     await openAt("/");
-    expect((await list()).getAllByRole("listitem")).toHaveLength(8);
+    expect((await repositoryList()).getAllByRole("listitem")).toHaveLength(8);
     expect(screen.queryByRole("searchbox")).toBeNull();
     cleanup();
 
     api.on(`GET ${MODES}`, modesAnswer({ repositories: named(12) }));
     await openAt("/");
     await userEvent.type(await screen.findByRole("searchbox"), "APP-1");
-    expect((await list()).getAllByRole("listitem")).toHaveLength(3);
+    expect((await repositoryList()).getAllByRole("listitem")).toHaveLength(3);
     await userEvent.type(screen.getByRole("searchbox"), "x");
     expect(screen.getByText("この名前のリポジトリはありません。")).toBeTruthy();
 
     api.on(`GET ${MODES}`, modesAnswer({ repositories: named(8) }));
     focusLater();
-    await waitFor(async () => expect((await list()).getAllByRole("listitem")).toHaveLength(8));
+    await waitFor(async () =>
+      expect((await repositoryList()).getAllByRole("listitem")).toHaveLength(8),
+    );
+  });
+});
+
+describe("一覧の、切り替えが未完了の印", () => {
+  it("返事を待つ間に別のリポジトリに移っても、断られたことを一覧に出し、戻ると理由を出す", async () => {
+    const refusal = Promise.withResolvers<Response>();
+    adminApi()
+      .on(`GET ${MODES}`, modesAnswer({ repositories: named(2) }))
+      .on(
+        `GET ${PORTS}`,
+        portsAnswer({ ports: [portOf({ repository: "acme/app-0", current: false })] }),
+      );
+    const answer = fetch;
+    vi.stubGlobal("fetch", (path: string, init: RequestInit = {}) =>
+      init.method === "PUT" ? refusal.promise : answer(path, init),
+    );
+    await openAt("/");
+    await userEvent.click(await screen.findByRole("button", { name: "stop" }));
+    await userEvent.click((await repositoryList()).getByRole("link", { name: /^app-1/u }));
+    await screen.findByRole("heading", { name: "Acme/app-1" });
+    refusal.resolve(Response.json({ error: "台帳に書けません" }, { status: 500 }));
+    const row = await screen.findByRole("link", { name: /^app-0.*切り替えが未完了ほか 1 件/u });
+    expect(within(row).getByText("切り替えが未完了").className).toContain("text-destructive");
+    expect(screen.queryByText("台帳に書けません")).toBeNull();
+    await userEvent.click(row);
+    expect(await screen.findByText("台帳に書けません")).toBeTruthy();
+  });
+
+  it("切り替えが届いていて、返事だけが失われたときは、読み直したら未完了の印を消す", async () => {
+    const api = adminApi();
+    await openAt("/");
+    const stop = await screen.findByRole("button", { name: "stop" });
+    await userEvent.click(stop);
+    expect(await screen.findByRole("link", { name: /切り替えが未完了/u })).toBeTruthy();
+    api.on(`GET ${MODES}`, modesAnswer({ repositories: [repository({ mode: "paused" })] }));
+    focusLater();
+    await waitFor(() => expect(stop.getAttribute("aria-pressed")).toBe("true"));
+    expect(screen.queryByText("切り替えが未完了")).toBeNull();
+    expect(screen.queryByText("通信できませんでした")).toBeNull();
   });
 });
 
@@ -416,7 +466,7 @@ describe("リポジトリ", () => {
       409,
     );
     await openAt("/");
-    await userEvent.click(await screen.findByRole("button", { name: "動かす" }));
+    await userEvent.click(await screen.findByRole("button", { name: "running" }));
     const dialog = await screen.findByRole("alertdialog");
     expect(within(dialog).getByText("鍵がありません")).toBeTruthy();
     expect(api.sent.map((s) => s.body)).toEqual([
@@ -426,9 +476,9 @@ describe("リポジトリ", () => {
 
     api.on(`PUT ${MODES}`, { ok: true });
     api.on(`GET ${MODES}`, modesAnswer({ repositories: [repository({ mode: "live" })] }));
-    await userEvent.click(within(dialog).getByRole("button", { name: "このまま動かす" }));
+    await userEvent.click(within(dialog).getByRole("button", { name: "running にする" }));
     await waitFor(() =>
-      expect(screen.getByRole("button", { name: "動かす" }).getAttribute("aria-pressed")).toBe(
+      expect(screen.getByRole("button", { name: "running" }).getAttribute("aria-pressed")).toBe(
         "true",
       ),
     );
@@ -440,10 +490,18 @@ describe("リポジトリ", () => {
     expect(screen.queryByRole("alertdialog")).toBeNull();
   });
 
+  it("切り替えの下に、3 つの動かし方の説明を出す", async () => {
+    adminApi();
+    await openAt("/");
+    expect(await screen.findByText(/^することを記録するだけ/u)).toBeTruthy();
+    expect(screen.getByText(/^AI を起動し、GitHub に書き込みます/u)).toBeTruthy();
+    expect(screen.getByText(/push と PR の操作も断ります/u)).toBeTruthy();
+  });
+
   it("止めるのは、確かめなしで送る。断られたら理由を出す", async () => {
     const api = adminApi().on(`PUT ${MODES}`, { error: "ほかの人が先に切り替えました" }, 409);
     await openAt("/");
-    await userEvent.click(await screen.findByRole("button", { name: "止める" }));
+    await userEvent.click(await screen.findByRole("button", { name: "stop" }));
     expect(await screen.findByText("ほかの人が先に切り替えました")).toBeTruthy();
     expect(screen.queryByRole("alertdialog")).toBeNull();
     expect(api.sent.at(-1)?.body).toEqual({
@@ -458,18 +516,16 @@ describe("リポジトリ", () => {
     api.on(`PUT ${MODES}`, { ok: true });
     await openAt("/");
     expect(await screen.findByText("起動用 API を読めません")).toBeTruthy();
-    const stop = await screen.findByRole("button", { name: "止める" });
+    const stop = await screen.findByRole("button", { name: "stop" });
     api.on(`GET ${MODES}`, { error: "動かし方を読めません" }, 500);
     await userEvent.click(stop);
     expect(await screen.findByText("動かし方を読めません")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "止める" }).getAttribute("aria-pressed")).toBe(
-      "true",
-    );
+    expect(screen.getByRole("button", { name: "stop" }).getAttribute("aria-pressed")).toBe("true");
     cleanup();
 
     adminApi().hang(`GET ${PORTS}`);
     await openAt("/");
-    expect(await screen.findByRole("button", { name: "止める" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "stop" })).toBeTruthy();
   });
 
   it("動かし方を読めないときも、起動用 API は見て、登録できる", async () => {
@@ -490,8 +546,8 @@ describe("リポジトリ", () => {
     await openAt("/");
     expect(await screen.findByText("全員で 1 件")).toBeTruthy();
     // 一覧と、詳細の見出し
-    expect(screen.getAllByText("動いています")).toHaveLength(2);
-    expect(screen.queryByRole("button", { name: "動かす" })).toBeNull();
+    expect(screen.getAllByText("running")).toHaveLength(2);
+    expect(screen.queryByRole("button", { name: "running" })).toBeNull();
     expect(screen.queryByRole("link", { name: "GitHub App" })).toBeNull();
   });
 
@@ -627,6 +683,29 @@ describe("起動用 API の登録と削除", () => {
     ]);
   });
 
+  it("起動用 API の名前だけを、URL とトークンを入れずに変えられる", async () => {
+    const api = adminApi().on(`PATCH ${PORTS}`, { renamed: true });
+    await openAt("/");
+    await userEvent.click(await screen.findByRole("button", { name: /dev-a .*の名前を変える/u }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).queryByLabelText(/トークン/u)).toBeNull();
+    const name = within(dialog).getByLabelText(/Claude のアカウント/u);
+    await userEvent.clear(name);
+    await userEvent.type(name, "me@example.com");
+    await userEvent.click(within(dialog).getByRole("button", { name: "名前を変える" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(api.sent.map((s) => s.body)).toEqual([
+      { repository: "acme/app", kind: "implement", slot: 0, label: "me@example.com" },
+    ]);
+  });
+
+  it("ほかの人の起動用 API は、管理する人にも、名前を変えるボタンを出さない", async () => {
+    adminApi().on(`GET ${PORTS}`, portsAnswer({ ports: [portOf({ login: "dev-b" })] }));
+    await openAt("/");
+    expect(await screen.findByRole("button", { name: /dev-b .*を消す/u })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /の名前を変える/u })).toBeNull();
+  });
+
   it("起動用 API は、確かめてから消す", async () => {
     const api = adminApi().on(`DELETE ${PORTS}`, { ok: true });
     await openAt("/");
@@ -658,8 +737,8 @@ describe("切り替えの記録と GitHub App", () => {
     api.on(`GET ${MODES}`, modesAnswer({ changes: [change] }));
     await openAt("/history");
     expect(await screen.findByText(/boss/u)).toBeTruthy();
-    expect(screen.getByText("shadow モード")).toBeTruthy();
-    expect(screen.getByText("動かす")).toBeTruthy();
+    expect(screen.getByText("shadow")).toBeTruthy();
+    expect(screen.getByText("running")).toBeTruthy();
   });
 
   it("管理する人でなければ、URL を直に開いても App を作れない", async () => {

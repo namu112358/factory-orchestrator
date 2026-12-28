@@ -5,6 +5,7 @@ import { parseFacts } from "./core/modes.ts";
 import { isAdmin } from "./core/ports-input.ts";
 import type { ApiAnswer, PortsEnv } from "./ports-api.ts";
 import { cookieOf, type Session, setCookie } from "./session.ts";
+import { originOf } from "./worker-url.ts";
 
 /**
  * GitHub App を、App Manifest で作る（docs/design/console.md の「GitHub App を作る」）。
@@ -20,18 +21,6 @@ const TIMEOUT_MS = 10_000;
 const webUrl = (env: AppEnv): string => (env.GITHUB_WEB_URL ?? "").trim() || "https://github.com";
 const apiUrl = (env: AppEnv): string =>
   (env.GITHUB_API_URL ?? "").trim() || "https://api.github.com";
-
-/** https の、パスの無い URL だけ（Webhook と戻り先を、オーケストレーターと管理画面の Worker の外へ向けさせない） */
-function originOf(raw: string): string | null {
-  try {
-    const url = new URL(raw);
-    return url.protocol === "https:" && url.username === "" && url.password === ""
-      ? url.origin
-      : null;
-  } catch {
-    return null;
-  }
-}
 
 const refuse = (status: number, error: string): ApiAnswer => ({ status, body: { error } });
 
@@ -188,7 +177,7 @@ export async function finishApp(
   if ("error" in asked) return asked;
   const app = await convert(env, asked.code, d.fetch).catch(() => null);
   // 作成の画面で、別のアカウントに作り替えられる。選んだアカウントの App だけを置く
-  if (app === null || app.owner !== asked.account) {
+  if (app?.owner !== asked.account) {
     return app === null
       ? { status: 502, error: "GitHub から App の値を受け取れませんでした" }
       : {

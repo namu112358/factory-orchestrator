@@ -1,4 +1,4 @@
 {
   "name": "factory-pull",
-  "description": "人と進めるセッションの PR を、どのリポジトリでも、オーケストレーターの bot の名前で作る（FACTORY_WORKER_URL の無い環境では何もしない）"
+  "description": "人と進めるセッションの PR を、オーケストレーターの入ったリポジトリで、その bot の名前で作る（ほかのリポジトリと、FACTORY_WORKER_URL の無い環境では何もしない）"
 }

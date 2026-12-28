@@ -10,7 +10,6 @@ import {
   claimed,
   DEFAULT_COALESCE_MS,
   DEFAULT_CONFLICT_RECHECK_MS,
-  DEFAULT_READS_PER_HOUR,
   emptyLedger,
   finished,
   fireGaveUp,
@@ -22,7 +21,13 @@ import {
   planSettings,
   waiting,
 } from "../../src/director/core/plan-ledger.ts";
-import { plan, type Ledger, type PlanAction, type RunRow } from "../../src/director/core/plan.ts";
+import {
+  plan,
+  type Ledger,
+  type PlanAction,
+  type RunRow,
+  type WaitRow,
+} from "../../src/director/core/plan.ts";
 import { LABELS } from "../../src/flow/core/labels.ts";
 import { MAX_FIRE_WAIT_MS } from "../../src/flow/core/rules.ts";
 import type { Observed } from "../../src/github/core/observe.ts";
@@ -57,13 +62,25 @@ const runRow = (o: Partial<RunRow> & Pick<RunRow, "run" | "job">): RunRow => ({
   ...o,
 });
 
+const waitRow = (o: Partial<WaitRow> = {}): WaitRow => ({
+  reason: "missing",
+  since: T0,
+  labelWrittenAt: T0,
+  releasedAt: null,
+  labelClearedAt: null,
+  run: 1,
+  sha: null,
+  toldAt: null,
+  ...o,
+});
+
 const withRuns = (...runs: RunRow[]): Ledger => ({ ...emptyLedger(ISSUE), runs });
 
 describe("設定", () => {
   it("plan の設定は、読めない値なら既定", () => {
     assert.deepEqual(planSettings({}), {
       coalesceMs: DEFAULT_COALESCE_MS,
-      readsPerHour: DEFAULT_READS_PER_HOUR,
+      readsPerHour: null,
       conflictRecheckMs: DEFAULT_CONFLICT_RECHECK_MS,
       autoRefine: false,
       autoPickPerDay: null,
@@ -88,6 +105,7 @@ describe("設定", () => {
     assert.equal(planSettings({ PLAN_AUTO_REFINE: "1" }).autoRefine, false);
     assert.equal(planSettings({ PLAN_COALESCE_MS: "-1" }).coalesceMs, DEFAULT_COALESCE_MS);
     assert.equal(planSettings({ PLAN_READS_PER_HOUR: "0" }).readsPerHour, 1);
+    assert.equal(planSettings({ PLAN_READS_PER_HOUR: "many" }).readsPerHour, null);
     // 重なりの関門は既定で入。false だけが切
     assert.equal(planSettings({ PLAN_OVERLAP_GATE: "false" }).overlapGate, false);
     assert.equal(planSettings({ PLAN_OVERLAP_GATE: "0" }).overlapGate, true);
@@ -134,6 +152,65 @@ describe("applyPlan（plan の台帳に書くことを、そのまま当てる�
     assert.deepEqual(l.heads, [{ pr: 3, sha: "a", firstSeenAt: T0 + 2 * MIN }]);
     l = applyPlan(l, [{ type: "close", issue: ISSUE }], T0 + 4 * MIN);
     assert.equal(l.closedAt, T0 + 4 * MIN);
+  });
+
+  it("理由のラベルをまだ書けていない人待ちは、書いた時刻を空のままにする", () => {
+    const l = applyPlan(
+      emptyLedger(ISSUE),
+      [{ type: "wait", issue: ISSUE, reason: "missing", labelWritten: false, run: 1, sha: null }],
+      T0,
+    );
+    assert.deepEqual(l.waits, [waitRow({ labelWrittenAt: null })]);
+  });
+
+  it("ラベルをまだ外せていない人待ちは、解いた時刻だけが入る", () => {
+    const l = applyPlan(
+      { ...emptyLedger(ISSUE), waits: [waitRow()] },
+      [{ type: "unwait", issue: ISSUE, labelCleared: false }],
+      T0 + MIN,
+    );
+    assert.deepEqual(l.waits, [waitRow({ releasedAt: T0 + MIN })]);
+  });
+
+  describe("今の人待ちが無ければ、解いても知らせても台帳は変わらない", () => {
+    const ledgers: [string, Ledger][] = [
+      ["人待ちの行が無い", emptyLedger(ISSUE)],
+      ["もう解いた", { ...emptyLedger(ISSUE), waits: [waitRow({ releasedAt: T0 + MIN })] }],
+      [
+        "閉じた時刻以前の行だけ",
+        {
+          ...emptyLedger(ISSUE),
+          waits: [waitRow(), waitRow({ since: T0 + MIN })],
+          closedAt: T0 + MIN,
+        },
+      ],
+    ];
+    const actions: PlanAction[] = [
+      { type: "unwait", issue: ISSUE, labelCleared: true },
+      { type: "tell", issue: ISSUE, missing: ["next:implement"] },
+    ];
+    for (const [name, ledger] of ledgers) {
+      for (const action of actions) {
+        it(`${action.type}: ${name}`, () => {
+          assert.deepEqual(applyPlan(ledger, [action], T0 + 2 * MIN), ledger);
+        });
+      }
+    }
+  });
+
+  it("ラベルを外し終えた時刻は、同じ時刻に入って解けた、まだ外していない人待ちだけに入る", () => {
+    const target = waitRow({ releasedAt: T0 + MIN });
+    const others = [
+      waitRow({ since: T0 - MIN, releasedAt: T0 + MIN }),
+      waitRow(),
+      waitRow({ releasedAt: T0 + MIN, labelClearedAt: T0 + 2 * MIN }),
+    ];
+    const l = applyPlan(
+      { ...emptyLedger(ISSUE), waits: [target, ...others] },
+      [{ type: "label-cleared", issue: ISSUE, since: T0 }],
+      T0 + 3 * MIN,
+    );
+    assert.deepEqual(l.waits, [{ ...target, labelClearedAt: T0 + 3 * MIN }, ...others]);
   });
 
   it("回を終える・PR を結ぶ。終わった回は書き直さない", () => {
@@ -253,6 +330,19 @@ describe("回の行（GitHub から読めないこと）", () => {
       runRow({ run: 2, job: "fix" }),
     );
     assert.equal(ownerOfRun({ run: 1, outcome: null }, newer), "stale");
+  });
+
+  it("台帳に無い回: 起動を待たず、終わりを受けず、/owner は stale", () => {
+    const l = withRuns(runRow({ run: 1, job: "implement", claimedAt: T0 }));
+    assert.equal(awaitingFire(l, 2, "implement"), false);
+    const done = finished(l, 2, "pr-created", T0 + MIN);
+    assert.equal(done.stale, true);
+    assert.equal(done.ledger, l);
+    assert.equal(ownerOfRun({ run: 2, outcome: null }, l), "stale");
+    // 回が 1 つも無い台帳では、0 が「いちばん新しい回」と同じ番号になる
+    const none = emptyLedger(ISSUE);
+    assert.deepEqual(finished(none, 0, "pr-created", T0), { ledger: none, stale: true });
+    assert.equal(ownerOfRun({ run: 0, outcome: null }, none), "stale");
   });
 
   it("起動する回は、台帳を作る前に使っていた回の番号より上にする", () => {

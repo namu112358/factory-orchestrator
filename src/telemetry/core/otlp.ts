@@ -219,12 +219,12 @@ function attributesOf(list: unknown): { all: Map<string, Scalar | undefined>; ke
     }
   }
   const keys = [...all.keys()].filter((k) => !PERSON_KEY.test(k));
-  return { all, keys: keys.sort(byCodeUnit).slice(0, MAX_KEYS) };
+  return { all, keys: keys.toSorted(byCodeUnit).slice(0, MAX_KEYS) };
 }
 
 function pick(all: Map<string, Scalar | undefined>, allowed: ReadonlySet<string>): Attributes {
   const kept: Attributes = {};
-  for (const [key, value] of [...all].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
+  for (const [key, value] of [...all].sort(([a], [b]) => byCodeUnit(a, b))) {
     if (!allowed.has(key) || value === undefined) continue;
     if (BOOLEAN_ONLY.has(key) && typeof value !== "boolean") continue;
     kept[key] = value;
@@ -343,17 +343,19 @@ function collectRows<Row>(
   return stop === undefined ? rows : stop;
 }
 
+/** 記録に付いた時刻（起きた時刻 → 集めた時刻 → 属性の event.timestamp の順）。どれも読めなければ null */
+function recordedAt(record: Json, isoTime: unknown): number | null {
+  const millis = nanosToMillis(record.timeUnixNano) ?? nanosToMillis(record.observedTimeUnixNano);
+  if (millis !== null) return millis;
+  const parsed = typeof isoTime === "string" ? Date.parse(isoTime) : Number.NaN;
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
 function toEvent(record: Json, res: Resource, receivedAt: number): OtelEvent {
   const { all, keys } = attributesOf(record.attributes);
   const get = (key: string) => (all.has(key) ? all.get(key) : res.all.get(key));
   const name = eventNameOf(record, all);
-  const isoTime = get("event.timestamp");
-  const recorded =
-    nanosToMillis(record.timeUnixNano) ??
-    nanosToMillis(record.observedTimeUnixNano) ??
-    (typeof isoTime === "string" && Number.isFinite(Date.parse(isoTime))
-      ? Date.parse(isoTime)
-      : null);
+  const recorded = recordedAt(record, get("event.timestamp"));
   const sessionId = textOf(get("session.id"));
   const ccrSessionId = textOf(get("ccr.session.id"));
   const sequence = intAtLeast(get("event.sequence"), 0);
@@ -592,16 +594,16 @@ function statusOf(status: unknown): SpanStatus {
   return "unset";
 }
 
+function nanosOf(v: unknown): bigint | null {
+  if (typeof v === "string" && /^\d{1,20}$/u.test(v)) return BigInt(v);
+  if (typeof v === "number" && Number.isSafeInteger(v) && v > 0) return BigInt(v);
+  return null;
+}
+
 /** 始まりと終わり（ナノ秒）から、かかった時間（ミリ秒）。読めない・終わりが前なら null */
 function spanMillis(start: unknown, end: unknown): number | null {
-  const nanos = (v: unknown) =>
-    typeof v === "string" && /^\d{1,20}$/u.test(v)
-      ? BigInt(v)
-      : typeof v === "number" && Number.isSafeInteger(v) && v > 0
-        ? BigInt(v)
-        : null;
-  const s = nanos(start);
-  const e = nanos(end);
+  const s = nanosOf(start);
+  const e = nanosOf(end);
   if (s === null || e === null || s === 0n || e < s) return null;
   return Number(e - s) / 1_000_000;
 }
@@ -682,7 +684,7 @@ export function fingerprint(value: OtelEvent | OtelMetricPoint | OtelSpan): stri
   // 中の属性の表は、名前の順に入れてある（pick）。上の段だけ名前の順に並べ直す
   const entries = Object.entries(value)
     .filter(([key]) => key !== "origin" && (value.timeKnown || key !== "at"))
-    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+    .sort(([a], [b]) => byCodeUnit(a, b));
   return JSON.stringify(Object.fromEntries(entries));
 }
 

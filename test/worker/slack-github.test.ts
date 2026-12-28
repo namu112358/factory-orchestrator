@@ -63,7 +63,7 @@ describe("Slack の側が GitHub を読む口（slackGithub）", () => {
       { GITHUB_WRITE_TOKEN: "write-token", GITHUB_REPOSITORY: "x" },
     ]) {
       const w = world();
-      expect(await slackGithub(githubEnv(extra), w.fetch, 1000)).toBe(null);
+      expect(await slackGithub(githubEnv(extra), w.fetch, 1000)).toBeNull();
       expect(w.auth).toEqual([]);
     }
   });

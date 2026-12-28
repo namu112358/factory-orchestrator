@@ -63,6 +63,19 @@ describe("本文が結んでいる Issue（bodyIssues）", () => {
       "前は Refs #1\n原因: #2\n```\nRefs #3\n```\n<!-- Refs #4 -->\nRefs other/repo#5\nRefs #0";
     assert.deepEqual(bodyIssues(body, REPO), []);
   });
+
+  it("箇条書きの結びの行と、並べた番号を読む", () => {
+    assert.deepEqual(bodyIssues("- Closes #1\n* Fixes #2\n  - resolved: #3", REPO), [1, 2, 3]);
+    assert.deepEqual(bodyIssues("Closes #1,#2 、 #3・#4", REPO), [1, 2, 3, 4]);
+    assert.deepEqual(bodyIssues("* Ref : #5・#6", REPO), [5, 6]);
+    assert.deepEqual(bodyIssues("Refs #1 と #2", REPO), [1], "並びが切れた後の番号");
+  });
+
+  it("行の頭が結びの形でない行は、結びの行にしない", () => {
+    for (const line of ["-Refs #1", "+ Refs #1", "1. Refs #1", "> Refs #1", "Refs#1", "Refs #a"]) {
+      assert.deepEqual(bodyIssues(line, REPO), [], line);
+    }
+  });
 });
 
 describe("閉じる言葉（closingIssues）", () => {
@@ -137,6 +150,38 @@ describe("閉じる言葉（closingIssues）", () => {
   it("閉じる言葉と番号が改行で分かれていても数える", () => {
     assert.deepEqual(closingIssues("Closes\n#12", REPO), [12]);
     assert.deepEqual(closingIssues("Closes\r\n#12", REPO), [12]);
+  });
+
+  it("`:` の前後の空白と改行を読む", () => {
+    for (const body of ["Closes:#12", "Closes :#12", "Closes \t: \t#12", "Closes\n:\n\n#12"]) {
+      assert.deepEqual(closingIssues(body, REPO), [12], body);
+    }
+  });
+
+  it("大文字と `_`・`.`・`-` の入ったリポジトリの名前を読む", () => {
+    const repository = "My-Org_1/App.web_v2-X";
+    assert.deepEqual(closingIssues(`Closes ${repository}#12`, repository), [12]);
+    assert.deepEqual(closingIssues("fixes: MY-ORG_1/app.WEB_v2-x#12", repository), [12]);
+    assert.deepEqual(closingIssues("Closes My-Org_1/App.web_v2#12", repository), []);
+  });
+
+  it("形の近い、当たらない文は読まない", () => {
+    for (const body of [
+      "closing #1",
+      "fixs #1",
+      "resolver #1",
+      "Closes#1",
+      "Closes #1a",
+      "Closes #1_",
+      "Closes # 1",
+      "Closes :: #1",
+      "Closes the #1",
+      "Closes app#1",
+      "Closes acme/app/x#1",
+      "Closes acme/app #1",
+    ]) {
+      assert.deepEqual(closingIssues(body, REPO), [], body);
+    }
   });
 });
 

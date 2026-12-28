@@ -66,18 +66,18 @@ function completedIssue(payload: unknown): Source | null {
   return { source: { kind: "issue", number }, at, body };
 }
 
+function sourceOf(event: string, payload: unknown, naming: Naming): Source | null {
+  if (event === "pull_request") return mergedPull(payload, naming);
+  return event === "issues" ? completedIssue(payload) : null;
+}
+
 /**
  * マージされた PR・済んだ Issue の本文が、元の PR を「戻した」「原因」として指しているもの。
  * 終わったときの本文だけを読む（書きかけの見立てを残さない）。Issue は戻さないので、原因だけを読む
  */
 export function outcomesOf(event: string, payload: unknown, naming: Naming): Outcomes | null {
   if (readEvent(payload).action !== "closed") return null;
-  const from =
-    event === "pull_request"
-      ? mergedPull(payload, naming)
-      : event === "issues"
-        ? completedIssue(payload)
-        : null;
+  const from = sourceOf(event, payload, naming);
   if (from === null) return null;
   const { body, ...source } = from;
   const repository = payloadRepository(payload);

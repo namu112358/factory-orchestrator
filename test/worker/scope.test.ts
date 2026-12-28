@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { Director } from "../../src/director/director.ts";
 import { candidatePorts, portOf } from "../../src/dispatch/core/ports.ts";
-import { limitsOf, portBookOf, refineLimitsOf } from "../../src/dispatch/ports.ts";
+import { limitsOf, ownerLimitsIn, portBookOf, refineLimitsOf } from "../../src/dispatch/ports.ts";
 import worker from "../../src/index.ts";
 import {
   directorOf,
@@ -15,7 +15,7 @@ import {
   scopeFor,
   scopeOfPrefix,
   watchedScopes,
-  withOwnMergeMode,
+  withOwnSettings,
 } from "../../src/repository/scope.ts";
 import { newKey, register, STORED_URL } from "./support/stored-port.ts";
 
@@ -105,7 +105,7 @@ describe("Merge Mode（行の値と Worker の値）", () => {
     const scopes = await Promise.all([
       scopeOfPrefix(given, null),
       scopeFor(given, "owner/one"),
-      withOwnMergeMode(given),
+      withOwnSettings(given),
     ]);
     return [...scopes, ...(await watchedScopes(given))].map(
       (scoped) => (scoped as { MERGE_MODE?: string }).MERGE_MODE,
@@ -118,7 +118,19 @@ describe("Merge Mode（行の値と Worker の値）", () => {
     expect(await modesOf(autonomous)).toEqual(["hitl", "hitl", "hitl", "hitl"]);
   });
 
-  it("台帳を読めない間は、Worker の値が自律型でも慎重型にする", async () => {
+  it("Trunk の設定も、リポジトリの載っていない依頼では行の値にする", async () => {
+    const settings = {
+      TRUNK_MERGE_PROTECTION: "true",
+      TRUNK_AUTO_MERGE: "true",
+      MERGE_QUEUE_CHECK: "none",
+    };
+    await insert("owner/one", "live", JSON.stringify(settings));
+    expect(await withOwnSettings(own)).toMatchObject(settings);
+    await env.DB.prepare("UPDATE repositories SET mode = 'paused'").run();
+    expect(await withOwnSettings(own)).toMatchObject({ TRUNK_AUTO_MERGE: undefined });
+  });
+
+  it("台帳を読めない間は、Worker の値が自律型でも慎重型にし、Trunk の列にも入れない", async () => {
     await insert("owner/one", "live", JSON.stringify({ MERGE_MODE: "hitl" }));
     const DB = {
       prepare: () => {
@@ -126,6 +138,8 @@ describe("Merge Mode（行の値と Worker の値）", () => {
       },
     } as unknown as D1Database;
     expect(await modesOf({ ...autonomous, DB })).toEqual(["hitl", "hitl", "hitl", "hitl"]);
+    const trunk = { ...autonomous, DB, TRUNK_AUTO_MERGE: "true" };
+    expect(await withOwnSettings(trunk)).toMatchObject({ TRUNK_AUTO_MERGE: undefined });
   });
 });
 
@@ -226,6 +240,18 @@ describe("リポジトリの名前のオーケストレーター", () => {
     const down = { ...up, DB: failing };
     expect(await candidates(() => down, t + 60_000)).toEqual([["login:dev-a"], STORED_URL]);
     await env.DB.exec("DELETE FROM fire_ports");
+  });
+
+  it("人が自分で選んだ、同時に進める数を重ねる", async () => {
+    const name = `owner/own-${crypto.randomUUID()}`;
+    await insert(name, "live", "{}");
+    await env.DB.prepare("INSERT INTO owner_limits VALUES (?, 'dev-a', 'implement', 1, 1)")
+      .bind(name)
+      .run();
+    expect(ownerLimitsIn(await scopeOf(name))).toEqual([
+      { login: "dev-a", kind: "implement", max: 1, registered: false },
+    ]);
+    await env.DB.exec("DELETE FROM owner_limits");
   });
 
   it("台帳に行が無ければ、止め札として動く（外へ出さない）", async () => {

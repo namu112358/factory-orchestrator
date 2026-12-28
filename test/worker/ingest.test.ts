@@ -513,6 +513,39 @@ describe("オーケストレーターへ渡す", () => {
     expect(f.fire.fired).toBe(1);
   });
 
+  it("事実だけの出来事は、オーケストレーターに届かなくても、受け箱に入れられれば 200", async () => {
+    const f = await Factory.create("live");
+    f.directorDown = true;
+    const sent = await f.webhook({
+      event: "check_run",
+      payload: {
+        action: "completed",
+        check_run: {
+          id: 1208,
+          name: "check",
+          status: "completed",
+          conclusion: "success",
+          head_sha: "a".repeat(40),
+          app: { slug: "github-actions" },
+          pull_requests: [
+            {
+              number: 1209,
+              head: { ref: "feature-x", repo: { id: 1 } },
+              base: { repo: { id: 1 } },
+            },
+          ],
+        },
+        sender: { login: "github-actions[bot]" },
+      },
+    });
+
+    expect(sent.status).toBe(200);
+    expect(sent.body).toEqual({ stored: true });
+    const row = await inbox(sent.delivery);
+    expect(row?.event, "番の出来事は無い").toBe("null");
+    expect(row?.forwarded_at, "まだ渡せていない").toBeNull();
+  });
+
   it("送り直しが来なくても、毎時の渡し直しでオーケストレーターに届く", async () => {
     const f = await Factory.create("live");
     f.github.labels.set(1204, new Set(GO));

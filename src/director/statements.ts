@@ -47,6 +47,7 @@ const STATEMENTS: { [K in OutboxRecord["kind"]]: StatementOf<RecordOf<K>> } = {
   // 回の終わり（期限切れ・起動の失敗・止めた）は、runs だけに書く（runPatch）
   "run-end": none,
   "plan-review": (t, record) => planReviewStatement(t.db, t.repository, record),
+  "plan-stopped": planStoppedStatement,
   pull,
   revision: pull,
   check: pull,
@@ -69,6 +70,19 @@ function statement(t: Target, record: OutboxRecord, shadow: boolean): D1Prepared
   if (!Object.hasOwn(STATEMENTS, record.kind)) return null;
   const build = STATEMENTS[record.kind] as StatementOf<OutboxRecord>;
   return build(t, record, shadow);
+}
+
+/** 控えがまだ無ければ書かない（一覧の無い行を作ると、画面が「読み取った」と読む） */
+function planStoppedStatement(
+  { db, repository }: Target,
+  record: RecordOf<"plan-stopped">,
+): D1PreparedStatement {
+  return db
+    .prepare(
+      `UPDATE issue_snapshots SET snapshot = json_set(snapshot, '$.stoppedUntil', ?)
+       WHERE repository = ?`,
+    )
+    .bind(record.until, repository);
 }
 
 function noticeStatement(
@@ -323,6 +337,7 @@ const RUN_PATCHES: { [K in OutboxRecord["kind"]]: (record: RecordOf<K>) => RunPa
   "fire-attempt": noRunPatch,
   notice: noRunPatch,
   "plan-review": noRunPatch,
+  "plan-stopped": noRunPatch,
   pull: noRunPatch,
   "rest-notice": noRunPatch,
   review: noRunPatch,

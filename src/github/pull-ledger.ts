@@ -73,11 +73,16 @@ export function initPullTables(sql: Pick<SqlStorage, "exec">): void {
 }
 
 // pulls.head_ref: 直しの回の /claim に、今ある PR のブランチを返す（無い行は NULL）
+// pulls.author: PR を作ったアカウント（会話で進めた PR を選ぶ。無い行は NULL で、読んだときに確かめる）
 export function addPullColumns(
   addColumn: (table: string, column: string, type: string) => void,
 ): void {
   addColumn("pulls", "head_ref", "TEXT");
+  addColumn("pulls", "author", "TEXT");
 }
+
+/** 差分の大きさが分からない（チェック・レビューから知った版）。0 行の差分と分ける */
+const UNSIZED = { additions: null, deletions: null, changedFiles: null };
 
 /**
  * PR の台帳（表 pulls・pull_revisions）。
@@ -127,6 +132,7 @@ export class PullLedger {
     const sized = fact.kind === "pull" && fact.additions !== null ? fact : null;
     // 前から知っている版で、足す中身（差分の大きさ）も無ければ、記録を積まない（送り待ちを、事実の記録で膨らませない）
     if (!created && sized === null) return;
+    const { additions, deletions, changedFiles } = sized ?? UNSIZED;
     this.host.enqueue({
       kind: "revision",
       pr: key.pr,
@@ -134,9 +140,9 @@ export class PullLedger {
       seq: revision.seq,
       issue: revision.issue ?? issue,
       run: revision.run,
-      additions: sized?.additions ?? null,
-      deletions: sized?.deletions ?? null,
-      changedFiles: sized?.changedFiles ?? null,
+      additions,
+      deletions,
+      changedFiles,
       firstSeenAt: revision.first_seen_at,
     });
   }
@@ -148,17 +154,19 @@ export class PullLedger {
   ): void {
     if (!known || known.at === null || fact.updatedAt === null || fact.updatedAt >= known.at) {
       this.sql.exec(
-        `INSERT INTO pulls (pr, issue, head_sha, open, at, head_ref) VALUES (?, ?, ?, ?, ?, ?)
+        `INSERT INTO pulls (pr, issue, head_sha, open, at, head_ref, author) VALUES (?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT (pr) DO UPDATE SET
              issue = COALESCE(excluded.issue, pulls.issue), head_sha = excluded.head_sha,
              open = excluded.open, at = COALESCE(excluded.at, pulls.at),
-             head_ref = COALESCE(excluded.head_ref, pulls.head_ref)`,
+             head_ref = COALESCE(excluded.head_ref, pulls.head_ref),
+             author = COALESCE(excluded.author, pulls.author)`,
         fact.pr,
         issue,
         fact.headSha,
         fact.open ? 1 : 0,
         fact.updatedAt,
         fact.headRef,
+        fact.author,
       );
     }
   }
@@ -224,12 +232,49 @@ export class PullLedger {
     );
   }
 
-  /** その Issue の PR（いちばん新しいもの。閉じた PR も。無ければ null） */
+  /** 開いている、Issue に結ばれない author の PR（会話で進めた PR の候補） */
+  unboundPulls(author: string): number[] {
+    return this.sql
+      .exec<{ pr: number }>(
+        `SELECT pr FROM pulls WHERE issue IS NULL AND open = 1 AND head_ref IS NOT NULL
+           AND (author IS NULL OR LOWER(author) = LOWER(?)) ORDER BY pr`,
+        author,
+      )
+      .toArray()
+      .map((r) => r.pr);
+  }
+
+  /** この番号が、Issue に結ばれない PR のものなら、そのブランチ（Issue の番号・Issue に結ばれた PR なら null） */
+  unboundRef(number: number): { ref: string | null } | null {
+    const row = this.sql
+      .exec<{ head_ref: string | null }>(
+        "SELECT head_ref FROM pulls WHERE pr = ? AND issue IS NULL",
+        number,
+      )
+      .toArray()[0];
+    return row === undefined ? null : { ref: row.head_ref };
+  }
+
+  /** 頭の commit を最初に見た時刻（見ていなければ null） */
+  headSeenAt(pr: number, sha: string): number | null {
+    return (
+      this.sql
+        .exec<{ first_seen_at: number }>(
+          "SELECT first_seen_at FROM pull_revisions WHERE pr = ? AND sha = ?",
+          pr,
+          sha,
+        )
+        .toArray()[0]?.first_seen_at ?? null
+    );
+  }
+
+  /** その Issue の PR（いちばん新しいもの。閉じた PR も。無ければ null）。会話で進めた PR の番号なら、その PR */
   latestPull(issue: number): number | null {
     return (
       this.sql
         .exec<{ pr: number }>(
-          "SELECT pr FROM pulls WHERE issue = ? ORDER BY pr DESC LIMIT 1",
+          "SELECT pr FROM pulls WHERE issue = ? OR (pr = ? AND issue IS NULL) ORDER BY pr DESC LIMIT 1",
+          issue,
           issue,
         )
         .toArray()[0]?.pr ?? null

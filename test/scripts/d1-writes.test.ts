@@ -10,13 +10,15 @@ import {
   estimate,
   type Estimate,
   estimateEmpty,
+  type Kind,
+  loadSchema,
   parseArgs,
   parseRowsArg,
   priorMigrations,
   renderReport,
   rowsOfWranglerCounts,
-  splitStatements,
 } from "../../scripts/d1-writes.ts";
+import { splitStatements, type Statement } from "../../scripts/sql-statements.ts";
 
 const FIXTURES = new URL("fixtures/d1-writes/", import.meta.url);
 const SCHEMA = new URL("schema/", FIXTURES);
@@ -50,6 +52,53 @@ describe("splitStatements", () => {
     assert.equal(st.length, 2);
     assert.match(st[0]!.text, /END$/u);
   });
+
+  const same = (text: string): Statement => ({ text, masked: text });
+  const trigger = (temp: string): string =>
+    `CREATE ${temp} TRIGGER t AFTER INSERT ON a BEGIN DELETE FROM b; END`;
+  const cases: [what: string, sql: string, statements: Statement[]][] = [
+    [
+      "'' は文字列の中の引用符",
+      "SELECT 'it''s;x'; SELECT 2;",
+      [{ text: "SELECT 'it''s;x'", masked: "SELECT ''" }, same("SELECT 2")],
+    ],
+    [
+      '"" は名前の中の引用符',
+      'SELECT "a"";b"; SELECT 2;',
+      [same('SELECT "a"";b"'), same("SELECT 2")],
+    ],
+    ["`…` の中の ;", "SELECT `a;b`; SELECT 2;", [same("SELECT `a;b`"), same("SELECT 2")]],
+    ["[…] の中の ;", "SELECT [a;b]; SELECT 2;", [same("SELECT [a;b]"), same("SELECT 2")]],
+    [
+      "文字列の中の注釈の記号",
+      "SELECT '--x', '/*y*/'; SELECT 2",
+      [{ text: "SELECT '--x', '/*y*/'", masked: "SELECT '', ''" }, same("SELECT 2")],
+    ],
+    ["1 つだけの - と /", "SELECT 1 - 2 / 3", [same("SELECT 1 - 2 / 3")]],
+    ["改行なしで終わる --", "SELECT 1 -- a;b", [same("SELECT 1")]],
+    ["閉じていない /*", "SELECT 1 /* a;b", [same("SELECT 1")]],
+    ["閉じていない '", "SELECT 'a;b", [{ text: "SELECT 'a;b", masked: "SELECT ''" }]],
+    ['閉じていない "', 'SELECT "a;b', [same('SELECT "a;b')]],
+    ["閉じていない [", "SELECT [a;b", [same("SELECT [a;b")]],
+    ["TEMP TRIGGER", `${trigger("TEMP")}; SELECT 1;`, [same(trigger("TEMP")), same("SELECT 1")]],
+    [
+      "TEMPORARY TRIGGER",
+      `${trigger("TEMPORARY")}; SELECT 1;`,
+      [same(trigger("TEMPORARY")), same("SELECT 1")],
+    ],
+    [
+      "END の無い TRIGGER",
+      "CREATE TRIGGER t AFTER INSERT ON a BEGIN DELETE FROM b",
+      [same("CREATE TRIGGER t AFTER INSERT ON a BEGIN DELETE FROM b")],
+    ],
+    ["; だけ", "; ;", []],
+    ["空の文字列", "", []],
+  ];
+  for (const [what, sql, statements] of cases) {
+    it(`${what}: ${sql}`, () => {
+      assert.deepEqual(splitStatements(sql), statements);
+    });
+  }
 });
 
 describe("autoIndexCount", () => {
@@ -59,7 +108,124 @@ describe("autoIndexCount", () => {
     assert.equal(autoIndexCount("id INTEGER, x TEXT, PRIMARY KEY (id)"), 0);
     assert.equal(autoIndexCount("id TEXT PRIMARY KEY, x TEXT, UNIQUE (x, id)"), 2);
   });
+
+  const cases: [body: string, count: number][] = [
+    ["a TEXT, b TEXT, CONSTRAINT u UNIQUE (a, b)", 1],
+    ["a TEXT, b TEXT, CONSTRAINT p PRIMARY KEY (a, b)", 1],
+    ["id INTEGER, CONSTRAINT p PRIMARY KEY (id)", 0],
+    ["a TEXT, CHECK (a <> ''), FOREIGN KEY (a) REFERENCES t (id)", 0],
+    ["id INTEGER PRIMARY KEY", 0],
+    ["id INT PRIMARY KEY", 1],
+    ["id INT, PRIMARY KEY (id)", 1],
+    ['"id" INTEGER, PRIMARY KEY ("id" DESC)', 0],
+    ["a INTEGER, b INTEGER, PRIMARY KEY (a, b)", 1],
+    ["id TEXT PRIMARY KEY UNIQUE", 2],
+  ];
+  for (const [body, count] of cases) {
+    it(`${body} は ${count}`, () => {
+      assert.equal(autoIndexCount(body), count);
+    });
+  }
 });
+
+/** 文の種類ごとの見積もり。a は 10 行で索引 2、b は 3 行で索引 0 から始める */
+const PRIOR =
+  "CREATE TABLE a (id TEXT PRIMARY KEY, x TEXT); CREATE INDEX a_x ON a (x); CREATE TABLE b (id INTEGER PRIMARY KEY, x TEXT);";
+type Row = [kind: Kind, rows: number, detail: string];
+const SCHEMA_ONLY: Row = ["schema", 0, ""];
+const BY_KIND: [sql: string, statements: Row[]][] = [
+  ["CREATE TABLE c AS SELECT * FROM a;", [["unknown", 0, "CREATE TABLE … AS"]]],
+  [
+    "CREATE TABLE IF NOT EXISTS a (id TEXT UNIQUE, y TEXT UNIQUE, z TEXT UNIQUE); UPDATE a SET x = 1;",
+    [SCHEMA_ONLY, ["update", 30, "a 10 行 × (1 + 索引 2)"]],
+  ],
+  [
+    "CREATE TABLE a (id INTEGER); UPDATE a SET x = 1;",
+    [SCHEMA_ONLY, ["update", 0, "a 0 行 × (1 + 索引 0)"]],
+  ],
+  [
+    "CREATE TEMP TABLE c (id TEXT PRIMARY KEY); INSERT INTO c VALUES (1);",
+    [SCHEMA_ONLY, ["insert-values", 2, "VALUES 1 行 × (1 + 索引 1)"]],
+  ],
+  [
+    "CREATE INDEX IF NOT EXISTS a_x ON a (x); UPDATE a SET x = 1;",
+    [
+      ["create-index", 0, "同じ名前の索引がある（作らない）"],
+      ["update", 30, "a 10 行 × (1 + 索引 2)"],
+    ],
+  ],
+  [
+    "CREATE UNIQUE INDEX b_x ON b (x); UPDATE b SET x = 1;",
+    [
+      ["create-index", 3, "b 3 行"],
+      ["update", 6, "b 3 行 × (1 + 索引 1)"],
+    ],
+  ],
+  ["DROP INDEX a_x; UPDATE a SET x = 1;", [SCHEMA_ONLY, ["update", 20, "a 10 行 × (1 + 索引 1)"]]],
+  ["DROP INDEX IF EXISTS nope;", [SCHEMA_ONLY]],
+  [
+    "DROP TABLE IF EXISTS a; CREATE INDEX IF NOT EXISTS a_x ON b (x);",
+    [SCHEMA_ONLY, ["create-index", 3, "b 3 行"]],
+  ],
+  ["ALTER TABLE a RENAME COLUMN x TO y;", [SCHEMA_ONLY]],
+  ["ALTER TABLE a DROP COLUMN x;", [SCHEMA_ONLY]],
+  ["ALTER TABLE a ALTER COLUMN x TEXT;", [["unknown", 0, ""]]],
+  [
+    "ALTER TABLE a RENAME TO c; UPDATE c SET x = 1; DROP INDEX a_x; UPDATE c SET x = 1;",
+    [
+      ["rename", 0, "a → c"],
+      ["update", 30, "c 10 行 × (1 + 索引 2)"],
+      SCHEMA_ONLY,
+      ["update", 20, "c 10 行 × (1 + 索引 1)"],
+    ],
+  ],
+  [
+    "ALTER TABLE a RENAME TO b; UPDATE b SET x = 1;",
+    [
+      ["rename", 0, "a → b"],
+      ["update", 30, "b 10 行 × (1 + 索引 2)"],
+    ],
+  ],
+  [
+    "INSERT INTO a DEFAULT VALUES; UPDATE a SET x = 1;",
+    [
+      ["insert-values", 3, "DEFAULT VALUES 1 行 × (1 + 索引 2)"],
+      ["update", 33, "a 11 行 × (1 + 索引 2)"],
+    ],
+  ],
+  [
+    "INSERT INTO a AS t (id, x) VALUES (1, 2), (3, 4) ON CONFLICT (id) DO UPDATE SET x = 1;",
+    [["insert-values", 6, "VALUES 2 行 × (1 + 索引 2)"]],
+  ],
+  [
+    "INSERT OR IGNORE INTO a (id) VALUES (1);",
+    [["insert-values", 3, "VALUES 1 行 × (1 + 索引 2)"]],
+  ],
+  ["REPLACE INTO a (id, x) VALUES (1, 2);", [["insert-values", 3, "VALUES 1 行 × (1 + 索引 2)"]]],
+  [
+    "INSERT INTO a (id) SELECT id FROM b; UPDATE a SET x = 1;",
+    [
+      ["insert-select", 9, "b 3 行 × (1 + 索引 2) → a"],
+      ["update", 39, "a 13 行 × (1 + 索引 2)"],
+    ],
+  ],
+  ["INSERT INTO a SELECT 1, 2;", [["unknown", 0, "元の表が分からない"]]],
+  [
+    "INSERT INTO a (id) WITH c AS (SELECT 1) SELECT * FROM c;",
+    [["unknown", 0, "元の表が分からない"]],
+  ],
+  ["WITH c AS (SELECT 1) INSERT INTO a SELECT * FROM c;", [["unknown", 0, ""]]],
+  ["UPDATE OR IGNORE a SET x = 1;", [["update", 30, "a 10 行 × (1 + 索引 2)"]]],
+  ['UPDATE main."A" SET x = 1;', [["update", 30, "a 10 行 × (1 + 索引 2)"]]],
+  [
+    "DELETE FROM a WHERE id = 1; INSERT INTO a VALUES (1, 2); UPDATE a SET x = 1;",
+    [
+      ["delete", 30, "a 10 行 × (1 + 索引 2)"],
+      ["insert-values", 3, "VALUES 1 行 × (1 + 索引 2)"],
+      ["update", 3, "a 1 行 × (1 + 索引 2)"],
+    ],
+  ],
+];
 
 describe("estimate", () => {
   it("作り直し・索引・UPDATE・列を足す・VALUES を、決まった値で数える", () => {
@@ -140,11 +306,46 @@ describe("estimate", () => {
     assert.equal(e.statements[0]!.kind, "unknown");
   });
 
+  it("VIEW・TRIGGER を作る・消す文は 0 行と数え、数えられない文にしない", () => {
+    const trigger = "TRIGGER t AFTER INSERT ON items BEGIN DELETE FROM logs; END;";
+    const sql = [
+      "CREATE VIEW v AS SELECT id FROM items;",
+      "CREATE TEMP VIEW v AS SELECT id FROM items;",
+      "CREATE TEMPORARY VIEW v AS SELECT id FROM items;",
+      `CREATE ${trigger}`,
+      `CREATE TEMP ${trigger}`,
+      `create temporary ${trigger}`,
+      "DROP VIEW v;",
+      "DROP TRIGGER IF EXISTS t;",
+    ];
+    const e = ok(estimate(sql.join("\n"), [INIT], new Map()));
+    assert.deepEqual(
+      e.statements.map((s) => [s.kind, s.rows]),
+      sql.map(() => ["schema", 0]),
+    );
+    assert.equal(e.unknown, 0);
+  });
+
   it("INSERT … WITH … SELECT は、CTE でない最初の FROM の表を元にする", () => {
     const sql =
       "CREATE TABLE r (id TEXT PRIMARY KEY); INSERT INTO r (id) WITH c AS (SELECT id FROM logs) SELECT id FROM c;";
     const e = ok(estimate(sql, [INIT], rows({ logs: 4 })));
     assert.equal(e.total, 8);
+  });
+
+  for (const [sql, statements] of BY_KIND) {
+    it(sql, () => {
+      const e = ok(estimate(sql, [PRIOR], rows({ a: 10, b: 3 })));
+      assert.deepEqual(
+        e.statements.map((s) => [s.kind, s.rows, s.detail]),
+        statements,
+      );
+    });
+  }
+
+  it("前のマイグレーションでは、数える文を読み飛ばし、出てきた表を覚えない", () => {
+    const counted = "INSERT INTO q SELECT * FROM r; UPDATE a SET x = 1; DELETE FROM a;";
+    assert.deepEqual([...loadSchema([PRIOR, counted]).tables.keys()], ["a", "b"]);
   });
 
   it("今ある migrations/0025_repository.sql を、適当な行数で数えられない文なしに見積もれる", () => {
@@ -305,11 +506,68 @@ describe("renderReport", () => {
     assert.equal(r.exitCode, 1);
     assert.match(r.text, /runs/u);
   });
+
+  it("文の全体: 行の並び・桁ぞろえ・数えられない文・説明の無い文", () => {
+    const mixed: Estimate = {
+      ok: true,
+      total: 12345,
+      unknown: 1,
+      statements: [
+        { index: 1, kind: "schema", rows: 0, detail: "", head: "CREATE TABLE a (id TEXT)" },
+        { index: 2, kind: "unknown", rows: 0, detail: "使わない説明", head: "VACUUM" },
+        { index: 10, kind: "delete", rows: 12345, detail: "a 12345 行", head: "DELETE FROM a" },
+      ],
+    };
+    const body = [
+      "見積もり（上限寄り。WHERE は見ず、表のすべての行を数える）: x.sql",
+      "  1      0  CREATE TABLE a (id TEXT)",
+      "  2      ?  VACUUM  （数えられない文）",
+      " 10  12345  DELETE FROM a  （a 12345 行）",
+      "合計: 12345 行（索引の行を含む）",
+      "数えられない文: 1（合計に入れていない。手で確かめる）",
+    ];
+    for (const [remaining, exitCode, last] of [
+      [
+        12344,
+        2,
+        "1 日の残り 12344 行を超える。ファイルを分けて、日をまたいで（0 時 UTC の後に）当てる。",
+      ],
+      [12346, 0, "1 日の残り 12346 行に収まる（残り 1 行）。"],
+      [
+        undefined,
+        0,
+        "--remaining で 1 日の残り（無料枠は 1 日 100000 行から今日の書き込みを引いた値）を渡すと比べる。",
+      ],
+    ] as const) {
+      assert.deepEqual(renderReport("x.sql", mixed, remaining), {
+        text: [...body, last].join("\n"),
+        exitCode,
+      });
+    }
+  });
+
+  it("数えられない文が無ければ件数の行を出さず、行数の欄は 4 桁より狭めない", () => {
+    const small: Estimate = {
+      ok: true,
+      total: 7,
+      unknown: 0,
+      statements: [{ index: 1, kind: "delete", rows: 7, detail: "a 7 行", head: "DELETE FROM a" }],
+    };
+    assert.deepEqual(renderReport("x.sql", small, 7), {
+      text: [
+        "見積もり（上限寄り。WHERE は見ず、表のすべての行を数える）: x.sql",
+        "  1     7  DELETE FROM a  （a 7 行）",
+        "合計: 7 行（索引の行を含む）",
+        "1 日の残り 7 行に収まる（残り 0 行）。",
+      ].join("\n"),
+      exitCode: 0,
+    });
+  });
 });
 
 describe("道具はつながない", () => {
   it("fetch・child_process を使わない", () => {
-    for (const f of ["d1-writes.ts", "estimate-d1-writes.ts"]) {
+    for (const f of ["d1-writes.ts", "sql-statements.ts", "estimate-d1-writes.ts"]) {
       const src = read(new URL(`../../scripts/${f}`, import.meta.url));
       assert.doesNotMatch(src, /\bfetch\s*\(|child_process/u, f);
     }

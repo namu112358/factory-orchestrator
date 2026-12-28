@@ -12,9 +12,16 @@ import { pullShape, rows, text } from "./schema.ts";
  * 起動しないだけにする。本文を読むのはここだけで、閉じる言葉と番号のほかは読まない。
  */
 
-/** GitHub の閉じる言葉。`Closes: #1` のような `:` も GitHub は受ける */
-const CLOSING =
-  /\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)(?:\s*:\s*|\s+)(?:([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+))?#(\d+)\b/giu;
+/** GitHub の閉じる言葉 */
+const CLOSE_WORD = "(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)";
+/** 言葉と番号の間。`Closes: #1` のような `:` も GitHub は受ける */
+const SEPARATOR = String.raw`(?:\s*:\s*|\s+)`;
+const LINE_HEAD = String.raw`^\s*(?:[-*]\s+)?`;
+
+const CLOSING = new RegExp(
+  String.raw`\b${CLOSE_WORD}${SEPARATOR}([\w.-]+\/[\w.-]+)?#(\d+)\b`,
+  "giu",
+);
 
 /** 本文が閉じる言葉で指す、このリポジトリ（repository。`owner/name`）の Issue の番号。例として書いたものは数えない */
 export function closingIssues(body: string | null, repository: string | null): number[] {
@@ -32,10 +39,15 @@ export function closingIssues(body: string | null, repository: string | null): n
 }
 
 /** 行の頭の結びの行（閉じる言葉か Refs の後に、番号が続くもの） */
-const LINK_LINE =
-  /^\s*(?:[-*]\s+)?(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?|refs?)(?:\s*:\s*|\s+)[\w./-]*#\d/iu;
+const LINK_LINE = new RegExp(
+  String.raw`${LINE_HEAD}(?:${CLOSE_WORD}|refs?)${SEPARATOR}[\w./-]*#\d`,
+  "iu",
+);
 const REFS_LINE = /^\s*(?:[-*]\s+)?refs?\b/iu;
-const LISTED = /^\s*(?:[-*]\s+)?[a-z]+(?:\s*:\s*|\s+)(#\d+(?:\s*[,、・]\s*#\d+)*)/iu;
+const LISTED = new RegExp(
+  String.raw`${LINE_HEAD}[a-z]+${SEPARATOR}(#\d+(?:\s*[,、・]\s*#\d+)*)`,
+  "iu",
+);
 
 const listedIn = (line: string): number[] =>
   [...(LISTED.exec(line)?.[1] ?? "").matchAll(/#(\d+)/gu)]

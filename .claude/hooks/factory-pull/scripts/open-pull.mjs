@@ -8,10 +8,9 @@ import { sep } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
 
-import { USE_GH_MARK } from "./guard.mjs";
+import { nameOfRemote, USE_GH_MARK } from "./guard.mjs";
 
 const USAGE = "--title <題> --body-file <一時のディレクトリのファイル> [--base <ブランチ>]";
-const REMOTE = /[/:]([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/u;
 /** gh で作り直しても直らない答え（渡した値の誤り・AI が進めている） */
 const FINAL = new Set([400, 409]);
 /** Bash の時間切れで止められると、gh で作る形を案内できないので、先に諦める */
@@ -22,6 +21,8 @@ const RETRY_WAITS_MS = [3_000, 10_000];
 const OK = 0;
 const STOP = 1;
 const USE_GH = 3;
+/** フックも止めないので、印は要らない */
+const NOT_INSTALLED = 4;
 
 /**
  * @typedef {{ status: number, text: string }} Answer status は、届かなければ 0
@@ -77,7 +78,7 @@ function readValues(args) {
 function readInput(args, ports) {
   const values = readValues(args);
   const head = ports.git("symbolic-ref", "--short", "HEAD");
-  const repository = REMOTE.exec(ports.git("remote", "get-url", "origin"))?.[1];
+  const repository = nameOfRemote(ports.git("remote", "get-url", "origin"));
   if (repository === undefined) throw new Error("origin から owner/name を読めない");
   return { repository, pull: { ...values, head } };
 }
@@ -102,6 +103,18 @@ async function sendWithRetry(send, wait, checkPushed) {
   if (answer.status === 502 && !directorDown(answer)) checkPushed();
   return answer;
 }
+
+/**
+ * オーケストレーターの入っていないリポジトリ（台帳に無い・App を外して止めた）
+ * @param {Answer} answer
+ */
+const notInstalled = ({ status, text }) =>
+  status === 404 || (status === 503 && text.includes("not-live"));
+
+const ABSENT = {
+  code: NOT_INSTALLED,
+  text: "オーケストレーターの動いていないリポジトリなので、いつもどおり gh で作る",
+};
 
 /** @param {Answer} answer */
 function verdictOf(answer) {
@@ -148,7 +161,8 @@ async function ask(args, env, ports) {
     if (ports.git("ls-remote", "origin", `refs/heads/${pull.head}`) === "")
       throw new InputError(`${pull.head} が origin に無い。push してから流し直す`);
   };
-  return verdictOf(await sendWithRetry(send, ports.sleep, checkPushed));
+  const answer = await sendWithRetry(send, ports.sleep, checkPushed);
+  return notInstalled(answer) ? ABSENT : verdictOf(answer);
 }
 
 /**

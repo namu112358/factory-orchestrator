@@ -44,30 +44,49 @@ const inlineValue = (m: RegExpExecArray): string => (m[2] ?? "").trimStart();
 function block(ls: Line[], at: number, indent: number): [Yaml, number] {
   const first = ls[at];
   if (first === undefined || first.indent !== indent) throw new Error("空の塊");
-  if (first.text.startsWith("- ")) {
-    const list: Yaml[] = [];
-    let i = at;
-    while (i < ls.length && ls[i].indent === indent) {
-      const line = ls[i];
-      if (!line.text.startsWith("- ")) throw new Error(`${line.no} 行: 並びの中に並びでない行`);
-      const item = line.text.slice(2);
-      if (KEY.test(item)) {
-        // 「- key: value」で始まる対応。続きの鍵は、「- 」の後ろの位置にそろう
-        const inner = indent + 2;
-        const rest: Line[] = [{ indent: inner, text: item, no: line.no }];
-        let j = i + 1;
-        while (j < ls.length && ls[j].indent >= inner) rest.push(ls[j++]);
-        const [map, used] = block(rest, 0, inner);
-        if (used !== rest.length) throw new Error(`${line.no} 行: 読み残し`);
-        list.push(map);
-        i = j;
-      } else {
-        list.push(scalar(item, line.no));
-        i++;
-      }
+  return first.text.startsWith("- ") ? listBlock(ls, at, indent) : mapBlock(ls, at, indent);
+}
+
+/** 「- key: value」で始まる対応を読む。続きの鍵は、「- 」の後ろの位置にそろう */
+function itemMap(ls: Line[], at: number, indent: number): [Yaml, number] {
+  const { text, no } = ls[at];
+  const inner = indent + 2;
+  const rest: Line[] = [{ indent: inner, text: text.slice(2), no }];
+  let i = at + 1;
+  while (i < ls.length && ls[i].indent >= inner) rest.push(ls[i++]);
+  const [map, used] = block(rest, 0, inner);
+  if (used !== rest.length) throw new Error(`${no} 行: 読み残し`);
+  return [map, i];
+}
+
+function listBlock(ls: Line[], at: number, indent: number): [Yaml[], number] {
+  const list: Yaml[] = [];
+  let i = at;
+  while (i < ls.length && ls[i].indent === indent) {
+    const line = ls[i];
+    if (!line.text.startsWith("- ")) throw new Error(`${line.no} 行: 並びの中に並びでない行`);
+    const item = line.text.slice(2);
+    if (KEY.test(item)) {
+      const [map, after] = itemMap(ls, i, indent);
+      list.push(map);
+      i = after;
+    } else {
+      list.push(scalar(item, line.no));
+      i++;
     }
-    return [list, i];
   }
+  return [list, i];
+}
+
+/** 値が次の行から始まる鍵 ls[at] の、値の塊を読む */
+function nestedValue(ls: Line[], at: number, key: string): [Yaml, number] {
+  const { indent, no } = ls[at];
+  const next = ls[at + 1];
+  if (next === undefined || next.indent <= indent) throw new Error(`${no} 行: ${key} が空`);
+  return block(ls, at + 1, next.indent);
+}
+
+function mapBlock(ls: Line[], at: number, indent: number): [Record<string, Yaml>, number] {
   const map: Record<string, Yaml> = {};
   let i = at;
   while (i < ls.length && ls[i].indent === indent) {
@@ -77,16 +96,7 @@ function block(ls: Line[], at: number, indent: number): [Yaml, number] {
     const key = m[1];
     if (key in map) throw new Error(`${line.no} 行: 同じ鍵 ${key}`);
     const inline = inlineValue(m);
-    if (inline !== "") {
-      map[key] = scalar(inline, line.no);
-      i++;
-      continue;
-    }
-    const next = ls[i + 1];
-    if (next === undefined || next.indent <= indent) throw new Error(`${line.no} 行: ${key} が空`);
-    const [value, after] = block(ls, i + 1, next.indent);
-    map[key] = value;
-    i = after;
+    [map[key], i] = inline === "" ? nestedValue(ls, i, key) : [scalar(inline, line.no), i + 1];
   }
   return [map, i];
 }
@@ -126,6 +136,7 @@ export type MergifyConfig = {
   /** queue_rules の owner（持ち主の PR） */
   ownerQueue: QueueRule;
   queueCount: number;
+  priorityRules: Record<string, Yaml>[];
   /** commands_restrictions.queue.conditions */
   queueCommand: string[];
 };
@@ -133,7 +144,7 @@ export type MergifyConfig = {
 type QueueRule = {
   name: string;
   mergeMethod: string;
-  keys: string[];
+  checksTimeout: Yaml | undefined;
   /** queue_conditions のうち、`or` の外の条件 */
   queue: string[];
   /** queue_conditions の `or` ごとの、中の条件 */
@@ -148,7 +159,7 @@ function queueRule(rules: Yaml[], name: string): QueueRule {
   return {
     name: String(rule.name),
     mergeMethod: String(rule.merge_method),
-    keys: Object.keys(rule),
+    checksTimeout: rule.checks_timeout,
     queue: queue.all,
     queueAny: queue.any,
     merge: strings(rule.merge_conditions, `${name}.merge_conditions`),
@@ -206,6 +217,7 @@ export function readMergify(source: string): MergifyConfig {
     releaseQueue: queueRule(rules, "release"),
     ownerQueue: queueRule(rules, "owner"),
     queueCount: rules.length,
+    priorityRules: Array.isArray(root.priority_rules) ? root.priority_rules.filter(isMap) : [],
     queueCommand: strings(queueCommand.conditions, "commands_restrictions.queue.conditions"),
   };
 }

@@ -1,25 +1,25 @@
 import type { LabelWrite } from "../lib/api.ts";
-import { formatTime } from "../lib/words.ts";
+import { formatShortTime } from "../lib/words.ts";
 
 export function PullfrogNote({ repository }: Readonly<{ repository: LabelWrite }>) {
   const { found, labeled_at: at } = repository.pullfrog;
   if (!found) {
     return (
-      <p className="text-sm text-muted-foreground">
-        Pullfrog: 分かりません（直近の PR と Issue に、Pullfrog の跡がありません）
+      <p className="text-muted-foreground">
+        分かりません（直近の PR と Issue に、Pullfrog の跡がありません）
       </p>
     );
   }
   return (
-    <div className="grid gap-1 text-sm">
-      <p>Pullfrog: 導入されています</p>
+    <>
+      <p>導入されています</p>
       <p className="text-muted-foreground">
         {at === null
           ? "直近の Issue に、Pullfrog が付けたラベルはありません。"
-          : `Pullfrog が最後に Issue にラベルを付けた ${formatTime(at)}`}
+          : `Pullfrog が最後に Issue にラベルを付けた ${formatShortTime(at)}`}
       </p>
       <Overlap repository={repository} />
-    </div>
+    </>
   );
 }
 

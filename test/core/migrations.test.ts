@@ -1,16 +1,12 @@
 /**
- * マイグレーションの番号の重なりの検査（src/d1/core/migrations.ts）
+ * マイグレーションの番号の重なりの検査（support/migrations.ts）
  */
 import assert from "node:assert/strict";
 import { readdirSync } from "node:fs";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import {
-  APPLIED_OVERLAPS,
-  migrationNumber,
-  migrationOverlaps,
-} from "../../src/d1/core/migrations.ts";
+import { APPLIED_OVERLAPS, migrationNumber, migrationOverlaps } from "./support/migrations.ts";
 
 const migrationsDir = fileURLToPath(new URL("../../migrations/", import.meta.url));
 

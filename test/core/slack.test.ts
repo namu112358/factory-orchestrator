@@ -7,7 +7,9 @@ import { describe, it } from "node:test";
 
 import { initialState } from "../../src/director/core/gate.ts";
 import type { HumanReason, IssueState } from "../../src/flow/core/types.ts";
+import { issueReadRetrySeconds } from "../../src/slack/core/issue-read.ts";
 import { escapeSlack } from "../../src/slack/core/mrkdwn.ts";
+import { parseQuestionDoc } from "../../src/slack/core/questions.ts";
 import {
   ACTION_TEXT,
   classifySlack,
@@ -137,6 +139,7 @@ describe("Issue の姿", () => {
       assignees: [],
     });
     assert.deepEqual(unassigned?.people, ["author"]);
+    assert.deepEqual(issueMeta({ number: 8, title: "t", assignees: [] })?.people, []);
   });
 
   it("PR と、形の合わない行は捨てる。閉じた Issue は open が false", () => {
@@ -228,6 +231,8 @@ describe("文面", () => {
       assert.equal(textOf(blocks[3]), lines[2]);
     }
     assert.equal(textOf(dmBlocks(inputs[2])[1]), "🙋 人の番 ・ 助けが要る");
+    const approval = { ...base, reason: "approval" } as const;
+    assert.equal(dmText({ ...approval, remind: true }), dmText(approval));
   });
 });
 
@@ -455,6 +460,22 @@ describe("問いのコメントの読み方", () => {
     assert.deepEqual(questionSections(body), ["*1. どれ*\n• 案\n\n• \n*2.*"]);
   });
 
+  it("同じ番号の見出しが 2 つあるコメントは、問いとして読まない", () => {
+    const body = (second: number) =>
+      [
+        "<!-- routines-metrics:questions run=1 -->",
+        "### 1. どれ",
+        "- A",
+        `### ${second}. 次`,
+        "- B",
+      ].join("\n");
+    assert.equal(parseQuestionDoc(body(1)), null);
+    assert.deepEqual(
+      parseQuestionDoc(body(2))?.questions.map((q) => q.number),
+      [1, 2],
+    );
+  });
+
   const FORMS: [string, string[], string][] = [
     [
       "箇条書きの行で始まる囲み",
@@ -629,6 +650,14 @@ describe("毎時のまとめ", () => {
     );
   });
 
+  it("いちばん古い Issue が同じ人は、ログイン名の文字コードの順", () => {
+    const shared = [{ ...metas[0], people: ["alice", "bob", "Zoe"] }];
+    assert.deepEqual(
+      digest(entries, shared).groups.map((g) => g.login),
+      ["Zoe", "alice", "bob"],
+    );
+  });
+
   it("0 件（人の番が無い・どれも閉じた）なら、件数は 0", () => {
     assert.equal(digest([], metas).count, 0);
     assert.equal(digest([entries[3]], metas).count, 0);
@@ -745,6 +774,19 @@ describe("待ちの列と枠（Issue #193）", () => {
     );
   });
 
+  it("持ち主は文字コードの順で、持ち主の分からないものは、先に数えても最後", () => {
+    const logins = [null, "dev_b", "dev1", "alice"];
+    const q = queueStats(
+      logins.map((_, i) => state(i + 1, { turn: "ai" })),
+      new Map(logins.map((login, i) => [i + 1, login])),
+      { perOwner: 3, total: null },
+    );
+    assert.deepEqual(
+      q.owners.map((o) => o.login),
+      ["alice", "dev1", "dev_b", null],
+    );
+  });
+
   it("文面の先頭に、作業中・人ごとの枠・待ち（最長の時間）の行が出る", () => {
     const q = queueStats(states, owners, { perOwner: 3, total: 10 });
     const d = digest([], [], [], q);
@@ -857,6 +899,22 @@ describe("人待ちの再通知の ID", () => {
     assert.equal(remindId("abc"), "abc:remind");
     assert.equal(entryIdOf("abc:remind"), "abc");
     assert.equal(entryIdOf("abc"), "abc");
+  });
+});
+
+describe("DM の宛先の Issue を読めなかったとき", () => {
+  it("届かない・上限・5xx は、回数に応じた秒数で受け直す。ほかの答えは受け直さない", () => {
+    const headers = {};
+    const none = { "x-ratelimit-remaining": "0" };
+    const left = { "x-ratelimit-remaining": "1" };
+    assert.equal(issueReadRetrySeconds(undefined, 1), 30);
+    assert.equal(issueReadRetrySeconds({ status: 429, headers }, 1), 60);
+    assert.equal(issueReadRetrySeconds({ status: 403, headers: none }, 1), 60);
+    assert.equal(issueReadRetrySeconds({ status: 500, headers }, 1), 60);
+    assert.equal(issueReadRetrySeconds(undefined, 3), 120);
+    assert.equal(issueReadRetrySeconds({ status: 500, headers }, 3), 120);
+    assert.equal(issueReadRetrySeconds({ status: 403, headers: left }, 1), null);
+    assert.equal(issueReadRetrySeconds({ status: 404, headers: none }, 1), null);
   });
 });
 

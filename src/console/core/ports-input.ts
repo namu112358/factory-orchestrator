@@ -19,16 +19,21 @@ const placeEntries = {
   slot: SLOT,
 };
 
+const LABEL = v.pipe(v.string(), v.trim(), v.check(isLabel));
+
 const registerSchema = record({
   ...placeEntries,
   url: v.pipe(v.string(), v.maxLength(2000)),
   token: v.pipe(v.string(), v.minLength(8), v.maxLength(4000), v.regex(/^\S+$/u)),
-  label: v.optional(v.pipe(v.string(), v.trim(), v.check(isLabel)), ""),
+  label: v.optional(LABEL, ""),
 });
+
+const renameSchema = record({ ...placeEntries, label: LABEL });
 
 const removeSchema = record({ ...placeEntries, login: v.optional(v.string()) });
 
 export type RegisterInput = v.InferOutput<typeof registerSchema>;
+type RenameInput = v.InferOutput<typeof renameSchema>;
 type RemoveInput = v.InferOutput<typeof removeSchema>;
 
 const DEFAULT_FIRE_HOSTS = ["api.anthropic.com"];
@@ -61,6 +66,11 @@ export function parseRegister(
     return { problem: "起動の URL は、https で、許したホストのものだけです" };
   }
   return read.output;
+}
+
+export function parseRename(body: unknown): RenameInput | { problem: string } {
+  const read = v.safeParse(renameSchema, body);
+  return read.success ? read.output : { problem: "起動用 API の場所か名前の形が合いません" };
 }
 
 export function parseRemove(body: unknown): RemoveInput | { problem: string } {

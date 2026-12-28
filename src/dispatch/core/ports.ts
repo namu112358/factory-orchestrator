@@ -27,6 +27,7 @@ import {
   routinePort,
   unusable,
 } from "./port-shapes.ts";
+import type { SlotKind } from "./slot.ts";
 import { storedPeople, type StoredPorts } from "./stored-ports.ts";
 
 export type { PortKind } from "./port-shapes.ts";
@@ -50,7 +51,7 @@ export const DEFAULT_PORTS_NAME = `${PORTS_PREFIX}DEFAULT`;
 const DEFAULT_PORTS_PER_OWNER = 3;
 
 /** owner: 小文字のログイン名（既定の口は null）・kind: 種類を分けない並びの口は null・index: 0 から */
-export type PortRef = { owner: string | null; kind: PortKind | null; index: number };
+type PortRef = { owner: string | null; kind: PortKind | null; index: number };
 
 export const DEFAULT_PORT = "default";
 
@@ -66,7 +67,7 @@ export function formatPort(ref: PortRef): string {
 
 /** formatPort の逆。形の合わない名前は null */
 export function parsePort(name: string): PortRef | null {
-  const m = /^(?:default|login:([^#/]+))(?:\/(refine|implement))?(?:#([2-9]|[1-9][0-9]))?$/u.exec(
+  const m = /^(?:default|login:([^#/]+))(?:\/(refine|implement))?(?:#([2-9]|[1-9]\d))?$/u.exec(
     name,
   );
   if (!m) return null;
@@ -398,7 +399,8 @@ function slotOf(port: string, book: PortBook): PortSlot | null {
   const ref = parsePort(port);
   if (ref === null) return null;
   const set = ref.owner === null ? book.fallback : book.people.get(ref.owner);
-  const list = set === undefined ? undefined : ref.kind === null ? set.shared : set.kinds[ref.kind];
+  if (set === undefined) return null;
+  const list = ref.kind === null ? set.shared : set.kinds[ref.kind];
   return list?.find((slot) => slot.index === ref.index) ?? null;
 }
 
@@ -410,7 +412,7 @@ export function portOf(port: string, book: PortBook): RoutinePort | null {
  * owner: 小文字のログイン名（既定の口は null）。
  * アカウントの休みは、この 2 つの組ごとに持つ（ほかの人の同じ名前のアカウントとは混ぜない）
  */
-export type PortAccount = { owner: string | null; account: string };
+type PortAccount = { owner: string | null; account: string };
 
 /** account を書いていない口・帳面に無い口は null */
 export function portAccount(port: string, book: PortBook): PortAccount | null {
@@ -471,7 +473,7 @@ export function pickPort(
     const b = resting.get(port);
     if (a === undefined && b === undefined) return { kind: "go", port };
     const t = Math.max(a ?? 0, b ?? 0);
-    until = until === null ? t : Math.min(until, t);
+    until = Math.min(until ?? t, t);
   }
   return until === null ? { kind: "none" } : { kind: "wait", until };
 }
@@ -484,7 +486,7 @@ export function portSpent(retryable: boolean, portFailures: number): boolean {
   return !retryable || portFailures >= MAX_FIRE_FAILURES;
 }
 
-export type FireFailure =
+type FireFailure =
   | { kind: "rate-limited"; delaySeconds: number }
   | { kind: "error"; retryable: boolean };
 
@@ -514,7 +516,15 @@ export function fireRetryDelay(
  * refinePerOwner: あれば、perOwner は実装の枠（実装・直し・見直しと、レビューと CI を待つ PR）の上限になり、
  * リファインメントの 2 つの列と分けて数える。無ければ 1 つの枠
  */
-export type Limits = { perOwner: number; total: number | null; refinePerOwner?: RefineLimits };
+export type Limits = {
+  perOwner: number;
+  total: number | null;
+  refinePerOwner?: RefineLimits;
+  people?: PeopleLimits;
+};
+
+/** 小文字のログイン名ごとの、人が自分で選んだ数。選んでいない種類は、リポジトリの数 */
+export type PeopleLimits = Readonly<Record<string, Readonly<Partial<Record<SlotKind, number>>>>>;
 
 export type RefineLimits = Readonly<Record<RefineLane, number>>;
 

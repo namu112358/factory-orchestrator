@@ -35,7 +35,7 @@ describe("日付のキー", () => {
   });
 
   it("日が替われば別のキーなので、新しい日の数えは 0 から始まる", () => {
-    // 日付のキーごとに足し込む（オーケストレーターの sql_usage と同じ形）
+    // 日付のキーごとに足し込む（オーケストレーターの sql_usage_ops と同じ形）
     const table = new Map<string, number>();
     const add = (at: number, rows: number) => {
       const day = usageDay(at);
@@ -176,14 +176,7 @@ describe("動きの分け方（Issue #309）", () => {
     assert.equal(directorOpOf("defer"), "signal");
     assert.equal(directorOpOf("planSweep"), "review");
     assert.equal(directorOpOf("alarm"), "alarm");
-    for (const name of [
-      "planSnapshot",
-      "boardSnapshot",
-      "d1Status",
-      "firePorts",
-      "fireLimits",
-      "sqlUsage",
-    ]) {
+    for (const name of ["planSnapshot", "d1Status", "firePorts", "fireLimits", "sqlUsage"]) {
       assert.equal(directorOpOf(name), "state", name);
     }
     assert.equal(directorOpOf("beginFire"), "fire");

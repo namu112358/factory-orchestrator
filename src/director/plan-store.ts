@@ -1,3 +1,4 @@
+import { hourOf } from "../d1/core/d1-pace.ts";
 import type { Job, RefineLane, RunEnd, Turn, WaitReason } from "../flow/core/types.ts";
 import { autoPickDay } from "./core/auto-pick.ts";
 import type { HandedBack } from "./core/label-of.ts";
@@ -74,11 +75,23 @@ type WaitTableRow = {
 
 export function initPlanTables(sql: PlanSql): void {
   createPlanTables(sql);
+  createReadTables(sql);
   addPlanColumns(sql);
-  // 控え（views。GET /state・GET /board）が、済んだ Issue を全部は読まないための部分索引
+  // 控え（views。GET /state）が、済んだ Issue を全部は読まないための部分索引
   sql.exec(`
     CREATE INDEX IF NOT EXISTS plan_issues_open ON plan_issues (issue) WHERE turn != 'done';
     CREATE INDEX IF NOT EXISTS plan_issues_done ON plan_issues (reviewed_at) WHERE turn = 'done';
+  `);
+}
+
+function createReadTables(sql: PlanSql): void {
+  sql.exec(`
+    -- 時間帯ごとに GitHub を読んだ回数
+    CREATE TABLE IF NOT EXISTS plan_reads (hour INTEGER PRIMARY KEY, calls INTEGER NOT NULL);
+    -- 読みのトークンの枠の残りの控え（github/core/rate-limit.ts の RateLimit。いつも 1 行）
+    CREATE TABLE IF NOT EXISTS plan_rate_limit (
+      id INTEGER PRIMARY KEY CHECK (id = 1), max INTEGER NOT NULL, remaining INTEGER NOT NULL, reset_at INTEGER NOT NULL
+    );
   `);
 }
 
@@ -125,8 +138,6 @@ function createPlanTables(sql: PlanSql): void {
       issue INTEGER PRIMARY KEY, due_at INTEGER NOT NULL, urgent INTEGER NOT NULL,
       attempts INTEGER NOT NULL DEFAULT 0, cause TEXT NOT NULL
     );
-    -- 時間帯ごとに GitHub を読んだ回数
-    CREATE TABLE IF NOT EXISTS plan_reads (hour INTEGER PRIMARY KEY, calls INTEGER NOT NULL);
     -- 書き手の書き込みの権限を受け口が聞けなかった答えのコメント（login は小文字。at はコメントの時刻）。
     -- 見直しのたびに聞き直し、聞けたら消す（権限があれば答えとして台帳に書く）
     CREATE TABLE IF NOT EXISTS plan_answer_checks (
@@ -259,6 +270,37 @@ export function countAutoPick(sql: PlanSql, now: number): void {
      ON CONFLICT (day) DO UPDATE SET picks = picks + 1`,
     day,
   );
+}
+
+export function readsThisHour(sql: PlanSql, now: number): number {
+  const hour = hourOf(now);
+  sql.exec("DELETE FROM plan_reads WHERE hour < ?", hour);
+  return (
+    sql.exec<{ calls: number }>("SELECT calls FROM plan_reads WHERE hour = ?", hour).toArray()[0]
+      ?.calls ?? 0
+  );
+}
+
+export function countReads(sql: PlanSql, now: number, calls: number): void {
+  sql.exec(
+    `INSERT INTO plan_reads (hour, calls) VALUES (?, ?)
+     ON CONFLICT (hour) DO UPDATE SET calls = calls + excluded.calls`,
+    hourOf(now),
+    calls,
+  );
+}
+
+const STOPPED_KEY = "plan.stoppedUntil";
+
+/**
+ * 見直しが全部止まっている時刻（止まっていなければ null）を控え、D1 に書き直すなら true。止まっている間に何度も書かない。
+ * 過ぎた時刻は、読む側が捨てるので消さない
+ */
+export function stopChanged(kv: SyncKvStorage, until: number | null, now: number): boolean {
+  const before = kv.get<number | null>(STOPPED_KEY) ?? null;
+  if (until === null ? before === null || before <= now : until === before) return false;
+  kv.put(STOPPED_KEY, until);
+  return true;
 }
 
 /** JSON の配列の文字列（壊れていれば null） */

@@ -141,6 +141,21 @@ function applyRunAction(
   }
 }
 
+function releaseCurrentWait(next: Draft, labelCleared: boolean, now: number): void {
+  const w = next.waits[currentWait(next)];
+  if (w === undefined) return;
+  w.releasedAt = now;
+  if (labelCleared) w.labelClearedAt = now;
+}
+
+function markLabelCleared(next: Draft, since: number, now: number): void {
+  for (const w of next.waits) {
+    if (w.since === since && w.releasedAt !== null && w.labelClearedAt === null) {
+      w.labelClearedAt = now;
+    }
+  }
+}
+
 function applyWaitAction(
   next: Draft,
   a: Extract<PlanAction, { type: "wait" | "unwait" | "label-cleared" | "tell" }>,
@@ -161,19 +176,11 @@ function applyWaitAction(
       break;
     }
     case "unwait": {
-      const w = next.waits[currentWait(next)];
-      if (w) {
-        w.releasedAt = now;
-        if (a.labelCleared) w.labelClearedAt = now;
-      }
+      releaseCurrentWait(next, a.labelCleared, now);
       break;
     }
     case "label-cleared": {
-      for (const w of next.waits) {
-        if (w.since === a.since && w.releasedAt !== null && w.labelClearedAt === null) {
-          w.labelClearedAt = now;
-        }
-      }
+      markLabelCleared(next, a.since, now);
       break;
     }
     case "tell": {
@@ -209,9 +216,7 @@ function patchRun(ledger: Ledger, run: number, patch: (r: RunRow) => RunRow | nu
 
 export function awaitingFire(ledger: Ledger, run: number, job: Job): boolean {
   const r = ledger.runs.find((x) => x.run === run);
-  return (
-    r !== undefined && r.job === job && r.end === null && r.firedAt === null && r.claimedAt === null
-  );
+  return r?.job === job && r.end === null && r.firedAt === null && r.claimedAt === null;
 }
 
 export function fired(ledger: Ledger, run: number, job: Job, at: number): Ledger {
@@ -265,7 +270,7 @@ export function finished(
   at: number,
 ): { ledger: Ledger; stale: boolean } {
   const r = ledger.runs.find((x) => x.run === run);
-  if (!r || r.end !== null || run !== lastRun(ledger)) return { ledger, stale: true };
+  if (r?.end !== null || run !== lastRun(ledger)) return { ledger, stale: true };
   return {
     ledger: patchRun(ledger, run, (x) => ({ ...x, end: outcome, endedAt: at })),
     stale: false,
@@ -288,7 +293,7 @@ export function answered(
 ): Ledger {
   const i = currentWait(ledger);
   const w = ledger.waits[i];
-  if (w === undefined || w.reason !== "answer" || (w.answeredAt ?? null) !== null) return ledger;
+  if (w?.reason !== "answer" || (w.answeredAt ?? null) !== null) return ledger;
   const question = w.run === null ? null : questionOf(w.run);
   const asked = question?.commentId ?? null;
   const after =
@@ -365,7 +370,7 @@ export function ownerOfRun(
   if (!claim) return "unknown";
   if (claim.outcome !== null || ledger === null) return "stale";
   const r = ledger.runs.find((x) => x.run === claim.run);
-  if (!r || r.end !== null || claim.run !== lastRun(ledger)) return "stale";
+  if (r?.end !== null || claim.run !== lastRun(ledger)) return "stale";
   return "current";
 }
 
@@ -422,7 +427,7 @@ export type PlanVars = {
 
 /**
  * coalesceMs: 合図から見直すまで待つ長さ（同じ Issue の合図を 1 回の見直しにまとめる）。readsPerHour: 1 時間に GitHub を読む
- * 回数の上限（超えたら、急がない見直しを次の時間帯に回す。急ぐ見直しは、この 2 倍で止める）。conflictRecheckMs: 衝突を
+ * 回数の上限（無い・読めなければ null で、上限無し。効き方は core/read-hold.ts）。conflictRecheckMs: 衝突を
  * 読んだら GitHub が計算中だったとき、もう一度見直すまでの間。autoRefine: 合図の無い Issue も自動のリファインメントで拾うか
  * （flow/core/triage.ts。リポジトリごとに明示して入れる。既定は切）。autoPickPerDay: その 1 日の件数の
  * 上限（無い・読めなければ null で、上限無し）。overlapGate: 触るファイルが重なる仕事が動いている間、
@@ -430,7 +435,7 @@ export type PlanVars = {
  */
 export type PlanSettings = {
   coalesceMs: number;
-  readsPerHour: number;
+  readsPerHour: number | null;
   conflictRecheckMs: number;
   autoRefine: boolean;
   autoPickPerDay: number | null;
@@ -441,7 +446,6 @@ export const DEFAULT_COALESCE_MS = 3_000;
 export const DEFAULT_CONFLICT_RECHECK_MS = 45_000;
 /** 衝突が計算中で続けて読み直す回数の上限（超えたら、毎時の突き合わせに任せる） */
 export const MAX_CONFLICT_RECHECKS = 5;
-export const DEFAULT_READS_PER_HOUR = 1_200;
 
 const nonNegative = <T>(raw: string | undefined, fallback: T): number | T => {
   const v = (raw ?? "").trim();
@@ -452,9 +456,10 @@ const nonNegative = <T>(raw: string | undefined, fallback: T): number | T => {
 
 /** 読めない値は既定 */
 export function planSettings(vars: PlanVars): PlanSettings {
+  const readsPerHour = nonNegative(vars.PLAN_READS_PER_HOUR, null);
   return {
     coalesceMs: nonNegative(vars.PLAN_COALESCE_MS, DEFAULT_COALESCE_MS),
-    readsPerHour: Math.max(1, nonNegative(vars.PLAN_READS_PER_HOUR, DEFAULT_READS_PER_HOUR)),
+    readsPerHour: readsPerHour === null ? null : Math.max(1, readsPerHour),
     conflictRecheckMs: Math.max(
       1_000,
       nonNegative(vars.PLAN_CONFLICT_RECHECK_MS, DEFAULT_CONFLICT_RECHECK_MS),

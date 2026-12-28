@@ -3,14 +3,29 @@ import { paginateRest } from "@octokit/plugin-paginate-rest";
 import { RequestError } from "@octokit/request-error";
 
 import { GITHUB_API_VERSION } from "./api.ts";
+import { type RateLimit, rateLimitOf } from "./core/rate-limit.ts";
 
 const GithubOctokit = Octokit.plugin(paginateRest);
 
 export type GithubClient = InstanceType<typeof GithubOctokit>;
 
+function watchRateLimit(
+  fetcher: typeof fetch,
+  onRateLimit: ((rate: RateLimit) => void) | undefined,
+): typeof fetch {
+  if (onRateLimit === undefined) return fetcher;
+  return async (input: RequestInfo | URL, init?: RequestInit) => {
+    const response = await fetcher(input, init);
+    const rate = rateLimitOf(response.headers);
+    if (rate !== null) onRateLimit(rate);
+    return response;
+  };
+}
+
 /**
  * GitHub の REST を Octokit で呼ぶ口。fetcher はテストで偽の GitHub に差し替える。
- * baseUrl が無ければ api.github.com。timeoutMs を渡すと、呼ぶたびにその時間で打ち切る
+ * baseUrl が無ければ api.github.com。timeoutMs を渡すと、呼ぶたびにその時間で打ち切る。onRateLimit には、応答（失敗も）ごとに、
+ * このトークンの枠の残りを渡す（見出しを読めた応答だけ）
  */
 export function githubClient(options: {
   token: string;
@@ -18,8 +33,10 @@ export function githubClient(options: {
   userAgent: string;
   baseUrl?: string | undefined;
   timeoutMs?: number;
+  onRateLimit?: ((rate: RateLimit) => void) | undefined;
 }): GithubClient {
-  const { fetcher, timeoutMs } = options;
+  const { timeoutMs } = options;
+  const fetcher = watchRateLimit(options.fetcher, options.onRateLimit);
   const client = new GithubOctokit({
     auth: options.token,
     userAgent: options.userAgent,

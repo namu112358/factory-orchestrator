@@ -1,16 +1,17 @@
 import type { Mode } from "./api.ts";
 
 export const MODE_WORDS: Record<Mode, string> = {
-  shadow: "shadow モード",
-  live: "動かす",
-  paused: "止める",
+  shadow: "shadow",
+  live: "running",
+  paused: "stop",
 };
 
-/** 今の動かし方 */
-export const MODE_NOW: Record<Mode, string> = {
-  shadow: "shadow モード",
-  live: "動いています",
-  paused: "止めています",
+export const MODE_NOTES: Record<Mode, string> = {
+  shadow:
+    "することを記録するだけで、新しい AI の起動も GitHub への書き込みもしません。もう動いている AI は続き、PR も作ります。",
+  live: "AI を起動し、GitHub に書き込みます。",
+  paused:
+    "新しい AI の起動も GitHub への書き込みもしません。もう動いている AI の push と PR の操作も断ります。確実に止めるには、Claude の画面でセッションも止めます。",
 };
 
 export const KIND_WORDS: Record<string, string> = {
@@ -44,7 +45,8 @@ export const LABEL_RESULT_WORDS: Record<string, string> = {
   written: "付けた",
   recorded: "記録だけ",
   unchanged: "付けるものなし",
-  "over-limit": "24 時間の上限",
+  // 前にあった 1 日の回数の上限で見送った記録
+  "over-limit": "見送り（前の 1 日の上限）",
   "bad-key": "キーを断られた",
   billing: "支払いの問題",
   "spend-limit": "月の上限",
@@ -59,7 +61,7 @@ export const KEY_FAILURE_WORDS: Readonly<Record<string, string>> = {
   billing: "残高か支払いに問題があります",
   "spend-limit": "月の上限に達しました",
   "rate-limited": "短い間の回数の上限に達しました",
-  refused: "断られました（キーに付けた月の上限に達したときも、こうなります）",
+  refused: "断られました（月の上限に達したときも、こうなることがあります）",
 };
 
 /** リファインメントの後の 2 つめの見立ての結果（src/dispatch/core/second-opinion.ts の OpinionResult） */
@@ -72,7 +74,7 @@ export const OPINION_RESULT_WORDS: Readonly<Record<string, string>> = {
   unreachable: "2 つめなし（届かない）",
   "not-open": "2 つめなし（Issue が閉じている）",
   paused: "2 つめなし（止めている間は聞かない）",
-  "over-limit": "2 つめなし（24 時間の上限）",
+  "over-limit": "2 つめなし（前の 1 日の上限）",
   "bad-key": "2 つめなし（キーを断られた）",
   billing: "2 つめなし（支払いの問題）",
   "spend-limit": "2 つめなし（月の上限）",

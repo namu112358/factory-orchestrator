@@ -30,8 +30,6 @@ const FIRST_TABLES = `
     `;
 
 export function initDirectorSchema(sql: SqlExec): void {
-  // 前の決まりだけが使っていた表（issues・issue_clock・echo_expected・issue_labels・approval_entries・
-  // director_meta）は、作らず、読み書きもしない（今ある表は残る。落とすマイグレーションは別にする）
   sql.exec(SQL_USAGE_TABLE);
   sql.exec(FIRST_TABLES);
   initOutboxTable(sql);

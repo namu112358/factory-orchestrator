@@ -3,7 +3,13 @@ import type { BeginFire, FireOutcome, FireResult } from "../director/contract.ts
 import type { AccountRestStore } from "./account-rest-store.ts";
 import { issueLaunch } from "./claim-store.ts";
 import type { FireRequest } from "./core/dispatch.ts";
-import { candidatePorts, fireRetryDelay, fireWaitPort, pickPort } from "./core/ports.ts";
+import {
+  candidatePorts,
+  fireRetryDelay,
+  fireWaitPort,
+  pickPort,
+  type PortPick,
+} from "./core/ports.ts";
 import { fireWaitedTooLong } from "./core/run.ts";
 import {
   FIRE_LEASE_MS,
@@ -14,7 +20,7 @@ import {
 import { portBookOf } from "./ports.ts";
 
 /** オーケストレーターが渡すもの。差し替えの口を引けるよう、env・enqueue などは呼ぶたびにオーケストレーターから引く */
-export type FireFlowHost = {
+type FireFlowHost = {
   env(): Env;
   enqueue(record: FireAttemptRecord): void;
   fires(): FireStore;
@@ -27,6 +33,21 @@ export type FireFlowHost = {
   /** オーケストレーターの数える包み（起動の札を置く） */
   sql: SqlExec;
 };
+
+const busyUntil = (until: number, now: number): BeginFire => ({
+  go: false,
+  reason: "busy",
+  retryAfterSeconds: Math.max(1, Math.ceil((until - now) / 1000)),
+});
+
+/** 別の受け手が起動しているか、待たせている間なら、その終わりまで待たせる答え */
+const leaseWait = (row: FireRow | null, now: number): BeginFire | null =>
+  row === null || row.lease_until === null || row.lease_until <= now
+    ? null
+    : busyUntil(row.lease_until, now);
+
+/** waitPort: 上限の待ちになるとき、待たせた口として残す名前（1 つに決まらなければ null） */
+type NextPort<P extends PortPick | null> = { pick: P; waitPort: string | null };
 
 /**
  * 起動を始めてよいかの決め方と、`/fire` を呼んだ結果の受け方（オーケストレーターの beginFire・fireResult のトランザクションの中身）。
@@ -58,11 +79,32 @@ export class FireFlow {
       this.fires.giveUpFire(request, row.failures, now);
       return { go: false, reason: "failed" };
     }
-    if (row && row.lease_until !== null && row.lease_until > now) {
-      const retryAfterSeconds = Math.max(1, Math.ceil((row.lease_until - now) / 1000));
-      return { go: false, reason: "busy", retryAfterSeconds };
-    }
-    return this.pickAndHold(request, row, now, launch);
+    return leaseWait(row, now) ?? this.pickAndHold(request, row, now, launch);
+  }
+
+  /** 回の持ち主の口の並びか、既定の口の並び */
+  private candidatesOf(request: FireRequest): string[] {
+    return candidatePorts(
+      this.host.runOwner(request.issue),
+      request.job,
+      portBookOf(this.host.env()),
+    );
+  }
+
+  /** 試す順に、使い切っていない・上限（429）で待っていない・休んでいない口を選ぶ */
+  private choosePort(
+    request: FireRequest,
+    candidates: readonly string[],
+    now: number,
+  ): NextPort<PortPick> {
+    const spent = this.fires.spentPorts(request);
+    const pick = pickPort(
+      this.fires.byRoom(candidates, request.job, now),
+      spent,
+      this.fires.limitedPorts(now),
+      this.host.accountRest().restingPorts(candidates, now),
+    );
+    return { pick, waitPort: fireWaitPort(candidates, spent) };
   }
 
   private pickAndHold(
@@ -71,31 +113,19 @@ export class FireFlow {
     now: number,
     launch: { token: string; hash: string },
   ): BeginFire {
-    // 起動の口は、回の持ち主の口の並びか既定の口の並び。どちらも無ければ、呼ばずにあきらめて人の番にする
-    const candidates = candidatePorts(
-      this.host.runOwner(request.issue),
-      request.job,
-      portBookOf(this.host.env()),
-    );
+    // 起動の口が 1 つも無ければ、呼ばずにあきらめて人の番にする
+    const candidates = this.candidatesOf(request);
     if (candidates.length === 0) return this.noRoutine(request, row, now);
-    // 試す順に、使い切っていない・上限（429）で待っていない口を選ぶ。どれも待っていれば、いちばん早く空く時刻まで待たせる
-    // （ほかの人の口の起動は進む）。どれも使い切っていれば（設定が変わって口が減ったときなど）、呼ばずにあきらめて人の番にする
-    const spent = this.fires.spentPorts(request);
-    const pick = pickPort(
-      this.fires.byRoom(candidates, request.job, now),
-      spent,
-      this.fires.limitedPorts(now),
-      this.host.accountRest().restingPorts(candidates, now),
-    );
+    // どの口も待っていれば、いちばん早く空く時刻まで待たせる（ほかの人の口の起動は進む）。
+    // どれも使い切っていれば（設定が変わって口が減ったときなど）、呼ばずにあきらめて人の番にする
+    const { pick, waitPort } = this.choosePort(request, candidates, now);
     if (pick.kind === "none") {
       this.fires.giveUpFire(request, row?.failures ?? 0, now);
       return { go: false, reason: "failed" };
     }
     if (pick.kind === "wait") {
-      const limited = pick.until;
-      this.fires.holdFire(request, limited, now, { port: fireWaitPort(candidates, spent) });
-      const retryAfterSeconds = Math.max(1, Math.ceil((limited - now) / 1000));
-      return { go: false, reason: "busy", retryAfterSeconds };
+      this.fires.holdFire(request, pick.until, now, { port: waitPort });
+      return busyUntil(pick.until, now);
     }
     const port = pick.port;
     this.fires.holdFire(request, now + FIRE_LEASE_MS, now);
@@ -139,7 +169,7 @@ export class FireFlow {
     this.recordAttempt(request, result);
     this.notePort(request, result, now);
     const row = this.fires.loadFire(request);
-    if (!row || row.status !== "pending") return { gaveUp: false, delaySeconds: null };
+    if (row?.status !== "pending") return { gaveUp: false, delaySeconds: null };
     if (result.kind === "fired") {
       this.fires.updateFire({
         request,
@@ -191,6 +221,16 @@ export class FireFlow {
     }
   }
 
+  /** 結果を受けた後に次に試す口。口の名前を添えない古い受け手の結果では、選ばない（同じ依頼をそのままやり直す） */
+  private nextTry(
+    request: FireRequest,
+    port: string | null,
+    now: number,
+  ): NextPort<PortPick | null> {
+    if (port === null) return { pick: null, waitPort: null };
+    return this.choosePort(request, this.candidatesOf(request), now);
+  }
+
   private retryOrGiveUp(
     request: FireRequest,
     result: Exclude<FireResult, { kind: "fired" }>,
@@ -205,25 +245,8 @@ export class FireFlow {
       result.kind === "error" && port !== null
         ? this.fires.failPort(request, port, result.retryable)
         : failures;
-    // 結果を受けた後に次に試す口（その口を使い切った・待たせたことを書いた後に選ぶ）
-    const candidates =
-      port === null
-        ? []
-        : candidatePorts(
-            this.host.runOwner(request.issue),
-            request.job,
-            portBookOf(this.host.env()),
-          );
-    const spent = this.fires.spentPorts(request);
-    const pick =
-      port === null
-        ? null
-        : pickPort(
-            this.fires.byRoom(candidates, request.job, now),
-            spent,
-            this.fires.limitedPorts(now),
-            this.host.accountRest().restingPorts(candidates, now),
-          );
+    // その口を使い切った・待たせたことを書いた後に選ぶ
+    const { pick, waitPort } = this.nextTry(request, port, now);
     const delay = fireRetryDelay(result, pick, port, portFailures, now);
     if (delay === null || fireWaitedTooLong(since, now)) {
       this.fires.giveUpFire(request, failures, now);
@@ -238,7 +261,7 @@ export class FireFlow {
       failures,
       now,
       rateLimited,
-      waitPort: rateLimited ? fireWaitPort(candidates, spent) : null,
+      waitPort: rateLimited ? waitPort : null,
     });
     return { gaveUp: false, delaySeconds };
   }

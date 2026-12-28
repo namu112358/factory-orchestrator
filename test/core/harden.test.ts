@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 
+import { APPROVAL_CHECK_NAME } from "../../src/dispatch/core/approval.ts";
 import {
   GITHUB_SYNC_MAX_ATTEMPTS,
   graphqlError,
@@ -13,7 +14,6 @@ import {
   readyCheck,
   writeResult,
 } from "../../src/dispatch/core/dispatch.ts";
-import { CLASS_CHECK_NAME } from "../../src/flow/core/change-class.ts";
 import { byCodeUnit } from "../../src/flow/core/order.ts";
 import {
   CI_CHECK_NAMES,
@@ -122,7 +122,8 @@ function codeOwnersPattern(source: string, owner: string): string {
   return `^(${alternatives.join("|")})`;
 }
 
-const CLASS_CHECK = `check-success=@${CI_APP_SLUG}/${CLASS_CHECK_NAME}`;
+/** 本体の Worker が、PR を作る bot と同じ App の名前で書く */
+const CLASS_CHECK = `check-success=@${ROUTINE_PR_AUTHOR.replace("[bot]", "")}/${APPROVAL_CHECK_NAME}`;
 
 /** 1 つでも欠ければ投げる */
 function checkGates(c: MergifyConfig): void {
@@ -134,7 +135,13 @@ function checkGates(c: MergifyConfig): void {
   };
   assert.deepEqual(
     c.top.toSorted(byCodeUnit),
-    ["commands_restrictions", "merge_protections", "merge_protections_settings", "queue_rules"],
+    [
+      "commands_restrictions",
+      "merge_protections",
+      "merge_protections_settings",
+      "priority_rules",
+      "queue_rules",
+    ],
     "一番上の鍵",
   );
   assert.equal(
@@ -268,6 +275,12 @@ function checkGates(c: MergifyConfig): void {
     ],
     "main の必須チェック",
   );
+  // 既定（auto）に戻ると、ジョブの順番待ちだけで列から外れる。版の PR の列は検査を待たない
+  assert.deepEqual(
+    [c.queue, c.ownerQueue, c.releaseQueue].map((q) => q.checksTimeout),
+    ["45 min", "45 min", undefined],
+    "検査の時間切れ",
+  );
   checkReleaseQueue(c, releaseGates);
   checkOwnerQueue(c, all, onTrial, guarded);
 }
@@ -283,6 +296,19 @@ const ownerOf = (c: MergifyConfig): string =>
 function checkReleaseQueue(c: MergifyConfig, releaseGates: readonly string[]): void {
   const repo = repoCondition(c);
   const release = c.releaseQueue;
+  // 先に出すのは版の PR だけ。走っている試しを止めないと、前の PR のマージで main が進み、列から外れる
+  assert.deepEqual(
+    c.priorityRules,
+    [
+      {
+        name: "版の PR",
+        conditions: ["head~=^release-please--", `author=${RELEASE_PR_AUTHOR}`, repo],
+        priority: "high",
+        allow_checks_interruption: "true",
+      },
+    ],
+    "優先する PR",
+  );
   assert.equal(release.mergeMethod, "squash");
   assert.deepEqual(
     release.queue.toSorted(byCodeUnit),
@@ -368,8 +394,14 @@ describe("A. Mergify の門を縛る（.mergify.yml）", () => {
       ".pullfrog/review.md",
       "docs/jobs/classify.md",
       "src/flow/core/change-class.ts",
-      "scripts/check-change-class.ts",
       "scripts/release-review.ts",
+      "src/dispatch/approval-check.ts",
+      "src/dispatch/core/approval.ts",
+      "src/github/core/approval-check.ts",
+      "src/reconcile/approval-recheck.ts",
+      "src/repository/repository.ts",
+      "src/console/merge-mode-api.ts",
+      "src/console/core/merge-mode.ts",
     ];
     const free = [
       "migrations/0033_repositories.sql",
@@ -387,32 +419,6 @@ describe("A. Mergify の門を縛る（.mergify.yml）", () => {
     ];
     for (const path of guarded) assert.match(path, pattern, path);
     for (const path of free) assert.doesNotMatch(path, pattern, path);
-  });
-
-  it("change-class が読み込むファイルは、どれも番人のパスで、依存を読まない（PR 側の版を、チェックを書く権限で流すため）", () => {
-    const pattern = new RegExp(codeOwnersPattern(read(".github/CODEOWNERS"), "namu112358"), "u");
-    const root = new URL("../../", import.meta.url).href;
-    const seen = new Set<string>();
-    const visit = (path: string): void => {
-      if (seen.has(path)) return;
-      seen.add(path);
-      assert.match(path, pattern, path);
-      const text = read(path);
-      assert.doesNotMatch(text, /\bimport\(|\brequire\(/u, `${path} の動的な読み込み`);
-      for (const [, from] of text.matchAll(
-        /^(?:import|(?:import|export|\}) .*from) "([^"]+)";$/gmu,
-      )) {
-        if (from.startsWith("node:")) continue;
-        assert.ok(from.startsWith("."), `${path} が依存 ${from} を読む`);
-        visit(new URL(from, `${root}${path}`).href.slice(root.length));
-      }
-    };
-    visit("scripts/check-change-class.ts");
-    assert.deepEqual([...seen].toSorted(byCodeUnit), [
-      "scripts/check-change-class.ts",
-      "scripts/release-review.ts",
-      "src/flow/core/change-class.ts",
-    ]);
   });
 
   it("CODEOWNERS のパスは、どれもリポジトリにある", () => {
@@ -469,10 +475,28 @@ describe("A. Mergify の門を縛る（.mergify.yml）", () => {
     assert.throws(() => parseYaml("a:\n  - b\n - c"));
     assert.throws(() => parseYaml("a: b\na: c"));
     assert.throws(() => readMergify("queue_rules:\n  - name: default\n"));
+    for (const [text, message] of [
+      ["", "空の塊"],
+      ["- a\nb: c", "2 行: 並びの中に並びでない行"],
+      ["- e: f\n    g: h", "1 行: 読み残し"],
+      ["a: b\nfoo", "2 行: 鍵の行でない foo"],
+      ["a:", "1 行: a が空"],
+      ["a:\nb: c", "1 行: a が空"],
+      ["a: b\na: [c]", "2 行: 同じ鍵 a"],
+      ["- x\n- e: f\n  e: g", "3 行: 同じ鍵 e"],
+      ["- x\n- e:\n  f: g", "2 行: e が空"],
+    ]) {
+      assert.throws(() => parseYaml(text), { message });
+    }
     assert.deepEqual(parseYaml('a:\n  - b\n  - "#c"\nd:\n  - e: f\n    g:\n      - h'), {
       a: ["b", "#c"],
       d: [{ e: "f", g: ["h"] }],
     });
+    assert.deepEqual(parseYaml("- a\n- b: c\n  d:\n    - e\n- f"), [
+      "a",
+      { b: "c", d: ["e"] },
+      "f",
+    ]);
   });
 });
 

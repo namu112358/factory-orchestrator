@@ -196,10 +196,38 @@ const mergeModesSchema = v.object({
 export type MergeModes = v.InferOutput<typeof mergeModesSchema>;
 export type RepositoryMergeMode = MergeModes["repositories"][number];
 
+const trunkSchema = v.object({
+  admin: v.boolean(),
+  repositories: v.array(
+    v.object({
+      repository: v.string(),
+      /** 今の入・切。queue は、マージの列に Trunk を使うか（使わなければ、ほかの 2 つは要らない） */
+      features: v.object({
+        queue: v.boolean(),
+        "merge-protection": v.boolean(),
+        "auto-merge": v.boolean(),
+      }),
+      /** Mergify でも Trunk でもない列の、チェックの名前 */
+      other_queue: v.nullable(v.string()),
+      changed_by: v.nullable(v.string()),
+      changed_at: v.nullable(v.number()),
+    }),
+  ),
+});
+export type Trunk = v.InferOutput<typeof trunkSchema>;
+export type RepositoryTrunk = Trunk["repositories"][number];
+export type TrunkFeature = keyof RepositoryTrunk["features"];
+
 const SLOTS = ["implement", "refine-scope", "refine-priority"] as const;
 /** 同時に進める数を、分けて数える仕事 */
 export type Slot = (typeof SLOTS)[number];
 const limit = v.nullable(v.number());
+
+const limitPerSlot = v.object({
+  implement: limit,
+  "refine-scope": limit,
+  "refine-priority": limit,
+});
 
 const limitsSchema = v.object({
   admin: v.boolean(),
@@ -209,7 +237,7 @@ const limitsSchema = v.object({
     v.object({
       repository: v.string(),
       /** 1 人あたり。null は、まだ決めておらず、本体の Worker の値も伝わっていない */
-      limits: v.object({ implement: limit, "refine-scope": limit, "refine-priority": limit }),
+      limits: limitPerSlot,
       changed_by: v.nullable(v.string()),
       changed_at: v.nullable(v.number()),
     }),
@@ -217,6 +245,14 @@ const limitsSchema = v.object({
 });
 export type Limits = v.InferOutput<typeof limitsSchema>;
 export type RepositoryLimits = Limits["repositories"][number];
+
+const ownLimitsSchema = v.object({
+  /** このアカウントに、自分の起動用 API を登録しているか */
+  registered: v.boolean(),
+  /** null は、選んでいない（リポジトリの数で動く） */
+  repositories: v.array(v.object({ repository: v.string(), limits: limitPerSlot })),
+});
+export type OwnLimits = v.InferOutput<typeof ownLimitsSchema>;
 
 const instructionsVersionSchema = v.object({
   id: v.number(),
@@ -236,6 +272,20 @@ const labelInstructionsSchema = v.object({
     }),
   ),
 });
+
+const labelTrialSchema = v.object({
+  models: v.array(v.string()),
+  answers: v.array(
+    v.object({
+      issue: v.number(),
+      title: v.string(),
+      current: v.string(),
+      /** models の順。取れなければ null */
+      chosen: v.array(v.nullable(v.string())),
+    }),
+  ),
+});
+export type LabelTrial = v.InferOutput<typeof labelTrialSchema>;
 
 const standingSchema = v.object({
   issue: v.number(),
@@ -265,6 +315,8 @@ const statusSchema = v.object({
       /** 本体の Worker がまだ控えを置いていなければ null */
       read_at: v.nullable(v.number()),
       last_fired_at: v.nullable(v.number()),
+      /** 見直しが全部止まっているとき、動き出す見込みの時刻 */
+      stopped_until: v.nullable(v.number()),
       issues: v.array(standingSchema),
     }),
   ),
@@ -272,23 +324,32 @@ const statusSchema = v.object({
 export type RepositoryStatus = v.InferOutput<typeof statusSchema>["repositories"][number];
 
 const manifestSchema = v.object({ action: v.string(), manifest: v.string() });
-const errorSchema = v.object({ error: v.string(), warnings: v.optional(v.array(v.string())) });
+const errorSchema = v.object({
+  error: v.string(),
+  /** あれば、読んだうえでの要求（confirmed）で通る */
+  warnings: v.optional(v.array(v.string()), []),
+  /** ログインしていないとき（401）に、そのアカウントの GitHub App でログインできるもの */
+  accounts: v.optional(v.array(v.string()), []),
+});
+type Refused = v.InferOutput<typeof errorSchema>;
 
-/** API が断った答え。warnings があれば、読んだうえでの要求（confirmed）で通る */
+/** API が断った答え */
 export class ApiError extends Error {
   readonly status: number;
   readonly warnings: readonly string[];
-  constructor(status: number, message: string, warnings: readonly string[] = []) {
-    super(message);
+  readonly accounts: readonly string[];
+  constructor(status: number, { error, warnings, accounts }: Refused) {
+    super(error);
     this.status = status;
     this.warnings = warnings;
+    this.accounts = accounts;
   }
 }
 
 /** サーバーに届かなかった */
 class Unreachable extends ApiError {
   constructor(message: string) {
-    super(0, message);
+    super(0, { error: message, warnings: [], accounts: [] });
   }
 }
 
@@ -301,7 +362,7 @@ export class AccessExpired extends Unreachable {
 
 export const isUnreachable = (error: Error | null): boolean => error instanceof Unreachable;
 
-type Send = { method: "PUT" | "DELETE"; body: unknown };
+type Send = { method: "PUT" | "POST" | "PATCH" | "DELETE"; body: unknown };
 
 async function request(path: string, send?: Send): Promise<unknown> {
   // Access の期限が切れると、別のドメインへの転送が返る。追うと通信の失敗と区別できなくなる。この API は転送を返さない
@@ -321,12 +382,20 @@ async function request(path: string, send?: Send): Promise<unknown> {
   const answer: unknown = await response.json().catch(() => null);
   if (response.ok) return answer;
   const refused = v.safeParse(errorSchema, answer);
-  if (!refused.success) throw new ApiError(response.status, "読めない答えが返りました");
-  throw new ApiError(response.status, refused.output.error, refused.output.warnings);
+  throw new ApiError(
+    response.status,
+    refused.success
+      ? refused.output
+      : { error: "読めない答えが返りました", warnings: [], accounts: [] },
+  );
 }
 
 const accountPath = (account: string, name: string): string =>
   `/api/accounts/${encodeURIComponent(account)}/${name}`;
+
+/** 名指しが無ければ、既定の GitHub App でのログイン */
+export const loginPath = (account?: string): string =>
+  account === undefined ? "/auth/login" : `/auth/login?account=${encodeURIComponent(account)}`;
 
 export const meQuery = queryOptions({
   queryKey: ["me"],
@@ -363,6 +432,13 @@ export const labelWritesQuery = (account: string) =>
     queryFn: async () => v.parse(labelWritesSchema, await request(accountPath(account, "labels"))),
   });
 
+export const ownLimitsQuery = (account: string) =>
+  queryOptions({
+    queryKey: ["account", account, "own-limits"],
+    queryFn: async () =>
+      v.parse(ownLimitsSchema, await request(accountPath(account, "own-limits"))),
+  });
+
 export const limitsQuery = (account: string) =>
   queryOptions({
     queryKey: ["account", account, "limits"],
@@ -373,6 +449,12 @@ export const mergeModesQuery = (account: string) =>
   queryOptions({
     queryKey: ["account", account, "merge"],
     queryFn: async () => v.parse(mergeModesSchema, await request(accountPath(account, "merge"))),
+  });
+
+export const trunkQuery = (account: string) =>
+  queryOptions({
+    queryKey: ["account", account, "trunk"],
+    queryFn: async () => v.parse(trunkSchema, await request(accountPath(account, "trunk"))),
   });
 
 export const labelInstructionsQuery = (account: string) =>
@@ -398,6 +480,14 @@ export type NewPort = {
 
 export const savePort = (account: string, body: NewPort): Promise<unknown> =>
   request(accountPath(account, "ports"), { method: "PUT", body });
+
+export const renamePort = (account: string, port: Port, label: string): Promise<unknown> => {
+  const { repository, kind, slot } = port;
+  return request(accountPath(account, "ports"), {
+    method: "PATCH",
+    body: { repository, kind, slot, label },
+  });
+};
 
 export const removePort = (account: string, port: Port): Promise<unknown> => {
   const { login, repository, kind, slot } = port;
@@ -442,6 +532,17 @@ export type LimitRequest = {
 export const saveLimit = (account: string, body: LimitRequest): Promise<unknown> =>
   request(accountPath(account, "limits"), { method: "PUT", body });
 
+/** limit: null は、リポジトリの数に合わせる。shown: 選んだときに画面に出ていた、自分の数と既定 */
+export type OwnLimitRequest = {
+  repository: string;
+  kind: Slot;
+  limit: number | null;
+  shown: { own: number | null; shared: number | null };
+};
+
+export const saveOwnLimit = (account: string, body: OwnLimitRequest): Promise<unknown> =>
+  request(accountPath(account, "own-limits"), { method: "PUT", body });
+
 /** shown: 選んだときに画面に出ていた、今の型 */
 export type MergeModeRequest = {
   repository: string;
@@ -452,12 +553,29 @@ export type MergeModeRequest = {
 export const saveMergeMode = (account: string, body: MergeModeRequest): Promise<unknown> =>
   request(accountPath(account, "merge"), { method: "PUT", body });
 
+export type TrunkRequest = {
+  repository: string;
+  feature: TrunkFeature;
+  on: boolean;
+};
+
+export const saveTrunk = (account: string, body: TrunkRequest): Promise<unknown> =>
+  request(accountPath(account, "trunk"), { method: "PUT", body });
+
 type InstructionsRequest = { repository: string; base: number; instructions: string };
 
 export const saveLabelInstructions = (
   account: string,
   body: InstructionsRequest,
 ): Promise<unknown> => request(accountPath(account, "instructions"), { method: "PUT", body });
+
+type TrialRequest = { repository: string; instructions: string; models: readonly string[] };
+
+export const tryLabels = async (account: string, body: TrialRequest): Promise<LabelTrial> =>
+  v.parse(
+    labelTrialSchema,
+    await request(accountPath(account, "trials"), { method: "POST", body }),
+  );
 
 export type AppRequest = { account: string; personal: boolean; confirmed: boolean };
 

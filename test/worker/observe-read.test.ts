@@ -4,10 +4,13 @@
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import type { RateLimit } from "../../src/github/core/rate-limit.ts";
 import { readObserved } from "../../src/github/observe.ts";
+import { forgetReadTokens } from "../../src/github/read-token.ts";
 import { fetchWriter } from "../../src/github/writer.ts";
 import { MERGIFY } from "../../src/repository/core/merge-queue.ts";
-import { DEFAULT_NAMING } from "../../src/repository/core/naming.ts";
+import { DEFAULT_NAMING, parseNaming } from "../../src/repository/core/naming.ts";
+import { testAppPem } from "./support/app-key.ts";
 import { FAKE_REPOSITORY, FakeGithub } from "./support/fake-github.ts";
 
 const ENV = { GITHUB_READ_TOKEN: "read-token", GITHUB_REPOSITORY: FAKE_REPOSITORY };
@@ -103,6 +106,105 @@ describe("オーケストレーターの見直しの読み（readObserved）", (
   });
 });
 
+/** 呼ばれた道から、リポジトリまでを除いたもの（呼ばれた順） */
+const paths = (g: FakeGithub) =>
+  g.calls.map((c) => c.path.replace(`/repos/${FAKE_REPOSITORY}`, ""));
+
+/** PR の一覧を `head=` で絞って読んだブランチ（読んだ順） */
+const headsRead = (g: FakeGithub) =>
+  g.queries
+    .filter((q) => q.path.endsWith("/pulls"))
+    .map((q) => new URLSearchParams(q.query).get("head"));
+
+/** 権限を聞くことになる人（author_association で数えない）の、頭の commit への「変更を求める」 */
+const outsiderReview = (login: string) => ({
+  state: "CHANGES_REQUESTED",
+  commit_id: SHA,
+  submitted_at: "2026-12-16T00:00:00Z",
+  author_association: "NONE",
+  user: { login },
+});
+
+describe("オーケストレーターの見直しが読むブランチ", () => {
+  // 既定の形（claude/issue-<番号>）は、設定に書かなくても読む
+  const byLogin = parseNaming({ ISSUE_BRANCH: "{login}/issue-{issue}" }).naming;
+
+  it("{login} を含む形は、回の持ち主・担当者・知っているブランチから作り、重ねずに読む", async () => {
+    const g = new FakeGithub({ [ISSUE]: [] });
+    g.issueAssignees.set(ISSUE, ["dev-b", "dev-a"]);
+    const read = await readObserved(ENV, ISSUE, byLogin, g.fetch, {
+      logins: ["dev-a"],
+      knownRefs: [`dev-c/issue-${ISSUE}-r2`, `dev-b/issue-${ISSUE}`, "dev-c/issue-999"],
+    });
+    expect(headsRead(g)).toEqual([
+      `owner:dev-a/issue-${ISSUE}`,
+      `owner:dev-b/issue-${ISSUE}`,
+      `owner:claude/issue-${ISSUE}`,
+      `owner:dev-c/issue-${ISSUE}-r2`,
+    ]);
+    expect(read).toMatchObject({ outcome: "ok", calls: 5 });
+  });
+
+  it("{login} を含む形で、人が分からなければ、{login} を含まない形だけを読む", async () => {
+    const g = new FakeGithub({ [ISSUE]: [] });
+    const read = await readObserved(ENV, ISSUE, byLogin, g.fetch);
+    expect(headsRead(g)).toEqual([`owner:claude/issue-${ISSUE}`]);
+    expect(read).toMatchObject({ outcome: "ok", calls: 2, observed: { pull: null } });
+  });
+});
+
+describe("オーケストレーターの見直しが、PR のチェックとレビューを読むとき", () => {
+  it.each([
+    ["PR が無い", null],
+    ["PR がマージされた", "2026-12-16T00:00:00Z"],
+  ])("%s ときは読まず、レビューした人の権限も聞かない", async (_name, mergedAt) => {
+    const g = passedPull();
+    g.reviews.set(PULL, [outsiderReview("someone")]);
+    if (mergedAt === null) g.pulls.length = 0;
+    else Object.assign(g.pulls[0] ?? {}, { state: "closed", mergedAt });
+    const isWriter = vi.fn(() => Promise.resolve({ writer: true, asked: true }));
+    const read = await readObserved(ENV, ISSUE, DEFAULT_NAMING, g.fetch, { isWriter });
+    expect(paths(g)).toEqual([`/issues/${ISSUE}`, "/pulls"]);
+    expect(isWriter).not.toHaveBeenCalled();
+    expect(read).toMatchObject({ outcome: "ok", calls: 2 });
+  });
+
+  it("チェック → レビュー → レビューした人の権限 → 衝突の順に読み、実際に聞いた権限だけを、途中で失敗しても数える", async () => {
+    const g = passedPull();
+    g.reviews.set(PULL, [outsiderReview("asked"), outsiderReview("remembered")]);
+    const isWriter = (login: string) => {
+      g.calls.push({ method: "ASK", path: login });
+      return Promise.resolve({ writer: false, asked: login === "asked" });
+    };
+    const conflict = `/pulls/${PULL}`;
+    const read = await readObserved(
+      ENV,
+      ISSUE,
+      DEFAULT_NAMING,
+      answering(
+        g,
+        (p) => p.endsWith(conflict),
+        () => {
+          g.calls.push({ method: "GET", path: conflict });
+          return Promise.resolve(Response.json({ message: "boom" }, { status: 500 }));
+        },
+      ),
+      { isWriter },
+    );
+    expect(paths(g)).toEqual([
+      `/issues/${ISSUE}`,
+      "/pulls",
+      `/commits/${SHA}/check-runs`,
+      `/pulls/${PULL}/reviews`,
+      "asked",
+      "remembered",
+      conflict,
+    ]);
+    // GitHub への要求 5 回と、聞いた権限 1 回
+    expect(read).toMatchObject({ outcome: "failed", calls: 6, observed: null });
+  });
+});
+
 describe("オーケストレーターの見直しの読みの誤りの種類", () => {
   it.each([
     [404, {}, "not-found"],
@@ -161,7 +263,8 @@ describe("書き手の権限を聞く（fetchWriter）", () => {
 
   it("読みのトークンかリポジトリの名前が無ければ、GitHub を呼ばずに null", async () => {
     const g = new FakeGithub();
-    for (const env of UNSET) expect(await fetchWriter(env, "someone", g.fetch, 1000)).toBe(null);
+    for (const env of UNSET)
+      expect(await fetchWriter(env, "someone", g.fetch, { timeoutMs: 1000 })).toBeNull();
     expect(g.calls).toEqual([]);
   });
 
@@ -180,9 +283,56 @@ describe("書き手の権限を聞く（fetchWriter）", () => {
   ])("%s ときは null で、status か元の誤りだけを出す", async (_name, answer, shown) => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const g = new FakeGithub();
-    expect(await fetchWriter(ENV, "someone", answering(g, isPermission, answer), 1000)).toBe(null);
+    expect(
+      await fetchWriter(ENV, "someone", answering(g, isPermission, answer), { timeoutMs: 1000 }),
+    ).toBeNull();
     expect(warn).toHaveBeenCalledOnce();
     const logged = warn.mock.calls[0]?.[1];
     expect(typeof logged === "number" ? logged : String(logged)).toBe(shown);
+  });
+});
+
+describe("読みのトークンの枠の残りを渡す（onRateLimit）", () => {
+  const RATE = { limit: 5000, remaining: 41, resetAt: 1_798_398_000_000 };
+  const headers = {
+    "x-ratelimit-limit": "5000",
+    "x-ratelimit-remaining": "0",
+    "x-ratelimit-reset": String(RATE.resetAt / 1000),
+  };
+
+  it("読みの答えごとに渡し、App のトークンを作る呼び出し（別の枠）の残りは渡さない", async () => {
+    forgetReadTokens();
+    const g = passedPull();
+    g.rateLimit = RATE;
+    const isMint = (p: string) => p.endsWith("/installation") || p.endsWith("/access_tokens");
+    let minted = 0;
+    const fetcher = async (input: RequestInfo | URL, init?: RequestInit) => {
+      const response = await g.fetch(input, init);
+      if (!isMint(new URL(String(input)).pathname)) return response;
+      minted++;
+      const spent = { ...Object.fromEntries(response.headers), ...headers };
+      return new Response(response.body, { status: response.status, headers: spent });
+    };
+    const env = { ...ENV, GITHUB_APP_ID: "1", GITHUB_APP_PRIVATE_KEY: await testAppPem() };
+    const seen: RateLimit[] = [];
+    const read = await readObserved(env, ISSUE, DEFAULT_NAMING, fetcher, {
+      onRateLimit: (rate) => seen.push(rate),
+    });
+    forgetReadTokens();
+    expect(read.outcome).toBe("ok");
+    expect(minted).toBe(2);
+    expect(seen).toEqual(Array.from({ length: read.calls }, () => RATE));
+  });
+
+  it("書き手の権限の問い合わせは、断られた答えの残りも渡す", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const seen: RateLimit[] = [];
+    const refused = () => Promise.resolve(Response.json({}, { status: 403, headers }));
+    const writer = await fetchWriter(ENV, "someone", refused, {
+      timeoutMs: 1000,
+      onRateLimit: (rate) => seen.push(rate),
+    });
+    expect(writer).toBeNull();
+    expect(seen).toEqual([{ ...RATE, remaining: 0 }]);
   });
 });

@@ -3,12 +3,14 @@ import { useState } from "react";
 
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { ErrorNote, QueryErrorNote } from "@/components/error-note";
+import { OwnLimit, OwnLimitNote } from "@/components/own-limit";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 
 import {
   type LimitRequest,
   type Limits,
   limitsQuery,
+  ownLimitsQuery,
   type RepositoryLimits,
   type RepositoryStatus,
   saveLimit,
@@ -52,8 +54,12 @@ function runningWords(status: RepositoryStatus | undefined, kind: Slot): string 
   const mine = status.issues.filter((issue) => issue.slot === kind);
   const people = [...Map.groupBy(mine, (issue) => issue.owner ?? "担当者なし")];
   const each = people.map(([name, issues]) => `${name} ${issues.length}`).join("・");
-  return `今 ${mine.length} 件${people.length > 1 ? `（${each}）` : ""}`;
+  const breakdown = people.length > 1 ? `（${each}）` : "";
+  return `今 ${mine.length} 件${breakdown}`;
 }
+
+const currentLimitWords = (limit: number | null): string =>
+  limit === null ? "今の数は不明" : `今は ${limit} 件まで`;
 
 type Props = Readonly<{ account: string; repository: string }>;
 
@@ -65,9 +71,9 @@ export function LimitList({ account, repository }: Props) {
   if (data !== undefined && row === undefined) return null;
   return (
     <section className="grid gap-2" aria-label="同時に進める Issue の数">
-      <h3 className="text-sm font-medium">
-        同時に進める Issue の数
-        <span className="ml-2 text-xs font-normal text-muted-foreground">1 人あたり</span>
+      <h3 className="flex flex-wrap items-baseline gap-x-2 text-sm font-medium">
+        同時に進める Issue の数{" "}
+        <span className="text-xs font-normal text-muted-foreground">1 人あたり</span>
       </h3>
       <QueryErrorNote error={error} />
       {data !== undefined && row !== undefined && (
@@ -97,6 +103,7 @@ function Works({ account, row, canChange, total, status }: WorksProps) {
     queryKey: limitsQuery(account).queryKey,
     save: (asked: LimitRequest) => saveLimit(account, asked),
     apply: withLimit,
+    related: ownLimitsQuery(account).queryKey,
     onDone: () => setAsking(null),
   });
   const { repository, limits } = row;
@@ -120,7 +127,7 @@ function Works({ account, row, canChange, total, status }: WorksProps) {
               <p className="font-medium">{work.title}</p>
               <p className="text-xs text-muted-foreground">{work.note}</p>
             </div>
-            <div className="flex items-center gap-3">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
               <p className="text-sm text-muted-foreground tabular-nums">
                 {runningWords(status, work.kind)}
               </p>
@@ -130,16 +137,18 @@ function Works({ account, row, canChange, total, status }: WorksProps) {
                 disabled={save.isPending}
                 onChoose={canChange ? (limit) => choose(work, limit) : null}
               />
+              <OwnLimit account={account} row={row} work={work} choices={CHOICES} />
             </div>
           </li>
         ))}
       </ul>
       <ErrorNote error={save.error} />
+      <OwnLimitNote account={account} />
       <Notes row={row} canChange={canChange} total={total} />
       {asking !== null && (
         <ConfirmDialog
           title={`${asking.work.title}を、同時に ${asking.limit} 件まで進めますか？`}
-          description={`${repository} で、1 人につき ${asking.limit} 件まで AI が同時に動きます（${limits[asking.work.kind] === null ? "今の数は不明" : `今は ${limits[asking.work.kind]} 件まで`}）。同時に動く数が増えると、Claude の使用量と費用が早く増え、使用量の上限に早く届くことがあります。`}
+          description={`${repository} で、自分の数を選んでいない人は、1 人につき ${asking.limit} 件まで AI が同時に動きます（${currentLimitWords(limits[asking.work.kind])}）。同時に動く数が増えると、Claude の使用量と費用が早く増え、使用量の上限に早く届くことがあります。`}
           action={`${asking.limit} 件にする`}
           pending={save.isPending}
           onConfirm={() => send(asking.work, asking.limit)}
@@ -155,12 +164,12 @@ function Notes({ row, canChange, total }: Pick<WorksProps, "row" | "canChange" |
   return (
     <>
       <p className="text-xs text-muted-foreground">
-        増やすと、Claude
+        既定は、自分の数を選んでいない人の上限です。増やすと、Claude
         の使用量と費用も早く増えます。減らしても、動いている分は最後まで進みます。人が priority:p0
         を付けた Issue は、3 つの仕事を合わせて 1 人 1 件だけ、この数を超えて進みます。
         {total !== null &&
           `このほかに、全部の仕事と全員を合わせて ${total} 件までの上限があります。`}
-        {!canChange && "変えられるのは、管理する人だけです。"}
+        {!canChange && "既定を変えられるのは、管理する人だけです。"}
       </p>
       {at !== null && (
         <p className="text-xs text-muted-foreground">
@@ -181,14 +190,14 @@ type LimitProps = Readonly<{
 function Limit({ title, limit, disabled, onChoose }: LimitProps) {
   if (onChoose === null) {
     return (
-      <p className="text-sm tabular-nums">{limit === null ? "上限 不明" : `上限 ${limit} 件`}</p>
+      <p className="text-sm tabular-nums">{limit === null ? "既定 不明" : `既定 ${limit} 件`}</p>
     );
   }
   // 環境の値で決めた 10 より大きい数も、今の数として出す
   const listed = limit === null || CHOICES.includes(limit) ? CHOICES : [...CHOICES, limit];
   return (
     <label className="flex items-center gap-1.5 text-sm">
-      上限
+      既定
       <NativeSelect
         aria-label={`${title}の上限`}
         disabled={disabled}

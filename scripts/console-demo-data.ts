@@ -6,14 +6,14 @@ const DAY = 24 * 60 * 60 * 1000;
 /** 変更の前と後の画面を見比べたときに、時刻の違いが混ざらないように固定する */
 const AT = Date.UTC(2026, 11, 1, 1, 0);
 
+/** 本体の Worker の代わり。過去の Issue での試しを、作り物の結果で終える */
+export const DEMO_WORKER = "https://worker.demo.example";
 export const DEMO_TEAM = "https://demo.cloudflareaccess.com";
 /** Worker は `<ここ>/login/oauth/…` を GitHub として使う。人のブラウザは、見本のサーバーがそのまま送り返す */
 export const DEMO_GITHUB = "/demo-github";
 const REPOSITORIES = ["acme/app", "acme/website", "acme/legacy"];
 /** 左上の切り替えから、もう 1 つの App でログインして足すアカウント */
 export const DEMO_SECOND = "demo-second";
-
-const DEMO_WORKER = "https://demo.example";
 
 export type Row = readonly [sql: string, ...values: (string | number | null)[]];
 
@@ -82,6 +82,18 @@ const mergeModes: Row[] = [
      VALUES ('acme/app', NULL, 'hotl', 'demo-user', ?)`,
     AT,
   ],
+];
+
+const trunkFeatures: Row = [
+  `INSERT INTO trunk_feature_changes (repository, feature, from_on, to_on, changed_by, changed_at)
+   VALUES ('acme/website', 'auto-merge', NULL, 1, 'demo-user', ?)`,
+  AT,
+];
+
+/** acme/website は Trunk を使う（Trunk は PR に列のチェックを付けないので、列のチェックは無しにする） */
+const SETTINGS = [
+  '{"ISSUE_LABEL_WRITE":"false","MERGE_MODE":"hotl"}',
+  '{"MERGE_QUEUE_CHECK":"none","TRUNK_MERGE_PROTECTION":"true","TRUNK_AUTO_MERGE":"true"}',
 ];
 
 const pull = (repository: string, pr: number): Row => [
@@ -159,6 +171,7 @@ const snapshot = (now: number): Row => [
       snapshotIssue(25, { phase: "review-wait" }),
       snapshotIssue(26, { phase: "refining", labels: ["risk:minor", "effort:low"] }),
     ],
+    stoppedUntil: now + 25 * 60_000,
   }),
   now,
 ];
@@ -168,7 +181,7 @@ export const demoRows = (key: { keyId: string; publicJwk: string }, now: number)
     "INSERT INTO repositories (repository, mode, settings, updated_at) VALUES (?, ?, ?, ?)",
     repository,
     ["live", "shadow", "paused"][i] ?? "shadow",
-    i === 0 ? '{"ISSUE_LABEL_WRITE":"false","MERGE_MODE":"hotl"}' : "{}",
+    SETTINGS[i] ?? "{}",
     AT,
   ]),
   [
@@ -194,6 +207,7 @@ export const demoRows = (key: { keyId: string; publicJwk: string }, now: number)
     AT,
   ],
   ...mergeModes,
+  trunkFeatures,
   modeChange("shadow", "live", 0),
   modeChange("live", "paused", 1),
   modeChange("paused", "live", 2),
@@ -221,6 +235,32 @@ export const demoRows = (key: { keyId: string; publicJwk: string }, now: number)
     "risk:moderate,effort:medium,priority:p2",
     "",
     "risk:moderate,effort:medium,priority:p2",
+  ]),
+];
+
+const trialAnswer = (issue: number, current: string, ...chosen: (string | null)[]) => ({
+  issue,
+  title: `見本の Issue ${issue}`,
+  current,
+  chosen,
+});
+
+export const demoTrial = (): Row => [
+  "UPDATE label_trials SET result = 'done', answers = ? WHERE result = 'queued'",
+  JSON.stringify([
+    trialAnswer(
+      21,
+      "risk:moderate,effort:medium,priority:p2",
+      "risk:severe,effort:medium,priority:p2",
+      "risk:severe,effort:medium,priority:p2",
+    ),
+    trialAnswer(
+      20,
+      "risk:minor,effort:low,priority:p3",
+      "risk:minor,effort:low,priority:p3",
+      "risk:minor,effort:medium,priority:p3",
+    ),
+    trialAnswer(18, "risk:minor,effort:low,priority:p2", "risk:minor,effort:low,priority:p2", null),
   ]),
 ];
 

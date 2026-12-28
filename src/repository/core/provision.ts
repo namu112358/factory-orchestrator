@@ -168,6 +168,13 @@ const webhookLines = (w: WebhookDiff, verb: string): string[] => {
   ];
 };
 
+const countLine = (n: number, apply: boolean): string => {
+  if (n === 0) return "作る・直すものはない。";
+  return apply
+    ? `作る・直すもの: ${n} 件。`
+    : `作る・直すもの: ${n} 件。作るときは --apply を付けて流す。`;
+};
+
 /** 秘密の値は受け取らない（出力に入りようがない）。apply でも「作った」とは書かない（結果は道具が別に出す） */
 export const renderPlan = (repo: string, diff: ProvisionDiff, apply: boolean): string => {
   const verb = apply ? "作る" : "作る（dry-run。作らない）";
@@ -186,16 +193,11 @@ export const renderPlan = (repo: string, diff: ProvisionDiff, apply: boolean): s
   }
   for (const name of diff.labels.ok) lines.push(`  - ある: ${name}`);
 
-  lines.push("Webhook:", ...webhookLines(diff.webhook, verb));
-
-  lines.push("");
-  const n = pendingCount(diff);
   lines.push(
-    n === 0
-      ? "作る・直すものはない。"
-      : apply
-        ? `作る・直すもの: ${n} 件。`
-        : `作る・直すもの: ${n} 件。作るときは --apply を付けて流す。`,
+    "Webhook:",
+    ...webhookLines(diff.webhook, verb),
+    "",
+    countLine(pendingCount(diff), apply),
   );
   return lines.join("\n");
 };

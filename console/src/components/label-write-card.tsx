@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 
 import { ErrorNote, QueryErrorNote } from "@/components/error-note";
 import { LabelModelSelect } from "@/components/label-model-select";
@@ -10,7 +10,7 @@ import { SettingsCard } from "@/components/settings-card";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 
 import { type LabelWrite, type LabelWrites, labelWritesQuery, saveLabelWrite } from "../lib/api.ts";
-import { formatTime, LABEL_WRITE_WORDS } from "../lib/words.ts";
+import { formatShortTime, LABEL_WRITE_WORDS } from "../lib/words.ts";
 
 /** 切り替えた時刻は読み直すまで分からない。前の時刻を残すと、Pullfrog の注意（pullfrog-note.tsx）を誤って出す */
 const withWrite = (all: LabelWrites, repository: string, write: boolean): LabelWrites => ({
@@ -28,13 +28,17 @@ export function LabelWriteCard({ account }: Readonly<{ account: string }>) {
   return (
     <SettingsCard
       title="GitHub にラベルを付けるか"
-      description="「GitHub に付ける」を推奨します。「記録だけ」では、選んだラベルを下の一覧に残すだけで、GitHub には付けません。切り替えられるのは、管理する人だけです。次に作られる Issue と、次に終わるリファインメントから効きます。"
+      description="「GitHub に付ける」を推奨します。"
+      more="「記録だけ」では、選んだラベルを「最近のラベル付け」に残すだけで、GitHub には付けません。切り替えられるのは、管理する人だけです。次に作られる Issue と、次に終わるリファインメントから効きます。"
       error={error}
     >
       {data.repositories.length === 0 && <p>見ているリポジトリがありません。</p>}
       <ul>
         {data.repositories.map((repository) => (
-          <li key={repository.repository} className="grid gap-3 py-4 not-first:border-t">
+          <li
+            key={repository.repository}
+            className="grid gap-4 py-5 not-first:border-t first:pt-0 last:pb-0"
+          >
             <Repository account={account} repository={repository} canSwitch={data.admin} />
           </li>
         ))}
@@ -47,28 +51,46 @@ function Repository({ account, repository, canSwitch }: RowProps) {
   const { write, mode, changed_at: at, changed_by: by } = repository;
   return (
     <>
-      <RepositoryHeading name={repository.repository} mode={mode} />
-      <PullfrogNote repository={repository} />
-      {canSwitch ? (
-        <Switch account={account} repository={repository} />
-      ) : (
-        write !== null && <p>{LABEL_WRITE_WORDS[`${write}`]}</p>
-      )}
-      {write === null && (
-        <p className="text-sm text-muted-foreground">
-          まだ選んでいません。本体の Worker の環境の値で決まります（無ければ「記録だけ」）。
-        </p>
-      )}
-      {write === true && mode !== "live" && (
-        <p className="text-sm">動かし方が「動かす」でないので、今は GitHub に付きません。</p>
-      )}
-      {at !== null && (
-        <p className="text-xs text-muted-foreground">
-          {formatTime(at)}　{by}
-        </p>
-      )}
-      <LabelModelSelect account={account} repository={repository} canChange={canSwitch} />
+      <RepositoryHeading name={repository.repository} mode={mode} nested />
+      <dl className="grid gap-4">
+        <Setting name="付け方">
+          {canSwitch ? (
+            <Switch account={account} repository={repository} />
+          ) : (
+            write !== null && <p>{LABEL_WRITE_WORDS[`${write}`]}</p>
+          )}
+          {write === null && (
+            <p className="text-muted-foreground">
+              まだ選んでいません。本体の Worker の環境の値で決まります（無ければ「記録だけ」）。
+            </p>
+          )}
+          {write === true && mode !== "live" && (
+            <p>動かし方が「running」でないので、今は GitHub に付きません。</p>
+          )}
+          {at !== null && (
+            <p className="text-xs text-muted-foreground">
+              {formatShortTime(at)}　{by}
+            </p>
+          )}
+        </Setting>
+        <Setting name="モデル">
+          <LabelModelSelect account={account} repository={repository} canChange={canSwitch} />
+        </Setting>
+        <Setting name="Pullfrog">
+          <PullfrogNote repository={repository} />
+        </Setting>
+      </dl>
     </>
+  );
+}
+
+/** 項目名の幅をそろえ、値の始まる位置をリポジトリの間でもそろえる */
+function Setting({ name, children }: Readonly<{ name: string; children: ReactNode }>) {
+  return (
+    <div className="grid gap-1.5 sm:grid-cols-[4.5rem_minmax(0,1fr)] sm:items-baseline sm:gap-x-4">
+      <dt className="text-muted-foreground">{name}</dt>
+      <dd className="grid gap-1.5">{children}</dd>
+    </div>
   );
 }
 
@@ -92,7 +114,7 @@ function Switch({ account, repository }: Omit<RowProps, "canSwitch">) {
     <>
       <ToggleGroup
         aria-label={`${repository.repository} のラベルの付け方`}
-        className="grid w-full grid-cols-2 rounded-lg bg-muted p-1"
+        className="grid w-full grid-cols-2 sm:max-w-sm rounded-lg bg-muted p-1"
         disabled={save.isPending}
         value={repository.write === null ? [] : [`${repository.write}`]}
         onValueChange={([chosen]) => {

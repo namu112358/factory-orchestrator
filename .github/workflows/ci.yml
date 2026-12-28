@@ -2,17 +2,30 @@ name: CI
 
 # 型チェック・テスト・整形・lint を確かめる（check は秘密の値を使わない。秘密の値は、sonar のジョブの SONAR_TOKEN、
 # dynamic-ci のジョブの TRUNK_API_TOKEN、flaky-tests のジョブの TRUNK_FLAKY_TESTS_TOKEN だけ）。
+# テストを動かす check-node と check-worker は、結果を Mergify Test Engine に送る。鍵は置かず、ジョブの ID token（id-token: write）を
+# Mergify の信頼の決まりが受ける。MERGIFY_TOKEN を置くとそちらが勝つので、置かない。送れなくても、テストが通ればジョブは通る
+# （check-node は、送る道具（mergify-cli）を入れられないと落ちる）。Mergify の画面で隔離した Vitest のテストは落ちてもジョブを落とさず、skip にしたものは流れない（Issue #1342）
 # PR の題の形は pr-title.yml が確かめる。edited で流すと、Mergify が列の試しの PR の本文を書き換えるたびに check が
-# 流れ直し、合格で落ち着かずに列の時間切れ（10 分）に掛かるため、ここでは edited で流さない（Issue #467）
+# 流れ直し、合格で落ち着かずに列の時間切れに掛かるため、ここでは edited で流さない（Issue #467）
 on:
   pull_request:
     types: [opened, synchronize, reopened]
   push:
     branches: [main]
 
+# 同時に走れるジョブの数（GitHub の無料のプランで 20）を、もう結果を使わない実行で埋めない（Issue #1328）。
+# PR は、push し直したら前の頭の実行を止める。main は、走っている実行は最後まで流し、順番を待っている実行だけを新しいものに入れ替える
+# （列でマージした PR は、間の commit の中身を列の試しで確かめてある）
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 
+# 版の PR（release-please）では、どのジョブも流さない（sonar と flaky-tests は、前のジョブが飛ぶので飛ぶ）。main への push のたびに
+# 作り直され、中身は main で確かめ済みの変更と、版の番号・変更履歴だけ。門（.mergify.yml）も CI を求めない。GITHUB_TOKEN で作った PR でも、
+# 人が画面で実行を承認すると流れる。名前だけでなく作者も見るのは、人や AI がこの名前のブランチで CI を外せないように（Issue #1087）
 jobs:
   # Trunk Dynamic CI に、この変更で流すジョブを聞く。Trunk のリポジトリの設定が Learning のモードの間は、答えを記録するだけで
   # 何も飛ばさない。鍵（TRUNK_API_TOKEN）が無い・Trunk に届かない・答えが無いときは、出力が空になり全部流れる（fork の PR も）。
@@ -24,7 +37,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     if: >-
-      github.event_name == 'pull_request' ||
+      (github.event_name == 'pull_request' &&
+      !(startsWith(github.head_ref, 'release-please--') && github.event.pull_request.user.login == 'github-actions[bot]')) ||
       startsWith(github.ref, 'refs/heads/trunk-merge/')
     permissions:
       contents: read
@@ -56,6 +70,7 @@ jobs:
     needs: [dynamic-ci]
     if: >-
       !cancelled() &&
+      !(startsWith(github.head_ref, 'release-please--') && github.event.pull_request.user.login == 'github-actions[bot]') &&
       needs.dynamic-ci.outputs.check-static != 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -102,13 +117,38 @@ jobs:
       - id: ast-grep
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: pnpm run lint:rules --format github || { pnpm run lint:rules; exit 1; }
-      # 負債の検査（scripts/debt-gate.ts）の土台。PR では merge commit の元（base の頭）、main への push では 1 つ前の commit。
+      # 負債の検査（fallow と qlty）の土台。PR では merge commit の元（base の頭）、main への push では 1 つ前の commit。
       # どちらも fetch-depth: 2 で取れている
       - id: fallow
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        run: pnpm run debt:fallow
-        env:
-          DEBT_BASE: HEAD^1
+        # Fallow の標準の注釈（--format github-annotations）は、変えたファイルに前からある指摘も error で出し、守りを弱めて落ちた
+        # 理由は error にしない。落ちた理由だけを error にするために、JSON から選ぶ。題は、指摘の記録
+        # （src/reconcile/core/finding.ts）が検査を見分ける名前にもなる。
+        # 場所は、関わるものを全部出す（.location は先頭の 1 つだけで、変えていないファイルのことがある）。重複は足した側だけ。
+        # Fallow の直し方の文（.actions）は、検査から外す・黙らせることを勧めるものがあるので出さない
+        run: |
+          report="$(mktemp -d)/fallow.json"
+          status=0
+          pnpm exec fallow audit --base HEAD^1 --json-file "$report" || status=$?
+          jq -r '
+            def text: tostring | gsub("%"; "%25") | gsub("\r"; "%0D") | gsub("\n"; "%0A");
+            def property: text | gsub(":"; "%3A") | gsub(","; "%2C");
+            def places: . as $at
+              | if .instances then (.instances | map(select(.added)) | select(length > 0)) // .instances
+                else [.edges, .locations, .imported_from, .used_in, (.files | arrays | map({path: .})), [.]]
+                  | map(select(length > 0)) | first end
+              | .[] | {path: (.path // .file // $at.path), line: (.line // .start_line // 1)};
+            (.. | objects | select(has("rule") and .severity == "error") | .rule as $rule
+              # diff_risk の指摘は、details を持たず、中身を直に持つ
+              | .location + (.details // .) | select(.introduced or .attribution == "worsened")
+              | (.export_name // .package_name // .binary_name // .member_name // .local_name // .name // .specifier // .message) as $name
+              | places
+              | "::error file=\(.path | property),line=\(.line),title=Fallow%3A \($rule | property)::\([$rule, $name // empty] | join(": ") | text)"),
+            (.gate_outcomes | to_entries[]
+              | select(.key != "audit-verdict" and .value.status == "fail" and .value.enforced)
+              | "::error title=Fallow%3A \(.key)::\(.key)（場所はログにあります）")
+          ' "$report"
+          exit "$status"
       - id: qlty
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: pnpm run debt:qlty
@@ -166,10 +206,14 @@ jobs:
     needs: [dynamic-ci]
     if: >-
       !cancelled() &&
+      !(startsWith(github.head_ref, 'release-please--') && github.event.pull_request.user.login == 'github-actions[bot]') &&
       needs.dynamic-ci.outputs.check-node != 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env: *env
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - *checkout
       - *pnpm
@@ -178,12 +222,28 @@ jobs:
       - id: test-console
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: pnpm run coverage:console
+        env:
+          # 下の node:test の結果と、画面で見分ける名前
+          MERGIFY_TEST_JOB_NAME: check-node (console)
+          # 落ちたテストをやり直して通ったことにしない（Mergify の既定は、やり直す）
+          MERGIFY_TEST_RETRY_ENABLE: "false"
       - id: test-node
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: pnpm run coverage:node
       - id: test-rules
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: pnpm run test:rules
+      # node:test には Mergify のプラグインが無いので、JUnit で送る。fork の PR には ID token が無いので飛ばす。
+      # test:rules（ast-grep）は JUnit を出せないので送らない
+      - id: mergify-node
+        if: >-
+          ${{ !cancelled() && hashFiles('coverage/node.xml') != '' &&
+          (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) }}
+        uses: Mergifyio/gha-mergify-ci@5625774daa1b173b8ce7786a54681ba713997df4 # v31
+        with:
+          job_name: check-node (node)
+          report_path: coverage/node.xml
+          test_step_outcome: ${{ steps.test-node.outcome }}
       - *summary
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -199,6 +259,7 @@ jobs:
     needs: [dynamic-ci]
     if: >-
       !cancelled() &&
+      !(startsWith(github.head_ref, 'release-please--') && github.event.pull_request.user.login == 'github-actions[bot]') &&
       needs.dynamic-ci.outputs.check-worker != 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -208,6 +269,9 @@ jobs:
       matrix:
         shard: [1, 2, 3]
     env: *env
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - *checkout
       - *pnpm
@@ -218,6 +282,11 @@ jobs:
         run: pnpm run coverage:worker --shard="$SHARD"
         env:
           SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
+          # D1 と Durable Object の仮の置き場をメモリの上に作る。ランナーのディスクは fsync が遅くなることがあり、書き込みの多い
+          # テストが時間切れ（5 秒）で落ちるため
+          TMPDIR: /dev/shm
+          # 落ちたテストをやり直して通ったことにしない（Mergify の既定は、やり直す）
+          MERGIFY_TEST_RETRY_ENABLE: "false"
       - *summary
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -239,7 +308,9 @@ jobs:
   check:
     name: check
     needs: [check-static, check-node, check-worker]
-    if: ${{ !cancelled() }}
+    if: >-
+      !cancelled() &&
+      !(startsWith(github.head_ref, 'release-please--') && github.event.pull_request.user.login == 'github-actions[bot]')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -253,12 +324,14 @@ jobs:
   # SonarQube Cloud に解析とカバレッジを送る（Quality Gate の合否は、SonarQube Cloud の App がチェックに付ける）。
   # check と分けるのは、SonarQube Cloud に届かないときに check を落とさないため。SONAR_TOKEN が無ければ送らない。
   # 分けたジョブのカバレッジを読むので、全部が通ったときだけ流す（!cancelled() が needs の既定の「すべて success」を外すため）。
-  # まとめの check を待たないのは、その起動の待ち（約 10 秒）を足さないため
+  # まとめの check を待たないのは、その起動の待ち（約 10 秒）を足さないため。
+  # マージの列の試しでは流さない（解析は元の PR で門を通っていて、列の条件は試しの解析を見ない）
   sonar:
     name: sonar
     needs: [check-static, check-node, check-worker, dynamic-ci]
     if: >-
       !cancelled() &&
+      !startsWith(github.head_ref, 'mergify/merge-queue/') &&
       needs.dynamic-ci.outputs.sonar != 'false' &&
       needs.check-static.result == 'success' &&
       needs.check-node.result == 'success' &&

@@ -117,9 +117,17 @@ export type LabelWant =
 
 /**
  * この仕事のまとまりと AI の回のかかわり。none: このまとまりの回が台帳に無い（人が自分で進めている）・ran: 回がある（作業中に
- * オーケストレーターが state:working を書いた）・merged: AI の回が作った PR がマージされ、Issue が開いたまま
+ * オーケストレーターが state:working を書いた）・merged: AI の回が作った PR がマージされ、Issue が開いたまま・
+ * settled-*: 会話で進めた PR の人待ちを解き、会話に戻した（オーケストレーターが付けた、その理由のラベルも外す）
  */
-export type Stake = "none" | "ran" | "merged";
+export type Stake = "none" | "ran" | "merged" | `settled-${WaitKind}`;
+
+const DROPS: Readonly<Record<Exclude<Stake, "none">, StatusLabel[]>> = {
+  ran: [LABELS.working],
+  merged: [LABELS.working, LABELS.implement],
+  "settled-answer": [LABELS.working, LABELS.answer],
+  "settled-help": [LABELS.working, LABELS.help],
+};
 
 const set = (label: StatusLabel | null, also: StatusLabel[] = []): LabelWant => ({
   kind: "set",
@@ -131,18 +139,21 @@ const set = (label: StatusLabel | null, also: StatusLabel[] = []): LabelWant => 
  * 理由のラベルを書かない人待ちと人が進めているは、AI の回があれば、作業中に自動で書いた state:working だけを外す（AI の回が
  * 無ければ、人が付けたものとして触らない）。merged なら着手の合図 next:implement も外す（仕事のまとまりを終える。Issue は閉じない）
  */
+function afterRuns(stake: Stake): LabelWant {
+  return stake === "none" ? { kind: "keep" } : { kind: "drop", labels: DROPS[stake] };
+}
+
+function humanWaitLabel(wait: WaitKind | null, sink: Sink, stake: Stake): LabelWant {
+  if (sink.kind === "field" || wait === null) return afterRuns(stake);
+  return set(sink.wait[wait], stake === "merged" ? [LABELS.implement] : []);
+}
+
 export function labelOf(
   phase: Phase,
   wait: WaitKind | null,
   sink: Sink = LABEL_SINK,
   stake: Stake = "none",
 ): LabelWant {
-  const afterRuns = (): LabelWant =>
-    stake === "merged"
-      ? { kind: "drop", labels: [LABELS.working, LABELS.implement] }
-      : stake === "ran"
-        ? { kind: "drop", labels: [LABELS.working] }
-        : { kind: "keep" };
   switch (phase) {
     case "refine-wait":
     case "implement-wait": {
@@ -159,12 +170,10 @@ export function labelOf(
       return set(LABELS.working);
     }
     case "human-wait": {
-      return sink.kind === "labels" && wait !== null
-        ? set(sink.wait[wait], stake === "merged" ? [LABELS.implement] : [])
-        : afterRuns();
+      return humanWaitLabel(wait, sink, stake);
     }
     case "human-driven": {
-      return afterRuns();
+      return afterRuns(stake);
     }
     case "done": {
       return set(null, [LABELS.refine, LABELS.implement, LABELS.human]);
@@ -206,39 +215,43 @@ export function labelDiff(
   return { add, remove };
 }
 
-/** 望むものと今の姿の差分を、書くことにする */
-export function writesOf(want: Want, current: Current, sink: Sink = LABEL_SINK): Write[] {
-  const writes: Write[] = [];
+type FieldSink = Extract<Sink, { kind: "field" }>;
+
+/** 書き先がラベルなら、進め方も同じ 1 つの書き込みに合わせる */
+function labelWrites(want: Want, current: Current, sink: Sink): Write[] {
   const diff = labelDiff(labelOf(want.phase, want.wait, sink, want.stake), current.labels);
   if (sink.kind === "labels" && want.mode !== null) {
     const label = sink.mode[want.mode];
     if (!current.labels.includes(label)) diff.add.push(label);
   }
-  if (diff.add.length > 0 || diff.remove.length > 0) {
-    writes.push({ type: "labels", issue: current.issue, ...diff });
-  }
-  if (sink.kind === "field") {
-    // 人待ちの理由は、人待ちの間は理由を書き、出たら消す（人が進めている・人待ちで理由が無いときは触らない）
-    const keep =
-      want.phase === "human-driven" || (want.phase === "human-wait" && want.wait === null);
-    const waitValue =
-      want.phase === "human-wait" && want.wait !== null ? sink.wait.values[want.wait] : null;
-    if (!keep && (current.fields[sink.wait.field] ?? null) !== waitValue) {
-      writes.push({
-        type: "field",
-        issue: current.issue,
-        field: sink.wait.field,
-        value: waitValue,
-      });
-    }
-    if (want.mode !== null && current.fields[sink.mode.field] !== sink.mode.values[want.mode]) {
-      writes.push({
-        type: "field",
-        issue: current.issue,
-        field: sink.mode.field,
-        value: sink.mode.values[want.mode],
-      });
-    }
-  }
-  return writes;
+  if (diff.add.length === 0 && diff.remove.length === 0) return [];
+  return [{ type: "labels", issue: current.issue, ...diff }];
+}
+
+/** 人待ちの理由は、人待ちの間は理由を書き、出たら消す（人が進めている・人待ちで理由が無いときは触らない） */
+function waitFieldWrites(want: Want, current: Current, { wait }: FieldSink): Write[] {
+  if (want.phase === "human-driven") return [];
+  const waiting = want.phase === "human-wait";
+  if (waiting && want.wait === null) return [];
+  const value = waiting && want.wait !== null ? wait.values[want.wait] : null;
+  if ((current.fields[wait.field] ?? null) === value) return [];
+  return [{ type: "field", issue: current.issue, field: wait.field, value }];
+}
+
+function modeFieldWrites(want: Want, current: Current, { mode }: FieldSink): Write[] {
+  if (want.mode === null) return [];
+  const value = mode.values[want.mode];
+  if (current.fields[mode.field] === value) return [];
+  return [{ type: "field", issue: current.issue, field: mode.field, value }];
+}
+
+/** 望むものと今の姿の差分を、書くことにする */
+export function writesOf(want: Want, current: Current, sink: Sink = LABEL_SINK): Write[] {
+  const labels = labelWrites(want, current, sink);
+  if (sink.kind === "labels") return labels;
+  return [
+    ...labels,
+    ...waitFieldWrites(want, current, sink),
+    ...modeFieldWrites(want, current, sink),
+  ];
 }

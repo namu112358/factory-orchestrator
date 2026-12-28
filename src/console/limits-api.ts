@@ -9,7 +9,7 @@ import { parseFacts } from "./core/modes.ts";
 import { isAdmin } from "./core/ports-input.ts";
 import { type ApiAnswer, type PortsEnv, refuse } from "./ports-api.ts";
 import type { Session } from "./session.ts";
-import { MALFORMED, whenReady, writeSetting } from "./settings-store.ts";
+import { MALFORMED, rowNamed, whenReady, writeSetting } from "./settings-store.ts";
 import { visible } from "./view.ts";
 
 /**
@@ -24,7 +24,7 @@ type Row = {
   changed_at: number | null;
 };
 
-async function read(env: PortsEnv, who: Session, account: string) {
+export async function readLimits(env: PortsEnv, who: Session, account: string) {
   const [rows, status] = await Promise.all([
     env.DB.prepare(
       `SELECT r.repository, r.settings, c.changed_by, c.changed_at
@@ -45,7 +45,7 @@ async function read(env: PortsEnv, who: Session, account: string) {
 
 export const listLimits = (env: PortsEnv, who: Session, account: string): Promise<ApiAnswer> =>
   whenReady(async () => {
-    const { rows, base } = await read(env, who, account);
+    const { rows, base } = await readLimits(env, who, account);
     return {
       status: 200,
       body: {
@@ -94,8 +94,8 @@ async function change(
   { asked, now }: { asked: LimitChange; now: number },
 ): Promise<ApiAnswer> {
   const { repository, kind, limit } = asked;
-  const { rows, base } = await read(env, who, account);
-  const row = rows.find((r) => r.repository.toLowerCase() === repository.toLowerCase());
+  const { rows, base } = await readLimits(env, who, account);
+  const row = rowNamed(rows, repository);
   if (row === undefined) return refuse(400, "本体の Worker が見ていないリポジトリです");
   const current = limitsOf(row.settings, base);
   const refused = refusal(current, asked);

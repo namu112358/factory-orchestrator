@@ -119,7 +119,7 @@ describe("GitHub の出来事の読み方（Pullfrog の合否・CI）", () => {
     name: string,
     conclusion: string,
     slug = PULLFROG_APP_SLUG,
-    o: { action?: string; sha?: string | null; prHead?: string | null } = {},
+    o: { action?: string; sha?: string | null; prHead?: string | null; prNumber?: null } = {},
   ) => ({
     action: o.action ?? "completed",
     check_run: {
@@ -130,7 +130,7 @@ describe("GitHub の出来事の読み方（Pullfrog の合否・CI）", () => {
       app: { slug },
       pull_requests: [
         {
-          number: 30,
+          ...(o.prNumber === null ? {} : { number: 30 }),
           head: {
             ref: "claude/issue-7",
             repo: { id: 1 },
@@ -200,17 +200,17 @@ describe("GitHub の出来事の読み方（Pullfrog の合否・CI）", () => {
     }
   });
 
-  it("成功は、チェックの commit が無ければ直さない（どの commit で通ったか分からない）", () => {
-    const noSha = { sha: null };
-    assert.equal(
-      toTurnEvent("check_run", checkRun("check", "success", "github-actions", noSha), T),
-      null,
-    );
-    assert.deepEqual(
-      toTurnEvent("check_run", checkRun("check", "failure", "github-actions", noSha), T),
-      { issue: 7, event: { type: "ci-failed", at: T } },
-      "失敗は今までどおり直す",
-    );
+  it("成功は、チェックの commit か PR の番号が無ければ直さない（どの PR のどの commit で通ったか分からない）", () => {
+    for (const lacking of [{ sha: null }, { prNumber: null }]) {
+      const event = (conclusion: string) =>
+        toTurnEvent("check_run", checkRun("check", conclusion, "github-actions", lacking), T);
+      assert.equal(event("success"), null, JSON.stringify(lacking));
+      assert.deepEqual(
+        event("failure"),
+        { issue: 7, event: { type: "ci-failed", at: T } },
+        "失敗は今までどおり直す",
+      );
+    }
     assert.deepEqual(
       toTurnEvent("check_run", checkRun("check", "success", "github-actions", { prHead: null }), T),
       { issue: 7, event: { type: "ci-passed", head, at: T } },
@@ -344,6 +344,7 @@ describe(".mergify.yml の条件は、決まりの値に合う", () => {
       "commands_restrictions",
       "merge_protections",
       "merge_protections_settings",
+      "priority_rules",
       "queue_rules",
     ]);
     assert.equal(mergify.queueCount, 3);

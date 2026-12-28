@@ -4,15 +4,22 @@ import type { FireWork } from "../dispatch/core/fire-budget.ts";
 import { combineOwner, type OwnerAnswer } from "../dispatch/core/owner.ts";
 import type { Limits } from "../dispatch/core/ports.ts";
 import { type SlotKind, slotKindOf } from "../dispatch/core/slot.ts";
+import type { OwnerStore } from "../dispatch/owner-store.ts";
 import type { IssueState, Job, RefineLane, Turn } from "../flow/core/types.ts";
 import type { CurrentRun } from "../github/core/pulls.ts";
 import { type QueueStats, queueStats } from "../slack/core/slack.ts";
-import type { BoardSnapshot } from "../telemetry/core/board.ts";
 import { initialState } from "./core/gate.ts";
 import { awaitingFire, heldByAi, lastRun, ownerOfRun, waiting } from "./core/plan-ledger.ts";
 import { gateWork } from "./core/plan.ts";
 import { gateRetryMs, parseRequested } from "./core/requeue.ts";
-import { gateRows, issueRow, type IssueRow, loadLedger, parseList } from "./plan-store.ts";
+import {
+  type GateRow,
+  gateRows,
+  issueRow,
+  type IssueRow,
+  loadLedger,
+  parseList,
+} from "./plan-store.ts";
 
 /** 読むだけの口（src/director/plan.ts の PlanEngine が呼ぶ）。オーケストレーターの数える包みを受ける */
 type PlanSql = Pick<SqlStorage, "exec">;
@@ -20,14 +27,11 @@ type PlanSql = Pick<SqlStorage, "exec">;
 /** 関門の入力の持ち主と、起動を待たせるか（src/director/plan-host.ts の PlanHost の一部） */
 type GateHost = {
   fireHold(issue: number, work: FireWork, now: number): number | null;
-  currentOwner(issue: number): string | null;
-  runOwner(issue: number): string | null;
+  owners(): Pick<OwnerStore, "currentOwner" | "runOwner">;
 };
 
 /** 控え（views）に出す済んだ Issue は、見直した新しい順にこの数まで */
 const VIEW_DONE_LIMIT = 20;
-
-export const HOUR_MS = 3_600_000;
 
 /** 決めるのには使わない（関門のほかの Issue の数え・GET /state・テストが読む） */
 export type PlanView = {
@@ -63,24 +67,30 @@ export const occupies = (turn: Turn, passed: boolean) =>
 
 type Queued = Pick<IssueRow, "refine_lane" | "queue_rank">;
 
-const queuedOf = (r: Queued): { lane?: RefineLane; rank?: number } => ({
+export const queuedOf = (r: Queued): { lane?: RefineLane; rank?: number } => ({
   ...(r.refine_lane === null ? {} : { lane: r.refine_lane }),
   ...(r.queue_rank === null ? {} : { rank: r.queue_rank }),
 });
 
-/** 古い時間帯の行は消さない */
-export function readsInHourOf(
-  sql: PlanSql,
-  now: number,
-  limit: number,
-): { calls: number; limit: number } {
-  const calls =
-    sql
-      .exec<{
-        calls: number;
-      }>("SELECT calls FROM plan_reads WHERE hour = ?", Math.floor(now / HOUR_MS))
-      .toArray()[0]?.calls ?? 0;
-  return { calls, limit };
+type GateInputs = { others: IssueState[]; owners: Map<number, string | null> };
+
+/** 控えの行を、関門が数える番と持ち主にする */
+export function gateStates(host: GateHost, rows: readonly GateRow[]): GateInputs {
+  const others = rows.map((r): IssueState => ({
+    ...initialState(r.issue),
+    turn: r.turn,
+    waitingSince: r.waiting_since,
+    work: gateWork(r),
+    passed: r.passed === 1,
+    ...queuedOf(r),
+  }));
+  const owners = new Map(
+    others.map((s): [number, string | null] => [
+      s.issue,
+      s.turn === "waiting" ? host.owners().currentOwner(s.issue) : host.owners().runOwner(s.issue),
+    ]),
+  );
+  return { others, owners };
 }
 
 /**
@@ -92,10 +102,7 @@ export function gateInputs(
   host: GateHost,
   issue: number,
   now: number | null,
-): {
-  others: IssueState[];
-  owners: Map<number, string | null>;
-} {
+): GateInputs {
   // 起動を待たせている・重なりで止めている待ちの Issue は、枠を取る候補に数えない（ほかの待ちをふさがない）
   const rows = gateRows(sql, issue).filter(
     (r) =>
@@ -105,39 +112,9 @@ export function gateInputs(
       (r.overlap_with === null &&
         host.fireHold(r.issue, { job: r.job, ...queuedOf(r) }, now) === null),
   );
-  const others = rows.map((r): IssueState => ({
-    ...initialState(r.issue),
-    turn: r.turn,
-    waitingSince: r.waiting_since,
-    work: gateWork(r),
-    passed: r.passed === 1,
-    ...queuedOf(r),
-  }));
-  const owners = new Map<number, string | null>([
-    ...others.map((s): [number, string | null] => [
-      s.issue,
-      s.turn === "waiting" ? host.currentOwner(s.issue) : host.runOwner(s.issue),
-    ]),
-    [issue, host.currentOwner(issue)],
-  ]);
+  const { others, owners } = gateStates(host, rows);
+  owners.set(issue, host.owners().currentOwner(issue));
   return { others, owners };
-}
-
-/** `GET /board` に要る値。持ち主は、待ちは今の持ち主・ほかは回の持ち主（枠の数えと同じ選び方） */
-export function boardOf(
-  planner: { views(): PlanView[]; readsInHour(now: number): BoardSnapshot["reads"] },
-  owners: Pick<GateHost, "currentOwner" | "runOwner">,
-  limits: BoardSnapshot["limits"],
-  now: number,
-): BoardSnapshot {
-  return {
-    rows: planner.views().map((v) => ({
-      ...v,
-      owner: v.turn === "waiting" ? owners.currentOwner(v.issue) : owners.runOwner(v.issue),
-    })),
-    reads: planner.readsInHour(now),
-    limits,
-  };
 }
 
 /**
@@ -164,7 +141,7 @@ export function canFinishOf(sql: PlanSql, issue: number, run: number): boolean {
   if (!issueRow(sql, issue)) return false;
   const ledger = loadLedger(sql, issue);
   const r = ledger.runs.find((x) => x.run === run);
-  return r !== undefined && r.end === null && run === lastRun(ledger);
+  return r?.end === null && run === lastRun(ledger);
 }
 
 export function currentRunOf(sql: PlanSql, issue: number): CurrentRun | null {
