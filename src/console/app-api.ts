@@ -87,7 +87,7 @@ export async function startApp(
   given: { body: unknown; consoleUrl: string },
 ): Promise<ApiAnswer & { cookie?: string }> {
   if (!isAdmin(env.CONSOLE_ADMINS, who.login)) {
-    return refuse(403, "GitHub App を作れるのは、管理する人だけです");
+    return refuse(403, "GitHub App を作れるのは、アカウントを管理する人だけです");
   }
   const body = (given.body ?? {}) as { account?: unknown; personal?: unknown; confirmed?: unknown };
   const account = accountName(body.account);
@@ -155,7 +155,7 @@ function askedOf(
   who: Session,
 ): Problem | { code: string; account: string } {
   if (!isAdmin(env.CONSOLE_ADMINS, who.login)) {
-    return { status: 403, error: "GitHub App を作れるのは、管理する人だけです" };
+    return { status: 403, error: "GitHub App を作れるのは、アカウントを管理する人だけです" };
   }
   const url = new URL(request.url);
   const state = url.searchParams.get("state") ?? "";

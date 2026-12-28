@@ -718,7 +718,7 @@ describe("切り替えの記録と GitHub App", () => {
   it("管理する人でなければ、URL を直に開いても App を作れない", async () => {
     adminApi().on("GET /api/apps", { admin: false, apps: [] });
     await openAt("/apps");
-    expect(await screen.findByText(/扱えるのは、管理する人だけです/u)).toBeTruthy();
+    expect(await screen.findByText(/扱えるのは、アカウントを管理する人だけです/u)).toBeTruthy();
     expect(screen.queryByRole("button", { name: "GitHub App を作る" })).toBeNull();
   });
 

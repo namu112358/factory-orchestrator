@@ -22,7 +22,7 @@ export function ClaudeKeyCard({ account, claude }: Props) {
         <CardDescription>
           登録すると、このアカウントのリポジトリに作られた Issue と、リファインメントを終えた Issue
           の題と本文を Claude API
-          に送り、危険度・手間・優先度のラベルを選びます。複数登録すると、上から順に使い、上限・残高不足・無効で使えないときは次のキーに回ります。登録・並べ替え・削除は、管理する人だけです。
+          に送り、危険度・手間・優先度のラベルを選びます。複数登録すると、上から順に使い、上限・残高不足・無効で使えないときは次のキーに回ります。登録・並べ替え・削除は、アカウントを管理する人だけです。
         </CardDescription>
       </CardHeader>
       <CardContent className="grid gap-4">

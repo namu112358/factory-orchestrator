@@ -171,7 +171,7 @@ export async function changeClaudeKeys(
   given: Given,
 ): Promise<ApiAnswer> {
   if (!isAdmin(env.CONSOLE_ADMINS, who.login)) {
-    return refuse(403, "Claude API のキーを登録できるのは、管理する人だけです");
+    return refuse(403, "Claude API のキーを登録できるのは、アカウントを管理する人だけです");
   }
   const first = parseClaudeKeyOrder(given.body);
   if (first !== null) return inTable(() => putFirst(env, account, first));
@@ -188,7 +188,7 @@ export async function removeClaudeKey(
   body: unknown,
 ): Promise<ApiAnswer> {
   if (!isAdmin(env.CONSOLE_ADMINS, who.login)) {
-    return refuse(403, "Claude API のキーを消せるのは、管理する人だけです");
+    return refuse(403, "Claude API のキーを消せるのは、アカウントを管理する人だけです");
   }
   const id = parseClaudeKeyId(body);
   if (id === null) return refuse(400, "消すキーの指定の形が合いません");
