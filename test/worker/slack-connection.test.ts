@@ -2,14 +2,18 @@
  * 管理画面での Slack の登録（src/console/slack-api.ts）と、本体の Worker がその値で動くこと
  * （src/dispatch/stored-connections.ts）。鍵・トークンはすべて作り物
  */
+import { createExecutionContext, createMessageBatch, getQueueResult } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { connectSlack, disconnectSlack, showSlack } from "../../src/console/slack-api.ts";
 import {
+  connectionsUnknown,
   forgetStoredConnections,
   withStoredConnections,
 } from "../../src/dispatch/stored-connections.ts";
+import app from "../../src/index.ts";
+import { SLACK_POST_URL, SLACK_QUEUE_NAME } from "../../src/slack/slack.ts";
 import { newKey } from "./support/stored-port.ts";
 
 const NOW = 1_800_000_000_000;
@@ -81,6 +85,12 @@ const worker = (key = mine, over: object = {}) =>
     SLACK_BOT_TOKEN?: string;
     SLACK_SIGNING_SECRET?: string;
   };
+
+const DOWN = {
+  prepare: () => {
+    throw new Error("D1_ERROR: Network connection lost.");
+  },
+};
 
 const STORED = { SLACK_BOT_TOKEN: TOKEN, SLACK_SIGNING_SECRET: SECRET };
 
@@ -156,12 +166,13 @@ describe("Slack の登録", () => {
 });
 
 describe("登録した値で動く本体の Worker", () => {
-  it("登録が無い・鍵を置いていない Worker は、渡した環境の値のまま動く", async () => {
+  it("登録が無い・ほかのアカウントだけが登録した Worker は、渡した環境の値のまま動く", async () => {
     const plain = worker();
     expect(await withStoredConnections(plain)).toBe(plain);
     await connect();
-    const keyless = { ...worker(), FIRE_PORTS_PRIVATE_KEY: "" };
-    expect(await withStoredConnections(keyless)).toBe(keyless);
+    forgetStoredConnections();
+    const elsewhere = worker(other, { GITHUB_REPOSITORY: "elsewhere/app" });
+    expect(await withStoredConnections(elsewhere)).toBe(elsewhere);
   });
 
   it("登録を消すと、1 分で環境の値に戻る", async () => {
@@ -172,30 +183,93 @@ describe("登録した値で動く本体の Worker", () => {
     expect(await withStoredConnections(worker(), NOW + 60_000)).toMatchObject(PLACED);
   });
 
-  it("開けない登録では、前の環境の値に戻さず、送らない", async () => {
+  it.each([
+    ["新しい公開鍵を置いた後", true, () => other.privateJwk],
+    ["新しい公開鍵を置く前", false, () => other.privateJwk],
+    ["鍵を外した後", false, () => ""],
+  ])("鍵を替えて開けない登録では、前の環境の値に戻さず、送らない（%s）", async (_, placed, key) => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     await connect();
-    await publish(other);
-    const got = await withStoredConnections(worker(other));
+    if (placed) await publish(other);
+    const got = await withStoredConnections(
+      worker(mine, { FIRE_PORTS_PRIVATE_KEY: key(), GITHUB_REPOSITORY: "Acme/app" }),
+    );
     expect(got.SLACK_BOT_TOKEN).toBeUndefined();
     expect(got.SLACK_SIGNING_SECRET).toBeUndefined();
+    if (!placed) return;
     expect((await showSlack(consoleEnv, BOSS, "acme")).body).toMatchObject({
       stored: { current: false },
     });
   });
 
-  it("D1 を読めない間は、前に読めた値のまま動く。1 度も読めていなければ、次の要求で読み直す", async () => {
+  it("D1 を読めない間は、前に読めた値のまま動く。1 度も読めていなければ、環境の値で動かず、次の要求で読み直す", async () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     await connect();
-    const down = worker(mine, {
-      DB: {
-        prepare: () => {
-          throw new Error("D1_ERROR: Network connection lost.");
-        },
-      },
-    });
-    expect(await withStoredConnections(down, NOW)).toBe(down);
+    const down = worker(mine, { DB: DOWN });
+    const unread = await withStoredConnections(down, NOW);
+    expect(connectionsUnknown(unread)).toBe(true);
+    expect(unread.SLACK_BOT_TOKEN).toBeUndefined();
     expect(await withStoredConnections(worker(), NOW + 1)).toMatchObject(STORED);
     expect(await withStoredConnections(down, NOW + 120_000)).toMatchObject(STORED);
+  });
+});
+
+describe("本体の Worker の入り口", () => {
+  const live = (over: object = {}) =>
+    ({
+      ...env,
+      ...worker(mine, { DIRECTOR_MODE: "live", SLACK_DIGEST_CHANNEL: "C0CCCCCCC", ...over }),
+    }) as unknown as Env;
+
+  const deliver = async (on: Env) => {
+    const body = {
+      kind: "digest",
+      id: `digest:${crypto.randomUUID()}`,
+      at: NOW,
+      count: 1,
+      groups: [],
+    };
+    const message = { id: "m-0", timestamp: new Date(NOW), attempts: 1, body };
+    const batch = createMessageBatch(SLACK_QUEUE_NAME, [message]);
+    await app.queue(batch, on);
+    return getQueueResult(batch, createExecutionContext());
+  };
+
+  const press = async (on: Env) => {
+    const timestamp = String(Math.floor(Date.now() / 1000));
+    const body = "payload=%7B%7D";
+    const utf8 = (text: string) => new TextEncoder().encode(text);
+    const hmac = { name: "HMAC", hash: "SHA-256" };
+    const key = await crypto.subtle.importKey("raw", utf8(SECRET), hmac, false, ["sign"]);
+    const mac = await crypto.subtle.sign("HMAC", key, utf8(`v0:${timestamp}:${body}`));
+    const signature = `v0=${new Uint8Array(mac).toHex()}`;
+    const headers = { "x-slack-request-timestamp": timestamp, "x-slack-signature": signature };
+    const init = { method: "POST", headers, body };
+    const request = new Request<unknown, IncomingRequestCfProperties>(
+      "https://worker.example/slack",
+      init,
+    );
+    return app.fetch(request, on, createExecutionContext());
+  };
+
+  it("登録したトークンで Slack に送り、登録した Signing Secret でボタンの署名を確かめる", async () => {
+    await connect();
+    const sent: (string | null)[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+      const request = new Request(input, init);
+      if (request.url === SLACK_POST_URL) sent.push(request.headers.get("authorization"));
+      return Promise.resolve(Response.json({ ok: true, channel: "C0CCCCCCC", ts: "1.1" }));
+    });
+    expect((await deliver(live())).explicitAcks).toEqual(["m-0"]);
+    expect(sent).toEqual([`Bearer ${TOKEN}`]);
+    expect((await press(live())).status).toBe(200);
+  });
+
+  it("登録があるかを読めない間は、知らせをキューに戻し、ボタンには 503 を返す", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const { explicitAcks, ...result } = await deliver(live({ DB: DOWN }));
+    expect(explicitAcks).toEqual([]);
+    expect(result.retryBatch.retry || result.retryMessages.length > 0).toBe(true);
+    expect((await press(live({ DB: DOWN }))).status).toBe(503);
   });
 });

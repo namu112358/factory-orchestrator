@@ -8,7 +8,7 @@ import { handleClaim, handleDone, handleOwner } from "./dispatch/routine.ts";
 import { handleInstalled, handleSessionPull } from "./dispatch/session-pull.ts";
 import { handleSessionWork } from "./dispatch/session-work.ts";
 import { recheckStoredApp, withStoredApp } from "./dispatch/stored-app.ts";
-import { withStoredConnections } from "./dispatch/stored-connections.ts";
+import { connectionsUnknown, withStoredConnections } from "./dispatch/stored-connections.ts";
 import { publishToConsole } from "./dispatch/stored-ports.ts";
 import { otherAccountCheck } from "./github/other-account.ts";
 import { forwardPendingSafely } from "./ingest/forward.ts";
@@ -61,6 +61,10 @@ async function receiveGithub(request: Request, env: Env): Promise<Response> {
   return fresh === null ? first : receive(fresh);
 }
 
+/** 登録した設定を読めない間は、署名を確かめられない */
+const settingsUnavailable = (): Response =>
+  Response.json({ error: "設定を読めません。時間をおいてやり直してください" }, { status: 503 });
+
 const ROUTES: Record<string, Route> = {
   "/health": { method: "GET", handle: handleHealth, unscoped: true },
   "/github": { method: "POST", handle: receiveGithub, unscoped: true },
@@ -77,7 +81,10 @@ const ROUTES: Record<string, Route> = {
   "/trial": { method: "POST", handle: (request, env) => handleLabelTrial(request, env) },
   "/slack": {
     method: "POST",
-    handle: (request, env) => handleSlackRequest(request, env, { reject: rejectJson }),
+    handle: (request, env) =>
+      connectionsUnknown(env)
+        ? Promise.resolve(settingsUnavailable())
+        : handleSlackRequest(request, env, { reject: rejectJson }),
     unscoped: true,
   },
   "/otlp/v1/logs": { method: "POST", handle: handleOtlpLogs },
@@ -142,6 +149,8 @@ function byRepository(
   return groups;
 }
 
+const SETTINGS_RETRY_SECONDS = 60;
+
 /** キューの名前はリポジトリごとに違うので、名前の終わりで見分ける（src/repository/core/queues.ts） */
 async function handleBatch(batch: MessageBatch<unknown>, env: Env): Promise<void> {
   const kind = queueKind(batch.queue);
@@ -152,7 +161,11 @@ async function handleBatch(batch: MessageBatch<unknown>, env: Env): Promise<void
     });
   }
   if (kind === "issue-label") return await handleIssueLabelBatch(batch, env);
-  if (kind === "slack") return await handleSlackBatch(batch, env);
+  if (kind === "slack") {
+    // 設定を読めないまま受けると、トークンが無いものとして、知らせを捨ててしまう
+    if (connectionsUnknown(env)) return batch.retryAll({ delaySeconds: SETTINGS_RETRY_SECONDS });
+    return await handleSlackBatch(batch, env);
+  }
   throw new Error(`知らないキューです: ${batch.queue}`);
 }
 
