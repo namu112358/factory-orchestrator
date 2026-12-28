@@ -218,6 +218,18 @@ describe("smellsOf", () => {
     assert.equal(found?.value, 5);
   });
 
+  it("文字の項目は、文字列はそのまま、無い値は空、数と真偽値は文字にして読む", () => {
+    const [text, missing, scalar] = smellsOf([
+      { ruleKey: "r", message: "m", snippet: "s", location: { path: "p" } },
+      { ruleKey: null, message: null, location: { path: null } },
+      { ruleKey: 1, message: 0, snippet: false, location: { path: 2.5 } },
+    ]);
+    const fields = ({ path, rule, message, code }: Smell): string[] => [path, rule, message, code];
+    assert.deepEqual(fields(text!), ["p", "r", "m", "s"]);
+    assert.deepEqual(fields(missing!), ["", "", "", ""]);
+    assert.deepEqual(fields(scalar!), ["2.5", "1", "0", "false"]);
+  });
+
   it("配列でない答えは受けない", () => {
     assert.throws(() => smellsOf({ issues: [] }), /配列でない/u);
   });
