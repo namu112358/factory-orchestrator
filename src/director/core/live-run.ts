@@ -57,7 +57,7 @@ export function liveRun<R extends Run>(o: {
   const { issue, runs, now } = o;
   const idle: Live<R> = { runs, active: null, nextAt: null, actions: [], stopping: [] };
   const last = runs.at(-1);
-  if (last === undefined || last.end !== null || last.job === "rereview") return idle;
+  if (last?.end !== null || last.job === "rereview") return idle;
   const { run } = last;
   const stopping: Stop[] = [
     { type: "end-run", issue, run, end: "stopped", at: now },
