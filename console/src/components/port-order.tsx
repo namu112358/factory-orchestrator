@@ -1,5 +1,5 @@
 import type { Port } from "../lib/api.ts";
-import { type FiredKind, isNumbered, portsFor } from "../lib/port-order.ts";
+import { byLogin, type FiredKind, isNumbered, portsFor } from "../lib/port-order.ts";
 import { KIND_WORDS } from "../lib/words.ts";
 
 const ROWS: readonly (readonly [FiredKind, string])[] = [
@@ -27,17 +27,15 @@ const isPlain = (own: readonly Port[]): boolean =>
 
 /** 仕事ごとに、どの起動用 API から使うか。1 つしか無い人は、迷わないので出さない */
 export function PortOrder({ ports }: Readonly<{ ports: readonly Port[] }>) {
-  const logins = [...new Set(ports.map((port) => port.login))];
-  const people = logins
-    .map((login) => ({ login, own: ports.filter((port) => port.login === login) }))
-    .filter(({ own }) => own.length > 1 && !isPlain(own));
-  return people.map(({ login, own }) => (
+  const people = byLogin(ports);
+  const shown = people.filter(({ own }) => own.length > 1 && !isPlain(own));
+  return shown.map(({ login, own }) => (
     <section
       key={login}
       className="grid gap-1 px-4 text-xs"
       aria-label={`${login} の起動用 API を使う順`}
     >
-      <h4 className="font-medium">使う順{logins.length > 1 && `（${login}）`}</h4>
+      <h4 className="font-medium">使う順{people.length > 1 && `（${login}）`}</h4>
       <dl className="grid gap-1 wrap-anywhere">
         {ROWS.map(([kind, word]) => (
           <div key={kind} className="flex flex-wrap gap-x-4">
