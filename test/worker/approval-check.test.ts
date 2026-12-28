@@ -69,7 +69,7 @@ class ApprovalGithub {
   onWrite = (): void => undefined;
   writeStatus = 201;
 
-  async answer(path: string, request: Request): Promise<Response | null> {
+  answer(path: string, request: Request): Response | null | Promise<Response> {
     if (path === "/graphql") return this.broken.shift()?.() ?? Response.json(this.read());
     if (path.startsWith("/compare/main...")) return this.compare();
     if (path === `/contents/${LIST}`) return this.complexityList(request);
