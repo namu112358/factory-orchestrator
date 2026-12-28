@@ -110,7 +110,7 @@ export function addingNow(
 }
 
 /** set: 自動で付けるラベルをこれ 1 つにする（null なら全部外す）。also は一緒に外す人の入力。drop: 挙げたラベルだけを外す */
-export type LabelWant =
+type LabelWant =
   | { kind: "set"; label: StatusLabel | null; also: StatusLabel[] }
   | { kind: "drop"; labels: StatusLabel[] }
   | { kind: "keep" };
@@ -185,13 +185,13 @@ export type Write =
   | { type: "labels"; issue: number; add: StatusLabel[]; remove: string[] }
   | { type: "field"; issue: number; field: string; value: string | null };
 
-export type Current = {
+type Current = {
   issue: number;
   labels: readonly string[];
   fields: Readonly<Record<string, string | number | null>>;
 };
 
-export type Want = {
+type Want = {
   phase: Phase;
   wait: WaitKind | null;
   /** 書き足す進め方（リファインメントの完了のときだけ） */

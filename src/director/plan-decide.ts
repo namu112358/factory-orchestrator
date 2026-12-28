@@ -46,7 +46,7 @@ import { gateInputs, occupies } from "./plan-views.ts";
 const LABEL_RESEND_MS = 10 * 60_000;
 
 type ReviewTiming = { started: number; readMs: number };
-export type ReviewMeta = { issue: number; cause: string; now: number; timing: ReviewTiming };
+type ReviewMeta = { issue: number; cause: string; now: number; timing: ReviewTiming };
 /** 決めた見直しの記録に足すもの（読めなかった見直しは null） */
 type ReviewPlan = {
   p: Plan;
