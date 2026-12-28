@@ -7,6 +7,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { verifyAccess } from "../../src/console/access.ts";
 import { MANIFEST_PERMISSIONS } from "../../src/console/core/manifest.ts";
 import { handleConsole } from "../../src/console/worker.ts";
+import { PORT_KINDS } from "../../src/dispatch/core/port-shapes.ts";
 import { candidatePorts, portAccounts, portOf } from "../../src/dispatch/core/ports.ts";
 import { portBookOf } from "../../src/dispatch/ports.ts";
 import { forgetStoredApps, withStoredApp } from "../../src/dispatch/stored-app.ts";
@@ -259,6 +260,16 @@ describe("口の API", () => {
     const book = portBookOf(await withStoredPorts(worker));
     expect(candidatePorts("Dev-A", "implement", book)).toEqual(["login:dev-a"]);
     expect(portOf("login:dev-a", book)).toEqual({ url: FIRE_URL, token: TOKEN });
+  });
+
+  it("どの仕事の口も登録できる", async () => {
+    await seed();
+    const a = await signIn("code-a");
+    for (const kind of PORT_KINDS) {
+      expect((await call(PORTS, { ...a, method: "PUT", body: port({ kind }) })).status).toBe(200);
+    }
+    const saved = await env.DB.prepare("SELECT kind FROM fire_ports").all<{ kind: string }>();
+    expect(saved.results.map((r) => r.kind).toSorted()).toEqual([...PORT_KINDS].toSorted());
   });
 
   it("人は、ほかの人の口を読めず、消せない。管理する人は、見て消せる", async () => {
