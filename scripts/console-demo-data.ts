@@ -86,14 +86,14 @@ const mergeModes: Row[] = [
 
 const trunkFeatures: Row = [
   `INSERT INTO trunk_feature_changes (repository, feature, from_on, to_on, changed_by, changed_at)
-   VALUES ('acme/website', 'merge-protection', NULL, 1, 'demo-user', ?)`,
+   VALUES ('acme/website', 'auto-merge', NULL, 1, 'demo-user', ?)`,
   AT,
 ];
 
 /** acme/website は Trunk を使う（Trunk は PR に列のチェックを付けないので、列のチェックは無しにする） */
 const SETTINGS = [
   '{"ISSUE_LABEL_WRITE":"false","MERGE_MODE":"hotl"}',
-  '{"MERGE_QUEUE_CHECK":"none","TRUNK_MERGE_PROTECTION":"true"}',
+  '{"MERGE_QUEUE_CHECK":"none","TRUNK_MERGE_PROTECTION":"true","TRUNK_AUTO_MERGE":"true"}',
 ];
 
 const pull = (repository: string, pr: number): Row => [
