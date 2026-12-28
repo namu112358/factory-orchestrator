@@ -9,7 +9,7 @@ import { adminApi, openAt } from "./support.tsx";
 
 const SLACK = "/api/accounts/acme/slack";
 const TOKEN = "xoxb-test-not-a-real-token-QX77";
-const SECRET = "0123456789abcdef0123456789abcdef";
+const SECRET = "0123456789abcdef".repeat(2);
 const STORED = {
   current: true,
   shown: { team: "Acme HQ", bot: "factory-acme" },

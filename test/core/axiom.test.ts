@@ -124,6 +124,16 @@ describe("Issue と回の足し方", () => {
     assert.deepEqual(sessionIdsByResource("metrics", input), [["s-9"]]);
   });
 
+  it("ID は intValue も文字列で読み、空の stringValue は飛ばして、後ろの同じキーの値を読む", () => {
+    const id = (value: unknown) => ({ key: "session.id", value });
+    const idsOf = (...attributes: unknown[]) =>
+      sessionIdsByResource("logs", logs([{ attrs: attributes, records: [] }]));
+    assert.deepEqual(idsOf(id({ intValue: 12 })), [["12"]]);
+    assert.deepEqual(idsOf(id({ intValue: "34" })), [["34"]]);
+    assert.deepEqual(idsOf(id({ stringValue: "" })), [[]]);
+    assert.deepEqual(idsOf(id({ stringValue: "" }), id({ stringValue: "s-1" })), [["s-1"]]);
+  });
+
   it("分かった回が 1 つなら resource に文字列で足す。元は変えない", () => {
     const input = logs([{ attrs: [str("service.name", "claude-code")], records: [rec("s-1")] }]);
     const before = JSON.stringify(input);

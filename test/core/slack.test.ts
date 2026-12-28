@@ -8,7 +8,9 @@ import { describe, it } from "node:test";
 import { initialState } from "../../src/director/core/gate.ts";
 import { parseSlackUsers } from "../../src/flow/core/slack-target.ts";
 import type { HumanReason, IssueState } from "../../src/flow/core/types.ts";
+import { issueReadRetrySeconds } from "../../src/slack/core/issue-read.ts";
 import { escapeSlack } from "../../src/slack/core/mrkdwn.ts";
+import { parseQuestionDoc } from "../../src/slack/core/questions.ts";
 import {
   ACTION_TEXT,
   classifySlack,
@@ -458,6 +460,22 @@ describe("問いのコメントの読み方", () => {
     assert.deepEqual(questionSections(body), ["*1. どれ*\n• 案\n\n• \n*2.*"]);
   });
 
+  it("同じ番号の見出しが 2 つあるコメントは、問いとして読まない", () => {
+    const body = (second: number) =>
+      [
+        "<!-- routines-metrics:questions run=1 -->",
+        "### 1. どれ",
+        "- A",
+        `### ${second}. 次`,
+        "- B",
+      ].join("\n");
+    assert.equal(parseQuestionDoc(body(1)), null);
+    assert.deepEqual(
+      parseQuestionDoc(body(2))?.questions.map((q) => q.number),
+      [1, 2],
+    );
+  });
+
   const FORMS: [string, string[], string][] = [
     [
       "箇条書きの行で始まる囲み",
@@ -881,6 +899,22 @@ describe("人待ちの再通知の ID", () => {
     assert.equal(remindId("abc"), "abc:remind");
     assert.equal(entryIdOf("abc:remind"), "abc");
     assert.equal(entryIdOf("abc"), "abc");
+  });
+});
+
+describe("DM の宛先の Issue を読めなかったとき", () => {
+  it("届かない・上限・5xx は、回数に応じた秒数で受け直す。ほかの答えは受け直さない", () => {
+    const headers = {};
+    const none = { "x-ratelimit-remaining": "0" };
+    const left = { "x-ratelimit-remaining": "1" };
+    assert.equal(issueReadRetrySeconds(undefined, 1), 30);
+    assert.equal(issueReadRetrySeconds({ status: 429, headers }, 1), 60);
+    assert.equal(issueReadRetrySeconds({ status: 403, headers: none }, 1), 60);
+    assert.equal(issueReadRetrySeconds({ status: 500, headers }, 1), 60);
+    assert.equal(issueReadRetrySeconds(undefined, 3), 120);
+    assert.equal(issueReadRetrySeconds({ status: 500, headers }, 3), 120);
+    assert.equal(issueReadRetrySeconds({ status: 403, headers: left }, 1), null);
+    assert.equal(issueReadRetrySeconds({ status: 404, headers: none }, 1), null);
   });
 });
 

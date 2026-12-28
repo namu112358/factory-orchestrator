@@ -5,20 +5,30 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 
 type Props = Readonly<{
   title: string;
-  description: ReactNode;
+  description: string;
+  /** いつも読まなくてよい決まり。畳んでおく */
+  more?: ReactNode;
   /** 読み直しの失敗（読めている中身は残す） */
   error: Error | null;
   children: ReactNode;
 }>;
 
-export function SettingsCard({ title, description, error, children }: Props) {
+export function SettingsCard({ title, description, more, error, children }: Props) {
   return (
     <Card>
       <CardHeader>
         <CardTitle>
           <h2>{title}</h2>
         </CardTitle>
-        <CardDescription>{description}</CardDescription>
+        <CardDescription className="grid gap-1">
+          <p>{description}</p>
+          {more !== undefined && (
+            <details>
+              <summary className="w-fit cursor-pointer text-xs">詳しく</summary>
+              <p className="pt-1">{more}</p>
+            </details>
+          )}
+        </CardDescription>
       </CardHeader>
       <CardContent>
         <QueryErrorNote error={error} />

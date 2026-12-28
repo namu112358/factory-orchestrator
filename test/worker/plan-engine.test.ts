@@ -542,7 +542,7 @@ describe("見直しが全部止まったことを、管理画面が読む控え�
         "SELECT json_extract(snapshot, '$.stoppedUntil') AS until FROM issue_snapshots",
       )
     )[0]?.until;
-  /** 上限を limit にし、控えを置き、送り待ちに積んだ「止まった」の記録を数えられるようにする */
+  /** 上限を limit にし、控えを置く */
   const limited = async (limit: string) => {
     const f = await Factory.create("live");
     f.extraVars = { PLAN_READS_PER_HOUR: limit };

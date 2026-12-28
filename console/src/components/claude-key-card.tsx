@@ -3,8 +3,8 @@ import { type FormEvent, useState } from "react";
 
 import { ClaudeKeyList } from "@/components/claude-key-list";
 import { ErrorNote } from "@/components/error-note";
+import { SettingsCard } from "@/components/settings-card";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 
@@ -14,18 +14,13 @@ type Props = Readonly<{ account: string; claude: Claude }>;
 
 export function ClaudeKeyCard({ account, claude }: Props) {
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>
-          <h2>Claude API のキー</h2>
-        </CardTitle>
-        <CardDescription>
-          登録すると、このアカウントのリポジトリに作られた Issue と、リファインメントを終えた Issue
-          の題と本文を Claude API
-          に送り、危険度・手間・優先度のラベルを選びます。複数登録すると、上から順に使い、上限・残高不足・無効で使えないときは次のキーに回ります。登録・並べ替え・削除は、アカウントを管理する人だけです。
-        </CardDescription>
-      </CardHeader>
-      <CardContent className="grid gap-4">
+    <SettingsCard
+      title="Claude API のキー"
+      description="Issue の題と本文を Claude API に送り、危険度・手間・優先度のラベルを選びます。"
+      more="送るのは、このアカウントのリポジトリに作られた Issue と、リファインメントを終えた Issue です。複数登録すると、上から順に使い、上限・残高不足・無効で使えないときは次のキーに回ります。登録・並べ替え・削除は、アカウントを管理する人だけです。"
+      error={null}
+    >
+      <div className="grid gap-6">
         <ClaudeKeyList account={account} claude={claude} />
         {claude.admin && claude.ready && <KeyForm account={account} />}
         {claude.admin && !claude.ready && (
@@ -33,8 +28,8 @@ export function ClaudeKeyCard({ account, claude }: Props) {
             本体の Worker を配ってから 1 時間以内に、登録できるようになります。
           </p>
         )}
-      </CardContent>
-    </Card>
+      </div>
+    </SettingsCard>
   );
 }
 

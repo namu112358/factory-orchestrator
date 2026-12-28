@@ -51,3 +51,15 @@
 4. 次の配りのまとめの「実行時カバレッジ」で、揃ったか（`complete`）を見ます。揃っていなければ、まとめに出た確かめの口の答えで、残りの段を見ます。
 
 片方の鍵しか無いときは、計数を付けずに配り、まとめに出します。止めるときは、`FALLOW_API_KEY` を消して配り直します（どの Worker も計数を付けずに配る。Worker に残った送るだけの鍵は、計数が無いので使われない）。
+
+## エージェントの skill を入れる・上げる
+
+`.claude/skills/fallow/` は、`node_modules` の Fallow の説明を指すだけの skill で、標準の道具が書きます。
+
+```bash
+node_modules/.bin/fallow setup agent install --harness claude --without guide --without mcp --without hooks
+rm -r .claude/skills/fallow-setup
+```
+
+- `fallow-setup` も一緒に書かれるので消します（入れるときにしか使わないため）。
+- `node_modules` が symlink の作業ディレクトリでは流しません。指すだけの skill でなく、説明の全文の写し（43 ファイル）が書かれるためです。

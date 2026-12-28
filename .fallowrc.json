@@ -33,6 +33,9 @@
     "test-only-dependency": "error",
     "duplicate-export-alias": "error",
     "re-export-cycle": "error",
+    // 管理画面（console/）の、`{...props}` をそのまま渡すだけの部品。export した部品は、Fallow が対象にしない。unused-component-prop は、
+    // ここの書き方（Readonly<{ … }>）の props を読めないので入れない（使わない props は SonarQube Cloud の S6767 が指摘する）
+    "thin-wrapper": "error",
     // ここから下は、Fallow 3 の既定で落としていて、4 で警告に下がったもの
     "high-cognitive-complexity": "error",
     "high-crap-score": "error",
@@ -48,6 +51,9 @@
     "route-collision": "error",
     "dynamic-segment-name-conflict": "error"
   },
+  // 見つからないもの: 名前を付け替えた呼び出し・innerHTML への代入・dangerouslySetInnerHTML・呼び出しの結果や添字に直に
+  // つなげた形（document.querySelector("a")?.insertAdjacentHTML(…)）・別の名前で持つ document（el.ownerDocument.write）など
+  "rulePacks": ["rule-packs/no-code-injection.jsonc"],
   // 重複を探す範囲と厳しさを、Fallow 3 の既定のままにする（4 の既定は、テストの台も外す）
   "duplication": {
     "mode": "exact",

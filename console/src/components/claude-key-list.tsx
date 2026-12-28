@@ -6,7 +6,7 @@ import { ErrorNote } from "@/components/error-note";
 import { Button } from "@/components/ui/button";
 
 import { type Claude, type ClaudeKey, putClaudeKeyFirst, removeClaudeKey } from "../lib/api.ts";
-import { formatTime, KEY_FAILURE_WORDS } from "../lib/words.ts";
+import { formatShortTime, KEY_FAILURE_WORDS } from "../lib/words.ts";
 
 export function ClaudeKeyList({
   account,
@@ -16,7 +16,7 @@ export function ClaudeKeyList({
   return (
     <ol aria-label="Claude API のキーを使う順">
       {keys.map((key, index) => (
-        <li key={key.id} className="grid gap-2 py-3 not-first:border-t">
+        <li key={key.id} className="py-4 not-first:border-t first:pt-0 last:pb-0">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <State
               stored={key}
@@ -47,8 +47,8 @@ function State({ stored: key, place, only }: StateProps) {
         {place}　…{key.key_tail}
       </p>
       <p className="text-xs text-muted-foreground">
-        登録 {formatTime(key.updated_at)}　{key.updated_by}
-        {key.used_at !== null && `　最後に使えた ${formatTime(key.used_at)}`}
+        登録 {formatShortTime(key.updated_at)}　{key.updated_by}
+        {key.used_at !== null && `　最後に使えた ${formatShortTime(key.used_at)}`}
       </p>
       {!key.current && (
         <p className="text-warning-text">鍵が替わって使えないので、登録し直してください。</p>
@@ -64,10 +64,12 @@ function Trouble({ stored: key, only }: Readonly<{ stored: ClaudeKey; only: bool
   const rest = only ? null : key.rest_until;
   return (
     <p className="text-sm text-warning-text">
-      {formatTime(key.failed_at)} に使えませんでした:{" "}
+      {formatShortTime(key.failed_at)} に使えませんでした:{" "}
       {KEY_FAILURE_WORDS[key.failure] ?? key.failure}
       {status}
-      {rest !== null && rest > Date.now() && `。${formatTime(rest)} まで、ほかのキーを先に使います`}
+      {rest !== null &&
+        rest > Date.now() &&
+        `。${formatShortTime(rest)} まで、ほかのキーを先に使います`}
     </p>
   );
 }
