@@ -257,6 +257,9 @@ jobs:
         run: pnpm run coverage:worker --shard="$SHARD"
         env:
           SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
+          # D1 と Durable Object の仮の置き場をメモリの上に作る。ランナーのディスクは fsync が遅くなることがあり、書き込みの多い
+          # テストが時間切れ（5 秒）で落ちるため
+          TMPDIR: /dev/shm
           # 落ちたテストをやり直して通ったことにしない（Mergify の既定は、やり直す）
           MERGIFY_TEST_RETRY_ENABLE: "false"
       - *summary
