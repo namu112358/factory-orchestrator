@@ -294,7 +294,8 @@ export function countReads(sql: PlanSql, now: number, calls: number): void {
   );
 }
 
-const STOPPED_KEY = "plan.stoppedUntil";
+/** 控えている、見直しが動き出す時刻 */
+export const STOPPED_KEY = "plan.stoppedUntil";
 
 /**
  * 見直しが全部止まっている時刻（止まっていなければ null）を控え、D1 に書き直すなら true。止まっている間に何度も書かない。

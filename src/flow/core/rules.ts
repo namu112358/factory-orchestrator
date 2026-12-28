@@ -135,6 +135,12 @@ export const GATE_CHECKS: readonly { name: string; appSlug: string; release: boo
 ];
 
 /**
+ * PR の危なさを Claude に判定させるジョブ（GitHub Actions）。危ないという判定でも成功で終わり、失敗は、判定できなかったことを表す。
+ * 続けて落ちたら知らせる（src/reconcile/judge-watch.ts）
+ */
+export const JUDGE_CHECK_NAMES: readonly string[] = ["risk-classify"];
+
+/**
  * PR の題と本文だけを読むチェック。直しても commit が替わらないので、ほかの失敗と見分ける（director/core/reassess.ts の fixNext）
  */
 export const BODY_CHECKS: readonly string[] = ["pr-title", "issue-link"];

@@ -34,7 +34,7 @@ import {
 } from "./session.ts";
 import { showStatus } from "./status-api.ts";
 import { changeTrunk, listTrunk } from "./trunk-api.ts";
-import { saveView } from "./view.ts";
+import { hasView, removeView, saveView } from "./view.ts";
 
 /**
  * 管理画面の Worker の、門と API（入り口は console/src/server.ts。docs/design/console.md）。
@@ -73,6 +73,21 @@ const redirect = (location: string, cookies: string[]): Response => {
 const callbackUrl = (request: Request): string => new URL("/auth/callback", request.url).href;
 
 type Checked = { key: string; sub: string };
+
+/**
+ * ログインしている人。Cookie は署名だけで確かめるので、ログアウトの前に写された Cookie も期限まで通ってしまう。
+ * D1 の控えが消えていれば通さない
+ */
+async function sessionOf(
+  request: Request,
+  env: ConsoleEnv,
+  signed: Checked,
+  now: number,
+): Promise<Session | null> {
+  const who = await openSession(signed.key, cookieOf(request, SESSION_COOKIE), signed.sub, now);
+  if (who === null) return null;
+  return (await hasView(env, who.view)) ? who : null;
+}
 
 /**
  * ログインに使う App。アカウントを名指ししたら、そのアカウントの App（管理画面から作ったもの・環境の値に置いたもの）で確かめる。
@@ -128,12 +143,18 @@ async function sessionFor(
   at: { signed: Checked; who: Person; now: number },
 ): Promise<Session> {
   const { signed, who, now } = at;
-  const before = await openSession(signed.key, cookieOf(request, SESSION_COOKIE), signed.sub, now);
+  const before = await sessionOf(request, env, signed, now);
   const same = before?.login.toLowerCase() === who.login.toLowerCase();
   const kept = same ? before.accounts.filter((name) => !who.repositories.has(name)) : [];
   const carried = same && kept.length > 0 ? { from: before.view, accounts: kept } : null;
   const exp = expiryOf(now, carried === null ? undefined : before?.exp);
-  const view = await saveView(env, { repositories: who.repositories, carried, now, exp });
+  const view = await saveView(env, {
+    repositories: who.repositories,
+    carried,
+    replaced: before?.view ?? null,
+    now,
+    exp,
+  });
   const accounts = [...kept, ...who.repositories.keys()].toSorted(byCodeUnit);
   return { login: who.login, accounts, view, sub: signed.sub, exp };
 }
@@ -188,7 +209,7 @@ async function appCreated(
   signed: Checked,
   d: Deps,
 ): Promise<Response> {
-  const who = await openSession(signed.key, cookieOf(request, SESSION_COOKIE), signed.sub, d.now());
+  const who = await sessionOf(request, env, signed, d.now());
   if (who === null) return signInFirst(env);
   const done = await finishApp(request, env, {
     who,
@@ -339,17 +360,37 @@ async function apps(request: Request, env: ConsoleEnv, who: Session): Promise<Re
   return json(started.status, started.body, headers);
 }
 
+/** 控えを消せなければ、写された Cookie が使えるままなので、ログアウトしたことにしない */
+async function logOut(request: Request, env: ConsoleEnv, who: Session): Promise<Response> {
+  if (request.method !== "DELETE") return json(405, { error: "使えないメソッドです" });
+  if (!sameSite(request)) return json(403, { error: "画面から呼んでください" });
+  try {
+    await removeView(env, who.view);
+  } catch (error) {
+    console.error("ログインの控えを消せませんでした", error);
+    return json(503, { error: "ログアウトできませんでした。もう一度押してください" });
+  }
+  return json(200, { signed_out: true }, { "set-cookie": setCookie(SESSION_COOKIE, "", 0) });
+}
+
+async function me(request: Request, env: ConsoleEnv, who: Session): Promise<Response> {
+  if (request.method !== "GET") return json(404, { error: "道がありません" });
+  const named = await loginAccounts(env);
+  return json(200, {
+    login: who.login,
+    accounts: who.accounts,
+    others: named.filter((account) => !who.accounts.includes(account)),
+  });
+}
+
+/** アカウントを選ばない道 */
+const OWN: Record<string, (request: Request, env: ConsoleEnv, who: Session) => Promise<Response>> =
+  { "/api/me": me, "/api/apps": apps, "/api/session": logOut };
+
 async function api(request: Request, env: ConsoleEnv, who: Session, d: Deps): Promise<Response> {
   const { pathname } = new URL(request.url);
-  if (pathname === "/api/me" && request.method === "GET") {
-    const named = await loginAccounts(env);
-    return json(200, {
-      login: who.login,
-      accounts: who.accounts,
-      others: named.filter((account) => !who.accounts.includes(account)),
-    });
-  }
-  if (pathname === "/api/apps") return apps(request, env, who);
+  const own = Object.hasOwn(OWN, pathname) ? OWN[pathname] : undefined;
+  if (own !== undefined) return own(request, env, who);
   const m = /^\/api\/accounts\/([a-z0-9-]+)\/([a-z-]+)$/u.exec(pathname);
   const name = m?.[2] ?? "";
   // constructor など、Object.prototype の名前を受け手として引かない
@@ -383,8 +424,7 @@ async function route(
 ): Promise<Response> {
   const { pathname } = new URL(request.url);
   if (!pathname.startsWith("/api/")) return page(request, env, signed, d);
-  const cookie = cookieOf(request, SESSION_COOKIE);
-  const who = await openSession(signed.key, cookie, signed.sub, d.now());
+  const who = await sessionOf(request, env, signed, d.now());
   if (who === null) return signInFirst(env);
   return api(request, env, who, d);
 }
