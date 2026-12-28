@@ -89,7 +89,7 @@ type ClaimRow = {
 };
 
 /** オーケストレーターが渡すもの。差し替えの口を引けるよう、enqueue などは呼ぶたびにオーケストレーターから引く */
-export type ClaimStoreHost = {
+type ClaimStoreHost = {
   /** オーケストレーターの数える包み */
   sql: SqlExec;
   enqueue(record: ClaimRecord | DoneRecord): void;

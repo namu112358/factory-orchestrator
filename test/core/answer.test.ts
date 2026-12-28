@@ -250,6 +250,35 @@ describe("答え待ちの行に答えを書く（answered）", () => {
     assert.notEqual(got, ledger);
   });
 
+  it("回の無い答え待ちは、問いを引かず、人待ちに入った時刻とコメントの時刻を比べる", () => {
+    const base = waiting();
+    const ledger = { ...base, waits: base.waits.map((w) => ({ ...w, run: null })) };
+    const since = ledger.waits.at(-1)!.since;
+    const asked = () => assert.fail("回の無い行で問いを引いた");
+    assert.equal(answered(ledger, asked, { commentId: 1, at: since }, T + 2_000), ledger);
+    const got = answered(ledger, asked, { commentId: 1, at: since + 1 }, T + 2_000);
+    assert.equal(got.waits.at(-1)?.answeredAt, T + 2_000);
+  });
+
+  it("問いの番号も終わりの時刻も無ければ、人待ちに入った時刻とコメントの時刻を比べる", () => {
+    const ledger = waiting();
+    const since = ledger.waits.at(-1)!.since;
+    for (const question of [null, { commentId: null, doneAt: null }]) {
+      const asked = () => question;
+      assert.equal(answered(ledger, asked, { commentId: 1, at: since }, T + 2_000), ledger);
+      const got = answered(ledger, asked, { commentId: 1, at: since + 1 }, T + 2_000);
+      assert.equal(got.waits.at(-1)?.answeredAt, T + 2_000);
+    }
+  });
+
+  it("もう答えが届いていれば、問いを引かず、台帳を変えない", () => {
+    const answer = { commentId: 900, at: T + 9_999 };
+    const first = answered(waiting(), () => null, answer, T + 2_000);
+    assert.equal(first.waits.at(-1)?.answeredAt, T + 2_000);
+    const asked = () => assert.fail("答えの届いた行で問いを引いた");
+    assert.equal(answered(first, asked, { ...answer, commentId: 901 }, T + 3_000), first);
+  });
+
   it("助けの人待ちには書かない（コメントで解くのは答え待ちだけ）", () => {
     const loop = after(
       [1, 2, 3].map((n) => run(n, "implement", "blocked")),

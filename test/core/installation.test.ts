@@ -20,6 +20,7 @@ describe("installationChange", () => {
     for (const action of ["created", "unsuspend"]) {
       assert.deepEqual(installationChange("installation", { ...payload, action }), {
         appId: 42,
+        person: null,
         add: ["owner/a", "owner/b"],
         remove: [],
       });
@@ -27,6 +28,7 @@ describe("installationChange", () => {
     for (const action of ["deleted", "suspend"]) {
       assert.deepEqual(installationChange("installation", { ...payload, action }), {
         appId: 42,
+        person: null,
         add: [],
         remove: ["owner/a", "owner/b"],
       });
@@ -41,7 +43,7 @@ describe("installationChange", () => {
         repositories_added: repos("owner/a"),
         repositories_removed: [],
       }),
-      { appId: 42, add: ["owner/a"], remove: [] },
+      { appId: 42, person: null, add: ["owner/a"], remove: [] },
     );
     assert.deepEqual(
       installationChange("installation_repositories", {
@@ -50,8 +52,20 @@ describe("installationChange", () => {
         repositories_added: [],
         repositories_removed: repos("owner/b"),
       }),
-      { appId: 42, add: [], remove: ["owner/b"] },
+      { appId: 42, person: null, add: [], remove: ["owner/b"] },
     );
+  });
+
+  it("入れた先が個人のアカウントのときだけ、そのログイン名を小文字で読む", () => {
+    const person = (account: unknown) =>
+      installationChange("installation", {
+        action: "created",
+        installation: { ...installation, account },
+        repositories: [],
+      })?.person;
+    assert.equal(person({ login: "Owner", type: "User" }), "owner");
+    assert.equal(person({ login: "Owner", type: "Organization" }), null);
+    assert.equal(person({ login: 7, type: "User" }), null);
   });
 
   it("足し外しの無い出来事・ほかの出来事・読めない本文は null", () => {
@@ -71,7 +85,7 @@ describe("installationChange", () => {
         action: "created",
         repositories: [{ full_name: "no-slash" }, { name: "x" }, 7, { full_name: "owner/ok" }],
       }),
-      { appId: null, add: ["owner/ok"], remove: [] },
+      { appId: null, person: null, add: ["owner/ok"], remove: [] },
     );
   });
 });

@@ -3,7 +3,7 @@
  * リポジトリごとに違う（Cloudflare のアカウントの中で名前は 1 つ）。名前の終わりで見分ける。1 つめのリポジトリの今の名前
  * （routines-metrics-fire など）も、この形に合う。
  */
-export type QueueKind = "fire" | "github-sync" | "issue-label" | "slack";
+type QueueKind = "fire" | "github-sync" | "issue-label" | "slack";
 
 const SUFFIXES: readonly [string, QueueKind][] = [
   ["-github-sync", "github-sync"],

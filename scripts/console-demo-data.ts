@@ -12,6 +12,8 @@ export const DEMO_TEAM = "https://demo.cloudflareaccess.com";
 /** Worker は `<ここ>/login/oauth/…` を GitHub として使う。人のブラウザは、見本のサーバーがそのまま送り返す */
 export const DEMO_GITHUB = "/demo-github";
 const REPOSITORIES = ["acme/app", "acme/website", "acme/legacy"];
+/** App は入っているのに、台帳に無いもの */
+const UNREGISTERED = "acme/new-app";
 /** 左上の切り替えから、もう 1 つの App でログインして足すアカウント */
 export const DEMO_SECOND = "demo-second";
 
@@ -284,7 +286,7 @@ export function demoOutside(accessKey: object): (url: URL, sent?: string) => Res
       repositories: [{ full_name: `${DEMO_SECOND}/shop` }],
     },
     [`${GITHUB_API}/user/installations/1/repositories`]: {
-      repositories: REPOSITORIES.map((name) => ({ full_name: name })),
+      repositories: [...REPOSITORIES, UNREGISTERED].map((name) => ({ full_name: name })),
     },
     "https://api.anthropic.com/v1/models": {
       data: [],

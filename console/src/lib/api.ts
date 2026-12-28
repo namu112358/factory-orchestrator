@@ -71,6 +71,8 @@ export type Repository = v.InferOutput<typeof repositorySchema>;
 
 const modesSchema = v.object({
   repositories: v.array(repositorySchema),
+  /** GitHub App は入っているのに、本体の Worker が見ていないもの */
+  unregistered: v.array(v.string()),
   changes: v.array(
     v.object({
       repository: v.string(),
@@ -404,6 +406,9 @@ export const meQuery = queryOptions({
   queryKey: ["me"],
   queryFn: async () => v.parse(meSchema, await request("/api/me")),
 });
+
+export const logOut = (): Promise<unknown> =>
+  request("/api/session", { method: "DELETE", body: {} });
 
 export const portsQuery = (account: string) =>
   queryOptions({

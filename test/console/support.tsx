@@ -95,6 +95,7 @@ export const portsAnswer = (over: Record<string, unknown> = {}) => ({
 export const modesAnswer = (over: Record<string, unknown> = {}) => ({
   repositories: [repository()],
   changes: [],
+  unregistered: [],
   ...over,
 });
 

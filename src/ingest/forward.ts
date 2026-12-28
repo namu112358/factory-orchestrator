@@ -97,7 +97,7 @@ export async function keepAside(
 export type Handover = "delivered" | "duplicate" | "inbox" | "failed";
 
 /** 待つ（テストで差し替える） */
-export type Sleep = (ms: number) => Promise<void>;
+type Sleep = (ms: number) => Promise<void>;
 
 const sleep: Sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -202,7 +202,7 @@ async function forwardRow(env: Env, row: InboxRow): Promise<void> {
 }
 
 /** failed: 次の回に試す・skipped: 失敗が続いて飛ばした・more: 上限で止め、残りがある */
-export type ForwardResult = { forwarded: number; failed: number; skipped: number; more: boolean };
+type ForwardResult = { forwarded: number; failed: number; skipped: number; more: boolean };
 
 type PendingRow = InboxRow & { attempts: number };
 
@@ -259,6 +259,17 @@ async function readPending(
   return results;
 }
 
+/** 1 行を渡す。渡せなければ失敗の回数を数える（投げない。続く行を止めないため） */
+async function tryForward(env: Env, row: PendingRow): Promise<"forwarded" | "failed" | "skipped"> {
+  try {
+    await forwardRow(env, row);
+    return "forwarded";
+  } catch (error) {
+    console.error("オーケストレーターへ渡し直せませんでした", row.delivery_id, error);
+    return (await noteFailure(env, row, error)) ? "skipped" : "failed";
+  }
+}
+
 /**
  * まだオーケストレーターに渡していない出来事を、受けた順に渡す（毎時の Cron から呼ぶ）。D1 を別のリポジトリの Worker と共有するので、
  * 自分のリポジトリ（GITHUB_REPOSITORY）の行だけを渡す。
@@ -284,14 +295,7 @@ export async function forwardPending(
     const results = await readPending(env, cursor, limit);
     for (const row of results) {
       tried++;
-      try {
-        await forwardRow(env, row);
-        result.forwarded++;
-      } catch (error) {
-        console.error("オーケストレーターへ渡し直せませんでした", row.delivery_id, error);
-        if (await noteFailure(env, row, error)) result.skipped++;
-        else result.failed++;
-      }
+      result[await tryForward(env, row)]++;
     }
     if (results.length < limit) return result;
     const last = results.at(-1)!;

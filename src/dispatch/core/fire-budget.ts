@@ -238,7 +238,7 @@ export function fireHoldUntil(
 }
 
 /** 登録の順に並ぶ。remaining: 口の残りとアカウントの残りの小さいほう・fallback: 仕事を指定した口の後に試す口 */
-export type PortRoom = {
+type PortRoom = {
   port: string;
   remaining: number;
   room: boolean;
