@@ -52,8 +52,8 @@ import {
   type IssueRow,
   loadLedger,
   saveLedger,
+  STOPPED_KEY,
   stopChanged,
-  stoppedAhead,
 } from "./plan-store.ts";
 import { dropTouch } from "./plan-touch.ts";
 import {
@@ -246,8 +246,8 @@ export class PlanEngine {
 
   /** 止まっている間なら、動き出す時刻を書き直す（止まった時に控えの行が無いと、書いても残らない）。積んだら true */
   restateStopped(now: number): boolean {
-    const until = stoppedAhead(this.host.kv, now);
-    if (until === null) return false;
+    const until = this.host.kv.get<number | null>(STOPPED_KEY) ?? null;
+    if (until === null || until <= now) return false;
     this.host.enqueue({ kind: "plan-stopped", until, at: now });
     return true;
   }

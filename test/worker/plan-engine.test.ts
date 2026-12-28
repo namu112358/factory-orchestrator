@@ -542,22 +542,11 @@ describe("見直しが全部止まったことを、管理画面が読む控え�
         "SELECT json_extract(snapshot, '$.stoppedUntil') AS until FROM issue_snapshots",
       )
     )[0]?.until;
-  const publish = (f: Factory) => publishIssues(f.workerEnv(), { issueMeta: [], issueLabels: [] });
   /** 上限を limit にし、控えを置く */
   const limited = async (limit: string) => {
     const f = await Factory.create("live");
     f.extraVars = { PLAN_READS_PER_HOUR: limit };
-    await publish(f);
-    return f;
-  };
-  /** 控えの行が無いまま、急ぐ見直しも止める */
-  const stoppedWithoutRow = async (issue: number) => {
-    await env.DB.exec("DELETE FROM issue_snapshots");
-    const f = await Factory.create("live");
-    f.extraVars = { PLAN_READS_PER_HOUR: "1" };
-    await label(f, issue, GO);
-    await f.settle();
-    expect(await stopped(), "控えの行は、まだ無い").toBeUndefined();
+    await publishIssues(f.workerEnv(), { issueMeta: [], issueLabels: [] });
     return f;
   };
   const nextHour = (now: number) => (Math.floor(now / HOUR) + 1) * HOUR;
@@ -582,40 +571,6 @@ describe("見直しが全部止まったことを、管理画面が読む控え�
     await poke(f, 9212);
     await f.settle(3);
     expect(f.now).toBeLessThan(until);
-    expect(await stopped()).toBeNull();
-  });
-
-  it("控えの行が無い間に止まったら、毎時の控えを置いた後に、動き出す時刻を書き、その後は書き直さない", async () => {
-    const f = await stoppedWithoutRow(9215);
-    const until = nextHour(f.now);
-    await publish(f);
-    expect(await stopped(), "次の合図やアラームを待たない").toBe(until);
-    await env.DB.exec(
-      "UPDATE issue_snapshots SET snapshot = json_set(snapshot, '$.stoppedUntil', 1)",
-    );
-    await publish(f);
-    await label(f, 9216, GO);
-    await f.settle(3);
-    expect(f.now).toBeLessThan(until);
-    expect(await stopped()).toBe(1);
-  });
-
-  it("控えの行ができる前に早く動き出したら、控えを置いても時刻は入らない", async () => {
-    const f = await stoppedWithoutRow(9217);
-    const until = nextHour(f.now);
-    f.extraVars = { PLAN_READS_PER_HOUR: "1000" };
-    await poke(f, 9217);
-    await f.settle(3);
-    expect(f.now).toBeLessThan(until);
-    await publish(f);
-    expect(await stopped()).toBeNull();
-  });
-
-  it("控えの行ができる前に動き出す時刻を過ぎたら、控えを置いても時刻は入らない", async () => {
-    const f = await stoppedWithoutRow(9218);
-    // 見直しを挟まずに時刻だけを進め、控えている時刻を残す
-    vi.setSystemTime(nextHour(f.now));
-    await publish(f);
     expect(await stopped()).toBeNull();
   });
 

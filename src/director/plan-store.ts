@@ -294,7 +294,8 @@ export function countReads(sql: PlanSql, now: number, calls: number): void {
   );
 }
 
-const STOPPED_KEY = "plan.stoppedUntil";
+/** 控えている、見直しが動き出す時刻 */
+export const STOPPED_KEY = "plan.stoppedUntil";
 
 /**
  * 見直しが全部止まっている時刻（止まっていなければ null）を控え、D1 に書き直すなら true。止まっている間に何度も書かない。
@@ -305,12 +306,6 @@ export function stopChanged(kv: SyncKvStorage, until: number | null, now: number
   if (until === null ? before === null || before <= now : until === before) return false;
   kv.put(STOPPED_KEY, until);
   return true;
-}
-
-/** 控えている、見直しが動き出す時刻（止まっていない・過ぎたなら null） */
-export function stoppedAhead(kv: SyncKvStorage, now: number): number | null {
-  const until = kv.get<number | null>(STOPPED_KEY) ?? null;
-  return until !== null && until > now ? until : null;
 }
 
 /** JSON の配列の文字列（壊れていれば null） */
