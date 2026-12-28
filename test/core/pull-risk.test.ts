@@ -149,6 +149,12 @@ describe("CODEOWNERS の当て方（ownedPaths）", () => {
     assert.deepEqual(owned("/a/**/z @a", "a/z", "a/b/c/z", "b/a/z"), ["a/z", "a/b/c/z"]);
   });
 
+  it("`?` は 1 文字、`**` を重ねた書き方も、すぐに答える", () => {
+    assert.deepEqual(owned("/a?.ts @a", "ab.ts", "a.ts", "a/.ts"), ["ab.ts"]);
+    const deep = "a/".repeat(60);
+    assert.deepEqual(owned(`/${"**/".repeat(40)}z @a`, `${deep}b`, `${deep}z`), [`${deep}z`]);
+  });
+
   it("後の行が勝ち、持ち主の無い行は外す。コメントは読まない", () => {
     const rules = "# 決まり\n* @a\n/docs/ # 外す\n/docs/key.md @b # 戻す\n";
     assert.deepEqual(owned(rules, "x", "docs/a.md", "docs/key.md"), ["x", "docs/key.md"]);
