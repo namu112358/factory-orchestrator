@@ -9,7 +9,7 @@ import { parseFacts } from "./core/modes.ts";
 import { isAdmin } from "./core/ports-input.ts";
 import { type ApiAnswer, type PortsEnv, refuse } from "./ports-api.ts";
 import type { Session } from "./session.ts";
-import { MALFORMED, whenReady, writeSetting } from "./settings-store.ts";
+import { MALFORMED, rowNamed, whenReady, writeSetting } from "./settings-store.ts";
 import { visible } from "./view.ts";
 
 /**
@@ -95,7 +95,7 @@ async function change(
 ): Promise<ApiAnswer> {
   const { repository, kind, limit } = asked;
   const { rows, base } = await read(env, who, account);
-  const row = rows.find((r) => r.repository.toLowerCase() === repository.toLowerCase());
+  const row = rowNamed(rows, repository);
   if (row === undefined) return refuse(400, "本体の Worker が見ていないリポジトリです");
   const current = limitsOf(row.settings, base);
   const refused = refusal(current, asked);
