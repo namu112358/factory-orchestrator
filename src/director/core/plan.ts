@@ -50,6 +50,7 @@ import {
 } from "../../flow/core/types.ts";
 import type { Observed, ObservedPull } from "../../github/core/observe.ts";
 import { attendedStep, drivenByAi, handsOff } from "./attended.ts";
+import { currentPull } from "./current-pull.ts";
 import { waitOfEnd } from "./end-wait.ts";
 import { initialState, selectToStart } from "./gate.ts";
 import { handover } from "./handover.ts";
@@ -468,23 +469,10 @@ function derive(ledger: Ledger, obs: Observed, now: number, autoRefine: boolean)
   const f = labelFlags(obs.labels);
   const mine = drivenByAi(runs, obs.pull);
 
-  // PR を作った回が無くても、AI の実装の回があれば、開いた PR を今の PR とする（回が PR を作って、まだ終わりを知らせていない）
   const made = runs.filter((r) => makesPull(r) && r.end === "pr-created");
   const lastMade = made.at(-1) ?? null;
-  let pull: ObservedPull | null = null;
-  if (obs.pull !== null) {
-    const p = obs.pull;
-    if (lastMade !== null) {
-      const boundElsewhere = made.some((r) => r !== lastMade && r.madePr === p.number);
-      if (lastMade.madePr === p.number) pull = p;
-      else if (lastMade.madePr === null && p.state === "open" && !boundElsewhere) {
-        pull = p;
-        acts.push({ type: "bind-pr", issue, run: lastMade.run, pr: p.number });
-      }
-    } else if (p.state === "open" && mine) {
-      pull = p;
-    }
-  }
+  const { pull, actions: bound } = currentPull({ issue, made, mine, seen: obs.pull });
+  acts.push(...bound);
   const openPull = pull?.state === "open" ? pull : null;
 
   // 2. 進行中の回の期限
