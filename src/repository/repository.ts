@@ -1,4 +1,5 @@
 import { type MergeMode, mergeModeOf } from "../flow/core/change-class.ts";
+import { mayUseTrunk } from "./core/merge-queue.ts";
 
 /**
  * D1 の記録の表のリポジトリの列（owner/name）に入れる値（docs/design/repositories.md）。
@@ -15,4 +16,16 @@ export function repositoryOf(env: { GITHUB_REPOSITORY?: string }): string {
 export const chosenMergeMode = (env: object): MergeMode | undefined => {
   const { MERGE_MODE } = env as { MERGE_MODE?: string };
   return MERGE_MODE ? mergeModeOf(MERGE_MODE) : undefined;
+};
+
+/** Trunk Merge Protection を入れたか。chosenMergeMode と同じく、任意の設定 */
+export const usesTrunkMergeProtection = (env: object): boolean =>
+  (env as { TRUNK_MERGE_PROTECTION?: string }).TRUNK_MERGE_PROTECTION === "true";
+
+/** Trunk Auto Merge を入れたか。合否のチェックの無いまま列に入れないように、Trunk Merge Protection も要る */
+export const usesTrunkAutoMerge = (env: object): boolean => {
+  const { TRUNK_AUTO_MERGE, MERGE_QUEUE_CHECK } = env as Record<string, string | undefined>;
+  return (
+    TRUNK_AUTO_MERGE === "true" && usesTrunkMergeProtection(env) && mayUseTrunk(MERGE_QUEUE_CHECK)
+  );
 };

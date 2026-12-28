@@ -260,8 +260,11 @@ export function encodeRequested(r: Requested | null | undefined): string | null 
 
 export function parseRequested(raw: string | null): Requested | null {
   const m = /^(?<pr>\d+):(?<sha>[0-9a-f]+):(?<at>\d+)(?::(?<tries>\d+))?$/u.exec(raw ?? "");
-  const g = m?.groups;
-  return g?.["sha"] === undefined
-    ? null
-    : { pr: Number(g["pr"]), sha: g["sha"], at: Number(g["at"]), tries: Number(g["tries"] ?? 0) };
+  if (m?.groups?.["sha"] === undefined) return null;
+  return {
+    pr: Number(m.groups["pr"]),
+    sha: m.groups["sha"],
+    at: Number(m.groups["at"]),
+    tries: Number(m.groups["tries"] ?? 0),
+  };
 }

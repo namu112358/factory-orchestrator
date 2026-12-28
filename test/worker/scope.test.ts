@@ -15,7 +15,7 @@ import {
   scopeFor,
   scopeOfPrefix,
   watchedScopes,
-  withOwnMergeMode,
+  withOwnSettings,
 } from "../../src/repository/scope.ts";
 import { newKey, register, STORED_URL } from "./support/stored-port.ts";
 
@@ -105,7 +105,7 @@ describe("Merge Mode（行の値と Worker の値）", () => {
     const scopes = await Promise.all([
       scopeOfPrefix(given, null),
       scopeFor(given, "owner/one"),
-      withOwnMergeMode(given),
+      withOwnSettings(given),
     ]);
     return [...scopes, ...(await watchedScopes(given))].map(
       (scoped) => (scoped as { MERGE_MODE?: string }).MERGE_MODE,
@@ -118,7 +118,19 @@ describe("Merge Mode（行の値と Worker の値）", () => {
     expect(await modesOf(autonomous)).toEqual(["hitl", "hitl", "hitl", "hitl"]);
   });
 
-  it("台帳を読めない間は、Worker の値が自律型でも慎重型にする", async () => {
+  it("Trunk の設定も、リポジトリの載っていない依頼では行の値にする", async () => {
+    const settings = {
+      TRUNK_MERGE_PROTECTION: "true",
+      TRUNK_AUTO_MERGE: "true",
+      MERGE_QUEUE_CHECK: "none",
+    };
+    await insert("owner/one", "live", JSON.stringify(settings));
+    expect(await withOwnSettings(own)).toMatchObject(settings);
+    await env.DB.prepare("UPDATE repositories SET mode = 'paused'").run();
+    expect(await withOwnSettings(own)).toMatchObject({ TRUNK_AUTO_MERGE: undefined });
+  });
+
+  it("台帳を読めない間は、Worker の値が自律型でも慎重型にし、Trunk の列にも入れない", async () => {
     await insert("owner/one", "live", JSON.stringify({ MERGE_MODE: "hitl" }));
     const DB = {
       prepare: () => {
@@ -126,6 +138,8 @@ describe("Merge Mode（行の値と Worker の値）", () => {
       },
     } as unknown as D1Database;
     expect(await modesOf({ ...autonomous, DB })).toEqual(["hitl", "hitl", "hitl", "hitl"]);
+    const trunk = { ...autonomous, DB, TRUNK_AUTO_MERGE: "true" };
+    expect(await withOwnSettings(trunk)).toMatchObject({ TRUNK_AUTO_MERGE: undefined });
   });
 });
 

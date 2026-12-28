@@ -14,7 +14,7 @@ import {
   type WaitRow,
 } from "../../src/director/core/plan.ts";
 import { LABELS } from "../../src/flow/core/labels.ts";
-import { HANDOVER_GRACE_MS } from "../../src/flow/core/rules.ts";
+import { HANDOVER_GRACE_MS, MAX_BLOCKED } from "../../src/flow/core/rules.ts";
 import type { Observed, ObservedPull } from "../../src/github/core/observe.ts";
 
 const T0 = Date.UTC(2026, 11, 16, 0, 0, 0);
@@ -288,5 +288,118 @@ describe("PR を開いて /done の前の実装の回を、人が止めた", () 
     assert.equal(p.wait, "human");
     assert.ok(p.actions.some((a) => a.type === "end-run" && a.end === "stopped" && a.run === 1));
     assert.ok(p.actions.some((a) => a.type === "stop-run"));
+  });
+});
+
+describe("人待ちの判定の境目", () => {
+  const answerWait: WaitRow = {
+    reason: "answer",
+    since: T0 + 11 * MIN,
+    labelWrittenAt: T0 + 11 * MIN,
+    releasedAt: T0 + 20 * MIN,
+    labelClearedAt: T0 + 20 * MIN,
+    run: 1,
+    sha: null,
+    toldAt: null,
+  };
+  const NOW = T0 + 60 * MIN;
+  const asked = observed({ labels: [...GO, LABELS.answer] });
+  const waitOf = (p: Plan) => p.actions.find((a) => a.type === "wait");
+
+  it("解いた答え待ちのラベルがまだ外れずに残っている: 人が止めたと読まず、合図のとおり進む", () => {
+    const l: Ledger = {
+      ...withRuns(blockedRun),
+      waits: [{ ...answerWait, labelClearedAt: null }],
+    };
+    const p = plan(l, asked, NOW);
+    assert.equal(p.phase, "implement-wait");
+    assert.equal(p.wait, null);
+    assert.ok(types(p).includes("fire"));
+  });
+
+  it("人待ちの間に、終えていない回が台帳に残っている: 「止めた」で終えて降ろし、次の見直しの時刻は無い", () => {
+    const working: RunRow = {
+      ...blockedRun,
+      run: 2,
+      requestedAt: NOW - 3 * MIN,
+      firedAt: NOW - 3 * MIN,
+      claimedAt: NOW - 2 * MIN,
+      end: null,
+      endedAt: null,
+    };
+    const l: Ledger = {
+      ...withRuns(blockedRun, working),
+      waits: [{ ...answerWait, releasedAt: null, labelClearedAt: null }],
+    };
+    const p = plan(l, asked, NOW);
+    assert.equal(p.phase, "human-wait");
+    assert.equal(p.wait, "answer");
+    assert.equal(p.nextAt, null);
+    assert.deepEqual(
+      p.actions.filter((a) => a.type === "end-run" || a.type === "stop-run"),
+      [
+        { type: "end-run", issue: ISSUE, run: 2, end: "stopped", at: NOW },
+        { type: "stop-run", issue: ISSUE, run: 2 },
+      ],
+    );
+  });
+
+  it("失敗で終わった回に、終わり方が求めるものと違う state:needs-answer が付いている: 人が止めた", () => {
+    const p = plan(withRuns({ ...blockedRun, end: "failed" }), asked, NOW);
+    assert.equal(p.phase, "human-wait");
+    assert.equal(p.wait, "human");
+  });
+
+  const solvedOthers: { title: string; run: RunRow; solved: WaitRow }[] = [
+    { title: "回", run: { ...blockedRun, run: 2 }, solved: answerWait },
+    {
+      title: "頭の commit",
+      run: { ...blockedRun, sha: "b1" },
+      solved: { ...answerWait, sha: "a1" },
+    },
+    { title: "理由", run: blockedRun, solved: { ...answerWait, reason: "missing" } },
+  ];
+  for (const { title, run, solved } of solvedOthers) {
+    it(`前に解いた人待ちと、${title} だけが違う: 人が止めたと読まず、答え待ちとして記録する`, () => {
+      const p = plan({ ...withRuns(run), waits: [solved] }, asked, NOW);
+      assert.equal(p.wait, "answer");
+      assert.deepEqual(waitOf(p), {
+        type: "wait",
+        issue: ISSUE,
+        reason: "answer",
+        labelWritten: true,
+        run: run.run,
+        sha: run.sha,
+      });
+    });
+  }
+
+  it("answer-loop で state:needs-answer だけが付いている: answer-loop の人待ちにし、ラベルは書き終えていない", () => {
+    const loop = Array.from({ length: MAX_BLOCKED }, (_, i) => ({ ...blockedRun, run: i + 1 }));
+    const p = plan(withRuns(...loop), asked, NOW);
+    assert.equal(p.wait, "answer-loop");
+    assert.deepEqual(waitOf(p), {
+      type: "wait",
+      issue: ISSUE,
+      reason: "answer-loop",
+      labelWritten: false,
+      run: MAX_BLOCKED,
+      sha: null,
+    });
+  });
+
+  it("理由のラベルを持たない人待ち（missing）が、合図がそろって解けた: 外し終えたとして解く", () => {
+    const missing: WaitRow = {
+      ...answerWait,
+      reason: "missing",
+      releasedAt: null,
+      labelClearedAt: null,
+    };
+    const l: Ledger = { ...withRuns(blockedRun), waits: [answerWait, missing] };
+    const p = plan(l, observed(), NOW);
+    assert.deepEqual(
+      p.actions.find((a) => a.type === "unwait"),
+      { type: "unwait", issue: ISSUE, labelCleared: true },
+    );
   });
 });

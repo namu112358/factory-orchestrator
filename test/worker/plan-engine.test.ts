@@ -4,6 +4,7 @@
  * 場面の記号は Issue #133 の表（R1〜R8・S1・S2・S5・P1〜P3・B3・E1・E2・T1・T2）と、PR #134 のレビューで足した場面。
  */
 import { runInDurableObject } from "cloudflare:test";
+import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { READ_RETRY_MS } from "../../src/director/plan.ts";
@@ -14,6 +15,7 @@ import {
   PULLFROG_APP_SLUG,
   PULLFROG_CHECK_NAME,
 } from "../../src/flow/core/rules.ts";
+import { publishIssues } from "../../src/telemetry/issue-snapshot.ts";
 import {
   clearRecords,
   count,
@@ -530,6 +532,57 @@ describe("壊す試験を plan で流す", () => {
     await f.advance(HOUR);
     await f.settle();
     expect(f.fire.fired).toBe(2);
+  });
+});
+
+describe("見直しが全部止まったことを、管理画面が読む控えに書く", () => {
+  const stopped = async () =>
+    (
+      await rows<{ until: number | null }>(
+        "SELECT json_extract(snapshot, '$.stoppedUntil') AS until FROM issue_snapshots",
+      )
+    )[0]?.until;
+  /** 上限を limit にし、控えを置き、送り待ちに積んだ「止まった」の記録を数えられるようにする */
+  const limited = async (limit: string) => {
+    const f = await Factory.create("live");
+    f.extraVars = { PLAN_READS_PER_HOUR: limit };
+    await publishIssues(f.workerEnv(), { issueMeta: [], issueLabels: [] });
+    return f;
+  };
+  const nextHour = (now: number) => (Math.floor(now / HOUR) + 1) * HOUR;
+
+  it("急ぐ見直しも止まったら、動き出す時刻を同じ時間帯に 1 回だけ書き、早く動き出したら消す", async () => {
+    const f = await limited("1");
+    const until = nextHour(f.now);
+    await label(f, 9211, GO);
+    await f.settle();
+    expect(await stopped()).toBe(until);
+    // 止まっている間の合図では、書き直さない
+    await env.DB.exec(
+      "UPDATE issue_snapshots SET snapshot = json_set(snapshot, '$.stoppedUntil', 1)",
+    );
+    await label(f, 9212, GO);
+    await f.settle(3);
+    expect(f.now).toBeLessThan(until);
+    expect(await f.planOf(9212), "見直していない").toBeUndefined();
+    expect(await stopped()).toBe(1);
+    // 上限を上げて配り直した
+    f.extraVars = { PLAN_READS_PER_HOUR: "1000" };
+    await poke(f, 9212);
+    await f.settle(3);
+    expect(f.now).toBeLessThan(until);
+    expect(await stopped()).toBeNull();
+  });
+
+  it("急がない見直しだけが止まっている間は、何も書かない", async () => {
+    const f = await limited("2");
+    f.github.labels.set(9213, new Set(GO));
+    f.github.labels.set(9214, new Set(GO));
+    await env.DB.exec("UPDATE issue_snapshots SET snapshot = '{}'");
+    await f.stub.planSweep([9213, 9214]);
+    await f.settle();
+    expect(f.fire.fired, "1 本読んだところで、急がないものだけ止まる").toBe(1);
+    expect(await rows("SELECT snapshot FROM issue_snapshots")).toEqual([{ snapshot: "{}" }]);
   });
 });
 

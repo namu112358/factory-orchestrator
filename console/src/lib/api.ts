@@ -279,6 +279,8 @@ const statusSchema = v.object({
       /** 本体の Worker がまだ控えを置いていなければ null */
       read_at: v.nullable(v.number()),
       last_fired_at: v.nullable(v.number()),
+      /** 見直しが全部止まっているとき、動き出す見込みの時刻 */
+      stopped_until: v.nullable(v.number()),
       issues: v.array(standingSchema),
     }),
   ),

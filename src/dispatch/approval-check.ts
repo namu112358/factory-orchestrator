@@ -6,6 +6,7 @@ import { exceptionReason } from "../flow/core/change-class.ts";
 import type { ApprovalCheckRequest } from "../github/core/approval-check.ts";
 import { namingOf } from "../repository/naming.ts";
 import { chosenMergeMode } from "../repository/repository.ts";
+import { appGithub, RETRY, Unanswered } from "./app-github.ts";
 import {
   alreadyAnswered,
   APPROVAL_CHECK_NAME,
@@ -18,24 +19,11 @@ import {
   type Rule,
   waitingReason,
 } from "./core/approval.ts";
-import { DEFAULT_RETRY_AFTER_SECONDS, type GithubVerdict, writeResult } from "./core/dispatch.ts";
+import { type GithubVerdict, writeResult } from "./core/dispatch.ts";
 import type { Deps } from "./deps.ts";
-import { githubCall, writeClient, writeTokenFor } from "./github-call.ts";
-import { notConfigured, REPOSITORY } from "./write.ts";
 
 /** 書いた後に読み直して、答えが替わっていれば書き直す回数。これでも替わり続ければ、後で受け直す */
 const PASSES = 2;
-
-const RETRY: GithubVerdict = { kind: "retry", delaySeconds: DEFAULT_RETRY_AFTER_SECONDS };
-
-/** GitHub に聞けなかった（やり直すかは verdict が決める） */
-class Unanswered extends Error {
-  readonly verdict: GithubVerdict;
-  constructor(verdict: GithubVerdict) {
-    super("GitHub に聞けませんでした");
-    this.verdict = verdict;
-  }
-}
 
 /**
  * Merge Mode を選んでいないリポジトリと、影では書かない。上限と 5xx は遅らせて受け直し、ほかの失敗はあきらめる
@@ -84,14 +72,7 @@ type Github = {
 };
 
 async function githubFor(env: Env, pr: number, attempts: number, d: Deps): Promise<Github> {
-  // 個人のトークンではチェックを書けないので倒さない。App のトークンを作れなければ、投げて受け直す
-  const appOnly = { ...env, GITHUB_WRITE_TOKEN: undefined };
-  const token = await writeTokenFor(appOnly as unknown as Env, d, "approval");
-  if (!token || !REPOSITORY.test(env.GITHUB_REPOSITORY ?? ""))
-    throw new Unanswered(notConfigured().verdict);
-  const { client, repo } = writeClient(env, token, d);
-  const ask = (route: string, params: object) =>
-    githubCall(d, () => client.request(route, { ...repo, ...params }), attempts);
+  const { ask, repo, appId } = await appGithub(env, attempts, d);
   const variables = { owner: repo.owner, name: repo.repo, number: pr };
   return {
     read: () => ask("POST /graphql", { query: APPROVAL_QUERY, variables }),
@@ -102,7 +83,7 @@ async function githubFor(env: Env, pr: number, attempts: number, d: Deps): Promi
         per_page: 100,
       });
       return alreadyAnswered(bodyOf(found), {
-        appId: (env as { GITHUB_APP_ID?: string }).GITHUB_APP_ID,
+        appId,
         reason,
       });
     },

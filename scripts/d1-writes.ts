@@ -16,88 +16,10 @@
  */
 import { byCodeUnit } from "../src/flow/core/order.ts";
 import { readArgs } from "./args.ts";
+import { splitStatements, type Statement } from "./sql-statements.ts";
 
 /** D1 の無料枠の 1 日の書き込みの上限（行） */
 export const DAILY_WRITE_LIMIT = 100_000;
-
-// ---- 文に分ける ----
-
-/** 1 つの文。text は注釈を除いた文、masked は文字列の中身を空にした文（キーワードを探す用） */
-export type Statement = { text: string; masked: string };
-
-const isTriggerStart = (masked: string): boolean =>
-  /^\s*CREATE\s+(?:TEMP\s+|TEMPORARY\s+)?TRIGGER\b/iu.test(masked);
-
-/**
- * SQL を文に分ける。`--`・`/* *\/` の注釈は除き、文字列（'…'）・引用した名前（"…"・`…`・[…]）の中の `;` では
- * 区切らない。CREATE TRIGGER の本体の `;` は、END の後の `;` まで区切らない。
- */
-export const splitStatements = (sql: string): Statement[] => {
-  const out: Statement[] = [];
-  let text = "";
-  let masked = "";
-  const flush = (): void => {
-    if (text.trim() !== "") out.push({ text: text.trim(), masked: masked.trim() });
-    text = "";
-    masked = "";
-  };
-  let i = 0;
-  while (i < sql.length) {
-    const c = sql[i]!;
-    const next = sql[i + 1];
-    if (c === "-" && next === "-") {
-      const end = sql.indexOf("\n", i);
-      i = end === -1 ? sql.length : end;
-      text += " ";
-      masked += " ";
-      continue;
-    }
-    if (c === "/" && next === "*") {
-      const end = sql.indexOf("*/", i + 2);
-      i = end === -1 ? sql.length : end + 2;
-      text += " ";
-      masked += " ";
-      continue;
-    }
-    if (c === "'" || c === '"' || c === "`" || c === "[") {
-      const close = c === "[" ? "]" : c;
-      let j = i + 1;
-      while (j < sql.length) {
-        if (sql[j] === close) {
-          // '' と "" は中の引用符
-          if ((close === "'" || close === '"') && sql[j + 1] === close) {
-            j += 2;
-            continue;
-          }
-          break;
-        }
-        j++;
-      }
-      const lit = sql.slice(i, Math.min(j + 1, sql.length));
-      text += lit;
-      // 文字列は中身を空に、引用した名前はそのまま（名前として読む）
-      masked += c === "'" ? "''" : lit;
-      i = j + 1;
-      continue;
-    }
-    if (c === ";") {
-      if (isTriggerStart(masked) && !/\bEND\s*$/iu.test(masked)) {
-        text += c;
-        masked += c;
-        i++;
-        continue;
-      }
-      flush();
-      i++;
-      continue;
-    }
-    text += c;
-    masked += c;
-    i++;
-  }
-  flush();
-  return out;
-};
 
 // ---- 名前 ----
 
@@ -174,40 +96,54 @@ const splitTop = (s: string): string[] => {
   return parts.map((p) => p.trim()).filter((p) => p !== "");
 };
 
+/** 表の制約（列の定義でないもの）の頭 */
+const TABLE_CONSTRAINT = /^(?:CONSTRAINT\s+\S+\s+)?(PRIMARY\s+KEY|UNIQUE|CHECK|FOREIGN\s+KEY)\b/iu;
+
+/** 列の名前 → 型（大文字に揃える。型が無ければ空） */
+type ColumnTypes = ReadonlyMap<string, string>;
+
+const columnTypesOf = (parts: string[]): ColumnTypes => {
+  const columns = parts.filter((p) => !TABLE_CONSTRAINT.test(p)).map((p) => columnOf(p));
+  const typeOf = (rest: string): string => /^[A-Za-z]+/u.exec(rest)?.[0].toUpperCase() ?? "";
+  return new Map(columns.flatMap((c) => (c ? [[c.name, typeOf(c.rest)] as const] : [])));
+};
+
+/** 表の制約の PRIMARY KEY (…) が、INTEGER の 1 列だけ（rowid の別名）か */
+const isRowidPrimaryKey = (constraint: string, types: ColumnTypes): boolean => {
+  const open = constraint.indexOf("(");
+  if (open === -1) return false;
+  const cols = splitTop(constraint.slice(open + 1, matchParen(constraint, open)));
+  const only = cols.length === 1 ? /^\S+/u.exec(cols[0]!)?.[0] : undefined;
+  return only !== undefined && types.get(unquote(only)) === "INTEGER";
+};
+
+/** 表の制約が作る索引の数。kind は TABLE_CONSTRAINT が読んだ種類 */
+const constraintIndexCount = (kind: string, constraint: string, types: ColumnTypes): number => {
+  if (/^UNIQUE$/iu.test(kind)) return 1;
+  if (/^PRIMARY/iu.test(kind)) return isRowidPrimaryKey(constraint, types) ? 0 : 1;
+  return 0;
+};
+
+/** 列の定義が作る索引の数 */
+const columnIndexCount = (part: string, types: ColumnTypes): number => {
+  const column = columnOf(part);
+  if (!column) return 0;
+  const uniques = column.rest.match(/\bUNIQUE\b/giu)?.length ?? 0;
+  const keyed = /\bPRIMARY\s+KEY\b/iu.test(column.rest) && types.get(column.name) !== "INTEGER";
+  return keyed ? uniques + 1 : uniques;
+};
+
 /**
  * CREATE TABLE の本体から、自動で作られる索引の数を数える。UNIQUE は 1 つずつ、PRIMARY KEY は 1 つ
  * （INTEGER PRIMARY KEY の 1 列だけのものは rowid なので数えない）。
  */
 export const autoIndexCount = (body: string): number => {
   const parts = splitTop(body);
-  const types = new Map<string, string>();
-  const constraintRe = /^(?:CONSTRAINT\s+\S+\s+)?(PRIMARY\s+KEY|UNIQUE|CHECK|FOREIGN\s+KEY)\b/iu;
-  for (const part of parts) {
-    if (constraintRe.test(part)) continue;
-    const column = columnOf(part);
-    if (!column) continue;
-    const type = /^([A-Za-z]+)/u.exec(column.rest.trim())?.[1] ?? "";
-    types.set(column.name, type.toUpperCase());
-  }
+  const types = columnTypesOf(parts);
   let n = 0;
   for (const part of parts) {
-    const c = constraintRe.exec(part);
-    if (c) {
-      const kind = c[1]!.toUpperCase().replaceAll(/\s+/gu, " ");
-      if (kind === "UNIQUE") n++;
-      if (kind === "PRIMARY KEY") {
-        const open = part.indexOf("(");
-        const cols = open === -1 ? [] : splitTop(part.slice(open + 1, matchParen(part, open)));
-        const only = cols.length === 1 ? /^\S+/u.exec(cols[0]!)?.[0] : undefined;
-        const rowid = only !== undefined && types.get(unquote(only)) === "INTEGER";
-        if (!rowid) n++;
-      }
-      continue;
-    }
-    const column = columnOf(part);
-    if (!column) continue;
-    if (/\bPRIMARY\s+KEY\b/iu.test(column.rest) && types.get(column.name) !== "INTEGER") n++;
-    n += (column.rest.match(/\bUNIQUE\b/giu) ?? []).length;
+    const kind = TABLE_CONSTRAINT.exec(part)?.[1];
+    n += kind ? constraintIndexCount(kind, part, types) : columnIndexCount(part, types);
   }
   return n;
 };
@@ -335,142 +271,162 @@ const writes = (
   return { rows: n * (1 + k), detail: `${what} ${n} 行 × (1 + 索引 ${k})` };
 };
 
-const apply = (ctx: Ctx, st: Statement): Result => {
-  const s = st.masked;
-  let m: RegExpExecArray | null;
-
-  m = new RegExp(
+/** 文の種類ごとの関数は、masked の文を受け、その種類の文でなければ null を返す */
+const applyCreateTable = (ctx: Ctx, s: string): Result | null => {
+  const m = new RegExp(
     String.raw`^CREATE\s+(?:TEMP\s+|TEMPORARY\s+)?TABLE\s+(IF\s+NOT\s+EXISTS\s+)?${NAME}\s*`,
     "iu",
   ).exec(s);
-  if (m) {
-    const name = unquote(m[2]!);
-    const rest = s.slice(m[0].length);
-    if (/^AS\b/iu.test(rest)) return { kind: "unknown", rows: 0, detail: "CREATE TABLE … AS" };
-    if (m[1] && ctx.schema.tables.has(name)) return { kind: "schema", rows: 0, detail: "" };
-    dropTable(ctx, name);
-    const t: Table = {
-      indexes: new Set(),
-      rows: ctx.counting ? 0 : undefined,
-      added: 0,
-      origin: name,
-    };
-    ctx.schema.tables.set(name, t);
-    const open = s.indexOf("(", m[0].length - 1);
-    if (open !== -1) {
-      const auto = autoIndexCount(s.slice(open + 1, matchParen(s, open)));
-      for (let i = 1; i <= auto; i++) addIndex(ctx, name, `sqlite_autoindex_${name}_${i}`);
-    }
-    return { kind: "schema", rows: 0, detail: "" };
+  if (!m) return null;
+  const name = unquote(m[2]!);
+  const rest = s.slice(m[0].length);
+  if (/^AS\b/iu.test(rest)) return { kind: "unknown", rows: 0, detail: "CREATE TABLE … AS" };
+  if (m[1] && ctx.schema.tables.has(name)) return { kind: "schema", rows: 0, detail: "" };
+  dropTable(ctx, name);
+  const t: Table = {
+    indexes: new Set(),
+    rows: ctx.counting ? 0 : undefined,
+    added: 0,
+    origin: name,
+  };
+  ctx.schema.tables.set(name, t);
+  const open = s.indexOf("(", m[0].length - 1);
+  if (open !== -1) {
+    const auto = autoIndexCount(s.slice(open + 1, matchParen(s, open)));
+    for (let i = 1; i <= auto; i++) addIndex(ctx, name, `sqlite_autoindex_${name}_${i}`);
   }
+  return { kind: "schema", rows: 0, detail: "" };
+};
 
-  m = new RegExp(
+const applyCreateIndex = (ctx: Ctx, s: string): Result | null => {
+  const m = new RegExp(
     String.raw`^CREATE\s+(?:UNIQUE\s+)?INDEX\s+(IF\s+NOT\s+EXISTS\s+)?${NAME}\s+ON\s+${NAME}`,
     "iu",
   ).exec(s);
-  if (m) {
-    const index = unquote(m[2]!);
-    const table = unquote(m[3]!);
-    if (m[1] && ctx.schema.indexes.has(index))
-      return { kind: "create-index", rows: 0, detail: "同じ名前の索引がある（作らない）" };
-    const n = ctx.counting ? rowsOf(ctx, table) : 0;
-    addIndex(ctx, table, index);
-    return { kind: "create-index", rows: n, detail: `${table} ${n} 行` };
-  }
+  if (!m) return null;
+  const index = unquote(m[2]!);
+  const table = unquote(m[3]!);
+  if (m[1] && ctx.schema.indexes.has(index))
+    return { kind: "create-index", rows: 0, detail: "同じ名前の索引がある（作らない）" };
+  const n = ctx.counting ? rowsOf(ctx, table) : 0;
+  addIndex(ctx, table, index);
+  return { kind: "create-index", rows: n, detail: `${table} ${n} 行` };
+};
 
-  m = new RegExp(String.raw`^DROP\s+INDEX\s+${IF_EXISTS}${NAME}`, "iu").exec(s);
-  if (m) {
-    const index = unquote(m[1]!);
-    const table = ctx.schema.indexes.get(index);
-    if (table !== undefined) ctx.schema.tables.get(table)?.indexes.delete(index);
-    ctx.schema.indexes.delete(index);
-    return { kind: "schema", rows: 0, detail: "" };
+/** DROP INDEX と DROP TABLE */
+const applyDrop = (ctx: Ctx, s: string): Result | null => {
+  const m = new RegExp(String.raw`^DROP\s+(INDEX|TABLE)\s+${IF_EXISTS}${NAME}`, "iu").exec(s);
+  if (!m) return null;
+  const name = unquote(m[2]!);
+  if (/^TABLE$/iu.test(m[1]!)) dropTable(ctx, name);
+  else {
+    const table = ctx.schema.indexes.get(name);
+    if (table !== undefined) ctx.schema.tables.get(table)?.indexes.delete(name);
+    ctx.schema.indexes.delete(name);
   }
+  return { kind: "schema", rows: 0, detail: "" };
+};
 
-  m = new RegExp(String.raw`^DROP\s+TABLE\s+${IF_EXISTS}${NAME}`, "iu").exec(s);
-  if (m) {
-    dropTable(ctx, unquote(m[1]!));
-    return { kind: "schema", rows: 0, detail: "" };
+const applyAlterTable = (ctx: Ctx, s: string): Result | null => {
+  const m = new RegExp(String.raw`^ALTER\s+TABLE\s+${NAME}\s+`, "iu").exec(s);
+  if (!m) return null;
+  const from = unquote(m[1]!);
+  const rest = s.slice(m[0].length);
+  const rename = new RegExp(String.raw`^RENAME\s+TO\s+${NAME}`, "iu").exec(rest);
+  if (rename) {
+    const to = unquote(rename[1]!);
+    const t = tableOf(ctx, from);
+    ctx.schema.tables.delete(from);
+    dropTable(ctx, to);
+    ctx.schema.tables.set(to, t);
+    for (const ix of t.indexes) ctx.schema.indexes.set(ix, to);
+    return { kind: "rename", rows: 0, detail: `${from} → ${to}` };
   }
+  if (/^ADD\b/iu.test(rest)) return { kind: "add-column", rows: 0, detail: "" };
+  if (/^(?:RENAME|DROP)\b/iu.test(rest)) return { kind: "schema", rows: 0, detail: "" };
+  return { kind: "unknown", rows: 0, detail: "" };
+};
+
+/** INSERT … SELECT の元の表（CTE でない最初の FROM の表） */
+const insertSourceTable = (select: string): string | undefined => {
+  const ctes = cteNames(select);
+  for (const f of select.matchAll(new RegExp(String.raw`\bFROM\s+${NAME}`, "giu"))) {
+    const name = unquote(f[1]!);
+    if (!ctes.has(name)) return name;
+  }
+  return undefined;
+};
+
+/** INSERT と REPLACE。WITH … INSERT は数えられない文にする */
+const applyInsert = (ctx: Ctx, s: string): Result | null => {
+  const m = new RegExp(
+    String.raw`^(?:INSERT\s+(?:OR\s+\w+\s+)?|REPLACE\s+)INTO\s+${NAME}`,
+    "iu",
+  ).exec(s);
+  if (!m) return null;
+  const table = unquote(m[1]!);
+  let rest = s.slice(m[0].length).trimStart();
+  if (/^AS\s/iu.test(rest)) rest = rest.replace(/^AS\s+\S+\s*/iu, "");
+  if (rest.startsWith("(")) rest = rest.slice(matchParen(rest, 0) + 1).trimStart();
+  if (/^DEFAULT\s+VALUES\b/iu.test(rest)) {
+    const w = writes(ctx, table, 1, "DEFAULT VALUES");
+    addRows(ctx, table, 1);
+    return { kind: "insert-values", rows: w.rows, detail: w.detail };
+  }
+  const values = /^VALUES\b/iu.exec(rest);
+  if (values) {
+    const n = countTuples(rest.slice(values[0].length));
+    const w = writes(ctx, table, n, "VALUES");
+    addRows(ctx, table, n);
+    return { kind: "insert-values", rows: w.rows, detail: w.detail };
+  }
+  const source = insertSourceTable(rest);
+  if (source === undefined) return { kind: "unknown", rows: 0, detail: "元の表が分からない" };
+  const n = rowsOf(ctx, source);
+  const w = writes(ctx, table, n, source);
+  addRows(ctx, table, n);
+  return { kind: "insert-select", rows: w.rows, detail: `${w.detail} → ${table}` };
+};
+
+const applyUpdate = (ctx: Ctx, s: string): Result | null => {
+  const m = new RegExp(String.raw`^UPDATE\s+(?:OR\s+\w+\s+)?${NAME}`, "iu").exec(s);
+  if (!m) return null;
+  const table = unquote(m[1]!);
+  const w = writes(ctx, table, rowsOf(ctx, table), table);
+  return { kind: "update", rows: w.rows, detail: w.detail };
+};
+
+const applyDelete = (ctx: Ctx, s: string): Result | null => {
+  const m = new RegExp(String.raw`^DELETE\s+FROM\s+${NAME}`, "iu").exec(s);
+  if (!m) return null;
+  const table = unquote(m[1]!);
+  const w = writes(ctx, table, rowsOf(ctx, table), table);
+  const t = tableOf(ctx, table);
+  t.rows = 0;
+  t.added = 0;
+  return { kind: "delete", rows: w.rows, detail: w.detail };
+};
+
+const apply = (ctx: Ctx, st: Statement): Result => {
+  const s = st.masked;
+  const changed =
+    applyCreateTable(ctx, s) ??
+    applyCreateIndex(ctx, s) ??
+    applyDrop(ctx, s) ??
+    applyAlterTable(ctx, s);
+  if (changed) return changed;
 
   if (/^(?:CREATE(?:\s+TEMP(?:ORARY)?)?|DROP)\s+(?:VIEW|TRIGGER)\b/iu.test(s))
     return { kind: "schema", rows: 0, detail: "" };
 
-  m = new RegExp(String.raw`^ALTER\s+TABLE\s+${NAME}\s+`, "iu").exec(s);
-  if (m) {
-    const from = unquote(m[1]!);
-    const rest = s.slice(m[0].length);
-    const rename = new RegExp(String.raw`^RENAME\s+TO\s+${NAME}`, "iu").exec(rest);
-    if (rename) {
-      const to = unquote(rename[1]!);
-      const t = tableOf(ctx, from);
-      ctx.schema.tables.delete(from);
-      dropTable(ctx, to);
-      ctx.schema.tables.set(to, t);
-      for (const ix of t.indexes) ctx.schema.indexes.set(ix, to);
-      return { kind: "rename", rows: 0, detail: `${from} → ${to}` };
-    }
-    if (/^ADD\b/iu.test(rest)) return { kind: "add-column", rows: 0, detail: "" };
-    if (/^(?:RENAME|DROP)\b/iu.test(rest)) return { kind: "schema", rows: 0, detail: "" };
-    return { kind: "unknown", rows: 0, detail: "" };
-  }
-
-  // 数える文（前のマイグレーションを読むときは数えない）
+  // ここから後は数える文（前のマイグレーションを読むときは数えない）
   if (!ctx.counting) return { kind: "schema", rows: 0, detail: "" };
 
-  // WITH … INSERT は数えられない文にする
-  m = new RegExp(String.raw`^(?:INSERT\s+(?:OR\s+\w+\s+)?|REPLACE\s+)INTO\s+${NAME}`, "iu").exec(s);
-  if (m) {
-    const table = unquote(m[1]!);
-    let rest = s.slice(m[0].length).trimStart();
-    if (/^AS\s/iu.test(rest)) rest = rest.replace(/^AS\s+\S+\s*/iu, "");
-    if (rest.startsWith("(")) rest = rest.slice(matchParen(rest, 0) + 1).trimStart();
-    if (/^DEFAULT\s+VALUES\b/iu.test(rest)) {
-      const w = writes(ctx, table, 1, "DEFAULT VALUES");
-      addRows(ctx, table, 1);
-      return { kind: "insert-values", rows: w.rows, detail: w.detail };
-    }
-    const values = /^VALUES\b/iu.exec(rest);
-    if (values) {
-      const n = countTuples(rest.slice(values[0].length));
-      const w = writes(ctx, table, n, "VALUES");
-      addRows(ctx, table, n);
-      return { kind: "insert-values", rows: w.rows, detail: w.detail };
-    }
-    const ctes = cteNames(rest);
-    let source: string | undefined;
-    for (const f of rest.matchAll(new RegExp(String.raw`\bFROM\s+${NAME}`, "giu"))) {
-      const name = unquote(f[1]!);
-      if (!ctes.has(name)) {
-        source = name;
-        break;
-      }
-    }
-    if (source === undefined) return { kind: "unknown", rows: 0, detail: "元の表が分からない" };
-    const n = rowsOf(ctx, source);
-    const w = writes(ctx, table, n, source);
-    addRows(ctx, table, n);
-    return { kind: "insert-select", rows: w.rows, detail: `${w.detail} → ${table}` };
-  }
-
-  m = new RegExp(String.raw`^UPDATE\s+(?:OR\s+\w+\s+)?${NAME}`, "iu").exec(s);
-  if (m) {
-    const table = unquote(m[1]!);
-    const w = writes(ctx, table, rowsOf(ctx, table), table);
-    return { kind: "update", rows: w.rows, detail: w.detail };
-  }
-
-  m = new RegExp(String.raw`^DELETE\s+FROM\s+${NAME}`, "iu").exec(s);
-  if (m) {
-    const table = unquote(m[1]!);
-    const w = writes(ctx, table, rowsOf(ctx, table), table);
-    const t = tableOf(ctx, table);
-    t.rows = 0;
-    t.added = 0;
-    return { kind: "delete", rows: w.rows, detail: w.detail };
-  }
-
-  return { kind: "unknown", rows: 0, detail: "" };
+  return (
+    applyInsert(ctx, s) ??
+    applyUpdate(ctx, s) ??
+    applyDelete(ctx, s) ?? { kind: "unknown", rows: 0, detail: "" }
+  );
 };
 
 /** 前のマイグレーション（古い順）を読み、表と索引の覚えを作る */

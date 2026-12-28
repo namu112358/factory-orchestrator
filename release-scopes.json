@@ -56,7 +56,8 @@
         "migrations/**",
         "src/d1/**",
         "scripts/d1-writes.ts",
-        "scripts/estimate-d1-writes.ts"
+        "scripts/estimate-d1-writes.ts",
+        "scripts/sql-statements.ts"
       ]
     },
     {
@@ -99,11 +100,13 @@
         ".github/workflows/deploy.yml",
         ".github/workflows/deploy-worker.yml",
         ".github/workflows/deploy-fixed.yml",
+        "src/repository/core/env-bindings.ts",
         "src/repository/core/env-names.ts",
         "scripts/deploy-lookups.ts",
         "scripts/deploy-failure.ts",
         "scripts/tag-resources.ts",
         "scripts/render-wrangler-config.ts",
+        "scripts/ports-by-login.ts",
         "scripts/check-worker-values.ts",
         "scripts/args.ts",
         "scripts/paths.ts"
@@ -115,7 +118,6 @@
       "emoji": "🏷️",
       "description": "CI・版・マージの条件・PR の題の検査",
       "paths": [
-        ".github/workflows/change-class.yml",
         ".github/workflows/ci.yml",
         ".github/workflows/pr-title.yml",
         ".github/workflows/issue-link.yml",
@@ -138,11 +140,11 @@
         ".pullfrog/**",
         "scripts/annotations.ts",
         "scripts/changed-workflows.ts",
-        "scripts/check-change-class.ts",
         "scripts/check-pr-title.ts",
         "scripts/complexity-ratchet.ts",
         "scripts/debt-gate.ts",
         "scripts/node-test-annotations.ts",
+        "scripts/node-test-junit.ts",
         "scripts/qlty-smells.ts",
         "scripts/release-config.ts",
         "scripts/release-notes.ts",

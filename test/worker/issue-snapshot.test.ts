@@ -74,6 +74,19 @@ describe("控えを置く", () => {
     expect(parseSnapshot(results[0]?.snapshot ?? null)?.issues[0]?.since).toBeGreaterThan(0);
   });
 
+  it("見直しが止まっている間に置き直しても、動き出す時刻を残す", async () => {
+    const f = await Factory.create("live");
+    const publish = () => publishIssues(f.workerEnv(), { issueMeta: [], issueLabels: [] });
+    const latest = async () => parseSnapshot((await stored()).results[0]?.snapshot ?? null);
+    await publish();
+    expect(await latest()).toMatchObject({ stoppedUntil: null });
+    await env.DB.exec(
+      "UPDATE issue_snapshots SET snapshot = json_set(snapshot, '$.stoppedUntil', 123)",
+    );
+    await publish();
+    expect(await latest()).toMatchObject({ stoppedUntil: 123 });
+  });
+
   it("GitHub を読めなかった回は、前の控えを残す", async () => {
     const f = await Factory.create("live");
     await publishIssues(f.workerEnv(), { issueMeta: [], issueLabels: [] });
@@ -97,9 +110,9 @@ const listed = (issue: number, over: Record<string, unknown> = {}) => ({
   autoSkip: null,
   ...over,
 });
-const put = (repository: string, issues: unknown[]) =>
+const put = (repository: string, issues: unknown[], over: object = {}) =>
   env.DB.prepare("INSERT INTO issue_snapshots VALUES (?, ?, ?)")
-    .bind(repository, JSON.stringify({ autoRefine: true, issues }), NOW)
+    .bind(repository, JSON.stringify({ autoRefine: true, issues, ...over }), NOW)
     .run();
 const review = (repository: string, issue: number, at: number, over: object = {}) =>
   planReviewStatement(env.DB, repository, {
@@ -138,6 +151,28 @@ describe("今の状況の API", () => {
     expect(response.status).toBe(200);
     return (await response.json()) as Body;
   };
+
+  it("見直しが止まっている時刻は、今より後だけを返す。項目が無い・読めない控えでも、一覧は出す", async () => {
+    await seed();
+    await live();
+    const cases: [object, number | null][] = [
+      [{ stoppedUntil: NOW + 1 }, NOW + 1],
+      [{ stoppedUntil: NOW }, null],
+      [{ stoppedUntil: null }, null],
+      [{ stoppedUntil: "soon" }, null],
+      [{}, null],
+    ];
+    for (const [over, until] of cases) {
+      await env.DB.exec("DELETE FROM issue_snapshots");
+      await put(REPOSITORY, [listed(1)], over);
+      const { repositories } = await read("code-a");
+      const shown = repositories.find((r) => r.repository === REPOSITORY);
+      expect(shown, JSON.stringify(over)).toMatchObject({
+        stopped_until: until,
+        issues: [{ issue: 1 }],
+      });
+    }
+  });
 
   it("控えの後に始まった動かし直しと、次の時刻を出す", async () => {
     await seed();

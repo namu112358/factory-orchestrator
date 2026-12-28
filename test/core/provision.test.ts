@@ -205,6 +205,14 @@ describe("renderPlan", () => {
     assert.match(text, /作る・直すものはない。/u);
   });
 
+  it("最後の行は件数。--apply の案内は dry-run のときだけ", () => {
+    const diff = diffProvision(desired, { ...FULL, queues: [] });
+    const lastLine = (apply: boolean) =>
+      renderPlan("example-owner/example-repo", diff, apply).split("\n").at(-1);
+    assert.equal(lastLine(true), "作る・直すもの: 4 件。");
+    assert.equal(lastLine(false), "作る・直すもの: 4 件。作るときは --apply を付けて流す。");
+  });
+
   it("Webhook のずれは、人が直すと書く", () => {
     const text = renderPlan(
       "example-owner/example-repo",

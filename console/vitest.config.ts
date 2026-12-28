@@ -1,7 +1,7 @@
 import { join } from "node:path";
 
 import viteReact from "@vitejs/plugin-react";
-import { defineConfig } from "vitest/config";
+import { configDefaults, defineConfig } from "vitest/config";
 
 const root = join(import.meta.dirname, "..");
 
@@ -14,6 +14,8 @@ export default defineConfig({
     include: ["test/console/**/*.test.tsx"],
     environment: "jsdom",
     environmentOptions: { jsdom: { url: "https://console.example/" } },
+    // CI の check-node のジョブから Mergify Test Engine に送る（手元では何もしない）
+    reporters: [...configDefaults.reporters, "@mergifyio/vitest"],
     coverage: {
       provider: "istanbul",
       include: ["console/src/**"],

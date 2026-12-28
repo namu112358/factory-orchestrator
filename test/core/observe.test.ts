@@ -399,12 +399,13 @@ describe("状態の名前から書くもの（labelOf）", () => {
     );
   });
 
+  const field: Sink = {
+    kind: "field",
+    wait: { field: "Waiting", values: { answer: "Answer", help: "Help" } },
+    mode: { field: "Mode", values: { auto: "Auto", human: "Human" } },
+  };
+
   it("人待ちの理由と進め方の書き先は、対応表だけで替えられる（フィールドなら、番のラベルに触らない）", () => {
-    const field: Sink = {
-      kind: "field",
-      wait: { field: "Waiting", values: { answer: "Answer", help: "Help" } },
-      mode: { field: "Mode", values: { auto: "Auto", human: "Human" } },
-    };
     const current = { issue: 7, labels: [LABELS.working], fields: {} };
     assert.deepEqual(writesOf({ phase: "human-wait", wait: "help", mode: null }, current, field), [
       { type: "field", issue: 7, field: "Waiting", value: "Help" },
@@ -423,6 +424,61 @@ describe("状態の名前から書くもの（labelOf）", () => {
       { type: "field", issue: 7, field: "Waiting", value: null },
       { type: "field", issue: 7, field: "Mode", value: "Auto" },
     ]);
+  });
+
+  it("書き先がフィールドのとき、人が進めている・理由の無い人待ちでは、前の理由を消さない", () => {
+    const current = { issue: 7, labels: [], fields: { Waiting: "Help" } };
+    for (const phase of ["human-driven", "human-wait"] as const) {
+      assert.deepEqual(writesOf({ phase, wait: null, mode: null }, current, field), []);
+    }
+  });
+
+  it("書き先がフィールドのとき、理由も進め方も、今の値と同じなら書かない", () => {
+    const want = { phase: "human-wait", wait: "help", mode: "auto" } as const;
+    const current = { issue: 7, labels: [], fields: { Waiting: "Help", Mode: "Auto" } };
+    assert.deepEqual(writesOf(want, current, field), []);
+    // 人待ちでなく、理由も入っていなければ、消す書き込みも出さない
+    const empty = { issue: 7, labels: [], fields: {} };
+    assert.deepEqual(
+      writesOf({ phase: "implement-wait", wait: null, mode: null }, empty, field),
+      [],
+    );
+  });
+
+  it("書き先がフィールドで理由のある人待ちは、AI の回が付けたラベルを外すだけにし、ラベル → 理由 → 進め方の順に書く", () => {
+    const labels = [LABELS.working, LABELS.implement];
+    const removed = { ran: [LABELS.working], merged: [LABELS.working, LABELS.implement] };
+    for (const stake of ["ran", "merged"] as const) {
+      assert.deepEqual(
+        writesOf(
+          { phase: "human-wait", wait: "answer", mode: "human", stake },
+          { issue: 7, labels, fields: {} },
+          field,
+        ),
+        [
+          { type: "labels", issue: 7, add: [], remove: removed[stake] },
+          { type: "field", issue: 7, field: "Waiting", value: "Answer" },
+          { type: "field", issue: 7, field: "Mode", value: "Human" },
+        ],
+      );
+    }
+  });
+
+  it("書き先がラベルのとき、進め方のラベルは、ほかの差分と同じ 1 つの書き込みに足す（付いていれば足さない）", () => {
+    const want = { phase: "human-wait", wait: "help", mode: "auto" } as const;
+    const write = (labels: string[]) => writesOf(want, { issue: 7, labels, fields: {} });
+    assert.deepEqual(write([LABELS.working]), [
+      {
+        type: "labels",
+        issue: 7,
+        add: [LABELS.help, LABELS.implement],
+        remove: [LABELS.working],
+      },
+    ]);
+    assert.deepEqual(write([LABELS.working, LABELS.implement]), [
+      { type: "labels", issue: 7, add: [LABELS.help], remove: [LABELS.working] },
+    ]);
+    assert.deepEqual(write([LABELS.help, LABELS.implement]), []);
   });
 });
 
@@ -467,6 +523,13 @@ describe("Issue を書いた人の信頼（Issue #783）", () => {
     assert.equal(read(outsider, false), "outside");
     assert.equal(read(outsider, null), "unverified");
     assert.equal(read(outsider), "unverified");
+    assert.equal(read(issue({ login: "x", type: "User" }, "MEMBER")), "trusted");
+    assert.equal(read(issue({ login: "x[bot]", type: "Bot" }, "NONE")), "trusted");
+  });
+
+  it("内の人か bot が書いた Issue は、聞いた答えが false でも trusted", () => {
+    const read = (json: unknown) =>
+      observe({ issue: json, pulls: [], authorWriter: false })?.authorTrust;
     assert.equal(read(issue({ login: "x", type: "User" }, "MEMBER")), "trusted");
     assert.equal(read(issue({ login: "x[bot]", type: "Bot" }, "NONE")), "trusted");
   });

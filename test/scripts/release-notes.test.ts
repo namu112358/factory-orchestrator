@@ -71,6 +71,61 @@ describe("rewriteNotes", () => {
   it("節の無い本文は、そのまま返す", () => {
     assert.equal(rewrite("## 0.1.1 (2026-12-18)\n\n本文\n"), "## 0.1.1 (2026-12-18)\n\n本文\n");
   });
+
+  it("改行が CRLF の本文は、LF の本文と同じ結果になる", () => {
+    const body = fixture("release-please.md");
+    assert.equal(rewrite(body.replaceAll("\n", "\r\n")), rewrite(body));
+  });
+
+  it("互換を壊す変更の行は、一覧の scope を絵文字と見出しに、一覧に無い scope を名前のままにし、箇条でない行は枠に入れるだけにする", () => {
+    const body = [
+      "## 0.2.0 (2026-12-18)",
+      "",
+      "### ⚠ BREAKING CHANGES",
+      "",
+      "* **slack:** 一覧にある",
+      "* **deps:** 一覧に無い",
+      "* scope の無い行",
+      "  続きの行",
+    ].join("\n");
+    assert.equal(
+      rewrite(body),
+      [
+        "## 0.2.0 (2026-12-18)",
+        "",
+        "> [!CAUTION]",
+        "> **互換を壊す変更**",
+        ">",
+        "> - **💬 Slack:** 一覧にある",
+        "> - **deps:** 一覧に無い",
+        "> - scope の無い行",
+        ">   続きの行",
+        "",
+      ].join("\n"),
+    );
+  });
+
+  it("読めない行だけなら、その他の見出しの下に、表を出さずにその行だけを出す", () => {
+    const body = ["## 0.1.1 (2026-12-18)", "", "### 足したこと", "", "読めない行"].join("\n");
+    assert.equal(
+      rewrite(body),
+      ["## 0.1.1 (2026-12-18)", "", "### 🧩 その他", "", "読めない行", ""].join("\n"),
+    );
+  });
+
+  it("題の途中の括弧と `, closes` は題に残し、行の末尾のリンクだけを PR と Issue にする", () => {
+    const body = [
+      "## 0.1.1 (2026-12-18)",
+      "",
+      "### 足したこと",
+      "",
+      "* **slack:** 題 (括弧), closes 何か ([#1](https://x/1)), closes [#2](https://x/2)",
+    ].join("\n");
+    assert.match(
+      rewrite(body),
+      /\n\| `feat` \| 題 \(括弧\), closes 何か \| \[#1\]\(https:\/\/x\/1\) \| \[#2\]\(https:\/\/x\/2\) \|\n$/u,
+    );
+  });
 });
 
 describe("道具として流す", () => {

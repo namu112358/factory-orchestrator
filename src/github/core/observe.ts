@@ -27,6 +27,7 @@ import {
   nested,
   orNull,
   present,
+  type Pull,
   pullShape,
   read,
   reviewShape,
@@ -190,7 +191,8 @@ export function authorToAsk(json: unknown): string | null {
 function authorTrustOf(json: unknown, writer: boolean | null | undefined): AuthorTrust {
   const r = read(issueShape, json);
   if (r !== null && trustedByLook(r)) return "trusted";
-  return writer === true ? "trusted" : writer === false ? "outside" : "unverified";
+  if (writer === true) return "trusted";
+  return writer === false ? "outside" : "unverified";
 }
 
 /** 形は組織ごとに確かめていない（このリポジトリには無い）ので、名前と値の置き場を広く読む */
@@ -239,6 +241,11 @@ export type PullRow = Omit<
   | "gateMissing"
 >;
 
+function pullStateOf(state: Pull["state"], mergedAt: number | null): PullRow["state"] {
+  if (state === "open") return "open";
+  return mergedAt === null ? "closed" : "merged";
+}
+
 /** `GET /repos/{owner}/{repo}/pulls?state=all` の答えから、Issue のブランチの PR を選ぶ。fork から出た PR は数えない */
 export function pickPull(
   json: unknown,
@@ -251,7 +258,7 @@ export function pickPull(
     if (r === null || number === null || sha === null || !ownPull(r)) return [];
     if (matchBranch(r.head.ref, naming)?.issue !== issue) return [];
     const mergedAt = r.merged_at;
-    const state = r.state === "open" ? "open" : mergedAt !== null ? "merged" : "closed";
+    const state = pullStateOf(r.state, mergedAt);
     return [
       {
         number,
@@ -507,6 +514,16 @@ export function carryConflict(observed: Observed, knownConflictSha: string | nul
   if (pull === null || pull.state !== "open" || !pull.conflictPending) return observed;
   if (knownConflictSha === null || knownConflictSha !== pull.headSha) return observed;
   return { ...observed, pull: { ...pull, conflict: true } };
+}
+
+/** 次の見直しの carryConflict に渡す控え。計算中は、衝突が無くなったとは言えないので、前の控えを残す */
+export function nextConflictSha(
+  pull: ObservedPull | null,
+  knownConflictSha: string | null,
+): string | null {
+  if (pull === null || pull.state !== "open") return null;
+  if (pull.conflictPending) return knownConflictSha;
+  return pull.conflict ? pull.headSha : null;
 }
 
 /**

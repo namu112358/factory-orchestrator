@@ -105,6 +105,32 @@ describe("期限切れの後の出し直しと、閉じた PR（Issue #215）", 
     );
   });
 
+  it("PR が閉じた人待ち（pr-closed）を人が解いた後: 直しを出し直さず、合図のとおり実装の待ちに進む", () => {
+    const since = T0 + 3 * HOUR;
+    const released: Ledger = {
+      ...ledger,
+      waits: [
+        {
+          reason: "pr-closed",
+          since,
+          labelWrittenAt: since,
+          releasedAt: since + MIN,
+          labelClearedAt: since + MIN,
+          run: null,
+          sha: "f1",
+          toldAt: null,
+        },
+      ],
+    };
+    const p = plan(released, observed({ pull: pull("closed") }), since + 2 * MIN);
+    assert.equal(p.phase, "implement-wait");
+    assert.equal(p.wait, null);
+    assert.deepEqual(
+      fires(p).map((a) => a.job),
+      ["implement"],
+    );
+  });
+
   it("PR が開いている: 今までどおり同じ仕事（fix）を出し直す", () => {
     const p = plan(ledger, observed({ pull: pull("open") }), now);
     assert.equal(p.phase, "fixing");

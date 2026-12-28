@@ -402,16 +402,14 @@ export function queueLine(q: QueueStats, now: number): string | null {
     ...(q.total === null ? [] : [`全体 ${q.working}/${q.total}`]),
   ];
   const wait = longestWait(q, now);
+  const overlappedNumbers = (q.overlapped ?? []).map((n) => `#${n}`).join(" ");
   const notes = [
     ...(wait === null ? [] : [`最長 ${formatAge(wait)}`]),
-    ...(q.overlapped && q.overlapped.length > 0
-      ? [`重なりで止めている ${q.overlapped.map((n) => `#${n}`).join(" ")}`]
-      : []),
+    ...(overlappedNumbers === "" ? [] : [`重なりで止めている ${overlappedNumbers}`]),
   ];
-  return (
-    `作業中 ${q.working} 本${q.working > 0 && slots.length > 0 ? `（枠 ${slots.join("・")}）` : ""}` +
-    `・待ち ${q.waiting} 本${notes.length === 0 ? "" : `（${notes.join("・")}）`}`
-  );
+  const slotsNote = q.working > 0 && slots.length > 0 ? `（枠 ${slots.join("・")}）` : "";
+  const waitingNote = notes.length === 0 ? "" : `（${notes.join("・")}）`;
+  return `作業中 ${q.working} 本${slotsNote}・待ち ${q.waiting} 本${waitingNote}`;
 }
 
 const SqlUsageSchema = record({

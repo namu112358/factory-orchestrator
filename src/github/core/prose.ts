@@ -1,5 +1,8 @@
-/** 1 行で閉じる「```x```」は囲みの始まりにしない。箇条書きの行から始まる囲み（「- ```sh」）も読む */
-const FENCE = /^([ \t]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)*)(`{3,}(?!.*`)|~{3,})/u;
+/** 字下げと箇条書きの印。箇条書きの行から始まる囲み（「- ```sh」）も読む */
+const LINE_HEAD = String.raw`[ \t]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)*`;
+/** 1 行で閉じる「```x```」は囲みの始まりにしない */
+const FENCE_MARK = "(?:`{3,}(?!.*`)|~{3,})";
+const FENCE = new RegExp(`^(${LINE_HEAD})(${FENCE_MARK})`, "u");
 /** 文中のコード。中の「<!--」を隠しコメントの始まりと読まない */
 const CODE_SPAN = /(?<!`)`[^`\n]+`(?!`)/gu;
 const COMMENT_START = "<!--";
@@ -16,7 +19,7 @@ export function fenceOf(line: string): Fence | null {
 
 export function closesFence(line: string, fence: Fence): boolean {
   const end = fenceOf(line);
-  if (end === null || line.trim() !== end.mark) return false;
+  if (line.trim() !== end?.mark) return false;
   // それより深い字下げの「```」は、GitHub では囲みの中身
   return end.mark.startsWith(fence.mark) && end.indent <= fence.indent + 3;
 }
