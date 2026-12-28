@@ -276,93 +276,120 @@ export class FakeGithub {
     return new Response(response.body, { status: response.status, headers });
   };
 
-  private readonly answer = async (
-    input: RequestInfo | URL,
-    init?: RequestInit,
-  ): Promise<Response> => {
+  private answer(input: RequestInfo | URL, init?: RequestInit): Promise<Response> | Response {
     const request = new Request(input, init);
     const url = new URL(request.url);
-    const { pathname } = url;
-    this.calls.push({ method: request.method, path: decodeURIComponent(pathname) });
-    this.queries.push({ path: decodeURIComponent(pathname), query: url.search });
-    this.authorizations.push({
-      method: request.method,
-      path: decodeURIComponent(pathname),
-      authorization: request.headers.get("authorization"),
-    });
+    this.record(request, url);
     if (this.hangNext > 0) {
       this.hangNext--;
-      const { signal } = request;
-      return new Promise<Response>((_resolve, reject) => {
-        signal.addEventListener("abort", () => reject(signal.reason), { once: true });
-      });
+      return untilAborted(request.signal);
     }
     if (this.failNext.count > 0) {
       this.failNext.count--;
       return new Response(null, { status: this.failNext.status });
     }
-    const moved = this.moveHead(pathname, request);
+    const moved = this.moveHead(url.pathname, request);
     if (moved) return moved;
-    if (request.method === "GET") return this.read(pathname, url.searchParams, url);
-    if (request.method === "POST" && pathname === "/graphql") return this.graphql(request);
-    if (request.method === "POST" && pathname === ACCESS_TOKENS_PATH) return installationToken();
+    if (request.method === "GET") return this.read(url.pathname, url.searchParams, url);
+    return this.write(url.pathname, request);
+  }
+
+  private record(request: Request, url: URL): void {
+    const { method } = request;
+    const path = decodeURIComponent(url.pathname);
+    this.calls.push({ method, path });
+    this.queries.push({ path, query: url.search });
+    this.authorizations.push({ method, path, authorization: request.headers.get("authorization") });
+  }
+
+  /** GET でない口（頭を替える口のほか）。どれにも合わなければ、読む口と違って本文なしの 404 */
+  private write(pathname: string, request: Request): Promise<Response> | Response {
+    const posted =
+      request.method === "POST"
+        ? (this.postShared(pathname, request) ?? this.postToNumber(pathname, request))
+        : null;
+    return (
+      posted ??
+      this.changeIssue(pathname, request) ??
+      this.changeLabels(pathname, request) ??
+      new Response(null, { status: 404 })
+    );
+  }
+
+  /** 番号を持たない POST の口（graphql・App のトークン・Issue の作成）。ほかの口なら null */
+  private postShared(pathname: string, request: Request): Promise<Response> | Response | null {
+    if (pathname === "/graphql") return this.graphql(request);
+    if (pathname === ACCESS_TOKENS_PATH) return installationToken();
+    return /^\/repos\/[^/]+\/[^/]+\/issues$/u.test(pathname) ? this.createIssue(request) : null;
+  }
+
+  /** 1 つの Issue か PR に足す POST の口（レビューの依頼・コメント・親と前提）。ほかの口なら null */
+  private postToNumber(pathname: string, request: Request): Promise<Response> | null {
+    const reviewing = /^\/repos\/[^/]+\/[^/]+\/pulls\/(\d+)\/requested_reviewers$/u.exec(pathname);
+    if (reviewing) return this.requestReviewers(Number(reviewing[1]), request);
+    const commented = /^\/repos\/[^/]+\/[^/]+\/issues\/(\d+)\/comments$/u.exec(pathname);
+    if (commented) return this.postComment(Number(commented[1]), request);
+    const joined = JOIN_PATH.exec(pathname);
+    return joined ? this.join(Number(joined[1]), joined[2] === "sub_issues", request) : null;
+  }
+
+  /** 担当者と、Issue そのものへの PATCH。ほかの口なら null */
+  private changeIssue(pathname: string, request: Request): Promise<Response> | null {
     const assigning = /^\/repos\/[^/]+\/[^/]+\/issues\/(\d+)\/assignees$/u.exec(pathname);
     if (assigning) return this.changeAssignees(Number(assigning[1]), request);
-    const reviewing = /^\/repos\/[^/]+\/[^/]+\/pulls\/(\d+)\/requested_reviewers$/u.exec(pathname);
-    if (request.method === "POST" && reviewing)
-      return this.requestReviewers(Number(reviewing[1]), request);
-    const commented = /^\/repos\/[^/]+\/[^/]+\/issues\/(\d+)\/comments$/u.exec(pathname);
-    if (request.method === "POST" && commented) {
-      const issue = Number(commented[1]);
-      const body = await request.json<{ body?: string }>();
-      this.addComment(issue, String(body.body ?? ""));
-      return Response.json(
-        { id: this.comments.get(issue)?.length, user: { login: FAKE_BOT } },
-        { status: 201 },
-      );
-    }
-    if (request.method === "POST" && /^\/repos\/[^/]+\/[^/]+\/issues$/u.test(pathname)) {
-      return this.createIssue(request);
-    }
-    const joined = JOIN_PATH.exec(pathname);
-    if (request.method === "POST" && joined)
-      return this.join(Number(joined[1]), joined[2] === "sub_issues", request);
     const patched = /^\/repos\/[^/]+\/[^/]+\/issues\/(\d+)$/u.exec(pathname);
-    if (request.method === "PATCH" && patched) {
-      const issue = Number(patched[1]);
-      if (!this.labels.has(issue)) return Response.json({ message: "Not Found" }, { status: 404 });
-      const body = await request.json<{
-        state?: string;
-        state_reason?: string;
-        body?: string;
-      }>();
-      this.patchState(issue, body);
-      if (body.body !== undefined) this.bodies.set(issue, body.body);
-      return Response.json(this.issueJson(issue));
-    }
+    return patched && request.method === "PATCH"
+      ? this.patchIssue(Number(patched[1]), request)
+      : null;
+  }
+
+  /** ラベルの口。合うメソッドが無くても、知らない番号に空の Set を入れてから 405 */
+  private changeLabels(pathname: string, request: Request): Promise<Response> | Response | null {
     const match = /^\/repos\/[^/]+\/[^/]+\/issues\/(\d+)\/labels(?:\/(.+))?$/u.exec(pathname);
-    if (!match) return new Response(null, { status: 404 });
+    if (!match) return null;
     const issue = Number(match[1]);
     const set = this.labels.get(issue) ?? new Set<string>();
     this.labels.set(issue, set);
-    if (request.method === "DELETE" && match[2]) {
-      const name = decodeURIComponent(match[2]);
-      if (!set.delete(name))
-        return Response.json({ message: "Label does not exist" }, { status: 404 });
-      this.echo(issue, name, "unlabeled");
-      return Response.json([...set].map((n) => ({ name: n })));
-    }
-    if (request.method === "POST" && !match[2]) {
-      const body = await request.json<{ labels: string[] }>();
-      for (const name of body.labels) {
-        if (set.has(name)) continue;
-        set.add(name);
-        this.echo(issue, name, "labeled");
-      }
-      return Response.json([...set].map((n) => ({ name: n })));
-    }
+    if (request.method === "DELETE" && match[2])
+      return this.deleteLabel(issue, set, decodeURIComponent(match[2]));
+    if (request.method === "POST" && !match[2]) return this.postLabels(issue, set, request);
     return new Response(null, { status: 405 });
-  };
+  }
+
+  private deleteLabel(issue: number, set: Set<string>, name: string): Response {
+    if (!set.delete(name))
+      return Response.json({ message: "Label does not exist" }, { status: 404 });
+    this.echo(issue, name, "unlabeled");
+    return Response.json([...set].map((n) => ({ name: n })));
+  }
+
+  private async postLabels(issue: number, set: Set<string>, request: Request): Promise<Response> {
+    const body = await request.json<{ labels: string[] }>();
+    for (const name of body.labels) {
+      if (set.has(name)) continue;
+      set.add(name);
+      this.echo(issue, name, "labeled");
+    }
+    return Response.json([...set].map((n) => ({ name: n })));
+  }
+
+  private async postComment(issue: number, request: Request): Promise<Response> {
+    const body = await request.json<{ body?: string }>();
+    this.addComment(issue, String(body.body ?? ""));
+    return Response.json(
+      { id: this.comments.get(issue)?.length, user: { login: FAKE_BOT } },
+      { status: 201 },
+    );
+  }
+
+  /** 知らない番号なら、本文を読まずに 404 */
+  private async patchIssue(issue: number, request: Request): Promise<Response> {
+    if (!this.labels.has(issue)) return Response.json({ message: "Not Found" }, { status: 404 });
+    const body = await request.json<{ state?: string; state_reason?: string; body?: string }>();
+    this.patchState(issue, body);
+    if (body.body !== undefined) this.bodies.set(issue, body.body);
+    return Response.json(this.issueJson(issue));
+  }
 
   private async createIssue(request: Request): Promise<Response> {
     const body = await request.json<{ title: string; body: string; labels?: string[] }>();
@@ -651,102 +678,105 @@ export class FakeGithub {
 
   private read(pathname: string, query: URLSearchParams, url?: URL): Response {
     const path = pathname.replace(/^\/repos\/[^/]+\/[^/]+/u, "");
-    if (path === "/issues") {
-      const perPage = Number(query.get("per_page") ?? 30);
-      const page = Number(query.get("page") ?? 1);
-      const all = query.get("state") === "all";
-      const closed = query.get("state") === "closed";
-      const wanted = (query.get("labels") ?? "").split(",").filter((l) => l !== "");
-      const found = [...this.labels.keys()]
-        .filter((issue) => all || this.closed.has(issue) === closed)
-        .filter((issue) => wanted.every((l) => this.labels.get(issue)?.has(l)))
-        .toSorted((a, b) => b - a);
-      return Response.json(
-        found.slice((page - 1) * perPage, page * perPage).map((n) => this.issueJson(n)),
-      );
-    }
+    return (
+      this.issueRead(pathname, path, query) ??
+      this.issuePartRead(path, query, url) ??
+      this.pullRead(path) ??
+      this.pullPartRead(path) ??
+      this.repositoryRead(path, query, url) ??
+      this.appRead(pathname, path, query, url) ??
+      this.commitRead(path) ??
+      Response.json({ message: "Not Found" }, { status: 404 })
+    );
+  }
+
+  /** Issue の一覧と 1 件・番号で引く 1 つのコメント */
+  private issueRead(pathname: string, path: string, query: URLSearchParams): Response | null {
+    if (path === "/issues") return this.issueListJson(query);
     const comment = /^\/issues\/comments\/(\d+)$/u.exec(path);
-    if (comment) {
-      const found = this.issueComments.get(Number(comment[1]));
-      if (!found) return Response.json({ message: "Not Found" }, { status: 404 });
-      const repository = found.repository ?? pathname.split("/").slice(2, 4).join("/");
-      return Response.json({
-        id: Number(comment[1]),
-        body: found.body,
-        issue_url: `https://api.github.com/repos/${repository}/issues/${found.issue}`,
-      });
-    }
-    const issueLabels = /^\/issues\/(\d+)\/labels$/u.exec(path);
-    if (issueLabels) {
-      const issue = Number(issueLabels[1]);
-      return Response.json(this.labelsOf(issue).map((name) => ({ name })));
-    }
+    if (comment) return this.issueCommentJson(Number(comment[1]), pathname);
+    const one = /^\/issues\/(\d+)$/u.exec(path);
+    if (!one) return null;
+    const issue = Number(one[1]);
+    return this.labels.has(issue)
+      ? Response.json(this.issueJson(issue))
+      : Response.json({ message: "Not Found" }, { status: 404 });
+  }
+
+  private issueListJson(query: URLSearchParams): Response {
+    const perPage = Number(query.get("per_page") ?? 30);
+    const page = Number(query.get("page") ?? 1);
+    const all = query.get("state") === "all";
+    const closed = query.get("state") === "closed";
+    const wanted = (query.get("labels") ?? "").split(",").filter((l) => l !== "");
+    const found = [...this.labels.keys()]
+      .filter((issue) => all || this.closed.has(issue) === closed)
+      .filter((issue) => wanted.every((l) => this.labels.get(issue)?.has(l)))
+      .toSorted((a, b) => b - a);
+    return Response.json(
+      found.slice((page - 1) * perPage, page * perPage).map((n) => this.issueJson(n)),
+    );
+  }
+
+  private issueCommentJson(id: number, pathname: string): Response {
+    const found = this.issueComments.get(id);
+    if (!found) return Response.json({ message: "Not Found" }, { status: 404 });
+    const repository = found.repository ?? pathname.split("/").slice(2, 4).join("/");
+    return Response.json({
+      id,
+      body: found.body,
+      issue_url: `https://api.github.com/repos/${repository}/issues/${found.issue}`,
+    });
+  }
+
+  /** 1 つの Issue の下の口（ラベル・出来事と、belowIssue の分） */
+  private issuePartRead(path: string, query: URLSearchParams, url?: URL): Response | null {
+    const labels = /^\/issues\/(\d+)\/labels$/u.exec(path);
+    if (labels) return Response.json(this.labelsOf(Number(labels[1])).map((name) => ({ name })));
+    const events = /^\/issues\/(\d+)\/events$/u.exec(path);
+    if (events) return eventPage(this.events.get(Number(events[1])) ?? [], query, url);
     const below =
       /^\/issues\/(\d+)\/(parent|comments|timeline|sub_issues|dependencies\/blocked_by)$/u.exec(
         path,
       );
-    if (below) return this.belowIssue(Number(below[1]), below[2], query);
-    const one = /^\/issues\/(\d+)$/u.exec(path);
-    if (one) {
-      const issue = Number(one[1]);
-      if (!this.labels.has(issue)) return Response.json({ message: "Not Found" }, { status: 404 });
-      return Response.json(this.issueJson(issue));
-    }
-    if (path === "/pulls") {
-      return Response.json(
-        this.pulls.map((p) => ({
-          number: p.number,
-          state: p.state,
-          draft: p.draft,
-          merged_at: p.mergedAt,
-          body: p.body ?? null,
-          ...this.repos(p),
-        })),
-      );
-    }
-    const events = /^\/issues\/(\d+)\/events$/u.exec(path);
-    if (events) {
-      const all = this.events.get(Number(events[1])) ?? [];
-      const perPage = Number(query.get("per_page") ?? 30);
-      const page = Number(query.get("page") ?? 1);
-      const pages = Math.max(1, Math.ceil(all.length / perPage));
-      const headers = new Headers();
-      if (url && page < pages) {
-        const at = (n: number) => {
-          const next = new URL(url);
-          next.searchParams.set("page", String(n));
-          return next.toString();
-        };
-        headers.set("link", `<${at(page + 1)}>; rel="next", <${at(pages)}>; rel="last"`);
-      }
-      return Response.json(all.slice((page - 1) * perPage, page * perPage), { headers });
-    }
-    const part = this.pullPartRead(path);
-    if (part) return part;
-    const pull = /^\/pulls\/(\d+)$/u.exec(path);
-    if (pull) {
-      const found = this.pulls.find((p) => p.number === Number(pull[1]));
-      if (!found) return Response.json({ message: "Not Found" }, { status: 404 });
-      return Response.json(this.pullJson(found));
-    }
+    return below ? this.belowIssue(Number(below[1]), below[2], query) : null;
+  }
+
+  /** PR の一覧と 1 件 */
+  private pullRead(path: string): Response | null {
+    if (path === "/pulls") return this.pullListJson();
+    const one = /^\/pulls\/(\d+)$/u.exec(path);
+    if (!one) return null;
+    const found = this.pulls.find((p) => p.number === Number(one[1]));
+    return found
+      ? Response.json(this.pullJson(found))
+      : Response.json({ message: "Not Found" }, { status: 404 });
+  }
+
+  /** 本物と同じに、一覧には mergeable・mergeable_state を入れない */
+  private pullListJson(): Response {
+    return Response.json(
+      this.pulls.map((p) => ({
+        number: p.number,
+        state: p.state,
+        draft: p.draft,
+        merged_at: p.mergedAt,
+        body: p.body ?? null,
+        ...this.repos(p),
+      })),
+    );
+  }
+
+  /** 書き手の権限と、リポジトリの Webhook・その配達 */
+  private repositoryRead(path: string, query: URLSearchParams, url?: URL): Response | null {
     const permission = /^\/collaborators\/([^/]+)\/permission$/u.exec(path);
     if (permission) return this.permissionJson(decodeURIComponent(permission[1]).toLowerCase());
-    if (path === "/hooks") {
-      if (this.hooksStatus !== null)
-        return Response.json({ message: "failed" }, { status: this.hooksStatus });
-      return Response.json(this.hooks);
-    }
-    const deliveries = /^\/hooks\/(\d+)\/deliveries$/u.exec(path);
-    if (deliveries) {
-      if (this.deliveriesStatus !== null)
-        return Response.json({ message: "failed" }, { status: this.deliveriesStatus });
-      return deliveryPage(this.deliveries.get(Number(deliveries[1])) ?? [], query, url);
-    }
-    const app = this.appRead(pathname, path, query, url);
-    if (app) return app;
-    const commit = this.commitRead(path);
-    if (commit) return commit;
-    return Response.json({ message: "Not Found" }, { status: 404 });
+    if (path === "/hooks") return failedOr(this.hooksStatus, () => Response.json(this.hooks));
+    const hook = /^\/hooks\/(\d+)\/deliveries$/u.exec(path);
+    if (!hook) return null;
+    return failedOr(this.deliveriesStatus, () =>
+      deliveryPage(this.deliveries.get(Number(hook[1])) ?? [], query, url),
+    );
   }
 
   /** App の Webhook と、App のトークンを作るための口・リポジトリそのもの */
@@ -794,6 +824,35 @@ const ACCESS_TOKENS_PATH = `/app/installations/${FAKE_INSTALLATION_ID}/access_to
 function installationToken(): Response {
   const expires = new Date(Date.now() + 3_600_000).toISOString();
   return Response.json({ token: FAKE_INSTALLATION_TOKEN, expires_at: expires }, { status: 201 });
+}
+
+/** 答えを返さず、呼んだ側が signal で取り消したら、その理由で落とす */
+function untilAborted(signal: AbortSignal): Promise<Response> {
+  return new Promise<Response>((_resolve, reject) => {
+    signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+  });
+}
+
+/** status が置いてあれば、その失敗。無ければ answer の答え */
+function failedOr(status: number | null, answer: () => Response): Response {
+  return status === null ? answer() : Response.json({ message: "failed" }, { status });
+}
+
+/** 出来事の一覧の 1 ページ。次のページがあれば、本物と同じに `Link` に `rel="next"`・`rel="last"` を付ける */
+function eventPage(all: unknown[], query: URLSearchParams, url?: URL): Response {
+  const perPage = Number(query.get("per_page") ?? 30);
+  const page = Number(query.get("page") ?? 1);
+  const pages = Math.max(1, Math.ceil(all.length / perPage));
+  const headers = new Headers();
+  if (url && page < pages) {
+    const at = (n: number) => {
+      const next = new URL(url);
+      next.searchParams.set("page", String(n));
+      return next.toString();
+    };
+    headers.set("link", `<${at(page + 1)}>; rel="next", <${at(pages)}>; rel="last"`);
+  }
+  return Response.json(all.slice((page - 1) * perPage, page * perPage), { headers });
 }
 
 /** 配達の一覧の 1 ページ。次のページがあれば、本物と同じに `Link` の `rel="next"` に cursor を付ける */
