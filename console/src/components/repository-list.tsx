@@ -90,7 +90,10 @@ type StandingProps = { account: string; view: RepositoryView; repository: Reposi
 
 function Standing({ account, view, repository }: Readonly<StandingProps>) {
   const unsaved = useUnsaved(account, repository);
-  const signs = signsOf(view);
+  const signs = [
+    ...(unsaved ? [{ words: "切り替えが未完了", urgent: true }] : []),
+    ...signsOf(view),
+  ];
   return (
     <>
       <span
@@ -98,7 +101,8 @@ function Standing({ account, view, repository }: Readonly<StandingProps>) {
         className={cn("size-2 rounded-full", MODE_LOOK[repository.mode].dot)}
       />
       {MODE_WORDS[repository.mode]}
-      <Signs signs={unsaved ? [{ words: "切り替えが未完了", urgent: true }, ...signs] : signs} />
+      {signs.length > 0 && <span aria-hidden="true">·</span>}
+      <Signs signs={signs} />
     </>
   );
 }
@@ -121,7 +125,6 @@ function Signs({ signs: [first, ...rest] }: Readonly<{ signs: readonly Sign[] }>
   if (first === undefined) return null;
   return (
     <>
-      <span aria-hidden="true">·</span>
       <span className={cn(first.urgent && "text-destructive")}>{first.words}</span>
       {rest.length > 0 && <span>ほか {rest.length} 件</span>}
     </>
