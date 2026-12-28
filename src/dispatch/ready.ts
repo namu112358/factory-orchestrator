@@ -101,22 +101,39 @@ async function markReady(
       }),
     attempts,
   );
-  const answer = (detail: WriteOutcome["detail"], verdict: GithubVerdict, status: number) => ({
-    verdict,
-    detail,
-    httpStatus: status,
-    graphql: null,
-  });
-  if (read.verdict.kind !== "ok") return answer("written", read.verdict, read.status);
+  if (read.verdict.kind !== "ok") return answered("written", read.verdict, read.status);
+  return await writeReady(env, d, { client, repo, request, attempts }, read);
+}
+
+const answered = (
+  detail: WriteOutcome["detail"],
+  verdict: GithubVerdict,
+  httpStatus: number | null,
+): WriteOutcome => ({ verdict, detail, httpStatus, graphql: null });
+
+type Writing = {
+  client: GithubClient;
+  repo: { owner: string; repo: string };
+  request: ReadyRequest;
+  attempts: number;
+};
+
+/** read: さっき読んだ PR の答え */
+async function writeReady(
+  env: Env,
+  d: Deps,
+  { client, repo, request, attempts }: Writing,
+  read: { body: unknown; status: number | null },
+): Promise<ReadyOutcome> {
   const check = await freshCheck(env, request, readyCheck(request, read.body, namingOf(env)));
   if (check.kind === "stale") {
     console.warn("古い頼みなので、PR を Ready にしません", request);
-    return answer("stale", { kind: "ok" }, read.status);
+    return answered("stale", { kind: "ok" }, read.status);
   }
   const ready =
     check.kind === "go"
       ? await markReadyByGraphql(d, client, check.nodeId, { request, attempts })
-      : answer("unchanged", { kind: "ok" }, read.status);
+      : answered("unchanged", { kind: "ok" }, read.status);
   if (ready.verdict.kind !== "ok") return ready;
   await keepReady(env, request);
   const target = { client, repo, issue: request.issue, pr: request.pr, attempts };

@@ -77,6 +77,8 @@ export function readAttended(json: unknown, naming: Naming = DEFAULT_NAMING): Ob
 const openDraft = (pull: ObservedPull): boolean =>
   pull.state === "open" && pull.draft && pull.attended?.outside !== true;
 
+const unconflicted = (pull: ObservedPull): boolean => !pull.conflict && !pull.conflictPending;
+
 /**
  * Ready にしてよいか決めるために、チェックとレビューを読む draft か。next:human は「自動で触らない」印なので、Ready にもしない。
  * wasReady: 一度 Ready になった頭の commit か（今 draft なら人が戻したので、同じ頭では、また Ready にしない）
@@ -86,8 +88,8 @@ export function maybeReady(
   wasReady: (sha: string) => boolean,
 ): observed is Observed & { pull: ObservedPull } {
   const { pull, labels } = observed;
-  if (pull === null || !openDraft(pull) || labels.includes(LABELS.human)) return false;
-  return !pull.conflict && !pull.conflictPending && !wasReady(pull.headSha);
+  if (pull === null || labels.includes(LABELS.human)) return false;
+  return openDraft(pull) && unconflicted(pull) && !wasReady(pull.headSha);
 }
 
 /** 頭の commit の検査とレビューが、Issue のブランチの PR を Ready にするときと同じ条件で通ったか */
@@ -97,7 +99,8 @@ export function readyToReview(
   naming: Naming = DEFAULT_NAMING,
 ): boolean {
   const { ci, review, queueFailed } = readChecks(reads.checks, naming);
-  if (ci.state !== "success" || review.state !== "success" || queueFailed) return false;
+  const green = [ci, review].every((c) => c.state === "success");
+  if (!green || queueFailed) return false;
   return readChangesRequested(reads.reviews, headSha, reads.writers, naming) === null;
 }
 
