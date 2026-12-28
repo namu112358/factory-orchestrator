@@ -5,6 +5,7 @@ import { cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { modesQuery } from "../../console/src/lib/api.ts";
 import { formatTime } from "../../console/src/lib/words.ts";
 import {
   adminApi,
@@ -183,6 +184,66 @@ describe("入り口", () => {
     await userEvent.click(await screen.findByRole("menuitemradio", { name: "other" }));
     expect(await screen.findByRole("heading", { name: "Other/site" })).toBeTruthy();
     expect(router.state.location.search).toEqual({ account: "other" });
+  });
+});
+
+describe("リポジトリの追加", () => {
+  it("「リポジトリを追加」は、選んでいるアカウントの GitHub App の画面を開く。入れるアカウントが無い人には、名前ごとに出す", async () => {
+    const installs = ["acme", "other"].map((account) => ({
+      account,
+      url: `https://github.com/apps/factory-${account}/installations/new`,
+    }));
+    const api = adminApi().on("GET /api/apps", { admin: false, apps: [], installs });
+    await openAt("/?account=acme");
+    const add = await screen.findByRole("link", { name: "リポジトリを追加" });
+    expect(add.getAttribute("href")).toBe(installs[0]?.url);
+    cleanup();
+
+    api.on("GET /api/me", { login: "dev-a", accounts: [], others: [] });
+    await openAt("/");
+    const install = await screen.findByRole("link", { name: "other に GitHub App を入れる" });
+    expect(install.getAttribute("href")).toBe(installs[1]?.url);
+  });
+
+  it("名指しでログインしても入れなかったアカウントには、GitHub App を入れる道を出す", async () => {
+    const url = "https://github.com/apps/factory-new/installations/new";
+    const installs = [{ account: "new-org", url }];
+    adminApi().on("GET /api/apps", { admin: false, apps: [], installs });
+    await openAt("/?account=new-org");
+    const install = await screen.findByRole("link", { name: "new-org に GitHub App を入れる" });
+    expect(install.getAttribute("href")).toBe(url);
+    cleanup();
+    await openAt("/?account=acme");
+    await screen.findByRole("link", { name: "GitHub から読み直す" });
+    expect(screen.queryByRole("link", { name: /GitHub App を入れる/u })).toBeNull();
+  });
+
+  it("登録されていないものがある間は、少しして一覧を読み直し、出そろったら止める", async () => {
+    const api = adminApi().on(`GET ${MODES}`, modesAnswer({ unregistered: ["acme/new"] }));
+    await openAt("/");
+    await screen.findByText(/登録されていないリポジトリが 1 件/u);
+    api.on(
+      `GET ${MODES}`,
+      modesAnswer({ repositories: [repository(), repository({ repository: "acme/new" })] }),
+    );
+    await waitFor(
+      async () => expect((await repositoryList()).getAllByRole("listitem")).toHaveLength(2),
+      { timeout: 4500 },
+    );
+    expect(screen.queryByText(/登録されていないリポジトリ/u)).toBeNull();
+  }, 10_000);
+
+  it("登録されないままなら、読み直しを初めの数回で止める", () => {
+    const { refetchInterval } = modesQuery("acme");
+    const at = (dataUpdateCount: number, unregistered: string[], errorUpdateCount = 0) =>
+      typeof refetchInterval === "function" &&
+      refetchInterval({
+        state: { data: modesAnswer({ unregistered }), dataUpdateCount, errorUpdateCount },
+      } as unknown as Parameters<typeof refetchInterval>[0]);
+    expect(at(5, ["acme/new"])).toBe(3000);
+    expect(at(6, ["acme/new"])).toBe(false);
+    expect(at(3, ["acme/new"], 3), "失敗も数える").toBe(false);
+    expect(at(1, [])).toBe(false);
   });
 });
 
@@ -583,7 +644,7 @@ describe("リポジトリ", () => {
 
   it("管理する人でなければ、今の動かし方を見せるだけで、切り替えも GitHub App も出さない", async () => {
     adminApi()
-      .on("GET /api/apps", { admin: false, apps: [] })
+      .on("GET /api/apps", { admin: false, apps: [], installs: [] })
       .on(
         `GET ${MODES}`,
         modesAnswer({ admin: false, repositories: [repository({ mode: "live" })] }),
@@ -787,7 +848,7 @@ describe("切り替えの記録と GitHub App", () => {
   });
 
   it("管理する人でなければ、URL を直に開いても App を作れない", async () => {
-    adminApi().on("GET /api/apps", { admin: false, apps: [] });
+    adminApi().on("GET /api/apps", { admin: false, apps: [], installs: [] });
     await openAt("/apps");
     expect(await screen.findByText(/扱えるのは、管理する人だけです/u)).toBeTruthy();
     expect(screen.queryByRole("button", { name: "GitHub App を作る" })).toBeNull();
@@ -797,7 +858,7 @@ describe("切り替えの記録と GitHub App", () => {
     const submit = vi.spyOn(HTMLFormElement.prototype, "submit").mockImplementation(() => {});
     const app = { account: "acme", slug: "factory-acme", updated_at: 0, updated_by: "boss" };
     const api = adminApi()
-      .on("GET /api/apps", { admin: true, apps: [app] })
+      .on("GET /api/apps", { admin: true, apps: [app], installs: [] })
       .on("PUT /api/apps", { error: "確かめて", warnings: ["もう App があります"] }, 409);
     await openAt("/apps");
     expect(

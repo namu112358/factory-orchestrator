@@ -131,6 +131,7 @@ const facts = (now: number): Row => [
   "INSERT INTO worker_status (account, facts, checked_at) VALUES ('acme', ?, ?)",
   JSON.stringify({
     app: true,
+    app_slug: "factory-acme",
     app_missing: [],
     claim_key: true,
     otlp_key: true,

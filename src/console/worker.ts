@@ -174,9 +174,8 @@ async function openConsole(
       error: "ログインの控えを置けませんでした。マイグレーションを確かめてください",
     });
   }
-  // 名指しでログインしたアカウントを、選んだ姿で開く
-  const chosen = session.accounts.find((name) => name === at.account);
-  return redirect(chosen === undefined ? "/" : `/?account=${chosen}`, [
+  // 名指しでログインしたアカウントを、選んだ姿で開く。入れなければ、画面が App を入れる道を出す
+  return redirect(at.account === null ? "/" : `/?account=${at.account}`, [
     setCookie(SESSION_COOKIE, await sealSession(at.signed.key, session), SESSION_MAX_AGE_SECONDS),
     setCookie(STATE_COOKIE, "", 0),
   ]);
@@ -349,7 +348,7 @@ async function resource(
 /** 作った App の一覧と、作成の画面へ送る中身（アカウントは、まだ入れないので、道に入れずに中身で受ける） */
 async function apps(request: Request, env: ConsoleEnv, who: Session): Promise<Response> {
   if (request.method === "GET") {
-    const listed = await listCreated(env, who);
+    const listed = await listCreated(env, who, await loginAccounts(env));
     return json(listed.status, listed.body);
   }
   if (request.method !== "PUT") return json(405, { error: "使えないメソッドです" });
@@ -400,6 +399,17 @@ async function api(request: Request, env: ConsoleEnv, who: Session, d: Deps): Pr
   return json(answer.status, answer.body);
 }
 
+const INSTALLED = /^\/app\/installed\/([a-z0-9-]+)$/u;
+
+/**
+ * GitHub で App を入れた・リポジトリを足した後に戻る道（App の Setup URL）。付いてくる installation_id は、だれでも書けるので
+ * 読まない。見られるリポジトリは、認可をもう一度通って、本人のトークンで読む
+ */
+const installedAt = (pathname: string): Response | null => {
+  const account = accountName(INSTALLED.exec(pathname)?.[1]);
+  return account === null ? null : redirect(`/auth/login?account=${account}`, []);
+};
+
 type Page = (request: Request, env: ConsoleEnv, signed: Checked, d: Deps) => Promise<Response>;
 
 /** ログイン・App の作成の、行きと帰り */
@@ -413,7 +423,8 @@ function page(request: Request, env: ConsoleEnv, signed: Checked, d: Deps): Prom
   if (request.method !== "GET") return Promise.resolve(json(404, { error: "道がありません" }));
   const { pathname } = new URL(request.url);
   const found = Object.hasOwn(PAGES, pathname) ? PAGES[pathname] : undefined;
-  return found === undefined ? d.screen(request) : found(request, env, signed, d);
+  if (found !== undefined) return found(request, env, signed, d);
+  return Promise.resolve(installedAt(pathname) ?? d.screen(request));
 }
 
 async function route(
