@@ -96,6 +96,16 @@ export const appHookIsIngest = (json: unknown): boolean =>
 export const repositoryIdOf = (json: unknown): number | null =>
   v.parse(nested({ id: idField }), json).id;
 
+/** このリポジトリの、2xx でない（応答の無いものも含む）配達か。repositoryId が無ければ、リポジトリは問わない */
+function isFailedDelivery(
+  row: { status_code: number | null; repository_id: number | null } | null,
+  repositoryId: number | undefined,
+): boolean {
+  if (repositoryId !== undefined && row?.repository_id !== repositoryId) return false;
+  const status = row?.status_code ?? null;
+  return status === null || status < 200 || status >= 300;
+}
+
 /** reachedSince: since より前の配達に出会った（次のページは読まない） */
 export type DeliveryPage = { failed: number; reachedSince: boolean };
 
@@ -115,9 +125,7 @@ export function countFailedDeliveries(
     const at = r?.delivered_at ?? null;
     if (at === null) continue;
     if (at < since) return { failed, reachedSince: true };
-    if (repositoryId !== undefined && r?.repository_id !== repositoryId) continue;
-    const status = r?.status_code ?? null;
-    if (status === null || status < 200 || status >= 300) failed++;
+    if (isFailedDelivery(r, repositoryId)) failed++;
   }
   return { failed, reachedSince: false };
 }

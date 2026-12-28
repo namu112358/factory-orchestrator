@@ -244,6 +244,22 @@ describe("D1 にもオーケストレーターの送り待ちにも書けない�
     expect(kept.body).toEqual({ stored: true, deferred: true });
     expect(f.labelRequests).toEqual([{ kind: "issue-label", issue: 4907 }]);
   });
+
+  it("生存の知らせも 500 を返し、送り待ちに積めれば 200 に戻る", async () => {
+    const f = await Factory.create("live");
+    d1Down(f, true);
+    f.directorDown = true;
+    expect(await f.sendAlive(4908, 1, "session-4908")).toEqual({
+      status: 500,
+      body: { error: "記録を残せませんでした" },
+    });
+
+    f.directorDown = false;
+    expect(await f.sendAlive(4908, 1, "session-4908")).toEqual({
+      status: 200,
+      body: { stored: true },
+    });
+  });
 });
 
 type Sql = { exec: (...args: unknown[]) => { rowsRead: number }; original?: Sql["exec"] };
