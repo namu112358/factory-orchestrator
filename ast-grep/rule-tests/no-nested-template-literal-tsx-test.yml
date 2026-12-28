@@ -1,0 +1,8 @@
+id: no-nested-template-literal-tsx
+valid:
+  - "const a = <p className={`x ${b}`}>c</p>;"
+  - |
+    const a = <p title={`一覧:
+    ${rows.map((r) => `- ${r}`).join("、")}`}>b</p>;
+invalid:
+  - 'const a = <p className={`x ${b ? `y-${b}` : ""}`}>c</p>;'
