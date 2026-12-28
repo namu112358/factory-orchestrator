@@ -151,6 +151,12 @@ describe("CI は、検査をジョブに分け、1 つずつ最後まで流す",
     assert.doesNotMatch(checks, /secrets\./u);
   });
 
+  it("Mergify に、落ちた Vitest のテストをやり直させない", () => {
+    const vitest = steps.filter((step) => /pnpm run coverage:(?:console|worker)/u.test(step));
+    assert.equal(vitest.length, 2);
+    for (const step of vitest) assert.match(step, /^ {10}MERGIFY_TEST_RETRY_ENABLE: "false"$/mu);
+  });
+
   it("sonar は、分けた Worker のテストの全部のカバレッジを読む", () => {
     const shards = /\n {8}shard: \[(.*)\]\n/u.exec(jobOf("check-worker"))?.[1].split(", ") ?? [];
     assert.deepEqual(
