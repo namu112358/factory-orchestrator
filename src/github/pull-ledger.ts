@@ -38,7 +38,7 @@ type RevisionRow = { seq: number; issue: number | null; run: number | null; firs
  * オーケストレーターが渡すもの。差し替えの口を引けるよう、enqueue などは呼ぶたびにオーケストレーターから引く。
  * github は d1 を読まない（向きの表）ので、sql の型（d1 の SqlExec と同じ形）はここに書く
  */
-export type PullLedgerHost = {
+type PullLedgerHost = {
   /** オーケストレーターの数える包み */
   sql: Pick<SqlStorage, "exec">;
   enqueue(record: PullRecord | RevisionRecord | CheckRecord | ReviewRecord): void;

@@ -3,7 +3,7 @@ import { autoRefinable, excluded } from "../../flow/core/triage.ts";
 import type { Job, Phase, RunEnd } from "../../flow/core/types.ts";
 import type { AuthorTrust } from "../../github/core/observe.ts";
 
-export type NextWork = { phase: Phase; job?: Job; auto?: boolean };
+type NextWork = { phase: Phase; job?: Job; auto?: boolean };
 
 /** 最後に閉じた後（今の仕事のまとまり）に、AI の回が無い。自動で拾えるのは、この Issue だけ（autoSkipOf と、オーケストレーターが書いた人を聞くかの両方が使う） */
 export function noRunsYet(ledger: {
