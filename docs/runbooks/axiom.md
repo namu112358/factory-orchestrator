@@ -32,7 +32,7 @@ Issue #320 の元の本文の表です。この段で作るのは「Axiom」の�
 
 - ヘッダーは `Authorization: Bearer <AXIOM_TOKEN>`・`Content-Type: application/json` と、上のデータセットのヘッダーです。
 - 2xx は送れた（`sent`）。429・5xx・届かない・5 秒待っても答えが無いときは、1 秒・2 秒と間をおいて 3 回まで試します。答えを返した後に続けられるのは 30 秒までなので、送り始めてから 25 秒を過ぎる試し直しはしません。3 回で届かない・期限に間に合わないときは諦めて数えます（`gaveUp`）。429 以外の 4xx（認証・データセット・形式の誤り）は、試し直さずに諦めます。Axiom が長く落ちている間の記録は、Axiom には残りません（D1 に書く記録は残る）。
-- 判定（分け方・属性の足し方・試し直すか・送り先とヘッダー）は `src/telemetry/core/axiom.ts`、テストは `test/core/axiom.test.ts`・`test/worker/axiom.test.ts` です。
+- 判定（分け方・属性の足し方・試し直すか）は `src/telemetry/core/axiom.ts`、送り先とヘッダーは `src/dispatch/core/axiom-target.ts`、テストは `test/core/axiom.test.ts`・`test/worker/axiom.test.ts` です。
 
 ### 送る形式（JSON）
 

@@ -1,12 +1,16 @@
-import { type AxiomConfig, type AxiomKind, axiomTarget } from "../dispatch/core/axiom-target.ts";
+import {
+  type AxiomConfig,
+  axiomConfigOf,
+  type AxiomKind,
+  axiomTarget,
+  type AxiomVars,
+} from "../dispatch/core/axiom-target.ts";
 import { repositoryOf } from "../repository/repository.ts";
 import { directorOf } from "../repository/scope.ts";
 import {
-  axiomConfigOf,
   type AxiomCounts,
   AXIOM_DEADLINE_MS,
   AXIOM_TIMEOUT_MS,
-  type AxiomVars,
   axiomVerdict,
   type SessionRun,
   sessionIdsByResource,
