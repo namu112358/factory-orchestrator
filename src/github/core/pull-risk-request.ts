@@ -39,6 +39,8 @@ export function pullRiskRequestOf(
   if (event !== "pull_request") return null;
   const { action, pull_request: pull } = readEvent(payload);
   const { number: pr, head, draft } = pull;
-  if (draft === true || pull.base.ref !== base || !changesDiff(action, payload)) return null;
+  const judged = draft !== true && pull.base.ref === base;
+  if (!judged) return null;
+  if (!changesDiff(action, payload)) return null;
   return pr !== null && head.sha !== null ? { kind: "pull-risk", pr, sha: head.sha } : null;
 }
