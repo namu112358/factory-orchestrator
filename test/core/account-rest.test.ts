@@ -106,6 +106,10 @@ describe("judgeAccountRest（取る知らせの来ない期限切れで休みを
     );
   });
 
+  it("休みの終わりちょうどに試した回が、同じ時刻に期限切れと分かっても、また休む", () => {
+    assert.deepEqual(judge([unclaimed(T)], { until: T }), { kind: "rest", until: T + REST });
+  });
+
   it("休みの中に、休みの前に起動した回が期限切れになっても、休みを延ばさない", () => {
     const rest = { until: T + 30 * MIN };
     assert.deepEqual(
@@ -226,6 +230,15 @@ describe("休みのアカウントの口を飛ばす（restingPorts・pickPort�
   it("上限（429）の待ちと休みが重なった口は、遅い方まで待つ", () => {
     const resting = new Map([["login:dev-a", T + 10 * MIN]]);
     const limited = new Map([["login:dev-a", T + 20 * MIN]]);
+    assert.deepEqual(pickPort(["login:dev-a"], new Set(), limited, resting), {
+      kind: "wait",
+      until: T + 20 * MIN,
+    });
+  });
+
+  it("休みの終わりが上限（429）の待ちより遅い口は、休みの終わりまで待つ", () => {
+    const resting = new Map([["login:dev-a", T + 20 * MIN]]);
+    const limited = new Map([["login:dev-a", T + 10 * MIN]]);
     assert.deepEqual(pickPort(["login:dev-a"], new Set(), limited, resting), {
       kind: "wait",
       until: T + 20 * MIN,
