@@ -5,7 +5,7 @@ import { cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { formatTime, LABEL_MODEL_WORDS } from "../../console/src/lib/words.ts";
+import { formatShortTime, LABEL_MODEL_WORDS } from "../../console/src/lib/words.ts";
 import { LABEL_MODELS } from "../../src/dispatch/core/issue-label.ts";
 import { adminApi, MODES, modesAnswer, openAt, repository } from "./support.tsx";
 
@@ -79,6 +79,17 @@ describe("ラベル付け", () => {
     expect(field.value).toBe("");
     expect(api.sent).toMatchObject([{ path: CLAUDE, method: "PUT", body: { key: API_KEY } }]);
     expect(api.sent[0]?.headers.get("x-factory-console")).toBe("1");
+  });
+
+  it("説明は 1 文だけを出し、残りの決まりは「詳しく」に畳む", async () => {
+    labelsApi().on(`GET ${CLAUDE}`, claude());
+    await openAt("/labels");
+    const rest = (await screen.findByText(/次のキーに回ります/u)).closest("details");
+    expect(rest?.open).toBe(false);
+    expect(rest?.querySelector("summary")?.textContent).toBe("詳しく");
+    expect(
+      screen.getByText(/^Issue の題と本文を Claude API に送り/u).closest("details"),
+    ).toBeNull();
   });
 
   it("断られたら理由を出し、キーは残さない", async () => {
@@ -235,7 +246,7 @@ describe("最近のラベル付け", () => {
     await openAt("/labels");
     const list = await screen.findByRole("list", { name: "最近のラベル付け" });
     const line = within(list).getByText(/トークン$/u);
-    expect(line.textContent).toBe(`${formatTime(run.updated_at)}${text}`);
+    expect(line.textContent).toBe(`${formatShortTime(run.updated_at)}${text}`);
   });
 
   it("モデルに聞けなかった回には、トークンの数を出さない", async () => {
@@ -255,7 +266,9 @@ describe("最近のラベル付け", () => {
     labelsApi().on(`GET ${CLAUDE}`, claude({ runs: [run] }));
     await openAt("/labels");
     const list = await screen.findByRole("list", { name: "最近のラベル付け" });
-    expect(list.textContent).toBe(`Acme/app#7キーを断られた（401）${formatTime(run.updated_at)}`);
+    expect(list.textContent).toBe(
+      `Acme/app#7キーを断られた（401）${formatShortTime(run.updated_at)}`,
+    );
   });
 });
 
