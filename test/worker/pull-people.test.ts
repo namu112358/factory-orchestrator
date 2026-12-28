@@ -119,6 +119,30 @@ describe("Ready のときの担当者とレビュー", () => {
     ]);
   });
 
+  it("担当者の追加が 2xx でも、答えに持ち主がいなければ、受け直さずに、足せなかったことを残し、レビューは頼む", async () => {
+    const f = await Factory.create("live");
+    await readyQueued(f, 7808, "risk:severe");
+    f.github.unassignable.add(OWNER);
+    await f.settle();
+    await f.advance(15 * MIN);
+    await f.settle();
+    const pull = pullOf(f, 7808);
+    expect(pull?.draft).toBe(false);
+    expect(pull?.assignees ?? []).toEqual([]);
+    expect(pull?.requested).toEqual([OWNER]);
+    expect(
+      peopleCalls(f, 7808).map((w) => w.path),
+      "担当者が先・レビューが後で、1 回ずつ",
+    ).toEqual([
+      expect.stringMatching(/\/assignees$/u),
+      expect.stringMatching(/\/requested_reviewers$/u),
+    ]);
+    expect(await peopleWrites(7808)).toEqual([
+      { kind: "assignee", login: OWNER, result: "gave-up", reason: "not-assignable" },
+      { kind: "reviewer", login: OWNER, result: "written", reason: null },
+    ]);
+  });
+
   it("担当者を足すのが 5xx なら、Ready は済ませたまま受け直し、足りない分だけ頼む", async () => {
     const f = await Factory.create("live");
     await readyQueued(f, 7807, "risk:severe");

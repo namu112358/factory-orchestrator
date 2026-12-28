@@ -608,6 +608,51 @@ describe("GitHub への写し", () => {
     const unreachable = await labelBatch(github, [sync]);
     expect(unreachable.retryMessages).toEqual([{ msgId: unreachable.ids[0], delaySeconds: 60 }]);
   });
+
+  const labelResults = (issue: number) =>
+    rows<{ result: string }>(
+      "SELECT result FROM github_writes WHERE issue = ? ORDER BY at, rowid",
+      issue,
+    );
+
+  it("オーケストレーターに聞けないときは、GitHub に書かず、既定の間で受け直す", async () => {
+    const github = new FakeGithub();
+    const sync: LabelSync = { issue: 3004, add: ["state:needs-help"], remove: [], seq: 1 };
+    const r = await labelBatch(github, [sync], 1, liveEnv, {
+      ...alwaysWrite,
+      beginLabel: () => Promise.reject(new Error("偽のオーケストレーターの失敗")),
+    });
+    expect(r.retryMessages).toEqual([{ msgId: r.ids[0], delaySeconds: 60 }]);
+    expect(r.explicitAcks).toEqual([]);
+    expect(github.calls).toEqual([]);
+    expect(await labelResults(3004)).toEqual([]);
+  });
+
+  it("同じ Issue の別の写しを書いている間（busy）は、GitHub に書かず、言われた秒数で受け直し、結果に残さない", async () => {
+    const github = new FakeGithub();
+    const sync: LabelSync = { issue: 3005, add: ["state:needs-help"], remove: [], seq: 1 };
+    const r = await labelBatch(github, [sync], 1, liveEnv, {
+      ...alwaysWrite,
+      beginLabel: () => Promise.resolve({ go: false, reason: "busy", retryAfterSeconds: 17 }),
+    });
+    expect(r.retryMessages).toEqual([{ msgId: r.ids[0], delaySeconds: 17 }]);
+    expect(r.explicitAcks).toEqual([]);
+    expect(github.calls).toEqual([]);
+    expect(await labelResults(3005)).toEqual([]);
+  });
+
+  it("書き終えたことを知らせられなくても、写しは受け取り、書けたことを残す", async () => {
+    const github = new FakeGithub();
+    const sync: LabelSync = { issue: 3006, add: ["state:needs-help"], remove: [], seq: 1 };
+    const r = await labelBatch(github, [sync], 1, liveEnv, {
+      ...alwaysWrite,
+      endLabel: () => Promise.reject(new Error("偽のオーケストレーターの失敗")),
+    });
+    expect(r.explicitAcks).toEqual(r.ids);
+    expect(r.retryMessages).toEqual([]);
+    expect(github.labelsOf(3006)).toEqual(["state:needs-help"]);
+    expect(await labelResults(3006)).toEqual([{ result: "written" }]);
+  });
 });
 
 describe("送る口と、影から切り替えるときの穴", () => {
