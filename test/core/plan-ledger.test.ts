@@ -10,13 +10,11 @@ import {
   claimed,
   DEFAULT_COALESCE_MS,
   DEFAULT_CONFLICT_RECHECK_MS,
-  DEFAULT_READS_PER_HOUR,
   emptyLedger,
   finished,
   fireGaveUp,
   fired,
   heldByAi,
-  heldUntil,
   liftRuns,
   ownerOfRun,
   planOne,
@@ -82,7 +80,7 @@ describe("設定", () => {
   it("plan の設定は、読めない値なら既定", () => {
     assert.deepEqual(planSettings({}), {
       coalesceMs: DEFAULT_COALESCE_MS,
-      readsPerHour: DEFAULT_READS_PER_HOUR,
+      readsPerHour: null,
       conflictRecheckMs: DEFAULT_CONFLICT_RECHECK_MS,
       autoRefine: false,
       autoPickPerDay: null,
@@ -107,6 +105,7 @@ describe("設定", () => {
     assert.equal(planSettings({ PLAN_AUTO_REFINE: "1" }).autoRefine, false);
     assert.equal(planSettings({ PLAN_COALESCE_MS: "-1" }).coalesceMs, DEFAULT_COALESCE_MS);
     assert.equal(planSettings({ PLAN_READS_PER_HOUR: "0" }).readsPerHour, 1);
+    assert.equal(planSettings({ PLAN_READS_PER_HOUR: "many" }).readsPerHour, null);
     // 重なりの関門は既定で入。false だけが切
     assert.equal(planSettings({ PLAN_OVERLAP_GATE: "false" }).overlapGate, false);
     assert.equal(planSettings({ PLAN_OVERLAP_GATE: "0" }).overlapGate, true);
@@ -454,22 +453,6 @@ describe("planOne（関門を含めて 1 つの Issue を決める）", () => {
     });
     assert.ok(!total.actions.some((a) => a.type === "fire"));
   });
-});
-
-describe("読む回数の上限で見直しを回す先（heldUntil）", () => {
-  const HOUR = 60 * MIN;
-  const cases: [string, number, boolean, number, number | null][] = [
-    ["急がない: 上限の直前", 9, false, T0, null],
-    ["急がない: 上限ちょうど", 10, false, T0, T0 + HOUR],
-    ["急ぐ: 上限ちょうど", 10, true, T0, null],
-    ["急ぐ: 上限の 2 倍の直前", 19, true, T0, null],
-    ["急ぐ: 上限の 2 倍ちょうど", 20, true, T0 + 32 * MIN, T0 + HOUR],
-    ["毎時 0 分の直前は、すぐ後の 0 分", 20, true, T0 + HOUR - 1, T0 + HOUR],
-    ["毎時 0 分ちょうどは、次の 0 分", 20, true, T0 + HOUR, T0 + 2 * HOUR],
-  ];
-  for (const [name, spent, urgent, now, until] of cases) {
-    it(name, () => assert.equal(heldUntil({ spent, limit: 10, urgent }, now), until));
-  }
 });
 
 describe("AI がその Issue を進めているか（heldByAi）", () => {

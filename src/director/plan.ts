@@ -11,6 +11,7 @@ import type { DoneInput } from "../dispatch/core/run.ts";
 import { AI_DEADLINE_MS, START_DEADLINE_MS } from "../flow/core/rules.ts";
 import type { Job, TurnEvent } from "../flow/core/types.ts";
 import type { CurrentRun } from "../github/core/pulls.ts";
+import type { RateLimit } from "../github/core/rate-limit.ts";
 import { readObserved, type ObservedRead, type ReadEnv } from "../github/observe.ts";
 import type { QueueStats } from "../slack/core/slack.ts";
 import { addingLeft, encodeAdding, parseAdding, refinedLabels } from "./core/label-of.ts";
@@ -24,7 +25,6 @@ import {
   finished,
   fireGaveUp,
   fired,
-  heldUntil,
   lastRun,
   planSettings,
   readyCleared,
@@ -45,14 +45,13 @@ import {
   handOver,
   settleAssessment,
 } from "./plan-labels.ts";
+import { PlanReads } from "./plan-reads.ts";
 import { limitsRaised, planLimits, waitersToWake } from "./plan-refine.ts";
 import {
-  countReads,
   initPlanTables,
   issueRow,
   type IssueRow,
   loadLedger,
-  readsThisHour,
   saveLedger,
   stopChanged,
 } from "./plan-store.ts";
@@ -98,10 +97,12 @@ export const BASE_MOVED_DELAY_MS = 60_000;
 export class PlanEngine {
   private readonly host: PlanHost;
   private readonly decider: PlanDecide;
+  private readonly reads: PlanReads;
 
   constructor(host: PlanHost) {
     this.host = host;
     this.decider = new PlanDecide(host, this);
+    this.reads = new PlanReads(host);
   }
 
   private get sql(): Pick<SqlStorage, "exec"> {
@@ -147,7 +148,7 @@ export class PlanEngine {
 
   /**
    * 同じ Issue の合図は 1 回の見直しにまとめる（最初の合図から coalesceMs 後。すでに待ちがあれば、早いほう）。
-   * 急がない見直しは、読む回数の上限を超えたら次の時間帯に回す
+   * GitHub の読みの残りが少なければ、急がない見直しから後に回す（plan-reads.ts）
    */
   signal(issue: number, cause: string, urgent: boolean, now: number, at?: number): void {
     if (issue <= 0) return;
@@ -219,18 +220,20 @@ export class PlanEngine {
 
   // ---- 見直し ----
 
-  /** 見直しが全部止まったか（急ぐ見直しも次の時間帯に回すか）を見て、変わったときだけ、管理画面が読む控えに書く */
+  /** 見直しの間に GitHub の答えから読んだ、読みのトークンの枠の残り */
+  sawRateLimit(rate: RateLimit): void {
+    this.reads.saw(rate);
+  }
+
+  /** 見直しが全部止まったか（急ぐ見直しも後に回すか）を見て、変わったときだけ、管理画面が読む控えに書く */
   private noteStopped(now: number): void {
-    const limit = this.settings().readsPerHour;
-    const until = heldUntil({ spent: readsThisHour(this.sql, now), limit, urgent: true }, now);
+    const until = this.reads.stoppedUntil(this.settings().readsPerHour, now);
     if (stopChanged(this.host.kv, until, now)) {
       this.host.enqueue({ kind: "plan-stopped", until, at: now });
     }
   }
 
-  /**
-   * 読む回数の上限を超えたら、急がない見直しを次の時間帯に回す（急ぐ見直しは、上限の 2 倍で同じく回す）
-   */
+  /** GitHub の読みの残りが少なければ、見直しを枠が戻る時刻まで後に回す（急がないものから。core/read-hold.ts） */
   async runDue(): Promise<number> {
     this.host.transaction(() => this.wakeIfRaised(this.host.now()));
     let done = 0;
@@ -246,13 +249,11 @@ export class PlanEngine {
           )
           .toArray()[0];
         if (!due) return null;
-        const spent = readsThisHour(this.sql, now);
-        const limit = this.settings().readsPerHour;
-        const next = heldUntil({ spent, limit, urgent: due.urgent === 1 }, now);
-        if (next !== null) {
+        const held = this.reads.hold(due.urgent === 1, this.settings().readsPerHour, now);
+        if (held !== null) {
           this.sql.exec(
             "UPDATE plan_pending SET due_at = ? WHERE issue = ? OR (urgent = 0 AND due_at <= ?)",
-            next,
+            held.until,
             due.issue,
             now,
           );
@@ -314,6 +315,7 @@ export class PlanEngine {
           touchSha: this.issueRow(issue)?.touch_sha ?? null,
           askAuthor: this.askAuthor(issue),
           wantLinked: linkedWant(this.load(issue)),
+          onRateLimit: (rate) => this.sawRateLimit(rate),
         },
       );
     } catch (error) {
@@ -323,7 +325,7 @@ export class PlanEngine {
     const now = this.host.now();
     const timing = { started, readMs: now - started };
     this.host.transaction(() => {
-      countReads(this.sql, now, read.calls);
+      this.reads.count(now, read.calls);
       this.noteStopped(now);
       // 見直しの間に合図が届いた行は残す
       this.sql.exec("DELETE FROM plan_pending WHERE issue = ? AND taken = 1", issue);
