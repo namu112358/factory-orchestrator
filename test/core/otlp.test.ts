@@ -189,6 +189,33 @@ describe("parseLogs（OTLP の logs を残す形に直す）", () => {
     assert.equal(events[5].key, null, "セッションと順が無ければ鍵は無い");
   });
 
+  it("時刻は timeUnixNano → observedTimeUnixNano → event.timestamp の順に読み、どれも読めなければ受けた時刻", () => {
+    const OBSERVED = T + 1000;
+    const STAMP = T + 2000;
+    const observedTimeUnixNano = `${OBSERVED}000000`;
+    const stamp = [str("event.timestamp", new Date(STAMP).toISOString())];
+    const none = { timeUnixNano: undefined, observedTimeUnixNano: undefined };
+    const times = eventsOf(
+      logs([
+        record("a", stamp, { observedTimeUnixNano }),
+        record("b", stamp, { timeUnixNano: undefined, observedTimeUnixNano }),
+        record("c", stamp, { timeUnixNano: "0", observedTimeUnixNano }),
+        record("d", stamp, none),
+        record("e", [str("event.timestamp", "時刻ではない")], none),
+        record("f", [], none),
+      ]),
+      99,
+    ).map((e) => [e.at, e.timeKnown]);
+    assert.deepEqual(times, [
+      [T, true],
+      [OBSERVED, true],
+      [OBSERVED, true],
+      [STAMP, true],
+      [99, false],
+      [99, false],
+    ]);
+  });
+
   it("知らない属性の形（配列・kvlist）や長い文字列でも落とさない", () => {
     const [e] = eventsOf(
       logs([
