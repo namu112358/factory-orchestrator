@@ -1,4 +1,3 @@
-import { isShadow } from "../director/contract.ts";
 import { LABELS } from "../flow/core/labels.ts";
 import { login } from "../flow/core/person.ts";
 import type { GithubClient } from "../github/client.ts";
@@ -15,7 +14,7 @@ import { addAssignee } from "./assign.ts";
 import type { GithubVerdict } from "./core/dispatch.ts";
 import type { Deps } from "./deps.ts";
 import { githubCall } from "./github-call.ts";
-import { settleWrite, writeTarget } from "./issue-write.ts";
+import { settleLiveWrite, writeTarget } from "./issue-write.ts";
 
 type Outcome = { verdict: GithubVerdict; reason: string };
 
@@ -44,13 +43,8 @@ export async function handleWorkingAssignee(
   env: Env,
   d: Deps,
 ): Promise<void> {
-  if (isShadow(env.DIRECTOR_MODE)) {
-    console.warn("影なので、作業中の Issue に担当者を入れずに捨てます", request);
-    message.ack();
-    return;
-  }
   const about = { issue: request.issue };
-  await settleWrite(message, { name: "作業中の Issue に担当者を入れる", about }, () =>
+  await settleLiveWrite(message, env, { name: "作業中の Issue に担当者を入れる", about }, () =>
     fill(env, request, message.attempts, d),
   );
 }
