@@ -27,6 +27,7 @@ import {
   SidebarTrigger,
   useSidebar,
 } from "@/components/ui/sidebar";
+import { UserMenu } from "@/components/user-menu";
 
 import { appsQuery } from "../lib/api.ts";
 import { useAccount } from "../lib/use-account.ts";
@@ -69,10 +70,7 @@ export function ConsoleFrame({ login, accounts, others, children }: Readonly<Pro
           <Screens path={path} />
         </SidebarContent>
         <SidebarFooter>
-          <p className="flex items-center gap-2.5 p-2 text-sm font-medium">
-            <GitHubAvatar name={login} />
-            <span className="truncate">{login}</span>
-          </p>
+          <UserMenu login={login} />
         </SidebarFooter>
       </Sidebar>
       <SidebarInset>

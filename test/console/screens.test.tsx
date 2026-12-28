@@ -209,6 +209,34 @@ describe("メニュー", () => {
   });
 });
 
+describe("ログアウト", () => {
+  it.each([false, true])(
+    "左下の名前のメニューから出て、ログインの画面に替わる（狭い画面: %s）",
+    async (narrow) => {
+      const api = adminApi().on("DELETE /api/session", { signed_out: true });
+      await openAt("/", { narrow });
+      if (narrow) await userEvent.click(await screen.findByRole("button", { name: "メニュー" }));
+      await userEvent.click(await screen.findByRole("button", { name: "ユーザ: dev-a" }));
+      const item = await screen.findByRole("menuitem", { name: "ログアウト" });
+      api.on("GET /api/me", { error: "GitHub でログインしてください", accounts: [] }, 401);
+      await userEvent.click(item);
+      expect(await screen.findByRole("link", { name: "GitHub でログイン" })).toBeTruthy();
+      expect(screen.queryByText("dev-a")).toBeNull();
+    },
+  );
+
+  it("断られたら、理由を出して、画面を残す", async () => {
+    adminApi().on("DELETE /api/session", { error: "ログアウトできませんでした" }, 503);
+    await openAt("/");
+    await userEvent.click(await screen.findByRole("button", { name: "ユーザ: dev-a" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "ログアウト" }));
+    expect((await screen.findByText("ログアウトできませんでした")).getAttribute("role")).toBe(
+      "alert",
+    );
+    expect(screen.getByRole("button", { name: "ユーザ: dev-a" })).toBeTruthy();
+  });
+});
+
 describe("アカウントの切り替え", () => {
   it("狭い画面では、メニューの一番上で替えると閉じ、今のアカウントを上の帯に残す", async () => {
     adminApi()

@@ -91,6 +91,7 @@ const PEOPLE: Record<string, GitHubPerson> = {
   },
   // 個人のアカウント acme のリポジトリの共同作業者。GitHub は、この人にも acme のインストール先を返す
   "code-helper": { login: "helper", accounts: ["Acme", "Helper"], users: ["Acme", "Helper"] },
+  "code-none": { login: "boss", accounts: [] },
   "code-broken": { login: "broken", accounts: [] },
   "code-a": { login: "Dev-A", accounts: ["Acme"] },
   "code-b": { login: "dev-b", accounts: ["Acme"] },
