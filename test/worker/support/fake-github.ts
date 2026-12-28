@@ -575,11 +575,7 @@ export class FakeGithub {
       number: issue,
       state: this.closed.has(issue) ? "closed" : "open",
       labels: this.labelsOf(issue).map((name) => ({ name })),
-      user: {
-        login: this.authors.get(issue)?.login ?? "owner-person",
-        type: this.authors.get(issue)?.type ?? "User",
-      },
-      author_association: this.authors.get(issue)?.association ?? "OWNER",
+      ...this.authorJson(issue),
       assignees: this.assigneesJson(issue),
       ...(this.bodies.has(issue) ? { body: this.bodies.get(issue) } : {}),
       ...this.updatedJson(issue),
@@ -600,6 +596,14 @@ export class FakeGithub {
     if (body.state !== "closed") return;
     this.closed.add(issue);
     this.closeInfo.set(issue, { reason: body.state_reason ?? "completed", at: Date.now() });
+  }
+
+  private authorJson(issue: number) {
+    const author = this.authors.get(issue);
+    return {
+      user: { login: author?.login ?? "owner-person", type: author?.type ?? "User" },
+      author_association: author?.association ?? "OWNER",
+    };
   }
 
   private updatedJson(issue: number) {

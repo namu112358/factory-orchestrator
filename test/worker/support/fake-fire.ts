@@ -86,6 +86,11 @@ export class FakeFire {
         return Response.json({ type: "error" }, { status: 401 });
       }
     }
+    return this.reply();
+  }
+
+  /** 控えとトークンの確かめを通った後の、mode ごとの答え */
+  private reply(): Response {
     const headers = this.headers;
     if (this.mode === "server-error")
       return Response.json({ type: "error" }, { status: 503, headers });

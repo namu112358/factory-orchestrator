@@ -601,14 +601,7 @@ export class Factory {
       const statuses = this.takeDue(this.statusQueue);
       if (fires.length + syncs.length + readies.length + statuses.length === 0) return delivered;
       delivered += fires.length + syncs.length + readies.length + statuses.length;
-      if (statuses.length > 0) {
-        await this.deliver(GITHUB_SYNC_QUEUE_NAME, statuses, this.statusQueue, (batch) =>
-          handleGithubSyncBatch(batch, this.workerEnv(), {
-            fetch: this.github.fetch,
-            director: this.stub,
-          }),
-        );
-      }
+      await this.deliverSync(statuses, this.statusQueue);
       if (fires.length > 0) {
         await this.deliver(FIRE_QUEUE_NAME, fires, this.fireQueue, (batch) =>
           handleFireBatch(batch, this.workerEnv(), {
@@ -617,22 +610,8 @@ export class Factory {
           }),
         );
       }
-      if (syncs.length > 0) {
-        await this.deliver(GITHUB_SYNC_QUEUE_NAME, syncs, this.syncQueue, (batch) =>
-          handleGithubSyncBatch(batch, this.workerEnv(), {
-            fetch: this.github.fetch,
-            director: this.stub,
-          }),
-        );
-      }
-      if (readies.length > 0) {
-        await this.deliver(GITHUB_SYNC_QUEUE_NAME, readies, this.readyQueue, (batch) =>
-          handleGithubSyncBatch(batch, this.workerEnv(), {
-            fetch: this.github.fetch,
-            director: this.stub,
-          }),
-        );
-      }
+      await this.deliverSync(syncs, this.syncQueue);
+      await this.deliverSync(readies, this.readyQueue);
     }
     throw new Error("キューが空になりません");
   }
@@ -663,6 +642,17 @@ export class Factory {
     const due = queue.filter((m) => m.notBefore <= now);
     for (const m of due) queue.splice(queue.indexOf(m), 1);
     return due;
+  }
+
+  /** 本物では 1 つのキューなので、どの箱も同じ受け手に渡す */
+  private async deliverSync<T>(items: Queued<T>[], queue: Queued<T>[]): Promise<void> {
+    if (items.length === 0) return;
+    await this.deliver(GITHUB_SYNC_QUEUE_NAME, items, queue, (batch) =>
+      handleGithubSyncBatch(batch, this.workerEnv(), {
+        fetch: this.github.fetch,
+        director: this.stub,
+      }),
+    );
   }
 
   private async deliver<T>(
