@@ -343,17 +343,19 @@ function collectRows<Row>(
   return stop === undefined ? rows : stop;
 }
 
+/** 記録に付いた時刻（起きた時刻 → 集めた時刻 → 属性の event.timestamp の順）。どれも読めなければ null */
+function recordedAt(record: Json, isoTime: unknown): number | null {
+  const millis = nanosToMillis(record.timeUnixNano) ?? nanosToMillis(record.observedTimeUnixNano);
+  if (millis !== null) return millis;
+  const parsed = typeof isoTime === "string" ? Date.parse(isoTime) : Number.NaN;
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
 function toEvent(record: Json, res: Resource, receivedAt: number): OtelEvent {
   const { all, keys } = attributesOf(record.attributes);
   const get = (key: string) => (all.has(key) ? all.get(key) : res.all.get(key));
   const name = eventNameOf(record, all);
-  const isoTime = get("event.timestamp");
-  const recorded =
-    nanosToMillis(record.timeUnixNano) ??
-    nanosToMillis(record.observedTimeUnixNano) ??
-    (typeof isoTime === "string" && Number.isFinite(Date.parse(isoTime))
-      ? Date.parse(isoTime)
-      : null);
+  const recorded = recordedAt(record, get("event.timestamp"));
   const sessionId = textOf(get("session.id"));
   const ccrSessionId = textOf(get("ccr.session.id"));
   const sequence = intAtLeast(get("event.sequence"), 0);
