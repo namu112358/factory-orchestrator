@@ -350,6 +350,7 @@ describe("リポジトリの一覧", () => {
       http_status: 401,
       called_at: 1_800_000_000_000,
       job: "implement",
+      claimed: null,
     };
     const tool = { name: "CI", state: "missing", at: null, note: null };
     const running = { ...tool, state: "running", at: 1_800_000_000_000 };
@@ -530,19 +531,31 @@ describe("一覧の、切り替えが未完了の印", () => {
 
 describe("最後の起動の印", () => {
   it.each([
-    ["fired", 200, "起動した（200）", "circle-check", false],
-    ["error", null, "一時の失敗", "circle-alert", false],
-    ["rate-limited", 429, "起動の上限（429）", "circle-alert", false],
-    ["fatal", null, "起動できなかった", "circle-alert", true],
-    [null, null, "結果なし", "circle-dashed", false],
-  ])("%s（%s）は「%s」", async (result, http_status, ...[words, mark, care]) => {
-    const last = { result, http_status, called_at: 1_800_000_000_000, job: "implement" };
-    adminApi().on(`GET ${PORTS}`, portsAnswer({ ports: [portOf({ last })] }));
-    await openAt("/");
-    const line = await screen.findByText((text) => text.endsWith(` ${words}`));
-    expect(line.querySelector("svg")?.classList).toContain(`lucide-${mark}`);
-    expect(screen.queryByText("起動用 API 1 件が要確認") !== null).toBe(care);
-  });
+    ["fired", 200, true, "起動した（200）", "circle-check", false],
+    ["fired", 200, null, "起動した（200）", "circle-check", false],
+    [
+      "fired",
+      200,
+      false,
+      "起動した（200） 仕事を取らずに終わりました。Routine の指示文・環境・リポジトリを確かめてください",
+      "circle-alert",
+      true,
+    ],
+    ["error", null, null, "一時の失敗", "circle-alert", false],
+    ["rate-limited", 429, null, "起動の上限（429）", "circle-alert", false],
+    ["fatal", null, null, "起動できなかった", "circle-alert", true],
+    [null, null, null, "結果なし", "circle-dashed", false],
+  ])(
+    "%s（%s・/claim は %s）は「%s」",
+    async (result, http_status, claimed, ...[words, mark, care]) => {
+      const last = { result, http_status, called_at: 1_800_000_000_000, job: "implement", claimed };
+      adminApi().on(`GET ${PORTS}`, portsAnswer({ ports: [portOf({ last })] }));
+      await openAt("/");
+      const line = await screen.findByText((text) => text.endsWith(` ${words}`));
+      expect(line.querySelector("svg")?.classList).toContain(`lucide-${mark}`);
+      expect(screen.queryByText("起動用 API 1 件が要確認") !== null).toBe(care);
+    },
+  );
 });
 
 describe("推奨するツール", () => {
@@ -675,6 +688,7 @@ describe("リポジトリ", () => {
       http_status: 401,
       called_at: 1_800_000_000_000,
       job: "implement",
+      claimed: null,
     };
     const ports = [
       portOf({ slot: 0 }),
@@ -845,7 +859,13 @@ describe("起動用 API の登録と削除", () => {
       portOf({
         kind: "",
         label: "spare",
-        last: { result: "fired", http_status: 200, called_at: 1_800_000_100_000, job: "fix" },
+        last: {
+          result: "fired",
+          http_status: 200,
+          called_at: 1_800_000_100_000,
+          job: "fix",
+          claimed: true,
+        },
       }),
       portOf({ kind: "refine", label: "main" }),
       portOf({ kind: "implement", label: "sub", slot: 1 }),
