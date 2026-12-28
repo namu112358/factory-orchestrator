@@ -14,6 +14,7 @@ import {
   type PlanAction,
   type PlanOptions,
   type RunRow,
+  type WaitRow,
 } from "../../src/director/core/plan.ts";
 import { LABELS } from "../../src/flow/core/labels.ts";
 import type { Observed, ObservedPull } from "../../src/github/core/observe.ts";
@@ -273,6 +274,44 @@ describe("リファインメントの回が整って終わる（#144・#353 の�
     });
     assert.equal(p.phase, "done");
     assert.deepEqual(fires(p), []);
+  });
+});
+
+describe("足りないものの人待ちを人が解いた後、合図のラベルも PR も無い（#1416 の場面）", () => {
+  const refined = run({ run: 1, job: "refine", end: "refined", endedAt: T0 + 10 * MIN });
+  const released: WaitRow = {
+    reason: "missing",
+    since: T0 + 11 * MIN,
+    labelWrittenAt: null,
+    releasedAt: T0 + 20 * MIN,
+    labelClearedAt: T0 + 20 * MIN,
+    run: 1,
+    sha: null,
+    toldAt: T0 + 11 * MIN,
+  };
+  const waitsOf = (p: Plan) =>
+    p.actions.flatMap((a) => (a.type === "wait" ? [[a.reason, a.run]] : []));
+
+  it("後の実装の回 2 が止められて終わった: 回 2 の足りないものの人待ちに、新しく入る", () => {
+    const stopped = run({
+      run: 2,
+      job: "implement",
+      requestedAt: T0 + 30 * MIN,
+      end: "stopped",
+      endedAt: T0 + 40 * MIN,
+    });
+    const l = { ...withRuns(refined, stopped), waits: [released] };
+    const p = plan(l, observed(), T0 + HOUR);
+    assert.equal(p.phase, "human-wait");
+    assert.equal(p.wait, "missing");
+    assert.deepEqual(waitsOf(p), [["missing", 2]]);
+  });
+
+  it("整えの回 1 のまま: 同じ回の人待ちを出し直さず、人が進めている", () => {
+    const p = plan({ ...withRuns(refined), waits: [released] }, observed(), T0 + HOUR);
+    assert.equal(p.phase, "human-driven");
+    assert.equal(p.wait, null);
+    assert.deepEqual(waitsOf(p), []);
   });
 });
 
