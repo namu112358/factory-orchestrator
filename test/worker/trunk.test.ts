@@ -4,6 +4,7 @@
 import { env } from "cloudflare:workers";
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
+import { usesTrunkAutoMerge } from "../../src/repository/repository.ts";
 import {
   call,
   type Call,
@@ -56,8 +57,8 @@ describe("Trunk 向けの機能を入・切する", () => {
       repositories: [
         {
           repository: REPOSITORY,
-          features: { "merge-protection": false },
-          mergify: true,
+          features: { queue: false, "merge-protection": false, "auto-merge": false },
+          other_queue: null,
           changed_by: null,
           changed_at: null,
         },
@@ -82,16 +83,85 @@ describe("Trunk 向けの機能を入・切する", () => {
     ]);
   });
 
-  it("列のチェックが Mergify のものでなければ、Mergify と出さない。台帳の値が環境の値に勝つ", async () => {
+  it("マージの列に Trunk を使うかは、台帳の値が環境の値に勝つ。入れると列のチェックを読まない設定にする", async () => {
     const boss = await signIn("code-admin");
     await env.DB.prepare(
       "INSERT OR REPLACE INTO worker_status (account, facts, checked_at) VALUES ('acme', ?, ?)",
     )
       .bind(JSON.stringify({ tools: { MERGE_QUEUE_CHECK: "none" } }), NOW)
       .run();
-    expect(await shown(boss)).toMatchObject(one({ mergify: false }));
-    await settle('{"MERGE_QUEUE_CHECK":"Mergify Merge Queue"}');
-    expect(await shown(boss)).toMatchObject(one({ mergify: true }));
+    expect(await shown(boss)).toMatchObject(one({ features: { queue: true } }));
+    const queue = { feature: "queue" };
+    expect((await put(boss, false, queue)).status).toBe(200);
+    expect(await settings()).toBe('{"MERGE_QUEUE_CHECK":"Mergify Merge Queue"}');
+    expect(await shown(boss)).toMatchObject(one({ features: { queue: false } }));
+    expect((await put(boss, true, queue)).status).toBe(200);
+    expect(await settings()).toBe('{"MERGE_QUEUE_CHECK":"none"}');
+    expect(await changes()).toMatchObject([
+      { feature: "queue", from_on: null, to_on: 0 },
+      { feature: "queue", from_on: 0, to_on: 1 },
+    ]);
+  });
+
+  it("Mergify でも Trunk でもない列は、名前を出し、変えさせない", async () => {
+    const boss = await signIn("code-admin");
+    const text = '{"MERGE_QUEUE_CHECK":"My Queue"}';
+    await settle(text);
+    expect(await shown(boss)).toMatchObject(
+      one({ features: { queue: false }, other_queue: "My Queue" }),
+    );
+    expect((await put(boss, true, { feature: "queue" })).status).toBe(409);
+    expect(await settings()).toBe(text);
+    expect((await put(boss, true)).status, "判定は入れられる").toBe(200);
+  });
+
+  it("Trunk Auto Merge は、本体の Worker が動かす組み合わせのときだけ入れられ、切るのはいつでもできる", async () => {
+    const boss = await signIn("code-admin");
+    const auto = { feature: "auto-merge" };
+    for (const refused of [
+      {},
+      { TRUNK_MERGE_PROTECTION: "true" },
+      { MERGE_QUEUE_CHECK: "none" },
+      { MERGE_QUEUE_CHECK: "none", TRUNK_MERGE_PROTECTION: "false" },
+    ]) {
+      const text = JSON.stringify(refused);
+      await settle(text);
+      expect((await put(boss, true, auto)).status, text).toBe(409);
+      expect(await settings()).toBe(text);
+    }
+    await settle('{"MERGE_QUEUE_CHECK":"none","TRUNK_MERGE_PROTECTION":"true"}');
+    expect((await put(boss, true, auto)).status).toBe(200);
+    const saved = JSON.parse((await settings()) ?? "") as Record<string, string>;
+    expect(saved["TRUNK_AUTO_MERGE"]).toBe("true");
+    expect(usesTrunkAutoMerge(saved)).toBe(true);
+
+    await settle('{"TRUNK_AUTO_MERGE":"true"}');
+    expect((await put(boss, false, auto)).status).toBe(200);
+    expect(await settings()).toBe('{"TRUNK_AUTO_MERGE":"false"}');
+  });
+
+  it("条件を崩す切り替えは、Trunk Auto Merge も切にする。条件が戻っても、勝手に動き出さない", async () => {
+    const boss = await signIn("code-admin");
+    const running = {
+      MERGE_QUEUE_CHECK: "none",
+      TRUNK_MERGE_PROTECTION: "true",
+      TRUNK_AUTO_MERGE: "true",
+    };
+    const saved = async () => JSON.parse((await settings()) ?? "") as Record<string, string>;
+    const autoStopped = { feature: "auto-merge", from_on: 1, to_on: 0, changed_by: "boss" };
+    for (const feature of ["merge-protection", "queue"]) {
+      await env.DB.exec("DELETE FROM trunk_feature_changes");
+      await settle(JSON.stringify(running));
+      expect((await put(boss, false, { feature })).status, feature).toBe(200);
+      expect(await changes()).toMatchObject([{ feature }, autoStopped]);
+      expect((await put(boss, true, { feature })).status, feature).toBe(200);
+      expect(await saved()).toEqual({ ...running, TRUNK_AUTO_MERGE: "false" });
+      expect(usesTrunkAutoMerge(await saved())).toBe(false);
+    }
+
+    await settle(JSON.stringify({ ...running, TRUNK_MERGE_PROTECTION: "false" }));
+    expect((await put(boss, true)).status, "D1 を直に変えて崩れていた").toBe(200);
+    expect(usesTrunkAutoMerge(await saved())).toBe(false);
   });
 
   it("管理しない人は見るだけ。形の合わない要求・見ていないリポジトリは断る", async () => {
