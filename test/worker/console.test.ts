@@ -82,10 +82,16 @@ describe("Cloudflare Access の印", () => {
 
   it("断った理由だけを記録に出し、印の中身は出さない", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    await call("/api/me", { token: await accessToken(team, { aud: ["another-app"] }) });
-    expect(warn.mock.calls).toEqual([
-      ["Access の印を確かめられませんでした", "ERR_JWT_CLAIM_VALIDATION_FAILED aud"],
-    ]);
+    await passes(await accessToken(team, { aud: ["another-app"] }));
+    await passes(await accessToken(team, { exp: NOW / 1000 - 1 }));
+    await passes(await accessToken(team, { sub: "" }));
+    await passes(await accessToken(team, {}, { kid: undefined }));
+    expect(warn.mock.calls).toEqual(
+      ["ERR_JWT_CLAIM_VALIDATION_FAILED aud", "expired", "subject", "kid"].map((reason) => [
+        "Access の印を確かめられませんでした",
+        reason,
+      ]),
+    );
   });
 
   it("鍵の ID の無い印は、公開鍵が 1 本でも断る", async () => {

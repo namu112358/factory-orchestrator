@@ -1,6 +1,6 @@
 import { createRemoteJWKSet, customFetch, errors, jwtVerify } from "jose";
 
-import { type AccessConfig } from "./core/access.ts";
+import { type AccessConfig, type AccessIdentity, checkAccessClaims } from "./core/access.ts";
 
 /**
  * Cloudflare Access の印を、チームの公開鍵（`/cdn-cgi/access/certs`）で確かめる。Access の設定が抜けても、管理画面の API が
@@ -10,6 +10,7 @@ import { type AccessConfig } from "./core/access.ts";
 const KEYS_TTL_MS = 60 * 60 * 1000;
 /** 時計のずれの許し（秒） */
 const SKEW_SECONDS = 60;
+const REFUSED = "Access の印を確かめられませんでした";
 
 type Keys = { issuer: string; resolve: ReturnType<typeof createRemoteJWKSet> };
 let cached: Keys | null = null;
@@ -51,8 +52,6 @@ const reasonOf = (error: unknown): string => {
   return error instanceof Error ? error.name : "unknown";
 };
 
-type AccessIdentity = { sub: string };
-
 /** 印が無い・署名が合わない・中身が合わなければ null */
 export async function verifyAccess(
   request: Request,
@@ -61,7 +60,7 @@ export async function verifyAccess(
   now: number,
 ): Promise<AccessIdentity | null> {
   const token = request.headers.get("cf-access-jwt-assertion");
-  if (token === null) return null;
+  if (!token) return null;
   try {
     const { payload, protectedHeader } = await jwtVerify(token, keysOf(config.issuer, fetcher), {
       algorithms: ["RS256"],
@@ -71,13 +70,13 @@ export async function verifyAccess(
       clockTolerance: SKEW_SECONDS,
       currentDate: new Date(now),
     });
-    const { exp = 0, sub } = payload;
-    // 公開鍵が 1 本だけだと、jose は鍵の ID の無い印も受ける
-    if (typeof protectedHeader.kid !== "string") return null;
-    // ずれの許しは、始まり（nbf）だけに効かせる。sub の空の印（サービストークン）は、人でないので断る
-    return exp * 1000 > now && typeof sub === "string" && sub !== "" ? { sub } : null;
+    const { exp, sub } = payload;
+    const checked = checkAccessClaims({ kid: protectedHeader.kid, exp, sub }, now);
+    if (!("reason" in checked)) return checked;
+    console.warn(REFUSED, checked.reason);
+    return null;
   } catch (error) {
-    console.warn("Access の印を確かめられませんでした", reasonOf(error));
+    console.warn(REFUSED, reasonOf(error));
     return null;
   }
 }
