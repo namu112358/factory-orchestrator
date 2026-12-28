@@ -32,6 +32,7 @@ import {
   setCookie,
 } from "./session.ts";
 import { showStatus } from "./status-api.ts";
+import { changeTrunk, listTrunk } from "./trunk-api.ts";
 import { saveView } from "./view.ts";
 
 /**
@@ -258,6 +259,11 @@ const RESOURCES: Record<string, Handlers> = {
   merge: {
     list: (env, at) => listMergeModes(env, at.who, at.account),
     write: (_request, env, at, given) => changeMergeMode(env, at.who, at.account, given),
+    methods: ["PUT"],
+  },
+  trunk: {
+    list: (env, at) => listTrunk(env, at.who, at.account),
+    write: (_request, env, at, given) => changeTrunk(env, at.who, at.account, given),
     methods: ["PUT"],
   },
   instructions: {

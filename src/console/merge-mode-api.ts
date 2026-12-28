@@ -3,7 +3,7 @@ import { type MergeModeChange, parseMergeModeChange, savedMergeMode } from "./co
 import { isAdmin } from "./core/ports-input.ts";
 import { type ApiAnswer, type PortsEnv, refuse } from "./ports-api.ts";
 import type { Session } from "./session.ts";
-import { MALFORMED, whenReady, writeSetting } from "./settings-store.ts";
+import { MALFORMED, rowNamed, whenReady, writeSetting } from "./settings-store.ts";
 import { visible } from "./view.ts";
 
 /**
@@ -80,7 +80,7 @@ async function change(
 ): Promise<ApiAnswer> {
   const { repository, merge_mode: to } = asked;
   const rows = await rowsOf(env, who, account);
-  const row = rows.find((r) => r.repository.toLowerCase() === repository.toLowerCase());
+  const row = rowNamed(rows, repository);
   if (row === undefined) return refuse(400, "本体の Worker が見ていないリポジトリです");
   const saved = savedMergeMode(row.settings);
   const refused = refusal(saved, asked);
