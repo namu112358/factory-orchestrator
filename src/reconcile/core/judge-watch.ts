@@ -9,7 +9,6 @@ export const LOOKBACK_MS = 30 * DAY_MS;
 
 /** 1 つの PR だけの失敗（差分が大きすぎるなど）と、止まったのを見分ける */
 const STOPPED_PULLS = 2;
-const STOPPED_WITHIN_MS = DAY_MS;
 
 /** 落ちた PR が流し直されないまま直ることもあるので、これだけ間の空いた失敗は、別の止まりとして数え始める */
 const QUIET_MS = 3 * DAY_MS;
@@ -35,10 +34,7 @@ function failed(state: State, run: JudgeRun): void {
   missing.set(run.pr, run.at);
   const same = outage !== null && run.at - outage.last.at <= QUIET_MS;
   const from = same ? outage.from : run.at;
-  const start = Math.max(from, run.at - STOPPED_WITHIN_MS);
-  const stopped =
-    (same && outage.stopped) ||
-    [...missing.values()].filter((at) => at >= start).length >= STOPPED_PULLS;
+  const stopped = [...missing.values()].filter((at) => at >= from).length >= STOPPED_PULLS;
   const since = outage?.since ?? (stopped ? from : null);
   state.outage = { from, stopped, since, last: run };
 }

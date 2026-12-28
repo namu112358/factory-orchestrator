@@ -39,9 +39,14 @@ describe("止まったと読むとき（judgeNotices）", () => {
     });
   });
 
-  it("1 つの PR だけが何度落ちても、離れた 2 日の失敗でも知らせない", () => {
+  it("1 つの PR だけが何度落ちても知らせない", () => {
     assert.equal(notice([bad(1, 0), bad(1, 1), bad(1, 2)], 3), null);
-    assert.equal(notice([bad(1, 0), bad(2, 30)], 31), null);
+  });
+
+  it("PR の少ないリポジトリで、失敗が 1 日より離れて続いても知らせる", () => {
+    const runs = [bad(1, 0), bad(2, 26), bad(3, 52)];
+    assert.deepEqual(notice(runs.slice(0, 2), 27)?.pulls, [1, 2]);
+    assert.deepEqual(notice(runs, 53)?.pulls, [1, 2, 3]);
   });
 
   it("ほかの PR の成功では、直ったと読まない", () => {
