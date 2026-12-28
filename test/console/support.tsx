@@ -106,7 +106,7 @@ export const MODES = "/api/accounts/acme/repositories";
 export const adminApi = (): FakeApi =>
   new FakeApi()
     .on("GET /api/me", { login: "dev-a", accounts: ["acme", "other"], others: [] })
-    .on("GET /api/apps", { admin: true, apps: [] })
+    .on("GET /api/apps", { admin: true, apps: [], installs: [] })
     .on(`GET ${PORTS}`, portsAnswer())
     .on(`GET ${MODES}`, modesAnswer())
     .on("GET /api/accounts/acme/limits", { admin: true, total: null, repositories: [] })
