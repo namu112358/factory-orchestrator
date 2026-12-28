@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
+import { jstDay } from "../../src/flow/core/jst-day.ts";
 import { type JudgeRun, judgeNotices } from "../../src/reconcile/core/judge-watch.ts";
 import { type JudgeNotice, judgeText } from "../../src/slack/core/judge-notice.ts";
 import { isSlackNotice } from "../../src/slack/core/slack.ts";
@@ -29,7 +30,7 @@ describe("止まったと読むとき（judgeNotices）", () => {
   it("違う PR が 2 つ続けて落ちたら、最初に落ちた時刻と PR を添えて知らせる", () => {
     assert.deepEqual(notice([good(1, 0), bad(3, 1), bad(2, 2)], 3), {
       kind: "judge",
-      id: `judge:judge:stopped:${at(1)}`,
+      id: `judge:judge:stopped:${jstDay(at(2))}:0`,
       check: "judge",
       since: at(1),
       recoveredAt: null,
@@ -58,6 +59,11 @@ describe("止まったと読むとき（judgeNotices）", () => {
     assert.equal(ids[0], ids[1]);
     assert.notEqual(ids[1], ids[2]);
     assert.equal(ids[2], ids[3]);
+  });
+
+  it("早い失敗が後から届いても、同じ知らせのままにする", () => {
+    const seen = [bad(1, 1), bad(2, 2)];
+    assert.equal(notice([bad(3, 0), ...seen], 3)?.id, notice(seen, 3)?.id);
   });
 
   it("新しい失敗が 1 日無ければ、もう出さない", () => {
@@ -98,6 +104,25 @@ describe("直ったと読むとき（judgeNotices）", () => {
 
   it("3 日より長く空いて別の PR が落ちた後でも、前に落ちた PR で通れば直ったと知らせる", () => {
     assert.equal(notice([...down, bad(4, 80), good(1, 81)], 82)?.recoveredAt, at(81));
+  });
+
+  it("前の止まりから残っていた PR で通っても、今の止まりが直ったと読む", () => {
+    const again = [...down, good(2, 3), bad(4, 4), bad(5, 5), good(1, 6)];
+    assert.deepEqual(
+      notices(again, 7).map((n) => [n.since, n.recoveredAt, n.pulls]),
+      [
+        [at(0), at(3), [3]],
+        [at(4), at(6), [4, 5]],
+      ],
+    );
+  });
+
+  it("間が空いて止まりが 2 つに分かれても、直った知らせは 1 通にまとめる", () => {
+    const split = [...down, bad(1, 100), bad(4, 101)];
+    assert.equal(notice(split, 102)?.since, at(100));
+    const [first, ...rest] = notices([...split, good(1, 102)], 103);
+    assert.deepEqual([first?.since, first?.pulls, rest], [at(0), [2, 3, 4], []]);
+    assert.equal(notice([...split, good(1, 102), good(2, 103)], 104)?.id, first?.id);
   });
 
   it("1 日より前に直った話は、知らせない", () => {
