@@ -125,6 +125,17 @@ function codeOwnersPattern(source: string, owner: string): string {
 /** 本体の Worker が、PR を作る bot と同じ App の名前で書く */
 const CLASS_CHECK = `check-success=@${ROUTINE_PR_AUTHOR.replace("[bot]", "")}/${APPROVAL_CHECK_NAME}`;
 
+function checkBatches(c: MergifyConfig): void {
+  // 版の PR をほかの PR とまとめると、先頭に出して遅れを見る決まり（#commits-behind=0）が効かない
+  const several = { min: "1", max: "5" };
+  assert.deepEqual(
+    [c.queue, c.ownerQueue, c.releaseQueue].map((q) => q.batchSize),
+    [several, several, undefined],
+    "まとめて試す数",
+  );
+  assert.deepEqual(c.mergeQueue, { max_parallel_checks: "3" }, "同時に試す数");
+}
+
 /** 1 つでも欠ければ投げる */
 function checkGates(c: MergifyConfig): void {
   const sections = {
@@ -139,6 +150,7 @@ function checkGates(c: MergifyConfig): void {
       "commands_restrictions",
       "merge_protections",
       "merge_protections_settings",
+      "merge_queue",
       "priority_rules",
       "queue_rules",
     ],
@@ -281,6 +293,7 @@ function checkGates(c: MergifyConfig): void {
     ["45 min", "45 min", undefined],
     "検査の時間切れ",
   );
+  checkBatches(c);
   checkReleaseQueue(c, releaseGates);
   checkOwnerQueue(c, all, onTrial, guarded);
 }
