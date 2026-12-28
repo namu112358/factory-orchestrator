@@ -27,7 +27,7 @@ export const b64 = (value: unknown): string =>
   new TextEncoder().encode(JSON.stringify(value)).toBase64(B64);
 
 type Signer = { kid: string; key: CryptoKey; jwk: JsonWebKey };
-async function signer(kid: string): Promise<Signer> {
+export async function signer(kid: string): Promise<Signer> {
   const pair = (await crypto.subtle.generateKey(
     { ...RS256, modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]) },
     true,
