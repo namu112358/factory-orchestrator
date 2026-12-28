@@ -7,7 +7,7 @@ import { buttonVariants } from "@/components/ui/button";
 
 import { appsQuery, meQuery } from "../lib/api.ts";
 
-const className = buttonVariants({ className: "h-10 sm:h-8" });
+const className = buttonVariants({ className: "h-10 max-w-full sm:h-8" });
 
 /** 選んでいるアカウントの GitHub App の、リポジトリを選ぶ画面へ */
 export function AddRepository({ account }: Readonly<{ account: string }>) {
@@ -44,7 +44,7 @@ export function NotInstalled() {
   return (
     <Alert>
       <AlertTitle>{install.account} には入れませんでした</AlertTitle>
-      <AlertDescription className="grid justify-items-start gap-2">
+      <AlertDescription className="grid grid-cols-[minmax(0,1fr)] justify-items-start gap-2">
         GitHub App がまだ入っていないか、見られるリポジトリがありません。
         <InstallLink {...install} />
       </AlertDescription>

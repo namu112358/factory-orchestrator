@@ -421,7 +421,8 @@ export const modesQuery = (account: string) =>
     queryFn: async () => v.parse(modesSchema, await request(accountPath(account, "repositories"))),
     // GitHub で足して戻った直後は、インストールの知らせがまだ台帳に届いていないことがある
     refetchInterval: ({ state }) =>
-      (state.data?.unregistered.length ?? 0) > 0 && state.dataUpdateCount < SETTLING_READS
+      (state.data?.unregistered.length ?? 0) > 0 &&
+      state.dataUpdateCount + state.errorUpdateCount < SETTLING_READS
         ? 3000
         : false,
   });

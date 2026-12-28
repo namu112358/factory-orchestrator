@@ -235,13 +235,14 @@ describe("リポジトリの追加", () => {
 
   it("登録されないままなら、読み直しを初めの数回で止める", () => {
     const { refetchInterval } = modesQuery("acme");
-    const at = (dataUpdateCount: number, unregistered: string[]) =>
+    const at = (dataUpdateCount: number, unregistered: string[], errorUpdateCount = 0) =>
       typeof refetchInterval === "function" &&
       refetchInterval({
-        state: { data: modesAnswer({ unregistered }), dataUpdateCount },
+        state: { data: modesAnswer({ unregistered }), dataUpdateCount, errorUpdateCount },
       } as unknown as Parameters<typeof refetchInterval>[0]);
     expect(at(5, ["acme/new"])).toBe(3000);
     expect(at(6, ["acme/new"])).toBe(false);
+    expect(at(3, ["acme/new"], 3), "失敗も数える").toBe(false);
     expect(at(1, [])).toBe(false);
   });
 });
