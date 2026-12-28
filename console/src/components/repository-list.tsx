@@ -1,15 +1,14 @@
 import { Link } from "@tanstack/react-router";
 import { cn } from "cn";
-import { CircleAlertIcon, CircleCheckIcon } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import { useState } from "react";
 
 import { useUnsaved } from "@/components/mode-switch";
-import { ModeBadge } from "@/components/repository-heading";
-import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 
 import { needsCare, type Repository } from "../lib/api.ts";
+import { MODE_LOOK } from "../lib/mode.ts";
 import type { RepositoryView } from "../lib/repository-view.ts";
+import { MODE_WORDS } from "../lib/words.ts";
 
 /** これより多ければ、名前で絞り込む欄を出す */
 const FEW = 8;
@@ -28,32 +27,33 @@ export function RepositoryList({ account, views, shown, className }: Readonly<Pr
   const word = views.length > FEW ? typed.trim().toLowerCase() : "";
   const found = views.filter(({ name }) => shortName(name).toLowerCase().includes(word));
   return (
-    <section aria-labelledby="repositories" className={cn("content-start gap-3", className)}>
-      <h2 id="repositories" className="flex flex-wrap items-baseline gap-x-2 text-lg font-semibold">
-        見ているリポジトリ{" "}
-        <span className="text-sm font-normal text-muted-foreground">{views.length} 件</span>
+    <section
+      aria-labelledby="repositories"
+      className={cn("-mx-3 content-start gap-2 @3xl/main:mx-0", className)}
+    >
+      <h2 id="repositories" className="px-3 py-1.5 text-sm font-medium text-muted-foreground">
+        見ているリポジトリ <span className="font-normal">{views.length} 件</span>
       </h2>
       {views.length > FEW && (
         <Input
           type="search"
+          className="mx-3 w-auto @3xl/main:mx-0 @3xl/main:w-full"
           aria-label="リポジトリを名前で絞り込む"
           placeholder="名前で絞り込む"
           value={typed}
           onChange={(event) => setTyped(event.target.value)}
         />
       )}
-      <Card className="gap-0 py-0">
-        {found.length === 0 && (
-          <p className="p-4 text-muted-foreground">この名前のリポジトリはありません。</p>
-        )}
-        <ul>
-          {found.map((view) => (
-            <li key={view.name} className="not-first:border-t">
-              <Item account={account} view={view} current={view.name === shown} />
-            </li>
-          ))}
-        </ul>
-      </Card>
+      {found.length === 0 && (
+        <p className="px-3 text-sm text-muted-foreground">この名前のリポジトリはありません。</p>
+      )}
+      <ul className="grid gap-1">
+        {found.map((view) => (
+          <li key={view.name}>
+            <Item account={account} view={view} current={view.name === shown} />
+          </li>
+        ))}
+      </ul>
     </section>
   );
 }
@@ -69,56 +69,61 @@ function Item({ account, view, current }: Readonly<ItemProps>) {
       to="/"
       search={(before) => ({ account: before.account, repository: view.name })}
       className={cn(
-        "grid gap-1 px-4 py-3 outline-none focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:ring-inset",
+        "grid gap-1 rounded-lg px-3 py-2.5 outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
         // 狭い画面では、一覧を出している間は、どれも選んでいない
-        current ? "@3xl/main:bg-primary/10 dark:@3xl/main:bg-primary/40" : "hover:bg-muted/60",
+        current ? "@3xl/main:bg-muted" : "hover:bg-muted/60",
       )}
     >
-      <span className="flex items-start justify-between gap-2">
-        <span className="min-w-0 font-medium wrap-anywhere">{shortName(view.name)}</span>
-        {view.repository !== undefined && <ModeBadge mode={view.repository.mode} />}
+      <span className="text-sm font-medium wrap-anywhere">{shortName(view.name)}</span>
+      <span className="flex flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground">
+        {view.repository === undefined ? (
+          <Signs signs={signsOf(view)} />
+        ) : (
+          <Standing account={account} view={view} repository={view.repository} />
+        )}
       </span>
-      <Signs view={view} />
-      {view.repository !== undefined && <Unsaved account={account} repository={view.repository} />}
     </Link>
   );
 }
 
-function Unsaved({ account, repository }: Readonly<{ account: string; repository: Repository }>) {
-  if (!useUnsaved(account, repository)) return null;
+type StandingProps = { account: string; view: RepositoryView; repository: Repository };
+
+function Standing({ account, view, repository }: Readonly<StandingProps>) {
+  const unsaved = useUnsaved(account, repository);
+  const signs = signsOf(view);
   return (
-    <span className="text-xs">
-      <Alarm className="text-destructive">切り替えが未完了</Alarm>
-    </span>
+    <>
+      <span
+        aria-hidden="true"
+        className={cn("size-2 rounded-full", MODE_LOOK[repository.mode].dot)}
+      />
+      {MODE_WORDS[repository.mode]}
+      <Signs signs={unsaved ? [{ words: "切り替えが未完了", urgent: true }, ...signs] : signs} />
+    </>
   );
 }
 
-/** 開かなくても分かるようにする、気がかりの数 */
-function Signs({ view: { repository, ports, without } }: Readonly<{ view: RepositoryView }>) {
+type Sign = { words: string; urgent: boolean };
+
+/** 開かなくても分かるようにする気がかり。重い順 */
+function signsOf({ repository, ports, without }: RepositoryView): Sign[] {
   const care = ports.filter(needsCare).length;
-  const tools = repository?.tools ?? [];
-  const missing = tools.filter((tool) => tool.state === "missing").length;
-  const running = tools.some((tool) => tool.state === "running");
-  return (
-    <span className="flex flex-wrap gap-x-3 gap-y-1 text-xs">
-      {care > 0 && <Alarm className="text-destructive">起動用 API {care} 件が要確認</Alarm>}
-      {without && <Alarm className="text-warning-text">あなたの起動用 API なし</Alarm>}
-      {missing > 0 && <Alarm className="text-warning-text">ツール {missing} つが未着</Alarm>}
-      {missing === 0 && running && (
-        <span className="flex items-center gap-1 text-muted-foreground">
-          <CircleCheckIcon className="size-3.5 text-success-text" />
-          ツールは動作中
-        </span>
-      )}
-    </span>
-  );
+  const missing = (repository?.tools ?? []).filter((tool) => tool.state === "missing").length;
+  return [
+    ...(care > 0 ? [{ words: `起動用 API ${care} 件が要確認`, urgent: true }] : []),
+    ...(without ? [{ words: "起動用 API なし", urgent: false }] : []),
+    ...(missing > 0 ? [{ words: `ツール ${missing} つが未着`, urgent: false }] : []),
+  ];
 }
 
-function Alarm({ className, children }: Readonly<{ className: string; children: ReactNode }>) {
+/** 行の高さと色をそろえるため、いちばん重いものだけを書き、残りは数にする。赤は、直すまで動かないものだけ */
+function Signs({ signs: [first, ...rest] }: Readonly<{ signs: readonly Sign[] }>) {
+  if (first === undefined) return null;
   return (
-    <span className={cn("flex items-center gap-1", className)}>
-      <CircleAlertIcon className="size-3.5" />
-      {children}
-    </span>
+    <>
+      <span aria-hidden="true">·</span>
+      <span className={cn(first.urgent && "text-destructive")}>{first.words}</span>
+      {rest.length > 0 && <span>ほか {rest.length} 件</span>}
+    </>
   );
 }

@@ -253,7 +253,7 @@ describe("リポジトリの一覧", () => {
   const named = (count: number) =>
     Array.from({ length: count }, (_, i) => repository({ repository: `Acme/app-${i}` }));
 
-  it("リポジトリごとに、動かし方と、気がかりの数を出す。読めていない起動用 API は、要確認とも無事とも書かない", async () => {
+  it("リポジトリごとに、動かし方と、いちばん重い気がかりと残りの数を出す。読めていない起動用 API は、要確認とも無事とも書かない", async () => {
     const last = {
       result: "fatal",
       http_status: 401,
@@ -265,7 +265,7 @@ describe("リポジトリの一覧", () => {
     const repositories = [
       repository({ repository: "Acme/a", mode: "live", tools: [running] }),
       repository({ repository: "Acme/b", tools: [running, tool, tool] }),
-      repository({ repository: "Acme/c", mode: "paused" }),
+      repository({ repository: "Acme/c", mode: "paused", tools: [tool] }),
     ];
     const ports = [
       portOf({ repository: "acme/a", last }),
@@ -278,9 +278,9 @@ describe("リポジトリの一覧", () => {
     await openAt("/");
     await waitFor(async () =>
       expect(await rows()).toEqual([
-        "arunning起動用 API 2 件が要確認ツールは動作中",
-        "bshadowツール 2 つが未着",
-        "cstopあなたの起動用 API なし",
+        "arunning·起動用 API 2 件が要確認",
+        "bshadow·ツール 2 つが未着",
+        "cstop·起動用 API なしほか 1 件",
       ]),
     );
     cleanup();
@@ -288,7 +288,7 @@ describe("リポジトリの一覧", () => {
     api.on(`GET ${PORTS}`, { error: "起動用 API を読めません" }, 500);
     await openAt("/");
     await screen.findByText("起動用 API を読めません");
-    await waitFor(async () => expect((await rows())[0]).toBe("arunningツールは動作中"));
+    await waitFor(async () => expect((await rows())[0]).toBe("arunning"));
   });
 
   it("選ぶと、そのリポジトリの詳細に替わり、URL に残る。メニューから入り直すと、選ぶ前に戻る", async () => {
