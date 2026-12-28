@@ -151,7 +151,7 @@ priority_rules:
     priority: high
     allow_checks_interruption: true
 
-# 試しの検査は 1 本で GitHub Actions の 5 ジョブを使う。既定の 5 本を同時に流すと、同時 20 ジョブの枠を列だけで超え、ほかの PR の検査も
+# 試しの検査は 1 本で GitHub Actions の 5 ジョブ（始めの 30 秒ほどは CodeQL の 2 つも）を使う。既定の 5 本を同時に流すと、同時 20 ジョブの枠を列だけで超え、ほかの PR の検査も
 # 待たせる（#1285 が時間切れで外れた）。3 本までにし、埋まっている間に並んだ PR は、下の batch_size でまとめて試す
 merge_queue:
   max_parallel_checks: 3

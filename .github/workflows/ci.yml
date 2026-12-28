@@ -15,7 +15,7 @@ on:
 
 # 同時に走れるジョブの数（GitHub の無料のプランで 20）を、もう結果を使わない実行で埋めない（Issue #1328）。
 # PR は、push し直したら前の頭の実行を止める。main は、走っている実行は最後まで流し、順番を待っている実行だけを新しいものに入れ替える
-# （列でマージした PR は、間の commit の中身を列の試しで確かめてある）
+# （列でマージした PR は、間の commit の中身は、列の試し（まとめたときは、まとめた結果）で確かめてある）
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}

@@ -125,6 +125,21 @@ function codeOwnersPattern(source: string, owner: string): string {
 /** 本体の Worker が、PR を作る bot と同じ App の名前で書く */
 const CLASS_CHECK = `check-success=@${ROUTINE_PR_AUTHOR.replace("[bot]", "")}/${APPROVAL_CHECK_NAME}`;
 
+function checkTopKeys(c: MergifyConfig): void {
+  assert.deepEqual(
+    c.top.toSorted(byCodeUnit),
+    [
+      "commands_restrictions",
+      "merge_protections",
+      "merge_protections_settings",
+      "merge_queue",
+      "priority_rules",
+      "queue_rules",
+    ],
+    "一番上の鍵",
+  );
+}
+
 function checkBatches(c: MergifyConfig): void {
   // 版の PR をほかの PR とまとめると、先頭に出して遅れを見る決まり（#commits-behind=0）が効かない
   const several = { min: "1", max: "5" };
@@ -138,24 +153,14 @@ function checkBatches(c: MergifyConfig): void {
 
 /** 1 つでも欠ければ投げる */
 function checkGates(c: MergifyConfig): void {
+  checkTopKeys(c);
+  checkBatches(c);
   const sections = {
     protect: c.protection.if,
     auto: c.autoMerge,
     queue: c.queue.queue,
     merge: c.queue.merge,
   };
-  assert.deepEqual(
-    c.top.toSorted(byCodeUnit),
-    [
-      "commands_restrictions",
-      "merge_protections",
-      "merge_protections_settings",
-      "merge_queue",
-      "priority_rules",
-      "queue_rules",
-    ],
-    "一番上の鍵",
-  );
   assert.equal(
     c.protectionCount,
     7,
@@ -293,7 +298,6 @@ function checkGates(c: MergifyConfig): void {
     ["45 min", "45 min", undefined],
     "検査の時間切れ",
   );
-  checkBatches(c);
   checkReleaseQueue(c, releaseGates);
   checkOwnerQueue(c, all, onTrial, guarded);
 }
