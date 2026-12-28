@@ -49,6 +49,8 @@ const ownChangeSchema = record({
   kind: v.picklist(SLOT_KINDS),
   /** null は、リポジトリの数に合わせる */
   limit: v.nullable(limitSchema),
+  /** 画面に出ていた、自分の数と既定。どちらかが古いと、増えるのか減るのかを見誤る */
+  shown: record({ own: v.nullable(v.number()), shared: v.nullable(v.number()) }),
 });
 
 export type OwnLimitChange = v.InferOutput<typeof ownChangeSchema>;

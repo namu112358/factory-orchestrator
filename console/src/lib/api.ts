@@ -515,8 +515,13 @@ export type LimitRequest = {
 export const saveLimit = (account: string, body: LimitRequest): Promise<unknown> =>
   request(accountPath(account, "limits"), { method: "PUT", body });
 
-/** limit: null は、リポジトリの数に合わせる */
-export type OwnLimitRequest = { repository: string; kind: Slot; limit: number | null };
+/** limit: null は、リポジトリの数に合わせる。shown: 選んだときに画面に出ていた、自分の数と既定 */
+export type OwnLimitRequest = {
+  repository: string;
+  kind: Slot;
+  limit: number | null;
+  shown: { own: number | null; shared: number | null };
+};
 
 export const saveOwnLimit = (account: string, body: OwnLimitRequest): Promise<unknown> =>
   request(accountPath(account, "own-limits"), { method: "PUT", body });

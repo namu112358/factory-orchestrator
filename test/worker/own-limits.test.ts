@@ -26,13 +26,23 @@ const register = (login: string) =>
   )
     .bind(login)
     .run();
-const put = (who: Call, limit: unknown, over: object = {}) =>
-  call(OWN, {
+type Answer = { repositories: { limits: { implement: number | null } }[] };
+const shown = async (who: Call): Promise<Answer> => (await call(OWN, who)).json();
+/** 何も渡さなければ、今の数を見てから選んだことにする */
+const put = async (who: Call, limit: unknown, over: object = {}) => {
+  const own = (await shown(who)).repositories?.[0]?.limits.implement ?? null;
+  return call(OWN, {
     ...who,
     method: "PUT",
-    body: { repository: "acme/app", kind: "implement", limit, ...over },
+    body: {
+      repository: "acme/app",
+      kind: "implement",
+      limit,
+      shown: { own, shared: 3 },
+      ...over,
+    },
   });
-const shown = async (who: Call) => (await call(OWN, who)).json();
+};
 const answer = (implement: number | null, registered: boolean) => ({
   registered,
   repositories: [
@@ -85,6 +95,19 @@ describe("自分の、同時に進める数", () => {
     await env.DB.exec("DELETE FROM fire_ports");
     expect(await shown(member)).toEqual(answer(3, false));
     expect(await seen()).toMatchObject([{ login: "dev-b", max: 9, registered: false }]);
+  });
+
+  it("画面に出ていた自分の数か既定が今と違えば、書かずに 409 を返す。もう頼んだ数なら断らない", async () => {
+    await register("dev-a");
+    const member = await signIn("code-a");
+    expect((await put(member, 5)).status).toBe(200);
+    expect((await put(member, null, { shown: { own: 5, shared: 2 } })).status, "既定").toBe(409);
+    expect((await put(member, 6, { shown: { own: 7, shared: 3 } })).status, "自分").toBe(409);
+    expect((await put(member, 6, { shown: undefined })).status, "無い").toBe(400);
+    expect(await shown(member)).toEqual(answer(5, true));
+    expect((await put(member, 5, { shown: { own: null, shared: 3 } })).status, "送り直し").toBe(
+      200,
+    );
   });
 
   it("本体の Worker の数がまだ分からなければ、口の無い人は選べない", async () => {

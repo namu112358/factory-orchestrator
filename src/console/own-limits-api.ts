@@ -78,6 +78,10 @@ async function store(
   await statement.run();
 }
 
+/** もう頼んだ数になっていれば、画面の数が古くても断らない（返事だけが失われた後の送り直し） */
+const stale = (now: OwnLimitChange["shown"], { limit, shown }: OwnLimitChange): boolean =>
+  now.own !== limit && (now.own !== shown.own || now.shared !== shown.shared);
+
 export async function changeOwnLimit(
   env: PortsEnv,
   who: Session,
@@ -87,12 +91,17 @@ export async function changeOwnLimit(
   const asked = parseOwnLimitChange(given.body);
   if (asked === null) return refuse(400, "数の形が合いません（1 から 10 の整数）");
   return await whenReady(async () => {
-    const { rows, registered, limits } = await read(env, who, account);
+    const { rows, registered, limits, own } = await read(env, who, account);
     const row = rowNamed(rows, asked.repository);
     if (row === undefined) return refuse(400, "本体の Worker が見ていないリポジトリです");
     const most = limits(row)[asked.kind];
     if (!registered && asked.limit !== null && (most === null || asked.limit > most)) {
       return refuse(403, "リポジトリの数より多くするには、先に自分の起動用 API を登録してください");
+    }
+    const mine = own.filter((o) => o.repository === row.repository.toLowerCase());
+    const chosen = chosenBy(mine.flatMap(ownerLimitOf), limits(row));
+    if (stale({ own: chosen[asked.kind], shared: most }, asked)) {
+      return refuse(409, "画面の数が、今の数と違います。読み直してください");
     }
     await store(env, who, asked, given.now);
     return { status: 200, body: { changed: true, limit: asked.limit } };

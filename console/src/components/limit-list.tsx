@@ -10,6 +10,7 @@ import {
   type LimitRequest,
   type Limits,
   limitsQuery,
+  ownLimitsQuery,
   type RepositoryLimits,
   type RepositoryStatus,
   saveLimit,
@@ -102,6 +103,7 @@ function Works({ account, row, canChange, total, status }: WorksProps) {
     queryKey: limitsQuery(account).queryKey,
     save: (asked: LimitRequest) => saveLimit(account, asked),
     apply: withLimit,
+    related: ownLimitsQuery(account).queryKey,
     onDone: () => setAsking(null),
   });
   const { repository, limits } = row;

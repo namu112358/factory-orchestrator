@@ -185,8 +185,24 @@ describe("自分の上限", () => {
     expect(screen.queryByRole("alertdialog")).toBeNull();
     await waitFor(() =>
       expect(fake.sent).toMatchObject([
-        { path: OWN, body: { repository: "Acme/app", kind: "implement", limit: 5 } },
-        { path: OWN, body: { repository: "Acme/app", kind: "implement", limit: null } },
+        {
+          path: OWN,
+          body: {
+            repository: "Acme/app",
+            kind: "implement",
+            limit: 5,
+            shown: { own: null, shared: 3 },
+          },
+        },
+        {
+          path: OWN,
+          body: {
+            repository: "Acme/app",
+            kind: "implement",
+            limit: null,
+            shown: { own: 5, shared: 3 },
+          },
+        },
       ]),
     );
   });
@@ -212,6 +228,36 @@ describe("自分の上限", () => {
     api().on(`GET ${LIMITS}`, limitsAnswer({}, { limits })).on(`GET ${OWN}`, ownAnswer(4, false));
     await openAt("/");
     expect((await ownChoice()).value).toBe("4");
+    await userEvent.selectOptions(await ownChoice(), "");
+    const dialog = await screen.findByRole("alertdialog");
+    expect(within(dialog).getByRole("button", { name: "既定に戻す" })).toBeTruthy();
+    expect(dialog.textContent).toContain("今（4 件）より増えることがあります");
+  });
+
+  it("既定を下げると、自分の数も読み直す", async () => {
+    const limits = { implement: 2, "refine-scope": 2, "refine-priority": 1 };
+    const fake = api()
+      .on(`GET ${OWN}`, ownAnswer(3, false))
+      .on(`PUT ${LIMITS}`, { changed: true, limit: 2 });
+    await openAt("/");
+    expect((await ownChoice()).value).toBe("3");
+    fake.on(`GET ${LIMITS}`, limitsAnswer({}, { limits })).on(`GET ${OWN}`, ownAnswer(2, false));
+    await userEvent.selectOptions(await choice(), "2");
+    await waitFor(async () => expect((await ownChoice()).value).toBe("2"));
+  });
+
+  it("画面の数が古くて断られたら、理由を出し、既定も読み直す", async () => {
+    const limits = { implement: 8, "refine-scope": 2, "refine-priority": 1 };
+    const fake = api()
+      .on(`GET ${OWN}`, ownAnswer(5))
+      .on(`PUT ${OWN}`, { error: "画面の数が、今の数と違います" }, 409);
+    await openAt("/");
+    await ownChoice();
+    fake.on(`GET ${LIMITS}`, limitsAnswer({}, { limits }));
+    await userEvent.selectOptions(await ownChoice(), "");
+    expect(await screen.findByText("画面の数が、今の数と違います")).toBeTruthy();
+    await waitFor(async () => expect((await choice()).value).toBe("8"));
+    expect((await ownChoice()).value).toBe("5");
   });
 
   it("自分の数を読めなくても、リポジトリの数は使える", async () => {
