@@ -368,6 +368,81 @@ function pullFactPhase(e: PullFacts): Partial_ | null {
   return pullPhase(e.runs, e.waits, pull, e.headSeenAt, e.now, raise);
 }
 
+/**
+ * 解いた後にまだ外し終えていない理由のラベル（clearing）は、自動で付けたものとして読む（人が止めたと読まない）。
+ * 今の姿にもう無ければ、外し終えたとして記録する（写しが捨てられても、後で人が付けたラベルを自動で付けたものと読まない）
+ */
+function clearingLabels(issue: number, waits: readonly WaitRow[], f: LabelFlags) {
+  const clearing = new Set<WaitKind | null>();
+  const cleared: PlanAction[] = [];
+  for (const w of waits) {
+    if (w.releasedAt === null || w.labelClearedAt !== null) continue;
+    if (labelled(WAIT_KIND[w.reason], f)) clearing.add(WAIT_KIND[w.reason]);
+    else cleared.push({ type: "label-cleared", issue, since: w.since });
+  }
+  return { clearing, cleared };
+}
+
+/** stop: 動いている回を降ろす。回の写しと期限を書き換えるので、その人待ちに決めた後にだけ呼ぶ */
+type HoldFacts = Pick<PullFacts, "issue" | "runs" | "waits"> & {
+  clearing: ReadonlySet<WaitKind | null>;
+  view: Now;
+  stop: () => PlanAction[];
+};
+
+/** 解いていない人待ちのまま。原因が消えたか人が解いたなら null */
+function stillWaiting({ view, stop }: HoldFacts, current: WaitRow): Partial_ | null {
+  const { reason } = current;
+  const causeGone = UNLOCKS[reason]?.(current, view) === true;
+  if (causeGone || (humanReleasable(reason) && releasedByHuman(current, view.flags))) return null;
+  return {
+    phase: "human-wait",
+    wait: reason,
+    ledger: stop(),
+    ...(reason === "pr-merged" ? { stake: "merged" as const } : {}),
+  };
+}
+
+/**
+ * 理由のラベルが、最後に終わった回の終わり方が求める人待ちのもの（Routine が自分で付けて止まった）なら、その理由の人待ち
+ * として記録する（ラベルは書き終えたもの。人が外したら答えたと読んで解く）。同じ理由・回・頭で解いたものは、人が止めたと読む。
+ * answer-loop は、Routine が付けた答え待ちのラベルをオーケストレーターが助けのラベルに書き替える（書き終えていないものとする）
+ */
+function heldByEnd({ issue, runs, waits, view }: HoldFacts): Partial_ | null {
+  const ended = runs.at(-1);
+  if (!ended?.end) return null;
+  const { run, sha } = ended;
+  const reason = waitOfEnd(runs, ended.end);
+  const looped = reason === "answer-loop" && view.flags.answer;
+  if (reason === undefined || !recordable(reason, looped, view.flags)) return null;
+  const same = (w: WaitRow) => w.reason === reason && w.run === run && w.sha === sha;
+  if (waits.some((w) => same(w) && w.releasedAt !== null)) return null;
+  const labelWritten = labelled(WAIT_KIND[reason], view.flags);
+  return {
+    phase: "human-wait",
+    wait: reason,
+    ledger: [{ type: "wait", issue, reason, labelWritten, run, sha }],
+  };
+}
+
+/** 台帳が人待ちでないのに、理由のラベルが付いている。付いていなければ null */
+function heldPhase(h: HoldFacts): Partial_ | null {
+  const { answer, help } = h.view.flags;
+  const held = (answer && !h.clearing.has("answer")) || (help && !h.clearing.has("help"));
+  if (!held) return null;
+  const sha = h.view.pull?.headSha ?? null;
+  return (
+    heldByEnd(h) ?? {
+      phase: "human-wait",
+      wait: "human",
+      ledger: [
+        { type: "wait", issue: h.issue, reason: "human", labelWritten: true, run: null, sha },
+        ...h.stop(),
+      ],
+    }
+  );
+}
+
 function derive(ledger: Ledger, obs: Observed, now: number, autoRefine: boolean): Derived {
   const issue = obs.issue;
   const acts: PlanAction[] = [];
@@ -456,7 +531,6 @@ function derive(ledger: Ledger, obs: Observed, now: number, autoRefine: boolean)
     return result({ phase: "done" });
   }
   const view: Now = { pull: openPull, flags: f };
-  const head = openPull?.headSha ?? null;
   const seen =
     openPull === null
       ? null
@@ -469,79 +543,19 @@ function derive(ledger: Ledger, obs: Observed, now: number, autoRefine: boolean)
   // 3. 人が引き取った
   if (f.human) return result({ phase: "human-driven", ledger: stop() });
 
-  // 4. 人待ち。解いた後にまだ外し終えていない理由のラベルは、自動で付けたものとして読む（人が止めたと読まない）。
-  // 今の姿にもう無ければ、外し終えたとして記録する（写しが捨てられても、後で人が付けたラベルを自動で付けたものと読まない）
+  // 4. 人待ち
+  const { clearing, cleared } = clearingLabels(issue, waits, f);
+  acts.push(...cleared);
   const present = (kind: WaitKind | null) => labelled(kind, f);
-  const clearing = new Set<WaitKind | null>();
-  for (const w of waits) {
-    if (w.releasedAt === null || w.labelClearedAt !== null) continue;
-    if (present(WAIT_KIND[w.reason])) clearing.add(WAIT_KIND[w.reason]);
-    else acts.push({ type: "label-cleared", issue, since: w.since });
-  }
-  const held = (f.answer && !clearing.has("answer")) || (f.help && !clearing.has("help"));
-  let releasedNow = false;
+  const holding: HoldFacts = { issue, runs, waits, clearing, view, stop };
+  const held = current === null ? heldPhase(holding) : stillWaiting(holding, current);
+  if (held) return result(held);
   if (current !== null) {
-    const unlock = UNLOCKS[current.reason];
-    const causeGone = unlock?.(current, view) === true;
-    const humanReleased = humanReleasable(current.reason) && releasedByHuman(current, f);
-    if (!causeGone && !humanReleased) {
-      const stopped = stop();
-      return result({
-        phase: "human-wait",
-        wait: current.reason,
-        nextAt: runNextAt,
-        ledger: stopped,
-        ...(current.reason === "pr-merged" ? { stake: "merged" as const } : {}),
-      });
-    }
     // 理由のラベルがもう無ければ、外し終えたとして記録する（あれば、外し終えた時刻を後で書く）
-    const kind = WAIT_KIND[current.reason];
-    const labelCleared = kind === null || !(kind === "answer" ? f.answer : f.help);
+    const labelCleared = !present(WAIT_KIND[current.reason]);
     acts.push({ type: "unwait", issue, labelCleared });
-    releasedNow = true;
-  } else if (held) {
-    // 理由のラベルが、最後に終わった回の終わり方が求める人待ちのもの（Routine が自分で付けて止まった）なら、その理由の人待ち
-    // として記録する（ラベルは書き終えたもの。人が外したら答えたと読んで解く）。同じ理由・回・頭で解いたものは、人が止めたと読む。
-    // answer-loop は、Routine が付けた答え待ちのラベルをオーケストレーターが助けのラベルに書き替える（書き終えていないものとする）
-    const ended = runs.at(-1) ?? null;
-    const endReason = ended?.end ? waitOfEnd(runs, ended.end) : undefined;
-    const looped = endReason === "answer-loop" && f.answer;
-    if (
-      ended !== null &&
-      endReason !== undefined &&
-      recordable(endReason, looped, f) &&
-      !waits.some(
-        (w) =>
-          w.reason === endReason &&
-          w.run === ended.run &&
-          w.sha === ended.sha &&
-          w.releasedAt !== null,
-      )
-    ) {
-      return result({
-        phase: "human-wait",
-        wait: endReason,
-        ledger: [
-          {
-            type: "wait",
-            issue,
-            reason: endReason,
-            labelWritten: present(WAIT_KIND[endReason]),
-            run: ended.run,
-            sha: ended.sha,
-          },
-        ],
-      });
-    }
-    return result({
-      phase: "human-wait",
-      wait: "human",
-      ledger: [
-        { type: "wait", issue, reason: "human", labelWritten: true, run: null, sha: head },
-        ...stop(),
-      ],
-    });
   }
+  const releasedNow = current !== null;
   const raise: Raise = (reason, run, sha) => {
     const row: WaitRow = {
       reason,
