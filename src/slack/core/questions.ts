@@ -19,14 +19,16 @@ const HEADING = /^###\s+(\d{1,4})\.\s(.*)$/u;
 const CHOICE = /^[-*]\s(.*)$/u;
 
 /** 問いの文・選択肢の文は、前後の空白を除いて空でないときだけ読む */
-function headingOf(line: string): { number: number; text: string } | null {
-  const m = HEADING.exec(line.trimEnd());
+function headingOf(line: MarkdownLine): { number: number; text: string } | null {
+  if (line.kind !== "text") return null;
+  const m = HEADING.exec(line.shown.trimEnd());
   const text = m?.[2]?.trim();
   return m && text ? { number: Number(m[1]), text } : null;
 }
 
-function choiceOf(line: string): string | null {
-  return CHOICE.exec(line.trimEnd())?.[1]?.trim() || null;
+function choiceOf(line: MarkdownLine): string | null {
+  if (line.kind !== "text") return null;
+  return CHOICE.exec(line.shown.trimEnd())?.[1]?.trim() || null;
 }
 
 /** 同じ番号の見出しが 2 つあれば、どちらに答えたか決められないので読めないとする */
@@ -35,10 +37,9 @@ export function parseQuestionDoc(body: string): QuestionDoc | null {
   if (!MARK.test(text)) return null;
   const { preface, questions }: QuestionDoc = { preface: [], questions: [] };
   for (const line of readMarkdown(text)) {
-    const { kind, shown } = line;
     const current = questions.at(-1);
-    const heading = kind === "text" ? headingOf(shown) : null;
-    const choice = kind === "text" ? choiceOf(shown) : null;
+    const heading = headingOf(line);
+    const choice = choiceOf(line);
     if (heading) {
       questions.push({ ...heading, choices: [], notes: [] });
     } else if (!current) preface.push(line);
