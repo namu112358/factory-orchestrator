@@ -127,10 +127,28 @@ export const SONAR_CHECK = { name: "SonarCloud Code Analysis", appSlug: "sonarqu
  * （PR #895）。設定は Aikido の画面にしか無く、ここからは直せない
  * `issue-link`（PR が Issue に結ばれているか。.github/workflows/issue-link.yml）は CI と同じ App が付けるが、CI_CHECK_NAMES でなくここに置く。
  * 入れていないリポジトリで、付かないチェックを待たせないため（ここのものは、付いたことのあるリポジトリでだけ欠けを数える）
+ * Codacy は、指摘があると failure でなく action_required で終わる。コードを直せば通るので、`failsWith` で失敗と読む（ほかのチェックの
+ * action_required は、人の承認待ち）。CodeScene の名前は、向き先のブランチの名前で終わる（`main` でないリポジトリでは数えない）
  */
-export const GATE_CHECKS: readonly { name: string; appSlug: string; release: boolean }[] = [
+export const GATE_CHECKS: readonly {
+  name: string;
+  appSlug: string;
+  release: boolean;
+  failsWith?: string;
+}[] = [
   { ...SONAR_CHECK, release: false },
   { name: "Socket Security: Pull Request Alerts", appSlug: "socket-security", release: true },
+  {
+    name: "Codacy Static Code Analysis",
+    appSlug: "codacy-production",
+    release: false,
+    failsWith: "action_required",
+  },
+  {
+    name: "CodeScene Code Health Review (main)",
+    appSlug: "codescene-access",
+    release: false,
+  },
   { name: "issue-link", appSlug: "github-actions", release: false },
 ];
 

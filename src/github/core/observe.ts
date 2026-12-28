@@ -7,6 +7,7 @@ import { isQueueCheck, queueExit } from "../../repository/core/merge-queue.ts";
 import {
   DEFAULT_NAMING,
   isCiCheck,
+  conclusionOf,
   isGateCheck,
   isReviewBot,
   isReviewCheck,
@@ -299,7 +300,7 @@ const countedAssociation = (association: string | null): boolean =>
 
 function stateOf(run: CheckRun): CheckState {
   if (run.status !== "completed") return "pending";
-  const c = run.conclusion;
+  const c = conclusionOf(run);
   if (c === "success") return "success";
   if (c !== null && FAILED.has(c)) return "failure";
   if (c === "cancelled") return "cancelled";

@@ -17,6 +17,7 @@ import type { TurnEvent } from "../../flow/core/types.ts";
 import {
   DEFAULT_NAMING,
   isCiCheck,
+  conclusionOf,
   isGateCheck,
   isReviewBot,
   isReviewCheck,
@@ -353,7 +354,7 @@ function checkEvent(
   time: number,
   loose: Loosen = {},
 ): TurnEvent | null {
-  const conclusion = run?.conclusion ?? "";
+  const conclusion = run === null ? "" : (conclusionOf(run) ?? "");
   const sha = run?.head_sha ?? null;
   if (isStaleCheck(sha, pull.headSha)) return null;
   const kind = checkKind(run, loose);

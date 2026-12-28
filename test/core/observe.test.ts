@@ -9,6 +9,7 @@ import {
   writesOf,
 } from "../../src/director/core/label-of.ts";
 import { LABELS } from "../../src/flow/core/labels.ts";
+import { toTurnEvent } from "../../src/github/core/github.ts";
 import {
   authorToAsk,
   observe,
@@ -328,6 +329,37 @@ describe("CI のほかの App のチェック（GATE_CHECKS）", () => {
       false,
     );
     assert.equal(readBranchCi({ check_runs: [passed, failedSonar] }).state, "success");
+  });
+
+  it("Codacy の指摘（action_required）は、CI の失敗と同じに読む", () => {
+    const codacy = checkRun("Codacy Static Code Analysis", "completed", "action_required", {
+      app: { slug: "codacy-production" },
+    });
+    assert.equal(readChecks({ check_runs: [codacy] }).ci.state, "failure");
+    const event = (name: string, slug: string) =>
+      toTurnEvent(
+        "check_run",
+        {
+          action: "completed",
+          check_run: {
+            name,
+            conclusion: "action_required",
+            completed_at: new Date(0).toISOString(),
+            head_sha: "a".repeat(40),
+            app: { slug },
+            pull_requests: [
+              {
+                number: 30,
+                head: { ref: "claude/issue-7", sha: "a".repeat(40), repo: { id: 1 } },
+                base: { repo: { id: 1 } },
+              },
+            ],
+          },
+        },
+        0,
+      )?.event.type;
+    assert.equal(event("Codacy Static Code Analysis", "codacy-production"), "ci-failed");
+    assert.equal(event("issue-link", "github-actions"), "check-halted");
   });
 
   it("Issue に結ばれていない PR（issue-link の失敗）は、CI の失敗と同じに読む", () => {
