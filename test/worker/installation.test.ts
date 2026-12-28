@@ -2,7 +2,7 @@
  * POST /github が、GitHub App のインストールの出来事で台帳を書き換える（src/ingest/installation.ts）
  */
 import { env } from "cloudflare:workers";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { forgetReadTokens } from "../../src/github/read-token.ts";
 import { handleGithub } from "../../src/ingest/ingest.ts";
@@ -167,6 +167,62 @@ describe("App のインストールの出来事", () => {
     });
     expect(got.body["added"]).toEqual(["test-owner/two"]);
     expect((await rows()).map((row) => row.repository)).toEqual(["test-owner/two"]);
+  });
+});
+
+describe("App のインストールの出来事と、管理画面の控え", () => {
+  const views = async () =>
+    (
+      await env.DB.prepare("SELECT account, repositories FROM console_views ORDER BY account").all<{
+        account: string;
+        repositories: string;
+      }>()
+    ).results.map((row) => [row.account, JSON.parse(row.repositories) as unknown]);
+  const added = (type: string, ...names: string[]) => ({
+    action: "added",
+    installation: { ...installation, account: { login: "Test-Owner", type } },
+    repositories_added: repos(...names),
+    repositories_removed: [],
+  });
+
+  beforeEach(async () => {
+    await env.DB.exec(
+      `INSERT INTO console_views (id, account, repositories, expires_at) VALUES ('v', 'test-owner', '["test-owner/one"]', 1), ('v', 'other', '["other/tool"]', 1)`,
+    );
+  });
+  afterEach(async () => {
+    await env.DB.exec("DELETE FROM console_views");
+  });
+
+  it("個人のアカウントに入れたら、ログイン中の持ち主の控えに足す（台帳にもう行があっても。重ねて足さない）", async () => {
+    const payload = added("User", "Test-Owner/Two", "test-owner/one", "stranger/repo");
+    await send("installation_repositories", payload);
+    await send("installation_repositories", payload);
+    expect(await views()).toEqual([
+      ["other", ["other/tool"]],
+      ["test-owner", ["test-owner/one", "test-owner/two"]],
+    ]);
+  });
+
+  it("組織に入れたときは、だれが見られるか分からないので、控えに足さない", async () => {
+    await send("installation_repositories", added("Organization", "test-owner/two"));
+    expect(await views()).toEqual([
+      ["other", ["other/tool"]],
+      ["test-owner", ["test-owner/one"]],
+    ]);
+    expect((await rows()).map((row) => row.repository)).toEqual(["test-owner/two"]);
+  });
+
+  it("控えに足せなくても、台帳には足す", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    await env.DB.exec("ALTER TABLE console_views RENAME TO console_views_away");
+    try {
+      const got = await send("installation_repositories", added("User", "test-owner/two"));
+      expect(got).toMatchObject({ status: 200, body: { added: ["test-owner/two"] } });
+      expect(error).toHaveBeenCalled();
+    } finally {
+      await env.DB.exec("ALTER TABLE console_views_away RENAME TO console_views");
+    }
   });
 });
 

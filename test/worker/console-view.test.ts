@@ -168,6 +168,16 @@ describe("見られるリポジトリの控え", () => {
     expect(await other.json()).toMatchObject({ repositories: [], ports: [] });
   });
 
+  it("App は入っているのに台帳に無いリポジトリを、見られるものだけ出す", async () => {
+    await seedSecret();
+    const missing = async (code: string) => {
+      const answer = await call(MODES, await signIn(code));
+      return ((await answer.json()) as { unregistered: string[] }).unregistered;
+    };
+    expect(await missing("code-a"), "台帳にある app・secret は出ない").toEqual(["acme/second"]);
+    expect(await missing("code-external")).toEqual([]);
+  });
+
   it("ログインし直して持ち越したアカウントは、前に確かめた範囲のまま。もう 1 度聞いたアカウントは、新しい範囲になる", async () => {
     await seedSecret();
     const names = async (who: { token: string; cookie: string }) =>

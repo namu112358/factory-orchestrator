@@ -68,6 +68,8 @@ export type Repository = v.InferOutput<typeof repositorySchema>;
 const modesSchema = v.object({
   admin: v.boolean(),
   repositories: v.array(repositorySchema),
+  /** GitHub App は入っているのに、本体の Worker が見ていないもの */
+  unregistered: v.array(v.string()),
   changes: v.array(
     v.object({
       repository: v.string(),

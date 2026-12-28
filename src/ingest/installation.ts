@@ -59,6 +59,33 @@ async function requestLabels(env: InstallationEnv, added: readonly string[]): Pr
 }
 
 /**
+ * 個人のアカウントに入れたリポジトリを、ログイン中の持ち主の控え（管理画面の console_views）に足し、読み込み直すだけで出るようにする。
+ * 個人のアカウントの控えは本人しか持てず、本人は自分のリポジトリを必ず見られるので、GitHub に聞かずに足せる
+ * （組織では、だれが見られるかが分からないので足さない）。書けなくても台帳の行は残す（ログインし直せば出る）
+ */
+async function showToOwner(
+  db: D1Database,
+  owner: string,
+  repositories: readonly string[],
+): Promise<void> {
+  if (repositories.length === 0) return;
+  try {
+    await db
+      .prepare(
+        `UPDATE console_views SET repositories = (
+           SELECT json_group_array(value) FROM (
+             SELECT value FROM json_each(console_views.repositories)
+             UNION SELECT lower(value) FROM json_each(?2)))
+         WHERE account = ?1`,
+      )
+      .bind(owner, JSON.stringify(repositories))
+      .run();
+  } catch (error) {
+    console.error("入れたリポジトリを、管理画面の控えに足せませんでした", error);
+  }
+}
+
+/**
  * App のインストールの出来事で、台帳にリポジトリを足す・止める。Worker の App（GITHUB_APP_ID）の出来事だけを受ける
  * （App を使っていない配りは、台帳を人が書く）。Worker のアカウントを読めない・台帳に書けなければ、何も書かずに失敗を返す
  * （GitHub は送り直さないので、App の画面の配送の一覧から送り直すか、人が行を足す）
@@ -86,6 +113,7 @@ export async function handleInstallation(
     const now = Date.now();
     const mode = modeOnInstall(adding.length, isPaused(env.DIRECTOR_MODE));
     const added = await addRepositories(env.DB, adding, mode, now);
+    if (change.person === account) await showToOwner(env.DB, account, adding);
     if (mode === "shadow") await requestLabels(env, added);
     const paused = await pauseRepositories(env.DB, change.remove, now);
     console.log("App のインストールの出来事で、台帳を書き換えました", delivery, { added, paused });

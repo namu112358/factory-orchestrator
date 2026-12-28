@@ -5,6 +5,7 @@ import * as v from "valibot";
 
 import { AccountOnly } from "@/components/account-only";
 import { QueryErrorNote } from "@/components/error-note";
+import { InstalledNote, RereadInstalled } from "@/components/installed-note";
 import { PortRow } from "@/components/port-row";
 import { RegisterDialog } from "@/components/register-dialog";
 import { RepositoryDetail } from "@/components/repository-detail";
@@ -42,6 +43,7 @@ function Repositories({ account }: Readonly<{ account: string }>) {
       {ports.data !== undefined && (
         <Notices ready={ports.data.ready} registered={ports.data.registered} />
       )}
+      <InstalledNote names={modes.data?.unregistered ?? []} />
       <Panes account={account} ports={ports.data} modes={modes.data} />
       {ports.data !== undefined && (
         <StrayPorts
@@ -49,6 +51,7 @@ function Repositories({ account }: Readonly<{ account: string }>) {
           ports={strayPorts(ports.data.ports, ports.data.repositories)}
         />
       )}
+      <RereadInstalled account={account} />
       <p className="text-xs text-muted-foreground">
         動かし方を切り替えられるのは、管理する人だけです。反映まで 30 秒ほどかかります。
       </p>
