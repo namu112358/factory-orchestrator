@@ -1,4 +1,4 @@
--- PR の危なさの判定が、今の判定（チェック risk）とどれだけ合っているか（pull_risk_runs。migrations/0062_pull_risk_runs.sql）
+-- PR の危なさの判定が、今の判定（チェック risk）とどれだけ合っているか（pull_risk_runs。migrations/0065_pull_risk_runs.sql）
 --
 -- 何が分かるか:
 --   判定をこちらに切り替えてよいか。軽く外した数（lighter が 1）が、人の確認を通らずに入るようになる PR の数。

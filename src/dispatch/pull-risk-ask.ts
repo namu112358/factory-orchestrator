@@ -32,6 +32,8 @@ type Asking = {
   question: string;
   read: (path: string) => Promise<string | null>;
   now: () => number;
+  /** 受け手が動き始めた時刻。キーを替えて初めから聞き直しても、数え直さない */
+  started: number;
 };
 
 async function readFor(
@@ -78,9 +80,8 @@ async function readAll(
 /** 1 本のキーで、初めから答えまで聞く */
 export async function askRisk(
   client: Anthropic,
-  { system, question, read, now }: Asking,
+  { system, question, read, now, started }: Asking,
 ): Promise<RiskReply> {
-  const started = now();
   const spent: Spent = { reads: 0, chars: 0 };
   const used = { input: 0, output: 0 };
   const messages: Anthropic.MessageParam[] = [{ role: "user", content: question }];

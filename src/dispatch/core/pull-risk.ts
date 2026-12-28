@@ -131,10 +131,12 @@ export const withoutPurpose = (body: string, issues: readonly RequestedIssue[]):
     ? null
     : severe("閉じる Issue も目的の節も無く、頼まれた範囲を確かめられない");
 
+export const KEPT_REASON = "前の commit で決めた段のまま";
+
 /** push し直すたびに聞くと、答えの揺れで、いつか軽い段が出る */
 export const keptVerdict = (level: string | null): Verdict | null =>
   level === "critical" || level === "severe"
-    ? { level, reasons: ["前の commit で決めた段のまま"], source: "kept" }
+    ? { level, reasons: [KEPT_REASON], source: "kept" }
     : null;
 
 /** 持ち主のいるファイルを変えるなら、minor にしない */

@@ -27,7 +27,13 @@ import type { Deps } from "./deps.ts";
 import { accountOf } from "./label-ask.ts";
 import { askRisk } from "./pull-risk-ask.ts";
 import { codeownersAt, type RiskReader, riskReader } from "./pull-risk-read.ts";
-import { noteRisk, readRiskRuns, type RiskAt, type RiskUse } from "./pull-risk-store.ts";
+import {
+  dropUnfinished,
+  noteRisk,
+  readRiskRuns,
+  type RiskAt,
+  type RiskUse,
+} from "./pull-risk-store.ts";
 import { type ClaudeKey, claudeKeysOf, withClaudeKeys } from "./stored-claude-key.ts";
 
 const CLAUDE_TIMEOUT_MS = 4 * 60_000;
@@ -47,6 +53,7 @@ async function askClaude(
       question,
       read: (path) => reader.file(path, pull.baseSha),
       now: d.now,
+      started: at.started,
     }),
   );
   const { verdict, ...used } = reply;
@@ -91,7 +98,7 @@ async function judgePull(env: Env, d: Deps, at: RiskAt, attempts: number): Promi
   if (keys.length === 0) return;
   const reader = await riskReader(env, d, attempts);
   const target = await targetOf(reader, at, namingOf(env).baseBranch);
-  if (target === null) return;
+  if (target === null) return dropUnfinished(env, at);
   const kept = keptVerdict(before.level);
   const judged =
     kept === null
@@ -133,7 +140,8 @@ export async function handlePullRisk(
   env: Env,
   d: Deps,
 ): Promise<void> {
-  const at = { pr, sha, now: d.now() };
+  const started = d.now();
+  const at = { pr, sha, started, now: started };
   try {
     await judgePull(env, d, at, message.attempts);
     message.ack();

@@ -48,7 +48,7 @@ type World = {
   files?: Record<string, string>;
   changed?: string[];
   diff?: Response;
-  claude?: (call: Call, nth: number) => Response;
+  claude?: (call: Call, nth: number) => Response | Promise<Response>;
 };
 
 const CRITERIA = ".github/risk/criteria.md";
@@ -74,6 +74,8 @@ function world(w: World = {}) {
       );
     if (path === "issues/3")
       return Response.json({ number: 3, title: "頼みの題", body: "頼みの本文" });
+    if (path === "issues/404" || path === "issues/410")
+      return Response.json({ message: "無い" }, { status: Number(path.slice(7)) });
     if (path === "pulls/7" && accept.includes("diff"))
       return (
         w.diff ??
@@ -114,7 +116,10 @@ let privateJwk = "";
 let publicJwk = "";
 const DONE = { acked: true, retried: null };
 
-async function run(w: ReturnType<typeof world>, { sha = SHA, attempts = 1, over = {} } = {}) {
+async function run(
+  w: ReturnType<typeof world>,
+  { sha = SHA, attempts = 1, now = NOW, over = {} } = {},
+) {
   const state = { acked: false, retried: null as number | null };
   const message = {
     id: "m1",
@@ -132,12 +137,14 @@ async function run(w: ReturnType<typeof world>, { sha = SHA, attempts = 1, over 
   } as unknown as Env;
   await handleIssueLabelBatch({ messages: [message] } as unknown as MessageBatch<unknown>, scoped, {
     fetch: w.fetch,
-    now: () => NOW,
+    now: () => now,
   });
   return state;
 }
 
 const rows = async () => (await env.DB.prepare("SELECT * FROM pull_risk_runs").all()).results;
+
+const levels = async () => Object.fromEntries((await rows()).map((r) => [r["sha"], r["level"]]));
 
 beforeEach(async () => {
   vi.spyOn(console, "error").mockImplementation(() => undefined);
@@ -246,6 +253,16 @@ describe("PR の危なさの判定", () => {
     });
   });
 
+  it("無い Issue の番号は除き、残りの Issue か目的の節があれば聞く。どちらも無ければ severe", async () => {
+    const w = world({ pull: { body: "Closes #3\nCloses #404\nCloses #410" } });
+    await run(w);
+    const { issues } = JSON.parse(w.asked()[0]?.body["messages"][0].content);
+    expect(issues).toMatchObject([{ number: 3 }]);
+    await env.DB.exec("DELETE FROM pull_risk_runs");
+    await run(world({ pull: { body: "Closes #404" } }));
+    expect(await rows()).toMatchObject([{ level: "severe", source: "rule" }]);
+  });
+
   it("GitHub が返さない大きさの差分は、聞かずに severe にする", async () => {
     const w = world({ diff: Response.json({ message: "too large" }, { status: 406 }) });
     await run(w);
@@ -266,6 +283,57 @@ describe("PR の危なさの判定", () => {
   });
 });
 
+describe("PR の危なさの判定が重なったとき", () => {
+  it("先の commit の判定が後から severe で終わっても、後の commit と、その次に効く", async () => {
+    const [second, third] = ["c".repeat(40), "d".repeat(40)];
+    const at = (sha: string) => ({ pull: { head: { ref: "dev/x", sha } } });
+    const first = world({
+      claude: async () => {
+        await run(world(at(second)), { sha: second, now: NOW + 1 });
+        expect(await levels()).toMatchObject({ [second]: "minor" });
+        return reply({}, "severe");
+      },
+    });
+    await run(first);
+    expect(await levels()).toEqual({ [SHA]: "severe", [second]: "severe" });
+    const w = world(at(third));
+    await run(w, { sha: third, now: NOW + 2 });
+    expect(w.asked()).toEqual([]);
+    expect(await levels()).toMatchObject({ [third]: "severe" });
+  });
+
+  it("後の commit が severe になっても、先の commit の軽い段は書き換えない", async () => {
+    await run(world());
+    const next = "c".repeat(40);
+    const w = world({
+      pull: { head: { ref: "dev/x", sha: next } },
+      claude: () => reply({}, "severe"),
+    });
+    await run(w, { sha: next, now: NOW + 1 });
+    expect(await levels()).toEqual({ [SHA]: "minor", [next]: "severe" });
+  });
+
+  it.each([
+    ["軽い段", () => reply()],
+    ["失敗", limited],
+  ])("同じ commit の依頼が重なっても、severe を%sで消さない", async (_, late) => {
+    const w = world({
+      claude: async () => {
+        await run(world({ claude: () => reply({}, "severe") }));
+        return late();
+      },
+    });
+    await run(w);
+    expect(await rows()).toMatchObject([{ result: "judged", level: "severe" }]);
+  });
+
+  it("受け直すまでに先へ進んだ commit の、途中の行を残さない", async () => {
+    await run(world({ claude: () => Response.json({}, { status: 529 }) }));
+    await run(world({ pull: { head: { ref: "dev/x", sha: "c".repeat(40) } } }), { attempts: 2 });
+    expect(await rows()).toEqual([]);
+  });
+});
+
 describe("今の判定との比べ（queries/pull-risk.sql）", () => {
   it("判定できた commit だけを組にし、軽く外したものに印を付ける", async () => {
     const check = (id: number, sha: string, name: string, conclusion: string) =>
@@ -275,8 +343,8 @@ describe("今の判定との比べ（queries/pull-risk.sql）", () => {
       ).bind(id, REPO, sha, name, name === "risk" ? "judge" : "github-actions", conclusion, id);
     const mine = (pr: number, sha: string, level: string) =>
       env.DB.prepare(
-        `INSERT INTO pull_risk_runs (repository, pr, sha, result, level, source, updated_at)
-         VALUES (?, ?, ?, 'judged', ?, 'claude', 0)`,
+        `INSERT INTO pull_risk_runs (repository, pr, sha, result, level, source, asked_at, updated_at)
+         VALUES (?, ?, ?, 'judged', ?, 'claude', 0, 0)`,
       ).bind(REPO, pr, sha, level);
     await env.DB.prepare("DELETE FROM check_results").run();
     await env.DB.batch([

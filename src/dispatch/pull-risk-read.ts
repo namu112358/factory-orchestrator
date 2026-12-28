@@ -28,6 +28,8 @@ const PAGE = 100;
 /** 題と本文を丸ごと渡すので、多くは読まない */
 const MAX_ISSUES = 5;
 const NOT_FOUND = [404];
+/** 番号の書き間違いと、消された Issue */
+const NO_ISSUE = [404, 410];
 /** 差分が大きすぎるときの答え */
 const NOT_ACCEPTABLE = [406];
 
@@ -64,10 +66,10 @@ async function filesOf(ask: Ask, pr: number): Promise<ChangedFile[]> {
 async function issuesOf(ask: Ask, numbers: readonly number[]): Promise<RequestedIssue[]> {
   const found = await Promise.all(
     numbers.map((issue_number) =>
-      ask("GET /repos/{owner}/{repo}/issues/{issue_number}", { issue_number }),
+      ask("GET /repos/{owner}/{repo}/issues/{issue_number}", { issue_number }, NO_ISSUE),
     ),
   );
-  return found.flatMap((json) => requestedIssueOf(json) ?? []);
+  return found.flatMap((json) => (json === null ? null : requestedIssueOf(json)) ?? []);
 }
 
 export async function riskReader(env: Env, d: Deps, attempts: number): Promise<RiskReader> {

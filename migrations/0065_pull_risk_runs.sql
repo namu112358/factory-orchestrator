@@ -14,6 +14,7 @@ CREATE TABLE IF NOT EXISTS pull_risk_runs (
   input_tokens INTEGER NOT NULL DEFAULT 0,
   output_tokens INTEGER NOT NULL DEFAULT 0,
   http_status INTEGER,                -- 最後の失敗の番号
+  asked_at INTEGER NOT NULL,          -- 初めに判定を始めた時刻。続けて push したときの、commit の前後が分かる
   updated_at INTEGER NOT NULL,
   PRIMARY KEY (repository, pr, sha)
 );

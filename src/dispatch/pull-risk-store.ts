@@ -1,11 +1,16 @@
 import { repositoryOf } from "../repository/repository.ts";
-import type { RiskRunResult, Verdict } from "./core/pull-risk.ts";
+import { KEPT_REASON, type RiskRunResult, type Verdict } from "./core/pull-risk.ts";
 
 /** PR の危なさの判定の記録（D1 の pull_risk_runs）。判定できた答えのほか、差分と誤りの文は残さない */
 
-export type RiskAt = { pr: number; sha: string; now: number };
+/** started: この受け取りを始めた時刻 */
+export type RiskAt = { pr: number; sha: string; started: number; now: number };
 
-/** この commit の結果と、この PR で最後に決めた段 */
+/** 重いほど大きい */
+const weight = (level: string) =>
+  `CASE ${level} WHEN 'critical' THEN 3 WHEN 'severe' THEN 2 WHEN 'moderate' THEN 1 ELSE 0 END`;
+
+/** この commit の結果と、この PR で決めた段のうちいちばん重いもの */
 export async function readRiskRuns(
   env: Env,
   { pr, sha }: RiskAt,
@@ -13,12 +18,22 @@ export async function readRiskRuns(
   const row = await env.DB.prepare(
     `SELECT MAX(CASE WHEN sha = ?3 THEN result END) AS result,
        (SELECT level FROM pull_risk_runs WHERE repository = ?1 AND pr = ?2 AND level IS NOT NULL
-        ORDER BY updated_at DESC LIMIT 1) AS level
+        ORDER BY ${weight("level")} DESC LIMIT 1) AS level
      FROM pull_risk_runs WHERE repository = ?1 AND pr = ?2`,
   )
     .bind(repositoryOf(env), pr, sha)
     .first<{ result: string | null; level: string | null }>();
   return row ?? { result: null, level: null };
+}
+
+/** 途中のまま判定をやめた commit の行を消す */
+export async function dropUnfinished(env: Env, { pr, sha }: RiskAt): Promise<void> {
+  await env.DB.prepare(
+    `DELETE FROM pull_risk_runs
+     WHERE repository = ? AND pr = ? AND sha = ? AND result IN ('calling', 'retry')`,
+  )
+    .bind(repositoryOf(env), pr, sha)
+    .run();
 }
 
 export type RiskUse = {
@@ -38,15 +53,34 @@ type Note = {
 
 const NOT_ASKED: RiskUse = { model: null, keyTail: null, reads: 0, input: 0, output: 0 };
 
+/** 同じ commit の依頼が重なっても、済んだ判定を、途中・失敗・軽い段で消さない */
+const WRITE = `INSERT INTO pull_risk_runs (repository, pr, sha, result, level, source, reasons,
+    model, key_tail, reads, input_tokens, output_tokens, http_status, asked_at, updated_at)
+  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  ON CONFLICT (repository, pr, sha) DO UPDATE SET result = excluded.result, level = excluded.level,
+    source = excluded.source, reasons = excluded.reasons, model = excluded.model,
+    key_tail = excluded.key_tail, reads = excluded.reads, input_tokens = excluded.input_tokens,
+    output_tokens = excluded.output_tokens, http_status = excluded.http_status,
+    updated_at = excluded.updated_at
+  WHERE pull_risk_runs.result IN ('calling', 'retry')
+    OR (excluded.result = 'judged' AND (pull_risk_runs.result <> 'judged'
+      OR ${weight("excluded.level")} > ${weight("pull_risk_runs.level")}))`;
+
+/** 続けて push すると判定が重なり、終わる順も入れ替わるので、書くたびに、先の commit の重い段を後の commit に当てる */
+const KEEP = `UPDATE pull_risk_runs AS later
+  SET level = earlier.level, source = earlier.source, reasons = earlier.reasons
+  FROM (SELECT level, 'kept' AS source, ?3 AS reasons, asked_at FROM pull_risk_runs
+    WHERE repository = ?1 AND pr = ?2 AND level IN ('critical', 'severe')
+    ORDER BY asked_at LIMIT 1) AS earlier
+  WHERE later.repository = ?1 AND later.pr = ?2 AND later.level IN ('moderate', 'minor')
+    AND earlier.asked_at < later.asked_at`;
+
 export async function noteRisk(env: Env, at: RiskAt, note: Note): Promise<void> {
   const { verdict, used = NOT_ASKED } = note;
-  await env.DB.prepare(
-    `INSERT OR REPLACE INTO pull_risk_runs (repository, pr, sha, result, level, source, reasons,
-       model, key_tail, reads, input_tokens, output_tokens, http_status, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-  )
-    .bind(
-      repositoryOf(env),
+  const repository = repositoryOf(env);
+  await env.DB.batch([
+    env.DB.prepare(WRITE).bind(
+      repository,
       at.pr,
       at.sha,
       note.result,
@@ -59,7 +93,9 @@ export async function noteRisk(env: Env, at: RiskAt, note: Note): Promise<void> 
       used.input,
       used.output,
       note.httpStatus ?? null,
+      at.started,
       at.now,
-    )
-    .run();
+    ),
+    env.DB.prepare(KEEP).bind(repository, at.pr, JSON.stringify([KEPT_REASON])),
+  ]);
 }
