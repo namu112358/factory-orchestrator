@@ -8,8 +8,17 @@ const sentBack = (pull: ObservedPull): boolean =>
 export const passed = (pull: ObservedPull | null): boolean =>
   pull !== null && [pull.ci, pull.review].every((c) => c.state === "success") && !sentBack(pull);
 
-export const failed = (pull: ObservedPull): boolean =>
+const failed = (pull: ObservedPull): boolean =>
   [pull.ci, pull.review].some((c) => c.state === "failure") || sentBack(pull);
+
+/** 落ちているもの。body: 題と本文のチェックだけ（直しても頭の commit が替わらない）。other: それ以外が落ちている */
+export type Failing = "body" | "other";
+
+export function failingOf(pull: ObservedPull): Failing | null {
+  if (!failed(pull)) return null;
+  const body = pull.bodyOnly === true && pull.review.state !== "failure" && !sentBack(pull);
+  return body ? "body" : "other";
+}
 
 export const headChanged = (row: { sha: string | null }, pull: ObservedPull | null): boolean =>
   row.sha !== null && pull !== null && pull.headSha !== row.sha;
