@@ -2,7 +2,6 @@ import { repositoryOf } from "../repository/repository.ts";
 import {
   isSettled,
   KEPT_REASON,
-  type RiskCap,
   type RiskCaps,
   type RiskRunResult,
   UNSETTLED,
@@ -63,7 +62,7 @@ const TAKE = `INSERT INTO pull_risk_runs
   WHERE pull_risk_runs.result IN (${UNSETTLED_SQL})`;
 
 /**
- * Claude に 1 回聞く分を取る。取れなければ、その理由を返す。settled は、待つ間に同じ commit の判定が済んだとき。
+ * Claude に 1 回聞く分を取る。取れなければ false で、上限に達したならその理由を残す（待つ間に同じ commit の判定が済んだなら残さない）。
  * dayStart: 1 日の数え始め
  */
 export async function takeRun(
@@ -71,20 +70,21 @@ export async function takeRun(
   at: RiskAt,
   { perDay, perPull }: RiskCaps,
   dayStart: number,
-): Promise<"taken" | "settled" | RiskCap> {
+): Promise<boolean> {
   const repository = repositoryOf(env);
   const { meta } = await env.DB.prepare(TAKE)
     .bind(dayStart, repository, at.pr, at.sha, at.now, at.started, perDay, perPull)
     .run();
-  if (meta.changes > 0) return "taken";
+  if (meta.changes > 0) return true;
   const now = await env.DB.prepare(
     `SELECT MAX(CASE WHEN sha = ?3 THEN result END) AS result, COALESCE(SUM(runs), 0) AS runs
      FROM pull_risk_runs WHERE repository = ?1 AND pr = ?2`,
   )
     .bind(repository, at.pr, at.sha)
     .first<{ result: string | null; runs: number }>();
-  if (isSettled(now?.result ?? null)) return "settled";
-  return (now?.runs ?? 0) >= perPull ? "pull-cap" : "daily-cap";
+  if (!isSettled(now?.result ?? null))
+    await noteRisk(env, at, { result: (now?.runs ?? 0) >= perPull ? "pull-cap" : "daily-cap" });
+  return false;
 }
 
 export type RiskUse = {
