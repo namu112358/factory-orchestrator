@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.23.0](https://github.com/namu112358/factory-orchestrator/compare/v0.22.0...v0.23.0) (2026-12-28)
+
+
+### 足したこと
+
+* **console:** 「リポジトリを追加」から、GitHub App のリポジトリを選ぶ画面を開く ([#1586](https://github.com/namu112358/factory-orchestrator/issues/1586)) ([e77f1db](https://github.com/namu112358/factory-orchestrator/commit/e77f1db07914f0ba4ffeb8695176607068b5ed46))
+* **console:** 左下のユーザのメニューからログアウトできるようにする ([#1578](https://github.com/namu112358/factory-orchestrator/issues/1578)) ([fb568aa](https://github.com/namu112358/factory-orchestrator/commit/fb568aa82e89366a58d99df8a3102b2657af01ae))
+* **slack:** 危なさの判定のチェックが止まったら Slack に知らせる ([#1560](https://github.com/namu112358/factory-orchestrator/issues/1560)) ([2886a34](https://github.com/namu112358/factory-orchestrator/commit/2886a34d02389303ae745163bb0e51d26d5a50a8))
+
+
+### 直したこと
+
+* **console:** App を入れたリポジトリを、ログインし直さなくても一覧に出す ([#1576](https://github.com/namu112358/factory-orchestrator/issues/1576)) ([7e25b69](https://github.com/namu112358/factory-orchestrator/commit/7e25b69a123689c4001db4acd0f97b2e6ffe8678))
+* **dispatch:** GitHub が一時的に断った PR の証拠を、置き直す ([#1583](https://github.com/namu112358/factory-orchestrator/issues/1583)) ([9df49d3](https://github.com/namu112358/factory-orchestrator/commit/9df49d31cf1ff74eefc255b7f02c18763cac7049))
+* **reconcile:** 指摘の記録が、PR の増える速さに追いつくようにする ([#1471](https://github.com/namu112358/factory-orchestrator/issues/1471)) ([1d13b67](https://github.com/namu112358/factory-orchestrator/commit/1d13b673bb87d859e68897a6ad448e935c732d5c))
+
 ## [0.22.0](https://github.com/namu112358/factory-orchestrator/compare/v0.21.0...v0.22.0) (2026-12-28)
 
 
