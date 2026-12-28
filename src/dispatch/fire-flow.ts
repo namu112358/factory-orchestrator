@@ -20,7 +20,7 @@ import {
 import { portBookOf } from "./ports.ts";
 
 /** オーケストレーターが渡すもの。差し替えの口を引けるよう、env・enqueue などは呼ぶたびにオーケストレーターから引く */
-export type FireFlowHost = {
+type FireFlowHost = {
   env(): Env;
   enqueue(record: FireAttemptRecord): void;
   fires(): FireStore;

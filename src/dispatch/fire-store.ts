@@ -79,7 +79,7 @@ export type FireRow = {
 };
 
 /** 起動の依頼を終わりの形にする値。countFailures の既定は true */
-export type FireEnd = {
+type FireEnd = {
   request: FireRequest;
   status: "fired" | "failed";
   failures: number;
@@ -91,7 +91,7 @@ export type FireEnd = {
 };
 
 /** 待つ間に印を持ったままにする値（fires の行の lease_until・failures・rate_limited・wait_port） */
-export type FireDelay = {
+type FireDelay = {
   until: number;
   failures: number;
   now: number;
@@ -107,7 +107,7 @@ export type FireLimits = {
 };
 
 /** オーケストレーターが渡すもの。差し替えの口を引けるよう、env・enqueue などは呼ぶたびにオーケストレーターから引く */
-export type FireStoreHost = {
+type FireStoreHost = {
   /** オーケストレーターの数える包み */
   sql: SqlExec;
   env(): Env;
