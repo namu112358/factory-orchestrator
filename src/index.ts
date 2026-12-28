@@ -1,4 +1,5 @@
 import { readRowids } from "./d1/d1-usage.ts";
+import { handleEntry } from "./dispatch/entry.ts";
 import { handleFireBatch } from "./dispatch/fire.ts";
 import { handleGithubSyncBatch } from "./dispatch/github-sync.ts";
 import { handleIssueLabelBatch } from "./dispatch/issue-label.ts";
@@ -66,6 +67,7 @@ const ROUTES: Record<string, Route> = {
   "/github": { method: "POST", handle: receiveGithub, unscoped: true },
   "/signal": { method: "POST", handle: handleSignal },
   "/state": { method: "GET", handle: handleState },
+  "/entry/1": { method: "GET", handle: handleEntry, unscoped: true },
   "/claim": { method: "POST", handle: handleClaim },
   "/done": { method: "POST", handle: (request, env) => handleDone(request, env) },
   // どのリポジトリの回かは、本文の claim_url で決める（送るのは、宛先の合わない環境のセッション）

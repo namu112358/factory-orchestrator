@@ -65,6 +65,8 @@ export type ClaimRecord = {
   claimed: boolean;
   /** 呼んだセッションが名乗った ID（無ければ null） */
   sessionId?: string | null;
+  /** Routine に貼った指示文の版（前の指示文は送らないので null） */
+  paste?: number | null;
   at: number;
 };
 
@@ -282,6 +284,7 @@ export class ClaimStore {
       job: r.claimed ? r.job : null,
       claimed: r.claimed,
       sessionId: input.sessionId ?? null,
+      paste: input.paste ?? null,
       at: now,
     });
     return r.claimed ? { ...r, auth } : r;

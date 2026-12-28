@@ -82,7 +82,7 @@ PR の危なさを Claude に判定させるチェックは、API の上限や�
 
 - **配りのワークフローではなく、動いている Worker が書きます。** 手で配った・Cloudflare の画面で戻した配布も残すためです。代わりに、毎時の仕事の間に 2 回配ると、後の 1 回だけが残ります（差分は、残っている前の行からつながる）。
 - **入った PR は写しません。** 前の行の commit との差分を GitHub で見れば分かるためです。Cloudflare と GitHub にも配布の記録はありますが、Cloudflare の側には commit も手順書の違いもありません。
-- **手順書の指紋を付けます。** `docs/jobs/` は Worker に束ねて `/claim` の答えで渡すので、マージではなく配布で切り替わります。手で貼る指示文（`docs/routine/prompt.md`）の貼り替えは残りません。
+- **手順書の指紋を付けます。** `docs/jobs/` と `docs/routine/entry.md` は Worker に束ねて渡すので、マージではなく配布で切り替わります。手で貼る指示文（`docs/routine/prompt.md`）の貼り替えは残りません。
 - 管理画面の Worker は、いつも本体と同じ commit で続けて配るので、別に残しません。
 
 ## オーケストレーター
@@ -108,7 +108,7 @@ PR の危なさを Claude に判定させるチェックは、API の上限や�
 `"live"` のときの「Routine の起動を頼む」は、起動のキュー（`routines-metrics-fire`）に `{ "issue": 7, "run": 2, "job": "implement" }` を入れます。受け手（`handleFireBatch`）は、オーケストレーターに始めてよいかを聞いてから `/fire` を呼びます。
 
 - **依頼は Issue・回・仕事の 3 つで一意**です。オーケストレーターが依頼ごとに、起動したか・あきらめたか・セッションの ID を SQLite に持ち、終わりの形になったら D1 の回の行（`runs`）にも書きます（`routine_fires` には、0019 から書かない。表と前の行は残す）。もう起動した依頼・その回をもう待っていない依頼（回が進んだ・回が取られた）は、呼ばずに受け取ります。別の受け手が起動している間（2 分）と、429・失敗で遅らせて待っている間は、依頼に印を付けたままにし、同じ依頼が来たら印が切れる時刻まで後へ回します。だから、同じ依頼を 2 回受けても `/fire` は 1 回です（オーケストレーターが送る口に渡せず、同じ依頼をもう一度送ったときも同じ）。
-- `/fire` の本文の `text` は、`issue`・`run`・`repository`・`claim_url`・`claim_token` だけの JSON です（形は `docs/routine/prompt.md` の「前提」）。指示の文は入れません（起動したセッションでは、信頼できないデータとして扱われる。何をするかは Routine の指示文に書く。案は `docs/routine/prompt.md`）。
+- `/fire` の本文の `text` は、`issue`・`run`・`repository`・`claim_url`・`claim_token` だけの JSON です（形は `docs/routine/prompt.md` の「前提」）。指示の文は入れません（起動したセッションでは、信頼できないデータとして扱われる。何をするかは、Routine が Worker から取る手順に書く）。
 - ヘッダは `Authorization: Bearer <口のトークン>`・`anthropic-version: 2023-06-01`・`anthropic-beta: <ROUTINE_FIRE_BETA>`（空なら付けない）です。
 - 起動の口は、回の持ち主の口の並び（人ごとの秘密の値 `ROUTINE_FIRE_PORTS_<ログイン名>` に登録のある人。1 人 3 つまで）か、既定の口の並び（`ROUTINE_FIRE_URL`・`ROUTINE_FIRE_TOKEN` と `ROUTINE_FIRE_PORTS_DEFAULT`）です。オーケストレーターが始めてよいと答えるときに口の名前を決め、受け手がその口の URL とトークンを引きます。先頭の口が 429・やり直しても無駄な答え・続く 5xx を返したら、次の口で起動します。人の口がどれも使えなくても既定の口には移らず、どの口も使い切ったら人待ち（起動の失敗）にします。429 は口ごとに数え、その口の依頼だけを待たせます。口の並びは、リファインメント（`next:refine`）と実装（`implement`。直し・レビューの起こし直しも）の種類ごとにも書け、書いていない種類の仕事は起動せずに人待ち（起動の失敗）にします（Issue #125・#128・#129。`docs/design/routines.md`）。
 - オーケストレーターは、始めてよいと答えるときに、その試みを D1 の `routine_fire_attempts` に結果の分からない行（`result` が NULL）として書いてから返し、結果を受けたら同じ行に結果を書きます。`/fire` の後、結果を渡す前に受け手が落ちた試みは、NULL のまま残ります（空振りの割合で、起動に数える）。
@@ -203,16 +203,17 @@ Issue が作られると、受け口がラベル付けのキュー（`routines-m
 
 ## `POST /claim`・`POST /done`
 
-起動した Routine のセッションが呼びます。手順の案は `docs/routine/prompt.md` にあります。
+起動した Routine のセッションが呼びます。呼ぶ前の手順は `docs/routine/entry.md` で、`GET /entry/1`（鍵なし。`paused` の間も返す）が返します（[routines.md](routines.md) の「手順の文はオーケストレーターが渡す」）。
 
-| 道            | 確かめること                                                                                                                         | 本文                                               |
-| ------------- | ------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------- |
-| `POST /claim` | `X-Factory-Claim-Token: <札>`（起動の文の `claim_token`）。移す間は、札が無ければ `X-Factory-Claim-Key: <鍵>`（`ROUTINE_CLAIM_KEY`） | `{ "issue": 7, "run": 2, "session_id": "<任意>" }` |
-| `POST /done`  | `X-Factory-Done-Token: <合言葉>`（`/claim` が返した `token`）                                                                        | `{ "issue": 7, "run": 2, "outcome": "..." }`       |
+| 道            | 確かめること                                                                                                                         | 本文                                                           |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------- |
+| `POST /claim` | `X-Factory-Claim-Token: <札>`（起動の文の `claim_token`）。移す間は、札が無ければ `X-Factory-Claim-Key: <鍵>`（`ROUTINE_CLAIM_KEY`） | `{ "issue": 7, "run": 2, "session_id": "<任意>", "paste": 1 }` |
+| `POST /done`  | `X-Factory-Done-Token: <合言葉>`（`/claim` が返した `token`）                                                                        | `{ "issue": 7, "run": 2, "outcome": "..." }`                   |
 
 - `POST /refuse` は、宛先が合わずに回を取らなかったセッションが知らせる口です（鍵は受けない。[routines.md](routines.md) の「起動の口の宛先が合わないとき」）。
 - 3 つの口（`/claim`・`/done`・`/signal`）は、口ごとのヘッダがあれば、それだけで通す・断るを決めます。無いときだけ `Authorization: Bearer` を見ます。クラウドの環境では、ネットワークの秘密の値を置いたホストへの `Authorization` を、プロキシが OTLP の鍵で上書きするので、Routine のセッションとフックは口ごとのヘッダで送ります（`Authorization` に別の口の鍵が入っていても、口のヘッダだけで決まる）。
-- `/claim` の `session_id` は任意です（Routine のセッションの ID。英数字と `_`・`-`・`.`・`:` の 200 文字まで。形が合わなければ 400）。`routine_claims.session_id` に残し、OpenTelemetry の記録（`otel_events.session_id`）を Issue と回に結ぶのに使います。
+- `/claim` の `session_id` は任意です（Routine のセッションの ID。英数字と `_`・`-`・`.`・`:` の 200 文字まで。形が合わなければ捨てて、回は取らせる）。`routine_claims.session_id` に残し、OpenTelemetry の記録（`otel_events.session_id`）を Issue と回に結ぶのに使います。
+- `/claim` の `paste` も任意です（Routine に貼った指示文の版。1 以上の整数。形が合わなければ捨てて、回は取らせる）。`routine_claims.paste` に残し、貼り直しの要る Routine を管理画面で見分けるのに使います（[console.md](console.md)）。前の指示文は送らないので NULL です。
 
 `/claim` は、その回を取れたのが先の 1 つなら、仕事の中身（`job`・ブランチの名前 `branch`・PR の向き先 `base`。`docs/design/naming.md`）と、その回だけに効く合言葉を返します（オーケストレーターのトランザクションの中で、core の `claim` と、回ごとに 1 行の記録で決める）。取れなければ「何もせずに終える」を返します。どちらも 200 です。鍵が合わない・空なら 401、本文の形が合わなければ 400 です。
 

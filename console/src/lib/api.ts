@@ -19,6 +19,8 @@ const lastSchema = v.object({
   job: v.string(),
   /** 起動したセッションが仕事を取りに来たか。null は、まだ分からない */
   claimed: v.nullable(v.boolean()),
+  /** Routine に貼った指示文が古いか。古いままでも起動はできる */
+  outdated: v.boolean(),
 });
 
 const portSchema = v.object({

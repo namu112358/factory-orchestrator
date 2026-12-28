@@ -456,6 +456,7 @@ describe("画面", () => {
         called_at: NOW + 1000,
         job: "implement",
         claimed: null,
+        outdated: false,
       },
     ]);
     await env.DB.exec("DELETE FROM routine_fire_attempts WHERE id = 'c-9'");

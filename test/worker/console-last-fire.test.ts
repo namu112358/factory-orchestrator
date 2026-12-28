@@ -65,6 +65,7 @@ describe("最後の起動", () => {
           called_at: NOW + 2000,
           job: "implement",
           claimed: null,
+          outdated: false,
         },
       ],
       ["refine", null],
@@ -113,5 +114,44 @@ describe("最後の起動", () => {
     expect(await claimed(), "登録より前の起動").toEqual([undefined]);
     await env.DB.exec("DELETE FROM routine_fire_attempts WHERE id LIKE 'u-%'");
     await env.DB.exec("DELETE FROM routine_claims WHERE id LIKE 'u-%'");
+  });
+
+  it("最後の起動の /claim に、貼った指示文の版が無い口を見分ける", async () => {
+    await seed();
+    const a = await signIn("code-a");
+    await call(PORTS, { ...a, method: "PUT", body: port() });
+    await env.DB.prepare("UPDATE fire_ports SET updated_at = 0").run();
+    const fire = (run: number, result: string) =>
+      env.DB.prepare(
+        `INSERT INTO routine_fire_attempts (id, issue, run, job, result, called_at, port, repository)
+         VALUES (?, 7, ?, 'implement', ?, ?, 'login:dev-a', ?)`,
+      )
+        .bind(`p-${run}`, run, result, NOW + run, REPOSITORY)
+        .run();
+    const claim = (id: string, run: number, paste: number | null) =>
+      env.DB.prepare(
+        `INSERT INTO routine_claims (id, issue, run, claimed, received_at, repository, paste)
+         VALUES (?, 7, ?, 1, ?, ?, ?)`,
+      )
+        .bind(id, run, NOW, REPOSITORY, paste)
+        .run();
+    const outdated = async () => {
+      const listed = (await (await call(PORTS, a)).json()) as {
+        ports: { last: { outdated: boolean } | null }[];
+      };
+      return listed.ports.map((p) => p.last?.outdated);
+    };
+    await fire(1, "fired");
+    expect(await outdated(), "/claim がまだ無い").toEqual([false]);
+    await claim("p-1", 1, null);
+    expect(await outdated(), "前の指示文").toEqual([true]);
+    await fire(2, "fired");
+    await claim("p-2", 2, 1);
+    expect(await outdated(), "貼り直した後の起動").toEqual([false]);
+    await fire(3, "error");
+    await claim("p-3", 3, null);
+    expect(await outdated(), "この口は起動に失敗し、別の口の Routine が取った").toEqual([false]);
+    await env.DB.exec("DELETE FROM routine_fire_attempts WHERE id LIKE 'p-%'");
+    await env.DB.exec("DELETE FROM routine_claims WHERE id LIKE 'p-%'");
   });
 });
