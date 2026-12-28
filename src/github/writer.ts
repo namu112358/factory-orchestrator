@@ -4,6 +4,7 @@
  */
 import { githubClient, shownError } from "./client.ts";
 import { writerFromPermission } from "./core/github.ts";
+import type { RateLimit } from "./core/rate-limit.ts";
 import type { ReadEnv } from "./observe.ts";
 import { readToken } from "./read-token.ts";
 
@@ -17,7 +18,7 @@ export async function fetchWriter(
   env: ReadEnv,
   login: string,
   fetcher: typeof fetch,
-  timeoutMs: number,
+  { timeoutMs, onRateLimit }: { timeoutMs: number; onRateLimit?: (rate: RateLimit) => void },
 ): Promise<boolean | null> {
   const token = await readToken(env, fetcher);
   const repository = env.GITHUB_REPOSITORY ?? "";
@@ -29,6 +30,7 @@ export async function fetchWriter(
     userAgent: "routines-metrics",
     baseUrl: env.GITHUB_API_URL,
     timeoutMs,
+    onRateLimit,
   });
   try {
     const { data } = await client.request(

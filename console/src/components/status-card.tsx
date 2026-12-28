@@ -81,7 +81,7 @@ function ReviewsStopped({ until }: Readonly<{ until: number | null }>) {
   if (until === null || until <= Date.now()) return null;
   return (
     <Stopped>
-      見直しが止まっています（GitHub の読みの上限に届いたため）。
+      見直しが止まっています（GitHub の読みの上限に近いか、届いたため）。
       {formatShortTime(until)} ごろに動き出す見込みです。
     </Stopped>
   );

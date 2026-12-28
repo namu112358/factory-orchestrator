@@ -439,7 +439,7 @@ async function askWriter(
   } catch (error) {
     console.error("覚えている書き手の権限をオーケストレーターに聞けませんでした", error);
   }
-  const writer = await fetchWriter(env, login, fetcher, timeoutMs);
+  const writer = await fetchWriter(env, login, fetcher, { timeoutMs });
   if (writer === null) return null;
   try {
     await director.rememberPermission(login, writer);
