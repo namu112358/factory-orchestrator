@@ -28,11 +28,9 @@ export type RiskRunResult =
       "calling" | "retry" | "bad-key" | "billing" | "spend-limit" | "rejected" | "gave-up"
     >
   | "judged"
-  | RiskCap
+  | "daily-cap"
+  | "pull-cap"
   | "moved-on";
-
-/** 上限に達して聞かなかった理由 */
-export type RiskCap = "daily-cap" | "pull-cap";
 
 /** 判定が済んでいない結果。同じ commit をもう 1 度頼まれたら、聞き直す */
 export const UNSETTLED = [
