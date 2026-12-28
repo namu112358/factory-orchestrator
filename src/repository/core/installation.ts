@@ -7,6 +7,8 @@ import * as v from "valibot";
 export type InstallationChange = {
   /** 出来事を送った App。Worker の App と違えば、呼び手が捨てる */
   appId: number | null;
+  /** App を入れた先が個人のアカウントなら、そのログイン名（小文字）。組織・読めないときは null */
+  person: string | null;
   add: string[];
   remove: string[];
 };
@@ -29,11 +31,25 @@ const names = v.fallback(
   [],
 );
 
+const person = v.fallback(
+  v.nullable(
+    v.pipe(
+      v.looseObject({ type: v.literal("User"), login: v.string() }),
+      v.transform(({ login }) => login.toLowerCase()),
+    ),
+  ),
+  null,
+);
+
 const PayloadSchema = v.looseObject({
   action: v.string(),
-  installation: v.fallback(v.looseObject({ app_id: v.fallback(v.nullable(v.number()), null) }), {
-    app_id: null,
-  }),
+  installation: v.fallback(
+    v.looseObject({
+      app_id: v.fallback(v.nullable(v.number()), null),
+      account: v.optional(person, null),
+    }),
+    { app_id: null, account: null },
+  ),
   repositories: names,
   repositories_added: names,
   repositories_removed: names,
@@ -70,9 +86,9 @@ export const isInstallationEvent = (event: string): boolean => Object.hasOwn(REA
 export function installationChange(event: string, payload: unknown): InstallationChange | null {
   const read = v.safeParse(PayloadSchema, payload);
   const lists = read.success ? (READERS[event]?.(read.output) ?? null) : null;
-  return read.success && lists !== null
-    ? { appId: read.output.installation.app_id, ...lists }
-    : null;
+  if (!read.success || lists === null) return null;
+  const { app_id: appId, account } = read.output.installation;
+  return { appId, person: account, ...lists };
 }
 
 /**

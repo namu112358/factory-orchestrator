@@ -9,6 +9,22 @@ export const visible = (column: string, bind: { id: string; account: string }): 
   `lower(${column}) IN (SELECT seen.value FROM console_views v, json_each(v.repositories) seen
      WHERE v.id = ${bind.id} AND v.account = ${bind.account})`;
 
+/** App が入っていて本人も見られるのに、台帳に無いリポジトリ（インストールの出来事が届かなかったなど） */
+export async function unregistered(
+  env: ViewEnv,
+  at: { id: string; account: string },
+): Promise<string[]> {
+  const { results } = await env.DB.prepare(
+    `SELECT seen.value AS repository FROM console_views v, json_each(v.repositories) seen
+     WHERE v.id = ?1 AND v.account = ?2
+       AND seen.value NOT IN (SELECT lower(repository) FROM repositories)
+     ORDER BY seen.value`,
+  )
+    .bind(at.id, at.account)
+    .all<{ repository: string }>();
+  return results.map((row) => row.repository);
+}
+
 type Saved = {
   /** アカウントごとの、今 GitHub に聞いたリポジトリ */
   repositories: ReadonlyMap<string, readonly string[]>;

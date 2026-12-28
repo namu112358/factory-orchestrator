@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 
+import { RereadInstalled } from "@/components/installed-note";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 
 import { useAccount } from "../lib/use-account.ts";
@@ -22,6 +23,7 @@ export function AccountOnly({ children }: Readonly<{ children: (account: string)
           GitHub App を入れたアカウントの、リポジトリに入れる人だけが使えます。
         </EmptyDescription>
       </EmptyHeader>
+      <RereadInstalled />
     </Empty>
   );
 }
