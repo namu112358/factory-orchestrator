@@ -2,11 +2,14 @@
  * 会話で進めた PR（Issue のブランチでない、App が作った PR）が土台と衝突したら、直しの回が解く。受け口からオーケストレーター・
  * 偽の GitHub・`/claim`・`/done` まで通して確かめる。検査とレビューが通った draft は Ready にする。値はすべて作り物。
  */
+import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ATTENDED_QUIET_MS } from "../../src/director/core/attended.ts";
+import type { Director } from "../../src/director/director.ts";
 import { BASE_MOVED_DELAY_MS } from "../../src/director/plan.ts";
+import type { ReadyRequest } from "../../src/dispatch/core/dispatch.ts";
 import { ROUTINE_PR_AUTHOR } from "../../src/flow/core/rules.ts";
 import { clearRecords, count, Factory, pullRequest } from "./support/factory.ts";
 import { FAKE_REPOSITORY, type FakePull } from "./support/fake-github.ts";
@@ -373,6 +376,24 @@ describe("会話で進めた draft の PR の検査が通った", () => {
     await f.cron();
     await f.settle();
     expect([late.draft, lost.draft]).toEqual([true, true]);
+  });
+
+  it("Ready にし終えた頭を、Webhook が届く前から覚える。ほかの頭とは分ける", async () => {
+    const f = await Factory.create("live");
+    const pull = await opened(f, 7211, { draft: true });
+    const head = { kind: "ready", issue: 7211, pr: 7211, sha: pull.sha } as const;
+    const next = { ...head, sha: SHA(72_111) };
+    const wasReady = (request: ReadyRequest) =>
+      runInDurableObject(f.stub, (d: Director) => d.wasReady(request));
+    const noteReady = (request: ReadyRequest) =>
+      runInDurableObject(f.stub, (d: Director) => d.noteReady(request));
+    expect(await wasReady(head)).toBe(false);
+    await passes(f, pull, 72_110);
+    expect(await wasReady(head)).toBe(true);
+    expect(await wasReady(next)).toBe(false);
+    await noteReady(next);
+    await noteReady(next);
+    expect(await wasReady(next), "2 度知らせても同じ").toBe(true);
   });
 
   it("Ready で開いた PR を人が draft に戻したら、同じ頭では Ready にしない", async () => {
