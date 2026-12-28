@@ -120,7 +120,7 @@ export function limitsOf(env: object): Limits {
     WIP_LIMIT_TOTAL: str(vars.WIP_LIMIT_TOTAL),
   };
   const key = JSON.stringify(input);
-  if (limitsMemo && limitsMemo.key === key) return limitsMemo.limits;
+  if (limitsMemo?.key === key) return limitsMemo.limits;
   const { limits, problems } = parseLimits(input);
   for (const problem of problems) console.error(`枠の設定: ${problem}。既定を使います`);
   limitsMemo = { key, limits };
@@ -138,7 +138,7 @@ export function refineLimitsOf(env: object): RefineLimits {
     scope: str(vars[REFINE_LIMIT_VARS.scope]),
   };
   const key = JSON.stringify(input);
-  if (refineMemo && refineMemo.key === key) return refineMemo.limits;
+  if (refineMemo?.key === key) return refineMemo.limits;
   const { limits, problems } = parseRefineLimits(input);
   for (const problem of problems) console.error(`枠の設定: ${problem}。既定を使います`);
   refineMemo = { key, limits };
@@ -159,7 +159,7 @@ export function fireBudgetOf(env: object): FireBudget {
     FIRE_LIMIT_PER_ACCOUNT: str(vars["FIRE_LIMIT_PER_ACCOUNT"]),
   };
   const key = JSON.stringify(input);
-  if (budgetMemo && budgetMemo.key === key) return budgetMemo.budget;
+  if (budgetMemo?.key === key) return budgetMemo.budget;
   const { budget, problems } = parseFireBudget(input);
   for (const problem of problems) console.error(`起動の回数の設定: ${problem}。既定を使います`);
   budgetMemo = { key, budget };
@@ -178,7 +178,7 @@ export function directorUsageLimitsOf(env: object): UsageLimits {
     alertRatio: str(vars["DIRECTOR_ROWS_ALERT_RATIO"]),
   };
   const key = JSON.stringify(input);
-  if (usageMemo && usageMemo.key === key) return usageMemo.limits;
+  if (usageMemo?.key === key) return usageMemo.limits;
   const { limits, problems } = parseUsageLimits(input, DIRECTOR_USAGE_DEFAULTS, {
     rowsReadLimit: "DIRECTOR_ROWS_READ_LIMIT",
     rowsWrittenLimit: "DIRECTOR_ROWS_WRITTEN_LIMIT",
@@ -201,7 +201,7 @@ export function directorThrottleOf(env: object): ThrottleLimits {
   };
   const writtenLimit = directorUsageLimitsOf(env).writtenLimit;
   const key = JSON.stringify({ ...input, writtenLimit });
-  if (throttleMemo && throttleMemo.key === key) return throttleMemo.limits;
+  if (throttleMemo?.key === key) return throttleMemo.limits;
   const { limits, problems } = parseThrottle(input, writtenLimit, {
     outboxLimit: "DIRECTOR_OUTBOX_LIMIT",
     throttleRatio: "DIRECTOR_THROTTLE_RATIO",

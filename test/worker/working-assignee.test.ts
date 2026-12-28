@@ -77,7 +77,7 @@ describe("作業中の Issue の担当者", () => {
     const before = f.github.writes.length;
     await f.cron();
     await f.pump();
-    expect(f.github.writes.length).toBe(before);
+    expect(f.github.writes).toHaveLength(before);
   });
 
   it("突き合わせだけで見つけても、作った人でなく、最後にラベルを付けた人を入れる。出来事が 100 件を超えても読む", async () => {

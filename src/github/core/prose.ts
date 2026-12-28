@@ -19,7 +19,7 @@ export function fenceOf(line: string): Fence | null {
 
 export function closesFence(line: string, fence: Fence): boolean {
   const end = fenceOf(line);
-  if (end === null || line.trim() !== end.mark) return false;
+  if (line.trim() !== end?.mark) return false;
   // それより深い字下げの「```」は、GitHub では囲みの中身
   return end.mark.startsWith(fence.mark) && end.indent <= fence.indent + 3;
 }

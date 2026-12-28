@@ -25,12 +25,15 @@ export function protectionsCheckRequestOf(
   event: string,
   payload: unknown,
 ): ProtectionsCheckRequest | null {
-  const { action, pull_request: pull, check_suite: suite } = readEvent(payload);
-  const sha =
-    event === "check_suite" && action === "completed"
-      ? suite.head_sha
-      : (event === "pull_request" && action !== "closed") || event === "pull_request_review"
-        ? pull.head.sha
-        : null;
+  const sha = changedSha(event, readEvent(payload));
   return sha === null ? null : { kind: "protections-check", sha };
+}
+
+function changedSha(
+  event: string,
+  { action, pull_request: pull, check_suite: suite }: ReturnType<typeof readEvent>,
+): string | null {
+  if (event === "check_suite") return action === "completed" ? suite.head_sha : null;
+  if (event === "pull_request") return action === "closed" ? null : pull.head.sha;
+  return event === "pull_request_review" ? pull.head.sha : null;
 }
