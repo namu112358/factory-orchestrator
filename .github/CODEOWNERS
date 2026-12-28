@@ -1,6 +1,6 @@
 # 番人（PR を止めるかを決める仕組みそのもの）のパス。AI が作った PR がここに当たると、区分に関わらず、Mergify は持ち主の Approve を
-# 待つ（.mergify.yml。パスの正規表現との一致は test/core/harden.test.ts が確かめる）。持ち主の PR は、持ち主の `@mergifyio queue` を
-# 待つ（作者は自分の PR を Approve できない）。承認の要否のチェックは、配った本体の Worker が書くので、
+# 待つ（.mergify.yml。パスの正規表現との一致は test/core/harden.test.ts が確かめる）。人の名義の PR は、
+# どのパスでも入れない。承認の要否のチェックは、配った本体の Worker が書くので、
 # PR の中身では変わらないが、判定そのものを変える PR は、マージされて配られると、後の PR の待ちを外せる。
 # ほかの守りのファイル（検査の設定・フック・AI への手順書など）は、守りを弱めるかが中身で決まるので、区分（docs/jobs/classify.md）に任せる
 

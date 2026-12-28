@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 
+import { ROUTINE_PR_AUTHOR } from "../../src/flow/core/rules.ts";
 import {
   type CheckRun,
   mergeFacts,
@@ -319,4 +320,20 @@ describe("マージの決まりの判定", () => {
       [],
     );
   });
+
+  const HUMAN_RULE = "人の名義の PR は、bot の名義で作り直してから入れる";
+  for (const [login, expected] of [
+    ["namu112358", "unmet"],
+    ["someone-bot", "unmet"],
+    [ROUTINE_PR_AUTHOR, undefined],
+    ["github-actions[bot]", undefined],
+    ["mergify[bot]", undefined],
+    ["dependabot[bot]", undefined],
+  ] as const)
+    it(`今の .mergify.yml は、人の名義の PR だけを止める: ${login}`, () => {
+      const source = readFileSync(new URL("../../.mergify.yml", import.meta.url), "utf8");
+      const facts = mergeFacts(input({ user: { login } }));
+      const { rules: hit } = judge(protectionsOf(source), facts, { body: "", stacked: false });
+      assert.equal(hit.find((r) => r.name === HUMAN_RULE)?.outcome, expected);
+    });
 });

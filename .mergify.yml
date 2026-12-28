@@ -1,7 +1,6 @@
 # Mergify の設定（Issue #51・#76）。AI が main に向けて作った PR を、門（CI・Pullfrog の合否・App のチェック）が通ったら squash でマージする。
-# 持ち主の PR も、門が通ったら owner の列でマージする（ruleset の更新の制限を bypass せずに入れるため。AI が作った PR なら Approve の
-# 要るものは、持ち主が `@mergifyio queue` とコメントしたときだけ）。ほかの人が出す PR は
-# 自動でマージしない（門は下の main の必須チェックで縛る）。Mergify は draft を入れないので、
+# 人の名義の PR は、持ち主のものも列に入れず、必須チェックで止める（作った人は自分の PR を Approve できず、費用も結べないため。
+# 作り直し方は docs/runbooks/setup.md の「人の名義の PR を、bot の名義で作り直す」）。Mergify は draft を入れないので、
 # Ready for Review にすることが「門が通ったらマージしてよい」の合図になる。オーケストレーターが draft の PR を作り、頭の commit で門が通ったら Ready にする。
 # オーケストレーターは、マージされた出来事（pull_request の closed・merged）を受けて Issue を終わりにする。
 # 版の PR（release-please）は自分では入れない。持ち主が `@mergifyio queue` とコメントしたときだけ、release の列でマージする。
@@ -14,7 +13,7 @@
 # 列に入れる PR に当たる規則を 1 つ置き、CI の check の成功を求める。
 #
 # 門を縛る（Issue #62 の A）。列に入れるのは、このリポジトリのブランチから出た PR（fork を除く）で、
-# PR を作る bot（オーケストレーターが PR を作る GitHub App。src/flow/core/rules.ts の ROUTINE_PR_AUTHOR）と持ち主が作ったものだけ。
+# PR を作る bot（オーケストレーターが PR を作る GitHub App。src/flow/core/rules.ts の ROUTINE_PR_AUTHOR）が作ったものだけ。
 # Mergify の設定は変数を読めないので、作者は rules.ts と両方に書く（test/core/harden.test.ts が確かめる）。
 # チェックは、付けた App まで縛る（`@<App の slug>/<チェックの名前>`）。同じ名前のチェックを別の App が付けても数えない。
 # チェックの名前と Pullfrog の slug は src/flow/core/rules.ts の CI_CHECK_NAMES・PULLFROG_CHECK_NAME・PULLFROG_APP_SLUG に合わせる
@@ -94,9 +93,9 @@ merge_protections:
       - check-success=@github-actions/issue-link
   # AI が作った PR が .github/CODEOWNERS のパス（番人）に当たれば、持ち主の Approve を待つ（Issue #618）。門の本体は default の列の
   # queue_conditions で、この規則は待ちを PR のチェックに見せ、人が手で押すマージも止める。GitHub の ruleset の
-  # 「Require review from Code Owners」にしないのは、ruleset で Mergify を exempt にしているので Mergify のマージに当たらず、
-  # 作者で分けられないので持ち主の PR（持ち主は自分の PR を Approve できない）を止めるため。列にいる間は当てない（Approve は
-  # 列の試しの PR に引き継がれない。上の規則と同じ）。パスの正規表現は CODEOWNERS と一致させる（test/core/harden.test.ts）
+  # 「Require review from Code Owners」にしないのは、ruleset で Mergify を exempt にしているので、Mergify のマージに
+  # 当たらないため。列にいる間は当てない（Approve は列の試しの PR に引き継がれない。上の規則と同じ）。
+  # パスの正規表現は CODEOWNERS と一致させる（test/core/harden.test.ts）
   - name: CODEOWNERS に当たる AI が作った PR は持ち主の Approve を待つ
     if:
       - base=main
@@ -118,6 +117,14 @@ merge_protections:
       - -check-success=@n-factory-orchestrator/merge-approval
     success_conditions:
       - approved-reviews-by=namu112358
+  # 人が手で押すマージも止める。bot は名前の終わりの [bot] で見る（GitHub のログイン名に [ は使えないので、人は名乗れない）。
+  # 版の PR・列の試しの PR・依存の更新の PR は当たらない
+  - name: 人の名義の PR は、bot の名義で作り直してから入れる
+    if:
+      - base=main
+      - -author~=\[bot\]$
+    success_conditions:
+      - author~=\[bot\]$
 
 merge_protections_settings:
   auto_merge_conditions:
@@ -127,18 +134,8 @@ merge_protections_settings:
     - -head~=^release-please--
     # このリポジトリのブランチから出た PR だけ（fork から同じ名前のブランチで出した PR を入れない）
     - head-repo-full-name=namu112358/factory-orchestrator
-    # AI が作った PR と、持ち主が出した PR だけ（持ち主の PR は owner の列に入る）
-    - or:
-        - author=n-factory-orchestrator[bot]
-        - author=namu112358
-    # 持ち主は自分の PR を Approve できないので、番人のパスに当たるか、区分で待つ持ち主の PR は、自分では入れない。
-    # 持ち主が `@mergifyio queue` とコメントすると、owner の列に入る（それが Approve の代わり）
-    - or:
-        - author=n-factory-orchestrator[bot]
-        - -files~=^(\.mergify\.yml$|\.github/|\.pullfrog/review\.md$|docs/jobs/classify\.md$|scripts/release-review\.ts$|src/flow/core/change-class\.ts$|src/github/core/approval-check\.ts$|src/dispatch/approval-check\.ts$|src/dispatch/core/approval\.ts$|src/reconcile/approval-recheck\.ts$|src/repository/repository\.ts$|src/console/merge-mode-api\.ts$|src/console/core/merge-mode\.ts$)
-    - or:
-        - author=n-factory-orchestrator[bot]
-        - check-success=@n-factory-orchestrator/merge-approval
+    # 番人のパスと区分の Approve の待ちは、default の列の queue_conditions が見る
+    - author=n-factory-orchestrator[bot]
 
 # 持ち主が列に入れた版の PR を、先に並んだ PR より前に出し、走っている試しを止めてマージする。後ろに並ぶと、前の PR がマージされて
 # main が進み、release の列の `#commits-behind=0` で外れる。止めた試しは、main が進んだ後にどのみち流し直す（Issue #1328）
@@ -204,28 +201,6 @@ queue_rules:
     merge_conditions:
       - head-repo-full-name=namu112358/factory-orchestrator
       - author=github-actions[bot]
-  # 持ち主が出す PR。AI が作った PR と同じ門を求める（default は AI が作った PR だけなので、こちら）。持ち主は自分の PR を Approve
-  # できないので、Approve は求めない。番人のパスに当たるか区分の重い PR は、持ち主のコメントでだけ入る（auto_merge_conditions）
-  - name: owner
-    merge_method: squash
-    checks_timeout: 45 min
-    queue_conditions:
-      - base=main
-      - -draft
-      - -head~=^release-please--
-      - head-repo-full-name=namu112358/factory-orchestrator
-      - author=namu112358
-      - check-success=@github-actions/check
-      - check-success=@github-actions/pr-title
-      - check-success=@pullfrog/pullfrog-approval
-      - check-success=@sonarqubecloud/SonarCloud Code Analysis
-      - "check-success=@socket-security/Socket Security: Pull Request Alerts"
-      - check-success=@github-actions/issue-link
-      - "#changes-requested-reviews-by=0"
-    merge_conditions:
-      - head-repo-full-name=namu112358/factory-orchestrator
-      - author=namu112358
-      - check-success=@github-actions/check
 
 # 列に入れるコメントは持ち主だけ（版を配る判断を、書き込みの権限を持つ App や bot にさせない）
 commands_restrictions:

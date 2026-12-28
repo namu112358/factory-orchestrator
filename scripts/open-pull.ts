@@ -37,7 +37,7 @@ type Input = {
 };
 
 const NOT_SET =
-  "FACTORY_WORKER_URL か CLAUDE_CODE_SESSION_ID が無いので、bot の名前で作れません。gh で作り、そのことを PR を頼んだ人に伝えます。";
+  "FACTORY_WORKER_URL か CLAUDE_CODE_SESSION_ID が無いので、bot の名前で作れません。gh で draft のまま作り、そのことと、人の名義の PR はマージできないこと（docs/runbooks/setup.md）を、PR を頼んだ人に伝えます。";
 
 /** 送り先と本文。値が足りなければ理由の文 */
 export function callOf(input: Input, env: Record<string, string | undefined>): Call | string {
