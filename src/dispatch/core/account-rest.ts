@@ -54,12 +54,17 @@ export function judgeAccountRest(input: {
     const tried = known.some((r) => r.result === "unclaimed" && r.firedAt >= until);
     return tried && until <= input.now ? again : { kind: "keep" };
   }
-  let strikes = 0;
+  return trailingUnclaimed(known) >= REST_STRIKES ? again : { kind: "keep" };
+}
+
+/** known: 起動した時刻の古い順 */
+function trailingUnclaimed(known: readonly AccountRun[]): number {
+  let count = 0;
   for (const r of known.toReversed()) {
     if (r.result !== "unclaimed") break;
-    strikes++;
+    count++;
   }
-  return strikes >= REST_STRIKES ? again : { kind: "keep" };
+  return count;
 }
 
 /**
