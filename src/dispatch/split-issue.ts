@@ -165,7 +165,9 @@ async function refusal(
   // 自動の印は、オーケストレーターが案を出したときにだけ付ける
   if (request.login === AUTO_APPROVER)
     return row.approved_by === AUTO_APPROVER && row.plan_id === request.plan ? null : "not-auto";
-  const writer = await fetchWriter(env, request.login, d.fetch as typeof fetch, CALL_TIMEOUT_MS);
+  const writer = await fetchWriter(env, request.login, d.fetch as typeof fetch, {
+    timeoutMs: CALL_TIMEOUT_MS,
+  });
   if (writer === null) throw new SplitStopped("書き手の権限を聞けませんでした", retry);
   return writer ? null : "no-permission";
 }

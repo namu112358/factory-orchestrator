@@ -333,7 +333,7 @@ export const ENV_NAMES: readonly EnvName[] = [
     name: "PLAN_READS_PER_HOUR",
     kind: "var",
     need: "optional",
-    use: "1 時間の GitHub の読みの上限",
+    use: "1 時間の GitHub の読みの回数の上限（無ければ、GitHub の本物の残りだけで止める）",
   },
   { name: "MERGE_MODE", kind: "var", need: "optional", use: "hitl か hotl", perRepository: true },
   {

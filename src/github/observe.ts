@@ -23,6 +23,7 @@ import {
   readIssue,
   reviewersToAsk,
 } from "./core/observe.ts";
+import type { RateLimit } from "./core/rate-limit.ts";
 import { pageRows } from "./core/schema.ts";
 import { estimateOfIssue, pullFilesOf } from "./core/touches.ts";
 import type { ReadTokenEnv } from "./read-token.ts";
@@ -285,6 +286,8 @@ async function readLinked(
   return page.data;
 }
 
+type OnRateLimit = (rate: RateLimit) => void;
+
 const NOT_CONFIGURED: ObservedRead = {
   outcome: "skipped",
   detail: "GITHUB_READ_TOKEN か GITHUB_REPOSITORY がありません",
@@ -295,12 +298,13 @@ const NOT_CONFIGURED: ObservedRead = {
 /** 読む相手を作り、読んだ回数を数え、読めなかったことを答えの形にそろえる */
 async function reading(
   env: ReadEnv,
-  fetcher: typeof fetch,
+  { fetcher, onRateLimit }: { fetcher: typeof fetch; onRateLimit: OnRateLimit | undefined },
   read: (reader: Reader, count: { calls: number }) => Promise<ObservedRead>,
 ): Promise<ObservedRead> {
   const reader = await repositoryClient(env, fetcher, {
     userAgent: "routines-metrics-director",
     timeoutMs: READ_TIMEOUT_MS,
+    onRateLimit,
   });
   if (reader === null) return NOT_CONFIGURED;
   const count = { calls: 0 };
@@ -321,8 +325,9 @@ export function readAttendedPull(
   pr: number,
   naming: Naming,
   fetcher: typeof fetch,
+  onRateLimit?: OnRateLimit,
 ): Promise<ObservedRead> {
-  return reading(env, fetcher, async (reader, count) => {
+  return reading(env, { fetcher, onRateLimit }, async (reader, count) => {
     const { client, repo } = reader;
     const route = "GET /repos/{owner}/{repo}/pulls/{pull_number}";
     const { data } = await client.request(route, { ...repo, pull_number: pr });
@@ -360,6 +365,7 @@ function watchRequests(client: GithubClient, onRequest: () => void): void {
  * 見えない人の権限も isWriter で聞く（core の authorToAsk。答えは Observed.authorTrust）
  * wantLinked（AI の実装の回がまだ無い）なら、閉じる言葉でこの Issue を指す人の PR を、開いた PR の一覧で読む（readLinked。
  * 答えは Observed.linkedPull）
+ * onRateLimit には、答え（失敗も）ごとに、読みのトークンの枠の残りを渡す（トークンを作る呼び出しは別の枠なので渡さない）
  */
 export function readObserved(
   env: ReadEnv,
@@ -375,9 +381,11 @@ export function readObserved(
     touchSha?: string | null;
     askAuthor?: boolean;
     wantLinked?: "signal" | "any" | null;
+    onRateLimit?: OnRateLimit;
   } = {},
 ): Promise<ObservedRead> {
-  return reading(env, fetcher, async (reader, count) => {
+  const { onRateLimit } = from;
+  return reading(env, { fetcher, onRateLimit }, async (reader, count) => {
     const { client, repo } = reader;
     const issueJson = (
       await client.request("GET /repos/{owner}/{repo}/issues/{issue_number}", {

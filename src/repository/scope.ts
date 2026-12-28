@@ -75,7 +75,7 @@ type ScopeLookup<E> = { env: Scoped<E> | null; unavailable: boolean; empty: bool
 
 /**
  * そのリポジトリの仕事で使う環境変数を引く。台帳に行があれば、行を重ねたもの。行が無く、環境変数のリポジトリなら、
- * 渡した env そのもの（重ねない。台帳を読めない間の Merge Mode だけは scopedEnv が決める）。env には、重ねる前の Worker の環境変数を渡す
+ * 渡した env そのもの（重ねない。台帳を読めない間の Merge Mode と、自分で列に入れるかだけは scopedEnv が決める）。env には、重ねる前の Worker の環境変数を渡す
  */
 export async function lookupScope<E extends ScopeEnv & Queues>(
   env: E,

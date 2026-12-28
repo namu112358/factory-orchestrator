@@ -61,6 +61,7 @@
  * hangNext に数を置くと、その回数だけ答えを返さない（呼んだ側が signal で取り消すまで待つ）。
  */
 import { byCodeUnit } from "../../../src/flow/core/order.ts";
+import type { RateLimit } from "../../../src/github/core/rate-limit.ts";
 
 export type FakePull = {
   number: number;
@@ -198,6 +199,8 @@ export class FakeGithub {
   readonly queries: { path: string; query: string }[] = [];
   failNext: { count: number; status: number } = { count: 0, status: 502 };
   hangNext = 0;
+  /** 置くと、どの答えの見出しにも、この残りを付ける（自分では減らない） */
+  rateLimit: RateLimit | null = null;
 
   /** 作った空の commit と、その親 */
   private readonly emptyParents = new Map<string, string>();
@@ -264,6 +267,19 @@ export class FakeGithub {
   }
 
   fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const response = await this.answer(input, init);
+    if (this.rateLimit === null) return response;
+    const headers = new Headers(response.headers);
+    headers.set("x-ratelimit-limit", String(this.rateLimit.limit));
+    headers.set("x-ratelimit-remaining", String(this.rateLimit.remaining));
+    headers.set("x-ratelimit-reset", String(this.rateLimit.resetAt / 1000));
+    return new Response(response.body, { status: response.status, headers });
+  };
+
+  private readonly answer = async (
+    input: RequestInfo | URL,
+    init?: RequestInit,
+  ): Promise<Response> => {
     const request = new Request(input, init);
     const url = new URL(request.url);
     const { pathname } = url;

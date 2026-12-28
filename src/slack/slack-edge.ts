@@ -78,7 +78,7 @@ export async function refusalOf(
   if (login === null) return "unknown-user";
   const people = await issuePeople(env, press.issue, d);
   if (people !== null && isIssuePerson(people, login)) return null;
-  const writer = await fetchWriter(env, login, d.fetch, EDGE_TIMEOUT_MS);
+  const writer = await fetchWriter(env, login, d.fetch, { timeoutMs: EDGE_TIMEOUT_MS });
   if (writer === true) return null;
   return people === null || writer === null ? "unverified" : "not-allowed";
 }

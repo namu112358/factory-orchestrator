@@ -678,7 +678,7 @@ export class Director extends DurableObject<Env> {
       this.scope.env as unknown as ReadEnv,
       login,
       (input, init) => this.githubFetch(input, init),
-      READ_TIMEOUT_MS,
+      { timeoutMs: READ_TIMEOUT_MS, onRateLimit: (rate) => this.planner.sawRateLimit(rate) },
     );
     if (writer !== null) await this.rememberPermission(login, writer);
     return { writer, asked: true };
