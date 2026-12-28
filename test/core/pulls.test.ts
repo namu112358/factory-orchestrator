@@ -326,6 +326,16 @@ describe("prFact（出来事から事実を取り出す）", () => {
   });
 });
 
+describe("prFact の readyAt", () => {
+  it("draft でない PR でも、開いた・Ready にした出来事でなければ readyAt は null", () => {
+    for (const action of ["synchronize", "edited", "reopened"]) {
+      const f = prFact("pull_request", { action, pull_request: pull({ draft: false }) });
+      assert.equal(f?.kind, "pull", action);
+      assert.equal(f?.kind === "pull" ? f.readyAt : undefined, null, action);
+    }
+  });
+});
+
 describe("prFact の形の合わない欄", () => {
   it("pull_request の state が無ければ出来事で開閉を決め、形が合わなければ閉じたと読む", () => {
     const missing = prFact("pull_request", {

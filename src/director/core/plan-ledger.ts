@@ -1,3 +1,4 @@
+import { nextHourAt } from "../../d1/core/d1-pace.ts";
 import type { OwnerAnswer } from "../../dispatch/core/owner.ts";
 import type { Limits } from "../../dispatch/core/ports.ts";
 import type { Owners } from "../../dispatch/core/slot.ts";
@@ -468,6 +469,14 @@ export function planSettings(vars: PlanVars): PlanSettings {
     autoPickPerDay: nonNegative(vars.PLAN_AUTO_PICK_PER_DAY, null),
     overlapGate: vars.PLAN_OVERLAP_GATE !== "false",
   };
+}
+
+/** 読む回数の上限に届いた見直しを回す先（次の時間帯の始まり）。届いていなければ null。急ぐ見直しは、上限の 2 倍まで回さない */
+export function heldUntil(
+  { spent, limit, urgent }: { spent: number; limit: number; urgent: boolean },
+  now: number,
+): number | null {
+  return spent >= (urgent ? limit * 2 : limit) ? nextHourAt(now) : null;
 }
 
 /** 衝突が計算中だったときの読み直し。done は続けて読み直した回数 */

@@ -48,6 +48,8 @@ export default defineConfig({
     reporters: [
       ...configDefaults.reporters,
       ...(process.env.GITHUB_ACTIONS === "true" ? [JUNIT] : []),
+      // CI の check-worker のジョブから Mergify Test Engine に送る（手元では何もしない）
+      "@mergifyio/vitest",
     ],
     // pnpm run test:coverage（CI）が SonarQube Cloud に送るカバレッジ。Workers の実行環境では v8 が使えないので istanbul。
     // coverage/ を消してから書くので、node:test の分（coverage/node.lcov）は後で足す

@@ -31,9 +31,7 @@ import { isAbsolute, relative, resolve } from "node:path";
 
 import { type ParseError, parse as parseJsoncText, printParseErrorCode } from "jsonc-parser";
 
-import { portsVarName } from "../src/dispatch/core/ports.ts";
 import { byCodeUnit } from "../src/flow/core/order.ts";
-import { login } from "../src/flow/core/person.ts";
 import {
   displayEnvName,
   envNameRow,
@@ -43,57 +41,15 @@ import {
 import { readArgs } from "./args.ts";
 import { DEFAULT_D1_NAME, type Derived, derive, type Wanted } from "./deploy-lookups.ts";
 import { readInside, tempDir, writeInside } from "./paths.ts";
+import { isObject, PORTS_BY_LOGIN, portsByLogin, SECRET_PREFIX } from "./ports-by-login.ts";
 
 export const VAR_PREFIX = "WORKER_VAR_";
-export const SECRET_PREFIX = "WORKER_SECRET_";
-/**
- * 人ごとの起動の口をまとめて置く名前。ワークフローは環境の Secrets を toJSON(secrets) で渡し、GitHub はそのキーを
- * ステップの頭のログに出す（値だけ伏せる）。名前にログイン名を入れず、値の中に置く
- */
-export const PORTS_BY_LOGIN = "ROUTINE_FIRE_PORTS_BY_LOGIN";
 
 /** 環境の名前を、ログに出せる形にする（人ごとの名前の後ろを伏せる） */
 const shownName = (name: string): string => {
   for (const prefix of [SECRET_PREFIX, VAR_PREFIX])
     if (name.startsWith(prefix)) return `${prefix}${displayEnvName(name.slice(prefix.length))}`;
   return name;
-};
-
-/**
- * ROUTINE_FIRE_PORTS_BY_LOGIN の値を、人ごとの秘密の値に分ける。口の中身は Worker が確かめる（docs/design/routines.md）。
- * 誤りの文には、ログイン名を出さず、何番めの鍵かだけを出す
- */
-export const portsByLogin = (
-  raw: string,
-): { secrets: Record<string, string>; errors: string[] } => {
-  const errors: string[] = [];
-  const secrets: Record<string, string> = {};
-  let value: unknown;
-  try {
-    value = JSON.parse(raw);
-  } catch {
-    value = undefined;
-  }
-  if (!isObject(value))
-    return {
-      secrets,
-      errors: [`${PORTS_BY_LOGIN} が {"<ログイン名>": [口の並び]} の形の JSON でない`],
-    };
-  Object.entries(value).forEach(([key, ports], i) => {
-    const at = `${PORTS_BY_LOGIN} の ${i + 1} 番めの鍵`;
-    const name = portsVarName(key);
-    if (login(key) === null) errors.push(`${at}がログイン名の形でない`);
-    else if (key.toLowerCase() === "default")
-      errors.push(
-        `${at}に default は使えない（既定の口の控えは ${SECRET_PREFIX}ROUTINE_FIRE_PORTS_DEFAULT に置く）`,
-      );
-    else if (typeof ports !== "object" || ports === null)
-      errors.push(`${at}の値が口の設定（JSON の並びかオブジェクト）でない`);
-    else if (name in secrets)
-      errors.push(`${at}が、前の鍵と同じ人になる（大文字と小文字は区別しない）`);
-    else secrets[name] = JSON.stringify(ports);
-  });
-  return { secrets, errors };
 };
 
 /** 配りが `--var` で入れる変数。環境には置かない */
@@ -132,9 +88,9 @@ const missingVar = (key: string): string => {
 /** 既定の口のトークン。ROUTINE_FIRE_URL と 2 つで 1 組（src/dispatch/core/ports.ts） */
 export const DEFAULT_PORT_TOKEN = "ROUTINE_FIRE_TOKEN";
 
-/** 置かなければ、配りが Cloudflare から組み立てる vars（`Derived` の鍵） */
-const DERIVED_VARS: Readonly<Record<string, keyof Derived>> = {
-  WORKER_PUBLIC_URL: "workerPublicUrl",
+/** 置かなければ、配りが Cloudflare から組み立てる vars（鍵 → `Derived` からの読み方） */
+const DERIVED_VARS: Readonly<Record<string, (derived: Derived) => string | undefined>> = {
+  WORKER_PUBLIC_URL: (derived) => derived.workerPublicUrl,
 };
 
 /** キューの名前の終わり。受け手は名前の終わりで見分ける（src/repository/core/queues.ts）ので変えない */
@@ -233,9 +189,6 @@ const isHttps = (v: string): boolean => {
   }
 };
 
-const isObject = (v: unknown): v is Record<string, unknown> =>
-  typeof v === "object" && v !== null && !Array.isArray(v);
-
 /** 元の設定が、差し込む所の形をしているか */
 const checkBase = (base: unknown): string[] => {
   if (!isObject(base)) return ["元の設定がオブジェクトでない"];
@@ -315,39 +268,36 @@ const readers = (env: Env, errors: string[], given: string[]) => {
   return { read, required, requiredOr };
 };
 
-/**
- * 元の設定（wrangler.jsonc を読んだもの）に、環境の値を差し込んだ設定を作る。元の設定は変えない。
- * 欠けた値・形の違う値・仮のままの値・表に無い名前・種類の違う頭（変数を WORKER_SECRET_ に置いたなど）があれば、
- * 誤りをすべて並べて返す。
- */
-export const renderConfig = (
-  base: unknown,
-  env: Env,
-  /** Variables から受けた名前（valuesOf）。ほかは Secrets から受けたとみなす */
-  variables: ReadonlySet<string> = new Set(),
-  /** 置いていない値のうち、Cloudflare から引けたもの（lookupsFor で決めたものを引く） */
-  derived: Derived = {},
-): Rendered => {
-  const baseErrors = checkBase(base);
-  if (baseErrors.length > 0) return { ok: false, errors: baseErrors };
-  const config = structuredClone(base) as WranglerConfig;
-  const original = base as WranglerConfig;
+/** 差し込みの間に貯めるものを用意する。`errors` と `given` は、足した順のまま人に見せる */
+const startPlacing = (env: Env, variables: ReadonlySet<string>) => {
   const errors: string[] = [];
   const given: string[] = [];
   const fromSecrets: string[] = [];
   const fromVariables: string[] = [];
+  /** GitHub の環境の名前 `name` で受けた値を、表の名前 `key` で、受けた側に残す */
   const from = (name: string, key: string): void => {
     (variables.has(name) ? fromVariables : fromSecrets).push(key);
   };
+  return { ...readers(env, errors, given), errors, given, fromSecrets, fromVariables, from };
+};
+type Placing = ReturnType<typeof startPlacing>;
 
-  const { read, required, requiredOr } = readers(env, errors, given);
+type Values = Record<string, string>;
+/** 配る変数と秘密の値 */
+type Placed = { vars: Values; secrets: Values };
 
-  config.account_id = required("CLOUDFLARE_ACCOUNT_ID", (v) =>
-    !ACCOUNT_ID.test(v)
-      ? "小文字の 16 進で 32 文字にする"
-      : ZEROS.test(v)
-        ? "仮の値（0 だけ）のまま"
-        : undefined,
+/** ID の形の決まり。仮の値（0 だけ）のままも断る */
+const idProblem = (form: RegExp, hint: string) => (v: string) => {
+  if (!form.test(v)) return hint;
+  return ZEROS.test(v) ? "仮の値（0 だけ）のまま" : undefined;
+};
+
+/** アカウント・Worker の名前・D1・キューを `config` に差し込む */
+const placeResources = (config: WranglerConfig, placing: Placing, derived: Derived): void => {
+  const { errors, read, required, requiredOr } = placing;
+  config.account_id = required(
+    "CLOUDFLARE_ACCOUNT_ID",
+    idProblem(ACCOUNT_ID, "小文字の 16 進で 32 文字にする"),
   );
   config.name = requiredOr(
     "WORKER_NAME",
@@ -363,8 +313,7 @@ export const renderConfig = (
   const dbId = requiredOr(
     "D1_DATABASE_ID",
     { value: derived.d1DatabaseId, label: "Cloudflare から名前で引いた ID" },
-    (v) =>
-      !UUID.test(v) ? "小文字の UUID にする" : ZEROS.test(v) ? "仮の値（0 だけ）のまま" : undefined,
+    idProblem(UUID, "小文字の UUID にする"),
   );
   config.d1_databases = config.d1_databases.map((d) =>
     d.binding === D1_BINDING ? { ...d, database_name: dbName, database_id: dbId } : d,
@@ -391,62 +340,107 @@ export const renderConfig = (
     producers: config.queues.producers.map(rename),
     consumers: config.queues.consumers.map(rename),
   };
+};
 
-  const needed = (key: string): boolean => isNeeded(key, read);
-  const vars: Record<string, string> = {};
-  Object.entries(original.vars).forEach(([key, baseValue]) => {
-    const name = `${VAR_PREFIX}${key}`;
-    const placed = read(name);
-    const derivedKey = DERIVED_VARS[key];
-    const v = placed ?? (derivedKey === undefined ? undefined : derived[derivedKey]);
-    if (v === undefined) {
-      if (!needed(key)) vars[key] = baseValue;
-      else errors.push(missingVar(key));
-      return;
-    }
-    const problem =
-      varProblem(key, v) ??
-      (PLACEHOLDER_VARS.has(key) && v === baseValue ? "wrangler.jsonc の仮の値のまま" : undefined);
-    if (problem !== undefined) errors.push(`${name} の形が違う（${problem}）`);
-    else given.push(placed === undefined ? `${name}（Cloudflare から組み立てた）` : name);
-    vars[key] = v;
-    if (placed !== undefined) from(name, key);
-  });
+/** 受けた値の形が違えば誤りに、合っていれば差し込んだ名前（`label`）に足す */
+const noteValue = (
+  { errors, given }: Placing,
+  shown: string,
+  problem: string | undefined,
+  label: string = shown,
+): void => {
+  if (problem === undefined) given.push(label);
+  else errors.push(`${shown} の形が違う（${problem}）`);
+};
 
-  // wrangler.jsonc の vars に無い変数と、秘密の値。表（src/repository/core/env-names.ts）にある名前だけを受ける
-  const secrets: Record<string, string> = {};
-  for (const name of Object.keys(env).sort(byCodeUnit)) {
-    const isVar = name.startsWith(VAR_PREFIX);
-    if (!isVar && !name.startsWith(SECRET_PREFIX)) continue;
-    const key = name.slice((isVar ? VAR_PREFIX : SECRET_PREFIX).length);
-    const v = read(name);
-    if (v === undefined || (isVar && key in original.vars)) continue;
-    const shown = shownName(name);
-    const row = envNameRow(key);
-    if (row === undefined) {
-      errors.push(`${shown} は表（src/repository/core/env-names.ts）に無い名前（書き間違い？）`);
-    } else if (row.prefix) {
-      errors.push(
-        `${shown} は名前にログイン名が入り、配りのログに出る。${PORTS_BY_LOGIN} に、ログイン名を鍵にした JSON でまとめて置く（docs/design/routines.md）`,
-      );
-    } else if (DEPLOY_SET_VARS.has(key)) {
-      errors.push(`${shown} は配りが入れる。環境には置かない`);
-    } else if (isVar && row.kind === "secret") {
-      errors.push(`${shown} は秘密の値。${SECRET_PREFIX}${key} として Secrets に置く`);
-    } else if (!isVar && row.kind === "var") {
-      errors.push(`${shown} は変数。${VAR_PREFIX}${key} に置く`);
-    } else if (isVar) {
-      const problem = varProblem(key, v);
-      if (problem !== undefined) errors.push(`${shown} の形が違う（${problem}）`);
-      else given.push(shown);
-      vars[key] = v;
-      from(name, key);
-    } else {
-      given.push(shown);
-      secrets[key] = v;
-      from(name, key);
-    }
+/** wrangler.jsonc の vars にある変数の値の決まり。仮の値のままも断る */
+const baseVarProblem = (key: string, v: string, baseValue: string): string | undefined =>
+  varProblem(key, v) ??
+  (PLACEHOLDER_VARS.has(key) && v === baseValue ? "wrangler.jsonc の仮の値のまま" : undefined);
+
+/**
+ * wrangler.jsonc の vars の 1 つに配る値を決める（環境の値 → Cloudflare から組み立てた値 → 要らないものは元の値）。
+ * 形が違う値も返す（配る名前に残すため）。要るのに無ければ undefined
+ */
+const baseVarValue = (key: string, baseValue: string, placing: Placing, derived: Derived) => {
+  const name = `${VAR_PREFIX}${key}`;
+  const placed = placing.read(name);
+  const v = placed ?? DERIVED_VARS[key]?.(derived);
+  if (v === undefined) {
+    if (!isNeeded(key, placing.read)) return baseValue;
+    placing.errors.push(missingVar(key));
+    return undefined;
   }
+  const label = placed === undefined ? `${name}（Cloudflare から組み立てた）` : name;
+  noteValue(placing, name, baseVarProblem(key, v, baseValue), label);
+  if (placed !== undefined) placing.from(name, key);
+  return v;
+};
+
+const placeBaseVars = (baseVars: Values, placing: Placing, derived: Derived): Values => {
+  const vars: Values = {};
+  for (const [key, baseValue] of Object.entries(baseVars)) {
+    const v = baseVarValue(key, baseValue, placing, derived);
+    if (v !== undefined) vars[key] = v;
+  }
+  return vars;
+};
+
+/** WORKER_VAR_*・WORKER_SECRET_* の名前を断る理由。置いてよい名前なら undefined */
+const envNameProblem = (shown: string, key: string, isVar: boolean): string | undefined => {
+  const row = envNameRow(key);
+  if (row === undefined)
+    return `${shown} は表（src/repository/core/env-names.ts）に無い名前（書き間違い？）`;
+  if (row.prefix)
+    return `${shown} は名前にログイン名が入り、配りのログに出る。${PORTS_BY_LOGIN} に、ログイン名を鍵にした JSON でまとめて置く（docs/design/routines.md）`;
+  if (DEPLOY_SET_VARS.has(key)) return `${shown} は配りが入れる。環境には置かない`;
+  if (isVar && row.kind === "secret")
+    return `${shown} は秘密の値。${SECRET_PREFIX}${key} として Secrets に置く`;
+  if (!isVar && row.kind === "var") return `${shown} は変数。${VAR_PREFIX}${key} に置く`;
+  return undefined;
+};
+
+/** 頭を外した環境の名前（`key` は表の名前） */
+type EnvKey = { key: string; isVar: boolean };
+
+/** 環境の名前の頭から、変数か秘密の値かを見分ける。どちらの頭も無ければ undefined */
+const parseEnvName = (name: string): EnvKey | undefined => {
+  if (name.startsWith(VAR_PREFIX)) return { key: name.slice(VAR_PREFIX.length), isVar: true };
+  if (name.startsWith(SECRET_PREFIX))
+    return { key: name.slice(SECRET_PREFIX.length), isVar: false };
+  return undefined;
+};
+
+const placeEnvName = (
+  name: string,
+  { key, isVar }: EnvKey,
+  { vars, secrets }: Placed,
+  placing: Placing,
+): void => {
+  const v = placing.read(name);
+  if (v === undefined) return;
+  const shown = shownName(name);
+  const refused = envNameProblem(shown, key, isVar);
+  if (refused !== undefined) {
+    placing.errors.push(refused);
+    return;
+  }
+  noteValue(placing, shown, isVar ? varProblem(key, v) : undefined);
+  (isVar ? vars : secrets)[key] = v;
+  placing.from(name, key);
+};
+
+/** wrangler.jsonc の vars に無い変数と、秘密の値を差し込む。表（src/repository/core/env-names.ts）にある名前だけを受ける */
+const placeEnvNames = (env: Env, baseVars: Values, placed: Placed, placing: Placing): void => {
+  for (const name of Object.keys(env).sort(byCodeUnit)) {
+    const envKey = parseEnvName(name);
+    if (envKey === undefined || (envKey.isVar && envKey.key in baseVars)) continue;
+    placeEnvName(name, envKey, placed, placing);
+  }
+};
+
+/** 人ごとの起動の口を秘密の値に足し、既定の口の組がそろっているかを見る */
+const placePortsByLogin = (secrets: Values, { errors, given, read, from }: Placing): void => {
   const byLogin = read(PORTS_BY_LOGIN);
   if (byLogin !== undefined) {
     const ports = portsByLogin(byLogin);
@@ -456,19 +450,51 @@ export const renderConfig = (
     from(PORTS_BY_LOGIN, PORTS_BY_LOGIN);
   }
   errors.push(...tokenWithoutUrl(secrets, read(`${VAR_PREFIX}ROUTINE_FIRE_URL`)));
-  config.vars = vars;
+};
 
-  const names: Names = {
-    vars: [...Object.keys(vars), ...DEPLOY_SET_VARS].sort(byCodeUnit),
-    secrets: Object.keys(secrets).sort(byCodeUnit),
-    fromSecrets: fromSecrets.sort(byCodeUnit),
-    fromVariables: fromVariables.sort(byCodeUnit),
-    requiredVars: Object.keys(original.vars)
-      .filter((key) => needed(key) && !(key in DERIVED_VARS))
-      .sort(byCodeUnit),
-  };
+const namesOf = (
+  { vars, secrets }: Placed,
+  baseVars: Values,
+  { read, fromSecrets, fromVariables }: Placing,
+): Names => ({
+  vars: [...Object.keys(vars), ...DEPLOY_SET_VARS].sort(byCodeUnit),
+  secrets: Object.keys(secrets).sort(byCodeUnit),
+  fromSecrets: fromSecrets.toSorted(byCodeUnit),
+  fromVariables: fromVariables.toSorted(byCodeUnit),
+  requiredVars: Object.keys(baseVars)
+    .filter((key) => isNeeded(key, read) && !(key in DERIVED_VARS))
+    .sort(byCodeUnit),
+});
+
+/**
+ * 元の設定（wrangler.jsonc を読んだもの）に、環境の値を差し込んだ設定を作る。元の設定は変えない。
+ * 欠けた値・形の違う値・仮のままの値・表に無い名前・種類の違う頭（変数を WORKER_SECRET_ に置いたなど）があれば、
+ * 誤りをすべて並べて返す。
+ */
+export const renderConfig = (
+  base: unknown,
+  env: Env,
+  /** Variables から受けた名前（valuesOf）。ほかは Secrets から受けたとみなす */
+  variables: ReadonlySet<string> = new Set(),
+  /** 置いていない値のうち、Cloudflare から引けたもの（lookupsFor で決めたものを引く） */
+  derived: Derived = {},
+): Rendered => {
+  const baseErrors = checkBase(base);
+  if (baseErrors.length > 0) return { ok: false, errors: baseErrors };
+  const config = structuredClone(base) as WranglerConfig;
+  const original = base as WranglerConfig;
+  const placing = startPlacing(env, variables);
+
+  placeResources(config, placing, derived);
+  const placed: Placed = { vars: placeBaseVars(original.vars, placing, derived), secrets: {} };
+  placeEnvNames(env, original.vars, placed, placing);
+  placePortsByLogin(placed.secrets, placing);
+  config.vars = placed.vars;
+
+  const { errors, given } = placing;
+  const names = namesOf(placed, original.vars, placing);
   if (errors.length > 0) return { ok: false, errors, names };
-  return { ok: true, config, secrets, names, given };
+  return { ok: true, config, secrets: placed.secrets, names, given };
 };
 
 /**

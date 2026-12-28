@@ -56,7 +56,8 @@
         "migrations/**",
         "src/d1/**",
         "scripts/d1-writes.ts",
-        "scripts/estimate-d1-writes.ts"
+        "scripts/estimate-d1-writes.ts",
+        "scripts/sql-statements.ts"
       ]
     },
     {
@@ -105,6 +106,7 @@
         "scripts/deploy-failure.ts",
         "scripts/tag-resources.ts",
         "scripts/render-wrangler-config.ts",
+        "scripts/ports-by-login.ts",
         "scripts/check-worker-values.ts",
         "scripts/args.ts",
         "scripts/paths.ts"
@@ -142,6 +144,7 @@
         "scripts/complexity-ratchet.ts",
         "scripts/debt-gate.ts",
         "scripts/node-test-annotations.ts",
+        "scripts/node-test-junit.ts",
         "scripts/qlty-smells.ts",
         "scripts/release-config.ts",
         "scripts/release-notes.ts",

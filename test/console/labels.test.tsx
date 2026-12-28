@@ -5,7 +5,7 @@ import { cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { LABEL_MODEL_WORDS } from "../../console/src/lib/words.ts";
+import { formatTime, LABEL_MODEL_WORDS } from "../../console/src/lib/words.ts";
 import { LABEL_MODELS } from "../../src/dispatch/core/issue-label.ts";
 import { adminApi, MODES, modesAnswer, openAt, repository } from "./support.tsx";
 
@@ -210,6 +210,32 @@ describe("ラベル付け", () => {
     expect(screen.queryByText("priority:p2"), "選んだが、付けなかったもの").toBeNull();
     expect(screen.queryByLabelText("新しいキー")).toBeNull();
     expect(screen.queryByRole("button", { name: "消す" })).toBeNull();
+  });
+});
+
+describe("最近のラベル付け", () => {
+  it.each([
+    ["QX77", "　claude-opus-5-6（キー …QX77）　入力 1200 / 出力 80 トークン"],
+    [null, "　claude-opus-5-6　入力 1200 / 出力 80 トークン"],
+  ])("記録に、モデル・キーの末尾（%s）・トークンの数を出す", async (tail, text) => {
+    const run = {
+      repository: "Acme/app",
+      issue: 7,
+      result: "recorded",
+      labels: "effort:low",
+      added: "",
+      model: "claude-opus-5-6",
+      input_tokens: 1200,
+      output_tokens: 80,
+      http_status: null,
+      key_tail: tail,
+      updated_at: 1_800_000_000_000,
+    };
+    labelsApi().on(`GET ${CLAUDE}`, claude({ runs: [run] }));
+    await openAt("/labels");
+    const list = await screen.findByRole("list", { name: "最近のラベル付け" });
+    const line = within(list).getByText(/トークン$/u);
+    expect(line.textContent).toBe(`${formatTime(run.updated_at)}${text}`);
   });
 });
 
