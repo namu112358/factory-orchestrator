@@ -27,7 +27,7 @@ export const riskCaps = (vars: RiskCapVars): RiskCaps => ({
 /** 100 万トークンのドル。src/dispatch/pull-risk-ask.ts のモデルを替えたら、ここも替える */
 const PRICE = { input: 4, cacheWrite: 5, cacheRead: 0.2, output: 20 };
 
-export type RiskTokens = Record<keyof typeof PRICE, number>;
+type RiskTokens = Record<keyof typeof PRICE, number>;
 
 export const costOf = (tokens: RiskTokens): number =>
   Math.ceil(
