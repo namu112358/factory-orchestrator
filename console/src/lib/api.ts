@@ -17,6 +17,8 @@ const lastSchema = v.object({
   http_status: v.nullable(v.number()),
   called_at: v.number(),
   job: v.string(),
+  /** 起動したセッションが仕事を取りに来たか。null は、まだ分からない */
+  claimed: v.nullable(v.boolean()),
 });
 
 const portSchema = v.object({
@@ -33,7 +35,8 @@ const portSchema = v.object({
 export type Port = v.InferOutput<typeof portSchema>;
 
 /** 人が直すまで起動できない起動用 API。起動の上限と一時の失敗は、本体の Worker がやり直すので入れない */
-export const needsCare = ({ current, last }: Port): boolean => !current || last?.result === "fatal";
+export const needsCare = ({ current, last }: Port): boolean =>
+  !current || last?.result === "fatal" || last?.claimed === false;
 
 const portsSchema = v.object({
   login: v.string(),
