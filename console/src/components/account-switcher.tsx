@@ -15,6 +15,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { SidebarMenuButton, useSidebar } from "@/components/ui/sidebar";
 
+import { loginPath } from "../lib/api.ts";
 import { useAccount } from "../lib/use-account.ts";
 
 type Props = { accounts: readonly string[]; others: readonly string[] };
@@ -59,7 +60,7 @@ export function AccountSwitcher({ accounts, others }: Readonly<Props>) {
             <DropdownMenuLinkItem
               key={name}
               aria-label={`${name} にログイン`}
-              href={`/auth/login?account=${encodeURIComponent(name)}`}
+              href={loginPath(name)}
               className="h-10 md:h-9"
             >
               <GitHubAvatar name={name} size="sm" />

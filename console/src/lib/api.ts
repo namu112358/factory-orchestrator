@@ -310,23 +310,32 @@ const statusSchema = v.object({
 export type RepositoryStatus = v.InferOutput<typeof statusSchema>["repositories"][number];
 
 const manifestSchema = v.object({ action: v.string(), manifest: v.string() });
-const errorSchema = v.object({ error: v.string(), warnings: v.optional(v.array(v.string())) });
+const errorSchema = v.object({
+  error: v.string(),
+  /** あれば、読んだうえでの要求（confirmed）で通る */
+  warnings: v.optional(v.array(v.string()), []),
+  /** ログインしていないとき（401）に、そのアカウントの GitHub App でログインできるもの */
+  accounts: v.optional(v.array(v.string()), []),
+});
+type Refused = v.InferOutput<typeof errorSchema>;
 
-/** API が断った答え。warnings があれば、読んだうえでの要求（confirmed）で通る */
+/** API が断った答え */
 export class ApiError extends Error {
   readonly status: number;
   readonly warnings: readonly string[];
-  constructor(status: number, message: string, warnings: readonly string[] = []) {
-    super(message);
+  readonly accounts: readonly string[];
+  constructor(status: number, { error, warnings, accounts }: Refused) {
+    super(error);
     this.status = status;
     this.warnings = warnings;
+    this.accounts = accounts;
   }
 }
 
 /** サーバーに届かなかった */
 class Unreachable extends ApiError {
   constructor(message: string) {
-    super(0, message);
+    super(0, { error: message, warnings: [], accounts: [] });
   }
 }
 
@@ -359,12 +368,20 @@ async function request(path: string, send?: Send): Promise<unknown> {
   const answer: unknown = await response.json().catch(() => null);
   if (response.ok) return answer;
   const refused = v.safeParse(errorSchema, answer);
-  if (!refused.success) throw new ApiError(response.status, "読めない答えが返りました");
-  throw new ApiError(response.status, refused.output.error, refused.output.warnings);
+  throw new ApiError(
+    response.status,
+    refused.success
+      ? refused.output
+      : { error: "読めない答えが返りました", warnings: [], accounts: [] },
+  );
 }
 
 const accountPath = (account: string, name: string): string =>
   `/api/accounts/${encodeURIComponent(account)}/${name}`;
+
+/** 名指しが無ければ、既定の GitHub App でのログイン */
+export const loginPath = (account?: string): string =>
+  account === undefined ? "/auth/login" : `/auth/login?account=${encodeURIComponent(account)}`;
 
 export const meQuery = queryOptions({
   queryKey: ["me"],

@@ -67,7 +67,11 @@ describe("Cloudflare Access の印", () => {
   it("印が通っても、GitHub でログインしていなければ API は使えない", async () => {
     const response = await call("/api/me");
     expect(response.status).toBe(401);
-    expect(await response.json()).toMatchObject({ login: "/auth/login" });
+    expect(await response.json()).toEqual({
+      error: "GitHub でログインしてください",
+      login: "/",
+      accounts: [],
+    });
   });
 
   it("設定（チームのドメイン・AUD・控えの鍵）が足りなければ、開けずに閉じる", async () => {
@@ -861,6 +865,20 @@ describe("GitHub App を作る（App Manifest）", () => {
 describe("環境の値に置いた、ほかのアカウントの App でのログイン", () => {
   const two = () => consoleEnv({ GITHUB_APP_CLIENTS: "Acme:Iv1.acme-env:env-secret, broken" });
   const me = async (who: Call) => (await call("/api/me", { ...who, env: two() })).json();
+
+  it("ログインの前は、名指しでログインできるアカウントの名前だけを、Access を通った人に返す", async () => {
+    const token = await accessToken(team);
+    for (const path of ["/api/me", PORTS, "/app/created?code=x&state=y"]) {
+      const response = await call(path, { token, env: two() });
+      expect(response.status, path).toBe(401);
+      const body = await response.text();
+      expect(JSON.parse(body), path).toMatchObject({ login: "/", accounts: ["acme"] });
+      expect(body, path).not.toMatch(/Iv1|secret/u);
+    }
+    const outside = await call("/api/me", { token: "", env: two() });
+    expect(outside.status).toBe(401);
+    expect(await outside.text(), "Access を通っていない").not.toContain("acme");
+  });
 
   it("まだ入っていないアカウントとして名前だけを返し、名指しのログインで、その App を使って足す", async () => {
     const first = await signIn("code-outsider", "access-z", { env: two() });

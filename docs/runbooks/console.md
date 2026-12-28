@@ -48,11 +48,11 @@ Access の値（4）は、Worker の URL が決まってから分かります。
 
 GitHub App の設定の General → Callback URL に、`https://<管理画面の Worker の URL>/auth/callback` を足します。「Request user authorization (OAuth) during installation」は入れません。
 
-手で作った App を持つアカウントがほかにもあれば、その App にも同じ Callback URL を足し、Client ID と Client secret を、管理画面の環境の `CONSOLE_SECRET_GITHUB_APP_CLIENTS` に `<アカウント>:<Client ID>:<Client secret>` の形で置きます（2 つ以上なら、改行かコンマで並べる）。配ると、左上の切り替えに、そのアカウントが「ログイン」と付いて出ます。画面から作った App（8）には要りません。
+手で作った App を持つアカウントがほかにもあれば、その App にも同じ Callback URL を足し、Client ID と Client secret を、管理画面の環境の `CONSOLE_SECRET_GITHUB_APP_CLIENTS` に `<アカウント>:<Client ID>:<Client secret>` の形で置きます（2 つ以上なら、改行かコンマで並べる）。配ると、ログインの前の画面と、左上の切り替えに、そのアカウントが出ます。既定の App が非公開なら、その持ち主でない人は、ここに置いたアカウントからしかログインできません。画面から作った App（8）には要りません。
 
 ## 6. 確かめる
 
-1. 管理画面の URL を開く → Access のログイン → 「GitHub でログイン」→ 自分の名前と、App を入れたアカウントが出る。リポジトリは、自分が GitHub で見られるものだけが出る。
+1. 管理画面の URL を開く → Access のログイン → 「GitHub でログイン」（アカウントが並んでいれば、自分のもの。無ければ「ほかのアカウント」）→ 自分の名前と、App を入れたアカウントが出る。リポジトリは、自分が GitHub で見られるものだけが出る。
 2. 「起動用 API を登録」から、口を登録する（Routine の API のトリガーの URL とトークン。作り方は [live.md](live.md) の 2-1）。「Claude のアカウント」には、Claude のメールアドレスか、自分で決めた短い名前（例 `main`）を入れます。後から名前だけを変えるときは、一覧の鉛筆のボタンを使います（トークンの入れ直しは要らない。本人だけ）。Claude のアカウントが 1 つなら、空のままで動きます。入れたほうがよいのは、次のときです。
    - Claude のアカウントを 2 つ以上使う: 使用量の上限に当たったアカウントを休ませて、別のアカウントの起動用 API で起動します。
    - 1 つのアカウントに起動用 API を 4 つ以上登録する: アカウントごとの 1 時間 100 回の上限を、同じものを入れた起動用 API で合わせて数えます。
@@ -60,7 +60,7 @@ GitHub App の設定の General → Callback URL に、`https://<管理画面の
 
 D1 に登録のある人は、環境の値の口（`ROUTINE_FIRE_PORTS_BY_LOGIN`）を使いません。画面に移した人の分は、環境の値から消して構いません。
 
-ログインは 1 時間で切れます。リポジトリが足りないときは、「GitHub でログイン」（`/auth/login`）からログインし直すと、見られるリポジトリを読み直します。ログインが「控えを置けませんでした」で止まるときは、マイグレーション（`console_views` の表）が当たっていません（[deploy.md](deploy.md)）。
+ログインは 1 時間で切れます。リポジトリが足りないときは、`/auth/login`（アカウントごとの App なら `/auth/login?account=<名前>`）からログインし直すと、見られるリポジトリを読み直します。ログインが「控えを置けませんでした」で止まるときは、マイグレーション（`console_views` の表）が当たっていません（[deploy.md](deploy.md)）。
 
 ## 7. リポジトリを動かす・止める
 
