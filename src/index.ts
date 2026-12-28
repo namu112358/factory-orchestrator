@@ -151,6 +151,12 @@ function byRepository(
 
 const SETTINGS_RETRY_SECONDS = 60;
 
+/** 設定を読めないまま受けると、トークンが無いものとして、知らせを捨ててしまう */
+async function receiveNotices(batch: MessageBatch<unknown>, env: Env): Promise<void> {
+  if (connectionsUnknown(env)) batch.retryAll({ delaySeconds: SETTINGS_RETRY_SECONDS });
+  else await handleSlackBatch(batch, env);
+}
+
 /** キューの名前はリポジトリごとに違うので、名前の終わりで見分ける（src/repository/core/queues.ts） */
 async function handleBatch(batch: MessageBatch<unknown>, env: Env): Promise<void> {
   const kind = queueKind(batch.queue);
@@ -161,11 +167,7 @@ async function handleBatch(batch: MessageBatch<unknown>, env: Env): Promise<void
     });
   }
   if (kind === "issue-label") return await handleIssueLabelBatch(batch, env);
-  if (kind === "slack") {
-    // 設定を読めないまま受けると、トークンが無いものとして、知らせを捨ててしまう
-    if (connectionsUnknown(env)) return batch.retryAll({ delaySeconds: SETTINGS_RETRY_SECONDS });
-    return await handleSlackBatch(batch, env);
-  }
+  if (kind === "slack") return await receiveNotices(batch, env);
   throw new Error(`知らないキューです: ${batch.queue}`);
 }
 

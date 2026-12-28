@@ -165,6 +165,42 @@ describe("Slack の登録", () => {
   });
 });
 
+describe("Slack を変えられる人", () => {
+  const seenAs = async (admin: string[], registered: string) => {
+    await env.DB.prepare(
+      `INSERT OR REPLACE INTO console_views (id, account, repositories, admin_repositories, expires_at)
+       VALUES ('view', 'acme', '["acme/app","acme/own"]', ?, ?)`,
+    )
+      .bind(JSON.stringify(admin), NOW + 600_000)
+      .run();
+    await env.DB.prepare(
+      "INSERT OR REPLACE INTO repositories (repository, mode, settings, updated_at) VALUES (?, 'shadow', '{}', 0)",
+    )
+      .bind(registered)
+      .run();
+  };
+
+  afterEach(async () => {
+    await env.DB.exec("DELETE FROM console_views");
+    await env.DB.exec("DELETE FROM repositories WHERE repository = 'Acme/app'");
+  });
+
+  it("台帳のリポジトリの Admin は、登録も削除もできる", async () => {
+    await seenAs(["acme/app"], "Acme/app");
+    const dev = person("dev-a");
+    expect((await connect({}, INPUT, dev)).status).toBe(200);
+    expect((await showSlack(consoleEnv, dev, "acme")).body).toMatchObject({ admin: true });
+    expect((await disconnectSlack(consoleEnv, dev, "acme")).status).toBe(200);
+  });
+
+  it("台帳に無いリポジトリだけの Admin と、ほかのアカウントでは、変えられない", async () => {
+    await seenAs(["acme/own"], "Acme/app");
+    expect((await connect({}, INPUT, person("dev-a"))).status).toBe(403);
+    await seenAs(["acme/app"], "Acme/app");
+    expect((await disconnectSlack(consoleEnv, person("dev-a"), "other")).status).toBe(403);
+  });
+});
+
 describe("登録した値で動く本体の Worker", () => {
   it("登録が無い・ほかのアカウントだけが登録した Worker は、渡した環境の値のまま動く", async () => {
     const plain = worker();
