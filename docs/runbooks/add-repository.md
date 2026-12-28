@@ -80,7 +80,7 @@ npx wrangler d1 execute routines-metrics --remote --command \
   "UPDATE repositories SET settings = json_set(settings, '$.PROTECTED_PATHS', '.claude/,.github/workflows/,AGENTS.md'), updated_at = unixepoch() * 1000 WHERE repository = 'example-owner/example-repo'"
 ```
 
-- リポジトリの一番上からのパスを、カンマで区切った 1 つの文字列で書きます。ディレクトリは中身すべてに当たります（末尾の `/` は、あってもなくても同じ）。大文字と小文字は区別します。
+- リポジトリの一番上からのパスを、カンマで区切った 1 つの文字列で書きます。ディレクトリは中身すべてに当たります（末尾の `/` は、あってもなくても同じ）。大文字と小文字は区別します。区切りはカンマだけです。空白や `;` で区切ると、1 つの長いパスとして読まれ、誤りも出ずに何にも当たりません。
 - 読めない書き方: 空の項目（終わりのカンマも）・`/` か `!` で始まる・`*`・`\`・改行を含む・`.` や `..` や `//` を含む。1 つでもあると、AI の回の PR は、変えたファイルによらず持ち主を待ち、どれが読めないかがチェック `merge-approval` に出ます。配列など、文字列でない値も同じです。
 - 前もって要るもの: `merge-approval` が付くように、管理画面で Merge Mode を選びます。待たせるときの結果は `neutral` で、必須チェックに入れただけでは止まりません。リポジトリのマージの決まりに「`merge-approval` が `success` でなければ、持ち主の Approve を待つ」を入れます（このリポジトリの `.mergify.yml` の形）。
 - PR を作る前に断るのは、オーケストレーターの App が PR を作るリポジトリ（`pr_creator` が `app`）だけです。
