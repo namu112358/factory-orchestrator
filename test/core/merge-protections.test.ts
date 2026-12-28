@@ -332,7 +332,7 @@ describe("マージの決まりの判定", () => {
   ] as const)
     it(`今の .mergify.yml は、人の名義の PR だけを止める: ${login}`, () => {
       const source = readFileSync(new URL("../../.mergify.yml", import.meta.url), "utf8");
-      const facts = mergeFacts(input({ user: { login } }));
+      const facts = mergeFacts(input({}, { user: { login } }));
       const { rules: hit } = judge(protectionsOf(source), facts, { body: "", stacked: false });
       assert.equal(hit.find((r) => r.name === HUMAN_RULE)?.outcome, expected);
     });
