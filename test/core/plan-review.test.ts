@@ -490,3 +490,68 @@ describe("宛先違いで断られた起こし直し", () => {
     assert.equal(unmoved().wait, "expired");
   });
 });
+
+describe("閉じた Issue の後始末・見た頭の記録・人待ちのラベルの書き終え", () => {
+  it("動いている実装の回と、解いていない人待ちがあるまま Issue が閉じた → 回を降ろし、人待ちを解いてから、まとまりを閉じる", () => {
+    const now = T0 + 5 * MIN;
+    const p = plan(
+      ledger(
+        [run({ run: 1, job: "implement" })],
+        [waitRow({ reason: "human", since: T0 + 2 * MIN })],
+      ),
+      observed({ open: false, labels: [...WORKING, LABELS.help] }),
+      now,
+    );
+    assert.equal(p.phase, "done");
+    assert.deepEqual(
+      p.actions.filter((a) => a.type !== "labels"),
+      [
+        { type: "end-run", issue: ISSUE, run: 1, end: "stopped", at: now },
+        { type: "stop-run", issue: ISSUE, run: 1 },
+        { type: "unwait", issue: ISSUE, labelCleared: false },
+        { type: "close", issue: ISSUE },
+      ],
+    );
+  });
+
+  it("回が無く、解いた人待ちだけがあるまま Issue が閉じた → まとまりを閉じる", () => {
+    const released = waitRow({ reason: "human", since: T0, releasedAt: T0 + HOUR });
+    const p = plan(ledger([], [released]), observed({ open: false }), T0 + 2 * HOUR);
+    assert.deepEqual(p.actions, [{ type: "close", issue: ISSUE }]);
+  });
+
+  it("別の PR の番号で、同じ commit を見た記録だけがある → 今の PR の頭を、初めて見たものとして記録する", () => {
+    const l = ledger([implemented()], [], {
+      heads: [{ pr: 19, sha: "a1", firstSeenAt: T0 + 30 * MIN }],
+    });
+    const p = plan(l, observed({ labels: WORKING, pull: pull() }), T0 + HOUR);
+    assert.deepEqual(firstOf(p, "see-head"), { type: "see-head", issue: ISSUE, pr: 20, sha: "a1" });
+    assert.equal(p.nextAt, T0 + HOUR + OUTSIDE_DEADLINE_MS);
+  });
+
+  it("リファインメントを終えた後に、着手の合図が無い → 書くラベルの無い人待ちなので、書き終えたものとして記録する", () => {
+    const refined = run({ run: 1, job: "refine", end: "refined", endedAt: T0 + HOUR });
+    const p = plan(ledger([refined]), observed(), T0 + 2 * HOUR);
+    assert.equal(p.wait, "missing");
+    assert.equal(firstOf(p, "wait")?.labelWritten, true);
+  });
+
+  it("止まったチェックの人待ちの原因が消え、state:needs-help が残ったまま、開き直しただけの PR で人待ちに入る → 残ったラベルを、書き終えたものとして記録する", () => {
+    const halted = waitRow({ reason: "check-halted", since: T0 + HOUR, sha: "a1" });
+    const p = plan(
+      ledger([implemented()], [halted]),
+      observed({
+        labels: [...WORKING, LABELS.help],
+        pull: pull({
+          ci: PASS(T0 + 3 * HOUR),
+          review: PASS(T0 + 3 * HOUR),
+          reopenedAt: T0 + 2 * HOUR,
+        }),
+      }),
+      T0 + 4 * HOUR,
+    );
+    assert.equal(p.wait, "reopened");
+    assert.deepEqual(firstOf(p, "unwait"), { type: "unwait", issue: ISSUE, labelCleared: false });
+    assert.equal(firstOf(p, "wait")?.labelWritten, true);
+  });
+});
