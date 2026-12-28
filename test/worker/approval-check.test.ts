@@ -71,30 +71,39 @@ class ApprovalGithub {
 
   async answer(path: string, request: Request): Promise<Response | null> {
     if (path === "/graphql") return this.broken.shift()?.() ?? Response.json(this.read());
-    if (path.startsWith("/compare/main...")) {
-      if (this.compareStatus !== 200) return new Response(null, { status: this.compareStatus });
-      return Response.json({ merge_base_commit: { sha: FORK }, files: this.files });
-    }
-    if (path === `/contents/${LIST}`) {
-      const list = this.lists[new URL(request.url).searchParams.get("ref") ?? ""];
-      if (list === undefined) return new Response(null, { status: 404 });
-      const overrides = Object.entries(list).map(([file, max]) => ({
-        files: [file],
-        rules: { complexity: ["error", { max }] },
-      }));
-      return Response.json({ overrides });
-    }
+    if (path.startsWith("/compare/main...")) return this.compare();
+    if (path === `/contents/${LIST}`) return this.complexityList(request);
     const fixed = this.fixed[path];
     if (fixed !== undefined) return fixed();
-    if (path === `/commits/${HEAD}/check-runs`) {
-      const mine = this.runs.map(({ summary, ...run }) => ({
-        ...run,
-        app: { id: APP_ID },
-        output: { summary },
-      }));
-      return Response.json({ check_runs: this.existing ?? mine.slice(-1) });
-    }
-    if (path !== "/check-runs") return null;
+    if (path === `/commits/${HEAD}/check-runs`) return this.checkRunsOfHead();
+    return path === "/check-runs" ? this.writeCheckRun(request) : null;
+  }
+
+  private compare(): Response {
+    if (this.compareStatus !== 200) return new Response(null, { status: this.compareStatus });
+    return Response.json({ merge_base_commit: { sha: FORK }, files: this.files });
+  }
+
+  private complexityList(request: Request): Response {
+    const list = this.lists[new URL(request.url).searchParams.get("ref") ?? ""];
+    if (list === undefined) return new Response(null, { status: 404 });
+    const overrides = Object.entries(list).map(([file, max]) => ({
+      files: [file],
+      rules: { complexity: ["error", { max }] },
+    }));
+    return Response.json({ overrides });
+  }
+
+  private checkRunsOfHead(): Response {
+    const mine = this.runs.map(({ summary, ...run }) => ({
+      ...run,
+      app: { id: APP_ID },
+      output: { summary },
+    }));
+    return Response.json({ check_runs: this.existing ?? mine.slice(-1) });
+  }
+
+  private async writeCheckRun(request: Request): Promise<Response> {
     if (this.writeStatus !== 201) return new Response(null, { status: this.writeStatus });
     const { output, ...run } = await request.json<{
       name: string;
