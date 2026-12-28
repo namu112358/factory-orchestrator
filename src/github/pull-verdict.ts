@@ -13,6 +13,7 @@ import {
   type Verdict,
 } from "./core/merge-protections.ts";
 import type { Facts } from "./core/mergify-condition.ts";
+import { isQueueHead } from "./core/queue-pulls.ts";
 
 /** GET の答え。path は `/repos/{owner}/{repo}/` の後。404 は NotFound、ほかの失敗は別の誤りを投げる */
 export type Read = <T>(path: string, query?: Record<string, string>) => Promise<T>;
@@ -36,12 +37,6 @@ export type Pull = PullFacts["pull"] & {
   base: { sha: string; repo: { default_branch: string; full_name: string } };
 };
 
-/** 列のツールが、まとめて試すために作る PR。元の PR が決まりを通っているので当てない */
-const QUEUE_PULLS = [
-  { author: "trunk-io[bot]", head: "trunk-merge/" },
-  { author: "mergify[bot]", head: "mergify/merge-queue/" },
-];
-
 /** PR が設定を変えるなら、変えた後の設定を読めない理由。読めない設定が入ると、後の PR が全部止まるため */
 async function brokenConfigOf(read: Read, pull: Pull, facts: Facts): Promise<string | undefined> {
   const files = facts.get("files");
@@ -59,7 +54,7 @@ async function brokenConfigOf(read: Read, pull: Pull, facts: Facts): Promise<str
 
 const isQueuePull = (pull: Pull): boolean =>
   pull.head.repo?.full_name === pull.base.repo.full_name &&
-  QUEUE_PULLS.some((q) => pull.user.login === q.author && pull.head.ref.startsWith(q.head));
+  isQueueHead(pull.user.login, pull.head.ref);
 
 /** 設定の無いリポジトリでは null。ref が無ければ既定のブランチ。PR の側の設定では決めない（PR が自分の決まりを変えられないように） */
 async function configOf(read: Read, ref?: string): Promise<string | null> {
