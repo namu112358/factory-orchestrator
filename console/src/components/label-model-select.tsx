@@ -21,33 +21,29 @@ export function LabelModelSelect({ account, repository, canChange }: Props) {
     mutationFn: (chosen: string) => saveLabelModel(account, { repository: name, model: chosen }),
     onSettled: () => queryClient.invalidateQueries({ queryKey }),
   });
-  if (!canChange)
-    return <p className="text-sm">モデル: {model === null ? UNSET : wordOf(model)}</p>;
+  if (!canChange) return <p>{model === null ? UNSET : wordOf(model)}</p>;
   const shown = save.isPending ? save.variables : model;
   const choices = Object.keys(LABEL_MODEL_WORDS);
   return (
     <>
-      <label className="flex flex-wrap items-center gap-2 text-sm">
-        モデル
-        <NativeSelect
-          className="max-w-full"
-          aria-label={`${name} のラベル付けのモデル`}
-          disabled={save.isPending}
-          value={shown ?? ""}
-          onChange={(event) => save.mutate(event.target.value)}
-        >
-          {shown === null && (
-            <NativeSelectOption value="" disabled>
-              {UNSET}
-            </NativeSelectOption>
-          )}
-          {[...new Set([...choices, ...(shown === null ? [] : [shown])])].map((choice) => (
-            <NativeSelectOption key={choice} value={choice}>
-              {wordOf(choice)}
-            </NativeSelectOption>
-          ))}
-        </NativeSelect>
-      </label>
+      <NativeSelect
+        className="max-w-full"
+        aria-label={`${name} のラベル付けのモデル`}
+        disabled={save.isPending}
+        value={shown ?? ""}
+        onChange={(event) => save.mutate(event.target.value)}
+      >
+        {shown === null && (
+          <NativeSelectOption value="" disabled>
+            {UNSET}
+          </NativeSelectOption>
+        )}
+        {[...new Set([...choices, ...(shown === null ? [] : [shown])])].map((choice) => (
+          <NativeSelectOption key={choice} value={choice}>
+            {wordOf(choice)}
+          </NativeSelectOption>
+        ))}
+      </NativeSelect>
       <ErrorNote error={save.error} />
     </>
   );
