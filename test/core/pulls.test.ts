@@ -350,6 +350,23 @@ describe("prFact の形の合わない欄", () => {
     assert.equal(malformed?.kind === "pull" && malformed.open, false);
     assert.equal(prFact("pull_request", { action: "opened", pull_request: [pull()] }), null);
   });
+
+  it("名前の無いチェックと、ID か PR の番号の無いレビューは、事実にしない", () => {
+    const check = (o: Record<string, unknown>) =>
+      prFact("check_run", { action: "completed", check_run: { id: 555, name: "check", ...o } });
+    assert.equal(check({})?.kind, "check");
+    assert.equal(check({ name: undefined }), null);
+
+    const review = (reviewId: unknown, pr: unknown) =>
+      prFact("pull_request_review", {
+        action: "submitted",
+        review: { id: reviewId },
+        pull_request: pull({ number: pr }),
+      });
+    assert.equal(review(99, 12)?.kind, "review");
+    assert.equal(review(undefined, 12), null);
+    assert.equal(review(99, undefined), null);
+  });
 });
 
 describe("eventSha・eventDiffSize（github_events の列）", () => {
