@@ -13,7 +13,7 @@ import { pullShape, rows, text } from "./schema.ts";
  */
 
 /** GitHub の閉じる言葉 */
-const CLOSE_WORD = String.raw`(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)`;
+const CLOSE_WORD = "(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)";
 /** 言葉と番号の間。`Closes: #1` のような `:` も GitHub は受ける */
 const SEPARATOR = String.raw`(?:\s*:\s*|\s+)`;
 const LINE_HEAD = String.raw`^\s*(?:[-*]\s+)?`;
