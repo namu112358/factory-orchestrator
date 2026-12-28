@@ -21,9 +21,7 @@ const read = (path: string): string =>
 describe("注釈の題から、検査と規則を読む", () => {
   const cases: [string, string, string | null][] = [
     ["落ちた検査: test-node", "test-node", "failed"],
-    ["Fallow: Unused export", "fallow", "Unused-export"],
-    ["Fallow: High CRAP score (critical)", "fallow", "High-CRAP-score"],
-    ["Fallow: guardrail-weakening", "fallow", "guardrail-weakening"],
+    ["Fallow: unused_exports", "fallow", "unused_exports"],
     ["Qlty: function-complexity", "qlty", "function-complexity"],
     ["✂️ Knip / Unused exports", "knip", "Unused-exports"],
     [
@@ -49,7 +47,7 @@ describe("注釈の題から、検査と規則を読む", () => {
   it("CI のまとめの題と同じ形を読む", () => {
     const line = /title=(?<title>落ちた検査: )&::/u.exec(read(".github/workflows/ci.yml"));
     assert.equal(line?.groups?.["title"], "落ちた検査: ");
-    assert.match(annotationOf({ title: "Qlty: x", message: "" }), /title=Qlty%3A x/u);
+    assert.match(annotationOf({ title: "Fallow: x", message: "" }), /title=Fallow%3A x/u);
   });
 });
 

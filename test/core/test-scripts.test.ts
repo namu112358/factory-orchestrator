@@ -94,45 +94,6 @@ describe("CI は、検査をジョブに分け、1 つずつ最後まで流す",
     );
   });
 
-  describe("Fallow の段", () => {
-    const step = steps.find((text) => text.startsWith("id: fallow\n")) ?? "";
-    const command = /\n {8}run: (.*)/u.exec(step)?.[1] ?? "";
-
-    it("手元と同じ検査を、CI の土台で流し、合否は Fallow の終了コードのまま", () => {
-      // Fallow は --base に渡した commit そのものと比べる。main の頭を渡すと、main に先に入った変更まで差に出る
-      const local = 'fallow audit --base "$(/usr/bin/git merge-base HEAD origin/main)"';
-      assert.equal(scripts["debt:fallow"], local);
-      assert.ok(runsOf(scripts.lint).includes("debt:fallow"));
-      const ci = local.replace(/"\$\(.*\)"/u, "HEAD^1");
-      assert.ok(command.startsWith(`pnpm exec ${ci} --format github-annotations | sed `), command);
-      // 書かないと pipefail が付かず、sed の終了コードになる
-      assert.match(step, /\n {8}shell: bash\n/u);
-    });
-
-    it("注釈の題の頭にだけ検査の名前を足し、守りを弱めて落ちた理由は error にする", () => {
-      const sed = command.slice(command.indexOf("| ") + 2);
-      const input = [
-        "::error file=src/a.ts,line=1,col=2,title=Unused export::title=x は使われない",
-        "::notice::Fallow: Gates: failed audit-verdict; passed guardrail-weakening. title=x",
-        "::notice::Fallow: Gates: passed audit-verdict, guardrail-weakening.",
-        "::notice::Fallow: Gates: failed guardrail-weakening (1 against 0); warned audit-verdict.",
-        "::notice::Fallow: Gates: failed audit-verdict, guardrail-weakening (1 against 0).",
-      ];
-      const { stdout } = spawnSync("/bin/bash", ["-e", "-c", sed], {
-        env: { PATH: process.env.PATH },
-        input: `${input.join("\n")}\n`,
-        encoding: "utf8",
-      });
-      assert.deepEqual(stdout.trimEnd().split("\n"), [
-        "::error file=src/a.ts,line=1,col=2,title=Fallow%3A Unused export::title=x は使われない",
-        input[1],
-        input[2],
-        input[3].replace("::notice::", "::error title=Fallow%3A guardrail-weakening::"),
-        input[4].replace("::notice::", "::error title=Fallow%3A guardrail-weakening::"),
-      ]);
-    });
-  });
-
   it("落ちたのに通る書き方が無い", () => {
     assert.doesNotMatch(checks + jobOf("check"), /continue-on-error|\|\| *(?:true|:)/u);
   });

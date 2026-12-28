@@ -90,7 +90,7 @@ PR とその版（頭の commit）を実体の表に、チェックとレビュ�
 
 - **指摘の文章は残しません。** 台帳にはほかのリポジトリもあり、文章にはコードや秘密の値が混ざりうるためです。残すのは、検査・種類・ファイル・止めるか・答え・場所の URL だけで、中身は URL から読みます。規則の名前に見えない題（テストの名前など）も残しません。
 - 出どころは 4 つです。落ちたチェックの注釈（`ci`）、Pullfrog の行への指摘（`comment`）と止めない指摘（`review`）、SonarQube Cloud の PR の指摘（`sonar`）。
-- **CI の注釈は、題で検査を見分けます**（`.github/workflows/ci.yml` の「落ちた検査をまとめる」・Fallow の段と、`scripts/annotations.ts` が付ける）。題を変えるときは `src/reconcile/core/finding.ts` の `toolOf` も合わせます。題の無い注釈（終わりの番号だけ）は数えません。
+- **CI の注釈は、題で検査を見分けます**（`.github/workflows/ci.yml` の「落ちた検査をまとめる」と `fallow` の段、`scripts/annotations.ts` が付ける）。題を変えるときは `src/reconcile/core/finding.ts` の `toolOf` も合わせます。題の無い注釈（終わりの番号だけ）は数えません。
 - **レビューの種類は、Pullfrog に書かせます**（`.pullfrog/review.md` の「種類を書く」）。文章から推すと、数えるたびに変わるためです。書かれていなければ種類は NULL で、繰り返しには数えません。
 - 答え（`answer`）は、行への指摘に付いた返事から読みます。「誤検知」で始まる返事は `false-positive`、ほかは `answered` です。返事の無いまま直した指摘は NULL のままです。
 - SonarQube Cloud は、マージした PR を 1 度だけ読みます。開いている間は、指摘も、直ったかも変わるためです。鍵を持たないので、非公開のプロジェクトは読めず、0 件になります。
