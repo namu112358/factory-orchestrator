@@ -168,17 +168,33 @@ async function askReviewWriters(
 }
 
 /**
+ * 開き直した時刻を読むための、PR の出来事。古い順に並ぶので、2 ページ以上あれば、いちばん後ろのページも読む
+ * （新しいほうの reopened を使うため）
+ */
+async function readReopenEvents(row: PullRow, { client, repo }: Reader): Promise<unknown[]> {
+  const route = "GET /repos/{owner}/{repo}/issues/{issue_number}/events";
+  const params = { ...repo, issue_number: row.number, per_page: 100 };
+  const first = await client.request(route, params);
+  const events: unknown[] = pageRows(first.data);
+  const last = lastPage(first.headers.link);
+  if (last !== null) {
+    events.push(...pageRows((await client.request(route, { ...params, page: last })).data));
+  }
+  return events;
+}
+
+/**
  * 決め手になりうるときだけ、もう少し読む。土台との衝突は、PR 1 つの答えにしか無い。衝突が決め手になりうるとき（チェックが通った・
- * CI のチェックが無い）だけ読む。開き直した時刻は、PR が通った（Approve 待ちになりうる）ときだけ読む。出来事は古い順に並ぶので、
- * 2 ページ以上あれば、いちばん後ろのページも読み、新しいほうの reopened を使う。土台より遅れているかは、列から外れた・門の
- * チェックが欠けた PR が通っているときだけ読む（1 回）
+ * CI のチェックが無い）だけ読む。開き直した時刻は、PR が通った（Approve 待ちになりうる）ときだけ読む。土台より遅れているかは、
+ * 列から外れた・門のチェックが欠けた PR が通っているときだけ読む（1 回）
  */
 async function readMore(
   reads: Reads,
   row: PullRow,
   naming: Naming,
-  { client, repo }: Reader,
+  reader: Reader,
 ): Promise<Observed | null> {
+  const { client, repo } = reader;
   let observed = observe(reads, naming);
   if (!needsConflictRead(observed?.pull ?? null)) return observed;
   const pull = (
@@ -190,14 +206,7 @@ async function readMore(
   observed = observe({ ...reads, pull }, naming);
   let events: unknown[] | undefined;
   if (needsReopenRead(observed?.pull ?? null, naming)) {
-    const route = "GET /repos/{owner}/{repo}/issues/{issue_number}/events";
-    const params = { ...repo, issue_number: row.number, per_page: 100 };
-    const first = await client.request(route, params);
-    events = pageRows(first.data);
-    const last = lastPage(first.headers.link);
-    if (last !== null) {
-      events.push(...pageRows((await client.request(route, { ...params, page: last })).data));
-    }
+    events = await readReopenEvents(row, reader);
     observed = observe({ ...reads, pull, events }, naming);
   }
   if (!needsBehindRead(observed?.pull ?? null)) return observed;

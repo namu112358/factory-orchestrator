@@ -176,6 +176,19 @@ describe("GitHub への写し", () => {
       delaySeconds: 120,
     });
   });
+
+  it("上限なのに、Retry-After も戻る時刻も無い（読めない）ときは、既定の秒数だけ待つ", () => {
+    const byDefault = { kind: "retry", delaySeconds: DEFAULT_RETRY_AFTER_SECONDS };
+    assert.deepEqual(classifyGithubResponse(gh(429), false, 1, T), byDefault);
+    assert.deepEqual(
+      classifyGithubResponse(gh(403, { rateLimitRemaining: "0" }), false, 1, T),
+      byDefault,
+    );
+    assert.deepEqual(
+      classifyGithubResponse(gh(429, { rateLimitReset: "soon" }), false, 1, T),
+      byDefault,
+    );
+  });
 });
 
 describe("/fire の答えの上限のヘッダー（Issue #186）", () => {

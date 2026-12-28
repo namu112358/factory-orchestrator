@@ -298,6 +298,20 @@ describe("GET /state が「関数が無い」に耐える（Issue #272）", () =
     expect(body.plan).toEqual([{ issue: 2722, run: 1, fireWait: null }]);
   });
 
+  it.each([
+    ["d1", "d1Status"],
+    ["plan", "planSnapshot"],
+  ])(
+    "%s（%s）が「関数が無い」で落ちたら、その項目だけを抜いて unavailable に入れ、残りの並びは変えない",
+    async (key, method) => {
+      const response = await handleState(request(), directorWith({ [method]: missing }));
+      expect(response.status).toBe(200);
+      const body = await response.json<Record<string, unknown>>();
+      expect(body.unavailable).toEqual([key]);
+      expect(Object.keys(body)).toEqual(STATE_KEYS.filter((k) => k !== key));
+    },
+  );
+
   it("「関数が無い」以外の誤りは、今と同じく落とす", async () => {
     const env2 = directorWith({
       d1Status: () => Promise.reject(new Error("オーケストレーターに届かない（テストで起こす）")),

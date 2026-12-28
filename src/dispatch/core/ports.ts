@@ -492,7 +492,7 @@ export function pickPort(
     const b = resting.get(port);
     if (a === undefined && b === undefined) return { kind: "go", port };
     const t = Math.max(a ?? 0, b ?? 0);
-    until = until === null ? t : Math.min(until, t);
+    until = Math.min(until ?? t, t);
   }
   return until === null ? { kind: "none" } : { kind: "wait", until };
 }

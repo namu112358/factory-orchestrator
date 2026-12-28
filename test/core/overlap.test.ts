@@ -53,6 +53,13 @@ describe("触るファイルの見積もり（本文）", () => {
       "a.ts",
     ]);
   });
+
+  it("節は、# か ## の見出しか <details で終わる（後ろのパスは読まない）", () => {
+    for (const end of ["# 次", "## 次", "<details>", "<details open>"]) {
+      const body = `## 触るファイルの見積もり\n\n- \`a.ts\`\n\n${end}\n\n- \`b.ts\`\n`;
+      assert.deepEqual(estimateOf(body), ["a.ts"], end);
+    }
+  });
 });
 
 describe("PR の変更ファイル", () => {

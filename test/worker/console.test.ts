@@ -213,6 +213,18 @@ describe("GitHub でのログイン", () => {
   });
 });
 
+describe("口の API の仕事の種類", () => {
+  it("どの仕事の口も登録できる", async () => {
+    await seed();
+    const a = await signIn("code-a");
+    for (const kind of PORT_KINDS) {
+      expect((await call(PORTS, { ...a, method: "PUT", body: port({ kind }) })).status).toBe(200);
+    }
+    const saved = await env.DB.prepare("SELECT kind FROM fire_ports").all<{ kind: string }>();
+    expect(new Set(saved.results.map((r) => r.kind))).toEqual(new Set(PORT_KINDS));
+  });
+});
+
 describe("口の API", () => {
   it("登録した口は、D1 に暗号で入り、秘密鍵を持つ本体の Worker が開けて使う。応答・D1・記録にトークンが出ない", async () => {
     const logs = ["log", "warn", "error", "info"].map((level) =>
@@ -260,16 +272,6 @@ describe("口の API", () => {
     const book = portBookOf(await withStoredPorts(worker));
     expect(candidatePorts("Dev-A", "implement", book)).toEqual(["login:dev-a"]);
     expect(portOf("login:dev-a", book)).toEqual({ url: FIRE_URL, token: TOKEN });
-  });
-
-  it("どの仕事の口も登録できる", async () => {
-    await seed();
-    const a = await signIn("code-a");
-    for (const kind of PORT_KINDS) {
-      expect((await call(PORTS, { ...a, method: "PUT", body: port({ kind }) })).status).toBe(200);
-    }
-    const saved = await env.DB.prepare("SELECT kind FROM fire_ports").all<{ kind: string }>();
-    expect(saved.results.map((r) => r.kind).toSorted()).toEqual([...PORT_KINDS].toSorted());
   });
 
   it("人は、ほかの人の口を読めず、消せない。管理する人は、見て消せる", async () => {

@@ -133,6 +133,7 @@
         "sgconfig.yml",
         "ast-grep/**",
         ".fallowrc.json",
+        "rule-packs/**",
         ".qlty/**",
         "release-please-config.json",
         "release-scopes.json",
