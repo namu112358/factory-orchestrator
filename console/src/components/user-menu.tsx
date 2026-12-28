@@ -43,7 +43,7 @@ export function UserMenu({ login }: Readonly<{ login: string }>) {
           <ChevronsUpDownIcon />
         </DropdownMenuTrigger>
         <DropdownMenuContent side="top">
-          <DropdownMenuItem className="h-10 md:h-9" onClick={() => leaving.mutate()}>
+          <DropdownMenuItem onClick={() => leaving.mutate()}>
             <LogOutIcon />
             ログアウト
           </DropdownMenuItem>
