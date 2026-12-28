@@ -16,7 +16,7 @@ import {
   signIn,
 } from "./support/console.ts";
 
-const SECRET = "Acme/secret";
+const HIDDEN = "Acme/secret";
 const at = (name: string) => `/api/accounts/acme/${name}`;
 
 /** リポジトリごとの設定を変える要求。道ごとに 1 つずつ */
@@ -47,12 +47,12 @@ beforeEach(async () => {
   await env.DB.prepare(
     "INSERT INTO repositories (repository, mode, settings, updated_at) VALUES (?, 'shadow', '{}', 0)",
   )
-    .bind(SECRET)
+    .bind(HIDDEN)
     .run();
 });
 afterEach(async () => {
   await cleanConsole();
-  await env.DB.prepare("DELETE FROM repositories WHERE repository = ?").bind(SECRET).run();
+  await env.DB.prepare("DELETE FROM repositories WHERE repository = ?").bind(HIDDEN).run();
   await env.DB.batch(TABLES.map((table) => env.DB.prepare(`DELETE FROM ${table}`)));
 });
 
@@ -65,7 +65,7 @@ describe("GitHub の Admin の権限で、リポジトリの設定を変える",
       expect(seen).toMatchObject({
         repositories: [
           { repository: REPOSITORY, admin: true },
-          { repository: SECRET, admin: false },
+          { repository: HIDDEN, admin: false },
         ],
       });
       expect(await change(lead, name, "acme/app")).toBe(200);

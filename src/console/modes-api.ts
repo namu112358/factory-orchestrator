@@ -6,9 +6,10 @@ import {
   type Readiness,
 } from "./core/modes.ts";
 import { toolStatuses, toolWarnings } from "./core/tools.ts";
-import { managedBy, readManaged } from "./managers.ts";
-import type { ApiAnswer, PortsEnv } from "./ports-api.ts";
+import { readManaged, whenManaged } from "./managers.ts";
+import { type ApiAnswer, type PortsEnv, refuse } from "./ports-api.ts";
 import type { Session } from "./session.ts";
+import { rowNamed } from "./settings-store.ts";
 import { RECORDED, type Tooling, toolingOf } from "./tools.ts";
 import { visible } from "./view.ts";
 
@@ -143,29 +144,28 @@ async function write(
     : { status: 200, body: { changed: true, mode: change.mode } };
 }
 
-const bad = (status: number, error: string): ApiAnswer => ({ status, body: { error } });
+async function turn(
+  env: PortsEnv,
+  who: Session,
+  account: string,
+  { asked, now }: { asked: ModeChange; now: number },
+): Promise<ApiAnswer> {
+  const row = rowNamed(await rowsOf(env, who, account), asked.repository);
+  if (row === undefined) return refuse(400, "本体の Worker が見ていないリポジトリです");
+  if (row.mode === asked.mode) return { status: 200, body: { changed: false, mode: row.mode } };
+  const found = { change: asked, row, now };
+  return (await refusal(env, account, found)) ?? write(env, who, found);
+}
 
-export async function changeMode(
+export const changeMode = (
   env: PortsEnv,
   who: Session,
   account: string,
   given: { body: unknown; now: number },
-): Promise<ApiAnswer> {
-  const change = parseModeChange(given.body);
-  if (change !== null && !(await managedBy(env, who, account))(change.repository)) {
-    return bad(403, "動かし方を切り替えられるのは、管理する人だけです");
-  }
-  const rows = change === null ? [] : await rowsOf(env, who, account);
-  const row = rows.find((r) => r.repository.toLowerCase() === change?.repository.toLowerCase());
-  if (change === null || row === undefined) {
-    return bad(
-      400,
-      change === null
-        ? "切り替えの中身の形が合いません"
-        : "本体の Worker が見ていないリポジトリです",
-    );
-  }
-  if (row.mode === change.mode) return { status: 200, body: { changed: false, mode: row.mode } };
-  const found = { change, row, now: given.now };
-  return (await refusal(env, account, found)) ?? write(env, who, found);
-}
+): Promise<ApiAnswer> =>
+  whenManaged(env, who, account, {
+    asked: parseModeChange(given.body),
+    malformed: "切り替えの中身の形が合いません",
+    refused: "動かし方を切り替えられるのは、管理する人だけです",
+    run: (asked) => turn(env, who, account, { asked, now: given.now }),
+  });
