@@ -87,6 +87,26 @@ describe("控えを置く", () => {
     expect(await latest()).toMatchObject({ stoppedUntil: 123 });
   });
 
+  it("止まっている時刻の書き直しを頼めなくても、置いた控えは残り、落ちない", async () => {
+    const f = await Factory.create("live");
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const working = f.workerEnv();
+    const director = working.DIRECTOR.getByName("");
+    const refusing = new Proxy(director, {
+      get: (target, key) =>
+        key === "restateStopped"
+          ? () => Promise.reject(new Error("届かない（試験）"))
+          : Reflect.get(target, key),
+    });
+    const DIRECTOR = { getByName: () => refusing } as unknown as Env["DIRECTOR"];
+    await publishIssues({ ...working, DIRECTOR }, { issueMeta: [], issueLabels: [] });
+    expect((await stored()).results).toHaveLength(1);
+    expect(logged.mock.calls.map(([message]) => message as string)).toEqual([
+      "見直しが止まっている時刻の書き直しを頼めませんでした",
+    ]);
+    logged.mockRestore();
+  });
+
   it("GitHub を読めなかった回は、前の控えを残す", async () => {
     const f = await Factory.create("live");
     await publishIssues(f.workerEnv(), { issueMeta: [], issueLabels: [] });

@@ -145,6 +145,7 @@ const DIRECTOR_OP_OF: Readonly<Record<string, DirectorOp>> = {
   receive: "signal",
   defer: "signal",
   planSweep: "review",
+  restateStopped: "review",
   alarm: "alarm",
   planSnapshot: "state",
   d1Status: "state",

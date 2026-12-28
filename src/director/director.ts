@@ -491,6 +491,13 @@ export class Director extends DurableObject<Env> {
     return n;
   }
 
+  /** 毎時の控えに動き出す時刻が無いとき、止まっている間なら書き直す（docs/design/console.md の「見直しが全部止まったこと」） */
+  async restateStopped(): Promise<void> {
+    const now = this.now();
+    if (this.ctx.storage.transactionSync(() => this.planner.restateStopped(now)))
+      await this.afterWrite(now);
+  }
+
   /** 書けない状態から戻ったときの追いつき（`GET /state` の `catchUp`） */
   catchUpStatus(): Promise<CatchUpView> {
     return promiseOf(() => this.catchUp.status());

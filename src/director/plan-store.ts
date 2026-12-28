@@ -307,6 +307,12 @@ export function stopChanged(kv: SyncKvStorage, until: number | null, now: number
   return true;
 }
 
+/** 控えている、見直しが動き出す時刻（止まっていない・過ぎたなら null） */
+export function stoppedAhead(kv: SyncKvStorage, now: number): number | null {
+  const until = kv.get<number | null>(STOPPED_KEY) ?? null;
+  return until !== null && until > now ? until : null;
+}
+
 /** JSON の配列の文字列（壊れていれば null） */
 export function parseList<T extends string | number>(raw: string | null): T[] | null {
   if (raw === null) return null;
