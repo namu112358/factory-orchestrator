@@ -238,7 +238,7 @@ export function fireHoldUntil(
 }
 
 /** 登録の順に並ぶ。remaining: 口の残りとアカウントの残りの小さいほう・step: 口の種類が何番めか（core/ports.ts の portStep） */
-export type PortRoom = {
+type PortRoom = {
   port: string;
   remaining: number;
   room: boolean;

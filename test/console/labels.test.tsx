@@ -5,7 +5,7 @@ import { cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { formatTime, LABEL_MODEL_WORDS } from "../../console/src/lib/words.ts";
+import { formatShortTime, LABEL_MODEL_WORDS } from "../../console/src/lib/words.ts";
 import { LABEL_MODELS } from "../../src/dispatch/core/issue-label.ts";
 import { adminApi, MODES, modesAnswer, openAt, repository } from "./support.tsx";
 
@@ -79,6 +79,17 @@ describe("ラベル付け", () => {
     expect(field.value).toBe("");
     expect(api.sent).toMatchObject([{ path: CLAUDE, method: "PUT", body: { key: API_KEY } }]);
     expect(api.sent[0]?.headers.get("x-factory-console")).toBe("1");
+  });
+
+  it("説明は 1 文だけを出し、残りの決まりは「詳しく」に畳む", async () => {
+    labelsApi().on(`GET ${CLAUDE}`, claude());
+    await openAt("/labels");
+    const rest = (await screen.findByText(/次のキーに回ります/u)).closest("details");
+    expect(rest?.open).toBe(false);
+    expect(rest?.querySelector("summary")?.textContent).toBe("詳しく");
+    expect(
+      screen.getByText(/^Issue の題と本文を Claude API に送り/u).closest("details"),
+    ).toBeNull();
   });
 
   it("断られたら理由を出し、キーは残さない", async () => {
@@ -235,7 +246,29 @@ describe("最近のラベル付け", () => {
     await openAt("/labels");
     const list = await screen.findByRole("list", { name: "最近のラベル付け" });
     const line = within(list).getByText(/トークン$/u);
-    expect(line.textContent).toBe(`${formatTime(run.updated_at)}${text}`);
+    expect(line.textContent).toBe(`${formatShortTime(run.updated_at)}${text}`);
+  });
+
+  it("モデルに聞けなかった回には、トークンの数を出さない", async () => {
+    const run = {
+      repository: "Acme/app",
+      issue: 7,
+      result: "bad-key",
+      labels: "",
+      added: "",
+      model: null,
+      input_tokens: 0,
+      output_tokens: 0,
+      http_status: 401,
+      key_tail: null,
+      updated_at: 1_800_000_000_000,
+    };
+    labelsApi().on(`GET ${CLAUDE}`, claude({ runs: [run] }));
+    await openAt("/labels");
+    const list = await screen.findByRole("list", { name: "最近のラベル付け" });
+    expect(list.textContent).toBe(
+      `Acme/app#7キーを断られた（401）${formatShortTime(run.updated_at)}`,
+    );
   });
 });
 
@@ -326,7 +359,7 @@ describe("ラベルを付けるかの切り替え", () => {
       .on(`GET ${LABELS}`, writes({ pullfrog }))
       .on(`PUT ${LABELS}`, { changed: true });
     await openAt("/labels");
-    expect(await screen.findByText("Pullfrog: 導入されています")).toBeTruthy();
+    expect(await screen.findByText("導入されています")).toBeTruthy();
     expect(screen.getByText(/最後に Issue にラベルを付けた/u)).toBeTruthy();
     await userEvent.click(await button("GitHub に付ける"));
     const dialog = await screen.findByRole("alertdialog");
@@ -373,7 +406,7 @@ describe("ラベルを付けるかの切り替え", () => {
   it("Pullfrog の跡が無ければ、入っていないとは言わず、分からないと出す", async () => {
     labelsApi().on(`GET ${CLAUDE}`, claude());
     await openAt("/labels");
-    expect(await screen.findByText(/^Pullfrog: 分かりません/u)).toBeTruthy();
+    expect(await screen.findByText(/^分かりません（直近の PR と Issue に、Pullfrog/u)).toBeTruthy();
     await userEvent.click(await button("GitHub に付ける"));
     expect((await screen.findByRole("alertdialog")).textContent).toContain("分かりません");
   });
@@ -538,7 +571,7 @@ describe("ラベル付けのモデル", () => {
     cleanup();
     api.on(`GET ${LABELS}`, writes({ model: "claude-opus-5-5" }, false));
     await openAt("/labels");
-    expect(await screen.findByText("モデル: claude-opus-5-5")).toBeTruthy();
+    expect(await screen.findByText("claude-opus-5-5")).toBeTruthy();
     expect(screen.queryByLabelText(/のラベル付けのモデル$/u)).toBeNull();
   });
 });

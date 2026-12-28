@@ -2,7 +2,7 @@ import * as v from "valibot";
 
 import { intAtLeast, record } from "../../flow/core/schema.ts";
 
-export type PreReviewResult = "passed" | "skipped" | "gave-up";
+type PreReviewResult = "passed" | "skipped" | "gave-up";
 
 const PRE_REVIEW_RESULTS: readonly PreReviewResult[] = ["passed", "skipped", "gave-up"];
 
