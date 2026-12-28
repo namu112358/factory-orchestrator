@@ -302,10 +302,8 @@ const countedAssociation = (association: string | null): boolean =>
 function stateOf(run: CheckRun): CheckState {
   if (run.status !== "completed") return "pending";
   const c = conclusionOf(run);
-  if (c === "success") return "success";
   if (c !== null && FAILED.has(c)) return "failure";
-  if (c === "cancelled") return "cancelled";
-  if (c === "action_required") return "action_required";
+  if (c === "success" || c === "cancelled" || c === "action_required") return c;
   // neutral・skipped・stale は、通ったとも落ちたとも読まない（まだ）
   return "pending";
 }

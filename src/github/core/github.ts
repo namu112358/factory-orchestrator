@@ -354,7 +354,7 @@ function checkEvent(
   time: number,
   loose: Loosen = {},
 ): TurnEvent | null {
-  const conclusion = run === null ? "" : (conclusionOf(run) ?? "");
+  const conclusion = conclusionOf(run) ?? "";
   const sha = run?.head_sha ?? null;
   if (isStaleCheck(sha, pull.headSha)) return null;
   const kind = checkKind(run, loose);
