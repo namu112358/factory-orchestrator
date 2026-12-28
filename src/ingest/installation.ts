@@ -87,6 +87,26 @@ async function showToOwner(
   }
 }
 
+async function record(
+  env: InstallationEnv,
+  change: InstallationChange,
+  { adding, delivery }: { adding: string[]; delivery: string },
+): Promise<Response> {
+  try {
+    const now = Date.now();
+    const mode = modeOnInstall(adding.length, isPaused(env.DIRECTOR_MODE));
+    const added = await addRepositories(env.DB, adding, mode, now);
+    await showToOwner(env.DB, change, adding);
+    if (mode === "shadow") await requestLabels(env, added);
+    const paused = await pauseRepositories(env.DB, change.remove, now);
+    console.log("App のインストールの出来事で、台帳を書き換えました", delivery, { added, paused });
+    return json({ stored: false, added, paused });
+  } catch (error) {
+    console.error("App のインストールの出来事で、台帳を書けませんでした", delivery, error);
+    return json({ error: "リポジトリの台帳に書けませんでした" }, 500);
+  }
+}
+
 /**
  * App のインストールの出来事で、台帳にリポジトリを足す・止める。Worker の App（GITHUB_APP_ID）の出来事だけを受ける
  * （App を使っていない配りは、台帳を人が書く）。Worker のアカウントを読めない・台帳に書けなければ、何も書かずに失敗を返す
@@ -110,18 +130,5 @@ export async function handleInstallation(
     console.error("Worker のアカウントを読めないので、台帳を書けません", delivery);
     return json({ error: "App の持ち主を読めませんでした" }, 503);
   }
-  const adding = toAdd(change, env, account);
-  try {
-    const now = Date.now();
-    const mode = modeOnInstall(adding.length, isPaused(env.DIRECTOR_MODE));
-    const added = await addRepositories(env.DB, adding, mode, now);
-    await showToOwner(env.DB, change, adding);
-    if (mode === "shadow") await requestLabels(env, added);
-    const paused = await pauseRepositories(env.DB, change.remove, now);
-    console.log("App のインストールの出来事で、台帳を書き換えました", delivery, { added, paused });
-    return json({ stored: false, added, paused });
-  } catch (error) {
-    console.error("App のインストールの出来事で、台帳を書けませんでした", delivery, error);
-    return json({ error: "リポジトリの台帳に書けませんでした" }, 500);
-  }
+  return record(env, change, { adding: toAdd(change, env, account), delivery });
 }
