@@ -63,6 +63,7 @@ class ProtectionsGithub {
   readonly written: Run[] = [];
   /** この口は、置いた status で失敗する */
   readonly broken = new Map<string, number>();
+  file = "a.ts";
   onWrite = (): void => undefined;
   /** コメントの一覧を読まれたとき */
   onComments = (): void => undefined;
@@ -111,7 +112,7 @@ class ProtectionsGithub {
     const answers: Record<string, unknown> = {
       "/pulls": this.open ? [pull] : [],
       "/pulls/41": pull,
-      "/pulls/41/files": [{ filename: "a.ts" }],
+      "/pulls/41/files": [{ filename: this.file }],
       "/pulls/41/reviews": [],
       [`/commits/${HEAD}/check-runs`]: {
         check_runs: [this.ci, ...this.extra, ...this.written.slice(-1)],
@@ -313,6 +314,38 @@ describe("マージの決まりのチェック", () => {
     github.extra = [{ ...ci("success"), id: 9, check_suite: { id: 9 } }];
     await receive(f);
     expect(github.answers).toEqual(["failure"]);
+  });
+});
+
+describe("古い答えを残さない", () => {
+  it("設定を変える PR がマージされたら、開いている PR を判定し直す。ほかの PR のマージと、マージせずに閉じたときはしない", async () => {
+    const { f, github } = await setUp();
+    await receive(f);
+    github.config = CONFIG.replace("label=ok", "label=other");
+    const close = async (merged: boolean) => {
+      const pull = { ...PULL, state: "closed", merged };
+      const payload = { action: "closed", pull_request: pull, sender: { login: "someone" } };
+      await f.webhook({ event: "pull_request", payload });
+      await f.pump();
+    };
+    await close(true);
+    github.file = ".mergify.yml";
+    await close(false);
+    expect(github.answers).toEqual(["success"]);
+    await close(true);
+    expect(github.answers).toEqual(["success", "failure"]);
+  });
+
+  it("PR の一覧を読めなければ、前に答えを書いた commit にだけ「判定できない」を書く", async () => {
+    const { f, github } = await setUp();
+    github.broken.set("/pulls", 502);
+    await receive(f, "check_suite", "completed");
+    expect(github.answers).toEqual([]);
+    github.broken.clear();
+    await receive(f);
+    github.broken.set("/pulls", 502);
+    await receive(f);
+    expect(github.answers).toEqual(["success", "failure"]);
   });
 });
 
