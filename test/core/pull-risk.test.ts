@@ -8,6 +8,7 @@ import {
   readPathOf,
   readProblem,
   riskAnswer,
+  riskCaps,
   targetPullOf,
   tooLarge,
   type Verdict,
@@ -99,6 +100,22 @@ describe("Claude に聞かずに決めるもの", () => {
     assert.equal(withOwners(verdict("minor"), ["a"]).level, "moderate");
     assert.equal(withOwners(verdict("minor"), []).level, "minor");
     assert.equal(withOwners(verdict("critical"), ["a"]).level, "critical");
+  });
+});
+
+describe("Claude に聞く回数の上限（riskCaps）", () => {
+  it("置いていない・読めない値は既定にし、0 は 1 回も聞かない", () => {
+    const usual = { perDay: 30, perPull: 5 };
+    assert.deepEqual(riskCaps({}), usual);
+    for (const bad of ["", "many", "-1", "1.5", "99999999"])
+      assert.deepEqual(
+        riskCaps({ PULL_RISK_RUNS_PER_DAY: bad, PULL_RISK_RUNS_PER_PULL: bad }),
+        usual,
+      );
+    assert.deepEqual(
+      riskCaps({ PULL_RISK_RUNS_PER_DAY: "0", PULL_RISK_RUNS_PER_PULL: " 9 " }),
+      { perDay: 0, perPull: 9 },
+    );
   });
 });
 

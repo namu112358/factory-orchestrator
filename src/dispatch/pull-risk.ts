@@ -3,6 +3,7 @@
  * PR に何も書かない
  */
 import type { PullRiskRequest } from "../github/core/pull-risk-request.ts";
+import { jstDay, jstDayStart } from "../flow/core/jst-day.ts";
 import { namingOf } from "../repository/naming.ts";
 import { Unanswered } from "./app-github.ts";
 import { claudeClient, claudeErrorOf } from "./claude.ts";
@@ -13,6 +14,8 @@ import {
   keptVerdict,
   pathsOf,
   RISK_CRITERIA_PATH,
+  type RiskCap,
+  riskCaps,
   riskInstructions,
   riskQuestion,
   type RiskRunResult,
@@ -28,25 +31,29 @@ import { accountOf } from "./label-ask.ts";
 import { askRisk } from "./pull-risk-ask.ts";
 import { codeownersAt, type RiskReader, riskReader, ruleFile } from "./pull-risk-read.ts";
 import {
-  dropUnfinished,
+  leaveUnfinished,
   noteRisk,
   readRiskRuns,
   type RiskAt,
   type RiskUse,
+  takeRun,
 } from "./pull-risk-store.ts";
 import { type ClaudeKey, claudeKeysOf, withClaudeKeys } from "./stored-claude-key.ts";
 
 const CLAUDE_TIMEOUT_MS = 4 * 60_000;
 
 type Run = { env: Env; d: Deps; at: RiskAt; keys: ClaudeKey[]; reader: RiskReader };
+/** settled: 待つ間に、同じ commit の判定が済んだ */
+type NotAsked = RiskCap | "settled";
 type Judged = { verdict: Verdict; used?: RiskUse | undefined };
 
 async function askClaude(
   { env, d, at, keys, reader }: Run,
   pull: TargetPull,
   { system, question }: { system: string; question: string },
-): Promise<Judged> {
-  await noteRisk(env, at, { result: "calling" });
+): Promise<Judged | NotAsked> {
+  const taken = await takeRun(env, at, riskCaps(env), jstDayStart(jstDay(at.now)));
+  if (taken !== "taken") return taken;
   const { reply, keyTail } = await withClaudeKeys({ env, now: at.now }, keys, (apiKey) =>
     askRisk(claudeClient(apiKey, d.fetch, CLAUDE_TIMEOUT_MS), {
       system,
@@ -60,7 +67,11 @@ async function askClaude(
   return { verdict, used: { ...used, keyTail } };
 }
 
-async function judge(run: Run, pull: TargetPull, criteria: string): Promise<Judged> {
+async function judge(
+  run: Run,
+  pull: TargetPull,
+  criteria: string,
+): Promise<Judged | NotAsked> {
   const { reader } = run;
   const many = tooLarge(pull.changedFiles, "");
   if (many !== null) return { verdict: many };
@@ -72,10 +83,12 @@ async function judge(run: Run, pull: TargetPull, criteria: string): Promise<Judg
   ]);
   const unread = tooLarge(pull.changedFiles, diff) ?? withoutPurpose(pull.body, issues);
   if (unread !== null) return { verdict: unread };
-  const { verdict, used } = await askClaude(run, pull, {
+  const answer = await askClaude(run, pull, {
     system: riskInstructions({ criteria, codeowners }),
     question: riskQuestion({ pull, issues, files, diff: diff ?? "" }),
   });
+  if (typeof answer === "string") return answer;
+  const { verdict, used } = answer;
   return { verdict: withOwners(verdict, ownedPaths(codeowners, pathsOf(files))), used };
 }
 
@@ -98,13 +111,18 @@ async function judgePull(env: Env, d: Deps, at: RiskAt, attempts: number): Promi
   if (keys.length === 0) return;
   const reader = await riskReader(env, d, attempts);
   const target = await targetOf(reader, at, namingOf(env).baseBranch);
-  if (target === null) return dropUnfinished(env, at);
+  if (target === null) return leaveUnfinished(env, at);
   const kept = keptVerdict(before.level);
   const judged =
     kept === null
       ? await judge({ env, d, at, keys, reader }, target.pull, target.criteria)
       : { verdict: kept };
-  await noteRisk(env, { ...at, now: d.now() }, { result: "judged", ...judged });
+  if (judged === "settled") return;
+  await noteRisk(
+    env,
+    { ...at, now: d.now() },
+    typeof judged === "string" ? { result: judged } : { result: "judged", ...judged },
+  );
 }
 
 type Failure = { result: RiskRunResult; httpStatus: number | null; delaySeconds: number };

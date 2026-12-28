@@ -18,16 +18,47 @@ type RiskLevel = (typeof LEVELS)[number];
 /** claude: 読んで決めた・rule: 読ませずに決めた・kept: 前の commit の段のまま */
 export type Verdict = { level: RiskLevel; reasons: string[]; source: "claude" | "rule" | "kept" };
 
-/** calling・retry は途中。ほかの失敗は claudeFailure が決める */
+/**
+ * calling・retry は途中。moved-on は、途中のまま PR が先へ進んだ。daily-cap・pull-cap は、上限に達したので聞かなかった。
+ * ほかの失敗は claudeFailure が決める
+ */
 export type RiskRunResult =
   | Extract<
       LabelRunResult,
       "calling" | "retry" | "bad-key" | "billing" | "spend-limit" | "rejected" | "gave-up"
     >
-  | "judged";
+  | "judged"
+  | RiskCap
+  | "moved-on";
+
+/** 上限に達して聞かなかった理由 */
+export type RiskCap = "daily-cap" | "pull-cap";
+
+/** 判定が済んでいない結果。同じ commit をもう 1 度頼まれたら、聞き直す */
+export const UNSETTLED = [
+  "calling",
+  "retry",
+  "moved-on",
+  "daily-cap",
+  "pull-cap",
+] as const satisfies readonly RiskRunResult[];
 
 export const isSettled = (result: string | null): boolean =>
-  result !== null && result !== "calling" && result !== "retry";
+  result !== null && !(UNSETTLED as readonly string[]).includes(result);
+
+export type RiskCaps = { perDay: number; perPull: number };
+
+const capOf = (raw: string | undefined, fallback: number): number =>
+  /^\d{1,6}$/u.test((raw ?? "").trim()) ? Number(raw) : fallback;
+
+/** Claude に聞く回数の上限。読めない値は既定にし、上限が外れないようにする */
+export const riskCaps = (vars: {
+  PULL_RISK_RUNS_PER_DAY?: string;
+  PULL_RISK_RUNS_PER_PULL?: string;
+}): RiskCaps => ({
+  perDay: capOf(vars.PULL_RISK_RUNS_PER_DAY, 30),
+  perPull: capOf(vars.PULL_RISK_RUNS_PER_PULL, 5),
+});
 
 /** 人に回す側に倒すときの段 */
 const severe = (reason: string, source: "claude" | "rule" = "rule"): Verdict => ({

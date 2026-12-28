@@ -1,5 +1,13 @@
 import { repositoryOf } from "../repository/repository.ts";
-import { KEPT_REASON, type RiskRunResult, type Verdict } from "./core/pull-risk.ts";
+import {
+  isSettled,
+  KEPT_REASON,
+  type RiskCap,
+  type RiskCaps,
+  type RiskRunResult,
+  UNSETTLED,
+  type Verdict,
+} from "./core/pull-risk.ts";
 
 /** PR の危なさの判定の記録（D1 の pull_risk_runs）。判定できた答えのほか、差分と誤りの文は残さない */
 
@@ -26,14 +34,54 @@ export async function readRiskRuns(
   return row ?? { result: null, level: null };
 }
 
-/** 途中のまま判定をやめた commit の行を消す */
-export async function dropUnfinished(env: Env, { pr, sha }: RiskAt): Promise<void> {
+/** 途中のまま判定をやめた commit。聞いた回数を上限の数えから落とさないよう、行は消さない */
+export async function leaveUnfinished(env: Env, { pr, sha, now }: RiskAt): Promise<void> {
   await env.DB.prepare(
-    `DELETE FROM pull_risk_runs
+    `UPDATE pull_risk_runs SET result = 'moved-on', updated_at = ?
      WHERE repository = ? AND pr = ? AND sha = ? AND result IN ('calling', 'retry')`,
   )
-    .bind(repositoryOf(env), pr, sha)
+    .bind(now, repositoryOf(env), pr, sha)
     .run();
+}
+
+const UNSETTLED_SQL = UNSETTLED.map((result) => `'${result}'`).join(", ");
+
+const DAY_RUNS = "(SELECT COALESCE(SUM(runs), 0) FROM pull_risk_runs WHERE ran_at >= ?1)";
+const PULL_RUNS =
+  "(SELECT COALESCE(SUM(runs), 0) FROM pull_risk_runs WHERE repository = ?2 AND pr = ?3)";
+
+/** 判定が重なっても上限を超えないよう、数えるのと 1 回分を取るのを 1 つの文でする */
+const TAKE = `INSERT INTO pull_risk_runs
+    (repository, pr, sha, result, runs, ran_at, asked_at, updated_at)
+  SELECT ?2, ?3, ?4, 'calling', 1, ?5, ?6, ?5
+  WHERE ${DAY_RUNS} < ?7 AND ${PULL_RUNS} < ?8
+  ON CONFLICT (repository, pr, sha) DO UPDATE SET result = 'calling', runs = runs + 1,
+    ran_at = excluded.ran_at, updated_at = excluded.updated_at
+  WHERE pull_risk_runs.result IN (${UNSETTLED_SQL})`;
+
+/**
+ * Claude に 1 回聞く分を取る。取れなければ、その理由を返す。settled は、待つ間に同じ commit の判定が済んだとき。
+ * dayStart: 1 日の数え始め
+ */
+export async function takeRun(
+  env: Env,
+  at: RiskAt,
+  { perDay, perPull }: RiskCaps,
+  dayStart: number,
+): Promise<"taken" | "settled" | RiskCap> {
+  const repository = repositoryOf(env);
+  const { meta } = await env.DB.prepare(TAKE)
+    .bind(dayStart, repository, at.pr, at.sha, at.now, at.started, perDay, perPull)
+    .run();
+  if (meta.changes > 0) return "taken";
+  const now = await env.DB.prepare(
+    `SELECT MAX(CASE WHEN sha = ?3 THEN result END) AS result, COALESCE(SUM(runs), 0) AS runs
+     FROM pull_risk_runs WHERE repository = ?1 AND pr = ?2`,
+  )
+    .bind(repository, at.pr, at.sha)
+    .first<{ result: string | null; runs: number }>();
+  if (isSettled(now?.result ?? null)) return "settled";
+  return (now?.runs ?? 0) >= perPull ? "pull-cap" : "daily-cap";
 }
 
 export type RiskUse = {
@@ -62,7 +110,7 @@ const WRITE = `INSERT INTO pull_risk_runs (repository, pr, sha, result, level, s
     key_tail = excluded.key_tail, reads = excluded.reads, input_tokens = excluded.input_tokens,
     output_tokens = excluded.output_tokens, http_status = excluded.http_status,
     updated_at = excluded.updated_at
-  WHERE pull_risk_runs.result IN ('calling', 'retry')
+  WHERE pull_risk_runs.result IN (${UNSETTLED_SQL})
     OR (excluded.result = 'judged' AND (pull_risk_runs.result <> 'judged'
       OR ${weight("excluded.level")} > ${weight("pull_risk_runs.level")}))`;
 

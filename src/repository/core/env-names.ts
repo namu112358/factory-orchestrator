@@ -367,6 +367,18 @@ export const ENV_NAMES: readonly EnvName[] = [
     use: "自動のリファインメントで 1 日に拾う件数の上限（リポジトリごとに数える）",
   },
   {
+    name: "PULL_RISK_RUNS_PER_DAY",
+    kind: "var",
+    need: "optional",
+    use: "PR の危なさの判定で、1 日に Claude へ聞く判定の回数の上限（Worker でまとめて数える。既定 30。0 なら聞かない）",
+  },
+  {
+    name: "PULL_RISK_RUNS_PER_PULL",
+    kind: "var",
+    need: "optional",
+    use: "PR の危なさの判定で、1 つの PR について Claude へ聞く判定の回数の上限（既定 5。0 なら聞かない）",
+  },
+  {
     name: "PLAN_OVERLAP_GATE",
     kind: "var",
     need: "optional",

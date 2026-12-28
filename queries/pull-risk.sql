@@ -15,7 +15,8 @@
 -- 前提:
 --   1. 今の判定のジョブ（risk-classify）が落ちた commit は除く。そのときのチェック risk の failure は、判定でなく「判定できなかった」。
 --   2. 今の判定が、中身を読まずに決めた手順（依存の更新など）で決めた PR も混ざる。食い違ったら、チェックの要約を見る。
---   3. 今の判定は人がラベルを外すと下がるが、こちらは下がらない（kept のまま）。
+--   3. 上限に達して聞かなかった commit（result が daily-cap・pull-cap）は、段が無いので入らない。
+--   4. 今の判定は人がラベルを外すと下がるが、こちらは下がらない（kept のまま）。
 WITH current AS (
   SELECT repository, sha, conclusion,
     ROW_NUMBER() OVER (PARTITION BY repository, sha ORDER BY completed_at DESC, id DESC) AS nth

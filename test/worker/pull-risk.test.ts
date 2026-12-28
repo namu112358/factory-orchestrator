@@ -356,7 +356,73 @@ describe("PR の危なさの判定が重なったとき", () => {
   it("受け直すまでに先へ進んだ commit の、途中の行を残さない", async () => {
     await run(world({ claude: () => Response.json({}, { status: 529 }) }));
     await run(world({ pull: { head: { ref: "dev/x", sha: "c".repeat(40) } } }), { attempts: 2 });
-    expect(await rows()).toEqual([]);
+    expect(await rows(), "聞いた回数は、上限の数えに残す").toMatchObject([
+      { result: "moved-on", level: null, runs: 1 },
+    ]);
+    const w = world();
+    await run(w, { attempts: 1 });
+    expect(w.asked(), "同じ commit に戻れば聞き直す").toHaveLength(1);
+    expect(await rows()).toMatchObject([{ result: "judged", runs: 2 }]);
+  });
+});
+
+describe("Claude に聞く回数の上限", () => {
+  const shaOf = (n: number) => String(n).repeat(40);
+  const push = async (n: number, { over = {}, now = NOW, claude = () => reply() } = {}) => {
+    const w = world({ pull: { head: { ref: "dev/x", sha: shaOf(n) } }, claude });
+    expect(await run(w, { sha: shaOf(n), now, over })).toEqual(DONE);
+    return w.asked().length;
+  };
+  const results = async () =>
+    Object.fromEntries((await rows()).map((r) => [String(r["sha"])[0], r["result"]]));
+
+  it("1 つの PR の上限（既定 5）に達したら、聞かずに理由を残す", async () => {
+    for (const n of [1, 2, 3, 4, 5]) expect(await push(n, { now: NOW + n })).toBe(1);
+    expect(await push(6, { now: NOW + 6 })).toBe(0);
+    expect((await rows()).find((r) => r["sha"] === shaOf(6))).toMatchObject({
+      result: "pull-cap",
+      level: null,
+      runs: 0,
+    });
+    const more = { PULL_RISK_RUNS_PER_PULL: "6" };
+    expect(await push(6, { now: NOW + 7, over: more }), "設定で増やせる").toBe(1);
+  });
+
+  it("1 日の上限は、ほかのリポジトリの分も合わせて数え、日本時間の次の日に戻る", async () => {
+    const over = { PULL_RISK_RUNS_PER_DAY: "2" };
+    await env.DB.prepare(
+      `INSERT INTO pull_risk_runs (repository, pr, sha, result, runs, ran_at, asked_at, updated_at)
+       VALUES ('Acme/other', 1, 'x', 'gave-up', 1, ?1, ?1, ?1)`,
+    )
+      .bind(NOW)
+      .run();
+    expect(await push(1, { over })).toBe(1);
+    expect(await push(2, { over })).toBe(0);
+    expect(await push(3, { over, now: NOW + 24 * 3_600_000 })).toBe(1);
+    expect(await results()).toMatchObject({ 1: "judged", 2: "daily-cap", 3: "judged" });
+  });
+
+  it("失敗して受け直した分も数える", async () => {
+    const over = { PULL_RISK_RUNS_PER_PULL: "1" };
+    const failing = world({ claude: () => Response.json({}, { status: 529 }) });
+    expect((await run(failing, { over })).retried).toBeGreaterThan(0);
+    const w = world();
+    expect(await run(w, { over, attempts: 2 })).toEqual(DONE);
+    expect(w.asked()).toEqual([]);
+    expect(await rows()).toMatchObject([{ result: "pull-cap", runs: 1 }]);
+  });
+
+  it("上限に達しても、前の commit の重い段は引き継ぐ", async () => {
+    const over = { PULL_RISK_RUNS_PER_PULL: "1" };
+    await push(1, { over, claude: () => reply({}, "severe") });
+    expect(await push(2, { over, now: NOW + 1 })).toBe(0);
+    expect(await levels()).toMatchObject({ [shaOf(2)]: "severe" });
+  });
+
+  it("同時に始まっても、上限を超えて聞かない", async () => {
+    const over = { PULL_RISK_RUNS_PER_DAY: "1" };
+    const asked = await Promise.all([push(1, { over }), push(2, { over }), push(3, { over })]);
+    expect(asked.reduce((sum, n) => sum + n, 0)).toBe(1);
   });
 });
 
