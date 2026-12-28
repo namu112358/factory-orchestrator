@@ -1,5 +1,5 @@
-/** GitHub App の秘密鍵の作り物（PKCS#8 の PEM）。試験ごとにこの場で作る */
-export async function testAppPem(): Promise<string> {
+/** GitHub App の鍵の作り物（秘密鍵は PKCS#8 の PEM）。試験ごとにこの場で作る */
+export async function testAppKey(): Promise<{ pem: string; publicKey: CryptoKey }> {
   const pair = (await crypto.subtle.generateKey(
     {
       name: "RSASSA-PKCS1-v1_5",
@@ -15,5 +15,8 @@ export async function testAppPem(): Promise<string> {
   );
   let binary = "";
   for (const b of der) binary += String.fromCodePoint(b);
-  return `-----BEGIN PRIVATE KEY-----\n${btoa(binary)}\n-----END PRIVATE KEY-----`;
+  const pem = `-----BEGIN PRIVATE KEY-----\n${btoa(binary)}\n-----END PRIVATE KEY-----`;
+  return { pem, publicKey: pair.publicKey };
 }
+
+export const testAppPem = async (): Promise<string> => (await testAppKey()).pem;

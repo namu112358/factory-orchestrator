@@ -84,6 +84,7 @@ CI（`.github/workflows/ci.yml` の `check`）が、PR ごとに同じ 4 つを�
 | `sgconfig.yml`・`ast-grep/`                                                               | AGENTS.md の決まりを構文木で確かめる規則（`rules/`）と、その見本（`rule-tests/`）                                                                         |
 | `scripts/changed-workflows.ts`                                                            | `.github/` を変えたときだけ、CI と同じ zizmor を push の前に流す                                                                                          |
 | `scripts/debt-gate.ts`・`scripts/qlty-smells.ts`・`.qlty/qlty.toml`・`.fallowrc.json`     | 変更が持ち込んだ負債だけで落とす検査（Fallow の audit・Qlty の smells。Qlty の土台との比べは自作）                                                        |
+| `rule-packs/`                                                                             | 使ってはいけない呼び出しの決まり（Fallow の rule pack。`.fallowrc.json` の `rulePacks` が読む）                                                           |
 | `.oxlint-complexity.json`・`scripts/complexity-ratchet.ts`                                | 複雑度の上限を超えてよいファイルの一覧と、それを今の値に合わせる検査（直したら一覧から消す。増やす PR は持ち主の Approve を待つ）                         |
 | `test/core/`・`test/hooks/`・`test/scripts/`                                              | `node:test` のテスト                                                                                                                                      |
 | `test/console/`・`test/built/`                                                            | 管理画面の画面のテスト（jsdom）と、組み立てた Worker のテスト（CSP・静的なファイル）                                                                      |
@@ -99,7 +100,7 @@ CI（`.github/workflows/ci.yml` の `check`）が、PR ごとに同じ 4 つを�
 | `.github/pull_request_template.md`                                                        | PR の本文のひな形（見出しは `docs/jobs/implement.md` に合わせる）                                                                                         |
 | `.pullfrog/review.md`                                                                     | Pullfrog のレビューの基準                                                                                                                                 |
 | `.claude/agents/`                                                                         | push の前のレビュー役の定義（基準は `.pullfrog/review.md`）                                                                                               |
-| `.claude/skills/`                                                                         | エージェントの skill（`gh skill install` で入れたもの。手で直さず、`gh skill update` で上げる）                                                           |
+| `.claude/skills/`                                                                         | エージェントの skill（`gh skill update` で上げる。`fallow` の入れ方は `docs/runbooks/fallow.md`。どれも手で直さない）                                     |
 | `.claude-plugin/marketplace.json`・`.claude/hooks/factory-pull/`                          | 台帳のリポジトリで bot の名前で PR を作るプラグインと、その配布元の定義（`docs/runbooks/setup.md`）                                                       |
 | `.dependency-cruiser.cjs`                                                                 | モジュールの向きの規則（向きの表・外へ見せる殻・core の純粋さ・director は contract.ts だけ・循環・孤立）と、型だけの名指しの例外                         |
 

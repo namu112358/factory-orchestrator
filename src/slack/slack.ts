@@ -1,12 +1,13 @@
 import { RequestError } from "@octokit/request-error";
 
 import { isShadow } from "../director/contract.ts";
-import { backoffSeconds, DEFAULT_RETRY_AFTER_SECONDS } from "../dispatch/core/dispatch.ts";
+import { DEFAULT_RETRY_AFTER_SECONDS } from "../dispatch/core/dispatch.ts";
 import { type GithubClient, githubClient, shownError } from "../github/client.ts";
 import { readToken, type WriteTokenEnv } from "../github/read-token.ts";
 import { routePrefix } from "../repository/core/registry.ts";
 import { directorOf } from "../repository/scope.ts";
 import { type DeployNotice, deployText } from "./core/deploy-notice.ts";
+import { issueReadRetrySeconds } from "./core/issue-read.ts";
 import { reconcileWindow } from "./core/reconcile-window.ts";
 import {
   classifySlack,
@@ -183,16 +184,24 @@ type DmTarget =
   | { kind: "retry"; delaySeconds: number }
   | { kind: "skip"; detail: string };
 
-/** DM の宛先を決めるために Issue を読む（本文は使わない）。受け直しの上限では、受け直さずに残す */
+/** 受け直しの上限では、受け直さずに残す */
+function unreadIssue(error: unknown, issue: number, attempts: number): DmTarget {
+  const response = error instanceof RequestError ? error.response : undefined;
+  if (response === undefined) {
+    console.error("GitHub の Issue を読めませんでした", issue, shownError(error));
+  }
+  const delaySeconds = issueReadRetrySeconds(response, attempts);
+  return delaySeconds === null || attempts >= SLACK_MAX_ATTEMPTS
+    ? { kind: "skip", detail: "github" }
+    : { kind: "retry", delaySeconds };
+}
+
+/** DM の宛先を決めるために Issue を読む（本文は使わない） */
 async function dmTarget(
   github: SlackGithub | null,
   issue: number,
   attempts: number,
 ): Promise<DmTarget> {
-  const retry = (delaySeconds: number): DmTarget =>
-    attempts < SLACK_MAX_ATTEMPTS
-      ? { kind: "retry", delaySeconds }
-      : { kind: "skip", detail: "github" };
   if (github === null) return { kind: "skip", detail: "github" };
   try {
     const { data } = await github.client.request(
@@ -207,16 +216,7 @@ async function dmTarget(
       ? { kind: "send", meta, github }
       : { kind: "skip", detail: meta ? "closed" : "github" };
   } catch (error) {
-    const response = error instanceof RequestError ? error.response : undefined;
-    if (response === undefined) {
-      console.error("GitHub の Issue を読めませんでした", issue, shownError(error));
-      return retry(backoffSeconds(attempts));
-    }
-    const limited =
-      response.status === 429 ||
-      (response.status === 403 && response.headers["x-ratelimit-remaining"] === "0");
-    if (!limited && response.status < 500) return { kind: "skip", detail: "github" };
-    return retry(Math.max(DEFAULT_RETRY_AFTER_SECONDS, backoffSeconds(attempts)));
+    return unreadIssue(error, issue, attempts);
   }
 }
 
@@ -279,6 +279,26 @@ function dmSetting(env: SlackEnv): { token: string } | { skip: string } {
   return { token };
 }
 
+function dmMessage(
+  env: SlackEnv,
+  notice: DmNotice,
+  title: string,
+  question: string | null,
+): SlackMessage {
+  const input = {
+    repository: env.GITHUB_REPOSITORY ?? "",
+    scoped: routePrefix(env) !== "",
+    issue: notice.issue,
+    title,
+    reason: notice.reason,
+    pr: notice.pr,
+    remind: notice.remind === true,
+    entry: entryIdOf(notice.id),
+    ...(question === null ? {} : { question }),
+  };
+  return { text: dmText(input), blocks: dmBlocks(input) };
+}
+
 /**
  * 影・トークンが無いときは、Slack も GitHub も呼ばず、送るはずだった中身（宛先の種類・Issue・理由）だけを残す。
  * 送る前にオーケストレーターに聞き、その入りがもう今の人の番でない（人の番から出た・入り直した）なら送らない。
@@ -310,18 +330,7 @@ async function handleDm(
   ];
   if (ids.length === 0) return skip("no-slack-user");
   const question = await readQuestion(target.github, notice);
-  const input = {
-    repository: env.GITHUB_REPOSITORY ?? "",
-    scoped: routePrefix(env) !== "",
-    issue: notice.issue,
-    title: target.meta.title,
-    reason: notice.reason,
-    pr: notice.pr,
-    remind: notice.remind === true,
-    entry: entryIdOf(notice.id),
-    ...(question === null ? {} : { question }),
-  };
-  const dm = { text: dmText(input), blocks: dmBlocks(input) };
+  const dm = dmMessage(env, notice, target.meta.title, question);
   let delay: number | null = null;
   for (const slackId of ids) {
     const row = { ...base, id: `${notice.id}:${slackId}`, slackId };

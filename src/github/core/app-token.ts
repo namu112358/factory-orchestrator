@@ -1,31 +1,16 @@
 /**
- * GitHub App のインストールのトークンを作るための、形の決め方（署名する文・鍵の形・答えの読み方）。
+ * GitHub App のインストールのトークンを作るための、形の決め方（期限・鍵の形・答えの読み方）。
  * 署名と通信は殻（src/github/read-token.ts）がする。
  */
 
-/** GitHub は 10 分までしか受けない。時計のずれの分、始まりを 1 分戻し、終わりを 9 分後にする */
+/** GitHub は 10 分までしか受けない。時計のずれの分、始まりを 1 分戻し、終わりを 9 分後にする（秒） */
 const JWT_BACKDATE_S = 60;
 const JWT_LIFETIME_S = 9 * 60;
 
-/** 詰め物（`=`）の無い base64url */
-const base64url = (bytes: Uint8Array): string =>
-  bytes.toBase64({ alphabet: "base64url", omitPadding: true });
-
-const encodeJson = (value: unknown): string =>
-  base64url(new TextEncoder().encode(JSON.stringify(value)));
-
-/** RS256 で署名する文（`<header>.<payload>`） */
-export const jwtSigningInput = (appId: string, nowMs: number): string => {
+export const jwtTimes = (nowMs: number): { iat: number; exp: number } => {
   const now = Math.floor(nowMs / 1000);
-  return `${encodeJson({ alg: "RS256", typ: "JWT" })}.${encodeJson({
-    iat: now - JWT_BACKDATE_S,
-    exp: now + JWT_LIFETIME_S,
-    iss: appId,
-  })}`;
+  return { iat: now - JWT_BACKDATE_S, exp: now + JWT_LIFETIME_S };
 };
-
-export const jwtOf = (signingInput: string, signature: Uint8Array): string =>
-  `${signingInput}.${base64url(signature)}`;
 
 /** DER の長さ */
 const derLength = (n: number): number[] => {
@@ -48,7 +33,8 @@ const RSA_ALGORITHM = [
 
 /**
  * PEM の秘密鍵を、WebCrypto が読める PKCS#8 の DER にする。GitHub が渡す鍵は PKCS#1（`BEGIN RSA PRIVATE KEY`）で、
- * WebCrypto はそのままでは読めないので包む。環境変数で改行が `\n` の 2 字になった鍵も読む。読めなければ null
+ * WebCrypto はそのままでは読めないので包む（jose も、@octokit/auth-app の WebCrypto で動く版も、包んでくれない）。
+ * 環境変数で改行が `\n` の 2 字になった鍵も読む。読めなければ null
  */
 export const pkcs8Of = (pem: string): Uint8Array<ArrayBuffer> | null => {
   const text = pem.replaceAll(String.raw`\n`, "\n");

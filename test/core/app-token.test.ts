@@ -14,8 +14,7 @@ import {
   installationPermissionsOf,
   INSTALLATIONS_PER_PAGE,
   installedAccountsOf,
-  jwtOf,
-  jwtSigningInput,
+  jwtTimes,
   pkcs8Of,
 } from "../../src/github/core/app-token.ts";
 
@@ -41,13 +40,11 @@ describe("pkcs8Of", () => {
   it("GitHub が渡す形（PKCS#1）の鍵を包んで、WebCrypto で署名できる", async () => {
     const der = pkcs8Of(pkcs1);
     assert.ok(der !== null);
-    const input = jwtSigningInput("12345", NOW);
-    const jwt = jwtOf(input, await sign(der, input));
-    const [header, payload, signature] = jwt.split(".");
+    const signature = await sign(der, "header.payload");
     assert.ok(
       createVerify("RSA-SHA256")
-        .update(`${header}.${payload}`)
-        .verify(createPublicKey(privateKey), Buffer.from(signature ?? "", "base64url")),
+        .update("header.payload")
+        .verify(createPublicKey(privateKey), signature),
     );
   });
 
@@ -70,14 +67,10 @@ describe("pkcs8Of", () => {
   });
 });
 
-describe("jwtSigningInput", () => {
+describe("jwtTimes", () => {
   it("始まりを 1 分戻し、10 分より短い期限にする", () => {
-    const [header, payload] = jwtSigningInput("12345", NOW).split(".");
-    const decode = (part: string | undefined): unknown =>
-      JSON.parse(Buffer.from(part ?? "", "base64url").toString("utf8"));
-    assert.deepEqual(decode(header), { alg: "RS256", typ: "JWT" });
     const now = NOW / 1000;
-    assert.deepEqual(decode(payload), { iat: now - 60, exp: now + 540, iss: "12345" });
+    assert.deepEqual(jwtTimes(NOW + 999), { iat: now - 60, exp: now + 540 });
   });
 });
 
