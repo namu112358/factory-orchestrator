@@ -281,13 +281,13 @@ describe("リポジトリの一覧", () => {
       expect(await rows()).toEqual([
         "arunning·起動用 API 2 件が要確認ほか 1 件",
         "bshadow·ツール 2 つが未着",
-        "cstop·起動用 API なしほか 1 件",
+        "cstop·あなたの起動用 API なしほか 1 件",
       ]),
     );
     const red = (words: string) => screen.getByText(words).classList.contains("text-destructive");
     expect(red("起動用 API 2 件が要確認")).toBe(true);
     expect(red("ツール 2 つが未着")).toBe(false);
-    expect(red("起動用 API なし")).toBe(false);
+    expect(red("あなたの起動用 API なし")).toBe(false);
     cleanup();
 
     api.on(`GET ${PORTS}`, { error: "起動用 API を読めません" }, 500);
