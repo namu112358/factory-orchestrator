@@ -279,6 +279,28 @@ describe("Issue を読む口", () => {
     expect(await get(g, `${REPO}/issues/9/labels`)).toEqual({ status: 200, body: [] });
   });
 
+  it.each([
+    ["置かない", undefined, { login: "owner-person", type: "User" }, "OWNER"],
+    [
+      "すべて置いた",
+      { login: BOT, type: "Bot", association: "NONE" },
+      { login: BOT, type: "Bot" },
+      "NONE",
+    ],
+    [
+      "type を置かない",
+      { login: "stranger", association: "MEMBER" },
+      { login: "stranger", type: "User" },
+      "MEMBER",
+    ],
+  ])("作者: %s", async (_, author, user, association) => {
+    const g = new FakeGithub({ 1: [] });
+    if (author) g.authors.set(1, author);
+    const { body } = await get(g, `${REPO}/issues/1`);
+    expect(body).toHaveProperty("user", user);
+    expect(body).toHaveProperty("author_association", association);
+  });
+
   it("1 つのコメントの issue_url は、置いたリポジトリか、呼ばれたリポジトリ", async () => {
     const g = new FakeGithub();
     g.issueComments.set(7, { issue: 1, body: "x" });

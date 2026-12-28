@@ -129,6 +129,31 @@ export function afterWrites(o: Observed, p: Plan): Observed {
   return { ...o, labels, pull: ready && o.pull ? { ...o.pull, draft: false } : o.pull };
 }
 
+/** 回の行に、1 つの action を当てた後 */
+function runsAfter(runs: RunRow[], a: PlanAction, now: number): RunRow[] {
+  if (a.type === "fire") {
+    const times = { requestedAt: now, firedAt: now, claimedAt: null };
+    return [...runs, run({ run: a.run, job: a.job, pr: a.pr, sha: a.sha, ...times })];
+  }
+  if (a.type === "end-run")
+    return runs.map((r) => (r.run === a.run ? { ...r, end: a.end, endedAt: a.at } : r));
+  if (a.type === "bind-pr") return runs.map((r) => (r.run === a.run ? { ...r, madePr: a.pr } : r));
+  return runs;
+}
+
+/** 人待ちの行に、1 つの action を当てた後。解くと、理由のラベルも外し終えたとする（書き込みを当てた） */
+function waitsAfter(waits: WaitRow[], a: PlanAction, now: number): WaitRow[] {
+  const patchOpen = (patch: Partial<WaitRow>) =>
+    waits.map((w) => (w.releasedAt === null ? { ...w, ...patch } : w));
+  if (a.type === "unwait") return patchOpen({ releasedAt: now, labelClearedAt: now });
+  if (a.type === "tell") return patchOpen({ toldAt: now });
+  if (a.type === "wait") {
+    const times = { since: now, labelWrittenAt: now };
+    return [...waits, waitRow({ reason: a.reason, run: a.run, sha: a.sha, ...times })];
+  }
+  return waits;
+}
+
 /** ラベルを書き終えた時刻も、now にする */
 export function afterLedger(l: Ledger, p: Plan, now: number): Ledger {
   let runs = [...l.runs];
@@ -136,35 +161,8 @@ export function afterLedger(l: Ledger, p: Plan, now: number): Ledger {
   const heads = [...l.heads];
   let closedAt = l.closedAt;
   for (const a of p.actions) {
-    if (a.type === "fire") {
-      runs.push(
-        run({
-          run: a.run,
-          job: a.job,
-          pr: a.pr,
-          sha: a.sha,
-          requestedAt: now,
-          firedAt: now,
-          claimedAt: null,
-        }),
-      );
-    }
-    if (a.type === "end-run")
-      runs = runs.map((r) => (r.run === a.run ? { ...r, end: a.end, endedAt: a.at } : r));
-    if (a.type === "bind-pr")
-      runs = runs.map((r) => (r.run === a.run ? { ...r, madePr: a.pr } : r));
-    // 人待ちを解き、理由のラベルを外し終えた（書き込みを当てた）
-    if (a.type === "unwait")
-      waits = waits.map((w) =>
-        w.releasedAt === null ? { ...w, releasedAt: now, labelClearedAt: now } : w,
-      );
-    if (a.type === "wait") {
-      waits.push(
-        waitRow({ reason: a.reason, since: now, labelWrittenAt: now, run: a.run, sha: a.sha }),
-      );
-    }
-    if (a.type === "tell")
-      waits = waits.map((w) => (w.releasedAt === null ? { ...w, toldAt: now } : w));
+    runs = runsAfter(runs, a, now);
+    waits = waitsAfter(waits, a, now);
     if (a.type === "see-head") heads.push({ pr: a.pr, sha: a.sha, firstSeenAt: now });
     if (a.type === "close") closedAt = now;
   }
