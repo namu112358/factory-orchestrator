@@ -75,11 +75,23 @@ type WaitTableRow = {
 
 export function initPlanTables(sql: PlanSql): void {
   createPlanTables(sql);
+  createReadTables(sql);
   addPlanColumns(sql);
   // 控え（views。GET /state）が、済んだ Issue を全部は読まないための部分索引
   sql.exec(`
     CREATE INDEX IF NOT EXISTS plan_issues_open ON plan_issues (issue) WHERE turn != 'done';
     CREATE INDEX IF NOT EXISTS plan_issues_done ON plan_issues (reviewed_at) WHERE turn = 'done';
+  `);
+}
+
+function createReadTables(sql: PlanSql): void {
+  sql.exec(`
+    -- 時間帯ごとに GitHub を読んだ回数
+    CREATE TABLE IF NOT EXISTS plan_reads (hour INTEGER PRIMARY KEY, calls INTEGER NOT NULL);
+    -- 読みのトークンの枠の残りの控え（github/core/rate-limit.ts の RateLimit。いつも 1 行）
+    CREATE TABLE IF NOT EXISTS plan_rate_limit (
+      id INTEGER PRIMARY KEY CHECK (id = 1), max INTEGER NOT NULL, remaining INTEGER NOT NULL, reset_at INTEGER NOT NULL
+    );
   `);
 }
 
@@ -126,8 +138,6 @@ function createPlanTables(sql: PlanSql): void {
       issue INTEGER PRIMARY KEY, due_at INTEGER NOT NULL, urgent INTEGER NOT NULL,
       attempts INTEGER NOT NULL DEFAULT 0, cause TEXT NOT NULL
     );
-    -- 時間帯ごとに GitHub を読んだ回数
-    CREATE TABLE IF NOT EXISTS plan_reads (hour INTEGER PRIMARY KEY, calls INTEGER NOT NULL);
     -- 書き手の書き込みの権限を受け口が聞けなかった答えのコメント（login は小文字。at はコメントの時刻）。
     -- 見直しのたびに聞き直し、聞けたら消す（権限があれば答えとして台帳に書く）
     CREATE TABLE IF NOT EXISTS plan_answer_checks (

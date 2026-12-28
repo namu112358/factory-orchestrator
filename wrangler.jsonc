@@ -89,7 +89,7 @@
   // 一覧と入れ方は docs/design/naming.md（Issue #121）
   // 枠の設定（WIP_LIMIT_PER_OWNER・WIP_LIMIT_REFINE_*_PER_OWNER・WIP_LIMIT_TOTAL）も任意で、ここには書かない（既定は docs/design/routines.md）
   // オーケストレーターの決め方（今の姿を読んで決める形）の設定（PLAN_COALESCE_MS・PLAN_READS_PER_HOUR）も任意で、
-  // ここには書かない（無ければ既定の値。docs/design/director.md）
+  // ここには書かない（無ければ、PLAN_COALESCE_MS は既定の値、PLAN_READS_PER_HOUR は上限無し。docs/design/director.md）
   // オーケストレーターが D1 に書く行の 1 時間の上限（D1_WRITE_ROWS_PER_HOUR。書き戻しのペース。Issue #284）も任意で、ここには書かない
   // （無ければ 5,000。docs/design/director.md）
   // オーケストレーターの溜め置きの行の上限（DIRECTOR_OUTBOX_LIMIT）と、書く量を絞るしきい値（DIRECTOR_THROTTLE_RATIO）も任意で、ここには書かない

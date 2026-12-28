@@ -4,10 +4,13 @@
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import type { RateLimit } from "../../src/github/core/rate-limit.ts";
 import { readObserved } from "../../src/github/observe.ts";
+import { forgetReadTokens } from "../../src/github/read-token.ts";
 import { fetchWriter } from "../../src/github/writer.ts";
 import { MERGIFY } from "../../src/repository/core/merge-queue.ts";
 import { DEFAULT_NAMING, parseNaming } from "../../src/repository/core/naming.ts";
+import { testAppPem } from "./support/app-key.ts";
 import { FAKE_REPOSITORY, FakeGithub } from "./support/fake-github.ts";
 
 const ENV = { GITHUB_READ_TOKEN: "read-token", GITHUB_REPOSITORY: FAKE_REPOSITORY };
@@ -260,7 +263,8 @@ describe("書き手の権限を聞く（fetchWriter）", () => {
 
   it("読みのトークンかリポジトリの名前が無ければ、GitHub を呼ばずに null", async () => {
     const g = new FakeGithub();
-    for (const env of UNSET) expect(await fetchWriter(env, "someone", g.fetch, 1000)).toBeNull();
+    for (const env of UNSET)
+      expect(await fetchWriter(env, "someone", g.fetch, { timeoutMs: 1000 })).toBeNull();
     expect(g.calls).toEqual([]);
   });
 
@@ -279,9 +283,56 @@ describe("書き手の権限を聞く（fetchWriter）", () => {
   ])("%s ときは null で、status か元の誤りだけを出す", async (_name, answer, shown) => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const g = new FakeGithub();
-    expect(await fetchWriter(ENV, "someone", answering(g, isPermission, answer), 1000)).toBeNull();
+    expect(
+      await fetchWriter(ENV, "someone", answering(g, isPermission, answer), { timeoutMs: 1000 }),
+    ).toBeNull();
     expect(warn).toHaveBeenCalledOnce();
     const logged = warn.mock.calls[0]?.[1];
     expect(typeof logged === "number" ? logged : String(logged)).toBe(shown);
+  });
+});
+
+describe("読みのトークンの枠の残りを渡す（onRateLimit）", () => {
+  const RATE = { limit: 5000, remaining: 41, resetAt: 1_798_398_000_000 };
+  const headers = {
+    "x-ratelimit-limit": "5000",
+    "x-ratelimit-remaining": "0",
+    "x-ratelimit-reset": String(RATE.resetAt / 1000),
+  };
+
+  it("読みの答えごとに渡し、App のトークンを作る呼び出し（別の枠）の残りは渡さない", async () => {
+    forgetReadTokens();
+    const g = passedPull();
+    g.rateLimit = RATE;
+    const isMint = (p: string) => p.endsWith("/installation") || p.endsWith("/access_tokens");
+    let minted = 0;
+    const fetcher = async (input: RequestInfo | URL, init?: RequestInit) => {
+      const response = await g.fetch(input, init);
+      if (!isMint(new URL(String(input)).pathname)) return response;
+      minted++;
+      const spent = { ...Object.fromEntries(response.headers), ...headers };
+      return new Response(response.body, { status: response.status, headers: spent });
+    };
+    const env = { ...ENV, GITHUB_APP_ID: "1", GITHUB_APP_PRIVATE_KEY: await testAppPem() };
+    const seen: RateLimit[] = [];
+    const read = await readObserved(env, ISSUE, DEFAULT_NAMING, fetcher, {
+      onRateLimit: (rate) => seen.push(rate),
+    });
+    forgetReadTokens();
+    expect(read.outcome).toBe("ok");
+    expect(minted).toBe(2);
+    expect(seen).toEqual(Array.from({ length: read.calls }, () => RATE));
+  });
+
+  it("書き手の権限の問い合わせは、断られた答えの残りも渡す", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const seen: RateLimit[] = [];
+    const refused = () => Promise.resolve(Response.json({}, { status: 403, headers }));
+    const writer = await fetchWriter(ENV, "someone", refused, {
+      timeoutMs: 1000,
+      onRateLimit: (rate) => seen.push(rate),
+    });
+    expect(writer).toBeNull();
+    expect(seen).toEqual([{ ...RATE, remaining: 0 }]);
   });
 });
