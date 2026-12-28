@@ -18,11 +18,26 @@ export const forgetAccessKeys = (): void => {
   cached = null;
 };
 
+const loudly =
+  (fetcher: typeof fetch): typeof fetch =>
+  async (url, init) => {
+    try {
+      const response = await fetcher(url, init);
+      if (!response.ok) console.error("Access の公開鍵を取れませんでした", response.status);
+      return response;
+    } catch (error) {
+      console.error("Access の公開鍵を取れませんでした", error);
+      throw error;
+    }
+  };
+
 function keysOf(issuer: string, fetcher: typeof fetch): Keys["resolve"] {
   if (cached?.issuer !== issuer) {
     const resolve = createRemoteJWKSet(new URL(`${issuer}/cdn-cgi/access/certs`), {
       cacheMaxAge: KEYS_TTL_MS,
-      [customFetch]: (url, init) => fetcher(url, init),
+      // 既定の 30 秒の休みがあると、鍵を取った直後に Access が鍵を入れ替えたとき、新しい鍵の印を断る
+      cooldownDuration: 0,
+      [customFetch]: loudly(fetcher),
     });
     cached = { issuer, resolve };
   }
@@ -48,7 +63,7 @@ export async function verifyAccess(
   const token = request.headers.get("cf-access-jwt-assertion");
   if (token === null) return null;
   try {
-    const { payload } = await jwtVerify(token, keysOf(config.issuer, fetcher), {
+    const { payload, protectedHeader } = await jwtVerify(token, keysOf(config.issuer, fetcher), {
       algorithms: ["RS256"],
       issuer: config.issuer,
       audience: config.audience,
@@ -56,9 +71,11 @@ export async function verifyAccess(
       clockTolerance: SKEW_SECONDS,
       currentDate: new Date(now),
     });
-    const { exp = 0, sub = "" } = payload;
+    const { exp = 0, sub } = payload;
+    // 公開鍵が 1 本だけだと、jose は鍵の ID の無い印も受ける
+    if (typeof protectedHeader.kid !== "string") return null;
     // ずれの許しは、始まり（nbf）だけに効かせる。sub の空の印（サービストークン）は、人でないので断る
-    return exp * 1000 > now && sub !== "" ? { sub } : null;
+    return exp * 1000 > now && typeof sub === "string" && sub !== "" ? { sub } : null;
   } catch (error) {
     console.warn("Access の印を確かめられませんでした", reasonOf(error));
     return null;
