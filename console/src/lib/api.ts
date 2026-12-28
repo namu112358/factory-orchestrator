@@ -84,6 +84,8 @@ export type Modes = v.InferOutput<typeof modesSchema>;
 
 const appsSchema = v.object({
   admin: v.boolean(),
+  /** GitHub App を入れる・見せるリポジトリを替える、GitHub の画面 */
+  installs: v.array(v.object({ account: v.string(), url: v.string() })),
   apps: v.array(
     v.object({
       account: v.string(),
@@ -410,10 +412,18 @@ export const portsQuery = (account: string) =>
     queryFn: async () => v.parse(portsSchema, await request(accountPath(account, "ports"))),
   });
 
+/** 知らせが届かない・環境の値だけで動くリポジトリもあるので、待つのは初めの数回だけ */
+const SETTLING_READS = 6;
+
 export const modesQuery = (account: string) =>
   queryOptions({
     queryKey: ["account", account, "modes"],
     queryFn: async () => v.parse(modesSchema, await request(accountPath(account, "repositories"))),
+    // GitHub で足して戻った直後は、インストールの知らせがまだ台帳に届いていないことがある
+    refetchInterval: ({ state }) =>
+      (state.data?.unregistered.length ?? 0) > 0 && state.dataUpdateCount < SETTLING_READS
+        ? 3000
+        : false,
   });
 
 export const statusQuery = (account: string) =>

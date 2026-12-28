@@ -1,6 +1,12 @@
 import { GITHUB_API_VERSION } from "../github/api.ts";
 import { type CreatedApp, listApps, storeApp, storedSlug, workerKeyOf } from "./app-store.ts";
-import { accountName, appManifest, createUrl, createWarnings } from "./core/manifest.ts";
+import {
+  accountName,
+  appManifest,
+  createUrl,
+  createWarnings,
+  installUrl,
+} from "./core/manifest.ts";
 import { parseFacts } from "./core/modes.ts";
 import { isAdmin } from "./core/ports-input.ts";
 import type { ApiAnswer, PortsEnv } from "./ports-api.ts";
@@ -72,9 +78,48 @@ async function placeOf(
   }
 }
 
-export async function listCreated(env: AppEnv, who: Session): Promise<ApiAnswer> {
+type Install = { account: string; url: string };
+
+/**
+ * アカウントごとの、リポジトリを足す GitHub の画面。App の名前は、動いている本体の Worker の様子を先に見る
+ * （画面から作った App の行があっても、環境の値の App で動いていることがある）
+ */
+async function installsOf(
+  env: AppEnv,
+  who: Session,
+  given: { named: readonly string[]; created: readonly { account: string; slug: string }[] },
+): Promise<Install[]> {
+  const self = who.login.toLowerCase();
+  const wanted = [...new Set([...who.accounts, ...given.named, self])];
+  const found = await env.DB.prepare(
+    "SELECT account, facts FROM worker_status WHERE account IN (SELECT value FROM json_each(?))",
+  )
+    .bind(JSON.stringify(wanted))
+    .all<{ account: string; facts: string }>();
+  const facts = new Map(found.results.map((row) => [row.account, parseFacts(row.facts)]));
+  const created = new Map(given.created.map((app) => [app.account, app.slug]));
+  return wanted.flatMap((account) => {
+    const worker = facts.get(account);
+    const stored = worker?.app === true ? null : (created.get(account) ?? null);
+    const slug = worker?.app_slug ?? stored;
+    // 名前が分からなくても、もう入っているアカウントなら、GitHub の一覧から選べる
+    if (slug === null && !who.accounts.includes(account)) return [];
+    return [
+      { account, url: installUrl(webUrl(env), { account, slug, personal: account === self }) },
+    ];
+  });
+}
+
+/** `named` は、ログインの前でも名前を見せるアカウント（worker.ts の loginAccounts） */
+export async function listCreated(
+  env: AppEnv,
+  who: Session,
+  named: readonly string[],
+): Promise<ApiAnswer> {
   const admin = isAdmin(env.CONSOLE_ADMINS, who.login);
-  return { status: 200, body: { admin, apps: admin ? await listApps(env) : [] } };
+  const created = await listApps(env);
+  const installs = await installsOf(env, who, { named, created });
+  return { status: 200, body: { admin, apps: admin ? created : [], installs } };
 }
 
 /**
@@ -189,6 +234,8 @@ export async function finishApp(
   const by = d.who.login.toLowerCase();
   const place = { account: asked.account, by, now: d.now, sessionKey: d.sessionKey };
   return (await storeApp(env, place, app))
-    ? { install: `${webUrl(env)}/apps/${app.slug}/installations/new` }
+    ? {
+        install: installUrl(webUrl(env), { account: app.owner, slug: app.slug, personal: false }),
+      }
     : { status: 409, error: "本体の Worker の公開鍵が無いので、App の値を置けませんでした" };
 }

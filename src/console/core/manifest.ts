@@ -29,11 +29,27 @@ export function appManifest(given: { account: string; workerUrl: string; console
     hook_attributes: { url: `${given.workerUrl}/github`, active: true },
     redirect_url: `${given.consoleUrl}/app/created`,
     callback_urls: [`${given.consoleUrl}/auth/callback`],
+    setup_url: `${given.consoleUrl}/app/installed/${given.account}`,
+    setup_on_update: true,
     public: false,
     default_permissions: MANIFEST_PERMISSIONS,
     default_events: WEBHOOK_EVENTS,
     request_oauth_on_install: false,
   };
+}
+
+/**
+ * App を入れる・見せるリポジトリを替える画面。もう入っていれば、GitHub がそのインストールの設定へ送る。
+ * `slug` が分からなければ、アカウントに入っている App の一覧（入っている App しか出ない）
+ */
+export function installUrl(
+  web: string,
+  at: { account: string; slug: string | null; personal: boolean },
+): string {
+  if (at.slug !== null) return `${web}/apps/${at.slug}/installations/new`;
+  return at.personal
+    ? `${web}/settings/installations`
+    : `${web}/organizations/${at.account}/settings/installations`;
 }
 
 /** 作成の画面。組織と個人のアカウントで、URL が違う */

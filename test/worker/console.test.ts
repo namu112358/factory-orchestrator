@@ -765,6 +765,46 @@ describe("GitHub App を作る前の確かめ", () => {
   });
 });
 
+describe("リポジトリを足す GitHub の画面", () => {
+  const installs = async (who: Call) => {
+    const answer = (await (await call("/api/apps", who)).json()) as {
+      installs: { account: string }[];
+    };
+    return answer.installs.filter((one) => one.account === "acme");
+  };
+  const factsAre = (facts: object) =>
+    env.DB.prepare("UPDATE worker_status SET facts = ? WHERE account = 'acme'")
+      .bind(JSON.stringify(facts))
+      .run();
+  const at = (path: string) => [{ account: "acme", url: `https://github.com${path}` }];
+
+  it("本体の Worker が動いている App の画面。名前が分からなければ、入っている App の一覧", async () => {
+    await ready();
+    const boss = await signIn("code-admin");
+    await back(boss, await begin(boss), "mcode-acme");
+    expect(await installs(boss), "画面から作った App。様子はまだ前のまま").toEqual(
+      at("/apps/factory-acme/installations/new"),
+    );
+    await factsAre({ app: true, app_slug: "placed-app" });
+    expect(await installs(boss), "環境の値の App で動いている").toEqual(
+      at("/apps/placed-app/installations/new"),
+    );
+    for (const facts of [{ app: true }, { app: true, app_slug: "../evil" }]) {
+      await factsAre(facts);
+      expect(await installs(boss)).toEqual(at("/organizations/acme/settings/installations"));
+    }
+  });
+
+  it("足した後に戻る道は、GitHub の付けた値を読まずに、そのアカウントの App で認可を通り直す", async () => {
+    const a = await signIn("code-a");
+    const back = await call("/app/installed/acme?installation_id=999&setup_action=update", a);
+    expect(back.status).toBe(302);
+    expect(back.headers.get("location")).toBe("/auth/login?account=acme");
+    const odd = await call("/app/installed/-", a);
+    expect(odd.headers.get("location"), "形の合わない名前は、画面の道として扱う").toBeNull();
+  });
+});
+
 describe("GitHub App を作る（App Manifest）", () => {
   const row = () => env.DB.prepare("SELECT * FROM github_apps WHERE account = 'acme'").first();
 
@@ -776,7 +816,13 @@ describe("GitHub App を作る（App Manifest）", () => {
     const started = await begin(boss);
     expect((await back(a, started, "mcode-acme")).status).toBe(403);
     expect(await row()).toBeNull();
-    expect(await (await call("/api/apps", a)).json()).toEqual({ admin: false, apps: [] });
+    expect(await (await call("/api/apps", a)).json()).toEqual({
+      admin: false,
+      apps: [],
+      installs: [
+        { account: "acme", url: "https://github.com/organizations/acme/settings/installations" },
+      ],
+    });
   });
 
   it("作成の画面へ送る中身は、本体の Worker の URL・権限・出来事を持つ、非公開の App の manifest", async () => {
@@ -794,6 +840,8 @@ describe("GitHub App を作る（App Manifest）", () => {
       hook_attributes: { url: `${WORKER}/github`, active: true },
       redirect_url: `${HOST}/app/created`,
       callback_urls: [`${HOST}/auth/callback`],
+      setup_url: `${HOST}/app/installed/acme`,
+      setup_on_update: true,
       public: false,
       default_permissions: MANIFEST_PERMISSIONS,
       default_events: WEBHOOK_EVENTS,

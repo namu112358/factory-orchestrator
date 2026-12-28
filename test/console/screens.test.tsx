@@ -170,6 +170,23 @@ describe("入り口", () => {
     expect(reread.getAttribute("href"), "ログインの後に初めて App を入れた人").toBe("/auth/login");
   });
 
+  it("「リポジトリを追加」は、選んでいるアカウントの GitHub App の画面を開く。入れるアカウントが無い人には、名前ごとに出す", async () => {
+    const installs = ["acme", "other"].map((account) => ({
+      account,
+      url: `https://github.com/apps/factory-${account}/installations/new`,
+    }));
+    const api = adminApi().on("GET /api/apps", { admin: false, apps: [], installs });
+    await openAt("/?account=acme");
+    const add = await screen.findByRole("link", { name: "リポジトリを追加" });
+    expect(add.getAttribute("href")).toBe(installs[0]?.url);
+    cleanup();
+
+    api.on("GET /api/me", { login: "dev-a", accounts: [], others: [] });
+    await openAt("/");
+    const install = await screen.findByRole("link", { name: "other に GitHub App を入れる" });
+    expect(install.getAttribute("href")).toBe(installs[1]?.url);
+  });
+
   it("アカウントを替えると URL に残り、そのアカウントを読む。入れない名前の URL は、最初のアカウントになる", async () => {
     adminApi()
       .on("GET /api/accounts/other/ports", portsAnswer({ repositories: ["Other/site"], ports: [] }))
@@ -555,7 +572,7 @@ describe("リポジトリ", () => {
 
   it("管理する人でなければ、今の動かし方を見せるだけで、切り替えも GitHub App も出さない", async () => {
     adminApi()
-      .on("GET /api/apps", { admin: false, apps: [] })
+      .on("GET /api/apps", { admin: false, apps: [], installs: [] })
       .on(
         `GET ${MODES}`,
         modesAnswer({ admin: false, repositories: [repository({ mode: "live" })] }),
@@ -759,7 +776,7 @@ describe("切り替えの記録と GitHub App", () => {
   });
 
   it("管理する人でなければ、URL を直に開いても App を作れない", async () => {
-    adminApi().on("GET /api/apps", { admin: false, apps: [] });
+    adminApi().on("GET /api/apps", { admin: false, apps: [], installs: [] });
     await openAt("/apps");
     expect(await screen.findByText(/扱えるのは、管理する人だけです/u)).toBeTruthy();
     expect(screen.queryByRole("button", { name: "GitHub App を作る" })).toBeNull();
@@ -769,7 +786,7 @@ describe("切り替えの記録と GitHub App", () => {
     const submit = vi.spyOn(HTMLFormElement.prototype, "submit").mockImplementation(() => {});
     const app = { account: "acme", slug: "factory-acme", updated_at: 0, updated_by: "boss" };
     const api = adminApi()
-      .on("GET /api/apps", { admin: true, apps: [app] })
+      .on("GET /api/apps", { admin: true, apps: [app], installs: [] })
       .on("PUT /api/apps", { error: "確かめて", warnings: ["もう App があります"] }, 409);
     await openAt("/apps");
     expect(
