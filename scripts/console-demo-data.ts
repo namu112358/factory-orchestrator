@@ -44,6 +44,15 @@ const ports = (keyId: string): Row[] => [
   ]),
 ];
 
+/** 起動したのに、仕事を取りに来なかった口。30 日より前の起動は画面に出ないので、時刻は今から数える */
+const unclaimedFire = (now: number): Row => [
+  `INSERT INTO routine_fire_attempts (repository, id, issue, run, job, result, http_status,
+     called_at, port)
+   VALUES ('acme/app', 'demo-unclaimed', 24, 1, 'implement', 'fired', 200, ?,
+     'login:demo-user/implement')`,
+  now - 60 * 60_000,
+];
+
 const labelRun = (issue: number, result: string, labels: string): Row => [
   `INSERT INTO issue_label_runs (repository, issue, result, labels, added, model, key_tail, calls,
      input_tokens, output_tokens, updated_at)
@@ -214,6 +223,7 @@ export const demoRows = (key: { keyId: string; publicJwk: string }, now: number)
   ],
   facts(now),
   ...ports(key.keyId),
+  unclaimedFire(now),
   ...checked("acme/app", 30, 4),
   // 合否のチェックだけが届かない（レビューは届く）
   ...checked("acme/website", 8, 3),

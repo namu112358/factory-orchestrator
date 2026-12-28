@@ -33,6 +33,9 @@ function lookOf(port: Port): Look {
   return result === "fired" ? GOOD : WAITING;
 }
 
+const UNCLAIMED =
+  "仕事を取らずに終わりました。Routine の指示文・環境・リポジトリを確かめてください";
+
 function fireText({ current, last }: Port): string {
   if (!current) return "鍵が替わったので、登録し直してください";
   if (last === null) return "まだ起動していません";
@@ -40,7 +43,8 @@ function fireText({ current, last }: Port): string {
   const result =
     last.result === null ? "結果なし" : (FIRE_RESULT_WORDS[last.result] ?? last.result);
   const job = JOB_WORDS[last.job] ?? last.job;
-  return `最後の起動: ${formatShortTime(last.called_at)}　${job}　${result}${status}`;
+  const fired = `最後の起動: ${formatShortTime(last.called_at)}　${job}　${result}${status}`;
+  return last.claimed === false ? `${fired}　${UNCLAIMED}` : fired;
 }
 
 function LastFire({ port }: Readonly<{ port: Port }>) {
