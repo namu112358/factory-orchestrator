@@ -25,8 +25,7 @@ export async function managedBy(
 
 /**
  * アカウントの全部のリポジトリに効く、連携の設定（Slack など）を変えてよいか（docs/design/console.md の「連携」）。
- * 台帳のどれかのリポジトリの Admin と、CONSOLE_ADMINS の人。台帳に無いリポジトリは数えない（組織の人が自分で作った
- * リポジトリの Admin というだけで、変えられるようにしない）
+ * 台帳のどれかのリポジトリの Admin と、CONSOLE_ADMINS の人。台帳に無いリポジトリは数えない
  */
 export async function managesAccount(
   env: PortsEnv,

@@ -74,7 +74,7 @@ async function valuesOf(own: PortKey | null, row: Row): Promise<Overlay> {
 
 /**
  * 自分のアカウント。鍵を替えた直後は、公開鍵の行がまだ前の鍵のもの（置き直すのは毎時）なので、App の持ち主か、
- * 環境に置いた名前で引く。どれでも分からなければ空
+ * 環境に置いた名前で引く。どれでも分からなければ、登録が無いのとは分けて、読めなかったものとして投げる
  */
 async function ownAccount(env: ConnectionEnv, own: PortKey | null): Promise<string> {
   const published = await env.DB.prepare("SELECT account FROM fire_port_keys WHERE key_id = ?")
@@ -82,7 +82,9 @@ async function ownAccount(env: ConnectionEnv, own: PortKey | null): Promise<stri
     .first<{ account: string }>();
   if (published !== null) return published.account;
   const owner = login(await appOwner(env, fetch))?.toLowerCase() ?? accountOf(env);
-  return owner || (env.GITHUB_REPOSITORY ?? "").trim().toLowerCase().split("/")[0] || "";
+  const account = owner || (env.GITHUB_REPOSITORY ?? "").trim().toLowerCase().split("/")[0];
+  if (!account) throw new Error("自分のアカウントが分かりません");
+  return account;
 }
 
 async function read(env: ConnectionEnv, own: PortKey | null): Promise<Overlay> {

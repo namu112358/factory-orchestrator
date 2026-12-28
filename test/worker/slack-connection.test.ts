@@ -238,6 +238,16 @@ describe("登録した値で動く本体の Worker", () => {
     });
   });
 
+  it("自分のアカウントが分からない間（App の持ち主も名前も無い）は、環境の値に戻さない", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    await connect();
+    const got = await withStoredConnections(worker(other, { GITHUB_REPOSITORY: "" }), NOW);
+    expect(connectionsUnknown(got)).toBe(true);
+    expect(got.SLACK_BOT_TOKEN).toBeUndefined();
+    await publish(other);
+    expect(connectionsUnknown(await withStoredConnections(worker(other), NOW + 1))).toBe(false);
+  });
+
   it("D1 を読めない間は、前に読めた値のまま動く。1 度も読めていなければ、環境の値で動かず、次の要求で読み直す", async () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     await connect();
