@@ -621,6 +621,34 @@ describe("オーケストレーターへ渡す", () => {
   });
 });
 
+describe("POST /signal をオーケストレーターに渡せないとき", () => {
+  beforeEach(clearRecords);
+
+  it("生存の知らせをオーケストレーターに渡せなければ 500。知らせの記録と、受け箱の出来事は残る", async () => {
+    const f = await Factory.create("live");
+    f.directorDown = true;
+    const sent = await f.sendAlive(1207, 1, "session-1207");
+
+    expect(sent).toEqual({
+      status: 500,
+      body: { error: "オーケストレーターへ渡せませんでした" },
+    });
+    expect(
+      await countRows(
+        "SELECT COUNT(*) AS n FROM session_signals WHERE session_id = ?",
+        "session-1207",
+      ),
+      "知らせの記録",
+    ).toBe(1);
+    const { results } = await env.DB.prepare(
+      "SELECT issue, event, forwarded_at FROM director_inbox WHERE delivery_id LIKE 'signal:%'",
+    ).all<{ issue: number; event: string; forwarded_at: number | null }>();
+    expect(results, "受け箱に 1 行").toHaveLength(1);
+    expect(results[0]).toMatchObject({ issue: 1207, forwarded_at: null });
+    expect(JSON.parse(results[0]!.event)).toMatchObject({ type: "heartbeat", run: 1 });
+  });
+});
+
 describe("POST /signal の鍵のヘッダ", () => {
   const OTLP_KEY = "test-otlp-key-injected-by-proxy";
   const send = (headers: Record<string, string>) =>

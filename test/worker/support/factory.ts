@@ -502,6 +502,14 @@ export class Factory {
 
   /** フックの生存の知らせ（PostToolUse）。issue・round を null にすると付けない */
   async heartbeat(issue: number | null, round: number | null, sessionId: string): Promise<number> {
+    return (await this.sendAlive(issue, round, sessionId)).status;
+  }
+
+  async sendAlive(
+    issue: number | null,
+    round: number | null,
+    sessionId: string,
+  ): Promise<{ status: number; body: unknown }> {
     const request = new Request("https://worker.example/signal", {
       method: "POST",
       headers: { "content-type": "application/json", authorization: `Bearer ${env.SIGNAL_KEY}` },
@@ -515,7 +523,8 @@ export class Factory {
         ...(round === null ? {} : { round }),
       }),
     });
-    return (await handleSignal(request, this.workerEnv())).status;
+    const response = await handleSignal(request, this.workerEnv());
+    return { status: response.status, body: await response.json() };
   }
 
   async claim(
