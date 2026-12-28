@@ -110,7 +110,7 @@ function LoginCard({ accounts }: Readonly<{ accounts: readonly string[] }>) {
             : "GitHub のアカウントで、入れるリポジトリを確かめます。"}
         </CardDescription>
       </CardHeader>
-      <CardContent className="grid gap-2">
+      <CardContent className="grid grid-cols-1 gap-2">
         {accounts.map((name) => (
           <a
             key={name}

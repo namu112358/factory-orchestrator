@@ -48,7 +48,7 @@ Access の値（4）は、Worker の URL が決まってから分かります。
 
 GitHub App の設定の General → Callback URL に、`https://<管理画面の Worker の URL>/auth/callback` を足します。「Request user authorization (OAuth) during installation」は入れません。
 
-手で作った App を持つアカウントがほかにもあれば、その App にも同じ Callback URL を足し、Client ID と Client secret を、管理画面の環境の `CONSOLE_SECRET_GITHUB_APP_CLIENTS` に `<アカウント>:<Client ID>:<Client secret>` の形で置きます（2 つ以上なら、改行かコンマで並べる）。配ると、ログインの前の画面と、左上の切り替えに、そのアカウントが出ます。既定の App が非公開なら、その持ち主でない人は、ここに置いたアカウントからしかログインできません。画面から作った App（8）には要りません。
+手で作った App を持つアカウントがほかにもあれば、その App にも同じ Callback URL を足し、Client ID と Client secret を、管理画面の環境の `CONSOLE_SECRET_GITHUB_APP_CLIENTS` に `<アカウント>:<Client ID>:<Client secret>` の形で置きます（2 つ以上なら、改行かコンマで並べる）。配ると、ログインの前の画面と、左上の切り替えに、そのアカウントが出ます。既定の App が非公開なら、その持ち主でない人は、ここに置いたか、画面から App を作ったアカウントでしかログインできません。画面から作った App（8）には要りません。
 
 ## 6. 確かめる
 
