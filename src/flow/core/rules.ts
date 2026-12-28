@@ -128,7 +128,7 @@ export const SONAR_CHECK = { name: "SonarCloud Code Analysis", appSlug: "sonarqu
  * `issue-link`（PR が Issue に結ばれているか。.github/workflows/issue-link.yml）は CI と同じ App が付けるが、CI_CHECK_NAMES でなくここに置く。
  * 入れていないリポジトリで、付かないチェックを待たせないため（ここのものは、付いたことのあるリポジトリでだけ欠けを数える）
  * Codacy は、指摘があると failure でなく action_required で終わる。コードを直せば通るので、`failsWith` で失敗と読む（ほかのチェックの
- * action_required は、人の承認待ち）。CodeScene の名前は、向き先のブランチの名前で終わる（`main` でないリポジトリでは数えない）
+ * action_required は、人の承認待ち）。CodeScene の名前の `(main)` は CodeScene の側が付ける（ほかの名前で付くリポジトリでは数えない）
  */
 export const GATE_CHECKS: readonly {
   name: string;
