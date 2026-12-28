@@ -24,8 +24,9 @@ export function InstalledNote({ names }: Readonly<{ names: readonly string[] }>)
         </span>
         <span>
           入れた直後なら、少し待って読み込み直してください。それでも消えなければ、インストールの知らせが届いていないことがあります。GitHub
-          App の設定の「Advanced」で、失敗した配送を送り直してください。本体の Worker
-          の環境の値だけで動くリポジトリは、動いていてもここに出ます。
+          App
+          の設定の「Advanced」で、失敗した配送を送り直してください（一覧に残っていなければ、管理する人が台帳に足します）。本体の
+          Worker の環境の値だけで動くリポジトリは、動いていてもここに出ます。
         </span>
       </AlertDescription>
     </Alert>

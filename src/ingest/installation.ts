@@ -66,10 +66,11 @@ async function requestLabels(env: InstallationEnv, added: readonly string[]): Pr
  */
 async function showToOwner(
   db: D1Database,
-  owner: string,
+  { person }: InstallationChange,
   repositories: readonly string[],
 ): Promise<void> {
-  if (repositories.length === 0) return;
+  const own = repositories.filter((repository) => ownerOf(repository) === person);
+  if (own.length === 0) return;
   try {
     await db
       .prepare(
@@ -79,7 +80,7 @@ async function showToOwner(
              UNION SELECT lower(value) FROM json_each(?2)))
          WHERE account = ?1`,
       )
-      .bind(owner, JSON.stringify(repositories))
+      .bind(person, JSON.stringify(own))
       .run();
   } catch (error) {
     console.error("入れたリポジトリを、管理画面の控えに足せませんでした", error);
@@ -114,7 +115,7 @@ export async function handleInstallation(
     const now = Date.now();
     const mode = modeOnInstall(adding.length, isPaused(env.DIRECTOR_MODE));
     const added = await addRepositories(env.DB, adding, mode, now);
-    if (change.person === account) await showToOwner(env.DB, account, adding);
+    await showToOwner(env.DB, change, adding);
     if (mode === "shadow") await requestLabels(env, added);
     const paused = await pauseRepositories(env.DB, change.remove, now);
     console.log("App のインストールの出来事で、台帳を書き換えました", delivery, { added, paused });
