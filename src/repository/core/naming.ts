@@ -6,6 +6,7 @@
 import * as v from "valibot";
 
 import {
+  BODY_CHECKS,
   CI_CHECK_NAMES,
   GATE_CHECKS,
   PULLFROG_APP_SLUG,
@@ -244,6 +245,9 @@ export function claimBranch(
 export function isCiCheck(name: unknown, naming: Naming = DEFAULT_NAMING): boolean {
   return typeof name === "string" && naming.ciChecks.includes(name);
 }
+
+export const isBodyCheck = (name: string | null): boolean =>
+  name !== null && BODY_CHECKS.includes(name);
 
 /** CI のほかに成功を求める App のチェック（rules.ts の GATE_CHECKS）。同じ名前でも、ほかの App が付けたものは数えない */
 export function isGateCheck(name: unknown, appSlug: unknown): boolean {

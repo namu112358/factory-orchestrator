@@ -117,7 +117,9 @@ describe("applyPlan（plan の台帳に書くことを、そのまま当てる�
     const p = plan(emptyLedger(ISSUE), observed(), T0);
     assert.equal(p.actions.filter((a) => a.type === "fire").length, 1);
     const next = applyPlan(emptyLedger(ISSUE), p.actions, T0, "someone");
-    assert.deepEqual(next.runs, [runRow({ run: 1, job: "implement", owner: "someone" })]);
+    assert.deepEqual(next.runs, [
+      runRow({ run: 1, job: "implement", owner: "someone", bodyOnly: false }),
+    ]);
     const again = plan(next, observed(), T0 + MIN);
     assert.equal(again.phase, "implementing");
     assert.equal(again.actions.filter((a) => a.type === "fire").length, 0);
