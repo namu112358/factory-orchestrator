@@ -151,6 +151,7 @@ describe("CODEOWNERS の当て方（ownedPaths）", () => {
 
   it("`?` は 1 文字、`**` を重ねた書き方も、すぐに答える", () => {
     assert.deepEqual(owned("/a?.ts @a", "ab.ts", "a.ts", "a/.ts"), ["ab.ts"]);
+    assert.deepEqual(owned("/constructor @a", "constructor"), ["constructor"]);
     const deep = "a/".repeat(60);
     assert.deepEqual(owned(`/${"**/".repeat(40)}z @a`, `${deep}b`, `${deep}z`), [`${deep}z`]);
   });

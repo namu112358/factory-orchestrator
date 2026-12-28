@@ -21,6 +21,10 @@ import {
 import { issueLabelRequestOf } from "../github/core/issue-label-request.ts";
 import { parentIssueRequestOf, parentReopenRequestOf } from "../github/core/parent-issue.ts";
 import { protectionsCheckRequestOf } from "../github/core/protections-check.ts";
+import {
+  PULL_ASSIGNEE_DELAY_SECONDS,
+  pullAssigneeRequestOf,
+} from "../github/core/pull-assignee.ts";
 import { pullRiskRequestOf } from "../github/core/pull-risk-request.ts";
 import { type PrFact, prFact } from "../github/core/pulls.ts";
 import { splitRequestOf } from "../github/core/split-approval.ts";
@@ -217,9 +221,9 @@ export async function handleGithub(
 
   await askIssueWrites(env, event, payload, delivery);
   await askLabels(env, event, payload, delivery);
-  await askEvidenceCheck(env, event, payload, delivery);
+  await askFollowUps(opened);
   await askApprovalCheck(env, event, payload, delivery);
-  await askPullRisk(env, { event, payload, delivery });
+  await askPullRisk(opened);
   await askProtectionsCheck(env, event, payload, delivery);
   await keepFindings(env, { event, payload, delivery, receivedAt }, (login) =>
     askWriter(env, login, fetcher, permissionTimeoutMs),
@@ -346,10 +350,7 @@ async function askLabels(
 }
 
 /** 積めなくても受け口は落とさない（この commit の判定の記録が抜けるだけ） */
-async function askPullRisk(
-  env: Env,
-  { event, payload, delivery }: { event: string; payload: unknown; delivery: string },
-): Promise<void> {
+async function askPullRisk({ env, event, payload, delivery }: OpenedEvent): Promise<void> {
   const request = pullRiskRequestOf(event, payload, namingOf(env).baseBranch);
   if (request === null) return;
   try {
@@ -359,21 +360,24 @@ async function askPullRisk(
   }
 }
 
-/** 積めなくても受け口は落とさない（証拠に印が付かないだけで、次の push か Ready でまた積む） */
-async function askEvidenceCheck(
-  env: Env,
-  event: string,
-  payload: unknown,
-  delivery: string,
-): Promise<void> {
-  const request = evidenceCheckRequestOf(event, payload);
-  if (request === null) return;
+/** 作った側の続きの操作（証拠の置き直し・担当者を足す）を待ってから確かめる頼み */
+function followUpsOf({ event, payload }: OpenedEvent): MessageSendRequest[] {
+  const evidence = evidenceCheckRequestOf(event, payload);
+  const assignee = pullAssigneeRequestOf(event, payload);
+  return [
+    ...(evidence ? [{ body: evidence, delaySeconds: EVIDENCE_CHECK_DELAY_SECONDS }] : []),
+    ...(assignee ? [{ body: assignee, delaySeconds: PULL_ASSIGNEE_DELAY_SECONDS }] : []),
+  ];
+}
+
+/** 積めなくても受け口は落とさない（証拠の印は次の push か Ready で、担当者は毎時の突き合わせで、また積む） */
+async function askFollowUps(opened: OpenedEvent): Promise<void> {
+  const requests = followUpsOf(opened);
+  if (requests.length === 0) return;
   try {
-    await env.GITHUB_SYNC_QUEUE.sendBatch([
-      { body: request, delaySeconds: EVIDENCE_CHECK_DELAY_SECONDS },
-    ]);
+    await opened.env.GITHUB_SYNC_QUEUE.sendBatch(requests);
   } catch (error) {
-    console.error("証拠の印の確かめを積めませんでした", delivery, request, error);
+    console.error("証拠の印・担当者の確かめを積めませんでした", opened.delivery, requests, error);
   }
 }
 

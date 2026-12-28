@@ -16,12 +16,12 @@ const anyDirectories: Step = (path, at) => [
   ...upTo(at + 1, path.length).filter((next) => path[next - 1] === "/"),
 ];
 
-const WILD: Readonly<Record<string, Step>> = {
-  "**/": anyDirectories,
-  "**": (path, at) => upTo(at, path.length),
-  "*": (path, at) => upTo(at, segmentEnd(path, at)),
-  "?": (path, at) => (at < segmentEnd(path, at) ? [at + 1] : []),
-};
+const WILD: ReadonlyMap<string, Step> = new Map([
+  ["**/", anyDirectories],
+  ["**", (path, at) => upTo(at, path.length)],
+  ["*", (path, at) => upTo(at, segmentEnd(path, at))],
+  ["?", (path, at) => (at < segmentEnd(path, at) ? [at + 1] : [])],
+]);
 
 const literal =
   (text: string): Step =>
@@ -34,7 +34,7 @@ function matcherOf(pattern: string): (path: string) => boolean {
     .replace(/^\//u, "")
     .replace(/\/$/u, "")
     .split(/(\*\*\/|\*\*|\*|\?)/u)
-    .map((part) => WILD[part] ?? literal(part));
+    .map((part) => WILD.get(part) ?? literal(part));
   // 途中か頭に / のある書き方だけが、リポジトリの根から始まる
   if (!pattern.slice(0, -1).includes("/")) steps.unshift(anyDirectories);
   // `docs/*` は直下だけに当たる。ほかは、当たった場所がディレクトリなら、その下にも当たる
