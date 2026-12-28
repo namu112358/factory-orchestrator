@@ -41,10 +41,10 @@ const busyUntil = (until: number, now: number): BeginFire => ({
 });
 
 /** 別の受け手が起動しているか、待たせている間なら、その終わりまで待たせる答え */
-const leaseWait = (row: FireRow | null, now: number): BeginFire | null =>
-  row === null || row.lease_until === null || row.lease_until <= now
-    ? null
-    : busyUntil(row.lease_until, now);
+const leaseWait = (row: FireRow | null, now: number): BeginFire | null => {
+  const until = row?.lease_until ?? null;
+  return until === null || until <= now ? null : busyUntil(until, now);
+};
 
 /** waitPort: 上限の待ちになるとき、待たせた口として残す名前（1 つに決まらなければ null） */
 type NextPort<P extends PortPick | null> = { pick: P; waitPort: string | null };
