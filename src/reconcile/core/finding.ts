@@ -59,7 +59,8 @@ const SUMMARY = /^落ちた検査: (?<tool>[\w-]{1,40})$/u;
 const NODE_TEST = "node:test";
 
 const TITLES: readonly { pattern: RegExp; tool: string }[] = [
-  { pattern: /^Fallow: (?<kind>.+)$/u, tool: "fallow" },
+  // 複雑さの題の終わりの (high) などは重さなので、規則の名前に入れない
+  { pattern: /^Fallow: (?<kind>.+?)(?: \(\w+\))?$/u, tool: "fallow" },
   { pattern: /^Qlty: (?<kind>.+)$/u, tool: "qlty" },
   { pattern: /Knip \/ (?<kind>.+)$/u, tool: "knip" },
   { pattern: /^(?<kind>[\w-]+\([\w/-]+\))$/u, tool: "oxlint" },

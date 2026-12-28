@@ -21,7 +21,6 @@
     ".github/actions/**/*.mjs",
     "test/**"
   ],
-  // @swc/core は dependency-cruiser が parser: "swc" で読み込む（.dependency-cruiser.cjs）。fallow は scripts/debt-gate.ts が
-  // node_modules/.bin から起こす。どちらも import されないので knip からは見えない
-  "ignoreDependencies": ["@swc/core", "fallow"]
+  // @swc/core は dependency-cruiser が parser: "swc" で読み込む（.dependency-cruiser.cjs）。import されないので knip からは見えない
+  "ignoreDependencies": ["@swc/core"]
 }

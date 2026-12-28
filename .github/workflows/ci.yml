@@ -117,13 +117,15 @@ jobs:
       - id: ast-grep
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: pnpm run lint:rules --format github || { pnpm run lint:rules; exit 1; }
-      # 負債の検査（scripts/debt-gate.ts）の土台。PR では merge commit の元（base の頭）、main への push では 1 つ前の commit。
+      # 負債の検査（fallow と qlty）の土台。PR では merge commit の元（base の頭）、main への push では 1 つ前の commit。
       # どちらも fetch-depth: 2 で取れている
       - id: fallow
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        run: pnpm run debt:fallow
-        env:
-          DEBT_BASE: HEAD^1
+        # Fallow の注釈の題には検査の名前が無いので足す（指摘の記録（src/reconcile/core/finding.ts）が、題で検査を見分ける）。
+        # 守りを弱める変更で落ちた理由は、標準では notice にしか出ないので、error にする（記録が読むのは error だけ）。
+        # bash と書くと pipefail が付き、sed に渡しても Fallow の合否で落ちる
+        shell: bash
+        run: pnpm exec fallow audit --base HEAD^1 --format github-annotations | sed -E -e 's/^(::[a-z]+ [^:]*title=)/\1Fallow%3A /' -e 's/^::notice::(Fallow. Gates. failed [^;]*guardrail-weakening)/::error title=Fallow%3A guardrail-weakening::\1/'
       - id: qlty
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: pnpm run debt:qlty
