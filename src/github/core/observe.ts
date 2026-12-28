@@ -525,7 +525,7 @@ export function nextConflictSha(
   pull: ObservedPull | null,
   knownConflictSha: string | null,
 ): string | null {
-  if (pull === null || pull.state !== "open") return null;
+  if (pull?.state !== "open") return null;
   if (pull.conflictPending) return knownConflictSha;
   return pull.conflict ? pull.headSha : null;
 }
