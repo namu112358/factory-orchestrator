@@ -8,6 +8,7 @@ import {
   DEFAULT_NAMING,
   isBodyCheck,
   isCiCheck,
+  conclusionOf,
   isGateCheck,
   isReviewBot,
   isReviewCheck,
@@ -284,7 +285,14 @@ export function pickPull(
   );
 }
 
-const FAILED = new Set(["failure", "timed_out"]);
+/** neutral・skipped・stale は、通ったとも落ちたとも読まない（ここに無い結論は、まだ） */
+const STATE_OF_CONCLUSION: ReadonlyMap<string | null, CheckState> = new Map([
+  ["success", "success"],
+  ["failure", "failure"],
+  ["timed_out", "failure"],
+  ["cancelled", "cancelled"],
+  ["action_required", "action_required"],
+]);
 
 const checkRunsShape = record({ check_runs: rows(checkRunShape) });
 
@@ -304,13 +312,7 @@ const countedAssociation = (association: string | null): boolean =>
 
 function stateOf(run: CheckRun): CheckState {
   if (run.status !== "completed") return "pending";
-  const c = run.conclusion;
-  if (c === "success") return "success";
-  if (c !== null && FAILED.has(c)) return "failure";
-  if (c === "cancelled") return "cancelled";
-  if (c === "action_required") return "action_required";
-  // neutral・skipped・stale は、通ったとも落ちたとも読まない（まだ）
-  return "pending";
+  return STATE_OF_CONCLUSION.get(conclusionOf(run)) ?? "pending";
 }
 
 /** 強い順（まとめは、含まれるいちばん強いもの） */
