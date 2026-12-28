@@ -15,7 +15,7 @@ type LabelRow = {
 };
 
 /** オーケストレーターが渡すもの */
-export type LabelStoreHost = {
+type LabelStoreHost = {
   /** オーケストレーターの数える包み */
   sql: SqlExec;
   /** 人待ちの理由のラベルを書き終えた・外し終えた時刻を台帳に書く */
