@@ -353,7 +353,7 @@ function mergedPhase(e: PullFacts, head: string): Partial_ {
  * 過ぎたら人待ち
  */
 function unseenPhase({ lastMade, now, raise }: PullFacts): Partial_ | null {
-  if (lastMade === null || lastMade.endedAt === null) return null;
+  if (typeof lastMade?.endedAt !== "number") return null;
   const due = lastMade.endedAt + OUTSIDE_DEADLINE_MS;
   if (now < due) return { phase: "review-wait", nextAt: due };
   return raise("pr-missing", lastMade.run, null);
@@ -368,6 +368,23 @@ function pullFactPhase(e: PullFacts): Partial_ | null {
   if (pull.state === "closed") return closedPullWait(pull, raise);
   if (e.holdingDue !== null) return { phase: "review-wait", nextAt: e.holdingDue };
   return pullPhase(e.runs, e.waits, pull, e.headSeenAt, e.now, raise);
+}
+
+/** seen: 見えている PR（今の PR でなくても入る） */
+type NextFacts = Pick<Ended, "runs" | "last" | "raise"> & {
+  seen: ObservedPull | null;
+  flags: LabelFlags;
+  labels: readonly string[];
+  autoRefine: boolean;
+};
+
+/** 「8.」の判定 */
+function nextPhase({ runs, last, raise, seen, flags, labels, autoRefine }: NextFacts): Partial_ {
+  const fresh = autoRefine && runs.length === 0 && seen === null;
+  const next = nextWork(flags, last, fresh, labels);
+  if (next) return next;
+  const waited = last === null ? null : raise("missing", last.run, null);
+  return waited ?? { phase: "human-driven" };
 }
 
 /**
@@ -607,14 +624,9 @@ function derive(ledger: Ledger, obs: Observed, now: number, autoRefine: boolean)
   if (fact) return result(fact);
 
   // 8. 次の仕事
-  const fresh = autoRefine && runs.length === 0 && obs.pull === null;
-  const next = nextWork(f, last, fresh, obs.labels);
-  if (next) return result(next);
-  if (work.length > 0) {
-    const waited = raise("missing", last?.run ?? null, null);
-    if (waited) return result(waited);
-  }
-  return result({ phase: "human-driven" });
+  return result(
+    nextPhase({ runs, last, raise, seen: obs.pull, flags: f, labels: obs.labels, autoRefine }),
+  );
 }
 
 /** 起こし直した回数。宛先違いで断られた回は、着手していないので数えない（人が解いてからも動かなければ、もう一度起こす） */
