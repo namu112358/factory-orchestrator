@@ -13,7 +13,7 @@
 
 ## Mergify と違うところ
 
-- 当たる決まりの無い PR は、neutral でなく success にする（commit status に neutral が無い）。
+- 当たる決まりの無い PR は、commit status では neutral でなく success にする（neutral が無い）。App のチェックは、Mergify と同じ neutral にする。
 - 当たる決まりが 1 つも無い PR は、`auto_merge_conditions` に合っても列に入れない。Mergify は列に入れ、`queue_conditions` で決める。Factory はそれを読まないので、確かめるものが無いまま入れないようにした。すべての PR に当てる決まりは `if: true` と書く。
 - `queue-position` は、いつも列にいない（`-1`）とみなす。列にいる間に外す条件も当て続けるので、厳しい側になる。
 - 本文の `Depends-On`・`Merge-After` は判定できないので、書いてあれば止める。
