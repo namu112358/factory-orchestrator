@@ -207,6 +207,13 @@ describe("自分の上限", () => {
     expect(await screen.findByText(/既定より多くするには、自分の起動用 API を登録/u)).toBeTruthy();
   });
 
+  it("既定がまだ分からなくても、前に選んだ数は出す", async () => {
+    const limits = { implement: null, "refine-scope": 2, "refine-priority": 1 };
+    api().on(`GET ${LIMITS}`, limitsAnswer({}, { limits })).on(`GET ${OWN}`, ownAnswer(4, false));
+    await openAt("/");
+    expect((await ownChoice()).value).toBe("4");
+  });
+
   it("自分の数を読めなくても、リポジトリの数は使える", async () => {
     api().on(`GET ${OWN}`, { error: "マイグレーションがまだです" }, 503);
     await openAt("/");

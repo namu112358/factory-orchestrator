@@ -37,14 +37,17 @@ export function OwnLimit({ account, row, work, choices }: Props) {
   const mine = data?.repositories.find((r) => r.repository === row.repository);
   if (data === undefined || mine === undefined) return null;
   const shared = row.limits[work.kind];
+  const own = mine.limits[work.kind];
   return (
     <Choice
       account={account}
       repository={row.repository}
       work={work}
       shared={shared}
-      own={mine.limits[work.kind]}
-      choices={choices.filter((n) => data.registered || (shared !== null && n <= shared))}
+      own={own}
+      choices={choices.filter(
+        (n) => data.registered || n === own || (shared !== null && n <= shared),
+      )}
     />
   );
 }
@@ -107,7 +110,9 @@ export function OwnLimitNote({ account }: Readonly<{ account: string }>) {
   if (data === undefined) return null;
   return (
     <p className="text-xs text-muted-foreground">
-      「自分」は、あなたが着手を頼んだ Issue と、あなたが担当の Issue だけに効きます。
+      「自分」は、あなたの Issue
+      だけに効きます。着手を頼んだ人・担当者・作った人の順に見て、最初に当たる人の Issue
+      と数えます。
       {!data.registered &&
         "既定より多くするには、自分の起動用 API を登録してください（増えた分が、自分の Claude のアカウントで動くようにするため）。"}
     </p>
