@@ -8,6 +8,8 @@ import { type IssueRow, liveTouches, parseList } from "./plan-store.ts";
 
 type PlanSql = Pick<SqlStorage, "exec">;
 
+type TouchPull = { state: string; headSha: string; attended?: unknown };
+
 export type OverlapHold = { held: (job: Job) => boolean; overlapWith: () => number[] };
 
 /** 実装の起動を、重なりで待たせるか。estimate が null（見積もりが無い・関門が切）なら待たせない */
@@ -40,7 +42,7 @@ export function noteTouch(
   input: {
     issue: number;
     head: IssueRow;
-    pull: { state: string; headSha: string } | null;
+    pull: TouchPull | null;
     touch: ObservedTouch | undefined;
     /** この見直しで決めたこと（fired: 起動した仕事） */
     decided: { phase: Phase; job: Job | null; fired: Job | undefined; turn: Turn };
@@ -74,13 +76,17 @@ const enteredImplementWait = (head: IssueRow, decided: NoteInput["decided"]): bo
   decided.job === "implement" &&
   !(head.turn === "waiting" && head.job === "implement");
 
+/** 会話で進めた PR は、変更ファイルを読まないので重なりに数えない */
+const countedPull = (pull: TouchPull | null): TouchPull | null =>
+  pull?.state === "open" && pull.attended === undefined ? pull : null;
+
 function recordOf(
   { pull, touch, decided }: NoteInput,
   before: { files: string[] | null; sha: string | null },
 ): ReturnType<typeof touchRecord> {
   const files = touch?.files ?? null;
   return touchRecord({
-    pull: pull?.state === "open" ? pull : null,
+    pull: countedPull(pull),
     read: files === null ? null : { sha: files.sha, files: files.paths },
     before,
     estimate: touch?.estimate ?? null,

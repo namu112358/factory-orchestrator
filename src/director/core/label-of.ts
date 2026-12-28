@@ -117,9 +117,17 @@ export type LabelWant =
 
 /**
  * この仕事のまとまりと AI の回のかかわり。none: このまとまりの回が台帳に無い（人が自分で進めている）・ran: 回がある（作業中に
- * オーケストレーターが state:working を書いた）・merged: AI の回が作った PR がマージされ、Issue が開いたまま
+ * オーケストレーターが state:working を書いた）・merged: AI の回が作った PR がマージされ、Issue が開いたまま・
+ * settled-*: 会話で進めた PR の人待ちを解き、会話に戻した（オーケストレーターが付けた、その理由のラベルも外す）
  */
-export type Stake = "none" | "ran" | "merged";
+export type Stake = "none" | "ran" | "merged" | `settled-${WaitKind}`;
+
+const DROPS: Readonly<Record<Exclude<Stake, "none">, StatusLabel[]>> = {
+  ran: [LABELS.working],
+  merged: [LABELS.working, LABELS.implement],
+  "settled-answer": [LABELS.working, LABELS.answer],
+  "settled-help": [LABELS.working, LABELS.help],
+};
 
 const set = (label: StatusLabel | null, also: StatusLabel[] = []): LabelWant => ({
   kind: "set",
@@ -132,9 +140,7 @@ const set = (label: StatusLabel | null, also: StatusLabel[] = []): LabelWant => 
  * 無ければ、人が付けたものとして触らない）。merged なら着手の合図 next:implement も外す（仕事のまとまりを終える。Issue は閉じない）
  */
 function afterRuns(stake: Stake): LabelWant {
-  if (stake === "merged") return { kind: "drop", labels: [LABELS.working, LABELS.implement] };
-  if (stake === "ran") return { kind: "drop", labels: [LABELS.working] };
-  return { kind: "keep" };
+  return stake === "none" ? { kind: "keep" } : { kind: "drop", labels: DROPS[stake] };
 }
 
 function humanWaitLabel(wait: WaitKind | null, sink: Sink, stake: Stake): LabelWant {

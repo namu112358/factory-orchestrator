@@ -71,6 +71,8 @@ export type FakePull = {
   state: "open" | "closed";
   draft: boolean;
   mergedAt: string | null;
+  /** 向き先（既定は main） */
+  base?: string;
   fork?: boolean;
   /**
    * `GET /pulls/{n}` の答えの `mergeable`・`mergeable_state`。一覧の答えには入れない（本物と同じ）。
@@ -459,6 +461,7 @@ export class FakeGithub {
       mergeable: p.mergeable === undefined ? true : p.mergeable,
       mergeable_state: p.mergeableState ?? "clean",
       user: { login: p.author ?? "n-factory-orchestrator[bot]" },
+      labels: this.labelsOf(p.number).map((name) => ({ name })),
       assignees: (p.assignees ?? []).map((login) => ({ login })),
       requested_reviewers: (p.requested ?? []).map((login) => ({ login })),
       ...this.repos(p),
@@ -535,7 +538,7 @@ export class FakeGithub {
         sha: p.sha,
         repo: { full_name: p.fork ? "stranger/repo" : FAKE_REPOSITORY },
       },
-      base: { ref: "main", repo: { full_name: FAKE_REPOSITORY } },
+      base: { ref: p.base ?? "main", repo: { full_name: FAKE_REPOSITORY } },
     };
   }
 

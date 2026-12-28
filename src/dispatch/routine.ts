@@ -7,7 +7,7 @@ import { ASSESS_GUIDE, JOB_GUIDES } from "../flow/guides.ts";
 import type { RejectReason } from "../ingest/core/rejection.ts";
 import { checkKey, credential } from "../ingest/ingest.ts";
 import { reject, rejectJson } from "../ingest/rejection.ts";
-import { claimBranch, claimTools } from "../repository/core/naming.ts";
+import { claimBranch, claimTools, type Naming, safeBranch } from "../repository/core/naming.ts";
 import { labelInstructionsOf } from "../repository/label-instructions.ts";
 import { namingOf } from "../repository/naming.ts";
 import { chosenMergeMode } from "../repository/repository.ts";
@@ -110,6 +110,18 @@ async function guidesOf(env: Env): Promise<Record<string, string>> {
   }
 }
 
+/** pull: 会話で進めた PR の直しなら、その PR の番号（docs/jobs/fix.md の「会話で進めた PR の衝突を解く」） */
+function branchOf(
+  issue: number,
+  { attendedRef, pullRef, owner }: Extract<ClaimResult, { claimed: true }>,
+  naming: Naming,
+): { branch: string; pull?: number } {
+  const attended = attendedRef ?? null;
+  return safeBranch(attended)
+    ? { branch: attended, pull: issue }
+    : { branch: claimBranch(issue, naming, { pullRef, login: owner }) };
+}
+
 /** 取れた回に返す、仕事の中身 */
 function workOf(
   input: ClaimInput,
@@ -124,7 +136,7 @@ function workOf(
     issue: input.issue,
     run: input.run,
     job: result.job,
-    branch: claimBranch(input.issue, naming, { pullRef: result.pullRef, login: result.owner }),
+    ...branchOf(input.issue, result, naming),
     base: naming.baseBranch,
     token: result.token,
     // 呼ばれた `/claim` の隣（リポジトリの頭 `/r/<owner>/<name>` を保つ）

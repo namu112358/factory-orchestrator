@@ -160,11 +160,9 @@ export class Director extends DurableObject<Env> {
       limits: () => limitsOf(this.scope.env),
       naming: () => namingOf(this.scope.env),
       nextLabelSeq: (issue) => this.labels.nextLabelSeq(issue),
-      currentOwner: (issue) => this.owners.currentOwner(issue),
-      runOwner: (issue) => this.owners.runOwner(issue),
-      fixRunOwner: (issue) => this.owners.fixRunOwner(issue),
+      owners: () => this.owners,
       fireHold: (issue, work, now) => this.fires.fireHold(issue, work, now),
-      knownRefs: (issue) => this.pulls.knownRefs(issue),
+      pulls: () => this.pulls,
       runFloor: (issue) => this.scope.floors.floor(this.sql, issue),
       enterHuman: (issue, why, now) => this.humans.enter(issue, why, now),
       question: (issue, run) => this.claims.question(issue, run),
@@ -352,8 +350,8 @@ export class Director extends DurableObject<Env> {
   private receiveSync(delivery: Delivery, now: number): ReceiveResult {
     if (!this.noteDelivery(delivery, now)) return { duplicate: true, accepted: false };
     const issue = delivery.issue > 0 ? delivery.issue : (delivery.pull?.issue ?? 0);
-    const moved = delivery.baseMoved === true ? this.planner.baseMoved(now) : 0;
-    if (issue <= 0) return { duplicate: false, accepted: moved > 0 };
+    const moved = this.planner.moved(delivery, now);
+    if (issue <= 0) return { duplicate: false, accepted: moved };
     return this.signalIssue(delivery, issue, now);
   }
 

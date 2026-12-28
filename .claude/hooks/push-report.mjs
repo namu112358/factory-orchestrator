@@ -3,7 +3,7 @@
 // Stop でターンの終わりに動く。Stop でも送るのは、AI の回では、PR が push の後に `/done` の中でできるため（docs/jobs/implement.md）。
 // 手元で直した指摘は CI に出ないので、どの段が何回・何を止めたかを、後から数えられるようにする。
 // 送れなくても作業は止めない。記録は手元に残るので、次に外へ送ったときに送り直す。
-// 書くのは PR だけ。Issue に書くと、オーケストレーターが人の答えと数えて仕事を再開する（src/github/core/answer.ts）。
+// 印（markerOf）を替えるときは、オーケストレーターが人の答えと数えないように、src/github/core/schema.ts の MARK も合わせる。
 
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";

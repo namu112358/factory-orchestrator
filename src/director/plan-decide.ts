@@ -184,7 +184,7 @@ export class PlanDecide {
         case "ready": {
           readyKey = `${a.pr}:${a.sha}`;
           if (head.ready_key !== readyKey) {
-            const runOwner = this.host.runOwner(issue);
+            const runOwner = this.host.owners().runOwner(issue);
             const ready = { issue, pr: a.pr, sha: a.sha, owner: runOwner, review: a.review };
             send({ type: "ready", ...ready });
           }
@@ -242,7 +242,7 @@ export class PlanDecide {
       head,
     );
     const fire = p.actions.find((a) => a.type === "fire");
-    const owner = fire ? this.host.fixRunOwner(issue) : null;
+    const owner = fire ? this.host.owners().fixRunOwner(issue) : null;
     const next = applyPlan(ledger, p.actions, now, owner);
     this.engine.save(next);
     noteAutoPick(this.sql, p, now);

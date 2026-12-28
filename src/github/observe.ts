@@ -5,7 +5,8 @@
 import { RequestError } from "@octokit/request-error";
 
 import type { Naming } from "../repository/core/naming.ts";
-import { type GithubClient, githubClient } from "./client.ts";
+import type { GithubClient } from "./client.ts";
+import { readAttended } from "./core/attended.ts";
 import { needsLinkedRead } from "./core/linked.ts";
 import {
   authorToAsk,
@@ -25,14 +26,13 @@ import {
 import type { RateLimit } from "./core/rate-limit.ts";
 import { pageRows } from "./core/schema.ts";
 import { estimateOfIssue, pullFilesOf } from "./core/touches.ts";
-import { readToken, type ReadTokenEnv } from "./read-token.ts";
+import type { ReadTokenEnv } from "./read-token.ts";
+import { repositoryClient, type RepositoryClient as Reader } from "./repository-client.ts";
 
 /** 読むのに使う設定（どれも任意。生成した Env の型には無い） */
 export type ReadEnv = ReadTokenEnv;
 
 export const READ_TIMEOUT_MS = 10_000;
-
-const REPOSITORY = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u;
 
 /**
  * 書き手の書き込みの権限を答える口。writer は、聞けなければ null。
@@ -110,8 +110,6 @@ function readErrorOf(error: unknown, path: string): ReadError {
     failedOutcome(response),
   );
 }
-
-type Reader = { client: GithubClient; repo: { owner: string; repo: string } };
 
 /** ブランチ（core の candidateRefs）の PR の一覧。名前ごとに 1 回 */
 async function readBranchPulls(
@@ -288,8 +286,60 @@ async function readLinked(
   return page.data;
 }
 
+type OnRateLimit = (rate: RateLimit) => void;
+type Via = { fetcher: typeof fetch; onRateLimit: OnRateLimit | undefined };
+
+const NOT_CONFIGURED: ObservedRead = {
+  outcome: "skipped",
+  detail: "GITHUB_READ_TOKEN か GITHUB_REPOSITORY がありません",
+  calls: 0,
+  observed: null,
+};
+
+/** 読む相手を作り、読んだ回数を数え、読めなかったことを答えの形にそろえる */
+async function reading(
+  env: ReadEnv,
+  { fetcher, onRateLimit }: Via,
+  read: (reader: Reader, count: { calls: number }) => Promise<ObservedRead>,
+): Promise<ObservedRead> {
+  const reader = await repositoryClient(env, fetcher, {
+    userAgent: "routines-metrics-director",
+    timeoutMs: READ_TIMEOUT_MS,
+    onRateLimit,
+  });
+  if (reader === null) return NOT_CONFIGURED;
+  const count = { calls: 0 };
+  watchRequests(reader.client, () => {
+    count.calls++;
+  });
+  try {
+    return await read(reader, count);
+  } catch (error) {
+    if (!(error instanceof ReadError)) throw error;
+    return { outcome: error.outcome, detail: error.message, calls: count.calls, observed: null };
+  }
+}
+
+/** 会話で進めた PR の今の姿を読む（1 回） */
+export function readAttendedPull(
+  env: ReadEnv,
+  pr: number,
+  naming: Naming,
+  via: Via,
+): Promise<ObservedRead> {
+  return reading(env, via, async (reader, count) => {
+    const { client, repo } = reader;
+    const route = "GET /repos/{owner}/{repo}/pulls/{pull_number}";
+    const { data } = await client.request(route, { ...repo, pull_number: pr });
+    const observed = readAttended(data, naming);
+    return observed === null
+      ? { outcome: "not-found", detail: "PR の答えを読めません", calls: count.calls, observed }
+      : { outcome: "ok", detail: null, calls: count.calls, observed };
+  });
+}
+
 /** 要求ごとに onRequest を呼び、失敗は ReadError にそろえる */
-function watchRequests(client: ReturnType<typeof githubClient>, onRequest: () => void): void {
+function watchRequests(client: GithubClient, onRequest: () => void): void {
   client.hook.wrap("request", async (request, options) => {
     onRequest();
     try {
@@ -317,7 +367,7 @@ function watchRequests(client: ReturnType<typeof githubClient>, onRequest: () =>
  * 答えは Observed.linkedPull）
  * onRateLimit には、答え（失敗も）ごとに、読みのトークンの枠の残りを渡す（トークンを作る呼び出しは別の枠なので渡さない）
  */
-export async function readObserved(
+export function readObserved(
   env: ReadEnv,
   issue: number,
   naming: Naming,
@@ -331,35 +381,12 @@ export async function readObserved(
     touchSha?: string | null;
     askAuthor?: boolean;
     wantLinked?: "signal" | "any" | null;
-    onRateLimit?: (rate: RateLimit) => void;
+    onRateLimit?: OnRateLimit;
   } = {},
 ): Promise<ObservedRead> {
-  const token = await readToken(env, fetcher);
-  const repository = env.GITHUB_REPOSITORY ?? "";
-  if (!token || !REPOSITORY.test(repository)) {
-    return {
-      outcome: "skipped",
-      detail: "GITHUB_READ_TOKEN か GITHUB_REPOSITORY がありません",
-      calls: 0,
-      observed: null,
-    };
-  }
-  const [owner = "", name = ""] = repository.split("/");
-  const repo = { owner, repo: name };
-  const client = githubClient({
-    token,
-    fetcher,
-    userAgent: "routines-metrics-director",
-    baseUrl: env.GITHUB_API_URL,
-    timeoutMs: READ_TIMEOUT_MS,
-    onRateLimit: from.onRateLimit,
-  });
-  const reader = { client, repo };
-  let calls = 0;
-  watchRequests(client, () => {
-    calls++;
-  });
-  try {
+  const { onRateLimit } = from;
+  return reading(env, { fetcher, onRateLimit }, async (reader, count) => {
+    const { client, repo } = reader;
     const issueJson = (
       await client.request("GET /repos/{owner}/{repo}/issues/{issue_number}", {
         ...repo,
@@ -372,19 +399,21 @@ export async function readObserved(
     const row = pickPull(pulls, issue, naming);
     const detail = await readPullDetail(row, from.knownGates, reader);
     const { writers, asked } = await askReviewWriters(detail.reviews, row, naming, from.isWriter);
-    calls += asked;
+    count.calls += asked;
     const author = await authorWriter(issueJson, row, from);
-    if (author.asked) calls++;
+    if (author.asked) count.calls++;
     const base = { issue: issueJson, pulls, ...detail, writers, authorWriter: author.writer };
     const reads = { ...base, linked: await readLinked(issueJson, row, from, reader) };
     const observed =
       row === null ? observe(reads, naming) : await readMore(reads, row, naming, reader);
     if (observed === null)
-      return { outcome: "not-found", detail: "Issue ではありません", calls, observed: null };
+      return {
+        outcome: "not-found",
+        detail: "Issue ではありません",
+        calls: count.calls,
+        observed: null,
+      };
     const touch = await readTouch(issueJson, row, from, reader);
-    return { outcome: "ok", detail: null, calls, observed, touch };
-  } catch (error) {
-    if (!(error instanceof ReadError)) throw error;
-    return { outcome: error.outcome, detail: error.message, calls, observed: null };
-  }
+    return { outcome: "ok", detail: null, calls: count.calls, observed, touch };
+  });
 }

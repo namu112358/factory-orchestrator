@@ -16,6 +16,7 @@ import * as prereview from "../../.claude/hooks/prereview-record.mjs";
 import * as pushCheck from "../../.claude/hooks/push-check.mjs";
 // @ts-expect-error: フックは依存を持たない .mjs（型の宣言は無い）
 import * as pushReport from "../../.claude/hooks/push-report.mjs";
+import { readEvent } from "../../src/github/core/schema.ts";
 
 const { findings, record, redact, saveVerdict, verdictOf } = store;
 const { commentBody, isDue, markerOf, MAX_DETAILS, report } = pushReport;
@@ -477,5 +478,11 @@ describe("PR のコメント（push-report）", () => {
     assert.ok(long.length < 65_536);
     assert.match(long, /検査（lint） \| 50 \|/u);
     assert.ok(long.includes("49番") && !long.includes("\n0番"));
+  });
+
+  it("オーケストレーターは、人の資格で書いた記録を、人の答えと数えない", () => {
+    const marked = (body: string) => readEvent({ comment: { body } }).comment.marked;
+    assert.equal(marked(commentBody([], markerOf(randomUUID()))), true);
+    assert.equal(marked("両方残してください"), false);
   });
 });
