@@ -125,25 +125,42 @@ function codeOwnersPattern(source: string, owner: string): string {
 /** 本体の Worker が、PR を作る bot と同じ App の名前で書く */
 const CLASS_CHECK = `check-success=@${ROUTINE_PR_AUTHOR.replace("[bot]", "")}/${APPROVAL_CHECK_NAME}`;
 
-/** 1 つでも欠ければ投げる */
-function checkGates(c: MergifyConfig): void {
-  const sections = {
-    protect: c.protection.if,
-    auto: c.autoMerge,
-    queue: c.queue.queue,
-    merge: c.queue.merge,
-  };
+function checkTopKeys(c: MergifyConfig): void {
   assert.deepEqual(
     c.top.toSorted(byCodeUnit),
     [
       "commands_restrictions",
       "merge_protections",
       "merge_protections_settings",
+      "merge_queue",
       "priority_rules",
       "queue_rules",
     ],
     "一番上の鍵",
   );
+}
+
+function checkBatches(c: MergifyConfig): void {
+  // 版の PR をほかの PR とまとめると、先頭に出して遅れを見る決まり（#commits-behind=0）が効かない
+  const several = { min: "1", max: "5" };
+  assert.deepEqual(
+    [c.queue, c.ownerQueue, c.releaseQueue].map((q) => q.batchSize),
+    [several, several, undefined],
+    "まとめて試す数",
+  );
+  assert.deepEqual(c.mergeQueue, { max_parallel_checks: "3" }, "同時に試す数");
+}
+
+/** 1 つでも欠ければ投げる */
+function checkGates(c: MergifyConfig): void {
+  checkTopKeys(c);
+  checkBatches(c);
+  const sections = {
+    protect: c.protection.if,
+    auto: c.autoMerge,
+    queue: c.queue.queue,
+    merge: c.queue.merge,
+  };
   assert.equal(
     c.protectionCount,
     7,
@@ -481,6 +498,10 @@ describe("A. Mergify の門を縛る（.mergify.yml）", () => {
       ["- e: f\n    g: h", "1 行: 読み残し"],
       ["a: b\nfoo", "2 行: 鍵の行でない foo"],
       ["a:", "1 行: a が空"],
+      ["a:\nb: c", "1 行: a が空"],
+      ["a: b\na: [c]", "2 行: 同じ鍵 a"],
+      ["- x\n- e: f\n  e: g", "3 行: 同じ鍵 e"],
+      ["- x\n- e:\n  f: g", "2 行: e が空"],
     ]) {
       assert.throws(() => parseYaml(text), { message });
     }

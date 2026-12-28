@@ -92,7 +92,7 @@ export function checkResultStatement(
 }
 
 /** human: GitHub の User・other: ほかの bot など */
-export type ReviewerKind = "pullfrog" | "human" | "other";
+type ReviewerKind = "pullfrog" | "human" | "other";
 
 /**
  * pull_request_review の submitted だけ。blocking・nonblocking・parsed は countFindings の答え（本文のある Pullfrog のレビュー
@@ -115,10 +115,10 @@ export type ReviewFact = {
 
 export type PrFact = PullFact | CheckFact | ReviewFact;
 
-export type RevisionKey = { pr: number; sha: string };
+type RevisionKey = { pr: number; sha: string };
 
 /** parsed が 0 のときは、読めない書式なので件数を null にする（0 件と区別する） */
-export type Findings = { blocking: number | null; nonblocking: number | null; parsed: 0 | 1 };
+type Findings = { blocking: number | null; nonblocking: number | null; parsed: 0 | 1 };
 
 /** このリポジトリのブランチで、設定の形に合う PR だけ。fork は null */
 const pullBranch = (pull: Pull | null, naming: Naming) =>

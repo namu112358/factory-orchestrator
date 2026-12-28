@@ -27,7 +27,7 @@ const OTHER_OP = "other";
 
 type Tracked = { cursor: SqlStorageCursor<Record<string, SqlStorageValue>>; op: string };
 
-export type OpWrite = { op: string } & OpRows;
+type OpWrite = { op: string } & OpRows;
 
 /**
  * オーケストレーターの SQLite の読み書きの行を、UTC の日と動きごとに数える薄い包み。

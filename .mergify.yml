@@ -158,9 +158,19 @@ priority_rules:
     priority: high
     allow_checks_interruption: true
 
+# 試しの検査は 1 本で GitHub Actions の 5 ジョブ（始めの 30 秒ほどは CodeQL の 2 つも）を使う。既定の 5 本を同時に流すと、同時 20 ジョブの枠を列だけで超え、ほかの PR の検査も
+# 待たせる（#1285 が時間切れで外れた）。3 本までにし、埋まっている間に並んだ PR は、下の batch_size でまとめて試す
+merge_queue:
+  max_parallel_checks: 3
+
 queue_rules:
   - name: default
     merge_method: squash
+    # すいていれば 1 本ずつ、混んだら 5 本までを 1 回で試す。落ちたら Mergify が分けて試し直し、原因の PR だけを外す。版の PR の列には
+    # 置かない（1 本だけで、検査も待たない）
+    batch_size:
+      min: 1
+      max: 5
     # 既定（auto）は最近の実行の長さから決まり（10 分 30 秒だった）、GitHub Actions のジョブが順番を待っているだけの PR を外す（#1285）
     checks_timeout: 45 min
     queue_conditions:
@@ -217,6 +227,9 @@ queue_rules:
   # できないので、Approve は求めない。番人のパスに当たるか区分の重い PR は、持ち主のコメントでだけ入る（auto_merge_conditions）
   - name: owner
     merge_method: squash
+    batch_size:
+      min: 1
+      max: 5
     checks_timeout: 45 min
     queue_conditions:
       - base=main

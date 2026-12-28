@@ -5,10 +5,10 @@ import type { SqlExec } from "./sql-meter.ts";
 /** D1 に書けない間に、送り待ちの数をログに出す間隔（書けなくなったときは、すぐ出す） */
 const D1_LOG_INTERVAL_MS = 10 * 60_000;
 
-export type D1Row = { failing: number; since: number; error: string | null };
+type D1Row = { failing: number; since: number; error: string | null };
 
 /** オーケストレーターが渡すもの。差し替えの口を引けるよう、env などは呼ぶたびにオーケストレーターから引く */
-export type D1HealthHost = {
+type D1HealthHost = {
   /** オーケストレーターの数える包み */
   sql: SqlExec;
   env(): Env;

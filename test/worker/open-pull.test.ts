@@ -105,6 +105,14 @@ function fakeGithub(
   /** PR を作る前に呼ぶ口（トークンと、担当者を決めるための読み）。ほかは null */
   const readAnswer = (path: string, body: unknown): Response | null =>
     tokenAnswer(path, body, minted) ?? personAnswer(path, opts);
+  /** 開いた PR の一覧（GET /pulls）と、PR を作る口（POST /pulls） */
+  const pullsAnswer = (method: string, body: unknown): Response => {
+    if (method === "GET" && opts.unreadable) return new Response("{}", { status: 500 });
+    if (method === "GET") return Response.json((opts.open ?? []).map((number) => ({ number })));
+    sent.push(body);
+    const status = opts.pulls ?? 201;
+    return Response.json(status === 201 ? { number: 77 } : {}, { status });
+  };
   const answer = (url: URL, init: RequestInit = {}): Response => {
     const method = init.method ?? "GET";
     asked.push(`${method} ${url.pathname}${url.search}`);
@@ -116,11 +124,7 @@ function fakeGithub(
     if (added !== null) return added;
     if (!authorized || url.pathname !== `/repos/${REPO}/pulls`)
       return new Response("{}", { status: 401 });
-    if (method === "GET" && opts.unreadable) return new Response("{}", { status: 500 });
-    if (method === "GET") return Response.json((opts.open ?? []).map((number) => ({ number })));
-    sent.push(body);
-    const status = opts.pulls ?? 201;
-    return Response.json(status === 201 ? { number: 77 } : {}, { status });
+    return pullsAnswer(method, body);
   };
   const fetcher = ((input: RequestInfo | URL, init?: RequestInit) =>
     Promise.resolve(answer(new URL(String(input)), init))) as typeof fetch;

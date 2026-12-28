@@ -38,7 +38,7 @@ import {
 } from "./schema.ts";
 
 /** 本文・コメントの文・タイトルは持たない */
-export type GithubRecord = {
+type GithubRecord = {
   event: string;
   action: string | null;
   issue: number | null;
@@ -52,7 +52,7 @@ export type GithubRecord = {
 };
 
 /** 接頭辞を外した値。同じ接頭辞が 2 つ以上あれば「,」でつなぐ */
-export type TaskLabels = {
+type TaskLabels = {
   issue: number;
   type: string | null;
   risk: string | null;
@@ -65,7 +65,7 @@ export type IssueTurnEvent = { issue: number; event: TurnEvent };
  * github_events.ignored。wrong-app: 合否のチェックの名前でも、決めた App が付けたものでない。
  * echo は今は付けない（古い行のために残す）
  */
-export type IgnoredReason = "echo" | "no-permission" | "fork" | "wrong-app";
+type IgnoredReason = "echo" | "no-permission" | "fork" | "wrong-app";
 
 /**
  * author_association で数えなかった書き手について、GitHub に権限を聞いた結果（github_events.permission_check）。
@@ -79,7 +79,7 @@ export type PermissionCheck = "write" | "denied" | "unverified";
  * unverified: 答えのコメントの書き手の権限を聞けなかった。答えとは数えず、聞き直す人（verify）を付けた answered をオーケストレーターへ渡す
  * （オーケストレーターが見直しで聞き直す。レビューは見直しが毎回読み直すので付けない）
  */
-export type Verified = { writer?: boolean; unverified?: boolean };
+type Verified = { writer?: boolean; unverified?: boolean };
 
 /** 直す仕事を起動する */
 const FAILED_CONCLUSIONS = new Set(["failure", "timed_out"]);

@@ -152,7 +152,7 @@ export async function githubConfig(
 export type IssueFix = ParentReopenRequest | StaleSessionRequest | WorkingAssigneeRequest;
 
 /** sweep に台帳の Issue は入らない（積む側のオーケストレーターの planSweep が足す） */
-export type SweepRead = {
+type SweepRead = {
   status: RunStatus;
   detail: string | null;
   apiCalls: number;

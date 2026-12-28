@@ -3,7 +3,7 @@ import { autoRefinable, excluded } from "../../flow/core/triage.ts";
 import type { Job, Phase, RunEnd } from "../../flow/core/types.ts";
 import type { AuthorTrust } from "../../github/core/observe.ts";
 
-export type NextWork = { phase: Phase; job?: Job; auto?: boolean };
+type NextWork = { phase: Phase; job?: Job; auto?: boolean };
 
 /** 最後に閉じた後（今の仕事のまとまり）に、AI の回が無い。自動で拾えるのは、この Issue だけ（autoSkipOf と、オーケストレーターが書いた人を聞くかの両方が使う） */
 export function noRunsYet(ledger: {
@@ -99,12 +99,16 @@ export function linkedPlan<
 /** 自動で拾える Issue を、書いた人で拾わなかった理由（outside: 外の人・unverified: 確かめられなかった） */
 export type AutoSkip = Exclude<AuthorTrust, "trusted">;
 
+/** 書いた人の信頼。信頼が無い姿は、確かめられなかったとする */
+const trustOf = (issue: { authorTrust?: AuthorTrust }): AuthorTrust =>
+  issue.authorTrust ?? "unverified";
+
 /**
  * 合図の無い Issue を自動で拾ってよいか。書いた人を信頼できない Issue は、自動では拾わない（人が付けた next:refine などの札は、
- * 書いた人を問わず進める）。信頼が無い姿は確かめられなかったとして拾わない
+ * 書いた人を問わず進める）
  */
 export const autoPick = (options: { autoRefine?: boolean }, issue: { authorTrust?: AuthorTrust }) =>
-  options.autoRefine === true && (issue.authorTrust ?? "unverified") === "trusted";
+  options.autoRefine === true && trustOf(issue) === "trusted";
 
 /**
  * 自動で拾える新しい Issue（AI の回も PR も無い、開いた autoRefinable の Issue）を、書いた人を信頼できずに拾わなかった理由。
@@ -117,7 +121,7 @@ export function autoSkipOf(
   ledger: Parameters<typeof noRunsYet>[0],
   { autoRefine }: { autoRefine?: boolean },
 ): AutoSkip | null {
-  const trust = issue.authorTrust ?? "unverified";
+  const trust = trustOf(issue);
   if (!autoRefine || trust === "trusted" || !autoRefinable(issue.labels)) return null;
   const idle = d.phase === "human-driven" && d.job === null && d.wait === null;
   return idle && issue.open && issue.pull === null && noRunsYet(ledger) ? trust : null;
