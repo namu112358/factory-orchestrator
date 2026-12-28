@@ -90,6 +90,43 @@ describe("形の合わない答え（欄ごとに読む）", () => {
   });
 });
 
+describe("選んだ PR の行（pickPull）", () => {
+  it("選んだ PR の行は、draft・頭の commit・閉じた時刻を持つ。閉じた時刻は、開いていれば null、closed_at が無ければ merged_at", () => {
+    const mergedAt = "2026-12-16T00:00:00Z";
+    assert.deepEqual(pickPull([pr(10, "claude/issue-7", { closed_at: mergedAt })], 7), {
+      number: 10,
+      state: "open",
+      draft: true,
+      headSha: "sha10",
+      closedAt: null,
+    });
+    const merged = pr(11, "claude/issue-7", { state: "closed", draft: false, merged_at: mergedAt });
+    assert.deepEqual(pickPull([merged], 7), {
+      number: 11,
+      state: "merged",
+      draft: false,
+      headSha: "sha11",
+      closedAt: Date.parse(mergedAt),
+    });
+    const closedAt = "2026-12-17T00:00:00Z";
+    assert.equal(pickPull([{ ...merged, closed_at: closedAt }], 7)?.closedAt, Date.parse(closedAt));
+  });
+
+  it("番号か頭の commit が読めない PR の行と、行として読めない値は捨てる", () => {
+    const readable = pr(10, "claude/issue-7");
+    const broken = [
+      { ...readable, number: null },
+      { ...readable, number: "11" },
+      { ...readable, number: 12, head: { ...readable.head, sha: null } },
+      { ...readable, number: 13, head: null },
+      null,
+      "claude/issue-7",
+    ];
+    for (const row of broken) assert.equal(pickPull([row], 7), null);
+    assert.equal(pickPull([...broken, readable], 7)?.number, 10);
+  });
+});
+
 describe("今の姿の読み（observe）", () => {
   it("Issue の開閉・ラベル・担当者・ステータス・フィールドを、Issue を読む 1 回の答えから読む", () => {
     const issue = readIssue({

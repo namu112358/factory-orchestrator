@@ -256,10 +256,11 @@ export function pickPull(
   issue: number,
   naming: Naming = DEFAULT_NAMING,
 ): PullRow | null {
-  const pulls = v.parse(rows(pullShape), json).flatMap((r): PullRow[] => {
-    const number = r?.number ?? null;
-    const sha = r?.head.sha ?? null;
-    if (r === null || number === null || sha === null || !ownPull(r)) return [];
+  const readable = v.parse(rows(pullShape), json).filter(present);
+  const pulls = readable.flatMap((r): PullRow[] => {
+    const { number } = r;
+    const { sha } = r.head;
+    if (number === null || sha === null || !ownPull(r)) return [];
     if (matchBranch(r.head.ref, naming)?.issue !== issue) return [];
     const mergedAt = r.merged_at;
     const state = pullStateOf(r.state, mergedAt);
