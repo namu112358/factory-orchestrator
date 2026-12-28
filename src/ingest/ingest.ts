@@ -472,26 +472,8 @@ async function sessionTurn(
   }
 }
 
-/**
- * POST /signal: 鍵（`X-Factory-Signal-Key`。無ければ `Authorization: Bearer <鍵>`）が合えば、知らせを D1 に入れる（本文の round は列 run へ）。合わなければ 401。
- * Issue と回のある生存の知らせは、オーケストレーターへ直に渡す（AI の番の期限を延ばす。配送の ID は `signal:<乱数>`）。
- * オーケストレーターに届かなければ受け箱に入れ（毎時の Cron が渡し直す）、500 を返す。
- * D1 に書けなければ、知らせの記録はオーケストレーターの送り待ちに積む。D1 にもオーケストレーターにも残せなければ 500。
- */
-export async function handleSignal(request: Request, env: Env): Promise<Response> {
-  const keyFailure = await checkKey(env.SIGNAL_KEY, credential(request, SIGNAL_KEY_HEADER));
-  if (keyFailure) return unauthorized(keyFailure);
-
-  let input: unknown;
-  try {
-    input = await request.json();
-  } catch {
-    return badRequest("本文が JSON ではありません", "bad-body");
-  }
-  const signal = parseSignal(input);
-  if (!signal) return badRequest("知らせの形が合いません", "bad-shape");
-
-  const receivedAt = Date.now();
+/** 知らせを D1 に書き、書けなければオーケストレーターの送り待ちに積む。どちらかに残せたら true */
+async function keepSignal(env: Env, signal: Signal, receivedAt: number): Promise<boolean> {
   // 知らせの round（外から届く名前。指示文と環境変数を替えないため変えない）は、回の列 run に入れる。
   // オーケストレーターの送り待ちから 2 回書いても 1 行になるよう、同じセッション・時刻・受けた時刻・種類・フック・道具の行があれば入れない
   // （索引 session_signals_session で引く）
@@ -523,14 +505,41 @@ export async function handleSignal(request: Request, env: Env): Promise<Response
         .bind(...record.params)
         .run();
     });
+    return true;
   } catch (error) {
     console.error("知らせを D1 に書けないので、送り待ちに積みます", error);
     try {
       await directorOf(env).defer([signalRecord("run")]);
+      return true;
     } catch (deferError) {
       console.error("知らせを D1 にも送り待ちにも残せませんでした", deferError);
-      return json({ error: "記録を残せませんでした" }, 500);
+      return false;
     }
+  }
+}
+
+/**
+ * POST /signal: 鍵（`X-Factory-Signal-Key`。無ければ `Authorization: Bearer <鍵>`）が合えば、知らせを D1 に入れる（本文の round は列 run へ）。合わなければ 401。
+ * Issue と回のある生存の知らせは、オーケストレーターへ直に渡す（AI の番の期限を延ばす。配送の ID は `signal:<乱数>`）。
+ * オーケストレーターに届かなければ受け箱に入れ（毎時の Cron が渡し直す）、500 を返す。
+ * D1 に書けなければ、知らせの記録はオーケストレーターの送り待ちに積む。D1 にもオーケストレーターにも残せなければ 500。
+ */
+export async function handleSignal(request: Request, env: Env): Promise<Response> {
+  const keyFailure = await checkKey(env.SIGNAL_KEY, credential(request, SIGNAL_KEY_HEADER));
+  if (keyFailure) return unauthorized(keyFailure);
+
+  let input: unknown;
+  try {
+    input = await request.json();
+  } catch {
+    return badRequest("本文が JSON ではありません", "bad-body");
+  }
+  const signal = parseSignal(input);
+  if (!signal) return badRequest("知らせの形が合いません", "bad-shape");
+
+  const receivedAt = Date.now();
+  if (!(await keepSignal(env, signal, receivedAt))) {
+    return json({ error: "記録を残せませんでした" }, 500);
   }
   const turn =
     signalToTurnEvent(signal, receivedAt) ?? (await sessionTurn(env, signal, receivedAt));
