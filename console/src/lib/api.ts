@@ -402,6 +402,9 @@ export const meQuery = queryOptions({
   queryFn: async () => v.parse(meSchema, await request("/api/me")),
 });
 
+export const logOut = (): Promise<unknown> =>
+  request("/api/session", { method: "DELETE", body: {} });
+
 export const portsQuery = (account: string) =>
   queryOptions({
     queryKey: ["account", account, "ports"],
