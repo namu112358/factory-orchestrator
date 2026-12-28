@@ -115,7 +115,7 @@ function signsOf({ repository, ports, without }: RepositoryView): Sign[] {
   const missing = (repository?.tools ?? []).filter((tool) => tool.state === "missing").length;
   return [
     ...(care > 0 ? [{ words: `起動用 API ${care} 件が要確認`, urgent: true }] : []),
-    ...(without ? [{ words: "起動用 API なし", urgent: false }] : []),
+    ...(without ? [{ words: "あなたの起動用 API なし", urgent: false }] : []),
     ...(missing > 0 ? [{ words: `ツール ${missing} つが未着`, urgent: false }] : []),
   ];
 }
