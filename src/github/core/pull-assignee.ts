@@ -20,10 +20,12 @@ export const isPullAssigneeRequest = (x: unknown): x is PullAssigneeRequest =>
 /** 作った側が、PR を作ってすぐ担当者を足す。先に別の人を入れて 2 人にしないように、これだけ待つ */
 export const PULL_ASSIGNEE_DELAY_SECONDS = 60;
 
-const peopleShape = record({
+/** 担当者の要る PR の形。読めない担当者も 1 人と数える（いるかもしれない人に足さない） */
+const unassignedShape = record({
+  number: positiveInt,
+  state: v.literal("open"),
+  assignees: v.pipe(v.array(v.unknown()), v.length(0)),
   body: text,
-  /** 読めない担当者も 1 人と数える（いるかもしれない人に足さない） */
-  assignees: rows(nested({ login: text })),
 });
 
 /** author: 作った人（bot なら null）。head: push した人を引くブランチ（fork なら null） */
@@ -31,17 +33,16 @@ export type Unassigned = { pr: number; author: string | null; head: string | nul
 
 /** Webhook の pull_request か `GET /pulls/{n}` の答えが、担当者の要る姿なら、担当者を選ぶ材料。要らなければ null */
 export function unassignedPull(json: unknown): Unassigned | null {
+  const found = read(unassignedShape, json);
   const pull = read(pullShape, json);
-  const people = read(peopleShape, json);
-  if (pull === null || people === null || pull.number === null) return null;
-  if (pull.state !== "open" || people.assignees.length > 0) return null;
+  if (found === null || pull === null) return null;
   const own = ownPull(pull);
   if (own && isQueueHead(pull.user.login, pull.head.ref)) return null;
   return {
-    pr: pull.number,
+    pr: found.number,
     author: login(pull.user.login),
     head: own ? pull.head.ref : null,
-    body: people.body ?? "",
+    body: found.body ?? "",
   };
 }
 

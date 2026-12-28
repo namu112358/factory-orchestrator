@@ -220,7 +220,7 @@ export async function handleGithub(
 
   await askIssueWrites(env, event, payload, delivery);
   await askLabels(env, event, payload, delivery);
-  await askFollowUps(env, event, payload, delivery);
+  await askFollowUps(opened);
   await askApprovalCheck(env, event, payload, delivery);
   await askProtectionsCheck(env, event, payload, delivery);
   await keepFindings(env, { event, payload, delivery, receivedAt }, (login) =>
@@ -348,7 +348,7 @@ async function askLabels(
 }
 
 /** 作った側の続きの操作（証拠の置き直し・担当者を足す）を待ってから確かめる頼み */
-function followUpsOf(event: string, payload: unknown): MessageSendRequest[] {
+function followUpsOf({ event, payload }: OpenedEvent): MessageSendRequest[] {
   const evidence = evidenceCheckRequestOf(event, payload);
   const assignee = pullAssigneeRequestOf(event, payload);
   return [
@@ -358,18 +358,13 @@ function followUpsOf(event: string, payload: unknown): MessageSendRequest[] {
 }
 
 /** 積めなくても受け口は落とさない（証拠の印は次の push か Ready で、担当者は毎時の突き合わせで、また積む） */
-async function askFollowUps(
-  env: Env,
-  event: string,
-  payload: unknown,
-  delivery: string,
-): Promise<void> {
-  const requests = followUpsOf(event, payload);
+async function askFollowUps(opened: OpenedEvent): Promise<void> {
+  const requests = followUpsOf(opened);
   if (requests.length === 0) return;
   try {
-    await env.GITHUB_SYNC_QUEUE.sendBatch(requests);
+    await opened.env.GITHUB_SYNC_QUEUE.sendBatch(requests);
   } catch (error) {
-    console.error("証拠の印・担当者の確かめを積めませんでした", delivery, requests, error);
+    console.error("証拠の印・担当者の確かめを積めませんでした", opened.delivery, requests, error);
   }
 }
 
