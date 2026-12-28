@@ -78,7 +78,7 @@ export async function sendNotices(
 }
 
 /** テストで、偽の Slack・偽の GitHub に差し替える */
-export type SlackDeps = {
+type SlackDeps = {
   fetch: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
   now: () => number;
 };
@@ -499,7 +499,7 @@ export async function handleSlackBatch(
 }
 
 /** テストで、別の名前のオーケストレーターに差し替える */
-export type DigestDirector = {
+type DigestDirector = {
   humanEntries(): Promise<HumanEntry[]>;
   approvalEntries(): Promise<ApprovalEntry[]>;
   queueStats(): Promise<QueueStats>;
@@ -508,7 +508,7 @@ export type DigestDirector = {
 };
 
 /** count: 人の番と Approve 待ちの件数 */
-export type DigestRun = { status: "queued" | "empty" | "no-github"; count: number };
+type DigestRun = { status: "queued" | "empty" | "no-github"; count: number };
 
 /** 読めなくてもまとめは出す（行を足さないだけ） */
 async function sqlUsageOf(director: DigestDirector): Promise<SqlUsage | undefined> {

@@ -439,7 +439,7 @@ const DigestSchema = record(DIGEST_ENTRIES);
  * count: 人の番で入れた Issue の件数（何人に入っていても 1 件）。
  * approvals・queue・sqlUsage は、この形より前にキューに積んだまとめには無い（sqlUsage は読めなかったときも無い）
  */
-export type Digest = v.InferOutput<typeof DigestSchema>;
+type Digest = v.InferOutput<typeof DigestSchema>;
 
 const GROUPED = new Intl.NumberFormat("en-US");
 
