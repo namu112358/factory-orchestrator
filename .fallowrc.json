@@ -1,6 +1,6 @@
 {
   "$schema": "./node_modules/fallow/schema.json",
-  // 入り口は knip.json と同じ。pnpm run lint は fallow audit（scripts/debt-gate.ts）で、変更が持ち込んだものだけで落とす。
+  // 入り口は knip.json と同じ。pnpm run lint は fallow audit で、変更が持ち込んだものだけで落とす。
   // 今ある指摘（使われない型・クラスの要素など）は、audit の土台との比べで数えない
   "entry": ["scripts/*.ts", ".claude/hooks/*.mjs", "test/**/*.test.ts", "test/worker/support/**"],
   // 隠しディレクトリは既定で読まない。.claude/hooks/ からだけ使うものを、使われないと言わせない
@@ -25,13 +25,36 @@
   "rules": {
     "introduced-clone-group": "error",
     "test-only-branch": "error",
-    "stale-suppressions": "error",
-    "require-suppression-reason": "error",
-    "unused-dev-dependencies": "error",
-    "unlisted-binaries": "error",
-    "type-only-dependencies": "error",
-    "test-only-dependencies": "error",
-    "duplicate-export-aliases": "error",
-    "re-export-cycle": "error"
+    "stale-suppression": "error",
+    "missing-suppression-reason": "error",
+    "unused-dev-dependency": "error",
+    "unlisted-binary": "error",
+    "type-only-dependency": "error",
+    "test-only-dependency": "error",
+    "duplicate-export-alias": "error",
+    "re-export-cycle": "error",
+    // ここから下は、Fallow 3 の既定で落としていて、4 で警告に下がったもの
+    "high-cognitive-complexity": "error",
+    "high-crap-score": "error",
+    "high-cyclomatic-complexity": "error",
+    "long-file": "error",
+    "unused-file": "error",
+    "unused-class-member": "error",
+    "unused-enum-member": "error",
+    "duplicate-export": "error",
+    "unresolved-import": "error",
+    "unresolved-catalog-reference": "error",
+    "misconfigured-dependency-override": "error",
+    "route-collision": "error",
+    "dynamic-segment-name-conflict": "error"
+  },
+  // 重複を探す範囲と厳しさを、Fallow 3 の既定のままにする（4 の既定は、テストの台も外す）
+  "duplication": {
+    "mode": "exact",
+    "ignoreSymlinks": false,
+    "tests": {
+      "ignore": false
+    },
+    "ignore": ["**/*.test.*"]
   }
 }

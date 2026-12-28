@@ -1,11 +1,7 @@
 /**
- * 変更が持ち込んだ負債だけで落とす（pnpm run lint の最後の段）。今ある負債は、土台との比べで数えない。
- *
- *   - Fallow: `fallow audit --base <土台>`（使われないコード・循環・複雑さのうち、変更が足したもの）
- *   - Qlty: 変えたファイルの smells を、土台の同じファイル（名前を変えたら元の名前）と比べ、増えた・悪化したものを出す
- *     （比べ方は scripts/qlty-smells.ts の addedSmells）
- *
- * 引数に fallow か qlty を渡すと、その 1 つだけを見る（CI が、どちらで落ちたかを分けて出すため）。
+ * 変更が持ち込んだ Qlty の smells だけで落とす（pnpm run lint の最後の段）。Qlty CLI は土台との比べを持たないので、変えたファイルの
+ * smells を、土台の同じファイル（名前を変えたら元の名前）と比べ、増えた・悪化したものを出す（比べ方は scripts/qlty-smells.ts の
+ * addedSmells）。Fallow は、同じ比べを自分で持つ（fallow audit）。
  *
  * 土台は、環境変数 DEBT_BASE（CI は PR の merge commit の元の HEAD^1）、無ければ origin/main との merge-base。
  * ブランチの upstream に比べると、push の後は自分の前の commit が土台になり、PR の差分の全部を見なくなるので使わない。
@@ -15,7 +11,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
-import { annotate, annotateFallowReport } from "./annotations.ts";
+import { annotate } from "./annotations.ts";
 import { addedSmells, changesOf, measureSmells, type Change, type Smell } from "./qlty-smells.ts";
 
 const ROOT = resolve(import.meta.dirname, "..");
@@ -104,38 +100,10 @@ const qltyGate = (base: string): boolean => {
   return false;
 };
 
-const fallowGate = (base: string): boolean => {
-  const fallow = join(ROOT, "node_modules", ".bin", "fallow");
-  const dir = mkdtempSync(join(tmpdir(), "debt-fallow-"));
-  const report = join(dir, "report.json");
-  try {
-    const result = spawnSync(fallow, ["audit", "--base", base, "--json-file", report], {
-      cwd: ROOT,
-      stdio: "inherit",
-    });
-    if (result.error !== undefined) throw result.error;
-    if (result.status !== 0) annotateFallowReport(report);
-    return result.status === 0;
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-};
-
-const GATES = { fallow: fallowGate, qlty: qltyGate };
-
-export const gatesOf = (name: string | undefined): ((base: string) => boolean)[] => {
-  if (name === undefined) return Object.values(GATES);
-  if (name === "fallow" || name === "qlty") return [GATES[name]];
-  throw new Error(`知らない検査: ${name}（fallow か qlty）`);
-};
-
 const main = (): number => {
-  const gates = gatesOf(process.argv[2]);
   const base = resolveBase();
   console.log(`土台: ${base}`);
-  // 片方が落ちても、もう片方も見る
-  const passed = gates.map((gate) => gate(base));
-  return passed.every(Boolean) ? 0 : 1;
+  return qltyGate(base) ? 0 : 1;
 };
 
 if (process.argv[1] !== undefined && resolve(process.argv[1]) === import.meta.filename) {
