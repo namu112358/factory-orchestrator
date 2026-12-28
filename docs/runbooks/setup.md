@@ -227,3 +227,5 @@ PR の作者を bot にし、費用を PR ごとに見られるようにしま�
 3. プロジェクトの設定の Environment で、その環境を選びます。新しいスレッドから効きます。
 4. 手元の Claude Code には、同じ環境変数と `FACTORY_PULL_KEY`・`OTEL_EXPORTER_OTLP_HEADERS`（`Authorization=Bearer <OTLP_KEY>`）を、リポジトリの外（シェルの設定など）に置きます。
 5. 新しいスレッドで小さな PR を作り、作者が bot になることと、`queries/session-costs.sql` に PR の行が出ることを確かめます。作業の種類は、セッションが `AGENTS.md` のとおりに自分で伝えるので、足す設定はありません。
+
+<!-- 試し: bot 名義で PR を出せるかの確認（マージしない） -->
