@@ -511,7 +511,7 @@ export function readMergeable(json: unknown, headSha: string): "conflict" | "cle
  */
 export function carryConflict(observed: Observed, knownConflictSha: string | null): Observed {
   const pull = observed.pull;
-  if (pull === null || pull.state !== "open" || !pull.conflictPending) return observed;
+  if (pull?.state !== "open" || !pull.conflictPending) return observed;
   if (knownConflictSha === null || knownConflictSha !== pull.headSha) return observed;
   return { ...observed, pull: { ...pull, conflict: true } };
 }
@@ -537,7 +537,7 @@ export function nextConflictSha(
  * director/core/requeue.ts）
  */
 export function needsConflictRead(pull: ObservedPull | null): pull is ObservedPull {
-  if (pull === null || pull.state !== "open" || pull.changesRequestedAt !== null) return false;
+  if (pull?.state !== "open" || pull.changesRequestedAt !== null) return false;
   if (pull.ci.state === "success") return pull.review.state === "success";
   return pull.ci.state === "none" && ["none", "pending", "success"].includes(pull.review.state);
 }
@@ -558,7 +558,7 @@ export function needsReopenRead(
   pull: ObservedPull | null,
   naming: Naming = DEFAULT_NAMING,
 ): pull is ObservedPull {
-  if (naming.mergeQueue === null || pull === null || pull.state !== "open") return false;
+  if (naming.mergeQueue === null || pull?.state !== "open") return false;
   return checksPassed(pull) && !pull.conflict && !pull.queueFailed;
 }
 

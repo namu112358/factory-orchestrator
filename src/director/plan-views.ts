@@ -141,7 +141,7 @@ export function canFinishOf(sql: PlanSql, issue: number, run: number): boolean {
   if (!issueRow(sql, issue)) return false;
   const ledger = loadLedger(sql, issue);
   const r = ledger.runs.find((x) => x.run === run);
-  return r !== undefined && r.end === null && run === lastRun(ledger);
+  return r?.end === null && run === lastRun(ledger);
 }
 
 export function currentRunOf(sql: PlanSql, issue: number): CurrentRun | null {
