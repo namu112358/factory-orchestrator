@@ -44,26 +44,9 @@ export async function settlePeople(
   const rows: Row[] = [];
   const verdicts: GithubVerdict[] = [];
   if (step.assign !== null) {
-    const login = step.assign;
-    const call = await githubCall(
-      d,
-      () =>
-        target.client.request("POST /repos/{owner}/{repo}/issues/{issue_number}/assignees", {
-          ...target.repo,
-          issue_number: target.pr,
-          assignees: [login],
-        }),
-      target.attempts,
-    );
-    verdicts.push(call.verdict);
-    const missing = call.verdict.kind === "ok" && !assigned(call.body, login);
-    rows.push({
-      kind: "assignee",
-      login,
-      result: missing ? "gave-up" : writeResult(call.verdict, "written", target.attempts),
-      reason: missing ? "not-assignable" : null,
-      httpStatus: call.status,
-    });
+    const assignment = await addAssignee(d, target, step.assign);
+    verdicts.push(assignment.verdict);
+    rows.push(assignment.row);
   }
   if (step.review !== null) {
     const review = await requestReview(d, target, step.review);
@@ -75,6 +58,35 @@ export async function settlePeople(
   return retry?.kind === "retry" && rows.some((r) => r.result === "retry")
     ? retry.delaySeconds
     : null;
+}
+
+/** 足せない人は、GitHub が黙って外して 2xx を返すので、答えに本人がいるかまで見る */
+async function addAssignee(
+  d: Deps,
+  target: Target,
+  login: string,
+): Promise<{ row: Row; verdict: GithubVerdict }> {
+  const call = await githubCall(
+    d,
+    () =>
+      target.client.request("POST /repos/{owner}/{repo}/issues/{issue_number}/assignees", {
+        ...target.repo,
+        issue_number: target.pr,
+        assignees: [login],
+      }),
+    target.attempts,
+  );
+  const missing = call.verdict.kind === "ok" && !assigned(call.body, login);
+  return {
+    row: {
+      kind: "assignee",
+      login,
+      result: missing ? "gave-up" : writeResult(call.verdict, "written", target.attempts),
+      reason: missing ? "not-assignable" : null,
+      httpStatus: call.status,
+    },
+    verdict: call.verdict,
+  };
 }
 
 async function requestReview(
