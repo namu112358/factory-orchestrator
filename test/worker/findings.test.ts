@@ -3,7 +3,7 @@ import { env } from "cloudflare:workers";
 import { afterEach, expect, it } from "vitest";
 
 import repeatedFindings from "../../queries/repeated-findings.sql?raw";
-import { keepFindings } from "../../src/reconcile/findings.ts";
+import { keepFindings, MAX_READS } from "../../src/reconcile/findings.ts";
 import { run } from "./support/queries.ts";
 
 const NOW = Date.parse("2026-12-20T00:00:00Z");
@@ -200,12 +200,13 @@ it("SonarQube Cloud を使っていない PR と、30 日より前のチェッ�
 });
 
 it("1 回に読む数を抑え、残りは次の回に読む", async () => {
-  await env.DB.batch([1, 2, 3, 4, 5].map((id) => failedCheck(id)));
+  const all = MAX_READS + 1;
+  await env.DB.batch(Array.from({ length: all }, (_, i) => failedCheck(i + 1)));
   const { asked, fetcher } = outside({});
   await keepFindings(given, NOW, fetcher);
-  expect(asked).toHaveLength(4 + 1);
+  expect(asked).toHaveLength(MAX_READS + 1);
   await keepFindings(given, NOW, fetcher);
-  expect(new Set(asked.filter((path) => path.startsWith("/check-runs/"))).size).toBe(5);
+  expect(new Set(asked.filter((path) => path.startsWith("/check-runs/"))).size).toBe(all);
 });
 
 it("外への呼び出しを使い切っても、失敗にしない", async () => {
