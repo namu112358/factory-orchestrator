@@ -1,5 +1,6 @@
+import type { Service } from "../dispatch/port-crypto.ts";
 import { parseFacts } from "./core/modes.ts";
-import type { PortsEnv } from "./ports-api.ts";
+import { type ApiAnswer, type PortsEnv, refuse } from "./ports-api.ts";
 import type { Session } from "./session.ts";
 import { visible } from "./view.ts";
 import { originOf } from "./worker-url.ts";
@@ -8,6 +9,10 @@ import { originOf } from "./worker-url.ts";
  * 管理画面の Worker にできないこと（登録した秘密の値を開ける・GitHub を読む）を、本体の Worker に頼む。
  * 頼みは D1 に置き、その ID だけを知らせる（docs/design/console.md の「過去の Issue で試す」）
  */
+const DAY_MS = 24 * 60 * 60 * 1000;
+/** 本体の Worker が外のサービスを待つ 30 秒に、前後の分を足す */
+const TEST_TIMEOUT_MS = 40_000;
+
 type Target = { repository: string; url: string | null };
 
 export async function targetOf(
@@ -56,4 +61,36 @@ export async function notifyWorker(
   } catch (error) {
     console.error("本体の Worker に頼みを知らせられませんでした", error);
   }
+}
+
+/** repository: 小文字。そのリポジトリの設定で試す。null なら、アカウントの設定で試す */
+export type ConnectionTest = {
+  service: Service;
+  repository: string | null;
+  login: string | null;
+  by: string;
+};
+
+/** 本体の Worker に、今使っている設定でつながりを試させて、結果の言葉を返す（届かなければ queued か running のまま） */
+export async function testConnection(
+  env: PortsEnv,
+  test: ConnectionTest,
+  to: { url: string | null; path: string; now: number; fetch: typeof fetch },
+): Promise<string | undefined | ApiAnswer> {
+  if (to.url === null) return refuse(409, "本体の Worker が、まだ URL を置いていません");
+  const id = crypto.randomUUID();
+  await env.DB.batch([
+    env.DB.prepare("DELETE FROM connection_tests WHERE created_at <= ?").bind(to.now - DAY_MS),
+    env.DB.prepare(
+      `INSERT INTO connection_tests (id, service, repository, login, result, created_by, created_at)
+       VALUES (?, ?, ?, ?, 'queued', ?, ?)`,
+    ).bind(id, test.service, test.repository, test.login, test.by, to.now),
+  ]);
+  const scope = test.repository === null ? "" : `/r/${test.repository}`;
+  const asked = { fetch: to.fetch, timeoutMs: TEST_TIMEOUT_MS };
+  await notifyWorker(`${to.url}${scope}/${to.path}`, id, asked);
+  const row = await env.DB.prepare("SELECT result FROM connection_tests WHERE id = ?")
+    .bind(id)
+    .first<{ result: string }>();
+  return row?.result;
 }

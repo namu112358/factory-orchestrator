@@ -83,7 +83,7 @@ afterEach(async () => {
   forgetStoredConnections();
   for (const table of [
     "slack_users",
-    "slack_tests",
+    "connection_tests",
     "fire_port_keys",
     "worker_status",
     "console_views",
@@ -191,7 +191,7 @@ describe("テスト送信", () => {
     expect(await tryIt(DEV, null)).toEqual({ status: 200, body: { sent: true } });
     expect(posted).toMatchObject([{ channel: "U0AAAAAAA", token: "Bearer xoxb-from-env" }]);
     expect(calls.at(-1)).toBe("https://worker.example/slack-test");
-    const row = await env.DB.prepare("SELECT id FROM slack_tests").first<{ id: string }>();
+    const row = await env.DB.prepare("SELECT id FROM connection_tests").first<{ id: string }>();
     const again = await toWorker()("https://worker.example/slack-test", {
       method: "POST",
       body: JSON.stringify({ id: row?.id }),

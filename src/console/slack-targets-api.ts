@@ -1,4 +1,4 @@
-import { notifyWorker, targetOf, workerUrlOf } from "./ask-worker.ts";
+import { type ConnectionTest, targetOf, testConnection, workerUrlOf } from "./ask-worker.ts";
 import {
   parseSlackChannelChange,
   parseSlackTest,
@@ -18,10 +18,6 @@ import { visible } from "./view.ts";
  * Slack の宛先（人ごとの DM と、リポジトリごとのまとめのチャンネル）を登録し、試しに送る（docs/design/console.md の「連携」）。
  * 自分の DM の宛先はだれでも、ほかの人の宛先はアカウントの連携を変えられる人、チャンネルはリポジトリの管理する人が変える
  */
-const DAY_MS = 24 * 60 * 60 * 1000;
-/** 本体の Worker が Slack を待つ 30 秒に、前後の分を足す */
-const TEST_TIMEOUT_MS = 40_000;
-
 type Given = { body: unknown; now: number };
 
 const OTHERS = refuse(403, "ほかの人の宛先を変えられるのは、リポジトリを管理する人だけです");
@@ -142,30 +138,20 @@ export const changeSlackChannel = (
     },
   });
 
-type Test = { repository: string | null; login: string | null; by: string };
-
-async function runTest(
+async function sendTest(
   env: PortsEnv,
-  test: Test,
-  { url, now, fetch }: { url: string | null; now: number; fetch: typeof globalThis.fetch },
+  test: Omit<ConnectionTest, "service">,
+  to: Omit<Parameters<typeof testConnection>[2], "path">,
 ): Promise<ApiAnswer> {
-  if (url === null) return refuse(409, "本体の Worker が、まだ URL を置いていません");
-  const id = crypto.randomUUID();
-  await env.DB.batch([
-    env.DB.prepare("DELETE FROM slack_tests WHERE created_at <= ?").bind(now - DAY_MS),
-    env.DB.prepare(
-      `INSERT INTO slack_tests (id, repository, login, result, created_by, created_at)
-       VALUES (?, ?, ?, 'queued', ?, ?)`,
-    ).bind(id, test.repository, test.login, test.by, now),
-  ]);
-  const path = test.repository === null ? "" : `/r/${test.repository}`;
-  await notifyWorker(`${url}${path}/slack-test`, id, { fetch, timeoutMs: TEST_TIMEOUT_MS });
-  const row = await env.DB.prepare("SELECT result FROM slack_tests WHERE id = ?")
-    .bind(id)
-    .first<{ result: string }>();
-  return row?.result === "sent"
+  const result = await testConnection(
+    env,
+    { ...test, service: "slack" },
+    { ...to, path: "slack-test" },
+  );
+  if (typeof result === "object") return result;
+  return result === "sent"
     ? { status: 200, body: { sent: true } }
-    : refuse(502, slackTestProblem(row?.result));
+    : refuse(502, slackTestProblem(result));
 }
 
 type TestGiven = Given & { fetch: typeof globalThis.fetch };
@@ -173,7 +159,7 @@ type TestGiven = Given & { fetch: typeof globalThis.fetch };
 const testSelf = (env: PortsEnv, account: string, by: string, given: TestGiven) =>
   whenReady(async () => {
     const url = await workerUrlOf(env, account);
-    return runTest(env, { repository: null, login: by, by }, { ...given, url });
+    return sendTest(env, { repository: null, login: by, by }, { ...given, url });
   });
 
 /** repository が null なら、頼んだ人への DM */
@@ -194,7 +180,7 @@ export function testSlack(
       const target = await targetOf(env, who, account, repository);
       if (target === null) return UNKNOWN_REPOSITORY;
       const test = { repository: target.repository.toLowerCase(), login: null, by };
-      return runTest(env, test, { ...given, url: target.url });
+      return sendTest(env, test, { ...given, url: target.url });
     },
   });
 }

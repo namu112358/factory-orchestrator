@@ -268,7 +268,7 @@ const demoTrial = (): Row => [
 /** 本体の Worker に頼んだものの、作り物の結果 */
 export const demoAnswers = (): Row[] => [
   demoTrial(),
-  ["UPDATE slack_tests SET result = 'sent' WHERE result = 'queued'"],
+  ["UPDATE connection_tests SET result = 'sent' WHERE result = 'queued'"],
 ];
 
 const GITHUB_API = "https://api.github.com";
