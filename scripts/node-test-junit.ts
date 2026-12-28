@@ -25,8 +25,8 @@ async function* withPlace(source: AsyncIterable<TestEvent>): AsyncGenerator<Test
   }
 }
 
-export default async function* nodeTestJunit(
-  source: AsyncIterable<TestEvent>,
-): AsyncGenerator<string> {
-  yield* junit(withPlace(source));
-}
+// ふつうの関数にすると、Node が reporter を new で呼び、source が渡らない
+const nodeTestJunit = (source: AsyncIterable<TestEvent>): AsyncIterable<string> =>
+  junit(withPlace(source));
+
+export default nodeTestJunit;
