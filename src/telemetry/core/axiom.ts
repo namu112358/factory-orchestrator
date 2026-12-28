@@ -81,8 +81,8 @@ function attributeText(list: unknown, key: string): string | null {
   if (!Array.isArray(list)) return null;
   for (const kv of list) {
     if (!isObject(kv) || kv.key !== key || !isObject(kv.value)) continue;
-    const text = textOfValue(kv.value);
-    if (text !== null) return text;
+    const found = textOfValue(kv.value);
+    if (found !== null) return found;
   }
   return null;
 }
