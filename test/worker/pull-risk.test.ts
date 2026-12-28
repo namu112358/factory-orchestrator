@@ -53,6 +53,9 @@ type World = {
 
 const CRITERIA = ".github/risk/criteria.md";
 
+const plain = (text: string) =>
+  new Response(text, { headers: { "content-type": "text/plain; charset=utf-8" } });
+
 function world(w: World = {}) {
   const calls: Call[] = [];
   const files: Record<string, string> = {
@@ -60,42 +63,39 @@ function world(w: World = {}) {
     ...w.files,
   };
   const claudeCalls = () => calls.filter((c) => c.url.host === "api.anthropic.com");
+  const contents = (name: string): Response => {
+    const text = files[name];
+    if (text === undefined) return Response.json({ message: "Not Found" }, { status: 404 });
+    return text === "LISTING"
+      ? Response.json([{ name: "a.ts", download_url: "https://example.test/a.ts?token=x" }])
+      : plain(text);
+  };
+  const pull = {
+    number: 7,
+    state: "open",
+    draft: false,
+    title: "題",
+    body: "Closes #3",
+    changed_files: 1,
+    head: { ref: "dev/x", sha: SHA },
+    base: { ref: "main", sha: BASE },
+    ...w.pull,
+  };
+  const changed = (w.changed ?? ["src/a.ts"]).map((filename) => ({ filename, status: "modified" }));
+  const routes: Record<string, () => Response> = {
+    "pulls/7": () => Response.json(pull),
+    "pulls/7.diff": () => w.diff ?? plain("差分の中身"),
+    "pulls/7/files": () => Response.json(changed),
+    "issues/3": () => Response.json({ number: 3, title: "頼みの題", body: "頼みの本文" }),
+    "issues/404": () => Response.json({ message: "無い" }, { status: 404 }),
+    "issues/410": () => Response.json({ message: "無い" }, { status: 410 }),
+  };
   const github = ({ url, accept }: Call): Response => {
     const path = decodeURIComponent(url.pathname).replace(`/repos/${REPO}/`, "");
-    if (path.startsWith("contents/")) {
-      const text = files[path.slice("contents/".length)];
-      return text === undefined
-        ? Response.json({ message: "Not Found" }, { status: 404 })
-        : text === "LISTING"
-          ? Response.json([{ name: "a.ts", download_url: "https://example.test/a.ts?token=x" }])
-          : new Response(text, { headers: { "content-type": "text/plain; charset=utf-8" } });
-    }
-    if (path === "pulls/7/files")
-      return Response.json(
-        (w.changed ?? ["src/a.ts"]).map((filename) => ({ filename, status: "modified" })),
-      );
-    if (path === "issues/3")
-      return Response.json({ number: 3, title: "頼みの題", body: "頼みの本文" });
-    if (path === "issues/404" || path === "issues/410")
-      return Response.json({ message: "無い" }, { status: Number(path.slice(7)) });
-    if (path === "pulls/7" && accept.includes("diff"))
-      return (
-        w.diff ??
-        new Response("差分の中身", { headers: { "content-type": "text/plain; charset=utf-8" } })
-      );
-    if (path === "pulls/7")
-      return Response.json({
-        number: 7,
-        state: "open",
-        draft: false,
-        title: "題",
-        body: "Closes #3",
-        changed_files: 1,
-        head: { ref: "dev/x", sha: SHA },
-        base: { ref: "main", sha: BASE },
-        ...w.pull,
-      });
-    throw new Error(`知らない口: ${path}`);
+    if (path.startsWith("contents/")) return contents(path.slice("contents/".length));
+    const route = routes[accept.includes("diff") ? `${path}.diff` : path];
+    if (route === undefined) throw new Error(`知らない口: ${path}`);
+    return route();
   };
   const fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const request = new Request(input, init);

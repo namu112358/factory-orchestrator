@@ -219,7 +219,7 @@ export async function handleGithub(
   await askLabels(env, event, payload, delivery);
   await askEvidenceCheck(env, event, payload, delivery);
   await askApprovalCheck(env, event, payload, delivery);
-  await askPullRisk(env, event, payload, delivery);
+  await askPullRisk(env, { event, payload, delivery });
   await askProtectionsCheck(env, event, payload, delivery);
   await keepFindings(env, { event, payload, delivery, receivedAt }, (login) =>
     askWriter(env, login, fetcher, permissionTimeoutMs),
@@ -348,9 +348,7 @@ async function askLabels(
 /** 積めなくても受け口は落とさない（この commit の判定の記録が抜けるだけ） */
 async function askPullRisk(
   env: Env,
-  event: string,
-  payload: unknown,
-  delivery: string,
+  { event, payload, delivery }: { event: string; payload: unknown; delivery: string },
 ): Promise<void> {
   const request = pullRiskRequestOf(event, payload, namingOf(env).baseBranch);
   if (request === null) return;

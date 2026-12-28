@@ -28,6 +28,9 @@ const editedShape = record({ changes: nested({ base: nested({ ref: nested({ from
 const movedBase = (payload: unknown): boolean =>
   (read(editedShape, payload)?.changes.base.ref.from ?? null) !== null;
 
+const changesDiff = (action: string | null, payload: unknown): boolean =>
+  ACTIONS.has(action) || (action === "edited" && movedBase(payload));
+
 export function pullRiskRequestOf(
   event: string,
   payload: unknown,
@@ -36,9 +39,6 @@ export function pullRiskRequestOf(
   if (event !== "pull_request") return null;
   const { action, pull_request: pull } = readEvent(payload);
   const { number: pr, head, draft } = pull;
-  const changed = ACTIONS.has(action) || (action === "edited" && movedBase(payload));
-  const wanted = changed && draft !== true && pull.base.ref === base;
-  return wanted && pr !== null && head.sha !== null
-    ? { kind: "pull-risk", pr, sha: head.sha }
-    : null;
+  if (draft === true || pull.base.ref !== base || !changesDiff(action, payload)) return null;
+  return pr !== null && head.sha !== null ? { kind: "pull-risk", pr, sha: head.sha } : null;
 }

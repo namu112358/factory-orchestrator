@@ -73,7 +73,7 @@ async function judge(run: Run, pull: TargetPull, criteria: string): Promise<Judg
   const unread = tooLarge(pull.changedFiles, diff) ?? withoutPurpose(pull.body, issues);
   if (unread !== null) return { verdict: unread };
   const { verdict, used } = await askClaude(run, pull, {
-    system: riskInstructions(criteria, codeowners),
+    system: riskInstructions({ criteria, codeowners }),
     question: riskQuestion({ pull, issues, files, diff: diff ?? "" }),
   });
   return { verdict: withOwners(verdict, ownedPaths(codeowners, pathsOf(files))), used };
@@ -85,7 +85,7 @@ async function targetOf(
   { pr, sha }: RiskAt,
   base: string,
 ): Promise<{ pull: TargetPull; criteria: string } | null> {
-  const pull = targetPullOf(await reader.pull(pr), sha, base);
+  const pull = targetPullOf(await reader.pull(pr), { sha, into: base });
   const criteria = pull && (await reader.file(RISK_CRITERIA_PATH, pull.baseSha));
   return pull === null || criteria === null ? null : { pull, criteria };
 }

@@ -47,7 +47,7 @@ describe("頼むとき（pullRiskRequestOf）", () => {
 
 describe("判定する PR（targetPullOf）", () => {
   it("頼まれた後に進んだ・閉じた・draft に戻った・向き先が替わった PR は判定しない", () => {
-    assert.equal(targetPullOf(pull(), SHA, "main")?.number, 7);
+    assert.equal(targetPullOf(pull(), { sha: SHA, into: "main" })?.number, 7);
     for (const over of [
       { head: { ref: "dev/x", sha: "c".repeat(40) } },
       { state: "closed" },
@@ -56,11 +56,11 @@ describe("判定する PR（targetPullOf）", () => {
       { head: { ref: "dependabot/npm/x", sha: SHA } },
       { head: { ref: "release-please--branches--main", sha: SHA } },
     ])
-      assert.equal(targetPullOf(pull(over), SHA, "main"), null);
+      assert.equal(targetPullOf(pull(over), { sha: SHA, into: "main" }), null);
   });
 
   it("ファイルの数が読めなければ、多すぎるものとして扱う", () => {
-    const target = targetPullOf(pull({ changed_files: undefined }), SHA, "main");
+    const target = targetPullOf(pull({ changed_files: undefined }), { sha: SHA, into: "main" });
     assert.equal(tooLarge(target?.changedFiles ?? 0, "")?.level, "severe");
   });
 });
