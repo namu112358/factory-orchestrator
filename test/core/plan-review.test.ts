@@ -8,7 +8,7 @@ import { describe, it } from "node:test";
 
 import { plan } from "../../src/director/core/plan.ts";
 import { LABELS } from "../../src/flow/core/labels.ts";
-import { OUTSIDE_DEADLINE_MS } from "../../src/flow/core/rules.ts";
+import { AI_DEADLINE_MS, OUTSIDE_DEADLINE_MS } from "../../src/flow/core/rules.ts";
 import {
   T0,
   MIN,
@@ -553,5 +553,131 @@ describe("閉じた Issue の後始末・見た頭の記録・人待ちのラベ
     assert.equal(p.wait, "reopened");
     assert.deepEqual(firstOf(p, "unwait"), { type: "unwait", issue: ISSUE, labelCleared: false });
     assert.equal(firstOf(p, "wait")?.labelWritten, true);
+  });
+});
+
+describe("起動の書き込みに載せる PR と頭", () => {
+  it("開いた PR があるまま、期限切れの実装を出し直す → PR に向けない仕事なので、pr は null（頭は載せる）", () => {
+    const expired = run({ run: 1, job: "implement", end: "expired", endedAt: T0 + HOUR });
+    const p = plan(ledger([expired]), observed({ labels: WORKING, pull: pull() }), T0 + HOUR);
+    assert.deepEqual(fires(p), [
+      { type: "fire", issue: ISSUE, run: 2, job: "implement", pr: null, sha: "a1" },
+    ]);
+  });
+
+  it("閉じた PR が見えているまま、実装・直しを起動する → pr と sha は null", () => {
+    const seen = observed({
+      labels: WORKING,
+      pull: pull({ state: "closed", closedAt: T0 + 2 * HOUR }),
+    });
+    const now = T0 + 4 * HOUR;
+    const released = waitRow({
+      reason: "pr-closed",
+      since: T0 + 2 * HOUR,
+      sha: "a1",
+      releasedAt: T0 + 3 * HOUR,
+    });
+    assert.deepEqual(fires(plan(ledger([implemented()], [released]), seen, now)), [
+      { type: "fire", issue: ISSUE, run: 2, job: "implement", pr: null, sha: null },
+    ]);
+    // 直しは PR に向けた仕事。別の PR を直していた回が切れ、見えているのは閉じた PR
+    const other = { ...implemented(), madePr: 19 };
+    const fix = run({ run: 2, job: "fix", pr: 19, sha: "f1", end: "expired", endedAt: now });
+    assert.deepEqual(fires(plan(ledger([other, fix]), seen, now)), [
+      { type: "fire", issue: ISSUE, run: 3, job: "fix", pr: null, sha: null },
+    ]);
+  });
+});
+
+describe("閉じた PR が見えていて、次の実装の回が動いている", () => {
+  const claimedAt = T0 + 4 * HOUR;
+  const l = ledger(
+    [implemented(), run({ run: 2, job: "implement", requestedAt: claimedAt - MIN, claimedAt })],
+    [
+      waitRow({
+        reason: "pr-closed",
+        since: T0 + 2 * HOUR,
+        sha: "a1",
+        releasedAt: T0 + 3 * HOUR,
+      }),
+    ],
+  );
+  const seen = observed({
+    labels: WORKING,
+    pull: pull({ state: "closed", closedAt: T0 + 2 * HOUR }),
+  });
+  const due = claimedAt + AI_DEADLINE_MS;
+
+  it("期限の前 → 回を進行中と数え、期限に見直す", () => {
+    const p = plan(l, seen, due - MIN);
+    assert.equal(p.phase, "implementing");
+    assert.equal(p.nextAt, due);
+  });
+
+  it("期限を過ぎた → 回を期限切れで終える", () => {
+    assert.deepEqual(firstOf(plan(l, seen, due), "end-run"), {
+      type: "end-run",
+      issue: ISSUE,
+      run: 2,
+      end: "expired",
+      at: due,
+    });
+  });
+});
+
+describe("レビュー待ちの期限と、レビューの起こし直し", () => {
+  const seenAt = T0 + 30 * MIN;
+  const at = T0 + 2 * HOUR;
+  const o = observed({ labels: WORKING, pull: pull() });
+  const rereview = { run: 2, job: "rereview", pr: 20, sha: "a1" } as const;
+
+  for (const [name, times] of [
+    ["頼んだ", { requestedAt: at, claimedAt: null }],
+    ["取った", { requestedAt: at - MIN, claimedAt: at }],
+    [
+      "終わった",
+      { job: "fix", requestedAt: at - 2 * MIN, claimedAt: at - MIN, end: "fixed", endedAt: at },
+    ],
+  ] as const) {
+    it(`今の頭に向けた回を${name}時刻が、頭を初めて見た時刻より新しい → 期限は、${name}時刻から数える`, () => {
+      const p = plan(ledger([implemented(), run({ ...rereview, ...times })]), o, at + MIN);
+      assert.equal(p.phase, "review-wait");
+      assert.equal(p.nextAt, at + OUTSIDE_DEADLINE_MS);
+    });
+  }
+
+  it("前の頭に向けた起こし直しの回は、今の頭の期限にも、起こし直しの回数にも数えない", () => {
+    const old = run({ ...rereview, sha: "a0", requestedAt: at, claimedAt: at });
+    const l = ledger([implemented(), old]);
+    const due = seenAt + OUTSIDE_DEADLINE_MS;
+    assert.equal(plan(l, o, due - MIN).nextAt, due);
+    assert.deepEqual(
+      fires(plan(l, o, due)).map((a) => a.job),
+      ["rereview"],
+    );
+  });
+
+  it("レビューを起こし直す → 次の見直しは、今から OUTSIDE_DEADLINE_MS 後", () => {
+    const now = seenAt + OUTSIDE_DEADLINE_MS + HOUR;
+    const p = plan(ledger([implemented()]), o, now);
+    assert.equal(p.phase, "review-wait");
+    assert.equal(fires(p).length, 1);
+    assert.equal(p.nextAt, now + OUTSIDE_DEADLINE_MS);
+  });
+
+  it("起こし直しの上限で人待ちに入り、人が同じ頭で解いた → 出し直さず、レビュー待ちのまま", () => {
+    const l = ledger([implemented(), run({ ...rereview, requestedAt: at })]);
+    const expiredAt = at + OUTSIDE_DEADLINE_MS;
+    const waiting = step(l, o, expiredAt);
+    assert.equal(waiting.p.wait, "expired");
+    assert.equal(firstOf(waiting.p, "wait")?.sha, "a1");
+    // 人が理由のラベルを外した
+    const released = step(waiting.ledger, o, expiredAt + HOUR);
+    assert.equal(released.p.phase, "review-wait");
+    assert.ok(types(released.p).includes("unwait"));
+    const later = plan(released.ledger, o, expiredAt + HOUR + OUTSIDE_DEADLINE_MS);
+    assert.equal(later.phase, "review-wait");
+    assert.equal(later.wait, null);
+    assert.deepEqual(fires(later), []);
   });
 });
