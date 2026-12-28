@@ -59,7 +59,7 @@ beforeEach(async () => {
     ).bind(key.keyId, key.publicJwk),
     env.DB.prepare(
       "INSERT INTO worker_status (account, facts, checked_at) VALUES ('acme', ?, 0)",
-    ).bind(JSON.stringify({ url: "https://worker.example" })),
+    ).bind(JSON.stringify({ url: "https://worker.example", slack_users: { boss: "U0BOSS00" } })),
     ...["Acme/app", "Acme/web"].map((name) =>
       env.DB.prepare(
         "INSERT INTO repositories (repository, mode, settings, updated_at) VALUES (?, 'shadow', ?, 0)",
@@ -151,16 +151,41 @@ describe("DM の宛先", () => {
     expect((await setUser(BOSS, "not a login", "U0BBBBBBB")).status).toBe(400);
   });
 
-  it("本体の Worker は、環境の値の対応に重ね、同じ人なら登録を使う。消すと環境の値に戻る", async () => {
-    const placed = { SLACK_USERS: JSON.stringify({ "Dev-A": "U0OLDOLD", lead: "U0LEAD00" }) };
-    const users = async (now: number) => {
-      const got = await withStoredConnections(workerEnv(placed), now);
-      return JSON.parse((got as { SLACK_USERS?: string }).SLACK_USERS ?? "null") as unknown;
-    };
+  it("環境の値にあるほかの人の ID は、管理する人だけが付け替えられる。環境の値の様子が無い間は、管理しない人は登録できない", async () => {
+    expect((await setUser(DEV, "dev-a", "U0BOSS00")).status).toBe(409);
+    expect((await setUser(BOSS, "boss-renamed", "U0BOSS00")).status).toBe(200);
+    await env.DB.exec("DELETE FROM worker_status");
+    expect((await setUser(DEV, "dev-a", "U0AAAAAAA")).status).toBe(409);
+    expect((await setUser(DEV, "dev-a", null)).status).toBe(200);
+  });
+
+  it("環境の値の対応のうち、登録の無い人の分も出す", async () => {
+    await setUser(DEV, "dev-a", "U0AAAAAAA");
+    const placed = [{ login: "boss", slack_id: "U0BOSS00" }];
+    expect((await listSlackUsers(consoleEnv, BOSS, "acme")).body).toMatchObject({ placed });
+    expect((await listSlackUsers(consoleEnv, DEV, "acme")).body).toMatchObject({ placed: [] });
+  });
+
+  const usersAt = async (now: number, users: string) => {
+    const got = await withStoredConnections(workerEnv({ SLACK_USERS: users }), now);
+    return JSON.parse((got as { SLACK_USERS?: string }).SLACK_USERS ?? "null") as unknown;
+  };
+
+  it("本体の Worker は、環境の値の対応に重ね、同じ人か同じ ID なら登録を使う。消すと環境の値に戻る", async () => {
+    const placed = { "Dev-A": "U0OLDOLD", lead: "U0LEAD00", "old-boss": "U0BOSS00", bad: "@x" };
+    const text = JSON.stringify(placed);
     await setUser(DEV, "dev-a", "U0NEWNEW");
-    expect(await users(0)).toEqual({ "dev-a": "U0NEWNEW", lead: "U0LEAD00" });
+    await setUser(BOSS, "boss", "U0BOSS00");
+    const merged = { "dev-a": "U0NEWNEW", lead: "U0LEAD00", boss: "U0BOSS00" };
+    expect(await usersAt(0, text)).toEqual(merged);
     await setUser(DEV, "dev-a", null);
-    expect(await users(60_000)).toEqual({ "Dev-A": "U0OLDOLD", lead: "U0LEAD00" });
+    await setUser(BOSS, "boss", null);
+    expect(await usersAt(60_000, text)).toEqual(placed);
+  });
+
+  it("環境の値が JSON として読めなくても、登録した人には送れる", async () => {
+    await setUser(DEV, "dev-a", "U0NEWNEW");
+    expect(await usersAt(0, "{broken")).toEqual({ "dev-a": "U0NEWNEW" });
   });
 });
 
@@ -215,6 +240,12 @@ describe("テスト送信", () => {
     ["トークンが無い", { SLACK_BOT_TOKEN: "" }, { ok: true }, "トークンがまだありません"],
     ["止めている", { DIRECTOR_MODE: "paused" }, { ok: true }, "停止"],
     [
+      "環境の値の形が合わず、本物の DM も止まる",
+      { SLACK_USERS: '{"dev-a":"U0AAAAAAA","old":"@old"}' },
+      { ok: true },
+      "SLACK_USERS",
+    ],
+    [
       "App を招いていない",
       { SLACK_USERS: '{"dev-a":"U0AAAAAAA"}' },
       { ok: false, error: "not_in_channel" },
@@ -231,6 +262,13 @@ describe("テスト送信", () => {
     const got = await tryIt(DEV, null, over);
     expect(got.status).toBe(502);
     expect(JSON.stringify(got.body)).toContain(words);
+  });
+
+  it("設定を変えて 1 分たつまでは、前の設定で送ることになるので断る", async () => {
+    const body = { login: "dev-a", slack_id: "U0AAAAAAA" };
+    await changeSlackUser(consoleEnv, DEV, "acme", { body, now: Date.now() });
+    expect((await tryIt(DEV, null)).status).toBe(409);
+    expect(posted).toEqual([]);
   });
 
   it("本体の Worker に届かなければ、結果が無いと言う", async () => {

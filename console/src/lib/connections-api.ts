@@ -36,6 +36,8 @@ const slackUsersSchema = v.object({
       updated_at: v.number(),
     }),
   ),
+  /** 配るときに置いた対応のうち、登録の無い人の分 */
+  placed: v.array(v.object({ login: v.string(), slack_id: v.string() })),
 });
 
 const slackChannelsSchema = v.object({

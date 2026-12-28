@@ -165,6 +165,15 @@ describe("Slack の登録", () => {
   });
 });
 
+describe("前の版の本体の Worker", () => {
+  it("環境の値で動いているかを伝えていなければ、分からないと出す", async () => {
+    await env.DB.prepare(
+      "INSERT INTO worker_status (account, facts, checked_at) VALUES ('acme', '{}', 0)",
+    ).run();
+    expect((await showSlack(consoleEnv, BOSS, "acme")).body).toMatchObject({ source: "unknown" });
+  });
+});
+
 describe("Slack を変えられる人", () => {
   const seenAs = async (admin: string[], registered: string) => {
     await env.DB.prepare(
@@ -277,15 +286,15 @@ describe("本体の Worker の入り口", () => {
       ...worker(mine, { DIRECTOR_MODE: "live", SLACK_DIGEST_CHANNEL: "C0CCCCCCC", ...over }),
     }) as unknown as Env;
 
-  const deliver = async (on: Env) => {
-    const body = {
-      kind: "digest",
-      id: `digest:${crypto.randomUUID()}`,
-      at: NOW,
-      count: 1,
-      groups: [],
-    };
-    const message = { id: "m-0", timestamp: new Date(NOW), attempts: 1, body };
+  const digest = () => ({
+    kind: "digest",
+    id: `digest:${crypto.randomUUID()}`,
+    at: NOW,
+    count: 1,
+    groups: [],
+  });
+  const deliver = async (on: Env, attempts = 1, body: object = digest()) => {
+    const message = { id: "m-0", timestamp: new Date(NOW), attempts, body };
     const batch = createMessageBatch(SLACK_QUEUE_NAME, [message]);
     await app.queue(batch, on);
     return getQueueResult(batch, createExecutionContext());
@@ -319,6 +328,15 @@ describe("本体の Worker の入り口", () => {
     expect((await deliver(live())).explicitAcks).toEqual(["m-0"]);
     expect(sent).toEqual([`Bearer ${TOKEN}`]);
     expect((await press(live())).status).toBe(200);
+  });
+
+  it("読めないまま受け直しの上限に達した知らせと、形の合わない知らせは、ログに残して受け取る", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const down = live({ DB: DOWN });
+    expect((await deliver(down, 20)).explicitAcks).toEqual(["m-0"]);
+    expect(JSON.stringify(log.mock.calls)).toContain("知らせをあきらめました");
+    expect((await deliver(down, 1, { kind: "?" })).explicitAcks).toEqual(["m-0"]);
+    expect(JSON.stringify(log.mock.calls)).toContain("知らせの形が合いません");
   });
 
   it("登録があるかを読めない間は、知らせをキューに戻し、ボタンには 503 を返す", async () => {

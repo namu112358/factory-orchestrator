@@ -34,13 +34,16 @@ export async function targetOf(
     : { repository: row.repository, url: originOf(parseFacts(row.facts ?? undefined)?.url ?? "") };
 }
 
-/** 本体の Worker の URL。まだ様子を置いていなければ null */
-export async function workerUrlOf(env: PortsEnv, account: string): Promise<string | null> {
+/** 本体の Worker が毎時置く様子。まだ置いていなければ null */
+export async function factsOf(env: PortsEnv, account: string) {
   const row = await env.DB.prepare("SELECT facts FROM worker_status WHERE account = ?")
     .bind(account)
     .first<{ facts: string }>();
-  return originOf(parseFacts(row?.facts)?.url ?? "");
+  return parseFacts(row?.facts);
 }
+
+export const workerUrlOf = async (env: PortsEnv, account: string): Promise<string | null> =>
+  originOf((await factsOf(env, account))?.url ?? "");
 
 /** 届いたかは、本体の Worker の答えでなく、D1 の結果で見る */
 export async function notifyWorker(
@@ -71,13 +74,38 @@ export type ConnectionTest = {
   by: string;
 };
 
+/** 本体の Worker が、登録した設定（src/dispatch/stored-connections.ts）と台帳を覚えている長さ */
+const FRESH_MS = 60_000;
+
+/** 変えたばかりの設定は、本体の Worker がまだ前のもので動いているので、試しても前の設定を確かめるだけになる */
+async function justChanged(
+  env: PortsEnv,
+  account: string,
+  { service, repository, login }: ConnectionTest,
+  now: number,
+): Promise<boolean> {
+  const row = await env.DB.prepare(
+    `SELECT 1 FROM connections WHERE account = ?1 AND service = ?2 AND updated_at > ?3
+     UNION ALL SELECT 1 FROM slack_users WHERE account = ?1 AND login = ?4 AND updated_at > ?3
+     UNION ALL SELECT 1 FROM repositories WHERE lower(repository) = ?5 AND updated_at > ?3
+     LIMIT 1`,
+  )
+    .bind(account, service, now - FRESH_MS, login, repository)
+    .first();
+  return row !== null;
+}
+
 /** 本体の Worker に、今使っている設定でつながりを試させて、結果の言葉を返す（届かなければ queued か running のまま） */
 export async function testConnection(
   env: PortsEnv,
+  account: string,
   test: ConnectionTest,
   to: { url: string | null; path: string; now: number; fetch: typeof fetch },
 ): Promise<string | undefined | ApiAnswer> {
   if (to.url === null) return refuse(409, "本体の Worker が、まだ URL を置いていません");
+  if (await justChanged(env, account, test, to.now)) {
+    return refuse(409, "変えた設定が効くまで、1 分ほど待ってから試してください");
+  }
   const id = crypto.randomUUID();
   await env.DB.batch([
     env.DB.prepare("DELETE FROM connection_tests WHERE created_at <= ?").bind(to.now - DAY_MS),

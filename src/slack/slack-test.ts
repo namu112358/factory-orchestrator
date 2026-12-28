@@ -1,9 +1,10 @@
 /** POST /slack-test: 管理画面から頼まれた、テスト送信（docs/design/console.md の「連携」） */
 import { isPaused } from "../director/contract.ts";
 import { answerTest, type AskedTest } from "../dispatch/connection-test.ts";
-import type { SlackTestResult } from "../flow/core/slack-target.ts";
-import { digestChannel, parseSlackUsers } from "./core/slack.ts";
-import { defaultDeps, postMessage, type SlackDeps, type SlackEnv } from "./slack.ts";
+import { parseSlackUsers, type SlackTestResult } from "../flow/core/slack-target.ts";
+import { digestChannel, slackUsersBroken } from "./core/slack.ts";
+import { defaultDeps } from "./slack-edge.ts";
+import { postMessage, type SlackDeps, type SlackEnv } from "./slack.ts";
 
 function targetOf(env: SlackEnv, login: string | null): { to: string | null; text: string } {
   return login === null
@@ -17,13 +18,19 @@ function targetOf(env: SlackEnv, login: string | null): { to: string | null; tex
       };
 }
 
-/** 影の間も送る（人が頼んだ 1 通だけで、つながるかを本番にする前に確かめるため） */
+/** 影の間も送る（人が頼んだ 1 通だけで、つながるかを本番にする前に確かめるため）。本物の DM が止まる設定では送らない */
+function problemOf(env: SlackEnv, login: string | null): SlackTestResult | null {
+  if (isPaused(env.DIRECTOR_MODE)) return "paused";
+  return login !== null && slackUsersBroken(env.SLACK_USERS) ? "bad-slack-users" : null;
+}
+
 async function send(
   env: SlackEnv,
   { login }: AskedTest,
   d: SlackDeps,
 ): Promise<SlackTestResult | (string & {})> {
-  if (isPaused(env.DIRECTOR_MODE)) return "paused";
+  const problem = problemOf(env, login);
+  if (problem !== null) return problem;
   if (!env.SLACK_BOT_TOKEN) return "no-token";
   const { to, text } = targetOf(env, login);
   if (to === null) return "no-target";

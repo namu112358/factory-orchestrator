@@ -1,4 +1,10 @@
-import { type ConnectionTest, targetOf, testConnection, workerUrlOf } from "./ask-worker.ts";
+import {
+  type ConnectionTest,
+  factsOf,
+  targetOf,
+  testConnection,
+  workerUrlOf,
+} from "./ask-worker.ts";
 import {
   parseSlackChannelChange,
   parseSlackTest,
@@ -21,20 +27,51 @@ import { visible } from "./view.ts";
 type Given = { body: unknown; now: number };
 
 const OTHERS = refuse(403, "ほかの人の宛先を変えられるのは、リポジトリを管理する人だけです");
+const TAKEN = refuse(409, "このメンバー ID は、ほかの人のものとして登録されています");
 const UNKNOWN_REPOSITORY = refuse(400, "本体の Worker が見ていないリポジトリです");
 
+type User = { login: string; slack_id: string; updated_by: string; updated_at: number };
+
+/** placed: 環境の値に置いた対応のうち、登録の無い人の分 */
 export const listSlackUsers = (env: PortsEnv, who: Session, account: string): Promise<ApiAnswer> =>
   whenReady(async () => {
     const admin = await managesAccount(env, who, account);
     const self = who.login.toLowerCase();
-    const found = await env.DB.prepare(
-      `SELECT login, slack_id, updated_by, updated_at FROM slack_users
-       WHERE account = ?1 AND (?2 OR login = ?3) ORDER BY login`,
+    const { results } = await env.DB.prepare(
+      "SELECT login, slack_id, updated_by, updated_at FROM slack_users WHERE account = ? ORDER BY login",
     )
-      .bind(account, admin ? 1 : 0, self)
-      .all();
-    return { status: 200, body: { login: self, admin, users: found.results } };
+      .bind(account)
+      .all<User>();
+    const placed = Object.entries((await factsOf(env, account))?.slack_users ?? {})
+      .filter(([login, id]) => !results.some((u) => u.login === login || u.slack_id === id))
+      .map(([login, id]) => ({ login, slack_id: id }));
+    const shown = ({ login }: { login: string }) => admin || login === self;
+    return {
+      status: 200,
+      body: {
+        login: self,
+        admin,
+        users: results.filter(shown),
+        placed: placed.filter(shown),
+      },
+    };
   });
+
+/** 管理しない人が、自分の宛先を変えるのを断る理由（無ければ null）。ほかの人の ID を取ると、その人の知らせとボタンが使えなくなる */
+async function refusalForSelf(
+  env: PortsEnv,
+  account: string,
+  { login, slack_id: id }: SlackUserChange,
+): Promise<ApiAnswer | null> {
+  if (id === null) return null;
+  const placed = (await factsOf(env, account))?.slack_users ?? null;
+  if (placed === null) {
+    return refuse(409, "本体の Worker を配ってから 1 時間以内に、登録できるようになります");
+  }
+  return Object.entries(placed).some(([name, used]) => used === id && name !== login)
+    ? TAKEN
+    : null;
+}
 
 /** 同じ ID を 2 人に登録すると、ボタンを押した人を決められない */
 const putUser = (
@@ -64,9 +101,18 @@ async function storeUser(
     return { status: 200, body: { saved: true } };
   }
   const done = await putUser(env, at, { login, slack_id: id });
-  return done.meta.changes === 0
-    ? refuse(409, "このメンバー ID は、ほかの人に登録されています")
-    : { status: 200, body: { saved: true } };
+  return done.meta.changes === 0 ? TAKEN : { status: 200, body: { saved: true } };
+}
+
+/** 変えるのを断る理由（無ければ null） */
+async function refusalFor(
+  env: PortsEnv,
+  who: Session,
+  account: string,
+  asked: SlackUserChange,
+): Promise<ApiAnswer | null> {
+  if (await managesAccount(env, who, account)) return null;
+  return asked.login === who.login.toLowerCase() ? refusalForSelf(env, account, asked) : OTHERS;
 }
 
 export const changeSlackUser = (
@@ -78,9 +124,8 @@ export const changeSlackUser = (
   whenReady(async () => {
     const asked = parseSlackUserChange(body);
     if (asked === null) return refuse(400, "ログイン名かメンバー ID の形が合いません");
-    const by = who.login.toLowerCase();
-    const allowed = asked.login === by || (await managesAccount(env, who, account));
-    return allowed ? storeUser(env, { account, by, now }, asked) : OTHERS;
+    const refused = await refusalFor(env, who, account, asked);
+    return refused ?? storeUser(env, { account, by: who.login.toLowerCase(), now }, asked);
   });
 
 type Row = { repository: string; settings: string };
@@ -140,11 +185,13 @@ export const changeSlackChannel = (
 
 async function sendTest(
   env: PortsEnv,
+  account: string,
   test: Omit<ConnectionTest, "service">,
-  to: Omit<Parameters<typeof testConnection>[2], "path">,
+  to: Omit<Parameters<typeof testConnection>[3], "path">,
 ): Promise<ApiAnswer> {
   const result = await testConnection(
     env,
+    account,
     { ...test, service: "slack" },
     { ...to, path: "slack-test" },
   );
@@ -159,7 +206,7 @@ type TestGiven = Given & { fetch: typeof globalThis.fetch };
 const testSelf = (env: PortsEnv, account: string, by: string, given: TestGiven) =>
   whenReady(async () => {
     const url = await workerUrlOf(env, account);
-    return sendTest(env, { repository: null, login: by, by }, { ...given, url });
+    return sendTest(env, account, { repository: null, login: by, by }, { ...given, url });
   });
 
 /** repository が null なら、頼んだ人への DM */
@@ -180,7 +227,7 @@ export function testSlack(
       const target = await targetOf(env, who, account, repository);
       if (target === null) return UNKNOWN_REPOSITORY;
       const test = { repository: target.repository.toLowerCase(), login: null, by };
-      return sendTest(env, test, { ...given, url: target.url });
+      return sendTest(env, account, test, { ...given, url: target.url });
     },
   });
 }

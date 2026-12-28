@@ -12,13 +12,15 @@ type Props = Readonly<{
   label: string;
   placeholder: string;
   value: string | null;
+  /** 登録が無いときに使われる、配るときに置いた値 */
+  placed?: string | undefined;
   /** 空にして保存すると null（登録を消す） */
   save: (value: string | null) => Promise<unknown>;
   queryKey: QueryKey;
 }>;
 
 /** Slack の宛先の ID を 1 つ、直して保存する */
-export function SlackTarget({ label, placeholder, value, save, queryKey }: Props) {
+export function SlackTarget({ label, placeholder, value, placed, save, queryKey }: Props) {
   const id = useId();
   const queryClient = useQueryClient();
   const saving = useMutation({
@@ -50,6 +52,11 @@ export function SlackTarget({ label, placeholder, value, save, queryKey }: Props
           保存
         </Button>
       </div>
+      {value === null && placed !== undefined && (
+        <p className="text-xs text-muted-foreground">
+          配るときに置いた {placed} を使っています。ここで登録すると、登録が先に使われます。
+        </p>
+      )}
       <ErrorNote error={saving.error} />
       {saving.isSuccess && (
         <p role="status" className="text-xs text-muted-foreground">

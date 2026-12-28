@@ -52,6 +52,8 @@ const PROBLEMS: Readonly<Record<string, string>> = {
   paused: "動かし方が「停止」なので、送れません",
   "no-token": "Slack のトークンがまだありません。登録した直後なら、1 分ほど待ってください",
   "no-target": "宛先がまだありません。登録した直後なら、1 分ほど待ってください",
+  "bad-slack-users":
+    "配るときに置いた SLACK_USERS の形が合わないので、DM は 1 通も送られません。直して配るか、ここで 1 人でも登録してください",
   unreachable: "Slack に届きませんでした。時間をおいてやり直してください",
   not_in_channel:
     "App がチャンネルに入っていません。チャンネルで /invite @App の名前 を送ってください",

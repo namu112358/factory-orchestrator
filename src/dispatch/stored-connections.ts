@@ -1,4 +1,5 @@
 import { login } from "../flow/core/person.ts";
+import { parseSlackUsers } from "../flow/core/slack-target.ts";
 import { appOwner } from "../github/read-token.ts";
 import { openConnection, type PortKey, type Service } from "./port-crypto.ts";
 import { accountOf } from "./stored-app.ts";
@@ -102,26 +103,16 @@ async function rowsOf<R>(env: ConnectionEnv, sql: string): Promise<R[]> {
   }
 }
 
-function placedUsers(text: string | undefined): object {
-  try {
-    const users: unknown = JSON.parse(text || "{}");
-    if (typeof users === "object" && users !== null && !Array.isArray(users)) return users;
-  } catch {
-    // 下で残す
-  }
-  console.error("SLACK_USERS が読めません（設定の誤り）。管理画面で登録した人だけに送ります");
-  return {};
-}
-
-/** 環境の値の対応に、管理画面で登録した人を重ねる。同じ人なら、登録を先に使う */
+/**
+ * 環境の値の対応に、管理画面で登録した人を重ねる。同じ人か、同じ ID なら、登録だけを使う（1 つの ID が 2 人に付くと、ボタンを
+ * 押した人を決められない。ほかの人の ID を登録できるのは、管理画面が管理する人に限る）。環境の側の、形の合わない組は使わない
+ */
 function usersOf(env: ConnectionEnv, mine: readonly UserRow[]): Overlay {
   if (mine.length === 0) return {};
-  const placed = Object.entries(placedUsers(env.SLACK_USERS));
-  const users = Object.fromEntries([
-    ...placed.map(([name, id]) => [name.toLowerCase(), id]),
-    ...mine.map((row) => [row.login, row.slack_id]),
-  ]);
-  return { SLACK_USERS: JSON.stringify(users) };
+  const taken = new Set(mine.map((row) => row.slack_id));
+  const placed = [...parseSlackUsers(env.SLACK_USERS)].filter(([, id]) => !taken.has(id));
+  const registered = mine.map((row) => [row.login, row.slack_id]);
+  return { SLACK_USERS: JSON.stringify(Object.fromEntries([...placed, ...registered])) };
 }
 
 async function read(env: ConnectionEnv, own: PortKey | null): Promise<Overlay> {

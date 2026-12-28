@@ -2,6 +2,7 @@ import { RequestError } from "@octokit/request-error";
 
 import { isShadow } from "../director/contract.ts";
 import { backoffSeconds, DEFAULT_RETRY_AFTER_SECONDS } from "../dispatch/core/dispatch.ts";
+import { parseSlackUsers } from "../flow/core/slack-target.ts";
 import { type GithubClient, githubClient, shownError } from "../github/client.ts";
 import { readToken, type WriteTokenEnv } from "../github/read-token.ts";
 import { routePrefix } from "../repository/core/registry.ts";
@@ -29,7 +30,6 @@ import {
   type IssueMeta,
   isSlackNotice,
   noticeResult,
-  parseSlackUsers,
   type QueueStats,
   restDmText,
   type RestNotice,
@@ -82,7 +82,7 @@ export type SlackDeps = {
   now: () => number;
 };
 
-export const defaultDeps = (): SlackDeps => ({
+const defaultDeps = (): SlackDeps => ({
   fetch: (input, init) => fetch(input, init),
   now: Date.now,
 });
@@ -453,6 +453,11 @@ function retryOrGiveUp(message: Message<unknown>, notice: SlackNotice, error: un
   message.retry({ delaySeconds: DEFAULT_RETRY_AFTER_SECONDS });
 }
 
+function dropMalformed(message: Message<unknown>): void {
+  console.error("知らせの形が合いません", message.id);
+  message.ack();
+}
+
 /** 失敗を投げない（1 通の失敗で、同じ batch の後ろの知らせを止めない） */
 async function handleMessage(
   message: Message<unknown>,
@@ -462,8 +467,7 @@ async function handleMessage(
 ): Promise<void> {
   const notice = message.body;
   if (!isSlackNotice(notice)) {
-    console.error("知らせの形が合いません", message.id);
-    message.ack();
+    dropMalformed(message);
     return;
   }
   try {
@@ -480,7 +484,7 @@ export function deferSlackBatch(batch: MessageBatch<unknown>): void {
   const error = new Error("登録した設定を読めません");
   for (const message of batch.messages) {
     if (isSlackNotice(message.body)) retryOrGiveUp(message, message.body, error);
-    else message.ack();
+    else dropMalformed(message);
   }
 }
 

@@ -133,6 +133,7 @@ const facts = (now: number): Row => [
     claim_key: true,
     otlp_key: true,
     slack_env: true,
+    slack_users: { octocat: "U0OCTOCAT" },
     port_key: true,
     url: DEMO_WORKER,
     limits: {},

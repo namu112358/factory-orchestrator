@@ -31,6 +31,7 @@ const TESTS = "/api/accounts/acme/slack-tests";
 const usersOf = (admin: boolean, ...users: [string, string][]) => ({
   login: "dev-a",
   admin,
+  placed: [{ login: "octocat", slack_id: "U0OCTOCAT" }],
   users: users.map(([login, id]) => ({ login, slack_id: id, updated_by: "boss", updated_at: 1 })),
 });
 
@@ -92,6 +93,13 @@ describe("Slack の連携", () => {
     await waitFor(() => expect(api.sent.map(({ method }) => method)).toEqual(["DELETE"]));
   });
 
+  it("前の版の本体の Worker では、今の様子が後で出ると言う", async () => {
+    slackApi().on(`GET ${SLACK}`, slack({ source: "unknown" }));
+    await openAt("/connections");
+    expect(await screen.findByText(/1 時間以内に出ます/u)).toBeDefined();
+    expect(screen.queryByText("まだつないでいません。")).toBeNull();
+  });
+
   it("変えられない人には、今の様子だけを出す", async () => {
     slackApi().on(`GET ${SLACK}`, slack({ admin: false, source: "env" }));
     await openAt("/connections");
@@ -145,6 +153,8 @@ describe("Slack の宛先", () => {
       .on(`PUT ${USERS}`, { saved: true });
     await openAt("/connections");
     expect((await screen.findByLabelText<HTMLInputElement>("dev-b")).value).toBe("U0BBBBBBB");
+    expect(screen.getByLabelText<HTMLInputElement>("octocat").value).toBe("");
+    expect(screen.getByText(/配るときに置いた U0OCTOCAT を使っています/u)).toBeDefined();
     await user.type(screen.getByLabelText("GitHub のログイン名"), "dev-c");
     await user.type(screen.getByLabelText("Slack のメンバー ID"), "U0CCCCCCC");
     await user.click(screen.getByRole("button", { name: "足す" }));

@@ -1,8 +1,9 @@
+import { parseSlackUsers } from "../flow/core/slack-target.ts";
 import { shownError } from "../github/client.ts";
 import { fetchWriter } from "../github/writer.ts";
 /** Slack のボタンの受け口（src/slack/slack-action.ts・src/slack/slack-consult.ts）が共に使うもの */
 import { ephemeral, isIssuePerson, loginOfSlackId, type Refusal } from "./core/slack-action.ts";
-import { issueMeta, parseSlackUsers } from "./core/slack.ts";
+import { issueMeta } from "./core/slack.ts";
 import { type NoticeDirector, type SlackEnv, slackGithub } from "./slack.ts";
 
 /** Slack の答えの 3 秒に収めるため、受け口から外へ呼ぶ 1 回の上限は短くする */

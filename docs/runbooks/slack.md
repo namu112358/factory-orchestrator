@@ -4,7 +4,7 @@ Issue が人の番に入ったら、対応する人に DM を送ります。1 �
 
 ## 仕組み
 
-- 対応する人は、Issue の担当者（assignees）です。いなければ、Issue を作った人です。GitHub のログイン名と Slack の利用者の ID の対応は、Worker の変数 `SLACK_USERS` で持ちます。対応の無い人には DM を送らず、まとめの中ではログイン名のまま出します。
+- 対応する人は、Issue の担当者（assignees）です。いなければ、Issue を作った人です。GitHub のログイン名と Slack の利用者の ID の対応は、Worker の変数 `SLACK_USERS` と、管理画面の「連携」での登録（D1 の `slack_users`。同じ人なら登録を先に使う）で持ちます。以下の `SLACK_USERS` は、この 2 つを重ねたものです。対応の無い人には DM を送らず、まとめの中ではログイン名のまま出します。
 - **DM**: オーケストレーター（`src/director/director.ts`）が番を人の番に移すと、その「入り」をオーケストレーターの台帳（`human_entries`。`src/slack/human-entries.ts`）に書き、知らせの依頼を知らせのキュー（`routines-metrics-slack`）に渡します（先に台帳、あとで外へ）。キューに渡せなくても、番の移り・起動・ラベルの写しは止めず、次の書き込みかアラームで渡し直します。受け手（`src/slack/slack.ts`）は、GitHub の Issue を 1 件読んで宛先を決め、`chat.postMessage` で送ります。
   - 入りごとに ID を付け、宛先ごとに D1 の 1 行（`slack_notices`）で送ったかを持つので、配り直しでも 2 通になりません。人の番から出て、また入ると、新しい ID でもう 1 通送ります。
   - 知らせるのは、オーケストレーターが人の番に移したときです（理由は `src/flow/core/flow.json` の `waits` の `slack`。`null` のもの、つまり人が `state:needs-*` を付けて止めた `human` は知らせない）。オーケストレーターが着手する前に人が合図を外したとき（人が進めている）も知らせません。
@@ -125,7 +125,7 @@ App を作ってつなぐところ（下の 1・2 と、9 の Request URL・Sign
    | `SLACK_USERS`          | GitHub のログイン名 → Slack の利用者の ID の JSON                   | `{"octocat":"U0123ABCD"}` |
    | `SLACK_DIGEST_CHANNEL` | まとめを出すチャンネルの ID（`C` か `G` で始まる。名前ではなく ID） | `C0123ABCD`               |
 
-   `SLACK_USERS` が JSON として読めない・形の合わない組があるときは、DM を送らず `bad-slack-users` として残します（設定を直す）。
+   `SLACK_USERS` が JSON として読めない・形の合わない組があるときは、DM を送らず `bad-slack-users` として残します（設定を直す）。管理画面で 1 人でも登録していれば、読める組だけを重ねて送ります。
 
    利用者の ID は、Slack のプロフィールの「︙」→「メンバー ID をコピー」で、チャンネルの ID はチャンネルの詳細の下にあります。
 

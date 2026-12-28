@@ -93,7 +93,7 @@ export function parseConsultValue(text: string): ConsultValue | null {
   return parsed.success ? parsed.output : null;
 }
 
-/** users はログイン名（小文字）→ Slack の ID（core/slack.ts の parseSlackUsers）。同じ ID が何人にもあれば決めない */
+/** users はログイン名（小文字）→ Slack の ID（src/flow/core/slack-target.ts の parseSlackUsers）。同じ ID が何人にもあれば決めない */
 export function loginOfSlackId(users: ReadonlyMap<string, string>, slackId: string): string | null {
   const logins = [...users].flatMap(([login, id]) => (id === slackId ? [login] : []));
   return logins.length === 1 ? (logins[0] ?? null) : null;

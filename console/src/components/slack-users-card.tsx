@@ -14,14 +14,16 @@ const ID_HINT = "U0123ABCD";
 export function SlackUsersCard({ account }: Readonly<{ account: string }>) {
   const { data, error } = useQuery(slackUsersQuery(account));
   if (data === undefined) return <QueryErrorNote error={error} />;
-  const { login, admin, users } = data;
-  const mine = users.find((user) => user.login === login);
-  const others = users.filter((user) => user.login !== login);
-  const target = (name: string, label: string, value: string | null) => (
+  const { login, admin, users, placed } = data;
+  const others = [...new Set([...users, ...placed].map((user) => user.login))]
+    .filter((name) => name !== login)
+    .toSorted((a, b) => a.localeCompare(b));
+  const target = (name: string, label: string) => (
     <SlackTarget
       label={label}
       placeholder={ID_HINT}
-      value={value}
+      value={users.find((user) => user.login === name)?.slack_id ?? null}
+      placed={placed.find((user) => user.login === name)?.slack_id}
       save={(id) => saveSlackUser(account, { login: name, slack_id: id })}
       queryKey={slackUsersQuery(account).queryKey}
     />
@@ -34,21 +36,18 @@ export function SlackUsersCard({ account }: Readonly<{ account: string }>) {
     >
       <div className="grid gap-6">
         <div className="grid gap-3">
-          {target(login, `自分（${login}）`, mine?.slack_id ?? null)}
+          {target(login, `自分（${login}）`)}
           <SlackTest account={account} repository={null} label="自分にテスト送信" />
         </div>
         {admin && (
           <div className="grid gap-4 border-t pt-4">
             <h3 className="font-medium">ほかの人</h3>
-            {others.map((user) => (
-              <div key={user.login}>{target(user.login, user.login, user.slack_id)}</div>
+            {others.map((name) => (
+              <div key={name}>{target(name, name)}</div>
             ))}
             <AddUser account={account} />
           </div>
         )}
-        <p className="text-xs text-muted-foreground">
-          配るときに置いた対応は、ここに出ませんが、使われています。同じ人をここで登録すると、登録が先に使われます。
-        </p>
       </div>
     </SettingsCard>
   );
