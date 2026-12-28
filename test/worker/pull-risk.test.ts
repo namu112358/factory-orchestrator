@@ -82,18 +82,18 @@ function world(w: World = {}) {
     ...w.pull,
   };
   const changed = (w.changed ?? ["src/a.ts"]).map((filename) => ({ filename, status: "modified" }));
-  const routes: Record<string, () => Response> = {
-    "pulls/7": () => Response.json(pull),
-    "pulls/7.diff": () => w.diff ?? plain("差分の中身"),
-    "pulls/7/files": () => Response.json(changed),
-    "issues/3": () => Response.json({ number: 3, title: "頼みの題", body: "頼みの本文" }),
-    "issues/404": () => Response.json({ message: "無い" }, { status: 404 }),
-    "issues/410": () => Response.json({ message: "無い" }, { status: 410 }),
-  };
+  const routes = new Map<string, () => Response>([
+    ["pulls/7", () => Response.json(pull)],
+    ["pulls/7.diff", () => w.diff ?? plain("差分の中身")],
+    ["pulls/7/files", () => Response.json(changed)],
+    ["issues/3", () => Response.json({ number: 3, title: "頼みの題", body: "頼みの本文" })],
+    ["issues/404", () => Response.json({ message: "無い" }, { status: 404 })],
+    ["issues/410", () => Response.json({ message: "無い" }, { status: 410 })],
+  ]);
   const github = ({ url, accept }: Call): Response => {
     const path = decodeURIComponent(url.pathname).replace(`/repos/${REPO}/`, "");
     if (path.startsWith("contents/")) return contents(path.slice("contents/".length));
-    const route = routes[accept.includes("diff") ? `${path}.diff` : path];
+    const route = routes.get(accept.includes("diff") ? `${path}.diff` : path);
     if (route === undefined) throw new Error(`知らない口: ${path}`);
     return route();
   };
