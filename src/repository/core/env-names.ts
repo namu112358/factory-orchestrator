@@ -337,6 +337,13 @@ export const ENV_NAMES: readonly EnvName[] = [
   },
   { name: "MERGE_MODE", kind: "var", need: "optional", use: "hitl か hotl", perRepository: true },
   {
+    name: "PROTECTED_PATHS",
+    kind: "var",
+    need: "optional",
+    use: "AI の回に変えさせないファイルとディレクトリ（カンマ区切り）",
+    perRepository: true,
+  },
+  {
     name: "TRUNK_MERGE_PROTECTION",
     kind: "var",
     need: "optional",

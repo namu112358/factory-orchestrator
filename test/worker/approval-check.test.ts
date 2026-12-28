@@ -35,6 +35,7 @@ const WEAKER = "区分: 守りを弱める — 検査を外す";
 const pullOf = (number: number, body: string, given: object = {}) => ({
   number,
   headRefOid: HEAD,
+  headRefName: "topic",
   baseRefName: "main",
   body,
   userContentEdits: { totalCount: 0, nodes: [] as ({ diff: string | null } | null)[] },
@@ -128,7 +129,6 @@ class ApprovalGithub {
     const pullRequest = {
       state: "OPEN",
       isCrossRepository: false,
-      headRefName: "topic",
       ...this.own,
       commits: { nodes: [{ commit }] },
     };
@@ -324,6 +324,126 @@ describe("毎時の判定し直し", () => {
   it("型を選んでいないリポジトリでは積まない", async () => {
     const { f, github } = await setUp("live", null);
     expect(await recheck(f, github)).toEqual([]);
+  });
+});
+
+describe("AI の回に変えさせないファイル", () => {
+  const AI = { headRefName: "claude/issue-7" };
+  const NONE = pullOf(PR, "区分: 変わらない — 整理", AI);
+  const guarded = async (vars: object, given: Partial<ApprovalGithub> = {}) => {
+    const { f, github } = await setUp();
+    f.extraVars = { ...f.extraVars, ...vars };
+    Object.assign(github, { own: NONE, ...given });
+    return { f, github };
+  };
+  const judge = async (vars: object, given: Partial<ApprovalGithub> = {}) => {
+    const { f, github } = await guarded(vars, given);
+    await receive(f, "synchronize");
+    expect(github.runs).toHaveLength(1);
+    return github.runs[0];
+  };
+  const PATHS = { PROTECTED_PATHS: ".claude/,AGENTS.md" };
+  const touched = { files: [{ filename: "src/a.ts" }, { filename: ".claude/settings.json" }] };
+
+  it("AI の回の PR が変えていれば待たせ、当たったファイルを、区分の理由より先に出す", async () => {
+    for (const body of ["区分: 変わらない — 整理", WEAKER, "本文"]) {
+      const run = await judge(PATHS, { ...touched, own: pullOf(PR, body, AI) });
+      expect(run).toMatchObject({ conclusion: "neutral" });
+      expect(run?.summary).toContain(".claude/settings.json");
+    }
+  });
+
+  it("消した・名前を替えたファイルも、前の名前で当てる", async () => {
+    const files = [{ filename: "docs/a.md", previous_filename: "AGENTS.md" }];
+    expect(await judge(PATHS, { files })).toMatchObject({ conclusion: "neutral" });
+  });
+
+  it("変えていない・設定が無い・Issue のブランチの形でない PR は、今までと同じ", async () => {
+    expect(await judge(PATHS)).toMatchObject({ conclusion: "success" });
+    expect(await judge({}, touched)).toMatchObject({ conclusion: "success" });
+    const own = pullOf(PR, SMALL);
+    expect(await judge(PATHS, { ...touched, own })).toMatchObject({ conclusion: "success" });
+  });
+
+  it("後からの push で変えたら success を替え、戻したら success に戻す", async () => {
+    const { f, github } = await guarded(PATHS);
+    await receive(f, "opened");
+    github.files = touched.files;
+    await receive(f, "synchronize");
+    github.files = [{ filename: "src/a.ts" }];
+    await receive(f, "synchronize");
+    expect(github.conclusions).toEqual(["success", "neutral", "success"]);
+  });
+
+  it("差分が 300 件に達したら、変えたとみなす", async () => {
+    const files = Array.from({ length: 300 }, (_, i) => ({ filename: `f${i}` }));
+    const run = await judge(PATHS, { files });
+    expect(run).toMatchObject({ conclusion: "neutral" });
+    expect(run?.summary).toContain("確かめきれない");
+  });
+
+  it("同じ頭の commit を持つ AI の回の PR があれば、別のブランチの PR を判定しても success にしない", async () => {
+    const own = pullOf(PR, SMALL);
+    const same = await judge(PATHS, { ...touched, own, others: [pullOf(6, SMALL, AI)] });
+    expect(same).toMatchObject({ conclusion: "neutral" });
+    const others = [pullOf(6, SMALL, { ...AI, headRefOid: NEXT })];
+    expect(await judge(PATHS, { ...touched, own, others })).toMatchObject({
+      conclusion: "success",
+    });
+  });
+
+  it("読めない項目・文字列でない値・台帳を読めない間は、変えていなくても待たせ、わけを出す", async () => {
+    const cases: [object, string][] = [
+      [{ PROTECTED_PATHS: "AGENTS.md,/docs" }, "「/docs」"],
+      [{ unreadSettings: "not-string" }, "文字列でない"],
+      [{ unreadSettings: "unavailable" }, "台帳を読めない"],
+    ];
+    for (const [vars, reason] of cases) {
+      const run = await judge(vars);
+      expect(run).toMatchObject({ conclusion: "neutral" });
+      expect(run?.summary).toContain(reason);
+      expect(await judge(vars, { own: pullOf(PR, SMALL) })).toMatchObject({
+        conclusion: "success",
+      });
+    }
+  });
+
+  describe("settings が壊れて Merge Mode も読めないとき", () => {
+    const BROKEN = { MERGE_MODE: "", unreadSettings: "malformed" };
+
+    it("AI の回の PR にだけ neutral を書き、毎時の判定し直しでも前の success を替える", async () => {
+      expect((await judge(BROKEN))?.summary).toContain("settings");
+
+      const { f, github } = await guarded({});
+      await receive(f);
+      f.extraVars = { ...f.extraVars, ...BROKEN };
+      await runReconcile(f.workerEnv(), f.github.fetch);
+      await f.pump();
+      expect(github.conclusions).toEqual(["success", "neutral"]);
+    });
+
+    it("ほかの PR には、GitHub に聞けなかったときも何も書かない", async () => {
+      const { f, github } = await guarded(BROKEN, { own: pullOf(PR, SMALL) });
+      github.broken.push(() => new Response(null, { status: 502 }));
+      await receive(f);
+      await f.advance(15 * 60_000);
+      await f.pump();
+      expect(github.broken).toEqual([]);
+      expect(github.runs).toEqual([]);
+    });
+
+    it("AI の回の PR と分かった後の失敗では、success を残さず、後で受け直す", async () => {
+      const { f, github } = await guarded(BROKEN);
+      github.onWrite = () => {
+        github.onWrite = () => undefined;
+        github.broken.push(() => new Response(null, { status: 502 }));
+      };
+      await receive(f);
+      await f.advance(15 * 60_000);
+      await f.pump();
+      expect(new Set(github.conclusions)).toEqual(new Set(["neutral"]));
+      expect(github.runs.at(-1)?.summary).toContain("settings");
+    });
   });
 });
 

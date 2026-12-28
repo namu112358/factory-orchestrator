@@ -32,7 +32,7 @@ import { fetchWriter } from "../github/writer.ts";
 import { isInstallationEvent } from "../repository/core/installation.ts";
 import { namingOf } from "../repository/naming.ts";
 import {
-  chosenMergeMode,
+  checksApproval,
   repositoryOf,
   usesTrunkMergeProtection,
 } from "../repository/repository.ts";
@@ -376,7 +376,7 @@ async function askApprovalCheck(
   delivery: string,
 ): Promise<void> {
   const request = approvalCheckRequestOf(event, payload);
-  if (request === null || chosenMergeMode(env) === undefined) return;
+  if (request === null || !checksApproval(env)) return;
   try {
     await env.GITHUB_SYNC_QUEUE.sendBatch([{ body: request }]);
   } catch (error) {

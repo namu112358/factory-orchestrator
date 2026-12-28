@@ -67,7 +67,24 @@ Webhook を GitHub App で受けている Worker（[app-webhook.md](app-webhook.
 
 6. **動かし方を書く（人。勧める）**: そのリポジトリの `AGENTS.md` に「動かし方」の節を置くと、AI が PR ごとに変更前と変更後を動かして証拠を付けやすくなります。書くことは [verify.md](../jobs/verify.md) の「動かし方をリポジトリに書いておく」です。無くても動きますが、画面の証拠が「確かめられなかった」になりやすくなります。PR の Artifacts のタブは、見る人が GitHub の Feature preview で有効にします。
 
+7. **AI の回に変えさせないファイルを決める（人。使うときだけ）**: 下の「AI の回に変えさせないファイルを決める」に従います。
+
 D1 の書き込みの上限（`D1_WRITE_ROWS_PER_HOUR`・`D1_DAILY_WRITE_LIMIT`）と見直しの読みの任意の上限（`PLAN_READS_PER_HOUR`。無ければ、GitHub の残りだけで止める）は、オーケストレーター（リポジトリ）ごとに数えます。置いているなら、リポジトリを足すときに、数で割った値に置き直します。
+
+## AI の回に変えさせないファイルを決める
+
+台帳の行の `settings` に `PROTECTED_PATHS` を置きます。AI の回がそのファイルを変えると、PR を作る前に断るか、PR を持ち主の Approve まで待たせます（決めた理由は [repositories.md](../design/repositories.md) の「AI の回に変えさせないファイル」）。
+
+```bash
+npx wrangler d1 execute routines-metrics --remote --command \
+  "UPDATE repositories SET settings = json_set(settings, '$.PROTECTED_PATHS', '.claude/,.github/workflows/,AGENTS.md'), updated_at = unixepoch() * 1000 WHERE repository = 'example-owner/example-repo'"
+```
+
+- リポジトリの一番上からのパスを、カンマで区切った 1 つの文字列で書きます。ディレクトリは中身すべてに当たります（末尾の `/` は、あってもなくても同じ）。大文字と小文字は区別します。
+- 読めない書き方: 空の項目（終わりのカンマも）・`/` か `!` で始まる・`*`・`\`・改行を含む・`.` や `..` や `//` を含む。1 つでもあると、AI の回の PR は、変えたファイルによらず持ち主を待ち、どれが読めないかがチェック `merge-approval` に出ます。配列など、文字列でない値も同じです。
+- 前もって要るもの: `merge-approval` が付くように、管理画面で Merge Mode を選びます。待たせるときの結果は `neutral` で、必須チェックに入れただけでは止まりません。リポジトリのマージの決まりに「`merge-approval` が `success` でなければ、持ち主の Approve を待つ」を入れます（このリポジトリの `.mergify.yml` の形）。
+- PR を作る前に断るのは、オーケストレーターの App が PR を作るリポジトリ（`pr_creator` が `app`）だけです。
+- 台帳に行の無いリポジトリ（Worker の環境変数だけで動く）では、Worker の変数 `PROTECTED_PATHS` に同じ形で置きます。行を足したら、行に書き直します（継がない）。
 
 ## スクリプトで作る（`scripts/provision-repository.ts`）
 

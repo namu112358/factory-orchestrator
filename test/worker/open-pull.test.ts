@@ -68,7 +68,7 @@ const isPrToken = (init: RequestInit): boolean =>
  * unreadable: 開いた PR の一覧を読めない（500）・
  * unassignable: 担当者に足せない（本物と同じに、201 で、足せない人を外した担当者を返す）・
  * artifact: PUT /pulls/{n}/artifacts/{name} の status（並べると 1 回ずつ使い、最後のものを続ける）・pushers: ブランチに push した人（新しい順。無ければ、読めない）・
- * holders: Issue の番号ごとの担当者
+ * holders: Issue の番号ごとの担当者・compare: GET /compare/main...{ブランチ} の答え
  */
 function fakeGithub(
   opts: {
@@ -79,6 +79,7 @@ function fakeGithub(
     artifact?: number | number[];
     pushers?: string[];
     holders?: Record<number, string[]>;
+    compare?: () => Response;
   } = {},
 ): Fake {
   const asked: string[] = [];
@@ -120,6 +121,8 @@ function fakeGithub(
     const body: unknown = init.body ? JSON.parse(String(init.body)) : undefined;
     const ready = readAnswer(url.pathname, body);
     if (ready !== null) return ready;
+    if (opts.compare && url.pathname.startsWith(`/repos/${REPO}/compare/main...`))
+      return opts.compare();
     const authorized = isPrToken(init);
     const added = authorized ? addAnswer(`${method} ${url.pathname}`, body) : null;
     if (added !== null) return added;
@@ -408,6 +411,95 @@ describe("/done の pull_request", () => {
       token,
     );
     expect(gaveUp.status).toBe(200);
+  });
+});
+
+describe("/done の pull_request と、AI の回に変えさせないファイル", () => {
+  const comparing = (...files: { filename: string; previous_filename?: string }[]) =>
+    fakeGithub({
+      compare: () => Response.json({ merge_base_commit: { sha: "c3".repeat(20) }, files }),
+    });
+  const guardedEnv = async (f: Factory, paths = ".claude/,AGENTS.md") =>
+    ({
+      ...(await appEnv(f)),
+      GITHUB_APP_ID: "12345",
+      GITHUB_APP_PRIVATE_KEY: await testAppPem(),
+      PROTECTED_PATHS: paths,
+    }) as Env;
+  const comparisons = (fake: Fake) => fake.asked.filter((asked) => asked.includes("/compare/"));
+
+  it("変えていれば PR を作らずに 400 で断り、戻せば、同じ /done で作れる", async () => {
+    const f = await Factory.create("live");
+    const token = await claimed(f, 4731);
+    const workerEnv = await guardedEnv(f);
+    const body = { issue: 4731, run: 1, outcome: "pr-created", pull_request: pull(4731) };
+    const changed = comparing(
+      { filename: "src/a.ts" },
+      { filename: ".claude/settings.json" },
+      { filename: "docs/a.md", previous_filename: "AGENTS.md" },
+    );
+    const refused = await done(workerEnv, changed, body, token);
+    expect(refused.status).toBe(400);
+    expect(await refused.json()).toMatchObject({
+      reason: "protected-paths",
+      files: [".claude/settings.json", "AGENTS.md"],
+    });
+    expect(comparisons(changed)).toHaveLength(1);
+    expect(changed.sent).toEqual([]);
+    await f.settle();
+    expect(await doneResults(4731)).toEqual([]);
+    expect(await f.planOf(4731)).toMatchObject({ phase: "implementing", run: 1 });
+
+    const reverted = await done(workerEnv, comparing({ filename: "src/a.ts" }), body, token);
+    expect(reverted.status).toBe(200);
+    expect(await reverted.json()).toMatchObject({ done: true, pull_request: 77 });
+  });
+
+  it("前に受けた終わりの呼び直しでは、差分を読まずに通す", async () => {
+    const f = await Factory.create("live");
+    const token = await claimed(f, 4732);
+    const workerEnv = await guardedEnv(f);
+    const body = { issue: 4732, run: 1, outcome: "pr-created", pull_request: pull(4732) };
+    expect((await done(workerEnv, comparing(), body, token)).status).toBe(200);
+    const again = comparing({ filename: "AGENTS.md" });
+    expect((await done(workerEnv, again, body, token)).status).toBe(200);
+    expect(again.asked).toEqual([]);
+  });
+
+  it("設定が無ければ、差分を読まない", async () => {
+    const f = await Factory.create("live");
+    const token = await claimed(f, 4733);
+    const fake = comparing({ filename: "AGENTS.md" });
+    const body = { issue: 4733, run: 1, outcome: "pr-created", pull_request: pull(4733) };
+    expect((await done(await guardedEnv(f, ""), fake, body, token)).status).toBe(200);
+    expect(comparisons(fake)).toEqual([]);
+  });
+
+  it("差分を読めない・読み切れない・読めない項目があるだけなら、断らずに作る", async () => {
+    const many = Array.from({ length: 300 }, (_, i) => ({ filename: `f${i}` }));
+    const cases: [number, Fake, string?][] = [
+      [4734, fakeGithub({ compare: () => new Response("{}", { status: 502 }) })],
+      [4735, fakeGithub({ compare: () => Response.json({}) })],
+      [4736, comparing(...many)],
+      [4737, comparing({ filename: "src/a.ts" }), "AGENTS.md,*.yml"],
+    ];
+    for (const [issue, fake, paths] of cases) {
+      const f = await Factory.create("live");
+      const token = await claimed(f, issue);
+      const body = { issue, run: 1, outcome: "pr-created", pull_request: pull(issue) };
+      expect((await done(await guardedEnv(f, paths), fake, body, token)).status).toBe(200);
+      expect(comparisons(fake)).toHaveLength(1);
+      expect(fake.sent).toHaveLength(1);
+    }
+  });
+
+  it("読み切れなくても、読めた範囲に当たりがあれば断る", async () => {
+    const f = await Factory.create("live");
+    const token = await claimed(f, 4738);
+    const many = Array.from({ length: 299 }, (_, i) => ({ filename: `f${i}` }));
+    const fake = comparing(...many, { filename: "AGENTS.md" });
+    const body = { issue: 4738, run: 1, outcome: "pr-created", pull_request: pull(4738) };
+    expect((await done(await guardedEnv(f), fake, body, token)).status).toBe(400);
   });
 });
 
