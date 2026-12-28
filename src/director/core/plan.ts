@@ -448,6 +448,75 @@ function heldPhase(h: HoldFacts): Partial_ | null {
   );
 }
 
+/** 閉じた Issue の後始末の書き込み。current: 解いていない人待ち */
+function closing({
+  issue,
+  runs,
+  waits,
+  current,
+  stopping,
+}: Pick<HoldFacts, "issue" | "runs" | "waits" | "stopping"> & {
+  current: WaitRow | null;
+}): PlanAction[] {
+  const actions = [...stopping];
+  if (current !== null) actions.push({ type: "unwait", issue, labelCleared: false });
+  if (runs.length > 0 || waits.length > 0) actions.push({ type: "close", issue });
+  return actions;
+}
+
+/** 今の頭の commit を初めて見た時刻と、初めてなら足す記録。開いた今の PR が無ければ、時刻は今 */
+function seeHead(o: {
+  issue: number;
+  openPull: ObservedPull | null;
+  heads: readonly HeadRow[];
+  now: number;
+}): { headSeenAt: number; actions: PlanAction[] } {
+  if (o.openPull === null) return { headSeenAt: o.now, actions: [] };
+  const { number: pr, headSha: sha } = o.openPull;
+  const seen = o.heads.find((h) => h.pr === pr && h.sha === sha);
+  if (seen) return { headSeenAt: seen.firstSeenAt, actions: [] };
+  return { headSeenAt: o.now, actions: [{ type: "see-head", issue: o.issue, pr, sha }] };
+}
+
+/** current: この見直しで解いた人待ち（同じ理由・回・頭では出し直さない） */
+function raiser({
+  issue,
+  now,
+  view,
+  waits,
+  current,
+  clearing,
+}: Pick<HoldFacts, "issue" | "waits" | "view" | "clearing"> & {
+  now: number;
+  current: WaitRow | null;
+}): Raise {
+  return (reason, run, sha) => {
+    const row: WaitRow = {
+      reason,
+      since: now,
+      labelWrittenAt: null,
+      releasedAt: null,
+      labelClearedAt: null,
+      run,
+      sha,
+      toldAt: null,
+    };
+    if (UNLOCKS[reason]?.(row, view)) return null;
+    const same = (w: WaitRow) => w.reason === reason && w.run === run && w.sha === sha;
+    if (waits.some((w) => same(w) && (w.releasedAt !== null || w === current))) return null;
+    const kind = WAIT_KIND[reason];
+    // 理由のラベルがもう付いていれば（Routine が先に付けた）、書き終えたものとする（オーケストレーターは書かないので、書き終えた時刻が来ない）。
+    // 外す途中（前の人待ちの消し残し）のラベルは、新しい人待ちの書き終えに数えない
+    const labelWritten =
+      reason === "missing" || (labelled(kind, view.flags) && !clearing.has(kind));
+    return {
+      phase: "human-wait",
+      wait: reason,
+      ledger: [{ type: "wait", issue, reason, labelWritten, run, sha }],
+    };
+  };
+}
+
 function derive(ledger: Ledger, obs: Observed, now: number, autoRefine: boolean): Derived {
   const issue = obs.issue;
   const acts: PlanAction[] = [];
@@ -490,20 +559,11 @@ function derive(ledger: Ledger, obs: Observed, now: number, autoRefine: boolean)
 
   // 1. 終わり
   if (!obs.open) {
-    acts.push(...stopping);
-    if (current !== null) acts.push({ type: "unwait", issue, labelCleared: false });
-    if (runs.length > 0 || waits.length > 0) acts.push({ type: "close", issue });
-    return result({ phase: "done" });
+    return result({ phase: "done", ledger: closing({ issue, runs, waits, current, stopping }) });
   }
   const view: Now = { pull: openPull, flags: f };
-  const seen =
-    openPull === null
-      ? null
-      : (heads.find((h) => h.pr === openPull.number && h.sha === openPull.headSha) ?? null);
-  if (openPull !== null && seen === null) {
-    acts.push({ type: "see-head", issue, pr: openPull.number, sha: openPull.headSha });
-  }
-  const headSeenAt = seen?.firstSeenAt ?? now;
+  const { headSeenAt, actions: sighted } = seeHead({ issue, openPull, heads, now });
+  acts.push(...sighted);
 
   // 3. 人が引き取った
   if (handsOff(f, obs.pull)) return result({ phase: "human-driven", ledger: [...stopping] });
@@ -511,52 +571,15 @@ function derive(ledger: Ledger, obs: Observed, now: number, autoRefine: boolean)
   // 4. 人待ち
   const { clearing, cleared } = clearingLabels(issue, waits, f);
   acts.push(...cleared);
-  const present = (kind: WaitKind | null) => labelled(kind, f);
   const holding: HoldFacts = { issue, runs, waits, clearing, view, stopping };
   const held = current === null ? heldPhase(holding) : stillWaiting(holding, current);
   if (held) return result(held);
   if (current !== null) {
     // 理由のラベルがもう無ければ、外し終えたとして記録する（あれば、外し終えた時刻を後で書く）
-    const labelCleared = !present(WAIT_KIND[current.reason]);
+    const labelCleared = !labelled(WAIT_KIND[current.reason], f);
     acts.push({ type: "unwait", issue, labelCleared });
   }
-  const releasedNow = current !== null;
-  const raise: Raise = (reason, run, sha) => {
-    const row: WaitRow = {
-      reason,
-      since: now,
-      labelWrittenAt: null,
-      releasedAt: null,
-      labelClearedAt: null,
-      run,
-      sha,
-      toldAt: null,
-    };
-    if (UNLOCKS[reason]?.(row, view)) return null;
-    const same = (w: WaitRow) => w.reason === reason && w.run === run && w.sha === sha;
-    if (waits.some((w) => same(w) && (w.releasedAt !== null || (releasedNow && w === current)))) {
-      return null;
-    }
-    return {
-      phase: "human-wait",
-      wait: reason,
-      nextAt: runNextAt,
-      // 理由のラベルがもう付いていれば（Routine が先に付けた）、書き終えたものとする（オーケストレーターは書かないので、書き終えた時刻が来ない）
-      ledger: [
-        {
-          type: "wait",
-          issue,
-          reason,
-          // 外す途中（前の人待ちの消し残し）のラベルは、新しい人待ちの書き終えに数えない
-          labelWritten:
-            reason === "missing" ||
-            (present(WAIT_KIND[reason]) && !clearing.has(WAIT_KIND[reason])),
-          run,
-          sha,
-        },
-      ],
-    };
-  };
+  const raise = raiser({ issue, now, view, waits, current, clearing });
 
   // 5. 進行中の回
   if (active !== null) return result({ phase: phaseOfJob(active.job), nextAt: runNextAt });

@@ -5,6 +5,7 @@ import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { nextAutoPickDayAt } from "../../src/director/core/auto-pick.ts";
+import { OWNER_LIMITS } from "../../src/dispatch/core/owner-limits.ts";
 import { clearRecords, Factory, MIN } from "./support/factory.ts";
 import { fires, label } from "./support/plan-flow.ts";
 
@@ -120,6 +121,20 @@ describe("枠の上限を変えたとき", () => {
     expect(fired(f, issues)).toEqual([61396, 61397]);
     await put(f, [61397], ["next:human"]);
     expect(fired(f, issues)).toEqual(issues);
+  });
+
+  it("人が自分の数を減らすと、その人の待ちを止め、戻すと次の出来事で起動する", async () => {
+    const f = await factory({ WIP_LIMIT_PER_OWNER: "2" });
+    // D1 から読んで重ねるところは、scope.test.ts で確かめる
+    const vars = f.extraVars as Record<string, unknown>;
+    vars[OWNER_LIMITS] = [{ login: "someone", kind: "implement", max: 1, registered: false }];
+    const issues = [61381, 61382, 61383];
+    await put(f, issues, ["next:implement"]);
+    expect(fired(f, issues)).toEqual([61381]);
+
+    delete vars[OWNER_LIMITS];
+    await elsewhere(f);
+    expect(fired(f, issues)).toEqual([61381, 61382]);
   });
 });
 

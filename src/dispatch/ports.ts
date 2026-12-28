@@ -53,6 +53,7 @@ const accountsMemo = new WeakMap<PortBook, PortAccounts>();
 
 /** オーケストレーターが、リポジトリ用の環境変数を作るときに重ねる（src/director/scope.ts） */
 export { withStoredApp } from "./stored-app.ts";
+export { carryOwnerLimits, ownerLimitsIn } from "./owner-limits.ts";
 export { carryStoredPorts } from "./stored-ports.ts";
 
 export function portVarsOf(env: object): PortVars {
