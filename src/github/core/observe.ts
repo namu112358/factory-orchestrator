@@ -72,7 +72,8 @@ type FieldValues = Readonly<Record<string, string | number | null>>;
  * ci のまとめに入らない（まだと読まない）ので、別に持つ。どちらも無ければ空と読む。
  * bodyOnly: 落ちた CI・門のチェックが、題と本文のチェック（BODY_CHECKS）だけ（ci のまとめは内訳を持たないので、別に持つ）。
  * attended: 会話で進めた PR（attended.ts）。土台との衝突だけを直す。quietAt は会話が手を離したと見る時刻（衝突しているときだけ、
- * オーケストレーターが入れる）。outside: 直しを受け持てない PR（向き先が土台でないなど。直しの途中で積み直されることもある）
+ * オーケストレーターが入れる）。outside: 直しを受け持てない PR（向き先が土台でないなど。直しの途中で積み直されることもある）。
+ * ready: Ready にしてよい draft（検査とレビューが通った。読まなければ無い）
  */
 export type ObservedPull = {
   number: number;
@@ -92,7 +93,7 @@ export type ObservedPull = {
   gateSeen?: readonly string[];
   gateMissing?: readonly string[];
   bodyOnly?: boolean;
-  attended?: { quietAt: number | null; outside?: boolean };
+  attended?: { quietAt: number | null; outside?: boolean; ready?: boolean };
 };
 
 /**

@@ -6,7 +6,7 @@ import { RequestError } from "@octokit/request-error";
 
 import type { Naming } from "../repository/core/naming.ts";
 import type { GithubClient } from "./client.ts";
-import { readAttended } from "./core/attended.ts";
+import { maybeReady, readAttended, readyToReview } from "./core/attended.ts";
 import { needsLinkedRead } from "./core/linked.ts";
 import {
   authorToAsk,
@@ -329,21 +329,49 @@ async function reading(
   }
 }
 
-/** 会話で進めた PR の今の姿を読む（1 回） */
+type AttendedFrom = Via & {
+  turnedDraftSha: string | null;
+  isWriter: (login: string) => Promise<WriterAnswer>;
+};
+
+/** 会話で進めた draft の PR を、Ready にしてよいか（チェックとレビューの 2 回と、権限を聞いた回数だけ読む） */
+async function readReady(
+  observed: Observed,
+  naming: Naming,
+  { isWriter, turnedDraftSha }: AttendedFrom,
+  { reader, count }: { reader: Reader; count: { calls: number } },
+): Promise<Observed> {
+  if (!maybeReady(observed, turnedDraftSha)) return observed;
+  const { pull } = observed;
+  const { checks, reviews } = await readPullDetail(pull, undefined, reader);
+  const { writers, asked } = await askReviewWriters(reviews, pull, naming, isWriter);
+  count.calls += asked;
+  const ready = readyToReview({ checks, reviews, writers }, pull.headSha, naming);
+  return { ...observed, pull: { ...pull, attended: { quietAt: null, ready } } };
+}
+
+/** 会話で進めた PR の今の姿を読む（1 回。Ready にしうる draft なら、チェックとレビューも読む） */
 export function readAttendedPull(
   env: ReadEnv,
   pr: number,
   naming: Naming,
-  via: Via,
+  from: AttendedFrom,
 ): Promise<ObservedRead> {
-  return reading(env, via, async (reader, count) => {
+  return reading(env, from, async (reader, count) => {
     const { client, repo } = reader;
     const route = "GET /repos/{owner}/{repo}/pulls/{pull_number}";
     const { data } = await client.request(route, { ...repo, pull_number: pr });
     const observed = readAttended(data, naming);
-    return observed === null
-      ? { outcome: "not-found", detail: "PR の答えを読めません", calls: count.calls, observed }
-      : { outcome: "ok", detail: null, calls: count.calls, observed };
+    if (observed === null) {
+      return {
+        outcome: "not-found",
+        detail: "PR の答えを読めません",
+        calls: count.calls,
+        observed,
+      };
+    }
+    const seen = await readReady(observed, naming, from, { reader, count });
+    return { outcome: "ok", detail: null, calls: count.calls, observed: seen };
   });
 }
 

@@ -1,5 +1,6 @@
 import { login } from "../flow/core/person.ts";
-import type { Observed } from "../github/core/observe.ts";
+import { type Observed, readsCheck } from "../github/core/observe.ts";
+import type { PrFact } from "../github/core/pulls.ts";
 import type { RateLimit } from "../github/core/rate-limit.ts";
 import {
   readAttendedPull,
@@ -46,15 +47,31 @@ export class PlanObserve {
     return this.pulls.unboundPulls(this.host.naming().prAuthor);
   }
 
-  /** 会話で進めた PR のうち、直しを受け持ったことのあるもの（出来事のたびに見直す） */
-  followed(pr: number): boolean {
-    return this.isUnbound(pr) && issueRow(this.host.sql, pr) !== null;
+  /**
+   * 事実が、会話で進めた PR の見直しになるなら、その番号。台帳に載せた PR は PR の出来事のたびに、draft の PR は、Ready に
+   * してよくなりうる出来事（next:human を外したことを含む）で見直す
+   */
+  followed(fact: PrFact): number | null {
+    const { pr } = fact;
+    if (pr === null || !this.isUnbound(pr)) return null;
+    const listed = fact.kind === "pull" && issueRow(this.host.sql, pr) !== null;
+    return listed || (this.mayPass(fact) && this.draft(pr)) ? pr : null;
   }
 
-  /** 会話で進めた PR のうち、衝突したことが無く、台帳に行を作らないもの */
+  private draft(pr: number): boolean {
+    return this.pulls.unboundDraft(pr, this.host.naming().prAuthor);
+  }
+
+  private mayPass(fact: PrFact): boolean {
+    if (fact.kind === "pull") return true;
+    if (fact.kind === "review") return fact.state === "approved";
+    return fact.conclusion === "success" && readsCheck(fact, this.host.naming());
+  }
+
+  /** 会話で進めた PR のうち、衝突したことも Ready にすることも無く、台帳に行を作らないもの */
   untouched(issue: number, { pull }: Observed): boolean {
     if (pull?.attended === undefined || issueRow(this.host.sql, issue) !== null) return false;
-    return !pull.conflict && !pull.conflictPending;
+    return !pull.conflict && !pull.conflictPending && pull.attended.ready !== true;
   }
 
   /** 会話で進めた PR では、担当者を直しの回の持ち主にする（Issue の出来事が届かないので、読んだ姿から覚える） */
@@ -95,6 +112,8 @@ export class PlanObserve {
     const read = await readAttendedPull(host.env() as unknown as ReadEnv, pr, host.naming(), {
       fetcher: (input, init) => host.githubFetch(input, init),
       onRateLimit: (rate) => this.engine.sawRateLimit(rate),
+      turnedDraftSha: this.pulls.turnedDraftSha(pr),
+      isWriter: (name) => host.isWriter(name),
     });
     const pull = read.observed?.pull ?? null;
     if (read.observed === null || pull === null || !(pull.conflict || pull.conflictPending)) {

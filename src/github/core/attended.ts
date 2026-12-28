@@ -1,8 +1,10 @@
 /**
  * 会話で進めた PR（人と進めるセッションが、オーケストレーターの App に作らせたもの）の今の姿。ブランチの名前から Issue を引けないので、
  * PR の番号をそのまま台帳の番号にする（GitHub の Issue と PR は番号が重ならない）。
- * 中身は会話が進めるので、読むのは土台との衝突だけ（CI とレビューは通ったものとして渡し、決め手にしない）
+ * 中身は会話が進めるので、直しの決め手は土台との衝突だけ（CI とレビューは通ったものとして渡す）。CI とレビューを読むのは、
+ * draft を Ready にしてよいかを決めるときだけ
  */
+import { LABELS } from "../../flow/core/labels.ts";
 import {
   DEFAULT_NAMING,
   matchBranch,
@@ -10,7 +12,14 @@ import {
   safeBranch,
 } from "../../repository/core/naming.ts";
 import { ownPull } from "./github.ts";
-import { type Check, type Observed, type ObservedPull, readMergeable } from "./observe.ts";
+import {
+  type Check,
+  type Observed,
+  type ObservedPull,
+  readChangesRequested,
+  readChecks,
+  readMergeable,
+} from "./observe.ts";
 import { nested, present, type Pull, pullShape, read, rows, text } from "./schema.ts";
 
 const peopleShape = nested({
@@ -63,6 +72,40 @@ export function readAttended(json: unknown, naming: Naming = DEFAULT_NAMING): Ob
     fields: {},
     pull: observedPull(json, { ...pull, number }, head.sha, !attendable(pull, naming)),
   };
+}
+
+const openDraft = (pull: ObservedPull): boolean =>
+  pull.state === "open" && pull.draft && pull.attended?.outside !== true;
+
+/**
+ * Ready にしてよいか決めるために、チェックとレビューを読む draft か。next:human は「自動で触らない」印なので、Ready にもしない。
+ * turnedDraftSha: 人が draft に戻したときの頭の commit（同じ頭では、また Ready にしない）
+ */
+export function maybeReady(
+  observed: Observed,
+  turnedDraftSha: string | null,
+): observed is Observed & { pull: ObservedPull } {
+  const { pull, labels } = observed;
+  if (pull === null || !openDraft(pull) || labels.includes(LABELS.human)) return false;
+  return !pull.conflict && !pull.conflictPending && pull.headSha !== turnedDraftSha;
+}
+
+/** 頭の commit の検査とレビューが、Issue のブランチの PR を Ready にするときと同じ条件で通ったか */
+export function readyToReview(
+  reads: { checks?: unknown; reviews?: unknown; writers: ReadonlySet<string> },
+  headSha: string,
+  naming: Naming = DEFAULT_NAMING,
+): boolean {
+  const { ci, review, queueFailed } = readChecks(reads.checks, naming);
+  if (ci.state !== "success" || review.state !== "success" || queueFailed) return false;
+  return readChangesRequested(reads.reviews, headSha, reads.writers, naming) === null;
+}
+
+/** Ready にする直前に読み直した PR の答えが、まだ受け持てる形で、止める印が無いか */
+export function stillAttended(json: unknown, naming: Naming = DEFAULT_NAMING): boolean {
+  const pull = read(pullShape, json);
+  if (pull === null || !attendable(pull, naming)) return false;
+  return !peopleOn(json).labels.includes(LABELS.human);
 }
 
 function stateOf(pull: Pull): ObservedPull["state"] {

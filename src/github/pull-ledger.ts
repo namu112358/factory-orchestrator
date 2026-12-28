@@ -74,11 +74,14 @@ export function initPullTables(sql: Pick<SqlStorage, "exec">): void {
 
 // pulls.head_ref: 直しの回の /claim に、今ある PR のブランチを返す（無い行は NULL）
 // pulls.author: PR を作ったアカウント（会話で進めた PR を選ぶ。無い行は NULL で、読んだときに確かめる）
+// pulls.draft: draft か（1・0。無い行は NULL）・draft_sha: 最後に draft へ戻されたときの頭の commit
 export function addPullColumns(
   addColumn: (table: string, column: string, type: string) => void,
 ): void {
   addColumn("pulls", "head_ref", "TEXT");
   addColumn("pulls", "author", "TEXT");
+  addColumn("pulls", "draft", "INTEGER");
+  addColumn("pulls", "draft_sha", "TEXT");
 }
 
 /** 差分の大きさが分からない（チェック・レビューから知った版）。0 行の差分と分ける */
@@ -154,12 +157,15 @@ export class PullLedger {
   ): void {
     if (!known || known.at === null || fact.updatedAt === null || fact.updatedAt >= known.at) {
       this.sql.exec(
-        `INSERT INTO pulls (pr, issue, head_sha, open, at, head_ref, author) VALUES (?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO pulls (pr, issue, head_sha, open, at, head_ref, author, draft, draft_sha)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT (pr) DO UPDATE SET
              issue = COALESCE(excluded.issue, pulls.issue), head_sha = excluded.head_sha,
              open = excluded.open, at = COALESCE(excluded.at, pulls.at),
              head_ref = COALESCE(excluded.head_ref, pulls.head_ref),
-             author = COALESCE(excluded.author, pulls.author)`,
+             author = COALESCE(excluded.author, pulls.author),
+             draft = COALESCE(excluded.draft, pulls.draft),
+             draft_sha = COALESCE(excluded.draft_sha, pulls.draft_sha)`,
         fact.pr,
         issue,
         fact.headSha,
@@ -167,6 +173,8 @@ export class PullLedger {
         fact.updatedAt,
         fact.headRef,
         fact.author,
+        fact.draft === undefined ? null : Number(fact.draft),
+        fact.turnedDraft ? fact.headSha : null,
       );
     }
   }
@@ -242,6 +250,29 @@ export class PullLedger {
       )
       .toArray()
       .map((r) => r.pr);
+  }
+
+  /** unboundPulls のうち、この PR が draft か */
+  unboundDraft(pr: number, author: string): boolean {
+    return (
+      this.sql
+        .exec(
+          `SELECT 1 FROM pulls WHERE pr = ? AND issue IS NULL AND open = 1 AND draft = 1
+             AND LOWER(author) = LOWER(?)`,
+          pr,
+          author,
+        )
+        .toArray().length > 0
+    );
+  }
+
+  /** 最後に draft へ戻されたときの頭の commit（戻されていなければ null） */
+  turnedDraftSha(pr: number): string | null {
+    return (
+      this.sql
+        .exec<{ draft_sha: string | null }>("SELECT draft_sha FROM pulls WHERE pr = ?", pr)
+        .toArray()[0]?.draft_sha ?? null
+    );
   }
 
   /** この番号が、Issue に結ばれない PR のものなら、そのブランチ（Issue の番号・Issue に結ばれた PR なら null） */

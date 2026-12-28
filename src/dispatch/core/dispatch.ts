@@ -5,6 +5,7 @@ import { MAX_NOTE_LENGTH } from "../../flow/core/interactive-note.ts";
 import { WRITTEN_LABELS } from "../../flow/core/rules.ts";
 import { nonEmptyText, positiveInt, record } from "../../flow/core/schema.ts";
 import { type Action, JOBS, type WrittenLabel } from "../../flow/core/types.ts";
+import { stillAttended } from "../../github/core/attended.ts";
 import { issueOfBranch, ownPull } from "../../github/core/github.ts";
 import { nested, orNull, pullShape, read as readShape, rows } from "../../github/core/schema.ts";
 import { DEFAULT_NAMING, type Naming } from "../../repository/core/naming.ts";
@@ -45,8 +46,8 @@ const ReadyRequestSchema = record({
 });
 
 /**
- * GitHub への写しのキューの中身（kind で、ラベルの写しと分ける）。受け手は、PR がまだ Issue のブランチで開いていて、頭の commit
- * が sha のときだけ Ready にする（古い commit の成功では Ready にしない）。owner を担当者に付け、review なら owner にレビューを頼む
+ * GitHub への写しのキューの中身（kind で、ラベルの写しと分ける）。受け手は、PR がまだ Issue のブランチ（会話で進めた PR なら、
+ * 受け持てる形）で開いていて、頭の commit が sha のときだけ Ready にする（古い commit の成功では Ready にしない）。owner を担当者に付け、review なら owner にレビューを頼む
  * （src/dispatch/core/pull-people.ts）。
  */
 export type ReadyRequest = v.InferOutput<typeof ReadyRequestSchema>;
@@ -121,7 +122,9 @@ export function readyCheck(
     r === null ||
     r.state !== "open" ||
     !ownPull(r) ||
-    issueOfBranch(r.head.ref, naming) !== request.issue
+    !(request.issue === request.pr
+      ? stillAttended(pull, naming)
+      : issueOfBranch(r.head.ref, naming) === request.issue)
   ) {
     return { kind: "stale" };
   }

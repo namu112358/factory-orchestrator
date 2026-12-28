@@ -1,4 +1,4 @@
-/** 会話で進めた PR（Issue のブランチでない、App が作った PR）は、土台との衝突だけを直しの回に頼む */
+/** 会話で進めた PR（Issue のブランチでない、App が作った PR）は、土台との衝突だけを直しの回に頼み、通った draft は Ready にする */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
@@ -14,7 +14,12 @@ import {
 import { LABELS } from "../../src/flow/core/labels.ts";
 import { MAX_EXPIRED, MAX_FIXES, ROUTINE_PR_AUTHOR } from "../../src/flow/core/rules.ts";
 import type { RunEnd, WaitReason } from "../../src/flow/core/types.ts";
-import { readAttended } from "../../src/github/core/attended.ts";
+import {
+  maybeReady,
+  readAttended,
+  readyToReview,
+  stillAttended,
+} from "../../src/github/core/attended.ts";
 import type { Observed } from "../../src/github/core/observe.ts";
 
 const T0 = Date.UTC(2026, 11, 16);
@@ -104,6 +109,100 @@ describe("直しを受け持つ PR", () => {
   });
 });
 
+describe("draft を Ready にする", () => {
+  const draft = (over: Record<string, unknown> = {}) => seen({ ...CLEAN, draft: true, ...over });
+  const go = (o: Observed, l = ledger()) => {
+    assert.ok(o.pull);
+    const pull = { ...o.pull, attended: { quietAt: null, ready: true } };
+    return decide(l, { ...o, pull }).actions.filter((a) => a.type === "ready");
+  };
+
+  it("読むのは、開いた・受け持てる・衝突の無い・止める印の無い draft だけ", () => {
+    assert.equal(maybeReady(draft(), null), true);
+    assert.equal(maybeReady(draft(), OLD), true, "前の頭で draft に戻した");
+    assert.equal(maybeReady(draft(), HEAD), false, "この頭で draft に戻した");
+    const no: Record<string, Record<string, unknown>> = {
+      もうReady: { draft: false },
+      閉じた: { state: "closed" },
+      人の名前: { user: { login: "someone" } },
+      積んだPR: { base: { ref: "someone/lower", repo: { full_name: "owner/repo" } } },
+      衝突: { mergeable: false, mergeable_state: "dirty" },
+      計算中: { mergeable: null, mergeable_state: "unknown" },
+      止める印: labelled(LABELS.human),
+    };
+    for (const [name, over] of Object.entries(no)) {
+      assert.equal(maybeReady(draft(over), null), false, name);
+    }
+  });
+
+  it("検査とレビューが頭の commit で通り、変更を求められていないときだけ通す", () => {
+    const check = (name: string, conclusion: string | null, slug: string) => ({
+      name,
+      status: conclusion === null ? "in_progress" : "completed",
+      conclusion,
+      app: { slug },
+    });
+    const of = (ci: string | null, review: string | null, reviews: unknown[] = []) =>
+      readyToReview(
+        {
+          checks: {
+            check_runs: [
+              check("check", ci, "github-actions"),
+              check("pullfrog-approval", review, "pullfrog"),
+            ],
+          },
+          reviews,
+          writers: new Set(["writer"]),
+        },
+        HEAD,
+      );
+    const asks = (login: string, sha: string) => ({
+      state: "CHANGES_REQUESTED",
+      commit_id: sha,
+      submitted_at: new Date(T0).toISOString(),
+      user: { login },
+      author_association: "NONE",
+    });
+    assert.equal(of("success", "success"), true);
+    assert.equal(of(null, "success"), false);
+    assert.equal(of("success", null), false);
+    assert.equal(of("failure", "success"), false);
+    assert.equal(of("success", "failure"), false);
+    assert.equal(of("success", "success", [asks("writer", HEAD)]), false);
+    assert.equal(of("success", "success", [asks("writer", OLD)]), true);
+    assert.equal(readyToReview({ writers: new Set() }, HEAD), false, "チェックが無い");
+  });
+
+  it("その頭の commit を Ready にする", () => {
+    assert.deepEqual(go(draft()), [{ type: "ready", issue: PR, pr: PR, sha: HEAD, review: false }]);
+  });
+
+  it("直しの回が動いている間・人待ちの札・next:human では Ready にしない", () => {
+    assert.deepEqual(go(draft(), ledger([run(1, null, HEAD)])), []);
+    assert.deepEqual(go(draft(labelled(LABELS.help))), []);
+    assert.deepEqual(go(draft(labelled(LABELS.human))), []);
+  });
+
+  it("Ready にできなかった人待ちは、人が Ready にするか頭が替わるまで残す", () => {
+    const failed = ledger([], [{ ...wait("ready-failed", 1), run: null }]);
+    const kept = decide(failed, draft(labelled(LABELS.help)));
+    assert.deepEqual([kept.phase, kept.wait], ["human-wait", "ready-failed"]);
+    const done = decide(failed, seen({ ...CLEAN, ...labelled(LABELS.help) }));
+    assert.deepEqual([done.phase, done.wait], ["human-driven", null]);
+    assert.deepEqual(
+      done.actions.flatMap((a) => (a.type === "labels" ? a.remove : [])),
+      [LABELS.help],
+    );
+  });
+
+  it("書く直前に、受け持てる形で止める印が無いことを確かめ直す", () => {
+    assert.equal(stillAttended(pullJson()), true);
+    assert.equal(stillAttended(pullJson(labelled(LABELS.human))), false);
+    assert.equal(stillAttended(pullJson({ user: { login: "someone" } })), false);
+    assert.equal(stillAttended(null), false);
+  });
+});
+
 describe("会話で進めた PR の決め方", () => {
   it("衝突していれば、その PR の頭に直しを頼む", () => {
     const p = decide(ledger(), seen());
@@ -111,7 +210,7 @@ describe("会話で進めた PR の決め方", () => {
     assert.deepEqual(fired(p.actions), [{ job: "fix", pr: PR, sha: HEAD }]);
   });
 
-  it("衝突していなければ何も書かない（draft を Ready にしない）", () => {
+  it("衝突していなければ何も書かない（通ったと分からない draft を Ready にしない）", () => {
     const p = decide(ledger(), seen({ ...CLEAN, draft: true }));
     assert.equal(p.phase, "human-driven");
     assert.deepEqual(
