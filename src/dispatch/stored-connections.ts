@@ -143,11 +143,11 @@ async function read(env: ConnectionEnv, own: PortKey | null): Promise<Overlay> {
 async function overlayOf(
   env: ConnectionEnv,
   own: PortKey | null,
-  { now, maxAgeMs }: { now: number; maxAgeMs: number },
+  { now, fresh }: { now: number; fresh: boolean },
 ): Promise<Overlay | null> {
   const id = own?.keyId ?? "";
-  const memo = known.get(id);
-  if (memo !== undefined && now - memo.at < maxAgeMs) return memo.overlay;
+  const memo = fresh ? undefined : known.get(id);
+  if (memo !== undefined && now - memo.at < FRESH_MS) return memo.overlay;
   const overlay = await read(env, own).catch((error: unknown) => {
     console.error("登録した設定を読めませんでした", error);
     return memo?.overlay ?? null;
@@ -166,13 +166,13 @@ const unread = (): object => ({
   [UNKNOWN]: true,
 });
 
-/** 登録した設定が無ければ、渡した env そのもの */
+/** 登録した設定が無ければ、渡した env そのもの。fresh なら、覚えを使わない（読めなければ、前の設定でも動かない） */
 export async function withStoredConnections<E extends ConnectionEnv>(
   env: E,
-  at?: { now?: number; maxAgeMs?: number | undefined },
+  at?: { now?: number; fresh?: boolean },
 ): Promise<E> {
-  const { now = Date.now(), maxAgeMs = FRESH_MS } = at ?? {};
-  const overlay = await overlayOf(env, await ownKey(env), { now, maxAgeMs });
+  const { now = Date.now(), fresh = false } = at ?? {};
+  const overlay = await overlayOf(env, await ownKey(env), { now, fresh });
   if (overlay === null) return { ...env, ...unread() };
   return Object.keys(overlay).length === 0 ? env : { ...env, ...overlay };
 }

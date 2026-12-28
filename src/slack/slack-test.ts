@@ -1,6 +1,6 @@
 /** POST /slack-test: 管理画面から頼まれた、テスト送信（docs/design/console.md の「連携」） */
 import { isPaused } from "../director/contract.ts";
-import { answerTest, type AskedTest } from "../dispatch/connection-test.ts";
+import { answerTest, type AskedTest, type TestEdge } from "../dispatch/connection-test.ts";
 import {
   parseSlackUsers,
   slackUsersBroken,
@@ -46,13 +46,13 @@ async function send(
 export function handleSlackTest(
   request: Request,
   env: SlackEnv,
-  notFound: () => Response,
+  edge: TestEdge<SlackEnv>,
 ): Promise<Response> {
   const d = defaultDeps();
   return answerTest(request, env, {
     service: "slack",
     now: d.now(),
-    notFound,
-    run: (asked) => send(env, asked, d),
+    ...edge,
+    run: (asked, current) => send(current, asked, d),
   });
 }

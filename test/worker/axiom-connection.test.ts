@@ -193,21 +193,28 @@ describe("Axiom のテスト送信", () => {
   });
 
   it("登録した直後も、消した直後も、今の設定で試す", async () => {
-    vi.useFakeTimers({ toFake: ["Date"] });
-    try {
-      await tryIt();
-      vi.setSystemTime(Date.now() + 3_000);
-      await connect();
-      written = [];
-      await tryIt();
-      vi.setSystemTime(Date.now() + 3_000);
-      await disconnectAxiom(consoleEnv, BOSS, "acme");
-      await tryIt();
-      const hosts = written.map(({ url }) => new URL(url).host);
-      expect([...new Set(hosts)]).toEqual([DOMAIN, "axiom.invalid"]);
-    } finally {
-      vi.useRealTimers();
-    }
+    await tryIt();
+    await connect();
+    written = [];
+    await tryIt();
+    await disconnectAxiom(consoleEnv, BOSS, "acme");
+    await tryIt();
+    const hosts = written.map(({ url }) => new URL(url).host);
+    expect([...new Set(hosts)]).toEqual([DOMAIN, "axiom.invalid"]);
+  });
+
+  it("登録を読み直せなければ、前の設定では試さない", async () => {
+    await tryIt();
+    written = [];
+    const prepare = env.DB.prepare.bind(env.DB);
+    const DB = {
+      prepare: (sql: string) => {
+        if (sql.includes("FROM connections")) throw new Error("読めない（試験）");
+        return prepare(sql);
+      },
+    };
+    expect((await tryIt({ DB })).status).toBe(502);
+    expect(written).toEqual([]);
   });
 
   it("登録が無ければ環境の値で試し、書けなければ理由を返す", async () => {
