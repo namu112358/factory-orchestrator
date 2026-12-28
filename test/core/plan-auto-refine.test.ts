@@ -158,6 +158,22 @@ describe("自動で拾う Issue を書いた人（Issue #783）", () => {
     assert.equal(outside(["type:epic"]).autoSkip, null);
     assert.equal(outside(["priority:p1"], { room: true, autoRefine: false }).autoSkip, null);
   });
+
+  it("書いた人を信頼できなくても、閉じている・PR がある・回がもうある Issue には、理由を出さない", () => {
+    const idle = { phase: "human-driven", job: null, wait: null } as const;
+    const skip = (o: Partial<Observed>, l = ledger()) =>
+      autoSkipOf(
+        idle,
+        observed({ labels: ["priority:p1"], authorTrust: "outside", ...o }),
+        l,
+        opts,
+      );
+    assert.equal(skip({}), "outside");
+    assert.equal(skip({ open: false }), null, "閉じている");
+    assert.equal(skip({ pull: pull() }), null, "PR がある");
+    const refined = run({ run: 1, job: "refine", end: "refined", endedAt: T0 });
+    assert.equal(skip({}, ledger([refined])), null, "回がもうある");
+  });
 });
 
 describe("自動で拾う 1 日の件数", () => {
