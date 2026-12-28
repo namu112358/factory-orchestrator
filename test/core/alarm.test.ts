@@ -58,6 +58,12 @@ describe("nextAlarmAt", () => {
     assert.equal(at({ pacedUntil: NOW + 30_000 }), null);
   });
 
+  it("止めた送り待ちと送っていない知らせが同時にあれば、止めの時刻と RETRY 後の早い方", () => {
+    const both = (pacedUntil: number) => at({ pending: true, pacedUntil, unsent: () => true });
+    assert.equal(both(NOW + 10 * RETRY), NOW + RETRY);
+    assert.equal(both(NOW + 30_000), NOW + 30_000);
+  });
+
   it("失敗の後は RETRY 後。見直しの待ち・再通知・追いつきの印で早めない", () => {
     assert.equal(
       at({ failed: true, nextDue: NOW + 10, remind: NOW + 20, catchUp: true }),
