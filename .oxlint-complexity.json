@@ -10,17 +10,6 @@
           }
         ]
       }
-    },
-    {
-      "files": ["src/director/core/plan.ts"],
-      "rules": {
-        "complexity": [
-          "error",
-          {
-            "max": 20
-          }
-        ]
-      }
     }
   ]
 }
