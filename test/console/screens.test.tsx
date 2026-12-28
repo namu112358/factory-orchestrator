@@ -162,10 +162,12 @@ describe("入り口", () => {
     expect(screen.getByRole("button", { name: "stop" })).toBeTruthy();
   });
 
-  it("入れるアカウントが無い人には、使える人の条件を出す", async () => {
+  it("入れるアカウントが無い人には、使える人の条件と、読み直す道を出す", async () => {
     adminApi().on("GET /api/me", { login: "dev-a", accounts: [], others: [] });
     await openAt("/");
     expect(await screen.findByText("入れるアカウントがありません")).toBeTruthy();
+    const reread = screen.getByRole("link", { name: "GitHub から読み直す" });
+    expect(reread.getAttribute("href"), "ログインの後に初めて App を入れた人").toBe("/auth/login");
   });
 
   it("アカウントを替えると URL に残り、そのアカウントを読む。入れない名前の URL は、最初のアカウントになる", async () => {
@@ -294,6 +296,21 @@ describe("リポジトリの一覧", () => {
     await openAt("/");
     await screen.findByText("起動用 API を読めません");
     await waitFor(async () => expect((await rows())[0]).toBe("arunning·ツール 1 つが未着"));
+  });
+
+  it("App は入っているのに見ていないリポジトリを知らせ、GitHub から読み直す道を出す", async () => {
+    const api = adminApi().on(`GET ${MODES}`, modesAnswer({ repositories: [], unregistered: [] }));
+    await openAt("/");
+    const reread = await screen.findByRole("link", { name: "GitHub から読み直す" });
+    expect(reread.getAttribute("href")).toBe("/auth/login?account=acme");
+    expect(screen.queryByText(/GitHub App は入っているのに/u)).toBeNull();
+    cleanup();
+
+    const unregistered = Array.from({ length: 6 }, (_, i) => `acme/new-${i}`);
+    api.on(`GET ${MODES}`, modesAnswer({ unregistered }));
+    await openAt("/");
+    await screen.findByText(/登録されていないリポジトリが 6 件あります/u);
+    screen.getByText("acme/new-0、acme/new-1、acme/new-2、acme/new-3、acme/new-4 ほか 1 件");
   });
 
   it("動かし方を読めていない行にも、気がかりは出す", async () => {

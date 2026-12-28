@@ -95,6 +95,7 @@ export const modesAnswer = (over: Record<string, unknown> = {}) => ({
   admin: true,
   repositories: [repository()],
   changes: [],
+  unregistered: [],
   ...over,
 });
 
