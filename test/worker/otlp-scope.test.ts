@@ -263,6 +263,21 @@ describe("頭の無い OTLP の受け口", () => {
       }
     });
 
+    it("先頭の記録に無くても、後の記録にあれば、どちらの行も台帳のリポジトリになる", async () => {
+      const repository = `owner/${fresh()}`;
+      await insert(repository, "shadow");
+      const [first, second] = [fresh(), fresh()];
+      const body = {
+        resourceLogs: [
+          ...logs(first).resourceLogs,
+          ...logs(second, undefined, repository).resourceLogs,
+        ],
+      };
+      expect((await post("/otlp/v1/logs", body)).status).toBe(200);
+      expect(await repositoryOf("otel_events", first)).toBe(repository);
+      expect(await repositoryOf("otel_events", second)).toBe(repository);
+    });
+
     it("台帳に無ければ、リポジトリの無い行になり、名前は残らない", async () => {
       const name = fresh();
       const session = fresh();
