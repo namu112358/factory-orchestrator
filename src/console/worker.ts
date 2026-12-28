@@ -13,6 +13,7 @@ import { changeLabelSetting, listLabelWrites } from "./label-write-api.ts";
 import { changeLimit, listLimits } from "./limits-api.ts";
 import { changeMergeMode, listMergeModes } from "./merge-mode-api.ts";
 import { changeMode, listModes } from "./modes-api.ts";
+import { changeOwnLimit, listOwnLimits } from "./own-limits-api.ts";
 import {
   type ApiAnswer,
   listPorts,
@@ -264,6 +265,11 @@ const RESOURCES: Record<string, Handlers> = {
     write: (_request, env, at, given) => changeLimit(env, at.who, at.account, given),
     methods: ["PUT"],
   },
+  "own-limits": {
+    list: (env, at) => listOwnLimits(env, at.who, at.account),
+    write: (_request, env, at, given) => changeOwnLimit(env, at.who, at.account, given),
+    methods: ["PUT"],
+  },
   merge: {
     list: (env, at) => listMergeModes(env, at.who, at.account),
     write: (_request, env, at, given) => changeMergeMode(env, at.who, at.account, given),
@@ -344,7 +350,7 @@ async function api(request: Request, env: ConsoleEnv, who: Session, d: Deps): Pr
     });
   }
   if (pathname === "/api/apps") return apps(request, env, who);
-  const m = /^\/api\/accounts\/([a-z0-9-]+)\/([a-z]+)$/u.exec(pathname);
+  const m = /^\/api\/accounts\/([a-z0-9-]+)\/([a-z-]+)$/u.exec(pathname);
   const name = m?.[2] ?? "";
   // constructor など、Object.prototype の名前を受け手として引かない
   const handlers = Object.hasOwn(RESOURCES, name) ? RESOURCES[name] : undefined;

@@ -63,7 +63,7 @@ const sinceRegistered = (last: LastFire | undefined, registeredAt: number): Last
   last !== undefined && last.called_at >= registeredAt ? last : null;
 
 /** 見られなくなったリポジトリの口も数える（本体の Worker は、その口があるだけで、環境の値の口を使わない） */
-async function hasPort(env: PortsEnv, account: string, login: string): Promise<boolean> {
+export async function hasPort(env: PortsEnv, account: string, login: string): Promise<boolean> {
   const row = await env.DB.prepare(
     "SELECT 1 FROM fire_ports WHERE account = ? AND login = ? LIMIT 1",
   )

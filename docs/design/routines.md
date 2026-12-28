@@ -56,7 +56,7 @@ Issue ごとに、だれの Routine に頼むかを決めます。上から順�
 | `WIP_LIMIT_REFINE_PRIORITY_PER_OWNER` | `1`  | 人ごとの、優先度の列のリファインメントの上限（1 から 9999 の整数）                                                           |
 | `WIP_LIMIT_REFINE_SCOPE_PER_OWNER`    | `2`  | 人ごとの、自動の範囲の列のリファインメントの上限（1 から 9999 の整数）                                                       |
 
-人ごとの 3 つは、管理画面からリポジトリごとに変えられ、変えた値がここの環境の値に勝ちます（[console.md](console.md) の「同時に進める数を変える」）。どれも秘密でない、任意の設定の値です。前の `WIP_LIMIT_REFINE_PER_OWNER` は、もう読みません。合わない値は使わずに既定にし、Worker の記録（`console.error`）に出します（同じ値については 1 回だけ）。`wrangler.jsonc` には書かず、Worker の GitHub の環境に `WORKER_VAR_<名前>` で置きます（[deploy.md](../runbooks/deploy.md)）。今までの「全体で 3 件」と同じ動きにしたいときは `WIP_LIMIT_TOTAL` を `3` にします。
+人ごとの 3 つは、管理画面からリポジトリごとに変えられ、変えた値がここの環境の値に勝ちます（[console.md](console.md) の「同時に進める数を変える」）。人が自分の数を選んでいれば、その人の Issue には、選んだ数が勝ちます（同じ文書の「自分の数を選ぶ」）。どれも秘密でない、任意の設定の値です。前の `WIP_LIMIT_REFINE_PER_OWNER` は、もう読みません。合わない値は使わずに既定にし、Worker の記録（`console.error`）に出します（同じ値については 1 回だけ）。`wrangler.jsonc` には書かず、Worker の GitHub の環境に `WORKER_VAR_<名前>` で置きます（[deploy.md](../runbooks/deploy.md)）。今までの「全体で 3 件」と同じ動きにしたいときは `WIP_LIMIT_TOTAL` を `3` にします。
 
 ## 人ごとの起動の口
 
