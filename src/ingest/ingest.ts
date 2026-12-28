@@ -25,6 +25,7 @@ import {
   PULL_ASSIGNEE_DELAY_SECONDS,
   pullAssigneeRequestOf,
 } from "../github/core/pull-assignee.ts";
+import { pullRetakeRequestOf } from "../github/core/pull-retake.ts";
 import { type PrFact, prFact } from "../github/core/pulls.ts";
 import { splitRequestOf } from "../github/core/split-approval.ts";
 import { workingAssigneeRequestOf } from "../github/core/working-assignee.ts";
@@ -347,24 +348,31 @@ async function askLabels(
   }
 }
 
-/** 作った側の続きの操作（証拠の置き直し・担当者を足す）を待ってから確かめる頼み */
-function followUpsOf({ event, payload }: OpenedEvent): MessageSendRequest[] {
+/** PR の後始末の頼み。証拠の印と担当者は、作った側の続きの操作（証拠の置き直し・担当者を足す）を待ってから確かめる */
+function followUpsOf({ env, event, payload }: OpenedEvent): MessageSendRequest[] {
   const evidence = evidenceCheckRequestOf(event, payload);
   const assignee = pullAssigneeRequestOf(event, payload);
+  const retake = pullRetakeRequestOf(event, payload, namingOf(env));
   return [
     ...(evidence ? [{ body: evidence, delaySeconds: EVIDENCE_CHECK_DELAY_SECONDS }] : []),
     ...(assignee ? [{ body: assignee, delaySeconds: PULL_ASSIGNEE_DELAY_SECONDS }] : []),
+    ...(retake ? [{ body: retake }] : []),
   ];
 }
 
-/** 積めなくても受け口は落とさない（証拠の印は次の push か Ready で、担当者は毎時の突き合わせで、また積む） */
+/** 積めなくても受け口は落とさない（証拠の印は次の push か Ready で、担当者は毎時の突き合わせで、また積む。bot の名義での作り直しは積み直さず、人の名義のまま残る） */
 async function askFollowUps(opened: OpenedEvent): Promise<void> {
   const requests = followUpsOf(opened);
   if (requests.length === 0) return;
   try {
     await opened.env.GITHUB_SYNC_QUEUE.sendBatch(requests);
   } catch (error) {
-    console.error("証拠の印・担当者の確かめを積めませんでした", opened.delivery, requests, error);
+    console.error(
+      "証拠の印・担当者・作り直しの頼みを積めませんでした",
+      opened.delivery,
+      requests,
+      error,
+    );
   }
 }
 

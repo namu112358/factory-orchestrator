@@ -88,6 +88,11 @@ export type FakePull = {
   requested?: string[];
   /** 土台より遅れている commit の数（compare の behind_by）。無ければ 0 */
   behindBy?: number;
+  /** PR の題と、作った時刻（UNIX 時刻のミリ秒）。無ければ答えに入れない */
+  title?: string;
+  createdAt?: number;
+  /** 閉じた人（PATCH /pulls/{n} で閉じると App） */
+  closedBy?: string;
   /** PR の本文（一覧の答えの body。無ければ null） */
   body?: string;
   /** update-branch で取り込んだ後の頭の commit（無ければ取り込めない。422 を返す） */
@@ -211,6 +216,10 @@ export class FakeGithub {
   listsPulls = false;
   /** ブランチ → push した人（新しい順）。`GET /activity` の答えの元 */
   readonly pushers = new Map<string, string[]>();
+  /** 置いた回数だけ、`POST /pulls` が 503 で失敗する */
+  failCreatePulls = 0;
+  /** 置いた回数だけ、PR を開き直す `PATCH /pulls/{n}` が 503 で失敗する */
+  failReopen = 0;
   /** 置いた回数だけ、`GET /activity` が 503 で失敗する */
   failActivity = 0;
   /** Issue の番号 → 担当者 */
@@ -235,11 +244,15 @@ export class FakeGithub {
   /** comments と同じ並びの、書いた時刻（UNIX 時刻のミリ秒） */
   readonly commentedAt = new Map<number, number[]>();
 
+  /** コメントの本文 → 書いた人（置いたものだけ、答えに user が入る） */
+  readonly commentedBy = new Map<string, string>();
+
   /** 閉じた Issue の閉じ方と時刻 */
   readonly closeInfo = new Map<number, { reason: string; at: number }>();
 
   /** at に書いたコメントを置く（Webhook は送らない） */
-  addComment(issue: number, body: string, at: number = Date.now()): void {
+  addComment(issue: number, body: string, at: number = Date.now(), by?: string): void {
+    if (by !== undefined) this.commentedBy.set(body, by);
     this.comments.set(issue, [...(this.comments.get(issue) ?? []), body]);
     this.commentedAt.set(issue, [...(this.commentedAt.get(issue) ?? []), at]);
   }
@@ -326,6 +339,7 @@ export class FakeGithub {
   private postShared(pathname: string, request: Request): Promise<Response> | Response | null {
     if (pathname === "/graphql") return this.graphql(request);
     if (pathname === ACCESS_TOKENS_PATH) return installationToken();
+    if (/^\/repos\/[^/]+\/[^/]+\/pulls$/u.test(pathname)) return this.createPull(request);
     return /^\/repos\/[^/]+\/[^/]+\/issues$/u.test(pathname) ? this.createIssue(request) : null;
   }
 
@@ -343,6 +357,8 @@ export class FakeGithub {
   private changeIssue(pathname: string, request: Request): Promise<Response> | null {
     const assigning = /^\/repos\/[^/]+\/[^/]+\/issues\/(\d+)\/assignees$/u.exec(pathname);
     if (assigning) return this.changeAssignees(Number(assigning[1]), request);
+    const pull = /^\/repos\/[^/]+\/[^/]+\/pulls\/(\d+)$/u.exec(pathname);
+    if (pull && request.method === "PATCH") return this.patchPull(Number(pull[1]), request);
     const patched = /^\/repos\/[^/]+\/[^/]+\/issues\/(\d+)$/u.exec(pathname);
     return patched && request.method === "PATCH"
       ? this.patchIssue(Number(patched[1]), request)
@@ -395,6 +411,37 @@ export class FakeGithub {
     this.patchState(issue, body);
     if (body.body !== undefined) this.bodies.set(issue, body.body);
     return Response.json(this.issueJson(issue));
+  }
+
+  /** 本物と同じに、同じブランチと向き先の開いた PR があれば 422 */
+  private async createPull(request: Request): Promise<Response> {
+    if (this.failCreatePulls > 0) {
+      this.failCreatePulls--;
+      return new Response(null, { status: 503 });
+    }
+    const { head, base, title, body, draft } = await request.json<
+      Record<"head" | "base" | "title" | "body", string> & { draft: boolean }
+    >();
+    const same = this.pulls.filter((p) => p.ref === head && (p.base ?? "main") === base);
+    if (same.length === 0 || same.some((p) => p.state === "open"))
+      return Response.json({ message: "Validation Failed" }, { status: 422 });
+    const number = Math.max(...this.pulls.map((p) => p.number)) + 1;
+    const made = { number, ref: head, base, title, body, draft, sha: same[0]?.sha ?? "" };
+    this.pulls.push({ ...made, state: "open", mergedAt: null });
+    return Response.json({ number }, { status: 201 });
+  }
+
+  private async patchPull(number: number, request: Request): Promise<Response> {
+    const { state } = await request.json<{ state: "open" | "closed" }>();
+    if (state === "open" && this.failReopen > 0) {
+      this.failReopen--;
+      return new Response(null, { status: 503 });
+    }
+    const pull = this.pulls.find((p) => p.number === number);
+    if (!pull) return Response.json({ message: "Not Found" }, { status: 404 });
+    pull.state = state;
+    pull.closedBy = FAKE_BOT;
+    return Response.json(this.pullJson(pull));
   }
 
   private async createIssue(request: Request): Promise<Response> {
@@ -491,6 +538,8 @@ export class FakeGithub {
       state: p.state,
       draft: p.draft,
       merged_at: p.mergedAt,
+      title: p.title,
+      ...(p.createdAt === undefined ? {} : { created_at: new Date(p.createdAt).toISOString() }),
       mergeable: p.mergeable === undefined ? true : p.mergeable,
       mergeable_state: p.mergeableState ?? "clean",
       user: { login: p.author ?? "n-factory-orchestrator[bot]" },
@@ -640,7 +689,16 @@ export class FakeGithub {
       (this.comments.get(issue) ?? []).flatMap((body, i) =>
         (at[i] ?? 0) < from
           ? []
-          : [{ id: i + 1, body, created_at: new Date(at[i] ?? 0).toISOString() }],
+          : [
+              {
+                id: i + 1,
+                body,
+                created_at: new Date(at[i] ?? 0).toISOString(),
+                ...(this.commentedBy.has(body)
+                  ? { user: { login: this.commentedBy.get(body) } }
+                  : {}),
+              },
+            ],
       ),
     );
   }
@@ -705,6 +763,8 @@ export class FakeGithub {
     const one = /^\/issues\/(\d+)$/u.exec(path);
     if (!one) return null;
     const issue = Number(one[1]);
+    const pull = this.pulls.find((p) => p.number === issue);
+    if (pull?.closedBy) return Response.json({ closed_by: { login: pull.closedBy } });
     return this.labels.has(issue)
       ? Response.json(this.issueJson(issue))
       : Response.json({ message: "Not Found" }, { status: 404 });
