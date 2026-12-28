@@ -74,6 +74,7 @@ export const portOf = (over: Partial<Port> = {}): Port => ({
 
 export const repository = (over: Record<string, unknown> = {}) => ({
   repository: "Acme/app",
+  admin: true,
   mode: "shadow",
   ports: 1,
   tools: [],
@@ -92,7 +93,6 @@ export const portsAnswer = (over: Record<string, unknown> = {}) => ({
 });
 
 export const modesAnswer = (over: Record<string, unknown> = {}) => ({
-  admin: true,
   repositories: [repository()],
   changes: [],
   ...over,
@@ -108,10 +108,10 @@ export const adminApi = (): FakeApi =>
     .on("GET /api/apps", { admin: true, apps: [] })
     .on(`GET ${PORTS}`, portsAnswer())
     .on(`GET ${MODES}`, modesAnswer())
-    .on("GET /api/accounts/acme/limits", { admin: true, total: null, repositories: [] })
+    .on("GET /api/accounts/acme/limits", { total: null, repositories: [] })
     .on("GET /api/accounts/acme/own-limits", { registered: true, repositories: [] })
-    .on("GET /api/accounts/acme/merge", { admin: true, repositories: [] })
-    .on("GET /api/accounts/acme/trunk", { admin: true, repositories: [] })
+    .on("GET /api/accounts/acme/merge", { repositories: [] })
+    .on("GET /api/accounts/acme/trunk", { repositories: [] })
     .on("GET /api/accounts/acme/status", { repositories: [] })
     .install();
 

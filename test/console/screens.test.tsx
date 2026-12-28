@@ -515,7 +515,7 @@ describe("リポジトリ", () => {
       .on("GET /api/apps", { admin: false, apps: [] })
       .on(
         `GET ${MODES}`,
-        modesAnswer({ admin: false, repositories: [repository({ mode: "live" })] }),
+        modesAnswer({ repositories: [repository({ admin: false, mode: "live" })] }),
       );
     await openAt("/");
     expect(await screen.findByText("全員で 1 件")).toBeTruthy();

@@ -17,7 +17,7 @@ export function LabelInstructionsCard({ account }: Readonly<{ account: string }>
   return (
     <SettingsCard
       title="ラベル付けの指示"
-      description="共通の基準に、リポジトリごとの指示を足せます。食い違うときは、足した指示に従います。リファインメントと実装の回が見立てるときにも使います。直せるのは、管理する人だけです。"
+      description="共通の基準に、リポジトリごとの指示を足せます。食い違うときは、足した指示に従います。リファインメントと実装の回が見立てるときにも使います。直せるのは、GitHub でそのリポジトリの Admin の権限を持つ人だけです。"
       error={error}
     >
       <details className="text-sm">
@@ -27,13 +27,13 @@ export function LabelInstructionsCard({ account }: Readonly<{ account: string }>
         </pre>
       </details>
       <ul>
-        {data.repositories.map(({ repository, versions }) => (
+        {data.repositories.map(({ repository, admin, versions }) => (
           <li key={repository} className="grid gap-3 border-t py-4">
             <Repository
               account={account}
               repository={repository}
               versions={versions}
-              canEdit={data.admin}
+              canEdit={admin}
             />
           </li>
         ))}

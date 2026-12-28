@@ -5,8 +5,8 @@ import {
   parseModeChange,
   type Readiness,
 } from "./core/modes.ts";
-import { isAdmin } from "./core/ports-input.ts";
 import { toolStatuses, toolWarnings } from "./core/tools.ts";
+import { managedBy, readManaged } from "./managers.ts";
 import type { ApiAnswer, PortsEnv } from "./ports-api.ts";
 import type { Session } from "./session.ts";
 import { RECORDED, type Tooling, toolingOf } from "./tools.ts";
@@ -14,7 +14,7 @@ import { visible } from "./view.ts";
 
 /**
  * 見るリポジトリの動かし方（台帳の mode）を、管理画面から切り替える（docs/design/console.md）。
- * 見るのは、そのアカウントに入れる人（リポジトリは、本人が GitHub で見られるものだけ。view.ts）。切り替えられるのは、管理する人（CONSOLE_ADMINS）だけ。
+ * 見るのは、そのアカウントに入れる人（リポジトリは、本人が GitHub で見られるものだけ。view.ts）。切り替えられるのは、管理する人（managers.ts）だけ。
  * live にするときは、気がかり（鍵・口の抜け）があれば、いったん 409 で返し、読んだうえでの要求（confirmed）だけを通す。
  * shadow・paused へは、すぐ切り替える（止めるのを待たせない）
  */
@@ -87,7 +87,7 @@ export async function listModes(
   account: string,
   now: number,
 ): Promise<ApiAnswer> {
-  const rows = await rowsOf(env, who, account);
+  const [rows, manages] = await readManaged(env, who, account, rowsOf);
   const checked = await check(env, account, rows);
   const changes = await env.DB.prepare(
     `SELECT repository, from_mode, to_mode, changed_by, changed_at FROM repository_mode_changes
@@ -99,9 +99,11 @@ export async function listModes(
   return {
     status: 200,
     body: {
-      admin: isAdmin(env.CONSOLE_ADMINS, who.login),
       checked_at: checked.ready.checkedAt,
-      repositories: rows.map((row) => shown(row, checked, now)),
+      repositories: rows.map((row) => ({
+        ...shown(row, checked, now),
+        admin: manages(row.repository),
+      })),
       changes: changes.results,
     },
   };
@@ -149,10 +151,10 @@ export async function changeMode(
   account: string,
   given: { body: unknown; now: number },
 ): Promise<ApiAnswer> {
-  if (!isAdmin(env.CONSOLE_ADMINS, who.login)) {
+  const change = parseModeChange(given.body);
+  if (change !== null && !(await managedBy(env, who, account))(change.repository)) {
     return bad(403, "動かし方を切り替えられるのは、管理する人だけです");
   }
-  const change = parseModeChange(given.body);
   const rows = change === null ? [] : await rowsOf(env, who, account);
   const row = rows.find((r) => r.repository.toLowerCase() === change?.repository.toLowerCase());
   if (change === null || row === undefined) {

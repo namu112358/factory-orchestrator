@@ -50,7 +50,8 @@ function Repositories({ account }: Readonly<{ account: string }>) {
         />
       )}
       <p className="text-xs text-muted-foreground">
-        動かし方を切り替えられるのは、管理する人だけです。反映まで 30 秒ほどかかります。
+        動かし方を切り替えられるのは、GitHub でそのリポジトリの Admin
+        の権限を持つ人だけです。反映まで 30 秒ほどかかります。
       </p>
     </>
   );
@@ -89,7 +90,7 @@ function Panes({ account, ports, modes }: Readonly<PanesProps>) {
         key={view.name}
         account={account}
         view={view}
-        canSwitch={modes?.admin === true}
+        canSwitch={view.repository?.admin === true}
         onRegister={ports?.ready === true ? () => setRegistering(view.name) : null}
         className={chosen === undefined ? "hidden @3xl/main:grid" : "grid"}
       />

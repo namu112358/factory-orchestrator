@@ -72,6 +72,8 @@ type GitHubPerson = {
   users?: string[];
   /** 見られるリポジトリ（インストール先ごと）。書かなければ、ALL_REPOSITORIES のうちそのアカウントのもの全部 */
   sees?: Record<string, string[]>;
+  /** 見られるリポジトリのうち、Admin の権限を持つもの。書かなければ、どれも持たない */
+  manages?: string[];
   /** 止めてあるインストール先 */
   suspended?: string[];
 };
@@ -91,6 +93,10 @@ const PEOPLE: Record<string, GitHubPerson> = {
   },
   // 個人のアカウント acme のリポジトリの共同作業者。GitHub は、この人にも acme のインストール先を返す
   "code-helper": { login: "helper", accounts: ["Acme", "Helper"], users: ["Acme", "Helper"] },
+  // CONSOLE_ADMINS に無いが、GitHub で app の Admin の権限を持つ人と、それを外された後
+  "code-lead": { login: "Lead", accounts: ["Acme"], manages: ["Acme/app"] },
+  "code-lead-removed": { login: "Lead", accounts: ["Acme"] },
+  "code-lead-other": { login: "Lead", accounts: ["other"] },
   "code-broken": { login: "broken", accounts: [] },
   "code-a": { login: "Dev-A", accounts: ["Acme"] },
   "code-b": { login: "dev-b", accounts: ["Acme"] },
@@ -150,7 +156,10 @@ function repositoriesFor(person: GitHubPerson, id: number, url: URL): Response {
   const names = all.filter((name) => name.startsWith(`${account}/`));
   return Response.json({
     total_count: names.length,
-    repositories: names.slice((page - 1) * 100, page * 100).map((name) => ({ full_name: name })),
+    repositories: names.slice((page - 1) * 100, page * 100).map((name) => ({
+      full_name: name,
+      permissions: { admin: person.manages?.includes(name) === true, push: true, pull: true },
+    })),
   });
 }
 
