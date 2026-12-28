@@ -1,3 +1,4 @@
+import { isShadow } from "../director/contract.ts";
 import type { GithubClient } from "../github/client.ts";
 import {
   DEFAULT_RETRY_AFTER_SECONDS,
@@ -44,6 +45,18 @@ export async function settleWrite(
     return;
   }
   if (result === "gave-up") console.error(`${name}のをあきらめました`, message.id);
+  message.ack();
+}
+
+/** 影のときは、書かずに捨てる。ほかは settleWrite と同じ */
+export async function settleLiveWrite(
+  message: Message<unknown>,
+  env: Env,
+  what: Parameters<typeof settleWrite>[1],
+  write: () => Promise<Settled>,
+): Promise<void> {
+  if (!isShadow(env.DIRECTOR_MODE)) return await settleWrite(message, what, write);
+  console.warn(`影なので、${what.name}頼みを捨てます`, what.about);
   message.ack();
 }
 

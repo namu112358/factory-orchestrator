@@ -207,6 +207,12 @@ export class FakeGithub {
 
   /** `PUT /pulls/{n}/update-branch` が受けた頼み（断ったものも） */
   readonly branchUpdates: { pr: number; expectedHeadSha: string | undefined }[] = [];
+  /** true なら、本物と同じに、Issue の一覧に開いた PR も入れる */
+  listsPulls = false;
+  /** ブランチ → push した人（新しい順）。`GET /activity` の答えの元 */
+  readonly pushers = new Map<string, string[]>();
+  /** 置いた回数だけ、`GET /activity` が 503 で失敗する */
+  failActivity = 0;
   /** Issue の番号 → 担当者 */
   readonly issueAssignees = new Map<number, string[]>();
   /** 置いた回数だけ、`DELETE /issues/{n}/assignees` が 503 で失敗する */
@@ -489,6 +495,7 @@ export class FakeGithub {
       mergeable_state: p.mergeableState ?? "clean",
       user: { login: p.author ?? "n-factory-orchestrator[bot]" },
       labels: this.labelsOf(p.number).map((name) => ({ name })),
+      body: p.body ?? null,
       assignees: (p.assignees ?? []).map((login) => ({ login })),
       requested_reviewers: (p.requested ?? []).map((login) => ({ login })),
       ...this.repos(p),
@@ -713,9 +720,12 @@ export class FakeGithub {
       .filter((issue) => all || this.closed.has(issue) === closed)
       .filter((issue) => wanted.every((l) => this.labels.get(issue)?.has(l)))
       .toSorted((a, b) => b - a);
-    return Response.json(
-      found.slice((page - 1) * perPage, page * perPage).map((n) => this.issueJson(n)),
-    );
+    const pulls = this.listsPulls ? this.pulls.filter((p) => all || p.state === "open") : [];
+    const listed = [
+      ...pulls.map((p) => ({ ...this.pullJson(p), pull_request: {} })),
+      ...found.map((n) => this.issueJson(n)),
+    ];
+    return Response.json(listed.slice((page - 1) * perPage, page * perPage));
   }
 
   private issueCommentJson(id: number, pathname: string): Response {
@@ -769,6 +779,7 @@ export class FakeGithub {
 
   /** 書き手の権限と、リポジトリの Webhook・その配達 */
   private repositoryRead(path: string, query: URLSearchParams, url?: URL): Response | null {
+    if (path === "/activity") return this.activityJson(query.get("ref"));
     const permission = /^\/collaborators\/([^/]+)\/permission$/u.exec(path);
     if (permission) return this.permissionJson(decodeURIComponent(permission[1]).toLowerCase());
     if (path === "/hooks") return failedOr(this.hooksStatus, () => Response.json(this.hooks));
@@ -777,6 +788,15 @@ export class FakeGithub {
     return failedOr(this.deliveriesStatus, () =>
       deliveryPage(this.deliveries.get(Number(hook[1])) ?? [], query, url),
     );
+  }
+
+  private activityJson(ref: string | null): Response {
+    if (this.failActivity > 0) {
+      this.failActivity--;
+      return new Response(null, { status: 503 });
+    }
+    const logins = this.pushers.get(ref?.replace("refs/heads/", "") ?? "") ?? [];
+    return Response.json(logins.map((login) => ({ activity_type: "push", actor: { login } })));
   }
 
   /** App の Webhook と、App のトークンを作るための口・リポジトリそのもの */

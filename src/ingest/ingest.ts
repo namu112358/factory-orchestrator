@@ -21,6 +21,10 @@ import {
 import { issueLabelRequestOf } from "../github/core/issue-label-request.ts";
 import { parentIssueRequestOf, parentReopenRequestOf } from "../github/core/parent-issue.ts";
 import { protectionsCheckRequestOf } from "../github/core/protections-check.ts";
+import {
+  PULL_ASSIGNEE_DELAY_SECONDS,
+  pullAssigneeRequestOf,
+} from "../github/core/pull-assignee.ts";
 import { type PrFact, prFact } from "../github/core/pulls.ts";
 import { splitRequestOf } from "../github/core/split-approval.ts";
 import { workingAssigneeRequestOf } from "../github/core/working-assignee.ts";
@@ -216,7 +220,7 @@ export async function handleGithub(
 
   await askIssueWrites(env, event, payload, delivery);
   await askLabels(env, event, payload, delivery);
-  await askEvidenceCheck(env, event, payload, delivery);
+  await askFollowUps(env, event, payload, delivery);
   await askApprovalCheck(env, event, payload, delivery);
   await askProtectionsCheck(env, event, payload, delivery);
   await keepFindings(env, { event, payload, delivery, receivedAt }, (login) =>
@@ -343,21 +347,29 @@ async function askLabels(
   }
 }
 
-/** 積めなくても受け口は落とさない（証拠に印が付かないだけで、次の push か Ready でまた積む） */
-async function askEvidenceCheck(
+/** 作った側の続きの操作（証拠の置き直し・担当者を足す）を待ってから確かめる頼み */
+function followUpsOf(event: string, payload: unknown): MessageSendRequest[] {
+  const evidence = evidenceCheckRequestOf(event, payload);
+  const assignee = pullAssigneeRequestOf(event, payload);
+  return [
+    ...(evidence ? [{ body: evidence, delaySeconds: EVIDENCE_CHECK_DELAY_SECONDS }] : []),
+    ...(assignee ? [{ body: assignee, delaySeconds: PULL_ASSIGNEE_DELAY_SECONDS }] : []),
+  ];
+}
+
+/** 積めなくても受け口は落とさない（証拠の印は次の push か Ready で、担当者は毎時の突き合わせで、また積む） */
+async function askFollowUps(
   env: Env,
   event: string,
   payload: unknown,
   delivery: string,
 ): Promise<void> {
-  const request = evidenceCheckRequestOf(event, payload);
-  if (request === null) return;
+  const requests = followUpsOf(event, payload);
+  if (requests.length === 0) return;
   try {
-    await env.GITHUB_SYNC_QUEUE.sendBatch([
-      { body: request, delaySeconds: EVIDENCE_CHECK_DELAY_SECONDS },
-    ]);
+    await env.GITHUB_SYNC_QUEUE.sendBatch(requests);
   } catch (error) {
-    console.error("証拠の印の確かめを積めませんでした", delivery, request, error);
+    console.error("証拠の印・担当者の確かめを積めませんでした", delivery, requests, error);
   }
 }
 
