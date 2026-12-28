@@ -50,6 +50,30 @@ describe("入り口", () => {
     expect(screen.queryByRole("button", { name: "stop" })).toBeNull();
   });
 
+  it("アカウントごとの App があれば、ログインの前に、どのアカウントでログインするかを選べる", async () => {
+    const answer = { error: "ログインしてください", accounts: ["org-a", "org-b"] };
+    new FakeApi().on("GET /api/me", answer, 401).install();
+    await openAt("/");
+    await screen.findByRole("link", { name: "org-a にログイン" });
+    const links = screen.getAllByRole("link");
+    expect(links.map((link) => link.getAttribute("href"))).toEqual([
+      "/auth/login?account=org-a",
+      "/auth/login?account=org-b",
+      "/auth/login",
+    ]);
+    expect(links.at(-1)?.textContent).toBe("ほかのアカウント");
+  });
+
+  it("開いたままログインの期限が切れたときも、アカウントを選べる", async () => {
+    const api = adminApi();
+    await openAt("/?account=other");
+    expect(await screen.findByRole("button", { name: "アカウント: other" })).toBeTruthy();
+    api.on("GET /api/me", { error: "ログインしてください", accounts: ["other"] }, 401);
+    focusLater();
+    const link = await screen.findByRole("link", { name: "other にログイン" });
+    expect(link.getAttribute("href")).toBe("/auth/login?account=other");
+  });
+
   it("開いたまま通信が切れても、画面を残して知らせる", async () => {
     const api = adminApi();
     await openAt("/");
