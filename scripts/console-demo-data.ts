@@ -133,6 +133,7 @@ const facts = (now: number): Row => [
     claim_key: true,
     otlp_key: true,
     slack_env: true,
+    axiom_env: false,
     slack_users: { octocat: "U0OCTOCAT" },
     port_key: true,
     url: DEMO_WORKER,
@@ -269,7 +270,11 @@ const demoTrial = (): Row => [
 /** 本体の Worker に頼んだものの、作り物の結果 */
 export const demoAnswers = (): Row[] => [
   demoTrial(),
-  ["UPDATE connection_tests SET result = 'sent' WHERE result = 'queued'"],
+  [
+    `UPDATE connection_tests
+     SET result = iif(service = 'slack', 'sent', '{"logs":200,"traces":200,"metrics":200}')
+     WHERE result = 'queued'`,
+  ],
 ];
 
 const GITHUB_API = "https://api.github.com";
@@ -295,6 +300,12 @@ export function demoOutside(accessKey: object): (url: URL, sent?: string) => Res
       repositories: REPOSITORIES.map((name) => ({ full_name: name })),
     },
     "https://slack.com/api/auth.test": { ok: true, team: "Demo", user: "factory-acme" },
+    ...Object.fromEntries(
+      ["logs", "traces", "metrics"].map((kind) => [
+        `https://us-east-1.aws.edge.axiom.co/v1/${kind}`,
+        {},
+      ]),
+    ),
     "https://api.anthropic.com/v1/models": {
       data: [],
       has_more: false,

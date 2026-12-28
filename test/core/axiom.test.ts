@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
+import { axiomTarget } from "../../src/dispatch/core/axiom-target.ts";
 import {
   AXIOM_ATTEMPTS,
   AXIOM_CHUNK_BYTES,
@@ -12,7 +13,6 @@ import {
   axiomConfigOf,
   axiomDelta,
   axiomRetryDelayMs,
-  axiomTarget,
   axiomVerdict,
   axiomView,
   recordCount,

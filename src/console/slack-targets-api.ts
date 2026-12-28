@@ -185,13 +185,11 @@ export const changeSlackChannel = (
 
 async function sendTest(
   env: PortsEnv,
-  account: string,
   test: Omit<ConnectionTest, "service">,
-  to: Omit<Parameters<typeof testConnection>[3], "path">,
+  to: Omit<Parameters<typeof testConnection>[2], "path">,
 ): Promise<ApiAnswer> {
   const result = await testConnection(
     env,
-    account,
     { ...test, service: "slack" },
     { ...to, path: "slack-test" },
   );
@@ -206,7 +204,7 @@ type TestGiven = Given & { fetch: typeof globalThis.fetch };
 const testSelf = (env: PortsEnv, account: string, by: string, given: TestGiven) =>
   whenReady(async () => {
     const url = await workerUrlOf(env, account);
-    return sendTest(env, account, { repository: null, login: by, by }, { ...given, url });
+    return sendTest(env, { repository: null, login: by, by }, { ...given, url });
   });
 
 /** repository が null なら、頼んだ人への DM */
@@ -227,7 +225,7 @@ export function testSlack(
       const target = await targetOf(env, who, account, repository);
       if (target === null) return UNKNOWN_REPOSITORY;
       const test = { repository: target.repository.toLowerCase(), login: null, by };
-      return sendTest(env, account, test, { ...given, url: target.url });
+      return sendTest(env, test, { ...given, url: target.url });
     },
   });
 }

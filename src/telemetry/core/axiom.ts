@@ -1,13 +1,6 @@
 /** OTel の細かい記録を Axiom へ流すときの決め方（docs/runbooks/axiom.md）。送るのは src/telemetry/axiom.ts */
 
-export type AxiomKind = "logs" | "traces" | "metrics";
-
-export type AxiomConfig = {
-  /** `https://` は付けない（例: 地域の edge のホスト名） */
-  domain: string;
-  token: string;
-  datasets: Record<AxiomKind, string>;
-};
+import type { AxiomConfig, AxiomKind } from "../../dispatch/core/axiom-target.ts";
 
 export type AxiomVars = {
   AXIOM_DOMAIN?: unknown;
@@ -33,21 +26,6 @@ export function axiomConfigOf(vars: AxiomVars): AxiomConfig | null {
   if (!domain || !token || !logs || !traces || !metrics) return null;
   if (!DOMAIN.test(domain)) return null;
   return { domain, token, datasets: { logs, traces, metrics } };
-}
-
-export function axiomTarget(
-  config: AxiomConfig,
-  kind: AxiomKind,
-): { url: string; headers: Record<string, string> } {
-  const datasetHeader = kind === "metrics" ? "x-axiom-metrics-dataset" : "x-axiom-dataset";
-  return {
-    url: `https://${config.domain}/v1/${kind}`,
-    headers: {
-      authorization: `Bearer ${config.token}`,
-      "content-type": "application/json",
-      [datasetHeader]: config.datasets[kind],
-    },
-  };
 }
 
 type Layout = { resources: string; scopes: string; records: string };

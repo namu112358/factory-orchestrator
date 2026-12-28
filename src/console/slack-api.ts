@@ -1,11 +1,6 @@
 import { factsOf } from "./ask-worker.ts";
-import {
-  removeConnection,
-  sealKeyOf,
-  type Stored,
-  storeConnection,
-  storedConnection,
-} from "./connection-store.ts";
+import { sealKeyOf, storeConnection } from "./connection-store.ts";
+import { connecting, disconnecting, type Given, showConnection } from "./connections.ts";
 import {
   missingScopes,
   parseSlackAuth,
@@ -13,8 +8,7 @@ import {
   type SlackAuth,
   slackAppUrl,
 } from "./core/slack-app.ts";
-import { managesAccount } from "./managers.ts";
-import { type ApiAnswer, keyOf, type PortsEnv, refuse } from "./ports-api.ts";
+import { type ApiAnswer, type PortsEnv, refuse } from "./ports-api.ts";
 import type { Session } from "./session.ts";
 import { whenReady } from "./settings-store.ts";
 import { originOf } from "./worker-url.ts";
@@ -26,37 +20,15 @@ import { originOf } from "./worker-url.ts";
 const AUTH_TEST_URL = "https://slack.com/api/auth.test";
 const CHECK_TIMEOUT_MS = 10_000;
 
-const NOT_ALLOWED = refuse(403, "Slack の設定を変えられるのは、リポジトリを管理する人だけです");
-
-/** 変えてよい人のときだけ、変える */
-const whenAllowed = (
-  env: PortsEnv,
-  who: Session,
-  account: string,
-  run: () => Promise<ApiAnswer>,
-): Promise<ApiAnswer> =>
-  whenReady(async () => ((await managesAccount(env, who, account)) ? run() : NOT_ALLOWED));
-
-/** 登録が無ければ、本体の Worker が環境の値で動いているかを出す */
-const sourceOf = (stored: Stored | null, placed: boolean | null) => {
-  if (stored !== null) return "stored";
-  if (placed === null) return "unknown";
-  return placed ? "env" : "none";
-};
-
 export const showSlack = (env: PortsEnv, who: Session, account: string): Promise<ApiAnswer> =>
   whenReady(async () => {
-    const own = await keyOf(env, account);
     const facts = await factsOf(env, account);
-    const stored = await storedConnection(env, account, { service: "slack", keyId: own?.keyId });
+    const placed = facts?.slack_env ?? null;
     const workerUrl = originOf(facts?.url ?? "");
     return {
       status: 200,
       body: {
-        admin: await managesAccount(env, who, account),
-        ready: own !== null,
-        source: sourceOf(stored, facts?.slack_env ?? null),
-        stored,
+        ...(await showConnection(env, who, { account, service: "slack", placed })),
         create_url: workerUrl === null ? null : slackAppUrl(account, workerUrl),
       },
     };
@@ -96,8 +68,6 @@ async function askSlack(token: string, fetcher: typeof fetch) {
   }
 }
 
-type Given = { body: unknown; now: number; fetch: typeof fetch };
-
 async function register(
   env: PortsEnv,
   at: { account: string; by: string; now: number },
@@ -113,15 +83,6 @@ async function register(
   return storeConnection(env, { ...at, service: "slack" }, { key, secret, shown: slack });
 }
 
-export const connectSlack = (
-  env: PortsEnv,
-  who: Session,
-  account: string,
-  given: Given,
-): Promise<ApiAnswer> =>
-  whenAllowed(env, who, account, () =>
-    register(env, { account, by: who.login.toLowerCase(), now: given.now }, given),
-  );
+export const connectSlack = connecting(register);
 
-export const disconnectSlack = (env: PortsEnv, who: Session, account: string): Promise<ApiAnswer> =>
-  whenAllowed(env, who, account, () => removeConnection(env, account, "slack"));
+export const disconnectSlack = disconnecting("slack");

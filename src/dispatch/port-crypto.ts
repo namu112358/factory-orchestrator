@@ -180,7 +180,11 @@ export async function openApp(
 }
 
 /** 管理画面から登録する、外のサービスの設定（docs/design/console.md の「連携」） */
-export type ConnectionSecrets = { slack: { botToken: string; signingSecret: string } };
+export type ConnectionSecrets = {
+  slack: { botToken: string; signingSecret: string };
+  /** 送り先も封に入れる（D1 に書けるだけの人が、記録とトークンの送り先を変えられないように） */
+  axiom: { token: string; domain: string; logs: string; traces: string; metrics: string };
+};
 export type Service = keyof ConnectionSecrets;
 
 type ConnectionPlace<S extends Service> = { account: string; service: S };

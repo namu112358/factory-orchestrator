@@ -30,6 +30,7 @@ import {
 import { handleSlackPress, handleSlackRequest } from "./slack/slack-action.ts";
 import { handleSlackTest } from "./slack/slack-test.ts";
 import { deferSlackBatch, handleSlackBatch, runDigest } from "./slack/slack.ts";
+import { handleAxiomTest } from "./telemetry/axiom-test.ts";
 import { reportCaughtError, trackRoute, withCoverage } from "./telemetry/coverage.ts";
 import { handleHealth } from "./telemetry/health.ts";
 import { publishIssues } from "./telemetry/issue-snapshot.ts";
@@ -43,7 +44,14 @@ type Route = {
   handle: (request: Request, env: Env, ctx: ExecutionContext) => Promise<Response> | Response;
   /** リポジトリを決めない口（出来事の本文で決める・リポジトリに付かない） */
   unscoped?: true;
+  /** 登録した設定の覚えを使ってよい長さ（決めなければ、既定の長さ） */
+  maxAgeMs?: number;
 };
+
+/**
+ * つながりの確かめは、登録したばかりの設定で試す。鍵の無い口なので、要求のたびには読まない
+ */
+const TEST_MAX_AGE_MS = 2_000;
 
 /**
  * 署名が合わなかったら、管理画面から作った App の行を読み直して、もう 1 回だけ確かめる。App を作った直後の出来事
@@ -96,9 +104,15 @@ const ROUTES: Record<string, Route> = {
     ),
     unscoped: true,
   },
+  "/axiom-test": {
+    method: "POST",
+    handle: whenSettingsKnown((request, env) => handleAxiomTest(request, env, notFound)),
+    maxAgeMs: TEST_MAX_AGE_MS,
+  },
   "/slack-test": {
     method: "POST",
     handle: whenSettingsKnown((request, env) => handleSlackTest(request, env, notFound)),
+    maxAgeMs: TEST_MAX_AGE_MS,
   },
   "/otlp/v1/logs": { method: "POST", handle: handleOtlpLogs },
   "/otlp/v1/metrics": { method: "POST", handle: handleOtlpMetrics },
@@ -116,9 +130,10 @@ type Answer = { response: Response; env: Env; path: string };
 
 async function respond(request: Request, given: Env, ctx: ExecutionContext): Promise<Answer> {
   // 管理画面で登録した設定と App の値を D1 から重ねる（App は、署名を確かめ直すときに見分けるので、後に重ねる）
-  const env = await withStoredApp(await withStoredConnections(given));
   const { repository, path } = scopedRoute(new URL(request.url).pathname);
   const route = Object.hasOwn(ROUTES, path) ? ROUTES[path] : undefined;
+  const connected = await withStoredConnections(given, { maxAgeMs: route?.maxAgeMs });
+  const env = await withStoredApp(connected);
   if (!route || (repository !== null && route.unscoped)) {
     return { response: notFound(), env, path };
   }
@@ -253,7 +268,7 @@ export default withCoverage({
    */
   async scheduled(controller, given): Promise<void> {
     const placed = await withStoredApp(given, controller.scheduledTime);
-    const env = await withStoredConnections(placed, controller.scheduledTime);
+    const env = await withStoredConnections(placed, { now: controller.scheduledTime });
     // 1 日の書き込みの見積もりの目印は、書く前に読む（読めなければ残さない）
     const rowids = await readRowids(env.DB).catch((error: unknown) => {
       console.error("表ごとの rowid を読めませんでした", error);

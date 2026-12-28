@@ -167,7 +167,7 @@ describe("DM の宛先", () => {
   });
 
   const usersAt = async (now: number, users: string) => {
-    const got = await withStoredConnections(workerEnv({ SLACK_USERS: users }), now);
+    const got = await withStoredConnections(workerEnv({ SLACK_USERS: users }), { now });
     return JSON.parse((got as { SLACK_USERS?: string }).SLACK_USERS ?? "null") as unknown;
   };
 
@@ -264,10 +264,30 @@ describe("テスト送信", () => {
     expect(JSON.stringify(got.body)).toContain(words);
   });
 
-  it("設定を変えて 1 分たつまでは、前の設定で送ることになるので断る", async () => {
-    const body = { login: "dev-a", slack_id: "U0AAAAAAA" };
-    await changeSlackUser(consoleEnv, DEV, "acme", { body, now: Date.now() });
-    expect((await tryIt(DEV, null)).status).toBe(409);
+  it("宛先を登録した直後も、消した直後も、今の宛先で試す", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const put = (slack_id: string | null) =>
+        changeSlackUser(consoleEnv, DEV, "acme", {
+          body: { login: "dev-a", slack_id },
+          now: Date.now(),
+        });
+      await put("U0AAAAAAA");
+      expect((await tryIt(DEV, null)).status).toBe(200);
+      vi.setSystemTime(Date.now() + 3_000);
+      await put(null);
+      expect((await tryIt(DEV, null)).status).toBe(502);
+      expect(posted.map(({ channel }) => channel)).toEqual(["U0AAAAAAA"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("チャンネルを変えて 1 分たつまでは、前のチャンネルに送ることになるので断る", async () => {
+    const body = { repository: "Acme/app", channel: "C0AAAAAAA", shown: null };
+    const changed = await changeSlackChannel(consoleEnv, lead, "acme", { body, now: Date.now() });
+    expect(changed.status).toBe(200);
+    expect((await tryIt(lead, "Acme/app")).status).toBe(409);
     expect(posted).toEqual([]);
   });
 

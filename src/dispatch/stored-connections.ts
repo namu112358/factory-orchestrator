@@ -32,6 +32,13 @@ type Overlay = Readonly<Record<string, string | undefined>>;
 /** サービスごとの、環境の値の名前 → 登録した中身の名前 */
 const NAMES: Record<Service, Readonly<Record<string, string>>> = {
   slack: { SLACK_BOT_TOKEN: "botToken", SLACK_SIGNING_SECRET: "signingSecret" },
+  axiom: {
+    AXIOM_TOKEN: "token",
+    AXIOM_DOMAIN: "domain",
+    AXIOM_DATASET_LOGS: "logs",
+    AXIOM_DATASET_TRACES: "traces",
+    AXIOM_DATASET_METRICS: "metrics",
+  },
 };
 
 /** 登録があるかを読めなかった印。知らせを捨てずに、後でやり直すために使う */
@@ -136,11 +143,11 @@ async function read(env: ConnectionEnv, own: PortKey | null): Promise<Overlay> {
 async function overlayOf(
   env: ConnectionEnv,
   own: PortKey | null,
-  now: number,
+  { now, maxAgeMs }: { now: number; maxAgeMs: number },
 ): Promise<Overlay | null> {
   const id = own?.keyId ?? "";
   const memo = known.get(id);
-  if (memo !== undefined && now - memo.at < FRESH_MS) return memo.overlay;
+  if (memo !== undefined && now - memo.at < maxAgeMs) return memo.overlay;
   const overlay = await read(env, own).catch((error: unknown) => {
     console.error("登録した設定を読めませんでした", error);
     return memo?.overlay ?? null;
@@ -162,9 +169,10 @@ const unread = (): object => ({
 /** 登録した設定が無ければ、渡した env そのもの */
 export async function withStoredConnections<E extends ConnectionEnv>(
   env: E,
-  now = Date.now(),
+  at?: { now?: number; maxAgeMs?: number | undefined },
 ): Promise<E> {
-  const overlay = await overlayOf(env, await ownKey(env), now);
+  const { now = Date.now(), maxAgeMs = FRESH_MS } = at ?? {};
+  const overlay = await overlayOf(env, await ownKey(env), { now, maxAgeMs });
   if (overlay === null) return { ...env, ...unread() };
   return Object.keys(overlay).length === 0 ? env : { ...env, ...overlay };
 }

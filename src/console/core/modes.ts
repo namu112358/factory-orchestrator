@@ -33,6 +33,8 @@ const factsSchema = v.object({
   otlp_key: v.optional(v.boolean(), false),
   /** null は、まだ伝えていない（前の版の本体の Worker） */
   slack_env: v.optional(v.nullable(v.boolean()), null),
+  /** 同じ（Axiom の 5 つの値がそろっているか） */
+  axiom_env: v.optional(v.nullable(v.boolean()), null),
   /** 環境の値に置いた、ログイン名（小文字）→ Slack の ID。null は、まだ伝えていない */
   slack_users: v.optional(v.fallback(v.nullable(v.record(v.string(), v.string())), null), null),
   port_key: v.optional(v.boolean(), false),
