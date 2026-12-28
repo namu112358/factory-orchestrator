@@ -11,7 +11,14 @@ import { initialState } from "./core/gate.ts";
 import { awaitingFire, heldByAi, lastRun, ownerOfRun, waiting } from "./core/plan-ledger.ts";
 import { gateWork } from "./core/plan.ts";
 import { gateRetryMs, parseRequested } from "./core/requeue.ts";
-import { gateRows, issueRow, type IssueRow, loadLedger, parseList } from "./plan-store.ts";
+import {
+  type GateRow,
+  gateRows,
+  issueRow,
+  type IssueRow,
+  loadLedger,
+  parseList,
+} from "./plan-store.ts";
 
 /** 読むだけの口（src/director/plan.ts の PlanEngine が呼ぶ）。オーケストレーターの数える包みを受ける */
 type PlanSql = Pick<SqlStorage, "exec">;
@@ -60,10 +67,31 @@ export const occupies = (turn: Turn, passed: boolean) =>
 
 type Queued = Pick<IssueRow, "refine_lane" | "queue_rank">;
 
-const queuedOf = (r: Queued): { lane?: RefineLane; rank?: number } => ({
+export const queuedOf = (r: Queued): { lane?: RefineLane; rank?: number } => ({
   ...(r.refine_lane === null ? {} : { lane: r.refine_lane }),
   ...(r.queue_rank === null ? {} : { rank: r.queue_rank }),
 });
+
+type GateInputs = { others: IssueState[]; owners: Map<number, string | null> };
+
+/** 控えの行を、関門が数える番と持ち主にする */
+export function gateStates(host: GateHost, rows: readonly GateRow[]): GateInputs {
+  const others = rows.map((r): IssueState => ({
+    ...initialState(r.issue),
+    turn: r.turn,
+    waitingSince: r.waiting_since,
+    work: gateWork(r),
+    passed: r.passed === 1,
+    ...queuedOf(r),
+  }));
+  const owners = new Map(
+    others.map((s): [number, string | null] => [
+      s.issue,
+      s.turn === "waiting" ? host.currentOwner(s.issue) : host.runOwner(s.issue),
+    ]),
+  );
+  return { others, owners };
+}
 
 /**
  * 関門の入力: ほかの Issue の番と枠の種類（前の見直しの控え）と、持ち主。起動の口の残りが少なくて待たせている待ちの Issue は、候補から外す（枠を取らせない。
@@ -74,10 +102,7 @@ export function gateInputs(
   host: GateHost,
   issue: number,
   now: number | null,
-): {
-  others: IssueState[];
-  owners: Map<number, string | null>;
-} {
+): GateInputs {
   // 起動を待たせている・重なりで止めている待ちの Issue は、枠を取る候補に数えない（ほかの待ちをふさがない）
   const rows = gateRows(sql, issue).filter(
     (r) =>
@@ -87,21 +112,8 @@ export function gateInputs(
       (r.overlap_with === null &&
         host.fireHold(r.issue, { job: r.job, ...queuedOf(r) }, now) === null),
   );
-  const others = rows.map((r): IssueState => ({
-    ...initialState(r.issue),
-    turn: r.turn,
-    waitingSince: r.waiting_since,
-    work: gateWork(r),
-    passed: r.passed === 1,
-    ...queuedOf(r),
-  }));
-  const owners = new Map<number, string | null>([
-    ...others.map((s): [number, string | null] => [
-      s.issue,
-      s.turn === "waiting" ? host.currentOwner(s.issue) : host.runOwner(s.issue),
-    ]),
-    [issue, host.currentOwner(issue)],
-  ]);
+  const { others, owners } = gateStates(host, rows);
+  owners.set(issue, host.currentOwner(issue));
   return { others, owners };
 }
 
