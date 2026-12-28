@@ -328,6 +328,7 @@ export class FireStore {
       this.host.currentOwner(issue),
       work.job,
       portBookOf(this.host.env()),
+      work.small,
     );
     // どのアカウントも休みなら、いちばん早く休みが解ける時刻まで待たせる（人待ちにしない）。
     // 回数の絞りには、休みの口を待っている口として渡す

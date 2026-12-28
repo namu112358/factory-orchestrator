@@ -18,3 +18,4 @@ SELECT 'slack_notices' AS name, COUNT(*) AS n FROM slack_notices;
 SELECT 'rejected_requests' AS name, COUNT(*) AS n FROM rejected_requests;
 SELECT 'session_pulls' AS name, COUNT(*) AS n FROM session_pulls;
 SELECT 'claude_api_keys' AS name, COUNT(*) AS n FROM claude_api_keys;
+SELECT 'fire_ports' AS name, COUNT(*) AS n FROM fire_ports;

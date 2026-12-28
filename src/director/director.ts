@@ -62,6 +62,7 @@ import {
 } from "./contract.ts";
 import { nextAlarmAt } from "./core/alarm.ts";
 import { D1WriteError, Outbox } from "./outbox.ts";
+import { issueRow } from "./plan-store.ts";
 import { claimOwnerOf, withAssessed } from "./plan-views.ts";
 import { PlanEngine, type PlanView } from "./plan.ts";
 import type { OutboxRecord } from "./records.ts";
@@ -220,6 +221,7 @@ export class Director extends DurableObject<Env> {
       fires: () => self.fires,
       accountRest: () => self.accountRest,
       runOwner: (issue) => self.owners.runOwner(issue),
+      small: (issue) => issueRow(self.sql, issue)?.small === 1,
       awaitingFire: (request) => self.planner.awaitingFire(request),
       fired: (request, now) => self.planner.fired(request, now),
       sql: self.meter.sql,

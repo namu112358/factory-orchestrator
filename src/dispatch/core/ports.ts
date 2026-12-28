@@ -19,6 +19,7 @@ import type { Job, RefineLane } from "../../flow/core/types.ts";
 import { backoffSeconds, MAX_FIRE_FAILURES } from "./dispatch.ts";
 import {
   accountSchema,
+  kindChain,
   PORT_KINDS,
   type PortKind,
   type PortSet,
@@ -33,7 +34,14 @@ import { storedPeople, type StoredPorts } from "./stored-ports.ts";
 export type { PortKind } from "./port-shapes.ts";
 export { STORED_PORTS, type StoredPort, type StoredPorts } from "./stored-ports.ts";
 
-export const portKindOf = (job: Job): PortKind => (job === "refine" ? "refine" : "implement");
+/**
+ * small: 「小さい Issue の実装」の口を使える Issue（flow/core/triage.ts の isSmall）。直しには使わない（軽いモデルで落ちた所を、
+ * 同じモデルに直させ続けない）。レビューの起こし直しと、直しが続いた PR の見直しは、実装の口で動かす
+ */
+export function portKindOf(job: Job, small = false): PortKind {
+  if (job === "refine" || job === "fix") return job;
+  return job === "implement" && small ? "implement-small" : "implement";
+}
 
 /**
  * people の鍵はログイン名を小文字にしたもの。値はあるのに使える口が無い人は、空の並び。
@@ -67,9 +75,10 @@ export function formatPort(ref: PortRef): string {
 
 /** formatPort の逆。形の合わない名前は null */
 export function parsePort(name: string): PortRef | null {
-  const m = /^(?:default|login:([^#/]+))(?:\/(refine|implement))?(?:#([2-9]|[1-9]\d))?$/u.exec(
-    name,
-  );
+  const m =
+    /^(?:default|login:([^#/]+))(?:\/(refine|implement-small|implement|fix))?(?:#([2-9]|[1-9]\d))?$/u.exec(
+      name,
+    );
   if (!m) return null;
   return {
     owner: m[1] ?? null,
@@ -182,7 +191,12 @@ function slotAt(
 const kindFormSchema = v.pipe(
   v.unknown(),
   v.check((x) => !Array.isArray(x)),
-  v.strictObject({ refine: v.optional(v.unknown()), implement: v.optional(v.unknown()) }),
+  v.strictObject({
+    refine: v.optional(v.unknown()),
+    implement: v.optional(v.unknown()),
+    "implement-small": v.optional(v.unknown()),
+    fix: v.optional(v.unknown()),
+  } satisfies Record<PortKind, unknown>),
   v.check((x) => Object.keys(x).length > 0),
 );
 
@@ -234,8 +248,8 @@ function parseValue(
 }
 
 /** その仕事で試す口を、試す順に。kind: 口の名前に付ける種類（種類を分けない並びの口なら null） */
-const slotsFor = (set: PortSet, kind: PortKind): { kind: PortKind | null; slot: PortSlot }[] => [
-  ...(set.kinds[kind] ?? []).map((slot) => ({ kind, slot })),
+const slotsFor = (set: PortSet, first: PortKind): { kind: PortKind | null; slot: PortSlot }[] => [
+  ...kindChain(first).flatMap((kind) => (set.kinds[kind] ?? []).map((slot) => ({ kind, slot }))),
   ...(set.shared ?? []).map((slot) => ({ kind: null, slot })),
 ];
 
@@ -335,20 +349,25 @@ export function parsePortBook(vars: PortVars): { book: PortBook; problems: strin
  * 登録のある人はその人の口だけ（既定の口には移らない。使える口が無い・その種類を書いていなければ空）、
  * 無い人（持ち主が分からないときも）は既定の口。空なら、起動せずに人の番にする
  */
-export function candidatePorts(owner: string | null, job: Job, book: PortBook): string[] {
+export function candidatePorts(
+  owner: string | null,
+  job: Job,
+  book: PortBook,
+  small = false,
+): string[] {
   const key = owner === null ? null : loginKey(owner);
   const own = key === null ? undefined : book.people.get(key);
   const set = own ?? book.fallback;
   const who = own === undefined ? null : key;
-  return slotsFor(set, portKindOf(job)).map(({ kind, slot }) =>
+  return slotsFor(set, portKindOf(job, small)).map(({ kind, slot }) =>
     formatPort({ owner: who, kind, index: slot.index }),
   );
 }
 
-/** 試す口の並びの中で、仕事を指定した口の後に試す、種類を分けない口か（指定した口が無い並びでは、どれも違う） */
-export function isFallbackPort(port: string, candidates: readonly string[]): boolean {
-  const named = (name: string) => (parsePort(name)?.kind ?? null) !== null;
-  return !named(port) && candidates.some(named);
+/** 試す口の並びの中で、口の種類が何番めか（0 が、いちばん先に試す種類） */
+export function portStep(port: string, candidates: readonly string[]): number {
+  const kindOf = (name: string) => parsePort(name)?.kind ?? null;
+  return [...new Set(candidates.map(kindOf))].indexOf(kindOf(port));
 }
 
 /** 口の名前 → アカウントの名前。アカウントの名前の無い口は入れない */

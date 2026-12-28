@@ -22,6 +22,7 @@ import {
   parsePort,
   portAccounts,
   portOf,
+  type PortKind,
   portKindOf,
   portSpent,
   portsVarName,
@@ -454,11 +455,50 @@ describe("parseLimits（枠の設定）", () => {
 describe("口の種類（refine・implement。Issue #129）", () => {
   const split = (v: unknown) => JSON.stringify(v);
 
-  it("仕事の種類: refine はリファインメント、実装・直し・レビューの起こし直しは implement", () => {
-    assert.equal(portKindOf("refine"), "refine");
-    for (const job of ["implement", "fix", "rereview"] as const) {
-      assert.equal(portKindOf(job), "implement", job);
-    }
+  it("仕事の種類: 小さい Issue の口は実装だけ。直しは小さい Issue でも直しの口、起こし直しと見直しは実装の口", () => {
+    const kinds = (small: boolean) =>
+      (["refine", "implement", "fix", "rereview", "reassess"] as const).map((job) =>
+        portKindOf(job, small),
+      );
+    assert.deepEqual(kinds(false), ["refine", "implement", "fix", "implement", "implement"]);
+    assert.deepEqual(kinds(true), ["refine", "implement-small", "fix", "implement", "implement"]);
+  });
+
+  it("小さい Issue の実装と直しは、その口の後に、実装の口とフォールバックを試す。無ければ実装の口から", () => {
+    const tried = (kinds: readonly (PortKind | null)[], job: "implement" | "fix") => {
+      const ports = kinds.map((kind, i) => ({ kind, slot: 0, url: URL_A, token: `tok-${i}` }));
+      const { book: b, problems } = book({ stored: [{ login: "dev-a", ports, broken: 0 }] });
+      assert.deepEqual(problems, []);
+      return candidatePorts("dev-a", job, b, true);
+    };
+    const all = [null, "refine", "implement", "implement-small", "fix"] as const;
+    assert.deepEqual(tried(all, "implement"), [
+      "login:dev-a/implement-small",
+      "login:dev-a/implement",
+      "login:dev-a",
+    ]);
+    assert.deepEqual(tried(all, "fix"), [
+      "login:dev-a/fix",
+      "login:dev-a/implement",
+      "login:dev-a",
+    ]);
+    assert.deepEqual(tried(["implement"], "implement"), ["login:dev-a/implement"]);
+    assert.deepEqual(tried(["implement"], "fix"), ["login:dev-a/implement"]);
+    assert.deepEqual(parsePort("login:dev-a/implement-small#2"), {
+      owner: "dev-a",
+      kind: "implement-small",
+      index: 1,
+    });
+  });
+
+  it("直しの口が使えなくても、実装の口があれば、起動しないとは知らせない", () => {
+    const broken = { url: "http://insecure.invalid", token: "t" };
+    const read = (value: object) =>
+      book({ people: [["DEV_A", split(value)]] }).problems.filter((p) =>
+        p.includes("起動しません"),
+      );
+    assert.deepEqual(read({ fix: [broken], implement: [{ url: URL_A, token: "t" }] }), []);
+    assert.equal(read({ fix: [broken], refine: [{ url: URL_A, token: "t" }] }).length, 1);
   });
 
   it("種類ごとの並びを読み、仕事の種類の口を試す。口の名前に種類を付ける（1 つめに番号を付けない）", () => {

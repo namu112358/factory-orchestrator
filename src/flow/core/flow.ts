@@ -98,7 +98,7 @@ function flowSchema() {
       waits: uniqueRows(WaitRow, "id"),
       slack: uniqueRows(SlackRow, "id"),
       triage: uniqueRows(TriageRow, "name"),
-      scope: row({ auto: Line, refine: Line }),
+      scope: row({ auto: Line, refine: Line, small: Line }),
       review: row({ risk: TEXT }),
     },
     "がオブジェクトでない",
@@ -130,9 +130,10 @@ export type SlackDef = Narrow<Row<"SlackRow">, { id: HumanReason }>;
 type TriageDef = Narrow<Row<"TriageRow">, { kind: TriageKind }>;
 /**
  * 危険度と手間の線（triage のラベルの名前。その rank 以下が内）。auto: AI が実装からマージまで進めてよい範囲。
- * refine: 待ちの並びの順で重さを分ける上限（それより重いものは、並びを分けない）。名前で持つのは、rank の並びを直しても線が静かにずれないため
+ * refine: 待ちの並びの順で重さを分ける上限（それより重いものは、並びを分けない）。名前で持つのは、rank の並びを直しても線が静かにずれないため。
+ * small: 「小さい Issue の実装」の起動用 API を使う範囲
  */
-export type ScopeLine = "auto" | "refine";
+export type ScopeLine = "auto" | "refine" | "small";
 type ScopeDef = Readonly<Record<ScopeLine, Readonly<Record<ScopedKind, string>>>>;
 /** AI が作った PR に人のレビューを頼む危険度の線（triage のラベルの名前。その rank 以上が要る） */
 type ReviewDef = Readonly<{ risk: string }>;

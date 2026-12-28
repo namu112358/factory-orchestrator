@@ -1,6 +1,7 @@
 import * as v from "valibot";
 
 import { isAccountName } from "../../dispatch/core/account-name.ts";
+import { PORT_KINDS } from "../../dispatch/core/port-shapes.ts";
 import { record } from "../../flow/core/schema.ts";
 
 /**
@@ -9,7 +10,7 @@ import { record } from "../../flow/core/schema.ts";
 const REPOSITORY = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u;
 /** 空は「付けない」 */
 const isLabel = (label: string): boolean => label === "" || isAccountName(label);
-const KIND = v.picklist(["", "refine", "implement"]);
+const KIND = v.picklist(["", ...PORT_KINDS]);
 /** 本体の Worker が使うのは FIRE_PORTS_PER_OWNER（既定 3）まで。上限を上げた配りのために、少し広く受ける */
 const SLOT = v.pipe(v.number(), v.safeInteger(), v.minValue(0), v.maxValue(9));
 

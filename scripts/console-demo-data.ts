@@ -176,6 +176,13 @@ const snapshot = (now: number): Row => [
   now,
 ];
 
+const demoPorts = (keyId: string): Row[] => [
+  port("acme/app", "refine", "AB12", keyId),
+  port("acme/app", "implement", "CD34", keyId),
+  port("acme/app", "implement-small", "EF56", keyId),
+  port("acme/app", "fix", "GH78", keyId),
+];
+
 export const demoRows = (key: { keyId: string; publicJwk: string }, now: number): Row[] => [
   ...REPOSITORIES.map((repository, i): Row => [
     "INSERT INTO repositories (repository, mode, settings, updated_at) VALUES (?, ?, ?, ?)",
@@ -196,8 +203,7 @@ export const demoRows = (key: { keyId: string; publicJwk: string }, now: number)
     AT,
   ],
   facts(now),
-  port("acme/app", "refine", "AB12", key.keyId),
-  port("acme/app", "implement", "CD34", key.keyId),
+  ...demoPorts(key.keyId),
   ...checked("acme/app", 30, 4),
   // 合否のチェックだけが届かない（レビューは届く）
   ...checked("acme/website", 8, 3),

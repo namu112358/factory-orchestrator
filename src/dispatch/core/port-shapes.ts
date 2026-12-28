@@ -16,10 +16,26 @@ export type RoutinePort = { url: string; token: string };
  */
 export type PortSlot = { index: number; port: RoutinePort; account?: string };
 
-/** 直しとレビューの起こし直しは、実装と同じブランチと権限を使うので implement から分けない */
-export type PortKind = "refine" | "implement";
+/** D1 の fire_ports の kind の CHECK と同じ一覧（足すときはマイグレーションが要る） */
+export const PORT_KINDS = ["refine", "implement", "implement-small", "fix"] as const;
 
-export const PORT_KINDS: readonly PortKind[] = ["refine", "implement"];
+export type PortKind = (typeof PORT_KINDS)[number];
+
+/** 知らない値と、種類を分けない口の '' は null */
+export const portKindFrom = (text: string): PortKind | null =>
+  PORT_KINDS.find((kind) => kind === text) ?? null;
+
+/** その種類の口が無いか、どれも使えないときに、種類を分けない並びより先に移る種類 */
+const NEXT_KIND: Readonly<Partial<Record<PortKind, PortKind>>> = {
+  "implement-small": "implement",
+  fix: "implement",
+};
+
+/** その種類の仕事で試す種類を、試す順に */
+export const kindChain = (kind: PortKind): PortKind[] => {
+  const next = NEXT_KIND[kind];
+  return next === undefined ? [kind] : [kind, next];
+};
 
 /** 仕事の種類の並び（kinds）を先に試し、無いか、どれも使えなければ、種類を分けない並び（shared。画面では「フォールバック」）を試す */
 export type PortSet = {
@@ -57,7 +73,8 @@ const hasAny = (set: PortSet): boolean =>
 export function unusable(set: PortSet, what: string): string[] {
   if (!hasAny(set)) return [`${what}に使える口が無いので、その人の Issue は起動しません`];
   if ((set.shared?.length ?? 0) > 0) return [];
-  return PORT_KINDS.filter((kind) => set.kinds[kind]?.length === 0).map(
+  const runnable = (kind: PortKind) => kindChain(kind).some((k) => (set.kinds[k]?.length ?? 0) > 0);
+  return PORT_KINDS.filter((kind) => set.kinds[kind]?.length === 0 && !runnable(kind)).map(
     (kind) => `${what}の ${kind} に使える口が無いので、その人の ${kind} の仕事は起動しません`,
   );
 }

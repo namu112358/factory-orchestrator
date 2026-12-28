@@ -37,13 +37,18 @@ export function needsReview(names: readonly string[]): boolean {
   return (rankOf("risk", names) ?? -1) >= line;
 }
 
-/** AI が実装からマージまで進めてよいか。見立て（危険度・手間）のどちらかが無ければ外 */
-export function inAutoScope(names: readonly string[]): boolean {
-  return SCOPED_KINDS.every((kind) => {
+/** 見立て（危険度・手間）のどちらかが無ければ外 */
+const within = (line: ScopeLine, names: readonly string[]): boolean =>
+  SCOPED_KINDS.every((kind) => {
     const rank = rankOf(kind, names);
-    return rank !== null && rank <= lineRank("auto", kind);
+    return rank !== null && rank <= lineRank(line, kind);
   });
-}
+
+/** AI が実装からマージまで進めてよいか */
+export const inAutoScope = (names: readonly string[]): boolean => within("auto", names);
+
+/** 実装を「小さい Issue の実装」の起動用 API（軽いモデル）に回してよいか */
+export const isSmall = (names: readonly string[]): boolean => within("small", names);
 
 export const refineLaneOf = (names: readonly string[]): RefineLane =>
   inAutoScope(names) ? "scope" : "priority";
@@ -95,3 +100,11 @@ export const autoPickedRank = (rank: number): boolean =>
 
 /** 並びの順から分かる、人が急がせた Issue（priority:p0。flow.json の rank 0）か */
 export const urgentRank = (rank: number): boolean => rank < rankSpan();
+
+/** 待ちの控え（枠の列・並びの順・使う起動用 API）に残す、見立てから決まるもの */
+export const queuedAs = (labels: readonly string[], auto: boolean) => ({
+  rank: queueRank(labels, auto),
+  lane: refineLaneOf(labels),
+  small: isSmall(labels),
+  auto,
+});

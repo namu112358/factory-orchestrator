@@ -2,9 +2,9 @@ import { login } from "../flow/core/person.ts";
 import { appInstallationPermissions, appOwner } from "../github/read-token.ts";
 import { TOOL_SETTINGS } from "../repository/core/naming.ts";
 import { missingAppPermissions } from "./core/app-permissions.ts";
+import { portKindFrom } from "./core/port-shapes.ts";
 import {
   DEFAULT_PORTS_NAME,
-  type PortKind,
   PORTS_PREFIX,
   STORED_PORTS,
   type StoredPort,
@@ -77,9 +77,6 @@ async function open(key: PortKey, row: Row): Promise<{ url: string; token: strin
   return secret;
 }
 
-const kindOf = (kind: string): PortKind | null =>
-  kind === "refine" || kind === "implement" ? kind : null;
-
 /** 登録した口を読めなかった（表はあるのに、D1 が答えない）。登録が無いのとは分ける（既定の口に移さない） */
 export class StoredPortsUnavailable extends Error {
   constructor(cause: unknown) {
@@ -117,7 +114,7 @@ async function storedPortOf(key: PortKey | null, row: Row): Promise<StoredPort |
   const secret = await open(key, row);
   if (secret === null) return null;
   const label = row.label === "" ? {} : { label: row.label };
-  return { kind: kindOf(row.kind), slot: row.slot, ...secret, ...label };
+  return { kind: portKindFrom(row.kind), slot: row.slot, ...secret, ...label };
 }
 
 type Person = { ports: StoredPort[]; broken: number };

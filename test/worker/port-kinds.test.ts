@@ -190,4 +190,50 @@ describe("種類ごとの口", () => {
       ),
     ).toBe(1);
   });
+
+  it("手間の小さい Issue の実装は小さい Issue の口、直しは直しの口で起動し、見立てが足りなければ実装の口を使う", async () => {
+    const f = await Factory.create("live");
+    const [URL_S, URL_F] = [URL_R, "https://fire-f.invalid/v1/claude_code/routines/trig_f/fire"];
+    f.extraVars = {
+      ROUTINE_FIRE_PORTS_DEV_A: JSON.stringify({
+        implement: { url: URL_I, token: "test-token-i" },
+        "implement-small": { url: URL_S, token: "test-token-s" },
+        fix: { url: URL_F, token: "test-token-f" },
+      }),
+    };
+    for (const url of [URL_I, URL_S, URL_F]) f.fireByUrl.set(url, new FakeFire());
+    const start = async (issue: number, labels: string[]) => {
+      for (const name of [...labels, "next:implement"]) f.github.addLabel(issue, name);
+      await f.webhook(labeled(issue, "next:implement", f.now, "dev-a", labels));
+      await f.settle();
+    };
+    await start(12931, ["effort:low", "risk:minor"]);
+    await start(12932, ["effort:low"]);
+
+    const run = await f.claim(12931, 1);
+    await f.settle();
+    f.github.pulls.push({
+      number: 12961,
+      ref: "claude/issue-12931",
+      sha: SHA1,
+      state: "open",
+      draft: true,
+      mergedAt: null,
+    });
+    await f.webhook(pullRequest(12931, 12961, f.now + 1000, "opened"));
+    expect(await f.done(12931, 1, "pr-created", run.token!)).toBe(200);
+    await f.settle();
+    await f.advance(5 * MIN);
+    checks(f, SHA1, "success", "failure");
+    await f.webhook(pullfrogFailed(12931, 12961, f.now));
+    await f.settle();
+
+    expect(await attempts(12931)).toEqual([
+      { run: 1, job: "implement", port: "login:dev-a/implement-small", result: "fired" },
+      { run: 2, job: "fix", port: "login:dev-a/fix", result: "fired" },
+    ]);
+    expect(await attempts(12932)).toEqual([
+      { run: 1, job: "implement", port: "login:dev-a/implement", result: "fired" },
+    ]);
+  });
 });

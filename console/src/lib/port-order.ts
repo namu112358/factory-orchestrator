@@ -1,6 +1,14 @@
 import type { Port } from "./api.ts";
 
-export type FiredKind = "refine" | "implement";
+export type FiredKind = "refine" | "implement" | "implement-small" | "fix";
+
+/** 仕事ごとの、試す種類の順 */
+const CHAINS: Readonly<Record<FiredKind, readonly string[]>> = {
+  refine: ["refine", ""],
+  implement: ["implement", ""],
+  "implement-small": ["implement-small", "implement", ""],
+  fix: ["fix", "implement", ""],
+};
 
 /**
  * 1 人の、1 つのリポジトリの起動用 API から、その仕事で試すものを順に返す。
@@ -11,7 +19,7 @@ export const portsFor = <P extends Pick<Port, "kind" | "slot" | "current">>(
   kind: FiredKind,
 ): P[] => {
   const usable = own.filter((port) => port.current).toSorted((a, b) => a.slot - b.slot);
-  return [...usable.filter((p) => p.kind === kind), ...usable.filter((p) => p.kind === "")];
+  return CHAINS[kind].flatMap((k) => usable.filter((port) => port.kind === k));
 };
 
 const sameWork = (a: Port, b: Port): boolean =>

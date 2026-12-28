@@ -634,6 +634,24 @@ describe("起動用 API の登録と削除", () => {
     expect(screen.getByText(/最後の起動: .* 直し 起動した（200）/u)).toBeTruthy();
   });
 
+  it("小さい Issue の実装と直しは、登録した人にだけ、使う順を出す", async () => {
+    const ports = [
+      portOf({ kind: "implement", label: "main" }),
+      portOf({ kind: "implement-small", label: "light" }),
+      portOf({ kind: "fix", label: "mid" }),
+    ];
+    adminApi().on(`GET ${PORTS}`, portsAnswer({ ports }));
+    await openAt("/");
+    const order = await screen.findByRole("region", { name: "dev-a の起動用 API を使う順" });
+    const texts = (tag: string) => [...order.querySelectorAll(tag)].map((x) => x.textContent);
+    expect(texts("dt")).toEqual(["リファインメント", "小さい Issue の実装", "実装など", "直し"]);
+    expect(texts("dd").slice(1)).toEqual([
+      "light（実装（小さい Issue）） → main（実装）",
+      "main（実装）",
+      "mid（直し） → main（実装）",
+    ]);
+  });
+
   it("どの仕事も使う起動用 API が 1 つに決まっていれば、使う順も何番めかも出さない", async () => {
     const ports = [portOf({ kind: "refine", label: "main" }), portOf({ kind: "implement" })];
     adminApi().on(`GET ${PORTS}`, portsAnswer({ ports }));

@@ -102,7 +102,9 @@ function PlaceFields() {
       </Field>
       <FieldDescription className="col-span-2">
         同じ仕事の起動用 API を、順に試します。フォールバックは、仕事を指定した起動用 API
-        が無いか、上限や失敗でどれも使えないときに使います。
+        が無いか、上限や失敗でどれも使えないときに使います。「実装（小さい Issue）」は手間が 15
+        分未満の見込みの Issue に、「直し」は検査やレビューで落ちた PR
+        に使い、無ければ「実装」を使います。
       </FieldDescription>
     </div>
   );

@@ -461,7 +461,8 @@
   ],
   "scope": {
     "auto": { "risk": "risk:moderate", "effort": "effort:medium" },
-    "refine": { "risk": "risk:moderate", "effort": "effort:high" }
+    "refine": { "risk": "risk:moderate", "effort": "effort:high" },
+    "small": { "risk": "risk:moderate", "effort": "effort:low" }
   },
   "review": { "risk": "risk:severe" }
 }

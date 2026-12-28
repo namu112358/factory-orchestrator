@@ -2,13 +2,14 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import { portsFor } from "../../console/src/lib/port-order.ts";
+import { PORT_KINDS } from "../../src/dispatch/core/port-shapes.ts";
 import { candidatePorts, parsePortBook, type PortKind } from "../../src/dispatch/core/ports.ts";
 
 type Row = { kind: "" | PortKind; slot: number; current: boolean };
 
-const KINDS = ["", "refine", "implement"] as const;
+const KINDS = ["", "refine", "implement", "implement-small", "fix"] as const;
 
-/** 3 つの種類に、それぞれ「無し・使える 1 つ・使える 2 つ・開けない 1 つ」を置いた、すべての組 */
+/** それぞれの種類に、それぞれ「無し・使える 1 つ・使える 2 つ・開けない 1 つ」を置いた、すべての組 */
 const CHOICES: readonly (readonly Omit<Row, "kind">[])[] = [
   [],
   [{ slot: 0, current: true }],
@@ -35,7 +36,8 @@ function workerOrder(rows: readonly Row[], kind: PortKind): string[] {
     }));
   const broken = rows.filter((row) => !row.current).length;
   const { book } = parsePortBook({ people: [], stored: [{ login: "dev-a", ports, broken }] });
-  return candidatePorts("dev-a", kind, book);
+  const small = kind === "implement-small";
+  return candidatePorts("dev-a", small ? "implement" : kind, book, small);
 }
 
 const portName = ({ kind, slot }: Row): string =>
@@ -44,7 +46,7 @@ const portName = ({ kind, slot }: Row): string =>
 describe("管理画面に出す、起動用 API を使う順", () => {
   it("どの組でも、本体の Worker が試す順と同じ", () => {
     for (const rows of SETS) {
-      for (const kind of ["refine", "implement"] as const) {
+      for (const kind of PORT_KINDS) {
         assert.deepEqual(portsFor(rows, kind).map(portName), workerOrder(rows, kind));
       }
     }

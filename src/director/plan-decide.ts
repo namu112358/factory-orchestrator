@@ -431,7 +431,7 @@ export class PlanDecide {
       `UPDATE plan_issues SET phase = ?, wait = ?, job = ?, next_at = ?, reviewed_at = ?, turn = ?,
          waiting_since = ?, passed = ?, phase_since = CASE WHEN phase = ? THEN phase_since ELSE ? END,
          labels_key = ?, labels_seq = ?, ready_key = ?, mode_add = ?, queue_rank = ?,
-         blocked_by = ?, excluded = ?, auto_skip = ?, linked_hold = ?, refine_lane = ?
+         blocked_by = ?, excluded = ?, auto_skip = ?, linked_hold = ?, refine_lane = ?, small = ?
        WHERE issue = ?`,
       p.phase,
       p.wait,
@@ -450,6 +450,7 @@ export class PlanDecide {
       p.rank,
       ...held,
       laneKept(head, p, turn),
+      p.small ? 1 : 0,
       issue,
     );
   }

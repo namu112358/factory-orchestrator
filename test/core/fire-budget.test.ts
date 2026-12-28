@@ -17,7 +17,7 @@ import {
   type FireBudget,
   type FireCalls,
 } from "../../src/dispatch/core/fire-budget.ts";
-import { isFallbackPort } from "../../src/dispatch/core/ports.ts";
+import { portStep } from "../../src/dispatch/core/ports.ts";
 import { queueRank } from "../../src/flow/core/triage.ts";
 
 const MIN = 60_000;
@@ -449,7 +449,19 @@ describe("口の選び方（Issue #306）", () => {
     assert.equal(order(full, "first")[0], "login:dev-a");
     assert.equal(order(full, "most-room")[0], "login:dev-a");
     // ほかの種類の口を書いていない人の口は、フォールバックと扱わない
-    assert.equal(isFallbackPort("login:dev-a", ["login:dev-a", "login:dev-a#2"]), false);
+    assert.equal(portStep("login:dev-a", ["login:dev-a", "login:dev-a#2"]), 0);
+  });
+
+  it("残りの多い順でも、直しの口・実装の口・フォールバックの順は越えない", () => {
+    const ports = ["login:dev-a/fix", "login:dev-a/implement", "login:dev-a"];
+    const used = new Map([
+      ["login:dev-a/fix", times(2)],
+      ["login:dev-a/implement", times(1)],
+    ]);
+    assert.deepEqual(
+      orderByRoom(ports, { job: "fix" }, T0, { calls: used, budget: SMALL, order: "most-room" }),
+      ports,
+    );
   });
 
   it("残りはアカウントの残りも含める（most-room は、アカウントの残りの多い口を先に）", () => {

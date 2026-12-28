@@ -125,6 +125,7 @@ describe("flow.json", () => {
     assert.deepEqual(FLOW.scope, {
       auto: { risk: "risk:moderate", effort: "effort:medium" },
       refine: { risk: "risk:moderate", effort: "effort:high" },
+      small: { risk: "risk:moderate", effort: "effort:low" },
     });
     assert.deepEqual(FLOW.review, { risk: "risk:severe" });
     assert.deepEqual(

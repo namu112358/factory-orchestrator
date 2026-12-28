@@ -20,6 +20,8 @@ export type FireFlowHost = {
   fires(): FireStore;
   accountRest(): AccountRestStore;
   runOwner(issue: number): string | null;
+  /** 「小さい Issue の実装」の口を使える Issue か（前の見直しの見立て） */
+  small(issue: number): boolean;
   /** 台帳でその回の起動をまだ待っているか */
   awaitingFire(request: FireRequest): boolean;
   /** 台帳の回に起動できた時刻を書く */
@@ -65,6 +67,11 @@ export class FireFlow {
     return this.pickAndHold(request, row, now, launch);
   }
 
+  private candidates({ issue, job }: FireRequest): string[] {
+    const { host } = this;
+    return candidatePorts(host.runOwner(issue), job, portBookOf(host.env()), host.small(issue));
+  }
+
   private pickAndHold(
     request: FireRequest,
     row: FireRow | null,
@@ -72,11 +79,7 @@ export class FireFlow {
     launch: { token: string; hash: string },
   ): BeginFire {
     // 起動の口は、回の持ち主の口の並びか既定の口の並び。どちらも無ければ、呼ばずにあきらめて人の番にする
-    const candidates = candidatePorts(
-      this.host.runOwner(request.issue),
-      request.job,
-      portBookOf(this.host.env()),
-    );
+    const candidates = this.candidates(request);
     if (candidates.length === 0) return this.noRoutine(request, row, now);
     // 試す順に、使い切っていない・上限（429）で待っていない口を選ぶ。どれも待っていれば、いちばん早く空く時刻まで待たせる
     // （ほかの人の口の起動は進む）。どれも使い切っていれば（設定が変わって口が減ったときなど）、呼ばずにあきらめて人の番にする
@@ -206,14 +209,7 @@ export class FireFlow {
         ? this.fires.failPort(request, port, result.retryable)
         : failures;
     // 結果を受けた後に次に試す口（その口を使い切った・待たせたことを書いた後に選ぶ）
-    const candidates =
-      port === null
-        ? []
-        : candidatePorts(
-            this.host.runOwner(request.issue),
-            request.job,
-            portBookOf(this.host.env()),
-          );
+    const candidates = port === null ? [] : this.candidates(request);
     const spent = this.fires.spentPorts(request);
     const pick =
       port === null

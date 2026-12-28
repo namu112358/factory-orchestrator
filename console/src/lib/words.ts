@@ -18,6 +18,8 @@ export const KIND_WORDS: Record<string, string> = {
   "": "フォールバック",
   refine: "リファインメント",
   implement: "実装",
+  "implement-small": "実装（小さい Issue）",
+  fix: "直し",
 };
 
 /** 自動の回の仕事（src/flow/core/flow.json） */

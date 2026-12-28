@@ -6,11 +6,24 @@ import {
   autoRefinable,
   handsOver,
   inAutoScope,
+  isSmall,
   needsReview,
   autoPickedRank,
   queueRank,
   refineLaneOf,
 } from "../../src/flow/core/triage.ts";
+
+describe("小さい Issue の実装の起動用 API に回せるか（isSmall）", () => {
+  it("手間が低く、危険度が自動の範囲の中のものだけ。どちらかの見立てが無ければ回さない", () => {
+    assert.equal(isSmall(["effort:low", "risk:minor"]), true);
+    assert.equal(isSmall(["effort:low", "risk:moderate"]), true);
+    assert.equal(isSmall(["effort:low", "risk:severe"]), false);
+    assert.equal(isSmall(["effort:medium", "risk:minor"]), false);
+    assert.equal(isSmall(["effort:low", "effort:medium", "risk:minor"]), false, "重い側を採る");
+    assert.equal(isSmall(["effort:low"]), false);
+    assert.equal(isSmall(["risk:minor"]), false);
+  });
+});
 
 describe("自動の範囲に入るか（inAutoScope）", () => {
   it("危険度が minor・moderate かつ手間が low・medium なら内", () => {

@@ -1,4 +1,5 @@
-import { formatPort, type PortKind } from "../dispatch/core/ports.ts";
+import { portKindFrom } from "../dispatch/core/port-shapes.ts";
+import { formatPort } from "../dispatch/core/ports.ts";
 import { publicPortKey, sealPort } from "../dispatch/port-crypto.ts";
 import {
   fireHosts,
@@ -86,11 +87,8 @@ const ownPorts = (
   without: registered ? watched.filter((name) => !mine.includes(name.toLowerCase())) : [],
 });
 
-const kindOf = (kind: string): PortKind | null =>
-  kind === "refine" || kind === "implement" ? kind : null;
-
 const fireKey = (row: { login: string; repository: string; kind: string; slot: number }): string =>
-  `${row.repository.toLowerCase()} ${formatPort({ owner: row.login, kind: kindOf(row.kind), index: row.slot })}`;
+  `${row.repository.toLowerCase()} ${formatPort({ owner: row.login, kind: portKindFrom(row.kind), index: row.slot })}`;
 
 export type ApiAnswer = { status: number; body: Record<string, unknown> };
 export const refuse = (status: number, error: string): ApiAnswer => ({ status, body: { error } });

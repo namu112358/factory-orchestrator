@@ -65,11 +65,12 @@ export type PlanView = {
 export const occupies = (turn: Turn, passed: boolean) =>
   turn === "ai" || (turn === "outside" && !passed);
 
-type Queued = Pick<IssueRow, "refine_lane" | "queue_rank">;
+type Queued = Pick<IssueRow, "refine_lane" | "queue_rank" | "small">;
 
-export const queuedOf = (r: Queued): { lane?: RefineLane; rank?: number } => ({
+export const queuedOf = (r: Queued): { lane?: RefineLane; rank?: number; small?: boolean } => ({
   ...(r.refine_lane === null ? {} : { lane: r.refine_lane }),
   ...(r.queue_rank === null ? {} : { rank: r.queue_rank }),
+  ...(r.small === 1 ? { small: true } : {}),
 });
 
 type GateInputs = { others: IssueState[]; owners: Map<number, string | null> };

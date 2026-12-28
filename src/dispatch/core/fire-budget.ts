@@ -14,7 +14,7 @@ import type { Job, RefineLane } from "../../flow/core/types.ts";
  * 合わせて数え、「口の残り」と「アカウントの残り」の小さいほうで絞る。アカウントの名前の無い口は、口ごとの上限だけ。
  */
 import { maskAccountName } from "./account-name.ts";
-import { isFallbackPort, type PortAccounts } from "./ports.ts";
+import { type PortAccounts, portStep } from "./ports.ts";
 import type { SlotKind } from "./slot.ts";
 
 /**
@@ -105,7 +105,8 @@ export function parseFireBudget(vars: FireBudgetVars): { budget: FireBudget; pro
 }
 
 /** 絞る重さを決める、起動する仕事。リファインメントの lane は、列が分からなければ持たない（priority として絞る）。rank は待ちの並びの順（flow/core/triage.ts） */
-export type FireWork = { job: Job; lane?: RefineLane; rank?: number };
+/** small: 「小さい Issue の実装」の口を使える（core/ports.ts の portKindOf） */
+export type FireWork = { job: Job; lane?: RefineLane; rank?: number; small?: boolean };
 
 /**
  * 残りがこの数以下なら待たせる。直し・レビューの起こし直しは絞らない（null）。自動の範囲の列は、そのまま実装まで進む見込みなので、
@@ -235,13 +236,13 @@ export function fireHoldUntil(
   return until;
 }
 
-/** 登録の順に並ぶ。remaining: 口の残りとアカウントの残りの小さいほう・fallback: 仕事を指定した口の後に試す口 */
+/** 登録の順に並ぶ。remaining: 口の残りとアカウントの残りの小さいほう・step: 口の種類が何番めか（core/ports.ts の portStep） */
 export type PortRoom = {
   port: string;
   remaining: number;
   room: boolean;
   limited: boolean;
-  fallback: boolean;
+  step: number;
 };
 
 const byRemaining = (a: PortRoom, b: PortRoom): number => b.remaining - a.remaining;
@@ -257,8 +258,10 @@ export const FIRE_PORT_ORDERS = {
     ...ports.filter((p) => !p.room),
   ],
   "most-room": (ports: readonly PortRoom[]): PortRoom[] => [
-    ...ports.filter((p) => !p.limited && p.room && !p.fallback).toSorted(byRemaining),
-    ...ports.filter((p) => !p.limited && !(p.room && !p.fallback)).toSorted(byRemaining),
+    ...ports
+      .filter((p) => !p.limited && p.room)
+      .toSorted((a, b) => a.step - b.step || byRemaining(a, b)),
+    ...ports.filter((p) => !p.limited && !p.room).toSorted(byRemaining),
     ...ports.filter((p) => p.limited),
   ],
 } as const satisfies Record<string, (ports: readonly PortRoom[]) => PortRoom[]>;
@@ -300,7 +303,7 @@ export function orderByRoom(
       remaining: remainingOfCount(count, budget),
       room: roomOf(count, work, budget),
       limited: (limited.get(port) ?? 0) > now,
-      fallback: isFallbackPort(port, candidates),
+      step: portStep(port, candidates),
     };
   });
   return FIRE_PORT_ORDERS[order](rooms).map((p) => p.port);

@@ -29,7 +29,7 @@ import type { Owners } from "../../dispatch/core/slot.ts";
 import { JOB_DEF, WAIT_DEF } from "../../flow/core/flow.ts";
 import { LABELS, type LabelFlags, labelFlags } from "../../flow/core/labels.ts";
 import { MAX_EXPIRED, OUTSIDE_DEADLINE_MS, START_DEADLINE_MS } from "../../flow/core/rules.ts";
-import { needsReview, queueRank, refineLaneOf } from "../../flow/core/triage.ts";
+import { needsReview, queuedAs } from "../../flow/core/triage.ts";
 import {
   type IssueState,
   type Job,
@@ -198,6 +198,8 @@ export type Plan = {
   rank: number;
   /** リファインメントなら数える枠の列 */
   lane: RefineLane;
+  /** 実装を「小さい Issue の実装」の起動用 API に回せる（flow/core/triage.ts の isSmall） */
+  small: boolean;
   /** 合図なしに自動で拾ったリファインメント */
   auto: boolean;
   /** 前提の Issue が開いていて着手を止めたときの、開いている前提の数。止めていなければ 0 */
@@ -745,7 +747,7 @@ export function plan(ledger: Ledger, obs: Observed, now: number, options: PlanOp
   actions.push(...writesOf({ phase: d.writePhase, wait, mode: null, stake: d.stake }, obs, sink));
   const { phase, job, nextAt } = d;
   const auto = d.auto === true;
-  const queued = { rank: queueRank(seen.labels, auto), lane: refineLaneOf(seen.labels), auto };
+  const queued = queuedAs(seen.labels, auto);
   const stopped = { blockedBy, excluded };
   return { issue: obs.issue, phase, wait: d.wait, job, actions, nextAt, ...queued, ...stopped };
 }
