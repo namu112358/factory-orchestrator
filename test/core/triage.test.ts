@@ -7,6 +7,7 @@ import {
   handsOver,
   inAutoScope,
   needsReview,
+  autoPickedRank,
   queueRank,
   refineLaneOf,
 } from "../../src/flow/core/triage.ts";
@@ -145,6 +146,15 @@ describe("待ちの並びの順（queueRank）", () => {
 
   it("優先度の無いものは、優先度のあるものの後", () => {
     assert.ok(queueRank([LABELS.refine], false) > queueRank([LABELS.refine, "priority:p3"], false));
+  });
+
+  it("自動で拾ったものは、並びの順だけから分かる（急がせたものは、人が頼んだものと同じ扱い）", () => {
+    const heaviest = ["risk:severe", "effort:high"];
+    for (const labels of [[], heaviest, ["priority:p1"], ["priority:p3", ...heaviest]]) {
+      assert.equal(autoPickedRank(queueRank(labels, true)), true, labels.join(" "));
+      assert.equal(autoPickedRank(queueRank(labels, false)), false, labels.join(" "));
+    }
+    assert.equal(autoPickedRank(queueRank(["priority:p0"], true)), false);
   });
 });
 

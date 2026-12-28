@@ -6,16 +6,26 @@ name: CI
 # Mergify の信頼の決まりが受ける。MERGIFY_TOKEN を置くとそちらが勝つので、置かない。送れなくても、テストが通ればジョブは通る
 # （check-node は、送る道具（mergify-cli）を入れられないと落ちる）。Mergify の画面で隔離した Vitest のテストは落ちてもジョブを落とさず、skip にしたものは流れない（Issue #1342）
 # PR の題の形は pr-title.yml が確かめる。edited で流すと、Mergify が列の試しの PR の本文を書き換えるたびに check が
-# 流れ直し、合格で落ち着かずに列の時間切れ（10 分）に掛かるため、ここでは edited で流さない（Issue #467）
+# 流れ直し、合格で落ち着かずに列の時間切れに掛かるため、ここでは edited で流さない（Issue #467）
 on:
   pull_request:
     types: [opened, synchronize, reopened]
   push:
     branches: [main]
 
+# 同時に走れるジョブの数（GitHub の無料のプランで 20）を、もう結果を使わない実行で埋めない（Issue #1328）。
+# PR は、push し直したら前の頭の実行を止める。main は、走っている実行は最後まで流し、順番を待っている実行だけを新しいものに入れ替える
+# （列でマージした PR は、間の commit の中身を列の試しで確かめてある）
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 
+# 版の PR（release-please）では、どのジョブも流さない（sonar と flaky-tests は、前のジョブが飛ぶので飛ぶ）。main への push のたびに
+# 作り直され、中身は main で確かめ済みの変更と、版の番号・変更履歴だけ。門（.mergify.yml）も CI を求めない。GITHUB_TOKEN で作った PR でも、
+# 人が画面で実行を承認すると流れる。名前だけでなく作者も見るのは、人や AI がこの名前のブランチで CI を外せないように（Issue #1087）
 jobs:
   # Trunk Dynamic CI に、この変更で流すジョブを聞く。Trunk のリポジトリの設定が Learning のモードの間は、答えを記録するだけで
   # 何も飛ばさない。鍵（TRUNK_API_TOKEN）が無い・Trunk に届かない・答えが無いときは、出力が空になり全部流れる（fork の PR も）。
@@ -27,7 +37,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     if: >-
-      github.event_name == 'pull_request' ||
+      (github.event_name == 'pull_request' &&
+      !(startsWith(github.head_ref, 'release-please--') && github.event.pull_request.user.login == 'github-actions[bot]')) ||
       startsWith(github.ref, 'refs/heads/trunk-merge/')
     permissions:
       contents: read
@@ -59,6 +70,7 @@ jobs:
     needs: [dynamic-ci]
     if: >-
       !cancelled() &&
+      !(startsWith(github.head_ref, 'release-please--') && github.event.pull_request.user.login == 'github-actions[bot]') &&
       needs.dynamic-ci.outputs.check-static != 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -169,6 +181,7 @@ jobs:
     needs: [dynamic-ci]
     if: >-
       !cancelled() &&
+      !(startsWith(github.head_ref, 'release-please--') && github.event.pull_request.user.login == 'github-actions[bot]') &&
       needs.dynamic-ci.outputs.check-node != 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -221,6 +234,7 @@ jobs:
     needs: [dynamic-ci]
     if: >-
       !cancelled() &&
+      !(startsWith(github.head_ref, 'release-please--') && github.event.pull_request.user.login == 'github-actions[bot]') &&
       needs.dynamic-ci.outputs.check-worker != 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -266,7 +280,9 @@ jobs:
   check:
     name: check
     needs: [check-static, check-node, check-worker]
-    if: ${{ !cancelled() }}
+    if: >-
+      !cancelled() &&
+      !(startsWith(github.head_ref, 'release-please--') && github.event.pull_request.user.login == 'github-actions[bot]')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -280,12 +296,14 @@ jobs:
   # SonarQube Cloud に解析とカバレッジを送る（Quality Gate の合否は、SonarQube Cloud の App がチェックに付ける）。
   # check と分けるのは、SonarQube Cloud に届かないときに check を落とさないため。SONAR_TOKEN が無ければ送らない。
   # 分けたジョブのカバレッジを読むので、全部が通ったときだけ流す（!cancelled() が needs の既定の「すべて success」を外すため）。
-  # まとめの check を待たないのは、その起動の待ち（約 10 秒）を足さないため
+  # まとめの check を待たないのは、その起動の待ち（約 10 秒）を足さないため。
+  # マージの列の試しでは流さない（解析は元の PR で門を通っていて、列の条件は試しの解析を見ない）
   sonar:
     name: sonar
     needs: [check-static, check-node, check-worker, dynamic-ci]
     if: >-
       !cancelled() &&
+      !startsWith(github.head_ref, 'mergify/merge-queue/') &&
       needs.dynamic-ci.outputs.sonar != 'false' &&
       needs.check-static.result == 'success' &&
       needs.check-node.result == 'success' &&

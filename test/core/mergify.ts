@@ -131,6 +131,7 @@ export type MergifyConfig = {
   /** queue_rules の owner（持ち主の PR） */
   ownerQueue: QueueRule;
   queueCount: number;
+  priorityRules: Record<string, Yaml>[];
   /** commands_restrictions.queue.conditions */
   queueCommand: string[];
 };
@@ -138,7 +139,7 @@ export type MergifyConfig = {
 type QueueRule = {
   name: string;
   mergeMethod: string;
-  keys: string[];
+  checksTimeout: Yaml | undefined;
   /** queue_conditions のうち、`or` の外の条件 */
   queue: string[];
   /** queue_conditions の `or` ごとの、中の条件 */
@@ -153,7 +154,7 @@ function queueRule(rules: Yaml[], name: string): QueueRule {
   return {
     name: String(rule.name),
     mergeMethod: String(rule.merge_method),
-    keys: Object.keys(rule),
+    checksTimeout: rule.checks_timeout,
     queue: queue.all,
     queueAny: queue.any,
     merge: strings(rule.merge_conditions, `${name}.merge_conditions`),
@@ -211,6 +212,7 @@ export function readMergify(source: string): MergifyConfig {
     releaseQueue: queueRule(rules, "release"),
     ownerQueue: queueRule(rules, "owner"),
     queueCount: rules.length,
+    priorityRules: Array.isArray(root.priority_rules) ? root.priority_rules.filter(isMap) : [],
     queueCommand: strings(queueCommand.conditions, "commands_restrictions.queue.conditions"),
   };
 }

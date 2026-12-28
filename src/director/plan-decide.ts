@@ -30,13 +30,13 @@ import {
   reopenAssessment,
 } from "./plan-labels.ts";
 import {
-  autoPickHold,
   laneKept,
   noteAutoPick,
   planLimits,
   refineSlot,
-  refineSuccessors,
-  waitersToWake,
+  startHold,
+  type Wake,
+  wakeWaiters,
 } from "./plan-refine.ts";
 import type { IssueRow } from "./plan-store.ts";
 import { noteTouch, overlapHold, type OverlapHold } from "./plan-touch.ts";
@@ -264,7 +264,11 @@ export class PlanDecide {
     const passed = p.phase === "approve-wait";
     const d: Decided = { issue, head, now, reason, p, next, fire, turn, passed };
     this.recordTurn(d, { waitingSince, ...labels, readyKey, adding: change.adding });
-    noteTouch(this.sql, (w) => this.engine.signal(w, "overlap", true, now), {
+    const touchSignals = {
+      ask: (w: number) => this.engine.signal(w, "overlap", true, now),
+      released: (free: readonly number[]) => this.wakeReleased(free, now),
+    };
+    noteTouch(this.sql, touchSignals, {
       issue,
       head,
       pull: observed.pull,
@@ -333,11 +337,20 @@ export class PlanDecide {
 
   /** 1 日の上限か起動の口の残りで待たせるなら、空く時刻に見直す */
   private startHeld(first: Plan & { job: Job }, now: number): boolean {
-    const pickAt = autoPickHold(this.sql, first, this.engine.settings().autoPickPerDay, now);
-    const at = pickAt ?? this.host.fireHold(first.issue, first, now);
-    const cause = pickAt === null ? "fire-budget" : "auto-pick";
-    if (at !== null) this.engine.signal(first.issue, cause, pickAt === null, now, at);
-    return at !== null;
+    const { autoPickPerDay } = this.engine.settings();
+    const hold = startHold({ sql: this.sql, host: this.host, autoPickPerDay, now }, first);
+    if (hold === null) return false;
+    this.engine.signal(first.issue, hold.cause, hold.urgent, now, hold.at);
+    return true;
+  }
+
+  /** 触るファイルの重なりが解けた待ちのうち、空きに入るものだけを見直す */
+  wakeReleased(free: readonly number[], now: number): void {
+    this.wake({ cause: "overlap", now, only: (w) => free.includes(w) });
+  }
+
+  private wake(wake: Wake): void {
+    wakeWaiters({ sql: this.sql, host: this.host, engine: this.engine }, wake);
   }
 
   private sender(reason: string, now: number): Send {
@@ -478,10 +491,9 @@ export class PlanDecide {
       wasOccupying &&
       (!isOccupying ||
         refineSlot(head) !== refineSlot({ phase: p.phase, job: fire?.job ?? p.job }));
-    for (const w of freed
-      ? waitersToWake(this.sql, this.host, issue)
-      : refineSuccessors(this.sql, this.host, d))
-      this.engine.signal(w, "gate", true, now);
+    // 待ちを見直した後も、残る空きに入る待ちを選び直す（起こした待ちが始められないと、空きが残るため）
+    if (freed) this.wake({ cause: "gate", now, only: (w) => w !== issue });
+    else if (head.turn === "waiting") this.wake({ cause: "gate", now, reviewed: issue });
   }
 
   /**

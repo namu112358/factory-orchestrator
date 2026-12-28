@@ -45,7 +45,7 @@ import {
 } from "./plan-labels.ts";
 import { PlanObserve } from "./plan-observe.ts";
 import { PlanReads } from "./plan-reads.ts";
-import { limitsRaised, planLimits, waitersToWake } from "./plan-refine.ts";
+import { limitsRaised, planLimits, wakeWaiters } from "./plan-refine.ts";
 import {
   initPlanTables,
   issueRow,
@@ -222,10 +222,10 @@ export class PlanEngine {
   /** 枠の上限を増やしたら、待ちを見直す（次に枠が空くか、毎時の突き合わせまで待たせない） */
   wakeIfRaised(now: number): void {
     if (!limitsRaised(this.host.kv, planLimits(this.host))) return;
-    // Issue の番号は 1 からなので、0 を渡して、除く Issue を無しにする
-    for (const issue of waitersToWake(this.sql, this.host, 0)) {
-      this.signal(issue, "limit-raised", true, now, now);
-    }
+    wakeWaiters(
+      { sql: this.sql, host: this.host, engine: this },
+      { cause: "limit-raised", now, at: now },
+    );
   }
 
   // ---- 見直し ----
@@ -324,7 +324,7 @@ export class PlanEngine {
     const { issue, now } = r;
     const attempts = r.attempts + 1;
     if (outcome === "not-found") {
-      dropTouch(this.sql, issue, (w) => this.signal(w, "overlap", true, now));
+      dropTouch(this.sql, issue, (free) => this.decider.wakeReleased(free, now));
     }
     const retried = outcome === "failed" || outcome === "rate-limited";
     if (!retried || attempts >= MAX_READ_ATTEMPTS) return;
