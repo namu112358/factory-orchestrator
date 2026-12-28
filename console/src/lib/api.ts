@@ -223,6 +223,12 @@ const SLOTS = ["implement", "refine-scope", "refine-priority"] as const;
 export type Slot = (typeof SLOTS)[number];
 const limit = v.nullable(v.number());
 
+const limitPerSlot = v.object({
+  implement: limit,
+  "refine-scope": limit,
+  "refine-priority": limit,
+});
+
 const limitsSchema = v.object({
   admin: v.boolean(),
   /** すべての仕事と人を合わせた上限（無ければ null） */
@@ -231,7 +237,7 @@ const limitsSchema = v.object({
     v.object({
       repository: v.string(),
       /** 1 人あたり。null は、まだ決めておらず、本体の Worker の値も伝わっていない */
-      limits: v.object({ implement: limit, "refine-scope": limit, "refine-priority": limit }),
+      limits: limitPerSlot,
       changed_by: v.nullable(v.string()),
       changed_at: v.nullable(v.number()),
     }),
@@ -239,6 +245,14 @@ const limitsSchema = v.object({
 });
 export type Limits = v.InferOutput<typeof limitsSchema>;
 export type RepositoryLimits = Limits["repositories"][number];
+
+const ownLimitsSchema = v.object({
+  /** このアカウントに、自分の起動用 API を登録しているか */
+  registered: v.boolean(),
+  /** null は、選んでいない（リポジトリの数で動く） */
+  repositories: v.array(v.object({ repository: v.string(), limits: limitPerSlot })),
+});
+export type OwnLimits = v.InferOutput<typeof ownLimitsSchema>;
 
 const instructionsVersionSchema = v.object({
   id: v.number(),
@@ -401,6 +415,13 @@ export const labelWritesQuery = (account: string) =>
     queryFn: async () => v.parse(labelWritesSchema, await request(accountPath(account, "labels"))),
   });
 
+export const ownLimitsQuery = (account: string) =>
+  queryOptions({
+    queryKey: ["account", account, "own-limits"],
+    queryFn: async () =>
+      v.parse(ownLimitsSchema, await request(accountPath(account, "own-limits"))),
+  });
+
 export const limitsQuery = (account: string) =>
   queryOptions({
     queryKey: ["account", account, "limits"],
@@ -493,6 +514,12 @@ export type LimitRequest = {
 
 export const saveLimit = (account: string, body: LimitRequest): Promise<unknown> =>
   request(accountPath(account, "limits"), { method: "PUT", body });
+
+/** limit: null は、リポジトリの数に合わせる */
+export type OwnLimitRequest = { repository: string; kind: Slot; limit: number | null };
+
+export const saveOwnLimit = (account: string, body: OwnLimitRequest): Promise<unknown> =>
+  request(accountPath(account, "own-limits"), { method: "PUT", body });
 
 /** shown: 選んだときに画面に出ていた、今の型 */
 export type MergeModeRequest = {

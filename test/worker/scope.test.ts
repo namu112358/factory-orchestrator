@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { Director } from "../../src/director/director.ts";
 import { candidatePorts, portOf } from "../../src/dispatch/core/ports.ts";
-import { limitsOf, portBookOf, refineLimitsOf } from "../../src/dispatch/ports.ts";
+import { limitsOf, ownerLimitsIn, portBookOf, refineLimitsOf } from "../../src/dispatch/ports.ts";
 import worker from "../../src/index.ts";
 import {
   directorOf,
@@ -240,6 +240,18 @@ describe("リポジトリの名前のオーケストレーター", () => {
     const down = { ...up, DB: failing };
     expect(await candidates(() => down, t + 60_000)).toEqual([["login:dev-a"], STORED_URL]);
     await env.DB.exec("DELETE FROM fire_ports");
+  });
+
+  it("人が自分で選んだ、同時に進める数を重ねる", async () => {
+    const name = `owner/own-${crypto.randomUUID()}`;
+    await insert(name, "live", "{}");
+    await env.DB.prepare("INSERT INTO owner_limits VALUES (?, 'dev-a', 'implement', 1, 1)")
+      .bind(name)
+      .run();
+    expect(ownerLimitsIn(await scopeOf(name))).toEqual([
+      { login: "dev-a", kind: "implement", max: 1, registered: false },
+    ]);
+    await env.DB.exec("DELETE FROM owner_limits");
   });
 
   it("台帳に行が無ければ、止め札として動く（外へ出さない）", async () => {

@@ -55,6 +55,19 @@ const api = () =>
 const section = () => screen.findByRole("region", { name: "同時に進める Issue の数" });
 const choice = () => screen.findByRole<HTMLSelectElement>("combobox", { name: "実装の上限" });
 
+const OWN = "/api/accounts/acme/own-limits";
+const ownAnswer = (implement: number | null, registered = true) => ({
+  registered,
+  repositories: [
+    {
+      repository: "Acme/app",
+      limits: { implement, "refine-scope": null, "refine-priority": null },
+    },
+  ],
+});
+const ownChoice = () =>
+  screen.findByRole<HTMLSelectElement>("combobox", { name: "実装の自分の上限" });
+
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
@@ -89,7 +102,7 @@ describe("同時に進める Issue の数", () => {
     const dialog = await screen.findByRole("alertdialog");
     expect(
       within(dialog).getByText(
-        "Acme/app で、1 人につき 5 件まで AI が同時に動きます（今は 3 件まで）。同時に動く数が増えると、Claude の使用量と費用が早く増え、使用量の上限に早く届くことがあります。",
+        "Acme/app で、自分の数を選んでいない人は、1 人につき 5 件まで AI が同時に動きます（今は 3 件まで）。同時に動く数が増えると、Claude の使用量と費用が早く増え、使用量の上限に早く届くことがあります。",
       ),
     ).toBeTruthy();
     await userEvent.click(within(dialog).getByRole("button", { name: "やめる" }));
@@ -132,7 +145,7 @@ describe("同時に進める Issue の数", () => {
     const dialog = await screen.findByRole("alertdialog");
     expect(
       within(dialog).getByText(
-        "Acme/app で、1 人につき 2 件まで AI が同時に動きます（今の数は不明）。同時に動く数が増えると、Claude の使用量と費用が早く増え、使用量の上限に早く届くことがあります。",
+        "Acme/app で、自分の数を選んでいない人は、1 人につき 2 件まで AI が同時に動きます（今の数は不明）。同時に動く数が増えると、Claude の使用量と費用が早く増え、使用量の上限に早く届くことがあります。",
       ),
     ).toBeTruthy();
   });
@@ -140,12 +153,64 @@ describe("同時に進める Issue の数", () => {
   it("管理しない人には、今の件数と上限だけを出す。数を読めなくても、起動用 API と動かし方は使える", async () => {
     const fake = api().on(`GET ${LIMITS}`, limitsAnswer({ admin: false }));
     await openAt("/");
-    expect(await screen.findByText("上限 3 件")).toBeTruthy();
+    expect(await screen.findByText("既定 3 件")).toBeTruthy();
     expect(screen.queryByRole("combobox")).toBeNull();
     cleanup();
     fake.on(`GET ${LIMITS}`, { error: "マイグレーションがまだです" }, 503);
     await openAt("/");
     expect(await screen.findByText("マイグレーションがまだです")).toBeTruthy();
     expect(screen.getByRole("button", { name: "stop" })).toBeTruthy();
+  });
+});
+
+describe("自分の上限", () => {
+  it("管理しない人も選べる。増えるときだけ確かめてから送る", async () => {
+    const fake = api()
+      .on(`GET ${LIMITS}`, limitsAnswer({ admin: false }))
+      .on(`GET ${OWN}`, ownAnswer(null))
+      .on(`PUT ${OWN}`, { changed: true, limit: 5 });
+    await openAt("/");
+    expect((await ownChoice()).selectedOptions[0]?.textContent).toBe("既定と同じ（3 件）");
+    await userEvent.selectOptions(await ownChoice(), "5");
+    const dialog = await screen.findByRole("alertdialog");
+    expect(dialog.textContent).toContain(
+      "あなたの Issue を 5 件まで AI が同時に進めます（今は 3 件）",
+    );
+    expect(fake.sent).toEqual([]);
+    fake.on(`GET ${OWN}`, ownAnswer(5));
+    await userEvent.click(within(dialog).getByRole("button", { name: "5 件にする" }));
+    await waitFor(async () => expect((await ownChoice()).value).toBe("5"));
+
+    await userEvent.selectOptions(await ownChoice(), "既定と同じ（3 件）");
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    await waitFor(() =>
+      expect(fake.sent).toMatchObject([
+        { path: OWN, body: { repository: "Acme/app", kind: "implement", limit: 5 } },
+        { path: OWN, body: { repository: "Acme/app", kind: "implement", limit: null } },
+      ]),
+    );
+  });
+
+  it("既定に戻すと増えるときも確かめる", async () => {
+    const fake = api().on(`GET ${OWN}`, ownAnswer(1));
+    await openAt("/");
+    await userEvent.selectOptions(await ownChoice(), "");
+    expect(await screen.findByRole("button", { name: "3 件にする" })).toBeTruthy();
+    expect(fake.sent).toEqual([]);
+  });
+
+  it("自分の起動用 API が無い人は、既定までしか選べず、理由が出る", async () => {
+    api().on(`GET ${OWN}`, ownAnswer(null, false));
+    await openAt("/");
+    const options = [...(await ownChoice()).options].map((o) => o.value);
+    expect(options).toEqual(["", "1", "2", "3"]);
+    expect(await screen.findByText(/既定より多くするには、自分の起動用 API を登録/u)).toBeTruthy();
+  });
+
+  it("自分の数を読めなくても、リポジトリの数は使える", async () => {
+    api().on(`GET ${OWN}`, { error: "マイグレーションがまだです" }, 503);
+    await openAt("/");
+    expect((await choice()).value).toBe("3");
+    expect(screen.queryByRole("combobox", { name: "実装の自分の上限" })).toBeNull();
   });
 });

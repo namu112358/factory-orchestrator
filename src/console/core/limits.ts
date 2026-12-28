@@ -1,5 +1,6 @@
 import * as v from "valibot";
 
+import { SLOT_KINDS } from "../../dispatch/core/owner-limits.ts";
 import {
   type LimitVars,
   parseLimits,
@@ -25,11 +26,13 @@ export const LIMIT_NAMES = {
 /** 押し間違いで使用量が跳ねないための上限。これより多くするなら、本体の Worker の環境の値で決める */
 const MAX_LIMIT = 10;
 
+// 0 は受けない。人が頼んだ Issue まで、理由の見えないまま待ち続ける（止めるのは動かし方の「stop」）
+const limitSchema = v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(MAX_LIMIT));
+
 const changeSchema = record({
   repository: v.string(),
-  kind: v.picklist(["implement", "refine-scope", "refine-priority"]),
-  // 0 は受けない。人が頼んだ Issue まで、理由の見えないまま待ち続ける（止めるのは動かし方の「stop」）
-  limit: v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(MAX_LIMIT)),
+  kind: v.picklist(SLOT_KINDS),
+  limit: limitSchema,
   /** 画面に出ていた今の数。違っていたら、増えるのか減るのかを人が見誤っているので、書かない */
   shown: v.nullable(v.number()),
 });
@@ -38,6 +41,20 @@ export type LimitChange = v.InferOutput<typeof changeSchema>;
 
 export function parseLimitChange(body: unknown): LimitChange | null {
   const read = v.safeParse(changeSchema, body);
+  return read.success ? read.output : null;
+}
+
+const ownChangeSchema = record({
+  repository: v.string(),
+  kind: v.picklist(SLOT_KINDS),
+  /** null は、リポジトリの数に合わせる */
+  limit: v.nullable(limitSchema),
+});
+
+export type OwnLimitChange = v.InferOutput<typeof ownChangeSchema>;
+
+export function parseOwnLimitChange(body: unknown): OwnLimitChange | null {
+  const read = v.safeParse(ownChangeSchema, body);
   return read.success ? read.output : null;
 }
 

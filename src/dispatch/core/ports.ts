@@ -27,6 +27,7 @@ import {
   routinePort,
   unusable,
 } from "./port-shapes.ts";
+import type { SlotKind } from "./slot.ts";
 import { storedPeople, type StoredPorts } from "./stored-ports.ts";
 
 export type { PortKind } from "./port-shapes.ts";
@@ -515,7 +516,15 @@ export function fireRetryDelay(
  * refinePerOwner: あれば、perOwner は実装の枠（実装・直し・見直しと、レビューと CI を待つ PR）の上限になり、
  * リファインメントの 2 つの列と分けて数える。無ければ 1 つの枠
  */
-export type Limits = { perOwner: number; total: number | null; refinePerOwner?: RefineLimits };
+export type Limits = {
+  perOwner: number;
+  total: number | null;
+  refinePerOwner?: RefineLimits;
+  people?: PeopleLimits;
+};
+
+/** 小文字のログイン名ごとの、人が自分で選んだ数。選んでいない種類は、リポジトリの数 */
+export type PeopleLimits = Readonly<Record<string, Readonly<Partial<Record<SlotKind, number>>>>>;
 
 export type RefineLimits = Readonly<Record<RefineLane, number>>;
 

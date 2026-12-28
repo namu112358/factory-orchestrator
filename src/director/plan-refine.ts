@@ -1,7 +1,8 @@
 /** リファインメントの 2 つの列・自動で拾う 1 日の上限と、枠が空いたときに見直す待ちの選び方（docs/design/routines.md・director.md） */
 import type { FireWork } from "../dispatch/core/fire-budget.ts";
+import { limitFor, SLOT_KINDS, withPeople } from "../dispatch/core/owner-limits.ts";
 import type { Limits } from "../dispatch/core/ports.ts";
-import { refineLimitsOf } from "../dispatch/ports.ts";
+import { ownerLimitsIn, refineLimitsOf } from "../dispatch/ports.ts";
 import { autoPickedRank, urgentRank } from "../flow/core/triage.ts";
 import type { Job, RefineLane, Turn } from "../flow/core/types.ts";
 import { nextAutoPickDayAt } from "./core/auto-pick.ts";
@@ -19,9 +20,10 @@ import {
 import { forgetOverlaps, holdOverlapped } from "./plan-touch.ts";
 import { gateStates, queuedOf } from "./plan-views.ts";
 
-/** リファインメントの 2 つの列と実装の枠を分けて数える */
+/** リファインメントの 2 つの列と実装の枠を分けて数え、人が自分で選んだ数を重ねる */
 export function planLimits(host: Pick<PlanHost, "limits" | "env">): Limits {
-  return { ...host.limits(), refinePerOwner: refineLimitsOf(host.env()) };
+  const env = host.env();
+  return withPeople({ ...host.limits(), refinePerOwner: refineLimitsOf(env) }, ownerLimitsIn(env));
 }
 
 const LIMITS_KEY = "plan.limits";
@@ -38,14 +40,14 @@ export function limitsRaised(kv: SyncKvStorage, now: Limits): boolean {
   if (JSON.stringify(before) === JSON.stringify(now)) return false;
   kv.put(LIMITS_KEY, now);
   if (before === undefined) return false;
-  const lanes = ["priority", "scope"] as const;
-  return [
-    grown(before.perOwner, now.perOwner),
-    grown(before.total, now.total),
-    ...lanes.map((lane) =>
-      grown(before.refinePerOwner?.[lane] ?? null, now.refinePerOwner?.[lane] ?? null),
-    ),
-  ].some(Boolean);
+  // 空の文字は、自分で数を選んでいない人
+  const owners = ["", ...Object.keys({ ...before.people, ...now.people })];
+  return (
+    grown(before.total, now.total) ||
+    owners.some((owner) =>
+      SLOT_KINDS.some((kind) => limitFor(now, owner, kind) > limitFor(before, owner, kind)),
+    )
+  );
 }
 
 export const refineSlot = (x: { phase: string | null; job: Job | null }) =>
