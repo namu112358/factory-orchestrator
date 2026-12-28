@@ -3,7 +3,7 @@
  * 絞る（Ready・列への戻し・レビューの起こし直しはしない。中身は会話が進めている）
  */
 import { WAIT_DEF } from "../../flow/core/flow.ts";
-import { LABELS } from "../../flow/core/labels.ts";
+import { LABELS, type LabelFlags } from "../../flow/core/labels.ts";
 import type { Job, Phase, WaitReason } from "../../flow/core/types.ts";
 import type { ObservedPull } from "../../github/core/observe.ts";
 import type { Stake } from "./label-of.ts";
@@ -14,6 +14,14 @@ export const ATTENDED_QUIET_MS = 30 * 60_000;
 /** seenAt: 頭の commit を最初に見た時刻。activeAt: PR を作った・続けた会話が最後に動いた時刻（分からなければ null） */
 export const quietAtOf = (seenAt: number, activeAt: number | null): number =>
   Math.max(seenAt, activeAt ?? 0) + ATTENDED_QUIET_MS;
+
+/** 開いた PR を今の PR として進めるか。会話で進めた PR は、実装の回が無くても、衝突だけを直す */
+export const drivenByAi = (runs: readonly { job: Job }[], pull: ObservedPull | null): boolean =>
+  pull?.attended !== undefined || runs.some((r) => r.job === "implement");
+
+/** 会話で進めた PR が、直しを受け持てない形に替わったときも、人が引き取ったのと同じに回を止める */
+export const handsOff = (f: LabelFlags, pull: ObservedPull | null): boolean =>
+  f.human || pull?.attended?.outside === true;
 
 type Unwait = { type: "unwait"; issue: number; labelCleared: boolean };
 

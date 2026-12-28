@@ -49,7 +49,7 @@ import {
   type Work,
 } from "../../flow/core/types.ts";
 import type { Observed, ObservedPull } from "../../github/core/observe.ts";
-import { attendedStep } from "./attended.ts";
+import { attendedStep, drivenByAi, handsOff } from "./attended.ts";
 import { waitOfEnd } from "./end-wait.ts";
 import { initialState, selectToStart } from "./gate.ts";
 import { handover } from "./handover.ts";
@@ -277,14 +277,6 @@ const releasedByHuman = (row: WaitRow, f: LabelFlags): boolean =>
 /** 終わり方が求める人待ちを、記録してよい（理由のラベルが付いているか、答え待ちのラベルを助けに書き替える） */
 const recordable = (reason: WaitReason, looped: boolean, f: LabelFlags): boolean =>
   looped || labelled(WAIT_KIND[reason], f);
-
-/** 開いた PR を今の PR として進めるか。会話で進めた PR は、実装の回が無くても、衝突だけを直す（attended.ts） */
-const drivenByAi = (runs: readonly RunRow[], pull: ObservedPull | null): boolean =>
-  pull?.attended !== undefined || runs.some((r) => r.job === "implement");
-
-/** 会話で進めた PR が、直しを受け持てない形に替わったときも、人が引き取ったのと同じに回を止める */
-const handsOff = (f: LabelFlags, pull: ObservedPull | null): boolean =>
-  f.human || pull?.attended?.outside === true;
 
 const closedPullWait = (pull: ObservedPull | null, raise: Raise): Partial_ | null =>
   pull?.state === "closed" ? raise("pr-closed", null, pull.headSha) : null;
@@ -704,9 +696,6 @@ function requeued(d: Derived, ledger: Ledger, obs: Observed, now: number): Deriv
   return { ...d, ...step, job: null, reissue: null, ledger: [...d.ledger, ...step.ledger] };
 }
 
-const derivedStep = (ledger: Ledger, seen: Observed, now: number, auto: boolean) =>
-  attendedStep(derive(ledger, seen, now, auto), seen, ledger.waits, now);
-
 /** 今の PR に向けて起動する仕事（PR と頭を渡す） */
 const PULL_JOBS: ReadonlySet<Job> = new Set<Job>(["fix", "rereview", "reassess"]);
 
@@ -716,8 +705,8 @@ export function plan(ledger: Ledger, obs: Observed, now: number, options: PlanOp
   // この見直しで書き足すラベルは、付いたものとして決める（書くことの差分は、本当の今の姿 obs と比べる）
   const adding = (options.adding ?? []).filter((l) => !obs.labels.includes(l));
   const seen: Observed = adding.length === 0 ? obs : { ...obs, labels: [...obs.labels, ...adding] };
-  const derived = derivedStep(ledger, seen, now, autoPick(options, obs));
-  const all = requeued(derived, ledger, obs, now);
+  const derived = derive(ledger, seen, now, autoPick(options, obs));
+  const all = requeued(attendedStep(derived, seen, ledger.waits, now), ledger, obs, now);
   // 止めた待ちは job を持たないので、起動せず、関門の枠も取らない。前提が閉じても、この Issue の出来事は届かないので、
   // 毎時の突き合わせが合図のラベルを見て見直しに積む
   const blockedBy = blockedStart(all.job, obs.blockedBy);

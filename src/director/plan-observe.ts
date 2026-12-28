@@ -92,13 +92,10 @@ export class PlanObserve {
   /** 会話がいつ手を離したかは、衝突しているとき（直しを頼みうるとき）だけ聞く */
   private async readAttended(pr: number): Promise<ObservedRead> {
     const { host } = this;
-    const read = await readAttendedPull(
-      host.env() as unknown as ReadEnv,
-      pr,
-      host.naming(),
-      (input, init) => host.githubFetch(input, init),
-      (rate) => this.engine.sawRateLimit(rate),
-    );
+    const read = await readAttendedPull(host.env() as unknown as ReadEnv, pr, host.naming(), {
+      fetcher: (input, init) => host.githubFetch(input, init),
+      onRateLimit: (rate) => this.engine.sawRateLimit(rate),
+    });
     const pull = read.observed?.pull ?? null;
     if (read.observed === null || pull === null || !(pull.conflict || pull.conflictPending)) {
       return read;

@@ -287,6 +287,7 @@ async function readLinked(
 }
 
 type OnRateLimit = (rate: RateLimit) => void;
+type Via = { fetcher: typeof fetch; onRateLimit: OnRateLimit | undefined };
 
 const NOT_CONFIGURED: ObservedRead = {
   outcome: "skipped",
@@ -298,7 +299,7 @@ const NOT_CONFIGURED: ObservedRead = {
 /** 読む相手を作り、読んだ回数を数え、読めなかったことを答えの形にそろえる */
 async function reading(
   env: ReadEnv,
-  { fetcher, onRateLimit }: { fetcher: typeof fetch; onRateLimit: OnRateLimit | undefined },
+  { fetcher, onRateLimit }: Via,
   read: (reader: Reader, count: { calls: number }) => Promise<ObservedRead>,
 ): Promise<ObservedRead> {
   const reader = await repositoryClient(env, fetcher, {
@@ -324,10 +325,9 @@ export function readAttendedPull(
   env: ReadEnv,
   pr: number,
   naming: Naming,
-  fetcher: typeof fetch,
-  onRateLimit?: OnRateLimit,
+  via: Via,
 ): Promise<ObservedRead> {
-  return reading(env, { fetcher, onRateLimit }, async (reader, count) => {
+  return reading(env, via, async (reader, count) => {
     const { client, repo } = reader;
     const route = "GET /repos/{owner}/{repo}/pulls/{pull_number}";
     const { data } = await client.request(route, { ...repo, pull_number: pr });
