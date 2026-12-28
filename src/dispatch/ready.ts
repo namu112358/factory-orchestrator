@@ -1,6 +1,7 @@
 import { isShadow } from "../director/contract.ts";
 import type { GithubClient } from "../github/client.ts";
 import { namingOf } from "../repository/naming.ts";
+import { directorOf } from "../repository/scope.ts";
 import {
   graphqlError,
   MARK_READY_MUTATION,
@@ -8,6 +9,7 @@ import {
   readyCheck,
   writeResult,
   type GithubVerdict,
+  type ReadyCheck,
   type ReadyRequest,
 } from "./core/dispatch.ts";
 import type { Deps, LabelDirector } from "./deps.ts";
@@ -106,7 +108,7 @@ async function markReady(
     graphql: null,
   });
   if (read.verdict.kind !== "ok") return answer("written", read.verdict, read.status);
-  const check = readyCheck(request, read.body, namingOf(env));
+  const check = await freshCheck(env, request, readyCheck(request, read.body, namingOf(env)));
   if (check.kind === "stale") {
     console.warn("古い頼みなので、PR を Ready にしません", request);
     return answer("stale", { kind: "ok" }, read.status);
@@ -116,11 +118,31 @@ async function markReady(
       ? await markReadyByGraphql(d, client, check.nodeId, { request, attempts })
       : answer("unchanged", { kind: "ok" }, read.status);
   if (ready.verdict.kind !== "ok") return ready;
+  await keepReady(env, request);
   const target = { client, repo, issue: request.issue, pr: request.pr, attempts };
   return {
     ...ready,
     peopleRetry: await settlePeople(env, d, target, { request, pull: read.body }),
   };
+}
+
+/** 会話で進めた PR は、PR の番号を台帳の番号にする（github/core/attended.ts） */
+const isAttended = (request: ReadyRequest): boolean => request.issue === request.pr;
+
+/** 受け直す間や合図の遅れの間に人が draft に戻した会話の PR を、また Ready にしない */
+async function freshCheck(env: Env, request: ReadyRequest, check: ReadyCheck): Promise<ReadyCheck> {
+  if (check.kind !== "go" || !isAttended(request)) return check;
+  return (await directorOf(env).wasReady(request)) ? { kind: "stale" } : check;
+}
+
+/** 会話で進めた PR だけ。覚えられなくても、Ready にはできている（Ready の Webhook と次の見直しでも覚える） */
+async function keepReady(env: Env, request: ReadyRequest): Promise<void> {
+  if (!isAttended(request)) return;
+  try {
+    await directorOf(env).noteReady(request);
+  } catch (error) {
+    console.error("Ready にしたことをオーケストレーターに知らせられませんでした", request, error);
+  }
 }
 
 /** GraphQL の誤りも 200 で返るので、Octokit の graphql（誤りを投げる）でなく、答えをそのまま読む */

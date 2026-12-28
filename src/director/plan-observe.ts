@@ -1,5 +1,5 @@
 import { login } from "../flow/core/person.ts";
-import { type Observed, readsCheck } from "../github/core/observe.ts";
+import { type Observed, type ObservedPull, readsCheck } from "../github/core/observe.ts";
 import type { PrFact } from "../github/core/pulls.ts";
 import type { RateLimit } from "../github/core/rate-limit.ts";
 import {
@@ -112,15 +112,21 @@ export class PlanObserve {
     const read = await readAttendedPull(host.env() as unknown as ReadEnv, pr, host.naming(), {
       fetcher: (input, init) => host.githubFetch(input, init),
       onRateLimit: (rate) => this.engine.sawRateLimit(rate),
-      turnedDraftSha: this.pulls.turnedDraftSha(pr),
+      wasReady: (sha) => this.pulls.wasReady(pr, sha),
       isWriter: (name) => host.isWriter(name),
     });
     const pull = read.observed?.pull ?? null;
+    this.noteReadyHead(pull);
     if (read.observed === null || pull === null || !(pull.conflict || pull.conflictPending)) {
       return read;
     }
     const attended = { quietAt: await this.quietAt(pr, pull.headSha) };
     return { ...read, observed: { ...read.observed, pull: { ...pull, attended } } };
+  }
+
+  /** Webhook を取りこぼしても、Ready になった頭を覚える */
+  private noteReadyHead(pull: ObservedPull | null): void {
+    if (pull?.state === "open" && !pull.draft) this.pulls.noteReady(pull.number, pull.headSha);
   }
 
   /** Webhook を取りこぼした頭は、見直しが最初に見た時刻（それも無ければ今）から数える */

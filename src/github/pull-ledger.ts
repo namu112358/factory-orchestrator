@@ -51,6 +51,8 @@ type PullLedgerHost = {
 // PR ごとの台帳（Issue #79）。issue: ブランチから引いた Issue（引けなければ NULL）・head_sha: 頭の commit・
 // open: 開いているか（1・0）・at: 書き直しに使った出来事の updated_at（古い出来事では書き直さない）
 // pull_revisions: オーケストレーターが見た PR の版（D1 の pr_revisions の seq・run・最初に見た時刻を、ここで 1 度だけ決める）
+// pull_ready_heads: Issue に結ばれない PR が、一度 Ready になった頭の commit。人が draft に戻しても、同じ頭をまた自動で Ready に
+// しない。出来事は順が入れ替わって届くので、時刻を比べて書き直さず、足すだけにする
 export function initPullTables(sql: Pick<SqlStorage, "exec">): void {
   sql.exec(`
       CREATE TABLE IF NOT EXISTS pulls (
@@ -69,19 +71,23 @@ export function initPullTables(sql: Pick<SqlStorage, "exec">): void {
         first_seen_at INTEGER NOT NULL,
         PRIMARY KEY (pr, sha)
       );
+      CREATE TABLE IF NOT EXISTS pull_ready_heads (
+        pr INTEGER NOT NULL,
+        sha TEXT NOT NULL,
+        PRIMARY KEY (pr, sha)
+      );
     `);
 }
 
 // pulls.head_ref: 直しの回の /claim に、今ある PR のブランチを返す（無い行は NULL）
 // pulls.author: PR を作ったアカウント（会話で進めた PR を選ぶ。無い行は NULL で、読んだときに確かめる）
-// pulls.draft: draft か（1・0。無い行は NULL）・draft_sha: 最後に draft へ戻されたときの頭の commit
+// pulls.draft: draft か（1・0。無い行は NULL）
 export function addPullColumns(
   addColumn: (table: string, column: string, type: string) => void,
 ): void {
   addColumn("pulls", "head_ref", "TEXT");
   addColumn("pulls", "author", "TEXT");
   addColumn("pulls", "draft", "INTEGER");
-  addColumn("pulls", "draft_sha", "TEXT");
 }
 
 /** 差分の大きさが分からない（チェック・レビューから知った版）。0 行の差分と分ける */
@@ -113,6 +119,7 @@ export class PullLedger {
     const issue = fact.issue ?? known?.issue ?? null;
     if (fact.kind === "pull") {
       this.writePull(fact, known, issue);
+      if (issue === null) this.noteReadyFact(fact);
       this.host.enqueue({ kind: "pull", fact });
     } else {
       this.host.enqueue(fact.kind === "check" ? { kind: "check", fact } : { kind: "review", fact });
@@ -157,15 +164,14 @@ export class PullLedger {
   ): void {
     if (!known || known.at === null || fact.updatedAt === null || fact.updatedAt >= known.at) {
       this.sql.exec(
-        `INSERT INTO pulls (pr, issue, head_sha, open, at, head_ref, author, draft, draft_sha)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO pulls (pr, issue, head_sha, open, at, head_ref, author, draft)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT (pr) DO UPDATE SET
              issue = COALESCE(excluded.issue, pulls.issue), head_sha = excluded.head_sha,
              open = excluded.open, at = COALESCE(excluded.at, pulls.at),
              head_ref = COALESCE(excluded.head_ref, pulls.head_ref),
              author = COALESCE(excluded.author, pulls.author),
-             draft = COALESCE(excluded.draft, pulls.draft),
-             draft_sha = COALESCE(excluded.draft_sha, pulls.draft_sha)`,
+             draft = COALESCE(excluded.draft, pulls.draft)`,
         fact.pr,
         issue,
         fact.headSha,
@@ -174,7 +180,6 @@ export class PullLedger {
         fact.headRef,
         fact.author,
         fact.draft === undefined ? null : Number(fact.draft),
-        fact.turnedDraft ? fact.headSha : null,
       );
     }
   }
@@ -266,12 +271,24 @@ export class PullLedger {
     );
   }
 
-  /** 最後に draft へ戻されたときの頭の commit（戻されていなければ null） */
-  turnedDraftSha(pr: number): string | null {
+  private noteReadyFact(fact: PullFact): void {
+    if (fact.draft === false || fact.turnedDraft) this.noteReady(fact.pr, fact.headSha);
+  }
+
+  /** この頭の commit で Ready になった（draft でない姿を見た・Ready にし終えた） */
+  noteReady(pr: number, sha: string | null): void {
+    if (sha === null) return;
+    this.sql.exec(
+      "INSERT INTO pull_ready_heads (pr, sha) VALUES (?, ?) ON CONFLICT DO NOTHING",
+      pr,
+      sha,
+    );
+  }
+
+  wasReady(pr: number, sha: string): boolean {
     return (
-      this.sql
-        .exec<{ draft_sha: string | null }>("SELECT draft_sha FROM pulls WHERE pr = ?", pr)
-        .toArray()[0]?.draft_sha ?? null
+      this.sql.exec("SELECT 1 FROM pull_ready_heads WHERE pr = ? AND sha = ?", pr, sha).toArray()
+        .length > 0
     );
   }
 

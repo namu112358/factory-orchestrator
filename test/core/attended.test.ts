@@ -118,9 +118,18 @@ describe("draft を Ready にする", () => {
   };
 
   it("読むのは、開いた・受け持てる・衝突の無い・止める印の無い draft だけ", () => {
-    assert.equal(maybeReady(draft(), null), true);
-    assert.equal(maybeReady(draft(), OLD), true, "前の頭で draft に戻した");
-    assert.equal(maybeReady(draft(), HEAD), false, "この頭で draft に戻した");
+    const never = () => false;
+    assert.equal(maybeReady(draft(), never), true);
+    assert.equal(
+      maybeReady(draft(), (sha) => sha === OLD),
+      true,
+      "前の頭で draft に戻した",
+    );
+    assert.equal(
+      maybeReady(draft(), (sha) => sha === HEAD),
+      false,
+      "この頭で draft に戻した",
+    );
     const no: Record<string, Record<string, unknown>> = {
       もうReady: { draft: false },
       閉じた: { state: "closed" },
@@ -131,7 +140,7 @@ describe("draft を Ready にする", () => {
       止める印: labelled(LABELS.human),
     };
     for (const [name, over] of Object.entries(no)) {
-      assert.equal(maybeReady(draft(over), null), false, name);
+      assert.equal(maybeReady(draft(over), never), false, name);
     }
   });
 

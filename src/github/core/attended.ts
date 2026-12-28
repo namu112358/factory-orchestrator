@@ -79,15 +79,15 @@ const openDraft = (pull: ObservedPull): boolean =>
 
 /**
  * Ready にしてよいか決めるために、チェックとレビューを読む draft か。next:human は「自動で触らない」印なので、Ready にもしない。
- * turnedDraftSha: 人が draft に戻したときの頭の commit（同じ頭では、また Ready にしない）
+ * wasReady: 一度 Ready になった頭の commit か（今 draft なら人が戻したので、同じ頭では、また Ready にしない）
  */
 export function maybeReady(
   observed: Observed,
-  turnedDraftSha: string | null,
+  wasReady: (sha: string) => boolean,
 ): observed is Observed & { pull: ObservedPull } {
   const { pull, labels } = observed;
   if (pull === null || !openDraft(pull) || labels.includes(LABELS.human)) return false;
-  return !pull.conflict && !pull.conflictPending && pull.headSha !== turnedDraftSha;
+  return !pull.conflict && !pull.conflictPending && !wasReady(pull.headSha);
 }
 
 /** 頭の commit の検査とレビューが、Issue のブランチの PR を Ready にするときと同じ条件で通ったか */

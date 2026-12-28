@@ -26,9 +26,9 @@ const REF = "someone/thread-x";
 type Delivered = "opened" | "closed" | "converted_to_draft" | "ready_for_review" | "unlabeled";
 
 /** PR の今の姿を、Webhook として届ける */
-async function deliver(f: Factory, pull: FakePull, kind: Delivered = "opened") {
+async function deliver(f: Factory, pull: FakePull, kind: Delivered = "opened", at = f.now) {
   const base = kind === "closed" ? "closed" : "opened";
-  const w = pullRequest(1, pull.number, f.now, base);
+  const w = pullRequest(1, pull.number, at, base);
   const { head, ...rest } = w.payload.pull_request;
   const payload = {
     ...w.payload,
@@ -353,6 +353,50 @@ describe("会話で進めた draft の PR の検査が通った", () => {
     await passes(f, theirs, 72_040);
     await passes(f, stacked, 72_050);
     expect([theirs.draft, stacked.draft]).toEqual([true, true]);
+  });
+
+  it("draft に戻した出来事が、後の出来事より遅れて届いても、落ちても、同じ頭では Ready にしない", async () => {
+    const f = await Factory.create("live");
+    const late = await opened(f, 7207, { draft: true });
+    const lost = await opened(f, 7208, { draft: true });
+    for (const pull of [late, lost]) {
+      await passes(f, pull, pull.number * 10);
+      expect(pull.draft).toBe(false);
+      pull.draft = true;
+    }
+    const turnedAt = f.now;
+    await f.advance(60_000);
+    await deliver(f, late, "unlabeled");
+    await deliver(f, late, "converted_to_draft", turnedAt);
+    await deliver(f, lost, "unlabeled");
+    await f.advance(60 * 60_000);
+    await f.cron();
+    await f.settle();
+    expect([late.draft, lost.draft]).toEqual([true, true]);
+  });
+
+  it("Ready で開いた PR を人が draft に戻したら、同じ頭では Ready にしない", async () => {
+    const f = await Factory.create("live");
+    const pull = await opened(f, 7209);
+    pull.draft = true;
+    await deliver(f, pull, "converted_to_draft");
+    await passes(f, pull, 72_090);
+    expect(pull.draft).toBe(true);
+  });
+
+  it("Ready にした後の担当者の書き込みを受け直す間に draft に戻しても、また Ready にしない", async () => {
+    const f = await Factory.create("live");
+    const pull = await opened(f, 7210, { draft: true });
+    await passes(f, pull, 72_100);
+    pull.draft = true;
+    f.readyQueue.push({
+      id: "msg-retry",
+      notBefore: f.now,
+      attempts: 2,
+      body: { kind: "ready", issue: 7210, pr: 7210, sha: pull.sha },
+    });
+    await f.settle();
+    expect(pull.draft).toBe(true);
   });
 
   it("人が draft に戻したら、同じ頭では Ready にせず、新しい頭で通ればする", async () => {

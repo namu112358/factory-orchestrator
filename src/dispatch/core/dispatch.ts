@@ -110,7 +110,7 @@ export function isReadyRequest(x: unknown): x is ReadyRequest {
 }
 
 /** `GET /repos/{owner}/{repo}/pulls/{n}` の答えから、Ready にしてよいかを決める。stale は古い頼み */
-type ReadyCheck = { kind: "go"; nodeId: string } | { kind: "done" } | { kind: "stale" };
+export type ReadyCheck = { kind: "go"; nodeId: string } | { kind: "done" } | { kind: "stale" };
 
 export function readyCheck(
   request: ReadyRequest,

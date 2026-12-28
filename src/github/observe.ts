@@ -330,7 +330,7 @@ async function reading(
 }
 
 type AttendedFrom = Via & {
-  turnedDraftSha: string | null;
+  wasReady: (sha: string) => boolean;
   isWriter: (login: string) => Promise<WriterAnswer>;
 };
 
@@ -338,10 +338,10 @@ type AttendedFrom = Via & {
 async function readReady(
   observed: Observed,
   naming: Naming,
-  { isWriter, turnedDraftSha }: AttendedFrom,
+  { isWriter, wasReady }: AttendedFrom,
   { reader, count }: { reader: Reader; count: { calls: number } },
 ): Promise<Observed> {
-  if (!maybeReady(observed, turnedDraftSha)) return observed;
+  if (!maybeReady(observed, wasReady)) return observed;
   const { pull } = observed;
   const { checks, reviews } = await readPullDetail(pull, undefined, reader);
   const { writers, asked } = await askReviewWriters(reviews, pull, naming, isWriter);
