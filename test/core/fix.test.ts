@@ -344,6 +344,7 @@ describe(".mergify.yml の条件は、決まりの値に合う", () => {
       "commands_restrictions",
       "merge_protections",
       "merge_protections_settings",
+      "merge_queue",
       "priority_rules",
       "queue_rules",
     ]);
