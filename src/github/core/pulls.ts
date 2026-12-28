@@ -9,7 +9,14 @@ import { DEFAULT_NAMING, matchBranch, type Naming } from "../../repository/core/
  * 時刻は本文の時刻（UNIX 時刻のミリ秒）。
  */
 import { ownPull } from "./github.ts";
-import { readEvent, type GithubEvent, type Pull, type Review, userShape } from "./schema.ts";
+import {
+  readEvent,
+  type CheckRun,
+  type GithubEvent,
+  type Pull,
+  type Review,
+  userShape,
+} from "./schema.ts";
 
 /**
  * updatedAt（本文の updated_at）が新しいものだけで書き直す。
@@ -160,6 +167,20 @@ function readyAtOf(action: string | null, pull: Pull): number | null {
   return action === "opened" && pull.draft === false ? pull.created_at : null;
 }
 
+/** ブランチの名前から決まる欄。形に無い login・remake は、欄ごと入れない */
+function branchFacts(
+  pull: Pull,
+  naming: Naming,
+): Pick<PullFact, "issue" | "branchLogin" | "branchRemake"> {
+  const branch = pullBranch(pull, naming);
+  if (branch === null) return { issue: null };
+  return {
+    issue: branch.issue,
+    ...(branch.login == null ? {} : { branchLogin: branch.login }),
+    ...(branch.remake == null ? {} : { branchRemake: branch.remake }),
+  };
+}
+
 function pullFact(p: GithubEvent, naming: Naming): PullFact | null {
   const pull = p.pull_request;
   const pr = pull.number;
@@ -168,14 +189,11 @@ function pullFact(p: GithubEvent, naming: Naming): PullFact | null {
   const merged = pull.merged === true;
   const createdAt = pull.created_at;
   const updatedAt = pull.updated_at;
-  const branch = pullBranch(pull, naming);
   return {
     kind: "pull",
     pr,
-    issue: branch?.issue ?? null,
+    ...branchFacts(pull, naming),
     headRef: pull.head.ref,
-    ...(branch?.login == null ? {} : { branchLogin: branch.login }),
-    ...(branch?.remake == null ? {} : { branchRemake: branch.remake }),
     headSha: pull.head.sha,
     author: pull.user.login,
     open: pull.state === undefined ? action !== "closed" : pull.state === "open",
@@ -191,17 +209,22 @@ function pullFact(p: GithubEvent, naming: Naming): PullFact | null {
   };
 }
 
+/** マージの列のチェックの題。ほかのチェックと、題の無いチェックには、欄ごと入れない */
+function queueTitle(name: string, run: CheckRun, naming: Naming): Pick<CheckFact, "title"> {
+  const title = isQueueCheck(name, naming.mergeQueue) ? run.output.title : null;
+  return title === null ? {} : { title };
+}
+
 function checkFact(p: GithubEvent, naming: Naming): CheckFact | null {
   if (p.action !== "completed") return null;
   const run = p.check_run;
-  const checkId = run?.id ?? null;
-  const name = run?.name ?? null;
-  if (run === null || checkId === null || name === null) return null;
+  if (run === null) return null;
+  const { id, name } = run;
+  if (id === null || name === null) return null;
   const first = run.pull_requests[0] ?? null;
-  const title = isQueueCheck(name, naming.mergeQueue) ? run.output.title : null;
   return {
     kind: "check",
-    id: checkId,
+    id,
     pr: first?.number ?? null,
     issue: pullIssue(first, naming),
     sha: run.head_sha,
@@ -210,7 +233,7 @@ function checkFact(p: GithubEvent, naming: Naming): CheckFact | null {
     conclusion: run.conclusion,
     startedAt: run.started_at,
     completedAt: run.completed_at,
-    ...(title === null ? {} : { title }),
+    ...queueTitle(name, run, naming),
   };
 }
 
@@ -225,6 +248,9 @@ function kindOf(user: Review["user"]): ReviewerKind {
   return user.type === "User" ? "human" : "other";
 }
 
+/** 数えないレビューの件数。読めない書式（parsed が 0）と分ける */
+const UNCOUNTED = { blocking: null, nonblocking: null, parsed: null };
+
 function reviewFact(p: GithubEvent, naming: Naming): ReviewFact | null {
   if (p.action !== "submitted") return null;
   const review = p.review;
@@ -233,9 +259,9 @@ function reviewFact(p: GithubEvent, naming: Naming): ReviewFact | null {
   const pr = pull.number;
   if (reviewId === null || pr === null) return null;
   const kind = kindOf(review.user);
-  // 本文の無い Pullfrog のレビュー（スレッドへの返事）は、判定のレビューではないので数えない（null。読めない書式と分ける）
+  // 本文の無い Pullfrog のレビュー（スレッドへの返事）は、判定のレビューではないので数えない
   const body = review.body ?? "";
-  const findings = kind === "pullfrog" && body.trim() !== "" ? countFindings(body) : null;
+  const findings = kind === "pullfrog" && body.trim() !== "" ? countFindings(body) : UNCOUNTED;
   const state = review.state;
   return {
     kind: "review",
@@ -246,9 +272,9 @@ function reviewFact(p: GithubEvent, naming: Naming): ReviewFact | null {
     reviewer: review.user.login,
     reviewerKind: kind,
     state: state === null ? null : state.toLowerCase(),
-    blocking: findings?.blocking ?? null,
-    nonblocking: findings?.nonblocking ?? null,
-    parsed: findings?.parsed ?? null,
+    blocking: findings.blocking,
+    nonblocking: findings.nonblocking,
+    parsed: findings.parsed,
     submittedAt: review.submitted_at,
   };
 }
@@ -293,6 +319,10 @@ export type RunDone = { run: number; outcome: string; at: number };
 
 const PUSHING_OUTCOMES = new Set(["pr-created", "fixed"]);
 
+/** commit を積んで終わった回の `/done` から、猶予の内か */
+const pushedJustBefore = (done: RunDone, seenAt: number): boolean =>
+  PUSHING_OUTCOMES.has(done.outcome) && seenAt >= done.at && seenAt - done.at <= REVISION_GRACE_MS;
+
 /** pushes: commit を積む仕事か（レビューの起こし直しは commit を積まない） */
 export type CurrentRun = { run: number; claimedAt: number | null; open: boolean; pushes: boolean };
 
@@ -315,15 +345,7 @@ export function revisionRun(
     if (!current.pushes) return null;
     return current.claimedAt <= seenAt ? current.run : null;
   }
-  if (
-    done !== null &&
-    done.run === current.run &&
-    PUSHING_OUTCOMES.has(done.outcome) &&
-    seenAt >= done.at &&
-    seenAt - done.at <= REVISION_GRACE_MS
-  ) {
-    return done.run;
-  }
+  if (done !== null && done.run === current.run && pushedJustBefore(done, seenAt)) return done.run;
   return null;
 }
 
