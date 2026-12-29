@@ -14,6 +14,7 @@ import refine from "../../docs/jobs/refine.md";
 import rereview from "../../docs/jobs/rereview.md";
 import start from "../../docs/jobs/start.md";
 import verify from "../../docs/jobs/verify.md";
+import entry from "../../docs/routine/entry.md";
 
 /**
  * 手順の文を Worker に束ねる。仕事をするリポジトリに docs/jobs/ が無くても、オーケストレーターが `/claim` の答えと相談の文で渡せるようにするため
@@ -38,6 +39,9 @@ export const JOB_GUIDES: Readonly<Record<string, string>> = {
 };
 
 export const CONSULT_GUIDE: string = consult;
+
+/** `/claim` の前の手順。起動した Routine が `GET /entry/1` で取る */
+export const ENTRY_GUIDE: string = entry;
 
 /** 見立ての基準。Claude API でラベルを選ぶときにも、同じ文を渡す */
 export const ASSESS_GUIDE: string = assess;

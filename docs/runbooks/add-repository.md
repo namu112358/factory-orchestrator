@@ -58,7 +58,7 @@ Webhook を GitHub App で受けている Worker（[app-webhook.md](app-webhook.
    頭まで入れた URL の環境（前の形）から移すときは、次の順にします。逆にすると、Routine が毎回何もせずに終わるか、生存の印が届かずに期限切れになります。
    1. 起動の文に `repository` を入れる版の Worker を配る。
    2. 対象の各リポジトリの既定のブランチのフック（`.claude/hooks/owner-guard.mjs`）が、`done_url` を読む版であることを確かめる（写しを置いているリポジトリは、写しも替える）。古いままだと、頭の無い `/owner` に聞いて断られ、フックは通すので、古い回の push を止められません。
-   3. 各 Routine の指示文を、[prompt.md](../routine/prompt.md) の今の版に貼り替える。
+   3. 各 Routine の指示文を、[prompt.md](../routine/prompt.md) の今の版に貼り替える（順は [routines.md](../design/routines.md) の「指示文を貼り替える順」。この後は、手順が変わっても貼り替えない）。
    4. Routine の環境を、頭の無い 1 つにまとめる。
 
 5. **確かめる**: `GET /state` に頭（`/r/example-owner/example-repo`）を付けると、そのリポジトリのオーケストレーターを読みます。影の確かめ方は [shadow.md](shadow.md) の「配って確かめる」です。

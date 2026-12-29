@@ -12,3 +12,12 @@ export function claimArrived(
   if (found) return true;
   return fire.result === "fired" && now - fire.called_at > START_DEADLINE_MS ? false : null;
 }
+
+/**
+ * その口の Routine に貼った指示文が古いか（`/claim` に、貼った版の paste が無い）。`/claim` が来ていなければ、分からないので言わない。
+ * 起動に成功した口だけを見る（失敗した後に別の口で起動した回の `/claim` は、別の Routine のもの）
+ */
+export const pasteOutdated = (
+  fire: { result: string | null },
+  claim: { found: boolean; pasted: boolean },
+): boolean => fire.result === "fired" && claim.found && !claim.pasted;
