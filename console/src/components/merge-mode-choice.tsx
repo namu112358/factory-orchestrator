@@ -54,7 +54,7 @@ export function MergeModeChoice({ account, repository }: Props) {
       <h3 className="text-sm font-medium">Merge Mode</h3>
       <QueryErrorNote error={error} />
       {data !== undefined && row !== undefined && (
-        <Choice account={account} row={row} canChange={data.admin} />
+        <Choice account={account} row={row} canChange={row.admin} />
       )}
     </section>
   );
@@ -143,7 +143,7 @@ function Notes({ row, canChange }: Pick<ChoiceProps, "row" | "canChange">) {
         時間以内に出ます。止まるのは、Mergify
         の条件にこのチェックを入れたリポジトリだけです。迷ったときの進め方は、次に始まる AI
         から変わります。
-        {!canChange && "変えられるのは、管理する人だけです。"}
+        {!canChange && "変えられるのは、GitHub でそのリポジトリの Admin の権限を持つ人だけです。"}
       </p>
       {at !== null && (
         <p className="text-xs text-muted-foreground">

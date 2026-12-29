@@ -660,7 +660,7 @@ describe("リポジトリ", () => {
       .on("GET /api/apps", { admin: false, apps: [], installs: [] })
       .on(
         `GET ${MODES}`,
-        modesAnswer({ admin: false, repositories: [repository({ mode: "live" })] }),
+        modesAnswer({ repositories: [repository({ admin: false, mode: "live" })] }),
       );
     await openAt("/");
     expect(await screen.findByText("全員で 1 件")).toBeTruthy();
@@ -966,7 +966,7 @@ describe("切り替えの記録と GitHub App", () => {
   it("管理する人でなければ、URL を直に開いても App を作れない", async () => {
     adminApi().on("GET /api/apps", { admin: false, apps: [], installs: [] });
     await openAt("/apps");
-    expect(await screen.findByText(/扱えるのは、管理する人だけです/u)).toBeTruthy();
+    expect(await screen.findByText(/扱えるのは、アカウントを管理する人だけです/u)).toBeTruthy();
     expect(screen.queryByRole("button", { name: "GitHub App を作る" })).toBeNull();
   });
 

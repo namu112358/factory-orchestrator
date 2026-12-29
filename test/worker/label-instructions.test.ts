@@ -19,7 +19,7 @@ import {
 const PATH = "/api/accounts/acme/instructions";
 
 type Version = { id: number; instructions: string };
-type Shown = { admin: boolean; repositories: { repository: string; versions: Version[] }[] };
+type Shown = { repositories: { repository: string; admin: boolean; versions: Version[] }[] };
 
 const put = (who: Call, instructions: unknown, base = 0, repository = "acme/app") =>
   call(PATH, { ...who, method: "PUT", body: { repository, base, instructions } });
@@ -38,8 +38,7 @@ describe("ラベル付けの指示の編集", () => {
   it("直すたびに版が残り、いちばん新しいものを使う。前の指示に戻せて、空にすると基準だけになる", async () => {
     const boss = await signIn("code-admin");
     expect(await shown(boss)).toEqual({
-      admin: true,
-      repositories: [{ repository: REPOSITORY, versions: [] }],
+      repositories: [{ repository: REPOSITORY, admin: true, versions: [] }],
     });
     expect((await put(boss, "  決済は重く見る \n")).status).toBe(200);
     expect(await used()).toBe("決済は重く見る");
@@ -68,7 +67,7 @@ describe("ラベル付けの指示の編集", () => {
     await put(boss, "指示");
     const member = await signIn("code-a");
     expect((await put(member, "x", 1)).status).toBe(403);
-    expect((await shown(member)).admin).toBe(false);
+    expect((await shown(member)).repositories[0]?.admin).toBe(false);
     expect((await versions(member)).map((version) => version.instructions)).toEqual(["指示"]);
     expect((await put(boss, "x", 0, "acme/unknown")).status).toBe(400);
     expect((await put(boss, "あ".repeat(8001), 1)).status).toBe(400);
