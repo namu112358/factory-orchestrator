@@ -37,7 +37,7 @@ export async function readRiskRuns(
 export async function leaveUnfinished(env: Env, { pr, sha, now }: RiskAt): Promise<void> {
   await env.DB.prepare(
     `UPDATE pull_risk_runs SET result = 'moved-on', updated_at = ?
-     WHERE repository = ? AND pr = ? AND sha = ? AND result IN ('calling', 'retry')`,
+     WHERE repository = ? AND pr = ? AND sha = ? AND result IN ('calling', 'retry', 'waiting')`,
   )
     .bind(now, repositoryOf(env), pr, sha)
     .run();

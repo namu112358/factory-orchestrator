@@ -1,4 +1,5 @@
 import { readRowids } from "./d1/d1-usage.ts";
+import { handleAskClaim, handleAskDone, handleAskFile } from "./dispatch/ask-endpoints.ts";
 import { handleEntry } from "./dispatch/entry.ts";
 import { handleFireBatch } from "./dispatch/fire.ts";
 import { handleGithubSyncBatch } from "./dispatch/github-sync.ts";
@@ -92,6 +93,9 @@ const ROUTES: Record<string, Route> = {
   "/entry/1": { method: "GET", handle: handleEntry, unscoped: true },
   "/claim": { method: "POST", handle: handleClaim },
   "/done": { method: "POST", handle: (request, env) => handleDone(request, env) },
+  "/ask/claim": { method: "POST", handle: (request, env) => handleAskClaim(request, env) },
+  "/ask/file": { method: "POST", handle: (request, env) => handleAskFile(request, env) },
+  "/ask/done": { method: "POST", handle: (request, env) => handleAskDone(request, env) },
   // どのリポジトリの回かは、本文の claim_url で決める（送るのは、宛先の合わない環境のセッション）
   "/refuse": { method: "POST", handle: handleRefuse, unscoped: true },
   "/owner": { method: "POST", handle: handleOwner },
