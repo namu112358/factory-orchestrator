@@ -56,6 +56,7 @@ import {
   isShadow,
   type BeginFire,
   type BeginLabel,
+  type D1Status,
   type FireOutcome,
   type FireResult,
   type RecordStatement,
@@ -87,27 +88,6 @@ export type Delivery = {
   /** 土台のブランチが進んだ。開いた PR のある Issue を見直す */
   baseMoved?: true;
   receivedAt?: number;
-};
-
-/**
- * `GET /state` の `d1`。since: 今の状態（書ける・書けない）になった時刻（一度も書いていなければ null）・
- * dead: 何度書いても落ちたので、別の表へ移した記録の数・writtenThisHour: この時間帯（時刻の時間帯）に書いた行の数・
- * drainEndsAt: 今のペースで送り待ちを書き終える見込みの時刻（送り待ちが空なら null）
- */
-type D1Status = {
-  failing: boolean;
-  since: number | null;
-  error: string | null;
-  pending: number;
-  undispatched: number;
-  dead: number;
-  writtenThisHour: number;
-  rowsPerHour: number;
-  drainEndsAt: number | null;
-  /** 溜め置きの行の数の上限（細かい記録だけに効く） */
-  outboxLimit: number;
-  /** 今日（UTC）溜めずに捨てた細かい記録の数（理由ごと） */
-  dropped: { day: string; overLimit: number; throttled: number };
 };
 
 /** flush が上限で止めたとき、続きを書くアラームまでの長さ */
