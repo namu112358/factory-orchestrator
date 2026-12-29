@@ -10,6 +10,7 @@ import {
   EVIDENCE_NAME,
   evidenceBody,
   type EvidenceResult,
+  evidenceWaitMs,
   OPEN_PULL_PERMISSIONS,
   openPullBody,
   openPullNumber,
@@ -100,23 +101,37 @@ export async function openPull(
     assignee === null ? { ok: true, number } : await withAssignee(target, number, assignee);
   return input.evidence === undefined
     ? opened
-    : { ...opened, evidence: await placeEvidence(target, number, input.evidence) };
+    : { ...opened, evidence: await placeEvidence(target, number, input.evidence, deps.sleep) };
 }
 
-/** 証拠を置く（同じ名前なら新しい版になる）。置けなくても PR はできているので、`/done` は断らず、結果だけを答える */
-async function placeEvidence(c: Target, number: number, html: string): Promise<EvidenceResult> {
-  const put = await answerOf(() =>
-    c.client.request("PUT /repos/{owner}/{repo}/pulls/{pull_number}/artifacts/{identifier}", {
-      owner: c.owner,
-      repo: c.repo,
-      pull_number: number,
-      identifier: EVIDENCE_NAME,
-      ...evidenceBody(html),
-    }),
-  );
-  if (put.status === 200 || put.status === 201) return "placed";
-  console.error("PR に証拠を置けませんでした", { pr: number, status: put.status });
-  return "failed";
+/**
+ * 証拠を置く（同じ名前なら新しい版になるので、置き直しても重ならない）。作ったばかりの PR には、GitHub が一時的に 500 で断ることがある。
+ * 置けなくても PR はできているので、`/done` は断らず、結果だけを答える
+ */
+async function placeEvidence(
+  c: Target,
+  number: number,
+  html: string,
+  sleep: (ms: number) => Promise<void> = (ms) => scheduler.wait(ms),
+): Promise<EvidenceResult> {
+  for (let tried = 0; ; tried += 1) {
+    const put = await answerOf(() =>
+      c.client.request("PUT /repos/{owner}/{repo}/pulls/{pull_number}/artifacts/{identifier}", {
+        owner: c.owner,
+        repo: c.repo,
+        pull_number: number,
+        identifier: EVIDENCE_NAME,
+        ...evidenceBody(html),
+      }),
+    );
+    if (put.status === 200 || put.status === 201) return "placed";
+    const wait = evidenceWaitMs(put.status, tried);
+    if (wait === null) {
+      console.error("PR に証拠を置けませんでした", { pr: number, status: put.status, tried });
+      return "failed";
+    }
+    await sleep(wait);
+  }
 }
 
 /** 担当者を足す（足すだけなので、何度しても同じ。人が付けた担当者は外さない）。Pull requests の書き込みで、PR にも足せる */

@@ -170,29 +170,13 @@ Sub issues は、閉じた親の Issue に開いた子が足されたときに�
 
 リポジトリの `.claude/settings.json`（`extraKnownMarketplaces`・`enabledPlugins`）で有効にする形にはしません。クラウドのセッションは、信頼を確かめる画面を出せないので、リポジトリが指す配布元を足さないためです（[公式の説明](https://code.claude.com/docs/en/plugins/loading)）。手元でも、入れる操作が人ごとに要ります。
 
-1. 自分だけで試すなら、`(cd .claude/hooks/factory-pull && zip -r /tmp/factory-pull.zip .)` を流し、上と同じ画面で zip を上げます。前に上げたものがあれば、先に消します。
-2. 組織に配るなら、Owner が [Organization settings > Claude Code > Managed settings](https://claude.ai/admin-settings/claude-code) に次を足します（今ある設定に混ぜる）。Team では、組織の全員の手元の端末とクラウドのセッションに効きます（プロジェクトのスレッドに入るかは、配った後に `claude plugin list` で確かめる。入らなければ、1 の zip を Owner が [Plugins & skills](https://claude.ai/admin-settings/skills?tab=inventory) に上げる）。`ref` は、`GET /installed` の入った版（0.21.0 より後）のタグにします。0.21.0 までのプラグインは、どのリポジトリでも止めます。main にすると、マージした変更が、試さないまま全員のセッションで動きます。上げるときは、`ref` を書き換えます。`autoUpdate` は、書き換えた版を手元の端末にも入れ直させるためです。
+1. 版のタグを checkout し、`(cd .claude/hooks/factory-pull && zip -r /tmp/factory-pull.zip .)` で zip を作ります。0.21.0 までのプラグインは、入っていないリポジトリでも止めるので配りません。
+2. 組織に配るなら、Owner が [Plugins & skills](https://claude.ai/admin-settings/skills?tab=inventory) の Add > Upload a plugin で zip を上げ、行のメニューの Default access を Required（全員に入り、外せない）か Installed by default（外せる）にします。上げ直すときは、行のメニューの Upload new version です。自分だけで試すなら、上と同じ画面で zip を上げます。自分に入れたものは、組織に配る前に[自分のプラグイン](https://claude.ai/customize/plugins/yours)から消します。
 
-   ```json
-   {
-     "extraKnownMarketplaces": {
-       "factory": {
-         "source": {
-           "source": "github",
-           "repo": "namu112358/factory-orchestrator",
-           "ref": "<版のタグ>",
-           "sparsePaths": [".claude-plugin", ".claude/hooks/factory-pull"]
-         },
-         "autoUpdate": true
-       }
-     },
-     "enabledPlugins": { "factory-pull@factory": true }
-   }
-   ```
-
-   claude.ai の「Sync from GitHub」は使いません。非公開のリポジトリしか受けないためです（[公式の条件](https://claude.com/docs/plugins/org-sync)）。
+   管理設定（`extraKnownMarketplaces`・`enabledPlugins`）では配りません。プロジェクトのスレッドに届くと公式の文書に書かれていないためです。claude.ai に上げたプラグインは、スレッドの始まりに入ります（[公式の説明](https://code.claude.com/docs/en/plugins/loading)）。claude.ai の「Sync from GitHub」も、非公開のリポジトリしか受けないので使いません（[公式の条件](https://claude.com/docs/plugins/org-sync)）。
 
 3. 環境ごとに、下の「人と進めるセッションを、自動の回とそろえる」の 1 と 2 の鍵と値を置きます。鍵は、どの環境でも同じ値です。環境を使える人は全員、その鍵を読め、この鍵を置いた Worker の台帳にあるリポジトリすべてに draft の PR を作れます。Worker は、だれが頼んだかを確かめません。
+4. 新しいスレッドで `claude plugin list` に `factory-pull@synced` が loaded と出ることと、小さな PR の作者が bot になることを確かめます。GitHub のコネクタのような `gh` を使わない作り方は、フックでは止まりません。
 
 ## OTLP の受け口を使う（持ち主の作業）
 
@@ -229,4 +213,4 @@ PR の作者を bot にし、費用を PR ごとに見られるようにしま�
 4. 手元の Claude Code には、同じ環境変数と `FACTORY_PULL_KEY`・`OTEL_EXPORTER_OTLP_HEADERS`（`Authorization=Bearer <OTLP_KEY>`）を、リポジトリの外（シェルの設定など）に置きます。
 5. 新しいスレッドで小さな PR を作り、作者が bot になることと、`queries/session-costs.sql` に PR の行が出ることを確かめます。作業の種類は、セッションが `AGENTS.md` のとおりに自分で伝えるので、足す設定はありません。
 
-鍵を替えるとき（漏れたときなど）は、すべての Worker の GitHub の環境の Secrets を替えて配り、終わったらすぐに、すべてのクラウドの環境の `FACTORY_PULL_KEY`（まだネットワークの秘密の値で置いている環境は、上の 2 のとおり環境変数に移す）と、手元の Claude Code の値を替えます。Worker は 1 つずつ配られ、鍵は 1 つしか受けないので、替え終わるまでの間と、替える前に始まったスレッドでは、bot の名義で PR を作れません（401）。その間に gh で作ると人の名義になるので、終わるまで PR を作るのを待ちます。
+鍵を替えるとき（漏れたときなど）は、すべての Worker の GitHub の環境の Secrets を替えて配り、終わったらすぐに、すべてのクラウドの環境の `FACTORY_PULL_KEY`（まだネットワークの秘密の値で置いている環境は、上の 2 のとおり環境変数に移す）と、手元の Claude Code の値を替えます。Worker は 1 つずつ配られ、鍵は 1 つしか受けないので、替え終わるまでの間と、替える前に始まったスレッドでは、bot の名義で PR を作れません（401）。401 のセッションは自分で gh に切り替え、人の名義の PR を出すので、動いているスレッドには、替える前に、終わるまで PR を作らないよう伝えます。

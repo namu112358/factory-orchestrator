@@ -5,6 +5,7 @@ import { isEvidenceCheckRequest } from "../github/core/evidence-check.ts";
 import { isMainCiRequest } from "../github/core/main-ci-request.ts";
 import { isParentIssueRequest, isParentReopenRequest } from "../github/core/parent-issue.ts";
 import { isProtectionsCheckRequest } from "../github/core/protections-check.ts";
+import { isPullAssigneeRequest } from "../github/core/pull-assignee.ts";
 import { isStaleSessionRequest } from "../github/core/stale-session.ts";
 import { isWorkingAssigneeRequest } from "../github/core/working-assignee.ts";
 import { isLabelSetupRequest } from "../repository/core/installation.ts";
@@ -30,6 +31,7 @@ import { syncLabels } from "./labels.ts";
 import { handleMainCiIssue } from "./main-ci-issue.ts";
 import { handleProtectionsCheck, oneProtectionsCheck } from "./merge-protections.ts";
 import { handleParentIssue, handleParentReopen } from "./parent-issue.ts";
+import { handlePullAssignee } from "./pull-assignee.ts";
 import { handleReady } from "./ready.ts";
 import { handleSplit } from "./split-issue.ts";
 import { handleStaleSession } from "./stale-session.ts";
@@ -54,12 +56,13 @@ async function handleOtherKind(
   return true;
 }
 
-/** PR を読んで印やチェックを書く件を受けたら true */
+/** PR を読んで印・チェック・担当者を書く件を受けたら true */
 async function handlePullKind(message: Message<unknown>, env: Env, d: Deps): Promise<boolean> {
   const body = message.body;
   if (isEvidenceCheckRequest(body)) await handleEvidenceCheck(message, body, env, d);
   else if (isApprovalCheckRequest(body)) await handleApprovalCheck(message, body, env, d);
   else if (isProtectionsCheckRequest(body)) await handleProtectionsCheck(message, body, env, d);
+  else if (isPullAssigneeRequest(body)) await handlePullAssignee(message, body, env, d);
   else return false;
   return true;
 }

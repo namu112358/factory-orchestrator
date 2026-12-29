@@ -2,9 +2,11 @@
  * 管理画面の「今の状況」: 本体の Worker が置く控え（src/telemetry/issue-snapshot.ts）と、管理画面の API（src/console/status-api.ts）。
  * リポジトリ・ログイン名・題はすべて作り物
  */
+import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
+import type { Director } from "../../src/director/director.ts";
 import { planReviewStatement } from "../../src/director/records.ts";
 import { parseSnapshot } from "../../src/flow/core/issue-snapshot.ts";
 import { publishIssues } from "../../src/telemetry/issue-snapshot.ts";
@@ -17,7 +19,8 @@ import {
   seed,
   signIn,
 } from "./support/console.ts";
-import { clearRecords, Factory, issueLabel } from "./support/factory.ts";
+import { clearRecords, Factory, HOUR, issueLabel } from "./support/factory.ts";
+import { GO, label, poke } from "./support/plan-flow.ts";
 
 const STATUS = "/api/accounts/acme/status";
 const SECRET = "Acme/secret";
@@ -87,12 +90,86 @@ describe("控えを置く", () => {
     expect(await latest()).toMatchObject({ stoppedUntil: 123 });
   });
 
+  it("止まっている時刻の書き直しを頼めなくても、置いた控えは残り、落ちない", async () => {
+    const f = await Factory.create("live");
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const working = f.workerEnv();
+    const director = working.DIRECTOR.getByName("");
+    const refusing = new Proxy(director, {
+      get: (target, key) =>
+        key === "restateStopped"
+          ? () => Promise.reject(new Error("届かない（試験）"))
+          : Reflect.get(target, key),
+    });
+    const DIRECTOR = { getByName: () => refusing } as unknown as Env["DIRECTOR"];
+    await publishIssues({ ...working, DIRECTOR }, { issueMeta: [], issueLabels: [] });
+    expect((await stored()).results).toHaveLength(1);
+    expect(logged.mock.calls.map(([message]) => message as string)).toEqual([
+      "見直しが止まっている時刻の書き直しを頼めませんでした",
+    ]);
+    logged.mockRestore();
+  });
+
   it("GitHub を読めなかった回は、前の控えを残す", async () => {
     const f = await Factory.create("live");
     await publishIssues(f.workerEnv(), { issueMeta: [], issueLabels: [] });
     const before = (await stored()).results;
     await publishIssues(f.workerEnv(), {});
     expect((await stored()).results).toEqual(before);
+  });
+
+  describe("控えの行が無い間に、見直しが全部止まった", () => {
+    const publish = (f: Factory) =>
+      publishIssues(f.workerEnv(), { issueMeta: [], issueLabels: [] });
+    const until = async () =>
+      parseSnapshot((await stored()).results[0]?.snapshot ?? null)?.stoppedUntil;
+    /** 書き直したら分かるように、控えの時刻を 1 に替える */
+    const mark = () =>
+      env.DB.exec("UPDATE issue_snapshots SET snapshot = json_set(snapshot, '$.stoppedUntil', 1)");
+    const nextHour = (now: number) => (Math.floor(now / HOUR) + 1) * HOUR;
+    const stoppedWithoutRow = async (issue: number) => {
+      const f = await Factory.create("live");
+      f.extraVars = { PLAN_READS_PER_HOUR: "1" };
+      await label(f, issue, GO);
+      await f.settle();
+      expect((await stored()).results, "控えの行は、まだ無い").toEqual([]);
+      return f;
+    };
+
+    it("毎時の控えを置いた後に、動き出す時刻を書き、その後は書き直さない", async () => {
+      const f = await stoppedWithoutRow(9215);
+      const restart = nextHour(f.now);
+      await publish(f);
+      expect(await until(), "次の合図やアラームを待たない").toBe(restart);
+      await mark();
+      await publish(f);
+      await label(f, 9216, GO);
+      await f.settle(3);
+      expect(f.now).toBeLessThan(restart);
+      expect(await until()).toBe(1);
+    });
+
+    it("控えを置く前に早く動き出したら、時刻は入らず、書き直しを頼まれても控えに触らない", async () => {
+      const f = await stoppedWithoutRow(9217);
+      const restart = nextHour(f.now);
+      f.extraVars = { PLAN_READS_PER_HOUR: "1000" };
+      await poke(f, 9217);
+      await f.settle(3);
+      expect(f.now).toBeLessThan(restart);
+      await publish(f);
+      expect(await until()).toBeNull();
+      await mark();
+      await runInDurableObject(f.stub, (d: Director) => d.restateStopped());
+      expect(await until()).toBe(1);
+    });
+
+    it("控えを置く前に動き出す時刻を過ぎたら、時刻は入らない", async () => {
+      const f = await stoppedWithoutRow(9218);
+      // 見直しを挟まずに時刻だけを進め、控えている時刻を残す
+      vi.setSystemTime(nextHour(f.now));
+      await publish(f);
+      expect(await until()).toBeNull();
+    });
   });
 });
 

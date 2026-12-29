@@ -104,7 +104,7 @@ GitHub App の Webhook を Worker の `POST /github` に向けると、インス
 - Worker の `DIRECTOR_MODE` が `paused` の間（[live.md](../runbooks/live.md) の「止め方」）に入れたリポジトリは、数によらず `paused` で足し、ラベルも作りません。止めている間に、GitHub への書き込みを増やさないためです。
 - 受けるのは、Worker の App（`GITHUB_APP_ID`）の出来事だけです。足すのは、Worker のアカウントのリポジトリだけです（Worker はアカウントごとに 1 つ。App を誤って公開にしても、よそのアカウントが入れたリポジトリを読みに行かない）。Worker のアカウントは、環境変数のリポジトリ（`GITHUB_REPOSITORY`）があればその持ち主、無ければ App の持ち主（`GET /app` の `owner.login`）です。非公開の App は持ち主のアカウントにしか入らないので、App の持ち主が Worker のアカウントになります。App の持ち主を読めないときは、台帳を書かずに 503 を返します（出来事のアカウントを信じて足すと、よそのアカウントの守りが無くなる）。
 - 環境変数のリポジトリは、置かなくても動きます（Issue #839）。置かない Worker は、台帳のリポジトリだけを見ます。台帳に無いリポジトリの出来事は、受け取って何もしません。頭（`/r/<owner>/<name>`）の無い受け口と、`repository` を書かない起動の口は、どのリポジトリにも使われません。配りは、`WORKER_VAR_GITHUB_REPOSITORY` も `WORKER_VAR_GITHUB_APP_ID` も `WORKER_VAR_GITHUB_ACCOUNT`（App を管理画面から作る Worker が置く。[console.md](console.md) の「GitHub App を作る」）も無いときだけ止めます（何も見ない Worker を配らない）。App を使っていない配りは、今までどおり人が台帳を書きます。
-- 台帳に書けなければ 500 を返します。GitHub は送り直さないので、App の設定の Advanced（配送の一覧）から送り直すか、人が行を足します。
+- 台帳に書けなければ 500 を返します。GitHub は送り直さないので、管理画面に「登録されていないリポジトリ」として出ます（[console.md](console.md) の「見られるリポジトリ」）。App の設定の Advanced（配送の一覧）から送り直すか、人が行を足します。
 
 ## Worker をもう 1 つ配る手順（別のアカウントのリポジトリ）
 
@@ -143,7 +143,7 @@ npx wrangler queues create factory-second-owner-slack
 
 ### 秘密の値
 
-秘密の値は Worker ごとです。`secrets.required` の 4 つ（`GITHUB_WEBHOOK_SECRET`・`SIGNAL_KEY`・`STATE_READ_KEY`・`ROUTINE_CLAIM_KEY`）と、GitHub に書く資格（GitHub App の `GITHUB_APP_PRIVATE_KEY` か、個人のトークンの `GITHUB_WRITE_TOKEN`）と、使う任意の値（`GITHUB_READ_TOKEN`・`OTLP_KEY`・既定の口の `ROUTINE_FIRE_TOKEN`・Slack の値など）を、その Worker の環境の Secrets に `WORKER_SECRET_<名前>` で置きます。人ごとの起動の口だけは、名前にログイン名が入るので、`ROUTINE_FIRE_PORTS_BY_LOGIN` にまとめて置きます（[routines.md](routines.md) の「口を登録する手順」）。配りが入れます。鍵は、1 つめのリポジトリと別の値にします（`SESSION_PULL_KEY` だけは同じ値。[worker.md](worker.md) の「`POST /pull`」）（片方が漏れても、もう片方に届かない）。
+秘密の値は Worker ごとです。`secrets.required` の 4 つ（`GITHUB_WEBHOOK_SECRET`・`SIGNAL_KEY`・`STATE_READ_KEY`・`ROUTINE_CLAIM_KEY`）と、GitHub に書く資格（GitHub App の `GITHUB_APP_PRIVATE_KEY` か、個人のトークンの `GITHUB_WRITE_TOKEN`）と、使う任意の値（`GITHUB_READ_TOKEN`・`OTLP_KEY`・既定の口の `ROUTINE_FIRE_TOKEN`・Slack の値など）を、その Worker の環境の Secrets に `WORKER_SECRET_<名前>` で置きます。人ごとの起動の口だけは、名前にログイン名が入るので、`ROUTINE_FIRE_PORTS_BY_LOGIN` にまとめて置きます（[routines.md](routines.md) の「口を登録する手順」）。配りが入れます。鍵は、1 つめのリポジトリと別の値にします（片方が漏れても、もう片方に届かない）。`SESSION_PULL_KEY` だけは同じ値です（[worker.md](worker.md) の「`POST /pull`」）。
 
 GitHub のトークンは、そのリポジトリだけに権限のあるものにします。
 

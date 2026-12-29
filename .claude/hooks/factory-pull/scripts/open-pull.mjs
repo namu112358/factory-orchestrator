@@ -8,7 +8,7 @@ import { sep } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
 
-import { nameOfRemote, USE_GH_MARK } from "./guard.mjs";
+import { nameOfRemote, USE_GH_MARK, workerRoot } from "./guard.mjs";
 
 const USAGE = "--title <題> --body-file <一時のディレクトリのファイル> [--base <ブランチ>]";
 /** gh で作り直しても直らない答え（渡した値の誤り・AI が進めている） */
@@ -140,7 +140,7 @@ async function ask(args, env, ports) {
   const key = env.FACTORY_PULL_KEY;
   const send = async () => {
     try {
-      const response = await ports.fetch(`${worker.replace(/\/$/u, "")}/r/${repository}/pull`, {
+      const response = await ports.fetch(`${workerRoot(worker)}/r/${repository}/pull`, {
         method: "POST",
         // 鍵の環境変数が無くても送るのは、プロキシが鍵をヘッダに足す環境があるため
         headers: {

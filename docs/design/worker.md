@@ -65,6 +65,17 @@ Worker が外に見せる口（道）と、オーケストレーターから外�
 - D1 を共有する別の Worker が受け持つリポジトリは数えません（毎時の仕事と同じ判定）。相手の側だけの失敗を、この配布のせいにしないためです。
 - **毎時の仕事が動かない・D1 に書けない不具合には気付けません。** 見張り自身がその上で動くためです。
 
+### 判定のチェックの見張り
+
+PR の危なさを Claude に判定させるチェックは、API の上限やキーの失効で動かなくなると、判定の無い PR が人の確認に回るだけで、止まったことがだれにも届きません。毎時の仕事で D1 のチェックの記録（`check_results`）を読み、止まったときと直ったときに、まとめのチャンネルに出します（`src/reconcile/judge-watch.ts`。しきい値は `src/reconcile/core/judge-watch.ts`、見るチェックの名前は `src/flow/core/rules.ts` の `JUDGE_CHECK_NAMES`）。
+
+- **見る名前のジョブの約束: 危ないという判定でも成功で終わり、判定できなかったときだけ失敗する。** 危ないという判定で失敗するチェックを足すと、外れの知らせが出ます。
+- **判定する側とは別の所から見ます。** 丸ごと止まった側は、自分では知らせられないためです。代わりに、この Worker が止まっている・チェックの Webhook が届かない間は気付けません。
+- 1 つの PR だけの失敗では知らせません。差分が大きすぎるなど、その PR だけの理由があるためです。
+- **直ったと読むのは、落ちていた PR で通ったときだけです。** 依存の更新のように Claude に聞かずに決まる PR は、止まっている間も通るためです。落ちた PR を 1 つも流し直さないと、直った知らせは出ません。
+- 3 日より長く間の空いた失敗は、別の止まりとして数え直します。落ちた PR を流し直さないまま直っていることもあるためです。直ったと読むのは、どの止まりで落ちた PR でもよく、知らせは 1 通にまとめます。
+- 止まっている間は、新しい失敗のあった日に 1 通までです。印の表は持たず、知らせの ID で重なりを捨てます。
+
 ### 配布の記録
 
 見張りが版の変わりに気付いたとき、D1 の `deploys` に 1 行足します。配布の前と後で数字が変わったかを、分析で比べるためです。
@@ -83,6 +94,7 @@ Worker が外に見せる口（道）と、オーケストレーターから外�
 | `receive({ deliveryId, issue, event })` | 出来事を「この Issue を見直せ」という合図として受ける（PR・チェック・レビュー・人の事実は台帳と D1 に書く）。生存の知らせは、回の行に最後の生存の時刻を書くだけ |
 | `planSnapshot()`                        | Issue ごとの見直しの答えの一覧（`GET /state` が使う）                                                                                                           |
 | `planSweep(issues)`                     | 毎時の突き合わせ。渡された Issue と台帳の Issue を急がない見直しに積む                                                                                          |
+| `restateStopped()`                      | 毎時の控えに動き出す時刻が無いときに呼ばれる。見直しが止まっている間だけ、その時刻を控えに書き直す                                                              |
 | `alarm()`（Cloudflare が呼ぶ）          | 時刻の来た見直しを流す（読む → 決める → 台帳と差分を書く）。期限は「次に見直す時刻」として積んである                                                            |
 
 - 影かどうかは、`wrangler.jsonc` の `vars` の `DIRECTOR_MODE` で切り替えます。`"live"` のときだけ、することを `src/dispatch/dispatch.ts` の `sendActions` に渡し、Queues に送ります。ほかの値は影で、することを D1 の `director_actions` に書くだけです（`shadow` = 1）。
@@ -227,7 +239,7 @@ Issue が作られると、受け口がラベル付けのキュー（`routines-m
 
 `/done` の `outcome` は、`src/flow/core/flow.json` の `ends` のうち `by` が `routine` のもので、回を取ったときの仕事が受けるもの（`jobs`）です。答えは 200 の `{ "done": true, "issue": 7, "run": 2, "outcome": "..." }` で、同じ `/done` を 2 回受けても答えも台帳も同じです。合言葉が合わなければ 401、回が古い（期限切れで出し直した後など）か前に違う終わり方を受けていれば 409、本文の形が合わなければ 400 です。
 
-`pr-created` の `/done` は、任意の `pull_request`（`{ "head": "<ブランチ>", "title": "<題>", "body": "<本文>", "evidence": "<任意。証拠の HTML>" }`）を受けます。受けたら Worker が、ブランチが設定の形でその Issue に戻るか（違えば 400）と、合言葉と回（何も書かずに。オーケストレーターの `checkDone`）を確かめてから、PR を作る App のトークン（Pull requests の書き込みとこのリポジトリだけに絞る）で draft の PR を作り、終わりを受けます。答えには作った PR の番号（`pull_request`）が足されます。同じブランチの PR がもう開いていれば、その PR を作ったものとします。作れなければ 502（`reason` が `pr-create-failed`）で、終わりは受けません。`evidence` があれば、PR を作った後に、同じ App で PR の Artifacts に置きます。Worker が置くのは、PR ができるのが `/done` の中で、`/done` の後の Routine の書き込みはフックに断られるためです。長すぎる `evidence` は、縮めて送り直せるように、PR を作る前に 400（`reason` が `evidence-too-long`）で断ります。GitHub に置けなかったときは終わりを受け、結果（`placed`・`failed`）を答えの `evidence` に入れます。commit には結びません（結ぶと、次の push の後に GitHub の既定の一覧から外れる）。前に受けた終わりの呼び直しは、PR を作らずに通します。Routine が自分で PR を作ると、クラウドの中継が GitHub への資格を持ち主のものに差し替えるので、作者が持ち主になります（持ち主は Code Owner として Approve できない）。
+`pr-created` の `/done` は、任意の `pull_request`（`{ "head": "<ブランチ>", "title": "<題>", "body": "<本文>", "evidence": "<任意。証拠の HTML>" }`）を受けます。受けたら Worker が、ブランチが設定の形でその Issue に戻るか（違えば 400）と、合言葉と回（何も書かずに。オーケストレーターの `checkDone`）を確かめてから、PR を作る App のトークン（Pull requests の書き込みとこのリポジトリだけに絞る）で draft の PR を作り、終わりを受けます。答えには作った PR の番号（`pull_request`）が足されます。同じブランチの PR がもう開いていれば、その PR を作ったものとします。作れなければ 502（`reason` が `pr-create-failed`）で、終わりは受けません。`evidence` があれば、PR を作った後に、同じ App で PR の Artifacts に置きます。Worker が置くのは、PR ができるのが `/done` の中で、`/done` の後の Routine の書き込みはフックに断られるためです。長すぎる `evidence` は、縮めて送り直せるように、PR を作る前に 400（`reason` が `evidence-too-long`）で断ります。GitHub は、作ったばかりの PR に一時的に 500 を返すことがあるので、2 回まで置き直します。それでも置けなかったときは終わりを受け、結果（`placed`・`failed`）を答えの `evidence` に入れます。commit には結びません（結ぶと、次の push の後に GitHub の既定の一覧から外れる）。前に受けた終わりの呼び直しは、PR を作らずに通します。Routine が自分で PR を作ると、クラウドの中継が GitHub への資格を持ち主のものに差し替えるので、作者が持ち主になります（持ち主は Code Owner として Approve できない）。
 
 ## `POST /owner`（古い回のセッションが降りる。Issue #65）
 
@@ -251,6 +263,10 @@ Issue が作られると、受け口がラベル付けのキュー（`routines-m
 - PR の担当者に、そのブランチへ最後に push した人を足します（人が付けた担当者は外しません）。作者が bot になり、だれの PR かが分からなくなるためです。push した人は GitHub の記録（`GET /repos/{owner}/{repo}/activity`。App の Contents の Read-only で読める）から引き、セッションには名乗らせません。鍵は人ごとのものではなく、名乗った名前を確かめられないためです。続きを push した人も足すので、2 人になることがあります。
 - 担当者は D1 に残しません。後から人が変えても、だれを足したかは PR の履歴に残り、D1 の側を読む処理も無いためです。Approve してよい人を担当者で決めるなら、変えられない所に残す必要があります。
 - push した人が分からなければ、本文が閉じる Issue の担当者にします。それも分からない・足せないときは、黙って空にせず、答えの `assignee` を `null` にし、呼んだセッションが頼んだ人を足すコマンドを `todo` に入れます。PR を断らないのは、断ると、セッションが gh に倒れて作者が人になり、担当者も空のままになるためです。影のときは足さず、同じ答えを返します。
+- `POST /pull` を通らない PR（gh で作ったもの・ほかの bot が作ったもの）と、上で足せなかった PR にも、担当者を入れます（`src/dispatch/pull-assignee.ts`）。作る側の手順だけでは、足し忘れと、値の無い環境で空のまま残ったためです（Issue #1533）。
+  - 開いたときの出来事と、毎時の突き合わせの両方から頼みます。どちらも 60 秒待って確かめます。作った側が自分で足す前に、別の人を入れて 2 人にしないためです。
+  - 入れるのは、作った人・最後に push した人（fork を除く）・閉じる Issue の担当者・リポジトリの持ち主の順で、最初に入れられた 1 人です。bot と、担当者にできない人は飛ばします。読めないのが一時的なら、次の人に進まずに受け直します。版の PR は持ち主になります。配るかを決める人だからです。組織は担当者にできないので、組織のリポジトリで、ほかの人も引けない PR（版の PR など）は、空のまま残ります。
+  - 列のツールが試しに作って閉じる PR には入れません。1 日に 100 本を超え、人が進めるものでもなく、知らせだけが増えるためです。
 - `.claude/hooks/factory-pull/` のプラグインは、`GET /installed` で、オーケストレーターの入ったリポジトリかを聞いてから案内します。`/state` の 401 と 404 で見分けないのは、App を外したリポジトリも行が止め札で残り、入っているように見えるためです。持ち主が一時的に止めた（`paused`）間も、入っていないと答えます。その間は Worker が PR を作らないので、どちらでも gh で作ることになるためです。鍵は見ません。分かるのは、台帳にあって止まっていないかだけです。
 - gh で作った PR を止める検査は、まだありません。持ち主が手で作る PR と見分けられないためです。
 
@@ -323,5 +339,5 @@ Claude Code の OpenTelemetry（OTLP/HTTP の JSON）を受け、D1 に残しま
 - `claude_code.tool_result` のうち Issue と回の分かるものは、オーケストレーターへ生存（`heartbeat`）として渡します（`/signal` の `alive` と同じ道）。Issue と回の属性が無いもの（Routine では起動ごとに付けられない）は、セッションの ID（`session.id`、次に `ccr.session.id`）でオーケストレーターに聞き（`sessionRun`）、`/claim` で名乗ったセッションが今その回を取っていれば、その回の生存にします。`/signal` の `alive` も、`issue`・`round` が無ければ同じに結びます。配送の ID は `otlp:<Issue>:<回>:<受けた分>` で、Issue と回ごとに 1 分に 1 回までに間引きます。オーケストレーターへ渡せなければ受け箱に入れて 503 を返します（記録は残り、送り直しと毎時の Cron で渡し直す）。D1 に書けなければ記録は落とし、落とした数をログと `partialSuccess` に出します（生存は渡す。Issue #249）。
 - トレース（`claude_code.interaction`・`claude_code.llm_request`・`claude_code.tool`・`claude_code.tool.blocked_on_user`・`claude_code.tool.execution`）は、鍵・本文の種類・大きさをログと同じに確かめ、スパンが 2000 を超えれば 413、受けたら 200 で `{}`（`ExportTraceServiceResponse`）を返します。列は、トレースの ID・スパンの ID・親のスパンの ID・名前・始まり（`start_at`）と終わり（`end_at`）・かかった時間（`duration_ms`。終わり − 始まり）・状態（`status`。`unset`・`ok`・`error`。状態のメッセージは残さない）・セッションの ID・Issue と回・道具の名前・モデル・トークン 4 種・成功か（`success`）です。
 - スパンで残す属性は `SPAN_ATTRIBUTES`（`model`・トークン・`stop_reason`・`ttft_ms`・`success`・`tool_name`・`duration_ms`・`error_class`・`user_prompt_length` など）だけです。本文に当たる属性（`user_prompt`・`tool_input`・`full_command`・`file_path` など）と知らない属性は、名前だけを `attribute_keys` に残します。スパンの events（道具の出力が入りうる）は、名前だけを `event_names` に残し、events の属性は値も名前も残しません。スパンからは、オーケストレーターへ生存を渡しません（生存はログから渡す）。
-- 問い合わせは `queries/otel-stop-reasons.sql`（道具の失敗・断られた操作・API の失敗・拒否を、Issue・回・セッションごとに）と `queries/otel-cost-by-issue.sql`（Issue と回ごとの費用とトークン）、`queries/cost-by-job.sql`（仕事ごとの費用とトークンと、どの回にも結べなかったセッションの「その他」。#187）、`queries/otel-spans-by-issue.sql`（スパンを `routine_claims.session_id` に結び、Issue・回・名前ごとに）です。テストは `test/worker/otel-queries.test.ts`・`test/worker/otlp-traces.test.ts` です。
+- 問い合わせは `queries/otel-stop-reasons.sql`（道具の失敗・断られた操作・API の失敗・拒否を、Issue・回・セッションごとに）と `queries/otel-cost-by-issue.sql`（Issue と回ごとの費用とトークン）、`queries/cost-by-job.sql`（仕事ごとの費用とトークンと、どの回にも結べなかったセッションの「その他」。#187）、`queries/cost-by-model.sql`（回ごとに、本体とサブエージェントがどのモデルでいくら使ったか）、`queries/otel-spans-by-issue.sql`（スパンを `routine_claims.session_id` に結び、Issue・回・名前ごとに）です。テストは `test/worker/otel-queries.test.ts`・`test/worker/otlp-traces.test.ts` です。
 - 設定（`AXIOM_DOMAIN`・`AXIOM_TOKEN`・`AXIOM_DATASET_LOGS`・`AXIOM_DATASET_TRACES`・`AXIOM_DATASET_METRICS`）がそろっていれば、受けた記録を Axiom にも流します（答えを返した後に直に送る。Issue と回の属性を足す。D1 への書き込みと生存の印は今のまま）。設定の入れ方・`GET /state` の `axiom`・Axiom での引き方は `docs/runbooks/axiom.md` にあります（Issue #320）。
