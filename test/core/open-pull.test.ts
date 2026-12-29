@@ -15,6 +15,7 @@ import {
   prAppId,
   prAppKey,
   prCreator,
+  refusalText,
 } from "../../src/dispatch/core/open-pull.ts";
 import { DEFAULT_NAMING, parseNaming } from "../../src/repository/core/naming.ts";
 
@@ -121,6 +122,29 @@ describe("PR を作る本文と答え", () => {
     for (const bad of [undefined, [], {}, [{}]]) {
       assert.equal(openPullNumber(bad), null, JSON.stringify(bad));
     }
+  });
+});
+
+describe("refusalText（GitHub が断った答えの文）", () => {
+  it("message と errors の文を並べる。文の無い行は、欄と code で書く", () => {
+    const errors = [
+      { resource: "PullRequest", code: "custom", message: "No commits between\n main and x" },
+      { resource: "PullRequest", field: "head", code: "invalid" },
+      "文だけの行",
+      {},
+      7,
+    ];
+    assert.equal(
+      refusalText({ message: "Validation Failed", errors, documentation_url: "https://x" }),
+      "Validation Failed / No commits between main and x / PullRequest head invalid / 文だけの行",
+    );
+  });
+
+  it("読めない本文は空にし、長い文は 500 字で切る", () => {
+    for (const bad of [undefined, null, "<html>", {}, { message: 1, errors: "x" }]) {
+      assert.equal(refusalText(bad), "", JSON.stringify(bad));
+    }
+    assert.equal(refusalText({ message: "x".repeat(2000) }).length, 500);
   });
 });
 
