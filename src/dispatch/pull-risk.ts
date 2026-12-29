@@ -51,8 +51,8 @@ async function judge(
     asked: { kind: "pull-risk", subject: `${at.pr}@${at.sha}` },
     context: { pr: at.pr, sha: at.sha },
     attempts,
-    // 月の上限などで休ませているキーは、控えに数えない（起動の 1 回の失敗で、判定が終わってしまう）
-    fallback: keys.some(({ resting }) => !resting),
+    // 月の上限などで使えそうにないキーは、控えに数えない（起動の 1 回の失敗で、判定が終わってしまう）
+    fallback: keys.some(({ unsure }) => !unsure),
   });
   if (outcome.kind === "elsewhere") return null;
   if (outcome.kind === "wait") {

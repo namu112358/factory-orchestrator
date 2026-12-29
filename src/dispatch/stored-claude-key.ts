@@ -12,10 +12,11 @@ type Row = {
   iv: string;
   ciphertext: string;
   key_tail: string;
-  resting: number;
+  unsure: number;
 };
 
-export type ClaudeKey = { id: number; apiKey: string; tail: string; resting: boolean };
+/** unsure: 休ませているか、最後に月の上限で断られた（休みが明けても、上限は月が替わるまで続くことが多い） */
+export type ClaudeKey = { id: number; apiKey: string; tail: string; unsure: boolean };
 
 /**
  * 管理画面で登録した Claude API のキーを、使う順に返す（docs/design/console.md）。開けないものは除く。
@@ -28,8 +29,8 @@ export async function claudeKeysOf(
 ): Promise<ClaudeKey[]> {
   const { results } = await env.DB.prepare(
     `SELECT id, key_id, wrapped_key, iv, ciphertext, key_tail,
-       COALESCE(rest_until, 0) > ?2 AS resting
-     FROM claude_keys WHERE account = ?1 ORDER BY resting, rank, id`,
+       COALESCE(rest_until, 0) > ?2 OR COALESCE(failure, '') = 'spend-limit' AS unsure
+     FROM claude_keys WHERE account = ?1 ORDER BY COALESCE(rest_until, 0) > ?2, rank, id`,
   )
     .bind(account, now)
     .all<Row>();
@@ -49,7 +50,7 @@ export async function claudeKeysOf(
       console.error(
         "登録した Claude API のキーを開けません（鍵を替えたなら、登録し直してください）",
       );
-    else keys.push({ id: row.id, apiKey, tail: row.key_tail, resting: row.resting === 1 });
+    else keys.push({ id: row.id, apiKey, tail: row.key_tail, unsure: row.unsure === 1 });
   }
   return keys;
 }
