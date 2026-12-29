@@ -30,22 +30,20 @@ const run = (w: World, given: Parameters<typeof runRisk>[2] = {}) =>
 
 const startOf = (w: World): Json => JSON.parse(w.fired().at(-1)?.body["text"]) as Json;
 
-const HANDLERS = { claim: handleAskClaim, file: handleAskFile, done: handleAskDone };
-
 /** 起動したセッションとして呼ぶ */
 async function call(
   w: World,
-  what: keyof typeof HANDLERS,
+  handle: typeof handleAskClaim,
   { now = NOW + 1, token, over = {}, ...body }: Json = {},
 ): Promise<{ status: number; body: Json }> {
   const start = startOf(w);
-  const request = new Request(`https://worker.example/ask/${what}`, {
+  const request = new Request("https://worker.example/ask", {
     method: "POST",
     headers: { "x-factory-claim-token": token ?? start["claim_token"] },
     body: JSON.stringify({ ask: start["ask"], ...body }),
   });
   const deps = { fetch: w.fetch, now: () => now };
-  const response = await HANDLERS[what](request, riskEnv(key.privateJwk, over), deps);
+  const response = await handle(request, riskEnv(key.privateJwk, over), deps);
   return { status: response.status, body: await response.json<Json>() };
 }
 
@@ -77,7 +75,7 @@ describe("判定用の Routine での判定", () => {
     });
     expect(await riskRows()).toMatchObject([{ result: "waiting", level: null }]);
 
-    const { body } = await call(w, "claim");
+    const { body } = await call(w, handleAskClaim);
     expect(body).toMatchObject({
       claimed: true,
       material: { pull: { number: 7, body: "Closes #3" }, diff: "差分の中身" },
@@ -85,20 +83,22 @@ describe("判定用の Routine での判定", () => {
     });
     expect(body["guide"]).toContain("基準の文");
 
-    expect((await call(w, "file", { path: "src/b.ts" })).body).toEqual({ content: "b の中身" });
+    expect((await call(w, handleAskFile, { path: "src/b.ts" })).body).toEqual({
+      content: "b の中身",
+    });
     const read = w.calls.filter((c) => c.url.pathname.endsWith("b.ts"));
     expect(read.map((c) => c.url.search)).toEqual([`?ref=${BASE}`]);
-    expect((await call(w, "file", { path: "../x" })).body).toEqual({
+    expect((await call(w, handleAskFile, { path: "../x" })).body).toEqual({
       problem: "パスの形が合わない",
     });
 
-    expect((await call(w, "done", { answer: { risk: "moderate" } })).status).toBe(400);
-    expect(await call(w, "done", { answer })).toEqual({ status: 200, body: { done: true } });
+    expect((await call(w, handleAskDone, { answer: { risk: "moderate" } })).status).toBe(400);
+    expect(await call(w, handleAskDone, { answer })).toEqual({ status: 200, body: { done: true } });
     expect(await riskRows()).toMatchObject([
       { result: "judged", level: "minor", source: "routine", reads: 1, runs: 0 },
     ]);
     const again = { ...answer, risk: "critical" };
-    expect((await call(w, "done", { answer: again })).status, "送り直しは通す").toBe(200);
+    expect((await call(w, handleAskDone, { answer: again })).status, "送り直しは通す").toBe(200);
     expect(await riskRows()).toMatchObject([{ level: "minor" }]);
 
     expect(await run(w, { attempts: 2, now: later })).toEqual(DONE);
@@ -109,8 +109,8 @@ describe("判定用の Routine での判定", () => {
   it("持ち主のいるファイルを変えるなら、Routine の minor も moderate にする", async () => {
     const w = world({ files: { ".github/CODEOWNERS": "/src/ @acme/ops" } });
     await run(w);
-    await call(w, "claim");
-    await call(w, "done", { answer });
+    await call(w, handleAskClaim);
+    await call(w, handleAskDone, { answer });
     expect(await riskRows()).toMatchObject([{ level: "moderate", source: "routine" }]);
   });
 
@@ -128,7 +128,7 @@ describe("判定用の Routine での判定", () => {
     expect(await run(w)).toEqual(DONE);
     expect(await riskRows()).toMatchObject([{ result: "judged", source: "claude" }]);
     expect(await asks()).toMatchObject([{ state: "failed", http_status: status }]);
-    expect((await call(w, "claim")).status, "できていたセッションの札も効かない").toBe(401);
+    expect((await call(w, handleAskClaim)).status, "できていたセッションの札も効かない").toBe(401);
   });
 
   it("1 つめの Routine が起動しなければ、2 つめで起動する", async () => {
@@ -142,7 +142,7 @@ describe("判定用の Routine での判定", () => {
   it("期限までに答えが無ければ Claude API で判定し、遅れた答えは受けない", async () => {
     const w = world();
     await run(w);
-    await call(w, "claim");
+    await call(w, handleAskClaim);
     expect(await run(w), "重なった依頼は待たない").toEqual(DONE);
     expect(await run(w, { attempts: 2, now: NOW + 60_000 })).toEqual({
       acked: false,
@@ -152,7 +152,7 @@ describe("判定用の Routine での判定", () => {
     expect(await run(w, { attempts: 3, now: later })).toEqual(DONE);
     expect(w.fired()).toHaveLength(1);
     const late = { ...answer, risk: "critical" };
-    expect((await call(w, "done", { answer: late, now: later })).status).toBe(401);
+    expect((await call(w, handleAskDone, { answer: late, now: later })).status).toBe(401);
     expect(await riskRows()).toMatchObject([{ level: "minor", source: "claude" }]);
   });
 
@@ -180,6 +180,13 @@ describe("判定用の Routine での判定", () => {
     expect(await riskRows()).toMatchObject([{ result: "gave-up", level: null }]);
   });
 
+  it("受け直しを使い切っていれば、Routine を待たずにキーで判定する", async () => {
+    const w = world();
+    expect(await run(w, { attempts: 10 })).toEqual(DONE);
+    expect(w.fired()).toEqual([]);
+    expect(await riskRows()).toMatchObject([{ result: "judged", source: "claude" }]);
+  });
+
   it("fork からの PR では Routine を起動せず、キーがあればキーで判定する", async () => {
     const head = { ref: "dev/x", sha: SHA, repo: { full_name: "someone/app" } };
     const w = world({ pull: { head } });
@@ -194,17 +201,17 @@ describe("判定用の Routine での判定", () => {
   it("先へ進んだ PR の材料は渡さず、合わない札・取る前の答え・止め札は断る", async () => {
     const w = world();
     await run(w);
-    expect((await call(w, "claim", { token: "x".repeat(43) })).status).toBe(401);
-    expect((await call(w, "done", { answer })).status).toBe(409);
-    expect((await call(w, "claim", { over: { DIRECTOR_MODE: "paused" } })).status).toBe(409);
-    expect((await call(w, "claim", { over: { GITHUB_REPOSITORY: "acme/other" } })).status).toBe(
-      401,
-    );
+    expect((await call(w, handleAskClaim, { token: "x".repeat(43) })).status).toBe(401);
+    expect((await call(w, handleAskDone, { answer })).status).toBe(409);
+    expect((await call(w, handleAskClaim, { over: { DIRECTOR_MODE: "paused" } })).status).toBe(409);
+    expect(
+      (await call(w, handleAskClaim, { over: { GITHUB_REPOSITORY: "acme/other" } })).status,
+    ).toBe(401);
     const start = w.fired();
     const moved = {
       ...world({ pull: { head: { ref: "dev/x", sha: "c".repeat(40) } } }),
       fired: () => start,
     };
-    expect(await call(moved, "claim")).toEqual({ status: 200, body: { claimed: false } });
+    expect(await call(moved, handleAskClaim)).toEqual({ status: 200, body: { claimed: false } });
   });
 });

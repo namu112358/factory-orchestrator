@@ -2,7 +2,7 @@ import * as v from "valibot";
 
 import { positiveInt, record } from "../flow/core/schema.ts";
 import { namingOf } from "../repository/naming.ts";
-import { type AskHandler, takeRead, takeReadChars } from "./ask-store.ts";
+import { type AskHandler, takeRead } from "./ask-store.ts";
 import {
   CHARS_SPENT,
   MAX_READ_CHARS,
@@ -15,9 +15,9 @@ import {
 } from "./core/pull-risk.ts";
 import { riskReader } from "./pull-risk-read.ts";
 import { noteRisk } from "./pull-risk-store.ts";
-import { readPull, targetOf } from "./pull-risk.ts";
+import { readPull, targetOf } from "./pull-risk-target.ts";
 
-/** PR の危なさの判定を、Routine のセッションにさせる所。何を読ませ、答えをどう直すかは、Claude API に聞くとき（pull-risk.ts）と同じ */
+/** PR の危なさの判定を、Routine のセッションにさせる所。何を読ませ、答えをどう直すかは、Claude API に聞くとき（pull-risk-claude.ts）と同じ */
 
 const asked = { pr: positiveInt, sha: v.string() };
 const askedShape = record(asked);
@@ -46,15 +46,16 @@ export const riskAsk: AskHandler = {
   file: async ({ env, d }, ask, given) => {
     const path = readPathOf({ path: given });
     if (path === null) return { problem: "パスの形が合わない" };
-    if (!(await takeRead(env, ask.id, MAX_READS))) return { problem: "読める回数を使い切った" };
+    const once = { column: "reads", amount: 1, limit: MAX_READS } as const;
+    if (!(await takeRead(env, ask.id, once))) return { problem: "読める回数を使い切った" };
     const reader = await riskReader(env, d, 1);
     const { baseSha } = v.parse(claimedShape, ask.context);
     const content = await reader.file(path, baseSha).catch(() => undefined);
     const problem = readProblem(content, { reads: ask.reads, chars: ask.readChars });
     if (problem !== null) return { problem };
     const text = content ?? "";
-    const taken = { chars: text.length, limit: MAX_READ_CHARS };
-    return (await takeReadChars(env, ask.id, taken)) ? { content: text } : { problem: CHARS_SPENT };
+    const taken = { column: "read_chars", amount: text.length, limit: MAX_READ_CHARS } as const;
+    return (await takeRead(env, ask.id, taken)) ? { content: text } : { problem: CHARS_SPENT };
   },
   answer: async ({ env, d }, ask, given) => {
     const verdict = routineAnswer(given);

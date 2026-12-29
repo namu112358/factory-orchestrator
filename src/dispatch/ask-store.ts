@@ -172,26 +172,16 @@ export async function noteAnswered(env: Env, id: string, now: number): Promise<v
     .run();
 }
 
-/** 読む 1 回分を取る。使い切っていれば false */
-export async function takeRead(env: Env, id: string, limit: number): Promise<boolean> {
-  const { meta } = await env.DB.prepare(
-    "UPDATE routine_asks SET reads = reads + 1 WHERE id = ? AND reads < ?",
-  )
-    .bind(id, limit)
-    .run();
-  return meta.changes > 0;
-}
-
-/** 渡す文字数を足す。足すと上限を超えるなら、足さずに false（同時に読んでも超えないように、1 つの文で比べて足す） */
-export async function takeReadChars(
+/** 読む回数か文字数を足す。足すと上限を超えるなら、足さずに false（同時に読んでも超えないように、1 つの文で比べて足す） */
+export async function takeRead(
   env: Env,
   id: string,
-  { chars, limit }: { chars: number; limit: number },
+  { column, amount, limit }: { column: "reads" | "read_chars"; amount: number; limit: number },
 ): Promise<boolean> {
   const { meta } = await env.DB.prepare(
-    "UPDATE routine_asks SET read_chars = read_chars + ?1 WHERE id = ?2 AND read_chars + ?1 <= ?3",
+    `UPDATE routine_asks SET ${column} = ${column} + ?1 WHERE id = ?2 AND ${column} + ?1 <= ?3`,
   )
-    .bind(chars, id, limit)
+    .bind(amount, id, limit)
     .run();
   return meta.changes > 0;
 }
