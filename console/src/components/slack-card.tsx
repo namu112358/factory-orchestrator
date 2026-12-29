@@ -8,7 +8,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 
-import { connectSlack, disconnectSlack, type Slack, slackQuery } from "../lib/api.ts";
+import { connectSlack, disconnectSlack, type Slack, slackQuery } from "../lib/connections-api.ts";
 import { formatTime } from "../lib/words.ts";
 
 export function SlackCard({ account }: Readonly<{ account: string }>) {

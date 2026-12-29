@@ -164,24 +164,6 @@ const claudeSchema = v.object({
 });
 export type Claude = v.InferOutput<typeof claudeSchema>;
 
-const slackSchema = v.object({
-  admin: v.boolean(),
-  ready: v.boolean(),
-  /** 今の設定の出どころ（この画面での登録・本体の Worker の環境の値・無し） */
-  source: v.picklist(["stored", "env", "none"]),
-  stored: v.nullable(
-    v.object({
-      current: v.boolean(),
-      shown: v.object({ team: v.string(), bot: v.string() }),
-      updated_at: v.number(),
-      updated_by: v.string(),
-    }),
-  ),
-  /** 設定を入れ済みの、Slack の App の作成の画面 */
-  create_url: v.nullable(v.string()),
-});
-export type Slack = v.InferOutput<typeof slackSchema>;
-
 const labelWriteSchema = v.object({
   repository: v.string(),
   admin,
@@ -392,7 +374,7 @@ export const isUnreachable = (error: Error | null): boolean => error instanceof 
 
 type Send = { method: "PUT" | "POST" | "PATCH" | "DELETE"; body: unknown };
 
-async function request(path: string, send?: Send): Promise<unknown> {
+export async function request(path: string, send?: Send): Promise<unknown> {
   // Access の期限が切れると、別のドメインへの転送が返る。追うと通信の失敗と区別できなくなる。この API は転送を返さない
   const init: RequestInit =
     send === undefined
@@ -418,7 +400,7 @@ async function request(path: string, send?: Send): Promise<unknown> {
   );
 }
 
-const accountPath = (account: string, name: string): string =>
+export const accountPath = (account: string, name: string): string =>
   `/api/accounts/${encodeURIComponent(account)}/${name}`;
 
 /** 名指しが無ければ、既定の GitHub App でのログイン */
@@ -464,12 +446,6 @@ export const claudeQuery = (account: string) =>
   queryOptions({
     queryKey: ["account", account, "claude"],
     queryFn: async () => v.parse(claudeSchema, await request(accountPath(account, "claude"))),
-  });
-
-export const slackQuery = (account: string) =>
-  queryOptions({
-    queryKey: ["account", account, "slack"],
-    queryFn: async () => v.parse(slackSchema, await request(accountPath(account, "slack"))),
   });
 
 export const labelWritesQuery = (account: string) =>
@@ -550,14 +526,6 @@ export const saveMode = (account: string, body: ModeRequest): Promise<unknown> =
 
 export const saveClaudeKey = (account: string, key: string): Promise<unknown> =>
   request(accountPath(account, "claude"), { method: "PUT", body: { key } });
-
-type SlackInput = { bot_token: string; signing_secret: string };
-
-export const connectSlack = (account: string, body: SlackInput): Promise<unknown> =>
-  request(accountPath(account, "slack"), { method: "PUT", body });
-
-export const disconnectSlack = (account: string): Promise<unknown> =>
-  request(accountPath(account, "slack"), { method: "DELETE", body: {} });
 
 export const putClaudeKeyFirst = (account: string, id: number): Promise<unknown> =>
   request(accountPath(account, "claude"), { method: "PUT", body: { first: id } });
