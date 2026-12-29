@@ -67,7 +67,7 @@ const isPrToken = (init: RequestInit): boolean =>
  * 偽の GitHub。pulls: POST /pulls の status（201 なら number 77 の PR を作る）・open: 同じブランチの開いた PR の番号・
  * unreadable: 開いた PR の一覧を読めない（500）・
  * unassignable: 担当者に足せない（本物と同じに、201 で、足せない人を外した担当者を返す）・
- * artifact: PUT /pulls/{n}/artifacts/{name} の status・pushers: ブランチに push した人（新しい順。無ければ、読めない）・
+ * artifact: PUT /pulls/{n}/artifacts/{name} の status（並べると 1 回ずつ使い、最後のものを続ける）・pushers: ブランチに push した人（新しい順。無ければ、読めない）・
  * holders: Issue の番号ごとの担当者
  */
 function fakeGithub(
@@ -76,7 +76,7 @@ function fakeGithub(
     open?: number[];
     unreadable?: boolean;
     unassignable?: boolean;
-    artifact?: number;
+    artifact?: number | number[];
     pushers?: string[];
     holders?: Record<number, string[]>;
   } = {},
@@ -100,11 +100,20 @@ function fakeGithub(
     if (method === "POST") return assignAnswer(path, body);
     if (method !== "PUT" || !path.includes("/artifacts/")) return null;
     placed.push({ path, body });
-    return Response.json({}, { status: opts.artifact ?? 201 });
+    const answers = [opts.artifact ?? 201].flat();
+    return Response.json({}, { status: answers[placed.length - 1] ?? answers.at(-1) });
   };
   /** PR を作る前に呼ぶ口（トークンと、担当者を決めるための読み）。ほかは null */
   const readAnswer = (path: string, body: unknown): Response | null =>
     tokenAnswer(path, body, minted) ?? personAnswer(path, opts);
+  /** 開いた PR の一覧（GET /pulls）と、PR を作る口（POST /pulls） */
+  const pullsAnswer = (method: string, body: unknown): Response => {
+    if (method === "GET" && opts.unreadable) return new Response("{}", { status: 500 });
+    if (method === "GET") return Response.json((opts.open ?? []).map((number) => ({ number })));
+    sent.push(body);
+    const status = opts.pulls ?? 201;
+    return Response.json(status === 201 ? { number: 77 } : {}, { status });
+  };
   const answer = (url: URL, init: RequestInit = {}): Response => {
     const method = init.method ?? "GET";
     asked.push(`${method} ${url.pathname}${url.search}`);
@@ -116,11 +125,7 @@ function fakeGithub(
     if (added !== null) return added;
     if (!authorized || url.pathname !== `/repos/${REPO}/pulls`)
       return new Response("{}", { status: 401 });
-    if (method === "GET" && opts.unreadable) return new Response("{}", { status: 500 });
-    if (method === "GET") return Response.json((opts.open ?? []).map((number) => ({ number })));
-    sent.push(body);
-    const status = opts.pulls ?? 201;
-    return Response.json(status === 201 ? { number: 77 } : {}, { status });
+    return pullsAnswer(method, body);
   };
   const fetcher = ((input: RequestInfo | URL, init?: RequestInit) =>
     Promise.resolve(answer(new URL(String(input)), init))) as typeof fetch;
@@ -162,7 +167,11 @@ function done(
     headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
     body: JSON.stringify(body),
   });
-  return handleDone(request, workerEnv, { fetch: fake.fetcher, now: () => Date.now() });
+  return handleDone(request, workerEnv, {
+    fetch: fake.fetcher,
+    now: () => Date.now(),
+    sleep: () => Promise.resolve(),
+  });
 }
 
 const peopleWrites = (issue: number) =>
@@ -495,6 +504,17 @@ describe("/done の pull_request の evidence", () => {
   it("置けなくても、PR は作ったとして終わりを受け、failed と答える", async () => {
     const { answer } = await doneWith(4733, evidence, { artifact: 403 });
     expect(answer).toMatchObject({ done: true, pull_request: 77, evidence: "failed" });
+  });
+
+  it("GitHub が一時的に断ったら置き直す。続けば、PR は作ったとして failed と答える", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const once = await doneWith(4735, evidence, { artifact: [500, 201] });
+    expect(once.answer).toMatchObject({ pull_request: 77, evidence: "placed" });
+    expect(once.fake.placed).toHaveLength(2);
+    const always = await doneWith(4736, evidence, { artifact: 500 });
+    expect(always.answer).toMatchObject({ done: true, pull_request: 77, evidence: "failed" });
+    expect(always.fake.placed).toHaveLength(3);
+    expect(always.fake.sent).toHaveLength(1);
   });
 
   it("長すぎる証拠は、PR を作る前に断り、縮めて呼び直せる", async () => {

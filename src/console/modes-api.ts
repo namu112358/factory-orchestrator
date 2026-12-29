@@ -11,7 +11,7 @@ import { type ApiAnswer, type PortsEnv, refuse } from "./ports-api.ts";
 import type { Session } from "./session.ts";
 import { rowNamed } from "./settings-store.ts";
 import { RECORDED, type Tooling, toolingOf } from "./tools.ts";
-import { visible } from "./view.ts";
+import { unregistered, visible } from "./view.ts";
 
 /**
  * 見るリポジトリの動かし方（台帳の mode）を、管理画面から切り替える（docs/design/console.md）。
@@ -106,6 +106,7 @@ export async function listModes(
         admin: manages(row.repository),
       })),
       changes: changes.results,
+      unregistered: await unregistered(env, { id: who.view, account }),
     },
   };
 }

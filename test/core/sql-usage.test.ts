@@ -175,6 +175,7 @@ describe("動きの分け方（Issue #309）", () => {
     assert.equal(directorOpOf("receive"), "signal");
     assert.equal(directorOpOf("defer"), "signal");
     assert.equal(directorOpOf("planSweep"), "review");
+    assert.equal(directorOpOf("restateStopped"), "review");
     assert.equal(directorOpOf("alarm"), "alarm");
     for (const name of ["planSnapshot", "d1Status", "firePorts", "fireLimits", "sqlUsage"]) {
       assert.equal(directorOpOf(name), "state", name);

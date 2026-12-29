@@ -64,10 +64,11 @@ const folded = (summary: string, content: string): string =>
 /** 節の外側。中身は、収まるなら表、収まらなければ番号だけ */
 type Section = { wrap: (content: string) => string; full: string; short: string };
 
-const section = (rows: readonly Row[], wrap: Section["wrap"], full = table(rows)): Section[] =>
-  rows.length === 0
-    ? []
-    : [{ wrap, full, short: `（長いので番号だけ）${rows.map((r) => `#${r.number}`).join(" ")}` }];
+const section = (rows: readonly Row[], wrap: Section["wrap"], full = table(rows)): Section[] => {
+  if (rows.length === 0) return [];
+  const numbers = rows.map((r) => `#${r.number}`).join(" ");
+  return [{ wrap, full, short: `（長いので番号だけ）${numbers}` }];
+};
 
 /** GitHub のコメントは 65,536 字まで。超えると書き込みごと断られるので、後から足す行の分も空けておく */
 const LIMIT = 65_000;

@@ -6,6 +6,7 @@ import {
 } from "../flow/core/issue-snapshot.ts";
 import { repositoryOf } from "../repository/repository.ts";
 import { directorOf } from "../repository/scope.ts";
+import { reportCaughtError } from "./coverage.ts";
 
 /** 毎時の突き合わせが読んだ、開いている Issue（GitHub を読めなかった回は、どちらも無い） */
 type OpenIssues = {
@@ -60,12 +61,24 @@ export async function publishIssues(
     stoppedUntil: null,
   };
   // 止まっている時刻はオーケストレーターが同じ行に書くので、読んでから書き直さず、1 つの文で引き継ぐ
-  await env.DB.prepare(
+  const row = await env.DB.prepare(
     `INSERT INTO issue_snapshots (repository, snapshot, read_at) VALUES (?, ?, ?)
      ON CONFLICT (repository) DO UPDATE SET read_at = excluded.read_at,
        snapshot = json_set(excluded.snapshot, '$.stoppedUntil',
-         json_extract(issue_snapshots.snapshot, '$.stoppedUntil'))`,
+         json_extract(issue_snapshots.snapshot, '$.stoppedUntil'))
+     RETURNING json_extract(snapshot, '$.stoppedUntil') AS until`,
   )
     .bind(repositoryOf(env), JSON.stringify(snapshot), readAt)
-    .run();
+    .first<{ until: number | null }>();
+  if ((row?.until ?? null) === null) await restateStopped(env);
+}
+
+/** 行が無い間に止まった時刻は書けていないので、書き直しを頼む。頼めなくても、置いた控えは使える */
+async function restateStopped(env: Env): Promise<void> {
+  try {
+    await directorOf(env).restateStopped();
+  } catch (error) {
+    console.error("見直しが止まっている時刻の書き直しを頼めませんでした", error);
+    reportCaughtError(error, "scheduled");
+  }
 }

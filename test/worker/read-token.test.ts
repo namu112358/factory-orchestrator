@@ -32,6 +32,20 @@ const fake = (
   const requested: unknown[] = [];
   const wrote: string[] = [];
   let made = 0;
+  const installationAnswer = (): Response =>
+    Response.json(
+      { id: 42, ...(opts.permissions ? { permissions: opts.permissions } : {}) },
+      { status: opts.installation ?? 200 },
+    );
+  /** トークンを作る口。頼まれた本文を残し、作るたびに違うトークンを返す */
+  const mintAnswer = (body: unknown): Response => {
+    requested.push(typeof body === "string" ? JSON.parse(body) : null);
+    made++;
+    return Response.json(
+      { token: `app-token-${made}`, expires_at: new Date(NOW + HOUR).toISOString() },
+      { status: opts.token ?? 201 },
+    );
+  };
   const fetcher = ((input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input instanceof Request ? input.url : input);
     const headers = new Headers(input instanceof Request ? input.headers : init?.headers);
@@ -42,20 +56,8 @@ const fake = (
       return Promise.resolve(Response.json([]));
     }
     asked.push(`${init?.method ?? "GET"} ${new URL(url).pathname}`);
-    if (url.endsWith("/installation"))
-      return Promise.resolve(
-        Response.json(
-          { id: 42, ...(opts.permissions ? { permissions: opts.permissions } : {}) },
-          { status: opts.installation ?? 200 },
-        ),
-      );
-    requested.push(typeof init?.body === "string" ? JSON.parse(init.body) : null);
-    made++;
     return Promise.resolve(
-      Response.json(
-        { token: `app-token-${made}`, expires_at: new Date(NOW + HOUR).toISOString() },
-        { status: opts.token ?? 201 },
-      ),
+      url.endsWith("/installation") ? installationAnswer() : mintAnswer(init?.body),
     );
   }) as typeof fetch;
   return { asked, requested, wrote, fetcher };

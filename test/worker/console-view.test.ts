@@ -5,6 +5,7 @@ import { env } from "cloudflare:workers";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import {
+  type Call,
   NOW,
   PORTS,
   call,
@@ -168,6 +169,16 @@ describe("見られるリポジトリの控え", () => {
     expect(await other.json()).toMatchObject({ repositories: [], ports: [] });
   });
 
+  it("App は入っているのに台帳に無いリポジトリを、見られるものだけ出す", async () => {
+    await seedSecret();
+    const missing = async (code: string) => {
+      const answer = await call(MODES, await signIn(code));
+      return ((await answer.json()) as { unregistered: string[] }).unregistered;
+    };
+    expect(await missing("code-a"), "台帳にある app・secret は出ない").toEqual(["acme/second"]);
+    expect(await missing("code-external")).toEqual([]);
+  });
+
   it("ログインし直して持ち越したアカウントは、前に確かめた範囲のまま。もう 1 度聞いたアカウントは、新しい範囲になる", async () => {
     await seedSecret();
     const names = async (who: { token: string; cookie: string }) =>
@@ -188,16 +199,16 @@ describe("見られるリポジトリの控え", () => {
     ]);
   });
 
-  it("期限の切れた控えは、次のログインで D1 から消える。控えの行が無ければ、何も見せない", async () => {
+  it("期限の切れた控えは、次のログインで D1 から消える。控えの行が無ければ、ログインし直させる", async () => {
     await seedSecret();
     await signIn("code-external");
     const later = NOW + 60 * 60 * 1000;
     const next = await signIn("code-a", "access-code-a", { now: later });
-    const left = await env.DB.prepare("SELECT COUNT(*) AS n FROM console_views").first();
+    const left = await env.DB.prepare("SELECT COUNT(DISTINCT id) AS n FROM console_views").first();
     expect(left).toEqual({ n: 1 });
     await env.DB.exec("DELETE FROM console_views");
     const empty = await call(PORTS, { ...next, now: later });
-    expect(await empty.json()).toMatchObject({ repositories: [], ports: [] });
+    expect(empty.status).toBe(401);
   });
 
   it("控えの表がまだ無い D1 では、ログインを断る", async () => {
@@ -209,5 +220,68 @@ describe("見られるリポジトリの控え", () => {
     } finally {
       await env.DB.exec("ALTER TABLE console_views_away RENAME TO console_views");
     }
+  });
+});
+
+describe("ログアウト", () => {
+  const leave = (who: { token: string; cookie: string }, more: Partial<Call> = {}) =>
+    call("/api/session", { ...who, method: "DELETE", body: {}, ...more });
+
+  it("Cookie と D1 の控えを消す。写してあった前の Cookie では、もう何も読めず、アカウントも持ち越せない", async () => {
+    await seedSecret();
+    const a = await signIn("code-admin", "access-y");
+    const other = await signIn("code-a");
+    const done = await leave(a);
+    expect(done.status).toBe(200);
+    expect(done.headers.get("set-cookie")).toMatch(/^__Host-factory-console=; .*Max-Age=0$/u);
+    for (const path of ["/api/me", "/api/apps", PORTS, "/api/accounts/acme/claude"]) {
+      expect((await call(path, a)).status, path).toBe(401);
+    }
+    expect((await call(PORTS, other)).status, "ほかの人のログインは切れない").toBe(200);
+    const again = await signIn("code-admin-narrow", "access-y", { cookie: a.cookie });
+    const me = (await (await call("/api/me", again)).json()) as { accounts: string[] };
+    expect(me.accounts).toEqual(["acme"]);
+  });
+
+  it("入れるアカウントが無い人も、ログインし直す前の Cookie も、ログアウトの後は使えない", async () => {
+    await seed();
+    const alone = await signIn("code-none");
+    expect((await call("/api/apps", alone)).status).toBe(200);
+    expect((await leave(alone)).status).toBe(200);
+    expect((await call("/api/apps", alone)).status).toBe(401);
+
+    const first = await signIn("code-a", "access-x");
+    const second = await signIn("code-a", "access-x", { cookie: first.cookie });
+    expect((await call(PORTS, second)).status).toBe(200);
+    expect((await call(PORTS, first)).status, "入れ替えた時に切れる").toBe(401);
+    expect((await leave(second)).status).toBe(200);
+    const rows = await env.DB.prepare("SELECT COUNT(*) AS n FROM console_views").first();
+    expect(rows).toEqual({ n: 0 });
+  });
+
+  it("ほかのサイトからと、DELETE でない要求では、ログアウトしない", async () => {
+    await seed();
+    const a = await signIn("code-a");
+    expect((await leave(a, { headers: {} })).status).toBe(403);
+    const headers = { "x-factory-console": "1", origin: "https://evil.example" };
+    expect((await leave(a, { headers })).status).toBe(403);
+    expect((await call("/api/session", a)).status).toBe(405);
+    expect((await call("/api/me", a)).status).toBe(200);
+  });
+
+  it("控えを消せなければ、断って、Cookie を残す", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    await seed();
+    const a = await signIn("code-a");
+    await env.DB.exec(
+      "CREATE TRIGGER keep_views BEFORE DELETE ON console_views BEGIN SELECT RAISE(ABORT, 'no'); END",
+    );
+    try {
+      const failed = await leave(a);
+      expect([failed.status, failed.headers.get("set-cookie")]).toEqual([503, null]);
+    } finally {
+      await env.DB.exec("DROP TRIGGER keep_views");
+    }
+    expect((await call("/api/me", a)).status).toBe(200);
   });
 });

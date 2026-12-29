@@ -8,6 +8,7 @@ import {
   createdPullNumber,
   evidenceBody,
   evidenceFits,
+  evidenceWaitMs,
   headFitsIssue,
   openPullBody,
   openPullNumber,
@@ -135,5 +136,14 @@ describe("evidenceBody（PR の Artifacts に置く証拠）", () => {
     assert.equal(evidenceFits("x".repeat(900_000)), true);
     assert.equal(evidenceFits("x".repeat(900_001)), false);
     assert.equal(evidenceFits(undefined), true);
+  });
+
+  it("一時的な失敗だけ、2 回まで置き直す", () => {
+    assert.deepEqual(
+      [0, 1, 2].map((tried) => evidenceWaitMs(500, tried)),
+      [1000, 3000, null],
+    );
+    assert.equal(evidenceWaitMs(0, 0), 1000);
+    for (const status of [403, 404, 422]) assert.equal(evidenceWaitMs(status, 0), null);
   });
 });

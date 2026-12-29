@@ -16,6 +16,7 @@ import { handleGithub, handleSignal } from "./ingest/ingest.ts";
 import { recordRejection, registryUnavailable, reject, rejectJson } from "./ingest/rejection.ts";
 import { watchDeploy } from "./reconcile/deploy-watch.ts";
 import { keepFindings } from "./reconcile/findings.ts";
+import { watchJudges } from "./reconcile/judge-watch.ts";
 import { keepPullFacts } from "./reconcile/pull-facts.ts";
 import { recordReconcile, type ReconcileResult, runReconcile } from "./reconcile/reconcile.ts";
 import { queueKind } from "./repository/core/queues.ts";
@@ -280,6 +281,15 @@ export default withCoverage({
       console.error("配った後の見張りができませんでした", error);
       reportCaughtError(error, "scheduled");
     });
+    await eachWatched(
+      env,
+      (scoped) => watchJudges(scoped, Date.now()),
+      (repository, error) => {
+        console.error("判定のチェックの見張りができませんでした", repository, error);
+        reportCaughtError(error, "scheduled");
+      },
+      skip,
+    );
     await eachWatched(
       env,
       (scoped) => keepFindings(scoped, Date.now()),

@@ -46,7 +46,7 @@ const dmNotice = (r: HumanEntryRow, id: string): DmNotice => ({
 });
 
 /** オーケストレーターが渡すもの。差し替えの口を引けるよう、env・enqueue・notify などは呼ぶたびにオーケストレーターから引く */
-export type HumanEntriesHost = {
+type HumanEntriesHost = {
   /** オーケストレーターの数える包み */
   sql: SqlExec;
   now(): number;

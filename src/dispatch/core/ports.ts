@@ -51,7 +51,7 @@ export const DEFAULT_PORTS_NAME = `${PORTS_PREFIX}DEFAULT`;
 const DEFAULT_PORTS_PER_OWNER = 3;
 
 /** owner: 小文字のログイン名（既定の口は null）・kind: 種類を分けない並びの口は null・index: 0 から */
-export type PortRef = { owner: string | null; kind: PortKind | null; index: number };
+type PortRef = { owner: string | null; kind: PortKind | null; index: number };
 
 export const DEFAULT_PORT = "default";
 
@@ -412,7 +412,7 @@ export function portOf(port: string, book: PortBook): RoutinePort | null {
  * owner: 小文字のログイン名（既定の口は null）。
  * アカウントの休みは、この 2 つの組ごとに持つ（ほかの人の同じ名前のアカウントとは混ぜない）
  */
-export type PortAccount = { owner: string | null; account: string };
+type PortAccount = { owner: string | null; account: string };
 
 /** account を書いていない口・帳面に無い口は null */
 export function portAccount(port: string, book: PortBook): PortAccount | null {
@@ -486,7 +486,7 @@ export function portSpent(retryable: boolean, portFailures: number): boolean {
   return !retryable || portFailures >= MAX_FIRE_FAILURES;
 }
 
-export type FireFailure =
+type FireFailure =
   | { kind: "rate-limited"; delaySeconds: number }
   | { kind: "error"; retryable: boolean };
 

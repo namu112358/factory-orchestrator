@@ -109,6 +109,12 @@ export const EVIDENCE_NAME = "evidence";
 export const evidenceBody = (html: string) => ({ type: "embedded_html", body: html }) as const;
 export const evidenceFits = (html = ""): boolean => html.length <= MAX_EVIDENCE;
 
+/** 置き直す前に待つ時間。Routine の `/done` を待たせるので、短く 2 回まで */
+const EVIDENCE_WAITS_MS = [1000, 3000];
+/** 証拠を置けなかったとき、置き直すまでに待つ時間。待っても変わらない断り（4xx）と、使い切ったときは null。tried: もう置き直した回数 */
+export const evidenceWaitMs = (status: number, tried: number): number | null =>
+  status === 0 || status >= 500 ? (EVIDENCE_WAITS_MS[tried] ?? null) : null;
+
 /** 証拠を置いた結果。`/done` の答えの evidence */
 export type EvidenceResult = "placed" | "failed";
 

@@ -13,20 +13,42 @@ export const visible = (column: string, bind: { id: string; account: string }): 
   `lower(${column}) IN (SELECT seen.value FROM console_views v, json_each(v.repositories) seen
      WHERE v.id = ${bind.id} AND v.account = ${bind.account})`;
 
+/** App が入っていて本人も見られるのに、台帳に無いリポジトリ（インストールの出来事が届かなかったなど） */
+export async function unregistered(
+  env: ViewEnv,
+  at: { id: string; account: string },
+): Promise<string[]> {
+  const { results } = await env.DB.prepare(
+    `SELECT seen.value AS repository FROM console_views v, json_each(v.repositories) seen
+     WHERE v.id = ?1 AND v.account = ?2
+       AND seen.value NOT IN (SELECT lower(repository) FROM repositories)
+     ORDER BY seen.value`,
+  )
+    .bind(at.id, at.account)
+    .all<{ repository: string }>();
+  return results.map((row) => row.repository);
+}
+
 type Saved = {
   /** アカウントごとの、今 GitHub に聞いたリポジトリ */
   repositories: ReadonlyMap<string, Seen>;
   /** 前の控えから、確かめ直さずに持ち越すアカウント */
   carried: { from: string; accounts: readonly string[] } | null;
+  /** 入れ替える前の控え。残すと、ログアウトしても、前の Cookie が期限まで使える */
+  replaced: string | null;
   now: number;
   exp: number;
 };
+
+/** 入れるアカウントが無い人にも置く、ログインの印の行（アカウントの名前にはならない字） */
+const SIGNED_IN = "*";
 
 /** 控えを置いて、その ID を返す */
 export async function saveView(env: ViewEnv, saved: Saved): Promise<string> {
   const id = crypto.randomUUID();
   const { carried, exp } = saved;
-  const fresh = [...saved.repositories].map(([account, seen]) =>
+  const signedIn: [string, Seen] = [SIGNED_IN, { repositories: [], admin: [] }];
+  const fresh = [signedIn, ...saved.repositories].map(([account, seen]) =>
     env.DB.prepare(
       `INSERT INTO console_views (id, account, repositories, admin_repositories, expires_at)
        VALUES (?, ?, ?, ?, ?)`,
@@ -42,6 +64,19 @@ export async function saveView(env: ViewEnv, saved: Saved): Promise<string> {
     env.DB.prepare("DELETE FROM console_views WHERE expires_at <= ?").bind(saved.now),
     ...fresh,
     ...kept,
+    env.DB.prepare("DELETE FROM console_views WHERE id = ?").bind(saved.replaced ?? ""),
   ]);
   return id;
+}
+
+/** 控えが残っているか（ログアウトすると消える） */
+export async function hasView(env: ViewEnv, id: string): Promise<boolean> {
+  const row = await env.DB.prepare("SELECT 1 FROM console_views WHERE id = ? LIMIT 1")
+    .bind(id)
+    .first();
+  return row !== null;
+}
+
+export async function removeView(env: ViewEnv, id: string): Promise<void> {
+  await env.DB.prepare("DELETE FROM console_views WHERE id = ?").bind(id).run();
 }

@@ -1,10 +1,13 @@
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
+import { cn } from "cn";
 import { type ReactNode, useState } from "react";
 import * as v from "valibot";
 
 import { AccountOnly } from "@/components/account-only";
+import { AddRepository, NotInstalled } from "@/components/add-repository";
 import { QueryErrorNote } from "@/components/error-note";
+import { InstalledNote, RereadInstalled } from "@/components/installed-note";
 import { PortRow } from "@/components/port-row";
 import { RegisterDialog } from "@/components/register-dialog";
 import { RepositoryDetail } from "@/components/repository-detail";
@@ -32,8 +35,16 @@ const strayPorts = (ports: readonly Port[], repositories: readonly string[]): Po
 function Repositories({ account }: Readonly<{ account: string }>) {
   const ports = useQuery(portsQuery(account));
   const modes = useQuery(modesQuery(account));
+  const { repository: asked } = Route.useSearch();
+  const chosen = viewsOf(ports.data, modes.data)?.some((view) => view.name === asked) === true;
   return (
     <>
+      {/* 狭い画面で 1 つの詳細だけを出している間は、一覧のためのボタンを出さない */}
+      <div className={cn("flex-wrap justify-end gap-2", chosen ? "hidden @3xl/main:flex" : "flex")}>
+        <RereadInstalled account={account} />
+        <AddRepository account={account} />
+      </div>
+      <NotInstalled />
       <QueryErrorNote error={modes.error} />
       <QueryErrorNote error={ports.error} />
       {(ports.isPending || modes.isPending) && (
@@ -42,6 +53,7 @@ function Repositories({ account }: Readonly<{ account: string }>) {
       {ports.data !== undefined && (
         <Notices ready={ports.data.ready} registered={ports.data.registered} />
       )}
+      <InstalledNote names={modes.data?.unregistered ?? []} />
       <Panes account={account} ports={ports.data} modes={modes.data} />
       {ports.data !== undefined && (
         <StrayPorts

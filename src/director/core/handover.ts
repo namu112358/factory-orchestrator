@@ -16,6 +16,14 @@ type Taken =
   | { type: "end-run"; issue: number; run: number; end: "pr-created"; at: number }
   | { type: "bind-pr"; issue: number; run: number; pr: number };
 
+type Head = { pr: number; firstSeenAt: number };
+
+/** その PR を初めて見た時刻（頭の commit をまだ覚えていなければ、今） */
+function firstSeenAt(heads: readonly Head[], pr: number, now: number): number {
+  const seen = heads.filter((h) => h.pr === pr).map((h) => h.firstSeenAt);
+  return seen.length === 0 ? now : Math.min(...seen);
+}
+
 /**
  * PR を開いた実装の回が、まだ終わりを知らせない間は、PR をその回に任せる（直しも Ready もしない。holdingDue まで）。
  * その回が着手した後に初めて見た PR なら、見てから HANDOVER_GRACE_MS で自動で引き取る: 回を pr-created で終えて PR を結ぶ
@@ -28,17 +36,17 @@ export function handover(o: {
   issue: number;
   run: Run | null;
   pr: number | null;
-  heads: readonly { pr: number; firstSeenAt: number }[];
+  heads: readonly Head[];
   now: number;
 }): { holdingDue: number | null; actions: Taken[] } {
   const { issue, run: r, pr, now } = o;
   if (r === null || pr === null || r.end !== null || r.job !== "implement") {
     return { holdingDue: null, actions: [] };
   }
-  const seen = o.heads.filter((h) => h.pr === pr).map((h) => h.firstSeenAt);
-  const seenAt = seen.length === 0 ? now : Math.min(...seen);
-  if (seenAt < (r.claimedAt ?? r.requestedAt)) {
-    const due = Math.max(r.claimedAt ?? r.requestedAt, r.aliveAt ?? 0) + AI_DEADLINE_MS;
+  const seenAt = firstSeenAt(o.heads, pr, now);
+  const startedAt = r.claimedAt ?? r.requestedAt;
+  if (seenAt < startedAt) {
+    const due = Math.max(startedAt, r.aliveAt ?? 0) + AI_DEADLINE_MS;
     return { holdingDue: now < due ? due : null, actions: [] };
   }
   const at = seenAt + HANDOVER_GRACE_MS;

@@ -71,6 +71,27 @@ describe("起動を始める（beginFire）", () => {
     });
   });
 
+  it("借りの終わりちょうどに同じ依頼が届くと、待たせずに始めて借りを取り直す", async () => {
+    const { f, request, begunAt } = await begun(14003);
+    vi.setSystemTime(begunAt + FIRE_LEASE_MS);
+    expect(await f.stub.beginFire(request)).toMatchObject({ go: true, port: "default" });
+    expect(await fireRow(f)).toMatchObject({
+      status: "pending",
+      lease_until: begunAt + 2 * FIRE_LEASE_MS,
+    });
+  });
+
+  it("待つ終わりの時刻が無い pending の行は、待たせずに始める", async () => {
+    const { f, request, begunAt } = await begun(14004);
+    // 今のコードは pending の行にいつも時刻を書くので、行を直に書き換えて作る
+    await runInDurableObject(f.stub, (_instance, s) => {
+      s.storage.sql.exec("UPDATE fires SET lease_until = NULL");
+    });
+    expect(await fireRow(f)).toMatchObject({ status: "pending", lease_until: null });
+    expect(await f.stub.beginFire(request)).toMatchObject({ go: true, port: "default" });
+    expect(await fireRow(f)).toMatchObject({ lease_until: begunAt + FIRE_LEASE_MS });
+  });
+
   it("待つ長さの上限を過ぎた依頼は、アラームより先に届いても、始めずに failed を返す", async () => {
     const { f, request, begunAt } = await begun(14002);
     // アラームは鳴らさず、時計だけを進める

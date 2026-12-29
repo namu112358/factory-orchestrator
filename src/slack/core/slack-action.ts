@@ -34,7 +34,7 @@ function sameText(a: string, b: string): boolean {
 }
 
 /** HMAC-SHA256 の 16 進（小文字）。src/<モジュール>/core/ は実行環境を読まないので、Worker が Web Crypto で渡す */
-export type HmacHex = (secret: string, message: string) => Promise<string>;
+type HmacHex = (secret: string, message: string) => Promise<string>;
 
 /**
  * `v0=HMAC-SHA256(secret, "v0:{timestamp}:{body}")` を、時間の差が出ない比べ方で確かめる。now はミリ秒。

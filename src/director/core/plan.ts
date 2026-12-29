@@ -24,7 +24,8 @@ import type { Owners } from "../../dispatch/core/slot.ts";
  * 整えの後の待ちに進む）。
  *
  * オーケストレーターが出す人待ちは、同じ理由・回・頭の commit で人が解いたものを、出し直さない。原因がもう今の姿に無ければ出さない。
- * 同じ頭の commit に、直しを 2 度頼まない。GitHub の時刻と Worker の時計は比べない（例外は、開き直した PR の見分け。pullPhase）。
+ * 同じ頭の commit に、直しを 2 度頼まない（例外は、題と本文のチェックだけを理由に頼んだ回。reassess.ts の fixNext）。
+ * GitHub の時刻と Worker の時計は比べない（例外は、開き直した PR の見分け。pullPhase）。
  */
 import { JOB_DEF, WAIT_DEF } from "../../flow/core/flow.ts";
 import { LABELS, type LabelFlags, labelFlags } from "../../flow/core/labels.ts";
@@ -51,14 +52,14 @@ import { handover } from "./handover.ts";
 import { LABEL_SINK, type Sink, type Stake, type Write, writesOf } from "./label-of.ts";
 import { liveRun } from "./live-run.ts";
 import { autoPick, blockedStart, excludedStart, linkedPlan, nextWork } from "./next-work.ts";
-import { failed, halted, headChanged, passed, noLongerPassing } from "./pull-state.ts";
-import { fixNext, makesPull } from "./reassess.ts";
+import { failingOf, halted, headChanged, passed, noLongerPassing } from "./pull-state.ts";
+import { bodyMark, fixNext, makesPull } from "./reassess.ts";
 import { type Requested, requeueStep, type RequeueWrite } from "./requeue.ts";
 
 /**
  * 台帳の回の行（時刻はどれも Worker の時計）。firedAt: `/fire` が受けた時刻。pr・sha: 頼んだときの PR と頭の commit（直しの回数を
  * 今の PR について数え、同じ頭に直しを 2 度頼まないため）。madePr: PR を作って終えた実装の回が作った PR（/done が渡さなければ、
- * その後に最初に見た開いた PR を結ぶ）。「今の PR」は、これで決める
+ * その後に最初に見た開いた PR を結ぶ）。「今の PR」は、これで決める。bodyOnly: 題と本文のチェックの失敗だけを理由に頼んだ
  */
 export type RunRow = {
   run: number;
@@ -73,6 +74,7 @@ export type RunRow = {
   end: RunEnd | null;
   endedAt: number | null;
   madePr: number | null;
+  bodyOnly?: boolean;
 };
 
 /**
@@ -159,7 +161,7 @@ const humanReleasable = (reason: WaitReason): boolean => WAIT_DEF[reason].humanR
  * 解いた人待ちの入った時刻。Write は GitHub に書く差分（label-of.ts）
  */
 export type PlanAction =
-  | { type: "fire"; issue: number; run: number; job: Job; pr: number | null; sha: string | null }
+  | ({ type: "fire"; issue: number } & Pick<RunRow, "run" | "job" | "pr" | "sha" | "bodyOnly">)
   | {
       type: "end-run";
       issue: number;
@@ -670,7 +672,7 @@ function pullPhase(
   const head = pull.headSha;
   // raise は決めるだけ（書かない）なので、先に当たったものだけを使う
   const halt = halted(pull.ci) || halted(pull.review) ? raise("check-halted", null, head) : null;
-  const next = fixNext(runs, failed(pull), pull);
+  const next = fixNext(runs, failingOf(pull), pull);
   // 上限の人待ちを人が同じ頭で解いた後は、直しを頼む
   const limited = next?.limit ? raise("fix-limit", null, head) : null;
   const fix = limited ?? (next && { phase: "fix-wait" as const, job: next.job });
@@ -712,7 +714,8 @@ function fireOf(job: Job | null, ledger: Ledger, obs: Observed): PlanAction[] {
   const pull = obs.pull?.state === "open" ? obs.pull : null;
   const pr = PULL_JOBS.has(job) ? (pull?.number ?? null) : null;
   const sha = pull?.headSha ?? null;
-  return [{ type: "fire", issue: obs.issue, run: nextRun(ledger), job, pr, sha }];
+  const mark = bodyMark(job, ledger.runs, pull);
+  return [{ type: "fire", issue: obs.issue, run: nextRun(ledger), job, pr, sha, ...mark }];
 }
 
 /** 1 つの Issue を決める。関門をまたいで数えるのは planAll。書くことは、今の姿との差分だけ（label-of.ts） */

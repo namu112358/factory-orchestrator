@@ -25,7 +25,7 @@ type AssignRecord = {
 export type IssueOwners = { marker: string | null; runOwner: string | null };
 
 /** オーケストレーターが渡すもの */
-export type OwnerStoreHost = {
+type OwnerStoreHost = {
   /** オーケストレーターの数える包み */
   sql: SqlExec;
   enqueue(record: AssignRecord): void;

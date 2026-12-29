@@ -4,7 +4,7 @@
  */
 
 /** パスをこれに丸める */
-export type Port =
+type Port =
   | "github"
   | "signal"
   | "claim"
@@ -42,9 +42,9 @@ export type RejectReason =
   | "unknown"; //         断ったが、理由の印が無い（受け口の書き漏れ）
 
 /** 値は持たない */
-export type KeyKind = "header" | "bearer" | "authorization-other" | "signature" | "none";
+type KeyKind = "header" | "bearer" | "authorization-other" | "signature" | "none";
 
-export type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | "HEAD" | "OPTIONS" | "OTHER";
+type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | "HEAD" | "OPTIONS" | "OTHER";
 
 /** 1 分（ミリ秒）。同じ分・口・メソッド・状態・理由・鍵の種類は 1 行にまとめて数える */
 export const REJECTION_BUCKET_MS = 60_000;
@@ -109,7 +109,7 @@ export function isRejection(status: number): boolean {
 }
 
 /** rejected_requests の 1 行の鍵 */
-export type RejectionKey = {
+type RejectionKey = {
   minute: number;
   port: Port;
   method: Method;

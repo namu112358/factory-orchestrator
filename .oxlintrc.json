@@ -66,9 +66,10 @@
     // jsPlugins で動かす（Oxlint に同じ規則が無いため）
     "regexp/no-super-linear-backtracking": "error",
     "regexp/no-super-linear-move": "error",
-    // 型を使うルールは上の 5 つだけにする（ほかを入れるかは件数を見て別に決める）。categories で入るものを切る
+    // SonarQube Cloud の S6551（中身の分からない値を文字列にすると "[object Object]" になりうる）と同じ種類を止める
+    "typescript/no-base-to-string": "error",
+    // 型を使うルールは上の 6 つだけにする（ほかを入れるかは件数を見て別に決める）。categories で入るものを切る
     "typescript/no-array-delete": "off",
-    "typescript/no-base-to-string": "off",
     "typescript/no-duplicate-type-constituents": "off",
     "typescript/no-for-in-array": "off",
     "typescript/no-implied-eval": "off",
@@ -110,7 +111,9 @@
     "max-params": ["error", { "max": 4 }],
     "max-nested-callbacks": ["error", { "max": 4 }],
     "require-unicode-regexp": "error",
-    "require-await": "error"
+    "require-await": "error",
+    // SonarQube Cloud の S3358 と同じ種類を push の前に止める。unicorn の同じ名前の規則は、括弧を付けた入れ子を通すので使わない
+    "eslint/no-nested-ternary": "error"
   },
   "overrides": [
     // .claude/ のフックは試しに使っている仕組みのファイルで、この直しでは変えない
@@ -144,7 +147,10 @@
         ],
         "max-depth": ["error", { "max": 3 }],
         "max-params": ["error", { "max": 4 }],
-        "max-nested-callbacks": ["error", { "max": 4 }]
+        "max-nested-callbacks": ["error", { "max": 4 }],
+        // テストの指摘は SonarQube Cloud に残っておらず、当たるのは害の無い形（String(init.body) など）だけ
+        "eslint/no-nested-ternary": "off",
+        "typescript/no-base-to-string": "off"
       }
     },
     // これ以上は大きくできない。小さくしたら上限も下げる。ファイルを割るときは同じ PR で例外の行も消す
