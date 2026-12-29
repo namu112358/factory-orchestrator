@@ -1,5 +1,4 @@
 import { parseFacts } from "./core/modes.ts";
-import { isAdmin } from "./core/ports-input.ts";
 import {
   cannotTurnOn,
   parseTrunkChange,
@@ -8,6 +7,7 @@ import {
   type TrunkChange,
   trunkOf,
 } from "./core/trunk.ts";
+import { managedBy, whenManaged } from "./managers.ts";
 import { type ApiAnswer, type PortsEnv, refuse } from "./ports-api.ts";
 import type { Session } from "./session.ts";
 import { MALFORMED, rowNamed, whenReady, writeSetting } from "./settings-store.ts";
@@ -16,7 +16,7 @@ import { visible } from "./view.ts";
 /**
  * Trunk 向けの機能と、マージの列に Trunk を使うか（台帳の settings の TRUNK_*・MERGE_QUEUE_CHECK）を、リポジトリごとに入・切する（docs/design/console.md の
  * 「Trunk 向けの機能を入・切する」）。見るのは、そのリポジトリを GitHub で見られる人、変えるのは、マージの守りに関わるので、
- * 管理する人（CONSOLE_ADMINS）だけ
+ * 管理する人（managers.ts）だけ
  */
 type Row = {
   repository: string;
@@ -49,15 +49,23 @@ async function rowsOf(env: PortsEnv, who: Session, account: string): Promise<Row
 
 export const listTrunk = (env: PortsEnv, who: Session, account: string): Promise<ApiAnswer> =>
   whenReady(async () => {
-    const [rows, base] = await Promise.all([rowsOf(env, who, account), baseOf(env, account)]);
+    const [rows, base, manages] = await Promise.all([
+      rowsOf(env, who, account),
+      baseOf(env, account),
+      managedBy(env, who, account),
+    ]);
     return {
       status: 200,
       body: {
-        admin: isAdmin(env.CONSOLE_ADMINS, who.login),
         // 設定の中身は返さない（ここに要らない値が入っている）
         repositories: rows.map(({ settings, ...shown }) => {
           const { features, otherQueue } = trunkOf(settings, base);
-          return { ...shown, features, other_queue: otherQueue };
+          return {
+            ...shown,
+            admin: manages(shown.repository),
+            features,
+            other_queue: otherQueue,
+          };
         }),
       },
     };
@@ -131,16 +139,15 @@ async function change(
   return store(env, who, { row, turn, stopsAuto: stopsAutoMerge(features, asked), now });
 }
 
-export async function changeTrunk(
+export const changeTrunk = (
   env: PortsEnv,
   who: Session,
   account: string,
   given: { body: unknown; now: number },
-): Promise<ApiAnswer> {
-  if (!isAdmin(env.CONSOLE_ADMINS, who.login)) {
-    return refuse(403, "Trunk 向けの機能を入・切できるのは、管理する人だけです");
-  }
-  const asked = parseTrunkChange(given.body);
-  if (asked === null) return refuse(400, "切り替えの中身の形が合いません");
-  return await whenReady(() => change(env, who, account, { asked, now: given.now }));
-}
+): Promise<ApiAnswer> =>
+  whenManaged(env, who, account, {
+    asked: parseTrunkChange(given.body),
+    malformed: "切り替えの中身の形が合いません",
+    refused: "Trunk 向けの機能を入・切できるのは、管理する人だけです",
+    run: (asked) => change(env, who, account, { asked, now: given.now }),
+  });

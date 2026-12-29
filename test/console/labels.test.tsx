@@ -25,10 +25,10 @@ const KEY = {
 };
 const LABELS = "/api/accounts/acme/labels";
 const writes = (over: Record<string, unknown> = {}, admin = true) => ({
-  admin,
   repositories: [
     {
       repository: "Acme/app",
+      admin,
       mode: "live",
       write: null,
       model: null,
@@ -47,8 +47,7 @@ const version = (id: number, instructions: string) => ({
   changed_at: 1_800_000_000_000 + id * 60_000,
 });
 const instructions = (versions: readonly unknown[] = [], admin = true) => ({
-  admin,
-  repositories: [{ repository: "Acme/app", versions }],
+  repositories: [{ repository: "Acme/app", admin, versions }],
 });
 const labelsApi = () =>
   adminApi().on(`GET ${LABELS}`, writes()).on(`GET ${INSTRUCTIONS}`, instructions());

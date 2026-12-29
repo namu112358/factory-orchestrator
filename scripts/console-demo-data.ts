@@ -19,15 +19,38 @@ export const DEMO_SECOND = "demo-second";
 
 export type Row = readonly [sql: string, ...values: (string | number | null)[]];
 
-const port = (repository: string, kind: string, tail: string, keyId: string): Row => [
+type Person = readonly [login: string, label: string];
+
+const port = (keyId: string, kind: string, tail: string, [login, label]: Person): Row => [
   `INSERT INTO fire_ports (account, login, repository, kind, slot, label, key_id, wrapped_key, iv,
      ciphertext, token_tail, updated_at, updated_by)
-   VALUES ('acme', 'demo-user', ?, ?, 0, 'work', ?, 'demo', 'demo', 'demo', ?, ?, 'demo-user')`,
-  repository,
+   VALUES ('acme', ?1, 'acme/app', ?2, 0, ?3, ?4, 'demo', 'demo', 'demo', ?5, ?6, ?1)`,
+  login,
   kind,
+  label,
   keyId,
   tail,
   AT,
+];
+
+/** 2 人めは、登録ごとに Claude のアカウントが違う。長いメールアドレスは、狭い画面で折り返す */
+const ports = (keyId: string): Row[] => [
+  port(keyId, "refine", "AB12", ["demo-user", "work"]),
+  port(keyId, "implement", "CD34", ["demo-user", "work"]),
+  port(keyId, "refine", "JK90", ["demo-partner", "spare"]),
+  port(keyId, "implement", "LM12", [
+    "demo-partner",
+    "demo-partner.with-a-very-long-address@accounts.example.com",
+  ]),
+];
+
+/** 起動したのに、仕事を取りに来なかった口。30 日より前の起動は画面に出ないので、時刻は今から数える */
+const unclaimedFire = (now: number): Row => [
+  `INSERT INTO routine_fire_attempts (repository, id, issue, run, job, result, http_status,
+     called_at, port)
+   VALUES ('acme/app', 'demo-unclaimed', 24, 1, 'implement', 'fired', 200, ?,
+     'login:demo-user/implement')`,
+  now - 60 * 60_000,
 ];
 
 const labelRun = (issue: number, result: string, labels: string): Row => [
@@ -199,8 +222,8 @@ export const demoRows = (key: { keyId: string; publicJwk: string }, now: number)
     AT,
   ],
   facts(now),
-  port("acme/app", "refine", "AB12", key.keyId),
-  port("acme/app", "implement", "CD34", key.keyId),
+  ...ports(key.keyId),
+  unclaimedFire(now),
   ...checked("acme/app", 30, 4),
   // 合否のチェックだけが届かない（レビューは届く）
   ...checked("acme/website", 8, 3),

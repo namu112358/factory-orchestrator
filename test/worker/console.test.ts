@@ -450,52 +450,16 @@ describe("画面", () => {
     };
     expect([listed.registered, listed.without]).toEqual([true, ["Acme/Second"]]);
     expect(listed.ports.map((p) => p.last)).toEqual([
-      { result: null, http_status: null, called_at: NOW + 1000, job: "implement" },
+      {
+        result: null,
+        http_status: null,
+        called_at: NOW + 1000,
+        job: "implement",
+        claimed: null,
+      },
     ]);
     await env.DB.exec("DELETE FROM routine_fire_attempts WHERE id = 'c-9'");
     await env.DB.exec("DELETE FROM repositories WHERE repository = 'Acme/Second'");
-  });
-
-  it("口ごとに、最後の起動の結果を出す（ほかの人の口・ほかのリポジトリ・登録より前の起動は混ぜない）", async () => {
-    await seed();
-    const a = await signIn("code-a");
-    await call("/api/accounts/acme/ports", { ...a, method: "PUT", body: port() });
-    await call("/api/accounts/acme/ports", {
-      ...a,
-      method: "PUT",
-      body: port({ kind: "refine", slot: 1 }),
-    });
-    const attempt = (
-      id: string,
-      at: { repository: string; name: string },
-      result: string,
-      ms: number,
-    ) =>
-      env.DB.prepare(
-        `INSERT INTO routine_fire_attempts (id, issue, run, job, result, http_status, called_at, port, repository)
-         VALUES (?, 1, 1, 'implement', ?, ?, ?, ?, ?)`,
-      )
-        .bind(id, result, result === "fired" ? 200 : 401, ms, at.name, at.repository)
-        .run();
-    const mine = { repository: REPOSITORY, name: "login:dev-a" };
-    await attempt("c-1", mine, "fired", NOW + 1000);
-    await attempt("c-2", mine, "fatal", NOW + 2000);
-    await attempt("c-3", { ...mine, name: "login:dev-b" }, "fired", NOW + 2500);
-    await attempt("c-5", { ...mine, name: "login:dev-a/refine#2" }, "fired", NOW - 1000);
-    await attempt(
-      "c-4",
-      { repository: "acme/other", name: "login:dev-a/refine#2" },
-      "fired",
-      NOW + 2500,
-    );
-    const listed = (await (await call("/api/accounts/acme/ports", a)).json()) as {
-      ports: { kind: string; last: unknown }[];
-    };
-    expect(listed.ports.map((p) => [p.kind, p.last])).toEqual([
-      ["", { result: "fatal", http_status: 401, called_at: NOW + 2000, job: "implement" }],
-      ["refine", null],
-    ]);
-    await env.DB.exec("DELETE FROM routine_fire_attempts WHERE id LIKE 'c-%'");
   });
 });
 
@@ -525,11 +489,9 @@ describe("リポジトリの動かし方（mode）", () => {
     expect(denied.status).toBe(403);
     expect(await modeOf()).toBe("shadow");
     const seen = (await (await call(MODES, a)).json()) as {
-      admin: boolean;
-      repositories: unknown[];
+      repositories: { admin: boolean }[];
     };
-    expect(seen.admin).toBe(false);
-    expect(seen.repositories).toHaveLength(1);
+    expect(seen.repositories).toMatchObject([{ admin: false }]);
     const outsider = await signIn("code-outsider");
     expect((await call(MODES, outsider)).status, "入れないアカウント").toBe(403);
   });

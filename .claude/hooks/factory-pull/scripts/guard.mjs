@@ -31,6 +31,12 @@ const REMOTE = /[/:](?<name>[\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/u;
 /** @param {string} url */
 export const nameOfRemote = (url) => REMOTE.exec(url.trim())?.groups?.name;
 
+/**
+ * Worker の URL の根元。環境の値に、リポジトリの頭（`/r/<owner>/<name>`）まで入れてあることがある
+ * @param {string} url
+ */
+export const workerRoot = (url) => url.replace(/(?:\/r\/[^/]+\/[^/]+)?\/?$/u, "");
+
 /** @param {string} dir */
 const readOrigin = (dir) =>
   spawnSync("/usr/bin/git", ["-C", dir, "remote", "get-url", "origin"], { encoding: "utf8" }).stdout ?? "";
@@ -45,7 +51,7 @@ const ASK_TIMEOUT_MS = 5_000;
  * @param {typeof fetch} send
  */
 async function isInstalled(worker, repository, send) {
-  const response = await send(`${worker.replace(/\/$/u, "")}/r/${repository}/installed`, {
+  const response = await send(`${workerRoot(worker)}/r/${repository}/installed`, {
     redirect: "error",
     signal: AbortSignal.timeout(ASK_TIMEOUT_MS),
   });

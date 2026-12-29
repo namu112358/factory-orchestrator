@@ -11,11 +11,11 @@ const LIMITS = "/api/accounts/acme/limits";
 const STATUS = "/api/accounts/acme/status";
 
 const limitsAnswer = (over: Record<string, unknown> = {}, row: Record<string, unknown> = {}) => ({
-  admin: true,
   total: null,
   repositories: [
     {
       repository: "Acme/app",
+      admin: true,
       limits: { implement: 3, "refine-scope": 2, "refine-priority": 1 },
       changed_by: null,
       changed_at: null,
@@ -151,7 +151,7 @@ describe("同時に進める Issue の数", () => {
   });
 
   it("管理しない人には、今の件数と上限だけを出す。数を読めなくても、起動用 API と動かし方は使える", async () => {
-    const fake = api().on(`GET ${LIMITS}`, limitsAnswer({ admin: false }));
+    const fake = api().on(`GET ${LIMITS}`, limitsAnswer({}, { admin: false }));
     await openAt("/");
     expect(await screen.findByText("既定 3 件")).toBeTruthy();
     expect(screen.queryByRole("combobox")).toBeNull();
@@ -166,7 +166,7 @@ describe("同時に進める Issue の数", () => {
 describe("自分の上限", () => {
   it("管理しない人も選べる。増えるときだけ確かめてから送る", async () => {
     const fake = api()
-      .on(`GET ${LIMITS}`, limitsAnswer({ admin: false }))
+      .on(`GET ${LIMITS}`, limitsAnswer({}, { admin: false }))
       .on(`GET ${OWN}`, ownAnswer(null))
       .on(`PUT ${OWN}`, { changed: true, limit: 5 });
     await openAt("/");
