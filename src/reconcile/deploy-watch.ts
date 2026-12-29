@@ -1,5 +1,5 @@
 import { isShadow } from "../director/contract.ts";
-import { CONSULT_GUIDE, JOB_GUIDES } from "../flow/guides.ts";
+import { CONSULT_GUIDE, ENTRY_GUIDE, JOB_GUIDES } from "../flow/guides.ts";
 import { repositoryOf } from "../repository/repository.ts";
 import { type SkipRepository, watchedScopes } from "../repository/scope.ts";
 import { type DeployNotice, deployNoticeId } from "../slack/core/deploy-notice.ts";
@@ -127,7 +127,7 @@ const watchRow = (db: D1Database, worker: string, watch: DeployWatch): D1Prepare
 
 /** 手順書が変わった配布を見分けるための指紋。どこが変わったかは、commit の差分で見る */
 async function guidesPrint(): Promise<string> {
-  const text = new TextEncoder().encode(JSON.stringify([JOB_GUIDES, CONSULT_GUIDE]));
+  const text = new TextEncoder().encode(JSON.stringify([JOB_GUIDES, CONSULT_GUIDE, ENTRY_GUIDE]));
   return new Uint8Array(await crypto.subtle.digest("SHA-256", text)).toHex().slice(0, 16);
 }
 
