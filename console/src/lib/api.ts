@@ -19,6 +19,8 @@ const lastSchema = v.object({
   job: v.string(),
   /** 起動したセッションが仕事を取りに来たか。null は、まだ分からない */
   claimed: v.nullable(v.boolean()),
+  /** Routine に貼った指示文が古いか。古いままでも起動はできる */
+  outdated: v.boolean(),
 });
 
 const portSchema = v.object({
@@ -59,7 +61,7 @@ const toolSchema = v.object({
 export type Tool = v.InferOutput<typeof toolSchema>;
 
 /** 見ている人が、そのリポジトリの設定を変えられるか */
-const admin = v.boolean();
+export const admin = v.boolean();
 
 const repositorySchema = v.object({
   repository: v.string(),
@@ -374,7 +376,7 @@ export const isUnreachable = (error: Error | null): boolean => error instanceof 
 
 type Send = { method: "PUT" | "POST" | "PATCH" | "DELETE"; body: unknown };
 
-async function request(path: string, send?: Send): Promise<unknown> {
+export async function request(path: string, send?: Send): Promise<unknown> {
   // Access の期限が切れると、別のドメインへの転送が返る。追うと通信の失敗と区別できなくなる。この API は転送を返さない
   const init: RequestInit =
     send === undefined
@@ -400,7 +402,10 @@ async function request(path: string, send?: Send): Promise<unknown> {
   );
 }
 
-const accountPath = (account: string, name: string): string =>
+/** GitHub のアカウント（個人か組織）の名前 */
+export type Account = string;
+
+export const accountPath = (account: Account, name: string): string =>
   `/api/accounts/${encodeURIComponent(account)}/${name}`;
 
 /** 名指しが無ければ、既定の GitHub App でのログイン */

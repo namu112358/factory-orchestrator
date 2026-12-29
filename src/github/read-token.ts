@@ -22,6 +22,7 @@ import {
   pkcs8Of,
   readTokenRequest,
 } from "./core/app-token.ts";
+import type { TokenSource } from "./core/rate-limit.ts";
 
 export type ReadTokenEnv = {
   GITHUB_READ_TOKEN?: string;
@@ -88,16 +89,19 @@ export const appClient = (
 ): GithubClient =>
   githubClient({ token, fetcher, userAgent: "routines-metrics", baseUrl: target.api, timeoutMs });
 
-/** 1 回呼んだ答え。2xx でなければ json は undefined、届かなければ status は 0（答えの本文はログに出さない） */
+/**
+ * 1 回呼んだ答え。2xx でなければ json は undefined で、断られた答えの本文は refused に入れる（そのままログに出さず、要る欄だけを読む）。
+ * 届かなければ status は 0
+ */
 export async function answerOf(
   call: () => Promise<{ status: number; data: unknown }>,
-): Promise<{ status: number; json: unknown }> {
+): Promise<{ status: number; json: unknown; refused?: unknown }> {
   try {
     const { status, data } = await call();
     return { status, json: data };
   } catch (error) {
-    const status = error instanceof RequestError ? (error.response?.status ?? 0) : 0;
-    return { status, json: undefined };
+    const response = error instanceof RequestError ? error.response : undefined;
+    return { status: response?.status ?? 0, json: undefined, refused: response?.data };
   }
 }
 
@@ -268,20 +272,38 @@ async function cachedToken(
   return made.token;
 }
 
+export type SourcedToken = {
+  token: string | undefined;
+  source: TokenSource;
+  /** App の値があるのにトークンを作れず、個人のトークンに倒した（作れるようになれば App に戻る） */
+  fellBack: boolean;
+};
+
 /**
- * GitHub を読むトークン。App の値が片方だけ・トークンを作れないときは GITHUB_READ_TOKEN に倒す（それも無ければ undefined）
+ * GitHub を読むトークンと、その出所。App の値が片方だけ・トークンを作れないときは GITHUB_READ_TOKEN に倒す。
+ * それも無ければ token は undefined（App の値があれば、次に読めるのは App なので、出所は app）
  */
-export async function readToken(
+export async function sourcedReadToken(
   env: ReadTokenEnv,
   fetcher: typeof fetch,
   now: number = Date.now(),
-): Promise<string | undefined> {
+): Promise<SourcedToken> {
   const fallback = env.GITHUB_READ_TOKEN || undefined;
   const app = appOf(env);
-  if (app === null) return fallback;
+  if (app === null) return { token: fallback, source: "personal", fellBack: false };
   const scope: TokenScope = (installation) => readTokenRequest(app.repository, installation);
-  return (await cachedToken({ app, use: "read", scope }, fetcher, now)) ?? fallback;
+  const token = await cachedToken({ app, use: "read", scope }, fetcher, now);
+  if (token === null && fallback !== undefined)
+    return { token: fallback, source: "personal", fellBack: true };
+  return { token: token ?? undefined, source: "app", fellBack: false };
 }
+
+/** GitHub を読むトークン（sourcedReadToken）。無ければ undefined */
+export const readToken = async (
+  env: ReadTokenEnv,
+  fetcher: typeof fetch,
+  now: number = Date.now(),
+): Promise<string | undefined> => (await sourcedReadToken(env, fetcher, now)).token;
 
 export type WriteTokenEnv = ReadTokenEnv & { GITHUB_WRITE_TOKEN?: string };
 

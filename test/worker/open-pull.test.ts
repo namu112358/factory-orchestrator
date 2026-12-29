@@ -25,6 +25,12 @@ afterEach(() => {
 
 const REPO = FAKE_REPOSITORY;
 
+/** PR を作るトークンに求める範囲（1 つのリポジトリの、PR の書き込みと中身の読み取りだけ） */
+const PR_TOKEN = {
+  repositories: [REPO.split("/")[1]],
+  permissions: { pull_requests: "write", contents: "read" },
+};
+
 type Fake = {
   asked: string[];
   /** POST /pulls に送られた本文 */
@@ -64,21 +70,23 @@ const isPrToken = (init: RequestInit): boolean =>
   /^(?:bearer|token) pr-token$/iu.test(new Headers(init.headers).get("authorization") ?? "");
 
 /**
- * 偽の GitHub。pulls: POST /pulls の status（201 なら number 77 の PR を作る）・open: 同じブランチの開いた PR の番号・
+ * 偽の GitHub。pulls: POST /pulls の status（201 なら number 77 の PR を作る）・refusal: 断るときの本文・open: 同じブランチの開いた PR の番号・
  * unreadable: 開いた PR の一覧を読めない（500）・
  * unassignable: 担当者に足せない（本物と同じに、201 で、足せない人を外した担当者を返す）・
  * artifact: PUT /pulls/{n}/artifacts/{name} の status（並べると 1 回ずつ使い、最後のものを続ける）・pushers: ブランチに push した人（新しい順。無ければ、読めない）・
- * holders: Issue の番号ごとの担当者
+ * holders: Issue の番号ごとの担当者・compare: GET /compare/main...{ブランチ} の答え
  */
 function fakeGithub(
   opts: {
     pulls?: number;
+    refusal?: unknown;
     open?: number[];
     unreadable?: boolean;
     unassignable?: boolean;
     artifact?: number | number[];
     pushers?: string[];
     holders?: Record<number, string[]>;
+    compare?: () => Response;
   } = {},
 ): Fake {
   const asked: string[] = [];
@@ -103,16 +111,19 @@ function fakeGithub(
     const answers = [opts.artifact ?? 201].flat();
     return Response.json({}, { status: answers[placed.length - 1] ?? answers.at(-1) });
   };
-  /** PR を作る前に呼ぶ口（トークンと、担当者を決めるための読み）。ほかは null */
+  /** 向き先との差分（GET /compare）。ほかは null */
+  const compareAnswer = (path: string): Response | null =>
+    path.startsWith(`/repos/${REPO}/compare/main...`) ? (opts.compare?.() ?? null) : null;
+  /** PR を作る前に呼ぶ口（トークンと、担当者を決めるための読みと、向き先との差分）。ほかは null */
   const readAnswer = (path: string, body: unknown): Response | null =>
-    tokenAnswer(path, body, minted) ?? personAnswer(path, opts);
+    tokenAnswer(path, body, minted) ?? personAnswer(path, opts) ?? compareAnswer(path);
   /** 開いた PR の一覧（GET /pulls）と、PR を作る口（POST /pulls） */
   const pullsAnswer = (method: string, body: unknown): Response => {
     if (method === "GET" && opts.unreadable) return new Response("{}", { status: 500 });
     if (method === "GET") return Response.json((opts.open ?? []).map((number) => ({ number })));
     sent.push(body);
     const status = opts.pulls ?? 201;
-    return Response.json(status === 201 ? { number: 77 } : {}, { status });
+    return Response.json(status === 201 ? { number: 77 } : (opts.refusal ?? {}), { status });
   };
   const answer = (url: URL, init: RequestInit = {}): Response => {
     const method = init.method ?? "GET";
@@ -264,7 +275,7 @@ describe("heldByAi（AI がその Issue を進めているか）", () => {
 });
 
 describe("/done の pull_request", () => {
-  it("合言葉と回を確かめてから、Pull requests の書き込みだけのトークンで draft の PR を作り、終わりを受ける", async () => {
+  it("合言葉と回を確かめてから、Pull requests の書き込みと Contents の読み取りだけのトークンで draft の PR を作り、終わりを受ける", async () => {
     const f = await Factory.create("live");
     const token = await claimed(f, 4711);
     const fake = fakeGithub();
@@ -278,9 +289,7 @@ describe("/done の pull_request", () => {
       outcome: "pr-created",
       pull_request: 77,
     });
-    expect(fake.minted).toEqual([
-      { repositories: [REPO.split("/")[1]], permissions: { pull_requests: "write" } },
-    ]);
+    expect(fake.minted).toEqual([PR_TOKEN]);
     expect(fake.sent).toEqual([
       {
         title: "feat(director): 足す",
@@ -308,9 +317,7 @@ describe("/done の pull_request", () => {
     const response = await done(one, fake, body, token);
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({ done: true, pull_request: 77 });
-    expect(fake.minted).toEqual([
-      { repositories: [REPO.split("/")[1]], permissions: { pull_requests: "write" } },
-    ]);
+    expect(fake.minted).toEqual([PR_TOKEN]);
   });
 
   it("GITHUB_PR_APP_ID を置かなくても、読み書きの App があれば /claim は app と答え、/done がその App で PR を作る", async () => {
@@ -408,6 +415,147 @@ describe("/done の pull_request", () => {
       token,
     );
     expect(gaveUp.status).toBe(200);
+  });
+});
+
+describe("/done の pull_request と、AI の回に変えさせないファイル", () => {
+  const comparing = (...files: { filename: string; previous_filename?: string }[]) =>
+    fakeGithub({
+      compare: () => Response.json({ merge_base_commit: { sha: "c3".repeat(20) }, files }),
+    });
+  const guardedEnv = async (f: Factory, paths = ".claude/,AGENTS.md") =>
+    ({
+      ...(await appEnv(f)),
+      GITHUB_APP_ID: "12345",
+      GITHUB_APP_PRIVATE_KEY: await testAppPem(),
+      PROTECTED_PATHS: paths,
+    }) as Env;
+  const comparisons = (fake: Fake) => fake.asked.filter((asked) => asked.includes("/compare/"));
+
+  it("変えていれば PR を作らずに 400 で断り、戻せば、同じ /done で作れる", async () => {
+    const f = await Factory.create("live");
+    const token = await claimed(f, 4731);
+    const workerEnv = await guardedEnv(f);
+    const body = { issue: 4731, run: 1, outcome: "pr-created", pull_request: pull(4731) };
+    const changed = comparing(
+      { filename: "src/a.ts" },
+      { filename: ".claude/settings.json" },
+      { filename: "docs/a.md", previous_filename: "AGENTS.md" },
+    );
+    const refused = await done(workerEnv, changed, body, token);
+    expect(refused.status).toBe(400);
+    expect(await refused.json()).toMatchObject({
+      reason: "protected-paths",
+      files: [".claude/settings.json", "AGENTS.md"],
+    });
+    expect(comparisons(changed)).toHaveLength(1);
+    expect(changed.sent).toEqual([]);
+    await f.settle();
+    expect(await doneResults(4731)).toEqual([]);
+    expect(await f.planOf(4731)).toMatchObject({ phase: "implementing", run: 1 });
+
+    const reverted = await done(workerEnv, comparing({ filename: "src/a.ts" }), body, token);
+    expect(reverted.status).toBe(200);
+    expect(await reverted.json()).toMatchObject({ done: true, pull_request: 77 });
+  });
+
+  it("前に受けた終わりの呼び直しでは、差分を読まずに通す", async () => {
+    const f = await Factory.create("live");
+    const token = await claimed(f, 4732);
+    const workerEnv = await guardedEnv(f);
+    const body = { issue: 4732, run: 1, outcome: "pr-created", pull_request: pull(4732) };
+    expect((await done(workerEnv, comparing(), body, token)).status).toBe(200);
+    const again = comparing({ filename: "AGENTS.md" });
+    expect((await done(workerEnv, again, body, token)).status).toBe(200);
+    expect(again.asked).toEqual([]);
+  });
+
+  it("設定が無ければ、差分を読まない", async () => {
+    const f = await Factory.create("live");
+    const token = await claimed(f, 4733);
+    const fake = comparing({ filename: "AGENTS.md" });
+    const body = { issue: 4733, run: 1, outcome: "pr-created", pull_request: pull(4733) };
+    expect((await done(await guardedEnv(f, ""), fake, body, token)).status).toBe(200);
+    expect(comparisons(fake)).toEqual([]);
+  });
+
+  it("台帳を読めない間は、Worker の値では断らない", async () => {
+    const f = await Factory.create("live");
+    const token = await claimed(f, 4739);
+    const fake = comparing({ filename: "AGENTS.md" });
+    const workerEnv = { ...(await guardedEnv(f)), unreadSettings: "unavailable" } as Env;
+    const body = { issue: 4739, run: 1, outcome: "pr-created", pull_request: pull(4739) };
+    expect((await done(workerEnv, fake, body, token)).status).toBe(200);
+    expect(comparisons(fake)).toEqual([]);
+  });
+
+  it("差分を読めない・読み切れない・読めない項目があるだけなら、断らずに作る", async () => {
+    const many = Array.from({ length: 300 }, (_, i) => ({ filename: `f${i}` }));
+    const cases: [number, Fake, string?][] = [
+      [4734, fakeGithub({ compare: () => new Response("{}", { status: 502 }) })],
+      [4735, fakeGithub({ compare: () => Response.json({}) })],
+      [4736, comparing(...many)],
+      [4737, comparing({ filename: "src/a.ts" }), "AGENTS.md,*.yml"],
+    ];
+    for (const [issue, fake, paths] of cases) {
+      const f = await Factory.create("live");
+      const token = await claimed(f, issue);
+      const body = { issue, run: 1, outcome: "pr-created", pull_request: pull(issue) };
+      expect((await done(await guardedEnv(f, paths), fake, body, token)).status).toBe(200);
+      expect(comparisons(fake)).toHaveLength(1);
+      expect(fake.sent).toHaveLength(1);
+    }
+  });
+
+  it("読み切れなくても、読めた範囲に当たりがあれば断る", async () => {
+    const f = await Factory.create("live");
+    const token = await claimed(f, 4738);
+    const many = Array.from({ length: 299 }, (_, i) => ({ filename: `f${i}` }));
+    const fake = comparing(...many, { filename: "AGENTS.md" });
+    const body = { issue: 4738, run: 1, outcome: "pr-created", pull_request: pull(4738) };
+    expect((await done(await guardedEnv(f), fake, body, token)).status).toBe(400);
+  });
+});
+
+/** 非公開のリポジトリで、ブランチを読めないときの形 */
+const REFUSAL = {
+  message: "Validation Failed",
+  errors: [{ resource: "PullRequest", field: "head", code: "invalid" }],
+};
+
+describe("GitHub が PR を断った理由", () => {
+  const said = "GitHub の答え: Validation Failed / PullRequest head invalid";
+  const none = `PR を作れません（HTTP 422。同じブランチの開いた PR もありません）。${said}`;
+
+  /** 実装の回を取り、REFUSAL で断る GitHub に /done を送る口を返す */
+  async function refusedDone(issue: number) {
+    const f = await Factory.create("live");
+    const token = await claimed(f, issue);
+    const body = { issue, run: 1, outcome: "pr-created", pull_request: pull(issue) };
+    return async (opts: Parameters<typeof fakeGithub>[0]) =>
+      done(await appEnv(f), fakeGithub({ refusal: REFUSAL, ...opts }), body, token);
+  }
+
+  it("422 で、開いた PR も無ければ、GitHub の文をログと /done の答えに入れる（トークンは入れない）", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const send = await refusedDone(4717);
+    const answer = await send({ pulls: 422, open: [] });
+    expect(answer.status).toBe(502);
+    const shown = await answer.json();
+    expect(shown).toMatchObject({ reason: "pr-create-failed", detail: none });
+    expect(log).toHaveBeenCalledWith("AI の PR を作れませんでした", { issue: 4717, reason: none });
+    expect(JSON.stringify([shown, log.mock.calls])).not.toContain("pr-token");
+  });
+
+  it("422 のほかの断りと、開いた PR を読めないときも、GitHub の文を残す", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const send = await refusedDone(4718);
+    const detailOf = async (opts: Parameters<typeof send>[0]) =>
+      (await (await send(opts)).json<{ detail: string }>()).detail;
+    expect(await detailOf({ pulls: 403 })).toBe(`PR を作れません（HTTP 403）。${said}`);
+    expect(await detailOf({ pulls: 422, unreadable: true })).toBe(
+      `PR を作れません（HTTP 422。開いた PR を読めません（HTTP 500））。${said}`,
+    );
   });
 });
 
@@ -715,8 +863,13 @@ describe("POST /pull（人と進めるセッションの PR）", () => {
 
   it("GitHub が作らなければ 502 で、結びも残さない", async () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
-    const answer = await ask(await sessionEnv(), fakeGithub({ pulls: 403 }), input, withKey);
+    const fake = fakeGithub({ pulls: 403, refusal: REFUSAL });
+    const answer = await ask(await sessionEnv(), fake, input, withKey);
     expect(answer.status).toBe(502);
+    expect(await answer.json()).toMatchObject({
+      reason: "pr-create-failed",
+      detail: expect.stringContaining("Validation Failed / PullRequest head invalid"),
+    });
     expect(await linked()).toEqual([]);
   });
 });

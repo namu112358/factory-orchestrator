@@ -376,6 +376,8 @@ describe("A. Mergify の門を縛る（.mergify.yml）", () => {
       "scripts/release-review.ts",
       "src/dispatch/approval-check.ts",
       "src/dispatch/core/approval.ts",
+      "src/dispatch/protected-paths.ts",
+      "src/dispatch/core/protected-paths.ts",
       "src/github/core/approval-check.ts",
       "src/reconcile/approval-recheck.ts",
       "src/repository/repository.ts",

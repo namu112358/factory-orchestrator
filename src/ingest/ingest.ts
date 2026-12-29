@@ -25,6 +25,7 @@ import {
   PULL_ASSIGNEE_DELAY_SECONDS,
   pullAssigneeRequestOf,
 } from "../github/core/pull-assignee.ts";
+import { pullRiskRequestOf } from "../github/core/pull-risk-request.ts";
 import { type PrFact, prFact } from "../github/core/pulls.ts";
 import { splitRequestOf } from "../github/core/split-approval.ts";
 import { workingAssigneeRequestOf } from "../github/core/working-assignee.ts";
@@ -32,7 +33,7 @@ import { fetchWriter } from "../github/writer.ts";
 import { isInstallationEvent } from "../repository/core/installation.ts";
 import { namingOf } from "../repository/naming.ts";
 import {
-  chosenMergeMode,
+  checksApproval,
   repositoryOf,
   usesTrunkMergeProtection,
 } from "../repository/repository.ts";
@@ -222,6 +223,7 @@ export async function handleGithub(
   await askLabels(env, event, payload, delivery);
   await askFollowUps(opened);
   await askApprovalCheck(env, event, payload, delivery);
+  await askPullRisk(opened);
   await askProtectionsCheck(env, event, payload, delivery);
   await keepFindings(env, { event, payload, delivery, receivedAt }, (login) =>
     askWriter(env, login, fetcher, permissionTimeoutMs),
@@ -347,6 +349,17 @@ async function askLabels(
   }
 }
 
+/** 積めなくても受け口は落とさない（この commit の判定の記録が抜けるだけ） */
+async function askPullRisk({ env, event, payload, delivery }: OpenedEvent): Promise<void> {
+  const request = pullRiskRequestOf(event, payload, namingOf(env).baseBranch);
+  if (request === null) return;
+  try {
+    await env.ISSUE_LABEL_QUEUE.send(request);
+  } catch (error) {
+    console.error("PR の危なさの判定を積めませんでした", delivery, request, error);
+  }
+}
+
 /** 作った側の続きの操作（証拠の置き直し・担当者を足す）を待ってから確かめる頼み */
 function followUpsOf({ event, payload }: OpenedEvent): MessageSendRequest[] {
   const evidence = evidenceCheckRequestOf(event, payload);
@@ -376,7 +389,7 @@ async function askApprovalCheck(
   delivery: string,
 ): Promise<void> {
   const request = approvalCheckRequestOf(event, payload);
-  if (request === null || chosenMergeMode(env) === undefined) return;
+  if (request === null || !checksApproval(env)) return;
   try {
     await env.GITHUB_SYNC_QUEUE.sendBatch([{ body: request }]);
   } catch (error) {

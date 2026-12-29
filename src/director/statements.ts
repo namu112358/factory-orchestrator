@@ -191,8 +191,8 @@ function claimStatement(
 ): D1PreparedStatement {
   return db
     .prepare(
-      `INSERT INTO routine_claims (repository, id, issue, run, job, claimed, session_id, received_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO routine_claims (repository, id, issue, run, job, claimed, session_id, paste, received_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (id) DO NOTHING`,
     )
     .bind(
@@ -203,6 +203,7 @@ function claimStatement(
       record.job,
       record.claimed ? 1 : 0,
       record.sessionId ?? null,
+      record.paste ?? null,
       record.at,
     );
 }

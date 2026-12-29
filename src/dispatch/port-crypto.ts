@@ -179,6 +179,29 @@ export async function openApp(
     : null;
 }
 
+/** 管理画面から登録する、外のサービスの設定（docs/design/console.md の「連携」） */
+export type ConnectionSecrets = { slack: { botToken: string; signingSecret: string } };
+export type Service = keyof ConnectionSecrets;
+
+type ConnectionPlace<S extends Service> = { account: string; service: S };
+
+const connectionBytes = (at: ConnectionPlace<Service>): Uint8Array<ArrayBuffer> =>
+  utf8(JSON.stringify(["connection", at.service, at.account]));
+
+export function sealConnection<S extends Service>(
+  to: Omit<PortKey, "publicJwk">,
+  at: ConnectionPlace<S>,
+  secret: ConnectionSecrets[S],
+): Promise<Sealed> {
+  return seal(to, connectionBytes(at), JSON.stringify(secret));
+}
+
+export const openConnection = (
+  own: PortKey,
+  at: ConnectionPlace<Service>,
+  sealed: Omit<Sealed, "keyId">,
+): Promise<Record<string, unknown> | null> => open(own, connectionBytes(at), sealed);
+
 const claudeKeyBytes = (account: string): Uint8Array<ArrayBuffer> =>
   utf8(JSON.stringify(["claude-api-key", account]));
 

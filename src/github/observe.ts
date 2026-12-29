@@ -6,7 +6,7 @@ import { RequestError } from "@octokit/request-error";
 
 import type { Naming } from "../repository/core/naming.ts";
 import type { GithubClient } from "./client.ts";
-import { readAttended } from "./core/attended.ts";
+import { maybeReady, readAttended, readyToReview } from "./core/attended.ts";
 import { needsLinkedRead } from "./core/linked.ts";
 import {
   authorToAsk,
@@ -23,7 +23,7 @@ import {
   readIssue,
   reviewersToAsk,
 } from "./core/observe.ts";
-import type { RateLimit } from "./core/rate-limit.ts";
+import type { OnRateLimit } from "./core/rate-limit.ts";
 import { pageRows } from "./core/schema.ts";
 import { estimateOfIssue, pullFilesOf } from "./core/touches.ts";
 import type { ReadTokenEnv } from "./read-token.ts";
@@ -295,7 +295,6 @@ async function readLinked(
   return page.data;
 }
 
-type OnRateLimit = (rate: RateLimit) => void;
 type Via = { fetcher: typeof fetch; onRateLimit: OnRateLimit | undefined };
 
 const NOT_CONFIGURED: ObservedRead = {
@@ -329,21 +328,49 @@ async function reading(
   }
 }
 
-/** 会話で進めた PR の今の姿を読む（1 回） */
+type AttendedFrom = Via & {
+  wasReady: (sha: string) => boolean;
+  isWriter: (login: string) => Promise<WriterAnswer>;
+};
+
+/** 会話で進めた draft の PR を、Ready にしてよいか（チェックとレビューの 2 回と、権限を聞いた回数だけ読む） */
+async function readReady(
+  observed: Observed,
+  naming: Naming,
+  { isWriter, wasReady }: AttendedFrom,
+  { reader, count }: { reader: Reader; count: { calls: number } },
+): Promise<Observed> {
+  if (!maybeReady(observed, wasReady)) return observed;
+  const { pull } = observed;
+  const { checks, reviews } = await readPullDetail(pull, undefined, reader);
+  const { writers, asked } = await askReviewWriters(reviews, pull, naming, isWriter);
+  count.calls += asked;
+  const ready = readyToReview({ checks, reviews, writers }, pull.headSha, naming);
+  return { ...observed, pull: { ...pull, attended: { quietAt: null, ready } } };
+}
+
+/** 会話で進めた PR の今の姿を読む（1 回。Ready にしうる draft なら、チェックとレビューも読む） */
 export function readAttendedPull(
   env: ReadEnv,
   pr: number,
   naming: Naming,
-  via: Via,
+  from: AttendedFrom,
 ): Promise<ObservedRead> {
-  return reading(env, via, async (reader, count) => {
+  return reading(env, from, async (reader, count) => {
     const { client, repo } = reader;
     const route = "GET /repos/{owner}/{repo}/pulls/{pull_number}";
     const { data } = await client.request(route, { ...repo, pull_number: pr });
     const observed = readAttended(data, naming);
-    return observed === null
-      ? { outcome: "not-found", detail: "PR の答えを読めません", calls: count.calls, observed }
-      : { outcome: "ok", detail: null, calls: count.calls, observed };
+    if (observed === null) {
+      return {
+        outcome: "not-found",
+        detail: "PR の答えを読めません",
+        calls: count.calls,
+        observed,
+      };
+    }
+    const seen = await readReady(observed, naming, from, { reader, count });
+    return { outcome: "ok", detail: null, calls: count.calls, observed: seen };
   });
 }
 
@@ -374,7 +401,7 @@ function watchRequests(client: GithubClient, onRequest: () => void): void {
  * 見えない人の権限も isWriter で聞く（core の authorToAsk。答えは Observed.authorTrust）
  * wantLinked（AI の実装の回がまだ無い）なら、閉じる言葉でこの Issue を指す人の PR を、開いた PR の一覧で読む（readLinked。
  * 答えは Observed.linkedPull）
- * onRateLimit には、答え（失敗も）ごとに、読みのトークンの枠の残りを渡す（トークンを作る呼び出しは別の枠なので渡さない）
+ * onRateLimit には、答え（失敗も）ごとに、読みのトークンの枠の残りと、その出所を渡す（トークンを作る呼び出しは別の枠なので渡さない）
  */
 export function readObserved(
   env: ReadEnv,

@@ -154,7 +154,7 @@ describe("countFindings（Pullfrog の本文から指摘を数える）", () => 
   });
 });
 
-describe("prFact（出来事から事実を取り出す）", () => {
+describe("prFact（PR の今の姿と draft）", () => {
   it("pull_request: PR の今の姿。draft の間は ready_at が無く、Issue はブランチから引く", () => {
     assert.deepEqual(prFact("pull_request", { action: "opened", pull_request: pull() }), {
       kind: "pull",
@@ -173,9 +173,17 @@ describe("prFact（出来事から事実を取り出す）", () => {
       deletions: 4,
       changedFiles: 3,
       updatedAt: T + 1000,
+      draft: true,
     });
   });
 
+  it("draft に戻した出来事だけに、turnedDraft が付く", () => {
+    const fact = prFact("pull_request", { action: "converted_to_draft", pull_request: pull() });
+    assert.equal(fact?.kind === "pull" && fact.turnedDraft, true);
+  });
+});
+
+describe("prFact（出来事から事実を取り出す）", () => {
   it("Ready にした・draft でなく開いた → readyAt。マージした → mergedAt と mergeSha。差分の 0 は 0 のまま", () => {
     const ready = prFact("pull_request", { action: "ready_for_review", pull_request: pull() });
     assert.equal(ready?.kind === "pull" && ready.readyAt, T + 1000);
