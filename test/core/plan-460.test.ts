@@ -294,6 +294,55 @@ describe("列のテストで落ちて外れ、その頭に頼む直しが無い 
     assert.equal(plan(held, observed(failed, HELD), NOW + HOUR).job, "fix");
   });
 
+  it("時間切れの人待ちの後に直しの回まで進み、push せずに終わったら、もう一度だけ人待ちにする", () => {
+    const early = {
+      reason: "reopened" as const,
+      since: T0 + 40 * MIN,
+      labelWrittenAt: T0 + 40 * MIN,
+      releasedAt: T0 + 50 * MIN,
+      labelClearedAt: T0 + 50 * MIN,
+      run: null,
+      sha: SHA_A,
+      toldAt: T0 + 40 * MIN,
+    };
+    const later = { ...fixed, requestedAt: T0 + 50 * MIN };
+    const before = ledger({ waits: [early], updateRequested: requested({ at: 0 }) }, later);
+    const p = plan(before, observed(failed), NOW);
+    assert.equal(p.wait, "reopened");
+    const held = applyPlan(before, p.actions, NOW);
+    const written = held.waits.map((w) => ({ ...w, labelWrittenAt: w.labelWrittenAt ?? NOW }));
+    const released = plan({ ...held, waits: written }, observed(failed), NOW + MIN);
+    assert.equal(released.phase, "review-wait", "人が解いた後は出し直さない");
+    // 直しを頼んでいなければ、前の人待ちを数える
+    const timedOut = ledger({ waits: [early], updateRequested: requested({ at: 0 }) });
+    assert.notEqual(plan(timedOut, observed(), NOW).wait, "reopened");
+  });
+
+  it("レビュー待ちの期限が過ぎてから列で落ちても、expired でなく reopened で 1 回だけ人待ち。人が解いた後の期限切れは今までどおり", () => {
+    const now = NOW + 24 * HOUR;
+    const before = ledger({ updateRequested: requested({ at: 0 }) }, fixed);
+    const p = plan(before, observed(failed), now);
+    const waits = p.actions.filter((a) => a.type === "wait");
+    assert.deepEqual(
+      waits.map((a) => a.reason),
+      ["reopened"],
+    );
+    assert.equal(p.wait, "reopened");
+    const held = applyPlan(before, p.actions, now);
+    const written = { ...held, waits: held.waits.map((w) => ({ ...w, labelWrittenAt: now })) };
+    const released = plan(written, observed(failed), now + MIN);
+    assert.equal(released.phase, "review-wait");
+    const free = applyPlan(written, released.actions, now + MIN);
+    assert.equal(plan(free, observed(failed), now + 5 * HOUR).wait, "expired");
+  });
+
+  it("直しの回の起動が続けて期限切れになった人待ち（expired）は、reopened に替えない", () => {
+    const lost = (n: number) =>
+      run({ run: n, job: "fix", pr: 20, sha: SHA_A, end: "expired", endedAt: T0 + n * MIN });
+    const before = ledger({ updateRequested: requested({ at: 0 }) }, lost(2), lost(3), lost(4));
+    assert.equal(plan(before, observed(failed), NOW).wait, "expired");
+  });
+
   it("人が解いた後は、同じ頭では出し直さない", () => {
     let current = waiting();
     const written = current.waits.map((w) => ({ ...w, labelWrittenAt: NOW }));
@@ -370,6 +419,7 @@ describe("取り込みを頼まないとき", () => {
 const checkRuns = (title: string) => ({
   check_runs: [
     { name: "check", status: "completed", conclusion: "success" },
+    { name: "pr-title", status: "completed", conclusion: "success" },
     {
       name: "pullfrog-approval",
       status: "completed",

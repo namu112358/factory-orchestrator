@@ -43,11 +43,16 @@ afterEach(() => {
 const TIMEOUT = "Dequeued — checks timeout";
 const FAILED = "Dequeued — checks failed";
 
+type Head = { f: Factory; sha: string };
+type Work = { f: Factory; issue: number };
+type QueueEvent = { issue: number; pr: number; sha: string; title: string };
+
 /** 頭の commit のチェック: CI と Pullfrog が今通り、マージの列のチェックが title の題（title が無ければ列のチェックは無い） */
-function queueChecks(f: Factory, sha: string, title?: string): void {
+function queueChecks({ f, sha }: Head, title?: string): void {
   const completed_at = new Date(Date.now()).toISOString();
   f.github.checks.set(sha, [
     { name: "check", status: "completed", conclusion: "success", completed_at },
+    { name: "pr-title", status: "completed", conclusion: "success", completed_at },
     {
       name: PULLFROG_CHECK_NAME,
       status: "completed",
@@ -70,7 +75,7 @@ function queueChecks(f: Factory, sha: string, title?: string): void {
 }
 
 /** マージの列のチェックが終わった出来事（Mergify が題を変えた） */
-const queueCheckRun = (issue: number, pr: number, sha: string, title: string) => ({
+const queueCheckRun = ({ issue, pr, sha, title }: QueueEvent) => ({
   event: "check_run",
   payload: {
     action: "completed",
@@ -97,9 +102,9 @@ const queueCheckRun = (issue: number, pr: number, sha: string, title: string) =>
   },
 });
 
-const updateCalls = (f: Factory | FakeGithub, pr: number) =>
-  ("github" in f ? f.github : f).writes.filter(
-    (w) => w.method === "PUT" && w.path.endsWith(`/pulls/${pr}/update-branch`),
+const updateCalls = (f: Factory, pull: { number: number }) =>
+  f.github.writes.filter(
+    (w) => w.method === "PUT" && w.path.endsWith(`/pulls/${pull.number}/update-branch`),
   );
 
 describe("列から外れた AI が作った PR に、土台を取り込む（Issue #460）", () => {
@@ -112,26 +117,26 @@ describe("列から外れた AI が作った PR に、土台を取り込む（Is
     if (!pull) throw new Error("PR がありません");
     pull.behindBy = 1;
     pull.mergedSha = merged;
-    queueChecks(f, sha, TIMEOUT);
-    await f.webhook(queueCheckRun(9861, pull.number, sha, TIMEOUT));
+    queueChecks({ f, sha }, TIMEOUT);
+    await f.webhook(queueCheckRun({ issue: 9861, pr: pull.number, sha, title: TIMEOUT }));
     await f.settle();
-    expect(updateCalls(f, pull.number)).toHaveLength(1);
+    expect(updateCalls(f, pull)).toHaveLength(1);
     expect(f.github.branchUpdates).toEqual([{ pr: pull.number, expectedHeadSha: sha }]);
     expect(pull.sha, "頭が替わった").toBe(merged);
     expect(fires(f, 9861), "直しの回は起動しない").toHaveLength(1);
     // 新しい頭で通った（列のチェックはまだ無い）→ Approve 待ち
-    queueChecks(f, merged);
+    queueChecks({ f, sha: merged });
     await poke(f, 9861);
     await f.settle();
     expect(await f.planOf(9861)).toMatchObject({ phase: "approve-wait" });
 
     // 新しい頭でも時間切れで外れた → 2 度目は呼ばず、人待ち（reopened）
     pull.behindBy = 1;
-    queueChecks(f, merged, TIMEOUT);
-    await f.webhook(queueCheckRun(9861, pull.number, merged, TIMEOUT));
+    queueChecks({ f, sha: merged }, TIMEOUT);
+    await f.webhook(queueCheckRun({ issue: 9861, pr: pull.number, sha: merged, title: TIMEOUT }));
     await f.settle();
     expect(await f.planOf(9861)).toMatchObject({ phase: "human-wait", wait: "reopened" });
-    expect(updateCalls(f, pull.number)).toHaveLength(1);
+    expect(updateCalls(f, pull)).toHaveLength(1);
     expect(f.github.labelsOf(9861)).toContain("state:needs-help");
   });
 
@@ -143,10 +148,12 @@ describe("列から外れた AI が作った PR に、土台を取り込む（Is
     if (!pull) throw new Error("PR がありません");
     pull.behindBy = 2;
     pull.mergedSha = SHA(0x9862_0001);
-    queueChecks(f, sha, "Dequeued — checks failed");
-    await f.webhook(queueCheckRun(9862, pull.number, sha, "Dequeued — checks failed"));
+    queueChecks({ f, sha }, "Dequeued — checks failed");
+    await f.webhook(
+      queueCheckRun({ issue: 9862, pr: pull.number, sha, title: "Dequeued — checks failed" }),
+    );
     await f.settle();
-    expect(updateCalls(f, pull.number)).toHaveLength(1);
+    expect(updateCalls(f, pull)).toHaveLength(1);
     expect(fires(f, 9862), "直しの回は起動しない").toHaveLength(1);
   });
 
@@ -155,10 +162,10 @@ describe("列から外れた AI が作った PR に、土台を取り込む（Is
     await approvable(f, 9863);
     const sha = SHA(9863);
     const pr = pullOf(f, 9863)?.number ?? 0;
-    queueChecks(f, sha, TIMEOUT);
-    await f.webhook(queueCheckRun(9863, pr, sha, TIMEOUT));
+    queueChecks({ f, sha }, TIMEOUT);
+    await f.webhook(queueCheckRun({ issue: 9863, pr, sha, title: TIMEOUT }));
     await f.settle();
-    expect(updateCalls(f, pr)).toHaveLength(0);
+    expect(updateCalls(f, { number: pr })).toHaveLength(0);
     expect(await f.planOf(9863)).toMatchObject({ phase: "human-wait", wait: "reopened" });
   });
 
@@ -171,11 +178,11 @@ describe("列から外れた AI が作った PR に、土台を取り込む（Is
     pull.draft = false;
     pull.behindBy = 1;
     pull.mergedSha = SHA(0x9864_0001);
-    queueChecks(f, sha, TIMEOUT);
+    queueChecks({ f, sha }, TIMEOUT);
     await poke(f, 9864);
     await f.settle();
     expect(f.statusQueue, "頼みを出さない").toEqual([]);
-    expect(updateCalls(f, pull.number)).toHaveLength(0);
+    expect(updateCalls(f, pull)).toHaveLength(0);
 
     const github = new FakeGithub();
     const request: UpdateBranchRequest = {
@@ -196,7 +203,7 @@ describe("列から外れた AI が作った PR に、土台を取り込む（Is
 
 describe("列のテストで落ちた PR に、直しも取り込みも頼み終えている（Issue #1521）", () => {
   /** CI とレビューが通った頭に、今あるチェックに加えて門のチェックを付ける */
-  function addGates(f: Factory, sha: string): void {
+  function addGates({ f, sha }: Head): void {
     const gates = GATE_CHECKS.map((g) => ({
       name: g.name,
       status: "completed",
@@ -207,23 +214,23 @@ describe("列のテストで落ちた PR に、直しも取り込みも頼み終
   }
 
   /** 時刻を ms 進めて見直す */
-  async function later(f: Factory, issue: number, ms: number): Promise<void> {
+  async function later({ f, issue }: Work, ms: number): Promise<void> {
     vi.setSystemTime(Date.now() + ms);
     await poke(f, issue);
     await f.settle();
   }
 
   /** CI が落ちて動いた直しの回が、push せずに終わり、流し直した CI が通って Ready になる */
-  async function fixedWithoutPush(f: Factory, issue: number): Promise<void> {
+  async function fixedWithoutPush({ f, issue }: Work): Promise<void> {
     await implemented(f, issue);
     checks(f, SHA(issue), "failure", "success");
-    await later(f, issue, MIN);
+    await later({ f, issue }, MIN);
     const claim = await f.claim(issue, 2, `session-${issue}-2`);
     expect(claim).toMatchObject({ claimed: true, job: "fix" });
     expect(await f.done(issue, 2, "fixed", claim.token ?? "")).toBe(200);
     await f.settle();
-    queueChecks(f, SHA(issue));
-    await later(f, issue, MIN);
+    queueChecks({ f, sha: SHA(issue) });
+    await later({ f, issue }, MIN);
     expect(pullOf(f, issue)?.draft).toBe(false);
   }
 
@@ -238,57 +245,59 @@ describe("列のテストで落ちた PR に、直しも取り込みも頼み終
     const sha = SHA(9865);
     // ほかの PR に付いた門を見て、このリポジトリで付くはずの門を覚える
     await approvable(f, 9866);
-    addGates(f, SHA(9866));
-    await later(f, 9866, MIN);
+    addGates({ f, sha: SHA(9866) });
+    await later({ f, issue: 9866 }, MIN);
 
-    await fixedWithoutPush(f, 9865);
+    await fixedWithoutPush({ f, issue: 9865 });
     const pull = pullOf(f, 9865);
     if (!pull) throw new Error("PR がありません");
     pull.behindBy = 1;
     // CI は通ったが、門が付かない → 取り込みを頼む。頭は替わらない
-    await later(f, 9865, GATE_MISSING_MS);
-    expect(updateCalls(f, pull.number)).toHaveLength(1);
+    await later({ f, issue: 9865 }, GATE_MISSING_MS);
+    expect(updateCalls(f, pull)).toHaveLength(1);
     expect(pull.sha).toBe(sha);
 
     // 門がそろって列に入り、頼んだ 6 分後に列のテストで落ちて外れた
-    addGates(f, sha);
-    await later(f, 9865, 4 * MIN);
+    addGates({ f, sha });
+    await later({ f, issue: 9865 }, 4 * MIN);
     expect(told()).toEqual([]);
     vi.setSystemTime(Date.now() + 2 * MIN);
-    queueChecks(f, sha, FAILED);
-    addGates(f, sha);
-    await f.webhook(queueCheckRun(9865, pull.number, sha, FAILED));
+    queueChecks({ f, sha }, FAILED);
+    addGates({ f, sha });
+    await f.webhook(queueCheckRun({ issue: 9865, pr: pull.number, sha, title: FAILED }));
     await f.settle();
     expect(await f.planOf(9865)).toMatchObject({ phase: "human-wait", wait: "reopened" });
     expect(f.github.labelsOf(9865)).toContain("state:needs-help");
     expect(told()).toEqual(["reopened"]);
 
     // 同じ頭のまま見直しても、解けず、知らせも出し直さない
-    for (const ms of [MIN, 10 * MIN, 60 * MIN]) await later(f, 9865, ms);
+    for (const ms of [MIN, 10 * MIN, 60 * MIN]) await later({ f, issue: 9865 }, ms);
     expect(await f.planOf(9865)).toMatchObject({ phase: "human-wait", wait: "reopened" });
     expect(told()).toEqual(["reopened"]);
-    expect(updateCalls(f, pull.number)).toHaveLength(1);
+    expect(updateCalls(f, pull)).toHaveLength(1);
     expect(fires(f, 9865), "実装と直しの 2 回だけ").toHaveLength(2);
 
     // 人が土台を取り込んだ → 解けて、Approve 待ちに戻る
     pull.sha = SHA(0x9865_0001);
-    queueChecks(f, pull.sha);
-    addGates(f, pull.sha);
-    await later(f, 9865, MIN);
+    queueChecks({ f, sha: pull.sha });
+    addGates({ f, sha: pull.sha });
+    await later({ f, issue: 9865 }, MIN);
     expect(await f.planOf(9865)).toMatchObject({ phase: "approve-wait", wait: null });
     expect(f.github.labelsOf(9865)).not.toContain("state:needs-help");
   });
 
   it("人が state:needs-help を外した後は、同じ頭では知らせない", async () => {
     const f = await Factory.create("live");
-    await fixedWithoutPush(f, 9867);
+    await fixedWithoutPush({ f, issue: 9867 });
     const pull = pullOf(f, 9867);
-    queueChecks(f, SHA(9867), FAILED);
-    await f.webhook(queueCheckRun(9867, pull?.number ?? 0, SHA(9867), FAILED));
+    queueChecks({ f, sha: SHA(9867) }, FAILED);
+    await f.webhook(
+      queueCheckRun({ issue: 9867, pr: pull?.number ?? 0, sha: SHA(9867), title: FAILED }),
+    );
     await f.settle();
     expect(await f.planOf(9867), "遅れていない").toMatchObject({ wait: "reopened" });
     f.github.removeLabel(9867, "state:needs-help");
-    for (const ms of [0, MIN, 10 * MIN]) await later(f, 9867, ms);
+    for (const ms of [0, MIN, 10 * MIN]) await later({ f, issue: 9867 }, ms);
     expect(await f.planOf(9867)).toMatchObject({ phase: "review-wait", wait: null });
     expect(f.github.labelsOf(9867)).not.toContain("state:needs-help");
   });

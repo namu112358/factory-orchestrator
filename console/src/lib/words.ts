@@ -14,6 +14,13 @@ export const MODE_NOTES: Record<Mode, string> = {
     "新しい AI の起動も GitHub への書き込みもしません。もう動いている AI の push と PR の操作も断ります。確実に止めるには、Claude の画面でセッションも止めます。",
 };
 
+export const ASK_STATE_WORDS = {
+  waiting: "答えを待っています",
+  answered: "答えが返りました",
+  failed: "起動できませんでした",
+  silent: "起動しましたが、答えが返りませんでした",
+} as const;
+
 export const KIND_WORDS: Record<string, string> = {
   "": "フォールバック",
   refine: "リファインメント",

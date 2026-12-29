@@ -42,14 +42,27 @@ describe("REVIEW_CHECK", () => {
   it("別の App を書けば、その App の合否で Ready にする", async () => {
     const f = await reviewed(9902, "review-app/verdict", [
       done("check"),
+      done("pr-title"),
       done("verdict", "review-app"),
     ]);
     expect(await f.planOf(9902)).toMatchObject({ phase: "approve-wait" });
     expect(pullOf(f, 9902)?.draft).toBe(false);
   });
 
+  it("レビューが先に通っても、CI_CHECK_NAMES のチェックが付くまでは draft のまま。付いて通れば Ready にする", async () => {
+    const early = [done("pr-title"), done("pullfrog-approval", "pullfrog")];
+    const f = await reviewed(9904, null, early);
+    expect(await f.planOf(9904)).toMatchObject({ phase: "review-wait" });
+    expect(pullOf(f, 9904)?.draft).toBe(true);
+    f.github.checks.set(SHA(9904), [...early, done("check")] as never);
+    await poke(f, 9904);
+    await f.settle();
+    expect(await f.planOf(9904)).toMatchObject({ phase: "approve-wait" });
+    expect(pullOf(f, 9904)?.draft).toBe(false);
+  });
+
   it("設定が無ければ、Pullfrog の合否を待つ", async () => {
-    const f = await reviewed(9903, null, [done("check")]);
+    const f = await reviewed(9903, null, [done("check"), done("pr-title")]);
     expect(await f.planOf(9903)).toMatchObject({ phase: "review-wait" });
     expect(pullOf(f, 9903)?.draft).toBe(true);
   });

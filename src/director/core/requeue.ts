@@ -74,7 +74,7 @@ type RequeueInput = {
   phase: Phase;
   wait: string | null;
   /** plan がこの見直しで台帳に書くこと（人待ちを解いた見直しでは、同じ見直しで人待ちに戻さない） */
-  actions: readonly { type: string }[];
+  actions: readonly { type: string; run?: number | null }[];
   runs: readonly (FixRun & { madePr: number | null; requestedAt: number })[];
   waits: readonly { reason: string; run: number | null; sha: string | null; since: number }[];
   closedAt: number | null;
@@ -119,15 +119,25 @@ const waitAction = (
   sha: pull.headSha,
 });
 
+/**
+ * この頭の人待ち（reopened）を、もう知らせた。列のテストで落ちたときは、その後に直しを頼んでいれば数えない
+ * （時間切れの人待ちの後に直しの回まで進んで、また打つ手が無くなった。数えると、黙って止まる）
+ */
+function toldOnHead(input: RequeueInput, pull: ObservedPull): boolean {
+  const fixes = openedRuns(input).filter((r) => r.job === "fix" || r.job === "reassess");
+  const onHead = fixes.filter((r) => r.pr === pull.number && r.sha === pull.headSha);
+  const asked = pull.queueFailed ? onHead.map((r) => r.requestedAt) : [];
+  const from = Math.max(input.closedAt ?? Number.NEGATIVE_INFINITY, ...asked);
+  return input.waits
+    .filter((w) => w.since > from && w.reason === "reopened")
+    .some((w) => w.run === null && w.sha === pull.headSha);
+}
+
 /** 戻す手が無い。落ちた題で、頼む直しがあれば今の直しの流れに任せ、ほかは人待ち（同じ頭で人が解いたものは出し直さない） */
 function stuck(input: RequeueInput, pull: ObservedPull): RequeueStep | null {
   if (pull.queueFailed && !queueStuck(openedRuns(input), pull)) return null;
   if (input.actions.some((a) => a.type === "unwait")) return null;
-  const opened = input.closedAt ?? Number.NEGATIVE_INFINITY;
-  const told = input.waits
-    .filter((w) => w.since > opened && w.reason === "reopened")
-    .some((w) => w.run === null && w.sha === pull.headSha);
-  if (told) return null;
+  if (toldOnHead(input, pull)) return null;
   const ledger = [waitAction(input, pull, "reopened")];
   return { phase: "human-wait", wait: "reopened", nextAt: null, ledger };
 }
@@ -150,6 +160,18 @@ const openReady = (pull: ObservedPull | null): pull is ObservedPull =>
 const gateWaiting = (input: RequeueInput): boolean =>
   input.phase === "human-wait" && input.wait === "gate-missing";
 
+/**
+ * レビュー待ちの期限が、この見直しで切れた（run が null）。列のテストで落ちて頼む直しも無いなら、起動の確認を頼む expired より、
+ * ブランチの更新を頼む reopened を先にする
+ */
+const expiredStuck = (input: RequeueInput, pull: ObservedPull): boolean =>
+  input.wait === "expired" &&
+  input.actions.some((a) => a.type === "wait" && a.run === null) &&
+  queueStuck(openedRuns(input), pull);
+
+const steppable = (input: RequeueInput, pull: ObservedPull): boolean =>
+  PULL_PHASES.has(input.phase) || gateWaiting(input) || expiredStuck(input, pull);
+
 /** null は plan が導いたままにする。時刻は引数で受ける */
 export function requeueStep(
   input: RequeueInput,
@@ -157,7 +179,7 @@ export function requeueStep(
   now: number,
 ): RequeueStep | null {
   if (!openReady(pull) || !passing(pull) || !ownPull(input, pull)) return null;
-  if (!PULL_PHASES.has(input.phase) && !gateWaiting(input)) return null;
+  if (!steppable(input, pull)) return null;
   if (!pull.queueLeft)
     return gatesMissing(pull) ? retryGates(input, pull, now) : settle(input, pull);
   return gateWaiting(input) ? null : requeue(input, pull, now);
@@ -241,14 +263,20 @@ export function requestedAfter(
   return { pr: a.pr, sha: a.sha, at: now, tries: a.retry?.tries ?? 0 };
 }
 
+/** 頼んだ取り込みで頭が替わるのを待つ時刻。もう待たないなら null */
+function heldUntil(input: RequeueInput, pull: ObservedPull, requested: Requested): number | null {
+  if (requested.sha !== pull.headSha) return null;
+  // 門のチェックの動かし直しで頼んだものは、直しも無ければ待たない。遅れて頭が替わっても、人待ちは自動で解ける
+  if (requested.tries > 0 && queueStuck(openedRuns(input), pull)) return null;
+  return requested.at + REQUEUE_HOLD_MS;
+}
+
 /** 取り込みを 1 回だけ頼み、頭が替わるのを待つ。頼んだ後も動かない・取り込むものが無いときは人待ち */
 function requeue(input: RequeueInput, pull: ObservedPull, now: number): RequeueStep | null {
   const requested = input.updateRequested ?? null;
-  if (requested !== null && requested.pr === pull.number) {
-    const until = requested.at + REQUEUE_HOLD_MS;
-    // 門のチェックの動かし直しで頼んだものは、直しも無ければ待たない。遅れて頭が替わっても、人待ちは自動で解ける
-    const unheld = requested.tries > 0 && queueStuck(openedRuns(input), pull);
-    if (requested.sha !== pull.headSha || now >= until || unheld) return stuck(input, pull);
+  if (requested?.pr === pull.number) {
+    const until = heldUntil(input, pull, requested);
+    if (until === null || now >= until) return stuck(input, pull);
     return { phase: "review-wait", wait: null, nextAt: until, ledger: [] };
   }
   if (!pull.behind) return stuck(input, pull);

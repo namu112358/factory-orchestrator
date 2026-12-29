@@ -703,7 +703,9 @@ function requeued(d: Derived, ledger: Ledger, obs: Observed, now: number): Deriv
   if (step === null) return d;
   if ("wakeAt" in step) return { ...d, nextAt: Math.min(d.nextAt ?? step.wakeAt, step.wakeAt) };
   if ("settled" in step) return { ...d, ledger: [...d.ledger, step.settled] };
-  return { ...d, ...step, job: null, reissue: null, ledger: [...d.ledger, ...step.ledger] };
+  // この見直しで期限切れの人待ちに決めていたら、requeue.ts の決めたことに替える（人待ちは 1 つだけ）
+  const kept = d.ledger.filter((a) => a.type !== "wait");
+  return { ...d, ...step, job: null, reissue: null, ledger: [...kept, ...step.ledger] };
 }
 
 /** 今の PR に向けて起動する仕事（PR と頭を渡す） */

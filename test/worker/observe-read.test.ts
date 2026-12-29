@@ -49,6 +49,7 @@ function passedPull(): FakeGithub {
   });
   g.checks.set(SHA, [
     done("check"),
+    done("pr-title"),
     done("pullfrog-approval", "pullfrog"),
     {
       ...done(MERGIFY.check, "mergify"),
