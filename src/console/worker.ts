@@ -4,6 +4,7 @@ import { listRests, resumeRest } from "./account-rest-api.ts";
 import { APP_STATE_COOKIE, finishApp, listCreated, startApp } from "./app-api.ts";
 import { clientOf, listApps } from "./app-store.ts";
 import { removeAskRoutine, saveAskRoutine, showAskRoutine } from "./ask-routine-api.ts";
+import { connectAxiom, disconnectAxiom, showAxiom, testAxiom } from "./axiom-api.ts";
 import { changeClaudeKeys, removeClaudeKey, showClaudeKey } from "./claude-key-api.ts";
 import { accessConfig } from "./core/access.ts";
 import { readAppClients } from "./core/app-clients.ts";
@@ -305,6 +306,15 @@ const RESOURCES: Record<string, Handlers> = {
         ? connectSlack(env, at.who, at.account, given)
         : disconnectSlack(env, at.who, at.account),
     methods: ["PUT", "DELETE"],
+  },
+  axiom: {
+    list: (env, at) => showAxiom(env, at.who, at.account),
+    write: (request, env, at, given) => {
+      if (request.method === "DELETE") return disconnectAxiom(env, at.who, at.account);
+      const write = request.method === "PUT" ? connectAxiom : testAxiom;
+      return write(env, at.who, at.account, given);
+    },
+    methods: ["PUT", "POST", "DELETE"],
   },
   "slack-users": {
     list: (env, at) => listSlackUsers(env, at.who, at.account),

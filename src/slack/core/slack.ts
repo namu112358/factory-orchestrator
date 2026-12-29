@@ -19,7 +19,7 @@ import {
   positiveInt,
   record,
 } from "../../flow/core/schema.ts";
-import { SLACK_CHANNEL, SLACK_USER } from "../../flow/core/slack-target.ts";
+import { SLACK_CHANNEL } from "../../flow/core/slack-target.ts";
 import { HUMAN_REASONS, type HumanReason, type IssueState } from "../../flow/core/types.ts";
 import { DeployNoticeSchema } from "./deploy-notice.ts";
 import { JudgeNoticeSchema } from "./judge-notice.ts";
@@ -53,21 +53,6 @@ const fromFlow = (pick: (r: HumanReason) => string): Record<HumanReason, string>
 export const REASON_TEXT = fromFlow((r) => SLACK_DEF[r].text);
 
 export const ACTION_TEXT = fromFlow((r) => SLACK_DEF[r].action);
-
-/** 誤りのときは、対応の無い人と分けて記録する（設定を直す手がかり） */
-export function slackUsersBroken(text: string | undefined): boolean {
-  if (!text) return false;
-  let json: unknown;
-  try {
-    json = JSON.parse(text);
-  } catch {
-    return true;
-  }
-  if (typeof json !== "object" || json === null || Array.isArray(json)) return true;
-  return Object.entries(json).some(
-    ([login, id]) => login.length === 0 || typeof id !== "string" || !SLACK_USER.test(id),
-  );
-}
 
 export function digestChannel(text: string | undefined): string | null {
   const value = text?.trim() ?? "";

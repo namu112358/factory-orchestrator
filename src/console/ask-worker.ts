@@ -74,23 +74,19 @@ export type ConnectionTest = {
   by: string;
 };
 
-/** 本体の Worker が、登録した設定（src/dispatch/stored-connections.ts）と台帳を覚えている長さ */
+/** 本体の Worker が、台帳の設定を覚えている長さ（登録した設定のほうは、試すときに読み直す） */
 const FRESH_MS = 60_000;
 
-/** 変えたばかりの設定は、本体の Worker がまだ前のもので動いているので、試しても前の設定を確かめるだけになる */
+/** 変えたばかりのリポジトリの設定は、本体の Worker がまだ前のもので動いている */
 async function justChanged(
   env: PortsEnv,
-  account: string,
-  { service, repository, login }: ConnectionTest,
+  repository: string | null,
   now: number,
 ): Promise<boolean> {
   const row = await env.DB.prepare(
-    `SELECT 1 FROM connections WHERE account = ?1 AND service = ?2 AND updated_at > ?3
-     UNION ALL SELECT 1 FROM slack_users WHERE account = ?1 AND login = ?4 AND updated_at > ?3
-     UNION ALL SELECT 1 FROM repositories WHERE lower(repository) = ?5 AND updated_at > ?3
-     LIMIT 1`,
+    "SELECT 1 FROM repositories WHERE lower(repository) = ? AND updated_at > ?",
   )
-    .bind(account, service, now - FRESH_MS, login, repository)
+    .bind(repository, now - FRESH_MS)
     .first();
   return row !== null;
 }
@@ -98,12 +94,11 @@ async function justChanged(
 /** 本体の Worker に、今使っている設定でつながりを試させて、結果の言葉を返す（届かなければ queued か running のまま） */
 export async function testConnection(
   env: PortsEnv,
-  account: string,
   test: ConnectionTest,
   to: { url: string | null; path: string; now: number; fetch: typeof fetch },
 ): Promise<string | undefined | ApiAnswer> {
   if (to.url === null) return refuse(409, "本体の Worker が、まだ URL を置いていません");
-  if (await justChanged(env, account, test, to.now)) {
+  if (await justChanged(env, test.repository, to.now)) {
     return refuse(409, "変えた設定が効くまで、1 分ほど待ってから試してください");
   }
   const id = crypto.randomUUID();

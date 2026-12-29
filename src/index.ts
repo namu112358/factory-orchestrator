@@ -34,6 +34,7 @@ import {
 import { handleSlackPress, handleSlackRequest } from "./slack/slack-action.ts";
 import { handleSlackTest } from "./slack/slack-test.ts";
 import { deferSlackBatch, handleSlackBatch, runDigest } from "./slack/slack.ts";
+import { handleAxiomTest } from "./telemetry/axiom-test.ts";
 import { reportCaughtError, trackRoute, withCoverage } from "./telemetry/coverage.ts";
 import { handleHealth } from "./telemetry/health.ts";
 import { publishIssues } from "./telemetry/issue-snapshot.ts";
@@ -42,9 +43,17 @@ import { handleState } from "./telemetry/state.ts";
 
 export { Director } from "./director/director.ts";
 
+/** 登録した設定を、覚えを使わずに読み直した env。読めなければ、断る答え */
+type Reread = () => Promise<Env | Response>;
+
 type Route = {
   method: string;
-  handle: (request: Request, env: Env, ctx: ExecutionContext) => Promise<Response> | Response;
+  handle: (
+    request: Request,
+    env: Env,
+    ctx: ExecutionContext,
+    reread: Reread,
+  ) => Promise<Response> | Response;
   /** リポジトリを決めない口（出来事の本文で決める・リポジトリに付かない） */
   unscoped?: true;
 };
@@ -68,16 +77,14 @@ async function receiveGithub(request: Request, env: Env): Promise<Response> {
 
 const notFound = () => rejectJson("見つかりません", 404, "not-found");
 
+const settingsUnknown = () =>
+  Response.json({ error: "設定を読めません。時間をおいてやり直してください" }, { status: 503 });
+
 /** 登録した設定を読めない間は、署名を確かめられず、どのトークンで送るかも決められない */
 const whenSettingsKnown =
   (handle: (request: Request, env: Env) => Promise<Response>): Route["handle"] =>
   (request, env) =>
-    connectionsUnknown(env)
-      ? Response.json(
-          { error: "設定を読めません。時間をおいてやり直してください" },
-          { status: 503 },
-        )
-      : handle(request, env);
+    connectionsUnknown(env) ? settingsUnknown() : handle(request, env);
 
 const ROUTES: Record<string, Route> = {
   "/health": { method: "GET", handle: handleHealth, unscoped: true },
@@ -105,9 +112,13 @@ const ROUTES: Record<string, Route> = {
     ),
     unscoped: true,
   },
+  "/axiom-test": {
+    method: "POST",
+    handle: (request, env, _ctx, reread) => handleAxiomTest(request, env, { notFound, reread }),
+  },
   "/slack-test": {
     method: "POST",
-    handle: whenSettingsKnown((request, env) => handleSlackTest(request, env, notFound)),
+    handle: (request, env, _ctx, reread) => handleSlackTest(request, env, { notFound, reread }),
   },
   "/otlp/v1/logs": { method: "POST", handle: handleOtlpLogs },
   "/otlp/v1/metrics": { method: "POST", handle: handleOtlpMetrics },
@@ -121,13 +132,19 @@ async function scopeOfRoute(env: Env, repository: string | null): Promise<Env | 
   return scoped === "unavailable" ? registryUnavailable() : scoped;
 }
 
+async function rereadOf(given: Env, repository: string | null): Promise<Env | Response> {
+  const connected = await withStoredConnections(given, { fresh: true });
+  if (connectionsUnknown(connected)) return settingsUnknown();
+  return scopeOfRoute(await withStoredApp(connected), repository);
+}
+
 type Answer = { response: Response; env: Env; path: string };
 
 async function respond(request: Request, given: Env, ctx: ExecutionContext): Promise<Answer> {
-  // 管理画面で登録した設定と App の値を D1 から重ねる（App は、署名を確かめ直すときに見分けるので、後に重ねる）
-  const env = await withStoredApp(await withStoredConnections(given));
   const { repository, path } = scopedRoute(new URL(request.url).pathname);
   const route = Object.hasOwn(ROUTES, path) ? ROUTES[path] : undefined;
+  // 管理画面で登録した設定と App の値を D1 から重ねる（App は、署名を確かめ直すときに見分けるので、後に重ねる）
+  const env = await withStoredApp(await withStoredConnections(given));
   if (!route || (repository !== null && route.unscoped)) {
     return { response: notFound(), env, path };
   }
@@ -149,7 +166,7 @@ async function respond(request: Request, given: Env, ctx: ExecutionContext): Pro
       status = scoped.status;
       return { response: scoped, env, path };
     }
-    const response = await route.handle(request, scoped, ctx);
+    const response = await route.handle(request, scoped, ctx, () => rereadOf(given, repository));
     status = response.status;
     return { response, env: scoped, path };
   } finally {
@@ -262,7 +279,7 @@ export default withCoverage({
    */
   async scheduled(controller, given): Promise<void> {
     const placed = await withStoredApp(given, controller.scheduledTime);
-    const env = await withStoredConnections(placed, controller.scheduledTime);
+    const env = await withStoredConnections(placed, { now: controller.scheduledTime });
     // 1 日の書き込みの見積もりの目印は、書く前に読む（読めなければ残さない）
     const rowids = await readRowids(env.DB).catch((error: unknown) => {
       console.error("表ごとの rowid を読めませんでした", error);
