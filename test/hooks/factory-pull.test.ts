@@ -149,6 +149,13 @@ describe("案内", () => {
     assert.equal(await at('gh pr create -R "$R"', "git@github.com:o/here.git"), null);
   });
 
+  it("環境の URL にリポジトリの頭まで入っていても、作る先のリポジトリを聞く", async () => {
+    const url = "https://worker.example/r/x/y/";
+    const { reason, urls } = await asked({ env: { FACTORY_WORKER_URL: url } });
+    assert.notEqual(reason, null);
+    assert.deepEqual(urls, ["https://worker.example/r/o/r/installed"]);
+  });
+
   it("Worker の無い環境と、AI の回では、聞きもしない", async () => {
     assert.deepEqual(await asked({ env: {} }), { reason: null, urls: [] });
     assert.deepEqual(await asked({ claimed: true }), { reason: null, urls: [] });
@@ -230,6 +237,12 @@ describe("PR を頼む", () => {
         body: { title: "題", body: "本文", head: "work", session_id: "s-1" },
       },
     ]);
+  });
+
+  it("環境の URL にリポジトリの頭まで入っていても、重ねて足さない", async () => {
+    const place = { ...env, FACTORY_WORKER_URL: "https://worker.example/r/x/y" };
+    const { sent } = await ask([[200, "{}"]], { env: place });
+    assert.equal(sent[0]?.url, "https://worker.example/r/o/r/pull");
   });
 
   it("502 は流し直す", async () => {
