@@ -108,6 +108,9 @@ counts(doc) AS (
     'pull_risk_runs', (SELECT json_group_object(day, n) FROM (
       SELECT date(asked_at / 1000, 'unixepoch') AS day, COUNT(*) AS n FROM pull_risk_runs, since
       WHERE asked_at >= since.t GROUP BY day)),
+    'review_thread_targets', (SELECT json_group_object(day, n) FROM (
+      SELECT date(found_at / 1000, 'unixepoch') AS day, COUNT(*) AS n FROM review_thread_targets, since
+      WHERE found_at >= since.t GROUP BY day)),
     'label_trials', (SELECT json_group_object(day, n) FROM (
       SELECT date(created_at / 1000, 'unixepoch') AS day, COUNT(*) AS n FROM label_trials, since
       WHERE created_at >= since.t GROUP BY day)),
