@@ -14,11 +14,11 @@ const TIMEOUT_MS = 10_000;
 async function send(
   config: AxiomConfig,
   kind: AxiomKind,
-  { fetch, now }: { fetch: typeof globalThis.fetch; now: number },
+  { fetch: fetcher, now }: { fetch: typeof globalThis.fetch; now: number },
 ): Promise<AxiomProbeStatus> {
   const { url, headers } = axiomTarget(config, kind);
   try {
-    const response = await fetch(url, {
+    const response = await fetcher(url, {
       method: "POST",
       headers,
       body: JSON.stringify(axiomProbe(kind, now)),

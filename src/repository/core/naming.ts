@@ -264,6 +264,21 @@ export function isGateCheck(name: unknown, appSlug: unknown): boolean {
   return GATE_CHECKS.some((g) => g.name === name && g.appSlug === appSlug);
 }
 
+/** チェックの結論。失敗を別の結論で返す App（GATE_CHECKS の failsWith）は、failure にそろえる */
+export function conclusionOf(
+  run: {
+    name: string | null;
+    app: { slug: string | null };
+    conclusion: string | null;
+  } | null,
+): string | null {
+  if (run === null) return null;
+  const gate = GATE_CHECKS.find((g) => g.name === run.name && g.appSlug === run.app.slug);
+  return gate?.failsWith !== undefined && gate.failsWith === run.conclusion
+    ? "failure"
+    : run.conclusion;
+}
+
 /** 同じ名前でも、設定の App が付けたものでなければ数えない */
 export function isReviewCheck(
   name: unknown,

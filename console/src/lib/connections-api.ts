@@ -1,7 +1,7 @@
 import { queryOptions } from "@tanstack/react-query";
 import * as v from "valibot";
 
-import { accountPath, admin, request } from "./api.ts";
+import { type Account, accountPath, admin, request } from "./api.ts";
 
 /** 「連携」の画面の API（docs/design/console.md の「連携」） */
 
@@ -68,26 +68,26 @@ const slackChannelsSchema = v.object({
   ),
 });
 
-export const slackQuery = (account: string) =>
+export const slackQuery = (account: Account) =>
   queryOptions({
     queryKey: ["account", account, "slack"],
     queryFn: async () => v.parse(slackSchema, await request(accountPath(account, "slack"))),
   });
 
-export const axiomQuery = (account: string) =>
+export const axiomQuery = (account: Account) =>
   queryOptions({
     queryKey: ["account", account, "axiom"],
     queryFn: async () => v.parse(axiomSchema, await request(accountPath(account, "axiom"))),
   });
 
-export const slackUsersQuery = (account: string) =>
+export const slackUsersQuery = (account: Account) =>
   queryOptions({
     queryKey: ["account", account, "slack-users"],
     queryFn: async () =>
       v.parse(slackUsersSchema, await request(accountPath(account, "slack-users"))),
   });
 
-export const slackChannelsQuery = (account: string) =>
+export const slackChannelsQuery = (account: Account) =>
   queryOptions({
     queryKey: ["account", account, "slack-channels"],
     queryFn: async () =>
@@ -96,36 +96,36 @@ export const slackChannelsQuery = (account: string) =>
 
 type SlackInput = { bot_token: string; signing_secret: string };
 
-export const connectSlack = (account: string, body: SlackInput): Promise<unknown> =>
+export const connectSlack = (account: Account, body: SlackInput): Promise<unknown> =>
   request(accountPath(account, "slack"), { method: "PUT", body });
 
 export type AxiomInput = Record<"token" | "domain" | "logs" | "traces" | "metrics", string>;
 
-export const connectAxiom = (account: string, body: AxiomInput): Promise<unknown> =>
+export const connectAxiom = (account: Account, body: AxiomInput): Promise<unknown> =>
   request(accountPath(account, "axiom"), { method: "PUT", body });
 
 /** 登録したトークンで、1 件ずつ書いてみる */
-export const testAxiom = async (account: string) =>
+export const testAxiom = async (account: Account) =>
   v.parse(
     v.object(metricsOk),
     await request(accountPath(account, "axiom"), { method: "POST", body: {} }),
   );
 
-export const disconnect = (account: string, service: "slack" | "axiom"): Promise<unknown> =>
+export const disconnect = (account: Account, service: "slack" | "axiom"): Promise<unknown> =>
   request(accountPath(account, service), { method: "DELETE", body: {} });
 
 /** slack_id が null なら、登録を消す */
 export const saveSlackUser = (
-  account: string,
+  account: Account,
   body: { login: string; slack_id: string | null },
 ): Promise<unknown> => request(accountPath(account, "slack-users"), { method: "PUT", body });
 
 /** channel が null なら、設定を消す。shown: 画面に出ていた、今の値 */
 export const saveSlackChannel = (
-  account: string,
+  account: Account,
   body: { repository: string; channel: string | null; shown: string | null },
 ): Promise<unknown> => request(accountPath(account, "slack-channels"), { method: "PUT", body });
 
 /** repository が null なら、自分への DM */
-export const testSlack = (account: string, repository: string | null): Promise<unknown> =>
+export const testSlack = (account: Account, repository: string | null): Promise<unknown> =>
   request(accountPath(account, "slack-tests"), { method: "POST", body: { repository } });

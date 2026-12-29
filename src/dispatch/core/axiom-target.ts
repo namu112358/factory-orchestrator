@@ -22,19 +22,29 @@ export type AxiomVars = {
 /** ホスト名（と任意のポート）だけを受ける。パス・スキーム・空白が混じる値は、設定の誤りとして流さない */
 const DOMAIN = /^[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?(?::\d{1,5})?$/u;
 
-const text = (x: unknown): string | null =>
-  typeof x === "string" && x.trim() !== "" ? x.trim() : null;
+const given = v.pipe(v.string(), v.trim(), v.nonEmpty());
+const varsSchema = v.object({
+  AXIOM_DOMAIN: v.pipe(given, v.regex(DOMAIN)),
+  AXIOM_TOKEN: given,
+  AXIOM_DATASET_LOGS: given,
+  AXIOM_DATASET_TRACES: given,
+  AXIOM_DATASET_METRICS: given,
+});
 
 /** どれか 1 つでも欠ければ null（流さず、今の動きのまま） */
 export function axiomConfigOf(vars: AxiomVars): AxiomConfig | null {
-  const domain = text(vars.AXIOM_DOMAIN);
-  const token = text(vars.AXIOM_TOKEN);
-  const logs = text(vars.AXIOM_DATASET_LOGS);
-  const traces = text(vars.AXIOM_DATASET_TRACES);
-  const metrics = text(vars.AXIOM_DATASET_METRICS);
-  if (!domain || !token || !logs || !traces || !metrics) return null;
-  if (!DOMAIN.test(domain)) return null;
-  return { domain, token, datasets: { logs, traces, metrics } };
+  const read = v.safeParse(varsSchema, vars);
+  if (!read.success) return null;
+  const set = read.output;
+  return {
+    domain: set.AXIOM_DOMAIN,
+    token: set.AXIOM_TOKEN,
+    datasets: {
+      logs: set.AXIOM_DATASET_LOGS,
+      traces: set.AXIOM_DATASET_TRACES,
+      metrics: set.AXIOM_DATASET_METRICS,
+    },
+  };
 }
 
 export function axiomTarget(
@@ -60,8 +70,8 @@ const TEXT = "管理画面からの、つながりの確かめです";
 const RESOURCE = { attributes: [{ key: "service.name", value: { stringValue: PROBE } }] };
 
 /** 種類ごとの、試しに送る OTLP の 1 件（nanos は、時刻のナノ秒の文字列） */
-const RECORDS: Record<AxiomKind, (nanos: string) => object> = {
-  logs: (nanos) => ({
+const recordsAt = (nanos: string): Record<AxiomKind, object> => ({
+  logs: {
     resourceLogs: [
       {
         resource: RESOURCE,
@@ -75,8 +85,8 @@ const RECORDS: Record<AxiomKind, (nanos: string) => object> = {
         ],
       },
     ],
-  }),
-  traces: (nanos) => ({
+  },
+  traces: {
     resourceSpans: [
       {
         resource: RESOURCE,
@@ -97,8 +107,8 @@ const RECORDS: Record<AxiomKind, (nanos: string) => object> = {
         ],
       },
     ],
-  }),
-  metrics: (nanos) => ({
+  },
+  metrics: {
     resourceMetrics: [
       {
         resource: RESOURCE,
@@ -112,10 +122,10 @@ const RECORDS: Record<AxiomKind, (nanos: string) => object> = {
         ],
       },
     ],
-  }),
-};
+  },
+});
 
-export const axiomProbe = (kind: AxiomKind, now: number): object => RECORDS[kind](`${now}000000`);
+export const axiomProbe = (kind: AxiomKind, now: number): object => recordsAt(`${now}000000`)[kind];
 
 /** Axiom の答えの HTTP の状態。2xx でも記録を断ったなら rejected、届かなければ null */
 export type AxiomProbeStatus = number | "rejected" | null;

@@ -400,7 +400,10 @@ export async function request(path: string, send?: Send): Promise<unknown> {
   );
 }
 
-export const accountPath = (account: string, name: string): string =>
+/** GitHub のアカウント（個人か組織）の名前 */
+export type Account = string;
+
+export const accountPath = (account: Account, name: string): string =>
   `/api/accounts/${encodeURIComponent(account)}/${name}`;
 
 /** 名指しが無ければ、既定の GitHub App でのログイン */
