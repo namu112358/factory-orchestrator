@@ -119,8 +119,20 @@ export function findWatched(
 /** 台帳に行のあるリポジトリには継がない Worker の値。止め方は持ち主が行で選び、画面も行だけを見せる（docs/design/console.md） */
 const NOT_INHERITED = {
   MERGE_MODE: undefined,
+  PROTECTED_PATHS: undefined,
   TRUNK_MERGE_PROTECTION: undefined,
   TRUNK_AUTO_MERGE: undefined,
+};
+
+/**
+ * 守りの設定を読めなかったわけ。設定が無いのと取り違えると守りが外れるので、判定まで渡す。
+ * malformed: settings が JSON のオブジェクトでない・not-string: PROTECTED_PATHS が文字列でない・unavailable: 台帳を読めない
+ */
+export type UnreadSettings = "malformed" | "not-string" | "unavailable";
+
+const unreadOf = ({ malformed, ignored }: WatchedRepository): UnreadSettings | undefined => {
+  if (malformed) return "malformed";
+  return ignored.includes("PROTECTED_PATHS") ? "not-string" : undefined;
 };
 
 /**
@@ -131,7 +143,8 @@ const NOT_INHERITED = {
 export function repositoryEnv<E extends RegistryEnv>(
   env: E,
   watched: WatchedRepository,
-): E & { directorName: string } {
+): E & { directorName: string; unreadSettings?: UnreadSettings } {
+  const unreadSettings = unreadOf(watched);
   const own = sameRepository(watched.repository, env.GITHUB_REPOSITORY ?? "");
   return {
     ...env,
@@ -140,6 +153,7 @@ export function repositoryEnv<E extends RegistryEnv>(
     GITHUB_REPOSITORY: watched.repository,
     DIRECTOR_MODE: watched.mode,
     directorName: own ? OWN_DIRECTOR : watched.repository,
+    ...(unreadSettings === undefined ? {} : { unreadSettings }),
   };
 }
 
