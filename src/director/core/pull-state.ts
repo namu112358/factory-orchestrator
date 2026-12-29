@@ -1,5 +1,6 @@
 /** 今の PR の姿だけで決まる判定（時刻も台帳も使わない） */
-import type { Check, ObservedPull } from "../../github/core/observe.ts";
+import type { Check } from "../../github/core/check-state.ts";
+import type { ObservedPull } from "../../github/core/observe.ts";
 
 /** 衝突は、チェックが通ったか CI のチェックが無いときだけ読む */
 const sentBack = (pull: ObservedPull): boolean =>

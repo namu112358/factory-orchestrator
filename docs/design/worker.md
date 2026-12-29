@@ -38,7 +38,7 @@ Worker が外に見せる口（道）と、オーケストレーターから外�
 - 受けた出来事のうち番の出来事に直せるもの（`src/github/core/github.ts` の `toTurnEvent`・`src/ingest/core/signal.ts` の `signalToTurnEvent`）は、出来事・知らせを D1 に書いた後で、オーケストレーターへ直に渡します（Issue #249。D1 に書けなくても渡す。`docs/design/director.md` の「D1 に書けないとき」）。配送の ID は、GitHub は `X-GitHub-Delivery`、知らせは `signal:<乱数>` です。
 - 他人が番を動かせないよう、次のものは番の出来事にしません（#62）: fork から出た PR の出来事・チェック（PR の頭と元のリポジトリが違う）、書き込みの権限の無い人の「変更を求める」レビュー（Pullfrog の `pullfrog[bot]` は数える。`author_association` が `OWNER`・`MEMBER`・`COLLABORATOR` でない書き手は、受け口が GitHub に書き込みの権限を聞き（`GET /repos/{owner}/{repo}/collaborators/{username}/permission`。読み取りのトークン `GITHUB_READ_TOKEN` を使い、答えはオーケストレーターが人ごとに 1 時間覚える）、`write` 以上なら数える。聞けなかったときは数えず、`github_events.permission_check` を `unverified` にする。#118。答え待ちの Issue への答えのコメントも同じく聞く。ただし聞けなかった答えは、オーケストレーターが見直しのたびに聞き直し、権限があれば後で答えとして数える。#782）、対象の commit が PR の頭でないレビュー。
 - `author_association` で数えず `unverified`（聞けなかった）になったレビューは、GitHub の画面から送り直しても数え直しません（同じ配送の ID は重複として捨てる）。新しいレビューで出し直してください（#118）。
-- マージせずに閉じた PR は `pr-closed`、CI か Pullfrog の合否が `cancelled`・`action_required` で終わったチェックは `check-halted` にし、見直しの合図にします。見直しは、PR が閉じた・チェックが止まったことを今の姿で読み、人待ちにして `state:needs-help` を書きます（レビューの起こし直しは起動しない）。`neutral`・`skipped` は直しません（失敗ではなく、通ってもいないので Mergify は入れない。レビュー待ちの期限で起こし直した後、人待ちになる）。
+- マージせずに閉じた PR は `pr-closed`、CI か Pullfrog の合否が `cancelled`・`action_required` で終わったチェックは `check-halted` にし、見直しの合図にします（Codacy の `action_required` は、直せば通る指摘なので `ci-failed`。`GATE_CHECKS` の `failsWith`）。見直しは、PR が閉じた・チェックが止まったことを今の姿で読み、人待ちにして `state:needs-help` を書きます（レビューの起こし直しは起動しない）。`neutral`・`skipped` は直しません（失敗ではなく、通ってもいないので Mergify は入れない。レビュー待ちの期限で起こし直した後、人待ちになる）。
 - オーケストレーターへ渡せなかったら、受け箱（`director_inbox`）に「渡せていない」（`forwarded_at` が NULL）行を入れて 500 を返します。同じ配送の ID が送り直されたら、重複として 200 を返しつつ、オーケストレーターへ渡し直します。送り直しが来なくても、毎時の Cron（`scheduled`）が、受けた順に渡し直します。オーケストレーターは配送の ID で重複を捨てるので、渡し直しても状態は 2 回変わりません。
 - 毎時の渡し直しは、1 つ渡せなくても止めずに次へ進みます。失敗した行は失敗の回数（`attempts`）と理由（`last_error`）を数え、5 回（`src/d1/core/retry.ts`）続いたら飛ばして印（`skipped_at`）を付けます。100 行ずつ読み進め、1 回に試すのは 1000 行までです（残りは次の回）。
 - 受け口が断ったリクエスト（4xx）は、`rejected_requests`（`migrations/0007_rejections.sql`。口 `otlp-traces` は `0009_rejections_traces.sql`、口 `owner` は `0013_rejections_owner.sql` で足した）に、1 分ごと・口・メソッド・状態・理由（`no-key`・`bad-key`・`bad-signature`・`bad-body`・`bad-type`・`too-large` など。`src/ingest/core/rejection.ts`）・鍵の来方（専用のヘッダ・`Authorization: Bearer`・それ以外・無し）ごとの数として残します。ヘッダ・鍵・本文・クエリ・IP・User-Agent の値は残さず、書き込みに失敗しても応答は変えません。内訳は `queries/rejections.sql` で見ます（テストは `test/worker/rejections.test.ts`）。
@@ -64,6 +64,17 @@ Worker が外に見せる口（道）と、オーケストレーターから外�
 - 使用量の上限（429）で待った起動は、配布と関係なく起きるので数えません。
 - D1 を共有する別の Worker が受け持つリポジトリは数えません（毎時の仕事と同じ判定）。相手の側だけの失敗を、この配布のせいにしないためです。
 - **毎時の仕事が動かない・D1 に書けない不具合には気付けません。** 見張り自身がその上で動くためです。
+
+### 判定のチェックの見張り
+
+PR の危なさを Claude に判定させるチェックは、API の上限やキーの失効で動かなくなると、判定の無い PR が人の確認に回るだけで、止まったことがだれにも届きません。毎時の仕事で D1 のチェックの記録（`check_results`）を読み、止まったときと直ったときに、まとめのチャンネルに出します（`src/reconcile/judge-watch.ts`。しきい値は `src/reconcile/core/judge-watch.ts`、見るチェックの名前は `src/flow/core/rules.ts` の `JUDGE_CHECK_NAMES`）。
+
+- **見る名前のジョブの約束: 危ないという判定でも成功で終わり、判定できなかったときだけ失敗する。** 危ないという判定で失敗するチェックを足すと、外れの知らせが出ます。
+- **判定する側とは別の所から見ます。** 丸ごと止まった側は、自分では知らせられないためです。代わりに、この Worker が止まっている・チェックの Webhook が届かない間は気付けません。
+- 1 つの PR だけの失敗では知らせません。差分が大きすぎるなど、その PR だけの理由があるためです。
+- **直ったと読むのは、落ちていた PR で通ったときだけです。** 依存の更新のように Claude に聞かずに決まる PR は、止まっている間も通るためです。落ちた PR を 1 つも流し直さないと、直った知らせは出ません。
+- 3 日より長く間の空いた失敗は、別の止まりとして数え直します。落ちた PR を流し直さないまま直っていることもあるためです。直ったと読むのは、どの止まりで落ちた PR でもよく、知らせは 1 通にまとめます。
+- 止まっている間は、新しい失敗のあった日に 1 通までです。印の表は持たず、知らせの ID で重なりを捨てます。
 
 ### 配布の記録
 

@@ -19,7 +19,8 @@ export function sessionCall(
   { path, body, remote, notSet }: Asked,
   env: Record<string, string | undefined>,
 ): Call | string {
-  const url = env["FACTORY_WORKER_URL"]?.replace(/\/$/u, "");
+  // リポジトリの頭（`/r/<owner>/<name>`）まで入れてある環境でも、重ねて足さない
+  const url = env["FACTORY_WORKER_URL"]?.replace(/(?:\/r\/[^/]+\/[^/]+)?\/?$/u, "");
   const session = env["CLAUDE_CODE_SESSION_ID"];
   if (!url || !session) return notSet;
   const repository = REMOTE.exec(remote)?.[1];

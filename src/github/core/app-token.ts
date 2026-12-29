@@ -69,6 +69,12 @@ export const appOwnerOf = (json: unknown): string | null => {
   return typeof login === "string" && login !== "" ? login : null;
 };
 
+/** 同じ答えから、App の URL の名前（`github.com/apps/<slug>`） */
+export const appSlugOf = (json: unknown): string | null => {
+  const slug = isObject(json) ? json["slug"] : undefined;
+  return typeof slug === "string" && slug !== "" ? slug : null;
+};
+
 const field = (value: unknown, name: string): unknown =>
   isObject(value) ? value[name] : undefined;
 

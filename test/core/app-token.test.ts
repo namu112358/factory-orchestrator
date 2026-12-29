@@ -10,6 +10,7 @@ import {
   accessTokenRequest,
   readTokenRequest,
   appOwnerOf,
+  appSlugOf,
   installationIdOf,
   installationPermissionsOf,
   INSTALLATIONS_PER_PAGE,
@@ -79,6 +80,12 @@ describe("答えの読み方", () => {
     assert.equal(installationIdOf({ id: 987 }), 987);
     assert.equal(installationIdOf({ id: "987" }), null);
     assert.equal(installationIdOf(undefined), null);
+  });
+
+  it("App の URL の名前", () => {
+    assert.equal(appSlugOf({ slug: "factory-acme" }), "factory-acme");
+    assert.equal(appSlugOf({ slug: "" }), null);
+    assert.equal(appSlugOf(undefined), null);
   });
 
   it("App の持ち主", () => {

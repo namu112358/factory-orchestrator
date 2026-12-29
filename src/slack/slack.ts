@@ -8,6 +8,7 @@ import { routePrefix } from "../repository/core/registry.ts";
 import { directorOf } from "../repository/scope.ts";
 import { type DeployNotice, deployText } from "./core/deploy-notice.ts";
 import { issueReadRetrySeconds } from "./core/issue-read.ts";
+import { type JudgeNotice, judgeText } from "./core/judge-notice.ts";
 import { reconcileWindow } from "./core/reconcile-window.ts";
 import {
   classifySlack,
@@ -397,6 +398,17 @@ function handleDeploy(
   return sendToChannel(message, { row, text: () => deployText(notice) }, env, d);
 }
 
+function handleJudge(
+  message: Message<unknown>,
+  notice: JudgeNotice,
+  env: SlackEnv,
+  d: SlackDeps,
+): Promise<void> {
+  const row = { id: notice.id, count: notice.pulls.length, reason: "judge" };
+  const text = () => judgeText(notice, env.GITHUB_REPOSITORY ?? "");
+  return sendToChannel(message, { row, text }, env, d);
+}
+
 /** 行の id は知らせの ID（休みのひと続きごと）なので、配り直しでも 2 通にしない */
 async function handleRest(
   message: Message<unknown>,
@@ -436,6 +448,7 @@ function handlePlain(
 ): Promise<void> {
   if (notice.kind === "rest") return handleRest(message, notice, env, d);
   if (notice.kind === "deploy") return handleDeploy(message, notice, env, d);
+  if (notice.kind === "judge") return handleJudge(message, notice, env, d);
   return handleDigest(message, notice, env, d);
 }
 
