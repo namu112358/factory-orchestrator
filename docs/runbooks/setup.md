@@ -31,7 +31,7 @@ Worker を初めて配るまでに、人が用意するものです。配りそ�
 | Pullfrog（レビュー役） | `REVIEW_CHECK` を `none`      | 来ない合否を待ち、期限切れで人の番になる | CI がすべて通れば Ready にする。別の App を使うなら、その名前を置く |
 | Mergify（マージの列）  | `MERGE_QUEUE_CHECK` を `none` | 閉じて開き直した PR が、人の番になる     | Ready の後は、開き直した PR も人のマージを待つだけになる            |
 
-`CI_CHECK_NAMES` は、ツールの有無に関わらず、そのリポジトリの PR に必ず付くチェックの名前に合わせます。付かない名前が 1 つでもあると、`REVIEW_CHECK` が `none` のときは Ready になりません。
+`CI_CHECK_NAMES` は、ツールの有無に関わらず、そのリポジトリの PR に必ず付くチェックの名前に合わせます。付かない名前が 1 つでもあると、PR は Ready にならず、期限切れで人の番になります。
 
 台帳で指すリポジトリは、行の `settings` に書きます（[add-repository.md](add-repository.md) の「台帳に足す」の 2）。環境の値で指すなら `WORKER_VAR_<名前>` に置きます。値の形と、`none` にする前に読む注意は [naming.md](../design/naming.md) にあります。
 

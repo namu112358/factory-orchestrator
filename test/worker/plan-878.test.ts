@@ -39,6 +39,7 @@ function gates(f: Factory, sha: string, names: readonly string[]): void {
   });
   f.github.checks.set(sha, [
     done("check"),
+    done("pr-title"),
     done(PULLFROG_CHECK_NAME, PULLFROG_APP_SLUG),
     ...GATE_CHECKS.filter((g) => names.includes(g.name)).map((g) => done(g.name, g.appSlug)),
   ]);

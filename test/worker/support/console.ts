@@ -303,7 +303,12 @@ export async function seed(): Promise<void> {
   )
     .bind(portKey.keyId, portKey.publicJwk)
     .run();
-  await arrive(["check", "github-actions"], ["pullfrog-approval", "pullfrog"], [QUEUE, "mergify"]);
+  await arrive(
+    ["check", "github-actions"],
+    ["pr-title", "github-actions"],
+    ["pullfrog-approval", "pullfrog"],
+    [QUEUE, "mergify"],
+  );
 }
 
 export const QUEUE = "Mergify Merge Queue";

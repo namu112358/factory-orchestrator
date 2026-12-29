@@ -255,6 +255,7 @@ describe("取り込みを頼まないとき", () => {
 const checkRuns = (title: string) => ({
   check_runs: [
     { name: "check", status: "completed", conclusion: "success" },
+    { name: "pr-title", status: "completed", conclusion: "success" },
     {
       name: "pullfrog-approval",
       status: "completed",

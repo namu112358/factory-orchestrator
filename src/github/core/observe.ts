@@ -312,15 +312,15 @@ const othersHold = (runs: CheckRun[], naming: Naming): boolean =>
   ciRunsOf(runs, naming).every((r) => stateOf(r) !== "failure" || isBodyCheck(r.name));
 
 /**
- * レビュー役を使わないと、CI だけが Ready の門になる。後から付くチェック（`needs` のあるジョブなど）を待たずに通さないよう、
- * 設定の名前がそろうまでは、通ったものだけでも none と読む
+ * 後から付くチェック（`needs` のあるジョブなど）を待たずに Ready にしないよう、設定の名前がそろうまでは、付いたものがすべて
+ * 通っていても none と読む。pending にすると、CI が起動しない衝突した PR を needsConflictRead が見つけられない
  */
 function ciOf(runs: CheckRun[], naming: Naming): Check {
   if (naming.ciChecks.some((name) => awaitsSummary(runs, name))) {
     return { state: "pending", completedAt: null };
   }
   const ci = combine(ciRunsOf(runs, naming));
-  if (naming.reviewCheck !== null || ci.state !== "success") return ci;
+  if (ci.state !== "success") return ci;
   const whole = naming.ciChecks.every((name) => runs.some((r) => r.name === name));
   return whole ? ci : { state: "none", completedAt: null };
 }
