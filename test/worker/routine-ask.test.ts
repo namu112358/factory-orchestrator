@@ -165,11 +165,11 @@ describe("キーに回せない・Routine に頼まないとき", () => {
       `UPDATE claude_keys SET rest_until = ${NOW + 86_400_000}`,
       { result: "judged", source: "claude" },
     ],
-    [
-      "休みは明けても、最後に月の上限で断られていれば",
-      `UPDATE claude_keys SET failure = 'spend-limit', rest_until = ${NOW - 1}`,
+    ...["spend-limit", "billing", "bad-key"].map((failure): [string, string, object] => [
+      `休みは明けても、最後に ${failure} で断られていれば`,
+      `UPDATE claude_keys SET failure = '${failure}', rest_until = ${NOW - 1}`,
       { result: "judged", source: "claude" },
-    ],
+    ]),
   ])(
     "キーが%s、起動の 1 回の失敗では終わらず、間を空けて 3 回まで起動する",
     async (_, keys, end) => {

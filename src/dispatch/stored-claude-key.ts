@@ -15,7 +15,7 @@ type Row = {
   unsure: number;
 };
 
-/** unsure: 休ませているか、最後に月の上限で断られた（休みが明けても、上限は月が替わるまで続くことが多い） */
+/** unsure: 休ませているか、最後に、時間がたてば戻る回数の上限のほかで断られた（月の上限・残高不足・無効なキーは、休みが明けても続くことが多い） */
 export type ClaudeKey = { id: number; apiKey: string; tail: string; unsure: boolean };
 
 /**
@@ -29,7 +29,7 @@ export async function claudeKeysOf(
 ): Promise<ClaudeKey[]> {
   const { results } = await env.DB.prepare(
     `SELECT id, key_id, wrapped_key, iv, ciphertext, key_tail,
-       COALESCE(rest_until, 0) > ?2 OR COALESCE(failure, '') = 'spend-limit' AS unsure
+       COALESCE(rest_until, 0) > ?2 OR COALESCE(failure, 'rate-limited') <> 'rate-limited' AS unsure
      FROM claude_keys WHERE account = ?1 ORDER BY COALESCE(rest_until, 0) > ?2, rank, id`,
   )
     .bind(account, now)
