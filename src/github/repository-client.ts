@@ -1,6 +1,6 @@
 import { type GithubClient, githubClient } from "./client.ts";
-import type { RateLimit } from "./core/rate-limit.ts";
-import { readToken, type ReadTokenEnv } from "./read-token.ts";
+import type { OnRateLimit } from "./core/rate-limit.ts";
+import { type ReadTokenEnv, sourcedReadToken } from "./read-token.ts";
 
 const REPOSITORY = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u;
 
@@ -11,16 +11,21 @@ export type RepositoryClient = { client: GithubClient; repo: { owner: string; re
 export async function repositoryClient(
   env: ReadTokenEnv,
   fetcher: typeof fetch,
-  options: {
-    userAgent: string;
-    timeoutMs: number;
-    onRateLimit?: ((rate: RateLimit) => void) | undefined;
-  },
+  {
+    onRateLimit,
+    ...options
+  }: { userAgent: string; timeoutMs: number; onRateLimit?: OnRateLimit | undefined },
 ): Promise<RepositoryClient | null> {
-  const token = await readToken(env, fetcher);
+  const { token, source } = await sourcedReadToken(env, fetcher);
   const repository = env.GITHUB_REPOSITORY ?? "";
   if (!token || !REPOSITORY.test(repository)) return null;
   const [owner = "", repo = ""] = repository.split("/");
-  const client = githubClient({ token, fetcher, baseUrl: env.GITHUB_API_URL, ...options });
+  const client = githubClient({
+    token,
+    fetcher,
+    baseUrl: env.GITHUB_API_URL,
+    ...options,
+    onRateLimit: onRateLimit && ((rate) => onRateLimit(rate, source)),
+  });
   return { client, repo: { owner, repo } };
 }

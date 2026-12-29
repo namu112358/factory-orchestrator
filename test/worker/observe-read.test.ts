@@ -4,7 +4,7 @@
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type { RateLimit } from "../../src/github/core/rate-limit.ts";
+import type { RateLimit, TokenSource } from "../../src/github/core/rate-limit.ts";
 import { readObserved } from "../../src/github/observe.ts";
 import { forgetReadTokens } from "../../src/github/read-token.ts";
 import { fetchWriter } from "../../src/github/writer.ts";
@@ -300,7 +300,7 @@ describe("読みのトークンの枠の残りを渡す（onRateLimit）", () =>
     "x-ratelimit-reset": String(RATE.resetAt / 1000),
   };
 
-  it("読みの答えごとに渡し、App のトークンを作る呼び出し（別の枠）の残りは渡さない", async () => {
+  it("読みの答えごとに、App の出所を添えて渡し、App のトークンを作る呼び出し（別の枠）の残りは渡さない", async () => {
     forgetReadTokens();
     const g = passedPull();
     g.rateLimit = RATE;
@@ -314,25 +314,25 @@ describe("読みのトークンの枠の残りを渡す（onRateLimit）", () =>
       return new Response(response.body, { status: response.status, headers: spent });
     };
     const env = { ...ENV, GITHUB_APP_ID: "1", GITHUB_APP_PRIVATE_KEY: await testAppPem() };
-    const seen: RateLimit[] = [];
+    const seen: [RateLimit, TokenSource][] = [];
     const read = await readObserved(env, ISSUE, DEFAULT_NAMING, fetcher, {
-      onRateLimit: (rate) => seen.push(rate),
+      onRateLimit: (...rate) => seen.push(rate),
     });
     forgetReadTokens();
     expect(read.outcome).toBe("ok");
     expect(minted).toBe(2);
-    expect(seen).toEqual(Array.from({ length: read.calls }, () => RATE));
+    expect(seen).toEqual(Array.from({ length: read.calls }, () => [RATE, "app"]));
   });
 
-  it("書き手の権限の問い合わせは、断られた答えの残りも渡す", async () => {
+  it("書き手の権限の問い合わせは、断られた答えの残りも、個人のトークンの出所を添えて渡す", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
-    const seen: RateLimit[] = [];
+    const seen: [RateLimit, TokenSource][] = [];
     const refused = () => Promise.resolve(Response.json({}, { status: 403, headers }));
     const writer = await fetchWriter(ENV, "someone", refused, {
       timeoutMs: 1000,
-      onRateLimit: (rate) => seen.push(rate),
+      onRateLimit: (...rate) => seen.push(rate),
     });
     expect(writer).toBeNull();
-    expect(seen).toEqual([{ ...RATE, remaining: 0 }]);
+    expect(seen).toEqual([[{ ...RATE, remaining: 0 }, "personal"]]);
   });
 });
