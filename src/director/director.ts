@@ -28,11 +28,9 @@ import { LabelStore } from "../dispatch/label-store.ts";
 import { type IssueOwners, OwnerStore } from "../dispatch/owner-store.ts";
 import { directorThrottleOf, directorUsageLimitsOf, limitsOf } from "../dispatch/ports.ts";
 import type { Resumed } from "../flow/core/account-resume.ts";
-import type { People } from "../flow/core/person.ts";
 import { promiseOf } from "../flow/core/promise.ts";
-import type { Action, TurnEvent } from "../flow/core/types.ts";
+import type { Action } from "../flow/core/types.ts";
 import { readsCheck } from "../github/core/observe.ts";
-import type { PrFact } from "../github/core/pulls.ts";
 import { READ_TIMEOUT_MS, type ReadEnv, type WriterAnswer } from "../github/observe.ts";
 import { PullLedger } from "../github/pull-ledger.ts";
 import { ReviewerPermissions } from "../github/reviewer-permissions.ts";
@@ -58,6 +56,7 @@ import {
   type BeginFire,
   type BeginLabel,
   type D1Status,
+  type Delivery,
   type FireOutcome,
   type FireResult,
   type RecordStatement,
@@ -72,23 +71,6 @@ import { DirectorScope } from "./scope.ts";
 
 /** 記録を D1 に書けなかったとき・アラームの処理が失敗したときに、次のアラームを掛ける間 */
 export const RETRY_MS = 60_000;
-
-/**
- * deliveryId で重複を捨てる。出来事は「この Issue を見直せ」という合図としてだけ使う（docs/design/director.md）。
- * event が null のときは、事実だけを書く（番の出来事にならない出来事。issue は、引けなければ 0）。
- * receivedAt: PR の版を最初に見た時刻に使う（無ければオーケストレーターの時刻）
- */
-export type Delivery = {
-  deliveryId: string;
-  issue: number;
-  event: TurnEvent | null;
-  /** 回の持ち主を決める材料（src/flow/core/person.ts） */
-  people?: People;
-  pull?: PrFact;
-  /** 土台のブランチが進んだ。開いた PR のある Issue を見直す */
-  baseMoved?: true;
-  receivedAt?: number;
-};
 
 /** flush が上限で止めたとき、続きを書くアラームまでの長さ */
 export const DRAIN_MS = 1_000;
