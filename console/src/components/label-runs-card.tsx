@@ -3,7 +3,7 @@ import { LabelRecord } from "@/components/label-record";
 import { SettingsCard } from "@/components/settings-card";
 
 import type { LabelRun } from "../lib/api.ts";
-import { LABEL_RESULT_WORDS } from "../lib/words.ts";
+import { LABEL_RESULT_WORDS, LABEL_SOURCE_WORDS } from "../lib/words.ts";
 
 export function LabelRunsCard({ runs }: Readonly<{ runs: readonly LabelRun[] }>) {
   return (
@@ -30,6 +30,7 @@ function Run({ run }: Readonly<{ run: LabelRun }>) {
     <LabelRecord
       record={run}
       word={LABEL_RESULT_WORDS[run.result] ?? run.result}
+      source={run.source === null ? "" : (LABEL_SOURCE_WORDS[run.source] ?? run.source)}
       note={run.model === null ? "" : tokens}
     >
       {labels !== "" && (
