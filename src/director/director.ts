@@ -656,6 +656,11 @@ export class Director extends DurableObject<Env> {
     return this.written((now) => this.claims.claim(input, issued, now));
   }
 
+  /** 止めている間に届いた `/claim` を記録だけする（回は取らせない） */
+  notePausedClaim(input: ClaimInput & { launch?: ArrayBuffer }): Promise<void> {
+    return this.written((now) => this.claims.notePaused(input, now));
+  }
+
   /** 起動したセッションが、宛先が合わないので回を取らずに終えた（`POST /refuse`） */
   refuse(input: Refusal): Promise<RefuseResult> {
     return this.written((now) => {
