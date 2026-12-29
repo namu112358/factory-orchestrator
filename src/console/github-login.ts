@@ -1,5 +1,6 @@
 import { login } from "../flow/core/person.ts";
 import { GITHUB_API_VERSION } from "../github/api.ts";
+import type { Seen } from "./view.ts";
 
 /**
  * GitHub でのログイン（GitHub App の、人の認可）。Cloudflare Access の印はメールアドレスしか持たず、GitHub のログイン名と
@@ -113,15 +114,24 @@ const nameOf = (repository: unknown): string | null => {
   return typeof name === "string" ? name.toLowerCase() : null;
 };
 
-/** その人が、そのインストール先で見られるリポジトリ（小文字）。止めてあるインストール先は、GitHub が中を答えない */
+/** 組織のオーナーは、GitHub がどのリポジトリでも admin と答える */
+const isManaged = (repository: unknown): boolean => {
+  const permissions = isRecord(repository) ? repository["permissions"] : null;
+  return isRecord(permissions) && permissions["admin"] === true;
+};
+
+const namesOf = (repositories: readonly unknown[]): string[] =>
+  repositories.map(nameOf).filter((name) => name !== null);
+
+/** その人が、そのインストール先で見られるリポジトリ。止めてあるインストール先は、GitHub が中を答えない */
 async function repositoriesOf(
   env: LoginEnv,
   token: string,
   installation: unknown,
   fetcher: typeof fetch,
-): Promise<string[]> {
+): Promise<Seen> {
   const { id, suspended_at: suspended } = isRecord(installation) ? installation : {};
-  if (typeof suspended === "string") return [];
+  if (typeof suspended === "string") return { repositories: [], admin: [] };
   if (typeof id !== "number") throw new Error("インストール先の ID がありません");
   const listing: Listing = {
     path: `/user/installations/${id}/repositories`,
@@ -129,7 +139,7 @@ async function repositoriesOf(
     maxPages: MAX_REPOSITORY_PAGES,
   };
   const list = await listAll(env, token, listing, fetcher);
-  return list.map(nameOf).filter((name) => name !== null);
+  return { repositories: namesOf(list), admin: namesOf(list.filter(isManaged)) };
 }
 
 async function accountsOf(
@@ -137,13 +147,13 @@ async function accountsOf(
   token: string,
   self: string,
   fetcher: typeof fetch,
-): Promise<Map<string, string[]>> {
+): Promise<Map<string, Seen>> {
   const listing: Listing = {
     path: "/user/installations",
     key: "installations",
     maxPages: MAX_PAGES,
   };
-  const found = new Map<string, string[]>();
+  const found = new Map<string, Seen>();
   for (const installation of await listAll(env, token, listing, fetcher)) {
     const account = accountOf(installation, self);
     if (account === null) continue;
@@ -153,7 +163,7 @@ async function accountsOf(
 }
 
 /** `repositories` は、入れるアカウントごとの、その人が見られるリポジトリ */
-export type Person = { login: string; repositories: Map<string, string[]> };
+export type Person = { login: string; repositories: Map<string, Seen> };
 
 /** code を、名前・アカウント・見られるリポジトリに替える。読めなければ null（トークンは、ここの外へ出さない） */
 export async function whoIs(
