@@ -118,17 +118,24 @@ async function callFire(
     console.error("`/fire` を呼べませんでした", error);
     return { kind: "error", retryable: true, calledAt, httpStatus: null };
   }
+  return fireResultOf(response, { calledAt, now: d.now() });
+}
+
+async function fireResultOf(
+  response: Response,
+  { calledAt, now }: { calledAt: number; now: number },
+): Promise<FireResult> {
   const kind = classifyFireStatus(response.status);
   const httpStatus = response.status;
   // 上限に関わるヘッダーは、応答を受けたらどの結果でも残す（許可リストの名前だけ）
-  const rateLimit = fireRateLimit(response.headers, d.now());
+  const rateLimit = fireRateLimit(response.headers, now);
   if (kind === "fired") {
     const body: unknown = await response.json().catch(() => null);
     return { kind: "fired", ...parseFireResponse(body), calledAt, httpStatus, rateLimit };
   }
   await response.body?.cancel();
   if (kind === "rate-limited") {
-    const delaySeconds = retryAfterSeconds(response.headers.get("retry-after"), d.now());
+    const delaySeconds = retryAfterSeconds(response.headers.get("retry-after"), now);
     return { kind: "rate-limited", delaySeconds, calledAt, httpStatus, rateLimit };
   }
   console.error("`/fire` が失敗を返しました", response.status);

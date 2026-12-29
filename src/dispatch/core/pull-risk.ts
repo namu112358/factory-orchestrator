@@ -275,9 +275,12 @@ jq -n --slurpfile s /tmp/ask/start.json --rawfile path /tmp/ask/path.txt \\
   '{ask: $s[0].ask, path: ($path | rtrimstr("\\n"))}' |
   curl -sS -X POST "$(jq -r .file_url /tmp/ask/claim.json)" \\
     -H "X-Factory-Claim-Token: $(jq -r .claim_token /tmp/ask/start.json)" \\
-    -H "Content-Type: application/json" --data-binary @- -o /tmp/ask/file.json
-jq -r '.problem // .content' /tmp/ask/file.json > /tmp/ask/file.txt
+    -H "Content-Type: application/json" --data-binary @- -o /tmp/ask/file.json -w "%{http_code}\\n"
+jq -r '.content // empty' /tmp/ask/file.json > /tmp/ask/file.txt
+jq -r '.problem // .error // empty' /tmp/ask/file.json
 \`\`\`
+
+中身は \`file.txt\` に入ります。200 のほかか、理由の文が出たら、読めていません（中身が空のファイルとは違う）。5xx なら 2 回まで流し直します。
 
 `,
     },

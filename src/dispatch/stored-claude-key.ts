@@ -12,9 +12,10 @@ type Row = {
   iv: string;
   ciphertext: string;
   key_tail: string;
+  resting: number;
 };
 
-export type ClaudeKey = { id: number; apiKey: string; tail: string };
+export type ClaudeKey = { id: number; apiKey: string; tail: string; resting: boolean };
 
 /**
  * 管理画面で登録した Claude API のキーを、使う順に返す（docs/design/console.md）。開けないものは除く。
@@ -26,8 +27,9 @@ export async function claudeKeysOf(
   now: number,
 ): Promise<ClaudeKey[]> {
   const { results } = await env.DB.prepare(
-    `SELECT id, key_id, wrapped_key, iv, ciphertext, key_tail FROM claude_keys WHERE account = ?1
-     ORDER BY COALESCE(rest_until, 0) > ?2, rank, id`,
+    `SELECT id, key_id, wrapped_key, iv, ciphertext, key_tail,
+       COALESCE(rest_until, 0) > ?2 AS resting
+     FROM claude_keys WHERE account = ?1 ORDER BY resting, rank, id`,
   )
     .bind(account, now)
     .all<Row>();
@@ -47,7 +49,7 @@ export async function claudeKeysOf(
       console.error(
         "登録した Claude API のキーを開けません（鍵を替えたなら、登録し直してください）",
       );
-    else keys.push({ id: row.id, apiKey, tail: row.key_tail });
+    else keys.push({ id: row.id, apiKey, tail: row.key_tail, resting: row.resting === 1 });
   }
   return keys;
 }

@@ -75,7 +75,7 @@ type Asking = {
   context: object;
   /** キューの依頼を受け取った回数 */
   attempts: number;
-  /** 代わりの Claude API が使えるか。使えなければ、間を空けて起動し直す */
+  /** 代わりの Claude API が、今使えそうか。使えなければ、間を空けて起動し直す */
   fallback: boolean;
 };
 
