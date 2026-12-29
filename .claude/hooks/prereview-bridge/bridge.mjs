@@ -13,6 +13,7 @@ import {
 } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { isDeepStrictEqual } from "node:util";
 
 import { candidates, findClones, git, isOwn, SETTINGS } from "./clones.mjs";
 
@@ -135,9 +136,11 @@ function matches(matcher, input) {
  * 条件（if）や引数（args）を無視して動かすと、書いた人の意図と違うものが動く
  * @param {any} hook
  */
-function canRun({ type = "command", command, args, if: condition }) {
-  if (type === "command" && args === undefined && condition === undefined) return true;
-  process.stderr.write(`prereview-bridge: 代わりに動かせない形のフック（${type}: ${command}）\n`);
+function canRun(hook) {
+  const plain = { type: "command", args: undefined, if: undefined };
+  const { type, args, if: condition } = { ...plain, ...hook };
+  if (isDeepStrictEqual({ type, args, if: condition }, plain)) return true;
+  process.stderr.write(`prereview-bridge: 代わりに動かせない形のフック（${type}: ${hook.command}）\n`);
   return false;
 }
 

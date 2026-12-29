@@ -346,104 +346,131 @@ describe("オーケストレーターの入ったほかのリポジトリ（prer
   });
 });
 
+/** 場所（始めた場所から）・コマンド・動くはずの clone。<始め> は、始めた場所のパスになる */
+type Row = readonly [cwd: string, command: string, expected: string];
+
+const READABLE: readonly Row[] = [
+  ["app", "git push", "app"],
+  ["site", "git push", "site"],
+  [".", "cd site && git push", "site"],
+  [".", "gh api repos/o/app/pulls -f title=x", "app,app-2"],
+  [".", "git -C app push && git -C site push", "app,site"],
+  [".", "gh api repos/o/apple/pulls", ""],
+  [".", "cat app/README.md", ""],
+  // 今の場所と、操作の相手が違う
+  ["app", `cd <始め>/site && git push`, "site"],
+  ["app", "git -C ../site push", "site"],
+  ["app", 'cd "../site" && gh pr create --title "a; b"', "site"],
+  // 今の場所のフックは、相手がほかでも動かす（リポジトリのフックと同じ）
+  ["app", "gh pr create -R o/site", "app,site"],
+  ["app", "gh pr create -R=o/site", "app,site"],
+  ["app", "gh pr create -Ro/site", "app,site"],
+  [".", 'gh pr merge 3 --repo="o/site"', "site"],
+  ["app", 'gh pr create --title x --body "Refs https://github.com/o/lib/issues/3"', "app"],
+  ["app", 'gh pr review 3 --approve --body "same as https://github.com/o/site/pull/9"', "app"],
+  [".", 'cd app && gh pr merge 3 --squash --body "see github.com/o/lib"', "app"],
+  ["app", "git -C ../site push 2>&1", "site"],
+  [".", `git -C <始め>/"app" push`, "app"],
+  ["app", "git status && cd ../site && git push", "app,site"],
+  ["app", "GH_TOKEN=x gh api repos/o/none/pulls -f title=x", "app"],
+  ["app", "GH_TOKEN=x gh api repos/{owner}/{repo}/pulls -f title=x", "app"],
+  // 始めた場所のすぐ下に無い worktree と clone
+  ["app", "cd .claude/worktrees/w1 && git push", "tree"],
+  ["app", "git -C .claude/worktrees/w1 push", "tree"],
+  [".", "cd app/.claude/worktrees/w1 && git push", "tree"],
+  [".", "(cd app/.claude/worktrees/w1 && git push)", "app,tree"],
+  [".", "cd wt/deep && gh pr review 3 --approve", "deep"],
+];
+
+const UNDECIDED: readonly Row[] = [
+  // gh の相手が決まらない
+  [".", "GH_REPO=o/site gh pr review 3 --approve", "site"],
+  ["app", "GH_REPO=o/site gh pr review 3 --approve", "app,site"],
+  ["app", "export GH_REPO=o/site; gh pr merge 3", "app,site"],
+  [".", "export GH_REPO=o/site; gh pr merge 3", "site"],
+  [".", "gh api graphql -f query=x -f owner=o -f name=site", "site"],
+  ["app", "gh api graphql -f query=x -f owner=o -f name=site", "app,site"],
+  [".", "gh api repositories/123/pulls/3/merge -X PUT", "app,app-2,site"],
+  ["app", "R=o/site; gh api -X PUT repos/$R/pulls/3/merge", "app,site"],
+  ["app", "cd ../app-2 && git push", "app-2"],
+  [".", "cd app-2 && gh api repos/o/app/pulls", "app-2"],
+  ["app", `cd ../site && git commit -m 'fix(x): (a)' && git push`, "site"],
+  // 読めない形では、今の場所と、名前の出てくるものを動かす
+  ["app", 'R=../site; cd "$R" && git push', "app,site"],
+  ["app", "(cd ../site && ls); git push", "app,site"],
+  ["app", "(cd ../site && ls) && gh pr review 3 --approve", "app,site"],
+  ["app", "cd ../site && ls; cd - && git push", "app,site"],
+  ["app", "cd ../site; cd $OLDPWD; git push", "app,site"],
+  ["app", "cd ../site || git push", "app,site"],
+  ["app", 'cd ../site && echo "$(cd ../app && git push)"', "app,site"],
+  [".", "if cd app; then git push; fi", "app"],
+  [".", "{ cd app && git push; }", "app"],
+  [".", `for d in app site; do cd <始め>/$d && git push; done`, "app,site"],
+  [".", "bash -c 'cd app && git push'", "app"],
+  [".", "pushd app && git push", "app"],
+  [".", "time git -C app push", "app"],
+  [".", "env A=1 git -C app push", "app"],
+  [".", "timeout 60 git -C app push", "app"],
+  [".", "git --git-dir=app/.git push", "app"],
+  [".", "GIT_DIR=app/.git git push", "app"],
+  [".", "git -C site -C ../app push", "app,site"],
+  [".", "make -C app push", "app"],
+  // 名前も読めなければ、全部
+  [".", "cd $X && git push", "app,app-2,site"],
+];
+
+/** 動いたら印を残すフックを置いた clone の並び（app の worktree と、深い所の clone も） */
+function crowd() {
+  const start = realpathSync(mkdtempSync(join(tmpdir(), "bridge-test-")));
+  const at = (path: string, origin: string) => cloneIn(join(start, path), origin).repo;
+  const app = at("app", THEIRS);
+  const tree = join(app, ".claude/worktrees/w1");
+  git(app, "worktree", "add", "-q", tree);
+  const all = {
+    app,
+    "app-2": at("app-2", THEIRS),
+    site: at("site", "https://github.com/o/site.git"),
+    tree,
+    deep: at("wt/deep", "https://github.com/o/deep.git"),
+  };
+  for (const repo of Object.values(all)) {
+    mkdirSync(join(repo, ".claude"), { recursive: true });
+    settings(repo, { PreToolUse: on('touch "$CLAUDE_PROJECT_DIR/seen"', "Bash|mcp__.*") });
+  }
+  const { run } = worker({ state: "yes" });
+  const ran = (input: object, cwd: string) => {
+    for (const repo of Object.values(all)) rmSync(join(repo, "seen"), { force: true });
+    run({ ...input, cwd: join(start, cwd) }, start);
+    const seen = Object.entries(all).filter(([, repo]) => existsSync(join(repo, "seen")));
+    return seen.map(([name]) => name).join(",");
+  };
+  const check = (rows: readonly Row[]) => {
+    for (const [cwd, command, expected] of rows) {
+      const input = bash(start, command.replaceAll("<始め>", start));
+      assert.equal(ran(input, cwd), expected, command);
+    }
+  };
+  return { ran, check };
+}
+
 describe("clone が 2 つ以上あるスレッド（prereview-bridge）", () => {
-  it("clone が 2 つあるとき、操作の相手のフックだけを動かす", () => {
-    const start = realpathSync(mkdtempSync(join(tmpdir(), "bridge-test-")));
-    const app = cloneIn(join(start, "app"), THEIRS).repo;
-    const site = cloneIn(join(start, "site"), "https://github.com/o/site.git").repo;
-    for (const repo of [app, site]) {
-      settings(repo, { PreToolUse: on('touch "$CLAUDE_PROJECT_DIR/seen"', "Bash|mcp__.*") });
-    }
-    const second = cloneIn(join(start, "app-2"), THEIRS).repo;
-    const deep = cloneIn(join(start, "wt/deep"), "https://github.com/o/deep.git").repo;
-    const tree = join(app, ".claude/worktrees/w1");
-    git(app, "worktree", "add", "-q", tree);
-    const all = { app, "app-2": second, site, tree, deep };
-    for (const repo of [second, deep, tree]) {
-      mkdirSync(join(repo, ".claude"), { recursive: true });
-      settings(repo, { PreToolUse: on('touch "$CLAUDE_PROJECT_DIR/seen"', "Bash|mcp__.*") });
-    }
-    const { run } = worker({ state: "yes" });
-    const ran = (input: object) => {
-      for (const repo of Object.values(all)) rmSync(join(repo, "seen"), { force: true });
-      run(input, start);
-      const seen = Object.entries(all).filter(([, repo]) => existsSync(join(repo, "seen")));
-      return seen.map(([name]) => name).join(",");
-    };
-    for (const [cwd, command, expected] of [
-      [app, "git push", "app"],
-      [site, "git push", "site"],
-      [start, "cd site && git push", "site"],
-      [start, "gh api repos/o/app/pulls -f title=x", "app,app-2"],
-      [start, "git -C app push && git -C site push", "app,site"],
-      [start, "gh api repos/o/apple/pulls", ""],
-      [start, "cat app/README.md", ""],
-      // 今の場所と、操作の相手が違う
-      [app, `cd ${site} && git push`, "site"],
-      [app, "git -C ../site push", "site"],
-      [app, 'cd "../site" && gh pr create --title "a; b"', "site"],
-      // 今の場所のフックは、相手がほかでも動かす（リポジトリのフックと同じ）
-      [app, "gh pr create -R o/site", "app,site"],
-      [app, "gh pr create -R=o/site", "app,site"],
-      [app, "gh pr create -Ro/site", "app,site"],
-      [start, 'gh pr merge 3 --repo="o/site"', "site"],
-      [app, 'gh pr create --title x --body "Refs https://github.com/o/lib/issues/3"', "app"],
-      [app, 'gh pr review 3 --approve --body "same as https://github.com/o/site/pull/9"', "app"],
-      [start, 'cd app && gh pr merge 3 --squash --body "see github.com/o/lib"', "app"],
-      [app, "git -C ../site push 2>&1", "site"],
-      [start, `git -C ${start}/"app" push`, "app"],
-      [app, "git status && cd ../site && git push", "app,site"],
-      [app, "GH_TOKEN=x gh api repos/o/none/pulls -f title=x", "app"],
-      [app, "GH_TOKEN=x gh api repos/{owner}/{repo}/pulls -f title=x", "app"],
-      // 始めた場所のすぐ下に無い worktree と clone
-      [app, "cd .claude/worktrees/w1 && git push", "tree"],
-      [app, "git -C .claude/worktrees/w1 push", "tree"],
-      [start, "cd app/.claude/worktrees/w1 && git push", "tree"],
-      [start, "(cd app/.claude/worktrees/w1 && git push)", "app,tree"],
-      [start, "cd wt/deep && gh pr review 3 --approve", "deep"],
-      // gh の相手が決まらない
-      [start, "GH_REPO=o/site gh pr review 3 --approve", "site"],
-      [app, "GH_REPO=o/site gh pr review 3 --approve", "app,site"],
-      [app, "export GH_REPO=o/site; gh pr merge 3", "app,site"],
-      [start, "export GH_REPO=o/site; gh pr merge 3", "site"],
-      [start, "gh api graphql -f query=x -f owner=o -f name=site", "site"],
-      [app, "gh api graphql -f query=x -f owner=o -f name=site", "app,site"],
-      [start, "gh api repositories/123/pulls/3/merge -X PUT", "app,app-2,site"],
-      [app, "R=o/site; gh api -X PUT repos/$R/pulls/3/merge", "app,site"],
-      [app, "cd ../app-2 && git push", "app-2"],
-      [start, "cd app-2 && gh api repos/o/app/pulls", "app-2"],
-      [app, `cd ../site && git commit -m 'fix(x): (a)' && git push`, "site"],
-      // 読めない形では、今の場所と、名前の出てくるものを動かす
-      [app, 'R=../site; cd "$R" && git push', "app,site"],
-      [app, "(cd ../site && ls); git push", "app,site"],
-      [app, "(cd ../site && ls) && gh pr review 3 --approve", "app,site"],
-      [app, "cd ../site && ls; cd - && git push", "app,site"],
-      [app, "cd ../site; cd $OLDPWD; git push", "app,site"],
-      [app, "cd ../site || git push", "app,site"],
-      [app, 'cd ../site && echo "$(cd ../app && git push)"', "app,site"],
-      [start, "if cd app; then git push; fi", "app"],
-      [start, "{ cd app && git push; }", "app"],
-      [start, `for d in app site; do cd ${start}/$d && git push; done`, "app,site"],
-      [start, "bash -c 'cd app && git push'", "app"],
-      [start, "pushd app && git push", "app"],
-      [start, "time git -C app push", "app"],
-      [start, "env A=1 git -C app push", "app"],
-      [start, "timeout 60 git -C app push", "app"],
-      [start, "git --git-dir=app/.git push", "app"],
-      [start, "GIT_DIR=app/.git git push", "app"],
-      [start, "git -C site -C ../app push", "app,site"],
-      [start, "make -C app push", "app"],
-      // 名前も読めなければ、全部
-      [start, "cd $X && git push", "app,app-2,site"],
-    ] as const)
-      assert.equal(ran(bash(cwd, command)), expected, command);
+  it("clone が 2 つあるとき、今の場所と操作の相手のフックだけを動かす", () => {
+    crowd().check(READABLE);
+  });
+
+  it("相手を決められないコマンドでは、ありうる clone のフックをどれも動かす", () => {
+    crowd().check(UNDECIDED);
+  });
+
+  it("GitHub の MCP の道具は、引数の相手で選ぶ", () => {
+    const { ran } = crowd();
     const mcp = { hook_event_name: "PreToolUse", tool_name: "mcp__github__merge", tool_input: {} };
-    assert.equal(ran({ ...mcp, cwd: app }), "app");
-    assert.equal(ran({ ...mcp, cwd: start }), "app,site");
+    assert.equal(ran(mcp, "app"), "app");
+    assert.equal(ran(mcp, "."), "app,site");
     const aimed = (repo: string) => ({ ...mcp, tool_input: { owner: "o", repo } });
-    assert.equal(ran({ ...aimed("site"), cwd: start }), "site");
-    assert.equal(ran({ ...aimed("site"), cwd: app }), "site");
-    assert.equal(ran({ ...aimed("none"), cwd: app }), "");
+    assert.equal(ran(aimed("site"), "."), "site");
+    assert.equal(ran(aimed("site"), "app"), "site");
+    assert.equal(ran(aimed("none"), "app"), "");
   });
 
   it("隣の clone の settings.json が壊れていても、このリポジトリの検査は抜けない", () => {
