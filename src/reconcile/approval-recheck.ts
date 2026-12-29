@@ -1,6 +1,6 @@
 import { approvalRechecks } from "../github/core/approval-check.ts";
 import { GithubApiError, type GithubReader } from "../github/reader.ts";
-import { chosenMergeMode } from "../repository/repository.ts";
+import { checksApproval } from "../repository/repository.ts";
 import type { ReconcileEnv } from "./sweep.ts";
 
 const PER_PAGE = 100;
@@ -30,7 +30,7 @@ async function enqueuePage(
  * キューに積めなかったとき）は、PR に何も起きなくても答えが変わるため。読めなくても突き合わせは止めない（次の回にまた読む）
  */
 export async function recheckApprovals(env: ReconcileEnv, reader: GithubReader): Promise<void> {
-  if (chosenMergeMode(env) === undefined) return;
+  if (!checksApproval(env)) return;
   try {
     let page = 1;
     while (page <= MAX_PAGES && (await enqueuePage(env, reader, page))) page++;

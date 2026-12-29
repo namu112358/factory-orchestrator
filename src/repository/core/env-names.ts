@@ -274,12 +274,7 @@ export const ENV_NAMES: readonly EnvName[] = [
   },
   { name: "WIP_LIMIT_TOTAL", kind: "var", need: "optional", use: "全体の作業中の上限" },
   { name: "FIRE_LIMIT", kind: "var", need: "optional", use: "口ごとの起動の回数の上限" },
-  {
-    name: "FIRE_LIMIT_WINDOW_MINUTES",
-    kind: "var",
-    need: "optional",
-    use: "起動の回数を数える幅",
-  },
+  { name: "FIRE_LIMIT_WINDOW_MINUTES", kind: "var", need: "optional", use: "起動の回数を数える幅" },
   {
     name: "FIRE_HOLD_REFINE_AT",
     kind: "var",
@@ -308,6 +303,13 @@ export const ENV_NAMES: readonly EnvName[] = [
     use: "1 時間の GitHub の読みの回数の上限（無ければ、GitHub の本物の残りだけで止める）",
   },
   { name: "MERGE_MODE", kind: "var", need: "optional", use: "hitl か hotl", perRepository: true },
+  {
+    name: "PROTECTED_PATHS",
+    kind: "var",
+    need: "optional",
+    use: "AI の回に変えさせないファイルとディレクトリ（カンマ区切り）",
+    perRepository: true,
+  },
   {
     name: "TRUNK_MERGE_PROTECTION",
     kind: "var",
