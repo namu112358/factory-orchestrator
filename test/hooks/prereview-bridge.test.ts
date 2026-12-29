@@ -61,6 +61,7 @@ const envOf = (project: string, inThread: string) => ({
   ...process.env,
   CLAUDE_PROJECT_DIR: project,
   CLAUDE_CODE_PROJECTS_SESSION: inThread,
+  FACTORY_WORKER_URL: "",
 });
 
 const neverAsked = (): never => assert.fail("Worker に聞いた");
@@ -75,10 +76,10 @@ const bash = (cwd: string, command: string) => ({
   cwd,
 });
 
-const runBridge = (input: object, project: string, inThread = "1") =>
-  spawnSync(process.execPath, [join(HOOKS, "prereview-bridge/bridge.mjs"), "60"], {
+const runBridge = (input: object, project: string, limit = "60") =>
+  spawnSync(process.execPath, [join(HOOKS, "prereview-bridge/bridge.mjs"), limit], {
     encoding: "utf8",
-    env: envOf(project, inThread),
+    env: envOf(project, "1"),
     input: JSON.stringify(input),
   });
 
@@ -337,6 +338,16 @@ describe("オーケストレーターの入ったほかのリポジトリ（prer
     assert.equal(asked.length, 3);
   });
 
+  it("入っていない・確かめられない答えも覚える", () => {
+    for (const state of ["no", "unknown"]) {
+      const { start, repo } = thread(THEIRS);
+      const { asked, run } = worker({ state });
+      run(bash(repo, "ls"), start);
+      run(bash(repo, "ls"), start);
+      assert.equal(asked.length, 1, state);
+    }
+  });
+
   it("動かすフックの無い出来事では、聞かない", () => {
     const { start, repo } = thread(THEIRS);
     settings(repo, { PreToolUse: on("exit 2", "Bash") });
@@ -551,6 +562,10 @@ describe("フックの答えと名前の読み方（prereview-bridge）", () => 
     ];
     settings(repo, { PreToolUse: [{ matcher: "Bash", hooks }] });
     assert.equal(run(bash(repo, "ls"), start).code, 0);
+    settings(repo, {
+      PreToolUse: [{ hooks: [{ type: "command", command: "exit 2", async: false }] }],
+    });
+    assert.equal(run(bash(repo, "ls"), start).code, 2);
   });
 
   it("全体の締め切りまでに終わらなければ、通さずに断る", () => {
@@ -564,12 +579,30 @@ describe("フックの答えと名前の読み方（prereview-bridge）", () => 
     assert.equal(codeOf({ hook_event_name: "Stop", cwd: repo }), 0);
   });
 
-  it("ほかのリポジトリで始めた手元の端末では、相手がどのリポジトリでも動かさない", () => {
+  it("プロセスの引数の秒数を、全体の締め切りにする", () => {
+    const { start, repo } = thread();
+    settings(repo, { PreToolUse: on("sleep 10", "Bash") });
+    assert.equal(runBridge(bash(repo, "ls"), start, "1").status, 2);
+  });
+
+  it("リポジトリの中で始めた手元の端末では、相手がどのリポジトリでも動かさない", () => {
     const { start, repo } = thread();
     const app = cloneIn(join(start, "app"), THEIRS).repo;
-    for (const command of [`cd ${repo} && git push`, `git -C ${repo} push`, "git push"]) {
-      assert.equal(send(bash(app, command), app, ""), 0, command);
+    const site = cloneIn(join(start, "site"), "https://github.com/o/site.git").repo;
+    for (const dir of [repo, app, site]) settings(dir, { PreToolUse: on("exit 2", "Bash") });
+    const code = (command: string, project: string, inThread: string) => {
+      const env = { ...envOf(project, inThread), FACTORY_WORKER_URL: WORKER };
+      return forward(JSON.stringify(bash(app, command)), env, () => ({ state: "yes" })).code;
+    };
+    for (const command of ["git push", `cd ${site} && git push`, `git -C ${repo} push`]) {
+      assert.equal(code(command, app, ""), 0, command);
     }
+    // スレッドと、clone の外で始めたセッションでは動く
+    for (const inThread of ["1", ""]) {
+      assert.equal(code("git push", start, inThread), 2);
+      assert.equal(code(`cd ${site} && git push`, start, inThread), 2);
+    }
+    assert.equal(code("git push", app, "1"), 2);
   });
 
   it("matcher を、Claude Code と同じに読む", () => {

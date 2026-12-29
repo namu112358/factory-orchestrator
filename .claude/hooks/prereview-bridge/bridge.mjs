@@ -160,7 +160,7 @@ export function matches(matcher, input) {
  */
 function canRun(hook) {
   const { type = "command" } = hook;
-  if (type === "command" && UNSUPPORTED.every((key) => hook[key] === undefined)) return true;
+  if (type === "command" && UNSUPPORTED.every((key) => (hook[key] ?? false) === false)) return true;
   process.stderr.write(`prereview-bridge: 代わりに動かせない形のフック（${type}: ${hook.command}）\n`);
   return false;
 }
