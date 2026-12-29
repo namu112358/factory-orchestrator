@@ -10,6 +10,7 @@
 --   extra_claims     余分に取れた数（各組の取れた数 − 1 の合計）
 --   issues           その組がある Issue の数
 --   turned_away      取れた回に、後から /claim して取れずに帰した呼び出しの数（2 つめのセッションが起動していた跡）
+--                    止めている間（DIRECTOR_MODE=paused）に帰した /claim も、外した後に同じ回を取れれば入る
 --   double_fired     同じ依頼（Issue・回・仕事）で、/fire が 2 回以上セッションを起動したかもしれない数
 --                    （routine_fire_attempts の fired と、結果の分からない NULL を起動に数える）
 --   double_requests  同じ Issue・同じ回で、オーケストレーターが起動を 2 回以上頼んだ組の数（director_actions の fire。影の間も数えられる）
