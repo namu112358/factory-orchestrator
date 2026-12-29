@@ -296,7 +296,7 @@ export function candidates(input, clones, head) {
   }
   // OWN のフックは、送る場所を自分で見分けるので、どこでの操作でも、近い 1 つを動かす
   const own = clones.find(isOwn);
-  const targets = concerned(input, clones).filter((clone) => own === undefined || !isOwn(clone));
+  const targets = concerned(input, clones).filter((clone) => !isOwn(clone));
   const all = own === undefined ? targets : [own, ...targets];
   return [...new Map(all.map((clone) => [clone.top, clone])).values()];
 }

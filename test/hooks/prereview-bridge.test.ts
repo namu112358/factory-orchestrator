@@ -76,7 +76,7 @@ const bash = (cwd: string, command: string) => ({
 });
 
 const runBridge = (input: object, project: string, inThread = "1") =>
-  spawnSync(process.execPath, [join(HOOKS, "prereview-bridge/bridge.mjs")], {
+  spawnSync(process.execPath, [join(HOOKS, "prereview-bridge/bridge.mjs"), "60"], {
     encoding: "utf8",
     env: envOf(project, inThread),
     input: JSON.stringify(input),
@@ -85,7 +85,7 @@ const runBridge = (input: object, project: string, inThread = "1") =>
 const eventsIn = (file: string) =>
   JSON.parse(readFileSync(file, "utf8")).hooks as Record<
     string,
-    { matcher?: string; hooks: { timeout: number }[] }[]
+    { matcher?: string; hooks: { timeout: number; command: string }[] }[]
   >;
 
 function verdictAt(repo: string, head: string) {
@@ -244,7 +244,9 @@ describe("settings.json のフックを代わりに動かすプラグイン（pr
         );
       }
       const total = groups.flatMap((group) => group.hooks).reduce((sum, h) => sum + h.timeout, 0);
-      assert.ok((own.hooks[0]?.timeout ?? 0) > total, event);
+      const [hook] = own.hooks;
+      const limit = Number(hook?.command.split(" ").at(-1));
+      assert.ok(limit > total && limit < (hook?.timeout ?? 0), event);
     }
   });
 });
@@ -544,9 +546,30 @@ describe("フックの答えと名前の読み方（prereview-bridge）", () => 
     const hooks = [
       { type: "prompt", prompt: "x" },
       { type: "command", command: "exit 2", if: "Bash(git *)" },
+      { type: "command", command: "exit 2", async: true },
+      { type: "command", command: "exit 2", onFailure: "block" },
     ];
     settings(repo, { PreToolUse: [{ matcher: "Bash", hooks }] });
     assert.equal(run(bash(repo, "ls"), start).code, 0);
+  });
+
+  it("全体の締め切りまでに終わらなければ、通さずに断る", () => {
+    const { start, repo } = thread(THEIRS);
+    settings(repo, { PreToolUse: on("sleep 5", "Bash"), Stop: on("sleep 5") });
+    const env = { ...envOf(start, "1"), FACTORY_WORKER_URL: WORKER };
+    const codeOf = (input: object) =>
+      forward(JSON.stringify(input), env, () => ({ state: "yes" }), 200).code;
+    assert.equal(codeOf(bash(repo, "ls")), 2);
+    // 道具の前でなければ、断るものが無い
+    assert.equal(codeOf({ hook_event_name: "Stop", cwd: repo }), 0);
+  });
+
+  it("ほかのリポジトリで始めた手元の端末では、相手がどのリポジトリでも動かさない", () => {
+    const { start, repo } = thread();
+    const app = cloneIn(join(start, "app"), THEIRS).repo;
+    for (const command of [`cd ${repo} && git push`, `git -C ${repo} push`, "git push"]) {
+      assert.equal(send(bash(app, command), app, ""), 0, command);
+    }
   });
 
   it("matcher を、Claude Code と同じに読む", () => {
@@ -604,7 +627,7 @@ describe("フックの答えと名前の読み方（prereview-bridge）", () => 
   it("プロセスとして動かしても Worker に聞き、確かめられなければ動かさない", () => {
     const { start, repo, head } = thread(THEIRS);
     const env = { ...envOf(start, "1"), FACTORY_WORKER_URL: "http://127.0.0.1:1" };
-    const result = spawnSync(process.execPath, [join(HOOKS, "prereview-bridge/bridge.mjs")], {
+    const result = spawnSync(process.execPath, [join(HOOKS, "prereview-bridge/bridge.mjs"), "60"], {
       encoding: "utf8",
       env,
       input: JSON.stringify(handback(start, reply("pass", head))),

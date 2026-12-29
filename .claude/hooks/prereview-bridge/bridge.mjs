@@ -13,7 +13,6 @@ import {
 } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { isDeepStrictEqual } from "node:util";
 
 import { candidates, findClones, git, isOwn, SETTINGS } from "./clones.mjs";
 
@@ -28,6 +27,7 @@ const DENY = 2;
 /** settings.json に期限が無いときの、Claude Code の既定（秒） */
 const DEFAULT_TIMEOUT = 600;
 const PUSH_WORD = /\bpush\b/u;
+const UNSUPPORTED = ["args", "if", "async", "onFailure"];
 /** 出力が多いだけで、断る答えを打ち切らない */
 const MAX_OUTPUT = 64 * 1024 * 1024;
 
@@ -155,13 +155,12 @@ export function matches(matcher, input) {
 }
 
 /**
- * 条件（if）や引数（args）を無視して動かすと、書いた人の意図と違うものが動く
+ * 条件（if）・引数（args）・待たない（async）・失敗したときの扱い（onFailure）を無視して動かすと、書いた人の意図と違う動きになる
  * @param {any} hook
  */
 function canRun(hook) {
-  const plain = { type: "command", args: undefined, if: undefined };
-  const { type, args, if: condition } = { ...plain, ...hook };
-  if (isDeepStrictEqual({ type, args, if: condition }, plain)) return true;
+  const { type = "command" } = hook;
+  if (type === "command" && UNSUPPORTED.every((key) => hook[key] === undefined)) return true;
   process.stderr.write(`prereview-bridge: 代わりに動かせない形のフック（${type}: ${hook.command}）\n`);
   return false;
 }
@@ -203,21 +202,25 @@ function saysDeny(stdout) {
 /**
  * @param {{ command: string, timeout?: number }} hook
  * @param {string} raw
- * @param {{ cwd: string, env: Record<string, string | undefined> }} place
+ * @param {{ cwd: string, env: Record<string, string | undefined>, until: number, guards: boolean }} place
  * @returns {{ code: number, stdout: string, denied: boolean }}
  */
-function runHook({ command, timeout = DEFAULT_TIMEOUT }, raw, { cwd, env }) {
+function runHook({ command, timeout = DEFAULT_TIMEOUT }, raw, { cwd, env, until, guards }) {
+  const left = Math.max(1, until - Date.now());
   const { status, error, stdout } = spawnSync("/bin/sh", ["-c", command], {
     cwd,
     env,
     encoding: "utf8",
     input: raw,
     stdio: ["pipe", "pipe", "inherit"],
-    timeout: timeout * 1000,
+    timeout: Math.min(timeout * 1000, left),
     maxBuffer: MAX_OUTPUT,
   });
   if (status === null) process.stderr.write(`prereview-bridge: ${command} が終わらなかった（${error}）\n`);
-  return { code: status === DENY ? DENY : 0, stdout, denied: status === DENY || saysDeny(stdout) };
+  // プラグインの期限で打ち切られると、Claude Code は検査の途中でも道具を通すので、その前に断る
+  const cutOff = guards && status === null && Date.now() >= until;
+  const code = status === DENY || cutOff ? DENY : 0;
+  return { code, stdout, denied: code === DENY || saysDeny(stdout) };
 }
 
 /**
@@ -248,14 +251,15 @@ function merge(outputs) {
 
 /**
  * @param {{ clone: Clone, hooks: { command: string, timeout?: number }[] }} target
- * @param {string} raw
- * @param {any} input
+ * @param {{ raw: string, input: any }} given
  * @param {Record<string, string | undefined>} env
+ * @param {number} until 全体の締め切り（時刻）
  * @returns {{ code: number, stdout: string, denied: boolean }} 断るフックがあれば、残りを動かさず、その答えだけ
  */
-function runHooks({ clone: { top }, hooks }, raw, input, env) {
+function runHooks({ clone: { top }, hooks }, { raw, input }, env, until) {
   const cwd = existsSync(input.cwd ?? "") ? input.cwd : top;
-  const place = { cwd, env: { ...env, CLAUDE_PROJECT_DIR: top } };
+  const guards = input.hook_event_name === "PreToolUse";
+  const place = { cwd, env: { ...env, CLAUDE_PROJECT_DIR: top }, until, guards };
   const outputs = [];
   for (const hook of hooks) {
     const result = runHook(hook, raw, place);
@@ -330,14 +334,16 @@ function plan(clone, input, env, ask) {
  * @param {string} raw フックの標準入力
  * @param {Record<string, string | undefined>} env
  * @param {Ask} ask
+ * @param {number} limitMs 全体の締め切り（hooks.json の期限より短くする）
  * @returns {{ code: number, stdout: string }} 終了コードと、Claude Code に返す標準出力
  */
-export function forward(raw, env = process.env, ask = askWorker) {
+export function forward(raw, env = process.env, ask = askWorker, limitMs = Infinity) {
+  const until = Date.now() + limitMs;
   const input = JSON.parse(raw);
   const plans = targets(input, env).map((clone) => plan(clone, input, env, ask));
   const outputs = [];
   for (const target of plans) {
-    const result = runHooks(target, raw, input, env);
+    const result = runHooks(target, { raw, input }, env, until);
     if (result.denied) return result;
     outputs.push(result.stdout);
   }
@@ -348,7 +354,7 @@ export function forward(raw, env = process.env, ask = askWorker) {
 async function main() {
   let raw = "";
   for await (const chunk of process.stdin) raw += chunk;
-  const { code, stdout } = forward(raw);
+  const { code, stdout } = forward(raw, process.env, askWorker, Number(process.argv[2]) * 1000);
   process.stdout.write(stdout);
   process.exitCode = code;
 }
