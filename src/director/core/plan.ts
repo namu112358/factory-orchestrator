@@ -53,7 +53,7 @@ import { LABEL_SINK, type Sink, type Stake, type Write, writesOf } from "./label
 import { liveRun } from "./live-run.ts";
 import { autoPick, blockedStart, excludedStart, linkedPlan, nextWork } from "./next-work.ts";
 import { failingOf, halted, headChanged, passed, noLongerPassing } from "./pull-state.ts";
-import { bodyMark, fixNext, makesPull } from "./reassess.ts";
+import { bodyMark, fixNext, makesPull, queueStuck } from "./reassess.ts";
 import { type Requested, requeueStep, type RequeueWrite } from "./requeue.ts";
 
 /**
@@ -115,7 +115,7 @@ const WAIT_KIND = Object.fromEntries(WAIT_REASONS.map((r) => [r, WAIT_DEF[r].kin
   Record<WaitReason, WaitKind | null>
 >;
 
-type Now = { pull: ObservedPull | null; flags: LabelFlags };
+type Now = { pull: ObservedPull | null; flags: LabelFlags; runs: readonly RunRow[] };
 
 const signalled = (f: LabelFlags): boolean => f.refine || f.implement;
 
@@ -136,8 +136,9 @@ const UNLOCKS: Readonly<Record<WaitReason, ((row: WaitRow, now: Now) => boolean)
   "pr-missing": (_, n) => n.pull !== null,
   // 頭の commit が替わった（Mergify が列に入れ直す）・PR が開いていない・直しが要る（failed）・チェックが止まった（halted）。
   // pending では解かない: 開き直すと CI が同じ頭で走り直すので、pending で解くと、通った後に同じ頭では出し直されず、
-  // 黙って Approve 待ちで止まる
-  reopened: (row, n) => headChanged(row, n.pull) || noLongerPassing(n.pull),
+  // 黙って Approve 待ちで止まる。列のテストで落ちただけで、頼む直しが無い間も解かない（解くと、同じ頭では出し直されず黙って止まる）
+  reopened: (row, n) =>
+    headChanged(row, n.pull) || (!queueStuck(n.runs, n.pull) && noLongerPassing(n.pull)),
   // 頭が替わっただけでは解かない: 動かし直し（requeue.ts）が頭を替え続けるので、替わるたびに解くと、知らせを繰り返す
   "gate-missing": (_, n) =>
     noLongerPassing(n.pull) || (passed(n.pull) && (n.pull?.gateMissing?.length ?? 0) === 0),
@@ -574,7 +575,7 @@ function derive(ledger: Ledger, obs: Observed, now: number, autoRefine: boolean)
   if (!obs.open) {
     return result({ phase: "done", ledger: closing({ issue, runs, waits, current, stopping }) });
   }
-  const view: Now = { pull: openPull, flags: f };
+  const view: Now = { pull: openPull, flags: f, runs };
   const { headSeenAt, actions: sighted } = seeHead({ issue, openPull, heads, now });
   acts.push(...sighted);
 

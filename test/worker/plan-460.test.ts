@@ -3,19 +3,33 @@
  * - 列のチェックの題が時間切れで外れ、土台より遅れていれば、`PUT /pulls/{n}/update-branch` が expected_head_sha 付きで 1 回届く
  * - 取り込んだ後にまた外れても、2 度目は呼ばず人待ち（reopened）にする
  * - 影のときは呼ばない
+ * - 列のテストで落ちて、その頭に頼む直しも無ければ、すぐ人待ちにして 1 回だけ知らせる（Issue #1521）
  * 値はすべて作り物。
  */
-import { createExecutionContext, createMessageBatch, getQueueResult } from "cloudflare:test";
+import {
+  createExecutionContext,
+  createMessageBatch,
+  getQueueResult,
+  runInDurableObject,
+} from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import type { Director } from "../../src/director/director.ts";
 import type { UpdateBranchRequest } from "../../src/dispatch/core/update-branch.ts";
 import { GITHUB_SYNC_QUEUE_NAME } from "../../src/dispatch/dispatch.ts";
 import { handleGithubSyncBatch } from "../../src/dispatch/github-sync.ts";
-import { PULLFROG_APP_SLUG, PULLFROG_CHECK_NAME } from "../../src/flow/core/rules.ts";
+import { promiseOf } from "../../src/flow/core/promise.ts";
+import {
+  GATE_CHECKS,
+  GATE_MISSING_MS,
+  PULLFROG_APP_SLUG,
+  PULLFROG_CHECK_NAME,
+} from "../../src/flow/core/rules.ts";
 import { MERGIFY } from "../../src/repository/core/merge-queue.ts";
-import { clearRecords, Factory } from "./support/factory.ts";
+import type { DmNotice } from "../../src/slack/core/slack.ts";
+import { clearRecords, Factory, MIN } from "./support/factory.ts";
 import { FAKE_REPOSITORY, FakeGithub } from "./support/fake-github.ts";
-import { approvable, fires, implemented, poke, pullOf, SHA } from "./support/plan-flow.ts";
+import { approvable, checks, fires, implemented, poke, pullOf, SHA } from "./support/plan-flow.ts";
 
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
@@ -27,15 +41,18 @@ afterEach(() => {
 });
 
 const TIMEOUT = "Dequeued — checks timeout";
+const FAILED = "Dequeued — checks failed";
 
-/** 頭の commit のチェック: CI と Pullfrog が通り、マージの列のチェックが title の題（title が無ければ列のチェックは無い） */
+/** 頭の commit のチェック: CI と Pullfrog が今通り、マージの列のチェックが title の題（title が無ければ列のチェックは無い） */
 function queueChecks(f: Factory, sha: string, title?: string): void {
+  const completed_at = new Date(Date.now()).toISOString();
   f.github.checks.set(sha, [
-    { name: "check", status: "completed", conclusion: "success" },
+    { name: "check", status: "completed", conclusion: "success", completed_at },
     {
       name: PULLFROG_CHECK_NAME,
       status: "completed",
       conclusion: "success",
+      completed_at,
       app: { slug: PULLFROG_APP_SLUG },
     },
     ...(title === undefined
@@ -174,5 +191,105 @@ describe("列から外れた AI が作った PR に、土台を取り込む（Is
     const result = await getQueueResult(batch, createExecutionContext());
     expect(result.explicitAcks).toEqual(["m-9864"]);
     expect(github.calls).toEqual([]);
+  });
+});
+
+describe("列のテストで落ちた PR に、直しも取り込みも頼み終えている（Issue #1521）", () => {
+  /** CI とレビューが通った頭に、今あるチェックに加えて門のチェックを付ける */
+  function addGates(f: Factory, sha: string): void {
+    const gates = GATE_CHECKS.map((g) => ({
+      name: g.name,
+      status: "completed",
+      conclusion: "success",
+      app: { slug: g.appSlug },
+    }));
+    f.github.checks.set(sha, [...(f.github.checks.get(sha) ?? []), ...gates]);
+  }
+
+  /** 時刻を ms 進めて見直す */
+  async function later(f: Factory, issue: number, ms: number): Promise<void> {
+    vi.setSystemTime(Date.now() + ms);
+    await poke(f, issue);
+    await f.settle();
+  }
+
+  /** CI が落ちて動いた直しの回が、push せずに終わり、流し直した CI が通って Ready になる */
+  async function fixedWithoutPush(f: Factory, issue: number): Promise<void> {
+    await implemented(f, issue);
+    checks(f, SHA(issue), "failure", "success");
+    await later(f, issue, MIN);
+    const claim = await f.claim(issue, 2, `session-${issue}-2`);
+    expect(claim).toMatchObject({ claimed: true, job: "fix" });
+    expect(await f.done(issue, 2, "fixed", claim.token ?? "")).toBe(200);
+    await f.settle();
+    queueChecks(f, SHA(issue));
+    await later(f, issue, MIN);
+    expect(pullOf(f, issue)?.draft).toBe(false);
+  }
+
+  it("動かし直しの取り込みで頭が替わらず、6 分後に列で落ちた → 最初の見直しで人待ち。知らせは 1 回。頭が替わると解ける", async () => {
+    const f = await Factory.create("live");
+    const notices: DmNotice[] = [];
+    await runInDurableObject(f.stub, (instance: Director) => {
+      (instance as unknown as { notify: (n: DmNotice[]) => Promise<void> }).notify = (n) =>
+        promiseOf(() => void notices.push(...n));
+    });
+    const told = () => notices.filter((n) => n.issue === 9865).map((n) => n.reason);
+    const sha = SHA(9865);
+    // ほかの PR に付いた門を見て、このリポジトリで付くはずの門を覚える
+    await approvable(f, 9866);
+    addGates(f, SHA(9866));
+    await later(f, 9866, MIN);
+
+    await fixedWithoutPush(f, 9865);
+    const pull = pullOf(f, 9865);
+    if (!pull) throw new Error("PR がありません");
+    pull.behindBy = 1;
+    // CI は通ったが、門が付かない → 取り込みを頼む。頭は替わらない
+    await later(f, 9865, GATE_MISSING_MS);
+    expect(updateCalls(f, pull.number)).toHaveLength(1);
+    expect(pull.sha).toBe(sha);
+
+    // 門がそろって列に入り、頼んだ 6 分後に列のテストで落ちて外れた
+    addGates(f, sha);
+    await later(f, 9865, 4 * MIN);
+    expect(told()).toEqual([]);
+    vi.setSystemTime(Date.now() + 2 * MIN);
+    queueChecks(f, sha, FAILED);
+    addGates(f, sha);
+    await f.webhook(queueCheckRun(9865, pull.number, sha, FAILED));
+    await f.settle();
+    expect(await f.planOf(9865)).toMatchObject({ phase: "human-wait", wait: "reopened" });
+    expect(f.github.labelsOf(9865)).toContain("state:needs-help");
+    expect(told()).toEqual(["reopened"]);
+
+    // 同じ頭のまま見直しても、解けず、知らせも出し直さない
+    for (const ms of [MIN, 10 * MIN, 60 * MIN]) await later(f, 9865, ms);
+    expect(await f.planOf(9865)).toMatchObject({ phase: "human-wait", wait: "reopened" });
+    expect(told()).toEqual(["reopened"]);
+    expect(updateCalls(f, pull.number)).toHaveLength(1);
+    expect(fires(f, 9865), "実装と直しの 2 回だけ").toHaveLength(2);
+
+    // 人が土台を取り込んだ → 解けて、Approve 待ちに戻る
+    pull.sha = SHA(0x9865_0001);
+    queueChecks(f, pull.sha);
+    addGates(f, pull.sha);
+    await later(f, 9865, MIN);
+    expect(await f.planOf(9865)).toMatchObject({ phase: "approve-wait", wait: null });
+    expect(f.github.labelsOf(9865)).not.toContain("state:needs-help");
+  });
+
+  it("人が state:needs-help を外した後は、同じ頭では知らせない", async () => {
+    const f = await Factory.create("live");
+    await fixedWithoutPush(f, 9867);
+    const pull = pullOf(f, 9867);
+    queueChecks(f, SHA(9867), FAILED);
+    await f.webhook(queueCheckRun(9867, pull?.number ?? 0, SHA(9867), FAILED));
+    await f.settle();
+    expect(await f.planOf(9867), "遅れていない").toMatchObject({ wait: "reopened" });
+    f.github.removeLabel(9867, "state:needs-help");
+    for (const ms of [0, MIN, 10 * MIN]) await later(f, 9867, ms);
+    expect(await f.planOf(9867)).toMatchObject({ phase: "review-wait", wait: null });
+    expect(f.github.labelsOf(9867)).not.toContain("state:needs-help");
   });
 });

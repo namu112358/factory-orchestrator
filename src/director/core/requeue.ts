@@ -2,7 +2,8 @@
  * マージの列（Mergify）から外れたが、頭の commit は合格の AI が作った PR を、土台の取り込み（update-branch）で列に戻すかを決める
  * （Issue #460）。外れた PR は、頭の commit が替わるまで Mergify が列に入れ直さない。直しの回は直すものが無いと push しない
  * ので、オーケストレーターが 1 つの PR に 1 回だけ取り込みを頼む。取り込めない・取り込んでも戻らないときは、人待ち（reopened）にする。
- * 列のテストで落ちた（queueFailed）ときは、取り込みの後は今の直しの流れ（直しの回・上限・人待ち）に任せる。
+ * 列のテストで落ちた（queueFailed）ときは、取り込みの後は今の直しの流れ（直しの回・上限・人待ち）に任せる。その頭に頼む直しが
+ * 無ければ、直しの流れも動かないので、人待ち（reopened）にする（Issue #1521）。
  * 門のチェックが付かないまま GATE_MISSING_MS が過ぎた PR（列に入る前に止まる）は、付くまで間隔を延ばしながら頭を替え続ける
  * （Issue #878）。App の側の障害は、いつか直るのを待つしかなく、数回で打ち切ると、直った後も止まったままになるため。
  */
@@ -14,10 +15,11 @@ import {
 } from "../../flow/core/rules.ts";
 import type { Phase } from "../../flow/core/types.ts";
 import type { ObservedPull } from "../../github/core/observe.ts";
+import { type FixRun, queueStuck } from "./reassess.ts";
 
 /**
  * オーケストレーターが取り込みを頼んだ PR と、そのときの頭の commit と時刻（Worker の時計）。tries は、門のチェックが付かずに頭を替えた回数
- * （列から外れたときの取り込みは数えない。門がそろったら 0 に戻す）
+ * （列から外れたときの取り込みは数えない。門がそろったら 0 に戻し、at も 0 にする: 頭が替わるのをもう待たない）
  */
 export type Requested = { pr: number; sha: string; at: number; tries: number };
 
@@ -73,7 +75,7 @@ type RequeueInput = {
   wait: string | null;
   /** plan がこの見直しで台帳に書くこと（人待ちを解いた見直しでは、同じ見直しで人待ちに戻さない） */
   actions: readonly { type: string }[];
-  runs: readonly { job: string; end: string | null; madePr: number | null; requestedAt: number }[];
+  runs: readonly (FixRun & { madePr: number | null; requestedAt: number })[];
   waits: readonly { reason: string; run: number | null; sha: string | null; since: number }[];
   closedAt: number | null;
   updateRequested?: Requested | null;
@@ -89,10 +91,13 @@ const passing = (pull: ObservedPull): boolean =>
   !pull.conflict &&
   !pull.conflictPending;
 
+/** 最後に閉じた後の回だけ（開き直しは、新しい仕事のまとまり） */
+const openedRuns = (input: RequeueInput): RequeueInput["runs"] =>
+  input.runs.filter((r) => r.requestedAt > (input.closedAt ?? Number.NEGATIVE_INFINITY));
+
 /** AI の回が作った PR か（最後に PR を作った回が、別の PR に結ばれていない） */
 function ownPull(input: RequeueInput, pull: ObservedPull): boolean {
-  const opened = input.closedAt ?? Number.NEGATIVE_INFINITY;
-  const runs = input.runs.filter((r) => r.requestedAt > opened);
+  const runs = openedRuns(input);
   if (!runs.some((r) => r.job === "implement") || runs.some((r) => r.end === null)) return false;
   // 作り直すと決めた見直しの回も、PR を作った回
   const made = runs.findLast(
@@ -114,9 +119,10 @@ const waitAction = (
   sha: pull.headSha,
 });
 
-/** 戻す手が無い。落ちた題なら今の直しの流れに任せ、ほかは人待ち（同じ頭で人が解いたものは出し直さない） */
+/** 戻す手が無い。落ちた題で、頼む直しがあれば今の直しの流れに任せ、ほかは人待ち（同じ頭で人が解いたものは出し直さない） */
 function stuck(input: RequeueInput, pull: ObservedPull): RequeueStep | null {
-  if (pull.queueFailed || input.actions.some((a) => a.type === "unwait")) return null;
+  if (pull.queueFailed && !queueStuck(openedRuns(input), pull)) return null;
+  if (input.actions.some((a) => a.type === "unwait")) return null;
   const opened = input.closedAt ?? Number.NEGATIVE_INFINITY;
   const told = input.waits
     .filter((w) => w.since > opened && w.reason === "reopened")
@@ -231,7 +237,7 @@ export function requestedAfter(
   a: RequeueWrite,
   now: number,
 ): Requested | null {
-  if (a.type === "gates-settled") return before ? { ...before, tries: 0 } : null;
+  if (a.type === "gates-settled") return before ? { ...before, tries: 0, at: 0 } : null;
   return { pr: a.pr, sha: a.sha, at: now, tries: a.retry?.tries ?? 0 };
 }
 
@@ -240,7 +246,9 @@ function requeue(input: RequeueInput, pull: ObservedPull, now: number): RequeueS
   const requested = input.updateRequested ?? null;
   if (requested !== null && requested.pr === pull.number) {
     const until = requested.at + REQUEUE_HOLD_MS;
-    if (requested.sha !== pull.headSha || now >= until) return stuck(input, pull);
+    // 門のチェックの動かし直しで頼んだものは、直しも無ければ待たない。遅れて頭が替わっても、人待ちは自動で解ける
+    const unheld = requested.tries > 0 && queueStuck(openedRuns(input), pull);
+    if (requested.sha !== pull.headSha || now >= until || unheld) return stuck(input, pull);
     return { phase: "review-wait", wait: null, nextAt: until, ledger: [] };
   }
   if (!pull.behind) return stuck(input, pull);
