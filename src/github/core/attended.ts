@@ -9,8 +9,9 @@ import {
   type Naming,
   safeBranch,
 } from "../../repository/core/naming.ts";
+import type { Check } from "./check-state.ts";
 import { ownPull } from "./github.ts";
-import { type Check, type Observed, type ObservedPull, readMergeable } from "./observe.ts";
+import { type Observed, type ObservedPull, readMergeable } from "./observe.ts";
 import { nested, present, type Pull, pullShape, read, rows, text } from "./schema.ts";
 
 const peopleShape = nested({
