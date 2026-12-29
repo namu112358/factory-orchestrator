@@ -20,6 +20,7 @@ import {
   TITLE_CHECK_NAME,
   PULLFROG_APP_SLUG,
   PULLFROG_CHECK_NAME,
+  ROUTINE_PR_AUTHOR,
 } from "../../src/flow/core/rules.ts";
 import type { DoneOutcome } from "../../src/flow/core/types.ts";
 import { toTurnEvent } from "../../src/github/core/github.ts";
@@ -100,6 +101,23 @@ describe("Ready にする頼み（受け手が確かめること）", () => {
     assert.deepEqual(readyCheck(request, null), { kind: "stale" });
     assert.deepEqual(readyCheck(request, pull({ node_id: "" })), { kind: "stale" }, "node_id が空");
     assert.deepEqual(readyCheck(request, pull({ node_id: 1 })), { kind: "stale" }, "node_id が数");
+  });
+
+  it("会話で進めた PR は、番号が PR と同じ頼みで、受け持てる形のときだけ Ready にする", () => {
+    const own = { ...request, issue: 30 };
+    const talk = (over: Record<string, unknown> = {}) =>
+      pull({
+        user: { login: ROUTINE_PR_AUTHOR },
+        head: { ref: "someone/thread-x", sha: A, repo: { full_name: "owner/repo" } },
+        base: { ref: "main", repo: { full_name: "owner/repo" } },
+        ...over,
+      });
+    assert.deepEqual(readyCheck(own, talk()), { kind: "go", nodeId: "PR_node" });
+    assert.deepEqual(readyCheck(own, talk({ labels: [{ name: "next:human" }] })), {
+      kind: "stale",
+    });
+    assert.deepEqual(readyCheck(own, talk({ user: { login: "someone" } })), { kind: "stale" });
+    assert.deepEqual(readyCheck(request, talk()), { kind: "stale" }, "Issue の頼み");
   });
 
   it("GraphQL の答え: errors があれば失敗、isDraft が false なら成功", () => {
