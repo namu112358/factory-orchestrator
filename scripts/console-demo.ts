@@ -16,12 +16,12 @@ import { createTestHarness } from "wrangler";
 
 import { readArgs } from "./args.ts";
 import {
+  demoAnswers,
   DEMO_GITHUB,
   DEMO_SECOND,
   DEMO_TEAM,
   demoOutside,
   demoRows,
-  demoTrial,
   DEMO_WORKER,
   type Row,
 } from "./console-demo-data.ts";
@@ -109,7 +109,7 @@ function fetchOf(server: Harness, accessKey: object): typeof fetch {
     const asked = new Request(input, init);
     if (asked.url.startsWith(`${DEMO_WORKER}/`)) {
       const { DB: db } = (await server.getWorker().getEnv()) as { DB: Database };
-      await fill(db, [demoTrial()]);
+      await fill(db, demoAnswers());
       return Response.json({ finished: true });
     }
     const sent = `${asked.headers.get("authorization") ?? ""} ${await asked.text()}`;

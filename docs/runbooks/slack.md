@@ -4,7 +4,7 @@ Issue が人の番に入ったら、対応する人に DM を送ります。1 �
 
 ## 仕組み
 
-- 対応する人は、Issue の担当者（assignees）です。いなければ、Issue を作った人です。GitHub のログイン名と Slack の利用者の ID の対応は、Worker の変数 `SLACK_USERS` で持ちます。対応の無い人には DM を送らず、まとめの中ではログイン名のまま出します。
+- 対応する人は、Issue の担当者（assignees）です。いなければ、Issue を作った人です。GitHub のログイン名と Slack の利用者の ID の対応は、Worker の変数 `SLACK_USERS` と、管理画面の「連携」での登録（D1 の `slack_users`。同じ人なら登録を先に使う）で持ちます。以下の `SLACK_USERS` は、この 2 つを重ねたものです。対応の無い人には DM を送らず、まとめの中ではログイン名のまま出します。
 - **DM**: オーケストレーター（`src/director/director.ts`）が番を人の番に移すと、その「入り」をオーケストレーターの台帳（`human_entries`。`src/slack/human-entries.ts`）に書き、知らせの依頼を知らせのキュー（`routines-metrics-slack`）に渡します（先に台帳、あとで外へ）。キューに渡せなくても、番の移り・起動・ラベルの写しは止めず、次の書き込みかアラームで渡し直します。受け手（`src/slack/slack.ts`）は、GitHub の Issue を 1 件読んで宛先を決め、`chat.postMessage` で送ります。
   - 入りごとに ID を付け、宛先ごとに D1 の 1 行（`slack_notices`）で送ったかを持つので、配り直しでも 2 通になりません。人の番から出て、また入ると、新しい ID でもう 1 通送ります。
   - 知らせるのは、オーケストレーターが人の番に移したときです（理由は `src/flow/core/flow.json` の `waits` の `slack`。`null` のもの、つまり人が `state:needs-*` を付けて止めた `human` は知らせない）。オーケストレーターが着手する前に人が合図を外したとき（人が進めている）も知らせません。
@@ -113,7 +113,7 @@ DM は、次の形のコメントから問いと選択肢を読んで並べま�
 
 ## 持ち主がすること
 
-App を作ってつなぐところ（下の 1・2 と、9 の Request URL・Signing Secret）は、管理画面の「連携」でもできます（配り直しは要らない）。画面で登録した値は、環境の値より先に使います。
+App を作ってつなぐところ（下の 1・2 と、9 の Request URL・Signing Secret）と、宛先（4）は、管理画面の「連携」でもできます（配り直しは要らない）。画面で登録した値は、環境の値より先に使います。同じ画面の「テスト送信」で、届くかを確かめられます。
 
 1. Slack の App を作ります（https://api.slack.com/apps の「Create New App」）。「OAuth & Permissions」の Bot Token Scopes に `chat:write` と `im:write` を足し、ワークスペースに入れます。「App Home」で Messages Tab を有効にします（DM を App とのメッセージに出すため）。
 2. bot のトークン（`xoxb-` で始まる）を、Worker の GitHub の環境の Secrets に `WORKER_SECRET_SLACK_BOT_TOKEN` で置きます（[deploy.md](deploy.md)）。ファイルには書きません。
@@ -126,7 +126,7 @@ App を作ってつなぐところ（下の 1・2 と、9 の Request URL・Sign
    | `SLACK_USERS`          | GitHub のログイン名 → Slack の利用者の ID の JSON                   | `{"octocat":"U0123ABCD"}` |
    | `SLACK_DIGEST_CHANNEL` | まとめを出すチャンネルの ID（`C` か `G` で始まる。名前ではなく ID） | `C0123ABCD`               |
 
-   `SLACK_USERS` が JSON として読めない・形の合わない組があるときは、DM を送らず `bad-slack-users` として残します（設定を直す）。
+   `SLACK_USERS` が JSON として読めない・形の合わない組があるときは、DM を送らず `bad-slack-users` として残します（設定を直す）。管理画面で 1 人でも登録していれば、読める組だけを重ねて送ります。
 
    利用者の ID は、Slack のプロフィールの「︙」→「メンバー ID をコピー」で、チャンネルの ID はチャンネルの詳細の下にあります。
 
@@ -144,7 +144,7 @@ App を作ってつなぐところ（下の 1・2 と、9 の Request URL・Sign
 
 DM の宛先を決めるために、受け手は GitHub の Issue を 1 件読みます（`GITHUB_READ_TOKEN`。無ければ `GITHUB_WRITE_TOKEN`）。毎時のまとめは、突き合わせ（`GITHUB_READ_TOKEN` が要る）が読んだ一覧を使います。
 
-D1 かオーケストレーターに届かない状態が受け直しの上限（20 回）まで続いた知らせは、D1 に書けないので、Worker のログ（「知らせをあきらめました」と、種類・ID・Issue・件数）にだけ残して受け取ります。
+登録した設定か D1 かオーケストレーターに届かない状態が受け直しの上限（20 回）まで続いた知らせは、D1 に書けないので、Worker のログ（「知らせをあきらめました」と、種類・ID・Issue・件数）にだけ残して受け取ります。
 
 ## 確かめ方
 
