@@ -339,7 +339,12 @@ describe("頼まないとき", () => {
 
 describe("付いていない門のチェックの読み", () => {
   const passed = [
-    { name: "check", status: "completed", conclusion: "success", app: { slug: "github-actions" } },
+    ...["check", "pr-title"].map((name) => ({
+      name,
+      status: "completed",
+      conclusion: "success",
+      app: { slug: "github-actions" },
+    })),
     {
       name: "pullfrog-approval",
       status: "completed",
