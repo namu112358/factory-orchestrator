@@ -3,8 +3,9 @@
 -- 何が分かるか:
 --   手順（docs/jobs/）で指定したモデルのサブエージェントが、実際の回で動いたか。その費用と、本体の費用。
 --
--- 読み方（列は repository・issue・run・job・role・model・api_requests・output_tokens・cost_usd）:
+-- 読み方（列は repository・issue・run・job・role・agent・model・api_requests・output_tokens・cost_usd）:
 --   role は、本体なら main、サブエージェントならその名前（利用者が定義したものは、送る側が custom に伏せる）。
+--   agent は、サブエージェント 1 体ごとの ID（本体は空）。同じ名前・同じモデルで動く役（書く役と確かめる役など）は、これで分かれる。
 --   並びは Issue の新しい順、回、費用の高い順。
 --
 -- 前提:
@@ -26,6 +27,7 @@ SELECT
   r.run,
   r.job,
   COALESCE(json_extract(e.attributes, '$."agent.name"'), 'main') AS role,
+  json_extract(e.attributes, '$.agent_id') AS agent,
   e.model,
   COUNT(*) AS api_requests,
   SUM(COALESCE(e.output_tokens, 0)) AS output_tokens,
@@ -34,5 +36,5 @@ FROM runs AS r
 JOIN linked AS l ON l.repository = r.repository AND l.issue = r.issue AND l.run = r.run
 JOIN otel_events AS e ON e.session_id = l.session_id
 WHERE e.name = 'claude_code.api_request'
-GROUP BY r.repository, r.issue, r.run, r.job, role, e.model
+GROUP BY r.repository, r.issue, r.run, r.job, role, agent, e.model
 ORDER BY r.repository, r.issue DESC, r.run, SUM(COALESCE(e.cost_usd, 0)) DESC
