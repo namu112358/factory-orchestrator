@@ -52,7 +52,9 @@
  *   リポジトリの Webhook の配達と同じ。`appDeliveriesStatus` を置くと、その status で失敗する）
  *
  * App のトークン（`GET /repos/{owner}/{repo}/installation`・`POST /app/installations/{id}/access_tokens`）は、インストールの
- * ID `FAKE_INSTALLATION_ID` で、トークン `FAKE_INSTALLATION_TOKEN` を作る。呼ばれた口と `authorization` は `authorizations` に積む。
+ * ID `FAKE_INSTALLATION_ID` で、トークン `FAKE_INSTALLATION_TOKEN` を作る。書く権限を頼むと、その名前を後ろに付ける（`+issues` など）。
+ * 呼ばれた口と `authorization` は `authorizations` に積む。ラベルの書く口は、App のトークンに、PR の番号なら `pull_requests`、Issue の
+ * 番号なら `issues` の書く権限が無ければ、本物と同じに 403（App のトークンでないものは見ない）。
  *
  * Issue の開閉・ラベル・PR は、テストが人の手の代わりに変える（`addLabel`・`close`・`pulls`）。
  * 書く口で本当に変わったラベル（付いていなかったものを付けた・付いていたものを外した）は、`echoes` に積む
@@ -325,7 +327,7 @@ export class FakeGithub {
   /** 番号を持たない POST の口（graphql・App のトークン・Issue の作成）。ほかの口なら null */
   private postShared(pathname: string, request: Request): Promise<Response> | Response | null {
     if (pathname === "/graphql") return this.graphql(request);
-    if (pathname === ACCESS_TOKENS_PATH) return installationToken();
+    if (pathname === ACCESS_TOKENS_PATH) return installationToken(request);
     return /^\/repos\/[^/]+\/[^/]+\/issues$/u.test(pathname) ? this.createIssue(request) : null;
   }
 
@@ -354,6 +356,9 @@ export class FakeGithub {
     const match = /^\/repos\/[^/]+\/[^/]+\/issues\/(\d+)\/labels(?:\/(.+))?$/u.exec(pathname);
     if (!match) return null;
     const issue = Number(match[1]);
+    const needed = this.pulls.some((p) => p.number === issue) ? "pull_requests" : "issues";
+    if (lacksWrite(request, needed))
+      return Response.json({ message: "Resource not accessible by integration" }, { status: 403 });
     const set = this.labels.get(issue) ?? new Set<string>();
     this.labels.set(issue, set);
     if (request.method === "DELETE" && match[2])
@@ -845,9 +850,22 @@ export class FakeGithub {
 
 const ACCESS_TOKENS_PATH = `/app/installations/${FAKE_INSTALLATION_ID}/access_tokens`;
 
-function installationToken(): Response {
+async function installationToken(request: Request): Promise<Response> {
+  const text = await request.text();
+  const { permissions = {} } = (text === "" ? {} : JSON.parse(text)) as {
+    permissions?: Record<string, string>;
+  };
+  const writes = Object.keys(permissions).filter((name) => permissions[name] === "write");
+  const token = [FAKE_INSTALLATION_TOKEN, ...writes].join("+");
   const expires = new Date(Date.now() + 3_600_000).toISOString();
-  return Response.json({ token: FAKE_INSTALLATION_TOKEN, expires_at: expires }, { status: 201 });
+  return Response.json({ token, expires_at: expires }, { status: 201 });
+}
+
+/** App のトークンで、その権限の書き込みを頼んでいない */
+function lacksWrite(request: Request, permission: string): boolean {
+  const token = request.headers.get("authorization")?.split(" ").at(-1) ?? "";
+  const [name, ...writes] = token.split("+");
+  return name === FAKE_INSTALLATION_TOKEN && !writes.includes(permission);
 }
 
 /** 答えを返さず、呼んだ側が signal で取り消したら、その理由で落とす */

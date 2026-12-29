@@ -231,7 +231,7 @@ describe("写しの受け手", () => {
     });
     expect(outcome.verdict.kind).toBe("ok");
     expect(api.requested).toEqual([
-      { repositories: ["example-app"], permissions: { issues: "write" } },
+      { repositories: ["example-app"], permissions: { issues: "write", pull_requests: "write" } },
     ]);
     expect(api.wrote).toEqual(["token app-token-1"]);
   });
