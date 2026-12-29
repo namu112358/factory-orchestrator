@@ -85,7 +85,7 @@ export async function readIssue(run: Run): Promise<Step<ReadIssue>> {
 async function addLabels(run: Run, labels: string[]): Promise<Stop> {
   const { env, d } = run;
   const token = await writeTokenFor(env, d, "issue");
-  if (token === undefined) throw new Error("GitHub に書くトークンがありません");
+  if (!token) throw new Error("GitHub に書くトークンがありません");
   const { client, repo } = writeClient(env, token, d);
   const call = await githubCall(
     d,

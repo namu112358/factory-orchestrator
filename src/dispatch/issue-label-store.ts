@@ -3,7 +3,7 @@ import { type LabelRunResult, type LabelSource, UNFINISHED } from "./core/issue-
 
 /** Issue のラベル付けの記録（D1 の issue_label_runs）。Issue の本文と AI の答えの全文は残さない */
 
-type LabelRun = { result: string; labels: string };
+export type LabelRun = { result: string; labels: string };
 type LabelAt = { issue: number; now: number };
 
 export const readLabelRun = (env: Env, issue: number): Promise<LabelRun | null> =>
