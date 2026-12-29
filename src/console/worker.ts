@@ -2,6 +2,7 @@ import { byCodeUnit } from "../flow/core/order.ts";
 import { verifyAccess } from "./access.ts";
 import { APP_STATE_COOKIE, finishApp, listCreated, startApp } from "./app-api.ts";
 import { clientOf, listApps } from "./app-store.ts";
+import { removeAskRoutine, saveAskRoutine, showAskRoutine } from "./ask-routine-api.ts";
 import { changeClaudeKeys, removeClaudeKey, showClaudeKey } from "./claude-key-api.ts";
 import { accessConfig } from "./core/access.ts";
 import { readAppClients } from "./core/app-clients.ts";
@@ -286,6 +287,14 @@ const RESOURCES: Record<string, Handlers> = {
       request.method === "PUT"
         ? changeClaudeKeys(env, at.who, at.account, given)
         : removeClaudeKey(env, at.who, at.account, given.body),
+    methods: ["PUT", "DELETE"],
+  },
+  "ask-routine": {
+    list: (env, at, now) => showAskRoutine(env, at.who, at.account, now),
+    write: (request, env, at, given) =>
+      request.method === "PUT"
+        ? saveAskRoutine(env, at.who, at.account, given)
+        : removeAskRoutine(env, at.who, at.account),
     methods: ["PUT", "DELETE"],
   },
   slack: {

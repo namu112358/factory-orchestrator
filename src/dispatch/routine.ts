@@ -27,7 +27,7 @@ import { proposeSplit } from "./split-propose.ts";
 const json = (body: unknown, status = 200) => Response.json(body, { status });
 
 const CLAIM_KEY_HEADER = "x-factory-claim-key";
-const CLAIM_TOKEN_HEADER = "x-factory-claim-token";
+export const CLAIM_TOKEN_HEADER = "x-factory-claim-token";
 const DONE_TOKEN_HEADER = "x-factory-done-token";
 
 // 見立てを求める前の手順書で動いている回も、答えを読んで足せるようにする
