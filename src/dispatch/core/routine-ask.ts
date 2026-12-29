@@ -1,0 +1,43 @@
+import * as v from "valibot";
+
+import { record } from "../../flow/core/schema.ts";
+
+/** 判定用の Routine への頼み（docs/design/routines.md の「判定用の Routine」） */
+
+/** 足すときは、受け手を src/dispatch/ask-endpoints.ts に足す */
+export type AskKind = "pull-risk";
+
+/** 起動してから答えを受けるまで。セッションの用意に分の単位でかかるので、API の判定（6 分余り）より長く取る */
+export const ASK_DEADLINE_MS = 20 * 60_000;
+
+/** 指示の文は入れない（起動したセッションは、渡した中身を信頼できないデータとして扱う） */
+export const askFireText = (ask: {
+  id: string;
+  repository: string;
+  claimUrl: string;
+  token: string;
+}): string =>
+  JSON.stringify({
+    ask: ask.id,
+    repository: ask.repository,
+    claim_url: ask.claimUrl,
+    claim_token: ask.token,
+  });
+
+const inputShape = record({
+  ask: v.pipe(v.string(), v.uuid()),
+  path: v.optional(v.unknown()),
+  answer: v.optional(v.unknown()),
+});
+
+/** path・answer の形は、頼みの種類ごとに読む */
+export function parseAskInput(raw: unknown): v.InferOutput<typeof inputShape> | null {
+  const read = v.safeParse(inputShape, raw);
+  return read.success ? read.output : null;
+}
+
+/** 代わりの Claude API のキーが無いときに、1 つの判定で起動する回数 */
+export const MAX_ASK_FIRES = 3;
+
+/** 起動の上限は 1 時間ごとに戻るので、2 度めは長く空ける */
+export const refireSeconds = (fires: number): number => (fires <= 1 ? 10 * 60 : 60 * 60);

@@ -1,5 +1,4 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { type FormEvent, useState } from "react";
+import type { FormEvent } from "react";
 
 import { ClaudeKeyList } from "@/components/claude-key-list";
 import { ErrorNote } from "@/components/error-note";
@@ -9,6 +8,7 @@ import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui
 import { Input } from "@/components/ui/input";
 
 import { type Claude, saveClaudeKey } from "../lib/api.ts";
+import { useSecretSave } from "../lib/secret-save.ts";
 
 type Props = Readonly<{ account: string; claude: Claude }>;
 
@@ -34,24 +34,12 @@ export function ClaudeKeyCard({ account, claude }: Props) {
 }
 
 function KeyForm({ account }: Readonly<{ account: string }>) {
-  const queryClient = useQueryClient();
-  const [problem, setProblem] = useState<Error | null>(null);
-  const save = useMutation({
-    mutationFn: (key: string) => saveClaudeKey(account, key),
-    gcTime: 0,
-    onError: setProblem,
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["account", account] }),
-    // 送ったキーを、画面の控え（mutation の variables）に残さない。誤りも一緒に消えるので、別に持つ
-    onSettled: () => {
-      save.reset();
-    },
-  });
+  const { save, problem } = useSecretSave(account, (key: string) => saveClaudeKey(account, key));
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const form = event.currentTarget;
     const key = new FormData(form).get("key");
     form.reset();
-    setProblem(null);
     if (typeof key === "string") save.mutate(key.trim());
   };
   return (
