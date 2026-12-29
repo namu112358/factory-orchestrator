@@ -355,8 +355,14 @@ describe("clone が 2 つ以上あるスレッド（prereview-bridge）", () => 
       settings(repo, { PreToolUse: on('touch "$CLAUDE_PROJECT_DIR/seen"', "Bash|mcp__.*") });
     }
     const second = cloneIn(join(start, "app-2"), THEIRS).repo;
-    const all = { app, "app-2": second, site };
-    settings(second, { PreToolUse: on('touch "$CLAUDE_PROJECT_DIR/seen"', "Bash|mcp__.*") });
+    const deep = cloneIn(join(start, "wt/deep"), "https://github.com/o/deep.git").repo;
+    const tree = join(app, ".claude/worktrees/w1");
+    git(app, "worktree", "add", "-q", tree);
+    const all = { app, "app-2": second, site, tree, deep };
+    for (const repo of [second, deep, tree]) {
+      mkdirSync(join(repo, ".claude"), { recursive: true });
+      settings(repo, { PreToolUse: on('touch "$CLAUDE_PROJECT_DIR/seen"', "Bash|mcp__.*") });
+    }
     const { run } = worker({ state: "yes" });
     const ran = (input: object) => {
       for (const repo of Object.values(all)) rmSync(join(repo, "seen"), { force: true });
@@ -378,7 +384,23 @@ describe("clone が 2 つ以上あるスレッド（prereview-bridge）", () => 
       [app, 'cd "../site" && gh pr create --title "a; b"', "site"],
       [app, "gh pr create -R o/site", "site"],
       [app, "git status && cd ../site && git push", "app,site"],
-      [app, "GH_TOKEN=x gh api repos/o/none/pulls -f title=x", "app"],
+      [app, "GH_TOKEN=x gh api repos/o/none/pulls -f title=x", ""],
+      [app, "GH_TOKEN=x gh api repos/{owner}/{repo}/pulls -f title=x", "app"],
+      // 始めた場所のすぐ下に無い worktree と clone
+      [app, "cd .claude/worktrees/w1 && git push", "tree"],
+      [app, "git -C .claude/worktrees/w1 push", "tree"],
+      [start, "cd app/.claude/worktrees/w1 && git push", "tree"],
+      [start, "(cd app/.claude/worktrees/w1 && git push)", "app,tree"],
+      [start, "cd wt/deep && gh pr review 3 --approve", "deep"],
+      // gh の相手が決まらない
+      [start, "GH_REPO=o/site gh pr review 3 --approve", "site"],
+      [app, "GH_REPO=o/site gh pr review 3 --approve", "app,site"],
+      [app, "export GH_REPO=o/site; gh pr merge 3", "app,site"],
+      [start, "export GH_REPO=o/site; gh pr merge 3", "site"],
+      [start, "gh api graphql -f query=x -f owner=o -f name=site", "site"],
+      [app, "gh api graphql -f query=x -f owner=o -f name=site", "app,site"],
+      [start, "gh api repositories/123/pulls/3/merge -X PUT", "app,app-2,site"],
+      [app, "R=o/site; gh api -X PUT repos/$R/pulls/3/merge", "app,site"],
       [app, "cd ../app-2 && git push", "app-2"],
       [start, "cd app-2 && gh api repos/o/app/pulls", "app-2"],
       [app, `cd ../site && git commit -m 'fix(x): (a)' && git push`, "site"],

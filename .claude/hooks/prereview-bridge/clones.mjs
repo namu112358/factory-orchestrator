@@ -1,5 +1,6 @@
 // この出来事が、どの clone のものかを決める。違うリポジトリの決まりで、関係の無い操作を断らないため。
-// コマンドは、素直に読める形だけを読んで絞る。読めない形は、相手でありうる clone のどれも動かす（守りが黙って抜けないように）。
+// 答えは「この clone」「ほかのリポジトリ（空）」「決められない（null）」の 3 つに分ける。素直に読める形だけを読んで絞り、
+// 決められないものは、相手でありうる clone のどれも動かす（守りが黙って抜けないように）。
 
 import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync } from "node:fs";
@@ -79,12 +80,12 @@ const LEADING_CD = /^\s*cd[ \t]+(?<place>"[^"]+"|'[^']+'|[^\s"';|&()-][^\s"';|&(
 /** 引用符の中では区切らない */
 const TOKENS = /"(?:\\.|[^"\\])*"|'[^']*'|[\n;|&]|[^\s"';|&]+/gu;
 const SEPARATOR = /^[\n;|&]$/u;
-const ASSIGNMENT = /^(?!GIT_)\w+=/u;
+const ASSIGNMENT = /^(?!GIT_|GH_REPO)\w+=/u;
 const CALLS_GITHUB = /^(?:gh|curl)$/u;
 /** git・gh・curl でないコマンド（bash -c・env・if・pushd など）の語にあれば、中で別の場所を触りうるもの */
-const HIDDEN = /(?<![\w-])(?:cd|pushd|popd|git|gh|curl|push)(?![\w-])/u;
-/** 別の場所のコマンドを中で動かす・場所を `-C` のほかで渡す書き方 */
-const UNREADABLE = /[()`]|(?:^|\s)--(?:git-dir|work-tree)/u;
+const HIDDEN = /(?<![\w-])(?:cd|pushd|popd|git|gh|curl|push|GH_REPO|GIT_DIR|GIT_WORK_TREE)(?![\w-])/u;
+/** 別の場所のコマンドを中で動かす・変数で渡す・場所を `-C` のほかで渡す書き方 */
+const UNREADABLE = /[()`$]|(?:^|\s)--(?:git-dir|work-tree)/u;
 
 /** @param {string} word */
 const unquote = (word) => word.replace(/^(["'])(.*)\1$/su, "$2");
@@ -115,15 +116,47 @@ function placeOf(from, to) {
   return existsSync(place) ? place : null;
 }
 
+/** gh・curl の相手の名前（`-R o/app`・`--repo=o/app`・`repos/o/app/…`・URL） */
+const NAMED = /(?:^|\s)(?:-R\s*|--repo[=\s])(?:github\.com\/)?(?<flag>[\w.-]+\/[\w.-]+)|(?:^|[\s/])(?:repos|github\.com)\/(?<path>[\w.-]+\/[\w.-]+)/gu;
+/** 相手を、名前の形でなく受ける口 */
+const BY_ID = /^(?:graphql$|\/?repositories\/)/u;
+
 /**
- * gh・curl の相手の名前（`-R o/app`・`repos/o/app/…`・URL）
- * @param {string[]} words
+ * @param {string} name
  * @param {Clone[]} clones
  */
-const namedIn = (words, clones) =>
-  clones.filter(({ repository }) =>
-    words.some((word) => `/${word.toLowerCase()}/`.includes(`/${repository.toLowerCase()}/`)),
-  );
+const named = (name, clones) =>
+  clones.filter(({ repository }) => repository.toLowerCase() === name.toLowerCase().replace(/\.git$/u, ""));
+
+/** @param {string} dir */
+const isOutside = (dir) => git(dir, ["rev-parse", "--show-toplevel"]) === null;
+
+/**
+ * その場所の clone。始めた場所のすぐ下に無いもの（worktree・深い所の clone）も、その場所から引く
+ * @param {string} dir
+ */
+function cloneOnly(dir) {
+  const clone = cloneAt(dir);
+  return clone === null ? [] : [clone];
+}
+
+/**
+ * gh・curl の相手
+ * @param {string[]} words
+ * @param {string} dir
+ * @param {Clone[]} clones
+ * @returns {Clone[] | null}
+ */
+function calledBy(words, dir, clones) {
+  if (words.some((word) => BY_ID.test(word))) return null;
+  const here = cloneOnly(dir);
+  const names = [...words.join(" ").matchAll(NAMED)].map(({ groups }) => groups?.flag ?? groups?.path ?? "");
+  if (names.length === 0) return isOutside(dir) ? null : here;
+  return names.flatMap((name) => {
+    const near = named(name, here);
+    return near.length > 0 ? near : named(name, clones);
+  });
+}
 
 /**
  * @param {string[]} words git の後ろの語
@@ -141,27 +174,13 @@ function gitPlace(words, dir) {
  * @param {string[]} words
  * @param {string} dir
  * @param {Clone[]} clones
- * @returns {Clone[] | null} 読めなければ null
+ * @returns {Clone[] | null}
  */
 function actsOn([name = "", ...rest], dir, clones) {
-  if (name === "git") {
-    const place = gitPlace(rest, dir);
-    return place === null ? null : clonesAt(place, clones);
-  }
-  const here = clonesAt(dir, clones);
-  if (!CALLS_GITHUB.test(name)) return [name, ...rest].some((word) => HIDDEN.test(word)) ? null : here;
-  const named = namedIn(rest, clones);
-  const near = named.filter((clone) => here.includes(clone));
-  return [near, named].find(({ length }) => length > 0) ?? here;
-}
-
-/**
- * @param {string} dir
- * @param {Clone[]} clones
- */
-function clonesAt(dir, clones) {
-  const top = git(dir, ["rev-parse", "--show-toplevel"]);
-  return clones.filter((clone) => clone.top === top);
+  if (CALLS_GITHUB.test(name)) return calledBy(rest, dir, clones);
+  if (name !== "git") return [name, ...rest].some((word) => HIDDEN.test(word)) ? null : cloneOnly(dir);
+  const place = gitPlace(rest, dir);
+  return place === null ? null : cloneOnly(place);
 }
 
 /**
@@ -175,7 +194,7 @@ const isReadable = (command) => !UNREADABLE.test(command.replaceAll(/'[^']*'|"[^
  * @param {string} command
  * @param {string} cwd
  * @param {Clone[]} clones
- * @returns {Clone[] | null} 読めなければ null
+ * @returns {Clone[] | null} 決められなければ null
  */
 function readTargets(command, cwd, clones) {
   const cd = LEADING_CD.exec(command);
@@ -187,21 +206,20 @@ function readTargets(command, cwd, clones) {
 }
 
 /**
- * 読めないコマンドの相手でありうるもの: 今の場所の clone と、名前の出てくる clone。どれも無ければ全部
+ * 相手を決められないコマンドの、相手でありうるもの: 今の場所の clone と、場所か名前の出てくる clone。どれも無ければ全部
  * @param {string} command
  * @param {string} cwd
  * @param {Clone[]} clones
  */
 function possibleTargets(command, cwd, clones) {
-  const names = new Set(command.toLowerCase().split(/[^\w.-]+/u));
-  const here = clonesAt(cwd, clones);
-  const named = namedIn(command.split(/[^\w./-]+/u), clones);
-  const possible = clones.filter(
-    (clone) =>
-      here.includes(clone) ||
-      named.includes(clone) ||
-      names.has(basename(clone.top).toLowerCase()),
+  const words = [...new Set(command.split(/[\s"'`;|&()=]+/u))].filter(Boolean);
+  const places = words.map((word) => placeOf(cwd, word)).filter((place) => place !== null);
+  const parts = new Set(words.flatMap((word) => word.toLowerCase().split("/")));
+  const mentioned = clones.filter(
+    ({ top, repository }) =>
+      parts.has(basename(top).toLowerCase()) || command.toLowerCase().includes(repository.toLowerCase()),
   );
+  const possible = [...cloneOnly(cwd), ...places.flatMap(cloneOnly), ...mentioned];
   return possible.length > 0 ? possible : clones;
 }
 
@@ -221,10 +239,9 @@ const onePerRepository = (clones) => [
  */
 function eventTargets({ owner, repo }, cwd, clones) {
   // GitHub の MCP の道具は、相手を引数で受ける
-  if (owner && repo) return onePerRepository(namedIn([`${owner}/${repo}`], clones));
+  if (owner && repo) return onePerRepository(named(`${owner}/${repo}`, clones));
   // 場所の分からない出来事（clone の外での、コマンドでない道具や Stop）は、どの clone のものでもありうる
-  const outside = cwd === null || git(cwd, ["rev-parse", "--show-toplevel"]) === null;
-  return outside ? onePerRepository(clones) : clonesAt(cwd, clones);
+  return cwd === null || isOutside(cwd) ? onePerRepository(clones) : cloneOnly(cwd);
 }
 
 /**
@@ -252,8 +269,9 @@ export function candidates(input, clones, head) {
     const seen = clones.find(({ top }) => git(top, ["cat-file", "-e", `${head}^{commit}`]) !== null);
     return seen === undefined ? [] : [seen];
   }
-  // OWN のフックは、送る場所を自分で見分けるので、どこでの操作でも動かす
+  // OWN のフックは、送る場所を自分で見分けるので、どこでの操作でも、近い 1 つを動かす
   const own = clones.find(isOwn);
-  const others = clones.filter((clone) => !isOwn(clone));
-  return [...new Set([...(own === undefined ? [] : [own]), ...concerned(input, others)])];
+  const targets = concerned(input, clones).filter((clone) => own === undefined || !isOwn(clone));
+  const all = own === undefined ? targets : [own, ...targets];
+  return [...new Map(all.map((clone) => [clone.top, clone])).values()];
 }

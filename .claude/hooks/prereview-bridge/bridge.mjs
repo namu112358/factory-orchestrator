@@ -267,7 +267,9 @@ function targets(input, env) {
   if (found.length === 0 && head !== null) {
     process.stderr.write(`prereview-bridge: ${head.slice(0, 7)} を持つ clone が見つからない\n`);
   }
-  return found.filter(({ top }) => !runsRepositoryHooks(top, env));
+  const native = env.CLAUDE_CODE_PROJECTS_SESSION !== "1" && cloneOf(env.CLAUDE_PROJECT_DIR ?? "") !== null;
+  // ほかのリポジトリのフックは、リポジトリの中で始めた手元の端末などでは動かさない
+  return found.filter((clone) => (isOwn(clone) ? !runsRepositoryHooks(clone.top, env) : !native));
 }
 
 /**
