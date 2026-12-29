@@ -783,6 +783,9 @@ describe("POST /pull のレビューの頼み方", () => {
     const only = await todoOf(workerEnv, ["someone"]);
     expect(only).toContain(review);
     expect(only).not.toContain(assign);
+    // もう開いていた PR にも同じ答えを返すので、頼み済みの commit と人の名義の PR を除く
+    expect(only).toContain("bot の作った draft");
+    expect(only).toContain("まだ頼んでいないときだけ");
     const both = (await todoOf(workerEnv, []))?.split("\n");
     expect(both).toEqual([expect.stringContaining(assign), expect.stringContaining(review)]);
     const other = await sessionEnv({ REVIEW_MENTION: "true", REVIEW_CHECK: "other-app/verdict" });

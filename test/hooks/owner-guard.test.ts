@@ -459,6 +459,7 @@ describe("レビューを頼むコメント（古い回でも通す 1 つだけ�
       { review: { mention: null } },
       { review: { mention: "" } },
       { review: { mention: 1 } },
+      { review: { mention: "pullfrog review" } },
     ]) {
       assert.equal(await decisionOf(comment(), asking(tools ?? {})), "deny");
     }

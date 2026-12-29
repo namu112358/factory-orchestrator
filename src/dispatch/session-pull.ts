@@ -83,13 +83,14 @@ function assignTodo(env: SessionPullEnv, pr: number, status: number | undefined)
 
 /**
  * レビューを頼む設定のリポジトリで、呼んだセッションにさせること（頼まないなら null）。Worker の App の名義のメンションでは
- * Pullfrog が動かない。答え待ちの PR では、人の名義のコメントが答えと読まれる（github/core/answer.ts）ので頼まない
+ * Pullfrog が動かない。答え待ちの PR では、人の名義のコメントが答えと読まれる（github/core/answer.ts）ので頼まない。
+ * もう開いていた PR にも同じ答えを返すので、頼み済みの commit と、人の名義の PR を文で除く
  */
 function mentionTodo(env: SessionPullEnv, pr: number): string | null {
   const { reviewMention } = namingOf(env);
   if (reviewMention === null) return null;
   const url = `repos/${repositoryOf(env)}/issues/${pr}/comments`;
-  return `この PR が draft で、${LABELS.human} も ${LABELS.answer} も付いていない間は、今と、この後 push するたびに、レビューを頼みます（文は変えず、ほかの文を足さない）: gh api -X POST ${url} -f body="${reviewMention}"`;
+  return `この PR が bot の作った draft で、${LABELS.human} も ${LABELS.answer} も付いていない間は、push するたびに、レビューを頼みます。今の頭の commit は、まだ頼んでいないときだけ頼みます（文は変えず、ほかの文を足さない）: gh api -X POST ${url} -f body="${reviewMention}"`;
 }
 
 /** 同じブランチの PR がもう開いていれば、その番号を返し、呼んだセッションを結ぶ（別のセッションが PR を続けるとき） */

@@ -441,8 +441,11 @@ async function ask(send, url, auth, body) {
   }
 }
 
-/** レビューを頼む文に使える字。シェルが二重引用符の中でも動かす字（$・`・\・!）と、引用符を入れない */
-const MENTION = /^@[A-Za-z0-9-]+(?: [A-Za-z0-9-]+)*$/;
+const MENTION_WORD = /^[A-Za-z0-9-]+$/;
+/** レビューを頼む文の形（`@` の後に、1 つの空白で区切った語）か。シェルが二重引用符の中でも動かす字（$・`・\・!）と、引用符を通さない */
+const isMention = (text) =>
+  typeof text === "string" && text.startsWith("@") && text.slice(1).split(" ").every((word) => MENTION_WORD.test(word));
+
 /** docs/jobs/implement.md の「レビューを頼む」の形。コマンドの全体がこの形のときだけ当たる */
 const REVIEW_REQUEST =
   /^gh api -X POST "repos\/\{owner\}\/\{repo\}\/issues\/([1-9][0-9]*)\/comments" -f body="([^"]*)"$/;
@@ -455,7 +458,7 @@ const REVIEW_REQUEST =
  */
 export function isReviewRequest(command, claim) {
   const mention = claim?.tools?.review?.mention;
-  if (typeof command !== "string" || typeof mention !== "string" || !MENTION.test(mention)) return false;
+  if (typeof command !== "string" || !isMention(mention)) return false;
   const [, number, body] = REVIEW_REQUEST.exec(command.trim()) ?? [];
   return body === mention && Number(number) !== claim.issue;
 }
@@ -490,8 +493,8 @@ export async function decide(input, deps = {}) {
   const answer = run
     ? await ask(send, url, { token: run.token, key }, { ...body, issue: run.issue, run: run.run })
     : await ask(send, url, { key }, body);
-  if (answer.error) return { decision: "pass", asked: true, note: `${answer.error}。通します` };
-  return { decision: answer.owner === "stale" ? "deny" : "pass", asked: true };
+  const note = answer.error ? { note: `${answer.error}。通します` } : {};
+  return { decision: answer.owner === "stale" ? "deny" : "pass", asked: true, ...note };
 }
 
 /** 断るときの標準出力（PreToolUse の決まりの JSON） */
