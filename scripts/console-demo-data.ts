@@ -53,6 +53,20 @@ const unclaimedFire = (now: number): Row => [
   now - 60 * 60_000,
 ];
 
+const askRoutine = (keyId: string): Row => [
+  `INSERT INTO ask_routines (account, key_id, wrapped_key, iv, ciphertext, token_tail, updated_at,
+     updated_by) VALUES ('acme', ?, 'demo', 'demo', 'demo', 'QR56', ?, 'demo-user')`,
+  keyId,
+  AT,
+];
+
+const answeredAsk: Row = [
+  `INSERT INTO routine_asks (id, repository, kind, subject, state, token_hash, fired_at, expires_at,
+     http_status, context)
+   VALUES ('demo-ask', 'acme/app', 'pull-risk', '7@demo', 'answered', 'demo', ?1, ?1, 200, '{}')`,
+  AT + 60_000,
+];
+
 /** 仕事は取れたが、Routine に貼った指示文が古い口 */
 const outdatedFire = (now: number): Row[] => [
   [
@@ -102,6 +116,13 @@ const claudeKey = (keyId: string, rank: number, tail: string, failed: boolean): 
   AT,
   failed ? AT : AT + DAY,
   ...(failed ? ["billing", 402, AT + DAY, AT + DAY + 60 * 60_000] : [null, null, null, null]),
+];
+
+const judges = (keyId: string): Row[] => [
+  claudeKey(keyId, 0, "EF56", true),
+  claudeKey(keyId, 1, "GH78", false),
+  askRoutine(keyId),
+  answeredAsk,
 ];
 
 const instructions = (text: string, day: number): Row => [
@@ -177,6 +198,7 @@ const facts = (now: number): Row => [
     claim_key: true,
     otlp_key: true,
     slack_env: true,
+    slack_users: { octocat: "U0OCTOCAT" },
     port_key: true,
     url: DEMO_WORKER,
     limits: {},
@@ -272,8 +294,7 @@ export const demoRows = (key: { keyId: string; publicJwk: string }, now: number)
     "決済に触る Issue は、文書だけの変更でも risk:severe にする。\n問い合わせから作った Issue は priority:p1 にする。",
     1,
   ),
-  claudeKey(key.keyId, 0, "EF56", true),
-  claudeKey(key.keyId, 1, "GH78", false),
+  ...judges(key.keyId),
   labelRun(12, "written", "risk:low,effort:s"),
   labelRun(13, "recorded", "risk:high,effort:l"),
   opinion(12, "raised", [
@@ -299,7 +320,8 @@ const trialAnswer = (issue: number, current: string, ...chosen: (string | null)[
 const demoResume = (now: number): Row[] => [
   [
     `UPDATE issue_snapshots SET snapshot =
-       json_set(snapshot, '$.accountRests[0].until', ?) WHERE repository = 'acme/app'`,
+       json_set(snapshot, '$.accountRests[0].until', ?) WHERE repository = 'acme/app'
+       AND EXISTS (SELECT 1 FROM account_resumes WHERE result = 'queued')`,
     now,
   ],
   ["UPDATE account_resumes SET result = 'resumed' WHERE result = 'queued'"],
@@ -324,9 +346,12 @@ const demoTrial = (): Row => [
   ]),
 ];
 
-/** 本体の Worker への頼みに、D1 に置いて答える行 */
-export const demoAnswer = (path: string, now: number): Row[] =>
-  path.endsWith("/resume") ? demoResume(now) : [demoTrial()];
+/** 本体の Worker に頼んだものの、作り物の結果 */
+export const demoAnswers = (now: number): Row[] => [
+  demoTrial(),
+  ...demoResume(now),
+  ["UPDATE connection_tests SET result = 'sent' WHERE result = 'queued'"],
+];
 
 const GITHUB_API = "https://api.github.com";
 

@@ -1,5 +1,6 @@
 import { readRowids } from "./d1/d1-usage.ts";
 import { handleAccountResume } from "./dispatch/account-resume.ts";
+import { handleAskClaim, handleAskDone, handleAskFile } from "./dispatch/ask-endpoints.ts";
 import { handleEntry } from "./dispatch/entry.ts";
 import { handleFireBatch } from "./dispatch/fire.ts";
 import { handleGithubSyncBatch } from "./dispatch/github-sync.ts";
@@ -31,7 +32,8 @@ import {
   withOwnSettings,
 } from "./repository/scope.ts";
 import { handleSlackPress, handleSlackRequest } from "./slack/slack-action.ts";
-import { handleSlackBatch, runDigest } from "./slack/slack.ts";
+import { handleSlackTest } from "./slack/slack-test.ts";
+import { deferSlackBatch, handleSlackBatch, runDigest } from "./slack/slack.ts";
 import { reportCaughtError, trackRoute, withCoverage } from "./telemetry/coverage.ts";
 import { handleHealth } from "./telemetry/health.ts";
 import { publishIssues } from "./telemetry/issue-snapshot.ts";
@@ -64,9 +66,18 @@ async function receiveGithub(request: Request, env: Env): Promise<Response> {
   return fresh === null ? first : receive(fresh);
 }
 
-/** 登録した設定を読めない間は、署名を確かめられない */
-const settingsUnavailable = (): Response =>
-  Response.json({ error: "設定を読めません。時間をおいてやり直してください" }, { status: 503 });
+const notFound = () => rejectJson("見つかりません", 404, "not-found");
+
+/** 登録した設定を読めない間は、署名を確かめられず、どのトークンで送るかも決められない */
+const whenSettingsKnown =
+  (handle: (request: Request, env: Env) => Promise<Response>): Route["handle"] =>
+  (request, env) =>
+    connectionsUnknown(env)
+      ? Response.json(
+          { error: "設定を読めません。時間をおいてやり直してください" },
+          { status: 503 },
+        )
+      : handle(request, env);
 
 const ROUTES: Record<string, Route> = {
   "/health": { method: "GET", handle: handleHealth, unscoped: true },
@@ -76,6 +87,9 @@ const ROUTES: Record<string, Route> = {
   "/entry/1": { method: "GET", handle: handleEntry, unscoped: true },
   "/claim": { method: "POST", handle: handleClaim },
   "/done": { method: "POST", handle: (request, env) => handleDone(request, env) },
+  "/ask/claim": { method: "POST", handle: (request, env) => handleAskClaim(request, env) },
+  "/ask/file": { method: "POST", handle: (request, env) => handleAskFile(request, env) },
+  "/ask/done": { method: "POST", handle: (request, env) => handleAskDone(request, env) },
   // どのリポジトリの回かは、本文の claim_url で決める（送るのは、宛先の合わない環境のセッション）
   "/refuse": { method: "POST", handle: handleRefuse, unscoped: true },
   "/owner": { method: "POST", handle: handleOwner },
@@ -86,18 +100,19 @@ const ROUTES: Record<string, Route> = {
   "/resume": { method: "POST", handle: (request, env) => handleAccountResume(request, env) },
   "/slack": {
     method: "POST",
-    handle: (request, env) =>
-      connectionsUnknown(env)
-        ? Promise.resolve(settingsUnavailable())
-        : handleSlackRequest(request, env, { reject: rejectJson }),
+    handle: whenSettingsKnown((request, env) =>
+      handleSlackRequest(request, env, { reject: rejectJson }),
+    ),
     unscoped: true,
+  },
+  "/slack-test": {
+    method: "POST",
+    handle: whenSettingsKnown((request, env) => handleSlackTest(request, env, notFound)),
   },
   "/otlp/v1/logs": { method: "POST", handle: handleOtlpLogs },
   "/otlp/v1/metrics": { method: "POST", handle: handleOtlpMetrics },
   "/otlp/v1/traces": { method: "POST", handle: handleOtlpTraces },
 };
-
-const notFound = () => rejectJson("見つかりません", 404, "not-found");
 
 /** パスの頭（`/r/<owner>/<name>`）のリポジトリが台帳に無ければ、知らないパスと同じに断る */
 async function scopeOfRoute(env: Env, repository: string | null): Promise<Env | Response> {
@@ -154,11 +169,8 @@ function byRepository(
   return groups;
 }
 
-const SETTINGS_RETRY_SECONDS = 60;
-
-/** 設定を読めないまま受けると、トークンが無いものとして、知らせを捨ててしまう */
 async function receiveNotices(batch: MessageBatch<unknown>, env: Env): Promise<void> {
-  if (connectionsUnknown(env)) batch.retryAll({ delaySeconds: SETTINGS_RETRY_SECONDS });
+  if (connectionsUnknown(env)) deferSlackBatch(batch);
   else await handleSlackBatch(batch, env);
 }
 

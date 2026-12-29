@@ -19,6 +19,7 @@ import { type OwnerAnswer, parseOwnerInput } from "./core/owner.ts";
 import { type ClaimInput, type DoneInput, parseClaimInput, parseDoneInput } from "./core/run.ts";
 import { defaultDeps, type Deps } from "./deps.ts";
 import { openPull, type OpenedPull, type OpenPullEnv } from "./open-pull.ts";
+import { protectedInBranch } from "./protected-paths.ts";
 import { recordAssignment } from "./pull-people.ts";
 import { withSecondOpinion } from "./second-opinion.ts";
 import { proposeSplit } from "./split-propose.ts";
@@ -26,7 +27,7 @@ import { proposeSplit } from "./split-propose.ts";
 const json = (body: unknown, status = 200) => Response.json(body, { status });
 
 const CLAIM_KEY_HEADER = "x-factory-claim-key";
-const CLAIM_TOKEN_HEADER = "x-factory-claim-token";
+export const CLAIM_TOKEN_HEADER = "x-factory-claim-token";
 const DONE_TOKEN_HEADER = "x-factory-done-token";
 
 // 見立てを求める前の手順書で動いている回も、答えを読んで足せるようにする
@@ -188,6 +189,7 @@ function pullUnfit(
 /**
  * pull_request の付いた `/done` で、オーケストレーターの App が PR を作る。合言葉と回を先に確かめ（受けられない `/done` で PR を作らない）、
  * ブランチがその Issue のものかを確かめる。作れなければ 502（Routine は呼び直すか、failed で終える）。作れたら PR の番号と、証拠を置いた結果。
+ * AI の回に変えさせないファイルをブランチが変えていれば、作らずに 400（終わりも受けないので、戻して push し、呼び直せる）。
  * 前に受けた終わりの呼び直しなら作らずに null（その間に PR が閉じていても、finish の duplicate と同じに通す）。
  * 止め札（paused）では作らずに 503（終わりも受けない。受けると、PR の無いまま pr-created に進むため）。shadow では作る
  * （アカウントを移す・ラベルの名前を替える手順は、影の間も動いているセッションが最後まで PR を作れる前提）
@@ -198,24 +200,42 @@ async function openPullForDone(
   env: Env,
   deps: Deps,
 ): Promise<Opened | Response | null> {
-  const naming = namingOf(env);
-  const unfit = pullUnfit(input, env, naming);
+  const unfit = pullUnfit(input, env, namingOf(env));
   if (unfit) return unfit;
   const director = directorOf(env);
-  const { pullRequest, ...done } = input;
+  const { pullRequest: _, ...done } = input;
   const checked = await director.checkDone({ ...done, token });
   if (!checked.ok) return refused(checked.reason);
-  if (checked.repeated) return null;
-  // 影では PR は作るが（上の説明）、担当者は、ほかの書き込みと同じく足さない
-  const assignee = isShadow(env.DIRECTOR_MODE) ? null : checked.owner;
-  const opened = await openPull(env as Env & OpenPullEnv, deps, pullRequest, {
-    base: naming.baseBranch,
-    assignee,
-  });
-  return opened.ok
-    ? recordOpened(opened, { issue: input.issue, assignee }, env, deps)
-    : pullFailed(input.issue, opened.reason);
+  return checked.repeated ? null : openUnlessProtected(input, checked.owner, env, deps);
 }
+
+async function openUnlessProtected(
+  { issue, pullRequest }: DoneInput & { pullRequest: NonNullable<DoneInput["pullRequest"]> },
+  owner: string | null,
+  env: Env,
+  deps: Deps,
+): Promise<Opened | Response> {
+  const { baseBranch: base } = namingOf(env);
+  const files = await protectedInBranch(env, deps, { base, head: pullRequest.head });
+  if (files.length > 0) return protectedRefusal(files);
+  // 影では PR は作るが（openPullForDone の説明）、担当者は、ほかの書き込みと同じく足さない
+  const assignee = isShadow(env.DIRECTOR_MODE) ? null : owner;
+  const opened = await openPull(env as Env & OpenPullEnv, deps, pullRequest, { base, assignee });
+  return opened.ok
+    ? recordOpened(opened, { issue, assignee }, env, deps)
+    : pullFailed(issue, opened.reason);
+}
+
+/** 409 にしない（AI の回は、409 を「古い回なので何もせずに終える」と読む） */
+const protectedRefusal = (files: readonly string[]): Response =>
+  json(
+    {
+      error: "AI の回に変えさせないファイルを変えています。戻して push し、呼び直してください",
+      reason: "protected-paths",
+      files,
+    },
+    400,
+  );
 
 function pullFailed(issue: number, reason: string): Response {
   console.error("AI の PR を作れませんでした", { issue, reason });

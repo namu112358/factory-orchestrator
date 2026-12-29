@@ -36,7 +36,10 @@ const factsSchema = v.object({
   app_slug: v.optional(v.fallback(v.nullable(v.pipe(v.string(), v.regex(APP_SLUG))), null), null),
   claim_key: v.optional(v.boolean(), false),
   otlp_key: v.optional(v.boolean(), false),
-  slack_env: v.optional(v.boolean(), false),
+  /** null は、まだ伝えていない（前の版の本体の Worker） */
+  slack_env: v.optional(v.nullable(v.boolean()), null),
+  /** 環境の値に置いた、ログイン名（小文字）→ Slack の ID。null は、まだ伝えていない */
+  slack_users: v.optional(v.fallback(v.nullable(v.record(v.string(), v.string())), null), null),
   port_key: v.optional(v.boolean(), false),
   default_port: v.optional(v.boolean(), false),
   default_ports: v.optional(v.boolean(), false),

@@ -7,6 +7,7 @@ import {
   type PortPlace,
   privatePortKey,
   publicPortKey,
+  sealAskRoutine,
   sealClaudeKey,
   sealPort,
 } from "../../../src/dispatch/port-crypto.ts";
@@ -83,4 +84,16 @@ export async function storeClaudeKeys(
       )
       .run();
   }
+}
+
+/** 判定用の Routine を、管理画面の Worker がするのと同じに、公開鍵で暗号にして足す */
+export async function storeAskRoutine(publicJwk: string, account: string, slot = 0): Promise<void> {
+  const secret = { url: STORED_URL, token: STORED_TOKEN };
+  const sealed = await sealAskRoutine((await publicPortKey(publicJwk))!, account, secret);
+  await env.DB.prepare(
+    `INSERT INTO ask_routines (account, slot, key_id, wrapped_key, iv, ciphertext, token_tail,
+       updated_at, updated_by) VALUES (?, ?, ?, ?, ?, ?, 'ZQ71', 0, 'boss')`,
+  )
+    .bind(account, slot, sealed.keyId, sealed.wrappedKey, sealed.iv, sealed.ciphertext)
+    .run();
 }

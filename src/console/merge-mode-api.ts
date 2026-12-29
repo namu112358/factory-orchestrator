@@ -1,9 +1,9 @@
 import type { MergeMode } from "../flow/core/change-class.ts";
 import { type MergeModeChange, parseMergeModeChange, savedMergeMode } from "./core/merge-mode.ts";
-import { readManaged, whenManaged } from "./managers.ts";
+import { listManaged, whenManaged } from "./managers.ts";
 import { type ApiAnswer, type PortsEnv, refuse } from "./ports-api.ts";
 import type { Session } from "./session.ts";
-import { MALFORMED, rowNamed, whenReady, writeSetting } from "./settings-store.ts";
+import { MALFORMED, rowNamed, writeSetting } from "./settings-store.ts";
 import { visible } from "./view.ts";
 
 /**
@@ -32,19 +32,9 @@ async function rowsOf(env: PortsEnv, who: Session, account: string): Promise<Row
 }
 
 export const listMergeModes = (env: PortsEnv, who: Session, account: string): Promise<ApiAnswer> =>
-  whenReady(async () => {
-    const [rows, manages] = await readManaged(env, who, account, rowsOf);
-    return {
-      status: 200,
-      body: {
-        // 設定の中身は返さない（ここに要らない値が入っている）
-        repositories: rows.map(({ settings, ...shown }) => ({
-          ...shown,
-          admin: manages(shown.repository),
-          merge_mode: savedMergeMode(settings).mode,
-        })),
-      },
-    };
+  listManaged(env, who, account, {
+    rows: rowsOf,
+    chosen: (settings) => ({ merge_mode: savedMergeMode(settings).mode }),
   });
 
 async function store(

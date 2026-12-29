@@ -19,6 +19,8 @@
 /src/github/core/approval-check.ts @namu112358
 /src/dispatch/approval-check.ts @namu112358
 /src/dispatch/core/approval.ts @namu112358
+/src/dispatch/protected-paths.ts @namu112358
+/src/dispatch/core/protected-paths.ts @namu112358
 /src/reconcile/approval-recheck.ts @namu112358
 /src/repository/repository.ts @namu112358
 /src/console/merge-mode-api.ts @namu112358

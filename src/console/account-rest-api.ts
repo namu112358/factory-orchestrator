@@ -88,11 +88,9 @@ export async function resumeRest(
     if (target === null) return refuse(400, "本体の Worker が見ていないリポジトリです");
     if (target.url === null) return refuse(409, "本体の Worker が、まだ URL を置いていません");
     const id = await place(env, who, asked, given.now);
-    await notifyWorker(`${target.url}/r/${target.repository}/resume`, {
-      id,
-      what: "休みの再開",
+    await notifyWorker(`${target.url}/r/${target.repository}/resume`, id, {
+      fetch: given.fetch,
       timeoutMs: TIMEOUT_MS,
-      fetcher: given.fetch,
     });
     return resultOf(env, id);
   });
