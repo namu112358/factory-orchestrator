@@ -147,6 +147,13 @@ describe("レビュー役の返事の記録（prereview-record）", () => {
     assert.equal(verdictOf(dir, head), null);
     assert.deepEqual(findings(dir, "work"), []);
   });
+
+  it("合格の返事に区分の行があっても、合否を読む", () => {
+    const { dir, head } = fakeRepo();
+    const text = `合格\n区分: 小さい — 文言だけ\nprereview: verdict=pass head=${head}`;
+    prereview.handle(stopEvent(text), dir);
+    assert.equal(verdictOf(dir, head), "pass");
+  });
 });
 
 describe("レビュー役の合否での断り（git の pre-push）", () => {

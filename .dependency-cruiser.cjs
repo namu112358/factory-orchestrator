@@ -45,6 +45,7 @@ const EXPOSED = {
     "account-rest-store.ts",
     "claim-store.ts",
     "claude.ts",
+    "connection-test.ts",
     "dispatch.ts",
     "fire-flow.ts",
     "fire-store.ts",

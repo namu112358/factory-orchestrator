@@ -24,4 +24,5 @@
 /src/reconcile/approval-recheck.ts @namu112358
 /src/repository/repository.ts @namu112358
 /src/console/merge-mode-api.ts @namu112358
+/src/console/managers.ts @namu112358
 /src/console/core/merge-mode.ts @namu112358

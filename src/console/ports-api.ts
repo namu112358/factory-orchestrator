@@ -1,5 +1,6 @@
 import { formatPort, type PortKind } from "../dispatch/core/ports.ts";
 import { publicPortKey, sealPort } from "../dispatch/port-crypto.ts";
+import { claimArrived, pasteOutdated } from "./core/last-fire.ts";
 import {
   fireHosts,
   isAdmin,
@@ -40,21 +41,51 @@ type LastFire = {
   http_status: number | null;
   called_at: number;
   job: string;
+  /** その起動で `/claim` が届いたか（null は、まだ分からない） */
+  claimed: boolean | null;
+  /** Routine に貼った指示文が古いか */
+  outdated: boolean;
 };
 const LAST_FIRE_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
 
 /** 口の名前（リポジトリと `login:dev-a/refine#2` の形）ごとの、最後の起動。SQLite は、MAX と並べた列を、その行から取る */
 async function lastFires(env: PortsEnv, account: string, now: number) {
   const found = await env.DB.prepare(
-    `SELECT lower(repository) AS repository, port, result, http_status, job, MAX(called_at) AS called_at
-     FROM routine_fire_attempts
-     WHERE called_at > ?1 AND lower(repository) LIKE ?2 AND port LIKE 'login:%'
-     GROUP BY lower(repository), port`,
+    `WITH last AS (
+       SELECT lower(repository) AS repository, port, issue, run, result, http_status, job,
+         MAX(called_at) AS called_at
+       FROM routine_fire_attempts
+       WHERE called_at > ?1 AND lower(repository) LIKE ?2 AND port LIKE 'login:%'
+       GROUP BY lower(repository), port
+     ), claims AS (
+       SELECT lower(repository) AS repository, issue, run, paste FROM routine_claims
+       WHERE received_at > ?1 AND lower(repository) LIKE ?2
+     )
+     SELECT repository, port, result, http_status, job, called_at,
+       (repository, issue, run) IN (SELECT repository, issue, run FROM claims) AS found,
+       (repository, issue, run) IN (
+         SELECT repository, issue, run FROM claims WHERE paste IS NOT NULL
+       ) AS pasted
+     FROM last`,
   )
     .bind(now - LAST_FIRE_WINDOW_MS, `${account}/%`)
-    .all<LastFire & { repository: string; port: string }>();
+    .all<
+      Omit<LastFire, "claimed" | "outdated"> & {
+        repository: string;
+        port: string;
+        found: number;
+        pasted: number;
+      }
+    >();
   return new Map(
-    found.results.map(({ repository, port, ...last }) => [`${repository} ${port}`, last]),
+    found.results.map(({ repository, port, found: arrived, pasted, ...last }) => [
+      `${repository} ${port}`,
+      {
+        ...last,
+        claimed: claimArrived(last, arrived === 1, now),
+        outdated: pasteOutdated(last, { found: arrived === 1, pasted: pasted === 1 }),
+      },
+    ]),
   );
 }
 

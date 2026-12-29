@@ -29,7 +29,7 @@ export function LabelWriteCard({ account }: Readonly<{ account: string }>) {
     <SettingsCard
       title="GitHub にラベルを付けるか"
       description="「GitHub に付ける」を推奨します。"
-      more="「記録だけ」では、選んだラベルを「最近のラベル付け」に残すだけで、GitHub には付けません。切り替えられるのは、管理する人だけです。次に作られる Issue と、次に終わるリファインメントから効きます。"
+      more="「記録だけ」では、選んだラベルを「最近のラベル付け」に残すだけで、GitHub には付けません。切り替えられるのは、GitHub でそのリポジトリの Admin の権限を持つ人だけです。次に作られる Issue と、次に終わるリファインメントから効きます。"
       error={error}
     >
       {data.repositories.length === 0 && <p>見ているリポジトリがありません。</p>}
@@ -39,7 +39,7 @@ export function LabelWriteCard({ account }: Readonly<{ account: string }>) {
             key={repository.repository}
             className="grid gap-4 py-5 not-first:border-t first:pt-0 last:pb-0"
           >
-            <Repository account={account} repository={repository} canSwitch={data.admin} />
+            <Repository account={account} repository={repository} canSwitch={repository.admin} />
           </li>
         ))}
       </ul>

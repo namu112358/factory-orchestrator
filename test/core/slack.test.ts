@@ -6,6 +6,7 @@ import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 
 import { initialState } from "../../src/director/core/gate.ts";
+import { parseSlackUsers } from "../../src/flow/core/slack-target.ts";
 import type { HumanReason, IssueState } from "../../src/flow/core/types.ts";
 import { issueReadRetrySeconds } from "../../src/slack/core/issue-read.ts";
 import { escapeSlack } from "../../src/slack/core/mrkdwn.ts";
@@ -31,7 +32,6 @@ import {
   MAX_QUESTION_SECTIONS,
   MAX_SECTION_TEXT,
   noticeResult,
-  parseSlackUsers,
   QUESTION_MORE,
   questionSections,
   queueLine,

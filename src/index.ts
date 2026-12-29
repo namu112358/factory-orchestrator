@@ -1,4 +1,5 @@
 import { readRowids } from "./d1/d1-usage.ts";
+import { handleEntry } from "./dispatch/entry.ts";
 import { handleFireBatch } from "./dispatch/fire.ts";
 import { handleGithubSyncBatch } from "./dispatch/github-sync.ts";
 import { handleIssueLabelBatch } from "./dispatch/issue-label.ts";
@@ -8,6 +9,7 @@ import { handleClaim, handleDone, handleOwner } from "./dispatch/routine.ts";
 import { handleInstalled, handleSessionPull } from "./dispatch/session-pull.ts";
 import { handleSessionWork } from "./dispatch/session-work.ts";
 import { recheckStoredApp, withStoredApp } from "./dispatch/stored-app.ts";
+import { connectionsUnknown, withStoredConnections } from "./dispatch/stored-connections.ts";
 import { publishToConsole } from "./dispatch/stored-ports.ts";
 import { otherAccountCheck } from "./github/other-account.ts";
 import { forwardPendingSafely } from "./ingest/forward.ts";
@@ -28,7 +30,8 @@ import {
   withOwnSettings,
 } from "./repository/scope.ts";
 import { handleSlackPress, handleSlackRequest } from "./slack/slack-action.ts";
-import { handleSlackBatch, runDigest } from "./slack/slack.ts";
+import { handleSlackTest } from "./slack/slack-test.ts";
+import { deferSlackBatch, handleSlackBatch, runDigest } from "./slack/slack.ts";
 import { reportCaughtError, trackRoute, withCoverage } from "./telemetry/coverage.ts";
 import { handleHealth } from "./telemetry/health.ts";
 import { publishIssues } from "./telemetry/issue-snapshot.ts";
@@ -61,11 +64,25 @@ async function receiveGithub(request: Request, env: Env): Promise<Response> {
   return fresh === null ? first : receive(fresh);
 }
 
+const notFound = () => rejectJson("見つかりません", 404, "not-found");
+
+/** 登録した設定を読めない間は、署名を確かめられず、どのトークンで送るかも決められない */
+const whenSettingsKnown =
+  (handle: (request: Request, env: Env) => Promise<Response>): Route["handle"] =>
+  (request, env) =>
+    connectionsUnknown(env)
+      ? Response.json(
+          { error: "設定を読めません。時間をおいてやり直してください" },
+          { status: 503 },
+        )
+      : handle(request, env);
+
 const ROUTES: Record<string, Route> = {
   "/health": { method: "GET", handle: handleHealth, unscoped: true },
   "/github": { method: "POST", handle: receiveGithub, unscoped: true },
   "/signal": { method: "POST", handle: handleSignal },
   "/state": { method: "GET", handle: handleState },
+  "/entry/1": { method: "GET", handle: handleEntry, unscoped: true },
   "/claim": { method: "POST", handle: handleClaim },
   "/done": { method: "POST", handle: (request, env) => handleDone(request, env) },
   // どのリポジトリの回かは、本文の claim_url で決める（送るのは、宛先の合わない環境のセッション）
@@ -77,15 +94,19 @@ const ROUTES: Record<string, Route> = {
   "/trial": { method: "POST", handle: (request, env) => handleLabelTrial(request, env) },
   "/slack": {
     method: "POST",
-    handle: (request, env) => handleSlackRequest(request, env, { reject: rejectJson }),
+    handle: whenSettingsKnown((request, env) =>
+      handleSlackRequest(request, env, { reject: rejectJson }),
+    ),
     unscoped: true,
+  },
+  "/slack-test": {
+    method: "POST",
+    handle: whenSettingsKnown((request, env) => handleSlackTest(request, env, notFound)),
   },
   "/otlp/v1/logs": { method: "POST", handle: handleOtlpLogs },
   "/otlp/v1/metrics": { method: "POST", handle: handleOtlpMetrics },
   "/otlp/v1/traces": { method: "POST", handle: handleOtlpTraces },
 };
-
-const notFound = () => rejectJson("見つかりません", 404, "not-found");
 
 /** パスの頭（`/r/<owner>/<name>`）のリポジトリが台帳に無ければ、知らないパスと同じに断る */
 async function scopeOfRoute(env: Env, repository: string | null): Promise<Env | Response> {
@@ -97,8 +118,8 @@ async function scopeOfRoute(env: Env, repository: string | null): Promise<Env | 
 type Answer = { response: Response; env: Env; path: string };
 
 async function respond(request: Request, given: Env, ctx: ExecutionContext): Promise<Answer> {
-  // 管理画面から作った App で動く Worker は、App の鍵と Webhook の秘密の値を D1 から重ねる
-  const env = await withStoredApp(given);
+  // 管理画面で登録した設定と App の値を D1 から重ねる（App は、署名を確かめ直すときに見分けるので、後に重ねる）
+  const env = await withStoredApp(await withStoredConnections(given));
   const { repository, path } = scopedRoute(new URL(request.url).pathname);
   const route = Object.hasOwn(ROUTES, path) ? ROUTES[path] : undefined;
   if (!route || (repository !== null && route.unscoped)) {
@@ -142,6 +163,11 @@ function byRepository(
   return groups;
 }
 
+async function receiveNotices(batch: MessageBatch<unknown>, env: Env): Promise<void> {
+  if (connectionsUnknown(env)) deferSlackBatch(batch);
+  else await handleSlackBatch(batch, env);
+}
+
 /** キューの名前はリポジトリごとに違うので、名前の終わりで見分ける（src/repository/core/queues.ts） */
 async function handleBatch(batch: MessageBatch<unknown>, env: Env): Promise<void> {
   const kind = queueKind(batch.queue);
@@ -152,7 +178,7 @@ async function handleBatch(batch: MessageBatch<unknown>, env: Env): Promise<void
     });
   }
   if (kind === "issue-label") return await handleIssueLabelBatch(batch, env);
-  if (kind === "slack") return await handleSlackBatch(batch, env);
+  if (kind === "slack") return await receiveNotices(batch, env);
   throw new Error(`知らないキューです: ${batch.queue}`);
 }
 
@@ -229,7 +255,8 @@ export default withCoverage({
    * 失敗が増えていないかを見る（src/reconcile/deploy-watch.ts）
    */
   async scheduled(controller, given): Promise<void> {
-    const env = await withStoredApp(given, controller.scheduledTime);
+    const placed = await withStoredApp(given, controller.scheduledTime);
+    const env = await withStoredConnections(placed, controller.scheduledTime);
     // 1 日の書き込みの見積もりの目印は、書く前に読む（読めなければ残さない）
     const rowids = await readRowids(env.DB).catch((error: unknown) => {
       console.error("表ごとの rowid を読めませんでした", error);
@@ -237,7 +264,7 @@ export default withCoverage({
       return null;
     });
     // 管理画面の Worker が読む、口を暗号にする公開鍵と、この Worker の様子。置けなくても、毎時の仕事は続ける
-    await publishToConsole(env, fetch, controller.scheduledTime).catch((error: unknown) => {
+    await publishToConsole(placed, fetch, controller.scheduledTime).catch((error: unknown) => {
       console.error("管理画面に渡す公開鍵と様子を置けませんでした", error);
       reportCaughtError(error, "scheduled");
     });
@@ -291,7 +318,7 @@ export default withCoverage({
    * 台帳のリポジトリの依頼は、依頼に載ったリポジトリの環境変数（動かし方・設定・オーケストレーター）で受ける（src/repository/scope.ts）
    */
   async queue(batch, given): Promise<void> {
-    const env = await withStoredApp(given);
+    const env = await withStoredApp(await withStoredConnections(given));
     for (const [repository, messages] of byRepository(batch.messages)) {
       // 本物の MessageBatch の項目は列挙できないことがあるので、広げずに 1 つずつ写す
       const part: MessageBatch<unknown> = {

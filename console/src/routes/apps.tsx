@@ -19,7 +19,11 @@ function Apps() {
   const { data, error } = useQuery(appsQuery);
   if (data === undefined) return <QueryErrorNote error={error} />;
   if (!data.admin) {
-    return <p className="text-muted-foreground">GitHub App を扱えるのは、管理する人だけです。</p>;
+    return (
+      <p className="text-muted-foreground">
+        GitHub App を扱えるのは、アカウントを管理する人だけです。
+      </p>
+    );
   }
   return (
     <>

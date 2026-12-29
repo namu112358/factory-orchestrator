@@ -28,6 +28,10 @@ export function claudeStatus(error: unknown): number | null {
   throw error;
 }
 
+/** Claude API が番号を返して断ったか。届かなかった・時間切れなら、費用がかかったかは分からない */
+export const wasRefused = (error: unknown): boolean =>
+  error instanceof APIError && error.status !== undefined;
+
 /** 答えの Retry-After（秒）。無い・数でなければ null */
 function claudeRetryAfter(error: unknown): number | null {
   if (!(error instanceof APIError)) return null;

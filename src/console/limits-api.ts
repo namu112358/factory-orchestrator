@@ -6,7 +6,7 @@ import {
   totalLimitOf,
 } from "./core/limits.ts";
 import { parseFacts } from "./core/modes.ts";
-import { isAdmin } from "./core/ports-input.ts";
+import { readManaged, whenManaged } from "./managers.ts";
 import { type ApiAnswer, type PortsEnv, refuse } from "./ports-api.ts";
 import type { Session } from "./session.ts";
 import { MALFORMED, rowNamed, whenReady, writeSetting } from "./settings-store.ts";
@@ -15,7 +15,7 @@ import { visible } from "./view.ts";
 /**
  * 同時に進める Issue の数（台帳の settings の WIP_LIMIT_*）を、リポジトリごとに変える
  * （docs/design/console.md の「同時に進める数を変える」）。見るのは、そのリポジトリを GitHub で見られる人、
- * 変えるのは、費用が増えるので、管理する人（CONSOLE_ADMINS）だけ
+ * 変えるのは、費用が増えるので、管理する人（managers.ts）だけ
  */
 type Row = {
   repository: string;
@@ -45,15 +45,15 @@ export async function readLimits(env: PortsEnv, who: Session, account: string) {
 
 export const listLimits = (env: PortsEnv, who: Session, account: string): Promise<ApiAnswer> =>
   whenReady(async () => {
-    const { rows, base } = await readLimits(env, who, account);
+    const [{ rows, base }, manages] = await readManaged(env, who, account, readLimits);
     return {
       status: 200,
       body: {
-        admin: isAdmin(env.CONSOLE_ADMINS, who.login),
         total: totalLimitOf(base),
         // 設定の中身は返さない（ここに要らない値が入っている）
         repositories: rows.map(({ settings, ...shown }) => ({
           ...shown,
+          admin: manages(shown.repository),
           limits: limitsOf(settings, base).limits,
         })),
       },
@@ -105,16 +105,15 @@ async function change(
   return store(env, who, { row, from, asked, now });
 }
 
-export async function changeLimit(
+export const changeLimit = (
   env: PortsEnv,
   who: Session,
   account: string,
   given: { body: unknown; now: number },
-): Promise<ApiAnswer> {
-  if (!isAdmin(env.CONSOLE_ADMINS, who.login)) {
-    return refuse(403, "同時に進める数を変えられるのは、管理する人だけです");
-  }
-  const asked = parseLimitChange(given.body);
-  if (asked === null) return refuse(400, "数の形が合いません（1 から 10 の整数）");
-  return await whenReady(() => change(env, who, account, { asked, now: given.now }));
-}
+): Promise<ApiAnswer> =>
+  whenManaged(env, who, account, {
+    asked: parseLimitChange(given.body),
+    malformed: "数の形が合いません（1 から 10 の整数）",
+    refused: "同時に進める数を変えられるのは、管理する人だけです",
+    run: (asked) => change(env, who, account, { asked, now: given.now }),
+  });

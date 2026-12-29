@@ -80,7 +80,7 @@ export function LimitList({ account, repository }: Props) {
         <Works
           account={account}
           row={row}
-          canChange={data.admin}
+          canChange={row.admin}
           total={data.total}
           status={status.data?.repositories.find((r) => r.repository === repository)}
         />
@@ -169,7 +169,8 @@ function Notes({ row, canChange, total }: Pick<WorksProps, "row" | "canChange" |
         を付けた Issue は、3 つの仕事を合わせて 1 人 1 件だけ、この数を超えて進みます。
         {total !== null &&
           `このほかに、全部の仕事と全員を合わせて ${total} 件までの上限があります。`}
-        {!canChange && "既定を変えられるのは、管理する人だけです。"}
+        {!canChange &&
+          "既定を変えられるのは、GitHub でそのリポジトリの Admin の権限を持つ人だけです。"}
       </p>
       {at !== null && (
         <p className="text-xs text-muted-foreground">

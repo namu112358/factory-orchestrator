@@ -27,7 +27,7 @@
 ### 2-1. Routine を作る
 
 1. Routine を新しく作ります。開くリポジトリは、Issue を実装するリポジトリです。
-2. 指示文には、`docs/routine/prompt.md` の「指示文」の節を貼ります（貼る前に読み、直すところを直す）。
+2. 指示文には、`docs/routine/prompt.md` の「指示文」の節を、そのまま貼ります。手順は起動のたびに Worker から取るので、手順が変わっても貼り直しは要りません。
 3. API のトリガーを足し、トリガーの URL とトークンを控えます。トークンは、この後すぐに Worker の GitHub の環境の Secrets に置き、ほかには残しません（人ごとの口・台帳のリポジトリの口は `ROUTINE_FIRE_PORTS_BY_LOGIN`、環境の値で指すリポジトリの既定の口は `WORKER_SECRET_ROUTINE_FIRE_TOKEN`）。
 4. Routine を動かす環境に、次の 2-2 で作る環境を選びます。
 
@@ -47,7 +47,7 @@
 
 | 名前                                  | 値                                                       | 読むもの                                |
 | ------------------------------------- | -------------------------------------------------------- | --------------------------------------- |
-| `FACTORY_WORKER_URL`                  | Worker の URL（`https://` から、末尾の `/` なし）        | 指示文（`claim_url` の確かめ）・フック  |
+| `FACTORY_WORKER_URL`                  | Worker の URL（`https://` から、末尾の `/` なし）        | 指示文（手順を取る先）・手順・フック    |
 | `FACTORY_CLAIM_KEY`                   | `/claim` の鍵（下の「値の対応」。札に移す間だけ）        | 前の指示文と、札の無いときのフック      |
 | `FACTORY_SIGNAL_URL`                  | Worker の URL（フックを有効にするときだけ）              | フック（`.claude/hooks/notify.mjs`）    |
 | `FACTORY_SIGNAL_KEY`                  | フックの知らせの鍵（フックを有効にするときだけ）         | フック（`X-Factory-Signal-Key` で送る） |
@@ -61,7 +61,7 @@
 | `OTEL_METRICS_INCLUDE_REPOSITORY`     | `true`                                                   | 同上                                    |
 | `OTEL_EXPORTER_OTLP_HEADERS`          | `Authorization=Bearer <OTLP の鍵>`                       | 同上                                    |
 
-- 指示文が読む送り先の名前は `FACTORY_WORKER_URL` です（`/fire` の本文の `claim_url` が、この URL の直下か、その下の `/r/<repository>/` にあるかを確かめる）。
+- 指示文が手順を取る先も、手順が確かめる送り先も `FACTORY_WORKER_URL` です（`/fire` の本文の `claim_url` が、この URL の直下か、その下の `/r/<repository>/` にあるかを確かめる）。
 - フックの知らせは、環境に `FACTORY_SIGNAL_URL`・`FACTORY_SIGNAL_KEY` を置くまで送られません（[setup.md](setup.md) の「フックの知らせを有効にする」）。
 
 ### 値の対応（同じ値を 2 か所に置くもの）
@@ -80,7 +80,7 @@
 ### 分かっている制約: OpenTelemetry の記録と、Issue・回の結び方
 
 - `OTEL_RESOURCE_ATTRIBUTES` は、環境に固定の値しか置けません。起動ごとに変わる Issue の番号と回（`factory.issue`・`factory.round`）は、付けられません。
-- そこで、Routine は `/claim` の本文に、自分のセッションの ID（環境変数 `CLAUDE_CODE_SESSION_ID`）を `session_id` として添えます（`docs/routine/prompt.md`）。Worker は `routine_claims.session_id` に残します（Issue #13 の PR で作った）。
+- そこで、Routine は `/claim` の本文に、自分のセッションの ID（環境変数 `CLAUDE_CODE_SESSION_ID`）を `session_id` として添えます（`docs/routine/entry.md`）。Worker は `routine_claims.session_id` に残します（Issue #13 の PR で作った）。
 - OpenTelemetry の記録は、`otel_events.session_id`（Claude Code の `session.id`）と `routine_claims.session_id` を結んで、Issue と回に当てます。トレースのスパン（`otel_spans.session_id`）も同じに結びます（`queries/otel-spans-by-issue.sql`）。
 
 ```sql
@@ -157,7 +157,7 @@ ORDER BY c.issue, c.run, e.name;
 - 起動から着手まで 15 分を過ぎても `routine_claims` に行が無ければ、オーケストレーターは回 2 で出し直します（`runs` の回 1 の `end_kind` が `expired`）。2 回続くと人待ち（期限切れ）になり、`state:needs-help` を書きます。
 - 宛先が合わなければ、起動したセッションの知らせで、15 分を待たずに人待ち（`fire-mismatch`）になります。口の Routine に付けたリポジトリと、環境の `FACTORY_WORKER_URL` を直してから `state:needs-help` を外します。
 - `routine_fire_attempts` の `http_status` が 401 なら、口のトークンの誤りです。
-- `result` が `fired` なのに `routine_claims` に行が無ければ、口の URL が別の Routine を指しているか、Routine の環境の `FACTORY_WORKER_URL` が起動の文の `claim_url` と合っていません（合わないと、Routine は `/claim` を呼ばずに終わる）。どちらも合っていれば、D1 の `rejected_requests` に `port` が `claim` の行が無いか（鍵の誤り）と、ネットワークの許可を見ます。
+- `result` が `fired` なのに `routine_claims` に行が無ければ、口の URL が別の Routine を指しているか、Routine の環境の `FACTORY_WORKER_URL` が起動の文の `claim_url` と合っていません（合わないと、Routine は `/claim` を呼ばずに終わる）。`curl <Worker の URL>/entry/1` が手順を返すかも見ます（返らないと、手順を取れずに終わる）。どれも合っていれば、D1 の `rejected_requests` に `port` が `claim` の行が無いか（鍵の誤り）と、ネットワークの許可を見ます。
 - 集計は `queries/` の SQL で見ます（[records.md](../design/records.md) の「集計の問い合わせ」）。
 
 ### 4-1. 古い回のセッションが降りるか（Issue #65）

@@ -13,6 +13,14 @@ describe("本文の確かめ", () => {
     }
   });
 
+  it("/claim の paste は 1 以上の整数なら持ち、形が合わなければ捨てて回は取らせる", () => {
+    const given = { issue: 7, run: 2 };
+    assert.deepEqual(parseClaimInput({ ...given, paste: 1 }), { ...given, paste: 1 });
+    for (const paste of [0, -1, 1.5, "1", null, {}]) {
+      assert.deepEqual(parseClaimInput({ ...given, paste }), given, JSON.stringify(paste));
+    }
+  });
+
   it("/done は終わり方が 3 つのどれかのときだけ受ける", () => {
     assert.deepEqual(parseDoneInput({ issue: 7, run: 2, outcome: "blocked" }), {
       issue: 7,

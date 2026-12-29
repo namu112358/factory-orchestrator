@@ -1,5 +1,6 @@
+import type { CheckState } from "../../github/core/check-state.ts";
 import { mainCiMarker } from "../../github/core/main-ci-request.ts";
-import type { CheckState, FailedCheck } from "../../github/core/observe.ts";
+import type { FailedCheck } from "../../github/core/observe.ts";
 
 /** open: 自動で作った開いている Issue（mainCiIssues） */
 export type MainCiInput = {
