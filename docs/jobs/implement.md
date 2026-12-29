@@ -91,7 +91,7 @@ jq -r '.tools.review.mention // empty' /tmp/claim.json
 
 何も出なければ、何もしません（`tools.review` が `null`・`mention` が無い古い答えも同じ）。出たら、`/done`（`pr-created`）が受けられた後に、作った PR に 1 回だけコメントします。PR の番号は、`pr_creator` が `app` なら `/done` の答えの `pull_request`、ほかは自分で作った PR の番号です。
 
-1. `gh api "repos/{owner}/{repo}/pulls/<PR の番号>" --jq '{draft, labels: [.labels[].name]}'` で確かめ、draft でない（レビュー役が自分で動く）か、`next:human` が付いている（Ready に進まない）なら、書きません。
+1. `gh api "repos/{owner}/{repo}/pulls/<PR の番号>" --jq '{draft, labels: [.labels[].name]}'` で確かめ、draft でない（レビュー役が自分で動く）か、`next:human` が付いている（Ready に進まない）か、`state:needs-answer` が付いている（コメントが、待っている答えと読まれる）なら、書きません。
 2. 番号と文だけを埋めて、次の 1 行だけを流します。
 
    ```bash
