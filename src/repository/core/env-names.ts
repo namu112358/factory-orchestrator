@@ -465,7 +465,7 @@ const lackingEither = (present: ReadonlySet<string>): (readonly (readonly string
 
 export const FLAG_VALUES: ReadonlySet<string> = new Set(["true", "false"]);
 
-export type MissingEnv = { required: string[]; optional: string[] };
+type MissingEnv = { required: string[]; optional: string[] };
 
 /** 空白だけの文字列は「無い」とみなす。値そのものは持たない */
 export function presentEnvNames(env: Readonly<Record<string, unknown>>): Set<string> {
@@ -500,7 +500,7 @@ function missingOf(rows: readonly EnvName[], present: ReadonlySet<string>): Miss
 /** GitHub の環境から配る名前（値は持たない） */
 export type ProvidedNames = { vars: readonly string[]; secrets: readonly string[] };
 
-export type PlacementCheck = {
+type PlacementCheck = {
   /** 表にある変数で、Cloudflare にだけあるもの。配ると消えるので、配る前に止める */
   cloudflareOnlyVars: string[];
   /** 表にある秘密の値で、Cloudflare にだけあるもの。配りでは消えないので止めない */

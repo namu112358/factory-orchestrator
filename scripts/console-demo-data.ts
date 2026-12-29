@@ -12,20 +12,45 @@ export const DEMO_TEAM = "https://demo.cloudflareaccess.com";
 /** Worker は `<ここ>/login/oauth/…` を GitHub として使う。人のブラウザは、見本のサーバーがそのまま送り返す */
 export const DEMO_GITHUB = "/demo-github";
 const REPOSITORIES = ["acme/app", "acme/website", "acme/legacy"];
+/** App は入っているのに、台帳に無いもの */
+const UNREGISTERED = "acme/new-app";
 /** 左上の切り替えから、もう 1 つの App でログインして足すアカウント */
 export const DEMO_SECOND = "demo-second";
 
 export type Row = readonly [sql: string, ...values: (string | number | null)[]];
 
-const port = (repository: string, kind: string, tail: string, keyId: string): Row => [
+type Person = readonly [login: string, label: string];
+
+const port = (keyId: string, kind: string, tail: string, [login, label]: Person): Row => [
   `INSERT INTO fire_ports (account, login, repository, kind, slot, label, key_id, wrapped_key, iv,
      ciphertext, token_tail, updated_at, updated_by)
-   VALUES ('acme', 'demo-user', ?, ?, 0, 'work', ?, 'demo', 'demo', 'demo', ?, ?, 'demo-user')`,
-  repository,
+   VALUES ('acme', ?1, 'acme/app', ?2, 0, ?3, ?4, 'demo', 'demo', 'demo', ?5, ?6, ?1)`,
+  login,
   kind,
+  label,
   keyId,
   tail,
   AT,
+];
+
+/** 2 人めは、登録ごとに Claude のアカウントが違う。長いメールアドレスは、狭い画面で折り返す */
+const ports = (keyId: string): Row[] => [
+  port(keyId, "refine", "AB12", ["demo-user", "work"]),
+  port(keyId, "implement", "CD34", ["demo-user", "work"]),
+  port(keyId, "refine", "JK90", ["demo-partner", "spare"]),
+  port(keyId, "implement", "LM12", [
+    "demo-partner",
+    "demo-partner.with-a-very-long-address@accounts.example.com",
+  ]),
+];
+
+/** 起動したのに、仕事を取りに来なかった口。30 日より前の起動は画面に出ないので、時刻は今から数える */
+const unclaimedFire = (now: number): Row => [
+  `INSERT INTO routine_fire_attempts (repository, id, issue, run, job, result, http_status,
+     called_at, port)
+   VALUES ('acme/app', 'demo-unclaimed', 24, 1, 'implement', 'fired', 200, ?,
+     'login:demo-user/implement')`,
+  now - 60 * 60_000,
 ];
 
 const labelRun = (issue: number, result: string, labels: string): Row => [
@@ -129,6 +154,7 @@ const facts = (now: number): Row => [
   "INSERT INTO worker_status (account, facts, checked_at) VALUES ('acme', ?, ?)",
   JSON.stringify({
     app: true,
+    app_slug: "factory-acme",
     app_missing: [],
     claim_key: true,
     otlp_key: true,
@@ -197,8 +223,8 @@ export const demoRows = (key: { keyId: string; publicJwk: string }, now: number)
     AT,
   ],
   facts(now),
-  port("acme/app", "refine", "AB12", key.keyId),
-  port("acme/app", "implement", "CD34", key.keyId),
+  ...ports(key.keyId),
+  unclaimedFire(now),
   ...checked("acme/app", 30, 4),
   // 合否のチェックだけが届かない（レビューは届く）
   ...checked("acme/website", 8, 3),
@@ -285,7 +311,7 @@ export function demoOutside(accessKey: object): (url: URL, sent?: string) => Res
       repositories: [{ full_name: `${DEMO_SECOND}/shop` }],
     },
     [`${GITHUB_API}/user/installations/1/repositories`]: {
-      repositories: REPOSITORIES.map((name) => ({ full_name: name })),
+      repositories: [...REPOSITORIES, UNREGISTERED].map((name) => ({ full_name: name })),
     },
     "https://slack.com/api/auth.test": { ok: true, team: "Demo", user: "factory-acme" },
     "https://api.anthropic.com/v1/models": {

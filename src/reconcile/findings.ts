@@ -18,8 +18,11 @@ import { githubConfig, type ReconcileEnv } from "./sweep.ts";
 const DAY = 24 * 60 * 60 * 1000;
 /** 数えるのは 30 日ごとの比べまで。始めた日に、古い分を読みに行かない */
 const KEEP_DAYS = 30;
-/** 1 回に、出どころごとに読む数。新しい順に読み、残りは後の回が埋める。Workers の無料の枠は、外への呼び出しが 1 回の起動で 50 回まで */
-const MAX_READS = 4;
+/**
+ * 1 回に、出どころごとに読む数。新しい順に読むので、マージの多い日に 1 時間で増える数より少ないと、古い分をいつまでも読めない。
+ * Workers の無料の枠（外への呼び出しが 1 回の起動で 50 回）では、使い切ったところで止まり、続きは次の回が読む
+ */
+export const MAX_READS = 20;
 const SONAR_TIMEOUT_MS = 5_000;
 
 interface Reading {

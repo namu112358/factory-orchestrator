@@ -7,10 +7,10 @@ import type { Deps } from "./deps.ts";
 /** トークンを作るところからの上限。セッションが答えを待っているので、担当者のために PR を遅らせすぎない */
 const LIMIT_MS = 5000;
 /** 続けて bot が push していても、人の push が入る件数 */
-const ROWS = 30;
+export const ROWS = 30;
 
 /** 本文が閉じる Issue のうち、担当者を見る件数（ふつうは 1 件） */
-const ISSUES = 3;
+export const ISSUES = 3;
 
 type Asked = { head: string; body: string };
 type Target = { client: GithubClient; owner: string; repo: string };

@@ -2,6 +2,7 @@ import { LABELS, labelFlags } from "../flow/core/labels.ts";
 import { autoRefinable } from "../flow/core/triage.ts";
 import { mainCiIssues } from "../github/core/main-ci-request.ts";
 import type { ParentReopenRequest } from "../github/core/parent-issue.ts";
+import { pullAssigneeRequests, type PullAssigneeRequest } from "../github/core/pull-assignee.ts";
 import { staleSessionRequests, type StaleSessionRequest } from "../github/core/stale-session.ts";
 import {
   workingAssigneeRequests,
@@ -149,10 +150,14 @@ export async function githubConfig(
   return { token, repository };
 }
 
-export type IssueFix = ParentReopenRequest | StaleSessionRequest | WorkingAssigneeRequest;
+export type IssueFix =
+  | ParentReopenRequest
+  | StaleSessionRequest
+  | WorkingAssigneeRequest
+  | PullAssigneeRequest;
 
 /** sweep に台帳の Issue は入らない（積む側のオーケストレーターの planSweep が足す） */
-export type SweepRead = {
+type SweepRead = {
   status: RunStatus;
   detail: string | null;
   apiCalls: number;
@@ -164,7 +169,7 @@ export type SweepRead = {
   issueLabels?: IssueView[];
   /** GitHub を読めた回だけ。土台の CI の落ちで自動で作った、開いている Issue */
   mainCiIssues?: number[];
-  /** GitHub を読めた回だけ。親を開け直してよいかの確かめ（親ごとに 1 つ）・止まった会話の印を外す頼み・作業中の Issue に担当者を入れる頼み */
+  /** GitHub を読めた回だけ。親を開け直してよいかの確かめ（親ごとに 1 つ）・止まった会話の印を外す頼み・作業中の Issue と PR に担当者を入れる頼み */
   issueFixes?: IssueFix[];
 };
 
@@ -219,6 +224,7 @@ export async function readSweep(
       ...parentReopenRequests(extras.rows),
       ...staleSessionRequests(extras.rows, now),
       ...workingAssigneeRequests(extras.rows),
+      ...pullAssigneeRequests(extras.rows),
     ],
   };
 }

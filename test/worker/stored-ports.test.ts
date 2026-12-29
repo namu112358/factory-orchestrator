@@ -202,7 +202,7 @@ describe("管理画面に渡す公開鍵と様子を D1 に置く", () => {
       // 実行環境が受けない init（redirect: "error" など）は、偽の fetch でも落とす
       void new Request(input, init);
       if (!new URL(String(input)).pathname.endsWith("/app/installations")) {
-        return Promise.resolve(Response.json({ owner: { login: name } }));
+        return Promise.resolve(Response.json({ owner: { login: name }, slug: "factory-acme" }));
       }
       if (permissions === null || init?.redirect !== "manual") {
         return Promise.resolve(Response.json({}, { status: 401 }));
@@ -277,6 +277,7 @@ describe("管理画面に渡す公開鍵と様子を D1 に置く", () => {
     expect(row?.checked_at).toBe(200);
     expect(JSON.parse(row!.facts)).toEqual({
       app: true,
+      app_slug: "factory-acme",
       app_missing: ["issues:write", "pull_requests:write"],
       claim_key: true,
       otlp_key: true,

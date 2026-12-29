@@ -30,7 +30,7 @@ export const NET_LIMIT = 50;
 export const NET_WINDOW_MS = 3_600_000;
 
 /** deferred: 上限で次の回へ回した数 */
-export type SweepWithNet = { issues: number[]; added: number; deferred: number };
+type SweepWithNet = { issues: number[]; added: number; deferred: number };
 
 /**
  * net は古い出来事の順。重なりと 1 未満の番号は捨てる。網から足すのは、swept に無いものを前から limit 件まで

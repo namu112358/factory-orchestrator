@@ -8,7 +8,7 @@ export type ThrottleView = { active: boolean; since: number | null; ratio: numbe
  * オーケストレーターが渡すもの。設定の値（src/dispatch/ports.ts が読む）は、呼ぶたびに数で受ける（d1 は dispatch を読まない）。
  * 数えの書き出しの関門の中から呼ぶので、口はオーケストレーターの prototype のメソッド（meterMethods が包む）を呼ばない
  */
-export type ThrottleGateHost = {
+type ThrottleGateHost = {
   /** 数えに入れない本物の SQLite */
   real: SqlExec;
   now(): number;

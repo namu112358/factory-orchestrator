@@ -13,6 +13,7 @@ import {
   accessTokenOf,
   accessTokenRequest,
   appOwnerOf,
+  appSlugOf,
   type AccessTokenRequest,
   installationIdOf,
   installationPermissionsOf,
@@ -44,13 +45,15 @@ type Cached = { token: string | null; until: number };
 /** isolate ごとの控え。鍵は App・リポジトリ・API の URL・使い道（トークンは 1 時間で切れる） */
 const cache = new Map<string, Cached>();
 
+type AppSelf = { owner: string; slug: string | null };
+
 /** isolate ごとの控え。鍵は App・API の URL */
-const owners = new Map<string, string>();
+const selves = new Map<string, AppSelf>();
 
 /** 試験が控えを空にする */
 export const forgetReadTokens = (): void => {
   cache.clear();
-  owners.clear();
+  selves.clear();
 };
 
 async function signJwt(appId: string, pem: string, now: number): Promise<string | null> {
@@ -155,32 +158,39 @@ export async function appJwt(env: ReadTokenEnv, now: number = Date.now()): Promi
  * App の持ち主（個人・組織）のログイン名。非公開の App は持ち主のアカウントにしか入らないので、Worker のアカウントはこれで分かる
  * （リポジトリの名前を置かない配りが、よそのアカウントのリポジトリを見分けるのに使う）。読めなければ null
  */
-export async function appOwner(
+export const appOwner = async (
+  env: ReadTokenEnv,
+  fetcher: typeof fetch,
+  at: { now?: number; timeoutMs?: number } = {},
+): Promise<string | null> => (await appSelf(env, fetcher, at))?.owner ?? null;
+
+/** App の持ち主と URL の名前（管理画面が、リポジトリを足す GitHub の画面を開くのに使う）。読めなければ null */
+export async function appSelf(
   env: ReadTokenEnv,
   fetcher: typeof fetch,
   { now = Date.now(), timeoutMs = OWNER_TIMEOUT_MS }: { now?: number; timeoutMs?: number } = {},
-): Promise<string | null> {
+): Promise<AppSelf | null> {
   const app = appKeyFrom(appValuesOf(env));
   if (app === null) return null;
   const key = `${app.appId}\n${app.api}`;
-  const owner = owners.get(key) ?? (await readAppOwner(app, fetcher, { now, timeoutMs }));
-  if (owner !== null) owners.set(key, owner);
-  return owner;
+  const self = selves.get(key) ?? (await readAppSelf(app, fetcher, { now, timeoutMs }));
+  if (self !== null) selves.set(key, self);
+  return self;
 }
 
 /** `GET /app` の持ち主。鍵を読めない・答えから読めなければ null（答えから読めなければログに残す） */
-async function readAppOwner(
+async function readAppSelf(
   app: AppKey,
   fetcher: typeof fetch,
   { now, timeoutMs }: { now: number; timeoutMs: number },
-): Promise<string | null> {
+): Promise<AppSelf | null> {
   const jwt = await signJwt(app.appId, app.pem, now);
   if (jwt === null) return null;
   const client = appClient(app, fetcher, jwt, timeoutMs);
   const found = await answerOf(() => client.request("GET /app"));
   const owner = appOwnerOf(found.json);
   if (owner === null) console.error(`App の持ち主を読めませんでした（HTTP ${found.status}）`);
-  return owner;
+  return owner === null ? null : { owner, slug: appSlugOf(found.json) };
 }
 
 /**
