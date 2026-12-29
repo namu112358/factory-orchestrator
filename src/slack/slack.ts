@@ -79,7 +79,7 @@ export async function sendNotices(
 }
 
 /** テストで、偽の Slack・偽の GitHub に差し替える */
-type SlackDeps = {
+export type SlackDeps = {
   fetch: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
   now: () => number;
 };

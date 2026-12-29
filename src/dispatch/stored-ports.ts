@@ -209,6 +209,7 @@ function workerFacts(
   const people = Object.keys(env).some(
     (name) => name.startsWith(PORTS_PREFIX) && name !== DEFAULT_PORTS_NAME && has(name),
   );
+  const slackUsers = typeof values["SLACK_USERS"] === "string" ? values["SLACK_USERS"] : "";
   const placed = (names: readonly string[]) =>
     Object.fromEntries(names.filter(has).map((name) => [name, String(values[name])]));
   return {
@@ -222,7 +223,7 @@ function workerFacts(
     // 管理画面が、登録の無いときに、環境の値で動いているかを出すのに使う
     slack_env: has("SLACK_BOT_TOKEN"),
     // 管理画面が、環境の値の対応を出し、ほかの人の ID を取る登録を断るのに使う（ID は秘密の値ではない）
-    slack_users: Object.fromEntries(parseSlackUsers(String(values["SLACK_USERS"] ?? ""))),
+    slack_users: Object.fromEntries(parseSlackUsers(slackUsers)),
     port_key: read.portKey,
     default_port: has("ROUTINE_FIRE_URL") && has("ROUTINE_FIRE_TOKEN"),
     default_ports: has(DEFAULT_PORTS_NAME),
