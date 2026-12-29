@@ -11,7 +11,7 @@ export function SlackChannelsCard({ account }: Readonly<{ account: string }>) {
   return (
     <SettingsCard
       title="Slack のまとめのチャンネル"
-      description="1 時間ごとのまとめと、配った後に失敗が増えた知らせを出す先です。チャンネル ID は、チャンネルの詳細のいちばん下にあります。先に、チャンネルで /invite @App の名前 を送って、App を招いてください。変えられるのは、GitHub でそのリポジトリの Admin の権限を持つ人です。"
+      description="1 時間ごとのまとめを出す先です。配った後に失敗が増えた知らせは、動いているリポジトリのうち、名前の順で最初のチャンネルに 1 通だけ出ます。チャンネル ID は、チャンネルの詳細のいちばん下にあります。先に、チャンネルで /invite @App の名前 を送って、App を招いてください。変えられるのは、GitHub でそのリポジトリの Admin の権限を持つ人です。"
       error={null}
     >
       <PerRepository query={query}>

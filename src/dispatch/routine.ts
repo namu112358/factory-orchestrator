@@ -59,8 +59,14 @@ async function claimUnlessPaused(
   input: NonNullable<ReturnType<typeof parseClaimInput>>,
   claimToken: string | null,
 ): Promise<ClaimResult> {
-  if (isPaused(env.DIRECTOR_MODE)) return { claimed: false };
-  return directorOf(env).claim(claimToken ? { ...input, launch: await sha256(claimToken) } : input);
+  const claim = claimToken ? { ...input, launch: await sha256(claimToken) } : input;
+  if (!isPaused(env.DIRECTOR_MODE)) return directorOf(env).claim(claim);
+  try {
+    await directorOf(env).notePausedClaim(claim);
+  } catch (error) {
+    console.error("止めている間の `/claim` を記録できませんでした", error);
+  }
+  return { claimed: false };
 }
 
 /**

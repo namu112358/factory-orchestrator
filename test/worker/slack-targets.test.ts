@@ -166,8 +166,19 @@ describe("DM の宛先", () => {
     expect((await listSlackUsers(consoleEnv, DEV, "acme")).body).toMatchObject({ placed: [] });
   });
 
+  it("環境の値に形の合わない組があり、登録が無ければ、使っているとは出さない", async () => {
+    await env.DB.prepare(
+      "UPDATE worker_status SET facts = json_set(facts, '$.slack_users_broken', json('true'))",
+    ).run();
+    const before = await listSlackUsers(consoleEnv, BOSS, "acme");
+    expect(before.body).toMatchObject({ broken: true, placed: [] });
+    await setUser(DEV, "dev-a", "U0AAAAAAA");
+    const after = await listSlackUsers(consoleEnv, BOSS, "acme");
+    expect(after.body).toMatchObject({ broken: false, placed: [{ login: "boss" }] });
+  });
+
   const usersAt = async (now: number, users: string) => {
-    const got = await withStoredConnections(workerEnv({ SLACK_USERS: users }), now);
+    const got = await withStoredConnections(workerEnv({ SLACK_USERS: users }), { now });
     return JSON.parse((got as { SLACK_USERS?: string }).SLACK_USERS ?? "null") as unknown;
   };
 
@@ -238,7 +249,6 @@ describe("テスト送信", () => {
   it.each([
     ["宛先が無い", {}, { ok: true }, "宛先がまだありません"],
     ["トークンが無い", { SLACK_BOT_TOKEN: "" }, { ok: true }, "トークンがまだありません"],
-    ["止めている", { DIRECTOR_MODE: "paused" }, { ok: true }, "停止"],
     [
       "環境の値の形が合わず、本物の DM も止まる",
       { SLACK_USERS: '{"dev-a":"U0AAAAAAA","old":"@old"}' },
@@ -264,11 +274,32 @@ describe("テスト送信", () => {
     expect(JSON.stringify(got.body)).toContain(words);
   });
 
-  it("設定を変えて 1 分たつまでは、前の設定で送ることになるので断る", async () => {
-    const body = { login: "dev-a", slack_id: "U0AAAAAAA" };
-    await changeSlackUser(consoleEnv, DEV, "acme", { body, now: Date.now() });
-    expect((await tryIt(DEV, null)).status).toBe(409);
+  it("宛先を登録した直後も、消した直後も、今の宛先で試す", async () => {
+    expect((await tryIt(DEV, null)).status).toBe(502);
+    await setUser(DEV, "dev-a", "U0AAAAAAA");
+    expect((await tryIt(DEV, null)).status).toBe(200);
+    await setUser(DEV, "dev-a", null);
+    expect((await tryIt(DEV, null)).status).toBe(502);
+    expect(posted.map(({ channel }) => channel)).toEqual(["U0AAAAAAA"]);
+  });
+
+  it("チャンネルを変えて 1 分たつまでは、前のチャンネルに送ることになるので断る", async () => {
+    const body = { repository: "Acme/app", channel: "C0AAAAAAA", shown: null };
+    const changed = await changeSlackChannel(consoleEnv, lead, "acme", { body, now: Date.now() });
+    expect(changed.status).toBe(200);
+    expect((await tryIt(lead, "Acme/app")).status).toBe(409);
     expect(posted).toEqual([]);
+  });
+
+  it("「停止」のリポジトリのチャンネルには送らない。自分への DM は、環境変数のリポジトリが「停止」でも送る", async () => {
+    await setUser(DEV, "dev-a", "U0AAAAAAA");
+    expect((await tryIt(DEV, null, { DIRECTOR_MODE: "paused" })).status).toBe(200);
+    await setChannel(lead, "C0AAAAAAA", null);
+    await env.DB.exec("UPDATE repositories SET mode = 'paused' WHERE repository = 'Acme/app'");
+    const got = await tryIt(lead, "acme/app");
+    expect(got.status).toBe(502);
+    expect(JSON.stringify(got.body)).toContain("停止");
+    expect(posted).toHaveLength(1);
   });
 
   it("本体の Worker に届かなければ、結果が無いと言う", async () => {
