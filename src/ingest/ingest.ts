@@ -25,6 +25,7 @@ import {
   PULL_ASSIGNEE_DELAY_SECONDS,
   pullAssigneeRequestOf,
 } from "../github/core/pull-assignee.ts";
+import { pullRiskRequestOf } from "../github/core/pull-risk-request.ts";
 import { type PrFact, prFact } from "../github/core/pulls.ts";
 import { splitRequestOf } from "../github/core/split-approval.ts";
 import { workingAssigneeRequestOf } from "../github/core/working-assignee.ts";
@@ -222,6 +223,7 @@ export async function handleGithub(
   await askLabels(env, event, payload, delivery);
   await askFollowUps(opened);
   await askApprovalCheck(env, event, payload, delivery);
+  await askPullRisk(opened);
   await askProtectionsCheck(env, event, payload, delivery);
   await keepFindings(env, { event, payload, delivery, receivedAt }, (login) =>
     askWriter(env, login, fetcher, permissionTimeoutMs),
@@ -344,6 +346,17 @@ async function askLabels(
     await env.ISSUE_LABEL_QUEUE.send(request);
   } catch (error) {
     console.error("Issue のラベル付けを積めませんでした", delivery, request, error);
+  }
+}
+
+/** 積めなくても受け口は落とさない（この commit の判定の記録が抜けるだけ） */
+async function askPullRisk({ env, event, payload, delivery }: OpenedEvent): Promise<void> {
+  const request = pullRiskRequestOf(event, payload, namingOf(env).baseBranch);
+  if (request === null) return;
+  try {
+    await env.ISSUE_LABEL_QUEUE.send(request);
+  } catch (error) {
+    console.error("PR の危なさの判定を積めませんでした", delivery, request, error);
   }
 }
 

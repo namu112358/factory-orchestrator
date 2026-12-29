@@ -20,7 +20,7 @@ const PLACE =
   /(?<![\w./<>@-])(?:src|docs|test|scripts|queries|migrations|console|ast-grep|\.github|\.claude|\.pullfrog)\/[\w./@-]*\.(?:tsx|ts|mdx|md|mjs|cjs|sql|ya?ml|jsonc|json)(?![\w-])/gu;
 
 /** 組み立てで作るもの・ほかのリポジトリの道・例の名前 */
-const ELSEWHERE = /^console\/dist\/|^src\/content\/|\/00NN_/u;
+const ELSEWHERE = /^console\/dist\/|^src\/content\/|^\.github\/risk\/|\/00NN_/u;
 
 interface Line {
   path: string;
