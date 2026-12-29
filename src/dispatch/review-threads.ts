@@ -37,11 +37,19 @@ export async function handleReviewThreads(
   const { verdict, found } = await attempt(env, pr, message.attempts, d);
   const result = writeResult(verdict, found > 0 ? "written" : "unchanged", message.attempts);
   console.log("判定の要るスレッドの確かめ", { pr, result, found, attempts: message.attempts });
+  if (result === "gave-up") console.error("判定の要るスレッドを探すのをあきらめました", pr);
+  settle(message, verdict, result);
+}
+
+function settle(
+  message: Message<unknown>,
+  verdict: GithubVerdict,
+  result: ReturnType<typeof writeResult>,
+): void {
   if (result === "retry" && verdict.kind === "retry") {
     message.retry({ delaySeconds: verdict.delaySeconds });
     return;
   }
-  if (result === "gave-up") console.error("判定の要るスレッドを探すのをあきらめました", pr);
   message.ack();
 }
 
@@ -82,20 +90,26 @@ async function findTargets(env: Env, pr: number, ask: Ask, d: Deps): Promise<num
   return noteThreadTargets(env, { pr, sha: pull.headSha, now }, targets);
 }
 
+async function readPage(
+  env: Env,
+  pr: number,
+  ask: Ask,
+  after: string | null,
+): Promise<ThreadsPage> {
+  const [owner, name] = env.GITHUB_REPOSITORY.split("/");
+  const variables = { owner, name, number: pr, after };
+  const page = threadsPageOf(
+    await ask("POST /graphql", { query: REVIEW_THREADS_QUERY, variables }),
+  );
+  if (page === null) throw new Unanswered(RETRY);
+  return page;
+}
+
 /** 全部のページ。読んでいる間に頭の commit が替われば、違う版のスレッドを混ぜないよう、受け直す */
 async function readThreads(env: Env, pr: number, ask: Ask): Promise<ThreadsPage> {
-  const [owner, name] = env.GITHUB_REPOSITORY.split("/");
-  const readPage = async (after: string | null): Promise<ThreadsPage> => {
-    const variables = { owner, name, number: pr, after };
-    const page = threadsPageOf(
-      await ask("POST /graphql", { query: REVIEW_THREADS_QUERY, variables }),
-    );
-    if (page === null) throw new Unanswered(RETRY);
-    return page;
-  };
-  let all = await readPage(null);
+  let all = await readPage(env, pr, ask, null);
   while (all.judged && all.next !== null) {
-    const page = await readPage(all.next);
+    const page = await readPage(env, pr, ask, all.next);
     if (page.headSha !== all.headSha) throw new Unanswered(RETRY);
     all = {
       ...page,
@@ -106,14 +120,17 @@ async function readThreads(env: Env, pr: number, ask: Ask): Promise<ThreadsPage>
   return all;
 }
 
-/** 権限を聞けない人がいれば受け直す（権限のある人の返信を、無いものとして扱わない） */
+/** 聞けなければ受け直す（権限のある人の返信を、無いものとして扱わない） */
+async function canWrite(env: Env, login: string): Promise<boolean> {
+  const { writer } = await directorOf(env).isWriter(login);
+  if (writer === null) throw new Unanswered(RETRY);
+  return writer;
+}
+
 async function writersOf(env: Env, threads: readonly ReviewThread[]): Promise<Set<string>> {
-  const director = directorOf(env);
   const writers = new Set<string>();
   for (const login of repliersOf(threads)) {
-    const { writer } = await director.isWriter(login);
-    if (writer === null) throw new Unanswered(RETRY);
-    if (writer) writers.add(login);
+    if (await canWrite(env, login)) writers.add(login);
   }
   return writers;
 }

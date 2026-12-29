@@ -162,6 +162,7 @@ describe("repositoryEnv（そのリポジトリの仕事で読む環境変数）
       BASE_BRANCH: "develop",
       WIP_LIMIT_TOTAL: "3",
       MERGE_MODE: undefined,
+      PROTECTED_PATHS: undefined,
       TRUNK_MERGE_PROTECTION: undefined,
       TRUNK_AUTO_MERGE: undefined,
       directorName: "owner/two",
@@ -182,6 +183,35 @@ describe("repositoryEnv の MERGE_MODE", () => {
     assert.equal(modeOf("owner/one", {}), undefined);
     assert.equal(modeOf("owner/two", {}), undefined);
     assert.equal(modeOf("owner/two", { MERGE_MODE: "hitl" }), "hitl");
+  });
+});
+
+describe("repositoryEnv の PROTECTED_PATHS", () => {
+  const env = { GITHUB_REPOSITORY: "owner/one", PROTECTED_PATHS: "AGENTS.md" };
+  const envIn = (rows: Parameters<typeof watchedRepositories>[0]) => {
+    const watched = findWatched(watchedRepositories(rows, env), "owner/one");
+    assert.ok(watched);
+    const { PROTECTED_PATHS, unreadSettings } = repositoryEnv(env, watched);
+    return [PROTECTED_PATHS, unreadSettings];
+  };
+  const withRow = (settings: string) => envIn([row("owner/one", "live", settings)]);
+
+  it("Worker の値は、行のあるリポジトリに継がない", () => {
+    assert.deepEqual(envIn([]), ["AGENTS.md", undefined]);
+    assert.deepEqual(withRow("{}"), [undefined, undefined]);
+    assert.deepEqual(withRow(JSON.stringify({ PROTECTED_PATHS: ".claude/" })), [
+      ".claude/",
+      undefined,
+    ]);
+  });
+
+  it("文字列でない値と、JSON の壊れた settings は、設定なしと見分けられる", () => {
+    assert.deepEqual(withRow(JSON.stringify({ PROTECTED_PATHS: [".claude/"] })), [
+      undefined,
+      "not-string",
+    ]);
+    assert.deepEqual(withRow("{"), [undefined, "malformed"]);
+    assert.deepEqual(withRow(JSON.stringify({ BASE_BRANCH: 1 })), [undefined, undefined]);
   });
 });
 

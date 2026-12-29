@@ -37,7 +37,7 @@ import { fetchWriter } from "../github/writer.ts";
 import { isInstallationEvent } from "../repository/core/installation.ts";
 import { namingOf } from "../repository/naming.ts";
 import {
-  chosenMergeMode,
+  checksApproval,
   judgesReviewThreads,
   repositoryOf,
   usesTrunkMergeProtection,
@@ -365,17 +365,19 @@ async function askPullRisk({ env, event, payload, delivery }: OpenedEvent): Prom
   }
 }
 
+const delayed = (body: object | null, delaySeconds: number): MessageSendRequest[] =>
+  body === null ? [] : [{ body, delaySeconds }];
+
+const threadsRequestOf = ({ env, event, payload }: OpenedEvent) =>
+  judgesReviewThreads(env) ? reviewThreadsRequestOf(event, payload, namingOf(env)) : null;
+
 /** 作った側の続きの操作（証拠の置き直し・担当者を足す・返信の後の push）を待ってから確かめる頼み */
-function followUpsOf({ env, event, payload }: OpenedEvent): MessageSendRequest[] {
-  const evidence = evidenceCheckRequestOf(event, payload);
-  const assignee = pullAssigneeRequestOf(event, payload);
-  const threads = judgesReviewThreads(env)
-    ? reviewThreadsRequestOf(event, payload, namingOf(env))
-    : null;
+function followUpsOf(opened: OpenedEvent): MessageSendRequest[] {
+  const { event, payload } = opened;
   return [
-    ...(evidence ? [{ body: evidence, delaySeconds: EVIDENCE_CHECK_DELAY_SECONDS }] : []),
-    ...(assignee ? [{ body: assignee, delaySeconds: PULL_ASSIGNEE_DELAY_SECONDS }] : []),
-    ...(threads ? [{ body: threads, delaySeconds: REVIEW_THREADS_DELAY_SECONDS }] : []),
+    ...delayed(evidenceCheckRequestOf(event, payload), EVIDENCE_CHECK_DELAY_SECONDS),
+    ...delayed(pullAssigneeRequestOf(event, payload), PULL_ASSIGNEE_DELAY_SECONDS),
+    ...delayed(threadsRequestOf(opened), REVIEW_THREADS_DELAY_SECONDS),
   ];
 }
 
@@ -403,7 +405,7 @@ async function askApprovalCheck(
   delivery: string,
 ): Promise<void> {
   const request = approvalCheckRequestOf(event, payload);
-  if (request === null || chosenMergeMode(env) === undefined) return;
+  if (request === null || !checksApproval(env)) return;
   try {
     await env.GITHUB_SYNC_QUEUE.sendBatch([{ body: request }]);
   } catch (error) {

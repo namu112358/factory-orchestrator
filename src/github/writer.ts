@@ -4,7 +4,7 @@
  */
 import { shownError } from "./client.ts";
 import { writerFromPermission } from "./core/github.ts";
-import type { RateLimit } from "./core/rate-limit.ts";
+import type { OnRateLimit } from "./core/rate-limit.ts";
 import type { ReadEnv } from "./observe.ts";
 import { repositoryClient } from "./repository-client.ts";
 
@@ -16,7 +16,7 @@ export async function fetchWriter(
   env: ReadEnv,
   login: string,
   fetcher: typeof fetch,
-  { timeoutMs, onRateLimit }: { timeoutMs: number; onRateLimit?: (rate: RateLimit) => void },
+  { timeoutMs, onRateLimit }: { timeoutMs: number; onRateLimit?: OnRateLimit },
 ): Promise<boolean | null> {
   const options = { userAgent: "routines-metrics", timeoutMs, onRateLimit };
   const reader = await repositoryClient(env, fetcher, options);
