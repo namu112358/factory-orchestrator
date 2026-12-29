@@ -67,6 +67,24 @@ const answeredAsk: Row = [
   AT + 60_000,
 ];
 
+/** 仕事は取れたが、Routine に貼った指示文が古い口 */
+const outdatedFire = (now: number): Row[] => [
+  [
+    `INSERT INTO routine_fire_attempts (repository, id, issue, run, job, result, http_status,
+       called_at, port)
+     VALUES ('acme/app', 'demo-outdated', 25, 1, 'refine', 'fired', 200, ?,
+       'login:demo-partner/refine')`,
+    now - 2 * 60 * 60_000,
+  ],
+  [
+    `INSERT INTO routine_claims (repository, id, issue, run, job, claimed, received_at)
+     VALUES ('acme/app', 'demo-outdated', 25, 1, 'refine', 1, ?)`,
+    now - 2 * 60 * 60_000 + 30_000,
+  ],
+];
+
+const fires = (now: number): Row[] => [unclaimedFire(now), ...outdatedFire(now)];
+
 const labelRun = (issue: number, result: string, labels: string): Row => [
   `INSERT INTO issue_label_runs (repository, issue, result, labels, added, model, key_tail, calls,
      input_tokens, output_tokens, updated_at)
@@ -245,7 +263,7 @@ export const demoRows = (key: { keyId: string; publicJwk: string }, now: number)
   ],
   facts(now),
   ...ports(key.keyId),
-  unclaimedFire(now),
+  ...fires(now),
   ...checked("acme/app", 30, 4),
   // 合否のチェックだけが届かない（レビューは届く）
   ...checked("acme/website", 8, 3),

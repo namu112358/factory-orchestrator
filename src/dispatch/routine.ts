@@ -65,8 +65,8 @@ async function claimUnlessPaused(
 /**
  * POST /claim: 起動の文の札（claim_token）を `X-Factory-Claim-Token` で受ける。札が無ければ、共有の合言葉（ROUTINE_CLAIM_KEY）を
  * `X-Factory-Claim-Key` で受ける（無ければ `Authorization: Bearer`。移す間だけ）。
- * 本文は `{ "issue": 7, "run": 2, "session_id": "<任意>" }`。session_id は routine_claims に残し、
- * OpenTelemetry の記録（otel_events.session_id）を Issue と回に結ぶのに使う。
+ * 本文は `{ "issue": 7, "run": 2, "session_id": "<任意>", "paste": <任意> }`。session_id は routine_claims に残し、
+ * OpenTelemetry の記録（otel_events.session_id）を Issue と回に結ぶのに使う。paste（貼った指示文の版）も残し、管理画面で古い指示文を見分ける。
  * 取れなくても 200（「何もせずに終える」を返す）。
  * 取れたら、手順の文（`guides`。docs/jobs/ のファイル名 → 中身）も返す。Routine は、リポジトリの docs/jobs/ ではなく、これを読む。
  * 仕事の手順は互いを参照するので、仕事ごとに絞らず全部を返す（Routine は答えをファイルに置き、要る手順だけを取り出して読む）。

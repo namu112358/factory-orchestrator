@@ -1,5 +1,5 @@
 /**
- * 起動の口の宛先が合わないときに、指示文（docs/routine/prompt.md）が送るもの
+ * 起動の口の宛先が合わないときに、手順（docs/routine/entry.md）が送るもの
  */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -11,8 +11,8 @@ import { describe, it } from "node:test";
 
 import { claimTarget, parseRefuseInput } from "../../src/dispatch/core/refuse.ts";
 
-const prompt = readFileSync(new URL("../../docs/routine/prompt.md", import.meta.url), "utf8");
-const script = /\*\*宛先が違うとき。\*\*[\s\S]*?```bash\n([\s\S]*?)```/u.exec(prompt)?.[1] ?? "";
+const entry = readFileSync(new URL("../../docs/routine/entry.md", import.meta.url), "utf8");
+const script = /\*\*宛先が違うとき。\*\*[\s\S]*?```bash\n([\s\S]*?)```/u.exec(entry)?.[1] ?? "";
 
 const TOKEN = "A".repeat(43);
 const CLAIM_URL = "https://other.example/r/owner/name/claim";
