@@ -1,3 +1,4 @@
+import type { IssueSnapshot } from "../flow/core/issue-snapshot.ts";
 import type { Action } from "../flow/core/types.ts";
 import {
   type OutboxRecord,
@@ -47,8 +48,8 @@ const STATEMENTS: { [K in OutboxRecord["kind"]]: StatementOf<RecordOf<K>> } = {
   // 回の終わり（期限切れ・起動の失敗・止めた）は、runs だけに書く（runPatch）
   "run-end": none,
   "plan-review": (t, record) => planReviewStatement(t.db, t.repository, record),
-  "plan-stopped": planStoppedStatement,
-  "account-rests": accountRestsStatement,
+  "plan-stopped": (t, record) => snapshotStatement(t, "stoppedUntil", record.until),
+  "account-rests": (t, record) => snapshotStatement(t, "accountRests", record.rests),
   "fire-again": none,
   pull,
   revision: pull,
@@ -74,30 +75,18 @@ function statement(t: Target, record: OutboxRecord, shadow: boolean): D1Prepared
   return build(t, record, shadow);
 }
 
-/** 控えがまだ無ければ書かない（一覧の無い行を作ると、画面が「読み取った」と読む） */
-function planStoppedStatement(
+/** 毎時の控えの 1 項目だけを書き直す。控えがまだ無ければ書かない（一覧の無い行を作ると、画面が「読み取った」と読む） */
+function snapshotStatement<K extends "stoppedUntil" | "accountRests">(
   { db, repository }: Target,
-  record: RecordOf<"plan-stopped">,
+  key: K,
+  value: IssueSnapshot[K],
 ): D1PreparedStatement {
   return db
     .prepare(
-      `UPDATE issue_snapshots SET snapshot = json_set(snapshot, '$.stoppedUntil', ?)
+      `UPDATE issue_snapshots SET snapshot = json_set(snapshot, ?, json(?))
        WHERE repository = ?`,
     )
-    .bind(record.until, repository);
-}
-
-/** 控えがまだ無ければ書かない（planStoppedStatement と同じ） */
-function accountRestsStatement(
-  { db, repository }: Target,
-  record: RecordOf<"account-rests">,
-): D1PreparedStatement {
-  return db
-    .prepare(
-      `UPDATE issue_snapshots SET snapshot = json_set(snapshot, '$.accountRests', json(?))
-       WHERE repository = ?`,
-    )
-    .bind(JSON.stringify(record.rests), repository);
+    .bind(`$.${key}`, JSON.stringify(value), repository);
 }
 
 function noticeStatement(

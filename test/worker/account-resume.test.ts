@@ -9,7 +9,11 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { handleConsole } from "../../src/console/worker.ts";
 import type { Director } from "../../src/director/director.ts";
 import { handleAccountResume } from "../../src/dispatch/account-resume.ts";
-import { type IssueSnapshot, parseSnapshot } from "../../src/flow/core/issue-snapshot.ts";
+import {
+  type IssueSnapshot,
+  parseSnapshot,
+  type SnapshotRest,
+} from "../../src/flow/core/issue-snapshot.ts";
 import { START_DEADLINE_MS } from "../../src/flow/core/rules.ts";
 import { publishIssues } from "../../src/telemetry/issue-snapshot.ts";
 import {
@@ -30,8 +34,12 @@ import { FakeFire } from "./support/fake-fire.ts";
 const GO = "next:implement";
 const RESTS = "/api/accounts/acme/rests";
 const REST_MS = 60 * MIN;
-const url = (name: string) => `https://${name}.invalid/v1/claude_code/routines/trig/fire`;
-const port = (account: string) => ({ url: url(account), token: `test-token-${account}`, account });
+/** 口に付ける Claude のアカウントの名前（own は大文字でも登録する） */
+type Account = "a1" | "a2" | "A1";
+/** 管理画面にログインする人（support/console.ts の台） */
+type Login = "code-a" | "code-b" | "code-admin" | "code-lead" | "code-external";
+const url = (account: Account) => `https://${account}.invalid/v1/claude_code/routines/trig/fire`;
+const port = (account: Account) => ({ url: url(account), token: `test-token-${account}`, account });
 const noStore = (db: D1Database): D1Database =>
   new Proxy(db, {
     get: (target, key) => {
@@ -334,7 +342,7 @@ const put = (accountRests: unknown) =>
   env.DB.prepare("INSERT OR REPLACE INTO issue_snapshots VALUES (?, ?, 0)")
     .bind(REPOSITORY, JSON.stringify({ autoRefine: true, issues: [], accountRests }))
     .run();
-const own = (account: string) =>
+const own = (account: Account) =>
   env.DB.prepare(
     `INSERT INTO fire_ports (account, login, repository, kind, slot, label, key_id, wrapped_key, iv,
        ciphertext, token_tail, updated_at, updated_by)
@@ -343,9 +351,9 @@ const own = (account: string) =>
     .bind(account)
     .run();
 
-const signedIn = (code: string) => signIn(code, `access-${code}`, { now: Date.now() });
+const signedIn = (code: Login) => signIn(code, `access-${code}`, { now: Date.now() });
 
-async function seen(code: string) {
+async function seen(code: Login) {
   const { token, cookie } = await signedIn(code);
   const response = await call(RESTS, { token, cookie, now: Date.now() });
   return (await response.json<{ repositories: unknown[] }>()).repositories;
@@ -364,7 +372,7 @@ const into = (f: Factory, knocked: string[] = []) =>
   }) as typeof fetch;
 
 type Press = { body?: object; fetch: typeof fetch; db?: D1Database };
-async function press(code: string, { body = {}, fetch: fetcher, db = env.DB }: Press) {
+async function press(code: Login, { body = {}, fetch: fetcher, db = env.DB }: Press) {
   const { token, cookie } = await signedIn(code);
   const request = new Request(`${HOST}${RESTS}`, {
     method: "POST",
@@ -379,10 +387,15 @@ async function press(code: string, { body = {}, fetch: fetcher, db = env.DB }: P
 describe("画面に出す休み", () => {
   const until = Date.UTC(2100, 0, 1);
   beforeEach(() => vi.setSystemTime(NOW));
-  const rest = (owner: string, account: string, at = until) => ({ owner, account, until: at });
+  const rest = (given: Partial<SnapshotRest>): SnapshotRest => ({
+    owner: "dev-a",
+    account: "a1",
+    until,
+    ...given,
+  });
 
   it("本人の分だけを出す。CONSOLE_ADMINS の人にも、ほかの人の休みは出さない", async () => {
-    await put([rest("dev-a", "a1"), rest("dev-b", "b1")]);
+    await put([rest({}), rest({ owner: "dev-b", account: "b1" })]);
     expect(await seen("code-a")).toEqual([
       { repository: REPOSITORY, rests: [{ account: "a1", until }] },
     ]);
@@ -408,7 +421,11 @@ describe("画面に出す休み", () => {
 
   it("終わりを過ぎた休みは、今も使うアカウントのものだけを、試しているとして出す", async () => {
     await own("A1");
-    await put([rest("dev-a", "a1", 1), rest("dev-a", "renamed", 2), rest("dev-a", "before")]);
+    await put([
+      rest({ until: 1 }),
+      rest({ account: "renamed", until: 2 }),
+      rest({ account: "before" }),
+    ]);
     expect(await seen("code-a")).toEqual([
       {
         repository: REPOSITORY,
@@ -458,7 +475,7 @@ describe("画面からの再開", () => {
 
   it("CONSOLE_ADMINS の人もリポジトリの Admin も、ほかの人の休みは解けない", async () => {
     const { f, until } = await resting();
-    for (const code of ["code-admin", "code-lead", "code-b"]) {
+    for (const code of ["code-admin", "code-lead", "code-b"] as const) {
       expect((await press(code, { fetch: into(f) })).body).toEqual({ resumed: false });
       const forged = await press(code, { fetch: into(f), body: { owner: "dev-a" } });
       expect(forged.body["resumed"]).not.toBe(true);
@@ -522,7 +539,8 @@ describe("画面からの再開", () => {
 
 describe("POST /resume", () => {
   const ID = "7b0f1f0a-6c1d-4a53-9d0a-0a4b5c6d7e8f";
-  const place = (repository: string, at: number) =>
+  type Asked = { repository?: string; at: number };
+  const place = ({ repository = "acme/app", at }: Asked) =>
     env.DB.prepare("INSERT INTO account_resumes VALUES (?, ?, 'someone', 'a1', 'queued', ?)")
       .bind(ID, repository, at)
       .run();
@@ -534,7 +552,7 @@ describe("POST /resume", () => {
 
   it("置いた頼みを 1 度だけ受ける", async () => {
     const f = await factory([port("a1")]);
-    await place("acme/app", f.now);
+    await place({ at: f.now });
     const first = await knock(f, { id: ID });
     expect([first.status, await first.json()]).toEqual([200, { finished: true }]);
     expect((await knock(f, { id: ID })).status).toBe(404);
@@ -545,10 +563,10 @@ describe("POST /resume", () => {
     await tire(f, 201);
     const until = await restNow(f);
     expect((await knock(f, { id: ID })).status).toBe(404);
-    await place("acme/app", f.now - MIN);
+    await place({ at: f.now - MIN });
     expect((await knock(f, { id: ID })).status, "古い").toBe(404);
     await env.DB.exec("DELETE FROM account_resumes");
-    await place("acme/other", f.now);
+    await place({ repository: "acme/other", at: f.now });
     expect((await knock(f, { id: ID })).status, "別のリポジトリ").toBe(404);
     expect((await knock(f, { id: "1", owner: "someone" })).status).toBe(400);
     expect(await restNow(f)).toBe(until);
@@ -558,7 +576,7 @@ describe("POST /resume", () => {
   it("オーケストレーターに届かなければ、頼みを failed で残す", async () => {
     const f = await factory([port("a1")]);
     const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
-    await place("acme/app", f.now);
+    await place({ at: f.now });
     f.directorDown = true;
     await knock(f, { id: ID });
     expect(await resumeRows()).toMatchObject([{ result: "failed" }]);
