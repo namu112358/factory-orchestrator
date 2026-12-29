@@ -374,7 +374,7 @@ export const isUnreachable = (error: Error | null): boolean => error instanceof 
 
 type Send = { method: "PUT" | "POST" | "PATCH" | "DELETE"; body: unknown };
 
-async function request(path: string, send?: Send): Promise<unknown> {
+export async function request(path: string, send?: Send): Promise<unknown> {
   // Access の期限が切れると、別のドメインへの転送が返る。追うと通信の失敗と区別できなくなる。この API は転送を返さない
   const init: RequestInit =
     send === undefined
@@ -400,7 +400,7 @@ async function request(path: string, send?: Send): Promise<unknown> {
   );
 }
 
-const accountPath = (account: string, name: string): string =>
+export const accountPath = (account: string, name: string): string =>
   `/api/accounts/${encodeURIComponent(account)}/${name}`;
 
 /** 名指しが無ければ、既定の GitHub App でのログイン */

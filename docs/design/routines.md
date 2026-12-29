@@ -340,6 +340,20 @@ Worker は `ROUTINE_FIRE_PORTS_` で始まる環境の値を、`Object.keys(env)
 - 手元の秘密の値の道でも確かめました。`.dev.vars` に置いた値（Wrangler は `secret_text` の結び付きにする）を `secrets.required` に足して Vitest で読むと、`Object.keys(env)` と `for … in` に並び、値も読めました（試しだけで、commit していません）。テストの台は、`secret_text` も変数（`plain_text`）も同じ text の結び付きとして workerd に渡します（`@cloudflare/vitest-plugin` の作り）。
 - 本物の Cloudflare の上で、秘密の値が `Object.keys(env)` に並ぶことは、このリポジトリからは確かめていません（デプロイは人の作業）。デプロイの後に、登録した人の Issue がその人の口で起動すること（D1 の `routine_fire_attempts.port`）を見て確かめます。
 
+## 判定用の Routine
+
+Issue の回ではなく、Worker が答えだけを要る判定（今は [worker.md](worker.md) の「PR の危なさの判定」）を、Claude API のキーの代わりにさせる Routine です。リファインメント・実装の Routine とは別に、アカウントに 1 つ登録します（`src/dispatch/ask-routine.ts`・`ask-endpoints.ts`。指示文は `docs/routine/ask-prompt.md`）。
+
+- **今の Routine に送らないのは、書く権限が付いてくるため**です。Routine はリポジトリを clone し、持ち主の GitHub の権限で動きます。判定の材料（PR の差分など）はだれでも書ける文なので、書けるセッションに読ませません。材料も、差分に無いファイルも Worker が渡し、答えも Worker が受けるので、このセッションには、リポジトリもコネクターも Worker のほかへの通信も要りません。
+- **1 つで、アカウントのどのリポジトリも判定します**。リポジトリを付けないためです。メンバーごとの登録は要りません。
+- **登録を `fire_ports` に足さず、別の表（`ask_routines`）に置きます**。前の版の Worker は、知らない種類の行をフォールバックの口として読み、Issue の仕事をこの Routine に送ってしまいます。
+- **渡すのは、その 1 つの判定だけに効く札**です。起動のたびに作り、D1 には SHA-256 だけを置きます。20 分で切れ、できるのは、材料を受け取る・PR が変える前のファイルを決めた数だけ読む・答えを送ることだけです。どの版のファイルを読むかは Worker が決めます。
+- **起動できなければすぐに、期限までに答えが無ければ期限で、Claude API のキーに回します**。待つ間は、キューの同じ依頼を遅らせて受け直します（キューを足さない）。回すときには札が切れているので、遅れて届いた答えは受けません。
+- **キーが無ければ、10 分後と、その 1 時間後に起動し直します**（合わせて 3 回）。それでも駄目なら `gave-up` と残します。
+- **起動の回数の上限と契約の枠は、実装の Routine と分け合います**。1 つの Routine で 1 時間に 30 回、アカウントで 100 回までです（[公式の説明](https://code.claude.com/docs/en/routines)）。この起動はオーケストレーターの起動の数えに入らないので、判定の多い時間には、同じアカウントの実装の起動が 429 で待たされることがあります。避けるなら、別の Claude のアカウントに作ります。
+- **影でも起動します**。Issue にも PR にも何も書かず、記録が残るだけのためです。止め札では、起動も受け取りもしません。
+- **判定を足すとき**は、`AskKind` と、`ask-endpoints.ts` の受け手（材料を作る・ファイルを読む・答えを受ける）を足します。登録と指示文は変えません。答えが分の単位で遅れるので、人やセッションが待っている判定には向きません。
+
 ## Routine に渡すブランチ
 
 `/claim` の答えの `branch` は、次のとおりです（`src/repository/core/naming.ts` の `claimBranch`。名前の設定は `docs/design/naming.md`）。

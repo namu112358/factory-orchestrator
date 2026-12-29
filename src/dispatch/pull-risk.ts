@@ -6,9 +6,11 @@ import { jstDay, jstDayStart } from "../flow/core/jst-day.ts";
 import type { PullRiskRequest } from "../github/core/pull-risk-request.ts";
 import { namingOf } from "../repository/naming.ts";
 import { Unanswered } from "./app-github.ts";
+import { askByRoutine, askRoutines } from "./ask-routine.ts";
 import { claudeClient, claudeErrorOf, wasRefused } from "./claude.ts";
 import { ownedPaths } from "./core/codeowners.ts";
 import { claudeFailure, ISSUE_LABEL_MAX_ATTEMPTS, labelRetryDelay } from "./core/issue-label.ts";
+import type { RoutinePort } from "./core/port-shapes.ts";
 import { reserveFor, riskCaps, type RiskCapVars } from "./core/pull-risk-caps.ts";
 import {
   isSettled,
@@ -16,6 +18,7 @@ import {
   pathsOf,
   RISK_CRITERIA_PATH,
   riskInstructions,
+  type RiskMaterial,
   riskQuestion,
   type RiskRunResult,
   type TargetPull,
@@ -76,8 +79,10 @@ async function askClaude(
   }
 }
 
-async function judge(run: Run, pull: TargetPull, criteria: string): Promise<Judged | null> {
-  const { reader } = run;
+/** 読ませずに決まったか、読んで決めるための材料 */
+type Read = { verdict: Verdict } | { material: RiskMaterial; codeowners: string; owned: string[] };
+
+export async function readPull(reader: RiskReader, pull: TargetPull): Promise<Read> {
   const many = tooLarge(pull.changedFiles, "");
   if (many !== null) return { verdict: many };
   const [files, diff, issues, codeowners] = await Promise.all([
@@ -88,21 +93,20 @@ async function judge(run: Run, pull: TargetPull, criteria: string): Promise<Judg
   ]);
   const unread = tooLarge(pull.changedFiles, diff) ?? withoutPurpose(pull.body, issues);
   if (unread !== null) return { verdict: unread };
-  const answer = await askClaude(run, pull, {
-    system: riskInstructions({ criteria, codeowners }),
-    question: riskQuestion({ pull, issues, files, diff: diff ?? "" }),
-  });
-  if (answer === null) return null;
-  const { verdict, used } = answer;
-  return { verdict: withOwners(verdict, ownedPaths(codeowners, pathsOf(files))), used };
+  const { number, title, body } = pull;
+  return {
+    material: { pull: { number, title, body }, issues, files, diff: diff ?? "" },
+    codeowners,
+    owned: ownedPaths(codeowners, pathsOf(files)),
+  };
 }
 
 type Target = { pull: TargetPull; criteria: string };
 
 /** 判定する PR と、その基準。基準のファイルが無ければ null */
-async function targetOf(
+export async function targetOf(
   reader: RiskReader,
-  { pr, sha }: RiskAt,
+  { pr, sha }: { pr: number; sha: string },
   base: string,
 ): Promise<Target | null> {
   const pull = targetPullOf(await reader.pull(pr), { sha, into: base });
@@ -110,24 +114,72 @@ async function targetOf(
   return pull === null || criteria === null ? null : { pull, criteria };
 }
 
-/** 前の commit の重い段があれば、聞かずに引き継ぐ */
-async function decide(run: Run, target: Target, before: string | null): Promise<Judged | null> {
-  const kept = keptVerdict(before);
-  return kept === null ? await judge(run, target.pull, target.criteria) : { verdict: kept };
+/**
+ * 登録した Routine に頼み、駄目なら Claude API に聞く。答えを待つなら、受け直すまでの秒数を返す。
+ * fork からの PR では Routine を起動しない（起動の回数の上限と契約の枠は、人の作業と実装の Routine も使うので、だれでも
+ * 出せる PR で使い切らせない）
+ */
+async function judge(
+  run: Run & { routines: RoutinePort[] },
+  { pull, criteria }: Target,
+  { material, codeowners, owned }: Exclude<Read, { verdict: Verdict }>,
+  attempts: number,
+): Promise<number | null> {
+  const { env, d, at, keys, routines } = run;
+  const outcome = await askByRoutine(env, d, {
+    routines: pull.fromOutside ? [] : routines,
+    asked: { kind: "pull-risk", subject: `${at.pr}@${at.sha}` },
+    context: { pr: at.pr, sha: at.sha },
+    attempts,
+    fallback: keys.length > 0,
+  });
+  if (outcome.kind === "elsewhere") return null;
+  if (outcome.kind === "wait") {
+    await noteRisk(env, { ...at, now: d.now() }, { result: "waiting" });
+    return outcome.delaySeconds;
+  }
+  if (keys.length === 0) {
+    if (!pull.fromOutside) await noteRisk(env, { ...at, now: d.now() }, { result: "gave-up" });
+    return null;
+  }
+  const answer = await askClaude(run, pull, {
+    system: riskInstructions({ criteria, codeowners }),
+    question: riskQuestion(material),
+  });
+  if (answer !== null) {
+    const verdict = withOwners(answer.verdict, owned);
+    await noteRisk(env, { ...at, now: d.now() }, { result: "judged", ...answer, verdict });
+  }
+  return null;
 }
 
-/** 判定しない PR と、もう判定した commit では何も残さない */
-async function judgePull(env: Env, d: Deps, at: RiskAt, attempts: number): Promise<void> {
+/** 前の commit の重い段があれば、読まずに引き継ぐ */
+async function decide(
+  run: Run & { routines: RoutinePort[] },
+  target: Target,
+  before: string | null,
+  attempts: number,
+): Promise<number | null> {
+  const kept = keptVerdict(before);
+  const read = kept === null ? await readPull(run.reader, target.pull) : { verdict: kept };
+  if (!("verdict" in read)) return judge(run, target, read, attempts);
+  const { verdict } = read;
+  await noteRisk(run.env, { ...run.at, now: run.d.now() }, { result: "judged", verdict });
+  return null;
+}
+
+/** 判定しない PR と、もう判定した commit では何も残さない。受け直すなら、その秒数を返す */
+async function judgePull(env: Env, d: Deps, at: RiskAt, attempts: number): Promise<number | null> {
   const before = await readRiskRuns(env, at);
-  if (isSettled(before.result)) return;
+  const routines = await askRoutines(env);
   const keys = await claudeKeysOf(env, accountOf(env), at.now);
-  if (keys.length === 0) return;
+  if (isSettled(before.result) || routines.length + keys.length === 0) return null;
   const reader = await riskReader(env, d, attempts);
   const target = await targetOf(reader, at, namingOf(env).baseBranch);
-  if (target === null) return leaveUnfinished(env, at);
-  const judged = await decide({ env, d, at, keys, reader }, target, before.level);
-  if (judged !== null)
-    await noteRisk(env, { ...at, now: d.now() }, { result: "judged", ...judged });
+  if (target !== null)
+    return decide({ env, d, at, keys, reader, routines }, target, before.level, attempts);
+  await leaveUnfinished(env, at);
+  return null;
 }
 
 type Failure = { result: RiskRunResult; httpStatus: number | null; delaySeconds: number };
@@ -166,8 +218,9 @@ export async function handlePullRisk(
   const started = d.now();
   const at = { pr, sha, started, now: started };
   try {
-    await judgePull(env, d, at, message.attempts);
-    message.ack();
+    const delaySeconds = await judgePull(env, d, at, message.attempts);
+    if (delaySeconds === null) message.ack();
+    else message.retry({ delaySeconds });
     return;
   } catch (error) {
     const { result, httpStatus, delaySeconds } = safeFailureOf(error, message.attempts);

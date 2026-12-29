@@ -6,7 +6,7 @@
 -- 読み方（1 行 = リポジトリ・今の判定・こちらの判定の組。件数の多い順）:
 --   current      今の判定。failure（critical か severe）・neutral（moderate）・success（minor）
 --   level        こちらの判定
---   source       claude（読んで決めた）・rule（読ませずに決めた）・kept（前の commit の段のまま）
+--   source       routine（Routine が読んで決めた）・claude（Claude API が読んで決めた）・rule（読ませずに決めた）・kept（前の commit の段のまま）
 --   commits      判定した commit の数
 --   pulls        その PR の数
 --   lighter      こちらのほうが軽ければ 1

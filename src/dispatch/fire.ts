@@ -14,12 +14,9 @@ import {
 } from "./core/dispatch.ts";
 import { portOf } from "./core/ports.ts";
 import { defaultDeps, type Deps, type FireDirector } from "./deps.ts";
-import { CALL_TIMEOUT_MS } from "./github-call.ts";
+import { postFire } from "./fire-call.ts";
 import { portBookOf } from "./ports.ts";
 import { withStoredPorts } from "./stored-ports.ts";
-
-/** `/fire` に付ける API の版 */
-const ANTHROPIC_VERSION = "2023-06-01";
 
 /**
  * 起動の依頼の受け手。オーケストレーターに始めてよいかを聞き、`/fire` を呼び、結果を渡す。
@@ -111,30 +108,12 @@ async function callFire(
     }
     return { kind: "error", retryable, calledAt, httpStatus: null };
   }
-  const { url, token } = target;
-  const headers: Record<string, string> = {
-    authorization: `Bearer ${token}`,
-    "anthropic-version": ANTHROPIC_VERSION,
-    "content-type": "application/json",
-  };
-  if (env.ROUTINE_FIRE_BETA) headers["anthropic-beta"] = env.ROUTINE_FIRE_BETA;
   const claimUrl = new URL(`${routePrefix(env)}/claim`, env.WORKER_PUBLIC_URL).href;
   let response: Response;
   try {
-    response = await d.fetch(url, {
-      method: "POST",
-      headers,
-      body: JSON.stringify({
-        text: fireText({
-          issue: request.issue,
-          run: request.run,
-          repository: repositoryOf(env),
-          claimUrl,
-          claimToken,
-        }),
-      }),
-      signal: AbortSignal.timeout(CALL_TIMEOUT_MS),
-    });
+    const { issue, run } = request;
+    const text = fireText({ issue, run, repository: repositoryOf(env), claimUrl, claimToken });
+    response = await postFire(env, d, target, text);
   } catch (error) {
     console.error("`/fire` を呼べませんでした", error);
     return { kind: "error", retryable: true, calledAt, httpStatus: null };

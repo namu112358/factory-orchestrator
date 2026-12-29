@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 
 import { AccountOnly } from "@/components/account-only";
+import { AskRoutineCard } from "@/components/ask-routine-card";
 import { ClaudeKeyCard } from "@/components/claude-key-card";
 import { QueryErrorNote } from "@/components/error-note";
 import { LabelInstructionsCard } from "@/components/label-instructions-card";
@@ -25,6 +26,7 @@ function Labels({ account }: Readonly<{ account: string }>) {
       ) : (
         <ClaudeKeyCard account={account} claude={data} />
       )}
+      <AskRoutineCard account={account} />
       <LabelWriteCard account={account} />
       <LabelInstructionsCard account={account} />
       {data !== undefined && <LabelRunsCard runs={data.runs} />}
