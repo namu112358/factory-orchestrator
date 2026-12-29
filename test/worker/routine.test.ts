@@ -6,7 +6,8 @@ import {
 import { env, exports } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { MAX_RECLAIMS } from "../../src/dispatch/claim-store.ts";
+import type { Director } from "../../src/director/director.ts";
+import { MAX_RECLAIMS, sha256 } from "../../src/dispatch/claim-store.ts";
 import { handleClaim } from "../../src/dispatch/routine.ts";
 import { interactiveNote } from "../../src/flow/core/interactive-note.ts";
 import { leftoversNote } from "../../src/flow/core/leftovers.ts";
@@ -752,6 +753,97 @@ describe("起動の札と止め札", () => {
       { "x-factory-done-token": "not-a-run-token" },
     );
     expect(wrong.status, "止めていても、合わない札は 401").toBe(401);
+  });
+
+  const claimsOf = (issue: number) =>
+    rows(
+      "SELECT run, job, claimed, session_id FROM routine_claims WHERE issue = ? ORDER BY received_at, rowid",
+      issue,
+    );
+  const EXIT = { claimed: false, action: "exit" };
+
+  it("止めている間に届いた /claim を、取れなかったものとして残す。回・期限・札には触らず、外した後に取り直せる", async () => {
+    const f = await seed(4111);
+    const token = launches(f, 4111)[0]!.claim_token;
+    const before = await f.planOf(4111);
+    f.mode = "paused";
+    expect(await (await withToken(f, 4111, 1, token, "session-a")).json()).toEqual(EXIT);
+    expect(await (await claim(f, 4111, 1)).json(), "共有の合言葉").toEqual(EXIT);
+    const lost = { run: 1, job: null, claimed: 0 };
+    expect(await claimsOf(4111)).toEqual([
+      { ...lost, session_id: "session-a" },
+      { ...lost, session_id: null },
+    ]);
+    expect(await f.planOf(4111)).toEqual(before);
+    const kept = await runInDurableObject(f.stub, (_i, state) => ({
+      claims: state.storage.sql.exec("SELECT * FROM claims WHERE issue = 4111").toArray(),
+      used: state.storage.sql
+        .exec("SELECT used_by, used_at FROM launch_tokens WHERE issue = 4111")
+        .toArray(),
+    }));
+    expect(kept).toEqual({ claims: [], used: [{ used_by: null, used_at: null }] });
+
+    f.mode = "live";
+    expect(
+      await (await withToken(f, 4111, 1, token, "session-b")).json(),
+      "別のセッションでも、まだ使っていない札",
+    ).toMatchObject({ claimed: true });
+  });
+
+  it("止めている間に、止めていなければ通らない札で /claim しても、行を残さない。答えは同じ", async () => {
+    const f = await seed(4112);
+    await seed(4113, "live", f);
+    const token = launches(f, 4112)[0]!.claim_token;
+    const used = launches(f, 4113)[0]!.claim_token;
+    expect(await (await withToken(f, 4113, 1, used, "session-a")).json()).toMatchObject({
+      claimed: true,
+    });
+    f.mode = "paused";
+    for (const [issue, run, given, why] of [
+      [4112, 1, "not-a-launch-token", "知らない札"],
+      [4112, 2, token, "別の回の札"],
+      [4112, 1, used, "別の Issue の札"],
+      [4113, 1, used, "ほかのセッションが使った札"],
+    ] as const) {
+      const response = await withToken(f, issue, run, given, "session-b");
+      expect(response.status, why).toBe(200);
+      expect(await response.json(), why).toEqual(EXIT);
+    }
+    await f.advance(START_DEADLINE_MS);
+    expect(await (await withToken(f, 4112, 1, token)).json(), "期限を過ぎた札").toEqual(EXIT);
+    // 受け口を通さずにオーケストレーターへ直に頼んでも、札を照らす
+    const launch = await sha256(token);
+    await runInDurableObject(f.stub, (director: Director) =>
+      director.notePausedClaim({ issue: 4112, run: 1, launch }),
+    );
+    expect(await claimsOf(4112)).toEqual([]);
+    expect(await claimsOf(4113), "止める前に取った行だけ").toEqual([
+      { run: 1, job: "implement", claimed: 1, session_id: "session-a" },
+    ]);
+  });
+
+  it("止めている間の記録に失敗しても、答えは変わらない（ログに出すだけ）", async () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      const down = {
+        ...env,
+        DIRECTOR_MODE: "paused",
+        DIRECTOR: {
+          getByName: () => ({ notePausedClaim: () => Promise.reject(new Error("落ちている")) }),
+        },
+      } as unknown as Env;
+      const request = new Request("https://worker.example/claim", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-factory-claim-token": "anything" },
+        body: JSON.stringify({ issue: 4114, run: 1 }),
+      });
+      const response = await handleClaim(request, down);
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual(EXIT);
+      expect(errors).toHaveBeenCalledOnce();
+    } finally {
+      errors.mockRestore();
+    }
   });
 });
 
