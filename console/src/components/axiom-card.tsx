@@ -36,7 +36,8 @@ export function AxiomCard({ account }: Readonly<{ account: string }>) {
       connection={data}
       shown={data.stored !== null && <Destination shown={data.stored.shown} />}
     >
-      <Test account={account} axiom={data} />
+      {/* 設定を替えたら、前の設定で試した結果を消す */}
+      <Test key={data.stored?.updated_at} account={account} axiom={data} />
       <Connect account={account} axiom={data} />
     </ConnectionCard>
   );
@@ -59,7 +60,12 @@ function Destination({ shown }: Readonly<{ shown: Shown }>) {
         {shown.logs}・{shown.traces}・{shown.metrics}
       </p>
       <p className="text-xs text-muted-foreground">{REGIONS[shown.domain] ?? shown.domain}</p>
-      {!shown.metrics_ok && <p className="text-warning-text">{NO_METRICS}</p>}
+      {!shown.metrics_ok && (
+        <p className="text-warning-text">
+          登録したときは、Axiom
+          がこの形式（JSON）を受け取らない設定で、メトリクスは届きませんでした。今届くかは、テスト送信で分かります。
+        </p>
+      )}
     </>
   );
 }

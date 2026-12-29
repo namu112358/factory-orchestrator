@@ -1,6 +1,10 @@
 import * as v from "valibot";
 
-import type { AxiomKind, AxiomProbeResult } from "../../dispatch/core/axiom-target.ts";
+import type {
+  AxiomKind,
+  AxiomProbeResult,
+  AxiomProbeStatus,
+} from "../../dispatch/core/axiom-target.ts";
 import { record } from "../../flow/core/schema.ts";
 
 /** 管理画面で登録する Axiom の送り先（docs/design/console.md の「連携」） */
@@ -25,7 +29,7 @@ export function parseAxiomInput(body: unknown): AxiomInput | null {
   return read.success ? read.output : null;
 }
 
-const status = v.nullable(v.number());
+const status = v.nullable(v.union([v.number(), v.literal("rejected")]));
 const resultSchema = v.object({ logs: status, traces: status, metrics: status });
 
 export function parseProbeResult(text: string | undefined): AxiomProbeResult | null {
@@ -43,10 +47,12 @@ const WORDS: Record<AxiomKind, string> = {
   metrics: "メトリクス",
 };
 
-const passed = (code: number | null): boolean => code !== null && code >= 200 && code < 300;
+const passed = (code: AxiomProbeStatus): boolean =>
+  typeof code === "number" && code >= 200 && code < 300;
 
 /** 一時の失敗を、設定の誤りと言わない */
-const isTrouble = (code: number | null): boolean => code === null || code === 429 || code >= 500;
+const isTrouble = (code: AxiomProbeStatus): boolean =>
+  code === null || code === 429 || (code !== "rejected" && code >= 500);
 
 /** メトリクスの JSON を受けない組織がある。記録のほかの 2 つは使えるので、登録は断らない（docs/runbooks/axiom.md） */
 const NO_JSON = 415;
@@ -61,7 +67,12 @@ export function axiomVerdictOf(result: AxiomProbeResult): Verdict {
   );
   const refused = failed.filter((kind) => !isTrouble(result[kind]));
   if (refused.length > 0) {
-    const where = refused.map((kind) => `${WORDS[kind]} ${result[kind]}`).join("・");
+    const where = refused
+      .map(
+        (kind) =>
+          `${WORDS[kind]} ${result[kind] === "rejected" ? "記録を断られました" : result[kind]}`,
+      )
+      .join("・");
     return {
       status: 400,
       error: `Axiom に書けませんでした（${where}）。取り込み先の地域と、データセットの名前と種類、トークンに 3 つとも Ingest の権限があるかを確かめてください`,

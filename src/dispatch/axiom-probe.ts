@@ -4,7 +4,9 @@ import {
   type AxiomKind,
   axiomProbe,
   type AxiomProbeResult,
+  type AxiomProbeStatus,
   axiomTarget,
+  rejectedSome,
 } from "./core/axiom-target.ts";
 
 const TIMEOUT_MS = 10_000;
@@ -13,7 +15,7 @@ async function send(
   config: AxiomConfig,
   kind: AxiomKind,
   { fetch, now }: { fetch: typeof globalThis.fetch; now: number },
-): Promise<number | null> {
+): Promise<AxiomProbeStatus> {
   const { url, headers } = axiomTarget(config, kind);
   try {
     const response = await fetch(url, {
@@ -24,8 +26,8 @@ async function send(
       redirect: "manual",
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
-    await response.body?.cancel();
-    return response.status;
+    const rejected = response.ok && rejectedSome(await response.json().catch(() => null));
+    return rejected ? "rejected" : response.status;
   } catch {
     return null;
   }

@@ -51,6 +51,8 @@ const BOSS = person("Boss");
 let key: Awaited<ReturnType<typeof newKey>>;
 /** 種類ごとの Axiom の答え。null は届かない */
 let statuses: Record<string, number | null> = {};
+/** 種類ごとの Axiom の答えの本文 */
+let answers: Record<string, unknown> = {};
 let written: { url: string; dataset: string | null; token: string | null; body: unknown }[] = [];
 
 beforeAll(async () => {
@@ -69,11 +71,12 @@ const axiom: typeof fetch = async (input, init) => {
   });
   const status = statuses[kind] ?? null;
   if (status === null) throw new TypeError("届かない（試験）");
-  return new Response("{}", { status });
+  return Response.json(answers[kind] ?? {}, { status });
 };
 
 beforeEach(async () => {
   statuses = { logs: 200, traces: 200, metrics: 200 };
+  answers = {};
   written = [];
   await env.DB.batch([
     env.DB.prepare(
@@ -160,12 +163,21 @@ describe("Axiom の登録", () => {
     ["ログが JSON を断る", { logs: 415, traces: 200, metrics: 200 }, 400, "ログ 415"],
     ["混んでいる", { logs: 200, traces: 429, metrics: 200 }, 502, "時間をおいて"],
     ["届かない", { logs: null, traces: null, metrics: null }, 502, "時間をおいて"],
-  ])("書けなければ、置かずに断る（%s）", async (_, answers, status, words) => {
-    statuses = answers;
+  ])("書けなければ、置かずに断る（%s）", async (_, codes, status, words) => {
+    statuses = codes;
     const got = await connect();
     expect(got.status).toBe(status);
     expect(JSON.stringify(got.body)).toContain(words);
     expect(await stored()).toBeNull();
+  });
+
+  it("200 でも記録を断る答えなら、置かずに断る。件数が 0 なら断られていない", async () => {
+    answers = { logs: { partialSuccess: { rejectedLogRecords: "0" } } };
+    expect((await connect()).status).toBe(200);
+    answers = { traces: { partialSuccess: { rejectedSpans: "1", errorMessage: "だめ" } } };
+    const got = await tryIt();
+    expect(got.status).toBe(400);
+    expect(JSON.stringify(got.body)).toContain("トレース 記録を断られました");
   });
 
   it("管理しない人・Axiom でない送り先・個人のトークン・鍵の無いアカウントは、何も書かずに断る", async () => {

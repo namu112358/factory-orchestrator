@@ -1,5 +1,7 @@
 /** Axiom の送り先と、つながりを試す 1 件の記録（docs/runbooks/axiom.md） */
 
+import * as v from "valibot";
+
 export type AxiomKind = "logs" | "traces" | "metrics";
 
 export type AxiomConfig = {
@@ -115,5 +117,22 @@ const RECORDS: Record<AxiomKind, (nanos: string) => object> = {
 
 export const axiomProbe = (kind: AxiomKind, now: number): object => RECORDS[kind](`${now}000000`);
 
-/** 種類ごとの、Axiom の答えの HTTP の状態。届かなければ null */
-export type AxiomProbeResult = Record<AxiomKind, number | null>;
+/** Axiom の答えの HTTP の状態。2xx でも記録を断ったなら rejected、届かなければ null */
+export type AxiomProbeStatus = number | "rejected" | null;
+
+export type AxiomProbeResult = Record<AxiomKind, AxiomProbeStatus>;
+
+const count = v.optional(v.union([v.number(), v.string()]), 0);
+const answerSchema = v.object({
+  partialSuccess: v.object({
+    rejectedLogRecords: count,
+    rejectedSpans: count,
+    rejectedDataPoints: count,
+  }),
+});
+
+/** OTLP の答えが、記録を断ったと言っているか（件数は、JSON では文字列のこともある） */
+export function rejectedSome(body: unknown): boolean {
+  const read = v.safeParse(answerSchema, body);
+  return read.success && Object.values(read.output.partialSuccess).some((n) => Number(n) > 0);
+}

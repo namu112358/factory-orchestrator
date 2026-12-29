@@ -46,10 +46,14 @@ const axiom = (over: Record<string, unknown> = {}) => ({
 });
 const SETS = { logs: "factory-logs", traces: "factory-traces", metrics: "factory-metrics" };
 const EU = "eu-central-1.aws.edge.axiom.co";
-const axiomStored = (metricsOk: boolean) =>
+const axiomStored = (metricsOk: boolean, updatedAt = STORED.updated_at) =>
   axiom({
     source: "stored",
-    stored: { ...STORED, shown: { domain: EU, ...SETS, metrics_ok: metricsOk } },
+    stored: {
+      ...STORED,
+      shown: { domain: EU, ...SETS, metrics_ok: metricsOk },
+      updated_at: updatedAt,
+    },
   });
 
 const slackApi = () =>
@@ -248,12 +252,28 @@ describe("Axiom の連携", () => {
       .on(`GET ${AXIOM}`, axiomStored(false))
       .on(`POST ${AXIOM}`, { metrics_ok: true });
     await openAt("/connections");
-    expect(await screen.findByText(/メトリクスは、Axiom が/u)).toBeDefined();
+    expect(await screen.findByText(/メトリクスは届きませんでした/u)).toBeDefined();
     const button = screen.getByRole("button", { name: "Axiom へのテスト送信" });
     await user.click(button);
     expect(await screen.findByText(/とも、届きました/u)).toBeDefined();
     api.on(`POST ${AXIOM}`, { error: "Axiom に届きませんでした" }, 502);
     await user.click(button);
     expect(await screen.findByText("Axiom に届きませんでした")).toBeDefined();
+  });
+
+  it("設定を替えたら、前の設定で試した結果を消す", async () => {
+    const user = userEvent.setup();
+    const api = axiomApi()
+      .on(`GET ${AXIOM}`, axiomStored(true))
+      .on(`POST ${AXIOM}`, { metrics_ok: true })
+      .on(`PUT ${AXIOM}`, { saved: true });
+    await openAt("/connections");
+    await user.click(await screen.findByRole("button", { name: "Axiom へのテスト送信" }));
+    expect(await screen.findByText(/とも、届きました/u)).toBeDefined();
+    api.on(`GET ${AXIOM}`, axiomStored(true, STORED.updated_at + 1));
+    await user.click(screen.getAllByRole("button", { name: "設定を替える" }).at(-1)!);
+    await user.type(await screen.findByLabelText("API トークン"), "xaat-test");
+    await user.click(screen.getByRole("button", { name: "確かめて登録する" }));
+    await waitFor(() => expect(screen.queryByText(/とも、届きました/u)).toBeNull());
   });
 });

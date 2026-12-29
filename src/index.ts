@@ -133,9 +133,9 @@ async function rereadOf(given: Env, repository: string | null): Promise<Env | Re
 type Answer = { response: Response; env: Env; path: string };
 
 async function respond(request: Request, given: Env, ctx: ExecutionContext): Promise<Answer> {
-  // 管理画面で登録した設定と App の値を D1 から重ねる（App は、署名を確かめ直すときに見分けるので、後に重ねる）
   const { repository, path } = scopedRoute(new URL(request.url).pathname);
   const route = Object.hasOwn(ROUTES, path) ? ROUTES[path] : undefined;
+  // 管理画面で登録した設定と App の値を D1 から重ねる（App は、署名を確かめ直すときに見分けるので、後に重ねる）
   const env = await withStoredApp(await withStoredConnections(given));
   if (!route || (repository !== null && route.unscoped)) {
     return { response: notFound(), env, path };
