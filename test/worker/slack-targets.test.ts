@@ -97,7 +97,7 @@ const workerEnv = (over: object = {}) =>
   ({
     ...env,
     FIRE_PORTS_PRIVATE_KEY: key.privateJwk,
-    SLACK_BOT_TOKEN: "xoxb-from-env",
+    SLACK_BOT_TOKEN: "xoxb-env",
     GITHUB_REPOSITORY: "",
     DIRECTOR_MODE: mode,
     ...over,
@@ -214,7 +214,7 @@ describe("テスト送信", () => {
   it("自分に、影の間も 1 通だけ送る。同じ頼みは 2 度受けない", async () => {
     await setUser(DEV, "dev-a", "U0AAAAAAA");
     expect(await tryIt(DEV, null)).toEqual({ status: 200, body: { sent: true } });
-    expect(posted).toMatchObject([{ channel: "U0AAAAAAA", token: "Bearer xoxb-from-env" }]);
+    expect(posted).toMatchObject([{ channel: "U0AAAAAAA", token: "Bearer xoxb-env" }]);
     expect(calls.at(-1)).toBe("https://worker.example/slack-test");
     const row = await env.DB.prepare("SELECT id FROM connection_tests").first<{ id: string }>();
     const again = await toWorker()("https://worker.example/slack-test", {
