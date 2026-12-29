@@ -28,6 +28,8 @@ export type Naming = {
   baseBranch: string;
   /** これらが失敗したときだけ、外の番から AI の番に戻す */
   ciChecks: readonly string[];
+  /** GATE_CHECKS のうち、このリポジトリでは合否にも直しにも数えないもの */
+  ignoredChecks: readonly string[];
   /** レビューの合否のチェック。null はレビュー役を使わない（CI だけで合格とし、合否を待たない） */
   reviewCheck: ReviewCheck | null;
   /** null はマージの列を使わない */
@@ -40,6 +42,7 @@ export type NamingVars = {
   ROUTINE_PR_AUTHOR?: string | undefined;
   BASE_BRANCH?: string | undefined;
   CI_CHECK_NAMES?: string | undefined;
+  IGNORED_CHECKS?: string | undefined;
   REVIEW_CHECK?: string | undefined;
   MERGE_QUEUE_CHECK?: string | undefined;
   MERGE_QUEUE_FAILED_TITLES?: string | undefined;
@@ -60,6 +63,7 @@ export const DEFAULT_NAMING: Naming = {
   prAuthor: ROUTINE_PR_AUTHOR,
   baseBranch: DEFAULT_BASE_BRANCH,
   ciChecks: CI_CHECK_NAMES,
+  ignoredChecks: [],
   reviewCheck: { name: PULLFROG_CHECK_NAME, appSlug: PULLFROG_APP_SLUG },
   mergeQueue: MERGIFY,
 };
@@ -141,6 +145,15 @@ function reviewCheckOf(raw: string | undefined, problems: string[]): ReviewCheck
   return { appSlug: value.slice(0, slash), name: value.slice(slash + 1) };
 }
 
+/** 黙って検査を減らさないよう、GATE_CHECKS に無い名前（書き損じ）は使わずに知らせる */
+function ignoredChecksOf(raw: string | undefined, problems: string[]): string[] {
+  const names = list(raw);
+  const gates = names.filter((name) => GATE_CHECKS.some((g) => g.name === name));
+  if (gates.length < names.length)
+    problems.push("IGNORED_CHECKS に、App のチェックでない名前があります");
+  return gates;
+}
+
 function branchesOf(valid: string[]): Naming["branches"] {
   if (valid.length === 0) return DEFAULT_NAMING.branches;
   return valid.some((p) => !hasLogin(p)) ? valid : [...valid, DEFAULT_BRANCH];
@@ -164,6 +177,7 @@ export function parseNaming(vars: NamingVars): { naming: Naming; problems: strin
   const base = envValue(branchValue, vars.BASE_BRANCH);
   if (base === null) problems.push("BASE_BRANCH が合いません");
   const checks = list(vars.CI_CHECK_NAMES).filter((c) => v.is(checkValue, c));
+  const ignoredChecks = ignoredChecksOf(vars.IGNORED_CHECKS, problems);
   const reviewCheck = reviewCheckOf(vars.REVIEW_CHECK, problems);
   return {
     naming: {
@@ -171,6 +185,7 @@ export function parseNaming(vars: NamingVars): { naming: Naming; problems: strin
       prAuthor: author ?? DEFAULT_NAMING.prAuthor,
       baseBranch: base ?? DEFAULT_NAMING.baseBranch,
       ciChecks: checks.length > 0 ? checks : DEFAULT_NAMING.ciChecks,
+      ignoredChecks,
       reviewCheck,
       mergeQueue: mergeQueueOf(vars.MERGE_QUEUE_CHECK, list(vars.MERGE_QUEUE_FAILED_TITLES)),
     },
@@ -259,9 +274,17 @@ export function isCiCheck(name: unknown, naming: Naming = DEFAULT_NAMING): boole
 export const isBodyCheck = (name: string | null): boolean =>
   name !== null && BODY_CHECKS.includes(name);
 
-/** CI のほかに成功を求める App のチェック（rules.ts の GATE_CHECKS）。同じ名前でも、ほかの App が付けたものは数えない */
-export function isGateCheck(name: unknown, appSlug: unknown): boolean {
-  return GATE_CHECKS.some((g) => g.name === name && g.appSlug === appSlug);
+/** このリポジトリで成功を求める App のチェック */
+export const gatesOf = (naming: Naming): typeof GATE_CHECKS =>
+  GATE_CHECKS.filter((g) => !naming.ignoredChecks.includes(g.name));
+
+/** CI のほかに成功を求める App のチェック（gatesOf）。同じ名前でも、ほかの App が付けたものは数えない */
+export function isGateCheck(
+  name: unknown,
+  appSlug: unknown,
+  naming: Naming = DEFAULT_NAMING,
+): boolean {
+  return gatesOf(naming).some((g) => g.name === name && g.appSlug === appSlug);
 }
 
 /** チェックの結論。失敗を別の結論で返す App（GATE_CHECKS の failsWith）は、failure にそろえる */
@@ -300,13 +323,20 @@ const botOf = (review: ReviewCheck): string => `${review.appSlug}[bot]`;
 /** 手順書（docs/jobs/）が `/claim` の答えの `tools` で読む、ツールの名前。null はその役を使わない */
 type ClaimTools = {
   ci: readonly string[];
+  ignored: readonly string[];
   review: { check: string; bot: string } | null;
   queue: { check: string; failed_titles: readonly string[] } | null;
 };
 
-export function claimTools({ ciChecks, reviewCheck, mergeQueue }: Naming): ClaimTools {
+export function claimTools({
+  ciChecks,
+  ignoredChecks,
+  reviewCheck,
+  mergeQueue,
+}: Naming): ClaimTools {
   return {
     ci: ciChecks,
+    ignored: ignoredChecks,
     review: reviewCheck && { check: reviewCheck.name, bot: botOf(reviewCheck) },
     queue: mergeQueue && { check: mergeQueue.check, failed_titles: mergeQueue.failedTitles },
   };

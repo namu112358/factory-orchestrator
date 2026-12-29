@@ -1,11 +1,12 @@
 import * as v from "valibot";
 
-import { GATE_CHECKS, REVIEW_WRITERS } from "../../flow/core/rules.ts";
+import { REVIEW_WRITERS } from "../../flow/core/rules.ts";
 import { intAtLeast, record } from "../../flow/core/schema.ts";
 import { autoRefinable } from "../../flow/core/triage.ts";
 import { isQueueCheck, queueExit } from "../../repository/core/merge-queue.ts";
 import {
   DEFAULT_NAMING,
+  gatesOf,
   isBodyCheck,
   isCiCheck,
   isGateCheck,
@@ -306,7 +307,7 @@ const awaitsSummary = (runs: CheckRun[], name: string): boolean =>
 
 /** CI のまとめに入れるチェック（CI と門） */
 const ciRunsOf = (runs: CheckRun[], naming: Naming): CheckRun[] =>
-  latest(runs.filter((r) => isCiCheck(r.name, naming) || isGateCheck(r.name, r.app.slug)));
+  latest(runs.filter((r) => isCiCheck(r.name, naming) || isGateCheck(r.name, r.app.slug, naming)));
 
 const othersHold = (runs: CheckRun[], naming: Naming): boolean =>
   ciRunsOf(runs, naming).every((r) => stateOf(r) !== "failure" || isBodyCheck(r.name));
@@ -339,7 +340,7 @@ export function readsCheck(
   }
   return (
     isCiCheck(check.name, naming) ||
-    isGateCheck(check.name, check.appSlug) ||
+    isGateCheck(check.name, check.appSlug, naming) ||
     isReviewCheck(check.name, check.appSlug, naming)
   );
 }
@@ -362,12 +363,13 @@ export function readChecks(
   bodyOnly: boolean;
 } {
   const runs = checkRunsOf(json);
-  const gateSeen = GATE_CHECKS.filter((g) =>
-    runs.some((r) => r.name === g.name && r.app.slug === g.appSlug),
-  ).map((g) => g.name);
-  const gateMissing = GATE_CHECKS.map((g) => g.name).filter(
-    (name) => knownGates.includes(name) && !gateSeen.includes(name),
-  );
+  const gates = gatesOf(naming);
+  const gateSeen = gates
+    .filter((g) => runs.some((r) => r.name === g.name && r.app.slug === g.appSlug))
+    .map((g) => g.name);
+  const gateMissing = gates
+    .map((g) => g.name)
+    .filter((name) => knownGates.includes(name) && !gateSeen.includes(name));
   const queue = latest(runs.filter((r) => isQueueCheck(r.name, naming.mergeQueue)))[0];
   const exit = queueExit(queue?.output.title, naming.mergeQueue);
   const ci = ciOf(runs, naming);

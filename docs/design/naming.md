@@ -12,6 +12,7 @@ PR のブランチから Issue を引く形・Routine が PR を作るアカウ�
 | `ROUTINE_PR_AUTHOR`         | `src/flow/core/rules.ts` の `ROUTINE_PR_AUTHOR`                            | Routine が PR を作る GitHub のアカウントの login（`[bot]` で終わってもよい）。Routine に渡すブランチの名前には使わない（Issue #125）                                     |
 | `BASE_BRANCH`               | `main`                                                                     | PR の向き先（元のブランチ）。`/claim` の答えの `base` で Routine に渡す                                                                                                  |
 | `CI_CHECK_NAMES`            | `check,pr-title`（`src/flow/core/rules.ts` の `CI_CHECK_NAMES`）           | CI のチェックの名前（「,」で区切って複数）。全部が付いて通るまで PR を Ready にせず、失敗したときだけ AI の番に戻す（下の節）。毎時の突き合わせも、この結論を読む        |
+| `IGNORED_CHECKS`            | 無し                                                                       | 合否にも AI の直しにも数えない App のチェックの名前（「,」で区切って複数。下の「App のチェックを直しの対象から外す」）                                                   |
 | `REVIEW_CHECK`              | `pullfrog/pullfrog-approval`                                               | レビューの合否のチェック。`<付ける App の slug>/<チェックの名前>` か、レビュー役を使わない `none`（下の「レビュー役を替える・使わない」）                                |
 | `MERGE_QUEUE_CHECK`         | `Mergify Merge Queue`（`src/repository/core/merge-queue.ts` の `MERGIFY`） | マージの列のチェックの名前（Issue #270）か、列を使わない `none`（下の「マージの列を使わない」）。頭の commit にこの名前のチェックが無ければ、落ちた・外れたとは読まない  |
 | `MERGE_QUEUE_FAILED_TITLES` | `Dequeued — checks failed`（同じ `MERGIFY`）                               | 列のチェックの題（`output.title`）のうち、「列のテストで落ちて外れた」と読む頭（「,」で区切って複数）。題がどれかで始まれば、直しの回を起動する。`none` のときは使わない |
@@ -32,9 +33,16 @@ PR のブランチから Issue を引く形・Routine が PR を作るアカウ�
 
 `CI_CHECK_NAMES` のチェックが頭の commit に全部付いて通るまで、レビューが先に通っても PR を Ready にしません。`needs` のあるジョブのように後から付くチェックを、待たずに進めないためです。
 
-- **PR に必ず付く名前だけを書きます。** 付かない名前が 1 つでもあると Ready にならず、期限切れで人の番になります。条件によって流れないジョブは、まとめのジョブの名前を書きます。
+- **PR に必ず付く名前だけを書きます。** 付かない名前が 1 つでもあると Ready にならず、期限切れで人の番になります（会話で進めた PR には期限が無く、知らせずに draft のまま残る）。条件によって流れないジョブは、まとめのジョブの名前を書きます。
 - **名前は、チェックに出るとおりに書きます。** 再利用のワークフローのジョブは `<呼ぶ側のジョブ> / <中のジョブ>` です。
 - マージの列でだけ流す検査は書きません。列に入る前の PR には付かないためです。その検査は、マージの条件が待ちます。
+
+## App のチェックを直しの対象から外す
+
+App のチェック（`src/flow/core/rules.ts` の `GATE_CHECKS`）は、PR に付くと合否に入り、落ちると AI の直しの回が起動します。App は入れておくが、指摘は目安として見るだけのリポジトリでは、`IGNORED_CHECKS` に名前を書くと、合否・欠けの数え・直しのどれにも入れません。
+
+- **マージの条件は変わりません。** Mergify などで必須にしているチェックを外すと、AI が直さないまま、PR が Ready の後で止まります。必須にしていないものだけを書きます。
+- **App のチェックでない名前は使わず、Worker の記録に出します。** 書き損じで、外したつもりの検査が残っていることに気づけるようにするためです。CI は `CI_CHECK_NAMES`、レビューの合否は `REVIEW_CHECK` で決めます。
 
 ## レビュー役を替える・使わない
 

@@ -35,7 +35,7 @@ Worker を初めて配るまでに、人が用意するものです。配りそ�
 
 台帳で指すリポジトリは、行の `settings` に書きます（[add-repository.md](add-repository.md) の「台帳に足す」の 2）。環境の値で指すなら `WORKER_VAR_<名前>` に置きます。値の形と、`none` にする前に読む注意は [naming.md](../design/naming.md) にあります。
 
-SonarQube Cloud・Socket・Codacy・CodeScene は、切る値がありません。そのリポジトリの PR に実際に付いたものだけを待つので、入れていなければ何もしなくて済みます。
+SonarQube Cloud・Socket・Codacy・CodeScene は、そのリポジトリの PR に実際に付いたものだけを待つので、入れていなければ何もしなくて済みます。入れたまま AI の直しの対象から外すには、`IGNORED_CHECKS` に名前を書きます。
 
 ### 任意
 

@@ -343,7 +343,7 @@ function isStaleCheck(sha: string | null, pullHeadSha: string | null): boolean {
 /** 番を動かすチェックの種類（ci は App のチェックを含む）。どちらでもなければ null */
 function checkKind(run: CheckRun | null, loose: Loosen): "ci" | "review" | null {
   const naming = loose.naming ?? DEFAULT_NAMING;
-  if (isCiCheck(run?.name, naming) || isGateCheck(run?.name, run?.app.slug)) return "ci";
+  if (isCiCheck(run?.name, naming) || isGateCheck(run?.name, run?.app.slug, naming)) return "ci";
   return isVerdict(run, naming, loose.anyApp) ? "review" : null;
 }
 

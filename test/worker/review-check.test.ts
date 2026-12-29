@@ -67,3 +67,26 @@ describe("REVIEW_CHECK", () => {
     expect(pullOf(f, 9903)?.draft).toBe(true);
   });
 });
+
+describe("IGNORED_CHECKS", () => {
+  const passed = [done("check"), done("pr-title"), done("pullfrog-approval", "pullfrog")];
+  const codacy = {
+    ...done("Codacy Static Code Analysis", "codacy-production"),
+    conclusion: "action_required",
+  };
+
+  it("外した App のチェックが落ちても、直しを起動せずに Ready にする。設定が無ければ直しに回す", async () => {
+    const f = await Factory.create("live");
+    f.extraVars = { IGNORED_CHECKS: codacy.name };
+    await implemented(f, 9905);
+    f.github.checks.set(SHA(9905), [...passed, codacy] as never);
+    await poke(f, 9905);
+    await f.settle();
+    expect(await f.planOf(9905)).toMatchObject({ phase: "approve-wait" });
+    expect(pullOf(f, 9905)?.draft).toBe(false);
+
+    const unset = await reviewed(9906, null, [...passed, codacy]);
+    expect(await unset.planOf(9906)).toMatchObject({ phase: "fix-wait" });
+    expect(pullOf(unset, 9906)?.draft).toBe(true);
+  });
+});

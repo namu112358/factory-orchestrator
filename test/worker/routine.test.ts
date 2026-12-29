@@ -158,6 +158,7 @@ describe("POST /claim", () => {
     expect(won[0].merge_mode, "選んでいなければ慎重型").toBe("hitl");
     expect(won[0].tools).toEqual({
       ci: ["check", "pr-title"],
+      ignored: [],
       review: { check: "pullfrog-approval", bot: "pullfrog[bot]" },
       queue: { check: "Mergify Merge Queue", failed_titles: ["Dequeued — checks failed"] },
     });

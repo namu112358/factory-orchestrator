@@ -91,6 +91,7 @@ describe("parseNaming（設定の環境変数を読む）", () => {
       prAuthor: "factory-bot[bot]",
       baseBranch: "probe/setup",
       ciChecks: ["ci-summary", "lint"],
+      ignoredChecks: [],
       reviewCheck: DEFAULT_NAMING.reviewCheck,
       mergeQueue: DEFAULT_NAMING.mergeQueue,
     });
@@ -264,12 +265,14 @@ describe("claimTools（手順書に渡すツールの名前）", () => {
     assert.deepEqual(
       toolsOf({
         CI_CHECK_NAMES: "build,test",
+        IGNORED_CHECKS: "Codacy Static Code Analysis",
         REVIEW_CHECK: "other-review/verdict",
         MERGE_QUEUE_CHECK: "Other Queue",
         MERGE_QUEUE_FAILED_TITLES: "Failed,Removed",
       }),
       {
         ci: ["build", "test"],
+        ignored: ["Codacy Static Code Analysis"],
         review: { check: "verdict", bot: "other-review[bot]" },
         queue: { check: "Other Queue", failed_titles: ["Failed", "Removed"] },
       },
@@ -279,6 +282,7 @@ describe("claimTools（手順書に渡すツールの名前）", () => {
   it("使わない役は null", () => {
     assert.deepEqual(toolsOf({ REVIEW_CHECK: "none", MERGE_QUEUE_CHECK: "none" }), {
       ci: ["check", "pr-title"],
+      ignored: [],
       review: null,
       queue: null,
     });

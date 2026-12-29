@@ -227,6 +227,7 @@ export const ENV_NAMES: readonly EnvName[] = [
     use: "CI のチェックの名前",
     perRepository: true,
   },
+  { name: "IGNORED_CHECKS", kind: "var", need: "optional", use: "外す検査", perRepository: true },
   {
     name: "REVIEW_CHECK",
     kind: "var",
