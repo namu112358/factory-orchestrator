@@ -34,7 +34,11 @@ const run = (name: string, slug: string, conclusion = "success") => ({
   conclusion,
   app: { slug },
 });
-const PASSED = [run("check", "github-actions"), run("pullfrog-approval", "pullfrog")];
+const PASSED = [
+  run("check", "github-actions"),
+  run("pr-title", "github-actions"),
+  run("pullfrog-approval", "pullfrog"),
+];
 
 /** スレッドとチェックと権限だけの偽の GitHub。ほかの口は、もとの偽の GitHub に渡す */
 class ThreadGithub {
