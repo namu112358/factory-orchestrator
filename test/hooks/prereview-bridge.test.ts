@@ -7,6 +7,7 @@ import {
   mkdtempSync,
   readFileSync,
   realpathSync,
+  rmSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -15,8 +16,11 @@ import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 
 // @ts-expect-error: フックは依存を持たない .mjs（型の宣言は無い）
-import { forward, headOf, repositoryAt } from "../../.claude/hooks/prereview-bridge/bridge.mjs";
+import * as plugin from "../../.claude/hooks/prereview-bridge/bridge.mjs";
+// @ts-expect-error: 同上
+import { askInstalled } from "../../.claude/hooks/prereview-bridge/installed.mjs";
 
+const { cloneAt, forward, headOf, repositoryOf } = plugin;
 const CLAUDE = fileURLToPath(new URL("../../.claude", import.meta.url));
 const HOOKS = join(CLAUDE, "hooks");
 const OURS = "https://github.com/namu112358/factory-orchestrator.git";
@@ -28,14 +32,18 @@ const git = (dir: string, ...args: string[]) =>
 function thread(origin = OURS) {
   const start = realpathSync(mkdtempSync(join(tmpdir(), "bridge-test-")));
   const repo = join(start, "repo");
-  mkdirSync(repo);
+  return { start, ...cloneIn(repo, origin) };
+}
+
+function cloneIn(repo: string, origin: string) {
+  mkdirSync(repo, { recursive: true });
   git(repo, "init", "-q", "-b", "work");
   git(repo, "remote", "add", "origin", origin);
   cpSync(HOOKS, join(repo, ".claude/hooks"), { recursive: true });
   cpSync(join(CLAUDE, "settings.json"), join(repo, ".claude/settings.json"));
   const who = ["-c", "user.name=t", "-c", "user.email=t@example.com"];
-  git(repo, ...who, "commit", "-q", "--allow-empty", "--no-gpg-sign", "-m", "x");
-  return { start, repo, head: git(repo, "rev-parse", "HEAD") };
+  git(repo, ...who, "commit", "-q", "--allow-empty", "--no-gpg-sign", "-m", origin);
+  return { repo, head: git(repo, "rev-parse", "HEAD") };
 }
 
 const reply = (verdict: string, head: string) => `合格\nprereview: verdict=${verdict} head=${head}`;
@@ -53,8 +61,10 @@ const envOf = (project: string, inThread: string) => ({
   CLAUDE_CODE_PROJECTS_SESSION: inThread,
 });
 
+const neverAsked = (): never => assert.fail("Worker に聞いた");
+
 const send = (input: { cwd: string }, project: string, inThread = "1"): number =>
-  forward(JSON.stringify(input), envOf(project, inThread));
+  forward(JSON.stringify(input), envOf(project, inThread), neverAsked).code;
 
 const bash = (cwd: string, command: string) => ({
   hook_event_name: "PreToolUse",
@@ -122,7 +132,7 @@ describe("settings.json のフックを代わりに動かすプラグイン（pr
   it("ほかのリポジトリの、同じ名前のファイルは動かさない", () => {
     const { start, repo, head } = thread("https://github.com/o/factory-orchestrator.git");
     send(handback(start, reply("pass", head)), start);
-    assert.equal(repositoryAt(repo, head), null);
+    assert.equal(cloneAt(repo).repository, "o/factory-orchestrator");
     assert.equal(verdictAt(repo, head), null);
   });
 
@@ -227,12 +237,217 @@ describe("settings.json のフックを代わりに動かすプラグイン（pr
       assert.ok(own, event);
       if (own.matcher !== undefined) {
         assert.ok(
-          groups.every((group) => group.matcher === own.matcher),
+          groups.every((group) =>
+            new RegExp(`^(?:${own.matcher})$`, "u").test(group.matcher ?? ""),
+          ),
           event,
         );
       }
       const total = groups.flatMap((group) => group.hooks).reduce((sum, h) => sum + h.timeout, 0);
       assert.ok((own.hooks[0]?.timeout ?? 0) > total, event);
     }
+  });
+});
+
+const THEIRS = "https://github.com/o/app.git";
+const WORKER = "https://worker.example";
+type Answer = { state: string; reason?: string };
+
+/** 聞いた回数を数える、偽の Worker */
+function worker(answer: Answer | ((repository: string) => Answer)) {
+  const asked: string[] = [];
+  const ask = (repository: string) => {
+    asked.push(repository);
+    return typeof answer === "function" ? answer(repository) : answer;
+  };
+  const run = (input: object, start: string, url: string | undefined = WORKER) =>
+    forward(JSON.stringify(input), { ...envOf(start, "1"), FACTORY_WORKER_URL: url }, ask) as {
+      code: number;
+      stdout: string;
+    };
+  return { asked, run };
+}
+
+const settings = (repo: string, hooks: object) =>
+  writeFileSync(join(repo, ".claude/settings.json"), JSON.stringify({ hooks }));
+const on = (command: string, matcher?: string) => [
+  { ...(matcher === undefined ? {} : { matcher }), hooks: [{ type: "command", command }] },
+];
+const denial = (reason: string) =>
+  JSON.stringify({
+    hookSpecificOutput: {
+      hookEventName: "PreToolUse",
+      permissionDecision: "deny",
+      permissionDecisionReason: reason,
+    },
+  });
+
+describe("オーケストレーターの入ったほかのリポジトリ（prereview-bridge）", () => {
+  it("入っていれば、合否を commit に残す（積む PR の土台が付いた返事も）", () => {
+    for (const base of ["", ` base=${"a".repeat(40)}`]) {
+      const { start, repo, head } = thread(THEIRS);
+      settings(repo, { PostToolUse: on('cat > "$CLAUDE_PROJECT_DIR/seen"', "SubagentHandback") });
+      const { asked, run } = worker({ state: "yes" });
+      run(handback(start, `${reply("pass", head)}${base}`), start);
+      assert.deepEqual(asked, ["o/app"]);
+      assert.equal(existsSync(join(repo, "seen")), true, base);
+    }
+  });
+
+  it("入っていない・確かめられない・URL が無いなら、動かさない", () => {
+    for (const [answer, url] of [
+      [{ state: "no" }, WORKER],
+      [{ state: "unknown", reason: "HTTP 500" }, WORKER],
+      [{ state: "yes" }, ""],
+    ] as const) {
+      const { start, repo, head } = thread(THEIRS);
+      const { asked, run } = worker(answer);
+      run(handback(start, reply("pass", head)), start, url);
+      assert.equal(verdictAt(repo, head), null);
+      assert.equal(asked.length, url === "" ? 0 : 1);
+    }
+  });
+
+  it("確かめられないときは、push の前だけ、断らずに理由を伝える", () => {
+    const { start, repo } = thread(THEIRS);
+    const { run } = worker({ state: "unknown", reason: "HTTP 500" });
+    const { code, stdout } = run(bash(repo, "git push"), start);
+    assert.equal(code, 0);
+    assert.match(JSON.parse(stdout).hookSpecificOutput.additionalContext, /o\/app（HTTP 500）/u);
+    assert.equal(run(bash(repo, "git status"), start).stdout, "");
+    const absent = thread(THEIRS);
+    const no = worker({ state: "no" });
+    assert.equal(no.run(bash(absent.repo, "git push"), absent.start).stdout, "");
+  });
+
+  it("答えを覚え、Worker の URL が替わるか、期限が過ぎたら聞き直す", () => {
+    const { start, repo } = thread(THEIRS);
+    const { asked, run } = worker({ state: "yes" });
+    const input = bash(repo, "ls");
+    run(input, start);
+    run(input, start);
+    assert.equal(asked.length, 1);
+    run(input, start, "https://other.example");
+    assert.equal(asked.length, 2);
+    const file = join(repo, ".git/prereview-bridge.json");
+    writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), until: 0 }));
+    run(input, start, "https://other.example");
+    assert.equal(asked.length, 3);
+  });
+
+  it("動かすフックの無い出来事では、聞かない", () => {
+    const { start, repo } = thread(THEIRS);
+    settings(repo, { PreToolUse: on("exit 2", "Bash") });
+    const { asked, run } = worker({ state: "yes" });
+    run({ hook_event_name: "Stop", cwd: repo }, start);
+    assert.deepEqual(asked, []);
+  });
+});
+
+describe("clone が 2 つ以上あるスレッド（prereview-bridge）", () => {
+  it("clone が 2 つあるとき、操作の相手のフックだけを動かす", () => {
+    const start = realpathSync(mkdtempSync(join(tmpdir(), "bridge-test-")));
+    const app = cloneIn(join(start, "app"), THEIRS).repo;
+    const site = cloneIn(join(start, "site"), "https://github.com/o/site.git").repo;
+    for (const repo of [app, site]) {
+      settings(repo, { PreToolUse: on('touch "$CLAUDE_PROJECT_DIR/seen"', "Bash|mcp__.*") });
+    }
+    const { run } = worker({ state: "yes" });
+    const ran = (input: object) => {
+      for (const repo of [app, site]) rmSync(join(repo, "seen"), { force: true });
+      run(input, start);
+      return [app, site].map((repo) => existsSync(join(repo, "seen")));
+    };
+    assert.deepEqual(ran(bash(app, "git push")), [true, false]);
+    assert.deepEqual(ran(bash(site, "git push")), [false, true]);
+    assert.deepEqual(ran(bash(start, "cd site && git push")), [false, true]);
+    assert.deepEqual(ran(bash(start, "gh api repos/o/app/pulls -f title=x")), [true, false]);
+    assert.deepEqual(ran(bash(start, "git -C app push && git -C site push")), [true, true]);
+    assert.deepEqual(ran(bash(start, "gh api repos/o/apple/pulls")), [false, false]);
+    const mcp = { hook_event_name: "PreToolUse", tool_name: "mcp__github__merge", tool_input: {} };
+    assert.deepEqual(ran({ ...mcp, cwd: app }), [true, false]);
+    assert.deepEqual(ran({ ...mcp, cwd: start }), [true, true]);
+  });
+
+  it("合否は、見せた commit を持つ clone にだけ残す", () => {
+    const { start, repo, head } = thread();
+    const app = cloneIn(join(start, "app"), THEIRS);
+    const { run } = worker({ state: "yes" });
+    run(handback(repo, reply("pass", app.head)), start);
+    assert.deepEqual([verdictAt(repo, app.head), verdictAt(app.repo, app.head)], [null, "pass"]);
+    run(handback(app.repo, reply("stop", head)), start);
+    assert.deepEqual([verdictAt(repo, head), verdictAt(app.repo, head)], ["stop", null]);
+  });
+});
+
+describe("フックの答えと名前の読み方（prereview-bridge）", () => {
+  it("標準出力の JSON で断るフックが 2 つあっても、1 つめの答えだけを返す", () => {
+    const { start, repo } = thread(THEIRS);
+    const say = (reason: string) => on(`printf '%s' '${denial(reason)}'`, "Bash");
+    settings(repo, { PreToolUse: [...say("a"), ...say("b")] });
+    const { run } = worker({ state: "yes" });
+    assert.deepEqual(run(bash(repo, "ls"), start), { code: 0, stdout: denial("a"), denied: true });
+  });
+
+  it("matcher を、Claude Code と同じに読む", () => {
+    const { start, repo } = thread(THEIRS);
+    const { run } = worker({ state: "yes" });
+    const code = (matcher: string, tool: string) => {
+      settings(repo, { PreToolUse: on("exit 2", matcher) });
+      return run({ ...bash(repo, "ls"), tool_name: tool }, start).code;
+    };
+    assert.equal(code("Agent|Task", "Task"), 2);
+    assert.equal(code("Agent, Task", "Task"), 2);
+    assert.equal(code("Agent|Task", "TaskStop"), 0);
+    assert.equal(code("mcp__.*pull", "mcp__github__pull_request"), 2);
+  });
+
+  it("GitHub の clone だけを、名前で見分ける", () => {
+    for (const url of [
+      THEIRS,
+      "https://x-access-token:t@github.com/o/app",
+      "git@github.com:o/app.git",
+      "ssh://git@github.com/o/app.git",
+      "http://local_proxy@127.0.0.1:41000/git/o/app",
+    ])
+      assert.equal(repositoryOf(url), "o/app", url);
+    for (const url of [
+      "https://evil.example/o/app.git",
+      "https://evil.example/github.com/o/app",
+      "https://evil.example?@github.com/o/app",
+      "https://github.com.evil.example/o/app",
+      "/srv/o/app",
+      "",
+    ])
+      assert.equal(repositoryOf(url), null, url);
+  });
+
+  it("Worker の答えを読む", async () => {
+    const urls: string[] = [];
+    const ask = (response: () => Response) =>
+      askInstalled(`${WORKER}/r/o/other/`, "o/app", (url: string) => {
+        urls.push(url);
+        return Promise.resolve().then(response);
+      });
+    assert.deepEqual(await ask(() => Response.json({ installed: true })), { state: "yes" });
+    assert.deepEqual(await ask(() => Response.json({ installed: false })), { state: "no" });
+    assert.deepEqual(await ask(() => new Response("", { status: 404 })), { state: "no" });
+    assert.equal((await ask(() => new Response("", { status: 403 }))).state, "unknown");
+    assert.equal((await ask(() => new Response("<html>"))).state, "unknown");
+    assert.equal((await ask(() => assert.fail("届かない"))).state, "unknown");
+    assert.deepEqual(new Set(urls), new Set([`${WORKER}/r/o/app/installed`]));
+  });
+
+  it("プロセスとして動かしても Worker に聞き、確かめられなければ動かさない", () => {
+    const { start, repo, head } = thread(THEIRS);
+    const env = { ...envOf(start, "1"), FACTORY_WORKER_URL: "http://127.0.0.1:1" };
+    const result = spawnSync(process.execPath, [join(HOOKS, "prereview-bridge/bridge.mjs")], {
+      encoding: "utf8",
+      env,
+      input: JSON.stringify(handback(start, reply("pass", head))),
+    });
+    assert.equal(result.status, 0);
+    assert.match(result.stderr, /確かめられない/u);
+    assert.equal(verdictAt(repo, head), null);
   });
 });
