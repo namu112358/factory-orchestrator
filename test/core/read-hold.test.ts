@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { readHold } from "../../src/director/core/read-hold.ts";
+import { APP_RECHECK_MS, readHold, recheckAt } from "../../src/director/core/read-hold.ts";
 import { latestRateLimit, rateLimitOf } from "../../src/github/core/rate-limit.ts";
 
 const NOW = Date.UTC(2026, 11, 27, 18, 32, 0);
@@ -89,5 +89,17 @@ describe("見直しを後に回すか", () => {
       ...byHour,
       until: NEXT_HOUR + 3_600_000,
     });
+  });
+});
+
+describe("後に回した見直しを、次に確かめる時刻", () => {
+  const byRate = { reason: "rate-limit", until: RESET } as const;
+
+  it("個人のトークンに倒れて残りで止まっている間だけ、枠が戻る時刻より前に確かめ直す", () => {
+    assert.equal(recheckAt(byRate, true, NOW), NOW + APP_RECHECK_MS);
+    assert.equal(recheckAt(byRate, true, RESET - 1), RESET, "枠が先に戻るなら、その時刻");
+    assert.equal(recheckAt(byRate, false, NOW), RESET);
+    const byHour = { reason: "reads-per-hour", until: NEXT_HOUR } as const;
+    assert.equal(recheckAt(byHour, true, NOW), NEXT_HOUR, "どのトークンで読んでも同じ上限");
   });
 });

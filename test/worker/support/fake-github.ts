@@ -201,6 +201,10 @@ export class FakeGithub {
   hangNext = 0;
   /** 置くと、どの答えの見出しにも、この残りを付ける（自分では減らない） */
   rateLimit: RateLimit | null = null;
+  /** トークン → そのトークンで呼んだ答えに付ける残り（rateLimit より先に見る） */
+  readonly rateLimits = new Map<string, RateLimit>();
+  /** 置くと、App のトークンを作る口（`GET /repos/{owner}/{repo}/installation`）がこの status で失敗する */
+  installationStatus: number | null = null;
 
   /** 作った空の commit と、その親 */
   private readonly emptyParents = new Map<string, string>();
@@ -274,11 +278,14 @@ export class FakeGithub {
 
   fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const response = await this.answer(input, init);
-    if (this.rateLimit === null) return response;
+    const sent = new Headers(input instanceof Request ? input.headers : init?.headers);
+    const token = sent.get("authorization")?.replace(/^\S+ /u, "") ?? "";
+    const rate = this.rateLimits.get(token) ?? this.rateLimit;
+    if (rate === null) return response;
     const headers = new Headers(response.headers);
-    headers.set("x-ratelimit-limit", String(this.rateLimit.limit));
-    headers.set("x-ratelimit-remaining", String(this.rateLimit.remaining));
-    headers.set("x-ratelimit-reset", String(this.rateLimit.resetAt / 1000));
+    headers.set("x-ratelimit-limit", String(rate.limit));
+    headers.set("x-ratelimit-remaining", String(rate.remaining));
+    headers.set("x-ratelimit-reset", String(rate.resetAt / 1000));
     return new Response(response.body, { status: response.status, headers });
   };
 
@@ -811,6 +818,8 @@ export class FakeGithub {
     url?: URL,
   ): Response | null {
     if (path === "") return Response.json({ id: this.repositoryId, full_name: FAKE_REPOSITORY });
+    if (path === "/installation" && this.installationStatus !== null)
+      return Response.json({ message: "failed" }, { status: this.installationStatus });
     if (path === "/installation")
       return Response.json({ id: FAKE_INSTALLATION_ID, permissions: { repository_hooks: "read" } });
     if (pathname === "/app/hook/config") {
