@@ -158,15 +158,25 @@ describe("判定用の Routine での判定", () => {
 });
 
 describe("キーに回せない・Routine に頼まないとき", () => {
-  it("キーが無ければ、間を空けて 3 回まで起動し、駄目なら理由を残す", async () => {
-    await env.DB.exec("DELETE FROM claude_keys");
-    const w = world({ fire: () => Response.json({}, { status: 429 }) });
-    expect((await run(w)).retried).toBe(10 * 60);
-    expect((await run(w, { attempts: 2, now: NOW + 600_000 })).retried).toBe(60 * 60);
-    expect(await run(w, { attempts: 3, now: NOW + 4_200_000 })).toEqual(DONE);
-    expect(w.fired()).toHaveLength(3);
-    expect(await riskRows()).toMatchObject([{ result: "gave-up", level: null }]);
-  });
+  it.each([
+    ["無ければ", "DELETE FROM claude_keys", { result: "gave-up", level: null }],
+    [
+      "どれも休んでいれば",
+      `UPDATE claude_keys SET rest_until = ${NOW + 86_400_000}`,
+      { result: "judged", source: "claude" },
+    ],
+  ])(
+    "キーが%s、起動の 1 回の失敗では終わらず、間を空けて 3 回まで起動する",
+    async (_, keys, end) => {
+      await env.DB.exec(keys);
+      const w = world({ fire: () => Response.json({}, { status: 429 }) });
+      expect((await run(w)).retried).toBe(10 * 60);
+      expect((await run(w, { attempts: 2, now: NOW + 600_000 })).retried).toBe(60 * 60);
+      expect(await run(w, { attempts: 3, now: NOW + 4_200_000 })).toEqual(DONE);
+      expect(w.fired()).toHaveLength(3);
+      expect(await riskRows()).toMatchObject([end]);
+    },
+  );
 
   it("キーが無く、起動したのに答えが無ければ、期限のたびに起動し直し、3 回で理由を残す", async () => {
     await env.DB.exec("DELETE FROM claude_keys");
@@ -180,18 +190,6 @@ describe("キーに回せない・Routine に頼まないとき", () => {
     expect(await run(w, at(3))).toEqual(DONE);
     expect(w.fired()).toHaveLength(3);
     expect(await riskRows()).toMatchObject([{ result: "gave-up", level: null }]);
-  });
-
-  it("キーがどれも休んでいれば、起動の 1 回の失敗では終わらず、起動し直す", async () => {
-    await env.DB.prepare("UPDATE claude_keys SET rest_until = ?")
-      .bind(NOW + 86_400_000)
-      .run();
-    const w = world({ fire: () => Response.json({}, { status: 429 }) });
-    expect((await run(w)).retried).toBe(10 * 60);
-    expect((await run(w, { attempts: 2, now: NOW + 600_000 })).retried).toBe(60 * 60);
-    expect(await run(w, { attempts: 3, now: NOW + 4_200_000 })).toEqual(DONE);
-    expect(w.fired()).toHaveLength(3);
-    expect(await riskRows()).toMatchObject([{ result: "judged", source: "claude" }]);
   });
 
   it("受け直しを使い切っていれば、Routine を待たずにキーで判定する", async () => {
