@@ -1,6 +1,6 @@
 // この出来事が、どの clone のものかを決める。違うリポジトリの決まりで、関係の無い操作を断らないため。
-// 答えは「この clone」「ほかのリポジトリ（空）」「決められない（null）」の 3 つに分ける。素直に読める形だけを読んで絞り、
-// 決められないものは、相手でありうる clone のどれも動かす（守りが黙って抜けないように）。
+// 今の場所（先頭の `cd` の先）の clone は、リポジトリのフックと同じに、いつも動かす。コマンドから読めた相手は足すだけで、
+// 読み違えても、今の場所の守りが黙って抜けないようにする。決められないものは、相手でありうる clone のどれも動かす。
 
 import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync } from "node:fs";
@@ -86,6 +86,8 @@ const CALLS_GITHUB = /^(?:gh|curl)$/u;
 const HIDDEN = /(?<![\w-])(?:cd|pushd|popd|git|gh|curl|push|GH_REPO|GIT_DIR|GIT_WORK_TREE)(?![\w-])/u;
 /** 別の場所のコマンドを中で動かす・変数で渡す・場所を `-C` のほかで渡す書き方 */
 const UNREADABLE = /[()`$]|(?:^|\s)--(?:git-dir|work-tree)/u;
+/** 語の途中の引用符（引用符の中を `"` 1 字に縮めた後の形） */
+const JOINED_QUOTE = /[^\s;|&=]"|"[^\s;|&]/u;
 
 /** @param {string} word */
 const unquote = (word) => word.replace(/^(["'])(.*)\1$/su, "$2");
@@ -117,7 +119,7 @@ function placeOf(from, to) {
 }
 
 /** gh・curl の相手の名前（`-R o/app`・`--repo=o/app`・`repos/o/app/…`・URL） */
-const NAMED = /(?:^|\s)(?:-R\s*|--repo[=\s])(?:github\.com\/)?(?<flag>[\w.-]+\/[\w.-]+)|(?:^|[\s/])(?:repos|github\.com)\/(?<path>[\w.-]+\/[\w.-]+)/gu;
+const NAMED = /(?:^|\s)(?:-R|--repo)[=\s]*(?:github\.com\/)?(?<flag>[\w.-]+\/[\w.-]+)|(?:^|[\s/])(?:repos|github\.com)\/(?<path>[\w.-]+\/[\w.-]+)/gu;
 /** 相手を、名前の形でなく受ける口 */
 const BY_ID = /^(?:graphql$|\/?repositories\/)/u;
 
@@ -141,21 +143,19 @@ function cloneOnly(dir) {
 }
 
 /**
- * gh・curl の相手
+ * gh・curl の相手。題や本文に出てくるだけの名前を拾わないよう、空白のある語は見ない
  * @param {string[]} words
- * @param {string} dir
+ * @param {Clone[]} here
+ * @param {boolean} outside 今の場所が、どのリポジトリの中でもないか
  * @param {Clone[]} clones
  * @returns {Clone[] | null}
  */
-function calledBy(words, dir, clones) {
+function calledBy(words, here, outside, clones) {
   if (words.some((word) => BY_ID.test(word))) return null;
-  const here = cloneOnly(dir);
-  const names = [...words.join(" ").matchAll(NAMED)].map(({ groups }) => groups?.flag ?? groups?.path ?? "");
-  if (names.length === 0) return isOutside(dir) ? null : here;
-  return names.flatMap((name) => {
-    const near = named(name, here);
-    return near.length > 0 ? near : named(name, clones);
-  });
+  const line = words.filter((word) => !/\s/u.test(word)).join(" ");
+  const names = [...line.matchAll(NAMED)].map(({ groups }) => groups?.flag ?? groups?.path ?? "");
+  if (names.length === 0 && outside) return null;
+  return names.flatMap((name) => (named(name, here).length > 0 ? [] : named(name, clones)));
 }
 
 /**
@@ -170,24 +170,45 @@ function gitPlace(words, dir) {
 }
 
 /**
- * 1 つのコマンドの相手
+ * 1 つのコマンドが触る、今の場所のほかの clone
  * @param {string[]} words
  * @param {string} dir
+ * @param {Clone[]} here
  * @param {Clone[]} clones
- * @returns {Clone[] | null}
+ * @returns {Clone[] | null} 決められなければ null
  */
-function actsOn([name = "", ...rest], dir, clones) {
-  if (CALLS_GITHUB.test(name)) return calledBy(rest, dir, clones);
-  if (name !== "git") return [name, ...rest].some((word) => HIDDEN.test(word)) ? null : cloneOnly(dir);
+function actsOn([name = "", ...rest], dir, here, clones) {
+  if (CALLS_GITHUB.test(name)) return calledBy(rest, here, isOutside(dir), clones);
+  if (name !== "git") return [name, ...rest].some((word) => HIDDEN.test(word)) ? null : [];
   const place = gitPlace(rest, dir);
   return place === null ? null : cloneOnly(place);
 }
 
+/** @param {string} command */
+function isReadable(command) {
+  // 置き換えの無い引用符の中の括弧（題や本文）は動かない
+  const bare = command.replaceAll(/'[^']*'|"[^"`$\\]*"/gu, '"');
+  return !UNREADABLE.test(bare) && !JOINED_QUOTE.test(bare);
+}
+
 /**
- * 文の中の括弧（題や本文）は、一重引用符か、置き換えの無い二重引用符の中なら動かない
+ * 先頭の `cd` の先と、その後ろのコマンド
  * @param {string} command
+ * @param {string} cwd
+ * @returns {{ dir: string, rest: string } | null} 場所か形を読めなければ null
  */
-const isReadable = (command) => !UNREADABLE.test(command.replaceAll(/'[^']*'|"[^"`$\\]*"/gu, " "));
+function startOf(command, cwd) {
+  const cd = LEADING_CD.exec(command);
+  const dir = cd === null ? cwd : placeOf(cwd, unquote(cd.groups?.place ?? ""));
+  const rest = command.slice(cd?.[0].length ?? 0).replaceAll(/\d?>&\d/gu, " ");
+  return dir === null || !isReadable(rest) ? null : { dir, rest };
+}
+
+/**
+ * 1 つだけの `git -C <場所>` は、今の場所を触らない
+ * @param {string[][]} commands
+ */
+const isElsewhere = ([only, ...more]) => more.length === 0 && only?.[0] === "git" && only.includes("-C");
 
 /**
  * 素直に読める形（先頭の `cd <場所>`、直の `git -C`、gh の相手の名前）のコマンドの相手
@@ -197,12 +218,13 @@ const isReadable = (command) => !UNREADABLE.test(command.replaceAll(/'[^']*'|"[^
  * @returns {Clone[] | null} 決められなければ null
  */
 function readTargets(command, cwd, clones) {
-  const cd = LEADING_CD.exec(command);
-  const dir = cd === null ? cwd : placeOf(cwd, unquote(cd.groups?.place ?? ""));
-  const rest = command.slice(cd?.[0].length ?? 0);
-  if (dir === null || !isReadable(rest)) return null;
-  const targets = commandsOf(rest).map((words) => actsOn(words, dir, clones));
-  return targets.includes(null) ? null : targets.flatMap((target) => target ?? []);
+  const start = startOf(command, cwd);
+  if (start === null) return null;
+  const here = cloneOnly(start.dir);
+  const commands = commandsOf(start.rest);
+  const targets = commands.map((words) => actsOn(words, start.dir, here, clones));
+  if (targets.includes(null)) return null;
+  return [...(isElsewhere(commands) ? [] : here), ...targets.flatMap((target) => target ?? [])];
 }
 
 /**

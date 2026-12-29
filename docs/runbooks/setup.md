@@ -154,7 +154,7 @@ Sub issues は、閉じた親の Issue に開いた子が足されたときに�
 
 ## プロジェクトのスレッドでも、フックを動かす（持ち主の作業）
 
-プロジェクトのクラウドのスレッドは、リポジトリの `.claude/settings.json` のフックを動かしません（[公式の表](https://code.claude.com/docs/en/claude-projects#what-threads-pick-up-from-your-repositories)）。そのままだと、push の前の検査が流れず、レビュー役の合格も記録されません。claude.ai のアカウントに入れたプラグインのフックは動くので、`.claude/hooks/prereview-bridge/` が、clone の `settings.json` を読んで同じフックを動かします。手元の端末と、リポジトリが 1 つのクラウドのセッションでは何もしません（2 回流さないため）。代わりに動かすのはフックだけで、`settings.json` の `permissions` と `env` は効きません。フックも、`type` が `command` で、`if`・`args` の無いものだけです。clone が 2 つ以上あるときは、コマンドの `cd`・`git -C`・`gh` の相手から、動かす clone を選びます。相手を決められないコマンドでは、ありうる clone のどれも動かします。レビュー役の合否を残せるのは、スレッドを始めた場所のすぐ下（クラウドの既定の置き場）か、今の場所の clone だけです。
+プロジェクトのクラウドのスレッドは、リポジトリの `.claude/settings.json` のフックを動かしません（[公式の表](https://code.claude.com/docs/en/claude-projects#what-threads-pick-up-from-your-repositories)）。そのままだと、push の前の検査が流れず、レビュー役の合格も記録されません。claude.ai のアカウントに入れたプラグインのフックは動くので、`.claude/hooks/prereview-bridge/` が、clone の `settings.json` を読んで同じフックを動かします。手元の端末と、リポジトリが 1 つのクラウドのセッションでは何もしません（2 回流さないため）。代わりに動かすのはフックだけで、`settings.json` の `permissions` と `env` は効きません。フックも、`type` が `command` で、`if`・`args` の無いものだけです。clone が 2 つ以上あるときは、今の場所（コマンドが `cd` で始まれば、その先）の clone と、`git -C`・`gh` の相手から読めた clone のフックを動かします。相手を決められないコマンドでは、ありうる clone のどれも動かします。レビュー役の合否を残せるのは、スレッドを始めた場所のすぐ下（クラウドの既定の置き場）か、今の場所の clone だけです。
 
 **効くのは、オーケストレーターの入ったリポジトリだけです。** 本体の Worker（`GET /installed`）に聞き、入っていると分かったものだけを動かします。このリポジトリだけは、聞かずに動かします。`settings.json` のコマンドをそのまま実行するので、確かめられないときは動かしません。そのときは push の前に、理由が Claude に伝わります。Worker を止めている間（`paused`）も、入っていないと読むので動きません。答えは clone の `.git/prereview-bridge.json` に、入っていれば 1 時間、入っていなければ 10 分、確かめられなければ 1 分覚えます（消すと聞き直す）。
 
