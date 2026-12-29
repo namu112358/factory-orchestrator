@@ -67,7 +67,7 @@ D1 は 1 つなので、マイグレーションも 1 度だけ流します（�
 - `POST /github` は、本文の `repository.full_name` で決めます。対象でないリポジトリの出来事は、200 で受け取って何もしません（記録は Worker のログだけ。`github_events.ignored` は取りうる値を表の CHECK で縛っていて、足すには表の作り直しが要るので、書きません）。本文にリポジトリの無い出来事は、今までどおり環境変数のリポジトリのものとして受けます。台帳を読めないときは、環境変数のリポジトリの出来事だけを受け、ほかは 503 で断ります。断った出来事は、毎時の突き合わせが拾います（GitHub は失敗した配送を自分では送り直さない）。
 - Routine が呼ぶ受け口（`/claim`・`/done`・`/owner`・`/signal`・OTLP）と `GET /state` は、パスの頭（`/r/<owner>/<name>`）で決めます。頭の無い呼び出しは、環境変数のリポジトリのものです。Issue の番号だけでは、別のリポジトリの同じ番号と見分けられません。
 - Routine は、頭を次の 2 つで知ります（Issue #846）。Routine の環境の URL（`FACTORY_WORKER_URL` など）には頭を入れず、環境を Worker ごとに 1 つで済ませます。リポジトリごとに環境まで作り分けると、App を入れるだけでは足せないためです。
-  - 起動の文の `repository` と `claim_url`（頭付き）。指示文は、`repository` が作業フォルダの `origin` と同じこと、`claim_url` が `$FACTORY_WORKER_URL` の直下か `/r/<repository>/` の下であることを確かめてから、`claim_url` に送ります。口の URL を取り違えて別のリポジトリの Routine に届いた起動は、ここで止まります。
+  - 起動の文の `repository` と `claim_url`（頭付き）。`/claim` の前の手順（`docs/routine/entry.md`）は、`repository` が作業フォルダの `origin` と同じこと、`claim_url` が `$FACTORY_WORKER_URL` の直下か `/r/<repository>/` の下であることを確かめてから、`claim_url` に送ります。口の URL を取り違えて別のリポジトリの Routine に届いた起動は、ここで止まります。
   - `/claim` の答えの `done_url`（頭付き）。手順の `/done` と、フックの `/owner`・`/signal` は、同じ頭の受け口に送ります（頭は、作業中のリポジトリの `origin` から組み立て、`done_url` と一致するときだけ使う）。
 - OTLP の送り先は環境に 1 つしか置けず、起動ごとに変えられません。頭の無い `/otlp/v1/*` は、記録のセッションの ID を、対象のリポジトリのオーケストレーターに順に聞き（`owner`。止めたリポジトリにも聞く）、回を取ったことのあるリポジトリのものとして受けます。`sessionRun` は `/done` の後に答えなくなり、終わり際の記録の行き先が変わるので使いません。表も索引も足さず、引けた答えは Worker が覚えます。
 - 回を取っていないセッション（`/claim` の前・人と進めるセッション）の記録は、Claude Code が付ける作業フォルダのリポジトリ（`vcs.*`。環境に `OTEL_METRICS_INCLUDE_REPOSITORY=true` を置いたときだけ届く）で決めます（Issue #1155）。
@@ -143,7 +143,7 @@ npx wrangler queues create factory-second-owner-slack
 
 ### 秘密の値
 
-秘密の値は Worker ごとです。`secrets.required` の 4 つ（`GITHUB_WEBHOOK_SECRET`・`SIGNAL_KEY`・`STATE_READ_KEY`・`ROUTINE_CLAIM_KEY`）と、GitHub に書く資格（GitHub App の `GITHUB_APP_PRIVATE_KEY` か、個人のトークンの `GITHUB_WRITE_TOKEN`）と、使う任意の値（`GITHUB_READ_TOKEN`・`OTLP_KEY`・既定の口の `ROUTINE_FIRE_TOKEN`・Slack の値など）を、その Worker の環境の Secrets に `WORKER_SECRET_<名前>` で置きます。人ごとの起動の口だけは、名前にログイン名が入るので、`ROUTINE_FIRE_PORTS_BY_LOGIN` にまとめて置きます（[routines.md](routines.md) の「口を登録する手順」）。配りが入れます。鍵は、1 つめのリポジトリと別の値にします（片方が漏れても、もう片方に届かない）。
+秘密の値は Worker ごとです。`secrets.required` の 4 つ（`GITHUB_WEBHOOK_SECRET`・`SIGNAL_KEY`・`STATE_READ_KEY`・`ROUTINE_CLAIM_KEY`）と、GitHub に書く資格（GitHub App の `GITHUB_APP_PRIVATE_KEY` か、個人のトークンの `GITHUB_WRITE_TOKEN`）と、使う任意の値（`GITHUB_READ_TOKEN`・`OTLP_KEY`・既定の口の `ROUTINE_FIRE_TOKEN`・Slack の値など）を、その Worker の環境の Secrets に `WORKER_SECRET_<名前>` で置きます。人ごとの起動の口だけは、名前にログイン名が入るので、`ROUTINE_FIRE_PORTS_BY_LOGIN` にまとめて置きます（[routines.md](routines.md) の「口を登録する手順」）。配りが入れます。鍵は、1 つめのリポジトリと別の値にします（片方が漏れても、もう片方に届かない）。`SESSION_PULL_KEY` だけは同じ値です（[worker.md](worker.md) の「`POST /pull`」）。
 
 GitHub のトークンは、そのリポジトリだけに権限のあるものにします。
 

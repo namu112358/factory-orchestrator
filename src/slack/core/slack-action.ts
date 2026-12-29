@@ -93,7 +93,7 @@ export function parseConsultValue(text: string): ConsultValue | null {
   return parsed.success ? parsed.output : null;
 }
 
-/** users はログイン名（小文字）→ Slack の ID（core/slack.ts の parseSlackUsers）。同じ ID が何人にもあれば決めない */
+/** users はログイン名（小文字）→ Slack の ID（src/flow/core/slack-target.ts の parseSlackUsers）。同じ ID が何人にもあれば決めない */
 export function loginOfSlackId(users: ReadonlyMap<string, string>, slackId: string): string | null {
   const logins = [...users].flatMap(([login, id]) => (id === slackId ? [login] : []));
   return logins.length === 1 ? (logins[0] ?? null) : null;
@@ -183,7 +183,7 @@ export type Refusal = "unknown-user" | "not-allowed" | "unverified" | "left";
 
 export const REFUSAL_TEXT: Record<Refusal, string> = {
   "unknown-user":
-    "あなたの Slack のアカウントが、GitHub のログイン名に結ばれていません（SLACK_USERS）。",
+    "あなたの Slack のアカウントが、GitHub のログイン名に結ばれていません（管理画面の「連携」で登録できます）。",
   "not-allowed":
     "この Issue の担当者（いなければ作った人）か、書き込みの権限のある人だけが押せます。",
   unverified: "押した人を GitHub で確かめられませんでした。少し待ってから押し直してください。",

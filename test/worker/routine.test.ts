@@ -507,6 +507,27 @@ describe("口ごとの鍵のヘッダ（同じホストへの Authorization に�
     expect(await f.planOf(4202)).toMatchObject({ phase: "implement-wait", run: 1 });
   });
 
+  it("/claim の paste（貼った指示文の版）を残す。送らない前の指示文は NULL で、どちらも回を取れる", async () => {
+    const f = await seed(4204);
+    await seed(4205, "live", f);
+    const headers = { "x-factory-claim-key": env.ROUTINE_CLAIM_KEY };
+    for (const body of [
+      { issue: 4204, run: 1, paste: 1 },
+      { issue: 4205, run: 1 },
+    ]) {
+      const response = await call(f, "/claim", body, headers);
+      expect(await response.json()).toMatchObject({ claimed: true });
+    }
+    await f.settle();
+    const kept = await env.DB.prepare(
+      "SELECT issue, paste FROM routine_claims WHERE issue IN (4204, 4205) ORDER BY issue",
+    ).all();
+    expect(kept.results).toEqual([
+      { issue: 4204, paste: 1 },
+      { issue: 4205, paste: null },
+    ]);
+  });
+
   it("/claim の session_id は任意。形が合わなければ捨てて、回は取らせる", async () => {
     const f = await seed(4203);
     const headers = { "x-factory-claim-key": env.ROUTINE_CLAIM_KEY };

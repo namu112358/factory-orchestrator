@@ -8,7 +8,8 @@ import {
   type WaitRow,
 } from "../../../src/director/core/plan.ts";
 import { LABELS } from "../../../src/flow/core/labels.ts";
-import type { Check, Observed, ObservedPull } from "../../../src/github/core/observe.ts";
+import type { Check } from "../../../src/github/core/check-state.ts";
+import type { Observed, ObservedPull } from "../../../src/github/core/observe.ts";
 
 export const T0 = Date.UTC(2026, 11, 16, 0, 0, 0);
 export const MIN = 60_000;

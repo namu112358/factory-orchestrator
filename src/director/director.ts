@@ -580,6 +580,16 @@ export class Director extends DurableObject<Env> {
     await this.afterWrite(now);
   }
 
+  /** 会話で進めた PR の頭の commit が、もう一度は Ready になっているか（Ready の受け手が、書く前に聞く） */
+  wasReady({ pr, sha }: ReadyRequest): Promise<boolean> {
+    return promiseOf(() => this.pulls.wasReady(pr, sha));
+  }
+
+  /** 会話で進めた PR を Ready にし終えた */
+  noteReady({ pr, sha }: ReadyRequest): Promise<void> {
+    return promiseOf(() => this.pulls.noteReady(pr, sha));
+  }
+
   /**
    * セッションの ID から、そのセッションが今取っている回を引く（生存の知らせに Issue と回が無いとき、受け口が聞く）。
    * `/claim` で名乗った ID で、まだ終わりを受けておらず、台帳でその回がまだ動いているときだけ返す。

@@ -18,6 +18,7 @@ import {
  * GitHub の今の姿を、REST の答えの JSON から読む。出来事は使わない（出来事は「この Issue を見直せ」という合図だけにする）。
  * 本文・題・コメントの文は読まない（PR の本文の閉じる言葉だけは linked.ts が読む）。
  */
+import { type Check, type CheckState, combine, stateOf } from "./check-state.ts";
 import { ownPull } from "./github.ts";
 import { pickLinkedPull } from "./linked.ts";
 import {
@@ -35,18 +36,6 @@ import {
   rows,
   text,
 } from "./schema.ts";
-
-/** 頭の commit の、CI のまとめかレビューの合否。failure は failure・timed_out。none はチェックが無い */
-export type CheckState =
-  | "success"
-  | "failure"
-  | "pending"
-  | "cancelled"
-  | "action_required"
-  | "none";
-
-/** completedAt は、いちばん新しく終わったチェックの時刻 */
-export type Check = { state: CheckState; completedAt: number | null };
 
 /** GitHub の Issue の `status.category` */
 type StatusCategory = "backlog" | "planned" | "started" | "completed" | "not_planned";
@@ -72,7 +61,8 @@ type FieldValues = Readonly<Record<string, string | number | null>>;
  * ci のまとめに入らない（まだと読まない）ので、別に持つ。どちらも無ければ空と読む。
  * bodyOnly: 落ちた CI・門のチェックが、題と本文のチェック（BODY_CHECKS）だけ（ci のまとめは内訳を持たないので、別に持つ）。
  * attended: 会話で進めた PR（attended.ts）。土台との衝突だけを直す。quietAt は会話が手を離したと見る時刻（衝突しているときだけ、
- * オーケストレーターが入れる）。outside: 直しを受け持てない PR（向き先が土台でないなど。直しの途中で積み直されることもある）
+ * オーケストレーターが入れる）。outside: 直しを受け持てない PR（向き先が土台でないなど。直しの途中で積み直されることもある）。
+ * ready: Ready にしてよい draft（検査とレビューが通った。読まなければ無い）
  */
 export type ObservedPull = {
   number: number;
@@ -92,7 +82,7 @@ export type ObservedPull = {
   gateSeen?: readonly string[];
   gateMissing?: readonly string[];
   bodyOnly?: boolean;
-  attended?: { quietAt: number | null; outside?: boolean };
+  attended?: { quietAt: number | null; outside?: boolean; ready?: boolean };
 };
 
 /**
@@ -284,8 +274,6 @@ export function pickPull(
   );
 }
 
-const FAILED = new Set(["failure", "timed_out"]);
-
 const checkRunsShape = record({ check_runs: rows(checkRunShape) });
 
 /** `GET /pulls/{n}` の答え。mergeable の、無い・null（計算中）と、真偽でない値（今は計算を終えた clean と読む）を分ける */
@@ -301,34 +289,6 @@ const compareShape = record({ behind_by: orNull(v.number()) });
 
 const countedAssociation = (association: string | null): boolean =>
   association !== null && REVIEW_WRITERS.includes(association);
-
-function stateOf(run: CheckRun): CheckState {
-  if (run.status !== "completed") return "pending";
-  const c = run.conclusion;
-  if (c === "success") return "success";
-  if (c !== null && FAILED.has(c)) return "failure";
-  if (c === "cancelled") return "cancelled";
-  if (c === "action_required") return "action_required";
-  // neutral・skipped・stale は、通ったとも落ちたとも読まない（まだ）
-  return "pending";
-}
-
-/** 強い順（まとめは、含まれるいちばん強いもの） */
-const ORDER: readonly CheckState[] = [
-  "failure",
-  "cancelled",
-  "action_required",
-  "pending",
-  "success",
-];
-
-function combine(runs: CheckRun[]): Check {
-  if (runs.length === 0) return { state: "none", completedAt: null };
-  const states = new Set(runs.map(stateOf));
-  const state = ORDER.find((s) => states.has(s)) ?? "pending";
-  const done = runs.map((r) => r.completed_at).filter(present);
-  return { state, completedAt: done.length === 0 ? null : Math.max(...done) };
-}
 
 /** レビュー役を使わないリポジトリでは、合否を通ったものとして扱う（待たず、起こし直さない） */
 function reviewOf(runs: CheckRun[], naming: Naming): Check {

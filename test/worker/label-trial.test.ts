@@ -205,6 +205,13 @@ describe("過去の Issue で試す", () => {
     expect(await rows()).toMatchObject([{ result: "no-answers", answers: null }]);
   });
 
+  it("GitHub でそのリポジトリの Admin の人も、試せる", async () => {
+    issues = [issue(9, LABELED)];
+    const { status } = await attempt("code-lead", { models: [SONNET, OPUS] });
+    expect(status, "見立ては取れないが、断られずに頼めている").toBe(502);
+    expect(asked).toHaveLength(2);
+  });
+
   it("本体の Worker に届かなければ、やり直すように返す", async () => {
     const down = () => Promise.reject(new Error("届かない"));
     expect(await attempt("code-admin", {}, down)).toMatchObject({ status: 502 });
@@ -212,6 +219,8 @@ describe("過去の Issue で試す", () => {
 
   it("管理しない人・見ていないリポジトリ・選べないモデル・重なったモデルは断り、知らせない", async () => {
     expect((await attempt("code-a", {})).status).toBe(403);
+    const other = { repository: "acme/secret" };
+    expect((await attempt("code-lead", other)).status, "Admin でないリポジトリ").toBe(403);
     expect((await attempt("code-admin", { repository: "acme/unknown" })).status).toBe(400);
     expect((await attempt("code-admin", { models: ["claude-haiku-4-5"] })).status).toBe(400);
     expect((await attempt("code-admin", { models: [SONNET, SONNET] })).status).toBe(400);

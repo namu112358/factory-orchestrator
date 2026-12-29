@@ -351,6 +351,7 @@ describe("リポジトリの一覧", () => {
       called_at: 1_800_000_000_000,
       job: "implement",
       claimed: null,
+      outdated: false,
     };
     const tool = { name: "CI", state: "missing", at: null, note: null };
     const running = { ...tool, state: "running", at: 1_800_000_000_000 };
@@ -548,7 +549,14 @@ describe("最後の起動の印", () => {
   ])(
     "%s（%s・/claim は %s）は「%s」",
     async (result, http_status, claimed, ...[words, mark, care]) => {
-      const last = { result, http_status, called_at: 1_800_000_000_000, job: "implement", claimed };
+      const last = {
+        result,
+        http_status,
+        called_at: 1_800_000_000_000,
+        job: "implement",
+        claimed,
+        outdated: false,
+      };
       adminApi().on(`GET ${PORTS}`, portsAnswer({ ports: [portOf({ last })] }));
       await openAt("/");
       const line = await screen.findByText((text) => text.endsWith(` ${words}`));
@@ -556,6 +564,23 @@ describe("最後の起動の印", () => {
       expect(screen.queryByText("起動用 API 1 件が要確認") !== null).toBe(care);
     },
   );
+
+  it("指示文が古い口は、貼り直しが必要と出す。起動はできるので、要確認には数えない", async () => {
+    const last = {
+      result: "fired",
+      http_status: 200,
+      called_at: 1_800_000_000_000,
+      job: "implement",
+      claimed: true,
+      outdated: true,
+    };
+    adminApi().on(`GET ${PORTS}`, portsAnswer({ ports: [portOf({ last })] }));
+    await openAt("/");
+    const line = await screen.findByText(/起動した（200） 指示文が古い（貼り直しが必要）$/u);
+    expect(line.querySelector("svg")?.classList).toContain("lucide-circle-alert");
+    expect(line.className).toContain("text-warning-text");
+    expect(screen.queryByText("起動用 API 1 件が要確認")).toBeNull();
+  });
 });
 
 describe("推奨するツール", () => {
@@ -660,7 +685,7 @@ describe("リポジトリ", () => {
       .on("GET /api/apps", { admin: false, apps: [], installs: [] })
       .on(
         `GET ${MODES}`,
-        modesAnswer({ admin: false, repositories: [repository({ mode: "live" })] }),
+        modesAnswer({ repositories: [repository({ admin: false, mode: "live" })] }),
       );
     await openAt("/");
     expect(await screen.findByText("全員で 1 件")).toBeTruthy();
@@ -689,6 +714,7 @@ describe("リポジトリ", () => {
       called_at: 1_800_000_000_000,
       job: "implement",
       claimed: null,
+      outdated: false,
     };
     const ports = [
       portOf({ slot: 0 }),
@@ -865,6 +891,7 @@ describe("起動用 API の登録と削除", () => {
           called_at: 1_800_000_100_000,
           job: "fix",
           claimed: true,
+          outdated: false,
         },
       }),
       portOf({ kind: "refine", label: "main" }),
@@ -966,7 +993,7 @@ describe("切り替えの記録と GitHub App", () => {
   it("管理する人でなければ、URL を直に開いても App を作れない", async () => {
     adminApi().on("GET /api/apps", { admin: false, apps: [], installs: [] });
     await openAt("/apps");
-    expect(await screen.findByText(/扱えるのは、管理する人だけです/u)).toBeTruthy();
+    expect(await screen.findByText(/扱えるのは、アカウントを管理する人だけです/u)).toBeTruthy();
     expect(screen.queryByRole("button", { name: "GitHub App を作る" })).toBeNull();
   });
 

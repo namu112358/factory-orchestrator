@@ -215,8 +215,9 @@ export class PlanEngine {
   /** 出来事が、ほかの Issue や会話で進めた PR の見直しにもなるなら積む（積んだら true） */
   moved({ baseMoved, pull }: { baseMoved?: true; pull?: PrFact }, now: number): boolean {
     const others = baseMoved === true && this.baseMoved(now) > 0;
-    if (pull?.kind !== "pull" || !this.observer.followed(pull.pr)) return others;
-    this.signal(pull.pr, "pull", true, now);
+    const pr = pull === undefined ? null : this.observer.followed(pull);
+    if (pr === null) return others;
+    this.signal(pr, "pull", true, now);
     return true;
   }
 

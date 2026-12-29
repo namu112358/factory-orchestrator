@@ -281,6 +281,8 @@ describe("管理画面に渡す公開鍵と様子を D1 に置く", () => {
       app_missing: ["issues:write", "pull_requests:write"],
       claim_key: true,
       otlp_key: true,
+      slack_env: false,
+      slack_users: {},
       port_key: true,
       default_port: false,
       default_ports: false,

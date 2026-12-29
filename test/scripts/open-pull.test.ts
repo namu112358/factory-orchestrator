@@ -30,6 +30,12 @@ describe("人と進めるセッションの PR を頼む（scripts/open-pull.ts�
     }
   });
 
+  it("環境の URL にリポジトリの頭まで入っていても、重ねて足さない", () => {
+    const call = callOf(input, { ...env, FACTORY_WORKER_URL: "https://worker.example/r/x/y" });
+    assert.ok(typeof call !== "string");
+    assert.equal(call.url, "https://worker.example/r/o/r/pull");
+  });
+
   it("手元の鍵があれば、専用のヘッダで送る", () => {
     const call = callOf(input, { ...env, FACTORY_PULL_KEY: "k" });
     assert.ok(typeof call !== "string");

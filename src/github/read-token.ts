@@ -89,16 +89,19 @@ export const appClient = (
 ): GithubClient =>
   githubClient({ token, fetcher, userAgent: "routines-metrics", baseUrl: target.api, timeoutMs });
 
-/** 1 回呼んだ答え。2xx でなければ json は undefined、届かなければ status は 0（答えの本文はログに出さない） */
+/**
+ * 1 回呼んだ答え。2xx でなければ json は undefined で、断られた答えの本文は refused に入れる（そのままログに出さず、要る欄だけを読む）。
+ * 届かなければ status は 0
+ */
 export async function answerOf(
   call: () => Promise<{ status: number; data: unknown }>,
-): Promise<{ status: number; json: unknown }> {
+): Promise<{ status: number; json: unknown; refused?: unknown }> {
   try {
     const { status, data } = await call();
     return { status, json: data };
   } catch (error) {
-    const status = error instanceof RequestError ? (error.response?.status ?? 0) : 0;
-    return { status, json: undefined };
+    const response = error instanceof RequestError ? error.response : undefined;
+    return { status: response?.status ?? 0, json: undefined, refused: response?.data };
   }
 }
 

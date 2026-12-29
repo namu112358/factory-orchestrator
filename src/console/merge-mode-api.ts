@@ -1,14 +1,14 @@
 import type { MergeMode } from "../flow/core/change-class.ts";
 import { type MergeModeChange, parseMergeModeChange, savedMergeMode } from "./core/merge-mode.ts";
-import { isAdmin } from "./core/ports-input.ts";
+import { listManaged, whenManaged } from "./managers.ts";
 import { type ApiAnswer, type PortsEnv, refuse } from "./ports-api.ts";
 import type { Session } from "./session.ts";
-import { MALFORMED, rowNamed, whenReady, writeSetting } from "./settings-store.ts";
+import { MALFORMED, rowNamed, writeSetting } from "./settings-store.ts";
 import { visible } from "./view.ts";
 
 /**
  * Merge Mode（台帳の settings の MERGE_MODE）を、リポジトリごとに選ぶ（docs/design/console.md の「Merge Mode を選ぶ」）。
- * 見るのは、そのリポジトリを GitHub で見られる人、変えるのは、自律型にすると守りが弱まるので、管理する人（CONSOLE_ADMINS）だけ
+ * 見るのは、そのリポジトリを GitHub で見られる人、変えるのは、自律型にすると守りが弱まるので、管理する人（managers.ts）だけ
  */
 type Row = {
   repository: string;
@@ -32,19 +32,9 @@ async function rowsOf(env: PortsEnv, who: Session, account: string): Promise<Row
 }
 
 export const listMergeModes = (env: PortsEnv, who: Session, account: string): Promise<ApiAnswer> =>
-  whenReady(async () => {
-    const rows = await rowsOf(env, who, account);
-    return {
-      status: 200,
-      body: {
-        admin: isAdmin(env.CONSOLE_ADMINS, who.login),
-        // 設定の中身は返さない（ここに要らない値が入っている）
-        repositories: rows.map(({ settings, ...shown }) => ({
-          ...shown,
-          merge_mode: savedMergeMode(settings).mode,
-        })),
-      },
-    };
+  listManaged(env, who, account, {
+    rows: rowsOf,
+    chosen: (settings) => ({ merge_mode: savedMergeMode(settings).mode }),
   });
 
 async function store(
@@ -90,16 +80,15 @@ async function change(
   return store(env, who, { row, from, to, now });
 }
 
-export async function changeMergeMode(
+export const changeMergeMode = (
   env: PortsEnv,
   who: Session,
   account: string,
   given: { body: unknown; now: number },
-): Promise<ApiAnswer> {
-  if (!isAdmin(env.CONSOLE_ADMINS, who.login)) {
-    return refuse(403, "Merge Mode を変えられるのは、管理する人だけです");
-  }
-  const asked = parseMergeModeChange(given.body);
-  if (asked === null) return refuse(400, "切り替えの中身の形が合いません");
-  return await whenReady(() => change(env, who, account, { asked, now: given.now }));
-}
+): Promise<ApiAnswer> =>
+  whenManaged(env, who, account, {
+    asked: parseMergeModeChange(given.body),
+    malformed: "切り替えの中身の形が合いません",
+    refused: "Merge Mode を変えられるのは、管理する人だけです",
+    run: (asked) => change(env, who, account, { asked, now: given.now }),
+  });

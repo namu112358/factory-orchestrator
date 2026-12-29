@@ -27,7 +27,7 @@ node scripts/generate-fire-ports-key.ts | gh secret set WORKER_SECRET_FIRE_PORTS
 | `CONSOLE_SECRET_GITHUB_APP_CLIENTS`       | 任意。2 つめからのアカウントの、手で作った GitHub App の値（5）                         |
 | `CONSOLE_SECRET_ACCESS_TEAM_DOMAIN`       | `https://<チームの名前>.cloudflareaccess.com`（4 で分かる）                             |
 | `CONSOLE_SECRET_ACCESS_AUD`               | Access のアプリケーションの AUD（4 で分かる）                                           |
-| `CONSOLE_SECRET_CONSOLE_ADMINS`           | 任意。全員の口を見て消せる人の、GitHub のログイン名（コンマ区切り）                     |
+| `CONSOLE_SECRET_CONSOLE_ADMINS`           | 任意。アカウントを管理する人の、GitHub のログイン名（コンマ区切り）                     |
 
 リポジトリの Variables の `CONSOLE_ENVIRONMENT` に、この環境の名前を置きます。置くと、次の配り（Deploy）から、本体の Worker の後に管理画面も配ります。
 
@@ -66,7 +66,9 @@ D1 に登録のある人は、環境の値の口（`ROUTINE_FIRE_PORTS_BY_LOGIN`
 
 ## 7. リポジトリを動かす・止める
 
-`CONSOLE_SECRET_CONSOLE_ADMINS` に入れた人は、画面の「リポジトリ」で、見るリポジトリを「shadow」・「running」（`live`）・「stop」（`paused`）に切り替えられます。`live` にする前の気がかりは、本体の Worker が毎時置く様子から出ます（本体の Worker を配ってから 1 時間以内に出る。App の権限を足して承認した後も、次の毎時の仕事まで前のまま）。本体の Worker に GitHub App も `GITHUB_ACCOUNT` も置いていないアカウントは、様子が置かれません。
+GitHub でそのリポジトリの Admin の権限を持つ人（組織のオーナーを含む）と、`CONSOLE_SECRET_CONSOLE_ADMINS` に入れた人は、画面の「リポジトリ」で、見るリポジトリを「shadow」・「running」（`live`）・「stop」（`paused`）に切り替えられます。`live` にする前の気がかりは、本体の Worker が毎時置く様子から出ます（本体の Worker を配ってから 1 時間以内に出る。App の権限を足して承認した後も、次の毎時の仕事まで前のまま）。本体の Worker に GitHub App も `GITHUB_ACCOUNT` も置いていないアカウントは、様子が置かれません。
+
+ほかの人に任せるには、GitHub のそのリポジトリの Settings → Collaborators and teams で、その人かチームの役割を Admin にします。その人が管理画面にログインし直すと、そのリポジトリの設定（動かし方・同時に進める数・Merge Mode・Trunk 向けの機能・ラベル付け）を変えられます。やめさせるときは、役割を下げます（長くて 1 時間は、前のまま変えられる）。Admin の人は GitHub の設定も変えられるので、そこまで任せられる人だけにします。
 
 リポジトリから GitHub App を外すときは、外す**前に**、管理する人（`CONSOLE_ADMINS`）が画面でそのリポジトリを「stop」にしてから、全員の起動用 API を消します。App の入っていないリポジトリは画面に出なくなり、起動用 API が残ったままになるためです（外した後に消すには、App を入れ直す）。
 
@@ -74,7 +76,7 @@ D1 に登録のある人は、環境の値の口（`ROUTINE_FIRE_PORTS_BY_LOGIN`
 
 1. そのアカウントの本体の Worker を、App を置かずに配ります。変数 `GITHUB_ACCOUNT`（GitHub のアカウントの名前）と、秘密の値 `FIRE_PORTS_PRIVATE_KEY` を置きます。`GITHUB_WEBHOOK_SECRET` は配りが必ず求めるので、でたらめな長い値を置きます（App を作った後は使いません）。
 2. 配ってから 1 時間以内に、本体の Worker が公開鍵と自分の URL を D1 に置きます。
-3. 管理する人が、画面の「GitHub App」に GitHub のアカウントの名前を入れて「GitHub App を作る」を押し、GitHub の画面で「作成」を押します（個人のアカウントに作るときは、チェックを入れる）。
+3. `CONSOLE_ADMINS` の人が、画面の「GitHub App」に GitHub のアカウントの名前を入れて「GitHub App を作る」を押し、GitHub の画面で「作成」を押します（個人のアカウントに作るときは、チェックを入れる）。
 4. 続けて出る画面で、App を入れるリポジトリを選びます。入れたリポジトリは、台帳に `shadow`（影）で足されます。
 5. 画面の「このアカウントでログイン」から入り直すと、そのアカウントの口と動かし方を扱えます。
 
@@ -88,9 +90,9 @@ D1 に登録のある人は、環境の値の口（`ROUTINE_FIRE_PORTS_BY_LOGIN`
 
 1. **先に、キューを作り、マイグレーションを当てます**。この版より前から動いている本体の Worker には、キューが 1 つ足りません。配る前に `npx wrangler queues create <頭>-issue-label` で作ります（無いと配りが失敗する）。表は `claude_keys`・`issue_label_runs`・`label_reviews`・`label_trials` です。マイグレーションを当ててから配り終えるまでは、画面でキーを変えません（前の版の画面での変更は、新しい表に写らない）。
 2. [Claude Console](https://platform.claude.com/) で、この用途だけの workspace を作り、月の利用の上限を付けてから、その workspace のキーを作ります（漏れても・Issue を大量に作られても、上限で止まる）。画面で Claude Opus 5.6 を選ぶなら、データを 30 日保持する設定の組織でしか使えません。
-3. 管理する人が、メニューの「ラベル付け」の画面でキーを貼って登録します。上限や残高不足で止めたくなければ、別の組織で作ったキーも登録します（登録した順に使う。同じ組織のキーでは、組織の上限と残高が一緒に尽きる。workspace の月の上限だけなら、別の workspace のキーで避けられる）。
+3. `CONSOLE_ADMINS` の人が、メニューの「ラベル付け」の画面でキーを貼って登録します。上限や残高不足で止めたくなければ、別の組織で作ったキーも登録します（登録した順に使う。同じ組織のキーでは、組織の上限と残高が一緒に尽きる。workspace の月の上限だけなら、別の workspace のキーで避けられる）。
 4. Issue を 1 つ作り、画面の一覧に「記録だけ」と、選んだラベルが出るのを見ます。この段では GitHub には付きません。
-5. 見立てに納得したら、管理する人が、同じ画面でそのリポジトリを「GitHub に付ける」に切り替えます。Pullfrog も Issue にラベルを付けているなら、次の順で、間を空けずに行います。先にこちらを有効にすると、切るまでに作った Issue でラベルが二重になります。
+5. 見立てに納得したら、リポジトリの管理する人が、同じ画面でそのリポジトリを「GitHub に付ける」に切り替えます。Pullfrog も Issue にラベルを付けているなら、次の順で、間を空けずに行います。先にこちらを有効にすると、切るまでに作った Issue でラベルが二重になります。
    1. 「ラベル付け」の画面で、「GitHub に付ける」を押して注意を開いておきます（まだ切り替わらない）。
    2. Pullfrog の「Label issues」を切ります。画面の Automations か、`npx pullfrog@latest config set label.enabled false --repo <owner>/<repo>`（`gh auth login` で入った、書き込める人の GitHub のトークンを使う）です。`npx pullfrog@latest config get label.enabled --repo <owner>/<repo>` が `false` なら切れています。
    3. すぐに、開いておいた注意の「切ったので、GitHub に付ける」を押します。
@@ -103,5 +105,5 @@ D1 に登録のある人は、環境の値の口（`ROUTINE_FIRE_PORTS_BY_LOGIN`
 ## 鍵を替えるとき
 
 - **`FIRE_PORTS_PRIVATE_KEY` を作り直す**と、本体の Worker は、D1 に置いた App の秘密鍵と Webhook の秘密の値を開けなくなります（前の公開鍵で暗号にしてあり、置き直す元の値はどこにも無い）。本体の Worker は App の無い姿に戻り、GitHub を読み書きできず、Webhook は 401 になります。新しい公開鍵が D1 に置かれた後（配ってから 1 時間以内）に、8 の 3 から App を作り直し、前の App は GitHub で消します。登録した口も登録し直します（1）。
-- 登録した Claude API のキーも開けなくなるので、登録し直します（9）。
+- 登録した Claude API のキーも開けなくなるので、登録し直します（9）。「連携」で登録した Slack も同じで、登録し直すまで、知らせが止まります。どちらも、新しい公開鍵が置かれた後（配ってから 1 時間以内）に登録し直します。その前に登録すると、前の鍵で暗号になり、使えません。
 - **`CONSOLE_SESSION_KEY` を替える**と、管理画面は、D1 に置いた App の Client secret を開けなくなります。「このアカウントでログイン」は、断らずに、環境の値の App（`CONSOLE_SECRET_GITHUB_APP_CLIENT_ID`）でのログインに移るので、そのアカウントが「入れるアカウント」に出なくなります。本体の Worker（秘密鍵と Webhook）には響きません。戻すには、8 の 3 から App を作り直します（本体の Worker も新しい App に切り替わる）。

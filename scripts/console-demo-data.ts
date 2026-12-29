@@ -53,6 +53,24 @@ const unclaimedFire = (now: number): Row => [
   now - 60 * 60_000,
 ];
 
+/** 仕事は取れたが、Routine に貼った指示文が古い口 */
+const outdatedFire = (now: number): Row[] => [
+  [
+    `INSERT INTO routine_fire_attempts (repository, id, issue, run, job, result, http_status,
+       called_at, port)
+     VALUES ('acme/app', 'demo-outdated', 25, 1, 'refine', 'fired', 200, ?,
+       'login:demo-partner/refine')`,
+    now - 2 * 60 * 60_000,
+  ],
+  [
+    `INSERT INTO routine_claims (repository, id, issue, run, job, claimed, received_at)
+     VALUES ('acme/app', 'demo-outdated', 25, 1, 'refine', 1, ?)`,
+    now - 2 * 60 * 60_000 + 30_000,
+  ],
+];
+
+const fires = (now: number): Row[] => [unclaimedFire(now), ...outdatedFire(now)];
+
 const labelRun = (issue: number, result: string, labels: string): Row => [
   `INSERT INTO issue_label_runs (repository, issue, result, labels, added, model, key_tail, calls,
      input_tokens, output_tokens, updated_at)
@@ -158,6 +176,8 @@ const facts = (now: number): Row => [
     app_missing: [],
     claim_key: true,
     otlp_key: true,
+    slack_env: true,
+    slack_users: { octocat: "U0OCTOCAT" },
     port_key: true,
     url: DEMO_WORKER,
     limits: {},
@@ -223,7 +243,7 @@ export const demoRows = (key: { keyId: string; publicJwk: string }, now: number)
   ],
   facts(now),
   ...ports(key.keyId),
-  unclaimedFire(now),
+  ...fires(now),
   ...checked("acme/app", 30, 4),
   // 合否のチェックだけが届かない（レビューは届く）
   ...checked("acme/website", 8, 3),
@@ -271,7 +291,7 @@ const trialAnswer = (issue: number, current: string, ...chosen: (string | null)[
   chosen,
 });
 
-export const demoTrial = (): Row => [
+const demoTrial = (): Row => [
   "UPDATE label_trials SET result = 'done', answers = ? WHERE result = 'queued'",
   JSON.stringify([
     trialAnswer(
@@ -288,6 +308,12 @@ export const demoTrial = (): Row => [
     ),
     trialAnswer(18, "risk:minor,effort:low,priority:p2", "risk:minor,effort:low,priority:p2", null),
   ]),
+];
+
+/** 本体の Worker に頼んだものの、作り物の結果 */
+export const demoAnswers = (): Row[] => [
+  demoTrial(),
+  ["UPDATE connection_tests SET result = 'sent' WHERE result = 'queued'"],
 ];
 
 const GITHUB_API = "https://api.github.com";
@@ -312,6 +338,7 @@ export function demoOutside(accessKey: object): (url: URL, sent?: string) => Res
     [`${GITHUB_API}/user/installations/1/repositories`]: {
       repositories: [...REPOSITORIES, UNREGISTERED].map((name) => ({ full_name: name })),
     },
+    "https://slack.com/api/auth.test": { ok: true, team: "Demo", user: "factory-acme" },
     "https://api.anthropic.com/v1/models": {
       data: [],
       has_more: false,

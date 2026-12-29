@@ -44,6 +44,10 @@ export type PullFact = {
   deletions: number | null;
   changedFiles: number | null;
   updatedAt: number | null;
+  /** 答えに無いか、前の版で受け箱に入れた事実なら、欄が無い */
+  draft?: boolean;
+  /** Ready だった PR を draft に戻した出来事のときだけ、欄がある */
+  turnedDraft?: true;
 };
 
 /**
@@ -206,6 +210,8 @@ function pullFact(p: GithubEvent, naming: Naming): PullFact | null {
     deletions: pull.deletions,
     changedFiles: pull.changed_files,
     updatedAt,
+    ...(typeof pull.draft === "boolean" ? { draft: pull.draft } : {}),
+    ...(action === "converted_to_draft" ? { turnedDraft: true as const } : {}),
   };
 }
 

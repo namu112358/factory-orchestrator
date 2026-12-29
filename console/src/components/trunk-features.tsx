@@ -102,7 +102,7 @@ export function TrunkFeatures({ account, repository, mode }: Props) {
       {data !== undefined && row !== undefined && (
         <>
           <MergifyNote row={row} />
-          <Switches account={account} row={row} mode={mode} canChange={data.admin} />
+          <Switches account={account} row={row} mode={mode} canChange={row.admin} />
         </>
       )}
     </section>
@@ -232,7 +232,7 @@ function Notes({ row, mode, canChange }: Omit<SwitchesProps, "account">) {
         Merge Mode は、人の承認が要る PR を決めます。Trunk Merge Protection
         は、その承認も含めて、マージの決まりを全部満たしたかを見ます。Trunk Auto Merge は、満たした
         PR を Trunk の列に入れます。合否は、入れてから 1 時間以内に、開いている PR に付きます。
-        {!canChange && "変えられるのは、管理する人だけです。"}
+        {!canChange && "変えられるのは、GitHub でそのリポジトリの Admin の権限を持つ人だけです。"}
       </p>
       {mode !== undefined && mode !== "live" && (
         <p className="text-xs text-warning-text">

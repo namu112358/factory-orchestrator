@@ -173,11 +173,18 @@ describe("App のインストールの出来事", () => {
 describe("App のインストールの出来事と、管理画面の控え", () => {
   const views = async () =>
     (
-      await env.DB.prepare("SELECT account, repositories FROM console_views ORDER BY account").all<{
+      await env.DB.prepare(
+        "SELECT account, repositories, admin_repositories FROM console_views ORDER BY account",
+      ).all<{
         account: string;
         repositories: string;
+        admin_repositories: string;
       }>()
-    ).results.map((row) => [row.account, JSON.parse(row.repositories) as unknown]);
+    ).results.map((row) => [
+      row.account,
+      JSON.parse(row.repositories) as unknown,
+      JSON.parse(row.admin_repositories) as unknown,
+    ]);
   const added = (type: string, ...names: string[]) => ({
     action: "added",
     installation: { ...installation, account: { login: "Test-Owner", type } },
@@ -187,7 +194,7 @@ describe("App のインストールの出来事と、管理画面の控え", () 
 
   beforeEach(async () => {
     await env.DB.exec(
-      `INSERT INTO console_views (id, account, repositories, expires_at) VALUES ('v', 'test-owner', '["test-owner/one"]', 1), ('v', 'other', '["other/tool"]', 1)`,
+      `INSERT INTO console_views (id, account, repositories, admin_repositories, expires_at) VALUES ('v', 'test-owner', '["test-owner/one"]', '["test-owner/one"]', 1), ('v', 'other', '["other/tool"]', '[]', 1)`,
     );
   });
   afterEach(async () => {
@@ -199,16 +206,16 @@ describe("App のインストールの出来事と、管理画面の控え", () 
     await send("installation_repositories", payload);
     await send("installation_repositories", payload);
     expect(await views()).toEqual([
-      ["other", ["other/tool"]],
-      ["test-owner", ["test-owner/one", "test-owner/two"]],
+      ["other", ["other/tool"], []],
+      ["test-owner", ["test-owner/one", "test-owner/two"], ["test-owner/one", "test-owner/two"]],
     ]);
   });
 
   it("組織に入れたときは、だれが見られるか分からないので、控えに足さない", async () => {
     await send("installation_repositories", added("Organization", "test-owner/two"));
     expect(await views()).toEqual([
-      ["other", ["other/tool"]],
-      ["test-owner", ["test-owner/one"]],
+      ["other", ["other/tool"], []],
+      ["test-owner", ["test-owner/one"], ["test-owner/one"]],
     ]);
     expect((await rows()).map((row) => row.repository)).toEqual(["test-owner/two"]);
   });

@@ -6,12 +6,15 @@
 import * as v from "valibot";
 
 import { isRepositoryName } from "../../github/core/app-token.ts";
-import { id, nested, rows } from "../../github/core/schema.ts";
+import { id, nested, present, rows, text } from "../../github/core/schema.ts";
 import { matchBranch, type Naming } from "../../repository/core/naming.ts";
 import { SessionIdSchema } from "./session-id.ts";
 
-/** PR を作るトークンに頼む権限。App にも Pull requests の Read and write を入れる（App に無い権限を頼むと作れない） */
-export const OPEN_PULL_PERMISSIONS = { pull_requests: "write" } as const;
+/**
+ * PR を作るトークンに頼む権限。App にも同じ権限を入れる（App に無い権限を頼むと作れない）。
+ * contents: 非公開のリポジトリでは、読めないとブランチを見つけられず、PR を作れないと見ている（公開なら、権限が無くても読める）
+ */
+export const OPEN_PULL_PERMISSIONS = { pull_requests: "write", contents: "read" } as const;
 
 /** GitHub の題の上限 256 字・本文の上限 65,536 字 */
 const MAX_TITLE = 256;
@@ -122,6 +125,36 @@ const numbered = nested({ number: id });
 
 /** 作った PR の番号（答えが読めなければ null） */
 export const createdPullNumber = (json: unknown): number | null => v.parse(numbered, json).number;
+
+/** 理由に入れる GitHub の文の上限（ログと `/done` の答えを長くしない） */
+const MAX_REFUSAL = 500;
+
+const refusal = nested({
+  message: text,
+  errors: rows(
+    v.union([v.string(), nested({ message: text, resource: text, field: text, code: text })]),
+  ),
+});
+
+/**
+ * GitHub が断った答えの message と errors の文（読めなければ空）。errors の行は、code が custom のときしか message を持たないので、
+ * 無ければどの欄が何で断られたかを並べる
+ */
+export function refusalText(json: unknown): string {
+  const { message, errors } = v.parse(refusal, json);
+  const lines = errors
+    .filter(present)
+    .map((e) =>
+      typeof e === "string"
+        ? e
+        : (e.message ?? [e.resource, e.field, e.code].filter(present).join(" ")),
+    );
+  return [message ?? "", ...lines]
+    .map((line) => line.replaceAll(/\s+/gu, " ").trim())
+    .filter((line) => line !== "")
+    .join(" / ")
+    .slice(0, MAX_REFUSAL);
+}
 
 /** `GET /pulls?head=&state=open` の答えの PR の番号（同じブランチの PR がもう開いていたとき。無ければ null） */
 export const openPullNumber = (json: unknown): number | null =>

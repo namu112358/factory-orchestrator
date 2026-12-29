@@ -70,10 +70,15 @@ describe("同時に進める数の変更", () => {
     await facts({ limits: { WIP_LIMIT_PER_OWNER: "4", WIP_LIMIT_TOTAL: "9" } });
     const boss = await signIn("code-admin");
     expect(await shown(boss)).toEqual({
-      admin: true,
       total: 9,
       repositories: [
-        { repository: REPOSITORY, limits: limits(4, 2, 1), changed_by: null, changed_at: null },
+        {
+          repository: REPOSITORY,
+          admin: true,
+          limits: limits(4, 2, 1),
+          changed_by: null,
+          changed_at: null,
+        },
       ],
     });
 
@@ -114,8 +119,7 @@ describe("同時に進める数の変更", () => {
     const member = await signIn("code-a");
     expect((await put(member, 2)).status).toBe(403);
     expect(await shown(member)).toMatchObject({
-      admin: false,
-      repositories: [{ repository: REPOSITORY }],
+      repositories: [{ repository: REPOSITORY, admin: false }],
     });
     expect((await call(LIMITS, await signIn("code-outsider"))).status).toBe(403);
     const boss = await signIn("code-admin");
