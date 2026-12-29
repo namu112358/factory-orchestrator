@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.25.0](https://github.com/namu112358/factory-orchestrator/compare/v0.24.0...v0.25.0) (2026-12-29)
+
+
+### 足したこと
+
+* **console:** Slack のトークンを、管理画面から登録できるようにする ([#1505](https://github.com/namu112358/factory-orchestrator/issues/1505)) ([bd1c83c](https://github.com/namu112358/factory-orchestrator/commit/bd1c83cc14ae05d36144c276637ea5b3c6bb2b0d))
+* **console:** Slack の宛先を画面から登録し、テスト送信で確かめられるようにする ([#1518](https://github.com/namu112358/factory-orchestrator/issues/1518)) ([fe94ad8](https://github.com/namu112358/factory-orchestrator/commit/fe94ad858c2fd60cd7db943a9b9957cbabdbd3f9))
+* **dispatch:** Routine の手順を Worker から取らせ、指示文の貼り直しをなくす ([#1612](https://github.com/namu112358/factory-orchestrator/issues/1612)) ([925df9a](https://github.com/namu112358/factory-orchestrator/commit/925df9a5d3510ca70e5b16feab350c66e483eb07)), closes [#1603](https://github.com/namu112358/factory-orchestrator/issues/1603)
+
 ## [0.24.0](https://github.com/namu112358/factory-orchestrator/compare/v0.23.0...v0.24.0) (2026-12-29)
 
 
