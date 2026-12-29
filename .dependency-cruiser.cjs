@@ -43,6 +43,7 @@ const EXPOSED = {
   ingest: ["forward.ts", "ingest.ts", "rejection.ts"],
   dispatch: [
     "account-rest-store.ts",
+    "axiom-probe.ts",
     "claim-store.ts",
     "claude.ts",
     "connection-test.ts",

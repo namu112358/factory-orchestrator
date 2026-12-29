@@ -30,6 +30,10 @@ function pairsOf(text: string | undefined): [string, unknown][] | null {
 export const parseSlackUsers = (text: string | undefined): Map<string, string> =>
   new Map((pairsOf(text) ?? []).filter(isPair).map(([login, id]) => [login.toLowerCase(), id]));
 
+/** 誤りのときは、対応の無い人と分けて記録する（設定を直す手がかり） */
+export const slackUsersBroken = (text: string | undefined): boolean =>
+  text ? !pairsOf(text)?.every(isPair) : false;
+
 /** テスト送信の終わり方。Slack が断ったときは、Slack の誤りの名前がそのまま入る */
 export type SlackTestResult =
   | "sent"

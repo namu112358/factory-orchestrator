@@ -222,10 +222,10 @@ describe("登録した値で動く本体の Worker", () => {
 
   it("登録を消すと、1 分で環境の値に戻る", async () => {
     await connect();
-    expect(await withStoredConnections(worker(), NOW)).toMatchObject(STORED);
+    expect(await withStoredConnections(worker(), { now: NOW })).toMatchObject(STORED);
     await disconnectSlack(consoleEnv, BOSS, "acme");
-    expect(await withStoredConnections(worker(), NOW + 59_000)).toMatchObject(STORED);
-    expect(await withStoredConnections(worker(), NOW + 60_000)).toMatchObject(PLACED);
+    expect(await withStoredConnections(worker(), { now: NOW + 59_000 })).toMatchObject(STORED);
+    expect(await withStoredConnections(worker(), { now: NOW + 60_000 })).toMatchObject(PLACED);
   });
 
   it.each([
@@ -260,22 +260,24 @@ describe("登録した値で動く本体の Worker", () => {
   it("自分のアカウントが分からない間（App の持ち主も名前も無い）は、環境の値に戻さない", async () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     await connect();
-    const got = await withStoredConnections(worker(other, { GITHUB_REPOSITORY: "" }), NOW);
+    const got = await withStoredConnections(worker(other, { GITHUB_REPOSITORY: "" }), { now: NOW });
     expect(connectionsUnknown(got)).toBe(true);
     expect(got.SLACK_BOT_TOKEN).toBeUndefined();
     await publish(other);
-    expect(connectionsUnknown(await withStoredConnections(worker(other), NOW + 1))).toBe(false);
+    expect(connectionsUnknown(await withStoredConnections(worker(other), { now: NOW + 1 }))).toBe(
+      false,
+    );
   });
 
   it("D1 を読めない間は、前に読めた値のまま動く。1 度も読めていなければ、環境の値で動かず、次の要求で読み直す", async () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     await connect();
     const down = worker(mine, { DB: DOWN });
-    const unread = await withStoredConnections(down, NOW);
+    const unread = await withStoredConnections(down, { now: NOW });
     expect(connectionsUnknown(unread)).toBe(true);
     expect(unread.SLACK_BOT_TOKEN).toBeUndefined();
-    expect(await withStoredConnections(worker(), NOW + 1)).toMatchObject(STORED);
-    expect(await withStoredConnections(down, NOW + 120_000)).toMatchObject(STORED);
+    expect(await withStoredConnections(worker(), { now: NOW + 1 })).toMatchObject(STORED);
+    expect(await withStoredConnections(down, { now: NOW + 120_000 })).toMatchObject(STORED);
   });
 });
 

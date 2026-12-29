@@ -1,54 +1,6 @@
 /** OTel の細かい記録を Axiom へ流すときの決め方（docs/runbooks/axiom.md）。送るのは src/telemetry/axiom.ts */
 
-export type AxiomKind = "logs" | "traces" | "metrics";
-
-export type AxiomConfig = {
-  /** `https://` は付けない（例: 地域の edge のホスト名） */
-  domain: string;
-  token: string;
-  datasets: Record<AxiomKind, string>;
-};
-
-export type AxiomVars = {
-  AXIOM_DOMAIN?: unknown;
-  AXIOM_TOKEN?: unknown;
-  AXIOM_DATASET_LOGS?: unknown;
-  AXIOM_DATASET_TRACES?: unknown;
-  AXIOM_DATASET_METRICS?: unknown;
-};
-
-/** ホスト名（と任意のポート）だけを受ける。パス・スキーム・空白が混じる値は、設定の誤りとして流さない */
-const DOMAIN = /^[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?(?::\d{1,5})?$/u;
-
-const text = (x: unknown): string | null =>
-  typeof x === "string" && x.trim() !== "" ? x.trim() : null;
-
-/** どれか 1 つでも欠ければ null（流さず、今の動きのまま） */
-export function axiomConfigOf(vars: AxiomVars): AxiomConfig | null {
-  const domain = text(vars.AXIOM_DOMAIN);
-  const token = text(vars.AXIOM_TOKEN);
-  const logs = text(vars.AXIOM_DATASET_LOGS);
-  const traces = text(vars.AXIOM_DATASET_TRACES);
-  const metrics = text(vars.AXIOM_DATASET_METRICS);
-  if (!domain || !token || !logs || !traces || !metrics) return null;
-  if (!DOMAIN.test(domain)) return null;
-  return { domain, token, datasets: { logs, traces, metrics } };
-}
-
-export function axiomTarget(
-  config: AxiomConfig,
-  kind: AxiomKind,
-): { url: string; headers: Record<string, string> } {
-  const datasetHeader = kind === "metrics" ? "x-axiom-metrics-dataset" : "x-axiom-dataset";
-  return {
-    url: `https://${config.domain}/v1/${kind}`,
-    headers: {
-      authorization: `Bearer ${config.token}`,
-      "content-type": "application/json",
-      [datasetHeader]: config.datasets[kind],
-    },
-  };
-}
+import type { AxiomKind } from "../../dispatch/core/axiom-target.ts";
 
 type Layout = { resources: string; scopes: string; records: string };
 

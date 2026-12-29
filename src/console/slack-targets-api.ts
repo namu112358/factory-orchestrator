@@ -42,7 +42,10 @@ export const listSlackUsers = (env: PortsEnv, who: Session, account: string): Pr
     )
       .bind(account)
       .all<User>();
-    const placed = Object.entries((await factsOf(env, account))?.slack_users ?? {})
+    const facts = await factsOf(env, account);
+    // 登録が 1 人でもあれば、本体の Worker は形の合う組だけを重ねるので、DM は止まらない
+    const broken = facts?.slack_users_broken === true && results.length === 0;
+    const placed = Object.entries((broken ? null : facts?.slack_users) ?? {})
       .filter(([login, id]) => !results.some((u) => u.login === login || u.slack_id === id))
       .map(([login, id]) => ({ login, slack_id: id }));
     const shown = ({ login }: { login: string }) => admin || login === self;
@@ -51,6 +54,7 @@ export const listSlackUsers = (env: PortsEnv, who: Session, account: string): Pr
       body: {
         login: self,
         admin,
+        broken,
         users: results.filter(shown),
         placed: placed.filter(shown),
       },
@@ -185,13 +189,11 @@ export const changeSlackChannel = (
 
 async function sendTest(
   env: PortsEnv,
-  account: string,
   test: Omit<ConnectionTest, "service">,
-  to: Omit<Parameters<typeof testConnection>[3], "path">,
+  to: Omit<Parameters<typeof testConnection>[2], "path">,
 ): Promise<ApiAnswer> {
   const result = await testConnection(
     env,
-    account,
     { ...test, service: "slack" },
     { ...to, path: "slack-test" },
   );
@@ -206,7 +208,7 @@ type TestGiven = Given & { fetch: typeof globalThis.fetch };
 const testSelf = (env: PortsEnv, account: string, by: string, given: TestGiven) =>
   whenReady(async () => {
     const url = await workerUrlOf(env, account);
-    return sendTest(env, account, { repository: null, login: by, by }, { ...given, url });
+    return sendTest(env, { repository: null, login: by, by }, { ...given, url });
   });
 
 /** repository が null なら、頼んだ人への DM */
@@ -227,7 +229,7 @@ export function testSlack(
       const target = await targetOf(env, who, account, repository);
       if (target === null) return UNKNOWN_REPOSITORY;
       const test = { repository: target.repository.toLowerCase(), login: null, by };
-      return sendTest(env, account, test, { ...given, url: target.url });
+      return sendTest(env, test, { ...given, url: target.url });
     },
   });
 }
