@@ -37,7 +37,7 @@ type EventRow = {
   output?: number;
   cacheRead?: number;
   cacheCreation?: number;
-  agent?: string;
+  agent?: { name: string; id: string };
 };
 
 /** 道具の列（INSERT の tool_name から decision_source までの順） */
@@ -79,7 +79,9 @@ const event = (o: EventRow) =>
     o.run ?? null,
     ...toolColumns(o),
     ...apiColumns(o),
-    JSON.stringify(o.agent === undefined ? {} : { "agent.name": o.agent }),
+    JSON.stringify(
+      o.agent === undefined ? {} : { "agent.name": o.agent.name, agent_id: o.agent.id },
+    ),
     o.at,
   );
 
@@ -612,8 +614,8 @@ describe("queries/cost-by-model.sql（本体とサブエージェントの、モ
     ]);
   });
 
-  it("1 つの回を、役とモデルに分けて足す。回に結べないセッションは入れない", async () => {
-    const request = (session: string, model: string, cost: number, agent?: string) =>
+  it("1 つの回を、役・サブエージェント・モデルに分けて足す。回に結べないセッションは入れない", async () => {
+    const request = (session: string, model: string, cost: number, agentId?: string) =>
       event({
         name: "claude_code.api_request",
         at: 1,
@@ -621,7 +623,7 @@ describe("queries/cost-by-model.sql（本体とサブエージェントの、モ
         model,
         cost,
         output: 10,
-        ...(agent === undefined ? {} : { agent }),
+        ...(agentId === undefined ? {} : { agent: { name: "general-purpose", id: agentId } }),
       });
     await env.DB.batch([
       env.DB.prepare("INSERT INTO runs (issue, run, job) VALUES (7, 1, 'implement')"),
@@ -632,27 +634,30 @@ describe("queries/cost-by-model.sql（本体とサブエージェントの、モ
       ),
       request("sa", "claude-opus-5-6", 0.4),
       request("sa", "claude-opus-5-6", 0.5),
-      request("sa", "claude-opus-5-6", 0.2, "general-purpose"),
-      request("sa", "claude-sonnet-5-6", 0.3, "general-purpose"),
+      request("sa", "claude-opus-5-6", 0.1, "classify"),
+      request("sa", "claude-sonnet-5-6", 0.3, "write"),
+      request("sa", "claude-sonnet-5-6", 0.2, "verify"),
       request("other", "claude-opus-5-6", 9),
     ]);
 
-    const rows = await run<{ role: string; model: string; cost_usd: number }>(costByModel);
-    const row = (role: string, model: string, api_requests: number, cost_usd: number) => ({
+    const rows = await run(costByModel);
+    const row = (agent: string | null, model: string, api_requests: number, cost_usd: number) => ({
       repository: "",
       issue: 7,
       run: 1,
       job: "implement",
-      role,
+      role: agent === null ? "main" : "general-purpose",
+      agent,
       model,
       api_requests,
       output_tokens: api_requests * 10,
       cost_usd,
     });
     expect(rows).toEqual([
-      row("main", "claude-opus-5-6", 2, 0.9),
-      row("general-purpose", "claude-sonnet-5-6", 1, 0.3),
-      row("general-purpose", "claude-opus-5-6", 1, 0.2),
+      row(null, "claude-opus-5-6", 2, 0.9),
+      row("write", "claude-sonnet-5-6", 1, 0.3),
+      row("verify", "claude-sonnet-5-6", 1, 0.2),
+      row("classify", "claude-opus-5-6", 1, 0.1),
     ]);
   });
 });
