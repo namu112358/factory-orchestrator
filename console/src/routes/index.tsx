@@ -5,6 +5,7 @@ import { type ReactNode, useState } from "react";
 import * as v from "valibot";
 
 import { AccountOnly } from "@/components/account-only";
+import { AddRepository, NotInstalled } from "@/components/add-repository";
 import { QueryErrorNote } from "@/components/error-note";
 import { InstalledNote, RereadInstalled } from "@/components/installed-note";
 import { PortRow } from "@/components/port-row";
@@ -39,9 +40,11 @@ function Repositories({ account }: Readonly<{ account: string }>) {
   return (
     <>
       {/* 狭い画面で 1 つの詳細だけを出している間は、一覧のためのボタンを出さない */}
-      <div className={cn("justify-end gap-2", chosen ? "hidden @3xl/main:flex" : "flex")}>
+      <div className={cn("flex-wrap justify-end gap-2", chosen ? "hidden @3xl/main:flex" : "flex")}>
         <RereadInstalled account={account} />
+        <AddRepository account={account} />
       </div>
+      <NotInstalled />
       <QueryErrorNote error={modes.error} />
       <QueryErrorNote error={ports.error} />
       {(ports.isPending || modes.isPending) && (

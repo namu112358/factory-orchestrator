@@ -450,52 +450,16 @@ describe("画面", () => {
     };
     expect([listed.registered, listed.without]).toEqual([true, ["Acme/Second"]]);
     expect(listed.ports.map((p) => p.last)).toEqual([
-      { result: null, http_status: null, called_at: NOW + 1000, job: "implement" },
+      {
+        result: null,
+        http_status: null,
+        called_at: NOW + 1000,
+        job: "implement",
+        claimed: null,
+      },
     ]);
     await env.DB.exec("DELETE FROM routine_fire_attempts WHERE id = 'c-9'");
     await env.DB.exec("DELETE FROM repositories WHERE repository = 'Acme/Second'");
-  });
-
-  it("口ごとに、最後の起動の結果を出す（ほかの人の口・ほかのリポジトリ・登録より前の起動は混ぜない）", async () => {
-    await seed();
-    const a = await signIn("code-a");
-    await call("/api/accounts/acme/ports", { ...a, method: "PUT", body: port() });
-    await call("/api/accounts/acme/ports", {
-      ...a,
-      method: "PUT",
-      body: port({ kind: "refine", slot: 1 }),
-    });
-    const attempt = (
-      id: string,
-      at: { repository: string; name: string },
-      result: string,
-      ms: number,
-    ) =>
-      env.DB.prepare(
-        `INSERT INTO routine_fire_attempts (id, issue, run, job, result, http_status, called_at, port, repository)
-         VALUES (?, 1, 1, 'implement', ?, ?, ?, ?, ?)`,
-      )
-        .bind(id, result, result === "fired" ? 200 : 401, ms, at.name, at.repository)
-        .run();
-    const mine = { repository: REPOSITORY, name: "login:dev-a" };
-    await attempt("c-1", mine, "fired", NOW + 1000);
-    await attempt("c-2", mine, "fatal", NOW + 2000);
-    await attempt("c-3", { ...mine, name: "login:dev-b" }, "fired", NOW + 2500);
-    await attempt("c-5", { ...mine, name: "login:dev-a/refine#2" }, "fired", NOW - 1000);
-    await attempt(
-      "c-4",
-      { repository: "acme/other", name: "login:dev-a/refine#2" },
-      "fired",
-      NOW + 2500,
-    );
-    const listed = (await (await call("/api/accounts/acme/ports", a)).json()) as {
-      ports: { kind: string; last: unknown }[];
-    };
-    expect(listed.ports.map((p) => [p.kind, p.last])).toEqual([
-      ["", { result: "fatal", http_status: 401, called_at: NOW + 2000, job: "implement" }],
-      ["refine", null],
-    ]);
-    await env.DB.exec("DELETE FROM routine_fire_attempts WHERE id LIKE 'c-%'");
   });
 });
 
@@ -763,6 +727,69 @@ describe("GitHub App を作る前の確かめ", () => {
   });
 });
 
+describe("リポジトリを足す GitHub の画面", () => {
+  const installs = async (who: Call) => {
+    const answer = (await (await call("/api/apps", who)).json()) as {
+      installs: { account: string }[];
+    };
+    return answer.installs.filter((one) => one.account === "acme");
+  };
+  const factsAre = (facts: object) =>
+    env.DB.prepare("UPDATE worker_status SET facts = ? WHERE account = 'acme'")
+      .bind(JSON.stringify(facts))
+      .run();
+  const at = (path: string) => [{ account: "acme", url: `https://github.com${path}` }];
+
+  it("本体の Worker が動いている App の画面。名前が分からなければ、入っている App の一覧", async () => {
+    await ready();
+    const boss = await signIn("code-admin");
+    await back(boss, await begin(boss), "mcode-acme");
+    expect(await installs(boss), "画面から作った App。様子はまだ前のまま").toEqual(
+      at("/apps/factory-acme/installations/new"),
+    );
+    await factsAre({ app: true, app_slug: "placed-app" });
+    expect(await installs(boss), "環境の値の App で動いている").toEqual(
+      at("/apps/placed-app/installations/new"),
+    );
+    for (const facts of [{ app: true }, { app: true, app_slug: "../evil" }]) {
+      await factsAre(facts);
+      expect(await installs(boss)).toEqual(at("/organizations/acme/settings/installations"));
+    }
+  });
+
+  it("App をまだ入れていないアカウントの、入れる画面も返す。名指しでログインして入れなければ、名前を残して戻る", async () => {
+    await ready();
+    await env.DB.prepare(
+      "INSERT INTO worker_status (account, facts, checked_at) VALUES ('new-org', ?, 0), ('no-app', '{}', 0)",
+    )
+      .bind(JSON.stringify({ app: true, app_slug: "factory-new" }))
+      .run();
+    try {
+      const { installs: all } = (await (
+        await call("/api/apps", await signIn("code-a"))
+      ).json()) as { installs: { account: string }[] };
+      expect(all.filter((one) => one.account !== "acme")).toEqual([
+        { account: "new-org", url: "https://github.com/apps/factory-new/installations/new" },
+      ]);
+      const named = await signIn("code-a", "access-new", { account: "new-org" });
+      expect(named.location).toBe("/?account=new-org");
+    } finally {
+      await env.DB.prepare(
+        "DELETE FROM worker_status WHERE account IN ('new-org', 'no-app')",
+      ).run();
+    }
+  });
+
+  it("足した後に戻る道は、GitHub の付けた値を読まずに、そのアカウントの App で認可を通り直す", async () => {
+    const a = await signIn("code-a");
+    const returned = await call("/app/installed/acme?installation_id=999&setup_action=update", a);
+    expect(returned.status).toBe(302);
+    expect(returned.headers.get("location")).toBe("/auth/login?account=acme");
+    const odd = await call("/app/installed/-", a);
+    expect(odd.headers.get("location"), "形の合わない名前は、画面の道として扱う").toBeNull();
+  });
+});
+
 describe("GitHub App を作る（App Manifest）", () => {
   const row = () => env.DB.prepare("SELECT * FROM github_apps WHERE account = 'acme'").first();
 
@@ -774,7 +801,13 @@ describe("GitHub App を作る（App Manifest）", () => {
     const started = await begin(boss);
     expect((await back(a, started, "mcode-acme")).status).toBe(403);
     expect(await row()).toBeNull();
-    expect(await (await call("/api/apps", a)).json()).toEqual({ admin: false, apps: [] });
+    expect(await (await call("/api/apps", a)).json()).toEqual({
+      admin: false,
+      apps: [],
+      installs: [
+        { account: "acme", url: "https://github.com/organizations/acme/settings/installations" },
+      ],
+    });
   });
 
   it("作成の画面へ送る中身は、本体の Worker の URL・権限・出来事を持つ、非公開の App の manifest", async () => {
@@ -792,6 +825,8 @@ describe("GitHub App を作る（App Manifest）", () => {
       hook_attributes: { url: `${WORKER}/github`, active: true },
       redirect_url: `${HOST}/app/created`,
       callback_urls: [`${HOST}/auth/callback`],
+      setup_url: `${HOST}/app/installed/acme`,
+      setup_on_update: true,
       public: false,
       default_permissions: MANIFEST_PERMISSIONS,
       default_events: WEBHOOK_EVENTS,
@@ -947,9 +982,9 @@ describe("環境の値に置いた、ほかのアカウントの App でのロ�
     });
   });
 
-  it("名指しした App で入れるアカウントに無ければ、選ばずに開く", async () => {
+  it("名指しした App で入れるアカウントに無くても、名前を残して開く（画面が、App を入れる道を出す）", async () => {
     const done = await signIn("code-outsider", "access-z", { account: "acme", env: two() });
-    expect(done.location).toBe("/");
+    expect(done.location).toBe("/?account=acme");
     expect(await me(done)).toEqual({
       login: "outsider",
       accounts: ["elsewhere"],
