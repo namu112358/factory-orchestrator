@@ -23,6 +23,7 @@ afterEach(cleanConsole);
 
 const MODES = "/api/accounts/acme/repositories";
 const CI = ["check", "github-actions"] as const;
+const TITLE = ["pr-title", "github-actions"] as const;
 const MERGIFY = [QUEUE, "mergify"] as const;
 
 type Shown = {
@@ -67,7 +68,7 @@ describe("推奨するツール", () => {
   });
 
   it("レビューは届くのに合否のチェックが届かない Pullfrog を、動作中と出さない", async () => {
-    await arrive(CI, MERGIFY, ["pullfrog", "pullfrog"]);
+    await arrive(CI, TITLE, MERGIFY, ["pullfrog", "pullfrog"]);
     await review("pullfrog[bot]");
     const seen = await shown();
     expect(states(seen)).toEqual({ Pullfrog: "missing", Mergify: "running", CI: "running" });
@@ -81,20 +82,23 @@ describe("推奨するツール", () => {
   });
 
   it("使わない設定のツールは、届いていなくても注意に出さない", async () => {
-    await arrive(CI, ["pr-title", "github-actions"]);
+    await arrive(CI, TITLE);
     await settings({ REVIEW_CHECK: "none", MERGE_QUEUE_CHECK: "none" });
     const seen = await shown();
     expect(states(seen)).toEqual({ Pullfrog: "unused", Mergify: "unused", CI: "running" });
     expect(about(seen)).toEqual([]);
   });
 
-  it("レビュー役を使わないと、CI は設定の名前が全部届くまで動作中と読まない", async () => {
-    await arrive(CI);
-    await settings({ REVIEW_CHECK: "none" });
-    const seen = await shown();
-    expect(states(seen)["CI"]).toBe("missing");
-    expect(noteOf(seen, "CI")).toMatch(/（pr-title）$/u);
-  });
+  it.each([{}, { REVIEW_CHECK: "none" }])(
+    "CI は、設定の名前が全部届くまで動作中と読まない（%o）",
+    async (value) => {
+      await arrive(CI);
+      await settings(value);
+      const seen = await shown();
+      expect(states(seen)["CI"]).toBe("missing");
+      expect(noteOf(seen, "CI")).toMatch(/（pr-title）$/u);
+    },
+  );
 
   it("本体の Worker の環境の値の設定も読み、台帳の行がそれに勝つ", async () => {
     const tools = { REVIEW_CHECK: "none", MERGE_QUEUE_CHECK: "none" };
@@ -104,7 +108,7 @@ describe("推奨するツール", () => {
       .bind(JSON.stringify({ tools }), NOW)
       .run();
     await settings({ REVIEW_CHECK: "other-app/verdict" });
-    await arrive(CI, ["verdict", "other-app"]);
+    await arrive(CI, TITLE, ["verdict", "other-app"]);
     expect(states(await shown())).toEqual({
       "other-app": "running",
       Mergify: "unused",

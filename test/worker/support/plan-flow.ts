@@ -12,7 +12,7 @@ export const GO = ["next:implement"];
 
 export type CheckState = "success" | "failure" | "cancelled" | "pending";
 
-/** 頭の commit のチェック（CI の check と Pullfrog の合否） */
+/** 頭の commit のチェック（CI の check と Pullfrog の合否。題の形はいつも通る） */
 export function checks(f: Factory, sha: string, ci: CheckState, review: CheckState = ci): void {
   const run = (name: string, state: CheckState, slug?: string) => ({
     name,
@@ -20,7 +20,11 @@ export function checks(f: Factory, sha: string, ci: CheckState, review: CheckSta
     conclusion: state === "pending" ? null : state,
     ...(slug ? { app: { slug } } : {}),
   });
-  f.github.checks.set(sha, [run("check", ci), run("pullfrog-approval", review, "pullfrog")]);
+  f.github.checks.set(sha, [
+    run("check", ci),
+    run("pr-title", "success"),
+    run("pullfrog-approval", review, "pullfrog"),
+  ]);
 }
 
 /** この Issue を見直せ（ラベルの Webhook を 1 つ。中身は使わない） */

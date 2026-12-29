@@ -32,6 +32,7 @@ const TIMEOUT = "Dequeued — checks timeout";
 function queueChecks(f: Factory, sha: string, title?: string): void {
   f.github.checks.set(sha, [
     { name: "check", status: "completed", conclusion: "success" },
+    { name: "pr-title", status: "completed", conclusion: "success" },
     {
       name: PULLFROG_CHECK_NAME,
       status: "completed",

@@ -157,6 +157,7 @@ describe("draft を Ready にする", () => {
           checks: {
             check_runs: [
               check("check", ci, "github-actions"),
+              check("pr-title", "success", "github-actions"),
               check("pullfrog-approval", review, "pullfrog"),
             ],
           },
