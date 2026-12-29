@@ -12,7 +12,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, it } from "node:test";
+import { describe, it, mock } from "node:test";
 import { fileURLToPath } from "node:url";
 
 // @ts-expect-error: フックは依存を持たない .mjs（型の宣言は無い）
@@ -239,10 +239,10 @@ describe("settings.json のフックを代わりに動かすプラグイン（pr
       const [own] = bridge[event] ?? [];
       assert.ok(own, event);
       if (own.matcher !== undefined) {
-        assert.ok(
-          groups.every((group) => matches(own.matcher, { tool_name: group.matcher })),
-          event,
-        );
+        const tools = groups.flatMap((group) => group.matcher?.split("|") ?? []);
+        for (const tool of tools) {
+          assert.ok(matches(own.matcher, { tool_name: tool }), `${event} ${tool}`);
+        }
       }
       const total = groups.flatMap((group) => group.hooks).reduce((sum, h) => sum + h.timeout, 0);
       const [hook] = own.hooks;
@@ -516,6 +516,43 @@ describe("clone が 2 つ以上あるスレッド（prereview-bridge）", () => 
   });
 });
 
+describe("全体の締め切り（prereview-bridge）", () => {
+  it("全体の締め切りまでに終わらなければ、通さずに断る", () => {
+    const { start, repo } = thread(THEIRS);
+    settings(repo, { PreToolUse: on("sleep 5", "Bash"), Stop: on("sleep 5") });
+    const env = { ...envOf(start, "1"), FACTORY_WORKER_URL: WORKER };
+    const codeOf = (input: object) =>
+      forward(JSON.stringify(input), env, () => ({ state: "yes" }), 200).code;
+    assert.equal(codeOf(bash(repo, "ls")), 2);
+    // 道具の前でなければ、断るものが無い
+    assert.equal(codeOf({ hook_event_name: "Stop", cwd: repo }), 0);
+  });
+
+  it("締め切りの打ち切りを、時計が締め切りの手前でも断り、フック自身の期限切れとは分ける", () => {
+    const { start, repo } = thread(THEIRS);
+    const env = { ...envOf(start, "1"), FACTORY_WORKER_URL: WORKER };
+    const hook = { type: "command", command: "sleep 5" };
+    const codeWith = (timeout: number, limitMs: number) => {
+      settings(repo, { PreToolUse: [{ matcher: "Bash", hooks: [{ ...hook, timeout }] }] });
+      const raw = JSON.stringify(bash(repo, "ls"));
+      return forward(raw, env, () => ({ state: "yes" }), limitMs).code;
+    };
+    mock.timers.enable({ apis: ["Date"], now: Date.now() });
+    try {
+      assert.equal(codeWith(60, 200), 2);
+      assert.equal(codeWith(0.2, 60_000), 0);
+    } finally {
+      mock.timers.reset();
+    }
+  });
+
+  it("プロセスの引数の秒数を、全体の締め切りにする", () => {
+    const { start, repo } = thread();
+    settings(repo, { PreToolUse: on("sleep 10", "Bash") });
+    assert.equal(runBridge(bash(repo, "ls"), start, "1").status, 2);
+  });
+});
+
 describe("フックの答えと名前の読み方（prereview-bridge）", () => {
   it("標準出力の JSON で断るフックが 2 つあっても、1 つめの答えだけを返す", () => {
     const { start, repo } = thread(THEIRS);
@@ -566,23 +603,6 @@ describe("フックの答えと名前の読み方（prereview-bridge）", () => 
       PreToolUse: [{ hooks: [{ type: "command", command: "exit 2", async: false }] }],
     });
     assert.equal(run(bash(repo, "ls"), start).code, 2);
-  });
-
-  it("全体の締め切りまでに終わらなければ、通さずに断る", () => {
-    const { start, repo } = thread(THEIRS);
-    settings(repo, { PreToolUse: on("sleep 5", "Bash"), Stop: on("sleep 5") });
-    const env = { ...envOf(start, "1"), FACTORY_WORKER_URL: WORKER };
-    const codeOf = (input: object) =>
-      forward(JSON.stringify(input), env, () => ({ state: "yes" }), 200).code;
-    assert.equal(codeOf(bash(repo, "ls")), 2);
-    // 道具の前でなければ、断るものが無い
-    assert.equal(codeOf({ hook_event_name: "Stop", cwd: repo }), 0);
-  });
-
-  it("プロセスの引数の秒数を、全体の締め切りにする", () => {
-    const { start, repo } = thread();
-    settings(repo, { PreToolUse: on("sleep 10", "Bash") });
-    assert.equal(runBridge(bash(repo, "ls"), start, "1").status, 2);
   });
 
   it("リポジトリの中で始めた手元の端末では、相手がどのリポジトリでも動かさない", () => {

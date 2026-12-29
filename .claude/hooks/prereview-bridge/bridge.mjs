@@ -206,6 +206,7 @@ function saysDeny(stdout) {
  * @returns {{ code: number, stdout: string, denied: boolean }}
  */
 function runHook({ command, timeout = DEFAULT_TIMEOUT }, raw, { cwd, env, until, guards }) {
+  const own = timeout * 1000;
   const left = Math.max(1, until - Date.now());
   const { status, error, stdout } = spawnSync("/bin/sh", ["-c", command], {
     cwd,
@@ -213,12 +214,13 @@ function runHook({ command, timeout = DEFAULT_TIMEOUT }, raw, { cwd, env, until,
     encoding: "utf8",
     input: raw,
     stdio: ["pipe", "pipe", "inherit"],
-    timeout: Math.min(timeout * 1000, left),
+    timeout: Math.min(own, left),
     maxBuffer: MAX_OUTPUT,
   });
   if (status === null) process.stderr.write(`prereview-bridge: ${command} が終わらなかった（${error}）\n`);
-  // プラグインの期限で打ち切られると、Claude Code は検査の途中でも道具を通すので、その前に断る
-  const cutOff = guards && status === null && Date.now() >= until;
+  // プラグインの期限で打ち切られると、Claude Code は検査の途中でも道具を通すので、その前に断る。
+  // 打ち切りは締め切りの時刻より 1 ミリ秒ほど早いことがあるので、時刻でなく、どちらの期限が効いたかで見る
+  const cutOff = guards && status === null && left <= own;
   const code = status === DENY || cutOff ? DENY : 0;
   return { code, stdout, denied: code === DENY || saysDeny(stdout) };
 }
