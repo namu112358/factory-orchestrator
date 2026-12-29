@@ -11,10 +11,10 @@ const PATH = "/api/accounts/acme/trunk";
 const AT = 1_800_000_000_000;
 
 const answer = (on: boolean, over: Record<string, boolean> = {}, row = {}, admin = true) => ({
-  admin,
   repositories: [
     {
       repository: "Acme/app",
+      admin,
       features: { queue: true, "merge-protection": on, "auto-merge": false, ...over },
       other_queue: null,
       changed_by: null,
@@ -77,7 +77,7 @@ describe("Trunk 向けの機能", () => {
     adminApi().on(`GET ${PATH}`, answer(false, { queue: false }, {}, false));
     await openAt("/");
     await waitFor(async () => expect((await section()).textContent).toContain("要りません"));
-    expect((await section()).textContent).toContain("管理する人だけ");
+    expect((await section()).textContent).toContain("Admin の権限を持つ人だけ");
     expect((await section()).textContent, "見本の台は shadow").toContain("チェックは付かず");
     expect((await protection()).getAttribute("aria-disabled")).toBe("true");
   });

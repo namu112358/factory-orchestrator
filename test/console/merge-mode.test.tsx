@@ -11,10 +11,10 @@ const PATH = "/api/accounts/acme/merge";
 const AT = 1_800_000_000_000;
 
 const answer = (row: Record<string, unknown> = {}, admin = true) => ({
-  admin,
   repositories: [
     {
       repository: "Acme/app",
+      admin,
       merge_mode: "hitl",
       changed_by: null,
       changed_at: null,
@@ -73,7 +73,7 @@ describe("Merge Mode", () => {
     await waitFor(async () =>
       expect((await section()).textContent).toContain("選ぶまで、慎重型として動きます"),
     );
-    expect((await section()).textContent).toContain("管理する人だけ");
+    expect((await section()).textContent).toContain("Admin の権限を持つ人だけ");
     const choice = await button("自律型（HOTL）");
     expect(choice.disabled || choice.getAttribute("aria-disabled") === "true").toBe(true);
   });

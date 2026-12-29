@@ -49,10 +49,10 @@ describe("Merge Mode を選ぶ", () => {
     await settle('{"BASE_BRANCH":"develop"}');
     const boss = await signIn("code-admin");
     expect(await shown(boss)).toEqual({
-      admin: true,
       repositories: [
         {
           repository: REPOSITORY,
+          admin: true,
           merge_mode: null,
           changed_by: null,
           changed_at: null,
@@ -81,7 +81,7 @@ describe("Merge Mode を選ぶ", () => {
   it("管理しない人は見るだけ。形の合わない要求・見ていないリポジトリ・古い画面からの要求は断る", async () => {
     const member = await signIn("code-a");
     expect((await put(member, "hotl")).status).toBe(403);
-    expect(await shown(member)).toMatchObject({ admin: false });
+    expect(await shown(member)).toMatchObject({ repositories: [{ admin: false }] });
     const boss = await signIn("code-admin");
     expect((await put(boss, "hootl")).status, "選べない型").toBe(400);
     expect((await put(boss, "hotl", null, "acme/unknown")).status).toBe(400);

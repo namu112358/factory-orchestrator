@@ -53,10 +53,10 @@ describe("Trunk 向けの機能を入・切する", () => {
     await settle('{"BASE_BRANCH":"develop"}');
     const boss = await signIn("code-admin");
     expect(await shown(boss)).toEqual({
-      admin: true,
       repositories: [
         {
           repository: REPOSITORY,
+          admin: true,
           features: { queue: false, "merge-protection": false, "auto-merge": false },
           other_queue: null,
           changed_by: null,
@@ -167,7 +167,7 @@ describe("Trunk 向けの機能を入・切する", () => {
   it("管理しない人は見るだけ。形の合わない要求・見ていないリポジトリは断る", async () => {
     const member = await signIn("code-a");
     expect((await put(member, true)).status).toBe(403);
-    expect(await shown(member)).toMatchObject({ admin: false });
+    expect(await shown(member)).toMatchObject({ repositories: [{ admin: false }] });
     const boss = await signIn("code-admin");
     expect((await put(boss, "true")).status).toBe(400);
     expect((await put(boss, true, { feature: "toString" })).status, "知らない機能").toBe(400);

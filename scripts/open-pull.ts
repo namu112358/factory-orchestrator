@@ -3,8 +3,8 @@
  *
  *   NODE_USE_ENV_PROXY=1 node --experimental-strip-types --no-warnings scripts/open-pull.ts --title "<題>" --body-file <一時のディレクトリの本文のファイル> [--base <下の層のブランチ>]
  *
- * 今のブランチを push してから流す。draft で作り、番号を標準出力に出す。鍵は、クラウドの環境ではプロキシがヘッダに足すので、
- * 環境変数 FACTORY_PULL_KEY は手元だけに要る。
+ * 今のブランチを push してから流す。draft で作り、番号を標準出力に出す。鍵は環境変数 FACTORY_PULL_KEY から渡す。無くても
+ * 流すのは、プロキシが鍵をヘッダに足す環境があるため。
  */
 import { realpathSync } from "node:fs";
 import { resolve } from "node:path";

@@ -380,6 +380,7 @@ describe("A. Mergify の門を縛る（.mergify.yml）", () => {
       "src/reconcile/approval-recheck.ts",
       "src/repository/repository.ts",
       "src/console/merge-mode-api.ts",
+      "src/console/managers.ts",
       "src/console/core/merge-mode.ts",
     ];
     const free = [

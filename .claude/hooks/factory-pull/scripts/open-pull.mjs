@@ -142,7 +142,7 @@ async function ask(args, env, ports) {
     try {
       const response = await ports.fetch(`${workerRoot(worker)}/r/${repository}/pull`, {
         method: "POST",
-        // クラウドの環境では、鍵はプロキシがヘッダに足す
+        // 鍵の環境変数が無くても送るのは、プロキシが鍵をヘッダに足す環境があるため
         headers: {
           "content-type": "application/json",
           ...(key ? { "x-factory-pull-key": key } : {}),

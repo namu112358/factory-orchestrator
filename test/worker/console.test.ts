@@ -489,11 +489,9 @@ describe("リポジトリの動かし方（mode）", () => {
     expect(denied.status).toBe(403);
     expect(await modeOf()).toBe("shadow");
     const seen = (await (await call(MODES, a)).json()) as {
-      admin: boolean;
-      repositories: unknown[];
+      repositories: { admin: boolean }[];
     };
-    expect(seen.admin).toBe(false);
-    expect(seen.repositories).toHaveLength(1);
+    expect(seen.repositories).toMatchObject([{ admin: false }]);
     const outsider = await signIn("code-outsider");
     expect((await call(MODES, outsider)).status, "入れないアカウント").toBe(403);
   });
