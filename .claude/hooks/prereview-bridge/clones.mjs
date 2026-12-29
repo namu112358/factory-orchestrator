@@ -119,7 +119,10 @@ function placeOf(from, to) {
 }
 
 /** gh・curl の相手の名前（`-R o/app`・`--repo=o/app`・`repos/o/app/…`・URL） */
-const NAMED = /(?:^|\s)(?:-R|--repo)[=\s]*(?:github\.com\/)?(?<flag>[\w.-]+\/[\w.-]+)|(?:^|[\s/])(?:repos|github\.com)\/(?<path>[\w.-]+\/[\w.-]+)/gu;
+const NAMED = [
+  /(?:^|\s)(?:-R|--repo)[=\s]*(?:github\.com\/)?(?<name>[\w.-]+\/[\w.-]+)/gu,
+  /(?:^|[\s/])(?:repos|github\.com)\/(?<name>[\w.-]+\/[\w.-]+)/gu,
+];
 /** 相手を、名前の形でなく受ける口 */
 const BY_ID = /^(?:graphql$|\/?repositories\/)/u;
 
@@ -153,7 +156,7 @@ function cloneOnly(dir) {
 function calledBy(words, here, outside, clones) {
   if (words.some((word) => BY_ID.test(word))) return null;
   const line = words.filter((word) => !/\s/u.test(word)).join(" ");
-  const names = [...line.matchAll(NAMED)].map(({ groups }) => groups?.flag ?? groups?.path ?? "");
+  const names = NAMED.flatMap((form) => [...line.matchAll(form)]).map(({ groups }) => groups?.name ?? "");
   if (names.length === 0 && outside) return null;
   return names.flatMap((name) => (named(name, here).length > 0 ? [] : named(name, clones)));
 }
