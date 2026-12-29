@@ -6,23 +6,16 @@
 import { spawnSync } from "node:child_process";
 import {
   existsSync,
-  readdirSync,
   readFileSync,
   realpathSync,
   renameSync,
   writeFileSync,
 } from "node:fs";
-import { basename, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
-const SETTINGS = ".claude/settings.json";
-/** Worker に聞かずに動かすリポジトリ（FACTORY_WORKER_URL の無い環境でも、開発の検査を効かせるため） */
-const OWN = "namu112358/factory-orchestrator";
-/** 直の URL と、クラウドのセッションの代理越しの URL。別のホストの、同じ名前のリポジトリを動かさない */
-const REMOTES = [
-  /^(?:https:\/\/(?:[^@/?#\\]*@)?github\.com\/|(?:ssh:\/\/)?git@github\.com[:/])(?<name>[\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/u,
-  /^http:\/\/(?:[^@/?#\\]*@)?127\.0\.0\.1:\d+\/git\/(?<name>[\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/u,
-];
+import { candidates, findClones, git, isOwn, SETTINGS } from "./clones.mjs";
+
 /** 積む PR のレビューでは、後ろに土台の commit が付くリポジトリがある */
 const HEAD = /head=([0-9a-f]{40})(?: base=[0-9a-f]{40})?\s*$/u;
 /** Worker の答えを覚えておく時間。確かめられなかったときも少し覚えるのは、道具を使うたびに待たせないため */
@@ -33,104 +26,12 @@ const ASK_LIMIT_MS = 7_000;
 const DENY = 2;
 /** settings.json に期限が無いときの、Claude Code の既定（秒） */
 const DEFAULT_TIMEOUT = 600;
+/** 出力が多いだけで、断る答えを打ち切らない */
+const MAX_OUTPUT = 64 * 1024 * 1024;
 
-/**
- * @param {string} dir
- * @param {string[]} args
- */
-function git(dir, args) {
-  const result = spawnSync("/usr/bin/git", args, { cwd: dir, encoding: "utf8" });
-  return result.status === 0 ? result.stdout.trim() : null;
-}
-
-/**
- * dir と、すぐ下の clone。道具を使うたびに走るので、clone でないディレクトリでは git を起こさない
- * @param {string} dir
- */
-const withChildren = (dir) => [
-  dir,
-  ...readdirSync(dir)
-    .map((name) => join(dir, name))
-    .filter((child) => existsSync(join(child, ".git"))),
-];
-
-/** @typedef {{ top: string, repository: string }} Clone */
+/** @typedef {import("./clones.mjs").Clone} Clone */
 /** @typedef {{ state: "yes" | "no" | "unknown", reason?: string }} Answer */
 /** @typedef {(repository: string, env: Record<string, string | undefined>) => Answer} Ask */
-
-/** @param {string} url */
-export function repositoryOf(url) {
-  for (const form of REMOTES) {
-    const name = form.exec(url)?.groups?.name;
-    if (name !== undefined) return name;
-  }
-  return null;
-}
-
-/**
- * @param {string} dir
- * @returns {Clone | null} dir が、settings.json のある GitHub の clone の中なら、その一番上
- */
-export function cloneAt(dir) {
-  const top = git(dir, ["rev-parse", "--show-toplevel"]);
-  if (top === null || !existsSync(join(top, SETTINGS))) return null;
-  const repository = repositoryOf(git(top, ["remote", "get-url", "origin"]) ?? "");
-  return repository === null ? null : { top, repository };
-}
-
-/**
- * スレッドは clone の 1 つ上で始まるので、すぐ下も探す
- * @param {string[]} starts
- * @returns {Clone[]} 今の場所に近い順
- */
-function findClones(starts) {
-  const found = new Map();
-  for (const dir of starts.filter((start) => existsSync(start)).flatMap(withChildren)) {
-    const clone = cloneAt(dir);
-    if (clone !== null && !found.has(clone.top)) found.set(clone.top, clone);
-  }
-  return [...found.values()];
-}
-
-/** @param {Clone} clone */
-const isOwn = ({ repository }) => repository.toLowerCase() === OWN;
-
-/**
- * この出来事が、その clone のものか。ほかのリポジトリの決まりで、関係の無い操作を断らないため。
- * シェルは読まず、場所かリポジトリの名前が出てくるかだけを見る。OWN のフックは、送る場所を自分で見分けるので、いつも動かす
- * @param {any} input
- * @param {Clone} clone
- */
-function concerns(input, clone) {
-  if (isOwn(clone)) return true;
-  const here = existsSync(input.cwd ?? "") ? git(input.cwd, ["rev-parse", "--show-toplevel"]) : null;
-  if (here === clone.top) return true;
-  const command = input.tool_input?.command;
-  // 場所の分からない出来事（clone の外での、コマンドでない道具や Stop）は、どの clone のものでもありうる
-  if (typeof command !== "string") return here === null;
-  const names = [basename(clone.top), clone.repository.split("/")[1]];
-  const words = command.toLowerCase().split(/[^\w.-]+/u);
-  return names.some((name) => words.includes(name.toLowerCase()));
-}
-
-/**
- * @param {any} input
- * @param {Clone[]} clones
- * @param {string | null} head
- * @returns {Clone[]} フックを動かす候補。同じリポジトリの clone がいくつもあれば、近い 1 つ
- */
-function candidates(input, clones, head) {
-  if (head !== null) {
-    const seen = clones.find(({ top }) => git(top, ["cat-file", "-e", `${head}^{commit}`]) !== null);
-    return seen === undefined ? [] : [seen];
-  }
-  const picked = new Map();
-  for (const clone of clones) {
-    const key = clone.repository.toLowerCase();
-    if (!picked.has(key) && concerns(input, clone)) picked.set(key, clone);
-  }
-  return [...picked.values()];
-}
 
 /** @type {Ask} */
 function askWorker(repository, env) {
@@ -231,6 +132,16 @@ function matches(matcher, input) {
 }
 
 /**
+ * 条件（if）や引数（args）を無視して動かすと、書いた人の意図と違うものが動く
+ * @param {any} hook
+ */
+function canRun({ type = "command", command, args, if: condition }) {
+  if (type === "command" && args === undefined && condition === undefined) return true;
+  process.stderr.write(`prereview-bridge: 代わりに動かせない形のフック（${type}: ${command}）\n`);
+  return false;
+}
+
+/**
  * @param {string} root
  * @param {any} input
  * @returns {{ command: string, timeout?: number }[]}
@@ -238,8 +149,21 @@ function matches(matcher, input) {
 function hooksFor(root, input) {
   const { hooks } = JSON.parse(readFileSync(join(root, SETTINGS), "utf8"));
   return (hooks?.[input.hook_event_name] ?? []).flatMap((/** @type {any} */ group) =>
-    matches(group.matcher, input) ? group.hooks : [],
+    matches(group.matcher, input) ? (group.hooks ?? []).filter(canRun) : [],
   );
+}
+
+/**
+ * @param {string} text
+ * @returns {any} JSON のオブジェクトでなければ null
+ */
+function parseObject(text) {
+  try {
+    const value = JSON.parse(text);
+    return typeof value === "object" ? value : null;
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -247,12 +171,8 @@ function hooksFor(root, input) {
  * @param {string} stdout
  */
 function saysDeny(stdout) {
-  try {
-    const { decision, hookSpecificOutput } = JSON.parse(stdout);
-    return decision === "block" || hookSpecificOutput?.permissionDecision === "deny";
-  } catch {
-    return false;
-  }
+  const said = parseObject(stdout);
+  return said?.decision === "block" || said?.hookSpecificOutput?.permissionDecision === "deny";
 }
 
 /**
@@ -269,39 +189,64 @@ function runHook({ command, timeout = DEFAULT_TIMEOUT }, raw, { cwd, env }) {
     input: raw,
     stdio: ["pipe", "pipe", "inherit"],
     timeout: timeout * 1000,
+    maxBuffer: MAX_OUTPUT,
   });
   if (status === null) process.stderr.write(`prereview-bridge: ${command} が終わらなかった（${error}）\n`);
   return { code: status === DENY ? DENY : 0, stdout, denied: status === DENY || saysDeny(stdout) };
 }
 
 /**
- * @param {Clone} clone
+ * フックごとの標準出力を 1 つにする。JSON を並べて出すと、Claude Code が読めずに、確認（ask）まで落とす
+ * @param {string[]} outputs
+ */
+function merge(outputs) {
+  const given = outputs.filter((output) => output.trim() !== "");
+  if (given.length < 2) return given[0] ?? "";
+  const parsed = given.map(parseObject).filter((value) => value !== null);
+  if (parsed.length === 0) return given.join("");
+  const specific = parsed.map((value) => value.hookSpecificOutput ?? {});
+  const asks = specific.find((value) => value.permissionDecision === "ask");
+  const context = specific.map((value) => value.additionalContext).filter(Boolean);
+  const hookSpecificOutput = {
+    ...Object.assign({}, ...specific, asks),
+    ...(context.length === 0 ? {} : { additionalContext: context.join("\n") }),
+  };
+  const all = Object.assign({}, ...parsed);
+  return JSON.stringify(specific.some((value) => Object.keys(value).length > 0) ? { ...all, hookSpecificOutput } : all);
+}
+
+/**
+ * @param {{ clone: Clone, hooks: { command: string, timeout?: number }[] }} target
  * @param {string} raw
  * @param {any} input
  * @param {Record<string, string | undefined>} env
  * @returns {{ code: number, stdout: string, denied: boolean }} 断るフックがあれば、残りを動かさず、その答えだけ
- *   （JSON を 2 つ並べて出すと、Claude Code が読めずに通してしまう）
  */
-function runHooks({ top }, raw, input, env) {
+function runHooks({ clone: { top }, hooks }, raw, input, env) {
   const cwd = existsSync(input.cwd ?? "") ? input.cwd : top;
   const place = { cwd, env: { ...env, CLAUDE_PROJECT_DIR: top } };
-  let stdout = "";
-  for (const hook of hooksFor(top, input)) {
+  const outputs = [];
+  for (const hook of hooks) {
     const result = runHook(hook, raw, place);
-    if (result.denied) return result;
-    stdout += result.stdout;
+    if (result.denied) {
+      process.stderr.write(
+        `（断ったのは ${top} のフック。ほかのリポジトリの push なら、\`cd <場所> && git push\` だけを 1 つのコマンドで流す）\n`,
+      );
+      return result;
+    }
+    outputs.push(result.stdout);
   }
-  return { code: 0, stdout, denied: false };
+  return { code: 0, stdout: merge(outputs), denied: false };
 }
 
 /**
- * 確かめられずに動かさなかったことを、push の前に Claude に伝える（終了コード 0 の標準エラーは、Claude に届かない）
+ * 動かせなかったことを、push の前に Claude に伝える（終了コード 0 の標準エラーは、Claude に届かない）
  * @param {any} input
  * @param {string[]} skipped
  */
 function notice(input, skipped) {
   if (skipped.length === 0) return "";
-  const text = `prereview-bridge: オーケストレーターが入っているかを確かめられないので、settings.json のフックを動かしていません（レビュー役の合否も残らない）: ${skipped.join("、")}`;
+  const text = `prereview-bridge: 次のリポジトリの settings.json のフックを動かしていません（レビュー役の合否も残らない）: ${skipped.join("、")}`;
   process.stderr.write(`${text}\n`);
   const pushes = input.hook_event_name === "PreToolUse" && /\bpush\b/u.test(String(input.tool_input?.command));
   if (!pushes) return "";
@@ -311,7 +256,7 @@ function notice(input, skipped) {
 }
 
 /**
- * この出来事のフックがあり、リポジトリのフックとしては動かない clone
+ * リポジトリのフックとしては動かない clone
  * @param {any} input
  * @param {Record<string, string | undefined>} env
  */
@@ -322,14 +267,31 @@ function targets(input, env) {
   if (found.length === 0 && head !== null) {
     process.stderr.write(`prereview-bridge: ${head.slice(0, 7)} を持つ clone が見つからない\n`);
   }
-  return found.filter(({ top }) => !runsRepositoryHooks(top, env) && hooksFor(top, input).length > 0);
+  return found.filter(({ top }) => !runsRepositoryHooks(top, env));
 }
 
-/** @param {Clone} clone */
-const explainDeny = ({ top }) =>
-  process.stderr.write(
-    `（断ったのは ${top} のフック。ほかのリポジトリの push なら、\`cd <場所> && git push\` だけを 1 つのコマンドで流す）\n`,
-  );
+/**
+ * 1 つの clone の settings.json が壊れていても、ほかの clone のフックは動かす
+ * @param {Clone} clone
+ * @param {any} input
+ * @param {Record<string, string | undefined>} env
+ * @param {Ask} ask
+ */
+function plan(clone, input, env, ask) {
+  /** @type {{ command: string, timeout?: number }[]} */
+  let hooks = [];
+  let broken;
+  try {
+    hooks = hooksFor(clone.top, input);
+  } catch (error) {
+    broken = `${SETTINGS} を読めない: ${error instanceof Error ? error.message : error}`;
+  }
+  if (hooks.length === 0 && broken === undefined) return { clone, hooks };
+  const { state, reason } = installed(clone, env, ask);
+  if (state === "yes") return { clone, hooks, skipped: broken };
+  const why = `オーケストレーターが入っているかを確かめられない: ${reason}`;
+  return { clone, hooks: [], skipped: state === "unknown" ? why : undefined };
+}
 
 /**
  * @param {string} raw フックの標準入力
@@ -339,19 +301,15 @@ const explainDeny = ({ top }) =>
  */
 export function forward(raw, env = process.env, ask = askWorker) {
   const input = JSON.parse(raw);
-  const found = targets(input, env).map((clone) => ({ clone, ...installed(clone, env, ask) }));
-  let stdout = "";
-  for (const { clone } of found.filter(({ state }) => state === "yes")) {
-    const result = runHooks(clone, raw, input, env);
-    if (result.denied) {
-      explainDeny(clone);
-      return result;
-    }
-    stdout += result.stdout;
+  const plans = targets(input, env).map((clone) => plan(clone, input, env, ask));
+  const outputs = [];
+  for (const target of plans) {
+    const result = runHooks(target, raw, input, env);
+    if (result.denied) return result;
+    outputs.push(result.stdout);
   }
-  const unknown = found.filter(({ state }) => state === "unknown");
-  const skipped = unknown.map(({ clone, reason }) => `${clone.repository}（${reason}）`);
-  return { code: 0, stdout: stdout || notice(input, skipped) };
+  const skipped = plans.flatMap(({ clone, skipped: why }) => (why ? [`${clone.repository}（${why}）`] : []));
+  return { code: 0, stdout: merge([...outputs, notice(input, skipped)]) };
 }
 
 async function main() {
