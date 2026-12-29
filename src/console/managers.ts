@@ -23,6 +23,26 @@ export async function managedBy(
   return (repository) => names.has(repository.toLowerCase());
 }
 
+/**
+ * アカウントの全部のリポジトリに効く、連携の設定（Slack など）を変えてよいか（docs/design/console.md の「連携」）。
+ * 台帳のどれかのリポジトリの Admin と、CONSOLE_ADMINS の人。台帳に無いリポジトリは数えない
+ */
+export async function managesAccount(
+  env: PortsEnv,
+  who: Session,
+  account: string,
+): Promise<boolean> {
+  if (isAdmin(env.CONSOLE_ADMINS, who.login)) return true;
+  const found = await env.DB.prepare(
+    `SELECT 1 FROM console_views v, json_each(v.admin_repositories) managed
+     JOIN repositories r ON lower(r.repository) = managed.value
+     WHERE v.id = ? AND v.account = ? LIMIT 1`,
+  )
+    .bind(who.view, account)
+    .first();
+  return found !== null;
+}
+
 /** 一覧に出す行と、リポジトリごとに変えてよいか */
 export const readManaged = <T>(
   env: PortsEnv,

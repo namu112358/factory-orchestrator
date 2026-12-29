@@ -179,6 +179,7 @@ const facts = (now: number): Row => [
     app_missing: [],
     claim_key: true,
     otlp_key: true,
+    slack_env: true,
     port_key: true,
     url: DEMO_WORKER,
     limits: {},
@@ -332,6 +333,7 @@ export function demoOutside(accessKey: object): (url: URL, sent?: string) => Res
     [`${GITHUB_API}/user/installations/1/repositories`]: {
       repositories: [...REPOSITORIES, UNREGISTERED].map((name) => ({ full_name: name })),
     },
+    "https://slack.com/api/auth.test": { ok: true, team: "Demo", user: "factory-acme" },
     "https://api.anthropic.com/v1/models": {
       data: [],
       has_more: false,
