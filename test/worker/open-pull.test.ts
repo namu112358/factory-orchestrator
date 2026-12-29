@@ -25,6 +25,12 @@ afterEach(() => {
 
 const REPO = FAKE_REPOSITORY;
 
+/** PR を作るトークンに求める範囲（1 つのリポジトリの、PR の書き込みと中身の読み取りだけ） */
+const PR_TOKEN = {
+  repositories: [REPO.split("/")[1]],
+  permissions: { pull_requests: "write", contents: "read" },
+};
+
 type Fake = {
   asked: string[];
   /** POST /pulls に送られた本文 */
@@ -279,12 +285,7 @@ describe("/done の pull_request", () => {
       outcome: "pr-created",
       pull_request: 77,
     });
-    expect(fake.minted).toEqual([
-      {
-        repositories: [REPO.split("/")[1]],
-        permissions: { pull_requests: "write", contents: "read" },
-      },
-    ]);
+    expect(fake.minted).toEqual([PR_TOKEN]);
     expect(fake.sent).toEqual([
       {
         title: "feat(director): 足す",
@@ -312,12 +313,7 @@ describe("/done の pull_request", () => {
     const response = await done(one, fake, body, token);
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({ done: true, pull_request: 77 });
-    expect(fake.minted).toEqual([
-      {
-        repositories: [REPO.split("/")[1]],
-        permissions: { pull_requests: "write", contents: "read" },
-      },
-    ]);
+    expect(fake.minted).toEqual([PR_TOKEN]);
   });
 
   it("GITHUB_PR_APP_ID を置かなくても、読み書きの App があれば /claim は app と答え、/done がその App で PR を作る", async () => {
@@ -428,13 +424,19 @@ describe("GitHub が PR を断った理由", () => {
   const said = "GitHub の答え: Validation Failed / PullRequest head invalid";
   const none = `PR を作れません（HTTP 422。同じブランチの開いた PR もありません）。${said}`;
 
+  /** 実装の回を取り、REFUSAL で断る GitHub に /done を送る口を返す */
+  async function refusedDone(issue: number) {
+    const f = await Factory.create("live");
+    const token = await claimed(f, issue);
+    const body = { issue, run: 1, outcome: "pr-created", pull_request: pull(issue) };
+    return async (opts: Parameters<typeof fakeGithub>[0]) =>
+      done(await appEnv(f), fakeGithub({ refusal: REFUSAL, ...opts }), body, token);
+  }
+
   it("422 で、開いた PR も無ければ、GitHub の文をログと /done の答えに入れる（トークンは入れない）", async () => {
     const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
-    const f = await Factory.create("live");
-    const token = await claimed(f, 4717);
-    const body = { issue: 4717, run: 1, outcome: "pr-created", pull_request: pull(4717) };
-    const fake = fakeGithub({ pulls: 422, open: [], refusal: REFUSAL });
-    const answer = await done(await appEnv(f), fake, body, token);
+    const send = await refusedDone(4717);
+    const answer = await send({ pulls: 422, open: [] });
     expect(answer.status).toBe(502);
     const shown = await answer.json();
     expect(shown).toMatchObject({ reason: "pr-create-failed", detail: none });
@@ -444,14 +446,9 @@ describe("GitHub が PR を断った理由", () => {
 
   it("422 のほかの断りと、開いた PR を読めないときも、GitHub の文を残す", async () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
-    const f = await Factory.create("live");
-    const token = await claimed(f, 4718);
-    const body = { issue: 4718, run: 1, outcome: "pr-created", pull_request: pull(4718) };
-    const detailOf = async (opts: Parameters<typeof fakeGithub>[0]) => {
-      const fake = fakeGithub({ refusal: REFUSAL, ...opts });
-      const answer = await done(await appEnv(f), fake, body, token);
-      return (await answer.json<{ detail: string }>()).detail;
-    };
+    const send = await refusedDone(4718);
+    const detailOf = async (opts: Parameters<typeof send>[0]) =>
+      (await (await send(opts)).json<{ detail: string }>()).detail;
     expect(await detailOf({ pulls: 403 })).toBe(`PR を作れません（HTTP 403）。${said}`);
     expect(await detailOf({ pulls: 422, unreadable: true })).toBe(
       `PR を作れません（HTTP 422。開いた PR を読めません（HTTP 500））。${said}`,
