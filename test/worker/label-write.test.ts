@@ -113,10 +113,10 @@ describe("ラベルを付けるかの切り替え", () => {
     await settle('{"BASE_BRANCH":"develop","ISSUE_LABEL_MODEL":"claude-sonnet-5-6"}');
     const boss = await signIn("code-admin");
     expect(await shown(boss)).toEqual({
-      admin: true,
       repositories: [
         {
           repository: REPOSITORY,
+          admin: true,
           mode: "shadow",
           write: null,
           model: "claude-sonnet-5-6",
@@ -151,8 +151,7 @@ describe("ラベルを付けるかの切り替え", () => {
     const member = await signIn("code-a");
     expect((await put(member, true)).status).toBe(403);
     expect(await shown(member)).toMatchObject({
-      admin: false,
-      repositories: [{ repository: REPOSITORY }],
+      repositories: [{ repository: REPOSITORY, admin: false }],
     });
     expect((await call(LABELS, await signIn("code-outsider"))).status).toBe(403);
     const boss = await signIn("code-admin");

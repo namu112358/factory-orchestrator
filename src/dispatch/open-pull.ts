@@ -1,6 +1,6 @@
 /**
  * `/done` の pull_request から、PR を作る App（core/open-pull.ts の prAppId・prAppKey）でdraft の PR を作る。
- * トークンは呼ぶたびに、Pull requests の書き込みだけに絞って作る（PR を作るのは 1 回の実装で 1 回なので、控えない）。
+ * トークンは呼ぶたびに、OPEN_PULL_PERMISSIONS だけに絞って作る（PR を作るのは 1 回の実装で 1 回なので、控えない）。
  */
 import type { GithubClient } from "../github/client.ts";
 import { accessTokenRequest } from "../github/core/app-token.ts";
@@ -18,6 +18,7 @@ import {
   prAppKey,
   type PrAppEnv,
   type PullRequestInput,
+  refusalText,
 } from "./core/open-pull.ts";
 import { assigned } from "./core/pull-people.ts";
 import type { Deps } from "./deps.ts";
@@ -174,14 +175,15 @@ async function findOpen(
 
 /** 作った PR の番号か、同じブランチの開いた PR の番号。どちらも無ければ理由の文 */
 async function madeOrOpen(
-  made: { status: number; json: unknown },
+  made: { status: number; json: unknown; refused?: unknown },
   c: Branch & { base: string },
 ): Promise<number | string> {
   const created = createdPullNumber(made.json);
   if (created !== null) return created;
-  if (made.status !== 422) return `PR を作れません（HTTP ${made.status}）`;
-  return (
-    (await findOpen(c, c.base)) ??
-    "PR を作れません（HTTP 422。同じブランチの開いた PR もありません）"
-  );
+  const refused = refusalText(made.refused);
+  const said = refused === "" ? "" : `。GitHub の答え: ${refused}`;
+  if (made.status !== 422) return `PR を作れません（HTTP ${made.status}）${said}`;
+  const open = await findOpen(c, c.base);
+  if (typeof open === "number") return open;
+  return `PR を作れません（HTTP 422。${open ?? "同じブランチの開いた PR もありません"}）${said}`;
 }

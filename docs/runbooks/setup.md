@@ -35,7 +35,7 @@ Worker を初めて配るまでに、人が用意するものです。配りそ�
 
 台帳で指すリポジトリは、行の `settings` に書きます（[add-repository.md](add-repository.md) の「台帳に足す」の 2）。環境の値で指すなら `WORKER_VAR_<名前>` に置きます。値の形と、`none` にする前に読む注意は [naming.md](../design/naming.md) にあります。
 
-SonarQube Cloud・Socket は、切る値がありません。そのリポジトリの PR に実際に付いたものだけを待つので、入れていなければ何もしなくて済みます。
+SonarQube Cloud・Socket・Codacy・CodeScene は、切る値がありません。そのリポジトリの PR に実際に付いたものだけを待つので、入れていなければ何もしなくて済みます。
 
 ### 任意
 
@@ -132,7 +132,7 @@ Sub issues は、閉じた親の Issue に開いた子が足されたときに�
   - App に権限が無い・トークンを作れないときは、理由を Worker のログに出して `GITHUB_WRITE_TOKEN` に倒します。
   - GitHub に書く資格は、App の 2 つか `GITHUB_WRITE_TOKEN` のどちらかがあれば配れます（どちらも無ければ、配りが止まり、`GET /state` の `missingEnv` の `required` に App の名前が出ます）。配りが見るのは値があるかだけで、App に書き込みの権限があるかは見ません。`GITHUB_WRITE_TOKEN` を外すのは、App の名前で書かれたのを Issue で確かめてからにします（外した後に App で書けないと、書き込みは再試行の末に捨てられます）。外すと、`update-branch` も App で書くので、Contents の書き込みが要ります。
   - 権限を足したら、App を入れたアカウントで、増えた権限を承認します（承認するまで、インストールの権限は前のまま）。
-- 読み書きの App があれば、AI の PR もその App が作ります（App には Pull requests の Read and write が要ります）。`GITHUB_PR_APP_ID` は置きません。秘密鍵は `GITHUB_APP_PRIVATE_KEY` を使います。
+- 読み書きの App があれば、AI の PR もその App が作ります（App には Pull requests の Read and write と Contents の Read-only が要ります）。`GITHUB_PR_APP_ID` は置きません。秘密鍵は `GITHUB_APP_PRIVATE_KEY` を使います。
   - **Pull requests を Read-only にした App を置いている Worker は、配る前に Read and write に上げ、増えた権限を承認します。** `GITHUB_APP_ID` と秘密鍵があれば、オーケストレーターは `/claim` で PR を App に任せると答えます。権限が無いと `/done` が 502 になり、Routine は自分で PR を作らないので、実装の回が失敗で終わります（`GITHUB_WRITE_TOKEN` には倒れません）。
   - PR の作者は `<App の slug>[bot]` になります。見るリポジトリの `.mergify.yml` の `author=` は、この名前に合わせます。Mergify が自動でマージするのは bot の PR と持ち主の PR だけです（持ち主の PR は `.mergify.yml` の `owner` の列に入ります。次の行の Approve が要る変更に当たる持ち主の PR は、自分では入らず、持ち主が `@mergifyio queue` とコメントすると入ります）。
   - bot の PR が `.github/CODEOWNERS` のパスに当たるか、チェック `merge-approval`（変更の区分。`docs/jobs/classify.md`）が成功でないと、Mergify は持ち主の Approve の後にだけ列に入れます（`.mergify.yml` の `default`）。Approve の後に積んだ commit で Approve を消すのは GitHub の側なので、持ち主が main の ruleset（Settings → Rules → Rulesets）に「Require a pull request before merging」を足し、必要な Approve を 0 にして「Dismiss stale pull request approvals when new commits are pushed」だけを有効にします（0 にするのは、持ち主の PR を止めないため。Mergify は bypass の exempt なので、どちらにしてもこの規則でマージを止められません）。
@@ -140,7 +140,7 @@ Sub issues は、閉じた親の Issue に開いた子が足されたときに�
   - PR を別の App に作らせるときだけ、`GITHUB_PR_APP_ID`（変数）に、その App の ID を置きます。
   - 別の App にするなら、`GITHUB_PR_APP_PRIVATE_KEY`（秘密の値）も置きます。
   - Routine は、GitHub への呼び出しの資格をクラウドの中継が持ち主のものに差し替えるので、自分で PR を作ると作者が持ち主になります。持ち主は自分の PR を Code Owner として Approve できません。置くと、Routine は push だけして、オーケストレーターがこの App で draft の PR を作ります（作者は `<App の slug>[bot]`）。
-  - 別の App にするときは、Repository permissions は Pull requests の Read and write だけにし、Webhook は Active を外して作り、オーケストレーターが PR を作るリポジトリにだけ入れます。分けると、PR を作る鍵が漏れても PR を作れるだけで済みます（トークンは、どちらの形でも使うたびに使い道の権限に絞って作る）。
+  - 別の App にするときは、Repository permissions は Pull requests の Read and write と Contents の Read-only だけにし（Contents が無いと、トークンを作れず、`/done` が 502 になる。前に Pull requests だけで作った App は、配る前に足し、増えた権限を承認する）、Webhook は Active を外して作り、オーケストレーターが PR を作るリポジトリにだけ入れます。分けると、PR を作る鍵が漏れても、コードを読めて PR を作れるだけで済みます（トークンは、どちらの形でも使うたびに使い道の権限に絞って作る）。
 - `GITHUB_READ_TOKEN` は、公開のリポジトリなら Issues・Pull requests の read で足ります。リポジトリの Webhooks の read を足すと、オーケストレーターが書けない状態から戻ったときに、落とした Webhook の配達を数えます（無ければ `/state` の `catchUp.last.unreadable` が `forbidden`。`docs/design/director.md`）。Webhook を GitHub App で受けているときは、App の Webhook の配達を App の JWT で読むので、この権限が無くても数えます（App の Webhook の URL が受け口の `/github` を指していること）。
 - `ROUTINE_FIRE_PORTS_<ログイン名>` の形は `docs/design/routines.md` にあります。
 
@@ -170,29 +170,13 @@ Sub issues は、閉じた親の Issue に開いた子が足されたときに�
 
 リポジトリの `.claude/settings.json`（`extraKnownMarketplaces`・`enabledPlugins`）で有効にする形にはしません。クラウドのセッションは、信頼を確かめる画面を出せないので、リポジトリが指す配布元を足さないためです（[公式の説明](https://code.claude.com/docs/en/plugins/loading)）。手元でも、入れる操作が人ごとに要ります。
 
-1. 自分だけで試すなら、`(cd .claude/hooks/factory-pull && zip -r /tmp/factory-pull.zip .)` を流し、上と同じ画面で zip を上げます。前に上げたものがあれば、先に消します。
-2. 組織に配るなら、Owner が [Organization settings > Claude Code > Managed settings](https://claude.ai/admin-settings/claude-code) に次を足します（今ある設定に混ぜる）。Team では、組織の全員の手元の端末とクラウドのセッションに効きます（プロジェクトのスレッドに入るかは、配った後に `claude plugin list` で確かめる。入らなければ、1 の zip を Owner が [Plugins & skills](https://claude.ai/admin-settings/skills?tab=inventory) に上げる）。`ref` は、`GET /installed` の入った版（0.21.0 より後）のタグにします。0.21.0 までのプラグインは、どのリポジトリでも止めます。main にすると、マージした変更が、試さないまま全員のセッションで動きます。上げるときは、`ref` を書き換えます。`autoUpdate` は、書き換えた版を手元の端末にも入れ直させるためです。
+1. 版のタグを checkout し、`(cd .claude/hooks/factory-pull && zip -r /tmp/factory-pull.zip .)` で zip を作ります。0.21.0 までのプラグインは、入っていないリポジトリでも止めるので配りません。
+2. 組織に配るなら、Owner が [Plugins & skills](https://claude.ai/admin-settings/skills?tab=inventory) の Add > Upload a plugin で zip を上げ、行のメニューの Default access を Required（全員に入り、外せない）か Installed by default（外せる）にします。上げ直すときは、行のメニューの Upload new version です。自分だけで試すなら、上と同じ画面で zip を上げます。自分に入れたものは、組織に配る前に[自分のプラグイン](https://claude.ai/customize/plugins/yours)から消します。
 
-   ```json
-   {
-     "extraKnownMarketplaces": {
-       "factory": {
-         "source": {
-           "source": "github",
-           "repo": "namu112358/factory-orchestrator",
-           "ref": "<版のタグ>",
-           "sparsePaths": [".claude-plugin", ".claude/hooks/factory-pull"]
-         },
-         "autoUpdate": true
-       }
-     },
-     "enabledPlugins": { "factory-pull@factory": true }
-   }
-   ```
+   管理設定（`extraKnownMarketplaces`・`enabledPlugins`）では配りません。プロジェクトのスレッドに届くと公式の文書に書かれていないためです。claude.ai に上げたプラグインは、スレッドの始まりに入ります（[公式の説明](https://code.claude.com/docs/en/plugins/loading)）。claude.ai の「Sync from GitHub」も、非公開のリポジトリしか受けないので使いません（[公式の条件](https://claude.com/docs/plugins/org-sync)）。
 
-   claude.ai の「Sync from GitHub」は使いません。非公開のリポジトリしか受けないためです（[公式の条件](https://claude.com/docs/plugins/org-sync)）。
-
-3. 環境ごとに、下の「人と進めるセッションを、自動の回とそろえる」の 1 と 2 の鍵と値を置きます。鍵は Worker ごとに分けます。環境を使える人は全員、その Worker の台帳にあるリポジトリすべてに draft の PR を作れます。Worker は、だれが頼んだかを確かめません。
+3. 環境ごとに、下の「人と進めるセッションを、自動の回とそろえる」の 1 と 2 の鍵と値を置きます。鍵は、どの環境でも同じ値です。環境を使える人は全員、その鍵を読め、この鍵を置いた Worker の台帳にあるリポジトリすべてに draft の PR を作れます。Worker は、だれが頼んだかを確かめません。
+4. 新しいスレッドで `claude plugin list` に `factory-pull@synced` が loaded と出ることと、小さな PR の作者が bot になることを確かめます。GitHub のコネクタのような `gh` を使わない作り方は、フックでは止まりません。
 
 ## OTLP の受け口を使う（持ち主の作業）
 
@@ -219,11 +203,14 @@ Sub issues は、閉じた親の Issue に開いた子が足されたときに�
 
 PR の作者を bot にし、費用を PR ごとに見られるようにします（理由は [worker.md](../design/worker.md) の「`POST /pull`」）。上の「OTLP の受け口を使う」が済んでいることが前提です。
 
-1. 鍵を作り（`openssl rand -base64 32`）、Worker の GitHub の環境の Secrets に `WORKER_SECRET_SESSION_PULL_KEY` で置いて、配ります。
+1. 鍵を 1 つ作り（`openssl rand -base64 32`）、すべての Worker の GitHub の環境の Secrets に、同じ値を `WORKER_SECRET_SESSION_PULL_KEY` で置いて、配ります（Variables に置くと、公開のログに出ます）。GitHub の Secrets は読み出せないので、値はパスワードの管理の道具に控えます（後で足す Worker や環境にも同じ値を置くため）。同じ値にするのは、環境の作り方をそろえ、鍵の足りない環境から人の名義の PR が出るのを無くすためです（理由は [worker.md](../design/worker.md) の「`POST /pull`」）。
 2. このリポジトリのプロジェクトだけが使うクラウドの環境を作ります。既定の環境に置くと、ほかの仕事のセッションの記録まで届きます。
    - 環境変数: `FACTORY_WORKER_URL` と、「OTLP の受け口を使う」の表の値（`OTEL_RESOURCE_ATTRIBUTES` は置かない）・`OTEL_EXPORTER_OTLP_HEADERS`。
    - ネットワークの許可: Worker のホスト。
-   - ネットワークの秘密の値（Worker のホスト）: `X-Factory-Pull-Key` に 1 の鍵（頭の `Bearer` は消す）。同じホストに 2 つ置くと 1 つしか付かないので、これだけにします。
+   - 環境変数 `FACTORY_PULL_KEY`: 1 の鍵。
+   - 前の手順で、ネットワークの秘密の値（Worker のホスト）に `X-Factory-Pull-Key` を置いた環境では、それを消します。環境変数とどちらが届くかを確かめていないためです。
 3. プロジェクトの設定の Environment で、その環境を選びます。新しいスレッドから効きます。
 4. 手元の Claude Code には、同じ環境変数と `FACTORY_PULL_KEY`・`OTEL_EXPORTER_OTLP_HEADERS`（`Authorization=Bearer <OTLP_KEY>`）を、リポジトリの外（シェルの設定など）に置きます。
 5. 新しいスレッドで小さな PR を作り、作者が bot になることと、`queries/session-costs.sql` に PR の行が出ることを確かめます。作業の種類は、セッションが `AGENTS.md` のとおりに自分で伝えるので、足す設定はありません。
+
+鍵を替えるとき（漏れたときなど）は、すべての Worker の GitHub の環境の Secrets を替えて配り、終わったらすぐに、すべてのクラウドの環境の `FACTORY_PULL_KEY`（まだネットワークの秘密の値で置いている環境は、上の 2 のとおり環境変数に移す）と、手元の Claude Code の値を替えます。Worker は 1 つずつ配られ、鍵は 1 つしか受けないので、替え終わるまでの間と、替える前に始まったスレッドでは、bot の名義で PR を作れません（401）。401 のセッションは自分で gh に切り替え、人の名義の PR を出すので、動いているスレッドには、替える前に、終わるまで PR を作らないよう伝えます。

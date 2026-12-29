@@ -16,13 +16,13 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 import { bindingsOf, type WorkerBinding } from "../src/repository/core/env-bindings.ts";
+import type { EnvName } from "../src/repository/core/env-name.ts";
 import {
   checkPlacement,
   displayEnvName,
   ENV_NAMES,
   envNameRow,
   githubPlace,
-  type EnvName,
   type ProvidedNames,
 } from "../src/repository/core/env-names.ts";
 import { PORTS_BY_LOGIN, SECRET_PREFIX } from "./ports-by-login.ts";

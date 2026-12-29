@@ -67,7 +67,7 @@ export const labelGuideOf = async (env: Env): Promise<string> =>
   withInstructions(ASSESS_GUIDE, await labelInstructionsOf(env));
 
 /** 影では書くトークンを置いていないことがあるので、読むトークンで読む */
-async function readerOf(env: Env, d: Deps) {
+export async function readerOf(env: Env, d: Deps) {
   const token = (await readToken(env, d.fetch, d.now())) ?? (await writeTokenFor(env, d, "issue"));
   if (token === undefined) throw new Error("GitHub を読むトークンがありません");
   return writeClient(env, token, d);

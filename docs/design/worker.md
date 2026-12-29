@@ -38,7 +38,7 @@ Worker が外に見せる口（道）と、オーケストレーターから外�
 - 受けた出来事のうち番の出来事に直せるもの（`src/github/core/github.ts` の `toTurnEvent`・`src/ingest/core/signal.ts` の `signalToTurnEvent`）は、出来事・知らせを D1 に書いた後で、オーケストレーターへ直に渡します（Issue #249。D1 に書けなくても渡す。`docs/design/director.md` の「D1 に書けないとき」）。配送の ID は、GitHub は `X-GitHub-Delivery`、知らせは `signal:<乱数>` です。
 - 他人が番を動かせないよう、次のものは番の出来事にしません（#62）: fork から出た PR の出来事・チェック（PR の頭と元のリポジトリが違う）、書き込みの権限の無い人の「変更を求める」レビュー（Pullfrog の `pullfrog[bot]` は数える。`author_association` が `OWNER`・`MEMBER`・`COLLABORATOR` でない書き手は、受け口が GitHub に書き込みの権限を聞き（`GET /repos/{owner}/{repo}/collaborators/{username}/permission`。読み取りのトークン `GITHUB_READ_TOKEN` を使い、答えはオーケストレーターが人ごとに 1 時間覚える）、`write` 以上なら数える。聞けなかったときは数えず、`github_events.permission_check` を `unverified` にする。#118。答え待ちの Issue への答えのコメントも同じく聞く。ただし聞けなかった答えは、オーケストレーターが見直しのたびに聞き直し、権限があれば後で答えとして数える。#782）、対象の commit が PR の頭でないレビュー。
 - `author_association` で数えず `unverified`（聞けなかった）になったレビューは、GitHub の画面から送り直しても数え直しません（同じ配送の ID は重複として捨てる）。新しいレビューで出し直してください（#118）。
-- マージせずに閉じた PR は `pr-closed`、CI か Pullfrog の合否が `cancelled`・`action_required` で終わったチェックは `check-halted` にし、見直しの合図にします。見直しは、PR が閉じた・チェックが止まったことを今の姿で読み、人待ちにして `state:needs-help` を書きます（レビューの起こし直しは起動しない）。`neutral`・`skipped` は直しません（失敗ではなく、通ってもいないので Mergify は入れない。レビュー待ちの期限で起こし直した後、人待ちになる）。
+- マージせずに閉じた PR は `pr-closed`、CI か Pullfrog の合否が `cancelled`・`action_required` で終わったチェックは `check-halted` にし、見直しの合図にします（Codacy の `action_required` は、直せば通る指摘なので `ci-failed`。`GATE_CHECKS` の `failsWith`）。見直しは、PR が閉じた・チェックが止まったことを今の姿で読み、人待ちにして `state:needs-help` を書きます（レビューの起こし直しは起動しない）。`neutral`・`skipped` は直しません（失敗ではなく、通ってもいないので Mergify は入れない。レビュー待ちの期限で起こし直した後、人待ちになる）。
 - オーケストレーターへ渡せなかったら、受け箱（`director_inbox`）に「渡せていない」（`forwarded_at` が NULL）行を入れて 500 を返します。同じ配送の ID が送り直されたら、重複として 200 を返しつつ、オーケストレーターへ渡し直します。送り直しが来なくても、毎時の Cron（`scheduled`）が、受けた順に渡し直します。オーケストレーターは配送の ID で重複を捨てるので、渡し直しても状態は 2 回変わりません。
 - 毎時の渡し直しは、1 つ渡せなくても止めずに次へ進みます。失敗した行は失敗の回数（`attempts`）と理由（`last_error`）を数え、5 回（`src/d1/core/retry.ts`）続いたら飛ばして印（`skipped_at`）を付けます。100 行ずつ読み進め、1 回に試すのは 1000 行までです（残りは次の回）。
 - 受け口が断ったリクエスト（4xx）は、`rejected_requests`（`migrations/0007_rejections.sql`。口 `otlp-traces` は `0009_rejections_traces.sql`、口 `owner` は `0013_rejections_owner.sql` で足した）に、1 分ごと・口・メソッド・状態・理由（`no-key`・`bad-key`・`bad-signature`・`bad-body`・`bad-type`・`too-large` など。`src/ingest/core/rejection.ts`）・鍵の来方（専用のヘッダ・`Authorization: Bearer`・それ以外・無し）ごとの数として残します。ヘッダ・鍵・本文・クエリ・IP・User-Agent の値は残さず、書き込みに失敗しても応答は変えません。内訳は `queries/rejections.sql` で見ます（テストは `test/worker/rejections.test.ts`）。
@@ -165,7 +165,7 @@ PR が持ち主の Approve を待つか（[classify.md](../jobs/classify.md)）�
 決まりをすべて満たし、`.mergify.yml` の `auto_merge_conditions` にも合う PR に、App が `/trunk merge` とコメントし、Trunk の列に入れます（`src/dispatch/trunk-enqueue.ts`）。リポジトリの設定 `TRUNK_AUTO_MERGE` と `TRUNK_MERGE_PROTECTION` が `true` で、`MERGE_QUEUE_CHECK` を `none` にしたときだけ動きます。Trunk は PR に列のチェックを付けないので `none` にし、既定（Mergify の列）のままなら、2 つの列に入れないように動きません。
 
 - API でなくコメントにしたのは、API の鍵が Trunk の組織の全部のリポジトリに効くためです。Trunk は、許していない bot のコメントを断るので、先に Trunk の組織の設定の Bots で、この App の bot を許します（組織の管理者だけができる）。
-- 頼むのは、頭の commit ごとに 1 回だけです。人が列から外した・列のテストで落ちた PR を、同じ commit のまま入れ直さないためです。もう一度入れるときは、人が `/trunk merge` と書くか、commit を足します。commit を足しても入れたくない PR は、draft にするか、決まりで止めます。
+- 頼むのは、頭の commit ごとに 1 回だけです。人が列から外した・列のテストで落ちた PR を、同じ commit のまま入れ直さないためです。もう一度入れるときは、人が `/trunk merge` と書くか、commit を足します。commit を足しても入れたくない PR は、draft にするか、決まりで止めます（会話で進めた bot の PR は、draft でも検査が通ると Ready になるので、`next:human` を付ける。`docs/design/director.md` の Issue #1596）。
 - 頭の commit がほぼ同時に 2 回判定されると、コメントが 2 つ付くことがあります。その後は増えません。bot を許す前に断られた PR も、同じ commit では頼み直さないので、許した後に人が `/trunk merge` と書きます。
 - 書く直前に、判定した commit のまま開いているかを確かめます。その後の push で、`auto_merge_conditions` にだけある条件から外れることは止められないので、必ず守る条件は `merge_protections` に書きます。
 - 入れた後に決まりを満たさなくなった PR を止めるのは、Trunk の側です（必須チェックに `Trunk Merge Protection` を入れておく）。
@@ -200,6 +200,22 @@ Issue が作られると、受け口がラベル付けのキュー（`routines-m
 - **1 つの回で決めるのは 1 度だけ**です。答えを待つ間に同じ `/done` が重なったら、後のほうは聞かずに待ち、先に決めた見立てを使います。別々に聞くと、記録と、確定した見立てが食い違うためです。
 - **「記録だけ」のリポジトリでは採らず、食い違いを残すだけ**です。Claude API の見立てを GitHub に出さないと決めたリポジトリで、ラベルが変わらないようにするためです。
 - **記録**は D1 の `label_reviews`（回ごとに 1 行）で、両方の見立て・採ったもの・取れなかった理由です。管理画面の「ラベル付け」に出ます。
+
+## PR の危なさの判定（Claude API）
+
+PR の中身を読んで危なさを分ける役を、リポジトリごとのワークフローに置くと、そのキーの月の上限か失効だけで判定が丸ごと止まります。そこで、キーを何本も持てる本体の Worker でも同じ基準で判定します（`src/dispatch/pull-risk.ts`）。**今は D1 に残すだけで、PR には何も書きません。** 今の判定との食い違いを `queries/pull-risk.sql` で見てから、切り替えるかを持ち主が決めます。
+
+- **基準は、対象のリポジトリの `.github/risk/criteria.md`** です。このファイルが既定のブランチにあるリポジトリだけを判定し、ほかに設定はありません。基準と `CODEOWNERS` は PR の向き先の版を読むので、PR の側で書き換えても、その PR の判定には効きません。
+- **判定するのは、既定のブランチに向いた draft でない PR の、頭の commit ごと**です。公開のリポジトリに基準のファイルを置くと、だれの PR でも費用がかかります。
+- **Claude に聞く判定の回数と費用に上限があります。** push の多い日に、同じキーを使う Issue のラベル付けまで止めないためです。1 日の上限 `PULL_RISK_RUNS_PER_DAY`（既定 30。日本時間の 0 時から、同じ D1 に書く Worker とリポジトリの合計）と、1 つの PR の上限 `PULL_RISK_RUNS_PER_PULL`（既定 5）で、失敗して聞き直した分も 1 回と数えます（1 回の判定の中の問いは、ファイルを読む分を含めて、キー 1 本につき 6 回まで）。日をまたいで聞き直した commit は、前の日の分も今日に数えます（費用も同じ）。上限に達した commit は、段の無い行に `daily-cap` か `pull-cap` と残し、日が替わっても自分からは聞き直しません（次の push で判定する）。値は GitHub の環境に `WORKER_VAR_<名前>` で置きます。読めない値は既定です。
+- **1 日の費用の上限は `PULL_RISK_USD_PER_DAY`**（既定 20 ドル）です。回数だけでは、大きな PR が続く日に費用が膨らみ、キーの月の上限に達して、判定もラベル付けも止まるためです。聞く前に、使いうる分を多めに見積もって取り置き（1 回 4〜6 ドル余り）、足すと上限を超えるなら聞かずに `daily-cap` と残します。聞き終わったら、かかった額に直します。このため、続けて push すると、使った額が上限より少なくても止まることがあります。答えが届かず費用が分からないときは、取り置いた額のままにします。取り置いた額を超えうるのは、途中でキーを替えて聞き直した回と、大きな差分で最後まで読み続けた回（最後の問いで道具を止めると、キャッシュが効かず、全体を書き直す単価になる）です。その分だけ、上限を数ドル超えることがあります。見積もりをこれに合わせないのは、ふつうの回まで多く取り置き、1 日に聞ける回数が減るためです。費用は単価（`src/dispatch/core/pull-risk-caps.ts`）からの計算で、`cost_micros` に残します。
+- **読み切れない・目的が分からない・答えの形が合わないものは severe** にします。差分は切り詰めません。残りを読まないまま「危なくない」と答えるのを避けるためです。
+- **critical・severe は、後の commit でも下げません。** push のたびに聞き直すと、答えの揺れで、いつか軽い段が出るためです。続けて push すると判定が重なるので、先の commit が後から重い段になったときも、判定を始めた順（`asked_at`）で、後の commit に当て直します。
+- **moderate は Claude に選ばせません。** 持ち主のいるファイル（`CODEOWNERS`）を変えるかで決まるためです。
+- **道具は、向き先のブランチのファイルを読む `read_file` だけ**です。PR の中の指示に従ってしまっても、起きるのは違う段が残ることまでです。
+- **依存の更新と版の PR は判定しません。** 中身を読まずに決まり、Claude が止まっても困らないので、今の所に残します。
+- **理由の文も残します**（`pull_risk_runs.reasons`）。ほかの記録と違って PR の中身を含みえますが、無いと、食い違ったときにどちらが正しいかを人が見られません。
+- 失敗の扱いは、Issue のラベル付けと同じです。どのキーも使えなければ `result` に理由が残ります。キューもラベル付けと同じものを使います（足すと、配る前に人がキューを作ることになる）。
 
 ## `POST /claim`・`POST /done`
 
@@ -240,7 +256,7 @@ Issue が作られると、受け口がラベル付けのキュー（`routines-m
 
 `/done` の `outcome` は、`src/flow/core/flow.json` の `ends` のうち `by` が `routine` のもので、回を取ったときの仕事が受けるもの（`jobs`）です。答えは 200 の `{ "done": true, "issue": 7, "run": 2, "outcome": "..." }` で、同じ `/done` を 2 回受けても答えも台帳も同じです。合言葉が合わなければ 401、回が古い（期限切れで出し直した後など）か前に違う終わり方を受けていれば 409、本文の形が合わなければ 400 です。
 
-`pr-created` の `/done` は、任意の `pull_request`（`{ "head": "<ブランチ>", "title": "<題>", "body": "<本文>", "evidence": "<任意。証拠の HTML>" }`）を受けます。受けたら Worker が、ブランチが設定の形でその Issue に戻るか（違えば 400）と、合言葉と回（何も書かずに。オーケストレーターの `checkDone`）を確かめてから、PR を作る App のトークン（Pull requests の書き込みとこのリポジトリだけに絞る）で draft の PR を作り、終わりを受けます。答えには作った PR の番号（`pull_request`）が足されます。同じブランチの PR がもう開いていれば、その PR を作ったものとします。作れなければ 502（`reason` が `pr-create-failed`）で、終わりは受けません。`evidence` があれば、PR を作った後に、同じ App で PR の Artifacts に置きます。Worker が置くのは、PR ができるのが `/done` の中で、`/done` の後の Routine の書き込みはフックに断られるためです。長すぎる `evidence` は、縮めて送り直せるように、PR を作る前に 400（`reason` が `evidence-too-long`）で断ります。GitHub は、作ったばかりの PR に一時的に 500 を返すことがあるので、2 回まで置き直します。それでも置けなかったときは終わりを受け、結果（`placed`・`failed`）を答えの `evidence` に入れます。commit には結びません（結ぶと、次の push の後に GitHub の既定の一覧から外れる）。前に受けた終わりの呼び直しは、PR を作らずに通します。Routine が自分で PR を作ると、クラウドの中継が GitHub への資格を持ち主のものに差し替えるので、作者が持ち主になります（持ち主は Code Owner として Approve できない）。
+`pr-created` の `/done` は、任意の `pull_request`（`{ "head": "<ブランチ>", "title": "<題>", "body": "<本文>", "evidence": "<任意。証拠の HTML>" }`）を受けます。受けたら Worker が、ブランチが設定の形でその Issue に戻るか（違えば 400）と、合言葉と回（何も書かずに。オーケストレーターの `checkDone`）を確かめてから、PR を作る App のトークン（Pull requests の書き込みと Contents の読み取り、このリポジトリだけに絞る。Contents は、非公開のリポジトリで、PR にするブランチを GitHub が見つけるのに要ると見ている）で draft の PR を作り、終わりを受けます。答えには作った PR の番号（`pull_request`）が足されます。同じブランチの PR がもう開いていれば、その PR を作ったものとします。作れなければ 502（`reason` が `pr-create-failed`）で、終わりは受けません。答えの `detail` とログには、GitHub が断った文（`message` と `errors`）を、長さに上限を付けて入れます。`evidence` があれば、PR を作った後に、同じ App で PR の Artifacts に置きます。Worker が置くのは、PR ができるのが `/done` の中で、`/done` の後の Routine の書き込みはフックに断られるためです。長すぎる `evidence` は、縮めて送り直せるように、PR を作る前に 400（`reason` が `evidence-too-long`）で断ります。GitHub は、作ったばかりの PR に一時的に 500 を返すことがあるので、2 回まで置き直します。それでも置けなかったときは終わりを受け、結果（`placed`・`failed`）を答えの `evidence` に入れます。commit には結びません（結ぶと、次の push の後に GitHub の既定の一覧から外れる）。前に受けた終わりの呼び直しは、PR を作らずに通します。Routine が自分で PR を作ると、クラウドの中継が GitHub への資格を持ち主のものに差し替えるので、作者が持ち主になります（持ち主は Code Owner として Approve できない）。
 
 ## `POST /owner`（古い回のセッションが降りる。Issue #65）
 
@@ -257,6 +273,7 @@ Issue が作られると、受け口がラベル付けのキュー（`routines-m
 人と進めるセッションが gh で PR を作ると、作者が持ち主になります。持ち主は自分の PR を Approve できないので、守りに関わる変更（`.github/CODEOWNERS` のパス・人を待つ区分）は、持ち主が `@mergifyio queue` とコメントするまで止まります。自動の回と同じ App に作らせると、Approve で進められます。
 
 - 鍵は `X-Factory-Pull-Key`（`SESSION_PULL_KEY`）だけで受けます。置いていなければすべて断ります。`/claim` の札は回ごとのものなので使えず、`ROUTINE_CLAIM_KEY` を使い回すと、PR を作るだけの鍵で回まで取れてしまいます。
+- 鍵の値は、すべての Worker と環境で同じにします（Issue #1561）。Worker ごとに分けていたときは、鍵の足りない環境から人の名義の PR が出続けました。引き受けるのは、1 つの環境から漏れると、どの Worker の台帳のリポジトリにも draft の PR を作れることと、替えるときに全部を一度に替えることです。環境変数に置くので、その環境を使える人は値を読めます。使うのが組織の中の人だけで、できるのが下の draft の PR と作業の種類の記録までなので、選びました。
 - Issue のブランチの形の PR は、AI がその Issue を進めている間だけ断ります（409 `held-by-ai`）。今の回かを確かめる `/done` を回り込ませず、同じ Issue に PR を 2 つ作らないためです。名前だけでは、人がそのブランチで進めているのか AI の回なのかを見分けられないので、オーケストレーターに聞きます。動いている回が無くても、実装の回があれば、人が引き取る（`next:human`）まで AI が PR の直しを受け持つので、進めていると数えます。聞けなければ作りません（502）。
 - 作れるのは draft だけです。鍵が漏れても、push 済みのブランチの draft の PR が増えるだけで、マージには今までの門と Ready が要ります。
 - 本文の `session_id` を `session_pulls` に残し、OTel の費用を PR に結びます（`queries/session-costs.sql`）。同じブランチの PR が開いていれば、その PR に結びます。書けなくても PR は返し、答えの `recorded` が `false` になります。

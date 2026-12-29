@@ -219,7 +219,8 @@ async function openPullForDone(
 
 function pullFailed(issue: number, reason: string): Response {
   console.error("AI の PR を作れませんでした", { issue, reason });
-  return json({ error: "PR を作れませんでした", reason: "pr-create-failed" }, 502);
+  // 回の画面を見る人が、Worker のログを開かずに理由を読めるように、答えにも入れる
+  return json({ error: "PR を作れませんでした", reason: "pr-create-failed", detail: reason }, 502);
 }
 
 async function recordOpened(

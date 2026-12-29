@@ -60,8 +60,12 @@ const toolSchema = v.object({
 });
 export type Tool = v.InferOutput<typeof toolSchema>;
 
+/** 見ている人が、そのリポジトリの設定を変えられるか */
+const admin = v.boolean();
+
 const repositorySchema = v.object({
   repository: v.string(),
+  admin,
   mode,
   /** 全員が登録した、今の鍵で開ける起動用 API の数（自分のほかの人の分は、管理する人にしか中身が見えない） */
   ports: v.number(),
@@ -71,7 +75,6 @@ const repositorySchema = v.object({
 export type Repository = v.InferOutput<typeof repositorySchema>;
 
 const modesSchema = v.object({
-  admin: v.boolean(),
   repositories: v.array(repositorySchema),
   /** GitHub App は入っているのに、本体の Worker が見ていないもの */
   unregistered: v.array(v.string()),
@@ -165,6 +168,7 @@ export type Claude = v.InferOutput<typeof claudeSchema>;
 
 const labelWriteSchema = v.object({
   repository: v.string(),
+  admin,
   mode,
   /** 台帳に設定が無ければ null（本体の Worker の環境の値で決まる） */
   write: v.nullable(v.boolean()),
@@ -182,7 +186,6 @@ const labelWriteSchema = v.object({
 export type LabelWrite = v.InferOutput<typeof labelWriteSchema>;
 
 const labelWritesSchema = v.object({
-  admin: v.boolean(),
   repositories: v.array(labelWriteSchema),
 });
 export type LabelWrites = v.InferOutput<typeof labelWritesSchema>;
@@ -191,10 +194,10 @@ const mergeMode = v.picklist(["hitl", "hotl"]);
 export type MergeMode = v.InferOutput<typeof mergeMode>;
 
 const mergeModesSchema = v.object({
-  admin: v.boolean(),
   repositories: v.array(
     v.object({
       repository: v.string(),
+      admin,
       /** まだ選んでいなければ null（慎重型として動く） */
       merge_mode: v.nullable(mergeMode),
       changed_by: v.nullable(v.string()),
@@ -206,10 +209,10 @@ export type MergeModes = v.InferOutput<typeof mergeModesSchema>;
 export type RepositoryMergeMode = MergeModes["repositories"][number];
 
 const trunkSchema = v.object({
-  admin: v.boolean(),
   repositories: v.array(
     v.object({
       repository: v.string(),
+      admin,
       /** 今の入・切。queue は、マージの列に Trunk を使うか（使わなければ、ほかの 2 つは要らない） */
       features: v.object({
         queue: v.boolean(),
@@ -239,12 +242,12 @@ const limitPerSlot = v.object({
 });
 
 const limitsSchema = v.object({
-  admin: v.boolean(),
   /** すべての仕事と人を合わせた上限（無ければ null） */
   total: limit,
   repositories: v.array(
     v.object({
       repository: v.string(),
+      admin,
       /** 1 人あたり。null は、まだ決めておらず、本体の Worker の値も伝わっていない */
       limits: limitPerSlot,
       changed_by: v.nullable(v.string()),
@@ -272,10 +275,10 @@ const instructionsVersionSchema = v.object({
 export type InstructionsVersion = v.InferOutput<typeof instructionsVersionSchema>;
 
 const labelInstructionsSchema = v.object({
-  admin: v.boolean(),
   repositories: v.array(
     v.object({
       repository: v.string(),
+      admin,
       /** 新しい順。先頭が、今使っているもの */
       versions: v.array(instructionsVersionSchema),
     }),
