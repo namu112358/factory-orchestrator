@@ -1,4 +1,5 @@
 import { readRowids } from "./d1/d1-usage.ts";
+import { handleAccountResume } from "./dispatch/account-resume.ts";
 import { handleEntry } from "./dispatch/entry.ts";
 import { handleFireBatch } from "./dispatch/fire.ts";
 import { handleGithubSyncBatch } from "./dispatch/github-sync.ts";
@@ -82,6 +83,7 @@ const ROUTES: Record<string, Route> = {
   "/installed": { method: "GET", handle: (_request, env) => handleInstalled(env) },
   "/work": { method: "POST", handle: (request, env) => handleSessionWork(request, env) },
   "/trial": { method: "POST", handle: (request, env) => handleLabelTrial(request, env) },
+  "/resume": { method: "POST", handle: (request, env) => handleAccountResume(request, env) },
   "/slack": {
     method: "POST",
     handle: (request, env) =>

@@ -6,7 +6,7 @@ const DAY = 24 * 60 * 60 * 1000;
 /** 変更の前と後の画面を見比べたときに、時刻の違いが混ざらないように固定する */
 const AT = Date.UTC(2026, 11, 1, 1, 0);
 
-/** 本体の Worker の代わり。過去の Issue での試しを、作り物の結果で終える */
+/** 本体の Worker の代わり。過去の Issue での試しと休みの再開を、作り物の結果で終える */
 export const DEMO_WORKER = "https://worker.demo.example";
 export const DEMO_TEAM = "https://demo.cloudflareaccess.com";
 /** Worker は `<ここ>/login/oauth/…` を GitHub として使う。人のブラウザは、見本のサーバーがそのまま送り返す */
@@ -217,6 +217,11 @@ const snapshot = (now: number): Row => [
       snapshotIssue(26, { phase: "refining", labels: ["risk:minor", "effort:low"] }),
     ],
     stoppedUntil: now + 25 * 60_000,
+    accountRests: [
+      { owner: "demo-user", account: "work", until: now + 40 * 60_000 },
+      // ほかの人の休みは、画面に出ない
+      { owner: "demo-partner", account: "spare", until: now + 50 * 60_000 },
+    ],
   }),
   now,
 ];
@@ -290,7 +295,17 @@ const trialAnswer = (issue: number, current: string, ...chosen: (string | null)[
   chosen,
 });
 
-export const demoTrial = (): Row => [
+/** 休みの再開。頼みの相手の休みを、試している姿にする */
+const demoResume = (now: number): Row[] => [
+  [
+    `UPDATE issue_snapshots SET snapshot =
+       json_set(snapshot, '$.accountRests[0].until', ?) WHERE repository = 'acme/app'`,
+    now,
+  ],
+  ["UPDATE account_resumes SET result = 'resumed' WHERE result = 'queued'"],
+];
+
+const demoTrial = (): Row => [
   "UPDATE label_trials SET result = 'done', answers = ? WHERE result = 'queued'",
   JSON.stringify([
     trialAnswer(
@@ -308,6 +323,10 @@ export const demoTrial = (): Row => [
     trialAnswer(18, "risk:minor,effort:low,priority:p2", "risk:minor,effort:low,priority:p2", null),
   ]),
 ];
+
+/** 本体の Worker への頼みに、D1 に置いて答える行 */
+export const demoAnswer = (path: string, now: number): Row[] =>
+  path.endsWith("/resume") ? demoResume(now) : [demoTrial()];
 
 const GITHUB_API = "https://api.github.com";
 

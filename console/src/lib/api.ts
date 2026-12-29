@@ -266,6 +266,14 @@ const ownLimitsSchema = v.object({
 });
 export type OwnLimits = v.InferOutput<typeof ownLimitsSchema>;
 
+const restSchema = v.object({ account: v.string(), until: v.number() });
+/** 休みの Claude のアカウント。until を過ぎていれば、試しているところ */
+export type AccountRest = v.InferOutput<typeof restSchema>;
+
+const restsSchema = v.object({
+  repositories: v.array(v.object({ repository: v.string(), rests: v.array(restSchema) })),
+});
+
 const instructionsVersionSchema = v.object({
   id: v.number(),
   instructions: v.string(),
@@ -463,6 +471,13 @@ export const ownLimitsQuery = (account: string) =>
       v.parse(ownLimitsSchema, await request(accountPath(account, "own-limits"))),
   });
 
+/** 自分の分だけが返る */
+export const restsQuery = (account: string) =>
+  queryOptions({
+    queryKey: ["account", account, "rests"],
+    queryFn: async () => v.parse(restsSchema, await request(accountPath(account, "rests"))),
+  });
+
 export const limitsQuery = (account: string) =>
   queryOptions({
     queryKey: ["account", account, "limits"],
@@ -573,6 +588,11 @@ export type MergeModeRequest = {
   merge_mode: MergeMode;
   shown: MergeMode | null;
 };
+
+export const resumeRest = (
+  account: string,
+  body: { repository: string; account: string },
+): Promise<unknown> => request(accountPath(account, "rests"), { method: "POST", body });
 
 export const saveMergeMode = (account: string, body: MergeModeRequest): Promise<unknown> =>
   request(accountPath(account, "merge"), { method: "PUT", body });

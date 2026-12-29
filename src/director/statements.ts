@@ -48,6 +48,8 @@ const STATEMENTS: { [K in OutboxRecord["kind"]]: StatementOf<RecordOf<K>> } = {
   "run-end": none,
   "plan-review": (t, record) => planReviewStatement(t.db, t.repository, record),
   "plan-stopped": planStoppedStatement,
+  "account-rests": accountRestsStatement,
+  "fire-again": none,
   pull,
   revision: pull,
   check: pull,
@@ -83,6 +85,19 @@ function planStoppedStatement(
        WHERE repository = ?`,
     )
     .bind(record.until, repository);
+}
+
+/** 控えがまだ無ければ書かない（planStoppedStatement と同じ） */
+function accountRestsStatement(
+  { db, repository }: Target,
+  record: RecordOf<"account-rests">,
+): D1PreparedStatement {
+  return db
+    .prepare(
+      `UPDATE issue_snapshots SET snapshot = json_set(snapshot, '$.accountRests', json(?))
+       WHERE repository = ?`,
+    )
+    .bind(JSON.stringify(record.rests), repository);
 }
 
 function noticeStatement(
@@ -331,10 +346,12 @@ const RUN_PATCHES: { [K in OutboxRecord["kind"]]: (record: RecordOf<K>) => RunPa
       outcome: record.outcome,
     };
   },
+  "account-rests": noRunPatch,
   "approval-enter": noRunPatch,
   "approval-leave": noRunPatch,
   check: noRunPatch,
   d1: noRunPatch,
+  "fire-again": noRunPatch,
   "fire-attempt": noRunPatch,
   notice: noRunPatch,
   "plan-review": noRunPatch,

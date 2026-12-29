@@ -1,5 +1,6 @@
 import { byCodeUnit } from "../flow/core/order.ts";
 import { verifyAccess } from "./access.ts";
+import { listRests, resumeRest } from "./account-rest-api.ts";
 import { APP_STATE_COOKIE, finishApp, listCreated, startApp } from "./app-api.ts";
 import { clientOf, listApps } from "./app-store.ts";
 import { changeClaudeKeys, removeClaudeKey, showClaudeKey } from "./claude-key-api.ts";
@@ -317,6 +318,11 @@ const RESOURCES: Record<string, Handlers> = {
   trials: {
     list: () => Promise.resolve({ status: 405, body: { error: "使えないメソッドです" } }),
     write: (_request, env, at, given) => tryLabels(env, at.who, at.account, given),
+    methods: ["POST"],
+  },
+  rests: {
+    list: (env, at, now) => listRests(env, at.who, at.account, now),
+    write: (_request, env, at, given) => resumeRest(env, at.who, at.account, given),
     methods: ["POST"],
   },
   labels: {
