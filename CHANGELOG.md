@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.24.0](https://github.com/namu112358/factory-orchestrator/compare/v0.23.0...v0.24.0) (2026-12-29)
+
+
+### 足したこと
+
+* **console:** GitHub で Admin の人が、そのリポジトリの設定を変えられるようにする ([#1480](https://github.com/namu112358/factory-orchestrator/issues/1480)) ([f3d6c58](https://github.com/namu112358/factory-orchestrator/commit/f3d6c5871816b278b016fac7e9d3fc94cff216f6))
+* **console:** 起動したのに仕事を取らなかった Routine を見分けられるようにする ([#1604](https://github.com/namu112358/factory-orchestrator/issues/1604)) ([06df144](https://github.com/namu112358/factory-orchestrator/commit/06df14408dc69d4213287e22402becb49849103f)), closes [#1602](https://github.com/namu112358/factory-orchestrator/issues/1602)
+* **console:** 起動用 API の一覧を、登録した人ごとにまとめる ([#1598](https://github.com/namu112358/factory-orchestrator/issues/1598)) ([df399d6](https://github.com/namu112358/factory-orchestrator/commit/df399d6fbfcae56ae50b7d32f55a44a3b5817686))
+* **director:** 検査が通った会話の draft の PR を自動で Ready にする ([#1601](https://github.com/namu112358/factory-orchestrator/issues/1601)) ([98cdb38](https://github.com/namu112358/factory-orchestrator/commit/98cdb3892ea6ae949eac93d3c10da454fcb4a8a9))
+* **dispatch:** PR の危なさを Worker でも判定し、D1 に残す ([#1570](https://github.com/namu112358/factory-orchestrator/issues/1570)) ([102c859](https://github.com/namu112358/factory-orchestrator/commit/102c8598f679c1009585a3eccdd1be02a8c3027c))
+* **github:** Codacy と CodeScene の検査に通っていない PR を、マージしない ([#1490](https://github.com/namu112358/factory-orchestrator/issues/1490)) ([bc95dc2](https://github.com/namu112358/factory-orchestrator/commit/bc95dc2f4eeb20dbd1aad57e6e1c3b49ae54be00))
+
+
+### 直したこと
+
+* **dispatch:** 非公開のリポジトリでも、AI の回の PR を作れるようにする ([#1611](https://github.com/namu112358/factory-orchestrator/issues/1611)) ([2470c8b](https://github.com/namu112358/factory-orchestrator/commit/2470c8b3bade901a16811c91a6e552e33700452a))
+* **hooks:** 環境の URL にリポジトリの頭まで入っていても、bot の名前で PR を作る ([#1619](https://github.com/namu112358/factory-orchestrator/issues/1619)) ([e201417](https://github.com/namu112358/factory-orchestrator/commit/e201417da10b88a0d6d7cebc0ee08254fea37d8f)), closes [#1191](https://github.com/namu112358/factory-orchestrator/issues/1191)
+
 ## [0.23.0](https://github.com/namu112358/factory-orchestrator/compare/v0.22.0...v0.23.0) (2026-12-28)
 
 
