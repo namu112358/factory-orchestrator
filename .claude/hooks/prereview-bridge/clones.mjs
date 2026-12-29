@@ -1,4 +1,5 @@
 // この出来事が、どの clone のものかを決める。違うリポジトリの決まりで、関係の無い操作を断らないため。
+// コマンドは、素直に読める形だけを読んで絞る。読めない形は、相手でありうる clone のどれも動かす（守りが黙って抜けないように）。
 
 import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync } from "node:fs";
@@ -73,33 +74,43 @@ export function findClones(starts) {
 /** @param {Clone} clone */
 export const isOwn = ({ repository }) => repository.toLowerCase() === OWN;
 
-/** 引用符の中では区切らない。シェルの完全な読み手ではない（守りではなく、相手を選ぶための目安） */
-const TOKENS = /"(?:\\.|[^"\\])*"|'[^']*'|[\n;|&()]|[^\s"';|&()]+/gu;
-const SEPARATOR = /^[\n;|&()]$/u;
-const ASSIGNMENT = /^\w+=/u;
+/** 先頭の `cd <場所>`。`||` や `|` の前では、後ろに効かない */
+const LEADING_CD = /^\s*cd[ \t]+(?<place>"[^"]+"|'[^']+'|[^\s"';|&()-][^\s"';|&()]*)[ \t]*(?:&&|;|\n)/u;
+/** 引用符の中では区切らない */
+const TOKENS = /"(?:\\.|[^"\\])*"|'[^']*'|[\n;|&]|[^\s"';|&]+/gu;
+const SEPARATOR = /^[\n;|&]$/u;
+const ASSIGNMENT = /^(?!GIT_)\w+=/u;
+const CALLS_GITHUB = /^(?:gh|curl)$/u;
+/** git・gh・curl でないコマンド（bash -c・env・if・pushd など）の語にあれば、中で別の場所を触りうるもの */
+const HIDDEN = /(?<![\w-])(?:cd|pushd|popd|git|gh|curl|push)(?![\w-])/u;
+/** 別の場所のコマンドを中で動かす・場所を `-C` のほかで渡す書き方 */
+const UNREADABLE = /[()`]|(?:^|\s)--(?:git-dir|work-tree)/u;
+
+/** @param {string} word */
+const unquote = (word) => word.replace(/^(["'])(.*)\1$/su, "$2");
 
 /**
  * @param {string} command
- * @returns {string[][]} 単純なコマンドごとの語（引用符は外す）
+ * @returns {string[][]} 単純なコマンドごとの語（引用符と、頭の変数の代入は外す）
  */
 function commandsOf(command) {
   /** @type {string[][]} */
   const found = [[]];
-  for (const token of command.replaceAll("\\\n", " ").match(TOKENS) ?? []) {
+  for (const token of command.match(TOKENS) ?? []) {
     if (SEPARATOR.test(token)) found.push([]);
-    else found.at(-1)?.push(token.replace(/^(["'])(.*)\1$/su, "$2"));
+    else if (found.at(-1)?.length !== 0 || !ASSIGNMENT.test(token)) {
+      found.at(-1)?.push(unquote(token));
+    }
   }
-  return found
-    .map((words) => words.slice(words.findIndex((word) => !ASSIGNMENT.test(word))))
-    .filter(({ length }) => length > 0);
+  return found.filter(({ length }) => length > 0);
 }
 
 /**
  * @param {string} from
- * @param {string | undefined} to
+ * @param {string} to
  * @returns {string | null} 変数などで、場所を読めなければ null
  */
-function placeOf(from, to = "~") {
+function placeOf(from, to) {
   const place = resolve(from, to.replace(/^~(?=\/|$)/u, homedir()));
   return existsSync(place) ? place : null;
 }
@@ -110,66 +121,88 @@ function placeOf(from, to = "~") {
  * @param {Clone[]} clones
  */
 const namedIn = (words, clones) =>
-  /^(?:gh|curl)$/u.test(words[0] ?? "")
-    ? clones.filter(({ repository }) =>
-        words.some((word) => `/${word.toLowerCase()}/`.includes(`/${repository.toLowerCase()}/`)),
-      )
-    : [];
+  clones.filter(({ repository }) =>
+    words.some((word) => `/${word.toLowerCase()}/`.includes(`/${repository.toLowerCase()}/`)),
+  );
 
 /**
- * 1 つのコマンドが場所を名指ししていれば、その語
- * @param {string[]} words
+ * @param {string[]} words git の後ろの語
+ * @param {string} dir
+ * @returns {string | null} git が動く場所。読めなければ null
  */
-function pointedBy(words) {
-  if (words[0] === "cd") return { moves: true, to: words.slice(1).find((word) => !word.startsWith("-")) };
-  const flag = words[0] === "git" ? words.indexOf("-C") : -1;
-  return flag === -1 ? null : { moves: false, to: words[flag + 1] };
+function gitPlace(words, dir) {
+  const flags = words.filter((word) => word === "-C").length;
+  if (flags === 0) return dir;
+  return flags === 1 ? placeOf(dir, words[words.indexOf("-C") + 1] ?? "") : null;
 }
 
 /**
+ * 1 つのコマンドの相手
  * @param {string[]} words
- * @param {Clone[]} here
+ * @param {string} dir
  * @param {Clone[]} clones
+ * @returns {Clone[] | null} 読めなければ null
  */
-function actsOn(words, here, clones) {
-  const named = namedIn(words, clones);
+function actsOn([name = "", ...rest], dir, clones) {
+  if (name === "git") {
+    const place = gitPlace(rest, dir);
+    return place === null ? null : clonesAt(place, clones);
+  }
+  const here = clonesAt(dir, clones);
+  if (!CALLS_GITHUB.test(name)) return [name, ...rest].some((word) => HIDDEN.test(word)) ? null : here;
+  const named = namedIn(rest, clones);
   const near = named.filter((clone) => here.includes(clone));
   return [near, named].find(({ length }) => length > 0) ?? here;
 }
 
 /**
- * コマンドが触る clone。`git -C`、gh の相手の名前、`cd` した先の順に見る
- * @param {string} command
- * @param {string} cwd
+ * @param {string} dir
  * @param {Clone[]} clones
- * @returns {Clone[]}
  */
-function touchedBy(command, cwd, clones) {
-  const at = (/** @type {string} */ dir) => {
-    const top = git(dir, ["rev-parse", "--show-toplevel"]);
-    return clones.filter((clone) => clone.top === top);
-  };
-  const touched = [];
-  let place = { dir: cwd, here: at(cwd) };
-  for (const words of commandsOf(command)) {
-    const pointed = pointedBy(words);
-    const dir = pointed === null ? place.dir : placeOf(place.dir, pointed.to);
-    if (dir === null) touched.push(...mentionedIn(command, clones));
-    else if (pointed === null) touched.push(...actsOn(words, place.here, clones));
-    else if (pointed.moves) place = { dir, here: at(dir) };
-    else touched.push(...at(dir));
-  }
-  return [...new Set(touched)];
+function clonesAt(dir, clones) {
+  const top = git(dir, ["rev-parse", "--show-toplevel"]);
+  return clones.filter((clone) => clone.top === top);
 }
 
 /**
- * 場所を読めないときは、名前の出てくる clone のどれもが、相手でありうる
+ * 文の中の括弧（題や本文）は、一重引用符か、置き換えの無い二重引用符の中なら動かない
  * @param {string} command
+ */
+const isReadable = (command) => !UNREADABLE.test(command.replaceAll(/'[^']*'|"[^"`$\\]*"/gu, " "));
+
+/**
+ * 素直に読める形（先頭の `cd <場所>`、直の `git -C`、gh の相手の名前）のコマンドの相手
+ * @param {string} command
+ * @param {string} cwd
+ * @param {Clone[]} clones
+ * @returns {Clone[] | null} 読めなければ null
+ */
+function readTargets(command, cwd, clones) {
+  const cd = LEADING_CD.exec(command);
+  const dir = cd === null ? cwd : placeOf(cwd, unquote(cd.groups?.place ?? ""));
+  const rest = command.slice(cd?.[0].length ?? 0);
+  if (dir === null || !isReadable(rest)) return null;
+  const targets = commandsOf(rest).map((words) => actsOn(words, dir, clones));
+  return targets.includes(null) ? null : targets.flatMap((target) => target ?? []);
+}
+
+/**
+ * 読めないコマンドの相手でありうるもの: 今の場所の clone と、名前の出てくる clone。どれも無ければ全部
+ * @param {string} command
+ * @param {string} cwd
  * @param {Clone[]} clones
  */
-function mentionedIn(command, clones) {
+function possibleTargets(command, cwd, clones) {
   const names = new Set(command.toLowerCase().split(/[^\w.-]+/u));
-  return clones.filter(({ top }) => names.has(basename(top).toLowerCase()));
+  const here = clonesAt(cwd, clones);
+  const named = namedIn(command.split(/[^\w./-]+/u), clones);
+  const possible = clones.filter(
+    (clone) =>
+      here.includes(clone) ||
+      named.includes(clone) ||
+      names.has(basename(clone.top).toLowerCase()),
+  );
+  return possible.length > 0 ? possible : clones;
 }
 
 /**
@@ -181,17 +214,30 @@ const onePerRepository = (clones) => [
 ];
 
 /**
+ * コマンドでない出来事の相手
+ * @param {any} toolInput
+ * @param {string | null} cwd
+ * @param {Clone[]} clones
+ */
+function eventTargets({ owner, repo }, cwd, clones) {
+  // GitHub の MCP の道具は、相手を引数で受ける
+  if (owner && repo) return onePerRepository(namedIn([`${owner}/${repo}`], clones));
+  // 場所の分からない出来事（clone の外での、コマンドでない道具や Stop）は、どの clone のものでもありうる
+  const outside = cwd === null || git(cwd, ["rev-parse", "--show-toplevel"]) === null;
+  return outside ? onePerRepository(clones) : clonesAt(cwd, clones);
+}
+
+/**
  * @param {any} input
  * @param {Clone[]} clones 今の場所に近い順
  * @returns {Clone[]}
  */
 function concerned(input, clones) {
   const cwd = existsSync(input.cwd ?? "") ? input.cwd : null;
-  const command = input.tool_input?.command;
-  if (cwd !== null && typeof command === "string") return touchedBy(command, cwd, clones);
-  const top = cwd === null ? null : git(cwd, ["rev-parse", "--show-toplevel"]);
-  // 場所の分からない出来事（clone の外での、コマンドでない道具や Stop）は、どの clone のものでもありうる
-  return top === null ? onePerRepository(clones) : clones.filter((clone) => clone.top === top);
+  const toolInput = input.tool_input ?? {};
+  if (cwd === null || typeof toolInput.command !== "string") return eventTargets(toolInput, cwd, clones);
+  const command = toolInput.command.replaceAll("\\\n", " ");
+  return readTargets(command, cwd, clones) ?? possibleTargets(command, cwd, clones);
 }
 
 /**
@@ -209,5 +255,5 @@ export function candidates(input, clones, head) {
   // OWN のフックは、送る場所を自分で見分けるので、どこでの操作でも動かす
   const own = clones.find(isOwn);
   const others = clones.filter((clone) => !isOwn(clone));
-  return [...(own === undefined ? [] : [own]), ...concerned(input, others)];
+  return [...new Set([...(own === undefined ? [] : [own]), ...concerned(input, others)])];
 }

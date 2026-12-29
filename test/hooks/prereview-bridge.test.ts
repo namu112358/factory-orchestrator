@@ -355,7 +355,7 @@ describe("clone が 2 つ以上あるスレッド（prereview-bridge）", () => 
       settings(repo, { PreToolUse: on('touch "$CLAUDE_PROJECT_DIR/seen"', "Bash|mcp__.*") });
     }
     const second = cloneIn(join(start, "app-2"), THEIRS).repo;
-    const all = { app, site, "app-2": second };
+    const all = { app, "app-2": second, site };
     settings(second, { PreToolUse: on('touch "$CLAUDE_PROJECT_DIR/seen"', "Bash|mcp__.*") });
     const { run } = worker({ state: "yes" });
     const ran = (input: object) => {
@@ -381,13 +381,38 @@ describe("clone が 2 つ以上あるスレッド（prereview-bridge）", () => 
       [app, "GH_TOKEN=x gh api repos/o/none/pulls -f title=x", "app"],
       [app, "cd ../app-2 && git push", "app-2"],
       [start, "cd app-2 && gh api repos/o/app/pulls", "app-2"],
-      // 場所を読めないときは、名前の出てくるものも動かす
+      [app, `cd ../site && git commit -m 'fix(x): (a)' && git push`, "site"],
+      // 読めない形では、今の場所と、名前の出てくるものを動かす
       [app, 'R=../site; cd "$R" && git push', "app,site"],
+      [app, "(cd ../site && ls); git push", "app,site"],
+      [app, "(cd ../site && ls) && gh pr review 3 --approve", "app,site"],
+      [app, "cd ../site && ls; cd - && git push", "app,site"],
+      [app, "cd ../site; cd $OLDPWD; git push", "app,site"],
+      [app, "cd ../site || git push", "app,site"],
+      [app, 'cd ../site && echo "$(cd ../app && git push)"', "app,site"],
+      [start, "if cd app; then git push; fi", "app"],
+      [start, "{ cd app && git push; }", "app"],
+      [start, `for d in app site; do cd ${start}/$d && git push; done`, "app,site"],
+      [start, "bash -c 'cd app && git push'", "app"],
+      [start, "pushd app && git push", "app"],
+      [start, "time git -C app push", "app"],
+      [start, "env A=1 git -C app push", "app"],
+      [start, "timeout 60 git -C app push", "app"],
+      [start, "git --git-dir=app/.git push", "app"],
+      [start, "GIT_DIR=app/.git git push", "app"],
+      [start, "git -C site -C ../app push", "app,site"],
+      [start, "make -C app push", "app"],
+      // 名前も読めなければ、全部
+      [start, "cd $X && git push", "app,app-2,site"],
     ] as const)
       assert.equal(ran(bash(cwd, command)), expected, command);
     const mcp = { hook_event_name: "PreToolUse", tool_name: "mcp__github__merge", tool_input: {} };
     assert.equal(ran({ ...mcp, cwd: app }), "app");
     assert.equal(ran({ ...mcp, cwd: start }), "app,site");
+    const aimed = (repo: string) => ({ ...mcp, tool_input: { owner: "o", repo } });
+    assert.equal(ran({ ...aimed("site"), cwd: start }), "site");
+    assert.equal(ran({ ...aimed("site"), cwd: app }), "site");
+    assert.equal(ran({ ...aimed("none"), cwd: app }), "");
   });
 
   it("隣の clone の settings.json が壊れていても、このリポジトリの検査は抜けない", () => {

@@ -256,7 +256,7 @@ function notice(input, skipped) {
 }
 
 /**
- * リポジトリのフックとしては動かない clone
+ * この出来事の相手の clone のうち、リポジトリのフックとしては動かないもの
  * @param {any} input
  * @param {Record<string, string | undefined>} env
  */
