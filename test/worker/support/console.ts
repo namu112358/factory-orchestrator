@@ -97,6 +97,7 @@ const PEOPLE: Record<string, GitHubPerson> = {
   "code-lead": { login: "Lead", accounts: ["Acme"], manages: ["Acme/app"] },
   "code-lead-removed": { login: "Lead", accounts: ["Acme"] },
   "code-lead-other": { login: "Lead", accounts: ["other"] },
+  "code-none": { login: "boss", accounts: [] },
   "code-broken": { login: "broken", accounts: [] },
   "code-a": { login: "Dev-A", accounts: ["Acme"] },
   "code-b": { login: "dev-b", accounts: ["Acme"] },

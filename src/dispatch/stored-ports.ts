@@ -1,6 +1,6 @@
 import { login } from "../flow/core/person.ts";
 import { parseSlackUsers, slackUsersBroken } from "../flow/core/slack-target.ts";
-import { appInstallationPermissions, appOwner } from "../github/read-token.ts";
+import { appInstallationPermissions, appSelf } from "../github/read-token.ts";
 import { TOOL_SETTINGS } from "../repository/core/naming.ts";
 import { missingAppPermissions } from "./core/app-permissions.ts";
 import { axiomConfigOf, type AxiomVars } from "./core/axiom-target.ts";
@@ -173,7 +173,7 @@ export async function carryStoredPorts<E extends StoredEnv>(
   }
 }
 
-type KeyEnv = StoredEnv & Parameters<typeof appOwner>[0] & { GITHUB_ACCOUNT?: string };
+type KeyEnv = StoredEnv & Parameters<typeof appSelf>[0] & { GITHUB_ACCOUNT?: string };
 
 /** 自分の公開鍵を D1 に置く。同じ鍵がもう置いてあれば書かない */
 async function publishKey(env: KeyEnv, account: string, now: number): Promise<void> {
@@ -198,7 +198,10 @@ type Facts = Record<string, boolean | string | string[] | Record<string, string>
  * 本体の Worker の様子（管理画面が、リポジトリを live にする前の確かめに出す。src/console/core/modes.ts が読む）。
  * 秘密の値は入れず、置いてあるかどうか・App に足りない権限の名前・待つチェックの名前だけ（口の中身のリポジトリの名前も入れない）
  */
-function workerFacts(env: object, read: { portKey: boolean; appMissing: string[] | null }): Facts {
+function workerFacts(
+  env: object,
+  read: { portKey: boolean; appMissing: string[] | null; appSlug: string | null },
+): Facts {
   const values = env as Record<string, unknown>;
   const has = (name: string): boolean => {
     const value = values[name];
@@ -213,6 +216,8 @@ function workerFacts(env: object, read: { portKey: boolean; appMissing: string[]
     app_missing: read.appMissing,
     // 管理画面が、もう App のあるアカウントに App を作る前の確かめに読む
     app: has("GITHUB_APP_ID"),
+    // 管理画面が、リポジトリを足す GitHub の画面を開くのに読む
+    app_slug: read.appSlug,
     claim_key: has("ROUTINE_CLAIM_KEY"),
     otlp_key: has("OTLP_KEY"),
     // 管理画面が、登録の無いときに、環境の値で動いているかを出すのに使う
@@ -245,13 +250,15 @@ export async function publishToConsole(
   now: number,
 ): Promise<"published" | "no-account"> {
   // App をまだ持たない Worker（管理画面から App を作る前）は、置いてあるアカウントの名前で置く
-  const account = login(await appOwner(env, fetcher))?.toLowerCase() ?? accountOf(env);
+  const self = await appSelf(env, fetcher);
+  const account = login(self?.owner)?.toLowerCase() ?? accountOf(env);
   if (account === "") return "no-account";
   await publishKey(env, account, now);
   const granted = await appInstallationPermissions(env, fetcher, account, { now });
   const facts = workerFacts(env, {
     portKey: (await ownKey(env)) !== null,
     appMissing: granted === null ? null : missingAppPermissions(granted),
+    appSlug: self?.slug ?? null,
   });
   await env.DB.prepare(
     `INSERT INTO worker_status (account, facts, checked_at) VALUES (?, ?, ?)

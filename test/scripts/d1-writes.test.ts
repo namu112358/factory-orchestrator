@@ -506,6 +506,63 @@ describe("renderReport", () => {
     assert.equal(r.exitCode, 1);
     assert.match(r.text, /runs/u);
   });
+
+  it("文の全体: 行の並び・桁ぞろえ・数えられない文・説明の無い文", () => {
+    const mixed: Estimate = {
+      ok: true,
+      total: 12345,
+      unknown: 1,
+      statements: [
+        { index: 1, kind: "schema", rows: 0, detail: "", head: "CREATE TABLE a (id TEXT)" },
+        { index: 2, kind: "unknown", rows: 0, detail: "使わない説明", head: "VACUUM" },
+        { index: 10, kind: "delete", rows: 12345, detail: "a 12345 行", head: "DELETE FROM a" },
+      ],
+    };
+    const body = [
+      "見積もり（上限寄り。WHERE は見ず、表のすべての行を数える）: x.sql",
+      "  1      0  CREATE TABLE a (id TEXT)",
+      "  2      ?  VACUUM  （数えられない文）",
+      " 10  12345  DELETE FROM a  （a 12345 行）",
+      "合計: 12345 行（索引の行を含む）",
+      "数えられない文: 1（合計に入れていない。手で確かめる）",
+    ];
+    for (const [remaining, exitCode, last] of [
+      [
+        12344,
+        2,
+        "1 日の残り 12344 行を超える。ファイルを分けて、日をまたいで（0 時 UTC の後に）当てる。",
+      ],
+      [12346, 0, "1 日の残り 12346 行に収まる（残り 1 行）。"],
+      [
+        undefined,
+        0,
+        "--remaining で 1 日の残り（無料枠は 1 日 100000 行から今日の書き込みを引いた値）を渡すと比べる。",
+      ],
+    ] as const) {
+      assert.deepEqual(renderReport("x.sql", mixed, remaining), {
+        text: [...body, last].join("\n"),
+        exitCode,
+      });
+    }
+  });
+
+  it("数えられない文が無ければ件数の行を出さず、行数の欄は 4 桁より狭めない", () => {
+    const small: Estimate = {
+      ok: true,
+      total: 7,
+      unknown: 0,
+      statements: [{ index: 1, kind: "delete", rows: 7, detail: "a 7 行", head: "DELETE FROM a" }],
+    };
+    assert.deepEqual(renderReport("x.sql", small, 7), {
+      text: [
+        "見積もり（上限寄り。WHERE は見ず、表のすべての行を数える）: x.sql",
+        "  1     7  DELETE FROM a  （a 7 行）",
+        "合計: 7 行（索引の行を含む）",
+        "1 日の残り 7 行に収まる（残り 0 行）。",
+      ].join("\n"),
+      exitCode: 0,
+    });
+  });
 });
 
 describe("道具はつながない", () => {

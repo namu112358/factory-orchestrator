@@ -20,7 +20,7 @@ export const WEBHOOK_EVENTS: readonly string[] = [
 
 export type WebhookSpec = { url: string; contentType: "json"; events: readonly string[] };
 
-export type Desired = {
+type Desired = {
   queues: readonly string[];
   labels: readonly LabelSpec[];
   /** null: リポジトリの Webhook を作らない（GitHub App の Webhook で受ける Worker） */

@@ -105,6 +105,25 @@ describe("Issue と回の足し方", () => {
     assert.deepEqual(sessionIdsByResource("logs", input), [["ccr-1", "s-1", "s-2"], [], []]);
   });
 
+  it("scope が 2 つ以上あれば、並びの順にどれからも集める。object でない scope と記録は飛ばす", () => {
+    const input = {
+      resourceLogs: [
+        {
+          resource: { attributes: [str("ccr.session.id", "ccr-1")] },
+          scopeLogs: [
+            { logRecords: [rec("s-2"), null, "x", [rec("s-in-array")], rec("s-1")] },
+            null,
+            "x",
+            [{ logRecords: [rec("s-in-array")] }],
+            { logRecords: "x" },
+            { logRecords: [rec("s-1"), rec("s-3")] },
+          ],
+        },
+      ],
+    };
+    assert.deepEqual(sessionIdsByResource("logs", input), [["ccr-1", "s-2", "s-1", "s-3"]]);
+  });
+
   it("メトリクスは点の属性から集める", () => {
     const input = {
       resourceMetrics: [

@@ -1,0 +1,18 @@
+id: no-nested-template-literal
+language: TypeScript
+severity: error
+message: テンプレート文字列を、1 行の中で入れ子にしない（SonarQube Cloud の S4624）
+note: 内側の文字列を、名前を付けた変数に出す。外側が複数行の本文を組み立てる形は、止めない
+ignores:
+  - test/**
+rule:
+  kind: template_string
+  has:
+    kind: template_substitution
+    has:
+      kind: template_string
+      stopBy: end
+  not:
+    has:
+      kind: string_fragment
+      regex: '\n'

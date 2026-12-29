@@ -54,7 +54,7 @@ type RequeueAction =
  * plan が導いた状態に替えるもの。取り込みを頼む・頼んだ取り込みで頭が替わるのを待つ（どちらもレビュー待ち。直しは起動しない）・
  * 戻す手が無いので人待ち
  */
-export type RequeueStep =
+type RequeueStep =
   | {
       phase: "review-wait" | "human-wait";
       wait: StuckReason | null;
@@ -67,7 +67,7 @@ export type RequeueStep =
   | { settled: GatesSettled };
 
 /** 決めるのに使う台帳と、plan が導いた状態（plan.ts の型を読まない。循環させない） */
-export type RequeueInput = {
+type RequeueInput = {
   issue: number;
   phase: Phase;
   wait: string | null;

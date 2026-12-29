@@ -6,6 +6,7 @@ import { autoRefinable } from "../../flow/core/triage.ts";
 import { isQueueCheck, queueExit } from "../../repository/core/merge-queue.ts";
 import {
   DEFAULT_NAMING,
+  isBodyCheck,
   isCiCheck,
   isGateCheck,
   isReviewBot,
@@ -54,7 +55,7 @@ type StatusCategory = "backlog" | "planned" | "started" | "completed" | "not_pla
 type IssueStatus = { name: string; category: StatusCategory };
 
 /** `issue_field_values`（名前 → 値）。個人のリポジトリでは空 */
-export type FieldValues = Readonly<Record<string, string | number | null>>;
+type FieldValues = Readonly<Record<string, string | number | null>>;
 
 /**
  * changesRequestedAt: 頭の commit に対する、書き込みの権限のある人（とレビュー役の bot）の「変更を求める」レビューの、いちばん新しい
@@ -69,6 +70,7 @@ export type FieldValues = Readonly<Record<string, string | number | null>>;
  * gateSeen: 頭の commit に付いている門のチェック（GATE_CHECKS の名前）。オーケストレーターが、そのリポジトリで付くものとして覚える。
  * gateMissing: そのリポジトリで付くはず（Reads.knownGates）なのに、頭の commit に付いていない門のチェック。付いていないものは
  * ci のまとめに入らない（まだと読まない）ので、別に持つ。どちらも無ければ空と読む。
+ * bodyOnly: 落ちた CI・門のチェックが、題と本文のチェック（BODY_CHECKS）だけ（ci のまとめは内訳を持たないので、別に持つ）。
  * attended: 会話で進めた PR（attended.ts）。土台との衝突だけを直す。quietAt は会話が手を離したと見る時刻（衝突しているときだけ、
  * オーケストレーターが入れる）。outside: 直しを受け持てない PR（向き先が土台でないなど。直しの途中で積み直されることもある）
  */
@@ -89,6 +91,7 @@ export type ObservedPull = {
   behind: boolean;
   gateSeen?: readonly string[];
   gateMissing?: readonly string[];
+  bodyOnly?: boolean;
   attended?: { quietAt: number | null; outside?: boolean };
 };
 
@@ -242,6 +245,7 @@ export type PullRow = Omit<
   | "behind"
   | "gateSeen"
   | "gateMissing"
+  | "bodyOnly"
   | "attended"
 >;
 
@@ -340,6 +344,13 @@ const awaitsSummary = (runs: CheckRun[], name: string): boolean =>
   !runs.some((r) => r.name === name) &&
   runs.some((r) => r.app.slug === "github-actions" && r.name?.startsWith(`${name}-`) === true);
 
+/** CI のまとめに入れるチェック（CI と門） */
+const ciRunsOf = (runs: CheckRun[], naming: Naming): CheckRun[] =>
+  latest(runs.filter((r) => isCiCheck(r.name, naming) || isGateCheck(r.name, r.app.slug)));
+
+const othersHold = (runs: CheckRun[], naming: Naming): boolean =>
+  ciRunsOf(runs, naming).every((r) => stateOf(r) !== "failure" || isBodyCheck(r.name));
+
 /**
  * レビュー役を使わないと、CI だけが Ready の門になる。後から付くチェック（`needs` のあるジョブなど）を待たずに通さないよう、
  * 設定の名前がそろうまでは、通ったものだけでも none と読む
@@ -348,9 +359,7 @@ function ciOf(runs: CheckRun[], naming: Naming): Check {
   if (naming.ciChecks.some((name) => awaitsSummary(runs, name))) {
     return { state: "pending", completedAt: null };
   }
-  const ci = combine(
-    latest(runs.filter((r) => isCiCheck(r.name, naming) || isGateCheck(r.name, r.app.slug))),
-  );
+  const ci = combine(ciRunsOf(runs, naming));
   if (naming.reviewCheck !== null || ci.state !== "success") return ci;
   const whole = naming.ciChecks.every((name) => runs.some((r) => r.name === name));
   return whole ? ci : { state: "none", completedAt: null };
@@ -390,6 +399,7 @@ export function readChecks(
   queueLeft: boolean;
   gateSeen: string[];
   gateMissing: string[];
+  bodyOnly: boolean;
 } {
   const runs = checkRunsOf(json);
   const gateSeen = GATE_CHECKS.filter((g) =>
@@ -400,13 +410,15 @@ export function readChecks(
   );
   const queue = latest(runs.filter((r) => isQueueCheck(r.name, naming.mergeQueue)))[0];
   const exit = queueExit(queue?.output.title, naming.mergeQueue);
+  const ci = ciOf(runs, naming);
   return {
-    ci: ciOf(runs, naming),
+    ci,
     review: reviewOf(runs, naming),
     queueFailed: exit === "failed",
     queueLeft: exit !== null,
     gateSeen,
     gateMissing,
+    bodyOnly: ci.state === "failure" && othersHold(runs, naming),
   };
 }
 
@@ -533,18 +545,21 @@ export function nextConflictSha(
 
 /**
  * 土台と衝突しているかを読むか。PR の一覧の答え（`pull-request-simple`）には `mergeable` が無く、1 つの PR の答え
- * （`GET /pulls/{n}`）にしか無いので、衝突が決め手になりうるときだけ読む。開いた PR で、変更を求めるレビューが無く、次のどちらか:
+ * （`GET /pulls/{n}`）にしか無いので、衝突が決め手になりうるときだけ読む。開いた PR で、変更を求めるレビューが無く、次のどれか:
  * - CI とレビューの合否が通った（読まなければ Approve 待ち）
  * - 頭の commit に CI のチェックが 1 つも無い（土台と衝突した PR では GitHub Actions が CI を起動しないので、読まなければ
  *   レビュー待ちのまま止まる）
- * チェックが落ちたと分かっているときと、CI が流れている途中のときは読まない（読む回数を増やさない。CI が流れていれば、その頭では
- * 衝突していなかった）。列のテストで落ちた（queueFailed）PR も、チェックが通っていれば読む（遅れているかを読むか決めるため。
+ * - 落ちたのが題と本文のチェックだけで、レビューは落ちていない（衝突した PR では、本文を直しても検査が流れ直さず、古い失敗が
+ *   残るので、読まなければ衝突に気付けない）
+ * ほかのチェックが落ちたと分かっているときと、CI が流れている途中のときは読まない（読む回数を増やさない。CI が流れていれば、
+ * その頭では衝突していなかった）。列のテストで落ちた（queueFailed）PR も、チェックが通っていれば読む（遅れているかを読むか決めるため。
  * director/core/requeue.ts）
  */
 export function needsConflictRead(pull: ObservedPull | null): pull is ObservedPull {
   if (pull?.state !== "open" || pull.changesRequestedAt !== null) return false;
   if (pull.ci.state === "success") return pull.review.state === "success";
-  return pull.ci.state === "none" && ["none", "pending", "success"].includes(pull.review.state);
+  const undecided = pull.ci.state === "none" || pull.bodyOnly === true;
+  return undecided && ["none", "pending", "success"].includes(pull.review.state);
 }
 
 /** `GET /repos/{owner}/{repo}/issues/{PR の番号}/events` の答え（いくつかのページをつないだものでもよい）から読む */
@@ -632,6 +647,7 @@ function checksOf(reads: Reads, naming: Naming): ReturnType<typeof readChecks> {
     queueLeft: false,
     gateSeen: [],
     gateMissing: [],
+    bodyOnly: false,
   };
 }
 

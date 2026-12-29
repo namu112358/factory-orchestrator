@@ -5,6 +5,7 @@ import { cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { modesQuery, type Port } from "../../console/src/lib/api.ts";
 import { formatTime } from "../../console/src/lib/words.ts";
 import {
   adminApi,
@@ -162,10 +163,12 @@ describe("入り口", () => {
     expect(screen.getByRole("button", { name: "stop" })).toBeTruthy();
   });
 
-  it("入れるアカウントが無い人には、使える人の条件を出す", async () => {
+  it("入れるアカウントが無い人には、使える人の条件と、読み直す道を出す", async () => {
     adminApi().on("GET /api/me", { login: "dev-a", accounts: [], others: [] });
     await openAt("/");
     expect(await screen.findByText("入れるアカウントがありません")).toBeTruthy();
+    const reread = screen.getByRole("link", { name: "GitHub から読み直す" });
+    expect(reread.getAttribute("href"), "ログインの後に初めて App を入れた人").toBe("/auth/login");
   });
 
   it("アカウントを替えると URL に残り、そのアカウントを読む。入れない名前の URL は、最初のアカウントになる", async () => {
@@ -181,6 +184,66 @@ describe("入り口", () => {
     await userEvent.click(await screen.findByRole("menuitemradio", { name: "other" }));
     expect(await screen.findByRole("heading", { name: "Other/site" })).toBeTruthy();
     expect(router.state.location.search).toEqual({ account: "other" });
+  });
+});
+
+describe("リポジトリの追加", () => {
+  it("「リポジトリを追加」は、選んでいるアカウントの GitHub App の画面を開く。入れるアカウントが無い人には、名前ごとに出す", async () => {
+    const installs = ["acme", "other"].map((account) => ({
+      account,
+      url: `https://github.com/apps/factory-${account}/installations/new`,
+    }));
+    const api = adminApi().on("GET /api/apps", { admin: false, apps: [], installs });
+    await openAt("/?account=acme");
+    const add = await screen.findByRole("link", { name: "リポジトリを追加" });
+    expect(add.getAttribute("href")).toBe(installs[0]?.url);
+    cleanup();
+
+    api.on("GET /api/me", { login: "dev-a", accounts: [], others: [] });
+    await openAt("/");
+    const install = await screen.findByRole("link", { name: "other に GitHub App を入れる" });
+    expect(install.getAttribute("href")).toBe(installs[1]?.url);
+  });
+
+  it("名指しでログインしても入れなかったアカウントには、GitHub App を入れる道を出す", async () => {
+    const url = "https://github.com/apps/factory-new/installations/new";
+    const installs = [{ account: "new-org", url }];
+    adminApi().on("GET /api/apps", { admin: false, apps: [], installs });
+    await openAt("/?account=new-org");
+    const install = await screen.findByRole("link", { name: "new-org に GitHub App を入れる" });
+    expect(install.getAttribute("href")).toBe(url);
+    cleanup();
+    await openAt("/?account=acme");
+    await screen.findByRole("link", { name: "GitHub から読み直す" });
+    expect(screen.queryByRole("link", { name: /GitHub App を入れる/u })).toBeNull();
+  });
+
+  it("登録されていないものがある間は、少しして一覧を読み直し、出そろったら止める", async () => {
+    const api = adminApi().on(`GET ${MODES}`, modesAnswer({ unregistered: ["acme/new"] }));
+    await openAt("/");
+    await screen.findByText(/登録されていないリポジトリが 1 件/u);
+    api.on(
+      `GET ${MODES}`,
+      modesAnswer({ repositories: [repository(), repository({ repository: "acme/new" })] }),
+    );
+    await waitFor(
+      async () => expect((await repositoryList()).getAllByRole("listitem")).toHaveLength(2),
+      { timeout: 4500 },
+    );
+    expect(screen.queryByText(/登録されていないリポジトリ/u)).toBeNull();
+  }, 10_000);
+
+  it("登録されないままなら、読み直しを初めの数回で止める", () => {
+    const { refetchInterval } = modesQuery("acme");
+    const at = (dataUpdateCount: number, unregistered: string[], errorUpdateCount = 0) =>
+      typeof refetchInterval === "function" &&
+      refetchInterval({
+        state: { data: modesAnswer({ unregistered }), dataUpdateCount, errorUpdateCount },
+      } as unknown as Parameters<typeof refetchInterval>[0]);
+    expect(at(5, ["acme/new"])).toBe(3000);
+    expect(at(6, ["acme/new"])).toBe(false);
+    expect(at(3, ["acme/new"], 3), "失敗も数える").toBe(false);
+    expect(at(1, [])).toBe(false);
   });
 });
 
@@ -204,6 +267,34 @@ describe("メニュー", () => {
     expect(link.closest("[inert]")).toBeNull();
     await userEvent.click(screen.getByRole("button", { name: "メニュー" }));
     expect(link.closest("[inert]")).not.toBeNull();
+  });
+});
+
+describe("ログアウト", () => {
+  it.each([false, true])(
+    "左下の名前のメニューから出て、ログインの画面に替わる（狭い画面: %s）",
+    async (narrow) => {
+      const api = adminApi().on("DELETE /api/session", { signed_out: true });
+      await openAt("/", { narrow });
+      if (narrow) await userEvent.click(await screen.findByRole("button", { name: "メニュー" }));
+      await userEvent.click(await screen.findByRole("button", { name: "ユーザ: dev-a" }));
+      const item = await screen.findByRole("menuitem", { name: "ログアウト" });
+      api.on("GET /api/me", { error: "GitHub でログインしてください", accounts: [] }, 401);
+      await userEvent.click(item);
+      expect(await screen.findByRole("link", { name: "GitHub でログイン" })).toBeTruthy();
+      expect(screen.queryByText("dev-a")).toBeNull();
+    },
+  );
+
+  it("断られたら、理由を出して、画面を残す", async () => {
+    adminApi().on("DELETE /api/session", { error: "ログアウトできませんでした" }, 503);
+    await openAt("/");
+    await userEvent.click(await screen.findByRole("button", { name: "ユーザ: dev-a" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "ログアウト" }));
+    expect((await screen.findByText("ログアウトできませんでした")).getAttribute("role")).toBe(
+      "alert",
+    );
+    expect(screen.getByRole("button", { name: "ユーザ: dev-a" })).toBeTruthy();
   });
 });
 
@@ -259,6 +350,7 @@ describe("リポジトリの一覧", () => {
       http_status: 401,
       called_at: 1_800_000_000_000,
       job: "implement",
+      claimed: null,
     };
     const tool = { name: "CI", state: "missing", at: null, note: null };
     const running = { ...tool, state: "running", at: 1_800_000_000_000 };
@@ -294,6 +386,21 @@ describe("リポジトリの一覧", () => {
     await openAt("/");
     await screen.findByText("起動用 API を読めません");
     await waitFor(async () => expect((await rows())[0]).toBe("arunning·ツール 1 つが未着"));
+  });
+
+  it("App は入っているのに見ていないリポジトリを知らせ、GitHub から読み直す道を出す", async () => {
+    const api = adminApi().on(`GET ${MODES}`, modesAnswer({ repositories: [], unregistered: [] }));
+    await openAt("/");
+    const reread = await screen.findByRole("link", { name: "GitHub から読み直す" });
+    expect(reread.getAttribute("href")).toBe("/auth/login?account=acme");
+    expect(screen.queryByText(/GitHub App は入っているのに/u)).toBeNull();
+    cleanup();
+
+    const unregistered = Array.from({ length: 6 }, (_, i) => `acme/new-${i}`);
+    api.on(`GET ${MODES}`, modesAnswer({ unregistered }));
+    await openAt("/");
+    await screen.findByText(/登録されていないリポジトリが 6 件あります/u);
+    screen.getByText("acme/new-0、acme/new-1、acme/new-2、acme/new-3、acme/new-4 ほか 1 件");
   });
 
   it("動かし方を読めていない行にも、気がかりは出す", async () => {
@@ -424,19 +531,31 @@ describe("一覧の、切り替えが未完了の印", () => {
 
 describe("最後の起動の印", () => {
   it.each([
-    ["fired", 200, "起動した（200）", "circle-check", false],
-    ["error", null, "一時の失敗", "circle-alert", false],
-    ["rate-limited", 429, "起動の上限（429）", "circle-alert", false],
-    ["fatal", null, "起動できなかった", "circle-alert", true],
-    [null, null, "結果なし", "circle-dashed", false],
-  ])("%s（%s）は「%s」", async (result, http_status, ...[words, mark, care]) => {
-    const last = { result, http_status, called_at: 1_800_000_000_000, job: "implement" };
-    adminApi().on(`GET ${PORTS}`, portsAnswer({ ports: [portOf({ last })] }));
-    await openAt("/");
-    const line = await screen.findByText((text) => text.endsWith(` ${words}`));
-    expect(line.querySelector("svg")?.classList).toContain(`lucide-${mark}`);
-    expect(screen.queryByText("起動用 API 1 件が要確認") !== null).toBe(care);
-  });
+    ["fired", 200, true, "起動した（200）", "circle-check", false],
+    ["fired", 200, null, "起動した（200）", "circle-check", false],
+    [
+      "fired",
+      200,
+      false,
+      "起動した（200） 仕事を取らずに終わりました。Routine の指示文・環境・リポジトリを確かめてください",
+      "circle-alert",
+      true,
+    ],
+    ["error", null, null, "一時の失敗", "circle-alert", false],
+    ["rate-limited", 429, null, "起動の上限（429）", "circle-alert", false],
+    ["fatal", null, null, "起動できなかった", "circle-alert", true],
+    [null, null, null, "結果なし", "circle-dashed", false],
+  ])(
+    "%s（%s・/claim は %s）は「%s」",
+    async (result, http_status, claimed, ...[words, mark, care]) => {
+      const last = { result, http_status, called_at: 1_800_000_000_000, job: "implement", claimed };
+      adminApi().on(`GET ${PORTS}`, portsAnswer({ ports: [portOf({ last })] }));
+      await openAt("/");
+      const line = await screen.findByText((text) => text.endsWith(` ${words}`));
+      expect(line.querySelector("svg")?.classList).toContain(`lucide-${mark}`);
+      expect(screen.queryByText("起動用 API 1 件が要確認") !== null).toBe(care);
+    },
+  );
 });
 
 describe("推奨するツール", () => {
@@ -538,7 +657,7 @@ describe("リポジトリ", () => {
 
   it("管理する人でなければ、今の動かし方を見せるだけで、切り替えも GitHub App も出さない", async () => {
     adminApi()
-      .on("GET /api/apps", { admin: false, apps: [] })
+      .on("GET /api/apps", { admin: false, apps: [], installs: [] })
       .on(
         `GET ${MODES}`,
         modesAnswer({ repositories: [repository({ admin: false, mode: "live" })] }),
@@ -569,6 +688,7 @@ describe("リポジトリ", () => {
       http_status: 401,
       called_at: 1_800_000_000_000,
       job: "implement",
+      claimed: null,
     };
     const ports = [
       portOf({ slot: 0 }),
@@ -588,6 +708,101 @@ describe("リポジトリ", () => {
     expect(screen.getByText(/登録し直してください/u)).toBeTruthy();
     expect(screen.getByText(/結果なし/u)).toBeTruthy();
     expect(screen.getByRole("heading", { name: "見ていないリポジトリの起動用 API" })).toBeTruthy();
+  });
+});
+
+describe("起動用 API の、登録した人ごとのまとまり", () => {
+  /** まとまりごとの、見出しと、行の文（最後の起動の結果まで） */
+  const groups = async () => {
+    const section = await screen.findByRole("region", { name: "起動用 API" });
+    return within(section)
+      .getAllByRole("list", { name: /の起動用 API$/u })
+      .map((list) => ({
+        head: list.previousElementSibling?.textContent,
+        rows: within(list)
+          .getAllByRole("listitem")
+          .map((row) => row.textContent),
+      }));
+  };
+  const openWith = async (...ports: Partial<Port>[]) => {
+    adminApi().on(`GET ${PORTS}`, portsAnswer({ ports: ports.map((port) => portOf(port)) }));
+    await openAt("/");
+  };
+
+  it("1 人の登録がいくつあっても、名前とログイン名は 1 回だけ出す", async () => {
+    await openWith({ kind: "refine", token_tail: "AA11" }, { token_tail: "BB22" });
+    expect(await groups()).toEqual([
+      {
+        head: "workdev-a",
+        rows: [
+          "リファインメントトークン …AA11まだ起動していません",
+          "実装トークン …BB22まだ起動していません",
+        ],
+      },
+    ]);
+  });
+
+  it("2 人の登録が交互に届いても、本人のまとまりにだけ、届いた順で入れる。操作は 1 件ずつ残す", async () => {
+    await openWith(
+      { login: "dev-b", label: "team", token_tail: "AA11" },
+      { token_tail: "BB22" },
+      { login: "dev-b", label: "team", kind: "refine", token_tail: "CC33", current: false },
+      { kind: "refine", token_tail: "DD44" },
+    );
+    const care = "鍵が替わったので、登録し直してください";
+    expect(await groups()).toEqual([
+      {
+        head: "teamdev-b",
+        rows: ["実装トークン …AA11まだ起動していません", `リファインメントトークン …CC33${care}`],
+      },
+      {
+        head: "workdev-a",
+        rows: [
+          "実装トークン …BB22まだ起動していません",
+          "リファインメントトークン …DD44まだ起動していません",
+        ],
+      },
+    ]);
+    expect(screen.getByText(care).className).toContain("text-destructive");
+    const names = (what: RegExp) =>
+      screen.getAllByRole("button", { name: what }).map((b) => b.getAttribute("aria-label"));
+    expect(names(/を消す$/u)).toEqual([
+      "dev-b の起動用 API（実装・1 番め）を消す",
+      "dev-b の起動用 API（リファインメント・1 番め）を消す",
+      "dev-a の起動用 API（実装・1 番め）を消す",
+      "dev-a の起動用 API（リファインメント・1 番め）を消す",
+    ]);
+    expect(names(/の名前を変える$/u)).toEqual([
+      "dev-a の起動用 API（実装・1 番め）の名前を変える",
+      "dev-a の起動用 API（リファインメント・1 番め）の名前を変える",
+    ]);
+  });
+
+  it("Claude のアカウントが登録ごとに違うか、空のものが混ざれば、行に出す。どれも空なら、ログイン名だけを出す", async () => {
+    await openWith(
+      { label: "main", token_tail: "AA11" },
+      { label: "me@example.com", slot: 1, token_tail: "BB22" },
+      { login: "dev-b", label: "", token_tail: "CC33" },
+      { login: "dev-b", label: "team", kind: "refine", token_tail: "DD44" },
+      { login: "dev-c", label: "", token_tail: "EE55" },
+    );
+    expect(await groups()).toEqual([
+      {
+        head: "dev-a",
+        rows: [
+          "main実装1 番めトークン …AA11まだ起動していません",
+          "me@example.com実装2 番めトークン …BB22まだ起動していません",
+        ],
+      },
+      {
+        head: "dev-b",
+        rows: [
+          "実装トークン …CC33まだ起動していません",
+          "teamリファインメントトークン …DD44まだ起動していません",
+        ],
+      },
+      { head: "dev-c", rows: ["実装トークン …EE55まだ起動していません"] },
+    ]);
   });
 });
 
@@ -644,7 +859,13 @@ describe("起動用 API の登録と削除", () => {
       portOf({
         kind: "",
         label: "spare",
-        last: { result: "fired", http_status: 200, called_at: 1_800_000_100_000, job: "fix" },
+        last: {
+          result: "fired",
+          http_status: 200,
+          called_at: 1_800_000_100_000,
+          job: "fix",
+          claimed: true,
+        },
       }),
       portOf({ kind: "refine", label: "main" }),
       portOf({ kind: "implement", label: "sub", slot: 1 }),
@@ -665,7 +886,8 @@ describe("起動用 API の登録と削除", () => {
     adminApi().on(`GET ${PORTS}`, portsAnswer({ ports }));
     await openAt("/");
     const list = await screen.findByRole("region", { name: "起動用 API" });
-    expect(within(list).getAllByRole("listitem")).toHaveLength(2);
+    const own = within(list).getByRole("list", { name: "dev-a の起動用 API" });
+    expect(within(own).getAllByRole("listitem")).toHaveLength(2);
     expect(within(list).queryByText(/使う順|番め/u)).toBeNull();
   });
 
@@ -742,7 +964,7 @@ describe("切り替えの記録と GitHub App", () => {
   });
 
   it("管理する人でなければ、URL を直に開いても App を作れない", async () => {
-    adminApi().on("GET /api/apps", { admin: false, apps: [] });
+    adminApi().on("GET /api/apps", { admin: false, apps: [], installs: [] });
     await openAt("/apps");
     expect(await screen.findByText(/扱えるのは、アカウントを管理する人だけです/u)).toBeTruthy();
     expect(screen.queryByRole("button", { name: "GitHub App を作る" })).toBeNull();
@@ -752,7 +974,7 @@ describe("切り替えの記録と GitHub App", () => {
     const submit = vi.spyOn(HTMLFormElement.prototype, "submit").mockImplementation(() => {});
     const app = { account: "acme", slug: "factory-acme", updated_at: 0, updated_by: "boss" };
     const api = adminApi()
-      .on("GET /api/apps", { admin: true, apps: [app] })
+      .on("GET /api/apps", { admin: true, apps: [app], installs: [] })
       .on("PUT /api/apps", { error: "確かめて", warnings: ["もう App があります"] }, 409);
     await openAt("/apps");
     expect(

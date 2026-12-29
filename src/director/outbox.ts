@@ -31,10 +31,10 @@ type OutboxRow = {
 };
 
 /** 今日（UTC）溜めずに捨てた細かい記録の数（理由ごと） */
-export type OutboxDrops = { day: string; overLimit: number; throttled: number };
+type OutboxDrops = { day: string; overLimit: number; throttled: number };
 
 /** オーケストレーターが渡すもの。差し替えの口を引けるよう、env・dispatch などは呼ぶたびにオーケストレーターから引く */
-export type OutboxHost = {
+type OutboxHost = {
   /** オーケストレーターの数える包み */
   sql: SqlExec;
   env(): Env;

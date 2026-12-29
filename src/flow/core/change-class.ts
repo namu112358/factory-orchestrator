@@ -168,9 +168,8 @@ export const exceptionReason = (
     const grown = [...maxima(after)].filter(
       ([file, max]) => max > (old.get(renamed.get(file) ?? file) ?? 0),
     );
-    return grown.length === 0
-      ? undefined
-      : `複雑度の例外が、main より増えている（${grown.map(([file, max]) => `${file}: ${max}`).join("、")}）`;
+    const list = grown.map(([file, max]) => `${file}: ${max}`).join("、");
+    return grown.length === 0 ? undefined : `複雑度の例外が、main より増えている（${list}）`;
   } catch {
     return "複雑度の例外の一覧を読めない";
   }

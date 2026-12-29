@@ -1,5 +1,70 @@
 # Changelog
 
+## [0.23.0](https://github.com/namu112358/factory-orchestrator/compare/v0.22.0...v0.23.0) (2026-12-28)
+
+
+### 足したこと
+
+* **console:** 「リポジトリを追加」から、GitHub App のリポジトリを選ぶ画面を開く ([#1586](https://github.com/namu112358/factory-orchestrator/issues/1586)) ([e77f1db](https://github.com/namu112358/factory-orchestrator/commit/e77f1db07914f0ba4ffeb8695176607068b5ed46))
+* **console:** 左下のユーザのメニューからログアウトできるようにする ([#1578](https://github.com/namu112358/factory-orchestrator/issues/1578)) ([fb568aa](https://github.com/namu112358/factory-orchestrator/commit/fb568aa82e89366a58d99df8a3102b2657af01ae))
+* **slack:** 危なさの判定のチェックが止まったら Slack に知らせる ([#1560](https://github.com/namu112358/factory-orchestrator/issues/1560)) ([2886a34](https://github.com/namu112358/factory-orchestrator/commit/2886a34d02389303ae745163bb0e51d26d5a50a8))
+
+
+### 直したこと
+
+* **console:** App を入れたリポジトリを、ログインし直さなくても一覧に出す ([#1576](https://github.com/namu112358/factory-orchestrator/issues/1576)) ([7e25b69](https://github.com/namu112358/factory-orchestrator/commit/7e25b69a123689c4001db4acd0f97b2e6ffe8678))
+* **dispatch:** GitHub が一時的に断った PR の証拠を、置き直す ([#1583](https://github.com/namu112358/factory-orchestrator/issues/1583)) ([9df49d3](https://github.com/namu112358/factory-orchestrator/commit/9df49d31cf1ff74eefc255b7f02c18763cac7049))
+* **reconcile:** 指摘の記録が、PR の増える速さに追いつくようにする ([#1471](https://github.com/namu112358/factory-orchestrator/issues/1471)) ([1d13b67](https://github.com/namu112358/factory-orchestrator/commit/1d13b673bb87d859e68897a6ad448e935c732d5c))
+
+## [0.22.0](https://github.com/namu112358/factory-orchestrator/compare/v0.21.0...v0.22.0) (2026-12-28)
+
+
+### 足したこと
+
+* **console:** Trunk Auto Merge とマージの列を、管理画面でリポジトリごとに選べるようにする ([#1337](https://github.com/namu112358/factory-orchestrator/issues/1337)) ([228f2bd](https://github.com/namu112358/factory-orchestrator/commit/228f2bddaf6b71009164bbc46c9ef21a90779aff))
+* **console:** Trunk Merge Protection を、管理画面でリポジトリごとに入・切できるようにする ([#1327](https://github.com/namu112358/factory-orchestrator/issues/1327)) ([d7cb624](https://github.com/namu112358/factory-orchestrator/commit/d7cb6249239551a411042a54104fdc3dbbe8f40f))
+* **console:** 保存する前のラベル付けの指示とモデルを、過去の Issue で試せるようにする ([#1188](https://github.com/namu112358/factory-orchestrator/issues/1188)) ([2321af0](https://github.com/namu112358/factory-orchestrator/commit/2321af06e7f96c6ccd69224b6e075d13bb22800a))
+* **console:** 動かし方の名前を shadow・running・stop にし、それぞれの説明を添える ([#1272](https://github.com/namu112358/factory-orchestrator/issues/1272)) ([e33e50e](https://github.com/namu112358/factory-orchestrator/commit/e33e50e606382b45f56f9f48034e4665333c934b))
+* **console:** 同時に進める Issue の数を、ユーザごとに選べるようにする ([#1415](https://github.com/namu112358/factory-orchestrator/issues/1415)) ([a130e3e](https://github.com/namu112358/factory-orchestrator/commit/a130e3e791d5f472575173b630f3650f443c61be))
+* **console:** 登録済みの起動用 API の名前だけを変えられるようにする ([#1288](https://github.com/namu112358/factory-orchestrator/issues/1288)) ([4b6ee26](https://github.com/namu112358/factory-orchestrator/commit/4b6ee26fb25761996f7a3543e3b49c476b1374a3))
+* **deploy:** 配りが落ちたら Issue を作り、直ったら配り直しを頼む ([#1207](https://github.com/namu112358/factory-orchestrator/issues/1207)) ([8966b95](https://github.com/namu112358/factory-orchestrator/commit/8966b95e17e86b496461638e4d8915b65fe14345))
+* **director:** 会話で進めた PR が土台と衝突したら、直しの回が解く ([#1326](https://github.com/namu112358/factory-orchestrator/issues/1326)) ([cff8cc9](https://github.com/namu112358/factory-orchestrator/commit/cff8cc9fe49ad9558d4c5e9ab18304c8c6a892df))
+* **director:** 見直しが全部止まっていることを、管理画面の「今の状況」に出す ([#1358](https://github.com/namu112358/factory-orchestrator/issues/1358)) ([2f7b493](https://github.com/namu112358/factory-orchestrator/commit/2f7b4932406eb43e544c200d1d74e9b3f385c8b4)), closes [#1330](https://github.com/namu112358/factory-orchestrator/issues/1330)
+* **dispatch:** bot が作る PR の担当者に、push した人を入れる ([#1205](https://github.com/namu112358/factory-orchestrator/issues/1205)) ([13f13e3](https://github.com/namu112358/factory-orchestrator/commit/13f13e3925d1c6791cfe5e7e815c84909366e2d1))
+* **dispatch:** Claude API のキーを複数登録し、上限や残高不足で使えないときに次のキーで聞く ([#1187](https://github.com/namu112358/factory-orchestrator/issues/1187)) ([92ca185](https://github.com/namu112358/factory-orchestrator/commit/92ca185522821cfb53b91bb3fd9e3399290359b1))
+* **dispatch:** Claude API を呼ぶ回数の、こちらで付けた 1 日の上限を外す ([#1287](https://github.com/namu112358/factory-orchestrator/issues/1287)) ([2d20797](https://github.com/namu112358/factory-orchestrator/commit/2d2079789419e7b495175f17248f49dd7cbf8f88))
+* **dispatch:** リファインメントの後に、ラベル付けの AI にも見立てさせ、食い違えば重いほうを採る ([#1186](https://github.com/namu112358/factory-orchestrator/issues/1186)) ([07eb31b](https://github.com/namu112358/factory-orchestrator/commit/07eb31bc1fff32d7bfed3bb0b50ab62f49180603))
+* **dispatch:** 作業中の Issue を、担当者が空のまま進めない ([#1233](https://github.com/namu112358/factory-orchestrator/issues/1233)) ([0831b10](https://github.com/namu112358/factory-orchestrator/commit/0831b101b7757b3d409b1397b4dc02ec2f18d109))
+* **github:** .mergify.yml のマージの決まりを、Mergify が無くても判定できるようにする ([#1178](https://github.com/namu112358/factory-orchestrator/issues/1178)) ([980f6dc](https://github.com/namu112358/factory-orchestrator/commit/980f6dca3212a524fa765e5d2ddbacdb882324a6))
+* **github:** .mergify.yml の決まりの合否を、App のチェック Trunk Merge Protection に書く ([#1278](https://github.com/namu112358/factory-orchestrator/issues/1278)) ([9ade0fd](https://github.com/namu112358/factory-orchestrator/commit/9ade0fd5eccd663cfd0f13bcadcc199f7c8cdda5))
+* **github:** 決まりを満たした PR を、自分で Trunk の列に入れる ([#1325](https://github.com/namu112358/factory-orchestrator/issues/1325)) ([d708264](https://github.com/namu112358/factory-orchestrator/commit/d7082645c1ba23a55f62c165e9a1b265059fbdf3))
+* **github:** 自分で Trunk の列に入れるはずの PR を、チェックの中身に出す ([#1296](https://github.com/namu112358/factory-orchestrator/issues/1296)) ([d1487c4](https://github.com/namu112358/factory-orchestrator/commit/d1487c4f71ea3cb50f1d5536b1e18b04a559af4e))
+* **hooks:** bot の名前で PR を作るプラグインを、オーケストレーターの入ったリポジトリだけで効かせる ([#1268](https://github.com/namu112358/factory-orchestrator/issues/1268)) ([545c17f](https://github.com/namu112358/factory-orchestrator/commit/545c17fb528486351168764f4401ff2b4ffc5bea))
+* **hooks:** どのリポジトリでも bot の名前で PR を作るプラグインを足す（試し） ([#1194](https://github.com/namu112358/factory-orchestrator/issues/1194)) ([dd317de](https://github.com/namu112358/factory-orchestrator/commit/dd317dedc0ae0321b711e7638b056b911ab1f0ec))
+* **jobs:** 手間の小さい実装と、動かして確かめる役を、Sonnet のサブエージェントに任せる ([#1545](https://github.com/namu112358/factory-orchestrator/issues/1545)) ([d59334e](https://github.com/namu112358/factory-orchestrator/commit/d59334e2b652f18597cbb3d49d97bae4040f0353))
+* **release:** Worker のテストの結果を Trunk に送り、不安定なテストを見つける ([#1259](https://github.com/namu112358/factory-orchestrator/issues/1259)) ([28e8fca](https://github.com/namu112358/factory-orchestrator/commit/28e8fcabb139e0785ac4e0c60f5a55edbd067c1d))
+
+
+### 直したこと
+
+* **console:** 「ラベル付け」の項目名と値の位置をそろえ、説明を畳む ([#1511](https://github.com/namu112358/factory-orchestrator/issues/1511)) ([5bee16d](https://github.com/namu112358/factory-orchestrator/commit/5bee16db1bc52ca11a712194d3ea32ba7b1bab88))
+* **console:** リポジトリの一覧を、枠と色を減らした 2 行にそろえる ([#1476](https://github.com/namu112358/factory-orchestrator/issues/1476)) ([fefce22](https://github.com/namu112358/factory-orchestrator/commit/fefce225a6d50cdd6f20179ab12a8ea4b48c4a76))
+* **console:** 一覧の「起動用 API なし」を、見ている人の分と分かる文言に戻す ([#1500](https://github.com/namu112358/factory-orchestrator/issues/1500)) ([920c8e1](https://github.com/namu112358/factory-orchestrator/commit/920c8e1d679c15ff12d7f4d1311e2278dc6d4c85)), closes [#1494](https://github.com/namu112358/factory-orchestrator/issues/1494)
+* **console:** 月の上限は、キーでなく組織か workspace に付けると示す ([#1303](https://github.com/namu112358/factory-orchestrator/issues/1303)) ([c106ae8](https://github.com/namu112358/factory-orchestrator/commit/c106ae8459c18ae91d15c1a0a02d4a978161a3a0))
+* **console:** 管理画面のログインの前に、アカウントを選べるようにする ([#1410](https://github.com/namu112358/factory-orchestrator/issues/1410)) ([240787b](https://github.com/namu112358/factory-orchestrator/commit/240787be382f8dfa9e84e6f21c6a56428a827c6c))
+* **console:** 見出しの語を空白で分け、文字列の型を明示する ([#1295](https://github.com/namu112358/factory-orchestrator/issues/1295)) ([090650c](https://github.com/namu112358/factory-orchestrator/commit/090650c0f97ec8c67258d367bd7edb77e9286474)), closes [#1208](https://github.com/namu112358/factory-orchestrator/issues/1208)
+* **director:** 控えの行が無い間に止まった見直しも、毎時の控えの後に管理画面へ出す ([#1566](https://github.com/namu112358/factory-orchestrator/issues/1566)) ([0ba763e](https://github.com/namu112358/factory-orchestrator/commit/0ba763e4d515c7b6722d1c276dbbb15be3f6156f))
+* **director:** 本文だけを直した後に同じ commit でほかが落ちたら、待たずに直しの回を動かす ([eba438f](https://github.com/namu112358/factory-orchestrator/commit/eba438f2dc80120e712d04c2e47b299535184bcd)), closes [#1112](https://github.com/namu112358/factory-orchestrator/issues/1112)
+* **director:** 本文だけを直した後に同じ commit でほかが落ちたら、待たずに直す ([#1519](https://github.com/namu112358/factory-orchestrator/issues/1519)) ([eba438f](https://github.com/namu112358/factory-orchestrator/commit/eba438f2dc80120e712d04c2e47b299535184bcd))
+* **director:** 枠が空いたときに見直す待ちを、空きに入るものだけにする ([#1357](https://github.com/namu112358/factory-orchestrator/issues/1357)) ([c9685ae](https://github.com/namu112358/factory-orchestrator/commit/c9685aef266dd9a8c1468862e2d30c183144a40d))
+* **director:** 見直しを止める条件を、GitHub の読みの本物の残りに替える ([#1355](https://github.com/namu112358/factory-orchestrator/issues/1355)) ([c057f6d](https://github.com/namu112358/factory-orchestrator/commit/c057f6db8709b3a6e1c2fd3bff2c296bca0aab8d)), closes [#1348](https://github.com/namu112358/factory-orchestrator/issues/1348)
+* **dispatch:** 開いている PR を、担当者が空のまま残さない ([#1542](https://github.com/namu112358/factory-orchestrator/issues/1542)) ([57a8cf0](https://github.com/namu112358/factory-orchestrator/commit/57a8cf0ec2e5a8e3ddf49b649e79d81211f5d91d))
+* **github:** 設定を変える PR がマージされたら、マージの決まりを判定し直す ([#1334](https://github.com/namu112358/factory-orchestrator/issues/1334)) ([a048033](https://github.com/namu112358/factory-orchestrator/commit/a048033c617a647fc6cca70880f292be7b310ecf))
+* **jobs:** 分けた後に直された Issue の本文を、黙って案に戻さず人に聞く ([#1185](https://github.com/namu112358/factory-orchestrator/issues/1185)) ([bc90f97](https://github.com/namu112358/factory-orchestrator/commit/bc90f972a8617fb1fae383db2a94124309bd655d))
+* **release:** CI の検査をジョブに分けて並べ、待ち時間を縮める ([#1182](https://github.com/namu112358/factory-orchestrator/issues/1182)) ([1d27398](https://github.com/namu112358/factory-orchestrator/commit/1d2739822f8422229e12a1ae5fbf83eacfee15cf))
+* **release:** マイグレーションの見積もりに session_pulls の行数を渡す ([#1200](https://github.com/namu112358/factory-orchestrator/issues/1200)) ([4181eec](https://github.com/namu112358/factory-orchestrator/commit/4181eec4af9f7081a4bc24c1e4d97fb8f8c100d4)), closes [#1198](https://github.com/namu112358/factory-orchestrator/issues/1198)
+* **release:** 変更履歴に載らない変更だけが main に入っても、版の PR を作り直す ([#1481](https://github.com/namu112358/factory-orchestrator/issues/1481)) ([1d736ee](https://github.com/namu112358/factory-orchestrator/commit/1d736eea7bbc6acd628664e6bd22c70c1a4c6e6d))
+
 ## [0.21.0](https://github.com/namu112358/factory-orchestrator/compare/v0.20.0...v0.21.0) (2026-12-27)
 
 

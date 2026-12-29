@@ -5,6 +5,7 @@ import { runInDurableObject } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Director } from "../../src/director/director.ts";
+import { initPlanTables, loadLedger, saveLedger } from "../../src/director/plan-store.ts";
 import { promiseOf } from "../../src/flow/core/promise.ts";
 import type { DmNotice } from "../../src/slack/core/slack.ts";
 import { clearRecords, count, Factory, HOUR, MIN, T0 } from "./support/factory.ts";
@@ -218,6 +219,79 @@ describe("土台と衝突した AI が作った PR（Issue #237）を plan で�
     expect(await f.planOf(9704)).toMatchObject({ phase: "approve-wait" });
     expect(await step("failure", "success"), "落ちた").toBe(4);
     expect(await f.planOf(9704)).toMatchObject({ job: "fix" });
+  });
+});
+
+describe("題と本文のチェックだけを直した後（Issue #1112）を plan で流す", () => {
+  /** check とレビューの合否に、題か本文のチェックを足す */
+  const withBody = (
+    f: Factory,
+    issue: number,
+    name: string,
+    states: { body: "success" | "failure"; check: "success" | "failure" },
+  ) => {
+    checks(f, SHA(issue), states.check, "success");
+    const app = { slug: "github-actions" };
+    const body = { name, status: "completed", conclusion: states.body, app };
+    f.github.checks.set(SHA(issue), [...(f.github.checks.get(SHA(issue)) ?? []), body]);
+  };
+
+  it.each([
+    ["issue-link", 9711],
+    ["pr-title", 9712],
+  ])(
+    "%s を直した後に同じ頭で check が落ちたら、すぐ直しの回を起動する。くり返さない",
+    async (name, issue) => {
+      const f = await Factory.create("live");
+      await implemented(f, issue);
+      withBody(f, issue, name, { body: "failure", check: "success" });
+      await poke(f, issue);
+      await f.settle();
+      expect(await f.planOf(issue)).toMatchObject({ turn: "ai", run: 2, job: "fix" });
+      const first = await f.claim(issue, 2, `session-${issue}-2`);
+      withBody(f, issue, name, { body: "success", check: "failure" });
+      expect(await f.done(issue, 2, "fixed", first.token as string)).toBe(200);
+      await f.settle();
+      expect(await f.planOf(issue)).toMatchObject({ turn: "ai", run: 3, job: "fix" });
+      const second = await f.claim(issue, 3, `session-${issue}-3`);
+      expect(await f.done(issue, 3, "fixed", second.token as string)).toBe(200);
+      await f.settle();
+      expect(await f.planOf(issue)).toMatchObject({ phase: "review-wait" });
+      expect(fires(f, issue)).toHaveLength(3);
+    },
+  );
+
+  it("本文のチェックが落ちたまま土台と衝突した → 衝突を読み、直しの回を起動する", async () => {
+    const f = await Factory.create("live");
+    await implemented(f, 9713);
+    withBody(f, 9713, "issue-link", { body: "failure", check: "success" });
+    await poke(f, 9713);
+    await f.settle();
+    const first = await f.claim(9713, 2, "session-9713-2");
+    const pull = pullOf(f, 9713);
+    if (pull) {
+      pull.mergeable = false;
+      pull.mergeableState = "dirty";
+    }
+    expect(await f.done(9713, 2, "fixed", first.token as string)).toBe(200);
+    await f.settle();
+    expect(await f.planOf(9713)).toMatchObject({ turn: "ai", run: 3, job: "fix" });
+  });
+
+  it("前の版の plan_runs に列を足し、前の行は印なしで読む。印は書いて読み戻せる", async () => {
+    const f = await Factory.create("live");
+    await implemented(f, 9714);
+    await runInDurableObject(f.stub, (_instance: Director, state) => {
+      const { sql } = state.storage;
+      sql.exec("ALTER TABLE plan_runs DROP COLUMN body_only");
+      initPlanTables(sql);
+      initPlanTables(sql);
+      const before = loadLedger(sql, 9714);
+      expect(before.runs.map((r) => r.bodyOnly)).toEqual([false]);
+      const marked = { ...before, runs: before.runs.map((r) => ({ ...r, bodyOnly: true })) };
+      saveLedger(sql, marked);
+      expect(loadLedger(sql, 9714)).toEqual(marked);
+    });
   });
 });
 

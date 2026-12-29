@@ -93,7 +93,7 @@ export type Delivery = {
  * dead: 何度書いても落ちたので、別の表へ移した記録の数・writtenThisHour: この時間帯（時刻の時間帯）に書いた行の数・
  * drainEndsAt: 今のペースで送り待ちを書き終える見込みの時刻（送り待ちが空なら null）
  */
-export type D1Status = {
+type D1Status = {
   failing: boolean;
   since: number | null;
   error: string | null;
@@ -113,7 +113,7 @@ export type D1Status = {
 export const DRAIN_MS = 1_000;
 
 /** accepted: 見直しの合図にした */
-export type ReceiveResult = { duplicate: boolean; accepted: boolean };
+type ReceiveResult = { duplicate: boolean; accepted: boolean };
 
 /**
  * オーケストレーター。決め方は、今の姿を読んで決める形（src/director/plan.ts。判定は src/director/core/plan.ts・plan-ledger.ts。docs/design/director.md）。
@@ -489,6 +489,13 @@ export class Director extends DurableObject<Env> {
     const n = this.ctx.storage.transactionSync(() => this.planner.sweep(issues, now));
     if (n > 0) await this.scheduleAlarm(now, false);
     return n;
+  }
+
+  /** 毎時の控えに動き出す時刻が無いとき、止まっている間なら書き直す（docs/design/console.md の「見直しが全部止まったこと」） */
+  async restateStopped(): Promise<void> {
+    const now = this.now();
+    if (this.ctx.storage.transactionSync(() => this.planner.restateStopped(now)))
+      await this.afterWrite(now);
   }
 
   /** 書けない状態から戻ったときの追いつき（`GET /state` の `catchUp`） */

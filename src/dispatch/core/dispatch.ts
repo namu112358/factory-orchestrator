@@ -109,7 +109,7 @@ export function isReadyRequest(x: unknown): x is ReadyRequest {
 }
 
 /** `GET /repos/{owner}/{repo}/pulls/{n}` の答えから、Ready にしてよいかを決める。stale は古い頼み */
-export type ReadyCheck = { kind: "go"; nodeId: string } | { kind: "done" } | { kind: "stale" };
+type ReadyCheck = { kind: "go"; nodeId: string } | { kind: "done" } | { kind: "stale" };
 
 export function readyCheck(
   request: ReadyRequest,
@@ -246,7 +246,7 @@ export function backoffSeconds(failures: number): number {
 }
 
 /** rate-limited は待ってやり直す・retry は間を空けてやり直す・fatal はやり直しても無駄 */
-export type FireStatusKind = "fired" | "rate-limited" | "retry" | "fatal";
+type FireStatusKind = "fired" | "rate-limited" | "retry" | "fatal";
 
 export function classifyFireStatus(status: number): FireStatusKind {
   if (status >= 200 && status < 300) return "fired";
@@ -265,7 +265,7 @@ export function parseFireResponse(body: unknown): {
   return { sessionId: r.claude_code_session_id, sessionUrl: r.claude_code_session_url };
 }
 
-export type GithubResponse = {
+type GithubResponse = {
   status: number;
   retryAfter: string | null;
   rateLimitRemaining: string | null;

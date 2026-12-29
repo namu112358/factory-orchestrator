@@ -603,6 +603,34 @@ export const parseArgs = (argv: readonly string[]): Options => {
 
 export type Report = { text: string; exitCode: number };
 
+const statementLine = (s: StatementEstimate, width: number): string => {
+  const unknown = s.kind === "unknown";
+  const rows = (unknown ? "?" : String(s.rows)).padStart(width);
+  const note = unknown ? "数えられない文" : s.detail;
+  const suffix = note ? `  （${note}）` : "";
+  return `${String(s.index).padStart(3)}  ${rows}  ${s.head}${suffix}`;
+};
+
+/** 1 日の残りと比べた行と、終わりの値（超えたら 2） */
+const compareRemaining = (total: number, remaining: number | undefined): Report => {
+  if (remaining === undefined) {
+    return {
+      text: `--remaining で 1 日の残り（無料枠は 1 日 ${DAILY_WRITE_LIMIT} 行から今日の書き込みを引いた値）を渡すと比べる。`,
+      exitCode: 0,
+    };
+  }
+  if (total > remaining) {
+    return {
+      text: `1 日の残り ${remaining} 行を超える。ファイルを分けて、日をまたいで（0 時 UTC の後に）当てる。`,
+      exitCode: 2,
+    };
+  }
+  return {
+    text: `1 日の残り ${remaining} 行に収まる（残り ${remaining - total} 行）。`,
+    exitCode: 0,
+  };
+};
+
 /** --remaining を超えたら終わりの値を 2 にする */
 export const renderReport = (file: string, e: Estimate, remaining: number | undefined): Report => {
   if (!e.ok) {
@@ -612,29 +640,12 @@ export const renderReport = (file: string, e: Estimate, remaining: number | unde
     };
   }
   const width = Math.max(4, ...e.statements.map((s) => String(s.rows).length));
-  const lines = [`見積もり（上限寄り。WHERE は見ず、表のすべての行を数える）: ${file}`];
-  for (const s of e.statements) {
-    const rows = s.kind === "unknown" ? "?".padStart(width) : String(s.rows).padStart(width);
-    const note = s.kind === "unknown" ? "数えられない文" : s.detail;
-    const suffix = note ? `  （${note}）` : "";
-    lines.push(`${String(s.index).padStart(3)}  ${rows}  ${s.head}${suffix}`);
-  }
-  lines.push(`合計: ${e.total} 行（索引の行を含む）`);
+  const lines = [
+    `見積もり（上限寄り。WHERE は見ず、表のすべての行を数える）: ${file}`,
+    ...e.statements.map((s) => statementLine(s, width)),
+    `合計: ${e.total} 行（索引の行を含む）`,
+  ];
   if (e.unknown > 0) lines.push(`数えられない文: ${e.unknown}（合計に入れていない。手で確かめる）`);
-  let exitCode = 0;
-  if (remaining !== undefined) {
-    if (e.total > remaining) {
-      lines.push(
-        `1 日の残り ${remaining} 行を超える。ファイルを分けて、日をまたいで（0 時 UTC の後に）当てる。`,
-      );
-      exitCode = 2;
-    } else {
-      lines.push(`1 日の残り ${remaining} 行に収まる（残り ${remaining - e.total} 行）。`);
-    }
-  } else {
-    lines.push(
-      `--remaining で 1 日の残り（無料枠は 1 日 ${DAILY_WRITE_LIMIT} 行から今日の書き込みを引いた値）を渡すと比べる。`,
-    );
-  }
-  return { text: lines.join("\n"), exitCode };
+  const { text, exitCode } = compareRemaining(e.total, remaining);
+  return { text: [...lines, text].join("\n"), exitCode };
 };

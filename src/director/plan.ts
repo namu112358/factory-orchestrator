@@ -52,6 +52,7 @@ import {
   type IssueRow,
   loadLedger,
   saveLedger,
+  STOPPED_KEY,
   stopChanged,
 } from "./plan-store.ts";
 import { dropTouch } from "./plan-touch.ts";
@@ -241,6 +242,14 @@ export class PlanEngine {
     if (stopChanged(this.host.kv, until, now)) {
       this.host.enqueue({ kind: "plan-stopped", until, at: now });
     }
+  }
+
+  /** 止まっている間なら、動き出す時刻を書き直す（止まった時に控えの行が無いと、書いても残らない）。積んだら true */
+  restateStopped(now: number): boolean {
+    const until = this.host.kv.get<number | null>(STOPPED_KEY) ?? null;
+    if (until === null || until <= now) return false;
+    this.host.enqueue({ kind: "plan-stopped", until, at: now });
+    return true;
   }
 
   /** GitHub の読みの残りが少なければ、見直しを枠が戻る時刻まで後に回す（急がないものから。core/read-hold.ts） */

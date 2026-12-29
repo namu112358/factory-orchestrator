@@ -7,6 +7,9 @@ import { record } from "../../flow/core/schema.ts";
  */
 const REPOSITORY = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u;
 
+/** URL に入れるので、形の合うものだけを通す */
+const APP_SLUG = /^[a-z0-9-]+$/u;
+
 const changeSchema = record({
   repository: v.pipe(v.string(), v.regex(REPOSITORY)),
   mode: v.picklist(["shadow", "live", "paused"]),
@@ -29,6 +32,8 @@ const factsSchema = v.object({
   app_missing: v.optional(v.nullable(v.array(v.string())), null),
   /** App（環境の値か、画面から作ったもの）を持って動いているか */
   app: v.optional(v.boolean(), false),
+  /** その App の URL の名前。null は、読めなかったか、まだ伝えていない（前の版の本体の Worker） */
+  app_slug: v.optional(v.fallback(v.nullable(v.pipe(v.string(), v.regex(APP_SLUG))), null), null),
   claim_key: v.optional(v.boolean(), false),
   otlp_key: v.optional(v.boolean(), false),
   /** null は、まだ伝えていない（前の版の本体の Worker） */

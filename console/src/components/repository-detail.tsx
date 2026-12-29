@@ -5,8 +5,8 @@ import { ChevronLeftIcon, PlusIcon, TriangleAlertIcon } from "lucide-react";
 import { LimitList } from "@/components/limit-list";
 import { MergeModeChoice } from "@/components/merge-mode-choice";
 import { ModeSwitch } from "@/components/mode-switch";
+import { PersonPorts } from "@/components/person-ports";
 import { PortOrder } from "@/components/port-order";
-import { PortRow } from "@/components/port-row";
 import { RepositoryHeading } from "@/components/repository-heading";
 import { ToolList } from "@/components/tool-list";
 import { TrunkFeatures } from "@/components/trunk-features";
@@ -14,7 +14,7 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 
-import type { Port } from "../lib/api.ts";
+import { byLogin } from "../lib/port-order.ts";
 import type { RepositoryView } from "../lib/repository-view.ts";
 
 type Props = {
@@ -24,8 +24,6 @@ type Props = {
   onRegister: (() => void) | null;
   className: string;
 };
-
-const portKey = (port: Port): string => `${port.login} ${port.kind} ${port.slot}`;
 
 export function RepositoryDetail({ account, view, className, ...props }: Readonly<Props>) {
   const { name, repository, without } = view;
@@ -93,13 +91,13 @@ function PortList({ account, view, onRegister }: Readonly<PortListProps>) {
       </div>
       {ports.length > 0 && (
         <ul className="rounded-lg border [--card-spacing:--spacing(4)] *:first:border-t-0">
-          {ports.map((port) => (
-            <PortRow
-              key={portKey(port)}
+          {byLogin(ports).map(({ login, own }) => (
+            <PersonPorts
+              key={login}
               account={account}
-              port={port}
-              ports={ports}
-              renamable={port.login === me}
+              login={login}
+              own={own}
+              renamable={login === me}
             />
           ))}
         </ul>
