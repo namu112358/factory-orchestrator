@@ -92,7 +92,8 @@ async function create(env: SessionPullEnv, input: SessionPull, deps: Deps): Prom
   const opened = await openPull(env, deps, input.pull, { base, reuse, assignee });
   if (!opened.ok) {
     console.error("人と進めるセッションの PR を作れませんでした", { reason: opened.reason });
-    const body = { error: "PR を作れませんでした", reason: "pr-create-failed" };
+    const error = "PR を作れませんでした";
+    const body = { error, reason: "pr-create-failed", detail: opened.reason };
     return Response.json(body, { status: 502 });
   }
   const { number: pr, assignment } = opened;
