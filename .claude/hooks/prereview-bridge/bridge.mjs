@@ -27,6 +27,7 @@ const ASK_LIMIT_MS = 7_000;
 const DENY = 2;
 /** settings.json に期限が無いときの、Claude Code の既定（秒） */
 const DEFAULT_TIMEOUT = 600;
+const PUSH_WORD = /\bpush\b/u;
 /** 出力が多いだけで、断る答えを打ち切らない */
 const MAX_OUTPUT = 64 * 1024 * 1024;
 
@@ -120,16 +121,37 @@ const SUBJECTS = new Map([
   ["SessionEnd", "reason"],
 ]);
 
+/** 名前の並びの matcher（ほかは正規表現。https://code.claude.com/docs/en/hooks-reference） */
+const NAMES = /^[\w\s,|-]+$/u;
+/** 正規表現の matcher のうち、名前と `.*` を `|` で並べただけのもの */
+const WILDCARDS = /^[\w|.*-]+$/u;
+
 /**
+ * @param {string} subject
+ * @param {string[]} parts 間に何が入ってもよい、順に出てくる語
+ */
+function hasInOrder(subject, parts) {
+  let from = 0;
+  for (const part of parts) {
+    const at = subject.indexOf(part, from);
+    if (at === -1) return false;
+    from = at + part.length;
+  }
+  return true;
+}
+
+/**
+ * settings.json の文字列から正規表現は作らない。読めない書き方なら、守りが抜けないよう、当たると見て動かす
  * @param {string | undefined} matcher
  * @param {any} input
  */
-function matches(matcher, input) {
+export function matches(matcher, input) {
   if (matcher === undefined || matcher === "" || matcher === "*") return true;
   const subject = String(input[SUBJECTS.get(input.hook_event_name) ?? "tool_name"]);
-  // 名前の並びか正規表現かの見分け方は https://code.claude.com/docs/en/hooks-reference による
-  if (/^[\w\s,|-]+$/u.test(matcher)) return matcher.split(/[|,]/u).some((name) => name.trim() === subject);
-  return new RegExp(matcher, "u").test(subject);
+  if (NAMES.test(matcher)) return matcher.split(/[|,]/u).some((name) => name.trim() === subject);
+  const forms = matcher.split("|").map((form) => form.split(".*"));
+  const isRead = WILDCARDS.test(matcher) && forms.flat().every((part) => !/[.*]/u.test(part));
+  return !isRead || forms.some((parts) => hasInOrder(subject, parts));
 }
 
 /**
@@ -199,6 +221,12 @@ function runHook({ command, timeout = DEFAULT_TIMEOUT }, raw, { cwd, env }) {
 }
 
 /**
+ * @param {Record<string, unknown>[]} values
+ * @returns {Record<string, unknown>} 後ろの値が先
+ */
+const overlay = (values) => Object.fromEntries(values.flatMap((value) => Object.entries(value)));
+
+/**
  * フックごとの標準出力を 1 つにする。JSON を並べて出すと、Claude Code が読めずに、確認（ask）まで落とす
  * @param {string[]} outputs
  */
@@ -211,10 +239,10 @@ function merge(outputs) {
   const asks = specific.find((value) => value.permissionDecision === "ask");
   const context = specific.map((value) => value.additionalContext).filter(Boolean);
   const hookSpecificOutput = {
-    ...Object.assign({}, ...specific, asks),
+    ...overlay([...specific, asks ?? {}]),
     ...(context.length === 0 ? {} : { additionalContext: context.join("\n") }),
   };
-  const all = Object.assign({}, ...parsed);
+  const all = overlay(parsed);
   return JSON.stringify(specific.some((value) => Object.keys(value).length > 0) ? { ...all, hookSpecificOutput } : all);
 }
 
@@ -251,7 +279,7 @@ function notice(input, skipped) {
   if (skipped.length === 0) return "";
   const text = `prereview-bridge: 次のリポジトリの settings.json のフックを動かしていません（レビュー役の合否も残らない）: ${skipped.join("、")}`;
   process.stderr.write(`${text}\n`);
-  const pushes = input.hook_event_name === "PreToolUse" && /\bpush\b/u.test(String(input.tool_input?.command));
+  const pushes = input.hook_event_name === "PreToolUse" && PUSH_WORD.test(String(input.tool_input?.command));
   if (!pushes) return "";
   return JSON.stringify({
     hookSpecificOutput: { hookEventName: "PreToolUse", additionalContext: text },

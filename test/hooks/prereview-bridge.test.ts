@@ -22,7 +22,7 @@ import { cloneAt, repositoryOf } from "../../.claude/hooks/prereview-bridge/clon
 // @ts-expect-error: 同上
 import { askInstalled } from "../../.claude/hooks/prereview-bridge/installed.mjs";
 
-const { forward, headOf } = plugin;
+const { forward, headOf, matches } = plugin;
 const CLAUDE = fileURLToPath(new URL("../../.claude", import.meta.url));
 const HOOKS = join(CLAUDE, "hooks");
 const OURS = "https://github.com/namu112358/factory-orchestrator.git";
@@ -239,9 +239,7 @@ describe("settings.json のフックを代わりに動かすプラグイン（pr
       assert.ok(own, event);
       if (own.matcher !== undefined) {
         assert.ok(
-          groups.every((group) =>
-            new RegExp(`^(?:${own.matcher})$`, "u").test(group.matcher ?? ""),
-          ),
+          groups.every((group) => matches(own.matcher, { tool_name: group.matcher })),
           event,
         );
       }
@@ -561,7 +559,10 @@ describe("フックの答えと名前の読み方（prereview-bridge）", () => 
     assert.equal(code("Agent|Task", "Task"), 2);
     assert.equal(code("Agent, Task", "Task"), 2);
     assert.equal(code("Agent|Task", "TaskStop"), 0);
-    assert.equal(code("mcp__.*pull", "mcp__github__pull_request"), 2);
+    assert.equal(code("Bash|mcp__.*pull", "mcp__github__pull_request"), 2);
+    assert.equal(code("Bash|mcp__.*pull", "mcp__github__merge"), 0);
+    // 読めない書き方は、当たると見る
+    assert.equal(code("^(Edit|Write)$", "Edit"), 2);
   });
 
   it("GitHub の clone だけを、名前で見分ける", () => {
