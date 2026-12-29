@@ -78,7 +78,7 @@ const connect = (reply?: Reply, body: unknown = INPUT, who = BOSS) => {
   );
 };
 
-const PLACED = { SLACK_BOT_TOKEN: "xoxb-from-env", SLACK_SIGNING_SECRET: "from-env" };
+const PLACED = { SLACK_BOT_TOKEN: "xoxb-env", SLACK_SIGNING_SECRET: "from-env" };
 const worker = (key = mine, over: object = {}) =>
   ({ DB: env.DB, FIRE_PORTS_PRIVATE_KEY: key.privateJwk, ...PLACED, ...over }) as {
     DB: D1Database;

@@ -15,7 +15,8 @@ import {
 } from "../../src/director/core/plan.ts";
 import { LABELS } from "../../src/flow/core/labels.ts";
 import { MAX_FIXES, START_DEADLINE_MS } from "../../src/flow/core/rules.ts";
-import type { Check, Observed, ObservedPull } from "../../src/github/core/observe.ts";
+import type { Check } from "../../src/github/core/check-state.ts";
+import type { Observed, ObservedPull } from "../../src/github/core/observe.ts";
 
 const T0 = Date.UTC(2026, 11, 16, 0, 0, 0);
 const MIN = 60_000;

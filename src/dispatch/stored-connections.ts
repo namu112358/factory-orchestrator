@@ -51,7 +51,7 @@ const namesOf = (service: Service): [string, string][] => Object.entries(NAMES[s
 
 const isService = (service: string): service is Service => Object.hasOwn(NAMES, service);
 
-function secretOf(own: PortKey | null, row: Row & { service: Service }) {
+function openRow(own: PortKey | null, row: Row & { service: Service }) {
   if (own === null || row.key_id !== own.keyId) return Promise.resolve(null);
   const sealed = { wrappedKey: row.wrapped_key, iv: row.iv, ciphertext: row.ciphertext };
   return openConnection(own, row, sealed);
@@ -61,8 +61,8 @@ function secretOf(own: PortKey | null, row: Row & { service: Service }) {
 async function valuesOf(own: PortKey | null, row: Row): Promise<Overlay> {
   const { service } = row;
   if (!isService(service)) return {};
-  const secret = await secretOf(own, { ...row, service });
-  if (secret === null) {
+  const opened = await openRow(own, { ...row, service });
+  if (opened === null) {
     console.error(
       "登録した設定を開けないので、使いません（鍵を替えたなら、登録し直してください）",
       service,
@@ -70,7 +70,7 @@ async function valuesOf(own: PortKey | null, row: Row): Promise<Overlay> {
   }
   return Object.fromEntries(
     namesOf(service).map(([name, from]) => {
-      const value = secret?.[from];
+      const value = opened?.[from];
       return [name, typeof value === "string" ? value : undefined];
     }),
   );
