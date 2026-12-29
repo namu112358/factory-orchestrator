@@ -175,7 +175,7 @@ Sub issues は、閉じた親の Issue に開いた子が足されたときに�
 
    管理設定（`extraKnownMarketplaces`・`enabledPlugins`）では配りません。プロジェクトのスレッドに届くと公式の文書に書かれていないためです。claude.ai に上げたプラグインは、スレッドの始まりに入ります（[公式の説明](https://code.claude.com/docs/en/plugins/loading)）。claude.ai の「Sync from GitHub」も、非公開のリポジトリしか受けないので使いません（[公式の条件](https://claude.com/docs/plugins/org-sync)）。
 
-3. 環境ごとに、下の「人と進めるセッションを、自動の回とそろえる」の 1 と 2 の鍵と値を置きます。鍵は Worker ごとに分けます。環境を使える人は全員、その Worker の台帳にあるリポジトリすべてに draft の PR を作れます。Worker は、だれが頼んだかを確かめません。
+3. 環境ごとに、下の「人と進めるセッションを、自動の回とそろえる」の 1 と 2 の鍵と値を置きます。鍵は、どの環境でも同じ値です。環境を使える人は全員、その鍵を読め、この鍵を置いた Worker の台帳にあるリポジトリすべてに draft の PR を作れます。Worker は、だれが頼んだかを確かめません。
 4. 新しいスレッドで `claude plugin list` に `factory-pull@synced` が loaded と出ることと、小さな PR の作者が bot になることを確かめます。GitHub のコネクタのような `gh` を使わない作り方は、フックでは止まりません。
 
 ## OTLP の受け口を使う（持ち主の作業）
@@ -203,11 +203,14 @@ Sub issues は、閉じた親の Issue に開いた子が足されたときに�
 
 PR の作者を bot にし、費用を PR ごとに見られるようにします（理由は [worker.md](../design/worker.md) の「`POST /pull`」）。上の「OTLP の受け口を使う」が済んでいることが前提です。
 
-1. 鍵を作り（`openssl rand -base64 32`）、Worker の GitHub の環境の Secrets に `WORKER_SECRET_SESSION_PULL_KEY` で置いて、配ります。
+1. 鍵を 1 つ作り（`openssl rand -base64 32`）、すべての Worker の GitHub の環境の Secrets に、同じ値を `WORKER_SECRET_SESSION_PULL_KEY` で置いて、配ります（Variables に置くと、公開のログに出ます）。GitHub の Secrets は読み出せないので、値はパスワードの管理の道具に控えます（後で足す Worker や環境にも同じ値を置くため）。同じ値にするのは、環境の作り方をそろえ、鍵の足りない環境から人の名義の PR が出るのを無くすためです（理由は [worker.md](../design/worker.md) の「`POST /pull`」）。
 2. このリポジトリのプロジェクトだけが使うクラウドの環境を作ります。既定の環境に置くと、ほかの仕事のセッションの記録まで届きます。
    - 環境変数: `FACTORY_WORKER_URL` と、「OTLP の受け口を使う」の表の値（`OTEL_RESOURCE_ATTRIBUTES` は置かない）・`OTEL_EXPORTER_OTLP_HEADERS`。
    - ネットワークの許可: Worker のホスト。
-   - ネットワークの秘密の値（Worker のホスト）: `X-Factory-Pull-Key` に 1 の鍵（頭の `Bearer` は消す）。同じホストに 2 つ置くと 1 つしか付かないので、これだけにします。
+   - 環境変数 `FACTORY_PULL_KEY`: 1 の鍵。
+   - 前の手順で、ネットワークの秘密の値（Worker のホスト）に `X-Factory-Pull-Key` を置いた環境では、それを消します。環境変数とどちらが届くかを確かめていないためです。
 3. プロジェクトの設定の Environment で、その環境を選びます。新しいスレッドから効きます。
 4. 手元の Claude Code には、同じ環境変数と `FACTORY_PULL_KEY`・`OTEL_EXPORTER_OTLP_HEADERS`（`Authorization=Bearer <OTLP_KEY>`）を、リポジトリの外（シェルの設定など）に置きます。
 5. 新しいスレッドで小さな PR を作り、作者が bot になることと、`queries/session-costs.sql` に PR の行が出ることを確かめます。作業の種類は、セッションが `AGENTS.md` のとおりに自分で伝えるので、足す設定はありません。
+
+鍵を替えるとき（漏れたときなど）は、すべての Worker の GitHub の環境の Secrets を替えて配り、終わったらすぐに、すべてのクラウドの環境の `FACTORY_PULL_KEY`（まだネットワークの秘密の値で置いている環境は、上の 2 のとおり環境変数に移す）と、手元の Claude Code の値を替えます。Worker は 1 つずつ配られ、鍵は 1 つしか受けないので、替え終わるまでの間と、替える前に始まったスレッドでは、bot の名義で PR を作れません（401）。401 のセッションは自分で gh に切り替え、人の名義の PR を出すので、動いているスレッドには、替える前に、終わるまで PR を作らないよう伝えます。
