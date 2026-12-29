@@ -1,6 +1,7 @@
 import { isPaused, isShadow } from "../director/contract.ts";
 import type { Assessment } from "../flow/core/assessment.ts";
 import { isIssueLabelRequest } from "../github/core/issue-label-request.ts";
+import { isPullRiskRequest } from "../github/core/pull-risk-request.ts";
 import { claudeClient, claudeErrorOf } from "./claude.ts";
 import {
   claudeFailure,
@@ -29,6 +30,7 @@ import {
   type LabelReply,
   usedBy,
 } from "./label-ask.ts";
+import { handlePullRisk } from "./pull-risk.ts";
 import { type ClaudeKey, claudeKeysOf, withClaudeKeys } from "./stored-claude-key.ts";
 import { REPOSITORY } from "./write.ts";
 
@@ -205,7 +207,8 @@ async function handleOne(message: Message<unknown>, run: Run): Promise<void> {
  * 作られた Issue に、見立てのラベル（危険度・手間・優先度）を Claude API で選んで付ける（docs/design/worker.md）。
  * 付けるのは仮の見立てで、確定はリファインメントの回がする。オーケストレーターのラベルの写し（`LabelSync`）では送らない
  * （見立てのラベルを含む写しは、確定を書いたものとして数えられる。src/flow/core/assessment.ts の wroteAssessment）。
- * キーを登録していないアカウント・止め札では何もしない。影では、選んだものを記録するだけ
+ * キーを登録していないアカウント・止め札では何もしない。影では、選んだものを記録するだけ。
+ * 同じキューで、PR の危なさの判定も受ける（pull-risk.ts。Claude API に聞くものを、GitHub への写しと分けるため）
  */
 export async function handleIssueLabelBatch(
   batch: MessageBatch<unknown>,
@@ -216,11 +219,14 @@ export async function handleIssueLabelBatch(
   const settings = labelSettings(env as unknown as Record<string, unknown>);
   for (const message of batch.messages) {
     const body = message.body;
-    if (!isIssueLabelRequest(body)) {
+    const risk = isPullRiskRequest(body);
+    if (!risk && !isIssueLabelRequest(body)) {
       console.error("Issue のラベル付けの頼みの形が合いません", message.id);
       message.ack();
     } else if (isPaused(env.DIRECTOR_MODE) || !REPOSITORY.test(env.GITHUB_REPOSITORY)) {
       message.ack();
+    } else if (risk) {
+      await handlePullRisk(message, body, env, d);
     } else {
       await handleOne(message, { env, d, issue: body.issue, attempts: message.attempts, settings });
     }
