@@ -7,6 +7,7 @@ import { describe, it } from "node:test";
 import { plan } from "../../src/director/core/plan.ts";
 import { ignoredReason, toTurnEvent } from "../../src/github/core/github.ts";
 import {
+  needsConflictRead,
   observe,
   readChangesRequested,
   readChecks,
@@ -104,18 +105,69 @@ describe("別のレビュー役", () => {
   });
 });
 
-describe("レビュー役を使わない", () => {
-  const seen = (runs: unknown[], at: number, naming = NONE) => {
-    const { ci, review } = readChecks({ check_runs: runs }, naming);
-    const made = run({ run: 1, job: "implement", end: "pr-created", endedAt: T0, madePr: 20 });
-    const heads = [{ pr: 20, sha: "a1", firstSeenAt: T0 }];
-    return plan(
-      { issue: 7, runs: [made], waits: [], heads, closedAt: null },
-      observed({ labels: WORKING, pull: pull({ ci, review }) }),
-      at,
-    );
-  };
+const seen = (runs: unknown[], at: number, naming = NONE) => {
+  const { ci, review } = readChecks({ check_runs: runs }, naming);
+  const made = run({ run: 1, job: "implement", end: "pr-created", endedAt: T0, madePr: 20 });
+  const heads = [{ pr: 20, sha: "a1", firstSeenAt: T0 }];
+  return plan(
+    { issue: 7, runs: [made], waits: [], heads, closedAt: null },
+    observed({ labels: WORKING, pull: pull({ ci, review }) }),
+    at,
+  );
+};
+const readied = (p: ReturnType<typeof seen>) => p.actions.some((a) => a.type === "ready");
 
+describe("レビュー役を使うリポジトリで、CI_CHECK_NAMES がそろうのを待つ", () => {
+  const SONAR = checkRun("SonarCloud Code Analysis", "sonarqubecloud");
+  const early = [
+    [SONAR, PULLFROG],
+    [TITLE, PULLFROG],
+    [CI, SONAR, PULLFROG],
+  ];
+
+  it("名前がそろうまでは、付いたものもレビューも通っていても、Ready にしない", () => {
+    for (const runs of early) {
+      assert.equal(readChecks({ check_runs: runs }).ci.state, "none");
+      const p = seen(runs, T0 + MIN, DEFAULT_NAMING);
+      assert.equal(p.phase, "review-wait");
+      assert.ok(!readied(p));
+    }
+    assert.ok(readied(seen([CI, TITLE, SONAR, PULLFROG], T0 + MIN, DEFAULT_NAMING)));
+  });
+
+  it("名前を替えたリポジトリでは、その名前がそろうのを待つ（「 / 」を含む名前も）", () => {
+    const { naming } = parseNaming({ CI_CHECK_NAMES: "scan / secrets,lint / workflows" });
+    const scan = checkRun("scan / secrets", "github-actions");
+    const lint = checkRun("lint / workflows", "github-actions");
+    assert.ok(!readied(seen([scan, PULLFROG], T0 + MIN, naming)));
+    assert.ok(readied(seen([scan, lint, PULLFROG], T0 + MIN, naming)));
+  });
+
+  it("付いたチェックが落ちていれば、そろうのを待たずに直す", () => {
+    for (const [name, slug] of [
+      ["pr-title", "github-actions"],
+      ["SonarCloud Code Analysis", "sonarqubecloud"],
+    ] as const) {
+      const p = seen([checkRun(name, slug, "failure"), PULLFROG], T0 + MIN, DEFAULT_NAMING);
+      assert.equal(p.phase, "fix-wait", name);
+    }
+  });
+
+  it("衝突して CI が起動しない PR は、ほかのチェックが通っていても衝突を読む", () => {
+    for (const runs of early) {
+      const { ci, review } = readChecks({ check_runs: runs });
+      assert.ok(needsConflictRead(pull({ ci, review })));
+    }
+  });
+
+  it("付かないままなら、期限で人に知らせる", () => {
+    for (const runs of early) {
+      assert.equal(seen(runs, T0 + 5 * HOUR, DEFAULT_NAMING).wait, "expired");
+    }
+  });
+});
+
+describe("レビュー役を使わない", () => {
   it("CI が通れば Ready にする。既定の設定では、合否が無いので進まない", () => {
     const p = seen([CI, TITLE], T0 + MIN);
     assert.equal(p.phase, "approve-wait");
@@ -151,10 +203,9 @@ describe("レビュー役を使わない", () => {
       assert.equal(seen(early, T0 + MIN, DEFAULT_NAMING).phase, "review-wait");
       assert.equal(seen([...early, CI], T0 + MIN, DEFAULT_NAMING).phase, "approve-wait");
     }
-    // 分けたジョブの無い PR と、同じ形の名前のほかの App のチェックでは、今までどおり待たない
-    for (const runs of [others, [...others, checkRun("check-worker-1", "other-app", null)]]) {
-      assert.equal(readChecks({ check_runs: runs }).ci.state, "success");
-    }
+    // 同じ形の名前でも、ほかの App のチェックは分けたジョブと読まない
+    const other = [...others, checkRun("check-worker-1", "other-app", null)];
+    assert.equal(readChecks({ check_runs: other }).ci.state, "none");
   });
 
   it("CI が期限まで動かなければ、レビューを起こし直さず人の番にする", () => {

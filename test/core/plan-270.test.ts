@@ -111,14 +111,14 @@ const NOW = T0 + 3 * HOUR;
 
 /** CI と Pullfrog が通り、列のチェックが title の題。title が無ければ列のチェックは無い */
 const checkRuns = (title?: string | null, name = MERGIFY.check, startedAt = T0) => ({
-  total_count: 3,
+  total_count: 4,
   check_runs: [
-    {
-      name: "check",
+    ...["check", "pr-title"].map((ci) => ({
+      name: ci,
       status: "completed",
       conclusion: "success",
       started_at: new Date(T0).toISOString(),
-    },
+    })),
     {
       name: "pullfrog-approval",
       status: "completed",

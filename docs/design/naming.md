@@ -11,7 +11,7 @@ PR のブランチから Issue を引く形・Routine が PR を作るアカウ�
 | `ISSUE_BRANCH`              | `claude/issue-{issue}`                                                     | PR のブランチの形。`{issue}`（Issue の番号）で終わり、任意で `{login}`（ログイン名）を 1 つ含む。「,」で区切って複数書ける（先に書いた形から当てる）                     |
 | `ROUTINE_PR_AUTHOR`         | `src/flow/core/rules.ts` の `ROUTINE_PR_AUTHOR`                            | Routine が PR を作る GitHub のアカウントの login（`[bot]` で終わってもよい）。Routine に渡すブランチの名前には使わない（Issue #125）                                     |
 | `BASE_BRANCH`               | `main`                                                                     | PR の向き先（元のブランチ）。`/claim` の答えの `base` で Routine に渡す                                                                                                  |
-| `CI_CHECK_NAMES`            | `check,pr-title`（`src/flow/core/rules.ts` の `CI_CHECK_NAMES`）           | CI のチェックの名前（「,」で区切って複数）。これらが失敗したときだけ、外の番から AI の番に戻す。毎時の突き合わせも、この名前のチェックの結論を読む                       |
+| `CI_CHECK_NAMES`            | `check,pr-title`（`src/flow/core/rules.ts` の `CI_CHECK_NAMES`）           | CI のチェックの名前（「,」で区切って複数）。全部が付いて通るまで PR を Ready にせず、失敗したときだけ AI の番に戻す（下の節）。毎時の突き合わせも、この結論を読む        |
 | `REVIEW_CHECK`              | `pullfrog/pullfrog-approval`                                               | レビューの合否のチェック。`<付ける App の slug>/<チェックの名前>` か、レビュー役を使わない `none`（下の「レビュー役を替える・使わない」）                                |
 | `MERGE_QUEUE_CHECK`         | `Mergify Merge Queue`（`src/repository/core/merge-queue.ts` の `MERGIFY`） | マージの列のチェックの名前（Issue #270）か、列を使わない `none`（下の「マージの列を使わない」）。頭の commit にこの名前のチェックが無ければ、落ちた・外れたとは読まない  |
 | `MERGE_QUEUE_FAILED_TITLES` | `Dequeued — checks failed`（同じ `MERGIFY`）                               | 列のチェックの題（`output.title`）のうち、「列のテストで落ちて外れた」と読む頭（「,」で区切って複数）。題がどれかで始まれば、直しの回を起動する。`none` のときは使わない |
@@ -28,12 +28,20 @@ PR のブランチから Issue を引く形・Routine が PR を作るアカウ�
 - `{login}` は GitHub のログイン名の形（英数字とハイフン。ハイフンで始まらない・終わらない）だけに当たります。`a/b/issue-12` は当たりません。`claude` もログイン名の形なので、`{login}/issue-{issue}` にすると `claude/issue-12` も読みます。
 - fork から出た PR は、どの形でも番を動かしません（今までどおり。`github_events.ignored` は `fork`）。
 
+## CI のチェックの名前
+
+`CI_CHECK_NAMES` のチェックが頭の commit に全部付いて通るまで、レビューが先に通っても PR を Ready にしません。`needs` のあるジョブのように後から付くチェックを、待たずに進めないためです。
+
+- **PR に必ず付く名前だけを書きます。** 付かない名前が 1 つでもあると Ready にならず、期限切れで人の番になります。条件によって流れないジョブは、まとめのジョブの名前を書きます。
+- **名前は、チェックに出るとおりに書きます。** 再利用のワークフローのジョブは `<呼ぶ側のジョブ> / <中のジョブ>` です。
+- マージの列でだけ流す検査は書きません。列に入る前の PR には付かないためです。その検査は、マージの条件が待ちます。
+
 ## レビュー役を替える・使わない
 
 前は Pullfrog の名前をコードに直に書いていたので、Pullfrog を入れていないリポジトリでは、CI が通っても PR が Ready にならず、期限切れで人の番になりました。`REVIEW_CHECK` は、台帳の行の `settings` でリポジトリごとに変えられます。
 
 - **書き損じは「使わない」にしません。** 合わない値は既定（Pullfrog）に戻します。黙ってレビューを飛ばすより、止まって気づけるほうにしました。
-- **`none` は、`CI_CHECK_NAMES` のチェックがすべて付いて通れば Ready にします。** 後から付くジョブを待たずに通さないためです。付かない名前が 1 つでも残っていると期限切れになるので、`CI_CHECK_NAMES` もそのリポジトリの CI に合わせます。オーケストレーターはマージしないので、レビューの無い PR を入れてよいかは、人か、そのリポジトリのマージの条件が決めます。自動でマージする設定のリポジトリで `none` にすると、だれも読まずに入ります。人の「変更を求める」レビューは、`none` でも数えます。
+- **`none` は、`CI_CHECK_NAMES` のチェックがすべて付いて通れば Ready にします。** オーケストレーターはマージしないので、レビューの無い PR を入れてよいかは、人か、そのリポジトリのマージの条件が決めます。自動でマージする設定のリポジトリで `none` にすると、だれも読まずに入ります。人の「変更を求める」レビューは、`none` でも数えます。
 - **「変更を求める」を権限に依らず数える書き手は、その App の bot（`<slug>[bot]`）です。** `github-actions/<ジョブの名前>` も書けますが、そのときは、そのリポジトリのどのワークフローが付けたレビューも数えます。
 - マージの条件（このリポジトリなら `.mergify.yml` の `check-success=`）は別に持つので、手で合わせます。
 - 指摘の件数の集計（D1 の `reviews` の件数・ビュー `review_rounds` の合否）は、Pullfrog の書式と名前だけを読みます。ほかのレビュー役では空です。
