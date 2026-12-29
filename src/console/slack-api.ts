@@ -1,3 +1,4 @@
+import { factsOf } from "./ask-worker.ts";
 import {
   removeConnection,
   sealKeyOf,
@@ -5,7 +6,6 @@ import {
   storeConnection,
   storedConnection,
 } from "./connection-store.ts";
-import { parseFacts } from "./core/modes.ts";
 import {
   missingScopes,
   parseSlackAuth,
@@ -37,16 +37,10 @@ const whenAllowed = (
 ): Promise<ApiAnswer> =>
   whenReady(async () => ((await managesAccount(env, who, account)) ? run() : NOT_ALLOWED));
 
-async function factsOf(env: PortsEnv, account: string) {
-  const row = await env.DB.prepare("SELECT facts FROM worker_status WHERE account = ?")
-    .bind(account)
-    .first<{ facts: string }>();
-  return parseFacts(row?.facts);
-}
-
 /** 登録が無ければ、本体の Worker が環境の値で動いているかを出す */
-const sourceOf = (stored: Stored | null, placed: boolean): "stored" | "env" | "none" => {
+const sourceOf = (stored: Stored | null, placed: boolean | null) => {
   if (stored !== null) return "stored";
+  if (placed === null) return "unknown";
   return placed ? "env" : "none";
 };
 
@@ -61,7 +55,7 @@ export const showSlack = (env: PortsEnv, who: Session, account: string): Promise
       body: {
         admin: await managesAccount(env, who, account),
         ready: own !== null,
-        source: sourceOf(stored, facts?.slack_env ?? false),
+        source: sourceOf(stored, facts?.slack_env ?? null),
         stored,
         create_url: workerUrl === null ? null : slackAppUrl(account, workerUrl),
       },

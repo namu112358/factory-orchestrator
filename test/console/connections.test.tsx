@@ -25,6 +25,22 @@ const slack = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
+const USERS = "/api/accounts/acme/slack-users";
+const CHANNELS = "/api/accounts/acme/slack-channels";
+const TESTS = "/api/accounts/acme/slack-tests";
+const usersOf = (admin: boolean, ...users: [string, string][]) => ({
+  login: "dev-a",
+  admin,
+  placed: [{ login: "octocat", slack_id: "U0OCTOCAT" }],
+  users: users.map(([login, id]) => ({ login, slack_id: id, updated_by: "boss", updated_at: 1 })),
+});
+
+const slackApi = () =>
+  adminApi()
+    .on(`GET ${SLACK}`, slack())
+    .on(`GET ${USERS}`, usersOf(true))
+    .on(`GET ${CHANNELS}`, { repositories: [] });
+
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
@@ -33,7 +49,7 @@ afterEach(() => {
 describe("Slack の連携", () => {
   it("App の作成の画面へのリンクを出し、2 つの値を登録すると、入力欄を空にしてつないだ先を出す", async () => {
     const user = userEvent.setup();
-    const api = adminApi().on(`GET ${SLACK}`, slack()).on(`PUT ${SLACK}`, { saved: true });
+    const api = slackApi().on(`GET ${SLACK}`, slack()).on(`PUT ${SLACK}`, { saved: true });
     await openAt("/connections");
     expect(await screen.findByText("まだつないでいません。")).toBeDefined();
     const link = screen.getByRole("link", { name: "Slack の App を作る" });
@@ -56,7 +72,7 @@ describe("Slack の連携", () => {
   it("断られた理由を出す", async () => {
     const user = userEvent.setup();
     const error = "Slack が、このトークンを断りました（invalid_auth）";
-    adminApi().on(`GET ${SLACK}`, slack()).on(`PUT ${SLACK}`, { error }, 400);
+    slackApi().on(`GET ${SLACK}`, slack()).on(`PUT ${SLACK}`, { error }, 400);
     await openAt("/connections");
     await user.type(await screen.findByLabelText("Bot User OAuth Token"), TOKEN);
     await user.type(screen.getByLabelText("Signing Secret"), SECRET);
@@ -66,7 +82,7 @@ describe("Slack の連携", () => {
 
   it("登録を消す前に確かめる", async () => {
     const user = userEvent.setup();
-    const api = adminApi()
+    const api = slackApi()
       .on(`GET ${SLACK}`, slack({ source: "stored", stored: STORED }))
       .on(`DELETE ${SLACK}`, { removed: 1 });
     await openAt("/connections");
@@ -77,12 +93,99 @@ describe("Slack の連携", () => {
     await waitFor(() => expect(api.sent.map(({ method }) => method)).toEqual(["DELETE"]));
   });
 
+  it("前の版の本体の Worker では、今の様子が後で出ると言う", async () => {
+    slackApi().on(`GET ${SLACK}`, slack({ source: "unknown" }));
+    await openAt("/connections");
+    expect(await screen.findByText(/1 時間以内に出ます/u)).toBeDefined();
+    expect(screen.queryByText("まだつないでいません。")).toBeNull();
+  });
+
   it("変えられない人には、今の様子だけを出す", async () => {
-    adminApi().on(`GET ${SLACK}`, slack({ admin: false, source: "env" }));
+    slackApi().on(`GET ${SLACK}`, slack({ admin: false, source: "env" }));
     await openAt("/connections");
     expect(await screen.findByText(/配るときに置いた値で動いています/u)).toBeDefined();
-    expect(screen.getByText(/登録できるのは、リポジトリの Admin と/u)).toBeDefined();
-    expect(screen.queryByText(/ここで登録すると/u)).toBeNull();
+    expect(
+      screen.getByText(/登録できるのは、この画面に出ているリポジトリの Admin と/u),
+    ).toBeDefined();
+    expect(screen.queryByText(/登録した値に切り替わります/u)).toBeNull();
     expect(screen.queryByRole("button", { name: "確かめて登録する" })).toBeNull();
+  });
+});
+
+describe("Slack の宛先", () => {
+  it("自分の ID を保存し、空にすると消す。テスト送信で、送れた・送れない理由を出す", async () => {
+    const user = userEvent.setup();
+    const api = slackApi()
+      .on(`GET ${USERS}`, usersOf(false))
+      .on(`PUT ${USERS}`, { saved: true })
+      .on(`POST ${TESTS}`, { error: "宛先がまだありません" }, 502);
+    await openAt("/connections");
+    const field = await screen.findByLabelText("自分（dev-a）");
+    expect(screen.queryByText("ほかの人")).toBeNull();
+    const form = within(field.closest("form") as HTMLElement);
+    await user.click(screen.getByRole("button", { name: "自分にテスト送信" }));
+    expect(await screen.findByText("宛先がまだありません")).toBeDefined();
+    api.on(`GET ${USERS}`, usersOf(false, ["dev-a", "U0AAAAAAA"]));
+    await user.type(field, " U0AAAAAAA ");
+    await user.click(form.getByRole("button", { name: "保存" }));
+    expect(await screen.findByText(/保存しました/u)).toBeDefined();
+    api.on(`POST ${TESTS}`, { sent: true });
+    await user.click(screen.getByRole("button", { name: "自分にテスト送信" }));
+    expect(await screen.findByText(/送りました/u)).toBeDefined();
+    await waitFor(() =>
+      expect(screen.getByLabelText<HTMLInputElement>("自分（dev-a）").value).toBe("U0AAAAAAA"),
+    );
+    await user.clear(screen.getByLabelText("自分（dev-a）"));
+    await user.click(form.getByRole("button", { name: "保存" }));
+    await waitFor(() => expect(api.sent).toHaveLength(4));
+    expect(api.sent.map(({ body }) => body)).toEqual([
+      { repository: null },
+      { login: "dev-a", slack_id: "U0AAAAAAA" },
+      { repository: null },
+      { login: "dev-a", slack_id: null },
+    ]);
+  });
+
+  it("管理する人は、ほかの人を足せる", async () => {
+    const user = userEvent.setup();
+    const api = slackApi()
+      .on(`GET ${USERS}`, usersOf(true, ["dev-b", "U0BBBBBBB"]))
+      .on(`PUT ${USERS}`, { saved: true });
+    await openAt("/connections");
+    expect((await screen.findByLabelText<HTMLInputElement>("dev-b")).value).toBe("U0BBBBBBB");
+    expect(screen.getByLabelText<HTMLInputElement>("octocat").value).toBe("");
+    expect(screen.getByText(/配るときに置いた U0OCTOCAT を使っています/u)).toBeDefined();
+    await user.type(screen.getByLabelText("GitHub のログイン名"), "dev-c");
+    await user.type(screen.getByLabelText("Slack のメンバー ID"), "U0CCCCCCC");
+    await user.click(screen.getByRole("button", { name: "足す" }));
+    await waitFor(() =>
+      expect(api.sent.map(({ body }) => body)).toEqual([{ login: "dev-c", slack_id: "U0CCCCCCC" }]),
+    );
+  });
+
+  it("まとめのチャンネルは、管理する人だけが、リポジトリごとに変える", async () => {
+    const user = userEvent.setup();
+    const api = slackApi()
+      .on(`GET ${CHANNELS}`, {
+        repositories: [
+          { repository: "Acme/app", admin: true, channel: "C0AAAAAAA" },
+          { repository: "Acme/web", admin: false, channel: "C0BBBBBBB" },
+        ],
+      })
+      .on(`PUT ${CHANNELS}`, { saved: true });
+    await openAt("/connections");
+    const field = await screen.findByLabelText("Acme/app");
+    expect(screen.queryByLabelText("Acme/web")).toBeNull();
+    expect(screen.getByText("C0BBBBBBB")).toBeDefined();
+    await user.clear(field);
+    await user.type(field, "C0CCCCCCC");
+    await user.click(
+      within(field.closest("form") as HTMLElement).getByRole("button", { name: "保存" }),
+    );
+    await waitFor(() =>
+      expect(api.sent.map(({ body }) => body)).toEqual([
+        { repository: "Acme/app", channel: "C0CCCCCCC", shown: "C0AAAAAAA" },
+      ]),
+    );
   });
 });
