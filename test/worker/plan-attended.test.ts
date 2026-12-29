@@ -1,16 +1,19 @@
 /**
  * 会話で進めた PR（Issue のブランチでない、App が作った PR）が土台と衝突したら、直しの回が解く。受け口からオーケストレーター・
- * 偽の GitHub・`/claim`・`/done` まで通して確かめる。値はすべて作り物。
+ * 偽の GitHub・`/claim`・`/done` まで通して確かめる。検査とレビューが通った draft は Ready にする。値はすべて作り物。
  */
+import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ATTENDED_QUIET_MS } from "../../src/director/core/attended.ts";
+import type { Director } from "../../src/director/director.ts";
 import { BASE_MOVED_DELAY_MS } from "../../src/director/plan.ts";
+import type { ReadyRequest } from "../../src/dispatch/core/dispatch.ts";
 import { ROUTINE_PR_AUTHOR } from "../../src/flow/core/rules.ts";
 import { clearRecords, count, Factory, pullRequest } from "./support/factory.ts";
 import { FAKE_REPOSITORY, type FakePull } from "./support/fake-github.ts";
-import { fires, SHA } from "./support/plan-flow.ts";
+import { checks, fires, SHA } from "./support/plan-flow.ts";
 
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
@@ -23,15 +26,20 @@ afterEach(() => {
 
 const REF = "someone/thread-x";
 
+type Delivered = "opened" | "closed" | "converted_to_draft" | "ready_for_review" | "unlabeled";
+
 /** PR の今の姿を、Webhook として届ける */
-async function deliver(f: Factory, pull: FakePull, kind: "opened" | "closed" = "opened") {
-  const w = pullRequest(1, pull.number, f.now, kind);
+async function deliver(f: Factory, pull: FakePull, kind: Delivered = "opened", at = f.now) {
+  const base = kind === "closed" ? "closed" : "opened";
+  const w = pullRequest(1, pull.number, at, base);
   const { head, ...rest } = w.payload.pull_request;
   const payload = {
     ...w.payload,
+    action: kind,
     pull_request: {
       ...rest,
       state: pull.state,
+      draft: pull.draft,
       user: { login: pull.author ?? ROUTINE_PR_AUTHOR },
       head: { ...head, ref: pull.ref, sha: pull.sha },
     },
@@ -271,5 +279,166 @@ describe("会話で進めた PR の直しが始まった後", () => {
       await f.settle();
       expect(await f.planOf(pull.number)).toMatchObject({ phase: "done" });
     }
+  });
+});
+
+describe("会話で進めた draft の PR の検査が通った", () => {
+  /** 頭の commit の検査とレビューが通り、最後のチェックの完了が届いた */
+  async function passes(f: Factory, pull: FakePull, id: number): Promise<void> {
+    checks(f, pull.sha, "success");
+    const at = new Date(f.now).toISOString();
+    const side = { repo: { full_name: FAKE_REPOSITORY } };
+    await f.webhook({
+      event: "check_run",
+      payload: {
+        action: "completed",
+        check_run: {
+          id,
+          name: "pullfrog-approval",
+          status: "completed",
+          conclusion: "success",
+          head_sha: pull.sha,
+          started_at: at,
+          completed_at: at,
+          app: { slug: "pullfrog" },
+          pull_requests: [
+            {
+              number: pull.number,
+              head: { ...side, ref: pull.ref, sha: pull.sha },
+              base: { ...side, ref: "main" },
+            },
+          ],
+        },
+        repository: { full_name: FAKE_REPOSITORY },
+        sender: { login: "pullfrog[bot]" },
+      },
+    });
+    await f.settle();
+  }
+
+  it("すぐ Ready にする。検査の途中では、しない", async () => {
+    const f = await Factory.create("live");
+    const pull = await opened(f, 7201, { draft: true });
+    checks(f, pull.sha, "success", "pending");
+    await f.settle();
+    expect(pull.draft, "レビューの途中").toBe(true);
+    await passes(f, pull, 72_010);
+    expect(pull.draft).toBe(false);
+  });
+
+  it("合図が落ちても、毎時の突き合わせで Ready にする", async () => {
+    const f = await Factory.create("live");
+    const pull = await opened(f, 7202, { draft: true });
+    await f.settle();
+    checks(f, pull.sha, "success");
+    await f.advance(60 * 60_000);
+    await f.cron();
+    await f.settle();
+    expect(pull.draft).toBe(false);
+  });
+
+  it("next:human の間は draft のままで、外したら Ready にする", async () => {
+    const f = await Factory.create("live");
+    const pull = await opened(f, 7203, { draft: true });
+    f.github.labels.set(7203, new Set(["next:human"]));
+    await passes(f, pull, 72_030);
+    expect(pull.draft).toBe(true);
+    f.github.labels.set(7203, new Set());
+    await deliver(f, pull, "unlabeled");
+    await f.settle();
+    expect(pull.draft).toBe(false);
+  });
+
+  it("人の名前の PR と、別の PR の上に積んだ PR は draft のまま", async () => {
+    const f = await Factory.create("live");
+    const theirs = await opened(f, 7204, { draft: true, author: "someone" });
+    const stacked = await opened(f, 7205, { draft: true, base: "someone/lower" });
+    await passes(f, theirs, 72_040);
+    await passes(f, stacked, 72_050);
+    expect([theirs.draft, stacked.draft]).toEqual([true, true]);
+  });
+
+  it("draft に戻した出来事が、後の出来事より遅れて届いても、落ちても、同じ頭では Ready にしない", async () => {
+    const f = await Factory.create("live");
+    const late = await opened(f, 7207, { draft: true });
+    const lost = await opened(f, 7208, { draft: true });
+    for (const pull of [late, lost]) {
+      await passes(f, pull, pull.number * 10);
+      expect(pull.draft).toBe(false);
+      pull.draft = true;
+    }
+    const turnedAt = f.now;
+    await f.advance(60_000);
+    await deliver(f, late, "unlabeled");
+    await deliver(f, late, "converted_to_draft", turnedAt);
+    await deliver(f, lost, "unlabeled");
+    await f.advance(60 * 60_000);
+    await f.cron();
+    await f.settle();
+    expect([late.draft, lost.draft]).toEqual([true, true]);
+  });
+
+  it("Ready にし終えた頭を、Webhook が届く前から覚える。ほかの頭とは分ける", async () => {
+    const f = await Factory.create("live");
+    const pull = await opened(f, 7211, { draft: true });
+    const head = { kind: "ready", issue: 7211, pr: 7211, sha: pull.sha } as const;
+    const next = { ...head, sha: SHA(72_111) };
+    const wasReady = (request: ReadyRequest) =>
+      runInDurableObject(f.stub, (d: Director) => d.wasReady(request));
+    const noteReady = (request: ReadyRequest) =>
+      runInDurableObject(f.stub, (d: Director) => d.noteReady(request));
+    expect(await wasReady(head)).toBe(false);
+    await passes(f, pull, 72_110);
+    expect(await wasReady(head)).toBe(true);
+    expect(await wasReady(next)).toBe(false);
+    await noteReady(next);
+    await noteReady(next);
+    expect(await wasReady(next), "2 度知らせても同じ").toBe(true);
+  });
+
+  it("Ready で開いた PR を人が draft に戻したら、同じ頭では Ready にしない", async () => {
+    const f = await Factory.create("live");
+    const pull = await opened(f, 7209);
+    pull.draft = true;
+    await deliver(f, pull, "converted_to_draft");
+    await passes(f, pull, 72_090);
+    expect(pull.draft).toBe(true);
+  });
+
+  it("Ready にした後の担当者の書き込みを受け直す間に draft に戻しても、また Ready にしない", async () => {
+    const f = await Factory.create("live");
+    const pull = await opened(f, 7210, { draft: true });
+    await passes(f, pull, 72_100);
+    pull.draft = true;
+    f.readyQueue.push({
+      id: "msg-retry",
+      notBefore: f.now,
+      attempts: 2,
+      body: { kind: "ready", issue: 7210, pr: 7210, sha: pull.sha },
+    });
+    await f.settle();
+    expect(pull.draft).toBe(true);
+  });
+
+  it("人が draft に戻したら、同じ頭では Ready にせず、新しい頭で通ればする", async () => {
+    const f = await Factory.create("live");
+    const pull = await opened(f, 7206, { draft: true });
+    await passes(f, pull, 72_060);
+    expect(pull.draft).toBe(false);
+    await f.advance(60_000);
+    await deliver(f, pull, "ready_for_review");
+    await f.settle();
+    await f.advance(60_000);
+    pull.draft = true;
+    await deliver(f, pull, "converted_to_draft");
+    await f.settle();
+    await f.advance(60 * 60_000);
+    await f.cron();
+    await f.settle();
+    expect(pull.draft, "同じ頭").toBe(true);
+    pull.sha = SHA(72_061);
+    await deliver(f, pull);
+    await passes(f, pull, 72_061);
+    expect(pull.draft, "新しい頭").toBe(false);
   });
 });
