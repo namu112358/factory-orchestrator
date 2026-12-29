@@ -73,14 +73,17 @@ type Identity = { team: string; bot: string };
 /** 一時の失敗を、トークンの誤りと言わない */
 const TROUBLE = new Set(["ratelimited", "internal_error", "fatal_error", "service_unavailable"]);
 
+const NOT_CHECKED = refuse(
+  502,
+  "Slack でトークンを確かめられませんでした。時間をおいてやり直してください",
+);
+
+const refusalOf = (error: string): ApiAnswer =>
+  TROUBLE.has(error) ? NOT_CHECKED : refuse(400, `Slack が、このトークンを断りました（${error}）`);
+
 function readAnswer(auth: SlackAuth | null, missing: string[]): Identity | { refused: ApiAnswer } {
-  if (auth === null || (!auth.ok && TROUBLE.has(auth.error))) {
-    const error = "Slack でトークンを確かめられませんでした。時間をおいてやり直してください";
-    return { refused: refuse(502, error) };
-  }
-  if (!auth.ok) {
-    return { refused: refuse(400, `Slack が、このトークンを断りました（${auth.error}）`) };
-  }
+  if (auth === null) return { refused: NOT_CHECKED };
+  if (!auth.ok) return { refused: refusalOf(auth.error) };
   return missing.length === 0
     ? { team: auth.team, bot: auth.user }
     : { refused: refuse(400, `Slack の App に権限が足りません（${missing.join("・")}）`) };
