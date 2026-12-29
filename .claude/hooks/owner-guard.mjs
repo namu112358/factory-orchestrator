@@ -5,6 +5,7 @@
 //
 // 外へ送るコマンド（git push・PR を作る・変える gh・書き込みの gh api・送りとマージの gh stack）のときだけ、Worker の `POST /owner` に聞く。
 // stale なら断る。current・unknown・環境変数が無い・Worker に届かない・答えが遅い（2 秒）なら通す（自動で起動していないセッションを止めない）。
+// PR にレビューを頼む決まった文のコメントだけは、stale でも通す（isReviewRequest）。
 // 聞くときは、`/claim` の答え（/tmp/claim.json）の回ごとの札と Issue・回を送る。無ければ、共有の合言葉（FACTORY_CLAIM_KEY。移す間だけ）。
 
 import { lstatSync, readFileSync, realpathSync } from "node:fs";
@@ -440,11 +441,33 @@ async function ask(send, url, auth, body) {
   }
 }
 
+/** レビューを頼む文に使える字。シェルが二重引用符の中でも動かす字（$・`・\・!）と、引用符を入れない */
+const MENTION = /^@[A-Za-z0-9-]+(?: [A-Za-z0-9-]+)*$/;
+/** docs/jobs/implement.md の「レビューを頼む」の形。コマンドの全体がこの形のときだけ当たる */
+const REVIEW_REQUEST =
+  /^gh api -X POST "repos\/\{owner\}\/\{repo\}\/issues\/([1-9][0-9]*)\/comments" -f body="([^"]*)"$/;
+
+/**
+ * PR にレビューを頼むコメント 1 つだけのコマンドか。PR は `/done` の中でできるので、頼めるのは回が終わった（stale の）後になる。
+ * 文は `/claim` の答えの `mention` と同じものだけ、先は作業中のリポジトリの、回の Issue でない番号だけにする
+ * @param {unknown} command
+ * @param {any} claim `/claim` の答え
+ */
+export function isReviewRequest(command, claim) {
+  const mention = claim?.tools?.review?.mention;
+  if (typeof command !== "string" || typeof mention !== "string" || !MENTION.test(mention)) return false;
+  const [, number, body] = REVIEW_REQUEST.exec(command.trim()) ?? [];
+  return body === mention && Number(number) !== claim.issue;
+}
+
 /** 取れた回の `/claim` の答え（取れていない・読めないなら null） */
 function claimedAnswer(env, deps) {
   const claim = deps.claim ? deps.claim() : readClaim(env);
   return runCredential(claim) ? claim : null;
 }
+
+/** @param {any} input フックの標準入力の JSON */
+const sendsOutward = (input) => input?.tool_name === "Bash" && isOutward(input.tool_input?.command);
 
 /**
  * フックの判定。外へ送らないコマンド・送り先が無い・札も合言葉も無いときは、Worker に聞かない。
@@ -455,13 +478,12 @@ function claimedAnswer(env, deps) {
 export async function decide(input, deps = {}) {
   const env = deps.env ?? process.env;
   const send = deps.send ?? fetch;
-  if (input?.tool_name !== "Bash" || !isOutward(input?.tool_input?.command)) {
-    return { decision: "pass", asked: false };
-  }
+  if (!sendsOutward(input)) return { decision: "pass", asked: false };
   const { FACTORY_WORKER_URL: base, FACTORY_CLAIM_KEY: key } = env;
   const claim = base ? claimedAnswer(env, deps) : null;
   const run = runCredential(claim);
-  if (!base || (!run && !key)) return { decision: "pass", asked: false };
+  const askable = Boolean(base && (run || key));
+  if (!askable || isReviewRequest(input.tool_input.command, claim)) return { decision: "pass", asked: false };
   const url = scopedBase(base, claim, deps.origin);
   const body = ownerBody(input, env);
   if (!body) return { decision: "pass", asked: false, note: "セッションの ID が無いので、Worker に聞かずに通します" };

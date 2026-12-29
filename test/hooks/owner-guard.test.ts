@@ -393,6 +393,84 @@ describe("フックの判定（偽の Worker を関数で渡す）", () => {
   });
 });
 
+describe("レビューを頼むコメント（古い回でも通す 1 つだけの書き込み）", () => {
+  const env = { FACTORY_WORKER_URL: "http://factory.invalid/", FACTORY_CLAIM_KEY: KEY };
+  const mention = "@pullfrog review";
+  const asking = (tools: unknown) => ({
+    claimed: true,
+    issue: 7,
+    run: 2,
+    token: RUN_TOKEN,
+    tools,
+  });
+  const comment = (text = mention, pr = "12") =>
+    `gh api -X POST "repos/{owner}/{repo}/issues/${pr}/comments" -f body="${text}"`;
+  const decisionOf = async (command: string, claim: unknown = asking({ review: { mention } })) => {
+    const { send } = answering("stale");
+    return (await decide(bash(command), { env, send, claim: () => claim })).decision;
+  };
+
+  it("古い回でも、レビューを頼む文だけの PR へのコメント 1 つは通す", async () => {
+    assert.equal(await decisionOf(comment()), "pass");
+    assert.equal(await decisionOf(`${comment()}\n`), "pass");
+  });
+
+  it("古い回では、文か形が少しでも違うコメントと、ほかの書き込みを断る", async () => {
+    for (const command of [
+      comment("@pullfrog review "),
+      comment("@pullfrog review please"),
+      comment("@Pullfrog review"),
+      comment("@pullfrog  review"),
+      comment(""),
+      comment("@pullfrog review$(git push)"),
+      comment("@pullfrog review\n"),
+      // 回の Issue・番号でないもの
+      comment(mention, "7"),
+      comment(mention, "012"),
+      comment(mention, "12/../13"),
+      comment(mention, "$PR"),
+      // ほかのコマンドをつなげたもの
+      `${comment()} && git push`,
+      `${comment()}; git push`,
+      `${comment()}\ngit push`,
+      `${comment()} | gh api -X POST repos/o/r/issues --input -`,
+      `git push && ${comment()}`,
+      `X=1 ${comment()}`,
+      `bash -c '${comment()}'`,
+      // ほかの引数・ほかの先・ほかの操作
+      `${comment()} -f title=x`,
+      comment().replace("-f body", "-F body"),
+      comment().replace("POST", "PATCH"),
+      comment().replace("{owner}/{repo}", "o/r"),
+      comment().replace("/comments", "/labels"),
+      comment().replace("issues/12/comments", "issues/comments/12"),
+      `gh pr comment 12 --body "${mention}"`,
+      "git push",
+      "gh pr edit 12 --body x",
+    ]) {
+      assert.equal(await decisionOf(command), "deny", command);
+    }
+  });
+
+  it("頼む文が /claim の答えに無い・コメントの文の形でないなら、古い回のコメントを断る", async () => {
+    for (const tools of [
+      undefined,
+      { review: null },
+      { review: { mention: null } },
+      { review: { mention: "" } },
+      { review: { mention: 1 } },
+    ]) {
+      assert.equal(await decisionOf(comment(), asking(tools ?? {})), "deny");
+    }
+    const shell = "@pullfrog $(git push)";
+    assert.equal(await decisionOf(comment(shell), asking({ review: { mention: shell } })), "deny");
+    assert.equal(
+      await decisionOf(comment(), { ...asking({ review: { mention } }), claimed: false }),
+      "deny",
+    );
+  });
+});
+
 describe("フックをプロセスとして動かす（偽の Worker を HTTP で立てる）", () => {
   const factory = fakeFactory({ "old-session": "stale", "live-session": "current" });
   let url = "";

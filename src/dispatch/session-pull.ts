@@ -75,11 +75,22 @@ async function recordSession(
  * 担当者を足せなかった答え。PR はもうできているので断らず、呼んだセッションに足させる（だれの PR か分からないまま残さない）。
  * セッションの gh は、頼んだ人の資格で動く
  */
-function unassigned(env: SessionPullEnv, pr: number, status: number | undefined) {
+function assignTodo(env: SessionPullEnv, pr: number, status: number | undefined): string {
   console.error("PR の担当者を足せませんでした", { pr, status });
   const url = `repos/${repositoryOf(env)}/issues/${pr}/assignees`;
   const todo = `PR の担当者を足せませんでした。空なら、頼んだ人を足してから進めます: gh api -X POST ${url} -f "assignees[]=$(gh api user --jq .login)"`;
-  return { assignee: null, todo };
+  return todo;
+}
+
+/**
+ * レビューを頼む設定のリポジトリで、呼んだセッションにさせること（頼まないなら null）。Worker の App の名義のメンションでは
+ * Pullfrog が動かない
+ */
+function mentionTodo(env: SessionPullEnv, pr: number): string | null {
+  const { reviewMention } = namingOf(env);
+  if (reviewMention === null) return null;
+  const url = `repos/${repositoryOf(env)}/issues/${pr}/comments`;
+  return `この PR が draft で、${LABELS.human} が付いていない間は、今と、この後 push するたびに、レビューを頼みます（文は変えず、ほかの文を足さない）: gh api -X POST ${url} -f body="${reviewMention}"`;
 }
 
 /** 同じブランチの PR がもう開いていれば、その番号を返し、呼んだセッションを結ぶ（別のセッションが PR を続けるとき） */
@@ -99,8 +110,17 @@ async function create(env: SessionPullEnv, input: SessionPull, deps: Deps): Prom
   const { number: pr, assignment } = opened;
   const { sessionId, pull } = input;
   const recorded = await recordSession(env, { pr, title: pull.title, sessionId, at: deps.now() });
-  const people = assignment?.assigned ? { assignee } : unassigned(env, pr, assignment?.status);
-  return Response.json({ pull_request: pr, recorded, ...people });
+  const assigned = assignment?.assigned === true;
+  const todos = [
+    assigned ? null : assignTodo(env, pr, assignment?.status),
+    mentionTodo(env, pr),
+  ].filter((todo) => todo !== null);
+  return Response.json({
+    pull_request: pr,
+    recorded,
+    assignee: assigned ? assignee : null,
+    ...(todos.length > 0 ? { todo: todos.join("\n") } : {}),
+  });
 }
 
 export async function handleSessionPull(

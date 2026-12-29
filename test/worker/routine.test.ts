@@ -97,6 +97,16 @@ describe("手順の文（/claim の guides）", () => {
   });
 });
 
+describe("/claim の tools.review.mention", () => {
+  it("REVIEW_MENTION が true のリポジトリでは、レビューを頼む文を渡す", async () => {
+    const f = await seed(4002);
+    f.extraVars = { ...f.extraVars, REVIEW_MENTION: "true" };
+    const answer = await (await claim(f, 4002, 1)).json();
+    expect(answer).toMatchObject({ tools: { review: { mention: "@pullfrog review" } } });
+    await f.settle();
+  });
+});
+
 describe("POST /claim", () => {
   it("選んだ Merge Mode を、迷ったときの進め方として渡す", async () => {
     const f = await seed(4002);
@@ -158,7 +168,12 @@ describe("POST /claim", () => {
     expect(won[0].merge_mode, "選んでいなければ慎重型").toBe("hitl");
     expect(won[0].tools).toEqual({
       ci: ["check", "pr-title"],
-      review: { check: "pullfrog-approval", bot: "pullfrog[bot]" },
+      review: {
+        check: "pullfrog-approval",
+        bot: "pullfrog[bot]",
+        mention: null,
+        rerun: "@pullfrog review",
+      },
       queue: { check: "Mergify Merge Queue", failed_titles: ["Dequeued — checks failed"] },
     });
     await f.settle();
