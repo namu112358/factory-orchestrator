@@ -218,6 +218,8 @@ function workerFacts(
     app_slug: read.appSlug,
     claim_key: has("ROUTINE_CLAIM_KEY"),
     otlp_key: has("OTLP_KEY"),
+    // 管理画面が、登録の無いときに、環境の値で動いているかを出すのに使う
+    slack_env: has("SLACK_BOT_TOKEN"),
     port_key: read.portKey,
     default_port: has("ROUTINE_FIRE_URL") && has("ROUTINE_FIRE_TOKEN"),
     default_ports: has(DEFAULT_PORTS_NAME),

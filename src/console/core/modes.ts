@@ -36,6 +36,7 @@ const factsSchema = v.object({
   app_slug: v.optional(v.fallback(v.nullable(v.pipe(v.string(), v.regex(APP_SLUG))), null), null),
   claim_key: v.optional(v.boolean(), false),
   otlp_key: v.optional(v.boolean(), false),
+  slack_env: v.optional(v.boolean(), false),
   port_key: v.optional(v.boolean(), false),
   default_port: v.optional(v.boolean(), false),
   default_ports: v.optional(v.boolean(), false),
