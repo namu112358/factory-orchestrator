@@ -105,6 +105,9 @@ counts(doc) AS (
     'claude_keys', (SELECT json_group_object(day, n) FROM (
       SELECT date(updated_at / 1000, 'unixepoch') AS day, COUNT(*) AS n FROM claude_keys, since
       WHERE updated_at >= since.t GROUP BY day)),
+    'pull_risk_runs', (SELECT json_group_object(day, n) FROM (
+      SELECT date(asked_at / 1000, 'unixepoch') AS day, COUNT(*) AS n FROM pull_risk_runs, since
+      WHERE asked_at >= since.t GROUP BY day)),
     'label_trials', (SELECT json_group_object(day, n) FROM (
       SELECT date(created_at / 1000, 'unixepoch') AS day, COUNT(*) AS n FROM label_trials, since
       WHERE created_at >= since.t GROUP BY day)),
