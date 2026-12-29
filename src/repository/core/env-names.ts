@@ -9,35 +9,7 @@
 
 import { byCodeUnit } from "../../flow/core/order.ts";
 import type { WorkerBinding } from "./env-bindings.ts";
-
-/** 値は Worker ごとの GitHub の環境に置く（secret は `WORKER_SECRET_<名前>`、var は `WORKER_VAR_<名前>`。docs/runbooks/deploy.md） */
-type EnvKind = "secret" | "var";
-
-/** optional は、機能を使うときだけ要るか、既定の値がある */
-type EnvNeed = "required" | "optional";
-
-export type EnvName = {
-  /** `prefix` が true なら、この前置きで始まる名前の規則 */
-  name: string;
-  kind: EnvKind;
-  need: EnvNeed;
-  /** 短い日本語 */
-  use: string;
-  /** 前置きの規則の行（人ごとに名前が変わるもの）。足りないかの判定には使わない */
-  prefix?: true;
-  /** 入・切の値。`true`・`false` だけを受ける（ほかの値を黙って切にしないよう、配りの段で止める） */
-  flag?: true;
-  /**
-   * 公開のログに出さない変数（ID・URL の入るもの）。GitHub の Variables の値は step の頭のログに出て伏せられないので、
-   * `WORKER_VAR_<名前>` のまま Secrets に置かせる。Cloudflare では平文の変数のまま
-   */
-  hidden?: true;
-  /**
-   * リポジトリごとに変えられる設定。印の無い行は Worker で 1 つ。値は D1 の台帳に置く（core/registry.ts）ので、
-   * 秘密の値には付けない
-   */
-  perRepository?: true;
-};
+import type { EnvName } from "./env-name.ts";
 
 export const ENV_NAMES: readonly EnvName[] = [
   // 必ず要る秘密の値（wrangler.jsonc の secrets.required）
@@ -365,6 +337,24 @@ export const ENV_NAMES: readonly EnvName[] = [
     kind: "var",
     need: "optional",
     use: "自動のリファインメントで 1 日に拾う件数の上限（リポジトリごとに数える）",
+  },
+  {
+    name: "PULL_RISK_RUNS_PER_DAY",
+    kind: "var",
+    need: "optional",
+    use: "PR の危なさの判定で、1 日に Claude へ聞く判定の回数の上限（同じ D1 に書く分をまとめて数える。既定 30。0 なら聞かない）",
+  },
+  {
+    name: "PULL_RISK_RUNS_PER_PULL",
+    kind: "var",
+    need: "optional",
+    use: "PR の危なさの判定で、1 つの PR について Claude へ聞く判定の回数の上限（既定 5。0 なら聞かない）",
+  },
+  {
+    name: "PULL_RISK_USD_PER_DAY",
+    kind: "var",
+    need: "optional",
+    use: "PR の危なさの判定で、1 日に Claude に使う費用の上限（ドルの整数。同じ D1 に書く分をまとめて数える。既定 20。聞く前に 1 回 4〜6 ドル余りを取り置くので、それより小さければ聞かない）",
   },
   {
     name: "PLAN_OVERLAP_GATE",

@@ -1,6 +1,6 @@
 /**
  * 会話で進めた PR（github/core/attended.ts）の決め方。plan.ts が、AI が作った PR と同じに導いたものを、土台との衝突を解く直しだけに
- * 絞る（Ready・列への戻し・レビューの起こし直しはしない。中身は会話が進めている）
+ * 絞る（列への戻し・レビューの起こし直しはしない。中身は会話が進めている）。検査とレビューが通った draft は Ready にする
  */
 import { WAIT_DEF } from "../../flow/core/flow.ts";
 import { LABELS, type LabelFlags } from "../../flow/core/labels.ts";
@@ -22,6 +22,13 @@ export const drivenByAi = (runs: readonly { job: Job }[], pull: ObservedPull | n
 /** 会話で進めた PR が、直しを受け持てない形に替わったときも、人が引き取ったのと同じに回を止める */
 export const handsOff = (f: LabelFlags, pull: ObservedPull | null): boolean =>
   f.human || pull?.attended?.outside === true;
+
+/**
+ * 会話で進めた draft の PR を Ready にするか。phase が human-driven でなければ、直しの回が動いているか、人待ちの札が付いている。
+ * next:human でも human-driven になるので、ここでも見る
+ */
+export const attendedReady = (phase: Phase, f: LabelFlags, pull: ObservedPull): boolean =>
+  phase === "human-driven" && !f.human && pull.attended?.ready === true;
 
 type Unwait = { type: "unwait"; issue: number; labelCleared: boolean };
 
@@ -52,9 +59,14 @@ const labelGone = (reason: WaitReason, labels: readonly string[]): boolean => {
   return kind === null || !labels.includes(kind === "answer" ? LABELS.answer : LABELS.help);
 };
 
-/** 衝突が消えたので解く人待ちの理由（この見直しで入ったものは、書き終えてから解く。人が付けた札は、人が外す） */
+/**
+ * 衝突が消えたので解く人待ちの理由（この見直しで入ったものは、書き終えてから解く。人が付けた札は、人が外す）。
+ * Ready にできなかった人待ちは衝突と関わらないので、plan.ts の UNLOCKS に任せる
+ */
 const settledWait = (d: Step): WaitReason | null =>
-  d.wait === "human" || d.ledger.some((a) => a.type === "wait") ? null : d.wait;
+  d.wait === "human" || d.wait === "ready-failed" || d.ledger.some((a) => a.type === "wait")
+    ? null
+    : d.wait;
 
 type Unwaited<D extends Step> =
   | D
