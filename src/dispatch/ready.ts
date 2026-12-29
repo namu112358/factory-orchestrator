@@ -1,6 +1,7 @@
 import { isShadow } from "../director/contract.ts";
 import type { GithubClient } from "../github/client.ts";
 import { namingOf } from "../repository/naming.ts";
+import { directorOf } from "../repository/scope.ts";
 import {
   graphqlError,
   MARK_READY_MUTATION,
@@ -8,6 +9,7 @@ import {
   readyCheck,
   writeResult,
   type GithubVerdict,
+  type ReadyCheck,
   type ReadyRequest,
 } from "./core/dispatch.ts";
 import type { Deps, LabelDirector } from "./deps.ts";
@@ -17,7 +19,7 @@ import { failedCall, notConfigured, recordWrite, REPOSITORY, type WriteOutcome }
 
 /**
  * PR を Ready for Review にする頼みを受ける（GitHub への写しのキュー）。影のときは書かずに捨てる。
- * PR を読み、まだ Issue のブランチ（このリポジトリのもの）で開いていて、頭の commit が頼みの sha で、draft のときだけ、GraphQL の
+ * PR を読み、まだ Issue のブランチ（このリポジトリのもの。会話で進めた PR は、受け持てる形で next:human が無い）で開いていて、頭の commit が頼みの sha で、draft のときだけ、GraphQL の
  * markPullRequestReadyForReview を呼ぶ（REST では draft を外せない）。もう Ready・古い頼みは、何もせずに受け取る。
  * Ready にできた（もう Ready も）ら、回の持ち主を担当者に足し、危険度の高い Issue なら持ち主にレビューを頼む（pull-people.ts）。
  * 上限と 5xx は遅らせて受け直す。ほかの失敗はやり直しても無駄なので、あきらめる。あきらめたらオーケストレーターに知らせ、人待ちにする
@@ -99,28 +101,65 @@ async function markReady(
       }),
     attempts,
   );
-  const answer = (detail: WriteOutcome["detail"], verdict: GithubVerdict, status: number) => ({
-    verdict,
-    detail,
-    httpStatus: status,
-    graphql: null,
-  });
-  if (read.verdict.kind !== "ok") return answer("written", read.verdict, read.status);
-  const check = readyCheck(request, read.body, namingOf(env));
+  if (read.verdict.kind !== "ok") return answered("written", read.verdict, read.status);
+  return await writeReady(env, d, { client, repo, request, attempts }, read);
+}
+
+const answered = (
+  detail: WriteOutcome["detail"],
+  verdict: GithubVerdict,
+  httpStatus: number | null,
+): WriteOutcome => ({ verdict, detail, httpStatus, graphql: null });
+
+type Writing = {
+  client: GithubClient;
+  repo: { owner: string; repo: string };
+  request: ReadyRequest;
+  attempts: number;
+};
+
+/** read: さっき読んだ PR の答え */
+async function writeReady(
+  env: Env,
+  d: Deps,
+  { client, repo, request, attempts }: Writing,
+  read: { body: unknown; status: number | null },
+): Promise<ReadyOutcome> {
+  const check = await freshCheck(env, request, readyCheck(request, read.body, namingOf(env)));
   if (check.kind === "stale") {
     console.warn("古い頼みなので、PR を Ready にしません", request);
-    return answer("stale", { kind: "ok" }, read.status);
+    return answered("stale", { kind: "ok" }, read.status);
   }
   const ready =
     check.kind === "go"
       ? await markReadyByGraphql(d, client, check.nodeId, { request, attempts })
-      : answer("unchanged", { kind: "ok" }, read.status);
+      : answered("unchanged", { kind: "ok" }, read.status);
   if (ready.verdict.kind !== "ok") return ready;
+  await keepReady(env, request);
   const target = { client, repo, issue: request.issue, pr: request.pr, attempts };
   return {
     ...ready,
     peopleRetry: await settlePeople(env, d, target, { request, pull: read.body }),
   };
+}
+
+/** 会話で進めた PR は、PR の番号を台帳の番号にする（github/core/attended.ts） */
+const isAttended = (request: ReadyRequest): boolean => request.issue === request.pr;
+
+/** 受け直す間や合図の遅れの間に人が draft に戻した会話の PR を、また Ready にしない */
+async function freshCheck(env: Env, request: ReadyRequest, check: ReadyCheck): Promise<ReadyCheck> {
+  if (check.kind !== "go" || !isAttended(request)) return check;
+  return (await directorOf(env).wasReady(request)) ? { kind: "stale" } : check;
+}
+
+/** 会話で進めた PR だけ。覚えられなくても、Ready にはできている（Ready の Webhook と次の見直しでも覚える） */
+async function keepReady(env: Env, request: ReadyRequest): Promise<void> {
+  if (!isAttended(request)) return;
+  try {
+    await directorOf(env).noteReady(request);
+  } catch (error) {
+    console.error("Ready にしたことをオーケストレーターに知らせられませんでした", request, error);
+  }
 }
 
 /** GraphQL の誤りも 200 で返るので、Octokit の graphql（誤りを投げる）でなく、答えをそのまま読む */

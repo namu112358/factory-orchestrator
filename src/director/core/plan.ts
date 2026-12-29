@@ -44,7 +44,7 @@ import {
   type Work,
 } from "../../flow/core/types.ts";
 import type { Observed, ObservedPull } from "../../github/core/observe.ts";
-import { attendedStep, drivenByAi, handsOff } from "./attended.ts";
+import { attendedReady, attendedStep, drivenByAi, handsOff } from "./attended.ts";
 import { currentPull } from "./current-pull.ts";
 import { waitOfEnd } from "./end-wait.ts";
 import { initialState, selectToStart } from "./gate.ts";
@@ -718,6 +718,9 @@ function fireOf(job: Job | null, ledger: Ledger, obs: Observed): PlanAction[] {
   return [{ type: "fire", issue: obs.issue, run: nextRun(ledger), job, pr, sha, ...mark }];
 }
 
+const readies = (phase: Phase, { labels }: Observed, pull: ObservedPull): boolean =>
+  phase === "approve-wait" || attendedReady(phase, labelFlags(labels), pull);
+
 /** 1 つの Issue を決める。関門をまたいで数えるのは planAll。書くことは、今の姿との差分だけ（label-of.ts） */
 export function plan(ledger: Ledger, obs: Observed, now: number, options: PlanOptions = {}): Plan {
   const sink = options.sink ?? LABEL_SINK;
@@ -735,7 +738,7 @@ export function plan(ledger: Ledger, obs: Observed, now: number, options: PlanOp
   const d = linkedPlan(all, { blockedBy, excluded }, obs, ledger);
   const fire = d.reissue ?? (options.room !== false ? d.job : null);
   const actions: PlanAction[] = [...d.ledger, ...fireOf(fire, ledger, obs)];
-  if (d.phase === "approve-wait" && obs.pull?.draft) {
+  if (obs.pull?.draft && readies(d.phase, seen, obs.pull)) {
     const { number: pr, headSha: sha } = obs.pull;
     actions.push({ type: "ready", issue: obs.issue, pr, sha, review: needsReview(seen.labels) });
   }
