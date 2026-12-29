@@ -38,6 +38,8 @@ type GatesSettled = { type: "gates-settled"; issue: number };
 /** 台帳の updateRequested を変えるもの */
 export type RequeueWrite = BranchUpdate | GatesSettled;
 
+const UNWAIT_GAP_MS = 60_000;
+
 type StuckReason = "reopened" | "gate-missing";
 
 /** 台帳に書くこと（plan.ts の PlanAction の一部と同じ形） */
@@ -133,10 +135,18 @@ function toldOnHead(input: RequeueInput, pull: ObservedPull): boolean {
     .some((w) => w.run === null && w.sha === pull.headSha);
 }
 
+/** レビュー待ちの期限が、この見直しで切れた（起動が続けて期限切れになった expired は、run を持つ） */
+const expiring = (input: RequeueInput): boolean =>
+  input.wait === "expired" && input.actions.some((a) => a.type === "wait" && a.run === null);
+
 /** 戻す手が無い。落ちた題で、頼む直しがあれば今の直しの流れに任せ、ほかは人待ち（同じ頭で人が解いたものは出し直さない） */
-function stuck(input: RequeueInput, pull: ObservedPull): RequeueStep | null {
+function stuck(input: RequeueInput, pull: ObservedPull, now: number): RequeueStep | null {
   if (pull.queueFailed && !queueStuck(openedRuns(input), pull)) return null;
-  if (input.actions.some((a) => a.type === "unwait")) return null;
+  if (input.actions.some((a) => a.type === "unwait")) {
+    // 解いた時刻がまだ台帳に無いので、期限が切れたと読まれている。台帳に書いた後の見直しで決め直す
+    const nextAt = now + UNWAIT_GAP_MS;
+    return expiring(input) ? { phase: "review-wait", wait: null, nextAt, ledger: [] } : null;
+  }
   if (toldOnHead(input, pull)) return null;
   const ledger = [waitAction(input, pull, "reopened")];
   return { phase: "human-wait", wait: "reopened", nextAt: null, ledger };
@@ -161,13 +171,10 @@ const gateWaiting = (input: RequeueInput): boolean =>
   input.phase === "human-wait" && input.wait === "gate-missing";
 
 /**
- * レビュー待ちの期限が、この見直しで切れた（run が null）。列のテストで落ちて頼む直しも無いなら、起動の確認を頼む expired より、
- * ブランチの更新を頼む reopened を先にする
+ * 列のテストで落ちて頼む直しも無いなら、起動の確認を頼む expired より、ブランチの更新を頼む reopened を先にする
  */
 const expiredStuck = (input: RequeueInput, pull: ObservedPull): boolean =>
-  input.wait === "expired" &&
-  input.actions.some((a) => a.type === "wait" && a.run === null) &&
-  queueStuck(openedRuns(input), pull);
+  expiring(input) && queueStuck(openedRuns(input), pull);
 
 const steppable = (input: RequeueInput, pull: ObservedPull): boolean =>
   PULL_PHASES.has(input.phase) || gateWaiting(input) || expiredStuck(input, pull);
@@ -217,8 +224,6 @@ function replacing(input: RequeueInput, pull: ObservedPull, now: number): Requeu
   const nextAt = last.at + REQUEUE_HOLD_MS;
   return now < nextAt ? { phase: "review-wait", wait: null, nextAt, ledger: [] } : null;
 }
-
-const UNWAIT_GAP_MS = 60_000;
 
 /** GATE_RETRY_TELL 回で付かなければ、その次の動かし直しと一緒に、人にも 1 回知らせる */
 function retryNow(
@@ -276,10 +281,10 @@ function requeue(input: RequeueInput, pull: ObservedPull, now: number): RequeueS
   const requested = input.updateRequested ?? null;
   if (requested?.pr === pull.number) {
     const until = heldUntil(input, pull, requested);
-    if (until === null || now >= until) return stuck(input, pull);
+    if (until === null || now >= until) return stuck(input, pull, now);
     return { phase: "review-wait", wait: null, nextAt: until, ledger: [] };
   }
-  if (!pull.behind) return stuck(input, pull);
+  if (!pull.behind) return stuck(input, pull, now);
   const update: BranchUpdate = {
     type: "update-branch",
     issue: input.issue,
