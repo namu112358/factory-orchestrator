@@ -26,7 +26,6 @@ const ASK_LIMIT_MS = 7_000;
 const DENY = 2;
 /** settings.json に期限が無いときの、Claude Code の既定（秒） */
 const DEFAULT_TIMEOUT = 600;
-const PUSH_WORD = /\bpush\b/u;
 const UNSUPPORTED = ["args", "if", "async", "onFailure"];
 /** 出力が多いだけで、断る答えを打ち切らない */
 const MAX_OUTPUT = 64 * 1024 * 1024;
@@ -122,9 +121,9 @@ const SUBJECTS = new Map([
 ]);
 
 /** 名前の並びの matcher（ほかは正規表現。https://code.claude.com/docs/en/hooks-reference） */
-const NAMES = /^[\w\s,|-]+$/u;
-/** 正規表現の matcher のうち、名前と `.*` を `|` で並べただけのもの */
-const WILDCARDS = /^[\w|.*-]+$/u;
+const NAMES = /^[\w\s,-]*$/u;
+/** 正規表現の matcher のうち、名前と `.*` を `|` で並べただけのものの、`.*` の間 */
+const LITERAL = /^[\w-]*$/u;
 
 /**
  * @param {string} subject
@@ -148,10 +147,12 @@ function hasInOrder(subject, parts) {
 export function matches(matcher, input) {
   if (matcher === undefined || matcher === "" || matcher === "*") return true;
   const subject = String(input[SUBJECTS.get(input.hook_event_name) ?? "tool_name"]);
-  if (NAMES.test(matcher)) return matcher.split(/[|,]/u).some((name) => name.trim() === subject);
   const forms = matcher.split("|").map((form) => form.split(".*"));
-  const isRead = WILDCARDS.test(matcher) && forms.flat().every((part) => !/[.*]/u.test(part));
-  return !isRead || forms.some((parts) => hasInOrder(subject, parts));
+  const parts = forms.flat();
+  if (parts.length === forms.length && parts.every((part) => NAMES.test(part))) {
+    return matcher.split(/[|,]/u).some((name) => name.trim() === subject);
+  }
+  return !parts.every((part) => LITERAL.test(part)) || forms.some((form) => hasInOrder(subject, form));
 }
 
 /**
@@ -220,7 +221,7 @@ function runHook({ command, timeout = DEFAULT_TIMEOUT }, raw, { cwd, env, until,
   if (status === null) process.stderr.write(`prereview-bridge: ${command} が終わらなかった（${error}）\n`);
   // プラグインの期限で打ち切られると、Claude Code は検査の途中でも道具を通すので、その前に断る。
   // 打ち切りは締め切りの時刻より 1 ミリ秒ほど早いことがあるので、時刻でなく、どちらの期限が効いたかで見る
-  const cutOff = guards && status === null && left <= own;
+  const cutOff = guards && error?.code === "ETIMEDOUT" && left <= own;
   const code = status === DENY || cutOff ? DENY : 0;
   return { code, stdout, denied: code === DENY || saysDeny(stdout) };
 }
@@ -285,7 +286,7 @@ function notice(input, skipped) {
   if (skipped.length === 0) return "";
   const text = `prereview-bridge: 次のリポジトリの settings.json のフックを動かしていません（レビュー役の合否も残らない）: ${skipped.join("、")}`;
   process.stderr.write(`${text}\n`);
-  const pushes = input.hook_event_name === "PreToolUse" && PUSH_WORD.test(String(input.tool_input?.command));
+  const pushes = input.hook_event_name === "PreToolUse" && String(input.tool_input?.command).includes("push");
   if (!pushes) return "";
   return JSON.stringify({
     hookSpecificOutput: { hookEventName: "PreToolUse", additionalContext: text },

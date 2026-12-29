@@ -524,6 +524,12 @@ describe("全体の締め切り（prereview-bridge）", () => {
     const codeOf = (input: object) =>
       forward(JSON.stringify(input), env, () => ({ state: "yes" }), 200).code;
     assert.equal(codeOf(bash(repo, "ls")), 2);
+    // 打ち切りの合図を受けて、自分で終わるフックも断る
+    settings(repo, {
+      PreToolUse: on("trap 'exit 1' TERM; while :; do sleep 0.05; done", "Bash"),
+      Stop: on("sleep 5"),
+    });
+    assert.equal(codeOf(bash(repo, "ls")), 2);
     // 道具の前でなければ、断るものが無い
     assert.equal(codeOf({ hook_event_name: "Stop", cwd: repo }), 0);
   });
@@ -634,6 +640,7 @@ describe("フックの答えと名前の読み方（prereview-bridge）", () => 
     };
     assert.equal(code("Agent|Task", "Task"), 2);
     assert.equal(code("Agent, Task", "Task"), 2);
+    assert.equal(code("Agent, Task", "TaskStop"), 0);
     assert.equal(code("Agent|Task", "TaskStop"), 0);
     assert.equal(code("Bash|mcp__.*pull", "mcp__github__pull_request"), 2);
     assert.equal(code("Bash|mcp__.*pull", "mcp__github__merge"), 0);
