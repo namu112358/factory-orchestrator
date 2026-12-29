@@ -134,8 +134,8 @@ Sub issues は、閉じた親の Issue に開いた子が足されたときに�
   - 権限を足したら、App を入れたアカウントで、増えた権限を承認します（承認するまで、インストールの権限は前のまま）。
 - 読み書きの App があれば、AI の PR もその App が作ります（App には Pull requests の Read and write と Contents の Read-only が要ります）。`GITHUB_PR_APP_ID` は置きません。秘密鍵は `GITHUB_APP_PRIVATE_KEY` を使います。
   - **Pull requests を Read-only にした App を置いている Worker は、配る前に Read and write に上げ、増えた権限を承認します。** `GITHUB_APP_ID` と秘密鍵があれば、オーケストレーターは `/claim` で PR を App に任せると答えます。権限が無いと `/done` が 502 になり、Routine は自分で PR を作らないので、実装の回が失敗で終わります（`GITHUB_WRITE_TOKEN` には倒れません）。
-  - PR の作者は `<App の slug>[bot]` になります。見るリポジトリの `.mergify.yml` の `author=` は、この名前に合わせます。Mergify が自動でマージするのは bot の PR と持ち主の PR だけです（持ち主の PR は `.mergify.yml` の `owner` の列に入ります。次の行の Approve が要る変更に当たる持ち主の PR は、自分では入らず、持ち主が `@mergifyio queue` とコメントすると入ります）。
-  - bot の PR が `.github/CODEOWNERS` のパスに当たるか、チェック `merge-approval`（変更の区分。`docs/jobs/classify.md`）が成功でないと、Mergify は持ち主の Approve の後にだけ列に入れます（`.mergify.yml` の `default`）。Approve の後に積んだ commit で Approve を消すのは GitHub の側なので、持ち主が main の ruleset（Settings → Rules → Rulesets）に「Require a pull request before merging」を足し、必要な Approve を 0 にして「Dismiss stale pull request approvals when new commits are pushed」だけを有効にします（0 にするのは、持ち主の PR を止めないため。Mergify は bypass の exempt なので、どちらにしてもこの規則でマージを止められません）。
+  - PR の作者は `<App の slug>[bot]` になります。見るリポジトリの `.mergify.yml` の `author=` は、この名前に合わせます。Mergify がマージするのは bot の PR だけです。人の名義の PR は、持ち主のものも必須チェックで止まるので、下の「人の名義の PR を、bot の名義で作り直す」のとおりに作り直します。
+  - bot の PR が `.github/CODEOWNERS` のパスに当たるか、チェック `merge-approval`（変更の区分。`docs/jobs/classify.md`）が成功でないと、Mergify は持ち主の Approve の後にだけ列に入れます（`.mergify.yml` の `default`）。Approve の後に積んだ commit で Approve を消すのは GitHub の側なので、持ち主が main の ruleset（Settings → Rules → Rulesets）に「Require a pull request before merging」を足し、必要な Approve を 0 にして「Dismiss stale pull request approvals when new commits are pushed」だけを有効にします（0 にするのは、Approve の要らない変更の PR を止めないため。Mergify は bypass の exempt なので、どちらにしてもこの規則でマージを止められません）。
   - 危険度の高い Issue の PR で、実装した人（回の持ち主）にレビューを頼むには、App が PR を作る必要があります。Routine が PR を作ると作者が持ち主になり、GitHub は作者その人にレビューを頼ませないので、頼まずに D1 の `pull_people_writes` に `skipped`（`author`）を残します。
   - PR を別の App に作らせるときだけ、`GITHUB_PR_APP_ID`（変数）に、その App の ID を置きます。
   - 別の App にするなら、`GITHUB_PR_APP_PRIVATE_KEY`（秘密の値）も置きます。
@@ -177,6 +177,15 @@ Sub issues は、閉じた親の Issue に開いた子が足されたときに�
 
 3. 環境ごとに、下の「人と進めるセッションを、自動の回とそろえる」の 1 と 2 の鍵と値を置きます。鍵は、どの環境でも同じ値です。環境を使える人は全員、その鍵を読め、この鍵を置いた Worker の台帳にあるリポジトリすべてに draft の PR を作れます。Worker は、だれが頼んだかを確かめません。
 4. 新しいスレッドで `claude plugin list` に `factory-pull@synced` が loaded と出ることと、小さな PR の作者が bot になることを確かめます。GitHub のコネクタのような `gh` を使わない作り方は、フックでは止まりません。
+
+## 人の名義の PR を、bot の名義で作り直す
+
+このリポジトリでは、人の名義の PR は `main` に入りません（`.mergify.yml`。理由は [worker.md](../design/worker.md) の「`POST /pull`」）。ブランチはそのまま使えます。
+
+1. 人の名義の PR を閉じます。開いたままだと、同じブランチの PR として、その PR が返ります。
+2. 下の「人と進めるセッションを、自動の回とそろえる」の値があるセッションで、同じブランチを取り出し、閉じた PR の題と本文で `scripts/open-pull.ts` を流します（書き方は `AGENTS.md`）。Artifacts の証拠と、返事の要るレビューのスレッドは、新しい PR に移りません。
+
+Worker や Mergify が動かず、急いで直すときだけは、持ち主が PR の画面から、規則を迂回してマージできます（main の ruleset の bypass に、管理者を「PR だけ」で残しているため）。
 
 ## OTLP の受け口を使う（持ち主の作業）
 
