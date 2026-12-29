@@ -90,8 +90,8 @@ const RECOMMENDED: readonly Tool[] = [
       name: "CI",
       checks: naming.ciChecks,
       matches: (c) => isCiCheck(c.name, naming),
-      // レビュー役を使わないと、オーケストレーターは設定の名前が全部そろうまで Ready にしない（github/core/observe.ts の ciOf）
-      need: naming.reviewCheck === null ? "all" : "any",
+      // オーケストレーターは、設定の名前が全部そろうまで Ready にしない（github/core/observe.ts の ciOf）
+      need: "all",
     }),
     risk: "AI の PR は Ready にならず、人の番になります。設定の CI_CHECK_NAMES を、PR に必ず付くチェックの名前に合わせます",
   },
