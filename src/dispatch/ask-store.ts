@@ -182,8 +182,16 @@ export async function takeRead(env: Env, id: string, limit: number): Promise<boo
   return meta.changes > 0;
 }
 
-export async function addReadChars(env: Env, id: string, chars: number): Promise<void> {
-  await env.DB.prepare("UPDATE routine_asks SET read_chars = read_chars + ? WHERE id = ?")
-    .bind(chars, id)
+/** 渡す文字数を足す。足すと上限を超えるなら、足さずに false（同時に読んでも超えないように、1 つの文で比べて足す） */
+export async function takeReadChars(
+  env: Env,
+  id: string,
+  { chars, limit }: { chars: number; limit: number },
+): Promise<boolean> {
+  const { meta } = await env.DB.prepare(
+    "UPDATE routine_asks SET read_chars = read_chars + ?1 WHERE id = ?2 AND read_chars + ?1 <= ?3",
+  )
+    .bind(chars, id, limit)
     .run();
+  return meta.changes > 0;
 }

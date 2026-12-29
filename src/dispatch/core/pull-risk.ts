@@ -339,10 +339,12 @@ export function readPathOf(input: unknown): string | null {
 
 export type Spent = { reads: number; chars: number };
 
+export const CHARS_SPENT = "読める文字数を使い切った";
+
 /** 読んだ中身を渡してよければ null。渡せなければ、Claude に返す理由。file は、無ければ null・読めなければ undefined */
 export function readProblem(file: string | null | undefined, spent: Spent): string | null {
   if (file === undefined) return "GitHub から読めなかった";
   if (file === null) return "その名前の、文字のファイルは無い";
   if (file.length > MAX_FILE_CHARS) return "ファイルが大きすぎて渡せない";
-  return spent.chars + file.length > MAX_READ_CHARS ? "読める文字数を使い切った" : null;
+  return spent.chars + file.length > MAX_READ_CHARS ? CHARS_SPENT : null;
 }

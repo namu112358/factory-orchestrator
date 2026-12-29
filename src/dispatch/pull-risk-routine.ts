@@ -2,8 +2,10 @@ import * as v from "valibot";
 
 import { positiveInt, record } from "../flow/core/schema.ts";
 import { namingOf } from "../repository/naming.ts";
-import { addReadChars, type AskHandler, takeRead } from "./ask-store.ts";
+import { type AskHandler, takeRead, takeReadChars } from "./ask-store.ts";
 import {
+  CHARS_SPENT,
+  MAX_READ_CHARS,
   MAX_READS,
   readPathOf,
   readProblem,
@@ -50,8 +52,9 @@ export const riskAsk: AskHandler = {
     const content = await reader.file(path, baseSha).catch(() => undefined);
     const problem = readProblem(content, { reads: ask.reads, chars: ask.readChars });
     if (problem !== null) return { problem };
-    await addReadChars(env, ask.id, content?.length ?? 0);
-    return { content: content ?? "" };
+    const text = content ?? "";
+    const taken = { chars: text.length, limit: MAX_READ_CHARS };
+    return (await takeReadChars(env, ask.id, taken)) ? { content: text } : { problem: CHARS_SPENT };
   },
   answer: async ({ env, d }, ask, given) => {
     const verdict = routineAnswer(given);

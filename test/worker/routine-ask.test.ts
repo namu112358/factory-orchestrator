@@ -166,6 +166,20 @@ describe("判定用の Routine での判定", () => {
     expect(await riskRows()).toMatchObject([{ result: "gave-up", level: null }]);
   });
 
+  it("キーが無く、起動したのに答えが無ければ、期限のたびに起動し直し、3 回で理由を残す", async () => {
+    await env.DB.exec("DELETE FROM claude_keys");
+    const w = world();
+    const at = (n: number) => ({ attempts: n + 1, now: NOW + n * DEADLINE * 1000 });
+    for (const n of [0, 1, 2]) {
+      expect((await run(w, at(n))).retried).toBe(DEADLINE);
+      expect(w.fired()).toHaveLength(n + 1);
+      expect(await riskRows()).toMatchObject([{ result: "waiting" }]);
+    }
+    expect(await run(w, at(3))).toEqual(DONE);
+    expect(w.fired()).toHaveLength(3);
+    expect(await riskRows()).toMatchObject([{ result: "gave-up", level: null }]);
+  });
+
   it("fork からの PR では Routine を起動せず、キーがあればキーで判定する", async () => {
     const head = { ref: "dev/x", sha: SHA, repo: { full_name: "someone/app" } };
     const w = world({ pull: { head } });
