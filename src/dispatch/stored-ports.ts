@@ -210,6 +210,7 @@ function workerFacts(
   const people = Object.keys(env).some(
     (name) => name.startsWith(PORTS_PREFIX) && name !== DEFAULT_PORTS_NAME && has(name),
   );
+  const slackUsers = typeof values["SLACK_USERS"] === "string" ? values["SLACK_USERS"] : "";
   const placed = (names: readonly string[]) =>
     Object.fromEntries(names.filter(has).map((name) => [name, String(values[name])]));
   return {
@@ -224,9 +225,9 @@ function workerFacts(
     slack_env: has("SLACK_BOT_TOKEN"),
     axiom_env: axiomConfigOf(env as AxiomVars) !== null,
     // 管理画面が、環境の値の対応を出し、ほかの人の ID を取る登録を断るのに使う（ID は秘密の値ではない）
-    slack_users: Object.fromEntries(parseSlackUsers(String(values["SLACK_USERS"] ?? ""))),
+    slack_users: Object.fromEntries(parseSlackUsers(slackUsers)),
     // 形の合わない組があると、登録が 1 人も無い間は DM が止まる（管理画面が、使っていると出さないため）
-    slack_users_broken: slackUsersBroken(String(values["SLACK_USERS"] ?? "")),
+    slack_users_broken: slackUsersBroken(slackUsers),
     port_key: read.portKey,
     default_port: has("ROUTINE_FIRE_URL") && has("ROUTINE_FIRE_TOKEN"),
     default_ports: has(DEFAULT_PORTS_NAME),
