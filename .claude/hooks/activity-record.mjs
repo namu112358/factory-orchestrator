@@ -66,7 +66,7 @@ function managerWord(words) {
   const at = firstArg(words, 1, MANAGER_VALUE_OPTIONS);
   const [action, ...rest] = at === -1 ? [] : words.slice(at);
   if (action === "run") return scriptWord(rest.find((word) => !word.startsWith("-")));
-  if (action === "exec") return wordOf(rest);
+  if (action === "exec") return wordOf(rest.filter((word) => word !== "--"));
   // `pnpm test`・`pnpm vitest` のように、スクリプトもコマンドも名前だけで呼べる
   return INSTALLS.has(action) ? "deps" : (scriptWord(action) ?? wordOf([action, ...rest]));
 }
@@ -112,27 +112,24 @@ const MATCHERS = KINDS.map((kind) => [
   new Map(NAMES.map((name) => [name, (words) => wordOf(words) === kind])),
 ]);
 
-const HEREDOC = /(?<!<)<<(?!<)-?\s*["'\\]?(?<tag>\w+)/u;
+const HEREDOC = /(?<!<)<<(?!<)-?\s*["'\\]?(?<tag>[\w-]+)/u;
 
 /**
- * 動かない行（ヒアドキュメントの中身と、注釈だけの行）を除く。ファイルに書いた文の中の `pnpm test` を、テストと数えないため
+ * 動かない行（ヒアドキュメントの中身と、注釈だけの行）を除く。ファイルに書いた文の中の `pnpm test` を、テストと数えないため。
+ * 閉じる行の無い `<<` は、計算（`$((1<<2))`）や文字列の中のものなので、後ろの行を捨てない
  * @param {string} command
  */
 function runnable(command) {
-  /** @type {string | undefined} */
-  let tag;
-  return command
-    .split("\n")
-    .filter((line) => {
-      if (tag !== undefined) {
-        if (line.trim() === tag) tag = undefined;
-        return false;
-      }
-      if (line.trimStart().startsWith("#")) return false;
-      tag = HEREDOC.exec(line)?.groups?.tag;
-      return true;
-    })
-    .join("\n");
+  const lines = command.split("\n");
+  const trimmed = lines.map((line) => line.trim());
+  const kept = [];
+  for (let i = 0; i < lines.length; i++) {
+    if (trimmed[i].startsWith("#")) continue;
+    kept.push(lines[i]);
+    const tag = HEREDOC.exec(lines[i])?.groups?.tag;
+    if (tag !== undefined) i = Math.max(i, trimmed.indexOf(tag, i + 1));
+  }
+  return kept.join("\n");
 }
 
 /**

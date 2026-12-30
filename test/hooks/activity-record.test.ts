@@ -86,6 +86,7 @@ describe("コマンドの種類の見分け（commandWord）", () => {
       "npm test",
       "pnpm run test:coverage",
       "pnpm exec vitest run test/worker/a.test.ts -t 'x'",
+      "pnpm exec -- vitest run",
       "npx --yes vitest",
       "node_modules/.bin/vitest run",
       'node --experimental-strip-types --import ./a.mjs --test "test/core/*.test.ts"',
@@ -144,6 +145,13 @@ describe("コマンドの種類の見分け（commandWord）", () => {
     assert.equal(commandWord(`git commit -m "$(cat <<'EOF'\npnpm test\nEOF\n)"`), "git");
     assert.equal(commandWord("# don't: pnpm test\npnpm run lint"), "check");
     assert.equal(commandWord("pnpm test <<< EOF\ngit status"), "test");
+  });
+
+  it("ヒアドキュメントでない << の後の行も数える。- の入った終わりの印も読む", () => {
+    assert.equal(commandWord("echo $((1<<2))\npnpm test"), "test");
+    assert.equal(commandWord("git commit -m 'a << b'\npnpm test"), "test");
+    assert.equal(commandWord("grep '<<EOF' a\npnpm run lint"), "check");
+    assert.equal(commandWord("cat <<'END-X' > a\npnpm test\nEND-X\ngit status"), "git");
   });
 
   it("文字列でないコマンドは other", () => {
