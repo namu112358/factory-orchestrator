@@ -163,6 +163,36 @@ Sub issues は、閉じた親の Issue に開いた子が足されたときに�
 2. 環境のネットワークを絞っているときは、受け口のホストを許可に足します。
 3. 次に始まったセッションから知らせが届きます。D1 の `session_signals` に、そのセッションの `alive`・`stop`・`end` の行が入るのを確かめます。
 
+## クラウドの環境の Node を、CI と同じ 26 にする（持ち主の作業）
+
+クラウドのセッションの既定の Node は 22 で、CI は 26 です。22 のままだと、CI で通るテストの一部が落ち、`local-ci.json` の検査のうち Node を使うものは「版が違う」と記録されて、CI と比べられません。
+
+1. クラウドの環境の設定のセットアップスクリプトに、次を足します。置くのは、人と進めるセッションの環境と、Routine の環境の両方です。もとのスクリプトがあれば、その後ろに足します。
+
+   ```bash
+   #!/bin/bash
+   (
+     set -euo pipefail
+     base=https://nodejs.org/dist/latest-v26.x
+     work=$(mktemp -d)
+     cd "$work"
+     curl -fsS --retry 3 -O "$base/SHASUMS256.txt"
+     file=$(awk '/linux-x64\.tar\.xz$/ { print $2 }' SHASUMS256.txt)
+     curl -fsS --retry 3 -O "$base/$file"
+     grep " $file\$" SHASUMS256.txt | sha256sum -c -
+     mkdir -p /opt/node26 /root/.local/bin
+     tar xJf "$file" -C /opt/node26 --strip-components=1
+     for name in node npm npx; do ln -sfn "/opt/node26/bin/$name" "/root/.local/bin/$name"; done
+     rm -rf "$work"
+   ) || echo "Node 26 を入れられなかった（既定の Node のまま始める）" >&2
+   exit 0
+   ```
+
+2. ネットワークを絞っている環境では、`nodejs.org` を許可に足します（既定の許可には入っています）。
+3. 新しいセッションで、`node --version` が `v26` で始まることと、`pnpm test` が通ることを確かめます。22 のままなら、セットアップスクリプトの出力に「Node 26 を入れられなかった」と出ていないかを見ます。
+
+`/root/.local/bin` に置くのは、セッションの `PATH` で、もとの Node 22 より前にあるためです。ログインシェル（`bash -l`）では 22 のままです。取れなくても 0 で終えるのは、nodejs.org の一時的な失敗でセッションを始められなくしないためです。CI の Node の版を上げるときは、スクリプトの版と `/opt/node26` も合わせます。
+
 ## プロジェクトのスレッドでも、フックを動かす（持ち主の作業）
 
 プロジェクトのクラウドのスレッドは、リポジトリの `.claude/settings.json` のフックを動かしません（[公式の表](https://code.claude.com/docs/en/claude-projects#what-threads-pick-up-from-your-repositories)）。そのままだと、push の前の検査が流れず、レビュー役の合格も記録されません。claude.ai のアカウントに入れたプラグインのフックは動くので、`.claude/hooks/prereview-bridge/` が、clone の `settings.json` を読んで同じフックを動かします。手元の端末と、リポジトリが 1 つのクラウドのセッションでは何もしません（2 回流さないため）。
