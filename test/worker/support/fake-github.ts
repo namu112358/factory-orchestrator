@@ -229,6 +229,12 @@ export class FakeGithub {
   failAssignees = 0;
   /** 置くと、markPullRequestReadyForReview に、200 でこの誤りを返す（draft は外さない） */
   graphqlErrors: { type?: string; message: string }[] | null = null;
+  /** true なら、非公開のリポジトリと同じに、Contents を書けない App のトークンの markPullRequestReadyForReview を断る */
+  readyNeedsContents = false;
+  /** App に無い書き込みの権限。頼まれたら、本物と同じに 422 でトークンを作らない */
+  readonly missingWrites = new Set<string>();
+  /** 置いた回数だけ、Contents の書き込みを頼んだトークンを作る口が 500 で失敗する */
+  failContentsToken = 0;
 
   constructor(initial: Record<number, string[]> = {}) {
     for (const [issue, names] of Object.entries(initial))
@@ -331,10 +337,19 @@ export class FakeGithub {
     );
   }
 
+  private async mintToken(request: Request): Promise<Response> {
+    const text = await request.text();
+    if (this.failContentsToken > 0 && text.includes('"contents":"write"')) {
+      this.failContentsToken--;
+      return Response.json({ message: "Server Error" }, { status: 500 });
+    }
+    return installationToken(text, this.missingWrites);
+  }
+
   /** 番号を持たない POST の口（graphql・App のトークン・Issue の作成）。ほかの口なら null */
   private postShared(pathname: string, request: Request): Promise<Response> | Response | null {
     if (pathname === "/graphql") return this.graphql(request);
-    if (pathname === ACCESS_TOKENS_PATH) return installationToken(request);
+    if (pathname === ACCESS_TOKENS_PATH) return this.mintToken(request);
     return /^\/repos\/[^/]+\/[^/]+\/issues$/u.test(pathname) ? this.createIssue(request) : null;
   }
 
@@ -441,6 +456,10 @@ export class FakeGithub {
     const body = await request.json<{ query: string; variables: { id: string } }>();
     const pull = this.pulls.find((p) => `PR_${p.number}` === body.variables.id);
     if (this.graphqlErrors) return Response.json({ data: null, errors: this.graphqlErrors });
+    if (this.readyNeedsContents && lacksWrite(request, "contents")) {
+      const message = "Resource not accessible by integration";
+      return Response.json({ data: null, errors: [{ type: "FORBIDDEN", message }] });
+    }
     if (!body.query.includes("markPullRequestReadyForReview") || !pull) {
       return Response.json({ data: null, errors: [{ message: "Could not resolve to a node" }] });
     }
@@ -859,12 +878,13 @@ export class FakeGithub {
 
 const ACCESS_TOKENS_PATH = `/app/installations/${FAKE_INSTALLATION_ID}/access_tokens`;
 
-async function installationToken(request: Request): Promise<Response> {
-  const text = await request.text();
+function installationToken(text: string, missing: ReadonlySet<string>): Response {
   const { permissions = {} } = (text === "" ? {} : JSON.parse(text)) as {
     permissions?: Record<string, string>;
   };
   const writes = Object.keys(permissions).filter((name) => permissions[name] === "write");
+  if (writes.some((name) => missing.has(name)))
+    return Response.json({ message: "Unprocessable Entity" }, { status: 422 });
   const token = [FAKE_INSTALLATION_TOKEN, ...writes].join("+");
   const expires = new Date(Date.now() + 3_600_000).toISOString();
   return Response.json({ token, expires_at: expires }, { status: 201 });

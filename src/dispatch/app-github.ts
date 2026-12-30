@@ -4,7 +4,7 @@
 import { DEFAULT_RETRY_AFTER_SECONDS, type GithubVerdict } from "./core/dispatch.ts";
 import type { WriteUse } from "./core/write-permissions.ts";
 import type { Deps } from "./deps.ts";
-import { githubCall, writeClient, writeTokenFor } from "./github-call.ts";
+import { appTokenFor, githubCall, writeClient } from "./github-call.ts";
 import { notConfigured, REPOSITORY } from "./write.ts";
 
 export const RETRY: GithubVerdict = { kind: "retry", delaySeconds: DEFAULT_RETRY_AFTER_SECONDS };
@@ -20,8 +20,7 @@ export class Unanswered extends Error {
 
 /** 個人のトークンではチェックを書けないので倒さない。App のトークンを作れなければ、投げて受け直す */
 export async function appGithub(env: Env, attempts: number, d: Deps, use: WriteUse = "approval") {
-  const appOnly = { ...env, GITHUB_WRITE_TOKEN: undefined };
-  const token = await writeTokenFor(appOnly as unknown as Env, d, use);
+  const token = await appTokenFor(env, d, use);
   if (!token || !REPOSITORY.test(env.GITHUB_REPOSITORY ?? ""))
     throw new Unanswered(notConfigured().verdict);
   const { client, repo } = writeClient(env, token, d);

@@ -15,9 +15,9 @@ describe("本体の Worker の App に要る権限", () => {
     ]);
     assert.deepEqual(missingAppPermissions({ contents: 1, pull_requests: "none" }), [
       "checks:read",
+      "contents:read",
       "issues:write",
       "pull_requests:write",
-      "contents:read",
     ]);
   });
 
@@ -34,7 +34,8 @@ describe("本体の Worker の App に要る権限", () => {
       issue: { issues: "write" },
       labels: { issues: "write", pull_requests: "write" },
       session: { issues: "write", pull_requests: "read" },
-      pull: { pull_requests: "write", contents: "read" },
+      ready: { pull_requests: "write", contents: "write" },
+      pull: { pull_requests: "write" },
       assignee: { pull_requests: "write", contents: "read", issues: "read" },
       evidence: { pull_requests: "write", contents: "read" },
       approval: { checks: "write", contents: "read", pull_requests: "read" },

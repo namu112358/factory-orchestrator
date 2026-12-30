@@ -31,6 +31,10 @@ export const writeTokenFor = (env: Env, d: CallDeps, use: WriteUse): Promise<str
     permissions: WRITE_PERMISSIONS[use],
   });
 
+/** App のトークンだけ。個人のトークンには倒さない（App の値が無ければ undefined、作れなければ投げる） */
+export const appTokenFor = (env: Env, d: CallDeps, use: WriteUse): Promise<string | undefined> =>
+  writeTokenFor({ ...env, GITHUB_WRITE_TOKEN: undefined } as unknown as Env, d, use);
+
 /** 写しを書く Octokit。repository は REPOSITORY で確かめた owner/name */
 export function writeClient(
   env: Env,

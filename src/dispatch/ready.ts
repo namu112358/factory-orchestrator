@@ -1,5 +1,6 @@
 import { isShadow } from "../director/contract.ts";
 import type { GithubClient } from "../github/client.ts";
+import { UnmadeWriteToken } from "../github/read-token.ts";
 import { namingOf } from "../repository/naming.ts";
 import { directorOf } from "../repository/scope.ts";
 import {
@@ -13,7 +14,7 @@ import {
   type ReadyRequest,
 } from "./core/dispatch.ts";
 import type { Deps, LabelDirector } from "./deps.ts";
-import { githubCall, writeClient, writeTokenFor } from "./github-call.ts";
+import { appTokenFor, githubCall, writeClient, writeTokenFor } from "./github-call.ts";
 import { settlePeople } from "./pull-people.ts";
 import { failedCall, notConfigured, recordWrite, REPOSITORY, type WriteOutcome } from "./write.ts";
 
@@ -83,13 +84,26 @@ export async function handleReady(
 /** peopleRetry: 担当者・レビューを頼むのを受け直す遅れ（秒。受け直さなければ null） */
 type ReadyOutcome = WriteOutcome & { peopleRetry?: number | null };
 
+/**
+ * App に Contents の書き込みが無くて断られたときだけ、pull の権限に倒す（公開のリポジトリは、それでも Ready にできる）。
+ * 一時的に作れないだけで倒すと、非公開のリポジトリでは FORBIDDEN で断られ、受け直さずに人待ちになる
+ */
+async function readyUse(env: Env, d: Deps): Promise<"ready" | "pull"> {
+  try {
+    await appTokenFor(env, d, "ready");
+  } catch (error) {
+    if (error instanceof UnmadeWriteToken && error.refused) return "pull";
+  }
+  return "ready";
+}
+
 async function markReady(
   env: Env,
   request: ReadyRequest,
   attempts: number,
   d: Deps,
 ): Promise<ReadyOutcome> {
-  const token = await writeTokenFor(env, d, "pull");
+  const token = await writeTokenFor(env, d, await readyUse(env, d));
   if (!token || !REPOSITORY.test(env.GITHUB_REPOSITORY ?? "")) return notConfigured();
   const { client, repo } = writeClient(env, token, d);
   const read = await githubCall(
