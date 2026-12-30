@@ -46,7 +46,7 @@ import {
 import type { Observed, ObservedPull } from "../../github/core/observe.ts";
 import { readies, attendedStep, drivenByAi, handsOff } from "./attended.ts";
 import { currentPull } from "./current-pull.ts";
-import { waitOfEnd } from "./end-wait.ts";
+import { releasedNow, waitOfEnd } from "./end-wait.ts";
 import { initialState, selectToStart } from "./gate.ts";
 import { handover } from "./handover.ts";
 import { LABEL_SINK, type Sink, type Stake, type Write, writesOf } from "./label-of.ts";
@@ -615,7 +615,7 @@ function derive(ledger: Ledger, obs: Observed, now: number, autoRefine: boolean)
   const fact = pullFactPhase({
     ...facts,
     issue,
-    waits,
+    waits: releasedNow(waits, current, now),
     seen: obs.pull,
     mine,
     holdingDue,

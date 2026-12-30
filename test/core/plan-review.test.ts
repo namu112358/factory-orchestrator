@@ -8,7 +8,8 @@ import { describe, it } from "node:test";
 
 import { plan } from "../../src/director/core/plan.ts";
 import { LABELS } from "../../src/flow/core/labels.ts";
-import { AI_DEADLINE_MS, OUTSIDE_DEADLINE_MS } from "../../src/flow/core/rules.ts";
+import { AI_DEADLINE_MS, MAX_FIXES, OUTSIDE_DEADLINE_MS } from "../../src/flow/core/rules.ts";
+import type { ObservedPull } from "../../src/github/core/observe.ts";
 import {
   T0,
   MIN,
@@ -16,6 +17,7 @@ import {
   ISSUE,
   PASS,
   FAIL,
+  PENDING,
   GO,
   WORKING,
   pull,
@@ -229,6 +231,128 @@ describe("止める指摘の場面（レビューで見つかったもの）", (
     const released = plan(written, observed({ labels: WORKING, pull: failing }), at(5));
     assert.equal(released.phase, "fix-wait");
     assert.equal(released.job, "fix");
+  });
+});
+
+describe("始まらずに終わった直しの回の人待ちを、人が解く", () => {
+  const at = T0 + 10 * HOUR;
+  const FIXABLE = [
+    ["衝突", { conflict: true }],
+    ["落ちた検査", { ci: FAIL(T0) }],
+    ["変更の要求", { changesRequestedAt: T0 }],
+  ] as const;
+  const unstarted = (n: number, end: "expired" | "fire-failed") =>
+    run({ run: n, job: "fix", pr: 20, sha: "a1", claimedAt: null, end, endedAt: at });
+  /** レビューが通っていて、外の番の期限を過ぎた姿 */
+  const seen = (over: Partial<ObservedPull>) =>
+    observed({ labels: WORKING, pull: pull({ ci: PASS(T0), review: PASS(T0), ...over }) });
+  /** 人待ちに入り、ラベルを書き終えたところ */
+  const stopped = (end: "expired" | "fire-failed", over: Partial<ObservedPull>) => {
+    const fixes = end === "expired" ? [unstarted(2, end), unstarted(3, end)] : [unstarted(2, end)];
+    const waiting = step(ledger([implemented(), ...fixes]), seen(over), at);
+    assert.equal(waiting.p.wait, end);
+    assert.ok(waiting.observed.labels.includes(LABELS.help));
+    return waiting;
+  };
+
+  for (const end of ["expired", "fire-failed"] as const) {
+    for (const [name, over] of FIXABLE) {
+      it(`${end}・${name}: 解くまでは頼まず、解いたら同じ頭でも頼み直す`, () => {
+        const waiting = stopped(end, over);
+        const still = plan(waiting.ledger, waiting.observed, at + 5 * HOUR);
+        assert.deepEqual([still.wait, fires(still)], [end, []]);
+
+        const released = plan(waiting.ledger, seen(over), at + 5 * HOUR);
+        assert.deepEqual([released.phase, released.wait], ["fix-wait", null]);
+        assert.deepEqual(
+          fires(released).map((a) => [a.job, a.pr, a.sha]),
+          [["fix", 20, "a1"]],
+        );
+        assert.equal(firstOf(released, "wait"), undefined);
+      });
+    }
+
+    it(`${end}: 直しが要らない姿で解いたら、人待ちを立て直さず、解いた時刻から外の番の期限まで待つ`, () => {
+      const waiting = stopped(end, { conflict: true });
+      const now = at + 5 * HOUR;
+      const released = step(waiting.ledger, seen({ ci: PENDING }), now);
+      assert.deepEqual([released.p.phase, released.p.wait], ["review-wait", null]);
+      assert.equal(released.p.nextAt, now + OUTSIDE_DEADLINE_MS);
+      assert.equal(firstOf(released.p, "wait"), undefined);
+      assert.ok(!released.observed.labels.includes(LABELS.help));
+      // 書き終えた後の見直しでも、同じ時刻まで待つ
+      const next = plan(released.ledger, released.observed, now + MIN);
+      assert.equal(next.nextAt, now + OUTSIDE_DEADLINE_MS);
+    });
+  }
+
+  for (const end of ["expired", "fire-failed"] as const) {
+    it(`${end}: 直しの上限の回数を超えてくり返し解いても、直しを終えた回に数えず、解くたびに 1 回だけ頼む`, () => {
+      const over = { conflict: true };
+      let l = stopped(end, over).ledger;
+      for (let n = 1; n <= MAX_FIXES + 2; n++) {
+        const now = at + n * 5 * HOUR;
+        const released = step(l, seen(over), now);
+        assert.deepEqual(
+          fires(released.p).map((a) => [a.job, a.sha]),
+          [["fix", "a1"]],
+          `${n} 回め`,
+        );
+        const runs = released.ledger.runs.map((r) =>
+          r.end === null ? { ...r, end, endedAt: now + HOUR } : r,
+        );
+        const again = step({ ...released.ledger, runs }, released.observed, now + HOUR);
+        assert.deepEqual([again.p.wait, fires(again.p)], [end, []], `${n} 回め`);
+        l = again.ledger;
+      }
+    });
+
+    it(`${end}: 見直しの回も、解くまでは頼まず、解いたら同じ頭で見直しを頼み直す`, () => {
+      const over = { conflict: true };
+      const fixes = Array.from({ length: MAX_FIXES }, (_, i) => ({
+        ...unstarted(i + 2, end),
+        sha: `old${i}`,
+        end: "fixed" as const,
+      }));
+      const count = end === "expired" ? 2 : 1;
+      const lost = Array.from({ length: count }, (_, i) => ({
+        ...unstarted(MAX_FIXES + 2 + i, end),
+        job: "reassess" as const,
+      }));
+      const waiting = step(ledger([implemented(), ...fixes, ...lost]), seen(over), at);
+      assert.deepEqual([waiting.p.wait, fires(waiting.p)], [end, []]);
+
+      const released = plan(waiting.ledger, seen(over), at + 5 * HOUR);
+      assert.deepEqual(
+        fires(released).map((a) => [a.job, a.pr, a.sha]),
+        [["reassess", 20, "a1"]],
+      );
+    });
+
+    it(`${end}: PR が通って自動で解けた後に、同じ頭で衝突したら、直しを頼む`, () => {
+      const waiting = stopped(end, { conflict: true });
+      const passed = seen({});
+      const freed = step(waiting.ledger, { ...passed, labels: waiting.observed.labels }, at + HOUR);
+      assert.ok(firstOf(freed.p, "unwait"));
+      assert.deepEqual(fires(freed.p), []);
+
+      const conflicted = plan(freed.ledger, seen({ conflict: true }), at + 2 * HOUR);
+      assert.deepEqual(
+        fires(conflicted).map((a) => [a.job, a.pr, a.sha]),
+        [["fix", 20, "a1"]],
+      );
+    });
+  }
+
+  it("頼み直した回も期限切れなら、また人待ちになり、人が解くまで起動しない", () => {
+    const waiting = stopped("expired", { conflict: true });
+    const again = step(waiting.ledger, seen({ conflict: true }), at + 5 * HOUR);
+    assert.equal(fires(again.p).length, 1);
+    const expired = step(again.ledger, again.observed, at + 7 * HOUR);
+    assert.equal(expired.ledger.runs.at(-1)?.end, "expired");
+    assert.deepEqual([expired.p.wait, fires(expired.p)], ["expired", []]);
+    const still = plan(expired.ledger, expired.observed, at + 20 * HOUR);
+    assert.deepEqual([still.wait, fires(still)], ["expired", []]);
   });
 });
 

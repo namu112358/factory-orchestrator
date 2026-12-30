@@ -30,3 +30,13 @@ export function waitOfEnd(runs: readonly Ended[], end: RunEnd): WaitReason | und
   const n = blockedTail(runs);
   return n > 0 && n % MAX_BLOCKED === 0 ? "answer-loop" : reason;
 }
+
+/**
+ * この見直しで解いた人待ち（current）に、解いた時刻を入れた行。外の番の期限を解いた時刻から数えるため（解く前の行のままでは、
+ * 期限切れと読んで、すぐ人待ちに戻す）
+ */
+export const releasedNow = <W extends { releasedAt: number | null }>(
+  waits: readonly W[],
+  current: W | null,
+  now: number,
+): W[] => waits.map((w) => (w === current ? { ...w, releasedAt: now } : w));
