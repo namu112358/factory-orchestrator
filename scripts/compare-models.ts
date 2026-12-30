@@ -390,7 +390,7 @@ async function main(args: string[]): Promise<void> {
     const reviews = jobs.length * options.reviewerBudget;
     const most = (jobs.length * options.budget + reviews).toFixed(2);
     console.log(
-      `${jobs.length} 回流します（費用の上限はおよそ $${most}。うちレビュー役が $${reviews.toFixed(2)}）。流すときは --go を足します。`,
+      `${jobs.length} 回流し、答えを 1 回ずつレビュー役に見せます（費用の上限はおよそ $${most}。うちレビュー役が $${reviews.toFixed(2)}）。流すときは --go を足します。`,
     );
     return;
   }

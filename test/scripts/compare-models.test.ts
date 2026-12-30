@@ -70,6 +70,7 @@ if [ "$model" = judge ]; then
   elif [ -e ODD ]; then answer false success "合格" 0.1
   elif [ -e STALE ]; then verdict pass "$(git rev-parse origin/main)"
   elif [ -e PRICEY ]; then answer true error_max_budget_usd "" "$budget"; exit 1
+  elif [ -e BOOM ]; then echo one >&2; echo two >&2; exit 1
   elif [ -e STALL ]; then exec sleep 60
   else verdict pass "$head"; fi
   exit 0
@@ -286,7 +287,7 @@ describe("モデルの比べを端から端まで流す", () => {
 
 describe("答えをレビュー役に見せる", () => {
   it("合格・差し戻し・判定なしを列で分け、「通った」の数を変えない", async (t) => {
-    const looks = ["look-STOP", "look-ODD", "look-STALE", "look-PRICEY"];
+    const looks = ["look-STOP", "look-ODD", "look-STALE", "look-PRICEY", "look-BOOM"];
     const quick = await compare(t, ["good", ...looks, "wrong", "spends", "idle"]);
     const slow = await compare(t, ["look-STALL"], { reviewMs: 2000 });
     const text = reportModels([...quick.runs, ...slow.runs]);
@@ -313,11 +314,12 @@ describe("答えをレビュー役に見せる", () => {
       ["STALE", "見せたものと違う commit への返事"],
       ["PRICEY", "上限"],
       ["STALL", "時間切れ"],
+      ["BOOM", "one two（review-"],
     ])
       assert.ok(
         text.includes(`look-${model} Issue 7（1 回め）（通った）: レビュー役は判定なし: ${why}`),
       );
-    assert.equal(linesIn(join(quick.out, "reviews.jsonl")), 7);
+    assert.equal(linesIn(join(quick.out, "reviews.jsonl")), 8);
   });
 
   it("どのモデルの答えも同じモデルに見せ、解いたモデルの名前と直した後の commit を渡さない", async (t) => {
@@ -429,7 +431,7 @@ describe("引数", () => {
     assert.equal(status, 0);
     assert.equal(
       stdout,
-      "4 回流します（費用の上限はおよそ $18.00。うちレビュー役が $8.00）。流すときは --go を足します。\n",
+      "4 回流し、答えを 1 回ずつレビュー役に見せます（費用の上限はおよそ $18.00。うちレビュー役が $8.00）。流すときは --go を足します。\n",
     );
     assert.ok(!existsSync(marker));
     assert.deepEqual(readdirSync(dir), ["claude"]);

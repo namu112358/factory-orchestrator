@@ -85,7 +85,8 @@ function verdictOf(
   const found = cut === undefined ? parseVerdict(text) : null;
   if (found?.head === head) return { verdict: found.verdict, why: null };
   const wrong = found === null ? "返事の形が合わない" : "見せたものと違う commit への返事";
-  return { verdict: null, why: cut ?? wrong };
+  // 表の下に 1 件 1 行で出すので、改行を残さない
+  return { verdict: null, why: (cut ?? wrong).replaceAll(/\s+/gu, " ").trim() };
 }
 
 type Shown = {
