@@ -6,7 +6,6 @@ import { WRITE_PERMISSIONS } from "./write-permissions.ts";
  */
 export const APP_PERMISSIONS: Readonly<Record<string, "read" | "write">> = {
   checks: "read",
-  contents: "read",
   ...WRITE_PERMISSIONS.issue,
   ...WRITE_PERMISSIONS.pull,
 };
