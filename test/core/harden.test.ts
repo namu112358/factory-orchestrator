@@ -648,6 +648,29 @@ describe("PR の本文の見出し（.github/pull_request_template.md・docs/job
       read("docs/jobs/implement.md").includes(`PR の本文は、${headings.join("")}の順の見出し`),
     );
   });
+
+  it("400 行を超えるときの小見出しと 2 行の名前が、ひな形・手順書・決まり・レビューの基準で同じ", () => {
+    const [, scope = ""] = read(".github/pull_request_template.md").split(
+      "## スコープと影響範囲\n",
+    );
+    const heading = /^### .+$/mu.exec(scope)?.[0] ?? "";
+    const names = [...scope.matchAll(/^([^\s:<]+): </gmu)].map((match) => `${match[1]}:`);
+    assert.equal(heading, "### これ以上分けられない根拠");
+    assert.deepEqual(names, ["考えた分け方:", "分けない理由:"]);
+    for (const path of [
+      "docs/jobs/implement.md",
+      "docs/jobs/record.md",
+      "AGENTS.md",
+      ".pullfrog/review.md",
+    ]) {
+      const text = read(path);
+      assert.ok(text.includes(`\`${heading}\``), path);
+      assert.ok(text.includes("400 行"), path);
+    }
+    for (const path of ["docs/jobs/implement.md", ".pullfrog/review.md"]) {
+      for (const name of names) assert.ok(read(path).includes(name), `${path}: ${name}`);
+    }
+  });
 });
 
 describe("D. 書き込みの結果を残す（core）", () => {
