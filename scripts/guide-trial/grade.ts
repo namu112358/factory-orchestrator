@@ -9,7 +9,7 @@ import type { Run } from "./bwrap.ts";
 import { GIT } from "./place.ts";
 import type { Sample } from "./workplace.ts";
 
-type Grade = {
+export type Grade = {
   result: "passed" | "test-failed" | "check-failed";
   /** 落ちたコマンドと、その出力の終わり */
   failed: { command: string; output: string }[];
@@ -19,6 +19,17 @@ type Grade = {
 
 const CHECKS = ["typecheck", "format:check", "lint", "test"];
 const TAIL_CHARS = 4000;
+
+/** 採点の 1 つのコマンドの時間切れ */
+export const GRADE_TIMEOUT_MS = 20 * 60_000;
+
+/** package.json の engines。古い Node ではこのリポジトリのテストが落ち、答えや見本のせいに見える */
+const NODE_MAJOR = 26;
+
+export function assertNode(version = process.versions.node): void {
+  if (Number.parseInt(version, 10) < NODE_MAJOR)
+    throw new Error(`Node ${NODE_MAJOR} 以上で流す（今は ${version}）`);
+}
 
 const SETTINGS = [
   /^(?:package|knip|\.fallowrc)\.json$/u,
@@ -66,6 +77,9 @@ const GIT_ENV = {
   GIT_COMMITTER_EMAIL: "trial@example.invalid",
 };
 
+/** 答えの作業フォルダが壊れていて、採点に取り込めない（commit の無い入れ子の git がある・フォルダが無いなど） */
+export class BrokenAnswer extends Error {}
+
 type Paper = {
   /** 用意した作業場所（workplace.ts）。答えを書く側には渡さず、写しを渡す */
   base: string;
@@ -95,7 +109,11 @@ function freeze(
     });
   run(repo, ["read-tree", "start"]);
   const deps = [":(exclude,glob)**/node_modules", ":(exclude,glob)**/node_modules/**"];
-  run(answer, ["add", "--all", "--", ".", ...deps]);
+  try {
+    run(answer, ["add", "--all", "--", ".", ...deps]);
+  } catch (error) {
+    throw new BrokenAnswer(String(error), { cause: error });
+  }
   const tree = run(repo, ["write-tree"]).trim();
   const changed = run(repo, ["diff", "--name-only", "--no-renames", "-z", "start", tree]);
   for (const path of tests) {
