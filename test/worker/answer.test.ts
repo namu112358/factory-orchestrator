@@ -92,6 +92,7 @@ describe("答え待ちを人のコメントで解く", () => {
       { id: QUESTION + 10, body: "<!-- routines-metrics:questions run=1 -->\n問い" },
       { id: QUESTION + 11, login: "helper-bot", type: "Bot", association: "OWNER" },
       { id: QUESTION + 12, login: "stranger", association: "CONTRIBUTOR" },
+      { id: QUESTION + 13, body: "<!-- routines-metrics:policy-proposal issue=9702 -->\n案" },
       { id: QUESTION - 1 },
     ];
     for (const c of ignored) {

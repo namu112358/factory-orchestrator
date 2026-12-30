@@ -1,0 +1,241 @@
+/**
+ * 方針の案のコメントを受け口が D1 に写し、管理画面の API が待っている案として返すまで（docs/design/console.md の「方針の案」）。
+ * 形の読み分けは test/core/proposals.test.ts。ログイン名はどれも作り物
+ */
+import { env } from "cloudflare:workers";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+
+import {
+  call,
+  cleanWithHidden,
+  HIDDEN,
+  prepareConsole,
+  REPOSITORY,
+  seedWithHidden,
+  signIn,
+} from "./support/console.ts";
+import { clearRecords, Factory, MIN, rows } from "./support/factory.ts";
+
+const PATH = "/api/accounts/acme/policies";
+const T = Date.UTC(2026, 11, 30);
+const at = (seconds: number) => new Date(T + seconds * 1000).toISOString();
+
+const textOf = (what: string) =>
+  `### 変えてよいこと\n\n${what}\n\n### 含まないこと\n\nなし\n\n### 戻し方\n\n設定を消す`;
+const bodyOf = (what: string, issue = 7) =>
+  `<!-- routines-metrics:policy-proposal issue=${issue} -->\n${textOf(what)}`;
+
+type Sent = {
+  action?: string;
+  id?: number;
+  issue?: number;
+  body?: string;
+  from?: string;
+  /** 更新の時刻（T からの秒） */
+  updated?: number;
+  association?: string;
+  login?: string;
+  repository?: string;
+};
+
+async function send(f: Factory, sent: Sent): Promise<void> {
+  const given = {
+    action: "created",
+    id: 1,
+    issue: 7,
+    body: bodyOf("案 1"),
+    updated: 0,
+    association: "OWNER",
+    login: "someone",
+    repository: REPOSITORY,
+    ...sent,
+  };
+  const { status } = await f.webhook({
+    event: "issue_comment",
+    payload: {
+      action: given.action,
+      repository: { full_name: given.repository },
+      issue: { number: given.issue, labels: [] },
+      comment: {
+        id: given.id,
+        body: given.body,
+        author_association: given.association,
+        user: { login: given.login, type: "User" },
+        created_at: at(0),
+        updated_at: at(given.updated),
+      },
+      ...(given.from === undefined ? {} : { changes: { body: { from: given.from } } }),
+      sender: { login: given.login },
+    },
+  });
+  expect(status).toBe(200);
+}
+
+type Listed = {
+  repository: string;
+  admin: boolean;
+  proposals: { issue: number; comment_id: number; text: string }[];
+};
+async function list(code = "code-a"): Promise<Listed[]> {
+  const response = await call(PATH, await signIn(code));
+  expect(response.status).toBe(200);
+  return ((await response.json()) as { repositories: Listed[] }).repositories;
+}
+/** Acme/app の待っている案（コメントの番号と文） */
+const waiting = async () =>
+  (await list())
+    .find(({ repository }) => repository === REPOSITORY)
+    ?.proposals.map(({ comment_id, text }) => [comment_id, text]);
+
+const snapshot = (readAt: number, open: number[]) => {
+  const issue = { title: "題", people: [], labels: [], phase: null, wait: null, since: null };
+  const rest = { blockedBy: 0, overlapWith: [], linkedHold: null, autoSkip: null };
+  const issues = open.map((number) => ({ issue: number, ...issue, ...rest }));
+  return env.DB.prepare("INSERT OR REPLACE INTO issue_snapshots VALUES (?, ?, ?)")
+    .bind(REPOSITORY, JSON.stringify({ autoRefine: false, issues }), readAt)
+    .run();
+};
+
+beforeAll(prepareConsole);
+beforeEach(async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  await clearRecords();
+  await seedWithHidden();
+});
+afterEach(async () => {
+  vi.useRealTimers();
+  await cleanWithHidden();
+  await env.DB.exec("DELETE FROM issue_snapshots");
+});
+
+describe("方針の案の写しと一覧", () => {
+  it("書くと出て、編集すると新しい文になり、消すと出なくなる", async () => {
+    const f = await Factory.create("live");
+    await send(f, {});
+    expect(await list()).toEqual([
+      {
+        repository: REPOSITORY,
+        admin: false,
+        proposals: [
+          { issue: 7, comment_id: 1, text: textOf("案 1"), author: "someone", updated_at: T },
+        ],
+      },
+      { repository: HIDDEN, admin: false, proposals: [] },
+    ]);
+    await send(f, { action: "edited", body: bodyOf("直した案"), updated: 5 });
+    expect(await waiting()).toEqual([[1, textOf("直した案")]]);
+    await send(f, { action: "deleted", body: bodyOf("直した案"), updated: 5 });
+    expect(await waiting()).toEqual([]);
+    expect(await rows("SELECT text FROM policy_proposals"), "消えた案の文は残さない").toEqual([
+      { text: null },
+    ]);
+  });
+
+  it("届く順が入れ替わっても、古い文に戻さず、消えた案を戻さない", async () => {
+    const f = await Factory.create("live");
+    const edited = { action: "edited", body: bodyOf("新しい文"), updated: 0 };
+    await send(f, edited);
+    await send(f, {});
+    expect(await waiting(), "同じ秒の作成が、編集の後に届く").toEqual([[1, textOf("新しい文")]]);
+    await send(f, { ...edited, body: bodyOf("もっと新しい文"), updated: 9 });
+    await send(f, { ...edited, updated: 5 });
+    expect(await waiting()).toEqual([[1, textOf("もっと新しい文")]]);
+
+    await send(f, { action: "deleted", id: 2 });
+    await send(f, { ...edited, id: 2, updated: 99 });
+    expect(await waiting(), "消えた後に、編集が届く").toEqual([[1, textOf("もっと新しい文")]]);
+  });
+
+  it("編集で案の形でなくなったら外し、戻れば出す", async () => {
+    const f = await Factory.create("live");
+    await send(f, {});
+    const cut = { action: "edited", body: "やめました", from: bodyOf("案 1"), updated: 3 };
+    await send(f, cut);
+    expect(await waiting()).toEqual([]);
+    await send(f, { action: "edited", body: bodyOf("案 1"), from: "やめました", updated: 6 });
+    expect(await waiting()).toEqual([[1, textOf("案 1")]]);
+
+    await send(f, { ...cut, id: 2 });
+    await send(f, { id: 2 });
+    expect(await waiting(), "作成が後から届く").toEqual([[1, textOf("案 1")]]);
+    await send(f, { action: "edited", body: "ふつうのコメント", id: 3 });
+    expect(await rows("SELECT 1 FROM policy_proposals"), "案と関わらない行は足さない").toHaveLength(
+      2,
+    );
+  });
+
+  it("書き込みの権限を確かめられない人の案は出さず、その人が書き直した案も外す", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const f = await Factory.create("live");
+    f.github.permissions.set("hidden-member", "write");
+    f.github.permissions.set("stranger", "read");
+    f.github.permissionFailures.set("unasked", 403);
+    const outside = { association: "NONE" };
+    await send(f, { ...outside, login: "stranger", id: 3 });
+    await send(f, { ...outside, login: "unasked", id: 4 });
+    await send(f, { ...outside, login: "stranger", id: 5, action: "deleted" });
+    expect(await rows("SELECT 1 FROM policy_proposals")).toEqual([]);
+    await send(f, { ...outside, login: "hidden-member", id: 2 });
+    expect(await waiting()).toEqual([[2, textOf("案 1")]]);
+    const rewritten = { action: "edited", body: bodyOf("権限を外された後"), id: 2, updated: 4 };
+    await send(f, { ...outside, ...rewritten, login: "stranger" });
+    expect(await waiting()).toEqual([]);
+  });
+
+  it("Issue ごとに、コメントの番号がいちばん新しい案だけを出す", async () => {
+    const f = await Factory.create("live");
+    await send(f, { id: 2, body: bodyOf("案 2") });
+    await send(f, { id: 1 });
+    await send(f, { id: 1, action: "edited", body: bodyOf("誤字を直した案 1"), updated: 60 });
+    await send(f, { id: 3, issue: 8, body: bodyOf("別の Issue", 8) });
+    expect(await waiting()).toEqual([
+      [2, textOf("案 2")],
+      [3, textOf("別の Issue")],
+    ]);
+    await send(f, { id: 2, action: "deleted", body: bodyOf("案 2") });
+    expect((await waiting())?.[0], "前の案が、いちばん新しくなる").toEqual([
+      1,
+      textOf("誤字を直した案 1"),
+    ]);
+  });
+
+  it("閉じた Issue の案は出さず、控えが案より古いか読めなければ出す", async () => {
+    const f = await Factory.create("live");
+    await send(f, {});
+    await snapshot(T + MIN, [8]);
+    expect(await waiting()).toEqual([]);
+    await snapshot(T + MIN, [7]);
+    expect(await waiting()).toHaveLength(1);
+    await snapshot(T - MIN, [8]);
+    expect(await waiting()).toHaveLength(1);
+    await env.DB.prepare("UPDATE issue_snapshots SET snapshot = '{}', read_at = ?")
+      .bind(T + MIN)
+      .run();
+    expect(await waiting()).toHaveLength(1);
+  });
+
+  it("見られないリポジトリの案は出さず、承認できるのは管理する人だけと返す", async () => {
+    const f = await Factory.create("live");
+    await send(f, {});
+    await send(f, { repository: HIDDEN, id: 2, body: bodyOf("隠れた案") });
+    expect((await list()).map(({ proposals }) => proposals.length)).toEqual([1, 1]);
+    const external = await list("code-external");
+    expect(external).toMatchObject([{ repository: REPOSITORY, admin: false }]);
+    expect(JSON.stringify(external)).not.toContain("隠れた案");
+    expect((await list("code-lead")).map(({ admin }) => admin)).toEqual([true, false]);
+    const put = await call(PATH, { ...(await signIn("code-admin")), method: "PUT", body: {} });
+    expect(put.status, "まだ承認できない").toBe(405);
+  });
+
+  it("D1 に書けなければオーケストレーターの送り待ちに積み、戻ったら写す", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const f = await Factory.create("live");
+    f.workerDbDown = true;
+    await send(f, { repository: "owner/repo" });
+    f.workerDbDown = false;
+    await f.advance(MIN);
+    expect(await rows("SELECT repository, text FROM policy_proposals")).toEqual([
+      { repository: "owner/repo", text: textOf("案 1") },
+    ]);
+  });
+});
