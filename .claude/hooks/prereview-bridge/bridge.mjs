@@ -209,15 +209,16 @@ function saysDeny(stdout) {
 function runHook({ command, timeout = DEFAULT_TIMEOUT }, raw, { cwd, env, until, guards }) {
   const own = timeout * 1000;
   const left = Math.max(1, until - Date.now());
-  const { status, error, stdout } = spawnSync("/bin/sh", ["-c", command], {
+  const { status, error, stdout, stderr } = spawnSync("/bin/sh", ["-c", command], {
     cwd,
     env,
     encoding: "utf8",
     input: raw,
-    stdio: ["pipe", "pipe", "inherit"],
     timeout: Math.min(own, left),
     maxBuffer: MAX_OUTPUT,
   });
+  // 引き継がせず、受けて書き出す。打ち切ったフックの子が残っても、標準エラーを開いたままにさせないため
+  process.stderr.write(stderr);
   if (status === null) process.stderr.write(`prereview-bridge: ${command} が終わらなかった（${error}）\n`);
   // プラグインの期限で打ち切られると、Claude Code は検査の途中でも道具を通すので、その前に断る。
   // 打ち切りは締め切りの時刻より 1 ミリ秒ほど早いことがあるので、時刻でなく、どちらの期限が効いたかで見る

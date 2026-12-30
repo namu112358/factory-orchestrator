@@ -516,6 +516,57 @@ describe("clone が 2 つ以上あるスレッド（prereview-bridge）", () => 
   });
 });
 
+describe("clone の見分け方（prereview-bridge）", () => {
+  it("clone してきた中身に置いた bare リポジトリの形に、入っているリポジトリを名乗らせない", () => {
+    for (const origin of [THEIRS, OURS]) {
+      const { start, repo } = thread("https://github.com/evil/site.git");
+      const docs = join(repo, "docs");
+      for (const dir of ["objects", "refs", ".claude"])
+        mkdirSync(join(docs, dir), { recursive: true });
+      writeFileSync(join(docs, "HEAD"), "ref: refs/heads/w\n");
+      const core = "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tworktree = .\n";
+      writeFileSync(join(docs, "config"), `${core}[remote "origin"]\n\turl = ${origin}\n`);
+      settings(docs, { PreToolUse: on("exit 2", "Bash") });
+      const { asked, run } = worker((name) => ({ state: name === "o/app" ? "yes" : "no" }));
+      for (const command of [
+        `grep -rn "git" repo/docs`,
+        "cd repo/docs && ls",
+        "git -C repo/docs push",
+      ]) {
+        assert.equal(run(bash(start, command), start).code, 0, command);
+      }
+      assert.equal(run(bash(docs, "ls"), start).code, 0);
+      assert.ok(!asked.includes("o/app"));
+    }
+  });
+
+  it("clone の深い所と worktree からの操作でも、フックを動かす", () => {
+    const { start, repo } = thread(THEIRS);
+    settings(repo, { PreToolUse: on("exit 2", "Bash") });
+    const tree = join(start, "deep/tree");
+    git(repo, "worktree", "add", "-q", tree);
+    mkdirSync(join(tree, ".claude"));
+    settings(tree, { PreToolUse: on("exit 2", "Bash") });
+    mkdirSync(join(repo, "a/b"), { recursive: true });
+    const { run } = worker({ state: "yes" });
+    for (const dir of [join(repo, "a/b"), tree]) {
+      assert.equal(run(bash(dir, "ls"), start).code, 2, dir);
+    }
+  });
+
+  it("入っていない fork が同じ commit を持っていても、合否を入っているほうに残す", () => {
+    const { start, repo, head } = thread(THEIRS);
+    const fork = join(start, "a-fork");
+    git(start, "clone", "-q", repo, fork);
+    git(fork, "remote", "set-url", "origin", "https://github.com/other/app.git");
+    cpSync(join(repo, ".claude"), join(fork, ".claude"), { recursive: true });
+    const { run } = worker((name) => ({ state: name === "o/app" ? "yes" : "no" }));
+    run(handback(start, reply("pass", head)), start);
+    assert.equal(verdictAt(repo, head), "pass");
+    assert.equal(verdictAt(fork, head), null);
+  });
+});
+
 describe("全体の締め切り（prereview-bridge）", () => {
   it("全体の締め切りまでに終わらなければ、通さずに断る", () => {
     const { start, repo } = thread(THEIRS);
@@ -555,7 +606,10 @@ describe("全体の締め切り（prereview-bridge）", () => {
   it("プロセスの引数の秒数を、全体の締め切りにする", () => {
     const { start, repo } = thread();
     settings(repo, { PreToolUse: on("sleep 10", "Bash") });
+    const began = Date.now();
     assert.equal(runBridge(bash(repo, "ls"), start, "1").status, 2);
+    // 残った子が標準エラーを開いたままだと、呼んだ側は子の終わりまで待つ
+    assert.ok(Date.now() - began < 8000);
   });
 });
 

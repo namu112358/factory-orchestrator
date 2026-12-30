@@ -16,12 +16,15 @@ const REMOTES = [
   /^http:\/\/(?:[^@/?#\\]*@)?127\.0\.0\.1:\d+\/git\/(?<name>[\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/u,
 ];
 
+/** clone してきた中身に普通のファイルとして置かれた bare リポジトリを読まない（その config で、origin を偽れるため） */
+const NO_EMBEDDED = ["-c", "safe.bareRepository=explicit"];
+
 /**
  * @param {string} dir
  * @param {string[]} args
  */
 export function git(dir, args) {
-  const result = spawnSync("/usr/bin/git", args, { cwd: dir, encoding: "utf8" });
+  const result = spawnSync("/usr/bin/git", [...NO_EMBEDDED, ...args], { cwd: dir, encoding: "utf8" });
   return result.status === 0 ? result.stdout.trim() : null;
 }
 
@@ -291,8 +294,8 @@ function concerned(input, clones) {
  */
 export function candidates(input, clones, head) {
   if (head !== null) {
-    const seen = clones.find(({ top }) => git(top, ["cat-file", "-e", `${head}^{commit}`]) !== null);
-    return seen === undefined ? [] : [seen];
+    // 入っていない fork も同じ commit を持ちうるので、1 つに決めず、入っているかの確認に任せる
+    return clones.filter(({ top }) => git(top, ["cat-file", "-e", `${head}^{commit}`]) !== null);
   }
   // OWN のフックは、送る場所を自分で見分けるので、どこでの操作でも、近い 1 つを動かす
   const own = clones.find(isOwn);
