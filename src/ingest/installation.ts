@@ -7,6 +7,8 @@ import {
   type InstallationChange,
 } from "../repository/core/installation.ts";
 import { addRepositories, pauseRepositories } from "../repository/registry.ts";
+import { ownerOf } from "./core/foreign-account.ts";
+import { foreignAmong } from "./foreign.ts";
 
 type InstallationEnv = {
   DB: D1Database;
@@ -19,8 +21,6 @@ type InstallationEnv = {
 };
 
 const json = (body: unknown, status = 200): Response => Response.json(body, { status });
-
-const ownerOf = (repository: string): string => repository.split("/")[0]?.toLowerCase() ?? "";
 
 const ownOf = (env: InstallationEnv): string => (env.GITHUB_REPOSITORY ?? "").trim().toLowerCase();
 
@@ -95,7 +95,7 @@ async function showToOwner(
 async function record(
   env: InstallationEnv,
   change: InstallationChange,
-  { adding, delivery }: { adding: string[]; delivery: string },
+  { adding, removing, delivery }: { adding: string[]; removing: string[]; delivery: string },
 ): Promise<Response> {
   try {
     const now = Date.now();
@@ -103,7 +103,7 @@ async function record(
     const added = await addRepositories(env.DB, adding, mode, now);
     await showToOwner(env.DB, change, adding);
     if (mode === "shadow") await requestLabels(env, added);
-    const paused = await pauseRepositories(env.DB, change.remove, now);
+    const paused = await pauseRepositories(env.DB, removing, now);
     console.log("App のインストールの出来事で、台帳を書き換えました", delivery, { added, paused });
     return json({ stored: false, added, paused });
   } catch (error) {
@@ -129,11 +129,15 @@ export async function handleInstallation(
     console.warn("この Worker の App でないインストールの出来事です", delivery);
     return json({ stored: false, ignored: "other-app" });
   }
-  // 外すだけの出来事では、アカウントを読まない
+  // 足すものが無ければ、足す先のアカウントは要らない（外すものは foreignAmong が確かめる）
   const account = change.add.length === 0 ? "" : await accountOf(env, fetcher);
-  if (account === null) {
+  const foreign = account === null ? null : await foreignAmong(env, change.remove, fetcher);
+  if (account === null || foreign === null) {
     console.error("Worker のアカウントを読めないので、台帳を書けません", delivery);
     return json({ error: "App の持ち主を読めませんでした" }, 503);
   }
-  return record(env, change, { adding: toAdd(change, env, account), delivery });
+  const removing = change.remove.filter((repository) => !foreign.has(repository));
+  if (foreign.size > 0)
+    console.warn("よそのアカウントのリポジトリは、台帳で止めません", delivery, [...foreign]);
+  return record(env, change, { adding: toAdd(change, env, account), removing, delivery });
 }

@@ -311,19 +311,6 @@ describe("App のインストールの出来事（足さない・止めたまま
     expect(await rows()).toEqual([]);
   });
 
-  it("GITHUB_REPOSITORY が無くても、外すだけの出来事は GitHub を呼ばずに止める", async () => {
-    await env.DB.prepare(
-      `INSERT INTO repositories (repository, mode, settings, updated_at)
-       VALUES ('test-owner/two', 'live', '{}', 0)`,
-    ).run();
-    const got = await send(
-      "installation",
-      { action: "deleted", installation, repositories: repos("test-owner/two") },
-      { ...APP, GITHUB_REPOSITORY: "" },
-    );
-    expect(got.body).toEqual({ stored: false, added: [], paused: ["test-owner/two"] });
-  });
-
   it("Worker の全体が止め札の間は、止め札で足し、ラベルを作る頼みを積まない", async () => {
     const sent: unknown[] = [];
     const got = await send(
@@ -343,6 +330,110 @@ describe("App のインストールの出来事（足さない・止めたまま
     expect(got.body["added"]).toEqual(["test-owner/two"]);
     expect((await rows()).map((row) => row.mode)).toEqual(["paused"]);
     expect(sent).toEqual([]);
+  });
+});
+
+describe("よそのアカウントのインストールの出来事", () => {
+  const live = async (...names: string[]) => {
+    for (const name of names)
+      await env.DB.prepare(
+        "INSERT INTO repositories (repository, mode, settings, updated_at) VALUES (?, 'live', '{}', 0)",
+      )
+        .bind(name)
+        .run();
+  };
+  const ownedBy = (login: string) =>
+    (() => Promise.resolve(Response.json({ owner: { login } }))) as typeof fetch;
+  const worker = async (repository: string) =>
+    ({
+      ...APP,
+      GITHUB_REPOSITORY: repository,
+      GITHUB_APP_PRIVATE_KEY: await testAppPem(),
+    }) as unknown as Env;
+  const modes = async () => (await rows()).map(({ repository, mode }) => [repository, mode]);
+
+  const whole = (action: string) => (name: string) => ({
+    event: "installation",
+    payload: { action, installation, repositories: repos(name) },
+  });
+  const moved = (action: string, key: string) => (name: string) => ({
+    event: "installation_repositories",
+    payload: {
+      action,
+      installation,
+      repositories_added: [],
+      repositories_removed: [],
+      [key]: repos(name),
+    },
+  });
+
+  it.each([
+    ["入れた", whole("created")],
+    ["外した", whole("deleted")],
+    ["一時停止", whole("suspend")],
+    ["一時停止の解除", whole("unsuspend")],
+    ["リポジトリを足した", moved("added", "repositories_added")],
+    ["リポジトリを外した", moved("removed", "repositories_removed")],
+  ])("%s ときも、同じ名前の行を変えず、行も足さない", async (_name, make) => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    await live("stranger/repo");
+    for (const repository of ["", env.GITHUB_REPOSITORY]) {
+      for (const name of ["Stranger/repo", "stranger/new"]) {
+        const { event, payload } = make(name);
+        const got = await send(event, payload, await worker(repository), ownedBy("App-Owner"));
+        expect(got).toEqual({ status: 200, body: { stored: false, added: [], paused: [] } });
+      }
+    }
+    expect(await modes()).toEqual([["stranger/repo", "live"]]);
+  });
+
+  it("環境変数の持ち主と App の持ち主が違う配りで、どちらのアカウントの外す出来事でも止める", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    await live("test-owner/two", "app-owner/tool", "stranger/repo");
+    const got = await send(
+      "installation",
+      {
+        action: "deleted",
+        installation,
+        repositories: repos("test-owner/two", "app-owner/tool", "stranger/repo"),
+      },
+      await worker(env.GITHUB_REPOSITORY),
+      ownedBy("App-Owner"),
+    );
+    expect(new Set(got.body["paused"] as string[])).toEqual(
+      new Set(["test-owner/two", "app-owner/tool"]),
+    );
+    expect(await modes()).toEqual([
+      ["app-owner/tool", "paused"],
+      ["stranger/repo", "live"],
+      ["test-owner/two", "paused"],
+    ]);
+  });
+
+  it("App の持ち主を読まないと決められず、読めなければ、足すほうも書かずに 503 を返す", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    await live("app-owner/tool");
+    const down = (() => Promise.resolve(new Response(null, { status: 500 }))) as typeof fetch;
+    const nameless = await send(
+      "installation",
+      { action: "deleted", installation, repositories: repos("app-owner/tool") },
+      await worker(""),
+      down,
+    );
+    expect(nameless.status).toBe(503);
+    const mixed = await send(
+      "installation_repositories",
+      {
+        action: "added",
+        installation,
+        repositories_added: repos("test-owner/new"),
+        repositories_removed: repos("app-owner/tool"),
+      },
+      await worker(env.GITHUB_REPOSITORY),
+      down,
+    );
+    expect(mixed.status).toBe(503);
+    expect(await modes()).toEqual([["app-owner/tool", "live"]]);
   });
 });
 

@@ -50,6 +50,7 @@ import { parseSignal, signalToTurnEvent, type Signal } from "./core/signal.ts";
 import { signalDraftCheck } from "./draft-check.ts";
 import { type EventReading, eventRecords, type OpenedEvent, saveRecords } from "./event-records.ts";
 import { keepFindings } from "./findings.ts";
+import { rejectForeign } from "./foreign.ts";
 import { handOver, type Handover, type InboxInput } from "./forward.ts";
 import { handleInstallation } from "./installation.ts";
 import { keepOutcomes } from "./outcomes.ts";
@@ -152,6 +153,18 @@ async function scopeOfEvent(env: Env, delivery: string, payload: unknown): Promi
   return json({ stored: false, unwatched: true });
 }
 
+/** 出来事を処理する環境変数。ここで終わる出来事（インストール・受けない出来事）は、その答え */
+async function admit(
+  env: Env,
+  got: { delivery: string; event: string; payload: unknown },
+  fetcher: typeof fetch,
+): Promise<Env | Response> {
+  if (isInstallationEvent(got.event)) return handleInstallation(env, got, fetcher);
+  // 台帳より先に確かめる（よそのアカウントの行があっても・台帳が空の配りでも受けない）
+  const rejected = await rejectForeign(env, got, fetcher);
+  return rejected ?? scopeOfEvent(env, got.delivery, got.payload);
+}
+
 /** 署名・ヘッダ・本文を確かめ、出来事のリポジトリの環境変数を決める。受けないときは、その答え */
 async function openEvent(
   request: Request,
@@ -170,9 +183,7 @@ async function openEvent(
     return badRequest("配送の ID か出来事の種類がありません", "missing-header");
   const payload = parsePayload(raw, request.headers.get("content-type"));
   if (payload === undefined) return badRequest("本文が JSON ではありません", "bad-body");
-  const scoped = isInstallationEvent(event)
-    ? await handleInstallation(env, { delivery, event, payload }, fetcher)
-    : await scopeOfEvent(env, delivery, payload);
+  const scoped = await admit(env, { delivery, event, payload }, fetcher);
   return scoped instanceof Response ? scoped : { env: scoped, delivery, event, payload };
 }
 

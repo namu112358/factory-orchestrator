@@ -6,6 +6,9 @@ import { env, exports } from "cloudflare:workers";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { Director } from "../../src/director/director.ts";
+import { forgetReadTokens } from "../../src/github/read-token.ts";
+import { handleGithub } from "../../src/ingest/ingest.ts";
+import { testAppPem } from "./support/app-key.ts";
 
 const encoder = new TextEncoder();
 
@@ -119,7 +122,6 @@ describe("POST /github のリポジトリの決め方", () => {
   });
 
   const nameless = async (): Promise<unknown> => {
-    const { handleGithub } = await import("../../src/ingest/ingest.ts");
     const body = JSON.stringify({ action: "opened", repository: { full_name: "any/where" } });
     const response = await handleGithub(
       new Request("https://worker.example/github", {
@@ -158,7 +160,6 @@ describe("POST /github のリポジトリの決め方", () => {
         },
       },
     };
-    const { handleGithub } = await import("../../src/ingest/ingest.ts");
     const request = async (delivery: string, repository: string) => {
       const body = JSON.stringify({ action: "opened", repository: { full_name: repository } });
       return new Request("https://worker.example/github", {
@@ -186,5 +187,108 @@ describe("POST /github のリポジトリの決め方", () => {
       broken as unknown as Env,
     );
     expect(mine.status).toBe(200);
+  });
+});
+
+describe("App の Webhook で届いた、よそのアカウントのリポジトリの出来事", () => {
+  afterEach(() => forgetReadTokens());
+
+  const ownedByApp = () => {
+    const asked: string[] = [];
+    const fetcher = ((input: RequestInfo | URL) => {
+      asked.push(new URL(String(input)).pathname);
+      return Promise.resolve(Response.json({ owner: { login: "App-Owner" } }));
+    }) as typeof fetch;
+    return { asked, fetcher };
+  };
+  const down = (() => Promise.resolve(new Response(null, { status: 500 }))) as typeof fetch;
+
+  const deliver = async (
+    repository: string,
+    fetcher: typeof fetch,
+    { own = env.GITHUB_REPOSITORY, app = true }: { own?: string; app?: boolean } = {},
+  ) => {
+    const delivery = fresh();
+    const body = JSON.stringify({
+      action: "labeled",
+      issue: { number: 7, title: "題", labels: [{ name: "next:implement" }] },
+      label: { name: "next:implement" },
+      sender: { login: "someone" },
+      repository: { full_name: repository },
+      ...(app ? { installation: { id: 1 } } : {}),
+    });
+    const response = await handleGithub(
+      new Request("https://worker.example/github", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-github-event": "issues",
+          "x-github-delivery": delivery,
+          "x-hub-signature-256": await sign(body),
+        },
+        body,
+      }),
+      {
+        ...env,
+        GITHUB_REPOSITORY: own,
+        GITHUB_APP_ID: "42",
+        GITHUB_APP_PRIVATE_KEY: await testAppPem(),
+      } as unknown as Env,
+      fetcher,
+    );
+    return { delivery, status: response.status, body: await response.json() };
+  };
+
+  it("台帳に行があっても、D1 にもオーケストレーターにも渡さない", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const repository = `stranger/${fresh()}`;
+    await insert(repository, "live");
+    for (const own of [env.GITHUB_REPOSITORY, ""]) {
+      const got = await deliver(repository, ownedByApp().fetcher, { own });
+      expect(got).toMatchObject({ status: 200, body: { stored: false, unwatched: true } });
+      expect(await stored(got.delivery)).toBeNull();
+      expect(await received(repository, got.delivery)).toBe(0);
+      expect(await received("main", got.delivery)).toBe(0);
+    }
+  });
+
+  it("リポジトリの名前を置かず、台帳も空の配りでも受けない", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const got = await deliver("stranger/repo", ownedByApp().fetcher, { own: "" });
+    expect(got.body).toEqual({ stored: false, unwatched: true });
+    expect(await stored(got.delivery)).toBeNull();
+  });
+
+  it("環境変数の持ち主と App の持ち主が違う配りで、どちらのアカウントの出来事も処理する", async () => {
+    const [mine, apps] = [`test-owner/${fresh()}`, `app-owner/${fresh()}`];
+    await insert(mine, "shadow");
+    await insert(apps, "shadow");
+    const api = ownedByApp();
+    const first = await deliver(mine.toUpperCase(), api.fetcher);
+    expect(first.body).toEqual({ stored: true });
+    expect(await received(mine, first.delivery)).toBe(1);
+    expect(api.asked, "環境変数の持ち主と同じなら GitHub を呼ばない").toEqual([]);
+    const second = await deliver(apps, api.fetcher);
+    expect(second.body).toEqual({ stored: true });
+    expect(await received(apps, second.delivery)).toBe(1);
+    expect(api.asked).toEqual(["/app"]);
+  });
+
+  it("App の持ち主を読まないと決められず、読めなければ、記録せずに 503 を返す", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const repository = `app-owner/${fresh()}`;
+    await insert(repository, "live");
+    const got = await deliver(repository, down);
+    expect(got.status).toBe(503);
+    expect(await stored(got.delivery)).toBeNull();
+    expect(await received(repository, got.delivery)).toBe(0);
+  });
+
+  it("installation の無い出来事（リポジトリの Webhook）は、持ち主を確かめずに台帳で決める", async () => {
+    const repository = `stranger/${fresh()}`;
+    await insert(repository, "shadow");
+    const got = await deliver(repository, down, { app: false });
+    expect(got.body).toEqual({ stored: true });
+    expect(await received(repository, got.delivery)).toBe(1);
   });
 });
