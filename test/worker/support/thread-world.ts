@@ -97,7 +97,9 @@ export function threadWorld(given: Given) {
   });
   /** 判定し直すために積まれた頼み */
   const again: unknown[] = [];
-  return { ...w, given, again };
+  /** 判定をスレッドに書く頼み */
+  const posts: Json[] = [];
+  return { ...w, given, again, posts };
 }
 export type ThreadWorld = ReturnType<typeof threadWorld>;
 
@@ -122,6 +124,7 @@ export const threadEnv = (w: ThreadWorld): Json => ({
       for (const { body } of messages) w.again.push(body);
       return Promise.resolve();
     },
+    send: (body: Json) => Promise.resolve(void w.posts.push(body)),
   },
   DIRECTOR: {
     getByName: () => ({
@@ -131,13 +134,17 @@ export const threadEnv = (w: ThreadWorld): Json => ({
   },
 });
 
-export async function placeTargets(ids: string[], sha = SHA): Promise<void> {
+/** replies: 対象にしたときの、スレッドごとの最後の返信 */
+export async function placeTargets(
+  ids: string[],
+  { sha = SHA, replies = {} }: { sha?: string; replies?: Record<string, number> } = {},
+): Promise<void> {
   await env.DB.batch(
     ids.map((id) =>
       env.DB.prepare(
         `INSERT INTO review_thread_targets (repository, thread, sha, last_reply, pr, round, state,
-           batch, found_at, updated_at) VALUES ('Acme/app', ?, ?, 0, 7, 1, 'asked', ?, ?, ?)`,
-      ).bind(id, sha, BATCH, NOW, NOW),
+           batch, found_at, updated_at) VALUES ('Acme/app', ?, ?, ?, 7, 1, 'asked', ?, ?, ?)`,
+      ).bind(id, sha, replies[id] ?? 0, BATCH, NOW, NOW),
     ),
   );
 }
