@@ -72,6 +72,7 @@ type WaitTableRow = {
   sha: string | null;
   told_at: number | null;
   answered_at: number | null;
+  unfinished: number | null;
 };
 
 export function initPlanTables(sql: PlanSql): void {
@@ -217,6 +218,10 @@ function addPlanColumns(sql: PlanSql): void {
   const waits = sql.exec("SELECT * FROM plan_waits LIMIT 0").columnNames;
   if (!waits.includes("answered_at")) {
     sql.exec("ALTER TABLE plan_waits ADD COLUMN answered_at INTEGER");
+  }
+  // unfinished: 会話で進めた PR のチェックが付かない・終わらないので入った人待ち（core/plan.ts の WaitRow.unfinished）。前の版の行は NULL
+  if (!waits.includes("unfinished")) {
+    sql.exec("ALTER TABLE plan_waits ADD COLUMN unfinished INTEGER");
   }
   // body_only: 題と本文のチェックの失敗だけを理由に頼んだ回（core/plan.ts の RunRow.bodyOnly）。前の版の行は NULL（印なし）
   const runs = sql.exec("SELECT * FROM plan_runs LIMIT 0").columnNames;
@@ -376,6 +381,7 @@ export function loadLedger(sql: PlanSql, issue: number): Ledger {
       sha: w.sha,
       toldAt: w.told_at,
       answeredAt: w.answered_at,
+      unfinished: w.unfinished === 1,
     }));
   const heads = sql
     .exec<{ pr: number; sha: string; first_seen_at: number }>(
@@ -417,7 +423,8 @@ export function saveLedger(sql: PlanSql, ledger: Ledger): void {
   ledger.waits.forEach((w, seq) => {
     sql.exec(
       `INSERT INTO plan_waits (issue, seq, reason, since, label_written_at, released_at,
-         label_cleared_at, run, sha, told_at, answered_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         label_cleared_at, run, sha, told_at, answered_at, unfinished)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       issue,
       seq,
       w.reason,
@@ -429,6 +436,7 @@ export function saveLedger(sql: PlanSql, ledger: Ledger): void {
       w.sha,
       w.toldAt,
       w.answeredAt ?? null,
+      w.unfinished === true ? 1 : null,
     );
   });
   for (const h of ledger.heads) {

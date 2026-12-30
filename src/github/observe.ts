@@ -367,8 +367,10 @@ async function readReady(
   const detail = await readPullDetail(pull, knownGates, reader);
   const { writers, asked } = await askReviewWriters(detail.reviews, pull, naming, isWriter);
   count.calls += asked;
-  const { ready, waiting } = readyToReview({ ...detail, writers }, pull.headSha, naming);
-  return { ...observed, pull: { ...pull, ...waiting, attended: { quietAt: null, ready } } };
+  const readiness = readyToReview({ ...detail, writers }, pull.headSha, naming);
+  const { ready, unfinished, waiting } = readiness;
+  const attended = { quietAt: null, ready, unfinished };
+  return { ...observed, pull: { ...pull, ...waiting, attended } };
 }
 
 /** 会話で進めた PR の今の姿を読む（1 回。Ready にしうる draft なら、チェックとレビューも読む） */

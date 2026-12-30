@@ -16,7 +16,7 @@
    - 仕事の途中で決めたこと（選んだ案・捨てた案と理由）は、PR の「採用しなかった案」に書きます。受入条件やスコープを変える決定は、Issue のコメントにも短く残します（[record.md](https://github.com/namu112358/factory-orchestrator/blob/main/docs/jobs/record.md)）。
    - 前にマージした PR が生んだ不具合の直しで、その PR が Issue・履歴（`git log`・`git blame`）から分かるときは、本文に `原因: #<PR の番号>` を 1 行で書きます（マージした PR のその後を数えるため）。推測では書きません。その PR を戻すときは、`Reverts #<PR の番号>` を 1 行で書きます。
    - commit の後、push の前に、差分をサブエージェントに見せます（[prereview.md](prereview.md)）。合格（または呼べずに飛ばした）なら、別のサブエージェントに変更前と変更後を動かして確かめさせ（[verify.md](verify.md)）、変更の区分を本文に書いて（レビュー役の返事にある。確かめた結果が想定と違うときなどは、別のサブエージェントに決め直させる。[classify.md](classify.md)。人の承認を待つ PR では、[approve.md](approve.md) の「承認の前に見る所」も作らせる）、push して PR を作ります。3 回続けて差し戻されたら、push も PR の作成もせずに、Issue にコメントしてから `blocked` で終えます。
-   - draft のまま終えます。Ready for Review にしません（PR の頭の commit で CI とレビューの合否が通ったら、オーケストレーターが Ready にします）。マージもしません（Ready になった PR のマージは、そのリポジトリのマージの列か人がします）。
+   - draft のまま終えます。Ready for Review にしません（PR の頭の commit に付いたチェックとレビューの合否が全部通ったら、オーケストレーターが Ready にします）。マージもしません（Ready になった PR のマージは、そのリポジトリのマージの列か人がします）。
    - 指摘や落ちた検査は、オーケストレーターが別の回（仕事 `fix`、[fix.md](fix.md)）として直させます。
    - **PR を作ったら、ほかの何より先に `/done`（`pr-created`）を呼びます。** 先にしてよいのは、証拠を置くこと（下の「証拠を付ける」）だけです。レビューを頼むコメント（下の「レビューを頼む」）や PR の購読などは、その後にします。`/done` の後は、この PR に push しません（オーケストレーターが持ち主になり、push はフックに断られます）。`/done` が来ないと、オーケストレーターは PR を見てから 5 分で回を引き取ります。
    - **`/claim` の答えの `pr_creator` が `app` のときは、PR を自分で作りません。** push した後、`/done`（`pr-created`）の本文に `pull_request` を足して呼ぶと、オーケストレーターが draft の PR を作ります（作者を bot にするため）。`pull_request` は `{ "head": "<push したブランチ>", "title": "<PR の題>", "body": "<PR の本文>" }` で、題と本文は上の決まりのとおりに書きます。答えの `pull_request` が作った PR の番号です。

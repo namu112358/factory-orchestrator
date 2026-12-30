@@ -92,9 +92,13 @@ export function maybeReady(
   return openDraft(pull) && unconflicted(pull) && !wasReady(pull.headSha);
 }
 
-/** waiting: 検査とレビューは通ったが、門のチェックが欠けている（待つ長さは、通った時刻から数える） */
+/**
+ * waiting: 検査とレビューは通ったが、門のチェックが欠けている（待つ長さは、通った時刻から数える）。
+ * unfinished: 検査かレビューが付いていない・終わっていない
+ */
 type Readiness = {
   ready: boolean;
+  unfinished: boolean;
   waiting: Pick<ObservedPull, "ci" | "review" | "gateMissing"> | null;
 };
 
@@ -112,17 +116,18 @@ export function readyToReview(
   headSha: string,
   naming: Naming = DEFAULT_NAMING,
 ): Readiness {
-  const { ci, review, queueFailed, gateMissing } = readChecks(
+  const { ci, review, queueFailed, gateMissing, unfinished } = readChecks(
     reads.checks,
     naming,
     reads.knownGates,
+    true,
   );
   const green = !queueFailed && [ci, review].every((c) => c.state === "success");
   if (!green || readChangesRequested(reads.reviews, headSha, reads.writers, naming) !== null) {
-    return { ready: false, waiting: null };
+    return { ready: false, unfinished, waiting: null };
   }
-  if (gateMissing.length === 0) return { ready: true, waiting: null };
-  return { ready: false, waiting: { ci, review, gateMissing } };
+  if (gateMissing.length === 0) return { ready: true, unfinished, waiting: null };
+  return { ready: false, unfinished, waiting: { ci, review, gateMissing } };
 }
 
 /** Ready にする直前に読み直した PR の答えが、まだ受け持てる形で、止める印が無いか */

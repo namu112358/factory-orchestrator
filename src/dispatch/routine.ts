@@ -4,6 +4,7 @@ import { FLOW } from "../flow/core/flow.ts";
 import { leftoversNote } from "../flow/core/leftovers.ts";
 import { parseSplitPlan, type SplitPlan } from "../flow/core/split.ts";
 import { ASSESS_GUIDE, JOB_GUIDES } from "../flow/guides.ts";
+import { uncountedInDraft } from "../github/core/draft-check.ts";
 import type { RejectReason } from "../ingest/core/rejection.ts";
 import { checkKey, credential } from "../ingest/ingest.ts";
 import { reject, rejectJson } from "../ingest/rejection.ts";
@@ -149,7 +150,8 @@ function workOf(
     // 呼ばれた `/claim` の隣（リポジトリの頭 `/r/<owner>/<name>` を保つ）
     done_url: new URL("done", url).href,
     pr_creator: prCreator(env as Env & OpenPullEnv),
-    tools: claimTools(naming),
+    // draft でも直さないチェックは、Ready の判定と同じ一覧から渡す（docs/jobs/fix.md）
+    tools: { ...claimTools(naming), uncounted: uncountedInDraft(naming) },
     auto_scope: FLOW.scope.auto,
     merge_mode: chosenMergeMode(env) ?? "hitl",
   };
