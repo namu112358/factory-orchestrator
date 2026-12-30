@@ -85,10 +85,26 @@ const outdatedFire = (now: number): Row[] => [
 
 const fires = (now: number): Row[] => [unclaimedFire(now), ...outdatedFire(now)];
 
+const routineLabelRun = (issue: number, result: string, labels: string): Row => [
+  `INSERT INTO issue_label_runs (repository, issue, result, labels, source, updated_at)
+   VALUES ('acme/app', ?, ?, ?, ?, ?)`,
+  issue,
+  result,
+  labels,
+  labels === "" ? null : "routine",
+  AT + issue * 60_000,
+];
+
+const ROUTINE_LABEL_RUNS = [
+  routineLabelRun(14, "recorded", "risk:minor,effort:low,priority:p2"),
+  routineLabelRun(15, "waiting", ""),
+  routineLabelRun(16, "no-key", ""),
+];
+
 const labelRun = (issue: number, result: string, labels: string): Row => [
-  `INSERT INTO issue_label_runs (repository, issue, result, labels, added, model, key_tail, calls,
+  `INSERT INTO issue_label_runs (repository, issue, result, labels, added, source, model, key_tail, calls,
      input_tokens, output_tokens, updated_at)
-   VALUES ('acme/app', ?, ?, ?, ?, 'demo-model', 'GH78', 1, 1200, 80, ?)`,
+   VALUES ('acme/app', ?, ?, ?, ?, 'claude', 'demo-model', 'GH78', 1, 1200, 80, ?)`,
   issue,
   result,
   labels,
@@ -298,6 +314,7 @@ export const demoRows = (key: { keyId: string; publicJwk: string }, now: number)
   ...judges(key.keyId),
   labelRun(12, "written", "risk:low,effort:s"),
   labelRun(13, "recorded", "risk:high,effort:l"),
+  ...ROUTINE_LABEL_RUNS,
   opinion(12, "raised", [
     "risk:minor,effort:low,priority:p2",
     "risk:severe,effort:low,priority:p1",

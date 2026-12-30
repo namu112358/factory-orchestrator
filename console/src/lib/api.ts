@@ -112,6 +112,8 @@ const labelRunSchema = v.object({
   labels: v.string(),
   /** そのうち、GitHub に付けたもの */
   added: v.string(),
+  /** routine か claude。選べていない記録と、列を足す前の記録（どれも Claude API）は null */
+  source: v.nullable(v.string()),
   model: v.nullable(v.string()),
   /** 答えたキーの末尾 */
   key_tail: v.nullable(v.string()),

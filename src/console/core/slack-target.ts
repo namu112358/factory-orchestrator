@@ -64,8 +64,8 @@ const PROBLEMS: Readonly<Record<string, string>> = {
   running: NO_ANSWER,
 } satisfies Partial<Record<SlackTestResult, string>> & Record<string, string>;
 
-export const slackTestProblem = (result: string | undefined): string =>
-  result === undefined
-    ? NO_ANSWER
-    : ((Object.hasOwn(PROBLEMS, result) ? PROBLEMS[result] : undefined) ??
-      `Slack が断りました（${result}）`);
+export function slackTestProblem(result: string | undefined): string {
+  if (result === undefined) return NO_ANSWER;
+  const known = Object.hasOwn(PROBLEMS, result) ? PROBLEMS[result] : undefined;
+  return known ?? `Slack が断りました（${result}）`;
+}

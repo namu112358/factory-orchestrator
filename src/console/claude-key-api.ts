@@ -33,7 +33,7 @@ async function storedKeys(env: PortsEnv, account: string, current: string | unde
 }
 
 const RECENT = {
-  runs: `SELECT repository, issue, result, labels, added, model, key_tail, input_tokens,
+  runs: `SELECT repository, issue, result, labels, added, source, model, key_tail, input_tokens,
        output_tokens, http_status, updated_at
      FROM issue_label_runs`,
   opinions: `SELECT repository, issue, run, result, refined, opinion, adopted, model, key_tail, http_status,

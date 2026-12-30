@@ -41,15 +41,15 @@ SonarQube Cloud・Socket・Codacy・CodeScene は、切る値がありません�
 
 置かなければ、その機能だけが動きません。
 
-| 足すもの                              | 置かないとどうなるか                                   | 手順                                                                                        |
-| ------------------------------------- | ------------------------------------------------------ | ------------------------------------------------------------------------------------------- |
-| Slack の知らせ                        | 送るはずだった中身を D1 の `slack_notices` に残すだけ  | [slack.md](slack.md)                                                                        |
-| 管理画面                              | 起動の口を GitHub の環境の Secrets で登録する          | [console.md](console.md)                                                                    |
-| Issue のラベル付け（Claude API）      | 優先度・危険度・手間のラベルを、人か Pullfrog が付ける | [console.md](console.md) の 9（管理画面が先に要る。既定は記録だけで、付けるには設定が要る） |
-| Axiom                                 | OpenTelemetry の記録を D1 にだけ残す                   | [axiom.md](axiom.md)                                                                        |
-| Fallow Cloud（実行時カバレッジ）      | 送らない                                               | [fallow.md](fallow.md)                                                                      |
-| ブランチの形・元のブランチ・PR の作者 | 既定の値で動く                                         | [naming.md](../design/naming.md)                                                            |
-| 並行の上限・人ごとの起動の口の数      | 既定の値で動く                                         | [routines.md](../design/routines.md)                                                        |
+| 足すもの                              | 置かないとどうなるか                                   | 手順                                                                                              |
+| ------------------------------------- | ------------------------------------------------------ | ------------------------------------------------------------------------------------------------- |
+| Slack の知らせ                        | 送るはずだった中身を D1 の `slack_notices` に残すだけ  | [slack.md](slack.md)                                                                              |
+| 管理画面                              | 起動の口を GitHub の環境の Secrets で登録する          | [console.md](console.md)                                                                          |
+| Issue のラベル付け                    | 優先度・危険度・手間のラベルを、人か Pullfrog が付ける | [console.md](console.md) の 9 か 10（管理画面が先に要る。既定は記録だけで、付けるには設定が要る） |
+| Axiom                                 | OpenTelemetry の記録を D1 にだけ残す                   | [axiom.md](axiom.md)                                                                              |
+| Fallow Cloud（実行時カバレッジ）      | 送らない                                               | [fallow.md](fallow.md)                                                                            |
+| ブランチの形・元のブランチ・PR の作者 | 既定の値で動く                                         | [naming.md](../design/naming.md)                                                                  |
+| 並行の上限・人ごとの起動の口の数      | 既定の値で動く                                         | [routines.md](../design/routines.md)                                                              |
 
 名前の全部と使いみちは `src/repository/core/env-names.ts` の `ENV_NAMES` にあります。
 

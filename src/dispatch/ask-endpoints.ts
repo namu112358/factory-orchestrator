@@ -12,6 +12,7 @@ import {
 } from "./ask-store.ts";
 import { type AskKind, parseAskInput } from "./core/routine-ask.ts";
 import { defaultDeps, type Deps } from "./deps.ts";
+import { labelAsk } from "./issue-label-routine.ts";
 import { riskAsk } from "./pull-risk-routine.ts";
 import { badInput, CLAIM_TOKEN_HEADER, readJson } from "./routine.ts";
 
@@ -20,7 +21,7 @@ import { badInput, CLAIM_TOKEN_HEADER, readJson } from "./routine.ts";
  * 材料も、差分に無いファイルも、ここから受け取る。どの口も、その頼みだけに効く札で通す
  */
 
-const HANDLERS: Record<AskKind, AskHandler> = { "pull-risk": riskAsk };
+const HANDLERS: Record<AskKind, AskHandler> = { "pull-risk": riskAsk, "issue-label": labelAsk };
 
 const handlerOf = (kind: string): AskHandler | null =>
   Object.hasOwn(HANDLERS, kind) ? HANDLERS[kind as AskKind] : null;

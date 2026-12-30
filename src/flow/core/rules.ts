@@ -161,7 +161,7 @@ export const JUDGE_CHECK_NAMES: readonly string[] = ["risk-classify"];
 /**
  * PR の題と本文だけを読むチェック。直しても commit が替わらないので、ほかの失敗と見分ける（director/core/reassess.ts の fixNext）
  */
-export const BODY_CHECKS: readonly string[] = ["pr-title", "issue-link"];
+export const BODY_CHECKS: readonly string[] = [TITLE_CHECK_NAME, "issue-link"];
 
 /**
  * AI が作った PR の作者。オーケストレーターが PR を作る GitHub App の bot。環境変数で替えられる既定（core/naming.ts）。

@@ -2,7 +2,10 @@
 import type { Check } from "../../github/core/check-state.ts";
 import type { ObservedPull } from "../../github/core/observe.ts";
 
-/** 衝突は、チェックが通ったか CI のチェックが無いときだけ読む */
+/**
+ * 衝突を読むのは、チェックが通ったとき・CI のチェックが無いとき・落ちたのが題と本文のチェックだけのとき
+ * （github/core/observe.ts の needsConflictRead）
+ */
 const sentBack = (pull: ObservedPull): boolean =>
   pull.changesRequestedAt !== null || pull.conflict || pull.queueFailed;
 

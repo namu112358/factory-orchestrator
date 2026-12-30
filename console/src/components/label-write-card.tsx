@@ -75,6 +75,10 @@ function Repository({ account, repository, canSwitch }: RowProps) {
         </Setting>
         <Setting name="モデル">
           <LabelModelSelect account={account} repository={repository} canChange={canSwitch} />
+          <p className="text-xs text-muted-foreground">
+            効くのは、Claude API で見立てるときだけです。判定用の Routine のモデルは、Routine
+            の側で決まります。
+          </p>
         </Setting>
         <Setting name="Pullfrog">
           <PullfrogNote repository={repository} />
