@@ -128,7 +128,7 @@ function Timeline({ account, repository, kind }: Props) {
       )}
       {(kind === null || kind === "merge") && (
         <p className="text-xs text-muted-foreground">
-          マージは毎時足すので、最大で 1 時間ほど遅れて出ます。
+          マージは毎時足すので、1 時間ほど遅れて出ます。
         </p>
       )}
     </>

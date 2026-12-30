@@ -16,7 +16,7 @@ import {
 } from "./support/console.ts";
 
 const TIMELINE = "/api/accounts/acme/timeline";
-const SECRET = "Acme/secret";
+const HIDDEN = "Acme/secret";
 const PAGE = 30;
 const TABLES = ["runs", "pull_facts", "repository_mode_changes", "issue_snapshots"];
 
@@ -26,7 +26,7 @@ afterEach(async () => {
   await cleanConsole();
   await env.DB.batch([
     ...TABLES.map((table) => env.DB.prepare(`DELETE FROM ${table}`)),
-    env.DB.prepare("DELETE FROM repositories WHERE repository = ?").bind(SECRET),
+    env.DB.prepare("DELETE FROM repositories WHERE repository = ?").bind(HIDDEN),
   ]);
 });
 
@@ -174,8 +174,8 @@ it("見られないリポジトリの記録は、応答に出ない。名指し�
   await env.DB.batch([
     env.DB.prepare(
       "INSERT INTO repositories (repository, mode, settings, updated_at) VALUES (?, 'live', '{}', 0)",
-    ).bind(SECRET),
-    ...[SECRET, "other/tool", REPOSITORY].flatMap((repository) => [
+    ).bind(HIDDEN),
+    ...[HIDDEN, "other/tool", REPOSITORY].flatMap((repository) => [
       run({ issue: 1, fired: NOW, repository }),
       fact({ pr: 1, at: NOW, repository }),
       change(NOW, repository),
@@ -183,7 +183,7 @@ it("見られないリポジトリの記録は、応答に出ない。名指し�
   ]);
   const repositories = async (code: string) =>
     new Set((await read({}, code)).items.map((item) => item.repository));
-  expect(await repositories("code-a")).toEqual(new Set([SECRET, REPOSITORY]));
+  expect(await repositories("code-a")).toEqual(new Set([HIDDEN, REPOSITORY]));
   for (const code of ["code-external", "code-admin-external"]) {
     expect(await repositories(code), code).toEqual(new Set([REPOSITORY]));
   }
@@ -191,15 +191,15 @@ it("見られないリポジトリの記録は、応答に出ない。名指し�
     const response = await ask({ repository }, "code-external");
     return [response.status, await response.text()];
   };
-  expect(await named(SECRET)).toEqual(await named("Acme/missing"));
-  expect((await named(SECRET))[0]).toBe(400);
-  expect((await read({ repository: SECRET })).items).toHaveLength(3);
+  expect(await named(HIDDEN)).toEqual(await named("Acme/missing"));
+  expect((await named(HIDDEN))[0]).toBe(400);
+  expect((await read({ repository: HIDDEN })).items).toHaveLength(3);
 });
 
 it("前の「切り替えの記録」に出ていたもの（台帳に無いリポジトリの分も、20 件より前も）が、全部出る", async () => {
   await env.DB.batch([
     ...Array.from({ length: 40 }, (_, i) => change(NOW - i)),
-    change(NOW - 100, SECRET),
+    change(NOW - 100, HIDDEN),
   ]);
   const items = (await readAll({ kind: "mode" })).flat();
   const { results } = await env.DB.prepare(
