@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
+import { GITHUB_SYNC_MAX_ATTEMPTS } from "../../src/dispatch/core/dispatch.ts";
 import {
   assigned,
   awaitingReview,
@@ -114,20 +115,23 @@ describe("担当者とレビューの頼み方（peopleStep）", () => {
 });
 
 describe("レビューをもう頼んだか（reviewSettled）", () => {
-  const settled = (result: string, httpStatus: number | null = null) =>
-    reviewSettled([{ result, httpStatus }]);
+  const settled = (result: string, attempts = 1) => reviewSettled([{ result, attempts }]);
 
   it("頼んだ・頼んであった・頼めない人だった・GitHub が断ったなら、頼み直さない", () => {
-    for (const result of ["written", "unchanged", "skipped"]) assert.equal(settled(result), true);
-    for (const status of [400, 422, 499]) assert.equal(settled("gave-up", status), true);
+    for (const result of ["written", "unchanged", "skipped"]) {
+      assert.equal(settled(result), true);
+      assert.equal(settled(result, GITHUB_SYNC_MAX_ATTEMPTS), true);
+    }
+    for (const attempts of [1, GITHUB_SYNC_MAX_ATTEMPTS - 1])
+      assert.equal(settled("gave-up", attempts), true);
   });
 
-  it("記録が無い・受け直している・GitHub の障害か通信の失敗であきらめたなら、頼む", () => {
+  it("記録が無い・受け直している・受け直しの上限であきらめたなら、頼む", () => {
     assert.equal(reviewSettled([]), false);
-    assert.equal(settled("retry", 422), false);
-    for (const status of [null, 500, 503]) assert.equal(settled("gave-up", status), false);
-    const later = { result: "written", httpStatus: 201 };
-    assert.equal(reviewSettled([{ result: "retry", httpStatus: 503 }, later]), true);
+    assert.equal(settled("retry"), false);
+    assert.equal(settled("gave-up", GITHUB_SYNC_MAX_ATTEMPTS), false);
+    const later = { result: "written", attempts: 2 };
+    assert.equal(reviewSettled([{ result: "retry", attempts: 1 }, later]), true);
   });
 });
 

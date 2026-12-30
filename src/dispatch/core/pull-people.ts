@@ -13,6 +13,7 @@ import { approvalReason, type MergeMode } from "../../flow/core/change-class.ts"
 import { listed, login as personLogin } from "../../flow/core/person.ts";
 import { record } from "../../flow/core/schema.ts";
 import { nested, present, read as readShape, rows, text } from "../../github/core/schema.ts";
+import { GITHUB_SYNC_MAX_ATTEMPTS } from "./dispatch.ts";
 
 /** PR の答え（`GET /repos/{owner}/{repo}/pulls/{n}`）のうち、人の欄 */
 export type PullPeople = {
@@ -90,20 +91,19 @@ const reviewable = record({ state: v.literal("open"), draft: v.literal(false) })
 export const awaitingReview = (body: unknown): boolean => readShape(reviewable, body) !== null;
 
 /** その PR にレビューを頼んだ記録（D1 の pull_people_writes の reviewer の行） */
-export type ReviewRecord = { result: string; httpStatus: number | null };
+export type ReviewRecord = { result: string; attempts: number };
 
 const ASKED: ReadonlySet<string> = new Set(["written", "unchanged", "skipped"]);
 
-const refused = (status: number | null): boolean =>
-  status !== null && status >= 400 && status < 500;
-
 /**
- * もう頼み直さないか。requested_reviewers は、レビューが 1 件出ると消えるので、それだけでは見分けられない。GitHub が断った（4xx）
- * 依頼は、やり直しても同じなので済んだとみなし、GitHub の障害であきらめた依頼は、また頼む
+ * もう頼み直さないか。requested_reviewers は、レビューが 1 件出ると消えるので、それだけでは見分けられない。GitHub が断った依頼は、
+ * やり直しても同じなので済んだとみなす。受け直しの上限の回であきらめた依頼は、障害か回数の上限（429・403）のせいで、待てば通りうるので、
+ * また頼む
  */
 export const reviewSettled = (records: readonly ReviewRecord[]): boolean =>
   records.some(
-    ({ result, httpStatus }) => ASKED.has(result) || (result === "gave-up" && refused(httpStatus)),
+    ({ result, attempts }) =>
+      ASKED.has(result) || (result === "gave-up" && attempts < GITHUB_SYNC_MAX_ATTEMPTS),
   );
 
 const assigneesAnswer = record({ assignees: rows(person) });

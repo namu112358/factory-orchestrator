@@ -6,6 +6,7 @@ import { createMessageBatch } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { GITHUB_SYNC_MAX_ATTEMPTS } from "../../src/dispatch/core/dispatch.ts";
 import { GithubReader } from "../../src/github/reader.ts";
 import worker from "../../src/index.ts";
 import { recheckApprovals } from "../../src/reconcile/approval-recheck.ts";
@@ -504,13 +505,17 @@ const records = () =>
     ISSUE,
     PR,
   );
-const record = (result: string, httpStatus: number | null, repository = "owner/repo") =>
+const record = (
+  result: string,
+  httpStatus: number | null,
+  { attempts = 1, repository = "owner/repo" } = {},
+) =>
   env.DB.prepare(
     `INSERT INTO pull_people_writes
        (repository, id, issue, pr, kind, login, result, http_status, attempts, at)
-     VALUES (?, ?, ?, ?, 'reviewer', ?, ?, ?, 1, 0)`,
+     VALUES (?, ?, ?, ?, 'reviewer', ?, ?, ?, ?, 0)`,
   )
-    .bind(repository, crypto.randomUUID(), ISSUE, PR, OWNER, result, httpStatus)
+    .bind(repository, crypto.randomUUID(), ISSUE, PR, OWNER, result, httpStatus, attempts)
     .run();
 const recheck = async (f: Factory) => {
   await runReconcile(f.workerEnv(), f.github.fetch);
@@ -564,16 +569,19 @@ describe("変えさせないファイルで待つ PR のレビュー", () => {
     expect(await records()).toHaveLength(1);
   });
 
-  it("Ready のときに頼んでいれば頼まず、GitHub の障害であきらめた記録なら頼む", async () => {
-    const cases: [string, number | null, number][] = [
-      ["written", 201, 0],
-      ["skipped", null, 0],
-      ["gave-up", 422, 0],
-      ["gave-up", 503, 1],
+  it("Ready のときに頼んでいれば頼まず、障害か回数の上限で受け直しをあきらめた記録なら頼む", async () => {
+    const cases: [string, number | null, number, number][] = [
+      ["written", 201, 1, 0],
+      ["skipped", null, 1, 0],
+      ["gave-up", 422, 1, 0],
+      ["gave-up", 403, 1, 0],
+      ["gave-up", 503, GITHUB_SYNC_MAX_ATTEMPTS, 1],
+      ["gave-up", 429, GITHUB_SYNC_MAX_ATTEMPTS, 1],
+      ["gave-up", 403, GITHUB_SYNC_MAX_ATTEMPTS, 1],
     ];
-    for (const [result, status, count] of cases) {
+    for (const [result, status, attempts, count] of cases) {
       await clearRecords();
-      await record(result, status);
+      await record(result, status, { attempts });
       const { f } = await opened();
       await receive(f, "ready_for_review");
       expect(asks(f), `${result} ${status}`).toBe(count);
@@ -581,7 +589,7 @@ describe("変えさせないファイルで待つ PR のレビュー", () => {
   });
 
   it("別のリポジトリの同じ番号の記録は、頼んだことにしない", async () => {
-    await record("written", 201, "owner/other");
+    await record("written", 201, { repository: "owner/other" });
     const { f } = await opened();
     await receive(f, "ready_for_review");
     expect(asks(f)).toBe(1);

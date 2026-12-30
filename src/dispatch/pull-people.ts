@@ -1,23 +1,17 @@
 import type { GithubClient } from "../github/client.ts";
 import { chosenMergeMode, repositoryOf } from "../repository/repository.ts";
-import { directorOf } from "../repository/scope.ts";
 import { type GithubVerdict, writeResult, type WriteResult } from "./core/dispatch.ts";
 import {
   assigned,
-  awaitingReview,
   type PeopleRequest,
   peopleStep,
   pullPeople,
-  type ReviewRecord,
-  reviewSettled,
-  reviewStep,
   type ReviewStep,
 } from "./core/pull-people.ts";
 import type { Deps } from "./deps.ts";
 import { githubCall } from "./github-call.ts";
-import { writeTarget } from "./issue-write.ts";
 
-type Target = {
+export type Target = {
   client: GithubClient;
   repo: { owner: string; repo: string };
   issue: number;
@@ -66,57 +60,6 @@ export async function settlePeople(
     : null;
 }
 
-const OK: GithubVerdict = { kind: "ok" };
-
-/**
- * 変えさせないファイルで人の Approve を待つ PR のレビューを、回の持ち主に 1 回だけ頼む。担当者は、人が外したものを戻さないように
- * 足さない。答えは、受け直すかどうか（頼めなかったことは D1 に残る）
- */
-export async function askReviewOnce(
-  env: Env,
-  d: Deps,
-  { issue, pr, attempts }: Pick<Target, "issue" | "pr" | "attempts">,
-): Promise<GithubVerdict> {
-  if (await askedBefore(env, issue, pr)) return OK;
-  const found = await writeTarget(env, d, "pull");
-  if (found === null) return { kind: "fatal" };
-  const target = { ...found, issue, pr, attempts };
-  const { client, repo } = found;
-  const read = await githubCall(
-    d,
-    () =>
-      client.request("GET /repos/{owner}/{repo}/pulls/{pull_number}", { ...repo, pull_number: pr }),
-    attempts,
-  );
-  if (read.verdict.kind !== "ok") return read.verdict;
-  return awaitingReview(read.body) ? await askOwner(env, d, target, read.body) : OK;
-}
-
-async function askOwner(env: Env, d: Deps, target: Target, pull: unknown): Promise<GithubVerdict> {
-  const people = pullPeople(pull, chosenMergeMode(env));
-  if (people === null) return OK;
-  const { runOwner } = await directorOf(env).issueOwners(target.issue);
-  const { row, verdict } = await requestReview(d, target, reviewStep(runOwner, people));
-  await recordPeople(env, target, row, d.now());
-  return verdict ?? OK;
-}
-
-/** 記録を読めなければ、重ねて頼まないように、頼んだとみなす（毎時の判定し直しが、また聞く） */
-async function askedBefore(env: Env, issue: number, pr: number): Promise<boolean> {
-  try {
-    const { results } = await env.DB.prepare(
-      `SELECT result, http_status AS httpStatus FROM pull_people_writes
-       WHERE repository = ? AND issue = ? AND pr = ? AND kind = 'reviewer'`,
-    )
-      .bind(repositoryOf(env), issue, pr)
-      .all<ReviewRecord>();
-    return reviewSettled(results);
-  } catch (error) {
-    console.error("レビューを頼んだ記録を D1 から読めませんでした", { issue, pr }, error);
-    return true;
-  }
-}
-
 /** 足せない人は、GitHub が黙って外して 2xx を返すので、答えに本人がいるかまで見る */
 async function addAssignee(
   d: Deps,
@@ -146,7 +89,7 @@ async function addAssignee(
   };
 }
 
-async function requestReview(
+export async function requestReview(
   d: Deps,
   target: Target,
   step: ReviewStep,
@@ -204,7 +147,7 @@ export async function recordAssignment(
 }
 
 /** 残せなくても、写しの受け手は止めない（ログに残すだけ） */
-async function recordPeople(
+export async function recordPeople(
   env: Env,
   target: Pick<Target, "issue" | "pr" | "attempts">,
   row: Row,

@@ -31,7 +31,7 @@ import {
 } from "./core/protected-paths.ts";
 import type { Deps } from "./deps.ts";
 import { protectionIn } from "./protected-paths.ts";
-import { askReviewOnce } from "./pull-people.ts";
+import { askReviewOnce } from "./review-ask.ts";
 
 /** 書いた後に読み直して、答えが替わっていれば書き直す回数。これでも替わり続ければ、後で受け直す */
 const PASSES = 2;
