@@ -46,6 +46,23 @@ describe("CI のテスト（pnpm run test:coverage）は、pnpm test と同じ�
     assert.deepEqual(runsOf(scripts["test:coverage"]), COVERED);
   });
 
+  it("node:test を流すコマンドは、どれも手元の外への問い合わせの見張りを読む", () => {
+    const { checks } = JSON.parse(
+      readFileSync(new URL("../../local-ci.json", import.meta.url), "utf8"),
+    ) as { checks: { id: string; command: string }[] };
+    const commands = [
+      ...Object.entries(scripts),
+      ...checks.map(({ id, command }) => [`local-ci: ${id}`, command] as const),
+    ].filter(([, command]) => / --test /u.test(command));
+    assert.deepEqual(
+      commands.map(([name]) => name).toSorted(byCodeUnit),
+      [...NODE_TESTS, "coverage:node", "local-ci: test-node"].toSorted(byCodeUnit),
+    );
+    for (const [name, command] of commands) {
+      assert.match(command, / --import \.\/test\/support\/fetch-guard\.mjs .*--test /u, name);
+    }
+  });
+
   it("管理画面を組み立ててから、組み立てた管理画面のテストを流す", () => {
     for (const name of ["test:built", "coverage:node"]) {
       const built = scripts[name].indexOf("node --run build:console && ");

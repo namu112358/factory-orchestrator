@@ -109,7 +109,7 @@
     },
     {
       "id": "test-node",
-      "command": "export WRANGLER_SEND_METRICS=false && node --run build:console && node --experimental-strip-types --no-warnings --test \"test/core/*.test.ts\" \"test/hooks/*.test.ts\" \"test/scripts/*.test.ts\" \"test/built/*.test.ts\"",
+      "command": "export WRANGLER_SEND_METRICS=false && node --run build:console && node --experimental-strip-types --no-warnings --import ./test/support/fetch-guard.mjs --test \"test/core/*.test.ts\" \"test/hooks/*.test.ts\" \"test/scripts/*.test.ts\" \"test/built/*.test.ts\"",
       "after": [],
       "jobs": ["check-node"],
       "tools": ["node", "deps"]
