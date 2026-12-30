@@ -31,7 +31,7 @@
  * - `GET /repos/{owner}/{repo}/issues/{n}/timeline`: 本文に番号のある PR からの参照（ほかの出来事は返さない）
  * - `GET /repos/{owner}/{repo}/issues/{n}/comments?since=`: コメント（`comments` と、その書いた時刻）。since より前は返さない
  * - `GET /repos/{owner}/{repo}/issues/comments/{id}`: 1 つのコメント（`issueComments` に置いたもの。知らない番号は 404。
- *   `issue_url` は、置いた `repository`（無ければ呼ばれたリポジトリ）のその Issue）
+ *   `issue_url` は、置いた `repository`（無ければ呼ばれたリポジトリ）のその Issue。`written` に置いた欄（書いた人・時刻）も入る）
  * - `GET /repos/{owner}/{repo}/pulls`: PR（`pulls` に置いたもの）
  * - `GET /repos/{owner}/{repo}/pulls/{n}`: 1 つの PR（知らない番号は 404。土台との衝突 `mergeable`・`mergeable_state` はここだけ）
  * - `GET /repos/{owner}/{repo}/commits/{ref}/check-runs`: チェック（`checks` に ref（SHA かブランチの名前）で置いたもの。無ければ空。ページの分け方は出来事と同じ）
@@ -262,7 +262,10 @@ export class FakeGithub {
   }
 
   /** コメントの番号 → `GET /issues/comments/{id}` の答えの元 */
-  readonly issueComments = new Map<number, { issue: number; body: string; repository?: string }>();
+  readonly issueComments = new Map<
+    number,
+    { issue: number; body: string; repository?: string; written?: object }
+  >();
 
   labelsOf(issue: number): string[] {
     return [...(this.labels.get(issue) ?? [])].sort(byCodeUnit);
@@ -785,6 +788,7 @@ export class FakeGithub {
       id,
       body: found.body,
       issue_url: `https://api.github.com/repos/${repository}/issues/${found.issue}`,
+      ...found.written,
     });
   }
 
