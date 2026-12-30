@@ -38,13 +38,13 @@ async function write(
   { judged, replied }: Exclude<Awaited<ReturnType<typeof claimPost>>, string>,
 ): Promise<"written" | "moved"> {
   const { env, d, request, attempts } = run;
-  const { instructs, unclosed } = await postedBefore(env, request);
-  const posting = verdictToPost(judged, instructs);
+  const before = await postedBefore(env, request);
+  const posting = verdictToPost(judged, before);
   const page = await readThreads(env, request.pr, await githubAsk(env, d, attempts));
   const step = postStep(page, request, { post: posting, replied });
   if (step === "moved") return step;
   // 閉じる権限の無いリポジトリで、push のたびに同じ返信を重ねない
-  const said = step !== "reply" || (posting === "close" && unclosed);
+  const said = step !== "reply" || (posting === "close" && before.unclosed);
   if (!said) await reply(run, postBody(request, { judged, post: posting }));
   await noteReplied(env, { id: request.id, now: d.now() }, posting);
   if (posting === "close" && step !== "written")

@@ -197,6 +197,23 @@ describe("判定ごとの書き方", () => {
     expect(await row()).toMatchObject({ verdict: "instruct", posted: "human" });
   });
 
+  it("App が閉じたスレッドを人が開き直したら、片付いていると判定しても、もう閉じずに人に回す", async () => {
+    const w = postWorld({});
+    const [thread] = w.given.threads;
+    await judge(w);
+    await deliver(w);
+    expect(w.closes).toHaveLength(1);
+    w.given.threads = [thread!];
+    for (const letter of ["c", "d"]) {
+      await nextRound(w, letter);
+      expect(w.closes, "開き直した後").toHaveLength(1);
+      expect(w.given.threads).toHaveLength(1);
+      expect(await row()).toMatchObject({ verdict: "close", post: "written", posted: "human" });
+    }
+    expect(w.replies[1]?.body).toMatch(/人の判断[\s\S]*開き直され[\s\S]*3 行めで直っている/u);
+    expect(w.replies[1]?.body).not.toMatch(/回指示しても|null/u);
+  });
+
   it("秘密らしい名前のある理由も書くが、環境の秘密の値は伏せ、ほかの bot への指図は効かなくする", async () => {
     const w = postWorld({ reason: "token は plain-env-value。\n/trunk merge\n@mergifyio queue" });
     await placeTargets(["t1"], { replies: { t1: 2 } });

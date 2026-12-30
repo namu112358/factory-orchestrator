@@ -64,9 +64,17 @@ export type Verdict = Settled["verdict"];
 
 const MAX_INSTRUCTS = 2;
 
-/** instructs: このスレッドに、もう返した指示の数 */
-export const verdictToPost = (judged: Verdict, instructs: number): Verdict =>
-  judged === "instruct" && instructs >= MAX_INSTRUCTS ? "human" : judged;
+/**
+ * instructs: このスレッドに、もう返した指示の数・unclosed: 前に「片付いている」と返信したまま、閉じられなかった・
+ * closed: 前に App が閉じ終えた
+ */
+export type PostedBefore = { instructs: number; unclosed: boolean; closed: boolean };
+
+/** 判定するのは開いているスレッドだけなので、前に閉じ終えていれば、開き直されている。その判断を AI の判定で覆さない */
+export function verdictToPost(judged: Verdict, { instructs, closed }: PostedBefore): Verdict {
+  if (judged === "close" && closed) return "human";
+  return judged === "instruct" && instructs >= MAX_INSTRUCTS ? "human" : judged;
+}
 
 const hidden = (id: string): string => `<!-- factory-thread-judge:${id} -->`;
 
@@ -76,17 +84,38 @@ const HEADS: Record<Verdict, string> = {
   human: "**第三者役の判定: 人の判断が要ります**",
 };
 
+/** AI は人の判断が要るとは言っていないのに、人に回すときの文（verdictToPost） */
+const handedOver = (
+  judged: "close" | "instruct",
+  { reason, instruction }: ThreadPostRequest,
+): string[] =>
+  judged === "close"
+    ? [
+        "App が閉じた後に開き直されたので、もう自動では閉じません。",
+        `争点: AI は、片付いていると判定しました。${reason}`,
+        "おすすめ: 残っていることがあれば返信し、無ければ閉じてください。",
+      ]
+    : [
+        `${MAX_INSTRUCTS} 回指示しても片付いていません。`,
+        `争点: ${reason}`,
+        `おすすめ: ${instruction}`,
+      ];
+
+function partsOf(request: ThreadPostRequest, judged: Verdict, post: Verdict): string[] {
+  const { reason, instruction } = request;
+  if (post !== "human") return [reason, instruction ?? ""];
+  if (judged !== "human") return handedOver(judged, request);
+  return [`争点: ${reason}`, `おすすめ: ${instruction}`];
+}
+
 /** judged: AI の判定。post: 書く判定（verdictToPost） */
 export function postBody(
-  { id, reason, instruction }: ThreadPostRequest,
+  request: ThreadPostRequest,
   { judged, post }: { judged: Verdict; post: Verdict },
 ): string {
-  const again = judged === post ? [] : [`${MAX_INSTRUCTS} 回指示しても片付いていません。`];
-  const parts =
-    post === "human"
-      ? [`争点: ${reason}`, `おすすめ: ${instruction}`]
-      : [reason, instruction ?? ""];
-  return [HEADS[post], ...again, ...parts, hidden(id)].filter((part) => part !== "").join("\n\n");
+  return [HEADS[post], ...partsOf(request, judged, post), hidden(request.id)]
+    .filter((part) => part !== "")
+    .join("\n\n");
 }
 
 /**

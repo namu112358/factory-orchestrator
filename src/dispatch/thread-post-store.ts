@@ -1,5 +1,5 @@
 import { repositoryOf } from "../repository/repository.ts";
-import type { ThreadPostRequest, Verdict } from "./core/thread-post.ts";
+import type { PostedBefore, ThreadPostRequest, Verdict } from "./core/thread-post.ts";
 
 /** スレッドの判定を GitHub に書いたかの記録（D1 の review_thread_targets の post） */
 
@@ -30,21 +30,21 @@ export async function claimPost(
   return open === null ? "none" : "busy";
 }
 
-/** instructs: もう返した指示の数・unclosed: 前に「片付いている」と返信したまま、閉じられなかった */
 export async function postedBefore(
   env: Env,
   { id, thread }: ThreadPostRequest,
-): Promise<{ instructs: number; unclosed: boolean }> {
+): Promise<PostedBefore> {
   const { results } = await env.DB.prepare(
-    `SELECT posted, failure FROM review_thread_targets
+    `SELECT posted, post, failure FROM review_thread_targets
      WHERE repository = ? AND thread = ? AND posted IS NOT NULL AND post_id <> ?
      ORDER BY updated_at DESC`,
   )
     .bind(repositoryOf(env), thread, id)
-    .all<{ posted: Verdict; failure: string | null }>();
+    .all<{ posted: Verdict; post: string; failure: string | null }>();
   return {
     instructs: results.filter(({ posted }) => posted === "instruct").length,
     unclosed: results[0]?.failure === "close-failed",
+    closed: results.some(({ posted, post }) => posted === "close" && post === "written"),
   };
 }
 
