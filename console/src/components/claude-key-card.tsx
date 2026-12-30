@@ -17,7 +17,7 @@ export function ClaudeKeyCard({ account, claude }: Props) {
     <SettingsCard
       title="Claude API のキー"
       description="Issue の題と本文を Claude API に送り、危険度・手間・優先度のラベルを選びます。"
-      more="送るのは、このアカウントのリポジトリに作られた Issue と、リファインメントを終えた Issue です。複数登録すると、上から順に使い、上限・残高不足・無効で使えないときは次のキーに回ります。登録・並べ替え・削除は、アカウントを管理する人だけです。"
+      more="送るのは、このアカウントのリポジトリに作られた Issue と、リファインメントを終えた Issue です。複数登録すると、上から順に使い、上限・残高不足・無効で使えないときは次のキーに回ります。作られた Issue のラベルは、判定用の Routine の登録があれば、そちらで先に選びます。登録・並べ替え・削除は、アカウントを管理する人だけです。"
       error={null}
     >
       <div className="grid gap-6">

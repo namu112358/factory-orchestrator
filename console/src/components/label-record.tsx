@@ -16,13 +16,22 @@ type Props = Readonly<{
   word: string;
   /** 結果を目立たせるか */
   strong?: boolean;
+  /** どちらで見立てたか。分からなければ空 */
+  source?: string;
   /** 時刻とモデルの後に添えるもの */
   note?: string;
   children: ReactNode;
 }>;
 
 /** ラベル付けの記録の 1 行。Issue と結果、ラベル、細かい記録の順に並べる */
-export function LabelRecord({ record, word, strong = false, note = "", children }: Props) {
+export function LabelRecord({
+  record,
+  word,
+  strong = false,
+  source = "",
+  note = "",
+  children,
+}: Props) {
   const { http_status: status, model, key_tail: tail } = record;
   return (
     <li className="grid gap-2 py-4 not-first:border-t first:pt-0 last:pb-0">
@@ -37,6 +46,7 @@ export function LabelRecord({ record, word, strong = false, note = "", children 
       {children}
       <p className="text-xs text-muted-foreground wrap-anywhere">
         {formatShortTime(record.updated_at)}
+        {source !== "" && `　${source}`}
         {model !== null && `　${model}`}
         {tail !== null && `（キー …${tail}）`}
         {note}
