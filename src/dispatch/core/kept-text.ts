@@ -100,8 +100,8 @@ const LONG_RUN = /[\w+/=.~%-]{20,}/gu;
 /** 長い並びのうち、乱数と見るもの（数がある・大文字と小文字の混ざる 32 字以上）。数の入った長いパスも伏せるが、場所は別の列に残る */
 const RANDOM_RUN = /\d|^(?=.*[a-z])(?=.*[A-Z]).{32}/u;
 
-/** secrets: 環境の秘密の値。伏せるものが無ければ、元の文字のまま返す（全角の記号まで替わると、GitHub の文と突き合わせにくい） */
-function redacted(text: string, secrets: readonly string[]): string {
+/** 環境の秘密の値と、知っている形のトークンだけを伏せる。長い並びまで伏せると、数の入ったファイルの名前も消えて、指示が読めなくなる */
+export function masked(text: string, secrets: readonly string[]): string {
   const read = plain(text);
   const shapes = [
     ...KNOWN_SHAPES,
@@ -112,9 +112,15 @@ function redacted(text: string, secrets: readonly string[]): string {
     .map(plain)
     .toSorted((a, b) => b.length - a.length)
     .reduce((t, value) => t.replaceAll(value, HIDDEN), read);
-  const shaped = shapes.reduce((t, shape) => t.replaceAll(shape, HIDDEN), own);
-  const safe = shaped.replaceAll(LONG_RUN, (run) => (RANDOM_RUN.test(run) ? HIDDEN : run));
+  const safe = shapes.reduce((t, shape) => t.replaceAll(shape, HIDDEN), own);
   return safe === read ? text : safe;
+}
+
+/** secrets: 環境の秘密の値。伏せるものが無ければ、元の文字のまま返す（全角の記号まで替わると、GitHub の文と突き合わせにくい） */
+function redacted(text: string, secrets: readonly string[]): string {
+  const shaped = masked(text, secrets);
+  const safe = plain(shaped).replaceAll(LONG_RUN, (run) => (RANDOM_RUN.test(run) ? HIDDEN : run));
+  return safe === plain(shaped) ? shaped : safe;
 }
 
 const CUT = "…（以下略）";

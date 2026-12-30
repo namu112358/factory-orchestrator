@@ -22,7 +22,7 @@ export async function noteThreadTargets(
   return results.reduce((sum, { meta }) => sum + meta.changes, 0);
 }
 
-/** 判定を頼んだまま、これだけ過ぎても終わらないものは、依頼が失われた（止め札の間に捨てた・受け手が落ちた）とみなす */
+/** 判定か書き込みを頼んだまま、これだけ過ぎても終わらないものは、依頼が失われた（止め札の間に捨てた・受け手が落ちた）とみなす */
 const LOST_MS = 6 * 60 * 60_000;
 
 /** 同じスレッドの、今の頭の commit・最後の返信でない組は、もう判定しない。頼んだものは、答えを受けた所が片付けるので、失われたものだけ */
@@ -32,11 +32,12 @@ const SUPERSEDE = `UPDATE review_thread_targets SET state = 'moved', updated_at 
 
 const TAKE = `UPDATE review_thread_targets SET state = 'found', batch = ?6, updated_at = ?1
   WHERE repository = ?2 AND thread = ?3 AND sha = ?4 AND last_reply = ?5
-    AND (state IN ('found', 'moved') OR (state = 'asked' AND updated_at <= ?7))`;
+    AND (state IN ('found', 'moved') OR (updated_at <= ?7
+      AND (state = 'asked' OR (state = 'judged' AND post IN ('waiting', 'replied')))))`;
 
 /**
  * 今の対象のうち、まだ判定を頼んでいないものに、まとめて判定する印を付ける。付けた数を返す。moved は、閉じたスレッドや PR が開き直されて、
- * また今の対象になったもの
+ * また今の対象になったもの。書く文は D1 に無いので、書き込みの依頼が失われたものは、判定からやり直す
  */
 export async function takeBatch(
   env: Env,

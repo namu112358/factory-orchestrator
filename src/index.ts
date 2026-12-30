@@ -23,6 +23,7 @@ import { watchJudges } from "./reconcile/judge-watch.ts";
 import { forgetJudgments } from "./reconcile/judgments.ts";
 import { keepPullFacts } from "./reconcile/pull-facts.ts";
 import { recordReconcile, type ReconcileResult, runReconcile } from "./reconcile/reconcile.ts";
+import { watchThreadPosts } from "./reconcile/thread-post-watch.ts";
 import { queueKind } from "./repository/core/queues.ts";
 import { scopedRoute } from "./repository/core/registry.ts";
 import {
@@ -309,9 +310,11 @@ export default withCoverage({
     });
     await eachWatched(
       env,
-      (scoped) => watchJudges(scoped, Date.now()),
+      async (scoped) => {
+        await Promise.all([watchJudges(scoped, Date.now()), watchThreadPosts(scoped, Date.now())]);
+      },
       (repository, error) => {
-        console.error("判定のチェックの見張りができませんでした", repository, error);
+        console.error("判定の見張りができませんでした", repository, error);
         reportCaughtError(error, "scheduled");
       },
       skip,
