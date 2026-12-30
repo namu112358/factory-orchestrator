@@ -358,17 +358,17 @@ CodeQL の既定の設定は、PR を開いた push で解析が始まらない�
 
 ### 1 回の見直し（Issue 1 つ）
 
-| 読むもの                                                                                      | REST                                                                | 回数                                                          |
-| --------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- | ------------------------------------------------------------- |
-| Issue（開閉・ラベル・担当者・閉じた時刻・ステータス・フィールド）                             | `GET /repos/{o}/{r}/issues/{n}`                                     | 1                                                             |
-| Issue のブランチの PR（`head=` で絞る）                                                       | `GET /repos/{o}/{r}/pulls?state=all&head={o}:{branch}&per_page=100` | ブランチの名前ごとに 1（既定の形なら 1）                      |
-| 頭の commit のチェック（CI と Pullfrog の合否・マージの列のチェックの題。Issue #270）         | `GET /repos/{o}/{r}/commits/{sha}/check-runs?per_page=100`          | 1（開いた PR があるとき）                                     |
-| 頭の commit への変更を求めるレビュー                                                          | `GET /repos/{o}/{r}/pulls/{n}/reviews?per_page=100`                 | 1（開いた PR があるとき）                                     |
-| 土台との衝突（`mergeable`・`mergeable_state`。Issue #237）                                    | `GET /repos/{o}/{r}/pulls/{n}`                                      | 1（下の注のとき）                                             |
-| PR を開き直した時刻（PR の出来事の `reopened`。Issue #225）                                   | `GET /repos/{o}/{r}/issues/{PR の番号}/events?per_page=100`         | 1（チェックが通ったとき。2 ページ以上なら 2）                 |
-| 書き手の権限（頭の commit にレビューした、author_association で分からない人だけ。Issue #216） | `GET /repos/{o}/{r}/collaborators/{login}/permission`               | 人ごとに 1（オーケストレーターが 1 時間覚えるので、ふつう 0） |
+| 読むもの                                                                                      | REST                                                                | 回数                                                            |
+| --------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- | --------------------------------------------------------------- |
+| Issue（開閉・ラベル・担当者・閉じた時刻・ステータス・フィールド）                             | `GET /repos/{o}/{r}/issues/{n}`                                     | 1                                                               |
+| Issue のブランチの PR（`head=` で絞る）                                                       | `GET /repos/{o}/{r}/pulls?state=all&head={o}:{branch}&per_page=100` | ブランチの名前ごとに 1（既定の形なら 1）                        |
+| 頭の commit のチェック（CI と Pullfrog の合否・マージの列のチェックの題。Issue #270）         | `GET /repos/{o}/{r}/commits/{sha}/check-runs?per_page=100`          | 1（開いた PR があるとき。100 件を超えれば 100 件ごとに 1 足す） |
+| 頭の commit への変更を求めるレビュー                                                          | `GET /repos/{o}/{r}/pulls/{n}/reviews?per_page=100`                 | 1（開いた PR があるとき）                                       |
+| 土台との衝突（`mergeable`・`mergeable_state`。Issue #237）                                    | `GET /repos/{o}/{r}/pulls/{n}`                                      | 1（下の注のとき）                                               |
+| PR を開き直した時刻（PR の出来事の `reopened`。Issue #225）                                   | `GET /repos/{o}/{r}/issues/{PR の番号}/events?per_page=100`         | 1（チェックが通ったとき。2 ページ以上なら 2）                   |
+| 書き手の権限（頭の commit にレビューした、author_association で分からない人だけ。Issue #216） | `GET /repos/{o}/{r}/collaborators/{login}/permission`               | 人ごとに 1（オーケストレーターが 1 時間覚えるので、ふつう 0）   |
 
-- **REST: 開いた PR が無ければ 2 回、あれば 4 回。開いた PR の頭の commit で CI のチェックが 1 つも無いときと、落ちたのが題と本文のチェックだけのとき（どちらも、変更を求めるレビューが無い）は 5 回。CI と Pullfrog の合否が通ったときは、衝突を読む 1 回と、衝突していなければ PR の出来事を読む 1 回（Issue #225）を足して 6 回（出来事が 100 件を超えれば 7 回）。**
+- **REST: 開いた PR が無ければ 2 回、あれば 4 回。開いた PR の頭の commit で CI のチェックが 1 つも無いときと、落ちたのが題と本文のチェックだけのとき（どちらも、変更を求めるレビューが無い）は 5 回。CI と Pullfrog の合否が通ったときは、衝突を読む 1 回と、衝突していなければ PR の出来事を読む 1 回（Issue #225）を足して 6 回（出来事が 100 件を超えれば 7 回）。頭の commit のチェックが 100 件を超えれば、どの場合も 100 件ごとに 1 回足す。**
 - 書き手の権限は、レビューを読んだ後、頭の commit への「変更を求める」・Approve のうち、author_association が `REVIEW_WRITERS` でなく Pullfrog でもない人だけを聞きます（`src/github/core/observe.ts` の `reviewersToAsk`）。オーケストレーターの覚え（`reviewer_permissions`。受け口と共有）があれば聞かず、聞けた答えを覚えます。権限がある人のレビューは数え、無い・聞けない人は数えません。GitHub に聞いた回数だけ、見直しの読む回数に足します（Issue #216）。
 - 土台との衝突は、PR の一覧の答え（`pull-request-simple`）に入っていないので、一覧と同じ答えからは取れません（Issue #237 を書いたときの見込みと違う）。そのため、衝突が決め手になりうるときだけ、PR 1 つの答えを 1 回足して読みます（`src/github/core/observe.ts` の `needsConflictRead`）。読むのは、(1) CI と Pullfrog の合否が通ったとき（読まなければ Approve 待ち）と、(2) 頭の commit に CI のチェックが 1 つも無いとき（土台と衝突した PR では GitHub Actions が CI を起動しないので、読まなければレビュー待ちのまま止まり、実装の枠をふさぐ）と、(3) 落ちたのが題と本文のチェックだけで、Pullfrog は落ちていないときです。CI が流れている途中・ほかのチェックが落ちた・取り消し・承認待ち・Pullfrog が落ちた・変更を求めるレビューがあるときは読みません（4 回のまま。`test/worker/plan-engine-pulls.test.ts` の「読む回数」）。Approve 待ちの Issue と CI の無いレビュー待ちの Issue は出来事が少なく、毎時の突き合わせで 1 時間に 1 回ほど見直すので、増えるのはその Issue 1 本につき 1 時間に 1 回ほど（と、PR を開いてから CI が始まるまでの見直し）です。
 - ステータスとフィールドは、Issue を読む 1 回の答え（`status`・`issue_field_values`）に入っていて、回数は増えません。開いている Issue の一覧（`GET /issues?state=open`）の行にも `status` が入っていることを確かめました。
