@@ -308,7 +308,7 @@ describe("始まらずに終わった直しの回の人待ちを、人が解く"
     });
 
     it(`${end}: 見直しの回も、解くまでは頼まず、解いたら同じ頭で見直しを頼み直す`, () => {
-      const over = { conflict: true };
+      const over = { conflict: true, changesRequestedAt: T0 };
       const fixes = Array.from({ length: MAX_FIXES }, (_, i) => ({
         ...unstarted(i + 2, end),
         sha: `old${i}`,

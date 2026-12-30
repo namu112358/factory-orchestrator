@@ -25,13 +25,13 @@ const askedShape = record({ issue: positiveInt });
 
 /**
  * Routine を起動してよい人が書いた Issue か。公開のリポジトリではだれでも Issue を作れ、起動の回数の上限と契約の枠を使い切られると、
- * 実装まで止まるので、書き込みの権限のある人だけにする。権限を聞けなかったときも起動しない
+ * 実装まで止まるので、書き込みの権限のある人だけにする。null は、権限を聞けなかった（このときも起動しない）
  */
-export async function mayAskRoutine(env: Env, d: Deps, json: unknown): Promise<boolean> {
+export async function mayAskRoutine(env: Env, d: Deps, json: unknown): Promise<boolean | null> {
   const { trusted, login } = issueAuthorOf(json);
   if (trusted || login === null) return trusted;
   const options = { timeoutMs: CALL_TIMEOUT_MS };
-  return (await fetchWriter(env, login, d.fetch as typeof fetch, options)) === true;
+  return await fetchWriter(env, login, d.fetch as typeof fetch, options);
 }
 
 /** 答えは残してあるので、ここで付けられなくても、期限に受け直したキューの依頼が付ける */

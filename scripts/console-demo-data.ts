@@ -2,6 +2,8 @@
  * 見本の管理画面（scripts/console-demo.ts）に入れるデータと、Worker が外へ聞く相手（GitHub・Access・Claude API）の代わり。
  * 値はすべて作り物。知らない相手への要求は断るので、見本から外へは何も出ない
  */
+import { reviewedPull } from "./console-demo-trace.ts";
+
 const DAY = 24 * 60 * 60 * 1000;
 /** 変更の前と後の画面を見比べたときに、時刻の違いが混ざらないように固定する */
 const AT = Date.UTC(2026, 11, 1, 1, 0);
@@ -223,28 +225,40 @@ const facts = (now: number): Row => [
   now,
 ];
 
-type DemoPull = { pr: number; hoursAgo: number; byPerson?: boolean; unattended?: boolean };
+type DemoPull = {
+  pr: number;
+  hoursAgo: number;
+  byPerson?: boolean;
+  unattended?: boolean;
+  title?: string;
+};
 
-const activityPull = (now: number, { pr, hoursAgo, byPerson, unattended }: DemoPull): Row[] => {
+const activityPull = (
+  now: number,
+  { pr, hoursAgo, byPerson, unattended, title }: DemoPull,
+): Row[] => {
   const mergedAt = now - hoursAgo * 60 * 60_000;
   const firedAt = mergedAt - 2 * 60 * 60_000;
   return [
     [
       `INSERT INTO pull_facts (repository, pr, merged_at, by_person, first_commit_at, review_failed,
-         sonar_failed, returned) VALUES ('acme/app', ?, ?, ?, ?, 0, 0, 0)`,
+         sonar_failed, returned, title) VALUES ('acme/app', ?, ?, ?, ?, 0, 0, 0, ?)`,
       pr,
       mergedAt,
       byPerson === true ? 1 : 0,
       firedAt,
+      title ?? null,
     ],
     [
-      `INSERT INTO runs (repository, issue, run, job, requested_at, fired_at, claimed_at)
-       VALUES ('acme/app', ?, 1, ?, ?, ?, ?)`,
+      `INSERT INTO runs (repository, issue, run, job, requested_at, fired_at, claimed_at, ended_at,
+         end_kind, outcome) VALUES ('acme/app', ?, 1, ?, ?, ?, ?, ?, 'done', ?)`,
       pr,
       unattended === true ? "implement" : "fix",
       firedAt - 60_000,
       firedAt,
       firedAt + 60_000,
+      firedAt + 60 * 60_000,
+      unattended === true ? "pr-created" : "fixed",
     ],
     [
       `INSERT INTO pr_revisions (repository, pr, sha, seq, issue, run, first_seen_at)
@@ -258,8 +272,14 @@ const activityPull = (now: number, { pr, hoursAgo, byPerson, unattended }: DemoP
 /** 自動化の成績。どの長さの期間でも、今と前の両方に記録が入るようにする */
 const activity = (now: number): Row[] =>
   [
-    { pr: 101, hoursAgo: 1, unattended: true },
-    { pr: 102, hoursAgo: 3, byPerson: true },
+    { pr: 101, hoursAgo: 1, unattended: true, title: "feat: 見本の機能を足す" },
+    {
+      pr: 102,
+      hoursAgo: 3,
+      byPerson: true,
+      title:
+        "fix: 狭い画面で折り返すほど長い題の、見本の不具合を直す（空白の無い長い名前 demo-very-long-identifier-without-spaces も入る）",
+    },
     { pr: 103, hoursAgo: 8, unattended: true },
     { pr: 104, hoursAgo: 15, unattended: true },
     { pr: 105, hoursAgo: 30 },
@@ -270,7 +290,25 @@ const activity = (now: number): Row[] =>
     { pr: 110, hoursAgo: 280, unattended: true },
   ].flatMap((made) => activityPull(now, made));
 
-const records = (now: number): Row[] => [...fires(now), ...activity(now)];
+/** 「動きの記録」の、マージに結ばれない起動。題は、下の控え（snapshot）にある Issue の分だけ出る */
+const demoRun = (issue: number, job: string, firedAt: number, end: string | null): Row => [
+  `INSERT INTO runs (repository, issue, run, job, requested_at, fired_at, claimed_at, ended_at,
+     end_kind) VALUES ('acme/app', ?1, 1, ?2, ?3, ?3, ?3, iif(?4 IS NULL, NULL, ?3 + 1800000), ?4)`,
+  issue,
+  job,
+  firedAt,
+  end,
+];
+
+const records = (now: number): Row[] => [
+  ...fires(now),
+  ...activity(now),
+  ...reviewedPull(AT),
+  demoRun(24, "implement", now - 20 * 60_000, null),
+  demoRun(26, "refine", now - 50 * 60_000, null),
+  demoRun(23, "fix", now - 5 * 60 * 60_000, "expired"),
+  demoRun(22, "implement", now - 7 * 60 * 60_000, "superseded"),
+];
 
 const snapshotIssue = (issue: number, over: object) => ({
   issue,
@@ -288,6 +326,15 @@ const snapshotIssue = (issue: number, over: object) => ({
   ...over,
 });
 
+/** 着手の待ちの、種類ごとの見本 */
+const WAITING: readonly (readonly [issue: number, over: object])[] = [
+  [31, { blockedBy: 2 }],
+  [32, { blockedBy: 1 }],
+  [33, { overlapWith: [21, 24] }],
+  [34, { linkedHold: 30 }],
+  [35, { phase: "refine-wait", labels: ["next:refine"], people: ["demo-partner"] }],
+];
+
 const snapshot = (now: number): Row => [
   "INSERT INTO issue_snapshots (repository, snapshot, read_at) VALUES ('acme/app', ?, ?)",
   JSON.stringify({
@@ -303,6 +350,8 @@ const snapshot = (now: number): Row => [
       snapshotIssue(24, { phase: "implementing" }),
       snapshotIssue(25, { phase: "review-wait" }),
       snapshotIssue(26, { phase: "refining", labels: ["risk:minor", "effort:low"] }),
+      snapshotIssue(27, { phase: "implementing", people: ["demo-partner"] }),
+      ...WAITING.map(([issue, over]) => snapshotIssue(issue, { phase: "implement-wait", ...over })),
     ],
     stoppedUntil: now + 25 * 60_000,
     accountRests: [

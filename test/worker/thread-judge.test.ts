@@ -58,6 +58,7 @@ afterEach(async () => {
   await env.DB.exec("DELETE FROM claude_keys; DELETE FROM ask_routines; DELETE FROM repositories");
 });
 
+const REPLIED = { replies: { t1: 2 } };
 const two = () => [
   { id: "t1", comments: [finding(1), said(2)] },
   { id: "t2", path: "src/gone.ts", line: null, comments: [finding(3)] },
@@ -65,7 +66,7 @@ const two = () => [
 
 describe("判定用の Routine での判定", () => {
   const askedTwo = async () => {
-    await placeTargets(["t1", "t2"]);
+    await placeTargets(["t1", "t2"], REPLIED);
     const w = threadWorld({
       threads: two(),
       files: { "src/a.ts": "a\nb\nc", "src/b.ts": "b の中身" },
@@ -125,7 +126,7 @@ describe("判定用の Routine での判定", () => {
       repository: "Acme/app",
       thread: "t1",
       sha: SHA,
-      last_reply: 0,
+      last_reply: 2,
       pr: 7,
       base_sha: BASE,
       url: "https://github.test/pull/7#discussion_r1",
@@ -197,7 +198,7 @@ describe("判定用の Routine での判定", () => {
 
 describe("待つ間の変化", () => {
   const change = async (move: (w: ThreadWorld) => void) => {
-    await placeTargets(["t1", "t2"]);
+    await placeTargets(["t1", "t2"], REPLIED);
     const w = threadWorld({ threads: two() });
     await judge(w);
     await call(w, handleAskClaim);
@@ -238,13 +239,25 @@ describe("待つ間の変化", () => {
     expect(w.again).toEqual(AGAIN);
   });
 
+  it("対象にした後に返信が増えたスレッドは、材料を渡す前に外し、探し直す。書き込みの権限の無い人の返信では外さない", async () => {
+    await placeTargets(["t1", "t2"], REPLIED);
+    const w = threadWorld({ threads: two() });
+    w.given.threads[1]?.comments.push(said(8, "x", "stranger"));
+    await judge(w);
+    w.given.threads[0]?.comments.push(said(9));
+    const { body } = await call(w, handleAskClaim);
+    expect(body["material"].threads).toMatchObject([{ thread: "t2" }]);
+    expect(await targetRows()).toMatchObject([{ state: "moved" }, { state: "asked" }]);
+    expect(w.again).toEqual(AGAIN);
+  });
+
   it("閉じられたスレッドの答えは使わない", async () => {
     const { rows } = await change(({ given }) => given.threads.shift());
     expect(rows).toEqual([["moved", null], kept]);
   });
 
   it("頼む前に頭の commit が替わっていれば、AI を呼ばない", async () => {
-    await placeTargets(["t1"], "d".repeat(40));
+    await placeTargets(["t1"], { ...REPLIED, sha: "d".repeat(40) });
     const w = threadWorld({ threads: two() });
     expect(await judge(w)).toEqual(DONE);
     expect(w.fired().length + w.asked().length).toBe(0);
@@ -323,7 +336,7 @@ describe("閉じない側に倒すとき・判定できないとき", () => {
 describe("控え", () => {
   const keep = async () => {
     await noRoutine();
-    await placeTargets(["t1"]);
+    await placeTargets(["t1"], REPLIED);
     const comments = [
       finding(1, "ここに dbToken = 'ab!c' がある"),
       said(2, "0123456789abcdef01234567 を消した。STORED は plain-env-value"),
@@ -379,6 +392,8 @@ describe("控え", () => {
         verdict: "close",
         judged_by: "claude",
         failure: null,
+        post: "waiting",
+        posted: null,
         threads: 1,
         minutes: 0,
       },

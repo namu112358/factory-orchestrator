@@ -36,6 +36,9 @@ const running = (issue: number, slot: string | null, owner: string | null = "dev
   slot,
   owner,
   retry_at: null,
+  waits_slot: null,
+  hold: null,
+  overlap_with: [],
 });
 const statusAnswer = (issues: unknown[], read_at: number | null = 1_800_000_000_000) => ({
   repositories: [

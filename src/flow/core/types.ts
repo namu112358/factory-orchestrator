@@ -86,6 +86,9 @@ export const DONE_OUTCOMES: readonly DoneOutcome[] = [
 
 export const DIRECTOR_ENDS = ["expired", "fire-failed", "fire-mismatch", "stopped"] as const;
 
+/** 台帳には無く、D1 の runs.end_kind にだけ書く終わり方（flow.json の recordEnds） */
+export const RECORD_ENDS = ["superseded"] as const;
+
 export type RunEnd = DoneOutcome | (typeof DIRECTOR_ENDS)[number];
 
 /** 台帳に持つ人待ちの理由（定義は flow.json の waits） */
@@ -135,7 +138,7 @@ export type HumanReason = (typeof HUMAN_REASONS)[number];
  * 関門が読むのは issue・turn・waitingSince・passed と work・lane（枠の種類）だけ。ほかの欄は使わない埋め草（core/gate.ts の
  * initialState の値）。時刻は UNIX 時刻のミリ秒。
  * 待ちの順は、waitingSince の古い順（同じなら番号の小さい順）。
- * passed: Approve 待ち（外の番で、PR の頭の commit で両方が通り、Ready にした後）か。Approve 待ちは枠を使わない。
+ * passed: 枠を使わない外の番か。Approve 待ち（PR の頭の commit で両方が通り、Ready にした後）と、次の衝突の直しまで空けている間。
  */
 export type IssueState = {
   issue: number;
@@ -223,7 +226,7 @@ export type Action =
       empty: boolean;
       gates: boolean;
     }
-  /** 着手の札を付けた人を、Issue の担当者にする（src/flow/core/person.ts の handoffOf） */
-  | { type: "assign"; issue: number; login: string; from: string[] }
+  /** 実装の札を付けた人を、Issue の担当者にする（src/flow/core/person.ts の handoffOf） */
+  | { type: "assign"; issue: number; login: string }
   /** 整えの回が refined-interactive で終えたとき、1 回だけ書く */
   | { type: "comment"; issue: number; run: number; body: string };

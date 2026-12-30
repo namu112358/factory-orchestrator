@@ -15,11 +15,15 @@ export const passed = (pull: ObservedPull | null): boolean =>
 const failed = (pull: ObservedPull): boolean =>
   [pull.ci, pull.review].some((c) => c.state === "failure") || sentBack(pull);
 
-/** 落ちているもの。body: 題と本文のチェックだけ（直しても頭の commit が替わらない）。other: それ以外が落ちている */
-export type Failing = "body" | "other";
+/**
+ * 落ちているもの。body: 題と本文のチェックだけ（直しても頭の commit が替わらない）。conflict: 土台との衝突だけ（直しの上限に
+ * 数えない）。other: それ以外が落ちている（衝突が重なったものを含む）
+ */
+export type Failing = "body" | "conflict" | "other";
 
 export function failingOf(pull: ObservedPull): Failing | null {
   if (!failed(pull)) return null;
+  if (pull.conflict && !failed({ ...pull, conflict: false })) return "conflict";
   const body = pull.bodyOnly === true && pull.review.state !== "failure" && !sentBack(pull);
   return body ? "body" : "other";
 }

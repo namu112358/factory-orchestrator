@@ -84,6 +84,9 @@ counts(doc) AS (
     'local_checks', (SELECT json_group_object(day, n) FROM (
       SELECT date(received_at / 1000, 'unixepoch') AS day, COUNT(*) AS n FROM local_checks, since
       WHERE received_at >= since.t GROUP BY day)),
+    'local_activities', (SELECT json_group_object(day, n) FROM (
+      SELECT date(received_at / 1000, 'unixepoch') AS day, COUNT(*) AS n FROM local_activities, since
+      WHERE received_at >= since.t GROUP BY day)),
     'pull_outcomes', (SELECT json_group_object(day, n) FROM (
       SELECT date(received_at / 1000, 'unixepoch') AS day, COUNT(*) AS n FROM pull_outcomes, since
       WHERE received_at >= since.t GROUP BY day)),

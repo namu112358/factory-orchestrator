@@ -13,7 +13,7 @@ import { answerSteps } from "./routine-ask.ts";
  * calling・retry・waiting・chosen は途中（受け直して続ける）。waiting は、Routine の答えを待っているか、起動し直す。
  * chosen は、選び終えて GitHub にはまだ付けていない（受け直しても、もう一度は聞かない）。
  * recorded: 付けずに、選んだものだけを残した・unusable: AI が答えなかった・一覧の外の答え・
- * no-key: Routine で見立てられず、代わりのキーも無い
+ * no-key: Routine で見立てられず、代わりのキーも無い・paused: 途中で止め札にした
  */
 export type LabelRunResult =
   | "calling"
@@ -29,6 +29,7 @@ export type LabelRunResult =
   | "rejected"
   | "unusable"
   | "no-key"
+  | "paused"
   | "gave-up";
 
 /** どちらで見立てたか */

@@ -55,6 +55,7 @@
   "ends": [
     {
       "id": "pr-created",
+      "name": "PR を作った",
       "by": "routine",
       "jobs": ["implement", "rereview", "reassess"],
       "wait": null,
@@ -63,6 +64,7 @@
     },
     {
       "id": "refined",
+      "name": "整え終えた（AI の実装へ）",
       "by": "routine",
       "jobs": ["refine"],
       "wait": null,
@@ -71,6 +73,7 @@
     },
     {
       "id": "refined-interactive",
+      "name": "整え終えた（人と進める）",
       "by": "routine",
       "jobs": ["refine"],
       "wait": null,
@@ -79,6 +82,7 @@
     },
     {
       "id": "fixed",
+      "name": "直してブランチを更新した",
       "by": "routine",
       "jobs": ["fix", "reassess"],
       "wait": null,
@@ -87,6 +91,7 @@
     },
     {
       "id": "blocked",
+      "name": "人に確かめることがあって止まった",
       "by": "routine",
       "jobs": ["refine", "implement", "fix", "rereview", "reassess"],
       "wait": "answer",
@@ -95,6 +100,7 @@
     },
     {
       "id": "failed",
+      "name": "続けられない失敗で止まった",
       "by": "routine",
       "jobs": ["refine", "implement", "fix", "rereview", "reassess"],
       "wait": "routine-failed",
@@ -103,6 +109,7 @@
     },
     {
       "id": "expired",
+      "name": "期限が切れた",
       "by": "director",
       "jobs": [],
       "wait": null,
@@ -111,6 +118,7 @@
     },
     {
       "id": "fire-failed",
+      "name": "起動できなかった",
       "by": "director",
       "jobs": [],
       "wait": "fire-failed",
@@ -119,6 +127,7 @@
     },
     {
       "id": "fire-mismatch",
+      "name": "宛先が合わず、仕事を取らなかった",
       "by": "director",
       "jobs": [],
       "wait": "fire-mismatch",
@@ -127,11 +136,19 @@
     },
     {
       "id": "stopped",
+      "name": "人が止めた",
       "by": "director",
       "jobs": [],
       "wait": null,
       "adds": [],
       "meaning": "人が止めた（state:needs-*・next:human を付けた・Issue を閉じた）"
+    }
+  ],
+  "recordEnds": [
+    {
+      "id": "superseded",
+      "name": "終わりの知らせを受けずに、先へ進んだ",
+      "meaning": "終わりの知らせを受けずに、先へ進んだ（人が止めた・PR を引き取ったなど）"
     }
   ],
   "waits": [
@@ -204,7 +221,7 @@
       "slack": "help",
       "humanRelease": true,
       "unlock": "今の PR が通った、または頭の commit が入ったときと違う",
-      "cause": "PR のチェックが落ちた（変更の要求・土台との衝突を含む）まま、直しの回数が上限（MAX_FIXES）に達し、見直し（reassess）の回数も上限（MAX_REASSESS）に達した",
+      "cause": "PR のチェックが落ちた（変更の要求を含む。土台と衝突しているだけのものは含まない）まま、直しの回数が上限（MAX_FIXES。衝突だけを理由にした直しは数えない）に達し、見直し（reassess）の回数も上限（MAX_REASSESS）に達した",
       "todo": "PR を自分で直して push する（衝突なら土台を merge で取り込む）か、方針を Issue に書き直す。自動で続けるなら state:needs-help を外す"
     },
     {

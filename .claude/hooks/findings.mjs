@@ -108,10 +108,11 @@ function withoutTrees(dir, text) {
 /**
  * @param {string} dir
  * @param {string} branch
+ * @param {string} [folder] 記録の種類ごとのフォルダ
  */
-const logFile = (dir, branch) => {
+export const logFile = (dir, branch, folder = "log") => {
   const store = storeDir(dir);
-  return store === null ? null : join(store, "log", `${encodeURIComponent(branch)}.jsonl`);
+  return store === null ? null : join(store, folder, `${encodeURIComponent(branch)}.jsonl`);
 };
 
 /**
@@ -130,12 +131,15 @@ export function findings(dir, branch) {
   }
 }
 
-/** @param {string} dir */
-export function loggedBranches(dir) {
+/**
+ * @param {string} dir
+ * @param {string} [folder] 記録の種類ごとのフォルダ
+ */
+export function loggedBranches(dir, folder = "log") {
   const store = storeDir(dir);
   if (store === null) return [];
   try {
-    return readdirSync(join(store, "log"))
+    return readdirSync(join(store, folder))
       .filter((name) => name.endsWith(".jsonl"))
       .map((name) => decodeURIComponent(name.slice(0, -".jsonl".length)));
   } catch {

@@ -38,6 +38,7 @@ type EventRow = {
   cacheRead?: number;
   cacheCreation?: number;
   agent?: { name: string; id: string };
+  toolUseId?: string;
 };
 
 /** 道具の列（INSERT の tool_name から decision_source までの順） */
@@ -79,9 +80,11 @@ const event = (o: EventRow) =>
     o.run ?? null,
     ...toolColumns(o),
     ...apiColumns(o),
-    JSON.stringify(
-      o.agent === undefined ? {} : { "agent.name": o.agent.name, agent_id: o.agent.id },
-    ),
+    JSON.stringify({
+      "agent.name": o.agent?.name,
+      agent_id: o.agent?.id,
+      tool_use_id: o.toolUseId,
+    }),
     o.at,
   );
 
@@ -465,26 +468,27 @@ describe("queries/cost-by-job.sql（仕事ごとの費用とトークン・そ�
 const HOUR = 60 * 60 * 1000;
 const DAY = 24 * HOUR;
 
-describe("queries/session-costs.sql（人と進めるセッションの、PR ごとの費用）", () => {
-  beforeEach(async () => {
-    await env.DB.batch(
-      ["session_pulls", "session_works", "routine_claims"].map((table) =>
-        env.DB.prepare(`DELETE FROM ${table}`),
-      ),
-    );
-  });
+const clearSessions = () =>
+  env.DB.batch(
+    ["session_pulls", "session_works", "routine_claims"].map((table) =>
+      env.DB.prepare(`DELETE FROM ${table}`),
+    ),
+  );
+const spent = (session: string, cost: number, at: number) =>
+  event({ name: "claude_code.api_request", at, session, cost, input: 100, output: 10 });
+const pull = (session: string, pr: number, at: number) =>
+  env.DB.prepare(
+    "INSERT INTO session_pulls (repository, session_id, pr, title, at) VALUES ('o/r', ?, ?, ?, ?)",
+  ).bind(session, pr, `題 ${pr}`, at);
+const work = (session: string, at: number, pr: number | null = null) =>
+  env.DB.prepare(
+    `INSERT INTO session_works (repository, session_id, at, kind, title, pr)
+     VALUES ('o/r', ?, ?, 'fix', ?, ?)`,
+  ).bind(session, at, `作業 ${at}`, pr);
 
-  const spent = (session: string, cost: number, at: number) =>
-    event({ name: "claude_code.api_request", at, session, cost, input: 100, output: 10 });
-  const pull = (session: string, pr: number, at: number) =>
-    env.DB.prepare(
-      "INSERT INTO session_pulls (repository, session_id, pr, title, at) VALUES ('o/r', ?, ?, ?, ?)",
-    ).bind(session, pr, `題 ${pr}`, at);
-  const work = (session: string, at: number, pr: number | null = null) =>
-    env.DB.prepare(
-      `INSERT INTO session_works (repository, session_id, at, kind, title, pr)
-       VALUES ('o/r', ?, ?, 'fix', ?, ?)`,
-    ).bind(session, at, `作業 ${at}`, pr);
+describe("queries/session-costs.sql（人と進めるセッションの、PR ごとの費用）", () => {
+  beforeEach(clearSessions);
+
   const costs = async () =>
     Object.fromEntries((await run(sessionCosts)).map((r) => [String(r["pr"]), r["cost_usd"]]));
 
@@ -605,33 +609,126 @@ describe("queries/session-costs.sql（人と進めるセッションの、PR ご
   });
 });
 
+describe("session_requests の basis と、PR ごとの内訳（どう結び付けたか）", () => {
+  beforeEach(clearSessions);
+
+  it("PR に結んだ根拠を呼び出しごとに出し、PR ごとの内訳の合計を cost_usd と一致させる", async () => {
+    await env.DB.batch([
+      spent("a", 0.5, 5), // はじめに伝える前の分は、はじめの作業の区分になる
+      work("a", 10), // PR を作らなかった調査
+      spent("a", 1, 11),
+      work("a", 20),
+      spent("a", 2, 21),
+      pull("a", 1, 22),
+      spent("a", 4, 23), // PR を作った後の直し
+      work("a", 30, 1),
+      spent("a", 8, 31),
+      work("a", 40), // PR のためでない、最後の作業
+      spent("a", 16, 41),
+      spent("b", 32, 1),
+      pull("b", 1, 2),
+      spent("b", 64, 3),
+      spent("talk", 128, 1),
+    ]);
+    expect(
+      (await run("SELECT cost_usd, pr, basis FROM session_requests ORDER BY cost_usd")).map((r) => [
+        r["cost_usd"],
+        r["pr"],
+        r["basis"],
+      ]),
+    ).toEqual([
+      [0.5, 1, "later-work"],
+      [1, 1, "later-work"],
+      [2, 1, "same-work"],
+      [4, 1, "same-work"],
+      [8, 1, "named"],
+      [16, null, "unlinked"],
+      [32, 1, "time-only"],
+      [64, 1, "time-only"],
+      [128, null, "unlinked"],
+    ]);
+    const unlinked = {
+      named_usd: null,
+      same_work_usd: null,
+      later_work_usd: null,
+      time_only_usd: null,
+    };
+    const parts = { named_usd: 8, same_work_usd: 6, later_work_usd: 1.5, time_only_usd: 96 };
+    const found = await run(sessionCosts);
+    expect(found).toMatchObject([
+      { pr: null, cost_usd: 128, ...unlinked },
+      { pr: 1, cost_usd: Object.values(parts).reduce((sum, usd) => sum + usd, 0), ...parts },
+      { pr: null, cost_usd: 16, ...unlinked },
+    ]);
+  });
+
+  it("次の作業を伝えたのと同じ時刻に作った PR は、後の作業の PR とみなす", async () => {
+    await env.DB.batch([work("a", 10), spent("a", 1, 11), work("a", 20), pull("a", 1, 20)]);
+    expect(await run(sessionCosts)).toMatchObject([
+      { pr: 1, cost_usd: 1, same_work_usd: 0, later_work_usd: 1 },
+    ]);
+  });
+
+  it("内訳の列をいくつ読んでも、割り当てを決め直さない（読む行が増えない）", async () => {
+    await env.DB.batch([
+      ...Array.from({ length: 30 }, (_, i) => [
+        work("a", i * 10),
+        spent("a", 1, i * 10 + 1),
+      ]).flat(),
+      pull("a", 1, 1000), // 題を引く走査が混ざらないよう、PR は 1 つだけ
+    ]);
+    const read = async (sql: string) => (await env.DB.prepare(sql).all()).meta.rows_read;
+    const once = await read("SELECT repository, pr, basis, cost_usd FROM session_requests");
+    expect(await read(sessionCosts)).toBeLessThan(once * 1.5);
+  });
+
+  it("費用の記録が無い PR は、内訳も 0 でなく NULL にする", async () => {
+    await env.DB.batch([
+      spent("a", 1, 1),
+      env.DB.prepare("UPDATE otel_events SET cost_usd = NULL"),
+      pull("a", 1, 2),
+    ]);
+    expect(await run(sessionCosts)).toMatchObject([{ pr: 1, cost_usd: null, time_only_usd: null }]);
+  });
+});
+
 describe("queries/cost-by-model.sql（本体とサブエージェントの、モデルごとの費用）", () => {
   beforeEach(async () => {
     await env.DB.batch([
       env.DB.prepare("DELETE FROM runs"),
       env.DB.prepare("DELETE FROM sessions"),
       env.DB.prepare("DELETE FROM routine_claims"),
+      env.DB.prepare("DELETE FROM local_activities"),
     ]);
   });
 
+  const request = (session: string, model: string, cost: number, agentId?: string) =>
+    event({
+      name: "claude_code.api_request",
+      at: 1,
+      session,
+      model,
+      cost,
+      output: 10,
+      ...(agentId === undefined ? {} : { agent: { name: "general-purpose", id: agentId } }),
+    });
+  const claimed = () => [
+    env.DB.prepare("INSERT INTO runs (issue, run, job) VALUES (7, 1, 'implement')"),
+    env.DB.prepare("INSERT INTO sessions (session_id) VALUES ('sa'), ('other')"),
+    env.DB.prepare(
+      `INSERT INTO routine_claims (id, issue, run, job, claimed, session_id, received_at)
+       VALUES ('claim-sa', 7, 1, 'implement', 1, 'sa', 1)`,
+    ),
+  ];
+  const activity = (kind: "agent" | "bash", id: string, word: string) =>
+    env.DB.prepare(
+      `INSERT INTO local_activities (repository, pr, clone, kind, id, word, received_at)
+       VALUES ('', 1, 'clone', ?, ?, ?, 1)`,
+    ).bind(kind, id, word);
+
   it("1 つの回を、役・サブエージェント・モデルに分けて足す。回に結べないセッションは入れない", async () => {
-    const request = (session: string, model: string, cost: number, agentId?: string) =>
-      event({
-        name: "claude_code.api_request",
-        at: 1,
-        session,
-        model,
-        cost,
-        output: 10,
-        ...(agentId === undefined ? {} : { agent: { name: "general-purpose", id: agentId } }),
-      });
     await env.DB.batch([
-      env.DB.prepare("INSERT INTO runs (issue, run, job) VALUES (7, 1, 'implement')"),
-      env.DB.prepare("INSERT INTO sessions (session_id) VALUES ('sa'), ('other')"),
-      env.DB.prepare(
-        `INSERT INTO routine_claims (id, issue, run, job, claimed, session_id, received_at)
-         VALUES ('claim-sa', 7, 1, 'implement', 1, 'sa', 1)`,
-      ),
+      ...claimed(),
       request("sa", "claude-opus-5-6", 0.4),
       request("sa", "claude-opus-5-6", 0.5),
       request("sa", "claude-opus-5-6", 0.1, "classify"),
@@ -648,6 +745,7 @@ describe("queries/cost-by-model.sql（本体とサブエージェントの、モ
       job: "implement",
       role: agent === null ? "main" : "general-purpose",
       agent,
+      work_role: agent === null ? "main" : null,
       model,
       api_requests,
       output_tokens: api_requests * 10,
@@ -658,6 +756,55 @@ describe("queries/cost-by-model.sql（本体とサブエージェントの、モ
       row("write", "claude-sonnet-5-6", 1, 0.3),
       row("verify", "claude-sonnet-5-6", 1, 0.2),
       row("classify", "claude-opus-5-6", 1, 0.1),
+    ]);
+  });
+
+  const workRoles = async () =>
+    (await run(costByModel)).map((row) => [
+      row["agent"],
+      row["work_role"],
+      row["api_requests"],
+      row["cost_usd"],
+    ]);
+  const bash = () =>
+    event({
+      name: "claude_code.tool_result",
+      at: 1,
+      session: "sa",
+      tool: "Bash",
+      toolUseId: "t-1",
+    });
+
+  it("記録のある回では、サブエージェントの役を出し、結べない分は other と混ぜずに不明と出す", async () => {
+    await env.DB.batch([
+      ...claimed(),
+      request("sa", "claude-opus-5-6", 0.9),
+      request("sa", "claude-sonnet-5-6", 0.3, "a-1"),
+      request("sa", "claude-sonnet-5-6", 0.2, "a-1"),
+      request("sa", "claude-opus-5-6", 0.2, "a-2"),
+      request("sa", "claude-opus-5-6", 0.1, "a-3"),
+      activity("agent", "a-1", "code"),
+      activity("agent", "a-2", "other"),
+    ]);
+    expect(await workRoles()).toEqual([
+      [null, "main", 1, 0.9],
+      ["a-1", "code", 2, 0.5],
+      ["a-2", "other", 1, 0.2],
+      ["a-3", "不明", 1, 0.1],
+    ]);
+  });
+
+  it("コマンドの記録だけが結べる回でも、役は不明と出す。コマンドの行は、数にも費用にも入れない", async () => {
+    await env.DB.batch([
+      ...claimed(),
+      request("sa", "claude-opus-5-6", 0.9),
+      request("sa", "claude-opus-5-6", 0.1, "a-1"),
+      bash(),
+      activity("bash", "t-1", "test"),
+    ]);
+    expect(await workRoles()).toEqual([
+      [null, "main", 1, 0.9],
+      ["a-1", "不明", 1, 0.1],
     ]);
   });
 });

@@ -57,6 +57,7 @@ describe("手元の指摘のコメントを読む", () => {
         login: "someone",
         trusted: true,
         times: [],
+        activities: [],
         findings: [
           {
             kind: "check",
@@ -107,6 +108,51 @@ describe("手元の指摘のコメントを読む", () => {
       { name: "lint", verdict: "stop", ...row },
     ]);
     assert.equal(found?.findings.length, 1);
+  });
+
+  it("役とコマンドの種類は、一覧の語と形の合う ID の行だけを、囲みの外から読む", () => {
+    const rows = (...lines: string[]) =>
+      ["| 種別 | 語 | ID |", "| --- | --- | --- |", ...lines].join("\n");
+    const known = [
+      ...["review", "verify", "classify", "code", "other"].map((word) => ["agent", word]),
+      ...["test", "check", "deps", "git", "other"].map((word) => ["bash", word]),
+    ].map(([kind, word], i) => ({ kind, word, id: `toolu_0-${i}` }));
+    const dropped = [
+      "| agent | git | a1 |",
+      "| bash | review | a2 |",
+      "| shell | test | a3 |",
+      "| agent | custom | a4 |",
+      "| bash | constructor | a5 |",
+      "| bash | test | /home/me/a |",
+      "| bash | test | a b |",
+      "| bash | test |  |",
+      `| bash | test | ${"a".repeat(65)} |`,
+      "| bash | test | a6 | pnpm test |",
+      " | bash | test | a7 |",
+    ];
+    const body = [
+      bodyOf(stop(rows("| agent | review | inside |"))),
+      rows(...known.map((a) => `| ${a.kind} | ${a.word} | ${a.id} |`), ...dropped),
+    ].join("\n\n");
+    const found = findingsComment("issue_comment", payload(body));
+    assert.deepEqual(found?.activities, known);
+    assert.deepEqual(found?.times, []);
+    assert.equal(found?.findings.length, 1);
+  });
+
+  it("フックが書いた役とコマンドの種類の表を、そのまま読み戻す", () => {
+    const active = [
+      { kind: "agent", word: "review", id: "a0b1c2d3e4f5a6b7c" },
+      { kind: "agent", word: "other", id: "a-1" },
+      { kind: "bash", word: "test", id: "toolu_01AbCd" },
+      { kind: "bash", word: "deps", id: "toolu_02AbCd" },
+    ];
+    const time = stop("", { kind: "time", ms: 1_000 });
+    const body = pushReport.commentBody([stop("a"), time], pushReport.markerOf(CLONE), active);
+    const found = findingsComment("issue_comment", payload(body));
+    assert.deepEqual(found?.activities, active);
+    assert.equal(found?.findings.length, 1);
+    assert.equal(found?.times.length, 1);
   });
 
   it("CRLF の本文も読む", () => {
