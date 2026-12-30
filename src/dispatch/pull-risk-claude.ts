@@ -1,6 +1,4 @@
-import { jstDay, jstDayStart } from "../flow/core/jst-day.ts";
-import { claudeClient, wasRefused } from "./claude.ts";
-import { reserveFor, riskCaps, type RiskCapVars } from "./core/pull-risk-caps.ts";
+import { claudeClient } from "./claude.ts";
 import {
   riskInstructions,
   riskQuestion,
@@ -11,7 +9,7 @@ import {
 import type { Deps } from "./deps.ts";
 import { askRisk } from "./pull-risk-ask.ts";
 import type { RiskReader } from "./pull-risk-read.ts";
-import { noteRisk, type RiskAt, type RiskUse, settleCost, takeRun } from "./pull-risk-store.ts";
+import { addCost, noteRisk, type RiskAt, type RiskUse, startRun } from "./pull-risk-store.ts";
 import type { Read, Target } from "./pull-risk-target.ts";
 import { type ClaudeKey, withClaudeKeys } from "./stored-claude-key.ts";
 
@@ -22,16 +20,13 @@ const CLAUDE_TIMEOUT_MS = 4 * 60_000;
 export type ClaudeRun = { env: Env; d: Deps; at: RiskAt; keys: ClaudeKey[]; reader: RiskReader };
 type Judged = { verdict: Verdict; used?: RiskUse | undefined };
 
-/** 聞けないとき（上限・判定済み）は null */
+/** もう判定が済んでいれば null */
 async function askClaude(
   { env, d, at, keys, reader }: ClaudeRun,
   pull: TargetPull,
   { system, question }: { system: string; question: string },
 ): Promise<Judged | null> {
-  const today = jstDayStart(jstDay(at.now));
-  const reserved = reserveFor(system.length + question.length);
-  const caps = riskCaps(env as Env & RiskCapVars);
-  if (!(await takeRun(env, at, { caps, reserved, dayStart: today }))) return null;
+  if (!(await startRun(env, at))) return null;
   const bill = { cost: 0 };
   try {
     const { reply, keyTail } = await withClaudeKeys({ env, now: at.now }, keys, (apiKey) =>
@@ -44,12 +39,10 @@ async function askClaude(
         bill,
       }),
     );
-    await settleCost(env, at, bill.cost - reserved);
     const { verdict, ...used } = reply;
     return { verdict, used: { ...used, keyTail } };
-  } catch (error) {
-    if (wasRefused(error)) await settleCost(env, at, bill.cost - reserved);
-    throw error;
+  } finally {
+    await addCost(env, at, bill.cost);
   }
 }
 

@@ -23,7 +23,7 @@ export type Verdict = {
 };
 
 /**
- * calling・retry は途中。waiting は、Routine を起動して答えを待っている。moved-on は、途中のまま PR が先へ進んだ。daily-cap・pull-cap は、上限に達したので聞かなかった。
+ * calling・retry は途中。waiting は、Routine を起動して答えを待っている。moved-on は、途中のまま PR が先へ進んだ。
  * ほかの失敗は claudeFailure が決める
  */
 export type RiskRunResult =
@@ -33,9 +33,10 @@ export type RiskRunResult =
     >
   | "judged"
   | "waiting"
-  | "daily-cap"
-  | "pull-cap"
   | "moved-on";
+
+/** 前に、こちらの側の上限で聞かなかった commit に残した結果。今は書かないが、行は D1 に残っている */
+type OldResult = "daily-cap" | "pull-cap";
 
 /** 判定が済んでいない結果。同じ commit をもう 1 度頼まれたら、聞き直す */
 export const UNSETTLED = [
@@ -45,7 +46,7 @@ export const UNSETTLED = [
   "moved-on",
   "daily-cap",
   "pull-cap",
-] as const satisfies readonly RiskRunResult[];
+] as const satisfies readonly (RiskRunResult | OldResult)[];
 
 export const isSettled = (result: string | null): boolean =>
   result !== null && !(UNSETTLED as readonly string[]).includes(result);
