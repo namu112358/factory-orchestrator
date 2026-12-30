@@ -468,26 +468,27 @@ describe("queries/cost-by-job.sql（仕事ごとの費用とトークン・そ�
 const HOUR = 60 * 60 * 1000;
 const DAY = 24 * HOUR;
 
-describe("queries/session-costs.sql（人と進めるセッションの、PR ごとの費用）", () => {
-  beforeEach(async () => {
-    await env.DB.batch(
-      ["session_pulls", "session_works", "routine_claims"].map((table) =>
-        env.DB.prepare(`DELETE FROM ${table}`),
-      ),
-    );
-  });
+const clearSessions = () =>
+  env.DB.batch(
+    ["session_pulls", "session_works", "routine_claims"].map((table) =>
+      env.DB.prepare(`DELETE FROM ${table}`),
+    ),
+  );
+const spent = (session: string, cost: number, at: number) =>
+  event({ name: "claude_code.api_request", at, session, cost, input: 100, output: 10 });
+const pull = (session: string, pr: number, at: number) =>
+  env.DB.prepare(
+    "INSERT INTO session_pulls (repository, session_id, pr, title, at) VALUES ('o/r', ?, ?, ?, ?)",
+  ).bind(session, pr, `題 ${pr}`, at);
+const work = (session: string, at: number, pr: number | null = null) =>
+  env.DB.prepare(
+    `INSERT INTO session_works (repository, session_id, at, kind, title, pr)
+     VALUES ('o/r', ?, ?, 'fix', ?, ?)`,
+  ).bind(session, at, `作業 ${at}`, pr);
 
-  const spent = (session: string, cost: number, at: number) =>
-    event({ name: "claude_code.api_request", at, session, cost, input: 100, output: 10 });
-  const pull = (session: string, pr: number, at: number) =>
-    env.DB.prepare(
-      "INSERT INTO session_pulls (repository, session_id, pr, title, at) VALUES ('o/r', ?, ?, ?, ?)",
-    ).bind(session, pr, `題 ${pr}`, at);
-  const work = (session: string, at: number, pr: number | null = null) =>
-    env.DB.prepare(
-      `INSERT INTO session_works (repository, session_id, at, kind, title, pr)
-       VALUES ('o/r', ?, ?, 'fix', ?, ?)`,
-    ).bind(session, at, `作業 ${at}`, pr);
+describe("queries/session-costs.sql（人と進めるセッションの、PR ごとの費用）", () => {
+  beforeEach(clearSessions);
+
   const costs = async () =>
     Object.fromEntries((await run(sessionCosts)).map((r) => [String(r["pr"]), r["cost_usd"]]));
 
@@ -605,6 +606,89 @@ describe("queries/session-costs.sql（人と進めるセッションの、PR ご
       [before, "fix", null, 1],
       [before, "fix", null, null],
     ]);
+  });
+});
+
+describe("session_requests の basis と、PR ごとの内訳（どう結び付けたか）", () => {
+  beforeEach(clearSessions);
+
+  it("PR に結んだ根拠を呼び出しごとに出し、PR ごとの内訳の合計を cost_usd と一致させる", async () => {
+    await env.DB.batch([
+      spent("a", 0.5, 5), // はじめに伝える前の分は、はじめの作業の区分になる
+      work("a", 10), // PR を作らなかった調査
+      spent("a", 1, 11),
+      work("a", 20),
+      spent("a", 2, 21),
+      pull("a", 1, 22),
+      spent("a", 4, 23), // PR を作った後の直し
+      work("a", 30, 1),
+      spent("a", 8, 31),
+      work("a", 40), // PR のためでない、最後の作業
+      spent("a", 16, 41),
+      spent("b", 32, 1),
+      pull("b", 1, 2),
+      spent("b", 64, 3),
+      spent("talk", 128, 1),
+    ]);
+    expect(
+      (await run("SELECT cost_usd, pr, basis FROM session_requests ORDER BY cost_usd")).map((r) => [
+        r["cost_usd"],
+        r["pr"],
+        r["basis"],
+      ]),
+    ).toEqual([
+      [0.5, 1, "later-work"],
+      [1, 1, "later-work"],
+      [2, 1, "same-work"],
+      [4, 1, "same-work"],
+      [8, 1, "named"],
+      [16, null, "unlinked"],
+      [32, 1, "time-only"],
+      [64, 1, "time-only"],
+      [128, null, "unlinked"],
+    ]);
+    const unlinked = {
+      named_usd: null,
+      same_work_usd: null,
+      later_work_usd: null,
+      time_only_usd: null,
+    };
+    const parts = { named_usd: 8, same_work_usd: 6, later_work_usd: 1.5, time_only_usd: 96 };
+    const found = await run(sessionCosts);
+    expect(found).toMatchObject([
+      { pr: null, cost_usd: 128, ...unlinked },
+      { pr: 1, cost_usd: Object.values(parts).reduce((sum, usd) => sum + usd, 0), ...parts },
+      { pr: null, cost_usd: 16, ...unlinked },
+    ]);
+  });
+
+  it("次の作業を伝えたのと同じ時刻に作った PR は、後の作業の PR とみなす", async () => {
+    await env.DB.batch([work("a", 10), spent("a", 1, 11), work("a", 20), pull("a", 1, 20)]);
+    expect(await run(sessionCosts)).toMatchObject([
+      { pr: 1, cost_usd: 1, same_work_usd: 0, later_work_usd: 1 },
+    ]);
+  });
+
+  it("内訳の列をいくつ読んでも、割り当てを決め直さない（読む行が増えない）", async () => {
+    await env.DB.batch([
+      ...Array.from({ length: 30 }, (_, i) => [
+        work("a", i * 10),
+        spent("a", 1, i * 10 + 1),
+      ]).flat(),
+      pull("a", 1, 1000), // 題を引く走査が混ざらないよう、PR は 1 つだけ
+    ]);
+    const read = async (sql: string) => (await env.DB.prepare(sql).all()).meta.rows_read;
+    const once = await read("SELECT repository, pr, basis, cost_usd FROM session_requests");
+    expect(await read(sessionCosts)).toBeLessThan(once * 1.5);
+  });
+
+  it("費用の記録が無い PR は、内訳も 0 でなく NULL にする", async () => {
+    await env.DB.batch([
+      spent("a", 1, 1),
+      env.DB.prepare("UPDATE otel_events SET cost_usd = NULL"),
+      pull("a", 1, 2),
+    ]);
+    expect(await run(sessionCosts)).toMatchObject([{ pr: 1, cost_usd: null, time_only_usd: null }]);
   });
 });
 

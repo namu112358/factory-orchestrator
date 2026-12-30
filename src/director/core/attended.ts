@@ -98,11 +98,17 @@ type Unwaited<D extends Step> =
   | D
   | (Omit<D, "ledger"> & { ledger: (D["ledger"][number] | Unwait | GateWait)[] });
 
-/** 衝突していれば、会話が手を離すまで直しを頼まず、その時刻に見直す。衝突が消えていれば頼まない */
+/** 前の衝突の直しから間を空けている（reassess.ts の fixWait）なら、その終わる時刻 */
+const restUntil = (d: Step): number | null =>
+  d.phase === "fix-wait" && d.job === null ? d.nextAt : null;
+
+/**
+ * 衝突していれば、会話が手を離し、前の衝突の直しからの間が空くまで直しを頼まず、その時刻に見直す。衝突が消えていれば頼まない
+ */
 const askedStep = <D extends Step>(d: D, idle: D, pull: Attended, now: number): D => {
-  const { quietAt } = pull.attended;
   if (!pull.conflict) return idle;
-  return quietAt !== null && now < quietAt ? { ...idle, nextAt: quietAt } : d;
+  const until = Math.max(pull.attended.quietAt ?? 0, restUntil(d) ?? 0);
+  return now < until ? { ...idle, nextAt: until } : d;
 };
 
 function waitedStep<D extends Step>(d: D, pull: Attended, seen: Seen, waits: Waits): Unwaited<D> {
@@ -203,7 +209,7 @@ function conflictStep<D extends Step>(d: D, { pull, seen, rows, now }: Context):
   const { waits } = rows;
   const idle = handedBack(d, seen, waits);
   if (LEFT.has(d.phase)) return idle;
-  return d.job !== null || d.reissue !== null
+  return d.job !== null || d.reissue !== null || restUntil(d) !== null
     ? askedStep(d, idle, pull, now)
     : waitedStep(d, pull, seen, waits);
 }

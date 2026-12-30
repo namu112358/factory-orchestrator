@@ -213,7 +213,7 @@ export function splitComment(o: {
   const names = (keys: readonly string[]) => keys.map((k) => at.get(k) ?? k).join("・");
   return [
     `<!-- routines-metrics:split issue=${o.issue} plan=${o.id} -->`,
-    `この Issue は 1 回の実装には大きいので、次の ${children.length} 個の Issue に分ける案を作りました。まだ何も作っていません。`,
+    `この Issue は、1 回の実装には大きいか、目的が 2 つ以上あるので、次の ${children.length} 個の Issue に分ける案を作りました。まだ何も作っていません。`,
     "",
     ...children.map((c, i) => {
       const after = c.after.length === 0 ? "" : `・${names(c.after)} の後`;
