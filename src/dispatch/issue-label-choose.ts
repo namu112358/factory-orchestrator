@@ -35,9 +35,12 @@ async function routinesFor(
   return trusted ? routines : [];
 }
 
+/** 控えになるキーがあるか。月の上限などで使えそうにないキーは数えない（1 回の失敗で、見立てが終わってしまう） */
+const hasFallback = (keys: ClaudeKey[]): boolean => keys.some(({ unsure }) => !unsure);
+
 /** 前に頼んだ見立ての途中かもしれないのに、代わりのキーも無いか。一時の失敗で終えずに、聞き直す */
 const wouldDropAsked = ({ keys }: Judges, before: string | null): boolean =>
-  before !== null && keys.length === 0;
+  before !== null && !hasFallback(keys);
 
 /** 登録した Routine に頼み、駄目なら Claude API に聞く */
 async function ask(
@@ -56,8 +59,7 @@ async function ask(
     asked: { kind: "issue-label", subject: String(run.issue) },
     context: { issue: run.issue },
     attempts: run.attempts,
-    // 月の上限などで使えそうにないキーは、控えに数えない（起動の 1 回の失敗で、見立てが終わってしまう）
-    fallback: keys.some(({ unsure }) => !unsure),
+    fallback: hasFallback(keys),
   });
   if (outcome.kind === "elsewhere") return { stop: END };
   if (outcome.kind === "wait")

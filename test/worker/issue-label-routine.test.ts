@@ -391,6 +391,21 @@ describe("待った後に、書いた人の権限を聞けないとき", () => {
     expect(await row()).toMatchObject({ result: "written", source: "claude" });
   });
 
+  it("使えそうにないキーだけなら受け直し、使い切ったらそのキーで見立てる", async () => {
+    const { w, now } = await afterFailedRead();
+    await storeClaudeKeys(key.publicJwk, "acme", "sk-ant-test-first-AAAA");
+    await env.DB.exec("UPDATE claude_keys SET failure = 'billing'");
+    now.permission = refused;
+    expect(await run(w, { attempts: 3, now: minutes(3) })).toEqual({
+      acked: false,
+      retried: labelRetryDelay(3),
+    });
+    expect(w.asked()).toEqual([]);
+    expect(await run(w, { attempts: 10, now: minutes(60) })).toEqual(DONE);
+    expect(w.fired()).toHaveLength(1);
+    expect(await row()).toMatchObject({ result: "written", source: "claude" });
+  });
+
   it("受け直しを使い切れば、聞かずに終える", async () => {
     const { w, now } = await afterFailedRead();
     now.permission = refused;
