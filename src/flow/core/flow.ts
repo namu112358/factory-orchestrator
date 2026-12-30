@@ -64,13 +64,14 @@ function flowSchema() {
   const JobRow = row({ id: TEXT, phase: TEXT, meaning: TEXT });
   const EndRow = row({
     id: TEXT,
+    name: TEXT,
     by: v.picklist(["routine", "director"], "が routine・director のどれでもない"),
     jobs: TEXTS,
     wait: TEXT_OR_NULL,
     adds: TEXTS,
     meaning: TEXT,
   });
-  const RecordEndRow = row({ id: TEXT, meaning: TEXT });
+  const RecordEndRow = row({ id: TEXT, name: TEXT, meaning: TEXT });
   const WaitRow = row({
     id: TEXT,
     kind: TEXT_OR_NULL,
@@ -117,6 +118,7 @@ type Narrow<T, N> = Omit<T, keyof N> & N;
 
 type LabelDef = Narrow<Row<"LabelRow">, { name: StatusLabel; addedBy: readonly Actor[] }>;
 type JobDef = Narrow<Row<"JobRow">, { id: Job; phase: Phase }>;
+/** name: 人に見せる短い言葉（管理画面）・meaning: 流れの上での意味 */
 type EndDef = Narrow<
   Row<"EndRow">,
   { id: RunEnd; jobs: readonly Job[]; wait: WaitReason | null; adds: readonly StatusLabel[] }

@@ -61,5 +61,5 @@ export function pageOf<Row extends Place>(
 export function endWords(kind: string | null, outcome: string | null): string | null {
   if (kind === null) return null;
   const id = (kind === "done" ? outcome : null) ?? kind;
-  return [...FLOW.ends, ...FLOW.recordEnds].find((end) => end.id === id)?.meaning ?? id;
+  return [...FLOW.ends, ...FLOW.recordEnds].find((end) => end.id === id)?.name ?? id;
 }

@@ -235,9 +235,9 @@ it("終わり方の言葉は、flow.json の定義から引く", async () => {
   ]);
   const { items } = await read();
   expect(items.map((item) => item["end"])).toEqual([
-    END_DEF["pr-created"].meaning,
-    END_DEF.expired.meaning,
-    FLOW.recordEnds[0]?.meaning,
+    END_DEF["pr-created"].name,
+    END_DEF.expired.name,
+    FLOW.recordEnds[0]?.name,
     "new-outcome",
     null,
   ]);
