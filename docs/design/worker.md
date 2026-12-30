@@ -12,13 +12,13 @@ Worker が外に見せる口（道）と、オーケストレーターから外�
 
 オーケストレーターへ渡す番の出来事の時刻（`at`）は、GitHub で起きた時刻（本文の `updated_at`・`closed_at`・`created_at`・`merged_at`・`completed_at`・`submitted_at`。`src/github/core/github.ts` の `githubEventTime`）です。読めなければ受けた時刻を使います。送り直し・届く順の入れ替わりでも前後が変わらないようにするためです（下の「古い出来事」）。`github_events` などの `received_at` は、受けた時刻のままです。
 
-| 道             | 確かめること                                                                                          | 残す先                                                                                                                                                                            |
-| -------------- | ----------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `POST /github` | `X-Hub-Signature-256`（`GITHUB_WEBHOOK_SECRET` の HMAC-SHA256）。合わなければ 401                     | `github_events`・`tasks`（Issue の出来事だけ）・`local_findings`・`local_checks`（手元の記録のコメントだけ）・`pull_outcomes`（マージした PR のその後。[records.md](records.md)） |
-| `POST /signal` | `X-Factory-Signal-Key: <鍵>`（`SIGNAL_KEY`。無ければ `Authorization: Bearer <鍵>`）。合わなければ 401 | `session_signals`                                                                                                                                                                 |
+| 道             | 確かめること                                                                                          | 残す先                                                                                                                                                                                                |
+| -------------- | ----------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `POST /github` | `X-Hub-Signature-256`（`GITHUB_WEBHOOK_SECRET` の HMAC-SHA256）。合わなければ 401                     | `github_events`・`tasks`（Issue の出来事だけ）・`local_findings`・`local_checks`・`local_activities`（手元の記録のコメントだけ）・`pull_outcomes`（マージした PR のその後。[records.md](records.md)） |
+| `POST /signal` | `X-Factory-Signal-Key: <鍵>`（`SIGNAL_KEY`。無ければ `Authorization: Bearer <鍵>`）。合わなければ 401 | `session_signals`                                                                                                                                                                                     |
 
 - `POST /github` は、`X-GitHub-Delivery`（配送の ID）と `X-GitHub-Event`（出来事の種類）を読みます。同じ配送の ID が 2 回届いたら、2 回めは入れずに 200（`{"stored":false,"duplicate":true}`）を返します。本文は JSON（`application/json`）と form（`payload=`）のどちらも受けます。
-- 番の出来事にも PR・チェック・レビューの事実にもならず、Issue の出来事でもなく、捨てた理由も無い出来事（コメント・チェックの `created`・`in_progress`・`check_suite` など）は、`github_events` に残さず `{ "stored": false, "skipped": true }` を返します（手元の記録のコメントは `local_findings` と `local_checks` に写したうえで、同じ答えを返す。D1 の 1 日の書き込みの上限のため。Issue #271。[docs/design/d1-writes.md](d1-writes.md)）。土台のブランチへの `push`（土台が進んだ合図。Issue #270）も残しませんが、オーケストレーターへは渡します。
+- 番の出来事にも PR・チェック・レビューの事実にもならず、Issue の出来事でもなく、捨てた理由も無い出来事（コメント・チェックの `created`・`in_progress`・`check_suite` など）は、`github_events` に残さず `{ "stored": false, "skipped": true }` を返します（手元の記録のコメントは `local_findings`・`local_checks`・`local_activities` に写したうえで、同じ答えを返す。D1 の 1 日の書き込みの上限のため。Issue #271。[docs/design/d1-writes.md](d1-writes.md)）。土台のブランチへの `push`（土台が進んだ合図。Issue #270）も残しませんが、オーケストレーターへは渡します。
 - `github_events` に残すのは、配送の ID・出来事の種類と action・Issue と PR の番号・ラベルの名前・チェックの名前と結論・レビューの種類・マージされたか・送った人のログイン名・受けた時刻です。
 - `tasks` は、Issue の出来事を受けるたびに、その時点の `type:*`・`risk:*`・`effort:*` のラベルの値を写します（`effort:*` は接頭辞ごと `effort:low` の形で列 `difficulty` に入り、前からの難しさの値と見分ける）。
 - `POST /signal` の本文は、`.claude/hooks/notify.mjs` が送る JSON です。
@@ -44,6 +44,24 @@ Worker が外に見せる口（道）と、オーケストレーターから外�
 - オーケストレーターへ渡せなかったら、受け箱（`director_inbox`）に「渡せていない」（`forwarded_at` が NULL）行を入れて 500 を返します。同じ配送の ID が送り直されたら、重複として 200 を返しつつ、オーケストレーターへ渡し直します。送り直しが来なくても、毎時の Cron（`scheduled`）が、受けた順に渡し直します。オーケストレーターは配送の ID で重複を捨てるので、渡し直しても状態は 2 回変わりません。
 - 毎時の渡し直しは、1 つ渡せなくても止めずに次へ進みます。失敗した行は失敗の回数（`attempts`）と理由（`last_error`）を数え、5 回（`src/d1/core/retry.ts`）続いたら飛ばして印（`skipped_at`）を付けます。100 行ずつ読み進め、1 回に試すのは 1000 行までです（残りは次の回）。
 - 受け口が断ったリクエスト（4xx）は、`rejected_requests`（`migrations/0007_rejections.sql`。口 `otlp-traces` は `0009_rejections_traces.sql`、口 `owner` は `0013_rejections_owner.sql` で足した）に、1 分ごと・口・メソッド・状態・理由（`no-key`・`bad-key`・`bad-signature`・`bad-body`・`bad-type`・`too-large` など。`src/ingest/core/rejection.ts`）・鍵の来方（専用のヘッダ・`Authorization: Bearer`・それ以外・無し）ごとの数として残します。ヘッダ・鍵・本文・クエリ・IP・User-Agent の値は残さず、書き込みに失敗しても応答は変えません。内訳は `queries/rejections.sql` で見ます（テストは `test/worker/rejections.test.ts`）。
+
+### 役とコマンドの種類の記録
+
+サブエージェントが何の役で動いたかと、Bash のコマンドが何をしていたかを、手元の記録のコメントの表（`| 種別 | 語 | ID |`）から `local_activities` に写します（親は Issue #1743）。OpenTelemetry の記録だけでは、自分で定義した役の名前が `custom` に伏せられ、コマンドは `Bash` までしか分からないためです。
+
+- 残すのは一覧の語と ID だけです。コマンドの本文・引数・パス・プロンプトは、書く側のフックも送らず、受け口も一覧に無い語の行と形の合わない ID の行を捨てます。
+- ID は、サブエージェントなら `agent_id`、コマンドなら `tool_use_id` で、`otel_events` の属性と結べます。クラウドで 1 回動かし、フックの値と一致することを確かめました。
+- 行が無いことは `other` と分け、「不明」と読みます。フックの動かない回（#1633）と「一覧に無い」を混ぜると、推測の記録になるためです。レビュー役が区分も答えた回は `review` と数えます。
+- 読むのは `queries/pull-timeline.sql`（PR ごとの時間）と `queries/cost-by-model.sql`（回ごとの費用）です。列 `pr` は最初に届いた PR だけなので、記録のある PR かは、`pr` か、ID が結べることで見分けます。1 つのセッションが PR をいくつも作ると、2 本め以降が「記録なし」に見えるためです。
+- いくつもの作業をつないだコマンドは、`test`・`check`・`deps`・`git` の順で先に当たった 1 語にします。時間の大半を使うのは、ふつう並びの先のものだからです。
+
+選ばなかった案:
+
+- **OpenTelemetry の設定だけにする**: 役の名前は `OTEL_LOG_TOOL_DETAILS=1` が無いと `custom` になり、入れるとコマンドの全文も送られます。設定なしで付く `bash_command_class` は最初のプログラムで分けるので、`pnpm test` と `pnpm run lint` を分けられません。
+- **手順書で、役を `description` の決まった語で伝えさせる**: AI が書く自由な文なので、揺れると `other` になります。
+- **`SubagentStart` のフックで役を取る**: スレッドの中継（`.claude/hooks/prereview-bridge/`）に無く、足すとプラグインの入れ直しが要ります。`SubagentStop` で足ります。
+- **突き返しの記録と同じ手元のファイルに貯める**: `.claude/hooks/findings.mjs` の `findings()` は 1 行壊れると全件を空と読むので、今の記録まで失います。
+- **つないだコマンドに語をいくつも付ける**: 1 回の時間をどちらに数えるかが決まりません。
 
 ## 毎時の突き合わせ
 
@@ -217,10 +235,10 @@ Issue が作られると、受け口がラベル付けのキュー（`routines-m
 - **分割で作った子の Issue には付けません**。危険度と手間は案の中で決まっていて、優先度は、前提を結んだ後に付きます。
 - **キューを分けた**のは、Claude API が遅い・止まっている間も、GitHub への写しを待たせないためです。
 - **本文は、だれでも書けるデータ**として渡します。AI に道具は渡さず、答えは一覧の値だけに縛り、書く前にこちらでも確かめます。本文の指示に従ってしまっても、起きるのは、一覧の中の違うラベルが付くことまでです。書いた人の権限の確かめ（自動で拾うか）は、ラベルとは別に働きます。
-- **既定では付けず、選んだものを記録するだけ**です。リポジトリの設定 `ISSUE_LABEL_WRITE` を `true` にし、動かし方が `live` のときだけ付けます（Pullfrog の見立てと比べてから入れるため）。`paused` では、Routine も Claude API も呼びません。
+- **既定では付けず、選んだものを記録するだけ**です。リポジトリの設定 `ISSUE_LABEL_WRITE` を `true` にし、動かし方が `live` のときだけ付けます（Pullfrog の見立てと比べてから入れるため）。`paused` では、Routine も Claude API も呼びません。その間に来た依頼は捨てますが、途中の記録がある Issue だけは、結果を `paused` にして終えます（そのまま捨てると、管理画面に「Routine の答え待ち」が残り続ける）。動かし直しても、自動では見立て直しません。受け直しで持ち越しても、回数に上限があるので、止める時間が長いとこぼれ、付くのも仮の見立てだけだからです。
 - **Claude API の費用の上限は、[Claude Console の月の上限](https://platform.claude.com/docs/en/manage-claude/workspaces#setting-workspace-limits)で持ちます**。付けられるのは組織か workspace で、キー 1 つずつには付けられないので、ほかの用途と分けるなら、ラベル付け用の workspace を作り、そのキーを登録します。こちらでは、呼ぶ回数に上限を付けません（持ち主の決定）。上限が 2 か所にあると、持ち主が決めた上限の手前で、知らないうちにラベルが付かなくなるためです。公開のリポジトリではだれでも Issue を作れるので、Issue が大量に作られれば、その上限まで使います。
 - **モデル**は `ISSUE_LABEL_MODEL`（既定 `claude-sonnet-5-6`。管理画面でも選べる）です。効くのは Claude API で見立てるときだけで、Routine のモデルは Routine の側で決まります（起動のときに選べない）。安全のための断りで答えが返らないとき（脆弱性の報告のような Issue）は、Claude API の側で別のモデルに回します（Haiku を除く）。答えの深さ（`effort`）をいつも送るので、これを受けないモデル（Haiku 4.5・Sonnet 4.5 など）は 400 で断られ、使えません。
-- **失敗**: 短い間の回数の上限・サーバーの誤りは間を空けて 10 回まで受け直し、続けばあきらめます。断られたキー・支払いの問題・月の上限は、登録した次のキーで聞き（[console.md](console.md) の「Claude API のキー」）、どれも使えなければ終えます。Routine で見立てられず、キーも無ければ、`no-key` と残します。どれも Issue にラベルが付かないだけで、流れは止まりません。
+- **失敗**: 短い間の回数の上限・サーバーの誤りは間を空けて 10 回まで受け直し、続けばあきらめます。断られたキー・支払いの問題・月の上限は、登録した次のキーで聞き（[console.md](console.md) の「Claude API のキー」）、どれも使えなければ終えます。Routine で見立てられず、キーも無ければ、`no-key` と残します。ただし、途中の記録がある依頼で、書いた人の権限を聞けず、使えそうなキーも無い（無いか、月の上限などで断られたものだけの）ときは、終えずに間を空けて聞き直します（GitHub の一時の失敗で、起動し直せる見立てを捨てないため。確かめられるまでは起動しない）。どれも Issue にラベルが付かないだけで、流れは止まりません。
 - **記録**は D1 の `issue_label_runs`（Issue ごとに 1 行）で、選んだラベル・どちらで選んだか・モデル・トークンの数・結果だけです。Issue の本文・AI の答えの全文・誤りの文（問いを含みうる）は残しません。
 
 ### Claude API のまま残すもの

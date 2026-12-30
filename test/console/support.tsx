@@ -116,6 +116,14 @@ export const adminApi = (): FakeApi =>
     .on("GET /api/accounts/acme/merge", { repositories: [] })
     .on("GET /api/accounts/acme/trunk", { repositories: [] })
     .on("GET /api/accounts/acme/status", { repositories: [] })
+    .on("GET /api/accounts/acme/claude", {
+      admin: false,
+      ready: true,
+      keys: [],
+      runs: [],
+      opinions: [],
+    })
+    .on("GET /api/accounts/acme/ask-routine", { admin: false, ready: true, routine: null })
     .install();
 
 /** 画面の全体を、document に描く（外枠が html から描くため） */

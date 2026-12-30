@@ -36,7 +36,7 @@ function ledgerOf(view: View | undefined): Omit<SnapshotIssue, keyof Listed> {
 }
 
 /**
- * 管理画面の「今の状況」が読む控えを D1 に置く（docs/design/console.md）。管理画面は GitHub のトークンも
+ * 管理画面の「Issue の状況」が読む控えを D1 に置く（docs/design/console.md）。管理画面は GitHub のトークンも
  * オーケストレーターへの口も持たないので、毎時の突き合わせが読んだ一覧に、台帳の見直しの答えを重ねて渡す
  */
 export async function publishIssues(

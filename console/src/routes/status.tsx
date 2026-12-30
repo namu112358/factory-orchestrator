@@ -6,7 +6,7 @@ import { PerRepository } from "@/components/per-repository";
 import { RepositoryOnly } from "@/components/repository-only";
 import { StatusCard } from "@/components/status-card";
 
-import { statusQuery } from "../lib/api.ts";
+import { statusQuery } from "../lib/status-api.ts";
 
 export const Route = createFileRoute("/status")({
   component: () => (

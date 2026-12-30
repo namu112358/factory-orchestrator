@@ -206,8 +206,9 @@ async function openConsole(
       error: "ログインの控えを置けませんでした。マイグレーションを確かめてください",
     });
   }
-  // 名指しでログインしたアカウントを、選んだ姿で開く。入れなければ、画面が App を入れる道を出す
-  return redirect(at.account === null ? "/" : `/?account=${at.account}`, [
+  // 名指しでログインしたアカウントを、選んだ姿で開く。「GitHub から読み直す」とリポジトリの追加もここへ戻るので、
+  // 足したものの出る一覧にする。入れなければ、その画面が App を入れる道を出す
+  return redirect(at.account === null ? "/" : `/repositories?account=${at.account}`, [
     setCookie(SESSION_COOKIE, await sealSession(at.signed.key, session), SESSION_MAX_AGE_SECONDS),
     setCookie(STATE_COOKIE, "", 0),
   ]);

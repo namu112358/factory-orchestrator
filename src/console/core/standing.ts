@@ -1,5 +1,5 @@
 /**
- * 管理画面の「今の状況」: 1 つの Issue が、どこで止まり（か進み）、なぜで、次にだれが何をするか（docs/design/console.md）。
+ * 管理画面の「Issue の状況」: 1 つの Issue が、どこで止まり（か進み）、なぜで、次にだれが何をするか（docs/design/console.md）。
  * 人待ちの理由と、することの文は flow.json から引く
  */
 import { SLACK_DEF, WAIT_DEF } from "../../flow/core/flow.ts";
@@ -53,12 +53,12 @@ const NOT_STARTED: ReadonlySet<string | null> = new Set([
 const PAUSED_WHY: HeldWhy = {
   hold: "stopped",
   reason: "リポジトリを止めている",
-  todo: "続けるなら「リポジトリ」の画面で「running」にする",
+  todo: "続けるなら「動かし方と枠」の画面で「running」にする",
 };
 const SHADOW_WHY: HeldWhy = {
   hold: "stopped",
   reason: "リポジトリが「shadow」なので、起動も GitHub への書き込みもしない",
-  todo: "自動で進めるなら「リポジトリ」の画面で「running」にする",
+  todo: "自動で進めるなら「動かし方と枠」の画面で「running」にする",
 };
 
 const NOT_HELD = { hold: null, overlap_with: [] } as const;

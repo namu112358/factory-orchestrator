@@ -81,14 +81,15 @@ const labeledShape = record({
   actor: nested({ login: text }),
 });
 
+const startsWork = (name: string | null): boolean =>
+  name === LABELS.working || name === LABELS.refine || isMark(name);
+
 /** `GET /issues/{n}/events` の行（古い順）から、作業中のラベルか着手の札を最後に付けた人。いない・bot なら null */
 export function lastWorker(events: readonly unknown[]): string | null {
   const last = v
     .parse(rows(labeledShape), events)
     .filter(present)
-    .findLast(
-      (r) => r.event === "labeled" && (r.label.name === LABELS.working || isMark(r.label.name)),
-    );
+    .findLast((r) => r.event === "labeled" && startsWork(r.label.name));
   return login(last?.actor.login);
 }
 

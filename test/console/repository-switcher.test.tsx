@@ -106,7 +106,7 @@ afterEach(() => {
 });
 
 describe("リポジトリの切り替え", () => {
-  it("動かし方と一緒に並べ、選ぶと URL に残し、3 つの画面が同じ 1 つになる。アカウント全体の画面を通っても変わらない", async () => {
+  it("動かし方と一緒に並べ、選ぶと URL に残し、どの画面も同じ 1 つになる。アカウント全体の画面を通っても変わらない", async () => {
     twoRepositories();
     const router = await openAt("/status?account=acme");
     expect(await screen.findByRole("heading", { name: "Acme/app" })).toBeTruthy();
@@ -126,19 +126,24 @@ describe("リポジトリの切り替え", () => {
     expect(screen.getByRole("button", { name: "Acme/site の指示を直す" })).toBeTruthy();
     expect(screen.getByRole("group", { name: "Acme/site のラベルの付け方" })).toBeTruthy();
     expect(screen.queryByText(/acme\/app/iu), "ほかのリポジトリの分").toBeNull();
-    expect(screen.getByRole("heading", { name: "Claude API のキー" })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Claude API のキー" })).toBeNull();
 
-    await goTo("切り替えの記録");
-    await screen.findByText("まだ切り替えていません。");
-    expect(screen.queryByRole("combobox", { name: /^リポジトリ: /u })).toBeNull();
-    await goTo("リポジトリ");
-    expect(await screen.findByRole("heading", { name: "Acme/site" })).toBeTruthy();
-    expect(router.state.location.search).toEqual(search);
+    for (const name of ["切り替えの記録", "連携", "リポジトリの一覧", "GitHub App"]) {
+      await goTo(name);
+      expect(await screen.findByRole("heading", { level: 1, name })).toBeTruthy();
+      expect(screen.queryByRole("combobox", { name: /^リポジトリ: /u }), name).toBeNull();
+    }
+    for (const name of ["動かし方と枠", "起動用 API"]) {
+      await goTo(name);
+      expect(await screen.findByRole("heading", { level: 1, name })).toBeTruthy();
+      expect(await screen.findByRole("heading", { name: "Acme/site" }), name).toBeTruthy();
+      expect(router.state.location.search).toEqual(search);
+    }
   });
 
   it("読み込み直しても、URL の名前のものを出す", async () => {
     twoRepositories();
-    for (const path of ["/", "/status", "/labels"]) {
+    for (const path of ["/status", "/settings", "/ports", "/labels"]) {
       await openAt(`${path}?account=acme&repository=Acme%2Fsite`);
       expect(await switcher("Acme/site"), path).toBeTruthy();
       expect(await screen.findByRole("heading", { name: "Acme/site" }), path).toBeTruthy();
@@ -146,7 +151,7 @@ describe("リポジトリの切り替え", () => {
     }
   });
 
-  it.each(["/", "/status", "/labels"])(
+  it.each(["/status", "/settings", "/ports", "/labels"])(
     "見られないリポジトリの名前の URL（%s）では、名前も出さず、一覧の先頭を出す",
     async (path) => {
       twoRepositories();
@@ -210,13 +215,10 @@ describe("リポジトリの切り替え", () => {
     await userEvent.click(popup.getByRole("link", { name: "リポジトリを追加・整理" }));
     await screen.findByRole("region", { name: /^見ているリポジトリ/u });
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(router.state.location.pathname).toBe("/");
-    expect(router.state.location.search).toEqual({
-      account: "acme",
-      repository: "Acme/site",
-      list: true,
-    });
-    await choose("Acme/site", /^app/u);
+    expect(router.state.location.pathname).toBe("/repositories");
+    expect(router.state.location.search).toEqual({ account: "acme", repository: "Acme/site" });
+    await userEvent.click(screen.getByRole("link", { name: /^app/u }));
+    await switcher("Acme/app");
     await waitFor(() =>
       expect(router.state.location.search).toEqual({ account: "acme", repository: "Acme/app" }),
     );
@@ -275,7 +277,7 @@ describe("入力や確かめの途中で替わったとき", () => {
   it("running にする確かめは、頼んだリポジトリだけに残る", async () => {
     const refused = { error: "確かめてください", warnings: ["鍵がありません"] };
     const api = twoRepositories().on(`PUT ${MODES}`, refused, 409);
-    const router = await openOnSite("/");
+    const router = await openOnSite("/settings");
     await userEvent.click(await screen.findByRole("button", { name: "running" }));
     await screen.findByRole("alertdialog", { name: "Acme/site を running にしますか？" });
     router.history.back();

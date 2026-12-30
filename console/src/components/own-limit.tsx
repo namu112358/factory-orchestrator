@@ -131,7 +131,7 @@ export function OwnLimitNote({ account }: Readonly<{ account: string }>) {
   return (
     <p className="text-xs text-muted-foreground">
       「自分」は、あなたの Issue
-      だけに効きます。着手を頼んだ人・担当者・作った人の順に見て、最初に当たる人の Issue
+      だけに効きます。担当者・実装を頼んだ人・作った人の順に見て、最初に当たる人の Issue
       と数えます。
       {!data.registered &&
         "既定より多くするには、自分の起動用 API を登録してください（増えた分が、自分の Claude のアカウントで動くようにするため）。"}
