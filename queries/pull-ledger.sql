@@ -10,6 +10,11 @@
 --   risk・effort マージの時点の Issue のラベル。Issue は、ブランチの名前か、本文の結びの行から引く。いくつもあれば、いちばん重いもの
 --                （どの Issue にも結べない PR・ラベルの無い Issue は NULL）
 --   cost_usd     Claude Code が見積もった費用（米ドル）。請求の額とは限らない。記録が無ければ 0 でなく NULL
+--   named_usd・same_work_usd・later_work_usd・time_only_usd
+--                cost_usd のうち、人と進めたセッションの分だけの、PR に結んだ根拠ごとの内訳。named: 名指し・same_work: 申告した作業の中で
+--                作った PR・later_work: 申告した作業の、後の作業で作った PR（推定）・time_only: 申告が無く、時刻だけ（推定）。
+--                詳しくは queries/session-costs.sql。セッションの費用が無い PR では NULL。cost_from が both の行では、
+--                自動の回の分が入らないので、足しても cost_usd にならない
 --   tokens       やりとりしたトークンの全部（キャッシュの読み書きも）。cached_tokens: そのうち、単価の安いキャッシュの読み取り。
 --                どちらも、記録が無ければ NULL
 --   cost_from    費用の出どころ。runs: 自動の回・sessions: 人と進めたセッション・both: 両方・
@@ -86,7 +91,7 @@ auto_costs AS (
   WINDOW same_issue AS (PARTITION BY m.repository, m.issue)
 ),
 session_costs AS (
-  SELECT repository, pr, cost_usd,
+  SELECT repository, pr, cost_usd, named_usd, same_work_usd, later_work_usd, time_only_usd,
     NULLIF(COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0) + COALESCE(cache_read_tokens, 0)
       + COALESCE(cache_creation_tokens, 0), 0) AS tokens,
     cache_read_tokens AS cached_tokens
@@ -116,6 +121,10 @@ SELECT
     WHEN a.cost_usd IS NULL AND s.cost_usd IS NULL THEN NULL
     ELSE ROUND(COALESCE(a.cost_usd, 0) + COALESCE(s.cost_usd, 0), 6)
   END AS cost_usd,
+  s.named_usd AS named_usd,
+  s.same_work_usd AS same_work_usd,
+  s.later_work_usd AS later_work_usd,
+  s.time_only_usd AS time_only_usd,
   CASE
     WHEN a.tokens IS NULL AND s.tokens IS NULL THEN NULL
     ELSE COALESCE(a.tokens, 0) + COALESCE(s.tokens, 0)

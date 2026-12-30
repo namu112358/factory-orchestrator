@@ -5,7 +5,7 @@
 --   cost  Claude Code が見積もった費用（米ドル）。請求の額ではない。NULL は記録なし
 --
 -- 前提:
---   1. 費用をどの作業・PR に入れるかは、ビュー session_requests（migrations/0050_session_works.sql）が時刻で決める。
+--   1. 費用をどの作業・PR に入れるかは、ビュー session_requests（migrations/0074_session_cost_basis.sql）が時刻で決める。
 --   2. 伝えず、PR も作らなかったセッションは、どのリポジトリのものか分からないので入らない（session-costs.sql の pr が NULL の行）。
 WITH since(t) AS (SELECT (unixepoch() - 30 * 86400) * 1000),
 works AS (
