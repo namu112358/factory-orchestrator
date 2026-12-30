@@ -67,10 +67,8 @@ type Body = {
   unattended_rate: Rate;
 };
 
-const pathOf = (query: Record<string, string>) =>
-  `${ACTIVITY}?${new URLSearchParams(query).toString()}`;
 const ask = async (code: string, query: Record<string, string>) =>
-  call(pathOf(query), await signIn(code));
+  call([ACTIVITY, new URLSearchParams(query).toString()].join("?"), await signIn(code));
 const read = async (hours: number) => {
   const response = await ask("code-a", { repository: "acme/APP", hours: String(hours) });
   expect(response.status).toBe(200);
