@@ -241,20 +241,31 @@ describe("頭の commit のチェックが 100 件を超えるとき", () => {
     expect(read.observed?.pull).toMatchObject({ ci: { state: "failure" } });
   });
 
-  it("2 ページめを読めなければ、読めた分で決めずに failed", async () => {
+  it.each([
+    [
+      "500",
+      () => Response.json({ message: "boom" }, { status: 500 }),
+      "GitHub の API が 500 を返しました（check-runs）",
+    ],
+    [
+      "check_runs の無い 200",
+      () => Response.json({ total_count: 101 }),
+      "GitHub の API の答えを読めません（check-runs）",
+    ],
+    [
+      "check_runs が配列でない 200",
+      () => Response.json({ check_runs: {} }),
+      "GitHub の API の答えを読めません（check-runs）",
+    ],
+  ])("2 ページめが %s なら、読めた分で決めずに failed", async (_, second, detail) => {
     const g = manyChecks(101);
     const fetcher = (input: RequestInfo | URL, init?: RequestInit): Promise<Response> =>
       new URL(String(input)).searchParams.get("page") === "2"
-        ? Promise.resolve(Response.json({ message: "boom" }, { status: 500 }))
+        ? Promise.resolve(second())
         : g.fetch(input, init);
     const read = await readObserved(ENV, ISSUE, DEFAULT_NAMING, fetcher);
     // Issue・PR の一覧・チェックの 2 ページ
-    expect(read).toMatchObject({
-      outcome: "failed",
-      detail: "GitHub の API が 500 を返しました（check-runs）",
-      calls: 4,
-      observed: null,
-    });
+    expect(read).toMatchObject({ outcome: "failed", detail, calls: 4, observed: null });
   });
 });
 

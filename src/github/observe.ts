@@ -143,7 +143,12 @@ async function readCheckRuns(sha: string, { client, repo }: Reader): Promise<unk
       per_page: 100,
       ...(page > 1 ? { page } : {}),
     });
-    runs.push(...pageRows(answer.data.check_runs));
+    const rows: unknown = answer.data.check_runs;
+    // 空と読むと、後ろのページの落ちたチェックを見落とす
+    if (!Array.isArray(rows)) {
+      throw new ReadError("GitHub の API の答えを読めません（check-runs）", "failed");
+    }
+    runs.push(...rows);
     if (!hasNextPage(answer.headers.link)) return { check_runs: runs };
   }
 }
