@@ -6,8 +6,8 @@ function rangeOf(spans: readonly Span[]) {
   if (times.length === 0) return null;
   // 引数に広げると、スパンの多い PR でスタックがあふれる
   return {
-    from: times.reduce((a, b) => Math.min(a, b)),
-    to: times.reduce((a, b) => Math.max(a, b)),
+    from: times.reduce((a, b) => Math.min(a, b), Number.POSITIVE_INFINITY),
+    to: times.reduce((a, b) => Math.max(a, b), Number.NEGATIVE_INFINITY),
   };
 }
 
