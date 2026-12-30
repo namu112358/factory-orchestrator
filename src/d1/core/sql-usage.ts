@@ -178,6 +178,8 @@ const DIRECTOR_OP_OF: Readonly<Record<string, DirectorOp>> = {
   axiomCounts: "axiom",
   reviewerPermission: "other",
   rememberPermission: "other",
+  isWriter: "other",
+  knownGates: "other",
 };
 
 /** 知らない名前は null（中から呼ぶメソッド。合図の外側なら `other` に数える） */

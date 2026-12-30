@@ -1,0 +1,192 @@
+/**
+ * PR の未解決のレビューのスレッドを GraphQL の答えから読み、第三者役の判定の対象を選ぶ（docs/design/worker.md の
+ * 「判定の要るレビューのスレッド」）。
+ */
+import * as v from "valibot";
+
+import { record } from "../../flow/core/schema.ts";
+import { isQueueHead } from "../../github/core/queue-pulls.ts";
+import { present, rows, text } from "../../github/core/schema.ts";
+
+/** 1 度に読むスレッドと、スレッドごとのコメントの数（GraphQL の 1 回の節の上限に収める） */
+const THREADS = 50;
+const COMMENTS = 100;
+
+export const REVIEW_THREADS_QUERY = `query($owner: String!, $name: String!, $number: Int!, $after: String) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      state isDraft isCrossRepository headRefName headRefOid author { type: __typename login }
+      reviewThreads(first: ${THREADS}, after: $after) {
+        pageInfo { hasNextPage endCursor }
+        nodes {
+          id isResolved isOutdated path line
+          comments(first: ${COMMENTS}) {
+            pageInfo { hasNextPage }
+            nodes { fullDatabaseId createdAt body author { type: __typename login } }
+          }
+        }
+      }
+    }
+  }
+}`;
+
+/** 消えたアカウントは null */
+const authorShape = v.nullable(record({ type: v.string(), login: v.string() }));
+
+/** GraphQL の BigInt は文字列で届く */
+const bigId = v.pipe(
+  v.union([v.string(), v.number()]),
+  v.transform(Number),
+  v.safeInteger(),
+  v.minValue(1),
+);
+
+const commentShape = record({
+  fullDatabaseId: bigId,
+  createdAt: v.pipe(v.string(), v.transform(Date.parse), v.finite()),
+  body: v.string(),
+  author: authorShape,
+});
+
+const threadShape = record({
+  id: v.pipe(v.string(), v.minLength(1)),
+  isResolved: v.boolean(),
+  isOutdated: v.boolean(),
+  path: v.string(),
+  line: v.nullable(v.number()),
+  comments: record({
+    pageInfo: record({ hasNextPage: v.boolean() }),
+    nodes: v.pipe(v.array(commentShape), v.minLength(1)),
+  }),
+});
+
+const answerShape = record({
+  errors: v.optional(v.undefined()),
+  data: record({
+    repository: record({
+      pullRequest: record({
+        state: v.string(),
+        isDraft: v.boolean(),
+        isCrossRepository: v.boolean(),
+        headRefName: v.string(),
+        headRefOid: v.string(),
+        author: authorShape,
+        reviewThreads: record({
+          pageInfo: record({ hasNextPage: v.boolean(), endCursor: text }),
+          nodes: rows(threadShape),
+        }),
+      }),
+    }),
+  }),
+});
+
+type Author = v.InferOutput<typeof authorShape>;
+type Answer = v.InferOutput<typeof answerShape>["data"]["repository"]["pullRequest"];
+
+/** author: ログイン名（bot と消えたアカウントは null）。at は UNIX 時刻のミリ秒 */
+type ThreadComment = { id: number; author: string | null; at: number; body: string };
+
+/** finding: 指摘（スレッドの初めのコメント）。line は、古くなったスレッドでは null のことがある */
+export type ReviewThread = {
+  id: string;
+  path: string;
+  line: number | null;
+  outdated: boolean;
+  finding: ThreadComment;
+  replies: ThreadComment[];
+};
+
+/**
+ * unreadable: 形の合わないものと、コメントを最後まで読めなかったもの（最後の返信が分からないので、対象にしない）の数。
+ * next: 次のページ。無ければ null
+ */
+export type ThreadsPage = {
+  judged: boolean;
+  draft: boolean;
+  headSha: string;
+  threads: ReviewThread[];
+  unreadable: number;
+  next: string | null;
+};
+
+const person = (author: Author): string | null => (author?.type === "User" ? author.login : null);
+
+/** GraphQL は、bot のログイン名を `[bot]` 無しで返す */
+const accountName = (author: Author): string | null =>
+  author?.type === "Bot" ? `${author.login}[bot]` : (author?.login ?? null);
+
+/** 機械の PR を外すときは、作者も見る。人や AI が、ブランチの名前だけで判定から抜けられないように */
+const isMachinePull = ({ author, headRefName: head }: Answer): boolean =>
+  isQueueHead(accountName(author), head) ||
+  (author?.type === "Bot" && head.startsWith("release-please--"));
+
+const commentOf = (c: v.InferOutput<typeof commentShape>): ThreadComment => ({
+  id: c.fullDatabaseId,
+  author: person(c.author),
+  at: c.createdAt,
+  body: c.body,
+});
+
+function threadOf({ id, path, line, isOutdated, comments }: v.InferOutput<typeof threadShape>) {
+  const [finding, ...replies] = comments.nodes.map(commentOf);
+  return finding === undefined ? [] : [{ id, path, line, outdated: isOutdated, finding, replies }];
+}
+
+/** 誤りの付いた答えと、欠けのある答えは null */
+export function threadsPageOf(answer: unknown): ThreadsPage | null {
+  const parsed = v.safeParse(answerShape, answer);
+  if (!parsed.success) return null;
+  const pull = parsed.output.data.repository.pullRequest;
+  const { nodes, pageInfo } = pull.reviewThreads;
+  const open = nodes.filter((t) => t?.isResolved !== true);
+  const whole = open.filter(present).filter((t) => !t.comments.pageInfo.hasNextPage);
+  return {
+    judged: pull.state === "OPEN" && !pull.isCrossRepository && !isMachinePull(pull),
+    draft: pull.isDraft,
+    headSha: pull.headRefOid,
+    threads: whole.flatMap(threadOf),
+    unreadable: open.length - whole.length,
+    next: pageInfo.hasNextPage ? pageInfo.endCursor : null,
+  };
+}
+
+/**
+ * 書き込みの権限を聞く、返信した人（小文字）。bot は聞かない（オーケストレーターの App の返信は第三者役のもの。自動の回の返信は、
+ * 起動した人の名前で付く）
+ */
+export const repliersOf = (threads: readonly ReviewThread[]): string[] => [
+  ...new Set(
+    threads
+      .flatMap((t) => t.replies.map((r) => r.author))
+      .filter(present)
+      .map((login) => login.toLowerCase()),
+  ),
+];
+
+/**
+ * 返信してからこの間は対象にしない。別のきっかけ（検査の終わりなど）で読んだときに、push の前の頭で対象にしないため。
+ * 頼みの遅れ（REVIEW_THREADS_DELAY_SECONDS）より短くするのは、時計のずれで、返信のきっかけの頼みまで飛ばさないため
+ */
+const REPLY_SETTLE_MS = 4 * 60_000;
+
+/** lastReply: 数える返信のうち最後のものの ID。無ければ NO_REPLY */
+export type ThreadTarget = { thread: string; lastReply: number };
+
+/** D1 の一意の列に入れるので null にしない（SQLite は NULL どうしを別のものとみなし、同じ対象が 2 度入る） */
+export const NO_REPLY = 0;
+
+/**
+ * 判定の対象。writers は、書き込みの権限のある人（小文字）。ほかの人の返信は、無いものとして扱う。
+ * passed: 頭の commit で、門のチェックが全部通ったか
+ */
+export function threadTargets(
+  { draft, threads }: Pick<ThreadsPage, "draft" | "threads">,
+  { writers, passed, now }: { writers: ReadonlySet<string>; passed: boolean; now: number },
+): ThreadTarget[] {
+  if (draft && !passed) return [];
+  return threads.flatMap(({ id, replies }) => {
+    const last = replies.findLast((r) => r.author !== null && writers.has(r.author.toLowerCase()));
+    const due = last === undefined ? passed : last.at + REPLY_SETTLE_MS <= now;
+    return due ? [{ thread: id, lastReply: last?.id ?? NO_REPLY }] : [];
+  });
+}

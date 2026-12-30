@@ -6,6 +6,7 @@ import { isMainCiRequest } from "../github/core/main-ci-request.ts";
 import { isParentIssueRequest, isParentReopenRequest } from "../github/core/parent-issue.ts";
 import { isProtectionsCheckRequest } from "../github/core/protections-check.ts";
 import { isPullAssigneeRequest } from "../github/core/pull-assignee.ts";
+import { isReviewThreadsRequest } from "../github/core/review-threads-request.ts";
 import { isStaleSessionRequest } from "../github/core/stale-session.ts";
 import { isWorkingAssigneeRequest } from "../github/core/working-assignee.ts";
 import { isLabelSetupRequest } from "../repository/core/installation.ts";
@@ -33,13 +34,14 @@ import { handleProtectionsCheck, oneProtectionsCheck } from "./merge-protections
 import { handleParentIssue, handleParentReopen } from "./parent-issue.ts";
 import { handlePullAssignee } from "./pull-assignee.ts";
 import { handleReady } from "./ready.ts";
+import { handleReviewThreads } from "./review-threads.ts";
 import { handleSplit } from "./split-issue.ts";
 import { handleStaleSession } from "./stale-session.ts";
 import { handleUpdateBranch } from "./update-branch.ts";
 import { handleWorkingAssignee } from "./working-assignee.ts";
 import { failedCall, recordWrite, type WriteOutcome } from "./write.ts";
 
-/** ラベルの写しでない件（Ready・コメント・土台の取り込み・土台の CI の Issue・親の Issue・分割・ラベルを作る頼み・担当者・証拠の印・承認の要否・マージの決まり）を受けたら true */
+/** ラベルの写しでない件（Ready・コメント・土台の取り込み・土台の CI の Issue・親の Issue・分割・ラベルを作る頼み・担当者・証拠の印・承認の要否・マージの決まり・判定の要るスレッド）を受けたら true */
 async function handleOtherKind(
   message: Message<unknown>,
   env: Env,
@@ -56,13 +58,14 @@ async function handleOtherKind(
   return true;
 }
 
-/** PR を読んで印・チェック・担当者を書く件を受けたら true */
+/** PR を読んで、印・チェック・担当者か、判定の要るスレッドの記録を書く件を受けたら true */
 async function handlePullKind(message: Message<unknown>, env: Env, d: Deps): Promise<boolean> {
   const body = message.body;
   if (isEvidenceCheckRequest(body)) await handleEvidenceCheck(message, body, env, d);
   else if (isApprovalCheckRequest(body)) await handleApprovalCheck(message, body, env, d);
   else if (isProtectionsCheckRequest(body)) await handleProtectionsCheck(message, body, env, d);
   else if (isPullAssigneeRequest(body)) await handlePullAssignee(message, body, env, d);
+  else if (isReviewThreadsRequest(body)) await handleReviewThreads(message, body, env, d);
   else return false;
   return true;
 }

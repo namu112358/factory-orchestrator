@@ -348,6 +348,14 @@ export const ENV_NAMES: readonly EnvName[] = [
     use: "自動のリファインメントで 1 日に拾う件数の上限（リポジトリごとに数える）",
   },
   {
+    name: "REVIEW_THREAD_JUDGE",
+    kind: "var",
+    need: "optional",
+    use: "判定の要るレビューのスレッドを見つけて記録するか（既定は切。今は記録だけ）",
+    flag: true,
+    perRepository: true,
+  },
+  {
     name: "PLAN_OVERLAP_GATE",
     kind: "var",
     need: "optional",
