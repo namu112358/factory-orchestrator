@@ -64,6 +64,7 @@ type Seen = { issue: number; labels: readonly string[]; pull: ObservedPull | nul
 /** 台帳の人待ちの行（plan.ts の WaitRow） */
 type Waits = readonly {
   reason: WaitReason;
+  since: number;
   releasedAt: number | null;
   labelClearedAt: number | null;
 }[];
@@ -72,6 +73,7 @@ type Waits = readonly {
 type Rows = {
   waits: Waits;
   heads: readonly { pr: number; sha: string; firstSeenAt: number }[];
+  closedAt: number | null;
 };
 
 /** 決めるのに読むもの */
@@ -153,14 +155,15 @@ const isAttended = (pull: ObservedPull | null): pull is Attended => pull?.attend
 
 /**
  * 今の頭について、もう知らせたか。人待ちの間に替わった頭も、知らせたものとする（push のたびに知らせ直さない）。解いた後に
- * 見た新しい頭は、また数える（衝突で解いた後も欠けたままのとき、だれにも知らされずに残さない）
+ * 見た新しい頭は、また数える（衝突で解いた後も欠けたままのとき、だれにも知らされずに残さない）。
+ * 閉じる前の知らせは、開き直したら数えない
  */
-function gateTold(pull: Attended, { waits, heads }: Rows): boolean {
+function gateTold(pull: Attended, { waits, heads, closedAt }: Rows): boolean {
   const head = heads.find((h) => h.pr === pull.number && h.sha === pull.headSha);
   const seenAt = head?.firstSeenAt ?? Infinity;
-  return waits.some(
-    (w) => w.reason === "gate-missing" && (w.releasedAt === null || w.releasedAt >= seenAt),
-  );
+  return waits
+    .filter((w) => w.reason === "gate-missing" && w.since > (closedAt ?? -Infinity))
+    .some((w) => w.releasedAt === null || w.releasedAt >= seenAt);
 }
 
 /** 門のチェックが欠けて Ready にできない PR は、知らせる時刻に見直し、過ぎていれば人待ちにする（next:human では触らない） */

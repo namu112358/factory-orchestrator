@@ -5,7 +5,7 @@ import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test"
 import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { Delivery } from "../../src/director/director.ts";
+import type { Delivery } from "../../src/director/contract.ts";
 import { handleClaim } from "../../src/dispatch/routine.ts";
 import { promiseOf } from "../../src/flow/core/promise.ts";
 import worker from "../../src/index.ts";

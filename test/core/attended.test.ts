@@ -320,6 +320,16 @@ describe("門のチェックが欠けた draft", () => {
     assert.equal(plan(l, again, at + 2 * HOUR + TELL).wait, "gate-missing");
   });
 
+  it("知らせた後に閉じて開き直したら、同じ頭でも知らせ直す", () => {
+    const at = T0 + 5 * HOUR;
+    const shut = plan(told(), seen({ ...CLEAN, ...HELP, draft: true, state: "closed" }), at);
+    assert.equal(shut.phase, "done");
+    const closed = { ...applyPlan(told(), shut.actions, at), closedAt: at };
+    const p = plan(closed, missing(at + HOUR), at + HOUR);
+    assert.deepEqual([p.phase, p.wait, p.nextAt], ["human-driven", null, at + HOUR + TELL]);
+    assert.equal(plan(closed, missing(at + HOUR), at + HOUR + TELL).wait, "gate-missing");
+  });
+
   it("ほかの人待ちを解いた見直しでは知らせず、次の見直しで知らせる", () => {
     const held = ledger([run(1, "blocked")], [wait("answer", 1, OLD)]);
     const at = T0 + 5 * HOUR;
