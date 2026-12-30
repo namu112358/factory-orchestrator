@@ -162,6 +162,7 @@ describe("起動の回数を数えて絞る", () => {
       }
     });
     f.github.labels.set(23821, new Set(["next:refine"]));
+    f.github.issueAssignees.set(23821, ["dev-a"]);
     // dev-a が next:refine を付けた（回の持ち主は dev-a。その人の口の並びで起動する）
     await f.webhook({
       event: "issues",

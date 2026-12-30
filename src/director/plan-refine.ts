@@ -97,11 +97,13 @@ export function startHold(
   return fireAt === null ? null : { at: fireAt, cause: "fire-budget", urgent: true };
 }
 
-/** 空きを取り合う控え（重なりで止めた待ちは入れない。GitHub で読めない待ちは、unreadable のときだけ入れる） */
+/** 空きを取り合う控え（重なりか、担当者が空なので止めた待ちは入れない。GitHub で読めない待ちは、unreadable のときだけ入れる） */
 const contenders = (sql: PlanSql, unreadable = false) =>
   // Issue の番号は 1 からなので、0 を渡して、除く Issue を無しにする
   gateRows(sql, 0)
-    .filter((r) => r.turn !== "waiting" || r.overlap_with === null)
+    .filter(
+      (r) => r.turn !== "waiting" || (r.overlap_with === null && r.owner_hold !== "unassigned"),
+    )
     .filter((r) => r.turn !== "waiting" || unreadable || r.unreadable_since === null);
 
 function startHolds(c: StartContext, rows: readonly GateRow[]): Map<number, StartHold> {

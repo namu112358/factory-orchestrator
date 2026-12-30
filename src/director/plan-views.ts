@@ -18,6 +18,7 @@ import {
   issueRow,
   type IssueRow,
   loadLedger,
+  type OwnerHold,
   parseList,
 } from "./plan-store.ts";
 
@@ -58,6 +59,8 @@ export type PlanView = {
   linkedHold: number | null;
   /** 実装しない種類（flow.json の triage の exclude）なので着手を止めた */
   excluded: boolean;
+  /** 担当者が決まるのを待って、起動を待たせている理由（待たせていなければ null） */
+  ownerHold: OwnerHold | null;
   /** 門のチェックが付かず、今の PR を動かし直した回数と、次に動かし直す時刻（core/requeue.ts。していなければ null） */
   gateRetry: { tries: number; nextAt: number } | null;
 };
@@ -93,9 +96,9 @@ export function gateStates(host: GateHost, rows: readonly GateRow[]): GateInputs
   return { others, owners };
 }
 
-/** 起動を待たせている・重なりで止めている・GitHub で読めない待ちは、枠を取る候補に数えない（ほかの待ちをふさがない） */
+/** 起動を待たせている・担当者が空の・重なりで止めている・GitHub で読めない待ちは、枠を取る候補に数えない（ほかの待ちをふさがない） */
 function competes(host: GateHost, r: GateRow, now: number): boolean {
-  if (r.unreadable_since !== null) return false;
+  if (r.unreadable_since !== null || r.owner_hold === "unassigned") return false;
   if (r.job === null) return true;
   if (r.overlap_with !== null) return false;
   return host.fireHold(r.issue, { job: r.job, ...queuedOf(r) }, now) === null;
@@ -204,6 +207,13 @@ export function claimOwnerOf(
   return ownerOfRun(claim, issueRow(sql, claim.issue) ? loadLedger(sql, claim.issue) : null);
 }
 
+/** 担当者を待たせているか、担当者を読んだ後かもしれない見直しの途中か */
+export function awaitsOwnerOf(sql: PlanSql, issue: number): boolean {
+  if (issueRow(sql, issue)?.owner_hold === "unassigned") return true;
+  const reviewing = sql.exec("SELECT 1 FROM plan_pending WHERE issue = ? AND taken = 1", issue);
+  return reviewing.toArray().length > 0;
+}
+
 export function waitingNowOf(sql: PlanSql, issue: number): boolean {
   return issueRow(sql, issue) !== null && waiting(loadLedger(sql, issue));
 }
@@ -286,6 +296,7 @@ export function viewsOf(sql: PlanSql): PlanView[] {
       autoSkip: r.auto_skip ?? null,
       linkedHold: r.linked_hold ?? null,
       excluded: r.excluded === 1,
+      ownerHold: r.owner_hold,
       gateRetry: gateRetryOf(sql, r),
     };
   });

@@ -88,6 +88,7 @@ const attempts = (issue: number) =>
 describe("種類ごとの口", () => {
   it("リファインメントの回は refine の口、実装・直しの回は implement の口で起動する", async () => {
     const f = await Factory.create("live");
+    f.github.defaultAssignee = "dev-a";
     f.extraVars = {
       ROUTINE_FIRE_PORTS_DEV_A: JSON.stringify({
         refine: [{ url: URL_R, token: "test-token-r" }],
@@ -148,6 +149,7 @@ describe("種類ごとの口", () => {
 
   it("種類を書かない値（#128 の形）は、リファインメントにも実装にも同じ口を使う", async () => {
     const f = await Factory.create("live");
+    f.github.defaultAssignee = "dev-a";
     f.extraVars = {
       ROUTINE_FIRE_PORTS_DEV_A: JSON.stringify([{ url: URL_R, token: "test-token-shared" }]),
     };
@@ -171,6 +173,7 @@ describe("種類ごとの口", () => {
 
   it("片方の種類だけを書いた人の、書いていない種類の仕事は、既定の口でも起動せずに人待ち（起動の失敗）にする", async () => {
     const f = await Factory.create("live");
+    f.github.defaultAssignee = "dev-a";
     f.extraVars = {
       ROUTINE_FIRE_PORTS_DEV_A: JSON.stringify({ refine: { url: URL_R, token: "test-token-r" } }),
     };

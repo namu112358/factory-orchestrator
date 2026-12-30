@@ -29,6 +29,7 @@ import {
   removesHuman,
   reopenAssessment,
 } from "./plan-labels.ts";
+import { noteOwnerHold, ownerHoldOf } from "./plan-owner.ts";
 import {
   laneKept,
   noteAutoPick,
@@ -321,8 +322,9 @@ export class PlanDecide {
     // 整えの回の終わりで書くラベル（1 度だけ。今の姿にあるものは書かない）。plan は、これを付いたものとして決める
     // （書き終える前の見直しでも、整えの後の待ちに進む）
     const pending = addingLeft(parseAdding(head.mode_add), observed.labels);
+    const ownerHold = ownerHoldOf(this.host, issue, observed, now);
     const held = (first: Plan & { job: Job }) =>
-      overlap.held(first.job) || this.startHeld(first, now);
+      ownerHold === "unassigned" || overlap.held(first.job) || this.startHeld(first, now);
     const p = liftRuns(
       planOne(ledger, observed, now, {
         others,
@@ -334,6 +336,7 @@ export class PlanDecide {
       }),
       Math.max(head.run_floor, 0),
     );
+    noteOwnerHold(this.sql, p, ownerHold);
     return { ledger, p, waitingSince, pending };
   }
 

@@ -8,6 +8,7 @@ import {
   placedNow,
   type People,
   type Placed,
+  unassigned,
 } from "../flow/core/person.ts";
 import { HandoffStore, type HandoffStoreHost } from "./handoff-store.ts";
 import { loadOwner } from "./owner-row.ts";
@@ -68,7 +69,10 @@ export class OwnerStore {
     clock: { now: number; ownMarkAt: number | null },
   ): void {
     const at = event?.at ?? people?.at;
-    if (people && at !== undefined) this.notePeople(issue, people, { at, ...clock });
+    if (!people || at === undefined) return;
+    this.notePeople(issue, people, { at, ...clock });
+    // 番の出来事は、受けた側が見直しに積む
+    if (event === null) this.handoffs.assigned(issue, people.assignees ?? [], clock.now);
   }
 
   /**
@@ -109,6 +113,11 @@ export class OwnerStore {
       runOwner: this.runOwner(issue),
       placed: placedNow(record?.placed ?? null),
     };
+  }
+
+  /** assignees は、GitHub から読んだ担当者 */
+  unassigned(issue: number, assignees: readonly string[]): boolean {
+    return unassigned(loadOwner(this.sql, issue), assignees);
   }
 
   /** 今の持ち主（担当者 → 実装の札を付けた人 → 作った人。分からなければ null） */
