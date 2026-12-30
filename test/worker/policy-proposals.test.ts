@@ -15,6 +15,7 @@ import {
   signIn,
 } from "./support/console.ts";
 import { clearRecords, Factory, MIN, rows } from "./support/factory.ts";
+import { FAKE_REPOSITORY } from "./support/fake-github.ts";
 
 const PATH = "/api/accounts/acme/policies";
 const T = Date.UTC(2026, 11, 30);
@@ -247,5 +248,68 @@ describe("方針の案の写しと一覧", () => {
     expect(await rows("SELECT repository, text FROM policy_proposals")).toEqual([
       { repository: "owner/repo", text: textOf("案 1") },
     ]);
+  });
+});
+
+/** GitHub にある今のコメントを、出来事と同じ形で置く */
+const place = (f: Factory, { id = 1, body = bodyOf("案 1"), updated = 0, ...sent }: Sent) =>
+  f.github.issueComments.set(id, {
+    issue: 7,
+    body,
+    written: {
+      author_association: sent.association ?? "OWNER",
+      user: { login: sent.login ?? "someone" },
+      updated_at: at(updated),
+    },
+  });
+const settle = async (f: Factory, ms = 2 * MIN) => {
+  await f.advance(ms);
+  await f.pump();
+};
+
+describe("方針の案の読み直し", () => {
+  it("権限を聞けなかった案は、聞けるようになってから写す", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const f = await Factory.create("live");
+    f.github.permissionFailures.set("hidden-member", 503);
+    const outside = { repository: FAKE_REPOSITORY, association: "NONE", login: "hidden-member" };
+    await send(f, outside);
+    place(f, outside);
+    await settle(f);
+    expect(await rows("SELECT text FROM policy_proposals"), "まだ聞けない").toEqual([]);
+
+    f.github.permissionFailures.delete("hidden-member");
+    f.github.permissions.set("hidden-member", "write");
+    await settle(f, 30 * MIN);
+    expect(await rows("SELECT text FROM policy_proposals")).toEqual([{ text: textOf("案 1") }]);
+
+    const stranger = { ...outside, login: "stranger", id: 2 };
+    f.github.permissionFailures.set("stranger", 503);
+    await send(f, stranger);
+    place(f, stranger);
+    f.github.permissionFailures.delete("stranger");
+    f.github.permissions.set("stranger", "read");
+    await settle(f);
+    expect(await rows("SELECT comment_id FROM policy_proposals"), "権限が無いと聞けた").toEqual([
+      { comment_id: 1 },
+    ]);
+  });
+
+  it("同じ秒の編集が逆の順に届いても、GitHub の今の文に合わせ、消えた案は戻さない", async () => {
+    const f = await Factory.create("live");
+    const edited = { repository: FAKE_REPOSITORY, action: "edited", updated: 5 };
+    await send(f, { ...edited, body: bodyOf("後の編集") });
+    await send(f, { ...edited, body: bodyOf("前の編集") });
+    place(f, { ...edited, body: bodyOf("後の編集") });
+    await settle(f);
+    expect(await rows("SELECT text FROM policy_proposals")).toEqual([{ text: textOf("後の編集") }]);
+
+    await send(f, { ...edited, body: bodyOf("消す前の編集"), updated: 9 });
+    await send(f, { ...edited, action: "deleted", updated: 9 });
+    await settle(f);
+    expect(await rows("SELECT text FROM policy_proposals")).toEqual([{ text: null }]);
+    f.github.issueComments.delete(1);
+    await settle(f);
+    expect(await rows("SELECT text FROM policy_proposals")).toEqual([{ text: null }]);
   });
 });
