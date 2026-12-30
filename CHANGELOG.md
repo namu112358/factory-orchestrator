@@ -1,5 +1,30 @@
 # Changelog
 
+## [0.27.0](https://github.com/namu112358/factory-orchestrator/compare/v0.26.0...v0.27.0) (2026-12-30)
+
+
+### 足したこと
+
+* **console:** PR のトレースの API を足し、push・検査・マージの列を返す ([#1791](https://github.com/namu112358/factory-orchestrator/issues/1791)) ([21e6da4](https://github.com/namu112358/factory-orchestrator/commit/21e6da4d5fba6a32949867ccbf30912163706ba2)), closes [#1765](https://github.com/namu112358/factory-orchestrator/issues/1765)
+* **console:** 個人のアカウントのコラボレーターが、自分の起動用 API を登録できるようにする ([#1728](https://github.com/namu112358/factory-orchestrator/issues/1728)) ([9e321c9](https://github.com/namu112358/factory-orchestrator/commit/9e321c945d5ce4af2befd2d0acac1cfe811e6324))
+* **console:** 右上でリポジトリを切り替え、選んだ 1 つを見られるようにする ([#1746](https://github.com/namu112358/factory-orchestrator/issues/1746)) ([a5cafe7](https://github.com/namu112358/factory-orchestrator/commit/a5cafe75613bd9cbf97d0eae6dfb1112e02de310)), closes [#1731](https://github.com/namu112358/factory-orchestrator/issues/1731)
+* **console:** 期間ごとの自動化の成績と、始まらない理由の種類を API で返す ([#1737](https://github.com/namu112358/factory-orchestrator/issues/1737)) ([4200397](https://github.com/namu112358/factory-orchestrator/commit/4200397a7f2e2cb73e964c397f32d52a21702369))
+* **dispatch:** レビューのスレッドを第三者役の AI に判定させ、結果を記録する ([#1760](https://github.com/namu112358/factory-orchestrator/issues/1760)) ([46ffa87](https://github.com/namu112358/factory-orchestrator/commit/46ffa87106fbef960f66c2ddc64e46c127b1667c))
+* **hooks:** 宣言した検査を手元で並べて流し、commit ごとに結果を残すスクリプトを足す ([#1747](https://github.com/namu112358/factory-orchestrator/issues/1747)) ([f794f98](https://github.com/namu112358/factory-orchestrator/commit/f794f98ae704712c910e50b4e93b2a1569ae9f06))
+* **ingest:** draft の PR では、設定に無いチェックの完了でも見直す ([#1718](https://github.com/namu112358/factory-orchestrator/issues/1718)) ([85bc690](https://github.com/namu112358/factory-orchestrator/commit/85bc69026fcb90dbd4a7462d2e7c1ba87c17a4d5))
+* **telemetry:** モデルごとの通過率と突き返し率を数える SQL を足す ([#1792](https://github.com/namu112358/factory-orchestrator/issues/1792)) ([7acf0a7](https://github.com/namu112358/factory-orchestrator/commit/7acf0a72913a7ca33c49fee9db95c2d63ccfdd07))
+
+
+### 直したこと
+
+* **console:** 休みのアカウントの表示が、端末の時計や消した登録で実際と食い違わないようにする ([#1736](https://github.com/namu112358/factory-orchestrator/issues/1736)) ([6985a07](https://github.com/namu112358/factory-orchestrator/commit/6985a076747a5a665ef9fffe6aeee77ba7307f12))
+* **console:** 休みのアカウントの表示を、サーバーの時刻と今も使う口で決める ([6985a07](https://github.com/namu112358/factory-orchestrator/commit/6985a076747a5a665ef9fffe6aeee77ba7307f12)), closes [#1726](https://github.com/namu112358/factory-orchestrator/issues/1726)
+* **director:** 始まらずに終わった直しを、人が人待ちを解いたら頼み直す ([#1723](https://github.com/namu112358/factory-orchestrator/issues/1723)) ([c77c278](https://github.com/namu112358/factory-orchestrator/commit/c77c2788a112a5c33b288a208600ccb24c6472c4))
+* **director:** 覚えた門のチェックが欠けている間は、PR を Ready にしない ([#1719](https://github.com/namu112358/factory-orchestrator/issues/1719)) ([90b00b0](https://github.com/namu112358/factory-orchestrator/commit/90b00b0eb926b4009916f282f3ab5d209b4db890))
+* **dispatch:** 非公開のリポジトリで、PR を Ready にするトークンに Contents の書き込みを頼む ([#1751](https://github.com/namu112358/factory-orchestrator/issues/1751)) ([564727b](https://github.com/namu112358/factory-orchestrator/commit/564727bd332d5699fa23ba7b86d332a816bb1f87))
+* **github:** PR の頭の commit のチェックを、101 件目より後も読む ([#1716](https://github.com/namu112358/factory-orchestrator/issues/1716)) ([f844e6a](https://github.com/namu112358/factory-orchestrator/commit/f844e6a02fafdfa57ac898e88d64a8225db25548))
+* **jobs:** 人が見ながら変えるファイルの一覧に、全 Routine が取る手順（entry.md）を足す ([#1717](https://github.com/namu112358/factory-orchestrator/issues/1717)) ([e386921](https://github.com/namu112358/factory-orchestrator/commit/e386921b521df2dddab41e970b9dfe4d04446233))
+
 ## [0.26.0](https://github.com/namu112358/factory-orchestrator/compare/v0.25.0...v0.26.0) (2026-12-30)
 
 
