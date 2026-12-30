@@ -19,35 +19,27 @@ import {
   put,
   runHere,
   SCRIPTS,
+  setEnv,
   tempFolder,
   TEST,
 } from "./support/sample-repo.ts";
 
 const ROOT = resolve(import.meta.dirname, "../..");
-function setEnv(t: TestContext, values: Record<string, string>): void {
-  const before = Object.keys(values).map((name) => [name, process.env[name]] as const);
-  t.after(() => {
-    for (const [name, value] of before)
-      if (value === undefined) delete process.env[name];
-      else process.env[name] = value;
-  });
-  Object.assign(process.env, values);
-}
 
 /** 採点のテストにだけある文。解く回の作業場所に出てきてはいけない */
 const ANSWER_MARK = "ANSWER_ONLY";
-function placeSample(dir: string): { from: string; sample: Sample } {
+function placeSample(t: TestContext): { dir: string; from: string; sample: Sample } {
   const start = {
     "package.json": JSON.stringify({ type: "module", scripts: SCRIPTS }),
     "src/add.ts": adds("a - b"),
   };
-  const { from, before, after } = placeCommits(dir, start, {
+  const { dir, from, before, after } = placeCommits(t, start, {
     "src/add.ts": adds("a + b"),
     [TEST]: `// ${ANSWER_MARK}\nimport { add } from "../../src/add.ts";\nif (add(1, 2) !== 3) throw new Error("add");\n`,
   });
   const labels = ["effort:low"];
   const sample = { issue: 7, title: "題", body: "本文", labels, before, after, tests: [TEST] };
-  return { from, sample };
+  return { dir, from, sample };
 }
 
 /** Claude Code の代わり。モデルの名前ごとに違う終わり方をする。直す回は、commit・push・`/done` まで手順どおりに進む */
@@ -112,12 +104,11 @@ async function compare(
   models: string[],
   { minutes = 5, budget = 2, run = () => runHere }: Given = {},
 ) {
-  const dir = tempFolder(t);
+  const { dir, from, sample } = placeSample(t);
   const bin = join(dir, "fake");
   mkdirSync(bin);
   writeFileSync(join(bin, "claude"), FAKE_CLAUDE, { mode: 0o755 });
   setEnv(t, { PATH: `${bin}:${process.env["PATH"] ?? ""}`, GH_TOKEN: "x" });
-  const { from, sample } = placeSample(dir);
   const out = join(dir, "out");
   const runs = await runAll(jobsOf([sample], models, 1), {
     out,

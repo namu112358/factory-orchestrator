@@ -248,12 +248,12 @@ const CURL_BARE = new Set(
 /** `-sSX POST` のように、値を取らない旗を前に束ねた形をほどく（答えを変えない旗なので落とす） */
 const unbundled = (arg: string): string => arg.replace(/^-[sSfLikv]+(?=[A-Za-z]$)/u, "-");
 
-type Refusal = { status: number; error: string; reason?: string };
+type Refusal = { status: number; error: string; reason?: string | undefined };
 
 const unfit = (error: string, reason?: string): Refusal => ({
   status: 400,
   error,
-  ...(reason === undefined ? {} : { reason }),
+  reason,
 });
 
 /** split の中身は見ない（どの見本も分ける案を期待しない） */

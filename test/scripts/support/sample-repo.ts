@@ -17,6 +17,16 @@ export function tempFolder(t: TestContext): string {
   return dir;
 }
 
+export function setEnv(t: TestContext, values: Readonly<Record<string, string>>): void {
+  const before = Object.keys(values).map((name) => [name, process.env[name]] as const);
+  t.after(() => {
+    for (const [name, value] of before)
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+  });
+  Object.assign(process.env, values);
+}
+
 export function put(root: string, files: Files): void {
   for (const [path, text] of Object.entries(files)) {
     mkdirSync(dirname(join(root, path)), { recursive: true });
@@ -39,10 +49,11 @@ export function commit(repo: string, files: Files): string {
 }
 
 /** 見本の commit があるリポジトリ。fix は元の直し */
-export function placeCommits(dir: string, start: Files, fix: Files) {
+export function placeCommits(t: TestContext, start: Files, fix: Files) {
+  const dir = tempFolder(t);
   const from = join(dir, "from");
   execFileSync("/usr/bin/git", ["init", "--quiet", from]);
-  return { from, before: commit(from, start), after: commit(from, fix) };
+  return { dir, from, before: commit(from, start), after: commit(from, fix) };
 }
 
 export const TEST = "test/core/add.test.ts";

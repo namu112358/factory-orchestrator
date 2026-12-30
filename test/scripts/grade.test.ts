@@ -30,6 +30,7 @@ import {
   put,
   runHere as run,
   SCRIPTS,
+  setEnv,
   tempFolder,
   TEST,
 } from "./support/sample-repo.ts";
@@ -46,8 +47,7 @@ const START: Files = {
 type Setup = { dir: string; from: string; sample: Sample };
 
 function setup(t: TestContext, fix: Files, start: Files = START): Setup {
-  const dir = tempFolder(t);
-  const { from, before, after } = placeCommits(dir, start, fix);
+  const { dir, from, before, after } = placeCommits(t, start, fix);
   const sample = { issue: 1, title: "", body: "", labels: [], before, after, tests: [TEST] };
   return { dir, from, sample };
 }
@@ -244,14 +244,7 @@ describe("採点の隔離", () => {
 
   it("GitHub・Claude の認証と FACTORY_* を、bubblewrap にも中のコマンドにも渡さない", async (t) => {
     const dir = tempFolder(t);
-    for (const [name, value] of Object.entries(SECRETS)) {
-      const before = process.env[name];
-      t.after(() => {
-        if (before === undefined) delete process.env[name];
-        else process.env[name] = before;
-      });
-      process.env[name] = value;
-    }
+    setEnv(t, SECRETS);
     const sandboxed = await sandboxRun({ dir, timeoutMs: 10_000, bwrap: fakeBwrap(dir) });
     const { output } = await sandboxed(dir, ["true"]);
     assert.doesNotMatch(output, /GH_|GITHUB_|ANTHROPIC_|CLAUDE_|FACTORY_/u);
