@@ -280,7 +280,7 @@ describe("アカウントの切り替え", () => {
     adminApi()
       .on("GET /api/accounts/other/ports", portsAnswer({ repositories: [], ports: [] }))
       .on("GET /api/accounts/other/repositories", modesAnswer({ repositories: [] }));
-    await openAt("/history", { narrow: true });
+    await openAt("/connections", { narrow: true });
     const bar = within(await screen.findByRole("banner"));
     expect(bar.getByText("acme")).toBeTruthy();
     await userEvent.click(screen.getByRole("button", { name: "メニュー" }));
@@ -944,26 +944,7 @@ describe("起動用 API の登録と削除", () => {
   });
 });
 
-describe("切り替えの記録と GitHub App", () => {
-  it("だれが、何から何へ切り替えたかを出す。無ければ、無いと出す", async () => {
-    const api = adminApi();
-    await openAt("/history");
-    expect(await screen.findByText("まだ切り替えていません。")).toBeTruthy();
-    cleanup();
-    const change = {
-      repository: "Acme/app",
-      from_mode: "shadow",
-      to_mode: "live",
-      changed_by: "boss",
-      changed_at: 1_800_000_000_000,
-    };
-    api.on(`GET ${MODES}`, modesAnswer({ changes: [change] }));
-    await openAt("/history");
-    expect(await screen.findByText(/boss/u)).toBeTruthy();
-    expect(screen.getByText("shadow")).toBeTruthy();
-    expect(screen.getByText("running")).toBeTruthy();
-  });
-
+describe("GitHub App", () => {
   it("管理する人でなければ、URL を直に開いても App を作れない", async () => {
     adminApi().on("GET /api/apps", { admin: false, apps: [], installs: [] });
     await openAt("/apps");

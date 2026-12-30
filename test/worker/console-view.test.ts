@@ -20,6 +20,7 @@ beforeAll(prepareConsole);
 afterEach(cleanConsole);
 
 const MODES = "/api/accounts/acme/repositories";
+const TIMELINE = "/api/accounts/acme/timeline";
 const SECRET = "Acme/secret";
 
 /** 台帳に 2 つ（app・secret）。secret には、dev-a の口と、切り替えの記録がある */
@@ -51,7 +52,9 @@ afterEach(async () => {
 
 const texts = async (who: { token: string; cookie: string }): Promise<string> => {
   const answers = [];
-  const more = ["labels", "instructions", "status"].map((name) => `/api/accounts/acme/${name}`);
+  const more = ["labels", "instructions", "status", "timeline"].map(
+    (name) => `/api/accounts/acme/${name}`,
+  );
   for (const path of ["/", "/api/me", "/api/apps", PORTS, MODES, ...more]) {
     const response = await call(path, who);
     expect(response.status, path).toBe(200);
@@ -80,14 +83,16 @@ describe("見られるリポジトリ", () => {
       expect(ports.repositories, code).toEqual(["Acme/app", SECRET]);
       const modes = (await (await call(MODES, who)).json()) as {
         repositories: { repository: string }[];
-        changes: { repository: string }[];
       };
       expect(
         modes.repositories.map((r) => r.repository),
         code,
       ).toEqual(["Acme/app", SECRET]);
+      const timeline = (await (await call(TIMELINE, who)).json()) as {
+        items: { repository: string }[];
+      };
       expect(
-        modes.changes.map((c) => c.repository),
+        timeline.items.map((item) => item.repository),
         code,
       ).toEqual([SECRET]);
     }
