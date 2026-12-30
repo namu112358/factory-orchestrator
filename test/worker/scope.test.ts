@@ -143,6 +143,49 @@ describe("Merge Mode（行の値と Worker の値）", () => {
   });
 });
 
+describe("変えさせないファイル（PROTECTED_PATHS と、読めなかった印）", () => {
+  const given = { ...own, PROTECTED_PATHS: "WORKER.md" };
+  const seen = async (from: typeof given) => {
+    const scopes = await Promise.all([
+      scopeOfPrefix(from, null),
+      scopeFor(from, "owner/one"),
+      withOwnSettings(from),
+    ]);
+    return [...scopes, ...(await watchedScopes(from))].map((scoped) => {
+      const { PROTECTED_PATHS, unreadSettings } = scoped as Record<string, unknown>;
+      return [PROTECTED_PATHS, unreadSettings];
+    });
+  };
+  const same = (paths: string | undefined, unread: string | undefined) =>
+    Array.from({ length: 4 }, () => [paths, unread]);
+
+  it("どの入り口でも、行の値と、行を読めなかった印が同じ", async () => {
+    expect(await seen(given)).toEqual(same("WORKER.md", undefined));
+    await insert("owner/one", "live", JSON.stringify({ PROTECTED_PATHS: ".claude/" }));
+    expect(await seen(given)).toEqual(same(".claude/", undefined));
+    const save = (settings: string) =>
+      env.DB.prepare("UPDATE repositories SET settings = ?").bind(settings).run();
+    await save(JSON.stringify({ PROTECTED_PATHS: 1 }));
+    expect(await seen(given)).toEqual(same(undefined, "not-string"));
+    await save("{");
+    expect(await seen(given)).toEqual(same(undefined, "malformed"));
+  });
+
+  it("リポジトリの載っていない依頼でも、AI の回の PR を、行のブランチの形で見分ける", async () => {
+    await insert("owner/one", "live", JSON.stringify({ ISSUE_BRANCH: "ai/{issue}" }));
+    expect(await withOwnSettings(given)).toMatchObject({ ISSUE_BRANCH: "ai/{issue}" });
+  });
+
+  it("台帳を読めない間は、どの入り口でも、読めなかった印が付く", async () => {
+    const DB = {
+      prepare: () => {
+        throw new Error("D1_ERROR");
+      },
+    } as unknown as D1Database;
+    expect(await seen({ ...given, DB })).toEqual(same("WORKER.md", "unavailable"));
+  });
+});
+
 describe("repositoryOfMessage（依頼に載ったリポジトリ）", () => {
   it("文字列の repository だけを読む", () => {
     expect(repositoryOfMessage({ issue: 1, repository: "owner/two" })).toBe("owner/two");

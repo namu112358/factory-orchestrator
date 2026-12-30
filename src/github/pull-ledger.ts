@@ -162,7 +162,7 @@ export class PullLedger {
     known: { at: number | null } | undefined,
     issue: number | null,
   ): void {
-    if (!known || known.at === null || fact.updatedAt === null || fact.updatedAt >= known.at) {
+    if (known?.at == null || fact.updatedAt === null || fact.updatedAt >= known.at) {
       this.sql.exec(
         `INSERT INTO pulls (pr, issue, head_sha, open, at, head_ref, author, draft)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?)

@@ -50,8 +50,8 @@ const NO_ANSWER = "本体の Worker から結果が届きませんでした。�
 
 const PROBLEMS: Readonly<Record<string, string>> = {
   paused: "動かし方が「停止」なので、送れません",
-  "no-token": "Slack のトークンがまだありません。登録した直後なら、1 分ほど待ってください",
-  "no-target": "宛先がまだありません。登録した直後なら、1 分ほど待ってください",
+  "no-token": "Slack のトークンがまだありません",
+  "no-target": "宛先がまだありません",
   "bad-slack-users":
     "配るときに置いた SLACK_USERS の形が合わないので、DM は 1 通も送られません。直して配るか、ここで 1 人でも登録してください",
   unreachable: "Slack に届きませんでした。時間をおいてやり直してください",
@@ -64,8 +64,8 @@ const PROBLEMS: Readonly<Record<string, string>> = {
   running: NO_ANSWER,
 } satisfies Partial<Record<SlackTestResult, string>> & Record<string, string>;
 
-export const slackTestProblem = (result: string | undefined): string =>
-  result === undefined
-    ? NO_ANSWER
-    : ((Object.hasOwn(PROBLEMS, result) ? PROBLEMS[result] : undefined) ??
-      `Slack が断りました（${result}）`);
+export function slackTestProblem(result: string | undefined): string {
+  if (result === undefined) return NO_ANSWER;
+  const known = Object.hasOwn(PROBLEMS, result) ? PROBLEMS[result] : undefined;
+  return known ?? `Slack が断りました（${result}）`;
+}

@@ -15,9 +15,9 @@ describe("本体の Worker の App に要る権限", () => {
     ]);
     assert.deepEqual(missingAppPermissions({ contents: 1, pull_requests: "none" }), [
       "checks:read",
-      "contents:read",
       "issues:write",
       "pull_requests:write",
+      "contents:read",
     ]);
   });
 
@@ -27,6 +27,23 @@ describe("本体の Worker の App に要る権限", () => {
         assert.equal(APP_PERMISSIONS[name], level);
       }
     }
+  });
+
+  it("書くトークンに頼む権限は、使い道ごとに要るものだけにする", () => {
+    assert.deepEqual(WRITE_PERMISSIONS, {
+      issue: { issues: "write" },
+      labels: { issues: "write", pull_requests: "write" },
+      session: { issues: "write", pull_requests: "read" },
+      pull: { pull_requests: "write", contents: "read" },
+      assignee: { pull_requests: "write", contents: "read", issues: "read" },
+      evidence: { pull_requests: "write", contents: "read" },
+      approval: { checks: "write", contents: "read", pull_requests: "read" },
+      branch: { contents: "write", pull_requests: "write" },
+    });
+  });
+
+  it("App に求める Contents は、読むだけにする", () => {
+    assert.equal(APP_PERMISSIONS["contents"], "read");
   });
 
   it("管理画面から作る App（App Manifest）の権限は、要る権限を満たす", () => {

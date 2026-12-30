@@ -2,6 +2,7 @@ import {
   findWatched,
   OWN_DIRECTOR,
   repositoryEnv,
+  type UnreadSettings,
   type WatchedRepository,
 } from "./core/registry.ts";
 import { watchedRepositoriesOf } from "./registry.ts";
@@ -55,7 +56,7 @@ function withTaggedQueues<E extends Queues>(env: E, repository: string): E {
 
 /**
  * 対象のリポジトリの環境変数。行の無いリポジトリは、渡した env そのもの。台帳を読めない間は、行で慎重型を選んでいるかも
- * しれないので、Worker の値によらず慎重型にし、自分で列にも入れない
+ * しれないので、Worker の値によらず慎重型にし、自分で列にも入れない。変えさせないファイルも分からないことを、判定まで渡す
  */
 function scopedEnv<E extends ScopeEnv & Queues>(
   env: E,
@@ -64,7 +65,9 @@ function scopedEnv<E extends ScopeEnv & Queues>(
 ): Scoped<E> {
   if (watched.source === "registry")
     return withTaggedQueues(repositoryEnv(env, watched), watched.repository);
-  return unavailable ? { ...env, MERGE_MODE: "hitl", TRUNK_AUTO_MERGE: undefined } : env;
+  if (!unavailable) return env;
+  const unread = { unreadSettings: "unavailable" satisfies UnreadSettings };
+  return { ...env, MERGE_MODE: "hitl", TRUNK_AUTO_MERGE: undefined, ...unread };
 }
 
 /**
@@ -105,17 +108,25 @@ export async function scopeOfPrefix<E extends ScopeEnv & Queues>(
 
 /**
  * リポジトリの載っていない依頼（環境変数のリポジトリのもの）の環境変数。台帳を読めない間に積んだ依頼も載っていないので、
- * 行があれば、マージに関わる設定（Merge Mode・Trunk の 2 つと、それが読む MERGE_QUEUE_CHECK）だけは行の値にする。行で止めたリポジトリ（影も）では、列に入れない
+ * 行があれば、マージに関わる設定（Merge Mode・変えさせないファイルと、それを当てる PR を見分ける ISSUE_BRANCH・Trunk の 2 つと、それが読む MERGE_QUEUE_CHECK）だけは行の値にする。行で止めたリポジトリ（影も）では、列に入れない
  */
 export async function withOwnSettings<E extends ScopeEnv & Queues>(env: E): Promise<E> {
   const scoped = await scopeOfPrefix(env, null);
   if (typeof scoped === "string") return env;
-  const { MERGE_MODE, TRUNK_MERGE_PROTECTION, MERGE_QUEUE_CHECK, ...row } = scoped as Record<
-    string,
-    unknown
-  >;
+  const row = scoped as Record<string, unknown>;
+  const { MERGE_MODE, PROTECTED_PATHS, unreadSettings, ISSUE_BRANCH } = row;
+  const { TRUNK_MERGE_PROTECTION, MERGE_QUEUE_CHECK } = row;
   const TRUNK_AUTO_MERGE = row["DIRECTOR_MODE"] === "live" ? row["TRUNK_AUTO_MERGE"] : undefined;
-  return { ...env, MERGE_MODE, TRUNK_MERGE_PROTECTION, TRUNK_AUTO_MERGE, MERGE_QUEUE_CHECK };
+  return {
+    ...env,
+    MERGE_MODE,
+    PROTECTED_PATHS,
+    unreadSettings,
+    ISSUE_BRANCH,
+    TRUNK_MERGE_PROTECTION,
+    TRUNK_AUTO_MERGE,
+    MERGE_QUEUE_CHECK,
+  };
 }
 
 export type SkipRepository = (repository: string) => Promise<boolean>;

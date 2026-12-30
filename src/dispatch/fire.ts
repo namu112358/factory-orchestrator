@@ -14,12 +14,9 @@ import {
 } from "./core/dispatch.ts";
 import { portOf } from "./core/ports.ts";
 import { defaultDeps, type Deps, type FireDirector } from "./deps.ts";
-import { CALL_TIMEOUT_MS } from "./github-call.ts";
+import { postFire } from "./fire-call.ts";
 import { portBookOf } from "./ports.ts";
 import { withStoredPorts } from "./stored-ports.ts";
-
-/** `/fire` に付ける API の版 */
-const ANTHROPIC_VERSION = "2023-06-01";
 
 /**
  * 起動の依頼の受け手。オーケストレーターに始めてよいかを聞き、`/fire` を呼び、結果を渡す。
@@ -111,45 +108,34 @@ async function callFire(
     }
     return { kind: "error", retryable, calledAt, httpStatus: null };
   }
-  const { url, token } = target;
-  const headers: Record<string, string> = {
-    authorization: `Bearer ${token}`,
-    "anthropic-version": ANTHROPIC_VERSION,
-    "content-type": "application/json",
-  };
-  if (env.ROUTINE_FIRE_BETA) headers["anthropic-beta"] = env.ROUTINE_FIRE_BETA;
   const claimUrl = new URL(`${routePrefix(env)}/claim`, env.WORKER_PUBLIC_URL).href;
   let response: Response;
   try {
-    response = await d.fetch(url, {
-      method: "POST",
-      headers,
-      body: JSON.stringify({
-        text: fireText({
-          issue: request.issue,
-          run: request.run,
-          repository: repositoryOf(env),
-          claimUrl,
-          claimToken,
-        }),
-      }),
-      signal: AbortSignal.timeout(CALL_TIMEOUT_MS),
-    });
+    const { issue, run } = request;
+    const text = fireText({ issue, run, repository: repositoryOf(env), claimUrl, claimToken });
+    response = await postFire(env, d, target, text);
   } catch (error) {
     console.error("`/fire` を呼べませんでした", error);
     return { kind: "error", retryable: true, calledAt, httpStatus: null };
   }
+  return fireResultOf(response, { calledAt, now: d.now() });
+}
+
+async function fireResultOf(
+  response: Response,
+  { calledAt, now }: { calledAt: number; now: number },
+): Promise<FireResult> {
   const kind = classifyFireStatus(response.status);
   const httpStatus = response.status;
   // 上限に関わるヘッダーは、応答を受けたらどの結果でも残す（許可リストの名前だけ）
-  const rateLimit = fireRateLimit(response.headers, d.now());
+  const rateLimit = fireRateLimit(response.headers, now);
   if (kind === "fired") {
     const body: unknown = await response.json().catch(() => null);
     return { kind: "fired", ...parseFireResponse(body), calledAt, httpStatus, rateLimit };
   }
   await response.body?.cancel();
   if (kind === "rate-limited") {
-    const delaySeconds = retryAfterSeconds(response.headers.get("retry-after"), d.now());
+    const delaySeconds = retryAfterSeconds(response.headers.get("retry-after"), now);
     return { kind: "rate-limited", delaySeconds, calledAt, httpStatus, rateLimit };
   }
   console.error("`/fire` が失敗を返しました", response.status);

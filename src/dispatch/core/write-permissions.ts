@@ -2,6 +2,7 @@
  * オーケストレーターが GitHub に書くトークンに頼む権限（App のインストールのトークンを、使い道ごとに絞って作る）。App にも同じ権限を入れる
  * （App に無い権限を頼むと作れず、GITHUB_WRITE_TOKEN に倒れる）。
  * labels: 状態のラベルを写す。写す先には会話で進めた PR もあり、GitHub は PR のラベルを変えるのに Pull requests の書き込みも求める
+ * pull: PR を Ready にする・列に入れるコメントを書く。非公開のリポジトリでは、Contents を読めないと Ready が断られると見ている（GitHub の文書では確かめられていない。Issue #1679）
  * branch: PR のブランチに土台を取り込む（update-branch）。ブランチに commit が増えるので、Contents の書き込みも頼む
  * evidence: PR の Artifacts の証拠に印を書く。頭と土台を比べる（compare）ので、Contents を読む
  * session: 止まった会話の印を外す。非公開のリポジトリでは、PR を読めないと、Issue の timeline に PR からの参照が出ないおそれがある
@@ -12,7 +13,7 @@ export const WRITE_PERMISSIONS = {
   issue: { issues: "write" },
   labels: { issues: "write", pull_requests: "write" },
   session: { issues: "write", pull_requests: "read" },
-  pull: { pull_requests: "write" },
+  pull: { pull_requests: "write", contents: "read" },
   assignee: { pull_requests: "write", contents: "read", issues: "read" },
   evidence: { pull_requests: "write", contents: "read" },
   approval: { checks: "write", contents: "read", pull_requests: "read" },

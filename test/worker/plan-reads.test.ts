@@ -3,8 +3,11 @@ import { runInDurableObject } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { hourOf } from "../../src/d1/core/d1-pace.ts";
+import { forgetReadTokens } from "../../src/github/read-token.ts";
 import { publishIssues } from "../../src/telemetry/issue-snapshot.ts";
+import { testAppPem } from "./support/app-key.ts";
 import { clearRecords, Factory, HOUR, MIN, rows } from "./support/factory.ts";
+import { FAKE_INSTALLATION_TOKEN } from "./support/fake-github.ts";
 import { GO, label } from "./support/plan-flow.ts";
 
 const LIMIT = 5000;
@@ -14,6 +17,7 @@ beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
   // 時間帯の境目をまたいで、任意の上限の数えが替わらないように
   vi.setSystemTime(Date.UTC(2026, 11, 27, 18, 5, 0));
+  forgetReadTokens();
   await clearRecords();
 });
 
@@ -176,5 +180,98 @@ describe("GitHub の読みの残りで見直しを後に回す", () => {
     await f.advanceTo(nextHour);
     await f.settle();
     expect(await f.planOf(9710)).toMatchObject({ turn: "ai", run: 1 });
+  });
+});
+
+/** App の枠は余裕があり、個人のトークンの枠は尽きている（戻るのは個人のほうが早い） */
+async function appThenPersonal(): Promise<{ f: Factory; personalReset: number }> {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const f = await Factory.create("live");
+  f.extraVars = { GITHUB_APP_ID: "1", GITHUB_APP_PRIVATE_KEY: await testAppPem() };
+  const personalReset = f.now + 30 * MIN;
+  f.github.rateLimits.set(FAKE_INSTALLATION_TOKEN, {
+    limit: LIMIT,
+    remaining: 4000,
+    resetAt: f.now + 50 * MIN,
+  });
+  f.github.rateLimits.set("test-read-token", {
+    limit: LIMIT,
+    remaining: 0,
+    resetAt: personalReset,
+  });
+  await label(f, 9720, []);
+  await f.settle();
+  expect(await reviews(9720), "App のトークンで読めている").toBe(1);
+  // App のトークンを作れなくなり、個人のトークンに倒れる
+  forgetReadTokens();
+  f.github.installationStatus = 500;
+  await label(f, 9720, []);
+  await f.settle();
+  return { f, personalReset };
+}
+
+const readsOf = (f: Factory, token: string) =>
+  f.github.authorizations.filter((a) => a.authorization?.endsWith(` ${token}`)).length;
+
+describe("読みのトークンの出所ごとに残りを控える（Issue #1453）", () => {
+  it("App の控えに余裕があっても、個人のトークンの残りが尽きたら止まり、個人の枠が戻る時刻に動き出す", async () => {
+    const held = watchHeld();
+    const { f, personalReset } = await appThenPersonal();
+    await publishIssues(f.workerEnv(), { issueMeta: [], issueLabels: [] });
+    const spent = readsOf(f, "test-read-token");
+    await label(f, 9721, GO);
+    await f.settle();
+    await f.advanceTo(personalReset - 1);
+    expect(await reviews(9721)).toBe(0);
+    expect(readsOf(f, "test-read-token"), "確かめ直しに、個人の枠を使わない").toBe(spent);
+    expect(held(), "確かめ直すたびには出さず、動き出す時刻は個人の枠が戻る時刻").toEqual([
+      {
+        reason: "rate-limit",
+        until: new Date(personalReset).toISOString(),
+        remaining: 0,
+        limit: LIMIT,
+      },
+    ]);
+    f.github.rateLimits.set("test-read-token", {
+      limit: LIMIT,
+      remaining: LIMIT - 1,
+      resetAt: personalReset + HOUR,
+    });
+    await f.advanceTo(personalReset);
+    await f.settle();
+    expect(await f.planOf(9721)).toMatchObject({ turn: "ai", run: 1 });
+  });
+
+  it("個人のトークンの控えで止まっていても、App のトークンを作れるようになれば、新しい合図が無くても個人の枠が戻る前に動き出す", async () => {
+    watchHeld();
+    const { f, personalReset } = await appThenPersonal();
+    await publishIssues(f.workerEnv(), { issueMeta: [], issueLabels: [] });
+    await label(f, 9722, GO);
+    await f.settle();
+    expect(await reviews(9722)).toBe(0);
+    f.github.installationStatus = null;
+    await f.advance(6 * MIN);
+    await f.settle();
+    expect(f.now).toBeLessThan(personalReset);
+    expect(await f.planOf(9722)).toMatchObject({ turn: "ai", run: 1 });
+    expect(await stopped(), "管理画面の止まっている印も消える").toBeNull();
+  });
+
+  it("App の枠だけが尽きたら、個人のトークンに余裕があっても、App の枠が戻る時刻まで待つ", async () => {
+    watchHeld();
+    const f = await Factory.create("live");
+    f.extraVars = { GITHUB_APP_ID: "1", GITHUB_APP_PRIVATE_KEY: await testAppPem() };
+    const resetAt = f.now + 30 * MIN;
+    f.github.rateLimits.set(FAKE_INSTALLATION_TOKEN, { limit: LIMIT, remaining: 0, resetAt });
+    await label(f, 9723, []);
+    await f.settle();
+    await label(f, 9724, GO);
+    await f.settle();
+    await f.advanceTo(resetAt - 1);
+    expect(await reviews(9724)).toBe(0);
+    expect(readsOf(f, "test-read-token")).toBe(0);
+    await f.advanceTo(resetAt);
+    await f.settle();
+    expect(await reviews(9724)).toBeGreaterThan(0);
   });
 });

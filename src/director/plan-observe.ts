@@ -1,7 +1,7 @@
 import { login } from "../flow/core/person.ts";
 import { type Observed, type ObservedPull, readsCheck } from "../github/core/observe.ts";
 import type { PrFact } from "../github/core/pulls.ts";
-import type { RateLimit } from "../github/core/rate-limit.ts";
+import type { OnRateLimit } from "../github/core/rate-limit.ts";
 import {
   readAttendedPull,
   readObserved,
@@ -21,7 +21,7 @@ import { sessionActiveAt } from "./session-activity.ts";
 type Engine = {
   settings(): PlanSettings;
   load(issue: number): Ledger;
-  sawRateLimit(rate: RateLimit): void;
+  sawRateLimit: OnRateLimit;
 };
 
 /** 見直しが読む今の姿（Issue か、会話で進めた PR）。判定は github/core/observe.ts と github/core/attended.ts */
@@ -101,7 +101,7 @@ export class PlanObserve {
         touchSha: issueRow(host.sql, issue)?.touch_sha ?? null,
         askAuthor: this.askAuthor(issue),
         wantLinked: linkedWant(this.engine.load(issue)),
-        onRateLimit: (rate) => this.engine.sawRateLimit(rate),
+        onRateLimit: (rate, source) => this.engine.sawRateLimit(rate, source),
       },
     );
   }
@@ -111,7 +111,7 @@ export class PlanObserve {
     const { host } = this;
     const read = await readAttendedPull(host.env() as unknown as ReadEnv, pr, host.naming(), {
       fetcher: (input, init) => host.githubFetch(input, init),
-      onRateLimit: (rate) => this.engine.sawRateLimit(rate),
+      onRateLimit: (rate, source) => this.engine.sawRateLimit(rate, source),
       wasReady: (sha) => this.pulls.wasReady(pr, sha),
       isWriter: (name) => host.isWriter(name),
     });

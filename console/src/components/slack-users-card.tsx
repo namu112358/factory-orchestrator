@@ -14,7 +14,7 @@ const ID_HINT = "U0123ABCD";
 export function SlackUsersCard({ account }: Readonly<{ account: string }>) {
   const { data, error } = useQuery(slackUsersQuery(account));
   if (data === undefined) return <QueryErrorNote error={error} />;
-  const { login, admin, users, placed } = data;
+  const { login, admin, broken, users, placed } = data;
   const others = [...new Set([...users, ...placed].map((user) => user.login))]
     .filter((name) => name !== login)
     .toSorted((a, b) => a.localeCompare(b));
@@ -35,6 +35,12 @@ export function SlackUsersCard({ account }: Readonly<{ account: string }>) {
       error={error}
     >
       <div className="grid gap-6">
+        {broken && (
+          <p className="text-warning-text">
+            配るときに置いた対応（SLACK_USERS）に、形の合わない組があるので、DM
+            が止まっています。だれか 1 人をここで登録すると、形の合う組と登録で動きます。
+          </p>
+        )}
         <div className="grid gap-3">
           {target(login, `自分（${login}）`)}
           <SlackTest account={account} repository={null} label="自分にテスト送信" />

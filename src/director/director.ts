@@ -655,6 +655,11 @@ export class Director extends DurableObject<Env> {
     return this.written((now) => this.claims.claim(input, issued, now));
   }
 
+  /** 止めている間に届いた `/claim` を記録だけする（回は取らせない） */
+  notePausedClaim(input: ClaimInput & { launch?: ArrayBuffer }): Promise<void> {
+    return this.written((now) => this.claims.notePaused(input, now));
+  }
+
   /** 起動したセッションが、宛先が合わないので回を取らずに終えた（`POST /refuse`） */
   refuse(input: Refusal): Promise<RefuseResult> {
     return this.written((now) => {
@@ -695,7 +700,10 @@ export class Director extends DurableObject<Env> {
       this.scope.env as unknown as ReadEnv,
       login,
       (input, init) => this.githubFetch(input, init),
-      { timeoutMs: READ_TIMEOUT_MS, onRateLimit: (rate) => this.planner.sawRateLimit(rate) },
+      {
+        timeoutMs: READ_TIMEOUT_MS,
+        onRateLimit: (rate, source) => this.planner.sawRateLimit(rate, source),
+      },
     );
     if (writer !== null) await this.rememberPermission(login, writer);
     return { writer, asked: true };

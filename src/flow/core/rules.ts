@@ -161,11 +161,11 @@ export const JUDGE_CHECK_NAMES: readonly string[] = ["risk-classify"];
 /**
  * PR の題と本文だけを読むチェック。直しても commit が替わらないので、ほかの失敗と見分ける（director/core/reassess.ts の fixNext）
  */
-export const BODY_CHECKS: readonly string[] = ["pr-title", "issue-link"];
+export const BODY_CHECKS: readonly string[] = [TITLE_CHECK_NAME, "issue-link"];
 
 /**
  * AI が作った PR の作者。オーケストレーターが PR を作る GitHub App の bot。環境変数で替えられる既定（core/naming.ts）。
- * Mergify が自分で列に入れるのは、この作者の PR と持ち主の PR だけ（持ち主の PR は owner の列に入る）。
+ * Mergify が列に入れるのは、この作者の PR と版の PR だけ（人の名義の PR は、必須チェックで止める）。
  * `.mergify.yml` の `author=` を、これに合わせる（test/core/harden.test.ts が確かめる）。Mergify の設定は変数を読めないので、両方に書く。
  */
 export const ROUTINE_PR_AUTHOR = "n-factory-orchestrator[bot]";

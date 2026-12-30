@@ -14,19 +14,27 @@ const requestSchema = record({ id: v.pipe(v.string(), v.uuid()) });
 
 export type AskedTest = { repository: string | null; login: string | null };
 
-type Test = {
-  service: Service;
-  now: number;
+export type TestEdge<E> = {
   notFound: () => Response;
-  /** 結果の言葉を返す */
-  run: (asked: AskedTest) => Promise<string>;
+  /** 登録した設定を読み直す。読めなければ、断る答え */
+  reread: () => Promise<E | Response>;
 };
 
-/** 頼みは 1 度だけ受ける。知らない・もう受けた・古い・ほかのリポジトリの頼みは、見つからないと答える */
-export async function answerTest(
+type Test<E> = TestEdge<E> & {
+  service: Service;
+  now: number;
+  /** 結果の言葉を返す */
+  run: (asked: AskedTest, env: E) => Promise<string>;
+};
+
+/**
+ * 頼みは 1 度だけ受ける。知らない・もう受けた・古い・ほかのリポジトリの頼みは、見つからないと答える。登録したばかりの
+ * 設定で試すために読み直すのは、頼みを受けた後だけ（鍵の無い口なので、知らない要求のたびには読まない）
+ */
+export async function answerTest<E>(
   request: Request,
   env: { DB: D1Database; GITHUB_REPOSITORY?: string },
-  { service, now, notFound, run }: Test,
+  { service, now, notFound, reread, run }: Test<E>,
 ): Promise<Response> {
   const read = v.safeParse(requestSchema, await request.json().catch(() => null));
   if (!read.success) return notFound();
@@ -40,7 +48,9 @@ export async function answerTest(
     .bind(id, service, now - START_MS, (env.GITHUB_REPOSITORY ?? "").trim().toLowerCase())
     .first<AskedTest>();
   if (asked === null) return notFound();
-  const result = await run(asked);
+  const current = await reread();
+  if (current instanceof Response) return current;
+  const result = await run(asked, current);
   await env.DB.prepare("UPDATE connection_tests SET result = ? WHERE id = ?")
     .bind(result, id)
     .run();

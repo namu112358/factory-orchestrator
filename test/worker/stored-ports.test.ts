@@ -282,7 +282,9 @@ describe("管理画面に渡す公開鍵と様子を D1 に置く", () => {
       claim_key: true,
       otlp_key: true,
       slack_env: false,
+      axiom_env: false,
       slack_users: {},
+      slack_users_broken: false,
       port_key: true,
       default_port: false,
       default_ports: false,
@@ -318,5 +320,22 @@ describe("管理画面に渡す公開鍵と様子を D1 に置く", () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     await publishToConsole(await app("{}"), owner("Acme"), 100);
     expect((await factsOf())["port_key"]).toBe(false);
+  });
+
+  it("Axiom は、本体の Worker が実際に送れる形の値がそろっているかを様子に入れる", async () => {
+    const key = await newKey();
+    const values = {
+      ...(await app(key.privateJwk)),
+      AXIOM_TOKEN: "from-env",
+      AXIOM_DOMAIN: "axiom.invalid",
+      AXIOM_DATASET_LOGS: "logs",
+      AXIOM_DATASET_TRACES: "traces",
+      AXIOM_DATASET_METRICS: "metrics",
+    };
+    await publishToConsole(values, owner("Acme"), 100);
+    expect((await factsOf())["axiom_env"]).toBe(true);
+    const wrong = { ...values, AXIOM_DOMAIN: "https://axiom.invalid" };
+    await publishToConsole(wrong, owner("Acme"), 200);
+    expect((await factsOf())["axiom_env"]).toBe(false);
   });
 });
