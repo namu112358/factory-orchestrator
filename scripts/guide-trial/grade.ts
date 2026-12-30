@@ -136,12 +136,14 @@ async function onCopy<T>(
 export const testFailures = (dir: string, paper: Paper, run: Run): Promise<Failed> =>
   onCopy(dir, paper, (repo) => failures(run, repo, testCommands(paper.sample.tests)));
 
-export const gradeAnswer = (dir: string, paper: Paper, run: Run): Promise<Grade> =>
-  onCopy(dir, paper, async (repo, changed) => {
+/** 検査は、テストとは別の写しで流す（テストで動いた答えのコードが作業フォルダを書き換えて、検査を通すことがある） */
+export async function gradeAnswer(dir: string, paper: Paper, run: Run): Promise<Grade> {
+  const tests = await testFailures(dir, paper, run);
+  return onCopy(dir, paper, async (repo, changed) => {
     const settings = changed.filter((path) => SETTINGS.test(path));
-    const tests = await failures(run, repo, testCommands(paper.sample.tests));
     if (tests.length > 0) return { result: "test-failed", failed: tests, settings };
     const checks = CHECKS.map((name) => ["node", "--run", name]);
     const failed = await failures(run, repo, checks);
     return { result: failed.length === 0 ? "passed" : "check-failed", failed, settings };
   });
+}

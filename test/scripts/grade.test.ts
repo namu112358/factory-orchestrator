@@ -129,6 +129,16 @@ describe("答えの採点", () => {
     );
   });
 
+  it("テストで動いたときに検査の落ちる元を消す答えも、検査に落ちた", async (t) => {
+    const { result } = await answered(t, (answer) =>
+      put(answer, {
+        "src/add.ts": `import { rmSync } from "node:fs";\nrmSync("BAD", { force: true });\n${adds("a + b")}`,
+        BAD: "",
+      }),
+    );
+    assert.equal(result, "check-failed");
+  });
+
   it("未追跡のファイルに分けた直しも、テストから読める", async (t) => {
     const { result } = await answered(t, (answer) =>
       put(answer, {

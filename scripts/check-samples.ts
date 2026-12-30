@@ -4,7 +4,7 @@
  *
  *   node --experimental-strip-types --no-warnings scripts/check-samples.ts [--issue 1664]
  *
- * Linux と bubblewrap が要る。1 件に数分かかる（4 つの検査を全部流すため）。
+ * Linux・bubblewrap・Node 26 以上が要る。1 件に数分かかる（4 つの検査を全部流すため）。
  */
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
@@ -28,6 +28,8 @@ const ROOT = resolve(import.meta.dirname, "..");
 export const SAMPLES = join(import.meta.dirname, "guide-trial", "implement");
 const REPOSITORY = "example-owner/example-repo";
 const TIMEOUT_MS = 20 * 60_000;
+/** package.json の engines。古い Node ではこのリポジトリのテストが落ち、見本のせいに見える */
+const NODE_MAJOR = 26;
 
 /** 元の PR の中身を、答えの作業フォルダと同じ形に置く */
 function placeFix(dir: string, from: string, { after }: Sample): string {
@@ -85,6 +87,8 @@ async function checkSample(sample: Sample): Promise<boolean> {
 }
 
 async function main(args: string[]): Promise<void> {
+  if (Number.parseInt(process.versions.node, 10) < NODE_MAJOR)
+    throw new Error(`Node ${NODE_MAJOR} 以上で流す（今は ${process.versions.node}）`);
   const { values } = readArgs(
     { args, options: { issue: { type: "string", multiple: true, default: [] } } },
     USAGE,
