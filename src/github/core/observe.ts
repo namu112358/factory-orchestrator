@@ -62,7 +62,8 @@ type FieldValues = Readonly<Record<string, string | number | null>>;
  * bodyOnly: 落ちた CI・門のチェックが、題と本文のチェック（BODY_CHECKS）だけ（ci のまとめは内訳を持たないので、別に持つ）。
  * attended: 会話で進めた PR（attended.ts）。土台との衝突だけを直す。quietAt は会話が手を離したと見る時刻（衝突しているときだけ、
  * オーケストレーターが入れる）。outside: 直しを受け持てない PR（向き先が土台でないなど。直しの途中で積み直されることもある）。
- * ready: Ready にしてよい draft（検査とレビューが通った。読まなければ無い）
+ * ready: Ready にしてよい draft（検査とレビューが通り、門のチェックが欠けていない。読まなければ無い）。会話で進めた PR の
+ * gateMissing は、検査とレビューが通ったときだけ入れる
  */
 export type ObservedPull = {
   number: number;
@@ -544,8 +545,8 @@ export function needsReopenRead(
 
 /**
  * 土台より遅れているかを読むか。列から外れた・門のチェックが付かない AI が作った PR を、土台の取り込みで動かすか決めるのにだけ使う
- * （director/core/requeue.ts）ので、開いた draft でない PR が列から外れた・門のチェックが欠け、チェックが通り、衝突していない
- * （計算中でもない）ときだけ読む。
+ * （director/core/requeue.ts）ので、開いた PR が列から外れた（draft でないときだけ）・門のチェックが欠け、チェックが通り、
+ * 衝突していない（計算中でもない）ときだけ読む。
  * `GET /pulls/{n}` の `mergeable_state` は、土台に追いつくことを求める保護の規則が無いリポジトリでは、遅れていても `clean` を
  * 返す（本物の PR #464 で確かめた）ので、比べる答え（`GET /compare/{土台}...{頭}`）の behind_by で読む
  */
@@ -554,7 +555,13 @@ export function needsBehindRead(pull: ObservedPull | null): pull is ObservedPull
 }
 
 const stuckOpen = (pull: ObservedPull): boolean =>
-  pull.state === "open" && !pull.draft && (pull.queueLeft || (pull.gateMissing?.length ?? 0) > 0);
+  pull.state === "open" && (leftQueue(pull) || gatesMissing(pull));
+
+/** 列から外れた扱いは、Ready の後だけ */
+const leftQueue = (pull: ObservedPull): boolean => pull.queueLeft && !pull.draft;
+
+/** そのリポジトリで付くはずの門のチェックが、頭の commit に欠けている */
+export const gatesMissing = (pull: ObservedPull): boolean => (pull.gateMissing?.length ?? 0) > 0;
 
 const movable = (pull: ObservedPull): boolean => checksPassed(pull) && unconflicted(pull);
 

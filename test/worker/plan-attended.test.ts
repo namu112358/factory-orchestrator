@@ -10,10 +10,10 @@ import { ATTENDED_QUIET_MS } from "../../src/director/core/attended.ts";
 import type { Director } from "../../src/director/director.ts";
 import { BASE_MOVED_DELAY_MS } from "../../src/director/plan.ts";
 import type { ReadyRequest } from "../../src/dispatch/core/dispatch.ts";
-import { ROUTINE_PR_AUTHOR } from "../../src/flow/core/rules.ts";
+import { GATE_CHECKS, ROUTINE_PR_AUTHOR } from "../../src/flow/core/rules.ts";
 import { clearRecords, count, Factory, pullRequest } from "./support/factory.ts";
 import { FAKE_REPOSITORY, type FakePull } from "./support/fake-github.ts";
-import { checks, fires, SHA } from "./support/plan-flow.ts";
+import { approvable, checks, fires, poke, SHA } from "./support/plan-flow.ts";
 
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
@@ -440,5 +440,115 @@ describe("会話で進めた draft の PR の検査が通った", () => {
     await deliver(f, pull);
     await passes(f, pull, 72_061);
     expect(pull.draft, "新しい頭").toBe(false);
+  });
+});
+
+describe("会話で進めた draft の PR に、覚えた門のチェックが付かない", () => {
+  const HOUR = 60 * 60_000;
+  const TELL = 3.75 * HOUR;
+
+  /** 頭の commit の検査とレビューが今通った。gate なら門も全部付いた */
+  function green(f: Factory, sha: string, gate: boolean): void {
+    checks(f, sha, "success");
+    const at = new Date(f.now).toISOString();
+    const gates = GATE_CHECKS.map((g) => ({
+      name: g.name,
+      status: "completed",
+      conclusion: "success",
+      app: { slug: g.appSlug },
+    }));
+    const passed = f.github.checks.get(sha) ?? [];
+    f.github.checks.set(
+      sha,
+      [...passed, ...(gate ? gates : [])].map((c) => ({ ...c, completed_at: at })),
+    );
+  }
+
+  /** Issue のブランチの PR に門が付いたのを見て覚える */
+  async function learned(f: Factory, issue: number): Promise<void> {
+    await approvable(f, issue);
+    green(f, SHA(issue), true);
+    await poke(f, issue);
+    await f.settle();
+  }
+
+  const review = async (f: Factory, pull: FakePull) => {
+    await deliver(f, pull);
+    await f.settle();
+  };
+  const told = (pr: number) =>
+    count(
+      `SELECT COUNT(*) AS n FROM plan_shadow WHERE issue = ${pr} AND actions LIKE '%"type":"wait"%'`,
+    );
+  /** 頭を替える書き込み */
+  const moves = (f: Factory, pr: number) =>
+    f.github.writes.filter((w) => w.path.includes(`/pulls/${pr}/`) || w.path.includes("/git/"));
+
+  it("期限の時刻に、合図が無くても 1 回だけ人待ちにする。頭は替えず、付けば解けて Ready になる", async () => {
+    const f = await Factory.create("live");
+    await learned(f, 7301);
+    const pull = await opened(f, 7302, { draft: true });
+    green(f, pull.sha, false);
+    await review(f, pull);
+    expect(await f.planOf(7302)).toMatchObject({ phase: "human-driven", wait: null });
+    await f.advance(TELL - 60_000);
+    await f.settle();
+    expect([await told(7302), pull.draft]).toEqual([0, true]);
+    await f.advance(60_000);
+    await f.settle();
+    expect(await f.planOf(7302)).toMatchObject({ phase: "human-wait", wait: "gate-missing" });
+    expect(f.github.labelsOf(7302)).toEqual(["state:needs-help"]);
+
+    pull.sha = SHA(73_020);
+    green(f, pull.sha, false);
+    await review(f, pull);
+    await f.advance(TELL + HOUR);
+    await f.cron();
+    await f.settle();
+    expect(await f.planOf(7302)).toMatchObject({ phase: "human-wait", wait: "gate-missing" });
+    expect(await told(7302)).toBe(1);
+    expect(moves(f, 7302)).toEqual([]);
+
+    green(f, pull.sha, true);
+    await review(f, pull);
+    expect(await f.planOf(7302)).toMatchObject({ phase: "human-driven", wait: null });
+    expect([pull.draft, f.github.labelsOf(7302)]).toEqual([false, []]);
+  });
+
+  it("next:human の間は知らせず、台帳にも載せない", async () => {
+    const f = await Factory.create("live");
+    await learned(f, 7303);
+    const pull = await opened(f, 7304, { draft: true });
+    f.github.labels.set(7304, new Set(["next:human"]));
+    green(f, pull.sha, false);
+    await review(f, pull);
+    await f.advance(TELL + HOUR);
+    await f.cron();
+    await f.settle();
+    expect(await f.planOf(7304)).toBeUndefined();
+    expect(pull.draft).toBe(true);
+  });
+
+  it("人待ちの間に土台と衝突したら、直しの回に進む", async () => {
+    const f = await Factory.create("live");
+    await learned(f, 7305);
+    const pull = await opened(f, 7306, { draft: true });
+    green(f, pull.sha, false);
+    await review(f, pull);
+    await f.advance(TELL);
+    await f.settle();
+    expect(await f.planOf(7306)).toMatchObject({ wait: "gate-missing" });
+    conflicts(pull, true);
+    await baseMoves(f);
+    expect(fires(f, 7306)).toHaveLength(1);
+    expect(f.github.labelsOf(7306)).not.toContain("state:needs-help");
+  });
+
+  it("覚えていない門は待たず、すぐ Ready にする", async () => {
+    const f = await Factory.create("live");
+    const pull = await opened(f, 7307, { draft: true });
+    green(f, pull.sha, false);
+    await review(f, pull);
+    expect(pull.draft).toBe(false);
   });
 });
