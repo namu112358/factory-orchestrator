@@ -33,7 +33,7 @@
  *   `issue_url` は、置いた `repository`（無ければ呼ばれたリポジトリ）のその Issue）
  * - `GET /repos/{owner}/{repo}/pulls`: PR（`pulls` に置いたもの）
  * - `GET /repos/{owner}/{repo}/pulls/{n}`: 1 つの PR（知らない番号は 404。土台との衝突 `mergeable`・`mergeable_state` はここだけ）
- * - `GET /repos/{owner}/{repo}/commits/{ref}/check-runs`: チェック（`checks` に ref（SHA かブランチの名前）で置いたもの。無ければ空）
+ * - `GET /repos/{owner}/{repo}/commits/{ref}/check-runs`: チェック（`checks` に ref（SHA かブランチの名前）で置いたもの。無ければ空。ページの分け方は出来事と同じ）
  * - `GET /repos/{owner}/{repo}/compare/{base}...{head}`: 頭が head の PR の `behindBy`（無ければ 0）を behind_by に返す
  * - `GET /repos/{owner}/{repo}/pulls/{n}/reviews`: レビュー（`reviews` に置いたもの。無ければ空）
  * - `GET /repos/{owner}/{repo}/pulls/{n}/files`: 変更ファイル（`files` に置いたもの。無ければ空）
@@ -703,7 +703,7 @@ export class FakeGithub {
       this.pullPartRead(path) ??
       this.repositoryRead(path, query, url) ??
       this.appRead(pathname, path, query, url) ??
-      this.commitRead(path) ??
+      this.commitRead(path, query, url) ??
       Response.json({ message: "Not Found" }, { status: 404 })
     );
   }
@@ -755,7 +755,7 @@ export class FakeGithub {
     const labels = /^\/issues\/(\d+)\/labels$/u.exec(path);
     if (labels) return Response.json(this.labelsOf(Number(labels[1])).map((name) => ({ name })));
     const events = /^\/issues\/(\d+)\/events$/u.exec(path);
-    if (events) return eventPage(this.events.get(Number(events[1])) ?? [], query, url);
+    if (events) return pageOf(this.events.get(Number(events[1])) ?? [], query, url);
     const below =
       /^\/issues\/(\d+)\/(parent|comments|timeline|sub_issues|dependencies\/blocked_by)$/u.exec(
         path,
@@ -841,14 +841,16 @@ export class FakeGithub {
   }
 
   /** 頭の commit のチェックと、土台と比べた答え */
-  private commitRead(path: string): Response | null {
+  private commitRead(path: string, query: URLSearchParams, url?: URL): Response | null {
     const compare = /^\/compare\/[^/]+\.\.\.([0-9a-f]+)$/u.exec(path);
     if (compare) {
       const found = this.pulls.find((p) => p.sha === compare[1]);
       return Response.json({ status: "diverged", behind_by: found?.behindBy ?? 0, ahead_by: 1 });
     }
     const checks = /^\/commits\/([^/]+)\/check-runs$/u.exec(path);
-    return checks ? Response.json({ check_runs: this.checks.get(checks[1]) ?? [] }) : null;
+    if (!checks) return null;
+    const all = this.checks.get(checks[1]) ?? [];
+    return pageOf(all, query, url, (rows) => ({ check_runs: rows }));
   }
 }
 
@@ -871,8 +873,13 @@ function failedOr(status: number | null, answer: () => Response): Response {
   return status === null ? answer() : Response.json({ message: "failed" }, { status });
 }
 
-/** 出来事の一覧の 1 ページ。次のページがあれば、本物と同じに `Link` に `rel="next"`・`rel="last"` を付ける */
-function eventPage(all: unknown[], query: URLSearchParams, url?: URL): Response {
+/** 一覧の 1 ページ。次のページがあれば、本物と同じに `Link` に `rel="next"`・`rel="last"` を付ける */
+function pageOf(
+  all: unknown[],
+  query: URLSearchParams,
+  url?: URL,
+  body: (rows: unknown[]) => unknown = (rows) => rows,
+): Response {
   const perPage = Number(query.get("per_page") ?? 30);
   const page = Number(query.get("page") ?? 1);
   const pages = Math.max(1, Math.ceil(all.length / perPage));
@@ -885,7 +892,7 @@ function eventPage(all: unknown[], query: URLSearchParams, url?: URL): Response 
     };
     headers.set("link", `<${at(page + 1)}>; rel="next", <${at(pages)}>; rel="last"`);
   }
-  return Response.json(all.slice((page - 1) * perPage, page * perPage), { headers });
+  return Response.json(body(all.slice((page - 1) * perPage, page * perPage)), { headers });
 }
 
 /** 配達の一覧の 1 ページ。次のページがあれば、本物と同じに `Link` の `rel="next"` に cursor を付ける */

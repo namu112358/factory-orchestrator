@@ -206,6 +206,58 @@ describe("オーケストレーターの見直しが、PR のチェックとレ�
   });
 });
 
+describe("頭の commit のチェックが 100 件を超えるとき", () => {
+  const run = (name: string, conclusion: string, at: string) => ({
+    name,
+    status: "completed",
+    conclusion,
+    started_at: at,
+  });
+
+  /** 通った PR のチェックを足して total 件にし、最後の 1 件を、流し直して落ちた CI のチェックにする */
+  function manyChecks(total: number): FakeGithub {
+    const g = passedPull();
+    const runs = g.checks.get(SHA) ?? [];
+    while (runs.length < total - 1)
+      runs.push(run(`job-${runs.length}`, "success", "2026-12-16T00:00:00Z"));
+    runs.push(run("check", "failure", "2026-12-16T01:00:00Z"));
+    return g;
+  }
+
+  const checkPages = (g: FakeGithub) =>
+    g.queries
+      .filter((q) => q.path.endsWith("/check-runs"))
+      .map((q) => new URLSearchParams(q.query).get("page"));
+
+  it.each([
+    [100, [null]],
+    [101, [null, "2"]],
+    [201, [null, "2", "3"]],
+  ])("%i 件なら全部のページを読み、後ろの落ちた CI を数える", async (total, pages) => {
+    const g = manyChecks(total);
+    const read = await readObserved(ENV, ISSUE, DEFAULT_NAMING, g.fetch);
+    expect(checkPages(g)).toEqual(pages);
+    expect(read).toMatchObject({ outcome: "ok", calls: g.calls.length });
+    expect(read.observed?.pull).toMatchObject({ ci: { state: "failure" } });
+  });
+
+  it("2 ページめを読めなければ、読めた分で決めずに failed", async () => {
+    const g = manyChecks(101);
+    const fetcher = (input: RequestInfo | URL, init?: RequestInit): Promise<Response> =>
+      new URL(String(input)).searchParams.get("page") === "2"
+        ? Promise.resolve(Response.json({ message: "boom" }, { status: 500 }))
+        : g.fetch(input, init);
+    const read = await readObserved(ENV, ISSUE, DEFAULT_NAMING, fetcher);
+    // Issue・PR の一覧・チェックの 2 ページ
+    expect(read).toMatchObject({
+      outcome: "failed",
+      detail: "GitHub の API が 500 を返しました（check-runs）",
+      calls: 4,
+      observed: null,
+    });
+  });
+});
+
 describe("オーケストレーターの見直しの読みの誤りの種類", () => {
   it.each([
     [404, {}, "not-found"],
