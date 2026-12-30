@@ -60,8 +60,8 @@ async function requestLabels(env: InstallationEnv, added: readonly string[]): Pr
 
 /**
  * 個人のアカウントに入れたリポジトリを、ログイン中の持ち主の控え（管理画面の console_views）に足し、読み込み直すだけで出るようにする。
- * 個人のアカウントの控えは本人しか持てず、本人は自分のリポジトリを必ず見られて Admin でもあるので、GitHub に聞かずに足せる
- * （組織では、だれが見られるかが分からないので足さない。初めて App を入れたアカウントには控えの行が無く、足せない）。
+ * 足すのは、間柄が本人（self）の控えだけ。本人は自分のリポジトリを必ず見られて Admin でもあるので、GitHub に聞かずに足せる
+ * （コラボレーターと組織では、だれが見られるかが分からないので足さない。初めて App を入れたアカウントには控えの行が無く、足せない）。
  * 書けなくても台帳の行は残す（ログインし直せば出る）
  */
 async function showToOwner(
@@ -83,7 +83,7 @@ async function showToOwner(
              SELECT json_group_array(value) FROM (
                SELECT value FROM json_each(console_views.admin_repositories)
                UNION SELECT lower(value) FROM json_each(?2)))
-         WHERE account = ?1`,
+         WHERE account = ?1 AND relation = 'self'`,
       )
       .bind(person, JSON.stringify(own))
       .run();

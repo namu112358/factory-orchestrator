@@ -1,0 +1,181 @@
+/**
+ * 個人のアカウントのコラボレーターが、招待されたリポジトリの、自分の起動用 API と自分の数だけを扱えること
+ */
+import { env } from "cloudflare:workers";
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+
+import {
+  type Call,
+  call,
+  cleanConsole,
+  consoleEnv,
+  NOW,
+  PORTS,
+  port,
+  prepareConsole,
+  REPOSITORY,
+  seed,
+  signIn,
+} from "./support/console.ts";
+
+const HIDDEN = "Acme/secret";
+const OWN_LIMITS = "/api/accounts/acme/own-limits";
+const MINUTE = 60 * 1000;
+
+beforeAll(prepareConsole);
+beforeEach(async () => {
+  await seed();
+  await env.DB.prepare(
+    "INSERT INTO repositories (repository, mode, settings, updated_at) VALUES (?, 'shadow', '{}', 0)",
+  )
+    .bind(HIDDEN)
+    .run();
+});
+afterEach(async () => {
+  await cleanConsole();
+  await env.DB.prepare("DELETE FROM repositories WHERE repository = ?").bind(HIDDEN).run();
+  await env.DB.exec("DELETE FROM owner_limits");
+});
+
+const send = async (who: Call, method: string, path: string, body: unknown) => {
+  const answer = await call(path, { ...who, method, body });
+  return { status: answer.status, body: await answer.json() };
+};
+const accounts = async (who: Call) =>
+  ((await (await call("/api/me", who)).json()) as { accounts: string[] }).accounts;
+
+describe("個人のアカウントに入れる人", () => {
+  it("コラボレーターは入れて、書き込めるリポジトリだけが見える", async () => {
+    const helper = await signIn("code-helper");
+    expect(await accounts(helper)).toEqual(["acme", "helper"]);
+    expect(await (await call(PORTS, helper)).json()).toMatchObject({ repositories: [REPOSITORY] });
+  });
+
+  it("書き込めるリポジトリの無い人（公開のリポジトリを読めるだけの人）は入れない", async () => {
+    const reader = await signIn("code-helper-reads");
+    expect(await accounts(reader)).toEqual(["helper"]);
+    expect((await call(PORTS, reader)).status).toBe(403);
+    expect((await send(reader, "PUT", PORTS, port())).status).toBe(403);
+  });
+});
+
+describe("コラボレーターができること", () => {
+  it("自分の起動用 API を登録・名前の変更・削除でき、自分の数を選べる", async () => {
+    const helper = await signIn("code-helper");
+    const place = { repository: "acme/app", kind: "", slot: 0 };
+    expect((await send(helper, "PUT", PORTS, port())).status).toBe(200);
+    const kept = await env.DB.prepare("SELECT account, login, repository FROM fire_ports").all();
+    expect(kept.results).toEqual([{ account: "acme", login: "helper", repository: "acme/app" }]);
+    expect((await send(helper, "PATCH", PORTS, { ...place, label: "main" })).status).toBe(200);
+    const limit = { kind: "implement", limit: 2, shown: { own: null, shared: null } };
+    const chosen = await send(helper, "PUT", OWN_LIMITS, { repository: "acme/app", ...limit });
+    expect(chosen).toEqual({ status: 200, body: { changed: true, limit: 2 } });
+    expect((await send(helper, "DELETE", PORTS, place)).body).toEqual({ removed: 1 });
+    // 招待されていないリポジトリは、台帳に無いリポジトリと同じ答え
+    for (const [path, body] of [
+      [PORTS, port()],
+      [OWN_LIMITS, limit],
+    ] as const) {
+      const hidden = await send(helper, "PUT", path, { ...body, repository: "acme/secret" });
+      expect(hidden.status, path).toBe(400);
+      expect(hidden).toEqual(
+        await send(helper, "PUT", path, { ...body, repository: "acme/unknown" }),
+      );
+    }
+  });
+
+  it("招待されていないリポジトリの名前は、どの応答にも出ない", async () => {
+    const helper = await signIn("code-helper");
+    const names =
+      "ports repositories status claude ask-routine slack axiom slack-users slack-channels limits own-limits merge trunk instructions rests labels";
+    const paths = names.split(" ").map((name) => `/api/accounts/acme/${name}`);
+    for (const path of ["/api/me", "/api/apps", ...paths]) {
+      const answer = await call(path, helper);
+      expect(answer.status, path).toBe(200);
+      expect((await answer.text()).toLowerCase(), path).not.toMatch(/acme\/sec/u);
+    }
+  });
+
+  it("GitHub が admin と答えるリポジトリでも、設定・キー・ほかの人の起動用 API・GitHub App は変えられない", async () => {
+    const owner = await signIn("code-owner");
+    expect((await send(owner, "PUT", PORTS, port())).status).toBe(200);
+    const helper = await signIn("code-helper");
+    const repository = "acme/app";
+    const refused: [method: string, path: string, body: object][] = [
+      ["PUT", "/api/accounts/acme/repositories", { repository, mode: "paused" }],
+      [
+        "PUT",
+        "/api/accounts/acme/limits",
+        { repository, kind: "implement", limit: 2, shown: null },
+      ],
+      ["PUT", "/api/accounts/acme/merge", { repository, merge_mode: "hotl", shown: null }],
+      ["PUT", "/api/accounts/acme/trunk", { repository, feature: "merge-protection", on: true }],
+      ["PUT", "/api/accounts/acme/labels", { repository, write: true }],
+      ["PUT", "/api/accounts/acme/instructions", { repository, base: 0, instructions: "重く見る" }],
+      ["PUT", "/api/accounts/acme/claude", {}],
+      ["PUT", "/api/accounts/acme/ask-routine", {}],
+      ["DELETE", "/api/accounts/acme/slack", {}],
+      ["DELETE", "/api/accounts/acme/axiom", {}],
+      ["DELETE", PORTS, { repository, kind: "", slot: 0, login: "acme" }],
+      ["PUT", "/api/apps", { account: "acme" }],
+    ];
+    for (const [method, path, body] of refused) {
+      expect((await send(helper, method, path, body)).status, `${method} ${path}`).toBe(403);
+    }
+  });
+
+  it("リポジトリを足す GitHub の画面は、コラボレーターのアカウントの分を返さない（本体の Worker の様子があっても）", async () => {
+    await env.DB.prepare("INSERT INTO worker_status (account, facts, checked_at) VALUES (?, ?, 0)")
+      .bind("acme", JSON.stringify({ app: true, app_slug: "factory-acme" }))
+      .run();
+    const installs = async (code: string) => {
+      const answer = await (await call("/api/apps", await signIn(code))).json();
+      return (answer as { installs: { account: string }[] }).installs.map((one) => one.account);
+    };
+    expect(await installs("code-helper")).toEqual(["helper"]);
+    expect(await installs("code-owner")).toEqual(["acme"]);
+  });
+});
+
+describe("コラボレーターから外された人", () => {
+  const removed = ["code-helper-removed", "code-helper-reads"];
+  const both = consoleEnv({ GITHUB_APP_CLIENTS: "helper:Iv1.helper:test-helper-secret" });
+
+  it.each(removed)("前の Cookie を持ったままログインし直すと、入れない（%s）", async (code) => {
+    const first = await signIn("code-helper", "access-h");
+    const again = await signIn(code, "access-h", { cookie: first.cookie, now: NOW + MINUTE });
+    expect(await accounts({ ...again, now: NOW + MINUTE })).toEqual(["helper"]);
+    // 持ち越しが無いので、期限は今から 1 時間
+    const session = JSON.parse(
+      new TextDecoder().decode(
+        Uint8Array.fromBase64(again.cookie.split(".")[1] ?? "", { alphabet: "base64url" }),
+      ),
+    ) as { exp: number };
+    expect(session.exp).toBe((NOW + 61 * MINUTE) / 1000);
+  });
+
+  it("別のアカウントの App でログインし直しただけなら、前の期限のまま残り、その後で同じ App に聞き直すと消える", async () => {
+    const first = await signIn("code-helper", "access-h", { env: both });
+    const later = NOW + 50 * MINUTE;
+    const own = await signIn("code-helper-removed", "access-h", {
+      account: "helper",
+      cookie: first.cookie,
+      now: later,
+      env: both,
+    });
+    expect(await accounts({ ...own, now: later, env: both })).toEqual(["acme", "helper"]);
+    const rows = await env.DB.prepare(
+      "SELECT account, relation, expires_at FROM console_views WHERE account <> '*' ORDER BY account",
+    ).all();
+    expect(rows.results).toEqual([
+      { account: "acme", relation: "collaborator", expires_at: NOW + 60 * MINUTE },
+      { account: "helper", relation: "self", expires_at: NOW + 60 * MINUTE },
+    ]);
+    const again = await signIn("code-helper-removed", "access-h", {
+      cookie: own.cookie,
+      now: later,
+      env: both,
+    });
+    expect(await accounts({ ...again, now: later, env: both })).toEqual(["helper"]);
+  });
+});

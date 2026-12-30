@@ -45,7 +45,7 @@ import {
 } from "./slack-targets-api.ts";
 import { showStatus } from "./status-api.ts";
 import { changeTrunk, listTrunk } from "./trunk-api.ts";
-import { hasView, removeView, saveView } from "./view.ts";
+import { collaboratingIn, hasView, removeView, saveView } from "./view.ts";
 
 /**
  * 管理画面の Worker の、門と API（入り口は console/src/server.ts。docs/design/console.md）。
@@ -143,20 +143,38 @@ async function startLogin(request: Request, env: ConsoleEnv, signed: Checked): P
   return redirect(to, [setCookie(STATE_COOKIE, state, STATE_MAX_AGE_SECONDS)]);
 }
 
+const clientId = (env: ConsoleEnv): string => (env.GITHUB_APP_CLIENT_ID ?? "").trim();
+
+/** `using` は、ログインに使った App の値を持つ環境 */
+type Login = { signed: Checked; who: Person; now: number; using: ConsoleEnv };
+
+/**
+ * GitHub の今の答えに無いのに、持ち越すアカウント。コラボレーターとして入っていたアカウントは、そのアカウントの App で
+ * 聞き直しても無ければ、外されたと分かるので持ち越さない（別の App の答えには、もともと載らない）
+ */
+async function keptFrom(before: Session, env: ConsoleEnv, at: Login): Promise<string[]> {
+  const missing = before.accounts.filter((name) => !at.who.repositories.has(name));
+  const collaborating = new Set(await collaboratingIn(env, before.view));
+  const kept: string[] = [];
+  for (const name of missing) {
+    const asked =
+      collaborating.has(name) &&
+      clientId(await loginEnv(env, at.signed.key, name)) === clientId(at.using);
+    if (!asked) kept.push(name);
+  }
+  return kept;
+}
+
 /**
  * 同じ人が、別のアカウントの App でログインし直したら、入れるアカウントを足す。
  * 持ち越したアカウントは GitHub に確かめ直していないので、控えの期限は前の控えのままにする
  * （ログインし直し続けて、外されたアカウントに入り続けられないようにする）
  */
-async function sessionFor(
-  request: Request,
-  env: ConsoleEnv,
-  at: { signed: Checked; who: Person; now: number },
-): Promise<Session> {
+async function sessionFor(request: Request, env: ConsoleEnv, at: Login): Promise<Session> {
   const { signed, who, now } = at;
   const before = await sessionOf(request, env, signed, now);
   const same = before?.login.toLowerCase() === who.login.toLowerCase();
-  const kept = same ? before.accounts.filter((name) => !who.repositories.has(name)) : [];
+  const kept = same ? await keptFrom(before, env, at) : [];
   const carried = same && kept.length > 0 ? { from: before.view, accounts: kept } : null;
   const exp = expiryOf(now, carried === null ? undefined : before?.exp);
   const view = await saveView(env, {
@@ -174,7 +192,7 @@ async function sessionFor(
 async function openConsole(
   request: Request,
   env: ConsoleEnv,
-  at: { signed: Checked; who: Person; now: number; account: string | null },
+  at: Login & { account: string | null },
 ): Promise<Response> {
   const session = await sessionFor(request, env, at).catch((error: unknown) => {
     console.error("見られるリポジトリの控えを置けませんでした", error);
@@ -209,7 +227,7 @@ async function finishLogin(
   const using = await loginEnv(env, signed.key, account);
   const who = await whoIs(using, code, callbackUrl(request), d.fetch);
   if (who === null) return json(502, { error: "GitHub でのログインを確かめられませんでした" });
-  return openConsole(request, env, { signed, who, now: d.now(), account });
+  return openConsole(request, env, { signed, who, now: d.now(), using, account });
 }
 
 /** GitHub の作成の画面から戻る道。App の値を置いたら、入れる画面へ送る */
