@@ -73,10 +73,16 @@ export async function publishIssues(
     .bind(repositoryOf(env), JSON.stringify(snapshot), readAt)
     .first<{ until: number | null; rests: string | null }>();
   if ((row?.until ?? null) === null) await restateStopped(env);
-  if ((row?.rests ?? null) === null) await restateRests(env);
+  if (row?.rests !== NO_RESTS) await restateRests(env);
 }
 
-/** 行が無い間に入った休みと、前の版の Worker が置き直した控えから落ちた休みを、書き直させる */
+/** 休みの無い控えの accountRests（json_extract は、並びを JSON の文字列で返す） */
+const NO_RESTS = "[]";
+
+/**
+ * 行が無い間に入った休みと、前の版の Worker が置き直した控えから落ちた休みを、書き直させる。
+ * 休みがあれば、今も使うアカウントかも決め直させる（口の登録を消しただけでは、控えは書き直されない）
+ */
 async function restateRests(env: Env): Promise<void> {
   try {
     await directorOf(env).restateRests();

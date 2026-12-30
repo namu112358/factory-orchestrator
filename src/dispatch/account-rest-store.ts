@@ -245,8 +245,11 @@ export class AccountRestStore {
 
   /** 今の休みを、管理画面が読む控えに書く */
   publish(now: number): void {
+    const book = portBookOf(this.host.env());
     const rests = this.accountRests().flatMap(({ owner, account, until }) =>
-      owner === null ? [] : [{ owner, account, until }],
+      owner === null
+        ? []
+        : [{ owner, account, until, inUse: ownerAccounts(owner, book).includes(account) }],
     );
     this.host.enqueue({ kind: "account-rests", rests, at: now });
   }

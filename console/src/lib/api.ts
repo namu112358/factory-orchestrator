@@ -1,6 +1,8 @@
 import { queryOptions } from "@tanstack/react-query";
 import * as v from "valibot";
 
+import { restReadAfter } from "./rest-read.ts";
+
 const MODES = ["shadow", "live", "paused"] as const;
 export type Mode = (typeof MODES)[number];
 const mode = v.picklist(MODES);
@@ -268,11 +270,13 @@ const ownLimitsSchema = v.object({
 });
 export type OwnLimits = v.InferOutput<typeof ownLimitsSchema>;
 
-const restSchema = v.object({ account: v.string(), until: v.number() });
-/** 休みの Claude のアカウント。until を過ぎていれば、試しているところ */
+const restSchema = v.object({ account: v.string(), until: v.number(), resting: v.boolean() });
+/** 休みの Claude のアカウント。resting: 休みの最中か（false は、終わりを過ぎて試しているところ） */
 export type AccountRest = v.InferOutput<typeof restSchema>;
 
 const restsSchema = v.object({
+  /** 答えたときの、サーバーの時刻 */
+  now: v.number(),
   repositories: v.array(v.object({ repository: v.string(), rests: v.array(restSchema) })),
 });
 
@@ -476,11 +480,12 @@ export const ownLimitsQuery = (account: string) =>
       v.parse(ownLimitsSchema, await request(accountPath(account, "own-limits"))),
   });
 
-/** 自分の分だけが返る */
+/** 自分の分だけが返る。開いたままの画面でも、休みの終わりを過ぎたら読み直す */
 export const restsQuery = (account: string) =>
   queryOptions({
     queryKey: ["account", account, "rests"],
     queryFn: async () => v.parse(restsSchema, await request(accountPath(account, "rests"))),
+    refetchInterval: ({ state }) => restReadAfter(state.data, state.status === "error"),
   });
 
 export const limitsQuery = (account: string) =>

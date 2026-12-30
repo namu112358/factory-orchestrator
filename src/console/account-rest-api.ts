@@ -51,7 +51,7 @@ export async function listRests(
     const rests = restsOf(parseSnapshot(snapshot)?.accountRests ?? [], { owner, using, now });
     return { repository, rests };
   });
-  return { status: 200, body: { repositories } };
+  return { status: 200, body: { now, repositories } };
 }
 
 async function place(env: PortsEnv, who: Session, asked: ResumeAsk, now: number): Promise<string> {

@@ -462,8 +462,12 @@ export class Director extends DurableObject<Env> {
       await this.afterWrite(now);
   }
 
-  /** 毎時の控えに休みがまだ入っていないとき、今の休みを書く（休み無しも書くので、次の毎時からは頼まれない） */
-  restateRests(): Promise<void> {
+  /**
+   * 毎時の控えに、今の休みを書き直す（docs/design/console.md の「休みのアカウントを再開する」）。
+   * 口の登録を消しても休みは変わらないので、口を読み直してから、今も使うアカウントかを決め直す
+   */
+  async restateRests(): Promise<void> {
+    await this.scope.refresh(this.now());
     return this.written((now) => this.accountRest.publish(now));
   }
 
