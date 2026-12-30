@@ -28,6 +28,7 @@ const row = (id: string, over: Partial<EventRow>): EventRow => ({
   agent_id: null,
   parent_agent_id: null,
   of_subagent: 1,
+  basis: null,
   ...over,
 });
 /** from〜to に動いたサブエージェントの終わり */
