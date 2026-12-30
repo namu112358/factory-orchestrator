@@ -1,6 +1,8 @@
 import { queryOptions } from "@tanstack/react-query";
 import * as v from "valibot";
 
+import { restReadAfter } from "./rest-read.ts";
+
 const MODES = ["shadow", "live", "paused"] as const;
 export type Mode = (typeof MODES)[number];
 const mode = v.picklist(MODES);
@@ -19,6 +21,8 @@ const lastSchema = v.object({
   job: v.string(),
   /** 起動したセッションが仕事を取りに来たか。null は、まだ分からない */
   claimed: v.nullable(v.boolean()),
+  /** Routine に貼った指示文が古いか。古いままでも起動はできる */
+  outdated: v.boolean(),
 });
 
 const portSchema = v.object({
@@ -59,7 +63,7 @@ const toolSchema = v.object({
 export type Tool = v.InferOutput<typeof toolSchema>;
 
 /** 見ている人が、そのリポジトリの設定を変えられるか */
-const admin = v.boolean();
+export const admin = v.boolean();
 
 const repositorySchema = v.object({
   repository: v.string(),
@@ -110,6 +114,8 @@ const labelRunSchema = v.object({
   labels: v.string(),
   /** そのうち、GitHub に付けたもの */
   added: v.string(),
+  /** routine か claude。選べていない記録と、列を足す前の記録（どれも Claude API）は null */
+  source: v.nullable(v.string()),
   model: v.nullable(v.string()),
   /** 答えたキーの末尾 */
   key_tail: v.nullable(v.string()),
@@ -264,6 +270,16 @@ const ownLimitsSchema = v.object({
 });
 export type OwnLimits = v.InferOutput<typeof ownLimitsSchema>;
 
+const restSchema = v.object({ account: v.string(), until: v.number(), resting: v.boolean() });
+/** 休みの Claude のアカウント。resting: 休みの最中か（false は、終わりを過ぎて試しているところ） */
+export type AccountRest = v.InferOutput<typeof restSchema>;
+
+const restsSchema = v.object({
+  /** 答えたときの、サーバーの時刻 */
+  now: v.number(),
+  repositories: v.array(v.object({ repository: v.string(), rests: v.array(restSchema) })),
+});
+
 const instructionsVersionSchema = v.object({
   id: v.number(),
   instructions: v.string(),
@@ -374,7 +390,7 @@ export const isUnreachable = (error: Error | null): boolean => error instanceof 
 
 type Send = { method: "PUT" | "POST" | "PATCH" | "DELETE"; body: unknown };
 
-async function request(path: string, send?: Send): Promise<unknown> {
+export async function request(path: string, send?: Send): Promise<unknown> {
   // Access の期限が切れると、別のドメインへの転送が返る。追うと通信の失敗と区別できなくなる。この API は転送を返さない
   const init: RequestInit =
     send === undefined
@@ -400,7 +416,10 @@ async function request(path: string, send?: Send): Promise<unknown> {
   );
 }
 
-const accountPath = (account: string, name: string): string =>
+/** GitHub のアカウント（個人か組織）の名前 */
+export type Account = string;
+
+export const accountPath = (account: Account, name: string): string =>
   `/api/accounts/${encodeURIComponent(account)}/${name}`;
 
 /** 名指しが無ければ、既定の GitHub App でのログイン */
@@ -459,6 +478,14 @@ export const ownLimitsQuery = (account: string) =>
     queryKey: ["account", account, "own-limits"],
     queryFn: async () =>
       v.parse(ownLimitsSchema, await request(accountPath(account, "own-limits"))),
+  });
+
+/** 自分の分だけが返る。開いたままの画面でも、休みの終わりを過ぎたら読み直す */
+export const restsQuery = (account: string) =>
+  queryOptions({
+    queryKey: ["account", account, "rests"],
+    queryFn: async () => v.parse(restsSchema, await request(accountPath(account, "rests"))),
+    refetchInterval: ({ state }) => restReadAfter(state.data, state.status === "error"),
   });
 
 export const limitsQuery = (account: string) =>
@@ -571,6 +598,11 @@ export type MergeModeRequest = {
   merge_mode: MergeMode;
   shown: MergeMode | null;
 };
+
+export const resumeRest = (
+  account: string,
+  body: { repository: string; account: string },
+): Promise<unknown> => request(accountPath(account, "rests"), { method: "POST", body });
 
 export const saveMergeMode = (account: string, body: MergeModeRequest): Promise<unknown> =>
   request(accountPath(account, "merge"), { method: "PUT", body });

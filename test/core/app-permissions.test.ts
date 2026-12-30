@@ -22,11 +22,29 @@ describe("本体の Worker の App に要る権限", () => {
   });
 
   it("Issue と PR に書くトークンに頼む権限は、要る権限に入っている", () => {
-    for (const use of ["issue", "pull"] as const) {
+    for (const use of ["issue", "labels", "pull"] as const) {
       for (const [name, level] of Object.entries(WRITE_PERMISSIONS[use])) {
         assert.equal(APP_PERMISSIONS[name], level);
       }
     }
+  });
+
+  it("書くトークンに頼む権限は、使い道ごとに要るものだけにする", () => {
+    assert.deepEqual(WRITE_PERMISSIONS, {
+      issue: { issues: "write" },
+      labels: { issues: "write", pull_requests: "write" },
+      session: { issues: "write", pull_requests: "read" },
+      ready: { pull_requests: "write", contents: "write" },
+      pull: { pull_requests: "write" },
+      assignee: { pull_requests: "write", contents: "read", issues: "read" },
+      evidence: { pull_requests: "write", contents: "read" },
+      approval: { checks: "write", contents: "read", pull_requests: "read" },
+      branch: { contents: "write", pull_requests: "write" },
+    });
+  });
+
+  it("App に求める Contents は、読むだけにする", () => {
+    assert.equal(APP_PERMISSIONS["contents"], "read");
   });
 
   it("管理画面から作る App（App Manifest）の権限は、要る権限を満たす", () => {

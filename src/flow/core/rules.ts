@@ -107,6 +107,12 @@ export const TITLE_CHECK_NAME = "pr-title";
 export const CI_CHECK_NAMES: readonly string[] = ["check", TITLE_CHECK_NAME];
 
 /**
+ * オーケストレーターの App が書く、承認の要否のチェック（src/dispatch/approval-check.ts）。success でなければ、`.mergify.yml` が
+ * 持ち主の Approve を待つ。失敗ではなく承認の待ちなので、AI に直させるチェック（CI_CHECK_NAMES）には入れない
+ */
+export const APPROVAL_CHECK_NAME = "merge-approval";
+
+/**
  * この名前のチェックでも、この App が付けたものでなければ数えない。同じ App の実行そのもののチェック（`pullfrog`）は数えない。
  * `.mergify.yml` の条件のチェックの名前も、これに合わせる（test/core/fix.test.ts が確かめる）。Pullfrog は列の試しの PR を
  * 見ないことがあるので、`.mergify.yml` では元の PR で確かめる列に入れる条件にだけ置く（PR #622）。
@@ -161,11 +167,11 @@ export const JUDGE_CHECK_NAMES: readonly string[] = ["risk-classify"];
 /**
  * PR の題と本文だけを読むチェック。直しても commit が替わらないので、ほかの失敗と見分ける（director/core/reassess.ts の fixNext）
  */
-export const BODY_CHECKS: readonly string[] = ["pr-title", "issue-link"];
+export const BODY_CHECKS: readonly string[] = [TITLE_CHECK_NAME, "issue-link"];
 
 /**
  * AI が作った PR の作者。オーケストレーターが PR を作る GitHub App の bot。環境変数で替えられる既定（core/naming.ts）。
- * Mergify が自分で列に入れるのは、この作者の PR と持ち主の PR だけ（持ち主の PR は owner の列に入る）。
+ * Mergify が列に入れるのは、この作者の PR と版の PR だけ（人の名義の PR は、必須チェックで止める）。
  * `.mergify.yml` の `author=` を、これに合わせる（test/core/harden.test.ts が確かめる）。Mergify の設定は変数を読めないので、両方に書く。
  */
 export const ROUTINE_PR_AUTHOR = "n-factory-orchestrator[bot]";

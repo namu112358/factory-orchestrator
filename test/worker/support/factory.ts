@@ -21,8 +21,8 @@ import {
 import { env } from "cloudflare:workers";
 import { vi } from "vitest";
 
-import type { FireOutcome, FireResult } from "../../../src/director/contract.ts";
-import type { Delivery, Director } from "../../../src/director/director.ts";
+import type { Delivery, FireOutcome, FireResult } from "../../../src/director/contract.ts";
+import type { Director } from "../../../src/director/director.ts";
 import { type AssignRequest, assignRequestOf } from "../../../src/dispatch/core/assign.ts";
 import {
   type FireRequest,
@@ -762,6 +762,9 @@ export async function clearRecords(): Promise<void> {
       "pull_issues",
       "issue_label_runs",
       "pull_risk_runs",
+      "review_thread_targets",
+      "review_thread_judgments",
+      "routine_asks",
       "issue_splits",
       "issue_split_children",
     ].map((table) => env.DB.prepare(`DELETE FROM ${table}`)),

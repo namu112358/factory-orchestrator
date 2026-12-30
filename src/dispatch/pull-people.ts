@@ -11,7 +11,7 @@ import {
 import type { Deps } from "./deps.ts";
 import { githubCall } from "./github-call.ts";
 
-type Target = {
+export type Target = {
   client: GithubClient;
   repo: { owner: string; repo: string };
   issue: number;
@@ -89,7 +89,7 @@ async function addAssignee(
   };
 }
 
-async function requestReview(
+export async function requestReview(
   d: Deps,
   target: Target,
   step: ReviewStep,
@@ -147,7 +147,7 @@ export async function recordAssignment(
 }
 
 /** 残せなくても、写しの受け手は止めない（ログに残すだけ） */
-async function recordPeople(
+export async function recordPeople(
   env: Env,
   target: Pick<Target, "issue" | "pr" | "attempts">,
   row: Row,

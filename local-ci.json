@@ -1,0 +1,125 @@
+{
+  "tools": {
+    "node": { "command": "node --version", "version": "26" },
+    "deps": {
+      "command": "awk '/^---$/ { n++; next } n != 1' pnpm-lock.yaml | cmp - node_modules/.pnpm/lock.yaml"
+    },
+    "go": { "command": "go version" },
+    "python": { "command": "python3 --version" },
+    "actionlint": {
+      "command": "go list -m -f '{{.Version}}' github.com/rhysd/actionlint@v1.7.12",
+      "version": "1.7.12"
+    },
+    "gitleaks": {
+      "command": "go list -m -f '{{.Version}}' github.com/zricethezav/gitleaks/v8@v8.30.1",
+      "version": "8.30.1"
+    }
+  },
+  "checks": [
+    {
+      "id": "typecheck",
+      "command": "WRANGLER_SEND_METRICS=false node --run typecheck",
+      "after": [],
+      "jobs": ["check-static"],
+      "tools": ["node", "deps"]
+    },
+    {
+      "id": "test-worker",
+      "command": "WRANGLER_SEND_METRICS=false node --run test:worker",
+      "after": [],
+      "jobs": ["check-worker-1", "check-worker-2", "check-worker-3"],
+      "tools": ["node", "deps"]
+    },
+    {
+      "id": "format",
+      "command": "node --run format:check",
+      "after": [],
+      "jobs": ["check-static"],
+      "tools": ["node", "deps"]
+    },
+    {
+      "id": "oxlint",
+      "command": "node --run lint:oxlint",
+      "after": ["typecheck"],
+      "jobs": ["check-static"],
+      "tools": ["node", "deps"]
+    },
+    {
+      "id": "knip",
+      "command": "node --run lint:knip",
+      "after": ["typecheck"],
+      "jobs": ["check-static"],
+      "tools": ["node", "deps"]
+    },
+    {
+      "id": "dependency-cruiser",
+      "command": "node --run lint:modules",
+      "after": ["typecheck"],
+      "jobs": ["check-static"],
+      "tools": ["node", "deps"]
+    },
+    {
+      "id": "ast-grep",
+      "command": "node --run lint:rules",
+      "after": [],
+      "jobs": ["check-static"],
+      "tools": ["node", "deps"]
+    },
+    {
+      "id": "fallow",
+      "command": "node_modules/.bin/fallow audit --base \"$LOCAL_CI_BASE\"",
+      "after": ["typecheck"],
+      "jobs": ["check-static"],
+      "tools": ["node", "deps"]
+    },
+    {
+      "id": "qlty",
+      "command": "DEBT_BASE=\"$LOCAL_CI_BASE\" node --run debt:qlty",
+      "after": [],
+      "jobs": ["check-static"],
+      "tools": ["node", "deps"]
+    },
+    {
+      "id": "actionlint",
+      "command": "go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12",
+      "after": [],
+      "jobs": ["check-static"],
+      "tools": ["go", "actionlint"]
+    },
+    {
+      "id": "zizmor",
+      "command": "venv=\"$(mktemp -d)\" && trap 'rm -rf \"$venv\"' EXIT && python3 -m venv \"$venv\" && \"$venv/bin/pip\" install --quiet --disable-pip-version-check --require-hashes -r .github/tools/zizmor-requirements.txt && \"$venv/bin/zizmor\" --offline .github/workflows",
+      "after": [],
+      "jobs": ["check-static"],
+      "tools": ["python"]
+    },
+    {
+      "id": "gitleaks",
+      "command": "go run github.com/zricethezav/gitleaks/v8@v8.30.1 dir . --no-banner --redact && go run github.com/zricethezav/gitleaks/v8@v8.30.1 git . --no-banner --redact --log-opts=\"$LOCAL_CI_BASE..HEAD\"",
+      "after": [],
+      "jobs": ["check-static"],
+      "tools": ["go", "gitleaks"]
+    },
+    {
+      "id": "test-console",
+      "command": "node --run test:console",
+      "after": [],
+      "jobs": ["check-node"],
+      "tools": ["node", "deps"]
+    },
+    {
+      "id": "test-node",
+      "command": "export WRANGLER_SEND_METRICS=false && node --run build:console && node --experimental-strip-types --no-warnings --import ./test/support/fetch-guard.mjs --test \"test/core/*.test.ts\" \"test/hooks/*.test.ts\" \"test/scripts/*.test.ts\" \"test/built/*.test.ts\"",
+      "after": [],
+      "jobs": ["check-node"],
+      "tools": ["node", "deps"]
+    },
+    {
+      "id": "test-rules",
+      "command": "node --run test:rules",
+      "after": [],
+      "jobs": ["check-node"],
+      "tools": ["node", "deps"]
+    }
+  ]
+}

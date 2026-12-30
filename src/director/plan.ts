@@ -11,7 +11,7 @@ import type { DoneInput } from "../dispatch/core/run.ts";
 import { AI_DEADLINE_MS, START_DEADLINE_MS } from "../flow/core/rules.ts";
 import type { Job, TurnEvent } from "../flow/core/types.ts";
 import type { CurrentRun, PrFact } from "../github/core/pulls.ts";
-import type { RateLimit } from "../github/core/rate-limit.ts";
+import type { RateLimit, TokenSource } from "../github/core/rate-limit.ts";
 import type { ObservedRead } from "../github/observe.ts";
 import type { QueueStats } from "../slack/core/slack.ts";
 import { addingLeft, encodeAdding, parseAdding, refinedLabels } from "./core/label-of.ts";
@@ -35,6 +35,7 @@ import {
 } from "./core/plan-ledger.ts";
 import type { Ledger } from "./core/plan.ts";
 import { PlanDecide } from "./plan-decide.ts";
+import { signalDraftCheck } from "./plan-draft-check.ts";
 import type { PlanHost } from "./plan-host.ts";
 import {
   assessmentWritten,
@@ -44,12 +45,13 @@ import {
   settleAssessment,
 } from "./plan-labels.ts";
 import { PlanObserve } from "./plan-observe.ts";
-import { PlanReads } from "./plan-reads.ts";
+import { type NextRead, PlanReads } from "./plan-reads.ts";
 import { limitsRaised, planLimits, wakeWaiters } from "./plan-refine.ts";
 import {
   initPlanTables,
   issueRow,
   type IssueRow,
+  issuesWithPull,
   loadLedger,
   saveLedger,
   STOPPED_KEY,
@@ -200,13 +202,7 @@ export class PlanEngine {
    * GitHub が衝突を計算し終えるのを待つため、BASE_MOVED_DELAY_MS 後に見直す
    */
   baseMoved(now: number): number {
-    const issues = this.sql
-      .exec<{ issue: number }>(
-        "SELECT issue FROM plan_issues WHERE phase IN ('review-wait', 'approve-wait') ORDER BY issue",
-      )
-      .toArray()
-      .map((r) => r.issue);
-    const moved = new Set([...issues, ...this.observer.unbound()]);
+    const moved = new Set([...issuesWithPull(this.sql), ...this.observer.unbound()]);
     for (const issue of moved)
       this.signal(issue, "base-moved", false, now, now + BASE_MOVED_DELAY_MS);
     return moved.size;
@@ -221,25 +217,31 @@ export class PlanEngine {
     return true;
   }
 
+  /** 見直しが読まないチェックが、この PR で終わった。見直しに積んだら true */
+  draftCheck(pr: number, now: number): boolean {
+    return signalDraftCheck(this.host, this, pr, now);
+  }
+
   /** 枠の上限を増やしたら、待ちを見直す（次に枠が空くか、毎時の突き合わせまで待たせない） */
   wakeIfRaised(now: number): void {
-    if (!limitsRaised(this.host.kv, planLimits(this.host))) return;
-    wakeWaiters(
-      { sql: this.sql, host: this.host, engine: this },
-      { cause: "limit-raised", now, at: now },
-    );
+    if (limitsRaised(this.host.kv, planLimits(this.host))) this.wakeNow("limit-raised", now);
+  }
+
+  /** 枠の空きに入る待ちを、すぐに見直す */
+  wakeNow(cause: string, now: number): void {
+    wakeWaiters({ sql: this.sql, host: this.host, engine: this }, { cause, now, at: now });
   }
 
   // ---- 見直し ----
 
   /** 見直しの間に GitHub の答えから読んだ、読みのトークンの枠の残り */
-  sawRateLimit(rate: RateLimit): void {
-    this.reads.saw(rate);
+  sawRateLimit(rate: RateLimit, source: TokenSource): void {
+    this.reads.saw(rate, source);
   }
 
   /** 見直しが全部止まったか（急ぐ見直しも後に回すか）を見て、変わったときだけ、管理画面が読む控えに書く */
-  private noteStopped(now: number): void {
-    const until = this.reads.stoppedUntil(this.settings().readsPerHour, now);
+  private noteStopped(next: NextRead, now: number): void {
+    const until = this.reads.stoppedUntil(next, this.settings().readsPerHour, now);
     if (stopChanged(this.host.kv, until, now)) {
       this.host.enqueue({ kind: "plan-stopped", until, at: now });
     }
@@ -253,47 +255,58 @@ export class PlanEngine {
     return true;
   }
 
-  /** GitHub の読みの残りが少なければ、見直しを枠が戻る時刻まで後に回す（急がないものから。core/read-hold.ts） */
+  /** 次に読むトークンの残りが少なければ、見直しを枠が戻る時刻まで後に回す（急がないものから。core/read-hold.ts） */
   async runDue(): Promise<number> {
     this.host.transaction(() => this.wakeIfRaised(this.host.now()));
     let done = 0;
     let reads = 0;
     for (let i = 0; i < REVIEWS_PER_ALARM && reads < READS_PER_ALARM; i++) {
+      if ((this.nextDue() ?? Infinity) > this.host.now()) break;
+      const next = await this.reads.next();
       const now = this.host.now();
-      const row = this.host.transaction(() => {
-        const due = this.sql
-          .exec<{ issue: number; urgent: number; attempts: number; cause: string }>(
-            `SELECT issue, urgent, attempts, cause FROM plan_pending WHERE due_at <= ?
-             ORDER BY urgent DESC, due_at, issue LIMIT 1`,
-            now,
-          )
-          .toArray()[0];
-        if (!due) return null;
-        const held = this.reads.hold(due.urgent === 1, this.settings().readsPerHour, now);
-        if (held !== null) {
-          this.sql.exec(
-            "UPDATE plan_pending SET due_at = ? WHERE issue = ? OR (urgent = 0 AND due_at <= ?)",
-            held.until,
-            due.issue,
-            now,
-          );
-          this.noteStopped(now);
-          return { skip: true as const };
-        }
-        // 見直しを始めた印を付ける（行は、決め終えてから消す。見直しの間に届いた合図は印を外し、次の 1 回にする）
-        this.sql.exec(
-          "UPDATE plan_pending SET taken = 1, due_at = ? WHERE issue = ?",
-          now + TAKEN_LEASE_MS,
-          due.issue,
-        );
-        return { skip: false as const, ...due };
-      });
+      const row = this.host.transaction(() => this.takeDue(next, now));
       if (row === null) break;
       if (row.skip) continue;
       reads += await this.review(row.issue, row.cause, row.attempts, row.urgent === 1);
       done++;
     }
     return done;
+  }
+
+  /** 待ちを 1 つ取る。読みの残りで後に回したら skip。待ちが無ければ null */
+  private takeDue(
+    next: NextRead,
+    now: number,
+  ):
+    | { skip: true }
+    | { skip: false; issue: number; urgent: number; attempts: number; cause: string }
+    | null {
+    const due = this.sql
+      .exec<{ issue: number; urgent: number; attempts: number; cause: string }>(
+        `SELECT issue, urgent, attempts, cause FROM plan_pending WHERE due_at <= ?
+         ORDER BY urgent DESC, due_at, issue LIMIT 1`,
+        now,
+      )
+      .toArray()[0];
+    if (!due) return null;
+    const held = this.reads.hold(due.urgent === 1, next, this.settings().readsPerHour, now);
+    if (held !== null) {
+      this.sql.exec(
+        "UPDATE plan_pending SET due_at = ? WHERE issue = ? OR (urgent = 0 AND due_at <= ?)",
+        held,
+        due.issue,
+        now,
+      );
+      this.noteStopped(next, now);
+      return { skip: true };
+    }
+    // 見直しを始めた印を付ける（行は、決め終えてから消す。見直しの間に届いた合図は印を外し、次の 1 回にする）
+    this.sql.exec(
+      "UPDATE plan_pending SET taken = 1, due_at = ? WHERE issue = ?",
+      now + TAKEN_LEASE_MS,
+      due.issue,
+    );
+    return { skip: false, ...due };
   }
 
   /** 答えは、GitHub を読んだ回数 */
@@ -307,11 +320,13 @@ export class PlanEngine {
       read = { outcome: "failed", detail: String(error), calls: 0, observed: null };
     }
     read = { ...read, calls: read.calls + verifyCalls };
+    const readMs = this.host.now() - started;
+    const next = await this.reads.next();
     const now = this.host.now();
-    const timing = { started, readMs: now - started };
+    const timing = { started, readMs };
     this.host.transaction(() => {
       this.reads.count(now, read.calls);
-      this.noteStopped(now);
+      this.noteStopped(next, now);
       // 見直しの間に合図が届いた行は残す
       this.sql.exec("DELETE FROM plan_pending WHERE issue = ? AND taken = 1", issue);
       if (read.observed === null || this.observer.untouched(issue, read.observed)) {

@@ -13,6 +13,7 @@ import {
   forgetReadTokens,
   mintAppToken,
   readToken,
+  sourcedReadToken,
   writeToken,
   type WriteTokenEnv,
 } from "../../src/github/read-token.ts";
@@ -103,6 +104,24 @@ describe("readToken", () => {
     expect(api.asked).toEqual(["GET /repos/example-owner/example-app/installation"]);
     await readToken(env, api.fetcher, NOW + 61_000);
     expect(api.asked).toHaveLength(2);
+  });
+
+  it("出所は、使うトークンに合わせる。どのトークンも無ければ、次に読める App にする", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const of = async (env: WriteTokenEnv, installation = 200) => {
+      forgetReadTokens();
+      return await sourcedReadToken(env, fake({ installation }).fetcher, NOW);
+    };
+    const personal = { token: "pat", source: "personal" };
+    const both = await app({ GITHUB_READ_TOKEN: "pat" });
+    expect(await of({ GITHUB_READ_TOKEN: "pat" })).toEqual({ ...personal, fellBack: false });
+    expect(await of(both)).toEqual({ token: "app-token-1", source: "app", fellBack: false });
+    expect(await of(both, 500)).toEqual({ ...personal, fellBack: true });
+    expect(await of(await app(), 500)).toEqual({
+      token: undefined,
+      source: "app",
+      fellBack: false,
+    });
   });
 
   it("App の値が片方だけ・鍵が読めないときも、GITHUB_READ_TOKEN に倒す", async () => {
@@ -231,7 +250,7 @@ describe("写しの受け手", () => {
     });
     expect(outcome.verdict.kind).toBe("ok");
     expect(api.requested).toEqual([
-      { repositories: ["example-app"], permissions: { issues: "write" } },
+      { repositories: ["example-app"], permissions: { issues: "write", pull_requests: "write" } },
     ]);
     expect(api.wrote).toEqual(["token app-token-1"]);
   });

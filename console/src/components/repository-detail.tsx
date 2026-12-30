@@ -2,6 +2,7 @@ import { Link } from "@tanstack/react-router";
 import { cn } from "cn";
 import { ChevronLeftIcon, PlusIcon, TriangleAlertIcon } from "lucide-react";
 
+import { AccountRests } from "@/components/account-rests";
 import { LimitList } from "@/components/limit-list";
 import { MergeModeChoice } from "@/components/merge-mode-choice";
 import { ModeSwitch } from "@/components/mode-switch";
@@ -32,7 +33,7 @@ export function RepositoryDetail({ account, view, className, ...props }: Readonl
     <div className={cn("content-start gap-2", className)}>
       <Link
         to="/"
-        search={({ account: chosen }) => ({ account: chosen })}
+        search={(before) => ({ ...before, list: true })}
         className="flex h-10 w-fit items-center gap-1 text-sm text-info @3xl/main:hidden"
       >
         <ChevronLeftIcon className="size-4" />
@@ -70,7 +71,8 @@ function WithoutPort() {
 type PortListProps = Pick<Props, "account" | "view" | "onRegister">;
 
 function PortList({ account, view, onRegister }: Readonly<PortListProps>) {
-  const { repository, ports, me } = view;
+  const { name, repository, ports, me } = view;
+  const mine = { account, repository: name, live: repository?.mode === "live" };
   return (
     <section className="grid gap-2" aria-label="起動用 API">
       <div className="flex min-h-8 items-center justify-between gap-3">
@@ -89,6 +91,8 @@ function PortList({ account, view, onRegister }: Readonly<PortListProps>) {
           </Button>
         )}
       </div>
+      {/* 環境の値の起動用 API で動く人には、自分のまとまりが無い */}
+      {!ports.some((port) => port.login === me) && <AccountRests {...mine} />}
       {ports.length > 0 && (
         <ul className="rounded-lg border [--card-spacing:--spacing(4)] *:first:border-t-0">
           {byLogin(ports).map(({ login, own }) => (
@@ -98,7 +102,9 @@ function PortList({ account, view, onRegister }: Readonly<PortListProps>) {
               login={login}
               own={own}
               renamable={login === me}
-            />
+            >
+              {login === me && <AccountRests {...mine} className="px-(--card-spacing) pt-3" />}
+            </PersonPorts>
           ))}
         </ul>
       )}

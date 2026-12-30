@@ -52,13 +52,16 @@ describe("人と進めるセッションの PR を頼む（scripts/open-pull.ts�
 describe("流す", () => {
   let dir = "";
   let file = "";
+  let elsewhere = "";
   before(() => {
     dir = mkdtempSync(join(tmpdir(), "open-pull-"));
     file = join(dir, "body.md");
     writeFileSync(file, "本文");
+    elsewhere = mkdtempSync(join(tmpdir(), "open-pull-outside-"));
   });
   after(() => {
     rmSync(dir, { recursive: true });
+    rmSync(elsewhere, { recursive: true });
   });
 
   /** 偽の git と Worker。pushed: ブランチが origin にある・status: Worker の答え */
@@ -102,11 +105,13 @@ describe("流す", () => {
 
   it("push していない・一時のディレクトリの外の本文・足りない引数・値が無いときは、送らない", async () => {
     const p = ports();
-    // このリポジトリは、一時のディレクトリの中の worktree のことがある
-    const outside = process.execPath;
+    // リポジトリも Node も一時のディレクトリの中のことがあるので、一時のディレクトリを dir に絞り、その隣に置く
+    const inDir = { ...env, RUNNER_TEMP: dir };
+    const outside = join(elsewhere, "body.md");
+    writeFileSync(outside, "本文");
     const unpushed = ports({ pushed: false });
     await assert.rejects(openPull(args(), env, unpushed), /push してから/u);
-    await assert.rejects(openPull(args(outside), env, p), /ディレクトリ.*の外/u);
+    await assert.rejects(openPull(args(outside), inDir, p), /ディレクトリ.*の外/u);
     await assert.rejects(openPull(["--title", "題"], env, p), /--body-file/u);
     await assert.rejects(openPull(args(), {}, p), /bot の名前で作れません/u);
     assert.deepEqual([...p.asked, ...unpushed.asked], []);

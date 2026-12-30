@@ -30,6 +30,8 @@ export type Naming = {
   ciChecks: readonly string[];
   /** レビューの合否のチェック。null はレビュー役を使わない（CI だけで合格とし、合否を待たない） */
   reviewCheck: ReviewCheck | null;
+  /** AI のセッションが、レビューを頼むときに PR に書くコメントの文。null は頼まない */
+  reviewMention: string | null;
   /** null はマージの列を使わない */
   mergeQueue: MergeQueue | null;
 };
@@ -41,6 +43,7 @@ export type NamingVars = {
   BASE_BRANCH?: string | undefined;
   CI_CHECK_NAMES?: string | undefined;
   REVIEW_CHECK?: string | undefined;
+  REVIEW_MENTION?: string | undefined;
   MERGE_QUEUE_CHECK?: string | undefined;
   MERGE_QUEUE_FAILED_TITLES?: string | undefined;
 };
@@ -61,6 +64,7 @@ export const DEFAULT_NAMING: Naming = {
   baseBranch: DEFAULT_BASE_BRANCH,
   ciChecks: CI_CHECK_NAMES,
   reviewCheck: { name: PULLFROG_CHECK_NAME, appSlug: PULLFROG_APP_SLUG },
+  reviewMention: null,
   mergeQueue: MERGIFY,
 };
 
@@ -141,6 +145,12 @@ function reviewCheckOf(raw: string | undefined, problems: string[]): ReviewCheck
   return { appSlug: value.slice(0, slash), name: value.slice(slash + 1) };
 }
 
+/** Pullfrog は、この文だけのコメントでレビューを始める */
+const PULLFROG_MENTION = "@pullfrog review";
+
+const isPullfrog = (review: ReviewCheck | null): boolean =>
+  review?.appSlug === PULLFROG_APP_SLUG && review.name === PULLFROG_CHECK_NAME;
+
 function branchesOf(valid: string[]): Naming["branches"] {
   if (valid.length === 0) return DEFAULT_NAMING.branches;
   return valid.some((p) => !hasLogin(p)) ? valid : [...valid, DEFAULT_BRANCH];
@@ -172,6 +182,8 @@ export function parseNaming(vars: NamingVars): { naming: Naming; problems: strin
       baseBranch: base ?? DEFAULT_NAMING.baseBranch,
       ciChecks: checks.length > 0 ? checks : DEFAULT_NAMING.ciChecks,
       reviewCheck,
+      reviewMention:
+        vars.REVIEW_MENTION === "true" && isPullfrog(reviewCheck) ? PULLFROG_MENTION : null,
       mergeQueue: mergeQueueOf(vars.MERGE_QUEUE_CHECK, list(vars.MERGE_QUEUE_FAILED_TITLES)),
     },
     problems,
@@ -300,14 +312,31 @@ const botOf = (review: ReviewCheck): string => `${review.appSlug}[bot]`;
 /** 手順書（docs/jobs/）が `/claim` の答えの `tools` で読む、ツールの名前。null はその役を使わない */
 type ClaimTools = {
   ci: readonly string[];
-  review: { check: string; bot: string } | null;
+  review: {
+    check: string;
+    bot: string;
+    /** PR を作った・push した後に、レビューを頼むコメントの文。null は頼まない */
+    mention: string | null;
+    /** 期限までに動かなかったレビューを起こし直すコメントの文（REVIEW_MENTION によらない）。null は決まった文が無い */
+    rerun: string | null;
+  } | null;
   queue: { check: string; failed_titles: readonly string[] } | null;
 };
 
-export function claimTools({ ciChecks, reviewCheck, mergeQueue }: Naming): ClaimTools {
+export function claimTools({
+  ciChecks,
+  reviewCheck,
+  reviewMention,
+  mergeQueue,
+}: Naming): ClaimTools {
   return {
     ci: ciChecks,
-    review: reviewCheck && { check: reviewCheck.name, bot: botOf(reviewCheck) },
+    review: reviewCheck && {
+      check: reviewCheck.name,
+      bot: botOf(reviewCheck),
+      mention: reviewMention,
+      rerun: isPullfrog(reviewCheck) ? PULLFROG_MENTION : null,
+    },
     queue: mergeQueue && { check: mergeQueue.check, failed_titles: mergeQueue.failedTitles },
   };
 }

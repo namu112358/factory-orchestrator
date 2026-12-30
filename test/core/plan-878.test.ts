@@ -313,9 +313,50 @@ describe("人待ち（gate-missing）の解け方", () => {
   });
 });
 
+describe("draft（Ready の前）", () => {
+  const readies = (p: Plan) => p.actions.filter((a) => a.type === "ready");
+
+  it("欠けている間は Ready にせず、付けば Ready にする", () => {
+    const missing = plan(ledger(), observed({ draft: true }), DUE - MIN);
+    assert.deepEqual(readies(missing), []);
+    assert.ok(missing.nextAt !== null && missing.nextAt <= DUE);
+    assert.equal(
+      readies(plan(ledger(), observed({ draft: true, gateMissing: [] }), DUE)).length,
+      1,
+    );
+    const { gateMissing: _, ...unknown } = pull({ draft: true });
+    const p = plan(ledger(), { ...observed(), pull: unknown }, DUE);
+    assert.equal(readies(p).length, 1, "覚えていない門は待たない");
+  });
+
+  it("過ぎたら、draft でも頭を替えるよう頼む。同じ回数で人待ちになり、付けば解けて Ready になる", () => {
+    let now = DUE;
+    let current = ledger();
+    for (let n = 1; n <= GATE_RETRY_TELL + 1; n++) {
+      const head = n === 1 ? {} : freshAt(now - GATE_MISSING_MS, `${n}`.repeat(40));
+      const p = plan(current, observed({ ...head, draft: true }), now);
+      assert.equal(updates(p)[0]?.retry?.tries, n);
+      assert.equal(p.wait, n > GATE_RETRY_TELL ? "gate-missing" : null, `${n} 回め`);
+      assert.deepEqual(readies(p), []);
+      current = applyPlan(current, p.actions, now);
+      now += gateRetryMs(n);
+    }
+    const labels = [...WORKING, LABELS.help];
+    const p = plan(current, observed({ draft: true, gateMissing: [] }, labels), now);
+    assert.equal(p.wait, null);
+    assert.equal(readies(p).length, 1);
+  });
+
+  it("列から外れた記録が残っていても、取り込みは門のためだけに頼む", () => {
+    const left = { draft: true, queueLeft: true } as const;
+    assert.equal(updates(plan(ledger(), observed(left), DUE))[0]?.retry?.tries, 1);
+    assert.deepEqual(updates(plan(ledger(), observed({ ...left, gateMissing: [] }), DUE)), []);
+  });
+});
+
 describe("頼まないとき", () => {
   const cases: [string, Partial<ObservedPull>][] = [
-    ["draft（Ready の前）", { draft: true }],
+    ["draft が列のテストで落ちていた", { draft: true, queueLeft: true, queueFailed: true }],
     ["CI が流れている", { ci: { state: "pending", completedAt: null } }],
     ["Pullfrog の合否が通っていない", { review: { state: "pending", completedAt: null } }],
     ["変更を求めるレビュー", { changesRequestedAt: T0 }],
@@ -339,7 +380,12 @@ describe("頼まないとき", () => {
 
 describe("付いていない門のチェックの読み", () => {
   const passed = [
-    { name: "check", status: "completed", conclusion: "success", app: { slug: "github-actions" } },
+    ...["check", "pr-title"].map((name) => ({
+      name,
+      status: "completed",
+      conclusion: "success",
+      app: { slug: "github-actions" },
+    })),
     {
       name: "pullfrog-approval",
       status: "completed",
@@ -404,6 +450,8 @@ describe("付いていない門のチェックの読み", () => {
     assert.deepEqual(o?.gateMissing, [MISSING.name]);
     assert.equal(needsBehindRead(o), true);
     assert.equal(needsBehindRead(pull({ gateMissing: [] })), false);
-    assert.equal(needsBehindRead(pull({ draft: true })), false);
+    assert.equal(needsBehindRead(pull({ draft: true })), true);
+    const left = { draft: true, queueLeft: true, gateMissing: [] };
+    assert.equal(needsBehindRead(pull(left)), false, "列から外れた扱いは Ready の後だけ");
   });
 });

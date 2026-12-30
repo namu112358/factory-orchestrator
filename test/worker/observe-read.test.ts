@@ -4,7 +4,7 @@
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type { RateLimit } from "../../src/github/core/rate-limit.ts";
+import type { RateLimit, TokenSource } from "../../src/github/core/rate-limit.ts";
 import { readObserved } from "../../src/github/observe.ts";
 import { forgetReadTokens } from "../../src/github/read-token.ts";
 import { fetchWriter } from "../../src/github/writer.ts";
@@ -49,6 +49,7 @@ function passedPull(): FakeGithub {
   });
   g.checks.set(SHA, [
     done("check"),
+    done("pr-title"),
     done("pullfrog-approval", "pullfrog"),
     {
       ...done(MERGIFY.check, "mergify"),
@@ -205,6 +206,69 @@ describe("オーケストレーターの見直しが、PR のチェックとレ�
   });
 });
 
+describe("頭の commit のチェックが 100 件を超えるとき", () => {
+  const run = (name: string, conclusion: string, at: string) => ({
+    name,
+    status: "completed",
+    conclusion,
+    started_at: at,
+  });
+
+  /** 通った PR のチェックを足して total 件にし、最後の 1 件を、流し直して落ちた CI のチェックにする */
+  function manyChecks(total: number): FakeGithub {
+    const g = passedPull();
+    const runs = g.checks.get(SHA) ?? [];
+    while (runs.length < total - 1)
+      runs.push(run(`job-${runs.length}`, "success", "2026-12-16T00:00:00Z"));
+    runs.push(run("check", "failure", "2026-12-16T01:00:00Z"));
+    return g;
+  }
+
+  const checkPages = (g: FakeGithub) =>
+    g.queries
+      .filter((q) => q.path.endsWith("/check-runs"))
+      .map((q) => new URLSearchParams(q.query).get("page"));
+
+  it.each([
+    [100, [null]],
+    [101, [null, "2"]],
+    [201, [null, "2", "3"]],
+  ])("%i 件なら全部のページを読み、後ろの落ちた CI を数える", async (total, pages) => {
+    const g = manyChecks(total);
+    const read = await readObserved(ENV, ISSUE, DEFAULT_NAMING, g.fetch);
+    expect(checkPages(g)).toEqual(pages);
+    expect(read).toMatchObject({ outcome: "ok", calls: g.calls.length });
+    expect(read.observed?.pull).toMatchObject({ ci: { state: "failure" } });
+  });
+
+  it.each([
+    [
+      "500",
+      () => Response.json({ message: "boom" }, { status: 500 }),
+      "GitHub の API が 500 を返しました（check-runs）",
+    ],
+    [
+      "check_runs の無い 200",
+      () => Response.json({ total_count: 101 }),
+      "GitHub の API の答えを読めません（check-runs）",
+    ],
+    [
+      "check_runs が配列でない 200",
+      () => Response.json({ check_runs: {} }),
+      "GitHub の API の答えを読めません（check-runs）",
+    ],
+  ])("2 ページめが %s なら、読めた分で決めずに failed", async (_, second, detail) => {
+    const g = manyChecks(101);
+    const fetcher = (input: RequestInfo | URL, init?: RequestInit): Promise<Response> =>
+      new URL(String(input)).searchParams.get("page") === "2"
+        ? Promise.resolve(second())
+        : g.fetch(input, init);
+    const read = await readObserved(ENV, ISSUE, DEFAULT_NAMING, fetcher);
+    // Issue・PR の一覧・チェックの 2 ページ
+    expect(read).toMatchObject({ outcome: "failed", detail, calls: 4, observed: null });
+  });
+});
+
 describe("オーケストレーターの見直しの読みの誤りの種類", () => {
   it.each([
     [404, {}, "not-found"],
@@ -300,7 +364,7 @@ describe("読みのトークンの枠の残りを渡す（onRateLimit）", () =>
     "x-ratelimit-reset": String(RATE.resetAt / 1000),
   };
 
-  it("読みの答えごとに渡し、App のトークンを作る呼び出し（別の枠）の残りは渡さない", async () => {
+  it("読みの答えごとに、App の出所を添えて渡し、App のトークンを作る呼び出し（別の枠）の残りは渡さない", async () => {
     forgetReadTokens();
     const g = passedPull();
     g.rateLimit = RATE;
@@ -314,25 +378,25 @@ describe("読みのトークンの枠の残りを渡す（onRateLimit）", () =>
       return new Response(response.body, { status: response.status, headers: spent });
     };
     const env = { ...ENV, GITHUB_APP_ID: "1", GITHUB_APP_PRIVATE_KEY: await testAppPem() };
-    const seen: RateLimit[] = [];
+    const seen: [RateLimit, TokenSource][] = [];
     const read = await readObserved(env, ISSUE, DEFAULT_NAMING, fetcher, {
-      onRateLimit: (rate) => seen.push(rate),
+      onRateLimit: (...rate) => seen.push(rate),
     });
     forgetReadTokens();
     expect(read.outcome).toBe("ok");
     expect(minted).toBe(2);
-    expect(seen).toEqual(Array.from({ length: read.calls }, () => RATE));
+    expect(seen).toEqual(Array.from({ length: read.calls }, () => [RATE, "app"]));
   });
 
-  it("書き手の権限の問い合わせは、断られた答えの残りも渡す", async () => {
+  it("書き手の権限の問い合わせは、断られた答えの残りも、個人のトークンの出所を添えて渡す", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
-    const seen: RateLimit[] = [];
+    const seen: [RateLimit, TokenSource][] = [];
     const refused = () => Promise.resolve(Response.json({}, { status: 403, headers }));
     const writer = await fetchWriter(ENV, "someone", refused, {
       timeoutMs: 1000,
-      onRateLimit: (rate) => seen.push(rate),
+      onRateLimit: (...rate) => seen.push(rate),
     });
     expect(writer).toBeNull();
-    expect(seen).toEqual([{ ...RATE, remaining: 0 }]);
+    expect(seen).toEqual([[{ ...RATE, remaining: 0 }, "personal"]]);
   });
 });

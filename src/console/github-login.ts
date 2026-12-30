@@ -1,6 +1,6 @@
 import { login } from "../flow/core/person.ts";
 import { GITHUB_API_VERSION } from "../github/api.ts";
-import type { Seen } from "./view.ts";
+import type { Relation, Seen } from "./view.ts";
 
 /**
  * GitHub でのログイン（GitHub App の、人の認可）。Cloudflare Access の印はメールアドレスしか持たず、GitHub のログイン名と
@@ -76,17 +76,25 @@ const asUser = (token: string) => ({
   redirect: "manual" as const,
 });
 
+type Account = { name: string; relation: Relation };
+
 /**
- * 個人のアカウントは本人だけ。GET /user/installations は、リポジトリの共同作業者にもそのインストール先を返すので、
- * 名前が同じときだけ入れる（組織は、答えに載っていれば入れる）
+ * GET /user/installations は、個人のアカウントのインストール先を、本人のほか、リポジトリのコラボレーターにも返す。
+ * 知らない種類のアカウントは、本人でなければ入れない
  */
-const accountOf = (installation: unknown, self: string): string | null => {
+function relationOf(type: unknown, isSelf: boolean): Relation | null {
+  if (type === "Organization") return "organization";
+  if (isSelf) return "self";
+  return type === "User" ? "collaborator" : null;
+}
+
+function accountOf(installation: unknown, self: string): Account | null {
   const account = isRecord(installation) ? installation["account"] : null;
   if (!isRecord(account)) return null;
   const name = login(account["login"])?.toLowerCase() ?? null;
-  if (account["type"] === "Organization") return name;
-  return name === self.toLowerCase() ? name : null;
-};
+  const relation = relationOf(account["type"], name === self.toLowerCase());
+  return name === null || relation === null ? null : { name, relation };
+}
 
 type Listing = { path: string; key: "installations" | "repositories"; maxPages: number };
 
@@ -114,14 +122,26 @@ const nameOf = (repository: unknown): string | null => {
   return typeof name === "string" ? name.toLowerCase() : null;
 };
 
-/** 組織のオーナーは、GitHub がどのリポジトリでも admin と答える */
-const isManaged = (repository: unknown): boolean => {
+const allows = (repository: unknown, permission: "admin" | "push"): boolean => {
   const permissions = isRecord(repository) ? repository["permissions"] : null;
-  return isRecord(permissions) && permissions["admin"] === true;
+  return isRecord(permissions) && permissions[permission] === true;
 };
 
 const namesOf = (repositories: readonly unknown[]): string[] =>
   repositories.map(nameOf).filter((name) => name !== null);
+
+/**
+ * コラボレーターには、書き込めるリポジトリだけを残す（公開のリポジトリは、だれでも読めるため）。設定は任せないので、
+ * GitHub が admin と答えても、管理するものは無しにする。組織のオーナーは、GitHub がどのリポジトリでも admin と答える
+ */
+const seenBy = (relation: Relation, list: readonly unknown[]): Seen =>
+  relation === "collaborator"
+    ? { relation, repositories: namesOf(list.filter((one) => allows(one, "push"))), admin: [] }
+    : {
+        relation,
+        repositories: namesOf(list),
+        admin: namesOf(list.filter((one) => allows(one, "admin"))),
+      };
 
 /** その人が、そのインストール先で見られるリポジトリ。止めてあるインストール先は、GitHub が中を答えない */
 async function repositoriesOf(
@@ -129,17 +149,16 @@ async function repositoriesOf(
   token: string,
   installation: unknown,
   fetcher: typeof fetch,
-): Promise<Seen> {
+): Promise<unknown[]> {
   const { id, suspended_at: suspended } = isRecord(installation) ? installation : {};
-  if (typeof suspended === "string") return { repositories: [], admin: [] };
+  if (typeof suspended === "string") return [];
   if (typeof id !== "number") throw new Error("インストール先の ID がありません");
   const listing: Listing = {
     path: `/user/installations/${id}/repositories`,
     key: "repositories",
     maxPages: MAX_REPOSITORY_PAGES,
   };
-  const list = await listAll(env, token, listing, fetcher);
-  return { repositories: namesOf(list), admin: namesOf(list.filter(isManaged)) };
+  return await listAll(env, token, listing, fetcher);
 }
 
 async function accountsOf(
@@ -157,7 +176,11 @@ async function accountsOf(
   for (const installation of await listAll(env, token, listing, fetcher)) {
     const account = accountOf(installation, self);
     if (account === null) continue;
-    found.set(account, await repositoriesOf(env, token, installation, fetcher));
+    const list = await repositoriesOf(env, token, installation, fetcher);
+    const seen = seenBy(account.relation, list);
+    // 見られるリポジトリの無いコラボレーターは、アカウントにも入れない
+    if (seen.relation === "collaborator" && seen.repositories.length === 0) continue;
+    found.set(account.name, seen);
   }
   return found;
 }

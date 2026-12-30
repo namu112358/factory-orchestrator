@@ -5,8 +5,15 @@
  */
 type ViewEnv = { DB: D1Database };
 
+/** ログインした人とアカウントの間柄。`collaborator` は、ほかの人の個人のアカウントに入った人 */
+export type Relation = "self" | "collaborator" | "organization" | "unknown";
+
 /** 1 つのアカウントの、見られるリポジトリ（小文字）と、そのうち Admin の権限を持つもの */
-export type Seen = { repositories: readonly string[]; admin: readonly string[] };
+export type Seen = {
+  relation: Relation;
+  repositories: readonly string[];
+  admin: readonly string[];
+};
 
 /** 期限は、控えの ID を持つ Cookie の側（session.ts）で見る。`id`・`account` は、バインドの番号（`?1` など） */
 export const visible = (column: string, bind: { id: string; account: string }): string =>
@@ -47,17 +54,27 @@ const SIGNED_IN = "*";
 export async function saveView(env: ViewEnv, saved: Saved): Promise<string> {
   const id = crypto.randomUUID();
   const { carried, exp } = saved;
-  const signedIn: [string, Seen] = [SIGNED_IN, { repositories: [], admin: [] }];
+  const signedIn: [string, Seen] = [
+    SIGNED_IN,
+    { relation: "unknown", repositories: [], admin: [] },
+  ];
   const fresh = [signedIn, ...saved.repositories].map(([account, seen]) =>
     env.DB.prepare(
-      `INSERT INTO console_views (id, account, repositories, admin_repositories, expires_at)
-       VALUES (?, ?, ?, ?, ?)`,
-    ).bind(id, account, JSON.stringify(seen.repositories), JSON.stringify(seen.admin), exp),
+      `INSERT INTO console_views (id, account, relation, repositories, admin_repositories, expires_at)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+    ).bind(
+      id,
+      account,
+      seen.relation,
+      JSON.stringify(seen.repositories),
+      JSON.stringify(seen.admin),
+      exp,
+    ),
   );
   const kept = (carried?.accounts ?? []).map((account) =>
     env.DB.prepare(
-      `INSERT INTO console_views (id, account, repositories, admin_repositories, expires_at)
-       SELECT ?1, account, repositories, admin_repositories, ?2 FROM console_views WHERE id = ?3 AND account = ?4`,
+      `INSERT INTO console_views (id, account, relation, repositories, admin_repositories, expires_at)
+       SELECT ?1, account, relation, repositories, admin_repositories, ?2 FROM console_views WHERE id = ?3 AND account = ?4`,
     ).bind(id, exp, carried?.from ?? "", account),
   );
   await env.DB.batch([
@@ -67,6 +84,16 @@ export async function saveView(env: ViewEnv, saved: Saved): Promise<string> {
     env.DB.prepare("DELETE FROM console_views WHERE id = ?").bind(saved.replaced ?? ""),
   ]);
   return id;
+}
+
+/** コラボレーターとして入っている、ほかの人の個人のアカウント */
+export async function collaboratingIn(env: ViewEnv, id: string): Promise<string[]> {
+  const { results } = await env.DB.prepare(
+    "SELECT account FROM console_views WHERE id = ? AND relation = 'collaborator'",
+  )
+    .bind(id)
+    .all<{ account: string }>();
+  return results.map((row) => row.account);
 }
 
 /** 控えが残っているか（ログアウトすると消える） */

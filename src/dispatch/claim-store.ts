@@ -65,6 +65,8 @@ export type ClaimRecord = {
   claimed: boolean;
   /** 呼んだセッションが名乗った ID（無ければ null） */
   sessionId?: string | null;
+  /** Routine に貼った指示文の版（前の指示文は送らないので null） */
+  paste?: number | null;
   at: number;
 };
 
@@ -229,8 +231,12 @@ export class ClaimStore {
     return this.host.sql;
   }
 
-  /** 起動の札を確かめ、通ったら使った印を付ける（取り直しでは、最初に使ったセッションと時刻のまま） */
-  private useLaunch(input: ClaimInput, given: ArrayBuffer, now: number): LaunchVerdict {
+  /** 起動の札を確かめる（読むだけ）。unused: まだだれも使っていない札か */
+  private judgeLaunch(
+    input: ClaimInput,
+    given: ArrayBuffer,
+    now: number,
+  ): { verdict: LaunchVerdict; unused: boolean } {
     const row = this.sql
       .exec<{
         token_hash: string;
@@ -251,7 +257,13 @@ export class ClaimStore {
       input.sessionId,
       now,
     );
-    if (verdict === "ok" && row?.used_at === null) {
+    return { verdict, unused: row?.used_at === null };
+  }
+
+  /** 起動の札を確かめ、通ったら使った印を付ける（取り直しでは、最初に使ったセッションと時刻のまま） */
+  private useLaunch(input: ClaimInput, given: ArrayBuffer, now: number): LaunchVerdict {
+    const { verdict, unused } = this.judgeLaunch(input, given, now);
+    if (verdict === "ok" && unused) {
       this.sql.exec(
         "UPDATE launch_tokens SET used_by = ?, used_at = ? WHERE issue = ? AND run = ?",
         input.sessionId ?? null,
@@ -274,17 +286,32 @@ export class ClaimStore {
     }
     const auth = input.launch === undefined ? "key" : "token";
     const r = this.claimSync(input, issued, now, auth);
+    this.record(input, r.claimed ? r.job : null, now);
+    return r.claimed ? { ...r, auth } : r;
+  }
+
+  /**
+   * 止めている間に届いた `/claim` を、取れなかったものとして記録だけする（管理画面が「届かなかった」と読まないように）。
+   * 札は、止め札を外した後に取り直せるよう、使った印を付けない。通らない札では、確かめていない相手に行を書かせない
+   */
+  notePaused(input: ClaimInput & { launch?: ArrayBuffer }, now: number): void {
+    if (input.launch && this.judgeLaunch(input, input.launch, now).verdict !== "ok") return;
+    this.record(input, null, now);
+  }
+
+  /** job: 取れた回の仕事（取れなければ null） */
+  private record(input: ClaimInput, job: Job | null, now: number): void {
     this.host.enqueue({
       kind: "claim",
       id: crypto.randomUUID(),
       issue: input.issue,
       run: input.run,
-      job: r.claimed ? r.job : null,
-      claimed: r.claimed,
+      job,
+      claimed: job !== null,
       sessionId: input.sessionId ?? null,
+      paste: input.paste ?? null,
       at: now,
     });
-    return r.claimed ? { ...r, auth } : r;
   }
 
   private claimSync(input: ClaimInput, issued: Secret, now: number, auth: ClaimAuth): ClaimResult {

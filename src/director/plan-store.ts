@@ -89,9 +89,9 @@ function createReadTables(sql: PlanSql): void {
   sql.exec(`
     -- 時間帯ごとに GitHub を読んだ回数
     CREATE TABLE IF NOT EXISTS plan_reads (hour INTEGER PRIMARY KEY, calls INTEGER NOT NULL);
-    -- 読みのトークンの枠の残りの控え（github/core/rate-limit.ts の RateLimit。いつも 1 行）
-    CREATE TABLE IF NOT EXISTS plan_rate_limit (
-      id INTEGER PRIMARY KEY CHECK (id = 1), max INTEGER NOT NULL, remaining INTEGER NOT NULL, reset_at INTEGER NOT NULL
+    -- 読みのトークンの枠の残りの控え（github/core/rate-limit.ts の RateLimit。トークンの出所 TokenSource ごとに 1 行）
+    CREATE TABLE IF NOT EXISTS plan_rate_limits (
+      source TEXT PRIMARY KEY, max INTEGER NOT NULL, remaining INTEGER NOT NULL, reset_at INTEGER NOT NULL
     );
   `);
 }
@@ -233,6 +233,16 @@ export function issueRow(sql: PlanSql, issue: number): IssueRow | null {
   return (
     sql.exec<IssueRow>("SELECT * FROM plan_issues WHERE issue = ?", issue).toArray()[0] ?? null
   );
+}
+
+/** 開いた PR のある Issue（前の見直しでレビュー待ち・Approve 待ち） */
+export function issuesWithPull(sql: PlanSql): number[] {
+  return sql
+    .exec<{ issue: number }>(
+      "SELECT issue FROM plan_issues WHERE phase IN ('review-wait', 'approve-wait') ORDER BY issue",
+    )
+    .toArray()
+    .map((r) => r.issue);
 }
 
 /** 関門の入力に読む、済んでいない Issue の控え（除く Issue のほか） */

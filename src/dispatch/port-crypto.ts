@@ -138,16 +138,18 @@ export function sealPort(
   return seal(to, placeBytes(place), JSON.stringify({ url: secret.url, token: secret.token }));
 }
 
+function portSecretOf(secret: Record<string, unknown> | null): PortSecret | null {
+  const { url, token } = secret ?? {};
+  return typeof url === "string" && typeof token === "string" ? { url, token } : null;
+}
+
 /** 開けなければ null（鍵が違う・行が書き換えられた・置き場が違う） */
 export async function openPort(
   own: PortKey,
   place: PortPlace,
   sealed: Omit<Sealed, "keyId">,
 ): Promise<PortSecret | null> {
-  const secret = await open(own, placeBytes(place), sealed);
-  if (secret === null) return null;
-  const { url, token } = secret;
-  return typeof url === "string" && typeof token === "string" ? { url, token } : null;
+  return portSecretOf(await open(own, placeBytes(place), sealed));
 }
 
 /** 管理画面から作った GitHub App の、本体の Worker だけが読む値（docs/design/console.md の「GitHub App を作る」） */
@@ -179,6 +181,33 @@ export async function openApp(
     : null;
 }
 
+/** 管理画面から登録する、外のサービスの設定（docs/design/console.md の「連携」） */
+export type ConnectionSecrets = {
+  slack: { botToken: string; signingSecret: string };
+  /** 送り先も封に入れる（D1 に書けるだけの人が、記録とトークンの送り先を変えられないように） */
+  axiom: { token: string; domain: string; logs: string; traces: string; metrics: string };
+};
+export type Service = keyof ConnectionSecrets;
+
+type ConnectionPlace<S extends Service> = { account: string; service: S };
+
+const connectionBytes = (at: ConnectionPlace<Service>): Uint8Array<ArrayBuffer> =>
+  utf8(JSON.stringify(["connection", at.service, at.account]));
+
+export function sealConnection<S extends Service>(
+  to: Omit<PortKey, "publicJwk">,
+  at: ConnectionPlace<S>,
+  secret: ConnectionSecrets[S],
+): Promise<Sealed> {
+  return seal(to, connectionBytes(at), JSON.stringify(secret));
+}
+
+export const openConnection = (
+  own: PortKey,
+  at: ConnectionPlace<Service>,
+  sealed: Omit<Sealed, "keyId">,
+): Promise<Record<string, unknown> | null> => open(own, connectionBytes(at), sealed);
+
 const claudeKeyBytes = (account: string): Uint8Array<ArrayBuffer> =>
   utf8(JSON.stringify(["claude-api-key", account]));
 
@@ -197,4 +226,24 @@ export async function openClaudeKey(
 ): Promise<string | null> {
   const apiKey = (await open(own, claudeKeyBytes(account), sealed))?.["apiKey"];
   return typeof apiKey === "string" ? apiKey : null;
+}
+
+const askRoutineBytes = (account: string): Uint8Array<ArrayBuffer> =>
+  utf8(JSON.stringify(["ask-routine", account]));
+
+/** 判定用の Routine の起動の URL とトークン */
+export function sealAskRoutine(
+  to: Omit<PortKey, "publicJwk">,
+  account: string,
+  { url, token }: PortSecret,
+): Promise<Sealed> {
+  return seal(to, askRoutineBytes(account), JSON.stringify({ url, token }));
+}
+
+export async function openAskRoutine(
+  own: PortKey,
+  account: string,
+  sealed: Omit<Sealed, "keyId">,
+): Promise<PortSecret | null> {
+  return portSecretOf(await open(own, askRoutineBytes(account), sealed));
 }

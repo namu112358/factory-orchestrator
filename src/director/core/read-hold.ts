@@ -6,6 +6,12 @@ import type { RateLimit } from "../../github/core/rate-limit.ts";
 const CALM_FLOOR_PERCENT = 40;
 const URGENT_FLOOR_PERCENT = 10;
 
+/**
+ * 個人のトークンに倒れて止まっている間、App のトークンを作れるかを確かめ直す間隔。作れなかった後に作り直さない間
+ * （src/github/read-token.ts の RETRY_AFTER_MS）より長くする。目安で、測った値ではない
+ */
+export const APP_RECHECK_MS = 5 * 60_000;
+
 /** rate-limit: GitHub の残りが少ない。reads-per-hour: 任意の上限 PLAN_READS_PER_HOUR に届いた */
 export type ReadHold = { reason: "rate-limit" | "reads-per-hour"; until: number };
 
@@ -35,3 +41,10 @@ export function readHold(
   }
   return null;
 }
+
+/**
+ * 後に回した見直しを、次に確かめる時刻。App から個人のトークンに倒れている（fellBack）間は、個人の枠が戻る前に App に戻れることが
+ * あるので、待ちきらない。任意の上限は、どのトークンで読んでも同じなので、次の時間帯まで待つ
+ */
+export const recheckAt = ({ reason, until }: ReadHold, fellBack: boolean, now: number): number =>
+  fellBack && reason === "rate-limit" ? Math.min(until, now + APP_RECHECK_MS) : until;

@@ -162,7 +162,7 @@ export class PullLedger {
     known: { at: number | null } | undefined,
     issue: number | null,
   ): void {
-    if (!known || known.at === null || fact.updatedAt === null || fact.updatedAt >= known.at) {
+    if (known?.at == null || fact.updatedAt === null || fact.updatedAt >= known.at) {
       this.sql.exec(
         `INSERT INTO pulls (pr, issue, head_sha, open, at, head_ref, author, draft)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
@@ -268,6 +268,20 @@ export class PullLedger {
           author,
         )
         .toArray().length > 0
+    );
+  }
+
+  /** 開いている draft の PR を見直す番号（Issue のブランチの PR なら Issue、author の会話で進めた PR なら PR。ほかは null） */
+  draftTarget(pr: number, author: string): number | null {
+    return (
+      this.sql
+        .exec<{ target: number }>(
+          `SELECT COALESCE(issue, pr) AS target FROM pulls WHERE pr = ? AND open = 1 AND draft = 1
+             AND (issue IS NOT NULL OR LOWER(author) = LOWER(?))`,
+          pr,
+          author,
+        )
+        .toArray()[0]?.target ?? null
     );
   }
 

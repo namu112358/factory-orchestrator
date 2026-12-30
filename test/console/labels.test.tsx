@@ -23,6 +23,20 @@ const KEY = {
   failed_at: null,
   rest_until: null,
 };
+const RUN = {
+  repository: "Acme/app",
+  issue: 7,
+  result: "recorded",
+  labels: "effort:low",
+  added: "",
+  source: null,
+  model: "claude-opus-5-6",
+  input_tokens: 1200,
+  output_tokens: 80,
+  http_status: null,
+  key_tail: "QX77",
+  updated_at: 1_800_000_000_000,
+};
 const LABELS = "/api/accounts/acme/labels";
 const writes = (over: Record<string, unknown> = {}, admin = true) => ({
   repositories: [
@@ -39,6 +53,13 @@ const writes = (over: Record<string, unknown> = {}, admin = true) => ({
     },
   ],
 });
+const ASK = "/api/accounts/acme/ask-routine";
+const askRoutine = (over: Record<string, unknown> = {}) => ({
+  admin: true,
+  ready: true,
+  routine: null,
+  ...over,
+});
 const INSTRUCTIONS = "/api/accounts/acme/instructions";
 const version = (id: number, instructions: string) => ({
   id,
@@ -50,7 +71,10 @@ const instructions = (versions: readonly unknown[] = [], admin = true) => ({
   repositories: [{ repository: "Acme/app", admin, versions }],
 });
 const labelsApi = () =>
-  adminApi().on(`GET ${LABELS}`, writes()).on(`GET ${INSTRUCTIONS}`, instructions());
+  adminApi()
+    .on(`GET ${LABELS}`, writes())
+    .on(`GET ${INSTRUCTIONS}`, instructions())
+    .on(`GET ${ASK}`, askRoutine());
 const claude = (over: Record<string, unknown> = {}) => ({
   admin: true,
   ready: true,
@@ -63,6 +87,49 @@ const claude = (over: Record<string, unknown> = {}) => ({
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+});
+
+describe("判定用の Routine", () => {
+  it("登録すると URL とトークンを送り、最後に起動できなかったことを出す", async () => {
+    const api = labelsApi().on(`GET ${CLAUDE}`, claude()).on(`PUT ${ASK}`, { saved: true });
+    await openAt("/labels");
+    await userEvent.type(
+      await screen.findByLabelText("起動の URL（Fire URL）"),
+      "https://api.anthropic.com/fire",
+    );
+    await userEvent.type(screen.getByLabelText("トークン（Token）"), "test-token-not-real-QX42");
+    const routine = {
+      token_tail: "QX42",
+      updated_at: 1_800_000_000_000,
+      updated_by: "boss",
+      current: true,
+      last: { state: "failed", http_status: 429, fired_at: 1_800_000_060_000 },
+    };
+    api.on(`GET ${ASK}`, askRoutine({ routine }));
+    await userEvent.click(screen.getByRole("button", { name: "Routine を登録する" }));
+    expect(await screen.findByText("トークン …QX42")).toBeTruthy();
+    expect(screen.getByText(/起動できませんでした（429）/u)).toBeTruthy();
+    expect(api.sent.map(({ body }) => body)).toEqual([
+      { url: "https://api.anthropic.com/fire", token: "test-token-not-real-QX42" },
+    ]);
+  });
+
+  it("管理する人でなければ、登録と削除を出さない", async () => {
+    const routine = {
+      token_tail: "QX42",
+      updated_at: 1_800_000_000_000,
+      updated_by: "boss",
+      current: true,
+      last: null,
+    };
+    labelsApi()
+      .on(`GET ${CLAUDE}`, claude({ admin: false }))
+      .on(`GET ${ASK}`, askRoutine({ admin: false, routine }));
+    await openAt("/labels");
+    expect(await screen.findByText("トークン …QX42")).toBeTruthy();
+    expect(screen.queryByLabelText("トークン（Token）")).toBeNull();
+    expect(screen.queryByRole("button", { name: "判定用の Routine を消す" })).toBeNull();
+  });
 });
 
 describe("ラベル付け", () => {
@@ -177,19 +244,7 @@ describe("ラベル付け", () => {
   });
 
   it("管理しない人には、登録も削除も出さず、記録は出す", async () => {
-    const run = {
-      repository: "Acme/app",
-      issue: 7,
-      result: "recorded",
-      labels: "risk:low,effort:s",
-      added: "",
-      model: "claude-opus-5-6",
-      input_tokens: 1200,
-      output_tokens: 80,
-      http_status: null,
-      key_tail: "QX77",
-      updated_at: 1_800_000_000_000,
-    };
+    const run = { ...RUN, labels: "risk:low,effort:s" };
     const failed = {
       ...run,
       issue: 8,
@@ -228,19 +283,7 @@ describe("最近のラベル付け", () => {
     ["QX77", "　claude-opus-5-6（キー …QX77）　入力 1200 / 出力 80 トークン"],
     [null, "　claude-opus-5-6　入力 1200 / 出力 80 トークン"],
   ])("記録に、モデル・キーの末尾（%s）・トークンの数を出す", async (tail, text) => {
-    const run = {
-      repository: "Acme/app",
-      issue: 7,
-      result: "recorded",
-      labels: "effort:low",
-      added: "",
-      model: "claude-opus-5-6",
-      input_tokens: 1200,
-      output_tokens: 80,
-      http_status: null,
-      key_tail: tail,
-      updated_at: 1_800_000_000_000,
-    };
+    const run = { ...RUN, key_tail: tail };
     labelsApi().on(`GET ${CLAUDE}`, claude({ runs: [run] }));
     await openAt("/labels");
     const list = await screen.findByRole("list", { name: "最近のラベル付け" });
@@ -248,19 +291,34 @@ describe("最近のラベル付け", () => {
     expect(line.textContent).toBe(`${formatShortTime(run.updated_at)}${text}`);
   });
 
+  it("Routine と Claude API のどちらで見立てたかを出す。どちらでも選べなければ、理由を出す", async () => {
+    const run = { ...RUN, source: "routine", model: null, key_tail: null };
+    const claudeRun = { ...run, issue: 8, source: "claude", model: "claude-opus-5-6" };
+    const none = { ...run, issue: 9, source: null, result: "no-key", labels: "" };
+    labelsApi().on(`GET ${CLAUDE}`, claude({ runs: [run, claudeRun, none] }));
+    await openAt("/labels");
+    const list = await screen.findByRole("list", { name: "最近のラベル付け" });
+    const [first, second, third] = within(list).getAllByRole("listitem");
+    const time = formatShortTime(run.updated_at);
+    expect(first?.textContent).toBe(`Acme/app#7記録だけeffort:low${time}　Routine`);
+    expect(second?.textContent).toContain(`${time}　Claude API　claude-opus-5-6`);
+    expect(third?.textContent).toBe(`Acme/app#9見立てなし（Routine を使えず、キーも無い）${time}`);
+  });
+
+  it("モデルの選択に、Claude API で見立てるときだけ効くと出す", async () => {
+    labelsApi().on(`GET ${CLAUDE}`, claude());
+    await openAt("/labels");
+    expect(await screen.findByText(/効くのは、Claude API で見立てるときだけです/u)).toBeTruthy();
+  });
+
   it("モデルに聞けなかった回には、トークンの数を出さない", async () => {
     const run = {
-      repository: "Acme/app",
-      issue: 7,
+      ...RUN,
       result: "bad-key",
       labels: "",
-      added: "",
       model: null,
-      input_tokens: 0,
-      output_tokens: 0,
       http_status: 401,
       key_tail: null,
-      updated_at: 1_800_000_000_000,
     };
     labelsApi().on(`GET ${CLAUDE}`, claude({ runs: [run] }));
     await openAt("/labels");

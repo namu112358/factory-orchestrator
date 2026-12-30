@@ -33,7 +33,7 @@
  *   `issue_url` は、置いた `repository`（無ければ呼ばれたリポジトリ）のその Issue）
  * - `GET /repos/{owner}/{repo}/pulls`: PR（`pulls` に置いたもの）
  * - `GET /repos/{owner}/{repo}/pulls/{n}`: 1 つの PR（知らない番号は 404。土台との衝突 `mergeable`・`mergeable_state` はここだけ）
- * - `GET /repos/{owner}/{repo}/commits/{ref}/check-runs`: チェック（`checks` に ref（SHA かブランチの名前）で置いたもの。無ければ空）
+ * - `GET /repos/{owner}/{repo}/commits/{ref}/check-runs`: チェック（`checks` に ref（SHA かブランチの名前）で置いたもの。無ければ空。ページの分け方は出来事と同じ）
  * - `GET /repos/{owner}/{repo}/compare/{base}...{head}`: 頭が head の PR の `behindBy`（無ければ 0）を behind_by に返す
  * - `GET /repos/{owner}/{repo}/pulls/{n}/reviews`: レビュー（`reviews` に置いたもの。無ければ空）
  * - `GET /repos/{owner}/{repo}/pulls/{n}/files`: 変更ファイル（`files` に置いたもの。無ければ空）
@@ -52,7 +52,9 @@
  *   リポジトリの Webhook の配達と同じ。`appDeliveriesStatus` を置くと、その status で失敗する）
  *
  * App のトークン（`GET /repos/{owner}/{repo}/installation`・`POST /app/installations/{id}/access_tokens`）は、インストールの
- * ID `FAKE_INSTALLATION_ID` で、トークン `FAKE_INSTALLATION_TOKEN` を作る。呼ばれた口と `authorization` は `authorizations` に積む。
+ * ID `FAKE_INSTALLATION_ID` で、トークン `FAKE_INSTALLATION_TOKEN` を作る。書く権限を頼むと、その名前を後ろに付ける（`+issues` など）。
+ * 呼ばれた口と `authorization` は `authorizations` に積む。ラベルの書く口は、App のトークンに、PR の番号なら `pull_requests`、Issue の
+ * 番号なら `issues` の書く権限が無ければ、本物と同じに 403（App のトークンでないものは見ない）。
  *
  * Issue の開閉・ラベル・PR は、テストが人の手の代わりに変える（`addLabel`・`close`・`pulls`）。
  * 書く口で本当に変わったラベル（付いていなかったものを付けた・付いていたものを外した）は、`echoes` に積む
@@ -201,6 +203,10 @@ export class FakeGithub {
   hangNext = 0;
   /** 置くと、どの答えの見出しにも、この残りを付ける（自分では減らない） */
   rateLimit: RateLimit | null = null;
+  /** トークン → そのトークンで呼んだ答えに付ける残り（rateLimit より先に見る） */
+  readonly rateLimits = new Map<string, RateLimit>();
+  /** 置くと、App のトークンを作る口（`GET /repos/{owner}/{repo}/installation`）がこの status で失敗する */
+  installationStatus: number | null = null;
 
   /** 作った空の commit と、その親 */
   private readonly emptyParents = new Map<string, string>();
@@ -223,6 +229,12 @@ export class FakeGithub {
   failAssignees = 0;
   /** 置くと、markPullRequestReadyForReview に、200 でこの誤りを返す（draft は外さない） */
   graphqlErrors: { type?: string; message: string }[] | null = null;
+  /** true なら、非公開のリポジトリと同じに、Contents を書けない App のトークンの markPullRequestReadyForReview を断る */
+  readyNeedsContents = false;
+  /** App に無い書き込みの権限。頼まれたら、本物と同じに 422 でトークンを作らない */
+  readonly missingWrites = new Set<string>();
+  /** 置いた回数だけ、Contents の書き込みを頼んだトークンを作る口が 500 で失敗する */
+  failContentsToken = 0;
 
   constructor(initial: Record<number, string[]> = {}) {
     for (const [issue, names] of Object.entries(initial))
@@ -274,11 +286,14 @@ export class FakeGithub {
 
   fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const response = await this.answer(input, init);
-    if (this.rateLimit === null) return response;
+    const sent = new Headers(input instanceof Request ? input.headers : init?.headers);
+    const token = sent.get("authorization")?.replace(/^\S+ /u, "") ?? "";
+    const rate = this.rateLimits.get(token) ?? this.rateLimit;
+    if (rate === null) return response;
     const headers = new Headers(response.headers);
-    headers.set("x-ratelimit-limit", String(this.rateLimit.limit));
-    headers.set("x-ratelimit-remaining", String(this.rateLimit.remaining));
-    headers.set("x-ratelimit-reset", String(this.rateLimit.resetAt / 1000));
+    headers.set("x-ratelimit-limit", String(rate.limit));
+    headers.set("x-ratelimit-remaining", String(rate.remaining));
+    headers.set("x-ratelimit-reset", String(rate.resetAt / 1000));
     return new Response(response.body, { status: response.status, headers });
   };
 
@@ -322,10 +337,19 @@ export class FakeGithub {
     );
   }
 
+  private async mintToken(request: Request): Promise<Response> {
+    const text = await request.text();
+    if (this.failContentsToken > 0 && text.includes('"contents":"write"')) {
+      this.failContentsToken--;
+      return Response.json({ message: "Server Error" }, { status: 500 });
+    }
+    return installationToken(text, this.missingWrites);
+  }
+
   /** 番号を持たない POST の口（graphql・App のトークン・Issue の作成）。ほかの口なら null */
   private postShared(pathname: string, request: Request): Promise<Response> | Response | null {
     if (pathname === "/graphql") return this.graphql(request);
-    if (pathname === ACCESS_TOKENS_PATH) return installationToken();
+    if (pathname === ACCESS_TOKENS_PATH) return this.mintToken(request);
     return /^\/repos\/[^/]+\/[^/]+\/issues$/u.test(pathname) ? this.createIssue(request) : null;
   }
 
@@ -354,6 +378,9 @@ export class FakeGithub {
     const match = /^\/repos\/[^/]+\/[^/]+\/issues\/(\d+)\/labels(?:\/(.+))?$/u.exec(pathname);
     if (!match) return null;
     const issue = Number(match[1]);
+    const needed = this.pulls.some((p) => p.number === issue) ? "pull_requests" : "issues";
+    if (lacksWrite(request, needed))
+      return Response.json({ message: "Resource not accessible by integration" }, { status: 403 });
     const set = this.labels.get(issue) ?? new Set<string>();
     this.labels.set(issue, set);
     if (request.method === "DELETE" && match[2])
@@ -429,6 +456,10 @@ export class FakeGithub {
     const body = await request.json<{ query: string; variables: { id: string } }>();
     const pull = this.pulls.find((p) => `PR_${p.number}` === body.variables.id);
     if (this.graphqlErrors) return Response.json({ data: null, errors: this.graphqlErrors });
+    if (this.readyNeedsContents && lacksWrite(request, "contents")) {
+      const message = "Resource not accessible by integration";
+      return Response.json({ data: null, errors: [{ type: "FORBIDDEN", message }] });
+    }
     if (!body.query.includes("markPullRequestReadyForReview") || !pull) {
       return Response.json({ data: null, errors: [{ message: "Could not resolve to a node" }] });
     }
@@ -696,7 +727,7 @@ export class FakeGithub {
       this.pullPartRead(path) ??
       this.repositoryRead(path, query, url) ??
       this.appRead(pathname, path, query, url) ??
-      this.commitRead(path) ??
+      this.commitRead(path, query, url) ??
       Response.json({ message: "Not Found" }, { status: 404 })
     );
   }
@@ -748,7 +779,7 @@ export class FakeGithub {
     const labels = /^\/issues\/(\d+)\/labels$/u.exec(path);
     if (labels) return Response.json(this.labelsOf(Number(labels[1])).map((name) => ({ name })));
     const events = /^\/issues\/(\d+)\/events$/u.exec(path);
-    if (events) return eventPage(this.events.get(Number(events[1])) ?? [], query, url);
+    if (events) return pageOf(this.events.get(Number(events[1])) ?? [], query, url);
     const below =
       /^\/issues\/(\d+)\/(parent|comments|timeline|sub_issues|dependencies\/blocked_by)$/u.exec(
         path,
@@ -811,6 +842,8 @@ export class FakeGithub {
     url?: URL,
   ): Response | null {
     if (path === "") return Response.json({ id: this.repositoryId, full_name: FAKE_REPOSITORY });
+    if (path === "/installation" && this.installationStatus !== null)
+      return Response.json({ message: "failed" }, { status: this.installationStatus });
     if (path === "/installation")
       return Response.json({ id: FAKE_INSTALLATION_ID, permissions: { repository_hooks: "read" } });
     if (pathname === "/app/hook/config") {
@@ -832,22 +865,38 @@ export class FakeGithub {
   }
 
   /** 頭の commit のチェックと、土台と比べた答え */
-  private commitRead(path: string): Response | null {
+  private commitRead(path: string, query: URLSearchParams, url?: URL): Response | null {
     const compare = /^\/compare\/[^/]+\.\.\.([0-9a-f]+)$/u.exec(path);
     if (compare) {
       const found = this.pulls.find((p) => p.sha === compare[1]);
       return Response.json({ status: "diverged", behind_by: found?.behindBy ?? 0, ahead_by: 1 });
     }
     const checks = /^\/commits\/([^/]+)\/check-runs$/u.exec(path);
-    return checks ? Response.json({ check_runs: this.checks.get(checks[1]) ?? [] }) : null;
+    if (!checks) return null;
+    const all = this.checks.get(checks[1]) ?? [];
+    return pageOf(all, query, url, (rows) => ({ check_runs: rows }));
   }
 }
 
 const ACCESS_TOKENS_PATH = `/app/installations/${FAKE_INSTALLATION_ID}/access_tokens`;
 
-function installationToken(): Response {
+function installationToken(text: string, missing: ReadonlySet<string>): Response {
+  const { permissions = {} } = (text === "" ? {} : JSON.parse(text)) as {
+    permissions?: Record<string, string>;
+  };
+  const writes = Object.keys(permissions).filter((name) => permissions[name] === "write");
+  if (writes.some((name) => missing.has(name)))
+    return Response.json({ message: "Unprocessable Entity" }, { status: 422 });
+  const token = [FAKE_INSTALLATION_TOKEN, ...writes].join("+");
   const expires = new Date(Date.now() + 3_600_000).toISOString();
-  return Response.json({ token: FAKE_INSTALLATION_TOKEN, expires_at: expires }, { status: 201 });
+  return Response.json({ token, expires_at: expires }, { status: 201 });
+}
+
+/** App のトークンで、その権限の書き込みを頼んでいない */
+function lacksWrite(request: Request, permission: string): boolean {
+  const token = request.headers.get("authorization")?.split(" ").at(-1) ?? "";
+  const [name, ...writes] = token.split("+");
+  return name === FAKE_INSTALLATION_TOKEN && !writes.includes(permission);
 }
 
 /** 答えを返さず、呼んだ側が signal で取り消したら、その理由で落とす */
@@ -862,8 +911,13 @@ function failedOr(status: number | null, answer: () => Response): Response {
   return status === null ? answer() : Response.json({ message: "failed" }, { status });
 }
 
-/** 出来事の一覧の 1 ページ。次のページがあれば、本物と同じに `Link` に `rel="next"`・`rel="last"` を付ける */
-function eventPage(all: unknown[], query: URLSearchParams, url?: URL): Response {
+/** 一覧の 1 ページ。次のページがあれば、本物と同じに `Link` に `rel="next"`・`rel="last"` を付ける */
+function pageOf(
+  all: unknown[],
+  query: URLSearchParams,
+  url?: URL,
+  body: (rows: unknown[]) => unknown = (rows) => rows,
+): Response {
   const perPage = Number(query.get("per_page") ?? 30);
   const page = Number(query.get("page") ?? 1);
   const pages = Math.max(1, Math.ceil(all.length / perPage));
@@ -876,7 +930,7 @@ function eventPage(all: unknown[], query: URLSearchParams, url?: URL): Response 
     };
     headers.set("link", `<${at(page + 1)}>; rel="next", <${at(pages)}>; rel="last"`);
   }
-  return Response.json(all.slice((page - 1) * perPage, page * perPage), { headers });
+  return Response.json(body(all.slice((page - 1) * perPage, page * perPage)), { headers });
 }
 
 /** 配達の一覧の 1 ページ。次のページがあれば、本物と同じに `Link` の `rel="next"` に cursor を付ける */

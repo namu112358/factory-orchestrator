@@ -19,7 +19,7 @@ import {
   waiting,
 } from "./core/plan-ledger.ts";
 import { gateState, type Ledger, type Plan, type PlanAction } from "./core/plan.ts";
-import { pushesEmpty } from "./core/requeue.ts";
+import { forGates, pushesEmpty } from "./core/requeue.ts";
 import { noteGates } from "./plan-gates.ts";
 import type { PlanHost, PlanReviewRecord } from "./plan-host.ts";
 import {
@@ -192,7 +192,8 @@ export class PlanDecide {
         }
         // 台帳（update_key）に書いたので、plan は次の時刻まで出さない
         case "update-branch": {
-          send({ type: "update-branch", issue, pr: a.pr, sha: a.sha, empty: pushesEmpty(a) });
+          const how = { empty: pushesEmpty(a), gates: forGates(a) };
+          send({ type: "update-branch", issue, pr: a.pr, sha: a.sha, ...how });
           break;
         }
         case "end-run": {

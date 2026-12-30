@@ -1,6 +1,6 @@
 # Routine の仕事ごとの手順
 
-オーケストレーター（Worker）は、Routine を起動すると、`/claim` の答えの `job` で「この回の仕事」を渡します。Routine に貼る指示文（`docs/routine/prompt.md` の「指示文」の節）は、仕事の中身を持ちません。回の進め方（[start.md](start.md)）を読み、そこから `job` に合う手順（このディレクトリの `<job>.md`）を読んで、それに従います。手順の文は、Worker に束ねて `/claim` の答え（`guides`）で渡します（`src/flow/guides.ts`）。Routine は、仕事をするリポジトリの `docs/jobs/` を読みません。ここを直しても、配るまで Routine には届きません。仕事を足すときは、指示文を貼り替えずに、ここにファイルを足します。
+オーケストレーター（Worker）は、Routine を起動すると、`/claim` の答えの `job` で「この回の仕事」を渡します。Routine に貼る指示文（`docs/routine/prompt.md`）も、`/claim` の前の手順（`docs/routine/entry.md`）も、仕事の中身を持ちません。回の進め方（[start.md](start.md)）を読み、そこから `job` に合う手順（このディレクトリの `<job>.md`）を読んで、それに従います。手順の文は、Worker に束ねて `/claim` の答え（`guides`）で渡します（`src/flow/guides.ts`）。Routine は、仕事をするリポジトリの `docs/jobs/` を読みません。ここを直しても、配るまで Routine には届きません。仕事を足すときは、指示文を貼り替えずに、ここにファイルを足します。
 
 ## 仕事の一覧
 
@@ -26,7 +26,7 @@
 
 人が Slack の DM から自分のセッションで相談するときの手順は [consult.md](consult.md) です（AI の回ではありません）。オーケストレーターが貼る文にそのまま入れるので、コードの囲み（` ``` `）を使いません。
 
-見立て（危険度・手間・優先度）の基準は [assess.md](assess.md) です（仕事ではなく、`refine`・`implement` の回と、Issue が作られたときの Claude API でのラベル付けが読みます）。
+見立て（危険度・手間・優先度）の基準は [assess.md](assess.md) です（仕事ではなく、`refine`・`implement` の回と、Issue が作られたときの自動のラベル付けが読みます）。
 
 人に確かめることがあって `blocked` で終えるときは、確認事項のコメントを決まった形で書き、その番号を `/done` の任意の項目 `comment_id` で知らせます（[questions.md](questions.md)）。オーケストレーターは、その文を人の番の Slack の DM に出します。
 
@@ -63,7 +63,7 @@
 4. Routine（[fix.md](fix.md)）は、PR のブランチを取り、土台と衝突していれば土台を merge で取り込んで解き、指摘と落ちた検査を直して（draft のまま）ブランチに送り、指摘のスレッドに返事を書いて、`/done` を `fixed` で呼ぶ。オーケストレーターは外の番に戻す（期限 4 時間。直す前に通った commit は忘れる）。
 5. 2〜4 をくり返す。直しが 3 回（`MAX_FIXES`）続いた後に、また失敗したら、オーケストレーターは人の番の前に見直し（`reassess`。[reassess.md](reassess.md)）を起動する。見直しの回は、直しを続ける（`fixed`）・PR を閉じて作り直す（`pr-created`。ブランチの末尾 `-r<n>`）・人に渡す（`blocked`）のどれかを決め、理由を Issue に残す。見直しは Issue ごとに 1 回（`MAX_REASSESS`。決めて終えた回だけを数える）で、続けても作り直しても、その後にまた上限で失敗したら、オーケストレーターは人の番にし、`state:needs-help` を写す。
 6. PR の頭の commit で、`check`・`pr-title`・門のチェック（SonarQube Cloud・Socket・Codacy・CodeScene・Issue の結び `issue-link`。`src/flow/core/rules.ts` の `GATE_CHECKS`）と `pullfrog-approval` がどれも成功したら、オーケストレーターが PR を Ready for Review にする（Routine は起動しない）。GraphQL の `markPullRequestReadyForReview` を、GitHub への写しのキュー（github-sync）の受け手が呼ぶ。受け手は、呼ぶ前に PR を読み、まだ開いていて、頭がその commit で、draft のときだけ呼ぶ。影のときは呼ばない。オーケストレーターは外の番のまま、人の Approve を待つ（Approve 待ち。Issue #122。期限は持たず、`state:needs-help` にしない。Ready から 24 時間（`APPROVAL_REMIND_MS`）動かなければ、担当者に Slack の DM を 1 回送る。毎時のまとめにも「Approve を待っている PR」として出す。Approve 待ちは関門の枠を使わない）。
-7. Mergify（`.mergify.yml`）は draft を入れない（`-draft`）。Ready になった PR を、Mergify が自分で列に入れ（`merge_protections_settings` の `auto_merge_conditions`。Issue #76）、`queue_rules` の条件（`check`・`pr-title`（PR の題の形）・門のチェック・`pullfrog-approval` の成功・変更を求めるレビューが 0。列の試しの PR でも確かめるマージの条件と規則の成功の条件には `pr-title`・`pullfrog-approval`・門のチェックを置かない。列の試しの PR では付かないことがある・流れるかを確かめていないため）が通ったら squash でマージする。`auto_merge_conditions` は `merge_protections` の規則が無いと効かないので、列に入れる PR に当たる規則を 1 つ置く（成功の条件は `check`）。チェックは付けた App まで縛る（`@github-actions/check`・`@github-actions/pr-title`・`@pullfrog/pullfrog-approval`）。列に入れるのは、このリポジトリのブランチから Routine のアカウントが出した PR で、ブランチの名前は問わない（持ち主の PR も、Ready にすれば門が通ったところでマージされる。番人のパス（`CODEOWNERS`）に当たるか、承認の要否のチェック `merge-approval` が成功でない PR は、AI が作ったものは持ち主の Approve、持ち主のものは持ち主の `@mergifyio queue` のコメントを待つ。版の PR は外す。アカウントの設定を替えたら、`.mergify.yml` も合わせる。[../naming.md](../design/naming.md)）。Routine が bot 向けのコマンドで列に入れることはしない。マージされると、オーケストレーターは「終わり」にする。
+7. Mergify（`.mergify.yml`）は draft を入れない（`-draft`）。Ready になった PR を、Mergify が自分で列に入れ（`merge_protections_settings` の `auto_merge_conditions`。Issue #76）、`queue_rules` の条件（`check`・`pr-title`（PR の題の形）・門のチェック・`pullfrog-approval` の成功・変更を求めるレビューが 0。列の試しの PR でも確かめるマージの条件と規則の成功の条件には `pr-title`・`pullfrog-approval`・門のチェックを置かない。列の試しの PR では付かないことがある・流れるかを確かめていないため）が通ったら squash でマージする。`auto_merge_conditions` は `merge_protections` の規則が無いと効かないので、列に入れる PR に当たる規則を 1 つ置く（成功の条件は `check`）。チェックは付けた App まで縛る（`@github-actions/check`・`@github-actions/pr-title`・`@pullfrog/pullfrog-approval`）。列に入れるのは、このリポジトリのブランチから Routine のアカウントが出した PR で、ブランチの名前は問わない（人の名義の PR は、必須チェックで止める。番人のパス（`CODEOWNERS`）に当たるか、承認の要否のチェック `merge-approval` が成功でない PR は、持ち主の Approve を待つ。版の PR は外す。アカウントの設定を替えたら、`.mergify.yml` も合わせる。[../naming.md](../design/naming.md)）。Routine が bot 向けのコマンドで列に入れることはしない。マージされると、オーケストレーターは「終わり」にする。
 8. Ready の後に push があり、チェックが失敗に変わったら、直す仕事を起動する（draft には戻さない）。
 
 決めたこと:
@@ -91,6 +91,7 @@
 
 - 外へ送るコマンド: `git push`、PR を作る・変える `gh pr`（`create`・`edit`・`merge`・`ready`・`close`・`reopen`・`comment`・`review`）、書き込みの `gh api`（`-X` が `GET` 以外・`-X` 無しで `-f`/`-F`/`--input` がある・`graphql`）。ほかのコマンド（`ls`・`git status`・`gh pr view` など）は、本体の Worker に聞かずに通します。
 - 断ると、道具の結果に「この回は古い（新しい回に進んだ）。何も送らずに終える。push・PR の作成と変更・/done をしない。」が返ります。
+- 例外が 1 つあります。`/claim` の答えの `tools.review.mention` の文だけを、PR にコメントするコマンド（[implement.md](implement.md) の「レビューを頼む」の形そのまま）は、古い回でも通します。
 
 断られたときの終わり方:
 

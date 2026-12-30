@@ -1,5 +1,6 @@
 import { type MergeMode, mergeModeOf } from "../flow/core/change-class.ts";
 import { mayUseTrunk } from "./core/merge-queue.ts";
+import type { UnreadSettings } from "./core/registry.ts";
 
 /**
  * D1 の記録の表のリポジトリの列（owner/name）に入れる値（docs/design/repositories.md）。
@@ -18,9 +19,24 @@ export const chosenMergeMode = (env: object): MergeMode | undefined => {
   return MERGE_MODE ? mergeModeOf(MERGE_MODE) : undefined;
 };
 
+/** 守りの設定を読めなかったわけ（core/registry.ts・scope.ts が、環境変数と一緒に渡す）。読めていれば undefined */
+export const unreadSettingsOf = (env: object): UnreadSettings | undefined =>
+  (env as { unreadSettings?: UnreadSettings }).unreadSettings;
+
+/**
+ * 承認の要否のチェックを書くリポジトリか。settings が壊れると Merge Mode も読めないので、選んでいないのと取り違えない
+ * （そのときは AI の回の PR にだけ書く。src/dispatch/approval-check.ts）
+ */
+export const checksApproval = (env: object): boolean =>
+  chosenMergeMode(env) !== undefined || unreadSettingsOf(env) === "malformed";
+
 /** Trunk Merge Protection を入れたか。chosenMergeMode と同じく、任意の設定 */
 export const usesTrunkMergeProtection = (env: object): boolean =>
   (env as { TRUNK_MERGE_PROTECTION?: string }).TRUNK_MERGE_PROTECTION === "true";
+
+/** レビューのスレッドを第三者役の判定の対象にするか。chosenMergeMode と同じく、任意の設定 */
+export const judgesReviewThreads = (env: object): boolean =>
+  (env as { REVIEW_THREAD_JUDGE?: string }).REVIEW_THREAD_JUDGE === "true";
 
 /** Trunk Auto Merge を入れたか。合否のチェックの無いまま列に入れないように、Trunk Merge Protection も要る */
 export const usesTrunkAutoMerge = (env: object): boolean => {

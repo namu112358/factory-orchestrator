@@ -100,6 +100,7 @@ export const modesAnswer = (over: Record<string, unknown> = {}) => ({
 });
 
 export const PORTS = "/api/accounts/acme/ports";
+export const RESTS = "/api/accounts/acme/rests";
 export const MODES = "/api/accounts/acme/repositories";
 
 /** 管理する人が、アカウント acme に入ったときの答え */
@@ -111,6 +112,7 @@ export const adminApi = (): FakeApi =>
     .on(`GET ${MODES}`, modesAnswer())
     .on("GET /api/accounts/acme/limits", { total: null, repositories: [] })
     .on("GET /api/accounts/acme/own-limits", { registered: true, repositories: [] })
+    .on(`GET ${RESTS}`, { now: 0, repositories: [] })
     .on("GET /api/accounts/acme/merge", { repositories: [] })
     .on("GET /api/accounts/acme/trunk", { repositories: [] })
     .on("GET /api/accounts/acme/status", { repositories: [] })

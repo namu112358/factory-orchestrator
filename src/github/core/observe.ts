@@ -62,7 +62,8 @@ type FieldValues = Readonly<Record<string, string | number | null>>;
  * bodyOnly: 落ちた CI・門のチェックが、題と本文のチェック（BODY_CHECKS）だけ（ci のまとめは内訳を持たないので、別に持つ）。
  * attended: 会話で進めた PR（attended.ts）。土台との衝突だけを直す。quietAt は会話が手を離したと見る時刻（衝突しているときだけ、
  * オーケストレーターが入れる）。outside: 直しを受け持てない PR（向き先が土台でないなど。直しの途中で積み直されることもある）。
- * ready: Ready にしてよい draft（検査とレビューが通った。読まなければ無い）
+ * ready: Ready にしてよい draft（検査とレビューが通り、門のチェックが欠けていない。読まなければ無い）。会話で進めた PR の
+ * gateMissing は、検査とレビューが通ったときだけ入れる
  */
 export type ObservedPull = {
   number: number;
@@ -312,23 +313,24 @@ const othersHold = (runs: CheckRun[], naming: Naming): boolean =>
   ciRunsOf(runs, naming).every((r) => stateOf(r) !== "failure" || isBodyCheck(r.name));
 
 /**
- * レビュー役を使わないと、CI だけが Ready の門になる。後から付くチェック（`needs` のあるジョブなど）を待たずに通さないよう、
- * 設定の名前がそろうまでは、通ったものだけでも none と読む
+ * 後から付くチェック（`needs` のあるジョブなど）を待たずに Ready にしないよう、設定の名前がそろうまでは、付いたものがすべて
+ * 通っていても none と読む。pending にすると、CI が起動しない衝突した PR を needsConflictRead が見つけられない
  */
 function ciOf(runs: CheckRun[], naming: Naming): Check {
   if (naming.ciChecks.some((name) => awaitsSummary(runs, name))) {
     return { state: "pending", completedAt: null };
   }
   const ci = combine(ciRunsOf(runs, naming));
-  if (naming.reviewCheck !== null || ci.state !== "success") return ci;
+  if (ci.state !== "success") return ci;
   const whole = naming.ciChecks.every((name) => runs.some((r) => r.name === name));
   return whole ? ci : { state: "none", completedAt: null };
 }
 
 /**
  * 終わったチェックの出来事が、見直しの答えを変えうるか。readChecks が読むチェックだけが変えうるので、ほかは届いても見直さない
- * （GitHub を読まない）。マージの列のチェックは、題が「列のテストで落ちて外れた」を示すときだけ見直す（列が動くたびに題が変わる
- * ので、待っている間の出来事では読まない）。題の無い事実（題を残す前の受け箱の行）は、見直す
+ * （GitHub を読まない。draft の PR だけは、まとめて見直す。draft-check.ts）。マージの列のチェックは、題が「列のテストで落ちて
+ * 外れた」を示すときだけ見直す（列が動くたびに題が変わるので、待っている間の出来事では読まない）。題の無い事実（題を残す前の
+ * 受け箱の行）は、見直す
  */
 export function readsCheck(
   check: { name: string; appSlug: string | null; title?: string | null },
@@ -544,8 +546,8 @@ export function needsReopenRead(
 
 /**
  * 土台より遅れているかを読むか。列から外れた・門のチェックが付かない AI が作った PR を、土台の取り込みで動かすか決めるのにだけ使う
- * （director/core/requeue.ts）ので、開いた draft でない PR が列から外れた・門のチェックが欠け、チェックが通り、衝突していない
- * （計算中でもない）ときだけ読む。
+ * （director/core/requeue.ts）ので、開いた PR が列から外れた（draft でないときだけ）・門のチェックが欠け、チェックが通り、
+ * 衝突していない（計算中でもない）ときだけ読む。
  * `GET /pulls/{n}` の `mergeable_state` は、土台に追いつくことを求める保護の規則が無いリポジトリでは、遅れていても `clean` を
  * 返す（本物の PR #464 で確かめた）ので、比べる答え（`GET /compare/{土台}...{頭}`）の behind_by で読む
  */
@@ -554,7 +556,13 @@ export function needsBehindRead(pull: ObservedPull | null): pull is ObservedPull
 }
 
 const stuckOpen = (pull: ObservedPull): boolean =>
-  pull.state === "open" && !pull.draft && (pull.queueLeft || (pull.gateMissing?.length ?? 0) > 0);
+  pull.state === "open" && (leftQueue(pull) || gatesMissing(pull));
+
+/** 列から外れた扱いは、Ready の後だけ */
+const leftQueue = (pull: ObservedPull): boolean => pull.queueLeft && !pull.draft;
+
+/** そのリポジトリで付くはずの門のチェックが、頭の commit に欠けている */
+export const gatesMissing = (pull: ObservedPull): boolean => (pull.gateMissing?.length ?? 0) > 0;
 
 const movable = (pull: ObservedPull): boolean => checksPassed(pull) && unconflicted(pull);
 

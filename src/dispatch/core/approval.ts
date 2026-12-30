@@ -5,26 +5,24 @@
 import * as v from "valibot";
 
 import { approvalOutput, approvalReason, type MergeMode } from "../../flow/core/change-class.ts";
+import { APPROVAL_CHECK_NAME } from "../../flow/core/rules.ts";
 import { positiveInt, record } from "../../flow/core/schema.ts";
 import { read, text } from "../../github/core/schema.ts";
-
-/**
- * success でなければ、`.mergify.yml` が持ち主の Approve を待つ。失敗ではなく承認の待ちなので、AI に直させるチェック
- * （rules.ts の CI_CHECK_NAMES）には入れない
- */
-export const APPROVAL_CHECK_NAME = "merge-approval";
+import type { Naming } from "../../repository/core/naming.ts";
+import { issueOfBranch } from "./open-pull.ts";
+import type { Compared } from "./protected-paths.ts";
 
 /** これより多く書き換えた本文は、全部の版を確かめられないので、承認を待たせる */
 const MAX_EDITS = 100;
 /** これより多い PR が同じ commit を含めば、全部は確かめられないので、承認を待たせる */
 const MAX_PULLS = 50;
 
-const PULL = `number headRefOid baseRefName body userContentEdits(first: ${MAX_EDITS}) { totalCount nodes { diff } }`;
+const PULL = `number headRefOid headRefName baseRefName body userContentEdits(first: ${MAX_EDITS}) { totalCount nodes { diff } }`;
 
 export const APPROVAL_QUERY = `query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
-      state isCrossRepository headRefName ${PULL}
+      state isCrossRepository ${PULL}
       commits(last: 1) { nodes { commit {
         oid associatedPullRequests(first: ${MAX_PULLS}) { totalCount nodes { ${PULL} } }
       } } }
@@ -35,6 +33,7 @@ export const APPROVAL_QUERY = `query($owner: String!, $name: String!, $number: I
 const pullEntries = {
   number: positiveInt,
   headRefOid: v.string(),
+  headRefName: v.string(),
   baseRefName: v.string(),
   body: v.string(),
   userContentEdits: v.nullable(
@@ -55,7 +54,6 @@ const answerShape = record({
         ...pullEntries,
         state: v.string(),
         isCrossRepository: v.boolean(),
-        headRefName: v.string(),
         commits: record({
           nodes: v.tuple([
             record({
@@ -74,7 +72,7 @@ const answerShape = record({
   }),
 });
 
-type ApprovalPull = v.InferOutput<typeof answerShape>["data"]["repository"]["pullRequest"];
+export type ApprovalPull = v.InferOutput<typeof answerShape>["data"]["repository"]["pullRequest"];
 
 /** 誤りの付いた答え・欠けのある答え・PR と commit の頭がまだ合っていない答えは null */
 export const approvalPullOf = (answer: unknown): ApprovalPull | null => {
@@ -92,7 +90,13 @@ export const judged = (pull: ApprovalPull): boolean =>
   !pull.isCrossRepository &&
   !UNJUDGED_HEADS.some((head) => pull.headRefName.startsWith(head));
 
-export type Rule = { mode: MergeMode; base: string };
+/** AI の回の PR か（Issue のブランチの形で見分ける）。チェックは commit に付くので、同じ頭の commit の PR のどれか 1 つでもそうなら当てる */
+export const byRoutine = (pull: ApprovalPull, naming: Naming): boolean =>
+  [pull, ...pull.commits.nodes[0].commit.associatedPullRequests.nodes].some(
+    (one) => one.headRefOid === pull.headRefOid && issueOfBranch(one.headRefName, naming) !== null,
+  );
+
+type Rule = { mode: MergeMode; base: string };
 
 const reasonOfOne = (pull: Pull, { mode, base }: Rule): string | undefined => {
   if (pull.baseRefName !== base) return `向き先が ${base} でない`;
@@ -125,34 +129,19 @@ export const waitingReason = (pull: ApprovalPull, rule: Rule): string | undefine
 /** 複雑度の例外の一覧（scripts/complexity-ratchet.ts）。置いていないリポジトリでは見ない */
 export const EXCEPTION_LIST = ".oxlint-complexity.json";
 
-const compareShape = record({
-  merge_base_commit: record({ sha: v.string() }),
-  files: v.array(record({ filename: v.string(), previous_filename: text })),
-});
-
-/** `GET /compare` が返すファイルの上限。ここまで来たら、残りがあるかを答えから見分けられない */
-const MAX_COMPARED = 300;
-
 /**
- * `GET /compare/{土台}...{頭}` の答えから、PR が一覧を変えたか（読み切れなければ、変えたとみなす）。renamed は「今の名前 → 前の名前」。
- * 今の土台でなく枝分かれした所と比べるのは、main が先に減らした分を、PR が増やしたと数えないため。読めなければ null
+ * PR が一覧を変えたか（読み切れなければ、変えたとみなす）。renamed は「今の名前 → 前の名前」。
+ * 今の土台でなく枝分かれした所と比べるのは、main が先に減らした分を、PR が増やしたと数えないため
  */
-export const listChange = (json: unknown) => {
-  const found = read(compareShape, json);
-  if (found === null) return null;
-  const { files, merge_base_commit: from } = found;
-  return {
-    from: from.sha,
-    touched:
-      files.length >= MAX_COMPARED ||
-      files.some((f) => [f.filename, f.previous_filename].includes(EXCEPTION_LIST)),
-    renamed: new Map(
-      files.flatMap((f) =>
-        f.previous_filename === null ? [] : [[f.filename, f.previous_filename] as const],
-      ),
+export const listChange = ({ from, files, partial }: Compared) => ({
+  from,
+  touched: partial || files.some((f) => [f.filename, f.previous_filename].includes(EXCEPTION_LIST)),
+  renamed: new Map(
+    files.flatMap((f) =>
+      f.previous_filename === null ? [] : [[f.filename, f.previous_filename] as const],
     ),
-  };
-};
+  ),
+});
 
 /** 待つときは neutral（失敗ではなく承認の待ちなので、赤くしない） */
 export const approvalCheckRun = (sha: string, reason: string | undefined) => ({

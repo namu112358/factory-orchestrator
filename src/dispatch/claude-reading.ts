@@ -1,27 +1,27 @@
 import type Anthropic from "@anthropic-ai/sdk";
 
-import { costOf } from "./core/pull-risk-caps.ts";
 import {
   MAX_ANSWER_TOKENS,
   MAX_READS,
   MAX_TURNS,
-  READ_TOOL,
   readPathOf,
   readProblem,
-  RISK_ANSWER_SCHEMA,
-  riskAnswer,
+  type readTool,
   type Spent,
-  type Verdict,
-} from "./core/pull-risk.ts";
+} from "./core/ask-reading.ts";
 
-/** 今の判定と比べられるよう、同じモデルと同じ深さで聞く。替えたら core/pull-risk-caps.ts の単価も替える */
+/** ファイルを読ませながら Claude API に聞く所（PR の危なさと、レビューのスレッドの判定が使う） */
+
+/** 今の判定と比べられるよう、同じモデルと同じ深さで聞く。替えたら core/pull-risk-cost.ts の単価も替える */
 const MODEL = "claude-opus-5-5";
 
 /** キューの受け手は 15 分で切られるので、これを過ぎたら、道具を渡さずに答えさせる */
 const READING_LIMIT_MS = 6 * 60_000;
 
-type RiskReply = {
-  verdict: Verdict;
+/** stop・text: 最後の答えの終わり方と文。読み方は呼ぶ側が決める */
+type Reply = {
+  stop: string | null;
+  text: string;
   model: string;
   reads: number;
   input: number;
@@ -31,12 +31,15 @@ type RiskReply = {
 type Asking = {
   system: string;
   question: string;
+  /** 答えの JSON の形 */
+  schema: Record<string, unknown>;
+  tool: ReturnType<typeof readTool>;
   read: (path: string) => Promise<string | null>;
   now: () => number;
   /** 受け手が動き始めた時刻。キーを替えて初めから聞き直しても、数え直さない */
   started: number;
-  /** 使った費用を足す所。途中で失敗しても、キーを替えても、それまでの分が残る */
-  bill: { cost: number };
+  /** 1 回の答えごとに、使ったトークンを渡す所。途中で失敗しても、キーを替えても、それまでの分が残る */
+  bill?: (usage: Anthropic.Usage) => void;
 };
 
 async function readFor(
@@ -81,10 +84,10 @@ async function readAll(
 }
 
 /** 1 本のキーで、初めから答えまで聞く */
-export async function askRisk(
+export async function askReading(
   client: Anthropic,
-  { system, question, read, now, started, bill }: Asking,
-): Promise<RiskReply> {
+  { system, question, schema, tool, read, now, started, bill }: Asking,
+): Promise<Reply> {
   const spent: Spent = { reads: 0, chars: 0 };
   const used = { input: 0, output: 0 };
   const messages: Anthropic.MessageParam[] = [{ role: "user", content: question }];
@@ -97,25 +100,20 @@ export async function askRisk(
       max_tokens: MAX_ANSWER_TOKENS,
       system,
       messages,
-      tools: [READ_TOOL],
+      tools: [tool],
       tool_choice: { type: last ? "none" : "auto" },
       cache_control: { type: "ephemeral" },
       output_config: {
         effort: "high",
-        format: { type: "json_schema", schema: RISK_ANSWER_SCHEMA },
+        format: { type: "json_schema", schema },
       },
     });
     const { content, model, stop_reason: stop, usage } = reply;
     used.input += inputOf(usage);
     used.output += usage.output_tokens;
-    bill.cost += costOf({
-      input: usage.input_tokens,
-      cacheWrite: usage.cache_creation_input_tokens ?? 0,
-      cacheRead: usage.cache_read_input_tokens ?? 0,
-      output: usage.output_tokens,
-    });
+    bill?.(usage);
     if (last || stop !== "tool_use")
-      return { verdict: riskAnswer(stop, textIn(content)), model, reads: spent.reads, ...used };
+      return { stop, text: textIn(content), model, reads: spent.reads, ...used };
     const results = await readAll(content, spent, read);
     messages.push({ role: "assistant", content }, { role: "user", content: results });
   }

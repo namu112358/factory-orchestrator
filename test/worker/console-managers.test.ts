@@ -7,16 +7,16 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
   type Call,
   call,
-  cleanConsole,
+  cleanWithHidden,
+  HIDDEN,
   PORTS,
   port,
   prepareConsole,
   REPOSITORY,
-  seed,
+  seedWithHidden,
   signIn,
 } from "./support/console.ts";
 
-const HIDDEN = "Acme/secret";
 const CLAUDE_KEYS = "/api/accounts/acme/claude";
 
 /** リポジトリごとの設定を変える要求。道ごとに 1 つずつ */
@@ -45,17 +45,9 @@ const TABLES = [
 ];
 
 beforeAll(prepareConsole);
-beforeEach(async () => {
-  await seed();
-  await env.DB.prepare(
-    "INSERT INTO repositories (repository, mode, settings, updated_at) VALUES (?, 'shadow', '{}', 0)",
-  )
-    .bind(HIDDEN)
-    .run();
-});
+beforeEach(seedWithHidden);
 afterEach(async () => {
-  await cleanConsole();
-  await env.DB.prepare("DELETE FROM repositories WHERE repository = ?").bind(HIDDEN).run();
+  await cleanWithHidden();
   await env.DB.batch(TABLES.map((table) => env.DB.prepare(`DELETE FROM ${table}`)));
 });
 

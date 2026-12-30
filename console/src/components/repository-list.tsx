@@ -2,13 +2,12 @@ import { Link } from "@tanstack/react-router";
 import { cn } from "cn";
 import { useState } from "react";
 
+import { ModeSign } from "@/components/mode-sign";
 import { useUnsaved } from "@/components/mode-switch";
 import { Input } from "@/components/ui/input";
 
 import { needsCare, type Repository } from "../lib/api.ts";
-import { MODE_LOOK } from "../lib/mode.ts";
-import type { RepositoryView } from "../lib/repository-view.ts";
-import { MODE_WORDS } from "../lib/words.ts";
+import { type RepositoryView, shortName } from "../lib/repository-view.ts";
 
 /** これより多ければ、名前で絞り込む欄を出す */
 const FEW = 8;
@@ -58,9 +57,6 @@ export function RepositoryList({ account, views, shown, className }: Readonly<Pr
   );
 }
 
-/** アカウントは左上に出ているので、持ち主の名前は省く */
-const shortName = (name: string): string => name.split("/").slice(1).join("/");
-
 type ItemProps = { account: string; view: RepositoryView; current: boolean };
 
 function Item({ account, view, current }: Readonly<ItemProps>) {
@@ -70,8 +66,7 @@ function Item({ account, view, current }: Readonly<ItemProps>) {
       search={(before) => ({ account: before.account, repository: view.name })}
       className={cn(
         "grid gap-1 rounded-lg px-3 py-2.5 outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
-        // 狭い画面では、一覧を出している間は、どれも選んでいない
-        current ? "@3xl/main:bg-muted" : "hover:bg-muted/60",
+        current ? "bg-muted" : "hover:bg-muted/60",
       )}
     >
       <span className="text-sm font-medium wrap-anywhere">{shortName(view.name)}</span>
@@ -96,11 +91,7 @@ function Standing({ account, view, repository }: Readonly<StandingProps>) {
   ];
   return (
     <>
-      <span
-        aria-hidden="true"
-        className={cn("size-2 rounded-full", MODE_LOOK[repository.mode].dot)}
-      />
-      {MODE_WORDS[repository.mode]}
+      <ModeSign mode={repository.mode} />
       {signs.length > 0 && <span aria-hidden="true">·</span>}
       <Signs signs={signs} />
     </>

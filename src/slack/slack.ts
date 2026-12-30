@@ -2,6 +2,7 @@ import { RequestError } from "@octokit/request-error";
 
 import { isShadow } from "../director/contract.ts";
 import { DEFAULT_RETRY_AFTER_SECONDS } from "../dispatch/core/dispatch.ts";
+import { parseSlackUsers, slackUsersBroken } from "../flow/core/slack-target.ts";
 import { type GithubClient, githubClient, shownError } from "../github/client.ts";
 import { readToken, type WriteTokenEnv } from "../github/read-token.ts";
 import { routePrefix } from "../repository/core/registry.ts";
@@ -31,13 +32,11 @@ import {
   type IssueMeta,
   isSlackNotice,
   noticeResult,
-  parseSlackUsers,
   type QueueStats,
   restDmText,
   type RestNotice,
   type SqlUsage,
   SLACK_MAX_ATTEMPTS,
-  slackUsersBroken,
   type SlackNotice,
   slackError,
   slackMessageRef,
@@ -79,7 +78,7 @@ export async function sendNotices(
 }
 
 /** テストで、偽の Slack・偽の GitHub に差し替える */
-type SlackDeps = {
+export type SlackDeps = {
   fetch: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
   now: () => number;
 };
@@ -117,7 +116,7 @@ export async function slackGithub(
 type SlackMessage = { text: string; blocks?: DmBlock[] };
 
 /** 本文は残さない */
-async function postMessage(
+export async function postMessage(
   token: string,
   channel: string,
   message: SlackMessage,
@@ -475,6 +474,11 @@ function retryOrGiveUp(message: Message<unknown>, notice: SlackNotice, error: un
   message.retry({ delaySeconds: DEFAULT_RETRY_AFTER_SECONDS });
 }
 
+function dropMalformed(message: Message<unknown>): void {
+  console.error("知らせの形が合いません", message.id);
+  message.ack();
+}
+
 /** 失敗を投げない（1 通の失敗で、同じ batch の後ろの知らせを止めない） */
 async function handleMessage(
   message: Message<unknown>,
@@ -484,8 +488,7 @@ async function handleMessage(
 ): Promise<void> {
   const notice = message.body;
   if (!isSlackNotice(notice)) {
-    console.error("知らせの形が合いません", message.id);
-    message.ack();
+    dropMalformed(message);
     return;
   }
   try {
@@ -494,6 +497,15 @@ async function handleMessage(
       : handlePlain(message, notice, env, d));
   } catch (error) {
     retryOrGiveUp(message, notice, error);
+  }
+}
+
+/** 登録した設定を読めない間は、トークンが無いものとして捨てずに、受け直す */
+export function deferSlackBatch(batch: MessageBatch<unknown>): void {
+  const error = new Error("登録した設定を読めません");
+  for (const message of batch.messages) {
+    if (isSlackNotice(message.body)) retryOrGiveUp(message, message.body, error);
+    else dropMalformed(message);
   }
 }
 

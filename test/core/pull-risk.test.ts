@@ -1,13 +1,12 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
+import { readPathOf, readProblem } from "../../src/dispatch/core/ask-reading.ts";
 import { ownedPaths } from "../../src/dispatch/core/codeowners.ts";
-import { costOf, reserveFor, riskCaps } from "../../src/dispatch/core/pull-risk-caps.ts";
+import { costOf } from "../../src/dispatch/core/pull-risk-cost.ts";
 import {
   keptVerdict,
   MAX_FILES,
-  readPathOf,
-  readProblem,
   riskAnswer,
   targetPullOf,
   tooLarge,
@@ -103,33 +102,10 @@ describe("Claude に聞かずに決めるもの", () => {
   });
 });
 
-describe("Claude に聞く回数と費用の上限（riskCaps）", () => {
-  it("置いていない・読めない値は既定にし、0 は 1 回も聞かない", () => {
-    const usual = { perDay: 30, perPull: 5, costPerDay: 20_000_000 };
-    assert.deepEqual(riskCaps({}), usual);
-    for (const bad of ["", "many", "-1", "1.5", "Infinity"])
-      assert.deepEqual(
-        riskCaps({
-          PULL_RISK_RUNS_PER_DAY: bad,
-          PULL_RISK_RUNS_PER_PULL: bad,
-          PULL_RISK_USD_PER_DAY: bad,
-        }),
-        usual,
-      );
-    assert.deepEqual(riskCaps({ PULL_RISK_RUNS_PER_DAY: "0", PULL_RISK_RUNS_PER_PULL: " 9 " }), {
-      ...usual,
-      perDay: 0,
-      perPull: 9,
-    });
-    assert.equal(riskCaps({ PULL_RISK_USD_PER_DAY: "3" }).costPerDay, 3_000_000);
-  });
-
-  it("費用は単価から数え、取り置く額は、上限まで長い問いでも 1 日の既定に収まる", () => {
+describe("Claude にかかった費用（costOf）", () => {
+  it("種類ごとの単価で数える", () => {
     const million = { input: 1e6, cacheWrite: 1e6, cacheRead: 1e6, output: 1e6 };
     assert.equal(costOf(million), 29_200_000);
-    const longest = reserveFor(400_000);
-    assert.ok(longest > reserveFor(10_000));
-    assert.ok(longest < riskCaps({}).costPerDay);
   });
 });
 
