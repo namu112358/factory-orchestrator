@@ -11,6 +11,7 @@ import { parseFacts } from "./core/modes.ts";
 import { isAdmin } from "./core/ports-input.ts";
 import type { ApiAnswer, PortsEnv } from "./ports-api.ts";
 import { cookieOf, type Session, setCookie } from "./session.ts";
+import { collaboratingIn } from "./view.ts";
 import { originOf } from "./worker-url.ts";
 
 /**
@@ -83,7 +84,8 @@ type Install = { account: string; url: string };
 /**
  * アカウントごとの、リポジトリを足す GitHub の画面。App の名前は、動いている本体の Worker の様子を先に見る
  * （画面から作った App の行があっても、環境の値の App で動いていることがある）。入れないアカウントの分も返す
- * （App をまだ入れていないアカウントは、だれの「入れるアカウント」にも無い）
+ * （App をまだ入れていないアカウントは、だれの「入れるアカウント」にも無い）。コラボレーターとして入っているアカウントは返さない
+ * （個人のアカウントの App にリポジトリを足せるのは、持ち主だけ）
  */
 async function installsOf(
   env: AppEnv,
@@ -97,7 +99,9 @@ async function installsOf(
   }>();
   const facts = new Map(found.results.map((row) => [row.account, parseFacts(row.facts)]));
   const created = new Map(given.created.map((app) => [app.account, app.slug]));
-  const wanted = [...new Set([...who.accounts, ...given.named, ...facts.keys()])];
+  const collaborating = new Set(await collaboratingIn(env, who.view));
+  const known = new Set([...who.accounts, ...given.named, ...facts.keys()]);
+  const wanted = [...known].filter((account) => !collaborating.has(account));
   return wanted.flatMap((account) => {
     const worker = facts.get(account);
     const stored = worker?.app === true ? null : (created.get(account) ?? null);
