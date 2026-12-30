@@ -11,14 +11,39 @@ import { clearRecords, Factory, MIN, rows } from "./support/factory.ts";
 const CLONE = "0b6f3c1e-8a55-4c8e-9d3a-2f1f6f0f7a11";
 
 /** フックの書く形（本物の commentBody との一致は test/core/findings.test.ts） */
-const one = (label: string, verdict: string, at: string, output: string) =>
+const one = ({
+  label,
+  verdict,
+  at,
+  output,
+}: Record<"label" | "verdict" | "at" | "output", string>) =>
   `<details><summary>${label}・${verdict}・15abe61・${at}</summary>\n\n\`\`\`text\n${output}\n\`\`\`\n\n</details>`;
 
-const LINT = one("検査（lint）", "突き返し", "2026-12-20T10:00:00.000Z", "a.ts:1 警告");
-const REVIEW = one("レビュー（prereview）", "突き返し", "2026-12-21T10:00:00.000Z", "差し戻し");
-const PASS = one("レビュー（prereview）", "合格", "2026-12-21T11:00:00.000Z", "合格");
+const LINT = one({
+  label: "検査（lint）",
+  verdict: "突き返し",
+  at: "2026-12-20T10:00:00.000Z",
+  output: "a.ts:1 警告",
+});
+const REVIEW = one({
+  label: "レビュー（prereview）",
+  verdict: "突き返し",
+  at: "2026-12-21T10:00:00.000Z",
+  output: "差し戻し",
+});
+const PASS = one({
+  label: "レビュー（prereview）",
+  verdict: "合格",
+  at: "2026-12-21T11:00:00.000Z",
+  output: "合格",
+});
 
-const time = (name: string, verdict: string, seconds: string, at: string) =>
+const time = ({
+  name,
+  verdict,
+  seconds,
+  at,
+}: Record<"name" | "verdict" | "seconds" | "at", string>) =>
   `| ${name} | ${verdict} | ${seconds} | 15abe61 | ${at} |`;
 
 const comment = (
@@ -114,11 +139,16 @@ describe("手元の指摘を D1 に写す", () => {
   it("検査の時間だけのコメントも写して重ねず、local-checks.sql で週と検査ごとに出す", async () => {
     const f = await Factory.create("live");
     const first = [
-      time("typecheck", "合格", "10.0", "2026-12-21T10:00:00.000Z"),
-      time("lint", "突き返し", "20.5", "2026-12-21T10:00:30.000Z"),
+      time({ name: "typecheck", verdict: "合格", seconds: "10.0", at: "2026-12-21T10:00:00.000Z" }),
+      time({ name: "lint", verdict: "突き返し", seconds: "20.5", at: "2026-12-21T10:00:30.000Z" }),
     ];
     await f.webhook(comment([first.join("\n")]));
-    const again = time("lint", "合格", "39.5", "2026-12-21T10:05:00.000Z");
+    const again = time({
+      name: "lint",
+      verdict: "合格",
+      seconds: "39.5",
+      at: "2026-12-21T10:05:00.000Z",
+    });
     await f.webhook(comment([[...first, again].join("\n")], { action: "edited" }));
     expect(await stored()).toEqual([]);
     const { results } = await env.DB.prepare(localChecks).all();
@@ -130,29 +160,33 @@ describe("手元の指摘を D1 に写す", () => {
   });
 
   describe("役とコマンドの種類", () => {
-    const table = (...lines: string[]) =>
-      ["| 種別 | 語 | ID |", "| --- | --- | --- |", ...lines].join("\n");
+    type Activity = Record<"kind" | "word" | "id", string>;
+    const table = (...activities: Activity[]) =>
+      [
+        "| 種別 | 語 | ID |",
+        "| --- | --- | --- |",
+        ...activities.map(({ kind, word, id }) => `| ${kind} | ${word} | ${id} |`),
+      ].join("\n");
     const activities = () =>
       rows("SELECT repository, pr, clone, kind, id, word FROM local_activities ORDER BY kind, id");
-    const VERIFY = "| agent | verify | a0b1c2 |";
-    const TEST = "| bash | test | toolu_01A |";
-    const GIT = "| bash | git | toolu_02B |";
-    const row = (kind: string, id: string, word: string) => ({
+    const VERIFY = { kind: "agent", word: "verify", id: "a0b1c2" };
+    const TEST = { kind: "bash", word: "test", id: "toolu_01A" };
+    const GIT = { kind: "bash", word: "git", id: "toolu_02B" };
+    const row = (activity: Activity) => ({
       repository: "owner/repo",
       pr: 9101,
       clone: CLONE,
-      kind,
-      id,
-      word,
+      ...activity,
     });
-    const verify = row("agent", "a0b1c2", "verify");
-    const test = row("bash", "toolu_01A", "test");
 
     it("この表だけのコメントも写し、一覧に無い語と形の合わない ID の行は残さない", async () => {
       const f = await Factory.create("live");
-      const bad = ["| bash | rm | toolu_03C |", "| bash | test | /home/me/secret |"];
+      const bad = [
+        { kind: "bash", word: "rm", id: "toolu_03C" },
+        { kind: "bash", word: "test", id: "/home/me/secret" },
+      ];
       expect((await f.webhook(comment([table(VERIFY, TEST, ...bad)]))).status).toBe(200);
-      expect(await activities()).toEqual([verify, test]);
+      expect(await activities()).toEqual([row(VERIFY), row(TEST)]);
       expect(await stored()).toEqual([]);
     });
 
@@ -162,7 +196,7 @@ describe("手元の指摘を D1 に写す", () => {
       await f.webhook(comment([table(VERIFY, TEST)], { action: "edited" }));
       await f.webhook(comment([table(VERIFY, TEST, GIT)], { action: "edited" }));
       await f.webhook(comment([table(TEST)], { pr: 9102 }));
-      expect(await activities()).toEqual([verify, test, row("bash", "toolu_02B", "git")]);
+      expect(await activities()).toEqual([row(VERIFY), row(TEST), row(GIT)]);
     });
 
     it("書き込みの権限を確かめられない人のコメントは写さない", async () => {
