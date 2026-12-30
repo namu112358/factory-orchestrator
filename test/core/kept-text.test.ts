@@ -97,8 +97,22 @@ describe("名前の無い文の、伏せる値", () => {
     assert.deepEqual(keep("前 ｖａｌｕｅ－１ 後", ["ｖａｌｕｅ－１"]), { text: "前 *** 後" });
   });
 
-  it("見えない文字で前の語と分けた値も伏せる", () => {
-    assert.deepEqual(keep("abc\u200Bghp_abcdef"), { text: "abc\u200B***" });
+  it("前の語とつながった値も、ほかに伏せる値があっても伏せる", () => {
+    for (const [text, kept] of [
+      ["abc\u200Bghp_abcdefABCDEF と ghp_zzzzzzzz", "abc*** と ***"],
+      ["abc\u200BAKIAABCDEFGH と 0123456789abcdef01234567", "abc*** と ***"],
+      ["abc\u200Bsk-abcdef\u200BGHIJKL", "abc***"],
+      ["ａｂｃsk-abcdef", "abc***"],
+      ["abc\u200BeyJhbGci.abc", "abc***"],
+      ["前_ghp_abcdefABCDEF 後", "前_*** 後"],
+      ["前_sk-abcdef 後", "前_*** 後"],
+    ] as const)
+      assert.deepEqual(keep(text), { text: kept }, text);
+  });
+
+  it("頭の形を途中に含むだけの、ふつうの語は伏せない", () => {
+    const text = "risk-management と mark_settled と surveyJson を直す";
+    assert.deepEqual(keep(text), { text });
   });
 
   it("伏せるものが無ければ、全角の記号と見えない文字を替えない", () => {

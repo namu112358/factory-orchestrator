@@ -401,6 +401,16 @@ describe("判定を頼む", () => {
     await settle(f);
     expect(asked(f)).toHaveLength(2);
     expect(await states()).toMatchObject([{ state: "asked", batch: asked(f)[1]?.batch }]);
+
+    // 失われた後に頭が替わったら、前の組を「答えを待っている」のまま残さない
+    await settle(f, 6 * 3600);
+    github.head = NEXT;
+    await pushed(f);
+    await settle(f);
+    expect(await states()).toMatchObject([
+      { sha: HEAD, state: "moved" },
+      { sha: NEXT, state: "asked" },
+    ]);
   });
 });
 

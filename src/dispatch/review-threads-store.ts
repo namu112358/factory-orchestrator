@@ -25,9 +25,10 @@ export async function noteThreadTargets(
 /** 判定を頼んだまま、これだけ過ぎても終わらないものは、依頼が失われた（止め札の間に捨てた・受け手が落ちた）とみなす */
 const LOST_MS = 6 * 60 * 60_000;
 
-/** 同じスレッドの、今の頭の commit・最後の返信でない組は、もう判定しない */
+/** 同じスレッドの、今の頭の commit・最後の返信でない組は、もう判定しない。頼んだものは、答えを受けた所が片付けるので、失われたものだけ */
 const SUPERSEDE = `UPDATE review_thread_targets SET state = 'moved', updated_at = ?1
-  WHERE repository = ?2 AND thread = ?3 AND state = 'found' AND NOT (sha = ?4 AND last_reply = ?5)`;
+  WHERE repository = ?2 AND thread = ?3 AND NOT (sha = ?4 AND last_reply = ?5)
+    AND (state = 'found' OR (state = 'asked' AND updated_at <= ?6))`;
 
 const TAKE = `UPDATE review_thread_targets SET state = 'found', batch = ?6, updated_at = ?1
   WHERE repository = ?2 AND thread = ?3 AND sha = ?4 AND last_reply = ?5
@@ -45,9 +46,10 @@ export async function takeBatch(
   if (targets.length === 0) return 0;
   const repository = repositoryOf(env);
   const at = (t: ThreadTarget) => [now, repository, t.thread, sha, t.lastReply] as const;
-  await env.DB.batch(targets.map((t) => env.DB.prepare(SUPERSEDE).bind(...at(t))));
+  const lost = now - LOST_MS;
+  await env.DB.batch(targets.map((t) => env.DB.prepare(SUPERSEDE).bind(...at(t), lost)));
   const taken = await env.DB.batch(
-    targets.map((t) => env.DB.prepare(TAKE).bind(...at(t), batch, now - LOST_MS)),
+    targets.map((t) => env.DB.prepare(TAKE).bind(...at(t), batch, lost)),
   );
   return taken.reduce((sum, { meta }) => sum + meta.changes, 0);
 }

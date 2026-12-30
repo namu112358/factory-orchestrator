@@ -69,14 +69,25 @@ export function hasSecretName(text: string): boolean {
 
 const HIDDEN = "***";
 
-/** 短くても、頭の形で分かるトークンと、URL に入れた利用者名・合言葉。名前の無い所に書かれることがある */
+/** 短くても、頭の形で分かるトークンと、URL に入れた利用者名・合言葉。名前の無い所に書かれることがある。語の途中でも当てる */
 const KNOWN_SHAPES: readonly RegExp[] = [
-  /\b(?:gh[a-z]|glpat|xox[a-z]|xapp|sk|rk|pk|npm|hf|shpat|xai|xaat|dop_v1|pypi)[-_][\w.-]{6,}/giu,
-  /\b(?:AKIA|ASIA)[A-Z0-9]{8,}/gu,
-  /\bAIza[\w-]{10,}/gu,
-  /\beyJ[\w-]+(?:\.[\w-]*)*/gu,
+  /(?:gh[a-z]|glpat|xox[a-z]|xapp|npm|shpat|xaat|dop_v1|pypi)[-_][\w.-]{6,}/giu,
+  /(?:AKIA|ASIA)[A-Z0-9]{8,}/gu,
+  /AIza[\w-]{10,}/gu,
   /https?:\/\/hooks\.[^\s"'<>)]+/giu,
   /(?<=:\/\/)[^\s/@"'<>]+(?=@)/gu,
+];
+
+/** 頭の形が、ふつうの語（risk-・mark_・surveyJson など）の途中にもあるもの。語の頭だけで当てる */
+const WORD_LIKE_SHAPES: readonly RegExp[] = [
+  /(?<![a-z0-9])(?:sk|rk|pk|hf|xai)[-_][\w.-]{6,}/giu,
+  /(?<![A-Za-z0-9])eyJ[\w-]+(?:\.[\w-]*)*/gu,
+];
+
+/** 文字を直した文では、値の前の区切りも消えていることがあるので、語の途中でも当てる */
+const JOINED_SHAPES: readonly RegExp[] = [
+  /(?:sk|rk|pk|hf|xai)[-_][\w.-]{6,}/giu,
+  /eyJ[\w-]+(?:\.[\w-]*)*/gu,
 ];
 
 /** 区切りの記号を含めて続く、長い字の並び。値を記号で短く切らせないため、パスや URL も 1 つの並びとして見る */
@@ -90,22 +101,18 @@ const isMixed = (run: string): boolean =>
 /** 数の入った長いパスも伏せるが、場所は別の列に残る */
 const isRandom = (run: string): boolean => /\d/u.test(run) || isMixed(run);
 
-/** secrets: 環境の秘密の値 */
+/** secrets: 環境の秘密の値。伏せるものが無ければ、元の文字のまま返す（全角の記号まで替わると、GitHub の文と突き合わせにくい） */
 function redacted(text: string, secrets: readonly string[]): string {
+  const read = plain(text);
+  const shapes = [...KNOWN_SHAPES, ...(read === text ? WORD_LIKE_SHAPES : JOINED_SHAPES)];
   // 長いものから伏せる。ほかの値の頭と同じ値を先に伏せると、残りが見える
   const own = secrets
+    .map(plain)
     .toSorted((a, b) => b.length - a.length)
-    .reduce((t, value) => t.replaceAll(value, HIDDEN), text);
-  const shaped = KNOWN_SHAPES.reduce((t, shape) => t.replaceAll(shape, HIDDEN), own);
-  return shaped.replaceAll(LONG_RUN, (run) => (isRandom(run) ? HIDDEN : run));
-}
-
-/** 伏せるものが無ければ、元の文字のまま残す（全角の記号まで替わると、GitHub の文と突き合わせにくい） */
-function redactedPlain(text: string, secrets: readonly string[]): string {
-  const read = plain(text);
-  const safe = redacted(read, secrets.map(plain));
-  // 見えない文字を除くと前の語とつながり、頭の形で見つからなくなる値があるので、元の文でも探す
-  return safe === read ? redacted(text, secrets) : safe;
+    .reduce((t, value) => t.replaceAll(value, HIDDEN), read);
+  const shaped = shapes.reduce((t, shape) => t.replaceAll(shape, HIDDEN), own);
+  const safe = shaped.replaceAll(LONG_RUN, (run) => (isRandom(run) ? HIDDEN : run));
+  return safe === read ? text : safe;
 }
 
 const CUT = "…（以下略）";
@@ -113,7 +120,7 @@ const CUT = "…（以下略）";
 /** 名前を探すのも伏せるのも、切る前の文でする（切った先にある名前と、切れ目にかかった値を見落とさない） */
 export function keepText(text: string, secrets: readonly string[], limit: number): Kept {
   if (hasSecretName(text)) return { dropped: "secret-name" };
-  const safe = redactedPlain(text, secrets);
+  const safe = redacted(text, secrets);
   return { text: safe.length > limit ? `${safe.slice(0, limit)}${CUT}` : safe };
 }
 
