@@ -1,13 +1,12 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
+import { readPathOf, readProblem } from "../../src/dispatch/core/ask-reading.ts";
 import { ownedPaths } from "../../src/dispatch/core/codeowners.ts";
 import { costOf } from "../../src/dispatch/core/pull-risk-cost.ts";
 import {
   keptVerdict,
   MAX_FILES,
-  readPathOf,
-  readProblem,
   riskAnswer,
   targetPullOf,
   tooLarge,
