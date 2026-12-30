@@ -1,13 +1,16 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
+import { GITHUB_SYNC_MAX_ATTEMPTS } from "../../src/dispatch/core/dispatch.ts";
 import {
   assigned,
+  awaitingReview,
   firstAssignee,
   lastPusher,
   peopleStep,
   pullPeople,
   type PullPeople,
+  reviewSettled,
 } from "../../src/dispatch/core/pull-people.ts";
 
 const BOT = "n-factory-orchestrator[bot]";
@@ -109,6 +112,38 @@ describe("担当者とレビューの頼み方（peopleStep）", () => {
       "人が付けた担当者がいても、持ち主を足す",
     );
   });
+});
+
+describe("レビューをもう頼んだか（reviewSettled）", () => {
+  const settled = (result: string, attempts = 1) => reviewSettled([{ result, attempts }]);
+
+  it("頼んだ・頼んであった・頼めない人だった・GitHub が断ったなら、頼み直さない", () => {
+    for (const result of ["written", "unchanged", "skipped"]) {
+      assert.equal(settled(result), true);
+      assert.equal(settled(result, GITHUB_SYNC_MAX_ATTEMPTS), true);
+    }
+    for (const attempts of [1, GITHUB_SYNC_MAX_ATTEMPTS - 1])
+      assert.equal(settled("gave-up", attempts), true);
+  });
+
+  it("記録が無い・受け直している・受け直しの上限であきらめたなら、頼む", () => {
+    assert.equal(reviewSettled([]), false);
+    assert.equal(settled("retry"), false);
+    assert.equal(settled("gave-up", GITHUB_SYNC_MAX_ATTEMPTS), false);
+    const later = { result: "written", attempts: 2 };
+    assert.equal(reviewSettled([{ result: "retry", attempts: 1 }, later]), true);
+  });
+});
+
+it("開いていて draft でないと読めた PR だけ、レビューを頼んでよい（awaitingReview）", () => {
+  assert.equal(awaitingReview({ state: "open", draft: false }), true);
+  for (const body of [
+    { state: "open", draft: true },
+    { state: "closed", draft: false },
+    { state: "open" },
+    null,
+  ])
+    assert.equal(awaitingReview(body), false);
 });
 
 describe("担当者に入ったか（assigned）", () => {

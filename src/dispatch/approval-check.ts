@@ -22,6 +22,7 @@ import {
   waitingReason,
 } from "./core/approval.ts";
 import { type GithubVerdict, writeResult } from "./core/dispatch.ts";
+import { issueOfBranch } from "./core/open-pull.ts";
 import {
   type Compared,
   comparedOf,
@@ -30,6 +31,7 @@ import {
 } from "./core/protected-paths.ts";
 import type { Deps } from "./deps.ts";
 import { protectionIn } from "./protected-paths.ts";
+import { askReviewOnce } from "./review-ask.ts";
 
 /** 書いた後に読み直して、答えが替わっていれば書き直す回数。これでも替わり続ければ、後で受け直す */
 const PASSES = 2;
@@ -52,17 +54,11 @@ export async function handleApprovalCheck(
     message.ack();
     return;
   }
-  let verdict: GithubVerdict = { kind: "ok" };
+  let verdict: GithubVerdict;
   try {
-    const github = await githubFor(env, pr, message.attempts, d);
-    const rules = {
-      mode: chosenMergeMode(env),
-      naming: namingOf(env),
-      protection: protectionIn(env),
-    };
-    await settle(github, rules, request);
+    verdict = await judgeAndAsk(request, env, d, message.attempts);
   } catch (error) {
-    console.error("承認の要否を確かめられませんでした", pr, error);
+    console.error("承認の要否を確かめるか、レビューを頼むのに失敗しました", pr, error);
     verdict = error instanceof Unanswered ? error.verdict : RETRY;
   }
   const result = writeResult(verdict, "written", message.attempts);
@@ -71,8 +67,27 @@ export async function handleApprovalCheck(
     message.retry({ delaySeconds: verdict.delaySeconds });
     return;
   }
-  if (result === "gave-up") console.error("承認の要否を書くのをあきらめました", pr);
+  if (result === "gave-up")
+    console.error("承認の要否を書くか、レビューを頼むのをあきらめました", pr);
   message.ack();
+}
+
+/** 答えを書いてから頼む。依頼に失敗しても、書いた答えは settle の neutral で上書きされない */
+async function judgeAndAsk(
+  request: ApprovalCheckRequest,
+  env: Env,
+  d: Deps,
+  attempts: number,
+): Promise<GithubVerdict> {
+  const { pr } = request;
+  const github = await githubFor(env, pr, attempts, d);
+  const rules = {
+    mode: chosenMergeMode(env),
+    naming: namingOf(env),
+    protection: protectionIn(env),
+  };
+  const issue = (await settle(github, rules, request))?.askFor ?? null;
+  return issue === null ? { kind: "ok" } : await askReviewOnce(env, d, { issue, pr, attempts });
 }
 
 type Answer = { verdict: GithubVerdict; body: unknown };
@@ -141,7 +156,8 @@ async function listReason(github: Github, base: string, head: string): Promise<s
   return exceptionReason(before, await github.file(EXCEPTION_LIST, head), change.renamed);
 }
 
-type Judged = { sha: string; reason: string | undefined };
+/** askFor: 変えさせないファイルで待つ、Issue のブランチの PR なら、その Issue（回の持ち主にレビューを頼む） */
+type Judged = { sha: string; reason: string | undefined; askFor?: number | null };
 
 /** AI の回の PR が、変えさせないファイルを変えたか、その設定を読めないので待たせる理由 */
 async function guardReason(
@@ -169,7 +185,7 @@ async function answerNow(github: Github, rules: Rules, seen: Seen): Promise<Judg
   const guarded = await guardReason(github, rules, pull);
   if (guarded !== undefined) {
     seen.writable = true;
-    return { sha, reason: guarded };
+    return { sha, reason: guarded, askFor: issueOfBranch(pull.headRefName, rules.naming) };
   }
   if (rules.mode === undefined) return null;
   const { baseBranch: base } = rules.naming;
@@ -180,22 +196,26 @@ async function answerNow(github: Github, rules: Rules, seen: Seen): Promise<Judg
 const sameAnswer = (next: Judged | null, { sha, reason }: Judged): boolean =>
   next?.sha === sha && next.reason === reason;
 
-/** 書いた後にもう一度読む。読んでから書くまでに本文が替わると、後の頼みの neutral を、先の頼みの success が上書きするため */
+/**
+ * 付いている答えを返す（判定しない PR なら null）。書いた後にもう一度読む。読んでから書くまでに本文が替わると、後の頼みの neutral を、
+ * 先の頼みの success が上書きするため
+ */
 async function writeUntilSame(
   github: Github,
   rules: Rules,
   { seen, recheck }: { seen: Seen; recheck: boolean },
-): Promise<void> {
+): Promise<Judged | null> {
   let now = await answerNow(github, rules, seen);
-  if (recheck && now !== null && (await github.has(now))) return;
+  if (recheck && now !== null && (await github.has(now))) return now;
   for (let pass = 0; pass < PASSES; pass++) {
-    if (now === null) return;
+    if (now === null) return null;
     bodyOf(await github.write(now.sha, now.reason));
     const next = await answerNow(github, rules, seen);
-    if (sameAnswer(next, now)) return;
+    if (sameAnswer(next, now)) return now;
     now = next;
   }
   if (now !== null) throw new Unanswered(RETRY);
+  return null;
 }
 
 /**
@@ -206,10 +226,10 @@ async function settle(
   github: Github,
   rules: Rules,
   { sha, recheck = false }: ApprovalCheckRequest,
-): Promise<void> {
+): Promise<Judged | null> {
   const seen = { sha, writable: rules.mode !== undefined };
   try {
-    await writeUntilSame(github, rules, { seen, recheck });
+    return await writeUntilSame(github, rules, { seen, recheck });
   } catch (error) {
     if (!seen.writable) throw error;
     const { verdict } = await github.write(seen.sha, "区分を確かめられなかった");
