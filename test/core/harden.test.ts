@@ -6,7 +6,6 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 
-import { APPROVAL_CHECK_NAME } from "../../src/dispatch/core/approval.ts";
 import {
   GITHUB_SYNC_MAX_ATTEMPTS,
   graphqlError,
@@ -16,6 +15,7 @@ import {
 } from "../../src/dispatch/core/dispatch.ts";
 import { byCodeUnit } from "../../src/flow/core/order.ts";
 import {
+  APPROVAL_CHECK_NAME,
   CI_CHECK_NAMES,
   GATE_CHECKS,
   TITLE_CHECK_NAME,

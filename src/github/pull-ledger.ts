@@ -271,6 +271,20 @@ export class PullLedger {
     );
   }
 
+  /** 開いている draft の PR を見直す番号（Issue のブランチの PR なら Issue、author の会話で進めた PR なら PR。ほかは null） */
+  draftTarget(pr: number, author: string): number | null {
+    return (
+      this.sql
+        .exec<{ target: number }>(
+          `SELECT COALESCE(issue, pr) AS target FROM pulls WHERE pr = ? AND open = 1 AND draft = 1
+             AND (issue IS NOT NULL OR LOWER(author) = LOWER(?))`,
+          pr,
+          author,
+        )
+        .toArray()[0]?.target ?? null
+    );
+  }
+
   private noteReadyFact(fact: PullFact): void {
     if (fact.draft === false || fact.turnedDraft) this.noteReady(fact.pr, fact.headSha);
   }

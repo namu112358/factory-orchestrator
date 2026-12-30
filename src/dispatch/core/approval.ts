@@ -5,17 +5,12 @@
 import * as v from "valibot";
 
 import { approvalOutput, approvalReason, type MergeMode } from "../../flow/core/change-class.ts";
+import { APPROVAL_CHECK_NAME } from "../../flow/core/rules.ts";
 import { positiveInt, record } from "../../flow/core/schema.ts";
 import { read, text } from "../../github/core/schema.ts";
 import type { Naming } from "../../repository/core/naming.ts";
 import { issueOfBranch } from "./open-pull.ts";
 import type { Compared } from "./protected-paths.ts";
-
-/**
- * success でなければ、`.mergify.yml` が持ち主の Approve を待つ。失敗ではなく承認の待ちなので、AI に直させるチェック
- * （rules.ts の CI_CHECK_NAMES）には入れない
- */
-export const APPROVAL_CHECK_NAME = "merge-approval";
 
 /** これより多く書き換えた本文は、全部の版を確かめられないので、承認を待たせる */
 const MAX_EDITS = 100;

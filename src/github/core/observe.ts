@@ -327,8 +327,9 @@ function ciOf(runs: CheckRun[], naming: Naming): Check {
 
 /**
  * 終わったチェックの出来事が、見直しの答えを変えうるか。readChecks が読むチェックだけが変えうるので、ほかは届いても見直さない
- * （GitHub を読まない）。マージの列のチェックは、題が「列のテストで落ちて外れた」を示すときだけ見直す（列が動くたびに題が変わる
- * ので、待っている間の出来事では読まない）。題の無い事実（題を残す前の受け箱の行）は、見直す
+ * （GitHub を読まない。draft の PR だけは、まとめて見直す。draft-check.ts）。マージの列のチェックは、題が「列のテストで落ちて
+ * 外れた」を示すときだけ見直す（列が動くたびに題が変わるので、待っている間の出来事では読まない）。題の無い事実（題を残す前の
+ * 受け箱の行）は、見直す
  */
 export function readsCheck(
   check: { name: string; appSlug: string | null; title?: string | null },
