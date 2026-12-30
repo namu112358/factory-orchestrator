@@ -20,16 +20,19 @@ export function parseResume(body: unknown): ResumeAsk | null {
 /**
  * 本人の休みのうち、画面に出すもの。登録し直して使わなくなったアカウントは、もう起動しないので、終わりを過ぎても
  * 休みの行が残る。ずっと「試している」と出さないよう、過ぎたら外す。
- * using: そのリポジトリで使っているアカウントの名前（登録した口が無く、環境の値の口で動く人は、分からないので null）
+ * using: そのリポジトリで使っているアカウントの名前。登録した口が無い人は null で、環境の値の口で動く人か、登録を全部消した人かを
+ * ここでは見分けられないので、控えの inUse で決める（前の版の控えには無いので、次の毎時の控えまでは出す）。
+ * resting: 休みの最中か（false は、終わりを過ぎて試しているところ）
  */
 export const restsOf = (
   rests: readonly SnapshotRest[],
   { owner, using, now }: { owner: string; using: ReadonlySet<string> | null; now: number },
-): { account: string; until: number }[] =>
+): { account: string; until: number; resting: boolean }[] =>
   rests
     .filter((r) => r.owner === owner)
-    .filter((r) => r.until > now || using === null || using.has(r.account))
-    .map(({ account, until }) => ({ account, until }));
+    .map((r) => ({ ...r, resting: r.until > now }))
+    .filter((r) => r.resting || (using?.has(r.account) ?? r.inUse ?? true))
+    .map(({ account, until, resting }) => ({ account, until, resting }));
 
 /** 再開できなかった理由。null は、再開したか、もう休みでない */
 export function resumeProblem(result: string): string | null {

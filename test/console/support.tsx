@@ -112,7 +112,7 @@ export const adminApi = (): FakeApi =>
     .on(`GET ${MODES}`, modesAnswer())
     .on("GET /api/accounts/acme/limits", { total: null, repositories: [] })
     .on("GET /api/accounts/acme/own-limits", { registered: true, repositories: [] })
-    .on(`GET ${RESTS}`, { repositories: [] })
+    .on(`GET ${RESTS}`, { now: 0, repositories: [] })
     .on("GET /api/accounts/acme/merge", { repositories: [] })
     .on("GET /api/accounts/acme/trunk", { repositories: [] })
     .on("GET /api/accounts/acme/status", { repositories: [] })

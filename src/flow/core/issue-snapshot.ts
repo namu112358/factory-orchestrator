@@ -37,7 +37,13 @@ const issueSchema = v.object({
 export type SnapshotIssue = v.InferOutput<typeof issueSchema>;
 
 /** 起動用 API の持ち主（小文字のログイン名）の、休みの Claude のアカウント。until を過ぎたものは、試しているところ */
-const restSchema = v.object({ owner: v.string(), account: v.string(), until: v.number() });
+const restSchema = v.object({
+  owner: v.string(),
+  account: v.string(),
+  until: v.number(),
+  /** 控えを書いたときに、持ち主の口のどれかが使っていたか（前の版の控えには無い） */
+  inUse: v.optional(v.boolean()),
+});
 export type SnapshotRest = v.InferOutput<typeof restSchema>;
 
 const snapshotSchema = v.object({
