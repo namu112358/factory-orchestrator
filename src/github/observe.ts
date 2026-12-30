@@ -116,6 +116,18 @@ function readErrorOf(error: unknown, path: string): ReadError {
   );
 }
 
+async function readIssueJson(issue: number, { client, repo }: Reader) {
+  const { data } = await client.request("GET /repos/{owner}/{repo}/issues/{issue_number}", {
+    ...repo,
+    issue_number: issue,
+  });
+  // 移された Issue は 301 で、fetch が移った先まで追う。リポジトリの名前は、改名でも変わるので比べない
+  if (data.number !== issue) {
+    throw new ReadError("別の番号の Issue が返りました（移された Issue）", "not-found");
+  }
+  return data;
+}
+
 /** ブランチ（core の candidateRefs）の PR の一覧。名前ごとに 1 回 */
 async function readBranchPulls(
   refs: readonly string[],
@@ -445,17 +457,7 @@ export function readObserved(
 ): Promise<ObservedRead> {
   const { onRateLimit } = from;
   return reading(env, { fetcher, onRateLimit }, async (reader, count) => {
-    const { client, repo } = reader;
-    const issueJson = (
-      await client.request("GET /repos/{owner}/{repo}/issues/{issue_number}", {
-        ...repo,
-        issue_number: issue,
-      })
-    ).data;
-    // 移された Issue は 301 で、fetch が移った先まで追う。リポジトリの名前は、改名でも変わるので比べない
-    if (issueJson.number !== issue) {
-      throw new ReadError("別の番号の Issue が返りました（移された Issue）", "not-found");
-    }
+    const issueJson = await readIssueJson(issue, reader);
     const logins = [...(from.logins ?? []), ...(readIssue(issueJson)?.assignees ?? [])];
     const refs = candidateRefs(issue, naming, logins, from.knownRefs);
     const pulls = await readBranchPulls(refs, reader);
