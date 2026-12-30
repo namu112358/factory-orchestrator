@@ -372,6 +372,7 @@ describe("A. Mergify の門を縛る（.mergify.yml）", () => {
       ".github/workflows/ci.yml",
       ".pullfrog/review.md",
       "docs/jobs/classify.md",
+      ".claude/agents/factory-classify.md",
       "src/flow/core/change-class.ts",
       "scripts/release-review.ts",
       "src/dispatch/approval-check.ts",
