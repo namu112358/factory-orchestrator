@@ -27,6 +27,8 @@ type Ask = {
   /** 費用の上限（$） */
   budget: number;
   timeoutMs: number;
+  /** 通すもののほかに足す環境変数 */
+  env?: Readonly<Record<string, string>>;
 };
 
 const claudeArgs = (dir: string, { prompt, model, budget }: Ask): string[] => [
@@ -71,9 +73,11 @@ export function answerOf(stdout: string): Answer {
   }
 }
 
+type Failure = { stdout?: string; stderr?: string; killed?: boolean };
+
 /** Claude Code が 0 で終わらなかったとき。答えが読めれば答えから、読めなければ止まり方から理由を決める */
 export function failedAnswer(
-  { stdout, stderr, killed }: { stdout?: string; stderr?: string; killed?: boolean },
+  { stdout, stderr, killed }: Failure,
   message: string,
   timeoutMs = DEFAULT_TIMEOUT_MS,
 ): Answer {
@@ -86,13 +90,29 @@ export function failedAnswer(
   return { cost: 0, error: (stderr || message).slice(0, 200) };
 }
 
+/** 回が、終わる前に止められたわけ */
+export type Stopped = "timeout" | "budget";
+
+export function stoppedBy({ stdout, killed }: Failure): Stopped | null {
+  if (killed === true) return "timeout";
+  try {
+    const result = JSON.parse(stdout ?? "") as Record<string, unknown>;
+    return result["subtype"] === "error_max_budget_usd" ? "budget" : null;
+  } catch {
+    return null;
+  }
+}
+
 const execFileAsync = promisify(execFile);
 
 /** dir は、place.ts の部品と settings.json を置いた回のフォルダ */
-export async function askClaude(dir: string, ask: Ask): Promise<Answer> {
+export async function askClaude(
+  dir: string,
+  ask: Ask,
+): Promise<{ answer: Answer; stopped: Stopped | null }> {
   const started = execFileAsync("claude", claudeArgs(dir, ask), {
     cwd: join(dir, "repo"),
-    env: childEnv(process.env, join(dir, "bin")),
+    env: { ...childEnv(process.env, join(dir, "bin")), ...ask.env },
     timeout: ask.timeoutMs,
     maxBuffer: 2 ** 26,
   });
@@ -100,10 +120,13 @@ export async function askClaude(dir: string, ask: Ask): Promise<Answer> {
   try {
     const { stdout } = await started;
     writeFileSync(join(dir, "answer.json"), stdout);
-    return answerOf(stdout);
+    return { answer: answerOf(stdout), stopped: stoppedBy({ stdout }) };
   } catch (error) {
-    const failure = error as { stdout?: string; stderr?: string; killed?: boolean };
+    const failure = error as Failure;
     writeFileSync(join(dir, "answer.json"), failure.stdout ?? "");
-    return failedAnswer(failure, String(error), ask.timeoutMs);
+    return {
+      answer: failedAnswer(failure, String(error), ask.timeoutMs),
+      stopped: stoppedBy(failure),
+    };
   }
 }

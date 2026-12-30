@@ -7,6 +7,10 @@ import { join } from "node:path";
 
 import { GIT, git, placeRepository } from "./place.ts";
 
+export const SAMPLES = join(import.meta.dirname, "implement");
+/** 回に見せるリポジトリの名前 */
+export const REPOSITORY = "example-owner/example-repo";
+
 /** 過去の Issue と、それを直した PR */
 export type Sample = {
   issue: number;

@@ -15,7 +15,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, it, type TestContext } from "node:test";
 
-import { SAMPLES, sampleProblems } from "../../scripts/check-samples.ts";
+import { sampleProblems } from "../../scripts/check-samples.ts";
 import { SANDBOX_ENV, sandboxArgs, sandboxRun, type Run } from "../../scripts/guide-trial/bwrap.ts";
 import { gradeAnswer, testCommands } from "../../scripts/guide-trial/grade.ts";
 import {
@@ -23,6 +23,7 @@ import {
   placeStart,
   readSamples,
   type Sample,
+  SAMPLES,
 } from "../../scripts/guide-trial/workplace.ts";
 
 type Files = Record<string, string>;

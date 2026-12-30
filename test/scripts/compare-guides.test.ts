@@ -7,16 +7,20 @@ import { test } from "node:test";
 
 import {
   firstState,
-  guidesAt,
   jobsOf,
-  localized,
   parseOptions,
   readSamples,
   runAll,
 } from "../../scripts/compare-guides.ts";
 import { answerOf, childEnv, failedAnswer } from "../../scripts/guide-trial/claude.ts";
 import { curl, DONE_URL, gh, type State } from "../../scripts/guide-trial/fake-cli.ts";
-import { problemsOf, report, type Run, type Sample } from "../../scripts/guide-trial/judge.ts";
+import { guidesAt, localized } from "../../scripts/guide-trial/guides.ts";
+import {
+  problemsOf,
+  report,
+  type RefineSample as Sample,
+  type Run,
+} from "../../scripts/guide-trial/judge.ts";
 
 const sample: Sample = {
   issue: 7,

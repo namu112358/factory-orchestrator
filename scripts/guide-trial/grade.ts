@@ -9,7 +9,7 @@ import type { Run } from "./bwrap.ts";
 import { GIT } from "./place.ts";
 import type { Sample } from "./workplace.ts";
 
-type Grade = {
+export type Grade = {
   result: "passed" | "test-failed" | "check-failed";
   /** 落ちたコマンドと、その出力の終わり */
   failed: { command: string; output: string }[];
@@ -19,6 +19,17 @@ type Grade = {
 
 const CHECKS = ["typecheck", "format:check", "lint", "test"];
 const TAIL_CHARS = 4000;
+
+/** 採点の 1 つのコマンドの時間切れ */
+export const GRADE_TIMEOUT_MS = 20 * 60_000;
+
+/** package.json の engines。古い Node ではこのリポジトリのテストが落ち、答えや見本のせいに見える */
+const NODE_MAJOR = 26;
+
+export function assertNode(version = process.versions.node): void {
+  if (Number.parseInt(version, 10) < NODE_MAJOR)
+    throw new Error(`Node ${NODE_MAJOR} 以上で流す（今は ${version}）`);
+}
 
 const SETTINGS = [
   /^(?:package|knip|\.fallowrc)\.json$/u,

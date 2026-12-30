@@ -16,3 +16,18 @@ export const readArgs = <T extends Omit<ParseArgsConfig, "strict">>(
     throw new Error(`知らない引数（${usage}）: ${(error as Error).message}`, { cause: error });
   }
 };
+
+/** 正の数の引数。integer なら整数だけを受ける */
+export const positive = (name: string, text: string, integer = true): number => {
+  const value = Number(text);
+  if (Number.isNaN(value) || value <= 0 || (integer && !Number.isSafeInteger(value)))
+    throw new Error(`--${name} は正の${integer ? "整数" : "数"}にする: ${text}`);
+  return value;
+};
+
+/** スクリプトの入り口。投げた理由は、文だけを出して 1 で終える */
+export const runMain = (main: (args: string[]) => Promise<void>): Promise<void> =>
+  main(process.argv.slice(2)).catch((error: unknown) => {
+    console.error(error instanceof Error ? error.message : error);
+    process.exitCode = 1;
+  });

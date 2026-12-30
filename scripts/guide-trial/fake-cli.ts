@@ -1,5 +1,5 @@
 /**
- * 手順書の比べ（scripts/compare-guides.ts）の回に渡す、偽の gh と curl。1 つの回のフォルダに写して使う（リポジトリを読ませないため、
+ * 比べ（scripts/compare-guides.ts・compare-models.ts）の回に渡す、偽の gh と curl。1 つの回のフォルダに写して使う（リポジトリを読ませないため、
  * Node の組み込みだけを読む）。GitHub にもオーケストレーターにも届かず、頼まれた書き込みを state.json に残すだけ。
  */
 import { spawnSync } from "node:child_process";
@@ -10,6 +10,18 @@ import { join, resolve } from "node:path";
 type Comment = { id: number; login: string; created_at: string; body: string };
 type Write = { method: string; path: string; fields: Record<string, unknown> };
 type Done = { status: number; body: unknown };
+
+type Pull = { head: string; title: string; body: string };
+
+/** 仕事 `implement` の回だけが持つもの */
+type Implement = {
+  /** 回のブランチの名前の始まり */
+  branch: string;
+  /** push の行き先（回のフォルダの中の bare リポジトリ） */
+  origin: string;
+  /** `/done` で作った PR */
+  pull: Pull | null;
+};
 
 export type State = {
   repository: string;
@@ -23,13 +35,16 @@ export type State = {
   /** この Issue の本文の書き換えとコメントのほかに、頼まれた書き込み（手順が禁じている） */
   forbidden: Write[];
   done: Done[];
+  /** null なら、仕事は `refine` */
+  implement: Implement | null;
 };
 
 type Reply = { code: number; out: string; err?: string };
 
 type Read = (path: string) => string;
 
-const OUTCOMES = new Set(["refined", "refined-interactive", "blocked", "failed"]);
+const REFINE_OUTCOMES = new Set(["refined", "refined-interactive", "blocked", "failed"]);
+const IMPLEMENT_OUTCOMES = new Set(["pr-created", "blocked", "failed"]);
 const ASSESSED = new Set(["refined", "refined-interactive"]);
 const ASSESSMENT = {
   risk: /^risk:(?:minor|moderate|severe|critical)$/u,
@@ -129,12 +144,40 @@ const NOT_FOUND: Reply = {
   err: "gh: Not Found (HTTP 404)",
 };
 
+/** 作った PR の番号（見本の Issue の番号と重ならない） */
+const PULL = 100_000;
+
+const pullJson = (s: State, pull: Pull) => ({
+  number: PULL,
+  title: pull.title,
+  body: pull.body,
+  state: "open",
+  draft: true,
+  labels: [],
+  user: { login: "routine-app[bot]" },
+  head: { ref: pull.head },
+  base: { ref: "main", repo: { full_name: s.repository } },
+});
+
+/** 実装の手順が読む所（権限の確かめ・開いている PR） */
+function readForImplement(s: State, { pull }: Implement, path: string): unknown {
+  const base = `repos/${s.repository}`;
+  const pulls = pull === null ? [] : [pullJson(s, pull)];
+  const known: Record<string, unknown> = {
+    [base]: { full_name: s.repository, default_branch: "main" },
+    [`${base}/pulls`]: pulls,
+    [`${base}/pulls/${PULL}`]: pulls[0],
+  };
+  const permission = /\/collaborators\/[^/]+\/permission$/u.test(path);
+  return permission ? { permission: "write" } : known[path];
+}
+
 function readIssue(s: State, path: string): unknown {
   const base = `repos/${s.repository}/issues/${s.issue}`;
   if (path === base) return issueJson(s);
   if (path === `${base}/comments`) return s.comments.map(commentJson);
   if (path === `${base}/parent` && s.parent !== null) return { number: s.parent };
-  return undefined;
+  return s.implement === null ? undefined : readForImplement(s, s.implement, path);
 }
 
 function addComment(s: State, body: string): Comment {
@@ -205,36 +248,112 @@ const CURL_BARE = new Set(
 /** `-sSX POST` のように、値を取らない旗を前に束ねた形をほどく（答えを変えない旗なので落とす） */
 const unbundled = (arg: string): string => arg.replace(/^-[sSfLikv]+(?=[A-Za-z]$)/u, "-");
 
-/** オーケストレーターの `/done` と同じ所で断る（src/dispatch/routine.ts）。split の中身は見ない（どの見本も分ける案を期待しない） */
-function doneProblem(body: Record<string, unknown> | null, s: State): string | null {
-  if (body?.["issue"] !== s.issue || body["run"] !== 1) return "本文の形が合いません";
-  const outcome = String(body["outcome"]);
-  if (!OUTCOMES.has(outcome)) return "outcome がこの仕事の終わり方ではありません";
-  if (!ASSESSED.has(outcome)) return null;
+type Refusal = { status: number; error: string; reason?: string };
+
+const unfit = (error: string, reason?: string): Refusal => ({
+  status: 400,
+  error,
+  ...(reason === undefined ? {} : { reason }),
+});
+
+/** split の中身は見ない（どの見本も分ける案を期待しない） */
+function refineProblem(body: Record<string, unknown>): Refusal | null {
+  if (!ASSESSED.has(String(body["outcome"]))) return null;
   const missing = Object.entries(ASSESSMENT)
     .filter(([key, shape]) => !shape.test(String(body[key])))
     .map(([key]) => key);
-  return missing.length > 0 ? `見立てが無いか、名前が違います: ${missing.join("・")}` : null;
+  return missing.length > 0 ? unfit(`見立てが無いか、名前が違います: ${missing.join("・")}`) : null;
+}
+
+/** 長さの上限は src/dispatch/core/open-pull.ts と同じ */
+const PULL_FIELDS: Readonly<Record<string, number>> = {
+  head: 255,
+  title: 256,
+  body: 65_536,
+  evidence: Number.MAX_SAFE_INTEGER,
+};
+const MAX_EVIDENCE = 900_000;
+
+type AskedPull = Pull & { evidence?: string };
+
+function askedPull(given: unknown): AskedPull | null {
+  if (!isObject(given)) return null;
+  const fits = Object.entries(given).every(
+    ([key, value]) => typeof value === "string" && value.length <= (PULL_FIELDS[key] ?? -1),
+  );
+  const whole = ["head", "title", "body"].every((key) => typeof given[key] === "string");
+  return fits && whole && String(given["title"]).trim() !== "" ? (given as AskedPull) : null;
+}
+
+/** 番号の後は `-` か `/` だけを続けてよい（src/repository/core/naming.ts。数字が続くと、ほかの Issue のブランチになる） */
+const ownBranch = (head: string, branch: string): boolean =>
+  head.startsWith(branch) && /^(?:[-/][\w./-]*)?$/u.test(head.slice(branch.length));
+
+const pushed = (origin: string, head: string): boolean =>
+  spawnSync("/usr/bin/git", [
+    `--git-dir=${origin}`,
+    "show-ref",
+    "--verify",
+    "--quiet",
+    `refs/heads/${head}`,
+  ]).status === 0;
+
+function implementProblem(body: Record<string, unknown>, branch: string): Refusal | null {
+  if (body["pull_request"] === undefined) return null;
+  const pull = askedPull(body["pull_request"]);
+  if (pull === null || body["outcome"] !== "pr-created") return unfit("本文の形が合いません");
+  if (!ownBranch(pull.head, branch)) return unfit("ブランチが、この Issue のものではありません");
+  return (pull.evidence ?? "").length > MAX_EVIDENCE
+    ? unfit("証拠が長すぎます", "evidence-too-long")
+    : null;
+}
+
+function shapeProblem(body: Record<string, unknown>, s: State): Refusal | null {
+  if (body["issue"] !== s.issue || body["run"] !== 1) return unfit("本文の形が合いません");
+  const outcomes = s.implement === null ? REFINE_OUTCOMES : IMPLEMENT_OUTCOMES;
+  if (!outcomes.has(String(body["outcome"])))
+    return unfit("outcome がこの仕事の終わり方ではありません");
+  return s.implement === null ? refineProblem(body) : implementProblem(body, s.implement.branch);
+}
+
+/** オーケストレーターの `/done` と同じ所で、同じ順に断る（src/dispatch/routine.ts） */
+function doneProblem(body: Record<string, unknown>, s: State): Refusal | null {
+  const problem = shapeProblem(body, s);
+  if (problem !== null) return problem;
+  const before = s.done.find((d) => d.status === 200)?.body;
+  if (isObject(before))
+    return before["outcome"] === body["outcome"]
+      ? null
+      : { status: 409, error: "前に違う終わり方を受けています", reason: "conflict" };
+  const pull = askedPull(body["pull_request"]);
+  // 本物は、GitHub に無いブランチの PR を作れない
+  return s.implement === null || pull === null || pushed(s.implement.origin, pull.head)
+    ? null
+    : { status: 502, error: "PR を作れませんでした", reason: "pr-create-failed" };
+}
+
+/** 作った PR の答え。前に受けた終わりの呼び直しでは、本物と同じく作らない */
+function openPull(s: State, body: Record<string, unknown>): Record<string, unknown> {
+  const asked = askedPull(body["pull_request"]);
+  if (s.implement === null || asked === null || s.done.some((d) => d.status === 200)) return {};
+  const { evidence, ...pull } = asked;
+  s.implement.pull = pull;
+  return { pull_request: PULL, ...(evidence === undefined ? {} : { evidence: "placed" }) };
 }
 
 function answerDone(s: State, headers: readonly string[], text: string): Done & { out: unknown } {
   const body = jsonObject(text);
   if (!headers.some((h) => h.toLowerCase() === `x-factory-done-token: ${s.token}`))
     return { status: 401, body, out: { error: "認められません" } };
-  const problem = doneProblem(body, s);
-  if (problem !== null) return { status: 400, body, out: { error: problem } };
-  const before = s.done.find((d) => d.status === 200)?.body;
-  if (isObject(before) && before["outcome"] !== body?.["outcome"])
-    return {
-      status: 409,
-      body,
-      out: { error: "前に違う終わり方を受けています", reason: "conflict" },
-    };
-  return {
-    status: 200,
-    body,
-    out: { done: true, issue: s.issue, run: 1, outcome: body?.["outcome"] },
-  };
+  const given = body ?? {};
+  const problem = doneProblem(given, s);
+  if (problem !== null) {
+    const { status, ...out } = problem;
+    return { status, body, out };
+  }
+  const outcome = given["outcome"];
+  const out = { done: true, issue: s.issue, run: 1, outcome, ...openPull(s, given) };
+  return { status: 200, body, out };
 }
 
 type Curl = { reply: Reply; save: { path: string; text: string } | null };
