@@ -63,6 +63,7 @@ import {
 } from "./contract.ts";
 import { nextAlarmAt } from "./core/alarm.ts";
 import { D1WriteError, Outbox } from "./outbox.ts";
+import { knownGates } from "./plan-gates.ts";
 import { claimOwnerOf, withAssessed } from "./plan-views.ts";
 import { PlanEngine, type PlanView } from "./plan.ts";
 import type { OutboxRecord } from "./records.ts";
@@ -461,8 +462,12 @@ export class Director extends DurableObject<Env> {
       await this.afterWrite(now);
   }
 
-  /** 毎時の控えに休みがまだ入っていないとき、今の休みを書く（休み無しも書くので、次の毎時からは頼まれない） */
-  restateRests(): Promise<void> {
+  /**
+   * 毎時の控えに、今の休みを書き直す（docs/design/console.md の「休みのアカウントを再開する」）。
+   * 口の登録を消しても休みは変わらないので、口を読み直してから、今も使うアカウントかを決め直す
+   */
+  async restateRests(): Promise<void> {
+    await this.scope.refresh(this.now());
     return this.written((now) => this.accountRest.publish(now));
   }
 
@@ -617,6 +622,11 @@ export class Director extends DurableObject<Env> {
     return promiseOf(() => this.permissions.remember(login, writer, this.now()));
   }
 
+  /** このリポジトリの PR に付くはずの門のチェックの名前（plan-gates.ts） */
+  knownGates(): Promise<string[]> {
+    return promiseOf(() => knownGates(this.meter.sql, this.now()));
+  }
+
   /**
    * セッションが、回の持ち主として、まだ外へ送ってよいかを答える（`POST /owner`。読むだけ）。
    * ID ごとに、`/claim` で名乗った回のうち、いちばん新しく取ったものと、台帳から決める（止めた回は stale）。
@@ -673,10 +683,10 @@ export class Director extends DurableObject<Env> {
   }
 
   /**
-   * 見直しが、レビューの書き手の書き込みの権限を知る。覚え（reviewerPermission）があればそれを使い（GitHub に聞かない）、
+   * 見直しと写しの受け手（review-threads.ts）が、レビューの書き手の書き込みの権限を知る。覚え（reviewerPermission）があればそれを使い（GitHub に聞かない）、
    * 無ければ読み取りのトークンで GitHub に聞き（fetchWriter。READ_TIMEOUT_MS）、聞けた答えを覚える。聞けなければ writer は null
    */
-  private async isWriter(login: string): Promise<WriterAnswer> {
+  async isWriter(login: string): Promise<WriterAnswer> {
     const cached = await this.reviewerPermission(login);
     if (cached !== null) return { writer: cached, asked: false };
     const writer = await fetchWriter(

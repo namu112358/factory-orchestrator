@@ -34,6 +34,10 @@ export const checksApproval = (env: object): boolean =>
 export const usesTrunkMergeProtection = (env: object): boolean =>
   (env as { TRUNK_MERGE_PROTECTION?: string }).TRUNK_MERGE_PROTECTION === "true";
 
+/** レビューのスレッドを第三者役の判定の対象にするか。chosenMergeMode と同じく、任意の設定 */
+export const judgesReviewThreads = (env: object): boolean =>
+  (env as { REVIEW_THREAD_JUDGE?: string }).REVIEW_THREAD_JUDGE === "true";
+
 /** Trunk Auto Merge を入れたか。合否のチェックの無いまま列に入れないように、Trunk Merge Protection も要る */
 export const usesTrunkAutoMerge = (env: object): boolean => {
   const { TRUNK_AUTO_MERGE, MERGE_QUEUE_CHECK } = env as Record<string, string | undefined>;
