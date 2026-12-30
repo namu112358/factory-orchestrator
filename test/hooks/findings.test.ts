@@ -132,13 +132,11 @@ describe("レビュー役の返事の記録（prereview-record）", () => {
     const matchers = JSON.parse(read(".claude/settings.json")).hooks.SubagentStop.map(
       (group: { matcher: string }) => group.matcher,
     );
-    assert.match(read(`.claude/agents/${name}.md`), new RegExp(`^name: ${name}$`, "mu"));
+    const holds = (path: string, text: string) => assert.ok(read(path).includes(text), path);
+    holds(`.claude/agents/${name}.md`, `\nname: ${name}\n`);
+    holds(".claude/hooks/prereview-push.mjs", `subagent_type が ${name} の`);
+    holds("docs/jobs/prereview.md", `\`${name}\``);
     assert.deepEqual(matchers, [name]);
-    assert.match(
-      read(".claude/hooks/prereview-push.mjs"),
-      new RegExp(`subagent_type が ${name} の`, "u"),
-    );
-    assert.ok(read("docs/jobs/prereview.md").includes(`\`${name}\``));
   });
 
   it("合否を commit に、指摘をブランチに残す。同じ返事が 2 回届いても 1 件", () => {
