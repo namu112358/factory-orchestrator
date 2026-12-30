@@ -92,6 +92,7 @@ class ThreadGithub {
           isOutdated: false,
           path: "src/a.ts",
           line: 3,
+          diffSide: "RIGHT",
           comments: {
             pageInfo: { hasNextPage: false },
             nodes: t.comments.map((c) => ({

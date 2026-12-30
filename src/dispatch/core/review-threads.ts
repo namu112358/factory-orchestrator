@@ -20,7 +20,7 @@ export const REVIEW_THREADS_QUERY = `query($owner: String!, $name: String!, $num
       reviewThreads(first: ${THREADS}, after: $after) {
         pageInfo { hasNextPage endCursor }
         nodes {
-          id isResolved isOutdated path line
+          id isResolved isOutdated path line diffSide
           comments(first: ${COMMENTS}) {
             pageInfo { hasNextPage }
             nodes { fullDatabaseId createdAt lastEditedAt url body author { type: __typename login } }
@@ -59,6 +59,7 @@ const threadShape = record({
   isOutdated: v.boolean(),
   path: v.string(),
   line: v.nullable(v.number()),
+  diffSide: v.string(),
   comments: record({
     pageInfo: record({ hasNextPage: v.boolean() }),
     nodes: v.pipe(v.array(commentShape), v.minLength(1)),
@@ -105,7 +106,7 @@ type ThreadComment = {
   body: string;
 };
 
-/** finding: 指摘（スレッドの初めのコメント）。line は、古くなったスレッドでは null のことがある */
+/** finding: 指摘（スレッドの初めのコメント）。line は頭の commit の行。古くなったスレッドと、消した行への指摘では null のことがある */
 export type ReviewThread = {
   id: string;
   path: string;
@@ -158,9 +159,15 @@ const commentOf = (c: v.InferOutput<typeof commentShape>): ThreadComment => ({
   body: c.body,
 });
 
-function threadOf({ id, path, line, isOutdated, comments }: v.InferOutput<typeof threadShape>) {
+/** 差分の左側（消した行）への指摘の line は、変える前のファイルの行なので、頭の commit の行としては使えない */
+const headLineOf = ({ line, diffSide }: v.InferOutput<typeof threadShape>): number | null =>
+  diffSide === "LEFT" ? null : line;
+
+function threadOf(thread: v.InferOutput<typeof threadShape>) {
+  const { id, path, isOutdated, comments } = thread;
   const [finding, ...replies] = comments.nodes.map(commentOf);
-  return finding === undefined ? [] : [{ id, path, line, outdated: isOutdated, finding, replies }];
+  if (finding === undefined) return [];
+  return [{ id, path, line: headLineOf(thread), outdated: isOutdated, finding, replies }];
 }
 
 /** 誤りの付いた答えと、欠けのある答えは null */

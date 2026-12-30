@@ -33,6 +33,7 @@ const thread = (id: string, comments: object[], over: object = {}) => ({
   isOutdated: false,
   path: "src/a.ts",
   line: 3,
+  diffSide: "RIGHT",
   comments: { pageInfo: { hasNextPage: false }, nodes: comments },
   ...over,
 });
@@ -94,6 +95,11 @@ describe("スレッドの読み方", () => {
       },
     ]);
     assert.equal(page.unreadable, 0);
+  });
+
+  it("消した行への指摘の行は、変える前のファイルの行なので読まない", () => {
+    const [found] = pageOf([thread("t1", [comment(1, null)], { diffSide: "LEFT" })]).threads;
+    assert.equal(found?.line, null);
   });
 
   it("32 ビットを超えるコメントの ID も読む", () => {

@@ -13,7 +13,13 @@ export type Comment = {
   body?: string;
   editedAt?: string;
 };
-export type Thread = { id: string; path?: string; line?: number | null; comments: Comment[] };
+export type Thread = {
+  id: string;
+  path?: string;
+  line?: number | null;
+  diffSide?: string;
+  comments: Comment[];
+};
 
 type Given = {
   threads: Thread[];
@@ -42,12 +48,13 @@ export const said = (id: number, body = `返信 ${id}`, login = "dev-a"): Commen
   body,
 });
 
-const nodeOf = ({ id, path = "src/a.ts", line = 3, comments }: Thread) => ({
+const nodeOf = ({ id, path = "src/a.ts", line = 3, diffSide = "RIGHT", comments }: Thread) => ({
   id,
   isResolved: false,
   isOutdated: line === null,
   path,
   line,
+  diffSide,
   comments: {
     pageInfo: { hasNextPage: false },
     nodes: comments.map((c) => ({
