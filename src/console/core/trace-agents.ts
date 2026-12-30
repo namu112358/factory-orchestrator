@@ -1,7 +1,7 @@
 import { type MadeRow, pullAt, type WorkRow } from "./trace-share.ts";
 import { reviewers, type ReviewRow, shareByTime, type Verdict } from "./trace-subagents.ts";
 /** 1 つの PR のトレースのうち、回・エージェント・AI の呼び出し・道具のスパン（docs/design/console.md の「PR のトレース」） */
-import type { AgentSpan, Result, TraceSpan } from "./trace.ts";
+import type { AgentSpan, BasisCost, Result, RunSpan, TraceSpan } from "./trace.ts";
 
 /** 取れた回と、そのセッション。session_id が null なのは、/claim で名乗らなかった回 */
 export type ClaimRow = {
@@ -28,6 +28,8 @@ export type EventRow = {
   agent_id: string | null;
   parent_agent_id: string | null;
   of_subagent: number;
+  /** 人と進めたセッションの API の呼び出しを、この PR に結んだ根拠。ほかは null */
+  basis: string | null;
 };
 
 /** 時刻の範囲と、エージェントを持つもの。人と進めた分はセッションが 1 つの回になる */
@@ -38,6 +40,7 @@ export type TraceRun = {
   start: number | null;
   end: number | null;
   result: Result;
+  is_attended: boolean;
 };
 
 const API_REQUEST = "claude_code.api_request";
@@ -79,6 +82,7 @@ export function claimedRuns(claims: readonly ClaimRow[]): TraceRun[] {
       start: claim.claimed_at,
       end: claim.ended_at,
       result: runResult(claim),
+      is_attended: false,
     });
   }
   return [...runs.values()];
@@ -91,6 +95,7 @@ export const attendedRun = (session: string): TraceRun => ({
   start: null,
   end: null,
   result: null,
+  is_attended: true,
 });
 
 /** API の呼び出しは、ビューがこの PR に割り当てたものだけを読んである。道具とサブエージェントの終わりだけを、ここで分ける */
@@ -265,8 +270,15 @@ const wider = (
   b: number | null,
 ): number | null => (a === null || b === null ? (a ?? b) : pick(a, b));
 
+function basisCosts(events: readonly EventRow[]): BasisCost[] {
+  const byBasis = Map.groupBy(callsOf(events), (call) => call.basis);
+  return [...byBasis].flatMap(([basis, calls]) =>
+    basis === null ? [] : [{ basis, cost_usd: costOf(calls) }],
+  );
+}
+
 /** /claim の前と /done の後にも記録があるので、回を、中のスパンが収まるまで広げる */
-function runSpan(run: TraceRun, events: readonly EventRow[], isOpen: boolean): TraceSpan {
+function runSpan(run: TraceRun, events: readonly EventRow[], isOpen: boolean): RunSpan {
   return {
     id: run.id,
     parent_id: null,
@@ -275,6 +287,7 @@ function runSpan(run: TraceRun, events: readonly EventRow[], isOpen: boolean): T
     start: wider(Math.min, run.start, earliest(events)),
     end: isOpen ? null : wider(Math.max, run.end, latest(events)),
     result: run.result,
+    cost_basis: run.is_attended ? basisCosts(events) : null,
   };
 }
 
