@@ -18,13 +18,12 @@ import { resolve } from "node:path";
 import { bindingsOf, type WorkerBinding } from "../src/repository/core/env-bindings.ts";
 import type { EnvName } from "../src/repository/core/env-name.ts";
 import {
-  checkPlacement,
   displayEnvName,
   ENV_NAMES,
   envNameRow,
   githubPlace,
-  type ProvidedNames,
 } from "../src/repository/core/env-names.ts";
+import { checkPlacement, type ProvidedNames } from "../src/repository/core/env-placement.ts";
 import { PORTS_BY_LOGIN, SECRET_PREFIX } from "./ports-by-login.ts";
 import { DEFAULT_PORT_TOKEN, DEPLOY_SET_VARS, VAR_PREFIX } from "./render-wrangler-config.ts";
 
