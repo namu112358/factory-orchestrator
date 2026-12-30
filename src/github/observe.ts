@@ -72,6 +72,10 @@ function lastPage(link: string | undefined): number | null {
   return null;
 }
 
+/** 答えの `Link` に次のページがあるか。URL を呼ばない理由は lastPage と同じ */
+const hasNextPage = (link: string | undefined): boolean =>
+  link?.split(",").some((part) => /;\s*rel="next"\s*$/u.test(part)) ?? false;
+
 // 前から順に見る（PR のレビューの道は /pulls も含むので、/reviews を先に）
 const READ_KINDS = ["check-runs", "reviews", "files", "compare", "events", "pulls"] as const;
 
@@ -129,24 +133,41 @@ async function readBranchPulls(
   return pulls;
 }
 
-/** 開いた PR の、頭の commit のチェックとレビュー（1 回ずつ）。開いた PR が無ければ読まない */
+/** 頭の commit のチェックを、全部のページ読む（落ちたチェックが後ろのページにあっても見落とさないため） */
+async function readCheckRuns(sha: string, { client, repo }: Reader): Promise<unknown> {
+  const runs: unknown[] = [];
+  for (let page = 1; ; page++) {
+    const answer = await client.request("GET /repos/{owner}/{repo}/commits/{ref}/check-runs", {
+      ...repo,
+      ref: sha,
+      per_page: 100,
+      ...(page > 1 ? { page } : {}),
+    });
+    const rows: unknown = answer.data.check_runs;
+    // 空と読むと、後ろのページの落ちたチェックを見落とす
+    if (!Array.isArray(rows)) {
+      throw new ReadError("GitHub の API の答えを読めません（check-runs）", "failed");
+    }
+    runs.push(...rows);
+    if (!hasNextPage(answer.headers.link)) return { check_runs: runs };
+  }
+}
+
+/** 開いた PR の、頭の commit のチェック（ページごとに 1 回）とレビュー（1 回）。開いた PR が無ければ読まない */
 async function readPullDetail(
   row: PullRow | null,
   knownGates: readonly string[] | undefined,
-  { client, repo }: Reader,
+  reader: Reader,
 ): Promise<Pick<Reads, "knownGates" | "checks" | "reviews">> {
   if (!needsPullDetail(row)) return {};
-  const checks = await client.request("GET /repos/{owner}/{repo}/commits/{ref}/check-runs", {
-    ...repo,
-    ref: row.headSha,
-    per_page: 100,
-  });
+  const { client, repo } = reader;
+  const checks = await readCheckRuns(row.headSha, reader);
   const reviews = await client.request("GET /repos/{owner}/{repo}/pulls/{pull_number}/reviews", {
     ...repo,
     pull_number: row.number,
     per_page: 100,
   });
-  return { knownGates, checks: checks.data, reviews: reviews.data };
+  return { knownGates, checks, reviews: reviews.data };
 }
 
 /** 頭の commit にレビューした人（core の reviewersToAsk）のうち、書き込みの権限がある人。asked は GitHub に実際に聞いた回数 */
@@ -334,7 +355,7 @@ type AttendedFrom = Via & {
   isWriter: (login: string) => Promise<WriterAnswer>;
 };
 
-/** 会話で進めた draft の PR を、Ready にしてよいか（チェックとレビューの 2 回と、権限を聞いた回数だけ読む） */
+/** 会話で進めた draft の PR を、Ready にしてよいか（チェック（ページごとに 1 回）とレビュー（1 回）と、権限を聞いた回数だけ読む） */
 async function readReady(
   observed: Observed,
   naming: Naming,
@@ -389,7 +410,7 @@ function watchRequests(client: GithubClient, onRequest: () => void): void {
 
 /**
  * 1 つの Issue の今の姿を読む。Issue（1 回）・その Issue のブランチの PR（`head=` で絞って、ブランチの名前ごとに 1 回。既定の形なら
- * 1 回）と、開いた PR があれば頭の commit のチェック（1 回）とレビュー（1 回）。チェックが通った・CI のチェックが無いときは、
+ * 1 回）と、開いた PR があれば頭の commit のチェック（100 件ごとに 1 回）とレビュー（1 回）。チェックが通った・CI のチェックが無いときは、
  * 土台と衝突しているかを PR 1 つの答えで読む（1 回。一覧の答えには無い。needsConflictRead）。列から外れた・門のチェックが欠けた PR が通っていれば、
  * 土台より遅れているかを比べる答えで読む（1 回。needsBehindRead）。`{login}` を含む形は、回の持ち主（from.logins）と
  * 担当者で作る。台帳が知っている PR のブランチ（from.knownRefs）も読む。
