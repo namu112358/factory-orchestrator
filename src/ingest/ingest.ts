@@ -53,6 +53,7 @@ import { keepFindings } from "./findings.ts";
 import { handOver, type Handover, type InboxInput } from "./forward.ts";
 import { handleInstallation } from "./installation.ts";
 import { keepOutcomes } from "./outcomes.ts";
+import { keepProposal } from "./proposals.ts";
 import { rejectJson } from "./rejection.ts";
 
 /** フックの知らせの鍵を受けるヘッダ（無ければ `Authorization: Bearer` を見る） */
@@ -198,7 +199,7 @@ function storedAnswer(done: { duplicate: boolean; keep: boolean; deferred: boole
  * 記録を D1 にもオーケストレーターにも残せなければ 500。
  * 番の出来事にも事実にもならず、Issue の出来事でもなく、捨てた理由も無い出来事（コメント・チェックの途中経過など）は、
  * github_events に書かず `{ stored: false, skipped: true }` を返す（D1 の 1 日の書き込みの上限のため）。手元の記録のコメントは
- * local_findings・local_checks・local_activities に写す（keepFindings）。オーケストレーターへ渡す出来事（土台が進んだ合図）は、書かなくても渡す。
+ * local_findings・local_checks・local_activities に（keepFindings）、方針の案のコメントは policy_proposals に写す（keepProposal）。オーケストレーターへ渡す出来事（土台が進んだ合図）は、書かなくても渡す。
  */
 export async function handleGithub(
   request: Request,
@@ -232,10 +233,11 @@ export async function handleGithub(
   await askApprovalCheck(env, event, payload, delivery);
   await askPullRisk(opened);
   await askProtectionsCheck(env, event, payload, delivery);
-  await keepFindings(env, { event, payload, delivery, receivedAt }, (login) =>
-    askWriter(env, login, fetcher, permissionTimeoutMs),
-  );
-  await keepOutcomes(env, { event, payload, delivery, receivedAt });
+  const delivered = { event, payload, delivery, receivedAt };
+  const isWriter = (login: string) => askWriter(env, login, fetcher, permissionTimeoutMs);
+  await keepFindings(env, delivered, isWriter);
+  await keepProposal(env, delivered, isWriter);
+  await keepOutcomes(env, delivered);
 
   // D1 に書かない出来事・D1 で重複した出来事でも、オーケストレーターへ渡すものは渡す
   const moving = deliveryInput(
