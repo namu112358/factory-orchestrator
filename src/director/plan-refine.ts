@@ -97,10 +97,12 @@ export function startHold(
   return fireAt === null ? null : { at: fireAt, cause: "fire-budget", urgent: true };
 }
 
-/** 空きを取り合う控え（重なりで止めた待ちは、取り合いに入れない） */
+/** 空きを取り合う控え（重なりで止めた待ちと、GitHub で読めない待ちは、取り合いに入れない） */
 const contenders = (sql: PlanSql) =>
   // Issue の番号は 1 からなので、0 を渡して、除く Issue を無しにする
-  gateRows(sql, 0).filter((r) => r.turn !== "waiting" || r.overlap_with === null);
+  gateRows(sql, 0).filter(
+    (r) => r.turn !== "waiting" || (r.overlap_with === null && r.unreadable_since === null),
+  );
 
 function startHolds(c: StartContext, rows: readonly GateRow[]): Map<number, StartHold> {
   const holds = new Map<number, StartHold>();

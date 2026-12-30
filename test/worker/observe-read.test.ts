@@ -272,6 +272,7 @@ describe("頭の commit のチェックが 100 件を超えるとき", () => {
 describe("オーケストレーターの見直しの読みの誤りの種類", () => {
   it.each([
     [404, {}, "not-found"],
+    [410, {}, "not-found"],
     [429, {}, "rate-limited"],
     [403, { "x-ratelimit-remaining": "0" }, "rate-limited"],
     [403, { "x-ratelimit-remaining": "12" }, "failed"],
@@ -280,6 +281,13 @@ describe("オーケストレーターの見直しの読みの誤りの種類", (
     const answer = () => Promise.resolve(Response.json({ message: "x" }, { status, headers }));
     const read = await readObserved(ENV, ISSUE, DEFAULT_NAMING, answering(g, isIssue, answer));
     expect(read).toMatchObject({ outcome, calls: 1, observed: null });
+  });
+
+  it("移された Issue（番号の違う Issue が返る）は、PR を読まずに not-found", async () => {
+    const g = passedPull();
+    g.unreadable.set(ISSUE, { movedTo: 77 });
+    const read = await readObserved(ENV, ISSUE, DEFAULT_NAMING, g.fetch);
+    expect(read).toMatchObject({ outcome: "not-found", calls: 1, observed: null });
   });
 
   it.each([

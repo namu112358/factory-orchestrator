@@ -58,6 +58,7 @@ import {
   stopChanged,
 } from "./plan-store.ts";
 import { dropTouch } from "./plan-touch.ts";
+import { leaveQueue, MAX_READ_ATTEMPTS, noteReadable } from "./plan-unreadable.ts";
 import {
   approvalsOf,
   awaitingFireOf,
@@ -76,8 +77,6 @@ import {
 
 export type { PlanView } from "./plan-views.ts";
 
-/** 超えたら記録して、毎時の突き合わせに任せる */
-const MAX_READ_ATTEMPTS = 3;
 /** 回数ごとに延ばす */
 export const READ_RETRY_MS = 60_000;
 /** 残りは次のアラーム */
@@ -329,6 +328,7 @@ export class PlanEngine {
       this.noteStopped(next, now);
       // 見直しの間に合図が届いた行は残す
       this.sql.exec("DELETE FROM plan_pending WHERE issue = ? AND taken = 1", issue);
+      if (read.observed !== null) noteReadable(this.host, issue);
       if (read.observed === null || this.observer.untouched(issue, read.observed)) {
         this.retryRead(read, { issue, cause, attempts, urgent, now });
         this.host.enqueue(this.decider.reviewRecord(read, { issue, cause, now, timing }, null));
@@ -351,6 +351,7 @@ export class PlanEngine {
     if (outcome === "not-found") {
       dropTouch(this.sql, issue, (free) => this.decider.wakeReleased(free, now));
     }
+    if (leaveQueue(this.host, issue, { outcome, attempts }, now)) this.wakeNow("unreadable", now);
     const retried = outcome === "failed" || outcome === "rate-limited";
     if (!retried || attempts >= MAX_READ_ATTEMPTS) return;
     this.sql.exec(

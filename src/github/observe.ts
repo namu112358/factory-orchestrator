@@ -96,7 +96,8 @@ function failedOutcome({
   status,
   headers,
 }: NonNullable<RequestError["response"]>): ObservedRead["outcome"] {
-  if (status === 404) return "not-found";
+  // 読む権限のあるリポジトリで消された Issue は 410
+  if (status === 404 || status === 410) return "not-found";
   const limited = status === 429 || (status === 403 && headers["x-ratelimit-remaining"] === "0");
   return limited ? "rate-limited" : "failed";
 }
@@ -451,6 +452,10 @@ export function readObserved(
         issue_number: issue,
       })
     ).data;
+    // 移された Issue は 301 で、fetch が移った先まで追う。リポジトリの名前は、改名でも変わるので比べない
+    if (issueJson.number !== issue) {
+      throw new ReadError("別の番号の Issue が返りました（移された Issue）", "not-found");
+    }
     const logins = [...(from.logins ?? []), ...(readIssue(issueJson)?.assignees ?? [])];
     const refs = candidateRefs(issue, naming, logins, from.knownRefs);
     const pulls = await readBranchPulls(refs, reader);
