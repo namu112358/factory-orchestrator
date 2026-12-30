@@ -16,7 +16,7 @@ import {
 } from "./support/console.ts";
 
 const ACTIVITY = "/api/accounts/acme/activity";
-const HIDDEN = "Acme/hidden";
+const HIDDEN = "Acme/Second";
 const HOUR = 3_600_000;
 const LENGTHS = [6, 24, 168];
 /** 記録の綴りは、台帳の行（REPOSITORY）とも、記録どうしでも違う */
