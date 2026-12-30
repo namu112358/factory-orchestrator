@@ -1,4 +1,4 @@
-// PR の本文が、目的と受入条件のある Issue に結ばれているかを確かめる。ほかのリポジトリからもそのまま使えるよう、依存を持たない。
+// PR の本文が、目的と受入条件のある、Epic でない Issue に、ちょうど 1 つ結ばれているかを確かめる（1 つの PR に 2 つの目的を入れないため）。ほかのリポジトリからもそのまま使えるよう、依存を持たない。
 // 出来事の中身でなく今の PR と Issue を読む（Issue を直した後に、同じ実行を流し直すだけで通るように）。
 
 import { readFileSync, realpathSync } from "node:fs";
@@ -18,6 +18,9 @@ export const DONE = [
   "完了の条件",
   "確かめること",
 ];
+
+/** 子の Issue と並べて書くことがあるので、数えない */
+const EPIC = "type:epic";
 
 const MAX_LINKS = 10;
 const GUIDE = "https://github.com/namu112358/factory-orchestrator/blob/main/docs/jobs/record.md";
@@ -102,20 +105,44 @@ export const isExempt = (pull) => {
   );
 };
 
+const isEpic = (issue) => (issue.labels ?? []).some((label) => (label.name ?? label) === EPIC);
+
+const listed = (links) => links.map(({ number }) => `#${number}`).join("、");
+
+/** 結んだ先の数と中身を見る。通れば undefined */
+const linksProblem = (links) => {
+  // PR の番号と、見つからない番号は、目的の数に入れない
+  const issues = links.filter(({ issue }) => issue !== null && !issue.pull_request);
+  const tasks = issues.filter(({ issue }) => !isEpic(issue));
+  if (tasks.length > 1) {
+    return `Epic でない Issue が 2 つ以上結ばれています（${listed(tasks)}）。1 つの PR の目的は 1 つにします。目的ごとに PR を分けるか、この PR で進める 1 つだけを結ぶ行に残し、関係するだけの Issue は文の中で触れてください`;
+  }
+  if (tasks.length === 0 && issues.length > 0) {
+    return `結んだ Issue が Epic だけです（${listed(issues)}）。この PR で進める子の Issue に、\`Closes #番号\` か \`Refs #番号\` で結んでください（Epic の行は残せます）`;
+  }
+  const problems = (tasks.length === 1 ? tasks : links).flatMap(({ number, issue }) => {
+    const problem = issueProblem(issue);
+    return problem === undefined ? [] : [`#${number}: ${problem}`];
+  });
+  return problems.length === 0
+    ? undefined
+    : `結んだ Issue に、目的と受入条件のそろったものがありません（${problems.join("、")}）。Issue の本文に足りない見出しと中身を足すか、正しい Issue の番号に直してください`;
+};
+
 /** 通れば undefined、通らなければ理由。read は、無ければ null を返す */
 export const linkProblem = async (pull, read) => {
   if (isExempt(pull)) return undefined;
   const numbers = linkedIssues(pull.body ?? "");
   if (numbers.length === 0) {
-    return "PR の本文に、行の頭から書いた Issue に結ぶ行（`Closes #番号` か `Refs #番号`）がありません";
+    return "PR の本文に、行の頭から書いた Issue に結ぶ行（`Closes #番号` か `Refs #番号`）がありません。この PR で進める Issue を 1 つ、本文の終わりに書いてください";
   }
-  const problems = [];
-  for (const number of numbers.slice(0, MAX_LINKS)) {
-    const problem = issueProblem(await read(`issues/${number}`));
-    if (problem === undefined) return undefined;
-    problems.push(`#${number}: ${problem}`);
+  // 残りを読まずに通すと、2 つめの Issue を見落とす
+  if (numbers.length > MAX_LINKS) {
+    return `結ぶ行の番号が多すぎます（${numbers.length} 個。${MAX_LINKS} 個まで）。この PR で進める Issue だけを残し、ほかは文の中で触れてください`;
   }
-  return `結んだ Issue に、目的と受入条件のそろったものがありません（${problems.join("、")}）`;
+  const links = [];
+  for (const number of numbers) links.push({ number, issue: await read(`issues/${number}`) });
+  return linksProblem(links);
 };
 
 const reader = (env, fetcher) => async (path) => {
