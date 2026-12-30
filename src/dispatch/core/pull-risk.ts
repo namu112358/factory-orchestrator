@@ -3,6 +3,7 @@ import * as v from "valibot";
 import { record } from "../../flow/core/schema.ts";
 import { type Pull, pullShape, read, rows, text } from "../../github/core/schema.ts";
 import type { LabelRunResult } from "./issue-label.ts";
+import { answerSteps } from "./routine-ask.ts";
 
 /** PR の危なさの判定の、Claude に聞かずに決める所・問いの作り方・答えの読み方 */
 
@@ -23,7 +24,7 @@ export type Verdict = {
 };
 
 /**
- * calling・retry は途中。waiting は、Routine を起動して答えを待っている。moved-on は、途中のまま PR が先へ進んだ。daily-cap・pull-cap は、上限に達したので聞かなかった。
+ * calling・retry は途中。waiting は、Routine を起動して答えを待っている。moved-on は、途中のまま PR が先へ進んだ。
  * ほかの失敗は claudeFailure が決める
  */
 export type RiskRunResult =
@@ -33,9 +34,10 @@ export type RiskRunResult =
     >
   | "judged"
   | "waiting"
-  | "daily-cap"
-  | "pull-cap"
   | "moved-on";
+
+/** 前に、こちらの側の上限で聞かなかった commit に残した結果。今は書かないが、行は D1 に残っている */
+type OldResult = "daily-cap" | "pull-cap";
 
 /** 判定が済んでいない結果。同じ commit をもう 1 度頼まれたら、聞き直す */
 export const UNSETTLED = [
@@ -45,7 +47,7 @@ export const UNSETTLED = [
   "moved-on",
   "daily-cap",
   "pull-cap",
-] as const satisfies readonly RiskRunResult[];
+] as const satisfies readonly (RiskRunResult | OldResult)[];
 
 export const isSettled = (result: string | null): boolean =>
   result !== null && !(UNSETTLED as readonly string[]).includes(result);
@@ -286,19 +288,10 @@ jq -r '.problem // .error // empty' /tmp/ask/file.json
     },
     rules,
   ) +
-  `
-
-決めたら、答えを \`{"risk": "critical か severe か minor", "reasons": ["理由"]}\` の形で、ファイルを書く道具で \`/tmp/ask/answer.json\` に書き、次を流します。
-
-\`\`\`bash
-jq -n --slurpfile s /tmp/ask/start.json --slurpfile a /tmp/ask/answer.json \\
-  '{ask: $s[0].ask, answer: $a[0]}' |
-  curl -sS -X POST "$(jq -r .done_url /tmp/ask/claim.json)" \\
-    -H "X-Factory-Claim-Token: $(jq -r .claim_token /tmp/ask/start.json)" \\
-    -H "Content-Type: application/json" --data-binary @- -w "%{http_code}\\n"
-\`\`\`
-
-200 なら終わりです。400 なら、答えの形（理由は ${ROUTINE_REASONS} 個・1 つ ${ROUTINE_REASON_CHARS} 文字まで）を直して送り直します。5xx なら 2 回まで送り直します。ほかは、何もせずに終えます。`;
+  answerSteps(
+    '{"risk": "critical か severe か minor", "reasons": ["理由"]}',
+    `（理由は ${ROUTINE_REASONS} 個・1 つ ${ROUTINE_REASON_CHARS} 文字まで）`,
+  );
 
 export type RiskMaterial = {
   pull: Pick<TargetPull, "number" | "title" | "body">;

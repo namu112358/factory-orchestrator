@@ -1,4 +1,4 @@
--- 第三者役の判定の対象になったレビューのスレッドの数（review_thread_targets。migrations/0068_review_thread_targets.sql）
+-- 第三者役の判定の対象になったレビューのスレッドの数（review_thread_targets。migrations/0070_review_thread_targets.sql）
 --
 -- 何が分かるか:
 --   判定を始めたら、1 日にどれだけ AI に聞くことになるか。

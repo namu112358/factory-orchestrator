@@ -11,6 +11,7 @@ import {
 import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { CONSULT_GUIDE, ENTRY_GUIDE, JOB_GUIDES } from "../../src/flow/guides.ts";
 import worker from "../../src/index.ts";
 import { watchDeploy } from "../../src/reconcile/deploy-watch.ts";
 import type { DeployNotice } from "../../src/slack/core/deploy-notice.ts";
@@ -147,6 +148,15 @@ describe("配った後の見張り", () => {
       { worker: mine, deployed_at: at(2), version: "v2", sha: null, guides },
       { worker: mine, deployed_at: at(3), version: "v1", sha, guides },
     ]);
+  });
+
+  it("手順書の指紋は、仕事・相談・起動の前の手順のどれが変わっても替わる", async () => {
+    await watchDeploy(setup().env, at(1));
+    const text = JSON.stringify([JOB_GUIDES, CONSULT_GUIDE, ENTRY_GUIDE]);
+    const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+    expect(await env.DB.prepare("SELECT guides FROM deploys").first("guides")).toBe(
+      new Uint8Array(hash).toHex().slice(0, 16),
+    );
   });
 
   it("起動・ラベル・渡せなかった出来事を、それぞれ配る前と比べる。429 と結果待ちは数えない", async () => {

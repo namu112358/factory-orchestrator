@@ -35,21 +35,32 @@ Worker を初めて配るまでに、人が用意するものです。配りそ�
 
 台帳で指すリポジトリは、行の `settings` に書きます（[add-repository.md](add-repository.md) の「台帳に足す」の 2）。環境の値で指すなら `WORKER_VAR_<名前>` に置きます。値の形と、`none` にする前に読む注意は [naming.md](../design/naming.md) にあります。
 
+### draft のレビューを切った Pullfrog を使う
+
+Pullfrog の「Include draft PRs」を切っているリポジトリでは、`REVIEW_MENTION` を `true` にします。置かないと、AI の PR にレビューが付かず、4 時間の期限まで Ready になりません。切っていないリポジトリには置きません（レビューが二重に走り、費用が増える）。
+
+1. そのリポジトリの `.claude/hooks/owner-guard.mjs` が、レビューを頼むコメントを通す版（`isReviewRequest` がある）であることを確かめます。写しを置いているリポジトリは、写しを替えます。古いままだと、`/done` の後のコメントが断られます。
+2. 台帳で指すリポジトリは、行の `settings` に `"REVIEW_MENTION": "true"` を足します。環境の値で指すなら、`WORKER_VAR_REVIEW_MENTION` を `true` にして配ります。
+3. 次の AI の PR に `@pullfrog review` のコメントが 1 つ付き、`pullfrog-approval` が通った後に Ready になることを確かめます。
+4. Ready になった後に、同じ commit がもう一度レビューされていないかを見ます。されているなら、費用を見て、続けるかを決めます。
+
+### 切る値の無いツール
+
 SonarQube Cloud・Socket・Codacy・CodeScene は、切る値がありません。そのリポジトリの PR に実際に付いたものだけを待つので、入れていなければ何もしなくて済みます。
 
 ### 任意
 
 置かなければ、その機能だけが動きません。
 
-| 足すもの                              | 置かないとどうなるか                                   | 手順                                                                                        |
-| ------------------------------------- | ------------------------------------------------------ | ------------------------------------------------------------------------------------------- |
-| Slack の知らせ                        | 送るはずだった中身を D1 の `slack_notices` に残すだけ  | [slack.md](slack.md)                                                                        |
-| 管理画面                              | 起動の口を GitHub の環境の Secrets で登録する          | [console.md](console.md)                                                                    |
-| Issue のラベル付け（Claude API）      | 優先度・危険度・手間のラベルを、人か Pullfrog が付ける | [console.md](console.md) の 9（管理画面が先に要る。既定は記録だけで、付けるには設定が要る） |
-| Axiom                                 | OpenTelemetry の記録を D1 にだけ残す                   | [axiom.md](axiom.md)                                                                        |
-| Fallow Cloud（実行時カバレッジ）      | 送らない                                               | [fallow.md](fallow.md)                                                                      |
-| ブランチの形・元のブランチ・PR の作者 | 既定の値で動く                                         | [naming.md](../design/naming.md)                                                            |
-| 並行の上限・人ごとの起動の口の数      | 既定の値で動く                                         | [routines.md](../design/routines.md)                                                        |
+| 足すもの                              | 置かないとどうなるか                                   | 手順                                                                                              |
+| ------------------------------------- | ------------------------------------------------------ | ------------------------------------------------------------------------------------------------- |
+| Slack の知らせ                        | 送るはずだった中身を D1 の `slack_notices` に残すだけ  | [slack.md](slack.md)                                                                              |
+| 管理画面                              | 起動の口を GitHub の環境の Secrets で登録する          | [console.md](console.md)                                                                          |
+| Issue のラベル付け                    | 優先度・危険度・手間のラベルを、人か Pullfrog が付ける | [console.md](console.md) の 9 か 10（管理画面が先に要る。既定は記録だけで、付けるには設定が要る） |
+| Axiom                                 | OpenTelemetry の記録を D1 にだけ残す                   | [axiom.md](axiom.md)                                                                              |
+| Fallow Cloud（実行時カバレッジ）      | 送らない                                               | [fallow.md](fallow.md)                                                                            |
+| ブランチの形・元のブランチ・PR の作者 | 既定の値で動く                                         | [naming.md](../design/naming.md)                                                                  |
+| 並行の上限・人ごとの起動の口の数      | 既定の値で動く                                         | [routines.md](../design/routines.md)                                                              |
 
 名前の全部と使いみちは `src/repository/core/env-names.ts` の `ENV_NAMES` にあります。
 

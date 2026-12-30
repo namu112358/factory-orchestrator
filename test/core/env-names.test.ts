@@ -10,7 +10,6 @@ import { fileURLToPath } from "node:url";
 import { byCodeUnit } from "../../src/flow/core/order.ts";
 import { bindingsOf, type WorkerBinding } from "../../src/repository/core/env-bindings.ts";
 import {
-  checkPlacement,
   displayEnvName,
   ENV_NAMES,
   githubPlace,
@@ -18,6 +17,7 @@ import {
   missingEnv,
   presentEnvNames,
 } from "../../src/repository/core/env-names.ts";
+import { checkPlacement } from "../../src/repository/core/env-placement.ts";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const requiredNames = ENV_NAMES.filter((r) => r.need === "required" && !r.prefix).map(
