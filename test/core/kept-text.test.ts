@@ -82,6 +82,47 @@ describe("名前の無い文の、伏せる値", () => {
     assert.deepEqual(keep("aaaabbbbcccc", ["aaaabbbb", "aaaabbbbcccc"]), { text: "***" });
   });
 
+  it("見えない文字で割った値と、全角で書いた値も伏せる", () => {
+    for (const value of [
+      "ghp_abc\u200BdefABC\u200BDEF",
+      "gh\u00ADp_abcdefABCDEF",
+      "ghp_abc\uFE0FdefABCDEF",
+      "ｇｈｐ＿ａｂｃｄｅｆＡＢＣＤＥＦ",
+      "0123456789\u200Babcdef0123\u200B456789abcdef",
+      "０１２３４５６７８９ａｂｃｄｅｆ０１２３４５６７８９",
+    ])
+      assert.deepEqual(keep(`前 ${value} 後`), { text: "前 *** 後" }, value);
+    for (const value of ["plain-\u200Bvalue", "ｐｌａｉｎ－ｖａｌｕｅ"])
+      assert.deepEqual(keep(`前 ${value} 後`, ["plain-value"]), { text: "前 *** 後" }, value);
+    assert.deepEqual(keep("前 ｖａｌｕｅ－１ 後", ["ｖａｌｕｅ－１"]), { text: "前 *** 後" });
+  });
+
+  it("前の語とつながった値も、ほかに伏せる値があっても伏せる", () => {
+    for (const [text, kept] of [
+      ["abc\u200Bghp_abcdefABCDEF と ghp_zzzzzzzz", "abc*** と ***"],
+      ["abc\u200BAKIAABCDEFGH と 0123456789abcdef01234567", "abc*** と ***"],
+      ["abc\u200Bsk-abcdef\u200BGHIJKL", "abc***"],
+      ["ａｂｃsk-abcdef", "abc***"],
+      ["abc\u200BeyJhbGci.abc", "abc***"],
+      ["前_ghp_abcdefABCDEF 後", "前_*** 後"],
+      ["前_sk-abcdef 後", "前_*** 後"],
+    ] as const)
+      assert.deepEqual(keep(text), { text: kept }, text);
+  });
+
+  it("頭の形を途中に含むだけの、ふつうの語は伏せない", () => {
+    const half =
+      "risk-management と mark_settled と surveyJson と right-aligned と pnpm-lock.yaml を直す";
+    assert.deepEqual(keep(half), { text: half });
+    const wide = "task-runner と risk-assessment と surveyJson：直す（再確認）…";
+    assert.deepEqual(keep(wide), { text: wide });
+  });
+
+  it("伏せるものが無ければ、全角の記号と見えない文字を替えない", () => {
+    const text = "この分岐（２ つめ）は、\u200B空を返す";
+    assert.deepEqual(keep(text), { text });
+  });
+
   it("切れ目にかかった値も、伏せてから切る", () => {
     const kept = keep(`${"あ".repeat(8)}ghp_abcdefABCDEF`, [], 12);
     assert.deepEqual(kept, { text: `${"あ".repeat(8)}***` });
@@ -94,13 +135,13 @@ describe("環境の秘密の値", () => {
     const env = {
       SPECIAL: "value-of-special",
       SOME_TOKEN: "value-of-token",
-      PORTS_KEY: '[{"url": "https://fire.invalid/x", "n": "inner-value"}]',
+      PORTS_KEY: '[{"url": "https://fire.invalid/x", "n": "inner-value", "w": "two words"}]',
       SHORT_KEY: "abc",
       DIRECTOR_MODE: "live-live-live",
       DB: {},
     };
     const found = secretValues(env, new Set(["SPECIAL"]));
-    for (const value of ["value-of-special", "value-of-token", "inner-value"])
+    for (const value of ["value-of-special", "value-of-token", "inner-value", "two words"])
       assert.ok(found.includes(value), value);
     assert.ok(!found.includes("abc") && !found.includes("live-live-live"));
   });

@@ -58,45 +58,63 @@ const SECRET_NAMES: readonly RegExp[] = [
   /署名/iu,
 ];
 
-/** 見えない文字で割った名前と、全角で書いた名前も見つける */
-const plain = (text: string): string => text.normalize("NFKC").replaceAll(/\p{Cf}/gu, "");
+/** 見えない文字で割った名前や値と、全角で書いた名前や値も見つける */
+const plain = (text: string): string =>
+  text.normalize("NFKC").replaceAll(/[\p{Cf}\p{Default_Ignorable_Code_Point}]/gu, "");
 
 export function hasSecretName(text: string): boolean {
   const read = plain(text);
   return SECRET_NAMES.some((name) => name.test(read));
 }
 
+/** 英数字と見えない字だけの並び。直す前と違えば、値の前の区切りも消えうる（全角の括弧などは、直しても区切りのまま） */
+const joinable = (text: string): string =>
+  text.replaceAll(/[^A-Za-z0-9\p{Cf}\p{Default_Ignorable_Code_Point}]/gu, "");
+
 const HIDDEN = "***";
 
-/** 短くても、頭の形で分かるトークンと、URL に入れた利用者名・合言葉。名前の無い所に書かれることがある */
+/** 短くても、頭の形で分かるトークンと、URL に入れた利用者名・合言葉。名前の無い所に書かれることがある。語の途中でも当てる */
 const KNOWN_SHAPES: readonly RegExp[] = [
-  /\b(?:gh[a-z]|glpat|xox[a-z]|xapp|sk|rk|pk|npm|hf|shpat|xai|xaat|dop_v1|pypi)[-_][\w.-]{6,}/giu,
-  /\b(?:AKIA|ASIA)[A-Z0-9]{8,}/gu,
-  /\bAIza[\w-]{10,}/gu,
-  /\beyJ[\w-]+(?:\.[\w-]*)*/gu,
+  /(?:glpat|xox[a-z]|xapp|shpat|xaat|dop_v1|pypi)[-_][\w.-]{6,}/giu,
+  /(?:AKIA|ASIA)[A-Z0-9]{8,}/gu,
+  /AIza[\w-]{10,}/gu,
   /https?:\/\/hooks\.[^\s"'<>)]+/giu,
   /(?<=:\/\/)[^\s/@"'<>]+(?=@)/gu,
 ];
 
+/** 頭の形が、ふつうの語（risk-・right-・pnpm-・surveyJson など）の途中にもあるもの。語の頭だけで当てる */
+const WORD_LIKE_SHAPES: readonly RegExp[] = [
+  /(?<![a-z0-9])(?:gh[a-z]|npm|sk|rk|pk|hf|xai)[-_][\w.-]{6,}/giu,
+  /(?<![A-Za-z0-9])eyJ[\w-]+(?:\.[\w-]*)*/gu,
+];
+
+/** 値の前の区切りが消えうる文（joinable）では、語の途中でも当てる */
+const JOINED_SHAPES: readonly RegExp[] = [
+  /(?:gh[a-z]|npm|sk|rk|pk|hf|xai)[-_][\w.-]{6,}/giu,
+  /eyJ[\w-]+(?:\.[\w-]*)*/gu,
+];
+
 /** 区切りの記号を含めて続く、長い字の並び。値を記号で短く切らせないため、パスや URL も 1 つの並びとして見る */
 const LONG_RUN = /[\w+/=.~%-]{20,}/gu;
-const LONG_LETTERS = 32;
 
-/** 大文字と小文字の混ざる長い並び */
-const isMixed = (run: string): boolean =>
-  run.length >= LONG_LETTERS && /[a-z]/u.test(run) && /[A-Z]/u.test(run);
+/** 長い並びのうち、乱数と見るもの（数がある・大文字と小文字の混ざる 32 字以上）。数の入った長いパスも伏せるが、場所は別の列に残る */
+const RANDOM_RUN = /\d|^(?=.*[a-z])(?=.*[A-Z]).{32}/u;
 
-/** 数の入った長いパスも伏せるが、場所は別の列に残る */
-const isRandom = (run: string): boolean => /\d/u.test(run) || isMixed(run);
-
-/** secrets: 環境の秘密の値 */
+/** secrets: 環境の秘密の値。伏せるものが無ければ、元の文字のまま返す（全角の記号まで替わると、GitHub の文と突き合わせにくい） */
 function redacted(text: string, secrets: readonly string[]): string {
+  const read = plain(text);
+  const shapes = [
+    ...KNOWN_SHAPES,
+    ...(joinable(read) === joinable(text) ? WORD_LIKE_SHAPES : JOINED_SHAPES),
+  ];
   // 長いものから伏せる。ほかの値の頭と同じ値を先に伏せると、残りが見える
   const own = secrets
+    .map(plain)
     .toSorted((a, b) => b.length - a.length)
-    .reduce((t, value) => t.replaceAll(value, HIDDEN), text);
-  const shaped = KNOWN_SHAPES.reduce((t, shape) => t.replaceAll(shape, HIDDEN), own);
-  return shaped.replaceAll(LONG_RUN, (run) => (isRandom(run) ? HIDDEN : run));
+    .reduce((t, value) => t.replaceAll(value, HIDDEN), read);
+  const shaped = shapes.reduce((t, shape) => t.replaceAll(shape, HIDDEN), own);
+  const safe = shaped.replaceAll(LONG_RUN, (run) => (RANDOM_RUN.test(run) ? HIDDEN : run));
+  return safe === read ? text : safe;
 }
 
 const CUT = "…（以下略）";
@@ -111,14 +129,14 @@ export function keepText(text: string, secrets: readonly string[], limit: number
 /** これより短い値を伏せると、ふつうの語まで消える */
 const MIN_SECRET_CHARS = 8;
 
-/** 環境の値のうち、伏せるもの。JSON や PEM の値は、中の 1 つずつも伏せる。named: 秘密だと決まっている名前 */
+/** 環境の値のうち、伏せるもの。JSON や PEM の値は、中の 1 つずつも、空白の入った値は丸ごとも伏せる。named: 秘密だと決まっている名前 */
 export function secretValues(
   env: Readonly<Record<string, unknown>>,
   named: ReadonlySet<string>,
 ): string[] {
   const values = Object.entries(env).flatMap(([name, value]) =>
     typeof value === "string" && (named.has(name) || hasSecretName(name))
-      ? [value, ...value.split(/[\s"',]+/u)]
+      ? [value, ...value.split(/[\s"',]+/u), ...value.split(/["']/u)]
       : [],
   );
   return [...new Set(values)].filter((value) => value.length >= MIN_SECRET_CHARS);

@@ -20,6 +20,7 @@ import { recordRejection, registryUnavailable, reject, rejectJson } from "./inge
 import { watchDeploy } from "./reconcile/deploy-watch.ts";
 import { keepFindings } from "./reconcile/findings.ts";
 import { watchJudges } from "./reconcile/judge-watch.ts";
+import { forgetJudgments } from "./reconcile/judgments.ts";
 import { keepPullFacts } from "./reconcile/pull-facts.ts";
 import { recordReconcile, type ReconcileResult, runReconcile } from "./reconcile/reconcile.ts";
 import { queueKind } from "./repository/core/queues.ts";
@@ -324,6 +325,10 @@ export default withCoverage({
       },
       skip,
     );
+    await forgetJudgments(env, Date.now()).catch((error: unknown) => {
+      console.error("レビューのスレッドの判定の控えを消せませんでした", error);
+      reportCaughtError(error, "scheduled");
+    });
     // 過去の分を埋める間は長くかかるので、ほかの仕事を待たせないよう、最後に流す
     await eachWatched(
       env,

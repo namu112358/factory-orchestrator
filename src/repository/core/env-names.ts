@@ -351,7 +351,7 @@ export const ENV_NAMES: readonly EnvName[] = [
     name: "REVIEW_THREAD_JUDGE",
     kind: "var",
     need: "optional",
-    use: "判定の要るレビューのスレッドを見つけて記録するか（既定は切。今は記録だけ）",
+    use: "レビューのスレッドを第三者役の AI に判定させ、結果を記録するか（既定は切。GitHub には書かない）",
     flag: true,
     perRepository: true,
   },

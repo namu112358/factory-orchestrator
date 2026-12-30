@@ -24,6 +24,7 @@ const PR = 41;
 const HEAD = "a1".repeat(20);
 const NEXT = "b2".repeat(20);
 
+type Queued = { kind: string; pr: number; batch: string };
 type Comment = { id: number; login: string; type?: string; at: number };
 type Thread = { id: string; comments: Comment[]; resolved?: boolean };
 
@@ -194,7 +195,10 @@ describe("判定の要るスレッドを残す", () => {
         last_reply: 2,
         pr: PR,
         round: 1,
-        state: "found",
+        state: "asked",
+        batch: expect.any(String),
+        verdict: null,
+        failure: null,
         judged_by: null,
         found_at: f.now,
         updated_at: f.now,
@@ -314,6 +318,99 @@ describe("判定の要るスレッドを残す", () => {
     }
     expect(github.graphqlCalls).toBe(2);
     expect(await rows()).toEqual([]);
+  });
+});
+
+describe("判定を頼む", () => {
+  const asked = (f: Factory) => f.labelRequests as Queued[];
+  const states = async () =>
+    (
+      await env.DB.prepare(
+        "SELECT thread, sha, state, batch FROM review_thread_targets ORDER BY thread, found_at",
+      ).all()
+    ).results;
+
+  it("1 つの PR の対象をまとめて 1 つ頼み、頼んだ対象は 2 度頼まない", async () => {
+    const { f, github } = await setUp();
+    github.threads = [
+      { id: "t1", comments: [finding(1), reply(2)] },
+      { id: "t2", comments: [finding(3)] },
+    ];
+    for (let i = 0; i < 2; i++) {
+      await passed(f);
+      await settle(f);
+    }
+    expect(asked(f)).toEqual([{ kind: "thread-judge", pr: PR, batch: expect.any(String) }]);
+    const batch = asked(f)[0]?.batch;
+    expect(await states()).toMatchObject([
+      { thread: "t1", state: "asked", batch },
+      { thread: "t2", state: "asked", batch },
+    ]);
+  });
+
+  it("積めなかった対象は、次のきっかけで頼み直す。頭が替わっていれば、前の組は判定しない", async () => {
+    const { f, github } = await setUp();
+    github.threads = [{ id: "t1", comments: [finding(1)] }];
+    const { labelRequests } = f;
+    const push = labelRequests.push.bind(labelRequests);
+    labelRequests.push = () => {
+      throw new Error("積めない（試験）");
+    };
+    await passed(f);
+    await settle(f);
+    expect(await states()).toMatchObject([{ state: "found" }]);
+
+    labelRequests.push = push;
+    await passed(f);
+    await settle(f);
+    expect(asked(f)).toHaveLength(1);
+    await env.DB.exec("UPDATE review_thread_targets SET state = 'found', batch = NULL");
+    github.head = NEXT;
+    await pushed(f);
+    await settle(f);
+    expect(await states()).toMatchObject([
+      { sha: HEAD, state: "moved" },
+      { sha: NEXT, state: "asked" },
+    ]);
+  });
+
+  it("判定の前に閉じ、開き直されたスレッドは、同じ頭の commit でも頼み直す。判定したものは頼まない", async () => {
+    const { f, github } = await setUp();
+    github.threads = [{ id: "t1", comments: [finding(1)] }];
+    await passed(f);
+    await settle(f);
+    for (const [state, count] of [
+      ["moved", 2],
+      ["judged", 2],
+      ["undecided", 2],
+    ] as const) {
+      await env.DB.prepare("UPDATE review_thread_targets SET state = ?").bind(state).run();
+      await passed(f);
+      await settle(f);
+      expect(asked(f)).toHaveLength(count);
+    }
+  });
+
+  it("頼んだまま 6 時間終わらない対象は、次のきっかけで頼み直す", async () => {
+    const { f, github } = await setUp();
+    github.threads = [{ id: "t1", comments: [finding(1)] }];
+    await passed(f);
+    await settle(f);
+    await settle(f, 6 * 3600);
+    await passed(f);
+    await settle(f);
+    expect(asked(f)).toHaveLength(2);
+    expect(await states()).toMatchObject([{ state: "asked", batch: asked(f)[1]?.batch }]);
+
+    // 失われた後に頭が替わったら、前の組を「答えを待っている」のまま残さない
+    await settle(f, 6 * 3600);
+    github.head = NEXT;
+    await pushed(f);
+    await settle(f);
+    expect(await states()).toMatchObject([
+      { sha: HEAD, state: "moved" },
+      { sha: NEXT, state: "asked" },
+    ]);
   });
 });
 
