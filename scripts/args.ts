@@ -20,7 +20,8 @@ export const readArgs = <T extends Omit<ParseArgsConfig, "strict">>(
 /** 正の数の引数。integer なら整数だけを受ける */
 export const positive = (name: string, text: string, integer = true): number => {
   const value = Number(text);
-  if (Number.isNaN(value) || value <= 0 || (integer && !Number.isSafeInteger(value)))
+  const fits = integer ? Number.isSafeInteger(value) : Number.isFinite(value);
+  if (!fits || value <= 0)
     throw new Error(`--${name} は正の${integer ? "整数" : "数"}にする: ${text}`);
   return value;
 };

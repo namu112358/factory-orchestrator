@@ -22,6 +22,8 @@ export const childEnv = (env: NodeJS.ProcessEnv, bin: string): NodeJS.ProcessEnv
 });
 
 type Ask = {
+  /** place.ts の部品と settings.json を置いた回のフォルダ */
+  dir: string;
   prompt: string;
   model: string;
   /** 費用の上限（$） */
@@ -31,7 +33,7 @@ type Ask = {
   env?: Readonly<Record<string, string>>;
 };
 
-const claudeArgs = (dir: string, { prompt, model, budget }: Ask): string[] => [
+const claudeArgs = ({ dir, prompt, model, budget }: Ask): string[] => [
   "--print",
   "--output-format",
   "json",
@@ -115,12 +117,11 @@ function knownCost(stdout = ""): number | null {
 
 const execFileAsync = promisify(execFile);
 
-/** dir は、place.ts の部品と settings.json を置いた回のフォルダ */
 export async function askClaude(
-  dir: string,
   ask: Ask,
 ): Promise<{ answer: Answer; stopped: Stopped | null; cost: number | null }> {
-  const started = execFileAsync("claude", claudeArgs(dir, ask), {
+  const { dir } = ask;
+  const started = execFileAsync("claude", claudeArgs(ask), {
     cwd: join(dir, "repo"),
     env: { ...childEnv(process.env, join(dir, "bin")), ...ask.env },
     timeout: ask.timeoutMs,

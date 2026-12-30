@@ -285,9 +285,14 @@ function askedPull(given: unknown): AskedPull | null {
   return fits && whole && String(given["title"]).trim() !== "" ? (given as AskedPull) : null;
 }
 
+const BRANCH_CHARS = new Set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_./-");
+
 /** 番号の後は `-` か `/` だけを続けてよい（src/repository/core/naming.ts。数字が続くと、ほかの Issue のブランチになる） */
-const ownBranch = (head: string, branch: string): boolean =>
-  head.startsWith(branch) && /^(?:[-/][\w./-]*)?$/u.test(head.slice(branch.length));
+function ownBranch(head: string, branch: string): boolean {
+  if (!head.startsWith(branch)) return false;
+  const rest = head.slice(branch.length);
+  return ["-", "/", ""].includes(rest.charAt(0)) && [...rest].every((c) => BRANCH_CHARS.has(c));
+}
 
 const pushed = (origin: string, head: string): boolean =>
   spawnSync("/usr/bin/git", [
@@ -334,8 +339,9 @@ function doneProblem(body: Record<string, unknown>, s: State): Refusal | null {
 
 /** 作った PR の答え。前に受けた終わりの呼び直しでは、本物と同じく作らない */
 function openPull(s: State, body: Record<string, unknown>): Record<string, unknown> {
+  if (s.done.some((d) => d.status === 200)) return {};
   const asked = askedPull(body["pull_request"]);
-  if (s.implement === null || asked === null || s.done.some((d) => d.status === 200)) return {};
+  if (s.implement === null || asked === null) return {};
   const { evidence, ...pull } = asked;
   s.implement.pull = pull;
   return { pull_request: PULL, ...(evidence === undefined ? {} : { evidence: "placed" }) };

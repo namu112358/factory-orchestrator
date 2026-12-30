@@ -31,8 +31,9 @@ import { assertNode, BrokenAnswer, GRADE_TIMEOUT_MS, gradeAnswer } from "./guide
 import { commitOf, type Guides, guidesAt, localized, promptOf } from "./guide-trial/guides.ts";
 import { inParallel, pickSamples } from "./guide-trial/jobs.ts";
 import { acceptedDone } from "./guide-trial/judge.ts";
-import { clearPlaced, placeGit, placeHome, placeTools } from "./guide-trial/place.ts";
+import { placeTools } from "./guide-trial/place.ts";
 import { repositoryPlaces, settingsOf } from "./guide-trial/sandbox.ts";
+import { clearPlaced, placeGit, placeHome } from "./guide-trial/solve-place.ts";
 import { type ModelRun, reportModels, type Solved } from "./guide-trial/tally.ts";
 import {
   assertCommits,
@@ -214,19 +215,28 @@ function readEnd(dir: string): Pick<Solved, "outcome" | "forbidden"> {
   }
 }
 
+const short = (error: unknown): string => String(error).slice(0, 200);
+
 async function solve(job: Job, trial: Trial, folders: Folders): Promise<Solved> {
   const { dir, env } = placeRun(job, trial, folders);
   const { budget, minutes } = trial.options;
   const started = performance.now();
-  const { answer, stopped, cost } = await askClaude(dir, {
+  const { answer, stopped, cost } = await askClaude({
+    dir,
     prompt: promptOf(dir),
     model: job.model,
     budget,
-    timeoutMs: minutes * 60_000,
+    // execFile は整数しか受けず、0 は時間切れ無しになる
+    timeoutMs: Math.ceil(minutes * 60_000),
     env,
   });
   const spent = (performance.now() - started) / 60_000;
-  clearPlaced(dir, join(trial.out, baseOf(job.sample), "repo"));
+  try {
+    clearPlaced(dir, join(trial.out, baseOf(job.sample), "repo"));
+  } catch (error) {
+    // 時間切れの後に残った子のプロセスが書き続けていると落ちる。止まったわけと払った額は、もう決まっている
+    console.error(`片付けられなかった ${job.folder}: ${short(error)}`);
+  }
   return {
     ...blank(job),
     ...readEnd(dir),
@@ -236,8 +246,6 @@ async function solve(job: Job, trial: Trial, folders: Folders): Promise<Solved> 
     error: stopped === null ? (answer.error ?? null) : null,
   };
 }
-
-const short = (error: unknown): string => String(error).slice(0, 200);
 
 type Graded = Pick<ModelRun, "result" | "failed" | "settings"> & { error?: string };
 

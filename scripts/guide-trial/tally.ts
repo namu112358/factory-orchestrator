@@ -78,7 +78,8 @@ function summaryRow(model: string, effort: string, runs: readonly ModelRun[]): s
 
 /** 途中で止められていないのに、PR を作り終えていない */
 function endingOf({ stopped, outcome, error }: ModelRun): string {
-  if (stopped !== null || error !== null || outcome === "pr-created") return "";
+  const cut = stopped !== null || error !== null;
+  if (cut || outcome === "pr-created") return "";
   return outcome === null ? "終わりを知らせていない" : `終わり方は ${outcome}`;
 }
 

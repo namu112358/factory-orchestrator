@@ -155,7 +155,8 @@ async function runJob(job: Job, guides: Guides, trial: Trial): Promise<Run> {
   write("tmp/claim.json", claimOf(sample, token, localized(guides, dir)));
   write("state.json", firstState(sample, token));
   write("settings.json", settingsOf({ out, own, others, closed }));
-  const { answer } = await askClaude(dir, {
+  const { answer } = await askClaude({
+    dir,
     prompt: promptOf(dir),
     model: options.model,
     budget: options.budget,

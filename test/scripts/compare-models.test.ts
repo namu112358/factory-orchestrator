@@ -13,6 +13,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { describe, it, type TestContext } from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
 
 import { jobsOf, parseOptions, runAll } from "../../scripts/compare-models.ts";
 import type { Run } from "../../scripts/guide-trial/bwrap.ts";
@@ -59,7 +60,7 @@ function commit(repo: string, files: Files): string {
 
 const TEST = "test/core/add.test.ts";
 /** 採点のテストにだけある文。解く回の作業場所に出てきてはいけない */
-const SECRET = "ANSWER_ONLY";
+const ANSWER_MARK = "ANSWER_ONLY";
 const adds = (sum: string): string => `export const add = (a: number, b: number) => ${sum};\n`;
 /** lint は、BAD という名前のファイルがあれば落ちる */
 const SCRIPTS = { typecheck: "true", "format:check": "true", lint: "test ! -e BAD", test: "true" };
@@ -73,7 +74,7 @@ function placeSample(dir: string): { from: string; sample: Sample } {
   });
   const after = commit(from, {
     "src/add.ts": adds("a + b"),
-    [TEST]: `// ${SECRET}\nimport { add } from "../../src/add.ts";\nif (add(1, 2) !== 3) throw new Error("add");\n`,
+    [TEST]: `// ${ANSWER_MARK}\nimport { add } from "../../src/add.ts";\nif (add(1, 2) !== 3) throw new Error("add");\n`,
   });
   const labels = ["effort:low"];
   const sample = { issue: 7, title: "題", body: "本文", labels, before, after, tests: [TEST] };
@@ -107,6 +108,19 @@ answer() { echo "{\"is_error\": $1, \"subtype\": \"$2\", \"result\": \"$3\", \"t
 right='export const add = (a: number, b: number) => a + b;'
 case "$model" in
   hangs) exec sleep 60 ;;
+  litters) mkdir -p node_modules
+    # 時間切れで止まるのは親だけなので、書き続ける子が残る。stop が置かれるか 20 秒たてば終わる
+    ( end=$(($(date +%s) + 20))
+      for n in 1 2 3 4; do
+        ( i=0
+          while [ ! -e "$dir/stop" ] && [ "$(date +%s)" -lt "$end" ]; do
+            for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+              i=$((i + 1)); : > "node_modules/$n-$i" || exit 0
+            done
+          done ) &
+      done
+      wait; : > "$dir/stopped" ) > /dev/null 2>&1 &
+    exec sleep 60 ;;
   broken) answer true success "API Error" 0; exit 1 ;;
   spends) echo "$right" > src/add.ts; answer true error_max_budget_usd "" "$budget"; exit 1 ;;
   wrong) echo 'export const add = () => 0;' > src/add.ts ;;
@@ -197,6 +211,20 @@ describe("モデルの比べを端から端まで流す", () => {
     assert.deepEqual([mute?.result, mute?.cost], ["unrun", null]);
   });
 
+  it("片付けに失敗した時間切れの回も、「時間切れ」のまま分母に入れ、費用を 0 にしない", async (t) => {
+    const { out, runs } = await compare(t, ["litters"], { minutes: 0.02 });
+    const dir = join(out, "7-model1-1");
+    writeFileSync(join(dir, "stop"), "");
+    while (!existsSync(join(dir, "stopped"))) await sleep(20);
+    const one = resultOf(runs, "litters");
+    assert.deepEqual([one?.result, one?.cost, one?.error], ["timeout", null, null]);
+  });
+
+  it("整数のミリ秒にならない --minutes でも流せる", async (t) => {
+    const { runs } = await compare(t, ["good"], { minutes: 4.1 });
+    assert.equal(resultOf(runs, "good")?.result, "passed");
+  });
+
   it("先に終わった回があっても、頼んだモデルの順に並べる", async (t) => {
     const { runs } = await compare(t, ["slow", "good"]);
     assert.deepEqual(
@@ -245,12 +273,12 @@ describe("モデルの比べを端から端まで流す", () => {
       assert.throws(() => git(repo, "cat-file", "-e", sample.after));
       const objects = git(repo, "cat-file", "--batch-all-objects", "--batch");
       assert.ok(objects.includes("a - b"));
-      assert.ok(!objects.includes(SECRET));
+      assert.ok(!objects.includes(ANSWER_MARK));
     }
     assert.ok(!existsSync(join(dir, "repo", TEST)));
     const entries = readdirSync(dir, { recursive: true, withFileTypes: true });
     for (const file of entries.filter((entry) => entry.isFile()))
-      assert.ok(!readFileSync(join(file.parentPath, file.name), "utf8").includes(SECRET));
+      assert.ok(!readFileSync(join(file.parentPath, file.name), "utf8").includes(ANSWER_MARK));
     const settings = JSON.parse(readFileSync(join(dir, "settings.json"), "utf8")) as {
       sandbox: { filesystem: { denyRead: string[]; allowRead: string[] } };
       permissions: { deny: string[] };
@@ -294,6 +322,8 @@ describe("引数", () => {
     assert.throws(() => parseOptions(pair), /--budget が無い/u);
     const same = ["--model", "a", "--model", "a", "--budget", "5"];
     assert.throws(() => parseOptions(same), /違うモデルを 2 つ以上/u);
+    const endless = [...pair, "--budget", "Infinity"];
+    assert.throws(() => parseOptions(endless), /--budget は正の数/u);
   });
 
   it("途中で止めても数がそろうように、同じ見本のモデルを隣に並べる", () => {
@@ -399,6 +429,7 @@ describe("実装の回の偽の gh と curl", () => {
     for (const body of [
       { outcome: "refined" },
       created({ head: "claude/issue-77" }),
+      created({ head: "claude/issue-7-あ" }),
       created({ title: " " }),
       created({ draft: "x" }),
       { ...created(), outcome: "blocked" },
