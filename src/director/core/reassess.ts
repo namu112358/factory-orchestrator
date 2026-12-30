@@ -36,6 +36,19 @@ const decided = (runs: readonly FixRun[]): number =>
 const askedOn = <R extends FixRun>(runs: readonly R[], pr: number): R[] =>
   runs.filter((r) => r.pr === pr && !NOT_ASKED.has(r.end));
 
+/** 土台との衝突だけを理由に頼んだ回 */
+const isConflictFix = (r: FixRun): boolean => r.conflictOnly === true;
+
+/** 同じ頭に重ねて頼まない回か。答えを待って止まった回は除く（会話で進めた PR でない直しは、止まっても除かない） */
+function holdsHead(r: FixRun, attended: boolean): boolean {
+  if (r.job === "fix") return !attended || r.end !== "blocked";
+  return r.job === "reassess" && r.end !== "blocked";
+}
+
+/** 直しの上限の後に、見直しも頼めない（会話で進めた PR は、作り直しを頼まない） */
+const reassessSpent = (runs: readonly FixRun[], attended: boolean): boolean =>
+  attended || decided(runs) >= MAX_REASSESS;
+
 /**
  * 同じ頭に頼んだ回 r を、今落ちているもの（failing）をもう頼んだと数えるか。違う理由で頼んだ回が頭を替えずに終わると、数えれば
  * 外の番の期限まで止まる。どの理由も、次の回にその印が付くので、同じ頭でくり返さない。
@@ -45,7 +58,7 @@ const askedOn = <R extends FixRun>(runs: readonly R[], pr: number): R[] =>
  */
 function covers(r: FixRun, failing: Failing, counted: number): boolean {
   if (failing === "conflict") return r.conflictOnly ?? r.bodyOnly !== true;
-  if (r.conflictOnly === true) return false;
+  if (isConflictFix(r)) return false;
   return !(failing === "other" && r.bodyOnly === true && counted <= MAX_FIXES);
 }
 
@@ -67,15 +80,11 @@ function fixNext(
   const { number: pr, headSha: head } = pull;
   const attended = pull.attended !== undefined;
   const onPull = askedOn(runs, pr);
-  const fixes = onPull.filter((r) => r.job === "fix");
-  const asked = [
-    ...fixes.filter((r) => !attended || r.end !== "blocked"),
-    ...onPull.filter((r) => r.job === "reassess" && r.end !== "blocked"),
-  ];
-  const counted = fixes.filter((r) => r.conflictOnly !== true).length;
-  if (asked.some((r) => r.sha === head && covers(r, failing, counted))) return null;
+  const counted = onPull.filter((r) => r.job === "fix" && !isConflictFix(r)).length;
+  const onHead = onPull.filter((r) => r.sha === head && holdsHead(r, attended));
+  if (onHead.some((r) => covers(r, failing, counted))) return null;
   const fixable = failing === "conflict" || counted < MAX_FIXES;
-  const limit = !fixable && (attended || decided(runs) >= MAX_REASSESS);
+  const limit = !fixable && reassessSpent(runs, attended);
   return { job: fixable || limit ? "fix" : "reassess", limit };
 }
 
@@ -90,7 +99,7 @@ function conflictRestUntil(
 ): number | null {
   if (failingOf(pull) !== "conflict") return null;
   const resumed = (r: FixRun): boolean => r.end === "blocked" && r.sha === pull.headSha;
-  const asked = askedOn(runs, pull.number).filter((r) => r.conflictOnly === true && !resumed(r));
+  const asked = askedOn(runs, pull.number).filter((r) => isConflictFix(r) && !resumed(r));
   const until = Math.max(...asked.map((r) => r.requestedAt)) + CONFLICT_FIX_GAP_MS;
   return now < until ? until : null;
 }
@@ -122,13 +131,16 @@ function reasonOf(r: FixRun | undefined): Exclude<Failing, "other"> | null {
   return r?.conflictOnly === true ? "conflict" : null;
 }
 
+/** 理由の印を残す仕事 */
+const marksReason = (job: Job): boolean => job === "fix" || job === "reassess";
+
 /** 起動する回に残す、頼んだ理由の印。何も落ちていない出し直しは、前の回の印を継ぐ */
 export function reasonMark(
   job: Job,
   runs: readonly FixRun[],
   pull: ObservedPull | null,
 ): { bodyOnly?: true; conflictOnly?: true } {
-  if (pull === null || (job !== "fix" && job !== "reassess")) return {};
+  if (pull === null || !marksReason(job)) return {};
   const reason = failingOf(pull) ?? reasonOf(runs.findLast((r) => r.job !== "rereview"));
   if (reason === "body") return { bodyOnly: true };
   // 見直しの回は、衝突だけを理由には頼まない（出し直しの間に衝突だけになっても、衝突の直しに数えない）
