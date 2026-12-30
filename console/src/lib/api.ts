@@ -5,7 +5,7 @@ import { restReadAfter } from "./rest-read.ts";
 
 const MODES = ["shadow", "live", "paused"] as const;
 export type Mode = (typeof MODES)[number];
-const mode = v.picklist(MODES);
+export const mode = v.picklist(MODES);
 
 const meSchema = v.object({
   login: v.string(),
@@ -80,15 +80,6 @@ const modesSchema = v.object({
   repositories: v.array(repositorySchema),
   /** GitHub App は入っているのに、本体の Worker が見ていないもの */
   unregistered: v.array(v.string()),
-  changes: v.array(
-    v.object({
-      repository: v.string(),
-      from_mode: v.string(),
-      to_mode: v.string(),
-      changed_by: v.string(),
-      changed_at: v.number(),
-    }),
-  ),
 });
 export type Modes = v.InferOutput<typeof modesSchema>;
 
@@ -234,7 +225,7 @@ export type Trunk = v.InferOutput<typeof trunkSchema>;
 export type RepositoryTrunk = Trunk["repositories"][number];
 export type TrunkFeature = keyof RepositoryTrunk["features"];
 
-const SLOTS = ["implement", "refine-scope", "refine-priority"] as const;
+export const SLOTS = ["implement", "refine-scope", "refine-priority"] as const;
 /** 同時に進める数を、分けて数える仕事 */
 export type Slot = (typeof SLOTS)[number];
 const limit = v.nullable(v.number());
@@ -312,42 +303,6 @@ const labelTrialSchema = v.object({
   ),
 });
 export type LabelTrial = v.InferOutput<typeof labelTrialSchema>;
-
-const standingSchema = v.object({
-  issue: v.number(),
-  title: v.string(),
-  since: v.nullable(v.number()),
-  place: v.picklist(["person", "waiting", "running", "manual"]),
-  state: v.string(),
-  /** 先頭が、いちばん先に片付けるもの */
-  reasons: v.array(v.string()),
-  /** 自動で進むなら null */
-  todo: v.nullable(v.string()),
-  people: v.array(v.string()),
-  /** 今、どの仕事の数に入っているか（動いていなければ null） */
-  slot: v.nullable(v.picklist(SLOTS)),
-  /** 担当者（いなければ作った人）。people は、次に動く人 */
-  owner: v.nullable(v.string()),
-  /** 必須の検査を、次に自動で動かし直す時刻（動かし直していなければ null） */
-  retry_at: v.nullable(v.number()),
-});
-export type Standing = v.InferOutput<typeof standingSchema>;
-
-const statusSchema = v.object({
-  repositories: v.array(
-    v.object({
-      repository: v.string(),
-      mode,
-      /** 本体の Worker がまだ控えを置いていなければ null */
-      read_at: v.nullable(v.number()),
-      last_fired_at: v.nullable(v.number()),
-      /** 見直しが全部止まっているとき、動き出す見込みの時刻 */
-      stopped_until: v.nullable(v.number()),
-      issues: v.array(standingSchema),
-    }),
-  ),
-});
-export type RepositoryStatus = v.InferOutput<typeof statusSchema>["repositories"][number];
 
 const manifestSchema = v.object({ action: v.string(), manifest: v.string() });
 const errorSchema = v.object({
@@ -453,12 +408,6 @@ export const modesQuery = (account: string) =>
       state.dataUpdateCount + state.errorUpdateCount < SETTLING_READS
         ? 3000
         : false,
-  });
-
-export const statusQuery = (account: string) =>
-  queryOptions({
-    queryKey: ["account", account, "status"],
-    queryFn: async () => v.parse(statusSchema, await request(accountPath(account, "status"))),
   });
 
 export const claudeQuery = (account: string) =>

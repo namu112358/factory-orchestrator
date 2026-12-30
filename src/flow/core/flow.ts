@@ -9,6 +9,7 @@ import {
   type HumanReason,
   type Job,
   type Phase,
+  type RECORD_ENDS,
   type RunEnd,
   type ScopedKind,
   SCOPED_KINDS,
@@ -63,12 +64,14 @@ function flowSchema() {
   const JobRow = row({ id: TEXT, phase: TEXT, meaning: TEXT });
   const EndRow = row({
     id: TEXT,
+    name: TEXT,
     by: v.picklist(["routine", "director"], "が routine・director のどれでもない"),
     jobs: TEXTS,
     wait: TEXT_OR_NULL,
     adds: TEXTS,
     meaning: TEXT,
   });
+  const RecordEndRow = row({ id: TEXT, name: TEXT, meaning: TEXT });
   const WaitRow = row({
     id: TEXT,
     kind: TEXT_OR_NULL,
@@ -95,6 +98,7 @@ function flowSchema() {
       labels: uniqueRows(LabelRow, "name"),
       jobs: uniqueRows(JobRow, "id"),
       ends: uniqueRows(EndRow, "id"),
+      recordEnds: uniqueRows(RecordEndRow, "id"),
       waits: uniqueRows(WaitRow, "id"),
       slack: uniqueRows(SlackRow, "id"),
       triage: uniqueRows(TriageRow, "name"),
@@ -103,7 +107,7 @@ function flowSchema() {
     },
     "がオブジェクトでない",
   );
-  return { flow, LabelRow, JobRow, EndRow, WaitRow, SlackRow, TriageRow };
+  return { flow, LabelRow, JobRow, EndRow, RecordEndRow, WaitRow, SlackRow, TriageRow };
 }
 
 type Schemas = ReturnType<typeof flowSchema>;
@@ -114,10 +118,12 @@ type Narrow<T, N> = Omit<T, keyof N> & N;
 
 type LabelDef = Narrow<Row<"LabelRow">, { name: StatusLabel; addedBy: readonly Actor[] }>;
 type JobDef = Narrow<Row<"JobRow">, { id: Job; phase: Phase }>;
+/** name: 人に見せる短い言葉（管理画面）・meaning: 流れの上での意味 */
 type EndDef = Narrow<
   Row<"EndRow">,
   { id: RunEnd; jobs: readonly Job[]; wait: WaitReason | null; adds: readonly StatusLabel[] }
 >;
+type RecordEndDef = Narrow<Row<"RecordEndRow">, { id: (typeof RECORD_ENDS)[number] }>;
 /** unlock: 自動で解く条件（null なら、人がラベルを外すまで待つ）・humanRelease: 人がラベルを外して解けるか */
 type WaitDef = Narrow<
   Row<"WaitRow">,
@@ -141,6 +147,7 @@ type Flow = {
   labels: readonly LabelDef[];
   jobs: readonly JobDef[];
   ends: readonly EndDef[];
+  recordEnds: readonly RecordEndDef[];
   waits: readonly WaitDef[];
   slack: readonly SlackDef[];
   triage: readonly TriageDef[];
@@ -167,6 +174,7 @@ export type CodeLists = {
   phases: readonly string[];
   doneOutcomes: readonly string[];
   directorEnds: readonly string[];
+  recordEnds: readonly string[];
   waits: readonly string[];
   waitKinds: readonly string[];
   slack: readonly string[];
@@ -239,25 +247,7 @@ export function flowErrors(raw: unknown, code: CodeLists): string[] {
       f.jobs.map((j) => j.phase),
       code.phases,
     ),
-    ...sameSet(
-      "ends（routine）",
-      f.ends.filter((e) => e.by === "routine").map((e) => e.id),
-      code.doneOutcomes,
-    ),
-    ...sameSet(
-      "ends（director）",
-      f.ends.filter((e) => e.by === "director").map((e) => e.id),
-      code.directorEnds,
-    ),
-    ...f.ends.flatMap((e) => [
-      ...within(`ends ${e.id} の jobs`, e.jobs, code.jobs),
-      ...within(`ends ${e.id} の wait`, [e.wait], code.waits),
-      ...within(`ends ${e.id} の adds`, e.adds, code.labels),
-      ...(e.by === "routine" && e.jobs.length === 0 ? [`ends ${e.id} を受ける仕事が無い`] : []),
-      ...(e.by === "director" && e.jobs.length > 0
-        ? [`ends ${e.id} はオーケストレーターの終わり方なので仕事を持たない`]
-        : []),
-    ]),
+    ...endErrors(f, code),
     ...sameSet(
       "waits",
       f.waits.map((w) => w.id),
@@ -277,6 +267,35 @@ export function flowErrors(raw: unknown, code: CodeLists): string[] {
       code.slack,
     ),
     ...triageErrors(f, labelNames, code),
+  ];
+}
+
+function endErrors(f: Flow, code: CodeLists): string[] {
+  return [
+    ...sameSet(
+      "ends（routine）",
+      f.ends.filter((e) => e.by === "routine").map((e) => e.id),
+      code.doneOutcomes,
+    ),
+    ...sameSet(
+      "ends（director）",
+      f.ends.filter((e) => e.by === "director").map((e) => e.id),
+      code.directorEnds,
+    ),
+    ...sameSet(
+      "recordEnds",
+      f.recordEnds.map((e) => e.id),
+      code.recordEnds,
+    ),
+    ...f.ends.flatMap((e) => [
+      ...within(`ends ${e.id} の jobs`, e.jobs, code.jobs),
+      ...within(`ends ${e.id} の wait`, [e.wait], code.waits),
+      ...within(`ends ${e.id} の adds`, e.adds, code.labels),
+      ...(e.by === "routine" && e.jobs.length === 0 ? [`ends ${e.id} を受ける仕事が無い`] : []),
+      ...(e.by === "director" && e.jobs.length > 0
+        ? [`ends ${e.id} はオーケストレーターの終わり方なので仕事を持たない`]
+        : []),
+    ]),
   ];
 }
 

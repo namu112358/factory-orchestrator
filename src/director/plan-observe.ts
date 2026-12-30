@@ -1,4 +1,3 @@
-import { login } from "../flow/core/person.ts";
 import {
   gatesMissing,
   type Observed,
@@ -85,7 +84,7 @@ export class PlanObserve {
   /** 会話で進めた PR では、担当者を直しの回の持ち主にする（Issue の出来事が届かないので、読んだ姿から覚える） */
   noteOwner(issue: number, { pull, assignees }: Observed, now: number): void {
     if (pull?.attended === undefined) return;
-    const people = { sender: null, assignee: login(assignees[0]), author: null, mark: false };
+    const people = { sender: null, assignee: null, author: null, mark: false, assignees };
     this.host.owners().notePeople(issue, people, { at: now, now, ownMarkAt: null });
   }
 

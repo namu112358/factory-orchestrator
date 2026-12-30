@@ -19,8 +19,6 @@ import { unregistered, visible } from "./view.ts";
  * live にするときは、気がかり（鍵・口の抜け）があれば、いったん 409 で返し、読んだうえでの要求（confirmed）だけを通す。
  * shadow・paused へは、すぐ切り替える（止めるのを待たせない）
  */
-const HISTORY = 20;
-
 type Row = {
   repository: string;
   mode: string;
@@ -90,13 +88,6 @@ export async function listModes(
 ): Promise<ApiAnswer> {
   const [rows, manages] = await readManaged(env, who, account, rowsOf);
   const checked = await check(env, account, rows);
-  const changes = await env.DB.prepare(
-    `SELECT repository, from_mode, to_mode, changed_by, changed_at FROM repository_mode_changes
-     WHERE lower(repository) LIKE ?1 AND ${visible("repository", { id: "?3", account: "?4" })}
-     ORDER BY changed_at DESC, id DESC LIMIT ?2`,
-  )
-    .bind(`${account}/%`, HISTORY, who.view, account)
-    .all();
   return {
     status: 200,
     body: {
@@ -105,7 +96,6 @@ export async function listModes(
         ...shown(row, checked, now),
         admin: manages(row.repository),
       })),
-      changes: changes.results,
       unregistered: await unregistered(env, { id: who.view, account }),
     },
   };
