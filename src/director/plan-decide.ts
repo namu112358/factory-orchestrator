@@ -261,8 +261,9 @@ export class PlanDecide {
     if (!waiting(next)) this.sql.exec("DELETE FROM human_entries WHERE issue = ?", issue);
 
     // 関門で数える番と、移りの記録
-    const turn: Turn = fire ? "ai" : gateState(p, next).turn;
-    const passed = p.phase === "approve-wait";
+    const gate = gateState(p, next);
+    const turn: Turn = fire ? "ai" : gate.turn;
+    const { passed } = gate;
     const d: Decided = { issue, head, now, reason, p, next, fire, turn, passed };
     this.recordTurn(d, { waitingSince, ...labels, readyKey, adding: change.adding });
     const touchSignals = {
@@ -457,7 +458,8 @@ export class PlanDecide {
 
   /** Approve 待ちの入りと出（D1 の approval_waits） */
   private noteApproval(d: Decided, observed: Observed): void {
-    const { issue, head, now, reason, turn, passed } = d;
+    const { issue, head, now, reason, turn } = d;
+    const passed = d.p.phase === "approve-wait";
     let approvalId = head.approval_id;
     if (passed && approvalId === null) {
       approvalId = crypto.randomUUID();
