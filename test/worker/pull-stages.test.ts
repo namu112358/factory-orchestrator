@@ -25,6 +25,7 @@ const TABLES = [
   "session_works",
   "otel_events",
   "local_findings",
+  "local_activities",
 ];
 afterEach(() => env.DB.batch(TABLES.map((table) => env.DB.prepare(`DELETE FROM ${table}`))));
 
@@ -73,7 +74,7 @@ const checkOf =
 
 const check = checkOf("check");
 
-type Event = { name?: string; tool?: string; usd?: number; sub?: boolean };
+type Event = { name?: string; tool?: string; usd?: number; sub?: boolean; ids?: object };
 
 const event = (session: string, [from, to]: number[], o: Event = {}) =>
   insert("otel_events", {
@@ -87,7 +88,7 @@ const event = (session: string, [from, to]: number[], o: Event = {}) =>
     cost_usd: o.usd ?? null,
     resource: "{}",
     resource_keys: "[]",
-    attributes: "{}",
+    attributes: JSON.stringify(o.ids ?? {}),
     attribute_keys: o.sub ? '["agent_id"]' : "[]",
   });
 
@@ -108,6 +109,18 @@ const work = (session: string, minute: number, pr: number | null = null) =>
     kind: "build",
     title: "仕事",
     pr,
+  });
+
+/** 役かコマンドの種類の記録。pr は、その ID が最初に届いた PR */
+const activity = (pr: number, kind: "agent" | "bash", id: string, word: string) =>
+  insert("local_activities", {
+    repository: REPOSITORY,
+    pr,
+    clone: "clone",
+    kind,
+    id,
+    word,
+    received_at: 1,
   });
 
 /** 起動 0 → 実装 1〜11 → サブエージェント 11〜14 → push 15 → CI 15〜20（落ちる）→ 直し 20〜22 → push 22 → CI 22〜26 → 列 27〜31 */
@@ -307,6 +320,58 @@ describe("queries/pull-timeline.sql", () => {
       { lane: "ci", what: "check", start_s: 1320, end_s: 1560, note: null },
     ]);
     expect(await timelineOf(2)).toEqual([]);
+  });
+
+  /** autoPull に、ID の付いたコマンド 2 つとサブエージェント 2 体を足す */
+  const withIds = () => [
+    ...autoPull(),
+    event("auto", [15, 16], { name: "tool_result", tool: "Bash", ids: { tool_use_id: "t-1" } }),
+    event("auto", [16, 17], { name: "tool_result", tool: "Bash", ids: { tool_use_id: "t-2" } }),
+    event("auto", [17, 18], { name: "tool_result", tool: "Read", ids: { tool_use_id: "t-3" } }),
+    event("auto", [18, 19], { name: "subagent_completed", ids: { agent_id: "a-1" } }),
+    event("auto", [19, 20], { name: "subagent_completed", ids: { agent_id: "a-2" } }),
+  ];
+  const namesOf = async (pr: number) =>
+    (await timelineOf(pr))
+      .filter(({ lane }) => lane === "tool" || lane === "sub")
+      .map((row) => [row["what"], row["start_s"], row["end_s"]]);
+
+  it("記録のある PR では、役とコマンドの種類を出し、結べない分は other と混ぜずに不明と出す", async () => {
+    await env.DB.batch([
+      ...withIds(),
+      activity(1, "bash", "t-1", "test"),
+      activity(1, "bash", "t-2", "other"),
+      activity(1, "agent", "a-1", "classify"),
+    ]);
+    expect(await namesOf(1)).toEqual([
+      ["Bash:不明", 360, 660],
+      ["不明", 660, 840],
+      ["Bash:test", 900, 960],
+      ["Bash:other", 960, 1020],
+      ["Read", 1020, 1080],
+      ["classify", 1080, 1140],
+      ["不明", 1140, 1200],
+    ]);
+  });
+
+  it("記録が 1 行も無い PR では、ID があっても、ほかの PR に記録があっても、出る行と値が変わらない", async () => {
+    await env.DB.batch([...withIds(), activity(2, "bash", "other-session", "test")]);
+    expect(await namesOf(1)).toEqual([
+      ["Bash", 360, 660],
+      ["review", 660, 840],
+      ["Bash", 900, 960],
+      ["Bash", 960, 1020],
+      ["Read", 1020, 1080],
+      ["verify", 1080, 1140],
+      ["verify", 1140, 1200],
+    ]);
+  });
+
+  it("記録がほかの PR に付いていても、ID が結べれば、記録のある PR として読む", async () => {
+    await env.DB.batch([...withIds(), activity(2, "bash", "t-1", "check")]);
+    const names = (await namesOf(1)).map(([what]) => what);
+    expect(names).toContain("Bash:check");
+    expect(names).not.toContain("verify");
   });
 
   it("続いた同じ段階は 1 行にまとめ、間にほかの段階があれば分ける", async () => {
