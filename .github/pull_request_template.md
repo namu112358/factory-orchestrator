@@ -37,6 +37,6 @@
 考えた分け方: <どう分けることを考えたか>
 分けない理由: <その分け方だと、1 つずつマージしたときに何が壊れるか・確かめられないか>
 
-<!-- 目的と受入条件のある Issue に、行の頭から Closes か Refs で必ず結ぶ（無いと `issue-link` のチェックが落ち、マージできない。書き方: docs/jobs/record.md）。前の PR が生んだ不具合の直しで、その PR が分かるときは「原因: #<PR の番号>」の行も書く（docs/jobs/implement.md） -->
+<!-- 目的と受入条件のある Issue 1 つに、行の頭から Closes か Refs で必ず結ぶ（親の Epic は Refs で並べてよい。無いか、2 つ以上だと `issue-link` のチェックが落ち、マージできない。書き方: docs/jobs/record.md）。前の PR が生んだ不具合の直しで、その PR が分かるときは「原因: #<PR の番号>」の行も書く（docs/jobs/implement.md） -->
 
 Closes #

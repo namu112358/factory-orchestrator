@@ -1,6 +1,6 @@
 name: Issue link
 
-# PR が、目的と受入条件のある Issue に結ばれているかを確かめる（経緯を Issue に残すため。docs/jobs/record.md）。秘密の値は使わない。
+# PR が、目的と受入条件のある、Epic でない Issue 1 つに結ばれているかを確かめる（経緯を Issue に残すため。docs/jobs/record.md）。秘密の値は使わない。
 # 本文を直したら確かめ直す（edited）ので、重い ci.yml の check と分ける。頭の commit ごとに結果が要るので synchronize でも流す。
 # ほかのリポジトリへの入れ方は docs/runbooks/issue-link.md。
 on:
