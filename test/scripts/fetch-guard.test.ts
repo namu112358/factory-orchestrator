@@ -7,8 +7,11 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
+import { fileURLToPath } from "node:url";
 
 const GUARD = new URL("../support/fetch-guard.mjs", import.meta.url).href;
+const OWNER_GUARD = fileURLToPath(new URL("../../.claude/hooks/owner-guard.mjs", import.meta.url));
+const PUSH = JSON.stringify({ tool_name: "Bash", tool_input: { command: "git push" } });
 const SECRET = randomUUID();
 
 /** フックと同じく、通信の失敗を飲み込む */
@@ -19,12 +22,14 @@ await fetch(process.argv[2] ?? process.env.FACTORY_WORKER_URL + "/owner?key=${SE
 `;
 
 /** 子のプロセスでフックを動かすだけの、通るテスト */
-const sample = (args: string, when: string) => `
+const sample = (argv: string[], when: string) => `
 import { spawnSync } from "node:child_process";
 import { after, it } from "node:test";
 it("空", () => {});
 ${when}(() => {
-  const { status } = spawnSync(process.execPath, [import.meta.dirname + "/hook.mjs"${args}]);
+  const { status } = spawnSync(process.execPath, ${JSON.stringify(argv)}, {
+    input: ${JSON.stringify(PUSH)},
+  });
   if (status !== 0) throw new Error("hook");
 });
 `;
@@ -37,10 +42,10 @@ const server = createServer((_, response) => {
 });
 
 /** 見張りを読む新しい `node --test`。報告は CI と同じ dot（このテストを流している見張りの値は渡さない） */
-function run(args: string, env: Record<string, string>, when = "it") {
+function run(env: Record<string, string>, argv = ["hook.mjs"], when = "it") {
   const dir = mkdtempSync(join(tmpdir(), "fetch-guard-test-"));
   writeFileSync(join(dir, "hook.mjs"), HOOK);
-  writeFileSync(join(dir, "sample.test.mjs"), sample(args, when));
+  writeFileSync(join(dir, "sample.test.mjs"), sample(argv, when));
   return new Promise<{ code: number | null; out: string }>((resolve) => {
     const child = spawn(
       process.execPath,
@@ -67,7 +72,7 @@ describe("node:test の見張り（fetch-guard）", () => {
     // 2 つめは、FACTORY_ の値が無い CI
     for (const env of [{ FACTORY_WORKER_URL: worker, FACTORY_CLAIM_KEY: SECRET }, {}]) {
       hits = 0;
-      const { code, out } = await run("", env);
+      const { code, out } = await run(env);
       assert.equal(code, 1);
       assert.match(out, /http:\/\/factory\.invalid ← .*sample\.test\.mjs → .*hook\.mjs/u);
       assert.ok(!out.includes(SECRET));
@@ -76,13 +81,19 @@ describe("node:test の見張り（fetch-guard）", () => {
   });
 
   it("テストが全部終わった後の片付けで漏らしても落とす", async () => {
-    const { code } = await run("", {}, "after");
+    const { code } = await run({}, ["hook.mjs"], "after");
     assert.equal(code, 1);
+  });
+
+  it("FACTORY_ の値もセッションの ID も無い環境でも、本物の owner-guard の漏れで落とす", async () => {
+    const { code, out } = await run({}, [OWNER_GUARD]);
+    assert.equal(code, 1);
+    assert.match(out, /http:\/\/factory\.invalid ← /u);
   });
 
   it("手元の受け口への問い合わせだけなら通る", async () => {
     hits = 0;
-    const { code, out } = await run(`, "${worker}/owner"`, {});
+    const { code, out } = await run({}, ["hook.mjs", `${worker}/owner`]);
     assert.deepEqual([code, hits], [0, 1], out);
   });
 });

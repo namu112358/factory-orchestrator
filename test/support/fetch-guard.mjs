@@ -38,6 +38,8 @@ function replaceFactoryValues(dir) {
     FACTORY_PULL_KEY: "fetch-guard",
     FACTORY_SIGNAL_KEY: "fetch-guard",
     FACTORY_CLAIM_FILE: join(dir, "no-claim.json"),
+    // owner-guard は、セッションの ID が無いと聞かずに通す
+    CLAUDE_CODE_SESSION_ID: "fetch-guard",
   });
 }
 
