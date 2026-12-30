@@ -90,11 +90,20 @@ const pull = (issue: number | null, merged: number | null = null) =>
     closed_at: merged,
   });
 
-type Claimed = { claimed?: number; requested?: number; repository?: string };
-const claimRun = (run: number, job: string, session: string, o: Claimed = {}) => [
+type Claimed = {
+  run: number;
+  job: string;
+  session: string;
+  /** 台帳での番号。会話で進めた PR では、PR の番号 */
+  issue?: number;
+  claimed?: number;
+  requested?: number;
+  repository?: string;
+};
+const claimRun = ({ run, job, session, issue = ISSUE, ...o }: Claimed) => [
   insert("runs", {
     repository: LOWER,
-    issue: ISSUE,
+    issue,
     run,
     job,
     requested_at: o.requested ?? at(0),
@@ -105,7 +114,7 @@ const claimRun = (run: number, job: string, session: string, o: Claimed = {}) =>
   insert("routine_claims", {
     id: `c-${++seq}`,
     repository: o.repository ?? LOWER,
-    issue: ISSUE,
+    issue,
     run,
     job,
     claimed: o.claimed ?? 1,
@@ -115,22 +124,25 @@ const claimRun = (run: number, job: string, session: string, o: Claimed = {}) =>
   insert("sessions", { repository: LOWER, session_id: session }),
 ];
 
-const made = (session: string, pr: number, minute: number, repository = LOWER) =>
+type Made = { session: string; pr: number; minute: number; repository?: string };
+const made = ({ session, pr, minute, repository = LOWER }: Made) =>
   insert("session_pulls", { repository, session_id: session, pr, title: "題", at: at(minute) });
-const work = (session: string, minute: number, pr: number | null = null) =>
+type Work = { session: string; minute: number; pr?: number };
+const work = ({ session, minute, pr }: Work) =>
   insert("session_works", {
     repository: LOWER,
     session_id: session,
     at: at(minute),
     kind: "build",
     title: "仕事",
-    pr,
+    pr: pr ?? null,
   });
 
 type Body = { cost_usd: number | null; dropped_spans: number; spans: TraceSpan[] };
 async function read(): Promise<Body> {
   const query = new URLSearchParams({ repository: REPOSITORY, pr: String(PR) });
-  const response = await call(`/api/accounts/acme/trace?${query}`, await signIn("code-a"));
+  const path = ["/api/accounts/acme/trace", query.toString()].join("?");
+  const response = await call(path, await signIn("code-a"));
   expect(response.status).toBe(200);
   return (await response.json()) as Body;
 }
@@ -144,7 +156,7 @@ describe("自動の回", () => {
   it("同時に動いた本体と 2 つのサブエージェントを、別のスパンにし、費用を混ぜない", async () => {
     await env.DB.batch([
       pull(ISSUE),
-      ...claimRun(1, "implement", "auto", { repository: UPPER }),
+      ...claimRun({ run: 1, job: "implement", session: "auto", repository: UPPER }),
       event("auto", [1, 10], { usd: 1 }),
       event("auto", [2, 8], { usd: 2, agent: "a" }),
       event("auto", [2, 8], { usd: 4, agent: "b", parent: "a" }),
@@ -183,10 +195,10 @@ describe("自動の回", () => {
   it("費用の合計は、PR が閉じる前に頼んで取れた回の合計と同じ", async () => {
     await env.DB.batch([
       pull(ISSUE, at(30)),
-      ...claimRun(1, "refine", "first"),
-      ...claimRun(2, "implement", "second", { requested: at(5) }),
-      ...claimRun(3, "implement", "after-merge", { requested: at(31) }),
-      ...claimRun(4, "fix", "refused", { claimed: 0 }),
+      ...claimRun({ run: 1, job: "refine", session: "first" }),
+      ...claimRun({ run: 2, job: "implement", session: "second", requested: at(5) }),
+      ...claimRun({ run: 3, job: "implement", session: "after-merge", requested: at(31) }),
+      ...claimRun({ run: 4, job: "fix", session: "refused", claimed: 0 }),
       event("first", [1, 2], { usd: 0.1 }),
       event("second", [6, 7], { usd: 0.2 }),
       event("second", [6, 7], { usd: 0.4, nameless: true }),
@@ -208,13 +220,13 @@ describe("人と進めた PR", () => {
   /** 作業と PR を行き来したセッションと、--pr で前の PR に戻っただけのセッション */
   const mixed = () => [
     pull(null, at(30)),
-    work("s1", 2),
-    made("s1", PR, 10),
-    made("s1", 8, 20),
-    work("s1", 25, PR),
-    work("s1", 40),
-    made("s1", 9, 45, "acme/other"),
-    work("s2", 1, PR),
+    work({ session: "s1", minute: 2 }),
+    made({ session: "s1", pr: PR, minute: 10 }),
+    made({ session: "s1", pr: 8, minute: 20 }),
+    work({ session: "s1", minute: 25, pr: PR }),
+    work({ session: "s1", minute: 40 }),
+    made({ session: "s1", pr: 9, minute: 45, repository: "acme/other" }),
+    work({ session: "s2", minute: 1, pr: PR }),
   ];
   const minutes = [1, 5, 10, 11, 20, 24, 25, 35, 41, 46];
 
@@ -252,7 +264,7 @@ describe("人と進めた PR", () => {
   it("同じ時刻に終わった 2 つの呼び出しを、二重に数えない", async () => {
     await env.DB.batch([
       pull(null),
-      made("s1", PR, 10),
+      made({ session: "s1", pr: PR, minute: 10 }),
       event("s1", [1, 5], { usd: 1, agent: "a" }),
       event("s1", [2, 5], { usd: 2, agent: "b" }),
     ]);
@@ -264,8 +276,8 @@ describe("人と進めた PR", () => {
   it("/claim を呼んだセッションは、人と進めた分に入れない", async () => {
     await env.DB.batch([
       pull(null),
-      made("auto", PR, 10),
-      ...claimRun(1, "implement", "auto", { claimed: 0 }),
+      made({ session: "auto", pr: PR, minute: 10 }),
+      ...claimRun({ run: 1, job: "implement", session: "auto", claimed: 0 }),
       event("auto", [1, 5], { usd: 1 }),
     ]);
     expect((await read()).spans).toEqual([]);
@@ -275,8 +287,8 @@ describe("人と進めた PR", () => {
 it("自動の回と人と進めた分の両方がある PR では、両方を返す", async () => {
   await env.DB.batch([
     pull(ISSUE),
-    ...claimRun(1, "implement", "auto"),
-    made("s1", PR, 10),
+    ...claimRun({ run: 1, job: "implement", session: "auto" }),
+    made({ session: "s1", pr: PR, minute: 10 }),
     event("auto", [1, 2], { usd: 1 }),
     event("s1", [3, 4], { usd: 2 }),
   ]);
@@ -285,10 +297,31 @@ it("自動の回と人と進めた分の両方がある PR では、両方を返
   expect(body.cost_usd).toBe(3);
 });
 
+describe("会話で進めた PR の衝突を直した回", () => {
+  const fixed = () => [
+    ...claimRun({ run: 1, job: "fix", session: "auto", issue: PR }),
+    made({ session: "s1", pr: PR, minute: 10 }),
+    event("auto", [12, 13], { usd: 10 }),
+    event("s1", [3, 4], { usd: 1 }),
+  ];
+
+  it("台帳に PR の番号で載っていても、会話の分と一緒に返す", async () => {
+    await env.DB.batch([pull(null), ...fixed()]);
+    const body = await read();
+    expect(new Set(runNames(body))).toEqual(new Set(["fix", "s1"]));
+    expect(body.cost_usd).toBe(11);
+  });
+
+  it("PR の記録が無ければ、Issue の番号かもしれないので、回を引かない", async () => {
+    await env.DB.batch(fixed());
+    expect(runNames(await read())).toEqual(["s1"]);
+  });
+});
+
 it("上限を超えたら、落とした数を返し、費用と回数は落とす前のままにする", async () => {
   await env.DB.batch([
     pull(ISSUE),
-    ...claimRun(1, "implement", "auto"),
+    ...claimRun({ run: 1, job: "implement", session: "auto" }),
     env.DB.prepare(
       `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 2100)
        INSERT INTO otel_events (id, name, at, session_id, duration_ms, model, cost_usd, attributes,
@@ -307,19 +340,19 @@ it("上限を超えたら、落とした数を返し、費用と回数は落と�
 });
 
 it("道具は名前だけを返し、入力・プロンプト・コマンドの本文は、記録に紛れていても返さない", async () => {
-  const secret = "secret-body";
-  const extra = { tool_input: secret, prompt: secret, tool_parameters: secret, command: secret };
+  const text = "body-of-tool";
+  const extra = { tool_input: text, prompt: text, tool_parameters: text, command: text };
   await env.DB.batch([
     pull(ISSUE),
-    ...claimRun(1, "implement", "auto"),
-    made("s1", PR, 10),
+    ...claimRun({ run: 1, job: "implement", session: "auto" }),
+    made({ session: "s1", pr: PR, minute: 10 }),
     event("auto", [1, 2], { usd: 1, extra }),
     tool("auto", [2, 3], "Bash", { extra }),
     event("s1", [1, 2], { usd: 1, extra }),
     tool("s1", [2, 3], "Bash", { extra }),
   ]);
   const body = await read();
-  expect(JSON.stringify(body)).not.toContain(secret);
+  expect(JSON.stringify(body)).not.toContain(text);
   const tools = body.spans.filter((span) => span.kind === "tool");
   expect(tools).toHaveLength(2);
   expect(new Set(Object.keys(tools[0] ?? {}))).toEqual(

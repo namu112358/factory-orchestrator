@@ -89,6 +89,13 @@ async function readQueue(
   return results;
 }
 
+/**
+ * 台帳での番号。Issue のブランチでない PR（会話で進めた PR）の衝突を直す回は、PR の番号で載る（docs/design/director.md）。
+ * PR の記録が無ければ、番号が Issue のものかもしれないので引かない
+ */
+const ledgerNumber = (found: Pull | null, pr: number): number | null =>
+  found === null ? null : (found.issue ?? pr);
+
 const UNKNOWN: Pull = { opened_at: null, merged_at: null, closed_at: null, issue: null };
 
 export async function showTrace(
@@ -110,7 +117,7 @@ export async function showTrace(
     readPushes(env, of),
     readChecks(env, of),
     readQueue(env, of, { pull, until }),
-    readRunSpans(env, of, { issue: pull.issue, until }),
+    readRunSpans(env, of, { issue: ledgerNumber(found, pr), until }),
   ]);
   const all = traceOf({ runs, localChecks, pushes, checks, queue }, pull);
   if (found === null && all.length === 0) return refuse(404, "この PR の記録がありません");

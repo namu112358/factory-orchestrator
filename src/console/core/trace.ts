@@ -154,7 +154,7 @@ export function capped(
   return { spans: left, dropped: spans.length - left.length };
 }
 
-/** 始まりの順に並べる。始まりの記録が無いものは、終わりの時刻に置く。始まりが同じなら、親が先 */
+/** 始まりの順に並べる。始まりの記録が無いものは、終わりの時刻に置く。始まりが同じなら、渡した順（回・エージェント・その中身）のまま */
 export function traceOf(
   rows: {
     runs?: readonly TraceSpan[];

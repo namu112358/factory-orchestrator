@@ -56,10 +56,11 @@ const SUCCEEDED: ReadonlySet<string | null> = new Set([
   "fixed",
 ]);
 
+const BROKEN_ENDS: ReadonlySet<string | null> = new Set(["expired", "fire-failed"]);
+
 function runResult({ end_kind, outcome }: ClaimRow): Result {
-  if (end_kind === "expired" || end_kind === "fire-failed" || outcome === "failed") {
-    return "failure";
-  }
+  if (BROKEN_ENDS.has(end_kind)) return "failure";
+  if (outcome === "failed") return "failure";
   return SUCCEEDED.has(outcome) ? "success" : null;
 }
 
