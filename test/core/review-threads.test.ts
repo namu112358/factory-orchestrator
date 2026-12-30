@@ -21,6 +21,8 @@ const bot = (login: string): Author => ({ type: "Bot", login });
 const comment = (id: number, author: Author, at = T - 60 * MIN) => ({
   fullDatabaseId: String(id),
   createdAt: new Date(at).toISOString(),
+  lastEditedAt: null,
+  url: `https://github.test/pull/7#discussion_r${id}`,
   body: `文 ${id}`,
   author,
 });
@@ -42,6 +44,9 @@ const answer = (threads: unknown[], over: object = {}, pageInfo: object = {}) =>
         state: "OPEN",
         isDraft: false,
         isCrossRepository: false,
+        title: "題",
+        body: "本文",
+        baseRefOid: "b".repeat(40),
         headRefName: "topic",
         headRefOid: "a".repeat(40),
         author: user("dev-a"),
@@ -75,14 +80,17 @@ describe("スレッドの読み方", () => {
       thread("t2", [comment(3, user("dev-b"))], { isResolved: true }),
     ]);
     const at = T - 60 * MIN;
+    const url = (id: number) => `https://github.test/pull/7#discussion_r${id}`;
     assert.deepEqual(page.threads, [
       {
         id: "t1",
         path: "src/a.ts",
         line: 3,
         outdated: true,
-        finding: { id: 1, author: null, at, body: "文 1" },
-        replies: [{ id: 2, author: "dev-a", at, body: "文 2" }],
+        finding: { id: 1, author: null, by: "bot", at, editedAt: null, url: url(1), body: "文 1" },
+        replies: [
+          { id: 2, author: "dev-a", by: "person", at, editedAt: null, url: url(2), body: "文 2" },
+        ],
       },
     ]);
     assert.equal(page.unreadable, 0);

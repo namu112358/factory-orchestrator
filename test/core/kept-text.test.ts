@@ -1,0 +1,102 @@
+/** 判定の控えに残す文の選び方。値はすべて作り物。 */
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+
+import { hasSecretName, keepText, secretValues } from "../../src/dispatch/core/kept-text.ts";
+
+const keep = (text: string, secrets: string[] = [], limit = 1000) => keepText(text, secrets, limit);
+const NAMED = { dropped: "secret-name" };
+
+describe("秘密らしい名前のある文", () => {
+  it("名前と値の書き方によらず、文ごと残さない", () => {
+    for (const text of [
+      "token: abc",
+      "const apiKey = load('abc')",
+      "const dbToken: string =\n\n  wrap(\n    'abc',\n  );",
+      "password:\n  # 説明\n  - 1\n  - abc",
+      "+SIGNAL_KEY=ab!c",
+      "<secret>abc</secret>",
+      "private key は abc",
+      "API  KEY abc",
+      "api-key",
+      "Authorization abc",
+      "credentials",
+      "DB_PASS",
+      "pass = abc",
+      "GH_PAT",
+      "合言葉は abc",
+      "トークンを abc に替える",
+      "API キー",
+    ])
+      assert.deepEqual(keep(text), NAMED, text);
+  });
+
+  it("全角と、見えない文字で割った名前も見つける", () => {
+    assert.deepEqual(keep("ｔｏｋｅｎ＝abc"), NAMED);
+    assert.deepEqual(keep("pass\u200Bword abc"), NAMED);
+  });
+
+  it("残す長さより後ろにある名前でも、残さない", () => {
+    assert.deepEqual(keep(`${"あ".repeat(50)} token`, [], 10), NAMED);
+  });
+
+  it("名前の無い、ふつうの指摘は残す", () => {
+    for (const text of [
+      "author の表示が逆です。スキーマとキーワードも直してください",
+      "この分岐では certain な値だけが通り、tests pass とは言えません",
+      "`src/dispatch/core/review-threads.ts` の `threadTargets` が空を返す",
+    ]) {
+      assert.equal(hasSecretName(text), false, text);
+      assert.deepEqual(keep(text), { text });
+    }
+  });
+});
+
+describe("名前の無い文の、伏せる値", () => {
+  // 秘密の値の検査（gitleaks）に当たらないよう、分けて書く
+  it("知っている形・環境の値・長い乱数を伏せる", () => {
+    for (const value of [
+      "ghp_abcdefABCDEF",
+      "sk-ant-abcdef",
+      "xoxb-abc-def-ghi",
+      ["AKIA", "ABCDEFGHIJKLMNOP"].join(""),
+      ["eyJhbGci", "eyJzdWIi", "c2ln"].join("."),
+      "https://hooks.slack.test/services/abc",
+      "0123456789abcdef".repeat(2),
+      "ab12+cd/ef=gh.ij~kl%mn-op_qr",
+      "AbCdEfGhIjKlMnOpQrStUvWxYzAbCdEfGh",
+    ])
+      assert.deepEqual(keep(`前 ${value} 後`), { text: "前 *** 後" }, value);
+    assert.deepEqual(keep("https://dev-a:hunter@example.test/x"), {
+      text: "https://***@example.test/x",
+    });
+    assert.deepEqual(keep("前 plain-value 後", ["plain-value"]), { text: "前 *** 後" });
+  });
+
+  it("ほかの値の頭と同じ値があっても、残りを見せない", () => {
+    assert.deepEqual(keep("aaaabbbbcccc", ["aaaabbbb", "aaaabbbbcccc"]), { text: "***" });
+  });
+
+  it("切れ目にかかった値も、伏せてから切る", () => {
+    const kept = keep(`${"あ".repeat(8)}ghp_abcdefABCDEF`, [], 12);
+    assert.deepEqual(kept, { text: `${"あ".repeat(8)}***` });
+    assert.deepEqual(keep("あいうえお", [], 3), { text: "あいう…（以下略）" });
+  });
+});
+
+describe("環境の秘密の値", () => {
+  it("決まった名前と、秘密らしい名前の値だけを取る。JSON の値は中も取る。短い値は取らない", () => {
+    const env = {
+      SPECIAL: "value-of-special",
+      SOME_TOKEN: "value-of-token",
+      PORTS_KEY: '[{"url": "https://fire.invalid/x", "n": "inner-value"}]',
+      SHORT_KEY: "abc",
+      DIRECTOR_MODE: "live-live-live",
+      DB: {},
+    };
+    const found = secretValues(env, new Set(["SPECIAL"]));
+    for (const value of ["value-of-special", "value-of-token", "inner-value"])
+      assert.ok(found.includes(value), value);
+    assert.ok(!found.includes("abc") && !found.includes("live-live-live"));
+  });
+});

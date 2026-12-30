@@ -1,5 +1,12 @@
+import type Anthropic from "@anthropic-ai/sdk";
+
+import { askReading } from "./claude-reading.ts";
 import { claudeClient } from "./claude.ts";
+import { readTool } from "./core/ask-reading.ts";
+import { costOf } from "./core/pull-risk-cost.ts";
 import {
+  RISK_ANSWER_SCHEMA,
+  riskAnswer,
   riskInstructions,
   riskQuestion,
   type TargetPull,
@@ -7,7 +14,6 @@ import {
   withOwners,
 } from "./core/pull-risk.ts";
 import type { Deps } from "./deps.ts";
-import { askRisk } from "./pull-risk-ask.ts";
 import type { RiskReader } from "./pull-risk-read.ts";
 import { addCost, noteRisk, type RiskAt, type RiskUse, startRun } from "./pull-risk-store.ts";
 import type { Read, Target } from "./pull-risk-target.ts";
@@ -18,6 +24,16 @@ import { type ClaudeKey, withClaudeKeys } from "./stored-claude-key.ts";
 const CLAUDE_TIMEOUT_MS = 4 * 60_000;
 
 export type ClaudeRun = { env: Env; d: Deps; at: RiskAt; keys: ClaudeKey[]; reader: RiskReader };
+const READ_TOOL = readTool("PR が変える前の、向き先のブランチの");
+
+const costOfUsage = (usage: Anthropic.Usage): number =>
+  costOf({
+    input: usage.input_tokens,
+    cacheWrite: usage.cache_creation_input_tokens ?? 0,
+    cacheRead: usage.cache_read_input_tokens ?? 0,
+    output: usage.output_tokens,
+  });
+
 type Judged = { verdict: Verdict; used?: RiskUse | undefined };
 
 /** もう判定が済んでいれば null */
@@ -27,22 +43,26 @@ async function askClaude(
   { system, question }: { system: string; question: string },
 ): Promise<Judged | null> {
   if (!(await startRun(env, at))) return null;
-  const bill = { cost: 0 };
+  let cost = 0;
   try {
     const { reply, keyTail } = await withClaudeKeys({ env, now: at.now }, keys, (apiKey) =>
-      askRisk(claudeClient(apiKey, d.fetch, CLAUDE_TIMEOUT_MS), {
+      askReading(claudeClient(apiKey, d.fetch, CLAUDE_TIMEOUT_MS), {
         system,
         question,
+        schema: RISK_ANSWER_SCHEMA,
+        tool: READ_TOOL,
         read: (path) => reader.file(path, pull.baseSha),
         now: d.now,
         started: at.started,
-        bill,
+        bill: (usage) => {
+          cost += costOfUsage(usage);
+        },
       }),
     );
-    const { verdict, ...used } = reply;
-    return { verdict, used: { ...used, keyTail } };
+    const { stop, text, ...used } = reply;
+    return { verdict: riskAnswer(stop, text), used: { ...used, keyTail } };
   } finally {
-    await addCost(env, at, bill.cost);
+    await addCost(env, at, cost);
   }
 }
 

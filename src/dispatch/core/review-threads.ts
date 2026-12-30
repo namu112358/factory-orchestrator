@@ -15,14 +15,15 @@ const COMMENTS = 100;
 export const REVIEW_THREADS_QUERY = `query($owner: String!, $name: String!, $number: Int!, $after: String) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
-      state isDraft isCrossRepository headRefName headRefOid author { type: __typename login }
+      state isDraft isCrossRepository title body headRefName headRefOid baseRefOid
+      author { type: __typename login }
       reviewThreads(first: ${THREADS}, after: $after) {
         pageInfo { hasNextPage endCursor }
         nodes {
           id isResolved isOutdated path line
           comments(first: ${COMMENTS}) {
             pageInfo { hasNextPage }
-            nodes { fullDatabaseId createdAt body author { type: __typename login } }
+            nodes { fullDatabaseId createdAt lastEditedAt url body author { type: __typename login } }
           }
         }
       }
@@ -41,9 +42,13 @@ const bigId = v.pipe(
   v.minValue(1),
 );
 
+const time = v.pipe(v.string(), v.transform(Date.parse), v.finite());
+
 const commentShape = record({
   fullDatabaseId: bigId,
-  createdAt: v.pipe(v.string(), v.transform(Date.parse), v.finite()),
+  createdAt: time,
+  lastEditedAt: v.nullable(time),
+  url: v.string(),
   body: v.string(),
   author: authorShape,
 });
@@ -68,8 +73,11 @@ const answerShape = record({
         state: v.string(),
         isDraft: v.boolean(),
         isCrossRepository: v.boolean(),
+        title: v.string(),
+        body: v.string(),
         headRefName: v.string(),
         headRefOid: v.string(),
+        baseRefOid: v.string(),
         author: authorShape,
         reviewThreads: record({
           pageInfo: record({ hasNextPage: v.boolean(), endCursor: text }),
@@ -83,8 +91,19 @@ const answerShape = record({
 type Author = v.InferOutput<typeof authorShape>;
 type Answer = v.InferOutput<typeof answerShape>["data"]["repository"]["pullRequest"];
 
-/** author: ログイン名（bot と消えたアカウントは null）。at は UNIX 時刻のミリ秒 */
-type ThreadComment = { id: number; author: string | null; at: number; body: string };
+/** 書いた人の種類。gone: 消えたアカウント */
+export type WriterKind = "bot" | "person" | "gone";
+
+/** author: ログイン名（bot と消えたアカウントは null）。at・editedAt（書き換えていなければ null）は UNIX 時刻のミリ秒 */
+type ThreadComment = {
+  id: number;
+  author: string | null;
+  by: WriterKind;
+  at: number;
+  editedAt: number | null;
+  url: string;
+  body: string;
+};
 
 /** finding: 指摘（スレッドの初めのコメント）。line は、古くなったスレッドでは null のことがある */
 export type ReviewThread = {
@@ -103,13 +122,22 @@ export type ReviewThread = {
 export type ThreadsPage = {
   judged: boolean;
   draft: boolean;
+  title: string;
+  /** PR の本文 */
+  body: string;
   headSha: string;
+  baseSha: string;
   threads: ReviewThread[];
   unreadable: number;
   next: string | null;
 };
 
 const person = (author: Author): string | null => (author?.type === "User" ? author.login : null);
+
+function kindOf(author: Author): WriterKind {
+  if (author === null) return "gone";
+  return author.type === "Bot" ? "bot" : "person";
+}
 
 /** GraphQL は、bot のログイン名を `[bot]` 無しで返す */
 const accountName = (author: Author): string | null =>
@@ -123,7 +151,10 @@ const isMachinePull = ({ author, headRefName: head }: Answer): boolean =>
 const commentOf = (c: v.InferOutput<typeof commentShape>): ThreadComment => ({
   id: c.fullDatabaseId,
   author: person(c.author),
+  by: kindOf(c.author),
   at: c.createdAt,
+  editedAt: c.lastEditedAt,
+  url: c.url,
   body: c.body,
 });
 
@@ -143,7 +174,10 @@ export function threadsPageOf(answer: unknown): ThreadsPage | null {
   return {
     judged: pull.state === "OPEN" && !pull.isCrossRepository && !isMachinePull(pull),
     draft: pull.isDraft,
+    title: pull.title,
+    body: pull.body,
     headSha: pull.headRefOid,
+    baseSha: pull.baseRefOid,
     threads: whole.flatMap(threadOf),
     unreadable: open.length - whole.length,
     next: pageInfo.hasNextPage ? pageInfo.endCursor : null,
