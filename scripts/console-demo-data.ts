@@ -386,6 +386,7 @@ export const demoRows = (key: { keyId: string; publicJwk: string }, now: number)
   ...ports(key.keyId),
   ...records(now),
   ...checked("acme/app", 30, 4),
+  ["UPDATE pull_requests SET issue = 21 WHERE pr = 30"],
   // 合否のチェックだけが届かない（レビューは届く）
   ...checked("acme/website", 8, 3),
   [

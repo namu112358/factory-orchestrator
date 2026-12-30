@@ -46,6 +46,15 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it("PR のある Issue から、その PR のトレースを開ける", async () => {
+  const manual = issue({ issue: 9, title: "手で進める", place: "manual", pr: 31 });
+  adminApi().on(STATUS, answer({ issues: [issue({ pr: 30 }), manual, issue({ issue: 8 })] }));
+  await openAt("/status");
+  const link = await screen.findByRole("link", { name: "PR #30 のトレース" });
+  expect(link.getAttribute("href")).toBe("/trace?repository=Acme%2Fapp&pr=30");
+  expect(screen.getAllByText(/のトレース$/u)).toHaveLength(2);
+});
+
 describe("Issue の状況", () => {
   it("人の番の Issue に、理由と、だれが何をするかを出す", async () => {
     adminApi().on(STATUS, answer());
@@ -60,15 +69,6 @@ describe("Issue の状況", () => {
     expect(mine.getByText("次（dev-a）: コメントで答える")).toBeTruthy();
     expect(screen.queryByRole("region", { name: "自動で進行中" })).toBeNull();
     expect(screen.queryByText(/古い可能性/u)).toBeNull();
-  });
-
-  it("PR のある Issue から、その PR のトレースを開ける", async () => {
-    const manual = issue({ issue: 9, title: "手で進める", place: "manual", pr: 31 });
-    adminApi().on(STATUS, answer({ issues: [issue({ pr: 30 }), manual, issue({ issue: 8 })] }));
-    await openAt("/status");
-    const link = await screen.findByRole("link", { name: "PR #30 のトレース" });
-    expect(link.getAttribute("href")).toBe("/trace?repository=Acme%2Fapp&pr=30");
-    expect(screen.getAllByText(/のトレース$/u)).toHaveLength(2);
   });
 
   it("必須の検査を動かし直している Issue に、次の時刻を出す", async () => {

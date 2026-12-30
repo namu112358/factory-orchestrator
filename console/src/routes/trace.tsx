@@ -12,8 +12,8 @@ import { type Trace, traceQuery } from "../lib/trace-api.ts";
 import { formatDuration, summaryOf } from "../lib/trace-summary.ts";
 import { formatTime } from "../lib/words.ts";
 
-const number = v.pipe(v.number(), v.integer(), v.minValue(1));
-const searchSchema = v.object({ pr: v.optional(v.fallback(v.optional(number), undefined)) });
+const pullNumber = v.optional(v.pipe(v.number(), v.integer(), v.minValue(1)));
+const searchSchema = v.object({ pr: v.optional(v.fallback(pullNumber, undefined)) });
 
 export const Route = createFileRoute("/trace")({
   validateSearch: searchSchema,

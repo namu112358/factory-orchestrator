@@ -20,7 +20,6 @@ const span = (kind: string, minutes: [number, number], over: object = {}) => ({
 const agent = (role: string, minutes: [number, number], over: object = {}) =>
   span("agent", minutes, { role, cost_estimate: null, ...over });
 const run = (basis: object[] | null) => span("run", [0, 20], { cost_basis: basis });
-/** レビュー役に差し戻された PR */
 const SPANS = [
   run(null),
   agent("main", [0, 20]),
@@ -67,8 +66,10 @@ describe("PR のトレース", () => {
     expect(figure("別のエージェント")).toBe(shown);
   });
 
-  it("費用と時刻の記録が無ければ、0 に見せない", async () => {
-    await open({ cost_usd: null, spans: [span("check", [0, 0], { start: null, end: null })] });
+  it("費用と時刻の記録が無ければ 0 に見せず、上限で省いた分は、数に入っていないと出す", async () => {
+    const spans = [span("check", [0, 0], { start: null, end: null })];
+    await open({ cost_usd: null, spans, dropped_spans: 12 });
+    expect(screen.getByText(/12 件省いています/u)).toBeTruthy();
     expect(figure("費用")).toBe("記録なし");
     expect(figure("所要の時間")).toBe("記録なし");
   });
@@ -81,11 +82,6 @@ describe("PR のトレース", () => {
   ])("費用が推定を含むか: %s %s", async (_when, spans, estimated) => {
     await open({ spans });
     expect(screen.queryByText("費用（推定を含む）") !== null).toBe(estimated);
-  });
-
-  it("上限で省いた分があれば、数に入っていないと出す", async () => {
-    await open({ dropped_spans: 12 });
-    expect(screen.getByText(/12 件省いています/u)).toBeTruthy();
   });
 
   it("見られないリポジトリの名指しは、ほかのリポジトリに替えずに、API の断りを出す", async () => {

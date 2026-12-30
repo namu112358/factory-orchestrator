@@ -1,9 +1,7 @@
 import type { Span, Trace } from "./trace-api.ts";
 
-type Range = { from: number; to: number };
-
 /** 時刻の記録が 1 つも無ければ null */
-function rangeOf(spans: readonly Span[]): Range | null {
+function rangeOf(spans: readonly Span[]) {
   const times = spans.flatMap(({ start, end }) => [start, end]).filter((at) => at !== null);
   if (times.length === 0) return null;
   // 引数に広げると、スパンの多い PR でスタックがあふれる

@@ -27,6 +27,7 @@ const limitsAnswer = (over: Record<string, unknown> = {}, row: Record<string, un
 const running = (issue: number, slot: string | null, owner: string | null = "dev-a") => ({
   issue,
   title: `題 ${issue}`,
+  pr: null,
   since: null,
   place: "running",
   state: "実装中",
