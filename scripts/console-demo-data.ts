@@ -223,6 +223,55 @@ const facts = (now: number): Row => [
   now,
 ];
 
+type DemoPull = { pr: number; hoursAgo: number; byPerson?: boolean; unattended?: boolean };
+
+const activityPull = (now: number, { pr, hoursAgo, byPerson, unattended }: DemoPull): Row[] => {
+  const mergedAt = now - hoursAgo * 60 * 60_000;
+  const firedAt = mergedAt - 2 * 60 * 60_000;
+  return [
+    [
+      `INSERT INTO pull_facts (repository, pr, merged_at, by_person, first_commit_at, review_failed,
+         sonar_failed, returned) VALUES ('acme/app', ?, ?, ?, ?, 0, 0, 0)`,
+      pr,
+      mergedAt,
+      byPerson === true ? 1 : 0,
+      firedAt,
+    ],
+    [
+      `INSERT INTO runs (repository, issue, run, job, requested_at, fired_at, claimed_at)
+       VALUES ('acme/app', ?, 1, ?, ?, ?, ?)`,
+      pr,
+      unattended === true ? "implement" : "fix",
+      firedAt - 60_000,
+      firedAt,
+      firedAt + 60_000,
+    ],
+    [
+      `INSERT INTO pr_revisions (repository, pr, sha, seq, issue, run, first_seen_at)
+       VALUES ('acme/app', ?1, 'demo', 1, ?1, 1, ?2)`,
+      pr,
+      firedAt + 60 * 60_000,
+    ],
+  ];
+};
+
+/** 自動化の成績。どの長さの期間でも、今と前の両方に記録が入るようにする */
+const activity = (now: number): Row[] =>
+  [
+    { pr: 101, hoursAgo: 1, unattended: true },
+    { pr: 102, hoursAgo: 3, byPerson: true },
+    { pr: 103, hoursAgo: 8, unattended: true },
+    { pr: 104, hoursAgo: 15, unattended: true },
+    { pr: 105, hoursAgo: 30 },
+    { pr: 106, hoursAgo: 40, unattended: true, byPerson: true },
+    { pr: 107, hoursAgo: 90, unattended: true },
+    { pr: 108, hoursAgo: 130, unattended: true },
+    { pr: 109, hoursAgo: 200, byPerson: true },
+    { pr: 110, hoursAgo: 280, unattended: true },
+  ].flatMap((made) => activityPull(now, made));
+
+const records = (now: number): Row[] => [...fires(now), ...activity(now)];
+
 const snapshotIssue = (issue: number, over: object) => ({
   issue,
   title: `見本の Issue ${issue}`,
@@ -286,7 +335,7 @@ export const demoRows = (key: { keyId: string; publicJwk: string }, now: number)
   ],
   facts(now),
   ...ports(key.keyId),
-  ...fires(now),
+  ...records(now),
   ...checked("acme/app", 30, 4),
   // 合否のチェックだけが届かない（レビューは届く）
   ...checked("acme/website", 8, 3),

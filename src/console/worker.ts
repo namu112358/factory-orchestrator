@@ -1,6 +1,7 @@
 import { byCodeUnit } from "../flow/core/order.ts";
 import { verifyAccess } from "./access.ts";
 import { listRests, resumeRest } from "./account-rest-api.ts";
+import { showActivity } from "./activity-api.ts";
 import { APP_STATE_COOKIE, finishApp, listCreated, startApp } from "./app-api.ts";
 import { clientOf, listApps } from "./app-store.ts";
 import { removeAskRoutine, saveAskRoutine, showAskRoutine } from "./ask-routine-api.ts";
@@ -252,7 +253,7 @@ async function readBody(request: Request): Promise<unknown> {
 
 type At = { who: Session; account: string };
 type Handlers = {
-  list: (env: ConsoleEnv, at: At, now: number) => Promise<ApiAnswer>;
+  list: (env: ConsoleEnv, at: At, now: number, query: URLSearchParams) => Promise<ApiAnswer>;
   write: (
     request: Request,
     env: ConsoleEnv,
@@ -280,6 +281,11 @@ const RESOURCES: Record<string, Handlers> = {
   },
   status: {
     list: (env, at, now) => showStatus(env, at.who, at.account, now),
+    write: () => Promise.resolve({ status: 405, body: { error: "使えないメソッドです" } }),
+    methods: [],
+  },
+  activity: {
+    list: (env, at, now, query) => showActivity(env, at, { query, now }),
     write: () => Promise.resolve({ status: 405, body: { error: "使えないメソッドです" } }),
     methods: [],
   },
@@ -391,7 +397,9 @@ async function resource(
   if (!at.who.accounts.includes(at.account)) {
     return { status: 403, body: { error: "入れないアカウントです" } };
   }
-  if (request.method === "GET") return handlers.list(env, at, d.now());
+  if (request.method === "GET") {
+    return handlers.list(env, at, d.now(), new URL(request.url).searchParams);
+  }
   const refused = refuseWrite(request, handlers.methods);
   if (refused !== null) return refused;
   return handlers.write(request, env, at, {
