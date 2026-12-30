@@ -10,7 +10,7 @@ import {
 } from "../dispatch/claim-store.ts";
 import { addFireColumns, initFirePortTables, initFiresTable } from "../dispatch/fire-store.ts";
 import { addLabelColumns, initLabelsTable } from "../dispatch/label-store.ts";
-import { initOwnerTables } from "../dispatch/owner-store.ts";
+import { addOwnerColumns, initOwnerTables } from "../dispatch/owner-store.ts";
 import { addPullColumns, initPullTables } from "../github/pull-ledger.ts";
 import { initReviewerPermissionsTable } from "../github/reviewer-permissions.ts";
 import { initCatchUpTables } from "../reconcile/catch-up-store.ts";
@@ -39,9 +39,9 @@ export function initDirectorSchema(sql: SqlExec): void {
   initPullTables(sql);
   initHumanEntriesTable(sql);
   initAccountRestTables(sql);
+  initOwnerTables(sql);
   addColumns(sql);
   initReviewerPermissionsTable(sql);
-  initOwnerTables(sql);
   initFirePortTables(sql);
   initD1StatusTable(sql);
   initThrottleTable(sql);
@@ -63,6 +63,7 @@ function addColumns(sql: SqlExec): void {
   addOutboxColumns(sql, add);
   addPullColumns(add);
   addClaimAuthColumn(add);
+  addOwnerColumns(add);
 }
 
 function addColumn(sql: SqlExec, table: string, column: string, type: string): void {

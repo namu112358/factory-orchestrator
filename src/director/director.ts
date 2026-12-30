@@ -25,7 +25,7 @@ import { sendActions } from "../dispatch/dispatch.ts";
 import { FireFlow } from "../dispatch/fire-flow.ts";
 import { FireStore, type FireLimits } from "../dispatch/fire-store.ts";
 import { LabelStore } from "../dispatch/label-store.ts";
-import { type IssueOwners, OwnerStore } from "../dispatch/owner-store.ts";
+import { type AssignResult, type IssueOwners, OwnerStore } from "../dispatch/owner-store.ts";
 import { directorThrottleOf, directorUsageLimitsOf, limitsOf } from "../dispatch/ports.ts";
 import type { Resumed } from "../flow/core/account-resume.ts";
 import { promiseOf } from "../flow/core/promise.ts";
@@ -147,7 +147,7 @@ export class Director extends DurableObject<Env> {
       env: () => this.scope.env,
       enqueue: (record) => this.enqueue(record),
       fireGaveUp: (request, now) => this.planner.fireGaveUp(request, now),
-      currentOwner: (issue) => this.owners.currentOwner(issue),
+      owners: () => this.owners,
       accountRest: () => this.accountRest,
     });
     this.fireFlow = Director.fireFlowOf(this);
@@ -174,6 +174,7 @@ export class Director extends DurableObject<Env> {
       sql: self.meter.sql,
       enqueue: (record) => self.enqueue(record),
       shadow: () => isShadow(self.scope.env.DIRECTOR_MODE),
+      review: (issue, now) => self.planner.signal(issue, "handoff", true, now, now),
     });
   }
 
@@ -315,7 +316,9 @@ export class Director extends DurableObject<Env> {
     if (!this.noteDelivery(delivery, now)) return { duplicate: true, accepted: false };
     const issue = delivery.issue > 0 ? delivery.issue : (delivery.pull?.issue ?? 0);
     const moved = this.planner.moved(delivery, now);
-    if (issue <= 0) return { duplicate: false, accepted: moved };
+    // 担当者を付けた・外しただけの出来事は、材料を覚えるだけにする（見立ての付く前の Issue を拾わない）
+    const noted = delivery.event === null && !delivery.pull && delivery.people !== undefined;
+    if (issue <= 0 || noted) return { duplicate: false, accepted: moved };
     return this.signalIssue(delivery, issue, now);
   }
 
@@ -341,12 +344,7 @@ export class Director extends DurableObject<Env> {
       now,
     );
     if (delivery.pull) this.pulls.note(delivery.pull, delivery.receivedAt ?? now);
-    if (delivery.event !== null && delivery.people)
-      this.owners.notePeople(delivery.issue, delivery.people, {
-        at: delivery.event.at,
-        now,
-        ownMarkAt: this.labels.markAt(delivery.issue),
-      });
+    this.owners.noteDelivery(delivery, { now, ownMarkAt: this.labels.markAt(delivery.issue) });
     return true;
   }
 
@@ -559,9 +557,20 @@ export class Director extends DurableObject<Env> {
     await this.scheduleAlarm(now, false);
   }
 
-  /** 着手の札を最後に付けた人と、回の持ち主（担当者を書く受け手が、書く前に聞く） */
+  /** 実装の札を最後に付けた人・回の持ち主・仕組みが入れた担当者（担当者を書く受け手が、書く前に聞く） */
   issueOwners(issue: number): Promise<IssueOwners> {
     return promiseOf(() => this.owners.of(issue));
+  }
+
+  /** 受け手が、この人を Issue の担当者に入れる（書く前に知らせる） */
+  placeAssignee(issue: number, login: string): Promise<void> {
+    return promiseOf(() => this.owners.handoffs.place(issue, login, this.now()));
+  }
+
+  /** 受け手が、担当者を書く頼みを終えたか、あきらめた（AssignResult） */
+  async assignSettled(issue: number, result: AssignResult): Promise<void> {
+    this.ctx.storage.transactionSync(() => this.owners.handoffs.settle(issue, result, this.now()));
+    await this.ensureAlarm();
   }
 
   /**

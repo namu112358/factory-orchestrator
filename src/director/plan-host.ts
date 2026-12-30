@@ -100,7 +100,7 @@ export type PlanHost = {
   naming(): Naming;
   nextLabelSeq(issue: number): number;
   owners(): OwnerStore;
-  /** 起動を待たせるなら、口が空くいちばん早い時刻（待たせないなら null） */
+  /** 起動を待たせるなら、担当者の付け替えを待つ期限か、口が空くいちばん早い時刻（待たせないなら null） */
   fireHold(issue: number, work: FireWork, now: number): number | null;
   pulls(): PullLedger;
   /** その Issue で前に使った回の番号のいちばん大きいもの（台帳を作るとき、起動する回をこれより上にする） */
