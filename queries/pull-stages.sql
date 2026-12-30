@@ -95,7 +95,9 @@ ev AS MATERIALIZED (
   SELECT s.repo, s.pr, s.job, e.session_id, e.at AS z, e.name, e.tool_name, e.success, e.cost_usd,
     COALESCE(e.input_tokens, 0) + COALESCE(e.output_tokens, 0) + COALESCE(e.cache_read_tokens, 0) + COALESCE(e.cache_creation_tokens, 0) AS tokens,
     CAST(COALESCE(e.duration_ms, json_extract(e.attributes, '$.duration_ms'), 0) AS INTEGER) AS d,
-    INSTR(e.attribute_keys, '"agent_id"') > 0 AND e.name <> 'claude_code.subagent_completed' AS sub
+    INSTR(e.attribute_keys, '"agent_id"') > 0 AND e.name <> 'claude_code.subagent_completed' AS sub,
+    -- local_activities と結ぶ ID（使うのは pull-timeline.sql だけ）
+    json_extract(e.attributes, CASE e.name WHEN 'claude_code.subagent_completed' THEN '$.agent_id' ELSE '$.tool_use_id' END) AS activity_id
   FROM sess AS s JOIN otel_events AS e ON e.session_id = s.session_id AND e.at > s.lo AND e.at <= s.hi
   WHERE e.name IN ('claude_code.api_request', 'claude_code.tool_result', 'claude_code.subagent_completed', 'claude_code.compaction')
 ),

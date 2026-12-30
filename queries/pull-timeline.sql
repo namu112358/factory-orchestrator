@@ -7,13 +7,22 @@
 --   lane     stage: 段階（分け方は queries/pull-stages.sql）・ai: 本人の AI の応答・tool: コマンド（1 秒より短いものと、
 --            サブエージェントを呼んだものは除く）・sub: サブエージェント・ci・pullfrog・sonar: チェック・mark: push
 --   what     段階・道具・チェックの名前。段階の hook は push の前の検査で、pull-stages.sql では verify に入る。
---            sub の review は push の前のレビュー役、verify はほかの確かめ
+--            役とコマンドの種類の記録（local_activities）がある PR では、sub は役（review・verify・classify・code・other）、
+--            tool の Bash は「Bash:種類」（test・check・deps・git・other）。記録と結べない分は「不明」（other は、一覧に無いと分かったもの）。
+--            記録が 1 行も無い PR では、sub の review は push の前のレビュー役、verify はほかの確かめで、Bash は Bash のまま
 --   start_s・end_s
 --            始めてからの秒
 --   usd      費用（米ドル）。ai と sub だけ
 --   note     fail: 失敗・突き返し。shared: 同時に動いたサブエージェントと、費用を等分した
 --
--- 前提は queries/pull-stages.sql と同じ。
+-- 役とコマンドの種類の記録が残らない場合（記録のある PR では「不明」になる）:
+--   1. フックの動かない回と、PR のできない回。
+--   2. ブランチを作る前に動かしたもの。
+--   3. コマンドは、PR のコメントに載る新しい 300 件より古い分。
+--   4. Claude Code が中で使う、種類の無いサブエージェント。
+-- サブエージェントの中で動いたコマンドは、sub の行の時間に入り、tool の行には出ない。
+--
+-- ほかの前提は queries/pull-stages.sql と同じ。
 WITH
 target(repo, pr) AS (VALUES ('namu112358/factory-orchestrator', 1098)),
 now_(t) AS (SELECT CAST(strftime('%s','now') AS INTEGER) * 1000),
@@ -83,7 +92,9 @@ ev AS MATERIALIZED (
   SELECT s.repo, s.pr, s.job, e.session_id, e.at AS z, e.name, e.tool_name, e.success, e.cost_usd,
     COALESCE(e.input_tokens, 0) + COALESCE(e.output_tokens, 0) + COALESCE(e.cache_read_tokens, 0) + COALESCE(e.cache_creation_tokens, 0) AS tokens,
     CAST(COALESCE(e.duration_ms, json_extract(e.attributes, '$.duration_ms'), 0) AS INTEGER) AS d,
-    INSTR(e.attribute_keys, '"agent_id"') > 0 AND e.name <> 'claude_code.subagent_completed' AS sub
+    INSTR(e.attribute_keys, '"agent_id"') > 0 AND e.name <> 'claude_code.subagent_completed' AS sub,
+    -- local_activities と結ぶ ID（使うのは pull-timeline.sql だけ）
+    json_extract(e.attributes, CASE e.name WHEN 'claude_code.subagent_completed' THEN '$.agent_id' ELSE '$.tool_use_id' END) AS activity_id
   FROM sess AS s JOIN otel_events AS e ON e.session_id = s.session_id AND e.at > s.lo AND e.at <= s.hi
   WHERE e.name IN ('claude_code.api_request', 'claude_code.tool_result', 'claude_code.subagent_completed', 'claude_code.compaction')
 ),
@@ -160,8 +171,16 @@ seg AS MATERIALIZED (
   FROM level AS l JOIN span AS s ON s.repo = l.repo AND s.pr = l.pr
   WHERE l.z > l.t
 ),
+-- 役とコマンドの種類の記録がある PR か。local_activities の pr は最初に届いた PR だけなので、
+-- 同じセッションの 2 本め以降の PR は、ID が結べることで見分ける
+recorded AS MATERIALIZED (
+  SELECT EXISTS (SELECT 1 FROM p JOIN local_activities AS l ON l.repository = p.repo AND l.pr = p.pr)
+    OR EXISTS (SELECT 1 FROM ev AS e JOIN local_activities AS l ON l.repository = e.repo AND l.id = e.activity_id
+      AND l.kind = CASE e.name WHEN 'claude_code.subagent_completed' THEN 'agent' ELSE 'bash' END) AS yes
+),
 sub_ AS (
   SELECT e.repo, e.pr, e.job, e.session_id, e.z - e.d AS a, e.z,
+    (SELECT l.word FROM local_activities AS l WHERE l.repository = e.repo AND l.kind = 'agent' AND l.id = e.activity_id) AS word,
     (SELECT f.verdict FROM local_findings AS f WHERE f.repository = e.repo AND f.pr = e.pr AND f.kind = 'review' AND ABS(f.at - e.z) < 4000 LIMIT 1) AS verdict,
     ROW_NUMBER() OVER (PARTITION BY e.session_id ORDER BY e.z - e.d, e.z) AS n
   FROM ev AS e WHERE e.name = 'claude_code.subagent_completed'
@@ -183,12 +202,16 @@ run_of_stage AS (
 bar AS (
   SELECT 'stage' AS lane, stage AS what, a, z, NULL AS usd, NULL AS note FROM run_of_stage
   UNION ALL SELECT CASE name WHEN 'claude_code.tool_result' THEN 'tool' ELSE 'ai' END,
-      CASE name WHEN 'claude_code.tool_result' THEN tool_name WHEN 'claude_code.compaction' THEN 'compaction' ELSE 'request' END,
+      CASE name WHEN 'claude_code.tool_result' THEN
+          CASE WHEN tool_name = 'Bash' AND recorded.yes THEN 'Bash:' || COALESCE(
+            (SELECT l.word FROM local_activities AS l WHERE l.repository = ev.repo AND l.kind = 'bash' AND l.id = ev.activity_id), '不明')
+          ELSE tool_name END
+        WHEN 'claude_code.compaction' THEN 'compaction' ELSE 'request' END,
       z - d, z, cost_usd, CASE WHEN success = 0 THEN 'fail' END
-    FROM ev WHERE NOT sub AND name <> 'claude_code.subagent_completed' AND (name <> 'claude_code.tool_result' OR (tool_name <> 'Agent' AND d >= 1000))
-  UNION ALL SELECT 'sub', CASE WHEN b.verdict IS NOT NULL OR (b.job IN ('implement', 'fix') AND b.n = 1) THEN 'review' ELSE 'verify' END, b.a, b.z, c.usd,
+    FROM ev, recorded WHERE NOT sub AND name <> 'claude_code.subagent_completed' AND (name <> 'claude_code.tool_result' OR (tool_name <> 'Agent' AND d >= 1000))
+  UNION ALL SELECT 'sub', CASE WHEN recorded.yes THEN COALESCE(b.word, '不明') WHEN b.verdict IS NOT NULL OR (b.job IN ('implement', 'fix') AND b.n = 1) THEN 'review' ELSE 'verify' END, b.a, b.z, c.usd,
       CASE WHEN b.verdict = 'stop' THEN 'fail' WHEN c.many > 1 THEN 'shared' END
-    FROM sub_ AS b LEFT JOIN sub_cost AS c ON c.session_id = b.session_id AND c.n = b.n
+    FROM sub_ AS b JOIN recorded LEFT JOIN sub_cost AS c ON c.session_id = b.session_id AND c.n = b.n
   UNION ALL SELECT CASE WHEN name = 'check' OR name GLOB 'check-*' THEN 'ci' WHEN name = 'pullfrog' THEN 'pullfrog' ELSE 'sonar' END, name, a, z, NULL,
       CASE WHEN conclusion = 'failure' OR (name = 'pullfrog' AND EXISTS (SELECT 1 FROM ci AS x WHERE x.sha = ci.sha AND x.name = 'pullfrog-approval' AND x.conclusion = 'failure')) THEN 'fail' END
     FROM ci WHERE name <> 'pullfrog-approval'
