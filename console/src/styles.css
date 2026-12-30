@@ -43,6 +43,13 @@
   --color-warning-foreground: var(--warning-foreground);
   --color-warning-text: var(--warning-text);
   --color-info: var(--info);
+  --color-trace-main: var(--trace-main);
+  --color-trace-sub-1: var(--trace-sub-1);
+  --color-trace-sub-2: var(--trace-sub-2);
+  --color-trace-sub-3: var(--trace-sub-3);
+  --color-trace-local: var(--trace-local);
+  --color-trace-check: var(--trace-check);
+  --color-trace-queue: var(--trace-queue);
   --color-sidebar: var(--sidebar);
   --color-sidebar-foreground: var(--sidebar-foreground);
   --color-sidebar-accent: var(--sidebar-accent);
@@ -91,6 +98,14 @@
   --warning-foreground: oklch(0.145 0 0);
   --warning-text: oklch(0.473 0.137 46.201);
   --info: var(--primary);
+  /* PR のトレースの、行の種類の色。赤は失敗と突き返しに使うので入れない */
+  --trace-main: #257de0;
+  --trace-sub-1: #f47230;
+  --trace-sub-2: #00b894;
+  --trace-sub-3: #f2a600;
+  --trace-local: #ee7fac;
+  --trace-check: #008a17;
+  --trace-queue: #6a4ce2;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -121,6 +136,13 @@
     --success-text: oklch(0.765 0.177 163.223);
     --warning-text: oklch(0.828 0.189 84.429);
     --info: oklch(0.87 0.065 274.039);
+    --trace-main: #338ced;
+    --trace-sub-1: #e76624;
+    --trace-sub-2: #00a888;
+    --trace-sub-3: #d28e05;
+    --trace-local: #e24d8b;
+    --trace-check: #0aac23;
+    --trace-queue: #9887ef;
   }
 }
 

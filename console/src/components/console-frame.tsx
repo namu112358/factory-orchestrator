@@ -79,6 +79,9 @@ const GROUPS: readonly Group[] = [
   },
 ];
 
+/** 1 つの PR を開いたときだけの画面。左のメニューには出さない */
+const TRACE = { to: "/trace", label: "PR のトレース" } as const;
+
 type Props = {
   login: string;
   accounts: readonly string[];
@@ -90,6 +93,7 @@ type Props = {
 export function ConsoleFrame({ login, accounts, others, children }: Readonly<Props>) {
   const path = useRouterState({ select: (state) => state.location.pathname });
   const screen = GROUPS.flatMap(({ screens }) => screens).find(({ to }) => to === path);
+  const title = path === TRACE.to ? TRACE.label : screen?.label;
   return (
     <RepositoryProvider>
       <SidebarProvider>
@@ -106,10 +110,7 @@ export function ConsoleFrame({ login, accounts, others, children }: Readonly<Pro
           </SidebarFooter>
         </Sidebar>
         <SidebarInset>
-          <TopBar
-            title={screen?.label ?? "管理画面"}
-            perRepository={screen?.perRepository === true}
-          />
+          <TopBar title={title ?? "管理画面"} perRepository={screen?.perRepository === true} />
           <div className="@container/main mx-auto grid w-full max-w-6xl gap-4 p-4 lg:p-6">
             {children}
           </div>
