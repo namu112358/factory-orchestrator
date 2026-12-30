@@ -88,22 +88,9 @@ describe("根拠を読む", () => {
   });
 
   it("空・決まり文句・記号・ひな形のままは、無いと数える", () => {
-    for (const value of [
-      "",
-      "なし",
-      "特になし。",
-      "分けられない",
-      "分けられない。",
-      "特になし！",
-      "とくになし",
-      "特になしです。",
-      "（なし）",
-      "「なし」、",
-      "分けられないため",
-      "N/A",
-      "-",
-      "<ここに書く>",
-    ]) {
+    const stock =
+      "|なし|特になし。|特になし！|とくになし|（なし）|「なし」、|特になしです。|該当なし|無|ー|-|N/A|分けられない。|分けられないためです|これ以上は分けられない|特になし（分けられない）|<ここに書く>";
+    for (const value of stock.split("|")) {
       assert.deepEqual(missingReasons(reasons(value, value)), NAMES, value);
       assert.deepEqual(missingReasons(reasons("層で分ける", value)), ["分けない理由"], value);
     }

@@ -28,42 +28,16 @@ const GENERATED = [".lock", "-lock.json", "-lock.yaml", ".gen.ts"];
 
 export const isGenerated = (path) => GENERATED.some((end) => path.endsWith(end));
 
-/** それだけでは根拠にならない文（plain の形で、全体が一致するときだけ。「分けられない。移行と…」のような続きのある文は通す） */
-const STOCK = new Set([
-  "",
-  "なし",
-  "無し",
-  "ない",
-  "無い",
-  "ありません",
-  "特になし",
-  "特に無し",
-  "特にない",
-  "特に無い",
-  "特にありません",
-  "分けられない",
-  "分けられません",
-  "これ以上分けられない",
-  "これ以上分けられません",
-  "分割できない",
-  "分割できません",
-  "不可",
-  "na",
-  "none",
-  "tbd",
-]);
+/** 根拠にならない決まり文句の語。これだけでできた文は、無いと数える（「分けられない。移行と…」のように、ほかの語があれば通す） */
+const STOCK =
+  /^(?:特に|とくに|該当|これ以上は?|分けられ|分割でき|なし|無し|ない|無い|無|ありません|ません|不可|です|ため|から|ー|na|none|tbd)*$/u;
 /** ひな形の `<どう分けることを考えたか>` のまま */
 const PLACEHOLDER = /^<[^<>]*>$/u;
 
-/** 記号・空白と、文末の「です」「ため」の違いで、決まり文句を見落とさないための形 */
-const plain = (text) =>
-  text
-    .replaceAll(/[^\p{L}\p{N}]/gu, "")
-    .toLowerCase()
-    .replace(/^とくに/u, "特に")
-    .replace(/(?:です|ため)$/u, "");
-
-const isReason = (value) => !PLACEHOLDER.test(value.trim()) && !STOCK.has(plain(value));
+const isReason = (value) => {
+  const words = value.replaceAll(/[^\p{L}\p{N}ー]/gu, "").toLowerCase();
+  return !PLACEHOLDER.test(value.trim()) && !STOCK.test(words);
+};
 
 const isHeading = (line) => {
   const level = levelOf(line);
