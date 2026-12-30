@@ -35,6 +35,10 @@ async function routinesFor(
   return trusted ? routines : [];
 }
 
+/** 前に頼んだ見立ての途中かもしれないのに、代わりのキーも無いか。一時の失敗で終えずに、聞き直す */
+const wouldDropAsked = ({ keys }: Judges, before: string | null): boolean =>
+  before !== null && keys.length === 0;
+
 /** 登録した Routine に頼み、駄目なら Claude API に聞く */
 async function ask(
   run: Run,
@@ -43,8 +47,7 @@ async function ask(
 ): Promise<Step<Assessment>> {
   const { keys } = judges;
   const routines = await routinesFor(run, judges, given);
-  // 前に頼んだ見立ての途中かもしれないので、一時の失敗で終えずに聞き直す
-  if (routines === null && given.before !== null && keys.length === 0)
+  if (routines === null && wouldDropAsked(judges, given.before))
     return {
       stop: { kind: "retry", delaySeconds: labelRetryDelay(run.attempts), httpStatus: null },
     };
