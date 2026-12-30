@@ -1,3 +1,4 @@
+import { Link } from "@tanstack/react-router";
 import {
   CircleAlertIcon,
   CirclePauseIcon,
@@ -108,6 +109,7 @@ function Section({ title, Icon, tone, repository, issues }: Readonly<SectionProp
             <div className="flex flex-wrap items-center gap-2">
               <IssueLink repository={repository} issue={issue} />
               <Badge variant={tone}>{issue.state}</Badge>
+              <TraceLink repository={repository} pr={issue.pr} />
               {issue.since !== null && (
                 <span className="text-xs text-muted-foreground tabular-nums sm:ml-auto">
                   {formatShortTime(issue.since)} から
@@ -119,6 +121,19 @@ function Section({ title, Icon, tone, repository, issues }: Readonly<SectionProp
         ))}
       </ul>
     </section>
+  );
+}
+
+function TraceLink({ repository, pr }: Readonly<{ repository: string; pr: number | null }>) {
+  if (pr === null) return null;
+  return (
+    <Link
+      to="/trace"
+      search={({ account }) => ({ account, repository, pr })}
+      className="text-xs text-info underline-offset-4 hover:underline"
+    >
+      PR #{pr} のトレース
+    </Link>
   );
 }
 
@@ -177,7 +192,8 @@ function Manual({ repository, issues }: Readonly<IssuesProps>) {
           <ul className="grid gap-2 pt-3 pl-4">
             {group.map((issue) => (
               <li key={issue.issue}>
-                <IssueLink repository={repository} issue={issue} />
+                <IssueLink repository={repository} issue={issue} />{" "}
+                <TraceLink repository={repository} pr={issue.pr} />
                 {issue.reasons.length > 1 && (
                   <p className="text-xs text-muted-foreground wrap-anywhere">
                     ほかの理由: {issue.reasons.slice(1).join("。")}

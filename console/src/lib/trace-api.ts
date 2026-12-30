@@ -24,7 +24,9 @@ const spanSchema = v.variant("kind", [
     ...common,
     kind: v.literal("run"),
     /** 人と進めたセッションの、費用を PR に結んだ根拠。自動の回は null */
-    cost_basis: v.nullable(v.array(v.object({ basis: v.string() }))),
+    cost_basis: v.nullable(
+      v.array(v.object({ basis: v.string(), cost_usd: v.nullable(v.number()) })),
+    ),
   }),
   v.object({
     ...common,

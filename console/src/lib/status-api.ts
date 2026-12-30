@@ -10,6 +10,8 @@ export type Hold = (typeof HOLDS)[number];
 const standingSchema = v.object({
   issue: v.number(),
   title: v.string(),
+  /** 開いている PR。無ければ、最新の PR */
+  pr: v.nullable(v.number()),
   since: v.nullable(v.number()),
   place: v.picklist(["person", "waiting", "running", "manual"]),
   state: v.string(),

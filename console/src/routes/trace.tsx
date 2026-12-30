@@ -6,11 +6,10 @@ import { AccountOnly } from "@/components/account-only";
 import { QueryErrorNote } from "@/components/error-note";
 import { PullLink } from "@/components/issue-link";
 import { RepositoryOnly } from "@/components/repository-only";
-import { TraceTree } from "@/components/trace-tree";
 import { Card, CardContent } from "@/components/ui/card";
 
 import { type Trace, traceQuery } from "../lib/trace-api.ts";
-import { formatDuration, summaryOf } from "../lib/trace-tree.ts";
+import { formatDuration, summaryOf } from "../lib/trace-summary.ts";
 import { formatTime } from "../lib/words.ts";
 
 const number = v.pipe(v.number(), v.integer(), v.minValue(1));
@@ -47,24 +46,24 @@ function PullTrace({ account, repository, pr }: Props) {
     return <p className="text-muted-foreground">読み込んでいます…</p>;
   }
   return (
-    <Card className="gap-0 pb-0">
+    <Card>
       <Summary trace={data} />
-      <TraceTree key={`${repository}#${pr}`} spans={data.spans} />
     </Card>
   );
 }
 
 function Summary({ trace }: Readonly<{ trace: Trace }>) {
-  const { range, subagents, failed, cost, estimated } = summaryOf(trace);
+  const { range, subagents, failed, estimated } = summaryOf(trace);
+  const { cost_usd: cost } = trace;
   const figures = [
     ["所要の時間", range === null ? "記録なし" : formatDuration(range.to - range.from)],
     ["スパン", trace.spans.length],
-    ["別のエージェント", subagents],
+    ["別のエージェント", subagents ?? "記録なし"],
     ["失敗と突き返し", failed],
-    [estimated ? "費用（推定を含む）" : "費用", cost],
+    [estimated ? "費用（推定を含む）" : "費用", cost === null ? "記録なし" : `$${cost.toFixed(2)}`],
   ] as const;
   return (
-    <CardContent className="grid gap-4 pb-4">
+    <CardContent className="grid gap-4">
       <div>
         <PullLink repository={trace.repository} pr={trace.pr} title={trace.repository} />
         {range !== null && (

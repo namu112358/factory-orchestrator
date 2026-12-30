@@ -289,6 +289,29 @@ describe("Issue の状況の API", () => {
     ]);
   });
 
+  it("Issue の PR を、開いているもの、無ければ最新のもので返す", async () => {
+    await seed();
+    await live();
+    await put(REPOSITORY, [listed(1), listed(2), listed(3)]);
+    const pull = (pr: number, issue: number, closedAt: number | null, repository: string) =>
+      env.DB.prepare(
+        "INSERT INTO pull_requests (repository, pr, issue, closed_at) VALUES (?, ?, ?, ?)",
+      ).bind(repository, pr, issue, closedAt);
+    await env.DB.batch([
+      pull(11, 1, null, REPOSITORY.toUpperCase()),
+      pull(12, 1, NOW, REPOSITORY),
+      pull(13, 2, NOW, REPOSITORY),
+      pull(14, 2, NOW, REPOSITORY.toLowerCase()),
+      pull(15, 3, null, "other/tool"),
+    ]);
+    const { repositories } = await read("code-a");
+    expect(repositories.find((r) => r.repository === REPOSITORY)?.issues).toMatchObject([
+      { issue: 1, pr: 11 },
+      { issue: 2, pr: 14 },
+      { issue: 3, pr: null },
+    ]);
+  });
+
   it("控えより後の見直しだけを重ね、閉じた Issue を除く", async () => {
     await seed();
     await live();
