@@ -71,6 +71,10 @@ function readOf(given: string): Read {
 const nearMark = ({ marks }: Read, at: number): boolean =>
   marks[at - 1] === CHANGED || marks.slice(at).trim() !== "";
 
+/** 並びの at から後ろが、長い乱数か */
+const longRandom = ({ text }: Read, at: number): boolean =>
+  text.length - at >= LONG_CHARS && RANDOM_RUN.test(text.slice(at));
+
 /**
  * 頭の形で終わる、ふつうの語。後ろの字の並びで見分けると、小文字だけの値などが漏れるので、語のほうを決めておく。無い語は伏せる側に倒す。
  * ght・surveyJ などは、値の頭に使われない形か、値の前に付かない語だけを入れる
@@ -98,8 +102,7 @@ function hide(read: Read, shape: string | RegExp): Read {
 function hiddenAt(run: Read): number {
   const heads = [...run.text.matchAll(HEADS)];
   const first = heads[0]?.index ?? run.text.length;
-  const rest = run.text.slice(first);
-  if (nearMark(run, first) || (rest.length >= LONG_CHARS && RANDOM_RUN.test(rest))) return first;
+  if (nearMark(run, first) || longRandom(run, first)) return first;
   const value = heads.find(
     ({ 0: head, index }) =>
       !ORDINARY.test(run.text.slice(Math.max(0, index - MAX_WORD), index + head.length)),
