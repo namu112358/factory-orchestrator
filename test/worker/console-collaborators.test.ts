@@ -86,10 +86,27 @@ describe("コラボレーターができること", () => {
 
   it("招待されていないリポジトリの名前は、どの応答にも出ない", async () => {
     const helper = await signIn("code-helper");
-    const names =
-      "ports repositories status claude ask-routine slack axiom slack-users slack-channels limits own-limits merge trunk instructions rests labels";
-    const paths = names.split(" ").map((name) => `/api/accounts/acme/${name}`);
-    for (const path of ["/api/me", "/api/apps", ...paths]) {
+    const paths = [
+      "/api/me",
+      "/api/apps",
+      "/api/accounts/acme/ports",
+      "/api/accounts/acme/repositories",
+      "/api/accounts/acme/status",
+      "/api/accounts/acme/claude",
+      "/api/accounts/acme/ask-routine",
+      "/api/accounts/acme/slack",
+      "/api/accounts/acme/axiom",
+      "/api/accounts/acme/slack-users",
+      "/api/accounts/acme/slack-channels",
+      "/api/accounts/acme/limits",
+      "/api/accounts/acme/own-limits",
+      "/api/accounts/acme/merge",
+      "/api/accounts/acme/trunk",
+      "/api/accounts/acme/instructions",
+      "/api/accounts/acme/rests",
+      "/api/accounts/acme/labels",
+    ];
+    for (const path of paths) {
       const answer = await call(path, helper);
       expect(answer.status, path).toBe(200);
       expect((await answer.text()).toLowerCase(), path).not.toMatch(/acme\/sec/u);
