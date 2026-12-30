@@ -269,7 +269,9 @@ describe("採点の隔離", () => {
     const args = sandboxArgs("/trial/repo", "/trial/etc", ["true"]);
     assert.ok(args.includes("--unshare-all"));
     assert.ok(!args.includes("--share-net"));
-    const shown = args.flatMap((arg, i) => (/^--(?:ro-)?bind/u.test(arg) ? [args[i + 1]] : []));
+    const shown = args.flatMap((arg, i) =>
+      arg.startsWith("--") && arg.includes("bind") ? [args[i + 1]] : [],
+    );
     assert.deepEqual(shown, [
       "/usr",
       "/bin",
