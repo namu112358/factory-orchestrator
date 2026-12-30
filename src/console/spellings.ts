@@ -5,6 +5,7 @@ type Table =
   | "pr_revisions"
   | "pull_facts"
   | "pull_requests"
+  | "repository_mode_changes"
   | "routine_claims"
   | "runs";
 
