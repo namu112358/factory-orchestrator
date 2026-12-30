@@ -36,12 +36,16 @@ type Given = {
   own: OwnLimits | undefined;
 };
 
-/** 自分の数を選んでいれば自分の数、無ければ既定。自分の数を読めないうちは、既定で動いているとも言えない */
+/**
+ * 自分の数を選んでいれば自分の数、無ければ既定。自分の数を読めないうちは、既定で動いているとも言えない。
+ * 既定と一緒に届く全体の上限を読めないうちは、自分の数だけで空きを言うと多く見せる
+ */
 function limitsOf({ status, limits, own }: Given): (kind: Slot) => Count {
   const named = (row: { repository: string }) => row.repository === status.repository;
-  const shared = limits?.repositories.find(named)?.limits;
-  const mine = own?.repositories.find(named)?.limits;
-  return (kind) => (own === undefined ? null : (mine?.[kind] ?? shared?.[kind] ?? null));
+  if (limits === undefined || own === undefined) return () => null;
+  const shared = limits.repositories.find(named)?.limits;
+  const mine = own.repositories.find(named)?.limits;
+  return (kind) => mine?.[kind] ?? shared?.[kind] ?? null;
 }
 
 /** ログインした人の枠。使っている数の数え方は「動かし方と枠」の画面と同じ（API の slot） */

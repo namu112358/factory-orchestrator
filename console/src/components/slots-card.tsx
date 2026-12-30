@@ -100,7 +100,7 @@ function LaneRow({ lane, live }: Readonly<{ lane: Lane; live: boolean }>) {
     >
       <h3>{title}</h3>
       <Cells lane={lane} />
-      <p className="text-right tabular-nums">
+      <p className="text-right tabular-nums @3xl/main:col-start-3">
         <span className="font-medium">{live ? `空き ${shown(free)}` : NOT_STARTING}</span>{" "}
         <span className="text-muted-foreground">/ {shown(limit)}</span>
       </p>
@@ -112,7 +112,8 @@ function LaneRow({ lane, live }: Readonly<{ lane: Lane; live: boolean }>) {
 function Cells({ lane: { used, limit } }: Readonly<{ lane: Lane }>) {
   const place =
     "col-span-2 row-start-2 @3xl/main:col-span-1 @3xl/main:col-start-2 @3xl/main:row-start-1";
-  if (used === null || limit === null || limit > MOST_CELLS) return null;
+  if (used === null || limit === null) return null;
+  if (limit > MOST_CELLS) return null;
   return (
     <div
       role="img"
