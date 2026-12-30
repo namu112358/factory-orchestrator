@@ -72,18 +72,17 @@ async function handleMessage(
   settings: LabelSettings,
 ): Promise<void> {
   const body = message.body;
-  const risk = isPullRiskRequest(body);
-  const threads = isThreadJudgeRequest(body);
-  if (!risk && !threads && !isIssueLabelRequest(body)) {
+  const known = [isPullRiskRequest, isThreadJudgeRequest, isIssueLabelRequest];
+  if (!known.some((matches) => matches(body))) {
     console.error("Issue のラベル付けの頼みの形が合いません", message.id);
     message.ack();
   } else if (isPaused(env.DIRECTOR_MODE) || !REPOSITORY.test(env.GITHUB_REPOSITORY)) {
     message.ack();
-  } else if (risk) {
+  } else if (isPullRiskRequest(body)) {
     await handlePullRisk(message, body, env, d);
-  } else if (threads) {
+  } else if (isThreadJudgeRequest(body)) {
     await handleThreadJudge(message, body, env, d);
-  } else {
+  } else if (isIssueLabelRequest(body)) {
     await handleOne(message, { env, d, issue: body.issue, attempts: message.attempts, settings });
   }
 }

@@ -102,6 +102,30 @@ function filesWithin(files: ReadonlyMap<string, HeadFile>): Map<string, HeadFile
 
 const isMissing = (file: HeadFile | undefined): boolean => file === undefined || "problem" in file;
 
+/** take: 文を、残りの長さまで切って取る。cutOthers: スレッドの文のほかの材料が欠けている */
+function shownThread(
+  thread: ReviewThread,
+  take: ReturnType<typeof budget>,
+  cutOthers: boolean,
+): ShownThread {
+  const comments = commentsOf(thread);
+  const [finding, ...replies] = comments.map(({ by, body }) => ({
+    by,
+    body: take(body, MAX_COMMENT_CHARS),
+  }));
+  const cutTalk = [finding, ...replies].some((c, i) => c?.body !== comments[i]?.body);
+  const { id, path, line, outdated } = thread;
+  return {
+    thread: id,
+    path,
+    line,
+    outdated,
+    finding: finding ?? { by: "gone", body: "" },
+    replies,
+    partial: cutOthers || cutTalk,
+  };
+}
+
 export function judgeMaterial(given: Given): JudgeMaterial {
   const files = filesWithin(given.files);
   const diff = (given.diff?.length ?? Infinity) > MAX_DIFF_CHARS ? null : given.diff;
@@ -109,25 +133,9 @@ export function judgeMaterial(given: Given): JudgeMaterial {
   const cutIssue = given.moreIssues || given.issues.some((i) => i.body.length > MAX_ISSUE_CHARS);
   const cutShared = diff === null || cutIssue;
   const take = budget(MAX_TALK_CHARS);
-  const threads = given.threads.map((thread): ShownThread => {
-    const comments = commentsOf(thread);
-    const [finding, ...replies] = comments.map(({ by, body }) => ({
-      by,
-      body: take(body, MAX_COMMENT_CHARS),
-    }));
-    const cutTalk = [finding, ...replies].some((c, i) => c?.body !== comments[i]?.body);
-    const partial = cutShared || cutTalk || isMissing(files.get(thread.path));
-    const { id, path, line, outdated } = thread;
-    return {
-      thread: id,
-      path,
-      line,
-      outdated,
-      finding: finding ?? { by: "gone", body: "" },
-      replies,
-      partial,
-    };
-  });
+  const threads = given.threads.map((thread) =>
+    shownThread(thread, take, cutShared || isMissing(files.get(thread.path))),
+  );
   return {
     pull: given.pull,
     issues,

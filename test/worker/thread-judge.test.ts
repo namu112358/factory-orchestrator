@@ -64,13 +64,18 @@ const two = () => [
 ];
 
 describe("判定用の Routine での判定", () => {
-  it("1 つの PR のスレッドをまとめて 1 回で頼み、答えと控えを残す。Claude API には聞かない", async () => {
+  const askedTwo = async () => {
     await placeTargets(["t1", "t2"]);
     const w = threadWorld({
       threads: two(),
       files: { "src/a.ts": "a\nb\nc", "src/b.ts": "b の中身" },
     });
     expect(await judge(w)).toEqual({ acked: false, retried: DEADLINE });
+    return w;
+  };
+
+  it("1 つの PR のスレッドをまとめて 1 回で頼み、頭の commit の材料を渡す", async () => {
+    const w = await askedTwo();
     expect(w.fired()).toHaveLength(1);
 
     const { body } = await call(w, handleAskClaim);
@@ -101,7 +106,11 @@ describe("判定用の Routine での判定", () => {
     });
     const refs = w.calls.filter((c) => c.url.pathname.includes("/contents/"));
     expect(new Set(refs.map((c) => c.url.search))).toEqual(new Set([`?ref=${SHA}`]));
+  });
 
+  it("欠けた答えは断り、揃った答えと控えを残す。Claude API には聞かない", async () => {
+    const w = await askedTwo();
+    await call(w, handleAskClaim);
     const missing = verdicts(["t1"]);
     expect((await call(w, handleAskDone, { answer: missing })).status, "欠けた答え").toBe(400);
     const answer = verdicts(["t1", "t2", "other"], { t2: instruct });
