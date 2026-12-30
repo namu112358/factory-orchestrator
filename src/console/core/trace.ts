@@ -35,10 +35,17 @@ export type AgentSpan = Common & {
   tool_calls: number;
 };
 
+/** basis の値は、費用のビュー session_requests の列のまま（意味は docs/design/worker.md の「POST /work」） */
+export type BasisCost = { basis: string; cost_usd: number | null };
+
+/** cost_basis: 人と進めたセッションの費用を、PR に結んだ根拠ごとに分けたもの。自動の回は、回の記録で結ぶので null */
+export type RunSpan = Common & { kind: "run"; cost_basis: BasisCost[] | null };
+
 export type TraceSpan =
   | AgentSpan
+  | RunSpan
   | (Common & {
-      kind: "run" | "ai_call" | "tool" | "local_check" | "push" | "check" | "queue";
+      kind: "ai_call" | "tool" | "local_check" | "push" | "check" | "queue";
     });
 
 export type LocalCheckRow = {

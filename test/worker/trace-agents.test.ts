@@ -4,7 +4,7 @@
 import { env } from "cloudflare:workers";
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
-import type { AgentSpan, TraceSpan } from "../../src/console/core/trace.ts";
+import type { AgentSpan, RunSpan, TraceSpan } from "../../src/console/core/trace.ts";
 import {
   call,
   cleanConsole,
@@ -154,6 +154,16 @@ const sumOf = (body: Body) => agentsOf(body).reduce((sum, agent) => sum + (agent
 const runNames = ({ spans }: Body) =>
   spans.filter((span) => span.kind === "run").map((span) => span.name);
 
+const basisOf = ({ spans }: Body) =>
+  Object.fromEntries(
+    spans
+      .filter((span): span is RunSpan => span.kind === "run")
+      .map(({ name, cost_basis: basis }) => [
+        name,
+        basis && Object.fromEntries(basis.map((row) => [row.basis, row.cost_usd])),
+      ]),
+  );
+
 describe("自動の回", () => {
   it("同時に動いた本体と 2 つのサブエージェントを、別のスパンにし、費用を混ぜない", async () => {
     await env.DB.batch([
@@ -215,6 +225,7 @@ describe("自動の回", () => {
     );
     expect(sumOf(body)).toBeCloseTo(costs?.usd ?? Number.NaN, 5);
     expect(body.cost_usd).toBeCloseTo(0.7, 5);
+    expect(basisOf(body)).toEqual({ refine: null, implement: null });
   });
 });
 
@@ -247,6 +258,46 @@ describe("人と進めた PR", () => {
     expect(sumOf(body)).toBeCloseTo(costs?.cost_usd ?? Number.NaN, 5);
     expect(body.cost_usd).toBeCloseTo(costs?.cost_usd ?? Number.NaN, 5);
     expect(new Set(runNames(body))).toEqual(new Set(["s1", "s2"]));
+  });
+
+  it("セッションごとの費用を、ビューの根拠のとおりに分け、合計はそのセッションのエージェントの費用と同じ", async () => {
+    await env.DB.batch([
+      ...mixed(),
+      // s3 は PR を作らない作業の後に作り、s4 は作業を伝えていない
+      work({ session: "s3", minute: 1 }),
+      work({ session: "s3", minute: 5 }),
+      made({ session: "s3", pr: PR, minute: 10 }),
+      made({ session: "s4", pr: PR, minute: 10 }),
+      ...minutes.map((minute, i) => event("s1", [minute - 1, minute], { usd: 2 ** i })),
+      event("s2", [3, 4], { usd: 0.5, agent: "a" }),
+      event("s3", [2, 3], { usd: 0.25, agent: "a" }),
+      event("s3", [6, 7], { usd: 0.125 }),
+      event("s3", [6, 7], { usd: 0.125, agent: "a" }),
+      tool("s3", [6, 7], "Read"),
+      event("s4", [2, 3], { usd: 0.0625 }),
+    ]);
+    const body = await read();
+    expect(basisOf(body)).toEqual({
+      s1: { "same-work": 1 + 2 + 4, named: 64 + 128 },
+      s2: { named: 0.5 },
+      s3: { "later-work": 0.25, "same-work": 0.25 },
+      s4: { "time-only": 0.0625 },
+    });
+    for (const [session, basis] of Object.entries(basisOf(body))) {
+      const own = agentsOf(body).filter((agent) => agent.id.startsWith(`agent:${session}:`));
+      const total = own.reduce((sum, agent) => sum + (agent.cost_usd ?? 0), 0);
+      const parts = Object.values(basis ?? {}).reduce<number>((sum, usd) => sum + (usd ?? 0), 0);
+      expect(parts).toBeCloseTo(total, 5);
+    }
+    const [costs] = await rows<Record<string, number>>(
+      `SELECT named_usd, same_work_usd, later_work_usd, time_only_usd FROM session_pull_costs WHERE pr = ${PR}`,
+    );
+    expect(costs).toEqual({
+      named_usd: 192.5,
+      same_work_usd: 7.25,
+      later_work_usd: 0.25,
+      time_only_usd: 0.0625,
+    });
   });
 
   it("道具は、同じ時刻の API の呼び出しと同じ PR に入れる", async () => {
@@ -296,6 +347,7 @@ it("自動の回と人と進めた分の両方がある PR では、両方を返
   ]);
   const body = await read();
   expect(runNames(body)).toEqual(["implement", "s1"]);
+  expect(basisOf(body)).toEqual({ implement: null, s1: { "time-only": 2 } });
   expect(body.cost_usd).toBe(3);
 });
 

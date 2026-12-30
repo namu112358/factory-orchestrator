@@ -55,17 +55,20 @@ async function readSessions(env: PortsEnv, { repository, pr }: Of): Promise<stri
 const IN_SESSIONS = "session_id IN (SELECT value FROM json_each(?1))";
 
 /** 道具の入力とプロンプトは D1 に無いが、残してある属性も、要る 2 つだけを取り出す */
-const EVENTS = `SELECT e.id, e.session_id, e.name, e.at, e.tool_name, e.success, e.model, e.cost_usd,
+const EVENT_COLUMNS = `e.id, e.session_id, e.name, e.at, e.tool_name, e.success, e.model, e.cost_usd,
     CAST(COALESCE(e.duration_ms, json_extract(e.attributes, '$.duration_ms'), 0) AS INTEGER) AS duration_ms,
     json_extract(e.attributes, '$.agent_id') AS agent_id,
     json_extract(e.attributes, '$.parent_agent_id') AS parent_agent_id,
-    (e.name = 'claude_code.subagent_completed' OR INSTR(e.attribute_keys, '"agent_id"') > 0) AS of_subagent
-  FROM otel_events AS e
-  WHERE e.${IN_SESSIONS}
+    (e.name = 'claude_code.subagent_completed' OR INSTR(e.attribute_keys, '"agent_id"') > 0) AS of_subagent`;
+
+const OF_SESSIONS = `e.${IN_SESSIONS}
     AND e.name IN ('claude_code.api_request', 'claude_code.tool_result', 'claude_code.subagent_completed')`;
 
 async function readClaimedEvents(env: PortsEnv, sessions: string[]): Promise<EventRow[]> {
-  const { results } = await env.DB.prepare(`${EVENTS} ORDER BY e.at, e.id`)
+  const { results } = await env.DB.prepare(
+    `SELECT ${EVENT_COLUMNS}, NULL AS basis FROM otel_events AS e
+     WHERE ${OF_SESSIONS} ORDER BY e.at, e.id`,
+  )
     .bind(JSON.stringify(sessions))
     .all<EventRow>();
   return results;
@@ -73,7 +76,7 @@ async function readClaimedEvents(env: PortsEnv, sessions: string[]): Promise<Eve
 
 /**
  * ビューは PR の番号だけで絞ると otel_events を全部読むので、session_id で先に絞る。ビューに ID は無く、同じ時刻に終わった呼び出しが
- * 2 つあると、そのまま結べば 2 行ずつに増えるので、時刻を重ねずに取り出してから戻す（割り当ては session_id と時刻だけで決まる）
+ * 2 つあると、そのまま結べば 2 行ずつに増えるので、時刻を重ねずに取り出してから戻す（割り当てと根拠は session_id と時刻だけで決まる）
  */
 async function readAttendedEvents(
   env: PortsEnv,
@@ -82,10 +85,12 @@ async function readAttendedEvents(
 ): Promise<EventRow[]> {
   const { results } = await env.DB.prepare(
     `WITH mine AS MATERIALIZED (
-       SELECT DISTINCT session_id, at FROM session_requests
+       SELECT DISTINCT session_id, at, basis FROM session_requests
        WHERE ${IN_SESSIONS} AND pr = ?3 AND lower(repository) = lower(?2))
-     ${EVENTS}
-       AND (e.name <> 'claude_code.api_request' OR (e.session_id, e.at) IN (SELECT session_id, at FROM mine))
+     SELECT ${EVENT_COLUMNS}, m.basis FROM otel_events AS e
+     LEFT JOIN mine AS m
+       ON m.session_id = e.session_id AND m.at = e.at AND e.name = 'claude_code.api_request'
+     WHERE ${OF_SESSIONS} AND (e.name <> 'claude_code.api_request' OR m.at IS NOT NULL)
      ORDER BY e.at, e.id`,
   )
     .bind(JSON.stringify(sessions), repository, pr)
