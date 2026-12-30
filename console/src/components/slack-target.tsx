@@ -59,9 +59,9 @@ export function SlackTarget({ label, placeholder, value, placed, save, queryKey 
       )}
       <ErrorNote error={saving.error} />
       {saving.isSuccess && (
-        <p role="status" className="text-xs text-muted-foreground">
+        <output className="text-xs text-muted-foreground">
           保存しました。1 分ほどで効きます。
-        </p>
+        </output>
       )}
     </form>
   );
@@ -85,9 +85,7 @@ export function SlackTest({ account, repository, label }: TestProps) {
       </Button>
       <ErrorNote error={test.error} />
       {test.isSuccess && (
-        <p role="status" className="text-sm">
-          送りました。Slack を確かめてください。
-        </p>
+        <output className="text-sm">送りました。Slack を確かめてください。</output>
       )}
     </div>
   );
