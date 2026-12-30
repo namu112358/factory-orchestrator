@@ -104,16 +104,11 @@ describe("コラボレーターができること", () => {
       expect((await answer.text()).toLowerCase(), path).not.toMatch(/acme\/sec/u);
     }
     // 名前を指して聞いても、台帳に無いリポジトリと同じ答え
-    const activity = (repository: string) =>
-      send(
-        helper,
-        "GET",
-        `/api/accounts/acme/activity?hours=24&repository=${repository}`,
-        undefined,
-      );
-    const hidden = await activity("acme/secret");
+    const secret = "/api/accounts/acme/activity?hours=24&repository=acme/secret";
+    const unknown = "/api/accounts/acme/activity?hours=24&repository=acme/unknown";
+    const hidden = await send(helper, "GET", secret, undefined);
     expect(hidden.status).toBe(400);
-    expect(hidden).toEqual(await activity("acme/unknown"));
+    expect(hidden).toEqual(await send(helper, "GET", unknown, undefined));
   });
 
   it("GitHub が admin と答えるリポジトリでも、設定・キー・ほかの人の起動用 API・GitHub App は変えられない", async () => {
