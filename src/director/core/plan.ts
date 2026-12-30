@@ -46,7 +46,7 @@ import {
 import type { Observed, ObservedPull } from "../../github/core/observe.ts";
 import { readies, attendedStep, drivenByAi, handsOff } from "./attended.ts";
 import { currentPull } from "./current-pull.ts";
-import { waitOfEnd } from "./end-wait.ts";
+import { releasedNow, waitOfEnd } from "./end-wait.ts";
 import { initialState, selectToStart } from "./gate.ts";
 import { handover } from "./handover.ts";
 import { LABEL_SINK, type Sink, type Stake, type Write, writesOf } from "./label-of.ts";
@@ -525,13 +525,6 @@ function raiser({
     };
   };
 }
-
-/**
- * この見直しで解いた人待ち（current）に、解いた時刻を入れた行。外の番の期限を解いた時刻から数えるため（解く前の行のままでは、
- * 期限切れと読んで、すぐ人待ちに戻す）
- */
-const releasedNow = (waits: readonly WaitRow[], current: WaitRow | null, now: number): WaitRow[] =>
-  waits.map((w) => (w === current ? { ...w, releasedAt: now } : w));
 
 /** 「2.」の判定。rows: 回の写し（引き取るときは、handover が最後の回を書き換える）。actions: 足す書き込み */
 function currentRun(o: {
