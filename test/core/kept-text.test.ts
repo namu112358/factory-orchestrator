@@ -118,6 +118,29 @@ describe("名前の無い文の、伏せる値", () => {
     assert.deepEqual(keep(wide), { text: wide });
   });
 
+  it("字の替わる所がほかにあっても、ふつうの語は途中から伏せない", () => {
+    for (const mark of ["⚠️ ", "👨‍👩‍👧 ", "①", "ＡＢＣ と ", "\u200B", "1️⃣ ", "が\u3099 ", "™ "])
+      for (const word of ["task-runner", "right-aligned", "pnpm-lock.yaml", "surveyJson"]) {
+        const text = `${mark}${word} を直す`;
+        assert.deepEqual(keep(text), { text }, text);
+      }
+  });
+
+  it("字の替わった所の前後にある値は、語の途中でも伏せる", () => {
+    for (const [text, kept] of [
+      ["⚠️ task-runner の abc\u200Bghp_abcdefABCDEF", "⚠ task-runner の abc***"],
+      ["risk-list の xｇhp_abcdefABCDEF と task-runner", "risk-list の x*** と task-runner"],
+      ["x①sk-abcdef と surveyJson", "x1*** と surveyJson"],
+      ["abcghp_abc\u200BdefABCDEF", "abc***"],
+      ["x\uFE0Fsk-abcdef", "x***"],
+      ["𝐱sk-abcdef と 𠮷 と task-runner", "x*** と 𠮷 と task-runner"],
+      // 環境の値を伏せた後も、位置がずれない
+      ["plain-value task-runner abc\u200Bsk-abcdef", "*** task-runner abc***"],
+      ["a\u200Bsk-xyz.ghp_abcdef", "a***"],
+    ] as const)
+      assert.deepEqual(keep(text, ["plain-value"]), { text: kept }, text);
+  });
+
   it("伏せるものが無ければ、全角の記号と見えない文字を替えない", () => {
     const text = "この分岐（２ つめ）は、\u200B空を返す";
     assert.deepEqual(keep(text), { text });
