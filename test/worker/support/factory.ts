@@ -21,8 +21,8 @@ import {
 import { env } from "cloudflare:workers";
 import { vi } from "vitest";
 
-import type { FireOutcome, FireResult } from "../../../src/director/contract.ts";
-import type { Delivery, Director } from "../../../src/director/director.ts";
+import type { Delivery, FireOutcome, FireResult } from "../../../src/director/contract.ts";
+import type { Director } from "../../../src/director/director.ts";
 import { type AssignRequest, assignRequestOf } from "../../../src/dispatch/core/assign.ts";
 import {
   type FireRequest,

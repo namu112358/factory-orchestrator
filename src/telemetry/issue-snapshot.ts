@@ -55,22 +55,35 @@ export async function publishIssues(
     labels: flowLabels(labels.get(issue) ?? []),
     ...ledgerOf(views.get(issue)),
   }));
-  const snapshot: IssueSnapshot = {
+  const snapshot: Omit<IssueSnapshot, "accountRests"> = {
     autoRefine: env.PLAN_AUTO_REFINE === "true",
     issues,
     stoppedUntil: null,
   };
-  // 止まっている時刻はオーケストレーターが同じ行に書くので、読んでから書き直さず、1 つの文で引き継ぐ
+  // 止まっている時刻と休みはオーケストレーターが同じ行に書くので、読んでから書き直さず、1 つの文で引き継ぐ
   const row = await env.DB.prepare(
     `INSERT INTO issue_snapshots (repository, snapshot, read_at) VALUES (?, ?, ?)
      ON CONFLICT (repository) DO UPDATE SET read_at = excluded.read_at,
-       snapshot = json_set(excluded.snapshot, '$.stoppedUntil',
-         json_extract(issue_snapshots.snapshot, '$.stoppedUntil'))
-     RETURNING json_extract(snapshot, '$.stoppedUntil') AS until`,
+       snapshot = json_set(excluded.snapshot,
+         '$.stoppedUntil', json_extract(issue_snapshots.snapshot, '$.stoppedUntil'),
+         '$.accountRests', json_extract(issue_snapshots.snapshot, '$.accountRests'))
+     RETURNING json_extract(snapshot, '$.stoppedUntil') AS until,
+       json_extract(snapshot, '$.accountRests') AS rests`,
   )
     .bind(repositoryOf(env), JSON.stringify(snapshot), readAt)
-    .first<{ until: number | null }>();
+    .first<{ until: number | null; rests: string | null }>();
   if ((row?.until ?? null) === null) await restateStopped(env);
+  if ((row?.rests ?? null) === null) await restateRests(env);
+}
+
+/** 行が無い間に入った休みと、前の版の Worker が置き直した控えから落ちた休みを、書き直させる */
+async function restateRests(env: Env): Promise<void> {
+  try {
+    await directorOf(env).restateRests();
+  } catch (error) {
+    console.error("アカウントの休みの書き直しを頼めませんでした", error);
+    reportCaughtError(error, "scheduled");
+  }
 }
 
 /** 行が無い間に止まった時刻は書けていないので、書き直しを頼む。頼めなくても、置いた控えは使える */

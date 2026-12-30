@@ -8,7 +8,7 @@ import type { ThrottleGate } from "../d1/throttle-gate.ts";
 import { directorThrottleOf } from "../dispatch/ports.ts";
 import type { Action } from "../flow/core/types.ts";
 import { isShadow } from "./contract.ts";
-import type { OutboxRecord } from "./records.ts";
+import type { OutboxRecord, RecordOf } from "./records.ts";
 import { recordStatements } from "./statements.ts";
 
 /** 送り待ちの数を、1 行ずつ数える上限（それより多ければ番号の幅で数える） */
@@ -424,7 +424,7 @@ export class Outbox {
     for (const row of rows) {
       const r = JSON.parse(row.record) as OutboxRecord;
       if (live && mayDispatch(r)) {
-        actions.push(r.action);
+        actions.push(actionOf(r));
         sent.push(row.seq);
       }
     }
@@ -438,7 +438,12 @@ export class Outbox {
   }
 }
 
+type Sendable = RecordOf<"action" | "fire-again">;
+
 /** 送る口に渡しうる記録（判定した時に影でなかった「すること」）。送るかは、送るときの DIRECTOR_MODE でも決まる */
-function mayDispatch(r: OutboxRecord): r is Extract<OutboxRecord, { kind: "action" }> {
-  return r.kind === "action" && r.shadow === false;
+function mayDispatch(r: OutboxRecord): r is Sendable {
+  return r.kind === "fire-again" || (r.kind === "action" && r.shadow === false);
 }
+
+const actionOf = (r: Sendable): Action =>
+  r.kind === "action" ? r.action : { type: "fire", ...r.request };

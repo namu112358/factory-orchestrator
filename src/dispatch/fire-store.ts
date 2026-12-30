@@ -70,6 +70,9 @@ export type FireAttemptRecord = {
   rateLimitResetAt?: number | null;
 };
 
+/** 待ちを外した起動の依頼を、キューに送り直す。回の行も「すること」の記録も、初めの依頼のときのまま変えない */
+export type FireAgainRecord = { kind: "fire-again"; request: FireRequest; at: number };
+
 export type FireRow = {
   status: "pending" | "fired" | "failed";
   lease_until: number | null;
@@ -393,6 +396,29 @@ export class FireStore {
       });
     const accountRests = this.host.accountRest().accountRestViews(now);
     return { ports, waits, accountRests };
+  }
+
+  /** 上限（429）か休みで、until まで待たせている依頼 */
+  waitingFires(now: number): { request: FireRequest; until: number }[] {
+    return this.sql
+      .exec<{ issue: number; run: number; job: Job; until: number }>(
+        `SELECT issue, run, job, lease_until AS until FROM fires
+         WHERE status = 'pending' AND rate_limited = 1 AND lease_until > ? ORDER BY issue, run`,
+        now,
+      )
+      .toArray()
+      .map(({ until, ...request }) => ({ request, until }));
+  }
+
+  /** 待ちだけを外す（最初に試みた時刻と失敗の数は残す） */
+  releaseFire(r: FireRequest): void {
+    this.sql.exec(
+      `UPDATE fires SET lease_until = NULL, rate_limited = 0, wait_port = NULL
+       WHERE issue = ? AND run = ? AND job = ?`,
+      r.issue,
+      r.run,
+      r.job,
+    );
   }
 
   /** 口が起動の上限（429）を返した。until まで、その口の起動を待たせる（前の覚えより短くしない） */
