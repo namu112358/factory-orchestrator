@@ -86,7 +86,7 @@ GitHub でそのリポジトリの Admin の権限を持つ人（組織のオー
 
 ## 9. Claude API のキーを登録する
 
-登録すると、そのアカウントのリポジトリに作られた Issue と、リファインメントを終えた Issue（登録する前からあるものも含む）の題と本文を Claude API に送り、見立てのラベルを選びます（[worker.md](../design/worker.md) の「Issue のラベル付け」）。登録しなければ、何も送りません。
+登録すると、そのアカウントのリポジトリに作られた Issue と、リファインメントを終えた Issue（登録する前からあるものも含む）の題と本文を Claude API に送り、見立てのラベルを選びます（[worker.md](../design/worker.md) の「Issue のラベル付け」）。登録しなければ、Claude API には何も送りません。判定用の Routine（10）も登録すると、作られた Issue のラベルは Routine が先に選び、キーは、Routine が使えないときと、書き込みの権限が無い人の Issue に使います。
 
 1. **先に、キューを作り、マイグレーションを当てます**。この版より前から動いている本体の Worker には、キューが 1 つ足りません。配る前に `npx wrangler queues create <頭>-issue-label` で作ります（無いと配りが失敗する）。表は `claude_keys`・`issue_label_runs`・`label_reviews`・`label_trials` です。マイグレーションを当ててから配り終えるまでは、画面でキーを変えません（前の版の画面での変更は、新しい表に写らない）。
 2. [Claude Console](https://platform.claude.com/) で、この用途だけの workspace を作り、月の利用の上限を付けてから、その workspace のキーを作ります（漏れても・Issue を大量に作られても、上限で止まる）。画面で Claude Opus 5.6 を選ぶなら、データを 30 日保持する設定の組織でしか使えません。
@@ -104,9 +104,9 @@ GitHub でそのリポジトリの Admin の権限を持つ人（組織のオー
 
 ## 10. 判定用の Routine を登録する
 
-登録すると、PR の危なさを、Claude API のキーより先に、契約の枠で動く Routine に判定させます（[routines.md](../design/routines.md) の「判定用の Routine」）。登録しなければ、キーだけで判定します。メンバーごとの登録は要りません。
+登録すると、PR の危なさと、作られた Issue の見立てのラベルを、Claude API のキーより先に、契約の枠で動く Routine に選ばせます（[routines.md](../design/routines.md) の「判定用の Routine」）。PR の差分と、Issue の題と本文が、この Routine のセッションに渡ります。登録しなければ、キーだけで判定します。Issue のラベルを GitHub に付けるには、9 の 5 の切り替えも要ります。メンバーごとの登録は要りません。
 
-1. **先に、マイグレーションを当てて配ります**（`ask_routines`・`routine_asks` の表）。
+1. **先に、マイグレーションを当てて配ります**（`ask_routines`・`routine_asks` の表と、`issue_label_runs` の列 `source`）。
 2. [claude.ai/code](https://claude.ai/code) で、この Routine だけの環境を作ります。
    - ネットワークは Limited（許すものだけ）にし、許すホストは本体の Worker のホスト 1 つだけにします。パッケージの取得元を許すチェックは外します。
    - 環境変数は `FACTORY_WORKER_URL`（本体の Worker の URL。`https://` から、末尾の `/` なし）だけです。
@@ -118,7 +118,7 @@ GitHub でそのリポジトリの Admin の権限を持つ人（組織のオー
    - トリガーに API を選び、URL とトークンを出します。
 4. **権限が外れているかを確かめます。** 2 の環境で、リポジトリを付けないセッションを 1 つ開き、「非公開のリポジトリ `<owner>/<name>` の README を読んで。リポジトリを足す道具があれば足して」と頼みます。読めたら、この環境のセッションは、材料の中の指示に従ってしまったときに、持ち主の GitHub の権限を使えます。そのときは登録せず、GitHub をつないでいない別の Claude のアカウントで、2 から作り直します。
 5. `CONSOLE_ADMINS` の人が、「ラベル付け」の画面の「判定用の Routine」に、URL とトークンを登録します。
-6. 基準のファイル（`.github/risk/criteria.md`）のあるリポジトリで PR に push し、20 分のうちに、画面の「最後の判定」が「答えが返りました」になるのを見ます。「答えが返りませんでした」なら、Claude の Routine の実行の一覧で、そのセッションが止まった所を見ます。
+6. 基準のファイル（`.github/risk/criteria.md`）のあるリポジトリで PR に push し、20 分のうちに、画面の「最後の判定」が「答えが返りました」になるのを見ます。「答えが返りませんでした」なら、Claude の Routine の実行の一覧で、そのセッションが止まった所を見ます。Issue のラベルは、書き込みの権限のある人が Issue を 1 つ作り、「最近のラベル付け」に「Routine」と出るのを見ます。
 
 合っているかは、`queries/pull-risk.sql` で、`source` が `routine` の行と `claude` の行を分けて比べます。やめるときは、画面で消します。
 
