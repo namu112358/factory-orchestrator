@@ -16,7 +16,7 @@ import {
 } from "./support/console.ts";
 
 const ACTIVITY = "/api/accounts/acme/activity";
-const SECRET = "Acme/secret";
+const HIDDEN = "Acme/hidden";
 const HOUR = 3_600_000;
 const LENGTHS = [6, 24, 168];
 /** 記録の綴りは、台帳の行（REPOSITORY）とも、記録どうしでも違う */
@@ -28,7 +28,7 @@ const clean = () =>
     ...["pull_facts", "runs", "pr_revisions"].map((table) =>
       env.DB.prepare(`DELETE FROM ${table}`),
     ),
-    env.DB.prepare("DELETE FROM repositories WHERE repository = ?").bind(SECRET),
+    env.DB.prepare("DELETE FROM repositories WHERE repository = ?").bind(HIDDEN),
   ]);
 
 beforeAll(prepareConsole);
@@ -67,8 +67,10 @@ type Body = {
   unattended_rate: Rate;
 };
 
+const pathOf = (query: Record<string, string>) =>
+  `${ACTIVITY}?${new URLSearchParams(query).toString()}`;
 const ask = async (code: string, query: Record<string, string>) =>
-  call(`${ACTIVITY}?${new URLSearchParams(query).toString()}`, await signIn(code));
+  call(pathOf(query), await signIn(code));
 const read = async (hours: number) => {
   const response = await ask("code-a", { repository: "acme/APP", hours: String(hours) });
   expect(response.status).toBe(200);
@@ -161,11 +163,11 @@ it("GitHub で見られないリポジトリは、台帳に無いリポジトリ
   await env.DB.prepare(
     "INSERT INTO repositories (repository, mode, settings, updated_at) VALUES (?, 'live', '{}', 0)",
   )
-    .bind(SECRET)
+    .bind(HIDDEN)
     .run();
-  expect((await ask("code-a", { repository: SECRET, hours: "6" })).status).toBe(200);
+  expect((await ask("code-a", { repository: HIDDEN, hours: "6" })).status).toBe(200);
   const answers = await Promise.all(
-    [SECRET, "Acme/missing"].map(async (repository) => {
+    [HIDDEN, "Acme/missing"].map(async (repository) => {
       const response = await ask("code-external", { repository, hours: "6" });
       return [response.status, await response.text()];
     }),
