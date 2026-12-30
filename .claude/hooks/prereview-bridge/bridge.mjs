@@ -201,6 +201,15 @@ function saysDeny(stdout) {
 }
 
 /**
+ * プラグインの期限で打ち切られると、Claude Code は検査の途中でも道具を通すので、その前に断る。
+ * 打ち切りは締め切りの時刻より 1 ミリ秒ほど早いことがあるので、時刻でなく、どちらの期限が効いたかで見る
+ * @param {NodeJS.ErrnoException | undefined} error
+ * @param {boolean} byDeadline フック自身の期限でなく、全体の締め切りが効いていたか
+ */
+const isCutOff = (error, byDeadline) =>
+  error?.code === "ENOBUFS" || (error?.code === "ETIMEDOUT" && byDeadline);
+
+/**
  * @param {{ command: string, timeout?: number }} hook
  * @param {string} raw
  * @param {{ cwd: string, env: Record<string, string | undefined>, until: number, guards: boolean }} place
@@ -220,10 +229,7 @@ function runHook({ command, timeout = DEFAULT_TIMEOUT }, raw, { cwd, env, until,
   // 引き継がせず、受けて書き出す。打ち切ったフックの子が残っても、標準エラーを開いたままにさせないため
   process.stderr.write(stderr);
   if (status === null) process.stderr.write(`prereview-bridge: ${command} が終わらなかった（${error}）\n`);
-  // プラグインの期限で打ち切られると、Claude Code は検査の途中でも道具を通すので、その前に断る。
-  // 打ち切りは締め切りの時刻より 1 ミリ秒ほど早いことがあるので、時刻でなく、どちらの期限が効いたかで見る
-  const cutOff = error?.code === "ENOBUFS" || (error?.code === "ETIMEDOUT" && left <= own);
-  const code = status === DENY || (guards && cutOff) ? DENY : 0;
+  const code = status === DENY || (guards && isCutOff(error, left <= own)) ? DENY : 0;
   return { code, stdout, denied: code === DENY || saysDeny(stdout) };
 }
 
