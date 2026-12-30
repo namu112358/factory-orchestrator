@@ -101,7 +101,10 @@ describe("取った手順が、回を取るコマンド", () => {
       CLAIM_URL: LAUNCH_URL,
       CLAUDE_CODE_SESSION_ID: "session-a",
     });
-    assert.ok(args.includes(LAUNCH_URL));
+    assert.deepEqual(
+      args.filter((arg) => arg.includes("://")),
+      [LAUNCH_URL],
+    );
     assert.ok(args.includes(`X-Factory-Claim-Token: ${TOKEN}`));
     const body = args[args.indexOf("-d") + 1] ?? "";
     assert.deepEqual(parseClaimInput(JSON.parse(body)), {
