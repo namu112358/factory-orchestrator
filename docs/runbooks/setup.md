@@ -139,8 +139,9 @@ Sub issues は、閉じた親の Issue に開いた子が足されたときに�
   - App のトークンを作れないとき（鍵が読めない・App が入っていない）は、理由を Worker のログに出して `GITHUB_READ_TOKEN` に倒します。
   - 読むトークンは、App に入っている権限のうち読むもの（Checks・Contents・Issues・Metadata・Pull requests・Webhooks）だけを、read で頼んで作ります。下の書き込みの権限を App に足しても、読むトークンは読むだけです。
 - GitHub に書くのも、同じ App です。App の Repository permissions の Issues と Pull requests が Read and write なら、オーケストレーターは書くたびに、使い道の権限だけに絞ったインストールのトークンを作って書きます（`src/dispatch/core/write-permissions.ts`）。書き手は `<App の slug>[bot]` になります。
-  - PR のブランチに土台を取り込む（`update-branch`）トークンは、Contents の書き込みも頼みます。App の Contents を Read-only のままにすると、このトークンだけ作れず、`update-branch` は `GITHUB_WRITE_TOKEN` で書きます（Contents の書き込みを App に入れるかは、リポジトリごとに決めます。入れると、App のトークンでブランチに push できるようになります。土台が `.github/workflows/` を変えた後の取り込みは、Workflows の権限が無い App のトークンでは断られる見込みで、実地では確かめていません。断られても `GITHUB_WRITE_TOKEN` には倒れないので、入れるなら Workflows の書き込みも足すかを確かめてからにします）。
-  - App に権限が無い・トークンを作れないときは、理由を Worker のログに出して `GITHUB_WRITE_TOKEN` に倒します。
+  - PR のブランチに土台を取り込む（`update-branch`）トークンは、Contents の書き込みも頼みます。App の Contents を Read-only のままにすると、このトークンを作れず、`update-branch` は `GITHUB_WRITE_TOKEN` で書きます（Contents の書き込みを App に入れるかは、リポジトリごとに決めます。入れると、App のトークンでブランチに push できるようになります。土台が `.github/workflows/` を変えた後の取り込みは、Workflows の権限が無い App のトークンでは断られる見込みで、実地では確かめていません。断られても `GITHUB_WRITE_TOKEN` には倒れないので、入れるなら Workflows の書き込みも足すかを確かめてからにします）。
+  - 非公開のリポジトリの PR を自動で Ready にするにも、App に Contents の書き込みが要る見込みです（読み取りだけでは断られた。GitHub の文書には無い。Issue #1679）。足すと、App のトークンでブランチに push できるようになります。足さなければ、Ready にするトークンは Pull requests の書き込みだけで作ります。公開のリポジトリはそれで Ready になり、非公開のリポジトリでは断られて、人が「Ready for review」を押します。
+  - App に権限が無い・トークンを作れないときは、理由を Worker のログに出して `GITHUB_WRITE_TOKEN` に倒します（Ready にするときは、上のとおり、先に Pull requests の書き込みだけのトークンに倒す）。
   - GitHub に書く資格は、App の 2 つか `GITHUB_WRITE_TOKEN` のどちらかがあれば配れます（どちらも無ければ、配りが止まり、`GET /state` の `missingEnv` の `required` に App の名前が出ます）。配りが見るのは値があるかだけで、App に書き込みの権限があるかは見ません。`GITHUB_WRITE_TOKEN` を外すのは、App の名前で書かれたのを Issue で確かめてからにします（外した後に App で書けないと、書き込みは再試行の末に捨てられます）。外すと、`update-branch` も App で書くので、Contents の書き込みが要ります。
   - 権限を足したら、App を入れたアカウントで、増えた権限を承認します（承認するまで、インストールの権限は前のまま）。
 - 読み書きの App があれば、AI の PR もその App が作ります（App には Pull requests の Read and write と Contents の Read-only が要ります）。`GITHUB_PR_APP_ID` は置きません。秘密鍵は `GITHUB_APP_PRIVATE_KEY` を使います。
