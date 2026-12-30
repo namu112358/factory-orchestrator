@@ -68,7 +68,6 @@ const envOf = (project: string, inThread: string) => ({
   FACTORY_SIGNAL_KEY: "",
   CLAUDE_PROJECT_DIR: project,
   CLAUDE_CODE_PROJECTS_SESSION: inThread,
-  FACTORY_WORKER_URL: "",
 });
 
 const neverAsked = (): never => assert.fail("Worker に聞いた");
