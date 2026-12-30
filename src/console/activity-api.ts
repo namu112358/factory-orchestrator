@@ -9,6 +9,7 @@ import {
 } from "./core/activity.ts";
 import { type ApiAnswer, type PortsEnv, refuse } from "./ports-api.ts";
 import type { Session } from "./session.ts";
+import { spellings } from "./spellings.ts";
 
 /**
  * 期間ごとの自動化の成績（docs/design/console.md の「自動化の成績」）。
@@ -30,14 +31,6 @@ const readFired = (env: PortsEnv, repository: string, { start, step, end }: Span
   )
     .bind(repository, start, step, end, start - REQUESTED_BEFORE_MS)
     .all<FiredPart>();
-
-/** 表にある綴りだけを、主キーの頭を飛び飛びに引いて集める（lower(repository) で絞ると、全部のリポジトリの行を読む） */
-const spellings = (name: string, table: "pull_facts" | "pr_revisions"): string =>
-  `${name}(repository) AS (
-     SELECT MIN(repository) FROM ${table}
-     UNION ALL
-     SELECT (SELECT MIN(t.repository) FROM ${table} t WHERE t.repository > ${name}.repository)
-     FROM ${name} WHERE ${name}.repository IS NOT NULL)`;
 
 /**
  * unattended の数え方は queries/pull-kpi.sql と同じ（一致は test/worker/activity.test.ts が確かめる）。

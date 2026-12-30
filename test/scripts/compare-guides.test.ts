@@ -6,9 +6,6 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 import {
-  answerOf,
-  childEnv,
-  failedAnswer,
   firstState,
   guidesAt,
   jobsOf,
@@ -17,6 +14,7 @@ import {
   readSamples,
   runAll,
 } from "../../scripts/compare-guides.ts";
+import { answerOf, childEnv, failedAnswer } from "../../scripts/guide-trial/claude.ts";
 import { curl, DONE_URL, gh, type State } from "../../scripts/guide-trial/fake-cli.ts";
 import { problemsOf, report, type Run, type Sample } from "../../scripts/guide-trial/judge.ts";
 

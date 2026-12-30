@@ -7,7 +7,7 @@ import type { Session } from "./session.ts";
 import { visible } from "./view.ts";
 
 /**
- * 今の状況（docs/design/console.md）。本体の Worker が毎時置く控え（issue_snapshots）に、その後の見直しの記録（plan_shadow）を重ねる
+ * 「Issue の状況」（docs/design/console.md）。本体の Worker が毎時置く控え（issue_snapshots）に、その後の見直しの記録（plan_shadow）を重ねる
  */
 type Row = {
   repository: string;

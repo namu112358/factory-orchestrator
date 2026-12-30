@@ -3,6 +3,7 @@
  */
 import { isShadow } from "../director/contract.ts";
 import { exceptionReason, type MergeMode } from "../flow/core/change-class.ts";
+import { APPROVAL_CHECK_NAME } from "../flow/core/rules.ts";
 import type { ApprovalCheckRequest } from "../github/core/approval-check.ts";
 import type { Naming } from "../repository/core/naming.ts";
 import { namingOf } from "../repository/naming.ts";
@@ -10,7 +11,6 @@ import { checksApproval, chosenMergeMode } from "../repository/repository.ts";
 import { appGithub, RETRY, Unanswered } from "./app-github.ts";
 import {
   alreadyAnswered,
-  APPROVAL_CHECK_NAME,
   APPROVAL_QUERY,
   approvalCheckRun,
   type ApprovalPull,

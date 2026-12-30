@@ -1,5 +1,5 @@
 /**
- * 「リポジトリ」の画面の Merge Mode（console/src/components/merge-mode-choice.tsx）
+ * 「動かし方と枠」の画面の Merge Mode（console/src/components/merge-mode-choice.tsx）
  */
 import { cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -37,7 +37,7 @@ describe("Merge Mode", () => {
     const fake = adminApi()
       .on(`GET ${PATH}`, answer())
       .on(`PUT ${PATH}`, { changed: true, merge_mode: "hotl" });
-    await openAt("/");
+    await openAt("/settings");
     expect(await pressed("慎重型（HITL）")).toBe("true");
     await userEvent.click(await button("自律型（HOTL）"));
     const dialog = await screen.findByRole("alertdialog");
@@ -59,7 +59,7 @@ describe("Merge Mode", () => {
     const fake = adminApi()
       .on(`GET ${PATH}`, answer({ merge_mode: "hotl" }))
       .on(`PUT ${PATH}`, { error: "読み直してください" }, 409);
-    await openAt("/");
+    await openAt("/settings");
     await userEvent.click(await button("慎重型（HITL）"));
     expect(await screen.findByText("読み直してください")).toBeTruthy();
     expect(screen.queryByRole("alertdialog")).toBeNull();
@@ -69,7 +69,7 @@ describe("Merge Mode", () => {
 
   it("まだ選んでいなければ、慎重型として動くと出す。管理しない人は変えられない", async () => {
     adminApi().on(`GET ${PATH}`, answer({ merge_mode: null }, false));
-    await openAt("/");
+    await openAt("/settings");
     await waitFor(async () =>
       expect((await section()).textContent).toContain("選ぶまで、慎重型として動きます"),
     );

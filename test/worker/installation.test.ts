@@ -194,7 +194,7 @@ describe("App のインストールの出来事と、管理画面の控え", () 
 
   beforeEach(async () => {
     await env.DB.exec(
-      `INSERT INTO console_views (id, account, repositories, admin_repositories, expires_at) VALUES ('v', 'test-owner', '["test-owner/one"]', '["test-owner/one"]', 1), ('v', 'other', '["other/tool"]', '[]', 1)`,
+      `INSERT INTO console_views (id, account, relation, repositories, admin_repositories, expires_at) VALUES ('v', 'test-owner', 'self', '["test-owner/one"]', '["test-owner/one"]', 1), ('v', 'other', 'organization', '["other/tool"]', '[]', 1)`,
     );
   });
   afterEach(async () => {
@@ -209,6 +209,19 @@ describe("App のインストールの出来事と、管理画面の控え", () 
       ["other", ["other/tool"], []],
       ["test-owner", ["test-owner/one", "test-owner/two"], ["test-owner/one", "test-owner/two"]],
     ]);
+  });
+
+  it("コラボレーターの控えと、間柄の分からない前の版の控えには足さない", async () => {
+    await env.DB.exec("DELETE FROM console_views");
+    await env.DB.exec(
+      `INSERT INTO console_views (id, account, relation, repositories, expires_at) VALUES ('helper', 'test-owner', 'collaborator', '["test-owner/one"]', 1)`,
+    );
+    await env.DB.exec(
+      `INSERT INTO console_views (id, account, repositories, expires_at) VALUES ('old', 'test-owner', '["test-owner/one"]', 1)`,
+    );
+    await send("installation_repositories", added("User", "test-owner/two"));
+    const kept = ["test-owner", ["test-owner/one"], []];
+    expect(await views()).toEqual([kept, kept]);
   });
 
   it("組織に入れたときは、だれが見られるか分からないので、控えに足さない", async () => {

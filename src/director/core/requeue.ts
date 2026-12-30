@@ -6,6 +6,7 @@
  * 無ければ、直しの流れも動かないので、人待ち（reopened）にする（Issue #1521）。
  * 門のチェックが付かないまま GATE_MISSING_MS が過ぎた PR（列に入る前に止まる）は、付くまで間隔を延ばしながら頭を替え続ける
  * （Issue #878）。App の側の障害は、いつか直るのを待つしかなく、数回で打ち切ると、直った後も止まったままになるため。
+ * 門のチェックが欠けている間は Ready にしないので、動かし直しは draft でもする。
  */
 import {
   GATE_MISSING_MS,
@@ -14,7 +15,7 @@ import {
   REQUEUE_HOLD_MS,
 } from "../../flow/core/rules.ts";
 import type { Phase } from "../../flow/core/types.ts";
-import type { ObservedPull } from "../../github/core/observe.ts";
+import { gatesMissing, type ObservedPull } from "../../github/core/observe.ts";
 import { type FixRun, queueStuck } from "./reassess.ts";
 
 /**
@@ -38,7 +39,8 @@ type GatesSettled = { type: "gates-settled"; issue: number };
 /** 台帳の updateRequested を変えるもの */
 export type RequeueWrite = BranchUpdate | GatesSettled;
 
-const UNWAIT_GAP_MS = 60_000;
+/** 人待ちを解いた見直しでは立て直せないので、次の見直しまで空ける長さ */
+export const UNWAIT_GAP_MS = 60_000;
 
 type StuckReason = "reopened" | "gate-missing";
 
@@ -142,17 +144,16 @@ const expiring = (input: RequeueInput): boolean =>
 /** 戻す手が無い。落ちた題で、頼む直しがあれば今の直しの流れに任せ、ほかは人待ち（同じ頭で人が解いたものは出し直さない） */
 function stuck(input: RequeueInput, pull: ObservedPull, now: number): RequeueStep | null {
   if (pull.queueFailed && !queueStuck(openedRuns(input), pull)) return null;
-  if (input.actions.some((a) => a.type === "unwait")) {
-    // 解いた時刻がまだ台帳に無いので、期限が切れたと読まれている。台帳に書いた後の見直しで決め直す
-    const nextAt = now + UNWAIT_GAP_MS;
-    return expiring(input) ? { phase: "review-wait", wait: null, nextAt, ledger: [] } : null;
-  }
   if (toldOnHead(input, pull)) return null;
+  if (input.actions.some((a) => a.type === "unwait")) {
+    // 人待ちを解いた見直しでは立て直さない。外の番の期限まで黙って待たないように、すぐ次の見直しで決め直す
+    const nextAt = now + UNWAIT_GAP_MS;
+    const waiting = input.phase === "review-wait";
+    return waiting ? { phase: "review-wait", wait: null, nextAt, ledger: [] } : null;
+  }
   const ledger = [waitAction(input, pull, "reopened")];
   return { phase: "human-wait", wait: "reopened", nextAt: null, ledger };
 }
-
-const gatesMissing = (pull: ObservedPull): boolean => (pull.gateMissing?.length ?? 0) > 0;
 
 /**
  * 門のチェックが欠けたままになる時刻。CI とレビューの最後に終わった時刻（GitHub の時計）から数える。欠けていなければ null
@@ -163,8 +164,9 @@ export function gateMissingDue(pull: ObservedPull): number | null {
   return done.length === 0 ? null : Math.max(...done) + GATE_MISSING_MS;
 }
 
-const openReady = (pull: ObservedPull | null): pull is ObservedPull =>
-  pull !== null && pull.state === "open" && !pull.draft;
+/** draft は、列から外れた扱いをしない。列のテストで落ちた draft は、直しの流れに任せる */
+const movable = (pull: ObservedPull | null): pull is ObservedPull =>
+  pull !== null && pull.state === "open" && !(pull.draft && pull.queueFailed);
 
 /** 門のチェックを待つ人待ちの間も、動かし直しは続ける */
 const gateWaiting = (input: RequeueInput): boolean =>
@@ -179,15 +181,20 @@ const expiredStuck = (input: RequeueInput, pull: ObservedPull): boolean =>
 const steppable = (input: RequeueInput, pull: ObservedPull): boolean =>
   PULL_PHASES.has(input.phase) || gateWaiting(input) || expiredStuck(input, pull);
 
+/** 頭の commit を替えて進めてよい、合格の AI が作った PR か */
+function requeueable(input: RequeueInput, pull: ObservedPull | null): pull is ObservedPull {
+  if (!movable(pull) || !passing(pull)) return false;
+  return ownPull(input, pull) && steppable(input, pull);
+}
+
 /** null は plan が導いたままにする。時刻は引数で受ける */
 export function requeueStep(
   input: RequeueInput,
   pull: ObservedPull | null,
   now: number,
 ): RequeueStep | null {
-  if (!openReady(pull) || !passing(pull) || !ownPull(input, pull)) return null;
-  if (!steppable(input, pull)) return null;
-  if (!pull.queueLeft)
+  if (!requeueable(input, pull)) return null;
+  if (pull.draft || !pull.queueLeft)
     return gatesMissing(pull) ? retryGates(input, pull, now) : settle(input, pull);
   return gateWaiting(input) ? null : requeue(input, pull, now);
 }
@@ -206,6 +213,16 @@ const settle = (input: RequeueInput, pull: ObservedPull): RequeueStep | null =>
 /** tries 回めの動かし直しから、次の動かし直しまでの間隔 */
 export const gateRetryMs = (tries: number): number =>
   Math.min(GATE_MISSING_MS * 2 ** tries, GATE_RETRY_MAX_MS);
+
+/**
+ * 動かし直さない PR（会話で進めたもの）で、欠けた門のチェックを人に知らせる時刻。動かし直す PR が知らせる回と同じ長さだけ待つ
+ */
+export function gateTellDue(pull: ObservedPull): number | null {
+  const due = gateMissingDue(pull);
+  if (due === null) return null;
+  const waits = Array.from({ length: GATE_RETRY_TELL }, (_, i) => gateRetryMs(i + 1));
+  return waits.reduce((at, ms) => at + ms, due);
+}
 
 /** 欠けた門のチェックが付くまで、間隔を倍に延ばしながら（上限つき）頭を替え続ける */
 function retryGates(input: RequeueInput, pull: ObservedPull, now: number): RequeueStep | null {
@@ -254,6 +271,9 @@ function retryNow(
 
 export const isRequeueWrite = (a: { type: string }): a is RequeueWrite =>
   a.type === "update-branch" || a.type === "gates-settled";
+
+/** 門のチェックのために頭を替える頼みか（draft でも書いてよい） */
+export const forGates = (a: BranchUpdate): boolean => a.retry !== undefined;
 
 /** 取り込むものが無く、空の commit で頭を替える頼みか */
 export const pushesEmpty = (a: BranchUpdate): boolean => a.retry?.empty === true;

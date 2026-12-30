@@ -220,7 +220,7 @@ describe("列のテストで落ちた PR に、直しも取り込みも頼み終
     await f.settle();
   }
 
-  /** CI が落ちて動いた直しの回が、push せずに終わり、流し直した CI が通って Ready になる */
+  /** CI が落ちて動いた直しの回が、push せずに終わり、流し直した CI が通る */
   async function fixedWithoutPush({ f, issue }: Work): Promise<void> {
     await implemented(f, issue);
     checks(f, SHA(issue), "failure", "success");
@@ -231,7 +231,6 @@ describe("列のテストで落ちた PR に、直しも取り込みも頼み終
     await f.settle();
     queueChecks({ f, sha: SHA(issue) });
     await later({ f, issue }, MIN);
-    expect(pullOf(f, issue)?.draft).toBe(false);
   }
 
   it("動かし直しの取り込みで頭が替わらず、6 分後に列で落ちた → 最初の見直しで人待ち。知らせは 1 回。頭が替わると解ける", async () => {
@@ -251,6 +250,7 @@ describe("列のテストで落ちた PR に、直しも取り込みも頼み終
     await fixedWithoutPush({ f, issue: 9865 });
     const pull = pullOf(f, 9865);
     if (!pull) throw new Error("PR がありません");
+    expect(pull.draft, "覚えた門が欠けている").toBe(true);
     pull.behindBy = 1;
     // CI は通ったが、門が付かない → 取り込みを頼む。頭は替わらない
     await later({ f, issue: 9865 }, GATE_MISSING_MS);
@@ -260,6 +260,7 @@ describe("列のテストで落ちた PR に、直しも取り込みも頼み終
     // 門がそろって列に入り、頼んだ 6 分後に列のテストで落ちて外れた
     addGates({ f, sha });
     await later({ f, issue: 9865 }, 4 * MIN);
+    expect(pull.draft, "門がそろった").toBe(false);
     expect(told()).toEqual([]);
     vi.setSystemTime(Date.now() + 2 * MIN);
     queueChecks({ f, sha }, FAILED);
@@ -290,6 +291,7 @@ describe("列のテストで落ちた PR に、直しも取り込みも頼み終
     const f = await Factory.create("live");
     await fixedWithoutPush({ f, issue: 9867 });
     const pull = pullOf(f, 9867);
+    expect(pull?.draft).toBe(false);
     queueChecks({ f, sha: SHA(9867) }, FAILED);
     await f.webhook(
       queueCheckRun({ issue: 9867, pr: pull?.number ?? 0, sha: SHA(9867), title: FAILED }),
