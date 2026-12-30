@@ -1,5 +1,5 @@
 /**
- * 管理画面の「今の状況」（console/src/routes/status.tsx）
+ * 管理画面の「Issue の状況」（console/src/routes/status.tsx）
  */
 import { cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -42,7 +42,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("今の状況", () => {
+describe("Issue の状況", () => {
   it("人の番の Issue に、理由と、だれが何をするかを出す", async () => {
     adminApi().on(STATUS, answer());
     await openAt("/status");
@@ -155,14 +155,14 @@ describe("今の状況", () => {
         .on(STATUS, answer({ mode }))
         .on(`GET ${MODES}`, modesAnswer({ repositories: [repository({ mode })] }))
         .on(`PUT ${MODES}`, { ok: true });
-    /** 「リポジトリ」で「shadow」にして、「今の状況」に戻る。戻った後の答えは after が返す */
+    /** 「動かし方と枠」で「shadow」にして、「Issue の状況」に戻る。戻った後の答えは after が返す */
     const switchAndReturn = async (after: () => void) => {
-      await userEvent.click(await screen.findByRole("link", { name: "リポジトリ" }));
+      await userEvent.click(await screen.findByRole("link", { name: "動かし方と枠" }));
       const shadow = await screen.findByRole("button", { name: "shadow" });
       after();
       await userEvent.click(shadow);
       await waitFor(() => expect(shadow.getAttribute("aria-pressed")).toBe("true"));
-      await userEvent.click(screen.getByRole("link", { name: "今の状況" }));
+      await userEvent.click(screen.getByRole("link", { name: "Issue の状況" }));
     };
 
     it("読み直しが遅くても、切り替える前の姿を出さない", async () => {
@@ -178,12 +178,12 @@ describe("今の状況", () => {
       const api = apiIn("paused");
       await openAt("/status");
       expect(await screen.findByText("stop")).toBeTruthy();
-      await userEvent.click(screen.getByRole("link", { name: "リポジトリ" }));
+      await userEvent.click(screen.getByRole("link", { name: "動かし方と枠" }));
       const shadow = await screen.findByRole("button", { name: "shadow" });
       api.expireAccess();
       await userEvent.click(shadow);
       await screen.findByText(/に読み込んだ内容です/u);
-      await userEvent.click(screen.getByRole("link", { name: "今の状況" }));
+      await userEvent.click(screen.getByRole("link", { name: "Issue の状況" }));
       expect(await screen.findByText("stop")).toBeTruthy();
       expect(await screen.findByText(/に読み込んだ内容です/u)).toBeTruthy();
     });
