@@ -51,13 +51,13 @@ const visibleLines = (text) => {
 
 const LINK_WORD = "(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?|refs?)";
 const LINK_LINE = new RegExp(String.raw`^\s*(?:[-*]\s+)?${LINK_WORD}:?\s+#\d`, "iu");
-/** 結ぶ行には数えないが、結ぶつもりで書いたと読める形（番号の箇条書き・太字）。2 つめの Issue を見落とさないために読む */
-const LINK_LIKE = new RegExp(
-  String.raw`^\s*(?:(?:[-*+]|\d+[.)])\s+)*[*_]*${LINK_WORD}[*_:]*\s+\S`,
-  "iu",
-);
-const FULL_REFERENCE =
-  /(?:https:\/\/github\.com\/)?(?<![\w.-])([\w.-]+\/[\w.-]+)(?:#|\/issues\/)(\d+)/giu;
+/**
+ * 結ぶ行に加えて、結ぶつもりで書いたと読める行。行の頭の飾り（箇条書き・チェックボックス・引用・太字）と、言葉の後の区切りを問わない。
+ * 2 つめの Issue を見落とすより、数えすぎて落とすほうが、書いた人が気付ける
+ */
+const LINK_LIKE = new RegExp(String.raw`^(?:[^\p{L}#]|\[x\])*${LINK_WORD}(?![\p{L}\p{N}-])`, "iu");
+const FULL_REFERENCE = /(?<![\w.-])([\w.-]+\/[\w.-]+)(?:#|\/issues\/)(\d+)/gu;
+const CHARACTER_REFERENCE = /&#\d+;/gu;
 
 /** `owner/name#1` と URL を、このリポジトリなら `#1` にし、ほかのリポジトリなら消す */
 const localReferences = (line, repository) =>
@@ -76,7 +76,11 @@ export const linkedIssues = (body, repository = "") => {
   const numbers = lines
     .map((line) => localReferences(line, repository))
     .filter((line) => LINK_LIKE.test(line))
-    .flatMap((line) => [...line.matchAll(/(?<![\w&/])#(\d+)/gu)].map((m) => Number(m[1])));
+    .flatMap((line) =>
+      [...line.replaceAll(CHARACTER_REFERENCE, "").matchAll(/(?<!\w)#(\d+)/gu)].map((m) =>
+        Number(m[1]),
+      ),
+    );
   return [...new Set(numbers)];
 };
 

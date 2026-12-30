@@ -47,6 +47,13 @@ describe("結ぶ行を読む", () => {
       "Closes #1 #2",
       "Closes #1 and #2",
       "Closes #1と#2",
+      "Closes #1/#2",
+      "Closes #1&#2",
+      "Closes #1\nCloses:#2",
+      "Closes #1\n- [x] Closes #2",
+      "Closes #1\n- [ ] Refs #2",
+      "Closes #1\n> Closes #2",
+      "Closes #1\n_Closes_ #2",
       "Closes #1\n1. Closes #2",
       "Closes #1\n**Closes** #2",
       "Closes #1\n**Refs:** #2",
@@ -55,6 +62,7 @@ describe("結ぶ行を読む", () => {
     ])
       assert.deepEqual(linkedIssues(body, "acme/app"), [1, 2], body);
     assert.deepEqual(linkedIssues("Closes #1\nRefs other/repo#2", "acme/app"), [1]);
+    assert.deepEqual(linkedIssues("Closes #1 &#39;\nReference #2\n前は Closes #3"), [1]);
     assert.deepEqual(linkedIssues("Closes acme/app#1", "acme/app"), []);
     assert.deepEqual(linkedIssues("**Closes** #1", "acme/app"), []);
   });
