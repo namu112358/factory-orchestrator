@@ -1,5 +1,5 @@
 /**
- * push の前に手元で突き返された記録（PR のコメント）を、D1 の local_findings に写す。
+ * 手元の記録（PR のコメント）を、D1 の local_findings・local_checks・local_activities に写す。
  */
 import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -127,5 +127,52 @@ describe("手元の指摘を D1 に写す", () => {
       { week, name: "lint", runs: 2, stops: 1, avg_seconds: 30, max_seconds: 39.5, minutes: 1 },
       { week, name: "typecheck", runs: 1, stops: 0, avg_seconds: 10, minutes: 0.2 },
     ]);
+  });
+
+  describe("役とコマンドの種類", () => {
+    const table = (...lines: string[]) =>
+      ["| 種別 | 語 | ID |", "| --- | --- | --- |", ...lines].join("\n");
+    const activities = () =>
+      rows("SELECT repository, pr, clone, kind, id, word FROM local_activities ORDER BY kind, id");
+    const VERIFY = "| agent | verify | a0b1c2 |";
+    const TEST = "| bash | test | toolu_01A |";
+    const GIT = "| bash | git | toolu_02B |";
+    const row = (kind: string, id: string, word: string) => ({
+      repository: "owner/repo",
+      pr: 9101,
+      clone: CLONE,
+      kind,
+      id,
+      word,
+    });
+    const verify = row("agent", "a0b1c2", "verify");
+    const test = row("bash", "toolu_01A", "test");
+
+    it("この表だけのコメントも写し、一覧に無い語と形の合わない ID の行は残さない", async () => {
+      const f = await Factory.create("live");
+      const bad = ["| bash | rm | toolu_03C |", "| bash | test | /home/me/secret |"];
+      expect((await f.webhook(comment([table(VERIFY, TEST, ...bad)]))).status).toBe(200);
+      expect(await activities()).toEqual([verify, test]);
+      expect(await stored()).toEqual([]);
+    });
+
+    it("書き直しや別の PR から同じ ID が届いても重ねず、最初の行を残す", async () => {
+      const f = await Factory.create("live");
+      await f.webhook(comment([table(VERIFY, TEST)]));
+      await f.webhook(comment([table(VERIFY, TEST)], { action: "edited" }));
+      await f.webhook(comment([table(VERIFY, TEST, GIT)], { action: "edited" }));
+      await f.webhook(comment([table(TEST)], { pr: 9102 }));
+      expect(await activities()).toEqual([verify, test, row("bash", "toolu_02B", "git")]);
+    });
+
+    it("書き込みの権限を確かめられない人のコメントは写さない", async () => {
+      vi.spyOn(console, "warn").mockImplementation(() => {});
+      const f = await Factory.create("live");
+      f.github.permissions.set("stranger", "read");
+      f.github.permissionFailures.set("unasked", 403);
+      await f.webhook(comment([table(TEST)], { association: "NONE", login: "stranger" }));
+      await f.webhook(comment([table(TEST)], { association: "NONE", login: "unasked" }));
+      expect(await activities()).toEqual([]);
+    });
   });
 });

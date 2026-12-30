@@ -12,13 +12,13 @@ Worker が外に見せる口（道）と、オーケストレーターから外�
 
 オーケストレーターへ渡す番の出来事の時刻（`at`）は、GitHub で起きた時刻（本文の `updated_at`・`closed_at`・`created_at`・`merged_at`・`completed_at`・`submitted_at`。`src/github/core/github.ts` の `githubEventTime`）です。読めなければ受けた時刻を使います。送り直し・届く順の入れ替わりでも前後が変わらないようにするためです（下の「古い出来事」）。`github_events` などの `received_at` は、受けた時刻のままです。
 
-| 道             | 確かめること                                                                                          | 残す先                                                                                                                                                                            |
-| -------------- | ----------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `POST /github` | `X-Hub-Signature-256`（`GITHUB_WEBHOOK_SECRET` の HMAC-SHA256）。合わなければ 401                     | `github_events`・`tasks`（Issue の出来事だけ）・`local_findings`・`local_checks`（手元の記録のコメントだけ）・`pull_outcomes`（マージした PR のその後。[records.md](records.md)） |
-| `POST /signal` | `X-Factory-Signal-Key: <鍵>`（`SIGNAL_KEY`。無ければ `Authorization: Bearer <鍵>`）。合わなければ 401 | `session_signals`                                                                                                                                                                 |
+| 道             | 確かめること                                                                                          | 残す先                                                                                                                                                                                                |
+| -------------- | ----------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `POST /github` | `X-Hub-Signature-256`（`GITHUB_WEBHOOK_SECRET` の HMAC-SHA256）。合わなければ 401                     | `github_events`・`tasks`（Issue の出来事だけ）・`local_findings`・`local_checks`・`local_activities`（手元の記録のコメントだけ）・`pull_outcomes`（マージした PR のその後。[records.md](records.md)） |
+| `POST /signal` | `X-Factory-Signal-Key: <鍵>`（`SIGNAL_KEY`。無ければ `Authorization: Bearer <鍵>`）。合わなければ 401 | `session_signals`                                                                                                                                                                                     |
 
 - `POST /github` は、`X-GitHub-Delivery`（配送の ID）と `X-GitHub-Event`（出来事の種類）を読みます。同じ配送の ID が 2 回届いたら、2 回めは入れずに 200（`{"stored":false,"duplicate":true}`）を返します。本文は JSON（`application/json`）と form（`payload=`）のどちらも受けます。
-- 番の出来事にも PR・チェック・レビューの事実にもならず、Issue の出来事でもなく、捨てた理由も無い出来事（コメント・チェックの `created`・`in_progress`・`check_suite` など）は、`github_events` に残さず `{ "stored": false, "skipped": true }` を返します（手元の記録のコメントは `local_findings` と `local_checks` に写したうえで、同じ答えを返す。D1 の 1 日の書き込みの上限のため。Issue #271。[docs/design/d1-writes.md](d1-writes.md)）。土台のブランチへの `push`（土台が進んだ合図。Issue #270）も残しませんが、オーケストレーターへは渡します。
+- 番の出来事にも PR・チェック・レビューの事実にもならず、Issue の出来事でもなく、捨てた理由も無い出来事（コメント・チェックの `created`・`in_progress`・`check_suite` など）は、`github_events` に残さず `{ "stored": false, "skipped": true }` を返します（手元の記録のコメントは `local_findings`・`local_checks`・`local_activities` に写したうえで、同じ答えを返す。D1 の 1 日の書き込みの上限のため。Issue #271。[docs/design/d1-writes.md](d1-writes.md)）。土台のブランチへの `push`（土台が進んだ合図。Issue #270）も残しませんが、オーケストレーターへは渡します。
 - `github_events` に残すのは、配送の ID・出来事の種類と action・Issue と PR の番号・ラベルの名前・チェックの名前と結論・レビューの種類・マージされたか・送った人のログイン名・受けた時刻です。
 - `tasks` は、Issue の出来事を受けるたびに、その時点の `type:*`・`risk:*`・`effort:*` のラベルの値を写します（`effort:*` は接頭辞ごと `effort:low` の形で列 `difficulty` に入り、前からの難しさの値と見分ける）。
 - `POST /signal` の本文は、`.claude/hooks/notify.mjs` が送る JSON です。
@@ -44,6 +44,23 @@ Worker が外に見せる口（道）と、オーケストレーターから外�
 - オーケストレーターへ渡せなかったら、受け箱（`director_inbox`）に「渡せていない」（`forwarded_at` が NULL）行を入れて 500 を返します。同じ配送の ID が送り直されたら、重複として 200 を返しつつ、オーケストレーターへ渡し直します。送り直しが来なくても、毎時の Cron（`scheduled`）が、受けた順に渡し直します。オーケストレーターは配送の ID で重複を捨てるので、渡し直しても状態は 2 回変わりません。
 - 毎時の渡し直しは、1 つ渡せなくても止めずに次へ進みます。失敗した行は失敗の回数（`attempts`）と理由（`last_error`）を数え、5 回（`src/d1/core/retry.ts`）続いたら飛ばして印（`skipped_at`）を付けます。100 行ずつ読み進め、1 回に試すのは 1000 行までです（残りは次の回）。
 - 受け口が断ったリクエスト（4xx）は、`rejected_requests`（`migrations/0007_rejections.sql`。口 `otlp-traces` は `0009_rejections_traces.sql`、口 `owner` は `0013_rejections_owner.sql` で足した）に、1 分ごと・口・メソッド・状態・理由（`no-key`・`bad-key`・`bad-signature`・`bad-body`・`bad-type`・`too-large` など。`src/ingest/core/rejection.ts`）・鍵の来方（専用のヘッダ・`Authorization: Bearer`・それ以外・無し）ごとの数として残します。ヘッダ・鍵・本文・クエリ・IP・User-Agent の値は残さず、書き込みに失敗しても応答は変えません。内訳は `queries/rejections.sql` で見ます（テストは `test/worker/rejections.test.ts`）。
+
+### 役とコマンドの種類の記録
+
+サブエージェントが何の役で動いたかと、Bash のコマンドが何をしていたかを、手元の記録のコメントの表（`| 種別 | 語 | ID |`）から `local_activities` に写します（親は Issue #1743）。OpenTelemetry の記録だけでは、自分で定義した役の名前が `custom` に伏せられ、コマンドは `Bash` までしか分からないためです。
+
+- 残すのは一覧の語と ID だけです。コマンドの本文・引数・パス・プロンプトは、書く側のフックも送らず、受け口も一覧に無い語の行と形の合わない ID の行を捨てます。
+- ID は、サブエージェントなら `agent_id`、コマンドなら `tool_use_id` で、`otel_events` の属性と結べます。クラウドで 1 回動かし、フックの値と一致することを確かめました。
+- 行が無いことは `other` と分け、「不明」と読みます。フックの動かない回（#1633）と「一覧に無い」を混ぜると、推測の記録になるためです。レビュー役が区分も答えた回は `review` と数えます。
+- いくつもの作業をつないだコマンドは、`test`・`check`・`deps`・`git` の順で先に当たった 1 語にします。時間の大半を使うのは、ふつう並びの先のものだからです。
+
+選ばなかった案:
+
+- **OpenTelemetry の設定だけにする**: 役の名前は `OTEL_LOG_TOOL_DETAILS=1` が無いと `custom` になり、入れるとコマンドの全文も送られます。設定なしで付く `bash_command_class` は最初のプログラムで分けるので、`pnpm test` と `pnpm run lint` を分けられません。
+- **手順書で、役を `description` の決まった語で伝えさせる**: AI が書く自由な文なので、揺れると `other` になります。
+- **`SubagentStart` のフックで役を取る**: スレッドの中継（`.claude/hooks/prereview-bridge/`）に無く、足すとプラグインの入れ直しが要ります。`SubagentStop` で足ります。
+- **突き返しの記録と同じ手元のファイルに貯める**: `.claude/hooks/findings.mjs` の `findings()` は 1 行壊れると全件を空と読むので、今の記録まで失います。
+- **つないだコマンドに語をいくつも付ける**: 1 回の時間をどちらに数えるかが決まりません。
 
 ## 毎時の突き合わせ
 
