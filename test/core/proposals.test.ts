@@ -37,6 +37,15 @@ describe("方針の案の形", () => {
       assert.equal(read(TEXT.replace(content, "<!-- ここに書く -->\n\n---")), null, "ひな形のまま");
       assert.equal(read(`${TEXT}\n\n### ${title}\n\n別の文`), null, `${title}が 2 つ`);
     }
+    for (const text of [
+      "## 変えてよいこと\n### 含まないこと\nなし\n### 戻し方\n消す",
+      "### 変えてよいこと\n任せる\n## 含まないこと\n### 戻し方\n消す",
+    ]) {
+      assert.equal(read(text), null, "空の節の後に、ほかの題が下の段で続く");
+    }
+    assert.equal(read(TEXT.replace("設定を消す", "<br>")), null, "タグだけの戻し方");
+    const bare = SIGNATURE.replace("---\n", "");
+    assert.equal(read(TEXT.replace("設定を消す", "") + bare), null, "区切り線の無い署名");
     assert.equal(read(TEXT.replace("設定を消す", "") + SIGNATURE), null, "署名だけの戻し方");
     assert.equal(read(TEXT.replace("設定を消す", "### 備考\n\n別の話")), null, "ほかの節の中身");
     assert.equal(read(`\`\`\`text\n${TEXT}\n\`\`\``), null, "囲みの中の例");
