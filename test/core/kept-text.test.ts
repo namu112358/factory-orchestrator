@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import { hasSecretName, keepText, secretValues } from "../../src/dispatch/core/kept-text.ts";
+import { masked } from "../../src/dispatch/core/masked-text.ts";
 
 const keep = (text: string, secrets: string[] = [], limit = 1000) => keepText(text, secrets, limit);
 const NAMED = { dropped: "secret-name" };
@@ -156,6 +157,19 @@ describe("名前の無い文の、伏せる値", () => {
       ["⚠️ xtask-abcdefgh", "⚠ xta***"],
     ] as const)
       assert.deepEqual(keep(text), { text: kept }, text);
+  });
+
+  it("ふつうの語に直に続く値は、語だけを残して伏せる", () => {
+    for (const [text, kept] of [
+      ["⚠️ task-abcghp_abcdefABCDEF", "⚠ task-abc***"],
+      ["⚠️ task-runnerghp_abcdefABCDEF", "⚠ task-runner***"],
+      ["⚠️ right-xsk-abcdefgh", "⚠ right-x***"],
+      ["⚠️ surveyJson.xeyJabcdef.abc", "⚠ surveyJson.x***"],
+      ["⚠️ pnpm-lock.xnpm_abcdefgh と task-runner", "⚠ pnpm-lock.x*** と task-runner"],
+    ] as const) {
+      assert.deepEqual(keep(text), { text: kept }, text);
+      assert.equal(masked(text, []), kept, text);
+    }
   });
 
   it("伏せるものが無ければ、全角の記号と見えない文字を替えない", () => {

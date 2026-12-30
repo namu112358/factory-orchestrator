@@ -71,27 +71,38 @@ const nearMark = (marks: string, at: number, end: number): boolean =>
  * ght・surveyJ などは、値の頭に使われない形か、値の前に付かない語だけを入れる
  */
 const ORDINARY =
-  /(?<![a-z])(?:(?:sub|multi)?task|ask|risk|disk|desk|(?:bit|un)?mask|[a-z]{1,12}ght|pnpm|(?:net|frame)?work|(?:bench|book|water)?mark|fork|dark|(?:survey|journey|money)J)$/iu;
+  /(?<![a-z])(?:(?:sub|multi)?task|risk|disk|desk|(?:bit|un)?mask|[a-z]{1,12}ght|pnpm|(?:net|frame)?work|(?:bench|book|water)?mark|fork|dark|(?:survey|journey|money)J)$/iu;
 const MAX_WORD = 24;
 
-/** 語の途中で見つけた run が、ふつうの語の続きか */
-const isOrdinary = (text: string, run: string, at: number): boolean => {
-  const head = /^(?:eyJ|[a-z]+)/iu.exec(run)?.[0] ?? "";
-  return ORDINARY.test(text.slice(Math.max(0, at - MAX_WORD), at) + head);
-};
-
-/** 見つけた所を伏せ、残りの字の印を保つ。joined: 語の途中でも当てる形なので、ふつうの語の続きなら残す */
-function hide(read: Read, shape: string | RegExp, joined = false): Read {
+/** 見つけた所を伏せ、残りの字の印を保つ */
+function hide(read: Read, shape: string | RegExp): Read {
   let marks = "";
   let from = 0;
   const text = read.text.replaceAll(shape, (run: string, at: number) => {
-    const end = at + run.length;
-    if (joined && !nearMark(read.marks, at, end) && isOrdinary(read.text, run, at)) return run;
     marks += read.marks.slice(from, at) + " ".repeat(HIDDEN.length);
-    from = end;
+    from = at + run.length;
     return HIDDEN;
   });
   return { text, marks: marks + read.marks.slice(from) };
+}
+
+/** 語の途中でも当てる形を伏せる。ふつうの語の続きは語の頭だけを残し、その後ろからまた探す（語に直に続く値を見落とさない） */
+function hideJoined({ text, marks }: Read, shape: RegExp): Read {
+  const search = new RegExp(shape, shape.flags);
+  for (let found = search.exec(text); found !== null; found = search.exec(text)) {
+    const [run] = found;
+    const at = found.index;
+    const end = at + run.length;
+    const word = at + (/^(?:eyJ|[a-z]+)/iu.exec(run)?.[0].length ?? 0);
+    if (!nearMark(marks, at, end) && ORDINARY.test(text.slice(Math.max(0, at - MAX_WORD), word))) {
+      search.lastIndex = word;
+    } else {
+      text = text.slice(0, at) + HIDDEN + text.slice(end);
+      marks = marks.slice(0, at) + " ".repeat(HIDDEN.length) + marks.slice(end);
+      search.lastIndex = at + HIDDEN.length;
+    }
+  }
+  return { text, marks };
 }
 
 /** 環境の秘密の値と、知っている形のトークンだけを伏せる。長い並びまで伏せると、数の入ったファイルの名前も消えて、指示が読めなくなる */
@@ -102,7 +113,7 @@ export function masked(text: string, secrets: readonly string[]): string {
   const known = [...own, ...KNOWN_SHAPES].reduce<Read>((r, shape) => hide(r, shape), read);
   // 語の頭だけで先に伏せると、つながった値が途中で切れて、短い残りが見える
   const shapes = joinable(read.text) === joinable(text) ? [] : JOINED_SHAPES;
-  const joined = shapes.reduce((r, shape) => hide(r, shape, true), known);
+  const joined = shapes.reduce((r, shape) => hideJoined(r, shape), known);
   const safe = WORD_LIKE_SHAPES.reduce((r, shape) => hide(r, shape), joined);
   return safe.text === read.text ? text : safe.text;
 }
