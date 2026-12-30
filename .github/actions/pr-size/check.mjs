@@ -20,6 +20,8 @@ export const HEADING = "これ以上分けられない根拠";
 export const NAMES = ["考えた分け方", "分けない理由"];
 
 const PER_PAGE = 100;
+/** GitHub が返すのは 3000 ファイルまで */
+const MAX_PAGES = 30;
 const GUIDE =
   "https://github.com/namu112358/factory-orchestrator/blob/main/docs/jobs/implement.md#pr-の大きさ";
 
@@ -28,15 +30,18 @@ const GENERATED = [".lock", "-lock.json", "-lock.yaml", ".gen.ts"];
 
 export const isGenerated = (path) => GENERATED.some((end) => path.endsWith(end));
 
-/** 根拠にならない決まり文句の語。これだけでできた文は、無いと数える（「分けられない。移行と…」のように、ほかの語があれば通す） */
+/** 根拠にならない決まり文句の語。これだけでできた文は、無いと数える（「分けられない。移行と…」のように、ほかの語があれば通す）。先に消すので、長い語を前に置く */
 const STOCK =
-  /^(?:特に|とくに|該当|これ以上は?|分けられ|分割でき|なし|無し|ない|無い|無|ありません|ません|不可|です|ため|から|ー|na|none|tbd)*$/u;
+  "これ以上は|これ以上|特には|特に|とくに|該当|同上|不明|分けられ|分割でき|分割|ありません|ません|でした|です|なし|無し|ない|無い|無|不可|ため|ので|から|ー|none|tbd|na".split(
+    "|",
+  );
 /** ひな形の `<どう分けることを考えたか>` のまま */
 const PLACEHOLDER = /^<[^<>]*>$/u;
 
 const isReason = (value) => {
   const words = value.replaceAll(/[^\p{L}\p{N}ー]/gu, "").toLowerCase();
-  return !PLACEHOLDER.test(value.trim()) && !STOCK.test(words);
+  const rest = STOCK.reduce((left, word) => left.replaceAll(word, ""), words);
+  return !PLACEHOLDER.test(value.trim()) && rest !== "";
 };
 
 const isHeading = (line) => {
@@ -46,13 +51,9 @@ const isHeading = (line) => {
 
 /** `名前: 値` の行の値（箇条書き・太字・全角のコロンも読む）。違う行なら空 */
 const valueOf = (line, name) => {
-  const text = line
-    .replaceAll("**", "")
-    .trim()
-    .replace(/^[-*]\s+/u, "");
-  return text.startsWith(name) && /^\s*[:：]/u.test(text.slice(name.length))
-    ? text.slice(name.length).replace(/^\s*[:：]/u, "")
-    : "";
+  const plain = line.replaceAll("**", "").trim();
+  const [label, ...value] = plain.replace(/^[-*]\s+/u, "").split(/[:：]/u);
+  return label.trim() === name ? value.join(":") : "";
 };
 
 /** 根拠の 2 行のうち、中身の無いものの名前 */
@@ -64,16 +65,18 @@ export const missingReasons = (body) => {
 
 /** PR のファイルをすべて。読み切れなければ、少なく数えて通さないように投げる */
 const filesOf = async (pull, read) => {
+  const number = Number(pull.number);
+  const pages = Math.min(Math.ceil(pull.changed_files / PER_PAGE), MAX_PAGES);
   const files = [];
-  for (let page = 1; files.length < pull.changed_files; page += 1) {
-    const found = await read(`pulls/${pull.number}/files?per_page=${PER_PAGE}&page=${page}`);
+  for (let page = 1; page <= pages; page += 1) {
+    const found = await read(`pulls/${number}/files?per_page=${PER_PAGE}&page=${page}`);
     if (found === null) throw new Error("PR のファイルを読めません");
-    if (found.length === 0) {
-      throw new Error(
-        `PR のファイルを読み切れません（${pull.changed_files} 件のうち ${files.length} 件）`,
-      );
-    }
     files.push(...found);
+  }
+  if (files.length < pull.changed_files) {
+    throw new Error(
+      `PR のファイルを読み切れません（${pull.changed_files} 件のうち ${files.length} 件）`,
+    );
   }
   return files;
 };
@@ -89,15 +92,18 @@ const countedLines = async (pull, read) => {
     .reduce((sum, { additions, deletions }) => sum + additions + deletions, 0);
 };
 
+const problemText = (lines, missing) => {
+  const names = missing.map((name) => `「${name}:」`).join("と");
+  return `変更が ${lines} 行あり（lock ファイルと *.gen.ts を除く）、${MAX_LINES} 行を超えていますが、これ以上分けられない根拠の${names}がありません（空・ひな形のまま・「なし」などの決まり文句だけも、無いと数えます）。1 つずつマージできる PR に分けるか、分けられなければ、本文の小見出し \`### ${HEADING}\` の下に、${names}を、行の頭から 1 行ずつ書いてください`;
+};
+
 /** 通れば undefined、通らなければ理由 */
 export const sizeProblem = async (pull, read) => {
   if (isExempt(pull)) return undefined;
   const missing = missingReasons(pull.body ?? "");
   if (missing.length === 0) return undefined;
   const lines = await countedLines(pull, read);
-  if (lines <= MAX_LINES) return undefined;
-  const names = missing.map((name) => `「${name}:」`).join("と");
-  return `変更が ${lines} 行あり（lock ファイルと *.gen.ts を除く）、${MAX_LINES} 行を超えていますが、これ以上分けられない根拠の${names}がありません（空・ひな形のまま・「なし」などの決まり文句だけも、無いと数えます）。1 つずつマージできる PR に分けるか、分けられなければ、本文の小見出し \`### ${HEADING}\` の下に、${names}を、行の頭から 1 行ずつ書いてください`;
+  return lines <= MAX_LINES ? undefined : problemText(lines, missing);
 };
 
 export const run = async (env, fetcher) => {

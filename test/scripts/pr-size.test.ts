@@ -20,12 +20,16 @@ const file = (filename: string, additions: number, deletions = 0) => ({
 });
 type File = ReturnType<typeof file>;
 
-const pullOf = (files: File[], body: string | null = "", login = "someone", ref = "x") => ({
+const PULL = {
   number: 7,
-  user: { login },
-  head: { ref, repo: REPO },
+  user: { login: "someone" },
+  head: { ref: "x", repo: REPO },
   base: { repo: REPO },
-  body,
+  body: "" as string | null,
+};
+const pullOf = (files: File[], changes: Partial<typeof PULL> = {}) => ({
+  ...PULL,
+  ...changes,
   changed_files: files.length,
   additions: files.reduce((sum, { additions }) => sum + additions, 0),
   deletions: files.reduce((sum, { deletions }) => sum + deletions, 0),
@@ -34,10 +38,8 @@ const pageOf = (files: File[], path: string) => {
   const page = Number(/&page=(\d+)$/u.exec(path)?.[1]);
   return files.slice((page - 1) * 100, page * 100);
 };
-const problemOf = (files: File[], body?: string | null, login?: string, ref?: string) =>
-  sizeProblem(pullOf(files, body, login, ref), (path: string) =>
-    Promise.resolve(pageOf(files, path)),
-  );
+const problemOf = (files: File[], changes?: Partial<typeof PULL>) =>
+  sizeProblem(pullOf(files, changes), (path: string) => Promise.resolve(pageOf(files, path)));
 const reasons = (how: string, why: string) =>
   `## スコープ\n\n### ${HEADING}\n\n考えた分け方: ${how}\n分けない理由: ${why}\n\nCloses #1`;
 const GOOD = reasons("表と読み手を分ける", "分けられない。表だけだと読み手が落ちる");
@@ -46,7 +48,7 @@ describe("行数を数える", () => {
   it("400 行は通し、401 行から根拠を求め、行数と足りないものと直し方を言う", async () => {
     assert.equal(await problemOf([file("a.ts", 300, 100)]), undefined);
     assert.match(
-      await problemOf([file("a.ts", 300, 101)], null),
+      await problemOf([file("a.ts", 300, 101)], { body: null }),
       /401 行.*「考えた分け方:」と「分けない理由:」がありません.*PR に分けるか.*### これ以上分けられない根拠/u,
     );
   });
@@ -80,7 +82,7 @@ describe("行数を数える", () => {
 
 describe("根拠を読む", () => {
   it("2 行がそろえば、大きくても通す。箇条書き・太字・全角のコロン・CRLF も読む", async () => {
-    assert.equal(await problemOf([file("a.ts", 9000)], GOOD), undefined);
+    assert.equal(await problemOf([file("a.ts", 9000)], { body: GOOD }), undefined);
     const listed = `### ${HEADING}\r\n- 考えた分け方：画面と API\r\n- 分けない理由：片方では確かめられない\r\n`;
     assert.deepEqual(missingReasons(listed), []);
     const bold = `### ${HEADING}\n**考えた分け方:** 画面と API\n**分けない理由**: 片方では確かめられない`;
@@ -89,12 +91,18 @@ describe("根拠を読む", () => {
 
   it("空・決まり文句・記号・ひな形のままは、無いと数える", () => {
     const stock =
-      "|なし|特になし。|特になし！|とくになし|（なし）|「なし」、|特になしです。|該当なし|無|ー|-|N/A|分けられない。|分けられないためです|これ以上は分けられない|特になし（分けられない）|<ここに書く>";
+      "|なし|特になし。|特になし！|とくになし|（なし）|「なし」、|特になしです。|該当なし|無|ー|-|N/A|分けられない。|分けられないためです|これ以上は分けられない|特になし（分けられない）|分割不可|同上|不明|特にはありません|分けられないので|ありませんでした|<ここに書く>";
     for (const value of stock.split("|")) {
       assert.deepEqual(missingReasons(reasons(value, value)), NAMES, value);
       assert.deepEqual(missingReasons(reasons("層で分ける", value)), ["分けない理由"], value);
     }
     assert.deepEqual(missingReasons(read(".github/pull_request_template.md")), NAMES);
+    for (const value of [
+      "分割不可。移行と読み手が同時に要る",
+      "層: 画面",
+      "同上の表を読む側が落ちる",
+    ])
+      assert.deepEqual(missingReasons(reasons(value, value)), [], value);
   });
 
   it("別の見出しの下・コメントと囲みの中の 2 行は読まない", () => {
@@ -119,8 +127,13 @@ describe("除く PR", () => {
       ["renovate[bot]", "x"],
       ["mergify[bot]", "x"],
     ] as const)
-      assert.equal(await problemOf(files, "", login, ref), undefined, login);
-    assert.match(await problemOf(files, "", "someone", "release-please--x"), /9000 行/u);
+      assert.equal(
+        await problemOf(files, { user: { login }, head: { ref, repo: REPO } }),
+        undefined,
+        login,
+      );
+    const head = { ref: "release-please--x", repo: REPO };
+    assert.match(await problemOf(files, { head }), /9000 行/u);
   });
 });
 
@@ -151,7 +164,7 @@ describe("結果を出す", () => {
     const github = (body: string, filesStatus: number) => (url: string) =>
       Promise.resolve(
         url.endsWith("/pulls/7")
-          ? new Response(JSON.stringify(pullOf(files, body)))
+          ? new Response(JSON.stringify(pullOf(files, { body })))
           : new Response(JSON.stringify(files), { status: filesStatus }),
       );
     assert.match(await run(env, github("", 200)), /401 行/u);
