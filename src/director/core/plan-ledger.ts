@@ -88,6 +88,7 @@ function applyAction(
         endedAt: null,
         madePr: null,
         bodyOnly: a.bodyOnly === true,
+        conflictOnly: a.conflictOnly === true,
       });
       break;
     }

@@ -204,7 +204,7 @@
       "slack": "help",
       "humanRelease": true,
       "unlock": "今の PR が通った、または頭の commit が入ったときと違う",
-      "cause": "PR のチェックが落ちた（変更の要求・土台との衝突を含む）まま、直しの回数が上限（MAX_FIXES）に達し、見直し（reassess）の回数も上限（MAX_REASSESS）に達した",
+      "cause": "PR のチェックが落ちた（変更の要求を含む。土台と衝突しているだけのものは含まない）まま、直しの回数が上限（MAX_FIXES。衝突だけを理由にした直しは数えない）に達し、見直し（reassess）の回数も上限（MAX_REASSESS）に達した",
       "todo": "PR を自分で直して push する（衝突なら土台を merge で取り込む）か、方針を Issue に書き直す。自動で続けるなら state:needs-help を外す"
     },
     {

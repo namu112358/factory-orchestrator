@@ -135,7 +135,7 @@ export type HumanReason = (typeof HUMAN_REASONS)[number];
  * 関門が読むのは issue・turn・waitingSince・passed と work・lane（枠の種類）だけ。ほかの欄は使わない埋め草（core/gate.ts の
  * initialState の値）。時刻は UNIX 時刻のミリ秒。
  * 待ちの順は、waitingSince の古い順（同じなら番号の小さい順）。
- * passed: Approve 待ち（外の番で、PR の頭の commit で両方が通り、Ready にした後）か。Approve 待ちは枠を使わない。
+ * passed: 枠を使わない外の番か。Approve 待ち（PR の頭の commit で両方が通り、Ready にした後）と、次の衝突の直しまで空けている間。
  */
 export type IssueState = {
   issue: number;
