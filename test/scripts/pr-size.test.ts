@@ -79,10 +79,12 @@ describe("行数を数える", () => {
 });
 
 describe("根拠を読む", () => {
-  it("2 行がそろえば、大きくても通す。箇条書き・全角のコロン・CRLF も読む", async () => {
+  it("2 行がそろえば、大きくても通す。箇条書き・太字・全角のコロン・CRLF も読む", async () => {
     assert.equal(await problemOf([file("a.ts", 9000)], GOOD), undefined);
     const listed = `### ${HEADING}\r\n- 考えた分け方：画面と API\r\n- 分けない理由：片方では確かめられない\r\n`;
     assert.deepEqual(missingReasons(listed), []);
+    const bold = `### ${HEADING}\n**考えた分け方:** 画面と API\n**分けない理由**: 片方では確かめられない`;
+    assert.deepEqual(missingReasons(bold), []);
   });
 
   it("空・決まり文句・記号・ひな形のままは、無いと数える", () => {
@@ -92,6 +94,12 @@ describe("根拠を読む", () => {
       "特になし。",
       "分けられない",
       "分けられない。",
+      "特になし！",
+      "とくになし",
+      "特になしです。",
+      "（なし）",
+      "「なし」、",
+      "分けられないため",
       "N/A",
       "-",
       "<ここに書く>",

@@ -28,47 +28,54 @@ const GENERATED = [".lock", "-lock.json", "-lock.yaml", ".gen.ts"];
 
 export const isGenerated = (path) => GENERATED.some((end) => path.endsWith(end));
 
-/** それだけでは根拠にならない文（全体が一致するときだけ。「分けられない。移行と…」のような続きのある文は通す） */
+/** それだけでは根拠にならない文（plain の形で、全体が一致するときだけ。「分けられない。移行と…」のような続きのある文は通す） */
 const STOCK = new Set([
+  "",
   "なし",
   "無し",
-  "無い",
   "ない",
+  "無い",
+  "ありません",
   "特になし",
   "特に無し",
   "特にない",
-  "ありません",
+  "特に無い",
   "特にありません",
   "分けられない",
   "分けられません",
-  "分けられないため",
   "これ以上分けられない",
   "これ以上分けられません",
   "分割できない",
   "分割できません",
   "不可",
-  "n/a",
+  "na",
   "none",
   "tbd",
 ]);
 /** ひな形の `<どう分けることを考えたか>` のまま */
 const PLACEHOLDER = /^<[^<>]*>$/u;
-const HAS_WORD = /[\p{L}\p{N}]/u;
 
-const isReason = (value) => {
-  const text = value.trim();
-  const bare = text.replace(/[。．.]$/u, "").trim();
-  return HAS_WORD.test(bare) && !PLACEHOLDER.test(text) && !STOCK.has(bare.toLowerCase());
-};
+/** 記号・空白と、文末の「です」「ため」の違いで、決まり文句を見落とさないための形 */
+const plain = (text) =>
+  text
+    .replaceAll(/[^\p{L}\p{N}]/gu, "")
+    .toLowerCase()
+    .replace(/^とくに/u, "特に")
+    .replace(/(?:です|ため)$/u, "");
+
+const isReason = (value) => !PLACEHOLDER.test(value.trim()) && !STOCK.has(plain(value));
 
 const isHeading = (line) => {
   const level = levelOf(line);
   return level > 0 && line.slice(level).trim() === HEADING;
 };
 
-/** `名前: 値` の行の値（箇条書きと全角のコロンも読む）。違う行なら空 */
+/** `名前: 値` の行の値（箇条書き・太字・全角のコロンも読む）。違う行なら空 */
 const valueOf = (line, name) => {
-  const text = line.trim().replace(/^[-*]\s+/u, "");
+  const text = line
+    .replaceAll("**", "")
+    .trim()
+    .replace(/^[-*]\s+/u, "");
   return text.startsWith(name) && /^\s*[:：]/u.test(text.slice(name.length))
     ? text.slice(name.length).replace(/^\s*[:：]/u, "")
     : "";
