@@ -65,8 +65,9 @@ export const linkedIssues = (body) => {
  * 結ぶ行に加えて、結ぶつもりで書いたと読める行。行の頭の飾り（箇条書き・チェックボックス・引用・太字）と、言葉の後の区切りを問わない。
  * 2 つめの Issue を見落とすより、数えすぎて落とすほうが、書いた人が気付ける
  */
-const LINK_LIKE =
-  /^(?:[^\p{L}#]|\[x\])*(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?|refs?)(?![\p{L}\p{N}-])/iu;
+const LINK_LIKE = /^[^\p{L}#]*(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?|refs?)(?![\p{L}\p{N}-])/iu;
+/** 付いたチェックボックス。`x` が字なので、飾りとして読む前に空白に替える（LINK_LIKE に混ぜると、CodeQL が遅くなりうる形と読む） */
+const CHECKED_BOX = /\[x\]/giu;
 const FULL_REFERENCE = /(?<![\w.-])([\w.-]+\/[\w.-]+)(?:#|\/issues\/)(\d+)/gu;
 const CHARACTER_REFERENCE = /&#\d+;/gu;
 
@@ -83,7 +84,9 @@ const localReferences = (line, repository) =>
 export const mentionedIssues = (body, repository) => {
   const numbers = visibleLines(body).flatMap((line) => {
     const local = localReferences(line, repository);
-    return LINK_LIKE.test(local) ? numbersIn(local.replaceAll(CHARACTER_REFERENCE, "")) : [];
+    return LINK_LIKE.test(local.replaceAll(CHECKED_BOX, " "))
+      ? numbersIn(local.replaceAll(CHARACTER_REFERENCE, ""))
+      : [];
   });
   return [...new Set(numbers)];
 };
