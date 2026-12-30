@@ -193,6 +193,49 @@ describe("台帳に載った Issue", () => {
   });
 });
 
+describe("待ちの種類", () => {
+  const PAUSED = { mode: "paused", autoRefine: true };
+  const SHADOW = { mode: "shadow", autoRefine: true };
+  const wait = (over: Partial<SnapshotIssue> & { changed?: boolean }, setting = LIVE) =>
+    standingOf({ ...issueOf({ phase: "implement-wait" }), ...over }, setting);
+
+  it("待っている文と同じ理由の種類を返し、重なりの相手は番号でも返す", () => {
+    const cases = [
+      [wait({ blockedBy: 2 }), "blocked", /前提の Issue が 2 件/u],
+      [wait({ overlapWith: [3, 4] }), "overlap", /#3・#4/u],
+      [wait({ linkedHold: 7 }), "person-pull", /人の PR #7/u],
+      [wait({}), "order", /起動の順番/u],
+      [wait({}, PAUSED), "stopped", /止めている/u],
+      [wait({}, SHADOW), "stopped", /「shadow」/u],
+      [wait({ phase: null }, PAUSED), "stopped", /止めている/u],
+      [wait({ changed: true }), "unknown", /次の毎時の一覧で分かる/u],
+      [wait({ phase: null }), "unknown", /まだ見直していない/u],
+    ] as const;
+    for (const [standing, hold, reason] of cases) {
+      assert.equal(standing.place, "waiting");
+      assert.equal(standing.hold, hold);
+      assert.match(standing.reasons[0]!, reason);
+      assert.deepEqual(standing.overlap_with, hold === "overlap" ? [3, 4] : []);
+    }
+  });
+
+  it("前提と重なりの両方があれば、文に出した前提のほうだけを返す", () => {
+    const s = wait({ blockedBy: 1, overlapWith: [3] });
+    assert.match(s.reasons[0]!, /前提の Issue/u);
+    assert.equal(s.hold, "blocked");
+    assert.deepEqual(s.overlap_with, []);
+  });
+
+  it("どの状態と動かし方でも、着手の待ちのときだけ種類が入る", () => {
+    for (const setting of [LIVE, PAUSED, SHADOW]) {
+      for (const phase of [null, ...PHASES]) {
+        const s = wait({ phase, overlapWith: [3] }, setting);
+        assert.equal(s.hold !== null, s.place === "waiting", `${setting.mode} ${phase}`);
+      }
+    }
+  });
+});
+
 describe("必須の検査の動かし直し", () => {
   const retry = { tries: 2, nextAt: 99 };
 

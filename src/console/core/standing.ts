@@ -15,8 +15,19 @@ import type { Phase } from "../../flow/core/types.ts";
  */
 type Place = "person" | "waiting" | "running" | "manual";
 
+/**
+ * 着手の前で待っている理由の種類。画面が文を読んで分けずに済むように、文と別に渡す。
+ * blocked: 前提の Issue・overlap: 触るファイルの重なり・person-pull: 人の PR・order: 起動の順番・
+ * stopped: リポジトリを動かしていない（paused か shadow）・unknown: まだ分からない（次の見直しか一覧で分かる）
+ */
+type Hold = "blocked" | "overlap" | "person-pull" | "order" | "stopped" | "unknown";
+
 type Standing = {
   place: Place;
+  /** place が waiting のときだけ入る */
+  hold: Hold | null;
+  /** hold が overlap のときの、重なりの相手の Issue */
+  overlap_with: readonly number[];
   state: string;
   /** 先頭が、いちばん先に片付けるもの */
   reasons: string[];
@@ -30,6 +41,7 @@ type Standing = {
 type Listed = SnapshotIssue & { changed?: boolean };
 type Setting = { mode: string; autoRefine: boolean };
 type Why = { reason: string; todo: string };
+type HeldWhy = Why & { hold: Hold };
 
 /** 起動しないリポジトリでは、起動できなかった・期限が切れたという人待ちも、起動していないだけのもの */
 const NOT_STARTED: ReadonlySet<string | null> = new Set([
@@ -38,27 +50,33 @@ const NOT_STARTED: ReadonlySet<string | null> = new Set([
   "expired",
 ]);
 
-const PAUSED_WHY: Why = {
+const PAUSED_WHY: HeldWhy = {
+  hold: "stopped",
   reason: "リポジトリを止めている",
   todo: "続けるなら「リポジトリ」の画面で「running」にする",
 };
-const SHADOW_WHY: Why = {
+const SHADOW_WHY: HeldWhy = {
+  hold: "stopped",
   reason: "リポジトリが「shadow」なので、起動も GitHub への書き込みもしない",
   todo: "自動で進めるなら「リポジトリ」の画面で「running」にする",
 };
 
+const NOT_HELD = { hold: null, overlap_with: [] } as const;
+
 const numbers = (issues: readonly number[]): string => issues.map((n) => `#${n}`).join("・");
 
 /** 着手の前で止めているもの（director/core/next-work.ts が決めた答えを読む） */
-function holdOf(issue: SnapshotIssue): Why | null {
+function holdOf(issue: SnapshotIssue): HeldWhy | null {
   if (issue.blockedBy > 0) {
     return {
+      hold: "blocked",
       reason: `前提の Issue が ${issue.blockedBy} 件開いている`,
       todo: "前提の Issue を先に閉じる（閉じると自動で始まる）",
     };
   }
   if (issue.linkedHold !== null) {
     return {
+      hold: "person-pull",
       reason: `人の PR #${issue.linkedHold} が、この Issue を進めている`,
       todo: `PR #${issue.linkedHold} をマージするか閉じる`,
     };
@@ -127,6 +145,7 @@ const manual = (issue: SnapshotIssue, whys: readonly Why[]): Standing => {
   const [first = signalled(issue.labels) ? SIGNALLED : NO_SIGNAL, ...rest] = whys;
   return {
     place: "manual",
+    ...NOT_HELD,
     state: PHASE_NAME["human-driven"],
     reasons: [first.reason, ...rest.map((w) => w.reason)],
     todo: first.todo,
@@ -134,8 +153,10 @@ const manual = (issue: SnapshotIssue, whys: readonly Why[]): Standing => {
   };
 };
 
-const held = (state: string, why: Why, people: string[] = []): Standing => ({
+const held = (state: string, why: HeldWhy, people: string[] = []): Standing => ({
   place: "waiting",
+  hold: why.hold,
+  overlap_with: [],
   state,
   reasons: [why.reason],
   todo: why.todo,
@@ -146,6 +167,7 @@ function humanWait(issue: SnapshotIssue): Standing {
   const def = WAIT_DEF[issue.wait ?? "human"];
   return {
     place: "person",
+    ...NOT_HELD,
     state: def.slack === null ? PHASE_NAME["human-wait"] : SLACK_DEF[def.slack].text,
     reasons: [def.cause],
     todo: def.todo,
@@ -161,6 +183,7 @@ function approveWait(issue: SnapshotIssue): Standing {
   const severe = needsReview(issue.labels);
   return {
     place: "person",
+    ...NOT_HELD,
     state: PHASE_NAME["approve-wait"],
     reasons: [
       severe
@@ -181,20 +204,35 @@ const RUNNING_REASON: Readonly<Partial<Record<Phase, string>>> = {
 
 const running: Read = (_issue, _setting, phase) => ({
   place: "running",
+  ...NOT_HELD,
   state: PHASE_NAME[phase],
   reasons: [RUNNING_REASON[phase] ?? "AI のセッションが作業している"],
   todo: null,
   people: [],
 });
 
-function startReason(issue: Listed): string {
+type Start = { hold: Hold; overlap_with: readonly number[]; reason: string };
+
+function startOf(issue: Listed): Start {
   if (issue.overlapWith.length > 0) {
-    return `同じファイルに触る ${numbers(issue.overlapWith)} が終わるのを待っている`;
+    return {
+      hold: "overlap",
+      overlap_with: issue.overlapWith,
+      reason: `同じファイルに触る ${numbers(issue.overlapWith)} が終わるのを待っている`,
+    };
   }
   if (issue.changed === true) {
-    return "着手を待っている（順番か、前提か、触るファイルの重なり。次の毎時の一覧で分かる）";
+    return {
+      hold: "unknown",
+      overlap_with: [],
+      reason: "着手を待っている（順番か、前提か、触るファイルの重なり。次の毎時の一覧で分かる）",
+    };
   }
-  return "起動の順番を待っている（同時に動かす数か、起動の回数か、自動で拾う 1 日の数の上限）";
+  return {
+    hold: "order",
+    overlap_with: [],
+    reason: "起動の順番を待っている（同時に動かす数か、起動の回数か、自動で拾う 1 日の数の上限）",
+  };
 }
 
 function startWait(issue: Listed, setting: Setting, phase: Phase): Standing {
@@ -203,7 +241,8 @@ function startWait(issue: Listed, setting: Setting, phase: Phase): Standing {
   const state = PHASE_NAME[phase];
   const hold = holdOf(issue);
   if (hold !== null) return held(state, hold, issue.people);
-  return { place: "waiting", state, reasons: [startReason(issue)], todo: null, people: [] };
+  const { reason, ...start } = startOf(issue);
+  return { place: "waiting", ...start, state, reasons: [reason], todo: null, people: [] };
 }
 
 /** 会話の AI が付けた印（docs/jobs/record.md）。人が進める印も付いていれば、そちらを見せる */
@@ -212,6 +251,7 @@ const inSession = ({ labels }: SnapshotIssue): boolean =>
 
 const SESSION: Standing = {
   place: "running",
+  ...NOT_HELD,
   state: "会話の AI が作業中",
   reasons: [`会話で進めている印（${LABELS.working}）が付いている`],
   todo: null,
@@ -227,6 +267,8 @@ function unpicked(issue: Listed, setting: Setting): Standing {
     if (setting.mode === "paused") return held("見直しの待ち", PAUSED_WHY);
     return {
       place: "waiting",
+      hold: "unknown",
+      overlap_with: [],
       state: "見直しの待ち",
       reasons: ["まだ見直していない（毎時の見直しで拾う）"],
       todo: null,
@@ -285,6 +327,7 @@ function retrying(issue: Listed, standing: Standing, { tries }: GateRetry): Stan
   }
   return {
     place: "running",
+    ...NOT_HELD,
     state: "必須の検査を動かし直している",
     reasons: [reason],
     todo: null,
