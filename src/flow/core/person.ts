@@ -22,8 +22,11 @@ export type People = {
   at?: number;
 };
 
-/** 仕組みが担当者に入れた人と、書き始めた時刻 */
-export type Placed = { login: string; at: number };
+/**
+ * 仕組みが担当者に入れた人と、書き始めた時刻。goneAt: 担当者から外れた時刻（付けた・外したの出来事は同じ秒に起き、順が入れ替わって
+ * 届くので、その時刻までの出来事では、まだ仕組みの入れた人と読む）
+ */
+export type Placed = { login: string; at: number; goneAt?: number };
 
 /** markedAt は GitHub で起きた時刻 */
 export type OwnerRecord = {
@@ -69,6 +72,10 @@ const at = (v: unknown, ...keys: string[]): unknown =>
 
 /** 整えの札は、実装してよいという許しではないので数えない */
 export const isMark = (name: unknown): boolean => name === LABELS.implement;
+
+/** 今も担当者にいるはずの控え */
+export const placedNow = (placed: OwnerRecord["placed"]): readonly Placed[] =>
+  (placed ?? []).filter((p) => p.goneAt === undefined);
 
 const isPlaced = (placed: OwnerRecord["placed"], name: string): boolean =>
   (placed ?? []).some((p) => loginKey(p.login) === loginKey(name));
@@ -123,30 +130,42 @@ const newerMark = (record: OwnerRecord, time: number): boolean =>
 const OWN_WRITE_MS = 3 * 60_000;
 
 /**
- * 控えのうち、この出来事の後も残すもの。人のアカウントのトークンで書くこともあるので、送り手の名前では自分の書き込みを
- * 見分けられず、書いた時刻に近い出来事を自分のものとする。外した出来事で消すのは、人がすぐ入れ直したときに見分けるため
+ * 人のアカウントのトークンで書くこともあるので、送り手の名前では自分の書き込みを見分けられず、書いた時刻に近い出来事を自分の
+ * ものとする
  */
+const ownWrite = (p: Placed, sender: string | null, time: number): boolean =>
+  sender === null || time - p.at <= OWN_WRITE_MS;
+
+/** 担当者を付けた・外した出来事の後の、その人の控え。人が入れ直したら null */
+function changed(p: Placed, added: boolean, sender: string | null, time: number): Placed | null {
+  if (added) return ownWrite(p, sender, time) ? p : null;
+  return time < p.at ? p : { ...p, goneAt: time };
+}
+
+/** この出来事の後も残す控え */
 function placedAfter(
   placed: readonly Placed[],
   { change, sender }: People,
   time: number,
 ): readonly Placed[] {
-  if (change === undefined) return placed;
-  return placed.filter((p) => {
-    if (loginKey(p.login) !== loginKey(change.login)) return true;
-    return change.added ? sender === null || time - p.at <= OWN_WRITE_MS : time < p.at;
-  });
+  const kept = placed.filter((p) => p.goneAt === undefined || time <= p.goneAt);
+  if (change === undefined) return kept;
+  return kept
+    .map((p) =>
+      loginKey(p.login) === loginKey(change.login) ? changed(p, change.added, sender, time) : p,
+    )
+    .filter((p) => p !== null);
 }
 
 /**
- * 担当者のうち、回の持ち主にする人。札を付けた人を仕組みが入れていれば、その人にする（付け替えで前の人を外す前は 2 人いて、
- * 付けた・外したの出来事は同じ秒に起きるので、順が入れ替わって届くと、前の人の残る一覧が後に来る）
+ * 担当者のうち、回の持ち主にする人。付け替えで前の人を外す前は、仕組みの入れた人が 2 人いるので、札を付けた人にする。
+ * 人が入れた担当者が混じれば、人の 1 人めにする
  */
 function leadOf(people: People, { markedBy, placed }: OwnerRecord): string | null {
-  const humans = people.assignees === undefined ? [people.assignee] : humansOf(people.assignees);
-  const swapped =
-    markedBy !== null && isPlaced(placed, markedBy) && listed(humansOf(humans), markedBy);
-  return swapped ? markedBy : (humans[0] ?? null);
+  const humans = humansOf(people.assignees ?? [people.assignee]);
+  const swapping =
+    markedBy !== null && listed(humans, markedBy) && humans.every((l) => isPlaced(placed, l));
+  return swapping ? markedBy : (humans[0] ?? null);
 }
 
 /**
@@ -205,5 +224,5 @@ export function handoffOf(
   if (!people.mark || sender === null || assignees === undefined) return null;
   if (!newerMark(record, time) || listed(assignees, sender)) return null;
   if (ownMarkAt !== null && Math.abs(time - ownMarkAt) <= OWN_WRITE_MS) return null;
-  return replaceable(assignees, record.placed) ? sender : null;
+  return replaceable(assignees, placedNow(record.placed)) ? sender : null;
 }

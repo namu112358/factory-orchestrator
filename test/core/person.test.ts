@@ -11,6 +11,7 @@ import {
   noteOwner,
   ownerOf,
   peopleOf,
+  placedNow,
   type People,
 } from "../../src/flow/core/person.ts";
 
@@ -125,12 +126,27 @@ describe("ownerOf・noteOwner（持ち主の決め方）", () => {
     assert.deepEqual(ownerOf(r), { login: "dev-d", source: "assignee" }, "人の 1 人め");
   });
 
-  it("付け替えの途中で前の担当者が残っていても、仕組みが入れた、札を付けた人を持ち主にする", () => {
-    const record = { ...EMPTY_OWNER, markedBy: "dev-a", markedAt: T };
-    const both = people({ assignees: ["dev-c", "Dev-A"] });
+  it("付け替えの途中は、付けた・外したの順が入れ替わって届いても、札を付けた人を持ち主にする", () => {
+    const placed = ["dev-c", "dev-a"].map((name) => ({ login: name, at: T }));
+    const record = { ...EMPTY_OWNER, markedBy: "dev-a", markedAt: T, placed };
+    const added = people({
+      assignees: ["dev-c", "Dev-A"],
+      change: { login: "dev-a", added: true },
+    });
+    assert.equal(ownerOf(noteOwner(record, added, T))?.login, "dev-a");
+    const gone = people({ assignees: ["dev-a"], change: { login: "dev-c", added: false } });
+    const late = noteOwner(noteOwner(record, gone, T), added, T);
+    assert.equal(ownerOf(late)?.login, "dev-a");
+  });
+
+  it("付け替えの後に人が担当者を足したら、人の 1 人めを持ち主にする", () => {
     const placed = [{ login: "dev-a", at: T }];
-    assert.equal(ownerOf(noteOwner({ ...record, placed }, both, T))?.login, "dev-a");
-    assert.equal(ownerOf(noteOwner(record, both, T))?.login, "dev-c", "人が並べた担当者");
+    const record = { ...EMPTY_OWNER, markedBy: "dev-a", markedAt: T, placed };
+    for (const time of [T + MIN, T + 60 * MIN]) {
+      const change = { login: "dev-d", added: true };
+      const r = noteOwner(record, people({ assignees: ["dev-d", "dev-a"], change }), time);
+      assert.equal(ownerOf(r)?.login, "dev-d");
+    }
   });
 
   it("控える前の版が書いた行は、次の出来事まで、札を付けた人を先にする", () => {
@@ -176,10 +192,14 @@ describe("noteOwner（仕組みが入れた担当者の控え）", () => {
     assert.equal(left({ change: { login: "dev-x", added: true } }, T + 60 * MIN), 1, "ほかの人");
   });
 
-  it("外したら消す。控える前に外した出来事が遅れて届いても消さない", () => {
-    assert.equal(left(removed, T), 0);
-    assert.equal(left(removed, T - 1), 1);
-    assert.equal(left({}, T + 60 * MIN), 1, "担当者の出来事でない");
+  it("外したら控えは効かない。控える前に外した出来事が遅れて届いても残す", () => {
+    const now = (o: Partial<People>, time: number) =>
+      placedNow(noteOwner(record, people(o), time).placed).length;
+    assert.equal(now(removed, T), 0);
+    assert.equal(now(removed, T - 1), 1);
+    assert.equal(now({}, T + 60 * MIN), 1, "担当者の出来事でない");
+    const back = noteOwner(noteOwner(record, people(removed), T), people(added), T + MIN);
+    assert.deepEqual(back.placed, [], "すぐ入れ直した");
   });
 });
 

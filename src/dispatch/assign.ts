@@ -115,7 +115,7 @@ export async function placeAssignee(
   const director = directorOf(env);
   await director.placeAssignee(issue.issue_number, login, true);
   const stopped = await addAssignee(call, issue, login);
-  if (stopped?.reason === "not-assignable")
+  if (stopped !== null && stopped.verdict.kind !== "retry")
     await director.placeAssignee(issue.issue_number, login, false);
   return stopped;
 }

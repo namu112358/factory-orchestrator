@@ -6,6 +6,7 @@ import {
   loginKey,
   noteOwner,
   ownerOf as runOwnerOf,
+  placedNow,
   type OwnerRecord,
   type People,
   type Placed,
@@ -157,7 +158,7 @@ export class OwnerStore {
     return {
       marker: record?.markedBy ?? null,
       runOwner: this.runOwner(issue),
-      placed: record?.placed ?? [],
+      placed: placedNow(record?.placed ?? null),
     };
   }
 
