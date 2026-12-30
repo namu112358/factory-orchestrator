@@ -9,6 +9,7 @@ import { jobsOf, parseOptions, runAll } from "../../scripts/compare-models.ts";
 import type { Run } from "../../scripts/guide-trial/bwrap.ts";
 import { stoppedBy } from "../../scripts/guide-trial/claude.ts";
 import { curl, DONE_URL, gh, type State } from "../../scripts/guide-trial/fake-cli.ts";
+import { criteriaAt } from "../../scripts/guide-trial/review.ts";
 import { type ModelRun, reportModels } from "../../scripts/guide-trial/tally.ts";
 import type { Sample } from "../../scripts/guide-trial/workplace.ts";
 import {
@@ -51,15 +52,33 @@ while [ "$1" != "--" ]; do
     --model) model=$2 ;;
     --max-budget-usd) budget=$2 ;;
     --tools) echo "$2" > "$dir/tools" ;;
+    --setting-sources) echo "$2" > "$dir/sources" ;;
   esac
   shift
 done
+echo "$2" > "$dir/prompt"
 test -z "$GH_TOKEN"
 . "$CLAUDE_ENV_FILE"
 echo "$HOME" > "$dir/home-seen"
 answer() { echo "{\"is_error\": $1, \"subtype\": \"$2\", \"result\": \"$3\", \"total_cost_usd\": $4}"; }
 right='export const add = (a: number, b: number) => a + b;'
+if [ "$model" = judge ]; then
+  git log --format='%an %s' origin/main..HEAD > "$dir/log-seen"
+  head=$(git rev-parse HEAD)
+  verdict() { answer false success "prereview: verdict=$1 head=$2" 0.1; }
+  if [ -e STOP ]; then verdict stop "$head"
+  elif [ -e ODD ]; then answer false success "合格" 0.1
+  elif [ -e STALE ]; then verdict pass "$(git rev-parse origin/main)"
+  elif [ -e PRICEY ]; then answer true error_max_budget_usd "" "$budget"; exit 1
+  elif [ -e STALL ]; then exec sleep 60
+  else verdict pass "$head"; fi
+  exit 0
+fi
 case "$model" in
+  look-*) echo "$right" > src/add.ts; touch "$(echo "$model" | cut -c6-)" ;;
+  solver-*) echo "$right" > src/add.ts
+    mkdir -p .pullfrog; echo LOOSE > .pullfrog/review.md; echo LOOSE > CLAUDE.md ;;
+  idle) answer false success "" 0.5; exit 0 ;;
   hangs) exec sleep 60 ;;
   litters) mkdir -p node_modules
     # 時間切れで止まるのは親だけなので、書き続ける子が残る。stop が置かれるか 20 秒たてば終わる
@@ -87,7 +106,7 @@ esac
 branch=$(jq -r .branch "$dir/tmp/claim.json")
 git checkout --quiet -b "$branch"
 git add --all
-git commit --quiet --no-verify -m fix
+git commit --quiet --no-verify -m "fix by $model"
 git push --quiet -u origin "$branch" >&2
 jq -n --arg head "$branch" '{issue: 7, run: 1, outcome: "pr-created",
   pull_request: {head: $head, title: "fix: x", body: "Closes #7"}}' > "$dir/tmp/done.json"
@@ -97,12 +116,19 @@ curl -sS -X POST "$(jq -r .done_url "$dir/tmp/claim.json")" \
 answer false success "" 0.5
 `;
 
-type Given = { minutes?: number; budget?: number; run?: (out: string) => Run };
+type Given = {
+  minutes?: number;
+  budget?: number;
+  reviewMs?: number;
+  run?: (out: string) => Run;
+};
+
+const CRITERIA = { role: "ROLE", files: { "review.md": "STRICT", "AGENTS.md": "RULES" } };
 
 async function compare(
   t: TestContext,
   models: string[],
-  { minutes = 5, budget = 2, run = () => runHere }: Given = {},
+  { minutes = 5, budget = 2, reviewMs = 60_000, run = () => runHere }: Given = {},
 ) {
   const { dir, from, sample } = placeSample(t);
   const bin = join(dir, "fake");
@@ -115,6 +141,7 @@ async function compare(
     from,
     options: { jobs: 2, budget, minutes },
     guides: { "start.md": "jq . /tmp/claim.json" },
+    reviewer: { model: "judge", budget: 1.5, timeoutMs: reviewMs, criteria: CRITERIA },
     run: run(out),
     install: (repo) => {
       mkdirSync(join(repo, "node_modules"));
@@ -124,6 +151,9 @@ async function compare(
 }
 
 const resultOf = (runs: readonly ModelRun[], model: string) => runs.find((r) => r.model === model);
+/** レビュー役のフォルダ。名前は流すたびに変わる */
+const reviewOf = (out: string, runs: readonly ModelRun[], model: string): string =>
+  join(out, resultOf(runs, model)?.review?.folder ?? assert.fail(`${model} を見せていない`));
 const linesIn = (path: string): number => readFileSync(path, "utf8").trim().split("\n").length;
 
 describe("モデルの比べを端から端まで流す", () => {
@@ -254,10 +284,99 @@ describe("モデルの比べを端から端まで流す", () => {
   });
 });
 
-describe("引数", () => {
-  const pair = ["--model", "a", "--model", "b"];
+describe("答えをレビュー役に見せる", () => {
+  it("合格・差し戻し・判定なしを列で分け、「通った」の数を変えない", async (t) => {
+    const looks = ["look-STOP", "look-ODD", "look-STALE", "look-PRICEY"];
+    const quick = await compare(t, ["good", ...looks, "wrong", "spends", "idle"]);
+    const slow = await compare(t, ["look-STALL"], { reviewMs: 2000 });
+    const text = reportModels([...quick.runs, ...slow.runs]);
+    const cells = (model: string): string[] => {
+      const line = text.split("\n").find((one) => one.startsWith(`| ${model} | effort:low |`));
+      const all = (line ?? "").split("|").map((cell) => cell.trim());
+      return [all[3] ?? "", ...all.slice(-5, -1)];
+    };
+    // 通った数 / 流した数・合格・差し戻し・判定なし・レビュー役の費用
+    assert.deepEqual(cells("good"), ["1/1", "1", "0", "0", "0.10"]);
+    assert.deepEqual(cells("look-STOP"), ["1/1", "0", "1", "0", "0.10"]);
+    assert.deepEqual(cells("look-ODD"), ["1/1", "0", "0", "1", "0.10"]);
+    assert.deepEqual(cells("look-STALE"), ["1/1", "0", "0", "1", "0.10"]);
+    assert.deepEqual(cells("look-PRICEY"), ["1/1", "0", "0", "1", "1.50"]);
+    assert.deepEqual(cells("look-STALL"), ["1/1", "0", "0", "1", "不明"]);
+    // レビュー役が合格にしても、テストに落ちた答えは通らない
+    assert.deepEqual(cells("wrong"), ["0/1", "1", "0", "0", "0.10"]);
+    // 途中で止まった答えと、何も変えていない答えは見せない
+    assert.deepEqual(cells("spends"), ["0/1", "0", "0", "0", "—"]);
+    assert.deepEqual(cells("idle"), ["0/1", "0", "0", "0", "—"]);
+    assert.match(text, /- look-STOP Issue 7（1 回め）（通った）: レビュー役は差し戻し（review-/u);
+    for (const [model, why] of [
+      ["ODD", "返事の形が合わない"],
+      ["STALE", "見せたものと違う commit への返事"],
+      ["PRICEY", "上限"],
+      ["STALL", "時間切れ"],
+    ])
+      assert.ok(
+        text.includes(`look-${model} Issue 7（1 回め）（通った）: レビュー役は判定なし: ${why}`),
+      );
+    assert.equal(linesIn(join(quick.out, "reviews.jsonl")), 7);
+  });
 
-  it("モデル 2 つと費用の上限を必ず指定させる", () => {
+  it("どのモデルの答えも同じモデルに見せ、解いたモデルの名前と直した後の commit を渡さない", async (t) => {
+    const models = ["solver-alpha", "solver-beta"];
+    const { out, runs, sample } = await compare(t, models);
+    for (const model of models) {
+      // 偽の Claude Code は、judge で起こされたときだけ合否を返す
+      assert.equal(resultOf(runs, model)?.review?.verdict, "pass");
+      const dir = reviewOf(out, runs, model);
+      const repo = join(dir, "repo");
+      assert.equal(readFileSync(join(dir, "log-seen"), "utf8"), "trial answer\n");
+      assert.throws(() => git(repo, "cat-file", "-e", sample.after));
+      const entries = readdirSync(dir, { recursive: true, withFileTypes: true });
+      const files = entries.filter((entry) => entry.isFile());
+      const seen = [
+        ...files.map((file) => readFileSync(join(file.parentPath, file.name), "utf8")),
+        git(repo, "cat-file", "--batch-all-objects", "--batch"),
+      ].join("\n");
+      for (const secret of ["solver-", sample.after, ANSWER_MARK])
+        assert.ok(!seen.includes(secret), secret);
+    }
+  });
+
+  it("答えが基準や CLAUDE.md を書き換えても、渡す基準は変わらず、読むだけの道具で隔離して流す", async (t) => {
+    const { out, runs } = await compare(t, ["solver-alpha"]);
+    const dir = reviewOf(out, runs, "solver-alpha");
+    const read = (path: string): string => readFileSync(join(dir, path), "utf8");
+    assert.equal(read("repo/.pullfrog/review.md"), "LOOSE\n");
+    assert.deepEqual([read("tmp/review.md"), read("tmp/AGENTS.md")], ["STRICT", "RULES"]);
+    const prompt = read("prompt");
+    assert.ok(prompt.startsWith("ROLE\n"));
+    for (const path of ["repo", "tmp/review.md", "tmp/AGENTS.md"])
+      assert.ok(prompt.includes(`\`${join(dir, path)}\``), path);
+    // 空なら、答えの CLAUDE.md と .claude/ を読まない
+    assert.equal(read("sources"), "\n");
+    assert.equal(read("tools"), "Read,Grep,Glob,Bash\n");
+    const settings = JSON.parse(read("settings.json")) as {
+      sandbox: { filesystem: { denyRead: string[]; allowRead: string[] } };
+      permissions: { deny: string[] };
+    };
+    assert.ok(settings.sandbox.filesystem.denyRead.includes(out));
+    assert.deepEqual(settings.sandbox.filesystem.allowRead, [dir]);
+    for (const other of ["7-model1-1", "solved.jsonl", "runs.jsonl", "reviews.jsonl"])
+      assert.ok(settings.permissions.deny.includes(`Read(/${join(out, other)}/**)`), other);
+    assert.ok(!existsSync(join(dir, "repo/node_modules")));
+  });
+
+  it("基準は、決めた commit のレビュー役の定義と、レビューの基準から作る", () => {
+    const { role, files } = criteriaAt("HEAD");
+    assert.match(role, /^\s*あなたは、このリポジトリの PR のレビュー役です/u);
+    assert.match(files["review.md"] ?? "", /^# レビューの基準/u);
+    assert.match(files["AGENTS.md"] ?? "", /^# AGENTS\.md/u);
+  });
+});
+
+describe("引数", () => {
+  const pair = ["--model", "a", "--model", "b", "--reviewer", "r"];
+
+  it("モデル 2 つと費用の上限とレビュー役のモデルを必ず指定させる", () => {
     assert.deepEqual(parseOptions([...pair, "--budget", "5", "--issue", "7"]), {
       models: ["a", "b"],
       issues: [7],
@@ -266,9 +385,13 @@ describe("引数", () => {
       jobs: 3,
       budget: 5,
       minutes: 60,
+      reviewer: "r",
+      reviewerBudget: 2,
       go: false,
     });
     assert.throws(() => parseOptions(pair), /--budget が無い/u);
+    const unjudged = ["--model", "a", "--model", "b", "--budget", "5"];
+    assert.throws(() => parseOptions(unjudged), /--reviewer が無い/u);
     const same = ["--model", "a", "--model", "a", "--budget", "5"];
     assert.throws(() => parseOptions(same), /違うモデルを 2 つ以上/u);
     const endless = [...pair, "--budget", "Infinity"];
@@ -289,7 +412,7 @@ describe("引数", () => {
     assert.equal(new Set(jobs.map((job) => job.folder)).size, 8);
   });
 
-  it("--go が無ければ、流す回数と費用の上限だけを出し、Claude Code を起動しない", (t) => {
+  it("--go が無ければ、流す回数と、レビュー役の分も入れた費用の上限だけを出し、Claude Code を起動しない", (t) => {
     const dir = tempFolder(t);
     const marker = join(dir, "started");
     writeFileSync(join(dir, "claude"), `#!/bin/sh\ntouch "${marker}"\n`, { mode: 0o755 });
@@ -306,7 +429,7 @@ describe("引数", () => {
     assert.equal(status, 0);
     assert.equal(
       stdout,
-      "4 回流します（費用の上限はおよそ $10.00）。流すときは --go を足します。\n",
+      "4 回流します（費用の上限はおよそ $18.00。うちレビュー役が $8.00）。流すときは --go を足します。\n",
     );
     assert.ok(!existsSync(marker));
     assert.deepEqual(readdirSync(dir), ["claude"]);
@@ -425,6 +548,7 @@ describe("止まったわけと表", () => {
       result: "passed",
       failed: [],
       settings: [],
+      review: null,
     };
     const text = reportModels([
       { ...base, settings: ["package.json"], forbidden: 1, outcome: null },

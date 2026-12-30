@@ -31,9 +31,20 @@ type Ask = {
   timeoutMs: number;
   /** 通すもののほかに足す環境変数 */
   env?: Readonly<Record<string, string>>;
+  /** 使わせる道具 */
+  tools?: string;
+  /** 設定・CLAUDE.md・`.claude/` を読む所（空なら、作業フォルダのものも読まない） */
+  settingSources?: string;
 };
 
-const claudeArgs = ({ dir, prompt, model, budget }: Ask): string[] => [
+const claudeArgs = ({
+  dir,
+  prompt,
+  model,
+  budget,
+  tools = "Bash,Read,Grep,Glob,Write,Edit",
+  settingSources = "project",
+}: Ask): string[] => [
   "--print",
   "--output-format",
   "json",
@@ -44,9 +55,9 @@ const claudeArgs = ({ dir, prompt, model, budget }: Ask): string[] => [
   "--permission-mode",
   "dontAsk",
   "--tools",
-  "Bash,Read,Grep,Glob,Write,Edit",
+  tools,
   "--setting-sources",
-  "project",
+  settingSources,
   "--strict-mcp-config",
   "--no-session-persistence",
   "--settings",
@@ -112,11 +123,22 @@ function knownCost(stdout?: string): number | null {
   return typeof cost === "number" ? cost : null;
 }
 
+/** 最後の返事の文 */
+function textIn(stdout?: string): string | null {
+  const text = resultIn(stdout)?.["result"];
+  return typeof text === "string" ? text : null;
+}
+
+export type Asked = {
+  answer: Answer;
+  stopped: Stopped | null;
+  cost: number | null;
+  text: string | null;
+};
+
 const execFileAsync = promisify(execFile);
 
-export async function askClaude(
-  ask: Ask,
-): Promise<{ answer: Answer; stopped: Stopped | null; cost: number | null }> {
+export async function askClaude(ask: Ask): Promise<Asked> {
   const { dir } = ask;
   const started = execFileAsync("claude", claudeArgs(ask), {
     cwd: join(dir, "repo"),
@@ -128,7 +150,12 @@ export async function askClaude(
   try {
     const { stdout } = await started;
     writeFileSync(join(dir, "answer.json"), stdout);
-    return { answer: answerOf(stdout), stopped: stoppedBy({ stdout }), cost: knownCost(stdout) };
+    return {
+      answer: answerOf(stdout),
+      stopped: stoppedBy({ stdout }),
+      cost: knownCost(stdout),
+      text: textIn(stdout),
+    };
   } catch (error) {
     const failure = error as Failure;
     writeFileSync(join(dir, "answer.json"), failure.stdout ?? "");
@@ -136,6 +163,7 @@ export async function askClaude(
       answer: failedAnswer(failure, String(error), ask.timeoutMs),
       stopped: stoppedBy(failure),
       cost: knownCost(failure.stdout),
+      text: textIn(failure.stdout),
     };
   }
 }
