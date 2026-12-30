@@ -171,20 +171,20 @@ Sub issues は、閉じた親の Issue に開いた子が足されたときに�
 
    ```bash
    #!/bin/bash
-   (
-     set -euo pipefail
-     base=https://nodejs.org/dist/latest-v26.x
-     work=$(mktemp -d)
-     cd "$work"
-     curl -fsS --retry 3 -O "$base/SHASUMS256.txt"
-     file=$(awk '/linux-x64\.tar\.xz$/ { print $2 }' SHASUMS256.txt)
-     curl -fsS --retry 3 -O "$base/$file"
-     grep " $file\$" SHASUMS256.txt | sha256sum -c -
-     mkdir -p /opt/node26 /root/.local/bin
-     tar xJf "$file" -C /opt/node26 --strip-components=1
-     for name in node npm npx; do ln -sfn "/opt/node26/bin/$name" "/root/.local/bin/$name"; done
-     rm -rf "$work"
-   ) || echo "Node 26 を入れられなかった（既定の Node のまま始める）" >&2
+   # 別の bash に渡す（|| の左の ( ) では set -e が効かず、ハッシュが合わなくても先へ進む）
+   bash -euo pipefail <<'INSTALL' || echo "Node 26 を入れられなかった（既定の Node のまま始める）" >&2
+   base=https://nodejs.org/dist/latest-v26.x
+   work=$(mktemp -d)
+   trap 'rm -rf "$work"' EXIT
+   cd "$work"
+   curl -fsS --retry 3 -O "$base/SHASUMS256.txt"
+   file=$(awk '/linux-x64\.tar\.xz$/ { print $2 }' SHASUMS256.txt)
+   curl -fsS --retry 3 -O "$base/$file"
+   grep " $file\$" SHASUMS256.txt | sha256sum -c -
+   mkdir -p /opt/node26 /root/.local/bin
+   tar xJf "$file" -C /opt/node26 --strip-components=1
+   for name in node npm npx; do ln -sfn "/opt/node26/bin/$name" "/root/.local/bin/$name"; done
+   INSTALL
    exit 0
    ```
 
