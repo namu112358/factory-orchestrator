@@ -514,6 +514,15 @@ describe("clone が 2 つ以上あるスレッド（prereview-bridge）", () => 
     assert.deepEqual([verdictAt(repo, head), verdictAt(app.repo, head)], ["stop", null]);
   });
 
+  it("このリポジトリの clone が 2 つあると、合否は今の場所に近いほうにだけ残る", () => {
+    const { start } = thread();
+    const second = cloneIn(join(start, "second"), OURS);
+    send(handback(start, reply("pass", second.head)), start);
+    assert.equal(verdictAt(second.repo, second.head), null);
+    send(handback(second.repo, reply("pass", second.head)), start);
+    assert.equal(verdictAt(second.repo, second.head), "pass");
+  });
+
   it("もう一方のリポジトリのレビュー役の返事では、合否を残さない", () => {
     const { start, repo, head } = thread();
     const app = cloneIn(join(start, "app"), THEIRS);
