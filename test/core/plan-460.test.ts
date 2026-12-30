@@ -14,6 +14,7 @@ import {
   type Plan,
   type PlanAction,
   type RunRow,
+  type WaitRow,
 } from "../../src/director/core/plan.ts";
 import {
   encodeRequested,
@@ -101,6 +102,16 @@ const ledger = (o: Partial<Ledger> = {}, ...more: RunRow[]): Ledger => ({
     ...more,
   ],
   heads: [{ pr: 20, sha: SHA_A, firstSeenAt: T0 + 30 * MIN }],
+  ...o,
+});
+
+/** 理由のラベルを書き終えた人待ち（今の姿にラベルが無ければ、人が解いた） */
+const wait = (o: Pick<WaitRow, "reason" | "run" | "since">): WaitRow => ({
+  labelWrittenAt: o.since,
+  releasedAt: null,
+  labelClearedAt: null,
+  sha: SHA_A,
+  toldAt: null,
   ...o,
 });
 
@@ -353,6 +364,34 @@ describe("列のテストで落ちて外れ、その頭に頼む直しが無い 
       assert.ok(!p.actions.some((a) => a.type === "wait"));
       current = applyPlan(current, p.actions, now);
     }
+  });
+});
+
+describe("列のテストで落ちた PR の、別の理由の人待ちを人が解く（Issue #1664）", () => {
+  const failed: Partial<ObservedPull> = { queueFailed: true };
+
+  it("始まらずに終わった直しの人待ちを人が解いたら、reopened にせず、列で落ちた頭の直しを頼み直す", () => {
+    const lost = (n: number) =>
+      run({ run: n, job: "fix", pr: 20, sha: SHA_A, end: "expired", endedAt: T0 + n * MIN });
+    const held = wait({ reason: "expired", run: 3, since: T0 + 4 * MIN });
+    const before = ledger(
+      { waits: [held], updateRequested: requested({ at: 0 }) },
+      lost(2),
+      lost(3),
+    );
+    const p = plan(before, observed(failed), NOW + 24 * HOUR);
+    assert.deepEqual([p.phase, p.wait, p.job], ["fix-wait", null, "fix"]);
+  });
+
+  it("頼む直しの無い PR で別の人待ちを解いたら、外の番の期限まで黙らず、次の見直しで reopened にする", () => {
+    const now = NOW + 24 * HOUR;
+    const fixed = run({ run: 2, job: "fix", pr: 20, sha: SHA_A, end: "fixed", endedAt: T0 + HOUR });
+    const held = wait({ reason: "check-halted", run: null, since: T0 + 90 * MIN });
+    const before = ledger({ waits: [held], updateRequested: requested({ at: 0 }) }, fixed);
+    const p = plan(before, observed(failed), now);
+    assert.deepEqual([p.phase, p.wait, p.nextAt], ["review-wait", null, now + MIN]);
+    const free = applyPlan(before, p.actions, now);
+    assert.equal(plan(free, observed(failed), now + MIN).wait, "reopened");
   });
 });
 
