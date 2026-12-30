@@ -51,15 +51,17 @@ export function repositoryOf(url) {
 }
 
 /**
- * 人かセッションが clone したものか。submodule（`.git/modules/` の下）と、中身に置かれた bare リポジトリは、
- * origin をリポジトリの中身が決めるので、入っているリポジトリを名乗れる
- * @param {string} dir
+ * 人かセッションが clone したものか。submodule と、中身に置かれた bare リポジトリは、origin をリポジトリの中身が
+ * 決めるので、入っているリポジトリを名乗れる
+ * @param {string} top
  */
-function isCloned(dir) {
-  const common = git(dir, ["rev-parse", "--git-common-dir"]);
-  // submodule の名前も中身が決めるので、終わりの名前だけでは見分けない
-  const names = resolve(dir, common ?? "").split("/");
-  return names.indexOf(".git") === names.length - 1;
+function isCloned(top) {
+  // 1 行めは、submodule のときだけ出る、親の場所
+  const lines = git(top, ["rev-parse", "--show-superproject-working-tree", "--git-common-dir"])?.split("\n") ?? [];
+  const names = resolve(top, lines[0] ?? "").split("/");
+  // 親の索引から外れた submodule も、`.git/modules/` の下にある
+  const isInside = names.slice(0, -1).includes(".git");
+  return lines.length === 1 && !isInside && existsSync(join(top, ".git"));
 }
 
 /**

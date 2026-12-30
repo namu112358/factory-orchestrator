@@ -567,11 +567,14 @@ describe("clone の見分け方（prereview-bridge）", () => {
         assert.equal(run(bash(start, command), start).code, 0, command);
       }
       assert.equal(run(bash(sub, "ls"), start).code, 0);
+      // 親の索引から外しても同じ
+      git(repo, "rm", "-q", "--cached", "sub");
+      assert.equal(run(bash(sub, "ls"), start).code, 0);
       assert.ok(!asked.includes("o/app"));
     }
   });
 
-  it("clone の深い所と worktree からの操作でも、フックを動かす", () => {
+  it("clone の深い所・worktree・`.git` を別に置いた clone からの操作でも、フックを動かす", () => {
     const { start, repo } = thread(THEIRS);
     settings(repo, { PreToolUse: on("exit 2", "Bash") });
     const tree = join(start, "deep/tree");
@@ -580,7 +583,19 @@ describe("clone の見分け方（prereview-bridge）", () => {
     settings(tree, { PreToolUse: on("exit 2", "Bash") });
     mkdirSync(join(repo, "a/b"), { recursive: true });
     const { run } = worker({ state: "yes" });
-    for (const dir of [join(repo, "a/b"), tree]) {
+    const bare = join(start, "deep/repo.git");
+    git(start, "clone", "-q", "--bare", repo, bare);
+    git(bare, "remote", "set-url", "origin", THEIRS);
+    const bareTree = join(start, "deep/bare-tree");
+    git(bare, "worktree", "add", "-q", "-b", "other", bareTree);
+    const apart = join(start, "deep/apart");
+    git(start, "clone", "-q", `--separate-git-dir=${join(start, "deep/store")}`, repo, apart);
+    git(apart, "remote", "set-url", "origin", THEIRS);
+    for (const dir of [bareTree, apart]) {
+      mkdirSync(join(dir, ".claude"));
+      settings(dir, { PreToolUse: on("exit 2", "Bash") });
+    }
+    for (const dir of [join(repo, "a/b"), tree, bareTree, apart]) {
       assert.equal(run(bash(dir, "ls"), start).code, 2, dir);
     }
   });
