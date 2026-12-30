@@ -220,6 +220,14 @@ Sub issues は、閉じた親の Issue に開いた子が足されたときに�
 3. 環境ごとに、下の「人と進めるセッションを、自動の回とそろえる」の 1 と 2 の鍵と値を置きます。鍵は、どの環境でも同じ値です。環境を使える人は全員、その鍵を読め、この鍵を置いた Worker の台帳にあるリポジトリすべてに draft の PR を作れます。Worker は、だれが頼んだかを確かめません。
 4. 新しいスレッドで `claude plugin list` に `factory-pull@synced` が loaded と出ることと、小さな PR の作者が bot になることを確かめます。GitHub のコネクタのような `gh` を使わない作り方は、フックでは止まりません。
 
+入っている版は、`claude plugin list` の `factory-pull@synced` の Version で見ます。zip を作った版のタグから `v` を除いた番号です。`unknown` なら、番号が入る前の版（0.27.0 まで）の zip なので、上げ直します。
+
+番号は、プラグインの中身が同じでも、版が出るたびに上がります。上げ直すのは、このリポジトリの clone で `git fetch --tags origin` をしてから次を流し、`plugin.json` の `version` のほかにも差があるときだけです。
+
+```bash
+git diff v<入っている版> v<最新の版> -- .claude/hooks/factory-pull
+```
+
 ## 人の名義の PR を、bot の名義で作り直す
 
 このリポジトリでは、人の名義の PR は `main` に入りません（`.mergify.yml`。理由は [worker.md](../design/worker.md) の「`POST /pull`」）。ブランチはそのまま使えます。

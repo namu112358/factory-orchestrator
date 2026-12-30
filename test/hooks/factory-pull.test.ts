@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -29,6 +29,34 @@ function pullAt(command: string): string | null {
 const createsPull = (command: string) => pullAt(command) !== null;
 const scratch = () => mkdtempSync(join(tmpdir(), "factory-pull-test-"));
 const env = { FACTORY_WORKER_URL: "https://worker.example/", CLAUDE_CODE_SESSION_ID: "s-1" };
+
+const PLUGIN_JSON = ".claude/hooks/factory-pull/.claude-plugin/plugin.json";
+const readJson = (path: string): unknown =>
+  JSON.parse(readFileSync(new URL(`../../${path}`, import.meta.url), "utf8"));
+
+describe("プラグインの版", () => {
+  it("このリポジトリの版と同じ", () => {
+    const plugin = readJson(PLUGIN_JSON) as { version?: string };
+    const manifest = readJson(".release-please-manifest.json") as { ".": string };
+    assert.equal(
+      plugin.version,
+      manifest["."],
+      "版が食い違う。実装の途中で次の版が出たなら、main を取り込んで値を合わせる",
+    );
+  });
+
+  it("版の PR が一緒に上げる", () => {
+    const config = readJson("release-please-config.json") as {
+      packages: { ".": { "extra-files"?: unknown[] } };
+    };
+    assert.deepEqual(
+      config.packages["."]["extra-files"]?.filter(
+        (file) => (file as { path?: string }).path === PLUGIN_JSON,
+      ),
+      [{ type: "json", path: PLUGIN_JSON, jsonpath: "$.version" }],
+    );
+  });
+});
 
 describe("PR を作るコマンドの見分け", () => {
   it("PR を作るものを見つける", () => {
