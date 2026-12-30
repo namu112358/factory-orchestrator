@@ -180,14 +180,19 @@ const expiredStuck = (input: RequeueInput, pull: ObservedPull): boolean =>
 const steppable = (input: RequeueInput, pull: ObservedPull): boolean =>
   PULL_PHASES.has(input.phase) || gateWaiting(input) || expiredStuck(input, pull);
 
+/** 頭の commit を替えて進めてよい、合格の AI が作った PR か */
+function requeueable(input: RequeueInput, pull: ObservedPull | null): pull is ObservedPull {
+  if (!movable(pull) || !passing(pull)) return false;
+  return ownPull(input, pull) && steppable(input, pull);
+}
+
 /** null は plan が導いたままにする。時刻は引数で受ける */
 export function requeueStep(
   input: RequeueInput,
   pull: ObservedPull | null,
   now: number,
 ): RequeueStep | null {
-  if (!movable(pull) || !passing(pull) || !ownPull(input, pull)) return null;
-  if (!steppable(input, pull)) return null;
+  if (!requeueable(input, pull)) return null;
   if (pull.draft || !pull.queueLeft)
     return gatesMissing(pull) ? retryGates(input, pull, now) : settle(input, pull);
   return gateWaiting(input) ? null : requeue(input, pull, now);
