@@ -3,7 +3,6 @@ import * as v from "valibot";
 
 import { accountPath, request } from "./api.ts";
 
-/** src/console/core/trace.ts の TraceSpan */
 const common = {
   id: v.string(),
   parent_id: v.nullable(v.string()),

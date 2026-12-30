@@ -27,8 +27,8 @@ const ESTIMATED: ReadonlySet<string> = new Set(["later-work", "time-only"]);
 /** 時刻だけで結んだ費用が、合計に入っているか（docs/design/worker.md の「POST /work」） */
 function isEstimated(span: Span): boolean {
   if (span.kind === "agent") return span.cost_estimate !== null;
-  if (span.kind !== "run" || span.cost_basis === null) return false;
-  return span.cost_basis.some(({ basis, cost_usd: cost }) => cost !== null && ESTIMATED.has(basis));
+  const costs = span.kind === "run" ? (span.cost_basis ?? []) : [];
+  return costs.some(({ basis, cost_usd: cost }) => cost !== null && ESTIMATED.has(basis));
 }
 
 export const summaryOf = ({ spans }: Trace) => ({

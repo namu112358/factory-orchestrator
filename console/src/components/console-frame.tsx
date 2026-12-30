@@ -90,7 +90,6 @@ type Props = {
 export function ConsoleFrame({ login, accounts, others, children }: Readonly<Props>) {
   const path = useRouterState({ select: (state) => state.location.pathname });
   const screen = GROUPS.flatMap(({ screens }) => screens).find(({ to }) => to === path);
-  // PR を選んで開く画面なので、左のメニューには出さない
   const title = path === "/trace" ? "PR のトレース" : screen?.label;
   return (
     <RepositoryProvider>

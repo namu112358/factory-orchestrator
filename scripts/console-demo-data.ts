@@ -179,7 +179,8 @@ const SETTINGS = [
 ];
 
 const pull = (repository: string, pr: number): Row => [
-  "INSERT INTO pull_requests (repository, pr, author, opened_at) VALUES (?, ?, 'demo-user', ?)",
+  `INSERT INTO pull_requests (repository, pr, issue, author, opened_at)
+   VALUES (?1, ?2, iif(?2 = 30, 21, NULL), 'demo-user', ?3)`,
   repository,
   pr,
   AT,
@@ -386,7 +387,6 @@ export const demoRows = (key: { keyId: string; publicJwk: string }, now: number)
   ...ports(key.keyId),
   ...records(now),
   ...checked("acme/app", 30, 4),
-  ["UPDATE pull_requests SET issue = 21 WHERE pr = 30"],
   // 合否のチェックだけが届かない（レビューは届く）
   ...checked("acme/website", 8, 3),
   [
