@@ -316,7 +316,8 @@ async function handEvent(
  * 子の Issue が閉じたら親を閉じてよいかの確かめを、閉じた親に開いた子ができたら親を開け直してよいかの確かめを、写しのキューに
  * 積む（受け手は src/dispatch/parent-issue.ts）。積めなくても受け口は落とさない（番の出来事の扱いを止めない。親は人が閉じ・
  * 開けられる。開け直しは毎時の突き合わせも拾う）。分割の案を認めるコメントも、ここで積む（受け手は split-issue.ts。積めなければ、
- * 人がもう一度コメントする）。作業中になった Issue の担当者を確かめる頼みも積む（受け手は working-assignee.ts。毎時の突き合わせも拾う）
+ * 人がもう一度コメントする）。空の担当者を確かめる頼みは、親を開け直す頼みと同じ出来事（子の開き直し）でも要るので、並べて積む
+ * （受け手は working-assignee.ts。毎時の突き合わせも拾う）
  */
 async function askIssueWrites(
   env: Env,
@@ -324,19 +325,20 @@ async function askIssueWrites(
   payload: unknown,
   delivery: string,
 ): Promise<void> {
-  const request =
+  const requests = [
     parentIssueRequestOf(event, payload) ??
-    parentReopenRequestOf(event, payload) ??
-    splitRequestOf(event, payload) ??
-    workingAssigneeRequestOf(event, payload);
-  if (request === null) return;
+      parentReopenRequestOf(event, payload) ??
+      splitRequestOf(event, payload),
+    workingAssigneeRequestOf(event, payload),
+  ].flatMap((body) => (body === null ? [] : [{ body }]));
+  if (requests.length === 0) return;
   try {
-    await env.GITHUB_SYNC_QUEUE.sendBatch([{ body: request }]);
+    await env.GITHUB_SYNC_QUEUE.sendBatch(requests);
   } catch (error) {
     console.error(
       "親の Issue の確かめ・分割・担当者の頼みを積めませんでした",
       delivery,
-      request,
+      requests,
       error,
     );
   }

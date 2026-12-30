@@ -334,7 +334,7 @@ CodeQL の既定の設定は、PR を開いた push で解析が始まらない�
 
 - 網（Issue #202）: 直近 1 時間に、自分のリポジトリ（`github_events.repository`）で Issue の出来事（受け口で捨てた `ignored` の出来事を除く）を受けたのに、その Issue の最後の出来事より後の見直しの記録（`plan_shadow` の `engine = plan`・同じリポジトリ）が無い Issue。ラベルで拾われない Issue（自動で付けるラベルの無い、人が進めている Issue など）でも拾い、オーケストレーターに届かなかった合図や、見直しの前に落ちた合図を見直します。D1 から読むのは `src/reconcile/sweep.ts` の `readNetIssues`、ラベルで拾った Issue と合わせて上限（`NET_LIMIT`。50 件）で切るのは `src/reconcile/core/reconcile.ts` の `withNet` です。網から足すのは古い出来事の順に上限まで。超えた分は、その回の記録（`reconcile_runs.detail`）に件数を書き、次の回に任せます。
 
-作業中なのに担当者が空の Issue には、同じ一覧から、担当者も入れます（[routines.md](routines.md) の「回の持ち主の決め方」）。入れると Issue の動いた時刻が進むので、下の「3 日動きが無い」は数え直しになります。数え直しを避けるため、印を外す頼みを先に積みます。
+担当者が空の Issue には、ラベルに関わらず（`next:human`・Epic も）、同じ一覧から、担当者を入れます（[routines.md](routines.md) の「回の持ち主の決め方」）。入れると Issue の動いた時刻が進むので、下の「3 日動きが無い」は数え直しになります。数え直しを避けるため、印を外す頼みを先に積みます。
 
 同じ一覧から、止まった会話の `state:working` も外します（`src/github/core/stale-session.ts`。書くのは `src/dispatch/stale-session.ts`）。
 

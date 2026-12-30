@@ -70,7 +70,7 @@ async function handlePullKind(message: Message<unknown>, env: Env, d: Deps): Pro
   return true;
 }
 
-/** Issue そのものを作る・閉じる・開ける件・止まった会話の印を外す件・作業中の Issue に担当者を入れる件を受けたら true */
+/** Issue そのものを作る・閉じる・開ける件・止まった会話の印を外す件・担当者が空の Issue に担当者を入れる件を受けたら true */
 async function handleIssueKind(
   message: Message<unknown>,
   env: Env,

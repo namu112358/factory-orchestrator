@@ -1,5 +1,5 @@
 /**
- * 作業中なのに担当者が空の Issue を見つける判定（src/github/core/working-assignee.ts）。ログイン名はすべて作り物。
+ * 開いているのに担当者が空の Issue を見つける判定（src/github/core/working-assignee.ts）。ログイン名はすべて作り物。
  */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
@@ -7,8 +7,10 @@ import { describe, it } from "node:test";
 import {
   assigneeCandidates,
   isWorkingAssigneeRequest,
-  lastWorker,
+  lastMarker,
   needsAssignee,
+  noAssigneeComment,
+  unassignedWait,
   workingAssigneeRequestOf,
   workingAssigneeRequests,
 } from "../../src/github/core/working-assignee.ts";
@@ -22,10 +24,9 @@ const issue = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
-const NOT_EMPTY_WORKING = [
+const NOT_NEEDED = [
   issue({ assignees: [{ login: "dev-a" }] }),
   issue({ assignees: [{ login: "helper[bot]" }] }),
-  issue({ labels: [{ name: "next:implement" }] }),
   issue({ state: "closed" }),
   issue({ pull_request: {} }),
 ];
@@ -38,35 +39,60 @@ describe("workingAssigneeRequestOf", () => {
     ...over,
   });
 
-  it("作業中のラベルが付いたときと、付けて開いたときに積む", () => {
-    const request = { kind: "working-assignee", issue: 7 };
-    assert.deepEqual(workingAssigneeRequestOf("issues", event()), request);
-    assert.deepEqual(
-      workingAssigneeRequestOf("issues", event({ action: "opened", label: undefined })),
-      request,
-    );
+  const request = { kind: "working-assignee", issue: 7 };
+
+  it("開いた・開き直したときは、どのラベルでも、無くても積む", () => {
+    for (const action of ["opened", "reopened"])
+      for (const labels of [[], [{ name: "next:human" }], [{ name: "type:epic" }]])
+        assert.deepEqual(
+          workingAssigneeRequestOf(
+            "issues",
+            event({ action, label: undefined, issue: issue({ labels }) }),
+          ),
+          request,
+        );
+  });
+
+  it("着手の合図か作業中のラベルが付いたときに積む", () => {
+    for (const name of ["next:implement", "next:refine", "state:working"])
+      assert.deepEqual(workingAssigneeRequestOf("issues", event({ label: { name } })), request);
   });
 
   it("ほかのラベル・担当者を外した出来事・担当者のいる Issue・ほかの種類の出来事では積まない", () => {
     assert.equal(workingAssigneeRequestOf("issues", event({ label: { name: "bug" } })), null);
+    assert.equal(
+      workingAssigneeRequestOf("issues", event({ label: { name: "next:human" } })),
+      null,
+    );
     assert.equal(workingAssigneeRequestOf("issues", event({ action: "unassigned" })), null);
     assert.equal(workingAssigneeRequestOf("issue_comment", event()), null);
     assert.equal(workingAssigneeRequestOf("issues", null), null);
-    for (const other of NOT_EMPTY_WORKING)
+    for (const other of NOT_NEEDED)
       assert.equal(workingAssigneeRequestOf("issues", event({ issue: other })), null);
   });
 });
 
-it("workingAssigneeRequests は、一覧から、作業中で担当者が空の Issue だけを選ぶ", () => {
-  assert.deepEqual(workingAssigneeRequests([...NOT_EMPTY_WORKING, null, issue({ number: 8 })]), [
-    { kind: "working-assignee", issue: 8 },
-  ]);
+it("workingAssigneeRequests は、一覧から、担当者が空の Issue だけを、ラベルに関わらず選ぶ", () => {
+  const rows = [
+    ...NOT_NEEDED,
+    null,
+    issue({ number: 8 }),
+    issue({ number: 9, labels: [{ name: "next:human" }] }),
+    issue({ number: 10, labels: [] }),
+  ];
+  assert.deepEqual(
+    workingAssigneeRequests(rows),
+    [8, 9, 10].map((n) => ({ kind: "working-assignee", issue: n })),
+  );
 });
 
-it("needsAssignee は、担当者の要る Issue の作った人を返す。bot は人に数えない", () => {
-  assert.deepEqual(needsAssignee(issue()), { author: "dev-z" });
-  assert.deepEqual(needsAssignee(issue({ user: { login: "helper[bot]" } })), { author: null });
-  for (const other of [...NOT_EMPTY_WORKING, null]) assert.equal(needsAssignee(other), null);
+it("needsAssignee は、担当者の要る Issue の作った人と、付いている印を返す。bot は人に数えない", () => {
+  assert.deepEqual(needsAssignee(issue()), { author: "dev-z", working: true, human: false });
+  assert.deepEqual(
+    needsAssignee(issue({ user: { login: "helper[bot]" }, labels: [{ name: "next:human" }] })),
+    { author: null, working: false, human: true },
+  );
+  for (const other of [...NOT_NEEDED, null]) assert.equal(needsAssignee(other), null);
 });
 
 it("assigneeCandidates は、順を保ち、同じ人を 1 回だけにする", () => {
@@ -78,18 +104,42 @@ it("isWorkingAssigneeRequest は、形の合う頼みだけを通す", () => {
   assert.equal(isWorkingAssigneeRequest({ kind: "working-assignee", issue: 0 }), false);
 });
 
-it("lastWorker は、作業中のラベルか着手の札を最後に付けた人を返す。最後が bot なら、前の人に戻らない", () => {
-  const labeled = (login: string, name = "state:working", event = "labeled") => ({
+it("lastMarker は、実装の札を最後に付けた人を返す。bot の付けた札と、ほかのラベルは飛ばす", () => {
+  const labeled = (login: string, name = "next:implement", event = "labeled") => ({
     event,
     label: { name },
     actor: { login },
   });
-  const rows = [labeled("dev-a"), labeled("dev-b"), labeled("dev-c", "bug")];
-  assert.equal(
-    lastWorker([...rows, labeled("dev-d", "state:working", "unlabeled"), null]),
-    "dev-b",
-  );
-  assert.equal(lastWorker([...rows, labeled("helper[bot]")]), null);
-  assert.equal(lastWorker([...rows, labeled("dev-e", "next:implement")]), "dev-e");
-  assert.equal(lastWorker([]), null);
+  const rows = [
+    labeled("dev-a"),
+    labeled("dev-b"),
+    labeled("dev-c", "state:working"),
+    labeled("dev-d", "next:refine"),
+    labeled("dev-e", "next:implement", "unlabeled"),
+    null,
+  ];
+  assert.equal(lastMarker(rows), "dev-b");
+  assert.equal(lastMarker([...rows, labeled("helper[bot]")]), "dev-b");
+  assert.equal(lastMarker([labeled("helper[bot]")]), null);
+  assert.equal(lastMarker([]), null);
+});
+
+it("unassignedWait は、最後に外されてから 5 分までの残りを返す", () => {
+  const now = Date.parse("2026-12-30T12:00:00Z");
+  const ago = (ms: number, event = "unassigned") => ({
+    event,
+    created_at: new Date(now - ms).toISOString(),
+  });
+  assert.equal(unassignedWait([ago(3_600_000), ago(60_000)], now), 240_000);
+  assert.equal(unassignedWait([ago(300_000)], now), 0);
+  assert.equal(unassignedWait([ago(299_000)], now), 1000);
+  assert.equal(unassignedWait([ago(-60_000)], now), 300_000);
+  assert.equal(unassignedWait([ago(1000, "assigned"), { event: "unassigned" }, null], now), 0);
+  assert.equal(unassignedWait([], now), 0);
+});
+
+it("noAssigneeComment は、作業中を外したときだけ、そのことを書く", () => {
+  assert.match(noAssigneeComment(true), /state:working/u);
+  assert.doesNotMatch(noAssigneeComment(false), /state:working/u);
+  for (const working of [true, false]) assert.match(noAssigneeComment(working), /next:human/u);
 });

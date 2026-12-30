@@ -3,9 +3,11 @@ import { login } from "../flow/core/person.ts";
 import { pageRows } from "../github/core/schema.ts";
 import {
   assigneeCandidates,
-  lastWorker,
+  lastMarker,
   needsAssignee,
   noAssigneeComment,
+  type Unassigned,
+  unassignedWait,
   type WorkingAssigneeRequest,
 } from "../github/core/working-assignee.ts";
 import { directorOf } from "../repository/scope.ts";
@@ -29,8 +31,8 @@ const MAX_EVENT_PAGES = 10;
 const settled = (reason: string): Outcome => ({ verdict: { kind: "ok" }, reason });
 
 /**
- * 作業中なのに担当者が空の Issue に、担当者を入れる頼みの受け手（積むのは受け口と毎時の突き合わせ）。積んでから受けるまでに
- * 人が担当者を入れうるので、Issue を引き直して確かめる。だれも入れられなければ、作業中のままにせず、人の番に移す
+ * 開いているのに担当者が空の Issue に、担当者を入れる頼みの受け手（積むのは受け口と毎時の突き合わせ）。積んでから受けるまでに
+ * 人が担当者を入れうるので、Issue を引き直して確かめる。だれも入れられなければ、人の番に移す
  */
 export async function handleWorkingAssignee(
   message: Message<unknown>,
@@ -49,7 +51,7 @@ export async function handleWorkingAssignee(
   await settleLiveWrite(
     message,
     env,
-    { name: "作業中の Issue に担当者を入れる", about: { issue }, ended },
+    { name: "担当者が空の Issue に担当者を入れる", about: { issue }, ended },
     () => fill(env, request, turn, d),
   );
 }
@@ -72,14 +74,21 @@ async function fill(
   );
   if (found.verdict.kind !== "ok") return { verdict: found.verdict, reason: "read-failed" };
   const needed = needsAssignee(found.body);
-  return needed === null ? settled("not-needed") : assign(env, call, needed.author);
+  return needed === null ? settled("not-needed") : assign(env, call, needed, d.now());
 }
 
-async function assign(env: Env, call: Call, author: string | null): Promise<Outcome> {
-  const working = await workers(env, call);
-  if (!Array.isArray(working)) return working;
-  const people = assigneeCandidates([...working, author, login(call.at.owner)]);
-  return (await assignFirst(env, call, people)) ?? handToHuman(call);
+async function assign(env: Env, call: Call, issue: Unassigned, now: number): Promise<Outcome> {
+  // Issue を引いた後に読む（引く前だと、その間に外された担当者を見落とす）
+  const events = await readEvents(call);
+  if (!Array.isArray(events)) return events;
+  const wait = unassignedWait(events, now);
+  if (wait > 0) {
+    const delaySeconds = Math.ceil(wait / 1000);
+    return { verdict: { kind: "retry", delaySeconds }, reason: "just-unassigned" };
+  }
+  const allowed = await allowedBy(env, call, events);
+  const people = assigneeCandidates([...allowed, issue.author, login(call.at.owner)]);
+  return (await assignFirst(env, call, people)) ?? handToHuman(call, issue);
 }
 
 /** だれも担当者にできなければ null */
@@ -98,18 +107,21 @@ async function assignFirst(
 }
 
 /**
- * 対応した人。AI の回が持つ Issue では、ラベルを付けた人を見ない（App のトークンを作れない間は人のアカウントで書くので、
- * オーケストレーターが付けたラベルが、その人の付けたものに見える）。回の途中で別の人が実装の札を付けていれば、その人を先にする
+ * 実装に回してよいと判断した人。AI の回が持つ Issue では、出来事のラベルを付けた人を見ない（App のトークンを作れない間は人の
+ * アカウントで書くので、オーケストレーターが付けたラベルが、その人の付けたものに見える）。札を付けた人が分からなければ、動いている
+ * 回とずれないように、その回の持ち主を先にする
  */
-async function workers(env: Env, call: Call): Promise<(string | null)[] | Outcome> {
+async function allowedBy(
+  env: Env,
+  { at }: Call,
+  events: readonly unknown[],
+): Promise<(string | null)[]> {
   const director = directorOf(env);
   const [held, { marker, runOwner }] = await Promise.all([
-    director.heldByAi(call.at.issue_number),
-    director.issueOwners(call.at.issue_number),
+    director.heldByAi(at.issue_number),
+    director.issueOwners(at.issue_number),
   ]);
-  if (held) return [marker, runOwner];
-  const events = await readEvents(call);
-  return Array.isArray(events) ? [lastWorker(events)] : events;
+  return held ? [marker, runOwner] : [lastMarker(events)];
 }
 
 async function readEvents({ send, at }: Call): Promise<unknown[] | Outcome> {
@@ -132,13 +144,15 @@ async function readEvents({ send, at }: Call): Promise<unknown[] | Outcome> {
 
 /**
  * 理由のコメントを先に書く（後にすると、書けなかったときに、理由の分からない人の番が残る。ラベルを書けずに受け直すと 2 つになりうる）。
- * 作業中を外すのは、人の番の印を付けた後（間に、AI の回がこの Issue を拾わないように）
+ * 作業中を外すのは、人の番の印を付けた後（間に、AI の回がこの Issue を拾わないように）。もう人の番なら何も書かない（毎時の
+ * 突き合わせのたびに、同じコメントを重ねないため）
  */
-async function handToHuman({ send, at }: Call): Promise<Outcome> {
+async function handToHuman({ send, at }: Call, { working, human }: Unassigned): Promise<Outcome> {
+  if (human && !working) return settled("already-human");
   const comment = await send((c) =>
     c.request("POST /repos/{owner}/{repo}/issues/{issue_number}/comments", {
       ...at,
-      body: noAssigneeComment(),
+      body: noAssigneeComment(working),
     }),
   );
   if (comment.verdict.kind !== "ok") return { verdict: comment.verdict, reason: "comment-failed" };
@@ -149,6 +163,7 @@ async function handToHuman({ send, at }: Call): Promise<Outcome> {
     }),
   );
   if (marked.verdict.kind !== "ok") return { verdict: marked.verdict, reason: "label-failed" };
+  if (!working) return settled("no-one");
   const removed = await send(
     (c) =>
       c.request("DELETE /repos/{owner}/{repo}/issues/{issue_number}/labels/{name}", {

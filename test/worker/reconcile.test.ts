@@ -550,11 +550,14 @@ describe("閉じた親に開いた子があれば、親を開け直す確かめ�
     expect(f.statusQueue.map((m) => m.body)).toEqual([
       { kind: "parent-issue-reopen", child: 8111 },
       { kind: "parent-issue-reopen", child: 8103 },
+      ...[8111, 8110, 8103, 8102].map((issue) => ({ kind: "working-assignee", issue })),
     ]);
     await f.pump();
     expect(f.github.closed.has(parent)).toBe(false);
     expect(f.github.comments.get(parent)).toHaveLength(2);
-    expect(f.github.writes.filter((w) => w.path.includes("/issues/8110"))).toEqual([]);
+    expect(f.github.writes.filter((w) => w.path.includes("/issues/8110"))).toEqual([
+      { method: "POST", path: "/repos/owner/repo/issues/8110/assignees" },
+    ]);
   });
 
   it("積めなくても、突き合わせは落とさない", async () => {
