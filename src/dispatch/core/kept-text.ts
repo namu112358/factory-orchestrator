@@ -67,12 +67,9 @@ export function hasSecretName(text: string): boolean {
   return SECRET_NAMES.some((name) => name.test(read));
 }
 
-/** 直すと消えるか英数字になる字があるか。あれば、値の前の区切りも消えうる（全角の括弧などは、直しても区切りのまま） */
-const losesBreaks = (text: string): boolean =>
-  [...text].some((char) => {
-    const read = plain(char);
-    return read !== char && (read === "" || /[a-z0-9]/iu.test(read));
-  });
+/** 英数字と見えない字だけの並び。直す前と違えば、値の前の区切りも消えうる（全角の括弧などは、直しても区切りのまま） */
+const joinable = (text: string): string =>
+  text.replaceAll(/[^A-Za-z0-9\p{Cf}\p{Default_Ignorable_Code_Point}]/gu, "");
 
 const HIDDEN = "***";
 
@@ -91,7 +88,7 @@ const WORD_LIKE_SHAPES: readonly RegExp[] = [
   /(?<![A-Za-z0-9])eyJ[\w-]+(?:\.[\w-]*)*/gu,
 ];
 
-/** 値の前の区切りが消えうる文（losesBreaks）では、語の途中でも当てる */
+/** 値の前の区切りが消えうる文（joinable）では、語の途中でも当てる */
 const JOINED_SHAPES: readonly RegExp[] = [
   /(?:sk|rk|pk|hf|xai)[-_][\w.-]{6,}/giu,
   /eyJ[\w-]+(?:\.[\w-]*)*/gu,
@@ -111,7 +108,10 @@ const isRandom = (run: string): boolean => /\d/u.test(run) || isMixed(run);
 /** secrets: 環境の秘密の値。伏せるものが無ければ、元の文字のまま返す（全角の記号まで替わると、GitHub の文と突き合わせにくい） */
 function redacted(text: string, secrets: readonly string[]): string {
   const read = plain(text);
-  const shapes = [...KNOWN_SHAPES, ...(losesBreaks(text) ? JOINED_SHAPES : WORD_LIKE_SHAPES)];
+  const shapes = [
+    ...KNOWN_SHAPES,
+    ...(joinable(read) === joinable(text) ? WORD_LIKE_SHAPES : JOINED_SHAPES),
+  ];
   // 長いものから伏せる。ほかの値の頭と同じ値を先に伏せると、残りが見える
   const own = secrets
     .map(plain)

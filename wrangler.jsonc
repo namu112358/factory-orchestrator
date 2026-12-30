@@ -35,7 +35,7 @@
       { "binding": "FIRE_QUEUE", "queue": "routines-metrics-fire" },
       // GitHub への写し（ラベル・コメント）
       { "binding": "GITHUB_SYNC_QUEUE", "queue": "routines-metrics-github-sync" },
-      // 作られた Issue のラベル付けと、PR の危なさの判定。Claude API が遅くても、GitHub への写しを待たせないように分ける
+      // 作られた Issue のラベル付けと、PR の危なさの判定・レビューのスレッドの判定。Claude API が遅くても、GitHub への写しを待たせないように分ける
       { "binding": "ISSUE_LABEL_QUEUE", "queue": "routines-metrics-issue-label" },
       // 人の番の Slack の知らせ（DM と毎時のまとめ。Issue #71）
       { "binding": "SLACK_QUEUE", "queue": "routines-metrics-slack" },
