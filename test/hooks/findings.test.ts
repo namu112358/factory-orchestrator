@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdtempSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdtempSync, realpathSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 
+// @ts-expect-error: フックは依存を持たない .mjs（型の宣言は無い）
+import * as activity from "../../.claude/hooks/activity-record.mjs";
 // @ts-expect-error: フックは依存を持たない .mjs（型の宣言は無い）
 import * as store from "../../.claude/hooks/findings.mjs";
 // @ts-expect-error: フックは依存を持たない .mjs（型の宣言は無い）
@@ -19,7 +21,7 @@ import * as pushReport from "../../.claude/hooks/push-report.mjs";
 import { readEvent } from "../../src/github/core/schema.ts";
 
 const { findings, record, redact, saveVerdict, verdictOf } = store;
-const { commentBody, isDue, markerOf, MAX_DETAILS, report } = pushReport;
+const { commentBody, isDue, markerOf, MAX_COMMANDS, MAX_DETAILS, report } = pushReport;
 
 const git = (dir: string, ...args: string[]) =>
   execFileSync("/usr/bin/git", args, { cwd: dir, encoding: "utf8" }).trim();
@@ -341,27 +343,27 @@ describe("push-check が見る場所", () => {
   });
 });
 
-describe("PR のコメント（push-report）", () => {
-  type Call = { args: string[]; body: { body: string } | undefined };
-  /** 偽の GitHub。PR が 1 つと、そのコメント */
-  function fakeGithub(pulls: unknown = [{ number: 7 }]) {
-    const calls: Call[] = [];
-    const comments: { id: number; body: string }[] = [{ id: 1, body: "人のコメント" }];
-    const api = (args: string[], body?: { body: string }) => {
-      calls.push({ args, body });
-      if (body === undefined) {
-        const page = Number(/&page=(\d+)/u.exec(args[0])?.[1] ?? 1);
-        return args[0].includes("/pulls?") ? pulls : comments.slice((page - 1) * 100, page * 100);
-      }
-      if (args[1] === "POST") comments.push({ id: comments.length + 1, body: body.body });
-      const patched = comments.find((c) => args[2].endsWith(`/comments/${c.id}`));
-      if (args[1] === "PATCH" && patched) patched.body = body.body;
-      return {};
-    };
-    const writes = () => calls.filter((c) => c.body !== undefined).map((c) => c.args);
-    return { api, calls, comments, writes };
-  }
+type Call = { args: string[]; body: { body: string } | undefined };
+/** 偽の GitHub。PR が 1 つと、そのコメント */
+function fakeGithub(pulls: unknown = [{ number: 7 }]) {
+  const calls: Call[] = [];
+  const comments: { id: number; body: string }[] = [{ id: 1, body: "人のコメント" }];
+  const api = (args: string[], body?: { body: string }) => {
+    calls.push({ args, body });
+    if (body === undefined) {
+      const page = Number(/&page=(\d+)/u.exec(args[0])?.[1] ?? 1);
+      return args[0].includes("/pulls?") ? pulls : comments.slice((page - 1) * 100, page * 100);
+    }
+    if (args[1] === "POST") comments.push({ id: comments.length + 1, body: body.body });
+    const patched = comments.find((c) => args[2].endsWith(`/comments/${c.id}`));
+    if (args[1] === "PATCH" && patched) patched.body = body.body;
+    return {};
+  };
+  const writes = () => calls.filter((c) => c.body !== undefined).map((c) => c.args);
+  return { api, calls, comments, writes };
+}
 
+describe("PR のコメント（push-report）", () => {
   it("初めは書き、増えたら同じコメントを書き直し、増えなければ GitHub を読まない", () => {
     const { dir } = fakeRepo();
     const github = fakeGithub();
@@ -491,5 +493,81 @@ describe("PR のコメント（push-report）", () => {
     const marked = (body: string) => readEvent({ comment: { body } }).comment.marked;
     assert.equal(marked(commentBody([], markerOf(randomUUID()))), true);
     assert.equal(marked("両方残してください"), false);
+  });
+});
+
+describe("PR のコメントの、役とコマンドの種類（push-report）", () => {
+  const ran = (dir: string, id: string, command = "pnpm test") =>
+    activity.handle({ hook_event_name: "PreToolUse", tool_use_id: id, ...push(command, dir) }, dir);
+
+  it("突き返しが無くても、新しい役とコマンドの種類があれば送り、増えなければ GitHub を読まない", () => {
+    const { dir } = fakeRepo();
+    const github = fakeGithub();
+    ran(dir, "toolu_1");
+    report(dir, github.api);
+    assert.match(github.comments[1].body, /突き返しは無い[^]*\| bash \| test \| toolu_1 \|/u);
+    ran(dir, "toolu_2", "git status");
+    report(dir, github.api);
+    assert.match(github.comments[1].body, /toolu_1 \|\n\| bash \| git \| toolu_2 \|/u);
+    const before = github.calls.length;
+    report(dir, github.api);
+    assert.equal(github.calls.length, before);
+  });
+
+  it("同じブランチの次の PR に、前の PR の種類の行を載せない。前の版が残した位置も読む", () => {
+    const { dir, head } = fakeRepo();
+    record(dir, "work", check("前の版が送った"));
+    report(dir, fakeGithub().api);
+    const sent = join(dir, ".git/push-check/sent/work.json");
+    writeFileSync(sent, JSON.stringify({ number: 7, from: 0, to: 1 }));
+    ran(dir, "toolu_1");
+    const github = fakeGithub();
+    report(dir, github.api);
+    assert.match(github.comments[1].body, /前の版が送った/u);
+    assert.match(github.comments[1].body, /toolu_1/u);
+    ran(dir, "toolu_2");
+    const next = fakeGithub([{ number: 8 }]);
+    report(dir, next.api);
+    assert.match(next.comments[1].body, /toolu_2/u);
+    assert.doesNotMatch(next.comments[1].body, /toolu_1|前の版/u);
+    assert.equal(git(dir, "rev-parse", "HEAD"), head);
+  });
+
+  it("種類だけが増えたまま 1 日たったブランチの PR は探さない。突き返しが増えれば、種類も送る", () => {
+    const { dir } = fakeRepo();
+    ran(dir, "toolu_1");
+    const old = new Date(Date.now() - 25 * 60 * 60_000);
+    utimesSync(join(dir, ".git/push-check/activity/work.jsonl"), old, old);
+    const github = fakeGithub();
+    report(dir, github.api);
+    assert.equal(github.calls.length, 0);
+    record(dir, "work", check("x"));
+    report(dir, github.api);
+    assert.match(github.comments[1].body, /toolu_1/u);
+  });
+
+  it("種類の行は、役はすべて、コマンドは新しい 300 件までにし、全体を上限に収める", () => {
+    const rows = (kind: string, count: number, word: string) =>
+      Array.from({ length: count }, (_, i) => ({ kind, word, id: `${kind}_${i}_` }));
+    const many = [...rows("agent", 400, "verify"), ...rows("bash", 1_000, "test")];
+    const full = Array.from({ length: 3 }, () => ({ ...check("x".repeat(25_000)), at: "t" }));
+    const body = commentBody(full, markerOf("c"), many);
+    assert.equal(body.match(/^\| agent \|/gmu)?.length, 400);
+    assert.equal(body.match(/^\| bash \|/gmu)?.length, MAX_COMMANDS);
+    assert.ok(body.includes("bash_999_") && !body.includes("bash_699_"));
+    assert.match(body, /古い 2 件の中身は省いた/u);
+    const longest = many.map((a) => ({ ...a, id: a.id.padEnd(64, "x") }));
+    const time = { ...check(""), kind: "time", at: "2026-12-22T06:31:23.945Z", ms: 12_340 };
+    const times = Array.from({ length: 500 }, () => ({ ...time, name: "lint:workflows" }));
+    const all = [{ ...check("x"), at: "t" }, ...full, ...times];
+    for (const active of [longest, [...longest, ...longest, ...longest]]) {
+      assert.ok(commentBody(all, markerOf(randomUUID()), active).length < 65_536);
+    }
+  });
+
+  it("種類の記録が無ければ、コメントは今までと同じ", () => {
+    const all = [{ ...check("x"), at: "t" }];
+    assert.equal(commentBody(all, markerOf("c"), []), commentBody(all, markerOf("c")));
+    assert.doesNotMatch(commentBody(all, markerOf("c")), /種別/u);
   });
 });
