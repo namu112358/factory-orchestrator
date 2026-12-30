@@ -36,12 +36,18 @@ const issueSchema = v.object({
 });
 export type SnapshotIssue = v.InferOutput<typeof issueSchema>;
 
+/** 起動用 API の持ち主（小文字のログイン名）の、休みの Claude のアカウント。until を過ぎたものは、試しているところ */
+const restSchema = v.object({ owner: v.string(), account: v.string(), until: v.number() });
+export type SnapshotRest = v.InferOutput<typeof restSchema>;
+
 const snapshotSchema = v.object({
   /** 合図の無い Issue も自動のリファインメントで拾う設定（PLAN_AUTO_REFINE）か */
   autoRefine: v.boolean(),
   issues: v.array(issueSchema),
   /** 見直しが GitHub の読みの残りか任意の上限で全部止まっているとき、動き出す見込みの時刻（過ぎた時刻も残る。前の版の控えには無い） */
   stoppedUntil: v.optional(v.fallback(v.nullable(v.number()), null), null),
+  /** 全員の休みが入るので、画面には本人の分だけを出す（前の版の控えには無い。知らない形は、休み無しと読む） */
+  accountRests: v.optional(v.fallback(v.array(restSchema), []), []),
 });
 export type IssueSnapshot = v.InferOutput<typeof snapshotSchema>;
 

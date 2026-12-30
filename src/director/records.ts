@@ -1,7 +1,7 @@
 import type { RunEndKind } from "../d1/core/runs.ts";
-import type { RestNoticeRecord } from "../dispatch/account-rest-store.ts";
+import type { AccountRestsRecord, RestNoticeRecord } from "../dispatch/account-rest-store.ts";
 import type { ClaimRecord, DoneRecord } from "../dispatch/claim-store.ts";
-import type { FireAttemptRecord, FireRecord } from "../dispatch/fire-store.ts";
+import type { FireAgainRecord, FireAttemptRecord, FireRecord } from "../dispatch/fire-store.ts";
 import type { Action, DoneOutcome, Job, Turn, Work } from "../flow/core/types.ts";
 import { checkResultStatement } from "../github/core/pulls.ts";
 import type {
@@ -53,6 +53,7 @@ export type OutboxRecord =
     }
   | FireRecord
   | FireAttemptRecord
+  | FireAgainRecord
   | ClaimRecord
   | DoneRecord
   | PullRecord
@@ -61,6 +62,7 @@ export type OutboxRecord =
   | ReviewRecord
   | NoticeRecord
   | RestNoticeRecord
+  | AccountRestsRecord
   | {
       /**
        * Approve 待ちに入った（D1 の approval_waits に 1 行を作る）。from: 入る前の番（outside か、期限切れの人の番から戻した human）。

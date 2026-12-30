@@ -43,7 +43,7 @@ export async function syncLabels(
   attempts: number,
   d: Deps,
 ): Promise<WriteOutcome> {
-  const token = await writeTokenFor(env, d, "issue");
+  const token = await writeTokenFor(env, d, "labels");
   if (!token || !REPOSITORY.test(env.GITHUB_REPOSITORY ?? "")) return notConfigured();
   const { client, repo } = writeClient(env, token, d);
   const issue = { ...repo, issue_number: sync.issue };

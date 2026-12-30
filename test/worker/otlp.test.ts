@@ -2,7 +2,7 @@ import { runInDurableObject } from "cloudflare:test";
 import { env, exports } from "cloudflare:workers";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type { Delivery } from "../../src/director/director.ts";
+import type { Delivery } from "../../src/director/contract.ts";
 import { promiseOf } from "../../src/flow/core/promise.ts";
 import { forwardPending } from "../../src/ingest/forward.ts";
 import type { SessionRun } from "../../src/telemetry/core/axiom.ts";

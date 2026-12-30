@@ -57,6 +57,7 @@ CI（`.github/workflows/ci.yml` の `check`）が、PR ごとに同じ 4 つを�
 | `src/dispatch/stored-connections.ts`・`src/console/slack-api.ts`・`axiom-api.ts`          | 管理画面で登録した外のサービスの設定（D1 の `connections`）を、環境の値に重ねる（`docs/design/console.md` の「連携」）                                    |
 | `src/dispatch/pull-risk.ts`・`migrations/0065_pull_risk_runs.sql`                         | PR の危なさを Claude に判定させ、D1 に残す（PR には書かない。`docs/design/worker.md` の「PR の危なさの判定」）                                            |
 | `src/dispatch/review-threads.ts`・`migrations/0070_review_thread_targets.sql`             | 第三者役の判定の要るレビューのスレッドを見つけて D1 に残す（既定は切。`docs/design/worker.md` の「判定の要るレビューのスレッド」）                        |
+| `src/dispatch/account-resume.ts`・`src/console/account-rest-api.ts`                       | 休みの Claude のアカウントを、持ち主が管理画面から再開する（`docs/design/console.md` の「休みのアカウントを再開する」）                                   |
 | `src/dispatch/ask-routine.ts`・`ask-endpoints.ts`・`migrations/0067_routine_asks.sql`     | 判定を、判定用の Routine に頼む・材料を渡して答えを受ける（駄目なら Claude API。`docs/design/routines.md` の「判定用の Routine」）                        |
 | `src/dispatch/stale-session.ts`                                                           | 止まった会話の印（`state:working`）を外す（判定は `src/github/core/stale-session.ts`。`docs/design/director.md` の「毎時の突き合わせ」）                  |
 | `src/dispatch/working-assignee.ts`                                                        | 作業中（`state:working`）なのに担当者が空の Issue に、担当者を入れる（決まりは `docs/design/routines.md` の「回の持ち主の決め方」）                       |

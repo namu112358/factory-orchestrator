@@ -13,6 +13,7 @@ import {
 import { fireWaitedTooLong } from "./core/run.ts";
 import {
   FIRE_LEASE_MS,
+  type FireAgainRecord,
   type FireAttemptRecord,
   type FireRow,
   type FireStore,
@@ -22,7 +23,7 @@ import { portBookOf } from "./ports.ts";
 /** オーケストレーターが渡すもの。差し替えの口を引けるよう、env・enqueue などは呼ぶたびにオーケストレーターから引く */
 type FireFlowHost = {
   env(): Env;
-  enqueue(record: FireAttemptRecord): void;
+  enqueue(record: FireAttemptRecord | FireAgainRecord): void;
   fires(): FireStore;
   accountRest(): AccountRestStore;
   runOwner(issue: number): string | null;
@@ -105,6 +106,30 @@ export class FireFlow {
       this.host.accountRest().restingPorts(candidates, now),
     );
     return { pick, waitPort: fireWaitPort(candidates, spent) };
+  }
+
+  /**
+   * 休みを再開した後に、その人の待たせている依頼のうち、早まるものだけをキューに送り直す（遅らせたキューの依頼は早められない）。
+   * 遅らせた元の依頼が後から届いても、始めたか終えた後なので、`/fire` は 1 回だけ
+   */
+  sendAgain(owner: string, now: number): void {
+    const own = this.fires
+      .waitingFires(now)
+      .filter(({ request: r }) => this.host.runOwner(r.issue)?.toLowerCase() === owner);
+    for (const { request, until } of own) {
+      if (!this.host.awaitingFire(request) || !this.sooner(request, until, now)) continue;
+      this.fires.releaseFire(request);
+      this.host.enqueue({ kind: "fire-again", request, at: now });
+    }
+  }
+
+  /**
+   * 今なら、待たせた終わり（until）より早く起動できるか。待ちの印は、上限（429）と休みで同じなので、口を選び直して見分ける
+   * （上限で待つ口は、選び直しても待ちのまま）
+   */
+  private sooner(request: FireRequest, until: number, now: number): boolean {
+    const { pick } = this.choosePort(request, this.candidatesOf(request), now);
+    return pick.kind === "go" || (pick.kind === "wait" && pick.until < until);
   }
 
   private pickAndHold(
