@@ -9,18 +9,33 @@ export function parsePr(asked: string | null): number | null {
 }
 
 /** rejected: push の前に手元で止めた。null: 成否が無いか、分からない */
-type Result = "success" | "failure" | "rejected" | null;
+export type Result = "success" | "failure" | "rejected" | null;
 
 /** start の null は、記録が無い。end の null は、まだ終わっていないか、記録が無い */
-type TraceSpan = {
+type Common = {
   id: string;
   parent_id: string | null;
-  kind: "local_check" | "push" | "check" | "queue";
   name: string;
   start: number | null;
   end: number | null;
   result: Result;
 };
+
+/** 費用と回数は、自分の呼び出しの分だけ（子のエージェントの分を含めない）。上限で落ちた分も入る */
+export type AgentSpan = Common & {
+  kind: "agent";
+  role: "main" | "unknown";
+  model: string | null;
+  cost_usd: number | null;
+  ai_calls: number;
+  tool_calls: number;
+};
+
+export type TraceSpan =
+  | AgentSpan
+  | (Common & {
+      kind: "run" | "ai_call" | "tool" | "local_check" | "push" | "check" | "queue";
+    });
 
 export type LocalCheckRow = {
   clone: string;
@@ -122,9 +137,27 @@ const byTime = (a: TraceSpan, b: TraceSpan): number => {
   return x === y ? 0 : x - y;
 };
 
-/** 始まりの順に並べる。始まりの記録が無いものは、終わりの時刻に置く */
+/** 1 回の答えに入れるスパンの数の上限（実測でなく目安） */
+const MAX_SPANS = 2000;
+
+const isDetail = ({ kind }: TraceSpan): boolean => kind === "ai_call" || kind === "tool";
+
+/** 流れと費用を担うスパンは残し、AI の呼び出しと道具だけを、新しいほうから落とす。spans は始まりの順 */
+export function capped(
+  spans: readonly TraceSpan[],
+  max: number = MAX_SPANS,
+): { spans: TraceSpan[]; dropped: number } {
+  const details = spans.filter(isDetail).length;
+  const room = Math.max(max - (spans.length - details), 0);
+  let kept = 0;
+  const left = spans.filter((span) => !isDetail(span) || (kept += 1) <= room);
+  return { spans: left, dropped: spans.length - left.length };
+}
+
+/** 始まりの順に並べる。始まりの記録が無いものは、終わりの時刻に置く。始まりが同じなら、親が先 */
 export function traceOf(
   rows: {
+    runs?: readonly TraceSpan[];
     localChecks: readonly LocalCheckRow[];
     pushes: readonly PushRow[];
     checks: readonly CheckRow[];
@@ -134,6 +167,7 @@ export function traceOf(
 ): TraceSpan[] {
   const pushed = new Set(rows.pushes.map((row) => row.sha));
   return [
+    ...(rows.runs ?? []),
     ...rows.localChecks.map(localCheckSpan),
     ...rows.pushes.map(pushSpan),
     ...rows.checks.map((row) => checkSpan(row, pushed)),

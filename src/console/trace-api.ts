@@ -1,5 +1,7 @@
 import { targetOf } from "./ask-worker.ts";
+import { totalCost } from "./core/trace-agents.ts";
 import {
+  capped,
   type CheckRow,
   type LocalCheckRow,
   parsePr,
@@ -11,6 +13,7 @@ import {
 import { type ApiAnswer, type PortsEnv, refuse } from "./ports-api.ts";
 import type { Session } from "./session.ts";
 import { spellings } from "./spellings.ts";
+import { readRunSpans } from "./trace-runs.ts";
 
 /**
  * 1 つの PR のトレース（docs/design/console.md の「PR のトレース」）。
@@ -27,16 +30,18 @@ const rowsOf = (
    SELECT ${columns} FROM names n CROSS JOIN ${table} t ON t.repository = n.repository
    WHERE lower(n.repository) = lower(?1) AND t.pr = ?2`;
 
+type Pull = PullTimes & { issue: number | null };
+
 /** 記録の無い PR なら null */
-async function readPull(env: PortsEnv, { repository, pr }: Of): Promise<PullTimes | null> {
+async function readPull(env: PortsEnv, { repository, pr }: Of): Promise<Pull | null> {
   const columns = `COUNT(*) AS found, MIN(t.opened_at) AS opened_at, MAX(t.merged_at) AS merged_at,
-     MAX(t.closed_at) AS closed_at`;
+     MAX(t.closed_at) AS closed_at, MAX(t.issue) AS issue`;
   const row = await env.DB.prepare(rowsOf("pull_requests", columns))
     .bind(repository, pr)
-    .first<PullTimes & { found: number }>();
+    .first<Pull & { found: number }>();
   if (row === null || row.found === 0) return null;
-  const { opened_at, merged_at, closed_at } = row;
-  return { opened_at, merged_at, closed_at };
+  const { opened_at, merged_at, closed_at, issue } = row;
+  return { opened_at, merged_at, closed_at, issue };
 }
 
 async function readLocalChecks(env: PortsEnv, { repository, pr }: Of): Promise<LocalCheckRow[]> {
@@ -68,7 +73,7 @@ async function readChecks(env: PortsEnv, { repository, pr }: Of): Promise<CheckR
 async function readQueue(
   env: PortsEnv,
   { repository, pr }: Of,
-  { pull, now }: { pull: PullTimes; now: number },
+  { pull, until }: { pull: PullTimes; until: number },
 ): Promise<QueueRow[]> {
   if (pull.opened_at === null) return [];
   const { results } = await env.DB.prepare(
@@ -79,12 +84,12 @@ async function readQueue(
        AND t.pr = ?2 AND t.label = 'queued' AND t.action IN ('labeled', 'unlabeled')
      ORDER BY t.received_at`,
   )
-    .bind(repository, pr, pull.opened_at, pull.merged_at ?? pull.closed_at ?? now)
+    .bind(repository, pr, pull.opened_at, until)
     .all<QueueRow>();
   return results;
 }
 
-const UNKNOWN: PullTimes = { opened_at: null, merged_at: null, closed_at: null };
+const UNKNOWN: Pull = { opened_at: null, merged_at: null, closed_at: null, issue: null };
 
 export async function showTrace(
   env: PortsEnv,
@@ -99,14 +104,20 @@ export async function showTrace(
   const of = { repository, pr };
   const found = await readPull(env, of);
   const pull = found ?? UNKNOWN;
-  const [localChecks, pushes, checks, queue] = await Promise.all([
+  const until = pull.merged_at ?? pull.closed_at ?? now;
+  const [localChecks, pushes, checks, queue, runs] = await Promise.all([
     readLocalChecks(env, of),
     readPushes(env, of),
     readChecks(env, of),
-    readQueue(env, of, { pull, now }),
+    readQueue(env, of, { pull, until }),
+    readRunSpans(env, of, { issue: pull.issue, until }),
   ]);
-  const spans = traceOf({ localChecks, pushes, checks, queue }, pull);
-  if (found === null && spans.length === 0) return refuse(404, "この PR の記録がありません");
-  // 0 にすると、費用がかからなかったと読める
-  return { status: 200, body: { repository, pr, cost_usd: null, spans } };
+  const all = traceOf({ runs, localChecks, pushes, checks, queue }, pull);
+  if (found === null && all.length === 0) return refuse(404, "この PR の記録がありません");
+  const { spans, dropped } = capped(all);
+  const cost = totalCost(all);
+  return {
+    status: 200,
+    body: { repository, pr, cost_usd: cost, dropped_spans: dropped, spans },
+  };
 }
