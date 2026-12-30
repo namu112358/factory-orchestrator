@@ -13,7 +13,7 @@ import {
 import { HandoffStore, type HandoffStoreHost } from "./handoff-store.ts";
 import { loadOwner } from "./owner-row.ts";
 
-export type { AssignResult } from "./handoff-store.ts";
+export type { AssignResult, HandoffStoreHost } from "./handoff-store.ts";
 
 /**
  * marker: 実装の札を最後に付けた人。runOwner: 今の回の持ち主（OwnerStore の runOwner）。placed: 仕組みが担当者に入れた人の控え
@@ -56,9 +56,11 @@ export function addOwnerColumns(
 /** 回の持ち主（表 issue_owners）。トランザクションは張らない（呼ぶ側のオーケストレーターの RPC の口が張る） */
 export class OwnerStore {
   readonly handoffs: HandoffStore;
+  private readonly host: HandoffStoreHost;
   private readonly sql: SqlExec;
 
   constructor(host: HandoffStoreHost) {
+    this.host = host;
     this.sql = host.sql;
     this.handoffs = new HandoffStore(host);
   }
@@ -72,7 +74,8 @@ export class OwnerStore {
     if (!people || at === undefined) return;
     this.notePeople(issue, people, { at, ...clock });
     // 番の出来事は、受けた側が見直しに積む
-    if (event === null) this.handoffs.assigned(issue, people.assignees ?? [], clock.now);
+    if (event === null)
+      this.host.assigned({ issue, assignees: people.assignees ?? [], now: clock.now });
   }
 
   /**

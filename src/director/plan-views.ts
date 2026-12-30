@@ -207,13 +207,6 @@ export function claimOwnerOf(
   return ownerOfRun(claim, issueRow(sql, claim.issue) ? loadLedger(sql, claim.issue) : null);
 }
 
-/** 担当者を待たせているか、担当者を読んだ後かもしれない見直しの途中か */
-export function awaitsOwnerOf(sql: PlanSql, issue: number): boolean {
-  if (issueRow(sql, issue)?.owner_hold === "unassigned") return true;
-  const reviewing = sql.exec("SELECT 1 FROM plan_pending WHERE issue = ? AND taken = 1", issue);
-  return reviewing.toArray().length > 0;
-}
-
 export function waitingNowOf(sql: PlanSql, issue: number): boolean {
   return issueRow(sql, issue) !== null && waiting(loadLedger(sql, issue));
 }

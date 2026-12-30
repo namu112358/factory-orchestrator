@@ -64,7 +64,8 @@ import {
 import { nextAlarmAt } from "./core/alarm.ts";
 import { D1WriteError, Outbox } from "./outbox.ts";
 import { knownGates } from "./plan-gates.ts";
-import { awaitsOwnerOf, claimOwnerOf, withAssessed } from "./plan-views.ts";
+import { ownerSignals } from "./plan-owner.ts";
+import { claimOwnerOf, withAssessed } from "./plan-views.ts";
 import { PlanEngine, type PlanView } from "./plan.ts";
 import type { OutboxRecord } from "./records.ts";
 import { initDirectorSchema } from "./schema.ts";
@@ -174,8 +175,7 @@ export class Director extends DurableObject<Env> {
       sql: self.meter.sql,
       enqueue: (record) => self.enqueue(record),
       shadow: () => isShadow(self.scope.env.DIRECTOR_MODE),
-      review: (issue, cause, now) => self.planner.signal(issue, cause, true, now, now),
-      awaitsOwner: (issue) => awaitsOwnerOf(self.meter.sql, issue),
+      ...ownerSignals(self.meter.sql, () => self.planner),
     });
   }
 

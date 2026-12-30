@@ -30,6 +30,9 @@ export type AssignResult =
   | { login: string; live: LiveAssignees | null }
   | { login: null; live: LiveAssignees };
 
+/** 今の担当者（空もある） */
+type Assigned = { issue: number; assignees: readonly string[]; now: number };
+
 /** オーケストレーターが渡すもの */
 export type HandoffStoreHost = {
   /** オーケストレーターの数える包み */
@@ -37,9 +40,9 @@ export type HandoffStoreHost = {
   enqueue(record: AssignRecord): void;
   shadow(): boolean;
   /** その Issue を、すぐに見直させる */
-  review(issue: number, cause: "handoff" | "assigned", now: number): void;
-  /** 担当者を待って起動を待たせているか、見直しの途中か */
-  awaitsOwner(issue: number): boolean;
+  review(issue: number, now: number): void;
+  /** 担当者を読んだ。担当者が入るのを待たせている Issue なら、すぐに見直させる */
+  assigned(arrived: Assigned): void;
 };
 
 const jsonOf = (placed: readonly Placed[] | null): string | null =>
@@ -91,7 +94,7 @@ export class HandoffStore {
     if (!settles(row.handoff, login)) {
       this.write(issue, kept.placed);
       // 担当者を入れた Webhook を取りこぼしても、待たせた起動を進める
-      this.assigned(issue, live?.assignees ?? [], now);
+      this.host.assigned({ issue, assignees: live?.assignees ?? [], now });
       return;
     }
     const { assignee, seenAt, placed } = live === null ? kept : withLive(kept, live);
@@ -102,16 +105,7 @@ export class HandoffStore {
       jsonOf(placed),
       issue,
     );
-    this.host.review(issue, "handoff", now);
-  }
-
-  /**
-   * 担当者が入ったら、待たせている Issue と、担当者を読んだ後かもしれない見直し中の Issue だけを、すぐ見直させる（ほかも見直すと、
-   * 見立ての付く前の Issue を拾う）
-   */
-  assigned(issue: number, assignees: readonly string[], now: number): void {
-    if (assignees.length > 0 && this.host.awaitsOwner(issue))
-      this.host.review(issue, "assigned", now);
+    this.host.review(issue, now);
   }
 
   /** 仕組みがこの人を担当者に入れると、書く前に控える */
