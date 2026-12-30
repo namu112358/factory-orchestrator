@@ -8,11 +8,13 @@ import {
 } from "lucide-react";
 import type { ReactNode } from "react";
 
+import { IssueLink } from "@/components/issue-link";
 import { RepositoryHeading } from "@/components/repository-heading";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
 
-import type { RepositoryStatus, Standing } from "../lib/api.ts";
+import type { RepositoryStatus, Standing } from "../lib/status-api.ts";
+import { troublesOf } from "../lib/status-words.ts";
 import { formatShortTime } from "../lib/words.ts";
 
 const PLACES = [
@@ -20,12 +22,6 @@ const PLACES = [
   { place: "waiting", title: "着手の待ち", Icon: ClockIcon, tone: "warning" },
   { place: "running", title: "自動で進行中", Icon: RefreshCwIcon, tone: "success" },
 ] as const;
-
-/** 毎時の読み取りが 1 回抜けても出さない */
-const STALE_MS = 2.5 * 60 * 60 * 1000;
-
-const issueUrl = (repository: string, issue: number): string =>
-  `https://github.com/${repository}/issues/${issue}`;
 
 export function StatusCard({ status }: Readonly<{ status: RepositoryStatus }>) {
   const { repository, issues } = status;
@@ -55,7 +51,6 @@ function Freshness({ status }: Readonly<{ status: RepositoryStatus }>) {
       </p>
     );
   }
-  const stale = Date.now() - status.read_at > STALE_MS;
   return (
     <>
       {paused && (
@@ -63,10 +58,9 @@ function Freshness({ status }: Readonly<{ status: RepositoryStatus }>) {
           止めているので、一覧は止める前のものです。続けるには「動かし方と枠」の画面で「running」にします。
         </p>
       )}
-      {stale && !paused && (
-        <Stopped>毎時の読み取りが止まっています。下の一覧は古い可能性があります。</Stopped>
-      )}
-      {!paused && <ReviewsStopped until={status.stopped_until} />}
+      {troublesOf(status, Date.now()).map((words) => (
+        <Stopped key={words}>{words}</Stopped>
+      ))}
       <p className="text-xs text-muted-foreground">
         {formatShortTime(status.read_at)} の一覧　開いている Issue {status.issues.length}{" "}
         件　最後の自動の起動{" "}
@@ -76,18 +70,7 @@ function Freshness({ status }: Readonly<{ status: RepositoryStatus }>) {
   );
 }
 
-/** 開いたままの画面で、過ぎた時刻を出し続けないよう、描くたびに今の時刻と比べる */
-function ReviewsStopped({ until }: Readonly<{ until: number | null }>) {
-  if (until === null || until <= Date.now()) return null;
-  return (
-    <Stopped>
-      見直しが止まっています（GitHub の読みの上限に近いか、届いたため）。
-      {formatShortTime(until)} ごろに動き出す見込みです。
-    </Stopped>
-  );
-}
-
-function Stopped({ children }: Readonly<{ children: ReactNode }>) {
+export function Stopped({ children }: Readonly<{ children: ReactNode }>) {
   return (
     <p className="flex gap-1.5 font-medium text-destructive">
       <CircleAlertIcon className="mt-0.5 size-4 shrink-0" />
@@ -166,19 +149,6 @@ function Next({ issue }: Readonly<{ issue: Standing }>) {
         </details>
       )}
     </>
-  );
-}
-
-function IssueLink({ repository, issue }: Readonly<{ repository: string; issue: Standing }>) {
-  return (
-    <a
-      href={issueUrl(repository, issue.issue)}
-      target="_blank"
-      rel="noreferrer"
-      className="font-medium underline-offset-4 wrap-anywhere hover:underline"
-    >
-      #{issue.issue} {issue.title}
-    </a>
   );
 }
 

@@ -21,9 +21,9 @@ import {
   modesQuery,
   type Repository,
   saveMode,
-  statusQuery,
 } from "../lib/api.ts";
 import { MODE_LOOK } from "../lib/mode.ts";
+import { statusQuery } from "../lib/status-api.ts";
 import { type AskedMode, saveKey } from "../lib/unsaved.ts";
 import { MODE_NOTES, MODE_WORDS } from "../lib/words.ts";
 
