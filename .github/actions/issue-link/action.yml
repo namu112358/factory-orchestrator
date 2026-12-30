@@ -1,5 +1,5 @@
 name: issue-link
-description: PR が、目的と受入条件のある Issue に結ばれているかを確かめる（ほかのリポジトリからも使える。docs/runbooks/issue-link.md）
+description: PR が、目的と受入条件のある、Epic でない Issue に、ちょうど 1 つ結ばれているかを確かめる（ほかのリポジトリからも使える。docs/runbooks/issue-link.md）
 inputs:
   token:
     description: PR と Issue を読むトークン（issues と pull-requests の read）
