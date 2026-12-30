@@ -89,9 +89,9 @@ function Test({ account, axiom: { source, stored } }: Props) {
       </Button>
       <ErrorNote error={test.error} />
       {test.isSuccess && (
-        <p role="status" className="text-sm">
+        <output className="text-sm">
           {test.data.metrics_ok ? "ログ・トレース・メトリクスとも、届きました。" : NO_METRICS}
-        </p>
+        </output>
       )}
     </div>
   );
