@@ -35,6 +35,7 @@ import {
 } from "./core/plan-ledger.ts";
 import type { Ledger } from "./core/plan.ts";
 import { PlanDecide } from "./plan-decide.ts";
+import { signalDraftCheck } from "./plan-draft-check.ts";
 import type { PlanHost } from "./plan-host.ts";
 import {
   assessmentWritten,
@@ -50,6 +51,7 @@ import {
   initPlanTables,
   issueRow,
   type IssueRow,
+  issuesWithPull,
   loadLedger,
   saveLedger,
   STOPPED_KEY,
@@ -200,13 +202,7 @@ export class PlanEngine {
    * GitHub が衝突を計算し終えるのを待つため、BASE_MOVED_DELAY_MS 後に見直す
    */
   baseMoved(now: number): number {
-    const issues = this.sql
-      .exec<{ issue: number }>(
-        "SELECT issue FROM plan_issues WHERE phase IN ('review-wait', 'approve-wait') ORDER BY issue",
-      )
-      .toArray()
-      .map((r) => r.issue);
-    const moved = new Set([...issues, ...this.observer.unbound()]);
+    const moved = new Set([...issuesWithPull(this.sql), ...this.observer.unbound()]);
     for (const issue of moved)
       this.signal(issue, "base-moved", false, now, now + BASE_MOVED_DELAY_MS);
     return moved.size;
@@ -219,6 +215,11 @@ export class PlanEngine {
     if (pr === null) return others;
     this.signal(pr, "pull", true, now);
     return true;
+  }
+
+  /** 見直しが読まないチェックが、この PR で終わった。見直しに積んだら true */
+  draftCheck(pr: number, now: number): boolean {
+    return signalDraftCheck(this.host, this, pr, now);
   }
 
   /** 枠の上限を増やしたら、待ちを見直す（次に枠が空くか、毎時の突き合わせまで待たせない） */

@@ -143,6 +143,7 @@ type DirectorOp = (typeof DIRECTOR_OPS)[number];
 /** ここに無い名前は、中から呼ぶメソッド（動きを変えない） */
 const DIRECTOR_OP_OF: Readonly<Record<string, DirectorOp>> = {
   receive: "signal",
+  draftCheck: "signal",
   defer: "signal",
   planSweep: "review",
   restateStopped: "review",
