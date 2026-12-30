@@ -196,13 +196,20 @@ Sub issues は、閉じた親の Issue に開いた子が足されたときに�
 
 ## プロジェクトのスレッドでも、フックを動かす（持ち主の作業）
 
-プロジェクトのクラウドのスレッドは、リポジトリの `.claude/settings.json` のフックを動かしません（[公式の表](https://code.claude.com/docs/en/claude-projects#what-threads-pick-up-from-your-repositories)）。そのままだと、push の前の検査が流れず、レビュー役の合格も記録されません。claude.ai のアカウントに入れたプラグインのフックは動くので、`.claude/hooks/prereview-bridge/` が、clone の `settings.json` を読んで同じフックを動かします。手元の端末と、リポジトリが 1 つのクラウドのセッションでは何もしません（2 回流さないため）。
+プロジェクトのクラウドのスレッドは、リポジトリの `.claude/settings.json` のフックを動かしません（[公式の表](https://code.claude.com/docs/en/claude-projects#what-threads-pick-up-from-your-repositories)）。そのままだと、push の前の検査が流れず、レビュー役の合格も記録されません。claude.ai のアカウントに入れたプラグインのフックは動くので、`.claude/hooks/prereview-bridge/` が、clone の `settings.json` を読んで同じフックを動かします。リポジトリの中で始めた手元の端末と、リポジトリが 1 つのクラウドのセッションでは何もしません（2 回流さないため）。代わりに動かすのはフックだけで、`settings.json` の `permissions` と `env` は効きません。フックも、`type` が `command` で、`if`・`args`・`async`・`onFailure` の無いものだけです。clone が 2 つ以上あるときは、今の場所（コマンドが `cd` で始まれば、その先）の clone と、`git -C`・`gh` の相手から読めた clone のフックを動かします。相手を決められないコマンドでは、ありうる clone のどれも動かします。レビュー役の合否を残せるのは、スレッドを始めた場所のすぐ下（クラウドの既定の置き場）か、今の場所の clone だけです。clone は `origin` の URL で見分けるので、`github.com` を直に指さない URL（SSH の別名のホストなど）の clone では動きません。このリポジトリの clone は、始めた場所か今の場所の、そのものかすぐ下にあるときだけ動きます。
+
+**効くのは、オーケストレーターの入ったリポジトリだけです。** 本体の Worker（`GET /installed`）に聞き、入っていると分かったものだけを動かします。このリポジトリだけは、聞かずに動かします。`settings.json` のコマンドをそのまま実行するので、確かめられないときは動かしません。確かめるのはリポジトリだけで、ブランチは見ません。外の人の PR のブランチを取り出すと、その `settings.json` のコマンドも、セッションの環境変数を持ったまま動くので、スレッドでは取り出しません。submodule は、`origin` をリポジトリの中身が決めるので、入っているリポジトリのものでも動かしません。落としてきた圧縮ファイルに `.git` が入っていると見分けられないので、出どころの分からないものは、スレッドでは広げません。確かめられないときは push の前に、理由が Claude に伝わります。Worker を止めている間（`paused`）も、入っていないと読むので動きません。答えは clone の `.git/prereview-bridge.json` に、入っていれば 1 時間、入っていなければ 10 分、確かめられなければ 1 分覚えます（消すと聞き直す）。
+
+ほかのリポジトリで効かせるには、プロジェクトの環境に次の 2 つが要ります。Worker は自分のアカウントのリポジトリしか知らないので、そのリポジトリを受け持つ Worker にします。
+
+- 環境変数 `FACTORY_WORKER_URL`: Worker の URL。
+- ネットワークの許可: Worker のホスト。
 
 1. リポジトリの一番上で `(cd .claude/hooks/prereview-bridge && zip -r /tmp/prereview-bridge.zip .)` を流します。
 2. [Customize > Plugins](https://claude.ai/customize/plugins) の「Add > Upload plugin」で zip を上げ、有効にします。前の版があれば外します。
-3. 新しいスレッドで、`pnpm install` の前に `git push --dry-run` を流し、「依存（node_modules）が無い」と断られるのを確かめます。
+3. 新しいスレッドで、`pnpm install` の前に `git push --dry-run` を流し、「依存（node_modules）が無い」と断られるのを確かめます。ほかのリポジトリでは、レビュー役に差分を見せた後、手で記録を残さずに `git push` が通るのを確かめます。
 
-上げ直すのは、`.claude/hooks/prereview-bridge/` を変えたとき（`settings.json` に新しい種類の出来事を足したときを含む）だけです。フックの中身や `settings.json` の変更は、clone から読むのでそのまま効きます。
+上げ直すのは、`.claude/hooks/prereview-bridge/` を変えたとき（どれかのリポジトリの `settings.json` に、`hooks/hooks.json` に無い種類の出来事か道具を足したときを含む）だけです。フックの中身や `settings.json` の変更は、clone から読むのでそのまま効きます。
 
 ## オーケストレーターの入ったリポジトリで、bot の名前で PR を作る（持ち主の作業・試し）
 

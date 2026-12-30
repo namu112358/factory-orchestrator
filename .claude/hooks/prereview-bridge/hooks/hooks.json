@@ -2,12 +2,12 @@
   "hooks": {
     "PreToolUse": [
       {
-        "matcher": "Bash",
+        "matcher": "Bash|Agent|Task|mcp__.*",
         "hooks": [
           {
             "type": "command",
-            "command": "node \"${CLAUDE_PLUGIN_ROOT}/bridge.mjs\"",
-            "timeout": 320
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/bridge.mjs\" 395",
+            "timeout": 400
           }
         ]
       }
@@ -17,8 +17,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"${CLAUDE_PLUGIN_ROOT}/bridge.mjs\"",
-            "timeout": 90
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/bridge.mjs\" 175",
+            "timeout": 180
           }
         ]
       }
@@ -28,8 +28,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"${CLAUDE_PLUGIN_ROOT}/bridge.mjs\"",
-            "timeout": 15
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/bridge.mjs\" 25",
+            "timeout": 30
           }
         ]
       }
@@ -39,8 +39,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"${CLAUDE_PLUGIN_ROOT}/bridge.mjs\"",
-            "timeout": 90
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/bridge.mjs\" 175",
+            "timeout": 180
           }
         ]
       }
@@ -50,8 +50,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"${CLAUDE_PLUGIN_ROOT}/bridge.mjs\"",
-            "timeout": 15
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/bridge.mjs\" 25",
+            "timeout": 30
           }
         ]
       }
@@ -61,8 +61,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"${CLAUDE_PLUGIN_ROOT}/bridge.mjs\"",
-            "timeout": 30
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/bridge.mjs\" 115",
+            "timeout": 120
           }
         ]
       }
