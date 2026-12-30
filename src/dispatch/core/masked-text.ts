@@ -4,6 +4,10 @@
 export const plain = (text: string): string =>
   text.normalize("NFKC").replaceAll(/[\p{Cf}\p{Default_Ignorable_Code_Point}]/gu, "");
 
+/** 英数字と見えない字だけの並び。直す前と違えば、値の前の区切りも消えうる（全角の括弧などは、直しても区切りのまま） */
+const joinable = (text: string): string =>
+  text.replaceAll(/[^A-Za-z0-9\p{Cf}\p{Default_Ignorable_Code_Point}]/gu, "");
+
 export const HIDDEN = "***";
 
 /** 短くても、頭の形で分かるトークンと、URL に入れた利用者名・合言葉。名前の無い所に書かれることがある。語の途中でも当てる */
@@ -21,7 +25,7 @@ const WORD_LIKE_SHAPES: readonly RegExp[] = [
   /(?<![A-Za-z0-9])eyJ[\w-]+(?:\.[\w-]*)*/gu,
 ];
 
-/** 値の前の区切りが消えうる所（nearMark）では、語の途中でも当てる */
+/** 値の前の区切りが消えうる文（joinable）では、語の途中でも当てる。ふつうの語は、字の替わった所の前後でなければ残す */
 const JOINED_SHAPES: readonly RegExp[] = [
   /(?:gh[a-z]|npm|sk|rk|pk|hf|xai)[-_][\w.-]{6,}/giu,
   /eyJ[\w-]+(?:\.[\w-]*)*/gu,
@@ -62,13 +66,19 @@ function readOf(given: string): Read {
 const nearMark = (marks: string, at: number, end: number): boolean =>
   marks[at - 1] === CHANGED || marks.slice(at, end).trim() !== "";
 
-/** 見つけた所を伏せ、残りの字の印を保つ */
-function hide(read: Read, shape: string | RegExp, near = false): Read {
+/** 頭の形の後ろに、数があるか、大文字と小文字が混ざる。ふつうの語（ri`sk-`list・surv`eyJ`son）と違い、値と見る */
+const looksRandom = (run: string): boolean => {
+  const value = run.replace(/^(?:eyJ|[a-z]+[-_])/iu, "");
+  return /\d/u.test(value) || (/[a-z]/u.test(value) && /[A-Z]/u.test(value));
+};
+
+/** 見つけた所を伏せ、残りの字の印を保つ。joined: 語の途中で見つけたものなので、ふつうの語らしければ残す */
+function hide(read: Read, shape: string | RegExp, joined = false): Read {
   let marks = "";
   let from = 0;
   const text = read.text.replaceAll(shape, (run: string, at: number) => {
     const end = at + run.length;
-    if (near && !nearMark(read.marks, at, end)) return run;
+    if (joined && !nearMark(read.marks, at, end) && !looksRandom(run)) return run;
     marks += read.marks.slice(from, at) + " ".repeat(HIDDEN.length);
     from = end;
     return HIDDEN;
@@ -83,7 +93,8 @@ export function masked(text: string, secrets: readonly string[]): string {
   const own = secrets.map(plain).toSorted((a, b) => b.length - a.length);
   const known = [...own, ...KNOWN_SHAPES].reduce<Read>((r, shape) => hide(r, shape), read);
   // 語の頭だけで先に伏せると、つながった値が途中で切れて、短い残りが見える
-  const joined = JOINED_SHAPES.reduce((r, shape) => hide(r, shape, true), known);
+  const shapes = joinable(read.text) === joinable(text) ? [] : JOINED_SHAPES;
+  const joined = shapes.reduce((r, shape) => hide(r, shape, true), known);
   const safe = WORD_LIKE_SHAPES.reduce((r, shape) => hide(r, shape), joined);
   return safe.text === read.text ? text : safe.text;
 }

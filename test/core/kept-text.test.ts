@@ -141,6 +141,15 @@ describe("名前の無い文の、伏せる値", () => {
       assert.deepEqual(keep(text, ["plain-value"]), { text: kept }, text);
   });
 
+  it("字の替わった所から離れていても、値らしいものは語の途中でも伏せる", () => {
+    for (const [text, kept] of [
+      ["⚠️ abcghp_abcdefABCDEF と task-runner", "⚠ abc*** と task-runner"],
+      ["a\u200Bbcsk-abcde1 と surveyJson", "abc*** と surveyJson"],
+      ["⚠️ xeyJabcdef.eyJabc.abc", "⚠ x***"],
+    ] as const)
+      assert.deepEqual(keep(text), { text: kept }, text);
+  });
+
   it("伏せるものが無ければ、全角の記号と見えない文字を替えない", () => {
     const text = "この分岐（２ つめ）は、\u200B空を返す";
     assert.deepEqual(keep(text), { text });
