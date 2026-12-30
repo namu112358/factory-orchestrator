@@ -330,6 +330,23 @@ export async function seed(): Promise<void> {
   );
 }
 
+/** 台帳にあるが、ログインした人に見えない（か、管理できない）リポジトリ */
+export const HIDDEN = "Acme/secret";
+
+export async function seedWithHidden(): Promise<void> {
+  await seed();
+  await env.DB.prepare(
+    "INSERT INTO repositories (repository, mode, settings, updated_at) VALUES (?, 'shadow', '{}', 0)",
+  )
+    .bind(HIDDEN)
+    .run();
+}
+
+export async function cleanWithHidden(): Promise<void> {
+  await cleanConsole();
+  await env.DB.prepare("DELETE FROM repositories WHERE repository = ?").bind(HIDDEN).run();
+}
+
 export const QUEUE = "Mergify Merge Queue";
 
 /** PR に届いたチェック（名前と App）を、書いたものだけにする */
