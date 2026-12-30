@@ -320,14 +320,11 @@ export class Director extends DurableObject<Env> {
   }
 
   private signalIssue(delivery: Delivery, issue: number, now: number): ReceiveResult {
-    // 見直しが読まないチェック（Pullfrog の実行そのもの・ほかの App のチェック）の終わりでは、見直さない
-    const pull = delivery.pull;
-    if (pull?.kind === "check" && !readsCheck(pull, namingOf(this.scope.env))) {
-      return { duplicate: false, accepted: false };
-    }
+    // 見直しが読まないチェック（Pullfrog の実行そのもの・ほかの App のチェック）の終わりでは、見直さない（draft の PR は draftCheck）
+    const { event, pull } = delivery;
+    const read = pull?.kind !== "check" || readsCheck(pull, namingOf(this.scope.env));
     // 番に関係のないラベルの付け外し（touch）も、ほかの出来事と同じく見直しの合図にする（まとめで 1 回）
-    const event = delivery.event;
-    const accepted = this.planner.event(issue, event, delivery.pull?.kind ?? "fact", now);
+    const accepted = read && this.planner.event(issue, event, pull?.kind ?? "fact", now);
     return { duplicate: false, accepted };
   }
 
@@ -351,6 +348,14 @@ export class Director extends DurableObject<Env> {
         ownMarkAt: this.labels.markAt(delivery.issue),
       });
     return true;
+  }
+
+  /**
+   * 見直しが読まないチェックが PR で終わった合図。記録は受け口が D1 に書くので、配送の表にも送り待ちにも書かない
+   * （2 回届いても、同じ 1 回の見直しにまとまる）
+   */
+  async draftCheck(pr: number): Promise<void> {
+    if (this.planner.draftCheck(pr, this.now())) await this.ensureAlarm();
   }
 
   /**
