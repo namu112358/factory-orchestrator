@@ -119,6 +119,21 @@ describe("案のコメントと本文", () => {
     assert.equal(approvedPlan(` /split ${id}\n`), id);
   });
 
+  it("小さくても目的で分けた Issue に合うように、分ける理由は大きさだけにしない", () => {
+    const small = child("a", { effort: "effort:low" });
+    const comment = splitComment({
+      issue: 7,
+      id,
+      plan: parsedPlan(
+        plan({
+          children: [small, { ...small, key: "b" }],
+          covers: [{ criterion: "登録できる", by: ["a"] }],
+        }),
+      ),
+    });
+    assert.match(comment, /大きいか、目的が 2 つ以上ある/u);
+  });
+
   it("引用や、ほかの文のあるコメントは、認めたと読まない", () => {
     for (const body of [`/split ${id} でよい`, `> /split ${id}`, "/split", "/split XYZ", "はい"])
       assert.equal(approvedPlan(body), null, body);
