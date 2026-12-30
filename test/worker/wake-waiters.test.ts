@@ -10,14 +10,16 @@ import { FakeFire } from "./support/fake-fire.ts";
 import {
   approvable,
   checks,
-  fires,
+  fired,
   GO,
   implemented,
   label,
   openPull,
   poke,
   pullOf,
+  put,
   SHA,
+  STOP,
 } from "./support/plan-flow.ts";
 
 beforeEach(async () => {
@@ -29,26 +31,13 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-const STOP = ["next:human"];
-
 async function factory(vars: Record<string, string>): Promise<Factory> {
   const f = await Factory.create("live");
   f.extraVars = vars;
   return f;
 }
 
-/** 1 つずつ settle して、待ちに入る順を決める */
-async function put(f: Factory, issues: readonly number[], labels: string[]): Promise<void> {
-  for (const issue of issues) {
-    await label(f, issue, labels);
-    await f.settle();
-  }
-}
-
 const range = (from: number, n: number) => Array.from({ length: n }, (_, i) => from + i);
-
-const fired = (f: Factory, issues: readonly number[]) =>
-  issues.filter((issue) => fires(f, issue).length > 0);
 
 const reviews = async (issue: number) =>
   (

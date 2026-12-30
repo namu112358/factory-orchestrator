@@ -22,7 +22,8 @@
  * - `GET /repos/{owner}/{repo}/issues?state=open&per_page=&page=`: 開いている Issue とラベル（`bodies` に置いた Issue は本文も）
  * - `GET /repos/{owner}/{repo}/issues?state=closed&labels=&per_page=&page=`: 閉じた Issue のうち、labels（`,` 区切り）を
  *   すべて持つもの（本物と同じ。labels が無ければ閉じた Issue のすべて）
- * - `GET /repos/{owner}/{repo}/issues/{n}`: 1 つの Issue の開閉（知らない番号は 404）
+ * - `GET /repos/{owner}/{repo}/issues/{n}`: 1 つの Issue の開閉（知らない番号は 404）。`unreadable` に置いた Issue は、置いた status で
+ *   失敗するか、移した先の Issue（番号が違う）を返す（本物は 301 で、fetch が追った後の答え）
  * - `GET /repos/{owner}/{repo}/issues/{n}/labels`: 1 つの Issue に付いているラベル（ラベルの写しの受け手も呼ぶ）
  * - `GET /repos/{owner}/{repo}/issues/{n}/parent`: 親の Issue（`parents` に置いたもの。無ければ 404）。`sub_issues_summary` は、
  *   `parents` で同じ親を持つ子の数と、そのうち閉じた数。Issue の答えには、閉じた Issue の `state_reason`・`closed_at`
@@ -133,6 +134,8 @@ export class FakeGithub {
   /** テストが取り出して、Webhook として届ける */
   readonly echoes: FakeLabelChange[] = [];
   readonly labels = new Map<number, Set<string>>();
+  /** 番号 → 消された・移された・読めない Issue の、1 件の答え */
+  readonly unreadable = new Map<number, { status: number } | { movedTo: number }>();
   /** 閉じた Issue の番号（labels にある Issue で、ここに無いものは開いている） */
   readonly closed = new Set<number>();
   readonly pulls: FakePull[] = [];
@@ -740,6 +743,11 @@ export class FakeGithub {
     const one = /^\/issues\/(\d+)$/u.exec(path);
     if (!one) return null;
     const issue = Number(one[1]);
+    const broken = this.unreadable.get(issue);
+    if (broken !== undefined)
+      return "status" in broken
+        ? Response.json({ message: "failed" }, { status: broken.status })
+        : Response.json(this.issueJson(broken.movedTo));
     return this.labels.has(issue)
       ? Response.json(this.issueJson(issue))
       : Response.json({ message: "Not Found" }, { status: 404 });
