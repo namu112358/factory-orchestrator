@@ -1,6 +1,12 @@
 import { directorOf } from "../repository/scope.ts";
 import { RETRY, Unanswered } from "./app-github.ts";
-import { REVIEW_THREADS_QUERY, type ThreadsPage, threadsPageOf } from "./core/review-threads.ts";
+import {
+  repliersOf,
+  REVIEW_THREADS_QUERY,
+  type ReviewThread,
+  type ThreadsPage,
+  threadsPageOf,
+} from "./core/review-threads.ts";
 import type { GithubAsk } from "./github-ask.ts";
 
 /** PR の未解決のレビューのスレッドを GitHub から読む所（対象を見つけるときと、判定するときが使う） */
@@ -40,4 +46,13 @@ export async function canWrite(env: Env, login: string): Promise<boolean> {
   const { writer } = await directorOf(env).isWriter(login);
   if (writer === null) throw new Unanswered(RETRY);
   return writer;
+}
+
+/** 返信した人のうち、書き込みの権限のある人（小文字） */
+export async function writersOf(env: Env, threads: readonly ReviewThread[]): Promise<Set<string>> {
+  const writers = new Set<string>();
+  for (const login of repliersOf(threads)) {
+    if (await canWrite(env, login)) writers.add(login);
+  }
+  return writers;
 }
