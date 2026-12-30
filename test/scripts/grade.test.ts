@@ -1,22 +1,19 @@
 import assert from "node:assert/strict";
-import { execFile, execFileSync } from "node:child_process";
 import {
   chmodSync,
   cpSync,
   existsSync,
   mkdirSync,
-  mkdtempSync,
   realpathSync,
   rmSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, it, type TestContext } from "node:test";
 
 import { sampleProblems } from "../../scripts/check-samples.ts";
-import { SANDBOX_ENV, sandboxArgs, sandboxRun, type Run } from "../../scripts/guide-trial/bwrap.ts";
+import { SANDBOX_ENV, sandboxArgs, sandboxRun } from "../../scripts/guide-trial/bwrap.ts";
 import { gradeAnswer, testCommands } from "../../scripts/guide-trial/grade.ts";
 import {
   assertCommits,
@@ -25,49 +22,20 @@ import {
   type Sample,
   SAMPLES,
 } from "../../scripts/guide-trial/workplace.ts";
+import {
+  adds,
+  type Files,
+  git,
+  placeCommits,
+  put,
+  runHere as run,
+  SCRIPTS,
+  tempFolder,
+  TEST,
+} from "./support/sample-repo.ts";
 
-type Files = Record<string, string>;
-
-function tempFolder(t: TestContext): string {
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), "grade-test-")));
-  t.after(() => rmSync(dir, { recursive: true }));
-  return dir;
-}
-
-function put(root: string, files: Files): void {
-  for (const [path, text] of Object.entries(files)) {
-    mkdirSync(dirname(join(root, path)), { recursive: true });
-    writeFileSync(join(root, path), text);
-  }
-}
-
-const git = (repo: string, ...args: string[]): string =>
-  execFileSync(
-    "/usr/bin/git",
-    ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args],
-    { encoding: "utf8" },
-  );
-
-function commit(repo: string, files: Files): string {
-  put(repo, files);
-  git(repo, "add", "--all");
-  git(repo, "commit", "--no-verify", "--quiet", "-m", "c");
-  return git(repo, "rev-parse", "HEAD").trim();
-}
-
-const TEST = "test/core/add.test.ts";
 const testOf = (sum: number): string =>
   `import assert from "node:assert/strict";\nimport { test } from "node:test";\nimport { add } from "../../src/add.ts";\ntest("add", () => assert.equal(add(1, 2), ${sum}));\n`;
-const adds = (sum: string): string =>
-  `export const add = (a: number, b: number): number => ${sum};\n`;
-
-/** lint は、BAD という名前のファイルがあれば落ちる */
-const SCRIPTS = {
-  typecheck: "true",
-  "format:check": "true",
-  lint: "test ! -e BAD",
-  test: "true",
-};
 const START: Files = {
   "package.json": JSON.stringify({ type: "module", scripts: SCRIPTS }),
   ".gitignore": "node_modules/\n",
@@ -75,22 +43,11 @@ const START: Files = {
   [TEST]: testOf(-1),
 };
 
-/** 隔離せずに流す（中身はこのファイルの見本だけ） */
-const run: Run = (repo, [, ...args]) =>
-  new Promise((done) => {
-    execFile(process.execPath, args, { cwd: repo, env: { PATH: "/usr/bin:/bin" } }, (error, out) =>
-      done({ ok: error === null, output: out }),
-    );
-  });
-
 type Setup = { dir: string; from: string; sample: Sample };
 
 function setup(t: TestContext, fix: Files, start: Files = START): Setup {
   const dir = tempFolder(t);
-  const from = join(dir, "from");
-  execFileSync("/usr/bin/git", ["init", "--quiet", from]);
-  const before = commit(from, start);
-  const after = commit(from, fix);
+  const { from, before, after } = placeCommits(dir, start, fix);
   const sample = { issue: 1, title: "", body: "", labels: [], before, after, tests: [TEST] };
   return { dir, from, sample };
 }

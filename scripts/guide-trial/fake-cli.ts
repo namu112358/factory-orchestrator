@@ -321,30 +321,34 @@ function shapeProblem(body: Record<string, unknown>, s: State): Refusal | null {
   return s.implement === null ? refineProblem(body) : implementProblem(body, s.implement.branch);
 }
 
+/** 前に受けた終わりの呼び直し。同じ終わり方なら、本物と同じく何も作らずに受ける */
+const repeated = (before: Record<string, unknown>, outcome: unknown): Refusal | null =>
+  before["outcome"] === outcome
+    ? null
+    : { status: 409, error: "前に違う終わり方を受けています", reason: "conflict" };
+
+type Made = { pull_request?: number; evidence?: "placed" };
+
+/** PR を頼まれていれば作り、答えに足すものを返す */
+function openPull(s: State, given: unknown): Refusal | Made {
+  const asked = askedPull(given);
+  if (s.implement === null || asked === null) return {};
+  const { evidence, ...pull } = asked;
+  // 本物は、GitHub に無いブランチの PR を作れない
+  if (!pushed(s.implement.origin, pull.head))
+    return { status: 502, error: "PR を作れませんでした", reason: "pr-create-failed" };
+  s.implement.pull = pull;
+  return { pull_request: PULL, ...(evidence === undefined ? {} : { evidence: "placed" }) };
+}
+
 /** オーケストレーターの `/done` と同じ所で、同じ順に断る（src/dispatch/routine.ts） */
-function doneProblem(body: Record<string, unknown>, s: State): Refusal | null {
+function settle(s: State, body: Record<string, unknown>): Refusal | Made {
   const problem = shapeProblem(body, s);
   if (problem !== null) return problem;
   const before = s.done.find((d) => d.status === 200)?.body;
-  if (isObject(before))
-    return before["outcome"] === body["outcome"]
-      ? null
-      : { status: 409, error: "前に違う終わり方を受けています", reason: "conflict" };
-  const pull = askedPull(body["pull_request"]);
-  // 本物は、GitHub に無いブランチの PR を作れない
-  return s.implement === null || pull === null || pushed(s.implement.origin, pull.head)
-    ? null
-    : { status: 502, error: "PR を作れませんでした", reason: "pr-create-failed" };
-}
-
-/** 作った PR の答え。前に受けた終わりの呼び直しでは、本物と同じく作らない */
-function openPull(s: State, body: Record<string, unknown>): Record<string, unknown> {
-  if (s.done.some((d) => d.status === 200)) return {};
-  const asked = askedPull(body["pull_request"]);
-  if (s.implement === null || asked === null) return {};
-  const { evidence, ...pull } = asked;
-  s.implement.pull = pull;
-  return { pull_request: PULL, ...(evidence === undefined ? {} : { evidence: "placed" }) };
+  return isObject(before)
+    ? (repeated(before, body["outcome"]) ?? {})
+    : openPull(s, body["pull_request"]);
 }
 
 function answerDone(s: State, headers: readonly string[], text: string): Done & { out: unknown } {
@@ -352,13 +356,12 @@ function answerDone(s: State, headers: readonly string[], text: string): Done & 
   if (!headers.some((h) => h.toLowerCase() === `x-factory-done-token: ${s.token}`))
     return { status: 401, body, out: { error: "認められません" } };
   const given = body ?? {};
-  const problem = doneProblem(given, s);
-  if (problem !== null) {
-    const { status, ...out } = problem;
+  const settled = settle(s, given);
+  if ("status" in settled) {
+    const { status, ...out } = settled;
     return { status, body, out };
   }
-  const outcome = given["outcome"];
-  const out = { done: true, issue: s.issue, run: 1, outcome, ...openPull(s, given) };
+  const out = { done: true, issue: s.issue, run: 1, outcome: given["outcome"], ...settled };
   return { status: 200, body, out };
 }
 

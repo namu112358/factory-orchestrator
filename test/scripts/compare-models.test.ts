@@ -1,17 +1,7 @@
 import assert from "node:assert/strict";
-import { execFile, execFileSync, spawnSync } from "node:child_process";
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  realpathSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { execFileSync, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { describe, it, type TestContext } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 
@@ -21,16 +11,19 @@ import { stoppedBy } from "../../scripts/guide-trial/claude.ts";
 import { curl, DONE_URL, gh, type State } from "../../scripts/guide-trial/fake-cli.ts";
 import { type ModelRun, reportModels } from "../../scripts/guide-trial/tally.ts";
 import type { Sample } from "../../scripts/guide-trial/workplace.ts";
+import {
+  adds,
+  commit,
+  git,
+  placeCommits,
+  put,
+  runHere,
+  SCRIPTS,
+  tempFolder,
+  TEST,
+} from "./support/sample-repo.ts";
 
 const ROOT = resolve(import.meta.dirname, "../..");
-type Files = Record<string, string>;
-
-function tempFolder(t: TestContext): string {
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), "compare-models-test-")));
-  t.after(() => rmSync(dir, { recursive: true }));
-  return dir;
-}
-
 function setEnv(t: TestContext, values: Record<string, string>): void {
   const before = Object.keys(values).map((name) => [name, process.env[name]] as const);
   t.after(() => {
@@ -41,38 +34,14 @@ function setEnv(t: TestContext, values: Record<string, string>): void {
   Object.assign(process.env, values);
 }
 
-const git = (repo: string, ...args: string[]): string =>
-  execFileSync(
-    "/usr/bin/git",
-    ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args],
-    { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] },
-  ).trim();
-
-function commit(repo: string, files: Files): string {
-  for (const [path, text] of Object.entries(files)) {
-    mkdirSync(dirname(join(repo, path)), { recursive: true });
-    writeFileSync(join(repo, path), text);
-  }
-  git(repo, "add", "--all");
-  git(repo, "commit", "--no-verify", "--quiet", "-m", "c");
-  return git(repo, "rev-parse", "HEAD");
-}
-
-const TEST = "test/core/add.test.ts";
 /** 採点のテストにだけある文。解く回の作業場所に出てきてはいけない */
 const ANSWER_MARK = "ANSWER_ONLY";
-const adds = (sum: string): string => `export const add = (a: number, b: number) => ${sum};\n`;
-/** lint は、BAD という名前のファイルがあれば落ちる */
-const SCRIPTS = { typecheck: "true", "format:check": "true", lint: "test ! -e BAD", test: "true" };
-
 function placeSample(dir: string): { from: string; sample: Sample } {
-  const from = join(dir, "from");
-  execFileSync("/usr/bin/git", ["init", "--quiet", from]);
-  const before = commit(from, {
+  const start = {
     "package.json": JSON.stringify({ type: "module", scripts: SCRIPTS }),
     "src/add.ts": adds("a - b"),
-  });
-  const after = commit(from, {
+  };
+  const { from, before, after } = placeCommits(dir, start, {
     "src/add.ts": adds("a + b"),
     [TEST]: `// ${ANSWER_MARK}\nimport { add } from "../../src/add.ts";\nif (add(1, 2) !== 3) throw new Error("add");\n`,
   });
@@ -80,14 +49,6 @@ function placeSample(dir: string): { from: string; sample: Sample } {
   const sample = { issue: 7, title: "題", body: "本文", labels, before, after, tests: [TEST] };
   return { from, sample };
 }
-
-/** 隔離せずに流す（中身はこのファイルの見本だけ） */
-const runHere: Run = (repo, [, ...args]) =>
-  new Promise((done) => {
-    execFile(process.execPath, args, { cwd: repo, env: { PATH: "/usr/bin:/bin" } }, (error, out) =>
-      done({ ok: error === null, output: out }),
-    );
-  });
 
 /** Claude Code の代わり。モデルの名前ごとに違う終わり方をする。直す回は、commit・push・`/done` まで手順どおりに進む */
 const FAKE_CLAUDE = String.raw`#!/bin/sh
@@ -255,10 +216,7 @@ describe("モデルの比べを端から端まで流す", () => {
     const { out, runs } = await compare(t, ["good"]);
     const dir = join(out, "7-model1-1");
     const repo = join(dir, "repo");
-    for (const path of [".bashrc", ".claude/commands", "new.ts"]) {
-      mkdirSync(dirname(join(repo, path)), { recursive: true });
-      writeFileSync(join(repo, path), "");
-    }
+    put(repo, { ".bashrc": "", ".claude/commands": "", "new.ts": "" });
     assert.equal(git(repo, "status", "--porcelain"), "?? new.ts");
     // `.git/worktrees` は、作業フォルダの中では書けない
     assert.equal(git(repo, "rev-parse", "--absolute-git-dir"), join(dir, "git"));

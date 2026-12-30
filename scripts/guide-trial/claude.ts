@@ -59,20 +59,26 @@ const claudeArgs = ({ dir, prompt, model, budget }: Ask): string[] => [
 
 type Answer = { cost: number; error?: string };
 
+/** Claude Code が出した答えの JSON。読めなければ null */
+function resultIn(stdout = ""): Record<string, unknown> | null {
+  try {
+    return JSON.parse(stdout) as Record<string, unknown> | null;
+  } catch {
+    return null;
+  }
+}
+
 /** 予算を使い切った・回が続きすぎたのは手順のせいのことがあるので、流せなかったことにせず、残した物で決める */
 export function answerOf(stdout: string): Answer {
-  try {
-    const result = JSON.parse(stdout) as Record<string, unknown>;
-    const cost = Number(result["total_cost_usd"] ?? 0);
-    const subtype = String(result["subtype"]);
-    const text = result["result"];
-    const broken = result["is_error"] === true && !subtype.startsWith("error_max_");
-    return broken
-      ? { cost, error: (typeof text === "string" ? text : subtype).slice(0, 200) }
-      : { cost };
-  } catch {
-    return { cost: 0, error: "Claude Code の答えを読めない" };
-  }
+  const result = resultIn(stdout);
+  if (result === null) return { cost: 0, error: "Claude Code の答えを読めない" };
+  const cost = Number(result["total_cost_usd"] ?? 0);
+  const subtype = String(result["subtype"]);
+  const text = result["result"];
+  const broken = result["is_error"] === true && !subtype.startsWith("error_max_");
+  return broken
+    ? { cost, error: (typeof text === "string" ? text : subtype).slice(0, 200) }
+    : { cost };
 }
 
 type Failure = { stdout?: string; stderr?: string; killed?: boolean };
@@ -97,22 +103,13 @@ export type Stopped = "timeout" | "budget";
 
 export function stoppedBy({ stdout, killed }: Failure): Stopped | null {
   if (killed === true) return "timeout";
-  try {
-    const result = JSON.parse(stdout ?? "") as Record<string, unknown>;
-    return result["subtype"] === "error_max_budget_usd" ? "budget" : null;
-  } catch {
-    return null;
-  }
+  return resultIn(stdout)?.["subtype"] === "error_max_budget_usd" ? "budget" : null;
 }
 
 /** 使った額（$）。答えを読めなければ、0 と混ぜずに null */
-function knownCost(stdout = ""): number | null {
-  try {
-    const cost = (JSON.parse(stdout) as Record<string, unknown>)["total_cost_usd"];
-    return typeof cost === "number" ? cost : null;
-  } catch {
-    return null;
-  }
+function knownCost(stdout?: string): number | null {
+  const cost = resultIn(stdout)?.["total_cost_usd"];
+  return typeof cost === "number" ? cost : null;
 }
 
 const execFileAsync = promisify(execFile);

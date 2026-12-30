@@ -52,15 +52,15 @@ const total = (values: readonly number[]): number => values.reduce((sum, value) 
 const mean = (values: readonly number[], digits: number): string =>
   values.length === 0 ? "—" : (total(values) / values.length).toFixed(digits);
 
-/** 分からない額を 0 と混ぜない */
-function costs(runs: readonly ModelRun[]): [string, string] {
-  const known = (of: readonly ModelRun[]) =>
-    of.flatMap(({ cost }) => (cost === null ? [] : [cost]));
-  const unknown = runs.filter(({ cost }) => cost === null).length;
-  const ran = runs.filter(({ result }) => result !== "unrun");
-  if (unknown === runs.length) return ["不明", "不明"];
+const knownCosts = (runs: readonly ModelRun[]): number[] => runs.flatMap(({ cost }) => cost ?? []);
+
+/** 分からない額を 0 と混ぜない。ran は、runs から流せなかった回を除いたもの */
+function costs(runs: readonly ModelRun[], ran: readonly ModelRun[]): [string, string] {
+  const known = knownCosts(runs);
+  if (known.length === 0) return ["不明", "不明"];
+  const unknown = runs.length - known.length;
   const rest = unknown === 0 ? "" : `（ほかに ${unknown} 回は不明）`;
-  return [mean(known(ran), 2), `${total(known(runs)).toFixed(2)}${rest}`];
+  return [mean(knownCosts(ran), 2), `${total(known).toFixed(2)}${rest}`];
 }
 
 function summaryRow(model: string, effort: string, runs: readonly ModelRun[]): string[] {
@@ -71,7 +71,7 @@ function summaryRow(model: string, effort: string, runs: readonly ModelRun[]): s
     effort,
     ran.length === 0 ? "—" : `${count(ran, "passed")}/${ran.length}`,
     ...MISSED.map((result) => String(count(runs, result))),
-    ...costs(runs),
+    ...costs(runs, ran),
     mean(minutes, 1),
   ];
 }
