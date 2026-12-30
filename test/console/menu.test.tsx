@@ -23,13 +23,9 @@ afterEach(() => {
 
 describe("前の URL", () => {
   it.each([
-    ["/", "/status", {}],
-    ["/?account=acme", "/status", { account: "acme" }],
-    [
-      "/?account=acme&repository=Acme%2Fapp",
-      "/settings",
-      { account: "acme", repository: "Acme/app" },
-    ],
+    ["/", "/", {}],
+    ["/?account=acme", "/", { account: "acme" }],
+    ["/?account=acme&repository=Acme%2Fapp", "/", { account: "acme", repository: "Acme/app" }],
     ["/?repository=Acme%2Fapp&list=true", "/repositories", { repository: "Acme/app" }],
     ["/?list=true", "/repositories", {}],
     ["/status?account=acme", "/status", { account: "acme" }],
@@ -59,11 +55,14 @@ describe("メニュー", () => {
         .map((link) => link.textContent),
     ]);
     expect(groups).toEqual([
-      ["見る", "Issue の状況", "切り替えの記録"],
+      ["見る", "ホーム", "Issue の状況", "切り替えの記録"],
       ["このリポジトリの設定", "動かし方と枠", "起動用 API", "ラベル付け"],
       ["アカウント全体", "連携", "リポジトリの一覧", "GitHub App"],
     ]);
     expect(menu.getByRole("link", { current: "page" }).textContent).toBe("起動用 API");
+    await userEvent.click(menu.getByRole("link", { name: "ホーム" }));
+    await screen.findByRole("heading", { level: 1, name: "ホーム" });
+    expect(menu.getByRole("link", { current: "page" }).textContent).toBe("ホーム");
   });
 
   it("どの画面でも、選んでいるリポジトリの気がかりを直す画面の行に、ほかのリポジトリの分を一覧の行に、印で出す", async () => {

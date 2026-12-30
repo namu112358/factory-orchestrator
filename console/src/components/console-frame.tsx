@@ -4,6 +4,7 @@ import {
   BlocksIcon,
   FolderGit2Icon,
   HistoryIcon,
+  HouseIcon,
   ListTodoIcon,
   type LucideIcon,
   PlugIcon,
@@ -55,6 +56,7 @@ const GROUPS: readonly Group[] = [
   {
     label: "見る",
     screens: [
+      { to: "/", label: "ホーム", Icon: HouseIcon, perRepository: true },
       { to: "/status", label: "Issue の状況", Icon: ListTodoIcon, perRepository: true },
       { to: "/history", label: "切り替えの記録", Icon: HistoryIcon },
     ],
@@ -137,6 +139,8 @@ function Screens({ path }: Readonly<{ path: string }>) {
                       render={
                         <Link
                           to={to}
+                          // 「/」は、どの画面の道の頭とも合う
+                          activeOptions={{ exact: to === "/" }}
                           search={({ account, repository }) => ({ account, repository })}
                           onClick={() => setOpenMobile(false)}
                         />

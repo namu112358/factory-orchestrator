@@ -288,6 +288,15 @@ const snapshotIssue = (issue: number, over: object) => ({
   ...over,
 });
 
+/** 着手の待ちの、種類ごとの見本 */
+const WAITING: readonly (readonly [issue: number, over: object])[] = [
+  [31, { blockedBy: 2 }],
+  [32, { blockedBy: 1 }],
+  [33, { overlapWith: [21, 24] }],
+  [34, { linkedHold: 30 }],
+  [35, { phase: "refine-wait", labels: ["next:refine"], people: ["demo-partner"] }],
+];
+
 const snapshot = (now: number): Row => [
   "INSERT INTO issue_snapshots (repository, snapshot, read_at) VALUES ('acme/app', ?, ?)",
   JSON.stringify({
@@ -303,6 +312,8 @@ const snapshot = (now: number): Row => [
       snapshotIssue(24, { phase: "implementing" }),
       snapshotIssue(25, { phase: "review-wait" }),
       snapshotIssue(26, { phase: "refining", labels: ["risk:minor", "effort:low"] }),
+      snapshotIssue(27, { phase: "implementing", people: ["demo-partner"] }),
+      ...WAITING.map(([issue, over]) => snapshotIssue(issue, { phase: "implement-wait", ...over })),
     ],
     stoppedUntil: now + 25 * 60_000,
     accountRests: [
