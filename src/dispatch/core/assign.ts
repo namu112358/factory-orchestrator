@@ -12,7 +12,7 @@ import {
 } from "../../flow/core/person.ts";
 import { nonEmptyText, positiveInt, record } from "../../flow/core/schema.ts";
 import type { Action } from "../../flow/core/types.ts";
-import { nested, read, rows, text } from "../../github/core/schema.ts";
+import { nested, read, text } from "../../github/core/schema.ts";
 
 const AssignRequestSchema = record({
   kind: v.literal("assign"),
@@ -35,7 +35,7 @@ export function isAssignRequest(x: unknown): x is AssignRequest {
   return v.is(AssignRequestSchema, x);
 }
 
-const assigneesShape = record({ assignees: rows(nested({ login: text })) });
+const assigneesShape = record({ assignees: v.array(nested({ login: text })) });
 const stateShape = record({ state: text });
 
 /** stale: 閉じた Issue・人が担当者を明示的に入れた Issue・担当者が bot だけの Issue・読めない答え */
@@ -65,14 +65,17 @@ const openAssignees = (issue: unknown): string[] | null =>
   read(stateShape, issue)?.state === "open" ? assigneesIn(issue) : null;
 
 /** Issue を読んだ・担当者を書いた答えの担当者（bot も）。担当者の欄の無い答えなら null */
-export function assigneesIn(issue: unknown): string[] | null {
-  if (typeof issue !== "object" || issue === null || !("assignees" in issue)) return null;
-  const found = read(assigneesShape, issue);
-  return found === null ? null : found.assignees.flatMap((a) => (a?.login ? [a.login] : []));
-}
+export const assigneesIn = (issue: unknown): string[] | null =>
+  read(assigneesShape, issue)?.assignees.flatMap((a) => (a.login ? [a.login] : [])) ?? null;
 
 /** 担当者にする人と、頼んだ時刻 */
 export type Handoff = { login: string; at: number };
+
+/** 終えた頼みが、待っている付け替えか（login が null なら、空の担当者を埋める頼み） */
+export function settles(handoff: Handoff | null, name: string | null): boolean {
+  if (handoff === null || name === null) return false;
+  return loginKey(handoff.login) === loginKey(name);
+}
 
 /** 書き込みが失敗し続けても、起動を止めたままにしない */
 const HANDOFF_WAIT_MS = 5 * 60_000;

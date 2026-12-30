@@ -28,7 +28,7 @@ async function finish({ name, ended }: Work): Promise<boolean> {
     await ended?.();
     return true;
   } catch (error) {
-    console.error(`${name}頼みの後始末ができませんでした`, error);
+    console.error("Issue を直す頼みの後始末ができませんでした", name, error);
     return false;
   }
 }

@@ -100,7 +100,8 @@ describe("付け替えの書き込みを待つ", () => {
   it("答えの担当者を読む。担当者の欄の無い答えは、だれもいないと読まない", () => {
     assert.deepEqual(assigneesIn(issue(["dev-d", "helper[bot]"])), ["dev-d", "helper[bot]"]);
     assert.deepEqual(assigneesIn(issue([])), []);
-    for (const none of [{ message: "Not Found" }, "", null]) assert.equal(assigneesIn(none), null);
+    for (const none of [{ message: "Not Found" }, [], "", null])
+      assert.equal(assigneesIn(none), null);
   });
 });
 

@@ -1,7 +1,14 @@
 import type { SqlExec } from "../d1/sql-meter.ts";
 import { loginKey, type Placed, placedNow } from "../flow/core/person.ts";
 import type { Action } from "../flow/core/types.ts";
-import { gone, type Handoff, handoffUntil, type LiveAssignees, withLive } from "./core/assign.ts";
+import {
+  gone,
+  type Handoff,
+  handoffUntil,
+  type LiveAssignees,
+  settles,
+  withLive,
+} from "./core/assign.ts";
 import { loadOwner } from "./owner-row.ts";
 
 type AssignRecord = {
@@ -79,7 +86,7 @@ export class HandoffStore {
     const row = loadOwner(this.host.sql, issue);
     if (row === null) return;
     const kept = { ...row, placed: gone(row.placed, login, live ?? { assignees: [], at: now }) };
-    if (login === null || !row.handoff || loginKey(row.handoff.login) !== loginKey(login)) {
+    if (!settles(row.handoff, login)) {
       this.write(issue, kept.placed);
       return;
     }

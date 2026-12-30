@@ -535,14 +535,16 @@ export class FakeGithub {
     };
   }
 
+  private failAssign(): Response {
+    this.failAssignees--;
+    if (this.assigneesTimeOut)
+      throw new DOMException("The operation was aborted due to timeout", "TimeoutError");
+    return new Response(null, { status: 503 });
+  }
+
   /** 本物と同じに、足せない人（unassignable）は黙って外して 201 を返す */
   private async assign(number: number, request: Request): Promise<Response> {
-    if (this.failAssignees > 0) {
-      this.failAssignees--;
-      if (this.assigneesTimeOut)
-        throw new DOMException("The operation was aborted due to timeout", "TimeoutError");
-      return new Response(null, { status: 503 });
-    }
+    if (this.failAssignees > 0) return this.failAssign();
     const pull = this.pulls.find((p) => p.number === number);
     if (!pull && !this.labels.has(number))
       return Response.json({ message: "Not Found" }, { status: 404 });
