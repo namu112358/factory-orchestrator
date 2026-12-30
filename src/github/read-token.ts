@@ -359,10 +359,9 @@ export async function writeToken(
   const scope = accessTokenRequest(app.repository, permissions);
   const made = await cachedToken({ app, use: `write:${use}`, scope }, fetcher, now);
   const token = made.token ?? fallback;
-  if (token === undefined)
-    throw new UnmadeWriteToken(
-      `GitHub App の書くトークン（${use}）を作れません`,
-      made.refused === true,
-    );
-  return token;
+  if (token) return token;
+  throw new UnmadeWriteToken(
+    `GitHub App の書くトークン（${use}）を作れません`,
+    made.refused === true,
+  );
 }

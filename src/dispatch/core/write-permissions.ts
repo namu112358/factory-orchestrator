@@ -1,6 +1,6 @@
 /**
  * オーケストレーターが GitHub に書くトークンに頼む権限（App のインストールのトークンを、使い道ごとに絞って作る）。App にも同じ権限を入れる
- * （App に無い権限を頼むと作れず、GITHUB_WRITE_TOKEN に倒れる）。
+ * （App に無い権限を頼むと作れず、GITHUB_WRITE_TOKEN に倒れる。ready だけは、先に pull に倒れる）。
  * labels: 状態のラベルを写す。写す先には会話で進めた PR もあり、GitHub は PR のラベルを変えるのに Pull requests の書き込みも求める
  * ready: PR を Ready にする。非公開のリポジトリでは、Contents を読めるだけでは断られた。書き込みで通ると見ている（GitHub の文書には無い。Issue #1679）
  * pull: 列に入れるコメントを書く・レビューを頼む。ready のトークンを作れないときに、Ready にするのにも使う
