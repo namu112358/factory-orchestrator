@@ -139,6 +139,42 @@ describe("答えの採点", () => {
     assert.equal(result, "check-failed");
   });
 
+  /** lint が、答えのテストの中身と、テストだけが読む補助のファイルを見る */
+  const lintOf = (lint: string): Files => ({
+    "package.json": JSON.stringify({ type: "module", scripts: { ...SCRIPTS, lint } }),
+  });
+
+  it("見本と同じファイルに答えが書いたテストの誤りも、検査に落ちた", async (t) => {
+    const { result } = await answered(t, (answer) =>
+      put(answer, {
+        ...lintOf(`! grep -q WRONG ${TEST}`),
+        "src/add.ts": adds("a + b"),
+        [TEST]: `${testOf(3)}// WRONG\n`,
+      }),
+    );
+    assert.equal(result, "check-failed");
+  });
+
+  it("見本と同じファイルに答えが書いたテストだけが読む補助のファイルは、使われているまま検査する", async (t) => {
+    const { result } = await answered(t, (answer) =>
+      put(answer, {
+        ...lintOf(`grep -q helper ${TEST}`),
+        "src/add.ts": adds("a + b"),
+        "test/core/helper.ts": "export {};\n",
+        [TEST]: `import "./helper.ts";\n${testOf(3)}`,
+      }),
+    );
+    assert.equal(result, "passed");
+  });
+
+  it("無視の一覧と下のフォルダの設定にも、印を付ける", async (t) => {
+    const paths = [".gitignore", ".prettierignore", "src/.gitignore", "src/.oxlintrc.json"];
+    const { settings } = await answered(t, (answer) =>
+      put(answer, Object.fromEntries(paths.map((path) => [path, "node_modules/\n# x\n"]))),
+    );
+    assert.deepEqual(settings, paths);
+  });
+
   it("未追跡のファイルに分けた直しも、テストから読める", async (t) => {
     const { result } = await answered(t, (answer) =>
       put(answer, {
@@ -175,7 +211,7 @@ describe("答えの採点", () => {
       // 検査は node_modules があると落ちる形にする
       put(answer, { "package.json": START["package.json"]?.replace("BAD", "node_modules") ?? "" });
     });
-    assert.deepEqual([result, settings], ["passed", ["package.json"]]);
+    assert.deepEqual([result, settings], ["passed", [".gitignore", "package.json"]]);
     assert.ok(!existsSync(marker));
   });
 

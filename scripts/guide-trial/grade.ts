@@ -21,10 +21,12 @@ const CHECKS = ["typecheck", "format:check", "lint", "test"];
 const TAIL_CHARS = 4000;
 
 const SETTINGS = [
-  /^(?:package|knip|\.fallowrc|\.ox[\w-]+)\.json$/u,
+  /^(?:package|knip|\.fallowrc)\.json$/u,
+  // 下のフォルダに置いても効く
+  /(?:^|\/)\.(?:ox[\w-]+\.json|gitignore|prettierignore)$/u,
   /^(?:pnpm-[\w-]+\.yaml|sgconfig\.yml|\.dependency-cruiser\.cjs)$/u,
   /^(?:\.qlty|ast-grep|rule-packs)\//u,
-  /^scripts\/(?:debt-gate|qlty-smells)\.ts$/u,
+  /^scripts\/(?:complexity-ratchet|debt-gate|qlty-smells)\.ts$/u,
   /(?:^|\/)(?:tsconfig[\w.]*\.json|vite(?:st)?\.config\.ts)$/u,
 ];
 
@@ -76,9 +78,13 @@ type Paper = {
 
 /**
  * 答えを、base の写しの commit にする。答えの `.git` は、設定やフックで任意のコマンドを動かせるので使わない。依存も base のものを使う。
- * テストも git の索引の上で足す（答えがフォルダをシンボリックリンクに替えていても、リンクの先に書かない）
+ * tests（見本のテスト）も git の索引の上で足す（答えがフォルダをシンボリックリンクに替えていても、リンクの先に書かない）
  */
-function freeze(repo: string, { answer, from, sample }: Paper): { changed: string[] } {
+function freeze(
+  repo: string,
+  { answer, from, sample }: Paper,
+  tests: readonly string[],
+): { changed: string[] } {
   const dir = join(repo, ".git");
   const run = (at: string, args: string[], input?: Buffer): string =>
     execFileSync(GIT, ["-C", at, `--git-dir=${dir}`, `--work-tree=${at}`, ...args], {
@@ -92,7 +98,7 @@ function freeze(repo: string, { answer, from, sample }: Paper): { changed: strin
   run(answer, ["add", "--all", "--", ".", ...deps]);
   const tree = run(repo, ["write-tree"]).trim();
   const changed = run(repo, ["diff", "--name-only", "--no-renames", "-z", "start", tree]);
-  for (const path of sample.tests) {
+  for (const path of tests) {
     const content = execFileSync(GIT, ["-C", from, "cat-file", "blob", `${sample.after}:${path}`], {
       maxBuffer: 2 ** 28,
     });
@@ -120,17 +126,18 @@ async function failures(
   return failed;
 }
 
-/** dir に採点の写しを作り、use が終わったら消す */
+/** dir に、答えに tests を重ねた写しを作り、use が終わったら消す */
 async function onCopy<T>(
   dir: string,
   paper: Paper,
+  tests: readonly string[],
   use: (repo: string, changed: string[]) => Promise<T>,
 ): Promise<T> {
   const place = mkdtempSync(join(dir, "grade-"));
   const repo = join(place, "repo");
   try {
     execFileSync("/usr/bin/cp", ["-a", "--reflink=auto", paper.base, repo]);
-    const { changed } = freeze(repo, paper);
+    const { changed } = freeze(repo, paper, tests);
     return await use(repo, changed);
   } finally {
     rmSync(place, { recursive: true, force: true });
@@ -139,12 +146,17 @@ async function onCopy<T>(
 
 /** 見本のテストだけを流し、落ちたコマンドを返す */
 export const testFailures = (dir: string, paper: Paper, run: Run): Promise<Failed> =>
-  onCopy(dir, paper, (repo) => failures(run, repo, testCommands(paper.sample.tests)));
+  onCopy(dir, paper, paper.sample.tests, (repo) =>
+    failures(run, repo, testCommands(paper.sample.tests)),
+  );
 
-/** 検査は、テストとは別の写しで流す（テストで動いた答えのコードが作業フォルダを書き換えて、検査を通すことがある） */
+/**
+ * 検査は、テストとは別の写しで流す（テストで動いた答えのコードが作業フォルダを書き換えて、検査を通すことがある）。見本のテストは重ねない
+ * （答えが同じファイルに書いたテストの誤りが隠れ、そのテストだけが使う補助のファイルが、使われていないことになる）
+ */
 export async function gradeAnswer(dir: string, paper: Paper, run: Run): Promise<Grade> {
   const tests = await testFailures(dir, paper, run);
-  return onCopy(dir, paper, async (repo, changed) => {
+  return onCopy(dir, paper, [], async (repo, changed) => {
     const settings = changed.filter((path) => SETTINGS.some((place) => place.test(path)));
     if (tests.length > 0) return { result: "test-failed", failed: tests, settings };
     const checks = CHECKS.map((name) => ["node", "--run", name]);
