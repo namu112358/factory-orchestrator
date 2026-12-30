@@ -1,7 +1,7 @@
 import * as v from "valibot";
 
 import { positiveInt, record } from "../../flow/core/schema.ts";
-import { masked } from "./kept-text.ts";
+import { masked } from "./masked-text.ts";
 import type { ReviewThread, ThreadsPage } from "./review-threads.ts";
 import { markOf, type Seen, type Settled } from "./thread-judge.ts";
 
@@ -95,23 +95,30 @@ export function postBody(
  */
 type PostStep = "reply" | "close" | "written" | "moved";
 
-/**
- * 書く直前に読んだ page から決める。自分の返信は、替わったと数えない（印は、返信するまで外に出ないので、ほかの人は先に書けない）。
- * replied: 返信したと D1 に残っている
- */
+/** 自分の返信を除いた返信。印は、返信するまで外に出ないので、ほかの人は先に書けない */
+const othersIn = ({ replies }: ReviewThread, id: string): ReviewThread["replies"] =>
+  replies.filter((r) => !(r.by === "bot" && r.body.includes(hidden(id))));
+
+/** 判定したときと、頭の commit もやり取りも同じか */
+const isUnmoved = (
+  page: ThreadsPage,
+  thread: ReviewThread,
+  { sha, mark }: ThreadPostRequest,
+): boolean => page.judged && page.headSha === sha && markOf(thread) === mark;
+
+/** 書く直前に読んだ page から決める。自分の返信は、替わったと数えない。replied: 返信したと D1 に残っている */
 export function postStep(
   page: ThreadsPage,
-  { id, sha, thread: asked, mark }: ThreadPostRequest,
+  request: ThreadPostRequest,
   { post, replied }: { post: Verdict; replied: boolean },
 ): PostStep {
-  const thread = page.threads.find((t) => t.id === asked);
+  const thread = page.threads.find((t) => t.id === request.thread);
   // 閉じた答えだけが届かなかったときも、ここに来る
   if (thread === undefined) return replied ? "written" : "moved";
-  const others = thread.replies.filter((r) => !(r.by === "bot" && r.body.includes(hidden(id))));
-  const own = others.length < thread.replies.length;
+  const replies = othersIn(thread, request.id);
+  const own = replies.length < thread.replies.length;
   if (own && post !== "close") return "written";
-  const same = page.judged && page.headSha === sha;
-  if (!same || markOf({ ...thread, replies: others }) !== mark) return "moved";
+  if (!isUnmoved(page, { ...thread, replies }, request)) return "moved";
   return own ? "close" : "reply";
 }
 
