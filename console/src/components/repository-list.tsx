@@ -1,42 +1,34 @@
 import { Link } from "@tanstack/react-router";
 import { cn } from "cn";
+import { ChevronRightIcon } from "lucide-react";
 import { useState } from "react";
 
 import { ModeSign } from "@/components/mode-sign";
-import { useUnsaved } from "@/components/mode-switch";
+import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 
-import { needsCare, type Repository } from "../lib/api.ts";
 import { type RepositoryView, shortName } from "../lib/repository-view.ts";
+import { type Sign, useSigns } from "../lib/signs.ts";
 
 /** これより多ければ、名前で絞り込む欄を出す */
 const FEW = 8;
 
-type Props = {
-  account: string;
-  views: readonly RepositoryView[];
-  shown: string;
-  className: string;
-};
+type Props = Readonly<{ account: string; views: readonly RepositoryView[] }>;
 
-/** 選ぶと、URL に名前が残る（狭い画面で、ブラウザの「戻る」で一覧に戻れるように） */
-export function RepositoryList({ account, views, shown, className }: Readonly<Props>) {
+export function RepositoryList({ account, views }: Props) {
   const [typed, setTyped] = useState("");
+  const signsOf = useSigns(account);
   // 絞り込んだまま数が減って欄が消えたら、絞り込みも外す
   const word = views.length > FEW ? typed.trim().toLowerCase() : "";
   const found = views.filter(({ name }) => shortName(name).toLowerCase().includes(word));
   return (
-    <section
-      aria-labelledby="repositories"
-      className={cn("-mx-3 content-start gap-2 @3xl/main:mx-0", className)}
-    >
-      <h2 id="repositories" className="px-3 py-1.5 text-sm font-medium text-muted-foreground">
+    <section aria-labelledby="repositories" className="grid gap-2">
+      <h2 id="repositories" className="text-sm font-medium text-muted-foreground">
         見ているリポジトリ <span className="font-normal">{views.length} 件</span>
       </h2>
       {views.length > FEW && (
         <Input
           type="search"
-          className="mx-3 w-auto @3xl/main:mx-0 @3xl/main:w-full"
           aria-label="リポジトリを名前で絞り込む"
           placeholder="名前で絞り込む"
           value={typed}
@@ -44,74 +36,51 @@ export function RepositoryList({ account, views, shown, className }: Readonly<Pr
         />
       )}
       {found.length === 0 && (
-        <p className="px-3 text-sm text-muted-foreground">この名前のリポジトリはありません。</p>
+        <p className="text-sm text-muted-foreground">
+          {views.length === 0
+            ? "見ているリポジトリがありません。"
+            : "この名前のリポジトリはありません。"}
+        </p>
       )}
-      <ul className="grid gap-1">
-        {found.map((view) => (
-          <li key={view.name}>
-            <Item account={account} view={view} current={view.name === shown} />
-          </li>
-        ))}
-      </ul>
+      {found.length > 0 && (
+        <Card className="gap-0 py-0">
+          <ul>
+            {found.map((view) => (
+              <li key={view.name} className="not-first:border-t">
+                <Item account={account} view={view} signs={signsOf(view)} />
+              </li>
+            ))}
+          </ul>
+        </Card>
+      )}
     </section>
   );
 }
 
-type ItemProps = { account: string; view: RepositoryView; current: boolean };
+type ItemProps = Readonly<{ account: string; view: RepositoryView; signs: readonly Sign[] }>;
 
-function Item({ account, view, current }: Readonly<ItemProps>) {
+/** 選ぶと、そのリポジトリの設定へ進む */
+function Item({ account, view, signs }: ItemProps) {
   return (
     <Link
-      to="/"
-      search={(before) => ({ account: before.account, repository: view.name })}
-      className={cn(
-        "grid gap-1 rounded-lg px-3 py-2.5 outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
-        current ? "bg-muted" : "hover:bg-muted/60",
-      )}
+      to="/settings"
+      search={{ account, repository: view.name }}
+      className="flex items-center gap-3 px-4 py-3 outline-none hover:bg-muted/60 focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:ring-inset"
     >
-      <span className="text-sm font-medium wrap-anywhere">{shortName(view.name)}</span>
-      <span className="flex flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground">
-        {view.repository === undefined ? (
-          <Signs signs={signsOf(view)} />
-        ) : (
-          <Standing account={account} view={view} repository={view.repository} />
-        )}
+      <span className="grid min-w-0 flex-1 gap-1">
+        <span className="text-sm font-medium wrap-anywhere">{shortName(view.name)}</span>
+        <span className="flex flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground">
+          {view.repository !== undefined && <ModeSign mode={view.repository.mode} />}
+          {view.repository !== undefined && signs.length > 0 && <span aria-hidden="true">·</span>}
+          <Signs signs={signs} />
+        </span>
       </span>
+      <ChevronRightIcon className="size-4 shrink-0 text-muted-foreground" />
     </Link>
   );
 }
 
-type StandingProps = { account: string; view: RepositoryView; repository: Repository };
-
-function Standing({ account, view, repository }: Readonly<StandingProps>) {
-  const unsaved = useUnsaved(account, repository);
-  const signs = [
-    ...(unsaved ? [{ words: "切り替えが未完了", urgent: true }] : []),
-    ...signsOf(view),
-  ];
-  return (
-    <>
-      <ModeSign mode={repository.mode} />
-      {signs.length > 0 && <span aria-hidden="true">·</span>}
-      <Signs signs={signs} />
-    </>
-  );
-}
-
-type Sign = { words: string; urgent: boolean };
-
-/** 開かなくても分かるようにする気がかり。重い順 */
-function signsOf({ repository, ports, without }: RepositoryView): Sign[] {
-  const care = ports.filter(needsCare).length;
-  const missing = (repository?.tools ?? []).filter((tool) => tool.state === "missing").length;
-  return [
-    ...(care > 0 ? [{ words: `起動用 API ${care} 件が要確認`, urgent: true }] : []),
-    ...(without ? [{ words: "あなたの起動用 API なし", urgent: false }] : []),
-    ...(missing > 0 ? [{ words: `ツール ${missing} つが未着`, urgent: false }] : []),
-  ];
-}
-
-/** 行の高さと色をそろえるため、いちばん重いものだけを書き、残りは数にする。赤は、直すまで動かないものだけ */
+/** 行の高さと色をそろえるため、いちばん重いものだけを書き、残りは数にする */
 function Signs({ signs: [first, ...rest] }: Readonly<{ signs: readonly Sign[] }>) {
   if (first === undefined) return null;
   return (

@@ -24,6 +24,7 @@ import {
   statusQuery,
 } from "../lib/api.ts";
 import { MODE_LOOK } from "../lib/mode.ts";
+import { type AskedMode, saveKey } from "../lib/unsaved.ts";
 import { MODE_NOTES, MODE_WORDS } from "../lib/words.ts";
 
 const CHOICES: readonly Mode[] = ["shadow", "live", "paused"];
@@ -36,24 +37,16 @@ const withMode = (modes: Modes, repository: string, mode: Mode): Modes => ({
   repositories: modes.repositories.map((r) => (r.repository === repository ? { ...r, mode } : r)),
 });
 
-const saveKey = (account: string, repository: string) => ["mode", account, repository];
-
-type Asked = { mode: Mode; confirmed: boolean };
-
 /** 最後に頼んだ切り替え。返事を待つ間に別のリポジトリの詳細に移っても、断られたことを残す */
 function useLastSave(account: string, { repository, mode }: Repository) {
   const filters = { mutationKey: saveKey(account, repository), exact: true };
   const select = ({ state: { status, error, variables } }: Mutation) => ({
     // 届いていて返事だけが失われたときは、読み直した動かし方が、頼んだものと同じになる
-    error: (variables as Asked | undefined)?.mode === mode ? null : error,
+    error: (variables as AskedMode | undefined)?.mode === mode ? null : error,
     isPending: status === "pending",
   });
   return useMutationState({ filters, select }).at(-1) ?? { error: null, isPending: false };
 }
-
-/** 断られた・確かめの答えを待っている・届いたか分からない切り替えがあるか */
-export const useUnsaved = (account: string, repository: Repository): boolean =>
-  useLastSave(account, repository).error !== null;
 
 /** 待たない。読み直しが遅い間も、次の切り替え（stop）を押せるようにする */
 function reread(queryClient: QueryClient, account: string, error: Error | null): void {
@@ -76,7 +69,7 @@ function useSaveMode(account: string, row: Repository) {
     mutationKey,
     // 既定（5 分）では、ほかのリポジトリを見ている間に、断られたことが黙って消える
     gcTime: Infinity,
-    mutationFn: (asked: Asked) => saveMode(account, { repository, ...asked }),
+    mutationFn: (asked: AskedMode) => saveMode(account, { repository, ...asked }),
     onSuccess: (_, { mode }) =>
       queryClient.setQueryData(modesQuery(account).queryKey, (before) =>
         before === undefined ? before : withMode(before, repository, mode),

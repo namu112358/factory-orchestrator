@@ -74,6 +74,8 @@ type GitHubPerson = {
   sees?: Record<string, string[]>;
   /** 見られるリポジトリのうち、Admin の権限を持つもの。書かなければ、どれも持たない */
   manages?: string[];
+  /** 見られるが、書き込めないリポジトリ */
+  reads?: string[];
   /** 止めてあるインストール先 */
   suspended?: string[];
 };
@@ -91,8 +93,21 @@ const PEOPLE: Record<string, GitHubPerson> = {
     accounts: ["Acme"],
     sees: { Acme: [...Array.from({ length: 100 }, (_, i) => `Acme/r${i}`), "Acme/app"] },
   },
-  // 個人のアカウント acme のリポジトリの共同作業者。GitHub は、この人にも acme のインストール先を返す
-  "code-helper": { login: "helper", accounts: ["Acme", "Helper"], users: ["Acme", "Helper"] },
+  // 個人のアカウント acme のコラボレーター（書き込めるのは app だけ）と、外された後（GitHub が、インストール先を返す・返さない）
+  "code-helper": {
+    login: "helper",
+    accounts: ["Acme", "Helper"],
+    users: ["Acme", "Helper"],
+    manages: ["Acme/app"],
+    reads: ["Acme/secret", "Acme/Second"],
+  },
+  "code-helper-reads": {
+    login: "helper",
+    accounts: ["Acme", "Helper"],
+    users: ["Acme", "Helper"],
+    reads: ["Acme/app", "Acme/secret", "Acme/Second"],
+  },
+  "code-helper-removed": { login: "helper", accounts: ["Helper"], users: ["Helper"] },
   // CONSOLE_ADMINS に無いが、GitHub で app の Admin の権限を持つ人と、それを外された後
   "code-lead": { login: "Lead", accounts: ["Acme"], manages: ["Acme/app"] },
   "code-lead-removed": { login: "Lead", accounts: ["Acme"] },
@@ -159,7 +174,11 @@ function repositoriesFor(person: GitHubPerson, id: number, url: URL): Response {
     total_count: names.length,
     repositories: names.slice((page - 1) * 100, page * 100).map((name) => ({
       full_name: name,
-      permissions: { admin: person.manages?.includes(name) === true, push: true, pull: true },
+      permissions: {
+        admin: person.manages?.includes(name) === true,
+        push: person.reads?.includes(name) !== true,
+        pull: true,
+      },
     })),
   });
 }
@@ -309,6 +328,23 @@ export async function seed(): Promise<void> {
     ["pullfrog-approval", "pullfrog"],
     [QUEUE, "mergify"],
   );
+}
+
+/** 台帳にあるが、ログインした人に見えない（か、管理できない）リポジトリ */
+export const HIDDEN = "Acme/secret";
+
+export async function seedWithHidden(): Promise<void> {
+  await seed();
+  await env.DB.prepare(
+    "INSERT INTO repositories (repository, mode, settings, updated_at) VALUES (?, 'shadow', '{}', 0)",
+  )
+    .bind(HIDDEN)
+    .run();
+}
+
+export async function cleanWithHidden(): Promise<void> {
+  await cleanConsole();
+  await env.DB.prepare("DELETE FROM repositories WHERE repository = ?").bind(HIDDEN).run();
 }
 
 export const QUEUE = "Mergify Merge Queue";

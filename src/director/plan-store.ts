@@ -235,6 +235,16 @@ export function issueRow(sql: PlanSql, issue: number): IssueRow | null {
   );
 }
 
+/** 開いた PR のある Issue（前の見直しでレビュー待ち・Approve 待ち） */
+export function issuesWithPull(sql: PlanSql): number[] {
+  return sql
+    .exec<{ issue: number }>(
+      "SELECT issue FROM plan_issues WHERE phase IN ('review-wait', 'approve-wait') ORDER BY issue",
+    )
+    .toArray()
+    .map((r) => r.issue);
+}
+
 /** 関門の入力に読む、済んでいない Issue の控え（除く Issue のほか） */
 export type GateRow = Pick<
   IssueRow,

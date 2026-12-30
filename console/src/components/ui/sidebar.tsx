@@ -181,6 +181,19 @@ function SidebarGroup({ className, ...props }: React.ComponentProps<"div">) {
   );
 }
 
+function SidebarGroupLabel({ className, ...props }: React.ComponentProps<"h2">) {
+  return (
+    <h2
+      data-slot="sidebar-group-label"
+      className={cn(
+        "flex h-8 shrink-0 items-center px-2 text-xs font-medium text-muted-foreground",
+        className,
+      )}
+      {...props}
+    />
+  );
+}
+
 function SidebarGroupContent({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div data-slot="sidebar-group-content" className={cn("w-full text-sm", className)} {...props} />
@@ -235,6 +248,7 @@ export {
   SidebarFooter,
   SidebarGroup,
   SidebarGroupContent,
+  SidebarGroupLabel,
   SidebarHeader,
   SidebarInset,
   SidebarMenu,

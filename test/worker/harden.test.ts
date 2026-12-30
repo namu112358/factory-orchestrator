@@ -15,7 +15,9 @@ import {
   PULLFROG_CHECK_NAME,
   PULLFROG_REVIEWER,
 } from "../../src/flow/core/rules.ts";
+import { forgetReadTokens } from "../../src/github/read-token.ts";
 import { handleState } from "../../src/telemetry/state.ts";
+import { testAppPem } from "./support/app-key.ts";
 import {
   clearRecords,
   Factory,
@@ -486,5 +488,67 @@ describe("D. 書き込みの結果を残す", () => {
     await poke(f, 6214);
     await f.settle();
     expect(await f.planOf(6214)).toMatchObject({ phase: "review-wait", turn: "outside" });
+  });
+});
+
+describe("Ready にするトークンの権限", () => {
+  /** check と Pullfrog が通り、オーケストレーターが App のトークンで Ready にするところまで */
+  async function readyByApp(issue: number, prepare: (f: Factory) => void) {
+    forgetReadTokens();
+    const f = await Factory.create("live");
+    f.extraVars = { GITHUB_APP_ID: "12345", GITHUB_APP_PRIVATE_KEY: await testAppPem() };
+    prepare(f);
+    await opened(f, issue);
+    checks(f, SHA1, "success");
+    await f.webhook(checkRun(issue, "check", "success", f.now + MIN));
+    await f.webhook(
+      checkRun(issue, PULLFROG_CHECK_NAME, "success", f.now + 2 * MIN, { slug: PULLFROG_APP_SLUG }),
+    );
+    await f.settle();
+    return f;
+  }
+
+  const readyResult = async (f: Factory, issue: number) => ({
+    writes: (await writesOf(issue)).filter((w) => w.kind === "ready").map((w) => w.result),
+    draft: pullOf(f, issue)?.draft,
+    by: f.github.authorizations.filter((a) => a.path === "/graphql").map((a) => a.authorization),
+  });
+
+  it("非公開のリポジトリの PR は、Contents を書けるトークンで Ready にする", async () => {
+    const f = await readyByApp(6215, (at) => {
+      at.github.readyNeedsContents = true;
+    });
+    expect(await readyResult(f, 6215)).toEqual({
+      writes: ["written"],
+      draft: false,
+      by: [expect.stringMatching(/\+pull_requests\+contents$/u)],
+    });
+  });
+
+  it("App に Contents の書き込みが無ければ、個人のトークンでなく pull のトークンで Ready にする", async () => {
+    const f = await readyByApp(6216, (at) => {
+      at.github.missingWrites.add("contents");
+    });
+    expect(await readyResult(f, 6216)).toEqual({
+      writes: ["written"],
+      draft: false,
+      by: [expect.stringMatching(/fake-installation-token\+pull_requests$/u)],
+    });
+  });
+
+  it("トークンを一時的に作れないだけなら、pull に倒さず、受け直して Ready にする", async () => {
+    const f = await readyByApp(6217, (at) => {
+      at.github.readyNeedsContents = true;
+      at.github.failContentsToken = 1;
+      at.extraVars = { ...at.extraVars, GITHUB_WRITE_TOKEN: "" };
+    });
+    expect(await readyResult(f, 6217)).toEqual({ writes: ["retry"], draft: true, by: [] });
+    await f.advance(2 * MIN);
+    await f.settle();
+    expect(await readyResult(f, 6217)).toEqual({
+      writes: ["retry", "written"],
+      draft: false,
+      by: [expect.stringMatching(/\+pull_requests\+contents$/u)],
+    });
   });
 });

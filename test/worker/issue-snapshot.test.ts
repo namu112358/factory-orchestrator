@@ -1,5 +1,5 @@
 /**
- * 管理画面の「今の状況」: 本体の Worker が置く控え（src/telemetry/issue-snapshot.ts）と、管理画面の API（src/console/status-api.ts）。
+ * 管理画面の「Issue の状況」: 本体の Worker が置く控え（src/telemetry/issue-snapshot.ts）と、管理画面の API（src/console/status-api.ts）。
  * リポジトリ・ログイン名・題はすべて作り物
  */
 import { runInDurableObject } from "cloudflare:test";
@@ -215,7 +215,7 @@ const review = (repository: string, issue: number, at: number, over: object = {}
   }).run();
 const live = () => env.DB.prepare("UPDATE repositories SET mode = 'live'").run();
 
-describe("今の状況の API", () => {
+describe("Issue の状況の API", () => {
   beforeAll(prepareConsole);
   afterEach(async () => {
     await cleanConsole();

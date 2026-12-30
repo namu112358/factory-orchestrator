@@ -10,6 +10,7 @@ import { changeClaudeKeys, removeClaudeKey, showClaudeKey } from "./claude-key-a
 import { accessConfig } from "./core/access.ts";
 import { readAppClients } from "./core/app-clients.ts";
 import { accountName } from "./core/manifest.ts";
+import { isAdmin } from "./core/ports-input.ts";
 import { authorizeUrl, type LoginEnv, type Person, whoIs } from "./github-login.ts";
 import { changeLabelInstructions, listLabelInstructions } from "./label-instructions-api.ts";
 import { tryLabels } from "./label-trial-api.ts";
@@ -45,8 +46,9 @@ import {
   testSlack,
 } from "./slack-targets-api.ts";
 import { showStatus } from "./status-api.ts";
+import { showTrace } from "./trace-api.ts";
 import { changeTrunk, listTrunk } from "./trunk-api.ts";
-import { hasView, removeView, saveView } from "./view.ts";
+import { collaboratingIn, hasView, removeView, saveView } from "./view.ts";
 
 /**
  * 管理画面の Worker の、門と API（入り口は console/src/server.ts。docs/design/console.md）。
@@ -144,20 +146,38 @@ async function startLogin(request: Request, env: ConsoleEnv, signed: Checked): P
   return redirect(to, [setCookie(STATE_COOKIE, state, STATE_MAX_AGE_SECONDS)]);
 }
 
+const clientId = (env: ConsoleEnv): string => (env.GITHUB_APP_CLIENT_ID ?? "").trim();
+
+/** `using` は、ログインに使った App の値を持つ環境 */
+type Login = { signed: Checked; who: Person; now: number; using: ConsoleEnv };
+
+/**
+ * GitHub の今の答えに無いのに、持ち越すアカウント。コラボレーターとして入っていたアカウントは、そのアカウントの App で
+ * 聞き直しても無ければ、外されたと分かるので持ち越さない（別の App の答えには、もともと載らない）
+ */
+async function keptFrom(before: Session, env: ConsoleEnv, at: Login): Promise<string[]> {
+  const missing = before.accounts.filter((name) => !at.who.repositories.has(name));
+  const collaborating = new Set(await collaboratingIn(env, before.view));
+  const kept: string[] = [];
+  for (const name of missing) {
+    const asked =
+      collaborating.has(name) &&
+      clientId(await loginEnv(env, at.signed.key, name)) === clientId(at.using);
+    if (!asked) kept.push(name);
+  }
+  return kept;
+}
+
 /**
  * 同じ人が、別のアカウントの App でログインし直したら、入れるアカウントを足す。
  * 持ち越したアカウントは GitHub に確かめ直していないので、控えの期限は前の控えのままにする
  * （ログインし直し続けて、外されたアカウントに入り続けられないようにする）
  */
-async function sessionFor(
-  request: Request,
-  env: ConsoleEnv,
-  at: { signed: Checked; who: Person; now: number },
-): Promise<Session> {
+async function sessionFor(request: Request, env: ConsoleEnv, at: Login): Promise<Session> {
   const { signed, who, now } = at;
   const before = await sessionOf(request, env, signed, now);
   const same = before?.login.toLowerCase() === who.login.toLowerCase();
-  const kept = same ? before.accounts.filter((name) => !who.repositories.has(name)) : [];
+  const kept = same ? await keptFrom(before, env, at) : [];
   const carried = same && kept.length > 0 ? { from: before.view, accounts: kept } : null;
   const exp = expiryOf(now, carried === null ? undefined : before?.exp);
   const view = await saveView(env, {
@@ -175,7 +195,7 @@ async function sessionFor(
 async function openConsole(
   request: Request,
   env: ConsoleEnv,
-  at: { signed: Checked; who: Person; now: number; account: string | null },
+  at: Login & { account: string | null },
 ): Promise<Response> {
   const session = await sessionFor(request, env, at).catch((error: unknown) => {
     console.error("見られるリポジトリの控えを置けませんでした", error);
@@ -186,8 +206,9 @@ async function openConsole(
       error: "ログインの控えを置けませんでした。マイグレーションを確かめてください",
     });
   }
-  // 名指しでログインしたアカウントを、選んだ姿で開く。入れなければ、画面が App を入れる道を出す
-  return redirect(at.account === null ? "/" : `/?account=${at.account}`, [
+  // 名指しでログインしたアカウントを、選んだ姿で開く。「GitHub から読み直す」とリポジトリの追加もここへ戻るので、
+  // 足したものの出る一覧にする。入れなければ、その画面が App を入れる道を出す
+  return redirect(at.account === null ? "/" : `/repositories?account=${at.account}`, [
     setCookie(SESSION_COOKIE, await sealSession(at.signed.key, session), SESSION_MAX_AGE_SECONDS),
     setCookie(STATE_COOKIE, "", 0),
   ]);
@@ -210,7 +231,7 @@ async function finishLogin(
   const using = await loginEnv(env, signed.key, account);
   const who = await whoIs(using, code, callbackUrl(request), d.fetch);
   if (who === null) return json(502, { error: "GitHub でのログインを確かめられませんでした" });
-  return openConsole(request, env, { signed, who, now: d.now(), account });
+  return openConsole(request, env, { signed, who, now: d.now(), using, account });
 }
 
 /** GitHub の作成の画面から戻る道。App の値を置いたら、入れる画面へ送る */
@@ -286,6 +307,11 @@ const RESOURCES: Record<string, Handlers> = {
   },
   activity: {
     list: (env, at, now, query) => showActivity(env, at, { query, now }),
+    write: () => Promise.resolve({ status: 405, body: { error: "使えないメソッドです" } }),
+    methods: [],
+  },
+  trace: {
+    list: (env, at, now, query) => showTrace(env, at, { query, now }),
     write: () => Promise.resolve({ status: 405, body: { error: "使えないメソッドです" } }),
     methods: [],
   },
@@ -387,20 +413,32 @@ function refuseWrite(request: Request, methods: Handlers["methods"]): ApiAnswer 
   return null;
 }
 
+/** コラボレーターに任せる書き込み。道を足したときに黙って広がらないよう、許すものを並べる */
+const COLLABORATOR_WRITES = new Set(["ports", "own-limits"]);
+
+async function refuseCollaborator(env: ConsoleEnv, at: At, name: string) {
+  if (COLLABORATOR_WRITES.has(name) || isAdmin(env.CONSOLE_ADMINS, at.who.login)) return null;
+  if (!(await collaboratingIn(env, at.who.view)).includes(at.account)) return null;
+  const error =
+    "個人のアカウントのコラボレーターが変えられるのは、自分の起動用 API と、自分の「同時に進める Issue の数」だけです";
+  return { status: 403, body: { error } };
+}
+
 async function resource(
   request: Request,
   env: ConsoleEnv,
-  to: { at: At; handlers: Handlers },
+  to: { at: At; name: string; handlers: Handlers },
   d: Deps,
 ): Promise<ApiAnswer> {
-  const { at, handlers } = to;
+  const { at, name, handlers } = to;
   if (!at.who.accounts.includes(at.account)) {
     return { status: 403, body: { error: "入れないアカウントです" } };
   }
   if (request.method === "GET") {
     return handlers.list(env, at, d.now(), new URL(request.url).searchParams);
   }
-  const refused = refuseWrite(request, handlers.methods);
+  const refused =
+    refuseWrite(request, handlers.methods) ?? (await refuseCollaborator(env, at, name));
   if (refused !== null) return refused;
   return handlers.write(request, env, at, {
     body: await readBody(request),
@@ -459,7 +497,8 @@ async function api(request: Request, env: ConsoleEnv, who: Session, d: Deps): Pr
   // constructor など、Object.prototype の名前を受け手として引かない
   const handlers = Object.hasOwn(RESOURCES, name) ? RESOURCES[name] : undefined;
   if (m === null || handlers === undefined) return json(404, { error: "道がありません" });
-  const answer = await resource(request, env, { at: { who, account: m[1] ?? "" }, handlers }, d);
+  const at = { who, account: m[1] ?? "" };
+  const answer = await resource(request, env, { at, name, handlers }, d);
   return json(answer.status, answer.body);
 }
 
