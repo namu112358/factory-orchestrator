@@ -19,7 +19,7 @@ import { Input } from "@/components/ui/input";
 import { type RepositoryView, shortName } from "../lib/repository-view.ts";
 import { useRepository } from "../lib/use-repository.tsx";
 
-/** 上の帯の右に置く、リポジトリの切り替え。選んだ名前は URL に残す。選べるものが無い画面では出さない */
+/** 上の帯の右に置く、リポジトリの切り替え。選んだ名前は URL に残す */
 export function RepositorySwitcher({ account }: Readonly<{ account: string }>) {
   const { views, shown } = useRepository();
   const [open, setOpen] = useState(false);
@@ -75,13 +75,13 @@ export function RepositorySwitcher({ account }: Readonly<{ account: string }>) {
 
 type ManageLinkProps = { account: string; onLeave: () => void };
 
-/** 選んでいるものは替えずに、「リポジトリ」の画面の一覧へ */
+/** 選んでいるものは替えずに、「リポジトリの一覧」の画面へ */
 function ManageLink({ account, onLeave }: Readonly<ManageLinkProps>) {
   return (
     <div className="border-t p-1">
       <Link
-        to="/"
-        search={({ repository }) => ({ account, repository, list: true })}
+        to="/repositories"
+        search={({ repository }) => ({ account, repository })}
         onClick={onLeave}
         className={buttonVariants({
           variant: "ghost",

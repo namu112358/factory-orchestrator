@@ -1,5 +1,5 @@
 /**
- * 「リポジトリ」の画面の、Trunk 向けの機能（console/src/components/trunk-features.tsx）
+ * 「動かし方と枠」の画面の、Trunk 向けの機能（console/src/components/trunk-features.tsx）
  */
 import { cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -39,7 +39,7 @@ describe("Trunk 向けの機能", () => {
     const fake = adminApi()
       .on(`GET ${PATH}`, answer(false))
       .on(`PUT ${PATH}`, { changed: true, on: true });
-    await openAt("/");
+    await openAt("/settings");
     expect(await checked()).toBe("false");
     expect((await section()).textContent).not.toContain("要りません");
     await userEvent.click(await protection());
@@ -65,7 +65,7 @@ describe("Trunk 向けの機能", () => {
     adminApi()
       .on(`GET ${PATH}`, answer(true))
       .on(`PUT ${PATH}`, { error: "読み直してください" }, 409);
-    await openAt("/");
+    await openAt("/settings");
     await userEvent.click(await protection());
     expect((await screen.findByRole("alertdialog")).textContent).toContain("先に必須から外して");
     await userEvent.click(screen.getByRole("button", { name: "切る" }));
@@ -75,7 +75,7 @@ describe("Trunk 向けの機能", () => {
 
   it("Mergify を使うリポジトリでは要らないと出し、管理しない人は変えられない", async () => {
     adminApi().on(`GET ${PATH}`, answer(false, { queue: false }, {}, false));
-    await openAt("/");
+    await openAt("/settings");
     await waitFor(async () => expect((await section()).textContent).toContain("要りません"));
     expect((await section()).textContent).toContain("Admin の権限を持つ人だけ");
     expect((await section()).textContent, "見本の台は shadow").toContain("チェックは付かず");
@@ -86,7 +86,7 @@ describe("Trunk 向けの機能", () => {
     const fake = adminApi()
       .on(`GET ${PATH}`, answer(true, { queue: false }))
       .on(`PUT ${PATH}`, { changed: true });
-    await openAt("/");
+    await openAt("/settings");
     expect(await disabled("Trunk Auto Merge")).toBe("true");
     expect((await section()).textContent).toContain(
       "「マージの列に Trunk を使う」を入れると使えます",
@@ -119,7 +119,7 @@ describe("Trunk 向けの機能", () => {
     const fake = adminApi()
       .on(`GET ${PATH}`, answer(true, { "auto-merge": true }))
       .on(`PUT ${PATH}`, { changed: true });
-    await openAt("/");
+    await openAt("/settings");
     await userEvent.click(await protection());
     expect((await screen.findByRole("alertdialog")).textContent).toContain(
       "Trunk Auto Merge も切になり",
@@ -133,7 +133,7 @@ describe("Trunk 向けの機能", () => {
 
   it("Mergify でも Trunk でもない列のリポジトリでは、その列の名前を出し、列は変えられない", async () => {
     adminApi().on(`GET ${PATH}`, answer(false, { queue: false }, { other_queue: "My Queue" }));
-    await openAt("/");
+    await openAt("/settings");
     expect(await disabled("マージの列に Trunk を使う")).toBe("true");
     const { textContent: text } = await section();
     expect(text).toContain("列のチェック「My Queue」");
@@ -142,7 +142,7 @@ describe("Trunk 向けの機能", () => {
 
   it("動かなくなった Trunk Auto Merge は、理由を出し、切ることだけできる", async () => {
     adminApi().on(`GET ${PATH}`, answer(false, { "auto-merge": true }));
-    await openAt("/");
+    await openAt("/settings");
     expect(await disabled("Trunk Auto Merge")).not.toBe("true");
     expect((await section()).textContent).toContain("Trunk Merge Protection を入れると使えます");
   });

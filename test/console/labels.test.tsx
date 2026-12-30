@@ -92,7 +92,7 @@ afterEach(() => {
 describe("判定用の Routine", () => {
   it("登録すると URL とトークンを送り、最後に起動できなかったことを出す", async () => {
     const api = labelsApi().on(`GET ${CLAUDE}`, claude()).on(`PUT ${ASK}`, { saved: true });
-    await openAt("/labels");
+    await openAt("/connections");
     await userEvent.type(
       await screen.findByLabelText("起動の URL（Fire URL）"),
       "https://api.anthropic.com/fire",
@@ -125,7 +125,7 @@ describe("判定用の Routine", () => {
     labelsApi()
       .on(`GET ${CLAUDE}`, claude({ admin: false }))
       .on(`GET ${ASK}`, askRoutine({ admin: false, routine }));
-    await openAt("/labels");
+    await openAt("/connections");
     expect(await screen.findByText("トークン …QX42")).toBeTruthy();
     expect(screen.queryByLabelText("トークン（Token）")).toBeNull();
     expect(screen.queryByRole("button", { name: "判定用の Routine を消す" })).toBeNull();
@@ -135,7 +135,7 @@ describe("判定用の Routine", () => {
 describe("ラベル付け", () => {
   it("キーを登録すると、入力欄を空にし、末尾だけを出す", async () => {
     const api = labelsApi().on(`GET ${CLAUDE}`, claude());
-    await openAt("/labels");
+    await openAt("/connections");
     const field = await screen.findByLabelText<HTMLInputElement>("新しいキー");
     expect(field.type).toBe("password");
     api.on(`PUT ${CLAUDE}`, { saved: true }).on(`GET ${CLAUDE}`, claude({ keys: [KEY] }));
@@ -149,7 +149,7 @@ describe("ラベル付け", () => {
 
   it("説明は 1 文だけを出し、残りの決まりは「詳しく」に畳む", async () => {
     labelsApi().on(`GET ${CLAUDE}`, claude());
-    await openAt("/labels");
+    await openAt("/connections");
     const rest = (await screen.findByText(/次のキーに回ります/u)).closest("details");
     expect(rest?.open).toBe(false);
     expect(rest?.querySelector("summary")?.textContent).toBe("詳しく");
@@ -162,7 +162,7 @@ describe("ラベル付け", () => {
     labelsApi()
       .on(`GET ${CLAUDE}`, claude())
       .on(`PUT ${CLAUDE}`, { error: "Claude API に断られました" }, 400);
-    await openAt("/labels");
+    await openAt("/connections");
     const field = await screen.findByLabelText<HTMLInputElement>("新しいキー");
     await userEvent.type(field, API_KEY);
     await userEvent.click(screen.getByRole("button", { name: "登録する" }));
@@ -180,7 +180,7 @@ describe("ラベル付け", () => {
     apiIn("paused");
     await openAt("/labels");
     expect(await screen.findByText("stop")).toBeTruthy();
-    await userEvent.click(screen.getByRole("link", { name: "リポジトリ" }));
+    await userEvent.click(screen.getByRole("link", { name: "動かし方と枠" }));
     const shadow = await screen.findByRole("button", { name: "shadow" });
     apiIn("shadow");
     await userEvent.click(shadow);
@@ -194,7 +194,7 @@ describe("ラベル付け", () => {
     const api = labelsApi()
       .on(`GET ${CLAUDE}`, claude({ keys: [KEY] }))
       .on(`DELETE ${CLAUDE}`, { removed: 1 });
-    await openAt("/labels");
+    await openAt("/connections");
     await userEvent.click(await screen.findByRole("button", { name: "…QX77 を消す" }));
     const dialog = await screen.findByRole("alertdialog");
     expect(api.sent).toEqual([]);
@@ -216,7 +216,7 @@ describe("ラベル付け", () => {
     const api = labelsApi()
       .on(`GET ${CLAUDE}`, claude({ keys: [failed, next] }))
       .on(`PUT ${CLAUDE}`, { changed: 1 });
-    await openAt("/labels");
+    await openAt("/connections");
     const list = await screen.findByRole("list", { name: "Claude API のキーを使う順" });
     const [first, second] = within(list).getAllByRole("listitem");
     expect(first?.textContent).toMatch(/1 番め.*…QX77.*使えませんでした.*402.*先に使います/u);
@@ -232,13 +232,13 @@ describe("ラベル付け", () => {
     const failed = { ...KEY, failure: "billing", failed_status: 402, failed_at: 1_700_000_000_000 };
     const resting = { ...failed, rest_until: Date.now() + 3_600_000 };
     const api = labelsApi().on(`GET ${CLAUDE}`, claude({ keys: [resting] }));
-    await openAt("/labels");
+    await openAt("/connections");
     const alone = await screen.findByText(/使えませんでした/u);
     expect(alone.textContent).not.toContain("先に使います");
     cleanup();
     const rested = { ...failed, rest_until: Date.now() - 1 };
     api.on(`GET ${CLAUDE}`, claude({ keys: [rested, { ...KEY, id: 2, key_tail: "ZW88" }] }));
-    await openAt("/labels");
+    await openAt("/connections");
     const past = await screen.findByText(/使えませんでした/u);
     expect(past.textContent).not.toContain("先に使います");
   });
@@ -275,6 +275,16 @@ describe("ラベル付け", () => {
     expect(screen.queryByText("priority:p2"), "選んだが、付けなかったもの").toBeNull();
     expect(screen.queryByLabelText("新しいキー")).toBeNull();
     expect(screen.queryByRole("button", { name: "消す" })).toBeNull();
+  });
+});
+
+describe("ラベル付けの画面から移した登録", () => {
+  it("「ラベル付け」には出さず、「連携」で登録すると案内する", async () => {
+    labelsApi().on(`GET ${CLAUDE}`, claude());
+    await openAt("/labels");
+    expect(await screen.findByText(/「連携」の画面で登録します/u)).toBeTruthy();
+    expect(screen.queryByLabelText("新しいキー")).toBeNull();
+    expect(screen.queryByRole("heading", { name: "判定用の Routine" })).toBeNull();
   });
 });
 
