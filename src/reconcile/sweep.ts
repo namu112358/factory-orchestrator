@@ -169,7 +169,7 @@ type SweepRead = {
   issueLabels?: IssueView[];
   /** GitHub を読めた回だけ。土台の CI の落ちで自動で作った、開いている Issue */
   mainCiIssues?: number[];
-  /** GitHub を読めた回だけ。親を開け直してよいかの確かめ（親ごとに 1 つ）・止まった会話の印を外す頼み・作業中の Issue と PR に担当者を入れる頼み */
+  /** GitHub を読めた回だけ。親を開け直してよいかの確かめ（親ごとに 1 つ）・止まった会話の印を外す頼み・担当者が空の Issue と PR に担当者を入れる頼み */
   issueFixes?: IssueFix[];
 };
 

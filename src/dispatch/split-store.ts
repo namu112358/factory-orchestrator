@@ -158,6 +158,18 @@ export class SplitStore {
     return new Set(results.map((row) => row.child));
   }
 
+  /** この Issue が分割でできた子なら、元の Issue と、分割を認めた人（自動で分けたなら AUTO_APPROVER） */
+  origin(): Promise<{ issue: number; approved_by: string | null } | null> {
+    return this.db
+      .prepare(
+        `SELECT c.issue, s.approved_by FROM issue_split_children c
+         JOIN issue_splits s USING (repository, issue, plan_id)
+         WHERE c.repository = ? AND c.child = ? LIMIT 1`,
+      )
+      .bind(this.repository, this.issue)
+      .first();
+  }
+
   async addChild(id: string, key: string, made: { number: number; id: number }): Promise<void> {
     await this.run(
       `INSERT INTO issue_split_children (repository, issue, plan_id, key, child, child_id)

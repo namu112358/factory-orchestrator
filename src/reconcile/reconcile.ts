@@ -54,7 +54,7 @@ async function recheckProtections(env: ReconcileEnv): Promise<void> {
  * - 一覧を読めなかった・上限に当たったときも、台帳の Issue と網の Issue は見直しに積む（見直しは 1 本ずつ読む）。
  * - 一覧を読めた回だけ、土台のブランチの CI の落ちを Issue にする・通ったら閉じる（checkMainCi。自動で作った Issue が分からない
  *   回に作ると、重ねて作るため）。親を持つ開いた子から、閉じた親を開け直してよいかの確かめと、
- *   止まった会話の印を外す頼み・作業中の Issue に担当者を入れる頼みも積む（askIssueFixes）。
+ *   止まった会話の印を外す頼み・担当者が空の Issue に担当者を入れる頼みも積む（askIssueFixes）。
  */
 export async function runReconcile(
   env: ReconcileEnv,
