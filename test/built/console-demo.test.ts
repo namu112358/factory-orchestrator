@@ -77,6 +77,22 @@ describe("見本の管理画面", () => {
     assert.ok(ports.length === 5 && ports.every((port) => port.current));
   });
 
+  it("自動化の成績に、どの長さの期間でも、今と前の両方の記録がある", async () => {
+    for (const hours of [6, 24, 168]) {
+      const answer = await ask(
+        `/api/accounts/acme/activity?repository=acme/app&hours=${String(hours)}`,
+      );
+      assert.equal(answer.status, 200);
+      const { fires, auto_merges } = (await answer.json()) as Record<
+        "fires" | "auto_merges",
+        { current: number; previous: number }
+      >;
+      for (const { current, previous } of [fires, auto_merges]) {
+        assert.ok(current > 0 && previous > 0, String(hours));
+      }
+    }
+  });
+
   it("もう 1 つの App でログインすると、前のアカウントを残したまま、足したアカウントで開く", async () => {
     const signedIn = cookie;
     const start = await ask("/auth/login?account=demo-second");
