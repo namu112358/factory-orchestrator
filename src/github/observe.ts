@@ -329,6 +329,7 @@ async function reading(
 }
 
 type AttendedFrom = Via & {
+  knownGates: readonly string[];
   wasReady: (sha: string) => boolean;
   isWriter: (login: string) => Promise<WriterAnswer>;
 };
@@ -337,16 +338,16 @@ type AttendedFrom = Via & {
 async function readReady(
   observed: Observed,
   naming: Naming,
-  { isWriter, wasReady }: AttendedFrom,
+  { isWriter, wasReady, knownGates }: AttendedFrom,
   { reader, count }: { reader: Reader; count: { calls: number } },
 ): Promise<Observed> {
   if (!maybeReady(observed, wasReady)) return observed;
   const { pull } = observed;
-  const { checks, reviews } = await readPullDetail(pull, undefined, reader);
-  const { writers, asked } = await askReviewWriters(reviews, pull, naming, isWriter);
+  const detail = await readPullDetail(pull, knownGates, reader);
+  const { writers, asked } = await askReviewWriters(detail.reviews, pull, naming, isWriter);
   count.calls += asked;
-  const ready = readyToReview({ checks, reviews, writers }, pull.headSha, naming);
-  return { ...observed, pull: { ...pull, attended: { quietAt: null, ready } } };
+  const { ready, waiting } = readyToReview({ ...detail, writers }, pull.headSha, naming);
+  return { ...observed, pull: { ...pull, ...waiting, attended: { quietAt: null, ready } } };
 }
 
 /** 会話で進めた PR の今の姿を読む（1 回。Ready にしうる draft なら、チェックとレビューも読む） */

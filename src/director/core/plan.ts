@@ -44,7 +44,7 @@ import {
   type Work,
 } from "../../flow/core/types.ts";
 import type { Observed, ObservedPull } from "../../github/core/observe.ts";
-import { attendedReady, attendedStep, drivenByAi, handsOff } from "./attended.ts";
+import { readies, attendedStep, drivenByAi, handsOff } from "./attended.ts";
 import { currentPull } from "./current-pull.ts";
 import { waitOfEnd } from "./end-wait.ts";
 import { initialState, selectToStart } from "./gate.ts";
@@ -52,7 +52,14 @@ import { handover } from "./handover.ts";
 import { LABEL_SINK, type Sink, type Stake, type Write, writesOf } from "./label-of.ts";
 import { liveRun } from "./live-run.ts";
 import { autoPick, blockedStart, excludedStart, linkedPlan, nextWork } from "./next-work.ts";
-import { failingOf, halted, headChanged, passed, noLongerPassing } from "./pull-state.ts";
+import {
+  failingOf,
+  gatesSettled,
+  halted,
+  headChanged,
+  noLongerPassing,
+  passed,
+} from "./pull-state.ts";
 import { bodyMark, fixNext, makesPull, queueStuck } from "./reassess.ts";
 import { type Requested, requeueStep, type RequeueWrite } from "./requeue.ts";
 
@@ -140,8 +147,7 @@ const UNLOCKS: Readonly<Record<WaitReason, ((row: WaitRow, now: Now) => boolean)
   reopened: (row, n) =>
     headChanged(row, n.pull) || (!queueStuck(n.runs, n.pull) && noLongerPassing(n.pull)),
   // 頭が替わっただけでは解かない: 動かし直し（requeue.ts）が頭を替え続けるので、替わるたびに解くと、知らせを繰り返す
-  "gate-missing": (_, n) =>
-    noLongerPassing(n.pull) || (passed(n.pull) && (n.pull?.gateMissing?.length ?? 0) === 0),
+  "gate-missing": (_, n) => noLongerPassing(n.pull) || gatesSettled(n.pull),
   // 受入条件を満たしたかは自動では分からないので、自動では解かない
   "pr-merged": null,
   answer: null,
@@ -689,9 +695,7 @@ function pullPhase(
 
 const nextRun = (ledger: Ledger): number => (max(...ledger.runs.map((r) => r.run)) ?? 0) + 1;
 
-function missingOf(f: LabelFlags): string[] {
-  return f.implement ? [] : [LABELS.implement];
-}
+const missingOf = (f: LabelFlags): string[] => (f.implement ? [] : [LABELS.implement]);
 
 /** 列から外れた・門のチェックが欠けた AI が作った PR（requeue.ts）は、頭を替える・替わるのを待つ・人待ちにする */
 function requeued(d: Derived, ledger: Ledger, obs: Observed, now: number): Derived {
@@ -721,9 +725,6 @@ function fireOf(job: Job | null, ledger: Ledger, obs: Observed): PlanAction[] {
   return [{ type: "fire", issue: obs.issue, run: nextRun(ledger), job, pr, sha, ...mark }];
 }
 
-const readies = (phase: Phase, { labels }: Observed, pull: ObservedPull): boolean =>
-  phase === "approve-wait" || attendedReady(phase, labelFlags(labels), pull);
-
 /** 1 つの Issue を決める。関門をまたいで数えるのは planAll。書くことは、今の姿との差分だけ（label-of.ts） */
 export function plan(ledger: Ledger, obs: Observed, now: number, options: PlanOptions = {}): Plan {
   const sink = options.sink ?? LABEL_SINK;
@@ -731,7 +732,7 @@ export function plan(ledger: Ledger, obs: Observed, now: number, options: PlanOp
   const adding = (options.adding ?? []).filter((l) => !obs.labels.includes(l));
   const seen: Observed = adding.length === 0 ? obs : { ...obs, labels: [...obs.labels, ...adding] };
   const derived = derive(ledger, seen, now, autoPick(options, obs));
-  const all = requeued(attendedStep(derived, seen, ledger.waits, now), ledger, obs, now);
+  const all = requeued(attendedStep(derived, seen, ledger, now), ledger, obs, now);
   // 止めた待ちは job を持たないので、起動せず、関門の枠も取らない。前提が閉じても、この Issue の出来事は届かないので、
   // 毎時の突き合わせが合図のラベルを見て見直しに積む
   const blockedBy = blockedStart(all.job, obs.blockedBy);
@@ -741,7 +742,7 @@ export function plan(ledger: Ledger, obs: Observed, now: number, options: PlanOp
   const d = linkedPlan(all, { blockedBy, excluded }, obs, ledger);
   const fire = d.reissue ?? (options.room !== false ? d.job : null);
   const actions: PlanAction[] = [...d.ledger, ...fireOf(fire, ledger, obs)];
-  if (obs.pull?.draft && readies(d.phase, seen, obs.pull)) {
+  if (obs.pull?.draft && readies(d.phase, labelFlags(seen.labels), obs.pull)) {
     const { number: pr, headSha: sha } = obs.pull;
     actions.push({ type: "ready", issue: obs.issue, pr, sha, review: needsReview(seen.labels) });
   }

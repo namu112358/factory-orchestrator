@@ -1,8 +1,8 @@
 /**
  * 会話で進めた PR（人と進めるセッションが、オーケストレーターの App に作らせたもの）の今の姿。ブランチの名前から Issue を引けないので、
  * PR の番号をそのまま台帳の番号にする（GitHub の Issue と PR は番号が重ならない）。
- * 中身は会話が進めるので、直しの決め手は土台との衝突だけ（CI とレビューは通ったものとして渡す）。CI とレビューを読むのは、
- * draft を Ready にしてよいかを決めるときだけ
+ * 中身は会話が進めるので、直しの決め手は土台との衝突だけ（CI とレビューは通ったものとして渡す）。CI とレビューと門のチェックを
+ * 読むのは、draft を Ready にしてよいかを決めるときだけ
  */
 import { LABELS } from "../../flow/core/labels.ts";
 import {
@@ -92,16 +92,37 @@ export function maybeReady(
   return openDraft(pull) && unconflicted(pull) && !wasReady(pull.headSha);
 }
 
-/** 頭の commit の検査とレビューが、Issue のブランチの PR を Ready にするときと同じ条件で通ったか */
+/** waiting: 検査とレビューは通ったが、門のチェックが欠けている（待つ長さは、通った時刻から数える） */
+type Readiness = {
+  ready: boolean;
+  waiting: Pick<ObservedPull, "ci" | "review" | "gateMissing"> | null;
+};
+
+/**
+ * 頭の commit の検査とレビューが、Issue のブランチの PR を Ready にするときと同じ条件で通ったか。knownGates（このリポジトリの
+ * PR に最近付いた門のチェック）が欠けている間は、Ready にしない
+ */
 export function readyToReview(
-  reads: { checks?: unknown; reviews?: unknown; writers: ReadonlySet<string> },
+  reads: {
+    checks?: unknown;
+    reviews?: unknown;
+    writers: ReadonlySet<string>;
+    knownGates?: readonly string[] | undefined;
+  },
   headSha: string,
   naming: Naming = DEFAULT_NAMING,
-): boolean {
-  const { ci, review, queueFailed } = readChecks(reads.checks, naming);
-  const green = [ci, review].every((c) => c.state === "success");
-  if (!green || queueFailed) return false;
-  return readChangesRequested(reads.reviews, headSha, reads.writers, naming) === null;
+): Readiness {
+  const { ci, review, queueFailed, gateMissing } = readChecks(
+    reads.checks,
+    naming,
+    reads.knownGates,
+  );
+  const green = !queueFailed && [ci, review].every((c) => c.state === "success");
+  if (!green || readChangesRequested(reads.reviews, headSha, reads.writers, naming) !== null) {
+    return { ready: false, waiting: null };
+  }
+  if (gateMissing.length === 0) return { ready: true, waiting: null };
+  return { ready: false, waiting: { ci, review, gateMissing } };
 }
 
 /** Ready にする直前に読み直した PR の答えが、まだ受け持てる形で、止める印が無いか */

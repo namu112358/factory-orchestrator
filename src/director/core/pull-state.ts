@@ -1,6 +1,6 @@
 /** 今の PR の姿だけで決まる判定（時刻も台帳も使わない） */
 import type { Check } from "../../github/core/check-state.ts";
-import type { ObservedPull } from "../../github/core/observe.ts";
+import { gatesMissing, type ObservedPull } from "../../github/core/observe.ts";
 
 /**
  * 衝突を読むのは、チェックが通ったとき・CI のチェックが無いとき・落ちたのが題と本文のチェックだけのとき
@@ -33,3 +33,12 @@ export const halted = (c: Check): boolean =>
 /** 合格のまま止まっている姿ではなくなった（閉じた・直しが要る・チェックが止まった）。流れている途中は含めない */
 export const noLongerPassing = (pull: ObservedPull | null): boolean =>
   pull === null || failed(pull) || [pull.ci, pull.review].some(halted);
+
+/**
+ * 欠けていた門のチェックが付き、全部通った。会話で進めた PR の ci と review は、通ったものとして渡されることがあるので、読んだ
+ * 答え（ready）で決める。衝突の計算中のほかに読まないのは、人が Ready にしたか draft に戻したときで、もう待つものが無い
+ */
+export function gatesSettled(pull: ObservedPull | null): boolean {
+  if (pull?.attended === undefined) return pull !== null && passed(pull) && !gatesMissing(pull);
+  return !pull.conflictPending && pull.attended.ready !== false;
+}

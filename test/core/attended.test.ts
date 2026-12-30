@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import { ATTENDED_QUIET_MS, quietAtOf } from "../../src/director/core/attended.ts";
-import { emptyLedger } from "../../src/director/core/plan-ledger.ts";
+import { applyPlan, emptyLedger } from "../../src/director/core/plan-ledger.ts";
 import {
   type Ledger,
   plan,
@@ -12,7 +12,13 @@ import {
   type WaitRow,
 } from "../../src/director/core/plan.ts";
 import { LABELS } from "../../src/flow/core/labels.ts";
-import { MAX_EXPIRED, MAX_FIXES, ROUTINE_PR_AUTHOR } from "../../src/flow/core/rules.ts";
+import {
+  GATE_CHECKS,
+  GATE_MISSING_MS,
+  MAX_EXPIRED,
+  MAX_FIXES,
+  ROUTINE_PR_AUTHOR,
+} from "../../src/flow/core/rules.ts";
 import type { RunEnd, WaitReason } from "../../src/flow/core/types.ts";
 import {
   maybeReady,
@@ -20,7 +26,7 @@ import {
   readyToReview,
   stillAttended,
 } from "../../src/github/core/attended.ts";
-import type { Observed } from "../../src/github/core/observe.ts";
+import type { Observed, ObservedPull } from "../../src/github/core/observe.ts";
 
 const T0 = Date.UTC(2026, 11, 16);
 const PR = 900;
@@ -79,7 +85,8 @@ const ledger = (runs: RunRow[] = [], waits: WaitRow[] = []): Ledger => ({
   waits,
 });
 const NOW = T0 + 1000;
-const decide = (l: Ledger, o: Observed) => plan(l, o, NOW, { room: true });
+const decideAt = (l: Ledger, o: Observed, now: number) => plan(l, o, now, { room: true });
+const decide = (l: Ledger, o: Observed) => decideAt(l, o, NOW);
 const fired = (actions: readonly PlanAction[]) =>
   actions.flatMap((a) => (a.type === "fire" ? [{ job: a.job, pr: a.pr, sha: a.sha }] : []));
 
@@ -151,7 +158,12 @@ describe("draft を Ready にする", () => {
       conclusion,
       app: { slug },
     });
-    const of = (ci: string | null, review: string | null, reviews: unknown[] = []) =>
+    const of = (
+      ci: string | null,
+      review: string | null,
+      reviews: unknown[] = [],
+      knownGates?: string[],
+    ) =>
       readyToReview(
         {
           checks: {
@@ -163,6 +175,7 @@ describe("draft を Ready にする", () => {
           },
           reviews,
           writers: new Set(["writer"]),
+          knownGates,
         },
         HEAD,
       );
@@ -173,14 +186,18 @@ describe("draft を Ready にする", () => {
       user: { login },
       author_association: "NONE",
     });
-    assert.equal(of("success", "success"), true);
-    assert.equal(of(null, "success"), false);
-    assert.equal(of("success", null), false);
-    assert.equal(of("failure", "success"), false);
-    assert.equal(of("success", "failure"), false);
-    assert.equal(of("success", "success", [asks("writer", HEAD)]), false);
-    assert.equal(of("success", "success", [asks("writer", OLD)]), true);
-    assert.equal(readyToReview({ writers: new Set() }, HEAD), false, "チェックが無い");
+    assert.equal(of("success", "success").ready, true);
+    assert.equal(of(null, "success").ready, false);
+    assert.equal(of("success", null).ready, false);
+    assert.equal(of("failure", "success").ready, false);
+    assert.equal(of("success", "failure").ready, false);
+    assert.equal(of("success", "success", [asks("writer", HEAD)]).ready, false);
+    assert.equal(of("success", "success", [asks("writer", OLD)]).ready, true);
+    assert.equal(readyToReview({ writers: new Set() }, HEAD).ready, false, "チェックが無い");
+    const gate = GATE_CHECKS[0]!.name;
+    const missing = of("success", "success", [], [gate]);
+    assert.deepEqual([missing.ready, missing.waiting?.gateMissing], [false, [gate]]);
+    assert.equal(of("failure", "success", [], [gate]).waiting, null, "落ちている間は数えない");
   });
 
   it("その頭の commit を Ready にする", () => {
@@ -210,6 +227,127 @@ describe("draft を Ready にする", () => {
     assert.equal(stillAttended(pullJson(labelled(LABELS.human))), false);
     assert.equal(stillAttended(pullJson({ user: { login: "someone" } })), false);
     assert.equal(stillAttended(null), false);
+  });
+});
+
+describe("門のチェックが欠けた draft", () => {
+  const HOUR = 60 * 60_000;
+  const TELL = 3.75 * HOUR;
+  const NEXT = "c".repeat(40);
+  const draftOf = (over: Record<string, unknown>, more: Partial<ObservedPull>): Observed => {
+    const o = seen({ ...CLEAN, draft: true, ...over });
+    assert.ok(o.pull);
+    return { ...o, pull: { ...o.pull, ...more } };
+  };
+  /** 検査とレビューが at に通り、門が欠けている */
+  const missing = (at = T0, sha = HEAD, over: Record<string, unknown> = {}) => {
+    const passed = { state: "success", completedAt: at } as const;
+    return draftOf(over, {
+      headSha: sha,
+      ci: passed,
+      review: passed,
+      gateMissing: [GATE_CHECKS[0]!.name],
+      attended: { quietAt: null, ready: false },
+    });
+  };
+  const read = (ready: boolean, sha = HEAD, over: Record<string, unknown> = {}) =>
+    draftOf(over, { headSha: sha, attended: { quietAt: null, ready } });
+  const HELP = labelled(LABELS.help);
+  const types = (actions: readonly PlanAction[]) => actions.map((a) => a.type);
+  const told = () => {
+    const first = applyPlan(ledger(), plan(ledger(), missing(), T0 + 1).actions, T0 + 1);
+    const p = plan(first, missing(), T0 + TELL);
+    assert.deepEqual([p.phase, p.wait], ["human-wait", "gate-missing"]);
+    assert.ok(p.actions.some((a) => a.type === "labels" && a.add.includes(LABELS.help)));
+    const l = applyPlan(first, p.actions, T0 + TELL);
+    return { ...l, waits: l.waits.map((w) => ({ ...w, labelWrittenAt: T0 + TELL })) };
+  };
+
+  it("知らせる時刻まで会話に任せて見直し、頭を替える頼みも Ready も出さない", () => {
+    for (const at of [T0 + 1, T0 + GATE_MISSING_MS, T0 + TELL - 1]) {
+      const p = plan(ledger(), missing(), at);
+      assert.deepEqual([p.phase, p.wait, p.nextAt], ["human-driven", null, T0 + TELL]);
+      assert.deepEqual(types(p.actions), ["see-head"]);
+    }
+  });
+
+  it("1 回だけ知らせ、欠けたまま・検査の途中・衝突の計算中・新しい頭では解かない", () => {
+    const l = told();
+    const later = T0 + 9 * HOUR;
+    const pending = draftOf(HELP, { conflictPending: true, attended: { quietAt: later } });
+    const same = [missing(T0, HEAD, HELP), read(false, NEXT, HELP), pending];
+    for (const o of [...same, missing(T0 + HOUR, NEXT, HELP)]) {
+      const p = plan(l, o, later);
+      assert.deepEqual([p.phase, p.wait], ["human-wait", "gate-missing"]);
+      assert.ok(types(p.actions).every((t) => t === "see-head"));
+    }
+  });
+
+  it("門が付いて通れば、解いてラベルを外し、Ready にする", () => {
+    const p = plan(told(), read(true, HEAD, HELP), T0 + 5 * HOUR);
+    assert.equal(p.phase, "human-driven");
+    assert.deepEqual(types(p.actions), ["unwait", "ready", "labels"]);
+  });
+
+  it("人が Ready にしたか、同じ頭で draft に戻したら（読まない）、解くだけ", () => {
+    const back = draftOf(HELP, {});
+    const ready = seen({ ...CLEAN, ...HELP });
+    for (const o of [back, ready]) {
+      const p = plan(told(), o, T0 + 5 * HOUR);
+      assert.deepEqual([p.phase, p.wait], ["human-driven", null]);
+      assert.deepEqual(types(p.actions), ["unwait", "labels"]);
+    }
+  });
+
+  it("人待ちの間に土台と衝突したら、解いて直しに回す", () => {
+    const p = decideAt(told(), seen({ draft: true, ...HELP }), T0 + 5 * HOUR);
+    assert.equal(p.phase, "fix-wait");
+    assert.ok(p.actions.some((a) => a.type === "unwait"));
+    assert.equal(fired(p.actions).length, 1);
+  });
+
+  it("人がラベルを外したら、人待ちの間に替わった頭も含めて知らせ直さず、その後の新しい頭では数え直す", () => {
+    const at = T0 + 9 * HOUR;
+    const pushed = plan(told(), missing(T0 + HOUR, NEXT, HELP), at - 1);
+    let l = applyPlan(told(), pushed.actions, at - 1);
+    for (const now of [at, at + HOUR]) {
+      const p = plan(l, missing(T0 + HOUR, NEXT), now);
+      assert.deepEqual([p.phase, p.wait, p.nextAt], ["human-driven", null, null]);
+      l = applyPlan(l, p.actions, now);
+    }
+    const again = missing(at + 2 * HOUR, OLD);
+    l = applyPlan(l, plan(l, again, at + 2 * HOUR).actions, at + 2 * HOUR);
+    assert.equal(plan(l, again, at + 2 * HOUR + TELL).wait, "gate-missing");
+  });
+
+  it("知らせた後に閉じて開き直したら、同じ頭でも知らせ直す", () => {
+    const at = T0 + 5 * HOUR;
+    const shut = plan(told(), seen({ ...CLEAN, ...HELP, draft: true, state: "closed" }), at);
+    assert.equal(shut.phase, "done");
+    const closed = { ...applyPlan(told(), shut.actions, at), closedAt: at };
+    const p = plan(closed, missing(at + HOUR), at + HOUR);
+    assert.deepEqual([p.phase, p.wait, p.nextAt], ["human-driven", null, at + HOUR + TELL]);
+    assert.equal(plan(closed, missing(at + HOUR), at + HOUR + TELL).wait, "gate-missing");
+  });
+
+  it("ほかの人待ちを解いた見直しでは知らせず、次の見直しで知らせる", () => {
+    const held = ledger([run(1, "blocked")], [wait("answer", 1, OLD)]);
+    const at = T0 + 5 * HOUR;
+    const freed = plan(held, missing(T0, HEAD, labelled(LABELS.answer)), at);
+    assert.equal(freed.phase, "human-driven");
+    assert.ok(freed.nextAt !== null && freed.nextAt > at);
+    const next = plan(applyPlan(held, freed.actions, at), missing(), freed.nextAt);
+    assert.equal(next.wait, "gate-missing");
+  });
+
+  it("next:human では、欠けたままでも知らせない（maybeReady が読まない）", () => {
+    const o = seen({ ...CLEAN, draft: true, ...labelled(LABELS.human) });
+    assert.equal(
+      maybeReady(o, () => false),
+      false,
+    );
+    const p = plan(ledger(), missing(T0, HEAD, labelled(LABELS.human)), T0 + TELL);
+    assert.equal(p.wait, null);
   });
 });
 

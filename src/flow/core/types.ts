@@ -215,7 +215,14 @@ export type Action =
       review?: boolean;
     }
   /** 列から外れた・門のチェックが欠けた AI が作った PR に土台を取り込むか、空の commit（empty）を積む（PR の頭が sha のときだけ。受け手が確かめる。src/director/core/requeue.ts） */
-  | { type: "update-branch"; issue: number; pr: number; sha: string; empty: boolean }
+  | {
+      type: "update-branch";
+      issue: number;
+      pr: number;
+      sha: string;
+      empty: boolean;
+      gates: boolean;
+    }
   /** 着手の札を付けた人を、Issue の担当者にする（src/flow/core/person.ts の handoffOf） */
   | { type: "assign"; issue: number; login: string; from: string[] }
   /** 整えの回が refined-interactive で終えたとき、1 回だけ書く */
