@@ -16,11 +16,13 @@ const UpdateBranchRequestSchema = record({
   sha: v.pipe(v.string(), v.regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u)),
   /** 取り込むものが無いので、空の commit で頭を替える */
   empty: v.optional(v.boolean()),
+  /** 付かない門のチェックを始めさせ直す頼み。門がそろうまで Ready にしないので、draft でも書く */
+  gates: v.optional(v.boolean()),
 });
 
 /**
  * 列から外れた AI が作った PR に土台を取り込む頼み（GitHub への写しのキューの中身。src/director/core/requeue.ts）。受け手は、PR がまだ
- * Issue のブランチで開いていて、draft でなく、頭の commit が sha のときだけ取り込む
+ * Issue のブランチで開いていて、頭の commit が sha のとき（gates でなければ、draft でないときも）だけ取り込む
  */
 export type UpdateBranchRequest = v.InferOutput<typeof UpdateBranchRequestSchema>;
 
@@ -32,6 +34,7 @@ export const updateBranchRequestOf = (
   pr: a.pr,
   sha: a.sha,
   empty: a.empty,
+  gates: a.gates,
 });
 
 export function isUpdateBranchRequest(x: unknown): x is UpdateBranchRequest {
@@ -45,7 +48,8 @@ export function updateBranchCheck(
   naming: Naming = DEFAULT_NAMING,
 ): "go" | "stale" {
   const r = read(pullShape, pull);
-  if (r === null || r.state !== "open" || r.draft === true || !ownPull(r)) return "stale";
+  if (r === null || r.state !== "open" || !ownPull(r)) return "stale";
+  if (r.draft === true && request.gates !== true) return "stale";
   if (issueOfBranch(r.head.ref, naming) !== request.issue) return "stale";
   return r.head.sha === request.sha ? "go" : "stale";
 }

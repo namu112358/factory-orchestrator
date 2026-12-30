@@ -14,7 +14,7 @@ import {
   PULLFROG_CHECK_NAME,
 } from "../../src/flow/core/rules.ts";
 import { clearRecords, Factory } from "./support/factory.ts";
-import { approvable, poke, pullOf, SHA } from "./support/plan-flow.ts";
+import { approvable, implemented, poke, pullOf, SHA } from "./support/plan-flow.ts";
 
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
@@ -73,8 +73,9 @@ describe("門のチェックが付かない AI が作った PR（Issue #878）",
   it("付かないたびに間隔を延ばして取り込みを頼み直す。遅れて付けば、数え直して Approve 待ちに戻る", async () => {
     const f = await Factory.create("live");
     await approvable(f, 9871);
-    await review(f, 9871, NAMES);
     await approvable(f, 9872);
+    // 覚えるのは 9872 を Ready にした後（覚えた後は、欠けたまま Ready にならない）
+    await review(f, 9871, NAMES);
     const pull = behind(f, 9872, 1);
     await review(f, 9872, REST);
     expect(await f.planOf(9872)).toMatchObject({ phase: "approve-wait", gateRetry: null });
@@ -121,6 +122,31 @@ describe("門のチェックが付かない AI が作った PR（Issue #878）",
     await later(f, 9873, 1000);
     expect(await f.planOf(9873)).toMatchObject({ phase: "approve-wait", wait: null });
     expect(f.github.labelsOf(9873)).not.toContain("state:needs-help");
+  });
+
+  it("draft で欠けていれば Ready にせず、draft のまま頭を替える。何度も付かなければ人待ち、付けば解けて Ready にする", async () => {
+    const f = await Factory.create("live");
+    await approvable(f, 9877);
+    await review(f, 9877, NAMES);
+    await implemented(f, 9876);
+    const pull = behind(f, 9876, 1);
+    await review(f, 9876, REST);
+    for (let n = 1; n <= GATE_RETRY_TELL + 1; n++) {
+      if (n > 1) pull.emptySha = HEAD(9876, n);
+      expect(pull.draft, `${n} 回めの前`).toBe(true);
+      await later(f, 9876, Math.max(gateRetryMs(n - 1), GATE_MISSING_MS));
+      expect(pull.sha, `${n} 回め`).toBe(HEAD(9876, n));
+      gates(f, pull.sha, REST);
+      await poke(f, 9876);
+      await f.settle();
+    }
+    expect(updates(f), "遅れていた 1 回めだけ取り込む").toHaveLength(1);
+    expect(await f.planOf(9876)).toMatchObject({ phase: "human-wait", wait: "gate-missing" });
+    expect(pull.draft).toBe(true);
+    gates(f, pull.sha, NAMES);
+    await later(f, 9876, 1000);
+    expect(await f.planOf(9876)).toMatchObject({ phase: "approve-wait", wait: null });
+    expect(pull.draft).toBe(false);
   });
 
   it("一部の App だけを入れたリポジトリでは、付いたことの無い門を待たない", async () => {

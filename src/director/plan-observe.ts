@@ -1,5 +1,10 @@
 import { login } from "../flow/core/person.ts";
-import { type Observed, type ObservedPull, readsCheck } from "../github/core/observe.ts";
+import {
+  gatesMissing,
+  type Observed,
+  type ObservedPull,
+  readsCheck,
+} from "../github/core/observe.ts";
 import type { PrFact } from "../github/core/pulls.ts";
 import type { OnRateLimit } from "../github/core/rate-limit.ts";
 import {
@@ -39,7 +44,9 @@ export class PlanObserve {
   }
 
   read(issue: number, started: number): Promise<ObservedRead> {
-    return this.isUnbound(issue) ? this.readAttended(issue) : this.readIssue(issue, started);
+    return this.isUnbound(issue)
+      ? this.readAttended(issue, started)
+      : this.readIssue(issue, started);
   }
 
   /** 会話で進めた PR（github/core/attended.ts）の候補の番号 */
@@ -68,10 +75,11 @@ export class PlanObserve {
     return fact.conclusion === "success" && readsCheck(fact, this.host.naming());
   }
 
-  /** 会話で進めた PR のうち、衝突したことも Ready にすることも無く、台帳に行を作らないもの */
+  /** 会話で進めた PR のうち、衝突したことも、Ready にすることも、門のチェックを待つことも無く、台帳に行を作らないもの */
   untouched(issue: number, { pull }: Observed): boolean {
     if (pull?.attended === undefined || issueRow(this.host.sql, issue) !== null) return false;
-    return !pull.conflict && !pull.conflictPending && pull.attended.ready !== true;
+    if (pull.conflict || pull.conflictPending) return false;
+    return pull.attended.ready !== true && !gatesMissing(pull);
   }
 
   /** 会話で進めた PR では、担当者を直しの回の持ち主にする（Issue の出来事が届かないので、読んだ姿から覚える） */
@@ -107,11 +115,12 @@ export class PlanObserve {
   }
 
   /** 会話がいつ手を離したかは、衝突しているとき（直しを頼みうるとき）だけ聞く */
-  private async readAttended(pr: number): Promise<ObservedRead> {
+  private async readAttended(pr: number, started: number): Promise<ObservedRead> {
     const { host } = this;
     const read = await readAttendedPull(host.env() as unknown as ReadEnv, pr, host.naming(), {
       fetcher: (input, init) => host.githubFetch(input, init),
       onRateLimit: (rate, source) => this.engine.sawRateLimit(rate, source),
+      knownGates: knownGates(host.sql, started),
       wasReady: (sha) => this.pulls.wasReady(pr, sha),
       isWriter: (name) => host.isWriter(name),
     });
