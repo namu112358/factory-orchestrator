@@ -182,51 +182,6 @@ describe("開いている Issue の空の担当者", () => {
     expect(assigneesOf(f)).toEqual(["owner"]);
   });
 
-  it("だれも入れられなければ、人の番に移して理由を 1 回だけ書き、毎時の突き合わせで重ねない", async () => {
-    for (const labels of [["next:refine"], ["state:working"]]) {
-      await clearRecords();
-      const f = await hopeless(labels);
-      await issueEvent(f, "dev-a", { action: "opened" });
-      await f.pump();
-      await sweep(f);
-      await sweep(f);
-      expect(assigneesOf(f)).toEqual([]);
-      expect(f.github.labelsOf(ISSUE)).toContain("next:human");
-      expect(f.github.labelsOf(ISSUE)).not.toContain("state:working");
-      expect(f.github.comments.get(ISSUE)).toEqual([expect.stringContaining("担当者")]);
-    }
-  });
-
-  it("だれも入れられなくても、もう人の番の Issue には、コメントもラベルも書かない", async () => {
-    const f = await hopeless(["next:human"]);
-    await sweep(f);
-    expect(f.github.comments.get(ISSUE)).toBeUndefined();
-    expect(f.github.labelsOf(ISSUE)).toEqual(["next:human"]);
-  });
-
-  it("担当者が外されてから 5 分は書かず、その後も空なら入れる", async () => {
-    const f = await unassigned({ labels: [] });
-    unassignNow(f);
-    await sweep(f);
-    await f.advance(4 * MINUTE);
-    await f.pump();
-    expect(writesTo(f)).toEqual([]);
-    await f.advance(MINUTE);
-    await f.pump();
-    expect(assigneesOf(f)).toEqual(["dev-z"]);
-  });
-
-  it("外されてから 5 分の間に人が別の人を入れたら、足さない", async () => {
-    const f = await unassigned({ labels: [] });
-    unassignNow(f);
-    await sweep(f);
-    f.github.issueAssignees.set(ISSUE, ["dev-x"]);
-    await f.advance(5 * MINUTE);
-    await f.pump();
-    expect(assigneesOf(f)).toEqual(["dev-x"]);
-    expect(writesTo(f)).toEqual([]);
-  });
-
   it("AI の回が持つ Issue には、ラベルを付けたアカウントでなく、回の持ち主を入れる", async () => {
     const f = await Factory.create("live");
     await start(f, ISSUE);
@@ -274,6 +229,71 @@ describe("開いている Issue の空の担当者", () => {
     expect(writesTo(f)).toEqual([]);
   });
 
+  it("止まった会話の Issue は、担当者を入れる前に印を外す", async () => {
+    const f = await unassigned();
+    f.github.updatedAt.set(ISSUE, Date.now() - 4 * DAY);
+    await f.cron();
+    await f.pump();
+    expect(f.github.labelsOf(ISSUE)).toEqual([]);
+    expect(assigneesOf(f)).toEqual(["dev-z"]);
+  });
+
+  it("影のときと止めているときは書かない", async () => {
+    for (const mode of ["shadow", "paused"] as const) {
+      const f = await unassigned({ mode });
+      await issueEvent(f, "dev-a", { action: "opened" });
+      await sweep(f);
+      expect(writesTo(f)).toEqual([]);
+    }
+  });
+});
+
+describe("担当者をすぐに入れられないとき", () => {
+  it("だれも入れられなければ、人の番に移して理由を 1 回だけ書き、毎時の突き合わせで重ねない", async () => {
+    for (const labels of [["next:refine"], ["state:working"]]) {
+      await clearRecords();
+      const f = await hopeless(labels);
+      await issueEvent(f, "dev-a", { action: "opened" });
+      await f.pump();
+      await sweep(f);
+      await sweep(f);
+      expect(assigneesOf(f)).toEqual([]);
+      expect(f.github.labelsOf(ISSUE)).toContain("next:human");
+      expect(f.github.labelsOf(ISSUE)).not.toContain("state:working");
+      expect(f.github.comments.get(ISSUE)).toEqual([expect.stringContaining("担当者")]);
+    }
+  });
+
+  it("だれも入れられなくても、もう人の番の Issue には、コメントもラベルも書かない", async () => {
+    const f = await hopeless(["next:human"]);
+    await sweep(f);
+    expect(f.github.comments.get(ISSUE)).toBeUndefined();
+    expect(f.github.labelsOf(ISSUE)).toEqual(["next:human"]);
+  });
+
+  it("担当者が外されてから 5 分は書かず、その後も空なら入れる", async () => {
+    const f = await unassigned({ labels: [] });
+    unassignNow(f);
+    await sweep(f);
+    await f.advance(4 * MINUTE);
+    await f.pump();
+    expect(writesTo(f)).toEqual([]);
+    await f.advance(MINUTE);
+    await f.pump();
+    expect(assigneesOf(f)).toEqual(["dev-z"]);
+  });
+
+  it("外されてから 5 分の間に人が別の人を入れたら、足さない", async () => {
+    const f = await unassigned({ labels: [] });
+    unassignNow(f);
+    await sweep(f);
+    f.github.issueAssignees.set(ISSUE, ["dev-x"]);
+    await f.advance(5 * MINUTE);
+    await f.pump();
+    expect(assigneesOf(f)).toEqual(["dev-x"]);
+    expect(writesTo(f)).toEqual([]);
+  });
+
   it("5xx なら受け直し、次に入れる", async () => {
     const f = await unassigned();
     f.github.failAssignees = 1;
@@ -295,23 +315,5 @@ describe("開いている Issue の空の担当者", () => {
     await f.advance(3_600_000);
     await f.pump();
     expect((await f.stub.issueOwners(ISSUE)).placed).toEqual([]);
-  });
-
-  it("止まった会話の Issue は、担当者を入れる前に印を外す", async () => {
-    const f = await unassigned();
-    f.github.updatedAt.set(ISSUE, Date.now() - 4 * DAY);
-    await f.cron();
-    await f.pump();
-    expect(f.github.labelsOf(ISSUE)).toEqual([]);
-    expect(assigneesOf(f)).toEqual(["dev-z"]);
-  });
-
-  it("影のときと止めているときは書かない", async () => {
-    for (const mode of ["shadow", "paused"] as const) {
-      const f = await unassigned({ mode });
-      await issueEvent(f, "dev-a", { action: "opened" });
-      await sweep(f);
-      expect(writesTo(f)).toEqual([]);
-    }
   });
 });

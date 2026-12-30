@@ -147,13 +147,17 @@ async function readEvents({ send, at }: Call): Promise<unknown[] | Outcome> {
  * 作業中を外すのは、人の番の印を付けた後（間に、AI の回がこの Issue を拾わないように）。もう人の番なら何も書かない（毎時の
  * 突き合わせのたびに、同じコメントを重ねないため）
  */
-async function handToHuman({ send, at }: Call, { working, human }: Unassigned): Promise<Outcome> {
+async function handToHuman(call: Call, { working, human }: Unassigned): Promise<Outcome> {
   if (human && !working) return settled("already-human");
+  const stopped = await askHuman(call, noAssigneeComment(working));
+  if (stopped !== null) return stopped;
+  return working ? endWork(call) : settled("no-one");
+}
+
+/** 書けたら null */
+async function askHuman({ send, at }: Call, body: string): Promise<Outcome | null> {
   const comment = await send((c) =>
-    c.request("POST /repos/{owner}/{repo}/issues/{issue_number}/comments", {
-      ...at,
-      body: noAssigneeComment(working),
-    }),
+    c.request("POST /repos/{owner}/{repo}/issues/{issue_number}/comments", { ...at, body }),
   );
   if (comment.verdict.kind !== "ok") return { verdict: comment.verdict, reason: "comment-failed" };
   const marked = await send((c) =>
@@ -162,8 +166,10 @@ async function handToHuman({ send, at }: Call, { working, human }: Unassigned): 
       labels: [LABELS.human],
     }),
   );
-  if (marked.verdict.kind !== "ok") return { verdict: marked.verdict, reason: "label-failed" };
-  if (!working) return settled("no-one");
+  return marked.verdict.kind === "ok" ? null : { verdict: marked.verdict, reason: "label-failed" };
+}
+
+async function endWork({ send, at }: Call): Promise<Outcome> {
   const removed = await send(
     (c) =>
       c.request("DELETE /repos/{owner}/{repo}/issues/{issue_number}/labels/{name}", {
