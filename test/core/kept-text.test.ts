@@ -120,7 +120,13 @@ describe("名前の無い文の、伏せる値", () => {
 
   it("字の替わる所がほかにあっても、ふつうの語は途中から伏せない", () => {
     for (const mark of ["⚠️ ", "👨‍👩‍👧 ", "①", "ＡＢＣ と ", "\u200B", "1️⃣ ", "が\u3099 ", "™ "])
-      for (const word of ["task-runner", "right-aligned", "pnpm-lock.yaml", "surveyJson"]) {
+      for (const word of [
+        "task-runner",
+        "right-aligned",
+        "pnpm-lock.yaml",
+        "surveyJson",
+        "task-runner2",
+      ]) {
         const text = `${mark}${word} を直す`;
         assert.deepEqual(keep(text), { text }, text);
       }
@@ -141,11 +147,13 @@ describe("名前の無い文の、伏せる値", () => {
       assert.deepEqual(keep(text, ["plain-value"]), { text: kept }, text);
   });
 
-  it("字の替わった所から離れていても、値らしいものは語の途中でも伏せる", () => {
+  it("字の替わった所から離れていても、決まったふつうの語でなければ伏せる", () => {
     for (const [text, kept] of [
       ["⚠️ abcghp_abcdefABCDEF と task-runner", "⚠ abc*** と task-runner"],
       ["a\u200Bbcsk-abcde1 と surveyJson", "abc*** と surveyJson"],
       ["⚠️ xeyJabcdef.eyJabc.abc", "⚠ x***"],
+      ["⚠️ abcsk-abcdefgh と abcSK-ABCDEFGH", "⚠ abc*** と abc***"],
+      ["⚠️ xtask-abcdefgh", "⚠ xta***"],
     ] as const)
       assert.deepEqual(keep(text), { text: kept }, text);
   });

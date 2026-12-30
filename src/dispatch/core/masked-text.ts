@@ -25,7 +25,7 @@ const WORD_LIKE_SHAPES: readonly RegExp[] = [
   /(?<![A-Za-z0-9])eyJ[\w-]+(?:\.[\w-]*)*/gu,
 ];
 
-/** 値の前の区切りが消えうる文（joinable）では、語の途中でも当てる。ふつうの語は、字の替わった所の前後でなければ残す */
+/** 値の前の区切りが消えうる文（joinable）では、語の途中でも当てる。ふつうの語（ORDINARY）は、字の替わった所の前後でなければ残す */
 const JOINED_SHAPES: readonly RegExp[] = [
   /(?:gh[a-z]|npm|sk|rk|pk|hf|xai)[-_][\w.-]{6,}/giu,
   /eyJ[\w-]+(?:\.[\w-]*)*/gu,
@@ -66,19 +66,27 @@ function readOf(given: string): Read {
 const nearMark = (marks: string, at: number, end: number): boolean =>
   marks[at - 1] === CHANGED || marks.slice(at, end).trim() !== "";
 
-/** 頭の形の後ろに、数があるか、大文字と小文字が混ざる。ふつうの語（ri`sk-`list・surv`eyJ`son）と違い、値と見る */
-const looksRandom = (run: string): boolean => {
-  const value = run.replace(/^(?:eyJ|[a-z]+[-_])/iu, "");
-  return /\d/u.test(value) || (/[a-z]/u.test(value) && /[A-Z]/u.test(value));
+/**
+ * 頭の形で終わる、ふつうの語。後ろの字の並びで見分けると、小文字だけの値などが漏れるので、語のほうを決めておく。無い語は伏せる側に倒す。
+ * ght・surveyJ などは、値の頭に使われない形か、値の前に付かない語だけを入れる
+ */
+const ORDINARY =
+  /(?<![a-z])(?:(?:sub|multi)?task|ask|risk|disk|desk|(?:bit|un)?mask|[a-z]{1,12}ght|pnpm|(?:net|frame)?work|(?:bench|book|water)?mark|fork|dark|(?:survey|journey|money)J)$/iu;
+const MAX_WORD = 24;
+
+/** 語の途中で見つけた run が、ふつうの語の続きか */
+const isOrdinary = (text: string, run: string, at: number): boolean => {
+  const head = /^(?:eyJ|[a-z]+)/iu.exec(run)?.[0] ?? "";
+  return ORDINARY.test(text.slice(Math.max(0, at - MAX_WORD), at) + head);
 };
 
-/** 見つけた所を伏せ、残りの字の印を保つ。joined: 語の途中で見つけたものなので、ふつうの語らしければ残す */
+/** 見つけた所を伏せ、残りの字の印を保つ。joined: 語の途中でも当てる形なので、ふつうの語の続きなら残す */
 function hide(read: Read, shape: string | RegExp, joined = false): Read {
   let marks = "";
   let from = 0;
   const text = read.text.replaceAll(shape, (run: string, at: number) => {
     const end = at + run.length;
-    if (joined && !nearMark(read.marks, at, end) && !looksRandom(run)) return run;
+    if (joined && !nearMark(read.marks, at, end) && isOrdinary(read.text, run, at)) return run;
     marks += read.marks.slice(from, at) + " ".repeat(HIDDEN.length);
     from = end;
     return HIDDEN;
