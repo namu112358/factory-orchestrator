@@ -61,7 +61,19 @@ export async function handleAssign(
     return;
   }
   if (result === "gave-up") console.error("Issue の担当者を替えるのをあきらめました", message.id);
+  await tellSettled(env, request, outcome);
   message.ack();
+}
+
+/** 待たせている起動を進める。知らせられなくても、オーケストレーターは期限が来れば始める */
+async function tellSettled(env: Env, { issue, login }: AssignRequest, o: Outcome): Promise<void> {
+  const done = o.verdict.kind === "ok" && o.detail !== "stale" && o.reason === null;
+  try {
+    const director = directorOf(env);
+    await director.assignSettled(issue, { login, assigned: done });
+  } catch (error) {
+    console.error("担当者を替え終えたことを、オーケストレーターに知らせられませんでした", error);
+  }
 }
 
 /** 受け直しの間に別の人が札を付けていれば、古い頼みで上書きしない */

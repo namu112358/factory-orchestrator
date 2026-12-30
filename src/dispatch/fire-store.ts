@@ -20,6 +20,8 @@ import {
   type LimitedPortView,
   portSpent,
 } from "./core/ports.ts";
+import type { HandoffStore } from "./handoff-store.ts";
+import type { OwnerStore } from "./owner-store.ts";
 import { fireBudgetOf, firePortOrderOf, portAccountsOf, portBookOf } from "./ports.ts";
 
 /** 起動の手が空いた時間。この間に同じ依頼が来たら、後で受け直す（同じ依頼で `/fire` を 2 回呼ばない） */
@@ -117,7 +119,7 @@ type FireStoreHost = {
   enqueue(record: FireRecord | FireAttemptRecord): void;
   /** 台帳でその回の起動を「起動の失敗」で終える。まだ待っていたら true */
   fireGaveUp(request: FireRequest, now: number): boolean;
-  currentOwner(issue: number): string | null;
+  owners(): OwnerStore;
   accountRest(): AccountRestStore;
 };
 
@@ -324,11 +326,16 @@ export class FireStore {
 
   /**
    * 見直しが起動を決める前に聞く: 今の持ち主のその仕事の口が、どれも残りが少ない（429 の待ちの中を含む）なら、
-   * 空くいちばん早い時刻（待たせる）。待たせないなら null（src/dispatch/core/fire-budget.ts）
+   * 空くいちばん早い時刻（待たせる）。担当者を付け替えている間は、だれの口かが決まらないので、その期限。待たせないなら null
+   * （src/dispatch/core/fire-budget.ts）
    */
   fireHold(issue: number, work: FireWork, now: number): number | null {
+    const owners = this.host.owners();
+    const handoffs: HandoffStore = owners.handoffs;
+    const handoff = handoffs.until(issue, now);
+    if (handoff !== null) return handoff;
     const candidates = candidatePorts(
-      this.host.currentOwner(issue),
+      owners.currentOwner(issue),
       work.job,
       portBookOf(this.host.env()),
     );

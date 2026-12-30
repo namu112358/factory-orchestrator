@@ -4,7 +4,14 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { type AssignRequest, assignStep, isAssignRequest } from "../../src/dispatch/core/assign.ts";
+import {
+  type AssignRequest,
+  assignStep,
+  handedOver,
+  handoffUntil,
+  isAssignRequest,
+} from "../../src/dispatch/core/assign.ts";
+import { EMPTY_OWNER } from "../../src/flow/core/person.ts";
 
 const request: AssignRequest = { kind: "assign", issue: 7, login: "dev-a" };
 const placed = (...logins: string[]) => logins.map((login) => ({ login, at: 1 }));
@@ -49,6 +56,33 @@ describe("assignStep", () => {
       add: true,
       remove: ["dev-d"],
     });
+  });
+});
+
+describe("付け替えの書き込みを待つ", () => {
+  const T0 = Date.parse("2026-10-01T00:00:00.400Z");
+  const FIVE_MIN = 5 * 60_000;
+  const handoff = { login: "dev-a", at: T0 };
+  const before = { ...EMPTY_OWNER, assignee: "dev-d", markedBy: "dev-a", seenAt: T0 - 1000 };
+
+  it("前の担当者が持ち主の間だけ、頼んでから 5 分まで待つ", () => {
+    assert.equal(handoffUntil(before, handoff, T0), T0 + FIVE_MIN);
+    assert.equal(handoffUntil(before, handoff, T0 + FIVE_MIN), null);
+    assert.equal(handoffUntil(before, null, T0), null);
+    assert.equal(handoffUntil({ ...before, assignee: "Dev-A" }, handoff, T0), null);
+    assert.equal(handoffUntil({ ...before, assignee: null }, handoff, T0), null);
+  });
+
+  it("書き終えたら担当者を替える。書いた後の出来事を読んでいれば、そのままにする", () => {
+    const written = { ...before, placed: placed("dev-d").concat({ login: "dev-a", at: T0 }) };
+    assert.deepEqual(handedOver(written, "dev-a"), {
+      ...written,
+      assignee: "dev-a",
+      seenAt: T0 - 400,
+    });
+    const newer = { ...written, assignee: "dev-x", seenAt: T0 + 600 };
+    assert.deepEqual(handedOver(newer, "dev-a"), newer);
+    assert.deepEqual(handedOver(before, "dev-a"), before);
   });
 });
 

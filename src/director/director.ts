@@ -147,7 +147,7 @@ export class Director extends DurableObject<Env> {
       env: () => this.scope.env,
       enqueue: (record) => this.enqueue(record),
       fireGaveUp: (request, now) => this.planner.fireGaveUp(request, now),
-      currentOwner: (issue) => this.owners.currentOwner(issue),
+      owners: () => this.owners,
       accountRest: () => this.accountRest,
     });
     this.fireFlow = Director.fireFlowOf(this);
@@ -174,6 +174,7 @@ export class Director extends DurableObject<Env> {
       sql: self.meter.sql,
       enqueue: (record) => self.enqueue(record),
       shadow: () => isShadow(self.scope.env.DIRECTOR_MODE),
+      review: (issue, now) => self.planner.signal(issue, "handoff", true, now, now),
     });
   }
 
@@ -343,7 +344,7 @@ export class Director extends DurableObject<Env> {
       now,
     );
     if (delivery.pull) this.pulls.note(delivery.pull, delivery.receivedAt ?? now);
-    this.owners.noteDelivery(delivery, now, this.labels.markAt(delivery.issue));
+    this.owners.noteDelivery(delivery, { now, ownMarkAt: this.labels.markAt(delivery.issue) });
     return true;
   }
 
@@ -563,7 +564,13 @@ export class Director extends DurableObject<Env> {
 
   /** 受け手が、この人を Issue の担当者に入れる（書く前に知らせる）。担当者にできなければ、placed を false にして取り消す */
   placeAssignee(issue: number, login: string, placed: boolean): Promise<void> {
-    return promiseOf(() => this.owners.place(issue, login, placed ? this.now() : null));
+    return promiseOf(() => this.owners.handoffs.place(issue, login, placed ? this.now() : null));
+  }
+
+  /** 受け手が、担当者を替える頼みを書き終えたか、あきらめた（assigned: 担当者になったか） */
+  async assignSettled(issue: number, result: { login: string; assigned: boolean }): Promise<void> {
+    this.ctx.storage.transactionSync(() => this.owners.handoffs.settle(issue, result, this.now()));
+    await this.ensureAlarm();
   }
 
   /**

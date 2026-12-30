@@ -92,11 +92,15 @@ const assigneesOf = (rows: unknown): Pick<People, "assignees"> =>
       }
     : {};
 
+const CHANGES: ReadonlyMap<unknown, boolean> = new Map([
+  ["assigned", true],
+  ["unassigned", false],
+]);
+
 function changeOf(payload: unknown): Pick<People, "change"> {
-  const action = at(payload, "action");
+  const added = CHANGES.get(at(payload, "action"));
   const name = login(at(payload, "assignee", "login"));
-  if (name === null || (action !== "assigned" && action !== "unassigned")) return {};
-  return { change: { login: name, added: action === "assigned" } };
+  return added === undefined || name === null ? {} : { change: { login: name, added } };
 }
 
 export function peopleOf(event: string, payload: unknown): People | null {
