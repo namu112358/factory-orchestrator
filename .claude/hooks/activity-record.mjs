@@ -114,8 +114,47 @@ const MATCHERS = KINDS.map((kind) => [
 
 const HEREDOC = /(?<!<)<<(?!<)-?\s*["'\\]?(?<tag>[\w-]+)/u;
 
+/** 引用の外と、"…" の中の 1 語ずつの読み方。mark は、中と外を分ける印 */
+const PLAIN = /\\[^]|'[^']*'|(?<comment>(?<![^\s;&|(])#[^\n]*)|(?<mark>\$?\(|[)"`])|[^]/uy;
+const QUOTED = /\\[^]|(?<mark>\$\(|["`])|[^]/uy;
+const CLOSERS = new Map([
+  ["(", ")"],
+  ["$(", ")"],
+  ['"', '"'],
+  ["`", "`"],
+]);
+
 /**
- * 動かない行（ヒアドキュメントの中身と、注釈だけの行）を除く。ファイルに書いた文の中の `pnpm test` を、テストと数えないため。
+ * @param {string[]} open 開いているものを閉じる印
+ * @param {string} mark
+ */
+function track(open, mark) {
+  const closer = CLOSERS.get(mark);
+  if (mark === open.at(-1)) open.pop();
+  else if (closer !== undefined) open.push(closer);
+}
+
+/**
+ * 引用の外の注釈を除く。残すと、注釈の中の `'` が引用の始まりと読まれ、後ろの行のコマンドを見落とす
+ * @param {string} text
+ */
+function withoutComments(text) {
+  /** @type {string[]} */
+  const open = [];
+  let kept = "";
+  for (let at = 0; at < text.length; ) {
+    const reader = open.at(-1) === '"' ? QUOTED : PLAIN;
+    reader.lastIndex = at;
+    const { 0: token, groups } = /** @type {RegExpExecArray} */ (reader.exec(text));
+    at += token.length;
+    if (!groups?.comment) kept += token;
+    track(open, groups?.mark ?? "");
+  }
+  return kept;
+}
+
+/**
+ * 動かない文（ヒアドキュメントの中身と、注釈）を除く。ファイルに書いた文の中の `pnpm test` を、テストと数えないため。
  * 閉じる行の無い `<<` は、計算（`$((1<<2))`）や文字列の中のものなので、後ろの行を捨てない
  * @param {string} command
  */
@@ -124,12 +163,11 @@ function runnable(command) {
   const trimmed = lines.map((line) => line.trim());
   const kept = [];
   for (let i = 0; i < lines.length; i++) {
-    if (trimmed[i].startsWith("#")) continue;
     kept.push(lines[i]);
-    const tag = HEREDOC.exec(lines[i])?.groups?.tag;
+    const tag = trimmed[i].startsWith("#") ? undefined : HEREDOC.exec(lines[i])?.groups?.tag;
     if (tag !== undefined) i = Math.max(i, trimmed.indexOf(tag, i + 1));
   }
-  return kept.join("\n");
+  return withoutComments(kept.join("\n"));
 }
 
 /**

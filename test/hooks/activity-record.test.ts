@@ -154,6 +154,23 @@ describe("コマンドの種類の見分け（commandWord）", () => {
     assert.equal(commandWord("cat <<'END-X' > a\npnpm test\nEND-X\ngit status"), "git");
   });
 
+  it("行の終わりの注釈は数えず、注釈の中の引用符で、後ろの行を見落とさない", () => {
+    assert.equal(commandWord("ls # don't\npnpm test"), "test");
+    assert.equal(commandWord('ls # "\npnpm run lint'), "check");
+    assert.equal(commandWord("git status # 後で; pnpm test"), "git");
+    assert.equal(commandWord("(ls; # don't\npnpm test)"), "test");
+    assert.equal(commandWord("x=$(ls # don't\n)\npnpm test"), "test");
+  });
+
+  it("注釈でない # の後は数える", () => {
+    assert.equal(commandWord("echo a#b ${#x} $# && pnpm test"), "test");
+    assert.equal(commandWord("echo 'a # b' && pnpm test"), "test");
+    assert.equal(commandWord(String.raw`echo "a \" # b" && pnpm test`), "test");
+    assert.equal(commandWord('git commit -m "$(printf "a # b")" && pnpm test'), "test");
+    assert.equal(commandWord('git commit -m "a\n#12"\npnpm test'), "test");
+    assert.equal(commandWord("echo `ls` \\# && pnpm test"), "test");
+  });
+
   it("文字列でないコマンドは other", () => {
     for (const command of [undefined, null, 1, {}]) assert.equal(commandWord(command), "other");
   });
@@ -162,8 +179,8 @@ describe("コマンドの種類の見分け（commandWord）", () => {
 describe("手元の記録（activity-record）", () => {
   it("秘密の値・パス・返事を渡しても、ファイルとコメントに、種別・ID・語のほかは残らない", () => {
     const dir = fakeRepo();
-    const secret = "API_TOKEN=s3cret-value pnpm test /home/me/private.ts";
-    handle({ ...bash(secret, "toolu_1", dir), transcript_path: "/home/me/t.jsonl" }, dir);
+    const command = "API_TOKEN=s3cret-value pnpm test /home/me/private.ts";
+    handle({ ...bash(command, "toolu_1", dir), transcript_path: "/home/me/t.jsonl" }, dir);
     handle({ ...ended("factory-verify"), cwd: dir }, dir);
     const expected = [
       { kind: "bash", id: "toolu_1", word: "test" },
