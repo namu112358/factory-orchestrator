@@ -9,7 +9,8 @@ import { describe, it } from "node:test";
 // @ts-expect-error: ほかのリポジトリからそのまま使う、依存を持たない .mjs（型の宣言は無い）
 import * as check from "../../.github/actions/issue-link/check.mjs";
 
-const { DONE, isExempt, issueProblem, linkedIssues, linkProblem, PURPOSE, run } = check;
+const { DONE, isExempt, issueProblem, linkedIssues, linkProblem, mentionedIssues, PURPOSE, run } =
+  check;
 const read = (path: string) => readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
 
 const REPO = { full_name: "acme/app" };
@@ -60,11 +61,18 @@ describe("結ぶ行を読む", () => {
       "Closes #1\nCloses Acme/app#2",
       "Closes #1\nRefs https://github.com/acme/app/issues/2",
     ])
-      assert.deepEqual(linkedIssues(body, "acme/app"), [1, 2], body);
-    assert.deepEqual(linkedIssues("Closes #1\nRefs other/repo#2", "acme/app"), [1]);
-    assert.deepEqual(linkedIssues("Closes #1 &#39;\nReference #2\n前は Closes #3"), [1]);
-    assert.deepEqual(linkedIssues("Closes acme/app#1", "acme/app"), []);
-    assert.deepEqual(linkedIssues("**Closes** #1", "acme/app"), []);
+      assert.deepEqual(mentionedIssues(body, "acme/app"), [1, 2], body);
+    assert.deepEqual(mentionedIssues("Closes #1\nRefs other/repo#2", "acme/app"), [1]);
+    assert.deepEqual(
+      mentionedIssues("Closes #1 &#39;\nReference #2\n前は Closes #3", "acme/app"),
+      [1],
+    );
+  });
+
+  it("飾りや別の区切りで書いた番号は、結ぶ行に数えない", () => {
+    for (const body of ["**Closes** #1", "1. Closes #1", "Closes acme/app#1", "Closes:#1"])
+      assert.deepEqual(linkedIssues(body), [], body);
+    assert.deepEqual(linkedIssues("Closes #9 #1"), [9]);
   });
 
   it("触れただけの番号・ひな形の説明・囲みの中・番号の無い行は数えない", () => {
@@ -170,6 +178,21 @@ describe("PR を確かめる", () => {
     assert.match(await problemOf("Closes #2, #4\nRefs #1", issues), wanted("#2、#4"));
     assert.match(await problemOf("Closes #2, closes #3", issues), wanted("#2、#3"));
     assert.match(await problemOf("Closes #2\nCloses acme/app#3", issues), wanted("#2、#3"));
+  });
+
+  it("結ぶ行の形で書いていない Issue は、通す根拠にせず、書き直す行を伝える", async () => {
+    const issues = { "issues/2": GOOD, "issues/5": { ...GOOD, pull_request: {} } };
+    for (const body of [
+      "Closes #9\n**Closes** #2",
+      "Closes #5\n> Refs #2",
+      "Closes #9\nRefs acme/app#2",
+      "Closes #9 #2",
+    ])
+      assert.match(
+        await problemOf(body, issues),
+        /#2 に結ぶ行の形が読めません。.*`Closes #2`/u,
+        body,
+      );
   });
 
   it("読み切れない数の番号は、読まずに通さない", async () => {
