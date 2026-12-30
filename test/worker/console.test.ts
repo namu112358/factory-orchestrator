@@ -749,7 +749,7 @@ describe("リポジトリを足す GitHub の画面", () => {
         { account: "new-org", url: "https://github.com/apps/factory-new/installations/new" },
       ]);
       const named = await signIn("code-a", "access-new", { account: "new-org" });
-      expect(named.location).toBe("/?account=new-org");
+      expect(named.location).toBe("/repositories?account=new-org");
     } finally {
       await env.DB.prepare(
         "DELETE FROM worker_status WHERE account IN ('new-org', 'no-app')",
@@ -951,7 +951,7 @@ describe("環境の値に置いた、ほかのアカウントの App でのロ�
       env: two(),
     });
     expect(exchanges).toEqual([{ client_id: "Iv1.acme-env", client_secret: "env-secret" }]);
-    expect(added.location, "足したアカウントを選んだ姿で開く").toBe("/?account=acme");
+    expect(added.location, "足したアカウントを選んだ姿で開く").toBe("/repositories?account=acme");
     expect(await me(added)).toEqual({
       login: "outsider",
       accounts: ["acme", "elsewhere"],
@@ -961,7 +961,7 @@ describe("環境の値に置いた、ほかのアカウントの App でのロ�
 
   it("名指しした App で入れるアカウントに無くても、名前を残して開く（画面が、App を入れる道を出す）", async () => {
     const done = await signIn("code-outsider", "access-z", { account: "acme", env: two() });
-    expect(done.location).toBe("/?account=acme");
+    expect(done.location).toBe("/repositories?account=acme");
     expect(await me(done)).toEqual({
       login: "outsider",
       accounts: ["elsewhere"],
