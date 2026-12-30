@@ -9,11 +9,15 @@ import { Button } from "@/components/ui/button";
 
 import guide from "../../../docs/jobs/assess.md?raw";
 import { type InstructionsVersion, labelInstructionsQuery } from "../lib/api.ts";
+import { rowOf } from "../lib/repository-view.ts";
 import { formatShortTime } from "../lib/words.ts";
 
-export function LabelInstructionsCard({ account }: Readonly<{ account: string }>) {
+type Props = Readonly<{ account: string; repository: string }>;
+
+export function LabelInstructionsCard({ account, repository }: Props) {
   const { data, error } = useQuery(labelInstructionsQuery(account));
-  if (data === undefined) return <QueryErrorNote error={error} />;
+  const row = rowOf(data, repository);
+  if (row === undefined) return <QueryErrorNote error={error} />;
   return (
     <SettingsCard
       title="ラベル付けの指示"
@@ -27,18 +31,14 @@ export function LabelInstructionsCard({ account }: Readonly<{ account: string }>
           {guide}
         </pre>
       </details>
-      <ul>
-        {data.repositories.map(({ repository, admin, versions }) => (
-          <li key={repository} className="grid gap-2 border-t py-4 last:pb-0">
-            <Repository
-              account={account}
-              repository={repository}
-              versions={versions}
-              canEdit={admin}
-            />
-          </li>
-        ))}
-      </ul>
+      <div className="grid gap-2 border-t pt-4">
+        <Repository
+          account={account}
+          repository={repository}
+          versions={row.versions}
+          canEdit={row.admin}
+        />
+      </div>
     </SettingsCard>
   );
 }

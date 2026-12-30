@@ -18,7 +18,9 @@ import { ApiError, loginPath, meQuery } from "../lib/api.ts";
 
 import styles from "../styles.css?url";
 
-const searchSchema = v.object({ account: v.optional(v.fallback(v.string(), "")) });
+const chosenName = v.optional(v.fallback(v.string(), ""));
+/** 選んだものは、画面を移っても、読み込み直しても残す */
+const searchSchema = v.object({ account: chosenName, repository: chosenName });
 
 export const Route = createRootRoute({
   validateSearch: searchSchema,
