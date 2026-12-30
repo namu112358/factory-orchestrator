@@ -3,7 +3,6 @@ import { withRunColumn } from "../d1/run-column.ts";
 import { type RecordStatement } from "../director/contract.ts";
 import { type People, peopleOf } from "../flow/core/person.ts";
 import { approvalCheckRequestOf } from "../github/core/approval-check.ts";
-import { countsInDraft } from "../github/core/draft-check.ts";
 import {
   EVIDENCE_CHECK_DELAY_SECONDS,
   evidenceCheckRequestOf,
@@ -20,7 +19,6 @@ import {
   toTurnEvent,
 } from "../github/core/github.ts";
 import { issueLabelRequestOf } from "../github/core/issue-label-request.ts";
-import { readsCheck } from "../github/core/observe.ts";
 import { parentIssueRequestOf, parentReopenRequestOf } from "../github/core/parent-issue.ts";
 import { protectionsCheckRequestOf } from "../github/core/protections-check.ts";
 import {
@@ -43,6 +41,7 @@ import { directorOf, lookupScope } from "../repository/scope.ts";
 import { writesCheckDirectly } from "./core/checks.ts";
 import { keyReason, type RejectReason } from "./core/rejection.ts";
 import { parseSignal, signalToTurnEvent, type Signal } from "./core/signal.ts";
+import { signalDraftCheck } from "./draft-check.ts";
 import { type EventReading, eventRecords, type OpenedEvent, saveRecords } from "./event-records.ts";
 import { keepFindings } from "./findings.ts";
 import { handOver, type Handover, type InboxInput } from "./forward.ts";
@@ -304,22 +303,6 @@ async function handEvent(
     return json({ error: "オーケストレーターへ渡せませんでした" }, 500);
   }
   return handed;
-}
-
-/**
- * 見直しが読まないチェックの完了を、draft の PR の見直しの合図としてだけ渡す（draft かは、オーケストレーターが台帳で見る）。
- * 渡せなくても受け口は落とさない（毎時の突き合わせが拾う）
- */
-async function signalDraftCheck(env: Env, fact: PrFact | null, delivery: string): Promise<void> {
-  if (fact?.kind !== "check" || fact.pr === null) return;
-  const naming = namingOf(env);
-  if (readsCheck(fact, naming) || !countsInDraft(fact, naming)) return;
-  const director = directorOf(env);
-  try {
-    await director.draftCheck(fact.pr);
-  } catch (error) {
-    console.error("draft の PR のチェックの完了を渡せませんでした", delivery, fact.pr, error);
-  }
 }
 
 /**

@@ -6,6 +6,9 @@ import type { PlanHost } from "./plan-host.ts";
  */
 const DRAFT_CHECK_DELAY_MS = 60_000;
 
+/** 急がない見直しが、読みの残りのために後に回る長さの上限（枠が戻るのも、任意の上限の次の時間帯も、1 時間以内。core/read-hold.ts） */
+const MAX_HOLD_MS = 60 * 60_000;
+
 type Engine = {
   signal(issue: number, cause: string, urgent: boolean, now: number, at: number): void;
 };
@@ -26,6 +29,13 @@ export function signalDraftCheck(host: PlanHost, engine: Engine, pr: number, now
     due,
   );
   if (sooner.toArray().length > 0) return false;
+  // 合図は急ぐほうに合わさるので、期限の目覚ましの「急ぐ」を先に外す。後に回ると期限に遅れうるほど近ければ、急ぐまま残す
+  host.sql.exec(
+    `UPDATE plan_pending SET urgent = 0
+     WHERE issue = ? AND taken = 0 AND cause = 'deadline' AND due_at >= ?`,
+    target,
+    due + MAX_HOLD_MS,
+  );
   engine.signal(target, "draft-check", false, now, due);
   return true;
 }

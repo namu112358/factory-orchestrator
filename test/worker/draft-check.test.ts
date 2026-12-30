@@ -148,22 +148,44 @@ describe("draft の PR で、設定に無いチェックが終わった", () => 
     expect(await reviews(issue), "ほかの App の同じ名前").toBe(before + 1);
   });
 
-  it("先に待つのが期限の目覚ましなら、生存の知らせで延びない合図に替える", async () => {
+  it("先に待つのが期限の目覚ましなら、生存の知らせで延びない合図に替え、期限が遠いときだけ急がない扱いにする", async () => {
     const f = await Factory.create("live");
     const issue = 8104;
     const pr = await draftIssue(f, issue);
-    const due = f.now + 30 * SECOND;
+    for (const { deadlineIn, dueIn, urgent } of [
+      { deadlineIn: 30 * SECOND, dueIn: 30 * SECOND, urgent: 1 },
+      { deadlineIn: 61 * MIN - 1, dueIn: MIN, urgent: 1 },
+      { deadlineIn: 61 * MIN, dueIn: MIN, urgent: 0 },
+    ]) {
+      await inDirector(
+        f,
+        `INSERT OR REPLACE INTO plan_pending (issue, due_at, urgent, attempts, cause, taken)
+         VALUES (${issue}, ${f.now + deadlineIn}, 1, 0, 'deadline', 0)`,
+      );
+      await completed(f, pr, {});
+      const pending = await inDirector<{ cause: string; due_at: number; urgent: number }>(
+        f,
+        `SELECT cause, due_at, urgent FROM plan_pending WHERE issue = ${issue}`,
+      );
+      expect(pending, String(deadlineIn)).toEqual([
+        { cause: "draft-check", due_at: f.now + dueIn, urgent },
+      ]);
+    }
+  });
+
+  it("人や PR の出来事の急ぐ見直しが待っていれば、急ぐまま残す", async () => {
+    const f = await Factory.create("live");
+    const issue = 8107;
+    const pr = await draftIssue(f, issue);
     await inDirector(
       f,
       `INSERT OR REPLACE INTO plan_pending (issue, due_at, urgent, attempts, cause, taken)
-       VALUES (${issue}, ${due}, 1, 0, 'deadline', 0)`,
+       VALUES (${issue}, ${f.now + 2 * 60 * MIN}, 1, 0, 'pull', 0)`,
     );
     await completed(f, pr, {});
-    const pending = await inDirector<{ cause: string; due_at: number }>(
-      f,
-      `SELECT cause, due_at FROM plan_pending WHERE issue = ${issue}`,
-    );
-    expect(pending).toEqual([{ cause: "draft-check", due_at: due }]);
+    expect(
+      await inDirector(f, `SELECT cause, urgent FROM plan_pending WHERE issue = ${issue}`),
+    ).toEqual([{ cause: "pull", urgent: 1 }]);
   });
 
   it("台帳の知らない PR と閉じた PR では、見直しに積まない", async () => {
