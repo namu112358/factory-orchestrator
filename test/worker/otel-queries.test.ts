@@ -669,6 +669,19 @@ describe("session_requests の basis と、PR ごとの内訳（どう結び付�
     ]);
   });
 
+  it("内訳の列をいくつ読んでも、割り当てを決め直さない（読む行が増えない）", async () => {
+    await env.DB.batch([
+      ...Array.from({ length: 30 }, (_, i) => [
+        work("a", i * 10),
+        spent("a", 1, i * 10 + 1),
+      ]).flat(),
+      pull("a", 1, 1000), // 題を引く走査が混ざらないよう、PR は 1 つだけ
+    ]);
+    const read = async (sql: string) => (await env.DB.prepare(sql).all()).meta.rows_read;
+    const once = await read("SELECT repository, pr, basis, cost_usd FROM session_requests");
+    expect(await read(sessionCosts)).toBeLessThan(once * 1.5);
+  });
+
   it("費用の記録が無い PR は、内訳も 0 でなく NULL にする", async () => {
     await env.DB.batch([
       spent("a", 1, 1),

@@ -75,6 +75,8 @@ LEFT JOIN session_pulls AS p ON p.rowid = l.pull;
 -- 1 行 = 人と進めるセッションの PR（pr が NULL の行は、PR に結べなかった分の合計）。読み方は queries/session-costs.sql
 --   *_usd（cost_usd のほか）: cost_usd の、根拠ごとの内訳。pr が NULL の行は、全部が unlinked なので NULL にする
 CREATE VIEW session_pull_costs AS
+-- MATERIALIZED が無いと、basis を読む列ごとに割り当ての副問い合わせが流れ直し、読む行が倍になる
+WITH r AS MATERIALIZED (SELECT * FROM session_requests)
 SELECT
   r.repository,
   r.pr,
@@ -96,5 +98,5 @@ SELECT
   SUM(r.cache_creation_tokens) AS cache_creation_tokens,
   MIN(r.at) AS first_at,
   MAX(r.at) AS last_at
-FROM session_requests AS r
+FROM r
 GROUP BY r.repository, r.pr;
