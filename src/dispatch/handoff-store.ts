@@ -30,9 +30,6 @@ export type AssignResult =
   | { login: string; live: LiveAssignees | null }
   | { login: null; live: LiveAssignees };
 
-/** 今の担当者（空もある） */
-type Assigned = { issue: number; assignees: readonly string[]; now: number };
-
 /** オーケストレーターが渡すもの */
 export type HandoffStoreHost = {
   /** オーケストレーターの数える包み */
@@ -42,7 +39,7 @@ export type HandoffStoreHost = {
   /** その Issue を、すぐに見直させる */
   review(issue: number, now: number): void;
   /** 担当者を読んだ。担当者が入るのを待たせている Issue なら、すぐに見直させる */
-  assigned(arrived: Assigned): void;
+  assigned(read: { issue: number; assignees: readonly string[]; now: number }): void;
 };
 
 const jsonOf = (placed: readonly Placed[] | null): string | null =>

@@ -35,14 +35,12 @@ function awaitsOwnerOf(sql: PlanSql, issue: number): boolean {
   return reviewing.toArray().length > 0;
 }
 
-type Signals = {
-  signal(issue: number, cause: string, urgent: boolean, now: number, at?: number): void;
-};
-
-/** 担当者の付け替えが済んだか、担当者が入ったときの、見直しの合図（engine は、後から作られるので、呼ぶたびに引く） */
+/** 担当者の付け替えが済んだか、担当者が入ったときの、見直しの合図（engine は後から作られるので、呼ぶたびに引く） */
 export const ownerSignals = (
   sql: PlanSql,
-  engine: () => Signals,
+  engine: () => {
+    signal(issue: number, cause: string, urgent: boolean, now: number, at: number): void;
+  },
 ): Pick<HandoffStoreHost, "review" | "assigned"> => ({
   review: (issue, now) => engine().signal(issue, "handoff", true, now, now),
   // 待たせている Issue と、担当者を読んだ後かもしれない見直し中の Issue だけにする（ほかも見直すと、見立ての付く前の Issue を拾う）
