@@ -643,6 +643,7 @@ describe("G. 実装の PR が Issue に結ぶ形（docs/jobs/implement.md・fix.
     const refs = split.indexOf("`Closes #<issue>` を `Refs #<issue>` に替えます");
     const push = split.indexOf("**7 で送り、");
     assert.ok(refs !== -1 && refs < push);
+    assert.match(split, /`git log --format=%B origin\/<base>\.\.HEAD` で確かめます/u);
     assert.match(split.slice(push), /`leftovers` を足し/u);
     assert.match(
       read("docs/jobs/start.md"),
