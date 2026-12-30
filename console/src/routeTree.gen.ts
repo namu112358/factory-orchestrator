@@ -8,6 +8,9 @@ import { Route as AppsRouteImport } from './routes/apps'
 import { Route as ConnectionsRouteImport } from './routes/connections'
 import { Route as HistoryRouteImport } from './routes/history'
 import { Route as LabelsRouteImport } from './routes/labels'
+import { Route as PortsRouteImport } from './routes/ports'
+import { Route as RepositoriesRouteImport } from './routes/repositories'
+import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as StatusRouteImport } from './routes/status'
 
 const IndexRoute = IndexRouteImport.update({
@@ -35,6 +38,21 @@ const LabelsRoute = LabelsRouteImport.update({
   path: '/labels',
   getParentRoute: () => rootRouteImport,
 } as any)
+const PortsRoute = PortsRouteImport.update({
+  id: '/ports',
+  path: '/ports',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const RepositoriesRoute = RepositoriesRouteImport.update({
+  id: '/repositories',
+  path: '/repositories',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SettingsRoute = SettingsRouteImport.update({
+  id: '/settings',
+  path: '/settings',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const StatusRoute = StatusRouteImport.update({
   id: '/status',
   path: '/status',
@@ -47,6 +65,9 @@ export interface FileRoutesByFullPath {
   '/connections': typeof ConnectionsRoute
   '/history': typeof HistoryRoute
   '/labels': typeof LabelsRoute
+  '/ports': typeof PortsRoute
+  '/repositories': typeof RepositoriesRoute
+  '/settings': typeof SettingsRoute
   '/status': typeof StatusRoute
 }
 export interface FileRoutesByTo {
@@ -55,6 +76,9 @@ export interface FileRoutesByTo {
   '/connections': typeof ConnectionsRoute
   '/history': typeof HistoryRoute
   '/labels': typeof LabelsRoute
+  '/ports': typeof PortsRoute
+  '/repositories': typeof RepositoriesRoute
+  '/settings': typeof SettingsRoute
   '/status': typeof StatusRoute
 }
 export interface FileRoutesById {
@@ -64,13 +88,34 @@ export interface FileRoutesById {
   '/connections': typeof ConnectionsRoute
   '/history': typeof HistoryRoute
   '/labels': typeof LabelsRoute
+  '/ports': typeof PortsRoute
+  '/repositories': typeof RepositoriesRoute
+  '/settings': typeof SettingsRoute
   '/status': typeof StatusRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/apps' | '/connections' | '/history' | '/labels' | '/status'
+  fullPaths:
+    | '/'
+    | '/apps'
+    | '/connections'
+    | '/history'
+    | '/labels'
+    | '/ports'
+    | '/repositories'
+    | '/settings'
+    | '/status'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/apps' | '/connections' | '/history' | '/labels' | '/status'
+  to:
+    | '/'
+    | '/apps'
+    | '/connections'
+    | '/history'
+    | '/labels'
+    | '/ports'
+    | '/repositories'
+    | '/settings'
+    | '/status'
   id:
     | '__root__'
     | '/'
@@ -78,6 +123,9 @@ export interface FileRouteTypes {
     | '/connections'
     | '/history'
     | '/labels'
+    | '/ports'
+    | '/repositories'
+    | '/settings'
     | '/status'
   fileRoutesById: FileRoutesById
 }
@@ -87,6 +135,9 @@ export interface RootRouteChildren {
   ConnectionsRoute: typeof ConnectionsRoute
   HistoryRoute: typeof HistoryRoute
   LabelsRoute: typeof LabelsRoute
+  PortsRoute: typeof PortsRoute
+  RepositoriesRoute: typeof RepositoriesRoute
+  SettingsRoute: typeof SettingsRoute
   StatusRoute: typeof StatusRoute
 }
 
@@ -127,6 +178,27 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof LabelsRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/ports': {
+      id: '/ports'
+      path: '/ports'
+      fullPath: '/ports'
+      preLoaderRoute: typeof PortsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/repositories': {
+      id: '/repositories'
+      path: '/repositories'
+      fullPath: '/repositories'
+      preLoaderRoute: typeof RepositoriesRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/settings': {
+      id: '/settings'
+      path: '/settings'
+      fullPath: '/settings'
+      preLoaderRoute: typeof SettingsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/status': {
       id: '/status'
       path: '/status'
@@ -143,6 +215,9 @@ const rootRouteChildren: RootRouteChildren = {
   ConnectionsRoute: ConnectionsRoute,
   HistoryRoute: HistoryRoute,
   LabelsRoute: LabelsRoute,
+  PortsRoute: PortsRoute,
+  RepositoriesRoute: RepositoriesRoute,
+  SettingsRoute: SettingsRoute,
   StatusRoute: StatusRoute,
 }
 export const routeTree = rootRouteImport

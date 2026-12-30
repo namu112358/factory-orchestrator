@@ -101,7 +101,7 @@ describe("見本の管理画面", () => {
     cookie = `${signedIn}; ${state}`;
     const done = await ask(approved.headers.get("location") ?? "");
     keep(done);
-    assert.equal(done.headers.get("location"), "/?account=demo-second");
+    assert.equal(done.headers.get("location"), "/repositories?account=demo-second");
     assert.deepEqual(await (await ask("/api/me")).json(), {
       login: "demo-user",
       accounts: ["acme", "demo-second"],
