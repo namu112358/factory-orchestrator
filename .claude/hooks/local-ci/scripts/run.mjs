@@ -59,6 +59,34 @@ const treeOf = (root) => ({
 });
 
 /**
+ * 流しているコマンドの、プロセスの組の番号
+ * @type {Set<number>}
+ */
+const groups = new Set();
+
+/** @param {number} group */
+function killGroup(group) {
+  try {
+    process.kill(-group, "SIGKILL");
+  } catch {
+    // もう 1 つも残っていない
+  }
+}
+
+/** 止められたら、流している検査も止める。記録は、最後まで流した回だけ残す */
+function stopWithChildren() {
+  for (const [signal, code] of /** @type {const} */ ([
+    ["SIGHUP", 129],
+    ["SIGINT", 130],
+    ["SIGTERM", 143],
+  ]))
+    process.once(signal, () => {
+      for (const group of groups) killGroup(group);
+      process.exit(code);
+    });
+}
+
+/**
  * @param {string} command
  * @param {string} root
  * @param {NodeJS.ProcessEnv} env
@@ -71,7 +99,18 @@ function shell(command, root, env) {
       cwd: root,
       env,
       stdio: ["ignore", "pipe", "pipe"],
+      // 組を分けて、コマンドが起動したものまで、まとめて止められるようにする
+      detached: true,
     });
+    const { pid } = child;
+    if (pid !== undefined) {
+      groups.add(pid);
+      child.on("exit", () => {
+        groups.delete(pid);
+        // 出力を握ったまま残ったものがあると、close が来ずに終わらない
+        killGroup(pid);
+      });
+    }
     /** @type {Buffer[]} */
     const chunks = [];
     /** @type {Buffer[]} */
@@ -285,6 +324,7 @@ async function main(ids) {
     process.stdout.write(`宣言（${FILE}）が無いので、何も流さない\n`);
     return OK;
   }
+  stopWithChildren();
   const run = await runAll(root, declaration, choose(declaration, ids));
   const file = save(root, run);
   process.stdout.write(`\n${run.checks.map(line).join("\n")}\n記録: ${file}\n`);

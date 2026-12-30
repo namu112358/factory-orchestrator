@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
 
 import { parse } from "yaml";
 
@@ -168,6 +169,17 @@ describe("宣言した検査を流す", () => {
     assert.deepEqual(verdicts(part), [["b", "pass"]]);
   });
 
+  it("既定のブランチが main でなければ、origin/HEAD の指すブランチを土台にする", () => {
+    const { dir, base, head } = repository([check("a", "true")], { remote: false });
+    git(dir, "update-ref", "refs/remotes/origin/trunk", base);
+    git(dir, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk");
+    git(dir, "update-ref", "refs/remotes/origin/main", head);
+
+    run(dir);
+
+    assert.equal(onlyRecord(dir, head).base, base);
+  });
+
   it("worktree から流しても、共通のディレクトリに残す", () => {
     const { dir, head } = repository([check("a", "true")]);
     const tree = join(mkdtempSync(join(tmpdir(), "local-ci-tree-")), "tree");
@@ -198,6 +210,43 @@ describe("宣言した検査を流す", () => {
     assert.equal(status, 2);
     assert.match(stderr, /b/u);
     assert.equal(existsSync(join(dir, ".git", "local-ci")), false);
+  });
+});
+
+describe("検査のプロセス", () => {
+  /** 動いているか。終わって、まだ回収されていないもの（Z）は、動いていないと数える */
+  const alive = (pid: string) => {
+    const { stdout } = spawnSync("/bin/ps", ["-o", "stat=", "-p", pid], { encoding: "utf8" });
+    return stdout.trim() !== "" && !stdout.trim().startsWith("Z");
+  };
+  /** 10 秒まで待つ */
+  const until = async (ready: () => boolean) => {
+    for (let i = 0; i < 200 && !ready(); i += 1) await sleep(50);
+    assert.ok(ready());
+  };
+
+  it("途中で止めると、検査が起動したものも止まり、記録は残らない", async () => {
+    const { dir } = repository([check("a", "sleep 60 & echo $! > .git/pid; wait")]);
+    const file = join(dir, ".git", "pid");
+    const child = spawn(process.execPath, [RUN], { cwd: dir, stdio: "ignore" });
+    const ended = new Promise((done) => child.on("exit", done));
+    const pidOf = () => (existsSync(file) ? readFileSync(file, "utf8").trim() : "");
+    await until(() => pidOf() !== "");
+
+    child.kill("SIGTERM");
+
+    assert.equal(await ended, 143);
+    await until(() => !alive(pidOf()));
+    assert.equal(existsSync(join(dir, ".git", "local-ci")), false);
+  });
+
+  it("検査が、出力を握ったままのものを残しても、終わる", () => {
+    const { dir, head } = repository([check("a", "sleep 60 & echo $! > .git/pid")]);
+
+    assert.equal(run(dir).status, 0);
+
+    const [result] = onlyRecord(dir, head).checks;
+    assert.ok(result && result.ms < 30_000);
   });
 });
 
