@@ -1,6 +1,7 @@
 /**
  * Issue #460: マージの列（Mergify）から外れたが、頭の commit は合格の AI が作った PR を、土台の取り込み（update-branch）で列に戻す。
  * 1 つの PR に 1 回まで。取り込めない・取り込んでも戻らないときは人待ち（reopened）、列のテストで落ちたら今の直しの流れ。
+ * 列のテストで落ちて、その頭に頼む直しも無ければ、すぐ人待ち（Issue #1521）。
  * 値はすべて作り物。
  */
 import assert from "node:assert/strict";
@@ -68,7 +69,7 @@ const pull = (o: Partial<ObservedPull> = {}): ObservedPull => ({
   ...o,
 });
 
-const observed = (o: Partial<ObservedPull> = {}, labels = WORKING): Observed => ({
+const observed = (o: Partial<ObservedPull> = {}, labels: string[] = WORKING): Observed => ({
   issue: ISSUE,
   open: true,
   closedAt: null,
@@ -189,6 +190,169 @@ describe("同じ PR に 2 度は頼まない（1 つの PR に 1 回まで）", 
   it("ほかの PR に頼んだ印は数えない（新しい PR には 1 回頼む）", () => {
     const done = ledger({ updateRequested: requested({ pr: 19 }) });
     assert.equal(updates(plan(done, observed(), NOW)).length, 1);
+  });
+});
+
+describe("列のテストで落ちて外れ、その頭に頼む直しが無い → すぐ人待ち（reopened。Issue #1521）", () => {
+  /** push せずに終わった直しの回 */
+  const fixed = run({ run: 2, job: "fix", pr: 20, sha: SHA_A, end: "fixed", endedAt: T0 + HOUR });
+  const failed: Partial<ObservedPull> = { queueFailed: true };
+  /** 台帳に書いた後の姿（人待ちに入った） */
+  const waiting = () => {
+    const before = ledger({ updateRequested: requested({ at: 0 }) }, fixed);
+    const p = plan(before, observed(failed), NOW);
+    assert.equal(p.wait, "reopened");
+    return applyPlan(before, p.actions, NOW);
+  };
+  const HELD: string[] = [...WORKING, LABELS.help];
+
+  it("門のチェックの動かし直しで頼んだ 6 分後に外れても、最初の見直しで人待ち。知らせは 1 回", () => {
+    const missing = observed({ queueLeft: false, gateMissing: ["gate"] });
+    const asked = plan(ledger({}, fixed), missing, NOW);
+    assert.equal(updates(asked)[0]?.retry?.tries, 1);
+    const requestedAt = applyPlan(ledger({}, fixed), asked.actions, NOW);
+    // 門がそろって列に入ったのを見た見直しがあっても、無くても同じ
+    const inQueue = plan(requestedAt, observed({ queueLeft: false }), NOW + 4 * MIN);
+    const settled = applyPlan(requestedAt, inQueue.actions, NOW + 4 * MIN);
+    for (const before of [requestedAt, settled]) {
+      const p = plan(before, observed(failed), NOW + 6 * MIN);
+      assert.equal(p.phase, "human-wait");
+      assert.equal(p.wait, "reopened");
+      assert.equal(p.actions.filter((a) => a.type === "wait").length, 1);
+      assert.deepEqual(updates(p), []);
+      assert.deepEqual(fires(p), []);
+    }
+  });
+
+  it("門のチェックの動かし直しの後でも、時間切れで外れたときは、頭が替わるのを待つ", () => {
+    const before = ledger({ updateRequested: requested({ tries: 1 }) }, fixed);
+    const p = plan(before, observed(), NOW + 6 * MIN);
+    assert.equal(p.phase, "review-wait");
+    assert.equal(p.nextAt, NOW + REQUEUE_HOLD_MS);
+  });
+
+  it("列から外れたために頼んだ取り込みは、今までどおり頭が替わるのを待ってから人待ち", () => {
+    const before = ledger({ updateRequested: requested() }, fixed);
+    assert.equal(plan(before, observed(failed), NOW + 6 * MIN).phase, "review-wait");
+    assert.equal(plan(before, observed(failed), NOW + REQUEUE_HOLD_MS).wait, "reopened");
+  });
+
+  it("取り込むものが無い（土台に遅れていない）ときも人待ち", () => {
+    const p = plan(ledger({}, fixed), observed({ ...failed, behind: false }), NOW);
+    assert.deepEqual(updates(p), []);
+    assert.equal(p.wait, "reopened");
+  });
+
+  it("まだ直しを頼んでいない頭なら、動かし直しの後でも直しの回が動く", () => {
+    const before = ledger({ updateRequested: requested({ at: 0 }) });
+    const p = plan(before, observed(failed), NOW + 6 * MIN);
+    assert.deepEqual(
+      fires(p).map((a) => a.type === "fire" && [a.job, a.pr, a.sha]),
+      [["fix", 20, SHA_A]],
+    );
+  });
+
+  it("同じ頭のまま見直しをくり返しても、CI が流れ直しても解けない", () => {
+    let current = waiting();
+    const pending = { ci: { state: "pending", completedAt: null } } as const;
+    for (const [n, o] of [failed, { ...failed, ...pending }, failed, failed].entries()) {
+      const now = NOW + (n + 1) * HOUR;
+      const p = plan(current, observed(o, HELD), now);
+      assert.equal(p.wait, "reopened");
+      assert.ok(!p.actions.some((a) => a.type === "wait" || a.type === "unwait"));
+      current = applyPlan(current, p.actions, now);
+    }
+  });
+
+  it("頭が替わった・閉じた・ほかも落ちた・衝突した・チェックが止まったら解ける", () => {
+    const at = { completedAt: NOW };
+    const cases: Partial<ObservedPull>[] = [
+      { headSha: SHA_B, queueLeft: false, queueFailed: false },
+      { state: "closed", closedAt: NOW },
+      { ...failed, ci: { state: "failure", ...at } },
+      { ...failed, review: { state: "failure", ...at } },
+      { ...failed, changesRequestedAt: NOW },
+      { ...failed, conflict: true },
+      { ...failed, ci: { state: "cancelled", ...at } },
+    ];
+    for (const o of cases) {
+      const p = plan(waiting(), observed(o, HELD), NOW + HOUR);
+      assert.ok(
+        p.actions.some((a) => a.type === "unwait"),
+        JSON.stringify(o),
+      );
+    }
+    const back = plan(waiting(), observed(cases[0], HELD), NOW + HOUR);
+    assert.equal(back.phase, "approve-wait");
+  });
+
+  it("時間切れで人待ちになった頭が、後で列のテストで落ち、直しをまだ頼んでいなければ、解いて直しの回に進む", () => {
+    const before = ledger({ updateRequested: requested({ at: 0 }) });
+    const timedOut = plan(before, observed(), NOW);
+    assert.equal(timedOut.wait, "reopened");
+    const held = applyPlan(before, timedOut.actions, NOW);
+    assert.equal(plan(held, observed(failed, HELD), NOW + HOUR).job, "fix");
+  });
+
+  it("時間切れの人待ちの後に直しの回まで進み、push せずに終わったら、もう一度だけ人待ちにする", () => {
+    const early = {
+      reason: "reopened" as const,
+      since: T0 + 40 * MIN,
+      labelWrittenAt: T0 + 40 * MIN,
+      releasedAt: T0 + 50 * MIN,
+      labelClearedAt: T0 + 50 * MIN,
+      run: null,
+      sha: SHA_A,
+      toldAt: T0 + 40 * MIN,
+    };
+    const later = { ...fixed, requestedAt: T0 + 50 * MIN };
+    const before = ledger({ waits: [early], updateRequested: requested({ at: 0 }) }, later);
+    const p = plan(before, observed(failed), NOW);
+    assert.equal(p.wait, "reopened");
+    const held = applyPlan(before, p.actions, NOW);
+    const written = held.waits.map((w) => ({ ...w, labelWrittenAt: w.labelWrittenAt ?? NOW }));
+    const released = plan({ ...held, waits: written }, observed(failed), NOW + MIN);
+    assert.equal(released.phase, "review-wait", "人が解いた後は出し直さない");
+    // 直しを頼んでいなければ、前の人待ちを数える
+    const timedOut = ledger({ waits: [early], updateRequested: requested({ at: 0 }) });
+    assert.notEqual(plan(timedOut, observed(), NOW).wait, "reopened");
+  });
+
+  it("レビュー待ちの期限が過ぎてから列で落ちても、expired でなく reopened で 1 回だけ人待ち。人が解いた後の期限切れは今までどおり", () => {
+    const now = NOW + 24 * HOUR;
+    const before = ledger({ updateRequested: requested({ at: 0 }) }, fixed);
+    const p = plan(before, observed(failed), now);
+    const waits = p.actions.filter((a) => a.type === "wait");
+    assert.deepEqual(
+      waits.map((a) => a.reason),
+      ["reopened"],
+    );
+    assert.equal(p.wait, "reopened");
+    const held = applyPlan(before, p.actions, now);
+    const written = { ...held, waits: held.waits.map((w) => ({ ...w, labelWrittenAt: now })) };
+    const released = plan(written, observed(failed), now + MIN);
+    assert.equal(released.phase, "review-wait");
+    const free = applyPlan(written, released.actions, now + MIN);
+    assert.equal(plan(free, observed(failed), now + 5 * HOUR).wait, "expired");
+  });
+
+  it("直しの回の起動が続けて期限切れになった人待ち（expired）は、reopened に替えない", () => {
+    const lost = (n: number) =>
+      run({ run: n, job: "fix", pr: 20, sha: SHA_A, end: "expired", endedAt: T0 + n * MIN });
+    const before = ledger({ updateRequested: requested({ at: 0 }) }, lost(2), lost(3), lost(4));
+    assert.equal(plan(before, observed(failed), NOW).wait, "expired");
+  });
+
+  it("人が解いた後は、同じ頭では出し直さない", () => {
+    let current = waiting();
+    const written = current.waits.map((w) => ({ ...w, labelWrittenAt: NOW }));
+    current = { ...current, waits: written };
+    for (const now of [NOW + MIN, NOW + 2 * MIN, NOW + HOUR]) {
+      const p = plan(current, observed(failed), now);
+      assert.equal(p.phase, "review-wait");
+      assert.ok(!p.actions.some((a) => a.type === "wait"));
+      current = applyPlan(current, p.actions, now);
+    }
   });
 });
 
