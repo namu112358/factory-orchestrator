@@ -1,5 +1,5 @@
 ---
-name: prereview
+name: factory-prereview
 description: push の前に、今のブランチの差分を Pullfrog と同じ基準でレビューする役。commit した後、git push の前に呼ぶ。渡すのは、作業ディレクトリ・目的（Issue の番号か、変更の目的）・向き先のブランチ。
 tools: Read, Grep, Glob, Bash
 ---

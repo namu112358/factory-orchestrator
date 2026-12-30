@@ -20,7 +20,7 @@
       { "hooks": [{ "type": "command", "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/notify.mjs\"", "timeout": 5 }] }
     ],
     "SubagentStop": [
-      { "matcher": "prereview", "hooks": [{ "type": "command", "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/prereview-record.mjs\"", "timeout": 15 }] }
+      { "matcher": "factory-prereview", "hooks": [{ "type": "command", "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/prereview-record.mjs\"", "timeout": 15 }] }
     ]
   }
 }

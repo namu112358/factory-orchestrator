@@ -39,24 +39,37 @@ function thread(origin = OURS) {
   return { start, ...cloneIn(repo, origin) };
 }
 
+/** ほかのリポジトリのレビュー役は、このリポジトリの役と違う名前（prereview）を持つ */
+function renameReviewer(repo: string) {
+  for (const file of ["settings.json", "hooks/prereview-record.mjs"]) {
+    const path = join(repo, ".claude", file);
+    writeFileSync(
+      path,
+      readFileSync(path, "utf8").replaceAll('"factory-prereview"', '"prereview"'),
+    );
+  }
+}
+
 function cloneIn(repo: string, origin: string) {
   mkdirSync(repo, { recursive: true });
   git(repo, "init", "-q", "-b", "work");
   git(repo, "remote", "add", "origin", origin);
   cpSync(HOOKS, join(repo, ".claude/hooks"), { recursive: true });
   cpSync(join(CLAUDE, "settings.json"), join(repo, ".claude/settings.json"));
+  if (origin !== OURS) renameReviewer(repo);
   git(repo, ...WHO, "commit", "-q", "--allow-empty", "--no-gpg-sign", "-m", origin);
   return { repo, head: git(repo, "rev-parse", "HEAD") };
 }
 
 const reply = (verdict: string, head: string) => `合格\nprereview: verdict=${verdict} head=${head}`;
-const handback = (cwd: string, message: string, agent = "prereview") => ({
+const handback = (cwd: string, message: string, agent = "factory-prereview") => ({
   hook_event_name: "PostToolUse",
   tool_name: "SubagentHandback",
   agent_type: agent,
   tool_input: { message },
   cwd,
 });
+const theirHandback = (cwd: string, message: string) => handback(cwd, message, "prereview");
 
 /** 流した人の値を引き継ぐと、動かしたフックが本物の Worker に聞く */
 const envOf = (project: string, inThread: string) => ({
@@ -118,7 +131,7 @@ describe("settings.json のフックを代わりに動かすプラグイン（pr
     const { start, repo, head } = thread();
     const input = {
       hook_event_name: "SubagentStop",
-      agent_type: "prereview",
+      agent_type: "factory-prereview",
       last_assistant_message: reply("pass", head),
       cwd: repo,
     };
@@ -133,12 +146,12 @@ describe("settings.json のフックを代わりに動かすプラグイン（pr
     send(handback(start, reply("pass", "1".repeat(40))), start);
     assert.equal(verdictAt(repo, head), null);
     assert.equal(existsSync(join(repo, ".git/push-check")), false);
-    assert.equal(headOf(handback(start, "合格")), null);
+    assert.equal(headOf(theirHandback(start, "合格")), null);
   });
 
   it("ほかのリポジトリの、同じ名前のファイルは動かさない", () => {
     const { start, repo, head } = thread("https://github.com/o/factory-orchestrator.git");
-    send(handback(start, reply("pass", head)), start);
+    send(theirHandback(start, reply("pass", head)), start);
     assert.equal(cloneAt(repo).repository, "o/factory-orchestrator");
     assert.equal(verdictAt(repo, head), null);
   });
@@ -287,7 +300,7 @@ describe("オーケストレーターの入ったほかのリポジトリ（prer
     const { start, repo, head } = thread(THEIRS);
     settings(repo, { PostToolUse: on('cat > "$CLAUDE_PROJECT_DIR/seen"', "SubagentHandback") });
     const { asked, run } = worker({ state: "yes" });
-    run(handback(start, `${reply("pass", head)} base=${"a".repeat(40)}`), start);
+    run(theirHandback(start, `${reply("pass", head)} base=${"a".repeat(40)}`), start);
     assert.deepEqual(asked, ["o/app"]);
     assert.equal(existsSync(join(repo, "seen")), true);
   });
@@ -300,8 +313,8 @@ describe("オーケストレーターの入ったほかのリポジトリ（prer
     ] as const) {
       const { start, repo, head } = thread(THEIRS);
       const { asked, run } = worker(answer);
-      run(handback(start, reply("pass", head)), start, url);
-      run(handback(start, reply("pass", head)), start, url);
+      run(theirHandback(start, reply("pass", head)), start, url);
+      run(theirHandback(start, reply("pass", head)), start, url);
       assert.equal(verdictAt(repo, head), null);
       assert.equal(asked.length, url === "" ? 0 : 1);
     }
@@ -495,10 +508,19 @@ describe("clone が 2 つ以上あるスレッド（prereview-bridge）", () => 
     const { start, repo, head } = thread();
     const app = cloneIn(join(start, "app"), THEIRS);
     const { run } = worker({ state: "yes" });
-    run(handback(repo, reply("pass", app.head)), start);
+    run(theirHandback(repo, reply("pass", app.head)), start);
     assert.deepEqual([verdictAt(repo, app.head), verdictAt(app.repo, app.head)], [null, "pass"]);
     run(handback(app.repo, reply("stop", head)), start);
     assert.deepEqual([verdictAt(repo, head), verdictAt(app.repo, head)], ["stop", null]);
+  });
+
+  it("もう一方のリポジトリのレビュー役の返事では、合否を残さない", () => {
+    const { start, repo, head } = thread();
+    const app = cloneIn(join(start, "app"), THEIRS);
+    const { run } = worker({ state: "yes" });
+    run(theirHandback(repo, reply("pass", head)), start);
+    run(handback(app.repo, reply("pass", app.head)), start);
+    assert.deepEqual([verdictAt(repo, head), verdictAt(app.repo, app.head)], [null, null]);
   });
 });
 
@@ -735,7 +757,7 @@ describe("フックの答えと名前の読み方（prereview-bridge）", () => 
     const result = spawnSync(process.execPath, [join(HOOKS, "prereview-bridge/bridge.mjs"), "60"], {
       encoding: "utf8",
       env,
-      input: JSON.stringify(handback(start, reply("pass", head))),
+      input: JSON.stringify(theirHandback(start, reply("pass", head))),
     });
     assert.equal(result.status, 0);
     assert.match(result.stderr, /確かめられない/u);
