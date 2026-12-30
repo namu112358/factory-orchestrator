@@ -27,11 +27,10 @@ import { FireStore, type FireLimits } from "../dispatch/fire-store.ts";
 import { LabelStore } from "../dispatch/label-store.ts";
 import { type IssueOwners, OwnerStore } from "../dispatch/owner-store.ts";
 import { directorThrottleOf, directorUsageLimitsOf, limitsOf } from "../dispatch/ports.ts";
-import type { People } from "../flow/core/person.ts";
+import type { Resumed } from "../flow/core/account-resume.ts";
 import { promiseOf } from "../flow/core/promise.ts";
-import type { Action, TurnEvent } from "../flow/core/types.ts";
+import type { Action } from "../flow/core/types.ts";
 import { readsCheck } from "../github/core/observe.ts";
-import type { PrFact } from "../github/core/pulls.ts";
 import { READ_TIMEOUT_MS, type ReadEnv, type WriterAnswer } from "../github/observe.ts";
 import { PullLedger } from "../github/pull-ledger.ts";
 import { ReviewerPermissions } from "../github/reviewer-permissions.ts";
@@ -56,6 +55,8 @@ import {
   isShadow,
   type BeginFire,
   type BeginLabel,
+  type D1Status,
+  type Delivery,
   type FireOutcome,
   type FireResult,
   type RecordStatement,
@@ -70,44 +71,6 @@ import { DirectorScope } from "./scope.ts";
 
 /** 記録を D1 に書けなかったとき・アラームの処理が失敗したときに、次のアラームを掛ける間 */
 export const RETRY_MS = 60_000;
-
-/**
- * deliveryId で重複を捨てる。出来事は「この Issue を見直せ」という合図としてだけ使う（docs/design/director.md）。
- * event が null のときは、事実だけを書く（番の出来事にならない出来事。issue は、引けなければ 0）。
- * receivedAt: PR の版を最初に見た時刻に使う（無ければオーケストレーターの時刻）
- */
-export type Delivery = {
-  deliveryId: string;
-  issue: number;
-  event: TurnEvent | null;
-  /** 回の持ち主を決める材料（src/flow/core/person.ts） */
-  people?: People;
-  pull?: PrFact;
-  /** 土台のブランチが進んだ。開いた PR のある Issue を見直す */
-  baseMoved?: true;
-  receivedAt?: number;
-};
-
-/**
- * `GET /state` の `d1`。since: 今の状態（書ける・書けない）になった時刻（一度も書いていなければ null）・
- * dead: 何度書いても落ちたので、別の表へ移した記録の数・writtenThisHour: この時間帯（時刻の時間帯）に書いた行の数・
- * drainEndsAt: 今のペースで送り待ちを書き終える見込みの時刻（送り待ちが空なら null）
- */
-type D1Status = {
-  failing: boolean;
-  since: number | null;
-  error: string | null;
-  pending: number;
-  undispatched: number;
-  dead: number;
-  writtenThisHour: number;
-  rowsPerHour: number;
-  drainEndsAt: number | null;
-  /** 溜め置きの行の数の上限（細かい記録だけに効く） */
-  outboxLimit: number;
-  /** 今日（UTC）溜めずに捨てた細かい記録の数（理由ごと） */
-  dropped: { day: string; overLimit: number; throttled: number };
-};
 
 /** flush が上限で止めたとき、続きを書くアラームまでの長さ */
 export const DRAIN_MS = 1_000;
@@ -496,6 +459,26 @@ export class Director extends DurableObject<Env> {
     const now = this.now();
     if (this.ctx.storage.transactionSync(() => this.planner.restateStopped(now)))
       await this.afterWrite(now);
+  }
+
+  /** 毎時の控えに休みがまだ入っていないとき、今の休みを書く（休み無しも書くので、次の毎時からは頼まれない） */
+  restateRests(): Promise<void> {
+    return this.written((now) => this.accountRest.publish(now));
+  }
+
+  /**
+   * 休みの Claude のアカウントを、持ち主が、休みの終わりを待たずに再開する（docs/design/routines.md）。
+   * 待っている Issue の見直しと、休みで遅らせた起動の依頼も、同じトランザクションで早める
+   */
+  async resumeAccount(owner: string, account: string): Promise<Resumed> {
+    await this.scope.refresh(this.now());
+    if (isShadow(this.scope.env.DIRECTOR_MODE)) return "not-live";
+    return this.written((now) => {
+      if (!this.accountRest.resume(owner, account, now)) return "not-resting";
+      this.fireFlow.sendAgain(owner, now);
+      this.planner.wakeNow("account-resumed", now);
+      return "resumed";
+    });
   }
 
   /** 書けない状態から戻ったときの追いつき（`GET /state` の `catchUp`） */

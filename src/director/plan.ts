@@ -223,11 +223,12 @@ export class PlanEngine {
 
   /** 枠の上限を増やしたら、待ちを見直す（次に枠が空くか、毎時の突き合わせまで待たせない） */
   wakeIfRaised(now: number): void {
-    if (!limitsRaised(this.host.kv, planLimits(this.host))) return;
-    wakeWaiters(
-      { sql: this.sql, host: this.host, engine: this },
-      { cause: "limit-raised", now, at: now },
-    );
+    if (limitsRaised(this.host.kv, planLimits(this.host))) this.wakeNow("limit-raised", now);
+  }
+
+  /** 枠の空きに入る待ちを、すぐに見直す */
+  wakeNow(cause: string, now: number): void {
+    wakeWaiters({ sql: this.sql, host: this.host, engine: this }, { cause, now, at: now });
   }
 
   // ---- 見直し ----

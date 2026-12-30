@@ -2,15 +2,13 @@
  * POST /trial: 管理画面で入力した指示とモデルを、過去の Issue で試す（docs/design/console.md の「過去の Issue で試す」）。
  * 何を試すかは、管理画面の Worker が D1 に置いた頼みから読み、要求からは受けない。結果も D1 に置き、答えには入れない
  */
-import * as v from "valibot";
-
 import { isPaused } from "../director/contract.ts";
 import { withInstructions } from "../flow/core/assess-guide.ts";
 import { TRIAL_START_MS, type TrialAnswers, type TrialResult } from "../flow/core/label-trial.ts";
-import { record } from "../flow/core/schema.ts";
 import { ASSESS_GUIDE } from "../flow/guides.ts";
 import { rejectJson } from "../ingest/rejection.ts";
 import { repositoryOf } from "../repository/repository.ts";
+import { askedId } from "./asked-id.ts";
 import { claudeClient, claudeErrorOf } from "./claude.ts";
 import { assessedOf, type LabeledIssue, labeledIssues, labelList } from "./core/issue-label.ts";
 import { defaultDeps, type Deps } from "./deps.ts";
@@ -24,8 +22,6 @@ const SEARCHED = 100;
 const AT_ONCE = 6;
 /** 何件を何本のキーで試しても、管理画面が待つ 90 秒に、Issue を読む分と結果を書く分を残して終える */
 const CLAUDE_TIMEOUT_MS = 75_000;
-
-const requestSchema = record({ id: v.pipe(v.string(), v.uuid()) });
 
 type Trial = { id: string; instructions: string; models: string[] };
 type Outcome = { result: TrialResult; answers?: TrialAnswers };
@@ -126,9 +122,9 @@ export async function handleLabelTrial(
   env: Env,
   d: Deps = defaultDeps(),
 ): Promise<Response> {
-  const read = v.safeParse(requestSchema, await request.json().catch(() => null));
-  if (!read.success) return rejectJson("本文の形が合いません", 400, "bad-shape");
-  const trial = await takeTrial(env, read.output.id, d.now());
+  const id = await askedId(request);
+  if (id instanceof Response) return id;
+  const trial = await takeTrial(env, id, d.now());
   if (trial === null) return rejectJson("見つかりません", 404, "not-found");
   const { result, answers } = await runSafely(env, d, trial);
   await env.DB.prepare("UPDATE label_trials SET result = ?, answers = ? WHERE id = ?")
