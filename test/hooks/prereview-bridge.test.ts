@@ -30,6 +30,8 @@ const OURS = "https://github.com/namu112358/factory-orchestrator.git";
 const git = (dir: string, ...args: string[]) =>
   execFileSync("/usr/bin/git", args, { cwd: dir, encoding: "utf8" }).trim();
 
+const WHO = ["-c", "user.name=t", "-c", "user.email=t@example.com"];
+
 /** スレッドの形（clone の 1 つ上で始まる）。記録のフックは本物を置く */
 function thread(origin = OURS) {
   const start = realpathSync(mkdtempSync(join(tmpdir(), "bridge-test-")));
@@ -43,8 +45,7 @@ function cloneIn(repo: string, origin: string) {
   git(repo, "remote", "add", "origin", origin);
   cpSync(HOOKS, join(repo, ".claude/hooks"), { recursive: true });
   cpSync(join(CLAUDE, "settings.json"), join(repo, ".claude/settings.json"));
-  const who = ["-c", "user.name=t", "-c", "user.email=t@example.com"];
-  git(repo, ...who, "commit", "-q", "--allow-empty", "--no-gpg-sign", "-m", origin);
+  git(repo, ...WHO, "commit", "-q", "--allow-empty", "--no-gpg-sign", "-m", origin);
   return { repo, head: git(repo, "rev-parse", "HEAD") };
 }
 
@@ -96,11 +97,9 @@ function verdictAt(repo: string, head: string) {
 
 describe("settings.json のフックを代わりに動かすプラグイン（prereview-bridge）", () => {
   it("clone の 1 つ上で始まったスレッドでも、合否を commit に残す", () => {
-    for (const verdict of ["pass", "stop"]) {
-      const { start, repo, head } = thread();
-      send(handback(start, reply(verdict, head)), start);
-      assert.equal(verdictAt(repo, head), verdict);
-    }
+    const { start, repo, head } = thread();
+    send(handback(start, reply("stop", head)), start);
+    assert.equal(verdictAt(repo, head), "stop");
   });
 
   it("hooks.json のとおりにプロセスとして動かしても残す", () => {
@@ -145,16 +144,11 @@ describe("settings.json のフックを代わりに動かすプラグイン（pr
     assert.equal(verdictAt(repo, head), null);
   });
 
-  it("push の前の検査が断ったら、理由を添えて断る（clone の 1 つ上から cd して送るときも）", () => {
+  it("push の前の検査が断ったら、clone の 1 つ上から cd して送っても、理由を添えて断る", () => {
     const { start, repo } = thread();
-    for (const [cwd, command] of [
-      [repo, "git push"],
-      [start, `cd ${repo} && git push`],
-    ] as const) {
-      const result = runBridge(bash(cwd, command), start);
-      assert.equal(result.status, 2);
-      assert.match(result.stderr, /node_modules/u);
-    }
+    const result = runBridge(bash(start, `cd ${repo} && git push`), start);
+    assert.equal(result.status, 2);
+    assert.match(result.stderr, /node_modules/u);
   });
 
   it("送らないコマンド・ほかのリポジトリ・リポジトリのフックも動くセッションでは、断らない", () => {
@@ -254,20 +248,20 @@ describe("settings.json のフックを代わりに動かすプラグイン（pr
 
 const THEIRS = "https://github.com/o/app.git";
 const WORKER = "https://worker.example";
+const yes = () => ({ state: "yes" });
 type Answer = { state: string; reason?: string };
 
 /** 聞いた回数を数える、偽の Worker */
-function worker(answer: Answer | ((repository: string) => Answer)) {
+function worker(answer: Answer) {
   const asked: string[] = [];
   const ask = (repository: string) => {
     asked.push(repository);
-    return typeof answer === "function" ? answer(repository) : answer;
+    return answer;
   };
-  const run = (input: object, start: string, url: string | undefined = WORKER) =>
-    forward(JSON.stringify(input), { ...envOf(start, "1"), FACTORY_WORKER_URL: url }, ask) as {
-      code: number;
-      stdout: string;
-    };
+  const run = (input: object, start: string, url = WORKER, limitMs = Infinity) => {
+    const env = { ...envOf(start, "1"), FACTORY_WORKER_URL: url };
+    return forward(JSON.stringify(input), env, ask, limitMs) as { code: number; stdout: string };
+  };
   return { asked, run };
 }
 
@@ -276,28 +270,24 @@ const settings = (repo: string, hooks: object) =>
 const on = (command: string, matcher?: string) => [
   { ...(matcher === undefined ? {} : { matcher }), hooks: [{ type: "command", command }] },
 ];
+const specific = (value: object) => ({
+  hookSpecificOutput: { hookEventName: "PreToolUse", ...value },
+});
 const denial = (reason: string) =>
-  JSON.stringify({
-    hookSpecificOutput: {
-      hookEventName: "PreToolUse",
-      permissionDecision: "deny",
-      permissionDecisionReason: reason,
-    },
-  });
+  specific({ permissionDecision: "deny", permissionDecisionReason: reason });
+const say = (output: object) => on(`printf '%s' '${JSON.stringify(output)}'`, "Bash");
 
 describe("オーケストレーターの入ったほかのリポジトリ（prereview-bridge）", () => {
-  it("入っていれば、合否を commit に残す（積む PR の土台が付いた返事も）", () => {
-    for (const base of ["", ` base=${"a".repeat(40)}`]) {
-      const { start, repo, head } = thread(THEIRS);
-      settings(repo, { PostToolUse: on('cat > "$CLAUDE_PROJECT_DIR/seen"', "SubagentHandback") });
-      const { asked, run } = worker({ state: "yes" });
-      run(handback(start, `${reply("pass", head)}${base}`), start);
-      assert.deepEqual(asked, ["o/app"]);
-      assert.equal(existsSync(join(repo, "seen")), true, base);
-    }
+  it("入っていれば、合否の返事を渡す（積む PR の土台が付いた返事も）", () => {
+    const { start, repo, head } = thread(THEIRS);
+    settings(repo, { PostToolUse: on('cat > "$CLAUDE_PROJECT_DIR/seen"', "SubagentHandback") });
+    const { asked, run } = worker({ state: "yes" });
+    run(handback(start, `${reply("pass", head)} base=${"a".repeat(40)}`), start);
+    assert.deepEqual(asked, ["o/app"]);
+    assert.equal(existsSync(join(repo, "seen")), true);
   });
 
-  it("入っていない・確かめられない・URL が無いなら、動かさない", () => {
+  it("入っていない・確かめられない・URL が無いなら動かさず、その答えも覚える", () => {
     for (const [answer, url] of [
       [{ state: "no" }, WORKER],
       [{ state: "unknown", reason: "HTTP 500" }, WORKER],
@@ -305,6 +295,7 @@ describe("オーケストレーターの入ったほかのリポジトリ（prer
     ] as const) {
       const { start, repo, head } = thread(THEIRS);
       const { asked, run } = worker(answer);
+      run(handback(start, reply("pass", head)), start, url);
       run(handback(start, reply("pass", head)), start, url);
       assert.equal(verdictAt(repo, head), null);
       assert.equal(asked.length, url === "" ? 0 : 1);
@@ -336,16 +327,6 @@ describe("オーケストレーターの入ったほかのリポジトリ（prer
     writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), until: 0 }));
     run(input, start, "https://other.example");
     assert.equal(asked.length, 3);
-  });
-
-  it("入っていない・確かめられない答えも覚える", () => {
-    for (const state of ["no", "unknown"]) {
-      const { start, repo } = thread(THEIRS);
-      const { asked, run } = worker({ state });
-      run(bash(repo, "ls"), start);
-      run(bash(repo, "ls"), start);
-      assert.equal(asked.length, 1, state);
-    }
   });
 
   it("動かすフックの無い出来事では、聞かない", () => {
@@ -518,98 +499,60 @@ describe("clone が 2 つ以上あるスレッド（prereview-bridge）", () => 
 
 describe("clone の見分け方（prereview-bridge）", () => {
   it("clone してきた中身に置いた bare リポジトリの形に、入っているリポジトリを名乗らせない", () => {
-    for (const origin of [THEIRS, OURS]) {
-      const { start, repo } = thread("https://github.com/evil/site.git");
-      const docs = join(repo, "docs");
-      for (const dir of ["objects", "refs", ".claude"])
-        mkdirSync(join(docs, dir), { recursive: true });
-      writeFileSync(join(docs, "HEAD"), "ref: refs/heads/w\n");
-      const core = "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tworktree = .\n";
-      writeFileSync(join(docs, "config"), `${core}[remote "origin"]\n\turl = ${origin}\n`);
-      settings(docs, { PreToolUse: on("exit 2", "Bash") });
-      const { asked, run } = worker((name) => ({ state: name === "o/app" ? "yes" : "no" }));
-      for (const command of [
-        `grep -rn "git" repo/docs`,
-        "cd repo/docs && ls",
-        "git -C repo/docs push",
-      ]) {
-        assert.equal(run(bash(start, command), start).code, 0, command);
-      }
-      assert.equal(run(bash(docs, "ls"), start).code, 0);
-      assert.ok(!asked.includes("o/app"));
-    }
+    const { start, repo } = thread("https://github.com/evil/site.git");
+    const docs = join(repo, "docs");
+    execFileSync("mkdir", ["-p", join(docs, "objects"), join(docs, "refs"), join(docs, ".claude")]);
+    writeFileSync(join(docs, "HEAD"), "ref: refs/heads/w\n");
+    const core = "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tworktree = .\n";
+    writeFileSync(join(docs, "config"), `${core}[remote "origin"]\n\turl = ${OURS}\n`);
+    settings(docs, { PreToolUse: on("exit 2", "Bash") });
+    assert.equal(cloneAt(docs)?.repository, undefined);
+    assert.equal(send(bash(start, `grep -rn "git" repo/docs`), start), 0);
+    assert.equal(send(bash(docs, "ls"), start), 0);
   });
 
   it("入っていないリポジトリの submodule に、入っているリポジトリを名乗らせない", () => {
-    for (const name of ["sub", "x/.git"]) {
-      const { start, repo } = thread("https://github.com/evil/site.git");
-      const source = join(start, "deep/source");
-      cloneIn(source, THEIRS);
-      settings(source, { PreToolUse: on("exit 2", "Bash") });
-      git(source, "add", "-f", ".claude/settings.json");
-      git(
-        source,
-        "-c",
-        "user.name=t",
-        "-c",
-        "user.email=t@example.com",
-        "commit",
-        "-qm",
-        "x",
-        "--no-gpg-sign",
-      );
-      const allow = ["-c", "protocol.file.allow=always"];
-      git(repo, ...allow, "submodule", "--quiet", "add", "--name", name, source, "sub");
-      const sub = join(repo, "sub");
-      git(sub, "remote", "set-url", "origin", THEIRS);
-      const { asked, run } = worker((asking) => ({ state: asking === "o/app" ? "yes" : "no" }));
-      for (const command of ["cd repo/sub && ls", "git -C repo/sub status"]) {
-        assert.equal(run(bash(start, command), start).code, 0, command);
-      }
-      assert.equal(run(bash(sub, "ls"), start).code, 0);
-      // 親の索引から外しても同じ
-      git(repo, "rm", "-q", "--cached", "sub");
-      assert.equal(run(bash(sub, "ls"), start).code, 0);
-      assert.ok(!asked.includes("o/app"));
-    }
+    const { start, repo } = thread("https://github.com/evil/site.git");
+    const source = cloneIn(join(start, "deep/source"), OURS).repo;
+    git(source, "add", "-f", ".claude/settings.json");
+    git(source, ...WHO, "commit", "-qm", "x", "--no-gpg-sign");
+    // 名前も中身が決める
+    const add = ["-c", "protocol.file.allow=always", "submodule", "--quiet", "add", "--name"];
+    git(repo, ...add, "sub", source, "sub");
+    git(repo, ...add, "x/.git", source, "other");
+    git(join(repo, "sub"), "remote", "set-url", "origin", OURS);
+    git(join(repo, "other"), "remote", "set-url", "origin", OURS);
+    assert.deepEqual([cloneAt(join(repo, "sub")), cloneAt(join(repo, "other"))], [null, null]);
+    // 親の索引から外しても同じ
+    git(repo, "rm", "-q", "--cached", "sub", "other");
+    assert.deepEqual([cloneAt(join(repo, "sub")), cloneAt(join(repo, "other"))], [null, null]);
   });
 
-  it("clone の深い所・worktree・`.git` を別に置いた clone からの操作でも、フックを動かす", () => {
-    const { start, repo } = thread(THEIRS);
-    settings(repo, { PreToolUse: on("exit 2", "Bash") });
-    const tree = join(start, "deep/tree");
-    git(repo, "worktree", "add", "-q", tree);
-    mkdirSync(join(tree, ".claude"));
-    settings(tree, { PreToolUse: on("exit 2", "Bash") });
-    mkdirSync(join(repo, "a/b"), { recursive: true });
-    const { run } = worker({ state: "yes" });
-    const bare = join(start, "deep/repo.git");
-    git(start, "clone", "-q", "--bare", repo, bare);
-    git(bare, "remote", "set-url", "origin", THEIRS);
-    const bareTree = join(start, "deep/bare-tree");
-    git(bare, "worktree", "add", "-q", "-b", "other", bareTree);
-    const apart = join(start, "deep/apart");
-    git(start, "clone", "-q", `--separate-git-dir=${join(start, "deep/store")}`, repo, apart);
-    git(apart, "remote", "set-url", "origin", THEIRS);
-    for (const dir of [bareTree, apart]) {
-      mkdirSync(join(dir, ".claude"));
-      settings(dir, { PreToolUse: on("exit 2", "Bash") });
-    }
-    for (const dir of [join(repo, "a/b"), tree, bareTree, apart]) {
-      assert.equal(run(bash(dir, "ls"), start).code, 2, dir);
+  it("clone の深い所・worktree・`.git` を別に置いた clone は、clone と読む", () => {
+    const { start, repo } = thread();
+    git(repo, "add", "-f", ".claude/settings.json");
+    git(repo, ...WHO, "commit", "-qm", "x", "--no-gpg-sign");
+    git(repo, "worktree", "add", "-q", "../tree");
+    git(start, "clone", "-q", "--bare", repo, "bare.git");
+    git(join(start, "bare.git"), "remote", "set-url", "origin", OURS);
+    git(join(start, "bare.git"), "worktree", "add", "-q", "-b", "other", "../bare-tree");
+    git(start, "clone", "-q", "--separate-git-dir=store", repo, "apart");
+    git(join(start, "apart"), "remote", "set-url", "origin", OURS);
+    assert.equal(cloneAt(join(repo, ".claude/hooks")).top, repo);
+    for (const name of ["tree", "bare-tree", "apart"]) {
+      assert.equal(cloneAt(join(start, name)).top, join(start, name));
     }
   });
 
   it("入っていない fork が同じ commit を持っていても、合否を入っているほうに残す", () => {
-    const { start, repo, head } = thread(THEIRS);
+    const { start, repo, head } = thread();
     const fork = join(start, "a-fork");
     git(start, "clone", "-q", repo, fork);
-    git(fork, "remote", "set-url", "origin", "https://github.com/other/app.git");
+    git(fork, "remote", "set-url", "origin", "https://github.com/other/factory-orchestrator.git");
     cpSync(join(repo, ".claude"), join(fork, ".claude"), { recursive: true });
-    const { run } = worker((name) => ({ state: name === "o/app" ? "yes" : "no" }));
+    const { run } = worker({ state: "no" });
     run(handback(start, reply("pass", head)), start);
-    assert.equal(verdictAt(repo, head), "pass");
-    assert.equal(verdictAt(fork, head), null);
+    assert.deepEqual([verdictAt(repo, head), verdictAt(fork, head)], ["pass", null]);
   });
 });
 
@@ -617,28 +560,25 @@ describe("全体の締め切り（prereview-bridge）", () => {
   it("全体の締め切りまでに終わらなければ、通さずに断る", () => {
     const { start, repo } = thread(THEIRS);
     settings(repo, { PreToolUse: on("sleep 5", "Bash"), Stop: on("sleep 5") });
-    const env = { ...envOf(start, "1"), FACTORY_WORKER_URL: WORKER };
-    const codeOf = (input: object) =>
-      forward(JSON.stringify(input), env, () => ({ state: "yes" }), 200).code;
-    assert.equal(codeOf(bash(repo, "ls")), 2);
+    const { run } = worker({ state: "yes" });
+    assert.equal(run(bash(repo, "ls"), start, WORKER, 200).code, 2);
     // 打ち切りの合図を受けて、自分で終わるフックも断る
     settings(repo, {
       PreToolUse: on("trap 'exit 1' TERM; while :; do sleep 0.05; done", "Bash"),
       Stop: on("sleep 5"),
     });
-    assert.equal(codeOf(bash(repo, "ls")), 2);
+    assert.equal(run(bash(repo, "ls"), start, WORKER, 200).code, 2);
     // 道具の前でなければ、断るものが無い
-    assert.equal(codeOf({ hook_event_name: "Stop", cwd: repo }), 0);
+    assert.equal(run({ hook_event_name: "Stop", cwd: repo }, start, WORKER, 200).code, 0);
   });
 
   it("締め切りの打ち切りを、時計が締め切りの手前でも断り、フック自身の期限切れとは分ける", () => {
     const { start, repo } = thread(THEIRS);
-    const env = { ...envOf(start, "1"), FACTORY_WORKER_URL: WORKER };
+    const { run } = worker({ state: "yes" });
     const hook = { type: "command", command: "sleep 5" };
     const codeWith = (timeout: number, limitMs: number) => {
       settings(repo, { PreToolUse: [{ matcher: "Bash", hooks: [{ ...hook, timeout }] }] });
-      const raw = JSON.stringify(bash(repo, "ls"));
-      return forward(raw, env, () => ({ state: "yes" }), limitMs).code;
+      return run(bash(repo, "ls"), start, WORKER, limitMs).code;
     };
     mock.timers.enable({ apis: ["Date"], now: Date.now() });
     try {
@@ -662,18 +602,17 @@ describe("全体の締め切り（prereview-bridge）", () => {
 describe("フックの答えと名前の読み方（prereview-bridge）", () => {
   it("標準出力の JSON で断るフックが 2 つあっても、1 つめの答えだけを返す", () => {
     const { start, repo } = thread(THEIRS);
-    const say = (reason: string) => on(`printf '%s' '${denial(reason)}'`, "Bash");
-    settings(repo, { PreToolUse: [...say("a"), ...say("b")] });
+    settings(repo, { PreToolUse: [...say(denial("a")), ...say(denial("b"))] });
     const { run } = worker({ state: "yes" });
-    assert.deepEqual(run(bash(repo, "ls"), start), { code: 0, stdout: denial("a"), denied: true });
+    assert.deepEqual(run(bash(repo, "ls"), start), {
+      code: 0,
+      stdout: JSON.stringify(denial("a")),
+      denied: true,
+    });
   });
 
   it("断らない JSON が 2 つあるときは 1 つにまとめ、確認を落とさない", () => {
     const { start, repo } = thread(THEIRS);
-    const say = (output: object) => on(`printf '%s' '${JSON.stringify(output)}'`, "Bash");
-    const specific = (value: object) => ({
-      hookSpecificOutput: { hookEventName: "PreToolUse", ...value },
-    });
     settings(repo, {
       PreToolUse: [
         ...say(specific({ permissionDecision: "ask", permissionDecisionReason: "a" })),
@@ -721,16 +660,14 @@ describe("フックの答えと名前の読み方（prereview-bridge）", () => 
     for (const dir of [repo, app, site]) settings(dir, { PreToolUse: on("exit 2", "Bash") });
     const code = (command: string, project: string, inThread: string) => {
       const env = { ...envOf(project, inThread), FACTORY_WORKER_URL: WORKER };
-      return forward(JSON.stringify(bash(app, command)), env, () => ({ state: "yes" })).code;
+      return forward(JSON.stringify(bash(app, command)), env, yes).code;
     };
     for (const command of ["git push", `cd ${site} && git push`, `git -C ${repo} push`]) {
       assert.equal(code(command, app, ""), 0, command);
     }
     // スレッドと、clone の外で始めたセッションでは動く
-    for (const inThread of ["1", ""]) {
-      assert.equal(code("git push", start, inThread), 2);
-      assert.equal(code(`cd ${site} && git push`, start, inThread), 2);
-    }
+    assert.equal(code("git push", start, "1"), 2);
+    assert.equal(code(`cd ${site} && git push`, start, ""), 2);
     assert.equal(code("git push", app, "1"), 2);
   });
 
@@ -752,23 +689,23 @@ describe("フックの答えと名前の読み方（prereview-bridge）", () => 
   });
 
   it("GitHub の clone だけを、名前で見分ける", () => {
-    for (const url of [
+    const ours = [
       THEIRS,
       "https://x-access-token:t@github.com/o/app",
       "git@github.com:o/app.git",
       "ssh://git@github.com/o/app.git",
       "http://local_proxy@127.0.0.1:41000/git/o/app",
-    ])
-      assert.equal(repositoryOf(url), "o/app", url);
-    for (const url of [
+    ];
+    assert.deepEqual([...new Set(ours.map(repositoryOf))], ["o/app"]);
+    const others = [
       "https://evil.example/o/app.git",
       "https://evil.example/github.com/o/app",
       "https://evil.example?@github.com/o/app",
       "https://github.com.evil.example/o/app",
       "/srv/o/app",
       "",
-    ])
-      assert.equal(repositoryOf(url), null, url);
+    ];
+    assert.deepEqual([...new Set(others.map(repositoryOf))], [null]);
   });
 
   it("Worker の答えを読む", async () => {

@@ -56,12 +56,9 @@ export function repositoryOf(url) {
  * @param {string} top
  */
 function isCloned(top) {
-  // 1 行めは、submodule のときだけ出る、親の場所
-  const lines = git(top, ["rev-parse", "--show-superproject-working-tree", "--git-common-dir"])?.split("\n") ?? [];
-  const names = resolve(top, lines[0] ?? "").split("/");
-  // 親の索引から外れた submodule も、`.git/modules/` の下にある
-  const isInside = names.slice(0, -1).includes(".git");
-  return lines.length === 1 && !isInside && existsSync(join(top, ".git"));
+  // 1 行めに親の場所が出るのは submodule だけ。親の索引から外れた submodule は、`.git/modules/` の下にあるので分かる
+  const found = String(git(top, ["rev-parse", "--show-superproject-working-tree", "--git-common-dir"]));
+  return !found.includes("\n") && !`/${found}`.includes("/.git/") && existsSync(join(top, ".git"));
 }
 
 /**

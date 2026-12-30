@@ -209,7 +209,7 @@ function saysDeny(stdout) {
 function runHook({ command, timeout = DEFAULT_TIMEOUT }, raw, { cwd, env, until, guards }) {
   const own = timeout * 1000;
   const left = Math.max(1, until - Date.now());
-  const { status, error, stdout, stderr } = spawnSync("/bin/sh", ["-c", command], {
+  const { status, error, stdout = "", stderr = "" } = spawnSync("/bin/sh", ["-c", command], {
     cwd,
     env,
     encoding: "utf8",
