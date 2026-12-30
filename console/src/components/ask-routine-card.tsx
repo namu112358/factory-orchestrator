@@ -27,8 +27,8 @@ export function AskRoutineCard({ account }: AccountProps) {
   return (
     <SettingsCard
       title="判定用の Routine"
-      description="PR の危なさを、Claude の契約の枠で動く Routine に判定させます。"
-      more="登録があれば Routine を先に使い、起動できないときと、20 分で答えが来ないときに、Claude API のキーで判定します。登録は、アカウントに 1 つです。リファインメントや実装の Routine とは別に、権限を外したものを作ります（docs/runbooks/console.md の 10）。登録・削除は、管理する人だけです。"
+      description="PR の危なさと、作られた Issue のラベルを、Claude の契約の枠で動く Routine に判定させます。"
+      more="登録があれば Routine を先に使い、起動できないときと、20 分で答えが来ないときに、Claude API のキーで判定します。外の人の PR と Issue では、Routine を使いません。登録は、アカウントに 1 つです。リファインメントや実装の Routine とは別に、権限を外したものを作ります（docs/runbooks/console.md の 10）。登録・削除は、管理する人だけです。"
       error={error}
     >
       <div className="grid gap-6">

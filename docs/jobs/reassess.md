@@ -26,12 +26,12 @@
    - **人に渡す**: 指摘が Issue の目的や受入条件と食い違う・方針に人の判断が要る・続けても作り直しても通る見込みが立たない。
 4. 決めたことと理由を、Issue にコメントで残します（下の「見直しの記録」）。
 5. 決めたことを行います。
-   - **直しを続ける**: [fix.md](fix.md) の「すること」の 3〜7 に従い、送ったらすぐに `fixed` で終えます。
+   - **直しを続ける**: [fix.md](fix.md) の「すること」の 3〜7 に従い、送ったらすぐに `fixed` で終えます（7 の、レビューを頼むコメントも同じ）。
    - **作り直す**:
      1. 新しいブランチの名前を決めます。`/claim` の答えの `branch`（今の PR のブランチ）の末尾に `-r<n>` があれば `n` を 1 つ上げ、無ければ末尾に `-r2` を足します（例 `claude/issue-7` → `claude/issue-7-r2`、`claude/issue-7-r2` → `claude/issue-7-r3`）。
      2. `/claim` の答えの `base` の最新から新しいブランチを作り、[implement.md](implement.md) の「すること」の 2 に従って実装し、送ります（push の前のレビューも同じ）。前の PR の指摘を、最初から満たすように書きます。ここで止まる（`blocked`・`failed`）ときは、今の PR を閉じずに終えます（オーケストレーターは今の PR の見直しとして続けられる）。
      3. 新しいブランチを送った後に、今の PR に、作り直す理由と新しいブランチの名前をコメントしてから、PR を閉じます（`gh api -X PATCH "repos/{owner}/{repo}/pulls/<number>" -f state=closed`）。ブランチは消しません。
-     4. draft の PR を作り（`pr_creator` が `app` なら `/done` の `pull_request` で作らせる）、ほかの何より先に `/done`（`pr-created`）を呼びます（先にしてよいのは、[implement.md](implement.md) の「証拠を付ける」だけ）。PR の本文に、閉じた前の PR の番号を書きます。
+     4. draft の PR を作り（`pr_creator` が `app` なら `/done` の `pull_request` で作らせる）、ほかの何より先に `/done`（`pr-created`）を呼びます（先にしてよいのは、[implement.md](implement.md) の「証拠を付ける」だけ）。PR の本文に、閉じた前の PR の番号を書きます。`/done` の後に、新しい PR に、[implement.md](implement.md) の「レビューを頼む」をします（閉じた PR には書かない）。
    - **人に渡す**: 確認事項を [questions.md](questions.md) の形で Issue に書いてから `blocked` で終えます。問いには、続ける・作り直す・人が引き取る（`next:human`）のような選択肢を並べます。人が答えると、オーケストレーターはこの仕事をもう一度起動します。
 
 ## 見直しの記録

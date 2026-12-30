@@ -1,6 +1,6 @@
 import type Anthropic from "@anthropic-ai/sdk";
 
-import { costOf } from "./core/pull-risk-caps.ts";
+import { costOf } from "./core/pull-risk-cost.ts";
 import {
   MAX_ANSWER_TOKENS,
   MAX_READS,
@@ -14,7 +14,7 @@ import {
   type Verdict,
 } from "./core/pull-risk.ts";
 
-/** 今の判定と比べられるよう、同じモデルと同じ深さで聞く。替えたら core/pull-risk-caps.ts の単価も替える */
+/** 今の判定と比べられるよう、同じモデルと同じ深さで聞く。替えたら core/pull-risk-cost.ts の単価も替える */
 const MODEL = "claude-opus-5-5";
 
 /** キューの受け手は 15 分で切られるので、これを過ぎたら、道具を渡さずに答えさせる */
