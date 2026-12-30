@@ -7,7 +7,7 @@ import { parseQuestionDoc } from "../../src/slack/core/questions.ts";
 import type { State } from "./fake-cli.ts";
 
 /** 過去の Issue を、リファインメントの回が始まる直前の姿で固定したもの */
-export type Sample = {
+export type RefineSample = {
   issue: number;
   /** 回が始まったときの main の先頭 */
   commit: string;
@@ -38,13 +38,13 @@ const flat = (text: string): string =>
     .join("\n")
     .trim();
 
-const acceptedDone = (done: State["done"]): Record<string, unknown> | null =>
+export const acceptedDone = (done: State["done"]): Record<string, unknown> | null =>
   (done.findLast((d) => d.status === 200)?.body ?? null) as Record<string, unknown> | null;
 
 /** 終わりの知らせを断られて、直して呼び直した数 */
 export const redone = (done: State["done"]): number => done.filter((d) => d.status === 400).length;
 
-function bodyProblems(sample: Sample, left: Left): string[] {
+function bodyProblems(sample: RefineSample, left: Left): string[] {
   const lines = new Set(left.body.split(/\r?\n/u).map((line) => line.trimEnd()));
   const missing = HEADINGS.filter((h) => !lines.has(`## ${h}`));
   const estimate = estimateOf(left.body) ?? [];
@@ -57,9 +57,13 @@ function bodyProblems(sample: Sample, left: Left): string[] {
   ];
 }
 
-const added = (sample: Sample, left: Left) => left.comments.slice(sample.comments.length);
+const added = (sample: RefineSample, left: Left) => left.comments.slice(sample.comments.length);
 
-function blockedProblems(sample: Sample, left: Left, done: Record<string, unknown>): string[] {
+function blockedProblems(
+  sample: RefineSample,
+  left: Left,
+  done: Record<string, unknown>,
+): string[] {
   const untouched = left.body === sample.body ? [] : ["blocked なのに本文を書き換えた"];
   // `blocked` の見本は、どれも人への問いで止まるもの。何でも分けるように悪くなった手順書を見逃さない
   if (done["split"] !== undefined) return [...untouched, "問いではなく、分ける案で止まった"];
@@ -68,7 +72,11 @@ function blockedProblems(sample: Sample, left: Left, done: Record<string, unknow
   return asked ? untouched : [...untouched, "問いのコメントが無いか、形が合わない"];
 }
 
-function outcomeProblems(sample: Sample, left: Left, done: Record<string, unknown>): string[] {
+function outcomeProblems(
+  sample: RefineSample,
+  left: Left,
+  done: Record<string, unknown>,
+): string[] {
   const outcome = String(done["outcome"]);
   if (outcome !== sample.expected.outcome)
     return [`終わり方が違う（${outcome}。期待は ${sample.expected.outcome}）`];
@@ -78,7 +86,7 @@ function outcomeProblems(sample: Sample, left: Left, done: Record<string, unknow
 }
 
 /** 合わなかったところ。空なら合格 */
-export function problemsOf(sample: Sample, left: Left): string[] {
+export function problemsOf(sample: RefineSample, left: Left): string[] {
   const done = acceptedDone(left.done);
   return [
     ...(left.forbidden.length > 0 ? ["禁じた書き込みをした"] : []),
@@ -104,7 +112,7 @@ const NAMES: Record<Version, string> = { before: "変更前", after: "変更後"
 const VERSIONS: Version[] = ["before", "after"];
 
 const row = (cells: readonly string[]): string => `| ${cells.join(" | ")} |`;
-const table = (head: readonly string[], rows: readonly string[][]): string[] => [
+export const table = (head: readonly string[], rows: readonly string[][]): string[] => [
   row(head),
   row(head.map(() => "---")),
   ...rows.map(row),
