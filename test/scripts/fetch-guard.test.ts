@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -8,7 +9,7 @@ import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 
 const GUARD = new URL("../support/fetch-guard.mjs", import.meta.url).href;
-const SECRET = "real-secret";
+const SECRET = randomUUID();
 
 /** フックと同じく、通信の失敗を飲み込む */
 const HOOK = `

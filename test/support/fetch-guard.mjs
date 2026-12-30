@@ -24,6 +24,8 @@ const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const isLocal = (hostname) =>
   hostname === "localhost" || hostname === "[::1]" || /^127(?:\.\d+){3}$/u.test(hostname);
 
+const isOutside = (url) => /^https?:$/u.test(url.protocol) && !isLocal(url.hostname);
+
 /** 値を消すだけだと、本物の値が無い CI で漏れるテストを見つけられないので、届かない宛先の作り物を入れる */
 function replaceFactoryValues(dir) {
   for (const name of Object.keys(process.env)) {
@@ -80,7 +82,7 @@ function watchFetch(log, trail) {
   globalThis.fetch = (input, init) => {
     // 読めない宛先は、本物の fetch に断らせる
     const url = URL.parse(input instanceof Request ? input.url : String(input));
-    if (!url || !/^https?:$/u.test(url.protocol) || isLocal(url.hostname)) return send(input, init);
+    if (!url || !isOutside(url)) return send(input, init);
     // 道・問い合わせの値・利用者名には鍵が入りうるので、宛先だけを残す
     appendFileSync(log, `${url.origin} ← ${trail}\n`);
     return Promise.reject(new TypeError(`テストから手元の外には問い合わせない: ${url.origin}`));
