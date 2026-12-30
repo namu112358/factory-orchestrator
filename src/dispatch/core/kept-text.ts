@@ -58,8 +58,9 @@ const SECRET_NAMES: readonly RegExp[] = [
   /署名/iu,
 ];
 
-/** 見えない文字で割った名前と、全角で書いた名前も見つける */
-const plain = (text: string): string => text.normalize("NFKC").replaceAll(/\p{Cf}/gu, "");
+/** 見えない文字で割った名前や値と、全角で書いた名前や値も見つける */
+const plain = (text: string): string =>
+  text.normalize("NFKC").replaceAll(/[\p{Cf}\p{Default_Ignorable_Code_Point}]/gu, "");
 
 export function hasSecretName(text: string): boolean {
   const read = plain(text);
@@ -99,26 +100,34 @@ function redacted(text: string, secrets: readonly string[]): string {
   return shaped.replaceAll(LONG_RUN, (run) => (isRandom(run) ? HIDDEN : run));
 }
 
+/** 伏せるものが無ければ、元の文字のまま残す（全角の記号まで替わると、GitHub の文と突き合わせにくい） */
+function redactedPlain(text: string, secrets: readonly string[]): string {
+  const read = plain(text);
+  const safe = redacted(read, secrets.map(plain));
+  // 見えない文字を除くと前の語とつながり、頭の形で見つからなくなる値があるので、元の文でも探す
+  return safe === read ? redacted(text, secrets) : safe;
+}
+
 const CUT = "…（以下略）";
 
 /** 名前を探すのも伏せるのも、切る前の文でする（切った先にある名前と、切れ目にかかった値を見落とさない） */
 export function keepText(text: string, secrets: readonly string[], limit: number): Kept {
   if (hasSecretName(text)) return { dropped: "secret-name" };
-  const safe = redacted(text, secrets);
+  const safe = redactedPlain(text, secrets);
   return { text: safe.length > limit ? `${safe.slice(0, limit)}${CUT}` : safe };
 }
 
 /** これより短い値を伏せると、ふつうの語まで消える */
 const MIN_SECRET_CHARS = 8;
 
-/** 環境の値のうち、伏せるもの。JSON や PEM の値は、中の 1 つずつも伏せる。named: 秘密だと決まっている名前 */
+/** 環境の値のうち、伏せるもの。JSON や PEM の値は、中の 1 つずつも、空白の入った値は丸ごとも伏せる。named: 秘密だと決まっている名前 */
 export function secretValues(
   env: Readonly<Record<string, unknown>>,
   named: ReadonlySet<string>,
 ): string[] {
   const values = Object.entries(env).flatMap(([name, value]) =>
     typeof value === "string" && (named.has(name) || hasSecretName(name))
-      ? [value, ...value.split(/[\s"',]+/u)]
+      ? [value, ...value.split(/[\s"',]+/u), ...value.split(/["']/u)]
       : [],
   );
   return [...new Set(values)].filter((value) => value.length >= MIN_SECRET_CHARS);

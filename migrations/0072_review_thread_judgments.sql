@@ -18,7 +18,7 @@ CREATE TABLE IF NOT EXISTS review_thread_judgments (
   base_sha TEXT NOT NULL,             -- 土台の commit
   url TEXT NOT NULL,                  -- スレッドの URL
   path TEXT NOT NULL,
-  line INTEGER,                       -- 頭の commit の行。古くなったスレッドでは NULL
+  line INTEGER,                       -- 頭の commit の行。古くなったスレッドと、消した行への指摘では NULL
   finding_by TEXT NOT NULL,           -- bot・person・gone（消えたアカウント）
   finding TEXT,                       -- 残さなかった文は NULL（ほかの文の列も同じ）
   replies TEXT NOT NULL CHECK (json_valid(replies)),  -- [{by, text}]
