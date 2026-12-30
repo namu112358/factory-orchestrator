@@ -172,6 +172,20 @@ describe("名前の無い文の、伏せる値", () => {
     }
   });
 
+  it("値の頭がつながって、ふつうの語と同じ字になっても、長い乱数は返信でも伏せる", () => {
+    const mixed = "abcdefghijklmnopABCDEFGHIJKLMNOP";
+    for (const value of ["sk-ant-api03-abcdefghijkl", `sk-${mixed}`])
+      assert.equal(masked(`⚠️ ta${value} を直す`, []), "⚠ ta*** を直す", value);
+  });
+
+  it("ふつうの語が長く続いても、伏せる時間が長さの 2 乗で増えない", () => {
+    const text = `⚠️ ${"task-".repeat(200_000)}`;
+    const started = performance.now();
+    assert.equal(masked(text, []), text);
+    // 2 乗なら、この長さで 10 秒を大きく超える。ふつうは 1 秒もかからない
+    assert.ok(performance.now() - started < 5000);
+  });
+
   it("伏せるものが無ければ、全角の記号と見えない文字を替えない", () => {
     const text = "この分岐（２ つめ）は、\u200B空を返す";
     assert.deepEqual(keep(text), { text });
