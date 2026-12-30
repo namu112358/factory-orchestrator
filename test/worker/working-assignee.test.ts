@@ -138,6 +138,17 @@ describe("作業中の Issue の担当者", () => {
     expect(assigneesOf(f)).toEqual(["dev-b"]);
   });
 
+  it("仕組みが入れた作った人は、別の人が実装の札を付けたら、その人に替わる", async () => {
+    const f = await working();
+    await labeled(f, "helper[bot]");
+    await f.pump();
+    expect(assigneesOf(f)).toEqual(["dev-z"]);
+    f.github.addLabel(ISSUE, "next:implement");
+    await labeled(f, "dev-b", ISSUE, "next:implement");
+    await f.pump();
+    expect(assigneesOf(f)).toEqual(["dev-b"]);
+  });
+
   it("AI の回が持たない Issue では、台帳に残る前の担当者を入れ直さない", async () => {
     const f = await working();
     f.github.issueAssignees.set(ISSUE, ["dev-old"]);

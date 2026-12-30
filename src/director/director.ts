@@ -315,7 +315,9 @@ export class Director extends DurableObject<Env> {
     if (!this.noteDelivery(delivery, now)) return { duplicate: true, accepted: false };
     const issue = delivery.issue > 0 ? delivery.issue : (delivery.pull?.issue ?? 0);
     const moved = this.planner.moved(delivery, now);
-    if (issue <= 0) return { duplicate: false, accepted: moved };
+    // 担当者を付けた・外しただけの出来事は、材料を覚えるだけにする（見立ての付く前の Issue を拾わない）
+    const noted = delivery.event === null && !delivery.pull && delivery.people !== undefined;
+    if (issue <= 0 || noted) return { duplicate: false, accepted: moved };
     return this.signalIssue(delivery, issue, now);
   }
 
@@ -341,12 +343,7 @@ export class Director extends DurableObject<Env> {
       now,
     );
     if (delivery.pull) this.pulls.note(delivery.pull, delivery.receivedAt ?? now);
-    if (delivery.event !== null && delivery.people)
-      this.owners.notePeople(delivery.issue, delivery.people, {
-        at: delivery.event.at,
-        now,
-        ownMarkAt: this.labels.markAt(delivery.issue),
-      });
+    this.owners.noteDelivery(delivery, now, this.labels.markAt(delivery.issue));
     return true;
   }
 
@@ -559,9 +556,14 @@ export class Director extends DurableObject<Env> {
     await this.scheduleAlarm(now, false);
   }
 
-  /** 着手の札を最後に付けた人と、回の持ち主（担当者を書く受け手が、書く前に聞く） */
+  /** 実装の札を最後に付けた人・回の持ち主・仕組みが入れた担当者（担当者を書く受け手が、書く前に聞く） */
   issueOwners(issue: number): Promise<IssueOwners> {
     return promiseOf(() => this.owners.of(issue));
+  }
+
+  /** 受け手が、この人を Issue の担当者に入れる（書く前に知らせる）。担当者にできなければ、placed を false にして取り消す */
+  placeAssignee(issue: number, login: string, placed: boolean): Promise<void> {
+    return promiseOf(() => this.owners.place(issue, login, placed ? this.now() : null));
   }
 
   /**

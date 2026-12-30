@@ -7,9 +7,10 @@
 import { LABELS, labelFlags } from "./labels.ts";
 
 /**
- * assignee: 担当者の 1 人め。mark: この出来事が、着手の札を付けたもの（付けて開いたものも）か。
+ * assignee: 担当者のうち、人の 1 人め。mark: この出来事が、実装の札（next:implement）を付けたもの（付けて開いたものも）か。
  * どれもログイン名の形（login）のものだけ。bot は null にする。
  * assignees: 担当者の全員（bot も）。前の版の受け口が受け箱に入れた出来事には無い
+ * change: 担当者を付けた・外した出来事の、その人。at: 番の出来事にならない出来事が GitHub で起きた時刻
  */
 export type People = {
   sender: string | null;
@@ -17,7 +18,12 @@ export type People = {
   author: string | null;
   mark: boolean;
   assignees?: readonly string[];
+  change?: { login: string; added: boolean };
+  at?: number;
 };
+
+/** 仕組みが担当者に入れた人と、書き始めた時刻 */
+export type Placed = { login: string; at: number };
 
 /** markedAt は GitHub で起きた時刻 */
 export type OwnerRecord = {
@@ -27,6 +33,8 @@ export type OwnerRecord = {
   author: string | null;
   /** assignee・author を書いた出来事の時刻（古い出来事で書き直さない） */
   seenAt: number | null;
+  /** 控えの無い担当者は、人が明示的に入れたものと読む。null は、控える前の版が書いたきりの行 */
+  placed: readonly Placed[] | null;
 };
 
 type Owner = { login: string; source: "mark" | "assignee" | "author" };
@@ -37,6 +45,7 @@ export const EMPTY_OWNER: OwnerRecord = {
   assignee: null,
   author: null,
   seenAt: null,
+  placed: [],
 };
 
 /** bot（`[bot]` 付き）は当たらない */
@@ -58,8 +67,14 @@ const obj = (v: unknown): Json | null =>
 const at = (v: unknown, ...keys: string[]): unknown =>
   keys.reduce<unknown>((cur, key) => obj(cur)?.[key], v);
 
-export const isMark = (name: unknown): boolean =>
-  name === LABELS.implement || name === LABELS.refine;
+/** 整えの札は、実装してよいという許しではないので数えない */
+export const isMark = (name: unknown): boolean => name === LABELS.implement;
+
+const isPlaced = (placed: OwnerRecord["placed"], name: string): boolean =>
+  (placed ?? []).some((p) => loginKey(p.login) === loginKey(name));
+
+const humansOf = (logins: readonly unknown[]): string[] =>
+  logins.map(login).filter((l): l is string => l !== null);
 
 const assigneesOf = (rows: unknown): Pick<People, "assignees"> =>
   Array.isArray(rows)
@@ -70,25 +85,33 @@ const assigneesOf = (rows: unknown): Pick<People, "assignees"> =>
       }
     : {};
 
+function changeOf(payload: unknown): Pick<People, "change"> {
+  const action = at(payload, "action");
+  const name = login(at(payload, "assignee", "login"));
+  if (name === null || (action !== "assigned" && action !== "unassigned")) return {};
+  return { change: { login: name, added: action === "assigned" } };
+}
+
 export function peopleOf(event: string, payload: unknown): People | null {
   if (event !== "issues") return null;
   const issue = at(payload, "issue");
   if (obj(issue) === null) return null;
   const action = at(payload, "action");
   const assignees = at(issue, "assignees");
-  const first = Array.isArray(assignees) ? assignees[0] : at(issue, "assignee");
+  const listing = Array.isArray(assignees) ? assignees : [at(issue, "assignee")];
   const raw = at(issue, "labels");
   const names = Array.isArray(raw) ? raw.map((l) => at(l, "name")) : [];
   const flags = labelFlags(names.filter((n): n is string => typeof n === "string"));
   const mark =
     (action === "labeled" && isMark(at(payload, "label", "name"))) ||
-    (action === "opened" && (flags.implement || flags.refine));
+    (action === "opened" && flags.implement);
   return {
     sender: login(at(payload, "sender", "login")),
-    assignee: login(at(first, "login")),
+    assignee: humansOf(listing.map((a) => at(a, "login")))[0] ?? null,
     author: login(at(issue, "user", "login")),
     mark,
     ...assigneesOf(assignees),
+    ...changeOf(payload),
   };
 }
 
@@ -96,18 +119,50 @@ export function peopleOf(event: string, payload: unknown): People | null {
 const newerMark = (record: OwnerRecord, time: number): boolean =>
   record.markedAt === null || time >= record.markedAt;
 
+/** オーケストレーターが書き始めた時刻と、その書き込みの出来事の時刻の差の上限（GitHub の時刻は秒までで、時計もずれる） */
+const OWN_WRITE_MS = 3 * 60_000;
+
+/**
+ * 控えのうち、この出来事の後も残すもの。人のアカウントのトークンで書くこともあるので、送り手の名前では自分の書き込みを
+ * 見分けられず、書いた時刻に近い出来事を自分のものとする。外した出来事で消すのは、人がすぐ入れ直したときに見分けるため
+ */
+function placedAfter(
+  placed: readonly Placed[],
+  { change, sender }: People,
+  time: number,
+): readonly Placed[] {
+  if (change === undefined) return placed;
+  return placed.filter((p) => {
+    if (loginKey(p.login) !== loginKey(change.login)) return true;
+    return change.added ? sender === null || time - p.at <= OWN_WRITE_MS : time < p.at;
+  });
+}
+
+/**
+ * 担当者のうち、回の持ち主にする人。札を付けた人を仕組みが入れていれば、その人にする（付け替えで前の人を外す前は 2 人いて、
+ * 付けた・外したの出来事は同じ秒に起きるので、順が入れ替わって届くと、前の人の残る一覧が後に来る）
+ */
+function leadOf(people: People, { markedBy, placed }: OwnerRecord): string | null {
+  const humans = people.assignees === undefined ? [people.assignee] : humansOf(people.assignees);
+  const swapped =
+    markedBy !== null && isPlaced(placed, markedBy) && listed(humansOf(humans), markedBy);
+  return swapped ? markedBy : (humans[0] ?? null);
+}
+
 /**
  * time は GitHub で起きた時刻。古い出来事では書き直さない（作った人は、読めなければ前の値を残す）。
  */
 export function noteOwner(record: OwnerRecord, people: People, time: number): OwnerRecord {
   let next = record;
+  if (record.placed !== null) next = { ...next, placed: placedAfter(record.placed, people, time) };
   if (people.mark && people.sender !== null && newerMark(record, time)) {
     next = { ...next, markedBy: people.sender, markedAt: time };
   }
   if (record.seenAt === null || time >= record.seenAt) {
+    next = { ...next, placed: next.placed ?? [] };
     next = {
       ...next,
-      assignee: people.assignee,
+      assignee: leadOf(people, next),
       author: people.author ?? next.author,
       seenAt: time,
     };
@@ -117,21 +172,27 @@ export function noteOwner(record: OwnerRecord, people: People, time: number): Ow
 
 export function ownerOf(record: OwnerRecord | null): Owner | null {
   if (!record) return null;
-  if (record.markedBy !== null) return { login: record.markedBy, source: "mark" };
-  if (record.assignee !== null) return { login: record.assignee, source: "assignee" };
-  if (record.author !== null) return { login: record.author, source: "author" };
-  return null;
+  const mark = { login: record.markedBy, source: "mark" } as const;
+  const assignee = { login: record.assignee, source: "assignee" } as const;
+  // 前の版は担当者を替えた出来事を読まなかったので、その行の担当者は、札を付けた人に替える前のことがある
+  const first = record.placed === null ? [mark, assignee] : [assignee, mark];
+  return (
+    [...first, { login: record.author, source: "author" } as const].find(
+      (o): o is Owner => o.login !== null,
+    ) ?? null
+  );
 }
 
-/** from: 外してよい担当者（札を付けた時の担当者と、その前に札を付けた人） */
-export type Handoff = { login: string; from: string[] };
-
-/** オーケストレーターが着手の札を書き始めた時刻と、その札の出来事の時刻の差の上限（GitHub の時刻は秒までで、時計もずれる） */
-const OWN_MARK_MS = 3 * 60_000;
+/** 担当者を替えてよいか。空か、人の担当者がみな仕組みの入れた人のときだけ（bot だけなら替えない） */
+export function replaceable(assignees: readonly string[], placed: OwnerRecord["placed"]): boolean {
+  const humans = humansOf(assignees);
+  if (humans.length === 0) return assignees.length === 0;
+  return humans.every((l) => isPlaced(placed, l));
+}
 
 /**
- * 担当者でない人が着手の札を付けたら、担当者をその人に替える頼みを返す。record は、この出来事を足す前の材料。
- * ownMarkAt: オーケストレーターが着手の札を書き始めた時刻。App のトークンを作れない間は人のアカウントで書くので、送り手の名前では
+ * 担当者でない人が実装の札を付けたら、担当者にするその人を返す。record は、この出来事を足す前の材料。
+ * ownMarkAt: オーケストレーターが実装の札を書き始めた時刻。App のトークンを作れない間は人のアカウントで書くので、送り手の名前では
  * 見分けられず、時刻の近い札をオーケストレーターが付けたものとして替えない（人の札を読み違えても、担当者が前のまま残るだけ）
  */
 export function handoffOf(
@@ -139,13 +200,10 @@ export function handoffOf(
   people: People,
   time: number,
   ownMarkAt: number | null,
-): Handoff | null {
+): string | null {
   const { sender, assignees } = people;
   if (!people.mark || sender === null || assignees === undefined) return null;
   if (!newerMark(record, time) || listed(assignees, sender)) return null;
-  if (ownMarkAt !== null && Math.abs(time - ownMarkAt) <= OWN_MARK_MS) return null;
-  // 続けて別の人が付けると、前の人への付け替えが終わる前の担当者が載って届くので、前の人も外してよい
-  const before = record.markedBy;
-  const from = before === null || listed(assignees, before) ? assignees : [...assignees, before];
-  return { login: sender, from: [...from] };
+  if (ownMarkAt !== null && Math.abs(time - ownMarkAt) <= OWN_WRITE_MS) return null;
+  return replaceable(assignees, record.placed) ? sender : null;
 }

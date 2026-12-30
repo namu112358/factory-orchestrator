@@ -10,7 +10,7 @@ import {
   type WorkingAssigneeRequest,
 } from "../github/core/working-assignee.ts";
 import { directorOf } from "../repository/scope.ts";
-import { addAssignee } from "./assign.ts";
+import { placeAssignee } from "./assign.ts";
 import type { GithubVerdict } from "./core/dispatch.ts";
 import type { Deps } from "./deps.ts";
 import { githubCall } from "./github-call.ts";
@@ -74,13 +74,17 @@ async function assign(env: Env, call: Call, author: string | null): Promise<Outc
   const working = await workers(env, call);
   if (!Array.isArray(working)) return working;
   const people = assigneeCandidates([...working, author, login(call.at.owner)]);
-  return (await assignFirst(call, people)) ?? handToHuman(call);
+  return (await assignFirst(env, call, people)) ?? handToHuman(call);
 }
 
 /** だれも担当者にできなければ null */
-async function assignFirst(call: Call, people: readonly string[]): Promise<Outcome | null> {
+async function assignFirst(
+  env: Env,
+  call: Call,
+  people: readonly string[],
+): Promise<Outcome | null> {
   for (const name of people) {
-    const stopped = await addAssignee(call.send, call.at, name);
+    const stopped = await placeAssignee(env, call.send, call.at, name);
     if (stopped === null) return settled("assigned");
     if (stopped.reason !== "not-assignable")
       return { verdict: stopped.verdict, reason: "write-failed" };
@@ -90,8 +94,7 @@ async function assignFirst(call: Call, people: readonly string[]): Promise<Outco
 
 /**
  * 対応した人。AI の回が持つ Issue では、ラベルを付けた人を見ない（App のトークンを作れない間は人のアカウントで書くので、
- * オーケストレーターが付けたラベルが、その人の付けたものに見える）。回の途中で別の人が着手の札を付けていれば、その人を先にする
- * （着手の札の付け替え（assign.ts）は、知らない担当者がいると書かないので、別の人を先に入れると付け替えが消える）
+ * オーケストレーターが付けたラベルが、その人の付けたものに見える）。回の途中で別の人が実装の札を付けていれば、その人を先にする
  */
 async function workers(env: Env, call: Call): Promise<(string | null)[] | Outcome> {
   const director = directorOf(env);

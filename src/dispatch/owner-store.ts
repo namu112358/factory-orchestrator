@@ -1,12 +1,14 @@
 import type { SqlExec } from "../d1/sql-meter.ts";
+import type { Delivery } from "../director/contract.ts";
 import {
   EMPTY_OWNER,
-  type Handoff,
   handoffOf,
+  loginKey,
   noteOwner,
   ownerOf as runOwnerOf,
   type OwnerRecord,
   type People,
+  type Placed,
 } from "../flow/core/person.ts";
 import type { Action } from "../flow/core/types.ts";
 
@@ -21,8 +23,14 @@ type AssignRecord = {
   shadow: false;
 };
 
-/** marker: 着手の札を最後に付けた人。runOwner: 今の回の持ち主（OwnerStore の runOwner） */
-export type IssueOwners = { marker: string | null; runOwner: string | null };
+/**
+ * marker: 実装の札を最後に付けた人。runOwner: 今の回の持ち主（OwnerStore の runOwner）。placed: 仕組みが担当者に入れた人の控え
+ */
+export type IssueOwners = {
+  marker: string | null;
+  runOwner: string | null;
+  placed: readonly Placed[];
+};
 
 /** オーケストレーターが渡すもの */
 type OwnerStoreHost = {
@@ -35,9 +43,10 @@ type OwnerStoreHost = {
 export function initOwnerTables(sql: SqlExec): void {
   sql.exec(`
       -- 回の持ち主の材料（Issue #125。core/person.ts）。Issue ごとに 1 行。
-      -- marked_by・marked_at: 着手の札（next:implement・refine）を最後に付けた人と、その出来事が GitHub で起きた時刻・
-      -- assignee: 担当者の 1 人め・author: Issue を作った人・seen_at: assignee・author を書いた出来事の時刻・
-      -- run_owner: 今の回を起動したときの持ち主（作業中の数を、人ごとに数えるのに使う）
+      -- marked_by・marked_at: 実装の札（next:implement）を最後に付けた人と、その出来事が GitHub で起きた時刻・
+      -- assignee: 担当者のうち人の 1 人め・author: Issue を作った人・seen_at: assignee・author を書いた出来事の時刻・
+      -- run_owner: 今の回を起動したときの持ち主（作業中の数を、人ごとに数えるのに使う）・
+      -- placed: 仕組みが担当者に入れた人と時刻の JSON の並び（NULL は、控える前の版が書いたきりの行）
       CREATE TABLE IF NOT EXISTS issue_owners (
         issue INTEGER PRIMARY KEY,
         marked_by TEXT,
@@ -45,9 +54,16 @@ export function initOwnerTables(sql: SqlExec): void {
         assignee TEXT,
         author TEXT,
         seen_at INTEGER,
-        run_owner TEXT
+        run_owner TEXT,
+        placed TEXT
       );
     `);
+}
+
+export function addOwnerColumns(
+  addColumn: (table: string, column: string, type: string) => void,
+): void {
+  addColumn("issue_owners", "placed", "TEXT");
 }
 
 /** 回の持ち主（表 issue_owners）。トランザクションは張らない（呼ぶ側のオーケストレーターの RPC の口が張る） */
@@ -71,6 +87,7 @@ export class OwnerStore {
         author: string | null;
         seen_at: number | null;
         run_owner: string | null;
+        placed: string | null;
       }>("SELECT * FROM issue_owners WHERE issue = ?", issue)
       .toArray()[0];
     if (!row) return null;
@@ -81,11 +98,18 @@ export class OwnerStore {
       author: row.author,
       seenAt: row.seen_at,
       runOwner: row.run_owner,
+      placed: row.placed === null ? null : (JSON.parse(row.placed) as Placed[]),
     };
   }
 
+  /** 出来事に載った人を覚える。担当者を付けた・外しただけの出来事は番の出来事にならないので、時刻は人の側にある */
+  noteDelivery({ issue, event, people }: Delivery, now: number, ownMarkAt: number | null): void {
+    const at = event?.at ?? people?.at;
+    if (people && at !== undefined) this.notePeople(issue, people, { at, now, ownMarkAt });
+  }
+
   /**
-   * Issue の出来事の人を、回の持ち主の材料に足す（src/flow/core/person.ts の noteOwner）。担当者でない人が着手の札を付けていれば、
+   * Issue の出来事の人を、回の持ち主の材料に足す（src/flow/core/person.ts の noteOwner）。担当者でない人が実装の札を付けていれば、
    * 担当者を替える頼みを積む（影のときは積まない）。at は GitHub で起きた時刻
    */
   notePeople(
@@ -97,11 +121,11 @@ export class OwnerStore {
     const record = known ?? EMPTY_OWNER;
     const next = noteOwner(record, people, at);
     this.sql.exec(
-      `INSERT INTO issue_owners (issue, marked_by, marked_at, assignee, author, seen_at, run_owner)
-       VALUES (?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO issue_owners (issue, marked_by, marked_at, assignee, author, seen_at, run_owner, placed)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (issue) DO UPDATE SET
          marked_by = excluded.marked_by, marked_at = excluded.marked_at, assignee = excluded.assignee,
-         author = excluded.author, seen_at = excluded.seen_at`,
+         author = excluded.author, seen_at = excluded.seen_at, placed = excluded.placed`,
       issue,
       next.markedBy,
       next.markedAt,
@@ -109,16 +133,17 @@ export class OwnerStore {
       next.author,
       next.seenAt,
       known?.runOwner ?? null,
+      next.placed === null ? null : JSON.stringify(next.placed),
     );
     const handoff = handoffOf(record, people, at, ownMarkAt);
     if (handoff !== null && !this.host.shadow()) this.enqueueHandoff(issue, handoff, now);
   }
 
-  private enqueueHandoff(issue: number, handoff: Handoff, now: number): void {
+  private enqueueHandoff(issue: number, login: string, now: number): void {
     this.host.enqueue({
       kind: "action",
       id: crypto.randomUUID(),
-      action: { type: "assign", issue, ...handoff },
+      action: { type: "assign", issue, login },
       reason: "marked",
       deliveryId: null,
       at: now,
@@ -128,10 +153,26 @@ export class OwnerStore {
   }
 
   of(issue: number): IssueOwners {
-    return { marker: this.loadOwner(issue)?.markedBy ?? null, runOwner: this.runOwner(issue) };
+    const record = this.loadOwner(issue);
+    return {
+      marker: record?.markedBy ?? null,
+      runOwner: this.runOwner(issue),
+      placed: record?.placed ?? [],
+    };
   }
 
-  /** 今の持ち主（札を付けた人 → 担当者 → 作った人。分からなければ null） */
+  /** 仕組みがこの人を担当者に入れると、書く前に控える。at が null なら、担当者にできなかったので控えを消す */
+  place(issue: number, login: string, at: number | null): void {
+    const others = this.of(issue).placed.filter((p) => loginKey(p.login) !== loginKey(login));
+    this.sql.exec(
+      `INSERT INTO issue_owners (issue, placed) VALUES (?, ?)
+       ON CONFLICT (issue) DO UPDATE SET placed = excluded.placed`,
+      issue,
+      JSON.stringify(at === null ? others : [...others, { login, at }]),
+    );
+  }
+
+  /** 今の持ち主（担当者 → 実装の札を付けた人 → 作った人。分からなければ null） */
   currentOwner(issue: number): string | null {
     return runOwnerOf(this.loadOwner(issue))?.login ?? null;
   }

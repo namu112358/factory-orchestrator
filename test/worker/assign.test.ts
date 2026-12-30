@@ -1,12 +1,12 @@
 /**
- * 担当者でない人が着手の札を付けたら、Issue の担当者をその人に替える。受け口からオーケストレーター・写しの受け手まで流す。
+ * 担当者でない人が実装の札を付けたら、Issue の担当者をその人に替える。受け口からオーケストレーター・写しの受け手まで流す。
  * ログイン名はすべて作り物。
  */
 import { runInDurableObject } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { sendActions } from "../../src/dispatch/dispatch.ts";
-import { clearRecords, Factory, MIN, type Mode } from "./support/factory.ts";
+import { clearRecords, Factory, MIN, type Mode, rows } from "./support/factory.ts";
 
 const ISSUE = 74201;
 const ASSIGNEES = `/repos/owner/repo/issues/${ISSUE}/assignees`;
@@ -20,7 +20,12 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-const event = (f: Factory, action: string, sender: string, label?: string) => ({
+const event = (
+  f: Factory,
+  action: string,
+  sender: string,
+  { label, assignee }: { label?: string; assignee?: string } = {},
+) => ({
   event: "issues",
   payload: {
     action,
@@ -32,6 +37,7 @@ const event = (f: Factory, action: string, sender: string, label?: string) => ({
       user: { login: "dev-z" },
     },
     ...(label === undefined ? {} : { label: { name: label } }),
+    ...(assignee === undefined ? {} : { assignee: { login: assignee } }),
     sender: { login: sender },
   },
 });
@@ -45,16 +51,29 @@ async function open(assignees: string[], mode: Mode = "live"): Promise<Factory> 
 
 async function mark(f: Factory, sender: string, label = "next:implement"): Promise<void> {
   f.github.addLabel(ISSUE, label);
-  await f.webhook(event(f, "labeled", sender, label));
+  await f.webhook(event(f, "labeled", sender, { label }));
 }
+
+/** 仕組みが担当者に入れた Issue */
+async function openPlaced(assignees: string[], mode: Mode = "live"): Promise<Factory> {
+  const f = await open(assignees, mode);
+  for (const name of assignees) await f.stub.placeAssignee(ISSUE, name, true);
+  return f;
+}
+
+/** 担当者を付けた・外した出来事だけを届ける */
+const changed = (f: Factory, action: "assigned" | "unassigned", who: string, sender: string) =>
+  f.webhook(event(f, action, sender, { assignee: who }));
+
+const runOwners = () => rows("SELECT run, owner FROM runs WHERE issue = ? ORDER BY run", ISSUE);
 
 const assigneesOf = (f: Factory) => f.github.issueAssignees.get(ISSUE);
 const assignWrites = (f: Factory) =>
   f.github.writes.filter((w) => w.path === ASSIGNEES).map((w) => w.method);
 
 describe("着手の札を付けた人に担当者を替える", () => {
-  it("担当者でない人が付けたら、前の担当者を外してその人にする。戻ってきた出来事では書かない", async () => {
-    const f = await open(["dev-d", "dev-e"]);
+  it("仕組みが入れた担当者は、外して付けた人にする。戻ってきた出来事では書かない", async () => {
+    const f = await openPlaced(["dev-d", "dev-e"]);
     await mark(f, "dev-a");
     await f.pump();
     expect(assigneesOf(f)).toEqual(["dev-a"]);
@@ -62,20 +81,93 @@ describe("着手の札を付けた人に担当者を替える", () => {
     // 頼みは D1 に残す文を持たないので、D1 に書けなかったことにしない
     expect(await f.stub.d1Status()).toMatchObject({ failing: false, pending: 0 });
 
-    await f.webhook(event(f, "assigned", "dev-token"));
-    await f.webhook(event(f, "unassigned", "dev-token"));
+    await changed(f, "assigned", "dev-a", "dev-token");
+    await changed(f, "unassigned", "dev-d", "dev-token");
     await f.settle();
     expect(assignWrites(f)).toHaveLength(2);
   });
 
-  it("担当者がいなければ、付けた人を担当者にする。整えの札でも同じ", async () => {
+  it("担当者がいなければ、付けた人を担当者にする。整えの札では入れない", async () => {
     const f = await open([]);
-    await mark(f, "dev-a", "next:refine");
+    await mark(f, "dev-b", "next:refine");
+    await f.pump();
+    expect(assignWrites(f)).toEqual([]);
+    await mark(f, "dev-a");
     await f.pump();
     expect(assigneesOf(f)).toEqual(["dev-a"]);
     expect(assignWrites(f)).toEqual(["POST"]);
   });
 
+  it("整えの札を付けただけでは、仕組みが入れた担当者も替えない", async () => {
+    const f = await openPlaced(["dev-d"]);
+    await mark(f, "dev-a", "next:refine");
+    await f.pump();
+    expect(assigneesOf(f)).toEqual(["dev-d"]);
+    expect(assignWrites(f)).toEqual([]);
+  });
+
+  it("人が入れた担当者がいれば、別の人が付けても替えず、その担当者の回で起動する", async () => {
+    const f = await open(["dev-d"]);
+    await mark(f, "dev-a");
+    await f.settle();
+    expect(assigneesOf(f)).toEqual(["dev-d"]);
+    expect(assignWrites(f)).toEqual([]);
+    expect(await runOwners()).toEqual([{ run: 1, owner: "dev-d" }]);
+  });
+
+  it("替わった後の起動は、付けた人の回で始まる", async () => {
+    const f = await openPlaced(["dev-z"]);
+    await mark(f, "dev-a");
+    await f.pump();
+    expect(assigneesOf(f)).toEqual(["dev-a"]);
+    // 付けた・外したの順が入れ替わって届いても、付けた人を持ち主にする
+    const both = event(f, "assigned", "dev-token", { assignee: "dev-a" });
+    both.payload.issue.assignees = [{ login: "dev-z" }, { login: "dev-a" }];
+    await changed(f, "unassigned", "dev-z", "dev-token");
+    await f.webhook(both);
+    await f.settle();
+    expect(await runOwners()).toEqual([{ run: 1, owner: "dev-a" }]);
+  });
+});
+
+describe("人が明示的に入れた担当者", () => {
+  it("担当者の出来事は台帳に覚えるだけで、見直しを始めない", async () => {
+    const f = await open(["dev-d"]);
+    expect((await changed(f, "assigned", "dev-d", "dev-x")).status).toBe(200);
+    expect(await f.stub.issueOwners(ISSUE)).toMatchObject({ runOwner: "dev-d" });
+    await f.settle();
+    expect(await f.planOf(ISSUE)).toBeUndefined();
+  });
+
+  it("仕組みが人のアカウントで入れた担当者は、明示的と読まない。人が外して入れ直すと、明示的になる", async () => {
+    const f = await openPlaced(["dev-d"]);
+    await changed(f, "assigned", "dev-d", "dev-token");
+    expect((await f.stub.issueOwners(ISSUE)).placed).toMatchObject([{ login: "dev-d" }]);
+
+    await f.advance(MIN);
+    f.github.issueAssignees.set(ISSUE, []);
+    await changed(f, "unassigned", "dev-d", "dev-x");
+    f.github.issueAssignees.set(ISSUE, ["dev-d"]);
+    await changed(f, "assigned", "dev-d", "dev-x");
+    await mark(f, "dev-a");
+    await f.settle();
+    expect(assigneesOf(f)).toEqual(["dev-d"]);
+    expect(assignWrites(f)).toEqual([]);
+    expect(await runOwners()).toEqual([{ run: 1, owner: "dev-d" }]);
+  });
+
+  it("頼んだ後に人が同じ担当者を入れ直していたら、書かない", async () => {
+    const f = await openPlaced(["dev-d"]);
+    await mark(f, "dev-a");
+    await f.advance(4 * MIN);
+    await changed(f, "assigned", "dev-d", "dev-x");
+    await f.pump();
+    expect(assigneesOf(f)).toEqual(["dev-d"]);
+    expect(assignWrites(f)).toEqual([]);
+  });
+});
+
+describe("担当者を替えない・書き直すとき", () => {
   it("担当者の人・bot が付けた札と、札でないラベルでは替えない", async () => {
     const f = await open(["dev-d", "dev-e"]);
     await mark(f, "dev-e");
@@ -86,18 +178,21 @@ describe("着手の札を付けた人に担当者を替える", () => {
     expect(assignWrites(f)).toEqual([]);
   });
 
-  it("担当者にできない人なら、前の担当者を残し、受け直さない", async () => {
-    const f = await open(["dev-d"]);
+  it("担当者にできない人なら、前の担当者を残し、受け直さない。回の持ち主も前の担当者にする", async () => {
+    const f = await openPlaced(["dev-d"]);
     f.github.unassignable.add("dev-a");
     await mark(f, "dev-a");
-    await f.pump();
+    await f.settle();
     expect(assigneesOf(f)).toEqual(["dev-d"]);
     expect(assignWrites(f)).toEqual(["POST"]);
     expect(f.statusQueue).toEqual([]);
+    expect(await runOwners()).toEqual([{ run: 1, owner: "dev-d" }]);
+    // できなかった人の控えは残さない
+    expect((await f.stub.issueOwners(ISSUE)).placed).toMatchObject([{ login: "dev-d" }]);
   });
 
   it("付けた後に外せなければ、受け直して外す", async () => {
-    const f = await open(["dev-d"]);
+    const f = await openPlaced(["dev-d"]);
     f.github.failUnassign = 1;
     await mark(f, "dev-a");
     await f.pump();
@@ -109,20 +204,20 @@ describe("着手の札を付けた人に担当者を替える", () => {
   });
 
   it("続けて別の人が付けたら、後の人にする", async () => {
-    const f = await open(["dev-d"]);
+    const f = await openPlaced(["dev-d"]);
     await mark(f, "dev-a");
-    await mark(f, "dev-b", "next:refine");
+    await mark(f, "dev-b");
     await f.pump();
     expect(assigneesOf(f)).toEqual(["dev-b"]);
   });
 
   it("書き終える前に元の担当者が札を付け直したら、元の担当者のままにする", async () => {
-    const f = await open(["dev-d"]);
+    const f = await openPlaced(["dev-d"]);
     f.github.failAssignees = 1;
     await mark(f, "dev-a");
     await f.pump();
     expect(await f.stub.issueOwners(ISSUE)).toMatchObject({ marker: "dev-a" });
-    await mark(f, "dev-d", "next:refine");
+    await mark(f, "dev-d");
     expect(await f.stub.issueOwners(ISSUE)).toMatchObject({ marker: "dev-d" });
     await f.advance(MIN);
     await f.pump();
@@ -131,7 +226,7 @@ describe("着手の札を付けた人に担当者を替える", () => {
   });
 
   it("書く前に人が担当者を替えていたら、書かない", async () => {
-    const f = await open(["dev-d"]);
+    const f = await openPlaced(["dev-d"]);
     await mark(f, "dev-a");
     f.github.issueAssignees.set(ISSUE, ["dev-x"]);
     await f.pump();
@@ -140,12 +235,12 @@ describe("着手の札を付けた人に担当者を替える", () => {
 
   it("shadow・stop のときは書かない。動かしている間に積んだ頼みも、書く前に捨てる", async () => {
     for (const mode of ["shadow", "paused"] as const) {
-      const f = await open(["dev-d"], mode);
+      const f = await openPlaced(["dev-d"], mode);
       await mark(f, "dev-a");
       expect(f.statusQueue).toEqual([]);
 
       f.mode = "live";
-      await mark(f, "dev-a", "next:refine");
+      await mark(f, "dev-a");
       expect(f.statusQueue).toHaveLength(1);
       f.mode = mode;
       await f.pump();
@@ -154,7 +249,7 @@ describe("着手の札を付けた人に担当者を替える", () => {
   });
 
   it("オーケストレーターが人のアカウントで付けた札では替えない。後で人が付け直した札では替える", async () => {
-    const f = await open(["dev-d"]);
+    const f = await openPlaced(["dev-d"]);
     await runInDurableObject(f.stub, (_i, state) => {
       state.storage.sql.exec("INSERT INTO labels (issue, seq) VALUES (?, 1)", ISSUE);
     });
@@ -178,10 +273,8 @@ describe("着手の札を付けた人に担当者を替える", () => {
         return Promise.resolve();
       },
     };
-    const action = { type: "assign", issue: ISSUE, login: "dev-a", from: ["dev-d"] } as const;
-    await sendActions({ GITHUB_SYNC_QUEUE: queue } as unknown as Env, [
-      { ...action, from: [...action.from] },
-    ]);
-    expect(sent).toEqual([{ kind: "assign", issue: ISSUE, login: "dev-a", from: ["dev-d"] }]);
+    const action = { type: "assign", issue: ISSUE, login: "dev-a" } as const;
+    await sendActions({ GITHUB_SYNC_QUEUE: queue } as unknown as Env, [action]);
+    expect(sent).toEqual([{ kind: "assign", issue: ISSUE, login: "dev-a" }]);
   });
 });

@@ -1,7 +1,7 @@
 import { isShadow } from "../director/contract.ts";
 import { loginKey } from "../flow/core/person.ts";
 import { directorOf } from "../repository/scope.ts";
-import { type AssignRequest, assignStep } from "./core/assign.ts";
+import { type AssignRequest, type AssignStep, assignStep } from "./core/assign.ts";
 import { DEFAULT_RETRY_AFTER_SECONDS, type GithubVerdict, writeResult } from "./core/dispatch.ts";
 import { assigned } from "./core/pull-people.ts";
 import type { Deps } from "./deps.ts";
@@ -27,7 +27,7 @@ const answered = (verdict: GithubVerdict): Outcome => ({
 });
 
 /**
- * 着手の札を付けた人を、Issue の担当者にする頼みの受け手。影のときは書かずに捨てる。担当者にできない人なら、前の担当者を残して終える。
+ * 実装の札を付けた人を、Issue の担当者にする頼みの受け手。影のときは書かずに捨てる。担当者にできない人なら、前の担当者を残して終える。
  * 結果はログに残す（D1 の github_writes の kind は CHECK で label・ready に限られる）
  */
 export async function handleAssign(
@@ -43,9 +43,7 @@ export async function handleAssign(
   }
   let outcome: Outcome;
   try {
-    outcome = (await superseded(env, request))
-      ? settled("stale")
-      : await assign(env, request, message.attempts, d);
+    outcome = await assign(env, request, message.attempts, d);
   } catch (error) {
     console.error("Issue の担当者を替えられませんでした", error);
     outcome = answered({ kind: "retry", delaySeconds: DEFAULT_RETRY_AFTER_SECONDS });
@@ -67,9 +65,10 @@ export async function handleAssign(
 }
 
 /** 受け直しの間に別の人が札を付けていれば、古い頼みで上書きしない */
-async function superseded(env: Env, request: AssignRequest): Promise<boolean> {
-  const { marker } = await directorOf(env).issueOwners(request.issue);
-  return marker === null || loginKey(marker) !== loginKey(request.login);
+async function stepFor(env: Env, request: AssignRequest, issue: unknown): Promise<AssignStep> {
+  const { marker, placed } = await directorOf(env).issueOwners(request.issue);
+  const current = marker !== null && loginKey(marker) === loginKey(request.login);
+  return current ? assignStep(request, issue, placed) : { kind: "stale" };
 }
 
 async function assign(
@@ -90,10 +89,10 @@ async function assign(
     c.request("GET /repos/{owner}/{repo}/issues/{issue_number}", issue),
   );
   if (found.verdict.kind !== "ok") return answered(found.verdict);
-  const step = assignStep(request, found.body);
+  const step = await stepFor(env, request, found.body);
   if (step.kind !== "go") return settled(step.kind);
   // 付いたと確かめてから外す（担当者にできない人のときに、担当者のいない Issue にしない）
-  const stopped = step.add ? await addAssignee(call, issue, request.login) : null;
+  const stopped = step.add ? await placeAssignee(env, call, issue, request.login) : null;
   return stopped ?? remove(call, issue, step.remove);
 }
 
@@ -102,6 +101,24 @@ type Call = (
   send: (client: Client) => ReturnType<Client["request"]>,
 ) => ReturnType<typeof githubCall>;
 type Issue = { owner: string; repo: string; issue_number: number };
+
+/**
+ * Issue の担当者に入れ、人が入れたものと読まれないように控える。Webhook は書き込みの答えより先に届きうるので、書く前に控える。
+ * 答えは addAssignee と同じ
+ */
+export async function placeAssignee(
+  env: Env,
+  call: Call,
+  issue: Issue,
+  login: string,
+): Promise<Outcome | null> {
+  const director = directorOf(env);
+  await director.placeAssignee(issue.issue_number, login, true);
+  const stopped = await addAssignee(call, issue, login);
+  if (stopped?.reason === "not-assignable")
+    await director.placeAssignee(issue.issue_number, login, false);
+  return stopped;
+}
 
 /** 付いたら null。付かなければ、そのときの結果 */
 export async function addAssignee(
