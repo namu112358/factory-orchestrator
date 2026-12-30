@@ -9,6 +9,7 @@ import { changeClaudeKeys, removeClaudeKey, showClaudeKey } from "./claude-key-a
 import { accessConfig } from "./core/access.ts";
 import { readAppClients } from "./core/app-clients.ts";
 import { accountName } from "./core/manifest.ts";
+import { isAdmin } from "./core/ports-input.ts";
 import { authorizeUrl, type LoginEnv, type Person, whoIs } from "./github-login.ts";
 import { changeLabelInstructions, listLabelInstructions } from "./label-instructions-api.ts";
 import { tryLabels } from "./label-trial-api.ts";
@@ -399,18 +400,30 @@ function refuseWrite(request: Request, methods: Handlers["methods"]): ApiAnswer 
   return null;
 }
 
+/** コラボレーターに任せる書き込み。道を足したときに黙って広がらないよう、許すものを並べる */
+const COLLABORATOR_WRITES = new Set(["ports", "own-limits"]);
+
+async function refuseCollaborator(env: ConsoleEnv, at: At, name: string) {
+  if (COLLABORATOR_WRITES.has(name) || isAdmin(env.CONSOLE_ADMINS, at.who.login)) return null;
+  if (!(await collaboratingIn(env, at.who.view)).includes(at.account)) return null;
+  const error =
+    "個人のアカウントのコラボレーターが変えられるのは、自分の起動用 API と、自分の「同時に進める Issue の数」だけです";
+  return { status: 403, body: { error } };
+}
+
 async function resource(
   request: Request,
   env: ConsoleEnv,
-  to: { at: At; handlers: Handlers },
+  to: { at: At; name: string; handlers: Handlers },
   d: Deps,
 ): Promise<ApiAnswer> {
-  const { at, handlers } = to;
+  const { at, name, handlers } = to;
   if (!at.who.accounts.includes(at.account)) {
     return { status: 403, body: { error: "入れないアカウントです" } };
   }
   if (request.method === "GET") return handlers.list(env, at, d.now());
-  const refused = refuseWrite(request, handlers.methods);
+  const refused =
+    refuseWrite(request, handlers.methods) ?? (await refuseCollaborator(env, at, name));
   if (refused !== null) return refused;
   return handlers.write(request, env, at, {
     body: await readBody(request),
@@ -469,7 +482,8 @@ async function api(request: Request, env: ConsoleEnv, who: Session, d: Deps): Pr
   // constructor など、Object.prototype の名前を受け手として引かない
   const handlers = Object.hasOwn(RESOURCES, name) ? RESOURCES[name] : undefined;
   if (m === null || handlers === undefined) return json(404, { error: "道がありません" });
-  const answer = await resource(request, env, { at: { who, account: m[1] ?? "" }, handlers }, d);
+  const at = { who, account: m[1] ?? "" };
+  const answer = await resource(request, env, { at, name, handlers }, d);
   return json(answer.status, answer.body);
 }
 

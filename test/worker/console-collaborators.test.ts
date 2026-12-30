@@ -114,6 +114,11 @@ describe("コラボレーターができること", () => {
       ["PUT", "/api/accounts/acme/instructions", { repository, base: 0, instructions: "重く見る" }],
       ["PUT", "/api/accounts/acme/claude", {}],
       ["PUT", "/api/accounts/acme/ask-routine", {}],
+      ["POST", "/api/accounts/acme/trials", { repository }],
+      ["PUT", "/api/accounts/acme/slack-channels", { repository, channel: "C0TEST" }],
+      ["PUT", "/api/accounts/acme/slack-users", { login: "helper", slack_id: "U0TEST" }],
+      ["POST", "/api/accounts/acme/slack-tests", { login: "helper" }],
+      ["POST", "/api/accounts/acme/rests", { repository, account: "main" }],
       ["DELETE", "/api/accounts/acme/slack", {}],
       ["DELETE", "/api/accounts/acme/axiom", {}],
       ["DELETE", PORTS, { repository, kind: "", slot: 0, login: "acme" }],
@@ -122,6 +127,13 @@ describe("コラボレーターができること", () => {
     for (const [method, path, body] of refused) {
       expect((await send(helper, method, path, body)).status, `${method} ${path}`).toBe(403);
     }
+  });
+
+  it("CONSOLE_ADMINS の人は、コラボレーターとして入っても、見えるリポジトリの設定を変えられる", async () => {
+    const using = consoleEnv({ CONSOLE_ADMINS: "helper" });
+    const boss = { ...(await signIn("code-helper")), env: using };
+    const body = { repository: "acme/app", mode: "paused" };
+    expect((await send(boss, "PUT", "/api/accounts/acme/repositories", body)).status).toBe(200);
   });
 
   it("リポジトリを足す GitHub の画面は、コラボレーターのアカウントの分を返さない（本体の Worker の様子があっても）", async () => {
