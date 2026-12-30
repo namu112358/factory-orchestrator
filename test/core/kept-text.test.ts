@@ -111,8 +111,11 @@ describe("名前の無い文の、伏せる値", () => {
   });
 
   it("頭の形を途中に含むだけの、ふつうの語は伏せない", () => {
-    const text = "risk-management と mark_settled と surveyJson を直す";
-    assert.deepEqual(keep(text), { text });
+    for (const text of [
+      "risk-management と mark_settled と surveyJson を直す",
+      "task-runner と risk-assessment と surveyJson：直す（再確認）…",
+    ])
+      assert.deepEqual(keep(text), { text });
   });
 
   it("伏せるものが無ければ、全角の記号と見えない文字を替えない", () => {
