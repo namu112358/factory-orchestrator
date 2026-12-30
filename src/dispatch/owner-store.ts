@@ -12,6 +12,8 @@ import {
 import { HandoffStore, type HandoffStoreHost } from "./handoff-store.ts";
 import { loadOwner } from "./owner-row.ts";
 
+export type { AssignResult } from "./handoff-store.ts";
+
 /**
  * marker: 実装の札を最後に付けた人。runOwner: 今の回の持ち主（OwnerStore の runOwner）。placed: 仕組みが担当者に入れた人の控え
  */

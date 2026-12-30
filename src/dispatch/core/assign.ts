@@ -4,10 +4,10 @@ import {
   listed,
   login,
   loginKey,
+  noteOwner,
   type OwnerRecord,
   ownerOf,
   type Placed,
-  placedNow,
   replaceable,
 } from "../../flow/core/person.ts";
 import { nonEmptyText, positiveInt, record } from "../../flow/core/schema.ts";
@@ -35,7 +35,8 @@ export function isAssignRequest(x: unknown): x is AssignRequest {
   return v.is(AssignRequestSchema, x);
 }
 
-const issueShape = record({ state: text, assignees: rows(nested({ login: text })) });
+const assigneesShape = record({ assignees: rows(nested({ login: text })) });
+const stateShape = record({ state: text });
 
 /** stale: 閉じた Issue・人が担当者を明示的に入れた Issue・担当者が bot だけの Issue・読めない答え */
 export type AssignStep =
@@ -60,10 +61,14 @@ export function assignStep(
 }
 
 /** 閉じた Issue・読めない答えなら null */
-function openAssignees(issue: unknown): string[] | null {
-  const r = read(issueShape, issue);
-  if (r?.state !== "open") return null;
-  return r.assignees.flatMap((a) => (a?.login ? [a.login] : []));
+const openAssignees = (issue: unknown): string[] | null =>
+  read(stateShape, issue)?.state === "open" ? assigneesIn(issue) : null;
+
+/** Issue を読んだ・担当者を書いた答えの担当者（bot も）。担当者の欄の無い答えなら null */
+export function assigneesIn(issue: unknown): string[] | null {
+  if (typeof issue !== "object" || issue === null || !("assignees" in issue)) return null;
+  const found = read(assigneesShape, issue);
+  return found === null ? null : found.assignees.flatMap((a) => (a?.login ? [a.login] : []));
 }
 
 /** 担当者にする人と、頼んだ時刻 */
@@ -87,13 +92,32 @@ export function handoffUntil(
   return loginKey(owner) === loginKey(handoff.login) || until <= now ? null : until;
 }
 
+/** GitHub の答えにあった担当者と、その答えを頼んだ時刻 */
+export type LiveAssignees = { assignees: readonly string[]; at: number };
+
 /**
- * 付け替えを書き終えた後の材料。書き込みの出来事はこれより後に届くことがあるので、待たずに担当者を替える。書いた後の出来事を
- * もう読んでいれば、そちらが新しいので替えない
+ * 頼みを終えたときに担当者に入っていない人の控えを、外れたものにする。login があれば、その人だけ（並んで流れる後の頼みが、書く前に
+ * 控えた人を消さない）。すぐに消さないのは、書き込みの出来事が、順が入れ替わって後から届くため（Placed の goneAt）
  */
-export function handedOver(owners: OwnerRecord, name: string): OwnerRecord {
-  const written = placedNow(owners.placed).find((p) => loginKey(p.login) === loginKey(name));
-  if (written === undefined || (owners.seenAt ?? 0) > written.at) return owners;
-  // GitHub の時刻は秒までなので、書いたのと同じ秒の出来事を古いものとして捨てないように、秒に落とす
-  return { ...owners, assignee: name, seenAt: written.at - (written.at % 1000) };
-}
+export const gone = (
+  placed: OwnerRecord["placed"],
+  only: string | null,
+  { assignees, at }: LiveAssignees,
+): OwnerRecord["placed"] =>
+  placed?.map((p) => {
+    const asked = only === null || loginKey(p.login) === loginKey(only);
+    const out = asked && p.goneAt === undefined && !listed(assignees, p.login);
+    return out ? { ...p, goneAt: at } : p;
+  }) ?? null;
+
+/**
+ * 受け手が最後に読んだ担当者を足した材料。人が替えた・自分が書いた出来事は、書き終えた知らせより後に届くことがあるので、待たずに
+ * 合わせる。それより新しい出来事をもう読んでいれば替えない
+ */
+export const withLive = (owners: OwnerRecord, { assignees, at }: LiveAssignees): OwnerRecord =>
+  noteOwner(
+    owners,
+    { sender: null, assignee: null, author: null, mark: false, assignees },
+    // GitHub の時刻は秒までなので、頼んだのと同じ秒の出来事を古いものとして捨てないように、秒に落とす
+    at - (at % 1000),
+  );

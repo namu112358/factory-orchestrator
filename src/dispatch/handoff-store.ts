@@ -1,7 +1,7 @@
 import type { SqlExec } from "../d1/sql-meter.ts";
-import { loginKey, placedNow } from "../flow/core/person.ts";
+import { loginKey, type Placed, placedNow } from "../flow/core/person.ts";
 import type { Action } from "../flow/core/types.ts";
-import { handedOver, type Handoff, handoffUntil } from "./core/assign.ts";
+import { gone, type Handoff, handoffUntil, type LiveAssignees, withLive } from "./core/assign.ts";
 import { loadOwner } from "./owner-row.ts";
 
 type AssignRecord = {
@@ -15,6 +15,14 @@ type AssignRecord = {
   shadow: false;
 };
 
+/**
+ * 担当者を書く受け手が、頼みを終えた結果。login: 付け替えの頼みの、担当者にする人（空の担当者を埋める頼みなら null）。
+ * live: 最後に読んだ担当者（何も読めなければ null）
+ */
+export type AssignResult =
+  | { login: string; live: LiveAssignees | null }
+  | { login: null; live: LiveAssignees };
+
 /** オーケストレーターが渡すもの */
 export type HandoffStoreHost = {
   /** オーケストレーターの数える包み */
@@ -24,6 +32,9 @@ export type HandoffStoreHost = {
   /** その Issue を、すぐに見直させる */
   review(issue: number, now: number): void;
 };
+
+const jsonOf = (placed: readonly Placed[] | null): string | null =>
+  placed === null ? null : JSON.stringify(placed);
 
 /** 仕組みが書く担当者の控えと、付け替えの頼み（表 issue_owners の placed・handoff）。トランザクションは張らない */
 export class HandoffStore {
@@ -61,31 +72,41 @@ export class HandoffStore {
   }
 
   /**
-   * 受け手が、頼みを書き終えたか、あきらめた。待たせていた起動を見直させる（書き込みの出来事が先に届いて、もう待たなくてよく
-   * なっていても、その出来事では見直さないため）。後の頼みに替わっていれば、何もしない
+   * 受け手が、頼みを書き終えたか、あきらめた。入らなかった人の控えを消し、待たせていた起動を見直させる（書き込みの出来事が先に
+   * 届いて、もう待たなくてよくなっていても、その出来事では見直さないため）。後の頼みに替わっていれば、見直させない
    */
-  settle(issue: number, result: { login: string; assigned: boolean }, now: number): void {
+  settle(issue: number, { login, live }: AssignResult, now: number): void {
     const row = loadOwner(this.host.sql, issue);
-    if (!row?.handoff || loginKey(row.handoff.login) !== loginKey(result.login)) return;
-    const { assignee, seenAt } = result.assigned ? handedOver(row, result.login) : row;
+    if (row === null) return;
+    const kept = { ...row, placed: gone(row.placed, login, live ?? { assignees: [], at: now }) };
+    if (login === null || !row.handoff || loginKey(row.handoff.login) !== loginKey(login)) {
+      this.write(issue, kept.placed);
+      return;
+    }
+    const { assignee, seenAt, placed } = live === null ? kept : withLive(kept, live);
     this.host.sql.exec(
-      "UPDATE issue_owners SET handoff = NULL, assignee = ?, seen_at = ? WHERE issue = ?",
+      "UPDATE issue_owners SET handoff = NULL, assignee = ?, seen_at = ?, placed = ? WHERE issue = ?",
       assignee,
       seenAt,
+      jsonOf(placed),
       issue,
     );
     this.host.review(issue, now);
   }
 
-  /** 仕組みがこの人を担当者に入れると、書く前に控える。at が null なら、担当者にできなかったので控えを消す */
-  place(issue: number, login: string, at: number | null): void {
+  /** 仕組みがこの人を担当者に入れると、書く前に控える */
+  place(issue: number, login: string, at: number): void {
     const placed = placedNow(loadOwner(this.host.sql, issue)?.placed ?? null);
     const others = placed.filter((p) => loginKey(p.login) !== loginKey(login));
+    this.write(issue, [...others, { login, at }]);
+  }
+
+  private write(issue: number, placed: readonly Placed[] | null): void {
     this.host.sql.exec(
       `INSERT INTO issue_owners (issue, placed) VALUES (?, ?)
        ON CONFLICT (issue) DO UPDATE SET placed = excluded.placed`,
       issue,
-      JSON.stringify(at === null ? others : [...others, { login, at }]),
+      jsonOf(placed),
     );
   }
 }

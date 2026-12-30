@@ -1,20 +1,23 @@
-import { isShadow } from "../director/contract.ts";
 import { loginKey } from "../flow/core/person.ts";
+import type { GithubClient } from "../github/client.ts";
 import { directorOf } from "../repository/scope.ts";
-import { type AssignRequest, type AssignStep, assignStep } from "./core/assign.ts";
-import { DEFAULT_RETRY_AFTER_SECONDS, type GithubVerdict, writeResult } from "./core/dispatch.ts";
+import {
+  assigneesIn,
+  type AssignRequest,
+  type AssignStep,
+  assignStep,
+  type LiveAssignees,
+} from "./core/assign.ts";
+import type { GithubVerdict } from "./core/dispatch.ts";
 import { assigned } from "./core/pull-people.ts";
 import type { Deps } from "./deps.ts";
-import { githubCall, writeClient, writeTokenFor } from "./github-call.ts";
-import { REPOSITORY } from "./write.ts";
+import { githubCall } from "./github-call.ts";
+import { settleLiveWrite, writeTarget } from "./issue-write.ts";
 
-type Outcome = {
-  verdict: GithubVerdict;
-  detail: "written" | "unchanged" | "stale";
-  reason: "not-assignable" | null;
-};
+type Detail = "written" | "unchanged" | "stale";
+type Outcome = { verdict: GithubVerdict; detail: Detail; reason: Detail | "not-assignable" };
 
-const settled = (detail: Outcome["detail"], reason: Outcome["reason"] = null): Outcome => ({
+const settled = (detail: Detail, reason: Outcome["reason"] = detail): Outcome => ({
   verdict: { kind: "ok" },
   detail,
   reason,
@@ -23,12 +26,15 @@ const settled = (detail: Outcome["detail"], reason: Outcome["reason"] = null): O
 const answered = (verdict: GithubVerdict): Outcome => ({
   verdict,
   detail: "written",
-  reason: null,
+  reason: "written",
 });
+
+/** 1 回の受け取り。live: この回で最後に読めた担当者（書く途中で例外になっても残るように、外に置く） */
+export type Turn = { attempts: number; live: LiveAssignees | null };
 
 /**
  * 実装の札を付けた人を、Issue の担当者にする頼みの受け手。影のときは書かずに捨てる。担当者にできない人なら、前の担当者を残して終える。
- * 結果はログに残す（D1 の github_writes の kind は CHECK で label・ready に限られる）
+ * 終えたら、待たせている起動を進める。最後まで知らせられなくても、オーケストレーターは期限が来れば始める
  */
 export async function handleAssign(
   message: Message<unknown>,
@@ -36,44 +42,15 @@ export async function handleAssign(
   env: Env,
   d: Deps,
 ): Promise<void> {
-  if (isShadow(env.DIRECTOR_MODE)) {
-    console.warn("影なので、Issue の担当者を替えずに捨てます", request);
-    message.ack();
-    return;
-  }
-  let outcome: Outcome;
-  try {
-    outcome = await assign(env, request, message.attempts, d);
-  } catch (error) {
-    console.error("Issue の担当者を替えられませんでした", error);
-    outcome = answered({ kind: "retry", delaySeconds: DEFAULT_RETRY_AFTER_SECONDS });
-  }
-  const { verdict, detail, reason } = outcome;
-  const result = writeResult(verdict, detail, message.attempts);
-  console.log("Issue の担当者を替える頼み", {
-    ...request,
-    result,
-    reason,
-    attempts: message.attempts,
-  });
-  if (result === "retry" && verdict.kind === "retry") {
-    message.retry({ delaySeconds: verdict.delaySeconds });
-    return;
-  }
-  if (result === "gave-up") console.error("Issue の担当者を替えるのをあきらめました", message.id);
-  await tellSettled(env, request, outcome);
-  message.ack();
-}
-
-/** 待たせている起動を進める。知らせられなくても、オーケストレーターは期限が来れば始める */
-async function tellSettled(env: Env, { issue, login }: AssignRequest, o: Outcome): Promise<void> {
-  const done = o.verdict.kind === "ok" && o.detail !== "stale" && o.reason === null;
-  try {
-    const director = directorOf(env);
-    await director.assignSettled(issue, { login, assigned: done });
-  } catch (error) {
-    console.error("担当者を替え終えたことを、オーケストレーターに知らせられませんでした", error);
-  }
+  const { issue, login } = request;
+  const turn: Turn = { attempts: message.attempts, live: null };
+  const ended = () => directorOf(env).assignSettled(issue, { login, live: turn.live });
+  await settleLiveWrite(
+    message,
+    env,
+    { name: "Issue の担当者を替える", about: { issue, login }, ended },
+    () => assign(env, request, turn, d),
+  );
 }
 
 /** 受け直しの間に別の人が札を付けていれば、古い頼みで上書きしない */
@@ -83,20 +60,11 @@ async function stepFor(env: Env, request: AssignRequest, issue: unknown): Promis
   return current ? assignStep(request, issue, placed) : { kind: "stale" };
 }
 
-async function assign(
-  env: Env,
-  request: AssignRequest,
-  attempts: number,
-  d: Deps,
-): Promise<Outcome> {
-  const token = await writeTokenFor(env, d, "issue");
-  if (!token || !REPOSITORY.test(env.GITHUB_REPOSITORY ?? "")) {
-    console.error("GitHub の書き込みのトークンかリポジトリの名前が置かれていません");
-    return answered({ kind: "fatal" });
-  }
-  const { client, repo } = writeClient(env, token, d);
-  const issue = { ...repo, issue_number: request.issue };
-  const call: Call = (send) => githubCall(d, () => send(client), attempts);
+async function assign(env: Env, request: AssignRequest, turn: Turn, d: Deps): Promise<Outcome> {
+  const target = await writeTarget(env, d, "issue");
+  if (target === null) return answered({ kind: "fatal" });
+  const issue = { ...target.repo, issue_number: request.issue };
+  const call = watchedCall(d, target.client, turn);
   const found = await call((c) =>
     c.request("GET /repos/{owner}/{repo}/issues/{issue_number}", issue),
   );
@@ -108,15 +76,26 @@ async function assign(
   return stopped ?? remove(call, issue, step.remove);
 }
 
-type Client = ReturnType<typeof writeClient>["client"];
-type Call = (
-  send: (client: Client) => ReturnType<Client["request"]>,
+export type Call = (
+  send: (client: GithubClient) => ReturnType<GithubClient["request"]>,
+  removing?: boolean,
 ) => ReturnType<typeof githubCall>;
 type Issue = { owner: string; repo: string; issue_number: number };
 
+/** 答えに担当者があれば、turn に控える呼び出し */
+export function watchedCall(d: Deps, client: GithubClient, turn: Turn): Call {
+  return async (send, removing) => {
+    const at = d.now();
+    const answer = await githubCall(d, () => send(client), turn.attempts, removing);
+    const assignees = assigneesIn(answer.body);
+    if (assignees !== null) turn.live = { assignees, at };
+    return answer;
+  };
+}
+
 /**
  * Issue の担当者に入れ、人が入れたものと読まれないように控える。Webhook は書き込みの答えより先に届きうるので、書く前に控える。
- * 答えは addAssignee と同じ
+ * 書けたかは答えを失うと分からないので、入らなかった人の控えは、頼みを終えるとき（assignSettled）に消す。答えは addAssignee と同じ
  */
 export async function placeAssignee(
   env: Env,
@@ -124,12 +103,8 @@ export async function placeAssignee(
   issue: Issue,
   login: string,
 ): Promise<Outcome | null> {
-  const director = directorOf(env);
-  await director.placeAssignee(issue.issue_number, login, true);
-  const stopped = await addAssignee(call, issue, login);
-  if (stopped !== null && stopped.verdict.kind !== "retry")
-    await director.placeAssignee(issue.issue_number, login, false);
-  return stopped;
+  await directorOf(env).placeAssignee(issue.issue_number, login);
+  return addAssignee(call, issue, login);
 }
 
 /** 付いたら null。付かなければ、そのときの結果 */

@@ -222,6 +222,8 @@ export class Factory {
   queueDown = false;
   /** 受け口・Cron からオーケストレーターに届かない（オーケストレーターの呼び出しが例外を投げる） */
   directorDown = false;
+  /** 置いた回数だけ、担当者を書き終えた知らせ（assignSettled）がオーケストレーターに届かない */
+  failAssignSettled = 0;
   /** 受け口・Cron から D1 に書けない（書く文が例外を投げる。読むのは通る） */
   workerDbDown = false;
   /** D1 に書けないときの誤りの文（既定は、1 日の書き込みの上限） */
@@ -323,6 +325,10 @@ export class Factory {
     const stub = this.stub;
     const watched = new Proxy(stub, {
       get: (target, key) => {
+        if (key === "assignSettled" && this.failAssignSettled > 0) {
+          this.failAssignSettled--;
+          return () => Promise.reject(new Error("オーケストレーターに届かない（試験）"));
+        }
         if (key === "receive") {
           return async (delivery: Delivery) => {
             const result = await target.receive(delivery);

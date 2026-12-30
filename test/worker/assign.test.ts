@@ -5,6 +5,7 @@
 import { runInDurableObject } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { GITHUB_SYNC_MAX_ATTEMPTS } from "../../src/dispatch/core/dispatch.ts";
 import { sendActions } from "../../src/dispatch/dispatch.ts";
 import { clearRecords, Factory, MIN, type Mode, rows } from "./support/factory.ts";
 
@@ -57,7 +58,7 @@ async function mark(f: Factory, sender: string, label = "next:implement"): Promi
 /** 仕組みが担当者に入れた Issue */
 async function openPlaced(assignees: string[], mode: Mode = "live"): Promise<Factory> {
   const f = await open(assignees, mode);
-  for (const name of assignees) await f.stub.placeAssignee(ISSUE, name, true);
+  for (const name of assignees) await f.stub.placeAssignee(ISSUE, name);
   return f;
 }
 
@@ -72,6 +73,13 @@ const runOwners = () => rows("SELECT run, owner FROM runs WHERE issue = ? ORDER 
 const assigneesOf = (f: Factory) => f.github.issueAssignees.get(ISSUE);
 const assignWrites = (f: Factory) =>
   f.github.writes.filter((w) => w.path === ASSIGNEES).map((w) => w.method);
+
+/** 担当者を書かず、その担当者の回で起動した */
+async function keptAs(f: Factory, owner: string): Promise<void> {
+  expect(assigneesOf(f)).toEqual([owner]);
+  expect(assignWrites(f)).toEqual([]);
+  expect(await runOwners()).toEqual([{ run: 1, owner }]);
+}
 
 describe("着手の札を付けた人に担当者を替える", () => {
   it("仕組みが入れた担当者は、外して付けた人にする。戻ってきた出来事では書かない", async () => {
@@ -112,9 +120,7 @@ describe("着手の札を付けた人に担当者を替える", () => {
     const f = await open(["dev-d"]);
     await mark(f, "dev-a");
     await f.settle();
-    expect(assigneesOf(f)).toEqual(["dev-d"]);
-    expect(assignWrites(f)).toEqual([]);
-    expect(await runOwners()).toEqual([{ run: 1, owner: "dev-d" }]);
+    await keptAs(f, "dev-d");
   });
 
   it("替わった後の起動は、付けた人の回で始まる", async () => {
@@ -154,7 +160,7 @@ describe("付け替えの書き込みを待つ", () => {
   it("書き込みの出来事が、書き終えた知らせより先に届いても、期限を待たずに始まる", async () => {
     const f = await reviewedFirst();
     f.github.issueAssignees.set(ISSUE, ["dev-z", "dev-a"]);
-    await f.stub.placeAssignee(ISSUE, "dev-a", true);
+    await f.stub.placeAssignee(ISSUE, "dev-a");
     await changed(f, { action: "assigned", who: "dev-a", by: "dev-token" });
     await f.settle(5);
     expect(await runOwners()).toEqual([{ run: 1, owner: "dev-a" }]);
@@ -170,12 +176,25 @@ describe("付け替えの書き込みを待つ", () => {
   it("前の人の頼みが終わっても、後の人への付け替えは待ち続ける", async () => {
     const f = await reviewedFirst();
     await mark(f, "dev-b");
-    await f.stub.assignSettled(ISSUE, { login: "dev-a", assigned: false });
+    await f.stub.assignSettled(ISSUE, { login: "dev-a", live: null });
     await f.advance(3_500);
     expect(await runOwners()).toEqual([]);
     expect((await f.planOf(ISSUE))?.turn).toBe("waiting");
     await f.settle();
     expect(await runOwners()).toEqual([{ run: 1, owner: "dev-b" }]);
+  });
+
+  it("書き終えた知らせが届かなければ、受け直して知らせる。担当者は書き直さない", async () => {
+    const f = await reviewedFirst();
+    f.failAssignSettled = 1;
+    await f.pump();
+    expect(assigneesOf(f)).toEqual(["dev-a"]);
+    expect(f.statusQueue).toHaveLength(1);
+    await f.advance(MIN);
+    await f.settle();
+    expect(assignWrites(f)).toEqual(["POST", "DELETE"]);
+    expect(f.statusQueue).toEqual([]);
+    expect(await runOwners()).toEqual([{ run: 1, owner: "dev-a" }]);
   });
 
   it("書けないままなら、5 分で今の担当者の回で始める", async () => {
@@ -209,9 +228,7 @@ describe("人が明示的に入れた担当者", () => {
     await changed(f, { action: "assigned", who: "dev-d", by: "dev-x" });
     await mark(f, "dev-a");
     await f.settle();
-    expect(assigneesOf(f)).toEqual(["dev-d"]);
-    expect(assignWrites(f)).toEqual([]);
-    expect(await runOwners()).toEqual([{ run: 1, owner: "dev-d" }]);
+    await keptAs(f, "dev-d");
   });
 
   it("頼んだ後に人が同じ担当者を入れ直していたら、書かない", async () => {
@@ -283,12 +300,52 @@ describe("担当者を替えない・書き直すとき", () => {
     expect(assignWrites(f), "失敗した 1 回だけ").toEqual(["POST"]);
   });
 
-  it("書く前に人が担当者を替えていたら、書かない", async () => {
+  it("書く前に人が担当者を替えていたら書かず、その出来事が届く前でも、人が入れた担当者の回で始める", async () => {
     const f = await openPlaced(["dev-d"]);
     await mark(f, "dev-a");
     f.github.issueAssignees.set(ISSUE, ["dev-x"]);
+    await f.settle();
+    await keptAs(f, "dev-x");
+  });
+
+  it.each([
+    ["503", false],
+    ["答えの無い時間切れ", true],
+  ])(
+    "%s のままあきらめたら、控えを消す。すぐ後に人が同じ人を入れると、明示的と読む",
+    async (_name, timeOut) => {
+      const f = await openPlaced(["dev-d"]);
+      f.github.assigneesTimeOut = timeOut;
+      f.github.failAssignees = GITHUB_SYNC_MAX_ATTEMPTS;
+      await mark(f, "dev-a");
+      await f.pump();
+      expect((await f.stub.issueOwners(ISSUE)).placed, "受け直す間は残す").toHaveLength(2);
+      while (f.statusQueue.length > 0) {
+        await f.advance(MIN);
+        await f.pump();
+      }
+      expect(f.statusQueue).toEqual([]);
+      expect((await f.stub.issueOwners(ISSUE)).placed).toMatchObject([{ login: "dev-d" }]);
+
+      await f.advance(1_000);
+      f.github.issueAssignees.set(ISSUE, ["dev-a"]);
+      await changed(f, { action: "assigned", who: "dev-a", by: "dev-x" });
+      await mark(f, "dev-b");
+      await f.pump();
+      expect(assigneesOf(f)).toEqual(["dev-a"]);
+    },
+  );
+
+  it("書けなかった後に人が替えていて書かずに終えても、入らなかった人の控えを消す", async () => {
+    const f = await openPlaced(["dev-d"]);
+    f.github.failAssignees = 1;
+    await mark(f, "dev-a");
     await f.pump();
-    expect(assigneesOf(f)).toEqual(["dev-x"]);
+    f.github.issueAssignees.set(ISSUE, ["dev-x"]);
+    await f.advance(MIN);
+    await f.pump();
+    expect(assignWrites(f)).toEqual(["POST"]);
+    expect((await f.stub.issueOwners(ISSUE)).placed).toMatchObject([{ login: "dev-d" }]);
   });
 
   it("shadow・stop のときは書かない。動かしている間に積んだ頼みも、書く前に捨てる", async () => {

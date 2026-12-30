@@ -1,6 +1,5 @@
 import { LABELS } from "../flow/core/labels.ts";
 import { login } from "../flow/core/person.ts";
-import type { GithubClient } from "../github/client.ts";
 import { pageRows } from "../github/core/schema.ts";
 import {
   assigneeCandidates,
@@ -10,19 +9,15 @@ import {
   type WorkingAssigneeRequest,
 } from "../github/core/working-assignee.ts";
 import { directorOf } from "../repository/scope.ts";
-import { placeAssignee } from "./assign.ts";
+import { type Call as Send, placeAssignee, type Turn, watchedCall } from "./assign.ts";
 import type { GithubVerdict } from "./core/dispatch.ts";
 import type { Deps } from "./deps.ts";
-import { githubCall } from "./github-call.ts";
 import { settleLiveWrite, writeTarget } from "./issue-write.ts";
 
 type Outcome = { verdict: GithubVerdict; reason: string };
 
 type Call = {
-  send: (
-    request: (client: GithubClient) => ReturnType<GithubClient["request"]>,
-    removing?: boolean,
-  ) => ReturnType<typeof githubCall>;
+  send: Send;
   at: { owner: string; repo: string; issue_number: number };
 };
 
@@ -43,23 +38,33 @@ export async function handleWorkingAssignee(
   env: Env,
   d: Deps,
 ): Promise<void> {
-  const about = { issue: request.issue };
-  await settleLiveWrite(message, env, { name: "作業中の Issue に担当者を入れる", about }, () =>
-    fill(env, request, message.attempts, d),
+  const { issue } = request;
+  const turn: Turn = { attempts: message.attempts, live: null };
+  // 何も読めなければ、空のままとみなす（頼みは、担当者が空の Issue だけに積む）
+  const ended = () =>
+    directorOf(env).assignSettled(issue, {
+      login: null,
+      live: turn.live ?? { assignees: [], at: d.now() },
+    });
+  await settleLiveWrite(
+    message,
+    env,
+    { name: "作業中の Issue に担当者を入れる", about: { issue }, ended },
+    () => fill(env, request, turn, d),
   );
 }
 
 async function fill(
   env: Env,
   request: WorkingAssigneeRequest,
-  attempts: number,
+  turn: Turn,
   d: Deps,
 ): Promise<Outcome> {
   const target = await writeTarget(env, d, "issue");
   if (target === null) return { verdict: { kind: "fatal" }, reason: "not-configured" };
   const { client, repo } = target;
   const call: Call = {
-    send: (send, removing) => githubCall(d, () => send(client), attempts, removing),
+    send: watchedCall(d, client, turn),
     at: { ...repo, issue_number: request.issue },
   };
   const found = await call.send((c) =>

@@ -25,7 +25,7 @@ import { sendActions } from "../dispatch/dispatch.ts";
 import { FireFlow } from "../dispatch/fire-flow.ts";
 import { FireStore, type FireLimits } from "../dispatch/fire-store.ts";
 import { LabelStore } from "../dispatch/label-store.ts";
-import { type IssueOwners, OwnerStore } from "../dispatch/owner-store.ts";
+import { type AssignResult, type IssueOwners, OwnerStore } from "../dispatch/owner-store.ts";
 import { directorThrottleOf, directorUsageLimitsOf, limitsOf } from "../dispatch/ports.ts";
 import type { Resumed } from "../flow/core/account-resume.ts";
 import { promiseOf } from "../flow/core/promise.ts";
@@ -562,13 +562,13 @@ export class Director extends DurableObject<Env> {
     return promiseOf(() => this.owners.of(issue));
   }
 
-  /** 受け手が、この人を Issue の担当者に入れる（書く前に知らせる）。担当者にできなければ、placed を false にして取り消す */
-  placeAssignee(issue: number, login: string, placed: boolean): Promise<void> {
-    return promiseOf(() => this.owners.handoffs.place(issue, login, placed ? this.now() : null));
+  /** 受け手が、この人を Issue の担当者に入れる（書く前に知らせる） */
+  placeAssignee(issue: number, login: string): Promise<void> {
+    return promiseOf(() => this.owners.handoffs.place(issue, login, this.now()));
   }
 
-  /** 受け手が、担当者を替える頼みを書き終えたか、あきらめた（assigned: 担当者になったか） */
-  async assignSettled(issue: number, result: { login: string; assigned: boolean }): Promise<void> {
+  /** 受け手が、担当者を書く頼みを終えたか、あきらめた（AssignResult） */
+  async assignSettled(issue: number, result: AssignResult): Promise<void> {
     this.ctx.storage.transactionSync(() => this.owners.handoffs.settle(issue, result, this.now()));
     await this.ensureAlarm();
   }

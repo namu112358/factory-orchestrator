@@ -53,6 +53,14 @@ const labeled = (f: Factory, sender: string, issue = ISSUE, mark = "state:workin
   });
 };
 
+/** 実装の札を付け、担当者がその人に替わるのを確かめる */
+async function handsTo(f: Factory, login: string): Promise<void> {
+  f.github.addLabel(ISSUE, "next:implement");
+  await labeled(f, login, ISSUE, "next:implement");
+  await f.pump();
+  expect(assigneesOf(f)).toEqual([login]);
+}
+
 const assigneesOf = (f: Factory, issue = ISSUE) => f.github.issueAssignees.get(issue) ?? [];
 const writesTo = (f: Factory) =>
   f.github.writes.filter((w) => w.path.includes(`/issues/${ISSUE}/`)).map((w) => w.method);
@@ -132,10 +140,7 @@ describe("作業中の Issue の担当者", () => {
   it("続けて別の人が着手の札を付けたら、まとめて処理しても、後の人が担当者になる", async () => {
     const f = await working();
     await labeled(f, "dev-a");
-    f.github.addLabel(ISSUE, "next:implement");
-    await labeled(f, "dev-b", ISSUE, "next:implement");
-    await f.pump();
-    expect(assigneesOf(f)).toEqual(["dev-b"]);
+    await handsTo(f, "dev-b");
   });
 
   it("仕組みが入れた作った人は、別の人が実装の札を付けたら、その人に替わる", async () => {
@@ -143,10 +148,7 @@ describe("作業中の Issue の担当者", () => {
     await labeled(f, "helper[bot]");
     await f.pump();
     expect(assigneesOf(f)).toEqual(["dev-z"]);
-    f.github.addLabel(ISSUE, "next:implement");
-    await labeled(f, "dev-b", ISSUE, "next:implement");
-    await f.pump();
-    expect(assigneesOf(f)).toEqual(["dev-b"]);
+    await handsTo(f, "dev-b");
   });
 
   it("AI の回が持たない Issue では、台帳に残る前の担当者を入れ直さない", async () => {
@@ -178,6 +180,18 @@ describe("作業中の Issue の担当者", () => {
     await f.advance(3_600_000);
     await f.pump();
     expect(assigneesOf(f)).toEqual(["dev-a"]);
+  });
+
+  it("書けなかった後に人が別の人を入れていたら、入らなかった人の控えを残さない", async () => {
+    const f = await working();
+    f.github.failAssignees = 1;
+    await labeled(f, "dev-a");
+    await f.pump();
+    expect((await f.stub.issueOwners(ISSUE)).placed).toMatchObject([{ login: "dev-a" }]);
+    f.github.issueAssignees.set(ISSUE, ["dev-x"]);
+    await f.advance(3_600_000);
+    await f.pump();
+    expect((await f.stub.issueOwners(ISSUE)).placed).toEqual([]);
   });
 
   it("止まった会話の Issue は、担当者を入れずに印を外す", async () => {

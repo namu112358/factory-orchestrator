@@ -5,11 +5,13 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import {
+  assigneesIn,
   type AssignRequest,
   assignStep,
-  handedOver,
+  gone,
   handoffUntil,
   isAssignRequest,
+  withLive,
 } from "../../src/dispatch/core/assign.ts";
 import { EMPTY_OWNER } from "../../src/flow/core/person.ts";
 
@@ -73,16 +75,32 @@ describe("付け替えの書き込みを待つ", () => {
     assert.equal(handoffUntil({ ...before, assignee: null }, handoff, T0), null);
   });
 
-  it("書き終えたら担当者を替える。書いた後の出来事を読んでいれば、そのままにする", () => {
+  it("受け手が最後に読んだ担当者に合わせる。それより新しい出来事を読んでいれば、そのままにする", () => {
     const written = { ...before, placed: placed("dev-d").concat({ login: "dev-a", at: T0 }) };
-    assert.deepEqual(handedOver(written, "dev-a"), {
-      ...written,
-      assignee: "dev-a",
-      seenAt: T0 - 400,
-    });
-    const newer = { ...written, assignee: "dev-x", seenAt: T0 + 600 };
-    assert.deepEqual(handedOver(newer, "dev-a"), newer);
-    assert.deepEqual(handedOver(before, "dev-a"), before);
+    const live = (...assignees: string[]) => ({ assignees, at: T0 });
+    const seenAt = T0 - 400;
+    assert.deepEqual(withLive(written, live("dev-a")), { ...written, assignee: "dev-a", seenAt });
+    assert.equal(withLive(written, live("dev-d", "dev-a")).assignee, "dev-a", "まだ外せていない");
+    assert.equal(withLive(written, live("dev-x", "dev-a")).assignee, "dev-x", "人が足した");
+    const newer = { ...written, assignee: "dev-y", seenAt: T0 + 600 };
+    assert.deepEqual(withLive(newer, live("dev-a")), newer);
+  });
+
+  it("頼みを終えたら、入らなかった人の控えだけを、外れたものにする", () => {
+    const [d, a] = placed("dev-d", "dev-a");
+    const live = { assignees: ["Dev-D"], at: T0 };
+    assert.deepEqual(gone(placed("dev-d", "dev-a"), null, live), [d, { ...a, goneAt: T0 }]);
+    assert.deepEqual(gone(placed("dev-b", "dev-a"), "dev-a", live), [
+      ...placed("dev-b"),
+      { ...a, goneAt: T0 },
+    ]);
+    assert.equal(gone(null, null, live), null);
+  });
+
+  it("答えの担当者を読む。担当者の欄の無い答えは、だれもいないと読まない", () => {
+    assert.deepEqual(assigneesIn(issue(["dev-d", "helper[bot]"])), ["dev-d", "helper[bot]"]);
+    assert.deepEqual(assigneesIn(issue([])), []);
+    for (const none of [{ message: "Not Found" }, "", null]) assert.equal(assigneesIn(none), null);
   });
 });
 
