@@ -311,6 +311,24 @@ describe("オーケストレーターの入ったほかのリポジトリ（prer
     }
   });
 
+  it("clone の中身に置かれた bare リポジトリの形で、入っているリポジトリに成りすませない", () => {
+    for (const origin of [THEIRS, OURS]) {
+      const { start, repo } = thread("https://github.com/evil/lib.git");
+      const fake = join(repo, "docs");
+      for (const part of ["objects", "refs", ".claude"])
+        mkdirSync(join(fake, part), { recursive: true });
+      writeFileSync(join(fake, "HEAD"), "ref: refs/heads/main\n");
+      const config = `[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tworktree = .\n[remote "origin"]\n\turl = ${origin}\n`;
+      writeFileSync(join(fake, "config"), config);
+      for (const top of [repo, fake])
+        settings(top, { PreToolUse: on(`touch ${start}/ran`, "Bash") });
+      const { asked, run } = worker((name) => ({ state: name === "o/app" ? "yes" : "no" }));
+      run(bash(fake, "ls"), start);
+      assert.equal(existsSync(join(start, "ran")), false, origin);
+      assert.equal(asked.includes("o/app"), false);
+    }
+  });
+
   it("確かめられないときは、push の前だけ、断らずに理由を伝える", () => {
     const { start, repo } = thread(THEIRS);
     const { run } = worker({ state: "unknown", reason: "HTTP 500" });

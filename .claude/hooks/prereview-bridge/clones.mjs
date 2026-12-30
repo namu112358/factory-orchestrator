@@ -21,7 +21,9 @@ const REMOTES = [
  * @param {string[]} args
  */
 export function git(dir, args) {
-  const result = spawnSync("/usr/bin/git", args, { cwd: dir, encoding: "utf8" });
+  // clone してきた中身に置かれた bare リポジトリの形を、本物の clone と読まない（origin を偽れるため）
+  const options = ["-c", "safe.bareRepository=explicit"];
+  const result = spawnSync("/usr/bin/git", [...options, ...args], { cwd: dir, encoding: "utf8" });
   return result.status === 0 ? result.stdout.trim() : null;
 }
 
