@@ -62,6 +62,7 @@ import {
 } from "./pull-state.ts";
 import { bodyMark, fixNext, makesPull, queueStuck } from "./reassess.ts";
 import { type Requested, requeueStep, type RequeueWrite } from "./requeue.ts";
+import { sinceOpened } from "./since-opened.ts";
 
 /**
  * 台帳の回の行（時刻はどれも Worker の時計）。firedAt: `/fire` が受けた時刻。pr・sha: 頼んだときの PR と頭の commit（直しの回数を
@@ -557,14 +558,7 @@ function derive(ledger: Ledger, obs: Observed, now: number, autoRefine: boolean)
     ...d,
     ledger: [...acts, ...(d.ledger ?? [])],
   });
-  // 最後に閉じた後のものだけ（開き直しは、新しい仕事のまとまり）
-  const opened = ledger.closedAt ?? Number.NEGATIVE_INFINITY;
-  const rows = ledger.runs
-    .filter((r) => r.requestedAt > opened)
-    .toSorted((a, b) => a.run - b.run)
-    .map((r) => ({ ...r }));
-  const waits = ledger.waits.filter((w) => w.since > opened).toSorted((a, b) => a.since - b.since);
-  const heads = ledger.heads.filter((h) => h.firstSeenAt > opened);
+  const { rows, waits, heads } = sinceOpened(ledger);
   const current = waits.findLast((w) => w.releasedAt === null) ?? null;
   const f = labelFlags(obs.labels);
   const mine = drivenByAi(rows, obs.pull);

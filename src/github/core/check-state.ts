@@ -1,3 +1,4 @@
+import { GATE_CHECKS } from "../../flow/core/rules.ts";
 import { conclusionOf } from "../../repository/core/naming.ts";
 import { type CheckRun, present } from "./schema.ts";
 
@@ -83,3 +84,17 @@ export function latest(
 export const awaitsSummary = (runs: CheckRun[], name: string): boolean =>
   !runs.some((r) => r.name === name) &&
   runs.some((r) => r.app.slug === "github-actions" && r.name?.startsWith(`${name}-`) === true);
+
+/** 付いている門のチェックと、付くはず（knownGates）なのに付いていない門のチェック */
+export function gatesOf(
+  runs: CheckRun[],
+  knownGates: readonly string[],
+): { gateSeen: string[]; gateMissing: string[] } {
+  const gateSeen = GATE_CHECKS.filter((g) =>
+    runs.some((r) => r.name === g.name && r.app.slug === g.appSlug),
+  ).map((g) => g.name);
+  const gateMissing = GATE_CHECKS.map((g) => g.name).filter(
+    (name) => knownGates.includes(name) && !gateSeen.includes(name),
+  );
+  return { gateSeen, gateMissing };
+}

@@ -1,6 +1,6 @@
 import * as v from "valibot";
 
-import { GATE_CHECKS, REVIEW_WRITERS } from "../../flow/core/rules.ts";
+import { REVIEW_WRITERS } from "../../flow/core/rules.ts";
 import { intAtLeast, record } from "../../flow/core/schema.ts";
 import { autoRefinable } from "../../flow/core/triage.ts";
 import { isQueueCheck, queueExit } from "../../repository/core/merge-queue.ts";
@@ -24,6 +24,7 @@ import {
   type CheckState,
   combine,
   extraStateOf,
+  gatesOf,
   latest,
   stateOf,
   withExtra,
@@ -385,12 +386,6 @@ export function readChecks(
   bodyOnly: boolean;
 } {
   const runs = checkRunsOf(json);
-  const gateSeen = GATE_CHECKS.filter((g) =>
-    runs.some((r) => r.name === g.name && r.app.slug === g.appSlug),
-  ).map((g) => g.name);
-  const gateMissing = GATE_CHECKS.map((g) => g.name).filter(
-    (name) => knownGates.includes(name) && !gateSeen.includes(name),
-  );
   const queue = latest(runs.filter((r) => isQueueCheck(r.name, naming.mergeQueue)))[0];
   const exit = queueExit(queue?.output.title, naming.mergeQueue);
   const named = ciOf(runs, naming);
@@ -407,8 +402,7 @@ export function readChecks(
     unfinished: !namesWhole(runs, naming) || states.some((s) => s === "none" || s === "pending"),
     queueFailed: exit === "failed",
     queueLeft: exit !== null,
-    gateSeen,
-    gateMissing,
+    ...gatesOf(runs, knownGates),
     bodyOnly: named.state === "failure" && extra.state !== "failure" && othersHold(runs, naming),
   };
 }
