@@ -13,7 +13,7 @@ import {
 import { isThreadJudgeRequest } from "./core/thread-judge.ts";
 import { defaultDeps, type Deps } from "./deps.ts";
 import { choose } from "./issue-label-choose.ts";
-import { apply, END, type Run, type Stop } from "./issue-label-run.ts";
+import { apply, END, finish, type Run, type Stop } from "./issue-label-run.ts";
 import { type LabelRun, noteLabelRun, readLabelRun } from "./issue-label-store.ts";
 import { handlePullRisk } from "./pull-risk.ts";
 import { handleThreadJudge } from "./thread-judge.ts";
@@ -65,6 +65,21 @@ async function handleOne(message: Message<unknown>, run: Run): Promise<void> {
   message.retry({ delaySeconds: stop.delaySeconds });
 }
 
+/**
+ * 止め札の間に来た依頼。捨てると、途中の記録が「Routine の答え待ち」などのまま残るので、止めたことを残して終える。
+ * 記録の無い Issue には残さない。D1 に書けなければ、捨てずに受け直す
+ */
+async function closePaused(message: Message<unknown>, run: Run): Promise<void> {
+  try {
+    const before = await readLabelRun(run.env, run.issue);
+    if (before !== null && !isFinished(before.result)) await finish(run, "paused");
+    message.ack();
+  } catch (error) {
+    console.error("止め札にしたことを D1 に書けませんでした", run.issue, error);
+    message.retry({ delaySeconds: labelRetryDelay(run.attempts) });
+  }
+}
+
 async function handleMessage(
   message: Message<unknown>,
   env: Env,
@@ -76,14 +91,17 @@ async function handleMessage(
   if (!known.some((matches) => matches(body))) {
     console.error("Issue のラベル付けの頼みの形が合いません", message.id);
     message.ack();
-  } else if (isPaused(env.DIRECTOR_MODE) || !REPOSITORY.test(env.GITHUB_REPOSITORY)) {
+  } else if (!REPOSITORY.test(env.GITHUB_REPOSITORY)) {
+    message.ack();
+  } else if (isIssueLabelRequest(body)) {
+    const run = { env, d, issue: body.issue, attempts: message.attempts, settings };
+    await (isPaused(env.DIRECTOR_MODE) ? closePaused : handleOne)(message, run);
+  } else if (isPaused(env.DIRECTOR_MODE)) {
     message.ack();
   } else if (isPullRiskRequest(body)) {
     await handlePullRisk(message, body, env, d);
   } else if (isThreadJudgeRequest(body)) {
     await handleThreadJudge(message, body, env, d);
-  } else if (isIssueLabelRequest(body)) {
-    await handleOne(message, { env, d, issue: body.issue, attempts: message.attempts, settings });
   }
 }
 
@@ -92,7 +110,7 @@ async function handleMessage(
  * （docs/design/worker.md）。
  * 付けるのは仮の見立てで、確定はリファインメントの回がする。オーケストレーターのラベルの写し（`LabelSync`）では送らない
  * （見立てのラベルを含む写しは、確定を書いたものとして数えられる。src/flow/core/assessment.ts の wroteAssessment）。
- * Routine もキーも登録していないアカウント・止め札では何もしない。影では、選んだものを記録するだけ。
+ * Routine もキーも登録していないアカウントでは何もしない。止め札では、途中の記録を終えるだけ。影では、選んだものを記録するだけ。
  * 同じキューで、PR の危なさの判定とレビューのスレッドの判定も受ける（pull-risk.ts・thread-judge.ts。Claude API に聞くものを、GitHub への写しと分けるため）
  */
 export async function handleIssueLabelBatch(

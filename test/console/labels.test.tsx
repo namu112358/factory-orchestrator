@@ -315,6 +315,14 @@ describe("最近のラベル付け", () => {
     expect(third?.textContent).toBe(`Acme/app#9見立てなし（Routine を使えず、キーも無い）${time}`);
   });
 
+  it("待つ間に止め札にした回は、見送りと出す", async () => {
+    const run = { ...RUN, result: "paused", labels: "", model: null, key_tail: null };
+    labelsApi().on(`GET ${CLAUDE}`, claude({ runs: [run] }));
+    await openAt("/labels");
+    const list = await screen.findByRole("list", { name: "最近のラベル付け" });
+    expect(within(list).getByText("見送り（止めている間）")).toBeTruthy();
+  });
+
   it("モデルの選択に、Claude API で見立てるときだけ効くと出す", async () => {
     labelsApi().on(`GET ${CLAUDE}`, claude());
     await openAt("/labels");
