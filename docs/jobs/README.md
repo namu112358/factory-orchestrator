@@ -68,7 +68,7 @@
 
 決めたこと:
 
-- 合否は `pullfrog-approval`（Pullfrog の App、slug `pullfrog` が付けたものだけ）で読む。名前と slug は `src/flow/core/rules.ts` にある。`pullfrog`（実行そのもののチェック）は数えない。`pullfrog-approval` が無く `pullfrog` だけが成功したときは、通ったとしない（外の番の期限で起こし直し、2 回で人の番）。
+- 合否は `pullfrog-approval`（Pullfrog の App、slug `pullfrog` が付けたものだけ）で読む。名前と slug は `src/flow/core/rules.ts` にある。`pullfrog`（実行そのもののチェック）は合否には数えない（draft の間は、付いたほかのチェックと同じに数えるので、失敗すると直しの回になる）。`pullfrog-approval` が無く `pullfrog` だけが成功したときは、通ったとしない（外の番の期限で起こし直し、2 回で人の番）。
 - 「指摘あり」は、`pullfrog-approval` の失敗（`failure`・`timed_out`）と、変更を求めるレビュー（`changes_requested`）の両方で受ける。指摘が無いときのレビューの種類（`APPROVED`・`COMMENTED`）は、どちらも番を動かさない。
 - 直しの回数（台帳の `fixes`）は、関門を通って新しく着手するときに 0 に戻す。直した後に通っても戻さない（1 つの PR で 3 回まで）。
 - 古い回の `fixed`（期限切れで出し直した後に届いた）は、回の番号が合わないので受け流す。

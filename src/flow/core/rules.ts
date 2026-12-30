@@ -113,7 +113,7 @@ export const CI_CHECK_NAMES: readonly string[] = ["check", TITLE_CHECK_NAME];
 export const APPROVAL_CHECK_NAME = "merge-approval";
 
 /**
- * この名前のチェックでも、この App が付けたものでなければ数えない。同じ App の実行そのもののチェック（`pullfrog`）は数えない。
+ * この名前のチェックでも、この App が付けたものでなければ数えない。同じ App の実行そのもののチェック（`pullfrog`）は、合否には数えない。
  * `.mergify.yml` の条件のチェックの名前も、これに合わせる（test/core/fix.test.ts が確かめる）。Pullfrog は列の試しの PR を
  * 見ないことがあるので、`.mergify.yml` では元の PR で確かめる列に入れる条件にだけ置く（PR #622）。
  * リポジトリごとの設定 REVIEW_CHECK で替えられる既定（repository/core/naming.ts）
