@@ -1,9 +1,9 @@
 import { MAX_FIXES, MAX_REASSESS } from "../../flow/core/rules.ts";
 import type { Job, RunEnd } from "../../flow/core/types.ts";
 import type { ObservedPull } from "../../github/core/observe.ts";
-import { type Failing, failingOf } from "./pull-state.ts";
+import { type Failing, failingOf, noLongerPassing } from "./pull-state.ts";
 
-type Run = {
+export type FixRun = {
   job: Job;
   pr: number | null;
   sha: string | null;
@@ -19,7 +19,7 @@ export const makesPull = (r: { job: Job }): boolean =>
 const NOT_ASKED: ReadonlySet<RunEnd | null> = new Set(["stopped", "fire-mismatch"]);
 
 /** 見直しの回のうち、決めて終えたもの（続けて直した・作り直した）の数。Issue ごと（PR をまたぐ） */
-const decided = (runs: readonly Run[]): number =>
+const decided = (runs: readonly FixRun[]): number =>
   runs.filter((r) => r.job === "reassess" && (r.end === "fixed" || r.end === "pr-created")).length;
 
 /**
@@ -33,7 +33,7 @@ const decided = (runs: readonly Run[]): number =>
  * 出し直さないので、数えないと、人に聞かずに上限をさらに超える）
  */
 export function fixNext(
-  runs: readonly Run[],
+  runs: readonly FixRun[],
   failing: Failing | null,
   pull: { number: number; headSha: string; attended?: unknown },
 ): { job: "fix" | "reassess"; limit: boolean } | null {
@@ -55,10 +55,16 @@ export function fixNext(
   return { job: fixable || limit ? "fix" : "reassess", limit };
 }
 
+/** 列のテストで落ちただけ（ほかは合格か、流れている途中）で、この頭に次に頼む直しが無い */
+export function queueStuck(runs: readonly FixRun[], pull: ObservedPull | null): boolean {
+  if (pull?.queueFailed !== true || noLongerPassing({ ...pull, queueFailed: false })) return false;
+  return fixNext(runs, failingOf(pull), pull) === null;
+}
+
 /** 題と本文のチェックだけを理由に頼む回に付ける印。何も落ちていない出し直しは、前の回の印を継ぐ */
 export function bodyMark(
   job: Job,
-  runs: readonly Run[],
+  runs: readonly FixRun[],
   pull: ObservedPull | null,
 ): { bodyOnly?: true } {
   if (pull === null || (job !== "fix" && job !== "reassess")) return {};
