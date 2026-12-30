@@ -299,11 +299,11 @@ describe("ログアウト", () => {
 });
 
 describe("アカウントの切り替え", () => {
-  it("狭い画面では、メニューの一番上で替えると閉じ、今のアカウントを上の帯に残す", async () => {
+  it("狭い画面のアカウント全体の画面では、メニューの一番上で替えると閉じ、今のアカウントを上の帯に残す", async () => {
     adminApi()
       .on("GET /api/accounts/other/ports", portsAnswer({ repositories: [], ports: [] }))
       .on("GET /api/accounts/other/repositories", modesAnswer({ repositories: [] }));
-    await openAt("/", { narrow: true });
+    await openAt("/history", { narrow: true });
     const bar = within(await screen.findByRole("banner"));
     expect(bar.getByText("acme")).toBeTruthy();
     await userEvent.click(screen.getByRole("button", { name: "メニュー" }));
@@ -413,7 +413,7 @@ describe("リポジトリの一覧", () => {
     expect(row?.textContent).toBe("app起動用 API 1 件が要確認");
   });
 
-  it("選ぶと、そのリポジトリの詳細に替わり、URL に残る。メニューから入り直すと、選ぶ前に戻る", async () => {
+  it("選ぶと、そのリポジトリの詳細に替わり、URL に残る。メニューから入り直しても、選んだまま", async () => {
     adminApi().on(`GET ${MODES}`, modesAnswer({ repositories: named(2) }));
     const router = await openAt("/?account=acme");
     expect(await screen.findByRole("heading", { name: "Acme/app-0" })).toBeTruthy();
@@ -422,15 +422,18 @@ describe("リポジトリの一覧", () => {
     expect(screen.queryByRole("heading", { name: "Acme/app-0" })).toBeNull();
     expect(router.state.location.search).toEqual({ account: "acme", repository: "Acme/app-1" });
     await userEvent.click(screen.getByRole("link", { name: "リポジトリ" }));
-    expect(await screen.findByRole("heading", { name: "Acme/app-0" })).toBeTruthy();
-    expect(router.state.location.search).toEqual({ account: "acme" });
+    expect(await screen.findByRole("heading", { name: "Acme/app-1" })).toBeTruthy();
+    expect(router.state.location.search).toEqual({ account: "acme", repository: "Acme/app-1" });
   });
 
-  it("詳細から一覧に戻ると、URL から名前が消える", async () => {
+  it("詳細から一覧に戻っても、選んだ名前は URL に残る。一覧から選ぶと、また詳細を出す", async () => {
     adminApi();
     const router = await openAt("/?account=acme&repository=Acme%2Fapp");
     await userEvent.click(await screen.findByRole("link", { name: "一覧に戻る" }));
-    await waitFor(() => expect(router.state.location.search).toEqual({ account: "acme" }));
+    const chosen = { account: "acme", repository: "Acme/app" };
+    await waitFor(() => expect(router.state.location.search).toEqual({ ...chosen, list: true }));
+    await userEvent.click((await repositoryList()).getByRole("link", { name: /^app/u }));
+    await waitFor(() => expect(router.state.location.search).toEqual(chosen));
   });
 
   it("起動用 API の入力の途中で「戻る」を押しても、開いたときのリポジトリに登録する", async () => {

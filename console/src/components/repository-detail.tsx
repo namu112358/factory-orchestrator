@@ -33,7 +33,7 @@ export function RepositoryDetail({ account, view, className, ...props }: Readonl
     <div className={cn("content-start gap-2", className)}>
       <Link
         to="/"
-        search={({ account: chosen }) => ({ account: chosen })}
+        search={(before) => ({ ...before, list: true })}
         className="flex h-10 w-fit items-center gap-1 text-sm text-info @3xl/main:hidden"
       >
         <ChevronLeftIcon className="size-4" />

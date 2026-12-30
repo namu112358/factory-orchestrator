@@ -11,6 +11,15 @@ export type RepositoryView = {
   without: boolean;
 };
 
+/** アカウントは別に出ているので、持ち主の名前は省く */
+export const shortName = (name: string): string => name.split("/").slice(1).join("/");
+
+/** リポジトリごとの設定の答えから、1 つの分を取り出す */
+export const rowOf = <Row extends { repository: string }>(
+  all: { repositories: readonly Row[] } | undefined,
+  name: string,
+): Row | undefined => all?.repositories.find((row) => row.repository === name);
+
 /** 起動用 API は小文字で、台帳は書いたままの名前で持つ */
 const portsOf = (ports: readonly Port[], repository: string): Port[] =>
   ports.filter((port) => port.repository.toLowerCase() === repository.toLowerCase());

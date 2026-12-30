@@ -3,22 +3,33 @@ import { createFileRoute } from "@tanstack/react-router";
 
 import { AccountOnly } from "@/components/account-only";
 import { PerRepository } from "@/components/per-repository";
+import { RepositoryOnly } from "@/components/repository-only";
 import { StatusCard } from "@/components/status-card";
 
 import { statusQuery } from "../lib/api.ts";
 
 export const Route = createFileRoute("/status")({
-  component: () => <AccountOnly>{(account) => <Status account={account} />}</AccountOnly>,
+  component: () => (
+    <AccountOnly>
+      {(account) => (
+        <RepositoryOnly>
+          {(repository) => <Status account={account} repository={repository} />}
+        </RepositoryOnly>
+      )}
+    </AccountOnly>
+  ),
 });
 
-function Status({ account }: Readonly<{ account: string }>) {
+function Status({ account, repository }: Readonly<{ account: string; repository: string }>) {
   return (
     <PerRepository query={useQuery(statusQuery(account))}>
       {({ repositories }) => (
         <>
-          {repositories.map((status) => (
-            <StatusCard key={status.repository} status={status} />
-          ))}
+          {repositories
+            .filter((status) => status.repository === repository)
+            .map((status) => (
+              <StatusCard key={status.repository} status={status} />
+            ))}
           <p className="text-xs text-muted-foreground">
             Issue
             の一覧とラベルは毎時読み直します。人待ち・作業中などの状態は、見直すたびに変わります。
