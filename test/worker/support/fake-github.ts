@@ -230,6 +230,8 @@ export class FakeGithub {
   readonly unassignable = new Set<string>();
   /** 置いた回数だけ、`POST /issues/{n}/assignees` が 503 で失敗する */
   failAssignees = 0;
+  /** true なら、failAssignees の失敗を、503 でなく、答えの無い時間切れにする */
+  assigneesTimeOut = false;
   /** 置くと、markPullRequestReadyForReview に、200 でこの誤りを返す（draft は外さない） */
   graphqlErrors: { type?: string; message: string }[] | null = null;
   /** true なら、非公開のリポジトリと同じに、Contents を書けない App のトークンの markPullRequestReadyForReview を断る */
@@ -536,12 +538,16 @@ export class FakeGithub {
     };
   }
 
+  private failAssign(): Response {
+    this.failAssignees--;
+    if (this.assigneesTimeOut)
+      throw new DOMException("The operation was aborted due to timeout", "TimeoutError");
+    return new Response(null, { status: 503 });
+  }
+
   /** 本物と同じに、足せない人（unassignable）は黙って外して 201 を返す */
   private async assign(number: number, request: Request): Promise<Response> {
-    if (this.failAssignees > 0) {
-      this.failAssignees--;
-      return new Response(null, { status: 503 });
-    }
+    if (this.failAssignees > 0) return this.failAssign();
     const pull = this.pulls.find((p) => p.number === number);
     if (!pull && !this.labels.has(number))
       return Response.json({ message: "Not Found" }, { status: 404 });

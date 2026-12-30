@@ -41,7 +41,7 @@ export function addLabelColumns(
 ): void {
   addColumn("labels", "gave_up_seq", "INTEGER");
   addColumn("labels", "gave_up_at", "INTEGER");
-  // labels.mark_at: 着手の札を付ける写しを書き始めた、いちばん新しい時刻
+  // labels.mark_at: 実装の札を付ける写しを書き始めた、いちばん新しい時刻
   addColumn("labels", "mark_at", "INTEGER");
 }
 
@@ -82,7 +82,7 @@ export class LabelStore {
     return { go: true };
   }
 
-  /** オーケストレーターが着手の札を書き始めた、いちばん新しい時刻 */
+  /** オーケストレーターが実装の札を書き始めた、いちばん新しい時刻 */
   markAt(issue: number): number | null {
     const [row] = this.sql
       .exec<{ mark_at: number | null }>("SELECT mark_at FROM labels WHERE issue = ?", issue)
