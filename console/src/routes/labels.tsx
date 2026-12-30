@@ -2,8 +2,6 @@ import { useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 
 import { AccountOnly } from "@/components/account-only";
-import { AskRoutineCard } from "@/components/ask-routine-card";
-import { ClaudeKeyCard } from "@/components/claude-key-card";
 import { QueryErrorNote } from "@/components/error-note";
 import { LabelInstructionsCard } from "@/components/label-instructions-card";
 import { LabelOpinionsCard } from "@/components/label-opinions-card";
@@ -21,29 +19,25 @@ export const Route = createFileRoute("/labels")({
 const isOf = (name: string) => (record: { repository: string }) =>
   record.repository.toLowerCase() === name.toLowerCase();
 
-/** キーと切り替えは別々に読む。片方が読めないときも、もう片方は使えるようにする（止めるのを待たせない） */
+/** 記録と切り替えは別々に読む。片方が読めないときも、もう片方は使えるようにする（止めるのを待たせない） */
 function Labels({ account }: Readonly<{ account: string }>) {
   const { data, error } = useQuery(claudeQuery(account));
   return (
-    <>
-      {data === undefined ? (
-        <QueryErrorNote error={error} />
-      ) : (
-        <ClaudeKeyCard account={account} claude={data} />
+    <RepositoryOnly>
+      {(repository) => (
+        <>
+          <LabelWriteCard account={account} repository={repository} />
+          <LabelInstructionsCard account={account} repository={repository} />
+          {data === undefined && <QueryErrorNote error={error} />}
+          {data !== undefined && <LabelRunsCard runs={data.runs.filter(isOf(repository))} />}
+          {data !== undefined && (
+            <LabelOpinionsCard opinions={data.opinions.filter(isOf(repository))} />
+          )}
+          <p className="text-xs text-muted-foreground">
+            見立てに使う Claude API のキーと、判定用の Routine は、「連携」の画面で登録します。
+          </p>
+        </>
       )}
-      <AskRoutineCard account={account} />
-      <RepositoryOnly>
-        {(repository) => (
-          <>
-            <LabelWriteCard account={account} repository={repository} />
-            <LabelInstructionsCard account={account} repository={repository} />
-            {data !== undefined && <LabelRunsCard runs={data.runs.filter(isOf(repository))} />}
-            {data !== undefined && (
-              <LabelOpinionsCard opinions={data.opinions.filter(isOf(repository))} />
-            )}
-          </>
-        )}
-      </RepositoryOnly>
-    </>
+    </RepositoryOnly>
   );
 }

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { slotOf } from "../../src/console/core/limits.ts";
+import { slotOf, waitSlotOf } from "../../src/console/core/limits.ts";
 import { gateState, type Plan } from "../../src/director/core/plan.ts";
 import { occupiesSlot, slotKindOf } from "../../src/dispatch/core/slot.ts";
 import { PHASES } from "../../src/flow/core/types.ts";
@@ -31,5 +31,27 @@ describe("管理画面で、今どの数に入っているか（slotOf）", () =
       assert.equal(slotOf({ phase: "implementing", labels: [] }, { mode }), null, mode);
     }
     assert.equal(slotOf({ phase: null, labels: [] }, LIVE), null);
+  });
+});
+
+describe("着手を待っている Issue が、始まるとどの数に入るか（waitSlotOf）", () => {
+  it("着手の待ちだけに入り、オーケストレーターの種類の分け方と同じ", () => {
+    for (const phase of PHASES) {
+      const refine = phase === "refine-wait";
+      const job = refine ? "refine" : "implement";
+      const plan = { issue: 1, phase, job, rank: 0, lane: "scope" } as unknown as Plan;
+      const state = gateState(plan, { runs: [], waits: [] } as never);
+      const want = refine || phase === "implement-wait" ? slotKindOf(state) : null;
+      assert.equal(waitSlotOf({ phase, labels: SCOPE }, LIVE), want, phase);
+    }
+  });
+
+  it("リファインメントは見立てで分け、動かしていないリポジトリでは答えない", () => {
+    const waiting = { phase: "refine-wait", labels: [] } as {
+      phase: "refine-wait";
+      labels: string[];
+    };
+    assert.equal(waitSlotOf(waiting, LIVE), "refine-priority");
+    assert.equal(waitSlotOf(waiting, { mode: "shadow" }), null);
   });
 });

@@ -166,8 +166,8 @@ describe("失敗の扱い", () => {
       "月の上限は、待っても通らない",
     );
     assert.deepEqual(
-      ["calling", "retry", "waiting", "chosen", "written", "no-key"].map(isFinished),
-      [false, false, false, false, true, true],
+      ["calling", "retry", "waiting", "chosen", "written", "no-key", "paused"].map(isFinished),
+      [false, false, false, false, true, true, true],
     );
   });
 

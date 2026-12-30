@@ -98,6 +98,8 @@
    gh api -X POST "repos/{owner}/{repo}/pulls/<number>/comments/<comment_id>/replies" -f body="..."
    ```
 
+   スレッドは自分で閉じません（Resolve しない）。片付いたかは第三者役が判定し、オーケストレーターが閉じます。直した本人が閉じると、確かめる人がいなくなるためです。
+
 7. 同じブランチに送り（`git push origin <ref>`）、**すぐに** `fixed` で終えます。送ると、CI とレビューがもう一度動きます。`fixed` を呼ぶまでに届いた新しい commit の結果を、オーケストレーターは受け流すので、送ってから `fixed` までの間に、次のコメントのほかの作業をしません。
    - `/claim` の答えの `tools.review.mention` に文があれば、送った後、`fixed` の前に、この PR に 1 回だけ、その文だけのコメントを書きます（書かない場合・確かめ方・コマンドは [implement.md](implement.md) の「レビューを頼む」の 1 と 2）。commit を送らなかったときは書きません。書けなくても、やり直さずに `fixed` へ進みます。会話で進めた PR の衝突を解いて送ったときも、同じです。
 

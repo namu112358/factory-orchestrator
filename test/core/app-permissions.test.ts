@@ -40,6 +40,7 @@ describe("本体の Worker の App に要る権限", () => {
       evidence: { pull_requests: "write", contents: "read" },
       approval: { checks: "write", contents: "read", pull_requests: "read" },
       branch: { contents: "write", pull_requests: "write" },
+      "thread-close": { contents: "write", pull_requests: "write" },
     });
   });
 

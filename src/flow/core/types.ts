@@ -86,6 +86,9 @@ export const DONE_OUTCOMES: readonly DoneOutcome[] = [
 
 export const DIRECTOR_ENDS = ["expired", "fire-failed", "fire-mismatch", "stopped"] as const;
 
+/** 台帳には無く、D1 の runs.end_kind にだけ書く終わり方（flow.json の recordEnds） */
+export const RECORD_ENDS = ["superseded"] as const;
+
 export type RunEnd = DoneOutcome | (typeof DIRECTOR_ENDS)[number];
 
 /** 台帳に持つ人待ちの理由（定義は flow.json の waits） */
@@ -223,7 +226,7 @@ export type Action =
       empty: boolean;
       gates: boolean;
     }
-  /** 着手の札を付けた人を、Issue の担当者にする（src/flow/core/person.ts の handoffOf） */
-  | { type: "assign"; issue: number; login: string; from: string[] }
+  /** 実装の札を付けた人を、Issue の担当者にする（src/flow/core/person.ts の handoffOf） */
+  | { type: "assign"; issue: number; login: string }
   /** 整えの回が refined-interactive で終えたとき、1 回だけ書く */
   | { type: "comment"; issue: number; run: number; body: string };

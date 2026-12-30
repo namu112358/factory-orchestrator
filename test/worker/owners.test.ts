@@ -208,11 +208,11 @@ describe("人ごとの枠", () => {
 });
 
 describe("整えの完了", () => {
-  it("自動で next:implement を書き、同じ見直しで、整えを頼んだ人の Routine で実装を起動する（Issue #353）", async () => {
+  it("自動で next:implement を書き、同じ見直しで、実装を起動する（Issue #353）。整えを頼んだ人は、持ち主にしない", async () => {
     const f = await Factory.create("live");
     f.extraVars = { ...PORTS };
     f.github.addLabel(12601, "next:refine");
-    await f.webhook(labeled(12601, "next:refine", f.now, "dev-b"));
+    await f.webhook(labeled(12601, "next:refine", f.now, "dev-a", [], "dev-b"));
     await f.settle();
     const refining = await claim(f, 12601, 1);
     expect(refining).toMatchObject({ claimed: true, job: "refine" });
@@ -220,7 +220,7 @@ describe("整えの完了", () => {
     await f.advance(60_000);
     expect(await f.done(12601, 1, "refined", refining.token!)).toBe(200);
     await f.settle();
-    // 自動で next:implement を書く（人の門は無い）。持ち主は整えを頼んだ人のまま
+    // 自動で next:implement を書く（人の門は無い）。持ち主は、担当者がいないので作った人
     expect(f.github.labelsOf(12601)).toEqual(expect.arrayContaining(["next:implement"]));
     expect(await f.planOf(12601)).toMatchObject({ turn: "ai", run: 2 });
     expect(fired(f.fire).map((c) => [c.issue, c.url])).toEqual([

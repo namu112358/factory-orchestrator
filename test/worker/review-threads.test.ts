@@ -200,6 +200,10 @@ describe("判定の要るスレッドを残す", () => {
         verdict: null,
         failure: null,
         judged_by: null,
+        post: null,
+        post_id: null,
+        posted: null,
+        post_until: null,
         found_at: f.now,
         updated_at: f.now,
       },
@@ -401,6 +405,13 @@ describe("判定を頼む", () => {
     await settle(f);
     expect(asked(f)).toHaveLength(2);
     expect(await states()).toMatchObject([{ state: "asked", batch: asked(f)[1]?.batch }]);
+
+    // 書く頼みが失われたものも、判定からやり直す
+    await env.DB.exec("UPDATE review_thread_targets SET state = 'judged', post = 'waiting'");
+    await settle(f, 6 * 3600);
+    await passed(f);
+    await settle(f);
+    expect(asked(f)).toHaveLength(3);
 
     // 失われた後に頭が替わったら、前の組を「答えを待っている」のまま残さない
     await settle(f, 6 * 3600);

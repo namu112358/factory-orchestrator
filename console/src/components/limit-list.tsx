@@ -12,32 +12,13 @@ import {
   limitsQuery,
   ownLimitsQuery,
   type RepositoryLimits,
-  type RepositoryStatus,
   saveLimit,
   type Slot,
-  statusQuery,
 } from "../lib/api.ts";
+import { type RepositoryStatus, statusQuery } from "../lib/status-api.ts";
 import { useSave } from "../lib/use-save.ts";
 import { formatShortTime } from "../lib/words.ts";
-
-const WORKS = [
-  {
-    kind: "implement",
-    title: "実装",
-    note: "コードを書いている間と、PR の検査とレビューを待つ間",
-  },
-  {
-    kind: "refine-scope",
-    title: "リファインメント（自動で進められる Issue）",
-    note: "危険度も手間も軽いと見立てた Issue",
-  },
-  {
-    kind: "refine-priority",
-    title: "リファインメント（人の判断が要る Issue）",
-    note: "危険度か手間が重い Issue と、見立てがまだの Issue",
-  },
-] as const satisfies readonly { kind: Slot; title: string; note: string }[];
-type Work = (typeof WORKS)[number];
+import { type Work, WORKS } from "../lib/works.ts";
 
 const CHOICES = Array.from({ length: 10 }, (_, i) => i + 1);
 

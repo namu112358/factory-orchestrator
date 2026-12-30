@@ -1,5 +1,5 @@
 /**
- * 管理画面の「今の状況」の判定（src/console/core/standing.ts）
+ * 管理画面の「Issue の状況」の判定（src/console/core/standing.ts）
  */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
