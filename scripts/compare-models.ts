@@ -49,7 +49,7 @@ import {
 } from "./guide-trial/review.ts";
 import { repositoryPlaces, settingsOf } from "./guide-trial/sandbox.ts";
 import { clearPlaced, placeGit, placeHome } from "./guide-trial/solve-place.ts";
-import { type ModelRun, reportModels, type Solved } from "./guide-trial/tally.ts";
+import { type GradedRun, type ModelRun, reportModels, type Solved } from "./guide-trial/tally.ts";
 import {
   assertCommits,
   installTools,
@@ -272,7 +272,7 @@ async function solve(job: Job, trial: Trial, folders: Folders): Promise<Solved> 
   };
 }
 
-type Graded = Pick<ModelRun, "result" | "failed" | "settings"> & { error?: string };
+type Graded = Pick<GradedRun, "result" | "failed" | "settings"> & { error?: string };
 
 /** モデルのせいで採点できない答えは、流した数から外さない */
 const ungradable = (error: unknown): Graded =>
@@ -296,18 +296,18 @@ const paperOf = ({ sample, folder }: Job, { out, from }: Trial): Paper => ({
   sample,
 });
 
-async function grade(job: Job, solved: Solved, trial: Trial): Promise<ModelRun> {
+async function grade(job: Job, solved: Solved, trial: Trial): Promise<GradedRun> {
   const { stopped, error } = solved;
   if (stopped !== null || error !== null)
-    return { ...solved, result: stopped ?? "unrun", failed: [], settings: [], review: null };
+    return { ...solved, result: stopped ?? "unrun", failed: [], settings: [] };
   const paper = paperOf(job, trial);
   const graded = await gradeAnswer(join(trial.out, GRADING), paper, trial.run).catch(ungradable);
-  return { ...solved, ...graded, review: null };
+  return { ...solved, ...graded };
 }
 
 /** 採点まで済んだ答えを見せる。フォルダの名前から、どのモデルの答えかを分からせない */
 async function reviewAll(
-  graded: ReadonlyMap<Job, ModelRun>,
+  graded: ReadonlyMap<Job, GradedRun>,
   trial: Trial,
   { closed, names }: Folders,
 ): Promise<ModelRun[]> {
@@ -368,7 +368,7 @@ export async function runAll(jobs: readonly Job[], trial: Trial): Promise<ModelR
     console.error(`解いた ${solved.size}/${jobs.length} Issue ${one.issue} ${one.model}`);
   });
 
-  const graded = new Map<Job, ModelRun>();
+  const graded = new Map<Job, GradedRun>();
   // 解き終わった順は流すたびに変わるので、表の並びは頼んだ順にする
   for (const job of jobs) {
     const one = solved.get(job);

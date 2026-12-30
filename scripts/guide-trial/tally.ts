@@ -28,10 +28,14 @@ export type Solved = {
 /** 時間切れと費用の上限で止まった回は、途中の答えがたまたま通っても、通ったことにしない（採点しない） */
 type Result = Grade["result"] | Stopped | "unrun";
 
-export type ModelRun = Solved & {
+/** 採点まで終わって、まだレビュー役に見せていない回 */
+export type GradedRun = Solved & {
   result: Result;
   failed: Grade["failed"];
   settings: string[];
+};
+
+export type ModelRun = GradedRun & {
   /** レビュー役に見せていなければ null（止まった回・何も変えていない答えなど）。「通った」には入れない */
   review: Review | null;
 };

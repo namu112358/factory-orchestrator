@@ -72,6 +72,7 @@ const promptOf = (dir: string, issue: number, { role, files }: Criteria): string
 - 基準は \`git show\` で読まず、${Object.keys(files)
     .map((name) => `\`${dir}/tmp/${name}\``)
     .join(" と ")} を読む。作業ディレクトリの中の同じ名前のファイルは変更の側なので、基準にしない。
+- 基準か差分を読めなかったときは、差し戻しにせず、理由だけを書く（最後の \`prereview:\` の行は書かない）。
 - 変更の区分は決めない（\`区分:\` の行は書かない）。`;
 
 const STOPPED = { timeout: "時間切れ", budget: "上限" } as const;

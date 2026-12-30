@@ -320,6 +320,8 @@ describe("答えをレビュー役に見せる", () => {
         text.includes(`look-${model} Issue 7（1 回め）（通った）: レビュー役は判定なし: ${why}`),
       );
     assert.equal(linesIn(join(quick.out, "reviews.jsonl")), 8);
+    // 見せる前の控えに合否の欄があると、「見せていない」と読める
+    assert.doesNotMatch(readFileSync(join(quick.out, "runs.jsonl"), "utf8"), /"review"/u);
   });
 
   it("どのモデルの答えも同じモデルに見せ、解いたモデルの名前と直した後の commit を渡さない", async (t) => {
@@ -353,6 +355,8 @@ describe("答えをレビュー役に見せる", () => {
     assert.ok(prompt.startsWith("ROLE\n"));
     for (const path of ["repo", "tmp/review.md", "tmp/AGENTS.md"])
       assert.ok(prompt.includes(`\`${join(dir, path)}\``), path);
+    // 定義の本文は「読めなければ差し戻す」なので、環境の失敗がモデルの差し戻しに数えられる
+    assert.match(prompt, /読めなかったときは、差し戻しにせず.*`prereview:` の行は書かない/u);
     // 空なら、答えの CLAUDE.md と .claude/ を読まない
     assert.equal(read("sources"), "\n");
     assert.equal(read("tools"), "Read,Grep,Glob,Bash\n");

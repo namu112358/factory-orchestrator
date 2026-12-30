@@ -117,24 +117,25 @@ export function stoppedBy({ stdout, killed }: Failure): Stopped | null {
   return resultIn(stdout)?.["subtype"] === "error_max_budget_usd" ? "budget" : null;
 }
 
-/** 使った額（$）。答えを読めなければ、0 と混ぜずに null */
-function knownCost(stdout?: string): number | null {
-  const cost = resultIn(stdout)?.["total_cost_usd"];
-  return typeof cost === "number" ? cost : null;
-}
-
-/** 最後の返事の文 */
-function textIn(stdout?: string): string | null {
-  const text = resultIn(stdout)?.["result"];
-  return typeof text === "string" ? text : null;
-}
-
 export type Asked = {
   answer: Answer;
   stopped: Stopped | null;
+  /** 使った額（$）。答えを読めなければ、0 と混ぜずに null */
   cost: number | null;
+  /** 最後の返事の文 */
   text: string | null;
 };
+
+function endOf(ended: Failure): Omit<Asked, "answer"> {
+  const result = resultIn(ended.stdout);
+  const cost = result?.["total_cost_usd"];
+  const text = result?.["result"];
+  return {
+    stopped: stoppedBy(ended),
+    cost: typeof cost === "number" ? cost : null,
+    text: typeof text === "string" ? text : null,
+  };
+}
 
 const execFileAsync = promisify(execFile);
 
@@ -150,20 +151,10 @@ export async function askClaude(ask: Ask): Promise<Asked> {
   try {
     const { stdout } = await started;
     writeFileSync(join(dir, "answer.json"), stdout);
-    return {
-      answer: answerOf(stdout),
-      stopped: stoppedBy({ stdout }),
-      cost: knownCost(stdout),
-      text: textIn(stdout),
-    };
+    return { answer: answerOf(stdout), ...endOf({ stdout }) };
   } catch (error) {
     const failure = error as Failure;
     writeFileSync(join(dir, "answer.json"), failure.stdout ?? "");
-    return {
-      answer: failedAnswer(failure, String(error), ask.timeoutMs),
-      stopped: stoppedBy(failure),
-      cost: knownCost(failure.stdout),
-      text: textIn(failure.stdout),
-    };
+    return { answer: failedAnswer(failure, String(error), ask.timeoutMs), ...endOf(failure) };
   }
 }
