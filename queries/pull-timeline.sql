@@ -63,7 +63,7 @@ made AS (
   WHERE w.pr IS NULL
   WINDOW o AS (PARTITION BY m.session_id, w.lo ORDER BY m.at)
 ),
--- どの時刻がどの PR のためか。session_requests（migrations/0074_session_cost_basis.sql）の pr と同じ決め方
+-- どの時刻がどの PR のためか。session_requests（migrations/0075_session_cost_basis.sql）の pr と同じ決め方
 share AS (
   SELECT repo, session_id, pr, lo, CASE WHEN nx IS NULL THEN work_hi ELSE at END AS hi FROM made
   UNION ALL
