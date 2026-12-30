@@ -15,6 +15,7 @@ import {
   type SnapshotRest,
 } from "../../src/flow/core/issue-snapshot.ts";
 import { START_DEADLINE_MS } from "../../src/flow/core/rules.ts";
+import { scopeFor } from "../../src/repository/scope.ts";
 import { publishIssues } from "../../src/telemetry/issue-snapshot.ts";
 import {
   call,
@@ -30,6 +31,7 @@ import {
 } from "./support/console.ts";
 import { clearRecords, Factory, issueLabel, MIN, rows } from "./support/factory.ts";
 import { FakeFire } from "./support/fake-fire.ts";
+import { newKey, register } from "./support/stored-port.ts";
 
 const GO = "next:implement";
 const RESTS = "/api/accounts/acme/rests";
@@ -268,7 +270,12 @@ describe("管理画面が読む控え", () => {
     const f = await factory([port("a1")]);
     await publish(f);
     expect((await published())?.accountRests).toEqual([]);
-    const now = async () => ({ owner: "someone", account: "a1", until: await restNow(f) });
+    const now = async () => ({
+      owner: "someone",
+      account: "a1",
+      until: await restNow(f),
+      inUse: true,
+    });
 
     await tire(f, 171);
     const first = await now();
@@ -301,7 +308,7 @@ describe("管理画面が読む控え", () => {
     expect(await published()).toBeNull();
     await publish(f);
     expect((await published())?.accountRests).toEqual([
-      { owner: "someone", account: "a1", until: await restNow(f) },
+      { owner: "someone", account: "a1", until: await restNow(f), inUse: true },
     ]);
   });
 
@@ -371,6 +378,22 @@ const into = (f: Factory, knocked: string[] = []) =>
     return handleAccountResume(request, atAcme(f));
   }) as typeof fetch;
 
+/** dev-a が環境の値の口で動くリポジトリ（REPOSITORY）の、これから 1 時間の休み */
+async function restingAtAcme(given: object) {
+  const f = await factory([]);
+  vi.setSystemTime(NOW);
+  Object.assign(f.extraVars, {
+    GITHUB_REPOSITORY: REPOSITORY,
+    ROUTINE_FIRE_PORTS_DEV_A: JSON.stringify([given]),
+  });
+  const until = NOW + REST_MS;
+  await runInDurableObject(f.stub, (_d: Director, { storage }) => {
+    storage.sql.exec("INSERT INTO account_rests VALUES ('dev-a', 'a1', ?, 0)", until);
+  });
+  return { f, until };
+}
+const publishAtAcme = (f: Factory) => publishIssues(atAcme(f), { issueMeta: [], issueLabels: [] });
+
 type Press = { body?: object; fetch: typeof fetch; db?: D1Database };
 async function press(code: Login, { body = {}, fetch: fetcher, db = env.DB }: Press) {
   const { token, cookie } = await signedIn(code);
@@ -397,7 +420,7 @@ describe("画面に出す休み", () => {
   it("本人の分だけを出す。CONSOLE_ADMINS の人にも、ほかの人の休みは出さない", async () => {
     await put([rest({}), rest({ owner: "dev-b", account: "b1" })]);
     expect(await seen("code-a")).toEqual([
-      { repository: REPOSITORY, rests: [{ account: "a1", until }] },
+      { repository: REPOSITORY, rests: [{ account: "a1", until, resting: true }] },
     ]);
     expect(await seen("code-admin")).toEqual([{ repository: REPOSITORY, rests: [] }]);
     await env.DB.exec(
@@ -430,11 +453,81 @@ describe("画面に出す休み", () => {
       {
         repository: REPOSITORY,
         rests: [
-          { account: "a1", until: 1 },
-          { account: "before", until },
+          { account: "a1", until: 1, resting: false },
+          { account: "before", until, resting: true },
         ],
       },
     ]);
+  });
+
+  it.each([
+    ["使っているアカウント", { inUse: true }, true],
+    ["もう使っていないアカウント", { inUse: false }, false],
+    ["前の版の控え", {}, true],
+  ])("登録の無い人の、終わりを過ぎた休み: %s", async (_, given, shown) => {
+    await put([rest({ until: NOW, ...given })]);
+    const rests = shown ? [{ account: "a1", until: NOW, resting: false }] : [];
+    expect(await seen("code-a")).toEqual([{ repository: REPOSITORY, rests }]);
+  });
+
+  it("環境の値の口で動く人には、休みの終わりを過ぎて試している間も、毎時の控えの後も出す", async () => {
+    const { f, until: end } = await restingAtAcme(port("a1"));
+    await publishAtAcme(f);
+    const at = (resting: boolean) => [
+      { repository: REPOSITORY, rests: [{ account: "a1", until: end, resting }] },
+    ];
+    expect(await seen("code-a")).toEqual(at(true));
+    vi.setSystemTime(end);
+    expect(await seen("code-a")).toEqual(at(false));
+    await publishAtAcme(f);
+    expect(await seen("code-a")).toEqual(at(false));
+  });
+
+  it("使う口を全部消した人には、次の毎時の控えの後は、終わりを過ぎた休みを出さない", async () => {
+    const { f, until: end } = await restingAtAcme(port("a1"));
+    await publishAtAcme(f);
+    vi.setSystemTime(end);
+    delete f.extraVars["ROUTINE_FIRE_PORTS_DEV_A"];
+    await publishAtAcme(f);
+    expect(await seen("code-a")).toEqual([{ repository: REPOSITORY, rests: [] }]);
+    expect(await restsIn(f), "休みの行は消さない").toHaveLength(1);
+  });
+
+  it("D1 に登録した口を全部消すと、オーケストレーターが毎時の控えの前に読み直して、使っていないと書く", async () => {
+    const name = `acme/rests-${crypto.randomUUID()}`;
+    await env.DB.prepare(
+      "INSERT INTO repositories (repository, mode, settings, updated_at) VALUES (?, 'live', '{}', 0)",
+    )
+      .bind(name)
+      .run();
+    const key = await newKey();
+    const place = { account: "acme", login: "dev-a", repository: name, kind: "" as const, slot: 0 };
+    await register(key.publicJwk, place);
+    await env.DB.prepare("UPDATE fire_ports SET label = 'a1' WHERE repository = ?")
+      .bind(name)
+      .run();
+    const director = env.DIRECTOR.getByName(name);
+    await runInDurableObject(director, (d: Director, { storage }) => {
+      const { scope } = d as unknown as { scope: { base: () => object } };
+      scope.base = () => ({ ...env, FIRE_PORTS_PRIVATE_KEY: key.privateJwk });
+      storage.sql.exec("INSERT INTO account_rests VALUES ('dev-a', 'a1', ?, 0)", until);
+    });
+    const hourly = async () => {
+      vi.setSystemTime(Date.now() + 60 * MIN);
+      const scoped = (await scopeFor(env, name)) as Env;
+      await publishIssues(scoped, { issueMeta: [], issueLabels: [] });
+      const [row] = await rows<{ snapshot: string }>(
+        `SELECT snapshot FROM issue_snapshots WHERE lower(repository) = '${name}'`,
+      );
+      return parseSnapshot(row?.snapshot ?? null)?.accountRests;
+    };
+    try {
+      expect(await hourly()).toEqual([rest({ inUse: true })]);
+      await env.DB.prepare("DELETE FROM fire_ports WHERE repository = ?").bind(name).run();
+      expect(await hourly()).toEqual([rest({ inUse: false })]);
+    } finally {
+      await env.DB.prepare("DELETE FROM repositories WHERE repository = ?").bind(name).run();
+    }
   });
 });
 

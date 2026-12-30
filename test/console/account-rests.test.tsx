@@ -5,6 +5,7 @@ import { cleanup, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { restsQuery } from "../../console/src/lib/api.ts";
 import { formatShortTime } from "../../console/src/lib/words.ts";
 import {
   adminApi,
@@ -26,8 +27,12 @@ afterEach(() => {
 });
 
 const HOUR = 60 * 60_000;
-const restsAnswer = (until: number) => ({
-  repositories: [{ repository: "Acme/app", rests: [{ account: "work", until }] }],
+/** now: サーバーの時刻 */
+const restsAnswer = (until: number, now = Date.now()) => ({
+  now,
+  repositories: [
+    { repository: "Acme/app", rests: [{ account: "work", until, resting: until > now }] },
+  ],
 });
 const apiAt = (until: number, mode = "live"): FakeApi =>
   adminApi()
@@ -57,6 +62,53 @@ describe("休みの Claude のアカウント", () => {
     expect(api.sent).toMatchObject([
       { path: RESTS, method: "POST", body: { repository: "Acme/app", account: "work" } },
     ]);
+  });
+
+  it.each([
+    ["遅れて", -2 * HOUR],
+    ["進んで", 2 * HOUR],
+  ])("端末の時計が%sいても、休みの間は出し、再開した後はボタンを消す", async (_, gap) => {
+    const now = Date.now() - gap;
+    const api = apiAt(0)
+      .on(`GET ${RESTS}`, restsAnswer(now + HOUR, now))
+      .on(`POST ${RESTS}`, { resumed: true });
+    await openAt("/");
+    expect(await screen.findByText(RESTING)).toBeTruthy();
+
+    api.on(`GET ${RESTS}`, restsAnswer(now, now));
+    await userEvent.click(await screen.findByRole("button", { name: "今すぐ再開" }));
+    expect(await screen.findByText(TRYING)).toBeTruthy();
+    expect(button()).toBeNull();
+  });
+
+  it("画面を開いたまま休みの終わりを過ぎると、読み直して、試している姿に替わる", async () => {
+    // 端末の時計は 2 時間進んでいる。サーバーの時刻では、あと 100 ミリ秒で終わる
+    const now = Date.now() - 2 * HOUR;
+    const api = apiAt(0).on(`GET ${RESTS}`, restsAnswer(now + 100, now));
+    await openAt("/");
+    expect(await screen.findByText(RESTING)).toBeTruthy();
+    api.on(`GET ${RESTS}`, restsAnswer(now + 100, now + 1100));
+    expect(await screen.findByText(TRYING, undefined, { timeout: 5000 })).toBeTruthy();
+    expect(button()).toBeNull();
+  });
+
+  it("読み直すのは、いちばん早い休みの終わり。長くても 1 時間、読めなかった後は 1 分までにし、休みが無ければ読まない", () => {
+    const { refetchInterval } = restsQuery("acme");
+    const after = (ends: number[], status = "success") => {
+      const rests = ends.map((until) => ({ account: "work", until, resting: until > 0 }));
+      const data = { now: 0, repositories: [{ repository: "Acme/app", rests }] };
+      return (
+        typeof refetchInterval === "function" &&
+        refetchInterval({ state: { data, status } } as unknown as Parameters<
+          typeof refetchInterval
+        >[0])
+      );
+    };
+    expect(after([HOUR / 2, HOUR / 4, -1])).toBe(HOUR / 4 + 1000);
+    expect(after([24 * HOUR])).toBe(HOUR);
+    expect(after([HOUR / 2], "error")).toBe(60_000);
+    expect(after([-1])).toBe(false);
+    expect(after([])).toBe(false);
   });
 
   it("再開できなければ、理由を出し、もう一度押せる", async () => {

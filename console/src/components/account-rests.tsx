@@ -37,8 +37,7 @@ function Rest({ account, repository, live, rest }: Props & Readonly<{ rest: Acco
     mutationFn: () => resumeRest(account, { repository, account: rest.account }),
     onSettled: () => queryClient.invalidateQueries({ queryKey: restsQuery(account).queryKey }),
   });
-  // 開いたままの画面で、過ぎた休みを出し続けないよう、描くたびに今の時刻と比べる
-  if (rest.until <= Date.now()) return <Trying name={rest.account} />;
+  if (!rest.resting) return <Trying name={rest.account} />;
   return (
     <Alert>
       <CirclePauseIcon />
