@@ -75,35 +75,30 @@ const HIDDEN = "***";
 
 /** 短くても、頭の形で分かるトークンと、URL に入れた利用者名・合言葉。名前の無い所に書かれることがある。語の途中でも当てる */
 const KNOWN_SHAPES: readonly RegExp[] = [
-  /(?:gh[a-z]|glpat|xox[a-z]|xapp|npm|shpat|xaat|dop_v1|pypi)[-_][\w.-]{6,}/giu,
+  /(?:glpat|xox[a-z]|xapp|shpat|xaat|dop_v1|pypi)[-_][\w.-]{6,}/giu,
   /(?:AKIA|ASIA)[A-Z0-9]{8,}/gu,
   /AIza[\w-]{10,}/gu,
   /https?:\/\/hooks\.[^\s"'<>)]+/giu,
   /(?<=:\/\/)[^\s/@"'<>]+(?=@)/gu,
 ];
 
-/** 頭の形が、ふつうの語（risk-・mark_・surveyJson など）の途中にもあるもの。語の頭だけで当てる */
+/** 頭の形が、ふつうの語（risk-・right-・pnpm-・surveyJson など）の途中にもあるもの。語の頭だけで当てる */
 const WORD_LIKE_SHAPES: readonly RegExp[] = [
-  /(?<![a-z0-9])(?:sk|rk|pk|hf|xai)[-_][\w.-]{6,}/giu,
+  /(?<![a-z0-9])(?:gh[a-z]|npm|sk|rk|pk|hf|xai)[-_][\w.-]{6,}/giu,
   /(?<![A-Za-z0-9])eyJ[\w-]+(?:\.[\w-]*)*/gu,
 ];
 
 /** 値の前の区切りが消えうる文（joinable）では、語の途中でも当てる */
 const JOINED_SHAPES: readonly RegExp[] = [
-  /(?:sk|rk|pk|hf|xai)[-_][\w.-]{6,}/giu,
+  /(?:gh[a-z]|npm|sk|rk|pk|hf|xai)[-_][\w.-]{6,}/giu,
   /eyJ[\w-]+(?:\.[\w-]*)*/gu,
 ];
 
 /** 区切りの記号を含めて続く、長い字の並び。値を記号で短く切らせないため、パスや URL も 1 つの並びとして見る */
 const LONG_RUN = /[\w+/=.~%-]{20,}/gu;
-const LONG_LETTERS = 32;
 
-/** 大文字と小文字の混ざる長い並び */
-const isMixed = (run: string): boolean =>
-  run.length >= LONG_LETTERS && /[a-z]/u.test(run) && /[A-Z]/u.test(run);
-
-/** 数の入った長いパスも伏せるが、場所は別の列に残る */
-const isRandom = (run: string): boolean => /\d/u.test(run) || isMixed(run);
+/** 長い並びのうち、乱数と見るもの（数がある・大文字と小文字の混ざる 32 字以上）。数の入った長いパスも伏せるが、場所は別の列に残る */
+const RANDOM_RUN = /\d|^(?=.*[a-z])(?=.*[A-Z]).{32}/u;
 
 /** secrets: 環境の秘密の値。伏せるものが無ければ、元の文字のまま返す（全角の記号まで替わると、GitHub の文と突き合わせにくい） */
 function redacted(text: string, secrets: readonly string[]): string {
@@ -118,7 +113,7 @@ function redacted(text: string, secrets: readonly string[]): string {
     .toSorted((a, b) => b.length - a.length)
     .reduce((t, value) => t.replaceAll(value, HIDDEN), read);
   const shaped = shapes.reduce((t, shape) => t.replaceAll(shape, HIDDEN), own);
-  const safe = shaped.replaceAll(LONG_RUN, (run) => (isRandom(run) ? HIDDEN : run));
+  const safe = shaped.replaceAll(LONG_RUN, (run) => (RANDOM_RUN.test(run) ? HIDDEN : run));
   return safe === read ? text : safe;
 }
 

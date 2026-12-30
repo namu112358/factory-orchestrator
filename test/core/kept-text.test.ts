@@ -111,7 +111,8 @@ describe("名前の無い文の、伏せる値", () => {
   });
 
   it("頭の形を途中に含むだけの、ふつうの語は伏せない", () => {
-    const half = "risk-management と mark_settled と surveyJson を直す";
+    const half =
+      "risk-management と mark_settled と surveyJson と right-aligned と pnpm-lock.yaml を直す";
     assert.deepEqual(keep(half), { text: half });
     const wide = "task-runner と risk-assessment と surveyJson：直す（再確認）…";
     assert.deepEqual(keep(wide), { text: wide });
