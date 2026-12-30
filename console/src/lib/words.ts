@@ -61,6 +61,7 @@ export const LABEL_RESULT_WORDS: Record<string, string> = {
   rejected: "要求を断られた",
   unusable: "使えない答え",
   "no-key": "見立てなし（Routine を使えず、キーも無い）",
+  paused: "見送り（止めている間）",
   "gave-up": "あきらめた",
 };
 

@@ -6,8 +6,18 @@ import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { handleAskClaim, handleAskDone, handleAskFile } from "../../src/dispatch/ask-endpoints.ts";
+import { labelRetryDelay } from "../../src/dispatch/core/issue-label.ts";
 import { clearRecords } from "./support/factory.ts";
-import { askCall, type Call, type Json, NOW, reply, runRisk, world } from "./support/risk-world.ts";
+import {
+  askCall,
+  type Call,
+  type Json,
+  NOW,
+  REPO,
+  reply,
+  runRisk,
+  world,
+} from "./support/risk-world.ts";
 import { newKey, storeAskRoutine, storeClaudeKeys } from "./support/stored-port.ts";
 
 const DEADLINE = 20 * 60;
@@ -20,9 +30,12 @@ const LABELS = Object.values(CHOSEN);
 const OTHER = { risk: "risk:minor", effort: "effort:low", priority: "priority:p3" };
 const READ = { GITHUB_READ_TOKEN: "test-read-token-not-real" };
 const LIVE = { ...READ, DIRECTOR_MODE: "live", ISSUE_LABEL_WRITE: "true" };
+const PAUSED = { over: { ...LIVE, DIRECTOR_MODE: "paused" } };
 
 type Given = {
   issue?: Json;
+  /** Issue の読みの答え（null なら、いつもの答え） */
+  read?: () => Response | null;
   /** 書いた人の権限の答え */
   permission?: () => Response;
   /** ラベルを付ける呼び出しの答え（順に。尽きたら 200） */
@@ -35,7 +48,7 @@ const byClaude = (chosen: Json = OTHER, over: Json = {}): Response =>
   reply({ content: [{ type: "text", text: JSON.stringify(chosen) }], ...over });
 
 /** 付けたラベルを覚える偽の GitHub */
-function issueWorld({ issue, permission, writes = [], fire, claude }: Given = {}) {
+function issueWorld({ issue, read, permission, writes = [], fire, claude }: Given = {}) {
   const on: string[] = [];
   const added: string[][] = [];
   const w = world({
@@ -43,6 +56,7 @@ function issueWorld({ issue, permission, writes = [], fire, claude }: Given = {}
     claude: claude ?? (() => byClaude()),
     routes: {
       "issues/7": () =>
+        read?.() ??
         Response.json({
           number: 7,
           state: "open",
@@ -79,6 +93,12 @@ const run = (w: World, given: Json = {}) =>
 const call = (w: World, handle: typeof handleAskClaim, given: Json = {}) =>
   askCall(w, key.privateJwk, handle, { over: LIVE, ...given });
 const row = () => env.DB.prepare("SELECT * FROM issue_label_runs WHERE issue = 7").first<Json>();
+const storeRow = (result: string) =>
+  env.DB.prepare(
+    "INSERT INTO issue_label_runs (repository, issue, result, labels, updated_at) VALUES (?, 7, ?, ?, 1)",
+  )
+    .bind(REPO, result, LABELS.join(","))
+    .run();
 const noKeys = () => env.DB.exec("DELETE FROM claude_keys");
 const outsider = { user: { login: "dev", type: "User" }, author_association: "NONE" };
 
@@ -316,16 +336,132 @@ describe("起動しない・待たないとき", () => {
   });
 });
 
+describe("待った後に、書いた人の権限を聞けないとき", () => {
+  const refused = () => Response.json({}, { status: 500 });
+  const reader = () => Response.json({ permission: "read", role_name: "read" });
+  const minutes = (n: number) => later + n * 60_000;
+
+  /** キー無しで待った後、Issue の読みが失敗して、記録が waiting でなくなったところ */
+  async function afterFailedRead() {
+    await noKeys();
+    const now: { read: () => Response | null; permission?: () => Response } = { read: () => null };
+    const w = issueWorld({
+      issue: outsider,
+      permission: () =>
+        now.permission?.() ?? Response.json({ permission: "write", role_name: "write" }),
+      read: () => now.read(),
+    });
+    expect(await run(w)).toEqual(WAIT);
+    now.read = () => Response.json({}, { status: 502 });
+    expect((await run(w, { attempts: 2, now: later })).acked).toBe(false);
+    expect(await row()).toMatchObject({ result: "retry", http_status: 502 });
+    now.read = () => null;
+    return { w, now };
+  }
+
+  it("キーが無くても終えずに受け直し、聞けたら起動し直す", async () => {
+    const { w, now } = await afterFailedRead();
+    now.permission = refused;
+    for (const attempts of [3, 4]) {
+      const stopped = await run(w, { attempts, now: minutes(attempts) });
+      expect(stopped).toEqual({ acked: false, retried: labelRetryDelay(attempts) });
+      expect(await row()).toMatchObject({ result: "retry", http_status: null });
+      expect(w.fired()).toHaveLength(1);
+    }
+    delete now.permission;
+    expect(await run(w, { attempts: 5, now: minutes(20) })).toEqual(WAIT);
+    expect(w.fired()).toHaveLength(2);
+    expect(await row()).toMatchObject({ result: "waiting" });
+  });
+
+  it("権限が無いと答えられたら、起動せずに終える", async () => {
+    const { w, now } = await afterFailedRead();
+    now.permission = reader;
+    expect(await run(w, { attempts: 3, now: minutes(3) })).toEqual(DONE);
+    expect(w.fired()).toHaveLength(1);
+    expect(await row()).toMatchObject({ result: "no-key", labels: "" });
+  });
+
+  it("キーがあれば、受け直さずにキーで見立てる", async () => {
+    const { w, now } = await afterFailedRead();
+    await storeClaudeKeys(key.publicJwk, "acme", "sk-ant-test-first-AAAA");
+    now.permission = refused;
+    expect(await run(w, { attempts: 3, now: minutes(3) })).toEqual(DONE);
+    expect(w.fired()).toHaveLength(1);
+    expect(await row()).toMatchObject({ result: "written", source: "claude" });
+  });
+
+  it("受け直しを使い切れば、聞かずに終える", async () => {
+    const { w, now } = await afterFailedRead();
+    now.permission = refused;
+    expect(await run(w, { attempts: 10, now: minutes(60) })).toEqual(DONE);
+    expect(w.fired()).toHaveLength(1);
+    expect(await row()).toMatchObject({ result: "no-key" });
+  });
+});
+
 describe("止め札と影", () => {
   it("止め札では、起動も Claude API への問いもせず、答えも受けない", async () => {
-    const paused = { over: { ...LIVE, DIRECTOR_MODE: "paused" } };
     const w = issueWorld();
-    expect(await run(w, paused)).toEqual(DONE);
+    expect(await run(w, PAUSED)).toEqual(DONE);
     expect(w.calls).toEqual([]);
     await run(w);
     await call(w, handleAskClaim);
-    expect((await call(w, handleAskDone, { answer: CHOSEN, ...paused })).status).toBe(409);
+    expect((await call(w, handleAskDone, { answer: CHOSEN, ...PAUSED })).status).toBe(409);
     expect(w.added).toEqual([]);
+  });
+
+  it("待つ間に止め札にして期限が来たら、止めたことを残して終え、動かし直しても続けない", async () => {
+    const w = issueWorld();
+    await run(w);
+    const calls = w.calls.length;
+    expect(await run(w, { ...PAUSED, attempts: 2, now: later })).toEqual(DONE);
+    const stopped = await row();
+    expect(stopped).toMatchObject({ result: "paused", labels: "", updated_at: later });
+    expect(await run(w, { attempts: 2, now: later + 1 })).toEqual(DONE);
+    expect(w.calls).toHaveLength(calls);
+    expect(await row()).toEqual(stopped);
+  });
+
+  it.each(["calling", "retry", "chosen"])(
+    "途中の記録（%s）も、選んだものを残して終える",
+    async (result) => {
+      await storeRow(result);
+      const w = issueWorld();
+      expect(await run(w, PAUSED)).toEqual(DONE);
+      expect(w.calls).toEqual([]);
+      expect(await row()).toMatchObject({ result: "paused", labels: LABELS.join(",") });
+    },
+  );
+
+  it("止め札では、記録の無い Issue に何も残さず、終わった記録も変えない", async () => {
+    const w = issueWorld();
+    expect(await run(w, PAUSED)).toEqual(DONE);
+    expect(await row()).toBeNull();
+    await storeRow("written");
+    const before = await row();
+    expect(await run(w, PAUSED)).toEqual(DONE);
+    expect(await row()).toEqual(before);
+    expect(w.calls).toEqual([]);
+  });
+
+  it("止めたことを D1 に書けなければ、捨てずに受け直す", async () => {
+    await storeRow("waiting");
+    const w = issueWorld();
+    const DB = {
+      prepare: (sql: string) => {
+        if (sql.startsWith("INSERT")) throw new Error("D1 に書けない");
+        return env.DB.prepare(sql);
+      },
+    };
+    const over = { ...PAUSED.over, DB };
+    expect(await run(w, { over, attempts: 2 })).toEqual({
+      acked: false,
+      retried: labelRetryDelay(2),
+    });
+    expect(await row()).toMatchObject({ result: "waiting" });
+    expect(await run(w, { ...PAUSED, attempts: 3 })).toEqual(DONE);
+    expect(await row()).toMatchObject({ result: "paused" });
   });
 
   it.each([
