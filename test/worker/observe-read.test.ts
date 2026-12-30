@@ -290,6 +290,57 @@ describe("オーケストレーターの見直しの読みの誤りの種類", (
     expect(read).toMatchObject({ outcome: "not-found", calls: 1, observed: null });
   });
 
+  /** Issue の答えの repository_url を from に、リポジトリの今の名前を now にする（文字でなければ、その status で失敗） */
+  async function readFrom(from: string, now: string | number) {
+    const g = passedPull();
+    const seen: string[] = [];
+    const fetcher = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+      const path = new URL(String(input)).pathname;
+      seen.push(path);
+      if (path === `/repos/${FAKE_REPOSITORY}`)
+        return typeof now === "string"
+          ? Response.json({ full_name: now })
+          : Response.json({}, { status: now });
+      const answer = await g.fetch(input, init);
+      if (!isIssue(path)) return answer;
+      const repository_url = `https://api.github.com/repos/${from}`;
+      return Response.json({ ...(await answer.json<object>()), repository_url });
+    };
+    return { read: await readObserved(ENV, ISSUE, DEFAULT_NAMING, fetcher), seen };
+  }
+  const RENAMED = "owner/renamed";
+
+  it("移った先で同じ番号になった Issue も、PR を読まずに not-found", async () => {
+    const { read } = await readFrom("owner/elsewhere", FAKE_REPOSITORY);
+    expect(read).toMatchObject({ outcome: "not-found", calls: 2, observed: null });
+  });
+
+  it.each([
+    ["設定と同じ（大文字と小文字の違いは見ない）", "Owner/Repo", 500, 0],
+    ["改名した後の名前", RENAMED, RENAMED, 1],
+  ])("リポジトリが%sなら、そのまま読む", async (_name, from, now, asked) => {
+    const { read, seen } = await readFrom(from, now);
+    expect(read).toMatchObject({ outcome: "ok", calls: 7 + asked });
+    expect(seen.filter((path) => path === `/repos/${FAKE_REPOSITORY}`)).toHaveLength(asked);
+  });
+
+  it("リポジトリの今の名前を読めなければ、消えたと見ずに failed", async () => {
+    const { read } = await readFrom(RENAMED, 404);
+    expect(read).toMatchObject({ outcome: "failed", calls: 2, observed: null });
+  });
+
+  it.each([
+    ["PR の一覧", (p: string) => p.endsWith("/pulls")],
+    ["チェック", (p: string) => p.endsWith("/check-runs")],
+    ["比べる答え", (p: string) => p.includes("/compare/")],
+  ])("Issue を読めた後の%sの 404 は、Issue が消えたと見ずに failed", async (_name, hit) => {
+    const g = passedPull();
+    const gone = () => Promise.resolve(Response.json({}, { status: 404 }));
+    const read = await readObserved(ENV, ISSUE, DEFAULT_NAMING, answering(g, hit, gone));
+    expect(read).toMatchObject({ outcome: "failed", observed: null });
+    expect(read.detail).toContain("404");
+  });
+
   it.each([
     ["届かない", new TypeError("network down"), "TypeError: network down"],
     ["時間切れ", new DOMException("timed out", "AbortError"), "AbortError: timed out"],

@@ -111,6 +111,24 @@ describe("先頭の待ちを GitHub で読めないとき", () => {
     expect(fired(f, [5514])).toEqual([]);
   });
 
+  it("短い障害が直った後に枠が空けば、ほかに待ちが無いとき、毎時の突き合わせを待たずに読み直して起動する", async () => {
+    const f = await factory();
+    f.extraVars = { WIP_LIMIT_PER_OWNER: "9", WIP_LIMIT_TOTAL: "2" };
+    await put(f, [5531, 5532, 5533], GO);
+    f.github.unreadable.set(5533, { status: 500 });
+    await put(f, [5531], STOP);
+    await f.advance(MIN);
+    await f.settle();
+    await f.advance(2 * MIN);
+    await f.settle();
+    expect(await markedCount(f)).toBe(1);
+
+    f.github.unreadable.clear();
+    await put(f, [5532], STOP);
+    expect(await working(f)).toEqual([5533]);
+    expect(await markedCount(f)).toBe(0);
+  });
+
   it("見つからない待ちが 2 件続いても、続く毎時の突き合わせで後ろの待ちが起動する", async () => {
     const f = await factory();
     await put(f, [5521, 5522, 5523, 5524], GO);

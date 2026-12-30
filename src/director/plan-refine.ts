@@ -97,12 +97,12 @@ export function startHold(
   return fireAt === null ? null : { at: fireAt, cause: "fire-budget", urgent: true };
 }
 
-/** 空きを取り合う控え（重なりで止めた待ちと、GitHub で読めない待ちは、取り合いに入れない） */
-const contenders = (sql: PlanSql) =>
+/** 空きを取り合う控え（重なりで止めた待ちは入れない。GitHub で読めない待ちは、unreadable のときだけ入れる） */
+const contenders = (sql: PlanSql, unreadable = false) =>
   // Issue の番号は 1 からなので、0 を渡して、除く Issue を無しにする
-  gateRows(sql, 0).filter(
-    (r) => r.turn !== "waiting" || (r.overlap_with === null && r.unreadable_since === null),
-  );
+  gateRows(sql, 0)
+    .filter((r) => r.turn !== "waiting" || r.overlap_with === null)
+    .filter((r) => r.turn !== "waiting" || unreadable || r.unreadable_since === null);
 
 function startHolds(c: StartContext, rows: readonly GateRow[]): Map<number, StartHold> {
   const holds = new Map<number, StartHold>();
@@ -123,15 +123,15 @@ type Fitting = { ready: number[]; held: (StartHold & { issue: number })[] };
  * ready: 今すぐ見直すもの。held: 空きには入るが、1 日の上限か起動の口の残りで今は始められないもの（ready の選び方では
  * 飛ばすので、後ろの待ちをふさがない）
  */
-function fittingWaiters(c: StartContext & { overlapGate: boolean }): Fitting {
+function fittingWaiters(c: StartContext & { overlapGate: boolean }, unreadable = false): Fitting {
   const { sql, host } = c;
   const limits = planLimits(host);
   if (!c.overlapGate) forgetOverlaps(sql);
   // 枠が埋まっているときは、重なりと起動の口の残りを数えずに終える
-  const all = gateStates(host, contenders(sql));
+  const all = gateStates(host, contenders(sql, unreadable));
   if (selectToStart(all.others, all.owners, limits).length === 0) return { ready: [], held: [] };
   if (c.overlapGate) holdOverlapped(sql);
-  const rows = contenders(sql);
+  const rows = contenders(sql, unreadable);
   const { others, owners } = gateStates(host, rows);
   const holds = startHolds(c, rows);
   const startable = (at: number | null) =>
@@ -183,7 +183,12 @@ export function wakeWaiters(
   { cause, now, at, only = () => true, reviewed }: Wake,
 ): void {
   const { autoPickPerDay, overlapGate } = engine.settings();
-  const { ready, held } = fittingWaiters({ sql, host, autoPickPerDay, overlapGate, now });
+  const context = { sql, host, autoPickPerDay, overlapGate, now };
+  const { ready, held } = fittingWaiters(context);
+  // 入る待ちがほかに無ければ、読めなかった待ちを読み直す（短い障害が直っても、毎時の突き合わせまで枠を空けたままにしない）。
+  // 読めずに外したことの合図では読み直さない（外したばかりの待ちを、また読むため）
+  if (ready.length === 0 && cause !== "unreadable")
+    ready.push(...fittingWaiters(context, true).ready);
   if (reviewed !== undefined && ready.includes(reviewed)) return;
   for (const issue of ready.filter(only)) engine.signal(issue, cause, true, now, at);
   for (const h of held.filter((x) => only(x.issue)))
