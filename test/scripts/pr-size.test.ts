@@ -34,15 +34,16 @@ const pullOf = (files: File[], changes: Partial<typeof PULL> = {}) => ({
   additions: files.reduce((sum, { additions }) => sum + additions, 0),
   deletions: files.reduce((sum, { deletions }) => sum + deletions, 0),
 });
-const pageOf = (files: File[], path: string) => {
+/** ファイルの一覧を 100 件ずつ返す、偽の GitHub */
+const readerOf = (files: File[]) => (path: string) => {
   const page = Number(/&page=(\d+)$/u.exec(path)?.[1]);
-  return files.slice((page - 1) * 100, page * 100);
+  return Promise.resolve(files.slice((page - 1) * 100, page * 100));
 };
 const problemOf = (files: File[], changes?: Partial<typeof PULL>) =>
-  sizeProblem(pullOf(files, changes), (path: string) => Promise.resolve(pageOf(files, path)));
-const reasons = (how: string, why: string) =>
+  sizeProblem(pullOf(files, changes), readerOf(files));
+const reasons = ({ how, why }: Record<"how" | "why", string>) =>
   `## スコープ\n\n### ${HEADING}\n\n考えた分け方: ${how}\n分けない理由: ${why}\n\nCloses #1`;
-const GOOD = reasons("表と読み手を分ける", "分けられない。表だけだと読み手が落ちる");
+const GOOD = reasons({ how: "表と読み手を分ける", why: "分けられない。表だけだと読み手が落ちる" });
 
 describe("行数を数える", () => {
   it("400 行は通し、401 行から根拠を求め、行数と足りないものと直し方を言う", async () => {
@@ -71,7 +72,7 @@ describe("行数を数える", () => {
   it("2 ページめのファイルも数え、読み切れなければ通さない", async () => {
     const files = Array.from({ length: 101 }, (_, at) => file(`${at}.ts`, 4));
     assert.match(await problemOf(files), /404 行/u);
-    const short = (path: string) => Promise.resolve(pageOf(files.slice(0, 100), path));
+    const short = readerOf(files.slice(0, 100));
     await assert.rejects(sizeProblem(pullOf(files), short), /101 件のうち 100 件/u);
     await assert.rejects(
       sizeProblem(pullOf(files), () => Promise.resolve(null)),
@@ -93,8 +94,12 @@ describe("根拠を読む", () => {
     const stock =
       "|なし|特になし。|特になし！|とくになし|（なし）|「なし」、|特になしです。|該当なし|無|ー|-|N/A|分けられない。|分けられないためです|これ以上は分けられない|特になし（分けられない）|分割不可|同上|不明|特にはありません|分けられないので|ありませんでした|<ここに書く>";
     for (const value of stock.split("|")) {
-      assert.deepEqual(missingReasons(reasons(value, value)), NAMES, value);
-      assert.deepEqual(missingReasons(reasons("層で分ける", value)), ["分けない理由"], value);
+      assert.deepEqual(missingReasons(reasons({ how: value, why: value })), NAMES, value);
+      assert.deepEqual(
+        missingReasons(reasons({ how: "層で分ける", why: value })),
+        ["分けない理由"],
+        value,
+      );
     }
     assert.deepEqual(missingReasons(read(".github/pull_request_template.md")), NAMES);
     for (const value of [
@@ -102,7 +107,7 @@ describe("根拠を読む", () => {
       "層: 画面",
       "同上の表を読む側が落ちる",
     ])
-      assert.deepEqual(missingReasons(reasons(value, value)), [], value);
+      assert.deepEqual(missingReasons(reasons({ how: value, why: value })), [], value);
   });
 
   it("別の見出しの下・コメントと囲みの中の 2 行は読まない", () => {
