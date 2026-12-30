@@ -10,10 +10,12 @@ import { ATTENDED_QUIET_MS } from "../../src/director/core/attended.ts";
 import type { Director } from "../../src/director/director.ts";
 import { BASE_MOVED_DELAY_MS } from "../../src/director/plan.ts";
 import type { ReadyRequest } from "../../src/dispatch/core/dispatch.ts";
-import { ROUTINE_PR_AUTHOR } from "../../src/flow/core/rules.ts";
-import { clearRecords, count, Factory, pullRequest } from "./support/factory.ts";
+import { ROUTINE_PR_AUTHOR, START_DEADLINE_MS } from "../../src/flow/core/rules.ts";
+import { forgetReadTokens } from "../../src/github/read-token.ts";
+import { testAppPem } from "./support/app-key.ts";
+import { clearRecords, count, Factory, pullRequest, rows } from "./support/factory.ts";
 import { FAKE_REPOSITORY, type FakePull } from "./support/fake-github.ts";
-import { checks, fires, SHA } from "./support/plan-flow.ts";
+import { checks, fires, SHA, start } from "./support/plan-flow.ts";
 
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
@@ -279,6 +281,77 @@ describe("会話で進めた PR の直しが始まった後", () => {
       await f.settle();
       expect(await f.planOf(pull.number)).toMatchObject({ phase: "done" });
     }
+  });
+});
+
+describe("App のトークンで、会話で進めた PR に状態のラベルを写す", () => {
+  /** オーケストレーターが GitHub App のトークンで書く台 */
+  async function withApp(): Promise<Factory> {
+    forgetReadTokens();
+    const f = await Factory.create("live");
+    f.extraVars = { GITHUB_APP_ID: "12345", GITHUB_APP_PRIVATE_KEY: await testAppPem() };
+    return f;
+  }
+
+  async function conflicted(f: Factory, number: number): Promise<FakePull> {
+    const pull = await opened(f, number);
+    await f.advance(ATTENDED_QUIET_MS);
+    conflicts(pull, true);
+    await baseMoves(f);
+    expect(fires(f, number)).toHaveLength(1);
+    return pull;
+  }
+
+  const results = (issue: number) =>
+    rows("SELECT DISTINCT result FROM github_writes WHERE kind = 'label' AND issue = ?", issue);
+
+  it("直しの回の間は state:working が付き、終わると外れる", async () => {
+    const f = await withApp();
+    const pull = await conflicted(f, 7301);
+    const { token } = await f.claim(7301, 1, "session-fix");
+    await f.settle();
+    expect(f.github.labelsOf(7301)).toEqual(["state:working"]);
+
+    pull.sha = SHA(73_010);
+    conflicts(pull, false);
+    await deliver(f, pull);
+    expect(await f.done(7301, 1, "fixed", token as string)).toBe(200);
+    await f.settle();
+    expect(f.github.labelsOf(7301)).toEqual([]);
+    expect(await results(7301)).toEqual([{ result: "written" }]);
+  });
+
+  it("問いで止まると state:needs-answer が付く", async () => {
+    const f = await withApp();
+    await conflicted(f, 7302);
+    const { token } = await f.claim(7302, 1, "session-fix");
+    expect(await f.done(7302, 1, "blocked", token as string)).toBe(200);
+    await f.settle();
+    expect(f.github.labelsOf(7302)).toEqual(["state:needs-answer"]);
+  });
+
+  it("期限切れの人待ちは、人が state:needs-help を外すと解ける", async () => {
+    const f = await withApp();
+    const pull = await conflicted(f, 7303);
+    for (let i = 0; i < 2; i++) {
+      await f.advance(START_DEADLINE_MS);
+      await f.settle();
+    }
+    expect(await f.planOf(7303)).toMatchObject({ phase: "human-wait", wait: "expired" });
+    expect(f.github.labelsOf(7303)).toEqual(["state:needs-help"]);
+
+    f.github.removeLabel(7303, "state:needs-help");
+    await deliver(f, pull, "unlabeled");
+    await f.settle();
+    expect(await f.planOf(7303)).toMatchObject({ wait: null });
+    expect(f.github.labelsOf(7303)).not.toContain("state:needs-help");
+  });
+
+  it("Issue への書き込みは、今までどおり通る", async () => {
+    const f = await withApp();
+    await start(f, 7304);
+    expect(f.github.labelsOf(7304)).toContain("state:working");
+    expect(await results(7304)).toEqual([{ result: "written" }]);
   });
 });
 
