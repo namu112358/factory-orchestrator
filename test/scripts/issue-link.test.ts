@@ -55,7 +55,7 @@ describe("結ぶ行を読む", () => {
     ])
       assert.deepEqual(linkedIssues(body, "acme/app"), [1, 2], body);
     assert.deepEqual(linkedIssues("Closes #1\nRefs other/repo#2", "acme/app"), [1]);
-    assert.deepEqual(linkedIssues("Closes acme/app#1", "acme/app"), [1]);
+    assert.deepEqual(linkedIssues("Closes acme/app#1", "acme/app"), []);
     assert.deepEqual(linkedIssues("**Closes** #1", "acme/app"), []);
   });
 

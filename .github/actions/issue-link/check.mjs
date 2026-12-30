@@ -70,9 +70,11 @@ const localReferences = (line, repository) =>
  * 結ぶ行の中は、区切りを問わずすべて数える（`Closes #1, closes #2` のように、読めない区切りがあると、2 つめを見落とす）
  */
 export const linkedIssues = (body, repository = "") => {
-  const lines = visibleLines(body).map((line) => localReferences(line, repository));
+  const lines = visibleLines(body);
+  // `owner/name#1` だけの本文は、オーケストレーターが結びと読まない（src/github/core/linked.ts）ので、ここでも結ばれていないとする
   if (!lines.some((line) => LINK_LINE.test(line))) return [];
   const numbers = lines
+    .map((line) => localReferences(line, repository))
     .filter((line) => LINK_LIKE.test(line))
     .flatMap((line) => [...line.matchAll(/(?<![\w&/])#(\d+)/gu)].map((m) => Number(m[1])));
   return [...new Set(numbers)];
