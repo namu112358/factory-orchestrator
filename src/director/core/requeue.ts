@@ -142,12 +142,13 @@ const expiring = (input: RequeueInput): boolean =>
 /** 戻す手が無い。落ちた題で、頼む直しがあれば今の直しの流れに任せ、ほかは人待ち（同じ頭で人が解いたものは出し直さない） */
 function stuck(input: RequeueInput, pull: ObservedPull, now: number): RequeueStep | null {
   if (pull.queueFailed && !queueStuck(openedRuns(input), pull)) return null;
-  if (input.actions.some((a) => a.type === "unwait")) {
-    // 解いた時刻がまだ台帳に無いので、期限が切れたと読まれている。台帳に書いた後の見直しで決め直す
-    const nextAt = now + UNWAIT_GAP_MS;
-    return expiring(input) ? { phase: "review-wait", wait: null, nextAt, ledger: [] } : null;
-  }
   if (toldOnHead(input, pull)) return null;
+  if (input.actions.some((a) => a.type === "unwait")) {
+    // 人待ちを解いた見直しでは立て直さない。外の番の期限まで黙って待たないように、すぐ次の見直しで決め直す
+    const nextAt = now + UNWAIT_GAP_MS;
+    const waiting = input.phase === "review-wait";
+    return waiting ? { phase: "review-wait", wait: null, nextAt, ledger: [] } : null;
+  }
   const ledger = [waitAction(input, pull, "reopened")];
   return { phase: "human-wait", wait: "reopened", nextAt: null, ledger };
 }

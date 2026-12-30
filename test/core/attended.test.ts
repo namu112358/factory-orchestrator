@@ -331,6 +331,24 @@ describe("会話で進めた PR の決め方", () => {
     assert.deepEqual([p.phase, fired(p.actions)], ["human-driven", []]);
   });
 
+  for (const end of ["expired", "fire-failed"] as const) {
+    it(`${end} の人待ちを人が解いたら、会話が静かになってから、同じ頭の衝突の直しを頼み直す`, () => {
+      const l = ledger([run(1, end, HEAD), run(2, end, HEAD)], [wait(end, 2)]);
+      const waiting = decide(l, seen(labelled(LABELS.help)));
+      assert.deepEqual([waiting.wait, fired(waiting.actions)], [end, []]);
+
+      const released = decide(l, seen());
+      assert.deepEqual([released.phase, released.wait], ["fix-wait", null]);
+      assert.deepEqual(fired(released.actions), [{ job: "fix", pr: PR, sha: HEAD }]);
+
+      const o = seen();
+      assert.ok(o.pull);
+      const quietAt = NOW + ATTENDED_QUIET_MS;
+      const talking = decide(l, { ...o, pull: { ...o.pull, attended: { quietAt } } });
+      assert.deepEqual([talking.nextAt, talking.wait, fired(talking.actions)], [quietAt, null, []]);
+    });
+  }
+
   it("別の PR の上に積み直されたら、動いている回を止め、人待ちを解いて手を離す", () => {
     const stacked = { base: { ref: "someone/lower", repo: { full_name: "owner/repo" } } };
     const running = decide(
