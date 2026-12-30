@@ -401,16 +401,16 @@ CodeQL の既定の設定は、PR を開いた push で解析が始まらない�
 
 前の決まりのときと同じ表に残します（分析の問い合わせを続けて使えます）。
 
-| 表                                                         | 書くもの                                                                                                                                                       |
-| ---------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `director_actions`                                         | 起動・ラベル・Ready（reason は `plan:<状態の名前>`）                                                                                                           |
-| `runs`                                                     | 回の行（頼んだ・起動した・取った・終わり）。止めた回の `end_kind` は `superseded`（CHECK に `stopped` が無い。前の決まりの「人の操作で先へ進んだ回」と同じ値） |
-| `turn_transitions`                                         | 関門で数える番（`gateState`）が変わったとき。reason は `plan:<状態の名前>`                                                                                     |
-| `routine_fire_attempts`・`routine_claims`・`routine_dones` | 受けたことごとに 1 行                                                                                                                                          |
-| `approval_waits`                                           | Approve 待ちに入った・出た                                                                                                                                     |
-| `github_writes`                                            | ラベル・Ready の書き込み（受け手が書く）                                                                                                                       |
-| `pull_people_writes`                                       | AI が作った PR の担当者・レビューの頼み（`/done` で PR を作ったときと Ready の受け手が書く。頼めなかった理由も。`src/dispatch/core/pull-people.ts`）           |
-| `plan_shadow`                                              | 見直しごとに 1 行（`engine` = `plan`。合図・読んだ回数・状態の名前・待ちの仕事・すること・回の番号。`turn`・`work`・`passed`・`rule_phase`・`agree` は NULL）  |
+| 表                                                         | 書くもの                                                                                                                                                                                  |
+| ---------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `director_actions`                                         | 起動・ラベル・Ready（reason は `plan:<状態の名前>`）                                                                                                                                      |
+| `runs`                                                     | 回の行（頼んだ・起動した・取った・終わり）。止めた回の `end_kind` は `superseded`（CHECK に `stopped` が無い。前の決まりの「人の操作で先へ進んだ回」と同じ値）                            |
+| `turn_transitions`                                         | 関門で数える番（`gateState`）が変わったとき。reason は `plan:<状態の名前>`                                                                                                                |
+| `routine_fire_attempts`・`routine_claims`・`routine_dones` | 受けたことごとに 1 行                                                                                                                                                                     |
+| `approval_waits`                                           | Approve 待ちに入った・出た                                                                                                                                                                |
+| `github_writes`                                            | ラベル・Ready の書き込み（受け手が書く）                                                                                                                                                  |
+| `pull_people_writes`                                       | AI が作った PR の担当者・レビューの頼み（`/done` で PR を作ったとき・Ready の受け手・変えさせないファイルで待つ PR の判定が書く。頼めなかった理由も。`src/dispatch/core/pull-people.ts`） |
+| `plan_shadow`                                              | 見直しごとに 1 行（`engine` = `plan`。合図・読んだ回数・状態の名前・待ちの仕事・すること・回の番号。`turn`・`work`・`passed`・`rule_phase`・`agree` は NULL）                             |
 
 工程の時間を、この記録から出す問い合わせは `queries/plan-durations-by-issue.sql`・`queries/plan-durations-by-phase.sql` です。
 

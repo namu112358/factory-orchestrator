@@ -3,11 +3,13 @@ import { describe, it } from "node:test";
 
 import {
   assigned,
+  awaitingReview,
   firstAssignee,
   lastPusher,
   peopleStep,
   pullPeople,
   type PullPeople,
+  reviewSettled,
 } from "../../src/dispatch/core/pull-people.ts";
 
 const BOT = "n-factory-orchestrator[bot]";
@@ -109,6 +111,35 @@ describe("担当者とレビューの頼み方（peopleStep）", () => {
       "人が付けた担当者がいても、持ち主を足す",
     );
   });
+});
+
+describe("レビューをもう頼んだか（reviewSettled）", () => {
+  const settled = (result: string, httpStatus: number | null = null) =>
+    reviewSettled([{ result, httpStatus }]);
+
+  it("頼んだ・頼んであった・頼めない人だった・GitHub が断ったなら、頼み直さない", () => {
+    for (const result of ["written", "unchanged", "skipped"]) assert.equal(settled(result), true);
+    for (const status of [400, 422, 499]) assert.equal(settled("gave-up", status), true);
+  });
+
+  it("記録が無い・受け直している・GitHub の障害か通信の失敗であきらめたなら、頼む", () => {
+    assert.equal(reviewSettled([]), false);
+    assert.equal(settled("retry", 422), false);
+    for (const status of [null, 500, 503]) assert.equal(settled("gave-up", status), false);
+    const later = { result: "written", httpStatus: 201 };
+    assert.equal(reviewSettled([{ result: "retry", httpStatus: 503 }, later]), true);
+  });
+});
+
+it("開いていて draft でないと読めた PR だけ、レビューを頼んでよい（awaitingReview）", () => {
+  assert.equal(awaitingReview({ state: "open", draft: false }), true);
+  for (const body of [
+    { state: "open", draft: true },
+    { state: "closed", draft: false },
+    { state: "open" },
+    null,
+  ])
+    assert.equal(awaitingReview(body), false);
 });
 
 describe("担当者に入ったか（assigned）", () => {

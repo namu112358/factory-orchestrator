@@ -1,10 +1,14 @@
 /**
  * bot が作った PR の担当者とレビュアー。担当者は、回の持ち主（runOwner。人と進めるセッションの PR では push した人）を足すだけで、
  * 人が付けた担当者は外さない。
- * レビューは、危険度の高い Issue の PR と、本文の区分で人の Approve を待つ PR だけ、回の持ち主に頼む（人の Approve を待つことに、
- * 誰も気付かないまま止まらないように。CODEOWNERS に当たる PR は、Ready のときに GitHub が Code Owners に頼む）。
+ * レビューは、危険度の高い Issue の PR と、本文の区分か、変えさせないファイル（PROTECTED_PATHS）で人の Approve を待つ PR だけ、
+ * 回の持ち主に頼む（人の Approve を待つことに、誰も気付かないまま止まらないように。CODEOWNERS に当たる PR は、Ready のときに GitHub が
+ * Code Owners に頼む）。変えさせないファイルは差分と設定を読まないと分からず、Ready の後の push でも当たるので、Ready のときでなく
+ * チェック merge-approval の判定（approval-check.ts）から頼む。
  * GitHub は PR の作者その人にはレビューを頼ませない（422）ので、作者と同じなら頼まない。
  */
+import * as v from "valibot";
+
 import { approvalReason, type MergeMode } from "../../flow/core/change-class.ts";
 import { listed, login as personLogin } from "../../flow/core/person.ts";
 import { record } from "../../flow/core/schema.ts";
@@ -73,12 +77,34 @@ export function peopleStep(request: PeopleRequest, people: PullPeople): PeopleSt
   return { assign, review: review ? reviewStep(owner, people) : null };
 }
 
-function reviewStep(owner: string | null, people: PullPeople): ReviewStep {
+export function reviewStep(owner: string | null, people: PullPeople): ReviewStep {
   if (owner === null) return { kind: "skip", reason: "no-owner" };
   if (same(owner, people.author)) return { kind: "skip", reason: "author" };
   if (listed(people.requested, owner)) return { kind: "requested", login: owner };
   return { kind: "request", login: owner };
 }
+
+const reviewable = record({ state: v.literal("open"), draft: v.literal(false) });
+
+/** PR の答えが、今レビューを頼んでよい（開いていて draft でない）と言っているか。draft は、Ready になったときの判定で頼む */
+export const awaitingReview = (body: unknown): boolean => readShape(reviewable, body) !== null;
+
+/** その PR にレビューを頼んだ記録（D1 の pull_people_writes の reviewer の行） */
+export type ReviewRecord = { result: string; httpStatus: number | null };
+
+const ASKED: ReadonlySet<string> = new Set(["written", "unchanged", "skipped"]);
+
+const refused = (status: number | null): boolean =>
+  status !== null && status >= 400 && status < 500;
+
+/**
+ * もう頼み直さないか。requested_reviewers は、レビューが 1 件出ると消えるので、それだけでは見分けられない。GitHub が断った（4xx）
+ * 依頼は、やり直しても同じなので済んだとみなし、GitHub の障害であきらめた依頼は、また頼む
+ */
+export const reviewSettled = (records: readonly ReviewRecord[]): boolean =>
+  records.some(
+    ({ result, httpStatus }) => ASKED.has(result) || (result === "gave-up" && refused(httpStatus)),
+  );
 
 const assigneesAnswer = record({ assignees: rows(person) });
 
