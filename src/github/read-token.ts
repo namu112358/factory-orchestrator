@@ -41,7 +41,8 @@ const OWNER_TIMEOUT_MS = 5000;
 /** 作れなかった後、もう一度試すまでの間（見直しのたびに GitHub を呼ばない。外への呼び出しの上限のため） */
 const RETRY_AFTER_MS = 60_000;
 
-type Cached = { token: string | null; until: number };
+/** refused: App にその権限が無く、断られて作れなかった */
+type Cached = { token: string | null; until: number; refused?: boolean };
 
 /** isolate ごとの控え。鍵は App・リポジトリ・API の URL・使い道（トークンは 1 時間で切れる） */
 const cache = new Map<string, Cached>();
@@ -224,6 +225,12 @@ export async function appInstallationPermissions(
 /** トークンに頼む権限。関数なら、`GET /repos/{owner}/{repo}/installation` の答えから決める */
 type TokenScope = AccessTokenRequest | ((installation: unknown) => AccessTokenRequest | undefined);
 
+type Minted = { token: string; expiresAt: number };
+type Unminted = { reason: string; refused: boolean };
+
+/** App に無い権限を頼むと、GitHub はトークンを作る口で 422 を返す */
+const REFUSED_STATUS = 422;
+
 /**
  * App のインストールのトークンを作る。scope を渡すと、その権限とリポジトリに絞る。作れなければ理由の文を返す
  */
@@ -232,9 +239,20 @@ export async function mintAppToken(
   fetcher: typeof fetch,
   now: number,
   scope?: TokenScope,
-): Promise<{ token: string; expiresAt: number } | string> {
+): Promise<Minted | string> {
+  const made = await mint(target, fetcher, now, scope);
+  return "reason" in made ? made.reason : made;
+}
+
+async function mint(
+  target: App,
+  fetcher: typeof fetch,
+  now: number,
+  scope?: TokenScope,
+): Promise<Minted | Unminted> {
   const jwt = await signJwt(target.appId, target.pem, now);
-  if (jwt === null) return "GITHUB_APP_PRIVATE_KEY を秘密鍵として読めません";
+  if (jwt === null)
+    return { reason: "GITHUB_APP_PRIVATE_KEY を秘密鍵として読めません", refused: false };
   const client = appClient(target, fetcher, jwt);
   const [owner = "", repo = ""] = target.repository.split("/");
   const found = await answerOf(() =>
@@ -242,7 +260,10 @@ export async function mintAppToken(
   );
   const installation = installationIdOf(found.json);
   if (installation === null)
-    return `見るリポジトリに App が入っているかを読めません（HTTP ${found.status}）`;
+    return {
+      reason: `見るリポジトリに App が入っているかを読めません（HTTP ${found.status}）`,
+      refused: false,
+    };
   const request = typeof scope === "function" ? scope(found.json) : scope;
   const made = await answerOf(() =>
     client.request("POST /app/installations/{installation_id}/access_tokens", {
@@ -250,26 +271,31 @@ export async function mintAppToken(
       ...request,
     }),
   );
-  return accessTokenOf(made.json) ?? `App のトークンを作れません（HTTP ${made.status}）`;
+  return (
+    accessTokenOf(made.json) ?? {
+      reason: `App のトークンを作れません（HTTP ${made.status}）`,
+      refused: made.status === REFUSED_STATUS,
+    }
+  );
 }
 
-/** 切れる前まで使い回す。作れなければ理由をログに出し、少しの間は作り直さずに null を返す */
+/** 切れる前まで使い回す。作れなければ理由をログに出し、少しの間は作り直さずに token を null で返す */
 async function cachedToken(
   { app, use, scope }: { app: App; use: string; scope: TokenScope },
   fetcher: typeof fetch,
   now: number,
-): Promise<string | null> {
+): Promise<Cached> {
   const key = `${app.appId}\n${app.repository}\n${app.api}\n${use}`;
   const cached = cache.get(key);
-  if (cached !== undefined && now < cached.until) return cached.token;
-  const made = await mintAppToken(app, fetcher, now, scope);
-  if (typeof made === "string") {
-    console.error("GitHub App のトークンを作れませんでした", use, made);
-    cache.set(key, { token: null, until: now + RETRY_AFTER_MS });
-    return null;
-  }
-  cache.set(key, { token: made.token, until: made.expiresAt - REFRESH_BEFORE_MS });
-  return made.token;
+  if (cached !== undefined && now < cached.until) return cached;
+  const made = await mint(app, fetcher, now, scope);
+  if ("reason" in made) console.error("GitHub App のトークンを作れませんでした", use, made.reason);
+  const kept: Cached =
+    "reason" in made
+      ? { token: null, until: now + RETRY_AFTER_MS, refused: made.refused }
+      : { token: made.token, until: made.expiresAt - REFRESH_BEFORE_MS };
+  cache.set(key, kept);
+  return kept;
 }
 
 export type SourcedToken = {
@@ -292,7 +318,7 @@ export async function sourcedReadToken(
   const app = appOf(env);
   if (app === null) return { token: fallback, source: "personal", fellBack: false };
   const scope: TokenScope = (installation) => readTokenRequest(app.repository, installation);
-  const token = await cachedToken({ app, use: "read", scope }, fetcher, now);
+  const { token } = await cachedToken({ app, use: "read", scope }, fetcher, now);
   if (token === null && fallback !== undefined)
     return { token: fallback, source: "personal", fellBack: true };
   return { token: token ?? undefined, source: "app", fellBack: false };
@@ -304,6 +330,15 @@ export const readToken = async (
   fetcher: typeof fetch,
   now: number = Date.now(),
 ): Promise<string | undefined> => (await sourcedReadToken(env, fetcher, now)).token;
+
+/** refused: App にその権限が無い（やり直しても作れない）。false なら、届かない・5xx など、やり直せば作れるかもしれない */
+export class UnmadeWriteToken extends Error {
+  readonly refused: boolean;
+  constructor(message: string, refused: boolean) {
+    super(message);
+    this.refused = refused;
+  }
+}
 
 export type WriteTokenEnv = ReadTokenEnv & { GITHUB_WRITE_TOKEN?: string };
 
@@ -322,7 +357,12 @@ export async function writeToken(
   const app = appOf(env);
   if (app === null) return fallback;
   const scope = accessTokenRequest(app.repository, permissions);
-  const token = (await cachedToken({ app, use: `write:${use}`, scope }, fetcher, now)) ?? fallback;
-  if (token === undefined) throw new Error(`GitHub App の書くトークン（${use}）を作れません`);
+  const made = await cachedToken({ app, use: `write:${use}`, scope }, fetcher, now);
+  const token = made.token ?? fallback;
+  if (token === undefined)
+    throw new UnmadeWriteToken(
+      `GitHub App の書くトークン（${use}）を作れません`,
+      made.refused === true,
+    );
   return token;
 }
