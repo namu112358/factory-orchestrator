@@ -278,12 +278,14 @@ describe("Issue の状況の API", () => {
       listed(1),
       listed(2, { people: ["helper[bot]"], phase: "refining" }),
       listed(3, { people: [], phase: "approve-wait" }),
+      listed(4, { phase: "implement-wait" }),
     ]);
     const { repositories } = await read("code-a");
     expect(repositories.find((r) => r.repository === REPOSITORY)?.issues).toMatchObject([
-      { issue: 1, slot: "implement", owner: "dev-a" },
+      { issue: 1, slot: "implement", waits_slot: null, owner: "dev-a" },
       { issue: 2, slot: "refine-priority", owner: null },
       { issue: 3, slot: null, owner: null },
+      { issue: 4, slot: null, waits_slot: "implement" },
     ]);
   });
 
