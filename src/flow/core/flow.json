@@ -134,6 +134,12 @@
       "meaning": "人が止めた（state:needs-*・next:human を付けた・Issue を閉じた）"
     }
   ],
+  "recordEnds": [
+    {
+      "id": "superseded",
+      "meaning": "終わりの知らせを受けずに、先へ進んだ（人が止めた・PR を引き取ったなど）"
+    }
+  ],
   "waits": [
     {
       "id": "answer",

@@ -29,7 +29,13 @@ describe("前の URL", () => {
     ["/?repository=Acme%2Fapp&list=true", "/repositories", { repository: "Acme/app" }],
     ["/?list=true", "/repositories", {}],
     ["/status?account=acme", "/status", { account: "acme" }],
-    ["/history", "/history", {}],
+    ["/history", "/timeline", { kind: "mode", all: true }],
+    [
+      "/history?account=acme&repository=Acme%2Fapp",
+      "/timeline",
+      { account: "acme", repository: "Acme/app", kind: "mode", all: true },
+    ],
+    ["/timeline?kind=other&all=1", "/timeline", {}],
     ["/labels?repository=Acme%2Fapp", "/labels", { repository: "Acme/app" }],
     ["/connections", "/connections", {}],
     ["/apps", "/apps", {}],
@@ -55,7 +61,7 @@ describe("メニュー", () => {
         .map((link) => link.textContent),
     ]);
     expect(groups).toEqual([
-      ["見る", "ホーム", "Issue の状況", "切り替えの記録"],
+      ["見る", "ホーム", "Issue の状況", "動きの記録"],
       ["このリポジトリの設定", "動かし方と枠", "起動用 API", "ラベル付け"],
       ["アカウント全体", "連携", "リポジトリの一覧", "GitHub App"],
     ]);
@@ -85,7 +91,7 @@ describe("メニュー", () => {
         .map((link) => link.textContent)
         .filter((text) => /^(?:動かし方|起動用|リポジトリの)/u.test(text));
     };
-    await openAt("/history?repository=Acme%2Fa");
+    await openAt("/connections?repository=Acme%2Fa");
     expect(await rows()).toEqual(["動かし方と枠a: ツール 1 つが未着", "起動用 API", list]);
     cleanup();
     await openAt("/status?repository=Acme%2Fb");
@@ -96,18 +102,18 @@ describe("メニュー", () => {
     adminApi();
     const router = await openAt("/settings", { narrow: true });
     const open = await screen.findByRole("button", { name: "メニュー" });
-    expect(screen.queryByRole("link", { name: "切り替えの記録" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "動きの記録" })).toBeNull();
     await userEvent.click(open);
-    await userEvent.click(await screen.findByRole("link", { name: "切り替えの記録" }));
+    await userEvent.click(await screen.findByRole("link", { name: "動きの記録" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(router.state.location.pathname).toBe("/history");
-    expect(screen.getByRole("heading", { name: "切り替えの記録" })).toBeTruthy();
+    expect(router.state.location.pathname).toBe("/timeline");
+    expect(screen.getByRole("heading", { name: "動きの記録" })).toBeTruthy();
   });
 
   it("広い画面では、置いたままにし、ボタンで隠せる。隠した間は、キーボードでも入れない", async () => {
     adminApi();
     await openAt("/settings");
-    const link = await screen.findByRole("link", { name: "切り替えの記録" });
+    const link = await screen.findByRole("link", { name: "動きの記録" });
     expect(link.closest("[inert]")).toBeNull();
     await userEvent.click(screen.getByRole("button", { name: "メニュー" }));
     expect(link.closest("[inert]")).not.toBeNull();

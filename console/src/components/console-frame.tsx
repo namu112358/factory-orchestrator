@@ -58,7 +58,7 @@ const GROUPS: readonly Group[] = [
     screens: [
       { to: "/", label: "ホーム", Icon: HouseIcon, perRepository: true },
       { to: "/status", label: "Issue の状況", Icon: ListTodoIcon, perRepository: true },
-      { to: "/history", label: "切り替えの記録", Icon: HistoryIcon },
+      { to: "/timeline", label: "動きの記録", Icon: HistoryIcon, perRepository: true },
     ],
   },
   {
