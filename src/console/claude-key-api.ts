@@ -32,25 +32,27 @@ async function storedKeys(env: PortsEnv, account: string, current: string | unde
   return results.map(({ key_id: keyId, ...shown }) => ({ ...shown, current: keyId === current }));
 }
 
-const RECENT = {
-  runs: `SELECT repository, issue, result, labels, added, source, model, key_tail, input_tokens,
-       output_tokens, http_status, updated_at
-     FROM issue_label_runs`,
-  opinions: `SELECT repository, issue, run, result, refined, opinion, adopted, model, key_tail, http_status,
-       updated_at
-     FROM label_reviews`,
+const TABLES = { runs: "issue_label_runs", opinions: "label_reviews" };
+const COLUMNS = {
+  runs: `repository, issue, result, labels, added, source, model, key_tail, input_tokens,
+       output_tokens, http_status, updated_at`,
+  opinions: `repository, issue, run, result, refined, opinion, adopted, model, key_tail, http_status,
+       updated_at`,
 };
 
+/** 画面は 1 つのリポジトリの分だけを出すので、件数はリポジトリごとに数える */
 async function recent(
   env: PortsEnv,
   who: Session,
   account: string,
-  kind: keyof typeof RECENT,
+  kind: keyof typeof TABLES,
 ): Promise<unknown[]> {
   const found = await env.DB.prepare(
-    `${RECENT[kind]}
-     WHERE lower(repository) LIKE ?1 AND ${visible("repository", { id: "?3", account: "?4" })}
-     ORDER BY updated_at DESC LIMIT ?2`,
+    `SELECT ${COLUMNS[kind]} FROM (
+       SELECT *, ROW_NUMBER() OVER (PARTITION BY lower(repository) ORDER BY updated_at DESC) AS place
+       FROM ${TABLES[kind]}
+       WHERE lower(repository) LIKE ?1 AND ${visible("repository", { id: "?3", account: "?4" })})
+     WHERE place <= ?2 ORDER BY updated_at DESC`,
   )
     .bind(`${account}/%`, RECENT_RUNS, who.view, account)
     .all();

@@ -15,10 +15,11 @@ import { RepositoryList } from "@/components/repository-list";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Card, CardContent, CardTitle } from "@/components/ui/card";
 
-import { type Modes, modesQuery, type Port, type Ports, portsQuery } from "../lib/api.ts";
-import { type RepositoryView, viewsOf } from "../lib/repository-view.ts";
+import { modesQuery, type Port, portsQuery } from "../lib/api.ts";
+import { useRepository } from "../lib/use-repository.tsx";
 
-const searchSchema = v.object({ repository: v.optional(v.fallback(v.string(), "")) });
+/** 狭い画面で、選んだものを替えずに一覧を出す */
+const searchSchema = v.object({ list: v.optional(v.fallback(v.boolean(), false)) });
 
 export const Route = createFileRoute("/")({
   validateSearch: searchSchema,
@@ -35,12 +36,13 @@ const strayPorts = (ports: readonly Port[], repositories: readonly string[]): Po
 function Repositories({ account }: Readonly<{ account: string }>) {
   const ports = useQuery(portsQuery(account));
   const modes = useQuery(modesQuery(account));
-  const { repository: asked } = Route.useSearch();
-  const chosen = viewsOf(ports.data, modes.data)?.some((view) => view.name === asked) === true;
+  const listing = useListing();
   return (
     <>
       {/* 狭い画面で 1 つの詳細だけを出している間は、一覧のためのボタンを出さない */}
-      <div className={cn("flex-wrap justify-end gap-2", chosen ? "hidden @3xl/main:flex" : "flex")}>
+      <div
+        className={cn("flex-wrap justify-end gap-2", listing ? "flex" : "hidden @3xl/main:flex")}
+      >
         <RereadInstalled account={account} />
         <AddRepository account={account} />
       </div>
@@ -54,7 +56,7 @@ function Repositories({ account }: Readonly<{ account: string }>) {
         <Notices ready={ports.data.ready} registered={ports.data.registered} />
       )}
       <InstalledNote names={modes.data?.unregistered ?? []} />
-      <Panes account={account} ports={ports.data} modes={modes.data} />
+      <Panes account={account} ready={ports.data?.ready === true} />
       {ports.data !== undefined && (
         <StrayPorts
           account={account}
@@ -69,26 +71,20 @@ function Repositories({ account }: Readonly<{ account: string }>) {
   );
 }
 
-/** 初めに先頭だったリポジトリ。読み直しで並びが替わっても、見ている詳細と「stop」の対象を替えない */
-function useFirst(views: readonly RepositoryView[] | undefined): RepositoryView | undefined {
-  const [name, setName] = useState<string | null>(null);
-  const first = views?.find((view) => view.name === name) ?? views?.[0];
-  if (first !== undefined && first.name !== name) setName(first.name);
-  return first;
+/** 狭い画面で一覧だけを出すか。まだ選んでいない間も、一覧から選ばせる */
+function useListing(): boolean {
+  const { list } = Route.useSearch();
+  const { named } = useRepository();
+  return list === true || !named;
 }
 
-type PanesProps = { account: string; ports: Ports | undefined; modes: Modes | undefined };
-
 /** 左の一覧と、右の 1 つの詳細。狭い画面では、選ぶまで一覧だけ、選んだら詳細だけを出す */
-function Panes({ account, ports, modes }: Readonly<PanesProps>) {
-  const { repository: asked } = Route.useSearch();
+function Panes({ account, ready }: Readonly<{ account: string; ready: boolean }>) {
+  const { views, shown: view } = useRepository();
+  const listing = useListing();
   // 開いたときの名前を持つ。入力の途中で「戻る」を押しても、登録先を替えない
   const [registering, setRegistering] = useState<string | null>(null);
-  const views = viewsOf(ports, modes);
-  const first = useFirst(views);
   if (views === undefined) return null;
-  const chosen = views.find((view) => view.name === asked);
-  const view = chosen ?? first;
   if (view === undefined) return <Notice>見ているリポジトリがありません。</Notice>;
   return (
     <div className="grid items-start gap-4 @3xl/main:grid-cols-[19rem_minmax(0,1fr)]">
@@ -96,15 +92,15 @@ function Panes({ account, ports, modes }: Readonly<PanesProps>) {
         account={account}
         views={views}
         shown={view.name}
-        className={chosen === undefined ? "grid" : "hidden @3xl/main:grid"}
+        className={listing ? "grid" : "hidden @3xl/main:grid"}
       />
       <RepositoryDetail
         key={view.name}
         account={account}
         view={view}
         canSwitch={view.repository?.admin === true}
-        onRegister={ports?.ready === true ? () => setRegistering(view.name) : null}
-        className={chosen === undefined ? "hidden @3xl/main:grid" : "grid"}
+        onRegister={ready ? () => setRegistering(view.name) : null}
+        className={listing ? "hidden @3xl/main:grid" : "grid"}
       />
       {registering !== null && (
         <RegisterDialog

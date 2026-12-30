@@ -154,7 +154,7 @@ describe("同時に進める Issue の数", () => {
     const fake = api().on(`GET ${LIMITS}`, limitsAnswer({}, { admin: false }));
     await openAt("/");
     expect(await screen.findByText("既定 3 件")).toBeTruthy();
-    expect(screen.queryByRole("combobox")).toBeNull();
+    expect(within(await section()).queryByRole("combobox")).toBeNull();
     cleanup();
     fake.on(`GET ${LIMITS}`, { error: "マイグレーションがまだです" }, 503);
     await openAt("/");

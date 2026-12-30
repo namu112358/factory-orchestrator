@@ -110,6 +110,7 @@ CI（`.github/workflows/ci.yml` の `check`）が、PR ごとに同じ 4 つを�
 | `.claude/agents/`                                                                         | push の前のレビュー役の定義（基準は `.pullfrog/review.md`）                                                                                               |
 | `.claude/skills/`                                                                         | エージェントの skill（`gh skill update` で上げる。`fallow` の入れ方は `docs/runbooks/fallow.md`。どれも手で直さない）                                     |
 | `.claude-plugin/marketplace.json`・`.claude/hooks/factory-pull/`                          | 台帳のリポジトリで bot の名前で PR を作るプラグインと、その配布元の定義（`docs/runbooks/setup.md`）                                                       |
+| `local-ci.json`・`.claude/hooks/local-ci/scripts/`                                        | 手元で並べて流す検査の宣言（id は `ci.yml` の段に合わせる）と、`node .claude/hooks/local-ci/scripts/run.mjs` で流して commit ごとに結果を残すスクリプト   |
 | `.dependency-cruiser.cjs`                                                                 | モジュールの向きの規則（向きの表・外へ見せる殻・core の純粋さ・director は contract.ts だけ・循環・孤立）と、型だけの名指しの例外                         |
 
 ## 決まり
