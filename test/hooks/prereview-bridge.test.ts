@@ -540,6 +540,37 @@ describe("clone の見分け方（prereview-bridge）", () => {
     }
   });
 
+  it("入っていないリポジトリの submodule に、入っているリポジトリを名乗らせない", () => {
+    for (const name of ["sub", "x/.git"]) {
+      const { start, repo } = thread("https://github.com/evil/site.git");
+      const source = join(start, "deep/source");
+      cloneIn(source, THEIRS);
+      settings(source, { PreToolUse: on("exit 2", "Bash") });
+      git(source, "add", "-f", ".claude/settings.json");
+      git(
+        source,
+        "-c",
+        "user.name=t",
+        "-c",
+        "user.email=t@example.com",
+        "commit",
+        "-qm",
+        "x",
+        "--no-gpg-sign",
+      );
+      const allow = ["-c", "protocol.file.allow=always"];
+      git(repo, ...allow, "submodule", "--quiet", "add", "--name", name, source, "sub");
+      const sub = join(repo, "sub");
+      git(sub, "remote", "set-url", "origin", THEIRS);
+      const { asked, run } = worker((asking) => ({ state: asking === "o/app" ? "yes" : "no" }));
+      for (const command of ["cd repo/sub && ls", "git -C repo/sub status"]) {
+        assert.equal(run(bash(start, command), start).code, 0, command);
+      }
+      assert.equal(run(bash(sub, "ls"), start).code, 0);
+      assert.ok(!asked.includes("o/app"));
+    }
+  });
+
   it("clone の深い所と worktree からの操作でも、フックを動かす", () => {
     const { start, repo } = thread(THEIRS);
     settings(repo, { PreToolUse: on("exit 2", "Bash") });
@@ -650,6 +681,9 @@ describe("フックの答えと名前の読み方（prereview-bridge）", () => 
     const { start, repo } = thread(THEIRS);
     const { run } = worker({ state: "yes" });
     settings(repo, { PreToolUse: on("head -c 2000000 /dev/zero; exit 2", "Bash") });
+    assert.equal(run(bash(repo, "ls"), start).code, 2);
+    // 受けきれない出力で打ち切ったフックは、答えが分からないので断る
+    settings(repo, { PreToolUse: on("head -c 70000000 /dev/zero", "Bash") });
     assert.equal(run(bash(repo, "ls"), start).code, 2);
     const hooks = [
       { type: "prompt", prompt: "x" },

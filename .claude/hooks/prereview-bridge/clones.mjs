@@ -51,12 +51,24 @@ export function repositoryOf(url) {
 }
 
 /**
+ * 人かセッションが clone したものか。submodule（`.git/modules/` の下）と、中身に置かれた bare リポジトリは、
+ * origin をリポジトリの中身が決めるので、入っているリポジトリを名乗れる
+ * @param {string} dir
+ */
+function isCloned(dir) {
+  const common = git(dir, ["rev-parse", "--git-common-dir"]);
+  // submodule の名前も中身が決めるので、終わりの名前だけでは見分けない
+  const names = resolve(dir, common ?? "").split("/");
+  return names.indexOf(".git") === names.length - 1;
+}
+
+/**
  * @param {string} dir
  * @returns {Clone | null} dir が、settings.json のある GitHub の clone の中なら、その一番上
  */
 export function cloneAt(dir) {
   const top = git(dir, ["rev-parse", "--show-toplevel"]);
-  if (top === null || !existsSync(join(top, SETTINGS))) return null;
+  if (top === null || !existsSync(join(top, SETTINGS)) || !isCloned(top)) return null;
   const repository = repositoryOf(git(top, ["remote", "get-url", "origin"]) ?? "");
   return repository === null ? null : { top, repository };
 }

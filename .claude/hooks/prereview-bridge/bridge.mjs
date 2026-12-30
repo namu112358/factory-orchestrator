@@ -89,7 +89,7 @@ function installed(clone, env, ask) {
 }
 
 /**
- * レビュー役が見た commit。同じリポジトリの clone がいくつもあるとき、見せた clone に記録するため
+ * レビュー役が見た commit。それを持つ clone だけに記録するため
  * @param {any} input
  */
 export function headOf(input) {
@@ -222,8 +222,8 @@ function runHook({ command, timeout = DEFAULT_TIMEOUT }, raw, { cwd, env, until,
   if (status === null) process.stderr.write(`prereview-bridge: ${command} が終わらなかった（${error}）\n`);
   // プラグインの期限で打ち切られると、Claude Code は検査の途中でも道具を通すので、その前に断る。
   // 打ち切りは締め切りの時刻より 1 ミリ秒ほど早いことがあるので、時刻でなく、どちらの期限が効いたかで見る
-  const cutOff = guards && error?.code === "ETIMEDOUT" && left <= own;
-  const code = status === DENY || cutOff ? DENY : 0;
+  const cutOff = error?.code === "ENOBUFS" || (error?.code === "ETIMEDOUT" && left <= own);
+  const code = status === DENY || (guards && cutOff) ? DENY : 0;
   return { code, stdout, denied: code === DENY || saysDeny(stdout) };
 }
 
