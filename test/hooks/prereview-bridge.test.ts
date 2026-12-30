@@ -47,8 +47,14 @@ const handback = (cwd: string, message: string, agent = "prereview") => ({
   cwd,
 });
 
+/** 流した人の値を引き継ぐと、動かしたフックが本物の Worker に聞く */
 const envOf = (project: string, inThread: string) => ({
   ...process.env,
+  FACTORY_WORKER_URL: "",
+  FACTORY_CLAIM_KEY: "",
+  FACTORY_CLAIM_FILE: "/nonexistent/claim.json",
+  FACTORY_SIGNAL_URL: "",
+  FACTORY_SIGNAL_KEY: "",
   CLAUDE_PROJECT_DIR: project,
   CLAUDE_CODE_PROJECTS_SESSION: inThread,
 });
