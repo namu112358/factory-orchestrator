@@ -53,17 +53,19 @@ export function proposalText(body: string | null, issue: number): string | null 
 
 const ACTIONS = ["created", "edited", "deleted"] as const;
 
+const commentShape = record({
+  id: positiveInt,
+  body: text,
+  author_association: text,
+  updated_at: v.pipe(v.string(), v.transform(Date.parse), v.finite()),
+  user: nested({ login: text }),
+});
+
 /** どれかの欄の形が合わない出来事は、読まない（どの行のことか、どちらが新しいかを決められない） */
 const commentEvent = record({
   action: v.picklist(ACTIONS),
   issue: record({ number: positiveInt, pull_request: orNull(record({})) }),
-  comment: record({
-    id: positiveInt,
-    body: text,
-    author_association: text,
-    updated_at: v.pipe(v.string(), v.transform(Date.parse), v.finite()),
-    user: nested({ login: text }),
-  }),
+  comment: commentShape,
   changes: nested({ body: nested({ from: text }) }),
 });
 
@@ -81,6 +83,12 @@ export type ProposalChange = {
   updatedAt: number;
 };
 
+const writtenBy = (comment: v.InferOutput<typeof commentShape>) => ({
+  login: comment.user.login,
+  trusted: REVIEW_WRITERS.includes(comment.author_association ?? ""),
+  updatedAt: comment.updated_at,
+});
+
 /** Issue のコメントの作成・編集・削除のうち、案の写しを変えうるもの。書き手を信じてよいかは決めない */
 export function proposalChange(event: string, payload: unknown): ProposalChange | null {
   const p = event === "issue_comment" ? read(commentEvent, payload) : null;
@@ -95,8 +103,20 @@ export function proposalChange(event: string, payload: unknown): ProposalChange 
     commentId: comment.id,
     text: current,
     marked: [comment.body, changes.body.from].some((body) => markedText(body, issue) !== null),
-    login: comment.user.login,
-    trusted: REVIEW_WRITERS.includes(comment.author_association ?? ""),
-    updatedAt: comment.updated_at,
+    ...writtenBy(comment),
+  };
+}
+
+/** GitHub で読み直した今のコメント（`GET /repos/{owner}/{repo}/issues/comments/{id}` の答え）。形が合わなければ null */
+export function proposalNow(issue: number, json: unknown): ProposalChange | null {
+  const comment = read(commentShape, json);
+  if (comment === null) return null;
+  return {
+    action: "edited",
+    issue,
+    commentId: comment.id,
+    text: proposalText(comment.body, issue),
+    marked: markedText(comment.body, issue) !== null,
+    ...writtenBy(comment),
   };
 }
