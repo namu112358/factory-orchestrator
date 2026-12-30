@@ -227,6 +227,16 @@ describe("方針の案の写しと一覧", () => {
     expect(put.status, "まだ承認できない").toBe(405);
   });
 
+  it("台帳の行を消すと、そのリポジトリの案だけを消す", async () => {
+    const f = await Factory.create("live");
+    await send(f, {});
+    await send(f, { repository: HIDDEN, id: 2 });
+    await env.DB.prepare("DELETE FROM repositories WHERE repository = ?").bind(HIDDEN).run();
+    expect(await rows("SELECT repository FROM policy_proposals")).toEqual([
+      { repository: REPOSITORY },
+    ]);
+  });
+
   it("D1 に書けなければオーケストレーターの送り待ちに積み、戻ったら写す", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const f = await Factory.create("live");

@@ -43,7 +43,11 @@ describe("方針の案の形", () => {
     ]) {
       assert.equal(read(text), null, "空の節の後に、ほかの題が下の段で続く");
     }
-    assert.equal(read(TEXT.replace("設定を消す", "<br>")), null, "タグだけの戻し方");
+    for (const tags of ["<br>", "<BR><br/>", '<p align="left"></p>']) {
+      assert.equal(read(TEXT.replace("設定を消す", tags)), null, `タグだけの戻し方 ${tags}`);
+    }
+    const tagged = TEXT.replace("設定を消す", "<b>設定を消す</b>");
+    assert.equal(read(tagged), tagged, "タグの間の文");
     const bare = SIGNATURE.replace("---\n", "");
     assert.equal(read(TEXT.replace("設定を消す", "") + bare), null, "区切り線の無い署名");
     assert.equal(read(TEXT.replace("設定を消す", "") + SIGNATURE), null, "署名だけの戻し方");
@@ -55,6 +59,8 @@ describe("方針の案の形", () => {
     assert.equal(proposalText(TEXT, 7), null);
     assert.equal(proposalText(`前置き\n${MARK}\n${TEXT}`, 7), null);
     assert.equal(proposalText(`${MARK}\n${TEXT}`, 8), null);
+    assert.equal(proposalText(`${MARK} 続き\n${TEXT}`, 7), null);
+    assert.equal(proposalText(`${MARK} \t\n${TEXT}`, 7), TEXT, "印の後の空白");
     assert.equal(proposalText(null, 7), null);
   });
 });
