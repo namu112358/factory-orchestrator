@@ -172,12 +172,16 @@ describe("PR を確かめる", () => {
       "issues/3": GOOD,
       "issues/4": { body: "" },
     };
-    const wanted = (numbers: string) =>
-      new RegExp(`2 つ以上結ばれています（${numbers}）。.*PR を分けるか.*文の中で、.*触れて`, "u");
-    assert.match(await problemOf("Closes #2\nRefs #3", issues), wanted("#2、#3"));
-    assert.match(await problemOf("Closes #2, #4\nRefs #1", issues), wanted("#2、#4"));
-    assert.match(await problemOf("Closes #2, closes #3", issues), wanted("#2、#3"));
-    assert.match(await problemOf("Closes #2\nCloses acme/app#3", issues), wanted("#2、#3"));
+    for (const [body, numbers] of [
+      ["Closes #2\nRefs #3", "#2、#3"],
+      ["Closes #2, #4\nRefs #1", "#2、#4"],
+      ["Closes #2, closes #3", "#2、#3"],
+      ["Closes #2\nCloses acme/app#3", "#2、#3"],
+    ] as const) {
+      const problem = await problemOf(body, issues);
+      assert.match(problem, /2 つ以上結ばれています（.*PR を分けるか.*文の中で、.*触れて/u, body);
+      assert.ok(problem.includes(`結ばれています（${numbers}）。`), body);
+    }
   });
 
   it("結ぶ行の形で書いていない Issue は、通す根拠にせず、書き直す行を伝える", async () => {

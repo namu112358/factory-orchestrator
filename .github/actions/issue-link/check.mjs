@@ -49,13 +49,11 @@ const visibleLines = (text) => {
   });
 };
 
-const LINK_WORD = "(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?|refs?)";
-const LINK_LINE = new RegExp(
-  String.raw`^\s*(?:[-*]\s+)?${LINK_WORD}:?\s+(#\d+(?:\s*[,、・]\s*#\d+)*)`,
-  "iu",
-);
+/** 結ぶ言葉を足すときは、LINK_LIKE にも足す */
+const LINK_LINE =
+  /^\s*(?:[-*]\s+)?(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?|refs?):?\s+(#\d+(?:\s*[,、・]\s*#\d+)*)/iu;
 
-const numbersIn = (text) => [...text.matchAll(/(?<!\w)#(\d+)/gu)].map((m) => Number(m[1]));
+const numbersIn = (text) => Array.from(text.matchAll(/(?<!\w)#(\d+)/gu), (m) => Number(m[1]));
 
 /** 結ぶ行（`Closes #1`・`Refs #1, #2`）の番号。文の途中で触れただけの番号は数えない */
 export const linkedIssues = (body) => {
@@ -67,7 +65,8 @@ export const linkedIssues = (body) => {
  * 結ぶ行に加えて、結ぶつもりで書いたと読める行。行の頭の飾り（箇条書き・チェックボックス・引用・太字）と、言葉の後の区切りを問わない。
  * 2 つめの Issue を見落とすより、数えすぎて落とすほうが、書いた人が気付ける
  */
-const LINK_LIKE = new RegExp(String.raw`^(?:[^\p{L}#]|\[x\])*${LINK_WORD}(?![\p{L}\p{N}-])`, "iu");
+const LINK_LIKE =
+  /^(?:[^\p{L}#]|\[x\])*(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?|refs?)(?![\p{L}\p{N}-])/iu;
 const FULL_REFERENCE = /(?<![\w.-])([\w.-]+\/[\w.-]+)(?:#|\/issues\/)(\d+)/gu;
 const CHARACTER_REFERENCE = /&#\d+;/gu;
 
@@ -82,10 +81,10 @@ const localReferences = (line, repository) =>
  * 区切りがあると 2 つめを見落とすので、2 つ以上かを数えるのに使う。通す根拠にはしない（オーケストレーターが結びと読まない形もあるため）
  */
 export const mentionedIssues = (body, repository) => {
-  const numbers = visibleLines(body)
-    .map((line) => localReferences(line, repository))
-    .filter((line) => LINK_LIKE.test(line))
-    .flatMap((line) => numbersIn(line.replaceAll(CHARACTER_REFERENCE, "")));
+  const numbers = visibleLines(body).flatMap((line) => {
+    const local = localReferences(line, repository);
+    return LINK_LIKE.test(local) ? numbersIn(local.replaceAll(CHARACTER_REFERENCE, "")) : [];
+  });
   return [...new Set(numbers)];
 };
 
@@ -135,7 +134,13 @@ export const isExempt = (pull) => {
 
 const isEpic = (issue) => (issue.labels ?? []).some((label) => (label.name ?? label) === EPIC);
 
-const listed = (links) => links.map(({ number }) => `#${number}`).join("、");
+/** PR の番号と、見つからない番号は、目的の数に入れない */
+const kindOf = ({ issue }) => {
+  if (issue === null || issue.pull_request) return "other";
+  return isEpic(issue) ? "epic" : "task";
+};
+
+const listed = (links) => Array.from(links, ({ number }) => `#${number}`).join("、");
 
 /** 結んだ Issue が、結ぶ行の形で書かれ、中身がそろっているか。通れば undefined */
 const contentProblem = (links, linked) => {
@@ -153,14 +158,12 @@ const contentProblem = (links, linked) => {
 
 /** 結んだ先の数と中身を見る。通れば undefined。linked は、結ぶ行の番号 */
 const linksProblem = (links, linked) => {
-  // PR の番号と、見つからない番号は、目的の数に入れない
-  const issues = links.filter(({ issue }) => issue !== null && !issue.pull_request);
-  const tasks = issues.filter(({ issue }) => !isEpic(issue));
+  const { task: tasks = [], epic: epics = [] } = Object.groupBy(links, kindOf);
   if (tasks.length > 1) {
     return `Epic でない Issue が 2 つ以上結ばれています（${listed(tasks)}）。1 つの PR の目的は 1 つにします。目的ごとに PR を分けるか、この PR で進める 1 つだけを結ぶ行に残し、関係するだけの Issue は、結ぶ行とは別の行の文の中で、Closes などの言葉を付けずに触れてください`;
   }
-  if (tasks.length === 0 && issues.length > 0) {
-    return `結んだ Issue が Epic だけです（${listed(issues)}）。この PR で進める子の Issue に、\`Closes #番号\` か \`Refs #番号\` で結んでください（Epic の行は残せます）`;
+  if (tasks.length === 0 && epics.length > 0) {
+    return `結んだ Issue が Epic だけです（${listed(epics)}）。この PR で進める子の Issue に、\`Closes #番号\` か \`Refs #番号\` で結んでください（Epic の行は残せます）`;
   }
   return contentProblem(tasks.length === 1 ? tasks : links, linked);
 };
