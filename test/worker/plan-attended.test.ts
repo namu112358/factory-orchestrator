@@ -10,7 +10,12 @@ import { ATTENDED_QUIET_MS } from "../../src/director/core/attended.ts";
 import type { Director } from "../../src/director/director.ts";
 import { BASE_MOVED_DELAY_MS } from "../../src/director/plan.ts";
 import type { ReadyRequest } from "../../src/dispatch/core/dispatch.ts";
-import { GATE_CHECKS, ROUTINE_PR_AUTHOR, START_DEADLINE_MS } from "../../src/flow/core/rules.ts";
+import {
+  CONFLICT_FIX_GAP_MS,
+  GATE_CHECKS,
+  ROUTINE_PR_AUTHOR,
+  START_DEADLINE_MS,
+} from "../../src/flow/core/rules.ts";
 import { forgetReadTokens } from "../../src/github/read-token.ts";
 import { testAppPem } from "./support/app-key.ts";
 import { clearRecords, count, Factory, pullRequest, rows } from "./support/factory.ts";
@@ -115,6 +120,30 @@ describe("会話で進めた PR が土台と衝突した", () => {
     expect(await f.planOf(7101)).toMatchObject({ phase: "human-driven", turn: "human" });
     expect(f.github.labelsOf(7101)).toEqual([]);
     expect(fires(f, 7101)).toHaveLength(1);
+  });
+
+  it("解いてから 1 時間たたずにまた衝突したら、会話に任せたまま待ち、1 時間たったら 1 回だけ頼む", async () => {
+    const f = await Factory.create("live");
+    const pull = await opened(f, 7112);
+    await f.advance(ATTENDED_QUIET_MS);
+    conflicts(pull, true);
+    await baseMoves(f);
+    const askedAt = Date.now();
+    const { token } = await f.claim(7112, 1, "session-fix");
+    pull.sha = SHA(71_120);
+    conflicts(pull, false);
+    await deliver(f, pull);
+    expect(await f.done(7112, 1, "fixed", token as string)).toBe(200);
+    await f.settle();
+    conflicts(pull, true);
+    await f.advance(ATTENDED_QUIET_MS);
+    await baseMoves(f);
+    expect(await f.planOf(7112)).toMatchObject({ phase: "human-driven", wait: null });
+    expect(f.github.labelsOf(7112)).toEqual([]);
+    expect(fires(f, 7112)).toHaveLength(1);
+    await f.advance(askedAt + CONFLICT_FIX_GAP_MS - Date.now());
+    await f.settle();
+    expect(fires(f, 7112)).toHaveLength(2);
   });
 
   it("会話が動いている間は待ち、手を離してから頼む", async () => {
