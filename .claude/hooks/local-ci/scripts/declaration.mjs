@@ -31,8 +31,12 @@ const isTexts = (value) => Array.isArray(value) && value.every(isText);
 /** @param {unknown} value */
 const isRecord = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 
-/** 桁ごとに比べるので、数字と点だけにする */
-const VERSION = /^\d+(?:\.\d+)*$/u;
+/**
+ * 桁ごとに比べるので、数字と点だけにする
+ * @param {unknown} value
+ */
+const isVersion = (value) =>
+  typeof value === "string" && value.split(".").every((part) => /^\d+$/u.test(part));
 
 /**
  * @param {string} name
@@ -42,7 +46,7 @@ function checkTool(name, tool) {
   must(isText(tool?.command), `道具 ${name} に command が無い`);
   const { version } = tool;
   must(
-    version === undefined || (isText(version) && VERSION.test(version)),
+    version === undefined || isVersion(version),
     `道具 ${name} の version は「26」「1.7.12」の形で書く`,
   );
 }
