@@ -7,14 +7,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { handleAskClaim, handleAskDone, handleAskFile } from "../../src/dispatch/ask-endpoints.ts";
 import { clearRecords } from "./support/factory.ts";
 import {
+  askCall,
   BASE,
   type Json,
   NOW,
   REPO,
-  riskEnv,
   riskRows,
   runRisk,
   SHA,
+  startOf,
   world,
 } from "./support/risk-world.ts";
 import { newKey, storeAskRoutine, storeClaudeKeys, STORED_TOKEN } from "./support/stored-port.ts";
@@ -28,24 +29,9 @@ let key: Awaited<ReturnType<typeof newKey>>;
 const run = (w: World, given: Parameters<typeof runRisk>[2] = {}) =>
   runRisk(w, key.privateJwk, given);
 
-const startOf = (w: World): Json => JSON.parse(w.fired().at(-1)?.body["text"]) as Json;
-
 /** 起動したセッションとして呼ぶ */
-async function call(
-  w: World,
-  handle: typeof handleAskClaim,
-  { now = NOW + 1, token, over = {}, ...body }: Json = {},
-): Promise<{ status: number; body: Json }> {
-  const start = startOf(w);
-  const request = new Request("https://worker.example/ask", {
-    method: "POST",
-    headers: { "x-factory-claim-token": token ?? start["claim_token"] },
-    body: JSON.stringify({ ask: start["ask"], ...body }),
-  });
-  const deps = { fetch: w.fetch, now: () => now };
-  const response = await handle(request, riskEnv(key.privateJwk, over), deps);
-  return { status: response.status, body: await response.json<Json>() };
-}
+const call = (w: World, handle: typeof handleAskClaim, given: Json = {}) =>
+  askCall(w, key.privateJwk, handle, given);
 
 const answer = { risk: "minor", reasons: ["文だけの変更"] };
 const asks = async () => (await env.DB.prepare("SELECT * FROM routine_asks").all()).results;

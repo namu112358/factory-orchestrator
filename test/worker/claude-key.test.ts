@@ -125,6 +125,47 @@ afterEach(async () => {
   await env.DB.exec("DELETE FROM console_views");
 });
 
+describe("最近のラベル付けの記録", () => {
+  it("そのアカウントの、本人が GitHub で見られるリポジトリの分だけを出す", async () => {
+    for (const repository of ["Acme/app", "Acme/secret", "other/app"]) {
+      await env.DB.prepare(
+        "INSERT INTO issue_label_runs (repository, issue, result, updated_at) VALUES (?, 7, 'bad-key', 1)",
+      )
+        .bind(repository)
+        .run();
+      await env.DB.prepare(
+        "INSERT INTO label_reviews (repository, issue, run, result, refined, adopted, updated_at) VALUES (?, 7, 1, 'no-key', '', '', 1)",
+      )
+        .bind(repository)
+        .run();
+    }
+    const shown = await (await call("GET")).json<{ runs: unknown[]; opinions: unknown[] }>();
+    expect(shown.opinions).toMatchObject([{ repository: "Acme/app", issue: 7, result: "no-key" }]);
+    expect(shown.runs).toMatchObject([{ repository: "Acme/app", issue: 7, result: "bad-key" }]);
+  });
+
+  it("リポジトリごとに新しい 10 件を出す（動きの多いリポジトリに、ほかの分を押し出させない）", async () => {
+    await env.DB.exec(
+      `UPDATE console_views SET repositories = '["acme/app","acme/quiet"]' WHERE id = 'view-of-test'`,
+    );
+    const runs = env.DB.prepare(
+      "INSERT INTO issue_label_runs (repository, issue, result, updated_at) VALUES (?, ?, 'bad-key', ?)",
+    );
+    const reviews = env.DB.prepare(
+      "INSERT INTO label_reviews (repository, issue, run, result, refined, adopted, updated_at) VALUES (?, ?, 1, 'no-key', '', '', ?)",
+    );
+    const busy = Array.from({ length: 12 }, (_, i) => ["Acme/app", i + 1, 100 + i] as const);
+    const rows = [["Acme/quiet", 7, 1] as const, ...busy];
+    await env.DB.batch(rows.flatMap((row) => [runs.bind(...row), reviews.bind(...row)]));
+    type Listed = { repository: string; issue: number }[];
+    const shown = await (await call("GET")).json<{ runs: Listed; opinions: Listed }>();
+    const newest = Array.from({ length: 10 }, (_, i) => `Acme/app#${12 - i}`);
+    for (const list of [shown.runs, shown.opinions]) {
+      expect(list.map((r) => `${r.repository}#${r.issue}`)).toEqual([...newest, "Acme/quiet#7"]);
+    }
+  });
+});
+
 describe("Claude API のキーの登録", () => {
   it("D1 に暗号で入り、本体の Worker だけが開ける。応答・D1・ログにキーが出ない", async () => {
     const logs = (["log", "warn", "error", "info", "debug"] as const).map((level) =>
@@ -244,24 +285,6 @@ describe("Claude API のキーの登録", () => {
     }
     expect((await register(`${API_KEY}-0006`)).status).toBe(409);
     expect(await keys()).toHaveLength(5);
-  });
-
-  it("最近のラベル付けは、そのアカウントの、本人が GitHub で見られるリポジトリの分だけを出す", async () => {
-    for (const repository of ["Acme/app", "Acme/secret", "other/app"]) {
-      await env.DB.prepare(
-        "INSERT INTO issue_label_runs (repository, issue, result, updated_at) VALUES (?, 7, 'bad-key', 1)",
-      )
-        .bind(repository)
-        .run();
-      await env.DB.prepare(
-        "INSERT INTO label_reviews (repository, issue, run, result, refined, adopted, updated_at) VALUES (?, 7, 1, 'no-key', '', '', 1)",
-      )
-        .bind(repository)
-        .run();
-    }
-    const shown = await (await call("GET")).json<{ runs: unknown[]; opinions: unknown[] }>();
-    expect(shown.opinions).toMatchObject([{ repository: "Acme/app", issue: 7, result: "no-key" }]);
-    expect(shown.runs).toMatchObject([{ repository: "Acme/app", issue: 7, result: "bad-key" }]);
   });
 
   it("表がまだ無い D1 では、理由を出して閉じる", async () => {

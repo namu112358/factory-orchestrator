@@ -92,6 +92,7 @@ describe("parseNaming（設定の環境変数を読む）", () => {
       baseBranch: "probe/setup",
       ciChecks: ["ci-summary", "lint"],
       reviewCheck: DEFAULT_NAMING.reviewCheck,
+      reviewMention: null,
       mergeQueue: DEFAULT_NAMING.mergeQueue,
     });
   });
@@ -270,10 +271,28 @@ describe("claimTools（手順書に渡すツールの名前）", () => {
       }),
       {
         ci: ["build", "test"],
-        review: { check: "verdict", bot: "other-review[bot]" },
+        review: { check: "verdict", bot: "other-review[bot]", mention: null, rerun: null },
         queue: { check: "Other Queue", failed_titles: ["Failed", "Removed"] },
       },
     );
+  });
+
+  it("REVIEW_MENTION が true で、レビュー役が Pullfrog の合否のときだけ、頼む文を渡す", () => {
+    const mentionOf = (vars: Parameters<typeof parseNaming>[0]) => toolsOf(vars).review?.mention;
+    assert.equal(mentionOf({ REVIEW_MENTION: "true" }), "@pullfrog review");
+    for (const off of [undefined, "", "false", "TRUE", "1"]) {
+      assert.equal(mentionOf({ REVIEW_MENTION: off }), null, String(off));
+    }
+    for (const check of ["other-review/verdict", "pullfrog/other", "other/pullfrog-approval"]) {
+      assert.equal(mentionOf({ REVIEW_MENTION: "true", REVIEW_CHECK: check }), null, check);
+    }
+    assert.equal(toolsOf({ REVIEW_MENTION: "true", REVIEW_CHECK: "none" }).review, null);
+  });
+
+  it("レビューを起こし直す文は、REVIEW_MENTION によらず、Pullfrog の合否なら渡す", () => {
+    assert.equal(toolsOf({}).review?.rerun, "@pullfrog review");
+    assert.equal(toolsOf({ REVIEW_MENTION: "true" }).review?.rerun, "@pullfrog review");
+    assert.equal(toolsOf({ REVIEW_CHECK: "pullfrog/other" }).review?.rerun, null);
   });
 
   it("使わない役は null", () => {

@@ -1,4 +1,24 @@
 import type { FireRateLimit } from "../dispatch/core/dispatch.ts";
+import type { People } from "../flow/core/person.ts";
+import type { TurnEvent } from "../flow/core/types.ts";
+import type { PrFact } from "../github/core/pulls.ts";
+
+/**
+ * deliveryId で重複を捨てる。出来事は「この Issue を見直せ」という合図としてだけ使う（docs/design/director.md）。
+ * event が null のときは、事実だけを書く（番の出来事にならない出来事。issue は、引けなければ 0）。
+ * receivedAt: PR の版を最初に見た時刻に使う（無ければオーケストレーターの時刻）
+ */
+export type Delivery = {
+  deliveryId: string;
+  issue: number;
+  event: TurnEvent | null;
+  /** 回の持ち主を決める材料（src/flow/core/person.ts） */
+  people?: People;
+  pull?: PrFact;
+  /** 土台のブランチが進んだ。開いた PR のある Issue を見直す */
+  baseMoved?: true;
+  receivedAt?: number;
+};
 
 /**
  * 受け口が D1 に書けなかった記録を、オーケストレーターの送り待ちに積んで後で書く。
@@ -43,6 +63,27 @@ export type BeginLabel =
   | { go: true }
   | { go: false; reason: "stale" }
   | { go: false; reason: "busy"; retryAfterSeconds: number };
+
+/**
+ * `GET /state` の `d1`。since: 今の状態（書ける・書けない）になった時刻（一度も書いていなければ null）・
+ * dead: 何度書いても落ちたので、別の表へ移した記録の数・writtenThisHour: この時間帯（時刻の時間帯）に書いた行の数・
+ * drainEndsAt: 今のペースで送り待ちを書き終える見込みの時刻（送り待ちが空なら null）
+ */
+export type D1Status = {
+  failing: boolean;
+  since: number | null;
+  error: string | null;
+  pending: number;
+  undispatched: number;
+  dead: number;
+  writtenThisHour: number;
+  rowsPerHour: number;
+  drainEndsAt: number | null;
+  /** 溜め置きの行の数の上限（細かい記録だけに効く） */
+  outboxLimit: number;
+  /** 今日（UTC）溜めずに捨てた細かい記録の数（理由ごと） */
+  dropped: { day: string; overLimit: number; throttled: number };
+};
 
 /** gaveUp: 起動をあきらめて人の番にした・delaySeconds: やり直さなければ null */
 export type FireOutcome = { gaveUp: boolean; delaySeconds: number | null };

@@ -10,10 +10,12 @@ import { ATTENDED_QUIET_MS } from "../../src/director/core/attended.ts";
 import type { Director } from "../../src/director/director.ts";
 import { BASE_MOVED_DELAY_MS } from "../../src/director/plan.ts";
 import type { ReadyRequest } from "../../src/dispatch/core/dispatch.ts";
-import { ROUTINE_PR_AUTHOR } from "../../src/flow/core/rules.ts";
-import { clearRecords, count, Factory, pullRequest } from "./support/factory.ts";
+import { GATE_CHECKS, ROUTINE_PR_AUTHOR, START_DEADLINE_MS } from "../../src/flow/core/rules.ts";
+import { forgetReadTokens } from "../../src/github/read-token.ts";
+import { testAppPem } from "./support/app-key.ts";
+import { clearRecords, count, Factory, pullRequest, rows } from "./support/factory.ts";
 import { FAKE_REPOSITORY, type FakePull } from "./support/fake-github.ts";
-import { checks, fires, SHA } from "./support/plan-flow.ts";
+import { approvable, checks, fires, poke, SHA, start } from "./support/plan-flow.ts";
 
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
@@ -25,6 +27,8 @@ afterEach(() => {
 });
 
 const REF = "someone/thread-x";
+
+type Gates = typeof GATE_CHECKS;
 
 type Delivered = "opened" | "closed" | "converted_to_draft" | "ready_for_review" | "unlabeled";
 
@@ -282,6 +286,77 @@ describe("会話で進めた PR の直しが始まった後", () => {
   });
 });
 
+describe("App のトークンで、会話で進めた PR に状態のラベルを写す", () => {
+  /** オーケストレーターが GitHub App のトークンで書く台 */
+  async function withApp(): Promise<Factory> {
+    forgetReadTokens();
+    const f = await Factory.create("live");
+    f.extraVars = { GITHUB_APP_ID: "12345", GITHUB_APP_PRIVATE_KEY: await testAppPem() };
+    return f;
+  }
+
+  async function conflicted(f: Factory, number: number): Promise<FakePull> {
+    const pull = await opened(f, number);
+    await f.advance(ATTENDED_QUIET_MS);
+    conflicts(pull, true);
+    await baseMoves(f);
+    expect(fires(f, number)).toHaveLength(1);
+    return pull;
+  }
+
+  const results = (issue: number) =>
+    rows("SELECT DISTINCT result FROM github_writes WHERE kind = 'label' AND issue = ?", issue);
+
+  it("直しの回の間は state:working が付き、終わると外れる", async () => {
+    const f = await withApp();
+    const pull = await conflicted(f, 7301);
+    const { token } = await f.claim(7301, 1, "session-fix");
+    await f.settle();
+    expect(f.github.labelsOf(7301)).toEqual(["state:working"]);
+
+    pull.sha = SHA(73_010);
+    conflicts(pull, false);
+    await deliver(f, pull);
+    expect(await f.done(7301, 1, "fixed", token as string)).toBe(200);
+    await f.settle();
+    expect(f.github.labelsOf(7301)).toEqual([]);
+    expect(await results(7301)).toEqual([{ result: "written" }]);
+  });
+
+  it("問いで止まると state:needs-answer が付く", async () => {
+    const f = await withApp();
+    await conflicted(f, 7302);
+    const { token } = await f.claim(7302, 1, "session-fix");
+    expect(await f.done(7302, 1, "blocked", token as string)).toBe(200);
+    await f.settle();
+    expect(f.github.labelsOf(7302)).toEqual(["state:needs-answer"]);
+  });
+
+  it("期限切れの人待ちは、人が state:needs-help を外すと解ける", async () => {
+    const f = await withApp();
+    const pull = await conflicted(f, 7303);
+    for (let i = 0; i < 2; i++) {
+      await f.advance(START_DEADLINE_MS);
+      await f.settle();
+    }
+    expect(await f.planOf(7303)).toMatchObject({ phase: "human-wait", wait: "expired" });
+    expect(f.github.labelsOf(7303)).toEqual(["state:needs-help"]);
+
+    f.github.removeLabel(7303, "state:needs-help");
+    await deliver(f, pull, "unlabeled");
+    await f.settle();
+    expect(await f.planOf(7303)).toMatchObject({ wait: null });
+    expect(f.github.labelsOf(7303)).not.toContain("state:needs-help");
+  });
+
+  it("Issue への書き込みは、今までどおり通る", async () => {
+    const f = await withApp();
+    await start(f, 7304);
+    expect(f.github.labelsOf(7304)).toContain("state:working");
+    expect(await results(7304)).toEqual([{ result: "written" }]);
+  });
+});
+
 describe("会話で進めた draft の PR の検査が通った", () => {
   /** 頭の commit の検査とレビューが通り、最後のチェックの完了が届いた */
   async function passes(f: Factory, pull: FakePull, id: number): Promise<void> {
@@ -440,5 +515,119 @@ describe("会話で進めた draft の PR の検査が通った", () => {
     await deliver(f, pull);
     await passes(f, pull, 72_061);
     expect(pull.draft, "新しい頭").toBe(false);
+  });
+});
+
+describe("会話で進めた draft の PR に、覚えた門のチェックが付かない", () => {
+  const HOUR = 60 * 60_000;
+  const TELL = 3.75 * HOUR;
+
+  /** Issue のブランチの PR で、門が付いたのを覚えさせる */
+  const LEARNED = 7301;
+
+  /** 頭の commit の検査とレビューが今通った。gates の門も付いた */
+  function green(f: Factory, { sha }: Pick<FakePull, "sha">, gates: Gates = []): void {
+    checks(f, sha, "success");
+    const at = new Date(f.now).toISOString();
+    const attached = gates.map((g) => ({
+      name: g.name,
+      status: "completed",
+      conclusion: "success",
+      app: { slug: g.appSlug },
+    }));
+    const passed = f.github.checks.get(sha) ?? [];
+    f.github.checks.set(
+      sha,
+      [...passed, ...attached].map((c) => ({ ...c, completed_at: at })),
+    );
+  }
+
+  async function learned(f: Factory): Promise<void> {
+    await approvable(f, LEARNED);
+    green(f, { sha: SHA(LEARNED) }, GATE_CHECKS);
+    await poke(f, LEARNED);
+    await f.settle();
+  }
+
+  const review = async (f: Factory, pull: FakePull) => {
+    await deliver(f, pull);
+    await f.settle();
+  };
+  const told = (pull: FakePull) =>
+    count(
+      `SELECT COUNT(*) AS n FROM plan_shadow WHERE issue = ${pull.number} AND actions LIKE '%"type":"wait"%'`,
+    );
+  /** 頭を替える書き込み */
+  const moves = (f: Factory, pull: FakePull) =>
+    f.github.writes.filter(
+      (w) => w.path.includes(`/pulls/${pull.number}/`) || w.path.includes("/git/"),
+    );
+
+  it("期限の時刻に、合図が無くても 1 回だけ人待ちにする。頭は替えず、付けば解けて Ready になる", async () => {
+    const f = await Factory.create("live");
+    await learned(f);
+    const pull = await opened(f, 7302, { draft: true });
+    green(f, pull);
+    await review(f, pull);
+    expect(await f.planOf(7302)).toMatchObject({ phase: "human-driven", wait: null });
+    await f.advance(TELL - 60_000);
+    await f.settle();
+    expect([await told(pull), pull.draft]).toEqual([0, true]);
+    await f.advance(60_000);
+    await f.settle();
+    expect(await f.planOf(7302)).toMatchObject({ phase: "human-wait", wait: "gate-missing" });
+    expect(f.github.labelsOf(7302)).toEqual(["state:needs-help"]);
+
+    pull.sha = SHA(73_020);
+    green(f, pull);
+    await review(f, pull);
+    await f.advance(TELL + HOUR);
+    await f.cron();
+    await f.settle();
+    expect(await f.planOf(7302)).toMatchObject({ phase: "human-wait", wait: "gate-missing" });
+    expect(await told(pull)).toBe(1);
+    expect(moves(f, pull)).toEqual([]);
+
+    green(f, pull, GATE_CHECKS);
+    await review(f, pull);
+    expect(await f.planOf(7302)).toMatchObject({ phase: "human-driven", wait: null });
+    expect([pull.draft, f.github.labelsOf(7302)]).toEqual([false, []]);
+  });
+
+  it("next:human の間は知らせず、台帳にも載せない", async () => {
+    const f = await Factory.create("live");
+    await learned(f);
+    const pull = await opened(f, 7304, { draft: true });
+    f.github.labels.set(7304, new Set(["next:human"]));
+    green(f, pull);
+    await review(f, pull);
+    await f.advance(TELL + HOUR);
+    await f.cron();
+    await f.settle();
+    expect(await f.planOf(7304)).toBeUndefined();
+    expect(pull.draft).toBe(true);
+  });
+
+  it("人待ちの間に土台と衝突したら、直しの回に進む", async () => {
+    const f = await Factory.create("live");
+    await learned(f);
+    const pull = await opened(f, 7306, { draft: true });
+    green(f, pull);
+    await review(f, pull);
+    await f.advance(TELL);
+    await f.settle();
+    expect(await f.planOf(7306)).toMatchObject({ wait: "gate-missing" });
+    conflicts(pull, true);
+    await baseMoves(f);
+    expect(fires(f, 7306)).toHaveLength(1);
+    expect(f.github.labelsOf(7306)).not.toContain("state:needs-help");
+  });
+
+  it("覚えていない門は待たず、すぐ Ready にする", async () => {
+    const f = await Factory.create("live");
+    const pull = await opened(f, 7307, { draft: true });
+    green(f, pull);
+    await review(f, pull);
+    expect(pull.draft).toBe(false);
   });
 });

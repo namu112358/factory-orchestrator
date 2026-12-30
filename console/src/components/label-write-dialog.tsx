@@ -10,7 +10,7 @@ type Props = {
 };
 
 const WRITES =
-  "Claude API が選んだ危険度・手間・優先度のうち、まだ付いていない種類を GitHub に付けます。";
+  "AI（判定用の Routine か Claude API）が選んだ危険度・手間・優先度のうち、まだ付いていない種類を GitHub に付けます。";
 
 export function LabelWriteDialog({ repository, ...handlers }: Readonly<Props>) {
   const { repository: name, pullfrog } = repository;

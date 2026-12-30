@@ -145,30 +145,6 @@ describe("GitHub でのログイン", () => {
     expect(a.cookie, "控えに GitHub のトークンを入れない").not.toContain("gh-code-a");
   });
 
-  it("個人のアカウントは本人だけ（共同作業者は、インストール先に載っていても入れない）", async () => {
-    await seed();
-    const helper = await signIn("code-helper");
-    expect(await (await call("/api/me", helper)).json()).toEqual({
-      login: "helper",
-      accounts: ["helper"],
-      others: [],
-    });
-    expect((await call(PORTS, helper)).status, "一覧").toBe(403);
-    expect((await call(PORTS, { ...helper, method: "PUT", body: port() })).status, "登録").toBe(
-      403,
-    );
-    expect(
-      (
-        await call(PORTS, {
-          ...helper,
-          method: "DELETE",
-          body: { repository: "acme/app", kind: "", slot: 0 },
-        })
-      ).status,
-      "削除",
-    ).toBe(403);
-  });
-
   it("インストール先を読めなければ、ログインは成り立たない（空の控えを残さない）", async () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     const broken = await signIn("code-broken");

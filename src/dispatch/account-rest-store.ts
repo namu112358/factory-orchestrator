@@ -1,4 +1,5 @@
 import type { SqlExec } from "../d1/sql-meter.ts";
+import type { SnapshotRest } from "../flow/core/issue-snapshot.ts";
 import { maskAccountName } from "./core/account-name.ts";
 import {
   allAccountsResting,
@@ -38,12 +39,15 @@ export type RestNoticeRecord = {
   at: number;
 };
 
+/** 休みが変わった。管理画面が読む控え（D1 の issue_snapshots）に書く。rests: 既定の口のほかの、今の休みの全部 */
+export type AccountRestsRecord = { kind: "account-rests"; rests: SnapshotRest[]; at: number };
+
 /** オーケストレーターが渡すもの。差し替えの口を引けるよう、env・enqueue などは呼ぶたびにオーケストレーターから引く */
 type AccountRestHost = {
   /** オーケストレーターの数える包み */
   sql: SqlExec;
   env(): Env;
-  enqueue(record: RestNoticeRecord): void;
+  enqueue(record: RestNoticeRecord | AccountRestsRecord): void;
   shadow(): boolean;
 };
 
@@ -234,7 +238,39 @@ export class AccountRestStore {
         now,
       );
     }
-    if (verdict.kind !== "keep") this.noteRestSpell(row.owner, now);
+    if (verdict.kind === "keep") return;
+    this.noteRestSpell(row.owner, now);
+    this.publish(now);
+  }
+
+  /** 今の休みを、管理画面が読む控えに書く */
+  publish(now: number): void {
+    const book = portBookOf(this.host.env());
+    const rests = this.accountRests().flatMap(({ owner, account, until }) =>
+      owner === null
+        ? []
+        : [{ owner, account, until, inUse: ownerAccounts(owner, book).includes(account) }],
+    );
+    this.host.enqueue({ kind: "account-rests", rests, at: now });
+  }
+
+  /**
+   * 人が、休みの終わりを待たずに試させる。休みでなければ、何も変えずに false。
+   * 行を消すと、直す前に起動した回の期限切れを続いた失敗と数えて、また休む。終わりを今にすれば、今より後に起動した回だけで決まる
+   */
+  resume(owner: string, account: string, now: number): boolean {
+    const resumed = this.sql
+      .exec(
+        "UPDATE account_rests SET until = ? WHERE owner = ? AND account = ? AND until > ? RETURNING 1",
+        now,
+        owner,
+        account,
+        now,
+      )
+      .toArray();
+    if (resumed.length === 0) return false;
+    this.publish(now);
+    return true;
   }
 
   /**

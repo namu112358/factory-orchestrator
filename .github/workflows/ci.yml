@@ -233,6 +233,11 @@ jobs:
       - id: test-rules
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: pnpm run test:rules
+      # 下の action は、道具（mergify-cli）の install.sh を 1 回しか取りに行かず、一時的な 503 でもジョブが落ちる。
+      # curl の既定で取り直させる。取り直しても取れなければ、今までどおり落とす
+      - id: curl-retry
+        if: ${{ !cancelled() && hashFiles('coverage/node.xml') != '' }}
+        run: echo 'retry = 5' >> ~/.curlrc
       # node:test には Mergify のプラグインが無いので、JUnit で送る。fork の PR には ID token が無いので飛ばす。
       # test:rules（ast-grep）は JUnit を出せないので送らない
       - id: mergify-node

@@ -1,4 +1,5 @@
 import { readRowids } from "./d1/d1-usage.ts";
+import { handleAccountResume } from "./dispatch/account-resume.ts";
 import { handleAskClaim, handleAskDone, handleAskFile } from "./dispatch/ask-endpoints.ts";
 import { handleEntry } from "./dispatch/entry.ts";
 import { handleFireBatch } from "./dispatch/fire.ts";
@@ -19,6 +20,7 @@ import { recordRejection, registryUnavailable, reject, rejectJson } from "./inge
 import { watchDeploy } from "./reconcile/deploy-watch.ts";
 import { keepFindings } from "./reconcile/findings.ts";
 import { watchJudges } from "./reconcile/judge-watch.ts";
+import { forgetJudgments } from "./reconcile/judgments.ts";
 import { keepPullFacts } from "./reconcile/pull-facts.ts";
 import { recordReconcile, type ReconcileResult, runReconcile } from "./reconcile/reconcile.ts";
 import { queueKind } from "./repository/core/queues.ts";
@@ -103,6 +105,7 @@ const ROUTES: Record<string, Route> = {
   "/installed": { method: "GET", handle: (_request, env) => handleInstalled(env) },
   "/work": { method: "POST", handle: (request, env) => handleSessionWork(request, env) },
   "/trial": { method: "POST", handle: (request, env) => handleLabelTrial(request, env) },
+  "/resume": { method: "POST", handle: (request, env) => handleAccountResume(request, env) },
   "/slack": {
     method: "POST",
     handle: whenSettingsKnown((request, env) =>
@@ -322,6 +325,10 @@ export default withCoverage({
       },
       skip,
     );
+    await forgetJudgments(env, Date.now()).catch((error: unknown) => {
+      console.error("レビューのスレッドの判定の控えを消せませんでした", error);
+      reportCaughtError(error, "scheduled");
+    });
     // 過去の分を埋める間は長くかかるので、ほかの仕事を待たせないよう、最後に流す
     await eachWatched(
       env,

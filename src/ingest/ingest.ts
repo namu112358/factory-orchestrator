@@ -27,6 +27,10 @@ import {
 } from "../github/core/pull-assignee.ts";
 import { pullRiskRequestOf } from "../github/core/pull-risk-request.ts";
 import { type PrFact, prFact } from "../github/core/pulls.ts";
+import {
+  REVIEW_THREADS_DELAY_SECONDS,
+  reviewThreadsRequestOf,
+} from "../github/core/review-threads-request.ts";
 import { splitRequestOf } from "../github/core/split-approval.ts";
 import { workingAssigneeRequestOf } from "../github/core/working-assignee.ts";
 import { fetchWriter } from "../github/writer.ts";
@@ -34,6 +38,7 @@ import { isInstallationEvent } from "../repository/core/installation.ts";
 import { namingOf } from "../repository/naming.ts";
 import {
   checksApproval,
+  judgesReviewThreads,
   repositoryOf,
   usesTrunkMergeProtection,
 } from "../repository/repository.ts";
@@ -41,6 +46,7 @@ import { directorOf, lookupScope } from "../repository/scope.ts";
 import { writesCheckDirectly } from "./core/checks.ts";
 import { keyReason, type RejectReason } from "./core/rejection.ts";
 import { parseSignal, signalToTurnEvent, type Signal } from "./core/signal.ts";
+import { signalDraftCheck } from "./draft-check.ts";
 import { type EventReading, eventRecords, type OpenedEvent, saveRecords } from "./event-records.ts";
 import { keepFindings } from "./findings.ts";
 import { handOver, type Handover, type InboxInput } from "./forward.ts";
@@ -178,7 +184,7 @@ function storedAnswer(done: { duplicate: boolean; keep: boolean; deferred: boole
  * POST /github: 署名が合えば、出来事の残す項目だけを D1 に入れる。
  * 署名が合わなければ 401 で、何も入れない。同じ配送の ID は、2 回めは入れずに 200 を返す。
  * 番の出来事に直せるもの・PR の事実は、オーケストレーターへ直に渡す（重複はオーケストレーターが配送の ID で捨てる）。見直しが読まないチェックは渡さず、
- * その記録（check_results）も github_events と同じ batch で書く（core/checks.ts）。
+ * その記録（check_results）も github_events と同じ batch で書く（core/checks.ts）。draft の PR の見直しの合図だけは渡す（signalDraftCheck）。
  * 送り手（sender）では捨てない（人もオーケストレーターも同じアカウントで動く。出来事はオーケストレーターの見直しの合図にするだけ）。
  * 受け口で決まる捨てる理由（src/github/core/github.ts の ignoredReason）は、
  * `ignored` に残す（`own` は残さない。NULL）。
@@ -241,6 +247,7 @@ export async function handleGithub(
   );
   const handed = input === null ? "delivered" : await handEvent(env, delivery, input, receivedAt);
   if (handed instanceof Response) return handed;
+  await signalDraftCheck(env, fact, delivery);
   return json(
     storedAnswer({
       duplicate: saved.duplicate || handed === "duplicate",
@@ -360,24 +367,35 @@ async function askPullRisk({ env, event, payload, delivery }: OpenedEvent): Prom
   }
 }
 
-/** 作った側の続きの操作（証拠の置き直し・担当者を足す）を待ってから確かめる頼み */
-function followUpsOf({ event, payload }: OpenedEvent): MessageSendRequest[] {
-  const evidence = evidenceCheckRequestOf(event, payload);
-  const assignee = pullAssigneeRequestOf(event, payload);
+const delayed = (body: object | null, delaySeconds: number): MessageSendRequest[] =>
+  body === null ? [] : [{ body, delaySeconds }];
+
+const threadsRequestOf = ({ env, event, payload }: OpenedEvent) =>
+  judgesReviewThreads(env) ? reviewThreadsRequestOf(event, payload, namingOf(env)) : null;
+
+/** 作った側の続きの操作（証拠の置き直し・担当者を足す・返信の後の push）を待ってから確かめる頼み */
+function followUpsOf(opened: OpenedEvent): MessageSendRequest[] {
+  const { event, payload } = opened;
   return [
-    ...(evidence ? [{ body: evidence, delaySeconds: EVIDENCE_CHECK_DELAY_SECONDS }] : []),
-    ...(assignee ? [{ body: assignee, delaySeconds: PULL_ASSIGNEE_DELAY_SECONDS }] : []),
+    ...delayed(evidenceCheckRequestOf(event, payload), EVIDENCE_CHECK_DELAY_SECONDS),
+    ...delayed(pullAssigneeRequestOf(event, payload), PULL_ASSIGNEE_DELAY_SECONDS),
+    ...delayed(threadsRequestOf(opened), REVIEW_THREADS_DELAY_SECONDS),
   ];
 }
 
-/** 積めなくても受け口は落とさない（証拠の印は次の push か Ready で、担当者は毎時の突き合わせで、また積む） */
+/** 積めなくても受け口は落とさない（証拠の印は次の push か Ready で、担当者は毎時の突き合わせで、判定の要るスレッドは次の返信か push か検査の終わりで、また積む） */
 async function askFollowUps(opened: OpenedEvent): Promise<void> {
   const requests = followUpsOf(opened);
   if (requests.length === 0) return;
   try {
     await opened.env.GITHUB_SYNC_QUEUE.sendBatch(requests);
   } catch (error) {
-    console.error("証拠の印・担当者の確かめを積めませんでした", opened.delivery, requests, error);
+    console.error(
+      "証拠の印・担当者・判定の要るスレッドの確かめを積めませんでした",
+      opened.delivery,
+      requests,
+      error,
+    );
   }
 }
 

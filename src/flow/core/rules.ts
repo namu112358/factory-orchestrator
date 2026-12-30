@@ -107,6 +107,12 @@ export const TITLE_CHECK_NAME = "pr-title";
 export const CI_CHECK_NAMES: readonly string[] = ["check", TITLE_CHECK_NAME];
 
 /**
+ * オーケストレーターの App が書く、承認の要否のチェック（src/dispatch/approval-check.ts）。success でなければ、`.mergify.yml` が
+ * 持ち主の Approve を待つ。失敗ではなく承認の待ちなので、AI に直させるチェック（CI_CHECK_NAMES）には入れない
+ */
+export const APPROVAL_CHECK_NAME = "merge-approval";
+
+/**
  * この名前のチェックでも、この App が付けたものでなければ数えない。同じ App の実行そのもののチェック（`pullfrog`）は数えない。
  * `.mergify.yml` の条件のチェックの名前も、これに合わせる（test/core/fix.test.ts が確かめる）。Pullfrog は列の試しの PR を
  * 見ないことがあるので、`.mergify.yml` では元の PR で確かめる列に入れる条件にだけ置く（PR #622）。

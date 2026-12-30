@@ -10,6 +10,7 @@ import { SettingsCard } from "@/components/settings-card";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 
 import { type LabelWrite, type LabelWrites, labelWritesQuery, saveLabelWrite } from "../lib/api.ts";
+import { rowOf } from "../lib/repository-view.ts";
 import { formatShortTime, LABEL_WRITE_WORDS } from "../lib/words.ts";
 
 /** 切り替えた時刻は読み直すまで分からない。前の時刻を残すと、Pullfrog の注意（pullfrog-note.tsx）を誤って出す */
@@ -22,9 +23,12 @@ const withWrite = (all: LabelWrites, repository: string, write: boolean): LabelW
 
 type RowProps = Readonly<{ account: string; repository: LabelWrite; canSwitch: boolean }>;
 
-export function LabelWriteCard({ account }: Readonly<{ account: string }>) {
+type Props = Readonly<{ account: string; repository: string }>;
+
+export function LabelWriteCard({ account, repository }: Props) {
   const { data, error } = useQuery(labelWritesQuery(account));
-  if (data === undefined) return <QueryErrorNote error={error} />;
+  const row = rowOf(data, repository);
+  if (row === undefined) return <QueryErrorNote error={error} />;
   return (
     <SettingsCard
       title="GitHub にラベルを付けるか"
@@ -32,17 +36,9 @@ export function LabelWriteCard({ account }: Readonly<{ account: string }>) {
       more="「記録だけ」では、選んだラベルを「最近のラベル付け」に残すだけで、GitHub には付けません。切り替えられるのは、GitHub でそのリポジトリの Admin の権限を持つ人だけです。次に作られる Issue と、次に終わるリファインメントから効きます。"
       error={error}
     >
-      {data.repositories.length === 0 && <p>見ているリポジトリがありません。</p>}
-      <ul>
-        {data.repositories.map((repository) => (
-          <li
-            key={repository.repository}
-            className="grid gap-4 py-5 not-first:border-t first:pt-0 last:pb-0"
-          >
-            <Repository account={account} repository={repository} canSwitch={repository.admin} />
-          </li>
-        ))}
-      </ul>
+      <div className="grid gap-4">
+        <Repository account={account} repository={row} canSwitch={row.admin} />
+      </div>
     </SettingsCard>
   );
 }
@@ -75,6 +71,10 @@ function Repository({ account, repository, canSwitch }: RowProps) {
         </Setting>
         <Setting name="モデル">
           <LabelModelSelect account={account} repository={repository} canChange={canSwitch} />
+          <p className="text-xs text-muted-foreground">
+            効くのは、Claude API で見立てるときだけです。判定用の Routine のモデルは、Routine
+            の側で決まります。
+          </p>
         </Setting>
         <Setting name="Pullfrog">
           <PullfrogNote repository={repository} />

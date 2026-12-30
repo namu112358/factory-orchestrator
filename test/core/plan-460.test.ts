@@ -568,6 +568,15 @@ describe("受け手の確かめ（updateBranchCheck）", () => {
     assert.equal(updateBranchCheck(request, null), "stale");
   });
 
+  it("門のチェックのための頼みは、draft でも通す。ほかの確かめは同じ", () => {
+    const gates = { ...request, gates: true };
+    assert.ok(isUpdateBranchRequest(gates));
+    assert.equal(updateBranchCheck(gates, pr({ draft: true })), "go");
+    assert.equal(updateBranchCheck({ ...request, gates: false }, pr({ draft: true })), "stale");
+    assert.equal(updateBranchCheck(gates, pr({ draft: true }, { sha: SHA_B })), "stale");
+    assert.equal(updateBranchCheck(gates, pr({ draft: true, state: "closed" })), "stale");
+  });
+
   it("422（頭が替わった・もう追いついている・衝突）は古い頼み", () => {
     assert.equal(updateBranchStale(422), true);
     assert.equal(updateBranchStale(202), false);

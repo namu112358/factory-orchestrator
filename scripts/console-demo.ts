@@ -109,7 +109,7 @@ function fetchOf(server: Harness, accessKey: object): typeof fetch {
     const asked = new Request(input, init);
     if (asked.url.startsWith(`${DEMO_WORKER}/`)) {
       const { DB: db } = (await server.getWorker().getEnv()) as { DB: Database };
-      await fill(db, demoAnswers());
+      await fill(db, demoAnswers(Date.now()));
       return Response.json({ finished: true });
     }
     const sent = `${asked.headers.get("authorization") ?? ""} ${await asked.text()}`;

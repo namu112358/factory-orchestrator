@@ -5,7 +5,7 @@ import { record } from "../../flow/core/schema.ts";
 /** 判定用の Routine への頼み（docs/design/routines.md の「判定用の Routine」） */
 
 /** 足すときは、受け手を src/dispatch/ask-endpoints.ts に足す */
-export type AskKind = "pull-risk";
+export type AskKind = "pull-risk" | "issue-label" | "thread-judge";
 
 /** 起動してから答えを受けるまで。セッションの用意に分の単位でかかるので、API の判定（6 分余り）より長く取る */
 export const ASK_DEADLINE_MS = 20 * 60_000;
@@ -41,3 +41,18 @@ export const MAX_ASK_FIRES = 3;
 
 /** 起動の上限は 1 時間ごとに戻るので、2 度めは長く空ける */
 export const refireSeconds = (fires: number): number => (fires <= 1 ? 10 * 60 : 60 * 60);
+
+/** 手順の終わりの、答えを送る所。shape: 答えの JSON の形・limits: 形に添える決まり */
+export const answerSteps = (shape: string, limits = ""): string => `
+
+決めたら、答えを \`${shape}\` の形で、ファイルを書く道具で \`/tmp/ask/answer.json\` に書き、次を流します。
+
+\`\`\`bash
+jq -n --slurpfile s /tmp/ask/start.json --slurpfile a /tmp/ask/answer.json \\
+  '{ask: $s[0].ask, answer: $a[0]}' |
+  curl -sS -X POST "$(jq -r .done_url /tmp/ask/claim.json)" \\
+    -H "X-Factory-Claim-Token: $(jq -r .claim_token /tmp/ask/start.json)" \\
+    -H "Content-Type: application/json" --data-binary @- -w "%{http_code}\\n"
+\`\`\`
+
+200 なら終わりです。400 なら、答えの形${limits}を直して送り直します。5xx なら 2 回まで送り直します。ほかは、何もせずに終えます。`;

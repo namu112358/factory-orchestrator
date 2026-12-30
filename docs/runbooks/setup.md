@@ -35,21 +35,32 @@ Worker を初めて配るまでに、人が用意するものです。配りそ�
 
 台帳で指すリポジトリは、行の `settings` に書きます（[add-repository.md](add-repository.md) の「台帳に足す」の 2）。環境の値で指すなら `WORKER_VAR_<名前>` に置きます。値の形と、`none` にする前に読む注意は [naming.md](../design/naming.md) にあります。
 
+### draft のレビューを切った Pullfrog を使う
+
+Pullfrog の「Include draft PRs」を切っているリポジトリでは、`REVIEW_MENTION` を `true` にします。置かないと、AI の PR にレビューが付かず、4 時間の期限まで Ready になりません。切っていないリポジトリには置きません（レビューが二重に走り、費用が増える）。
+
+1. そのリポジトリの `.claude/hooks/owner-guard.mjs` が、レビューを頼むコメントを通す版（`isReviewRequest` がある）であることを確かめます。写しを置いているリポジトリは、写しを替えます。古いままだと、`/done` の後のコメントが断られます。
+2. 台帳で指すリポジトリは、行の `settings` に `"REVIEW_MENTION": "true"` を足します。環境の値で指すなら、`WORKER_VAR_REVIEW_MENTION` を `true` にして配ります。
+3. 次の AI の PR に `@pullfrog review` のコメントが 1 つ付き、`pullfrog-approval` が通った後に Ready になることを確かめます。
+4. Ready になった後に、同じ commit がもう一度レビューされていないかを見ます。されているなら、費用を見て、続けるかを決めます。
+
+### 切る値の無いツール
+
 SonarQube Cloud・Socket・Codacy・CodeScene は、切る値がありません。そのリポジトリの PR に実際に付いたものだけを待つので、入れていなければ何もしなくて済みます。
 
 ### 任意
 
 置かなければ、その機能だけが動きません。
 
-| 足すもの                              | 置かないとどうなるか                                   | 手順                                                                                        |
-| ------------------------------------- | ------------------------------------------------------ | ------------------------------------------------------------------------------------------- |
-| Slack の知らせ                        | 送るはずだった中身を D1 の `slack_notices` に残すだけ  | [slack.md](slack.md)                                                                        |
-| 管理画面                              | 起動の口を GitHub の環境の Secrets で登録する          | [console.md](console.md)                                                                    |
-| Issue のラベル付け（Claude API）      | 優先度・危険度・手間のラベルを、人か Pullfrog が付ける | [console.md](console.md) の 9（管理画面が先に要る。既定は記録だけで、付けるには設定が要る） |
-| Axiom                                 | OpenTelemetry の記録を D1 にだけ残す                   | [axiom.md](axiom.md)                                                                        |
-| Fallow Cloud（実行時カバレッジ）      | 送らない                                               | [fallow.md](fallow.md)                                                                      |
-| ブランチの形・元のブランチ・PR の作者 | 既定の値で動く                                         | [naming.md](../design/naming.md)                                                            |
-| 並行の上限・人ごとの起動の口の数      | 既定の値で動く                                         | [routines.md](../design/routines.md)                                                        |
+| 足すもの                              | 置かないとどうなるか                                   | 手順                                                                                              |
+| ------------------------------------- | ------------------------------------------------------ | ------------------------------------------------------------------------------------------------- |
+| Slack の知らせ                        | 送るはずだった中身を D1 の `slack_notices` に残すだけ  | [slack.md](slack.md)                                                                              |
+| 管理画面                              | 起動の口を GitHub の環境の Secrets で登録する          | [console.md](console.md)                                                                          |
+| Issue のラベル付け                    | 優先度・危険度・手間のラベルを、人か Pullfrog が付ける | [console.md](console.md) の 9 か 10（管理画面が先に要る。既定は記録だけで、付けるには設定が要る） |
+| Axiom                                 | OpenTelemetry の記録を D1 にだけ残す                   | [axiom.md](axiom.md)                                                                              |
+| Fallow Cloud（実行時カバレッジ）      | 送らない                                               | [fallow.md](fallow.md)                                                                            |
+| ブランチの形・元のブランチ・PR の作者 | 既定の値で動く                                         | [naming.md](../design/naming.md)                                                                  |
+| 並行の上限・人ごとの起動の口の数      | 既定の値で動く                                         | [routines.md](../design/routines.md)                                                              |
 
 名前の全部と使いみちは `src/repository/core/env-names.ts` の `ENV_NAMES` にあります。
 
@@ -128,8 +139,9 @@ Sub issues は、閉じた親の Issue に開いた子が足されたときに�
   - App のトークンを作れないとき（鍵が読めない・App が入っていない）は、理由を Worker のログに出して `GITHUB_READ_TOKEN` に倒します。
   - 読むトークンは、App に入っている権限のうち読むもの（Checks・Contents・Issues・Metadata・Pull requests・Webhooks）だけを、read で頼んで作ります。下の書き込みの権限を App に足しても、読むトークンは読むだけです。
 - GitHub に書くのも、同じ App です。App の Repository permissions の Issues と Pull requests が Read and write なら、オーケストレーターは書くたびに、使い道の権限だけに絞ったインストールのトークンを作って書きます（`src/dispatch/core/write-permissions.ts`）。書き手は `<App の slug>[bot]` になります。
-  - PR のブランチに土台を取り込む（`update-branch`）トークンは、Contents の書き込みも頼みます。App の Contents を Read-only のままにすると、このトークンだけ作れず、`update-branch` は `GITHUB_WRITE_TOKEN` で書きます（Contents の書き込みを App に入れるかは、リポジトリごとに決めます。入れると、App のトークンでブランチに push できるようになります。土台が `.github/workflows/` を変えた後の取り込みは、Workflows の権限が無い App のトークンでは断られる見込みで、実地では確かめていません。断られても `GITHUB_WRITE_TOKEN` には倒れないので、入れるなら Workflows の書き込みも足すかを確かめてからにします）。
-  - App に権限が無い・トークンを作れないときは、理由を Worker のログに出して `GITHUB_WRITE_TOKEN` に倒します。
+  - PR のブランチに土台を取り込む（`update-branch`）トークンは、Contents の書き込みも頼みます。App の Contents を Read-only のままにすると、このトークンを作れず、`update-branch` は `GITHUB_WRITE_TOKEN` で書きます（Contents の書き込みを App に入れるかは、リポジトリごとに決めます。入れると、App のトークンでブランチに push できるようになります。土台が `.github/workflows/` を変えた後の取り込みは、Workflows の権限が無い App のトークンでは断られる見込みで、実地では確かめていません。断られても `GITHUB_WRITE_TOKEN` には倒れないので、入れるなら Workflows の書き込みも足すかを確かめてからにします）。
+  - 非公開のリポジトリの PR を自動で Ready にするにも、App に Contents の書き込みが要る見込みです（読み取りだけでは断られた。GitHub の文書には無い。Issue #1679）。足すと、App のトークンでブランチに push できるようになります。足さなければ、Ready にするトークンは Pull requests の書き込みだけで作ります。公開のリポジトリはそれで Ready になり、非公開のリポジトリでは断られて、人が「Ready for review」を押します。
+  - App に権限が無い・トークンを作れないときは、理由を Worker のログに出して `GITHUB_WRITE_TOKEN` に倒します（Ready にするときは、上のとおり、先に Pull requests の書き込みだけのトークンに倒す）。
   - GitHub に書く資格は、App の 2 つか `GITHUB_WRITE_TOKEN` のどちらかがあれば配れます（どちらも無ければ、配りが止まり、`GET /state` の `missingEnv` の `required` に App の名前が出ます）。配りが見るのは値があるかだけで、App に書き込みの権限があるかは見ません。`GITHUB_WRITE_TOKEN` を外すのは、App の名前で書かれたのを Issue で確かめてからにします（外した後に App で書けないと、書き込みは再試行の末に捨てられます）。外すと、`update-branch` も App で書くので、Contents の書き込みが要ります。
   - 権限を足したら、App を入れたアカウントで、増えた権限を承認します（承認するまで、インストールの権限は前のまま）。
 - 読み書きの App があれば、AI の PR もその App が作ります（App には Pull requests の Read and write と Contents の Read-only が要ります）。`GITHUB_PR_APP_ID` は置きません。秘密鍵は `GITHUB_APP_PRIVATE_KEY` を使います。
@@ -151,6 +163,36 @@ Sub issues は、閉じた親の Issue に開いた子が足されたときに�
 1. クラウドの環境（Routine の環境と、このリポジトリを開発するセッションの環境）の環境変数に、`FACTORY_SIGNAL_URL`（受け口の URL）と `FACTORY_SIGNAL_KEY`（`SIGNAL_KEY` と同じ値）を置きます。任意で `FACTORY_ISSUE`・`FACTORY_ROUND` も置けます。値はファイルに書きません。
 2. 環境のネットワークを絞っているときは、受け口のホストを許可に足します。
 3. 次に始まったセッションから知らせが届きます。D1 の `session_signals` に、そのセッションの `alive`・`stop`・`end` の行が入るのを確かめます。
+
+## クラウドの環境の Node を、CI と同じ 26 にする（持ち主の作業）
+
+クラウドのセッションの既定の Node は 22 で、CI は 26 です。22 のままだと、CI で通るテストの一部が落ち、`local-ci.json` の検査のうち Node を使うものは「版が違う」と記録されて、CI と比べられません。
+
+1. クラウドの環境の設定のセットアップスクリプトに、次を足します。置くのは、人と進めるセッションの環境と、Routine の環境の両方です。もとのスクリプトがあれば、その後ろに足します（`exit` で終わるものなら、その `exit` の前）。
+
+   ```bash
+   #!/bin/bash
+   # 別の bash に渡す（|| の左の ( ) では set -e が効かず、ハッシュが合わなくても先へ進む）
+   bash -euo pipefail <<'INSTALL' || echo "Node 26 を入れられなかった（既定の Node のまま始める）" >&2
+   base=https://nodejs.org/dist/latest-v26.x
+   work=$(mktemp -d)
+   trap 'rm -rf "$work"' EXIT
+   cd "$work"
+   curl -fsS --retry 3 -O "$base/SHASUMS256.txt"
+   file=$(awk '/linux-x64\.tar\.xz$/ { print $2 }' SHASUMS256.txt)
+   curl -fsS --retry 3 -O "$base/$file"
+   grep " $file\$" SHASUMS256.txt | sha256sum -c -
+   mkdir -p /opt/node26 /root/.local/bin
+   tar xJf "$file" -C /opt/node26 --strip-components=1
+   for name in node npm npx; do ln -sfn "/opt/node26/bin/$name" "/root/.local/bin/$name"; done
+   INSTALL
+   exit 0
+   ```
+
+2. ネットワークを絞っている環境では、`nodejs.org` を許可に足します（既定の許可には入っています）。
+3. 新しいセッションで、`node --version` が `v26` で始まることと、`pnpm test` が通ることを確かめます。22 のままなら、セットアップスクリプトの出力に「Node 26 を入れられなかった」と出ていないかを見ます。失敗した結果も控えに残り、後のセッションに使い回されることがあるので（[公式の説明](https://code.claude.com/docs/en/cloud-environments#environment-caching)）、スクリプトを少し変えて保存し、流れ直させます。
+
+`/root/.local/bin` に置くのは、セッションの `PATH` で、もとの Node 22 より前にあるためです。ログインシェル（`bash -l`）では 22 のままです。取れなくても 0 で終えるのは、nodejs.org の一時的な失敗でセッションを始められなくしないためです。CI の Node の版を上げるときは、スクリプトの版と `/opt/node26` も合わせます。
 
 ## プロジェクトのスレッドでも、フックを動かす（持ち主の作業）
 

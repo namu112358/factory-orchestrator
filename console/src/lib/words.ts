@@ -49,6 +49,7 @@ export const LABEL_RESULT_WORDS: Record<string, string> = {
   calling: "途中",
   chosen: "途中",
   retry: "受け直し中",
+  waiting: "Routine の答え待ち",
   written: "付けた",
   recorded: "記録だけ",
   unchanged: "付けるものなし",
@@ -59,7 +60,14 @@ export const LABEL_RESULT_WORDS: Record<string, string> = {
   "spend-limit": "月の上限",
   rejected: "要求を断られた",
   unusable: "使えない答え",
+  "no-key": "見立てなし（Routine を使えず、キーも無い）",
   "gave-up": "あきらめた",
+};
+
+/** どちらで見立てたか（src/dispatch/core/issue-label.ts の LabelSource） */
+export const LABEL_SOURCE_WORDS: Readonly<Record<string, string>> = {
+  routine: "Routine",
+  claude: "Claude API",
 };
 
 /** Claude API のキーが使えなかった理由（src/dispatch/core/claude-keys.ts の KeyFailure） */

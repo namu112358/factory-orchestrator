@@ -143,6 +143,7 @@ type DirectorOp = (typeof DIRECTOR_OPS)[number];
 /** ここに無い名前は、中から呼ぶメソッド（動きを変えない） */
 const DIRECTOR_OP_OF: Readonly<Record<string, DirectorOp>> = {
   receive: "signal",
+  draftCheck: "signal",
   defer: "signal",
   planSweep: "review",
   restateStopped: "review",
@@ -178,6 +179,8 @@ const DIRECTOR_OP_OF: Readonly<Record<string, DirectorOp>> = {
   axiomCounts: "axiom",
   reviewerPermission: "other",
   rememberPermission: "other",
+  isWriter: "other",
+  knownGates: "other",
 };
 
 /** 知らない名前は null（中から呼ぶメソッド。合図の外側なら `other` に数える） */

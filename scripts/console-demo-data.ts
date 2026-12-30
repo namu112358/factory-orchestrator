@@ -6,7 +6,7 @@ const DAY = 24 * 60 * 60 * 1000;
 /** 変更の前と後の画面を見比べたときに、時刻の違いが混ざらないように固定する */
 const AT = Date.UTC(2026, 11, 1, 1, 0);
 
-/** 本体の Worker の代わり。過去の Issue での試しを、作り物の結果で終える */
+/** 本体の Worker の代わり。過去の Issue での試しと休みの再開を、作り物の結果で終える */
 export const DEMO_WORKER = "https://worker.demo.example";
 export const DEMO_TEAM = "https://demo.cloudflareaccess.com";
 /** Worker は `<ここ>/login/oauth/…` を GitHub として使う。人のブラウザは、見本のサーバーがそのまま送り返す */
@@ -85,10 +85,26 @@ const outdatedFire = (now: number): Row[] => [
 
 const fires = (now: number): Row[] => [unclaimedFire(now), ...outdatedFire(now)];
 
+const routineLabelRun = (issue: number, result: string, labels: string): Row => [
+  `INSERT INTO issue_label_runs (repository, issue, result, labels, source, updated_at)
+   VALUES ('acme/app', ?, ?, ?, ?, ?)`,
+  issue,
+  result,
+  labels,
+  labels === "" ? null : "routine",
+  AT + issue * 60_000,
+];
+
+const ROUTINE_LABEL_RUNS = [
+  routineLabelRun(14, "recorded", "risk:minor,effort:low,priority:p2"),
+  routineLabelRun(15, "waiting", ""),
+  routineLabelRun(16, "no-key", ""),
+];
+
 const labelRun = (issue: number, result: string, labels: string): Row => [
-  `INSERT INTO issue_label_runs (repository, issue, result, labels, added, model, key_tail, calls,
+  `INSERT INTO issue_label_runs (repository, issue, result, labels, added, source, model, key_tail, calls,
      input_tokens, output_tokens, updated_at)
-   VALUES ('acme/app', ?, ?, ?, ?, 'demo-model', 'GH78', 1, 1200, 80, ?)`,
+   VALUES ('acme/app', ?, ?, ?, ?, 'claude', 'demo-model', 'GH78', 1, 1200, 80, ?)`,
   issue,
   result,
   labels,
@@ -207,6 +223,55 @@ const facts = (now: number): Row => [
   now,
 ];
 
+type DemoPull = { pr: number; hoursAgo: number; byPerson?: boolean; unattended?: boolean };
+
+const activityPull = (now: number, { pr, hoursAgo, byPerson, unattended }: DemoPull): Row[] => {
+  const mergedAt = now - hoursAgo * 60 * 60_000;
+  const firedAt = mergedAt - 2 * 60 * 60_000;
+  return [
+    [
+      `INSERT INTO pull_facts (repository, pr, merged_at, by_person, first_commit_at, review_failed,
+         sonar_failed, returned) VALUES ('acme/app', ?, ?, ?, ?, 0, 0, 0)`,
+      pr,
+      mergedAt,
+      byPerson === true ? 1 : 0,
+      firedAt,
+    ],
+    [
+      `INSERT INTO runs (repository, issue, run, job, requested_at, fired_at, claimed_at)
+       VALUES ('acme/app', ?, 1, ?, ?, ?, ?)`,
+      pr,
+      unattended === true ? "implement" : "fix",
+      firedAt - 60_000,
+      firedAt,
+      firedAt + 60_000,
+    ],
+    [
+      `INSERT INTO pr_revisions (repository, pr, sha, seq, issue, run, first_seen_at)
+       VALUES ('acme/app', ?1, 'demo', 1, ?1, 1, ?2)`,
+      pr,
+      firedAt + 60 * 60_000,
+    ],
+  ];
+};
+
+/** 自動化の成績。どの長さの期間でも、今と前の両方に記録が入るようにする */
+const activity = (now: number): Row[] =>
+  [
+    { pr: 101, hoursAgo: 1, unattended: true },
+    { pr: 102, hoursAgo: 3, byPerson: true },
+    { pr: 103, hoursAgo: 8, unattended: true },
+    { pr: 104, hoursAgo: 15, unattended: true },
+    { pr: 105, hoursAgo: 30 },
+    { pr: 106, hoursAgo: 40, unattended: true, byPerson: true },
+    { pr: 107, hoursAgo: 90, unattended: true },
+    { pr: 108, hoursAgo: 130, unattended: true },
+    { pr: 109, hoursAgo: 200, byPerson: true },
+    { pr: 110, hoursAgo: 280, unattended: true },
+  ].flatMap((made) => activityPull(now, made));
+
+const records = (now: number): Row[] => [...fires(now), ...activity(now)];
+
 const snapshotIssue = (issue: number, over: object) => ({
   issue,
   title: `見本の Issue ${issue}`,
@@ -240,6 +305,11 @@ const snapshot = (now: number): Row => [
       snapshotIssue(26, { phase: "refining", labels: ["risk:minor", "effort:low"] }),
     ],
     stoppedUntil: now + 25 * 60_000,
+    accountRests: [
+      { owner: "demo-user", account: "work", until: now + 40 * 60_000 },
+      // ほかの人の休みは、画面に出ない
+      { owner: "demo-partner", account: "spare", until: now + 50 * 60_000 },
+    ],
   }),
   now,
 ];
@@ -265,7 +335,7 @@ export const demoRows = (key: { keyId: string; publicJwk: string }, now: number)
   ],
   facts(now),
   ...ports(key.keyId),
-  ...fires(now),
+  ...records(now),
   ...checked("acme/app", 30, 4),
   // 合否のチェックだけが届かない（レビューは届く）
   ...checked("acme/website", 8, 3),
@@ -293,6 +363,7 @@ export const demoRows = (key: { keyId: string; publicJwk: string }, now: number)
   ...judges(key.keyId),
   labelRun(12, "written", "risk:low,effort:s"),
   labelRun(13, "recorded", "risk:high,effort:l"),
+  ...ROUTINE_LABEL_RUNS,
   opinion(12, "raised", [
     "risk:minor,effort:low,priority:p2",
     "risk:severe,effort:low,priority:p1",
@@ -311,6 +382,17 @@ const trialAnswer = (issue: number, current: string, ...chosen: (string | null)[
   current,
   chosen,
 });
+
+/** 休みの再開。頼みの相手の休みを、試している姿にする */
+const demoResume = (now: number): Row[] => [
+  [
+    `UPDATE issue_snapshots SET snapshot =
+       json_set(snapshot, '$.accountRests[0].until', ?) WHERE repository = 'acme/app'
+       AND EXISTS (SELECT 1 FROM account_resumes WHERE result = 'queued')`,
+    now,
+  ],
+  ["UPDATE account_resumes SET result = 'resumed' WHERE result = 'queued'"],
+];
 
 const demoTrial = (): Row => [
   "UPDATE label_trials SET result = 'done', answers = ? WHERE result = 'queued'",
@@ -332,8 +414,9 @@ const demoTrial = (): Row => [
 ];
 
 /** 本体の Worker に頼んだものの、作り物の結果 */
-export const demoAnswers = (): Row[] => [
+export const demoAnswers = (now: number): Row[] => [
   demoTrial(),
+  ...demoResume(now),
   [
     `UPDATE connection_tests
      SET result = iif(service = 'slack', 'sent', '{"logs":200,"traces":200,"metrics":200}')

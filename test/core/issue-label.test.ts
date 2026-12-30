@@ -10,12 +10,14 @@ import {
   claudeFailure,
   hasEveryKind,
   isFinished,
+  issueAuthorOf,
   ISSUE_LABEL_MAX_ATTEMPTS,
   LABEL_ANSWER_SCHEMA,
   labelAnswer,
   labelList,
   labelQuestion,
   labelRetryDelay,
+  labelRoutineGuide,
   labelSettings,
   labelsToAdd,
   openIssueOf,
@@ -122,6 +124,26 @@ describe("問いと答え", () => {
   });
 });
 
+describe("判定用の Routine に頼むとき", () => {
+  it("信頼するのは持ち主と bot だけで、内の人に見えても権限を聞く。読めなければ信頼しない", () => {
+    const by = (association: string, type = "User") =>
+      issueAuthorOf({ user: { login: "dev", type }, author_association: association });
+    assert.equal(by("OWNER").trusted, true);
+    assert.equal(by("NONE", "Bot").trusted, true);
+    for (const association of ["MEMBER", "COLLABORATOR", "CONTRIBUTOR", "NONE"])
+      assert.deepEqual(by(association), { trusted: false, login: "dev" });
+    assert.deepEqual(issueAuthorOf({ user: null }), { trusted: false, login: null });
+    assert.deepEqual(issueAuthorOf(null), { trusted: false, login: null });
+  });
+
+  it("手順に、基準と、選べる値の全部がある。priority:p0 は選ばせない", () => {
+    const guide = labelRoutineGuide("基準の文");
+    assert.match(guide, /<criteria>\n基準の文\n<\/criteria>/u);
+    for (const name of Object.values(ASSESSABLE).flat()) assert.ok(guide.includes(name), name);
+    assert.ok(!guide.includes("priority:p0"));
+  });
+});
+
 describe("失敗の扱い", () => {
   it("月の上限の文は、始まりだけで見分け、途中にあるだけなら使わない。符号があれば符号を使う", () => {
     const text = "You have reached your specified API usage limits.";
@@ -143,13 +165,10 @@ describe("失敗の扱い", () => {
       "spend-limit",
       "月の上限は、待っても通らない",
     );
-    assert.deepEqual(["calling", "retry", "chosen", "written", "gave-up"].map(isFinished), [
-      false,
-      false,
-      false,
-      true,
-      true,
-    ]);
+    assert.deepEqual(
+      ["calling", "retry", "waiting", "chosen", "written", "no-key"].map(isFinished),
+      [false, false, false, false, true, true],
+    );
   });
 
   it("間は回数で延び、Retry-After が長ければ合わせる。キューの上限（24 時間）は超えない", () => {
