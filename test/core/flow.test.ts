@@ -14,6 +14,7 @@ import {
   HUMAN_REASONS,
   JOBS,
   PHASES,
+  RECORD_ENDS,
   TRIAGE_KINDS,
   WAIT_REASONS,
 } from "../../src/flow/core/types.ts";
@@ -26,6 +27,7 @@ const CODE: CodeLists = {
   phases: PHASES,
   doneOutcomes: DONE_OUTCOMES,
   directorEnds: DIRECTOR_ENDS,
+  recordEnds: RECORD_ENDS,
   waits: WAIT_REASONS,
   waitKinds: ["answer", "help"],
   slack: HUMAN_REASONS,

@@ -96,6 +96,7 @@ it("費用の記録が無い PR でも、push とチェックを返し、費用�
     repository: REPOSITORY,
     pr: PR,
     cost_usd: null,
+    dropped_spans: 0,
     spans: [
       {
         id: "push:aaa",

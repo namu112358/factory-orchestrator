@@ -8,6 +8,7 @@ import {
   assigneeCandidates,
   isWorkingAssigneeRequest,
   lastMarker,
+  keepersOf,
   needsAssignee,
   noAssigneeComment,
   unassignedWait,
@@ -87,12 +88,23 @@ it("workingAssigneeRequests は、一覧から、担当者が空の Issue だけ
 });
 
 it("needsAssignee は、担当者の要る Issue の作った人と、付いている印を返す。bot は人に数えない", () => {
-  assert.deepEqual(needsAssignee(issue()), { author: "dev-z", working: true, human: false });
+  assert.deepEqual(needsAssignee(issue()), {
+    author: "dev-z",
+    splitChild: false,
+    working: true,
+    human: false,
+  });
   assert.deepEqual(
     needsAssignee(issue({ user: { login: "helper[bot]" }, labels: [{ name: "next:human" }] })),
-    { author: null, working: false, human: true },
+    { author: null, splitChild: false, working: false, human: true },
   );
   for (const other of [...NOT_NEEDED, null]) assert.equal(needsAssignee(other), null);
+});
+
+it("keepersOf は、人の担当者を先に、作った人を後に返す", () => {
+  const assignees = [{ login: "helper[bot]" }, { login: "dev-a" }];
+  assert.deepEqual(keepersOf(issue({ assignees })), [null, "dev-a", "dev-z"]);
+  assert.deepEqual(keepersOf(null), []);
 });
 
 it("assigneeCandidates は、順を保ち、同じ人を 1 回だけにする", () => {

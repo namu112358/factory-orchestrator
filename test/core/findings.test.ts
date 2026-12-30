@@ -140,6 +140,21 @@ describe("手元の指摘のコメントを読む", () => {
     assert.equal(found?.findings.length, 1);
   });
 
+  it("フックが書いた役とコマンドの種類の表を、そのまま読み戻す", () => {
+    const active = [
+      { kind: "agent", word: "review", id: "a0b1c2d3e4f5a6b7c" },
+      { kind: "agent", word: "other", id: "a-1" },
+      { kind: "bash", word: "test", id: "toolu_01AbCd" },
+      { kind: "bash", word: "deps", id: "toolu_02AbCd" },
+    ];
+    const time = stop("", { kind: "time", ms: 1_000 });
+    const body = pushReport.commentBody([stop("a"), time], pushReport.markerOf(CLONE), active);
+    const found = findingsComment("issue_comment", payload(body));
+    assert.deepEqual(found?.activities, active);
+    assert.equal(found?.findings.length, 1);
+    assert.equal(found?.times.length, 1);
+  });
+
   it("CRLF の本文も読む", () => {
     assert.equal(read(bodyOf(stop("a\nb")).replaceAll("\n", "\r\n"))?.[0]?.output, "a\nb");
   });

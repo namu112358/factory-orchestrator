@@ -3,6 +3,7 @@ import { login } from "../flow/core/person.ts";
 import { pageRows } from "../github/core/schema.ts";
 import {
   assigneeCandidates,
+  keepersOf,
   lastMarker,
   needsAssignee,
   noAssigneeComment,
@@ -12,21 +13,29 @@ import {
 } from "../github/core/working-assignee.ts";
 import { directorOf } from "../repository/scope.ts";
 import { type Call as Send, placeAssignee, type Turn, watchedCall } from "./assign.ts";
-import type { GithubVerdict } from "./core/dispatch.ts";
+import { DEFAULT_RETRY_AFTER_SECONDS, type GithubVerdict } from "./core/dispatch.ts";
 import type { Deps } from "./deps.ts";
+import { githubCall } from "./github-call.ts";
 import { settleLiveWrite, writeTarget } from "./issue-write.ts";
+import { SplitStore } from "./split-store.ts";
 
 type Outcome = { verdict: GithubVerdict; reason: string };
 
+/** elsewhere: ほかの Issue を読む呼び出し（send は、答えの担当者を、この Issue のものとして控える） */
 type Call = {
   send: Send;
+  elsewhere: Send;
   at: { owner: string; repo: string; issue_number: number };
+  attempts: number;
 };
 
 const PER_PAGE = 100;
 
 /** これより多ければ、読めた分だけで決める */
 const MAX_EVENT_PAGES = 10;
+
+/** 分割でできた子なのに、元の Issue がまだ分からないとき、頼みを後に回す回数 */
+const ORIGIN_WAITS = 2;
 
 const settled = (reason: string): Outcome => ({ verdict: { kind: "ok" }, reason });
 
@@ -67,7 +76,9 @@ async function fill(
   const { client, repo } = target;
   const call: Call = {
     send: watchedCall(d, client, turn),
+    elsewhere: (send) => githubCall(d, () => send(client), turn.attempts),
     at: { ...repo, issue_number: request.issue },
+    attempts: turn.attempts,
   };
   const found = await call.send((c) =>
     c.request("GET /repos/{owner}/{repo}/issues/{issue_number}", call.at),
@@ -86,12 +97,16 @@ async function assign(env: Env, call: Call, issue: Unassigned, now: number): Pro
     const delaySeconds = Math.ceil(wait / 1000);
     return { verdict: { kind: "retry", delaySeconds }, reason: "just-unassigned" };
   }
-  const allowed = await allowedBy(env, call, events);
-  const people = assigneeCandidates([...allowed, issue.author, login(call.at.owner)]);
+  const [allowed, asked] = await Promise.all([
+    allowedBy(env, call, events),
+    issue.author === null ? askedBy(env, call, issue) : [],
+  ]);
+  if (!Array.isArray(asked)) return asked;
+  const people = assigneeCandidates([...allowed, issue.author, ...asked]);
   return (await assignFirst(env, call, people)) ?? handToHuman(call, issue);
 }
 
-/** だれも担当者にできなければ null */
+/** だれも担当者にできなければ null。リポジトリの持ち主は、指示していない仕事を集めないように、代わりに入れない */
 async function assignFirst(
   env: Env,
   call: Call,
@@ -122,6 +137,32 @@ async function allowedBy(
     director.issueOwners(at.issue_number),
   ]);
   return held ? [marker, runOwner] : [lastMarker(events)];
+}
+
+/**
+ * bot が作った Issue の作成を指示した人。分割でできた子なら、分割を認めた人、元の Issue を受け持つ人の順（自動で分けたなら、認めた
+ * 人はいない）。ほかの bot の Issue からは分からないので、空
+ */
+async function askedBy(
+  env: Env,
+  { elsewhere, at, attempts }: Call,
+  { splitChild }: Unassigned,
+): Promise<(string | null)[] | Outcome> {
+  const origin = await new SplitStore(env, at.issue_number).origin();
+  if (origin === null) {
+    // 分割の受け手は、子を作った後に台帳に書くので、間に合わないことがある
+    if (!splitChild || attempts > ORIGIN_WAITS) return [];
+    const delaySeconds = DEFAULT_RETRY_AFTER_SECONDS;
+    return { verdict: { kind: "retry", delaySeconds }, reason: "origin-unknown" };
+  }
+  const { verdict, body } = await elsewhere((c) =>
+    c.request("GET /repos/{owner}/{repo}/issues/{issue_number}", {
+      ...at,
+      issue_number: origin.issue,
+    }),
+  );
+  if (verdict.kind !== "ok") return { verdict, reason: "read-failed" };
+  return [login(origin.approved_by), ...keepersOf(body)];
 }
 
 async function readEvents({ send, at }: Call): Promise<unknown[] | Outcome> {

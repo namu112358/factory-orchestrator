@@ -3,6 +3,7 @@ import * as v from "valibot";
 import { LABELS } from "../../flow/core/labels.ts";
 import { isMark, login, loginKey } from "../../flow/core/person.ts";
 import { positiveInt, record } from "../../flow/core/schema.ts";
+import { isSplitChild } from "../../flow/core/split.ts";
 import { id, isoTime, nested, present, read, rows, text } from "./schema.ts";
 
 /**
@@ -30,6 +31,7 @@ const issueFields = {
   /** 読めない担当者も 1 人と数える（いるかもしれない人に足さない） */
   assignees: rows(nested({ login: text })),
   user: nested({ login: text }),
+  body: text,
 };
 
 const issueShape = record(issueFields);
@@ -77,8 +79,16 @@ export const workingAssigneeRequests = (json: readonly unknown[]): WorkingAssign
       r.number !== null && unassigned(r) ? [{ kind: "working-assignee", issue: r.number }] : [],
     );
 
-/** author: 作った人（bot なら null）。working・human: `state:working`・`next:human` が付いているか */
-export type Unassigned = { author: string | null; working: boolean; human: boolean };
+/**
+ * author: 作った人（bot なら null）。splitChild: 本文が、分割で作った子のものか。working・human: `state:working`・`next:human` が
+ * 付いているか
+ */
+export type Unassigned = {
+  author: string | null;
+  splitChild: boolean;
+  working: boolean;
+  human: boolean;
+};
 
 /** `GET /issues/{n}` の答えが、今も担当者の要る姿なら、その Issue。要らなければ null */
 export function needsAssignee(json: unknown): Unassigned | null {
@@ -87,9 +97,17 @@ export function needsAssignee(json: unknown): Unassigned | null {
   const has = (name: string) => issue.labels.some((l) => l?.name === name);
   return {
     author: login(issue.user.login),
+    splitChild: isSplitChild(issue.body ?? ""),
     working: has(LABELS.working),
     human: has(LABELS.human),
   };
+}
+
+/** `GET /issues/{n}` の答えから、その Issue を受け持つ人。担当者（人だけ）、作った人（人なら）の順 */
+export function keepersOf(json: unknown): (string | null)[] {
+  const issue = read(issueShape, json);
+  if (issue === null) return [];
+  return [...issue.assignees.map((a) => login(a?.login)), login(issue.user.login)];
 }
 
 const issueEventRows = rows(

@@ -128,7 +128,7 @@ describe("リポジトリの切り替え", () => {
     expect(screen.queryByText(/acme\/app/iu), "ほかのリポジトリの分").toBeNull();
     expect(screen.queryByRole("heading", { name: "Claude API のキー" })).toBeNull();
 
-    for (const name of ["切り替えの記録", "連携", "リポジトリの一覧", "GitHub App"]) {
+    for (const name of ["連携", "リポジトリの一覧", "GitHub App"]) {
       await goTo(name);
       expect(await screen.findByRole("heading", { level: 1, name })).toBeTruthy();
       expect(screen.queryByRole("combobox", { name: /^リポジトリ: /u }), name).toBeNull();

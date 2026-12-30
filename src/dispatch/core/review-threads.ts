@@ -216,6 +216,13 @@ export type ThreadTarget = { thread: string; lastReply: number };
 /** D1 の一意の列に入れるので null にしない（SQLite は NULL どうしを別のものとみなし、同じ対象が 2 度入る） */
 export const NO_REPLY = 0;
 
+/** 数える返信（書き込みの権限のある人のもの）のうち、最後のもの */
+const lastCounted = ({ replies }: ReviewThread, writers: ReadonlySet<string>) =>
+  replies.findLast((r) => r.author !== null && writers.has(r.author.toLowerCase()));
+
+export const lastReplyOf = (thread: ReviewThread, writers: ReadonlySet<string>): number =>
+  lastCounted(thread, writers)?.id ?? NO_REPLY;
+
 /**
  * 判定の対象。writers は、書き込みの権限のある人（小文字）。ほかの人の返信は、無いものとして扱う。
  * passed: 頭の commit で、門のチェックが全部通ったか
@@ -225,9 +232,9 @@ export function threadTargets(
   { writers, passed, now }: { writers: ReadonlySet<string>; passed: boolean; now: number },
 ): ThreadTarget[] {
   if (draft && !passed) return [];
-  return threads.flatMap(({ id, replies }) => {
-    const last = replies.findLast((r) => r.author !== null && writers.has(r.author.toLowerCase()));
+  return threads.flatMap((thread) => {
+    const last = lastCounted(thread, writers);
     const due = last === undefined ? passed : last.at + REPLY_SETTLE_MS <= now;
-    return due ? [{ thread: id, lastReply: last?.id ?? NO_REPLY }] : [];
+    return due ? [{ thread: thread.id, lastReply: last?.id ?? NO_REPLY }] : [];
   });
 }

@@ -7,6 +7,7 @@ import { ActivityCard } from "@/components/activity-card";
 import { QueryErrorNote } from "@/components/error-note";
 import { HomeSummary } from "@/components/home-summary";
 import { PersonCard } from "@/components/person-card";
+import { RecentCard } from "@/components/recent-card";
 import { RepositoryOnly } from "@/components/repository-only";
 import { SlotsCard } from "@/components/slots-card";
 import { WaitingCard } from "@/components/waiting-card";
@@ -35,7 +36,7 @@ export const Route = createFileRoute("/")({
   ),
 });
 
-/** 今の状況と成績は別々に読む。片方が読めなくても、もう片方は出す */
+/** 今の状況・成績・最近の動きは別々に読む。どれかが読めなくても、ほかは出す */
 function Home({ account, repository }: Readonly<{ account: string; repository: string }>) {
   const { data, error, isPending } = useQuery(statusQuery(account));
   const status = data?.repositories.find((r) => r.repository === repository);
@@ -54,6 +55,7 @@ function Home({ account, repository }: Readonly<{ account: string; repository: s
           <PersonCard status={status} />
         </>
       )}
+      <RecentCard account={account} repository={repository} />
     </>
   );
 }

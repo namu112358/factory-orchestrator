@@ -2,9 +2,12 @@
  * 開いているのに担当者が空の Issue に担当者を入れる。受け口と毎時の突き合わせから、写しの受け手・偽の GitHub まで流す。
  * ログイン名はすべて作り物。
  */
+import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { AUTO_APPROVER, childMarker } from "../../src/flow/core/split.ts";
 import { clearRecords, Factory, type Mode } from "./support/factory.ts";
+import { FAKE_REPOSITORY } from "./support/fake-github.ts";
 import { start } from "./support/plan-flow.ts";
 
 const ISSUE = 74301;
@@ -88,13 +91,44 @@ const assigneesOf = (f: Factory) => f.github.issueAssignees.get(ISSUE) ?? [];
 const writesTo = (f: Factory) =>
   f.github.writes.filter((w) => w.path.includes(`/issues/${ISSUE}/`)).map((w) => w.method);
 
-const NOBODY = ["dev-a", "dev-z", "owner"];
+const NOBODY = ["dev-a", "dev-z"];
 
 /** だれも担当者にできない Issue */
 async function hopeless(labels: string[]): Promise<Factory> {
   const f = await unassigned({ labels });
   for (const name of NOBODY) f.github.unassignable.add(name);
   return f;
+}
+
+/** 分割の案を login が認め、子を作り終えた台帳 */
+async function approvedSplit(login: string): Promise<void> {
+  const at = [FAKE_REPOSITORY, PARENT, "0123456789ab"];
+  await env.DB.batch([
+    env.DB.prepare(
+      `INSERT INTO issue_splits (repository, issue, plan_id, run, plan, proposed_at, approved_by)
+       VALUES (?, ?, ?, 1, '{}', 0, ?)`,
+    ).bind(...at, login),
+    env.DB.prepare(
+      `INSERT INTO issue_split_children (repository, issue, plan_id, key, child, child_id)
+       VALUES (?, ?, ?, 'a', ?, 1)`,
+    ).bind(...at, ISSUE),
+  ]);
+}
+
+/** bot が PARENT を分けて作った子。approvedBy が null なら、台帳にまだ無い */
+async function splitChild(approvedBy: string | null): Promise<Factory> {
+  const f = await unassigned({ author: "helper[bot]", labels: [] });
+  f.github.bodies.set(ISSUE, childMarker(PARENT, "0123456789ab", "a"));
+  f.github.labels.set(PARENT, new Set(["type:epic"]));
+  f.github.authors.set(PARENT, { login: "dev-q", type: "User", association: "MEMBER" });
+  if (approvedBy !== null) await approvedSplit(approvedBy);
+  return f;
+}
+
+/** 子が開いた知らせを届ける */
+async function ask(f: Factory): Promise<void> {
+  await issueEvent(f, "helper[bot]", { action: "opened" });
+  await f.pump();
 }
 
 const sweep = async (f: Factory): Promise<void> => {
@@ -166,7 +200,7 @@ describe("開いている Issue の空の担当者", () => {
     expect(assigneesOf(f)).toEqual(["dev-b"]);
   });
 
-  it("担当者にできない人は飛ばして、作った人、リポジトリの持ち主の順に入れる", async () => {
+  it("担当者にできない人は飛ばして、作った人を入れる", async () => {
     const f = await unassigned();
     f.github.unassignable.add("dev-a");
     markedBy(f, "dev-a");
@@ -175,11 +209,14 @@ describe("開いている Issue の空の担当者", () => {
     expect(assigneesOf(f)).toEqual(["dev-z"]);
   });
 
-  it("bot が作った Issue には、リポジトリの持ち主を入れる", async () => {
+  it("だれも指示していない bot の Issue には、リポジトリの持ち主を入れず、人に決めてもらう", async () => {
     const f = await unassigned({ author: "helper[bot]", labels: [] });
     await issueEvent(f, "helper[bot]", { action: "opened" });
     await f.pump();
-    expect(assigneesOf(f)).toEqual(["owner"]);
+    await sweep(f);
+    expect(assigneesOf(f)).toEqual([]);
+    expect(f.github.labelsOf(ISSUE)).toEqual(["next:human"]);
+    expect(f.github.comments.get(ISSUE)).toEqual([expect.stringContaining("担当者")]);
   });
 
   it("AI の回が持つ Issue には、ラベルを付けたアカウントでなく、回の持ち主を入れる", async () => {
@@ -245,6 +282,59 @@ describe("開いている Issue の空の担当者", () => {
       await sweep(f);
       expect(writesTo(f)).toEqual([]);
     }
+  });
+});
+
+describe("bot が分割で作った子の空の担当者", () => {
+  it("分割を認めた人を入れる。実装の札を付けた人がいれば、その人を先にする", async () => {
+    const f = await splitChild("boss");
+    await sweep(f);
+    expect(assigneesOf(f)).toEqual(["boss"]);
+    expect((await f.stub.issueOwners(ISSUE)).placed).toMatchObject([{ login: "boss" }]);
+
+    await clearRecords();
+    const g = await splitChild("boss");
+    markedBy(g, "dev-a");
+    await sweep(g);
+    expect(assigneesOf(g)).toEqual(["dev-a"]);
+  });
+
+  it("自動で分けたか、認めた人を担当者にできなければ、元の Issue の担当者を入れる", async () => {
+    for (const approvedBy of [AUTO_APPROVER, "boss"]) {
+      await clearRecords();
+      const f = await splitChild(approvedBy);
+      f.github.unassignable.add("boss");
+      f.github.issueAssignees.set(PARENT, ["helper[bot]", "dev-p"]);
+      await sweep(f);
+      expect(assigneesOf(f)).toEqual(["dev-p"]);
+    }
+  });
+
+  it("元の Issue にも担当者がいなければ、元の Issue を作った人を入れる", async () => {
+    const f = await splitChild(AUTO_APPROVER);
+    await ask(f);
+    expect(assigneesOf(f)).toEqual(["dev-q"]);
+  });
+
+  it("子を作った直後で台帳にまだ無ければ、人に聞かずに待つ", async () => {
+    const f = await splitChild(null);
+    await ask(f);
+    expect(f.github.labelsOf(ISSUE)).toEqual([]);
+    await approvedSplit("boss");
+    await f.advance(MINUTE);
+    await f.pump();
+    expect(assigneesOf(f)).toEqual(["boss"]);
+  });
+
+  it("台帳にいつまでも無ければ、人に決めてもらう", async () => {
+    const f = await splitChild(null);
+    await ask(f);
+    for (let i = 0; i < 3; i++) {
+      await f.advance(MINUTE);
+      await f.pump();
+    }
+    expect(assigneesOf(f)).toEqual([]);
+    expect(f.github.labelsOf(ISSUE)).toEqual(["next:human"]);
   });
 });
 

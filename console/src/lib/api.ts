@@ -80,15 +80,6 @@ const modesSchema = v.object({
   repositories: v.array(repositorySchema),
   /** GitHub App は入っているのに、本体の Worker が見ていないもの */
   unregistered: v.array(v.string()),
-  changes: v.array(
-    v.object({
-      repository: v.string(),
-      from_mode: v.string(),
-      to_mode: v.string(),
-      changed_by: v.string(),
-      changed_at: v.number(),
-    }),
-  ),
 });
 export type Modes = v.InferOutput<typeof modesSchema>;
 

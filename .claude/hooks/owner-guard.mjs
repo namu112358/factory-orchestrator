@@ -152,7 +152,7 @@ function unwrap(words) {
 }
 
 /** 値を取る選択肢を飛ばして、最初の選択肢でない語の位置を返す（無ければ -1） */
-function firstArg(words, from, valueOptions) {
+export function firstArg(words, from, valueOptions) {
   for (let i = from; i < words.length; i++) {
     const w = words[i];
     if (valueOptions.has(w)) i++;
@@ -283,7 +283,7 @@ function matchesInShell(name, words, byName, depth) {
  * @param {Map<string, (words: string[]) => boolean>} byName
  * @param {number} depth
  */
-function runs(command, byName, depth) {
+export function runs(command, byName, depth) {
   if (typeof command !== "string" || command.length === 0) return false;
   return splitCommands(command).some((words) => matchesCommand(words, byName, depth));
 }

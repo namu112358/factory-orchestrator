@@ -86,6 +86,9 @@ export const DONE_OUTCOMES: readonly DoneOutcome[] = [
 
 export const DIRECTOR_ENDS = ["expired", "fire-failed", "fire-mismatch", "stopped"] as const;
 
+/** 台帳には無く、D1 の runs.end_kind にだけ書く終わり方（flow.json の recordEnds） */
+export const RECORD_ENDS = ["superseded"] as const;
+
 export type RunEnd = DoneOutcome | (typeof DIRECTOR_ENDS)[number];
 
 /** 台帳に持つ人待ちの理由（定義は flow.json の waits） */

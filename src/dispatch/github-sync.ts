@@ -24,6 +24,7 @@ import {
   type ReadyRequest,
   writeResult,
 } from "./core/dispatch.ts";
+import { isThreadPostRequest } from "./core/thread-post.ts";
 import { isUpdateBranchRequest } from "./core/update-branch.ts";
 import { defaultDeps, type Deps, type LabelDirector } from "./deps.ts";
 import { handleEvidenceCheck } from "./evidence.ts";
@@ -37,11 +38,12 @@ import { handleReady } from "./ready.ts";
 import { handleReviewThreads } from "./review-threads.ts";
 import { handleSplit } from "./split-issue.ts";
 import { handleStaleSession } from "./stale-session.ts";
+import { handleThreadPost } from "./thread-post.ts";
 import { handleUpdateBranch } from "./update-branch.ts";
 import { handleWorkingAssignee } from "./working-assignee.ts";
 import { failedCall, recordWrite, type WriteOutcome } from "./write.ts";
 
-/** ラベルの写しでない件（Ready・コメント・土台の取り込み・土台の CI の Issue・親の Issue・分割・ラベルを作る頼み・担当者・証拠の印・承認の要否・マージの決まり・判定の要るスレッド）を受けたら true */
+/** ラベルの写しでない件（Ready・コメント・土台の取り込み・土台の CI の Issue・親の Issue・分割・ラベルを作る頼み・担当者・証拠の印・承認の要否・マージの決まり・判定の要るスレッド・スレッドの判定）を受けたら true */
 async function handleOtherKind(
   message: Message<unknown>,
   env: Env,
@@ -58,7 +60,7 @@ async function handleOtherKind(
   return true;
 }
 
-/** PR を読んで、印・チェック・担当者か、判定の要るスレッドの記録を書く件を受けたら true */
+/** PR を読んで、印・チェック・担当者か、判定の要るスレッドの記録か、スレッドの判定を書く件を受けたら true */
 async function handlePullKind(message: Message<unknown>, env: Env, d: Deps): Promise<boolean> {
   const body = message.body;
   if (isEvidenceCheckRequest(body)) await handleEvidenceCheck(message, body, env, d);
@@ -66,6 +68,7 @@ async function handlePullKind(message: Message<unknown>, env: Env, d: Deps): Pro
   else if (isProtectionsCheckRequest(body)) await handleProtectionsCheck(message, body, env, d);
   else if (isPullAssigneeRequest(body)) await handlePullAssignee(message, body, env, d);
   else if (isReviewThreadsRequest(body)) await handleReviewThreads(message, body, env, d);
+  else if (isThreadPostRequest(body)) await handleThreadPost(message, body, env, d);
   else return false;
   return true;
 }
