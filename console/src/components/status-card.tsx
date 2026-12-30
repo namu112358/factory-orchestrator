@@ -50,7 +50,7 @@ function Freshness({ status }: Readonly<{ status: RepositoryStatus }>) {
     return (
       <p className="text-muted-foreground">
         {paused
-          ? "止めているので、読み取りません。見るには「リポジトリ」の画面で「shadow」か「running」にします。"
+          ? "止めているので、読み取りません。見るには「動かし方と枠」の画面で「shadow」か「running」にします。"
           : "まだ読み取っていません。本体の Worker が毎時読み取ります。"}
       </p>
     );
@@ -60,7 +60,7 @@ function Freshness({ status }: Readonly<{ status: RepositoryStatus }>) {
     <>
       {paused && (
         <p className="text-muted-foreground">
-          止めているので、一覧は止める前のものです。続けるには「リポジトリ」の画面で「running」にします。
+          止めているので、一覧は止める前のものです。続けるには「動かし方と枠」の画面で「running」にします。
         </p>
       )}
       {stale && !paused && (

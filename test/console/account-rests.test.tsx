@@ -1,5 +1,5 @@
 /**
- * 「リポジトリ」の画面の、休みの Claude のアカウント（console/src/components/account-rests.tsx）
+ * 「起動用 API」の画面の、休みの Claude のアカウント（console/src/components/account-rests.tsx）
  */
 import { cleanup, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -48,7 +48,7 @@ describe("休みの Claude のアカウント", () => {
     const ports = [portOf(), portOf({ login: "dev-b", label: "other" })];
     const api = apiAt(until).on(`GET ${PORTS}`, portsAnswer({ ports }));
     api.on(`POST ${RESTS}`, { resumed: true });
-    await openAt("/");
+    await openAt("/ports");
     const group = (await screen.findByText(RESTING)).closest("li");
     expect(group?.textContent).toContain("dev-a");
     expect(group?.textContent).not.toContain("dev-b");
@@ -72,7 +72,7 @@ describe("休みの Claude のアカウント", () => {
     const api = apiAt(0)
       .on(`GET ${RESTS}`, restsAnswer(now + HOUR, now))
       .on(`POST ${RESTS}`, { resumed: true });
-    await openAt("/");
+    await openAt("/ports");
     expect(await screen.findByText(RESTING)).toBeTruthy();
 
     api.on(`GET ${RESTS}`, restsAnswer(now, now));
@@ -85,7 +85,7 @@ describe("休みの Claude のアカウント", () => {
     // 端末の時計は 2 時間進んでいる。サーバーの時刻では、あと 100 ミリ秒で終わる
     const now = Date.now() - 2 * HOUR;
     const api = apiAt(0).on(`GET ${RESTS}`, restsAnswer(now + 100, now));
-    await openAt("/");
+    await openAt("/ports");
     expect(await screen.findByText(RESTING)).toBeTruthy();
     api.on(`GET ${RESTS}`, restsAnswer(now + 100, now + 1100));
     expect(await screen.findByText(TRYING, undefined, { timeout: 5000 })).toBeTruthy();
@@ -113,7 +113,7 @@ describe("休みの Claude のアカウント", () => {
 
   it("再開できなければ、理由を出し、もう一度押せる", async () => {
     apiAt(Date.now() + HOUR).on(`POST ${RESTS}`, { error: "再開できませんでした" }, 502);
-    await openAt("/");
+    await openAt("/ports");
     await userEvent.click(await screen.findByRole("button", { name: "今すぐ再開" }));
     expect(await screen.findByText("再開できませんでした")).toBeTruthy();
     expect((button() as HTMLButtonElement).disabled).toBe(false);
@@ -121,7 +121,7 @@ describe("休みの Claude のアカウント", () => {
 
   it.each(["shadow", "paused"])("%s の間は、休みを出しても、ボタンは出さない", async (mode) => {
     apiAt(Date.now() + HOUR, mode);
-    await openAt("/");
+    await openAt("/ports");
     expect(await screen.findByText(RESTING)).toBeTruthy();
     expect(button()).toBeNull();
   });
@@ -129,13 +129,13 @@ describe("休みの Claude のアカウント", () => {
   it("起動用 API を登録せず、環境の値の口で動く人にも出す", async () => {
     const none = portsAnswer({ ports: [], registered: false });
     apiAt(Date.now() + HOUR).on(`GET ${PORTS}`, none);
-    await openAt("/");
+    await openAt("/ports");
     expect(await screen.findByText(RESTING)).toBeTruthy();
   });
 
   it("休みを読めなくても、起動用 API は今までどおり出す", async () => {
     apiAt(0).on(`GET ${RESTS}`, { error: "今は読めません" }, 503);
-    await openAt("/");
+    await openAt("/ports");
     expect(await screen.findByRole("list", { name: "dev-a の起動用 API" })).toBeTruthy();
     expect(screen.queryByText(RESTING)).toBeNull();
     expect(screen.queryByText(TRYING)).toBeNull();
