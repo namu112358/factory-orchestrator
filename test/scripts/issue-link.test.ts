@@ -39,6 +39,26 @@ describe("結ぶ行を読む", () => {
       );
   });
 
+  it("結ぶ行の中の番号は、区切りや書き方を問わずすべて数える", () => {
+    for (const body of [
+      "Closes #1, closes #2",
+      "Closes #1、Refs #2",
+      "Closes #1 / Closes #2",
+      "Closes #1 #2",
+      "Closes #1 and #2",
+      "Closes #1と#2",
+      "Closes #1\n1. Closes #2",
+      "Closes #1\n**Closes** #2",
+      "Closes #1\n**Refs:** #2",
+      "Closes #1\nCloses Acme/app#2",
+      "Closes #1\nRefs https://github.com/acme/app/issues/2",
+    ])
+      assert.deepEqual(linkedIssues(body, "acme/app"), [1, 2], body);
+    assert.deepEqual(linkedIssues("Closes #1\nRefs other/repo#2", "acme/app"), [1]);
+    assert.deepEqual(linkedIssues("Closes acme/app#1", "acme/app"), [1]);
+    assert.deepEqual(linkedIssues("**Closes** #1", "acme/app"), []);
+  });
+
   it("触れただけの番号・ひな形の説明・囲みの中・番号の無い行は数えない", () => {
     const body =
       "#5 で見つけた。前は Closes #6 だった\n原因: #7\n<!-- Closes #8 -->\n```\nCloses #9\n```\nCloses #\nRefs other/repo#1";
@@ -137,9 +157,11 @@ describe("PR を確かめる", () => {
       "issues/4": { body: "" },
     };
     const wanted = (numbers: string) =>
-      new RegExp(`2 つ以上結ばれています（${numbers}）。.*PR を分けるか.*文の中で触れて`, "u");
+      new RegExp(`2 つ以上結ばれています（${numbers}）。.*PR を分けるか.*文の中で、.*触れて`, "u");
     assert.match(await problemOf("Closes #2\nRefs #3", issues), wanted("#2、#3"));
     assert.match(await problemOf("Closes #2, #4\nRefs #1", issues), wanted("#2、#4"));
+    assert.match(await problemOf("Closes #2, closes #3", issues), wanted("#2、#3"));
+    assert.match(await problemOf("Closes #2\nCloses acme/app#3", issues), wanted("#2、#3"));
   });
 
   it("読み切れない数の番号は、読まずに通さない", async () => {

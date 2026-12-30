@@ -49,15 +49,32 @@ const visibleLines = (text) => {
   });
 };
 
-/** 結ぶ行（`Closes #1`・`Refs #1, #2`）の番号。文の途中で触れただけの番号は数えない */
-export const linkedIssues = (body) => {
-  const numbers = visibleLines(body).flatMap((line) => {
-    const list =
-      /^\s*(?:[-*]\s+)?(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?|refs?):?\s+(#\d+(?:\s*[,、・]\s*#\d+)*)/iu.exec(
-        line,
-      )?.[1];
-    return [...(list ?? "").matchAll(/#(\d+)/gu)].map((m) => Number(m[1]));
-  });
+const LINK_WORD = "(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?|refs?)";
+const LINK_LINE = new RegExp(String.raw`^\s*(?:[-*]\s+)?${LINK_WORD}:?\s+#\d`, "iu");
+/** 結ぶ行には数えないが、結ぶつもりで書いたと読める形（番号の箇条書き・太字）。2 つめの Issue を見落とさないために読む */
+const LINK_LIKE = new RegExp(
+  String.raw`^\s*(?:(?:[-*+]|\d+[.)])\s+)*[*_]*${LINK_WORD}[*_:]*\s+\S`,
+  "iu",
+);
+const FULL_REFERENCE =
+  /(?:https:\/\/github\.com\/)?(?<![\w.-])([\w.-]+\/[\w.-]+)(?:#|\/issues\/)(\d+)/giu;
+
+/** `owner/name#1` と URL を、このリポジトリなら `#1` にし、ほかのリポジトリなら消す */
+const localReferences = (line, repository) =>
+  line.replaceAll(FULL_REFERENCE, (_, name, number) =>
+    name.toLowerCase() === repository.toLowerCase() ? `#${number}` : "",
+  );
+
+/**
+ * 結ぶ行（`Closes #1`・`Refs #1, #2`）の番号。文の途中で触れただけの番号は数えない。
+ * 結ぶ行の中は、区切りを問わずすべて数える（`Closes #1, closes #2` のように、読めない区切りがあると、2 つめを見落とす）
+ */
+export const linkedIssues = (body, repository = "") => {
+  const lines = visibleLines(body).map((line) => localReferences(line, repository));
+  if (!lines.some((line) => LINK_LINE.test(line))) return [];
+  const numbers = lines
+    .filter((line) => LINK_LIKE.test(line))
+    .flatMap((line) => [...line.matchAll(/(?<![\w&/])#(\d+)/gu)].map((m) => Number(m[1])));
   return [...new Set(numbers)];
 };
 
@@ -115,7 +132,7 @@ const linksProblem = (links) => {
   const issues = links.filter(({ issue }) => issue !== null && !issue.pull_request);
   const tasks = issues.filter(({ issue }) => !isEpic(issue));
   if (tasks.length > 1) {
-    return `Epic でない Issue が 2 つ以上結ばれています（${listed(tasks)}）。1 つの PR の目的は 1 つにします。目的ごとに PR を分けるか、この PR で進める 1 つだけを結ぶ行に残し、関係するだけの Issue は文の中で触れてください`;
+    return `Epic でない Issue が 2 つ以上結ばれています（${listed(tasks)}）。1 つの PR の目的は 1 つにします。目的ごとに PR を分けるか、この PR で進める 1 つだけを結ぶ行に残し、関係するだけの Issue は、結ぶ行とは別の行の文の中で、Closes などの言葉を付けずに触れてください`;
   }
   if (tasks.length === 0 && issues.length > 0) {
     return `結んだ Issue が Epic だけです（${listed(issues)}）。この PR で進める子の Issue に、\`Closes #番号\` か \`Refs #番号\` で結んでください（Epic の行は残せます）`;
@@ -132,13 +149,13 @@ const linksProblem = (links) => {
 /** 通れば undefined、通らなければ理由。read は、無ければ null を返す */
 export const linkProblem = async (pull, read) => {
   if (isExempt(pull)) return undefined;
-  const numbers = linkedIssues(pull.body ?? "");
+  const numbers = linkedIssues(pull.body ?? "", pull.base.repo.full_name);
   if (numbers.length === 0) {
     return "PR の本文に、行の頭から書いた Issue に結ぶ行（`Closes #番号` か `Refs #番号`）がありません。この PR で進める Issue を 1 つ、本文の終わりに書いてください";
   }
   // 残りを読まずに通すと、2 つめの Issue を見落とす
   if (numbers.length > MAX_LINKS) {
-    return `結ぶ行の番号が多すぎます（${numbers.length} 個。${MAX_LINKS} 個まで）。この PR で進める Issue だけを残し、ほかは文の中で触れてください`;
+    return `結ぶ行の番号が多すぎます（${numbers.length} 個。${MAX_LINKS} 個まで）。この PR で進める Issue だけを残し、ほかは別の行の文の中で、Closes などの言葉を付けずに触れてください`;
   }
   const links = [];
   for (const number of numbers) links.push({ number, issue: await read(`issues/${number}`) });
