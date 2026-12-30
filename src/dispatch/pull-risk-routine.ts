@@ -2,17 +2,9 @@ import * as v from "valibot";
 
 import { positiveInt, record } from "../flow/core/schema.ts";
 import { namingOf } from "../repository/naming.ts";
-import { type AskHandler, takeRead } from "./ask-store.ts";
-import {
-  CHARS_SPENT,
-  MAX_READ_CHARS,
-  MAX_READS,
-  readPathOf,
-  readProblem,
-  riskGuide,
-  routineAnswer,
-  withOwners,
-} from "./core/pull-risk.ts";
+import { readForRoutine } from "./ask-file.ts";
+import type { AskHandler } from "./ask-store.ts";
+import { riskGuide, routineAnswer, withOwners } from "./core/pull-risk.ts";
 import { riskReader } from "./pull-risk-read.ts";
 import { noteRisk } from "./pull-risk-store.ts";
 import { readPull, targetOf } from "./pull-risk-target.ts";
@@ -43,20 +35,8 @@ export const riskAsk: AskHandler = {
       context: { pr, sha, baseSha: target.pull.baseSha, owned },
     };
   },
-  file: async ({ env, d }, ask, given) => {
-    const path = readPathOf({ path: given });
-    if (path === null) return { problem: "パスの形が合わない" };
-    const once = { column: "reads", amount: 1, limit: MAX_READS } as const;
-    if (!(await takeRead(env, ask.id, once))) return { problem: "読める回数を使い切った" };
-    const reader = await riskReader(env, d, 1);
-    const { baseSha } = v.parse(claimedShape, ask.context);
-    const content = await reader.file(path, baseSha).catch(() => undefined);
-    const problem = readProblem(content, { reads: ask.reads, chars: ask.readChars });
-    if (problem !== null) return { problem };
-    const text = content ?? "";
-    const taken = { column: "read_chars", amount: text.length, limit: MAX_READ_CHARS } as const;
-    return (await takeRead(env, ask.id, taken)) ? { content: text } : { problem: CHARS_SPENT };
-  },
+  file: (at, ask, given) =>
+    readForRoutine(at, ask, { given, ref: v.parse(claimedShape, ask.context).baseSha }),
   answer: async ({ env, d }, ask, given) => {
     const verdict = routineAnswer(given);
     if (verdict === null) return false;

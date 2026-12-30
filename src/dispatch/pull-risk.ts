@@ -4,19 +4,12 @@
  */
 import type { PullRiskRequest } from "../github/core/pull-risk-request.ts";
 import { namingOf } from "../repository/naming.ts";
-import { Unanswered } from "./app-github.ts";
 import { askByRoutine, askRoutines } from "./ask-routine.ts";
-import { claudeErrorOf } from "./claude.ts";
-import { claudeFailure, ISSUE_LABEL_MAX_ATTEMPTS, labelRetryDelay } from "./core/issue-label.ts";
+import { ISSUE_LABEL_MAX_ATTEMPTS } from "./core/issue-label.ts";
 import type { RoutinePort } from "./core/port-shapes.ts";
-import {
-  isSettled,
-  keptVerdict,
-  type RiskRunResult,
-  type TargetPull,
-  type Verdict,
-} from "./core/pull-risk.ts";
+import { isSettled, keptVerdict, type TargetPull, type Verdict } from "./core/pull-risk.ts";
 import type { Deps } from "./deps.ts";
+import { judgeFailureOf } from "./judge-failure.ts";
 import { accountOf } from "./label-ask.ts";
 import { type ClaudeRun, judgeByClaude } from "./pull-risk-claude.ts";
 import { riskReader } from "./pull-risk-read.ts";
@@ -87,39 +80,12 @@ async function judgePull(env: Env, d: Deps, at: RiskAt, attempts: number): Promi
   return null;
 }
 
-type Failure = { result: RiskRunResult; httpStatus: number | null; delaySeconds: number };
-
-function failureOf(error: unknown, attempts: number): Failure {
-  if (error instanceof Unanswered) {
-    const { verdict } = error;
-    return verdict.kind === "retry"
-      ? { result: "retry", httpStatus: null, delaySeconds: verdict.delaySeconds }
-      : { result: "gave-up", httpStatus: null, delaySeconds: 0 };
-  }
-  const failure = claudeErrorOf(error);
-  return {
-    result: claudeFailure(failure) as RiskRunResult,
-    httpStatus: failure.status,
-    delaySeconds: labelRetryDelay(attempts, failure.retryAfter),
-  };
-}
-
-/** D1 に書けないなど、GitHub とも Claude とも関わらない失敗は、受け直す */
-function safeFailureOf(error: unknown, attempts: number): Failure {
-  try {
-    return failureOf(error, attempts);
-  } catch (error_) {
-    console.error("PR の危なさを判定できませんでした", error_);
-    return { result: "retry", httpStatus: null, delaySeconds: labelRetryDelay(attempts) };
-  }
-}
-
 /** 失敗を残し、受け直すなら、その秒数を返す */
 async function noteFailure(
   error: unknown,
   { env, d, at, attempts }: { env: Env; d: Deps; at: RiskAt; attempts: number },
 ): Promise<number | null> {
-  const { result, httpStatus, delaySeconds } = safeFailureOf(error, attempts);
+  const { result, httpStatus, delaySeconds } = judgeFailureOf(error, attempts);
   const again = result === "retry" && attempts < ISSUE_LABEL_MAX_ATTEMPTS;
   const last = result === "retry" && !again ? "gave-up" : result;
   // 誤りの文は、問いの中身を含みうるので出さない

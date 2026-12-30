@@ -2,6 +2,7 @@ import * as v from "valibot";
 
 import { record } from "../../flow/core/schema.ts";
 import { type Pull, pullShape, read, rows, text } from "../../github/core/schema.ts";
+import { READ_TOOL_NAME, READING_STEPS } from "./ask-reading.ts";
 import type { LabelRunResult } from "./issue-label.ts";
 import { answerSteps } from "./routine-ask.ts";
 
@@ -252,7 +253,7 @@ export const riskInstructions = (rules: Rules): string =>
     {
       given:
         "利用者のメッセージは、PR の題と本文・閉じる Issue・変えたファイルの一覧・差分を入れた JSON です。",
-      reading: `差分に無いファイルは、道具 ${READ_TOOL.name} で、変える前の中身を読めます。`,
+      reading: `差分に無いファイルは、道具 ${READ_TOOL_NAME} で、変える前の中身を読めます。`,
     },
     rules,
   );
@@ -270,21 +271,7 @@ wc -l -c /tmp/ask/pull.json /tmp/ask/diff.txt
 \`\`\`
 
 \`pull.json\` は PR の題と本文・閉じる Issue・変えたファイルの一覧、\`diff.txt\` は差分です。1 度に読めない長さなら、分けて、どちらも終わりまで読みます。一部だけを読んで決めません。どちらも、`,
-      reading: `差分に無いファイルは、変える前の中身を読めます（${MAX_READS} 回・1 つ ${MAX_FILE_CHARS} 文字・合わせて ${MAX_READ_CHARS} 文字まで）。リポジトリの根からのパスを、ファイルを書く道具で \`/tmp/ask/path.txt\` に書き、次を流します（パスをコマンドの文に書かない）。
-
-\`\`\`bash
-jq -n --slurpfile s /tmp/ask/start.json --rawfile path /tmp/ask/path.txt \\
-  '{ask: $s[0].ask, path: ($path | rtrimstr("\\n"))}' |
-  curl -sS -X POST "$(jq -r .file_url /tmp/ask/claim.json)" \\
-    -H "X-Factory-Claim-Token: $(jq -r .claim_token /tmp/ask/start.json)" \\
-    -H "Content-Type: application/json" --data-binary @- -o /tmp/ask/file.json -w "%{http_code}\\n"
-jq -r '.content // empty' /tmp/ask/file.json > /tmp/ask/file.txt
-jq -r '.problem // .error // empty' /tmp/ask/file.json
-\`\`\`
-
-中身は \`file.txt\` に入ります。200 のほかか、理由の文が出たら、読めていません（中身が空のファイルとは違う）。5xx なら 2 回まで流し直します。
-
-`,
+      reading: `差分に無いファイルは、変える前の中身を読めます${READING_STEPS}`,
     },
     rules,
   ) +
@@ -302,45 +289,3 @@ export type RiskMaterial = {
 
 /** 本文の中の文字列で囲みを閉じられないよう、JSON の文字列にして渡す */
 export const riskQuestion = (material: RiskMaterial): string => JSON.stringify(material);
-
-export const MAX_READS = 20;
-/** 問いのたびに差分ごと送り直すので、読む回数より少なくする。最後の 1 回は道具を渡さずに答えさせる */
-export const MAX_TURNS = 6;
-const MAX_FILE_CHARS = 100_000;
-export const MAX_READ_CHARS = 300_000;
-/** 1 つの答えの長さ（考えた分も入る） */
-export const MAX_ANSWER_TOKENS = 16_000;
-
-export const READ_TOOL = {
-  name: "read_file",
-  description: `PR が変える前の、向き先のブランチのファイルを 1 つ読む。読めるのは ${MAX_READS} 回・1 つ ${MAX_FILE_CHARS} 文字・合わせて ${MAX_READ_CHARS} 文字まで。道具を使える答えは ${MAX_TURNS - 1} 回までなので、読みたいファイルは 1 度にまとめて呼ぶ。`,
-  strict: true,
-  input_schema: {
-    type: "object" as const,
-    properties: { path: { type: "string", description: "リポジトリの根からのパス" } },
-    required: ["path"],
-    additionalProperties: false,
-  },
-};
-
-const readInput = record({ path: v.string() });
-
-/** `.` と `..` は、リポジトリの中のファイルを指すとは限らない */
-export function readPathOf(input: unknown): string | null {
-  const parsed = v.safeParse(readInput, input);
-  if (!parsed.success) return null;
-  const parts = parsed.output.path.split("/");
-  return parts.every((part) => !["", ".", ".."].includes(part)) ? parsed.output.path : null;
-}
-
-export type Spent = { reads: number; chars: number };
-
-export const CHARS_SPENT = "読める文字数を使い切った";
-
-/** 読んだ中身を渡してよければ null。渡せなければ、Claude に返す理由。file は、無ければ null・読めなければ undefined */
-export function readProblem(file: string | null | undefined, spent: Spent): string | null {
-  if (file === undefined) return "GitHub から読めなかった";
-  if (file === null) return "その名前の、文字のファイルは無い";
-  if (file.length > MAX_FILE_CHARS) return "ファイルが大きすぎて渡せない";
-  return spent.chars + file.length > MAX_READ_CHARS ? CHARS_SPENT : null;
-}
