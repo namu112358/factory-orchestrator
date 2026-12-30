@@ -116,6 +116,8 @@ const HEREDOC = /(?<!<)<<(?!<)-?\s*["'\\]?(?<tag>[\w-]+)/u;
 
 /** 引用の外と、"…" の中の 1 語ずつの読み方。mark は、中と外を分ける印 */
 const PLAIN = /\\[^]|'[^']*'|(?<comment>(?<![^\s;&|(])#[^\n]*)|(?<mark>\$?\(|[)"`])|[^]/uy;
+/** `…` の中の注釈は、行の終わりでなくても、閉じる ` で終わる */
+const TICKED = /\\[^]|'[^']*'|(?<comment>(?<![^\s;&|(`])#[^\n`]*)|(?<mark>\$?\(|[)"`])|[^]/uy;
 const QUOTED = /\\[^]|(?<mark>\$\(|["`])|[^]/uy;
 const CLOSERS = new Map([
   ["(", ")"],
@@ -124,8 +126,14 @@ const CLOSERS = new Map([
   ["`", "`"],
 ]);
 
+/** @param {string[]} open 開いているものを閉じる印 */
+function readerOf(open) {
+  if (open.at(-1) === '"') return QUOTED;
+  return open.includes("`") ? TICKED : PLAIN;
+}
+
 /**
- * @param {string[]} open 開いているものを閉じる印
+ * @param {string[]} open
  * @param {string} mark
  */
 function track(open, mark) {
@@ -143,7 +151,7 @@ function withoutComments(text) {
   const open = [];
   let kept = "";
   for (let at = 0; at < text.length; ) {
-    const reader = open.at(-1) === '"' ? QUOTED : PLAIN;
+    const reader = readerOf(open);
     reader.lastIndex = at;
     const { 0: token, groups } = /** @type {RegExpExecArray} */ (reader.exec(text));
     at += token.length;

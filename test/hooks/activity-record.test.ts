@@ -162,6 +162,14 @@ describe("コマンドの種類の見分け（commandWord）", () => {
     assert.equal(commandWord("x=$(ls # don't\n)\npnpm test"), "test");
   });
 
+  it("`…` の中の注釈は、閉じる ` で終わる", () => {
+    assert.equal(commandWord("echo `date # x` && pnpm test"), "test");
+    assert.equal(commandWord('echo "`date # x`" && pnpm test'), "test");
+    assert.equal(commandWord("echo `# don't` && pnpm test"), "test");
+    assert.equal(commandWord("V=`git rev-parse HEAD # head`; pnpm test"), "test");
+    assert.equal(commandWord("ls # `x` don't\npnpm test"), "test");
+  });
+
   it("注釈でない # の後は数える", () => {
     assert.equal(commandWord("echo a#b ${#x} $# && pnpm test"), "test");
     assert.equal(commandWord("echo 'a # b' && pnpm test"), "test");
