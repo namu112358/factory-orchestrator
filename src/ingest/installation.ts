@@ -112,6 +112,21 @@ async function record(
   }
 }
 
+/** 台帳に足すもの・止めるものと、よそのアカウントなので止めないもの。Worker のアカウントを読めなければ null */
+async function splitChange(
+  env: InstallationEnv,
+  change: InstallationChange,
+  fetcher: typeof fetch,
+): Promise<{ adding: string[]; removing: string[]; foreign: ReadonlySet<string> } | null> {
+  // 足すものが無ければ、足す先のアカウントは要らない（外すものは foreignAmong が確かめる）
+  const account = change.add.length === 0 ? "" : await accountOf(env, fetcher);
+  if (account === null) return null;
+  const foreign = await foreignAmong(env, change.remove, fetcher);
+  if (foreign === null) return null;
+  const removing = change.remove.filter((repository) => !foreign.has(repository));
+  return { adding: toAdd(change, env, account), removing, foreign };
+}
+
 /**
  * App のインストールの出来事で、台帳にリポジトリを足す・止める。Worker の App（GITHUB_APP_ID）の出来事だけを受ける
  * （App を使っていない配りは、台帳を人が書く）。Worker のアカウントを読めない・台帳に書けなければ、何も書かずに失敗を返す
@@ -129,15 +144,12 @@ export async function handleInstallation(
     console.warn("この Worker の App でないインストールの出来事です", delivery);
     return json({ stored: false, ignored: "other-app" });
   }
-  // 足すものが無ければ、足す先のアカウントは要らない（外すものは foreignAmong が確かめる）
-  const account = change.add.length === 0 ? "" : await accountOf(env, fetcher);
-  const foreign = account === null ? null : await foreignAmong(env, change.remove, fetcher);
-  if (account === null || foreign === null) {
+  const split = await splitChange(env, change, fetcher);
+  if (split === null) {
     console.error("Worker のアカウントを読めないので、台帳を書けません", delivery);
     return json({ error: "App の持ち主を読めませんでした" }, 503);
   }
-  const removing = change.remove.filter((repository) => !foreign.has(repository));
-  if (foreign.size > 0)
-    console.warn("よそのアカウントのリポジトリは、台帳で止めません", delivery, [...foreign]);
-  return record(env, change, { adding: toAdd(change, env, account), removing, delivery });
+  if (split.foreign.size > 0)
+    console.warn("よそのアカウントのリポジトリは、台帳で止めません", delivery, [...split.foreign]);
+  return record(env, change, { ...split, delivery });
 }

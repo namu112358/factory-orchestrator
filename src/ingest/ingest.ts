@@ -165,6 +165,17 @@ async function admit(
   return rejected ?? scopeOfEvent(env, got.delivery, got.payload);
 }
 
+/** 署名が合わなければ、その答え。合えば null */
+async function rejectUnsigned(
+  env: Env,
+  raw: ArrayBuffer,
+  signature: string | null,
+): Promise<Response | null> {
+  if (await verifyGithubSignature(env.GITHUB_WEBHOOK_SECRET, raw, signature)) return null;
+  if (!env.GITHUB_WEBHOOK_SECRET) return unauthorized("not-configured");
+  return unauthorized(signature === null ? "no-signature" : "bad-signature");
+}
+
 /** 署名・ヘッダ・本文を確かめ、出来事のリポジトリの環境変数を決める。受けないときは、その答え */
 async function openEvent(
   request: Request,
@@ -172,11 +183,8 @@ async function openEvent(
   fetcher: typeof fetch,
 ): Promise<OpenedEvent | Response> {
   const raw = await request.arrayBuffer();
-  const signature = request.headers.get("x-hub-signature-256");
-  if (!(await verifyGithubSignature(env.GITHUB_WEBHOOK_SECRET, raw, signature))) {
-    if (!env.GITHUB_WEBHOOK_SECRET) return unauthorized("not-configured");
-    return unauthorized(signature === null ? "no-signature" : "bad-signature");
-  }
+  const unsigned = await rejectUnsigned(env, raw, request.headers.get("x-hub-signature-256"));
+  if (unsigned !== null) return unsigned;
   const delivery = request.headers.get("x-github-delivery");
   const event = request.headers.get("x-github-event");
   if (!delivery || !event)
