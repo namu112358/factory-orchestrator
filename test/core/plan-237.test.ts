@@ -1,7 +1,7 @@
 /**
  * 土台と衝突した AI が作った PR。
  * - 今の姿に、PR が土台と衝突しているか（`mergeable`・`mergeable_state`）を足す。計算中（null・unknown）は衝突していないものとする
- * - AI が作った PR が衝突していたら直しの回を起動する。直しの上限・同じ頭に 2 度頼まないは、今の直しの決まりのまま
+ * - AI が作った PR が衝突していたら直しの回を起動する。同じ頭に 2 度頼まないは、今の直しの決まりのまま（回数の数え方は plan-1835.test.ts）
  * - 人が進めている PR では起動しない
  * - 衝突を読むのは、衝突が決め手になりうるとき（チェックが通った・CI のチェックが無い開いた PR）だけ
  */
@@ -175,7 +175,7 @@ describe("AI が作った PR が土台と衝突した", () => {
     assert.deepEqual(fires(later), []);
   });
 
-  it("直しの上限（今の直しの決まりと同じ）を超え、見直しも済んでいたら、人待ち（直しの上限・state:needs-help）", () => {
+  it("直しの上限（今の直しの決まりと同じ）を超え、見直しも済んでいて、変更も求められていたら、人待ち（直しの上限・state:needs-help）", () => {
     const fixes = Array.from({ length: MAX_FIXES }, (_, k) =>
       run({
         run: k + 2,
@@ -200,7 +200,8 @@ describe("AI が作った PR が土台と衝突した", () => {
       end: "fixed",
       endedAt: T0 + 2 * HOUR + 1,
     });
-    const p = plan(ledger(...fixes, reassessed), observed({ pull: pull({ conflict: true }) }), NOW);
+    const rejected = { conflict: true, changesRequestedAt: T0 + 2 * HOUR };
+    const p = plan(ledger(...fixes, reassessed), observed({ pull: pull(rejected) }), NOW);
     assert.equal(p.phase, "human-wait");
     assert.equal(p.wait, "fix-limit");
     assert.deepEqual(fires(p), []);
