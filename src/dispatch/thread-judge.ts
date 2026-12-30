@@ -1,6 +1,6 @@
 /**
  * 対象のスレッドを、PR ごとにまとめて第三者役の AI に判定させ、D1 に残す受け手（docs/design/worker.md の「レビューのスレッドの判定」）。
- * GitHub には何も書かない
+ * GitHub に書くのは thread-post.ts
  */
 import { judgesReviewThreads } from "../repository/repository.ts";
 import { askByRoutine, askRoutines } from "./ask-routine.ts";

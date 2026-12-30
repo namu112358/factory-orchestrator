@@ -7,7 +7,7 @@ import {
 import { ENV_NAMES } from "../repository/core/env-names.ts";
 import { sha256 } from "./claim-store.ts";
 import { secretValues } from "./core/kept-text.ts";
-import type { ReviewThread, ThreadsPage } from "./core/review-threads.ts";
+import { lastReplyOf, type ReviewThread, type ThreadsPage } from "./core/review-threads.ts";
 import {
   type Answered,
   codeAround,
@@ -21,10 +21,11 @@ import {
   settled,
   threadInstructions,
 } from "./core/thread-judge.ts";
+import { type ThreadPostRequest, threadPostOf } from "./core/thread-post.ts";
 import type { Deps } from "./deps.ts";
 import type { GithubAsk } from "./github-ask.ts";
 import { diffOf, issuesOf, MAX_ISSUES } from "./pull-risk-read.ts";
-import { readThreads } from "./review-threads-read.ts";
+import { readThreads, writersOf } from "./review-threads-read.ts";
 import {
   type JudgedBy,
   noteJudgments,
@@ -40,7 +41,7 @@ export type JudgeRun = { env: Env; d: Deps; ask: GithubAsk; pr: number; batch: s
 export type OpenBatch = { page: ThreadsPage; sha: string; threads: ReviewThread[] };
 
 /** 判定し直すスレッドを探す頼み。積めなくても、found のものは PR の次のきっかけで拾う */
-async function searchAgain({ env, pr }: JudgeRun): Promise<void> {
+export async function searchAgain({ env, pr }: Pick<JudgeRun, "env" | "pr">): Promise<void> {
   const body: ReviewThreadsRequest = { kind: "review-threads", pr };
   try {
     await env.GITHUB_SYNC_QUEUE.sendBatch([{ body, delaySeconds: REVIEW_THREADS_DELAY_SECONDS }]);
@@ -57,15 +58,20 @@ async function release(run: JudgeRun, released: Released): Promise<void> {
   await searchAgain(run);
 }
 
-/** まだ判定していないスレッドの今の姿。頭の commit が替わったか、PR が閉じたか、どれも片付いていれば null（探し直しに回す） */
+/**
+ * まだ判定していないスレッドの今の姿。頭の commit が替わったか、PR が閉じたか、どれも片付いていれば null（探し直しに回す）。
+ * 対象にした後に返信が増えたスレッドも外す。その返信の分が別の対象になるので、ここで判定すると、同じやり取りを 2 度判定する
+ */
 export async function openBatch(run: JudgeRun): Promise<OpenBatch | null> {
   const { sha, threads: asked } = await openThreads(run.env, run.batch);
-  if (asked.length === 0) return null;
+  if (asked.size === 0) return null;
   const page = await readThreads(run.env, run.pr, run.ask);
   const same = page.judged && page.headSha === sha;
-  const threads = same ? page.threads.filter((t) => asked.includes(t.id)) : [];
+  const open = same ? page.threads.filter((t) => asked.has(t.id)) : [];
+  const writers = await writersOf(run.env, open);
+  const threads = open.filter((t) => lastReplyOf(t, writers) === asked.get(t.id));
   const here = new Set(threads.map((t) => t.id));
-  await release(run, { found: [], moved: asked.filter((id) => !here.has(id)) });
+  await release(run, { found: [], moved: [...asked.keys()].filter((id) => !here.has(id)) });
   return threads.length === 0 ? null : { page, sha, threads };
 }
 
@@ -146,6 +152,19 @@ function splitSeen(page: ThreadsPage, { sha, seen }: Reply) {
   return { used, released };
 }
 
+/** 判定を D1 に残し終えるまで待たせる */
+const POST_DELAY_SECONDS = 30;
+
+/**
+ * 判定をスレッドに書く頼み。書く文は秘密らしい名前を含みうるので、D1 に置かず、頼みに載せる。判定を残す前に積み、積めなければ投げる
+ * （残した後では、積み損ねた文を作り直せない）。残せなかった判定の頼みは、印が合わないので、受け手が捨てる
+ */
+async function askPosts(env: Env, posts: readonly ThreadPostRequest[]): Promise<void> {
+  // まとめて送ると、1 度に送れる大きさを超えることがある
+  for (const post of posts)
+    await env.GITHUB_SYNC_QUEUE.send(post, { delaySeconds: POST_DELAY_SECONDS });
+}
+
 /** 答えを受けて残す。待つ間に頭の commit か返信が替わったスレッドの答えは使わず、判定し直しに回す */
 export async function keepAnswers(run: JudgeRun, reply: Reply, judgedBy: JudgedBy): Promise<void> {
   const { env, d, batch, pr } = run;
@@ -154,7 +173,9 @@ export async function keepAnswers(run: JudgeRun, reply: Reply, judgedBy: JudgedB
   await release(run, released);
   const answered = used.flatMap(({ seen, thread }) => {
     const answer = reply.answers.get(thread.id);
-    return answer === undefined ? [] : [{ thread, settled: settled(answer, seen.whole) }];
+    if (answer === undefined) return [];
+    const postId = crypto.randomUUID();
+    return [{ thread, seen, postId, settled: settled(answer, seen.whole) }];
   });
   const files = await filesToKeep(
     run,
@@ -162,6 +183,10 @@ export async function keepAnswers(run: JudgeRun, reply: Reply, judgedBy: JudgedB
     answered.map(({ thread }) => thread),
   );
   const secrets = secretValues(env as unknown as Record<string, unknown>, SECRETS);
+  await askPosts(
+    env,
+    answered.map((one) => threadPostOf({ pr, sha: reply.sha, ...one }, secrets)),
+  );
   const now = d.now();
   await noteJudgments(
     env,
