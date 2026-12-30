@@ -4,12 +4,15 @@ import {
   claimedRuns,
   type EventRow,
   eventsOfPull,
+  reviewsOf,
   runSpans,
+  type TraceRun,
 } from "./core/trace-agents.ts";
 import type { MadeRow, WorkRow } from "./core/trace-share.ts";
+import type { ReviewRow } from "./core/trace-subagents.ts";
 import type { TraceSpan } from "./core/trace.ts";
 import type { PortsEnv } from "./ports-api.ts";
-import { spellings } from "./spellings.ts";
+import { rowsOf, spellings } from "./spellings.ts";
 
 type Of = { repository: string; pr: number };
 
@@ -99,26 +102,36 @@ const readBySession = async <T>(env: PortsEnv, table: string, sessions: string[]
   return results;
 };
 
-async function attendedSpans(env: PortsEnv, of: Of): Promise<TraceSpan[]> {
+async function readReviews(env: PortsEnv, { repository, pr }: Of): Promise<ReviewRow[]> {
+  const sql = `${rowsOf("local_findings", "t.verdict, t.at")} AND t.kind = 'review'`;
+  const { results } = await env.DB.prepare(sql).bind(repository, pr).all<ReviewRow>();
+  return results;
+}
+
+/** all は、PR で分ける前の出来事（API の呼び出しだけは、読むときに分けてある） */
+type Found = { runs: TraceRun[]; events: EventRow[]; all: EventRow[] };
+
+async function readAttended(env: PortsEnv, of: Of): Promise<Found> {
   const sessions = await readSessions(env, of);
-  if (sessions.length === 0) return [];
-  const [events, works, pulls] = await Promise.all([
+  if (sessions.length === 0) return { runs: [], events: [], all: [] };
+  const [all, works, pulls] = await Promise.all([
     readAttendedEvents(env, sessions, of),
     readBySession<WorkRow>(env, "session_works", sessions),
     readBySession<MadeRow>(env, "session_pulls", sessions),
   ]);
-  return runSpans(sessions.map(attendedRun), eventsOfPull(events, { works, pulls }, of));
+  return { runs: sessions.map(attendedRun), events: eventsOfPull(all, { works, pulls }, of), all };
 }
 
-async function claimedSpans(
+async function readClaimed(
   env: PortsEnv,
   asked: { repository: string; issue: number | null; until: number },
-): Promise<TraceSpan[]> {
+): Promise<Found> {
   const { repository, issue, until } = asked;
-  if (issue === null) return [];
+  if (issue === null) return { runs: [], events: [], all: [] };
   const runs = claimedRuns(await readClaims(env, { repository, issue, until }));
   const sessions = runs.flatMap((run) => (run.session_id === null ? [] : [run.session_id]));
-  return runSpans(runs, sessions.length === 0 ? [] : await readClaimedEvents(env, sessions));
+  const all = sessions.length === 0 ? [] : await readClaimedEvents(env, sessions);
+  return { runs, events: all, all };
 }
 
 /** 自動の回と、人と進めた分の両方がある PR では、両方を返す */
@@ -127,9 +140,11 @@ export async function readRunSpans(
   of: Of,
   { issue, until }: { issue: number | null; until: number },
 ): Promise<TraceSpan[]> {
-  const found = await Promise.all([
-    claimedSpans(env, { repository: of.repository, issue, until }),
-    attendedSpans(env, of),
+  const [claimed, attended, records] = await Promise.all([
+    readClaimed(env, { repository: of.repository, issue, until }),
+    readAttended(env, of),
+    readReviews(env, of),
   ]);
-  return found.flat();
+  const reviews = reviewsOf([...claimed.all, ...attended.all], records);
+  return [claimed, attended].flatMap(({ runs, events }) => runSpans(runs, events, reviews));
 }

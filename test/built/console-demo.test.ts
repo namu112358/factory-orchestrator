@@ -93,6 +93,30 @@ describe("見本の管理画面", () => {
     }
   });
 
+  it("PR のトレースに、差し戻したレビューと、その後に合格したレビューがある", async () => {
+    const answer = await ask("/api/accounts/acme/trace?repository=acme/app&pr=30");
+    assert.equal(answer.status, 200);
+    const { spans, cost_usd } = (await answer.json()) as {
+      cost_usd: number;
+      spans: { kind: string; role?: string; result: string | null }[];
+    };
+    const agents = spans.filter((span) => span.kind === "agent");
+    assert.deepEqual(
+      agents.map(({ role, result }) => [role, result]),
+      [
+        ["main", null],
+        ["review", "rejected"],
+        ["review", "success"],
+        ["unknown", null],
+      ],
+    );
+    assert.ok(Math.abs(cost_usd - 2.2) < 1e-9);
+    const kinds = new Set(spans.map((span) => span.kind));
+    for (const kind of ["run", "ai_call", "tool", "local_check", "push", "check"]) {
+      assert.ok(kinds.has(kind), kind);
+    }
+  });
+
   it("もう 1 つの App でログインすると、前のアカウントを残したまま、足したアカウントで開く", async () => {
     const signedIn = cookie;
     const start = await ask("/auth/login?account=demo-second");
