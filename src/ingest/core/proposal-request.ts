@@ -29,6 +29,6 @@ export function proposalCheckRequestOf(
   { marked, action, issue, commentId }: ProposalChange,
   writer: boolean | null,
 ): ProposalCheckRequest | null {
-  if (!marked || (writer !== null && action !== "edited")) return null;
-  return { kind: "proposal-check", issue, comment: commentId };
+  const unsure = writer === null || action === "edited";
+  return marked && unsure ? { kind: "proposal-check", issue, comment: commentId } : null;
 }
