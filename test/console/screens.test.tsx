@@ -664,6 +664,8 @@ describe("リポジトリ", () => {
     expect(await screen.findByText("running")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "running" })).toBeNull();
     expect(screen.queryByRole("link", { name: "GitHub App" })).toBeNull();
+    await userEvent.click(screen.getByRole("link", { name: /^起動用 API/u }));
+    expect(await screen.findByText("全員で 1 件")).toBeTruthy();
   });
 
   it("起動用 API が足りない・鍵がまだ無いことを出す。鍵が無い間は、登録のボタンを出さない", async () => {
