@@ -86,7 +86,7 @@ export function placeGit(dir: string): string {
 export function clearPlaced(dir: string, base: string): void {
   const repo = join(dir, "repo");
   // 作業フォルダをリンクに替えた回では、先を消さない
-  if (realpathSync(repo) !== repo) return;
+  if (!existsSync(repo) || realpathSync(repo) !== repo) return;
   rmSync(join(repo, "node_modules"), { recursive: true, force: true });
   if (!existsSync(join(base, MCP))) rmSync(join(repo, MCP), { recursive: true, force: true });
 }

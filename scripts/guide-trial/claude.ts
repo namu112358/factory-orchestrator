@@ -103,13 +103,23 @@ export function stoppedBy({ stdout, killed }: Failure): Stopped | null {
   }
 }
 
+/** 使った額（$）。答えを読めなければ、0 と混ぜずに null */
+function knownCost(stdout = ""): number | null {
+  try {
+    const cost = (JSON.parse(stdout) as Record<string, unknown>)["total_cost_usd"];
+    return typeof cost === "number" ? cost : null;
+  } catch {
+    return null;
+  }
+}
+
 const execFileAsync = promisify(execFile);
 
 /** dir は、place.ts の部品と settings.json を置いた回のフォルダ */
 export async function askClaude(
   dir: string,
   ask: Ask,
-): Promise<{ answer: Answer; stopped: Stopped | null }> {
+): Promise<{ answer: Answer; stopped: Stopped | null; cost: number | null }> {
   const started = execFileAsync("claude", claudeArgs(dir, ask), {
     cwd: join(dir, "repo"),
     env: { ...childEnv(process.env, join(dir, "bin")), ...ask.env },
@@ -120,13 +130,14 @@ export async function askClaude(
   try {
     const { stdout } = await started;
     writeFileSync(join(dir, "answer.json"), stdout);
-    return { answer: answerOf(stdout), stopped: stoppedBy({ stdout }) };
+    return { answer: answerOf(stdout), stopped: stoppedBy({ stdout }), cost: knownCost(stdout) };
   } catch (error) {
     const failure = error as Failure;
     writeFileSync(join(dir, "answer.json"), failure.stdout ?? "");
     return {
       answer: failedAnswer(failure, String(error), ask.timeoutMs),
       stopped: stoppedBy(failure),
+      cost: knownCost(failure.stdout),
     };
   }
 }

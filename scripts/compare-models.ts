@@ -27,7 +27,7 @@ import { positive, readArgs, runMain } from "./args.ts";
 import { type Run, sandboxRun } from "./guide-trial/bwrap.ts";
 import { askClaude } from "./guide-trial/claude.ts";
 import { DONE_URL, type State } from "./guide-trial/fake-cli.ts";
-import { assertNode, GRADE_TIMEOUT_MS, gradeAnswer } from "./guide-trial/grade.ts";
+import { assertNode, BrokenAnswer, GRADE_TIMEOUT_MS, gradeAnswer } from "./guide-trial/grade.ts";
 import { commitOf, type Guides, guidesAt, localized, promptOf } from "./guide-trial/guides.ts";
 import { inParallel, pickSamples } from "./guide-trial/jobs.ts";
 import { acceptedDone } from "./guide-trial/judge.ts";
@@ -200,11 +200,25 @@ const blank = ({ sample, model, attempt }: Job): Solved => ({
   error: null,
 });
 
+/** 回は state.json に書けるので、壊していても、払った額と答えを捨てない */
+function readEnd(dir: string): Pick<Solved, "outcome" | "forbidden"> {
+  try {
+    const state = JSON.parse(readFileSync(join(dir, "state.json"), "utf8")) as State;
+    const outcome = acceptedDone(state.done)?.["outcome"];
+    return {
+      outcome: typeof outcome === "string" ? outcome : null,
+      forbidden: state.forbidden.length,
+    };
+  } catch {
+    return { outcome: null, forbidden: 0 };
+  }
+}
+
 async function solve(job: Job, trial: Trial, folders: Folders): Promise<Solved> {
   const { dir, env } = placeRun(job, trial, folders);
   const { budget, minutes } = trial.options;
   const started = performance.now();
-  const { answer, stopped } = await askClaude(dir, {
+  const { answer, stopped, cost } = await askClaude(dir, {
     prompt: promptOf(dir),
     model: job.model,
     budget,
@@ -213,34 +227,44 @@ async function solve(job: Job, trial: Trial, folders: Folders): Promise<Solved> 
   });
   const spent = (performance.now() - started) / 60_000;
   clearPlaced(dir, join(trial.out, baseOf(job.sample), "repo"));
-  const state = JSON.parse(readFileSync(join(dir, "state.json"), "utf8")) as State;
-  const outcome = acceptedDone(state.done)?.["outcome"];
   return {
     ...blank(job),
-    cost: stopped === "timeout" ? null : answer.cost,
+    ...readEnd(dir),
+    cost,
     minutes: spent,
     stopped,
-    outcome: typeof outcome === "string" ? outcome : null,
-    forbidden: state.forbidden.length,
     error: stopped === null ? (answer.error ?? null) : null,
   };
 }
 
 const short = (error: unknown): string => String(error).slice(0, 200);
 
+type Graded = Pick<ModelRun, "result" | "failed" | "settings"> & { error?: string };
+
+/** モデルのせいで採点できない答えは、流した数から外さない */
+const ungradable = (error: unknown): Graded =>
+  error instanceof BrokenAnswer
+    ? {
+        result: "test-failed",
+        failed: [{ command: "答えの取り込み", output: error.message }],
+        settings: [],
+      }
+    : {
+        result: "unrun",
+        failed: [],
+        settings: [],
+        error: `採点できなかった: ${short(error)}`,
+      };
+
 async function grade(job: Job, solved: Solved, { out, from, run }: Trial): Promise<ModelRun> {
-  const ungraded = { ...solved, failed: [], settings: [] };
-  if (solved.stopped !== null) return { ...ungraded, result: solved.stopped };
-  if (solved.error !== null) return { ...ungraded, result: "unrun" };
+  const { stopped, error } = solved;
+  if (stopped !== null || error !== null)
+    return { ...solved, result: stopped ?? "unrun", failed: [], settings: [] };
   const { sample, folder } = job;
   const base = join(out, baseOf(sample), "repo");
-  const answer = join(out, folder, "repo");
-  try {
-    const graded = await gradeAnswer(join(out, GRADING), { base, answer, from, sample }, run);
-    return { ...solved, ...graded };
-  } catch (error) {
-    return { ...ungraded, result: "unrun", error: `採点できなかった: ${short(error)}` };
-  }
+  const paper = { base, answer: join(out, folder, "repo"), from, sample };
+  const graded = await gradeAnswer(join(out, GRADING), paper, run).catch(ungradable);
+  return { ...solved, ...graded };
 }
 
 export async function runAll(jobs: readonly Job[], trial: Trial): Promise<ModelRun[]> {
@@ -272,7 +296,10 @@ export async function runAll(jobs: readonly Job[], trial: Trial): Promise<ModelR
   });
 
   const runs: ModelRun[] = [];
-  for (const [job, one] of solved) {
+  // 解き終わった順は流すたびに変わるので、表の並びは頼んだ順にする
+  for (const job of jobs) {
+    const one = solved.get(job);
+    if (one === undefined) continue;
     const run = await grade(job, one, trial);
     runs.push(run);
     keep(RESULTS, run);

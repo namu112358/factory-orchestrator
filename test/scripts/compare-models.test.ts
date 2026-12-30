@@ -110,6 +110,10 @@ case "$model" in
   broken) answer true success "API Error" 0; exit 1 ;;
   spends) echo "$right" > src/add.ts; answer true error_max_budget_usd "" "$budget"; exit 1 ;;
   wrong) echo 'export const add = () => 0;' > src/add.ts ;;
+  mute) echo oops; exit 1 ;;
+  breaks) echo "$right" > src/add.ts; git init --quiet nested; echo broken > "$dir/state.json"
+    answer false success "" 0.75; exit 0 ;;
+  slow) sleep 1; echo "$right" > src/add.ts ;;
   sloppy) echo "$right" > src/add.ts; touch BAD ;;
   good) echo "$right" > src/add.ts ;;
 esac
@@ -183,6 +187,22 @@ describe("モデルの比べを端から端まで流す", () => {
     assert.deepEqual([stopped?.result, stopped?.cost], ["budget", 1.25]);
     assert.match(reportModels(runs), /^- spends Issue 7（1 回め）: 上限$/mu);
     assert.equal(resultOf(runs, "good")?.result, "passed");
+  });
+
+  it("取り込めない答えは通らなかった回に数え、払った額を捨てず、読めない費用を 0 にしない", async (t) => {
+    const { runs } = await compare(t, ["breaks", "mute"]);
+    const broken = resultOf(runs, "breaks");
+    assert.deepEqual([broken?.result, broken?.cost, broken?.outcome], ["test-failed", 0.75, null]);
+    const mute = resultOf(runs, "mute");
+    assert.deepEqual([mute?.result, mute?.cost], ["unrun", null]);
+  });
+
+  it("先に終わった回があっても、頼んだモデルの順に並べる", async (t) => {
+    const { runs } = await compare(t, ["slow", "good"]);
+    assert.deepEqual(
+      runs.map((one) => one.model),
+      ["slow", "good"],
+    );
   });
 
   it("実装の回は、commit・push・`/done` まで進み、GitHub とオーケストレーターに届かない", async (t) => {

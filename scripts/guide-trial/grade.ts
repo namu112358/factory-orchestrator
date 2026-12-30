@@ -77,6 +77,9 @@ const GIT_ENV = {
   GIT_COMMITTER_EMAIL: "trial@example.invalid",
 };
 
+/** 答えの作業フォルダが壊れていて、採点に取り込めない（commit の無い入れ子の git がある・フォルダが無いなど） */
+export class BrokenAnswer extends Error {}
+
 type Paper = {
   /** 用意した作業場所（workplace.ts）。答えを書く側には渡さず、写しを渡す */
   base: string;
@@ -106,7 +109,11 @@ function freeze(
     });
   run(repo, ["read-tree", "start"]);
   const deps = [":(exclude,glob)**/node_modules", ":(exclude,glob)**/node_modules/**"];
-  run(answer, ["add", "--all", "--", ".", ...deps]);
+  try {
+    run(answer, ["add", "--all", "--", ".", ...deps]);
+  } catch (error) {
+    throw new BrokenAnswer(String(error), { cause: error });
+  }
   const tree = run(repo, ["write-tree"]).trim();
   const changed = run(repo, ["diff", "--name-only", "--no-renames", "-z", "start", tree]);
   for (const path of tests) {
