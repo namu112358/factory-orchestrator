@@ -15,7 +15,7 @@ export type Run = (repo: string, command: readonly string[]) => Promise<Ran>;
 const BWRAP = "/usr/bin/bwrap";
 const NODE_BIN = "/opt/node/bin";
 const REPO = "/work/repo";
-const HOME = "/tmp/home";
+const HOME = "/work/home";
 
 /** 今の環境から引き継がず、これだけを渡す */
 export const SANDBOX_ENV: Readonly<Record<string, string>> = {
@@ -41,7 +41,7 @@ export const sandboxArgs = (repo: string, etc: string, command: readonly string[
     ["--proc", "/proc"],
     ["--dev", "/dev"],
     ["--tmpfs", "/tmp"],
-    ["--dir", HOME],
+    ["--tmpfs", HOME],
     ["--ro-bind", "/usr", "/usr"],
     ...["/bin", "/lib", "/lib64"].map((place) => ["--ro-bind-try", place, place]),
     ["--ro-bind", join(etc, "passwd"), "/etc/passwd"],

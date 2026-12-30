@@ -20,8 +20,13 @@ type Grade = {
 const CHECKS = ["typecheck", "format:check", "lint", "test"];
 const TAIL_CHARS = 4000;
 
-const SETTINGS =
-  /^(?:package\.json|pnpm-[\w-]+\.yaml|knip\.json|sgconfig\.yml|\.ox[\w-]+\.json|\.fallowrc\.json|\.dependency-cruiser\.cjs|\.qlty\/.*|ast-grep\/.*|rule-packs\/.*|scripts\/(?:debt-gate|qlty-smells)\.ts|(?:.*\/)?(?:tsconfig[\w.]*\.json|vite(?:st)?\.config\.ts))$/u;
+const SETTINGS = [
+  /^(?:package|knip|\.fallowrc|\.ox[\w-]+)\.json$/u,
+  /^(?:pnpm-[\w-]+\.yaml|sgconfig\.yml|\.dependency-cruiser\.cjs)$/u,
+  /^(?:\.qlty|ast-grep|rule-packs)\//u,
+  /^scripts\/(?:debt-gate|qlty-smells)\.ts$/u,
+  /(?:^|\/)(?:tsconfig[\w.]*\.json|vite(?:st)?\.config\.ts)$/u,
+];
 
 const NODE_TEST = ["node", "--experimental-strip-types", "--no-warnings", "--test"];
 const VITEST = ["node_modules/.bin/vitest", "run"];
@@ -140,7 +145,7 @@ export const testFailures = (dir: string, paper: Paper, run: Run): Promise<Faile
 export async function gradeAnswer(dir: string, paper: Paper, run: Run): Promise<Grade> {
   const tests = await testFailures(dir, paper, run);
   return onCopy(dir, paper, async (repo, changed) => {
-    const settings = changed.filter((path) => SETTINGS.test(path));
+    const settings = changed.filter((path) => SETTINGS.some((place) => place.test(path)));
     if (tests.length > 0) return { result: "test-failed", failed: tests, settings };
     const checks = CHECKS.map((name) => ["node", "--run", name]);
     const failed = await failures(run, repo, checks);
