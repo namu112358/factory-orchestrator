@@ -44,8 +44,27 @@ function timesRecord(env: Env, comment: FindingsComment, receivedAt: number): Re
   };
 }
 
+/** 同じ ID は、どの PR から何度届いても 1 行にする（ID で otel_events と結ぶので、重なると時間と費用が二重になる） */
+function activitiesRecord(env: Env, comment: FindingsComment, receivedAt: number): RecordStatement {
+  return {
+    sql: `INSERT INTO local_activities (repository, pr, clone, kind, id, word, received_at)
+       SELECT ?1, ?2, ?3, value ->> 'kind', value ->> 'id', value ->> 'word', ?5
+       FROM json_each(?4)
+       WHERE true
+       ON CONFLICT DO NOTHING`,
+    params: [
+      repositoryOf(env),
+      comment.pr,
+      comment.clone,
+      JSON.stringify(comment.activities),
+      receivedAt,
+    ],
+  };
+}
+
 /**
- * push の前に手元で突き返された記録（PR のコメント）を、D1 の local_findings に、検査にかかった時間を local_checks に写す。
+ * push の前に手元で突き返された記録（PR のコメント）を、D1 の local_findings に、検査にかかった時間を local_checks に、
+ * サブエージェントの役とコマンドの種類を local_activities に写す。
  * isWriter: 書き手に書き込みの権限があるか（聞けなければ null）。author_association で分からない人だけ聞く。
  * 写せなくても受け口は落とさない（コメントには残っていて、次に書き直されたときに、長くて省かれた古い分のほかは送り直す）
  */
@@ -56,18 +75,19 @@ export async function keepFindings(
 ): Promise<void> {
   const comment = findingsComment(delivered.event, delivered.payload);
   if (comment === null) return;
-  const { findings, times } = comment;
-  if (findings.length === 0 && times.length === 0) return;
+  const kept = [
+    { rows: comment.findings, record: findingsRecord, what: "手元の指摘" },
+    { rows: comment.times, record: timesRecord, what: "手元の検査の時間" },
+    { rows: comment.activities, record: activitiesRecord, what: "手元の役とコマンドの種類" },
+  ].filter(({ rows }) => rows.length > 0);
+  if (kept.length === 0) return;
   const { login, trusted } = comment;
   if (!trusted && (login === null || (await isWriter(login)) !== true)) {
     console.warn("書き込みの権限を確かめられない人の記録なので、写しません", delivered.delivery);
     return;
   }
   const { receivedAt, delivery } = delivered;
-  if (findings.length > 0) {
-    await keepAside(env, findingsRecord(env, comment, receivedAt), "手元の指摘", delivery);
-  }
-  if (times.length > 0) {
-    await keepAside(env, timesRecord(env, comment, receivedAt), "手元の検査の時間", delivery);
+  for (const { record, what } of kept) {
+    await keepAside(env, record(env, comment, receivedAt), what, delivery);
   }
 }
