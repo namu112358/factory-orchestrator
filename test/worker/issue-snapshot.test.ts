@@ -215,6 +215,39 @@ const review = (repository: string, issue: number, at: number, over: object = {}
   }).run();
 const live = () => env.DB.prepare("UPDATE repositories SET mode = 'live'").run();
 
+describe("Issue の状況の API の PR", () => {
+  beforeAll(prepareConsole);
+  afterEach(async () => {
+    await cleanConsole();
+    await clean();
+  });
+
+  it("Issue の PR を、開いているもの、無ければ最新のもので返す", async () => {
+    await seed();
+    await live();
+    await put(REPOSITORY, [listed(1), listed(2), listed(3)]);
+    const pull = env.DB.prepare(
+      "INSERT INTO pull_requests (repository, pr, issue, closed_at) VALUES (?, ?, ?, ?)",
+    );
+    await env.DB.batch([
+      pull.bind(REPOSITORY.toUpperCase(), 11, 1, null),
+      pull.bind(REPOSITORY, 12, 1, NOW),
+      pull.bind(REPOSITORY, 13, 2, NOW),
+      pull.bind(REPOSITORY.toLowerCase(), 14, 2, NOW),
+      pull.bind("other/tool", 15, 3, null),
+    ]);
+    const answer = await call(STATUS, await signIn("code-a"));
+    const issues = [
+      { issue: 1, pr: 11 },
+      { issue: 2, pr: 14 },
+      { issue: 3, pr: null },
+    ];
+    expect(await answer.json()).toMatchObject({
+      repositories: [{ repository: REPOSITORY, issues }],
+    });
+  });
+});
+
 describe("Issue の状況の API", () => {
   beforeAll(prepareConsole);
   afterEach(async () => {
