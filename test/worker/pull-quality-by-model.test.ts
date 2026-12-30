@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import pullLedger from "../../queries/pull-ledger.sql?raw";
 import pullQuality from "../../queries/pull-quality-by-model.sql?raw";
 import pullStages from "../../queries/pull-stages.sql?raw";
+import type { Job } from "../../src/flow/core/types.ts";
 import { clearRecords } from "./support/factory.ts";
 import { FAKE_REPOSITORY as REPO } from "./support/fake-github.ts";
 import { labels, outcome, revision, run } from "./support/pull-rows.ts";
@@ -33,38 +34,25 @@ const insert = (table: string, row: Record<string, string | number | null>) =>
   ).bind(...Object.values(row));
 
 let checkId = 0;
-const check = (pr: number, seq: number, name: string, conclusion: string) =>
-  insert("check_results", {
-    repository: REPO,
-    id: ++checkId,
-    pr,
-    sha: `s${seq}`,
-    name,
-    conclusion,
-    started_at: RECENT,
-    completed_at: RECENT + MIN,
-  });
-
-const spent = (session: string, model: string, usd: number, sub = false) =>
-  insert("otel_events", {
-    repository: REPO,
-    id: nextId(),
-    received_at: 1,
-    session_id: session,
-    at: RECENT,
-    name: "claude_code.api_request",
-    model,
-    cost_usd: usd,
-    resource: "{}",
-    resource_keys: "[]",
-    attributes: "{}",
-    attribute_keys: sub ? '["agent_id"]' : "[]",
-  });
+/** PR の版（[PR, 何番目の版]）に付いたチェックの結果（名前 → 結論） */
+const checks = ([pr, seq]: [number, number], results: Record<string, string>) =>
+  Object.entries(results).map(([name, conclusion]) =>
+    insert("check_results", {
+      repository: REPO,
+      id: ++checkId,
+      pr,
+      sha: `s${seq}`,
+      name,
+      conclusion,
+      started_at: RECENT,
+      completed_at: RECENT + MIN,
+    }),
+  );
 
 /** 取られた回（[Issue, 回]）と、そのセッション。費用は [モデル, 米ドル, サブエージェントか] */
 const claimed = (
   [issue, n]: [number, number],
-  job: string,
+  job: Job,
   costs: [string, number, boolean?][],
   at = RECENT,
 ) => {
@@ -83,7 +71,22 @@ const claimed = (
     ...(costs.length > 0
       ? [
           insert("sessions", { repository: REPO, session_id: session, issue, run: n }),
-          ...costs.map((cost) => spent(session, ...cost)),
+          ...costs.map(([model, usd, sub]) =>
+            insert("otel_events", {
+              repository: REPO,
+              id: nextId(),
+              received_at: 1,
+              session_id: session,
+              at: RECENT,
+              name: "claude_code.api_request",
+              model,
+              cost_usd: usd,
+              resource: "{}",
+              resource_keys: "[]",
+              attributes: "{}",
+              attribute_keys: sub ? '["agent_id"]' : "[]",
+            }),
+          ),
         ]
       : []),
   ];
@@ -104,7 +107,8 @@ const pull = (
     closed_at: end.merged ?? end.closed ?? null,
   });
 
-const done = (issue: number, n: number, rounds: number | null, rejections: number | null) =>
+/** 回（[Issue, 回]）の終わりの知らせと、push の前のレビューの [回数, 差し戻し] */
+const done = ([issue, n]: [number, number], [rounds, rejections]: [number | null, number | null]) =>
   insert("routine_dones", {
     repository: REPO,
     id: nextId(),
@@ -131,38 +135,35 @@ const twoModels = () => [
     [SMALL, 1, true],
   ]),
   revision(1, 1, 1, 1),
-  check(1, 1, "check", "success"),
-  check(1, 1, "pullfrog-approval", "success"),
-  done(1, 1, 2, 1),
+  ...checks([1, 1], { check: "success", "pullfrog-approval": "success" }),
+  done([1, 1], [2, 1]),
   // PR 2: CI とレビューに突き返され、小さいモデルの回が直してマージし、後で戻された。120 分・6 ドル
   pull(2, { merged: RECENT + 120 * MIN }),
   ...claimed([2, 1], "implement", [[BIG, 4]]),
   ...claimed([2, 2], "fix", [[SMALL, 2]], RECENT + 60 * MIN),
   revision(2, 2, 1, 1),
   revision(2, 2, 2, 2),
-  check(2, 1, "check", "failure"),
-  check(2, 1, "pullfrog-approval", "failure"),
-  check(2, 2, "check", "success"),
-  done(2, 1, 1, 0),
-  done(2, 2, 1, 0),
+  ...checks([2, 1], { check: "failure", "pullfrog-approval": "failure" }),
+  ...checks([2, 2], { check: "success" }),
+  done([2, 1], [1, 0]),
+  done([2, 2], [1, 0]),
   outcome(2, "reverted", 91, RECENT + DAY),
   // PR 3: SonarQube Cloud に突き返されて閉じた
   pull(3, { closed: RECENT + 30 * MIN }),
   ...claimed([3, 1], "implement", [[BIG, 8]]),
   revision(3, 3, 1, 1),
-  check(3, 1, "check", "success"),
-  check(3, 1, "SonarCloud Code Analysis", "failure"),
+  ...checks([3, 1], { check: "success", "SonarCloud Code Analysis": "failure" }),
   // PR 4: まだ開いている
   pull(4, {}),
   ...claimed([4, 1], "implement", [[BIG, 16]]),
   revision(4, 4, 1, 1),
-  check(4, 1, "check", "success"),
+  ...checks([4, 1], { check: "success" }),
   // PR 5: 突き返されずにマージし、直しの原因と指された。30 分・0.5 ドル
   pull(5, { merged: RECENT + 30 * MIN }),
   ...claimed([5, 1], "implement", [[SMALL, 0.5]]),
   revision(5, 5, 1, 1),
-  check(5, 1, "check", "success"),
-  done(5, 1, 3, 2),
+  ...checks([5, 1], { check: "success" }),
+  done([5, 1], [3, 2]),
   outcome(5, "caused-fix", 92, RECENT + DAY),
   // PR 6: CI に 2 度突き返されてからマージ。90 分・1.5 ドル
   pull(6, { merged: RECENT + 90 * MIN }),
@@ -170,8 +171,8 @@ const twoModels = () => [
   ...claimed([6, 2], "fix", [[SMALL, 0.5]], RECENT + 40 * MIN),
   revision(6, 6, 1, 1),
   revision(6, 6, 2, 2),
-  check(6, 1, "check", "failure"),
-  check(6, 2, "check", "failure"),
+  ...checks([6, 1], { check: "failure" }),
+  ...checks([6, 2], { check: "failure" }),
 ];
 
 describe("queries/pull-quality-by-model.sql", () => {
@@ -277,7 +278,7 @@ describe("queries/pull-quality-by-model.sql: 入れる PR と、行の分け方"
       pull(1, { merged: RECENT + MIN }),
       run(1, 1, "implement", null),
       revision(1, 1, 1, 1),
-      check(1, 1, "build", "failure"),
+      ...checks([1, 1], { build: "failure" }),
     ]);
     expect(await quality()).toMatchObject([
       {
@@ -357,11 +358,11 @@ describe("queries/pull-quality-by-model.sql: 回と Issue の結び方", () => {
       ...claimed([7, 4], "fix", [[BIG, 1]]),
       revision(1, 7, 1, 1),
       revision(2, 7, 1, 3),
-      done(7, 1, 1, 0),
-      done(7, 2, 3, 3), // 積まずに止まった → 次の PR 2
-      done(7, 3, 2, 1),
-      done(7, 4, 3, 3), // 次が無い → 直前の PR 2
-      done(7, 5, 5, null), // 差し戻しの数が届いていない
+      done([7, 1], [1, 0]),
+      done([7, 2], [3, 3]), // 積まずに止まった → 次の PR 2
+      done([7, 3], [2, 1]),
+      done([7, 4], [3, 3]), // 次が無い → 直前の PR 2
+      done([7, 5], [5, null]), // 差し戻しの数が届いていない
       insert("routine_dones", {
         repository: REPO,
         id: nextId(),
