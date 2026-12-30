@@ -1,0 +1,362 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, it } from "node:test";
+
+import { parse } from "yaml";
+
+// @ts-expect-error: フックは依存を持たない .mjs（型の宣言は無い）
+import * as declaration from "../../.claude/hooks/local-ci/scripts/declaration.mjs";
+
+const { parseDeclaration, readDeclaration } = declaration;
+const ROOT = join(import.meta.dirname, "..", "..");
+const RUN = join(ROOT, ".claude", "hooks", "local-ci", "scripts", "run.mjs");
+
+interface Check {
+  id: string;
+  command: string;
+  after: string[];
+  jobs: string[];
+  tools: string[];
+}
+type Tools = Record<string, { command: string; version?: string }>;
+interface Result {
+  id: string;
+  verdict: string;
+  reasons: string[];
+  exit: number | null;
+  ms: number;
+  tools: { name: string; version: string | null; expected: string | null; ok: boolean }[];
+  jobs: string[];
+}
+interface Run {
+  at: string;
+  head: string;
+  base: string | null;
+  complete: boolean;
+  checks: Result[];
+}
+
+const check = (id: string, command: string, more: Partial<Check> = {}): Check => ({
+  id,
+  command,
+  after: [],
+  jobs: [`ci-${id}`],
+  tools: [],
+  ...more,
+});
+
+function git(dir: string, ...args: string[]) {
+  const identity = ["-c", "user.name=test", "-c", "user.email=test@example.com"];
+  const options = ["-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"];
+  const result = spawnSync("/usr/bin/git", [...identity, ...options, ...args], {
+    cwd: dir,
+    encoding: "utf8",
+  });
+  assert.equal(result.status, 0, result.stderr);
+  return result.stdout.trim();
+}
+
+const commit = (dir: string, message: string) => {
+  git(dir, "add", "-A");
+  git(dir, "commit", "-q", "--allow-empty", "-m", message);
+  return git(dir, "rev-parse", "HEAD");
+};
+
+/** 土台の commit の上に、宣言を足した commit のある、仮のリポジトリ */
+function repository(
+  checks: Check[],
+  { tools = {}, remote = true }: { tools?: Tools; remote?: boolean } = {},
+) {
+  const dir = mkdtempSync(join(tmpdir(), "local-ci-test-"));
+  git(dir, "init", "-q");
+  const base = commit(dir, "base");
+  if (remote) git(dir, "update-ref", "refs/remotes/origin/main", base);
+  writeFileSync(join(dir, "local-ci.json"), JSON.stringify({ tools, checks }));
+  return { dir, base, head: commit(dir, "head") };
+}
+
+function run(dir: string, ...ids: string[]) {
+  const { status, stdout, stderr } = spawnSync(process.execPath, [RUN, ...ids], {
+    cwd: dir,
+    encoding: "utf8",
+  });
+  return { status, stdout, stderr };
+}
+
+const recordFile = (dir: string, head: string) => join(dir, ".git", "local-ci", `${head}.jsonl`);
+
+const records = (dir: string, head: string): Run[] =>
+  readFileSync(recordFile(dir, head), "utf8")
+    .trimEnd()
+    .split("\n")
+    .map((line) => JSON.parse(line) as Run);
+
+function onlyRecord(dir: string, head: string): Run {
+  const [first, ...rest] = records(dir, head);
+  assert.ok(first);
+  assert.equal(rest.length, 0);
+  return first;
+}
+
+const verdicts = ({ checks }: Run) => checks.map(({ id, verdict }) => [id, verdict]);
+
+/** 自分の印を置き、相手の印が現れるまで待つ（並んでいなければ、10 秒で落ちる） */
+const meet = (mine: string, other: string) =>
+  `touch .git/${mine}; i=0; while [ ! -e .git/${other} ]; do i=$((i+1)); [ $i -lt 200 ] || exit 1; sleep 0.05; done`;
+
+describe("宣言した検査を流す", () => {
+  it("並べて流し、commit と土台の SHA・合否・秒数・道具の版・CI のジョブの名前を残す", () => {
+    const { dir, base, head } = repository(
+      [
+        check("a", meet("a", "b"), { tools: ["fake"], jobs: ["one", "two"] }),
+        check("b", meet("b", "a")),
+        check("base", `test "$LOCAL_CI_BASE" = "$(git rev-parse HEAD^)"`),
+      ],
+      { tools: { fake: { command: "echo v26.15.1", version: "26" } } },
+    );
+
+    assert.equal(run(dir).status, 0);
+
+    const saved = onlyRecord(dir, head);
+    assert.deepEqual([saved.head, saved.base, saved.complete], [head, base, true]);
+    assert.ok(!Number.isNaN(Date.parse(saved.at)));
+    assert.deepEqual(verdicts(saved), [
+      ["a", "pass"],
+      ["b", "pass"],
+      ["base", "pass"],
+    ]);
+    const [first] = saved.checks;
+    assert.ok(first && Number.isInteger(first.ms));
+    assert.deepEqual(first.jobs, ["one", "two"]);
+    assert.deepEqual(first.tools, [{ name: "fake", version: "26.15.1", expected: "26", ok: true }]);
+  });
+
+  it("先の検査が終わってから流し、先の検査が落ちても、後の検査とほかの検査を最後まで流す", () => {
+    const { dir, head } = repository([
+      check("first", "sleep 0.3; touch .git/first; echo 落ちた理由; exit 3"),
+      check("after", "test -e .git/first", { after: ["first"] }),
+      check("other", "true"),
+    ]);
+
+    const { status, stdout } = run(dir);
+
+    assert.equal(status, 1);
+    assert.match(stdout, /落ちた理由/u);
+    const saved = onlyRecord(dir, head);
+    assert.deepEqual(verdicts(saved), [
+      ["first", "fail"],
+      ["after", "pass"],
+      ["other", "pass"],
+    ]);
+    assert.equal(saved.checks[0]?.exit, 3);
+    assert.doesNotMatch(readFileSync(recordFile(dir, head), "utf8"), /落ちた理由/u);
+  });
+
+  it("流し直すと、前の結果を消さずに 1 行を足す。一部だけの回は、全部流したと数えない", () => {
+    const { dir, head } = repository([check("a", "true"), check("b", "true", { after: ["a"] })]);
+
+    run(dir);
+    assert.equal(run(dir, "b").status, 0);
+
+    const [all, part] = records(dir, head);
+    assert.ok(all && part);
+    assert.equal(all.complete, true);
+    assert.equal(part.complete, false);
+    assert.deepEqual(verdicts(part), [["b", "pass"]]);
+  });
+
+  it("worktree から流しても、共通のディレクトリに残す", () => {
+    const { dir, head } = repository([check("a", "true")]);
+    const tree = join(mkdtempSync(join(tmpdir(), "local-ci-tree-")), "tree");
+    git(dir, "worktree", "add", "-q", "--detach", tree);
+
+    assert.equal(run(tree).status, 0);
+
+    assert.equal(onlyRecord(dir, head).head, head);
+  });
+
+  it("宣言が無ければ、何も記録せずに、無いと分かる文を出す", () => {
+    const { dir, head } = repository([check("a", "true")]);
+    git(dir, "rm", "-q", "local-ci.json");
+
+    const { status, stdout } = run(dir);
+
+    assert.equal(status, 0);
+    assert.match(stdout, /宣言（local-ci\.json）が無い/u);
+    assert.equal(existsSync(recordFile(dir, head)), false);
+    assert.equal(existsSync(join(dir, ".git", "local-ci")), false);
+  });
+
+  it("宣言に無い検査を頼まれたら、何も記録せずに断る", () => {
+    const { dir } = repository([check("a", "true")]);
+
+    const { status, stderr } = run(dir, "b");
+
+    assert.equal(status, 2);
+    assert.match(stderr, /b/u);
+    assert.equal(existsSync(join(dir, ".git", "local-ci")), false);
+  });
+});
+
+describe("合格と数えない結果", () => {
+  const reasonsOf = (saved: Run) => saved.checks.map(({ verdict, reasons }) => [verdict, reasons]);
+
+  it("版の違う道具・動かない道具を使った検査だけを、void にする", () => {
+    const { dir, head } = repository(
+      [
+        check("old", "true", { tools: ["old"] }),
+        check("near", "true", { tools: ["near"] }),
+        check("broken", "false", { tools: ["broken"] }),
+        check("fine", "true", { tools: ["fine"] }),
+      ],
+      {
+        tools: {
+          old: { command: "echo v22.24.0", version: "26" },
+          // 桁の途中までの一致を、同じ版と読まない
+          near: { command: "echo 1.7.120", version: "1.7.12" },
+          broken: { command: "echo 26; exit 1" },
+          fine: { command: "echo 知らせ 99 >&2; echo 26", version: "26" },
+        },
+      },
+    );
+
+    const { status, stdout } = run(dir);
+
+    assert.equal(status, 1);
+    assert.match(stdout, /old が 22\.24\.0（宣言は 26）/u);
+    const saved = onlyRecord(dir, head);
+    assert.deepEqual(reasonsOf(saved), [
+      ["void", ["tool"]],
+      ["void", ["tool"]],
+      ["void", ["tool"]],
+      ["pass", []],
+    ]);
+    assert.deepEqual(
+      saved.checks.map(({ exit }) => exit),
+      [0, 0, 1, 0],
+    );
+  });
+
+  it("流す前から、commit していない変更か新しいファイルがある", () => {
+    const { dir, head } = repository([check("a", "true")]);
+    git(dir, "config", "status.showUntrackedFiles", "no");
+    writeFileSync(join(dir, "new.txt"), "");
+
+    assert.equal(run(dir).status, 1);
+
+    assert.deepEqual(reasonsOf(onlyRecord(dir, head)), [["void", ["dirty"]]]);
+  });
+
+  it("流す間に、作業ツリーが変わった", () => {
+    const { dir, head } = repository([check("a", "touch new.txt")]);
+
+    run(dir);
+
+    assert.deepEqual(reasonsOf(onlyRecord(dir, head)), [["void", ["dirty"]]]);
+  });
+
+  it("流す間に、HEAD が動いた。結果は、流し始めた commit に残す", () => {
+    const move =
+      "git -c user.name=t -c user.email=t@example.com -c core.hooksPath=/dev/null commit -q --no-gpg-sign --allow-empty -m next";
+    const { dir, head } = repository([check("a", move)]);
+
+    run(dir);
+
+    assert.deepEqual(reasonsOf(onlyRecord(dir, head)), [["void", ["head-moved"]]]);
+  });
+
+  it("土台が分からない", () => {
+    const { dir, head } = repository([check("a", "true")], { remote: false });
+
+    run(dir);
+
+    const saved = onlyRecord(dir, head);
+    assert.equal(saved.base, null);
+    assert.deepEqual(reasonsOf(saved), [["void", ["no-base"]]]);
+  });
+});
+
+describe("宣言の形", () => {
+  const cases: [string, unknown, RegExp][] = [
+    ["JSON でない", undefined, /JSON/u],
+    ["検査が無い", { tools: {}, checks: [] }, /checks/u],
+    ["id が重なる", { tools: {}, checks: [check("a", "true"), check("a", "true")] }, /2 つ/u],
+    // 前にあるものだけを指させるので、輪にならない
+    [
+      "後の検査を待つ",
+      { tools: {}, checks: [check("a", "true", { after: ["b"] }), check("b", "true")] },
+      /after の b/u,
+    ],
+    ["知らない道具", { tools: {}, checks: [check("a", "true", { tools: ["x"] })] }, /道具 x/u],
+    [
+      "版の形が違う",
+      { tools: { x: { command: "true", version: "^26" } }, checks: [check("a", "true")] },
+      /道具 x の version/u,
+    ],
+  ];
+  for (const [name, value, message] of cases)
+    it(`${name}ものを断る`, () => {
+      assert.throws(() => parseDeclaration(JSON.stringify(value) ?? "{"), message);
+    });
+});
+
+describe("このリポジトリの宣言", () => {
+  interface Step {
+    id?: string;
+    run?: string;
+  }
+  interface Job {
+    steps: Step[];
+    strategy?: { matrix: { shard: number[] } };
+  }
+  const { tools, checks } = readDeclaration(ROOT) as { tools: Tools; checks: Check[] };
+  const workflow = parse(readFileSync(join(ROOT, ".github", "workflows", "ci.yml"), "utf8"), {
+    merge: true,
+  }) as { jobs: Record<string, Job> };
+  /** 検査をしない段（用意と、結果を送る段） */
+  const NOT_CHECKS = new Set(["checkout", "install", "curl-retry", "mergify-node"]);
+  const stepsOf = (id: string) => workflow.jobs[id]?.steps ?? [];
+  const byName = (a: string, b: string) => a.localeCompare(b);
+
+  const isCheck = ({ id }: Step) => id !== undefined && !NOT_CHECKS.has(id);
+  /** ジョブの、画面に出る名前。分けて並べるジョブは、いくつもある */
+  const namesOf = (id: string) =>
+    workflow.jobs[id]?.strategy?.matrix.shard.map((shard) => `${id}-${shard}`) ?? [id];
+  const pairs = (names: string[], id: string | undefined) => names.map((name) => `${name}: ${id}`);
+
+  it("検査の id とジョブの名前が、ci.yml の check-* の検査の段と、過不足なく一致する", () => {
+    const inCi = ["check-static", "check-node", "check-worker"].flatMap((job) =>
+      stepsOf(job)
+        .filter(isCheck)
+        .flatMap(({ id }) => pairs(namesOf(job), id)),
+    );
+    const declared = checks.flatMap(({ id, jobs }) => pairs(jobs, id));
+
+    assert.ok(declared.includes("check-static: gitleaks"));
+    assert.deepEqual(declared.toSorted(byName), inCi.toSorted(byName));
+  });
+
+  for (const name of ["gitleaks", "actionlint"])
+    it(`${name} の版が、道具・コマンド・ci.yml で同じ`, () => {
+      const tool = tools[name];
+      const own = checks.find(({ id }) => id === name);
+      const step = stepsOf("check-static").find(({ id }) => id === name);
+      assert.ok(tool?.version && own && step?.run);
+      for (const text of [tool.command, own.command, step.run]) {
+        const versions = [...text.matchAll(/@v(\d+\.\d+\.\d+)/gu)].map(([, version]) => version);
+        assert.deepEqual([...new Set(versions)], [tool.version]);
+      }
+      assert.ok(own.tools.includes(name));
+    });
+
+  it("node の版が ci.yml と同じ", () => {
+    const text = readFileSync(join(ROOT, ".github", "workflows", "ci.yml"), "utf8");
+    assert.equal(
+      /node-version: "(?<version>[\d.]+)"/u.exec(text)?.groups?.version,
+      tools.node?.version,
+    );
+  });
+});
