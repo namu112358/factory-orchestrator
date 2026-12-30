@@ -9,6 +9,8 @@
  * session: 止まった会話の印を外す。非公開のリポジトリでは、PR を読めないと、Issue の timeline に PR からの参照が出ないおそれがある
  * assignee: PR に担当者を入れる。push した人（activity）と、閉じる Issue の担当者を読む
  * approval: 承認の要否のチェックを書く（個人のトークンでは書けないので、倒れずに受け直す）。区分（PR の本文と書き換えの履歴）と、commit を含む PR を読む
+ * thread-close: レビューのスレッドを閉じる。Pull requests の書き込みだけでは断られる見込みなので、Contents の書き込みも頼む（公開の報告による。Issue #1640）。
+ *   push もできる強さなので、閉じる呼び出し（thread-close.ts）だけに使う。返信は pull でする
  */
 export const WRITE_PERMISSIONS = {
   issue: { issues: "write" },
@@ -20,6 +22,7 @@ export const WRITE_PERMISSIONS = {
   evidence: { pull_requests: "write", contents: "read" },
   approval: { checks: "write", contents: "read", pull_requests: "read" },
   branch: { contents: "write", pull_requests: "write" },
+  "thread-close": { contents: "write", pull_requests: "write" },
 } as const;
 
 export type WriteUse = keyof typeof WRITE_PERMISSIONS;

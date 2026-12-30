@@ -44,6 +44,7 @@ export type IssueRow = {
   linked_hold: number | null;
   excluded: number | null;
   refine_lane: RefineLane | null;
+  unreadable_since: number | null;
 };
 
 type RunTableRow = {
@@ -188,6 +189,8 @@ const HOLD_COLUMNS: readonly (readonly [name: string, type: string])[] = [
   ["handed_back", "TEXT"],
   // refine_lane: リファインメントの枠の列。動いている回は、起動したときの列のまま（plan-refine.ts の laneKept）
   ["refine_lane", "TEXT"],
+  // unreadable_since: GitHub で読めないので、枠の候補から外した時刻（core/unreadable.ts。読めたら NULL）
+  ["unreadable_since", "INTEGER"],
 ];
 
 function addColumns(
@@ -257,12 +260,13 @@ export type GateRow = Pick<
   | "queue_rank"
   | "refine_lane"
   | "overlap_with"
+  | "unreadable_since"
 >;
 
 export function gateRows(sql: PlanSql, except: number): GateRow[] {
   return sql
     .exec<GateRow>(
-      "SELECT issue, turn, waiting_since, passed, phase, job, queue_rank, refine_lane, overlap_with FROM plan_issues WHERE turn != 'done' AND issue != ?",
+      "SELECT issue, turn, waiting_since, passed, phase, job, queue_rank, refine_lane, overlap_with, unreadable_since FROM plan_issues WHERE turn != 'done' AND issue != ?",
       except,
     )
     .toArray();

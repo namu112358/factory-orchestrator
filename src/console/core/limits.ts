@@ -108,14 +108,27 @@ const BUSY: Readonly<Partial<Record<Phase, "refine" | "implement">>> = {
   "review-wait": "implement",
 };
 
+/** 着手の前で、枠を待っている状態 */
+const WAITING: typeof BUSY = { "refine-wait": "refine", "implement-wait": "implement" };
+
+type SlotIssue = Pick<SnapshotIssue, "phase" | "labels">;
+
+const kindIn = (
+  works: typeof BUSY,
+  { phase, labels }: SlotIssue,
+  { mode }: { mode: string },
+): SlotKind | null => {
+  const work = mode === "live" && phase !== null ? works[phase] : undefined;
+  return work === "refine" ? `refine-${refineLaneOf(labels)}` : (work ?? null);
+};
+
 /**
  * 今、どの数に入っているか（入っていなければ null）。控えにはリファインメントを始めたときの見立てが無いので、
  * 始めた後に見立てが変わった Issue だけ、本体の数え方とずれることがある
  */
-export function slotOf(
-  { phase, labels }: Pick<SnapshotIssue, "phase" | "labels">,
-  { mode }: { mode: string },
-): SlotKind | null {
-  const work = mode === "live" && phase !== null ? BUSY[phase] : undefined;
-  return work === "refine" ? `refine-${refineLaneOf(labels)}` : (work ?? null);
-}
+export const slotOf = (issue: SlotIssue, setting: { mode: string }): SlotKind | null =>
+  kindIn(BUSY, issue, setting);
+
+/** 始まるとしたら、どの数に入るか（着手を待っていなければ null） */
+export const waitSlotOf = (issue: SlotIssue, setting: { mode: string }): SlotKind | null =>
+  kindIn(WAITING, issue, setting);

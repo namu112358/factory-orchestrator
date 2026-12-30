@@ -1,6 +1,6 @@
 /**
  * 第三者役の判定が要るレビューのスレッドを見つけて D1 に残し、判定（thread-judge.ts）を頼む受け手（積むのは受け口と、判定し直すときの
- * 判定の受け手。選び方は core/review-threads.ts）。GitHub には書かない
+ * 判定の受け手と、判定を書く受け手。選び方は core/review-threads.ts）。GitHub には書かない
  */
 import { isPaused } from "../director/contract.ts";
 import { readChecks } from "../github/core/observe.ts";
@@ -10,16 +10,11 @@ import { judgesReviewThreads } from "../repository/repository.ts";
 import { directorOf } from "../repository/scope.ts";
 import { RETRY, Unanswered } from "./app-github.ts";
 import { type GithubVerdict, writeResult } from "./core/dispatch.ts";
-import {
-  repliersOf,
-  type ReviewThread,
-  type ThreadTarget,
-  threadTargets,
-} from "./core/review-threads.ts";
+import { type ThreadTarget, threadTargets } from "./core/review-threads.ts";
 import type { ThreadJudgeRequest } from "./core/thread-judge.ts";
 import type { Deps } from "./deps.ts";
 import { type GithubAsk, githubAsk } from "./github-ask.ts";
-import { canWrite, readThreads } from "./review-threads-read.ts";
+import { readThreads, writersOf } from "./review-threads-read.ts";
 import { noteBatchAsked, noteThreadTargets, takeBatch } from "./review-threads-store.ts";
 
 /** GitHub に書かないので、影でも記録して判定する。止め札と、入れていないリポジトリでは、GitHub も読まない */
@@ -94,14 +89,6 @@ async function askJudge(
     return;
   }
   await noteBatchAsked(env, batch, now);
-}
-
-async function writersOf(env: Env, threads: readonly ReviewThread[]): Promise<Set<string>> {
-  const writers = new Set<string>();
-  for (const login of repliersOf(threads)) {
-    if (await canWrite(env, login)) writers.add(login);
-  }
-  return writers;
 }
 
 const PAGE = 100;

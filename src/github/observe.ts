@@ -96,7 +96,8 @@ function failedOutcome({
   status,
   headers,
 }: NonNullable<RequestError["response"]>): ObservedRead["outcome"] {
-  if (status === 404) return "not-found";
+  // 読む権限のあるリポジトリで消された Issue は 410
+  if (status === 404 || status === 410) return "not-found";
   const limited = status === 429 || (status === 403 && headers["x-ratelimit-remaining"] === "0");
   return limited ? "rate-limited" : "failed";
 }
@@ -113,6 +114,39 @@ function readErrorOf(error: unknown, path: string): ReadError {
     `GitHub の API が ${response.status} を返しました（${readKind(path)}）`,
     failedOutcome(response),
   );
+}
+
+/** Issue そのものの答えでない 404・410 は、Issue が消えた印にしない（読めている待ちを、枠の候補から外さないため） */
+function besideIssue(error: unknown): never {
+  if (error instanceof ReadError && error.outcome === "not-found")
+    throw new ReadError(error.message, "failed");
+  throw error;
+}
+
+/**
+ * 答えの Issue が、読んだリポジトリのものか。名前が設定と違うときだけ、リポジトリの今の名前を 1 回読んで比べる（改名したときに、
+ * 全部の Issue を移されたと見ないため）
+ */
+async function isOwnIssue(repositoryUrl: unknown, { client, repo }: Reader): Promise<boolean> {
+  if (typeof repositoryUrl !== "string") return true;
+  const url = repositoryUrl.toLowerCase();
+  const names = (fullName: string) => url.endsWith(`/repos/${fullName.toLowerCase()}`);
+  if (names(`${repo.owner}/${repo.repo}`)) return true;
+  const { data } = await client.request("GET /repos/{owner}/{repo}", repo).catch(besideIssue);
+  return names(data.full_name);
+}
+
+async function readIssueJson(issue: number, reader: Reader) {
+  const { client, repo } = reader;
+  const { data } = await client.request("GET /repos/{owner}/{repo}/issues/{issue_number}", {
+    ...repo,
+    issue_number: issue,
+  });
+  // 移された Issue は 301 で、fetch が移った先まで追う。移った先で、たまたま同じ番号になることもある
+  if (data.number !== issue || !(await isOwnIssue(data.repository_url, reader))) {
+    throw new ReadError("別の Issue が返りました（移された Issue）", "not-found");
+  }
+  return data;
 }
 
 /** ブランチ（core の candidateRefs）の PR の一覧。名前ごとに 1 回 */
@@ -408,6 +442,48 @@ function watchRequests(client: GithubClient, onRequest: () => void): void {
   });
 }
 
+type ObservedFrom = {
+  logins?: readonly string[];
+  knownRefs?: readonly string[];
+  knownGates?: readonly string[];
+  isWriter?: (login: string) => Promise<WriterAnswer>;
+  wantFiles?: boolean;
+  touchSha?: string | null;
+  askAuthor?: boolean;
+  wantLinked?: "signal" | "any" | null;
+  onRateLimit?: OnRateLimit;
+};
+
+/** 読めた Issue の答えに、PR・チェック・レビューなどの答えを足して、今の姿にする */
+async function readAround(
+  issueJson: unknown,
+  { issue, naming, from }: { issue: number; naming: Naming; from: ObservedFrom },
+  { reader, count }: { reader: Reader; count: { calls: number } },
+): Promise<ObservedRead> {
+  const logins = [...(from.logins ?? []), ...(readIssue(issueJson)?.assignees ?? [])];
+  const refs = candidateRefs(issue, naming, logins, from.knownRefs);
+  const pulls = await readBranchPulls(refs, reader);
+  const row = pickPull(pulls, issue, naming);
+  const detail = await readPullDetail(row, from.knownGates, reader);
+  const { writers, asked } = await askReviewWriters(detail.reviews, row, naming, from.isWriter);
+  count.calls += asked;
+  const author = await authorWriter(issueJson, row, from);
+  if (author.asked) count.calls++;
+  const base = { issue: issueJson, pulls, ...detail, writers, authorWriter: author.writer };
+  const reads = { ...base, linked: await readLinked(issueJson, row, from, reader) };
+  const observed =
+    row === null ? observe(reads, naming) : await readMore(reads, row, naming, reader);
+  if (observed === null)
+    return {
+      outcome: "not-found",
+      detail: "Issue ではありません",
+      calls: count.calls,
+      observed: null,
+    };
+  const touch = await readTouch(issueJson, row, from, reader);
+  return { outcome: "ok", detail: null, calls: count.calls, observed, touch };
+}
+
 /**
  * 1 つの Issue の今の姿を読む。Issue（1 回）・その Issue のブランチの PR（`head=` で絞って、ブランチの名前ごとに 1 回。既定の形なら
  * 1 回）と、開いた PR があれば頭の commit のチェック（100 件ごとに 1 回）とレビュー（1 回）。チェックが通った・CI のチェックが無いときは、
@@ -430,48 +506,11 @@ export function readObserved(
   issue: number,
   naming: Naming,
   fetcher: typeof fetch,
-  from: {
-    logins?: readonly string[];
-    knownRefs?: readonly string[];
-    knownGates?: readonly string[];
-    isWriter?: (login: string) => Promise<WriterAnswer>;
-    wantFiles?: boolean;
-    touchSha?: string | null;
-    askAuthor?: boolean;
-    wantLinked?: "signal" | "any" | null;
-    onRateLimit?: OnRateLimit;
-  } = {},
+  from: ObservedFrom = {},
 ): Promise<ObservedRead> {
   const { onRateLimit } = from;
   return reading(env, { fetcher, onRateLimit }, async (reader, count) => {
-    const { client, repo } = reader;
-    const issueJson = (
-      await client.request("GET /repos/{owner}/{repo}/issues/{issue_number}", {
-        ...repo,
-        issue_number: issue,
-      })
-    ).data;
-    const logins = [...(from.logins ?? []), ...(readIssue(issueJson)?.assignees ?? [])];
-    const refs = candidateRefs(issue, naming, logins, from.knownRefs);
-    const pulls = await readBranchPulls(refs, reader);
-    const row = pickPull(pulls, issue, naming);
-    const detail = await readPullDetail(row, from.knownGates, reader);
-    const { writers, asked } = await askReviewWriters(detail.reviews, row, naming, from.isWriter);
-    count.calls += asked;
-    const author = await authorWriter(issueJson, row, from);
-    if (author.asked) count.calls++;
-    const base = { issue: issueJson, pulls, ...detail, writers, authorWriter: author.writer };
-    const reads = { ...base, linked: await readLinked(issueJson, row, from, reader) };
-    const observed =
-      row === null ? observe(reads, naming) : await readMore(reads, row, naming, reader);
-    if (observed === null)
-      return {
-        outcome: "not-found",
-        detail: "Issue ではありません",
-        calls: count.calls,
-        observed: null,
-      };
-    const touch = await readTouch(issueJson, row, from, reader);
-    return { outcome: "ok", detail: null, calls: count.calls, observed, touch };
+    const issueJson = await readIssueJson(issue, reader);
+    return readAround(issueJson, { issue, naming, from }, { reader, count }).catch(besideIssue);
   });
 }

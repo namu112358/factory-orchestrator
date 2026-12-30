@@ -4,7 +4,10 @@ type Table =
   | "local_checks"
   | "pr_revisions"
   | "pull_facts"
-  | "pull_requests";
+  | "pull_requests"
+  | "repository_mode_changes"
+  | "routine_claims"
+  | "runs";
 
 /**
  * 表にある綴りだけを、索引の頭を飛び飛びに引いて集める（lower(repository) で絞ると、全部のリポジトリの行を読む）。

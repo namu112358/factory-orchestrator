@@ -47,6 +47,7 @@ import {
   testSlack,
 } from "./slack-targets-api.ts";
 import { showStatus } from "./status-api.ts";
+import { showTimeline } from "./timeline-api.ts";
 import { showTrace } from "./trace-api.ts";
 import { changeTrunk, listTrunk } from "./trunk-api.ts";
 import { collaboratingIn, hasView, removeView, saveView } from "./view.ts";
@@ -308,6 +309,11 @@ const RESOURCES: Record<string, Handlers> = {
   },
   activity: {
     list: (env, at, now, query) => showActivity(env, at, { query, now }),
+    write: () => Promise.resolve({ status: 405, body: { error: "使えないメソッドです" } }),
+    methods: [],
+  },
+  timeline: {
+    list: (env, at, _now, query) => showTimeline(env, at, query),
     write: () => Promise.resolve({ status: 405, body: { error: "使えないメソッドです" } }),
     methods: [],
   },

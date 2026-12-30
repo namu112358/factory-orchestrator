@@ -9,6 +9,7 @@ import { type Factory, issueLabel } from "./factory.ts";
 export const SHA = (n: number) => n.toString(16).padStart(40, "0");
 export const PR = (issue: number) => 100 + (issue % 100);
 export const GO = ["next:implement"];
+export const STOP = ["next:human"];
 
 export type CheckState = "success" | "failure" | "cancelled" | "pending";
 
@@ -36,6 +37,14 @@ export async function poke(f: Factory, issue: number): Promise<void> {
 export async function label(f: Factory, issue: number, names: string[]): Promise<void> {
   f.github.labels.set(issue, new Set(names));
   await poke(f, issue);
+}
+
+/** 1 つずつ settle して、待ちに入る順を決める */
+export async function put(f: Factory, issues: readonly number[], labels: string[]): Promise<void> {
+  for (const issue of issues) {
+    await label(f, issue, labels);
+    await f.settle();
+  }
 }
 
 /** 合図から実装の回を起動し、取る。合言葉を返す */
@@ -88,6 +97,9 @@ export const fires = (f: Factory, issue: number) =>
   f.fire.calls.filter(
     (c) => (JSON.parse((c.body as { text: string }).text) as { issue: number }).issue === issue,
   );
+
+export const fired = (f: Factory, issues: readonly number[]) =>
+  issues.filter((issue) => fires(f, issue).length > 0);
 
 /** 偽の GitHub が受けた、その Issue のラベルの書き込み */
 export const labelWrites = (f: Factory, issue: number) =>

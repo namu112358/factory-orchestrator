@@ -93,8 +93,16 @@ export function gateStates(host: GateHost, rows: readonly GateRow[]): GateInputs
   return { others, owners };
 }
 
+/** 起動を待たせている・重なりで止めている・GitHub で読めない待ちは、枠を取る候補に数えない（ほかの待ちをふさがない） */
+function competes(host: GateHost, r: GateRow, now: number): boolean {
+  if (r.unreadable_since !== null) return false;
+  if (r.job === null) return true;
+  if (r.overlap_with !== null) return false;
+  return host.fireHold(r.issue, { job: r.job, ...queuedOf(r) }, now) === null;
+}
+
 /**
- * 関門の入力: ほかの Issue の番と枠の種類（前の見直しの控え）と、持ち主。起動の口の残りが少なくて待たせている待ちの Issue は、候補から外す（枠を取らせない。
+ * 関門の入力: ほかの Issue の番と枠の種類（前の見直しの控え）と、持ち主。起動の口の残りが少なくて待たせている待ちなどは、候補から外す（competes。枠を取らせない。
  * 直しや、口に空きのあるほかの人の Issue を先に通す）。時刻が null なら外さない（数えるだけのとき）
  */
 export function gateInputs(
@@ -103,14 +111,8 @@ export function gateInputs(
   issue: number,
   now: number | null,
 ): GateInputs {
-  // 起動を待たせている・重なりで止めている待ちの Issue は、枠を取る候補に数えない（ほかの待ちをふさがない）
   const rows = gateRows(sql, issue).filter(
-    (r) =>
-      r.turn !== "waiting" ||
-      r.job === null ||
-      now === null ||
-      (r.overlap_with === null &&
-        host.fireHold(r.issue, { job: r.job, ...queuedOf(r) }, now) === null),
+    (r) => r.turn !== "waiting" || now === null || competes(host, r, now),
   );
   const { others, owners } = gateStates(host, rows);
   owners.set(issue, host.owners().currentOwner(issue));

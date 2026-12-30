@@ -22,7 +22,8 @@
  * - `GET /repos/{owner}/{repo}/issues?state=open&per_page=&page=`: 開いている Issue とラベル（`bodies` に置いた Issue は本文も）
  * - `GET /repos/{owner}/{repo}/issues?state=closed&labels=&per_page=&page=`: 閉じた Issue のうち、labels（`,` 区切り）を
  *   すべて持つもの（本物と同じ。labels が無ければ閉じた Issue のすべて）
- * - `GET /repos/{owner}/{repo}/issues/{n}`: 1 つの Issue の開閉（知らない番号は 404）
+ * - `GET /repos/{owner}/{repo}/issues/{n}`: 1 つの Issue の開閉（知らない番号は 404）。`unreadable` に置いた Issue は、置いた status で
+ *   失敗するか、移した先の Issue（番号が違う）を返す（本物は 301 で、fetch が追った後の答え）
  * - `GET /repos/{owner}/{repo}/issues/{n}/labels`: 1 つの Issue に付いているラベル（ラベルの写しの受け手も呼ぶ）
  * - `GET /repos/{owner}/{repo}/issues/{n}/parent`: 親の Issue（`parents` に置いたもの。無ければ 404）。`sub_issues_summary` は、
  *   `parents` で同じ親を持つ子の数と、そのうち閉じた数。Issue の答えには、閉じた Issue の `state_reason`・`closed_at`
@@ -133,6 +134,8 @@ export class FakeGithub {
   /** テストが取り出して、Webhook として届ける */
   readonly echoes: FakeLabelChange[] = [];
   readonly labels = new Map<number, Set<string>>();
+  /** 番号 → 消された・移された・読めない Issue の、1 件の答え */
+  readonly unreadable = new Map<number, { status: number } | { movedTo: number }>();
   /** 閉じた Issue の番号（labels にある Issue で、ここに無いものは開いている） */
   readonly closed = new Set<number>();
   readonly pulls: FakePull[] = [];
@@ -227,6 +230,8 @@ export class FakeGithub {
   readonly unassignable = new Set<string>();
   /** 置いた回数だけ、`POST /issues/{n}/assignees` が 503 で失敗する */
   failAssignees = 0;
+  /** true なら、failAssignees の失敗を、503 でなく、答えの無い時間切れにする */
+  assigneesTimeOut = false;
   /** 置くと、markPullRequestReadyForReview に、200 でこの誤りを返す（draft は外さない） */
   graphqlErrors: { type?: string; message: string }[] | null = null;
   /** true なら、非公開のリポジトリと同じに、Contents を書けない App のトークンの markPullRequestReadyForReview を断る */
@@ -533,12 +538,16 @@ export class FakeGithub {
     };
   }
 
+  private failAssign(): Response {
+    this.failAssignees--;
+    if (this.assigneesTimeOut)
+      throw new DOMException("The operation was aborted due to timeout", "TimeoutError");
+    return new Response(null, { status: 503 });
+  }
+
   /** 本物と同じに、足せない人（unassignable）は黙って外して 201 を返す */
   private async assign(number: number, request: Request): Promise<Response> {
-    if (this.failAssignees > 0) {
-      this.failAssignees--;
-      return new Response(null, { status: 503 });
-    }
+    if (this.failAssignees > 0) return this.failAssign();
     const pull = this.pulls.find((p) => p.number === number);
     if (!pull && !this.labels.has(number))
       return Response.json({ message: "Not Found" }, { status: 404 });
@@ -740,6 +749,11 @@ export class FakeGithub {
     const one = /^\/issues\/(\d+)$/u.exec(path);
     if (!one) return null;
     const issue = Number(one[1]);
+    const broken = this.unreadable.get(issue);
+    if (broken !== undefined)
+      return "status" in broken
+        ? Response.json({ message: "failed" }, { status: broken.status })
+        : Response.json(this.issueJson(broken.movedTo));
     return this.labels.has(issue)
       ? Response.json(this.issueJson(issue))
       : Response.json({ message: "Not Found" }, { status: 404 });

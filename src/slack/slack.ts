@@ -42,6 +42,7 @@ import {
   slackMessageRef,
   unreachable,
 } from "./core/slack.ts";
+import { type ThreadPostNotice, threadPostText } from "./core/thread-post-notice.ts";
 import {
   claimRow,
   finishRow,
@@ -397,14 +398,22 @@ function handleDeploy(
   return sendToChannel(message, { row, text: () => deployText(notice) }, env, d);
 }
 
-function handleJudge(
+/** 判定のチェックの見張り・判定をスレッドに書けなかったことの見張り */
+function handleWatch(
   message: Message<unknown>,
-  notice: JudgeNotice,
+  notice: JudgeNotice | ThreadPostNotice,
   env: SlackEnv,
   d: SlackDeps,
 ): Promise<void> {
-  const row = { id: notice.id, count: notice.pulls.length, reason: "judge" };
-  const text = () => judgeText(notice, env.GITHUB_REPOSITORY ?? "");
+  const repository = env.GITHUB_REPOSITORY ?? "";
+  const { count, text } =
+    notice.kind === "judge"
+      ? { count: notice.pulls.length, text: () => judgeText(notice, repository) }
+      : {
+          count: notice.replies + notice.closes,
+          text: () => threadPostText(notice, repository),
+        };
+  const row = { id: notice.id, count, reason: notice.kind };
   return sendToChannel(message, { row, text }, env, d);
 }
 
@@ -447,7 +456,8 @@ function handlePlain(
 ): Promise<void> {
   if (notice.kind === "rest") return handleRest(message, notice, env, d);
   if (notice.kind === "deploy") return handleDeploy(message, notice, env, d);
-  if (notice.kind === "judge") return handleJudge(message, notice, env, d);
+  if (notice.kind === "judge" || notice.kind === "thread-post")
+    return handleWatch(message, notice, env, d);
   return handleDigest(message, notice, env, d);
 }
 

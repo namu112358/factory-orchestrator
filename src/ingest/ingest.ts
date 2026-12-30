@@ -10,6 +10,7 @@ import {
 import {
   baseAdvanced,
   githubEventTime,
+  githubRecord,
   ignoredReason,
   type IssueTurnEvent,
   payloadRepository,
@@ -239,7 +240,7 @@ export async function handleGithub(
   await keepOutcomes(env, delivered);
 
   // D1 に書かない出来事・D1 で重複した出来事でも、オーケストレーターへ渡すものは渡す
-  const input = deliveryInput(
+  const moving = deliveryInput(
     turn,
     // オーケストレーターが回の持ち主を決める材料（送り手・担当者・作った人。src/flow/core/person.ts）
     turn ? peopleOf(event, payload) : null,
@@ -247,6 +248,7 @@ export async function handleGithub(
     // 土台のブランチが進んだ（土台へ向けた PR のマージ・土台への送り）。オーケストレーターが、開いた PR のある Issue を見直す
     baseAdvanced(event, payload, namingOf(env)),
   );
+  const input = moving ?? assigneeChange(event, payload, receivedAt);
   const handed = input === null ? "delivered" : await handEvent(env, delivery, input, receivedAt);
   if (handed instanceof Response) return handed;
   await signalDraftCheck(env, fact, delivery);
@@ -448,6 +450,15 @@ function deliveryInput(
   if (turn) return { ...turn, ...(people ? { people } : {}), ...pull, ...base };
   if (fact) return { issue: fact.issue ?? 0, event: null, pull: fact, ...base };
   return moved ? { issue: 0, event: null, ...base } : null;
+}
+
+/** 担当者を付けた・外した出来事。番の出来事にならないので、回の持ち主の材料だけを渡す */
+function assigneeChange(event: string, payload: unknown, receivedAt: number): InboxInput | null {
+  const people = peopleOf(event, payload);
+  const { issue } = githubRecord(event, payload);
+  if (people?.change === undefined || issue === null) return null;
+  const at = githubEventTime(event, payload) ?? receivedAt;
+  return { issue, event: null, people: { ...people, at } };
 }
 
 /** 型の Env に無い（wrangler.jsonc に書かない任意の変数） */

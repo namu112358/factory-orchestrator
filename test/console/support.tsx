@@ -94,12 +94,12 @@ export const portsAnswer = (over: Record<string, unknown> = {}) => ({
 
 export const modesAnswer = (over: Record<string, unknown> = {}) => ({
   repositories: [repository()],
-  changes: [],
   unregistered: [],
   ...over,
 });
 
 export const PORTS = "/api/accounts/acme/ports";
+export const RECENT = "/api/accounts/acme/timeline?repository=Acme%2Fapp";
 export const RESTS = "/api/accounts/acme/rests";
 export const MODES = "/api/accounts/acme/repositories";
 
@@ -110,6 +110,7 @@ export const adminApi = (): FakeApi =>
     .on("GET /api/apps", { admin: true, apps: [], installs: [] })
     .on(`GET ${PORTS}`, portsAnswer())
     .on(`GET ${MODES}`, modesAnswer())
+    .on(`GET ${RECENT}`, { items: [], next: null })
     .on("GET /api/accounts/acme/limits", { total: null, repositories: [] })
     .on("GET /api/accounts/acme/own-limits", { registered: true, repositories: [] })
     .on(`GET ${RESTS}`, { now: 0, repositories: [] })

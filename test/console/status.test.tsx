@@ -21,6 +21,9 @@ const issue = (over: Record<string, unknown> = {}) => ({
   retry_at: null,
   slot: null,
   owner: null,
+  waits_slot: null,
+  hold: null,
+  overlap_with: [],
   ...over,
 });
 const answer = (over: Record<string, unknown> = {}) => ({

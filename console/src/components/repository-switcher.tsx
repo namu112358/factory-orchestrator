@@ -27,7 +27,8 @@ export function RepositorySwitcher({ account }: Readonly<{ account: string }>) {
   if (views === undefined || shown === undefined) return null;
   const choose = (repository: string | null) => {
     if (repository === null) return;
-    void navigate({ to: ".", search: { account, repository } });
+    // 「動きの記録」の種類の絞りは残し、すべてのリポジトリを見ていたら、選んだ 1 つに替える
+    void navigate({ to: ".", search: ({ kind }) => ({ account, repository, kind }) });
   };
   return (
     <Combobox
