@@ -2,6 +2,7 @@
  * App の名前で書く受け手（approval-check.ts・merge-protections.ts・trunk-enqueue.ts）が、GitHub に聞く口
  */
 import { NotFound, type Read } from "../github/pull-verdict.ts";
+import { UnmadeWriteToken } from "../github/read-token.ts";
 import { DEFAULT_RETRY_AFTER_SECONDS, type GithubVerdict, writeResult } from "./core/dispatch.ts";
 import type { WriteUse } from "./core/write-permissions.ts";
 import type { Deps } from "./deps.ts";
@@ -19,7 +20,7 @@ export class Unanswered extends Error {
   }
 }
 
-/** 個人のトークンではチェックを書けないので倒さない。App のトークンを作れなければ、投げて受け直す */
+/** 個人のトークンではチェックを書けないので倒さない。App のトークンを作れなければ投げる（受け直すかは、呼ぶ側が決める） */
 export async function appGithub(env: Env, attempts: number, d: Deps, use: WriteUse = "approval") {
   const token = await appTokenFor(env, d, use);
   if (!token || !REPOSITORY.test(env.GITHUB_REPOSITORY ?? ""))
@@ -45,6 +46,12 @@ export const readVia =
     return body as T;
   };
 
+/** App に権限が無ければ、受け直しても作れない（毎時の頼みのたびに、上限まで受け直さない） */
+export function failureOf(error: unknown): GithubVerdict {
+  if (error instanceof Unanswered) return error.verdict;
+  return error instanceof UnmadeWriteToken && error.refused ? { kind: "fatal" } : RETRY;
+}
+
 /** チェックを書く仕事を 1 つ流し、伝言を片付ける。上限と 5xx は遅らせて受け直し、ほかの失敗はあきらめる。what はログに出す仕事の名前 */
 export async function settleWork(
   message: Message<unknown>,
@@ -56,7 +63,7 @@ export async function settleWork(
     await work();
   } catch (error) {
     console.error("チェックを書く仕事を終えられませんでした", what, message.body, error);
-    verdict = error instanceof Unanswered ? error.verdict : RETRY;
+    verdict = failureOf(error);
   }
   const result = writeResult(verdict, "written", message.attempts);
   if (result === "retry" && verdict.kind === "retry") {

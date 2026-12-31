@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { MAX_FIXES, OUTSIDE_DEADLINE_MS, ROUTINE_PR_AUTHOR } from "../../src/flow/core/rules.ts";
+import { testAppPem } from "./support/app-key.ts";
 import { Factory } from "./support/factory.ts";
 import type { FakePull } from "./support/fake-github.ts";
 import { pullRequest } from "./support/inputs.ts";
@@ -67,6 +68,24 @@ describe("Issue のブランチの draft の PR", () => {
       extra("scan", "cancelled", "extra-app", 1),
     ]);
     expect(pullOf(f, 8402)?.draft).toBe(false);
+  });
+
+  it("PR の作者が bot でない設定でも、この App のチェックは待たず、ほかの App の同じ名前のチェックは待つ", async () => {
+    const f = await Factory.create("live");
+    f.extraVars = {
+      ROUTINE_PR_AUTHOR: "someone",
+      GITHUB_APP_ID: "12345",
+      GITHUB_APP_PRIVATE_KEY: await testAppPem(),
+    };
+    await implemented(f, 8410);
+    const waiting = (id: number) => {
+      const check = extra("Trunk Merge Protection", null, "own-app");
+      return { ...check, app: { ...check.app, id } };
+    };
+    await see(f, 8410, [waiting(999)]);
+    expect(pullOf(f, 8410)?.draft).toBe(true);
+    await see(f, 8410, [waiting(12345)]);
+    expect(pullOf(f, 8410)?.draft).toBe(false);
   });
 
   it("落ちたら直しの回を起動し、上限を超えたら人の番にする", async () => {
@@ -153,6 +172,26 @@ describe("Issue のブランチの draft の PR", () => {
         uncounted: [
           { app: "mergify", checks: null },
           { app: OWN_APP, checks: expect.arrayContaining(["merge-approval"]) as string[] },
+        ],
+      },
+    });
+  });
+
+  it("PR の作者が bot でない設定では、この App のチェックを ID で、直さない一覧に入れて渡す", async () => {
+    const f = await Factory.create("live");
+    f.extraVars = {
+      ROUTINE_PR_AUTHOR: "someone",
+      GITHUB_APP_ID: "12345",
+      GITHUB_APP_PRIVATE_KEY: await testAppPem(),
+    };
+    await implemented(f, 8411);
+    await see(f, 8411, [extra("scan", "failure")]);
+    expect(await f.claim(8411, 2, "session-fix")).toMatchObject({
+      job: "fix",
+      tools: {
+        uncounted: [
+          { app: "mergify", checks: null },
+          { app_id: "12345", checks: ["merge-approval", "Trunk Merge Protection"] },
         ],
       },
     });
