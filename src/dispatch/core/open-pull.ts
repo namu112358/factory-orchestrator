@@ -19,8 +19,8 @@ export const OPEN_PULL_PERMISSIONS = { pull_requests: "write", contents: "read" 
 /** GitHub の題の上限 256 字・本文の上限 65,536 字 */
 const MAX_TITLE = 256;
 const MAX_BODY = 65_536;
-/** 証拠の長さの上限。GitHub の文書に上限の記載が無いので、PR の Artifacts に置けると試した長さにする */
-const MAX_EVIDENCE = 900_000;
+/** 証拠と解説の、それぞれの長さの上限。GitHub の文書に上限の記載が無いので、PR の Artifacts に置けると試した長さにする */
+const MAX_ARTIFACT = 900_000;
 /** git の決まりのうち素直なもの（区切りの頭に `.` を置かない・`..` を含まない） */
 const HEAD = /^(?!.*\.\.)[A-Za-z0-9_-][A-Za-z0-9._-]*(?:\/[A-Za-z0-9_-][A-Za-z0-9._-]*)*$/u;
 
@@ -29,13 +29,14 @@ export const PullRequestInputSchema = v.strictObject({
   title: v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(MAX_TITLE)),
   body: v.pipe(v.string(), v.maxLength(MAX_BODY)),
   evidence: v.optional(v.string()),
+  explainer: v.optional(v.string()),
 });
 
 export type PullRequestInput = v.InferOutput<typeof PullRequestInputSchema>;
 
-/** `POST /pull` の本文。base は、積む PR で下の層のブランチを指すときだけ。証拠はセッションが自分で置くので受けない */
+/** `POST /pull` の本文。base は、積む PR で下の層のブランチを指すときだけ。証拠と解説はセッションが自分で置くので受けない */
 const SessionPullSchema = v.strictObject({
-  ...v.omit(PullRequestInputSchema, ["evidence"]).entries,
+  ...v.omit(PullRequestInputSchema, ["evidence", "explainer"]).entries,
   base: v.optional(PullRequestInputSchema.entries.head),
   session_id: SessionIdSchema,
 });
@@ -106,20 +107,28 @@ export const openPullBody = (input: PullRequestInput, base: string) => ({
   draft: true,
 });
 
-/** `PUT /repos/{owner}/{repo}/pulls/{pull_number}/artifacts/{identifier}` の値 */
-export const EVIDENCE_NAME = "evidence";
+/**
+ * `/done` の pull_request の項目と、PR の Artifacts での名前（`PUT /repos/{owner}/{repo}/pulls/{pull_number}/artifacts/{identifier}`）。
+ * evidence: 動かして確かめた証拠。explainer: 人が先に読む図解の解説
+ */
+export const ARTIFACT_NAMES = { evidence: "evidence", explainer: "解説" } as const;
+export type ArtifactKey = keyof typeof ARTIFACT_NAMES;
+export const ARTIFACT_KEYS = ["evidence", "explainer"] as const satisfies readonly ArtifactKey[];
+
 /** commit_oid は付けない（付けると、次の push の後に既定の一覧から外れる） */
-export const evidenceBody = (html: string) => ({ type: "embedded_html", body: html }) as const;
-export const evidenceFits = (html = ""): boolean => html.length <= MAX_EVIDENCE;
+export const artifactBody = (html: string) => ({ type: "embedded_html", body: html }) as const;
+/** 長すぎて置けない項目（無ければ null） */
+export const tooLongArtifact = (input: Pick<PullRequestInput, ArtifactKey>): ArtifactKey | null =>
+  ARTIFACT_KEYS.find((key) => (input[key]?.length ?? 0) > MAX_ARTIFACT) ?? null;
 
 /** 置き直す前に待つ時間。Routine の `/done` を待たせるので、短く 2 回まで */
-const EVIDENCE_WAITS_MS = [1000, 3000];
-/** 証拠を置けなかったとき、置き直すまでに待つ時間。待っても変わらない断り（4xx）と、使い切ったときは null。tried: もう置き直した回数 */
-export const evidenceWaitMs = (status: number, tried: number): number | null =>
-  status === 0 || status >= 500 ? (EVIDENCE_WAITS_MS[tried] ?? null) : null;
+const ARTIFACT_WAITS_MS = [1000, 3000];
+/** 置けなかったとき、置き直すまでに待つ時間。待っても変わらない断り（4xx）と、使い切ったときは null。tried: もう置き直した回数 */
+export const artifactWaitMs = (status: number, tried: number): number | null =>
+  status === 0 || status >= 500 ? (ARTIFACT_WAITS_MS[tried] ?? null) : null;
 
-/** 証拠を置いた結果。`/done` の答えの evidence */
-export type EvidenceResult = "placed" | "failed";
+/** 置いた結果。`/done` の答えの evidence と explainer（渡された項目だけ） */
+export type PlacedArtifacts = Partial<Record<ArtifactKey, "placed" | "failed">>;
 
 const numbered = nested({ number: id });
 

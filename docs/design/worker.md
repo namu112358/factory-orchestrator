@@ -158,7 +158,7 @@ PR の危なさを Claude に判定させるチェックは、API の上限や�
 
 ### 証拠が古くなった印
 
-人が差分でなく証拠を見て承認できるように、証拠が今のコードのものかを見えるようにします。PR に commit が足されたときと Ready になったときに、受け口が写しのキューに頼みを積み、受け手（`src/dispatch/evidence.ts`）が、古ければ証拠の先頭に印を出します。
+人が差分でなく証拠を見て承認できるように、証拠が今のコードのものかを見えるようにします。PR に commit が足されたときと Ready になったときに、受け口が写しのキューに頼みを積み、受け手（`src/dispatch/evidence.ts`）が、古ければ証拠の先頭に印を出します。図解の解説（Artifacts の `解説`）にも、同じ決まりで印を出します（下の「証拠」は、解説も含む）。
 
 - どの commit の証拠かは、証拠の文に書かれた SHA から読みます。GitHub の `commit_oid` に結ぶと、次の push の後に既定の一覧から証拠ごと消えるためです。書かれた SHA が PR に無ければ、rebase で外れた commit とみて、GitHub に残っているものと比べます。
 - 証拠の commit と頭を直に比べず、それぞれが土台に足した変更どうしを比べます。直に比べると、土台を取り込んだだけで、ほかの PR の変更まで数えます。それで違ったファイルも、2 つの commit で中身が同じなら外します（積む PR の下の層がマージされると、下の層の変更が土台の側に移るため）。
@@ -174,6 +174,7 @@ PR が持ち主の Approve を待つか（[classify.md](../jobs/classify.md)）�
 
 - Worker に置くのは、型（慎重型・自律型）をリポジトリごとの設定 `MERGE_MODE` から読めて、ほかのリポジトリでも、ワークフローを置かずに同じ判定を使えるためです。GitHub Actions で判定していたときと違い、判定に使うのは配った版だけで、PR の中身では変わりません。判定を変えた PR は、配ってから効きます。設定の無いリポジトリには書きません（台帳を読めない間と、`settings` が壊れて Merge Mode も読めないときの AI の回の PR を除く）。Worker に置いた値は、台帳に行の無い環境変数のリポジトリだけに効きます。行があれば行の設定だけを読むので、管理画面の表示とずれません。台帳を読めない間は、行の値が分からないので、慎重型で判定します。
 - AI の回の PR が、リポジトリの設定 `PROTECTED_PATHS` のファイルを変えていれば、区分によらず待たせます（[repositories.md](repositories.md) の「AI の回に変えさせないファイル」）。
+- 自律型で、設定 `COSTS_CAPPED` が `true` なら、「費用が増える」だけでは待たせません（[classify.md](../jobs/classify.md) の「リポジトリの止め方」）。
 - その理由で待つ PR のレビューは、チェックを書いた後に、ここから回の持ち主に頼みます（Issue #1609）。Ready にする頼みから頼まないのは、差分と設定を読まないと分からず、Ready の後の push や、後から読めなくなった設定でも待つためです。頼むのは PR ごとに 1 回で、D1 の `pull_people_writes` で見分けます（`requested_reviewers` は、レビューが出ると消える）。記録を読めないときは頼まず、毎時の判定し直しに任せます。依頼に失敗しても、書いたチェックは変えません。
 - 開いている PR は、毎時の突き合わせで判定し直します（`src/reconcile/approval-recheck.ts`）。型を替えたときは、PR に何も起きなくても答えが変わるためです。同じ答えがもう付いていれば書きません。
 - App に Checks の Read and write が要ります。無ければチェックは付きません。付かない PR は持ち主を待ちます。本体の Worker が止まっている間も同じで、持ち主の Approve があればマージできます。
@@ -316,11 +317,13 @@ PR の中身を読んで危なさを分ける役を、リポジトリごとの�
 `/claim` は、その回を取れたのが先の 1 つなら、仕事の中身（`job`・ブランチの名前 `branch`・PR の向き先 `base`。`docs/design/naming.md`）と、その回だけに効く合言葉を返します（オーケストレーターのトランザクションの中で、core の `claim` と、回ごとに 1 行の記録で決める）。取れなければ「何もせずに終える」を返します。どちらも 200 です。鍵が合わない・空なら 401、本文の形が合わなければ 400 です。
 
 ```json
-{ "claimed": true, "action": "work", "issue": 7, "run": 2, "job": "implement", "token": "<43 文字>", "done_url": "https://<Worker の URL>/done", "pr_creator": "routine", "auto_scope": { "risk": "<上限のラベル>", "effort": "<上限のラベル>" }, "merge_mode": "hitl" }
+{ "claimed": true, "action": "work", "issue": 7, "run": 2, "job": "implement", "token": "<43 文字>", "done_url": "https://<Worker の URL>/done", "pr_creator": "routine", "explainer": true, "auto_scope": { "risk": "<上限のラベル>", "effort": "<上限のラベル>" }, "merge_mode": "hitl" }
 { "claimed": false, "action": "exit" }
 ```
 
 `pr_creator` は、PR を作る App（`GITHUB_PR_APP_ID`。無ければ読み書きの App の `GITHUB_APP_ID`）と秘密鍵（読み書きの App と同じ App なら `GITHUB_APP_PRIVATE_KEY`、別の App なら `GITHUB_PR_APP_PRIVATE_KEY`）がそろい、`GITHUB_REPOSITORY` が読めれば `app`、ほかは `routine` です。`app` のとき、Routine は PR を作らず、`/done` の `pull_request` で渡します（下）。
+
+`explainer` は、`/done` の `pull_request` で `explainer` を受けられる印です。`pull_request` は知らない項目があると断るので、手順書は、この印を見てから送ります（印の無い古い Worker に送ると、PR を作れなくなる）。
 
 `merge_mode` は、そのリポジトリの Merge Mode（`hitl` は慎重型・`hotl` は自律型。[console.md](console.md) の「Merge Mode を選ぶ」）です。`auto_scope` は、自動で進める危険度と手間の上限（`src/flow/core/flow.json` の `scope.auto`）です。実装の回は、コードを読んで見立て直したときに、付いているラベルより重く、この上限も超えていれば、PR を作らずに `blocked` で止まります（Issue #614）。手順の文に値を写さず、答えで渡します（対象のリポジトリには `flow.json` が無いため）。
 
@@ -338,7 +341,7 @@ PR の中身を読んで危なさを分ける役を、リポジトリごとの�
 
 `/done` の `outcome` は、`src/flow/core/flow.json` の `ends` のうち `by` が `routine` のもので、回を取ったときの仕事が受けるもの（`jobs`）です。答えは 200 の `{ "done": true, "issue": 7, "run": 2, "outcome": "..." }` で、同じ `/done` を 2 回受けても答えも台帳も同じです。合言葉が合わなければ 401、回が古い（期限切れで出し直した後など）か前に違う終わり方を受けていれば 409、本文の形が合わなければ 400 です。
 
-`pr-created` の `/done` は、任意の `pull_request`（`{ "head": "<ブランチ>", "title": "<題>", "body": "<本文>", "evidence": "<任意。証拠の HTML>" }`）を受けます。受けたら Worker が、ブランチが設定の形でその Issue に戻るか（違えば 400）と、合言葉と回（何も書かずに。オーケストレーターの `checkDone`）を確かめてから、PR を作る App のトークン（Pull requests の書き込みと Contents の読み取り、このリポジトリだけに絞る。Contents は、非公開のリポジトリで、PR にするブランチを GitHub が見つけるのに要ると見ている）で draft の PR を作り、終わりを受けます。答えには作った PR の番号（`pull_request`）が足されます。同じブランチの PR がもう開いていれば、その PR を作ったものとします。作れなければ 502（`reason` が `pr-create-failed`）で、終わりは受けません。答えの `detail` とログには、GitHub が断った文（`message` と `errors`）を、長さに上限を付けて入れます。`evidence` があれば、PR を作った後に、同じ App で PR の Artifacts に置きます。Worker が置くのは、PR ができるのが `/done` の中で、`/done` の後の Routine の書き込みはフックに断られるためです。長すぎる `evidence` は、縮めて送り直せるように、PR を作る前に 400（`reason` が `evidence-too-long`）で断ります。GitHub は、作ったばかりの PR に一時的に 500 を返すことがあるので、2 回まで置き直します。それでも置けなかったときは終わりを受け、結果（`placed`・`failed`）を答えの `evidence` に入れます。commit には結びません（結ぶと、次の push の後に GitHub の既定の一覧から外れる）。前に受けた終わりの呼び直しは、PR を作らずに通します。Routine が自分で PR を作ると、クラウドの中継が GitHub への資格を持ち主のものに差し替えるので、作者が持ち主になります（持ち主は Code Owner として Approve できない）。
+`pr-created` の `/done` は、任意の `pull_request`（`{ "head": "<ブランチ>", "title": "<題>", "body": "<本文>", "evidence": "<任意。証拠の HTML>", "explainer": "<任意。図解の解説の HTML>" }`）を受けます。受けたら Worker が、ブランチが設定の形でその Issue に戻るか（違えば 400）と、合言葉と回（何も書かずに。オーケストレーターの `checkDone`）を確かめてから、PR を作る App のトークン（Pull requests の書き込みと Contents の読み取り、このリポジトリだけに絞る。Contents は、非公開のリポジトリで、PR にするブランチを GitHub が見つけるのに要ると見ている）で draft の PR を作り、終わりを受けます。答えには作った PR の番号（`pull_request`）が足されます。同じブランチの PR がもう開いていれば、その PR を作ったものとします。作れなければ 502（`reason` が `pr-create-failed`）で、終わりは受けません。答えの `detail` とログには、GitHub が断った文（`message` と `errors`）を、長さに上限を付けて入れます。`evidence`・`explainer` があれば、PR を作った後に、同じ App で PR の Artifacts に、`evidence`・`解説` の名前で置きます。Worker が置くのは、PR ができるのが `/done` の中で、`/done` の後の Routine の書き込みはフックに断られるためです。長すぎれば、縮めて送り直せるように、PR を作る前に 400（`reason` が `evidence-too-long` か `explainer-too-long`）で断ります。GitHub は、作ったばかりの PR に一時的に 500 を返すことがあるので、2 回まで置き直します。それでも置けなかったときは終わりを受け、結果（`placed`・`failed`）を、渡されたものごとに答えの `evidence`・`explainer` に入れます（片方を置けなくても、もう片方は置く）。commit には結びません（結ぶと、次の push の後に GitHub の既定の一覧から外れる）。前に受けた終わりの呼び直しは、PR を作らずに通します。Routine が自分で PR を作ると、クラウドの中継が GitHub への資格を持ち主のものに差し替えるので、作者が持ち主になります（持ち主は Code Owner として Approve できない）。
 
 ## `POST /owner`（古い回のセッションが降りる。Issue #65）
 

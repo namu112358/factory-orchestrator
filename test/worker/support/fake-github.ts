@@ -167,6 +167,8 @@ export class FakeGithub {
   readonly reviews = new Map<number, unknown[]>();
   /** PR の番号 → `GET /pulls/{n}/files` の答え */
   readonly files = new Map<number, unknown[]>();
+  /** PR の番号 → `GET /pulls/{n}/files` が失敗して返す status */
+  readonly filesStatus = new Map<number, number>();
   /** 番号 → `GET /issues/{n}/events` の答え。古い順 */
   readonly events = new Map<number, unknown[]>();
   /** 置いた Issue だけ、Issue の答えに updated_at が入る（UNIX 時刻のミリ秒） */
@@ -886,7 +888,9 @@ export class FakeGithub {
     const reviews = /^\/pulls\/(\d+)\/reviews$/u.exec(path);
     if (reviews) return Response.json(this.reviews.get(Number(reviews[1])) ?? []);
     const files = /^\/pulls\/(\d+)\/files$/u.exec(path);
-    return files ? Response.json(this.files.get(Number(files[1])) ?? []) : null;
+    if (!files) return null;
+    const status = this.filesStatus.get(Number(files[1])) ?? null;
+    return failedOr(status, () => Response.json(this.files.get(Number(files[1])) ?? []));
   }
 
   /** 頭の commit のチェックと、土台と比べた答え */

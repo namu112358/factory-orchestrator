@@ -58,6 +58,12 @@ describe("PR の答えの人の欄（pullPeople）", () => {
       assert.equal(guarded(kind, undefined), false, kind);
     }
   });
+
+  it("支払い先に上限を付けた自律型では、「費用が増える」で持ち主に頼まない", () => {
+    const body = { body: "区分: 費用が増える — 理由" };
+    assert.equal(pullPeople(body, "hotl")?.guarded, true);
+    assert.equal(pullPeople(body, "hotl-capped")?.guarded, false);
+  });
 });
 
 describe("担当者とレビューの頼み方（peopleStep）", () => {

@@ -330,4 +330,17 @@ describe("見本のテストの流し方", () => {
       assert.ok(existsSync(join(SAMPLES, `${sample.issue}.json`)));
     }
   });
+
+  it("手間の低と中の見本が、どちらもあり、合わせて 6 件以上ある", () => {
+    const samples = readSamples(SAMPLES);
+    const count = (effort: string) => samples.filter((s) => s.labels.includes(effort)).length;
+    const [low, medium] = [count("effort:low"), count("effort:medium")];
+    assert.ok(low > 0 && medium > 0, `低 ${low} 件・中 ${medium} 件`);
+    assert.ok(low + medium >= 6, `合わせて ${low + medium} 件`);
+  });
+
+  it("見本の本文に、直した後の commit が書かれていない", () => {
+    for (const { issue, body, after } of readSamples(SAMPLES))
+      assert.ok(!body.includes(after.slice(0, 7)), `見本 ${issue}`);
+  });
 });

@@ -1,5 +1,5 @@
 /**
- * PR に置いた証拠が古くなったら、証拠の先頭に印を出す頼みの受け手（積むのは受け口。判定は core/evidence.ts）。
+ * PR に置いた証拠か解説が古くなったら、その先頭に印を出す頼みの受け手（積むのは受け口。判定は core/evidence.ts）。
  * 人が証拠を見て承認できるように知らせるだけで、マージは止めない
  */
 import { isShadow } from "../director/contract.ts";
@@ -102,7 +102,7 @@ async function markEvidences(ask: Ask): Promise<number> {
   const commits = await readCommits(ask, pull);
   let marked = 0;
   for (const evidence of evidences) {
-    const body = markedEvidence(evidence.body, await freshnessOf(ask, evidence, pull, commits));
+    const body = markedEvidence(evidence, await freshnessOf(ask, evidence, pull, commits));
     if (body === evidence.body) continue;
     // 比べている間に置き直された証拠を、前の中身で上書きしない（置き直しには次の push か Ready で印を付け直す）
     const now = (await readEvidences(ask)).find((e) => e.number === evidence.number);
