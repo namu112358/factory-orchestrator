@@ -73,7 +73,7 @@ it("マージした PR 1 件あたりの時間を、PR の分と列の試しの�
     job([2, "c"], "check-node", [at, 5]),
     pull(3, "mergify/merge-queue/x", null, at),
     job([3, "d"], "check-static", [at, 6]),
-    pull(4, "mergify/merge-queue/y", null, at),
+    pull(4, "trunk-merge/y", null, at),
     job([4, "e"], "check-static", [at, 3]),
     pull(5, "release-please--main", at),
     job([5, "f"], "check-static", [at, 70]),
@@ -116,6 +116,9 @@ it("待ち時間は版を見てから最初の check の合否まで。check の
     job([2, "q"], "check", [at, 99]),
     pull(3, "release-please--main", null),
     revision(3, "r", at),
+    pull(4, "trunk-merge/x", null),
+    revision(4, "t", at),
+    job([4, "t"], "check", [at, 99]),
   ]);
   expect(await read()).toMatchObject([
     // 2・3・4・10 分

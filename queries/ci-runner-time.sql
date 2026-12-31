@@ -19,8 +19,8 @@
 --   1. 数えるのは ci.yml のジョブ（Dynamic CI・check・check-*・sonar）だけ。check_results にワークフローの名前は無いので、
 --      ジョブの名前で選ぶ。違う名前のリポジトリでは 0 になる。CodeQL や PR の題の検査は入らない。
 --   2. 時間は、ジョブの始まりから終わりまで。GitHub の請求は、ジョブごとに分へ切り上げるので、これより大きい。
---   3. 列の試しは、head_ref が mergify/merge-queue/ で始まる PR。1 つの試しが複数の PR をまとめることがあり、元の PR に結ぶ記録は
---      無いので、週の平均でしか出せない。その週にマージした PR が無ければ、*_per_merged は NULL。
+--   3. 列の試しは、head_ref が mergify/merge-queue/ か trunk-merge/ で始まる PR（src/github/core/queue-pulls.ts）。
+--      1 つの試しが複数の PR をまとめることがあり、元の PR に結ぶ記録は無いので、週の平均でしか出せない。その週にマージした PR が無ければ、*_per_merged は NULL。
 --   4. 版の PR（release-please--）は、どの数にも入れない。マージせずに閉じた PR と開いている PR は、待ち時間にだけ入れる。
 --   5. 待ち時間には、実行機が空くのを待つ時間も入る。流し直しで check が 2 つ以上あれば、最初に終わったものまで。
 --   6. PR に結べないチェック（check_results.pr が NULL。main への push など）は数えない。
@@ -31,7 +31,8 @@ from_(t) AS (
   FROM since
 ),
 pull AS MATERIALIZED (
-  SELECT repository, pr, merged_at, closed_at, COALESCE(head_ref, '') LIKE 'mergify/merge-queue/%' AS queue
+  SELECT repository, pr, merged_at, closed_at,
+    COALESCE(head_ref, '') LIKE 'mergify/merge-queue/%' OR COALESCE(head_ref, '') LIKE 'trunk-merge/%' AS queue
   FROM pull_requests
   WHERE COALESCE(head_ref, '') NOT LIKE 'release-please--%'
 ),
