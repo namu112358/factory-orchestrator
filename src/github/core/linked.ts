@@ -72,6 +72,15 @@ export function bodyIssues(body: string | null, repository: string | null): numb
   return [...new Set(found)];
 }
 
+/** 本文が `Closes`・`Refs` のどちらかで結んでいる、すべての Issue（bodyIssues と違い、閉じる Issue があっても `Refs` を落とさない） */
+export function linkedIssues(body: string | null, repository: string | null): number[] {
+  if (body === null) return [];
+  const listed = proseLines(body)
+    .filter((line) => LINK_LINE.test(line))
+    .flatMap((line) => listedIn(line));
+  return [...new Set([...closingIssues(body, repository), ...listed])];
+}
+
 const bodyShape = record({ body: text });
 
 /**

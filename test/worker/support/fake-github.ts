@@ -28,7 +28,7 @@
  * - `GET /repos/{owner}/{repo}/issues/{n}/parent`: 親の Issue（`parents` に置いたもの。無ければ 404）。`sub_issues_summary` は、
  *   `parents` で同じ親を持つ子の数と、そのうち閉じた数。Issue の答えには、閉じた Issue の `state_reason`・`closed_at`
  *   （`closeInfo` に置いたもの）と、親を持つ Issue の `parent_issue_url` も入る
- * - `GET /repos/{owner}/{repo}/issues/{n}/timeline`: 本文に番号のある PR からの参照（ほかの出来事は返さない）
+ * - `GET /repos/{owner}/{repo}/issues/{n}/timeline`: `timelines` に置いた出来事と、コメントと、本文に番号のある PR からの参照（ページは分けない）
  * - `GET /repos/{owner}/{repo}/issues/{n}/comments?since=`: コメント（`comments` と、その書いた時刻）。since より前は返さない
  * - `GET /repos/{owner}/{repo}/issues/comments/{id}`: 1 つのコメント（`issueComments` に置いたもの。知らない番号は 404。
  *   `issue_url` は、置いた `repository`（無ければ呼ばれたリポジトリ）のその Issue。`written` に置いた欄（書いた人・時刻）も入る）
@@ -171,6 +171,10 @@ export class FakeGithub {
   readonly events = new Map<number, unknown[]>();
   /** 置いた Issue だけ、Issue の答えに updated_at が入る（UNIX 時刻のミリ秒） */
   readonly updatedAt = new Map<number, number>();
+  /** 置いた Issue だけ、Issue の答えに created_at が入る（UNIX 時刻のミリ秒） */
+  readonly createdAt = new Map<number, number>();
+  /** 番号 → timeline に足す出来事（ラベルの付け外し・参照・コメントのほか） */
+  readonly timelines = new Map<number, unknown[]>();
   /** Issue を書いた人。置かない Issue は、持ち主（OWNER）が書いたものとして答える */
   readonly authors = new Map<number, { login: string; association: string; type?: string }>();
   /** 書き手の login（小文字）→ role_name（admin・maintain・write・triage・read）。無い人は read */
@@ -189,6 +193,8 @@ export class FakeGithub {
   repositoryId = 4242;
   /** App の Webhook の config.url（null なら `GET /app/hook/config` は 404） */
   appHookUrl: string | null = null;
+  /** 置くと、`GET /app` が、この名前の App を答える */
+  appSlug: string | null = null;
   /** 新しい順の、App の Webhook の配達 */
   readonly appDeliveries: FakeDelivery[] = [];
   /** 置くと、`GET /app/hook/deliveries` がこの status で失敗する */
@@ -664,8 +670,12 @@ export class FakeGithub {
   }
 
   private updatedJson(issue: number) {
-    const at = this.updatedAt.get(issue);
-    return at === undefined ? {} : { updated_at: new Date(at).toISOString() };
+    const at = (time: number | undefined) =>
+      time === undefined ? undefined : new Date(time).toISOString();
+    return {
+      created_at: at(this.createdAt.get(issue)),
+      updated_at: at(this.updatedAt.get(issue)),
+    };
   }
 
   private closedJson(issue: number) {
@@ -699,19 +709,33 @@ export class FakeGithub {
     );
   }
 
-  /** 本文に番号のある PR からの参照だけを返す */
+  /** `timelines` に置いた出来事・コメント（どれも bot のもの）・本文に番号のある PR からの参照 */
   private timelineJson(issue: number): Response {
     const mention = new RegExp(`#${issue}\\b`, "u");
-    return Response.json(
-      this.pulls
-        .filter((p) => mention.test(p.body ?? ""))
-        .map((p) => ({
-          event: "cross-referenced",
-          source: {
-            issue: { number: p.number, state: p.state, closed_at: p.mergedAt, pull_request: {} },
+    const at = this.commentedAt.get(issue) ?? [];
+    const comments = (this.comments.get(issue) ?? []).map((body, i) => ({
+      event: "commented",
+      id: i + 1,
+      body,
+      created_at: new Date(at[i] ?? 0).toISOString(),
+      actor: { login: FAKE_BOT },
+    }));
+    const references = this.pulls
+      .filter((p) => mention.test(p.body ?? ""))
+      .map((p) => ({
+        event: "cross-referenced",
+        source: {
+          issue: {
+            number: p.number,
+            state: p.state,
+            closed_at: p.mergedAt,
+            pull_request: { merged_at: p.mergedAt },
+            body: p.body,
+            repository: { full_name: FAKE_REPOSITORY },
           },
-        })),
-    );
+        },
+      }));
+    return Response.json([...(this.timelines.get(issue) ?? []), ...comments, ...references]);
   }
 
   private parentJson(child: number): Response {
@@ -871,6 +895,8 @@ export class FakeGithub {
       return Response.json({ message: "failed" }, { status: this.installationStatus });
     if (path === "/installation")
       return Response.json({ id: FAKE_INSTALLATION_ID, permissions: { repository_hooks: "read" } });
+    if (pathname === "/app" && this.appSlug !== null)
+      return Response.json({ slug: this.appSlug, owner: { login: "acme" } });
     if (pathname === "/app/hook/config") {
       if (this.appHookUrl === null) return Response.json({ message: "Not Found" }, { status: 404 });
       return Response.json({ content_type: "json", insecure_ssl: "0", url: this.appHookUrl });
