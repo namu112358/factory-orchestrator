@@ -83,6 +83,7 @@ describe("コラボレーターができること", () => {
       "/api/accounts/acme/ports",
       "/api/accounts/acme/repositories",
       "/api/accounts/acme/status",
+      "/api/accounts/acme/board",
       "/api/accounts/acme/claude",
       "/api/accounts/acme/ask-routine",
       "/api/accounts/acme/slack",

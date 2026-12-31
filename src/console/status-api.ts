@@ -21,7 +21,7 @@ type Row = {
 };
 
 /** Issue ごとに索引（plan_shadow_issue_at）で引く。リポジトリだけで引くと、過ぎた見直しを全部読む */
-async function reviewsSince(
+export async function reviewsSince(
   env: PortsEnv,
   repository: string,
   issues: readonly number[],
@@ -53,7 +53,7 @@ async function reviewsSince(
 }
 
 /** Issue ごとの PR。いくつもあれば、開いているもの、無ければ最新のもの */
-async function pullsOf(
+export async function pullsOf(
   env: PortsEnv,
   repository: string,
   issues: readonly number[],

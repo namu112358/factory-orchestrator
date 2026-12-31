@@ -6,6 +6,7 @@ import { APP_STATE_COOKIE, finishApp, listCreated, startApp } from "./app-api.ts
 import { clientOf, listApps } from "./app-store.ts";
 import { removeAskRoutine, saveAskRoutine, showAskRoutine } from "./ask-routine-api.ts";
 import { connectAxiom, disconnectAxiom, showAxiom, testAxiom } from "./axiom-api.ts";
+import { showBoard } from "./board-api.ts";
 import { changeClaudeKeys, removeClaudeKey, showClaudeKey } from "./claude-key-api.ts";
 import { accessConfig } from "./core/access.ts";
 import { readAppClients } from "./core/app-clients.ts";
@@ -294,6 +295,12 @@ type Handlers = {
   methods: readonly string[];
 };
 
+const readOnly = (list: Handlers["list"]): Handlers => ({
+  list,
+  write: () => Promise.resolve(refuse(405, "使えないメソッドです")),
+  methods: [],
+});
+
 /** `/api/accounts/<アカウント>/<名前>` の名前ごとの受け手 */
 const RESOURCES: Record<string, Handlers> = {
   ports: {
@@ -310,26 +317,11 @@ const RESOURCES: Record<string, Handlers> = {
     write: (_request, env, at, given) => changeMode(env, at.who, at.account, given),
     methods: ["PUT"],
   },
-  status: {
-    list: (env, at, now) => showStatus(env, at.who, at.account, now),
-    write: () => Promise.resolve({ status: 405, body: { error: "使えないメソッドです" } }),
-    methods: [],
-  },
-  activity: {
-    list: (env, at, now, query) => showActivity(env, at, { query, now }),
-    write: () => Promise.resolve({ status: 405, body: { error: "使えないメソッドです" } }),
-    methods: [],
-  },
-  timeline: {
-    list: (env, at, _now, query) => showTimeline(env, at, query),
-    write: () => Promise.resolve({ status: 405, body: { error: "使えないメソッドです" } }),
-    methods: [],
-  },
-  trace: {
-    list: (env, at, now, query) => showTrace(env, at, { query, now }),
-    write: () => Promise.resolve({ status: 405, body: { error: "使えないメソッドです" } }),
-    methods: [],
-  },
+  status: readOnly((env, at, now) => showStatus(env, at.who, at.account, now)),
+  board: readOnly((env, at, now, query) => showBoard(env, at, { query, now })),
+  activity: readOnly((env, at, now, query) => showActivity(env, at, { query, now })),
+  timeline: readOnly((env, at, _now, query) => showTimeline(env, at, query)),
+  trace: readOnly((env, at, now, query) => showTrace(env, at, { query, now })),
   claude: {
     list: (env, at) => showClaudeKey(env, at.who, at.account),
     write: (request, env, at, given) =>
