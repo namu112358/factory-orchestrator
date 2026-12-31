@@ -302,10 +302,21 @@ const demoRun = (issue: number, job: string, firedAt: number, end: string | null
   end,
 ];
 
+/** 承認を待つ方針の案。「人の番」の Issue に 1 つ */
+const policyProposal: Row = [
+  `INSERT INTO policy_proposals (repository, comment_id, issue, text, author, updated_at)
+   VALUES ('acme/app', 1, 23, ?, 'demo-partner', ?)`,
+  "### 変えてよいこと\n\nリポジトリの管理者が、通知の宛先と、ラベル付けの指示を変えられるようにする。\n\n" +
+    "### 含まないこと\n\n払うお金の上限と、ほかの人の起動用 API\n\n" +
+    "### 戻し方\n\nこの方針で入った PR を戻す。変えた設定は、前の値に手で戻す。",
+  AT,
+];
+
 const records = (now: number): Row[] => [
   ...fires(now),
   ...activity(now),
   ...reviewedPull(AT),
+  policyProposal,
   demoRun(24, "implement", now - 20 * 60_000, null),
   demoRun(26, "refine", now - 50 * 60_000, null),
   demoRun(23, "fix", now - 5 * 60 * 60_000, "expired"),
@@ -468,6 +479,7 @@ const demoTrial = (): Row => [
 export const demoAnswers = (now: number): Row[] => [
   demoTrial(),
   ...demoResume(now),
+  ["UPDATE policy_approvals SET comment_id = 2 WHERE comment_id IS NULL"],
   [
     `UPDATE connection_tests
      SET result = iif(service = 'slack', 'sent', '{"logs":200,"traces":200,"metrics":200}')
