@@ -45,6 +45,97 @@ const GH_VALUE_OPTIONS = new Set(["-R", "--repo", "--hostname"]);
 /** 本文を付ける gh api の選択肢（-X が無ければ POST になる） */
 const GH_API_BODY = /^(-f|-F|--field|--raw-field|--input)(=|$)|^-[fF]./;
 
+/** splitCommands の読みかけ。read… は、読んだ字の数を返す */
+class CommandReader {
+  commands = [];
+  words = [];
+  word = "";
+  inWord = false;
+  quote = null;
+  // 開いている $( … )・` … `・( … ) と、開く前の引用符（閉じたら戻す）
+  open = [];
+
+  add(text) {
+    this.word += text;
+    this.inWord = true;
+  }
+
+  endWord() {
+    if (this.inWord) this.words.push(this.word);
+    this.word = "";
+    this.inWord = false;
+  }
+
+  endCommand() {
+    this.endWord();
+    if (this.words.length > 0) this.commands.push(this.words);
+    this.words = [];
+  }
+
+  enter(close) {
+    this.endCommand();
+    this.open.push({ close, quote: this.quote });
+    this.quote = null;
+  }
+
+  leave() {
+    this.endCommand();
+    this.quote = this.open.pop()?.quote ?? null;
+    this.inWord = this.quote !== null;
+  }
+
+  isOpen(close) {
+    return this.open.at(-1)?.close === close;
+  }
+
+  /** 見る順に意味がある。置き換えは、"…" の中でも区切り、'…' の中では区切らない */
+  read(c, next) {
+    if (this.quote === "'") return this.readQuoted(c);
+    return this.readSubstitution(c, next) || this.readText(c, next);
+  }
+
+  /** 置き換えの始まりでも、` の終わりでもなければ、読まずに 0 を返す */
+  readSubstitution(c, next) {
+    if (c === "$" && next === "(") {
+      this.enter(")");
+      return 2;
+    }
+    if (c !== "`") return 0;
+    if (this.isOpen("`")) this.leave();
+    else this.enter("`");
+    return 1;
+  }
+
+  readText(c, next) {
+    if (c === "\\" && next !== undefined) return this.readEscaped(next);
+    return this.quote === null ? this.readBare(c) : this.readQuoted(c);
+  }
+
+  readQuoted(c) {
+    if (c === this.quote) this.quote = null;
+    else this.word += c;
+    return 1;
+  }
+
+  readEscaped(next) {
+    // 引用符の外の \ と改行は、行をつなぐだけで、語に入らない
+    if (this.quote !== null || next !== "\n") this.add(next);
+    return 2;
+  }
+
+  readBare(c) {
+    if (c === "'" || c === '"') {
+      this.quote = c;
+      this.inWord = true;
+    } else if (c === "(") this.enter(")");
+    else if (c === ")" && this.isOpen(")")) this.leave();
+    else if (");&|\n".includes(c)) this.endCommand();
+    else if (c === " " || c === "\t") this.endWord();
+    else this.add(c);
+    return 1;
+  }
+}
+
 /**
  * シェルのコマンドを、単純なコマンドの語の並びに分ける。ヒアドキュメントの中身も、行ごとのコマンドとして見る
  * （多めに見つけても、Worker に 1 回聞くだけで、断るのは stale のときだけ。見落とすほうを避ける）。引用符（' と "）・\ の逃がしを解く。
@@ -54,73 +145,11 @@ const GH_API_BODY = /^(-f|-F|--field|--raw-field|--input)(=|$)|^-[fF]./;
  * @returns {string[][]}
  */
 export function splitCommands(text) {
-  const commands = [];
-  // 開いている $( … )・` … `・( … ) と、開く前の引用符（閉じたら戻す）
-  const open = [];
-  let words = [];
-  let word = "";
-  let inWord = false;
-  let quote = null;
-  const endWord = () => {
-    if (inWord) words.push(word);
-    word = "";
-    inWord = false;
-  };
-  const endCommand = () => {
-    endWord();
-    if (words.length > 0) commands.push(words);
-    words = [];
-  };
-  const enter = (close) => {
-    endCommand();
-    open.push({ close, quote });
-    quote = null;
-  };
-  const leave = () => {
-    endCommand();
-    quote = open.pop()?.quote ?? null;
-    inWord = quote !== null;
-  };
-  for (let i = 0; i < text.length; i++) {
-    const c = text[i];
-    if (quote === "'") {
-      if (c === "'") quote = null;
-      else word += c;
-    } else if (c === "`") {
-      if (open.at(-1)?.close === "`") leave();
-      else enter("`");
-    } else if (c === "$" && text[i + 1] === "(") {
-      enter(")");
-      i++;
-    } else if (quote === '"') {
-      if (c === '"') quote = null;
-      else if (c === "\\" && i + 1 < text.length) word += text[++i];
-      else word += c;
-    } else if (c === "'" || c === '"') {
-      quote = c;
-      inWord = true;
-    } else if (c === "\\" && i + 1 < text.length) {
-      if (text[i + 1] !== "\n") {
-        word += text[i + 1];
-        inWord = true;
-      }
-      i++;
-    } else if (c === "(") {
-      enter(")");
-    } else if (c === ")") {
-      if (open.at(-1)?.close === ")") leave();
-      else endCommand();
-    } else if (";&|\n".includes(c)) {
-      endCommand();
-    } else if (c === " " || c === "\t") {
-      endWord();
-    } else {
-      word += c;
-      inWord = true;
-    }
-  }
-  endCommand();
-  return commands;
+  const reader = new CommandReader();
+  let i = 0;
+  while (i < text.length) i += reader.read(text[i], text[i + 1]);
+  reader.endCommand();
+  return reader.commands;
 }
 
 /** コマンドの頭に来る、シェルの予約語（後ろのコマンドを見る） */

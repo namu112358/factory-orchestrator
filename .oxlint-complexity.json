@@ -1,15 +1,3 @@
 {
-  "overrides": [
-    {
-      "files": [".claude/hooks/owner-guard.mjs"],
-      "rules": {
-        "complexity": [
-          "error",
-          {
-            "max": 25
-          }
-        ]
-      }
-    }
-  ]
+  "overrides": []
 }
