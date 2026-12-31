@@ -1,9 +1,7 @@
 import { isShadow, type BeginLabel } from "../director/contract.ts";
 import { isSplitRequest } from "../flow/core/split.ts";
 import { isApprovalCheckRequest } from "../github/core/approval-check.ts";
-import { isDeployIssueRequest } from "../github/core/deploy-issue-request.ts";
 import { isEvidenceCheckRequest } from "../github/core/evidence-check.ts";
-import { isMainCiRequest } from "../github/core/main-ci-request.ts";
 import { isParentIssueRequest, isParentReopenRequest } from "../github/core/parent-issue.ts";
 import { isProtectionsCheckRequest } from "../github/core/protections-check.ts";
 import { isPullAssigneeRequest } from "../github/core/pull-assignee.ts";
@@ -32,7 +30,7 @@ import { defaultDeps, type Deps, type LabelDirector } from "./deps.ts";
 import { handleEvidenceCheck } from "./evidence.ts";
 import { handleLabelSetup } from "./label-setup.ts";
 import { syncLabels } from "./labels.ts";
-import { handleAutoIssue } from "./main-ci-issue.ts";
+import { handleAutoIssue, isAutoIssueRequest } from "./main-ci-issue.ts";
 import { handleProtectionsCheck, oneCommitCheck } from "./merge-protections.ts";
 import { handleParentIssue, handleParentReopen } from "./parent-issue.ts";
 import { handleProposalCheck } from "./proposal-check.ts";
@@ -84,8 +82,7 @@ async function handleIssueKind(
   d: Deps,
 ): Promise<boolean> {
   const body = message.body;
-  if (isMainCiRequest(body) || isDeployIssueRequest(body))
-    await handleAutoIssue(message, body, env, d);
+  if (isAutoIssueRequest(body)) await handleAutoIssue(message, body, env, d);
   else if (isParentIssueRequest(body)) await handleParentIssue(message, body, env, d);
   else if (isParentReopenRequest(body)) await handleParentReopen(message, body, env, d);
   else if (isStaleSessionRequest(body))

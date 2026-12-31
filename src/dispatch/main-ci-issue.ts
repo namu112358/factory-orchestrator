@@ -3,14 +3,28 @@ import {
   DEPLOY_ISSUE_LABEL,
   type DeployIssueRequest,
   deployIssues,
+  isDeployIssueRequest,
 } from "../github/core/deploy-issue-request.ts";
-import { MAIN_CI_LABEL, mainCiIssues, type MainCiRequest } from "../github/core/main-ci-request.ts";
+import {
+  isMainCiRequest,
+  MAIN_CI_LABEL,
+  mainCiIssues,
+  type MainCiRequest,
+} from "../github/core/main-ci-request.ts";
 import { DEFAULT_RETRY_AFTER_SECONDS, type GithubVerdict, writeResult } from "./core/dispatch.ts";
 import type { Deps } from "./deps.ts";
 import { githubCall, writeClient, writeTokenFor } from "./github-call.ts";
 import { REPOSITORY } from "./write.ts";
 
 type IssueRequest = MainCiRequest | DeployIssueRequest;
+type CloseRequest = Extract<MainCiRequest, { action: "close" }>;
+type CreateRequest = Exclude<IssueRequest, CloseRequest>;
+
+export const isAutoIssueRequest = (x: unknown): x is IssueRequest =>
+  isMainCiRequest(x) || isDeployIssueRequest(x);
+
+const isClose = (request: IssueRequest): request is CloseRequest =>
+  request.kind === "main-ci-issue" && request.action === "close";
 
 /** 頼みの種類ごとの、記録に出す名前と、作る前に開いている Issue を読む範囲・見分け方 */
 const KINDS = {
@@ -47,7 +61,7 @@ export async function handleAutoIssue(
 ): Promise<void> {
   const { name } = KINDS[request.kind];
   if (isShadow(env.DIRECTOR_MODE)) {
-    console.warn(`影なので、${name} を書かずに捨てます`, request);
+    console.warn("影なので、Issue の頼みを書かずに捨てます", name, request);
     message.ack();
     return;
   }
@@ -56,15 +70,14 @@ export async function handleAutoIssue(
   try {
     ({ verdict, detail } = await write(env, request, message.attempts, d));
   } catch (error) {
-    console.error(`${name} を書けませんでした`, error);
+    console.error("Issue を書けませんでした", name, error);
     verdict = { kind: "retry", delaySeconds: DEFAULT_RETRY_AFTER_SECONDS };
   }
   const result = writeResult(verdict, detail, message.attempts);
-  const close =
-    request.kind === "main-ci-issue" && request.action === "close" ? request.issue : null;
-  console.log(`${name} の頼み`, {
-    action: close === null ? "create" : "close",
-    issue: close,
+  console.log("Issue の頼み", name, {
+    ...(isClose(request)
+      ? { action: "close", issue: request.issue }
+      : { action: "create", issue: null }),
     result,
     attempts: message.attempts,
   });
@@ -72,7 +85,7 @@ export async function handleAutoIssue(
     message.retry({ delaySeconds: verdict.delaySeconds });
     return;
   }
-  if (result === "gave-up") console.error(`${name} を書くのをあきらめました`, message.id);
+  if (result === "gave-up") console.error("Issue を書くのをあきらめました", name, message.id);
   message.ack();
 }
 
@@ -92,33 +105,41 @@ async function openIssue(
   return { verdict: { kind: "ok" }, found: false };
 }
 
-async function write(
-  env: Env,
-  request: IssueRequest,
-  attempts: number,
-  d: Deps,
-): Promise<{ verdict: GithubVerdict; detail: "written" | "unchanged" }> {
+type Written = { verdict: GithubVerdict; detail: "written" | "unchanged" };
+type Target = ReturnType<typeof writeClient> & { attempts: number; d: Deps };
+
+async function write(env: Env, request: IssueRequest, attempts: number, d: Deps): Promise<Written> {
   const token = await writeTokenFor(env, d, "issue");
   if (!token || !REPOSITORY.test(env.GITHUB_REPOSITORY ?? "")) {
     console.error("GitHub の書き込みのトークンかリポジトリの名前が置かれていません");
     return { verdict: { kind: "fatal" }, detail: "written" };
   }
-  const { client, repo } = writeClient(env, token, d);
-  if (request.kind === "main-ci-issue" && request.action === "close") {
-    const close = request.issue;
-    const call = await githubCall(
-      d,
-      () =>
-        client.request("PATCH /repos/{owner}/{repo}/issues/{issue_number}", {
-          ...repo,
-          issue_number: close,
-          state: "closed",
-          state_reason: "completed",
-        }),
-      attempts,
-    );
-    return { verdict: call.verdict, detail: "written" };
-  }
+  const target = { ...writeClient(env, token, d), attempts, d };
+  return isClose(request) ? closeIssue(target, request) : createIssue(target, request);
+}
+
+async function closeIssue(
+  { client, repo, attempts, d }: Target,
+  request: CloseRequest,
+): Promise<Written> {
+  const { verdict } = await githubCall(
+    d,
+    () =>
+      client.request("PATCH /repos/{owner}/{repo}/issues/{issue_number}", {
+        ...repo,
+        issue_number: request.issue,
+        state: "closed",
+        state_reason: "completed",
+      }),
+    attempts,
+  );
+  return { verdict, detail: "written" };
+}
+
+async function createIssue(
+  { client, repo, attempts, d }: Target,
+  request: CreateRequest,
+): Promise<Written> {
   const kind = KINDS[request.kind];
   const open = await openIssue(kind, (query) =>
     githubCall(
@@ -129,7 +150,7 @@ async function write(
   );
   if (open.verdict.kind !== "ok") return { verdict: open.verdict, detail: "written" };
   if (open.found) return { verdict: open.verdict, detail: "unchanged" };
-  const call = await githubCall(
+  const { verdict } = await githubCall(
     d,
     () =>
       client.request("POST /repos/{owner}/{repo}/issues", {
@@ -140,5 +161,5 @@ async function write(
       }),
     attempts,
   );
-  return { verdict: call.verdict, detail: "written" };
+  return { verdict, detail: "written" };
 }
