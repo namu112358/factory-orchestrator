@@ -68,7 +68,7 @@ async function openApp(
   timeoutMs: number,
 ): Promise<{ api: GithubClient; keepers: Keepers } | null> {
   const api = await appApi(env, fetcher, timeoutMs);
-  if (api === null) return null;
+  if (!api) return null;
   const keepers = await keepersOf(env, api);
   return keepers === null ? null : { api, keepers };
 }
