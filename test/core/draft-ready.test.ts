@@ -120,6 +120,38 @@ describe("設定の名前がそろわない間の、衝突の読み", () => {
     assert.equal(pullOf([check("scan", "success")])?.ci.state, "none", "名前を待つ");
   });
 
+  const SOCKET = "Socket Security: Pull Request Alerts";
+  const socket = (conclusion: string | null) =>
+    check(SOCKET, conclusion, { slug: "socket-security" });
+
+  it("設定の名前が付いていなければ、門が neutral で終わっていても・流れていても読む", () => {
+    for (const conclusion of ["neutral", null, "success"]) {
+      for (const draft of [true, false]) {
+        const runs = [socket(conclusion), REVIEW];
+        assert.equal(needsConflictRead(pullOf(runs, draft)), true, `${conclusion} ${draft}`);
+      }
+    }
+    const partly = [check("pr-title", "success"), socket("neutral"), REVIEW];
+    assert.equal(needsConflictRead(pullOf(partly)), true, "一部だけ付いた");
+  });
+
+  it("門を待っていても、CI が流れている・落ちた・そろった PR と、門が落ちた PR では読まない", () => {
+    const states: Record<string, Run[]> = {
+      分けたジョブが流れている: [check("check-node", null)],
+      "分けたジョブが終わり、まとめを待つ": [check("check-node", "success")],
+      設定の名前が流れている: [check("check", null)],
+      設定の名前が落ちた: [check("check", "failure")],
+      そろった: NAMED,
+    };
+    for (const [what, runs] of Object.entries(states)) {
+      for (const conclusion of ["neutral", null]) {
+        const pull = pullOf([...runs, socket(conclusion), REVIEW]);
+        assert.equal(needsConflictRead(pull), false, `${what} ${conclusion}`);
+      }
+    }
+    assert.equal(needsConflictRead(pullOf([socket("failure"), REVIEW])), false);
+  });
+
   it("CI が流れている・そろった後に落ちた PR では、今までどおり読まない", () => {
     assert.equal(needsConflictRead(pullOf([check("check", null), check("scan", null)])), false);
     assert.equal(needsConflictRead(pullOf([...GREEN, check("scan", "failure")])), false);
