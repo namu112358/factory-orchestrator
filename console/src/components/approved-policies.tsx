@@ -24,7 +24,6 @@ const REPLACED =
   "Issue の案が替わったか消えたか、Issue が閉じたので、コメントは書けません。承認は有効なままです。";
 const STILL =
   "コメントはまだ書けていません（GitHub の一時の失敗か、動かし方が「running」でないため）。承認は有効です。少し待ってから、もう一度押してください。";
-
 const REVOKE =
   "この範囲の PR は、また Approve を待つようになります（反映まで最長で約 1 時間）。その間にマージされる PR と、もうマージされた PR は戻りません。";
 
@@ -73,8 +72,17 @@ function useRevoke(account: string) {
   return { asking, setAsking, revoke, isListed };
 }
 
-const rewriteError = (error: Error | null): Error | null =>
-  error instanceof ApiError && error.status === 409 ? new Error(REPLACED) : error;
+type Tried = Readonly<{ error: Error | null; variables: Approval | undefined }>;
+
+/** 知らせには「承認は有効」と書いてあるので、承認が一覧から消えた後は、消えたことの知らせだけを残す */
+function wordsOf({ error, variables }: Tried, listed: readonly Approval[]): string | null {
+  if (error === null) return null;
+  if (error.message !== ENDED && listed.every((a) => a.id !== variables?.id)) return null;
+  return error instanceof ApiError && error.status === 409 ? REPLACED : error.message;
+}
+
+const noteOf = (words: string | null | undefined, on: Approval | undefined): Error | null =>
+  words == null ? null : new Error(`#${on?.issue}: ${words}`);
 
 export function ApprovedPolicies(props: Props) {
   const { account, policies, titleOf, after } = props;
@@ -82,7 +90,9 @@ export function ApprovedPolicies(props: Props) {
   const { asking, setAsking, revoke, isListed } = useRevoke(account);
   const rewrite = useRewrite(props);
   const approvals = policies.approvals.filter((a) => a.active);
-  const error = revoke.error ?? rewriteError(rewrite.error);
+  const error =
+    noteOf(revoke.error?.message, revoke.variables) ??
+    noteOf(wordsOf(rewrite, approvals), rewrite.variables);
   if (approvals.length === 0 && error === null) return null;
   return (
     <section className="grid gap-1 border-t px-(--card-spacing) py-4" aria-label="承認した方針">
@@ -106,7 +116,10 @@ export function ApprovedPolicies(props: Props) {
                 // 新しい案が待っている間は、前の文では承認し直せず、書き直しも断られる
                 rewritable={proposals.every((p) => p.issue !== approval.issue)}
                 disabled={revoke.isPending || rewrite.isPending}
-                onRewrite={() => rewrite.mutate(approval)}
+                onRewrite={() => {
+                  revoke.reset();
+                  rewrite.mutate(approval);
+                }}
                 onRevoke={() => setAsking(approval)}
               />
             )}
@@ -122,7 +135,10 @@ export function ApprovedPolicies(props: Props) {
           destructive
           pending={revoke.isPending}
           finalFocus={() => (isListed(asking.id) ? true : after.current)}
-          onConfirm={() => revoke.mutate(asking)}
+          onConfirm={() => {
+            rewrite.reset();
+            revoke.mutate(asking);
+          }}
           onClose={() => setAsking(null)}
         />
       )}

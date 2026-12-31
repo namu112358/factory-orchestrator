@@ -316,28 +316,22 @@ const policyProposal: Row = [
   AT,
 ];
 
-/** 承認した方針。#25 は、Issue へのコメントをまだ書けていない */
-const policyApprovals = (now: number): Row[] => [
+/** 承認した方針。Issue へのコメントは、まだ書けていない */
+const policyApproval = (now: number): Row[] => [
   [
     `INSERT INTO policy_proposals (repository, comment_id, issue, text, author, updated_at)
      VALUES ('acme/app', 3, 25, ?, 'demo-partner', ?)`,
     APPROVED_TEXT,
     AT,
   ],
-  ...[
-    [21, 4],
-    [25, null],
-  ].map(([issue = null, comment = null]): Row => [
+  [
     `INSERT INTO policy_approvals
-       (id, repository, issue, text, approved_by, approved_at, expires_at, comment_id)
-     VALUES (?, 'acme/app', ?, ?, 'demo-user', ?, ?, ?)`,
-    `demo-approval-${issue}`,
-    issue,
+       (id, repository, issue, text, approved_by, approved_at, expires_at)
+     VALUES ('demo-approval', 'acme/app', 25, ?, 'demo-user', ?, ?)`,
     APPROVED_TEXT,
     now - DAY,
     now + 29 * DAY,
-    comment,
-  ]),
+  ],
 ];
 
 const records = (now: number): Row[] => [
@@ -345,7 +339,7 @@ const records = (now: number): Row[] => [
   ...activity(now),
   ...reviewedPull(AT),
   policyProposal,
-  ...policyApprovals(now),
+  ...policyApproval(now),
   demoRun(24, "implement", now - 20 * 60_000, null),
   demoRun(26, "refine", now - 50 * 60_000, null),
   demoRun(23, "fix", now - 5 * 60 * 60_000, "expired"),
