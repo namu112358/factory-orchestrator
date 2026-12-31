@@ -1,6 +1,7 @@
 import type { RecordStatement } from "../director/contract.ts";
 import { repositoryOf } from "../repository/repository.ts";
 import { findingsComment, type FindingsComment } from "./core/findings.ts";
+import type { RecordComment } from "./core/record-comment.ts";
 import { keepAside } from "./forward.ts";
 
 /**
@@ -63,9 +64,22 @@ function activitiesRecord(env: Env, comment: FindingsComment, receivedAt: number
 }
 
 /**
+ * 記録のコメントの書き手に、書き込みの権限があるか（公開のリポジトリでは、誰でも同じ形のコメントを書ける）。
+ * isWriter: 書き込みの権限があるか（聞けなければ null）。author_association で分からない人だけ聞く
+ */
+export async function mayKeep(
+  { login, trusted }: Pick<RecordComment, "login" | "trusted">,
+  isWriter: (login: string) => Promise<boolean | null>,
+  delivery: string,
+): Promise<boolean> {
+  if (trusted || (login !== null && (await isWriter(login)) === true)) return true;
+  console.warn("書き込みの権限を確かめられない人の記録なので、写しません", delivery);
+  return false;
+}
+
+/**
  * push の前に手元で突き返された記録（PR のコメント）を、D1 の local_findings に、検査にかかった時間を local_checks に、
  * サブエージェントの役とコマンドの種類を local_activities に写す。
- * isWriter: 書き手に書き込みの権限があるか（聞けなければ null）。author_association で分からない人だけ聞く。
  * 写せなくても受け口は落とさない（コメントには残っていて、次に書き直されたときに、長くて省かれた古い分のほかは送り直す）
  */
 export async function keepFindings(
@@ -81,12 +95,8 @@ export async function keepFindings(
     { rows: comment.activities, record: activitiesRecord, what: "手元の役とコマンドの種類" },
   ].filter(({ rows }) => rows.length > 0);
   if (kept.length === 0) return;
-  const { login, trusted } = comment;
-  if (!trusted && (login === null || (await isWriter(login)) !== true)) {
-    console.warn("書き込みの権限を確かめられない人の記録なので、写しません", delivered.delivery);
-    return;
-  }
   const { receivedAt, delivery } = delivered;
+  if (!(await mayKeep(comment, isWriter, delivery))) return;
   for (const { record, what } of kept) {
     await keepAside(env, record(env, comment, receivedAt), what, delivery);
   }

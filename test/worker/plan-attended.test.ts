@@ -243,9 +243,8 @@ describe("会話で進めた PR の直しが始まった後", () => {
         sender: { login: "someone" },
       },
     });
-    await f.webhook(
-      comment(7110, f.github.labelsOf(7110), "<!-- push-check-findings clone=0 -->\n### 記録"),
-    );
+    for (const mark of ["push-check-findings", "local-ci-record"])
+      await f.webhook(comment(7110, f.github.labelsOf(7110), `<!-- ${mark} clone=0 -->\n### 記録`));
     await f.settle();
     expect(fires(f, 7110), "フックの記録は答えでない").toHaveLength(1);
     await f.webhook(comment(7110, f.github.labelsOf(7110)));
