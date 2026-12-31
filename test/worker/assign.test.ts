@@ -231,10 +231,7 @@ describe("付け替えの頼みが、5 分を過ぎて届く", () => {
     await mark(f, "dev-a");
     await f.pump();
     await changed(f, { action: "assigned", who: "dev-a", by: "dev-token" });
-    for (let i = 0; i < 10; i++) {
-      await f.advance(MIN);
-      await f.pump();
-    }
+    for (let i = 0; i < 10; i++) await f.advance(MIN).then(() => f.pump());
     expect(await runOwners()).toEqual([{ run: 1, owner: "dev-a" }]);
     expect(f.github.failUnassign).toBe(0);
     expect(assigneesOf(f)).toEqual(["dev-a"]);
