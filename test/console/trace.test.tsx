@@ -70,7 +70,7 @@ describe("PR のトレース", () => {
   it("費用と時刻の記録が無ければ 0 に見せず、上限で省いた分は、数に入っていないと出す", async () => {
     const spans = [span("check", [0, 0], { start: null, end: null })];
     await open({ cost_usd: null, spans, dropped_spans: 12 });
-    expect(screen.getByText(/12 件省いています/u)).toBeTruthy();
+    expect(screen.getByText(/12 件省いています。.*まとめた行の件数と時間には/u)).toBeTruthy();
     expect(figure("費用")).toBe("記録なし");
     expect(figure("所要の時間")).toBe("記録なし");
   });
@@ -112,7 +112,7 @@ const TREE = [
   span("queue", [40, 40], { end: null }),
 ];
 const body = () => within(screen.getAllByRole("rowgroup")[1] as HTMLElement).getAllByRole("row");
-const names = () => body().map((row) => within(row).getAllByRole("gridcell")[0]?.textContent);
+const names = () => body().map((row) => within(row).getAllByRole("cell")[0]?.textContent);
 const rowOf = (words: string): HTMLElement => {
   const found = body().find((row) => row.textContent?.includes(words));
   if (found === undefined) throw new Error(`行が無い: ${words}`);

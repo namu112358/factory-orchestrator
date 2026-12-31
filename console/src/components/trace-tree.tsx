@@ -9,7 +9,6 @@ import { formatShortTime } from "../lib/words.ts";
 
 /** 字下げ。これより深い行は、最後の幅にそろえる */
 const INDENTS = ["pl-0", "pl-3", "pl-6", "pl-9", "pl-12", "pl-15"] as const;
-const COLUMNS = "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 px-2";
 
 function timeWords({ kind, start, end }: Node): string {
   if (start === null && end === null) return "時刻の記録なし";
@@ -67,38 +66,39 @@ export function TraceTree({ spans }: Readonly<{ spans: readonly Span[] }>) {
     const move = moveFor(event, rows, index);
     if (move === null) return;
     event.preventDefault();
-    const shown = event.currentTarget.querySelectorAll<HTMLElement>("[role=row]");
+    const shown = event.currentTarget.querySelectorAll<HTMLElement>("tbody > tr");
     // 開け閉めも、押したときと同じ所を通す
     if (move === "toggle") shown[index]?.click();
     else shown[move]?.focus();
   };
   return (
-    <div role="treegrid" aria-label="スパンの木" className="border-t px-2 text-xs @2xl/main:px-4">
-      <Header />
-      <div role="rowgroup" onKeyDown={onKeyDown}>
-        {rows.map((row, i) => (
-          <TraceRow
-            key={row.node.id}
-            node={row.node}
-            depth={row.depth}
-            open={row.open}
-            isStop={i === index}
-            onToggle={toggle}
-            onFocus={setFocused}
-          />
-        ))}
-      </div>
-    </div>
-  );
-}
-
-function Header() {
-  return (
-    <div role="rowgroup" className="border-b text-muted-foreground">
-      <div role="row" className={cn(COLUMNS, "py-1")}>
-        <span role="columnheader">名前と結果</span>
-        <span role="columnheader">時間</span>
-      </div>
+    <div className="border-t px-2 @2xl/main:px-4">
+      <table
+        role="treegrid"
+        aria-label="スパンの木"
+        className="w-full text-xs"
+        onKeyDown={onKeyDown}
+      >
+        <thead className="border-b text-left text-muted-foreground">
+          <tr>
+            <th className="px-2 py-1 font-normal">名前と結果</th>
+            <th className="px-2 py-1 font-normal">時間</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row, i) => (
+            <TraceRow
+              key={row.node.id}
+              node={row.node}
+              depth={row.depth}
+              open={row.open}
+              isStop={i === index}
+              onToggle={toggle}
+              onFocus={setFocused}
+            />
+          ))}
+        </tbody>
+      </table>
     </div>
   );
 }
@@ -117,51 +117,46 @@ const TraceRow = memo(function TraceRow({ node, depth, open, ...props }: RowProp
   const { isStop, onToggle, onFocus } = props;
   const hasChildren = node.children.length > 0;
   return (
-    <div
-      role="row"
+    <tr
       tabIndex={isStop ? 0 : -1}
       aria-level={depth + 1}
       aria-expanded={hasChildren ? open : undefined}
       onFocus={() => onFocus(node.id)}
       onClick={hasChildren ? () => onToggle(node.id) : undefined}
       className={cn(
-        COLUMNS,
-        "rounded-sm outline-none [contain-intrinsic-size:auto_30px] [content-visibility:auto] hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+        "outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
         hasChildren && "cursor-pointer",
       )}
     >
       <NameCell node={node} depth={depth} open={open} />
-      <span role="gridcell" className="text-right whitespace-nowrap tabular-nums">
-        {timeWords(node)}
-      </span>
-    </div>
+      <td className="px-2 text-right whitespace-nowrap tabular-nums">{timeWords(node)}</td>
+    </tr>
   );
 });
 
 function NameCell({ node, depth, open }: Pick<RowProps, "node" | "depth" | "open">) {
   const { kind, name, result, children } = node;
   return (
-    <span
-      role="gridcell"
-      title={`${kind} ${name}`.trim()}
-      className={cn("flex h-7.5 items-center gap-1.5", INDENTS[depth] ?? INDENTS.at(-1))}
-    >
-      <ChevronRightIcon
-        aria-hidden="true"
-        className={cn(
-          "size-3.5 shrink-0",
-          open && "rotate-90",
-          children.length === 0 && "invisible",
-        )}
-      />
-      <span className="min-w-0 truncate">
-        {kind} <span className="text-muted-foreground">{name}</span>
-      </span>
-      {result !== null && (
-        <span className={cn("shrink-0", result.bad && "font-semibold text-destructive")}>
-          {result.words}
+    // max-w-0 が無いと、長い名前が列を押し広げて、横にはみ出す
+    <td title={`${kind} ${name}`.trim()} className="w-full max-w-0 px-2">
+      <div className={cn("flex h-7.5 items-center gap-1.5", INDENTS[depth] ?? INDENTS.at(-1))}>
+        <ChevronRightIcon
+          aria-hidden="true"
+          className={cn(
+            "size-3.5 shrink-0",
+            open && "rotate-90",
+            children.length === 0 && "invisible",
+          )}
+        />
+        <span className="min-w-0 truncate">
+          {kind} <span className="text-muted-foreground">{name}</span>
         </span>
-      )}
-    </span>
+        {result !== null && (
+          <span className={cn("shrink-0", result.bad && "font-semibold text-destructive")}>
+            {result.words}
+          </span>
+        )}
+      </div>
+    </td>
   );
 }
