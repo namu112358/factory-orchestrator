@@ -43,24 +43,9 @@ export function PortOrderChoice({ account, row }: Props) {
   return (
     <section className="grid gap-2 pt-2" aria-label="起動用 API の使い方">
       <h4 className="text-sm font-medium">使い方</h4>
-      {admin && <Choice account={account} row={row} />}
       {/* 選ぶ欄に無い使い方は、どれも選んでいない姿になるので、文で補う */}
       {!choosable && <p className="text-sm">今の使い方: {wordOf(order)}</p>}
-      {admin && order === "most-room" && (
-        <p className="text-sm text-warning-text">
-          ほかの使い方を選ぶと、この画面からは「残りの多い順」に戻せません。
-        </p>
-      )}
-      {admin && (
-        <dl className="grid gap-1 text-xs text-muted-foreground">
-          {CHOICES.map(({ label, note }) => (
-            <div key={label}>
-              <dt className="inline font-medium">{label}: </dt>
-              <dd className="inline">{note}</dd>
-            </div>
-          ))}
-        </dl>
-      )}
+      {admin && <Choice account={account} row={row} />}
     </section>
   );
 }
@@ -95,6 +80,19 @@ function Choice({ account, row: { repository, order } }: Props) {
         ))}
       </ToggleGroup>
       <ErrorNote error={save.error} />
+      {order === "most-room" && (
+        <p className="text-sm text-warning-text">
+          ほかの使い方を選ぶと、この画面からは「残りの多い順」に戻せません。
+        </p>
+      )}
+      <dl className="grid gap-1 text-xs text-muted-foreground">
+        {CHOICES.map(({ label, note }) => (
+          <div key={label}>
+            <dt className="inline font-medium">{label}: </dt>
+            <dd className="inline">{note}</dd>
+          </div>
+        ))}
+      </dl>
     </>
   );
 }
