@@ -1,5 +1,5 @@
 /**
- * 触るファイルの重なり。重なる仕事が動いている間は、実装に着手しない（Issue #763）。分からないものは重なりに数えない
+ * 触るファイルの重なり。重なる仕事が動いている間は、実装に着手しない（Issue #763。軽い場所だけの重なりは除く）。分からないものは重なりに数えない
  * （止めない方に倒す）
  */
 
@@ -18,6 +18,12 @@ export function attendedCounts(
   return now - seen.headSeenAt < ATTENDED_HEAD_MS && now - seen.pullSeenAt < ATTENDED_PULL_MS;
 }
 
+/**
+ * 重なっても着手を待たせない場所。衝突が少なく、文書の食い違いは直しで戻せる（数字と理由は docs/design/director.md の
+ * 「触るファイルが重なる仕事」）。空にすれば、どの重なりでも待たせる
+ */
+const LIGHT_PLACES: readonly string[] = ["docs/design/"];
+
 /** `/` で終わるものはディレクトリとして、その下を全部触るとみなす */
 function touches(a: string, b: string): boolean {
   if (a === b) return true;
@@ -25,8 +31,18 @@ function touches(a: string, b: string): boolean {
   return b.endsWith("/") && a.startsWith(b);
 }
 
+/** 重なる 2 つの一方は、もう一方の頭と同じなので、長いほうが狭い（実際に重なる場所） */
+const narrower = (a: string, b: string): string => (a.length >= b.length ? a : b);
+
+const isLight = (path: string): boolean => LIGHT_PLACES.some((place) => path.startsWith(place));
+
 export function overlaps(a: readonly string[], b: readonly string[]): boolean {
   return a.some((x) => b.some((y) => touches(x, y)));
+}
+
+/** 着手を待たせる重なりがあるか。軽い場所だけの重なりは数えない */
+function overlapHolds(a: readonly string[], b: readonly string[]): boolean {
+  return a.some((x) => b.some((y) => touches(x, y) && !isLight(narrower(x, y))));
 }
 
 /** 着手を止めている Issue の番号（小さい順）。自分の見積もりが無ければ止めない */
@@ -37,7 +53,7 @@ export function blockersOf(
 ): number[] {
   if (mine === null || mine.length === 0) return [];
   return live
-    .filter((l) => l.issue !== issue && overlaps(mine, l.files))
+    .filter((l) => l.issue !== issue && overlapHolds(mine, l.files))
     .map((l) => l.issue)
     .toSorted((a, b) => a - b);
 }
