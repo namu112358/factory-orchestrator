@@ -21,6 +21,12 @@ export const childEnv = (env: NodeJS.ProcessEnv, bin: string): NodeJS.ProcessEnv
   PATH: `${bin}:${env["PATH"] ?? ""}`,
 });
 
+/** 回のシェルから消す環境変数の名前（Claude Code 自身の認証・送り先と、URL に合言葉の入りうるプロキシ） */
+export const hiddenNames = (env: NodeJS.ProcessEnv): string[] =>
+  Object.keys(childEnv(env, "")).filter(
+    (name) => PASSED_CLAUDE.test(name) || /_proxy$/iu.test(name),
+  );
+
 type Ask = {
   /** place.ts の部品と settings.json を置いた回のフォルダ */
   dir: string;
