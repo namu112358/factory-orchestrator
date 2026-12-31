@@ -82,6 +82,13 @@ async function closePaused(message: Message<unknown>, run: Run): Promise<void> {
   }
 }
 
+async function handleJudging(message: Message<unknown>, env: Env, d: Deps): Promise<void> {
+  const { body } = message;
+  if (isPullRiskRequest(body)) await handlePullRisk(message, body, env, d);
+  else if (isThreadJudgeRequest(body)) await handleThreadJudge(message, body, env, d);
+  else if (isThreadReviewRequest(body)) await handleThreadReview(message, body, env, d);
+}
+
 async function handleMessage(
   message: Message<unknown>,
   env: Env,
@@ -105,12 +112,8 @@ async function handleMessage(
     await (isPaused(env.DIRECTOR_MODE) ? closePaused : handleOne)(message, run);
   } else if (isPaused(env.DIRECTOR_MODE)) {
     message.ack();
-  } else if (isPullRiskRequest(body)) {
-    await handlePullRisk(message, body, env, d);
-  } else if (isThreadJudgeRequest(body)) {
-    await handleThreadJudge(message, body, env, d);
-  } else if (isThreadReviewRequest(body)) {
-    await handleThreadReview(message, body, env, d);
+  } else {
+    await handleJudging(message, env, d);
   }
 }
 

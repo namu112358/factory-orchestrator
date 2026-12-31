@@ -22,7 +22,7 @@ const { from } = lastWeek(NOW);
 const JUDGED = from + DAY;
 const DONE = { acked: true, retried: null };
 const SHAS = { t1: "1".repeat(40), t2: "2".repeat(40) } as Record<string, string>;
-const SECRET_REASON = "閉じた役の理由";
+const CLOSER_REASON = "閉じた役の理由";
 
 let key: Awaited<ReturnType<typeof newKey>>;
 beforeEach(async () => {
@@ -45,7 +45,7 @@ const judged = (thread: string, over: Json = {}) =>
       line: 2,
       finding: `指摘 ${thread}`,
       code: "前後の行",
-      reason: SECRET_REASON,
+      reason: CLOSER_REASON,
       judged_at: JUDGED,
       ...over,
     }),
@@ -152,7 +152,7 @@ describe("判定用の Routine での見直し", () => {
         { thread: "2", ...at, finding: { by: "bot", body: "指摘 t2" }, replies: [] },
       ],
     });
-    expect(JSON.stringify(body)).not.toMatch(new RegExp(`${SECRET_REASON}|前の回`, "u"));
+    expect(JSON.stringify(body)).not.toMatch(new RegExp(`${CLOSER_REASON}|前の回`, "u"));
     expect(body["guide"]).toContain("閉じたままにすると、何が困るか");
 
     const file = await call(w, handleAskFile, { path: "2/src/a.ts" });
@@ -182,7 +182,7 @@ describe("判定用の Routine での見直し", () => {
     expect((await run(w, { attempts: 2, now: NOW + 20 * 60_000 })).state).toEqual(DONE);
     expect(REVIEW_MODEL).not.toBe(JUDGE_MODEL);
     expect(w.asked()[0]?.body["model"]).toBe(REVIEW_MODEL);
-    expect(JSON.stringify(w.asked()[0]?.body)).not.toContain(SECRET_REASON);
+    expect(JSON.stringify(w.asked()[0]?.body)).not.toContain(CLOSER_REASON);
     expect(await rows()).toMatchObject([
       {
         state: "reviewed",

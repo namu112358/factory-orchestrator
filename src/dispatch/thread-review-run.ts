@@ -89,6 +89,13 @@ async function textOf(ask: GithubAsk, target: ReviewTarget): Promise<ReviewText 
   return code && { path: kept.path, line: kept.line, ...talk, ...code };
 }
 
+/** 受け直しても読めないなら null。受け直せるものと、ほかの失敗は投げ直す */
+function unreadableBy(error: unknown, last: boolean): null {
+  if (!(error instanceof Unanswered)) throw error;
+  if (last || error.verdict.kind !== "retry") return null;
+  throw error;
+}
+
 /** last: もう受け直せない。GitHub に聞けなければ、読み直せないものとして扱う */
 export async function openForReview(
   { env, d, ask, batch }: ReviewRun,
@@ -97,10 +104,7 @@ export async function openForReview(
   const shown: Shown[] = [];
   const unreadable: number[] = [];
   for (const target of await openReviews(env, { batch, now: d.now() })) {
-    const text = await textOf(ask, target).catch((error: unknown) => {
-      if (error instanceof Unanswered && (last || error.verdict.kind !== "retry")) return null;
-      throw error;
-    });
+    const text = await textOf(ask, target).catch((error: unknown) => unreadableBy(error, last));
     if (text === null) unreadable.push(target.id);
     else shown.push({ id: target.id, sha: target.sha, text });
   }
