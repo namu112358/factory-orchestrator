@@ -9,8 +9,7 @@ import { listManaged } from "./managed-list.ts";
 import { whenManaged } from "./managers.ts";
 import { type ApiAnswer, type PortsEnv, refuse } from "./ports-api.ts";
 import type { Session } from "./session.ts";
-import { MALFORMED, rowNamed, writeSetting } from "./settings-store.ts";
-import { visible } from "./view.ts";
+import { MALFORMED, rowNamed, settingRowsOf, writeSetting } from "./settings-store.ts";
 
 /**
  * 「レビューする対象」（台帳の settings の MERGE_MODE）を、リポジトリごとに選ぶ（docs/design/console.md の「レビューする対象を選ぶ」）。
@@ -24,27 +23,19 @@ type Row = {
 };
 
 /** 前の 2 つの表は、もう書かず、「最後に変えた」を出すために読む */
-async function targetRows(env: PortsEnv, who: Session, account: string): Promise<Row[]> {
-  const found = await env.DB.prepare(
-    `WITH changes AS (
-       SELECT repository, changed_by, changed_at, 3 AS source, id FROM review_target_changes
-       UNION ALL SELECT repository, changed_by, changed_at, 2, id FROM costs_capped_changes
-       UNION ALL SELECT repository, changed_by, changed_at, 1, id FROM merge_mode_changes
-     ), latest AS (
+const targetRows = (env: PortsEnv, who: Session, account: string): Promise<Row[]> =>
+  settingRowsOf<Row>(env, who, account, {
+    columns: ", c.changed_by, c.changed_at",
+    join: `LEFT JOIN (
        SELECT repository, changed_by, changed_at,
          ROW_NUMBER() OVER (PARTITION BY repository ORDER BY changed_at DESC, source DESC, id DESC) AS place
-       FROM changes
-     )
-     SELECT r.repository, r.settings, c.changed_by, c.changed_at
-     FROM repositories r
-     LEFT JOIN latest c ON c.repository = r.repository AND c.place = 1
-     WHERE lower(r.repository) LIKE ?1 AND ${visible("r.repository", { id: "?2", account: "?3" })}
-     ORDER BY r.repository`,
-  )
-    .bind(`${account}/%`, who.view, account)
-    .all<Row>();
-  return found.results;
-}
+       FROM (
+         SELECT repository, changed_by, changed_at, 3 AS source, id FROM review_target_changes
+         UNION ALL SELECT repository, changed_by, changed_at, 2, id FROM costs_capped_changes
+         UNION ALL SELECT repository, changed_by, changed_at, 1, id FROM merge_mode_changes
+       )
+     ) c ON c.repository = r.repository AND c.place = 1`,
+  });
 
 export const listReviewTargets = (
   env: PortsEnv,

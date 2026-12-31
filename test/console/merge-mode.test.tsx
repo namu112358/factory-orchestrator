@@ -113,6 +113,16 @@ describe("レビューする対象", () => {
     expect(screen.queryByRole("alertdialog")).toBeNull();
   });
 
+  it("縦に並べた段を、上下の矢印キーで移れる", async () => {
+    adminApi().on(`GET ${PATH}`, answer());
+    await openAt("/settings");
+    (await button("振る舞いの変更")).focus();
+    await userEvent.keyboard("{ArrowDown}");
+    await waitFor(async () => expect(document.activeElement).toBe(await button("高危険度のみ")));
+    await userEvent.keyboard("{ArrowUp}");
+    await waitFor(async () => expect(document.activeElement).toBe(await button("振る舞いの変更")));
+  });
+
   it("書けなければ、理由を出し、今の段のままにする", async () => {
     adminApi().on(`GET ${PATH}`, answer()).on(`PUT ${PATH}`, { error: "読み直してください" }, 409);
     await openAt("/settings");
