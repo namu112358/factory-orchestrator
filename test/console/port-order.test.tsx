@@ -1,5 +1,5 @@
 /**
- * 「起動用 API」の画面の、使い方を選ぶ欄（console/src/components/port-order-choice.tsx）と「使う順」
+ * 「起動用 API」の画面の、使い方を選ぶ欄（console/src/components/port-order-choice.tsx・own-port-order.tsx）と「使う順」
  */
 import { cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -8,6 +8,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   adminApi,
   openAt,
+  OWN_PORT_ORDER,
+  ownPortOrderAnswer,
   PORT_ORDER,
   portOf,
   portOrderAnswer,
@@ -24,8 +26,8 @@ const pressed = async () =>
   within(await section())
     .queryAllByRole("button", { pressed: true })
     .map((one) => one.textContent);
-const order = async () => {
-  const region = await screen.findByRole("region", { name: "dev-a の起動用 API を使う順" });
+const order = async (login = "dev-a") => {
+  const region = await screen.findByRole("region", { name: `${login} の起動用 API を使う順` });
   return [...region.querySelectorAll("dd")].map((dd) => dd.textContent);
 };
 
@@ -79,11 +81,10 @@ describe("起動用 API の使い方", () => {
     expect(await pressed()).toEqual([]);
   });
 
-  it("管理しない人には、今の使い方だけを見せ、選ぶ欄を出さない", async () => {
+  it("管理しない人には、既定は値だけを見せ、既定を選ぶ欄を出さない", async () => {
     adminApi().on(GET, portOrderAnswer("rotate", false));
     await openAt("/ports");
-    expect((await section()).textContent).toContain("今の使い方: 交互");
-    expect((await section()).textContent).not.toContain("上から順");
+    expect((await section()).textContent).toContain("既定の使い方: 交互");
     expect(within(await section()).queryByRole("button")).toBeNull();
   });
 });
@@ -94,7 +95,7 @@ describe("選ぶ欄に無い使い方", () => {
     await openAt("/ports");
     expect(await pressed()).toEqual([]);
     const { textContent: text } = await section();
-    expect(text).toContain("今の使い方: 残りの多い順");
+    expect(text).toContain("既定の使い方: 残りの多い順");
     expect(text).toContain("戻せません");
     expect((await order())[1]).toMatch(/のうち残りの多いもの → spare（フォールバック）$/u);
   });
@@ -103,7 +104,7 @@ describe("選ぶ欄に無い使い方", () => {
     const api = ofThree().on(GET, portOrderAnswer(null)).on(PUT, { changed: true, order: "first" });
     await openAt("/ports");
     expect(await pressed()).toEqual([]);
-    expect((await section()).textContent).toContain("今の使い方: 分かりません");
+    expect((await section()).textContent).toContain("既定の使い方: 分かりません");
     expect((await order())[1]).toContain("（どれが先かは分かりません） → spare");
     api.on(GET, portOrderAnswer("first"));
     await userEvent.click(await button("上から順"));
@@ -123,5 +124,76 @@ describe("選ぶ欄に無い使い方", () => {
     await openAt("/ports");
     expect(await screen.findByText("使い方を読めません")).toBeTruthy();
     expect((await order())[1]).toContain("分かりません");
+  });
+});
+
+describe("自分の使い方", () => {
+  const PUT_OWN = `PUT ${OWN_PORT_ORDER}`;
+  const GET_OWN = `GET ${OWN_PORT_ORDER}`;
+  const ownChoice = async () =>
+    within(await section()).findByRole<HTMLSelectElement>("combobox", { name: /自分の使い方$/u });
+  const picked = async () => (await ownChoice()).selectedOptions[0]?.textContent;
+
+  it("管理しない人も選べ、「使う順」は自分の選択に替わる。既定に戻すと、既定の順に戻る", async () => {
+    const api = ofThree().on(GET, portOrderAnswer("first", false)).on(PUT_OWN, { changed: true });
+    await openAt("/ports");
+    expect(await picked()).toBe("既定と同じ（上から順）");
+
+    api.on(GET_OWN, ownPortOrderAnswer({ "dev-a": "rotate" }));
+    await userEvent.selectOptions(await ownChoice(), "交互");
+    await waitFor(async () => expect((await order())[1]).toContain("を交互に使う"));
+    expect(await picked()).toBe("交互");
+    expect((await section()).textContent, "既定は変わらない").toContain("既定の使い方: 上から順");
+
+    api.on(GET_OWN, ownPortOrderAnswer());
+    await userEvent.selectOptions(await ownChoice(), "");
+    await waitFor(async () => expect((await order())[1]).toContain("main（実装・1 番め） → sub"));
+    expect(api.sent.map(({ path, body }) => ({ path, body }))).toEqual([
+      {
+        path: OWN_PORT_ORDER,
+        body: { repository: "Acme/app", order: "rotate", shown: { own: null, shared: "first" } },
+      },
+      {
+        path: OWN_PORT_ORDER,
+        body: { repository: "Acme/app", order: null, shown: { own: "rotate", shared: "first" } },
+      },
+    ]);
+  });
+
+  it("読み直しが返らなくても、選んだものを画面に入れ、ほかの人の選択は消さない", async () => {
+    const both = ["dev-a", "dev-b"].flatMap((login) => [
+      portOf({ login, label: "main" }),
+      portOf({ login, label: "sub", slot: 1 }),
+    ]);
+    const api = adminApi()
+      .on(`GET ${PORTS}`, portsAnswer({ ports: both }))
+      .on(GET_OWN, ownPortOrderAnswer({ "dev-b": "rotate" }))
+      .on(PUT_OWN, { changed: true });
+    await openAt("/ports");
+    expect((await order())[1]).toContain(" → ");
+    expect((await order("dev-b"))[1]).toContain("を交互に使う");
+    api.hang(GET_OWN);
+    await userEvent.selectOptions(await ownChoice(), "交互");
+    await waitFor(async () => expect((await order())[1]).toContain("を交互に使う"));
+    expect((await order("dev-b"))[1]).toContain("を交互に使う");
+  });
+
+  it("断られたら、理由を出し、既定も読み直す", async () => {
+    const api = ofThree().on(PUT_OWN, { error: "読み直してください" }, 409);
+    await openAt("/ports");
+    await ownChoice();
+    api.on(GET, portOrderAnswer("rotate"));
+    await userEvent.selectOptions(await ownChoice(), "交互");
+    expect(await screen.findByText("読み直してください")).toBeTruthy();
+    await waitFor(async () => expect(await picked()).toBe("既定と同じ（交互）"));
+  });
+
+  it("自分の選択を読めなければ、理由を出し、選ぶ欄を出さず、順は分からないとする", async () => {
+    ofThree().on(GET_OWN, { error: "自分の使い方を読めません" }, 503);
+    await openAt("/ports");
+    expect(await screen.findByText("自分の使い方を読めません")).toBeTruthy();
+    expect((await order())[1]).toContain("どれが先かは分かりません");
+    expect(within(await section()).queryByRole("combobox")).toBeNull();
+    expect(await pressed(), "既定は、そのまま選べる").toEqual(["上から順"]);
   });
 });

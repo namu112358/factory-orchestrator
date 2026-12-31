@@ -1,4 +1,31 @@
 import type { Port } from "./api.ts";
+import type { PortOrderChoices, PortUse } from "./port-order-api.ts";
+
+export const PORT_USES = [
+  {
+    order: "first",
+    label: "上から順",
+    note: "いつも 1 番めから使い、使えないときや残りが少ないときに、次を使います。",
+  },
+  {
+    order: "rotate",
+    label: "交互",
+    note: "最後に使ったのがいちばん古い Claude のアカウントから使います。アカウントの名前を登録していない起動用 API は、1 つずつ別のアカウントとして数えます。",
+  },
+] as const satisfies readonly Record<"order" | "label" | "note", string>[];
+
+export const portUseWord = (order: PortUse): string =>
+  PORT_USES.find((use) => use.order === order)?.label ?? "残りの多い順";
+
+/** その人の回で使う使い方。choices が無い（まだ読めていない）間は、既定で動いているとも言えないので null */
+export const portUseOf = (
+  login: string,
+  choices: PortOrderChoices | undefined,
+  shared: PortUse | null,
+): PortUse | null =>
+  choices === undefined
+    ? null
+    : (choices.find((choice) => choice.login === login)?.order ?? shared);
 
 export type FiredKind = "refine" | "implement";
 
