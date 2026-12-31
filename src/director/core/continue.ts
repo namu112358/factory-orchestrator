@@ -8,6 +8,7 @@ import { humanHeld, labelFlags } from "../../flow/core/labels.ts";
 import { inCriteria, reduced, type Remaining, sameScope } from "../../flow/core/remaining.ts";
 import { heavier, inAutoScope } from "../../flow/core/triage.ts";
 import type { AuthorTrust } from "../../github/core/observe.ts";
+import { readMarkdown } from "../../slack/core/fences.ts";
 
 /** 人が合図を付けてから、自動で続ける回数の上限（PR は合わせて 3 本） */
 const MAX_CONTINUES = 2;
@@ -53,13 +54,14 @@ type Known = ContinueFacts & { remaining: Remaining };
  * 1 つのファイルと言い切れるパス。ディレクトリ・ワイルドカード・拡張子の無い名前・説明や区切りの混ざった文は、番人のファイルを
  * 含んでいても当たらないので、言い切れないとする
  */
-const ONE_FILE =
-  /^(?!(?:.*\/)?\.{1,2}\/)(?:[\p{L}\p{N}\p{M}_.@$+~()[\]-]+\/)*[\p{L}\p{N}\p{M}_.@$+~()[\]-]+\.[a-z\d]+$/iu;
+const isOneFile = (path: string): boolean =>
+  /[^/]\.[a-z\d]+$/iu.test(path) &&
+  path.split("/").every((name) => /^(?!\.{1,2}$)[\p{L}\p{N}\p{M}_.@$+~()[\]-]+$/u.test(name));
 
 /** 本文が分からなければ、見出しの無い本文と同じに待つ */
 function offScope({ remaining, started, now }: Known): boolean {
-  const body = now.body ?? "";
-  return !sameScope(started.body ?? "", body) || !inCriteria(body, remaining);
+  const lines = readMarkdown(now.body ?? "");
+  return !sameScope(readMarkdown(started.body ?? ""), lines) || !inCriteria(lines, remaining);
 }
 
 const tooHeavy = ({ started, now }: Known): boolean =>
@@ -69,7 +71,7 @@ const tooHeavy = ({ started, now }: Known): boolean =>
 
 function guardsTouched({ remaining: { files }, codeowners, protection }: Known): boolean {
   if (codeowners === null || protection.unread !== undefined) return true;
-  const known = files.length > 0 && files.every((path) => ONE_FILE.test(path));
+  const known = files.length > 0 && files.every(isOneFile);
   if (!known || protection.unreadable.length > 0) return true;
   if (ownedPaths(codeowners, files).length > 0) return true;
   const guarded = { ...protection, paths: [...MECHANISM_PATHS, ...protection.paths] };

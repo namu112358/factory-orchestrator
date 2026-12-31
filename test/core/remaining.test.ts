@@ -4,8 +4,12 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 
-import { inCriteria, parseRemaining, reduced, sameScope } from "../../src/flow/core/remaining.ts";
+import * as scope from "../../src/flow/core/remaining.ts";
+import { readMarkdown } from "../../src/slack/core/fences.ts";
 
+const { parseRemaining, reduced } = scope;
+const inCriteria = (a: string, b: scope.Remaining) => scope.inCriteria(readMarkdown(a), b);
+const sameScope = (a: string, b: string) => scope.sameScope(readMarkdown(a), readMarkdown(b));
 const sent = { criteria: ["A が動く"], next: "A を作る", files: ["src/a.ts"], human: false };
 const left = (...criteria: string[]) => ({ ...sent, criteria });
 
@@ -40,7 +44,9 @@ it("inCriteria: チェックと箇条書きの印を除いて、文字どおり�
 
 it("inCriteria: 見出しが無い本文・隠しコメント・後ろに残した前の版の受入条件には当たらない", () => {
   assert.equal(inCriteria("A が動く", left("A が動く")), false);
-  assert.equal(inCriteria(BODY.replace("- [x] B", "<!--\n- B\n-->"), left("B")), false);
+  for (const hidden of ["<!--\n- B が動く\n-->", "<!--\n- B が動く"]) {
+    assert.equal(inCriteria(BODY.replace("- [x] B が動く", hidden), left("B が動く")), false);
+  }
   assert.equal(inCriteria(`${BODY}\n## 受入条件\n- 前の条件`, left("前の条件")), false);
 });
 
@@ -50,6 +56,7 @@ it("inCriteria: 節は、次の同じ深さか浅い見出しまで。小さい�
     ["- ```sh\n  # 例\n  ```", "# 次"],
     ["~~~~\n# 例\n~~~\n# 例\n~~~~", "   ## 次"],
     ["- ```a``` が動く", "## 次"],
+    ["- `<!--` を書く", "## 次\n`-->`"],
   ]) {
     const body = `## 受入条件\n${inner}\n- A が動く\n${next}\n- B が動く`;
     assert.equal(inCriteria(body, left("A が動く")), true, body);
@@ -63,6 +70,8 @@ it("sameScope: チェックの印・空行・ほかの節の違いは無視し�
   assert.equal(sameScope(BODY, BODY.replace("速く", "安く")), false);
   assert.equal(sameScope(BODY, BODY.replace("B が動く", "B が速く動く")), false);
   assert.equal(sameScope(BODY, BODY.replace("- [x] B", "- [ ] 足した\n- [x] B")), false);
+  const hidden = BODY.replace("- [x] B", "<!--\n## 例\n-->\n- [x] B");
+  assert.equal(sameScope(hidden, hidden.replace("B が動く", "B が速く動く")), false);
 });
 
 it("sameScope: どちらかの見出しか中身が無ければ、変わっていなくても同じと言わない", () => {

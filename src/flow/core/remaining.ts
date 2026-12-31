@@ -25,52 +25,41 @@ export function parseRemaining(input: unknown): Remaining | null {
 }
 
 const HEADING = /^ {0,3}(#{1,6})\s/u;
-const FENCE_OPEN = /^\s*(?:(?:[-*+]|\d+[.)])\s+)*(`{3,}(?!.*`)|~{3,})/u;
-const FENCE_CLOSE = /^\s*(`{3,}|~{3,})\s*$/u;
 const ITEM_MARK = /^\s*(?:[-*+]|\d+[.)])\s+(?:\[[ x]\](?:\s+|$))?/iu;
+
+/** 本文を読んだ 1 行（読むのは slack/core/fences.ts。flow はほかのモジュールを読めないので、読んだ後の行を受け取る） */
+type BodyLine = { kind: string; shown: string };
 
 /** 箇条書きとチェックの印を除いた文 */
 const wordsOf = (text: string): string => text.replace(ITEM_MARK, "").trim();
 
-const fenceAfter = (text: string, fence: string): string => {
-  if (fence === "") return FENCE_OPEN.exec(text)?.[1] ?? "";
-  return FENCE_CLOSE.exec(text)?.[1]?.startsWith(fence) === true ? "" : fence;
-};
-
 /** コードの囲みの中の `#` は見出しと読まない（節がそこで切れて、後ろの書き換えを見落とすため） */
-function linesOf(body: string): { text: string; level: number }[] {
-  let fence = "";
-  return body.split(/\r?\n/u).map((text) => {
-    const level = fence === "" ? (HEADING.exec(text)?.[1]?.length ?? 0) : 0;
-    fence = fenceAfter(text, fence);
-    return { text, level };
-  });
-}
+const levelOf = ({ kind, shown }: BodyLine): number =>
+  kind === "text" ? (HEADING.exec(shown)?.[1]?.length ?? 0) : 0;
 
 /** その名前の見出しの下の文を、見出しごとに返す（次の同じ深さか浅い見出しまで）。中身の無い見出しは、無いものとする */
-function sectionsOf(body: string, name: string): string[][] {
-  const lines = linesOf(body);
-  return lines.flatMap(({ text, level }, at) => {
-    if (level === 0 || text.trim().slice(level).trim() !== name) return [];
+function sectionsOf(lines: readonly BodyLine[], name: string): string[][] {
+  return lines.flatMap((heading, at) => {
+    const level = levelOf(heading);
+    if (level === 0 || heading.shown.trim().slice(level).trim() !== name) return [];
     const rest = lines.slice(at + 1);
-    const end = rest.findIndex((l) => l.level > 0 && l.level <= level);
-    const under = rest.slice(0, end === -1 ? rest.length : end).map((l) => wordsOf(l.text));
-    return under.some((words) => words !== "") ? [under.filter((words) => words !== "")] : [];
+    const end = rest.findIndex((l) => levelOf(l) > 0 && levelOf(l) <= level);
+    const under = rest.slice(0, end === -1 ? rest.length : end).map((l) => wordsOf(l.shown));
+    const words = under.filter((text) => text !== "");
+    return words.length > 0 ? [words] : [];
   });
 }
 
-const CRITERIA = "受入条件";
-
-/** 「目的」「受入条件」の文が同じか。どちらかの見出しが無ければ、同じと言えない */
-export const sameScope = (before: string, now: string): boolean =>
-  ["目的", CRITERIA].every((name) => {
-    const [was, is] = [before, now].map((body) => JSON.stringify(sectionsOf(body, name)));
+/** 「目的」「受入条件」の見える文が同じか。どちらかの見出しが無ければ、同じと言えない */
+export const sameScope = (before: readonly BodyLine[], now: readonly BodyLine[]): boolean =>
+  ["目的", "受入条件"].every((name) => {
+    const [was, is] = [before, now].map((lines) => JSON.stringify(sectionsOf(lines, name)));
     return is !== "[]" && was === is;
   });
 
-/** 残りの受入条件が、どれも Issue の「受入条件」の見える行か（隠しコメントは読まない）。同じ名前の見出しが後ろにもあれば、前の版の写しとみて読まない */
-export function inCriteria(body: string, { criteria }: Remaining): boolean {
-  const known = new Set(sectionsOf(body.replaceAll(/<!--[\s\S]*?-->/gu, ""), CRITERIA)[0]);
+/** 残りの受入条件が、どれも Issue の「受入条件」の見える行か。同じ名前の見出しが後ろにもあれば、前の版の写しとみて読まない */
+export function inCriteria(lines: readonly BodyLine[], { criteria }: Remaining): boolean {
+  const known = new Set(sectionsOf(lines, "受入条件")[0]);
   return criteria.every((criterion) => known.has(wordsOf(criterion)));
 }
 
