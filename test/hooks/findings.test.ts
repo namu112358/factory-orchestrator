@@ -1,7 +1,14 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdtempSync, realpathSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import {
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  symlinkSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
@@ -52,7 +59,7 @@ const reply = (verdict: string, head: string) =>
   `差し戻し\n- src/a.ts:1 — テストが無い — 壊れる\nprereview: verdict=${verdict} head=${head}`;
 const stopEvent = (text: string) => ({
   hook_event_name: "SubagentStop",
-  agent_type: "prereview",
+  agent_type: "factory-prereview",
   last_assistant_message: text,
 });
 const push = (command: string, cwd: string) => ({
@@ -128,12 +135,31 @@ describe("突き返しの記録（findings）", () => {
 });
 
 describe("レビュー役の返事の記録（prereview-record）", () => {
+  it("役の名前が、定義・settings.json・断る文・手順書でそろっている", () => {
+    const read = (path: string) => readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
+    const name = prereview.AGENT;
+    const matchers = JSON.parse(read(".claude/settings.json"))
+      .hooks.SubagentStop.filter((group: object) =>
+        JSON.stringify(group).includes("prereview-record"),
+      )
+      .map((group: { matcher: string }) => group.matcher);
+    const holds = (path: string, text: string) => assert.ok(read(path).includes(text), path);
+    holds(`.claude/agents/${name}.md`, `\nname: ${name}\n`);
+    holds(".claude/hooks/prereview-push.mjs", `subagent_type が ${name} の`);
+    holds("docs/jobs/prereview.md", `\`${name}\``);
+    assert.deepEqual(matchers, [name]);
+  });
+
   it("合否を commit に、指摘をブランチに残す。同じ返事が 2 回届いても 1 件", () => {
     const { dir, head } = fakeRepo();
     const text = reply("stop", head);
     prereview.handle(stopEvent(text), dir);
     prereview.handle(
-      { agent_type: "prereview", tool_name: "SubagentHandback", tool_input: { message: text } },
+      {
+        agent_type: "factory-prereview",
+        tool_name: "SubagentHandback",
+        tool_input: { message: text },
+      },
       dir,
     );
     assert.equal(verdictOf(dir, head), "stop");
@@ -142,7 +168,9 @@ describe("レビュー役の返事の記録（prereview-record）", () => {
 
   it("ほかの役の返事・決まった行の無い返事・知らない commit は残さない", () => {
     const { dir, head } = fakeRepo();
-    prereview.handle({ ...stopEvent(reply("pass", head)), agent_type: "claude" }, dir);
+    for (const agent_type of ["claude", "prereview"]) {
+      prereview.handle({ ...stopEvent(reply("pass", head)), agent_type }, dir);
+    }
     prereview.handle(stopEvent("合格"), dir);
     prereview.handle(stopEvent(`${reply("pass", head)}\n以上です`), dir);
     prereview.handle(stopEvent(reply("pass", "b".repeat(40))), dir);
