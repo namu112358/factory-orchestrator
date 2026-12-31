@@ -8,7 +8,19 @@ import { ROUTINE_PR_AUTHOR } from "../../src/flow/core/rules.ts";
 import { deliver, opened } from "./support/attended.ts";
 import { Factory } from "./support/factory.ts";
 import type { FakePull } from "./support/fake-github.ts";
-import { fires, GO, implemented, label, poke, PR, pullOf, SHA } from "./support/plan-flow.ts";
+import {
+  approvable,
+  checks,
+  fires,
+  GO,
+  implemented,
+  label,
+  poke,
+  PR,
+  pullOf,
+  SHA,
+  sweepOver,
+} from "./support/plan-flow.ts";
 import { clearRecords } from "./support/records.ts";
 
 beforeEach(async () => {
@@ -366,5 +378,128 @@ describe("設計の文書だけの重なりでは、実装の着手を待たせ�
     f.github.files.set(7221, changed(DOC));
     await push(f, pull, SHA(72_210));
     expect(fires(f, 9758)).toHaveLength(1);
+  });
+});
+
+describe("「レビューする対象」が「不可逆のみ」なら、Approve 待ちの相手を待たない", () => {
+  const vars = (over: Record<string, string> = {}) => ({
+    WIP_LIMIT_PER_OWNER: "4",
+    MERGE_MODE: "irreversible",
+    ...over,
+  });
+
+  /** A の PR が files を変えて、レビュー待ちで開いている */
+  async function rival(f: Factory, issue: number, ...files: string[]): Promise<void> {
+    f.github.bodies.set(issue, estimate(...files));
+    f.github.files.set(PR(issue), changed(...files));
+    await implemented(f, issue);
+  }
+
+  /** 頭の commit の検査とレビューが通り、Approve 待ちに入る */
+  async function pass(f: Factory, issue: number): Promise<void> {
+    checks(f, SHA(issue), "success");
+    await poke(f, issue);
+    await f.settle();
+    expect(await f.planOf(issue)).toMatchObject({ phase: "approve-wait" });
+  }
+
+  it("相手が Approve 待ちなら起動し、overlapWith にも出ない。変更ファイルは頭ごとに 1 回しか読まない", async () => {
+    const f = await Factory.create("live");
+    f.extraVars = vars();
+    f.github.bodies.set(9761, estimate("src/a.ts"));
+    f.github.files.set(PR(9761), changed("src/a.ts"));
+    await approvable(f, 9761);
+    await wants(f, 9762);
+    expect(fires(f, 9762)).toHaveLength(1);
+    expect(await heldBy(f, 9762)).toBeNull();
+    expect(filesReads(f, PR(9761))).toBe(1);
+  });
+
+  it("レビューの途中の相手は待ち、Approve 待ちに入った見直しで起動する。直しに戻った相手は待つ", async () => {
+    const f = await Factory.create("live");
+    f.extraVars = vars();
+    await rival(f, 9763, "src/a.ts");
+    await wants(f, 9764);
+    expect(fires(f, 9764)).toHaveLength(0);
+    expect(await heldBy(f, 9764)).toEqual([9763]);
+    await pass(f, 9763);
+    expect(fires(f, 9764)).toHaveLength(1);
+    expect(await heldBy(f, 9764)).toBeNull();
+
+    checks(f, SHA(9763), "failure");
+    await poke(f, 9763);
+    await f.settle();
+    expect(await f.planOf(9763)).toMatchObject({ turn: "ai" });
+    await wants(f, 9765, "src/a.ts");
+    expect(fires(f, 9765)).toHaveLength(0);
+    expect(await heldBy(f, 9765)).toContain(9763);
+  });
+
+  it("相手が複数なら、Approve 待ちでない相手だけが overlapWith に出る", async () => {
+    const f = await Factory.create("live");
+    f.extraVars = vars();
+    await rival(f, 9766, "src/a.ts");
+    await rival(f, 9767, "src/b.ts");
+    await wants(f, 9768, "src/a.ts", "src/b.ts");
+    expect(await heldBy(f, 9768)).toEqual([9766, 9767]);
+    await pass(f, 9766);
+    expect(fires(f, 9768)).toHaveLength(0);
+    expect(await heldBy(f, 9768)).toEqual([9767]);
+    await pass(f, 9767);
+    expect(fires(f, 9768)).toHaveLength(1);
+  });
+
+  it.each([
+    ["番人のファイル", ".github/workflows/ci.yml", ".github/workflows/ci.yml"],
+    ["migrations/ のフォルダ名の見積もり", "migrations/0031_a.sql", "migrations/"],
+    ["PROTECTED_PATHS のフォルダ名の見積もり", "src/keep/a.ts", "src/"],
+  ])("%s で重なれば、Approve 待ちの相手でも待つ", async (_, file, mine) => {
+    const f = await Factory.create("live");
+    f.extraVars = vars({ PROTECTED_PATHS: "src/keep/" });
+    await rival(f, 9769, file);
+    await pass(f, 9769);
+    await wants(f, 9770, mine);
+    expect(fires(f, 9770)).toHaveLength(0);
+    expect(await heldBy(f, 9770)).toEqual([9769]);
+  });
+
+  it("相手の変更ファイルを読めなければ、見積もりでは番人のファイルを見落とすので待つ", async () => {
+    const f = await Factory.create("live");
+    f.extraVars = vars();
+    await rival(f, 9771, "src/a.ts");
+    f.github.filesStatus.set(PR(9771), 500);
+    await pass(f, 9771);
+    await wants(f, 9772);
+    expect(fires(f, 9772)).toHaveLength(0);
+    expect(await heldBy(f, 9772)).toEqual([9771]);
+  });
+
+  it.each(["all", "behavior", "high-risk", "hitl", "hotl", "unknown", ""])(
+    "ほかの値（%s）では、Approve 待ちの相手でも待つ",
+    async (mode) => {
+      const f = await Factory.create("live");
+      f.extraVars = vars({ MERGE_MODE: mode });
+      await rival(f, 9773, "src/a.ts");
+      await pass(f, 9773);
+      await wants(f, 9774);
+      expect(fires(f, 9774)).toHaveLength(0);
+      expect(await heldBy(f, 9774)).toEqual([9773]);
+    },
+  );
+
+  it("段を戻すと、枠を待っていた実装は、見直しで Approve 待ちの相手を待つ形に戻る", async () => {
+    const f = await Factory.create("live");
+    f.extraVars = vars({ WIP_LIMIT_PER_OWNER: "1" });
+    await rival(f, 9775, "src/a.ts");
+    await pass(f, 9775);
+    await wants(f, 9776, "src/z.ts");
+    expect(fires(f, 9776), "枠を使う").toHaveLength(1);
+    await wants(f, 9777);
+    expect(await f.planOf(9777)).toMatchObject({ turn: "waiting", overlapWith: null });
+
+    f.extraVars = vars({ MERGE_MODE: "high-risk" });
+    await sweepOver(f, 9777);
+    expect(fires(f, 9777)).toHaveLength(0);
+    expect(await heldBy(f, 9777)).toEqual([9775]);
   });
 });
