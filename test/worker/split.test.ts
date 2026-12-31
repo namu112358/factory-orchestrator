@@ -444,6 +444,7 @@ describe("自動で進める範囲が「広い」", () => {
     { name: "外の人の Issue", role: "read" },
     { name: "書いた人を確かめられない Issue", role: null },
     { name: "問いと一緒に届いた案", extra: { comment_id: 77 } },
+    { name: "形の合わない問いの番号と一緒に届いた案", extra: { comment_id: "77" } },
     { name: "実装しない種類の Issue", added: "type:spike" },
   ])("$name は、認めるまで分かれない", async ({ role, extra, added }) => {
     await setStage("wide");

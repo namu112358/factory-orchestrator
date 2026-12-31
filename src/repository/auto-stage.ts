@@ -18,7 +18,8 @@ export async function readAutoStage(
   db: D1Database,
   { now, fresh = false }: { now: number; fresh?: boolean },
 ): Promise<AutoStage> {
-  if (!fresh && known !== null && now - known.at < FRESH_MS) return known.stage;
+  const remembered = fresh ? null : known;
+  if (remembered !== null && now - remembered.at < FRESH_MS) return remembered.stage;
   try {
     const row = await db
       .prepare("SELECT stage, per_day FROM auto_scope_changes ORDER BY id DESC LIMIT 1")

@@ -293,7 +293,7 @@ function splitForDone(
 }
 
 async function recordSplit(
-  { issue, run, outcome, token, commentId }: DoneInput & { token: string },
+  { issue, run, outcome, token, asked = false }: DoneInput & { token: string },
   plan: SplitPlan,
   env: Env,
   deps: Deps,
@@ -301,9 +301,7 @@ async function recordSplit(
   const checked = await directorOf(env).checkDone({ issue, run, outcome, token });
   if (!checked.ok) return refused(checked.reason);
   if (checked.job !== "refine") return refused("mismatch");
-  return checked.repeated
-    ? null
-    : proposeSplit({ issue, run, plan, asked: commentId !== undefined }, env, deps);
+  return checked.repeated ? null : proposeSplit({ issue, run, plan, asked }, env, deps);
 }
 
 /**
@@ -327,7 +325,7 @@ export async function handleDone(
   const raw = await readJson(request);
   const parsed = parseDoneInput(raw);
   if (!parsed) return badInput(raw, BAD_DONE);
-  const { pullRequest, split, leftovers, ...input } = parsed;
+  const { pullRequest, split, asked: _, leftovers, ...input } = parsed;
   const opened =
     pullRequest === undefined
       ? null
