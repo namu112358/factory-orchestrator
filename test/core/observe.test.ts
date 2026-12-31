@@ -597,14 +597,14 @@ describe("Issue を書いた人の信頼（Issue #783）", () => {
     assert.equal(authorToAsk(issue({ login: "", type: "User" }, "NONE")), null, "login が無い");
   });
 
-  it("分割で作った子と読むのは、印で始まる bot の Issue だけ（人が印を写しても数えない）", () => {
+  it("分割で作った子と読むのは、本文が印で始まる Issue だけ（個人のトークンで作った子も読む）", () => {
     const body = `${childMarker(7, "0123456789ab", "api")}\n本文`;
-    const read = (type: string, text: string) =>
+    const read = (text: string, type = "Bot") =>
       observe({ issue: { ...issue({ login: "x", type }, "NONE"), body: text }, pulls: [] })
         ?.splitChild;
-    assert.equal(read("Bot", body), true);
-    assert.equal(read("User", body), false);
-    assert.equal(read("Bot", `前置き ${body}`), false);
+    assert.equal(read(body), true);
+    assert.equal(read(body, "User"), true);
+    assert.equal(read(`前置き ${body}`), false);
   });
 
   it("聞いた答えを authorTrust にする（聞けない・聞かなければ unverified。内の人と bot は trusted）", () => {
