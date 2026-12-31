@@ -5,6 +5,8 @@ import { describe, it } from "node:test";
 import { keepText } from "../../src/dispatch/core/kept-text.ts";
 import { isJudgeReply, postBody, type Verdict } from "../../src/dispatch/core/thread-post.ts";
 import {
+  bodiesThen,
+  codeIn,
   isThreadReviewRequest,
   lastWeek,
   REVIEW_ANSWER_SCHEMA,
@@ -12,6 +14,7 @@ import {
   reviewFileOf,
   reviewInstructions,
   reviewRoutineGuide,
+  talkIn,
 } from "../../src/dispatch/core/thread-review.ts";
 
 const ID = "3f0c9c3e-6d0f-4b0e-9a53-0a4f5f4f2b11";
@@ -65,6 +68,34 @@ describe("AI に渡す文", () => {
       assert.equal(isJudgeReply({ by: "person", body: kept.text }), false);
     }
     assert.equal(isJudgeReply({ by: "bot", body: "直っていません" }), false);
+  });
+});
+
+describe("見直しの材料", () => {
+  it("判定したときの文だけを使い、書き換えられた文は null、1 つでも消されていれば空にする", () => {
+    const comments = [
+      { at: 1, editedAt: null, body: "指摘" },
+      { at: 2, editedAt: 5, body: "判定の前に書き換えた" },
+      { at: 3, editedAt: 11, body: "判定の後に書き換えた" },
+      { at: 11, editedAt: null, body: "判定の後の返信" },
+    ];
+    assert.deepEqual(bodiesThen(comments, 10, 3), ["指摘", "判定の前に書き換えた", null]);
+    assert.deepEqual(bodiesThen(comments, 10, 4), []);
+  });
+
+  it("分からない文が 1 つでもあれば、ずらさずに null にする", () => {
+    const finding = { by: "bot", body: "指摘" } as const;
+    const reply = { by: "person", body: "返信" } as const;
+    assert.deepEqual(talkIn([finding, reply]), { finding, replies: [reply] });
+    assert.equal(talkIn([{ ...finding, body: null }, reply]), null);
+    assert.equal(talkIn([finding, { ...reply, body: null }]), null);
+    assert.equal(talkIn([]), null);
+  });
+
+  it("行が無いことと、読めなかったことを分ける", () => {
+    assert.deepEqual(codeIn({ text: "a" }), { code: "a" });
+    assert.deepEqual(codeIn({ dropped: "no-code" }), { code: null });
+    assert.equal(codeIn({ dropped: "unread" }), null);
   });
 });
 

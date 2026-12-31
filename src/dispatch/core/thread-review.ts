@@ -3,9 +3,11 @@ import * as v from "valibot";
 import { jstDay, jstDayStart } from "../../flow/core/jst-day.ts";
 import { positiveInt, record } from "../../flow/core/schema.ts";
 import { READ_TOOL_NAME, readingSteps } from "./ask-reading.ts";
+import { type Kept, shortened } from "./kept-text.ts";
 import type { WriterKind } from "./review-threads.ts";
 import { answerSteps } from "./routine-ask.ts";
-import { answersIn, MAX_ANSWER_CHARS, said } from "./thread-judge.ts";
+import { answersIn, KEEP_CHARS, MAX_ANSWER_CHARS, said } from "./thread-judge.ts";
+import { isJudgeReply } from "./thread-post.ts";
 
 /** 第三者役の判定を、別の AI に見直させるときの、週の区切り・材料の形・答えの読み方（docs/design/worker.md の「判定の週ごとの見直し」） */
 
@@ -36,6 +38,39 @@ export type ReviewText = {
   replies: { by: WriterKind; body: string }[];
   code: string | null;
 };
+
+export type Talk = Pick<ReviewText, "finding" | "replies">;
+
+type Comment = { at: number; editedAt: number | null; body: string };
+
+/** 判定したときの文。書き換えられて分からないものは null。1 つでも消されていれば、控えの何番目がどれかが分からないので、空 */
+export function bodiesThen(
+  comments: readonly Comment[],
+  judgedAt: number,
+  count: number,
+): (string | null)[] {
+  const then = comments.filter(({ at }) => at <= judgedAt);
+  if (then.length !== count) return [];
+  return then.map(({ editedAt, body }) =>
+    (editedAt ?? 0) > judgedAt ? null : shortened(body, KEEP_CHARS),
+  );
+}
+
+/** 指摘と返信の順に並んだ文から作る。分からない文（null）が 1 つでもあれば null */
+export function talkIn(spoken: readonly { by: WriterKind; body: string | null }[]): Talk | null {
+  const [finding, ...replies] = spoken.flatMap(({ by, body }) =>
+    body === null ? [] : [{ by, body }],
+  );
+  if (finding === undefined || replies.length + 1 < spoken.length) return null;
+  // 前の回の判定の理由が入っているので、見せない
+  return { finding, replies: replies.filter((reply) => !isJudgeReply(reply)) };
+}
+
+/** null: 読めなかった */
+export function codeIn(around: Kept): Pick<ReviewText, "code"> | null {
+  if ("text" in around) return { code: shortened(around.text, KEEP_CHARS) };
+  return around.dropped === "no-code" ? { code: null } : null;
+}
 
 /** 見直す 1 件。shas は commit ごとに違うので、AI には番号で呼ばせ、どの版を読ませるかは Worker が決める */
 export type Shown = { id: number; sha: string; text: ReviewText };

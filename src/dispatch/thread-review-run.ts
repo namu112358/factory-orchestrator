@@ -1,14 +1,17 @@
 import { THREAD_REVIEW_GUIDE } from "../flow/guides.ts";
 import { RETRY, Unanswered } from "./app-github.ts";
-import { keepText, shortened } from "./core/kept-text.ts";
+import { keepText } from "./core/kept-text.ts";
 import { THREAD_COMMENTS_QUERY, threadCommentsOf } from "./core/review-threads.ts";
 import { codeAround, KEEP_CHARS } from "./core/thread-judge.ts";
-import { isJudgeReply } from "./core/thread-post.ts";
 import {
+  bodiesThen,
+  codeIn,
   type Reviewed,
   reviewInstructions,
   type ReviewText,
   type Shown,
+  type Talk,
+  talkIn,
 } from "./core/thread-review.ts";
 import type { Deps } from "./deps.ts";
 import type { GithubAsk } from "./github-ask.ts";
@@ -26,28 +29,18 @@ import {
 export type ReviewRun = { env: Env; d: Deps; ask: GithubAsk; batch: string };
 
 type Kept = ReviewTarget["kept"];
-type Talk = Pick<ReviewText, "finding" | "replies">;
 
-/** 判定したときの文。今のスレッドから分からない（消された・書き換えられた）なら null */
 async function commentsThen(
   ask: GithubAsk,
   { thread, judgedAt }: ReviewTarget,
   count: number,
-): Promise<((index: number) => string | null) | null> {
+): Promise<(string | null)[]> {
   const variables = { id: thread };
   const found = threadCommentsOf(
     await ask("POST /graphql", { query: THREAD_COMMENTS_QUERY, variables }),
   );
   if (found === null) throw new Unanswered(RETRY);
-  if (found === "gone") return null;
-  const then = found.filter(({ at }) => at <= judgedAt);
-  // 1 つでも消されていれば、控えの何番目がどれかが分からない
-  if (then.length !== count) return null;
-  return (index) => {
-    const comment = then[index];
-    if (comment === undefined || (comment.editedAt ?? 0) > judgedAt) return null;
-    return shortened(comment.body, KEEP_CHARS);
-  };
+  return found === "gone" ? [] : bodiesThen(found, judgedAt, count);
 }
 
 async function talkOf(ask: GithubAsk, target: ReviewTarget, kept: Kept): Promise<Talk | null> {
@@ -55,16 +48,9 @@ async function talkOf(ask: GithubAsk, target: ReviewTarget, kept: Kept): Promise
     { by: kept.findingBy, body: kept.finding },
     ...kept.replies.map(({ by, text }) => ({ by, body: text })),
   ];
-  const then = said.some(({ body }) => body === null)
-    ? await commentsThen(ask, target, said.length)
-    : null;
-  const [finding, ...replies] = said.flatMap(({ by, body }, i) => {
-    const text = body ?? then?.(i) ?? null;
-    return text === null ? [] : [{ by, body: text }];
-  });
-  if (finding === undefined || replies.length < kept.replies.length) return null;
-  // 前の回の判定の理由が入っているので、見せない
-  return { finding, replies: replies.filter((reply) => !isJudgeReply(reply)) };
+  if (said.every(({ body }) => body !== null)) return talkIn(said);
+  const then = await commentsThen(ask, target, said.length);
+  return talkIn(said.map(({ by, body }, i) => ({ by, body: body ?? then[i] ?? null })));
 }
 
 /** null: 読み直せない・code が null: 指摘の場所が、そのときのファイルに無い */
@@ -76,9 +62,7 @@ async function codeOf(
   if (code !== null) return { code };
   if (dropped.some(({ text, why }) => text === "code" && why === "no-code")) return { code: null };
   const files = await headFiles({ ask }, sha, [{ path }]);
-  const around = codeAround(files.get(path), line);
-  if ("text" in around) return { code: shortened(around.text, KEEP_CHARS) };
-  return around.dropped === "no-code" ? { code: null } : null;
+  return codeIn(codeAround(files.get(path), line));
 }
 
 /** 控えから作った材料。残さなかった文だけを GitHub で読み直し、読み直せなければ null */
