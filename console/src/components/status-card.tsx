@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import { type ReactNode, useRef, useState } from "react";
 
+import { ApprovedPolicies } from "@/components/approved-policies";
 import { QueryErrorNote } from "@/components/error-note";
 import { IssueLink } from "@/components/issue-link";
 import { PolicyDialog } from "@/components/policy-dialog";
@@ -41,6 +42,7 @@ export function StatusCard({ account, status }: Props) {
   // 承認して一覧から消えた後も、ダイアログの中の知らせを読めるように、開いた案をここに残す
   const [opened, setOpened] = useState<Proposal | null>(null);
   const card = useRef<HTMLDivElement>(null);
+  const titleOf = (issue: number) => issues.find((i) => i.issue === issue)?.title;
   const mine = new Set(on("person").map((i) => i.issue));
   return (
     <Card ref={card} tabIndex={-1} className="gap-0 pb-0 outline-none">
@@ -60,12 +62,15 @@ export function StatusCard({ account, status }: Props) {
         />
       ))}
       <OtherProposals proposals={proposals.filter((p) => !mine.has(p.issue))} onOpen={setOpened} />
+      {policies !== undefined && (
+        <ApprovedPolicies account={account} policies={policies} titleOf={titleOf} after={card} />
+      )}
       <Manual repository={repository} issues={on("manual")} />
       {opened !== null && (
         <PolicyDialog
           account={account}
           repository={repository}
-          title={issues.find((i) => i.issue === opened.issue)?.title}
+          title={titleOf(opened.issue)}
           admin={policies?.admin ?? false}
           proposal={opened}
           after={card}

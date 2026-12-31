@@ -22,6 +22,8 @@ type Props = {
   action: string;
   destructive?: boolean;
   pending: boolean;
+  /** 閉じた後にフォーカスを戻す所。開いたボタンが消えるときに渡す（true は、開いたボタン） */
+  finalFocus?: () => HTMLElement | true | null;
   onConfirm: () => void;
   onClose: () => void;
 };
@@ -30,7 +32,10 @@ type Props = {
 export function ConfirmDialog({ warnings = [], ...props }: Readonly<Props>) {
   return (
     <AlertDialog open onOpenChange={(open) => !open && props.onClose()}>
-      <AlertDialogContent className="max-h-[90dvh] overflow-y-auto data-[size=default]:max-w-[calc(100%-2rem)] data-[size=default]:sm:max-w-md">
+      <AlertDialogContent
+        className="max-h-[90dvh] overflow-y-auto data-[size=default]:max-w-[calc(100%-2rem)] data-[size=default]:sm:max-w-md"
+        finalFocus={props.finalFocus}
+      >
         <AlertDialogHeader className="place-items-start text-left">
           <AlertDialogTitle className="wrap-anywhere">{props.title}</AlertDialogTitle>
           <AlertDialogDescription>{props.description}</AlertDialogDescription>

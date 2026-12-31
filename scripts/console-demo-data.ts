@@ -302,6 +302,10 @@ const demoRun = (issue: number, job: string, firedAt: number, end: string | null
   end,
 ];
 
+const APPROVED_TEXT =
+  "### 変えてよいこと\n\n画面の文言と、一覧の並び順を変えられるようにする。\n\n" +
+  "### 含まないこと\n\n権限と、払うお金の上限\n\n### 戻し方\n\nこの方針で入った PR を戻す。";
+
 /** 承認を待つ方針の案。「人の番」の Issue に 1 つ */
 const policyProposal: Row = [
   `INSERT INTO policy_proposals (repository, comment_id, issue, text, author, updated_at)
@@ -312,11 +316,36 @@ const policyProposal: Row = [
   AT,
 ];
 
+/** 承認した方針。#25 は、Issue へのコメントをまだ書けていない */
+const policyApprovals = (now: number): Row[] => [
+  [
+    `INSERT INTO policy_proposals (repository, comment_id, issue, text, author, updated_at)
+     VALUES ('acme/app', 3, 25, ?, 'demo-partner', ?)`,
+    APPROVED_TEXT,
+    AT,
+  ],
+  ...[
+    [21, 4],
+    [25, null],
+  ].map(([issue = null, comment = null]): Row => [
+    `INSERT INTO policy_approvals
+       (id, repository, issue, text, approved_by, approved_at, expires_at, comment_id)
+     VALUES (?, 'acme/app', ?, ?, 'demo-user', ?, ?, ?)`,
+    `demo-approval-${issue}`,
+    issue,
+    APPROVED_TEXT,
+    now - DAY,
+    now + 29 * DAY,
+    comment,
+  ]),
+];
+
 const records = (now: number): Row[] => [
   ...fires(now),
   ...activity(now),
   ...reviewedPull(AT),
   policyProposal,
+  ...policyApprovals(now),
   demoRun(24, "implement", now - 20 * 60_000, null),
   demoRun(26, "refine", now - 50 * 60_000, null),
   demoRun(23, "fix", now - 5 * 60 * 60_000, "expired"),
