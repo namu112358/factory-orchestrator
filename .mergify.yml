@@ -44,8 +44,10 @@ merge_protections:
   # Qlty Cloud（qlty check）も求めない。直近の PR の 3 分の 1 で落ちていて、変更が足した分だけで落とす検査は CI の check（scripts/debt-gate.ts）にある。
   # 元の PR は列に入る前に、この規則と queue_conditions で App のチェックを通している。
   # issue-link は、PR が目的と受入条件のある Issue に結ばれているか（.github/workflows/issue-link.yml）。人が手で押すマージも止めるため、ここにも置く
+  # pr-size は、400 行を超えた PR に、これ以上分けられない根拠があるか（.github/workflows/pr-size.yml）。版の PR には付かない（GITHUB_TOKEN で作るので
+  # 流れない）ので求めない。落とすのは、GATE_CHECKS に pr-size のある版を配った後にする（先に落とすと、直しの回が起動しないまま止まる。Issue #1829）
   # 頭のブランチの除外は、列の試しの PR 自身の Mergify Merge Protections（ruleset の必須チェック）に、この規則を当てないため
-  - name: main に入れる PR は CI・SonarQube Cloud・Socket・Codacy・CodeScene・Issue の結びを通す
+  - name: main に入れる PR は CI・SonarQube Cloud・Socket・Codacy・CodeScene・Issue の結び・PR の大きさを通す
     if:
       - base=main
       - -head~=^release-please--
@@ -58,6 +60,7 @@ merge_protections:
       - "check-success=@codacy-production/Codacy Static Code Analysis"
       - "check-success=@codescene-access/CodeScene Code Health Review (main)"
       - check-success=@github-actions/issue-link
+      - check-success=@github-actions/pr-size
   # 版の PR では CI を流さない（ci.yml）ので、CI から解析を送る SonarQube Cloud も付かない
   # （src/flow/core/rules.ts の GATE_CHECKS の release）。
   # 列にいる間は当てない（列の試しの PR に Socket が付かずに時間切れで外れないように。上の規則と同じ）。元の PR は列に入る前に、
@@ -72,7 +75,7 @@ merge_protections:
   # 上の 2 つのブランチの名前の除外は、このリポジトリのブランチのためのもの。fork から同じ名前のブランチで出した PR が
   # どの規則にも当たらない（Mergify Merge Protections が neutral になり、必須チェックとしては通る）ことのないように、
   # fork の PR には名前を問わず CI と App のチェックを求める
-  - name: fork の PR は CI・SonarQube Cloud・Socket・Codacy・CodeScene・Issue の結びを通す
+  - name: fork の PR は CI・SonarQube Cloud・Socket・Codacy・CodeScene・Issue の結び・PR の大きさを通す
     if:
       - base=main
       - -head-repo-full-name=namu112358/factory-orchestrator
@@ -83,8 +86,9 @@ merge_protections:
       - "check-success=@codacy-production/Codacy Static Code Analysis"
       - "check-success=@codescene-access/CodeScene Code Health Review (main)"
       - check-success=@github-actions/issue-link
+      - check-success=@github-actions/pr-size
   # 版の PR と列の試しの PR は、名前だけでなく作者も見る（機械の PR を外す条件を、人や AI が名乗れないように。Issue #1087）
-  - name: 機械が作っていない PR は、ブランチの名前を問わず CI・SonarQube Cloud・Socket・Codacy・CodeScene・Issue の結びを通す
+  - name: 機械が作っていない PR は、ブランチの名前を問わず CI・SonarQube Cloud・Socket・Codacy・CodeScene・Issue の結び・PR の大きさを通す
     if:
       - base=main
       - head~=^(release-please--|mergify/merge-queue/)
@@ -98,6 +102,7 @@ merge_protections:
       - "check-success=@codacy-production/Codacy Static Code Analysis"
       - "check-success=@codescene-access/CodeScene Code Health Review (main)"
       - check-success=@github-actions/issue-link
+      - check-success=@github-actions/pr-size
   # AI が作った PR が .github/CODEOWNERS のパス（番人）に当たれば、持ち主の Approve を待つ（Issue #618）。門の本体は default の列の
   # queue_conditions で、この規則は待ちを PR のチェックに見せ、人が手で押すマージも止める。GitHub の ruleset の
   # 「Require review from Code Owners」にしないのは、ruleset で Mergify を exempt にしているので、Mergify のマージに
@@ -185,6 +190,7 @@ queue_rules:
       - "check-success=@codacy-production/Codacy Static Code Analysis"
       - "check-success=@codescene-access/CodeScene Code Health Review (main)"
       - check-success=@github-actions/issue-link
+      - check-success=@github-actions/pr-size
       # 人が変更を求めたレビューがあれば入れない
       - "#changes-requested-reviews-by=0"
       # CODEOWNERS のパスに当たれば、持ち主の Approve が要る（上の merge_protections の規則と同じ正規表現）。Approve の後に

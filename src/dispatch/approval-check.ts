@@ -2,12 +2,12 @@
  * PR が持ち主の Approve を待つかを判定し、App の名前でチェックを書く頼みの受け手（積むのは受け口。判定は core/approval.ts）
  */
 import { isShadow } from "../director/contract.ts";
-import { exceptionReason, type MergeMode } from "../flow/core/change-class.ts";
+import { type ApprovalMode, exceptionReason } from "../flow/core/change-class.ts";
 import { APPROVAL_CHECK_NAME } from "../flow/core/rules.ts";
 import type { ApprovalCheckRequest } from "../github/core/approval-check.ts";
 import type { Naming } from "../repository/core/naming.ts";
 import { namingOf } from "../repository/naming.ts";
-import { checksApproval, chosenMergeMode } from "../repository/repository.ts";
+import { checksApproval, chosenApprovalMode } from "../repository/repository.ts";
 import { appGithub, RETRY, Unanswered } from "./app-github.ts";
 import {
   alreadyAnswered,
@@ -37,7 +37,7 @@ import { askReviewOnce } from "./review-ask.ts";
 const PASSES = 2;
 
 /** mode: 選んでいなければ undefined（settings が壊れて読めないときだけ、ここまで来る） */
-type Rules = { mode: MergeMode | undefined; naming: Naming; protection: Protection };
+type Rules = { mode: ApprovalMode | undefined; naming: Naming; protection: Protection };
 
 /**
  * Merge Mode を選んでいないリポジトリと、影では書かない。上限と 5xx は遅らせて受け直し、ほかの失敗はあきらめる
@@ -82,7 +82,7 @@ async function judgeAndAsk(
   const { pr } = request;
   const github = await githubFor(env, pr, attempts, d);
   const rules = {
-    mode: chosenMergeMode(env),
+    mode: chosenApprovalMode(env),
     naming: namingOf(env),
     protection: protectionIn(env),
   };
