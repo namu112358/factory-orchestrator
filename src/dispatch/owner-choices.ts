@@ -31,7 +31,7 @@ export async function carryChoices<E extends ChoiceEnv, T>(
     if (repository !== "") chosen = await read(env.DB, repository);
   } catch (error) {
     if (!missingTable(error)) {
-      console.error(`人が選んだ、${what}を読めないので、前に読めたもののまま動きます`, error);
+      console.error("人が選んだものを読めないので、前に読めたもののまま動きます", what, error);
       chosen = choicesIn(previous ?? {}, choices);
     }
   }
