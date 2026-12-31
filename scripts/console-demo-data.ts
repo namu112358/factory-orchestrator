@@ -306,17 +306,9 @@ const demoRun = (issue: number, job: string, firedAt: number, end: string | null
 const policyProposal: Row = [
   `INSERT INTO policy_proposals (repository, comment_id, issue, text, author, updated_at)
    VALUES ('acme/app', 1, 23, ?, 'demo-partner', ?)`,
-  `### 変えてよいこと
-
-リポジトリの管理者が、通知の宛先と、ラベル付けの指示を変えられるようにする。
-
-### 含まないこと
-
-払うお金の上限と、ほかの人の起動用 API
-
-### 戻し方
-
-この方針で入った PR を戻す。変えた設定は、前の値に手で戻す。`,
+  "### 変えてよいこと\n\nリポジトリの管理者が、通知の宛先と、ラベル付けの指示を変えられるようにする。\n\n" +
+    "### 含まないこと\n\n払うお金の上限と、ほかの人の起動用 API\n\n" +
+    "### 戻し方\n\nこの方針で入った PR を戻す。変えた設定は、前の値に手で戻す。",
   AT,
 ];
 

@@ -219,20 +219,13 @@ describe("Issue の状況", () => {
 const POLICIES = "/api/accounts/acme/policies";
 const textOf = (allowed: string): string =>
   `### 変えてよいこと\n\n${allowed}\n\n### 含まないこと\n\nお金の上限\n\n### 戻し方\n\nPR を戻す`;
-const listOf = (issues: Record<number, string>, admin = true) => ({
-  repositories: [
-    {
-      repository: "Acme/app",
-      admin,
-      proposals: Object.entries(issues).map(([number, allowed]) => ({
-        issue: Number(number),
-        text: textOf(allowed),
-        author: "dev-b",
-        updated_at: 1_800_000_000_000,
-      })),
-    },
-  ],
-});
+const listOf = (issues: Record<number, string>, admin = true) => {
+  const proposals = Object.entries(issues).map(([number, allowed]) => {
+    const written = { author: "dev-b", updated_at: 1_800_000_000_000 };
+    return { issue: Number(number), text: textOf(allowed), ...written };
+  });
+  return { repositories: [{ repository: "Acme/app", admin, proposals }] };
+};
 const withPolicies = (policies: unknown) =>
   adminApi()
     .on(STATUS, answer({ issues: [issue(), issue({ issue: 8, place: "running" })] }))
@@ -255,7 +248,7 @@ describe("方針の案", () => {
     for (const title of ["変えてよいこと", "含まないこと", "戻し方"]) {
       expect(dialog.getByRole("heading", { name: title })).toBeTruthy();
     }
-    expect(dialog.getByText(/Approve を待たずにマージされるようになります/u)).toBeTruthy();
+    expect(dialog.getByText(/Approve を待たずにマージされます/u)).toBeTruthy();
     const card = document.querySelector("[data-slot=card]");
     const button = await approveButton();
     for (let i = 0; i < 5 && document.activeElement !== button; i += 1) await userEvent.tab();
@@ -278,7 +271,7 @@ describe("方針の案", () => {
     await userEvent.click(await approveButton());
     expect(await dialog.findByText("新しい範囲")).toBeTruthy();
     expect(dialog.queryByText("前の範囲")).toBeNull();
-    expect(dialog.getByRole("status").textContent).toContain("承認していません");
+    expect(dialog.getByRole("status").textContent).toContain("まだ承認していません");
     expect(fake.sent).toHaveLength(1);
     fake.on(`POST ${POLICIES}`, { commented: true });
     await userEvent.click(await approveButton());
@@ -293,7 +286,7 @@ describe("方針の案", () => {
       .on(`GET ${POLICIES}`, listOf({}))
       .on(`POST ${POLICIES}`, { error: "閉じた Issue の案は承認できません" }, 409);
     await userEvent.click(await approveButton());
-    expect(await dialog.findByText(/案はもうありません/u)).toBeTruthy();
+    expect(await dialog.findByText(/待っている案はもうありません/u)).toBeTruthy();
     expect(dialog.queryByText("宛先")).toBeNull();
     expect(dialog.queryByRole("button", { name: /承認/u })).toBeNull();
   });

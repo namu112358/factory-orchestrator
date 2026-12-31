@@ -28,9 +28,9 @@ type Props = Readonly<{
 }>;
 
 const CHANGED =
-  "案が替わっていたので、承認していません。下の新しい案を読んでから、もう一度承認してください。";
+  "案が替わっていました。下の新しい案は、まだ承認していません。読んでから、もう一度押してください。";
 const GONE =
-  "承認していません。案が消えたか、Issue が閉じたか、別の案が承認されたため、待っている案はもうありません。";
+  "待っている案はもうありません（案が消えたか、Issue が閉じたか、別の案が承認されました）。";
 const NOT_COMMENTED =
   "承認しました。承認は有効ですが、Issue へのコメントはまだ書けていません（GitHub の一時の失敗か、動かし方が「running」でないため）。もう一度押すと、続きから書きます。";
 
@@ -43,9 +43,9 @@ function useApprove({ account, repository, proposal, onClose }: Props) {
   const { queryKey } = policiesQuery(account);
   const reread = async () => {
     await queryClient.invalidateQueries({ queryKey });
-    const listed = queryClient.getQueryData(queryKey)?.repositories;
-    const latest = listed
-      ?.find((r) => r.repository === repository)
+    const latest = queryClient
+      .getQueryData(queryKey)
+      ?.repositories.find((r) => r.repository === repository)
       ?.proposals.find((p) => p.issue === shown.issue);
     if (latest === undefined) setNote(GONE);
     else if (latest.text !== shown.text) {
@@ -102,11 +102,9 @@ export function PolicyDialog(props: Props) {
         {admin && note !== GONE && (
           <div className="grid gap-3 border-t pt-4">
             <p>
-              承認すると、この範囲の PR は、Approve
-              を待たずにマージされるようになります（ほかの理由で待つ PR は、待ったままです）。
-            </p>
-            <p className="text-muted-foreground">
-              今はまだ承認を記録するだけで、マージの条件は変わりません。承認は 30 日で切れます。
+              今は承認を記録するだけで、マージの条件はまだ変わりません。変わった後は、この範囲の PR
+              は、Approve を待たずにマージされます（ほかの理由で待つ PR は、待ったままです）。承認は
+              30 日で切れます。
             </p>
             <Button
               className="h-10 sm:h-8 sm:w-fit"
