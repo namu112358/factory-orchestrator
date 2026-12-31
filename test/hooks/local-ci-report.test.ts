@@ -91,10 +91,16 @@ describe("手元の検査の記録のコメント（local-ci）", () => {
     const runs = Array.from({ length: 400 }, (_, minute) =>
       runAt({ at: new Date(Date.UTC(2026, 11, 31, 0, minute)).toISOString() }),
     );
-    const body = commentBody(runs, CLONE) as string;
+    const [oldest, ...written] = runs;
+    const body = commentBody([oldest], CLONE, written) as string;
     assert.ok(body.length < 65_536);
     const kept = readBack({ body })?.runs ?? [];
     assert.equal(kept[0]?.at, Date.parse(runs[399]!.at));
+    assert.equal(
+      kept.at(-1)?.at,
+      Date.parse(runs[0]!.at),
+      "まだ書いていない回は、古くても省かない",
+    );
     assert.ok(body.includes(`古い ${400 - kept.length} 回は省きました`));
   });
 });
@@ -301,6 +307,29 @@ describe("手元の検査の記録を PR に書くフック（local-ci）", () =
     await repo.run();
     assert.deepEqual(repo.heads({ pull: 7 }), [[head]]);
     assert.equal(repo.github.calls - calls, 3, "書けた PR は、読み直さない");
+  });
+
+  it("まだ書いていない回が 1 つのコメントに収まらなければ、残りを次に動いたときに書き、どの回も抜けない", async () => {
+    const repo = clone();
+    const [first, second] = [repo.commit(), repo.commit()];
+    const start = Date.now() - 1000;
+    const all = Array.from({ length: 600 }, (_, turn) => start + turn);
+    for (const [turn, at] of all.entries()) repo.record({ head: turn % 2 ? first : second, at });
+    for (const sha of [first, second]) repo.github.pulls.set(sha, [OPEN_7]);
+    const read = new Set<number>();
+    for (let turn = 0; turn < 10; turn += 1) {
+      await repo.run();
+      const [comment] = repo.github.comments;
+      assert.ok(comment!.body.length < 65_536);
+      for (const { at } of readBack(comment!)?.runs ?? []) read.add(at);
+    }
+    assert.deepEqual(
+      [...read].toSorted((a, b) => a - b),
+      all,
+    );
+    const { calls } = repo.github;
+    await repo.run();
+    assert.equal(repo.github.calls, calls, "書き終えたら、GitHub を読まない");
   });
 
   it("clone の 1 つ上で始まるスレッドでも書き、印に入れる置き場の名前は変わらない", async () => {
