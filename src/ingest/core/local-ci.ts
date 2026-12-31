@@ -40,7 +40,11 @@ const lineShape = v.pipe(v.string(), v.parseJson(), runShape);
 
 type LocalCiRun = v.InferOutput<typeof runShape>;
 
-export type LocalCiComment = Omit<RecordComment, "lines"> & { runs: LocalCiRun[] };
+export type LocalCiComment = Omit<RecordComment, "lines"> & {
+  runs: LocalCiRun[];
+  /** 形が合わずに捨てた回の数 */
+  dropped: number;
+};
 
 function runOf(line: string): LocalCiRun | null {
   const result = v.safeParse(lineShape, line);
@@ -52,6 +56,7 @@ export function localCiComment(event: string, payload: unknown): LocalCiComment 
   const comment = recordComment(event, payload, MARKER);
   if (comment === null) return null;
   const { lines, ...rest } = comment;
-  const runs = lines.filter((line) => line.startsWith("{")).map(runOf);
-  return { ...rest, runs: runs.filter((run) => run !== null) };
+  const written = lines.filter((line) => line.startsWith("{")).map(runOf);
+  const runs = written.filter((run) => run !== null);
+  return { ...rest, runs, dropped: written.length - runs.length };
 }

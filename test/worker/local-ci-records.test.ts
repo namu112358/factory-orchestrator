@@ -137,6 +137,14 @@ describe("Local CI の記録を D1 に写す", () => {
     expect(await stored()).toEqual([lintRow, testRow]);
   });
 
+  it("形の合わない回だけのコメントは写さず、捨てた数をログに出す", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const f = await Factory.create("live");
+    expect((await f.webhook(comment([{ ...RUN, head: "15abe61" }]))).status).toBe(200);
+    expect(await stored()).toEqual([]);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("捨てました"), 1, expect.anything());
+  });
+
   it("表がまだ無い間も、ほかの出来事を受け、表ができたら写す", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const f = await Factory.create("live");

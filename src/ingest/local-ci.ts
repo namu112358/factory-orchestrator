@@ -31,8 +31,11 @@ export async function keepLocalCi(
   isWriter: (login: string) => Promise<boolean | null>,
 ): Promise<void> {
   const comment = localCiComment(delivered.event, delivered.payload);
-  if (comment === null || comment.runs.length === 0) return;
+  if (comment === null) return;
   const { receivedAt, delivery } = delivered;
   if (!(await mayKeep(comment, isWriter, delivery))) return;
+  if (comment.dropped > 0)
+    console.warn("形の合わない手元の CI の記録を捨てました（回の数）", comment.dropped, delivery);
+  if (comment.runs.length === 0) return;
   await keepAside(env, checksRecord(env, comment, receivedAt), "手元の CI の記録", delivery);
 }

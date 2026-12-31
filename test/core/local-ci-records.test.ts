@@ -43,7 +43,8 @@ describe("Local CI の記録のコメントを読む", () => {
     ];
     assert.deepEqual(runs(...bad), []);
     assert.deepEqual(runs(bad[0], RUN), [Date.parse(RUN.at)]);
-    assert.deepEqual(read([MARKER, "{壊れた行", JSON.stringify(RUN)])?.runs.length, 1);
+    const mixed = read([MARKER, "{壊れた行", JSON.stringify(RUN)]);
+    assert.deepEqual([mixed?.runs.length, mixed?.dropped], [1, 1]);
   });
 
   it("記録に無い項目（終了コードなど）は、読んでも渡さない", () => {
