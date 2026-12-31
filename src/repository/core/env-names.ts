@@ -257,7 +257,13 @@ export const ENV_NAMES: readonly EnvName[] = [
   },
   // 起動の口・枠・起動の回数・休みの設定（src/dispatch/ports.ts。docs/design/routines.md）
   { name: "FIRE_PORTS_PER_OWNER", kind: "var", need: "optional", use: "人ごとの口の数" },
-  { name: "FIRE_PORT_ORDER", kind: "var", need: "optional", use: "口の選び方" },
+  {
+    name: "FIRE_PORT_ORDER",
+    kind: "var",
+    need: "optional",
+    use: "口の選び方",
+    perRepository: true,
+  },
   {
     name: "WIP_LIMIT_PER_OWNER",
     kind: "var",
