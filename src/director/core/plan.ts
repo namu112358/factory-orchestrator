@@ -55,6 +55,7 @@ import {
   autoPick,
   blockedStart,
   excludedStart,
+  firstWork,
   linkedPlan,
   nextWork,
   regated,
@@ -382,13 +383,12 @@ type NextFacts = Pick<Ended, "runs" | "last" | "raise"> & {
   obs: Observed;
 };
 
-/** 「8.」の判定。分割で作った子の最初の整えは、合図があっても、自動で拾ったものとして 1 日の上限に数える */
+/** 「8.」の判定 */
 function nextPhase({ runs, last, raise, flags, autoRefine, obs }: NextFacts): Partial_ {
   // 今の PR でなくても、見えている PR があれば、新しい Issue ではない
   const fresh = runs.length === 0 && obs.pull === null;
   const next = nextWork(flags, last, autoRefine && fresh, obs.labels);
-  const counted = fresh && obs.splitChild === true && next?.job === "refine";
-  if (next) return counted ? { ...next, auto: true } : next;
+  if (next) return fresh ? firstWork(next, obs) : next;
   const waited = last === null ? null : raise("missing", last.run, null);
   return waited ?? { phase: "human-driven" };
 }
