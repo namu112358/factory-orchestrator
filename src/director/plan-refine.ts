@@ -62,7 +62,7 @@ export function laneKept(head: IssueRow, p: Plan, turn: Turn): RefineLane {
   return (running ? head.refine_lane : null) ?? p.lane;
 }
 
-/** 自動で拾う 1 日の上限に届いていれば、日が替わる時刻（人が頼んだものは数えず、止めない。急がせたものも止めない） */
+/** 自動で拾う 1 日の上限に届いていれば、日が替わる時刻。止めないのは、人が頼んだものと急がせたもの（分割で作った子の最初の整えは、人が頼んだものに入れない） */
 function autoPickHold(
   sql: PlanSql,
   { auto, rank }: { auto: boolean; rank?: number },
