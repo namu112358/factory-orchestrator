@@ -143,12 +143,7 @@ async function placeArtifact(
     if (put.status === 200 || put.status === 201) return "placed";
     const wait = artifactWaitMs(put.status, tried);
     if (wait === null) {
-      console.error("PR の Artifacts に置けませんでした", {
-        pr: number,
-        key,
-        status: put.status,
-        tried,
-      });
+      console.error(`PR に ${key} を置けませんでした`, { pr: number, status: put.status, tried });
       return "failed";
     }
     await sleep(wait);

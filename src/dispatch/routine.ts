@@ -194,13 +194,8 @@ function pullUnfit(
   // 受けてからでは縮めて送り直せないので、PR を作る前に断る
   const tooLong = tooLongArtifact(input.pullRequest);
   if (tooLong !== null) {
-    return json(
-      {
-        error: `${tooLong} が長すぎます。縮めて呼び直してください`,
-        reason: `${tooLong}-too-long`,
-      },
-      400,
-    );
+    const error = `${tooLong} が長すぎます。縮めて呼び直してください`;
+    return json({ error, reason: `${tooLong}-too-long` }, 400);
   }
   return null;
 }
