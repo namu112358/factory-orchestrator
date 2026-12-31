@@ -22,13 +22,19 @@
 ```bash
 sql() { npx wrangler d1 execute routines-metrics --remote --json --command="$1" | jq '.[0].results'; }
 sql "$(cat queries/self-review-pairs.sql)"
+sql "$(cat queries/self-review-costs.sql)"
 ```
 
 `unreadable` が 0 でなければ、割合を読む前に、その返事の形を見ます。
 
+自己レビュー 1 回の費用の平均は、`self-review-costs.sql` の `total_usd / measured` です。`n` が 10 の行で、0.5 ドルを超えるかを見ます（その行の `measured` が 10 より小さければ、測れなかった回があります）。
+
 ## 費用の上限
 
 自己レビューと判定を**合わせて** 200 ドルまでです。残りは `200 - 自己レビューの費用 - 判定の費用` で出します。
+
+- 自己レビューの費用: `self-review-costs.sql` の最後の行の `total_usd`。測れなかった回（`n - measured`）があれば、使った分を少なく見ないよう、`total_usd / measured * n` にします。
+- 判定の費用: 下の `summary` の `cost`。
 
 ## 同じ指摘かを、伏せて判定させる
 
@@ -52,20 +58,33 @@ sql "$(cat queries/self-review-pairs.sql)"
    SCHEMA='{"type":"object","properties":{"a_in_b":{"type":"array","items":{"type":"boolean"}},"b_in_a":{"type":"array","items":{"type":"boolean"}}},"required":["a_in_b","b_in_a"],"additionalProperties":false}'
    ```
 
-3. 1 組ずつ、空のフォルダで判定させます。`MODEL` は、全部の組で同じものにし、結果と一緒に残します。先に `head -n 1` で 1 組だけ流し、`cost` に組の数を掛けて、残りに収まることを確かめます。
+3. 1 組ずつ、空のフォルダで判定させます。`MODEL` は、全部の組で同じものにし、結果と一緒に残します。`left` は、使える答えのまだ無い組だけを出し、`judge` は、答えを `answers.jsonl` に足します。
 
    ```bash
-   mkdir "$DIR/empty"
-   while IFS= read -r row; do
-     jq -r --rawfile q "$DIR/question.txt" '$q + "\n## A\n" + .a + "\n\n## B\n" + .b' <<<"$row" > "$DIR/prompt.txt"
-     (cd "$DIR/empty" && claude -p --safe-mode --tools "" --model "$MODEL" --output-format json --json-schema "$SCHEMA" < "$DIR/prompt.txt") |
-       jq -c --argjson row "$row" '{pair: $row.pair, cost: .total_cost_usd} + .structured_output
-         | .ok = ((.a_in_b | length) == ($row.a | split("\n") | length) and (.b_in_a | length) == ($row.b | split("\n") | length))'
-   done < "$DIR/pairs.jsonl" > "$DIR/answers.jsonl"
-   jq -s '{answers: length, broken: map(select(.ok | not) | .pair), cost: (map(.cost) | add)}' "$DIR/answers.jsonl"
+   mkdir "$DIR/empty" && touch "$DIR/answers.jsonl"
+   left() { jq -c --slurpfile answers "$DIR/answers.jsonl" 'select(IN(.pair; $answers[] | select(.ok) | .pair) | not)' "$DIR/pairs.jsonl"; }
+   judge() {
+     while IFS= read -r row; do
+       jq -r --rawfile q "$DIR/question.txt" '$q + "\n## A\n" + .a + "\n\n## B\n" + .b' <<<"$row" > "$DIR/prompt.txt"
+       (cd "$DIR/empty" && claude -p --safe-mode --tools "" --model "$MODEL" --output-format json --json-schema "$SCHEMA" < "$DIR/prompt.txt") |
+         jq -c --argjson row "$row" '{pair: $row.pair, cost: .total_cost_usd} + .structured_output
+           | .ok = ((.a_in_b | length) == ($row.a | split("\n") | length) and (.b_in_a | length) == ($row.b | split("\n") | length))'
+     done >> "$DIR/answers.jsonl"
+   }
+   summary() {
+     jq -n --slurpfile pairs "$DIR/pairs.jsonl" --slurpfile answers "$DIR/answers.jsonl" '
+       {pairs: ($pairs | length), left: ([$pairs[].pair] - [$answers[] | select(.ok) | .pair]), cost: ($answers | map(.cost) | add)}'
+   }
    ```
 
-   `broken`（指摘の数と答えの数が合わない組）は、その組だけを流し直します。流し直した分の費用も足します。
+   先に 1 組だけ流し、`cost` に組の数を掛けて、残りに収まることを確かめてから、残りを流します。
+
+   ```bash
+   left | head -n 1 | judge; summary
+   left | judge; summary
+   ```
+
+   `left`（途中で落ちたか、指摘の数と答えの数が合わない組の番号）が空になるまで、2 行めを流し直します。空にならないまま 4 に進むと、その組が集計から抜けます。`cost` には、流し直した分も入ります（答えを返さずに落ちた分は入りません）。
 
 4. 判定が終わってから対応を引き、レビュー役の止める指摘を、自己レビューが全部・一部・無しのどれだけ見つけていたかで分けます。
 
