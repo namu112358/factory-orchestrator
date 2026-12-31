@@ -47,16 +47,23 @@ function PullTrace({ account, repository, pr }: Props) {
     return <p className="text-muted-foreground">読み込んでいます…</p>;
   }
   return (
-    <Card>
-      <Summary trace={data} />
-      {data.spans.length > 0 && <TraceTree spans={data.spans} />}
-    </Card>
+    <>
+      <QueryErrorNote error={error} />
+      <Card>
+        <Summary trace={data} />
+        {data.spans.length > 0 && <TraceTree spans={data.spans} />}
+      </Card>
+    </>
   );
 }
 
 function Summary({ trace }: Readonly<{ trace: Trace }>) {
   const { range, subagents, failed, estimated } = summaryOf(trace);
-  const { cost_usd: cost } = trace;
+  const { cost_usd: cost, repository, title: pullTitle } = trace;
+  const under = [
+    pullTitle === null ? "題の記録がありません" : repository,
+    range !== null && `${formatTime(range.from)} から`,
+  ].filter(Boolean);
   const figures = [
     ["所要の時間", range === null ? "記録なし" : formatDuration(range.to - range.from)],
     ["スパン", trace.spans.length],
@@ -67,10 +74,8 @@ function Summary({ trace }: Readonly<{ trace: Trace }>) {
   return (
     <CardContent className="grid gap-4">
       <div>
-        <PullLink repository={trace.repository} pr={trace.pr} title={trace.repository} />
-        {range !== null && (
-          <p className="text-xs text-muted-foreground">{formatTime(range.from)} から</p>
-        )}
+        <PullLink repository={repository} pr={trace.pr} title={pullTitle ?? repository} />
+        {under.length > 0 && <p className="text-xs text-muted-foreground">{under.join(" ・ ")}</p>}
       </div>
       <dl className="grid grid-cols-2 gap-x-4 gap-y-3 @2xl/main:grid-cols-5">
         {figures.map(([title, value]) => (
