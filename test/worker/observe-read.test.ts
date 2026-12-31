@@ -148,6 +148,7 @@ describe("オーケストレーターの見直しが読むブランチ", () => {
 
   it("{login} を含む形で、人が分からなければ、{login} を含まない形だけを読む", async () => {
     const g = new FakeGithub({ [ISSUE]: [] });
+    g.defaultAssignee = null;
     const read = await readObserved(ENV, ISSUE, byLogin, g.fetch);
     expect(headsRead(g)).toEqual([`owner:claude/issue-${ISSUE}`]);
     expect(read).toMatchObject({ outcome: "ok", calls: 2, observed: { pull: null } });

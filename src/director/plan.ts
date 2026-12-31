@@ -334,7 +334,7 @@ export class PlanEngine {
         this.host.enqueue(this.decider.reviewRecord(read, { issue, cause, now, timing }, null));
         return;
       }
-      this.observer.noteOwner(issue, read.observed, now);
+      this.observer.noteOwner(issue, read.observed, started);
       handOver(this.sql, this.ensure(issue), read.observed);
       this.decider.decide(read, read.observed, { issue, cause, now, timing });
     });

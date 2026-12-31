@@ -38,6 +38,8 @@ export type HandoffStoreHost = {
   shadow(): boolean;
   /** その Issue を、すぐに見直させる */
   review(issue: number, now: number): void;
+  /** 担当者を読んだ。担当者が入るのを待たせている Issue なら、すぐに見直させる */
+  assigned(read: { issue: number; assignees: readonly string[]; now: number }): void;
 };
 
 const jsonOf = (placed: readonly Placed[] | null): string | null =>
@@ -88,6 +90,8 @@ export class HandoffStore {
     const kept = { ...row, placed: gone(row.placed, login, live ?? { assignees: [], at: now }) };
     if (!settles(row.handoff, login)) {
       this.write(issue, kept.placed);
+      // 担当者を入れた Webhook を取りこぼしても、待たせた起動を進める
+      this.host.assigned({ issue, assignees: live?.assignees ?? [], now });
       return;
     }
     const { assignee, seenAt, placed } = live === null ? kept : withLive(kept, live);

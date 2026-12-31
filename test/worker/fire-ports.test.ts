@@ -73,6 +73,7 @@ const labeled = (
 async function start(f: Factory, issue: number, sender: string) {
   const at = f.now;
   f.github.addLabel(issue, "next:implement");
+  f.github.issueAssignees.set(issue, [sender]);
   await f.webhook(labeled(issue, "next:implement", at, sender));
 }
 

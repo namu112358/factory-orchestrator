@@ -8,6 +8,9 @@ import { encodeRequested, parseRequested } from "./core/requeue.ts";
 /** 台帳の表（src/director/plan.ts の PlanEngine が持つ）。オーケストレーターの数える包みを受ける */
 export type PlanSql = Pick<SqlStorage, "exec">;
 
+/** 起動を待たせる理由。unassigned: 担当者が空・handoff: 担当者の付け替えの書き込み待ち */
+export type OwnerHold = "unassigned" | "handoff";
+
 export type IssueRow = {
   issue: number;
   closed_at: number | null;
@@ -45,6 +48,7 @@ export type IssueRow = {
   excluded: number | null;
   refine_lane: RefineLane | null;
   unreadable_since: number | null;
+  owner_hold: OwnerHold | null;
 };
 
 type RunTableRow = {
@@ -193,6 +197,8 @@ const HOLD_COLUMNS: readonly (readonly [name: string, type: string])[] = [
   ["refine_lane", "TEXT"],
   // unreadable_since: GitHub で読めないので、枠の候補から外した時刻（core/unreadable.ts。読めたら NULL）
   ["unreadable_since", "INTEGER"],
+  // owner_hold: 担当者が決まるのを待って起動を待たせている理由（OwnerHold。待たせていなければ NULL）
+  ["owner_hold", "TEXT"],
 ];
 
 function addColumns(
@@ -271,12 +277,13 @@ export type GateRow = Pick<
   | "refine_lane"
   | "overlap_with"
   | "unreadable_since"
+  | "owner_hold"
 >;
 
 export function gateRows(sql: PlanSql, except: number): GateRow[] {
   return sql
     .exec<GateRow>(
-      "SELECT issue, turn, waiting_since, passed, phase, job, queue_rank, refine_lane, overlap_with, unreadable_since FROM plan_issues WHERE turn != 'done' AND issue != ?",
+      "SELECT issue, turn, waiting_since, passed, phase, job, queue_rank, refine_lane, overlap_with, unreadable_since, owner_hold FROM plan_issues WHERE turn != 'done' AND issue != ?",
       except,
     )
     .toArray();

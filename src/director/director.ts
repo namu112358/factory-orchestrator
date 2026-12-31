@@ -64,6 +64,7 @@ import {
 import { nextAlarmAt } from "./core/alarm.ts";
 import { D1WriteError, Outbox } from "./outbox.ts";
 import { knownGates } from "./plan-gates.ts";
+import { ownerSignals } from "./plan-owner.ts";
 import { claimOwnerOf, withAssessed } from "./plan-views.ts";
 import { PlanEngine, type PlanView } from "./plan.ts";
 import type { OutboxRecord } from "./records.ts";
@@ -174,7 +175,7 @@ export class Director extends DurableObject<Env> {
       sql: self.meter.sql,
       enqueue: (record) => self.enqueue(record),
       shadow: () => isShadow(self.scope.env.DIRECTOR_MODE),
-      review: (issue, now) => self.planner.signal(issue, "handoff", true, now, now),
+      ...ownerSignals(self.meter.sql, () => self.planner),
     });
   }
 
@@ -316,7 +317,7 @@ export class Director extends DurableObject<Env> {
     if (!this.noteDelivery(delivery, now)) return { duplicate: true, accepted: false };
     const issue = delivery.issue > 0 ? delivery.issue : (delivery.pull?.issue ?? 0);
     const moved = this.planner.moved(delivery, now);
-    // 担当者を付けた・外しただけの出来事は、材料を覚えるだけにする（見立ての付く前の Issue を拾わない）
+    // 担当者を付けた・外しただけの出来事では、担当者待ちの Issue（OwnerStore が積む）のほかは見直さない（見立ての付く前の Issue を拾わない）
     const noted = delivery.event === null && !delivery.pull && delivery.people !== undefined;
     if (issue <= 0 || noted) return { duplicate: false, accepted: moved };
     return this.signalIssue(delivery, issue, now);
@@ -540,8 +541,7 @@ export class Director extends DurableObject<Env> {
    */
   beginLabel(sync: LabelSync): Promise<BeginLabel> {
     return promiseOf(() => {
-      const now = this.now();
-      return this.ctx.storage.transactionSync((): BeginLabel => this.labels.begin(sync, now));
+      return this.ctx.storage.transactionSync(() => this.labels.begin(sync, this.now()));
     });
   }
 
