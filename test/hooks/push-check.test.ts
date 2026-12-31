@@ -270,6 +270,7 @@ describe("検査が終わらなかったとき", () => {
     const r = await runHook(bash("git push"), dir, { env: { PUSH_CHECK_LIMIT_MS: "2000" } });
     assert.equal(r.code, 2);
     assert.match(r.err, /時間切れ.*pnpm run format:check/u);
+    assert.match(r.err, /typecheck 1\.\d 秒・format:check \d\.\d 秒/u);
   });
 
   it("判定の途中の例外は、送るコマンドなら断る", async () => {

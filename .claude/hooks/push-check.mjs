@@ -42,6 +42,8 @@ export function runScript(script, root, ms = LIMIT_MS) {
     encoding: "utf8",
     // 0 は「待ち続ける」になる
     timeout: Math.max(1, Math.round(ms)),
+    // SIGTERM だと、子が無視したときに spawnSync が戻らず、フックごと打ち切られて push が通る
+    killSignal: "SIGKILL",
     // 時間切れで、node --run が起こした子（tsc など）も一緒に止めるために、別のプロセスグループにする
     detached: true,
     maxBuffer: 64 * 1024 * 1024,
@@ -52,7 +54,7 @@ export function runScript(script, root, ms = LIMIT_MS) {
   if (timedOut) killGroup(result.pid);
   const error = result.error ? `\n${result.error.message}` : "";
   const output = `${result.stdout ?? ""}${result.stderr ?? ""}${error}`;
-  // 打ち切りの合図を受けて、自分で 0 で終わることがある
+  // 打ち切るのと同時に、自分で 0 で終わることがある
   return timedOut ? { status: null, output, timedOut } : { status: result.status, output };
 }
 
@@ -66,12 +68,14 @@ function killGroup(pid) {
 }
 
 /**
- * @param {{ script: string, output: string, timedOut?: boolean }} failed
+ * @param {Pick<CheckRun, "script" | "output" | "timedOut">} failed
+ * @param {readonly Pick<CheckRun, "script" | "ms">[]} runs 流した検査。期限は全部で分け合うので、遅いのは途中の検査とは限らない
  */
-export function failReason({ script, output, timedOut }) {
+export function failReason({ script, output, timedOut }, runs) {
   const tail = output.length > TAIL_CHARS ? `…${output.slice(-TAIL_CHARS)}` : output;
+  const times = runs.map((run) => `${run.script} ${(run.ms / 1000).toFixed(1)} 秒`).join("・");
   const what = timedOut
-    ? `push の前の検査が時間切れになった（${Math.round(LIMIT_MS / 1000)} 秒。pnpm run ${script} の途中）。確かめていない commit は送らない。pnpm run ${script} を手で流して、遅い原因を直してから`
+    ? `push の前の検査が時間切れになった（${Math.round(LIMIT_MS / 1000)} 秒。pnpm run ${script} の途中。かかった時間: ${times}）。確かめていない commit は送らない。長くかかった検査を pnpm run で手で流して、遅い原因を直してから`
     : `push の前の検査（pnpm run ${script}）が落ちた。直して commit してから`;
   return `${what}、もう一度送る（フックを回り込まない）。\n${tail.trim()}`;
 }
@@ -198,7 +202,7 @@ function saveRuns(dir, runs) {
       record(dir, branch, { kind: "time", name: script, verdict, head, output: "", ms, at });
     }
   } catch (error) {
-    // 記録できなくても、検査の答えは変えない（ここで投げると、main が検査を流せなかったと見て通す）
+    // 記録できなくても、検査の答えは変えない（ここで投げると、通った検査まで断る）
     process.stderr.write(`push-check: 記録できなかった（${error}）\n`);
   }
 }
@@ -252,7 +256,7 @@ function checkRefusal({ dir, ours, root }, run) {
   const runs = runChecks(root, run);
   if (ours) saveRuns(dir, runs);
   const failed = runs.find(({ passed }) => !passed);
-  return failed ? failReason(failed) : null;
+  return failed ? failReason(failed, runs) : null;
 }
 
 /**
