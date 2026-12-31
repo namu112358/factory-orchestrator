@@ -9,7 +9,7 @@ import type { Director } from "../../src/director/director.ts";
 import { GITHUB_SYNC_MAX_ATTEMPTS } from "../../src/dispatch/core/dispatch.ts";
 import { clearRecords, Factory, HOUR, MIN, rows } from "./support/factory.ts";
 import { FAKE_ID_BASE } from "./support/fake-github.ts";
-import { fires, GO, label } from "./support/plan-flow.ts";
+import { failOnce, fires, GO, label, sweepOver } from "./support/plan-flow.ts";
 
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
@@ -383,10 +383,12 @@ describe("自動で進める範囲の Issue", () => {
 
 type Children = { api: number; store: number };
 
-/** 分けて、子と元の Issue を 1 度見直す。子の番号を返す */
-async function splitUp(f: Factory, issue: number, plan: object = PLAN): Promise<Children> {
-  const id = await propose(f, issue, plan);
-  await comment(f, issue, `/split ${id}`);
+const PARENT = 9831;
+
+/** PARENT を分けて、子を 1 度見直す。子の番号を返す */
+async function splitUp(f: Factory, plan: object = PLAN): Promise<Children> {
+  const id = await propose(f, PARENT, plan);
+  await comment(f, PARENT, `/split ${id}`);
   await f.settle();
   const made = numbers(f);
   const children = { api: made.get("api") ?? 0, store: made.get("store") ?? 0 };
@@ -394,55 +396,43 @@ async function splitUp(f: Factory, issue: number, plan: object = PLAN): Promise<
   return children;
 }
 
-const review = async (f: Factory, ...issues: number[]): Promise<void> => {
-  await f.stub.planSweep(issues);
-  await f.settle();
-};
-
-const writesTo = (f: Factory, issue: number): string[] =>
-  f.github.writes
-    .filter((w) => w.path.includes(`/issues/${issue}/`))
-    .map((w) => `${w.method} ${decodeURIComponent(w.path.split(`/issues/${issue}/`)[1] ?? "")}`);
-
 describe("分けた後の子の始まり", () => {
   it.each(["false", "true"])(
     "自動で拾う設定が %s でも、認めた人の回で整えが始まる。前提のある子は、閉じてから始まる",
     async (auto) => {
       const f = await live();
       f.extraVars = { PLAN_AUTO_REFINE: auto };
-      const { api, store } = await splitUp(f, 9831);
+      const { api, store } = await splitUp(f);
       for (const made of [api, store]) {
         expect(f.github.labelsOf(made)).toContain("next:refine");
         expect(f.github.labelsOf(made)).not.toContain("next:human");
         expect(f.github.assigneesOf(made)).toEqual(["boss"]);
-        expect(writesTo(f, made).slice(-3)).toEqual([
-          "POST assignees",
-          "POST labels",
-          "DELETE labels/next:human",
-        ]);
+        const writes = f.github.writes.filter((w) => w.path.includes(`/issues/${made}/`));
+        const tails = writes.map((w) => decodeURIComponent(w.path.split(`/${made}/`)[1] ?? ""));
+        expect(tails.slice(-3)).toEqual(["assignees", "labels", "labels/next:human"]);
       }
-      await review(f, api, store);
+      await sweepOver(f, api, store);
       expect([fires(f, store).length, fires(f, api).length]).toEqual([1, 0]);
       expect(await f.claim(store, 1)).toMatchObject({ claimed: true, job: "refine" });
       expect((await f.stub.issueOwners(store)).runOwner).toBe("boss");
 
       f.github.close(store);
       f.github.blockedBy.set(api, 0);
-      await review(f, api, store);
+      await sweepOver(f, api, store);
       expect(fires(f, api)).toHaveLength(1);
     },
   );
 
   it("見立てが自動の範囲より重い子は、整えの後に人の番で止まる", async () => {
     const f = await live();
-    const { store } = await splitUp(f, 9832);
-    await review(f, store);
+    const { store } = await splitUp(f);
+    await sweepOver(f, store);
     const { token = "" } = await f.claim(store, 1);
     await f.settle();
     const heavy = { risk: "risk:severe", effort: "effort:medium", priority: "priority:p2" };
     expect(await f.done(store, 1, "refined", token, heavy)).toBe(200);
     await f.settle();
-    await review(f, store);
+    await sweepOver(f, store);
     expect(f.github.labelsOf(store)).toContain("next:human");
     expect(f.github.labelsOf(store)).not.toContain("next:implement");
     expect(fires(f, store)).toHaveLength(1);
@@ -454,17 +444,17 @@ describe("分けた後の子の始まり", () => {
       const f = await live();
       f.extraVars = { PLAN_AUTO_REFINE: auto };
       f.github.labels.set(9800, new Set(["type:epic"]));
-      f.github.parents.set(9833, 9800);
-      f.github.issueAssignees.set(9833, ["boss"]);
-      const { store } = await splitUp(f, 9833, REST_PLAN);
-      f.github.blockedBy.set(9833, 1);
-      await review(f, 9833);
-      expect(fires(f, 9833)).toHaveLength(1);
+      f.github.parents.set(PARENT, 9800);
+      f.github.issueAssignees.set(PARENT, ["boss"]);
+      const { store } = await splitUp(f, REST_PLAN);
+      f.github.blockedBy.set(PARENT, 1);
+      await sweepOver(f, PARENT);
+      expect(fires(f, PARENT)).toHaveLength(1);
       f.github.close(store);
-      f.github.blockedBy.set(9833, 0);
-      await review(f, 9833);
-      expect(fires(f, 9833)).toHaveLength(2);
-      expect(await f.claim(9833, 2)).toMatchObject({ claimed: true, job: "refine" });
+      f.github.blockedBy.set(PARENT, 0);
+      await sweepOver(f, PARENT);
+      expect(fires(f, PARENT)).toHaveLength(2);
+      expect(await f.claim(PARENT, 2)).toMatchObject({ claimed: true, job: "refine" });
     },
   );
 
@@ -474,8 +464,8 @@ describe("分けた後の子の始まり", () => {
       await clearRecords();
       const f = await live();
       f.github.unassignable.add("boss");
-      f.github.issueAssignees.set(9834, ["helper[bot]", "dev-p"]);
-      const { store } = await splitUp(f, 9834, plan);
+      f.github.issueAssignees.set(PARENT, ["helper[bot]", "dev-p"]);
+      const { store } = await splitUp(f, plan);
       expect(f.github.assigneesOf(store)).toEqual(["dev-p"]);
       expect((await f.stub.issueOwners(store)).placed).toMatchObject([{ login: "dev-p" }]);
     }
@@ -484,80 +474,77 @@ describe("分けた後の子の始まり", () => {
   it("だれも担当者にできなくても、分割は終わる", async () => {
     const f = await live();
     for (const name of ["boss", "dev-p"]) f.github.unassignable.add(name);
-    f.github.issueAssignees.set(9835, ["dev-p"]);
-    f.github.authors.set(9835, { login: "helper[bot]", association: "NONE" });
-    const { api, store } = await splitUp(f, 9835);
+    f.github.issueAssignees.set(PARENT, ["dev-p"]);
+    f.github.authors.set(PARENT, { login: "helper[bot]", association: "NONE" });
+    const { api, store } = await splitUp(f);
     for (const made of [api, store]) {
       expect(f.github.assigneesOf(made)).toEqual([]);
       expect(f.github.labelsOf(made)).toContain("next:refine");
     }
-    expect(f.github.labelsOf(9835)).toContain("type:epic");
+    expect(f.github.labelsOf(PARENT)).toContain("type:epic");
   });
 });
 
 describe("子を始める途中の失敗", () => {
   it("止める印を外した答えだけを失ったら、受け直しで、外れた合図も人が替えた担当者も戻さない", async () => {
     const f = await live();
-    const id = await propose(f, 9836);
-    const real = f.github.fetch;
-    let lost = 0;
-    f.github.fetch = async (input, init) => {
-      const { method, url } = new Request(input, init);
-      const answer = await real(input, init);
-      const made = f.github.created[0]?.number;
-      if (method !== "DELETE" || !url.includes(`/issues/${made}/labels/`) || lost > 0)
-        return answer;
-      lost++;
+    const id = await propose(f, PARENT);
+    const failed = failOnce(f, {
+      hits: (r) =>
+        r.method === "DELETE" && r.url.includes(`/${f.github.created[0]?.number}/labels/`),
+      reached: true,
       // 受け直す前に、子の整えが始まって合図が外れ、人が担当者を替えた
-      f.github.removeLabel(made, "next:refine");
-      f.github.issueAssignees.set(made, ["dev-b"]);
-      return new Response(null, { status: 502 });
-    };
-    await comment(f, 9836, `/split ${id}`);
+      after: () => {
+        const made = f.github.created[0]?.number ?? 0;
+        f.github.removeLabel(made, "next:refine");
+        f.github.issueAssignees.set(made, ["dev-b"]);
+      },
+    });
+    await comment(f, PARENT, `/split ${id}`);
     await f.settle();
     await f.advance(HOUR);
     await f.settle();
     const { store = 0, api = 0 } = Object.fromEntries(numbers(f));
-    expect(lost).toBe(1);
+    expect(failed()).toBe(true);
     expect(f.github.labelsOf(store)).toEqual(["effort:medium", "priority:p2", "risk:moderate"]);
     expect(f.github.assigneesOf(store)).toEqual(["dev-b"]);
     expect(f.github.labelsOf(api)).toContain("next:refine");
-    expect(f.github.labelsOf(9836)).toEqual(["priority:p2", "type:epic"]);
+    expect(f.github.labelsOf(PARENT)).toEqual(["priority:p2", "type:epic"]);
   });
 
   it("担当者の書き込みを GitHub が受けなくても、合図を付けて分割は終わる", async () => {
     const f = await live();
-    const id = await propose(f, 9838);
+    const id = await propose(f, PARENT);
     const real = f.github.fetch;
     f.github.fetch = (input, init) =>
       new Request(input, init).url.endsWith("/assignees")
         ? Promise.resolve(Response.json({ message: "Forbidden" }, { status: 403 }))
         : real(input, init);
-    await comment(f, 9838, `/split ${id}`);
+    await comment(f, PARENT, `/split ${id}`);
     await f.settle();
     const store = numbers(f).get("store") ?? 0;
     expect(f.github.assigneesOf(store)).toEqual([]);
     expect(f.github.labelsOf(store)).toContain("next:refine");
-    expect(f.github.labelsOf(9838)).toEqual(["priority:p2", "type:epic"]);
+    expect(f.github.labelsOf(PARENT)).toEqual(["priority:p2", "type:epic"]);
   });
 
   it("途中で止まった後に別の人が認めても、子の担当者は先に認めた人にする", async () => {
     const f = await live();
     f.github.permissions.set("second", "admin");
-    const id = await propose(f, 9839);
+    const id = await propose(f, PARENT);
     const real = f.github.fetch;
     let down = true;
     f.github.fetch = (input, init) =>
       down && new Request(input, init).url.endsWith("/sub_issues")
         ? Promise.resolve(new Response(null, { status: 502 }))
         : real(input, init);
-    await comment(f, 9839, `/split ${id}`);
+    await comment(f, PARENT, `/split ${id}`);
     for (let i = 0; i < GITHUB_SYNC_MAX_ATTEMPTS; i++) {
       await f.advance(HOUR);
       await f.settle();
     }
     down = false;
-    await comment(f, 9839, `/split ${id}`, "second");
+    await comment(f, PARENT, `/split ${id}`, "second");
     await f.settle();
     const made = [...numbers(f).values()];
     expect(made).toHaveLength(2);
@@ -566,24 +553,18 @@ describe("子を始める途中の失敗", () => {
 
   it("止める印を外す前の失敗では、人が替えた担当者を残して続ける", async () => {
     const f = await live();
-    const id = await propose(f, 9837);
-    const real = f.github.fetch;
-    let failed = 0;
-    f.github.fetch = (input, init) => {
-      const { method, url } = new Request(input, init);
-      const made = f.github.created[0]?.number;
-      if (method !== "POST" || !url.endsWith(`/issues/${made}/labels`) || failed > 0)
-        return real(input, init);
-      failed++;
-      f.github.issueAssignees.set(made ?? 0, ["dev-b"]);
-      return Promise.resolve(new Response(null, { status: 502 }));
-    };
-    await comment(f, 9837, `/split ${id}`);
+    const id = await propose(f, PARENT);
+    const failed = failOnce(f, {
+      hits: (r) => r.method === "POST" && r.url.endsWith(`/${f.github.created[0]?.number}/labels`),
+      reached: false,
+      after: () => f.github.issueAssignees.set(f.github.created[0]?.number ?? 0, ["dev-b"]),
+    });
+    await comment(f, PARENT, `/split ${id}`);
     await f.settle();
     await f.advance(HOUR);
     await f.settle();
     const store = numbers(f).get("store") ?? 0;
-    expect(failed).toBe(1);
+    expect(failed()).toBe(true);
     expect(f.github.assigneesOf(store)).toEqual(["dev-b"]);
     expect(f.github.labelsOf(store)).toContain("next:refine");
   });
