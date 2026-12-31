@@ -716,7 +716,14 @@ export class FakeGithub {
       (this.comments.get(issue) ?? []).flatMap((body, i) =>
         (at[i] ?? 0) < from
           ? []
-          : [{ id: i + 1, body, created_at: new Date(at[i] ?? 0).toISOString() }],
+          : [
+              {
+                id: i + 1,
+                body,
+                created_at: new Date(at[i] ?? 0).toISOString(),
+                user: { login: FAKE_BOT },
+              },
+            ],
       ),
     );
   }
