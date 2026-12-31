@@ -1,7 +1,7 @@
 import type { Span, Trace } from "./trace-api.ts";
 
 /** 時刻の記録が 1 つも無ければ null */
-function rangeOf(spans: readonly Span[]) {
+export function rangeOf(spans: readonly Pick<Span, "start" | "end">[]) {
   const times = spans.flatMap(({ start, end }) => [start, end]).filter((at) => at !== null);
   if (times.length === 0) return null;
   // 引数に広げると、スパンの多い PR でスタックがあふれる
@@ -12,7 +12,7 @@ function rangeOf(spans: readonly Span[]) {
 }
 
 /** どのサブエージェントのものか分からない呼び出しを、API が 1 つにまとめたもの（src/console/core/trace-agents.ts） */
-const UNKNOWN_SUBAGENT = "unknown-subagent";
+export const UNKNOWN_SUBAGENT = "unknown-subagent";
 
 /** 数えられる記録が無ければ null（いなかったとは読めない） */
 function subagentsOf(spans: readonly Span[]): number | null {

@@ -6,6 +6,7 @@ import { AccountOnly } from "@/components/account-only";
 import { QueryErrorNote } from "@/components/error-note";
 import { PullLink } from "@/components/issue-link";
 import { RepositoryOnly } from "@/components/repository-only";
+import { TraceTree } from "@/components/trace-tree";
 import { Card, CardContent } from "@/components/ui/card";
 
 import { type Trace, traceQuery } from "../lib/trace-api.ts";
@@ -48,6 +49,7 @@ function PullTrace({ account, repository, pr }: Props) {
   return (
     <Card>
       <Summary trace={data} />
+      {data.spans.length > 0 && <TraceTree spans={data.spans} />}
     </Card>
   );
 }
@@ -81,7 +83,7 @@ function Summary({ trace }: Readonly<{ trace: Trace }>) {
       {trace.dropped_spans > 0 && (
         <p className="text-warning-text">
           記録が多いので、AI の呼び出しと道具を {trace.dropped_spans}{" "}
-          件省いています。スパンと、失敗と突き返しの数には、省いた分が入っていません。
+          件省いています。スパンと、失敗と突き返しの数と、まとめた行の件数と時間には、省いた分が入っていません。
         </p>
       )}
     </CardContent>
