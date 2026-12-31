@@ -176,7 +176,8 @@ export function touchReleased(
   after: { files: readonly string[] | null; live: boolean; settled: boolean },
 ): boolean {
   if (!before.live) return false;
-  if (!after.live || (after.settled && !before.settled)) return true;
+  if (!after.live) return true;
+  if (after.settled && !before.settled) return true;
   const a = before.files ?? [];
   const b = after.files ?? [];
   return a.length !== b.length || a.some((x) => !b.includes(x));

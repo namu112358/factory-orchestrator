@@ -169,8 +169,8 @@ async function wants(f: Factory, issue: number, ...paths: string[]): Promise<voi
   await f.settle();
 }
 
-async function push(f: Factory, pull: FakePull, sha: string): Promise<void> {
-  pull.sha = sha;
+async function push(f: Factory, pull: FakePull, over: Partial<FakePull>): Promise<void> {
+  Object.assign(pull, over);
   await deliver(f, pull);
   await f.settle();
 }
@@ -227,7 +227,7 @@ describe("会話で進めた PR の触るファイルも、重なりに数える
     expect(filesReads(f, 7204)).toBe(1);
     expect(fires(f, 9735)).toHaveLength(0);
     f.github.files.set(7204, [{ filename: "src/b.ts" }]);
-    await push(f, pull, SHA(72_040));
+    await push(f, pull, { sha: SHA(72_040) });
     expect(filesReads(f, 7204)).toBe(2);
     expect(fires(f, 9735)).toHaveLength(1);
   });
@@ -286,14 +286,14 @@ describe("会話の PR を数える上限と、会話の側の動き", () => {
     const pull = await talk(f, 7210);
     await wants(f, 9741);
     await f.advance(20 * HOUR);
-    await push(f, pull, SHA(72_100));
+    await push(f, pull, { sha: SHA(72_100) });
     await f.advance(20 * HOUR);
     pull.sha = SHA(72_101);
     await hourly(f);
     await f.advance(20 * HOUR);
     await hourly(f);
     expect(await heldBy(f, 9741), "60 時間。最後の頭からは 20 時間").toEqual([7210]);
-    await push(f, pull, SHA(72_102));
+    await push(f, pull, { sha: SHA(72_102) });
     await f.advance(ATTENDED_PULL_MS - 60 * HOUR);
     await hourly(f);
     expect(fires(f, 9741)).toHaveLength(1);
@@ -376,7 +376,7 @@ describe("設計の文書だけの重なりでは、実装の着手を待たせ�
     expect([await heldBy(f, 9757), await heldBy(f, 9758)]).toEqual([null, [7221]]);
 
     f.github.files.set(7221, changed(DOC));
-    await push(f, pull, SHA(72_210));
+    await push(f, pull, { sha: SHA(72_210) });
     expect(fires(f, 9758)).toHaveLength(1);
   });
 });
@@ -388,15 +388,18 @@ describe("「レビューする対象」が「不可逆のみ」なら、Approve
     ...over,
   });
 
-  /** A の PR が files を変えて、レビュー待ちで開いている */
-  async function rival(f: Factory, issue: number, ...files: string[]): Promise<void> {
+  /** 先に動いている Issue と、その PR が変えるファイル */
+  type Rival = { issue: number; files: string[] };
+
+  /** 相手の PR が、レビュー待ちで開いている */
+  async function rival(f: Factory, { issue, files }: Rival): Promise<void> {
     f.github.bodies.set(issue, estimate(...files));
     f.github.files.set(PR(issue), changed(...files));
     await implemented(f, issue);
   }
 
   /** 頭の commit の検査とレビューが通り、Approve 待ちに入る */
-  async function pass(f: Factory, issue: number): Promise<void> {
+  async function pass(f: Factory, { issue }: Pick<Rival, "issue">): Promise<void> {
     checks(f, SHA(issue), "success");
     await poke(f, issue);
     await f.settle();
@@ -418,11 +421,11 @@ describe("「レビューする対象」が「不可逆のみ」なら、Approve
   it("レビューの途中の相手は待ち、Approve 待ちに入った見直しで起動する。直しに戻った相手は待つ", async () => {
     const f = await Factory.create("live");
     f.extraVars = vars();
-    await rival(f, 9763, "src/a.ts");
+    await rival(f, { issue: 9763, files: ["src/a.ts"] });
     await wants(f, 9764);
     expect(fires(f, 9764)).toHaveLength(0);
     expect(await heldBy(f, 9764)).toEqual([9763]);
-    await pass(f, 9763);
+    await pass(f, { issue: 9763 });
     expect(fires(f, 9764)).toHaveLength(1);
     expect(await heldBy(f, 9764)).toBeNull();
 
@@ -438,14 +441,14 @@ describe("「レビューする対象」が「不可逆のみ」なら、Approve
   it("相手が複数なら、Approve 待ちでない相手だけが overlapWith に出る", async () => {
     const f = await Factory.create("live");
     f.extraVars = vars();
-    await rival(f, 9766, "src/a.ts");
-    await rival(f, 9767, "src/b.ts");
+    await rival(f, { issue: 9766, files: ["src/a.ts"] });
+    await rival(f, { issue: 9767, files: ["src/b.ts"] });
     await wants(f, 9768, "src/a.ts", "src/b.ts");
     expect(await heldBy(f, 9768)).toEqual([9766, 9767]);
-    await pass(f, 9766);
+    await pass(f, { issue: 9766 });
     expect(fires(f, 9768)).toHaveLength(0);
     expect(await heldBy(f, 9768)).toEqual([9767]);
-    await pass(f, 9767);
+    await pass(f, { issue: 9767 });
     expect(fires(f, 9768)).toHaveLength(1);
   });
 
@@ -456,8 +459,8 @@ describe("「レビューする対象」が「不可逆のみ」なら、Approve
   ])("%s で重なれば、Approve 待ちの相手でも待つ", async (_, file, mine) => {
     const f = await Factory.create("live");
     f.extraVars = vars({ PROTECTED_PATHS: "src/keep/" });
-    await rival(f, 9769, file);
-    await pass(f, 9769);
+    await rival(f, { issue: 9769, files: [file] });
+    await pass(f, { issue: 9769 });
     await wants(f, 9770, mine);
     expect(fires(f, 9770)).toHaveLength(0);
     expect(await heldBy(f, 9770)).toEqual([9769]);
@@ -466,9 +469,9 @@ describe("「レビューする対象」が「不可逆のみ」なら、Approve
   it("相手の変更ファイルを読めなければ、見積もりでは番人のファイルを見落とすので待つ", async () => {
     const f = await Factory.create("live");
     f.extraVars = vars();
-    await rival(f, 9771, "src/a.ts");
+    await rival(f, { issue: 9771, files: ["src/a.ts"] });
     f.github.filesStatus.set(PR(9771), 500);
-    await pass(f, 9771);
+    await pass(f, { issue: 9771 });
     await wants(f, 9772);
     expect(fires(f, 9772)).toHaveLength(0);
     expect(await heldBy(f, 9772)).toEqual([9771]);
@@ -479,8 +482,8 @@ describe("「レビューする対象」が「不可逆のみ」なら、Approve
     async (mode) => {
       const f = await Factory.create("live");
       f.extraVars = vars({ MERGE_MODE: mode });
-      await rival(f, 9773, "src/a.ts");
-      await pass(f, 9773);
+      await rival(f, { issue: 9773, files: ["src/a.ts"] });
+      await pass(f, { issue: 9773 });
       await wants(f, 9774);
       expect(fires(f, 9774)).toHaveLength(0);
       expect(await heldBy(f, 9774)).toEqual([9773]);
@@ -490,8 +493,8 @@ describe("「レビューする対象」が「不可逆のみ」なら、Approve
   it("段を戻すと、枠を待っていた実装は、見直しで Approve 待ちの相手を待つ形に戻る", async () => {
     const f = await Factory.create("live");
     f.extraVars = vars({ WIP_LIMIT_PER_OWNER: "1" });
-    await rival(f, 9775, "src/a.ts");
-    await pass(f, 9775);
+    await rival(f, { issue: 9775, files: ["src/a.ts"] });
+    await pass(f, { issue: 9775 });
     await wants(f, 9776, "src/z.ts");
     expect(fires(f, 9776), "枠を使う").toHaveLength(1);
     await wants(f, 9777);
