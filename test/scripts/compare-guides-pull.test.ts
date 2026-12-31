@@ -68,13 +68,16 @@ function place(t: TestContext, { answer = {}, first = "", without = "" } = {}) {
   const given = { is_error: false, subtype: "success", total_cost_usd: 0.1, ...answer };
   const claude = `[ "$1" = --version ] && exit 0
 printf x >> '${calls}'
-[ -z "$GH_TOKEN" ] || exit 9
 ${first}
 echo '${JSON.stringify({ ...given, result: HIDDEN })}'`;
   for (const [name, lines] of Object.entries({ bwrap: "exit 0", socat: "exit 0", claude }))
-    writeFileSync(join(dir, name), `#!/bin/sh\n${name === without ? "exit 1" : lines}\n`, {
-      mode: 0o755,
-    });
+    writeFileSync(
+      join(dir, name),
+      `#!/bin/sh\n[ -z "$GH_TOKEN" ] || exit 9\n${name === without ? "exit 1" : lines}\n`,
+      {
+        mode: 0o755,
+      },
+    );
   setEnv(t, { PATH: `${dir}:${process.env["PATH"]}`, RUNNER_TEMP: dir, GH_TOKEN: HIDDEN });
   return {
     dir,

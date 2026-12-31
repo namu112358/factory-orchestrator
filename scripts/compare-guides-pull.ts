@@ -91,7 +91,11 @@ const TOOLS: readonly [string, string, string[]][] = [
 
 function unready({ fetchCommit, samples }: Ports, commits: readonly string[]): string | null {
   const needed = process.platform === "darwin" ? TOOLS.slice(2) : TOOLS;
-  const broken = needed.filter(([, command, args]) => spawnSync(command, args).status !== 0);
+  // PATH から探す道具なので、GitHub の認証を渡さない
+  const env = { PATH: process.env["PATH"] };
+  const broken = needed.filter(
+    ([, command, args]) => spawnSync(command, args, { env }).status !== 0,
+  );
   if (broken.length > 0) return `${broken.map(([name]) => name).join("・")} を起こせない`;
   try {
     for (const commit of new Set([...commits, ...samples.map((s) => s.commit)]))
