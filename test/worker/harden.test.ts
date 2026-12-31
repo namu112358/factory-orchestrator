@@ -18,7 +18,8 @@ import {
 import { forgetReadTokens } from "../../src/github/read-token.ts";
 import { handleState } from "../../src/telemetry/state.ts";
 import { testAppPem } from "./support/app-key.ts";
-import { Factory, MIN, PLAN_COALESCE_MS, pullRepos, pullRequest } from "./support/factory.ts";
+import { Factory, PLAN_COALESCE_MS } from "./support/factory.ts";
+import { fromFork, MIN, pullRepos, pullRequest } from "./support/inputs.ts";
 import {
   checks,
   fires,
@@ -193,7 +194,7 @@ describe("B. 他人が番を動かせない", () => {
     expect(await f.claim(6201, 1)).toMatchObject({ claimed: true });
     await f.settle();
     openForkPull(f, 6201, 777);
-    await f.webhook(pullRequest(6201, 777, f.now + 1000, "opened", true));
+    await f.webhook(fromFork(pullRequest(6201, 777, f.now + 1000, "opened")));
     await f.settle();
     expect(await f.planOf(6201)).toMatchObject({ phase: "implementing", turn: "ai", run: 1 });
     expect(
@@ -305,7 +306,7 @@ describe("H. マージせずに閉じた PR・止まったチェック", () => {
       mergedAt: null,
       fork: true,
     });
-    await f.webhook(pullRequest(6205, 779, f.now + MIN, "closed", true));
+    await f.webhook(fromFork(pullRequest(6205, 779, f.now + MIN, "closed")));
     await f.settle();
     expect(await f.planOf(6205)).toMatchObject({ phase: "review-wait", turn: "outside" });
   });

@@ -16,8 +16,9 @@ import {
   seed,
   signIn,
 } from "./support/console.ts";
-import { Factory, MIN } from "./support/factory.ts";
+import { Factory } from "./support/factory.ts";
 import { FAKE_INSTALLATION_TOKEN } from "./support/fake-github.ts";
+import { MIN } from "./support/inputs.ts";
 import { clearRecords, rows } from "./support/records.ts";
 
 const PATH = "/api/accounts/acme/policies";

@@ -2,7 +2,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ROUTINE_PR_AUTHOR } from "../../src/flow/core/rules.ts";
-import { Factory, MIN, pullRequest } from "./support/factory.ts";
+import { Factory } from "./support/factory.ts";
+import { MIN, pullRequest } from "./support/inputs.ts";
 import { checks, fires, implemented, poke, pullOf, SHA } from "./support/plan-flow.ts";
 import { clearRecords, rows } from "./support/records.ts";
 

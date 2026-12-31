@@ -5,8 +5,9 @@ import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { nextAutoPickDayAt } from "../../src/director/core/auto-pick.ts";
-import { Factory, issueLabel, MIN } from "./support/factory.ts";
+import { Factory } from "./support/factory.ts";
 import { FakeFire } from "./support/fake-fire.ts";
+import { issueLabel, MIN } from "./support/inputs.ts";
 import {
   approvable,
   checks,
