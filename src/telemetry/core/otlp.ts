@@ -110,6 +110,8 @@ const EVENT_ATTRIBUTES: ReadonlySet<string> = new Set([
   "source",
   "decision_source",
   "permission_mode",
+  "hook_event",
+  "hook_source",
   "status_code",
   "attempt",
   "model",
