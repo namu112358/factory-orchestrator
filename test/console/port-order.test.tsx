@@ -30,16 +30,16 @@ const order = async () => {
 };
 
 /** 実装は、main が 1 番めと 3 番め（大文字と小文字だけが違う）・sub が 2 番め */
-const PORTS_OF_THREE = portsAnswer({
-  ports: [
+const ofThree = () => {
+  const ports = [
     portOf({ kind: "implement", label: "main" }),
     portOf({ kind: "implement", label: "sub", slot: 1 }),
     portOf({ kind: "implement", label: "Main", slot: 2 }),
     portOf({ kind: "refine", label: "main" }),
     portOf({ kind: "", label: "spare" }),
-  ],
-});
-const ofThree = () => adminApi().on(`GET ${PORTS}`, PORTS_OF_THREE);
+  ];
+  return adminApi().on(`GET ${PORTS}`, portsAnswer({ ports }));
+};
 
 afterEach(() => {
   cleanup();
@@ -118,10 +118,10 @@ describe("選ぶ欄に無い使い方", () => {
     expect(screen.queryByRole("region", { name: "起動用 API の使い方" })).toBeNull();
   });
 
-  it("アカウントの名前の無いものは、1 つずつ別のアカウントとして「交互」に入れる", async () => {
-    const ports = [portOf({ label: "" }), portOf({ label: "", slot: 1 })];
-    adminApi().on(`GET ${PORTS}`, portsAnswer({ ports })).on(GET, portOrderAnswer("rotate"));
+  it("使い方を読めなければ、理由を出し、順は分からないとする", async () => {
+    ofThree().on(GET, { error: "使い方を読めません" }, 500);
     await openAt("/ports");
-    expect((await order())[1]).toBe("dev-a（実装・1 番め）と dev-a（実装・2 番め）を交互に使う");
+    expect(await screen.findByText("使い方を読めません")).toBeTruthy();
+    expect((await order())[1]).toContain("分かりません");
   });
 });

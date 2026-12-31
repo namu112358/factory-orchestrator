@@ -39,22 +39,21 @@ type Props = Readonly<{ account: string; row: RepositoryPortOrder }>;
 /** どの起動用 API から使うか。全員の起動に効くので、管理しない人には、今の使い方だけを見せる */
 export function PortOrderChoice({ account, row }: Props) {
   const { admin, order } = row;
-  const listed = CHOICES.some((choice) => choice.order === order);
-  const notes = CHOICES.filter((choice) => admin || choice.order === order);
+  const choosable = admin && CHOICES.some((choice) => choice.order === order);
   return (
     <section className="grid gap-2 pt-2" aria-label="起動用 API の使い方">
       <h4 className="text-sm font-medium">使い方</h4>
       {admin && <Choice account={account} row={row} />}
       {/* 選ぶ欄に無い使い方は、どれも選んでいない姿になるので、文で補う */}
-      {!(admin && listed) && <p className="text-sm">今の使い方: {wordOf(order)}</p>}
+      {!choosable && <p className="text-sm">今の使い方: {wordOf(order)}</p>}
       {admin && order === "most-room" && (
         <p className="text-sm text-warning-text">
           ほかの使い方を選ぶと、この画面からは「残りの多い順」に戻せません。
         </p>
       )}
-      {notes.length > 0 && (
+      {admin && (
         <dl className="grid gap-1 text-xs text-muted-foreground">
-          {notes.map(({ label, note }) => (
+          {CHOICES.map(({ label, note }) => (
             <div key={label}>
               <dt className="inline font-medium">{label}: </dt>
               <dd className="inline">{note}</dd>

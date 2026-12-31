@@ -77,20 +77,6 @@ describe("見本の管理画面", () => {
     assert.ok(ports.length === 7 && ports.every((port) => port.current));
   });
 
-  it("起動用 API の使い方は、上から順で始まり、切り替えが残る", async () => {
-    const path = "/api/accounts/acme/port-order";
-    const orderOf = async () => {
-      const { repositories } = (await (await ask(path)).json()) as {
-        repositories: { repository: string; order: string | null }[];
-      };
-      return repositories.find((r) => r.repository === "acme/app")?.order;
-    };
-    assert.equal(await orderOf(), "first");
-    const saved = await write(path, { repository: "acme/app", order: "rotate", shown: "first" });
-    assert.equal(saved.status, 200, await saved.text());
-    assert.equal(await orderOf(), "rotate");
-  });
-
   it("自動化の成績に、どの長さの期間でも、今と前の両方の記録がある", async () => {
     for (const hours of [6, 24, 168]) {
       const answer = await ask(

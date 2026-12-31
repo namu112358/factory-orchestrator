@@ -18,32 +18,22 @@ function nameOf(same: readonly Port[], all: readonly Port[]): string {
   return `${label === "" ? login : label}（${KIND_WORDS[kind] ?? kind}${number}）`;
 }
 
-const eachOf = (group: readonly Port[]): Port[][] => group.map((port) => [port]);
-
-type Wording = {
-  split: (group: readonly Port[]) => Port[][];
-  /** 2 つ以上あるときの、つなぎ方 */
-  join: (names: readonly string[]) => string;
-};
-
-const WORDINGS: Record<PortUse | "unknown", Wording> = {
-  first: { split: eachOf, join: (names) => names.join(" → ") },
-  rotate: { split: byAccount, join: (names) => `${names.join("と ")}を交互に使う` },
-  "most-room": { split: eachOf, join: (names) => `${names.join("と ")}のうち残りの多いもの` },
-  unknown: { split: eachOf, join: (names) => `${names.join("と ")}（どれが先かは分かりません）` },
+/** 同じ組に 2 つ以上あるときの、つなぎ方 */
+const JOINS: Record<PortUse | "unknown", (names: readonly string[]) => string> = {
+  first: (names) => names.join(" → "),
+  rotate: (names) => `${names.join("と ")}を交互に使う`,
+  "most-room": (names) => `${names.join("と ")}のうち残りの多いもの`,
+  unknown: (names) => `${names.join("と ")}（どれが先かは分かりません）`,
 };
 
 /** 仕事を指定したものが先・フォールバックが後なのは、どの使い方でも同じ */
 function orderText(ports: readonly Port[], all: readonly Port[], order: PortUse | null): string {
   if (ports.length === 0) return "使える起動用 API がありません";
-  const { split, join } = WORDINGS[order ?? "unknown"];
-  const [named = [], spare = []] = [false, true].map((fallback) =>
-    ports.filter(({ kind }) => (kind === "") === fallback),
-  );
-  return [named, spare]
+  const split = order === "rotate" ? byAccount : (group: readonly Port[]) => group.map((p) => [p]);
+  return [ports.filter(({ kind }) => kind !== ""), ports.filter(({ kind }) => kind === "")]
     .filter((group) => group.length > 0)
     .map((group) => split(group).map((same) => nameOf(same, all)))
-    .map((names) => (names.length === 1 ? names.join("") : join(names)))
+    .map((names) => (names.length === 1 ? names.join("") : JOINS[order ?? "unknown"](names)))
     .join(" → ");
 }
 
