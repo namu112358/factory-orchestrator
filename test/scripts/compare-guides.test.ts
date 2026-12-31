@@ -108,6 +108,12 @@ test("終わり方が期待と違えば落ちる", () => {
   ]);
 });
 
+test("回が控えに書いた知らない終わり方は、表に出さない", () => {
+  const s = start();
+  s.done.push({ status: 200, body: { outcome: "秘密" } });
+  assert.deepEqual(problems(sample, s), ["終わり方が違う（知らない値。期待は refined）"]);
+});
+
 test("人が進める形では、理由のコメントが要る", () => {
   const s = start();
   patch(s, "/w/body.md");
