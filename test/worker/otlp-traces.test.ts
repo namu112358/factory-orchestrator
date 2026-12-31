@@ -9,7 +9,7 @@ const URL_BASE = "https://worker.example";
 /** テストだけの鍵（本物ではない） */
 const OTLP_KEY = "test-otlp-key";
 const otlpEnv: OtlpEnv = { ...env, OTLP_KEY };
-const SECRET = "プロンプトに書いた秘密の文-ZQX81";
+const PROMPT = "プロンプトに書いた秘密の文-ZQX81";
 const T = Date.UTC(2026, 11, 15, 1, 0, 0);
 
 const str = (key: string, v: string) => ({ key, value: { stringValue: v } });
@@ -152,7 +152,7 @@ describe("POST /otlp/v1/traces の残し方", () => {
             "claude_code.tool",
             session,
             [str("tool_name", "Bash"), str("success", "false"), str("error_class", "ShellError")],
-            { status: { code: 2, message: SECRET } },
+            { status: { code: 2, message: PROMPT } },
           ),
         ],
         [int("factory.issue", 4701), int("factory.round", 1), str("ccr.session.id", "ccr-1")],
@@ -200,7 +200,7 @@ describe("POST /otlp/v1/traces の残し方", () => {
       tool_name: "Bash",
       success: 0,
     });
-    expect(JSON.stringify(rows)).not.toContain(SECRET);
+    expect(JSON.stringify(rows)).not.toContain(PROMPT);
   });
 
   it("同じスパンを 2 回受けても行が増えない（ID の無いスパンは中身で 1 行にまとめる）", async () => {
@@ -232,7 +232,7 @@ describe("POST /otlp/v1/traces の残し方", () => {
           traces(
             [
               span(trace, 1, null, "claude_code.interaction", session, [
-                str("user_prompt", SECRET),
+                str("user_prompt", PROMPT),
               ]),
               span(
                 trace,
@@ -242,9 +242,9 @@ describe("POST /otlp/v1/traces の残し方", () => {
                 session,
                 [
                   str("tool_name", "Bash"),
-                  str("tool_input", JSON.stringify({ command: SECRET })),
-                  str("full_command", SECRET),
-                  str("file_path", `/work/${SECRET}.ts`),
+                  str("tool_input", JSON.stringify({ command: PROMPT })),
+                  str("full_command", PROMPT),
+                  str("file_path", `/work/${PROMPT}.ts`),
                   str("user.email", "x@example.com"),
                 ],
                 {
@@ -252,7 +252,7 @@ describe("POST /otlp/v1/traces の残し方", () => {
                     {
                       name: "tool.output",
                       timeUnixNano: `${T}000000`,
-                      attributes: [str("output", SECRET), str("bash_output", SECRET)],
+                      attributes: [str("output", PROMPT), str("bash_output", PROMPT)],
                     },
                   ],
                 },
@@ -269,7 +269,7 @@ describe("POST /otlp/v1/traces の残し方", () => {
     const rows = await spansOf(trace);
     expect(rows).toHaveLength(3);
     const dump = JSON.stringify(rows);
-    for (const word of [SECRET, "x@example.com", "PERSON", "user.", "bash_output"]) {
+    for (const word of [PROMPT, "x@example.com", "PERSON", "user.", "bash_output"]) {
       expect(dump, `${word} が残らない`).not.toContain(word);
     }
     expect(JSON.parse(rows[0].attribute_keys as string)).toEqual(["session.id", "user_prompt"]);

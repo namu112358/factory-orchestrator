@@ -35,7 +35,11 @@ it(".ts 用と .tsx 用に分けた規則は、中身が同じ", () => {
       /^[\s\S]*?\nlanguage: \w+\n|^id: .*\nlanguage: \w+\n/u,
       "",
     );
-  for (const name of ["no-inline-suppression", "no-nested-template-literal"])
+  for (const name of [
+    "no-inline-suppression",
+    "no-nested-template-literal",
+    "no-secret-named-literal",
+  ])
     assert.equal(rule(`${name}-tsx`), rule(name));
 });
 
