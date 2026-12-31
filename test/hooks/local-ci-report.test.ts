@@ -26,10 +26,11 @@ const CLONE = "0b6f3c1e-8a55-4c8e-9d3a-2f1f6f0f7a11";
 const HEAD = "15abe61776fb7651148cdd48a2d766b6a0902377";
 const SECRET = "/home/me/secret";
 
+type RunInput = { at: string; head?: string };
 /** run.mjs の残す 1 回（載せないものも入っている） */
-const runAt = (at: string, more: object = {}) => ({
+const runAt = ({ at, head = HEAD }: RunInput) => ({
   at,
-  head: HEAD,
+  head,
   base: null as string | null,
   complete: true,
   ms: 9,
@@ -46,10 +47,9 @@ const runAt = (at: string, more: object = {}) => ({
       command: SECRET,
     },
   ],
-  ...more,
 });
 
-const readBack = (body: string) =>
+const readBack = ({ body }: { body: string }) =>
   localCiComment("issue_comment", {
     action: "created",
     issue: { number: 1, pull_request: {} },
@@ -58,9 +58,11 @@ const readBack = (body: string) =>
 
 describe("手元の検査の記録のコメント（local-ci）", () => {
   it("本体の Worker が、書いた回を新しい順に、そのまま読み戻せる。載せない項目は入らない", () => {
-    const runs = ["2026-12-31T04:00:00.000Z", "2026-12-31T05:00:00.000Z"].map((at) => runAt(at));
+    const runs = ["2026-12-31T04:00:00.000Z", "2026-12-31T05:00:00.000Z"].map((at) =>
+      runAt({ at }),
+    );
     const body = commentBody(runs, CLONE) as string;
-    const found = readBack(body);
+    const found = readBack({ body });
     assert.equal(found?.clone, CLONE);
     assert.deepEqual(
       found.runs,
@@ -86,17 +88,20 @@ describe("手元の検査の記録のコメント（local-ci）", () => {
   });
 
   it("長ければ、GitHub の上限に収まるよう古い回を丸ごと省き、数を書く", () => {
-    const at = (minute: number) => new Date(Date.UTC(2026, 11, 31, 0, minute)).toISOString();
-    const runs = Array.from({ length: 400 }, (_, minute) => runAt(at(minute)));
+    const runs = Array.from({ length: 400 }, (_, minute) =>
+      runAt({ at: new Date(Date.UTC(2026, 11, 31, 0, minute)).toISOString() }),
+    );
     const body = commentBody(runs, CLONE) as string;
     assert.ok(body.length < 65_536);
-    const kept = readBack(body)?.runs ?? [];
-    assert.equal(kept[0]?.at, Date.parse(at(399)));
+    const kept = readBack({ body })?.runs ?? [];
+    assert.equal(kept[0]?.at, Date.parse(runs[399]!.at));
     assert.ok(body.includes(`古い ${400 - kept.length} 回は省きました`));
   });
 });
 
 type Comment = { id: number; pull: number; body: string };
+type Call = [args: string[], body?: string];
+type Write = { method?: string | undefined; path: string; body: string };
 type Pull = { number: number; state: string };
 
 /** 偽の GitHub。pulls は commit ごとの PR */
@@ -106,24 +111,24 @@ class FakeGitHub {
   calls = 0;
   failsToWrite: number | null = null;
 
-  api = async (args: string[], body?: string): Promise<unknown> => {
+  api = async (...[args, body = ""]: Call): Promise<unknown> => {
     this.calls += 1;
     await Promise.resolve();
     const path = args.at(-1) ?? "";
     const sha = /commits\/(\w+)\/pulls/u.exec(path)?.[1];
     if (sha !== undefined) return this.pulls.get(sha) ?? [];
-    if (args[0] !== "-X") return this.pageOf(path);
+    if (args[0] !== "-X") return this.pageOf({ path });
     if (path.includes(`/${this.failsToWrite}/`)) throw new Error("HTTP 502");
-    return this.write(args[1] ?? "", path, body ?? "");
+    return this.write({ method: args[1], path, body });
   };
 
-  private pageOf(path: string) {
+  private pageOf({ path }: Pick<Write, "path">) {
     const [, pull, page] = /issues\/(\d+)\/comments\?per_page=100&page=(\d+)/u.exec(path) ?? [];
     const all = this.comments.filter((comment) => comment.pull === Number(pull));
     return all.slice((Number(page) - 1) * 100, Number(page) * 100);
   }
 
-  private write(method: string, path: string, body: string) {
+  private write({ method, path, body }: Write) {
     const parts = path.split("/");
     const target = Number(parts.at(method === "POST" ? -2 : -1));
     if (method === "POST") this.comments.push({ id: this.comments.length + 1, pull: target, body });
@@ -168,8 +173,8 @@ function clone() {
       return git("rev-parse", "HEAD");
     },
     push: () => git("update-ref", "refs/remotes/origin/work", "HEAD"),
-    record(head: string, at = Date.now()) {
-      const line = JSON.stringify(runAt(new Date(at).toISOString(), { head }));
+    record({ head, at = Date.now() }: { head: string; at?: number }) {
+      const line = JSON.stringify(runAt({ at: new Date(at).toISOString(), head }));
       writeFileSync(join(store, `${head}.jsonl`), `${line}\n`, { flag: "a" });
     },
     run({
@@ -181,32 +186,32 @@ function clone() {
         { hook_event_name: "Stop", cwd: dir, ...input },
         {
           env: { FACTORY_WORKER_URL: "https://worker.example", ...env },
-          fetch: (url: string) => {
-            asked.push(url);
+          fetch: (url: URL) => {
+            asked.push(String(url));
             return Promise.resolve(Response.json({ mode }));
           },
           api: github.api,
         },
       ) as Promise<void>;
     },
-    heads: (pull: number) =>
+    heads: ({ pull }: { pull: number }) =>
       github.comments
         .filter((comment) => comment.pull === pull)
-        .map(({ body }) => readBack(body)?.runs.map(({ head }) => head)),
+        .map((comment) => readBack(comment)?.runs.map(({ head }) => head)),
   };
 }
 
-const open = (number: number) => ({ number, state: "open" });
+const [OPEN_7, OPEN_8] = [7, 8].map((number) => ({ number, state: "open" })) as [Pull, Pull];
 
 describe("手元の検査の記録を PR に書くフック（local-ci）", () => {
   it("commit の入った開いている PR のうち、番号の小さいほうに書き、増えたら同じコメントを書き直す", async () => {
     const repo = clone();
     const first = repo.commit();
-    repo.record(first);
+    repo.record({ head: first });
     repo.github.comments.push({ id: 1, pull: 7, body: "人のコメント" });
-    repo.github.pulls.set(first, [{ number: 3, state: "closed" }, open(8), open(7)]);
+    repo.github.pulls.set(first, [{ number: 3, state: "closed" }, OPEN_8, OPEN_7]);
     await repo.run();
-    assert.deepEqual(repo.heads(7), [undefined, [first]]);
+    assert.deepEqual(repo.heads({ pull: 7 }), [undefined, [first]]);
     assert.deepEqual(repo.asked, ["https://worker.example/r/o/app/local-ci"]);
 
     const { calls } = repo.github;
@@ -214,67 +219,67 @@ describe("手元の検査の記録を PR に書くフック（local-ci）", () =
     assert.equal(repo.github.calls, calls, "増えていなければ、GitHub を読まない");
 
     const second = repo.commit();
-    repo.record(first, Date.now() + 1000);
-    repo.record(second, Date.now() + 2000);
-    repo.github.pulls.set(second, [open(7)]);
+    repo.record({ head: first, at: Date.now() + 1000 });
+    repo.record({ head: second, at: Date.now() + 2000 });
+    repo.github.pulls.set(second, [OPEN_7]);
     await repo.run();
-    assert.deepEqual(repo.heads(7), [undefined, [second, first, first]]);
-    assert.deepEqual(repo.heads(8), []);
+    assert.deepEqual(repo.heads({ pull: 7 }), [undefined, [second, first, first]]);
+    assert.deepEqual(repo.heads({ pull: 8 }), []);
   });
 
   it("別の PR の commit の記録は混ぜず、それぞれの PR に書く", async () => {
     const repo = clone();
     const [a, b] = [repo.commit(), repo.commit()];
-    repo.record(a);
-    repo.record(b);
-    repo.github.pulls.set(a, [open(7)]).set(b, [open(8)]);
+    repo.record({ head: a });
+    repo.record({ head: b });
+    repo.github.pulls.set(a, [OPEN_7]).set(b, [OPEN_8]);
     await repo.run();
-    assert.deepEqual([repo.heads(7), repo.heads(8)], [[[a]], [[b]]]);
+    assert.deepEqual([repo.heads({ pull: 7 }), repo.heads({ pull: 8 })], [[[a]], [[b]]]);
   });
 
   it("まだ push していない・PR の無い commit の記録は残し、後で書く。1 日を過ぎたら探さない", async () => {
     const repo = clone();
     const old = repo.commit();
-    repo.record(old, Date.now() - 25 * 60 * 60_000);
-    repo.github.pulls.set(old, [open(7)]);
+    repo.record({ head: old, at: Date.now() - 25 * 60 * 60_000 });
+    repo.github.pulls.set(old, [OPEN_7]);
     const head = repo.commit({ pushed: false });
-    repo.record(head);
+    repo.record({ head });
     await repo.run();
     assert.deepEqual(repo.asked, [], "書くものが無ければ、Worker にも聞かない");
     repo.push();
     await repo.run();
     assert.deepEqual(repo.github.comments, []);
-    repo.github.pulls.set(head, [open(7)]);
+    repo.github.pulls.set(head, [OPEN_7]);
     await repo.run();
-    assert.deepEqual(repo.heads(7), [[head]]);
+    assert.deepEqual(repo.heads({ pull: 7 }), [[head]]);
   });
 
   it("observe でない・URL が無い・関わらないコマンドの後は、GitHub を読まない", async () => {
     const repo = clone();
     const head = repo.commit();
-    repo.record(head);
-    repo.github.pulls.set(head, [open(7)]);
+    repo.record({ head });
+    repo.github.pulls.set(head, [OPEN_7]);
     await repo.run({ mode: "off" });
     await repo.run({ env: { FACTORY_WORKER_URL: undefined } });
     const bash = { hook_event_name: "PostToolUse", tool_name: "Bash" };
     await repo.run({ input: { ...bash, tool_input: { command: "ls" } } });
     assert.equal(repo.github.calls, 0);
     await repo.run({ input: { ...bash, tool_input: { command: "git push" } } });
-    assert.deepEqual(repo.heads(7), [[head]]);
+    assert.deepEqual(repo.heads({ pull: 7 }), [[head]]);
   });
 
   it("2 つの入口が同時に動いても、コメントは 1 つだけ。止められた回の残した鍵は、古ければ取り直す", async () => {
     const repo = clone();
     const head = repo.commit();
-    repo.record(head);
-    repo.github.pulls.set(head, [open(7)]);
+    repo.record({ head });
+    repo.github.pulls.set(head, [OPEN_7]);
     const lock = join(repo.store, "sending");
     writeFileSync(lock, "");
     await repo.run();
     assert.deepEqual(repo.github.comments, [], "書いている間は、後から来たほうは何もしない");
     utimesSync(lock, new Date(0), new Date(0));
     await Promise.all([repo.run(), repo.run()]);
-    assert.deepEqual(repo.heads(7), [[head]]);
+    assert.deepEqual(repo.heads({ pull: 7 }), [[head]]);
     assert.equal(existsSync(lock), false);
   });
 
@@ -282,30 +287,30 @@ describe("手元の検査の記録を PR に書くフック（local-ci）", () =
     const repo = clone();
     const other = repo.commit();
     const head = repo.commit();
-    repo.record(head);
+    repo.record({ head });
     writeFileSync(join(repo.store, `${head}.jsonl`), '{"途中', { flag: "a" });
-    repo.github.pulls.set(head, [open(7)]);
-    repo.record(other);
-    repo.github.pulls.set(other, [open(8)]);
+    repo.github.pulls.set(head, [OPEN_7]);
+    repo.record({ head: other });
+    repo.github.pulls.set(other, [OPEN_8]);
     repo.github.failsToWrite = 7;
     await assert.rejects(repo.run(), /502/u);
-    assert.deepEqual([repo.heads(7), repo.heads(8)], [[], [[other]]]);
+    assert.deepEqual([repo.heads({ pull: 7 }), repo.heads({ pull: 8 })], [[], [[other]]]);
     repo.github.failsToWrite = null;
     const { calls } = repo.github;
     await repo.run();
-    assert.deepEqual(repo.heads(7), [[head]]);
+    assert.deepEqual(repo.heads({ pull: 7 }), [[head]]);
     assert.equal(repo.github.calls - calls, 3, "書けた PR は、読み直さない");
   });
 
   it("clone の 1 つ上で始まるスレッドでも書き、印に入れる置き場の名前は変わらない", async () => {
     const repo = clone();
     const head = repo.commit();
-    repo.record(head);
-    repo.github.pulls.set(head, [open(7)]);
+    repo.record({ head });
+    repo.github.pulls.set(head, [OPEN_7]);
     await repo.run({ input: { cwd: join(repo.dir, "..") } });
-    repo.record(head);
+    repo.record({ head });
     await repo.run();
-    assert.deepEqual(repo.heads(7), [[head, head]]);
+    assert.deepEqual(repo.heads({ pull: 7 }), [[head, head]]);
     const id = readFileSync(join(repo.store, "clone"), "utf8");
     assert.ok(repo.github.comments[0]?.body.startsWith(markerOf(id)));
   });
@@ -314,7 +319,7 @@ describe("手元の検査の記録を PR に書くフック（local-ci）", () =
 describe("記録を書くフックの入口（local-ci）", () => {
   it("プラグインと settings.json の、push の後とターンの終わりから動き、失敗しても作業を止めない", async () => {
     const repo = clone();
-    repo.record(repo.commit());
+    repo.record({ head: repo.commit() });
     for (const [file, root] of [
       [join(PLUGIN, "hooks/hooks.json"), PLUGIN],
       [join(ROOT, ".claude/settings.json"), ROOT],
