@@ -175,6 +175,7 @@ describe("POST /claim", () => {
       risk: "risk:moderate",
       effort: "effort:medium",
     });
+    expect(won[0].explainer, "/done で解説を受けられる印").toBe(true);
     expect(won[0].merge_mode, "選んでいなければ慎重型").toBe("hitl");
     expect(won[0].tools).toEqual({
       ci: ["check", "pr-title"],
