@@ -32,28 +32,35 @@ export type Places = {
 
 /** ホームの下の、認証の入るファイルとフォルダ。無いものを挙げてもよい */
 const HOME_SECRETS = [
-  ".claude.json",
   ".ssh",
   ".aws",
   ".config/gcloud",
   ".config/gh",
+  ".config/anthropic",
+  ".kube/config",
   ".git-credentials",
   ".netrc",
   ".npmrc",
   ".docker/config.json",
 ];
 
-/** 名前が中身を指す変数（`…_TOKEN_FILE` など）。証明書の `NODE_EXTRA_CA_CERTS` は当たらない */
-const SECRET_FILE = /(?:TOKEN|KEY|AUTH|CREDENTIALS?|SECRET)\w*_FILE$/u;
+/** Claude Code の設定のフォルダの中の、認証の入るもの（backups は .claude.json の写し）。フォルダごと塞ぐと、シェルが起きない */
+const CLAUDE_SECRETS = [".credentials.json", ".claude.json", "backups"];
+
+/** 認証のファイルを指す変数（`…_TOKEN_FILE`・`GOOGLE_APPLICATION_CREDENTIALS` など）。証明書の `NODE_EXTRA_CA_CERTS` は当たらない */
+const SECRET_FILE = /(?:TOKEN|KEY|AUTH|CREDENTIALS?|SECRET)\w*_FILE$|_CREDENTIALS$/u;
 
 /** 認証のファイル。セッションの認証の置き場は環境ごとに違うので、環境変数が指すものも読む */
 function secretFiles(env: NodeJS.ProcessEnv): string[] {
   const home = env["HOME"] ?? "";
+  const config = env["CLAUDE_CONFIG_DIR"] ?? join(home, ".claude");
   const pointed = Object.entries(env).flatMap(([name, value = ""]) =>
     SECRET_FILE.test(name) && isAbsolute(value) ? [value] : [],
   );
   return [
-    join(env["CLAUDE_CONFIG_DIR"] ?? join(home, ".claude"), ".credentials.json"),
+    // 設定のフォルダを移していなければ、.claude.json はホームの直下にある
+    join(home, ".claude.json"),
+    ...CLAUDE_SECRETS.map((path) => join(config, path)),
     ...HOME_SECRETS.map((path) => join(home, path)),
     ...pointed,
   ];

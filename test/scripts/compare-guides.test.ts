@@ -332,7 +332,10 @@ test("合計の上限は、動いている回の上限まで足して数え、�
 test("1 回ずつの表には、大きな差しか分からないことを書く", () => {
   const run: Run = { issue: 7, version: "before", attempt: 1, problems: [], redone: 0, cost: 0.1 };
   assert.match(report([run]), /分かるのは大きな差だけ/u);
-  assert.doesNotMatch(report([run, { ...run, attempt: 2 }]), /大きな差だけ/u);
+  const second: Run = { ...run, attempt: 2 };
+  assert.doesNotMatch(report([run, second]), /大きな差だけ/u);
+  const unstarted: Run = { ...second, cut: "total", error: "始めなかった" };
+  assert.match(report([run, unstarted]), /大きな差だけ/u);
 });
 
 test("引数を読む。モデルは省けず、頼まなければ流さない", () => {

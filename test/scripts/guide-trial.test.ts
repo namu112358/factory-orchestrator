@@ -72,6 +72,7 @@ test("回のシェルに、セッションの認証の環境変数とファイ�
     HTTPS_PROXY: "http://user:x@proxy",
     NODE_EXTRA_CA_CERTS: "/ca.crt",
     CLAUDE_SESSION_INGRESS_TOKEN_FILE: "/elsewhere/token",
+    GOOGLE_APPLICATION_CREDENTIALS: "/elsewhere/google.json",
   };
   const { sandbox, permissions } = settingsOf(
     { out: "/out", own: "a", others: [], closed: [] },
@@ -87,11 +88,24 @@ test("回のシェルに、セッションの認証の環境変数とファイ�
     "CLAUDE_SESSION_INGRESS_TOKEN_FILE",
   ]);
   const paths = new Set(files.map(({ path }) => path));
-  for (const path of ["/h/.claude/.credentials.json", "/h/.config/gh", "/elsewhere/token"]) {
+  for (const path of [
+    "/h/.claude.json",
+    "/h/.claude/.credentials.json",
+    "/h/.claude/backups",
+    "/h/.config/gh",
+    "/elsewhere/token",
+    "/elsewhere/google.json",
+  ]) {
     assert.ok(paths.has(path), path);
     assert.ok(permissions.deny.includes(`Read(/${path})`), path);
   }
   assert.ok(!paths.has("/ca.crt"));
+  const moved = settingsOf(
+    { out: "/out", own: "a", others: [], closed: [] },
+    { ...env, CLAUDE_CONFIG_DIR: "/moved" },
+  );
+  for (const path of ["/moved/.claude.json", "/moved/backups"])
+    assert.ok(moved.permissions.deny.includes(`Read(/${path})`), path);
   assert.ok([...envVars, ...files].every(({ mode }) => mode === "deny"));
 });
 

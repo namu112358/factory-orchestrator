@@ -158,10 +158,11 @@ function summaryRow(version: Version, runs: readonly Run[]): string[] {
 /** 表だけを見た人が、小さな差や欠けた回を、手順書の良し悪しと読まないようにする */
 function notes(runs: readonly Run[]): string[] {
   const capped = runs.filter((r) => r.cut === "total" || r.cut === "rest").length;
+  const ran = runs.filter((r) => r.error === undefined);
+  const pairs = new Set(ran.map((r) => `${r.issue} ${r.version}`));
   return [
-    ...(runs.every((r) => r.attempt === 1)
-      ? ["1 件 1 回ずつなので、分かるのは大きな差だけです。"]
-      : []),
+    // 上限で 2 回めから始められなかったときも、結果は 1 件 1 回ずつ
+    ...(pairs.size === ran.length ? ["1 件 1 回ずつなので、分かるのは大きな差だけです。"] : []),
     ...(capped === 0
       ? []
       : [
