@@ -71,11 +71,18 @@ async function handlePullKind(message: Message<unknown>, env: Env, d: Deps): Pro
   if (isEvidenceCheckRequest(body)) await handleEvidenceCheck(message, body, env, d);
   else if (isApprovalCheckRequest(body)) await handleApprovalCheck(message, body, env, d);
   else if (isApprovalRecallRequest(body)) await handleApprovalRecall(message, body, env, d);
-  else if (isProtectionsCheckRequest(body)) await handleProtectionsCheck(message, body, env, d);
-  else if (isChecksPassedRequest(body)) await handleChecksPassed(message, body, env, d);
   else if (isPullAssigneeRequest(body)) await handlePullAssignee(message, body, env, d);
   else if (isReviewThreadsRequest(body)) await handleReviewThreads(message, body, env, d);
   else if (isThreadPostRequest(body)) await handleThreadPost(message, body, env, d);
+  else return handleCommitKind(message, env, d);
+  return true;
+}
+
+/** 頭の commit に付いたチェックを読んで、合否のチェックを書く件を受けたら true */
+async function handleCommitKind(message: Message<unknown>, env: Env, d: Deps): Promise<boolean> {
+  const body = message.body;
+  if (isProtectionsCheckRequest(body)) await handleProtectionsCheck(message, body, env, d);
+  else if (isChecksPassedRequest(body)) await handleChecksPassed(message, body, env, d);
   else return false;
   return true;
 }
