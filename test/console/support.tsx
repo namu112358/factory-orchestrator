@@ -101,7 +101,13 @@ export const modesAnswer = (over: Record<string, unknown> = {}) => ({
 export const PORTS = "/api/accounts/acme/ports";
 export const RECENT = "/api/accounts/acme/timeline?repository=Acme%2Fapp";
 export const RESTS = "/api/accounts/acme/rests";
+export const PORT_ORDER = "/api/accounts/acme/port-order";
 export const MODES = "/api/accounts/acme/repositories";
+
+export const portOrderAnswer = (order: string | null, admin = true) => ({
+  order: "first",
+  repositories: [{ repository: "Acme/app", admin, order }],
+});
 
 /** 管理する人が、アカウント acme に入ったときの答え */
 export const adminApi = (): FakeApi =>
@@ -113,6 +119,7 @@ export const adminApi = (): FakeApi =>
     .on(`GET ${RECENT}`, { items: [], next: null })
     .on("GET /api/accounts/acme/limits", { total: null, repositories: [] })
     .on("GET /api/accounts/acme/own-limits", { registered: true, repositories: [] })
+    .on(`GET ${PORT_ORDER}`, portOrderAnswer("first"))
     .on(`GET ${RESTS}`, { now: 0, repositories: [] })
     .on("GET /api/accounts/acme/merge", { repositories: [] })
     .on("GET /api/accounts/acme/costs", { repositories: [] })
