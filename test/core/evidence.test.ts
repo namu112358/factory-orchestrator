@@ -6,13 +6,18 @@ import {
   changedSince,
   changesOf,
   differing,
+  type Evidence,
   evidenceCommits,
   evidencesOf,
+  type Freshness,
   markedEvidence,
   pullCommits,
   withoutMark,
 } from "../../src/dispatch/core/evidence.ts";
 import { evidenceCheckRequestOf } from "../../src/github/core/evidence-check.ts";
+
+const marked = (body: string, freshness: Freshness, name: Evidence["name"] = "evidence") =>
+  markedEvidence({ name, body }, freshness);
 
 const A = "a1".repeat(20);
 const B = "b2".repeat(20);
@@ -68,9 +73,9 @@ describe("証拠の commit", () => {
   it("画像の中身と、前に付けた印の SHA は読まない", () => {
     const none = { candidates: [], mergedOnly: false };
     assert.deepEqual(evidenceCommits(`<img src="data:image/png;base64,x/${A}/y">`, commits), none);
-    const marked = markedEvidence("<p>証拠</p>", { kind: "unclear", commit: A });
-    assert.match(marked, new RegExp(A.slice(0, 7), "u"));
-    assert.deepEqual(evidenceCommits(marked, commits), none);
+    const withMark = marked("<p>証拠</p>", { kind: "unclear", commit: A });
+    assert.match(withMark, new RegExp(A.slice(0, 7), "u"));
+    assert.deepEqual(evidenceCommits(withMark, commits), none);
   });
 
   it("PR に無い SHA だけなら、後ろの 5 つを候補にする", () => {
@@ -186,37 +191,49 @@ describe("証拠に出す印", () => {
       "<!doctype html>",
       "",
     ]) {
-      const html = markedEvidence(`${opening}<p>証拠</p>`, stale(["src/a.ts"]));
+      const html = marked(`${opening}<p>証拠</p>`, stale(["src/a.ts"]));
       assert.ok(html.startsWith(opening + mark), html);
       assert.equal(withoutMark(html), `${opening}<p>証拠</p>`);
     }
   });
 
   it("付け直しても 1 つだけで、今のコードのものになれば外れる", () => {
-    const once = markedEvidence("<body>証拠", stale(["src/a.ts"]));
-    assert.equal(markedEvidence(once, stale(["src/a.ts"])), once);
-    assert.equal(markedEvidence(once, { kind: "current" }), "<body>証拠");
+    const once = marked("<body>証拠", stale(["src/a.ts"]));
+    assert.equal(marked(once, stale(["src/a.ts"])), once);
+    assert.equal(marked(once, { kind: "current" }), "<body>証拠");
   });
 
   it("ファイルの名前は 5 つまで出し、HTML として読ませない", () => {
     const files = ['<img src="x">', "b", "c", "d", "e", "f", "g"];
-    const html = markedEvidence("<body>", stale(files));
+    const html = marked("<body>", stale(files));
     assert.match(html, /&lt;img src=&quot;x&quot;&gt;/u);
     assert.match(html, /<code>e<\/code> ほか 2 件/u);
     assert.doesNotMatch(html, /<img/u);
   });
 
   it("commit が分からないときと、比べられないときは、古いとは言わない", () => {
-    assert.match(markedEvidence("", { kind: "unknown" }), /どの commit のものか分かりません/u);
-    assert.match(
-      markedEvidence("", { kind: "unclear", commit: A }),
-      /今のコードのものか分かりません/u,
-    );
+    assert.match(marked("", { kind: "unknown" }), /どの commit のものか分かりません/u);
+    assert.match(marked("", { kind: "unclear", commit: A }), /今のコードのものか分かりません/u);
+  });
+});
+
+describe("解説に出す印", () => {
+  it("証拠でなく解説と呼び、確かめたとは言わない", () => {
+    const doubts: Freshness[] = [
+      { kind: "stale", commit: A, files: ["src/a.ts"] },
+      { kind: "unclear", commit: A },
+      { kind: "unknown" },
+    ];
+    for (const doubt of doubts) {
+      const html = marked("<body>", doubt, "解説");
+      assert.match(html, /この解説[はが]、/u);
+      assert.doesNotMatch(html, /証拠|確かめた/u);
+    }
   });
 });
 
 describe("証拠の一覧", () => {
-  it("名前が evidence の HTML だけを、置いた人が違うものも含めて返す", () => {
+  it("名前が evidence か 解説 の HTML だけを、置いた人が違うものも含めて返す", () => {
     const row = { number: 1, name: "evidence", type: "embedded_html", body: "x" };
     assert.deepEqual(
       evidencesOf([
@@ -224,11 +241,13 @@ describe("証拠の一覧", () => {
         { ...row, number: 2 },
         { ...row, number: 3, name: "other" },
         { ...row, number: 4, type: "generic" },
+        { ...row, number: 5, name: "解説" },
         null,
       ]),
       [
-        { number: 1, body: "x" },
-        { number: 2, body: "x" },
+        { number: 1, name: "evidence", body: "x" },
+        { number: 2, name: "evidence", body: "x" },
+        { number: 5, name: "解説", body: "x" },
       ],
     );
   });

@@ -6,14 +6,16 @@ import type { GithubClient } from "../github/client.ts";
 import { accessTokenRequest } from "../github/core/app-token.ts";
 import { answerOf, appClient, appFrom, mintAppToken } from "../github/read-token.ts";
 import {
+  ARTIFACT_KEYS,
+  ARTIFACT_NAMES,
+  artifactBody,
+  type ArtifactKey,
+  artifactWaitMs,
   createdPullNumber,
-  EVIDENCE_NAME,
-  evidenceBody,
-  type EvidenceResult,
-  evidenceWaitMs,
   OPEN_PULL_PERMISSIONS,
   openPullBody,
   openPullNumber,
+  type PlacedArtifacts,
   prAppId,
   prAppKey,
   type PrAppEnv,
@@ -27,13 +29,13 @@ export type OpenPullEnv = PrAppEnv & { GITHUB_API_URL?: string };
 
 /**
  * assignment: 担当者を足した結果（足す人を渡したときだけ）。status は GitHub の答え（届かなければ 0）
- * evidence: 証拠を PR の Artifacts に置いた結果（渡されたときだけ）
+ * placed: 証拠と解説を PR の Artifacts に置いた結果
  */
 export type OpenedPull = {
   ok: true;
   number: number;
   assignment?: { status: number; assigned: boolean };
-  evidence?: EvidenceResult;
+  placed: PlacedArtifacts;
 };
 type OpenPullResult = OpenedPull | { ok: false; reason: string };
 
@@ -98,37 +100,55 @@ export async function openPull(
   const open = reuse ? await findOpen({ ...target, head: input.head }) : null;
   const number = open ?? (await create(target, input, base));
   if (typeof number === "string") return { ok: false, reason: number };
-  const opened: OpenedPull =
-    assignee === null ? { ok: true, number } : await withAssignee(target, number, assignee);
-  return input.evidence === undefined
-    ? opened
-    : { ...opened, evidence: await placeEvidence(target, number, input.evidence, deps.sleep) };
+  const assignment =
+    assignee === null ? {} : { assignment: await assign(target, number, assignee) };
+  const placed = await placeArtifacts(target, number, input, deps.sleep);
+  return { ok: true, number, ...assignment, placed };
+}
+
+/** 渡されたものを 1 つずつ置く（GitHub は書き込みを並べて送らないよう求めている）。片方を置けなくても、もう片方は置く */
+async function placeArtifacts(
+  target: Target,
+  number: number,
+  input: PullRequestInput,
+  sleep: Deps["sleep"],
+): Promise<PlacedArtifacts> {
+  const placed: PlacedArtifacts = {};
+  for (const key of ARTIFACT_KEYS) {
+    const html = input[key];
+    if (html !== undefined) placed[key] = await placeArtifact(target, { number, key, html }, sleep);
+  }
+  return placed;
 }
 
 /**
- * 証拠を置く（同じ名前なら新しい版になるので、置き直しても重ならない）。作ったばかりの PR には、GitHub が一時的に 500 で断ることがある。
+ * 1 つ置く（同じ名前なら新しい版になるので、置き直しても重ならない）。作ったばかりの PR には、GitHub が一時的に 500 で断ることがある。
  * 置けなくても PR はできているので、`/done` は断らず、結果だけを答える
  */
-async function placeEvidence(
+async function placeArtifact(
   c: Target,
-  number: number,
-  html: string,
+  { number, key, html }: { number: number; key: ArtifactKey; html: string },
   sleep: (ms: number) => Promise<void> = (ms) => scheduler.wait(ms),
-): Promise<EvidenceResult> {
+): Promise<"placed" | "failed"> {
   for (let tried = 0; ; tried += 1) {
     const put = await answerOf(() =>
       c.client.request("PUT /repos/{owner}/{repo}/pulls/{pull_number}/artifacts/{identifier}", {
         owner: c.owner,
         repo: c.repo,
         pull_number: number,
-        identifier: EVIDENCE_NAME,
-        ...evidenceBody(html),
+        identifier: ARTIFACT_NAMES[key],
+        ...artifactBody(html),
       }),
     );
     if (put.status === 200 || put.status === 201) return "placed";
-    const wait = evidenceWaitMs(put.status, tried);
+    const wait = artifactWaitMs(put.status, tried);
     if (wait === null) {
-      console.error("PR に証拠を置けませんでした", { pr: number, status: put.status, tried });
+      console.error("PR の Artifacts に置けませんでした", {
+        pr: number,
+        key,
+        status: put.status,
+        tried,
+      });
       return "failed";
     }
     await sleep(wait);
@@ -136,7 +156,11 @@ async function placeEvidence(
 }
 
 /** 担当者を足す（足すだけなので、何度しても同じ。人が付けた担当者は外さない）。Pull requests の書き込みで、PR にも足せる */
-async function withAssignee(c: Target, number: number, assignee: string): Promise<OpenedPull> {
+async function assign(
+  c: Target,
+  number: number,
+  assignee: string,
+): Promise<NonNullable<OpenedPull["assignment"]>> {
   const added = await answerOf(() =>
     c.client.request("POST /repos/{owner}/{repo}/issues/{issue_number}/assignees", {
       owner: c.owner,
@@ -145,11 +169,7 @@ async function withAssignee(c: Target, number: number, assignee: string): Promis
       assignees: [assignee],
     }),
   );
-  return {
-    ok: true,
-    number,
-    assignment: { status: added.status, assigned: assigned(added.json, assignee) },
-  };
+  return { status: added.status, assigned: assigned(added.json, assignee) };
 }
 
 type Branch = Target & { head: string };
