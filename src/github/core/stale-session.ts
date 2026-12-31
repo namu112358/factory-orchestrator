@@ -127,12 +127,12 @@ export type SessionFacts = SessionAt & {
 
 /**
  * keep: 触らない。release: 印を外すだけ。ask: 人の番にする（pulls はマージ済みの結ばれた PR・told は理由のコメントをもう
- * 書いたか）
+ * 書いたか・markedAt は今の印を付けた時刻。出来事に無ければ null）
  */
 export type SessionVerdict =
   | { kind: "keep"; reason: "moved" | "live-pull" }
   | { kind: "release" }
-  | { kind: "ask"; pulls: number[]; told: boolean };
+  | { kind: "ask"; pulls: number[]; told: boolean; markedAt: number | null };
 
 /**
  * この Issue への書き込みでない出来事（ほかの Issue・PR・commit からの参照と結び、名指しされた人の側の記録）。更新の時刻も進まない。
@@ -183,6 +183,15 @@ function lastMove(moves: readonly Move[], { updatedAt, editedAt }: SessionFacts)
   return unexplained ? Math.max(others, updatedAt) : others;
 }
 
+/** 印を最後に付けた時刻 */
+function markedAt(events: readonly EventRow[]): number | null {
+  const marks = events
+    .filter((row) => row.event === "labeled" && row.label.name === LABELS.working)
+    .map((row) => row.created_at)
+    .filter(present);
+  return marks.length === 0 ? null : Math.max(...marks);
+}
+
 /** timeline のすべての行から、止まった会話の印をどうするかを決める */
 export function judgeSession(
   timeline: readonly unknown[],
@@ -198,7 +207,7 @@ export function judgeSession(
   const pulls = events.map((row) => mergedLink(row, facts)).filter(present);
   if (pulls.length === 0) return { kind: "release" };
   const told = moves.some((m) => m.note && m.at >= last);
-  return { kind: "ask", pulls: [...new Set(pulls)], told };
+  return { kind: "ask", pulls: [...new Set(pulls)], told, markedAt: markedAt(events) };
 }
 
 export const staleSessionComment = (): string =>

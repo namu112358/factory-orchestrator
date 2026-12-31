@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
+import { sessionNotice } from "../../src/github/core/session-notice.ts";
 import {
   isStaleSessionRequest,
   judgeSession,
@@ -100,7 +101,7 @@ describe("judgeSession: 動き", () => {
 
 describe("judgeSession: PR", () => {
   const live = { kind: "keep", reason: "live-pull" };
-  const ask = { kind: "ask", pulls: [9], told: false };
+  const ask = { kind: "ask", pulls: [9], told: false, markedAt: null };
   const open = { state: "open", closed_at: null, pull_request: { merged_at: null } };
 
   it("開いた PR か、閉じてから 3 日たっていない PR の参照があれば、結び方によらず続いていると読む", () => {
@@ -146,6 +147,27 @@ describe("judgeSession: PR", () => {
     assert.deepEqual(judge([note(stranger), from("Refs #1")]), ask);
     const later = wrote("dev-a", { created_at: OLD });
     assert.deepEqual(judge([note({}), later, from("Refs #1")]), ask);
+  });
+});
+
+describe("judgeSession: 印を付けた時刻", () => {
+  const mark = (ms: number, name = "state:working") =>
+    wrote("factory[bot]", { created_at: at(NOW - ms), label: { name } });
+  const markedAt = (...rows: unknown[]) => {
+    const verdict = judge([...rows, from("Refs #1")]);
+    return verdict.kind === "ask" ? verdict.markedAt : verdict.kind;
+  };
+
+  it("最後に付けた時刻を返し、ほかのラベルと外した時刻は見ない", () => {
+    const off = wrote("factory[bot]", { event: "unlabeled", label: { name: "state:working" } });
+    assert.equal(markedAt(mark(9000), mark(5000), mark(1000, "next:human"), off), NOW - 5000);
+    assert.equal(markedAt(), null);
+  });
+
+  it("知らせの ID は、同じ印なら同じ・付け直したら別になる", () => {
+    assert.deepEqual(sessionNotice(1, NOW), sessionNotice(1, NOW));
+    assert.notEqual(sessionNotice(1, NOW).id, sessionNotice(1, NOW + 1).id);
+    assert.notEqual(sessionNotice(1, null).id, sessionNotice(1, NOW).id);
   });
 });
 
