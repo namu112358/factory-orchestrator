@@ -3,6 +3,7 @@ import { PlusIcon } from "lucide-react";
 
 import { AccountRests } from "@/components/account-rests";
 import { QueryErrorNote } from "@/components/error-note";
+import { OwnPortOrder } from "@/components/own-port-order";
 import { PersonPorts } from "@/components/person-ports";
 import { PortOrder } from "@/components/port-order";
 import { PortOrderChoice } from "@/components/port-order-choice";
@@ -11,8 +12,8 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 
 import type { Port } from "../lib/api.ts";
-import { portOrdersQuery } from "../lib/port-order-api.ts";
-import { byLogin } from "../lib/port-order.ts";
+import { ownPortOrdersQuery, portOrdersQuery } from "../lib/port-order-api.ts";
+import { byLogin, portUseOf } from "../lib/port-order.ts";
 import { type RepositoryView, rowOf } from "../lib/repository-view.ts";
 
 type Props = Readonly<{
@@ -82,24 +83,37 @@ function PortList({ account, view, onRegister }: Props) {
           ))}
         </ul>
       )}
-      <PortUsage account={account} name={name} ports={ports} />
+      <PortUsage account={account} name={name} ports={ports} me={me} />
     </section>
   );
 }
 
-type UsageProps = Readonly<{ account: string; name: string; ports: readonly Port[] }>;
+type UsageProps = Readonly<{
+  account: string;
+  name: string;
+  ports: readonly Port[];
+  me: string | undefined;
+}>;
 
-function PortUsage({ account, name, ports }: UsageProps) {
-  const { data, error, isPending } = useQuery(portOrdersQuery(account));
+function PortUsage({ account, name, ports, me }: UsageProps) {
+  const orders = useQuery(portOrdersQuery(account));
+  const own = useQuery(ownPortOrdersQuery(account));
   // 読める前に順を出すと、違う使い方の順が一瞬見える
-  if (isPending) return null;
+  if (orders.isPending || own.isPending) return null;
   // 台帳に行の無いリポジトリには、変える先が無い
-  const row = rowOf(data, name);
+  const row = rowOf(orders.data, name);
+  const choices = rowOf(own.data, name)?.choices;
+  const mine = me === undefined || choices === undefined ? null : { me, choices };
   return (
     <>
-      <QueryErrorNote error={error} />
-      {row !== undefined && <PortOrderChoice account={account} row={row} />}
-      <PortOrder ports={ports} order={row?.order ?? null} />
+      <QueryErrorNote error={orders.error} />
+      <QueryErrorNote error={own.error} />
+      {row !== undefined && (
+        <PortOrderChoice account={account} row={row}>
+          {mine !== null && <OwnPortOrder account={account} row={row} {...mine} />}
+        </PortOrderChoice>
+      )}
+      <PortOrder ports={ports} orderOf={(login) => portUseOf(login, choices, row?.order ?? null)} />
     </>
   );
 }
