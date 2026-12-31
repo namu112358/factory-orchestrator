@@ -108,7 +108,7 @@ const readBySession = async <T>(env: PortsEnv, table: string, sessions: string[]
 };
 
 async function readReviews(env: PortsEnv, { repository, pr }: Of): Promise<ReviewRow[]> {
-  const sql = `${rowsOf("local_findings", "t.verdict, t.at")} AND t.kind = 'review'`;
+  const sql = `${rowsOf("local_findings", "t.verdict, t.at")} AND t.kind = 'review' AND t.name <> 'self-review'`;
   const { results } = await env.DB.prepare(sql).bind(repository, pr).all<ReviewRow>();
   return results;
 }
