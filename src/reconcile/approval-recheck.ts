@@ -33,8 +33,9 @@ async function enqueuePage(
 }
 
 /**
- * 開いている PR の承認の要否を、毎時判定し直す頼みを積む。Merge Mode を替えたときと、出来事を受けられなかったとき（影・止め札の間、
- * キューに積めなかったとき）は、PR に何も起きなくても答えが変わるため。読めなくても突き合わせは止めない（次の回にまた読む）
+ * 開いている PR の承認の要否を判定し直す頼みを積む。毎時と、`POST /recheck` の後に呼ぶ。承認の取り消しと Merge Mode の変更、
+ * 出来事を受けられなかったとき（影・止め札の間、キューに積めなかったとき）は、PR に何も起きなくても答えが変わるため。
+ * 読めなくても呼んだ側は止めない（次の毎時にまた読む）
  */
 export async function recheckApprovals(env: ReconcileEnv, reader: GithubReader): Promise<void> {
   if (!checksApproval(env)) return;
@@ -53,22 +54,21 @@ export async function recheckApprovals(env: ReconcileEnv, reader: GithubReader):
 export async function handleApprovalSweep(
   message: Message<unknown>,
   env: ReconcileEnv,
-  fetcher: typeof fetch = (input, init) => fetch(input, init),
 ): Promise<boolean> {
   if (!isApprovalSweepRequest(message.body)) return false;
-  if (!isShadow(env.DIRECTOR_MODE)) await sweepNow(env, fetcher);
+  if (!isShadow(env.DIRECTOR_MODE)) await sweepNow(env);
   message.ack();
   return true;
 }
 
-async function sweepNow(env: ReconcileEnv, fetcher: typeof fetch): Promise<void> {
+async function sweepNow(env: ReconcileEnv): Promise<void> {
   try {
-    const config = await githubConfig(env, fetcher);
+    const config = await githubConfig(env, fetch);
     if ("skipped" in config) {
       console.error("承認の要否を判定し直しませんでした", config.skipped);
       return;
     }
-    await recheckApprovals(env, new GithubReader(config.token, config.repository, fetcher));
+    await recheckApprovals(env, new GithubReader(config.token, config.repository, fetch));
   } catch (error) {
     console.error("承認の要否を判定し直せませんでした", error);
   }

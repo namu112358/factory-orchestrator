@@ -52,20 +52,25 @@ class Scene {
     };
   }
 
-  private async answer(request: Request): Promise<Response | null> {
+  private answer(request: Request): Response | Promise<Response> | null {
     const [, repository, path] =
       /^\/repos\/([^/]+\/[^/]+)(\/.*)$/u.exec(new URL(request.url).pathname) ?? [];
     if (repository !== undefined) this.touched.add(repository);
     if (request.url.endsWith("/graphql")) return Response.json(this.pull());
-    if (path === "/pulls") {
-      return this.listing === 200
-        ? Response.json([{ number: PR, head: { sha: HEAD } }])
-        : new Response(null, { status: this.listing });
-    }
+    if (path === "/pulls") return this.list();
     if (path === `/commits/${HEAD}/check-runs`) return Response.json({ check_runs: this.last() });
     if (path?.startsWith("/compare/") === true)
       return Response.json({ merge_base_commit: { sha: HEAD }, files: [] });
-    if (path !== "/check-runs") return null;
+    return path === "/check-runs" ? this.record(request) : null;
+  }
+
+  private list(): Response {
+    return this.listing === 200
+      ? Response.json([{ number: PR, head: { sha: HEAD } }])
+      : new Response(null, { status: this.listing });
+  }
+
+  private async record(request: Request): Promise<Response> {
     const { conclusion, output } = await request.json<{
       conclusion: string;
       output: { summary: string };
