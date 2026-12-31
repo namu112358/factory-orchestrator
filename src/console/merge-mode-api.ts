@@ -95,18 +95,37 @@ async function change(
   return store(env, who, { row, from, to, now });
 }
 
-export const changeMergeMode = (
-  env: PortsEnv,
-  who: Session,
-  account: string,
-  given: { body: unknown; now: number },
-): Promise<ApiAnswer> =>
-  whenManaged(env, who, account, {
-    asked: parseMergeModeChange(given.body),
-    malformed: "切り替えの中身の形が合いません",
-    refused: "Merge Mode を変えられるのは、管理する人だけです",
-    run: (asked) => change(env, who, account, { asked, now: given.now }),
-  });
+type Switch<Asked> = {
+  parse: (body: unknown) => Asked | null;
+  refused: string;
+  run: (
+    env: PortsEnv,
+    who: Session,
+    account: string,
+    given: { asked: Asked; now: number },
+  ) => Promise<ApiAnswer>;
+};
+
+const switching =
+  <Asked extends { repository: string }>({ parse, refused, run }: Switch<Asked>) =>
+  (
+    env: PortsEnv,
+    who: Session,
+    account: string,
+    { body, now }: { body: unknown; now: number },
+  ): Promise<ApiAnswer> =>
+    whenManaged(env, who, account, {
+      asked: parse(body),
+      malformed: "切り替えの中身の形が合いません",
+      refused,
+      run: (asked) => run(env, who, account, { asked, now }),
+    });
+
+export const changeMergeMode = switching({
+  parse: parseMergeModeChange,
+  refused: "Merge Mode を変えられるのは、管理する人だけです",
+  run: change,
+});
 
 export const listCostsCapped = (env: PortsEnv, who: Session, account: string): Promise<ApiAnswer> =>
   listManaged(env, who, account, {
@@ -135,15 +154,8 @@ async function turnCostsCapped(
   return refused ?? { status: 200, body: { changed: true, on } };
 }
 
-export const changeCostsCapped = (
-  env: PortsEnv,
-  who: Session,
-  account: string,
-  given: { body: unknown; now: number },
-): Promise<ApiAnswer> =>
-  whenManaged(env, who, account, {
-    asked: parseCostsCappedChange(given.body),
-    malformed: "切り替えの中身の形が合いません",
-    refused: "支払い先の上限の印を入・切できるのは、管理する人だけです",
-    run: (asked) => turnCostsCapped(env, who, account, { asked, now: given.now }),
-  });
+export const changeCostsCapped = switching({
+  parse: parseCostsCappedChange,
+  refused: "支払い先の上限の印を入・切できるのは、管理する人だけです",
+  run: turnCostsCapped,
+});

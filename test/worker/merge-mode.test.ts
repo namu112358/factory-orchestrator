@@ -79,30 +79,11 @@ describe("Merge Mode を選ぶ", () => {
     ]);
   });
 
-  it("管理しない人は見るだけ。形の合わない要求・見ていないリポジトリ・古い画面からの要求は断る", async () => {
-    const member = await signIn("code-a");
-    expect((await put(member, "hotl")).status).toBe(403);
-    expect(await shown(member)).toMatchObject({ repositories: [{ admin: false }] });
+  it("古い画面からの要求は断り、設定も変えない", async () => {
     const boss = await signIn("code-admin");
-    expect((await put(boss, "hootl")).status, "選べない型").toBe(400);
-    expect((await put(boss, "hotl", null, "acme/unknown")).status).toBe(400);
-    expect((await put(boss, "hotl", "hitl")).status, "画面の型が古い").toBe(409);
-    await settle("[]");
-    expect((await put(boss, "hotl")).status, "設定が壊れている").toBe(409);
-    expect(await settings()).toBe("[]");
+    expect((await put(boss, "hotl", "hitl")).status).toBe(409);
+    expect(await settings()).toBe("{}");
     expect(await changes()).toEqual([]);
-  });
-
-  it("表がまだ無い D1 では、理由を出して閉じ、設定も変えない", async () => {
-    const boss = await signIn("code-admin");
-    await env.DB.exec("ALTER TABLE merge_mode_changes RENAME TO merge_mode_changes_later");
-    try {
-      expect((await call(PATH, boss)).status).toBe(503);
-      expect((await put(boss, "hotl")).status).toBe(503);
-      expect(await settings()).toBe("{}");
-    } finally {
-      await env.DB.exec("ALTER TABLE merge_mode_changes_later RENAME TO merge_mode_changes");
-    }
   });
 });
 
@@ -145,38 +126,83 @@ describe("支払い先の上限の印を入・切する", () => {
     ]);
   });
 
-  it("管理しない人・形の合わない要求・見ていないリポジトリ・壊れた設定は断り、記録も残さない", async () => {
-    const member = await signIn("code-a");
-    expect((await turn(member, true)).status).toBe(403);
-    expect(await (await call(COSTS, member)).json()).toMatchObject({
-      repositories: [{ admin: false }],
-    });
-    const boss = await signIn("code-admin");
-    expect((await turn(boss, "true")).status, "真偽値でない").toBe(400);
-    expect((await turn(boss, true, "acme/unknown")).status).toBe(400);
-    expect(await settings()).toBe("{}");
-    await settle("[]");
-    expect((await turn(boss, true)).status, "設定が壊れている").toBe(409);
-    expect(await settings()).toBe("[]");
-    expect(await turns()).toEqual([]);
-  });
-
   it("本体の Worker が入と読まない値は、切と出す", async () => {
     await settle('{"COSTS_CAPPED":"True"}');
     const boss = await signIn("code-admin");
     expect(await (await call(COSTS, boss)).json()).toMatchObject({ repositories: [{ on: false }] });
   });
+});
 
-  it("表がまだ無い D1 では、印だけを断り、Merge Mode は変えられる", async () => {
+type Api = {
+  path: string;
+  table: string;
+  send: (who: Call, repository?: string) => ReturnType<typeof call>;
+  malformed: (who: Call) => ReturnType<typeof call>;
+  records: () => Promise<unknown[]>;
+};
+
+const APIS: [string, Api][] = [
+  [
+    "Merge Mode",
+    {
+      path: PATH,
+      table: "merge_mode_changes",
+      send: (who, repository) => put(who, "hotl", null, repository),
+      malformed: (who) => put(who, "hootl"),
+      records: changes,
+    },
+  ],
+  [
+    "支払い先の上限の印",
+    {
+      path: COSTS,
+      table: "costs_capped_changes",
+      send: (who, repository) => turn(who, true, repository),
+      malformed: (who) => turn(who, "true"),
+      records: turns,
+    },
+  ],
+];
+
+const withoutTable = async (table: string, run: () => Promise<void>) => {
+  await env.DB.exec(`ALTER TABLE ${table} RENAME TO ${table}_later`);
+  try {
+    await run();
+  } finally {
+    await env.DB.exec(`ALTER TABLE ${table}_later RENAME TO ${table}`);
+  }
+};
+
+describe.each(APIS)("%s の API が断るとき", (_, { path, table, send, malformed, records }) => {
+  it("管理しない人・形の合わない要求・見ていないリポジトリ・壊れた設定は断り、記録も残さない", async () => {
+    const member = await signIn("code-a");
+    expect((await send(member)).status).toBe(403);
+    expect(await (await call(path, member)).json()).toMatchObject({
+      repositories: [{ admin: false }],
+    });
     const boss = await signIn("code-admin");
-    await env.DB.exec("ALTER TABLE costs_capped_changes RENAME TO costs_capped_changes_later");
-    try {
-      expect((await call(COSTS, boss)).status).toBe(503);
-      expect((await turn(boss, true)).status).toBe(503);
+    expect((await malformed(boss)).status, "形が合わない").toBe(400);
+    expect((await send(boss, "acme/unknown")).status, "見ていないリポジトリ").toBe(400);
+    expect(await settings()).toBe("{}");
+    await settle("[]");
+    expect((await send(boss)).status, "設定が壊れている").toBe(409);
+    expect(await settings()).toBe("[]");
+    expect(await records()).toEqual([]);
+  });
+
+  it("表がまだ無い D1 では、理由を出して閉じ、設定も変えない", async () => {
+    const boss = await signIn("code-admin");
+    await withoutTable(table, async () => {
+      expect((await call(path, boss)).status).toBe(503);
+      expect((await send(boss)).status).toBe(503);
       expect(await settings()).toBe("{}");
-      expect((await put(boss, "hitl")).status).toBe(200);
-    } finally {
-      await env.DB.exec("ALTER TABLE costs_capped_changes_later RENAME TO costs_capped_changes");
-    }
+    });
+  });
+});
+
+it("印の記録の表がまだ無い D1 でも、Merge Mode は変えられる", async () => {
+  const boss = await signIn("code-admin");
+  await withoutTable("costs_capped_changes", async () => {
+    expect((await put(boss, "hitl")).status).toBe(200);
   });
 });
