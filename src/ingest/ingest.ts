@@ -360,7 +360,7 @@ async function askWrites(
   try {
     await env.GITHUB_SYNC_QUEUE.sendBatch(requests);
   } catch (error) {
-    console.error(`${what}の頼みを積めませんでした`, delivery, requests, error);
+    console.error("写しのキューに頼みを積めませんでした", what, delivery, requests, error);
   }
 }
 

@@ -55,7 +55,7 @@ export async function settleWork(
   try {
     await work();
   } catch (error) {
-    console.error(`${what}を終えられませんでした`, message.body, error);
+    console.error("チェックを書く仕事を終えられませんでした", what, message.body, error);
     verdict = error instanceof Unanswered ? error.verdict : RETRY;
   }
   const result = writeResult(verdict, "written", message.attempts);
@@ -63,6 +63,6 @@ export async function settleWork(
     message.retry({ delaySeconds: verdict.delaySeconds });
     return;
   }
-  if (result === "gave-up") console.error(`${what}をあきらめました`, message.body);
+  if (result === "gave-up") console.error("チェックを書く仕事をあきらめました", what, message.body);
   message.ack();
 }
