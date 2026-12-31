@@ -39,11 +39,9 @@ const askedOn = <R extends FixRun>(runs: readonly R[], pr: number): R[] =>
 /** 土台との衝突だけを理由に頼んだ回 */
 const isConflictFix = (r: FixRun): boolean => r.conflictOnly === true;
 
-/** 同じ頭に重ねて頼まない回か。答えを待って止まった回は除く（会話で進めた PR でない直しは、止まっても除かない） */
-function holdsHead(r: FixRun, attended: boolean): boolean {
-  if (r.job === "fix") return !attended || r.end !== "blocked";
-  return r.job === "reassess" && r.end !== "blocked";
-}
+/** 同じ頭に重ねて頼まない回か。答えを待って止まった回は除く（人が答えるまでは、plan.ts の「4.」と「6.」が人待ちに決める） */
+const holdsHead = (r: FixRun): boolean =>
+  (r.job === "fix" || r.job === "reassess") && r.end !== "blocked";
 
 /** 直しの上限の後に、見直しも頼めない（会話で進めた PR は、作り直しを頼まない） */
 const reassessSpent = (runs: readonly FixRun[], attended: boolean): boolean =>
@@ -66,8 +64,8 @@ function covers(r: FixRun, failing: Failing, counted: number): boolean {
  * 落ちているもの（failing）のある PR に、次に頼む仕事。null: 落ちていない・この頭にもう頼んだ。limit: 直しも見直しも上限で、
  * 人待ち fix-limit にする（人が同じ頭で解いた後は、job の直しを頼む）。
  * 終わり方が NOT_ASKED の回は、頼んだことにも直しの回数にも数えない（人が解いたら、同じ頭でも直しを頼み直す）。
- * 見直しが blocked で止まった頭は、頼んだことに数えない（人が答えたら、同じ頭で見直しを続ける）。
- * attended（会話で進めた PR）は作り直しを頼まず、直しの上限で人待ちにする。blocked で止まった直しは、人が答えたら同じ頭で続ける。
+ * blocked で止まった直しと見直しは、頼んだことに数えない（人が答えたら、同じ頭で続ける）。直しの回数には数える。
+ * attended（会話で進めた PR）は作り直しを頼まず、直しの上限で人待ちにする。
  * 土台との衝突だけを理由に頼んだ回（conflictOnly）は、直しの回数に数えない。衝突だけなら、上限の後も直しを頼む（間は
  * conflictRestUntil が空ける）
  */
@@ -81,7 +79,7 @@ function fixNext(
   const attended = pull.attended !== undefined;
   const onPull = askedOn(runs, pr);
   const counted = onPull.filter((r) => r.job === "fix" && !isConflictFix(r)).length;
-  const onHead = onPull.filter((r) => r.sha === head && holdsHead(r, attended));
+  const onHead = onPull.filter((r) => r.sha === head && holdsHead(r));
   if (onHead.some((r) => covers(r, failing, counted))) return null;
   const fixable = failing === "conflict" || counted < MAX_FIXES;
   const limit = !fixable && reassessSpent(runs, attended);
