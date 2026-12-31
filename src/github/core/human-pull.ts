@@ -37,9 +37,9 @@ function humanAuthor({ user }: Row, prAuthor: string): string | null {
 }
 
 function humanPull(row: Row, prAuthor: string): HumanPull | null {
+  if (row.number === null || row.created_at === null) return null;
   const author = humanAuthor(row, prAuthor);
-  if (row.number === null || row.created_at === null || author === null) return null;
-  if (row.labels.some((l) => l?.name === LABELS.human)) return null;
+  if (author === null || row.labels.some((l) => l?.name === LABELS.human)) return null;
   const assignees = row.assignees.map((a) => a?.login ?? null).filter(present);
   return {
     pr: row.number,
