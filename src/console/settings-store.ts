@@ -1,4 +1,6 @@
 import { type ApiAnswer, type PortsEnv, refuse } from "./ports-api.ts";
+import type { Session } from "./session.ts";
+import { visible } from "./view.ts";
 
 /** 台帳の設定（repositories の settings）を、管理画面から 1 つだけ書き換えるときの共通の部分 */
 
@@ -20,6 +22,24 @@ export const MALFORMED = refuse(
   409,
   "台帳の設定（settings）が JSON のオブジェクトでないので、書き足せません",
 );
+
+export type SettingRow = { repository: string; settings: string };
+
+/** 見られるリポジトリの、台帳の設定 */
+export async function settingRowsOf(
+  env: PortsEnv,
+  who: Session,
+  account: string,
+): Promise<SettingRow[]> {
+  const found = await env.DB.prepare(
+    `SELECT r.repository, r.settings FROM repositories r
+     WHERE lower(r.repository) LIKE ?1 AND ${visible("r.repository", { id: "?2", account: "?3" })}
+     ORDER BY r.repository`,
+  )
+    .bind(`${account}/%`, who.view, account)
+    .all<SettingRow>();
+  return found.results;
+}
 
 /** GitHub はリポジトリの名前の大文字と小文字を区別しない */
 export const rowNamed = <R extends { repository: string }>(

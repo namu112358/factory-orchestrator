@@ -1,5 +1,6 @@
 import * as v from "valibot";
 
+import { FIRE_PORT_ORDER_NAMES } from "../../dispatch/core/fire-budget.ts";
 import { record } from "../../flow/core/schema.ts";
 
 /**
@@ -52,6 +53,11 @@ const factsSchema = v.object({
   tools: v.optional(v.fallback(v.record(v.string(), v.string()), {}), {}),
   /** 同時に進める数（LIMIT_VARS）のうち、環境の値に置いたもの。null は、まだ伝えていない（前の版の本体の Worker） */
   limits: v.optional(v.fallback(v.nullable(v.record(v.string(), v.string())), null), null),
+  /** 環境の値で決まる、起動用 API の使い方。null は、まだ伝えていない（同じ） */
+  fire_port_order: v.optional(
+    v.fallback(v.nullable(v.picklist(FIRE_PORT_ORDER_NAMES)), null),
+    null,
+  ),
 });
 
 type WorkerFacts = v.InferOutput<typeof factsSchema>;
