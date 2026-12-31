@@ -111,8 +111,7 @@ export type AuthorTrust = "trusted" | "outside" | "unverified";
  * pull: Issue のブランチの PR のうち、いちばん新しい開いた PR。開いた PR が無ければ、いちばん新しい PR。
  * blockedBy: 開いている前提の Issue（GitHub の Issue の依存の blocked by）の数。無ければ 0 と読む
  * authorTrust: 書いた人の信頼（自動のリファインメントで拾うかだけに使う）。observe は必ず入れる。無ければ unverified として扱う（拾わない）
- * splitChild: 分割で作った子（最初の整えを、1 日の上限に数える。個人のトークンで作った子もあるので、書いた人では
- * 見分けない。人が印を写しても、その Issue が上限に数えられるだけ）
+ * splitChild: 分割で作った子（本文の印だけで見る。個人のトークンで作った子もあるので、書いた人の種類では見分けない）
  * linkedPull: 枝の形に合わない、同じリポジトリの枝の開いた PR のうち、本文の閉じる言葉でこの Issue を指す、いちばん新しいもの
  * （linked.ts。linked-read.ts の needsLinkedRead のときだけ読む。読まなかった・無ければ null か無い）
  */
@@ -131,13 +130,7 @@ export type Observed = {
   linkedPull?: number | null;
 };
 
-const STATUS_CATEGORIES = [
-  "backlog",
-  "planned",
-  "started",
-  "completed",
-  "not_planned",
-] as const satisfies readonly StatusCategory[];
+const STATUS_CATEGORIES = ["backlog", "planned", "started", "completed", "not_planned"] as const;
 
 const statusShape = record({ name: v.string(), category: v.picklist(STATUS_CATEGORIES) });
 

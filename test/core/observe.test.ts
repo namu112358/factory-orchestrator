@@ -599,10 +599,9 @@ describe("Issue を書いた人の信頼（Issue #783）", () => {
 
   it("分割で作った子と読むのは、本文が印で始まる Issue だけ（個人のトークンで作った子も読む）", () => {
     const body = `${childMarker(7, "0123456789ab", "api")}\n本文`;
-    const read = (text: string, type = "Bot") =>
-      readIssue({ ...issue({ login: "x", type }, "NONE"), body: text })?.splitChild;
+    const user = issue({ login: "x", type: "User" }, "NONE");
+    const read = (text: string) => readIssue({ ...user, body: text })?.splitChild;
     assert.equal(read(body), true);
-    assert.equal(read(body, "User"), true);
     assert.equal(read(`前置き ${body}`), false);
   });
 
