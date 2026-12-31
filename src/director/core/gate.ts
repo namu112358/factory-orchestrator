@@ -3,7 +3,7 @@ import { DEFAULT_LIMITS, type Limits } from "../../dispatch/core/ports.ts";
 import { occupiesSlot, type Owners, type SlotKind, slotKindOf } from "../../dispatch/core/slot.ts";
 import { loginKey } from "../../flow/core/person.ts";
 import { queueRank, urgentRank } from "../../flow/core/triage.ts";
-import type { IssueState } from "../../flow/core/types.ts";
+import { countsAsRefine, type IssueState, type Job, type Work } from "../../flow/core/types.ts";
 
 /**
  * plan の見直しの答えから関門の番を作るとき、ほかの欄の埋め草にする（core/plan.ts の gateState・src/director/plan.ts）
@@ -27,6 +27,14 @@ export function initialState(issue: number): IssueState {
   };
 }
 
+/** 関門の枠の種類（直し・見直し・レビュー待ちは実装、調査はリファインメントの枠） */
+export function gateWork(p: { phase: string | null; job: Job | null }): Work {
+  if (countsAsRefine(p.job) || p.phase === "refining" || p.phase === "researching") return "refine";
+  return p.job === "fix" || p.job === "rereview" || p.job === "reassess" || p.phase === "fixing"
+    ? "fix"
+    : "implement";
+}
+
 const NO_OWNERS: Owners = new Map();
 
 /** 分からなければ空の文字 */
@@ -45,7 +53,7 @@ function byWaitingOrder(a: IssueState, b: IssueState): number {
 const UNRANKED = queueRank([], false);
 
 /**
- * レビューの起こし直しも plan の gateWork が fix にするので、直しの待ちと一緒に先に見る。その後は並びの順（優先度と、自動の
+ * レビューの起こし直しも gateWork が fix にするので、直しの待ちと一緒に先に見る。その後は並びの順（優先度と、自動の
  * 実装に回りそうか。flow/core/triage.ts）、同じなら待ちに入った順
  */
 function byStartOrder(a: IssueState, b: IssueState): number {

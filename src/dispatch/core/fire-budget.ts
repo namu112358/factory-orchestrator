@@ -3,7 +3,7 @@ import * as v from "valibot";
 import { byCodeUnit } from "../../flow/core/order.ts";
 import { decimalInt, envValue } from "../../flow/core/schema.ts";
 import { urgentRank } from "../../flow/core/triage.ts";
-import type { Job, RefineLane } from "../../flow/core/types.ts";
+import { countsAsRefine, type Job, type RefineLane } from "../../flow/core/types.ts";
 /**
  * 起動の口ごとの回数の見積もり（docs/design/routines.md の「起動の回数を数える」）。
  *
@@ -113,9 +113,10 @@ export type FireWork = { job: Job; lane?: RefineLane; rank?: number };
  * 長引いたときに人待ちになる）
  */
 function holdAtOf({ job, lane, rank }: FireWork, budget: FireBudget): number | null {
-  if (job !== "refine" && job !== "implement") return null;
+  const refining = countsAsRefine(job);
+  if (!refining && job !== "implement") return null;
   if (rank !== undefined && urgentRank(rank)) return 0;
-  return job === "refine" && lane !== "scope" ? budget.holdRefineAt : budget.holdImplementAt;
+  return refining && lane !== "scope" ? budget.holdRefineAt : budget.holdImplementAt;
 }
 
 /** アカウントの名前の無い口は、accountCalls が undefined */

@@ -37,6 +37,8 @@ type Standing = ReturnType<typeof standingOf>;
 const COLUMN: Readonly<Record<Phase, Column>> = {
   "refine-wait": "wait",
   refining: "plan",
+  "research-wait": "wait",
+  researching: "plan",
   "implement-wait": "wait",
   implementing: "build",
   "review-wait": "review",

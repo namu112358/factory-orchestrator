@@ -99,6 +99,7 @@ export function linkedPlan<
 /** 関門の前で待つ間の状態。作業中の状態のまま待つと、動いている仕事として、触るファイルの重なりでほかの Issue を止める */
 const GATE_PHASES: Readonly<Record<Job, Phase>> = {
   refine: "refine-wait",
+  research: "research-wait",
   implement: "implement-wait",
   fix: "fix-wait",
   reassess: "fix-wait",
@@ -154,6 +155,13 @@ export function autoSkipOf(
   return idle && issue.open && issue.pull === null && noRunsYet(ledger) ? trust : null;
 }
 
+/** 合図が無いとき、最後の回から決まる次の仕事。人に渡して終えた回の後は、人が合図を付けるまで始めない */
+function afterLast({ job, end }: { job: Job; end: RunEnd | null }): NextWork | null {
+  if (end === "refined-interactive") return { phase: "human-driven" };
+  if (job === "research") return { phase: "research-wait", job };
+  return job === "refine" && end !== "refined" ? { phase: "refine-wait", job } : null;
+}
+
 /**
  * plan の 8 段め（次の仕事）のうち、合図と最後の回から決まるもの。自動で拾う（flow/core/triage.ts）のは、このまとまりでオーケストレーターが
  * まだ一度も回を起こしておらず、PR も無い Issue だけ（fresh。着手の後で人が合図を外したもの・マージの後も開いたままの Issue を
@@ -167,9 +175,8 @@ export function nextWork(
 ): NextWork | null {
   if (f.refine) return { phase: "refine-wait", job: "refine" };
   if (f.implement) return { phase: "implement-wait", job: "implement" };
-  if (last?.end === "refined-interactive") return { phase: "human-driven" };
-  if (last?.job === "refine" && last.end !== "refined")
-    return { phase: "refine-wait", job: "refine" };
+  const continued = last === null ? null : afterLast(last);
+  if (continued !== null) return continued;
   if (fresh && autoRefinable(labels)) return { phase: "refine-wait", job: "refine", auto: true };
   return null;
 }

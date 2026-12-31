@@ -55,6 +55,8 @@ GitHub の時刻（チェックの `completed_at` など）と Worker の時計�
 | ------------------------------------ | -------------------------------------------------- |
 | リファインメントの待ち `refine-wait` | 自動で付けるラベルを外す                           |
 | リファインメント中 `refining`        | `state:working`（`next:refine` を外す）            |
+| 調査の待ち `research-wait`           | 自動で付けるラベルを外す                           |
+| 調査中 `researching`                 | `state:working`（`next:refine` は外さない）        |
 | 実装の待ち `implement-wait`          | 自動で付けるラベルを外す                           |
 | 実装中 `implementing`                | `state:working`                                    |
 | レビュー待ち `review-wait`           | `state:working`                                    |

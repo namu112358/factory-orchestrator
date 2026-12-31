@@ -4,7 +4,7 @@ import { byCodeUnit } from "../../flow/core/order.ts";
 import { login, loginKey } from "../../flow/core/person.ts";
 import { WIP_LIMIT } from "../../flow/core/rules.ts";
 import { decimalInt, envValue } from "../../flow/core/schema.ts";
-import type { Job, RefineLane } from "../../flow/core/types.ts";
+import { countsAsRefine, type Job, type RefineLane } from "../../flow/core/types.ts";
 /**
  * 人ごとの起動の口と、人ごとの枠の設定（docs/design/routines.md）。
  *
@@ -33,7 +33,7 @@ import { storedPeople, type StoredPorts } from "./stored-ports.ts";
 export type { PortKind } from "./port-shapes.ts";
 export { STORED_PORTS, type StoredPort, type StoredPorts } from "./stored-ports.ts";
 
-export const portKindOf = (job: Job): PortKind => (job === "refine" ? "refine" : "implement");
+export const portKindOf = (job: Job): PortKind => (countsAsRefine(job) ? "refine" : "implement");
 
 /**
  * people の鍵はログイン名を小文字にしたもの。値はあるのに使える口が無い人は、空の並び。

@@ -2,7 +2,7 @@
 export type Turn = "ai" | "outside" | "human" | "waiting" | "done";
 
 /** Routine に頼む仕事（意味と手順の置き場は flow.json と docs/jobs/<仕事>.md）。前からある台帳の行は、implement として読む */
-export const JOBS = ["refine", "implement", "fix", "rereview", "reassess"] as const;
+export const JOBS = ["refine", "research", "implement", "fix", "rereview", "reassess"] as const;
 export type Job = (typeof JOBS)[number];
 
 /** flow.json の triage の kind。exclude は実装しない種類（type:*）で、付いた Issue には、合図があってもリファインメント・実装を起動しない */
@@ -18,8 +18,11 @@ export type ScopedKind = (typeof SCOPED_KINDS)[number];
  */
 export type RefineLane = "priority" | "scope";
 
-/** AI の番で台帳に持つ「次に起動する仕事」（レビューの起こし直し・見直しは直しの枠に数える） */
-export type Work = Exclude<Job, "rereview" | "reassess">;
+/** AI の番で台帳に持つ「次に起動する仕事」（レビューの起こし直し・見直しは直し、調査はリファインメントの枠に数える） */
+export type Work = Exclude<Job, "research" | "rereview" | "reassess">;
+
+/** 口・枠・起動の絞りで、リファインメントとして数える仕事 */
+export const countsAsRefine = (job: Job | null): boolean => job === "refine" || job === "research";
 
 /** next:* は人の指示（整えの回の終わりにだけオーケストレーターが 1 度書く）、state:* は自動の表示（人待ちは人も付け外しする） */
 export type StatusLabel =
@@ -40,6 +43,8 @@ export type WrittenLabel = StatusLabel | AssessLabel;
 export type Phase =
   | "refine-wait"
   | "refining"
+  | "research-wait"
+  | "researching"
   | "implement-wait"
   | "implementing"
   | "review-wait"
@@ -53,6 +58,8 @@ export type Phase =
 export const PHASES: readonly Phase[] = [
   "refine-wait",
   "refining",
+  "research-wait",
+  "researching",
   "implement-wait",
   "implementing",
   "review-wait",

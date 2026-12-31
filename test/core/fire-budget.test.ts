@@ -114,6 +114,16 @@ describe("仕事の重さの順に絞る", () => {
     assert.equal(hasRoom(6, { job: "refine", lane: "priority" }, SMALL), false);
     assert.equal(hasRoom(6, scope, SMALL), true);
     assert.equal(hasRoom(8, scope, SMALL), false);
+    // 調査は、リファインメントと同じ線で、列も同じに分ける
+    for (const lane of ["priority", "scope"] as const) {
+      for (const calls of [5, 6, 8]) {
+        const rooms = (["research", "refine"] as const).map((job) =>
+          hasRoom(calls, { job, lane }, SMALL),
+        );
+        assert.equal(rooms[0], rooms[1], `${lane}:${calls}`);
+      }
+    }
+    assert.equal(hasRoom(6, { job: "research" }, SMALL), false);
     // 残り 2: 実装も待つ・直しは呼べる
     assert.equal(hasRoom(8, { job: "implement" }, SMALL), false);
     assert.equal(hasRoom(8, { job: "fix" }, SMALL), true);

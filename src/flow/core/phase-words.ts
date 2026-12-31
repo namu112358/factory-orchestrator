@@ -4,6 +4,8 @@ import type { Phase } from "./types.ts";
 export const PHASE_NAME: Readonly<Record<Phase, string>> = {
   "refine-wait": "リファインメントの待ち",
   refining: "リファインメント中",
+  "research-wait": "調査の待ち",
+  researching: "調査中",
   "implement-wait": "実装の待ち",
   implementing: "実装中",
   "review-wait": "レビュー待ち",
