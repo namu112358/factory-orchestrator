@@ -280,7 +280,7 @@ git diff v<入っている版> v<最新の版> -- .claude/hooks/factory-pull
 このリポジトリでは、同じフックが `.claude/settings.json` からも動きます。プロジェクトのスレッドでも、上の `prereview-bridge` が代わりに動かすので、このプラグインは要りません。要るのは、フックを `settings.json` に持たないほかのリポジトリです。両方が動いても、断るのも書くのも、先の 1 つだけです。
 
 1. 版のタグを checkout し、`(cd .claude/hooks/local-ci && zip -r /tmp/local-ci.zip .)` で zip を作ります。
-2. 上の節の 2 と同じ画面で上げます。環境には `FACTORY_WORKER_URL` と、Worker のホストの許可が要ります。鍵は要りません。
+2. 上の節の 2 と同じ画面で上げます。環境には `FACTORY_WORKER_URL` と、Worker のホストの許可が要ります。Worker の鍵は要りません。コメントを書くには、PR にコメントできる資格の入った `gh`（`/usr/local/bin`・`/usr/bin`・`/opt/homebrew/bin` のどれか）も要ります。push したかは `origin` の追跡ブランチで見るので、1 本のブランチだけを追う clone（`--single-branch`・`--depth 1` の既定）では、コメントが付きません。
 3. 対象のリポジトリの一番上に `local-ci.json` を置きます（形は、このリポジトリのものに合わせる）。
 4. `observe` を選んだリポジトリの新しいスレッドで、commit した後に `git push` を流し、「手元の検査の記録が無い」と断られるのと、出てきたコマンドを流した後に送れるのを確かめます。`--dry-run` は何も送らないので、断られません。PR を作ってターンが終わると、「手元の検査の記録」のコメントが 1 つ付きます。
 
