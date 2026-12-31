@@ -2,10 +2,9 @@ import { cn } from "cn";
 import { ChevronRightIcon } from "lucide-react";
 import { type KeyboardEvent, memo, useCallback, useMemo, useState } from "react";
 
-import type { Span } from "../lib/trace-api.ts";
 import type { Range } from "../lib/trace-axis.ts";
-import { formatDuration, rangeOf } from "../lib/trace-summary.ts";
-import { type Node, type Row, rowsOf, treeOf } from "../lib/trace-tree.ts";
+import { formatDuration } from "../lib/trace-summary.ts";
+import { type Node, type Row, rowsOf } from "../lib/trace-tree.ts";
 import { formatShortTime } from "../lib/words.ts";
 import { AxisLines, AxisWords, TraceBar } from "./trace-bar.tsx";
 
@@ -15,7 +14,8 @@ const INDENTS = ["pl-0", "pl-3", "pl-6", "pl-9", "pl-12", "pl-15"] as const;
 /** 広い画面では、左に木、右に棒。狭い画面では、名前と時間の下に棒を置く */
 const COLUMNS =
   "grid grid-cols-[minmax(0,1fr)_auto] @2xl/main:grid-cols-[minmax(0,5fr)_7rem_minmax(0,6fr)]";
-const BAR_CELL = "col-span-2 px-2 font-normal @2xl/main:col-span-1";
+/** 拡大で棒が消えても行の高さを変えないよう、棒の高さを空けておく */
+const BAR_CELL = "col-span-2 min-h-3.5 px-2 font-normal @2xl/main:col-span-1";
 
 function timeWords({ kind, start, end }: Node): string {
   if (start === null) return end === null ? "時刻の記録なし" : "始まりの記録なし";
@@ -50,12 +50,12 @@ function moveFor(event: KeyboardEvent, rows: readonly Row[], index: number): Ret
   return MOVES.get(event.key)?.({ rows, index, row }) ?? null;
 }
 
+type TreeProps = Readonly<{ tree: readonly Node[]; range: Range }>;
+
 /** スパンの木。Tab で止まるのは 1 行だけで、中は矢印のキーで移る */
-export function TraceTree({ spans }: Readonly<{ spans: readonly Span[] }>) {
+export function TraceTree({ tree, range }: TreeProps) {
   const [toggled, setToggled] = useState<ReadonlySet<string>>(new Set());
   const [focused, setFocused] = useState<string | null>(null);
-  const tree = useMemo(() => treeOf(spans), [spans]);
-  const range = useMemo(() => rangeOf(spans), [spans]);
   const rows = useMemo(() => rowsOf(tree, toggled), [tree, toggled]);
   const toggle = useCallback((id: string) => {
     setToggled((before) => {

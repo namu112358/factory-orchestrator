@@ -1,25 +1,30 @@
-import { formatDuration, type rangeOf } from "./trace-summary.ts";
+import { formatDuration } from "./trace-summary.ts";
 import type { Node } from "./trace-tree.ts";
 
-/** 時刻の記録が 1 つも無ければ null */
-export type Range = ReturnType<typeof rangeOf>;
-/** 位置と幅は、軸の全体を 100 とした割合。width の null は、長さが分からない印 */
+export type Period = { from: number; to: number };
+/** 表示する区間。origin は、拡大しても変わらない、はじめの記録の時刻。時刻の記録が 1 つも無ければ null */
+export type Range = (Period & { origin: number }) | null;
+/** 位置と幅は、表示する区間を 100 とした割合。width の null は、長さが分からない印 */
 export type Mark = { x: number; width: number | null; words: string };
 
-/** 短いスパンも見えるようにする幅。軸の右端で始まっても、棒が外に出ない */
+/** 短いスパンも見えるようにする幅 */
 const MIN_WIDTH = 0.8;
 
+/** 区間の外のものは null。またぐものは、区間の端で切る */
 export function markOf({ start, end }: Pick<Node, "start" | "end">, range: Range): Mark | null {
   const at = start ?? end;
   if (range === null || at === null) return null;
+  if (at > range.to || (end ?? at) < range.from) return null;
   // 記録が 1 つの時刻だけなら、割る長さが無い
   const share = 100 / Math.max(range.to - range.from, 1);
   const x = (at - range.from) * share;
-  const since = `始まりから ${formatDuration(at - range.from)}`;
-  if (start === null) return { x, width: null, words: `${since}の所で終わり` };
-  if (end === null) return { x, width: null, words: `${since}の所で始まり` };
-  const width = Math.max((end - start) * share, MIN_WIDTH);
-  return { x: Math.min(x, 100 - width), width, words: `${since}の所の棒` };
+  const since = `始まりから ${formatDuration(at - range.origin)}`;
+  if (start === null || end === null) {
+    return { x, width: null, words: `${since}の所で${start === null ? "終わり" : "始まり"}` };
+  }
+  const left = Math.max(x, 0);
+  const width = Math.max(Math.min((end - range.from) * share, 100) - left, MIN_WIDTH);
+  return { x: Math.min(left, 100 - width), width, words: `${since}の所の棒` };
 }
 
 const MINUTE = 60_000;
@@ -66,4 +71,22 @@ export function ticksOf(range: Range): { x: number; words: string }[] {
     const at = midnight + (first + i) * step * MINUTE;
     return { x: ((at - range.from) * 100) / Math.max(length, 1), words: tickWords(new Date(at)) };
   });
+}
+
+/** 目盛りが 1 分より細かくならないので、これより狭い区間は見せない */
+const MIN_LENGTH = MINUTE;
+
+/** 狭すぎれば広げ、全体の外に出る分は中へずらす。全体と同じか広くなれば null */
+export function fitTo(whole: Period, { from, to }: Period): Period | null {
+  const length = Math.round(Math.max(to - from, MIN_LENGTH));
+  if (length >= whole.to - whole.from) return null;
+  const start = Math.round((from + to - length) / 2);
+  const fitted = Math.min(Math.max(start, whole.from), whole.to - length);
+  return { from: fitted, to: fitted + length };
+}
+
+/** 全体の中の 2 つの位置（0 から 1。順は問わない）の間 */
+export function periodOf(whole: Period, a: number, b: number): Period {
+  const at = (share: number) => whole.from + share * (whole.to - whole.from);
+  return { from: at(Math.min(a, b)), to: at(Math.max(a, b)) };
 }

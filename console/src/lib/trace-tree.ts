@@ -138,6 +138,10 @@ export function treeOf(spans: readonly Span[]): Node[] {
   return (under.get(null) ?? []).map((span) => nodeOf(span, "plain"));
 }
 
+/** まとめた行を除いた、全部のスパン（木の順） */
+export const spanNodesOf = (nodes: readonly Node[]): Node[] =>
+  nodes.flatMap((node) => [...(node.folded ? [] : [node]), ...spanNodesOf(node.children)]);
+
 /** 見えている行。toggled は、はじめの開け閉めから変えた行 */
 export function rowsOf(nodes: readonly Node[], toggled: ReadonlySet<string>): Row[] {
   const visit = (list: readonly Node[], depth: number, parent: string | null): Row[] =>

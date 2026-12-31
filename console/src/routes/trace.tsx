@@ -6,7 +6,7 @@ import { AccountOnly } from "@/components/account-only";
 import { QueryErrorNote } from "@/components/error-note";
 import { PullLink } from "@/components/issue-link";
 import { RepositoryOnly } from "@/components/repository-only";
-import { TraceTree } from "@/components/trace-tree";
+import { TraceChart } from "@/components/trace-chart";
 import { Card, CardContent } from "@/components/ui/card";
 
 import { type Trace, traceQuery } from "../lib/trace-api.ts";
@@ -33,7 +33,12 @@ function Screen({ account }: Readonly<{ account: string }>) {
   // 見られないリポジトリの名指しは API が断る。選べる先頭のリポジトリに替えると、同じ番号の別の PR を見せる
   return (
     <RepositoryOnly>
-      {(shown) => <PullTrace account={account} repository={asked ?? shown} pr={pr} />}
+      {(shown) => {
+        const repository = asked ?? shown;
+        // 別の PR に移ったら、開け閉めと拡大を引き継がない
+        const key = `${repository}#${pr}`;
+        return <PullTrace key={key} account={account} repository={repository} pr={pr} />;
+      }}
     </RepositoryOnly>
   );
 }
@@ -51,7 +56,7 @@ function PullTrace({ account, repository, pr }: Props) {
       <QueryErrorNote error={error} />
       <Card>
         <Summary trace={data} />
-        {data.spans.length > 0 && <TraceTree spans={data.spans} />}
+        {data.spans.length > 0 && <TraceChart spans={data.spans} />}
       </Card>
     </>
   );
