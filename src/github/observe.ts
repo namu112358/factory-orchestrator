@@ -193,62 +193,49 @@ async function readBranchPulls(
   return pulls;
 }
 
-/** 頭の commit のチェックを、全部のページ読む（落ちたチェックが後ろのページにあっても見落とさないため） */
-async function readCheckRuns(
-  sha: string,
-  { client, repo }: Reader,
-): Promise<{ check_runs: unknown[] }> {
-  const runs: unknown[] = [];
+type RowsPage = { rows: unknown; link: string | undefined };
+
+/** 一覧を、全部のページ読む（落ちたチェックが後ろのページにあっても見落とさないため） */
+async function readAllRows(
+  kind: (typeof READ_KINDS)[number],
+  readPage: (query: { per_page: number; page?: number }) => Promise<RowsPage>,
+): Promise<unknown[]> {
+  const all: unknown[] = [];
   for (let page = 1; ; page++) {
-    const answer = await client.request("GET /repos/{owner}/{repo}/commits/{ref}/check-runs", {
-      ...repo,
-      ref: sha,
-      per_page: 100,
-      ...(page > 1 ? { page } : {}),
-    });
-    const rows: unknown = answer.data.check_runs;
+    const { rows, link } = await readPage({ per_page: 100, ...(page > 1 ? { page } : {}) });
     // 空と読むと、後ろのページの落ちたチェックを見落とす
     if (!Array.isArray(rows)) {
-      throw new ReadError("GitHub の API の答えを読めません（check-runs）", "failed");
+      throw new ReadError(`GitHub の API の答えを読めません（${kind}）`, "failed");
     }
-    runs.push(...rows);
-    if (!hasNextPage(answer.headers.link)) return { check_runs: runs };
+    all.push(...rows);
+    if (!hasNextPage(link)) return all;
   }
 }
+
+/** 頭の commit のチェック */
+const readCheckRuns = (sha: string, { client, repo }: Reader): Promise<unknown[]> =>
+  readAllRows("check-runs", async (query) => {
+    const route = "GET /repos/{owner}/{repo}/commits/{ref}/check-runs";
+    const { data, headers } = await client.request(route, { ...repo, ref: sha, ...query });
+    return { rows: data.check_runs, link: headers.link };
+  });
 
 const STATUSES_DENIED =
   "commit status を読む権限が無いので、Ready の条件に入れていません（App の Commit statuses の Read-only が要る）";
 
-/** commit status の 1 ページ。読む権限が無ければ null */
-function readStatusPage(sha: string, page: number, { client, repo }: Reader) {
-  return client
-    .request("GET /repos/{owner}/{repo}/commits/{ref}/statuses", {
-      ...repo,
-      ref: sha,
-      per_page: 100,
-      ...(page > 1 ? { page } : {}),
-    })
-    .catch((error: unknown) => {
-      if (error instanceof ReadError && error.denied) return null;
-      throw error;
-    });
-}
-
 /**
- * 頭の commit の commit status を、全部のページ読む。まとめの答え（`/status`）には付けた人が無いので、履歴の一覧を読む。
- * 読む権限が無ければ null
+ * 頭の commit の commit status。まとめの答え（`/status`）には付けた人が無いので、履歴の一覧を読む。読む権限が無ければ null
  */
-async function readStatuses(sha: string, reader: Reader): Promise<unknown[] | null> {
-  const statuses: unknown[] = [];
-  for (let page = 1; ; page++) {
-    const answer = await readStatusPage(sha, page, reader);
-    if (answer === null) return null;
-    const rows: unknown = answer.data;
-    if (!Array.isArray(rows)) {
-      throw new ReadError("GitHub の API の答えを読めません（statuses）", "failed");
-    }
-    statuses.push(...rows);
-    if (!hasNextPage(answer.headers.link)) return statuses;
+async function readStatuses(sha: string, { client, repo }: Reader): Promise<unknown[] | null> {
+  try {
+    return await readAllRows("statuses", async (query) => {
+      const route = "GET /repos/{owner}/{repo}/commits/{ref}/statuses";
+      const { data, headers } = await client.request(route, { ...repo, ref: sha, ...query });
+      return { rows: data, link: headers.link };
+    });
+  } catch (error) {
+    if (error instanceof ReadError && error.denied) return null;
+    throw error;
   }
 }
 
@@ -257,7 +244,7 @@ async function readAllChecks(
   row: PullRow,
   reader: Reader,
 ): Promise<{ checks: unknown; detail: string | null }> {
-  const runs = await readCheckRuns(row.headSha, reader);
+  const runs = { check_runs: await readCheckRuns(row.headSha, reader) };
   if (!row.draft) return { checks: runs, detail: null };
   const statuses = await readStatuses(row.headSha, reader);
   if (statuses === null) return { checks: runs, detail: STATUSES_DENIED };
