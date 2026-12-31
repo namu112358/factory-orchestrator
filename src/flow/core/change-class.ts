@@ -201,6 +201,18 @@ export const approvalOutput = ({ reason, policy }: ApprovalAnswer) => {
   };
 };
 
+/** 区分の待ちを、どの方針で外したか */
+export type PassedPolicy = { id: string } | "なし" | "不明";
+
+/** 書いた後のチェックから読む。今の approvalOutput が作らない要約は、方針で通したかを言えないので「不明」 */
+export const passedPolicy = (conclusion: unknown, summary: unknown): PassedPolicy => {
+  if (conclusion === "neutral") return "なし";
+  if (conclusion !== "success" || typeof summary !== "string") return "不明";
+  const id = /[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}/u.exec(summary)?.[0];
+  if (approvalOutput({ reason: undefined, policy: id }).summary !== summary) return "不明";
+  return id === undefined ? "なし" : { id };
+};
+
 /** ファイルごとの上限。1 件に 1 ファイルと 1 つの数でなければ投げる（ほかの形は test/scripts/complexity-ratchet.test.ts が断る） */
 const maxima = (text: string): Map<string, number> => {
   const { overrides } = JSON.parse(text) as {
