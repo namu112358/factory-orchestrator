@@ -28,6 +28,9 @@ const extra = (name: string, conclusion: string | null, slug = "extra-app", minu
 });
 type Extra = ReturnType<typeof extra>;
 
+/** 衝突した PR で、Socket が見ずに終えた形 */
+const SOCKET_SKIPPED = extra("Socket Security: Pull Request Alerts", "neutral", "socket-security");
+
 /** 設定の名前とレビュー役は通り、ほかに more が付いている */
 function green(f: Factory, sha: string, more: Extra[]): void {
   checks(f, sha, "success");
@@ -111,6 +114,31 @@ describe("Issue のブランチの draft の PR", () => {
     await poke(f, 8406);
     await f.settle();
     expect(fires(f, 8406)).toHaveLength(2);
+  });
+
+  it("CI が始まらない衝突した PR で、Socket の門が neutral で終わっていても、直しに回す", async () => {
+    const f = await Factory.create("live");
+    await implemented(f, 8408);
+    const pull = pullOf(f, 8408)!;
+    pull.mergeable = false;
+    pull.mergeableState = "dirty";
+    f.github.checks.set(pull.sha, [
+      SOCKET_SKIPPED,
+      extra("pullfrog-approval", "success", "pullfrog"),
+    ]);
+    await poke(f, 8408);
+    await f.settle();
+    expect(fires(f, 8408)).toHaveLength(2);
+    expect(await f.claim(8408, 2, "session-fix")).toMatchObject({ job: "fix" });
+  });
+
+  it("Socket の門が neutral なら、衝突していなくても Ready にせず、直しも頼まない", async () => {
+    const f = await Factory.create("live");
+    await implemented(f, 8409);
+    await see(f, 8409, [SOCKET_SKIPPED]);
+    expect(await f.planOf(8409)).toMatchObject({ phase: "review-wait" });
+    expect(pullOf(f, 8409)?.draft).toBe(true);
+    expect(fires(f, 8409)).toHaveLength(1);
   });
 
   it("直しの回に、直さないチェックの一覧を渡す", async () => {
