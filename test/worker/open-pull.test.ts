@@ -699,6 +699,7 @@ describe("/done の pull_request の evidence", () => {
 describe("/done の pull_request の explainer", () => {
   const evidence = "<p>前と後</p>";
   const explainer = "<p>図解</p>";
+  const bothPlaced = { evidence: "placed", explainer: "placed" };
   type Html = { evidence?: string; explainer?: string };
 
   async function doneWith(issue: number, html: Html, opts: Parameters<typeof fakeGithub>[0] = {}) {
@@ -725,11 +726,7 @@ describe("/done の pull_request の explainer", () => {
 
   it("渡した分だけを、解説の名前（URL では符号化する）と evidence の名前で置く", async () => {
     const both = await doneWith(4741, { evidence, explainer });
-    expect(both.answer).toMatchObject({
-      pull_request: 77,
-      evidence: "placed",
-      explainer: "placed",
-    });
+    expect(both.answer).toMatchObject({ pull_request: 77, ...bothPlaced });
     expect(placedAt(both.fake)).toEqual([
       ["/artifacts/evidence", html(evidence)],
       [EXPLAINER_PATH, html(explainer)],
@@ -781,10 +778,7 @@ describe("/done の pull_request の explainer", () => {
     });
     expect(refused).toMatchObject({ status: 400, answer: { reason: "explainer-too-long" } });
     expect(fake.asked).toEqual([]);
-    expect((await send({ evidence, explainer })).answer).toMatchObject({
-      evidence: "placed",
-      explainer: "placed",
-    });
+    expect((await send({ evidence, explainer })).answer).toMatchObject(bothPlaced);
   });
 
   it("POST /pull では受けない（セッションが自分で置く）", async () => {

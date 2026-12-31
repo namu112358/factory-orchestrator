@@ -100,10 +100,9 @@ export async function openPull(
   const open = reuse ? await findOpen({ ...target, head: input.head }) : null;
   const number = open ?? (await create(target, input, base));
   if (typeof number === "string") return { ok: false, reason: number };
-  const assignment =
-    assignee === null ? {} : { assignment: await assign(target, number, assignee) };
-  const placed = await placeArtifacts(target, number, input, deps.sleep);
-  return { ok: true, number, ...assignment, placed };
+  const opened: Omit<OpenedPull, "placed"> =
+    assignee === null ? { ok: true, number } : await withAssignee(target, number, assignee);
+  return { ...opened, placed: await placeArtifacts(target, number, input, deps.sleep) };
 }
 
 /** 渡されたものを 1 つずつ置く（GitHub は書き込みを並べて送らないよう求めている）。片方を置けなくても、もう片方は置く */
@@ -143,12 +142,7 @@ async function placeArtifact(
     if (put.status === 200 || put.status === 201) return "placed";
     const wait = artifactWaitMs(put.status, tried);
     if (wait === null) {
-      console.error("PR の Artifacts に置けませんでした", {
-        artifact: key,
-        pr: number,
-        status: put.status,
-        tried,
-      });
+      console.error("PR に置けませんでした", { key, pr: number, status: put.status, tried });
       return "failed";
     }
     await sleep(wait);
@@ -156,11 +150,11 @@ async function placeArtifact(
 }
 
 /** 担当者を足す（足すだけなので、何度しても同じ。人が付けた担当者は外さない）。Pull requests の書き込みで、PR にも足せる */
-async function assign(
+async function withAssignee(
   c: Target,
   number: number,
   assignee: string,
-): Promise<NonNullable<OpenedPull["assignment"]>> {
+): Promise<Omit<OpenedPull, "placed">> {
   const added = await answerOf(() =>
     c.client.request("POST /repos/{owner}/{repo}/issues/{issue_number}/assignees", {
       owner: c.owner,
@@ -169,7 +163,11 @@ async function assign(
       assignees: [assignee],
     }),
   );
-  return { status: added.status, assigned: assigned(added.json, assignee) };
+  return {
+    ok: true,
+    number,
+    assignment: { status: added.status, assigned: assigned(added.json, assignee) },
+  };
 }
 
 type Branch = Target & { head: string };
