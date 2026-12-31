@@ -302,9 +302,6 @@ const demoRun = (issue: number, job: string, firedAt: number, end: string | null
   end,
 ];
 
-const APPROVED_TEXT =
-  "### 変えてよいこと\n\n画面の文言\n\n### 含まないこと\n\n権限\n\n### 戻し方\n\nPR を戻す";
-
 /** 承認を待つ方針の案。「人の番」の Issue に 1 つ */
 const policyProposal: Row = [
   `INSERT INTO policy_proposals (repository, comment_id, issue, text, author, updated_at)
@@ -320,14 +317,13 @@ const policyApproval = (now: number): Row[] => [
   [
     `INSERT INTO policy_proposals (repository, comment_id, issue, text, author, updated_at)
      VALUES ('acme/app', 3, 25, ?, 'demo-partner', ?)`,
-    APPROVED_TEXT,
+    "### 変えてよいこと\n\n画面の文言\n\n### 含まないこと\n\n権限\n\n### 戻し方\n\nPR を戻す",
     AT,
   ],
   [
-    `INSERT INTO policy_approvals
-       (id, repository, issue, text, approved_by, approved_at, expires_at)
-     VALUES ('demo-approval', 'acme/app', 25, ?, 'demo-user', ?, ?)`,
-    APPROVED_TEXT,
+    `INSERT INTO policy_approvals (id, repository, issue, text, approved_by, approved_at, expires_at)
+     SELECT 'demo-approval', repository, issue, text, 'demo-user', ?, ?
+     FROM policy_proposals WHERE issue = 25`,
     now - DAY,
     now + 29 * DAY,
   ],

@@ -11,6 +11,7 @@ import { ApiError } from "../lib/api.ts";
 import {
   type Approval,
   approvePolicy,
+  findApproval,
   policiesQuery,
   type RepositoryPolicies,
   revokePolicy,
@@ -35,18 +36,27 @@ type Props = Readonly<{
   after: RefObject<HTMLElement | null>;
 }>;
 
-function useRewrite({ account, policies: { repository }, after }: Props) {
+const replaced = (error: unknown): never => {
+  throw error instanceof ApiError && error.status === 409 ? new Error(REPLACED) : error;
+};
+
+/** 承認と同じ要求なので、取り消された後に送ると承認し直してしまう。latest には、送る直前に読み直したものを渡す */
+async function writeComment(account: string, repository: string, latest?: Approval) {
+  if (latest?.active !== true) throw new Error(ENDED);
+  const { comment_id, issue, text } = latest;
+  if (comment_id !== null) return;
+  const sent = await approvePolicy(account, { repository, issue, text }).catch(replaced);
+  if (!sent.commented) throw new Error(STILL);
+}
+
+function useRewrite({ account, policies: { repository }, after }: Props, onMutate: () => void) {
   const queryClient = useQueryClient();
   const query = policiesQuery(account);
   return useMutation({
-    mutationFn: async ({ id, issue, text }: Approval) => {
-      // 書き直しは承認と同じ要求なので、ほかの人が取り消した後に送ると、承認し直してしまう。先に読み直す
-      const latest = await queryClient.fetchQuery({ ...query, staleTime: 0 });
-      const found = latest.repositories.flatMap((r) => r.approvals).find((a) => a.id === id);
-      if (found?.active !== true) throw new Error(ENDED);
-      if (found.comment_id !== null) return;
-      const { commented } = await approvePolicy(account, { repository, issue, text });
-      if (!commented) throw new Error(STILL);
+    onMutate,
+    mutationFn: async ({ id }: Approval) => {
+      const all = await queryClient.fetchQuery({ ...query, staleTime: 0 });
+      await writeComment(account, repository, findApproval(all, id));
     },
     onSettled: () => {
       after.current?.focus();
@@ -66,8 +76,7 @@ function useRevoke({ account, after }: Props) {
     onDone: () => setAsking(null),
   });
   const returnFocus = () => {
-    const all = queryClient.getQueryData(queryKey)?.repositories ?? [];
-    const listed = all.some((r) => r.approvals.some((a) => a.id === asking?.id));
+    const listed = findApproval(queryClient.getQueryData(queryKey), asking?.id) !== undefined;
     // 要素を渡すと、その中の初めのリンク（これから消える行）に移り、行と一緒にフォーカスが無くなる
     if (!listed) after.current?.focus();
     return listed;
@@ -77,25 +86,20 @@ function useRevoke({ account, after }: Props) {
 
 type Tried = Readonly<{ error: Error | null; variables: Approval | undefined }>;
 
-/** 知らせには「承認は有効」と書いてあるので、承認が一覧から消えた後は、消えたことの知らせだけを残す */
-function wordsOf({ error, variables }: Tried, listed: readonly Approval[]): string | null {
-  if (error === null) return null;
-  if (error.message !== ENDED && listed.every((a) => a.id !== variables?.id)) return null;
-  return error instanceof ApiError && error.status === 409 ? REPLACED : error.message;
-}
+const noteOf = ({ error, variables }: Tried): Error | null =>
+  error && new Error(`#${variables?.issue}: ${error.message}`);
 
-const noteOf = (words: string | null | undefined, on: Approval | undefined): Error | null =>
-  words == null ? null : new Error(`#${on?.issue}: ${words}`);
+/** 知らせには「承認は有効」と書いてあるので、承認が一覧から消えた後は、消えたことの知らせだけを残す */
+const isStale = ({ error, variables }: Tried, listed: readonly Approval[]): boolean =>
+  error?.message !== ENDED && listed.every((a) => a.id !== variables?.id);
 
 export function ApprovedPolicies(props: Props) {
   const { policies, titleOf } = props;
   const { repository, admin, proposals } = policies;
   const { asking, setAsking, revoke, returnFocus } = useRevoke(props);
-  const rewrite = useRewrite(props);
+  const rewrite = useRewrite(props, revoke.reset);
   const approvals = policies.approvals.filter((a) => a.active);
-  const error =
-    noteOf(revoke.error?.message, revoke.variables) ??
-    noteOf(wordsOf(rewrite, approvals), rewrite.variables);
+  const error = noteOf(revoke) ?? (isStale(rewrite, approvals) ? null : noteOf(rewrite));
   if (approvals.length === 0 && error === null) return null;
   return (
     <section className="grid gap-1 border-t px-(--card-spacing) py-4" aria-label="承認した方針">
@@ -119,10 +123,7 @@ export function ApprovedPolicies(props: Props) {
                 // 新しい案が待っている間は、前の文では承認し直せず、書き直しも断られる
                 rewritable={proposals.every((p) => p.issue !== approval.issue)}
                 disabled={revoke.isPending || rewrite.isPending}
-                onRewrite={() => {
-                  revoke.reset();
-                  rewrite.mutate(approval);
-                }}
+                onRewrite={() => rewrite.mutate(approval)}
                 onRevoke={() => setAsking(approval)}
               />
             )}

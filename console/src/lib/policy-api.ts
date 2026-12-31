@@ -62,6 +62,9 @@ export const approvePolicy = async (
 export const revokePolicy = (account: string, id: string): Promise<unknown> =>
   request(accountPath(account, "policies"), { method: "DELETE", body: { id } });
 
+export const findApproval = (all: Policies | undefined, id: string | undefined) =>
+  all?.repositories.flatMap((r) => r.approvals).find((a) => a.id === id);
+
 export const withoutApproval = (all: Policies, { id }: Pick<Approval, "id">): Policies => ({
   repositories: all.repositories.map((r) => ({
     ...r,
