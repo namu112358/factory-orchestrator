@@ -3,14 +3,16 @@
 // 記録は、CI の答えと後で比べるためのもので、改ざんできない証明ではない。検査の出力は、秘密の値が混ざりうるので残さない。
 
 import { spawn, spawnSync } from "node:child_process";
-import { appendFileSync, mkdirSync, realpathSync } from "node:fs";
-import { availableParallelism } from "node:os";
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { availableParallelism, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 import { FILE, InputError, readDeclaration } from "./declaration.mjs";
 
 /** 検査のコマンドに、土台の SHA を渡す環境変数 */
 const BASE_ENV = "LOCAL_CI_BASE";
+/** 検査のコマンドが、流した範囲を書くファイルを渡す環境変数。書かなくてもよい */
+const SCOPE_ENV = "LOCAL_CI_SCOPE_FILE";
 
 /** 終了コード */
 const OK = 0;
@@ -21,8 +23,10 @@ const BAD_INPUT = 2;
  * void の理由。道具の版が違う・作業ツリーが汚い・流す間に HEAD が動いた・土台が分からない
  * @typedef {"tool" | "dirty" | "head-moved" | "no-base"} Reason
  * @typedef {{ name: string, version: string | null, expected: string | null, ok: boolean }} ToolState version は、読めなければ null
+ * tests は、流したテストの数（数え方は検査が決める）
+ * @typedef {{ scope: "all" | "changed", tests: number }} Scope
  * void は、合格とも不合格とも数えない。exit は、シグナルで止まれば null
- * @typedef {{ id: string, verdict: "pass" | "fail" | "void", reasons: Reason[], exit: number | null, ms: number, tools: ToolState[], jobs: string[] }} CheckResult
+ * @typedef {{ id: string, verdict: "pass" | "fail" | "void", reasons: Reason[], exit: number | null, ms: number, tools: ToolState[], jobs: string[] } & Partial<Scope>} CheckResult
  * complete は、宣言した検査を全部流したか
  * @typedef {{ at: string, head: string, base: string | null, complete: boolean, ms: number, checks: CheckResult[] }} Run
  * @typedef {import("./declaration.mjs").Check} Check
@@ -185,6 +189,38 @@ function slots(limit) {
 }
 
 /**
+ * コマンドが書いた範囲。書いていないか、形が違えば、何も残さない
+ * @param {string} file
+ * @returns {Scope | {}}
+ */
+function readScope(file) {
+  try {
+    const { scope, tests } = JSON.parse(readFileSync(file, "utf8"));
+    const known = scope === "all" || scope === "changed";
+    return known && Number.isSafeInteger(tests) && tests >= 0 ? { scope, tests } : {};
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * 検査を 1 つ流し、流した範囲も読む
+ * @param {string} command
+ * @param {string} root
+ * @param {NodeJS.ProcessEnv} env
+ */
+async function runCheck(command, root, env) {
+  const dir = mkdtempSync(join(tmpdir(), "local-ci-"));
+  const file = join(dir, "scope.json");
+  try {
+    const result = await shell(command, root, { ...env, [SCOPE_ENV]: file });
+    return { ...result, scope: readScope(file) };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+/**
  * @param {Check[]} checks
  * @param {string} root
  * @param {NodeJS.ProcessEnv} env
@@ -192,19 +228,19 @@ function slots(limit) {
 function runChecks(checks, root, env) {
   // CPU が 1 つでも、長い検査の後ろに短い検査を並ばせない
   const slot = slots(Math.max(2, availableParallelism()));
-  /** @type {Map<string, ReturnType<typeof shell>>} */
+  /** @type {Map<string, ReturnType<typeof runCheck>>} */
   const running = new Map();
   for (const { id, command, after } of checks) {
     // 一部だけを流すときは、流さない検査を待たない
     const earlier = Promise.all(after.flatMap((name) => running.get(name) ?? []));
     running.set(
       id,
-      earlier.then(() => slot(() => shell(command, root, env))),
+      earlier.then(() => slot(() => runCheck(command, root, env))),
     );
   }
   return Promise.all(
     checks.map(async (check) => {
-      const result = await /** @type {ReturnType<typeof shell>} */ (running.get(check.id));
+      const result = await /** @type {ReturnType<typeof runCheck>} */ (running.get(check.id));
       if (result.exit !== 0) process.stdout.write(`\n--- ${check.id} の出力\n${result.output}\n`);
       return { check, ...result };
     }),
@@ -269,11 +305,11 @@ async function runAll(root, declaration, checks) {
     base,
     complete: checks.length === declaration.checks.length,
     ms: Math.round(performance.now() - from),
-    checks: results.map(({ check: { id, tools, jobs }, exit, ms }) => {
+    checks: results.map(({ check: { id, tools, jobs }, exit, ms, scope }) => {
       const used = tools.map((name) => /** @type {ToolState} */ (states.get(name)));
       /** @type {Reason[]} */
       const reasons = used.every(({ ok }) => ok) ? shared : ["tool", ...shared];
-      return { id, verdict: verdictOf(exit, reasons), reasons, exit, ms, tools: used, jobs };
+      return { id, verdict: verdictOf(exit, reasons), reasons, exit, ms, tools: used, jobs, ...scope };
     }),
   };
 }
@@ -308,10 +344,11 @@ function toolText({ name, version, expected }) {
 }
 
 /** @param {CheckResult} result */
-function line({ id, verdict, reasons, exit, ms, tools }) {
+function line({ id, verdict, reasons, exit, ms, tools, scope, tests }) {
   const wrong = tools.filter(({ ok }) => !ok).map(toolText);
   const why = [...reasons.map((reason) => REASON_TEXT[reason]), ...wrong].join("・");
-  const end = `終了コード ${exit ?? "なし"}・${(ms / 1000).toFixed(1)} 秒`;
+  const range = scope === undefined ? "" : `・${scope === "all" ? "全部" : "変更した範囲"}の ${tests} 件`;
+  const end = `終了コード ${exit ?? "なし"}・${(ms / 1000).toFixed(1)} 秒${range}`;
   return `${verdict.padEnd(4)}  ${id}（${end}） ${why}`.trimEnd();
 }
 
