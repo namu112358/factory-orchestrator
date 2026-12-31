@@ -237,16 +237,32 @@ export function fireHoldUntil(
   return until;
 }
 
-/** 登録の順に並ぶ。remaining: 口の残りとアカウントの残りの小さいほう・fallback: 仕事を指定した口の後に試す口 */
+/**
+ * 登録の順に並ぶ。remaining: 口の残りとアカウントの残りの小さいほう・fallback: 仕事を指定した口の後に試す口・
+ * used: アカウントを最後に使った順の番号（使っていなければ 0）・retrying: この依頼で失敗し、まだ使い切っていない口
+ */
 type PortRoom = {
   port: string;
   remaining: number;
   room: boolean;
   limited: boolean;
   fallback: boolean;
+  used: number;
+  retrying: boolean;
 };
 
 const byRemaining = (a: PortRoom, b: PortRoom): number => b.remaining - a.remaining;
+
+/**
+ * retrying を先頭に置かないと、失敗した直後に別のアカウントが先になり、fireRetryDelay が待ち 0 秒を返して、間を空けずに
+ * 行き来する。retrying どうしは登録の順のままにする（used で並べると、同じ行き来が起きる）
+ */
+const byTurn = (a: PortRoom, b: PortRoom): number => {
+  if (a.retrying || b.retrying) return Number(b.retrying) - Number(a.retrying);
+  return (
+    Number(b.room) - Number(a.room) || Number(a.fallback) - Number(b.fallback) || a.used - b.used
+  );
+};
 
 /**
  * 環境変数 FIRE_PORT_ORDER。起動の受け手は、並べた順に、使い切っていない・429 で待っていない最初の口を呼ぶ
@@ -263,6 +279,7 @@ export const FIRE_PORT_ORDERS = {
     ...ports.filter((p) => !p.limited && !(p.room && !p.fallback)).toSorted(byRemaining),
     ...ports.filter((p) => p.limited),
   ],
+  rotate: (ports: readonly PortRoom[]): PortRoom[] => ports.toSorted(byTurn),
 } as const satisfies Record<string, (ports: readonly PortRoom[]) => PortRoom[]>;
 
 export type FirePortOrder = keyof typeof FIRE_PORT_ORDERS;
@@ -283,6 +300,17 @@ export function parseFirePortOrder(raw: string | undefined): {
   };
 }
 
+/** 口の名前 → 最後に使った順の番号（大きいほど新しい。使っていない口は入れない） */
+export type PortUsed = ReadonlyMap<string, number>;
+
+/** 同じアカウントの口は、どれを使っても、そのアカウントを使ったと数える */
+const lastUsedOf = (port: string, used: PortUsed, accounts: PortAccounts): number => {
+  const account = accounts.get(port);
+  if (account === undefined) return used.get(port) ?? 0;
+  return Math.max(0, ...[...used].filter(([p]) => accounts.get(p) === account).map(([, n]) => n));
+};
+
+/** used・retrying は rotate だけが見る */
 export function orderByRoom(
   candidates: readonly string[],
   work: FireWork,
@@ -293,7 +321,9 @@ export function orderByRoom(
     limited = new Map(),
     accounts = new Map(),
     order = DEFAULT_FIRE_PORT_ORDER,
-  }: PortUse & { order?: FirePortOrder },
+    used = new Map(),
+    retrying = new Set(),
+  }: PortUse & { order?: FirePortOrder; used?: PortUsed; retrying?: ReadonlySet<string> },
 ): string[] {
   const rooms = candidates.map((port): PortRoom => {
     const count = countOf(port, calls, accounts, budget, now);
@@ -303,6 +333,8 @@ export function orderByRoom(
       room: roomOf(count, work, budget),
       limited: (limited.get(port) ?? 0) > now,
       fallback: isFallbackPort(port, candidates),
+      used: lastUsedOf(port, used, accounts),
+      retrying: retrying.has(port),
     };
   });
   return FIRE_PORT_ORDERS[order](rooms).map((p) => p.port);

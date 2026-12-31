@@ -440,7 +440,7 @@ CodeQL の既定の設定は、PR を開いた push で解析が始まらない�
 | `plan_reads`       | 時間帯ごとに読んだ回数                                                                                                                                        |
 | `plan_rate_limits` | 読みのトークンの枠の残りの控え（上限・残り・枠が戻る時刻。トークンの出所ごとに 1 行）                                                                         |
 
-取った記録の合言葉・セッションの ID（`claims`）・起動の依頼（`fires`）・PR の版（`pulls`・`pull_revisions`）・回の持ち主（`issue_owners`）・人待ちの入り（`human_entries`）・起動の口を呼んだ時刻（`fire_calls`。口ごとの回数を数えて、残りが少なければリファインメントと実装を待たせる。Issue #238。[routines.md](routines.md) の「起動の回数を数えて絞る」）も、オーケストレーターの表に持ちます。
+取った記録の合言葉・セッションの ID（`claims`）・起動の依頼（`fires`）・PR の版（`pulls`・`pull_revisions`）・回の持ち主（`issue_owners`）・人待ちの入り（`human_entries`）・起動の口を呼んだ時刻（`fire_calls`。口ごとの回数を数えて、残りが少なければリファインメントと実装を待たせる。Issue #238。[routines.md](routines.md) の「起動の回数を数えて絞る」）・起動の口を最後に使った順（`fire_port_used`。Issue #1928）も、オーケストレーターの表に持ちます。
 
 ## 記録（D1）
 

@@ -485,12 +485,108 @@ describe("口の選び方（Issue #306）", () => {
     assert.deepEqual(parseFirePortOrder(undefined), { order: "first", problems: [] });
     assert.deepEqual(parseFirePortOrder(" "), { order: "first", problems: [] });
     assert.deepEqual(parseFirePortOrder("most-room"), { order: "most-room", problems: [] });
+    assert.deepEqual(parseFirePortOrder("rotate"), { order: "rotate", problems: [] });
     assert.deepEqual(parseFirePortOrder("random"), {
       order: "first",
       problems: ["FIRE_PORT_ORDER が合いません"],
     });
     // 表に無い名前（Object の持ち物の名前を含む）は知らない値
     assert.equal(parseFirePortOrder("toString").order, "first");
-    assert.deepEqual(Object.keys(FIRE_PORT_ORDERS), ["first", "most-room"]);
+    assert.deepEqual(Object.keys(FIRE_PORT_ORDERS), ["first", "most-room", "rotate"]);
+  });
+});
+
+describe("アカウントごとに交互に使う（rotate。Issue #1928）", () => {
+  const PORTS = ["login:dev-a", "login:dev-a#2", "login:dev-a#3"];
+  const rotate = (
+    ports: readonly string[],
+    extra: Omit<Parameters<typeof orderByRoom>[3], "budget" | "order" | "calls"> & {
+      calls?: FireCalls;
+    },
+  ) =>
+    orderByRoom(ports, { job: "implement" }, T0, {
+      calls: new Map(),
+      budget: SMALL,
+      ...extra,
+      order: "rotate",
+    });
+
+  it("最後に使ったのが古い順。使っていない口は最も古く、同じなら登録の順", () => {
+    assert.deepEqual(rotate(PORTS, {}), PORTS);
+    const used = new Map([
+      ["login:dev-a", 5],
+      ["login:dev-a#2", 3],
+    ]);
+    assert.deepEqual(rotate(PORTS, { used }), ["login:dev-a#3", "login:dev-a#2", "login:dev-a"]);
+  });
+
+  it("同じアカウントの口は、どれを使っても使ったと数える（名前の無い口は 1 つずつ）", () => {
+    const accounts = new Map([
+      ["login:dev-a", "a1"],
+      ["login:dev-a#2", "a1"],
+    ]);
+    const used = new Map([
+      ["login:dev-a", 2],
+      ["login:dev-a#3", 1],
+    ]);
+    assert.deepEqual(rotate(PORTS, { used, accounts }), [
+      "login:dev-a#3",
+      "login:dev-a",
+      "login:dev-a#2",
+    ]);
+    assert.deepEqual(rotate(PORTS, { used })[0], "login:dev-a#2");
+  });
+
+  it("残りの少ない口は後ろ・フォールバックは指定した口の後。残りのあるフォールバックは、残りの少ない指定した口より先", () => {
+    const own = ["login:dev-a/implement", "login:dev-a/implement#2", "login:dev-a"];
+    const used = new Map([
+      ["login:dev-a/implement", 2],
+      ["login:dev-a/implement#2", 1],
+    ]);
+    assert.deepEqual(rotate(own, { used }), [
+      "login:dev-a/implement#2",
+      "login:dev-a/implement",
+      "login:dev-a",
+    ]);
+    const low = (...ports: string[]) => new Map(ports.map((port) => [port, times(8)]));
+    assert.deepEqual(rotate(own, { used, calls: low("login:dev-a/implement#2") }), [
+      "login:dev-a/implement",
+      "login:dev-a",
+      "login:dev-a/implement#2",
+    ]);
+    const both = low("login:dev-a/implement", "login:dev-a/implement#2");
+    assert.deepEqual(rotate(own, { used, calls: both }), [
+      "login:dev-a",
+      "login:dev-a/implement#2",
+      "login:dev-a/implement",
+    ]);
+  });
+
+  it("この依頼でやり直す口は先頭。2 つあれば、使った順によらず登録の順（間を空けずに行き来しない）", () => {
+    const used = new Map([
+      ["login:dev-a", 2],
+      ["login:dev-a#2", 3],
+    ]);
+    assert.deepEqual(rotate(PORTS, { used, retrying: new Set(["login:dev-a#2"]) }), [
+      "login:dev-a#2",
+      "login:dev-a#3",
+      "login:dev-a",
+    ]);
+    const two = new Set(["login:dev-a", "login:dev-a#2"]);
+    for (const n of [1, 4]) {
+      const next = new Map([...used, ["login:dev-a", n]]);
+      assert.deepEqual(rotate(PORTS, { used: next, retrying: two }), PORTS);
+    }
+  });
+
+  it("first と most-room は、最後に使った順とやり直す口を見ない", () => {
+    const seen = { used: new Map([["login:dev-a", 9]]), retrying: new Set(["login:dev-a#3"]) };
+    for (const order of ["first", "most-room"] as const) {
+      const use = { calls: new Map([["login:dev-a", times(3)]]), budget: SMALL, order };
+      assert.deepEqual(
+        orderByRoom(PORTS, { job: "implement" }, T0, { ...use, ...seen }),
+        orderByRoom(PORTS, { job: "implement" }, T0, use),
+      );
+    }
   });
 });

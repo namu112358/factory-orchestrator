@@ -12,12 +12,14 @@ import {
   type FireAccountView,
   type FireCalls,
   type FirePortView,
+  type PortUsed,
 } from "./core/fire-budget.ts";
 import {
   candidatePorts,
   type FireWait,
   fireWaitOf,
   type LimitedPortView,
+  portKindOf,
   portSpent,
 } from "./core/ports.ts";
 import type { HandoffStore } from "./handoff-store.ts";
@@ -179,11 +181,20 @@ export function initFirePortTables(sql: SqlExec): void {
         port TEXT NOT NULL,
         at INTEGER NOT NULL
       );
+      -- 口を最後に使った順（FIRE_PORT_ORDER の rotate。Issue #1928）。fire_calls と違い、時間の幅を過ぎても残す。
+      -- 仕事の種類（core/ports.ts の portKindOf）ごとに口 1 つにつき 1 行で、使うたびに新しい番号（seq）に置き換える。
+      -- 時刻でなく番号なのは、同じミリ秒の起動でも順を決めるため
+      CREATE TABLE IF NOT EXISTS fire_port_used (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT,
+        port TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        UNIQUE (port, kind)
+      );
     `);
 }
 
 /**
- * 起動の枠（表 fires・fire_ports・fire_port_tries・fire_calls）。
+ * 起動の枠（表 fires・fire_ports・fire_port_tries・fire_calls・fire_port_used）。
  * トランザクションは張らない（呼ぶ側のオーケストレーターの RPC の口が張る）
  */
 export class FireStore {
@@ -246,12 +257,18 @@ export class FireStore {
   }
 
   spentPorts(r: FireRequest): Set<string> {
+    return this.failedPorts(r, true);
+  }
+
+  /** この依頼で失敗した口のうち、使い切ったもの（spent）か、まだやり直すもの */
+  private failedPorts(r: FireRequest, spent: boolean): Set<string> {
     const rows = this.sql
       .exec<{ port: string }>(
-        "SELECT port FROM fire_port_tries WHERE issue = ? AND run = ? AND job = ? AND spent = 1",
+        "SELECT port FROM fire_port_tries WHERE issue = ? AND run = ? AND job = ? AND spent = ?",
         r.issue,
         r.run,
         r.job,
+        spent ? 1 : 0,
       )
       .toArray();
     return new Set(rows.map((row) => row.port));
@@ -301,26 +318,46 @@ export class FireStore {
     return calls;
   }
 
-  /** 口を呼んだことを数える（幅の外へ出た行は消す） */
-  countCall(port: string, now: number): void {
+  /**
+   * 口を呼んだことを数える（幅の外へ出た行は消す）。最後に使った順は、選び方によらず書く（rotate に切り替えた直後から、
+   * 直前の使われ方で回るように）
+   */
+  countCall(port: string, job: Job, now: number): void {
     this.sql.exec(
       "DELETE FROM fire_calls WHERE at <= ?",
       now - fireBudgetOf(this.host.env()).windowMs,
     );
     this.sql.exec("INSERT INTO fire_calls (port, at) VALUES (?, ?)", port, now);
+    this.sql.exec(
+      "INSERT OR REPLACE INTO fire_port_used (port, kind) VALUES (?, ?)",
+      port,
+      portKindOf(job),
+    );
+  }
+
+  private portUsed(job: Job): PortUsed {
+    const rows = this.sql
+      .exec<{ port: string; seq: number }>(
+        "SELECT port, seq FROM fire_port_used WHERE kind = ?",
+        portKindOf(job),
+      )
+      .toArray();
+    return new Map(rows.map((row) => [row.port, row.seq]));
   }
 
   /**
    * 試す口の並びを、口の選び方（FIRE_PORT_ORDER）で並べ直す（既定は、その仕事を呼べる口が先・残りが少ない口は後ろ。
    * 残りはアカウントの残りも含める）
    */
-  byRoom(candidates: readonly string[], job: Job, now: number): string[] {
-    return orderByRoom(candidates, { job }, now, {
+  byRoom(candidates: readonly string[], request: FireRequest, now: number): string[] {
+    return orderByRoom(candidates, { job: request.job }, now, {
       calls: this.fireCalls(now),
       budget: fireBudgetOf(this.host.env()),
       accounts: portAccountsOf(this.host.env()),
       order: firePortOrderOf(this.host.env()),
       limited: this.limitedPorts(now),
+      used: this.portUsed(request.job),
+      retrying: this.failedPorts(request, false),
     });
   }
 
