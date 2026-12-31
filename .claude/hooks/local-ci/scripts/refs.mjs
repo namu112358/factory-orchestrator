@@ -25,16 +25,19 @@ export function git(dir, ...args) {
 }
 
 /**
- * 宣言のあるリポジトリの作業ツリー。どの下の場所からでも同じ答えになる
+ * 作業ツリー。どの下の場所からでも同じ答えになる
  * @param {string | null} dir
  * @returns {Tree | null}
  */
 function treeOf(dir) {
   if (dir === null || !existsSync(dir)) return null;
   const root = git(dir, "rev-parse", "--show-toplevel");
-  if (root === null || !existsSync(join(root, FILE))) return null;
+  if (root === null) return null;
   return { root, common: resolve(root, git(root, "rev-parse", "--git-common-dir") ?? ".git") };
 }
+
+/** `-` は、前のブランチを指す名前 @param {string} arg */
+const isOption = (arg) => arg.startsWith("-") && arg !== "-";
 
 /**
  * `git switch`・`git checkout` の移る先。ファイルを戻すだけなら null
@@ -45,9 +48,10 @@ function moveOf(args) {
   if (args.includes("--")) return null;
   const at = args.findIndex((arg) => CREATES.test(arg));
   const created = at === -1 ? undefined : args[at + 1];
-  const names = args.filter((arg, index) => !/^-./u.test(arg) && (at === -1 || index !== at + 1));
+  const names = args.filter((arg, index) => !isOption(arg) && (at === -1 || index !== at + 1));
   const [from = "HEAD", ...paths] = names;
   if (created !== undefined) return { to: created, from };
+  if (from === "-") return { to: from, from: "@{-1}" };
   return names.length === 0 || paths.length > 0 ? null : { to: targetOf(from, args), from };
 }
 
@@ -60,6 +64,16 @@ function targetOf(name, args) {
   const isTracked = args.some((arg) => /^(?:-t|--track)$/u.test(arg));
   return isTracked ? name.slice(name.indexOf("/") + 1) : name;
 }
+
+/**
+ * 送る commit に宣言があるか。作業ツリーの宣言で決めると、宣言を足す前の commit を送るときに、流せない検査を求める
+ * @param {Tree} tree
+ * @param {string} sha
+ */
+const isDeclared = ({ root }, sha) =>
+  sha === NEW
+    ? existsSync(join(root, FILE))
+    : git(root, "cat-file", "-e", `${sha}:${FILE}`) !== null;
 
 export class Refs {
   /**
@@ -126,8 +140,8 @@ export class Refs {
     const { to, from } = move;
     const commit = this.#commitOf(tree, from) ?? this.#commitOf(tree, `origin/${from}`);
     // `git checkout <ファイル>` は、HEAD を動かさない
-    const canBeFile = verb === "checkout" && to === from;
-    if (commit === null && canBeFile && to !== "-") return;
+    const isFile = verb === "checkout" && commit === null;
+    if (isFile && to === from) return;
     this.#set(tree, to, commit);
   }
 
@@ -163,9 +177,9 @@ export class Refs {
    * @param {string | null} source
    */
   #sent(tree, source) {
-    const sha = source === null ? null : this.#commitOf(tree, source);
-    if (sha !== null) return { ...tree, sha };
     // 引けない名前は、先に commit を作っていれば、その commit を送ると読む
-    return this.#committed.has(tree.common) ? { ...tree, sha: NEW } : null;
+    const unknown = this.#committed.has(tree.common) ? NEW : null;
+    const sha = (source === null ? null : this.#commitOf(tree, source)) ?? unknown;
+    return sha !== null && isDeclared(tree, sha) ? { ...tree, sha } : null;
   }
 }

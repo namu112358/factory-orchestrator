@@ -11,8 +11,9 @@ import { resolve } from "node:path";
 
 /** 本文や手順書に出てくるだけの push を読まない */
 const HEREDOC = /(?<!<)<<-?[ \t]*(["']?)(\w+)\1((?:[^\w\n][^\n]*)?)\n(?:[^\n]*\n)*?[ \t]*\2(?=\n|$)/gu;
+/** 閉じない引用符から後ろは、1 つの塊として読み飛ばす */
 const TOKEN =
-  /(?<skip>[ \t\r]+|#[^\n]*|&?\d*[<>]+[&|]?[ \t]*[^\s;&|()<>`]*)|(?<mark>[;&|\n()`])|(?<word>(?:'[^']*'|"(?:\\[\s\S]|[^"\\])*"|\\[\s\S]|[^\s;&|()<>`'"\\])+)/guy;
+  /(?<skip>[ \t\r]+|#[^\n]*|&?\d?[<>]+[&|]?[ \t]*[^\s;&|()<>`]*)|(?<mark>[;&|\n()`])|(?<word>(?:'[^']*'|"(?:\\[\s\S]|[^"\\])*"|\\[\s\S]|[^\s;&|()<>`'"\\])+)|['"\\][\s\S]*/gu;
 const QUOTED = /'([^']*)'|"((?:\\[\s\S]|[^"\\])*)"|\\([\s\S])/gu;
 
 /** @param {string} word */
@@ -21,6 +22,19 @@ const unquote = (word) =>
     QUOTED,
     (_, single, double, escaped) => single ?? double?.replaceAll(/\\([$`"\\])/gu, "$1") ?? escaped,
   );
+
+/**
+ * 二重引用符の中の `$( … )` で動くコマンド
+ * @param {string} word
+ * @returns {string[]}
+ */
+function substitutionsIn(word) {
+  const quoted = [...word.matchAll(QUOTED)].map(([, , double]) => double ?? "");
+  return quoted.flatMap((text) => {
+    const parts = text.replaceAll(String.raw`\$`, "").split("$(");
+    return parts.slice(1).map((part) => part.split(")", 1).join(""));
+  });
+}
 
 /**
  * コマンドごとの語の並びと、その間の区切り。`(` と `)` で、`cd` の効く範囲が決まる
@@ -33,8 +47,13 @@ function commandsIn(text) {
   /** @type {(string[] | string)[]} */
   const items = [words];
   for (const { groups } of source.matchAll(TOKEN)) {
+    for (const inner of substitutionsIn(groups?.word ?? ""))
+      items.splice(-1, 0, "(", ...commandsIn(inner), ")");
     if (groups?.word) words.push(unquote(groups.word));
-    if (groups?.mark) items.push(groups.mark, (words = []));
+    if (groups?.mark) {
+      words = [];
+      items.push(groups.mark, words);
+    }
   }
   return items;
 }
@@ -48,9 +67,11 @@ const SHELLS = new Set(["bash", "sh", "zsh", "dash"]);
 const COMMITS = new Set(["commit", "merge", "rebase", "cherry-pick", "revert", "am", "pull"]);
 const MOVES = new Set(["switch", "checkout", "reset"]);
 const STACK_PUSHES = new Set(["push", "submit", "sync"]);
+/** 積んだ層を rebase し、新しい commit を作る */
+const STACK_COMMITS = new Set(["rebase", "sync"]);
 const GIT_VALUES = new Set(["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path"]);
 const PUSH_VALUES = new Set(["-o", "--push-option", "--receive-pack", "--exec", "--repo"]);
-const PUSH_MANY = /^--(?:all|branches|mirror|tags)$/u;
+const PUSH_MANY = /^--(?:all|branches|mirror)$/u;
 const PUSH_NOTHING = /^(?:--delete|--dry-run|-[a-ce-mo-z]*[dn][a-z]*)$/u;
 
 /**
@@ -64,19 +85,29 @@ function moved(dir, to) {
 }
 
 /**
+ * @param {string[]} args
+ * @param {RegExp} form
+ */
+const hasLike = (args, form) => args.some((arg) => form.test(arg));
+
+/**
+ * `<送る ref>:<送り先>` の、送る ref
+ * @param {string} spec
+ */
+const sourceOf = (spec) => spec.replace(/^\+/u, "").split(":", 1).join("");
+
+/**
  * 送る ref。名前から決められなければ null、何も送らないなら空
  * @param {string[]} args `git push` の後
  * @returns {(string | null)[]}
  */
 function sourcesOf(args) {
   const given = args.filter((_, at) => !PUSH_VALUES.has(args[at - 1] ?? ""));
-  if (given.some((arg) => PUSH_NOTHING.test(arg))) return [];
-  if (given.some((arg) => PUSH_MANY.test(arg))) return [null];
+  if (hasLike(given, PUSH_NOTHING)) return [];
+  if (hasLike(given, PUSH_MANY)) return [null];
   const [, ...specs] = given.filter((arg) => !arg.startsWith("-"));
-  if (specs.length === 0) return ["HEAD"];
-  return specs
-    .map((spec) => spec.replace(/^\+/u, "").split(":")[0] ?? "")
-    .filter((source) => source !== "");
+  if (specs.length === 0) return [given.includes("--tags") ? null : "HEAD"];
+  return specs.map(sourceOf).filter((source) => source !== "");
 }
 
 /**
@@ -107,6 +138,23 @@ function scriptOf(name, args) {
   return at === -1 ? "" : (args[at + 1] ?? "");
 }
 
+/**
+ * 頭に付く代入や包む語を除いた、動かすプログラムの名前と、その後の語
+ * @param {string[]} words
+ */
+function programIn(words) {
+  const start = words.findIndex((word) => !PREFIX.test(word));
+  const [path = "", ...args] = start === -1 ? [] : words.slice(start);
+  return { name: path.slice(path.lastIndexOf("/") + 1), args };
+}
+
+/**
+ * `cd` と `pushd` の後の場所
+ * @param {string[]} args
+ * @param {string | null} dir
+ */
+const enter = (args, dir) => moved(dir, args.find((arg) => !/^-./u.test(arg)) ?? "~");
+
 class Finder {
   /** @type {Step[]} */
   steps = [];
@@ -134,17 +182,22 @@ class Finder {
    * @returns {string | null} 終わった後の場所
    */
   command(words, dir, depth) {
-    const start = words.findIndex((word) => !PREFIX.test(word));
-    const [path = "", ...args] = start === -1 ? [] : words.slice(start);
-    const name = path.slice(path.lastIndexOf("/") + 1);
+    const { name, args } = programIn(words);
     if (name === "popd") return null;
-    if (name === "cd" || name === "pushd") {
-      return moved(dir, args.find((arg) => !/^-./u.test(arg)) ?? "~");
-    }
+    if (name === "cd" || name === "pushd") return enter(args, dir);
     if (name === "git") this.git(args, dir);
-    else if (STACK_PUSHES.has(stackVerb(name, args))) this.steps.push({ kind: "push", dir, source: "HEAD" });
+    else if (stackVerb(name, args) !== "") this.stack(stackVerb(name, args), dir);
     else if (depth < 3) this.read(scriptOf(name, args), dir, depth + 1);
     return dir;
+  }
+
+  /**
+   * @param {string} verb
+   * @param {string | null} dir
+   */
+  stack(verb, dir) {
+    if (STACK_COMMITS.has(verb)) this.steps.push({ kind: "commit", dir });
+    if (STACK_PUSHES.has(verb)) this.steps.push({ kind: "push", dir, source: "HEAD" });
   }
 
   /**

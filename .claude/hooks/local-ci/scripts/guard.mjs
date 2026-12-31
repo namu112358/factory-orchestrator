@@ -118,7 +118,7 @@ function byRepository(targets) {
 export async function refusal(input, { env, fetch: send = fetch }) {
   if (!env.FACTORY_WORKER_URL) return null;
   const targets = targetsIn(String(input.tool_input?.command ?? ""), input.cwd ?? process.cwd());
-  const [first] = targets;
+  const first = targets.at(0);
   if (first === undefined || isTaken(first.store, input.tool_use_id)) return null;
   /** @type {RequestInit} 期限は、聞く数によらず、全部で 1 つ */
   const init = { signal: AbortSignal.timeout(ASK_TIMEOUT_MS), redirect: "error" };

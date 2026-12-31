@@ -15,4 +15,4 @@ CI と同じ検査を手元で流し、commit ごとに結果を残します。C
    ```
 
 3. 落ちた検査があれば、直して commit し、2 からやり直します。手元の環境のせいで落ちるものは、そのまま push してかまいません（食い違いも、比べる材料になります）。
-4. commit とは別のコマンドで push します。`git commit && git push` のようにつなげると、新しい commit の記録がまだ無いので断られます（`git pull && git push` も同じ）。
+4. commit とは別のコマンドで push します。`git commit && git push` のようにつなげると、新しい commit の記録がまだ無いので断られます（`git pull && git push` も同じ。`gh stack sync` は、`gh stack rebase`・検査・`gh stack push` に分けます）。
