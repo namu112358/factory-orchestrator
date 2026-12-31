@@ -1,11 +1,14 @@
 #!/usr/bin/env node
-// レビュー役（.claude/agents/prereview.md）の返事を受け取り、合否と指摘を残す。SubagentStop と、PostToolUse の
+// レビュー役（.claude/agents/factory-prereview.md）の返事を受け取り、合否と指摘を残す。SubagentStop と、PostToolUse の
 // SubagentHandback で動く（返事の届き方が、呼び方で違う）。合否を実装したセッションに書かせないのは、自己申告にしないため。
 
 import { currentBranch, git, record, saveVerdict } from "./findings.mjs";
 import { isMain, readInput } from "./owner-guard.mjs";
 
-export const AGENT = "prereview";
+/** ほかのリポジトリのレビュー役（prereview）と分ける。clone の並ぶスレッドでは、同じ名前の定義は片方しか使われない */
+export const AGENT = "factory-prereview";
+/** D1 に写した前の記録と同じ名前で数えるため、役の名前とは分ける */
+const RECORD_NAME = "prereview";
 const VERDICT = /^prereview: verdict=(pass|stop) head=([0-9a-f]{40})$/u;
 
 /**
@@ -52,7 +55,7 @@ export function handle(input, root) {
   const found = parseVerdict(text);
   if (found === null || git(root, ["cat-file", "-e", `${found.head}^{commit}`]) === null) return;
   saveVerdict(root, found.head, found.verdict);
-  record(root, branchAt(root, found.head), { kind: "review", name: AGENT, ...found, output: text });
+  record(root, branchAt(root, found.head), { kind: "review", name: RECORD_NAME, ...found, output: text });
 }
 
 if (isMain(import.meta.url)) {

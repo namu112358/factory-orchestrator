@@ -18,7 +18,7 @@ const ID = /^[A-Za-z0-9_-]{1,64}$/u;
 const KINDS = ["test", "check", "deps", "git"];
 const OTHER = "other";
 const ROLES = new Map([
-  ["prereview", "review"],
+  ["factory-prereview", "review"],
   ["factory-verify", "verify"],
   ["factory-classify", "classify"],
   ["factory-code", "code"],

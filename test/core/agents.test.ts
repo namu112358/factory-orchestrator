@@ -16,6 +16,9 @@ const ROLES = [
   { agent: "factory-code", guide: "delegate.md", model: "sonnet" },
 ];
 
+/** 使える道具を読むだけに絞り、頼みの文も定義に持つので、下の決まりに当てない（名前の一致は test/hooks/findings.test.ts） */
+const REVIEWER = "factory-prereview";
+
 function frontmatter(agent: string): Record<string, string> {
   const block = /^---\n([\s\S]*?)\n---\n/u.exec(read(`.claude/agents/${agent}.md`))?.[1] ?? "";
   return Object.fromEntries(
@@ -42,7 +45,7 @@ describe("サブエージェントの役の定義", () => {
       .map((name) => name.replace(/\.md$/u, ""))
       .filter((name) => name.startsWith("factory-"));
     assert.deepEqual(new Set(called), new Set(defined));
-    assert.deepEqual(new Set(defined), new Set(ROLES.map(({ agent }) => agent)));
+    assert.deepEqual(new Set(defined), new Set([REVIEWER, ...ROLES.map(({ agent }) => agent)]));
   });
 
   for (const { agent, guide, model } of ROLES) {
