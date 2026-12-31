@@ -157,7 +157,7 @@ function Choice({ account, row, capped }: RowProps & Readonly<{ account: string 
     <>
       <ToggleGroup
         aria-label={`${repository} の Merge Mode`}
-        className="grid w-full grid-cols-1 rounded-lg bg-muted p-1 sm:grid-cols-3"
+        className="grid w-full grid-cols-1 rounded-lg bg-muted p-1 lg:grid-cols-3"
         disabled={!row.admin || save.isPending}
         value={now === null ? [] : [now]}
         onValueChange={([chosen]) => {

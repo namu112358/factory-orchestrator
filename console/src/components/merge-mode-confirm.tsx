@@ -37,7 +37,7 @@ export function CappedConfirm({ repository, ...props }: Props) {
   return (
     <ConfirmDialog
       title={`${repository} を自律型（費用は任せる）にしますか？`}
-      description="守りを弱める PR とリスクの高い PR のほかは、費用が増える PR も、人が見ないままマージされるようになります。オーケストレーターは額を見ないので、使いすぎは支払い先の上限だけが止めます。"
+      description="守りを弱める PR とリスクの高い PR のほかは、費用が増える PR も、人が見ないままマージされるようになります。オーケストレーターは額を見ないので、使いすぎは支払い先の上限だけが止めます。後で上限を外すときは、先に「自律型（HOTL）」か「慎重型（HITL）」へ戻してください（すぐ戻ります）。"
       action="費用は任せる"
       blocked={checked.length < CHECKS.length}
       {...props}
