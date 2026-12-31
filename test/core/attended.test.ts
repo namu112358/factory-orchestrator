@@ -22,6 +22,7 @@ import {
 } from "../../src/flow/core/rules.ts";
 import type { RunEnd, WaitReason } from "../../src/flow/core/types.ts";
 import {
+  countedHead,
   maybeReady,
   readAttended,
   readyToReview,
@@ -349,6 +350,22 @@ describe("門のチェックが欠けた draft", () => {
     );
     const p = plan(ledger(), missing(T0, HEAD, labelled(LABELS.human)), T0 + TELL);
     assert.equal(p.wait, null);
+  });
+});
+
+describe("触るファイルの重なりに数える会話の PR", () => {
+  it("App が作った、このリポジトリの、Issue のブランチでない開いた PR。土台とブランチの字は問わない", () => {
+    const repo = { full_name: "owner/repo" };
+    const counted = (over: Record<string, unknown> = {}) => countedHead(pullJson(over));
+    assert.equal(counted(), HEAD);
+    assert.equal(counted({ base: { ref: "someone/lower", repo } }), HEAD);
+    assert.equal(counted({ head: { ref: "fix.x", sha: HEAD, repo } }), HEAD);
+    assert.equal(counted({ user: { login: "someone" } }), null);
+    assert.equal(counted({ state: "closed" }), null);
+    assert.equal(counted({ head: { ref: "claude/issue-7", sha: HEAD, repo } }), null);
+    const fork = { full_name: "stranger/repo" };
+    assert.equal(counted({ head: { ref: "x", sha: HEAD, repo: fork } }), null);
+    assert.equal(countedHead(null), null);
   });
 });
 
