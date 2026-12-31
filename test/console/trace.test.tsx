@@ -1,7 +1,7 @@
 /**
  * 管理画面の「PR のトレース」（console/src/routes/trace.tsx）
  */
-import { cleanup, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -245,5 +245,91 @@ describe("時刻の棒", () => {
     await open({ spans: [agent("main", [0, 0], { start, end: start + minutes * 60_000 })] });
     const axis = screen.getByRole("columnheader", { name: "時刻の軸" });
     expect([...axis.querySelectorAll("text")].map((tick) => tick.textContent)).toEqual(words);
+  });
+});
+
+const press = (name: string) => userEvent.click(screen.getByRole("button", { name }));
+const isOff = (name: string) =>
+  screen.getByRole("button", { name }).getAttribute("aria-disabled") === "true";
+const shownFrame = () => screen.getByRole("img", { name: "全体図" }).querySelector("[data-shown]");
+/** 幅 400px の全体図を、from から to（px）までなぞる */
+const dragOver = (from: number, to: number, last: "pointerUp" | "pointerCancel" = "pointerUp") => {
+  const strip = screen.getByRole("img", { name: "全体図" });
+  // jsdom は、大きさとポインターの捕まえを持たない
+  strip.getBoundingClientRect = () => new DOMRect(0, 0, 400, 64);
+  strip.setPointerCapture = () => {};
+  const pointer = { pointerId: 1, isPrimary: true, button: 0 };
+  fireEvent.pointerDown(strip, { ...pointer, clientX: from });
+  fireEvent.pointerMove(strip, { ...pointer, clientX: to });
+  fireEvent[last](strip, { ...pointer, clientX: to });
+};
+
+describe("全体図と拡大", () => {
+  it("全部のスパンを、畳んだ中のものも含めて出す", async () => {
+    await open({ spans: TREE });
+    const strip = screen.getByRole("img", { name: "全体図" });
+    expect(strip.querySelectorAll("rect")).toHaveLength(TREE.length);
+  });
+
+  it("なぞると軸と棒がその区間に合い、ボタンで全体に戻る", async () => {
+    await open({ spans: TREE });
+    const axis = () => screen.getByRole("columnheader", { name: "時刻の軸" }).textContent;
+    const before = axis();
+    // 全体は 40 分。右から左へなぞっても同じで、10〜20 分になる
+    dragOver(200, 100);
+    expect(axis()).not.toBe(before);
+    // 5〜15 分は左の端で切れ、10〜18 分は左の端から始まる
+    expect(barOf("サブエージェント 1")).toEqual([0, 50]);
+    expect(barOf("サブエージェント 2")).toEqual([0, 80]);
+    expect(barOf("ローカルの検査")).toBeNull();
+    expect(rowOf("マージの列").querySelector("circle")).toBeNull();
+    expect(shownFrame()?.getAttribute("x")).toBe("25%");
+    expect(figure("所要の時間")).toBe("40 分");
+    const label = rowOf("サブエージェント 2").querySelector("svg[role=img]");
+    expect(label?.getAttribute("aria-label")).toBe("始まりから 10 分の所の棒");
+    await press("全体に戻す");
+    expect(axis()).toBe(before);
+    expect(barOf("サブエージェント 1")).toEqual([12.5, 37.5]);
+    expect(shownFrame()).toBeNull();
+  });
+
+  it("押しただけ・途中で取り消されたときは、拡大しない", async () => {
+    await open({ spans: TREE });
+    dragOver(100, 102);
+    dragOver(100, 200, "pointerCancel");
+    expect(shownFrame()).toBeNull();
+    expect(barOf("サブエージェント 1")).toEqual([12.5, 37.5]);
+  });
+
+  it("なぞらなくても、キーボードで拡大し、左右に動かし、縮められる", async () => {
+    await open({ spans: TREE });
+    const user = userEvent.setup();
+    expect(["縮小", "左へ", "右へ", "全体に戻す"].every(isOff)).toBe(true);
+    screen.getByRole("button", { name: "拡大" }).focus();
+    await user.keyboard("{Enter}");
+    // 10〜30 分
+    expect(barOf("サブエージェント 1")).toEqual([0, 25]);
+    await user.tab();
+    await user.tab();
+    await user.keyboard("{Enter}");
+    // 端まで来て押せなくなっても、同じボタンに残る。0〜20 分
+    expect(barOf("サブエージェント 1")).toEqual([25, 75]);
+    expect(isOff("左へ")).toBe(true);
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "左へ" }));
+    await press("右へ");
+    expect(barOf("サブエージェント 1")).toEqual([0, 25]);
+    await press("縮小");
+    expect(shownFrame()).toBeNull();
+  });
+
+  it("1 分より狭くは拡大せず、時刻の記録が無ければ全体図を出さない", async () => {
+    await open({ spans: [agent("main", [0, 3])] });
+    await press("拡大");
+    await press("拡大");
+    expect(isOff("拡大")).toBe(true);
+    expect(shownFrame()?.getAttribute("width")).toBe(`${100 / 3}%`);
+    cleanup();
+    await open({ spans: [span("check", [0, 0], { start: null, end: null })] });
+    expect(screen.queryByRole("img", { name: "全体図" })).toBeNull();
   });
 });
