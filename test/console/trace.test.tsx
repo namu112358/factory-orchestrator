@@ -1,7 +1,8 @@
 /**
  * 管理画面の「PR のトレース」（console/src/routes/trace.tsx）
  */
-import { cleanup, screen } from "@testing-library/react";
+import { cleanup, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { adminApi, openAt } from "./support.tsx";
@@ -18,7 +19,7 @@ const span = (kind: string, minutes: [number, number], over: object = {}) => ({
   ...over,
 });
 const agent = (role: string, minutes: [number, number], over: object = {}) =>
-  span("agent", minutes, { role, cost_estimate: null, ...over });
+  span("agent", minutes, { role, model: null, cost_estimate: null, ...over });
 const run = (basis: object[] | null) => span("run", [0, 20], { cost_basis: basis });
 const SPANS = [
   run(null),
@@ -69,7 +70,7 @@ describe("PR のトレース", () => {
   it("費用と時刻の記録が無ければ 0 に見せず、上限で省いた分は、数に入っていないと出す", async () => {
     const spans = [span("check", [0, 0], { start: null, end: null })];
     await open({ cost_usd: null, spans, dropped_spans: 12 });
-    expect(screen.getByText(/12 件省いています/u)).toBeTruthy();
+    expect(screen.getByText(/12 件省いています。.*まとめた行の件数と時間には/u)).toBeTruthy();
     expect(figure("費用")).toBe("記録なし");
     expect(figure("所要の時間")).toBe("記録なし");
   });
@@ -92,5 +93,94 @@ describe("PR のトレース", () => {
     cleanup();
     await openAt("/trace?pr=0");
     expect(await screen.findByText(/番号を、URL に付けて/u)).toBeTruthy();
+  });
+});
+
+const child = (parent: string, made: object) => ({ ...made, parent_id: parent });
+/** 本体が 2 つのサブエージェントを同時に動かし、片方が差し戻した回 */
+const TREE = [
+  { ...run(null), id: "run", name: "implement" },
+  child("run", agent("main", [0, 20], { id: "main", model: "demo-model" })),
+  child("main", span("ai_call", [1, 2], { name: "demo-model" })),
+  child("main", span("tool", [2, 3], { name: "Bash", result: "failure" })),
+  child("main", agent("review", [5, 15], { id: "review", result: "rejected" })),
+  child("main", agent("unknown", [10, 18], { id: "other" })),
+  child("other", span("tool", [11, 12], { name: "Read", result: "success" })),
+  span("local_check", [21, 22], { name: "lint", result: "success" }),
+  span("push", [23, 23], { id: "push", name: "0123456789abcdef" }),
+  child("push", span("check", [24, 40], { name: "check", result: "failure" })),
+  span("queue", [40, 40], { end: null }),
+];
+const body = () => within(screen.getAllByRole("rowgroup")[1] as HTMLElement).getAllByRole("row");
+const names = () => body().map((row) => within(row).getAllByRole("cell")[0]?.textContent);
+const rowOf = (words: string): HTMLElement => {
+  const found = body().find((row) => row.textContent?.includes(words));
+  if (found === undefined) throw new Error(`行が無い: ${words}`);
+  return found;
+};
+
+describe("スパンの木", () => {
+  it("入れ子の順に、種類と結果を文字で出し、AI の呼び出しと道具は畳んでおく", async () => {
+    await open({ spans: TREE });
+    expect(names()).toEqual([
+      "回 実装",
+      "本体 demo-model",
+      "AI の呼び出しと道具 2 件失敗 1 件",
+      "サブエージェント 1（レビュー） 差し戻し",
+      "サブエージェント 2（役目は記録なし） ",
+      "AI の呼び出しと道具 1 件",
+      "ローカルの検査 lint合格",
+      "push 0123456",
+      "GitHub のチェック check失敗",
+      "マージの列 ",
+    ]);
+    expect(rowOf("サブエージェント 1").getAttribute("aria-level")).toBe("3");
+  });
+
+  it("終わりか時刻の記録が無ければ、そう出す。親の記録が無いスパンも出す", async () => {
+    const lost = child("gone", span("check", [0, 0], { name: "lost", start: null, end: null }));
+    await open({ spans: [...TREE, lost] });
+    expect(rowOf("マージの列").textContent).toContain("終了の記録なし");
+    expect(rowOf("lost").textContent).toContain("時刻の記録なし");
+  });
+
+  it("まとめた中に終わりの記録が無いものがあれば、まとめた行も長さを作らない", async () => {
+    const running = child("main", span("tool", [9, 9], { end: null }));
+    await open({ spans: [...TREE, running] });
+    expect(rowOf("AI の呼び出しと道具 3 件").textContent).toContain("終了の記録なし");
+  });
+
+  it("人と進めた回はセッションの ID を出さず、どれか分からない分には番号を振らない", async () => {
+    const attended = { ...run([]), id: "run", name: "session-id" };
+    await open({ spans: [attended, child("run", UNKNOWN)] });
+    expect(names()).toEqual(["回 人と進めたセッション", "どのサブエージェントか記録なし "]);
+  });
+
+  it("キーボードだけで、行を移り、開け閉めできる", async () => {
+    await open({ spans: TREE });
+    const user = userEvent.setup();
+    const at = () => document.activeElement?.textContent;
+    expect(body().filter((row) => row.tabIndex === 0)).toHaveLength(1);
+    rowOf("回 実装").focus();
+    await user.keyboard("{ArrowDown}{ArrowDown}{ArrowRight}");
+    expect(rowOf("AI の呼び出しと道具 2 件").getAttribute("aria-expanded")).toBe("true");
+    await user.keyboard("{ArrowRight}{ArrowDown}");
+    expect(at()).toContain("道具 Bash失敗");
+    await user.keyboard("{ArrowLeft}{ArrowLeft}");
+    expect(at()).toContain("AI の呼び出しと道具 2 件");
+    expect(names()).toHaveLength(10);
+    await user.keyboard("{End}");
+    expect(at()).toContain("マージの列");
+    await user.keyboard("{Home}{Enter}");
+    expect(names()[1]).toBe("ローカルの検査 lint合格");
+    expect(body().filter((row) => row.tabIndex === 0)).toEqual([document.activeElement]);
+  });
+
+  it("押しても開け閉めできる", async () => {
+    await open({ spans: TREE });
+    await userEvent.click(rowOf("push"));
+    expect(names()).not.toContain("GitHub のチェック check失敗");
+    await userEvent.click(rowOf("push"));
+    expect(names()).toContain("GitHub のチェック check失敗");
   });
 });
