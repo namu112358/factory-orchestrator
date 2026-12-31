@@ -25,6 +25,7 @@ import { handleFireBatch } from "../../src/dispatch/fire.ts";
 import { handleGithubSyncBatch } from "../../src/dispatch/github-sync.ts";
 import { handleClaim, handleDone, handleOwner } from "../../src/dispatch/routine.ts";
 import { promiseOf } from "../../src/flow/core/promise.ts";
+import type { DeployIssueRequest } from "../../src/github/core/deploy-issue-request.ts";
 import type { MainCiRequest } from "../../src/github/core/main-ci-request.ts";
 import type { ParentIssueRequest } from "../../src/github/core/parent-issue.ts";
 import type { DmNotice } from "../../src/slack/core/slack.ts";
@@ -190,6 +191,11 @@ describe("止め札（DIRECTOR_MODE が paused）", () => {
         body: "印\n本文",
       } satisfies MainCiRequest,
       { kind: "main-ci-issue", action: "close", issue: 3204 } satisfies MainCiRequest,
+      {
+        kind: "deploy-issue",
+        title: "配った後に失敗が増えた",
+        body: "印\n本文",
+      } satisfies DeployIssueRequest,
       { kind: "parent-issue", child: 3201 } satisfies ParentIssueRequest,
     ];
     const githubOut = counter();
