@@ -32,7 +32,7 @@ import { handleEvidenceCheck } from "./evidence.ts";
 import { handleLabelSetup } from "./label-setup.ts";
 import { syncLabels } from "./labels.ts";
 import { handleMainCiIssue } from "./main-ci-issue.ts";
-import { handleProtectionsCheck, oneProtectionsCheck } from "./merge-protections.ts";
+import { handleProtectionsCheck, oneCommitCheck } from "./merge-protections.ts";
 import { handleParentIssue, handleParentReopen } from "./parent-issue.ts";
 import { handleProposalCheck } from "./proposal-check.ts";
 import { handlePullAssignee } from "./pull-assignee.ts";
@@ -119,7 +119,7 @@ export async function handleGithubSyncBatch(
 ): Promise<void> {
   const d = { ...defaultDeps(), ...deps };
   const director = deps.director ?? directorOf(env);
-  for (const message of await oneProtectionsCheck(batch.messages, env)) {
+  for (const message of await oneCommitCheck(batch.messages, env)) {
     if (deps.slackPress && (await deps.slackPress(message))) continue;
     if (await handleOtherKind(message, env, director, d)) continue;
     await handleLabelSync(message, env, director, d);
