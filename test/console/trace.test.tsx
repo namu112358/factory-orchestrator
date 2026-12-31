@@ -192,7 +192,7 @@ const barOf = (words: string): [number, number] | null => {
   const [x, width] = ["x", "width"].map((name) => Number.parseFloat(rect.getAttribute(name) ?? ""));
   return [x ?? Number.NaN, (x ?? Number.NaN) + (width ?? Number.NaN)];
 };
-const colorOf = (words: string) => rowOf(words).querySelector("svg[role=img]")?.classList.value;
+const colorOf = (row: HTMLElement) => row.querySelector("svg[role=img]")?.classList.value;
 
 describe("時刻の棒", () => {
   it("軸の全体に対する位置と幅で出し、同時に動いた 2 つは重なる", async () => {
@@ -228,12 +228,12 @@ describe("時刻の棒", () => {
   it("本体・サブエージェントごと・検査・チェック・列を別の色にし、差し戻しは枠も付ける", async () => {
     await open({ spans: TREE });
     const kinds = ["本体", "サブエージェント 1", "サブエージェント 2", "ローカルの検査"];
-    const colors = [...kinds, "GitHub のチェック", "マージの列"].map(colorOf);
+    const colors = [...kinds, "GitHub のチェック", "マージの列"].map(rowOf).map(colorOf);
     expect(new Set(colors).size).toBe(6);
-    expect(colorOf("AI の呼び出しと道具 1 件")).toBe(colorOf("サブエージェント 2"));
-    const framed = (words: string) => rowOf(words).querySelector(".stroke-destructive") !== null;
-    expect(framed("サブエージェント 1")).toBe(true);
-    expect(framed("サブエージェント 2")).toBe(false);
+    expect(colorOf(rowOf("AI の呼び出しと道具 1 件"))).toBe(colorOf(rowOf("サブエージェント 2")));
+    const framed = (row: HTMLElement) => row.querySelector(".stroke-destructive") !== null;
+    expect(framed(rowOf("サブエージェント 1"))).toBe(true);
+    expect(framed(rowOf("サブエージェント 2"))).toBe(false);
   });
 
   it.each([
@@ -248,12 +248,11 @@ describe("時刻の棒", () => {
   });
 });
 
-const press = (name: string) => userEvent.click(screen.getByRole("button", { name }));
-const isOff = (name: string) =>
-  screen.getByRole("button", { name }).getAttribute("aria-disabled") === "true";
+const button = (name: string) => screen.getByRole("button", { name });
+const isOff = (found: HTMLElement) => found.getAttribute("aria-disabled") === "true";
 const shownFrame = () => screen.getByRole("img", { name: "全体図" }).querySelector("[data-shown]");
 /** 幅 400px の全体図を、from から to（px）までなぞる */
-const dragOver = (from: number, to: number, last: "pointerUp" | "pointerCancel" = "pointerUp") => {
+const dragOver = ([from, to]: [number, number], finish = fireEvent.pointerUp) => {
   const strip = screen.getByRole("img", { name: "全体図" });
   // jsdom は、大きさとポインターの捕まえを持たない
   strip.getBoundingClientRect = () => new DOMRect(0, 0, 400, 64);
@@ -261,7 +260,7 @@ const dragOver = (from: number, to: number, last: "pointerUp" | "pointerCancel" 
   const pointer = { pointerId: 1, isPrimary: true, button: 0 };
   fireEvent.pointerDown(strip, { ...pointer, clientX: from });
   fireEvent.pointerMove(strip, { ...pointer, clientX: to });
-  fireEvent[last](strip, { ...pointer, clientX: to });
+  finish(strip, { ...pointer, clientX: to });
 };
 
 describe("全体図と拡大", () => {
@@ -276,7 +275,7 @@ describe("全体図と拡大", () => {
     const axis = () => screen.getByRole("columnheader", { name: "時刻の軸" }).textContent;
     const before = axis();
     // 全体は 40 分。右から左へなぞっても同じで、10〜20 分になる
-    dragOver(200, 100);
+    dragOver([200, 100]);
     expect(axis()).not.toBe(before);
     // 5〜15 分は左の端で切れ、10〜18 分は左の端から始まる
     expect(barOf("サブエージェント 1")).toEqual([0, 50]);
@@ -287,7 +286,7 @@ describe("全体図と拡大", () => {
     expect(figure("所要の時間")).toBe("40 分");
     const label = rowOf("サブエージェント 2").querySelector("svg[role=img]");
     expect(label?.getAttribute("aria-label")).toBe("始まりから 10 分の所の棒");
-    await press("全体に戻す");
+    await userEvent.click(button("全体に戻す"));
     expect(axis()).toBe(before);
     expect(barOf("サブエージェント 1")).toEqual([12.5, 37.5]);
     expect(shownFrame()).toBeNull();
@@ -295,8 +294,8 @@ describe("全体図と拡大", () => {
 
   it("押しただけ・途中で取り消されたときは、拡大しない", async () => {
     await open({ spans: TREE });
-    dragOver(100, 102);
-    dragOver(100, 200, "pointerCancel");
+    dragOver([100, 102]);
+    dragOver([100, 200], fireEvent.pointerCancel);
     expect(shownFrame()).toBeNull();
     expect(barOf("サブエージェント 1")).toEqual([12.5, 37.5]);
   });
@@ -304,8 +303,8 @@ describe("全体図と拡大", () => {
   it("なぞらなくても、キーボードで拡大し、左右に動かし、縮められる", async () => {
     await open({ spans: TREE });
     const user = userEvent.setup();
-    expect(["縮小", "左へ", "右へ", "全体に戻す"].every(isOff)).toBe(true);
-    screen.getByRole("button", { name: "拡大" }).focus();
+    expect(["縮小", "左へ", "右へ", "全体に戻す"].map(button).every(isOff)).toBe(true);
+    button("拡大").focus();
     await user.keyboard("{Enter}");
     // 10〜30 分
     expect(barOf("サブエージェント 1")).toEqual([0, 25]);
@@ -314,19 +313,19 @@ describe("全体図と拡大", () => {
     await user.keyboard("{Enter}");
     // 端まで来て押せなくなっても、同じボタンに残る。0〜20 分
     expect(barOf("サブエージェント 1")).toEqual([25, 75]);
-    expect(isOff("左へ")).toBe(true);
-    expect(document.activeElement).toBe(screen.getByRole("button", { name: "左へ" }));
-    await press("右へ");
+    expect(isOff(button("左へ"))).toBe(true);
+    expect(document.activeElement).toBe(button("左へ"));
+    await userEvent.click(button("右へ"));
     expect(barOf("サブエージェント 1")).toEqual([0, 25]);
-    await press("縮小");
+    await userEvent.click(button("縮小"));
     expect(shownFrame()).toBeNull();
   });
 
   it("1 分より狭くは拡大せず、時刻の記録が無ければ全体図を出さない", async () => {
     await open({ spans: [agent("main", [0, 3])] });
-    await press("拡大");
-    await press("拡大");
-    expect(isOff("拡大")).toBe(true);
+    await userEvent.click(button("拡大"));
+    await userEvent.click(button("拡大"));
+    expect(isOff(button("拡大"))).toBe(true);
     expect(shownFrame()?.getAttribute("width")).toBe(`${100 / 3}%`);
     cleanup();
     await open({ spans: [span("check", [0, 0], { start: null, end: null })] });
