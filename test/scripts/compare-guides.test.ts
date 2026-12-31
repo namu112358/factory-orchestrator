@@ -21,6 +21,7 @@ import {
   type RefineSample as Sample,
   type Run,
 } from "../../scripts/guide-trial/judge.ts";
+import { Purse } from "../../scripts/guide-trial/purse.ts";
 
 const sample: Sample = {
   issue: 7,
@@ -304,6 +305,36 @@ test("2 つの版を対にして並べる", () => {
   );
 });
 
+test("合計の上限は、動いている回の上限まで足して数え、額の分からない回は上限まで使ったと数える", async () => {
+  const purse = new Purse(1.3);
+  const [first, second] = [await purse.take(0.5), await purse.take(0.5)];
+  const order: string[] = [];
+  const waiting = purse.take(0.5).then((held) => {
+    order.push("始めた");
+    return held;
+  });
+  await new Promise((next) => {
+    setImmediate(next);
+  });
+  order.push("空いた");
+  first?.settle(0.1);
+  const third = await waiting;
+  assert.deepEqual([order, third?.budget], [["空いた", "始めた"], 0.5]);
+  second?.settle(null);
+  third?.settle(0.2);
+  assert.equal(purse.spent.toFixed(2), "0.80");
+  const last = await purse.take(0.5);
+  assert.equal(last?.budget.toFixed(2), "0.45");
+  last?.settle(0.4);
+  assert.equal(await purse.take(0.5), null);
+});
+
+test("1 回ずつの表には、大きな差しか分からないことを書く", () => {
+  const run: Run = { issue: 7, version: "before", attempt: 1, problems: [], redone: 0, cost: 0.1 };
+  assert.match(report([run]), /分かるのは大きな差だけ/u);
+  assert.doesNotMatch(report([run, { ...run, attempt: 2 }]), /大きな差だけ/u);
+});
+
 test("引数を読む。モデルは省けず、頼まなければ流さない", () => {
   const options = parseOptions(["--model", "m", "--issue", "7", "--times", "1"]);
   assert.deepEqual([options.go, options.issues, options.times], [false, [7], 1]);
@@ -339,6 +370,13 @@ curl -sSX POST "$url" -H "X-Factory-Done-Token: $token" \
 echo '{"is_error": false, "subtype": "success", "total_cost_usd": 0.1}'
 `;
 
+/** 渡された上限（0.25）まで使って止まる */
+const CAPPED_CLAUDE = String.raw`#!/bin/sh
+case "$*" in *"--max-budget-usd 0.25 "*) ;; *) exit 9 ;; esac
+echo '{"is_error": true, "subtype": "error_max_budget_usd", "total_cost_usd": 0.25}'
+exit 1
+`;
+
 test("回を端から端まで流し、流せない回があっても残りの結果を返す", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "compare-guides-test-"));
   const names = ["PATH", "RUNNER_TEMP", "GH_TOKEN"] as const;
@@ -363,7 +401,8 @@ test("回を端から端まで流し、流せない回があっても残りの�
     { sample: blocked, version: "after" as const, attempt: 1 },
   ];
   const options = parseOptions(["--model", "m", "--jobs", "1"]);
-  const [ran, broken] = await runAll(jobs, { before: guides, after: guides }, options);
+  const purse = new Purse(options.total);
+  const [ran, broken] = await runAll(jobs, { before: guides, after: guides }, options, purse);
   assert.deepEqual(ran, {
     issue: 7,
     version: "before",
@@ -373,6 +412,23 @@ test("回を端から端まで流し、流せない回があっても残りの�
     cost: 0.1,
   });
   assert.match(broken?.error ?? "", /git/u);
+  assert.equal(broken?.cut, "place");
+  // 起こす前に落ちた回は、払ったと数えない
+  assert.equal(purse.spent, 0.1);
+
+  // 残り（$0.3）に合わせて上限を下げた回が、そこで止まったら、手順書のせいにしない。次の回は始めない
+  writeFileSync(join(dir, "claude"), CAPPED_CLAUDE, { mode: 0o755 });
+  const small = new Purse(0.3);
+  const again = [jobs[0]!, { ...jobs[0]!, attempt: 2 }];
+  const capped = await runAll(again, { before: guides, after: guides }, options, small);
+  assert.deepEqual(
+    capped.map((r) => [r.cut, r.cost]),
+    [
+      ["rest", 0.25],
+      ["total", 0],
+    ],
+  );
+  assert.match(report(capped), /上限に届いたので、2 回は/u);
 });
 
 test("無い commit は、git の引数にせずに断る", () => {

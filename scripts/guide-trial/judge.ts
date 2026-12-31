@@ -97,7 +97,13 @@ export function problemsOf(sample: RefineSample, left: Left): string[] {
 
 export type Version = "before" | "after";
 
-/** error: 回そのものを流せなかった理由（合否に数えない） */
+/**
+ * 回を流せなかったわけ。total: 合計の上限で始めなかった・rest: 合計の残りに合わせて下げた上限で止まった・timeout: 時間切れ・
+ * claude: Claude Code が誤りで終わった・place: 用意か採点で落ちた
+ */
+export type Cut = "total" | "rest" | "timeout" | "claude" | "place";
+
+/** cut と error: 回そのものを流せなかったわけと、その詳しい文（合否に数えない） */
 export type Run = {
   issue: number;
   version: Version;
@@ -105,6 +111,7 @@ export type Run = {
   problems: string[];
   redone: number;
   cost: number;
+  cut?: Cut;
   error?: string;
 };
 
@@ -148,6 +155,21 @@ function summaryRow(version: Version, runs: readonly Run[]): string[] {
   ];
 }
 
+/** 表だけを見た人が、小さな差や欠けた回を、手順書の良し悪しと読まないようにする */
+function notes(runs: readonly Run[]): string[] {
+  const capped = runs.filter((r) => r.cut === "total" || r.cut === "rest").length;
+  return [
+    ...(runs.every((r) => r.attempt === 1)
+      ? ["1 件 1 回ずつなので、分かるのは大きな差だけです。"]
+      : []),
+    ...(capped === 0
+      ? []
+      : [
+          `費用の合計の上限に届いたので、${capped} 回は始めなかったか、途中で止めました（「流せなかった」に数え、合格率に入れていません）。`,
+        ]),
+  ].flatMap((line) => ["", line]);
+}
+
 /** 版ごとの合計・見本ごとの対・落ちた理由を、markdown の表にする */
 export function report(runs: readonly Run[]): string {
   const of = (version: Version) => runs.filter((r) => r.version === version);
@@ -178,6 +200,7 @@ export function report(runs: readonly Run[]): string {
       ["見本の Issue", ...VERSIONS.map((version) => NAMES[version])],
       issues.map((issue) => [String(issue), ...VERSIONS.map((version) => cell(version, issue))]),
     ),
+    ...notes(runs),
     ...(why.length === 0 ? [] : ["", ...why]),
   ].join("\n");
 }

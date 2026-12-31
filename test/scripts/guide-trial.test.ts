@@ -62,6 +62,39 @@ test("このリポジトリ・本体の .git・ほかの回・結果の控えは
     assert.ok(settings.permissions.deny.includes(`Read(/${place}/**)`), place);
 });
 
+test("回のシェルに、セッションの認証の環境変数とファイルを見せない", () => {
+  const env = {
+    HOME: "/h",
+    PATH: "/bin",
+    GH_TOKEN: "x",
+    ANTHROPIC_API_KEY: "x",
+    CLAUDE_CODE_OAUTH_TOKEN: "x",
+    HTTPS_PROXY: "http://user:x@proxy",
+    NODE_EXTRA_CA_CERTS: "/ca.crt",
+    CLAUDE_SESSION_INGRESS_TOKEN_FILE: "/elsewhere/token",
+  };
+  const { sandbox, permissions } = settingsOf(
+    { out: "/out", own: "a", others: [], closed: [] },
+    env,
+  );
+  const { envVars, files } = sandbox.credentials;
+  const names = envVars.map(({ name }) => name);
+  // Claude Code 自身に渡すもののうち、認証と送り先は全部。渡さないもの（GH_TOKEN）は、挙げるまでもない
+  assert.deepEqual(names, [
+    "ANTHROPIC_API_KEY",
+    "CLAUDE_CODE_OAUTH_TOKEN",
+    "HTTPS_PROXY",
+    "CLAUDE_SESSION_INGRESS_TOKEN_FILE",
+  ]);
+  const paths = new Set(files.map(({ path }) => path));
+  for (const path of ["/h/.claude/.credentials.json", "/h/.config/gh", "/elsewhere/token"]) {
+    assert.ok(paths.has(path), path);
+    assert.ok(permissions.deny.includes(`Read(/${path})`), path);
+  }
+  assert.ok(!paths.has("/ca.crt"));
+  assert.ok([...envVars, ...files].every(({ mode }) => mode === "deny"));
+});
+
 test("worktree で流すと、本体の .git と作業の木、ほかの worktree も塞ぐ", (t) => {
   const dir = tempFolder(t);
   const main = join(dir, "main");
