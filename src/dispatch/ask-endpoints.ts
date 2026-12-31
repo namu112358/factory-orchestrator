@@ -27,7 +27,7 @@ const HANDLERS: Record<AskKind, AskHandler> = {
   "pull-risk": riskAsk,
   "issue-label": labelAsk,
   "thread-judge": threadAsk,
-  "thread-review": threadReviewAsk,
+  "thread-review": threadReviewAsk("thread-review"),
 };
 
 const handlerOf = (kind: string): AskHandler | null =>
