@@ -138,7 +138,7 @@ describe("CI は、検査をジョブに分け、1 つずつ最後まで流す",
     }
   });
 
-  it("版の PR だけ、どのジョブも流さない（名前だけでは飛ばさない。sonar と flaky-tests は、飛んだジョブを待つので飛ぶ）", () => {
+  it("版の PR だけ、どのジョブも流さない（名前だけでは飛ばさない。sonar は、飛んだジョブを待つので飛ぶ）", () => {
     const release =
       "!(startsWith(github.head_ref, 'release-please--') && github.event.pull_request.user.login == 'github-actions[bot]')";
     for (const id of ["dynamic-ci", ...split, "check"]) {
@@ -166,12 +166,7 @@ describe("CI は、検査をジョブに分け、1 つずつ最後まで流す",
     }
   });
 
-  it("flaky-tests は、main のテストが落ちても結果を送り、落ちたテストを通ったことにしない", () => {
-    const job = jobOf("flaky-tests");
-    assert.match(job, /github\.event_name == 'push' &&/u);
-    assert.match(job, /needs\.check-worker\.result == 'failure'/u);
-    assert.match(job, /\n {10}quarantine: false\n/u);
-    // 鍵を、テストのコードが動くジョブに渡さない
+  it("鍵を、テストのコードが動くジョブに渡さない", () => {
     assert.doesNotMatch(checks, /secrets\./u);
   });
 
