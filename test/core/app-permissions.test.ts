@@ -38,6 +38,7 @@ describe("本体の Worker の App に要る権限", () => {
       pull: { pull_requests: "write" },
       assignee: { pull_requests: "write", contents: "read", issues: "read" },
       evidence: { pull_requests: "write", contents: "read" },
+      "approval-recall": { pull_requests: "write", contents: "read" },
       approval: { checks: "write", contents: "read", issues: "read", pull_requests: "read" },
       branch: { contents: "write", pull_requests: "write" },
       "thread-close": { contents: "write", pull_requests: "write" },

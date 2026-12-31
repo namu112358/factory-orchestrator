@@ -17,12 +17,7 @@ import { changeLabelInstructions, listLabelInstructions } from "./label-instruct
 import { tryLabels } from "./label-trial-api.ts";
 import { changeLabelSetting, listLabelWrites } from "./label-write-api.ts";
 import { changeLimit, listLimits } from "./limits-api.ts";
-import {
-  changeCostsCapped,
-  changeMergeMode,
-  listCostsCapped,
-  listMergeModes,
-} from "./merge-mode-api.ts";
+import { changeReviewTarget, listReviewTargets } from "./merge-mode-api.ts";
 import { changeMode, listModes } from "./modes-api.ts";
 import { changeOwnLimit, listOwnLimits } from "./own-limits-api.ts";
 import { changeOwnPortOrder, listOwnPortOrders } from "./own-port-order-api.ts";
@@ -392,13 +387,8 @@ const RESOURCES: Record<string, Handlers> = {
     methods: ["PUT"],
   },
   merge: {
-    list: (env, at) => listMergeModes(env, at.who, at.account),
-    write: (_request, env, at, given) => changeMergeMode(env, at.who, at.account, given),
-    methods: ["PUT"],
-  },
-  costs: {
-    list: (env, at) => listCostsCapped(env, at.who, at.account),
-    write: (_request, env, at, given) => changeCostsCapped(env, at.who, at.account, given),
+    list: (env, at) => listReviewTargets(env, at.who, at.account),
+    write: (_request, env, at, given) => changeReviewTarget(env, at.who, at.account, given),
     methods: ["PUT"],
   },
   policies: {

@@ -12,7 +12,7 @@ import { isJudgeReply } from "./thread-post.ts";
 /** 第三者役の判定を、別の AI に見直させるときの、週の区切り・材料の形・答えの読み方（docs/design/worker.md の「判定の週ごとの見直し」） */
 
 const ThreadReviewSchema = record({
-  kind: v.literal("thread-review"),
+  kind: v.picklist(["thread-review"]),
   batch: v.pipe(v.string(), v.uuid()),
 });
 export type ThreadReviewRequest = v.InferOutput<typeof ThreadReviewSchema>;
@@ -72,17 +72,15 @@ export function codeIn(around: Kept): Pick<ReviewText, "code"> | null {
   return around.dropped === "no-code" ? { code: null } : null;
 }
 
-/** 見直す 1 件。shas は commit ごとに違うので、AI には番号で呼ばせ、どの版を読ませるかは Worker が決める */
-export type Shown = { id: number; sha: string; text: ReviewText };
-
+/** 見せた 1 件。commit は 1 件ごとに違うので、AI には番号で呼ばせ、どの版を読ませるかは Worker が決める */
 const seenShape = record({ id: positiveInt, sha: v.string() });
 export const seenReviews = v.array(seenShape);
-type SeenReview = v.InferOutput<typeof seenShape>;
+export type SeenReview = v.InferOutput<typeof seenShape>;
 
 const numberOf = (index: number): string => String(index + 1);
 
-export const reviewMaterial = (shown: readonly Shown[]) => ({
-  threads: shown.map(({ text }, i) => ({ thread: numberOf(i), ...text })),
+export const reviewMaterial = (shown: readonly ReviewText[]) => ({
+  threads: shown.map((text, i) => ({ thread: numberOf(i), ...text })),
 });
 
 export const REVIEW_READ_PATH = "`<スレッドの番号>/<リポジトリの根からのパス>`（例: `1/src/a.ts`）";
