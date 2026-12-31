@@ -26,6 +26,7 @@ const CHANGES: Change[] = [
   MODE,
   { path: "/api/accounts/acme/limits", body: { kind: "implement", limit: 2, shown: null } },
   { path: "/api/accounts/acme/merge", body: { merge_mode: "hotl", shown: null } },
+  { path: "/api/accounts/acme/costs", body: { on: true } },
   { path: "/api/accounts/acme/trunk", body: { feature: "merge-protection", on: true } },
   { path: "/api/accounts/acme/labels", body: { write: true } },
   {
@@ -39,6 +40,7 @@ const change = async (who: Call, { path, body }: Change, repository: string): Pr
 const TABLES = [
   "limit_changes",
   "merge_mode_changes",
+  "costs_capped_changes",
   "trunk_feature_changes",
   "label_write_changes",
   "label_instructions",
