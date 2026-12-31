@@ -44,6 +44,7 @@ async function seed(f: Factory, issue: number, owner?: string) {
     issue: Record<string, unknown>;
   };
   if (owner) {
+    f.github.issueAssignees.set(issue, [owner]);
     payload.sender = { login: owner };
     payload.issue.user = { login: owner };
   } else {
@@ -112,7 +113,8 @@ describe("/claim の答えのブランチと向き先", () => {
     expect(await (await handleClaim(claimRequest(12103), f.workerEnv())).json()).toMatchObject({
       branch: "dev-b/issue-12103",
     });
-    // 持ち主が分からなければ、{login} を含まない形
+    // 持ち主が分からなければ（担当者が bot だけ）、{login} を含まない形
+    f.github.issueAssignees.set(12104, ["helper[bot]"]);
     await seed(f, 12104);
     expect(await (await handleClaim(claimRequest(12104), f.workerEnv())).json()).toMatchObject({
       branch: "claude/issue-12104",

@@ -1,0 +1,51 @@
+/** 担当者が決まるまで、起動を待たせる（docs/design/routines.md の「回の持ち主の決め方」） */
+import type { HandoffStoreHost, OwnerStore } from "../dispatch/owner-store.ts";
+import type { Observed } from "../github/core/observe.ts";
+import type { Planned } from "./core/plan-ledger.ts";
+import type { PlanHost } from "./plan-host.ts";
+import { type GateRow, issueRow, type OwnerHold, type PlanSql } from "./plan-store.ts";
+
+/** 会話で進めた PR の担当者は pull-assignee が入れるので、待たせない */
+export function ownerHoldOf(
+  host: PlanHost,
+  issue: number,
+  { pull, assignees }: Observed,
+  now: number,
+): OwnerHold | null {
+  if (host.shadow() || pull?.attended !== undefined) return null;
+  const owners: OwnerStore = host.owners();
+  if (owners.unassigned(issue, assignees)) return "unassigned";
+  return owners.handoffs.until(issue, now) === null ? null : "handoff";
+}
+
+/** 起動する仕事があるのに待たせたときだけ、理由を残す */
+export function noteOwnerHold(sql: PlanSql, p: Planned, hold: OwnerHold | null): void {
+  const waits = p.job !== null && !p.actions.some((a) => a.type === "fire");
+  sql.exec("UPDATE plan_issues SET owner_hold = ? WHERE issue = ?", waits ? hold : null, p.issue);
+}
+
+/** 触るファイルの重なりか、担当者が空なので止めた待ちか（枠の空きを取り合わない） */
+export const heldWait = (r: GateRow): boolean =>
+  r.turn === "waiting" && (r.overlap_with !== null || r.owner_hold === "unassigned");
+
+/** 担当者を待たせているか、担当者を読んだ後かもしれない見直しの途中か */
+function awaitsOwnerOf(sql: PlanSql, issue: number): boolean {
+  if (issueRow(sql, issue)?.owner_hold === "unassigned") return true;
+  const reviewing = sql.exec("SELECT 1 FROM plan_pending WHERE issue = ? AND taken = 1", issue);
+  return reviewing.toArray().length > 0;
+}
+
+/** 担当者の付け替えが済んだか、担当者が入ったときの、見直しの合図（engine は後から作られるので、呼ぶたびに引く） */
+export const ownerSignals = (
+  sql: PlanSql,
+  engine: () => {
+    signal(issue: number, cause: string, urgent: boolean, now: number, at: number): void;
+  },
+): Pick<HandoffStoreHost, "review" | "assigned"> => ({
+  review: (issue, now) => engine().signal(issue, "handoff", true, now, now),
+  // 待たせている Issue と、担当者を読んだ後かもしれない見直し中の Issue だけにする（ほかも見直すと、見立ての付く前の Issue を拾う）
+  assigned: ({ issue, assignees, now }) => {
+    if (assignees.length > 0 && awaitsOwnerOf(sql, issue))
+      engine().signal(issue, "assigned", true, now, now);
+  },
+});

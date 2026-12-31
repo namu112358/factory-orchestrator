@@ -222,8 +222,10 @@ export class FakeGithub {
   readonly pushers = new Map<string, string[]>();
   /** 置いた回数だけ、`GET /activity` が 503 で失敗する */
   failActivity = 0;
-  /** Issue の番号 → 担当者 */
+  /** Issue の番号 → 担当者。置いていない Issue の担当者は、作った人（factory.ts の issueLabel）と同じ defaultAssignee */
   readonly issueAssignees = new Map<number, string[]>();
+  /** null なら、置いていない Issue の担当者は空 */
+  defaultAssignee: string | null = "someone";
   /** 置いた回数だけ、`DELETE /issues/{n}/assignees` が 503 で失敗する */
   failUnassign = 0;
   /** 担当者に足せない人（小文字のログイン名） */
@@ -555,7 +557,7 @@ export class FakeGithub {
     if (!pull && !this.labels.has(number))
       return Response.json({ message: "Not Found" }, { status: 404 });
     const body = await request.json<{ assignees: string[] }>();
-    const now = (pull ? pull.assignees : this.issueAssignees.get(number)) ?? [];
+    const now = (pull ? pull.assignees : this.assigneesOf(number)) ?? [];
     const adding = body.assignees.filter(
       (l) => !this.unassignable.has(l.toLowerCase()) && !now.includes(l),
     );
@@ -571,8 +573,13 @@ export class FakeGithub {
       : this.assign(number, request);
   }
 
+  assigneesOf(issue: number): string[] {
+    const fallback = this.defaultAssignee === null ? [] : [this.defaultAssignee];
+    return this.issueAssignees.get(issue) ?? fallback;
+  }
+
   private assigneesJson(issue: number) {
-    return (this.issueAssignees.get(issue) ?? []).map((login) => ({ login }));
+    return this.assigneesOf(issue).map((login) => ({ login }));
   }
 
   private async unassign(issue: number, request: Request): Promise<Response> {
@@ -581,7 +588,7 @@ export class FakeGithub {
       return new Response(null, { status: 503 });
     }
     const body = await request.json<{ assignees: string[] }>();
-    const now = this.issueAssignees.get(issue) ?? [];
+    const now = this.assigneesOf(issue);
     this.issueAssignees.set(
       issue,
       now.filter((l) => !body.assignees.includes(l)),

@@ -28,6 +28,7 @@ type World = { mode?: Mode; author?: string; labels?: string[] };
 
 async function unassigned(o: World = {}): Promise<Factory> {
   const f = await Factory.create(o.mode ?? "live");
+  f.github.defaultAssignee = null;
   f.github.labels.set(ISSUE, new Set(o.labels ?? ["state:working"]));
   f.github.authors.set(ISSUE, {
     login: o.author ?? "dev-z",
