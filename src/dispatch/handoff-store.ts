@@ -38,12 +38,14 @@ export type HandoffStoreHost = {
   shadow(): boolean;
   /** その Issue を、すぐに見直させる */
   review(issue: number, now: number): void;
+  /** 回が今動いているか（起動を頼んだばかりの回も） */
+  running(issue: number, now: number): boolean;
   /** 担当者を読んだ。担当者が入るのを待たせている Issue なら、すぐに見直させる */
   assigned(read: { issue: number; assignees: readonly string[]; now: number }): void;
 };
 
-const jsonOf = (placed: readonly Placed[] | null): string | null =>
-  placed === null ? null : JSON.stringify(placed);
+export const jsonOf = (list: readonly unknown[] | null): string | null =>
+  list === null ? null : JSON.stringify(list);
 
 /** 仕組みが書く担当者の控えと、付け替えの頼み（表 issue_owners の placed・handoff）。トランザクションは張らない */
 export class HandoffStore {
@@ -65,7 +67,7 @@ export class HandoffStore {
     this.host.enqueue({
       kind: "action",
       id: crypto.randomUUID(),
-      action: { type: "assign", issue, login },
+      action: { type: "assign", issue, login, at },
       reason: "marked",
       deliveryId: null,
       at,
@@ -94,10 +96,11 @@ export class HandoffStore {
       this.host.assigned({ issue, assignees: live?.assignees ?? [], now });
       return;
     }
-    const { assignee, seenAt, placed } = live === null ? kept : withLive(kept, live);
+    const { assignee, assignees, seenAt, placed } = live === null ? kept : withLive(kept, live);
     this.host.sql.exec(
-      "UPDATE issue_owners SET handoff = NULL, assignee = ?, seen_at = ?, placed = ? WHERE issue = ?",
+      "UPDATE issue_owners SET handoff = NULL, assignee = ?, assignees = ?, seen_at = ?, placed = ? WHERE issue = ?",
       assignee,
+      jsonOf(assignees),
       seenAt,
       jsonOf(placed),
       issue,
