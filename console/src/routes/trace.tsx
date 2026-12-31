@@ -57,7 +57,7 @@ function PullTrace({ account, repository, pr }: Props) {
       {/* 既定の overflow-hidden では、行の詳細を画面の端に留められない */}
       <Card className="overflow-clip">
         <Summary trace={data} />
-        {data.spans.length > 0 && <TraceChart spans={data.spans} />}
+        {data.spans.length > 0 && <TraceChart spans={data.spans} dropped={data.dropped_spans} />}
       </Card>
     </>
   );
