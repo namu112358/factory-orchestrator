@@ -14,6 +14,9 @@ export type ApprovalRecallRequest = v.InferOutput<typeof ApprovalRecallRequestSc
 export const isApprovalRecallRequest = (x: unknown): x is ApprovalRecallRequest =>
   v.is(ApprovalRecallRequestSchema, x);
 
+/** GitHub が push の前の頭を返すと、今の頭を承認していると読み違えるので、少しだけ待つ。検査が通って列に入るよりは、ずっと早い */
+export const APPROVAL_RECALL_DELAY_SECONDS = 10;
+
 export function approvalRecallRequestOf(
   event: string,
   payload: unknown,

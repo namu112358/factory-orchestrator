@@ -5,6 +5,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { GITHUB_SYNC_MAX_ATTEMPTS } from "../../src/dispatch/core/dispatch.ts";
+import { APPROVAL_RECALL_DELAY_SECONDS } from "../../src/github/core/approval-recall.ts";
 import { testAppPem } from "./support/app-key.ts";
 import { Factory, type Mode } from "./support/factory.ts";
 import { clearRecords } from "./support/records.ts";
@@ -152,6 +153,7 @@ async function push(f: Factory): Promise<void> {
     },
   });
   expect(response.status).toBe(200);
+  await f.advance(APPROVAL_RECALL_DELAY_SECONDS * 1000);
   await f.pump();
 }
 
@@ -301,6 +303,15 @@ describe("GitHub が失敗したとき", () => {
     expect(github.writes).toEqual(["頼む owner"]);
     await retried(f);
     expect(github.writes).toEqual(["頼む owner", ...DONE]);
+  });
+
+  it("承認の 1 つを外せなくても、ほかの人の承認は外す", async () => {
+    const { f, github } = await setUp();
+    github.reviews = [approved(1, OLD), approved(2, OLD, "other")];
+    github.changes[HEAD] = { "src/a.ts": "+2" };
+    github.failures["PUT dismissals"] = [422];
+    await push(f);
+    expect(github.writes).toEqual(["頼む owner", "頼む other", "外す 2"]);
   });
 
   it("頼み直せない人の承認も外す", async () => {

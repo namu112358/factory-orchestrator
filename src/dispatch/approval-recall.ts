@@ -75,11 +75,16 @@ async function recall(ask: Ask, pr: number): Promise<void> {
   if (stale.length === 0) return;
   // 比べている間に付いた新しい承認は、比べた答えでは外さない
   const now = new Map(approvalsOf(await readReviews(ask)).map((a) => [a.login, a]));
-  for (const { approval, message } of stale) {
-    if (now.get(approval.login)?.reviews.at(-1) !== approval.reviews.at(-1)) continue;
-    await withdraw(ask, approval, message);
-    console.log("承認を外しました", { pr, reviews: approval.reviews });
-  }
+  const current = stale.filter(
+    ({ approval }) => now.get(approval.login)?.reviews.at(-1) === approval.reviews.at(-1),
+  );
+  // 1 つ外せなくても残りは外し、最後に受け直すか、あきらめる
+  const failed: Answer[] = [];
+  for (const { approval, message } of current)
+    failed.push(...(await withdraw(ask, approval, message)));
+  console.log("承認を外しました", { pr, people: current.length, failed: failed.length });
+  const worst = failed.find(({ verdict }) => verdict.kind === "retry") ?? failed[0];
+  if (worst !== undefined) throw new Unanswered(worst.verdict);
 }
 
 async function readReviews(ask: Ask): Promise<Review[]> {
@@ -139,19 +144,25 @@ async function snapshot(ask: Ask, base: string, commit: string): Promise<Snapsho
 
 /**
  * 先に頼み直す。先に外すと、頼み直しだけが失敗して受け直したときに、外した承認がもう見つからず、だれにも頼まずに終わる。
- * 頼めない人（書き込みの権限を失ったなど）でも、承認は外す。いちばん新しい承認を最後に外すのも、途中で失敗したら続きからできるように
+ * 頼めない人（書き込みの権限を失ったなど）でも、承認は外す。外せなかった答えを返す
  */
-async function withdraw(ask: Ask, { login, reviews }: Approval, message: string): Promise<void> {
+async function withdraw(
+  ask: Ask,
+  { login, reviews }: Approval,
+  message: string,
+): Promise<Answer[]> {
   const asked = await ask(`POST ${PULL}/requested_reviewers`, { reviewers: [login] });
-  if (asked.verdict.kind === "retry") throw new Unanswered(asked.verdict);
+  if (asked.verdict.kind === "retry") return [asked];
   if (asked.verdict.kind === "fatal")
     console.error("承認を外した人に、レビューを頼み直せません", asked.status);
-  for (const review of reviews)
-    bodyOf(
-      await ask(`PUT ${PULL}/reviews/{review_id}/dismissals`, {
-        review_id: review,
-        message,
-        event: "DISMISS",
-      }),
-    );
+  const failed: Answer[] = [];
+  for (const review of reviews) {
+    const answer = await ask(`PUT ${PULL}/reviews/{review_id}/dismissals`, {
+      review_id: review,
+      message,
+      event: "DISMISS",
+    });
+    if (answer.verdict.kind !== "ok") failed.push(answer);
+  }
+  return failed;
 }

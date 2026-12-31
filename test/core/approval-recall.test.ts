@@ -71,6 +71,13 @@ describe("今も有効な承認", () => {
     );
   });
 
+  it("取り下げられた前の承認は外す一覧に入れず、ログイン名の無い人は数えない", () => {
+    const rows = [review(1, "APPROVED"), review(2, "DISMISSED"), review(3, "APPROVED")];
+    assert.deepEqual(approvals(...rows), [{ login: "owner", reviews: [1, 3], commit: B }]);
+    assert.deepEqual(approvals(...rows, review(4, "CHANGES_REQUESTED")), []);
+    assert.deepEqual(approvals({ ...review(1, "APPROVED"), user: { type: "User" } }), []);
+  });
+
   it("後で変更を求めた・取り下げられた承認と、bot の承認は数えない", () => {
     for (const state of ["CHANGES_REQUESTED", "DISMISSED"])
       assert.deepEqual(approvals(review(1, "APPROVED"), review(2, state)), []);
@@ -88,6 +95,7 @@ describe("承認の後の commit が、取り込みだけか", () => {
 
   it("承認した commit の後が全部取り込みで、一覧が頭まであるときだけ", () => {
     assert.equal(mergedOnlySince(A, B, [plain(A), merge(B)]), true);
+    assert.equal(mergedOnlySince(A, C, [plain(A), merge(B), merge(C)]), true);
     assert.equal(mergedOnlySince(A, C, [plain(A), plain(B), merge(C)]), false);
     assert.equal(mergedOnlySince(A, B, [merge(B)]), false);
     assert.equal(mergedOnlySince(A, C, [plain(A), merge(B)]), false);
@@ -161,6 +169,11 @@ describe("承認の後に変わったファイル", () => {
     const unreadable = { changes: null, tree: null };
     assert.equal(changedAfterApproval(unreadable, one, true), null);
     assert.equal(changedAfterApproval(one, unreadable, true), null);
+    const gone = at({ "src/a.ts": { patch: "+1" }, "src/new.ts": { patch: "+1" } });
+    assert.deepEqual(changedAfterApproval({ ...one, tree: null }, gone, true), [
+      "src/a.ts",
+      "src/new.ts",
+    ]);
     const cut = (s: typeof one) => ({ ...s, tree: { ...s.tree, truncated: true } });
     const lower = at({ "src/lower.ts": { patch: "+1" }, "src/b.ts": { patch: "+1" } });
     assert.deepEqual(changedAfterApproval(lower, cut(at({}, {})), true), [
@@ -177,6 +190,7 @@ describe("承認を外す文", () => {
     assert.match(message, /承認した commit a1a1a1a の後に PR の中身が変わった/u);
     assert.ok(message.includes("`f0`・`f1`"));
     assert.ok(message.endsWith("`f19` ほか 2 件"));
+    assert.ok(recallMessage(A, files.slice(0, 20)).endsWith("`f19`"));
     assert.ok(recallMessage(A, ["f"]).endsWith("`f`"));
   });
 

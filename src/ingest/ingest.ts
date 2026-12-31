@@ -3,7 +3,10 @@ import { withRunColumn } from "../d1/run-column.ts";
 import { type RecordStatement } from "../director/contract.ts";
 import { type People, peopleOf } from "../flow/core/person.ts";
 import { approvalCheckRequestOf } from "../github/core/approval-check.ts";
-import { approvalRecallRequestOf } from "../github/core/approval-recall.ts";
+import {
+  APPROVAL_RECALL_DELAY_SECONDS,
+  approvalRecallRequestOf,
+} from "../github/core/approval-recall.ts";
 import {
   EVIDENCE_CHECK_DELAY_SECONDS,
   evidenceCheckRequestOf,
@@ -244,8 +247,6 @@ export async function handleGithub(
   await askLabels(env, event, payload, delivery);
   await askFollowUps(opened);
   await askApprovalCheck(env, event, payload, delivery);
-  // 積めなくても受け口は落とさない（次の push で、また積む）。証拠と違って待たない（マージの列に入る前に外すため）
-  await askWrites(env, [approvalRecallRequestOf(event, payload)], "承認の外し直し", delivery);
   await askPullRisk(opened);
   await askProtectionsCheck(env, event, payload, delivery);
   const delivered = { event, payload, delivery, receivedAt };
@@ -406,13 +407,14 @@ const threadsRequestOf = ({ env, event, payload }: OpenedEvent) =>
 function followUpsOf(opened: OpenedEvent): MessageSendRequest[] {
   const { event, payload } = opened;
   return [
+    ...delayed(approvalRecallRequestOf(event, payload), APPROVAL_RECALL_DELAY_SECONDS),
     ...delayed(evidenceCheckRequestOf(event, payload), EVIDENCE_CHECK_DELAY_SECONDS),
     ...delayed(pullAssigneeRequestOf(event, payload), PULL_ASSIGNEE_DELAY_SECONDS),
     ...delayed(threadsRequestOf(opened), REVIEW_THREADS_DELAY_SECONDS),
   ];
 }
 
-/** 積めなくても受け口は落とさない（証拠の印は次の push か Ready で、担当者は毎時の突き合わせで、判定の要るスレッドは次の返信か push か検査の終わりで、また積む） */
+/** 積めなくても受け口は落とさない（承認の外し直しは次の push で、証拠の印は次の push か Ready で、担当者は毎時の突き合わせで、判定の要るスレッドは次の返信か push か検査の終わりで、また積む） */
 async function askFollowUps(opened: OpenedEvent): Promise<void> {
   const requests = followUpsOf(opened);
   if (requests.length === 0) return;
@@ -420,7 +422,7 @@ async function askFollowUps(opened: OpenedEvent): Promise<void> {
     await opened.env.GITHUB_SYNC_QUEUE.sendBatch(requests);
   } catch (error) {
     console.error(
-      "証拠の印・担当者・判定の要るスレッドの確かめを積めませんでした",
+      "承認の外し直し・証拠の印・担当者・判定の要るスレッドの確かめを積めませんでした",
       opened.delivery,
       requests,
       error,
