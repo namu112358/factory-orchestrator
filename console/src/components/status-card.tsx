@@ -1,3 +1,4 @@
+import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import {
   CircleAlertIcon,
@@ -5,15 +6,20 @@ import {
   ClockIcon,
   type LucideIcon,
   RefreshCwIcon,
+  ScrollTextIcon,
   UserIcon,
 } from "lucide-react";
-import type { ReactNode } from "react";
+import { type ReactNode, useState } from "react";
 
+import { QueryErrorNote } from "@/components/error-note";
 import { IssueLink } from "@/components/issue-link";
+import { PolicyDialog } from "@/components/policy-dialog";
 import { RepositoryHeading } from "@/components/repository-heading";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 
+import { policiesQuery, type Proposal } from "../lib/policy-api.ts";
 import type { RepositoryStatus, Standing } from "../lib/status-api.ts";
 import { troublesOf } from "../lib/status-words.ts";
 import { formatShortTime } from "../lib/words.ts";
@@ -24,19 +30,46 @@ const PLACES = [
   { place: "running", title: "自動で進行中", Icon: RefreshCwIcon, tone: "success" },
 ] as const;
 
-export function StatusCard({ status }: Readonly<{ status: RepositoryStatus }>) {
+type Props = Readonly<{ account: string; status: RepositoryStatus }>;
+
+export function StatusCard({ account, status }: Props) {
   const { repository, issues } = status;
   const on = (place: Standing["place"]) => issues.filter((i) => i.place === place);
+  const { data, error } = useQuery(policiesQuery(account));
+  const policies = data?.repositories.find((r) => r.repository === repository);
+  const proposals = policies?.proposals ?? [];
+  // 承認して一覧から消えた後も、ダイアログの中の知らせを読めるように、開いた案をここに残す
+  const [opened, setOpened] = useState<Proposal | null>(null);
+  const mine = new Set(on("person").map((i) => i.issue));
   return (
     <Card className="gap-0 pb-0">
       <CardContent className="grid gap-2 pb-4">
         <RepositoryHeading name={repository} mode={status.mode} />
         <Freshness status={status} />
+        <QueryErrorNote error={error} />
       </CardContent>
       {PLACES.map(({ place, ...look }) => (
-        <Section key={place} {...look} repository={repository} issues={on(place)} />
+        <Section
+          key={place}
+          {...look}
+          repository={repository}
+          issues={on(place)}
+          proposals={place === "person" ? proposals : []}
+          onOpen={setOpened}
+        />
       ))}
+      <OtherProposals proposals={proposals.filter((p) => !mine.has(p.issue))} onOpen={setOpened} />
       <Manual repository={repository} issues={on("manual")} />
+      {opened !== null && (
+        <PolicyDialog
+          account={account}
+          repository={repository}
+          title={issues.find((i) => i.issue === opened.issue)?.title}
+          admin={policies?.admin ?? false}
+          proposal={opened}
+          onClose={() => setOpened(null)}
+        />
+      )}
     </Card>
   );
 }
@@ -96,9 +129,15 @@ function SectionHeading({ title, Icon, tone, count }: Readonly<HeadingProps>) {
 }
 
 type IssuesProps = { repository: string; issues: readonly Standing[] };
-type SectionProps = IssuesProps & Omit<HeadingProps, "count">;
+type SectionProps = IssuesProps &
+  Omit<HeadingProps, "count"> & {
+    /** 行から開ける方針の案 */
+    proposals: readonly Proposal[];
+    onOpen: Open;
+  };
 
-function Section({ title, Icon, tone, repository, issues }: Readonly<SectionProps>) {
+function Section(props: Readonly<SectionProps>) {
+  const { title, Icon, tone, repository, issues, proposals, onOpen } = props;
   if (issues.length === 0) return null;
   return (
     <section className="grid gap-1 border-t px-(--card-spacing) py-4" aria-label={title}>
@@ -117,6 +156,11 @@ function Section({ title, Icon, tone, repository, issues }: Readonly<SectionProp
               )}
             </div>
             <Next issue={issue} />
+            {proposals
+              .filter((p) => p.issue === issue.issue)
+              .map((p) => (
+                <OpenProposal key={p.issue} proposal={p} onOpen={onOpen} />
+              ))}
           </li>
         ))}
       </ul>
@@ -203,6 +247,32 @@ function Manual({ repository, issues }: Readonly<IssuesProps>) {
             ))}
           </ul>
         </details>
+      ))}
+    </section>
+  );
+}
+
+type Open = (proposal: Proposal) => void;
+
+function OpenProposal({ proposal, onOpen }: Readonly<{ proposal: Proposal; onOpen: Open }>) {
+  return (
+    <Button variant="outline" className="h-10 w-fit sm:h-8" onClick={() => onOpen(proposal)}>
+      #{proposal.issue} の方針の案を読む
+    </Button>
+  );
+}
+
+type OtherProps = Readonly<{ proposals: readonly Proposal[]; onOpen: Open }>;
+
+/** 案を待つ間も自動で進む Issue があるので、「人の番」に行の無い案をここに出す */
+function OtherProposals({ proposals, onOpen }: OtherProps) {
+  if (proposals.length === 0) return null;
+  const look = { title: "方針の案", Icon: ScrollTextIcon, tone: "secondary" } as const;
+  return (
+    <section className="grid gap-3 border-t px-(--card-spacing) py-4" aria-label={look.title}>
+      <SectionHeading {...look} count={proposals.length} />
+      {proposals.map((p) => (
+        <OpenProposal key={p.issue} proposal={p} onOpen={onOpen} />
       ))}
     </section>
   );
