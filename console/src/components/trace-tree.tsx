@@ -11,8 +11,7 @@ import { formatShortTime } from "../lib/words.ts";
 const INDENTS = ["pl-0", "pl-3", "pl-6", "pl-9", "pl-12", "pl-15"] as const;
 
 function timeWords({ kind, start, end }: Node): string {
-  if (start === null && end === null) return "時刻の記録なし";
-  if (start === null) return "始まりの記録なし";
+  if (start === null) return end === null ? "時刻の記録なし" : "始まりの記録なし";
   if (end === null) return "終了の記録なし";
   // push の記録は時刻だけで、長さが無い
   return kind === "push" ? formatShortTime(start) : formatDuration(end - start);
@@ -152,12 +151,12 @@ function NameCell({ node, depth, open }: Pick<RowProps, "node" | "depth" | "open
         <span className="min-w-0 wrap-anywhere @2xl/main:truncate">
           {kind} <span className="text-muted-foreground">{name}</span>
         </span>
-        {result !== null && (
-          <span className={cn("shrink-0", result.bad && "font-semibold text-destructive")}>
-            {result.words}
-          </span>
-        )}
+        {result !== null && <ResultWords {...result} />}
       </div>
     </td>
   );
+}
+
+function ResultWords({ words, bad }: Readonly<NonNullable<Node["result"]>>) {
+  return <span className={cn("shrink-0", bad && "font-semibold text-destructive")}>{words}</span>;
 }
