@@ -120,6 +120,7 @@ export function readyToReview(
     reads.checks,
     naming,
     reads.knownGates,
+    true,
   );
   const green = !queueFailed && [ci, review].every((c) => c.state === "success");
   if (!green || readChangesRequested(reads.reviews, headSha, reads.writers, naming) !== null) {

@@ -15,6 +15,7 @@ import { byCodeUnit } from "../../src/flow/core/order.ts";
 import {
   AI_DEADLINE_MS,
   OUTSIDE_DEADLINE_MS,
+  ROUTINE_PR_AUTHOR,
   START_DEADLINE_MS,
 } from "../../src/flow/core/rules.ts";
 import { JOBS } from "../../src/flow/core/types.ts";
@@ -77,6 +78,14 @@ async function claimToken(f: Factory, issue: number, run: number): Promise<strin
   await f.settle();
   return body.token;
 }
+
+const UNCOUNTED = [
+  { app: "mergify", checks: null },
+  {
+    app: ROUTINE_PR_AUTHOR.replace("[bot]", ""),
+    checks: ["merge-approval", "Trunk Merge Protection"],
+  },
+];
 
 describe("手順の文（/claim の guides）", () => {
   it("どの仕事にも手順があり、手順が参照する同じディレクトリの手順も入っている", () => {
@@ -176,6 +185,7 @@ describe("POST /claim", () => {
         rerun: "@pullfrog review",
       },
       queue: { check: "Mergify Merge Queue", failed_titles: ["Dequeued — checks failed"] },
+      uncounted: UNCOUNTED,
     });
     await f.settle();
     const view = await f.planOf(4001);
