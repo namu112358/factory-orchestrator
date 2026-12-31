@@ -51,7 +51,8 @@ class CommandReader {
   words = [];
   word = "";
   inWord = false;
-  quote = null;
+  // 引用符の外では ""
+  quote = "";
   // 開いている $( … )・` … `・( … ) と、開く前の引用符（閉じたら戻す）
   open = [];
 
@@ -75,13 +76,13 @@ class CommandReader {
   enter(close) {
     this.endCommand();
     this.open.push({ close, quote: this.quote });
-    this.quote = null;
+    this.quote = "";
   }
 
   leave() {
     this.endCommand();
-    this.quote = this.open.pop()?.quote ?? null;
-    this.inWord = this.quote !== null;
+    this.quote = this.open.pop()?.quote ?? "";
+    this.inWord = this.quote !== "";
   }
 
   isOpen(close) {
@@ -108,18 +109,18 @@ class CommandReader {
 
   readText(c, next) {
     if (c === "\\" && next !== undefined) return this.readEscaped(next);
-    return this.quote === null ? this.readBare(c) : this.readQuoted(c);
+    return this.quote === "" ? this.readBare(c) : this.readQuoted(c);
   }
 
   readQuoted(c) {
-    if (c === this.quote) this.quote = null;
+    if (c === this.quote) this.quote = "";
     else this.word += c;
     return 1;
   }
 
   readEscaped(next) {
     // 引用符の外の \ と改行は、行をつなぐだけで、語に入らない
-    if (this.quote !== null || next !== "\n") this.add(next);
+    if (this.quote !== "" || next !== "\n") this.add(next);
     return 2;
   }
 
