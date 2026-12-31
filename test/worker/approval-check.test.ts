@@ -50,6 +50,12 @@ const edited = (versions: (string | null)[], totalCount = versions.length) => ({
   userContentEdits: { totalCount, nodes: versions.map((diff) => ({ diff })) },
 });
 
+/** GitHub が結んだ Issue（本文に無くても、画面の横の欄で結べる） */
+const closing = (issues: number[], nameWithOwner = "owner/repo", totalCount = issues.length) => ({
+  totalCount,
+  nodes: issues.map((number) => ({ number, repository: { nameWithOwner } })),
+});
+
 /** GraphQL の答えと、書かれたチェックだけの偽の GitHub。ほかの口は、もとの偽の GitHub に渡す */
 class ApprovalGithub {
   own: Pull & Record<string, unknown> = pullOf(PR, SMALL);
@@ -132,6 +138,7 @@ class ApprovalGithub {
     const pullRequest = {
       state: "OPEN",
       isCrossRepository: false,
+      closingIssuesReferences: closing([]),
       ...this.own,
       commits: { nodes: [{ commit }] },
     };
@@ -418,6 +425,23 @@ describe("承認済みの方針", () => {
       github.own = pullOf(PR, CHILD, { headRefName: `claude/issue-${issue}` });
       await receive(f);
       expect(github.conclusions, String(issue)).toEqual([conclusion]);
+    }
+  });
+
+  it("本文に無くても、GitHub が結んだ Issue が方針と関わらないか、全部を読めなければ待たせる", async () => {
+    const cases = [
+      [closing([7, 8], "Owner/Repo"), "success"],
+      [closing([8, 9]), "neutral"],
+      [closing([7], "owner/other"), "neutral"],
+      [closing([8], "owner/repo", 2), "neutral"],
+      [{ totalCount: 1, nodes: [null] }, "neutral"],
+      [null, "neutral"],
+    ] as const;
+    for (const [closingIssuesReferences, conclusion] of cases) {
+      const { f, github } = await approved();
+      github.own = pullOf(PR, CHILD, { closingIssuesReferences });
+      await receive(f);
+      expect(github.conclusions, JSON.stringify(closingIssuesReferences)).toEqual([conclusion]);
     }
   });
 

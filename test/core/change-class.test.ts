@@ -287,6 +287,7 @@ describe("policyOf", () => {
     const lines = [
       `方針: ${ID} の範囲内`,
       `方針: ${ID} の範囲内 — `,
+      `方針: ${ID} の範囲内 —\nRefs #7`,
       `方針: ${ID.slice(1)} の範囲内 — a`,
       `方針: ${ID}`,
       `\`\`\`\n${line}\n\`\`\``,

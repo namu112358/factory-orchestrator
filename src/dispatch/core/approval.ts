@@ -21,6 +21,8 @@ import type { Compared } from "./protected-paths.ts";
 
 /** これより多く書き換えた本文は、全部の版を確かめられないので、承認を待たせる */
 const MAX_EDITS = 100;
+/** これより多い Issue に結べば、全部は確かめられないので、方針を当てない */
+const MAX_CLOSING = 50;
 /** これより多い PR が同じ commit を含めば、全部は確かめられないので、承認を待たせる */
 const MAX_PULLS = 50;
 
@@ -30,6 +32,7 @@ export const APPROVAL_QUERY = `query($owner: String!, $name: String!, $number: I
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
       state isCrossRepository ${PULL}
+      closingIssuesReferences(first: ${MAX_CLOSING}) { totalCount nodes { number repository { nameWithOwner } } }
       commits(last: 1) { nodes { commit {
         oid associatedPullRequests(first: ${MAX_PULLS}) { totalCount nodes { ${PULL} } }
       } } }
@@ -61,6 +64,16 @@ const answerShape = record({
         ...pullEntries,
         state: v.string(),
         isCrossRepository: v.boolean(),
+        closingIssuesReferences: v.nullable(
+          record({
+            totalCount: v.number(),
+            nodes: v.array(
+              v.nullable(
+                record({ number: positiveInt, repository: record({ nameWithOwner: v.string() }) }),
+              ),
+            ),
+          }),
+        ),
         commits: record({
           nodes: v.tuple([
             record({
@@ -132,15 +145,26 @@ const mentionsIn = (body: string) =>
     .flatMap((line) => [...line.matchAll(REFERENCE)])
     .map(([, name, issue]) => ({ name, issue: Number(issue) }));
 
+/** GitHub が結んだ Issue（画面の横の欄で結んだものは、本文に出ない）。全部を読めていなければ undefined */
+const closingOf = ({ closingIssuesReferences: closing }: ApprovalPull) => {
+  const found = closing?.nodes.flatMap((node) =>
+    node === null ? [] : [{ name: node.repository.nameWithOwner, issue: node.number }],
+  );
+  return found?.length === closing?.totalCount ? found : undefined;
+};
+
 type Place = { repository: string; naming: Naming };
 
 /**
  * PR が結ぶ Issue。本文に結ぶ行が無いか、別のリポジトリのものがあれば空。linkedIssues は読めない形（URL・引用・飾り）を落とすので、
  * mentionsIn の番号も全部足す（数えすぎても、待つだけで済む）。ブランチの名前が指す Issue は、本文に無くても結ばれている
  */
-const linkedAnyhow = ({ body, headRefName }: Pull, { repository, naming }: Place): number[] => {
+const linkedAnyhow = (pull: ApprovalPull, { repository, naming }: Place): number[] => {
+  const { body, headRefName } = pull;
   const linked = linkedIssues(body, repository);
-  const mentions = mentionsIn(body);
+  const closing = closingOf(pull);
+  if (closing === undefined) return [];
+  const mentions = [...mentionsIn(body), ...closing];
   const elsewhere = mentions.some(
     ({ name }) => name && name.toLowerCase() !== repository.toLowerCase(),
   );
