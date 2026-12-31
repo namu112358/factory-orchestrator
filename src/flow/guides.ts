@@ -5,6 +5,7 @@ import consult from "../../docs/jobs/consult.md";
 import decide from "../../docs/jobs/decide.md";
 import delegate from "../../docs/jobs/delegate.md";
 import doubt from "../../docs/jobs/doubt.md";
+import explainerSample from "../../docs/jobs/explainer-sample.md";
 import fix from "../../docs/jobs/fix.md";
 import implement from "../../docs/jobs/implement.md";
 import prereview from "../../docs/jobs/prereview.md";
@@ -28,6 +29,7 @@ export const JOB_GUIDES: Readonly<Record<string, string>> = {
   "decide.md": decide,
   "delegate.md": delegate,
   "doubt.md": doubt,
+  "explainer-sample.md": explainerSample,
   "fix.md": fix,
   "implement.md": implement,
   "prereview.md": prereview,
