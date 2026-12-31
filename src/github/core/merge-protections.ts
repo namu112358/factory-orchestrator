@@ -8,6 +8,7 @@ import {
   allMet,
   type Condition,
   conditionsOf,
+  type Fact,
   type Facts,
   type Outcome,
   outcomeOf,
@@ -175,6 +176,54 @@ export function judge(protections: readonly Protection[], facts: Facts, builtIn:
   const rules = [...rows, ...builtInRows(builtIn)];
   return { outcome: SEVEREST.find((o) => rules.some((r) => r.outcome === o)) ?? "none", rules };
 }
+
+/** PR が開いている間に変わらない事実（ラベル・チェック・レビューは入れない） */
+type Fixed = {
+  number: number;
+  author: string;
+  head: string;
+  headRepository: string;
+  base: string;
+  repository: string;
+};
+
+const fixedFacts = (pull: Fixed): Facts =>
+  new Map<string, Fact>([
+    ["number", pull.number],
+    ["author", pull.author],
+    ["head", pull.head],
+    ["head-repo-full-name", pull.headRepository],
+    ["from-fork", pull.headRepository !== pull.repository],
+    ["base", pull.base],
+    ["repository-full-name", pull.repository],
+    // Ready になり、列にいないときに当たる決まりも見る
+    ["draft", false],
+    ["queue-position", -1],
+  ]);
+
+/** 当たるのが確かで、満たせないのも確かな決まりがあるか。事実に無い属性は「判定できない」になり、数えない */
+const neverMet = (protections: readonly Protection[], facts: Facts): boolean =>
+  protections.some(
+    ({ when, success }) => allMet(when, facts) === "met" && allMet(success, facts) === "unmet",
+  );
+
+/** 今の作者では入らず、作者だけを prAuthor に替えれば止まらない PR か（作り直せば進む PR だけを選ぶ） */
+export const blockedOnlyByAuthor = (
+  protections: readonly Protection[],
+  pull: Fixed,
+  prAuthor: string,
+): boolean =>
+  neverMet(protections, fixedFacts(pull)) &&
+  !neverMet(protections, fixedFacts({ ...pull, author: prAuthor }));
+
+const readsAuthor = (condition: Condition): boolean =>
+  condition.kind === "test"
+    ? /^-?author(?![a-z-])/u.test(condition.text.trim())
+    : condition.of.some(readsAuthor);
+
+/** 作者を満たす条件にした決まりがあるか。無ければ、blockedOnlyByAuthor に当たる PR は無い */
+export const limitsAuthor = (protections: readonly Protection[]): boolean =>
+  protections.some(({ when, success }) => [...when, ...success].some(readsAuthor));
 
 const MARK: Readonly<Record<Outcome, string>> = {
   met: "満たした",
