@@ -33,8 +33,10 @@ export type OwnerRecord = {
   markedBy: string | null;
   markedAt: number | null;
   assignee: string | null;
+  /** 担当者の全員（bot も）。null は、控える前の版が書いたきりか、全員の分からない出来事で書いた行 */
+  assignees: readonly string[] | null;
   author: string | null;
-  /** assignee・author を書いた出来事の時刻（古い出来事で書き直さない） */
+  /** assignee・assignees・author を書いた出来事の時刻（古い出来事で書き直さない） */
   seenAt: number | null;
   /** 控えの無い担当者は、人が明示的に入れたものと読む。null は、控える前の版が書いたきりの行 */
   placed: readonly Placed[] | null;
@@ -46,6 +48,7 @@ export const EMPTY_OWNER: OwnerRecord = {
   markedBy: null,
   markedAt: null,
   assignee: null,
+  assignees: null,
   author: null,
   seenAt: null,
   placed: [],
@@ -186,6 +189,7 @@ export function noteOwner(record: OwnerRecord, people: People, time: number): Ow
     next = {
       ...next,
       assignee: leadOf(people, next),
+      assignees: people.assignees ?? null,
       author: people.author ?? next.author,
       seenAt: time,
     };
@@ -207,11 +211,17 @@ export function ownerOf(record: OwnerRecord | null): Owner | null {
 }
 
 /**
- * 担当者が空か。bot だけなら、空としない（人に替えも足しもしないので、待っても人の担当者は入らない）。人がいるかは台帳で見る
- * （assignees を読む間に届いた、新しい出来事を先にする）
+ * 担当者が空か。bot だけなら、空としない（人に替えも足しもしないので、待っても人の担当者は入らない）。台帳で見る
+ * （assignees を読む間に届いた、新しい出来事を先にする）。台帳に全員が無ければ、読んだ assignees で補う
  */
-export const unassigned = (record: OwnerRecord | null, assignees: readonly string[]): boolean =>
-  (record?.assignee ?? null) === null && (assignees.length === 0 || humansOf(assignees).length > 0);
+export function unassigned(record: OwnerRecord | null, assignees: readonly string[]): boolean {
+  const known = record?.assignees ?? null;
+  if (known !== null) return known.length === 0;
+  return (
+    (record?.assignee ?? null) === null &&
+    (assignees.length === 0 || humansOf(assignees).length > 0)
+  );
+}
 
 /** 担当者を替えてよいか。空か、人の担当者がみな仕組みの入れた人のときだけ（bot だけなら替えない） */
 export function replaceable(assignees: readonly string[], placed: OwnerRecord["placed"]): boolean {
