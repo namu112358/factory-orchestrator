@@ -23,14 +23,10 @@ it("決まった形の残りを読み、前後の空白を落とす。files は�
 
 it("残りの形が合わなければ null", () => {
   for (const input of [undefined, null, "A", [sent]]) assert.equal(parseRemaining(input), null);
-  const wrong = {
-    criteria: [[], [" "], "A が動く"],
-    next: [""],
-    files: [[""], [1], undefined],
-    human: ["false", undefined],
-  };
-  for (const [name, values] of Object.entries(wrong)) {
-    for (const value of values) assert.equal(parseRemaining({ ...sent, [name]: value }), null);
+  const lists = { criteria: [[], [" "], "A が動く"], files: [[""], [1], undefined] };
+  const values = { next: [""], human: ["false", undefined] };
+  for (const [name, wrong] of Object.entries({ ...lists, ...values })) {
+    for (const value of wrong) assert.equal(parseRemaining({ ...sent, [name]: value }), null);
   }
 });
 
@@ -46,9 +42,9 @@ it("inCriteria: 見出しが無い本文・隠しコメント・後ろに残し�
   assert.equal(inCriteria("A が動く", left("A が動く")), false);
   assert.equal(inCriteria(BODY.replace("- [x]", "<!--\n-"), left("B が動く")), false);
   assert.equal(inCriteria(BODY.replace("- [x] B", "<!--\n- B\n-->"), left("B")), false);
-  const old = "\n## 受入条件\n- 前の条件";
-  assert.equal(inCriteria(BODY + old, left("前の条件")), false);
-  assert.equal(inCriteria(`## 受入条件\n<!-- 書く -->${old}`, left("前の条件")), false);
+  assert.equal(inCriteria(`${BODY}\n## 受入条件\n- 前`, left("前")), false);
+  assert.equal(inCriteria("## 受入条件\n- A\n### 受入条件\n- 前", left("前")), false);
+  assert.equal(inCriteria("## 受入条件\n<!-- 書く -->\n### 受入条件\n- 前", left("前")), false);
 });
 
 it("inCriteria: 節は、次の同じ深さか浅い見出しまで。小さい見出しと、囲みの中の `#` では切れない", () => {
@@ -76,10 +72,10 @@ it("sameScope: チェックの印・空行・ほかの節の違いは無視し�
 });
 
 it("sameScope: どちらかの見出しか中身が無ければ、変わっていなくても同じと言わない", () => {
-  for (const part of ["## 目的", "## 受入条件", "速くする。"]) {
-    const body = BODY.replace(part, "");
-    assert.equal(sameScope(body, body), false, part);
-  }
+  const same = (body: string) => sameScope(body, body);
+  assert.equal(same(BODY.replace("## 目的", "")), false);
+  assert.equal(same(BODY.replace("## 受入条件", "")), false);
+  assert.equal(same(BODY.replace("速くする。", "### 目的\n速くする。")), false, "前の版の写しだけ");
 });
 
 it("前の残りの一部だけになったときだけ、減ったとする（reduced）", () => {

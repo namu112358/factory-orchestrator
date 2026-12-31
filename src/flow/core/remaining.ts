@@ -24,7 +24,7 @@ export function parseRemaining(input: unknown): Remaining | null {
   return read.success ? read.output : null;
 }
 
-const HEADING = /^ {0,3}(#{1,6})\s/u;
+const HEADING = /^ {0,3}(#{1,6})\s(.*)/u;
 const ITEM_MARK = /^\s*(?:[-*+]|\d+[.)])\s+(?:\[[ x]\](?:\s+|$))?/iu;
 
 /** 本文を読んだ 1 行（読むのは slack/core/fences.ts。flow はほかのモジュールを読めないので、読んだ後の行を受け取る） */
@@ -34,24 +34,28 @@ type BodyLine = { kind: string; shown: string };
 const wordsOf = (text: string): string => text.replace(ITEM_MARK, "").trim();
 
 /** コードの囲みの中の `#` は見出しと読まない（節がそこで切れて、後ろの書き換えを見落とすため） */
-const levelOf = ({ kind, shown }: BodyLine): number =>
-  kind === "text" ? (HEADING.exec(shown)?.[1]?.length ?? 0) : 0;
+function headingOf({ kind, shown }: BodyLine): { level: number; name: string } {
+  const [, marks = "", name = ""] = (kind === "text" && HEADING.exec(shown)) || [];
+  return { level: marks.length, name: name.trim() };
+}
 
-/** その名前の見出しの下の文を、見出しごとに返す（次の同じ深さか浅い見出しまで） */
+const SCOPE = ["目的", "受入条件"];
+
+/** その名前の見出しの下の文を、見出しごとに返す（次の同じ深さか浅い見出しまで。SCOPE の見出しは前の版の写しがありうるので、深くても切る） */
 function sectionsOf(lines: readonly BodyLine[], name: string): string[][] {
-  return lines.flatMap((heading, at) => {
-    const level = levelOf(heading);
-    if (level === 0 || heading.shown.trim().slice(level).trim() !== name) return [];
-    const rest = lines.slice(at + 1);
-    const end = rest.findIndex((l) => levelOf(l) > 0 && levelOf(l) <= level);
-    const under = end === -1 ? rest : rest.slice(0, end);
+  const heads = lines.map(headingOf);
+  return heads.flatMap((head, at) => {
+    if (head.name !== name) return [];
+    const ends = (h: typeof head): boolean => h.level <= head.level || SCOPE.includes(h.name);
+    const end = heads.findIndex((h, i) => i > at && h.level > 0 && ends(h));
+    const under = lines.slice(at + 1, end === -1 ? lines.length : end);
     return [under.map((l) => wordsOf(l.shown)).filter((words) => words !== "")];
   });
 }
 
 /** 「目的」「受入条件」の見える文が同じか。どちらかの見出しか、最初の見出しの中身が無ければ、同じと言えない */
 export const sameScope = (before: readonly BodyLine[], now: readonly BodyLine[]): boolean =>
-  ["目的", "受入条件"].every((name) => {
+  SCOPE.every((name) => {
     const [was, is] = [before, now].map((lines) => sectionsOf(lines, name));
     return is?.[0]?.[0] !== undefined && JSON.stringify(was) === JSON.stringify(is);
   });
