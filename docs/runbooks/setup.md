@@ -190,12 +190,16 @@ Sub issues は、閉じた親の Issue に開いた子が足されたときに�
    file=$(awk '/linux-x64\.tar\.xz$/ { print $2 }' SHASUMS256.txt)
    get "$base/$file"
    grep " $file\$" SHASUMS256.txt | sha256sum -c -
-   rm -rf /opt/node26
-   mkdir -p /opt/node26 /root/.local/bin
-   tar xJf "$file" -C /opt/node26 --strip-components=1
+   # 別の場所で組み立て、動くと分かってから入れ替える（途中で失敗しても、前の Node 26 が残る）
+   new=/opt/node26.new
+   rm -rf "$new"
+   mkdir -p "$new" /root/.local/bin
+   tar xJf "$file" -C "$new" --strip-components=1
    # npm install -g の置き先を、PATH の通った /root/.local にする（無いと、入れた道具が見つからない）
-   echo "prefix=/root/.local" >> /opt/node26/lib/node_modules/npm/npmrc
-   /opt/node26/bin/node --version
+   echo "prefix=/root/.local" >> "$new/lib/node_modules/npm/npmrc"
+   "$new/bin/node" --version
+   rm -rf /opt/node26
+   mv "$new" /opt/node26
    for name in node npm npx; do ln -sfn "/opt/node26/bin/$name" "/root/.local/bin/$name"; done
    INSTALL
    exit 0
