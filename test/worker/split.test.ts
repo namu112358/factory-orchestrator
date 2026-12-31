@@ -433,15 +433,14 @@ describe("分けた後の子の始まり", () => {
         PLAN_AUTO_PICK_PER_DAY: "1",
         WIP_LIMIT_REFINE_SCOPE_PER_OWNER: "9",
       };
-      const loose = { ...PLAN, children: [child("api"), child("store")] };
-      const made = Object.values(await splitUp(f, loose));
+      const children = [child("api"), child("store")];
+      const made = Object.values(await splitUp(f, { ...PLAN, children }));
       f.github.blockedBy.clear();
       await sweepOver(f, ...made);
       expect(made.flatMap((n) => fires(f, n))).toHaveLength(1);
 
       const midnight = nextAutoPickDayAt(f.now);
       await f.advanceTo(midnight - MIN);
-      await f.settle();
       const held = made.find((n) => fires(f, n).length === 0) ?? 0;
       expect(await f.planOf(held)).toMatchObject({ phase: "refine-wait", turn: "waiting" });
       await f.advanceTo(midnight + MIN);
