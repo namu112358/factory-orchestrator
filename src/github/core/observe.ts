@@ -7,7 +7,6 @@ import { autoRefinable } from "../../flow/core/triage.ts";
 import { isQueueCheck, queueExit } from "../../repository/core/merge-queue.ts";
 import {
   DEFAULT_NAMING,
-  isBodyCheck,
   isCiCheck,
   isGateCheck,
   isReviewBot,
@@ -20,7 +19,6 @@ import {
  * 本文・題・コメントの文は読まない（PR の本文の閉じる言葉は linked.ts が、分割で作った子の印は flow/core/split.ts が読む）。
  */
 import {
-  awaitsSummary,
   type Check,
   type CheckState,
   combine,
@@ -34,6 +32,7 @@ import { statusRunsOf } from "./commit-status.ts";
 import { countsInDraft } from "./draft-check.ts";
 import { ownPull } from "./github.ts";
 import { pickLinkedPull } from "./linked.ts";
+import { ciMissingOf, ciOf, ciRunsOf, namesWhole, othersHold } from "./named-checks.ts";
 import {
   type CheckRun,
   checkRunShape,
@@ -309,38 +308,6 @@ const countedAssociation = (association: string | null): boolean =>
 /** レビュー役を使わないリポジトリでは、合否を通ったものとして扱う（待たず、起こし直さない） */
 const reviewOf = (runs: CheckRun[], naming: Naming): Check =>
   naming.reviewCheck === null ? { state: "success", completedAt: null } : combine(runs);
-
-/** 設定の名前と門のチェック */
-const ciRunsOf = (runs: CheckRun[], naming: Naming): CheckRun[] =>
-  latest(runs.filter((r) => isCiCheck(r.name, naming) || isGateCheck(r.name, r.app.slug)));
-
-const othersHold = (runs: CheckRun[], naming: Naming): boolean =>
-  ciRunsOf(runs, naming).every((r) => stateOf(r) !== "failure" || isBodyCheck(r.name));
-
-const namesWhole = (runs: CheckRun[], naming: Naming): boolean =>
-  naming.ciChecks.every((name) => runs.some((r) => r.name === name));
-
-/**
- * 後から付くチェック（`needs` のあるジョブなど）を待たずに Ready にしないよう、設定の名前がそろうまでは、付いたものがすべて
- * 通っていても none と読む。pending にすると、CI が起動しない衝突した PR を needsConflictRead が見つけられない
- */
-function ciOf(runs: CheckRun[], naming: Naming): Check {
-  if (naming.ciChecks.some((name) => awaitsSummary(runs, name))) {
-    return { state: "pending", completedAt: null };
-  }
-  const ci = combine(ciRunsOf(runs, naming));
-  if (ci.state !== "success") return ci;
-  return namesWhole(runs, naming) ? ci : { state: "none", completedAt: null };
-}
-
-/**
- * 衝突した PR では、Socket の門が neutral で終わったまま動かない（まだと読む）ことがあるので、門を待っているだけなら、門を除いて見る
- */
-function ciMissingOf(runs: CheckRun[], named: Check, naming: Naming): boolean {
-  if (named.state !== "pending") return named.state === "none";
-  const withoutGates = runs.filter((r) => !isGateCheck(r.name, r.app.slug));
-  return ciOf(withoutGates, naming).state === "none";
-}
 
 /**
  * 終わったチェックの出来事が、見直しの答えを変えうるか。readChecks が読むチェックだけが変えうるので、ほかは届いても見直さない
