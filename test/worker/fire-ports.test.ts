@@ -8,6 +8,7 @@ import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { MAX_FIRE_FAILURES } from "../../src/dispatch/core/dispatch.ts";
+import { OWNER_PORT_ORDERS } from "../../src/dispatch/core/owner-port-orders.ts";
 import { candidatePorts, portOf, STORED_PORTS } from "../../src/dispatch/core/ports.ts";
 import { FIRE_LEASE_MS } from "../../src/dispatch/fire-store.ts";
 import { portBookOf, portVarsOf } from "../../src/dispatch/ports.ts";
@@ -755,8 +756,8 @@ describe("アカウントごとに交互に使う（FIRE_PORT_ORDER の rotate�
   };
 
   /** 起動して回を終える（期限切れの出し直しで、起動を増やさない）。返すのは、呼んだ口 */
-  const runOnce = async (f: Factory, issue: number) => {
-    await start(f, issue, "dev-a");
+  const runOnce = async (f: Factory, issue: number, login = "dev-a") => {
+    await start(f, issue, login);
     await f.settle();
     const { token } = await f.claim(issue, 1, `session-${issue}`);
     expect(await f.done(issue, 1, "blocked", token ?? "")).toBe(200);
@@ -881,6 +882,25 @@ describe("アカウントごとに交互に使う（FIRE_PORT_ORDER の rotate�
       })),
       { port: "login:dev-a#2", result: "fired", http_status: 200 },
     ]);
+  });
+
+  it("自分の分だけ交互を選んだ人の回だけが交互になり、選んでいない人は、リポジトリの既定と一緒に変わる", async () => {
+    const { f } = await setup(TWO, {
+      ROUTINE_FIRE_PORTS_DEV_B: JSON.stringify(TWO),
+      ROUTINE_FIRE_PORTS_DEFAULT: JSON.stringify(TWO),
+    });
+    const chosen = ["dev-a", "dev-c"].map((login) => ({ login, order: "rotate" }));
+    Object.assign(f.extraVars, { [OWNER_PORT_ORDERS]: chosen });
+    const twice = async (first: number, login: string) => [
+      ...(await runOnce(f, first, login)),
+      ...(await runOnce(f, first + 1, login)),
+    ];
+    expect(await twice(193001, "dev-a")).toEqual(["login:dev-a", "login:dev-a#2"]);
+    expect(await twice(193003, "dev-b")).toEqual(["login:dev-b", "login:dev-b"]);
+    expect(await twice(193005, "dev-c"), "自分の口が無い人").toEqual(["default", "default"]);
+
+    f.extraVars = { ...f.extraVars, FIRE_PORT_ORDER: "rotate" };
+    expect(await twice(193007, "dev-b")).toEqual(["login:dev-b#2", "login:dev-b"]);
   });
 
   it("最後に使った順は、選び方によらず、仕事の種類ごとに書く。first は今までどおり 1 番めを使う", async () => {
