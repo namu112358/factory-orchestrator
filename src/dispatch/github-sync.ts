@@ -1,6 +1,7 @@
 import { isShadow, type BeginLabel } from "../director/contract.ts";
 import { isSplitRequest } from "../flow/core/split.ts";
 import { isApprovalCheckRequest } from "../github/core/approval-check.ts";
+import { isChecksPassedRequest } from "../github/core/checks-passed.ts";
 import { isEvidenceCheckRequest } from "../github/core/evidence-check.ts";
 import { isParentIssueRequest, isParentReopenRequest } from "../github/core/parent-issue.ts";
 import { isProtectionsCheckRequest } from "../github/core/protections-check.ts";
@@ -13,6 +14,7 @@ import { isLabelSetupRequest } from "../repository/core/installation.ts";
 import { directorOf } from "../repository/scope.ts";
 import { handleApprovalCheck } from "./approval-check.ts";
 import { handleAssign } from "./assign.ts";
+import { handleChecksPassed } from "./checks-passed.ts";
 import { handleComment } from "./comment.ts";
 import { isAssignRequest } from "./core/assign.ts";
 import {
@@ -67,6 +69,7 @@ async function handlePullKind(message: Message<unknown>, env: Env, d: Deps): Pro
   if (isEvidenceCheckRequest(body)) await handleEvidenceCheck(message, body, env, d);
   else if (isApprovalCheckRequest(body)) await handleApprovalCheck(message, body, env, d);
   else if (isProtectionsCheckRequest(body)) await handleProtectionsCheck(message, body, env, d);
+  else if (isChecksPassedRequest(body)) await handleChecksPassed(message, body, env, d);
   else if (isPullAssigneeRequest(body)) await handlePullAssignee(message, body, env, d);
   else if (isReviewThreadsRequest(body)) await handleReviewThreads(message, body, env, d);
   else if (isThreadPostRequest(body)) await handleThreadPost(message, body, env, d);

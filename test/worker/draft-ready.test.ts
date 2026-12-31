@@ -191,7 +191,10 @@ describe("Issue のブランチの draft の PR", () => {
       tools: {
         uncounted: [
           { app: "mergify", checks: null },
-          { app_id: "12345", checks: ["merge-approval", "Trunk Merge Protection"] },
+          {
+            app_id: "12345",
+            checks: ["merge-approval", "Trunk Merge Protection", "checks-passed"],
+          },
         ],
       },
     });

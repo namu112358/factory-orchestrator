@@ -242,7 +242,7 @@ async function readStatuses(sha: string, { client, repo }: Reader): Promise<unkn
 
 /** チェックの答えに、draft の間だけ数える commit status を足す。detail は、読めなかったことの記録 */
 async function readAllChecks(
-  row: PullRow,
+  row: Pick<PullRow, "headSha" | "draft">,
   reader: Reader,
 ): Promise<{ checks: unknown; detail: string | null }> {
   const runs = { check_runs: withoutOwn(await readCheckRuns(row.headSha, reader), reader.appId) };
@@ -250,6 +250,21 @@ async function readAllChecks(
   const statuses = await readStatuses(row.headSha, reader);
   if (statuses === null) return { checks: runs, detail: STATUSES_DENIED };
   return { checks: { ...runs, statuses }, detail: null };
+}
+
+/** 頭の commit に付いたチェックと commit status。draft の PR の見直しと同じ読み方。読めなければ投げる */
+export async function readHeadChecks(
+  env: ReadEnv,
+  headSha: string,
+  fetcher: typeof fetch,
+): Promise<{ checks: unknown; statusesRead: boolean }> {
+  let read: Awaited<ReturnType<typeof readAllChecks>> | undefined;
+  const { detail } = await reading(env, { fetcher, onRateLimit: undefined }, async (reader) => {
+    read = await readAllChecks({ headSha, draft: true }, reader);
+    return { outcome: "ok", detail: read.detail, calls: 0, observed: null };
+  });
+  if (read === undefined) throw new Error(detail ?? "頭の commit のチェックを読めません");
+  return { checks: read.checks, statusesRead: read.detail === null };
 }
 
 type PullDetail = Pick<Reads, "knownGates" | "checks" | "reviews">;

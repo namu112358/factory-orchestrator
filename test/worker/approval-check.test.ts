@@ -122,6 +122,8 @@ class ApprovalGithub {
       conclusion: string;
       output: { summary: string };
     }>();
+    // 毎時の突き合わせは、checks-passed も書く（checks-passed.test.ts）
+    if (run.name !== "merge-approval") return Response.json({}, { status: 201 });
     this.runs.push({
       name: run.name,
       head_sha: run.head_sha,

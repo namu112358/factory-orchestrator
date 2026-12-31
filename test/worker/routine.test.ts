@@ -90,7 +90,7 @@ const UNCOUNTED = [
   { app: "mergify", checks: null },
   {
     app: ROUTINE_PR_AUTHOR.replace("[bot]", ""),
-    checks: ["merge-approval", "Trunk Merge Protection"],
+    checks: ["merge-approval", "Trunk Merge Protection", "checks-passed"],
   },
 ];
 
