@@ -21,18 +21,19 @@ export const DEMO_SECOND = "demo-second";
 
 export type Row = readonly [sql: string, ...values: (string | number | null)[]];
 
-type Person = readonly [login: string, label: string];
+type Person = readonly [login: string, label: string, slot?: number];
 
-const port = (keyId: string, kind: string, tail: string, [login, label]: Person): Row => [
+const port = (keyId: string, kind: string, tail: string, [login, label, slot]: Person): Row => [
   `INSERT INTO fire_ports (account, login, repository, kind, slot, label, key_id, wrapped_key, iv,
      ciphertext, token_tail, updated_at, updated_by)
-   VALUES ('acme', ?1, 'acme/app', ?2, 0, ?3, ?4, 'demo', 'demo', 'demo', ?5, ?6, ?1)`,
+   VALUES ('acme', ?1, 'acme/app', ?2, ?7, ?3, ?4, 'demo', 'demo', 'demo', ?5, ?6, ?1)`,
   login,
   kind,
   label,
   keyId,
   tail,
   AT,
+  slot ?? 0,
 ];
 
 /** 2 人めは、登録ごとに Claude のアカウントが違う。長いメールアドレスは、狭い画面で折り返す */
@@ -44,6 +45,8 @@ const ports = (keyId: string): Row[] => [
     "demo-partner",
     "demo-partner.with-a-very-long-address@accounts.example.com",
   ]),
+  port(keyId, "implement", "NP34", ["demo-partner", "spare", 1]),
+  port(keyId, "", "ST78", ["demo-partner", "backup"]),
 ];
 
 /** 起動したのに、仕事を取りに来なかった口。30 日より前の起動は画面に出ないので、時刻は今から数える */
@@ -223,6 +226,7 @@ const facts = (now: number): Row => [
     port_key: true,
     url: DEMO_WORKER,
     limits: {},
+    fire_port_order: "first",
   }),
   now,
 ];
