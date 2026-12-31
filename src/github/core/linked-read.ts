@@ -14,7 +14,8 @@ export function needsLinkedRead(
   want: "signal" | "any",
   autoPick: boolean,
 ): boolean {
-  if (issue === null || !issue.open || pull?.state === "open") return false;
+  if (!issue?.open) return false;
+  if (pull?.state === "open") return false;
   if (labelFlags(issue.labels).human) return false;
   // 答えのコメントで人待ちが解ける見直しは、state:needs-* が付いたまま起動するので、AI の回があれば人待ちのラベルでも読む
   return want === "any" || signalled(issue.labels, autoPick);
