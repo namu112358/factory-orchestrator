@@ -25,6 +25,11 @@
           "type": "json",
           "path": ".claude/hooks/factory-pull/.claude-plugin/plugin.json",
           "jsonpath": "$.version"
+        },
+        {
+          "type": "json",
+          "path": ".claude/hooks/local-ci/.claude-plugin/plugin.json",
+          "jsonpath": "$.version"
         }
       ]
     }
