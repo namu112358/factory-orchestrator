@@ -8,8 +8,10 @@ import { answerOf, appInstallations, appJwt, type ReadTokenEnv } from "../github
 import { ownerOf } from "./core/foreign-account.ts";
 import {
   appOwnerIdOf,
+  createdInstallOf,
   type Installed,
   installedOf,
+  isRemovable,
   type Keepers,
   pickRemovals,
 } from "./core/uninstall.ts";
@@ -19,13 +21,20 @@ type UninstallEnv = ReadTokenEnv & { GITHUB_ACCOUNT?: string; DIRECTOR_MODE?: st
 /** 順に 10 件まで消すので、答えが遅くても、後のリポジトリの仕事を長く待たせない */
 const TIMEOUT_MS = 5000;
 
+/** 受け口が Webhook の答えの前に 2 回呼び、残すときは続けて台帳の仕事もするので、GitHub の 10 秒に収まるよう短く諦める */
+const EVENT_TIMEOUT_MS = 2000;
+
 function loginsOf(env: UninstallEnv): ReadonlySet<string> {
   const logins = [ownerOf(env.GITHUB_REPOSITORY ?? ""), ownerOf(env.GITHUB_ACCOUNT ?? "")];
   return new Set(logins.filter((login) => login !== ""));
 }
 
 /** App として呼ぶ口。App の値が無い・鍵を読めなければ null */
-async function appApi(env: UninstallEnv, fetcher: typeof fetch): Promise<GithubClient | null> {
+async function appApi(
+  env: UninstallEnv,
+  fetcher: typeof fetch,
+  timeoutMs: number,
+): Promise<GithubClient | null> {
   const token = await appJwt(env);
   if (!token) return null;
   return githubClient({
@@ -34,7 +43,7 @@ async function appApi(env: UninstallEnv, fetcher: typeof fetch): Promise<GithubC
     fetcher: (input, init) => fetcher(input, { ...init, redirect: "manual" }),
     userAgent: "routines-metrics",
     baseUrl: env.GITHUB_API_URL || undefined,
-    timeoutMs: TIMEOUT_MS,
+    timeoutMs,
   });
 }
 
@@ -70,7 +79,7 @@ export async function uninstallForeign(
   fetcher: typeof fetch = fetch,
 ): Promise<void> {
   if (isPaused(env.DIRECTOR_MODE)) return;
-  const api = await appApi(env, fetcher);
+  const api = await appApi(env, fetcher, TIMEOUT_MS);
   const keepers = api === null ? null : await keepersOf(env, api);
   if (api === null || keepers === null) return;
   // 消すとページがずれるので、読み終えてから消す。読み切れなくても、1 件ずつ決められるので、読めた分は消す
@@ -80,4 +89,24 @@ export async function uninstallForeign(
     console.error(`App のインストールの一覧を読み切れませんでした（HTTP ${found.status}）`);
   const installed = found.list.map(installedOf).filter((one) => one !== null);
   for (const one of pickRemovals(installed, keepers, now)) await uninstall(api, one);
+}
+
+/**
+ * App が入った出来事: よそのアカウントのものなら消し、true を返す（呼び手は台帳に進まない）。消せなくても true で、
+ * 毎時の仕事が消し直す。よそのものと言い切れない・止め札の間は、何もせずに false
+ */
+export async function uninstallCreated(
+  env: UninstallEnv,
+  { event, payload }: { event: string; payload: unknown },
+  fetcher: typeof fetch,
+): Promise<boolean> {
+  const created = createdInstallOf(event, payload);
+  if (created === null || isPaused(env.DIRECTOR_MODE)) return false;
+  // 名前だけで残すと決まれば、GitHub を呼ばない
+  if (loginsOf(env).has(created.account.login)) return false;
+  const api = await appApi(env, fetcher, EVENT_TIMEOUT_MS);
+  const keepers = api === null ? null : await keepersOf(env, api);
+  if (api === null || keepers === null || !isRemovable(created, keepers)) return false;
+  await uninstall(api, created);
+  return true;
 }
