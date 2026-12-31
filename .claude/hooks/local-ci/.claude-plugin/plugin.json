@@ -1,5 +1,5 @@
 {
   "name": "local-ci",
-  "version": "0.29.0",
+  "version": "0.30.0",
   "description": "手元の検査（local-ci.json）を流して commit ごとに結果を残し、Local CI のモードが observe のリポジトリでは、記録の無い push を断り、記録を PR のコメントに書く（宣言の無いリポジトリと、FACTORY_WORKER_URL の無い環境では何もしない）"
 }

@@ -1,5 +1,42 @@
 # Changelog
 
+## [0.30.0](https://github.com/namu112358/factory-orchestrator/compare/v0.29.0...v0.30.0) (2026-12-31)
+
+
+### 足したこと
+
+* **ci:** 変えた判定のコードをわざと壊し、テストの見逃しを Fallow で探せるようにする ([404f55d](https://github.com/namu112358/factory-orchestrator/commit/404f55d1cbf39663eace6246136b224120241809)), closes [#2086](https://github.com/namu112358/factory-orchestrator/issues/2086)
+* **console:** Merge Mode を、「レビューする対象」の 4 つから選ぶ形に替える ([#2175](https://github.com/namu112358/factory-orchestrator/issues/2175)) ([f66847b](https://github.com/namu112358/factory-orchestrator/commit/f66847b199761c51eba4a2853a420601af2da7f6))
+* **console:** カンバンの今の列とカードを返す API を足す ([#2158](https://github.com/namu112358/factory-orchestrator/issues/2158)) ([2aca7a0](https://github.com/namu112358/factory-orchestrator/commit/2aca7a0db778071a2e933988820e8b88e256f1cb))
+* **console:** 承認した方針を一覧に出し、取り消しとコメントの書き直しをできるようにする ([#2137](https://github.com/namu112358/factory-orchestrator/issues/2137)) ([69dd1d7](https://github.com/namu112358/factory-orchestrator/commit/69dd1d7b2be499bcb988778560cbc68199125da9))
+* **console:** 起動用 API の使い方を、自分の分だけ選ぶ API を足す ([#2186](https://github.com/namu112358/factory-orchestrator/issues/2186)) ([770ef53](https://github.com/namu112358/factory-orchestrator/commit/770ef53826b805d9f4a3923df2f9c0b2db2ed2b7)), closes [#1930](https://github.com/namu112358/factory-orchestrator/issues/1930)
+* **console:** 起動用 API の使い方を選ぶ欄を足し、「使う順」の表示を合わせる ([#2146](https://github.com/namu112358/factory-orchestrator/issues/2146)) ([06bf0b1](https://github.com/namu112358/factory-orchestrator/commit/06bf0b19ae0dc48d6d50327072a107db7315287d))
+* **dispatch:** Approve の後に中身が変わった PR は、承認を外して頼み直す ([#2173](https://github.com/namu112358/factory-orchestrator/issues/2173)) ([0bfb52f](https://github.com/namu112358/factory-orchestrator/commit/0bfb52fee97f0a16b0550263fd244f5f014b15f5))
+* **dispatch:** 管理画面から認めた分割は、作り始める前に認めた記録を Issue に残す ([#2178](https://github.com/namu112358/factory-orchestrator/issues/2178)) ([caa5a61](https://github.com/namu112358/factory-orchestrator/commit/caa5a6132e9f011e66876b44ddddc06b4ca69767))
+* **dispatch:** 起動用 API の使い方を、人が選んだ分だけ既定より優先する ([#2157](https://github.com/namu112358/factory-orchestrator/issues/2157)) ([835d3e5](https://github.com/namu112358/factory-orchestrator/commit/835d3e52525c24fd82cbe66a4810269826bea516))
+* **dispatch:** 選んだ判定を、理由を見せずに別の AI に見直させる ([#2104](https://github.com/namu112358/factory-orchestrator/issues/2104)) ([6119851](https://github.com/namu112358/factory-orchestrator/commit/611985184d418fa962f8915985fe134f5399e7b0))
+* **github:** 配った後の見張りの Issue を作る頼みを、写しの受け手で受ける ([#2151](https://github.com/namu112358/factory-orchestrator/issues/2151)) ([be680cd](https://github.com/namu112358/factory-orchestrator/commit/be680cd2862b567ba183ee4af82fecd7d60885a6))
+* **ingest:** よそのアカウントに入った App のインストールを、毎時の仕事で消す ([#2077](https://github.com/namu112358/factory-orchestrator/issues/2077)) ([d741522](https://github.com/namu112358/factory-orchestrator/commit/d741522d3342e7046f318b8881c322f51f0e0a62))
+* **jobs:** 不具合を直すとき、同じ形の誤りをほかの場所でも探し、機械で防ぐ ([#2116](https://github.com/namu112358/factory-orchestrator/issues/2116)) ([4459e42](https://github.com/namu112358/factory-orchestrator/commit/4459e42b5bdf0b1e72615d037e596f258781377e))
+* **jobs:** 分割の承認を AI が代わりに書かず、貼る 1 行を人に渡す ([115175d](https://github.com/namu112358/factory-orchestrator/commit/115175d87532579003930ada4d91b0396bd88d59)), closes [#2120](https://github.com/namu112358/factory-orchestrator/issues/2120)
+* **jobs:** 分割の承認を会話の AI が代わりに書かず、貼る 1 行を最初から人に渡す ([#2133](https://github.com/namu112358/factory-orchestrator/issues/2133)) ([115175d](https://github.com/namu112358/factory-orchestrator/commit/115175d87532579003930ada4d91b0396bd88d59))
+* **jobs:** 手順書の比べで、シェルに認証を見せず、合計の額に上限を付ける ([#2136](https://github.com/namu112358/factory-orchestrator/issues/2136)) ([d47a436](https://github.com/namu112358/factory-orchestrator/commit/d47a436928c7769fa443f5a95b06e2da976ae74d))
+* **jobs:** 承認を待たせる判定を、「レビューする対象」の 4 つの値で決める ([#2177](https://github.com/namu112358/factory-orchestrator/issues/2177)) ([57e583e](https://github.com/namu112358/factory-orchestrator/commit/57e583e38411dda54ff9e375c7ed070cb14378f2))
+* **jobs:** 整える回が方針の案を書き、区分を決める役が範囲に収まるかを判定する ([#2140](https://github.com/namu112358/factory-orchestrator/issues/2140)) ([62e53dd](https://github.com/namu112358/factory-orchestrator/commit/62e53dd7febb9ae70500b7125469793fa83d5a66))
+* **reconcile:** 配った後に失敗が増えたら、Slack が使えなくても Issue で知らせる ([#2166](https://github.com/namu112358/factory-orchestrator/issues/2166)) ([6cad152](https://github.com/namu112358/factory-orchestrator/commit/6cad1525f97a19e9de5bb0a7a061d01331fa1935))
+* **release:** 境目より後の、根拠の無い 400 行超の PR を pr-size で失敗させる ([a8dcf2c](https://github.com/namu112358/factory-orchestrator/commit/a8dcf2c0ea90e90efbe47889a59f15a977f58b88))
+* **release:** 変えた判定のコードをわざと壊し、テストの見逃しを Fallow で探せるようにする ([#2103](https://github.com/namu112358/factory-orchestrator/issues/2103)) ([404f55d](https://github.com/namu112358/factory-orchestrator/commit/404f55d1cbf39663eace6246136b224120241809))
+* **release:** 根拠の無い 400 行超の PR を、pr-size で失敗させる ([#2153](https://github.com/namu112358/factory-orchestrator/issues/2153)) ([a8dcf2c](https://github.com/namu112358/factory-orchestrator/commit/a8dcf2c0ea90e90efbe47889a59f15a977f58b88))
+* **release:** 版を配る前の一覧に、今も取り消しだけで戻せるかを出す ([#2108](https://github.com/namu112358/factory-orchestrator/issues/2108)) ([54e4f6d](https://github.com/namu112358/factory-orchestrator/commit/54e4f6d6f5f47fec29eb155fb316980df7a73cfc))
+* **release:** 版を配る前の一覧に、方針で Approve を待たなかった PR の印を出す ([#2156](https://github.com/namu112358/factory-orchestrator/issues/2156)) ([8ee0cbd](https://github.com/namu112358/factory-orchestrator/commit/8ee0cbd9384fdfe3640f0c31416590c5baef82ad)), closes [#2130](https://github.com/namu112358/factory-orchestrator/issues/2130)
+
+
+### 直したこと
+
+* **flow:** 方針の承認を書くコードを、番人のパスに足す ([#2131](https://github.com/namu112358/factory-orchestrator/issues/2131)) ([cbbd5d7](https://github.com/namu112358/factory-orchestrator/commit/cbbd5d73dbc4f07c332dd0ea0993a96a519f82ca)), closes [#2129](https://github.com/namu112358/factory-orchestrator/issues/2129)
+* **hooks:** bash -lc の中の git push も、push の前のフックで見分ける ([#2118](https://github.com/namu112358/factory-orchestrator/issues/2118)) ([3c8ec1c](https://github.com/namu112358/factory-orchestrator/commit/3c8ec1cc345544e7dd7d14f22c74ddfc1de8d686))
+* **jobs:** 触るファイルの見積もりを、1 行に 1 ファイルで書く決まりにする ([#2172](https://github.com/namu112358/factory-orchestrator/issues/2172)) ([c7129c2](https://github.com/namu112358/factory-orchestrator/commit/c7129c28385845567c23c2e2c300b03ec1e3aec2)), closes [#2128](https://github.com/namu112358/factory-orchestrator/issues/2128)
+
 ## [0.29.0](https://github.com/namu112358/factory-orchestrator/compare/v0.28.0...v0.29.0) (2026-12-31)
 
 
