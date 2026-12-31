@@ -34,6 +34,7 @@ const LIST = ".oxlint-complexity.json";
 const SMALL = "区分: 小さい — 文言だけ";
 const RISKY = "区分: リスクが高い — 表を足す";
 const COSTLY = "区分: 費用が増える — 起動が増える";
+const HEAVY = "区分: 重いが取り消せる — 配る前に見る。判定が変わる";
 const WEAKER = "区分: 守りを弱める — 検査を外す";
 
 const pullOf = (number: number, body: string, given: object = {}) => ({
@@ -241,6 +242,9 @@ describe("承認の要否のチェック", () => {
       [past(COSTLY), "hotl", "false", "neutral"],
       [past(COSTLY), "hotl", undefined, "neutral"],
       [past(COSTLY), "hitl", "true", "neutral"],
+      [{ own: pullOf(PR, HEAVY) }, "high-risk", undefined, "neutral"],
+      [{ own: pullOf(PR, HEAVY) }, "irreversible", undefined, "success"],
+      [{ own: pullOf(PR, RISKY) }, "irreversible", undefined, "neutral"],
     ];
     for (const [pulls, mode, capped, conclusion] of given) {
       const { f, github } = await setUp("live", mode);

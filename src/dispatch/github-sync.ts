@@ -1,6 +1,7 @@
 import { isShadow, type BeginLabel } from "../director/contract.ts";
 import { isSplitRequest } from "../flow/core/split.ts";
 import { isApprovalCheckRequest } from "../github/core/approval-check.ts";
+import { isApprovalRecallRequest } from "../github/core/approval-recall.ts";
 import { isChecksPassedRequest } from "../github/core/checks-passed.ts";
 import { isEvidenceCheckRequest } from "../github/core/evidence-check.ts";
 import { isParentIssueRequest, isParentReopenRequest } from "../github/core/parent-issue.ts";
@@ -13,6 +14,7 @@ import { isProposalCheckRequest } from "../ingest/core/proposal-request.ts";
 import { isLabelSetupRequest } from "../repository/core/installation.ts";
 import { directorOf } from "../repository/scope.ts";
 import { handleApprovalCheck } from "./approval-check.ts";
+import { handleApprovalRecall } from "./approval-recall.ts";
 import { handleAssign } from "./assign.ts";
 import { handleChecksPassed } from "./checks-passed.ts";
 import { handleComment } from "./comment.ts";
@@ -46,7 +48,7 @@ import { handleUpdateBranch } from "./update-branch.ts";
 import { handleWorkingAssignee } from "./working-assignee.ts";
 import { failedCall, recordWrite, type WriteOutcome } from "./write.ts";
 
-/** ラベルの写しでない件（Ready・コメント・土台の取り込み・土台の CI の Issue・配った後の見張りの Issue・親の Issue・分割・ラベルを作る頼み・担当者・証拠の印・承認の要否・マージの決まり・判定の要るスレッド・スレッドの判定・方針の案の写し）を受けたら true */
+/** ラベルの写しでない件（Ready・コメント・土台の取り込み・土台の CI の Issue・配った後の見張りの Issue・親の Issue・分割・ラベルを作る頼み・担当者・証拠の印・承認の要否・承認の外し直し・マージの決まり・判定の要るスレッド・スレッドの判定・方針の案の写し）を受けたら true */
 async function handleOtherKind(
   message: Message<unknown>,
   env: Env,
@@ -63,11 +65,12 @@ async function handleOtherKind(
   return true;
 }
 
-/** PR を読んで、印・チェック・担当者か、判定の要るスレッドの記録か、スレッドの判定を書く件を受けたら true */
+/** PR を読んで、印・チェック・担当者・承認の外し直しか、判定の要るスレッドの記録か、スレッドの判定を書く件を受けたら true */
 async function handlePullKind(message: Message<unknown>, env: Env, d: Deps): Promise<boolean> {
   const body = message.body;
   if (isEvidenceCheckRequest(body)) await handleEvidenceCheck(message, body, env, d);
   else if (isApprovalCheckRequest(body)) await handleApprovalCheck(message, body, env, d);
+  else if (isApprovalRecallRequest(body)) await handleApprovalRecall(message, body, env, d);
   else if (isProtectionsCheckRequest(body)) await handleProtectionsCheck(message, body, env, d);
   else if (isChecksPassedRequest(body)) await handleChecksPassed(message, body, env, d);
   else if (isPullAssigneeRequest(body)) await handlePullAssignee(message, body, env, d);
