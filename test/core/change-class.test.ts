@@ -265,24 +265,22 @@ describe("支払い先に上限を付けた自律型", () => {
 
 describe("policyOf", () => {
   const ID = "0f8fad5b-d9cb-469f-a165-70867728950e";
-  const OTHER = "7c9e6679-7425-40de-944b-e07fc1f90ae7";
   const line = `方針: ${ID} の範囲内 — 書いた範囲に収まる`;
   const weaker = "区分: 守りを弱める — a";
-  const risky = "区分: リスクが高い — a";
   const cost = "区分: 費用が増える — a";
   const body = `${weaker}\n${line}`;
 
   it("「守りを弱める」と「リスクが高い」だけで待つ PR の、方針の ID を返す", () => {
-    assert.equal(policyOf(body, [body, weaker, risky], "hotl"), ID);
-    assert.equal(policyOf(`${risky}\n${line}`, [], "hotl-capped"), ID);
+    assert.equal(policyOf(body, [body, weaker], "hotl"), ID);
+    assert.equal(policyOf(`区分: リスクが高い — a\n${line}`, [], "hotl-capped"), ID);
     assert.equal(policyOf(`区分: 小さい — a\n${line}`, [weaker], "hotl"), ID);
     assert.equal(policyOf(`${weaker}\r\n方針: \`${ID}\` の範囲内 — a`, [], "hotl"), ID);
   });
 
-  it("もともと待たない PR・慎重型・行の無い PR では、返さない", () => {
+  it("もともと待たない PR・慎重型・区分か方針の行の無い PR では、返さない", () => {
     assert.equal(policyOf(`区分: 小さい — a\n${line}`, [], "hotl"), undefined);
     assert.equal(policyOf(body, [], "hitl"), undefined);
-    assert.equal(policyOf(weaker, [], "hotl"), undefined);
+    for (const text of [weaker, line]) assert.equal(policyOf(text, [weaker], "hotl"), undefined);
   });
 
   it("行の形が違うか、別の方針の行が混ざれば、返さない", () => {
@@ -293,11 +291,10 @@ describe("policyOf", () => {
       `方針: ${ID}`,
       `\`\`\`\n${line}\n\`\`\``,
       `<!-- ${line} -->`,
-      `${line}\n方針: ${OTHER} の範囲内 — a`,
+      `${line}\n方針: ${ID.replace("0", "1")} の範囲内 — a`,
       `${line}\n- **方針**: 未定`,
     ];
-    for (const text of lines)
-      assert.equal(policyOf(`${weaker}\n${text}`, [], "hotl"), undefined, text);
+    for (const text of lines) assert.equal(policyOf(`${weaker}\n${text}`, [], "hotl"), undefined);
   });
 
   it("今の版か前の版に「範囲外」があるか、読めない版があれば、返さない", () => {
@@ -309,16 +306,10 @@ describe("policyOf", () => {
   });
 
   it("外せない理由が 1 つでも残れば、重い区分に隠れていても、返さない", () => {
-    const own = `${body}\n書いた AI が決めた。`;
-    for (const text of [
-      own,
-      `${body}\n書いた **AI** が決めた`,
-      `${body}\n${cost}`,
-      `${body}\n区分: とても大きい — a`,
-      line,
-    ])
-      assert.equal(policyOf(text, [weaker], "hotl"), undefined, text);
-    for (const past of [cost, `${weaker}\n${cost}`, "区分: とても大きい — a"])
+    const unknown = "区分: とても大きい — a";
+    for (const text of ["書いた AI が決めた。", "書いた **AI** が決めた", cost, unknown])
+      assert.equal(policyOf(`${body}\n${text}`, [weaker], "hotl"), undefined, text);
+    for (const past of [cost, `${weaker}\n${cost}`, unknown])
       assert.equal(policyOf(body, [past], "hotl"), undefined, past);
     assert.equal(policyOf(`${body}\n${cost}`, [cost], "hotl-capped"), ID);
   });

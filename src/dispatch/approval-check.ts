@@ -215,13 +215,12 @@ async function guardReason(
 /** 本文が指す方針が有効で、PR の結ぶ Issue がどれも方針の Issue かその子なら、その ID。結びは本文で選べるので、1 つでも違えば通さない */
 async function coveringPolicy(
   github: Github,
-  { policyIssue: approved, repository }: Rules,
-  pull: ApprovalPull,
-  rule: Parameters<typeof claimedPolicy>[1],
+  { policyIssue: approved }: Rules,
+  claimed: ReturnType<typeof claimedPolicy>,
 ): Promise<string | undefined> {
-  const claimed = claimedPolicy(pull, rule, repository);
-  const of = claimed && (await approved(claimed.id));
-  if (claimed === undefined || typeof of !== "number") return undefined;
+  if (claimed === undefined) return undefined;
+  const of = await approved(claimed.id);
+  if (of === null) return undefined;
   for (const issue of claimed.issues)
     if (issue !== of && (await github.parent(issue)) !== of) return undefined;
   return claimed.id;
@@ -246,7 +245,8 @@ async function answerNow(github: Github, rules: Rules, seen: Seen): Promise<Judg
   if (rules.mode === undefined) return null;
   const { baseBranch: base } = rules.naming;
   const rule = { mode: rules.mode, base };
-  const policy = await coveringPolicy(github, rules, pull, rule);
+  const claimed = claimedPolicy(pull, rule, rules.repository);
+  const policy = await coveringPolicy(github, rules, claimed);
   const waiting = waitingReason(pull, rule, policy !== undefined);
   return { sha, reason: waiting ?? (await listReason(github, base, sha)), policy };
 }

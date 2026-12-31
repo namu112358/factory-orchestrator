@@ -191,21 +191,14 @@ export const policyOf = (
 export type ApprovalAnswer = { reason: string | undefined; policy?: string | undefined };
 
 /** 判定のチェックの題と要約。題は、このチェックが知っていること（区分での要否）だけを言う（番人のパスは別の規則が待たせる） */
-export const approvalOutput = ({
-  reason,
-  policy,
-}: ApprovalAnswer): { title: string; summary: string } => {
-  const guarded = "番人のパス（CODEOWNERS）に触っていれば、別の規則で Approve を待つ";
-  if (reason !== undefined) return { title: "持ち主の答えを待つ", summary: reason };
-  return policy === undefined
-    ? {
-        title: "この区分では、人の承認を求めない",
-        summary: `人を待たせる区分ではない（${guarded}）`,
-      }
-    : {
-        title: "承認済みの方針の範囲内なので、人の承認を求めない",
-        summary: `承認済みの方針で待たせない: ${policy}（${guarded}）`,
-      };
+export const approvalOutput = ({ reason, policy }: ApprovalAnswer) => {
+  const passed =
+    policy === undefined ? "人を待たせる区分ではない" : `承認済みの方針 ${policy} の範囲内`;
+  return {
+    title: reason === undefined ? "この区分では、人の承認を求めない" : "持ち主の答えを待つ",
+    summary:
+      reason ?? `${passed}（番人のパス（CODEOWNERS）に触っていれば、別の規則で Approve を待つ）`,
+  };
 };
 
 /** ファイルごとの上限。1 件に 1 ファイルと 1 つの数でなければ投げる（ほかの形は test/scripts/complexity-ratchet.test.ts が断る） */
