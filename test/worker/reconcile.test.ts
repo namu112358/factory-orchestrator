@@ -638,6 +638,8 @@ describe("突き合わせの記録（recordReconcile）", () => {
     f.directorDown = true;
     expect((await f.webhook(issueLabel(2071, "next:implement", f.now))).status).toBe(500);
     f.directorDown = false;
+    // 見本の出来事には担当者の欄が無い。同じ秒だと、出来事のほうを新しいとするので、突き合わせで読んだ担当者を使わない
+    await f.advance(1_000);
 
     const result = await f.cron();
     expect(result).toMatchObject({ status: "ok", issues: 2, swept: 1 });

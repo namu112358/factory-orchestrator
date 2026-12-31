@@ -557,9 +557,9 @@ export class Director extends DurableObject<Env> {
     await this.scheduleAlarm(now, false);
   }
 
-  /** 実装の札を最後に付けた人・回の持ち主・仕組みが入れた担当者（担当者を書く受け手が、書く前に聞く） */
+  /** 実装の札を最後に付けた人・回の持ち主・仕組みが入れた担当者・回が動いているか（担当者を書く受け手が、書く前に聞く） */
   issueOwners(issue: number): Promise<IssueOwners> {
-    return promiseOf(() => this.owners.of(issue));
+    return promiseOf(() => this.owners.of(issue, this.now()));
   }
 
   /** 受け手が、この人を Issue の担当者に入れる（書く前に知らせる） */
