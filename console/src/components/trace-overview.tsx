@@ -154,6 +154,8 @@ const Bars = memo(function Bars({ tree, whole }: Pick<Props, "tree" | "whole">) 
 
 /** 表示している区間の外を薄くする */
 function Frame({ whole, shown }: Pick<Props, "whole" | "shown">) {
+  // 長さが無ければ、選べる区間も無い
+  if (whole.to <= whole.from) return null;
   const share = 100 / Math.max(whole.to - whole.from, 1);
   const left = (shown.from - whole.from) * share;
   const right = (shown.to - whole.from) * share;
