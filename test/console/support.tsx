@@ -117,6 +117,7 @@ export const adminApi = (): FakeApi =>
     .on("GET /api/accounts/acme/merge", { repositories: [] })
     .on("GET /api/accounts/acme/trunk", { repositories: [] })
     .on("GET /api/accounts/acme/status", { repositories: [] })
+    .on("GET /api/accounts/acme/policies", { repositories: [] })
     .on("GET /api/accounts/acme/claude", {
       admin: false,
       ready: true,
