@@ -658,6 +658,34 @@ describe("G. 実装の PR が Issue に結ぶ形（docs/jobs/implement.md・fix.
   });
 });
 
+describe("不具合を直すとき、同じ形の誤りを探す決まり（docs/jobs/implement.md・fix.md。Issue #2101）", () => {
+  const sectionOf = (text: string): string =>
+    (text.split("\n## 同じ形の誤りを探す\n")[1] ?? "").split("\n## ")[0];
+  const implement = read("docs/jobs/implement.md");
+  const section = sectionOf(implement);
+
+  it("不具合の直しだけにかかり、探さずに終えてよい場合がある", () => {
+    assert.match(section, /種類が `fix` になる変更）だけで行い/u);
+    assert.match(section, /その場所だけの事情なら、ここで終えます/u);
+    assert.match(implement, /^ {3}- 不具合の直しなら、.*下の「同じ形の誤りを探す」/mu);
+  });
+
+  it("同じ PR に収まらないものは、leftovers で残す", () => {
+    assert.match(section, /ほかは直さず、`leftovers` に入れます/u);
+  });
+
+  it("直しの回は、決まりを写さずに指し、この PR が足した変更の中だけを探す", () => {
+    const fix = read("docs/jobs/fix.md");
+    assert.equal(sectionOf(fix), "");
+    const rule = fix.split("\n").find((line) => line.includes("の「同じ形の誤りを探す」"));
+    assert.match(
+      rule ?? "",
+      /この PR が足した変更（`git diff origin\/<base>\.\.\.HEAD`）の中だけ/u,
+    );
+    assert.match(rule ?? "", /前からあった誤りは直さず、`leftovers` で残します/u);
+  });
+});
+
 describe("PR の本文の見出し（.github/pull_request_template.md・docs/jobs/implement.md）", () => {
   it("手順に書いた見出しと順が、ひな形と同じ（手順は、ひな形の無いリポジトリの回にも渡る）", () => {
     const headings = [...read(".github/pull_request_template.md").matchAll(/^## (.+)$/gmu)].map(
