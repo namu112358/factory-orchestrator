@@ -2,19 +2,27 @@ import type { Span } from "./trace-api.ts";
 import { rangeOf, UNKNOWN_SUBAGENT } from "./trace-summary.ts";
 import { JOB_WORDS } from "./words.ts";
 
+/** 棒の色を分ける組。plain は、だれのものとも言えないもの */
+export type Lane = "plain" | "main" | (typeof SUBAGENT_LANES)[number] | "local" | "check" | "queue";
 export type Node = {
   id: string;
   /** 何の行か */
   kind: string;
   name: string;
+  lane: Lane;
   result: { words: string; bad: boolean } | null;
   start: number | null;
   end: number | null;
   /** はじめは畳んでおく */
   folded: boolean;
   children: readonly Node[];
+  /** まとめた行には無い */
+  span: Span | null;
 };
 export type Row = { node: Node; depth: number; parent: string | null; open: boolean };
+
+/** 色は繰り返す。3 つより増やすと、色覚によって見分けにくい（番号は行に文字で出る） */
+const SUBAGENT_LANES = ["sub1", "sub2", "sub3"] as const;
 
 type Agent = Extract<Span, { kind: "agent" }>;
 type Words = Pick<Node, "kind" | "name">;
@@ -64,8 +72,28 @@ function nameOf(span: Exclude<Span, Agent>): string {
 const wordsOf = (span: Span, order: number | undefined): Words =>
   span.kind === "agent" ? agentWords(span, order) : { kind: KINDS[span.kind], name: nameOf(span) };
 
+const LANES: Partial<Record<Span["kind"], Lane>> = {
+  local_check: "local",
+  check: "check",
+  queue: "queue",
+};
+
+function agentLane({ role }: Agent, order: number | undefined): Lane {
+  if (role === "main") return "main";
+  // どのサブエージェントか分からない分には、番号が無い
+  return order === undefined
+    ? "plain"
+    : (SUBAGENT_LANES[(order - 1) % SUBAGENT_LANES.length] ?? "plain");
+}
+
+/** AI の呼び出しと道具は、動かしたエージェントの色にする */
+function laneOf(span: Span, order: number | undefined, above: Lane): Lane {
+  if (span.kind === "agent") return agentLane(span, order);
+  return isDetail(span) ? above : (LANES[span.kind] ?? "plain");
+}
+
 /** エージェントの行ごと畳むと、下のサブエージェントまで隠れるので、AI の呼び出しと道具だけの行を挟む */
-function detailGroup(parent: string, children: readonly Node[]): Node[] {
+function detailGroup(parent: string, lane: Lane, children: readonly Node[]): Node[] {
   if (children.length === 0) return [];
   const range = rangeOf(children);
   // 1 つでも欠けていれば、全体の端は分からない
@@ -76,11 +104,13 @@ function detailGroup(parent: string, children: readonly Node[]): Node[] {
       id: `details:${parent}`,
       kind: "AI の呼び出しと道具",
       name: `${children.length} 件`,
+      lane,
       result: failed === 0 ? null : { words: `失敗 ${failed} 件`, bad: true },
       start: lacks("start") ? null : (range?.from ?? null),
       end: lacks("end") ? null : (range?.to ?? null),
       folded: true,
       children,
+      span: null,
     },
   ];
 }
@@ -95,19 +125,50 @@ export function treeOf(spans: readonly Span[]): Node[] {
     (span) => span.kind === "agent" && span.role !== "main" && span.name !== UNKNOWN_SUBAGENT,
   );
   const orders = new Map(subagents.map(({ id }, i) => [id, i + 1]));
-  const nodeOf = (span: Span): Node => {
+  const nodeOf = (span: Span, above: Lane): Node => {
     const { id, start, end } = span;
     const words = wordsOf(span, orders.get(id));
+    const lane = laneOf(span, orders.get(id), above);
     const below = (under.get(id) ?? []).map((child) => ({
       detail: isDetail(child),
-      node: nodeOf(child),
+      node: nodeOf(child, lane),
     }));
     const details = below.filter(({ detail }) => detail).map(({ node }) => node);
     const others = below.filter(({ detail }) => !detail).map(({ node }) => node);
-    const children = [...detailGroup(id, details), ...others];
-    return { id, ...words, result: resultOf(span), start, end, folded: false, children };
+    const children = [...detailGroup(id, lane, details), ...others];
+    return {
+      id,
+      ...words,
+      lane,
+      result: resultOf(span),
+      start,
+      end,
+      folded: false,
+      children,
+      span,
+    };
   };
-  return (under.get(null) ?? []).map(nodeOf);
+  return (under.get(null) ?? []).map((span) => nodeOf(span, "plain"));
+}
+
+/** まとめた行を除いた、全部のスパン（木の順） */
+export const spanNodesOf = (nodes: readonly Node[]): Node[] =>
+  nodes.flatMap((node) => [...(node.folded ? [] : [node]), ...spanNodesOf(node.children)]);
+
+export type Place = { node: Node; ancestors: readonly Node[] };
+
+/** ancestors は根から順。読み直しで消えた行なら null */
+export function placeOf(
+  nodes: readonly Node[],
+  id: string | null,
+  ancestors: readonly Node[] = [],
+): Place | null {
+  for (const node of nodes) {
+    const found =
+      node.id === id ? { node, ancestors } : placeOf(node.children, id, [...ancestors, node]);
+    if (found !== null) return found;
+  }
+  return null;
 }
 
 /** 見えている行。toggled は、はじめの開け閉めから変えた行 */

@@ -76,18 +76,23 @@ export function initPullTables(sql: Pick<SqlStorage, "exec">): void {
         sha TEXT NOT NULL,
         PRIMARY KEY (pr, sha)
       );
+      CREATE INDEX IF NOT EXISTS pulls_head ON pulls (head_sha);
     `);
 }
 
 // pulls.head_ref: 直しの回の /claim に、今ある PR のブランチを返す（無い行は NULL）
 // pulls.author: PR を作ったアカウント（会話で進めた PR を選ぶ。無い行は NULL で、読んだときに確かめる）
 // pulls.draft: draft か（1・0。無い行は NULL）
+// pulls.touch: 会話で進めた PR の変更ファイル（JSON の配列。読めなければ NULL）・touch_sha: それを読んだ頭の commit（読めなくても
+// 覚え、同じ頭では読み直さない）
 export function addPullColumns(
   addColumn: (table: string, column: string, type: string) => void,
 ): void {
   addColumn("pulls", "head_ref", "TEXT");
   addColumn("pulls", "author", "TEXT");
   addColumn("pulls", "draft", "INTEGER");
+  addColumn("pulls", "touch", "TEXT");
+  addColumn("pulls", "touch_sha", "TEXT");
 }
 
 /** 差分の大きさが分からない（チェック・レビューから知った版）。0 行の差分と分ける */
@@ -130,6 +135,15 @@ export class PullLedger {
   private noteRevision(fact: PrFact, issue: number | null, seenAt: number): void {
     const key = revisionOf(fact);
     if (key === null) return;
+    this.see(key, issue, fact.kind === "pull" && fact.additions !== null ? fact : null, seenAt);
+  }
+
+  private see(
+    key: { pr: number; sha: string },
+    issue: number | null,
+    sized: Pick<PullFact, "additions" | "deletions" | "changedFiles"> | null,
+    seenAt: number,
+  ): void {
     const found = this.sql
       .exec<RevisionRow>(
         "SELECT seq, issue, run, first_seen_at FROM pull_revisions WHERE pr = ? AND sha = ?",
@@ -139,7 +153,6 @@ export class PullLedger {
       .toArray()[0];
     const created = !found;
     const revision = found ?? this.newRevision(key, issue, seenAt);
-    const sized = fact.kind === "pull" && fact.additions !== null ? fact : null;
     // 前から知っている版で、足す中身（差分の大きさ）も無ければ、記録を積まない（送り待ちを、事実の記録で膨らませない）
     if (!created && sized === null) return;
     const { additions, deletions, changedFiles } = sized ?? UNSIZED;
@@ -285,6 +298,14 @@ export class PullLedger {
     );
   }
 
+  /** 頭がこの commit の、開いている PR（commit status の出来事には PR の番号が無い） */
+  openPullsAt(sha: string): number[] {
+    return this.sql
+      .exec<{ pr: number }>("SELECT pr FROM pulls WHERE head_sha = ? AND open = 1", sha)
+      .toArray()
+      .map((r) => r.pr);
+  }
+
   private noteReadyFact(fact: PullFact): void {
     if (fact.draft === false || fact.turnedDraft) this.noteReady(fact.pr, fact.headSha);
   }
@@ -304,6 +325,80 @@ export class PullLedger {
       this.sql.exec("SELECT 1 FROM pull_ready_heads WHERE pr = ? AND sha = ?", pr, sha).toArray()
         .length > 0
     );
+  }
+
+  /** 開いている、Issue に結ばれない author の PR で、今の頭の変更ファイルをまだ読んでいないか */
+  unreadTouch(pr: number, author: string): boolean {
+    return (
+      this.sql
+        .exec(
+          `SELECT 1 FROM pulls WHERE pr = ? AND issue IS NULL AND open = 1 AND head_ref IS NOT NULL
+             AND head_sha IS NOT touch_sha AND (author IS NULL OR LOWER(author) = LOWER(?))`,
+          pr,
+          author,
+        )
+        .toArray().length > 0
+    );
+  }
+
+  /** 会話で進めた PR の変更ファイルを読んだ頭（読んでいなければ null） */
+  touchSha(pr: number): string | null {
+    return this.touchRow(pr)?.touch_sha ?? null;
+  }
+
+  /** 会話で進めた PR の、覚えている変更ファイル（JSON の配列。無ければ null） */
+  touchOf(pr: number): string | null {
+    return this.touchRow(pr)?.touch ?? null;
+  }
+
+  private touchRow(pr: number): { touch: string | null; touch_sha: string | null } | undefined {
+    return this.sql
+      .exec<{ touch: string | null; touch_sha: string | null }>(
+        "SELECT touch, touch_sha FROM pulls WHERE pr = ? AND issue IS NULL",
+        pr,
+      )
+      .toArray()[0];
+  }
+
+  /** 会話で進めた PR の変更ファイルを覚える。Webhook を取りこぼした頭は、ここで初めて見たことにする（数える期限の起点） */
+  rememberTouch(
+    pr: number,
+    { sha, paths }: { sha: string; paths: readonly string[] | null },
+    seenAt: number,
+  ): void {
+    this.see({ pr, sha }, null, null, seenAt);
+    this.sql.exec(
+      "UPDATE pulls SET touch = ?, touch_sha = ? WHERE pr = ? AND issue IS NULL",
+      paths === null ? null : JSON.stringify(paths),
+      sha,
+      pr,
+    );
+  }
+
+  /**
+   * 開いていると覚えたままの PR の変更ファイルを消す（消したら true）。閉じたと覚えた PR は数えないので、開き直したときのために
+   * 残す。touch_sha も残す（同じ頭で読み直さない）
+   */
+  forgetTouch(pr: number): boolean {
+    const had = this.sql.exec(
+      "SELECT 1 FROM pulls WHERE pr = ? AND issue IS NULL AND open = 1 AND touch IS NOT NULL",
+      pr,
+    );
+    if (had.toArray().length === 0) return false;
+    this.sql.exec("UPDATE pulls SET touch = NULL WHERE pr = ?", pr);
+    return true;
+  }
+
+  /** 開いている会話で進めた PR の変更ファイルと、その頭・その PR を初めて見た時刻 */
+  openTouches(): { pr: number; touch: string; headSeenAt: number; pullSeenAt: number }[] {
+    return this.sql
+      .exec<{ pr: number; touch: string; headSeenAt: number; pullSeenAt: number }>(
+        `SELECT p.pr, p.touch, h.first_seen_at AS headSeenAt,
+           (SELECT MIN(r.first_seen_at) FROM pull_revisions r WHERE r.pr = p.pr) AS pullSeenAt
+         FROM pulls p JOIN pull_revisions h ON h.pr = p.pr AND h.sha = p.touch_sha
+         WHERE p.issue IS NULL AND p.open = 1 AND p.touch IS NOT NULL`,
+      )
+      .toArray();
   }
 
   /** この番号が、Issue に結ばれない PR のものなら、そのブランチ（Issue の番号・Issue に結ばれた PR なら null） */

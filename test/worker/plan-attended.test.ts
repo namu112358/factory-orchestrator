@@ -18,7 +18,8 @@ import {
 } from "../../src/flow/core/rules.ts";
 import { forgetReadTokens } from "../../src/github/read-token.ts";
 import { testAppPem } from "./support/app-key.ts";
-import { clearRecords, count, Factory, pullRequest, rows } from "./support/factory.ts";
+import { deliver, opened, REF } from "./support/attended.ts";
+import { clearRecords, count, Factory, rows } from "./support/factory.ts";
 import { FAKE_REPOSITORY, type FakePull } from "./support/fake-github.ts";
 import { approvable, checks, fires, poke, SHA, start } from "./support/plan-flow.ts";
 
@@ -31,47 +32,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-const REF = "someone/thread-x";
-
 type Gates = typeof GATE_CHECKS;
-
-type Delivered = "opened" | "closed" | "converted_to_draft" | "ready_for_review" | "unlabeled";
-
-/** PR の今の姿を、Webhook として届ける */
-async function deliver(f: Factory, pull: FakePull, kind: Delivered = "opened", at = f.now) {
-  const base = kind === "closed" ? "closed" : "opened";
-  const w = pullRequest(1, pull.number, at, base);
-  const { head, ...rest } = w.payload.pull_request;
-  const payload = {
-    ...w.payload,
-    action: kind,
-    pull_request: {
-      ...rest,
-      state: pull.state,
-      draft: pull.draft,
-      user: { login: pull.author ?? ROUTINE_PR_AUTHOR },
-      head: { ...head, ref: pull.ref, sha: pull.sha },
-    },
-  };
-  expect((await f.webhook({ event: w.event, payload })).status).toBe(200);
-}
-
-/** 会話が PR を開いた */
-async function opened(f: Factory, number: number, over: Partial<FakePull> = {}): Promise<FakePull> {
-  const pull: FakePull = {
-    number,
-    ref: REF,
-    sha: SHA(number),
-    state: "open",
-    draft: false,
-    mergedAt: null,
-    assignees: ["someone"],
-    ...over,
-  };
-  f.github.pulls.push(pull);
-  await deliver(f, pull);
-  return pull;
-}
 
 function conflicts(pull: FakePull, yes: boolean): void {
   pull.mergeable = !yes;
@@ -158,6 +119,20 @@ describe("会話で進めた PR が土台と衝突した", () => {
     await f.advance(ATTENDED_QUIET_MS);
     await f.settle();
     expect(fires(f, 7102)).toHaveLength(1);
+  });
+
+  it("push の変更ファイルを読む見直しと土台の進みが重なっても、衝突を見落とさない", async () => {
+    const f = await Factory.create("live");
+    const pull = await opened(f, 7114);
+    await f.settle();
+    await f.advance(ATTENDED_QUIET_MS);
+    pull.sha = SHA(71_140);
+    conflicts(pull, true);
+    await deliver(f, pull);
+    await baseMoves(f);
+    await f.advance(ATTENDED_QUIET_MS);
+    await f.settle();
+    expect(fires(f, 7114)).toHaveLength(1);
   });
 
   it("待つ間に会話が解いたら、頼まない", async () => {

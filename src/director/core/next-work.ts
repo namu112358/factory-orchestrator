@@ -24,7 +24,7 @@ function implementedYet(ledger: {
 }
 
 /**
- * 閉じる言葉でこの Issue を指す人の PR を読むか（github/core/linked.ts の needsLinkedRead の want）。AI の実装の回があれば、人の
+ * 閉じる言葉でこの Issue を指す人の PR を読むか（github/core/linked-read.ts の needsLinkedRead の want）。AI の実装の回があれば、人の
  * PR があっても止めないので読まない（null）。このまとまりに AI の回があれば、合図のラベルを問わず読む（any）
  */
 export function linkedWant(ledger: Parameters<typeof implementedYet>[0]): "signal" | "any" | null {
@@ -94,6 +94,33 @@ export function linkedPlan<
   );
   const linked = linkedHoldOf({ ...held, ...stop }, issue, ledger) !== null;
   return { ...held, writePhase: linked ? "human-driven" : held.phase };
+}
+
+/** 関門の前で待つ間の状態。作業中の状態のまま待つと、動いている仕事として、触るファイルの重なりでほかの Issue を止める */
+const GATE_PHASES: Readonly<Record<Job, Phase>> = {
+  refine: "refine-wait",
+  implement: "implement-wait",
+  fix: "fix-wait",
+  reassess: "fix-wait",
+  rereview: "review-wait",
+};
+
+/**
+ * 関門を通さない出し直し・起こし直しを、関門を通る待ちにする（枠を持っていないとき）。新しい着手ではないので、前提・実装しない
+ * 種類・人の PR で着手を止めた後（linkedPlan の後）に呼ぶ
+ */
+export function regated<
+  D extends {
+    job: Job | null;
+    reissue: Job | null;
+    phase: Phase;
+    writePhase: Phase;
+    nextAt: number | null;
+  },
+>(d: D, slotless = false): D {
+  if (!slotless || d.reissue === null) return d;
+  const phase = GATE_PHASES[d.reissue];
+  return { ...d, job: d.reissue, reissue: null, phase, writePhase: phase, nextAt: null };
 }
 
 /** 自動で拾える Issue を、書いた人で拾わなかった理由（outside: 外の人・unverified: 確かめられなかった） */

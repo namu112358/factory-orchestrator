@@ -2,7 +2,10 @@ import * as v from "valibot";
 
 import { record } from "../../flow/core/schema.ts";
 import { CHECK_NAME, summaryOf, TITLE, type Verdict } from "../../github/core/merge-protections.ts";
-import { isProtectionsCheckRequest } from "../../github/core/protections-check.ts";
+import {
+  isProtectionsCheckRequest,
+  type ProtectionsCheckRequest,
+} from "../../github/core/protections-check.ts";
 import { read, text } from "../../github/core/schema.ts";
 
 /** 満たしていないときの出し分けは Mergify と同じ。判定できないときは通さない */
@@ -36,34 +39,45 @@ const runsShape = record({
 type Answer = v.InferOutput<typeof runsShape>["check_runs"][number];
 
 /** `GET /check-runs` の答え（App ごとに最新の 1 件）の、この App の答え。無ければ undefined */
-export const answerIn = (json: unknown, appId: string | undefined): Answer | undefined =>
+export const answerIn = (
+  json: unknown,
+  appId: string | undefined,
+  name = CHECK_NAME,
+): Answer | undefined =>
   read(runsShape, json)?.check_runs.find(
-    (run) => run.name === CHECK_NAME && String(run.app.id) === appId,
+    (run) => run.name === name && String(run.app.id) === appId,
   );
 
-export function sameAnswer(mine: Answer | undefined, verdict: Verdict): boolean {
-  const now = protectionsCheckRun("", verdict);
-  return (
-    mine?.status === now.status &&
-    mine.conclusion === (now.conclusion ?? null) &&
-    mine.output.summary === now.output.summary
-  );
+type Run = { status: string; conclusion: string | undefined; output: { summary: string } };
+
+const sameRun = (mine: Answer | undefined, now: Run): boolean =>
+  mine?.status === now.status &&
+  mine.conclusion === (now.conclusion ?? null) &&
+  mine.output.summary === now.output.summary;
+
+export const sameAnswer = (mine: Answer | undefined, verdict: Verdict): boolean =>
+  sameRun(mine, protectionsCheckRun("", verdict));
+
+/** GitHub を何度も読む、commit ごとの判定の頼み */
+export type CommitRequest = ProtectionsCheckRequest & { sha: string };
+
+function commitRequestOf({ body }: { body: unknown }): CommitRequest | null {
+  if (!isProtectionsCheckRequest(body)) return null;
+  const { kind, sha } = body;
+  return sha === null ? null : { kind, sha };
 }
-
-const shaOf = ({ body }: { body: unknown }): string | null =>
-  isProtectionsCheckRequest(body) ? body.sha : null;
 
 /**
  * まとめて受けた頼みを分ける。now: 今受けるもの（commit の判定は最初の 1 つだけを、ほかの種類の後に）・dropped: 受け取って捨てるもの・
- * later: 積み直す commit
+ * later: 積み直す判定（同じ種類の同じ commit は 1 つにする）
  */
 export function splitChecks<M extends { body: unknown }>(messages: readonly M[]) {
-  const asked = messages.filter((m) => shaOf(m) !== null);
-  const first = asked.slice(0, 1);
-  const shas = new Set(asked.flatMap((m) => shaOf(m) ?? []));
+  const asked = messages.filter((m) => commitRequestOf(m) !== null);
+  const requests = asked.flatMap((m) => commitRequestOf(m) ?? []);
+  const each = new Map(requests.map((r) => [`${r.kind} ${r.sha}`, r]));
   return {
-    now: [...messages.filter((m) => shaOf(m) === null), ...first],
+    now: [...messages.filter((m) => commitRequestOf(m) === null), ...asked.slice(0, 1)],
     dropped: asked.slice(1),
-    later: [...shas].slice(1),
+    later: [...each.values()].slice(1),
   };
 }

@@ -100,6 +100,12 @@ const CASES: Case[] = [
     request: () => post("/trial", JSON.stringify({ id: crypto.randomUUID() })),
     expect: { port: "other", method: "POST", status: 404, reason: "not-found", key_kind: "none" },
   },
+  {
+    name: "/policy 知らない ID",
+    request: () => post("/policy", JSON.stringify({ id: crypto.randomUUID() })),
+    env: { ...env, DIRECTOR_MODE: "live" } as unknown as Env,
+    expect: { port: "other", method: "POST", status: 404, reason: "not-found", key_kind: "none" },
+  },
   // POST /github
   {
     name: "/github 署名が無い",

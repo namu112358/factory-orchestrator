@@ -126,6 +126,9 @@ counts(doc) AS (
     'review_thread_judgments', (SELECT json_group_object(day, n) FROM (
       SELECT date(judged_at / 1000, 'unixepoch') AS day, COUNT(*) AS n FROM review_thread_judgments, since
       WHERE judged_at >= since.t GROUP BY day)),
+    'review_thread_reviews', (SELECT json_group_object(day, n) FROM (
+      SELECT date(picked_at / 1000, 'unixepoch') AS day, COUNT(*) AS n FROM review_thread_reviews, since
+      WHERE picked_at >= since.t GROUP BY day)),
     'ask_routines', (SELECT json_group_object(day, n) FROM (
       SELECT date(updated_at / 1000, 'unixepoch') AS day, COUNT(*) AS n FROM ask_routines, since
       WHERE updated_at >= since.t GROUP BY day)),

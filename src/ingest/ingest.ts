@@ -47,7 +47,7 @@ import { directorOf, lookupScope } from "../repository/scope.ts";
 import { writesCheckDirectly } from "./core/checks.ts";
 import { keyReason, type RejectReason } from "./core/rejection.ts";
 import { parseSignal, signalToTurnEvent, type Signal } from "./core/signal.ts";
-import { signalDraftCheck } from "./draft-check.ts";
+import { signalDraftCheck, signalDraftStatus } from "./draft-check.ts";
 import { type EventReading, eventRecords, type OpenedEvent, saveRecords } from "./event-records.ts";
 import { keepFindings } from "./findings.ts";
 import { rejectForeign } from "./foreign.ts";
@@ -198,7 +198,7 @@ function storedAnswer(done: { duplicate: boolean; keep: boolean; deferred: boole
  * POST /github: 署名が合えば、出来事の残す項目だけを D1 に入れる。
  * 署名が合わなければ 401 で、何も入れない。同じ配送の ID は、2 回めは入れずに 200 を返す。
  * 番の出来事に直せるもの・PR の事実は、オーケストレーターへ直に渡す（重複はオーケストレーターが配送の ID で捨てる）。見直しが読まないチェックは渡さず、
- * その記録（check_results）も github_events と同じ batch で書く（core/checks.ts）。draft の PR の見直しの合図だけは渡す（signalDraftCheck）。
+ * その記録（check_results）も github_events と同じ batch で書く（core/checks.ts）。draft の PR の見直しの合図だけは渡す（signalDraftCheck。commit status も同じで、signalDraftStatus）。
  * 送り手（sender）では捨てない（人もオーケストレーターも同じアカウントで動く。出来事はオーケストレーターの見直しの合図にするだけ）。
  * 受け口で決まる捨てる理由（src/github/core/github.ts の ignoredReason）は、
  * `ignored` に残す（`own` は残さない。NULL）。
@@ -265,6 +265,7 @@ export async function handleGithub(
   const handed = input === null ? "delivered" : await handEvent(env, delivery, input, receivedAt);
   if (handed instanceof Response) return handed;
   await signalDraftCheck(env, fact, delivery);
+  await signalDraftStatus(opened);
   return json(
     storedAnswer({
       duplicate: saved.duplicate || handed === "duplicate",
@@ -340,22 +341,28 @@ async function askIssueWrites(
   payload: unknown,
   delivery: string,
 ): Promise<void> {
-  const requests = [
+  const bodies = [
     parentIssueRequestOf(event, payload) ??
       parentReopenRequestOf(event, payload) ??
       splitRequestOf(event, payload),
     workingAssigneeRequestOf(event, payload),
-  ].flatMap((body) => (body === null ? [] : [{ body }]));
+  ];
+  await askWrites(env, bodies, "親の Issue の確かめ・分割・担当者", delivery);
+}
+
+/** null は除いて、写しのキューに積む。積めなくても投げない */
+async function askWrites(
+  env: Env,
+  bodies: readonly (object | null)[],
+  what: string,
+  delivery: string,
+): Promise<void> {
+  const requests = bodies.flatMap((body) => (body === null ? [] : [{ body }]));
   if (requests.length === 0) return;
   try {
     await env.GITHUB_SYNC_QUEUE.sendBatch(requests);
   } catch (error) {
-    console.error(
-      "親の Issue の確かめ・分割・担当者の頼みを積めませんでした",
-      delivery,
-      requests,
-      error,
-    );
+    console.error("写しのキューに頼みを積めませんでした", what, delivery, requests, error);
   }
 }
 
@@ -425,13 +432,9 @@ async function askApprovalCheck(
   payload: unknown,
   delivery: string,
 ): Promise<void> {
+  if (!checksApproval(env)) return;
   const request = approvalCheckRequestOf(event, payload);
-  if (request === null || !checksApproval(env)) return;
-  try {
-    await env.GITHUB_SYNC_QUEUE.sendBatch([{ body: request }]);
-  } catch (error) {
-    console.error("承認の要否の確かめを積めませんでした", delivery, request, error);
-  }
+  await askWrites(env, [request], "承認の要否の確かめ", delivery);
 }
 
 /** 積めなくても受け口は落とさない（毎時の突き合わせがまた積む） */
@@ -441,13 +444,9 @@ async function askProtectionsCheck(
   payload: unknown,
   delivery: string,
 ): Promise<void> {
+  if (!usesTrunkMergeProtection(env)) return;
   const request = protectionsCheckRequestOf(event, payload);
-  if (request === null || !usesTrunkMergeProtection(env)) return;
-  try {
-    await env.GITHUB_SYNC_QUEUE.sendBatch([{ body: request }]);
-  } catch (error) {
-    console.error("マージの決まりの判定を積めませんでした", delivery, request, error);
-  }
+  await askWrites(env, [request], "マージの決まりの判定", delivery);
 }
 
 /**

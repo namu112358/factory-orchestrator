@@ -9,6 +9,9 @@ const DRAFT_CHECK_DELAY_MS = 60_000;
 /** 急がない見直しが、読みの残りのために後に回る長さの上限（枠が戻るのも、任意の上限の次の時間帯も、1 時間以内。core/read-hold.ts） */
 const MAX_HOLD_MS = 60 * 60_000;
 
+/** 終わったチェックの PR か、終わった commit status の commit（出来事に PR の番号が無い） */
+export type DraftSignal = number | { sha: string };
+
 type Engine = {
   signal(issue: number, cause: string, urgent: boolean, now: number, at: number): void;
 };
@@ -17,7 +20,7 @@ type Engine = {
  * 見直しが読まないチェックが終わった PR が、台帳で draft なら、急がない見直しに積む（積んだら true）。もっと早い見直しが待って
  * いれば書かない（チェックの数だけ書き込みを増やさない。期限の目覚ましは、生存の知らせで延びるので数えない）
  */
-export function signalDraftCheck(host: PlanHost, engine: Engine, pr: number, now: number): boolean {
+function signalPull(host: PlanHost, engine: Engine, pr: number, now: number): boolean {
   const pulls: PullLedger = host.pulls();
   const target = pulls.draftTarget(pr, host.naming().prAuthor);
   if (target === null) return false;
@@ -38,4 +41,16 @@ export function signalDraftCheck(host: PlanHost, engine: Engine, pr: number, now
   );
   engine.signal(target, "draft-check", false, now, due);
   return true;
+}
+
+/** 1 つでも見直しに積んだら true */
+export function signalDraftCheck(
+  host: PlanHost,
+  engine: Engine,
+  on: DraftSignal,
+  now: number,
+): boolean {
+  const pulls: PullLedger = host.pulls();
+  const targets = typeof on === "number" ? [on] : pulls.openPullsAt(on.sha);
+  return targets.filter((pr) => signalPull(host, engine, pr, now)).length > 0;
 }

@@ -4,6 +4,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { policyComment } from "../../src/dispatch/core/policy-comment.ts";
 import { PERMISSION_CACHE_MS } from "../../src/flow/core/rules.ts";
 import { clearRecords, Factory, MIN, rows } from "./support/factory.ts";
 import { GO, label, start } from "./support/plan-flow.ts";
@@ -18,6 +19,15 @@ afterEach(() => {
 });
 
 const QUESTION = 500;
+
+const APPROVAL = {
+  id: "7b0f1f0a-6c1d-4a53-9d0a-0a4b5c6d7e8f",
+  issue: 9702,
+  text: "### 変えてよいこと\n\n案",
+  approved_by: "someone",
+  approved_at: 0,
+  expires_at: 1,
+};
 
 type Comment = {
   id: number;
@@ -93,6 +103,7 @@ describe("答え待ちを人のコメントで解く", () => {
       { id: QUESTION + 11, login: "helper-bot", type: "Bot", association: "OWNER" },
       { id: QUESTION + 12, login: "stranger", association: "CONTRIBUTOR" },
       { id: QUESTION + 13, body: "<!-- routines-metrics:policy-proposal issue=9702 -->\n案" },
+      { id: QUESTION + 14, body: policyComment(APPROVAL) },
       { id: QUESTION - 1 },
     ];
     for (const c of ignored) {

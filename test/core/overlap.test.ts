@@ -2,6 +2,9 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import {
+  ATTENDED_HEAD_MS,
+  ATTENDED_PULL_MS,
+  attendedCounts,
   blockersOf,
   overlaps,
   touchRecord,
@@ -99,6 +102,20 @@ describe("重なり", () => {
     assert.deepEqual(blockersOf(5, ["test/a.ts"], live), []);
     assert.deepEqual(blockersOf(5, null, live), []);
     assert.deepEqual(blockersOf(5, [], live), []);
+  });
+});
+
+describe("会話の PR を数える上限", () => {
+  const now = Date.UTC(2026, 11, 31);
+  const counts = (headAge: number, pullAge: number) =>
+    attendedCounts({ headSeenAt: now - headAge, pullSeenAt: now - pullAge }, now);
+
+  it("今の頭を見てから 24 時間か、PR を見てから 72 時間の、早いほうで数えるのをやめる", () => {
+    assert.equal(ATTENDED_HEAD_MS, 24 * 3_600_000);
+    assert.equal(ATTENDED_PULL_MS, 72 * 3_600_000);
+    assert.equal(counts(ATTENDED_HEAD_MS - 1, ATTENDED_PULL_MS - 1), true);
+    assert.equal(counts(ATTENDED_HEAD_MS, ATTENDED_HEAD_MS), false);
+    assert.equal(counts(0, ATTENDED_PULL_MS), false);
   });
 });
 

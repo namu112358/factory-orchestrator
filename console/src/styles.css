@@ -43,6 +43,13 @@
   --color-warning-foreground: var(--warning-foreground);
   --color-warning-text: var(--warning-text);
   --color-info: var(--info);
+  --color-trace-main: var(--trace-main);
+  --color-trace-sub1: var(--trace-sub1);
+  --color-trace-sub2: var(--trace-sub2);
+  --color-trace-sub3: var(--trace-sub3);
+  --color-trace-local: var(--trace-local);
+  --color-trace-check: var(--trace-check);
+  --color-trace-queue: var(--trace-queue);
   --color-sidebar: var(--sidebar);
   --color-sidebar-foreground: var(--sidebar-foreground);
   --color-sidebar-accent: var(--sidebar-accent);
@@ -91,6 +98,14 @@
   --warning-foreground: oklch(0.145 0 0);
   --warning-text: oklch(0.473 0.137 46.201);
   --info: var(--primary);
+  /* トレースの棒の色。隣り合っても、色覚によらず見分けられる組。赤は、失敗の枠に空けておく */
+  --trace-main: #257de0;
+  --trace-sub1: #f47230;
+  --trace-sub2: #00b894;
+  --trace-sub3: #f2a600;
+  --trace-local: #6a4ce2;
+  --trace-check: #008a17;
+  --trace-queue: #ee7fac;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -121,6 +136,13 @@
     --success-text: oklch(0.765 0.177 163.223);
     --warning-text: oklch(0.828 0.189 84.429);
     --info: oklch(0.87 0.065 274.039);
+    --trace-main: #338ced;
+    --trace-sub1: #e76624;
+    --trace-sub2: #00a888;
+    --trace-sub3: #d28e05;
+    --trace-local: #9887ef;
+    --trace-check: #0aac23;
+    --trace-queue: #e24d8b;
   }
 }
 
