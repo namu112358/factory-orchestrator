@@ -27,12 +27,13 @@ export function initialState(issue: number): IssueState {
   };
 }
 
+const REFINE_PHASES: ReadonlySet<string | null> = new Set(["refining", "researching"]);
+const FIX_JOBS: ReadonlySet<Job | null> = new Set<Job>(["fix", "rereview", "reassess"]);
+
 /** 関門の枠の種類（直し・見直し・レビュー待ちは実装、調査はリファインメントの枠） */
 export function gateWork(p: { phase: string | null; job: Job | null }): Work {
-  if (countsAsRefine(p.job) || p.phase === "refining" || p.phase === "researching") return "refine";
-  return p.job === "fix" || p.job === "rereview" || p.job === "reassess" || p.phase === "fixing"
-    ? "fix"
-    : "implement";
+  if (countsAsRefine(p.job) || REFINE_PHASES.has(p.phase)) return "refine";
+  return FIX_JOBS.has(p.job) || p.phase === "fixing" ? "fix" : "implement";
 }
 
 const NO_OWNERS: Owners = new Map();

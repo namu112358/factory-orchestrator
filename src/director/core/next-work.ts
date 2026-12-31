@@ -177,8 +177,9 @@ export function nextWork(
   if (f.implement) return { phase: "implement-wait", job: "implement" };
   const continued = last === null ? null : afterLast(last);
   if (continued !== null) return continued;
-  if (fresh && autoRefinable(labels)) return { phase: "refine-wait", job: "refine", auto: true };
-  return null;
+  return fresh && autoRefinable(labels)
+    ? { phase: "refine-wait", job: "refine", auto: true }
+    : null;
 }
 
 /** 新しい Issue の最初の仕事。分割で作った子の整えは、合図があっても、自動で拾ったものとして 1 日の上限に数える */
