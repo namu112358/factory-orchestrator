@@ -77,17 +77,15 @@ export async function openBatch(run: JudgeRun): Promise<OpenBatch | null> {
 
 const NOT_FOUND = [404];
 
-type Asking = Pick<JudgeRun, "ask">;
-
-async function headFile({ ask }: Asking, path: string, ref: string): Promise<HeadFile> {
+async function headFile({ ask }: JudgeRun, path: string, ref: string): Promise<HeadFile> {
   const params = { path, ref, mediaType: { format: "raw" } };
   return headFileOf(await ask("GET /repos/{owner}/{repo}/contents/{path}", params, NOT_FOUND));
 }
 
-export async function headFiles(
-  run: Asking,
+async function headFiles(
+  run: JudgeRun,
   sha: string,
-  threads: readonly Pick<ReviewThread, "path">[],
+  threads: readonly ReviewThread[],
 ): Promise<Map<string, HeadFile>> {
   const paths = [...new Set(threads.map((t) => t.path))];
   const files = new Map<string, HeadFile>();
@@ -116,16 +114,12 @@ export async function materialOf(
 export const GUIDE: string = THREAD_JUDGE_GUIDE;
 
 /** 判定の手順の版。文を直すと、手で上げなくても変わる */
-export const guideVersion = async (instructions: string): Promise<string> =>
-  new Uint8Array(await sha256(instructions)).toHex().slice(0, 12);
+const guideVersion = async (): Promise<string> =>
+  new Uint8Array(await sha256(threadInstructions(GUIDE))).toHex().slice(0, 12);
 
 const SECRETS: ReadonlySet<string> = new Set(
   ENV_NAMES.filter(({ kind }) => kind === "secret").map(({ name }) => name),
 );
-
-/** 残す文から伏せる、環境の秘密の値 */
-export const secretsOf = (env: Env): string[] =>
-  secretValues(env as unknown as Record<string, unknown>, SECRETS);
 
 /** 控えの前後の行のために読む。読めなくても、判定は残す */
 async function filesToKeep(
@@ -188,7 +182,7 @@ export async function keepAnswers(run: JudgeRun, reply: Reply, judgedBy: JudgedB
     reply.sha,
     answered.map(({ thread }) => thread),
   );
-  const secrets = secretsOf(env);
+  const secrets = secretValues(env as unknown as Record<string, unknown>, SECRETS);
   await askPosts(
     env,
     answered.map((one) => threadPostOf({ pr, sha: reply.sha, ...one }, secrets)),
@@ -196,13 +190,7 @@ export async function keepAnswers(run: JudgeRun, reply: Reply, judgedBy: JudgedB
   const now = d.now();
   await noteJudgments(
     env,
-    {
-      baseSha: page.baseSha,
-      batch,
-      now,
-      guide: await guideVersion(threadInstructions(GUIDE)),
-      judgedBy,
-    },
+    { baseSha: page.baseSha, batch, now, guide: await guideVersion(), judgedBy },
     answered.map((one) => {
       const code = codeAround(files.get(one.thread.path), one.thread.line);
       return { ...one, texts: keptTexts({ ...one, code }, secrets) };

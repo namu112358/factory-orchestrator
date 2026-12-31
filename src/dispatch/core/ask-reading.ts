@@ -14,25 +14,21 @@ export const MAX_ANSWER_TOKENS = 16_000;
 
 export const READ_TOOL_NAME = "read_file";
 
-const ROOT_PATH = "リポジトリの根からのパス";
-
-/** which: どの版のファイルか・what: 渡させるパスの形 */
-export const readTool = (which: string, what = ROOT_PATH) => ({
+/** which: どの版のファイルか */
+export const readTool = (which: string) => ({
   name: READ_TOOL_NAME,
   description: `${which}ファイルを 1 つ読む。読めるのは ${MAX_READS} 回・1 つ ${MAX_FILE_CHARS} 文字・合わせて ${MAX_READ_CHARS} 文字まで。道具を使える答えは ${MAX_TURNS - 1} 回までなので、読みたいファイルは 1 度にまとめて呼ぶ。`,
   strict: true,
   input_schema: {
     type: "object" as const,
-    properties: { path: { type: "string", description: what } },
+    properties: { path: { type: "string", description: "リポジトリの根からのパス" } },
     required: ["path"],
     additionalProperties: false,
   },
 });
 
-/** Routine のセッションの読み方。「…の中身を読めます」に続ける。what: 渡させるパスの形 */
-export const readingSteps = (
-  what = ROOT_PATH,
-): string => `（${MAX_READS} 回・1 つ ${MAX_FILE_CHARS} 文字・合わせて ${MAX_READ_CHARS} 文字まで）。${what}を、ファイルを書く道具で \`/tmp/ask/path.txt\` に書き、次を流します（パスをコマンドの文に書かない）。
+/** Routine のセッションの読み方。「…の中身を読めます」に続ける */
+export const READING_STEPS = `（${MAX_READS} 回・1 つ ${MAX_FILE_CHARS} 文字・合わせて ${MAX_READ_CHARS} 文字まで）。リポジトリの根からのパスを、ファイルを書く道具で \`/tmp/ask/path.txt\` に書き、次を流します（パスをコマンドの文に書かない）。
 
 \`\`\`bash
 jq -n --slurpfile s /tmp/ask/start.json --rawfile path /tmp/ask/path.txt \\

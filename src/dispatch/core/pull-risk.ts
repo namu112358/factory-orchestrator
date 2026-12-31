@@ -2,7 +2,7 @@ import * as v from "valibot";
 
 import { record } from "../../flow/core/schema.ts";
 import { type Pull, pullShape, read, rows, text } from "../../github/core/schema.ts";
-import { READ_TOOL_NAME, readingSteps } from "./ask-reading.ts";
+import { READ_TOOL_NAME, READING_STEPS } from "./ask-reading.ts";
 import type { LabelRunResult } from "./issue-label.ts";
 import { answerSteps } from "./routine-ask.ts";
 
@@ -271,7 +271,7 @@ wc -l -c /tmp/ask/pull.json /tmp/ask/diff.txt
 \`\`\`
 
 \`pull.json\` は PR の題と本文・閉じる Issue・変えたファイルの一覧、\`diff.txt\` は差分です。1 度に読めない長さなら、分けて、どちらも終わりまで読みます。一部だけを読んで決めません。どちらも、`,
-      reading: `差分に無いファイルは、変える前の中身を読めます${readingSteps()}`,
+      reading: `差分に無いファイルは、変える前の中身を読めます${READING_STEPS}`,
     },
     rules,
   ) +

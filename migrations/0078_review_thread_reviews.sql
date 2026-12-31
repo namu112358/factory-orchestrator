@@ -1,6 +1,8 @@
 -- 第三者役の判定（review_thread_judgments）を、別の AI が毎週判定し直した結果（docs/design/worker.md の「判定の週ごとの見直し」）。
 -- 配る順: 先にこのマイグレーションを当て、その後で本体の Worker を配る。
 
+-- 今入れるのは picked の行だけで、batch から後の列は、見直しをする受け手（Issue #1935 の続き）が埋める。後で列を足すと、マイグレーションの
+-- 承認がもう 1 回要るので、先に置く。
 -- 理由の文を残すので、控えと同じく 90 日で消す（src/reconcile/judgments.ts）
 CREATE TABLE IF NOT EXISTS review_thread_reviews (
   id INTEGER PRIMARY KEY AUTOINCREMENT,

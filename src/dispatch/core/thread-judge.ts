@@ -1,7 +1,7 @@
 import * as v from "valibot";
 
 import { positiveInt, record } from "../../flow/core/schema.ts";
-import { MAX_FILE_CHARS, READ_TOOL_NAME, readingSteps } from "./ask-reading.ts";
+import { MAX_FILE_CHARS, READ_TOOL_NAME, READING_STEPS } from "./ask-reading.ts";
 import { type DropReason, type Kept, keepText } from "./kept-text.ts";
 import type { RequestedIssue } from "./pull-risk.ts";
 import type { ReviewThread, WriterKind } from "./review-threads.ts";
@@ -160,8 +160,8 @@ export const seenOf = (
     whole: shown.some((s) => s.thread === thread.id && !s.partial),
   }));
 
-export const MAX_ANSWER_CHARS = 2000;
-export const said = v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(MAX_ANSWER_CHARS));
+const MAX_ANSWER_CHARS = 2000;
+const said = v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(MAX_ANSWER_CHARS));
 const verdictShape = v.union([
   record({ thread: v.string(), verdict: v.literal("close"), reason: said }),
   record({
@@ -180,41 +180,32 @@ const listShape = record({ threads: v.array(v.unknown()) });
 const namedShape = v.fallback(v.nullable(record({ thread: v.string() })), null);
 
 /**
- * 頼んだスレッド（asked）への、形（shape）の合う答え。頼んでいないスレッドへの答えは捨てる。同じスレッドに 2 つ以上あれば、どちらが
+ * 頼んだスレッド（asked）への、形の合う答え。頼んでいないスレッドへの答えは捨てる。同じスレッドに 2 つ以上あれば、どちらが
  * 本当の答えか分からないので、どちらも使わない
  */
-export function answersIn<T>(
-  shape: v.GenericSchema<unknown, T>,
-  answer: unknown,
-  asked: readonly string[],
-): Map<string, T> {
+export function threadAnswers(answer: unknown, asked: readonly string[]): Map<string, Answered> {
   const list = v.safeParse(listShape, answer);
   const given = list.success ? list.output.threads : [];
-  const found = asked.flatMap((id): [string, T][] => {
+  const found = asked.flatMap((id): [string, Answered][] => {
     const own = given.filter((one) => v.parse(namedShape, one)?.thread === id);
-    const read = v.safeParse(shape, own.length === 1 ? own[0] : null);
+    const read = v.safeParse(verdictShape, own.length === 1 ? own[0] : null);
     return read.success ? [[id, read.output]] : [];
   });
   return new Map(found);
 }
 
-export const threadAnswers = (answer: unknown, asked: readonly string[]): Map<string, Answered> =>
-  answersIn(verdictShape, answer, asked);
-
-/** Claude API の答えの文を読む。断られた・途中で切れた・JSON でない答えは null（どのスレッドにも答えていないものとして扱う） */
-export function apiAnswer({ stop, text }: { stop: string | null; text: string }): unknown {
-  if (stop !== "end_turn") return null;
+/** Claude API の答えの文を読む。断られた・途中で切れた・JSON でない答えは、どのスレッドにも答えていないものとして扱う */
+export function apiThreadAnswers(
+  { stop, text }: { stop: string | null; text: string },
+  asked: readonly string[],
+): Map<string, Answered> {
+  if (stop !== "end_turn") return new Map();
   try {
-    return JSON.parse(text);
+    return threadAnswers(JSON.parse(text), asked);
   } catch {
-    return null;
+    return new Map();
   }
 }
-
-export const apiThreadAnswers = (
-  reply: { stop: string | null; text: string },
-  asked: readonly string[],
-): Map<string, Answered> => threadAnswers(apiAnswer(reply), asked);
 
 const FIELDS = {
   close: ["reason"],
@@ -282,7 +273,7 @@ export function codeAround(file: HeadFile | undefined, line: number | null): Kep
   return lines.length === 0 ? { dropped: "no-code" } : { text: lines.join("\n") };
 }
 
-export const KEEP_CHARS = 8000;
+const KEEP_CHARS = 8000;
 const KEEP_REPLIES = 40;
 
 type KeptReply = { by: WriterKind; text: string | null };
@@ -371,7 +362,7 @@ wc -l -c /tmp/ask/threads.json /tmp/ask/diff.txt /tmp/ask/head-*.txt
 \`\`\`
 
 \`threads.json\` は、スレッドと結んだ Issue とファイルの一覧、\`diff.txt\` は差分、\`head-0.txt\` からは、ファイルの一覧の順の中身です。1 度に読めない長さなら、分けて、終わりまで読みます。一部だけを読んで決めません。どれも、`,
-      reading: `材料に無いファイルは、頭の commit の中身を読めます${readingSteps()}`,
+      reading: `材料に無いファイルは、頭の commit の中身を読めます${READING_STEPS}`,
     },
     guide,
   ) +

@@ -13,7 +13,7 @@ import {
 /** ファイルを読ませながら Claude API に聞く所（PR の危なさと、レビューのスレッドの判定が使う） */
 
 /** 今の判定と比べられるよう、同じモデルと同じ深さで聞く。替えたら core/pull-risk-cost.ts の単価も替える */
-export const JUDGE_MODEL = "claude-opus-5-5";
+const MODEL = "claude-opus-5-5";
 
 /** キューの受け手は 15 分で切られるので、これを過ぎたら、道具を渡さずに答えさせる */
 const READING_LIMIT_MS = 6 * 60_000;
@@ -29,7 +29,6 @@ type Reply = {
 };
 
 type Asking = {
-  model?: string;
   system: string;
   question: string;
   /** 答えの JSON の形 */
@@ -87,7 +86,7 @@ async function readAll(
 /** 1 本のキーで、初めから答えまで聞く */
 export async function askReading(
   client: Anthropic,
-  { model = JUDGE_MODEL, system, question, schema, tool, read, now, started, bill }: Asking,
+  { system, question, schema, tool, read, now, started, bill }: Asking,
 ): Promise<Reply> {
   const spent: Spent = { reads: 0, chars: 0 };
   const used = { input: 0, output: 0 };
@@ -97,7 +96,7 @@ export async function askReading(
   for (let turn = 1; ; turn++) {
     const last = mustAnswer(turn);
     const reply = await client.messages.create({
-      model,
+      model: MODEL,
       max_tokens: MAX_ANSWER_TOKENS,
       system,
       messages,
@@ -109,12 +108,12 @@ export async function askReading(
         format: { type: "json_schema", schema },
       },
     });
-    const { content, stop_reason: stop, usage } = reply;
+    const { content, model, stop_reason: stop, usage } = reply;
     used.input += inputOf(usage);
     used.output += usage.output_tokens;
     bill?.(usage);
     if (last || stop !== "tool_use")
-      return { stop, text: textIn(content), model: reply.model, reads: spent.reads, ...used };
+      return { stop, text: textIn(content), model, reads: spent.reads, ...used };
     const results = await readAll(content, spent, read);
     messages.push({ role: "assistant", content }, { role: "user", content: results });
   }
