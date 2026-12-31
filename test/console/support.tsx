@@ -122,7 +122,6 @@ export const adminApi = (): FakeApi =>
     .on(`GET ${PORT_ORDER}`, portOrderAnswer("first"))
     .on(`GET ${RESTS}`, { now: 0, repositories: [] })
     .on("GET /api/accounts/acme/merge", { repositories: [] })
-    .on("GET /api/accounts/acme/costs", { repositories: [] })
     .on("GET /api/accounts/acme/trunk", { repositories: [] })
     .on("GET /api/accounts/acme/status", { repositories: [] })
     .on("GET /api/accounts/acme/policies", { repositories: [] })

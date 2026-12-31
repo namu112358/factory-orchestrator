@@ -25,19 +25,23 @@ export const MALFORMED = refuse(
 
 export type SettingRow = { repository: string; settings: string };
 
-/** 見られるリポジトリの、台帳の設定 */
-export async function settingRowsOf(
+/** 設定と一緒に読む列（`, ` で始める）と、それを足す JOIN。どちらも SQL にそのまま入るので、外から来た値を入れない */
+type Extra = { columns?: string; join?: string };
+
+/** 見られるリポジトリの、台帳の設定（と、一緒に読む列） */
+export async function settingRowsOf<R extends SettingRow = SettingRow>(
   env: PortsEnv,
   who: Session,
   account: string,
-): Promise<SettingRow[]> {
+  { columns = "", join = "" }: Extra = {},
+): Promise<R[]> {
   const found = await env.DB.prepare(
-    `SELECT r.repository, r.settings FROM repositories r
+    `SELECT r.repository, r.settings${columns} FROM repositories r ${join}
      WHERE lower(r.repository) LIKE ?1 AND ${visible("r.repository", { id: "?2", account: "?3" })}
      ORDER BY r.repository`,
   )
     .bind(`${account}/%`, who.view, account)
-    .all<SettingRow>();
+    .all<R>();
   return found.results;
 }
 
