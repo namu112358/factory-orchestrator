@@ -19,9 +19,10 @@ import {
 import { forgetReadTokens } from "../../src/github/read-token.ts";
 import { testAppPem } from "./support/app-key.ts";
 import { deliver, opened, REF } from "./support/attended.ts";
-import { clearRecords, count, Factory, rows } from "./support/factory.ts";
+import { Factory } from "./support/factory.ts";
 import { FAKE_REPOSITORY, type FakePull } from "./support/fake-github.ts";
 import { approvable, checks, fires, poke, SHA, start } from "./support/plan-flow.ts";
+import { clearRecords, count, rows } from "./support/records.ts";
 
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["Date"] });

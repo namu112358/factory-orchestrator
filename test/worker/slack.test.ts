@@ -30,7 +30,7 @@ import {
   type NoticeDirector,
   type SlackEnv,
 } from "../../src/slack/slack.ts";
-import { clearRecords, Factory, HOUR, issueLabel, MIN, type Mode, T0 } from "./support/factory.ts";
+import { Factory, HOUR, issueLabel, MIN, type Mode, T0 } from "./support/factory.ts";
 import { FakeGithub } from "./support/fake-github.ts";
 import {
   checks,
@@ -43,6 +43,7 @@ import {
   SHA,
   start,
 } from "./support/plan-flow.ts";
+import { clearRecords } from "./support/records.ts";
 
 const TOKEN = "xoxb-test-not-a-real-token";
 const USERS = JSON.stringify({ alice: "U0AAAAAAA", bob: "U0BBBBBBB" });

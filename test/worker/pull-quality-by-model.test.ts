@@ -8,10 +8,10 @@ import pullLedger from "../../queries/pull-ledger.sql?raw";
 import pullQuality from "../../queries/pull-quality-by-model.sql?raw";
 import pullStages from "../../queries/pull-stages.sql?raw";
 import type { Job } from "../../src/flow/core/types.ts";
-import { clearRecords } from "./support/factory.ts";
 import { FAKE_REPOSITORY as REPO } from "./support/fake-github.ts";
 import { labels, outcome, revision, run } from "./support/pull-rows.ts";
 import { MIN, nextId, run as query } from "./support/queries.ts";
+import { clearRecords } from "./support/records.ts";
 
 const DAY = 86_400_000;
 const NOW = Math.floor(Date.now() / MIN) * MIN;

@@ -8,8 +8,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { PULLFROG_REVIEWER } from "../../src/flow/core/rules.ts";
-import { clearRecords, count, Factory } from "./support/factory.ts";
+import { Factory } from "./support/factory.ts";
 import { checks, fires, implemented, poke, PR, SHA } from "./support/plan-flow.ts";
+import { clearRecords, count } from "./support/records.ts";
 
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["Date"] });

@@ -21,9 +21,10 @@ import {
 import { JOBS } from "../../src/flow/core/types.ts";
 import { JOB_GUIDES } from "../../src/flow/guides.ts";
 import worker from "../../src/index.ts";
-import { clearRecords, Factory, MIN, type Mode, rows } from "./support/factory.ts";
+import { Factory, MIN, type Mode } from "./support/factory.ts";
 import { FAKE_REPOSITORY } from "./support/fake-github.ts";
 import { fires, GO, implemented, label, openPull, SHA } from "./support/plan-flow.ts";
+import { clearRecords, rows } from "./support/records.ts";
 
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["Date"] });

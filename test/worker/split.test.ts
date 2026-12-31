@@ -7,9 +7,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Director } from "../../src/director/director.ts";
 import { GITHUB_SYNC_MAX_ATTEMPTS } from "../../src/dispatch/core/dispatch.ts";
-import { clearRecords, Factory, HOUR, MIN, rows } from "./support/factory.ts";
+import { Factory, HOUR, MIN } from "./support/factory.ts";
 import { FAKE_ID_BASE } from "./support/fake-github.ts";
 import { GO, label } from "./support/plan-flow.ts";
+import { clearRecords, rows } from "./support/records.ts";
 
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["Date"] });

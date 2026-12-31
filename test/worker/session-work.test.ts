@@ -3,7 +3,7 @@ import { env } from "cloudflare:workers";
 import { beforeEach, expect, it, vi } from "vitest";
 
 import { handleSessionWork } from "../../src/dispatch/session-work.ts";
-import { clearRecords, rows } from "./support/factory.ts";
+import { clearRecords, rows } from "./support/records.ts";
 
 const KEY = "test-session-pull-key";
 const work = { session_id: "s-1", kind: "survey", title: "調べる" };

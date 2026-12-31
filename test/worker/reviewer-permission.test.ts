@@ -13,8 +13,9 @@ import ignoredEvents from "../../queries/ignored-events.sql?raw";
 import { RETRY_MS } from "../../src/director/director.ts";
 import { PERMISSION_CACHE_MS } from "../../src/flow/core/rules.ts";
 import { PERMISSION_TIMEOUT_MS } from "../../src/ingest/ingest.ts";
-import { clearRecords, Factory, MIN, rows } from "./support/factory.ts";
+import { Factory, MIN } from "./support/factory.ts";
 import { fires, implemented, PR, SHA } from "./support/plan-flow.ts";
+import { clearRecords, rows } from "./support/records.ts";
 
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["Date"] });

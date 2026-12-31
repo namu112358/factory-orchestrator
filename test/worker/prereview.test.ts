@@ -3,8 +3,9 @@ import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import worker from "../../src/index.ts";
-import { clearRecords, Factory } from "./support/factory.ts";
+import { Factory } from "./support/factory.ts";
 import { GO, label, openPull, SHA } from "./support/plan-flow.ts";
+import { clearRecords } from "./support/records.ts";
 
 // push の前のレビューの結果（/done の任意の項目 prereview）
 

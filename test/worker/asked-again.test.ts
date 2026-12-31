@@ -4,8 +4,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { byCodeUnit } from "../../src/flow/core/order.ts";
-import { clearRecords, Factory, PLAN_COALESCE_MS } from "./support/factory.ts";
+import { Factory, PLAN_COALESCE_MS } from "./support/factory.ts";
 import { label } from "./support/plan-flow.ts";
+import { clearRecords } from "./support/records.ts";
 
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["Date"] });

@@ -7,7 +7,7 @@ import { lastWeek } from "../../src/dispatch/core/thread-review.ts";
 import { pickThreadReviews } from "../../src/dispatch/thread-review-pick.ts";
 import worker from "../../src/index.ts";
 import { forgetJudgments } from "../../src/reconcile/judgments.ts";
-import { clearRecords } from "./support/factory.ts";
+import { clearRecords } from "./support/records.ts";
 import { type Json, NOW, REPO, riskEnv } from "./support/risk-world.ts";
 
 const HOUR = 3_600_000;

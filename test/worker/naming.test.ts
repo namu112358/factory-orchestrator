@@ -10,8 +10,9 @@ import { handleClaim } from "../../src/dispatch/routine.ts";
 import { promiseOf } from "../../src/flow/core/promise.ts";
 import worker from "../../src/index.ts";
 import { handleGithub } from "../../src/ingest/ingest.ts";
-import { clearRecords, Factory, issueLabel, pullRepos } from "./support/factory.ts";
+import { Factory, issueLabel, pullRepos } from "./support/factory.ts";
 import { GO } from "./support/plan-flow.ts";
+import { clearRecords } from "./support/records.ts";
 
 const URL_BASE = "https://worker.example";
 

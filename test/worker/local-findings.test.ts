@@ -6,7 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import localChecks from "../../queries/local-checks.sql?raw";
 import localFindings from "../../queries/local-findings.sql?raw";
-import { clearRecords, Factory, MIN, rows } from "./support/factory.ts";
+import { Factory, MIN } from "./support/factory.ts";
+import { clearRecords, rows } from "./support/records.ts";
 
 const CLONE = "0b6f3c1e-8a55-4c8e-9d3a-2f1f6f0f7a11";
 

@@ -5,7 +5,8 @@ import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { handleIssueLabelBatch } from "../../src/dispatch/issue-label.ts";
-import { clearRecords, Factory } from "./support/factory.ts";
+import { Factory } from "./support/factory.ts";
+import { clearRecords } from "./support/records.ts";
 import { newKey, storeClaudeKeys } from "./support/stored-port.ts";
 
 const REPO = "Acme/app";

@@ -6,8 +6,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { interactiveNote } from "../../src/flow/core/interactive-note.ts";
 import { byCodeUnit } from "../../src/flow/core/order.ts";
-import { ASSESSED, clearRecords, Factory, rows } from "./support/factory.ts";
+import { ASSESSED, Factory } from "./support/factory.ts";
 import { label, poke } from "./support/plan-flow.ts";
+import { clearRecords, rows } from "./support/records.ts";
 
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["Date"] });

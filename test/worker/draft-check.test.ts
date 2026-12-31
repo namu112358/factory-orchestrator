@@ -4,9 +4,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Director } from "../../src/director/director.ts";
 import { ROUTINE_PR_AUTHOR } from "../../src/flow/core/rules.ts";
-import { clearRecords, Factory, MIN, pullRequest, rows } from "./support/factory.ts";
+import { Factory, MIN, pullRequest } from "./support/factory.ts";
 import { FAKE_REPOSITORY } from "./support/fake-github.ts";
 import { approvable, implemented, PR, SHA } from "./support/plan-flow.ts";
+import { clearRecords, rows } from "./support/records.ts";
 
 const SECOND = 1000;
 const OWN_APP = ROUTINE_PR_AUTHOR.replace("[bot]", "");
