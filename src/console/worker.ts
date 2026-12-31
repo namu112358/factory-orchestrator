@@ -19,7 +19,7 @@ import { changeLimit, listLimits } from "./limits-api.ts";
 import { changeMergeMode, listMergeModes } from "./merge-mode-api.ts";
 import { changeMode, listModes } from "./modes-api.ts";
 import { changeOwnLimit, listOwnLimits } from "./own-limits-api.ts";
-import { approvePolicy } from "./policy-approvals-api.ts";
+import { approvePolicy, revokePolicy } from "./policy-approvals-api.ts";
 import { listPolicies } from "./policy-proposals-api.ts";
 import {
   type ApiAnswer,
@@ -388,8 +388,11 @@ const RESOURCES: Record<string, Handlers> = {
   },
   policies: {
     list: (env, at, now) => listPolicies(env, at.who, at.account, now),
-    write: (_request, env, at, given) => approvePolicy(env, at.who, at.account, given),
-    methods: ["POST"],
+    write: (request, env, at, given) => {
+      const change = request.method === "DELETE" ? revokePolicy : approvePolicy;
+      return change(env, at.who, at.account, given);
+    },
+    methods: ["POST", "DELETE"],
   },
   trunk: {
     list: (env, at) => listTrunk(env, at.who, at.account),
