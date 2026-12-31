@@ -65,6 +65,21 @@ describe("reviewComment", () => {
     assert.ok(text.indexOf(`| #${cost} |`) < text.indexOf("<details>"));
   });
 
+  it("取り消しで戻せるとして待たせなかった PR を、上限の長さの理由ごと、畳まずに出す", () => {
+    const heads = ["配る前に見る。", "配る前に見る。D1 に表を足す。"];
+    const reasons = heads.map((head) => head.padEnd(200, "あ"));
+    const text = reviewComment(
+      [
+        pull(1, "区分: 小さい — x"),
+        ...reasons.map((reason, i) => pull(2 + i, `区分: 大きい — ${reason}`)),
+      ],
+      "o/r",
+    );
+    const shown = text.split("<details>")[0]!;
+    for (const [i, reason] of reasons.entries())
+      assert.ok(shown.includes(`| #${2 + i} | 題${2 + i} | ${reason} |`));
+  });
+
   it("コメントの字数の上限に収まるまで、軽い区分から番号だけにし、どの PR の番号も落とさない", () => {
     const many = (count: number, reason: string) =>
       ["大きい", "小さい", "変わらない"].flatMap((kind, k) =>
