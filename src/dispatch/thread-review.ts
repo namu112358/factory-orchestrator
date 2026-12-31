@@ -79,8 +79,9 @@ async function review(run: ReviewRun, attempts: number): Promise<number | null> 
   if (route.kind === "wait") return route.delaySeconds;
   if (route.kind === "api") {
     const { keys } = route;
-    if (keys.length === 0) await noteUnreviewed(env, { batch, now: d.now() }, "no-key");
-    else await reviewByClaude(run, shown, { keys, attempts });
+    await (keys.length === 0
+      ? noteUnreviewed(env, { batch, now: d.now() }, "no-key")
+      : reviewByClaude(run, shown, { keys, attempts }));
   }
   return null;
 }
