@@ -10,26 +10,24 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 
-import { readArgs } from "./args.ts";
+import { positive, readArgs, runMain } from "./args.ts";
 import { sandboxRun, type Run } from "./guide-trial/bwrap.ts";
-import { gradeAnswer, testFailures } from "./guide-trial/grade.ts";
+import { assertNode, GRADE_TIMEOUT_MS, gradeAnswer, testFailures } from "./guide-trial/grade.ts";
+import { pickSamples } from "./guide-trial/jobs.ts";
 import { git } from "./guide-trial/place.ts";
 import {
   assertCommits,
   installTools,
   placeStart,
   readSamples,
+  REPOSITORY,
   type Sample,
+  SAMPLES,
 } from "./guide-trial/workplace.ts";
 import { tempDir } from "./paths.ts";
 
 const USAGE = "check-samples.ts [--issue <番号>]";
 const ROOT = resolve(import.meta.dirname, "..");
-export const SAMPLES = join(import.meta.dirname, "guide-trial", "implement");
-const REPOSITORY = "example-owner/example-repo";
-const TIMEOUT_MS = 20 * 60_000;
-/** package.json の engines。古い Node ではこのリポジトリのテストが落ち、見本のせいに見える */
-const NODE_MAJOR = 26;
 
 /** 元の PR の中身を、答えの作業フォルダと同じ形に置く */
 function placeFix(dir: string, from: string, { after }: Sample): string {
@@ -67,16 +65,10 @@ export async function sampleProblems(
   return failed.map(({ command, output }) => `元の直しで${what}が落ちる: ${command}\n${output}`);
 }
 
-function chosen(samples: readonly Sample[], issues: readonly string[]): Sample[] {
-  const unknown = issues.filter((n) => !samples.some((s) => String(s.issue) === n));
-  if (unknown.length > 0) throw new Error(`見本に無い Issue: ${unknown.join(", ")}`);
-  return samples.filter((s) => issues.length === 0 || issues.includes(String(s.issue)));
-}
-
 async function checkSample(sample: Sample): Promise<boolean> {
   const dir = realpathSync(mkdtempSync(join(tempDir(process.env), "check-samples-")));
   try {
-    const run = await sandboxRun({ dir, timeoutMs: TIMEOUT_MS });
+    const run = await sandboxRun({ dir, timeoutMs: GRADE_TIMEOUT_MS });
     const problems = await sampleProblems(dir, ROOT, sample, { run, install: installTools });
     console.log(`Issue ${sample.issue}: ${problems.length === 0 ? "使える" : "使えない"}`);
     for (const problem of problems) console.log(`- ${problem}`);
@@ -87,18 +79,17 @@ async function checkSample(sample: Sample): Promise<boolean> {
 }
 
 async function main(args: string[]): Promise<void> {
-  if (Number.parseInt(process.versions.node, 10) < NODE_MAJOR)
-    throw new Error(`Node ${NODE_MAJOR} 以上で流す（今は ${process.versions.node}）`);
+  assertNode();
   const { values } = readArgs(
     { args, options: { issue: { type: "string", multiple: true, default: [] } } },
     USAGE,
   );
-  for (const sample of chosen(readSamples(SAMPLES), values.issue))
+  for (const sample of pickSamples(
+    readSamples(SAMPLES),
+    values.issue.map((n) => positive("issue", n)),
+  ))
     if (!(await checkSample(sample))) process.exitCode = 1;
 }
 
 if (process.argv[1] !== undefined && resolve(process.argv[1]) === import.meta.filename)
-  await main(process.argv.slice(2)).catch((error: unknown) => {
-    console.error(error instanceof Error ? error.message : error);
-    process.exitCode = 1;
-  });
+  await runMain(main);

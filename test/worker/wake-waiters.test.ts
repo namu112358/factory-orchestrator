@@ -154,6 +154,7 @@ describe("先頭の待ちが始められないとき、後ろの始められる�
 
     async function go(f: Factory, issue: number, login: string): Promise<void> {
       f.github.labels.set(issue, new Set(GO));
+      f.github.issueAssignees.set(issue, [login]);
       const w = issueLabel(issue, "next:implement", f.now);
       w.payload.sender = { login };
       w.payload.issue.user = { login };

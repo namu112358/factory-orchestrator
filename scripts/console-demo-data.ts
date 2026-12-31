@@ -2,6 +2,8 @@
  * 見本の管理画面（scripts/console-demo.ts）に入れるデータと、Worker が外へ聞く相手（GitHub・Access・Claude API）の代わり。
  * 値はすべて作り物。知らない相手への要求は断るので、見本から外へは何も出ない
  */
+import { reviewedPull } from "./console-demo-trace.ts";
+
 const DAY = 24 * 60 * 60 * 1000;
 /** 変更の前と後の画面を見比べたときに、時刻の違いが混ざらないように固定する */
 const AT = Date.UTC(2026, 11, 1, 1, 0);
@@ -177,7 +179,8 @@ const SETTINGS = [
 ];
 
 const pull = (repository: string, pr: number): Row => [
-  "INSERT INTO pull_requests (repository, pr, author, opened_at) VALUES (?, ?, 'demo-user', ?)",
+  `INSERT INTO pull_requests (repository, pr, issue, author, opened_at)
+   VALUES (?1, ?2, iif(?2 = 30, 21, NULL), 'demo-user', ?3)`,
   repository,
   pr,
   AT,
@@ -301,6 +304,7 @@ const demoRun = (issue: number, job: string, firedAt: number, end: string | null
 const records = (now: number): Row[] => [
   ...fires(now),
   ...activity(now),
+  ...reviewedPull(AT),
   demoRun(24, "implement", now - 20 * 60_000, null),
   demoRun(26, "refine", now - 50 * 60_000, null),
   demoRun(23, "fix", now - 5 * 60 * 60_000, "expired"),

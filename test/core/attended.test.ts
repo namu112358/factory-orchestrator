@@ -13,6 +13,7 @@ import {
 } from "../../src/director/core/plan.ts";
 import { LABELS } from "../../src/flow/core/labels.ts";
 import {
+  CONFLICT_FIX_GAP_MS,
   GATE_CHECKS,
   GATE_MISSING_MS,
   MAX_EXPIRED,
@@ -388,12 +389,6 @@ describe("会話で進めた PR の決め方", () => {
     assert.deepEqual(fired(decide(ledger([run(1, "fixed", HEAD)]), seen()).actions), []);
   });
 
-  it("上限まで直したら、作り直しを頼まず人待ちにする", () => {
-    const runs = Array.from({ length: MAX_FIXES }, (_, i) => run(i + 1, "fixed"));
-    const p = decide(ledger(runs), seen());
-    assert.deepEqual([p.phase, p.wait, fired(p.actions)], ["human-wait", "fix-limit", []]);
-  });
-
   it("問いに人が答えたら、同じ頭でも直しを続ける", () => {
     const answered = { ...wait("answer", 1), answeredAt: NOW };
     const p = decide(ledger([run(1, "blocked", HEAD)], [answered]), seen(labelled(LABELS.answer)));
@@ -514,5 +509,45 @@ describe("会話で進めた PR の決め方", () => {
     const p = decide(ledger([run(1, "fixed")]), seen({ state: "closed", ...CLEAN }));
     assert.equal(p.phase, "done");
     assert.ok(p.actions.some((a) => a.type === "close"));
+  });
+});
+
+describe("会話で進めた PR の衝突の直しの数え方", () => {
+  it("衝突の直しは、上限の回数を超えても人待ちにせず、前の直しから 1 時間たった時刻に頼む", () => {
+    const runs = Array.from({ length: MAX_FIXES + 1 }, (_, i) => ({
+      ...run(i + 1, "fixed"),
+      conflictOnly: true,
+    }));
+    const due = T0 + MAX_FIXES + 1 + CONFLICT_FIX_GAP_MS;
+    const at = (now: number, quietAt: number | null = null) => {
+      const o = seen(labelled(LABELS.working));
+      assert.ok(o.pull);
+      return decideAt(ledger(runs), { ...o, pull: { ...o.pull, attended: { quietAt } } }, now);
+    };
+    const early = at(due - 1);
+    // 会話が手を離すのを待つ間と同じく、会話に任せる
+    assert.deepEqual(
+      [early.phase, early.wait, early.nextAt, fired(early.actions)],
+      ["human-driven", null, due, []],
+    );
+    assert.equal(at(due - 1, due - 10).nextAt, due);
+    assert.equal(at(due - 1, due + 10).nextAt, due + 10, "会話の 30 分の待ちはそのまま");
+    assert.deepEqual(fired(at(due, due + 10).actions), []);
+    assert.deepEqual(fired(at(due).actions), [{ job: "fix", pr: PR, sha: HEAD }]);
+  });
+
+  it("問いに人が答えた後の続きは、1 時間を待たない。頭が替わってからの衝突は待つ", () => {
+    const blocked = { ...run(1, "blocked", HEAD), conflictOnly: true };
+    const answered = { ...wait("answer", 1), answeredAt: NOW };
+    const o = seen(labelled(LABELS.answer));
+    assert.equal(fired(decide(ledger([blocked], [answered]), o).actions).length, 1);
+    const pushed = decide(ledger([{ ...blocked, sha: OLD }], [{ ...answered, sha: OLD }]), o);
+    assert.deepEqual([fired(pushed.actions), pushed.nextAt], [[], T0 + 1 + CONFLICT_FIX_GAP_MS]);
+  });
+
+  it("印の無い回（前の版の行）が上限まであっても、衝突の直しを頼む", () => {
+    const runs = Array.from({ length: MAX_FIXES }, (_, i) => run(i + 1, "fixed"));
+    const p = decide(ledger(runs), seen());
+    assert.deepEqual([p.wait, fired(p.actions)], [null, [{ job: "fix", pr: PR, sha: HEAD }]]);
   });
 });

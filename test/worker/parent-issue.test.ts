@@ -100,7 +100,8 @@ describe("子の Issue が閉じたときの親", () => {
         label: { name: "type:feat" },
       },
     });
-    expect(f.statusQueue).toEqual([]);
+    // 開いた Issue の空の担当者を確かめる頼みは、親の有無に関わらず積む
+    expect(f.statusQueue.map((m) => m.body)).toEqual([{ kind: "working-assignee", issue: 9712 }]);
   });
 
   it("parent_issue_url がある子の閉じでも積む", async () => {
@@ -235,7 +236,9 @@ describe("閉じた親に開いた子ができたとき", () => {
     await f.webhook(reopenedChild(9702));
     expect(f.statusQueue.map((m) => m.body)).toEqual([
       { kind: "parent-issue-reopen", child: 9702 },
+      { kind: "working-assignee", issue: 9702 },
       { kind: "parent-issue-reopen", child: 9702 },
+      { kind: "working-assignee", issue: 9702 },
     ]);
     await f.pump();
     expect(f.github.closed.has(PARENT)).toBe(false);

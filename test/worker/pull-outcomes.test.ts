@@ -259,3 +259,44 @@ describe("マージした PR の問い合わせ", () => {
     ]);
   });
 });
+
+describe("queries/pull-ledger.sql の、結んだ根拠ごとの内訳", () => {
+  it("人と進めたセッションの分だけを出し、自動の回の分は入れない", async () => {
+    const opened = (id: string, pr: number) =>
+      env.DB.prepare(
+        "INSERT INTO session_pulls (repository, session_id, pr, title, at) VALUES (?, ?, ?, '題', 1)",
+      ).bind(REPO, id, pr);
+    await env.DB.batch([
+      // PR 1: 自動の回の後に、人が続けた・PR 2: 人だけ・PR 3: 自動の回だけ・PR 4: 記録が無い
+      merged(1, 1, 40),
+      run(1, 1, "implement"),
+      revision(1, 1, 1, 1),
+      env.DB.prepare(
+        "INSERT INTO sessions (repository, session_id, issue, run) VALUES (?, 'r1', 1, 1), (?, 'r3', 3, 1)",
+      ).bind(REPO, REPO),
+      spent("r1", 3),
+      spent("m1", 10),
+      opened("m1", 1),
+      merged(2, null, 30),
+      spent("m2", 5),
+      opened("m2", 2),
+      merged(3, 3, 20),
+      run(3, 1, "implement"),
+      revision(3, 3, 1, 1),
+      spent("r3", 7),
+      merged(4, null, 10),
+    ]);
+    const { results } = await env.DB.prepare(pullLedger).all();
+    const parts = (usd: number | null) => ({
+      named_usd: usd,
+      same_work_usd: usd,
+      later_work_usd: usd,
+    });
+    expect(results).toMatchObject([
+      { pr: 1, cost_usd: 13, cost_from: "both", ...parts(0), time_only_usd: 10 },
+      { pr: 2, cost_usd: 5, cost_from: "sessions", ...parts(0), time_only_usd: 5 },
+      { pr: 3, cost_usd: 7, cost_from: "runs", ...parts(null), time_only_usd: null },
+      { pr: 4, cost_usd: null, cost_from: "unlinked", ...parts(null), time_only_usd: null },
+    ]);
+  });
+});

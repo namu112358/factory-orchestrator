@@ -530,6 +530,7 @@ describe("土台のブランチの CI の落ちを Issue にする（Issue #617�
 describe("閉じた親に開いた子があれば、親を開け直す確かめを積む（Issue #778）", () => {
   it("親を持つ開いた子から親ごとに 1 つ積み、自動で閉じた親を開け直す", async () => {
     const f = await Factory.create("live");
+    f.github.defaultAssignee = null;
     const parent = 8100;
     f.github.labels.set(parent, new Set());
     f.github.close(parent);
@@ -550,11 +551,14 @@ describe("閉じた親に開いた子があれば、親を開け直す確かめ�
     expect(f.statusQueue.map((m) => m.body)).toEqual([
       { kind: "parent-issue-reopen", child: 8111 },
       { kind: "parent-issue-reopen", child: 8103 },
+      ...[8111, 8110, 8103, 8102].map((issue) => ({ kind: "working-assignee", issue })),
     ]);
     await f.pump();
     expect(f.github.closed.has(parent)).toBe(false);
     expect(f.github.comments.get(parent)).toHaveLength(2);
-    expect(f.github.writes.filter((w) => w.path.includes("/issues/8110"))).toEqual([]);
+    expect(f.github.writes.filter((w) => w.path.includes("/issues/8110"))).toEqual([
+      { method: "POST", path: "/repos/owner/repo/issues/8110/assignees" },
+    ]);
   });
 
   it("積めなくても、突き合わせは落とさない", async () => {

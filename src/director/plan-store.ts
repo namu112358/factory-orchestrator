@@ -8,6 +8,9 @@ import { encodeRequested, parseRequested } from "./core/requeue.ts";
 /** 台帳の表（src/director/plan.ts の PlanEngine が持つ）。オーケストレーターの数える包みを受ける */
 export type PlanSql = Pick<SqlStorage, "exec">;
 
+/** 起動を待たせる理由。unassigned: 担当者が空・handoff: 担当者の付け替えの書き込み待ち */
+export type OwnerHold = "unassigned" | "handoff";
+
 export type IssueRow = {
   issue: number;
   closed_at: number | null;
@@ -45,6 +48,7 @@ export type IssueRow = {
   excluded: number | null;
   refine_lane: RefineLane | null;
   unreadable_since: number | null;
+  owner_hold: OwnerHold | null;
 };
 
 type RunTableRow = {
@@ -61,6 +65,7 @@ type RunTableRow = {
   ended_at: number | null;
   made_pr: number | null;
   body_only: number | null;
+  conflict_only: number | null;
 };
 
 type WaitTableRow = {
@@ -192,6 +197,8 @@ const HOLD_COLUMNS: readonly (readonly [name: string, type: string])[] = [
   ["refine_lane", "TEXT"],
   // unreadable_since: GitHub で読めないので、枠の候補から外した時刻（core/unreadable.ts。読めたら NULL）
   ["unreadable_since", "INTEGER"],
+  // owner_hold: 担当者が決まるのを待って起動を待たせている理由（OwnerHold。待たせていなければ NULL）
+  ["owner_hold", "TEXT"],
 ];
 
 function addColumns(
@@ -229,6 +236,10 @@ function addPlanColumns(sql: PlanSql): void {
   // body_only: 題と本文のチェックの失敗だけを理由に頼んだ回（core/plan.ts の RunRow.bodyOnly）。前の版の行は NULL（印なし）
   const runs = sql.exec("SELECT * FROM plan_runs LIMIT 0").columnNames;
   if (!runs.includes("body_only")) sql.exec("ALTER TABLE plan_runs ADD COLUMN body_only INTEGER");
+  // conflict_only: 土台との衝突だけを理由に頼んだ回（1）か、ほかの理由（0）。前の版の行は NULL（理由が分からない）
+  if (!runs.includes("conflict_only")) {
+    sql.exec("ALTER TABLE plan_runs ADD COLUMN conflict_only INTEGER");
+  }
   // taken: 見直しを始めた（読み終えて決めるまで行を残す。途中で落ちても、TAKEN_LEASE_MS 後にもう一度見直す）。
   // 見直しの間に届いた合図は 0 に戻し、見直しの後も行を残す（次の 1 回）
   const pending = sql.exec("SELECT * FROM plan_pending LIMIT 0").columnNames;
@@ -266,12 +277,13 @@ export type GateRow = Pick<
   | "refine_lane"
   | "overlap_with"
   | "unreadable_since"
+  | "owner_hold"
 >;
 
 export function gateRows(sql: PlanSql, except: number): GateRow[] {
   return sql
     .exec<GateRow>(
-      "SELECT issue, turn, waiting_since, passed, phase, job, queue_rank, refine_lane, overlap_with, unreadable_since FROM plan_issues WHERE turn != 'done' AND issue != ?",
+      "SELECT issue, turn, waiting_since, passed, phase, job, queue_rank, refine_lane, overlap_with, unreadable_since, owner_hold FROM plan_issues WHERE turn != 'done' AND issue != ?",
       except,
     )
     .toArray();
@@ -371,6 +383,7 @@ export function loadLedger(sql: PlanSql, issue: number): Ledger {
       endedAt: r.ended_at,
       madePr: r.made_pr,
       bodyOnly: r.body_only === 1,
+      ...(r.conflict_only === null ? {} : { conflictOnly: r.conflict_only === 1 }),
     }));
   const waits = sql
     .exec<WaitTableRow>("SELECT * FROM plan_waits WHERE issue = ? ORDER BY seq", issue)
@@ -398,33 +411,8 @@ export function loadLedger(sql: PlanSql, issue: number): Ledger {
   return { issue, runs, waits, heads, closedAt: head?.closed_at ?? null, updateRequested };
 }
 
-/** 行は小さいので、差分を取らずに Issue の分を全部入れ直す */
-export function saveLedger(sql: PlanSql, ledger: Ledger): void {
-  const issue = ledger.issue;
-  sql.exec("DELETE FROM plan_runs WHERE issue = ?", issue);
-  sql.exec("DELETE FROM plan_waits WHERE issue = ?", issue);
-  sql.exec("DELETE FROM plan_heads WHERE issue = ?", issue);
-  for (const r of ledger.runs) {
-    sql.exec(
-      `INSERT INTO plan_runs (issue, run, job, owner, pr, sha, requested_at, fired_at, claimed_at,
-         alive_at, end, ended_at, made_pr, body_only) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      issue,
-      r.run,
-      r.job,
-      r.owner,
-      r.pr,
-      r.sha,
-      r.requestedAt,
-      r.firedAt,
-      r.claimedAt,
-      r.aliveAt,
-      r.end,
-      r.endedAt,
-      r.madePr,
-      r.bodyOnly === true ? 1 : null,
-    );
-  }
-  ledger.waits.forEach((w, seq) => {
+function saveWaits(sql: PlanSql, { issue, waits }: Ledger): void {
+  waits.forEach((w, seq) => {
     sql.exec(
       `INSERT INTO plan_waits (issue, seq, reason, since, label_written_at, released_at,
          label_cleared_at, run, sha, told_at, answered_at, unfinished)
@@ -443,6 +431,37 @@ export function saveLedger(sql: PlanSql, ledger: Ledger): void {
       w.unfinished === true ? 1 : null,
     );
   });
+}
+
+/** 行は小さいので、差分を取らずに Issue の分を全部入れ直す */
+export function saveLedger(sql: PlanSql, ledger: Ledger): void {
+  const issue = ledger.issue;
+  sql.exec("DELETE FROM plan_runs WHERE issue = ?", issue);
+  sql.exec("DELETE FROM plan_waits WHERE issue = ?", issue);
+  sql.exec("DELETE FROM plan_heads WHERE issue = ?", issue);
+  for (const r of ledger.runs) {
+    sql.exec(
+      `INSERT INTO plan_runs (issue, run, job, owner, pr, sha, requested_at, fired_at, claimed_at,
+         alive_at, end, ended_at, made_pr, body_only, conflict_only)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      issue,
+      r.run,
+      r.job,
+      r.owner,
+      r.pr,
+      r.sha,
+      r.requestedAt,
+      r.firedAt,
+      r.claimedAt,
+      r.aliveAt,
+      r.end,
+      r.endedAt,
+      r.madePr,
+      r.bodyOnly === true ? 1 : null,
+      r.conflictOnly === undefined ? null : Number(r.conflictOnly),
+    );
+  }
+  saveWaits(sql, ledger);
   for (const h of ledger.heads) {
     sql.exec(
       "INSERT OR IGNORE INTO plan_heads (issue, pr, sha, first_seen_at) VALUES (?, ?, ?, ?)",

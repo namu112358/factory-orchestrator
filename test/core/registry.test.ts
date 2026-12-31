@@ -162,6 +162,7 @@ describe("repositoryEnv（そのリポジトリの仕事で読む環境変数）
       BASE_BRANCH: "develop",
       WIP_LIMIT_TOTAL: "3",
       MERGE_MODE: undefined,
+      LOCAL_CI_MODE: undefined,
       PROTECTED_PATHS: undefined,
       TRUNK_MERGE_PROTECTION: undefined,
       TRUNK_AUTO_MERGE: undefined,
@@ -184,6 +185,14 @@ describe("repositoryEnv の MERGE_MODE", () => {
     assert.equal(modeOf("owner/two", {}), undefined);
     assert.equal(modeOf("owner/two", { MERGE_MODE: "hitl" }), "hitl");
   });
+});
+
+it("repositoryEnv は、Worker の LOCAL_CI_MODE を、台帳に行のあるリポジトリに継がない", () => {
+  const env = { GITHUB_REPOSITORY: "owner/one", LOCAL_CI_MODE: "observe" };
+  const modeIn = (...rows: Parameters<typeof watchedRepositories>[0]) =>
+    repositoryEnv(env, findWatched(watchedRepositories(rows, env), "owner/one")!).LOCAL_CI_MODE;
+  assert.equal(modeIn(), "observe");
+  assert.equal(modeIn(row("owner/one", "live", "{}")), undefined);
 });
 
 describe("repositoryEnv の PROTECTED_PATHS", () => {

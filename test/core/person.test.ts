@@ -13,6 +13,7 @@ import {
   peopleOf,
   placedNow,
   type People,
+  unassigned,
 } from "../../src/flow/core/person.ts";
 
 const T = Date.UTC(2026, 11, 16, 1, 0, 0);
@@ -247,5 +248,17 @@ describe("handoffOf（実装の札を付けた人に担当者を替える）", (
     const record = { ...auto, markedBy: "dev-b", markedAt: T };
     assert.equal(handoffOf(record, marked(), T, null), "dev-a");
     assert.equal(handoffOf(record, marked(), T - 1, null), null);
+  });
+});
+
+describe("unassigned（担当者が空か）", () => {
+  const known = { ...EMPTY_OWNER, assignee: "dev-a" };
+
+  it("台帳の新しい出来事を、GitHub から読んだ姿より先にする。bot だけなら空としない", () => {
+    assert.equal(unassigned(null, []), true);
+    assert.equal(unassigned(EMPTY_OWNER, []), true);
+    assert.equal(unassigned(known, []), false);
+    assert.equal(unassigned(EMPTY_OWNER, ["dev-a"]), true);
+    assert.equal(unassigned(EMPTY_OWNER, ["helper[bot]"]), false);
   });
 });

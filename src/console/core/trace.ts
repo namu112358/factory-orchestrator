@@ -21,20 +21,31 @@ type Common = {
   result: Result;
 };
 
-/** 費用と回数は、自分の呼び出しの分だけ（子のエージェントの分を含めない）。上限で落ちた分も入る */
+/**
+ * 費用と回数は、自分の呼び出しの分だけ（子のエージェントの分を含めない）。上限で落ちた分も入る。
+ * cost_estimate: 費用に、時刻で結んだ推定（time）か、同時に動いたものと等分した推定（time-shared）が入っている。無ければ null
+ */
 export type AgentSpan = Common & {
   kind: "agent";
-  role: "main" | "unknown";
+  role: "main" | "review" | "unknown";
   model: string | null;
   cost_usd: number | null;
+  cost_estimate: "time" | "time-shared" | null;
   ai_calls: number;
   tool_calls: number;
 };
 
+/** basis の値は、費用のビュー session_requests の列のまま（意味は docs/design/worker.md の「POST /work」） */
+export type BasisCost = { basis: string; cost_usd: number | null };
+
+/** cost_basis: 人と進めたセッションの費用を、PR に結んだ根拠ごとに分けたもの。自動の回は、回の記録で結ぶので null */
+export type RunSpan = Common & { kind: "run"; cost_basis: BasisCost[] | null };
+
 export type TraceSpan =
   | AgentSpan
+  | RunSpan
   | (Common & {
-      kind: "run" | "ai_call" | "tool" | "local_check" | "push" | "check" | "queue";
+      kind: "ai_call" | "tool" | "local_check" | "push" | "check" | "queue";
     });
 
 export type LocalCheckRow = {

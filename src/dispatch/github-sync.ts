@@ -9,6 +9,7 @@ import { isPullAssigneeRequest } from "../github/core/pull-assignee.ts";
 import { isReviewThreadsRequest } from "../github/core/review-threads-request.ts";
 import { isStaleSessionRequest } from "../github/core/stale-session.ts";
 import { isWorkingAssigneeRequest } from "../github/core/working-assignee.ts";
+import { isProposalCheckRequest } from "../ingest/core/proposal-request.ts";
 import { isLabelSetupRequest } from "../repository/core/installation.ts";
 import { directorOf } from "../repository/scope.ts";
 import { handleApprovalCheck } from "./approval-check.ts";
@@ -33,6 +34,7 @@ import { syncLabels } from "./labels.ts";
 import { handleMainCiIssue } from "./main-ci-issue.ts";
 import { handleProtectionsCheck, oneProtectionsCheck } from "./merge-protections.ts";
 import { handleParentIssue, handleParentReopen } from "./parent-issue.ts";
+import { handleProposalCheck } from "./proposal-check.ts";
 import { handlePullAssignee } from "./pull-assignee.ts";
 import { handleReady } from "./ready.ts";
 import { handleReviewThreads } from "./review-threads.ts";
@@ -43,7 +45,7 @@ import { handleUpdateBranch } from "./update-branch.ts";
 import { handleWorkingAssignee } from "./working-assignee.ts";
 import { failedCall, recordWrite, type WriteOutcome } from "./write.ts";
 
-/** ラベルの写しでない件（Ready・コメント・土台の取り込み・土台の CI の Issue・親の Issue・分割・ラベルを作る頼み・担当者・証拠の印・承認の要否・マージの決まり・判定の要るスレッド・スレッドの判定）を受けたら true */
+/** ラベルの写しでない件（Ready・コメント・土台の取り込み・土台の CI の Issue・親の Issue・分割・ラベルを作る頼み・担当者・証拠の印・承認の要否・マージの決まり・判定の要るスレッド・スレッドの判定・方針の案の写し）を受けたら true */
 async function handleOtherKind(
   message: Message<unknown>,
   env: Env,
@@ -73,7 +75,7 @@ async function handlePullKind(message: Message<unknown>, env: Env, d: Deps): Pro
   return true;
 }
 
-/** Issue そのものを作る・閉じる・開ける件・止まった会話の印を外す件・作業中の Issue に担当者を入れる件を受けたら true */
+/** Issue そのものを作る・閉じる・開ける件・止まった会話の印を外す件・担当者が空の Issue に担当者を入れる件・方針の案の写しを合わせる件を受けたら true */
 async function handleIssueKind(
   message: Message<unknown>,
   env: Env,
@@ -88,6 +90,7 @@ async function handleIssueKind(
     await handleStaleSession(message, body, { env, director, d });
   else if (isWorkingAssigneeRequest(body)) await handleWorkingAssignee(message, body, env, d);
   else if (isSplitRequest(body)) await handleSplit(message, body, env, d);
+  else if (isProposalCheckRequest(body)) await handleProposalCheck(message, body, env, d);
   else return false;
   return true;
 }

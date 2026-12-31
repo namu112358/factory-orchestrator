@@ -45,8 +45,14 @@ export const APPROVAL_REMIND_MS = 24 * HOUR_MS;
  */
 export const HUMAN_REMIND_MS = 24 * HOUR_MS;
 
-/** 1 つの PR で起動する直しの回数の上限。これだけ直しても、また失敗したら人の番にする */
+/**
+ * 1 つの PR で起動する直しの回数の上限。これだけ直しても、また失敗したら人の番にする。土台との衝突だけを理由に頼んだ直しは
+ * 数えない（土台が進むと起きるもので、PR の中身が直らないことを表さないため）
+ */
 export const MAX_FIXES = 3;
+
+/** 土台との衝突だけを理由にした直しを、1 つの PR で続けて頼むときに空ける長さ。前の衝突の直しを頼んだ時刻から数える */
+export const CONFLICT_FIX_GAP_MS = HOUR_MS;
 
 /**
  * 直しが MAX_FIXES に達した後に挟む見直し（仕事 reassess）の、Issue ごとの回数の上限。数えるのは、決めて終えた回（続けて直した

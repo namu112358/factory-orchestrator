@@ -1,6 +1,7 @@
 import { type MadeRow, pullAt, type WorkRow } from "./trace-share.ts";
+import { reviewers, type ReviewRow, shareByTime, type Verdict } from "./trace-subagents.ts";
 /** 1 つの PR のトレースのうち、回・エージェント・AI の呼び出し・道具のスパン（docs/design/console.md の「PR のトレース」） */
-import type { AgentSpan, Result, TraceSpan } from "./trace.ts";
+import type { AgentSpan, BasisCost, Result, RunSpan, TraceSpan } from "./trace.ts";
 
 /** 取れた回と、そのセッション。session_id が null なのは、/claim で名乗らなかった回 */
 export type ClaimRow = {
@@ -27,20 +28,24 @@ export type EventRow = {
   agent_id: string | null;
   parent_agent_id: string | null;
   of_subagent: number;
+  /** 人と進めたセッションの API の呼び出しを、この PR に結んだ根拠。ほかは null */
+  basis: string | null;
 };
 
 /** 時刻の範囲と、エージェントを持つもの。人と進めた分はセッションが 1 つの回になる */
-type TraceRun = {
+export type TraceRun = {
   id: string;
   name: string;
   session_id: string | null;
   start: number | null;
   end: number | null;
   result: Result;
+  is_attended: boolean;
 };
 
 const API_REQUEST = "claude_code.api_request";
 const TOOL_RESULT = "claude_code.tool_result";
+const SUBAGENT_ENDED = "claude_code.subagent_completed";
 
 const startOf = (event: EventRow): number => event.at - event.duration_ms;
 /** 引数に広げると、出来事の多いセッションでスタックがあふれる */
@@ -77,6 +82,7 @@ export function claimedRuns(claims: readonly ClaimRow[]): TraceRun[] {
       start: claim.claimed_at,
       end: claim.ended_at,
       result: runResult(claim),
+      is_attended: false,
     });
   }
   return [...runs.values()];
@@ -89,6 +95,7 @@ export const attendedRun = (session: string): TraceRun => ({
   start: null,
   end: null,
   result: null,
+  is_attended: true,
 });
 
 /** API の呼び出しは、ビューがこの PR に割り当てたものだけを読んである。道具とサブエージェントの終わりだけを、ここで分ける */
@@ -112,9 +119,12 @@ const MAIN = "main";
 const UNKNOWN = "unknown";
 const SUBAGENT = "subagent:";
 const keyOf = (id: string): string => SUBAGENT + id;
+/** 終わりの記録に agent_id が無いサブエージェント。1 つの終わりを 1 つと数える */
+const NAMELESS = `${SUBAGENT}ended:`;
 
 function agentKey(event: EventRow): string {
   if (event.agent_id !== null) return keyOf(event.agent_id);
+  if (event.name === SUBAGENT_ENDED) return NAMELESS + event.id;
   return event.of_subagent === 1 ? UNKNOWN : MAIN;
 }
 
@@ -140,7 +150,26 @@ const spanName = (key: string): string => {
   return key === UNKNOWN ? "unknown-subagent" : "subagent";
 };
 
-const agentId = (run: TraceRun, key: string): string => `agent:${run.session_id}:${key}`;
+const agentId = (session: string | null, key: string): string => `agent:${session}:${key}`;
+
+const endsOf = (events: readonly EventRow[]): EventRow[] =>
+  events.filter((event) => event.name === SUBAGENT_ENDED);
+
+/**
+ * レビュー役だったエージェント（スパンの ID）と、その合否。events には、この PR の全部のセッションの、PR で分ける前の
+ * 出来事を渡す（分けた後で数えると、同じ記録に合うものがほかにあったことを見落とす）
+ */
+export const reviewsOf = (
+  events: readonly EventRow[],
+  reviews: readonly ReviewRow[],
+): Map<string, Verdict> =>
+  reviewers(
+    endsOf(events).map((event) => ({
+      agent: agentId(event.session_id, agentKey(event)),
+      at: event.at,
+    })),
+    reviews,
+  );
 
 /** 親のエージェント。無ければ本体（本体の親は回） */
 function parentKey(key: string, events: readonly EventRow[]): string | null {
@@ -150,20 +179,55 @@ function parentKey(key: string, events: readonly EventRow[]): string | null {
   return found === key ? MAIN : found;
 }
 
-function agentSpan(run: TraceRun, key: string, events: readonly EventRow[]): AgentSpan {
-  const calls = events.filter((event) => event.name === API_REQUEST);
+type Reviews = ReadonlyMap<string, Verdict>;
+type Cost = Pick<AgentSpan, "cost_usd" | "cost_estimate">;
+
+const callsOf = (events: readonly EventRow[]): EventRow[] =>
+  events.filter((event) => event.name === API_REQUEST);
+
+/** agent_id の無い呼び出しの費用だけを、時刻で移す。呼び出しそのものは、等分したものをどちらの下にも置けないので動かさない */
+function costsOf(agents: ReadonlyMap<string, readonly EventRow[]>): (key: string) => Cost {
+  const ran = endsOf([...agents.values()].flat()).map((event) => ({
+    agent: agentKey(event),
+    start: startOf(event),
+    end: event.at,
+  }));
+  const { shares, left } = shareByTime(callsOf(agents.get(UNKNOWN) ?? []), ran);
+  return (key) => {
+    const own = costOf(key === UNKNOWN ? left : callsOf(agents.get(key) ?? []));
+    const share = shares.get(key);
+    if (share !== undefined) {
+      return { cost_usd: (own ?? 0) + share.cost_usd, cost_estimate: share.estimate };
+    }
+    // どの呼び出しがこのサブエージェントのものか分からないので、かからなかったとは言えない
+    return { cost_usd: key.startsWith(NAMELESS) ? null : own, cost_estimate: null };
+  };
+}
+
+function roleOf(key: string, verdict: Verdict | undefined): Pick<AgentSpan, "role" | "result"> {
+  if (key === MAIN) return { role: "main", result: null };
+  if (verdict === undefined) return { role: "unknown", result: null };
+  return { role: "review", result: verdict === "stop" ? "rejected" : "success" };
+}
+
+function agentSpan(
+  run: TraceRun,
+  key: string,
+  { events, cost, reviews }: { events: readonly EventRow[]; cost: Cost; reviews: Reviews },
+): AgentSpan {
+  const calls = callsOf(events);
   const parent = parentKey(key, events);
+  const id = agentId(run.session_id, key);
   return {
-    id: agentId(run, key),
-    parent_id: parent === null ? run.id : agentId(run, parent),
+    id,
+    parent_id: parent === null ? run.id : agentId(run.session_id, parent),
     kind: "agent",
     name: spanName(key),
     start: earliest(events),
     end: latest(events),
-    result: null,
-    role: key === MAIN ? "main" : "unknown",
+    ...roleOf(key, reviews.get(id)),
     model: modelOf(calls),
-    cost_usd: costOf(calls),
+    ...cost,
     ai_calls: calls.length,
     tool_calls: events.filter((event) => event.name === TOOL_RESULT).length,
   };
@@ -206,8 +270,15 @@ const wider = (
   b: number | null,
 ): number | null => (a === null || b === null ? (a ?? b) : pick(a, b));
 
+function basisCosts(events: readonly EventRow[]): BasisCost[] {
+  const byBasis = Map.groupBy(callsOf(events), (call) => call.basis);
+  return [...byBasis].flatMap(([basis, calls]) =>
+    basis === null ? [] : [{ basis, cost_usd: costOf(calls) }],
+  );
+}
+
 /** /claim の前と /done の後にも記録があるので、回を、中のスパンが収まるまで広げる */
-function runSpan(run: TraceRun, events: readonly EventRow[], isOpen: boolean): TraceSpan {
+function runSpan(run: TraceRun, events: readonly EventRow[], isOpen: boolean): RunSpan {
   return {
     id: run.id,
     parent_id: null,
@@ -216,22 +287,31 @@ function runSpan(run: TraceRun, events: readonly EventRow[], isOpen: boolean): T
     start: wider(Math.min, run.start, earliest(events)),
     end: isOpen ? null : wider(Math.max, run.end, latest(events)),
     result: run.result,
+    cost_basis: run.is_attended ? basisCosts(events) : null,
   };
 }
 
 /** 終わりの記録が無い自動の回は、まだ動いているかもしれない。人と進めた分は、終わりを知らせないので、最後の記録まで */
 const isOpenRun = (run: TraceRun): boolean => run.start !== null && run.end === null;
 
-export function runSpans(runs: readonly TraceRun[], events: readonly EventRow[]): TraceSpan[] {
+export function runSpans(
+  runs: readonly TraceRun[],
+  events: readonly EventRow[],
+  reviews: Reviews = new Map(),
+): TraceSpan[] {
   const bySession = Map.groupBy(events, (event) => event.session_id);
   return runs.flatMap((run) => {
     const own = run.session_id === null ? [] : (bySession.get(run.session_id) ?? []);
-    const agents = [...agentsOf(own)];
+    const byAgent = agentsOf(own);
+    const costFor = costsOf(byAgent);
+    const agents = [...byAgent];
     return [
       runSpan(run, own, isOpenRun(run)),
-      ...agents.map(([key, rows]) => agentSpan(run, key, rows)),
+      ...agents.map(([key, rows]) =>
+        agentSpan(run, key, { events: rows, cost: costFor(key), reviews }),
+      ),
       ...agents.flatMap(([key, rows]) =>
-        rows.filter(isDetail).map((event) => detailSpan(event, agentId(run, key))),
+        rows.filter(isDetail).map((event) => detailSpan(event, agentId(run.session_id, key))),
       ),
     ];
   });
@@ -241,6 +321,6 @@ export function runSpans(runs: readonly TraceRun[], events: readonly EventRow[])
 export function totalCost(spans: readonly TraceSpan[]): number | null {
   const called = spans
     .filter((span) => span.kind === "agent")
-    .filter((agent) => agent.ai_calls > 0);
+    .filter((agent) => agent.ai_calls > 0 || agent.cost_estimate !== null);
   return called.length === 0 ? null : costOf(called);
 }

@@ -63,6 +63,8 @@ const labeled = (
 async function start(f: Factory, issue: number, sender: string, author = "dev-z") {
   const at = f.now;
   f.github.addLabel(issue, "next:implement");
+  // 担当者は、札を付けた人（bot なら作った人）に替え終えている
+  f.github.issueAssignees.set(issue, [sender.endsWith("[bot]") ? author : sender]);
   await f.webhook(labeled(issue, "next:implement", at, sender, [], author));
 }
 
@@ -212,6 +214,7 @@ describe("整えの完了", () => {
     const f = await Factory.create("live");
     f.extraVars = { ...PORTS };
     f.github.addLabel(12601, "next:refine");
+    f.github.issueAssignees.set(12601, ["dev-b"]);
     await f.webhook(labeled(12601, "next:refine", f.now, "dev-a", [], "dev-b"));
     await f.settle();
     const refining = await claim(f, 12601, 1);

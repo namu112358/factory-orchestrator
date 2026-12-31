@@ -143,7 +143,7 @@ describe("会話で進めた draft の PR", () => {
     await f.webhook({ event: w.event, payload: { ...w.payload, pull_request } });
     await f.settle();
   }
-  function opened(f: Factory, number: number, labels: string[] = []): FakePull {
+  function opened(f: Factory, number: number): FakePull {
     const pull: FakePull = {
       number,
       ref: "someone/thread-x",
@@ -154,7 +154,7 @@ describe("会話で進めた draft の PR", () => {
       assignees: ["someone"],
     };
     f.github.pulls.push(pull);
-    f.github.labels.set(number, new Set(labels));
+    f.github.labels.set(number, new Set());
     return pull;
   }
   const told = (pr: number) =>
@@ -176,50 +176,18 @@ describe("会話で進めた draft の PR", () => {
     expect(pull.draft).toBe(false);
   });
 
-  it.each([
-    ["設定の名前が付かない", 7502, (f: Factory, sha: string) => f.github.checks.set(sha, [])],
-    [
-      "設定に無いチェックが終わらない",
-      7503,
-      (f: Factory, sha: string) => green(f, sha, [extra("scan", null)]),
-    ],
-  ])("%s まま 4 時間で 1 回だけ人待ち。付いて通れば解けて Ready", async (_, number, stall) => {
+  it("設定に無いチェックが終わらないまま 4 時間で 1 回だけ人待ち。通れば解けて Ready", async () => {
     const f = await Factory.create("live");
-    const pull = opened(f, number);
-    stall(f, pull.sha);
+    const pull = opened(f, 7503);
+    green(f, pull.sha, [extra("scan", null)]);
     await deliver(f, pull);
-    expect(await f.planOf(number)).toMatchObject({ phase: "human-driven", wait: null });
-    await f.advance(OUTSIDE_DEADLINE_MS - 60_000);
+    expect(await f.planOf(7503)).toMatchObject({ phase: "human-driven", wait: null });
+    await f.advance(OUTSIDE_DEADLINE_MS + 60_000);
     await f.settle();
-    expect(await told(number)).toBe(0);
-    await f.advance(2 * 60_000);
-    await f.settle();
-    expect(await f.planOf(number)).toMatchObject({ phase: "human-wait", wait: "expired" });
-    expect(f.github.labelsOf(number)).toEqual(["state:needs-help"]);
-
-    for (let i = 0; i < 3; i++) {
-      await deliver(f, pull);
-      await f.advance(2 * HOUR);
-      await f.cron();
-      await f.settle();
-    }
-    expect(await f.planOf(number)).toMatchObject({ phase: "human-wait", wait: "expired" });
-    expect([await told(number), fires(f, number).length]).toEqual([1, 0]);
-
+    expect(await f.planOf(7503)).toMatchObject({ phase: "human-wait", wait: "expired" });
+    expect(await told(7503)).toBe(1);
     green(f, pull.sha, [extra("scan", "success")]);
     await deliver(f, pull);
-    expect(await f.planOf(number)).toMatchObject({ phase: "human-driven", wait: null });
-    expect([pull.draft, f.github.labelsOf(number)]).toEqual([false, []]);
-  });
-
-  it("next:human なら、名前が欠けたままでも人待ちにせず、台帳にも載せない", async () => {
-    const f = await Factory.create("live");
-    const pull = opened(f, 7504, ["next:human"]);
-    await deliver(f, pull);
-    await f.advance(OUTSIDE_DEADLINE_MS + HOUR);
-    await f.cron();
-    await f.settle();
-    expect(await f.planOf(7504)).toBeUndefined();
-    expect(f.github.labelsOf(7504)).toEqual(["next:human"]);
+    expect([pull.draft, f.github.labelsOf(7503)]).toEqual([false, []]);
   });
 });

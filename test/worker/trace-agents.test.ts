@@ -4,7 +4,7 @@
 import { env } from "cloudflare:workers";
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
-import type { AgentSpan, TraceSpan } from "../../src/console/core/trace.ts";
+import type { AgentSpan, RunSpan, TraceSpan } from "../../src/console/core/trace.ts";
 import {
   call,
   cleanConsole,
@@ -27,7 +27,9 @@ const at = (minutes: number) => OPENED + minutes * MIN;
 
 const clean = () =>
   env.DB.batch(
-    ["session_pulls", "session_works"].map((table) => env.DB.prepare(`DELETE FROM ${table}`)),
+    ["local_findings", "session_pulls", "session_works"].map((table) =>
+      env.DB.prepare(`DELETE FROM ${table}`),
+    ),
   );
 
 beforeAll(prepareConsole);
@@ -152,6 +154,16 @@ const sumOf = (body: Body) => agentsOf(body).reduce((sum, agent) => sum + (agent
 const runNames = ({ spans }: Body) =>
   spans.filter((span) => span.kind === "run").map((span) => span.name);
 
+const basisOf = ({ spans }: Body) =>
+  Object.fromEntries(
+    spans
+      .filter((span): span is RunSpan => span.kind === "run")
+      .map(({ name, cost_basis: basis }) => [
+        name,
+        basis && Object.fromEntries(basis.map((row) => [row.basis, row.cost_usd])),
+      ]),
+  );
+
 describe("自動の回", () => {
   it("同時に動いた本体と 2 つのサブエージェントを、別のスパンにし、費用を混ぜない", async () => {
     await env.DB.batch([
@@ -213,6 +225,7 @@ describe("自動の回", () => {
     );
     expect(sumOf(body)).toBeCloseTo(costs?.usd ?? Number.NaN, 5);
     expect(body.cost_usd).toBeCloseTo(0.7, 5);
+    expect(basisOf(body)).toEqual({ refine: null, implement: null });
   });
 });
 
@@ -245,6 +258,46 @@ describe("人と進めた PR", () => {
     expect(sumOf(body)).toBeCloseTo(costs?.cost_usd ?? Number.NaN, 5);
     expect(body.cost_usd).toBeCloseTo(costs?.cost_usd ?? Number.NaN, 5);
     expect(new Set(runNames(body))).toEqual(new Set(["s1", "s2"]));
+  });
+
+  it("セッションごとの費用を、ビューの根拠のとおりに分け、合計はそのセッションのエージェントの費用と同じ", async () => {
+    await env.DB.batch([
+      ...mixed(),
+      // s3 は PR を作らない作業の後に作り、s4 は作業を伝えていない
+      work({ session: "s3", minute: 1 }),
+      work({ session: "s3", minute: 5 }),
+      made({ session: "s3", pr: PR, minute: 10 }),
+      made({ session: "s4", pr: PR, minute: 10 }),
+      ...minutes.map((minute, i) => event("s1", [minute - 1, minute], { usd: 2 ** i })),
+      event("s2", [3, 4], { usd: 0.5, agent: "a" }),
+      event("s3", [2, 3], { usd: 0.25, agent: "a" }),
+      event("s3", [6, 7], { usd: 0.125 }),
+      event("s3", [6, 7], { usd: 0.125, agent: "a" }),
+      tool("s3", [6, 7], "Read"),
+      event("s4", [2, 3], { usd: 0.0625 }),
+    ]);
+    const body = await read();
+    expect(basisOf(body)).toEqual({
+      s1: { "same-work": 1 + 2 + 4, named: 64 + 128 },
+      s2: { named: 0.5 },
+      s3: { "later-work": 0.25, "same-work": 0.25 },
+      s4: { "time-only": 0.0625 },
+    });
+    for (const [session, basis] of Object.entries(basisOf(body))) {
+      const own = agentsOf(body).filter((agent) => agent.id.startsWith(`agent:${session}:`));
+      const total = own.reduce((sum, agent) => sum + (agent.cost_usd ?? 0), 0);
+      const parts = Object.values(basis ?? {}).reduce<number>((sum, usd) => sum + (usd ?? 0), 0);
+      expect(parts).toBeCloseTo(total, 5);
+    }
+    const [costs] = await rows<Record<string, number>>(
+      `SELECT named_usd, same_work_usd, later_work_usd, time_only_usd FROM session_pull_costs WHERE pr = ${PR}`,
+    );
+    expect(costs).toEqual({
+      named_usd: 192.5,
+      same_work_usd: 7.25,
+      later_work_usd: 0.25,
+      time_only_usd: 0.0625,
+    });
   });
 
   it("道具は、同じ時刻の API の呼び出しと同じ PR に入れる", async () => {
@@ -294,7 +347,95 @@ it("自動の回と人と進めた分の両方がある PR では、両方を返
   ]);
   const body = await read();
   expect(runNames(body)).toEqual(["implement", "s1"]);
+  expect(basisOf(body)).toEqual({ implement: null, s1: { "time-only": 2 } });
   expect(body.cost_usd).toBe(3);
+});
+
+/** 手元のレビュー役の合否。at は終わりの何分か */
+const review = (
+  minute: number,
+  verdict: "stop" | "pass",
+  over: { pr?: number; kind?: string } = {},
+) =>
+  insert("local_findings", {
+    repository: UPPER,
+    pr: over.pr ?? PR,
+    clone: "c",
+    kind: over.kind ?? "review",
+    name: "prereview",
+    verdict,
+    head: "abc1234",
+    output: "body-of-review",
+    at: at(minute) + 1000,
+    received_at: NOW,
+  });
+const ended = (session: string, span: [number, number], o: Event = {}) =>
+  event(session, span, { name: "subagent_completed", ...o });
+const rolesOf = (body: Body) =>
+  Object.fromEntries(agentsOf(body).map((s) => [s.id, [s.role, s.result]]));
+
+describe("レビューの役目", () => {
+  it("この PR のレビューの記録と合うサブエージェントだけをレビューにし、指摘の本文は返さない", async () => {
+    await env.DB.batch([
+      pull(ISSUE),
+      ...claimRun({ run: 1, job: "implement", session: "auto" }),
+      ...["a", "b", "c", "d"].map((agent, i) => ended("auto", [i, i + 1], { agent })),
+      review(1, "stop"),
+      review(2, "pass"),
+      review(3, "stop", { kind: "check" }),
+      review(4, "stop", { pr: 8 }),
+    ]);
+    const body = await read();
+    expect(rolesOf(body)).toEqual({
+      "agent:auto:main": ["main", null],
+      "agent:auto:subagent:a": ["review", "rejected"],
+      "agent:auto:subagent:b": ["review", "success"],
+      "agent:auto:subagent:c": ["unknown", null],
+      "agent:auto:subagent:d": ["unknown", null],
+    });
+    expect(JSON.stringify(body)).not.toContain("body-of-review");
+  });
+
+  it("ほかの PR に分けたサブエージェントも、同じ記録に合えば数え、どちらとも決めない", async () => {
+    await env.DB.batch([
+      pull(null),
+      made({ session: "s1", pr: PR, minute: 10 }),
+      made({ session: "s1", pr: 8, minute: 20 }),
+      ended("s1", [5, 10], { agent: "a" }),
+      ended("s1", [5, 10 + 1 / 60], { agent: "of-other-pull" }),
+      review(10, "stop"),
+    ]);
+    expect(rolesOf(await read())).toEqual({
+      "agent:s1:main": ["main", null],
+      "agent:s1:subagent:a": ["unknown", null],
+    });
+  });
+});
+
+it("agent_id の無い記録は、時刻で結んだと分かる値を付け、費用の合計を変えない", async () => {
+  await env.DB.batch([
+    pull(ISSUE),
+    ...claimRun({ run: 1, job: "implement", session: "auto" }),
+    event("auto", [1, 2], { usd: 1 }),
+    ended("auto", [2, 6]),
+    ended("auto", [4, 8]),
+    event("auto", [2, 3], { usd: 2, nameless: true }),
+    event("auto", [4, 5], { usd: 4, nameless: true }),
+    event("auto", [9, 10], { usd: 8, nameless: true }),
+  ]);
+  const body = await read();
+  expect(agentsOf(body).map((s) => [s.name, s.cost_usd, s.cost_estimate, s.ai_calls])).toEqual([
+    ["main", 1, null, 1],
+    ["unknown-subagent", 8, null, 3],
+    ["subagent", 4, "time-shared", 0],
+    ["subagent", 2, "time-shared", 0],
+  ]);
+  const [costs] = await rows<{ usd: number }>(
+    `SELECT SUM(cost_usd) AS usd FROM run_costs WHERE issue = ${ISSUE}`,
+  );
+  expect(costs?.usd).toBe(15);
+  expect(sumOf(body)).toBe(15);
+  expect(body.cost_usd).toBe(15);
 });
 
 describe("会話で進めた PR の衝突を直した回", () => {

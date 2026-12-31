@@ -145,7 +145,10 @@ describe("付け替えの書き込みを待つ", () => {
     ready(f);
     await mark(f, "dev-a");
     await f.advance(3_500);
-    expect(await f.planOf(ISSUE), "見直しは済んでいる").toMatchObject({ turn: "waiting" });
+    expect(await f.planOf(ISSUE), "見直しは済んでいる").toMatchObject({
+      turn: "waiting",
+      ownerHold: "handoff",
+    });
     expect(await runOwners(), "書き終えるまで始めない").toEqual([]);
     return f;
   }
