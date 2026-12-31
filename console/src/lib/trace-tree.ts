@@ -68,6 +68,8 @@ const wordsOf = (span: Span, order: number | undefined): Words =>
 function detailGroup(parent: string, children: readonly Node[]): Node[] {
   if (children.length === 0) return [];
   const range = rangeOf(children);
+  // 1 つでも欠けていれば、全体の端は分からない
+  const lacks = (edge: "start" | "end") => children.some((child) => child[edge] === null);
   const failed = children.filter(({ result }) => result?.bad === true).length;
   return [
     {
@@ -75,8 +77,8 @@ function detailGroup(parent: string, children: readonly Node[]): Node[] {
       kind: "AI の呼び出しと道具",
       name: `${children.length} 件`,
       result: failed === 0 ? null : { words: `失敗 ${failed} 件`, bad: true },
-      start: range?.from ?? null,
-      end: range?.to ?? null,
+      start: lacks("start") ? null : (range?.from ?? null),
+      end: lacks("end") ? null : (range?.to ?? null),
       folded: true,
       children,
     },

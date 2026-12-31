@@ -144,6 +144,18 @@ describe("スパンの木", () => {
     expect(rowOf("lost").textContent).toContain("時刻の記録なし");
   });
 
+  it("まとめた中に終わりの記録が無いものがあれば、まとめた行も長さを作らない", async () => {
+    const running = child("main", span("tool", [9, 9], { end: null }));
+    await open({ spans: [...TREE, running] });
+    expect(rowOf("AI の呼び出しと道具 3 件").textContent).toContain("終了の記録なし");
+  });
+
+  it("人と進めた回はセッションの ID を出さず、どれか分からない分には番号を振らない", async () => {
+    const attended = { ...run([]), id: "run", name: "session-id" };
+    await open({ spans: [attended, child("run", UNKNOWN)] });
+    expect(names()).toEqual(["回 人と進めたセッション", "どのサブエージェントか記録なし "]);
+  });
+
   it("キーボードだけで、行を移り、開け閉めできる", async () => {
     await open({ spans: TREE });
     const user = userEvent.setup();
