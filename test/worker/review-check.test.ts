@@ -3,8 +3,9 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { clearRecords, Factory } from "./support/factory.ts";
+import { Factory } from "./support/factory.ts";
 import { implemented, poke, pullOf, SHA } from "./support/plan-flow.ts";
+import { clearRecords } from "./support/records.ts";
 
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["Date"] });

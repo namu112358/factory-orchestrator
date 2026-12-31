@@ -16,6 +16,8 @@ export type Node = {
   /** はじめは畳んでおく */
   folded: boolean;
   children: readonly Node[];
+  /** まとめた行には無い */
+  span: Span | null;
 };
 export type Row = { node: Node; depth: number; parent: string | null; open: boolean };
 
@@ -108,6 +110,7 @@ function detailGroup(parent: string, lane: Lane, children: readonly Node[]): Nod
       end: lacks("end") ? null : (range?.to ?? null),
       folded: true,
       children,
+      span: null,
     },
   ];
 }
@@ -133,9 +136,39 @@ export function treeOf(spans: readonly Span[]): Node[] {
     const details = below.filter(({ detail }) => detail).map(({ node }) => node);
     const others = below.filter(({ detail }) => !detail).map(({ node }) => node);
     const children = [...detailGroup(id, lane, details), ...others];
-    return { id, ...words, lane, result: resultOf(span), start, end, folded: false, children };
+    return {
+      id,
+      ...words,
+      lane,
+      result: resultOf(span),
+      start,
+      end,
+      folded: false,
+      children,
+      span,
+    };
   };
   return (under.get(null) ?? []).map((span) => nodeOf(span, "plain"));
+}
+
+/** まとめた行を除いた、全部のスパン（木の順） */
+export const spanNodesOf = (nodes: readonly Node[]): Node[] =>
+  nodes.flatMap((node) => [...(node.folded ? [] : [node]), ...spanNodesOf(node.children)]);
+
+export type Place = { node: Node; ancestors: readonly Node[] };
+
+/** ancestors は根から順。読み直しで消えた行なら null */
+export function placeOf(
+  nodes: readonly Node[],
+  id: string | null,
+  ancestors: readonly Node[] = [],
+): Place | null {
+  for (const node of nodes) {
+    const found =
+      node.id === id ? { node, ancestors } : placeOf(node.children, id, [...ancestors, node]);
+    if (found !== null) return found;
+  }
+  return null;
 }
 
 /** 見えている行。toggled は、はじめの開け閉めから変えた行 */

@@ -7,8 +7,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Director } from "../../src/director/director.ts";
 import { initPlanTables, loadLedger, saveLedger } from "../../src/director/plan-store.ts";
 import { CONFLICT_FIX_GAP_MS, MAX_FIXES } from "../../src/flow/core/rules.ts";
-import { clearRecords, count, Factory, MIN } from "./support/factory.ts";
+import { Factory, MIN } from "./support/factory.ts";
 import { approvable, checks, fires, implemented, poke, pullOf, SHA } from "./support/plan-flow.ts";
+import { clearRecords, count } from "./support/records.ts";
 
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["Date"] });

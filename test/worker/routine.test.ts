@@ -21,9 +21,10 @@ import {
 import { JOBS } from "../../src/flow/core/types.ts";
 import { JOB_GUIDES } from "../../src/flow/guides.ts";
 import worker from "../../src/index.ts";
-import { clearRecords, Factory, MIN, type Mode, rows } from "./support/factory.ts";
+import { Factory, MIN, type Mode } from "./support/factory.ts";
 import { FAKE_REPOSITORY } from "./support/fake-github.ts";
 import { fires, GO, implemented, label, openPull, SHA } from "./support/plan-flow.ts";
+import { clearRecords, rows } from "./support/records.ts";
 
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
@@ -78,6 +79,11 @@ async function claimToken(f: Factory, issue: number, run: number): Promise<strin
   await f.settle();
   return body.token;
 }
+
+const UNCOUNTED_STATUSES = [
+  { creator: "mergify[bot]", context: null },
+  { creator: null, context: "Trunk Merge Protection" },
+];
 
 const UNCOUNTED = [
   { app: "mergify", checks: null },
@@ -187,6 +193,7 @@ describe("POST /claim", () => {
       },
       queue: { check: "Mergify Merge Queue", failed_titles: ["Dequeued — checks failed"] },
       uncounted: UNCOUNTED,
+      uncounted_statuses: UNCOUNTED_STATUSES,
     });
     await f.settle();
     const view = await f.planOf(4001);

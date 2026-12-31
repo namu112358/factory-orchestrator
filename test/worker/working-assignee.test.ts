@@ -6,9 +6,10 @@ import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AUTO_APPROVER, childMarker } from "../../src/flow/core/split.ts";
-import { clearRecords, Factory, type Mode } from "./support/factory.ts";
+import { Factory, type Mode } from "./support/factory.ts";
 import { FAKE_REPOSITORY } from "./support/fake-github.ts";
 import { start } from "./support/plan-flow.ts";
+import { clearRecords } from "./support/records.ts";
 
 const ISSUE = 74301;
 const PARENT = 74300;
@@ -269,6 +270,7 @@ describe("開いている Issue の空の担当者", () => {
 
   it("止まった会話の Issue は、担当者を入れる前に印を外す", async () => {
     const f = await unassigned();
+    f.github.createdAt.set(ISSUE, Date.now() - 4 * DAY);
     f.github.updatedAt.set(ISSUE, Date.now() - 4 * DAY);
     await f.cron();
     await f.pump();

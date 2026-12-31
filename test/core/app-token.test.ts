@@ -141,6 +141,7 @@ describe("読むトークンの頼み方", () => {
         issues: "write",
         metadata: "read",
         pull_requests: "write",
+        statuses: "read",
         workflows: "write",
       },
     };
@@ -152,6 +153,7 @@ describe("読むトークンの頼み方", () => {
         issues: "read",
         metadata: "read",
         pull_requests: "read",
+        statuses: "read",
       },
     });
   });

@@ -13,8 +13,9 @@ import {
   PULLFROG_APP_SLUG,
   PULLFROG_CHECK_NAME,
 } from "../../src/flow/core/rules.ts";
-import { clearRecords, Factory } from "./support/factory.ts";
+import { Factory } from "./support/factory.ts";
 import { approvable, implemented, poke, pullOf, SHA } from "./support/plan-flow.ts";
+import { clearRecords } from "./support/records.ts";
 
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["Date"] });

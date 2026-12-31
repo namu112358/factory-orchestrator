@@ -1,6 +1,6 @@
 type Props = Readonly<{
   repository: string;
-  issue: { issue: number; title?: string };
+  issue: { issue: number; title?: string | undefined };
 }>;
 
 export function IssueLink({ repository, issue: { issue, title } }: Props) {

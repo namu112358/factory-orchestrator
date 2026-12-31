@@ -19,8 +19,9 @@ import {
   seed,
   signIn,
 } from "./support/console.ts";
-import { clearRecords, Factory, HOUR, issueLabel } from "./support/factory.ts";
+import { Factory, HOUR, issueLabel } from "./support/factory.ts";
 import { GO, label, poke } from "./support/plan-flow.ts";
+import { clearRecords } from "./support/records.ts";
 
 const STATUS = "/api/accounts/acme/status";
 const SECRET = "Acme/secret";

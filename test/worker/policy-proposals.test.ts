@@ -15,8 +15,9 @@ import {
   seedWithHidden,
   signIn,
 } from "./support/console.ts";
-import { clearRecords, Factory, MIN, rows } from "./support/factory.ts";
+import { Factory, MIN } from "./support/factory.ts";
 import { FAKE_REPOSITORY } from "./support/fake-github.ts";
+import { clearRecords, rows } from "./support/records.ts";
 
 const PATH = "/api/accounts/acme/policies";
 const T = Date.UTC(2026, 11, 30);
@@ -356,7 +357,12 @@ describe("方針の案の承認", () => {
     const { status, body } = await approve({ approved_by: "someone-else" });
     expect([status, body]).toEqual([
       200,
-      { approved: true, id: expect.any(String), expires_at: NOW + 30 * DAY },
+      {
+        approved: true,
+        id: expect.any(String),
+        expires_at: NOW + 30 * DAY,
+        commented: false,
+      },
     ]);
     expect(await stored()).toEqual([
       {
@@ -369,6 +375,8 @@ describe("方針の案の承認", () => {
         expires_at: NOW + 30 * DAY,
         revoked_at: null,
         revoked_by: null,
+        comment_id: null,
+        comment_until: null,
       },
     ]);
     expect(await listed()).toEqual({ waiting: [], approvals: [[textOf("案 1"), true]] });

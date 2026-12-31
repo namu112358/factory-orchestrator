@@ -28,12 +28,13 @@
  * - `GET /repos/{owner}/{repo}/issues/{n}/parent`: 親の Issue（`parents` に置いたもの。無ければ 404）。`sub_issues_summary` は、
  *   `parents` で同じ親を持つ子の数と、そのうち閉じた数。Issue の答えには、閉じた Issue の `state_reason`・`closed_at`
  *   （`closeInfo` に置いたもの）と、親を持つ Issue の `parent_issue_url` も入る
- * - `GET /repos/{owner}/{repo}/issues/{n}/timeline`: 本文に番号のある PR からの参照（ほかの出来事は返さない）
+ * - `GET /repos/{owner}/{repo}/issues/{n}/timeline`: `timelines` に置いた出来事と、コメントと、本文に番号のある PR からの参照（ページは分けない）
  * - `GET /repos/{owner}/{repo}/issues/{n}/comments?since=`: コメント（`comments` と、その書いた時刻）。since より前は返さない
  * - `GET /repos/{owner}/{repo}/issues/comments/{id}`: 1 つのコメント（`issueComments` に置いたもの。知らない番号は 404。
  *   `issue_url` は、置いた `repository`（無ければ呼ばれたリポジトリ）のその Issue。`written` に置いた欄（書いた人・時刻）も入る）
  * - `GET /repos/{owner}/{repo}/pulls`: PR（`pulls` に置いたもの）
  * - `GET /repos/{owner}/{repo}/pulls/{n}`: 1 つの PR（知らない番号は 404。土台との衝突 `mergeable`・`mergeable_state` はここだけ）
+ * - `GET /repos/{owner}/{repo}/commits/{ref}/statuses`: commit status（`statuses` に置いたもの。`statusesAnswer` を置けば、その失敗）
  * - `GET /repos/{owner}/{repo}/commits/{ref}/check-runs`: チェック（`checks` に ref（SHA かブランチの名前）で置いたもの。無ければ空。ページの分け方は出来事と同じ）
  * - `GET /repos/{owner}/{repo}/compare/{base}...{head}`: 頭が head の PR の `behindBy`（無ければ 0）を behind_by に返す
  * - `GET /repos/{owner}/{repo}/pulls/{n}/reviews`: レビュー（`reviews` に置いたもの。無ければ空）
@@ -153,6 +154,14 @@ export class FakeGithub {
       details_url?: string;
     }[]
   >();
+  /** commit → 付いた commit status。新しい順 */
+  readonly statuses = new Map<
+    string,
+    { context: string; state: string; creator?: { login: string }; updated_at?: string }[]
+  >();
+  /** 置くと、commit status を読む口がこの答えを返す */
+  statusesAnswer: { status: number; message: string; headers?: Record<string, string> } | null =
+    null;
   /** Issue → 前提（POST /issues/{n}/dependencies/blocked_by で結んだもの） */
   readonly dependencies = new Map<number, number[]>();
   /** 子 → 親 */
@@ -173,6 +182,10 @@ export class FakeGithub {
   readonly events = new Map<number, unknown[]>();
   /** 置いた Issue だけ、Issue の答えに updated_at が入る（UNIX 時刻のミリ秒） */
   readonly updatedAt = new Map<number, number>();
+  /** 置いた Issue だけ、Issue の答えに created_at が入る（UNIX 時刻のミリ秒） */
+  readonly createdAt = new Map<number, number>();
+  /** 番号 → timeline に足す出来事（ラベルの付け外し・参照・コメントのほか） */
+  readonly timelines = new Map<number, unknown[]>();
   /** Issue を書いた人。置かない Issue は、持ち主（OWNER）が書いたものとして答える */
   readonly authors = new Map<number, { login: string; association: string; type?: string }>();
   /** 書き手の login（小文字）→ role_name（admin・maintain・write・triage・read）。無い人は read */
@@ -191,6 +204,8 @@ export class FakeGithub {
   repositoryId = 4242;
   /** App の Webhook の config.url（null なら `GET /app/hook/config` は 404） */
   appHookUrl: string | null = null;
+  /** 置くと、`GET /app` が、この名前の App を答える */
+  appSlug: string | null = null;
   /** 新しい順の、App の Webhook の配達 */
   readonly appDeliveries: FakeDelivery[] = [];
   /** 置くと、`GET /app/hook/deliveries` がこの status で失敗する */
@@ -443,6 +458,7 @@ export class FakeGithub {
     this.labels.set(number, new Set(labels));
     this.bodies.set(number, body.body);
     this.authors.set(number, { login: FAKE_BOT, association: "NONE", type: "Bot" });
+    this.issueAssignees.set(number, []);
     this.created.push({ number, title: body.title, body: body.body, labels });
     return Response.json(this.issueJson(number), { status: 201 });
   }
@@ -666,8 +682,12 @@ export class FakeGithub {
   }
 
   private updatedJson(issue: number) {
-    const at = this.updatedAt.get(issue);
-    return at === undefined ? {} : { updated_at: new Date(at).toISOString() };
+    const at = (time: number | undefined) =>
+      time === undefined ? undefined : new Date(time).toISOString();
+    return {
+      created_at: at(this.createdAt.get(issue)),
+      updated_at: at(this.updatedAt.get(issue)),
+    };
   }
 
   private closedJson(issue: number) {
@@ -701,19 +721,33 @@ export class FakeGithub {
     );
   }
 
-  /** 本文に番号のある PR からの参照だけを返す */
+  /** `timelines` に置いた出来事・コメント（どれも bot のもの）・本文に番号のある PR からの参照 */
   private timelineJson(issue: number): Response {
     const mention = new RegExp(`#${issue}\\b`, "u");
-    return Response.json(
-      this.pulls
-        .filter((p) => mention.test(p.body ?? ""))
-        .map((p) => ({
-          event: "cross-referenced",
-          source: {
-            issue: { number: p.number, state: p.state, closed_at: p.mergedAt, pull_request: {} },
+    const at = this.commentedAt.get(issue) ?? [];
+    const comments = (this.comments.get(issue) ?? []).map((body, i) => ({
+      event: "commented",
+      id: i + 1,
+      body,
+      created_at: new Date(at[i] ?? 0).toISOString(),
+      actor: { login: FAKE_BOT },
+    }));
+    const references = this.pulls
+      .filter((p) => mention.test(p.body ?? ""))
+      .map((p) => ({
+        event: "cross-referenced",
+        source: {
+          issue: {
+            number: p.number,
+            state: p.state,
+            closed_at: p.mergedAt,
+            pull_request: { merged_at: p.mergedAt },
+            body: p.body,
+            repository: { full_name: FAKE_REPOSITORY },
           },
-        })),
-    );
+        },
+      }));
+    return Response.json([...(this.timelines.get(issue) ?? []), ...comments, ...references]);
   }
 
   private parentJson(child: number): Response {
@@ -873,6 +907,8 @@ export class FakeGithub {
       return Response.json({ message: "failed" }, { status: this.installationStatus });
     if (path === "/installation")
       return Response.json({ id: FAKE_INSTALLATION_ID, permissions: { repository_hooks: "read" } });
+    if (pathname === "/app" && this.appSlug !== null)
+      return Response.json({ slug: this.appSlug, owner: { login: "acme" } });
     if (pathname === "/app/hook/config") {
       if (this.appHookUrl === null) return Response.json({ message: "Not Found" }, { status: 404 });
       return Response.json({ content_type: "json", insecure_ssl: "0", url: this.appHookUrl });
@@ -900,10 +936,17 @@ export class FakeGithub {
       const found = this.pulls.find((p) => p.sha === compare[1]);
       return Response.json({ status: "diverged", behind_by: found?.behindBy ?? 0, ahead_by: 1 });
     }
-    const checks = /^\/commits\/([^/]+)\/check-runs$/u.exec(path);
-    if (!checks) return null;
-    const all = this.checks.get(checks[1]) ?? [];
+    const read = /^\/commits\/([^/]+)\/(check-runs|statuses)$/u.exec(path);
+    if (!read) return null;
+    if (read[2] === "statuses") return this.statusesRead(read[1], query, url);
+    const all = this.checks.get(read[1]) ?? [];
     return pageOf(all, query, url, (rows) => ({ check_runs: rows }));
+  }
+
+  private statusesRead(sha: string, query: URLSearchParams, url?: URL): Response {
+    if (this.statusesAnswer === null) return pageOf(this.statuses.get(sha) ?? [], query, url);
+    const { status, message, headers = {} } = this.statusesAnswer;
+    return Response.json({ message }, { status, headers });
   }
 }
 

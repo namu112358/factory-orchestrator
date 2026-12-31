@@ -8,8 +8,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { PULLFROG_REVIEWER } from "../../src/flow/core/rules.ts";
-import { clearRecords, count, Factory } from "./support/factory.ts";
+import { Factory } from "./support/factory.ts";
 import { checks, fires, implemented, poke, PR, SHA } from "./support/plan-flow.ts";
+import { clearRecords, count } from "./support/records.ts";
 
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
@@ -73,8 +74,8 @@ async function expectNoFix(f: Factory, issue: number): Promise<void> {
   expect(fires(f, issue)).toHaveLength(1);
 }
 
-/** Issue・PR・チェック・レビュー */
-const BASE_READS = 4;
+/** Issue・PR・チェック・commit status（draft なので）・レビュー */
+const BASE_READS = 5;
 
 describe("見直しが、書き込みの権限を持つ人のレビューを数える（Issue #216）", () => {
   for (const [association, role] of [

@@ -604,6 +604,42 @@ describe("全体の締め切り（prereview-bridge）", () => {
   });
 });
 
+describe("push の前の検査が終わらなかったとき（prereview-bridge）", () => {
+  it("時間切れ・読み込みの失敗・強制終了でも、このリポジトリの settings.json から動かして push を断る", () => {
+    const { start, repo } = thread();
+    const pushCheck = join(repo, ".claude/hooks/push-check.mjs");
+    const run = (command: string) => runBridge(bash(repo, command), start);
+    mkdirSync(join(repo, "node_modules"));
+    git(repo, "config", "core.hooksPath", ".claude/git-hooks");
+    cpSync(join(CLAUDE, "git-hooks"), join(repo, ".claude/git-hooks"), { recursive: true });
+    writeFileSync(
+      join(repo, "package.json"),
+      JSON.stringify({ scripts: { typecheck: "sleep 60" } }),
+    );
+    process.env.PUSH_CHECK_LIMIT_MS = "500";
+    try {
+      const late = run("git push");
+      assert.equal(late.status, 2);
+      assert.match(late.stderr, /時間切れ/u);
+    } finally {
+      delete process.env.PUSH_CHECK_LIMIT_MS;
+    }
+    for (const broken of ['import "./none.mjs";', 'process.kill(process.pid, "SIGKILL");']) {
+      writeFileSync(pushCheck, broken);
+      const push = run("git push");
+      assert.equal(push.status, 2);
+      assert.match(push.stderr, /終わらずに落ちた/u);
+      assert.equal(run("git status").status, 0);
+    }
+    // 起動役の無い古いブランチでは、前と同じに検査を直に動かす（dash は、ファイルが無いと 2 で終わり、何でも断ってしまう）
+    cpSync(join(HOOKS, "push-check.mjs"), pushCheck);
+    writeFileSync(join(repo, "package.json"), JSON.stringify({ scripts: { typecheck: "exit 1" } }));
+    rmSync(join(repo, ".claude/hooks/push-check.sh"));
+    assert.equal(run("git checkout -").status, 0);
+    assert.equal(run("git push").status, 2);
+  });
+});
+
 describe("フックの答えと名前の読み方（prereview-bridge）", () => {
   it("標準出力の JSON で断るフックが 2 つあっても、1 つめの答えだけを返す", () => {
     const { start, repo } = thread(THEIRS);

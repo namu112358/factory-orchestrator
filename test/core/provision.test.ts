@@ -58,7 +58,7 @@ describe("desiredSet", () => {
     );
   });
 
-  it("Webhook は <Worker の URL>/github・json・7 つの出来事（URL の終わりの / は 1 つにまとめる）", () => {
+  it("Webhook は <Worker の URL>/github・json・8 つの出来事（URL の終わりの / は 1 つにまとめる）", () => {
     assert.deepEqual(desiredSet(PREFIX, `${WORKER_URL}/`).webhook, {
       url: HOOK_URL,
       contentType: "json",
@@ -70,6 +70,7 @@ describe("desiredSet", () => {
         "check_run",
         "check_suite",
         "sub_issues",
+        "status",
       ],
     });
   });

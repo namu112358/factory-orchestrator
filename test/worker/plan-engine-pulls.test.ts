@@ -8,7 +8,7 @@ import type { Director } from "../../src/director/director.ts";
 import { initPlanTables, loadLedger, saveLedger } from "../../src/director/plan-store.ts";
 import { promiseOf } from "../../src/flow/core/promise.ts";
 import type { DmNotice } from "../../src/slack/core/slack.ts";
-import { clearRecords, count, Factory, HOUR, MIN, T0 } from "./support/factory.ts";
+import { Factory, HOUR, MIN, T0 } from "./support/factory.ts";
 import {
   approvable,
   checks,
@@ -23,6 +23,7 @@ import {
   pullOf,
   SHA,
 } from "./support/plan-flow.ts";
+import { clearRecords, count } from "./support/records.ts";
 
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
@@ -148,7 +149,7 @@ describe("土台と衝突した AI が作った PR（Issue #237）を plan で�
     await f.settle();
     expect(await f.planOf(9705)).toMatchObject({ turn: "ai", run: 2, job: "fix" });
     expect(fires(f, 9705)).toHaveLength(2);
-    expect((await reads(9705)) - before, "CI のチェックが無いので、衝突を 1 回足して読む").toBe(5);
+    expect((await reads(9705)) - before, "CI のチェックが無いので、衝突を 1 回足して読む").toBe(6);
     const fix = await f.claim(9705, 2, "session-9705-fix");
     expect(fix).toMatchObject({ claimed: true, job: "fix" });
   });
@@ -192,7 +193,7 @@ describe("土台と衝突した AI が作った PR（Issue #237）を plan で�
     expect(labelWrites(f, 9703)).toHaveLength(0);
   });
 
-  it("読む回数: CI が流れている途中・落ちた PR では衝突を読まない（今までどおり 4 回）。通った PR と CI のチェックが無い PR でだけ、PR 1 つの答えを 1 回足して読む", async () => {
+  it("読む回数: CI が流れている途中・落ちた PR では衝突を読まない（draft なら 5 回、Ready なら 4 回）。通った PR と CI のチェックが無い PR でだけ、PR 1 つの答えを 1 回足して読む", async () => {
     const f = await Factory.create("live");
     await implemented(f, 9704);
     const step = async (ci: "pending" | "failure" | "success", review = ci) => {
@@ -207,15 +208,15 @@ describe("土台と衝突した AI が作った PR（Issue #237）を plan で�
       const before = await reads(9704);
       await poke(f, 9704);
       await f.settle();
-      expect((await reads(9704)) - before, "CI のチェックが無い（衝突なら CI は動かない）").toBe(5);
+      expect((await reads(9704)) - before, "CI のチェックが無い（衝突なら CI は動かない）").toBe(6);
       expect(await f.planOf(9704)).toMatchObject({ phase: "review-wait" });
     }
-    expect(await step("pending"), "まだ").toBe(4);
-    expect(await step("success", "pending"), "片方だけ通った").toBe(4);
+    expect(await step("pending"), "まだ").toBe(5);
+    expect(await step("success", "pending"), "片方だけ通った").toBe(5);
     expect(
       await step("success"),
       "両方が通った（衝突と、開き直した時刻の出来事。Issue #225）",
-    ).toBe(6);
+    ).toBe(7);
     expect(await f.planOf(9704)).toMatchObject({ phase: "approve-wait" });
     expect(await step("failure", "success"), "落ちた").toBe(4);
     expect(await f.planOf(9704)).toMatchObject({ job: "fix" });
@@ -422,7 +423,10 @@ describe("閉じて開き直した AI が作った PR（Issue #225）を plan �
     const before = await reads(9803);
     await poke(f, 9803);
     await f.settle();
-    expect((await reads(9803)) - before, "Issue・PR・チェック・レビューの 4 回").toBe(4);
+    expect(
+      (await reads(9803)) - before,
+      "Issue・PR・チェック・commit status・レビューの 5 回",
+    ).toBe(5);
     // 落ちた PR でも読まない
     checks(f, SHA(9803), "failure", "success");
     await poke(f, 9803);

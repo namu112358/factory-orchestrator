@@ -24,7 +24,7 @@ function implementedYet(ledger: {
 }
 
 /**
- * 閉じる言葉でこの Issue を指す人の PR を読むか（github/core/linked.ts の needsLinkedRead の want）。AI の実装の回があれば、人の
+ * 閉じる言葉でこの Issue を指す人の PR を読むか（github/core/linked-read.ts の needsLinkedRead の want）。AI の実装の回があれば、人の
  * PR があっても止めないので読まない（null）。このまとまりに AI の回があれば、合図のラベルを問わず読む（any）
  */
 export function linkedWant(ledger: Parameters<typeof implementedYet>[0]): "signal" | "any" | null {
@@ -173,6 +173,10 @@ export function nextWork(
   if (fresh && autoRefinable(labels)) return { phase: "refine-wait", job: "refine", auto: true };
   return null;
 }
+
+/** 新しい Issue の最初の仕事。分割で作った子の整えは、合図があっても、自動で拾ったものとして 1 日の上限に数える */
+export const firstWork = (next: NextWork, issue: { splitChild?: boolean }): NextWork =>
+  issue.splitChild === true && next.job === "refine" ? { ...next, auto: true } : next;
 
 /**
  * 前提の Issue（GitHub の Issue の依存の blocked by）が開いている間は、新しく着手しない（リファインメント・実装）。直し・

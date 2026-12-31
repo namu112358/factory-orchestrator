@@ -12,8 +12,9 @@ import worker from "../../src/index.ts";
 import { recheckApprovals } from "../../src/reconcile/approval-recheck.ts";
 import { runReconcile } from "../../src/reconcile/reconcile.ts";
 import { testAppPem } from "./support/app-key.ts";
-import { clearRecords, Factory, type Mode, rows } from "./support/factory.ts";
+import { Factory, type Mode } from "./support/factory.ts";
 import type { FakePull } from "./support/fake-github.ts";
+import { clearRecords, rows } from "./support/records.ts";
 
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["Date"] });

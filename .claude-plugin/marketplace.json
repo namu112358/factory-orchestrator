@@ -10,7 +10,7 @@
     },
     {
       "name": "local-ci",
-      "description": "手元の検査を流して記録を残し、Local CI のモードが observe のリポジトリでは、記録の無い push を断る",
+      "description": "手元の検査を流して記録を残し、Local CI のモードが observe のリポジトリでは、記録の無い push を断り、記録を PR のコメントに書く",
       "source": "./.claude/hooks/local-ci"
     }
   ]

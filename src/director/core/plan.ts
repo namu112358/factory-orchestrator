@@ -24,7 +24,7 @@ import type { Owners } from "../../dispatch/core/slot.ts";
  * 整えの後の待ちに進む）。
  *
  * オーケストレーターが出す人待ちは、同じ理由・回・頭の commit で人が解いたものを、出し直さない。原因がもう今の姿に無ければ出さない。
- * 同じ頭の commit に、直しを 2 度頼まない（例外は、違う理由で頼んだ回。reassess.ts の covers）。
+ * 同じ頭の commit に、直しを 2 度頼まない（例外は、違う理由で頼んだ回と、blocked で止まって人が答えた回。reassess.ts の covers・holdsHead）。
  * GitHub の時刻と Worker の時計は比べない（例外は、開き直した PR の見分け。pullPhase）。
  */
 import { JOB_DEF, WAIT_DEF } from "../../flow/core/flow.ts";
@@ -55,6 +55,7 @@ import {
   autoPick,
   blockedStart,
   excludedStart,
+  firstWork,
   linkedPlan,
   nextWork,
   regated,
@@ -376,19 +377,18 @@ function pullFactPhase(e: PullFacts): Partial_ | null {
   return pullPhase(e.runs, e.waits, pull, e.headSeenAt, e.now, raise);
 }
 
-/** seen: 見えている PR（今の PR でなくても入る） */
 type NextFacts = Pick<Ended, "runs" | "last" | "raise"> & {
-  seen: ObservedPull | null;
   flags: LabelFlags;
-  labels: readonly string[];
   autoRefine: boolean;
+  obs: Observed;
 };
 
 /** 「8.」の判定 */
-function nextPhase({ runs, last, raise, seen, flags, labels, autoRefine }: NextFacts): Partial_ {
-  const fresh = autoRefine && runs.length === 0 && seen === null;
-  const next = nextWork(flags, last, fresh, labels);
-  if (next) return next;
+function nextPhase({ runs, last, raise, flags, autoRefine, obs }: NextFacts): Partial_ {
+  // 今の PR でなくても、見えている PR があれば、新しい Issue ではない
+  const fresh = runs.length === 0 && obs.pull === null;
+  const next = nextWork(flags, last, autoRefine && fresh, obs.labels);
+  if (next) return fresh ? firstWork(next, obs) : next;
   const waited = last === null ? null : raise("missing", last.run, null);
   return waited ?? { phase: "human-driven" };
 }
@@ -631,9 +631,7 @@ function derive(ledger: Ledger, obs: Observed, now: number, autoRefine: boolean)
   if (fact) return result(fact);
 
   // 8. 次の仕事
-  return result(
-    nextPhase({ runs, last, raise, seen: obs.pull, flags: f, labels: obs.labels, autoRefine }),
-  );
+  return result(nextPhase({ runs, last, raise, flags: f, autoRefine, obs }));
 }
 
 /** 起こし直した回数。宛先違いで断られた回は、着手していないので数えない（人が解いてからも動かなければ、もう一度起こす） */

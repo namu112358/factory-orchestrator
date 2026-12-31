@@ -18,15 +18,7 @@ import {
 import { forgetReadTokens } from "../../src/github/read-token.ts";
 import { handleState } from "../../src/telemetry/state.ts";
 import { testAppPem } from "./support/app-key.ts";
-import {
-  clearRecords,
-  Factory,
-  MIN,
-  PLAN_COALESCE_MS,
-  pullRepos,
-  pullRequest,
-  rows,
-} from "./support/factory.ts";
+import { Factory, MIN, PLAN_COALESCE_MS, pullRepos, pullRequest } from "./support/factory.ts";
 import {
   checks,
   fires,
@@ -38,6 +30,7 @@ import {
   pullOf,
   SHA,
 } from "./support/plan-flow.ts";
+import { clearRecords, rows } from "./support/records.ts";
 
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["Date"] });

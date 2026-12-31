@@ -7,9 +7,9 @@ import { beforeEach, describe, expect, it } from "vitest";
 import estimateVsActual from "../../queries/estimate-vs-actual.sql?raw";
 import pullLedger from "../../queries/pull-ledger.sql?raw";
 import pullOutcomes from "../../queries/pull-outcomes.sql?raw";
-import { clearRecords } from "./support/factory.ts";
 import { FAKE_REPOSITORY as REPO } from "./support/fake-github.ts";
 import { labels, merged, outcome, revision, run, spent } from "./support/pull-rows.ts";
+import { clearRecords } from "./support/records.ts";
 
 const DAY = 86_400_000;
 const HOUR = 3_600_000;

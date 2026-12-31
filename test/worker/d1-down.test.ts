@@ -14,8 +14,6 @@ import { FLUSH_MAX_BATCHES } from "../../src/director/outbox.ts";
 import { inboxStatement } from "../../src/ingest/forward.ts";
 import { handleOtlpLogs, type OtlpEnv } from "../../src/telemetry/otlp.ts";
 import {
-  clearRecords,
-  count,
   D1_WRITE_LIMIT_ERROR,
   Factory,
   issueLabel,
@@ -24,6 +22,7 @@ import {
   writeFailingD1,
 } from "./support/factory.ts";
 import { GO } from "./support/plan-flow.ts";
+import { clearRecords, count } from "./support/records.ts";
 
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["Date"] });

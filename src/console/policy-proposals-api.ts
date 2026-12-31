@@ -28,6 +28,7 @@ type Approval = {
   expires_at: number;
   revoked_at: number | null;
   revoked_by: string | null;
+  comment_id: number | null;
   active: number;
 };
 
@@ -67,7 +68,8 @@ export async function readPolicies(env: PortsEnv, who: Session, account: string,
       .bind(account, who.view, now)
       .all<Proposal>(),
     env.DB.prepare(
-      `SELECT p.*, ${activeApproval("?3")} AS active FROM policy_approvals p
+      `SELECT repository, id, issue, text, approved_by, approved_at, expires_at, revoked_at,
+         revoked_by, comment_id, ${activeApproval("?3")} AS active FROM policy_approvals p
        WHERE ${seen} ORDER BY p.approved_at DESC, p.id`,
     )
       .bind(account, who.view, now)

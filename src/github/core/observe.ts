@@ -2,6 +2,7 @@ import * as v from "valibot";
 
 import { REVIEW_WRITERS } from "../../flow/core/rules.ts";
 import { intAtLeast, record } from "../../flow/core/schema.ts";
+import { isSplitChild } from "../../flow/core/split.ts";
 import { autoRefinable } from "../../flow/core/triage.ts";
 import { isQueueCheck, queueExit } from "../../repository/core/merge-queue.ts";
 import {
@@ -16,7 +17,7 @@ import {
 } from "../../repository/core/naming.ts";
 /**
  * GitHub の今の姿を、REST の答えの JSON から読む。出来事は使わない（出来事は「この Issue を見直せ」という合図だけにする）。
- * 本文・題・コメントの文は読まない（PR の本文の閉じる言葉だけは linked.ts が読む）。
+ * 本文・題・コメントの文は読まない（PR の本文の閉じる言葉は linked.ts が、分割で作った子の印は flow/core/split.ts が読む）。
  */
 import {
   awaitsSummary,
@@ -29,6 +30,7 @@ import {
   stateOf,
   withExtra,
 } from "./check-state.ts";
+import { statusRunsOf } from "./commit-status.ts";
 import { countsInDraft } from "./draft-check.ts";
 import { ownPull } from "./github.ts";
 import { pickLinkedPull } from "./linked.ts";
@@ -110,8 +112,9 @@ export type AuthorTrust = "trusted" | "outside" | "unverified";
  * pull: Issue のブランチの PR のうち、いちばん新しい開いた PR。開いた PR が無ければ、いちばん新しい PR。
  * blockedBy: 開いている前提の Issue（GitHub の Issue の依存の blocked by）の数。無ければ 0 と読む
  * authorTrust: 書いた人の信頼（自動のリファインメントで拾うかだけに使う）。observe は必ず入れる。無ければ unverified として扱う（拾わない）
+ * splitChild: 分割で作った子（本文の印だけで見る。個人のトークンで作った子もあるので、書いた人の種類では見分けない）
  * linkedPull: 枝の形に合わない、同じリポジトリの枝の開いた PR のうち、本文の閉じる言葉でこの Issue を指す、いちばん新しいもの
- * （linked.ts。needsLinkedRead のときだけ読む。読まなかった・無ければ null か無い）
+ * （linked.ts。linked-read.ts の needsLinkedRead のときだけ読む。読まなかった・無ければ null か無い）
  */
 export type Observed = {
   issue: number;
@@ -124,16 +127,11 @@ export type Observed = {
   blockedBy?: number;
   pull: ObservedPull | null;
   authorTrust?: AuthorTrust;
+  splitChild?: boolean;
   linkedPull?: number | null;
 };
 
-const STATUS_CATEGORIES = [
-  "backlog",
-  "planned",
-  "started",
-  "completed",
-  "not_planned",
-] as const satisfies readonly StatusCategory[];
+const STATUS_CATEGORIES = ["backlog", "planned", "started", "completed", "not_planned"] as const;
 
 const statusShape = record({ name: v.string(), category: v.picklist(STATUS_CATEGORIES) });
 
@@ -172,6 +170,7 @@ const issueShape = record({
   issue_dependencies_summary: v.optional(v.unknown()),
   user: nested({ login: text, type: text }),
   author_association: text,
+  body: text,
 });
 
 // blocked_by は開いている前提だけを数える（閉じたものも含む数は total_blocked_by）。依存を変えた直後の数秒は、前の数を返す
@@ -233,6 +232,7 @@ export function readIssue(json: unknown): Omit<Observed, "pull"> | null {
     status: read(statusShape, r.status),
     fields: readFields(r.issue_field_values),
     blockedBy: read(dependenciesShape, r.issue_dependencies_summary)?.blocked_by ?? 0,
+    splitChild: isSplitChild(r.body ?? ""),
   };
 }
 
@@ -307,10 +307,8 @@ const countedAssociation = (association: string | null): boolean =>
   association !== null && REVIEW_WRITERS.includes(association);
 
 /** レビュー役を使わないリポジトリでは、合否を通ったものとして扱う（待たず、起こし直さない） */
-function reviewOf(runs: CheckRun[], naming: Naming): Check {
-  if (naming.reviewCheck === null) return { state: "success", completedAt: null };
-  return combine(latest(runs.filter((r) => isReviewCheck(r.name, r.app.slug, naming))));
-}
+const reviewOf = (runs: CheckRun[], naming: Naming): Check =>
+  naming.reviewCheck === null ? { state: "success", completedAt: null } : combine(runs);
 
 /** 設定の名前と門のチェック */
 const ciRunsOf = (runs: CheckRun[], naming: Naming): CheckRun[] =>
@@ -376,7 +374,8 @@ function extraRunsOf(runs: CheckRun[], naming: Naming): CheckRun[] {
 /**
  * `GET /repos/{owner}/{repo}/commits/{sha}/check-runs` の答えから読む。同じ名前のチェックが何度も流れたら、いちばん新しく
  * 始まったものだけを読む（流し直しで前の結果を上書きする）。マージの列のチェックの題も同じ答えから読む（読む回数は増やさない）。
- * draft の間だけ、付いたほかのチェックも全部 ci に入れる（Ready の後に付いて人の承認を待つチェックが落ちても、直しを頼まないため）。
+ * draft の間だけ、付いたほかのチェックと commit status（答えに足した `statuses`）も全部 ci に入れる（Ready の後に付いて人の承認を待つ
+ * チェックが落ちても、直しを頼まないため）。
  * unfinished: 数えるチェックのどれかが、付いていないか終わっていない（ほかが落ちていても見る）
  */
 export function readChecks(
@@ -395,15 +394,16 @@ export function readChecks(
   gateMissing: string[];
   bodyOnly: boolean;
 } {
-  const runs = checkRunsOf(json);
+  const counted = countedRuns(json, naming);
+  const { runs } = counted;
   const queue = latest(runs.filter((r) => isQueueCheck(r.name, naming.mergeQueue)))[0];
   const exit = queueExit(queue?.output.title, naming.mergeQueue);
   const named = ciOf(runs, naming);
-  const extraRuns = draft ? extraRunsOf(runs, naming) : [];
+  const extraRuns = draft ? counted.extra : [];
   const extra = combine(extraRuns, extraStateOf);
   const ci = withExtra(named, extra);
-  const review = reviewOf(runs, naming);
-  const each = [...ciRunsOf(runs, naming).map(stateOf), ...extraRuns.map(extraStateOf)];
+  const review = reviewOf(counted.review, naming);
+  const each = [...counted.named.map(stateOf), ...extraRuns.map(extraStateOf)];
   const states = [named.state, review.state, ...each];
   return {
     ci,
@@ -414,6 +414,17 @@ export function readChecks(
     queueLeft: exit !== null,
     ...gatesOf(runs, knownGates),
     bodyOnly: named.state === "failure" && extra.state !== "failure" && othersHold(runs, naming),
+  };
+}
+
+/** readChecks（draft）がまとめるチェック。named は設定の名前と門、extra は名前を知らずに数えるもの */
+function countedRuns(json: unknown, naming: Naming) {
+  const runs = checkRunsOf(json);
+  return {
+    runs,
+    named: ciRunsOf(runs, naming),
+    review: latest(runs.filter((r) => isReviewCheck(r.name, r.app.slug, naming))),
+    extra: [...extraRunsOf(runs, naming), ...statusRunsOf(json)],
   };
 }
 
@@ -617,7 +628,7 @@ export type Reads = {
   writers?: ReadonlySet<string>;
   /** Issue を書いた人（authorToAsk）の書き込みの権限。聞かなかった・聞けなければ無いか null */
   authorWriter?: boolean | null;
-  /** `GET /pulls?state=open` の答え（linked.ts の needsLinkedRead のときだけ読む） */
+  /** `GET /pulls?state=open` の答え（linked-read.ts の needsLinkedRead のときだけ読む） */
   linked?: unknown;
 };
 

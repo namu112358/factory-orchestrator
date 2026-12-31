@@ -124,7 +124,14 @@ node --experimental-strip-types scripts/estimate-d1-writes.ts migrations/00NN_xx
 
 ## GitHub の Webhook を置く
 
-リポジトリの Webhook の送り先を `https://<Worker の URL>/github`、Content type を `application/json`、Secret を `GITHUB_WEBHOOK_SECRET` と同じ値にします。出来事は、Issues・Pull requests・Pull request reviews・Issue comments・Check runs・Check suites・Sub issues を選びます。
+リポジトリの Webhook の送り先を `https://<Worker の URL>/github`、Content type を `application/json`、Secret を `GITHUB_WEBHOOK_SECRET` と同じ値にします。出来事は、Issues・Pull requests・Pull request reviews・Issue comments・Check runs・Check suites・Sub issues・Statuses を選びます。
+
+Statuses は、draft の PR の commit status（Qlty や配りのサービスが付ける、チェックでない合否）が終わったときに、見直して Ready にするのに使います（届かなくても、毎時の突き合わせが拾います）。前から動いている Webhook には、持ち主が足します。GitHub App で受けているなら、App の Repository permissions の Commit statuses を Read-only にし、Subscribe to events で Status を選び、App を入れたアカウントで増えた権限を承認します。承認するまで、非公開のリポジトリでは commit status を数えずに、今までどおりチェックだけで Ready にします。読めていないことは、見直しの記録に残ります。
+
+```bash
+npx wrangler d1 execute routines-metrics --remote --command \
+  "SELECT repository, MAX(at) AS last_at, detail FROM plan_shadow WHERE outcome = 'ok' AND detail IS NOT NULL GROUP BY repository, detail"
+```
 
 Sub issues は、閉じた親の Issue に開いた子が足されたときに、自動で閉じた親を開け直すのに使います（届かなくても、毎時の突き合わせが拾います）。前から動いている Webhook には、持ち主が Sub issues を足します（`scripts/provision-repository.ts` は「足りない出来事」と出すだけで直しません）。Webhook を GitHub App で受けているなら、App の Subscribe to events にも Sub issues を足し、Repository permissions の Issues が足りているかを確かめます。足した後、Webhook の Recent Deliveries で `sub_issues` の `sub_issue_added` の実物の本文を開き、`sub_issue`（`number`・`state`）と `parent_issue`（`state`）の欄があることを確かめます（オーケストレーターは GitHub の文書の形で読む）。
 
@@ -137,9 +144,9 @@ Sub issues は、閉じた親の Issue に開いた子が足されたときに�
 - `GITHUB_WRITE_TOKEN` は、Issues と Pull requests の書き込みの権限が要ります。門のチェックが付かない PR に空の commit を積む（[director.md](../design/director.md) の Issue #878 の節）には、Contents の書き込みも要ります。PR のブランチに土台を取り込む（`update-branch`）のも、GitHub の文書の上ではこの権限で足ります（GitHub App のトークンなら Contents の書き込みも要ります。実地では確かめていないので、`update-branch` が 403 になったら Contents の書き込みを足します）。書き込みの権限が要るのはこれだけで、読むだけの `GITHUB_READ_TOKEN` とは分けます。
 - GitHub を読むのは、GitHub App（`GITHUB_APP_ID`・`GITHUB_APP_PRIVATE_KEY` の 2 つで 1 組）か `GITHUB_READ_TOKEN` です。App があれば App を先に使います。
   - **非公開のリポジトリは App にします。** PR のチェックの結果（check-runs）は、公開のリポジトリなら権限なしで読めますが、非公開では Checks の read が要り、fine-grained の個人のトークンにはその権限がありません（classic のトークンの `repo` なら読めるが、書き込みまで持つ）。読めないと、開いた PR のある Issue の見直しが 403 で失敗し続けます。
-  - App は、Repository permissions を Contents の Read-only、Checks・Issues・Pull requests の Read and write にし（App があれば、オーケストレーターは GitHub への書き込みと AI の PR を作るのも App でします。下の 2 つ。Contents は、土台とブランチを比べる読みに要る。Webhooks の Read-only も足すと、下の「落とした Webhook の配達を数える」が App のトークンでも働く）、Webhook は Active を外して作り（台帳で指すなら、[app-webhook.md](app-webhook.md) の手順で向けてから Active を入れる）、見るリポジトリにだけ入れます。App ID を `GITHUB_APP_ID`（変数）、生成した秘密鍵（`.pem` の中身をそのまま）を `GITHUB_APP_PRIVATE_KEY`（秘密の値）に置きます。インストールの ID は置きません（対象のリポジトリから引く）。
+  - App は、Repository permissions を Contents の Read-only、Checks・Issues・Pull requests の Read and write、Commit statuses の Read-only にし（App があれば、オーケストレーターは GitHub への書き込みと AI の PR を作るのも App でします。下の 2 つ。Contents は、土台とブランチを比べる読みに要る。Webhooks の Read-only も足すと、下の「落とした Webhook の配達を数える」が App のトークンでも働く）、Webhook は Active を外して作り（台帳で指すなら、[app-webhook.md](app-webhook.md) の手順で向けてから Active を入れる）、見るリポジトリにだけ入れます。App ID を `GITHUB_APP_ID`（変数）、生成した秘密鍵（`.pem` の中身をそのまま）を `GITHUB_APP_PRIVATE_KEY`（秘密の値）に置きます。インストールの ID は置きません（対象のリポジトリから引く）。
   - App のトークンを作れないとき（鍵が読めない・App が入っていない）は、理由を Worker のログに出して `GITHUB_READ_TOKEN` に倒します。
-  - 読むトークンは、App に入っている権限のうち読むもの（Checks・Contents・Issues・Metadata・Pull requests・Webhooks）だけを、read で頼んで作ります。下の書き込みの権限を App に足しても、読むトークンは読むだけです。
+  - 読むトークンは、App に入っている権限のうち読むもの（Checks・Commit statuses・Contents・Issues・Metadata・Pull requests・Webhooks）だけを、read で頼んで作ります。下の書き込みの権限を App に足しても、読むトークンは読むだけです。
 - GitHub に書くのも、同じ App です。App の Repository permissions の Issues と Pull requests が Read and write なら、オーケストレーターは書くたびに、使い道の権限だけに絞ったインストールのトークンを作って書きます（`src/dispatch/core/write-permissions.ts`）。書き手は `<App の slug>[bot]` になります。
   - PR のブランチに土台を取り込む（`update-branch`）トークンは、Contents の書き込みも頼みます。App の Contents を Read-only のままにすると、このトークンを作れず、`update-branch` は `GITHUB_WRITE_TOKEN` で書きます（Contents の書き込みを App に入れるかは、リポジトリごとに決めます。入れると、App のトークンでブランチに push できるようになります。土台が `.github/workflows/` を変えた後の取り込みは、Workflows の権限が無い App のトークンでは断られる見込みで、実地では確かめていません。断られても `GITHUB_WRITE_TOKEN` には倒れないので、入れるなら Workflows の書き込みも足すかを確かめてからにします）。
   - 非公開のリポジトリの PR を自動で Ready にするにも、App に Contents の書き込みが要る見込みです（読み取りだけでは断られた。GitHub の文書には無い。Issue #1679）。足すと、App のトークンでブランチに push できるようになります。足さなければ、Ready にするトークンは Pull requests の書き込みだけで作ります。公開のリポジトリはそれで Ready になり、非公開のリポジトリでは断られて、人が「Ready for review」を押します。
@@ -227,6 +234,17 @@ Sub issues は、閉じた親の Issue に開いた子が足されたときに�
 
 上げ直すのは、`.claude/hooks/prereview-bridge/` を変えたとき（どれかのリポジトリの `settings.json` に、`hooks/hooks.json` に無い種類の出来事か道具を足したときを含む）だけです。フックの中身や `settings.json` の変更は、clone から読むのでそのまま効きます。
 
+### push の前の検査が終わらなかったとき
+
+検査が終わらなかった push は断ります。Claude Code は、時間切れになったフックと、2 のほかの番号で終わったフックでは、操作を止めません（[公式の説明](https://code.claude.com/docs/en/hooks)）。そこで、フックの側で 2 にして終えます。
+
+- **時間切れ**: `push-check.mjs` は、検査の全部で 270 秒を過ぎると自分で止め、どの検査の途中だったかを出します。`settings.json` の期限（300 秒）より先に断るためです。
+- **異常終了**: 読み込みの失敗・強制終了・`node` が無いときは、呼び元の `push-check.sh` が断ります。commit を送るコマンドかどうかを文字の並びだけで見るので、壊れている間は `git stash push` のような紛らわしいコマンドも断ります。
+
+`settings.json` の `onFailure: "block"` は使いません。matcher が `Bash` なので、壊れると `ls` まで止まり、`onFailure` の付いたフックは上のプラグインが動かさないためです。終了コード 2 は `onFailure` より前（v2.1.295 より前）の版でも効くので、版をそろえる必要も、プラグインを上げ直す必要もありません。
+
+それでも通るのは、`push-check.sh` ごと打ち切られたときと、`sh` が動かないときです。`push-check.sh` の無い古いブランチでは、前と同じに `push-check.mjs` を直に動かすので、検査が落ちれば断り、終わらなければ通ります。そのときも、PR の CI とマージの列が同じ検査を流します。
+
 ## オーケストレーターの入ったリポジトリで、bot の名前で PR を作る（持ち主の作業・試し）
 
 下の「人と進めるセッションを、自動の回とそろえる」の手順は、このリポジトリの `AGENTS.md` とスクリプトに頼ります。`.claude/hooks/factory-pull/` のプラグインは、同じことを、手順（スキル）と `gh pr create` を止めて案内するフックで、オーケストレーターの入ったリポジトリならどこでもできるようにします。
@@ -251,18 +269,20 @@ Sub issues は、閉じた親の Issue に開いた子が足されたときに�
 git diff v<入っている版> v<最新の版> -- .claude/hooks/factory-pull
 ```
 
-## 手元の検査の記録が無い push を断る（持ち主の作業・試し）
+## 手元の検査の記録が無い push を断り、記録を PR に残す（持ち主の作業・試し）
 
-`.claude/hooks/local-ci/` のプラグインは、一番上に `local-ci.json` のあるリポジトリで、手元の検査を流して記録を残す手順（スキル）と、記録の無い push を断るフックを足します。手元と CI の答えを比べるための記録で、CI は減りません。
+`.claude/hooks/local-ci/` のプラグインは、一番上に `local-ci.json` のあるリポジトリで、手元の検査を流して記録を残す手順（スキル）と、記録の無い push を断るフック、記録を PR のコメントに書くフックを足します。手元と CI の答えを比べるための記録で、CI は減りません。
 
-**断るのは、台帳の設定 `LOCAL_CI_MODE` が `observe` のリポジトリだけです。** Worker（`GET /local-ci`）に聞き、値が無い・届かないなら何もしません。値を選ぶ画面はまだ無いので、入れただけでは、どのリポジトリの push も断られません。
+**断る・コメントを書くのは、台帳の設定 `LOCAL_CI_MODE` が `observe` のリポジトリだけです。** Worker（`GET /local-ci`）に聞き、値が無い・届かないなら何もしません。値を選ぶ画面はまだ無いので、入れただけでは、どのリポジトリの push も断られず、コメントも付きません。
 
-このリポジトリでは、同じフックが `.claude/settings.json` からも動きます。プロジェクトのスレッドでも、上の `prereview-bridge` が代わりに動かすので、このプラグインは要りません。要るのは、フックを `settings.json` に持たないほかのリポジトリです。両方が動いても、断るのは先の 1 つだけです。
+コメントは、記録の置き場（clone）ごとに 1 つで、公開の PR では誰でも読めます。載るのは、commit と土台の SHA・検査の id・合否・数えなかった理由の種類・秒数・道具の版・CI のジョブの名前・流した時刻・全部流したかの印と、検査が知らせたときだけ、流したテストの範囲と件数です。検査の出力とコマンドは載りません。`local-ci.json` の `id` と `jobs` はそのまま載るので、秘密の値や手元のパスを書かないでください。
+
+このリポジトリでは、同じフックが `.claude/settings.json` からも動きます。プロジェクトのスレッドでも、上の `prereview-bridge` が代わりに動かすので、このプラグインは要りません。要るのは、フックを `settings.json` に持たないほかのリポジトリです。両方が動いても、断るのも書くのも、先の 1 つだけです。
 
 1. 版のタグを checkout し、`(cd .claude/hooks/local-ci && zip -r /tmp/local-ci.zip .)` で zip を作ります。
-2. 上の節の 2 と同じ画面で上げます。環境には `FACTORY_WORKER_URL` と、Worker のホストの許可が要ります。鍵は要りません。
-3. 対象のリポジトリの一番上に `local-ci.json` を置きます（形は、このリポジトリのものに合わせる）。
-4. `observe` を選んだリポジトリの新しいスレッドで、commit した後に `git push` を流し、「手元の検査の記録が無い」と断られるのと、出てきたコマンドを流した後に送れるのを確かめます。`--dry-run` は何も送らないので、断られません。
+2. 上の節の 2 と同じ画面で上げます。環境には `FACTORY_WORKER_URL` と、Worker のホストの許可が要ります。Worker の鍵は要りません。コメントを書くには、PR にコメントできる資格の入った `gh`（`/usr/local/bin`・`/usr/bin`・`/opt/homebrew/bin` のどれか）も要ります。push したかは `origin` の追跡ブランチで見るので、1 本のブランチだけを追う clone（`--single-branch`・`--depth 1` の既定）では、コメントが付きません。
+3. 対象のリポジトリの一番上に `local-ci.json` を置きます（形は、このリポジトリのものに合わせる）。変更に関わるテストだけを流す検査は、環境変数 `LOCAL_CI_SCOPE_FILE` のファイルに `{"scope":"changed","tests":<件数>}`（全部流したなら `all`）を書くと、記録に残ります。書かなくてもかまいません。
+4. `observe` を選んだリポジトリの新しいスレッドで、commit した後に `git push` を流し、「手元の検査の記録が無い」と断られるのと、出てきたコマンドを流した後に送れるのを確かめます。`--dry-run` は何も送らないので、断られません。PR を作ってターンが終わると、「手元の検査の記録」のコメントが 1 つ付きます。
 
 上げ直すかは、`factory-pull` と同じに、`git diff v<入っている版> v<最新の版> -- .claude/hooks/local-ci` で見ます。
 
