@@ -9,26 +9,28 @@ import { visible } from "./view.ts";
 /**
  * カンバン（docs/design/console.md）。画面が短い間隔で読み直すので、読む行の数を抑える
  */
-type Row = {
-  repository: string;
+type Kept = {
   /** 記録の綴り。手で足した台帳の行とは、大文字と小文字が違うことがある */
-  recorded: string | null;
-  mode: string;
-  snapshot: string | null;
-  read_at: number | null;
+  recorded: string;
+  snapshot: string;
+  read_at: number;
 };
+/** 控えの欄はどれも NOT NULL なので、LEFT JOIN で空になるのは、控えの行が無いときの全部だけ */
+type Row = { repository: string; mode: string } & (Kept | Record<keyof Kept, null>);
 
-async function boardIn(env: PortsEnv, { recorded, snapshot: text, read_at, ...row }: Row) {
-  const snapshot = parseSnapshot(text);
-  if (snapshot === null || recorded === null || read_at === null) {
-    return { ...row, read_at: null, manual: null, cards: [] };
-  }
+async function boardIn(env: PortsEnv, { repository, mode, ...kept }: Row) {
+  const row = { repository, mode };
+  const unread = { ...row, read_at: null, manual: null, cards: [] };
+  if (kept.recorded === null) return unread;
+  const { recorded, read_at } = kept;
+  const snapshot = parseSnapshot(kept.snapshot);
+  if (snapshot === null) return unread;
   const numbers = snapshot.issues.map(({ issue }) => issue);
   const [reviews, pulls] = await Promise.all([
     reviewsSince(env, recorded, numbers, read_at),
     pullsOf(env, recorded, numbers),
   ]);
-  const setting = { mode: row.mode, autoRefine: snapshot.autoRefine };
+  const setting = { mode, autoRefine: snapshot.autoRefine };
   // 今日マージした PR は、まだ読まない（docs/design/console.md の「カンバン」）
   const read = { readAt: read_at, setting, reviews, pulls, merged: [] };
   return { ...row, read_at, ...boardOf(snapshot.issues, read) };

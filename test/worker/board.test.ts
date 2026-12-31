@@ -86,13 +86,16 @@ type Card = { issue: number | null; pr: number | null; column: string; role: str
   title: string | null;
 };
 type Shown = { repository: string; read_at: number | null; manual: number | null; cards: Card[] };
-const read = async (query = "", code = "code-a") => {
-  const response = await call(BOARD + query, await signIn(code));
+type Who = Awaited<ReturnType<typeof signIn>>;
+const ask = (who: Who, query: Record<string, string> = {}) =>
+  call([BOARD, new URLSearchParams(query)].join("?"), who);
+const read = async (query: Record<string, string> = {}, code = "code-a") => {
+  const response = await ask(await signIn(code), query);
   expect(response.status).toBe(200);
   return (await response.json()) as { now: number; repositories: Shown[] };
 };
 const shownOf = async (name = REPOSITORY): Promise<Shown> => {
-  const { repositories } = await read(`?repository=${name.toLowerCase()}`);
+  const { repositories } = await read({ repository: name.toLowerCase() });
   expect(repositories).toHaveLength(1);
   return repositories[0] as Shown;
 };
@@ -175,13 +178,13 @@ it("見られないリポジトリは、名前も題も件数も出さず、名�
   await put([listed(1, { title: "秘密の題" })], HIDDEN);
   expect(JSON.stringify(await read())).toContain("秘密の題");
   for (const code of ["code-external", "code-admin-external"]) {
-    const { repositories } = await read("", code);
+    const { repositories } = await read({}, code);
     expect(repositories, code).toEqual([
       { repository: REPOSITORY, mode: "live", read_at: null, manual: null, cards: [] },
     ]);
     const who = await signIn(code);
     const named = async (name: string) => {
-      const response = await call(`${BOARD}?repository=${name}`, who);
+      const response = await ask(who, { repository: name });
       return { status: response.status, body: await response.json() };
     };
     const refused = await named("acme/secret");
