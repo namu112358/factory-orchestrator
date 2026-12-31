@@ -1,7 +1,9 @@
 import { hourOf } from "../d1/core/d1-pace.ts";
 import type { Job, RefineLane, RunEnd, Turn, WaitReason } from "../flow/core/types.ts";
+import type { PullLedger } from "../github/pull-ledger.ts";
 import { autoPickDay } from "./core/auto-pick.ts";
 import type { HandedBack } from "./core/label-of.ts";
+import { attendedCounts } from "./core/overlap.ts";
 import type { Ledger, RunRow, WaitRow } from "./core/plan.ts";
 import { encodeRequested, parseRequested } from "./core/requeue.ts";
 
@@ -350,18 +352,25 @@ export function parseList<T extends string | number>(raw: string | null): T[] | 
   }
 }
 
-/** 動いている Issue の触るファイル（除く Issue のほか。core/overlap.ts） */
-export function liveTouches(sql: PlanSql, except: number): { issue: number; files: string[] }[] {
-  return sql
+/** 触るファイルの重なりを数える台帳と、数える時刻 */
+export type TouchLedgers = { sql: PlanSql; pulls: PullLedger; now: number };
+
+/** 動いている Issue（除く Issue のほか）と、開いている会話の PR の触るファイル（core/overlap.ts） */
+export function liveTouches(
+  { sql, pulls, now }: TouchLedgers,
+  except: number,
+): { issue: number; files: string[] }[] {
+  const issues = sql
     .exec<{ issue: number; touch: string }>(
       "SELECT issue, touch FROM plan_issues WHERE touch_live = 1 AND touch IS NOT NULL AND issue != ?",
       except,
     )
-    .toArray()
-    .flatMap((r) => {
-      const files = parseList<string>(r.touch);
-      return files === null ? [] : [{ issue: r.issue, files }];
-    });
+    .toArray();
+  const attended = pulls.openTouches().filter((p) => attendedCounts(p, now));
+  return [...issues, ...attended.map((p) => ({ issue: p.pr, touch: p.touch }))].flatMap((r) => {
+    const files = parseList<string>(r.touch);
+    return files === null ? [] : [{ issue: r.issue, files }];
+  });
 }
 
 export function loadLedger(sql: PlanSql, issue: number): Ledger {

@@ -16,6 +16,7 @@ import {
   scopedRoute,
   watchedRepositories,
 } from "../../src/repository/core/registry.ts";
+import { chosenApprovalMode } from "../../src/repository/repository.ts";
 
 const row = (repository: string, mode = "live", settings = "{}") => ({
   repository,
@@ -162,6 +163,7 @@ describe("repositoryEnv（そのリポジトリの仕事で読む環境変数）
       BASE_BRANCH: "develop",
       WIP_LIMIT_TOTAL: "3",
       MERGE_MODE: undefined,
+      COSTS_CAPPED: undefined,
       LOCAL_CI_MODE: undefined,
       PROTECTED_PATHS: undefined,
       TRUNK_MERGE_PROTECTION: undefined,
@@ -185,6 +187,22 @@ describe("repositoryEnv の MERGE_MODE", () => {
     assert.equal(modeOf("owner/two", {}), undefined);
     assert.equal(modeOf("owner/two", { MERGE_MODE: "hitl" }), "hitl");
   });
+});
+
+it("支払い先の上限の印は、行の true だけを読み、Worker の値を継がない", () => {
+  const env = { GITHUB_REPOSITORY: "owner/one", MERGE_MODE: "hotl", COSTS_CAPPED: "true" };
+  const modeIn = (settings: string, given: object = env) => {
+    const rows = [row("owner/one", "live", settings)];
+    return chosenApprovalMode(repositoryEnv(given, watchedRepositories(rows, env)[0]!));
+  };
+  const capped = (value: unknown, mode = "hotl") =>
+    modeIn(JSON.stringify({ MERGE_MODE: mode, COSTS_CAPPED: value }));
+  assert.equal(capped("true"), "hotl-capped");
+  for (const value of ["false", "True", "", true, undefined])
+    assert.equal(capped(value), "hotl", JSON.stringify(value));
+  assert.equal(capped("true", "hitl"), "hitl");
+  assert.equal(modeIn('{"COSTS_CAPPED":"true"}'), undefined, "Merge Mode を選んでいない");
+  assert.equal(modeIn("{"), undefined, "settings が壊れている");
 });
 
 it("repositoryEnv は、Worker の LOCAL_CI_MODE を、台帳に行のあるリポジトリに継がない", () => {

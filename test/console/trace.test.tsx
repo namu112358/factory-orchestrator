@@ -1,7 +1,8 @@
 /**
  * 管理画面の「PR のトレース」（console/src/routes/trace.tsx）
  */
-import { cleanup, screen } from "@testing-library/react";
+import { cleanup, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { adminApi, openAt } from "./support.tsx";
@@ -18,7 +19,7 @@ const span = (kind: string, minutes: [number, number], over: object = {}) => ({
   ...over,
 });
 const agent = (role: string, minutes: [number, number], over: object = {}) =>
-  span("agent", minutes, { role, cost_estimate: null, ...over });
+  span("agent", minutes, { role, model: null, cost_estimate: null, ...over });
 const run = (basis: object[] | null) => span("run", [0, 20], { cost_basis: basis });
 const SPANS = [
   run(null),
@@ -31,17 +32,26 @@ const SPANS = [
 const UNKNOWN = agent("unknown", [1, 2], { name: "unknown-subagent" });
 
 const open = async (over: object = {}) => {
-  const trace = { repository: "Acme/app", pr: 7, cost_usd: 2.5, dropped_spans: 0, spans: SPANS };
+  const trace = {
+    repository: "Acme/app",
+    pr: 7,
+    title: null,
+    cost_usd: 2.5,
+    dropped_spans: 0,
+    spans: SPANS,
+  };
   const path = "GET /api/accounts/acme/trace?repository=Acme%2Fapp&pr=7";
-  adminApi().on(path, { ...trace, ...over });
+  const api = adminApi().on(path, { ...trace, ...over });
   await openAt("/trace?pr=7");
   await screen.findByText("スパン");
+  return { api, path };
 };
 const figure = (title: string) => screen.getByText(title).nextElementSibling?.textContent;
 
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 describe("PR のトレース", () => {
@@ -54,6 +64,30 @@ describe("PR のトレース", () => {
     expect(figure("別のエージェント")).toBe("2");
     expect(figure("失敗と突き返し")).toBe("2");
     expect(figure("費用")).toBe("$2.50");
+  });
+
+  it("題があれば、題を PR へのリンクにし、番号とリポジトリの名前も出す", async () => {
+    await open({ title: "demo の題" });
+    const link = screen.getByRole("link", { name: "#7 demo の題" });
+    expect(link.getAttribute("href")).toBe("https://github.com/Acme/app/pull/7");
+    expect(screen.getByText(/^Acme\/app ・ .+ から$/u)).toBeTruthy();
+    expect(screen.queryByText(/題の記録がありません/u)).toBeNull();
+  });
+
+  it("題の記録が無ければ、番号とリポジトリの名前を出し、無いと分かる", async () => {
+    await open();
+    expect(screen.getByRole("link", { name: "#7 Acme/app" })).toBeTruthy();
+    expect(screen.getByText(/題の記録がありません/u)).toBeTruthy();
+  });
+
+  it("読み直しに失敗したら、前の数字を残したまま、失敗を出す", async () => {
+    const { api, path } = await open();
+    api.on(path, { error: "読めませんでした" }, 500);
+    vi.spyOn(Date, "now").mockReturnValue(Date.now() + 60_000);
+    window.dispatchEvent(new Event("visibilitychange"));
+    expect(await screen.findByText("読めませんでした")).toBeTruthy();
+    expect(figure("費用")).toBe("$2.50");
+    expect(figure("スパン")).toBe("6");
   });
 
   it.each([
@@ -69,7 +103,7 @@ describe("PR のトレース", () => {
   it("費用と時刻の記録が無ければ 0 に見せず、上限で省いた分は、数に入っていないと出す", async () => {
     const spans = [span("check", [0, 0], { start: null, end: null })];
     await open({ cost_usd: null, spans, dropped_spans: 12 });
-    expect(screen.getByText(/12 件省いています/u)).toBeTruthy();
+    expect(screen.getByText(/12 件省いています。.*まとめた行の件数と時間には/u)).toBeTruthy();
     expect(figure("費用")).toBe("記録なし");
     expect(figure("所要の時間")).toBe("記録なし");
   });
@@ -92,5 +126,157 @@ describe("PR のトレース", () => {
     cleanup();
     await openAt("/trace?pr=0");
     expect(await screen.findByText(/番号を、URL に付けて/u)).toBeTruthy();
+  });
+});
+
+const child = (parent: string, made: object) => ({ ...made, parent_id: parent });
+/** 本体が 2 つのサブエージェントを同時に動かし、片方が差し戻した回 */
+const TREE = [
+  { ...run(null), id: "run", name: "implement" },
+  child("run", agent("main", [0, 20], { id: "main", model: "demo-model" })),
+  child("main", span("ai_call", [1, 2], { name: "demo-model" })),
+  child("main", span("tool", [2, 3], { name: "Bash", result: "failure" })),
+  child("main", agent("review", [5, 15], { id: "review", result: "rejected" })),
+  child("main", agent("unknown", [10, 18], { id: "other" })),
+  child("other", span("tool", [11, 12], { name: "Read", result: "success" })),
+  span("local_check", [21, 22], { name: "lint", result: "success" }),
+  span("push", [23, 23], { id: "push", name: "0123456789abcdef" }),
+  child("push", span("check", [24, 40], { name: "check", result: "failure" })),
+  span("queue", [40, 40], { end: null }),
+];
+const body = () => within(screen.getAllByRole("rowgroup")[1] as HTMLElement).getAllByRole("row");
+const names = () => body().map((row) => within(row).getAllByRole("cell")[0]?.textContent);
+const rowOf = (words: string): HTMLElement => {
+  const found = body().find((row) => row.textContent?.includes(words));
+  if (found === undefined) throw new Error(`行が無い: ${words}`);
+  return found;
+};
+
+describe("スパンの木", () => {
+  it("入れ子の順に、種類と結果を文字で出し、AI の呼び出しと道具は畳んでおく", async () => {
+    await open({ spans: TREE });
+    expect(names()).toEqual([
+      "回 実装",
+      "本体 demo-model",
+      "AI の呼び出しと道具 2 件失敗 1 件",
+      "サブエージェント 1（レビュー） 差し戻し",
+      "サブエージェント 2（役目は記録なし） ",
+      "AI の呼び出しと道具 1 件",
+      "ローカルの検査 lint合格",
+      "push 0123456",
+      "GitHub のチェック check失敗",
+      "マージの列 ",
+    ]);
+    expect(rowOf("サブエージェント 1").getAttribute("aria-level")).toBe("3");
+  });
+
+  it("終わりか時刻の記録が無ければ、そう出す。親の記録が無いスパンも出す", async () => {
+    const lost = child("gone", span("check", [0, 0], { name: "lost", start: null, end: null }));
+    await open({ spans: [...TREE, lost] });
+    expect(rowOf("マージの列").textContent).toContain("終了の記録なし");
+    expect(rowOf("lost").textContent).toContain("時刻の記録なし");
+  });
+
+  it("まとめた中に終わりの記録が無いものがあれば、まとめた行も長さを作らない", async () => {
+    const running = child("main", span("tool", [9, 9], { end: null }));
+    await open({ spans: [...TREE, running] });
+    expect(rowOf("AI の呼び出しと道具 3 件").textContent).toContain("終了の記録なし");
+  });
+
+  it("人と進めた回はセッションの ID を出さず、どれか分からない分には番号を振らない", async () => {
+    const attended = { ...run([]), id: "run", name: "session-id" };
+    await open({ spans: [attended, child("run", UNKNOWN)] });
+    expect(names()).toEqual(["回 人と進めたセッション", "どのサブエージェントか記録なし "]);
+  });
+
+  it("キーボードだけで、行を移り、開け閉めできる", async () => {
+    await open({ spans: TREE });
+    const user = userEvent.setup();
+    const at = () => document.activeElement?.textContent;
+    expect(body().filter((row) => row.tabIndex === 0)).toHaveLength(1);
+    rowOf("回 実装").focus();
+    await user.keyboard("{ArrowDown}{ArrowDown}{ArrowRight}");
+    expect(rowOf("AI の呼び出しと道具 2 件").getAttribute("aria-expanded")).toBe("true");
+    await user.keyboard("{ArrowRight}{ArrowDown}");
+    expect(at()).toContain("道具 Bash失敗");
+    await user.keyboard("{ArrowLeft}{ArrowLeft}");
+    expect(at()).toContain("AI の呼び出しと道具 2 件");
+    expect(names()).toHaveLength(10);
+    await user.keyboard("{End}");
+    expect(at()).toContain("マージの列");
+    await user.keyboard("{Home}{Enter}");
+    expect(names()[1]).toBe("ローカルの検査 lint合格");
+    expect(body().filter((row) => row.tabIndex === 0)).toEqual([document.activeElement]);
+  });
+
+  it("押しても開け閉めできる", async () => {
+    await open({ spans: TREE });
+    await userEvent.click(rowOf("push"));
+    expect(names()).not.toContain("GitHub のチェック check失敗");
+    await userEvent.click(rowOf("push"));
+    expect(names()).toContain("GitHub のチェック check失敗");
+  });
+});
+
+/** 棒の左端と右端。軸の全体が 100 */
+const barOf = (words: string): [number, number] | null => {
+  const rect = rowOf(words).querySelector("rect");
+  if (rect === null) return null;
+  const [x, width] = ["x", "width"].map((name) => Number.parseFloat(rect.getAttribute(name) ?? ""));
+  return [x ?? Number.NaN, (x ?? Number.NaN) + (width ?? Number.NaN)];
+};
+const colorOf = (words: string) => rowOf(words).querySelector("svg[role=img]")?.classList.value;
+
+describe("時刻の棒", () => {
+  it("軸の全体に対する位置と幅で出し、同時に動いた 2 つは重なる", async () => {
+    await open({ spans: TREE });
+    // 全体は 40 分。5〜15 分と 10〜18 分
+    expect(barOf("サブエージェント 1")).toEqual([12.5, 37.5]);
+    expect(barOf("サブエージェント 2")).toEqual([25, 45]);
+  });
+
+  it("始まりか終わりの記録が無ければ、棒でなく点を出し、どちらも無ければ何も出さない", async () => {
+    const noStart = span("check", [30, 30], { name: "late", start: null });
+    const lost = span("check", [0, 0], { name: "lost", start: null, end: null });
+    await open({ spans: [...TREE, noStart, lost] });
+    expect(barOf("マージの列")).toBeNull();
+    expect(rowOf("マージの列").querySelector("circle")?.getAttribute("cx")).toBe("100%");
+    expect(barOf("late")).toBeNull();
+    expect(rowOf("late").querySelector("circle")?.getAttribute("cx")).toBe("75%");
+    expect(rowOf("lost").querySelector("rect, circle")).toBeNull();
+  });
+
+  it("短いスパンにも幅を付け、軸の右端でも外に出さない", async () => {
+    await open({ spans: [agent("main", [0, 1000]), span("push", [1000, 1000])] });
+    const [left, right] = barOf("push") ?? [0, 0];
+    expect(right - left).toBeGreaterThan(0.5);
+    expect(right).toBe(100);
+  });
+
+  it("時刻の記録が 1 つだけでも出せる", async () => {
+    await open({ spans: [span("push", [0, 0])] });
+    expect(barOf("push")?.[0]).toBe(0);
+  });
+
+  it("本体・サブエージェントごと・検査・チェック・列を別の色にし、差し戻しは枠も付ける", async () => {
+    await open({ spans: TREE });
+    const kinds = ["本体", "サブエージェント 1", "サブエージェント 2", "ローカルの検査"];
+    const colors = [...kinds, "GitHub のチェック", "マージの列"].map(colorOf);
+    expect(new Set(colors).size).toBe(6);
+    expect(colorOf("AI の呼び出しと道具 1 件")).toBe(colorOf("サブエージェント 2"));
+    const framed = (words: string) => rowOf(words).querySelector(".stroke-destructive") !== null;
+    expect(framed("サブエージェント 1")).toBe(true);
+    expect(framed("サブエージェント 2")).toBe(false);
+  });
+
+  it.each([
+    ["40 分", new Date(2027, 0, 15, 17, 3), 40, ["17:10", "17:20", "17:30", "17:40"]],
+    ["日をまたぐ", new Date(2027, 0, 15, 21, 30), 300, ["22:00", "1/16", "2:00"]],
+    ["何日も", new Date(2027, 0, 15, 12, 0), 5760, ["1/16", "1/17", "1/18", "1/19"]],
+  ] as const)("目盛りは、時計で切りのよい所に置く: %s", async (_when, from, minutes, words) => {
+    const start = from.getTime();
+    await open({ spans: [agent("main", [0, 0], { start, end: start + minutes * 60_000 })] });
+    const axis = screen.getByRole("columnheader", { name: "時刻の軸" });
+    expect([...axis.querySelectorAll("text")].map((tick) => tick.textContent)).toEqual(words);
   });
 });

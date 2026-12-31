@@ -1,0 +1,193 @@
+/** draft の PR に付いた、設定に無いチェックを Ready の条件にする（受け口・偽の GitHub・起動・台帳まで通す）。値はすべて作り物 */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { MAX_FIXES, OUTSIDE_DEADLINE_MS, ROUTINE_PR_AUTHOR } from "../../src/flow/core/rules.ts";
+import { clearRecords, count, Factory, pullRequest } from "./support/factory.ts";
+import type { FakePull } from "./support/fake-github.ts";
+import { checks, fires, implemented, poke, pullOf, SHA } from "./support/plan-flow.ts";
+
+const OWN_APP = ROUTINE_PR_AUTHOR.replace("[bot]", "");
+const HOUR = 60 * 60_000;
+
+beforeEach(async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  await clearRecords();
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+/** conclusion が null なら流れている途中 */
+const extra = (name: string, conclusion: string | null, slug = "extra-app", minute = 0) => ({
+  name,
+  status: conclusion === null ? "in_progress" : "completed",
+  conclusion,
+  app: { slug },
+  started_at: new Date(Date.UTC(2026, 11, 30, 0, minute)).toISOString(),
+});
+type Extra = ReturnType<typeof extra>;
+
+/** 設定の名前とレビュー役は通り、ほかに more が付いている */
+function green(f: Factory, sha: string, more: Extra[]): void {
+  checks(f, sha, "success");
+  f.github.checks.set(sha, [...(f.github.checks.get(sha) ?? []), ...more]);
+}
+
+describe("Issue のブランチの draft の PR", () => {
+  const see = async (f: Factory, issue: number, more: Extra[], sha = SHA(issue)) => {
+    green(f, sha, more);
+    await poke(f, issue);
+    await f.settle();
+  };
+
+  it("設定に無いチェックが流れている間は draft のまま、飛ばされるか通れば Ready にする", async () => {
+    const f = await Factory.create("live");
+    await implemented(f, 8401);
+    await see(f, 8401, [extra("scan", null), extra("lint", "neutral")]);
+    expect(await f.planOf(8401)).toMatchObject({ phase: "review-wait" });
+    expect(pullOf(f, 8401)?.draft).toBe(true);
+    await see(f, 8401, [extra("scan", "skipped"), extra("lint", "neutral")]);
+    expect(pullOf(f, 8401)?.draft).toBe(false);
+  });
+
+  it("待っている承認のチェック・マージの列のチェック・流し直す前の cancelled は、Ready を止めない", async () => {
+    const f = await Factory.create("live");
+    await implemented(f, 8402);
+    await see(f, 8402, [
+      extra("merge-approval", "action_required", OWN_APP),
+      extra("Mergify Merge Protections", "failure", "mergify"),
+      extra("Mergify Merge Queue", null, "mergify"),
+      extra("scan", "success", "extra-app", 9),
+      extra("scan", "cancelled", "extra-app", 1),
+    ]);
+    expect(pullOf(f, 8402)?.draft).toBe(false);
+  });
+
+  it("落ちたら直しの回を起動し、上限を超えたら人の番にする", async () => {
+    const f = await Factory.create("live");
+    await implemented(f, 8403);
+    const pull = pullOf(f, 8403);
+    for (let n = 1; n <= MAX_FIXES + 1; n++) {
+      await see(f, 8403, [extra("scan", "failure")], pull!.sha);
+      expect(fires(f, 8403), `${n} 回め`).toHaveLength(n + 1);
+      const claim = await f.claim(8403, n + 1, `session-fix-${n}`);
+      expect(claim).toMatchObject({ job: n > MAX_FIXES ? "reassess" : "fix" });
+      pull!.sha = SHA(84_030 + n);
+      expect(await f.done(8403, n + 1, "fixed", claim.token as string)).toBe(200);
+      await f.settle();
+    }
+    await see(f, 8403, [extra("scan", "failure")], pull!.sha);
+    expect(await f.planOf(8403)).toMatchObject({ phase: "human-wait", wait: "fix-limit" });
+    expect(pull!.draft).toBe(true);
+  });
+
+  it("Ready の後に落ちても、直しの回を起動しない", async () => {
+    const f = await Factory.create("live");
+    await implemented(f, 8404);
+    await see(f, 8404, []);
+    expect(pullOf(f, 8404)?.draft).toBe(false);
+    await see(f, 8404, [extra("scan", "failure")]);
+    expect(await f.planOf(8404)).toMatchObject({ phase: "approve-wait" });
+    expect(fires(f, 8404)).toHaveLength(1);
+  });
+
+  it("101 件目より後のチェックが落ちていれば、Ready にしない", async () => {
+    const f = await Factory.create("live");
+    await implemented(f, 8405);
+    const many = Array.from({ length: 120 }, (_, i) => extra(`scan-${i}`, "success"));
+    await see(f, 8405, [...many, extra("last", "failure")]);
+    expect(pullOf(f, 8405)?.draft).toBe(true);
+    expect(fires(f, 8405)).toHaveLength(2);
+  });
+
+  it("CI が始まらない衝突した PR で、設定に無いチェックが流れていても、直しに回す", async () => {
+    const f = await Factory.create("live");
+    await implemented(f, 8406);
+    const pull = pullOf(f, 8406)!;
+    pull.mergeable = false;
+    pull.mergeableState = "dirty";
+    f.github.checks.set(pull.sha, [extra("scan", null)]);
+    await poke(f, 8406);
+    await f.settle();
+    expect(fires(f, 8406)).toHaveLength(2);
+  });
+
+  it("直しの回に、直さないチェックの一覧を渡す", async () => {
+    const f = await Factory.create("live");
+    await implemented(f, 8407);
+    await see(f, 8407, [extra("scan", "failure")]);
+    expect(await f.claim(8407, 2, "session-fix")).toMatchObject({
+      job: "fix",
+      tools: {
+        uncounted: [
+          { app: "mergify", checks: null },
+          { app: OWN_APP, checks: expect.arrayContaining(["merge-approval"]) as string[] },
+        ],
+      },
+    });
+  });
+});
+
+describe("会話で進めた draft の PR", () => {
+  async function deliver(f: Factory, pull: FakePull): Promise<void> {
+    const w = pullRequest(1, pull.number, f.now, "opened");
+    const was = w.payload.pull_request;
+    const pull_request = {
+      ...was,
+      state: pull.state,
+      draft: pull.draft,
+      user: { login: ROUTINE_PR_AUTHOR },
+      head: { ...was.head, ref: pull.ref, sha: pull.sha },
+    };
+    await f.webhook({ event: w.event, payload: { ...w.payload, pull_request } });
+    await f.settle();
+  }
+  function opened(f: Factory, number: number): FakePull {
+    const pull: FakePull = {
+      number,
+      ref: "someone/thread-x",
+      sha: SHA(number),
+      state: "open",
+      draft: true,
+      mergedAt: null,
+      assignees: ["someone"],
+    };
+    f.github.pulls.push(pull);
+    f.github.labels.set(number, new Set());
+    return pull;
+  }
+  const told = (pr: number) =>
+    count(
+      `SELECT COUNT(*) AS n FROM plan_shadow WHERE issue = ${pr} AND actions LIKE '%"type":"wait"%'`,
+    );
+
+  it("設定に無いチェックが落ちても直しは頼まず、通れば Ready にする", async () => {
+    const f = await Factory.create("live");
+    const pull = opened(f, 7501);
+    green(f, pull.sha, [extra("scan", "failure")]);
+    await deliver(f, pull);
+    await f.advance(OUTSIDE_DEADLINE_MS + HOUR);
+    await f.cron();
+    await f.settle();
+    expect([pull.draft, fires(f, 7501).length, await told(7501)]).toEqual([true, 0, 0]);
+    green(f, pull.sha, [extra("scan", "success")]);
+    await deliver(f, pull);
+    expect(pull.draft).toBe(false);
+  });
+
+  it("設定に無いチェックが終わらないまま 4 時間で 1 回だけ人待ち。通れば解けて Ready", async () => {
+    const f = await Factory.create("live");
+    const pull = opened(f, 7503);
+    green(f, pull.sha, [extra("scan", null)]);
+    await deliver(f, pull);
+    expect(await f.planOf(7503)).toMatchObject({ phase: "human-driven", wait: null });
+    await f.advance(OUTSIDE_DEADLINE_MS + 60_000);
+    await f.settle();
+    expect(await f.planOf(7503)).toMatchObject({ phase: "human-wait", wait: "expired" });
+    expect(await told(7503)).toBe(1);
+    green(f, pull.sha, [extra("scan", "success")]);
+    await deliver(f, pull);
+    expect([pull.draft, f.github.labelsOf(7503)]).toEqual([false, []]);
+  });
+});

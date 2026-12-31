@@ -1,4 +1,4 @@
-import { chosenMergeMode, repositoryOf } from "../repository/repository.ts";
+import { chosenApprovalMode, repositoryOf } from "../repository/repository.ts";
 import { directorOf } from "../repository/scope.ts";
 import type { GithubVerdict } from "./core/dispatch.ts";
 import {
@@ -40,7 +40,7 @@ export async function askReviewOnce(
 }
 
 async function askOwner(env: Env, d: Deps, target: Target, pull: unknown): Promise<GithubVerdict> {
-  const people = pullPeople(pull, chosenMergeMode(env));
+  const people = pullPeople(pull, chosenApprovalMode(env));
   if (people === null) return OK;
   const { runOwner } = await directorOf(env).issueOwners(target.issue);
   const { row, verdict } = await requestReview(d, target, reviewStep(runOwner, people));

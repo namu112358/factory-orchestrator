@@ -7,6 +7,7 @@ import {
   type AssignStep,
   assignStep,
   type LiveAssignees,
+  overdue,
 } from "./core/assign.ts";
 import type { GithubVerdict } from "./core/dispatch.ts";
 import { assigned } from "./core/pull-people.ts";
@@ -53,10 +54,21 @@ export async function handleAssign(
   );
 }
 
-/** 受け直しの間に別の人が札を付けていれば、古い頼みで上書きしない */
-async function stepFor(env: Env, request: AssignRequest, issue: unknown): Promise<AssignStep> {
-  const { marker, placed } = await directorOf(env).issueOwners(request.issue);
-  const current = marker !== null && loginKey(marker) === loginKey(request.login);
+/**
+ * 受け直しの間に別の人が札を付けていれば、古い頼みで上書きしない。遅れて届き、ほかの人の回がもう動いていれば、その持ち主と
+ * 担当者をずらさないように捨てる（頼んだ人の回なら、途中まで書いた付け替えの続きなので、前の人を外し終える）
+ */
+async function stepFor(
+  env: Env,
+  request: AssignRequest,
+  issue: unknown,
+  now: number,
+): Promise<AssignStep> {
+  const { marker, placed, running, runOwner } = await directorOf(env).issueOwners(request.issue);
+  const asked = (name: string | null) => loginKey(name ?? "") === loginKey(request.login);
+  const othersRun = running && !asked(runOwner);
+  if (othersRun && overdue(request, now)) return { kind: "stale" };
+  const current = asked(marker);
   return current ? assignStep(request, issue, placed) : { kind: "stale" };
 }
 
@@ -69,7 +81,7 @@ async function assign(env: Env, request: AssignRequest, turn: Turn, d: Deps): Pr
     c.request("GET /repos/{owner}/{repo}/issues/{issue_number}", issue),
   );
   if (found.verdict.kind !== "ok") return answered(found.verdict);
-  const step = await stepFor(env, request, found.body);
+  const step = await stepFor(env, request, found.body, d.now());
   if (step.kind !== "go") return settled(step.kind);
   // 付いたと確かめてから外す（担当者にできない人のときに、担当者のいない Issue にしない）
   const stopped = step.add ? await placeAssignee(env, call, issue, request.login) : null;

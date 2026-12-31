@@ -79,10 +79,15 @@ describe("付け替えの書き込みを待つ", () => {
     const written = { ...before, placed: placed("dev-d").concat({ login: "dev-a", at: T0 }) };
     const live = (...assignees: string[]) => ({ assignees, at: T0 });
     const seenAt = T0 - 400;
-    assert.deepEqual(withLive(written, live("dev-a")), { ...written, assignee: "dev-a", seenAt });
+    assert.deepEqual(withLive(written, live("dev-a")), {
+      ...written,
+      assignee: "dev-a",
+      assignees: ["dev-a"],
+      seenAt,
+    });
     assert.equal(withLive(written, live("dev-d", "dev-a")).assignee, "dev-a", "まだ外せていない");
     assert.equal(withLive(written, live("dev-x", "dev-a")).assignee, "dev-x", "人が足した");
-    const newer = { ...written, assignee: "dev-y", seenAt: T0 + 600 };
+    const newer = { ...written, assignee: "dev-y", assignees: ["dev-y"], seenAt: T0 + 600 };
     assert.deepEqual(withLive(newer, live("dev-a")), newer);
   });
 

@@ -34,11 +34,23 @@ const same = (a: string | null, b: string): boolean => a?.toLowerCase() === b.to
  * 見分けられないので触らない。Issue のブランチの PR は、その Issue の台帳が受け持つ
  */
 function attendable(pull: Pull, naming: Naming): boolean {
-  if (!ownPull(pull) || !same(pull.user.login, naming.prAuthor)) return false;
-  const { ref } = pull.head;
   return (
-    pull.base.ref === naming.baseBranch && safeBranch(ref) && matchBranch(ref, naming) === null
+    unboundOwn(pull, naming) && pull.base.ref === naming.baseBranch && safeBranch(pull.head.ref)
   );
+}
+
+const unboundOwn = (pull: Pull, naming: Naming): boolean =>
+  ownPull(pull) &&
+  same(pull.user.login, naming.prAuthor) &&
+  matchBranch(pull.head.ref, naming) === null;
+
+/**
+ * 触るファイルの重なりに数える会話の PR なら、その頭の commit（数えなければ null）。直しを受け持つ条件（attendable）と違い、土台は
+ * 問わない（積んだ PR も、土台に入るときに実装と衝突しうる）
+ */
+export function countedHead(json: unknown, naming: Naming = DEFAULT_NAMING): string | null {
+  const pull = read(pullShape, json);
+  return pull?.state === "open" && unboundOwn(pull, naming) ? pull.head.sha : null;
 }
 
 const names = (list: (string | null)[]): string[] => [...new Set(list.filter(present))];
@@ -120,6 +132,7 @@ export function readyToReview(
     reads.checks,
     naming,
     reads.knownGates,
+    true,
   );
   const green = !queueFailed && [ci, review].every((c) => c.state === "success");
   if (!green || readChangesRequested(reads.reviews, headSha, reads.writers, naming) !== null) {

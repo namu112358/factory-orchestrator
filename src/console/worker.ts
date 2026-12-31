@@ -19,7 +19,8 @@ import { changeLimit, listLimits } from "./limits-api.ts";
 import { changeMergeMode, listMergeModes } from "./merge-mode-api.ts";
 import { changeMode, listModes } from "./modes-api.ts";
 import { changeOwnLimit, listOwnLimits } from "./own-limits-api.ts";
-import { listPolicyProposals } from "./policy-proposals-api.ts";
+import { approvePolicy, revokePolicy } from "./policy-approvals-api.ts";
+import { listPolicies } from "./policy-proposals-api.ts";
 import {
   type ApiAnswer,
   listPorts,
@@ -386,9 +387,12 @@ const RESOURCES: Record<string, Handlers> = {
     methods: ["PUT"],
   },
   policies: {
-    list: (env, at) => listPolicyProposals(env, at.who, at.account),
-    write: () => Promise.resolve({ status: 405, body: { error: "使えないメソッドです" } }),
-    methods: [],
+    list: (env, at, now) => listPolicies(env, at.who, at.account, now),
+    write: (request, env, at, given) => {
+      const change = request.method === "DELETE" ? revokePolicy : approvePolicy;
+      return change(env, at.who, at.account, given);
+    },
+    methods: ["POST", "DELETE"],
   },
   trunk: {
     list: (env, at) => listTrunk(env, at.who, at.account),
