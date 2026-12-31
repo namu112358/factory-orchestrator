@@ -3,7 +3,6 @@
  * 頼むのは thread-review-pick.ts。GitHub には書かない
  */
 import { judgesReviewThreads } from "../repository/repository.ts";
-import { askByRoutine, askRoutines } from "./ask-routine.ts";
 import { askReading } from "./claude-reading.ts";
 import { claudeClient } from "./claude.ts";
 import { readTool } from "./core/ask-reading.ts";
@@ -22,9 +21,9 @@ import {
 import type { Deps } from "./deps.ts";
 import { githubAsk } from "./github-ask.ts";
 import { judgeFailureOf } from "./judge-failure.ts";
-import { accountOf } from "./label-ask.ts";
+import { judgeRoute } from "./judge-route.ts";
 import { riskReader } from "./pull-risk-read.ts";
-import { type ClaudeKey, claudeKeysOf, withClaudeKeys } from "./stored-claude-key.ts";
+import { type ClaudeKey, withClaudeKeys } from "./stored-claude-key.ts";
 import { keepReviews, openForReview, REVIEW_GUIDE, type ReviewRun } from "./thread-review-run.ts";
 import { noteUnreviewed } from "./thread-review-store.ts";
 
@@ -68,23 +67,21 @@ async function reviewByClaude(
 /** 受け直して続けるなら、その秒数を返す */
 async function review(run: ReviewRun, attempts: number): Promise<number | null> {
   const { env, d, batch } = run;
-  const last = attempts >= ISSUE_LABEL_MAX_ATTEMPTS;
-  const shown = await openForReview(run, last);
+  const shown = await openForReview(run, attempts >= ISSUE_LABEL_MAX_ATTEMPTS);
   if (shown.length === 0) return null;
-  const keys = await claudeKeysOf(env, accountOf(env), d.now());
-  const outcome = await askByRoutine(env, d, {
-    // 受け直しを使い切ったら、待つと依頼が捨てられるので頼まない
-    routines: last ? [] : await askRoutines(env),
+  const route = await judgeRoute(env, d, {
     asked: { kind: "thread-review", subject: batch },
     context: { batch },
     attempts,
-    fallback: keys.some(({ unsure }) => !unsure),
+    // 件数は週ごとに決まっているので、外の人の指摘でも、起動の上限を使い切られない
+    mayFire: () => Promise.resolve(true),
   });
-  if (outcome.kind === "wait") return outcome.delaySeconds;
-  if (outcome.kind === "elsewhere") return null;
-  await (keys.length > 0
-    ? reviewByClaude(run, shown, { keys, attempts })
-    : noteUnreviewed(env, { batch, now: d.now() }, "no-key"));
+  if (route.kind === "wait") return route.delaySeconds;
+  if (route.kind === "api") {
+    const { keys } = route;
+    if (keys.length === 0) await noteUnreviewed(env, { batch, now: d.now() }, "no-key");
+    else await reviewByClaude(run, shown, { keys, attempts });
+  }
   return null;
 }
 

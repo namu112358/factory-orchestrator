@@ -3,16 +3,14 @@
  * GitHub に書くのは thread-post.ts
  */
 import { judgesReviewThreads } from "../repository/repository.ts";
-import { askByRoutine, askRoutines } from "./ask-routine.ts";
 import { ISSUE_LABEL_MAX_ATTEMPTS } from "./core/issue-label.ts";
 import type { ReviewThread } from "./core/review-threads.ts";
 import type { ThreadJudgeRequest } from "./core/thread-judge.ts";
 import type { Deps } from "./deps.ts";
 import { githubAsk } from "./github-ask.ts";
 import { judgeFailureOf } from "./judge-failure.ts";
-import { accountOf } from "./label-ask.ts";
+import { judgeRoute } from "./judge-route.ts";
 import { canWrite } from "./review-threads-read.ts";
-import { claudeKeysOf } from "./stored-claude-key.ts";
 import { judgeThreadsByClaude } from "./thread-judge-claude.ts";
 import { type JudgeRun, openBatch } from "./thread-judge-run.ts";
 import { noteUndecided } from "./thread-judge-store.ts";
@@ -33,21 +31,16 @@ async function judge(run: JudgeRun, attempts: number): Promise<number | null> {
   const { env, d, pr, batch } = run;
   const open = await openBatch(run);
   if (open === null) return null;
-  const keys = await claudeKeysOf(env, accountOf(env), d.now());
-  // 受け直しを使い切ったら、待つと依頼が捨てられるので頼まない
-  const ask = attempts < ISSUE_LABEL_MAX_ATTEMPTS && (await mayFire(env, open.threads));
-  const outcome = await askByRoutine(env, d, {
-    routines: ask ? await askRoutines(env) : [],
+  const route = await judgeRoute(env, d, {
     asked: { kind: "thread-judge", subject: `${pr}@${batch}` },
     context: { pr, batch },
     attempts,
-    // 月の上限などで使えそうにないキーは、控えに数えない（起動の 1 回の失敗で、判定が終わってしまう）
-    fallback: keys.some(({ unsure }) => !unsure),
+    mayFire: () => mayFire(env, open.threads),
   });
-  if (outcome.kind === "wait") return outcome.delaySeconds;
-  if (outcome.kind === "elsewhere") return null;
-  await (keys.length > 0
-    ? judgeThreadsByClaude(run, open, { keys, attempts })
+  if (route.kind === "wait") return route.delaySeconds;
+  if (route.kind === "elsewhere") return null;
+  await (route.keys.length > 0
+    ? judgeThreadsByClaude(run, open, { keys: route.keys, attempts })
     : noteUndecided(env, { batch, now: d.now() }, "no-key"));
   return null;
 }
