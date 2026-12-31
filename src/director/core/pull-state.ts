@@ -3,7 +3,7 @@ import type { Check } from "../../github/core/check-state.ts";
 import { gatesMissing, type ObservedPull } from "../../github/core/observe.ts";
 
 /**
- * 衝突を読むのは、チェックが通ったとき・CI のチェックが無いとき・落ちたのが題と本文のチェックだけのとき
+ * 衝突を読むのは、チェックが通ったとき・設定の名前の CI のチェックがそろわないとき・落ちたのが題と本文のチェックだけのとき
  * （github/core/observe.ts の needsConflictRead）
  */
 const sentBack = (pull: ObservedPull): boolean =>
