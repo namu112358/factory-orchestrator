@@ -25,13 +25,13 @@ import { GO, label, poke } from "./support/plan-flow.ts";
 import { clearRecords } from "./support/records.ts";
 
 const STATUS = "/api/accounts/acme/status";
-const SECRET = "Acme/secret";
+const HIDDEN = "Acme/secret";
 
 const clean = async () => {
   await env.DB.exec("DELETE FROM issue_snapshots");
   await env.DB.exec("DELETE FROM plan_shadow");
   await env.DB.exec("DELETE FROM runs");
-  await env.DB.prepare("DELETE FROM repositories WHERE repository = ?").bind(SECRET).run();
+  await env.DB.prepare("DELETE FROM repositories WHERE repository = ?").bind(HIDDEN).run();
 };
 
 describe("控えを置く", () => {
@@ -380,9 +380,9 @@ describe("Issue の状況の API", () => {
     await env.DB.prepare(
       "INSERT INTO repositories (repository, mode, settings, updated_at) VALUES (?, 'live', '{}', 0)",
     )
-      .bind(SECRET)
+      .bind(HIDDEN)
       .run();
-    await put(SECRET, [listed(1, { title: "秘密の題" })]);
+    await put(HIDDEN, [listed(1, { title: "秘密の題" })]);
     expect(JSON.stringify(await read("code-a"))).toContain("秘密の題");
     for (const code of ["code-external", "code-admin-external"]) {
       const text = JSON.stringify(await read(code));
