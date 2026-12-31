@@ -4,6 +4,10 @@ import { type RecordStatement } from "../director/contract.ts";
 import { type People, peopleOf } from "../flow/core/person.ts";
 import { approvalCheckRequestOf } from "../github/core/approval-check.ts";
 import {
+  APPROVAL_RECALL_DELAY_SECONDS,
+  approvalRecallRequestOf,
+} from "../github/core/approval-recall.ts";
+import {
   EVIDENCE_CHECK_DELAY_SECONDS,
   evidenceCheckRequestOf,
 } from "../github/core/evidence-check.ts";
@@ -403,13 +407,14 @@ const threadsRequestOf = ({ env, event, payload }: OpenedEvent) =>
 function followUpsOf(opened: OpenedEvent): MessageSendRequest[] {
   const { event, payload } = opened;
   return [
+    ...delayed(approvalRecallRequestOf(event, payload), APPROVAL_RECALL_DELAY_SECONDS),
     ...delayed(evidenceCheckRequestOf(event, payload), EVIDENCE_CHECK_DELAY_SECONDS),
     ...delayed(pullAssigneeRequestOf(event, payload), PULL_ASSIGNEE_DELAY_SECONDS),
     ...delayed(threadsRequestOf(opened), REVIEW_THREADS_DELAY_SECONDS),
   ];
 }
 
-/** 積めなくても受け口は落とさない（証拠の印は次の push か Ready で、担当者は毎時の突き合わせで、判定の要るスレッドは次の返信か push か検査の終わりで、また積む） */
+/** 積めなくても受け口は落とさない（承認の外し直しは次の push か開き直しで、証拠の印は次の push か Ready で、担当者は毎時の突き合わせで、判定の要るスレッドは次の返信か push か検査の終わりで、また積む） */
 async function askFollowUps(opened: OpenedEvent): Promise<void> {
   const requests = followUpsOf(opened);
   if (requests.length === 0) return;
@@ -417,7 +422,7 @@ async function askFollowUps(opened: OpenedEvent): Promise<void> {
     await opened.env.GITHUB_SYNC_QUEUE.sendBatch(requests);
   } catch (error) {
     console.error(
-      "証拠の印・担当者・判定の要るスレッドの確かめを積めませんでした",
+      "承認の外し直し・証拠の印・担当者・判定の要るスレッドの確かめを積めませんでした",
       opened.delivery,
       requests,
       error,
