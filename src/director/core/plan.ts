@@ -737,7 +737,7 @@ export function plan(ledger: Ledger, obs: Observed, now: number, options: PlanOp
   const derived = derive(ledger, seen, now, autoPick(options, obs));
   const all = requeued(attendedStep(derived, seen, ledger, now), ledger, obs, now);
   // 止めた待ちは job を持たないので、起動せず、関門の枠も取らない。前提が閉じても、この Issue の出来事は届かないので、
-  // 毎時の突き合わせが合図のラベルを見て見直しに積む
+  // 毎時の突き合わせが合図のラベルを見て見直しに積む（前提を外したときは、その出来事で見直す。src/github/core/dependencies-event.ts）
   const blockedBy = blockedStart(all.job, obs.blockedBy);
   // 実装しない種類も同じく job を持たせない。ラベルは書き換えず、人が種類か合図を外すまで止めておく
   const excluded = excludedStart(all.job, seen.labels);
