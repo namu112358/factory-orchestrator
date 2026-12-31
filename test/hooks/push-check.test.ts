@@ -262,10 +262,10 @@ describe("検査が終わらなかったとき", () => {
     assert.equal(alive(Number(readFileSync(join(dir, "pid"), "utf8"))), false);
   });
 
-  it("時間は検査の全部で数え、打ち切られて 0 で終わった検査も、通ったことにしない", async () => {
+  it("時間は検査の全部で数え、合図を無視する検査でも、検査ごとの秒数を出して断る", async () => {
     const dir = fakeProject({
       typecheck: "sleep 1",
-      "format:check": "trap 'exit 0' TERM; while :; do sleep 0.05; done",
+      "format:check": "trap '' TERM; while :; do sleep 0.05; done",
     });
     const r = await runHook(bash("git push"), dir, { env: { PUSH_CHECK_LIMIT_MS: "2000" } });
     assert.equal(r.code, 2);

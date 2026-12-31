@@ -42,7 +42,7 @@ export function runScript(script, root, ms = LIMIT_MS) {
     encoding: "utf8",
     // 0 は「待ち続ける」になる
     timeout: Math.max(1, Math.round(ms)),
-    // SIGTERM だと、子が無視したときに spawnSync が戻らず、フックごと打ち切られて push が通る
+    // spawnSync は、直に起こした子が終わるまで戻らない。node --run が合図を無視しても戻るようにする
     killSignal: "SIGKILL",
     // 時間切れで、node --run が起こした子（tsc など）も一緒に止めるために、別のプロセスグループにする
     detached: true,
@@ -51,7 +51,8 @@ export function runScript(script, root, ms = LIMIT_MS) {
     env: { ...process.env, WRANGLER_SEND_METRICS: "false" },
   });
   const timedOut = result.error?.code === "ETIMEDOUT";
-  if (timedOut) killGroup(result.pid);
+  // 出力が多すぎて止めたときも、子が残る
+  if (result.error && result.pid > 0) killGroup(result.pid);
   const error = result.error ? `\n${result.error.message}` : "";
   const output = `${result.stdout ?? ""}${result.stderr ?? ""}${error}`;
   // 打ち切るのと同時に、自分で 0 で終わることがある
