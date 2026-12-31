@@ -27,6 +27,7 @@ const CHANGES: Change[] = [
   { path: "/api/accounts/acme/limits", body: { kind: "implement", limit: 2, shown: null } },
   { path: "/api/accounts/acme/port-order", body: { order: "rotate", shown: null } },
   { path: "/api/accounts/acme/merge", body: { target: "all", shown: null, limits_checked: false } },
+  { path: "/api/accounts/acme/local-ci", body: { mode: "observe", shown: "off" } },
   { path: "/api/accounts/acme/trunk", body: { feature: "merge-protection", on: true } },
   { path: "/api/accounts/acme/labels", body: { write: true } },
   {
@@ -40,6 +41,7 @@ const change = async (who: Call, { path, body }: Change, repository: string): Pr
 const TABLES = [
   "limit_changes",
   "review_target_changes",
+  "local_ci_mode_changes",
   "trunk_feature_changes",
   "label_write_changes",
   "label_instructions",
