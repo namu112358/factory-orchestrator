@@ -77,7 +77,7 @@
      git merge --no-edit "origin/<base>"   # 衝突したら上の「土台との衝突」と同じに解く
      ```
 
-     取り込んだ後に、下の 4 で `AGENTS.md` の「コマンド」の 4 つを流し、落ちたものを直します。手元では落ちない（列の失敗が一時的だった・土台がその後で直った）ときも、土台を取り込んだコミットは送ります（頭の commit が変わり、CI がもう一度動いて、また列に入る）。PR がもう土台の最新を含んでいて、取り込むものが無い（`Already up to date`）のに手元で 4 つが通るときは、送るものがありません。空のコミットは送らず、列の失敗を手元で出せなかったことを Issue にコメントしてから `blocked` で終えます（同じ頭の commit には、オーケストレーターは直しを頼み直さない）。列のチェックが無い・題がほかのもの（待っているだけ・人が外したなど）なら、このための直しは要りません。
+     取り込んだ後に、下の 4 で `AGENTS.md` の「コマンド」の 4 つを流し、落ちたものを直します。手元では落ちない（列の失敗が一時的だった・土台がその後で直った）ときも、土台を取り込んだコミットは送ります（頭の commit が変わり、CI がもう一度動いて、また列に入る）。PR がもう土台の最新を含んでいて、取り込むものが無い（`Already up to date`）のに手元で 4 つが通るときは、送るものがありません。空のコミットは送らず、列の失敗を手元で出せなかったことを Issue にコメントしてから `blocked` で終えます（人が答えるまで、オーケストレーターは同じ頭の commit に直しを頼み直さない）。列のチェックが無い・題がほかのもの（待っているだけ・人が外したなど）なら、このための直しは要りません。
 
    - 頭のコミットのチェック: `gh api "repos/{owner}/{repo}/commits/<sha>/check-runs?per_page=100&page=1"`（100 件あれば、`page` を 1 つずつ上げて、100 件より少ないページまで読む）。同じ App の同じ名前が何度も流れていたら、いちばん新しく始まったものだけを見ます。`conclusion` が `failure`・`timed_out` のものと、Codacy の `action_required`（指摘があるときの返し方）が、落ちた検査です。CI（`tools.ci` のどれか）が落ちたときは、手元で `AGENTS.md` の「コマンド」の 4 つ（`pnpm run typecheck`・`pnpm test`・`pnpm run format:check`・`pnpm run lint`）を流して、同じ失敗を出します。PR の題の形も、手元で確かめます（`PR_TITLE="$(gh api "repos/{owner}/{repo}/pulls/<number>" --jq .title)" node --experimental-strip-types scripts/check-pr-title.ts`）。
    - 設定に無いチェック: **draft の PR では、`tools.ci` に無いチェックの失敗も直します**（どの App のものでも。1 つでも落ちていると Ready になりません）。GitHub Actions のジョブなら、実行のログ（`gh api "repos/{owner}/{repo}/actions/jobs/<チェックの id>/logs"`）から理由を読み、手元で同じ失敗を出して直します。ほかの App のものは、次の項のとおりにします。Ready の PR では、頼まれた理由でないので、直しません（CI・次の項の App のチェック・レビューだけを直す）。
