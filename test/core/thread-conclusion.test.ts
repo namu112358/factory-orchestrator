@@ -30,6 +30,8 @@ describe("後の変更", () => {
     assert.equal(more.state, "more");
     assert.equal(more.commits.length, CHANGES_PAGE - 1);
     assert.equal(more.commits[0]?.sha, "0");
+    const undated = { sha: "a", commit: { message: "題", committer: null } };
+    assert.equal(changesOf([undated]).commits[0]?.at, null);
     for (const body of [null, { message: "x" }, [{ sha: "a" }]])
       assert.deepEqual(changesOf(body), { state: "unreadable", commits: [] });
   });
@@ -41,7 +43,7 @@ describe("後の変更", () => {
     ];
     for (const path of ["a.ts", "b.ts"])
       assert.equal(patchIn({ files }, path), "renamed: a.ts → b.ts\n+b");
-    assert.match(patchIn({ files }, "c.png") ?? "", /差分は返らなかった/u);
+    assert.match(patchIn({ files }, "c.png") ?? "", /^modified: c\.png\n（差分は返らなかった/u);
     assert.equal(patchIn({ files }, "d.ts"), null);
     const many = Array.from({ length: 300 }, (_, i) => ({ filename: `${i}`, status: "added" }));
     assert.match(patchIn({ files: many }, "d.ts") ?? "", /一部しか読めていない/u);
@@ -95,6 +97,7 @@ describe("閉じた後のスレッド", () => {
     const found = judgeShown({ ...judge, reason: null }, closing, { resolved: true, comments });
     assert.equal(found.reason, comments[2]?.body);
     assert.equal(judgeShown({ ...judge, reason: null }, closing, now(true)).reason, null);
+    assert.equal(judgeShown({ ...judge, reason: null }, closing, null).reason, null, "消えている");
   });
 });
 
