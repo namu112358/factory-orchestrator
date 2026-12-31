@@ -25,9 +25,14 @@ const LOWER = REPOSITORY.toLowerCase();
 
 const clean = () =>
   env.DB.batch([
-    ...["pr_revisions", "local_checks", "local_findings", "github_events"].map((table) =>
-      env.DB.prepare(`DELETE FROM ${table}`),
-    ),
+    ...[
+      "pr_revisions",
+      "local_checks",
+      "local_findings",
+      "github_events",
+      "pull_facts",
+      "session_pulls",
+    ].map((table) => env.DB.prepare(`DELETE FROM ${table}`)),
     env.DB.prepare("DELETE FROM repositories WHERE repository = ?").bind(HIDDEN),
   ]);
 
@@ -76,7 +81,13 @@ type Span = {
   end: number | null;
   result: string | null;
 };
-type Body = { repository: string; pr: number; cost_usd: number | null; spans: Span[] };
+type Body = {
+  repository: string;
+  pr: number;
+  title: string | null;
+  cost_usd: number | null;
+  spans: Span[];
+};
 
 const ask = async (code: string, query: Record<string, string>) =>
   call([TRACE, new URLSearchParams(query).toString()].join("?"), await signIn(code));
@@ -95,6 +106,7 @@ it("費用の記録が無い PR でも、push とチェックを返し、費用�
   expect(await read()).toEqual({
     repository: REPOSITORY,
     pr: PR,
+    title: null,
     cost_usd: null,
     dropped_spans: 0,
     spans: [
@@ -118,6 +130,31 @@ it("費用の記録が無い PR でも、push とチェックを返し、費用�
       },
     ],
   });
+});
+
+const factTitle = (title: string | null) =>
+  env.DB.prepare(
+    `INSERT INTO pull_facts (repository, pr, merged_at, by_person, review_failed, sonar_failed, returned, title)
+     VALUES (?, ?, ?, 0, 0, 0, 0, ?)`,
+  ).bind(UPPER, PR, NOW, title);
+
+const created = (title: string, at: number, session = "session-1", pr = PR) =>
+  env.DB.prepare(
+    "INSERT INTO session_pulls (repository, session_id, pr, title, at) VALUES (?, ?, ?, ?, ?)",
+  ).bind(LOWER, session, pr, title, at);
+
+it("題は、マージした PR の記録を先に、無ければ作ったときの新しい題を返す", async () => {
+  await env.DB.batch([
+    pull(null),
+    created("前の題", OPENED),
+    created("作った題", OPENED + MINUTE, "session-2"),
+    created("ほかの PR の題", OPENED + 2 * MINUTE, "session-3", PR + 1),
+  ]);
+  expect((await read()).title).toBe("作った題");
+  await factTitle(null).run();
+  expect((await read()).title).toBe("作った題");
+  await env.DB.prepare("UPDATE pull_facts SET title = 'マージした題'").run();
+  expect((await read()).title).toBe("マージした題");
 });
 
 it("手元の検査の突き返しと、チェックの失敗を、結果で見分け、検査の出力は返さない", async () => {
