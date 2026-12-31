@@ -787,7 +787,7 @@ describe("待ちの列と枠（Issue #193）", () => {
 
   it("文面の先頭に、作業中・人ごとの枠・待ち（最長の時間）の行が出る", () => {
     const q = queueStats(states, owners, { perOwner: 3, total: 10 });
-    const d = digest([], [], [], q);
+    const d = digest([], [], [], { queue: q });
     const lines = digestText(d, new Map(), REPO, T).split("\n");
     assert.equal(
       lines[0],
@@ -802,13 +802,15 @@ describe("待ちの列と枠（Issue #193）", () => {
     assert.equal(longestWait(busy, T), null);
     const idle = queueStats([], owners, { perOwner: 3, total: null });
     assert.equal(queueLine(idle, T), null);
-    const d = digest(entries, metas, [], idle);
+    const d = digest(entries, metas, [], { queue: idle });
     assert.equal(digestText(d, new Map(), REPO, T).split("\n")[0], "人の番の Issue（1 件）");
   });
 
   it("人の番・Approve 待ちの前に、待ちの列の行と空の行を置く", () => {
     const q = queueStats(states, owners, { perOwner: 3, total: null });
-    const lines = digestText(digest(entries, metas, [], q), new Map(), REPO, T).split("\n");
+    const lines = digestText(digest(entries, metas, [], { queue: q }), new Map(), REPO, T).split(
+      "\n",
+    );
     assert.ok(lines[0].startsWith("作業中 3 本"));
     assert.equal(lines[1], "");
     assert.equal(lines[2], "人の番の Issue（1 件）");
@@ -818,22 +820,27 @@ describe("待ちの列と枠（Issue #193）", () => {
     const waitingOnly = queueStats(states.slice(6), owners, { perOwner: 3, total: null });
     const workingOnly = queueStats(states.slice(0, 3), owners, { perOwner: 3, total: null });
     const idle = queueStats([], owners, { perOwner: 3, total: null });
-    assert.equal(digestWanted(digest([], metas, [], waitingOnly)), true);
-    assert.equal(digestWanted(digest([], metas, [], workingOnly)), false);
-    assert.equal(digestWanted(digest([], metas, [], idle)), false);
+    assert.equal(digestWanted(digest([], metas, [], { queue: waitingOnly })), true);
+    assert.equal(digestWanted(digest([], metas, [], { queue: workingOnly })), false);
+    assert.equal(digestWanted(digest([], metas, [], { queue: idle })), false);
     assert.equal(digestWanted(digest([], metas)), false);
-    assert.equal(digestWanted(digest(entries, metas, [], idle)), true);
+    assert.equal(digestWanted(digest(entries, metas, [], { queue: idle })), true);
   });
 
   it("待ちの列だけのまとめも、キューの中身の形として受ける。形の合わない数字は受けない", () => {
     const waitingOnly = queueStats(states.slice(6), owners, { perOwner: 3, total: null });
-    const d = digest([], metas, [], waitingOnly);
+    const d = digest([], metas, [], { queue: waitingOnly });
     assert.ok(isSlackNotice({ kind: "digest", id: digestId(T), at: T, ...d }));
     const bad: QueueStats = { ...waitingOnly, waiting: -1 };
     assert.ok(!isSlackNotice({ kind: "digest", id: digestId(T), at: T, ...d, queue: bad }));
     const idle = queueStats([], owners, { perOwner: 3, total: null });
     assert.ok(
-      !isSlackNotice({ kind: "digest", id: digestId(T), at: T, ...digest([], metas, [], idle) }),
+      !isSlackNotice({
+        kind: "digest",
+        id: digestId(T),
+        at: T,
+        ...digest([], metas, [], { queue: idle }),
+      }),
     );
   });
 });

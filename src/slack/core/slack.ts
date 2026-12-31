@@ -468,15 +468,14 @@ function byPeople<E extends Entry, T extends Entry>(
   };
 }
 
-type DigestExtra = Pick<Digest, "sqlUsage" | "blocked">;
+type DigestExtra = Pick<Digest, "queue" | "sqlUsage" | "blocked">;
 
 /** 開いている一覧に無い Issue（閉じた・読めなかった）は入れない。担当者が何人もいれば、それぞれの人に入れる。 */
 export function digest(
   entries: readonly HumanEntry[],
   metas: readonly IssueMeta[],
   approvals: readonly ApprovalEntry[] = [],
-  queue?: QueueStats,
-  { sqlUsage, blocked }: DigestExtra = {},
+  { queue, sqlUsage, blocked }: DigestExtra = {},
 ): Digest {
   const title = (meta: IssueMeta) => meta.title.slice(0, MAX_TITLE + 1);
   const human = byPeople(entries, metas, (e, meta) => ({ ...e, title: title(meta) }));

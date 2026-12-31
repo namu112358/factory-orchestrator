@@ -576,13 +576,11 @@ export async function runDigest(
   director: DigestDirector = directorOf(env),
 ): Promise<DigestRun> {
   if (open === null) return { status: "no-github", count: 0 };
-  const made = digest(
-    await director.humanEntries(),
-    open.metas,
-    await director.approvalEntries(),
-    await director.queueStats(),
-    { sqlUsage: await sqlUsageOf(director), blocked: open.blocked },
-  );
+  const made = digest(await director.humanEntries(), open.metas, await director.approvalEntries(), {
+    queue: await director.queueStats(),
+    sqlUsage: await sqlUsageOf(director),
+    blocked: open.blocked,
+  });
   if (!digestWanted(made)) return { status: "empty", count: 0 };
   const notice: DigestNotice = {
     kind: "digest",

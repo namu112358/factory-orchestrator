@@ -9,7 +9,7 @@ const T = Date.UTC(2031, 0, 6, 9, 0);
 const REPO = "test-owner/test-repo";
 const pull = { pr: 7, title: "<直す>", people: ["Alice", "bob"], createdAt: T - 5 * HOUR };
 const withBlocked = (blocked: { items: (typeof pull)[]; unread: number }) =>
-  digest([], [], [], undefined, { blocked });
+  digest([], [], [], { blocked });
 const textOf = (blocked: { items: (typeof pull)[]; unread: number }) =>
   digestText(withBlocked(blocked), new Map([["alice", "U0AAAAAAA"]]), REPO, T).split("\n");
 
