@@ -58,37 +58,46 @@ describe("判定し直す出来事", () => {
   const BOT = { prAuthor: "my-factory[bot]", appId: "12" };
   const HEAD = "a1".repeat(20);
   const shaOf = (event: string, payload: object) => changedChecksSha(event, payload, BOT);
-  const ofRun = (action: string, conclusion: string | null, name = "scan", slug = "extra") =>
-    shaOf("check_run", { action, check_run: { ...run(name, conclusion, slug), head_sha: HEAD } });
-  const ofSuite = (action: string, slug: string) =>
+  type RunEvent = { action: string; conclusion?: string; name?: string; slug?: string };
+  const ofRun = ({ action, conclusion, name = "scan", slug = "extra" }: RunEvent) => {
+    const check_run = { ...run(name, conclusion ?? null, slug), head_sha: HEAD };
+    return shaOf("check_run", { action, check_run });
+  };
+  const ofSuite = ({ action, slug }: { action: string; slug: string }) =>
     shaOf("check_suite", { action, check_suite: { head_sha: HEAD, app: { slug } } });
-  const ofStatus = (state: string, login: string, context = "qlty check") =>
-    shaOf("status", { sha: HEAD, state, context, sender: { login } });
+  const ofStatus = (status: { state: string; login: string; context?: string }) => {
+    const { state, login, context = "qlty check" } = status;
+    return shaOf("status", { sha: HEAD, state, context, sender: { login } });
+  };
 
   it("チェックは、始まりと、通らなかった終わりだけを見る", () => {
-    assert.equal(ofRun("created", null), HEAD);
-    assert.equal(ofRun("created", "success"), HEAD);
+    assert.equal(ofRun({ action: "created" }), HEAD);
+    assert.equal(ofRun({ action: "created", conclusion: "success" }), HEAD);
     for (const failed of ["failure", "timed_out", "cancelled", "action_required"])
-      assert.equal(ofRun("completed", failed), HEAD, failed);
+      assert.equal(ofRun({ action: "completed", conclusion: failed }), HEAD, failed);
     for (const passed of ["success", "neutral", "skipped"])
-      assert.equal(ofRun("completed", passed), null, passed);
-    assert.equal(ofRun("rerequested", null), null);
+      assert.equal(ofRun({ action: "completed", conclusion: passed }), null, passed);
+    assert.equal(ofRun({ action: "rerequested" }), null);
     assert.equal(shaOf("check_run", { action: "created" }), null);
   });
 
   it("組は、終わりだけを見る", () => {
-    assert.equal(ofSuite("completed", "github-actions"), HEAD);
-    assert.equal(ofSuite("requested", "github-actions"), null);
+    assert.equal(ofSuite({ action: "completed", slug: "github-actions" }), HEAD);
+    assert.equal(ofSuite({ action: "requested", slug: "github-actions" }), null);
   });
 
   it("自分と Mergify のチェックと組では、判定し直さない。同じ App のほかのチェックでは、し直す", () => {
     for (const name of ["checks-passed", "merge-approval", "Trunk Merge Protection"])
       for (const action of ["created", "completed"])
-        assert.equal(ofRun(action, "failure", name, "my-factory"), null, `${name} ${action}`);
-    assert.equal(ofRun("created", null, "Mergify Merge Queue", "mergify"), null);
-    assert.equal(ofSuite("completed", "my-factory"), null);
-    assert.equal(ofSuite("completed", "mergify"), null);
-    assert.equal(ofRun("created", null, "scan", "my-factory"), HEAD);
+        assert.equal(
+          ofRun({ action, conclusion: "failure", name, slug: "my-factory" }),
+          null,
+          `${name} ${action}`,
+        );
+    assert.equal(ofRun({ action: "created", name: "Mergify Merge Queue", slug: "mergify" }), null);
+    assert.equal(ofSuite({ action: "completed", slug: "my-factory" }), null);
+    assert.equal(ofSuite({ action: "completed", slug: "mergify" }), null);
+    assert.equal(ofRun({ action: "created", slug: "my-factory" }), HEAD);
   });
 
   it("PR の作者が bot でない設定でも、App の ID で自分のチェックと組を見分ける", () => {
@@ -108,9 +117,12 @@ describe("判定し直す出来事", () => {
 
   it("commit status は、流れている途中も見る。数えないものは見ない", () => {
     for (const state of ["pending", "success", "failure", "error"])
-      assert.equal(ofStatus(state, "someone"), HEAD, state);
-    assert.equal(ofStatus("success", "mergify[bot]"), null);
-    assert.equal(ofStatus("failure", "someone", "Trunk Merge Protection"), null);
+      assert.equal(ofStatus({ state, login: "someone" }), HEAD, state);
+    assert.equal(ofStatus({ state: "success", login: "mergify[bot]" }), null);
+    assert.equal(
+      ofStatus({ state: "failure", login: "someone", context: "Trunk Merge Protection" }),
+      null,
+    );
   });
 
   it("PR は、頭の commit が替わりうる出来事だけを見る", () => {

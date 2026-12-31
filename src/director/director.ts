@@ -305,13 +305,10 @@ export class Director extends DurableObject<Env> {
    */
   async receive(delivery: Delivery): Promise<ReceiveResult> {
     await this.scope.refresh(this.now());
-    const now = this.now();
-    const result = this.ctx.storage.transactionSync((): ReceiveResult => {
+    return this.written((now) => {
       this.planner.wakeIfRaised(now);
       return this.receiveSync(delivery, now);
     });
-    await this.afterWrite(now);
-    return result;
   }
 
   /** receive のトランザクションの中身 */
