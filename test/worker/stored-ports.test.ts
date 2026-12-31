@@ -290,6 +290,7 @@ describe("管理画面に渡す公開鍵と様子を D1 に置く", () => {
       default_ports: false,
       env_ports: true,
       limits: { WIP_LIMIT_PER_OWNER: "5" },
+      fire_port_order: "first",
       tools: { REVIEW_CHECK: "none" },
       url: env.WORKER_PUBLIC_URL,
     });
