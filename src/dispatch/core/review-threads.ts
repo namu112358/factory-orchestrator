@@ -12,6 +12,9 @@ import { present, rows, text } from "../../github/core/schema.ts";
 const THREADS = 50;
 const COMMENTS = 100;
 
+const COMMENT_FIELDS =
+  "fullDatabaseId createdAt lastEditedAt url body author { type: __typename login }";
+
 export const REVIEW_THREADS_QUERY = `query($owner: String!, $name: String!, $number: Int!, $after: String) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
@@ -23,7 +26,7 @@ export const REVIEW_THREADS_QUERY = `query($owner: String!, $name: String!, $num
           id isResolved isOutdated path line diffSide
           comments(first: ${COMMENTS}) {
             pageInfo { hasNextPage }
-            nodes { fullDatabaseId createdAt lastEditedAt url body author { type: __typename login } }
+            nodes { ${COMMENT_FIELDS} }
           }
         }
       }
@@ -86,6 +89,24 @@ const answerShape = record({
         }),
       }),
     }),
+  }),
+});
+
+/** 1 つのスレッドの、初めのコメントから（控えに残さなかった文を読み直すとき） */
+export const THREAD_COMMENTS_QUERY = `query($id: ID!) {
+  node(id: $id) {
+    ... on PullRequestReviewThread { comments(first: ${COMMENTS}) { nodes { ${COMMENT_FIELDS} } } }
+  }
+}`;
+
+const goneShape = record({
+  errors: v.pipe(v.array(record({ type: v.literal("NOT_FOUND") })), v.minLength(1)),
+});
+
+const commentsAnswerShape = record({
+  errors: v.optional(v.undefined()),
+  data: record({
+    node: v.nullable(record({ comments: record({ nodes: v.array(commentShape) }) })),
   }),
 });
 
@@ -158,6 +179,14 @@ const commentOf = (c: v.InferOutput<typeof commentShape>): ThreadComment => ({
   url: c.url,
   body: c.body,
 });
+
+/** スレッドのコメント。スレッドが消えていれば gone、誤りの付いた答えは null */
+export function threadCommentsOf(answer: unknown): ThreadComment[] | "gone" | null {
+  if (v.is(goneShape, answer)) return "gone";
+  const parsed = v.safeParse(commentsAnswerShape, answer);
+  if (!parsed.success) return null;
+  return parsed.output.data.node?.comments.nodes.map(commentOf) ?? "gone";
+}
 
 /** 差分の左側（消した行）への指摘の line は、変える前のファイルの行なので、頭の commit の行としては使えない */
 const headLineOf = ({ line, diffSide }: v.InferOutput<typeof threadShape>): number | null =>
