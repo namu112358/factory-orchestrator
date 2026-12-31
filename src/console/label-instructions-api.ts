@@ -3,7 +3,8 @@ import {
   MAX_INSTRUCTIONS,
   parseInstructionsChange,
 } from "./core/label-instructions.ts";
-import { readManaged, whenManaged } from "./managers.ts";
+import { readManaged } from "./managed-list.ts";
+import { whenManaged } from "./managers.ts";
 import { type ApiAnswer, type PortsEnv, refuse } from "./ports-api.ts";
 import type { Session } from "./session.ts";
 import { whenReady } from "./settings-store.ts";
