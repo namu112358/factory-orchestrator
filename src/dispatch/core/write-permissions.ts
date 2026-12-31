@@ -6,6 +6,7 @@
  * pull: 列に入れるコメントを書く・レビューを頼む。ready のトークンを作れないときに、Ready にするのにも使う
  * branch: PR のブランチに土台を取り込む（update-branch）。ブランチに commit が増えるので、Contents の書き込みも頼む
  * evidence: PR の Artifacts の証拠に印を書く。頭と土台を比べる（compare）ので、Contents を読む
+ * approval-recall: Approve の後に中身が変わった PR の承認を外し、レビューを頼み直す。中身を比べる（compare・木）ので、Contents を読む
  * session: 止まった会話の印を外す。非公開のリポジトリでは、PR を読めないと、Issue の timeline に PR からの参照が出ないおそれがある
  * assignee: PR に担当者を入れる。push した人（activity）と、閉じる Issue の担当者を読む
  * approval: 承認の要否のチェックを書く（個人のトークンでは書けないので、倒れずに受け直す）。区分（PR の本文と書き換えの履歴）と、commit を含む PR、方針の範囲を見るための親の Issue を読む
@@ -20,6 +21,7 @@ export const WRITE_PERMISSIONS = {
   pull: { pull_requests: "write" },
   assignee: { pull_requests: "write", contents: "read", issues: "read" },
   evidence: { pull_requests: "write", contents: "read" },
+  "approval-recall": { pull_requests: "write", contents: "read" },
   approval: { checks: "write", contents: "read", issues: "read", pull_requests: "read" },
   branch: { contents: "write", pull_requests: "write" },
   "thread-close": { contents: "write", pull_requests: "write" },

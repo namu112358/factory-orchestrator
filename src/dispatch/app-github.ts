@@ -1,5 +1,5 @@
 /**
- * App の名前で書く受け手（approval-check.ts・merge-protections.ts・trunk-enqueue.ts）が、GitHub に聞く口
+ * App の名前で書く受け手（approval-check.ts・approval-recall.ts・merge-protections.ts・trunk-enqueue.ts）が、GitHub に聞く口
  */
 import { NotFound, type Read } from "../github/pull-verdict.ts";
 import { UnmadeWriteToken } from "../github/read-token.ts";
@@ -52,7 +52,7 @@ export function failureOf(error: unknown): GithubVerdict {
   return error instanceof UnmadeWriteToken && error.refused ? { kind: "fatal" } : RETRY;
 }
 
-/** チェックを書く仕事を 1 つ流し、伝言を片付ける。上限と 5xx は遅らせて受け直し、ほかの失敗はあきらめる。what はログに出す仕事の名前 */
+/** App の名前で書く仕事を 1 つ流し、伝言を片付ける。上限と 5xx は遅らせて受け直し、ほかの失敗はあきらめる。what はログに出す仕事の名前 */
 export async function settleWork(
   message: Message<unknown>,
   what: string,
@@ -62,7 +62,7 @@ export async function settleWork(
   try {
     await work();
   } catch (error) {
-    console.error("チェックを書く仕事を終えられませんでした", what, message.body, error);
+    console.error("App の名前で書く仕事を終えられませんでした", what, message.body, error);
     verdict = failureOf(error);
   }
   const result = writeResult(verdict, "written", message.attempts);
@@ -70,6 +70,7 @@ export async function settleWork(
     message.retry({ delaySeconds: verdict.delaySeconds });
     return;
   }
-  if (result === "gave-up") console.error("チェックを書く仕事をあきらめました", what, message.body);
+  if (result === "gave-up")
+    console.error("App の名前で書く仕事をあきらめました", what, message.body);
   message.ack();
 }
