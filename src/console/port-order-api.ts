@@ -5,7 +5,8 @@ import {
   type PortOrderChange,
   portOrderOf,
 } from "./core/port-order.ts";
-import { readManaged, whenManaged } from "./managers.ts";
+import { readManaged } from "./managed-list.ts";
+import { whenManaged } from "./managers.ts";
 import { type ApiAnswer, type PortsEnv, refuse } from "./ports-api.ts";
 import type { Session } from "./session.ts";
 import { MALFORMED, rowNamed, settingRowsOf, whenReady, writeSetting } from "./settings-store.ts";
