@@ -370,6 +370,31 @@ describe("toTurnEvent（GitHub の出来事 → 番の出来事）", () => {
   });
 });
 
+describe("toTurnEvent（Issue の本文の変更。Issue #2217）", () => {
+  it("Issue の本文を直した → touch。題だけの変更と、見立ての付いていない Issue は読まない", () => {
+    const edited = (changes: unknown, labels: string[]) =>
+      toTurnEvent("issues", { ...issuePayload("edited", undefined, labels), changes }, T);
+    const body = { body: { from: BODY } };
+    for (const labels of [["next:implement"], ["state:needs-help"], ["type:feat", "risk:minor"]]) {
+      assert.deepEqual(edited(body, labels), { issue: 7, event: { type: "touch", at: T } });
+    }
+    // 前の本文が空だった Issue に、本文を書いた
+    for (const before of [{}, { from: null }]) {
+      const event = edited({ body: before }, ["next:implement"]);
+      assert.deepEqual(event, { issue: 7, event: { type: "touch", at: T } });
+    }
+    assert.equal(edited({ title: { from: BODY } }, ["next:implement"]), null);
+    assert.equal(edited(undefined, ["next:implement"]), null);
+    assert.equal(edited(body, []), null);
+    assert.equal(edited(body, ["type:feat"]), null);
+  });
+
+  it("見立ての付いていない Issue でも、ラベルを外したときは touch のまま", () => {
+    const event = toTurnEvent("issues", issuePayload("unlabeled", "type:feat", []), T);
+    assert.deepEqual(event, { issue: 7, event: { type: "touch", at: T } });
+  });
+});
+
 describe("toTurnEvent（ラベルが重なった Issue の出来事）", () => {
   it("next:refine・人の番のラベル・着手の合図が重なったときの、判定の順", () => {
     const cases: [string, string | undefined, string[], unknown][] = [
