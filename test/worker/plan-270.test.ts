@@ -16,8 +16,9 @@ import {
 import { BASE_MOVED_DELAY_MS } from "../../src/director/plan.ts";
 import { PULLFROG_APP_SLUG, PULLFROG_CHECK_NAME } from "../../src/flow/core/rules.ts";
 import { MERGIFY } from "../../src/repository/core/merge-queue.ts";
-import { Factory, pullRequest } from "./support/factory.ts";
+import { Factory } from "./support/factory.ts";
 import { FAKE_REPOSITORY } from "./support/fake-github.ts";
+import { pullRequest } from "./support/inputs.ts";
 import {
   approvable,
   fires,

@@ -290,7 +290,9 @@ export type FirePortOrder = keyof typeof FIRE_PORT_ORDERS;
 
 const DEFAULT_FIRE_PORT_ORDER: FirePortOrder = "first";
 
-const firePortOrder = v.picklist(Object.keys(FIRE_PORT_ORDERS) as FirePortOrder[]);
+export const FIRE_PORT_ORDER_NAMES = Object.keys(FIRE_PORT_ORDERS) as FirePortOrder[];
+
+const firePortOrder = v.picklist(FIRE_PORT_ORDER_NAMES);
 
 /** 知らない値は既定にし、problems に理由を残す */
 export function parseFirePortOrder(raw: string | undefined): {

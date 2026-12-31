@@ -151,8 +151,8 @@ async function talk(f: Factory, pr: number, over: Partial<FakePull> = {}): Promi
 }
 
 /** 見積もりのある Issue に、実装の合図を付ける */
-async function wants(f: Factory, issue: number, path = "src/a.ts"): Promise<void> {
-  f.github.bodies.set(issue, estimate(path));
+async function wants(f: Factory, issue: number, ...paths: string[]): Promise<void> {
+  f.github.bodies.set(issue, estimate(...(paths.length > 0 ? paths : ["src/a.ts"])));
   await label(f, issue, GO);
   await f.settle();
 }
@@ -311,5 +311,60 @@ describe("会話の PR を数える上限と、会話の側の動き", () => {
     expect(fires(f, 7212)).toHaveLength(1);
     await wants(f, 9743);
     expect(await heldBy(f, 9743), "直しの行ができても、重ねて数えない").toEqual([7212]);
+  });
+});
+
+const DOC = "docs/design/director.md";
+const changed = (...paths: string[]) => paths.map((filename) => ({ filename, status: "modified" }));
+
+describe("設計の文書だけの重なりでは、実装の着手を待たせない", () => {
+  it("相手の PR が開いていても、相手の実装の回が動いていても起動する", async () => {
+    const f = await Factory.create("live");
+    f.extraVars = { WIP_LIMIT_PER_OWNER: "3" };
+    f.github.bodies.set(9751, estimate(DOC, "src/a.ts"));
+    await implemented(f, 9751);
+    await wants(f, 9752, DOC, "src/b.ts");
+    expect(fires(f, 9752), "9751 の PR が開いている").toHaveLength(1);
+    await wants(f, 9753, DOC, "src/c.ts");
+    expect(fires(f, 9753), "9752 の実装の回も動いている").toHaveLength(1);
+    expect([await heldBy(f, 9752), await heldBy(f, 9753)]).toEqual([null, null]);
+  });
+
+  it("ほかのファイルも重なれば待ち、overlapWith には軽くない重なりの相手だけが出る。軽い重なりだけが残ったら起動する", async () => {
+    const f = await Factory.create("live");
+    f.extraVars = { WIP_LIMIT_PER_OWNER: "4" };
+    f.github.bodies.set(9754, estimate(DOC, "src/a.ts"));
+    f.github.files.set(PR(9754), changed(DOC, "src/a.ts"));
+    await implemented(f, 9754);
+    f.github.bodies.set(9755, estimate(DOC, "src/b.ts"));
+    await implemented(f, 9755);
+    await wants(f, 9756, DOC, "src/a.ts");
+    expect(fires(f, 9756)).toHaveLength(0);
+    expect(await heldBy(f, 9756)).toEqual([9754]);
+
+    f.github.files.set(PR(9754), changed(DOC));
+    const pull = pullOf(f, 9754);
+    if (pull) pull.sha = SHA(97_540);
+    await poke(f, 9754);
+    await f.settle();
+    expect(fires(f, 9756)).toHaveLength(1);
+    expect(await heldBy(f, 9756)).toBeNull();
+  });
+
+  it("会話の PR との重なりでも同じ", async () => {
+    const f = await Factory.create("live");
+    f.extraVars = { WIP_LIMIT_PER_OWNER: "3" };
+    f.github.files.set(7221, changed(DOC, "src/a.ts"));
+    const pull = await opened(f, 7221);
+    await f.settle();
+    await wants(f, 9757, DOC, "src/z.ts");
+    await wants(f, 9758, DOC, "src/a.ts");
+    expect(fires(f, 9757)).toHaveLength(1);
+    expect(fires(f, 9758)).toHaveLength(0);
+    expect([await heldBy(f, 9757), await heldBy(f, 9758)]).toEqual([null, [7221]]);
+
+    f.github.files.set(7221, changed(DOC));
+    await push(f, pull, SHA(72_210));
+    expect(fires(f, 9758)).toHaveLength(1);
   });
 });

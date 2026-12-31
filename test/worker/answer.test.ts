@@ -6,7 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { policyComment } from "../../src/dispatch/core/policy-comment.ts";
 import { PERMISSION_CACHE_MS } from "../../src/flow/core/rules.ts";
-import { Factory, MIN } from "./support/factory.ts";
+import { Factory } from "./support/factory.ts";
+import { MIN } from "./support/inputs.ts";
 import { GO, label, start } from "./support/plan-flow.ts";
 import { clearRecords, rows } from "./support/records.ts";
 
@@ -38,7 +39,7 @@ type Comment = {
   body?: string;
 };
 
-/** Issue の作成者は someone（support/factory.ts の issueLabel と同じ）。配送の ID を返す */
+/** Issue の作成者は someone（support/inputs.ts の issueLabel と同じ）。配送の ID を返す */
 async function comment(f: Factory, issue: number, c: Comment): Promise<string> {
   const login = c.login ?? "someone";
   const at = new Date(f.now).toISOString();

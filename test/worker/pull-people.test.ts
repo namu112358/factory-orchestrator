@@ -3,7 +3,8 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { Factory, MIN, PLAN_COALESCE_MS } from "./support/factory.ts";
+import { Factory, PLAN_COALESCE_MS } from "./support/factory.ts";
+import { MIN } from "./support/inputs.ts";
 import { checks, implemented, poke, PR, pullOf, SHA } from "./support/plan-flow.ts";
 import { clearRecords, rows } from "./support/records.ts";
 
