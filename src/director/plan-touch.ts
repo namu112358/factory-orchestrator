@@ -237,10 +237,7 @@ function attendedExpiryAt({ sql, pulls }: Pick<TouchLedgers, "sql" | "pulls">): 
       .flatMap((r) => parseList<number>(r.overlap_with) ?? []),
   );
   if (blockers.size === 0) return null;
-  const times = pulls
-    .openTouches()
-    .filter((p) => blockers.has(p.pr))
-    .map(attendedUntil);
+  const times = pulls.openTouches([...blockers]).map(attendedUntil);
   return times.length === 0 ? null : Math.min(...times);
 }
 

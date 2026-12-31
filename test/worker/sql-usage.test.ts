@@ -2,7 +2,7 @@
  * オーケストレーターの SQLite の 1 日の読み書きの行の数え。1 回の合図の数えの書き込みが 1 回の文まで・
  * 日をまたぐと新しい日の行が 0 から作られる・GET /state の sqlUsage（動きごとの数え byOp）・設定で上限を変える・
  * 毎時のまとめの 1 行・何も無い 1 時間の読み書き・GET /state の読みが済んだ Issue と送り待ちの数に比例しない・
- * 合図とアラームの読みが済んだ Issue の数に比例しない。
+ * 合図とアラームの読みが済んだ Issue と閉じた PR の数に比例しない。
  */
 import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
@@ -362,11 +362,32 @@ describe("動きごとの数え（Issue #309）", () => {
     expect(more, `済んだ Issue と送り待ちを増やしても変わらない。${detail}`).toBe(both);
   });
 
-  it("合図 1 回とアラーム 1 回の読みは、済んだ Issue の数に比例して増えない", async () => {
-    const reads = async (done: number) => {
+  it("合図 1 回とアラーム 1 回の読みは、済んだ Issue と閉じた PR の数に比例して増えない", async () => {
+    const reads = async (done: number, blocked: boolean) => {
       await clearRecords();
       const f = await Factory.create("live");
       await fill(f, done, 0);
+      await runInDurableObject(f.stub, (_instance, { storage: { sql } }) => {
+        const pull = (pr: number, open: number) => {
+          sql.exec(
+            "INSERT INTO pulls (pr, open, touch, touch_sha) VALUES (?, ?, '[\"src/a.ts\"]', 'a')",
+            pr,
+            open,
+          );
+          sql.exec(
+            "INSERT INTO pull_revisions (pr, sha, seq, first_seen_at) VALUES (?, 'a', 1, ?)",
+            pr,
+            f.now,
+          );
+        };
+        for (let i = 0; i < done; i++) pull(20_000 + i, 0);
+        if (!blocked) return;
+        pull(3096, 1);
+        sql.exec(
+          `INSERT INTO plan_issues (issue, phase, turn, job, touch, overlap_with, reviewed_at)
+           VALUES (3097, 'implement', 'waiting', 'implement', '["src/a.ts"]', '[3096]', 0)`,
+        );
+      });
       const receive = (id: string, issue: number) =>
         f.stub.receive({ deliveryId: id, issue, event: { type: "ready", at: f.now } });
       await receive("reads-1", 3094);
@@ -376,12 +397,13 @@ describe("動きごとの数え（Issue #309）", () => {
       });
       return { signal: signal.read, alarm: alarm.read };
     };
-    const none = await reads(0);
-    const many = await reads(1_000);
-    const detail = `0 件: ${JSON.stringify(none)}／1,000 件: ${JSON.stringify(many)}`;
-    expect(none.signal, detail).toBeGreaterThan(0);
-    expect(many.signal, detail).toBe(none.signal);
-    expect(many.alarm, detail).toBe(none.alarm);
+    for (const blocked of [false, true]) {
+      const few = await reads(10, blocked);
+      const many = await reads(1_000, blocked);
+      const detail = `止められた待ち ${blocked}。10 件: ${JSON.stringify(few)}／1,000 件: ${JSON.stringify(many)}`;
+      expect(few.signal, detail).toBeGreaterThan(0);
+      expect(many, detail).toEqual(few);
+    }
   });
 
   it("GET /state の plan には、済んでいない Issue は全部、済んだ Issue は見直した新しい順に 20 件まで出る", async () => {
