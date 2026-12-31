@@ -16,7 +16,7 @@ import {
   scopedRoute,
   watchedRepositories,
 } from "../../src/repository/core/registry.ts";
-import { chosenApprovalMode } from "../../src/repository/repository.ts";
+import { chosenApprovalMode, chosenReviewScope } from "../../src/repository/repository.ts";
 
 const row = (repository: string, mode = "live", settings = "{}") => ({
   repository,
@@ -197,12 +197,26 @@ it("支払い先の上限の印は、行の true だけを読み、Worker の値
   };
   const capped = (value: unknown, mode = "hotl") =>
     modeIn(JSON.stringify({ MERGE_MODE: mode, COSTS_CAPPED: value }));
-  assert.equal(capped("true"), "hotl-capped");
+  assert.equal(capped("true"), "high-risk");
   for (const value of ["false", "True", "", true, undefined])
     assert.equal(capped(value), "hotl", JSON.stringify(value));
-  assert.equal(capped("true", "hitl"), "hitl");
+  assert.equal(capped("true", "hitl"), "behavior");
   assert.equal(modeIn('{"COSTS_CAPPED":"true"}'), undefined, "Merge Mode を選んでいない");
   assert.equal(modeIn("{"), undefined, "settings が壊れている");
+});
+
+it("今の段は、行の値から返す。支払い先の上限を確かめていない自律型は behavior、選んでいなければ undefined", () => {
+  const env = { GITHUB_REPOSITORY: "owner/one", MERGE_MODE: "irreversible" };
+  const scopeIn = (settings: object) => {
+    const rows = [row("owner/one", "live", JSON.stringify(settings))];
+    return chosenReviewScope(repositoryEnv(env, watchedRepositories(rows, env)[0]!));
+  };
+  for (const value of ["all", "behavior", "high-risk", "irreversible"])
+    assert.equal(scopeIn({ MERGE_MODE: value }), value);
+  assert.equal(scopeIn({ MERGE_MODE: "hotl" }), "behavior");
+  assert.equal(scopeIn({ MERGE_MODE: "hotl", COSTS_CAPPED: "true" }), "high-risk");
+  assert.equal(scopeIn({ MERGE_MODE: "?" }), "behavior");
+  assert.equal(scopeIn({}), undefined);
 });
 
 it("repositoryEnv は、Worker の LOCAL_CI_MODE を、台帳に行のあるリポジトリに継がない", () => {

@@ -99,6 +99,8 @@ export async function noteUnreviewed(
   await env.DB.batch([dropReplaced(env, now), undecided]);
 }
 
+export type KeptReview = Pick<Reviewed, "id" | "verdict"> & { reason: Kept };
+
 /** Routine のモデルは分からず、選べもしないので、どちらも Routine なら同じとみなす。片方だけが Routine なら、分からない（NULL） */
 const REVIEWED = `UPDATE review_thread_reviews AS r SET state = 'reviewed', verdict = ?1, reason = ?2,
     reason_dropped = ?3, guide = ?4, reviewed_by = ?5, model = ?6, reviewed_at = ?7,
@@ -111,7 +113,7 @@ const REVIEWED = `UPDATE review_thread_reviews AS r SET state = 'reviewed', verd
 export async function noteReviews(
   env: Env,
   { batch, now, guide, by, model }: At & JudgedBy & { guide: string },
-  reviews: readonly (Pick<Reviewed, "id" | "verdict"> & { reason: Kept })[],
+  reviews: readonly KeptReview[],
 ): Promise<void> {
   if (reviews.length === 0) return;
   const statement = env.DB.prepare(REVIEWED);

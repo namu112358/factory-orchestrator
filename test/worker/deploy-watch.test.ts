@@ -11,11 +11,16 @@ import {
 import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { GITHUB_SYNC_QUEUE_NAME } from "../../src/dispatch/dispatch.ts";
+import { handleGithubSyncBatch } from "../../src/dispatch/github-sync.ts";
 import { CONSULT_GUIDE, ENTRY_GUIDE, JOB_GUIDES } from "../../src/flow/guides.ts";
+import type { DeployIssueRequest } from "../../src/github/core/deploy-issue-request.ts";
 import worker from "../../src/index.ts";
 import { watchDeploy } from "../../src/reconcile/deploy-watch.ts";
+import { SOURCE_REPOSITORY } from "../../src/repository/core/source-repository.ts";
 import type { DeployNotice } from "../../src/slack/core/deploy-notice.ts";
 import { handleSlackBatch, SLACK_QUEUE_NAME, type SlackEnv } from "../../src/slack/slack.ts";
+import { Factory, type Mode } from "./support/factory.ts";
 
 const HOUR = 3_600_000;
 const DEPLOYED = Date.UTC(2031, 0, 10, 2, 30);
@@ -229,6 +234,118 @@ describe("配った後の見張り", () => {
     expect(t.sent, "受け手が live の設定で受けるよう、リポジトリの印が付く").toMatchObject([
       { kind: "deploy", repository: "z/live" },
     ]);
+  });
+});
+
+describe("配布元のリポジトリに Issue を作る", () => {
+  /** 配布元のリポジトリを見ている Worker。綴りの大文字と小文字は、GitHub と同じに区別しない */
+  function source(version = "v2", over: Record<string, unknown> = {}) {
+    const asked: DeployIssueRequest[] = [];
+    const sendBatch = vi.fn((messages: { body: DeployIssueRequest }[]) => {
+      asked.push(...messages.map((m) => m.body));
+      return Promise.resolve();
+    });
+    const GITHUB_REPOSITORY = SOURCE_REPOSITORY.toUpperCase();
+    return {
+      asked,
+      sendBatch,
+      ...setup(version, { GITHUB_REPOSITORY, GITHUB_SYNC_QUEUE: { sendBatch }, ...over }),
+    };
+  }
+  const failing = (from = 1, to = 5) =>
+    env.DB.batch([
+      ...hours(-24, 0).map((h) => reconciled(h, "ok", SOURCE_REPOSITORY.toUpperCase())),
+      ...hours(from, to).map((h) => reconciled(h, "failed", SOURCE_REPOSITORY.toUpperCase())),
+    ]);
+
+  let seq = 0;
+  async function receive(f: Factory, asked: readonly DeployIssueRequest[]) {
+    for (const body of asked) {
+      const batch = createMessageBatch(GITHUB_SYNC_QUEUE_NAME, [
+        { id: `watch-${++seq}`, timestamp: new Date(), body, attempts: 1 },
+      ]);
+      await handleGithubSyncBatch(batch, f.workerEnv(), {
+        fetch: f.github.fetch,
+        director: f.stub,
+      });
+      expect((await getQueueResult(batch, createExecutionContext())).explicitAcks).toHaveLength(1);
+    }
+  }
+
+  it("Slack のトークンが無くても 1 つ作り、同じ版でも、開いている間の次の版でも重ねない", async () => {
+    await failing(1, 12);
+    await watchDeploy(source("v1", { GIT_SHA: "a".repeat(40) }).env, at(-1));
+    const over = { SLACK_BOT_TOKEN: undefined, SLACK_DIGEST_CHANNEL: undefined };
+    const v2 = source("v2", over);
+    await watchDeploy(v2.env, at(4));
+    await watchDeploy(v2.env, at(5));
+    expect(v2.asked, "同じ版では 1 度だけ頼む").toHaveLength(1);
+    expect(v2.asked[0]?.body).toContain(`/compare/${"a".repeat(40)}..${"b".repeat(40)}`);
+
+    const v3 = source("v3", over);
+    await watchDeploy(v3.env, at(6));
+    await watchDeploy(v3.env, at(10));
+    expect(v3.asked, "次の版でも悪くなった").toHaveLength(1);
+
+    const f = await Factory.create("live");
+    await receive(f, [...v2.asked, ...v3.asked]);
+    expect(f.github.created).toMatchObject([{ title: v2.asked[0]?.title }]);
+  });
+
+  it.each<Mode>(["shadow", "paused"])("%s では作らない", async (mode) => {
+    await failing();
+    const t = source("v2", { DIRECTOR_MODE: mode });
+    await watchDeploy(t.env, at(4));
+    const f = await Factory.create(mode);
+    await receive(f, t.asked);
+    expect(f.github.writes).toEqual([]);
+  });
+
+  it("配布元を見ていなければ、Issue は頼まずに記録へ出し、Slack の知らせは出す", async () => {
+    const warns = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    await env.DB.batch([...healthy(), ...hours(1, 4).map((h) => reconciled(h, "failed"))]);
+    const t = source("v2", { GITHUB_REPOSITORY: REPO });
+    await watchDeploy(t.env, at(4));
+    expect(t.asked).toEqual([]);
+    expect(t.sent).toHaveLength(1);
+    expect(warns).toHaveBeenCalledWith(expect.stringContaining("配布元"), t.sent[0]?.id);
+  });
+
+  it("Issue の頼みを積めなくても Slack には渡して終え、次の回に両方を渡し直す", async () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    await failing();
+    const t = source();
+    t.sendBatch.mockRejectedValueOnce(new Error("積めない（試験）"));
+    await watchDeploy(t.env, at(3));
+    expect([t.sent.length, t.asked.length]).toEqual([1, 0]);
+    expect(errors).toHaveBeenCalledOnce();
+    await watchDeploy(t.env, at(4));
+    await watchDeploy(t.env, at(5));
+    expect([t.sent.length, t.asked.length], "渡せた後は渡さない").toEqual([2, 1]);
+    expect(t.sent[1]?.id, "Slack の受け手が 2 通めを捨てられる").toBe(t.sent[0]?.id);
+  });
+
+  it("Slack に渡せなくても、Issue は頼む", async () => {
+    await failing();
+    const t = source();
+    t.send.mockRejectedValueOnce(new Error("キューに渡せない（試験）"));
+    await expect(watchDeploy(t.env, at(4))).rejects.toThrow("キューに渡せない");
+    expect(t.asked).toHaveLength(1);
+  });
+
+  it("失敗したリポジトリの名前・Worker の URL・秘密の値は、頼みに入らない", async () => {
+    await env.DB.prepare(
+      "INSERT INTO repositories (repository, mode, settings, updated_at) VALUES ('secret-owner/secret-app', 'live', '{}', 0)",
+    ).run();
+    await failing(1, 0);
+    await env.DB.batch(hours(1, 4).map((h) => reconciled(h, "failed", "secret-owner/secret-app")));
+    const t = source();
+    await watchDeploy(t.env, at(4));
+    expect(t.asked).toHaveLength(1);
+    const text = JSON.stringify(t.asked);
+    for (const hidden of ["secret-", new URL(env.WORKER_PUBLIC_URL).host, "xoxb-", CHANNEL]) {
+      expect(text).not.toContain(hidden);
+    }
   });
 });
 
