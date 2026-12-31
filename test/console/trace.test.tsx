@@ -477,3 +477,96 @@ describe("行の詳細", () => {
     expect(document.activeElement).toBe(rowOf("サブエージェント 2"));
   });
 });
+
+const search = () => screen.getByRole("searchbox", { name: "行を名前で絞り込む" });
+const badOnly = () => screen.getByRole("switch", { name: "失敗と差し戻しだけ" });
+
+describe("行の絞り込み", () => {
+  it("名前で絞ると、当たった行と根までの親だけを残し、閉じていたまとめも開く", async () => {
+    await open({ spans: TREE });
+    await userEvent.type(search(), " bash ");
+    expect(names()).toEqual([
+      "回 実装",
+      "本体 demo-model",
+      "AI の呼び出しと道具 2 件失敗 1 件",
+      "道具 Bash失敗",
+    ]);
+    expect(rowOf("道具 Bash").getAttribute("aria-level")).toBe("4");
+    expect(screen.getByText("当てはまる行: 1 件")).toBeTruthy();
+    const strip = screen.getByRole("img", { name: "全体図" });
+    expect(strip.querySelectorAll("rect")).toHaveLength(TREE.length);
+  });
+
+  it("失敗と差し戻しだけにし、名前と重ねると両方に当たる行だけにする", async () => {
+    await open({ spans: TREE });
+    await userEvent.click(badOnly());
+    expect(names()).toEqual([
+      "回 実装",
+      "本体 demo-model",
+      "AI の呼び出しと道具 2 件失敗 1 件",
+      "道具 Bash失敗",
+      "サブエージェント 1（レビュー） 差し戻し",
+      "push 0123456",
+      "GitHub のチェック check失敗",
+    ]);
+    await userEvent.type(search(), "check");
+    expect(names()).toEqual(["push 0123456", "GitHub のチェック check失敗"]);
+  });
+
+  it("まとめた行の文字だけに当たっても残さず、当たりが無いことを文で出す", async () => {
+    await open({ spans: TREE });
+    await userEvent.type(search(), "2 件");
+    expect(screen.getByText("当てはまる行はありません。")).toBeTruthy();
+    expect(screen.queryByRole("treegrid")).toBeNull();
+  });
+
+  it("絞り込みを消すと、閉じた行と開いた行も含めて、元の木に戻る", async () => {
+    await open({ spans: TREE });
+    const press = (words: string) =>
+      userEvent.click(rowOf(words).querySelector("[data-toggle]") as HTMLElement);
+    await press("push");
+    await press("AI の呼び出しと道具 2 件");
+    const before = names();
+    await userEvent.type(search(), "check");
+    // 先に閉じていた親の中でも、当たりは見える
+    expect(names()).toEqual(["push 0123456", "GitHub のチェック check失敗"]);
+    await press("push");
+    expect(names()).toEqual(["push 0123456"]);
+    await userEvent.clear(search());
+    await userEvent.type(search(), "無い名前");
+    await userEvent.clear(search());
+    expect(names()).toEqual(before);
+    expect(screen.queryByText(/当てはまる行/u)).toBeNull();
+  });
+
+  it("キーボードだけで絞り込み、当たった行を選べる", async () => {
+    await open({ spans: TREE });
+    const user = userEvent.setup();
+    search().focus();
+    await user.keyboard("bash");
+    await user.tab();
+    expect(document.activeElement).toBe(badOnly());
+    await user.keyboard(" ");
+    expect(badOnly().getAttribute("aria-checked")).toBe("true");
+    await user.tab();
+    await user.keyboard("{End}{Enter}");
+    expect(detail()?.textContent).toContain("道具 Bash");
+  });
+
+  it("選んだ行が絞り込みで消えたら詳細も消し、絞り込みを消すと戻す", async () => {
+    await open({ spans: TREE });
+    await choose("ローカルの検査");
+    await userEvent.type(search(), "bash");
+    expect(detail()).toBeNull();
+    await userEvent.clear(search());
+    expect(detail()?.textContent).toContain("ローカルの検査 lint");
+  });
+
+  it("上限で省いた行があるときだけ、絞り込みで見つからないと出す", async () => {
+    await open({ spans: TREE, dropped_spans: 12 });
+    expect(screen.getByText("省いた 12 件は、絞り込みでは見つかりません。")).toBeTruthy();
+    cleanup();
+    await open({ spans: TREE });
+    expect(screen.queryByText(/絞り込みでは見つかりません/u)).toBeNull();
+  });
+});

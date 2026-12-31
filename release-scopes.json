@@ -81,6 +81,7 @@
       "description": "複数のリポジトリの設定と用意",
       "paths": [
         "src/repository/*.ts",
+        "src/repository/core/feature-settings.ts",
         "src/repository/core/naming.ts",
         "src/repository/core/installation.ts",
         "src/repository/core/local-ci.ts",
@@ -144,6 +145,7 @@
         ".mergify.yml",
         ".pullfrog/**",
         "scripts/annotations.ts",
+        "scripts/changed-tests.ts",
         "scripts/changed-workflows.ts",
         "scripts/check-pr-title.ts",
         "scripts/complexity-ratchet.ts",

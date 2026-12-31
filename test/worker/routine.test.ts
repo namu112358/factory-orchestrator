@@ -21,8 +21,9 @@ import {
 import { JOBS } from "../../src/flow/core/types.ts";
 import { JOB_GUIDES } from "../../src/flow/guides.ts";
 import worker from "../../src/index.ts";
-import { Factory, MIN, type Mode } from "./support/factory.ts";
+import { Factory, type Mode } from "./support/factory.ts";
 import { FAKE_REPOSITORY } from "./support/fake-github.ts";
+import { MIN } from "./support/inputs.ts";
 import { fires, GO, implemented, label, openPull, SHA } from "./support/plan-flow.ts";
 import { clearRecords, rows } from "./support/records.ts";
 
@@ -110,6 +111,13 @@ describe("手順の文（/claim の guides）", () => {
         /pullfrog|mergify|sonar|socket|dequeued/iu,
       );
     }
+  });
+
+  it("調査の手順を渡す（JOB_GUIDES との一致だけでは、登録を忘れても通る）", async () => {
+    const f = await seed(4002);
+    const { guides } = await (await claim(f, 4002, 1)).json<{ guides: Record<string, string> }>();
+    expect(guides["research.md"]).toMatch(/^# 仕事 `research`/u);
+    await f.settle();
   });
 });
 

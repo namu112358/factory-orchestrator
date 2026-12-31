@@ -4,7 +4,7 @@
  */
 import { isPaused, isShadow } from "../director/contract.ts";
 import { UnmadeWriteToken } from "../github/read-token.ts";
-import { judgesReviewThreads } from "../repository/repository.ts";
+import { judgesReviewThreads } from "../repository/core/feature-settings.ts";
 import { appGithub, RETRY, Unanswered } from "./app-github.ts";
 import { type GithubVerdict, writeResult } from "./core/dispatch.ts";
 import { postBody, postStep, type ThreadPostRequest, verdictToPost } from "./core/thread-post.ts";

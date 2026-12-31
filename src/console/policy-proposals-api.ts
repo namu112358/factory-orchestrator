@@ -1,5 +1,5 @@
 import { parseSnapshot } from "../flow/core/issue-snapshot.ts";
-import { readManaged } from "./managers.ts";
+import { readManaged } from "./managed-list.ts";
 import type { ApiAnswer, PortsEnv } from "./ports-api.ts";
 import type { Session } from "./session.ts";
 import { whenReady } from "./settings-store.ts";

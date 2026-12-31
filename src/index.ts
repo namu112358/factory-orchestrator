@@ -22,6 +22,7 @@ import { handleGithub, handleSignal } from "./ingest/ingest.ts";
 import { recordRejection, registryUnavailable, reject, rejectJson } from "./ingest/rejection.ts";
 import { watchDeploy } from "./reconcile/deploy-watch.ts";
 import { keepFindings } from "./reconcile/findings.ts";
+import { watchHooks } from "./reconcile/hook-watch.ts";
 import { watchJudges } from "./reconcile/judge-watch.ts";
 import { forgetJudgments } from "./reconcile/judgments.ts";
 import { keepPullFacts } from "./reconcile/pull-facts.ts";
@@ -264,6 +265,15 @@ async function runHourly(
   await record(result);
 }
 
+/** 毎時の仕事の終わりの見張り */
+async function runWatches(scoped: Env, now: number): Promise<void> {
+  await Promise.all([
+    watchJudges(scoped, now),
+    watchThreadPosts(scoped, now),
+    watchHooks(scoped, now),
+  ]);
+}
+
 /** レビューのスレッドの見直す判定を選び、期限の過ぎた控えと結果を消す */
 async function reviewJudgments(
   env: Env,
@@ -335,11 +345,9 @@ export default withCoverage({
     });
     await eachWatched(
       env,
-      async (scoped) => {
-        await Promise.all([watchJudges(scoped, Date.now()), watchThreadPosts(scoped, Date.now())]);
-      },
+      (scoped) => runWatches(scoped, Date.now()),
       (repository, error) => {
-        console.error("判定の見張りができませんでした", repository, error);
+        console.error("判定とフックの見張りができませんでした", repository, error);
         reportCaughtError(error, "scheduled");
       },
       skip,

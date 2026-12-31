@@ -18,7 +18,7 @@ import {
 import { join } from "node:path";
 import { text } from "node:stream/consumers";
 
-import { commentBody, markerOf } from "./comment.mjs";
+import { commentBody, fitting, markerOf } from "./comment.mjs";
 import { ghApi, pullOf, writeComment } from "./github.mjs";
 import { isPushed, treeOf } from "./refs.mjs";
 import { observes, repositoryAt } from "./worker.mjs";
@@ -144,18 +144,32 @@ async function alone(store, job) {
 }
 
 /**
- * まだ書いていない記録と、それを載せる PR
+ * まだ書いていない記録のある commit を、載せる PR ごとに分ける
  * @param {Target} target
  * @param {Attempt} attempt
  */
-async function newlySent({ root, store, name, api }, attempt) {
-  /** @type {Sent} */
-  const found = {};
-  for (const { sha, runs } of unsentIn(root, store)) {
+async function unsentByPull({ root, store, name, api }, attempt) {
+  /** @type {Map<number, string[]>} */
+  const found = new Map();
+  for (const { sha } of unsentIn(root, store)) {
     const pull = await attempt(() => pullOf(api, name, sha));
-    if (pull !== undefined) found[sha] = { pull, runs: runs.length };
+    if (pull !== undefined) found.set(pull, [...(found.get(pull) ?? []), sha]);
   }
   return found;
+}
+
+/**
+ * 今回書く回。収まらない分は、次に動いたときに書けるよう、古い commit から選ぶ。書いた数は記録のファイルの先頭から数えるので、commit の中の順は変えない
+ * @param {Record[]} records
+ * @param {Sent} sent
+ */
+function nextBatch(records, sent) {
+  const fresh = records
+    .map(({ sha, runs }) => runs.slice(sent[sha]?.runs ?? 0).map((run) => ({ sha, run })))
+    .filter((runs) => runs.length > 0)
+    .toSorted(([a], [b]) => a.run.at.localeCompare(b.run.at))
+    .flat();
+  return fresh.slice(0, fitting(fresh.map(({ run }) => run)).length);
 }
 
 /**
@@ -165,19 +179,26 @@ async function newlySent({ root, store, name, api }, attempt) {
 async function send(target, attempt) {
   const { store, name, api } = target;
   const clone = cloneOf(store);
-  const found = await newlySent(target, attempt);
-  const next = { ...sentIn(store), ...found };
+  const found = await unsentByPull(target, attempt);
+  const before = sentIn(store);
   const records = recordsIn(store);
-  for (const [pull, shas] of Map.groupBy(Object.keys(next), (sha) => next[sha].pull)) {
-    if (!shas.some((sha) => sha in found)) continue;
-    const runs = records.flatMap(({ sha, runs: all }) =>
-      shas.includes(sha) ? all.slice(0, next[sha].runs) : [],
+  for (const [pull, shas] of found) {
+    const batch = nextBatch(
+      records.filter(({ sha }) => shas.includes(sha)),
+      before,
     );
-    const comment = { marker: markerOf(clone), body: commentBody(runs, clone) };
+    const written = records.flatMap(({ sha, runs }) =>
+      before[sha]?.pull === pull || shas.includes(sha) ? runs.slice(0, before[sha]?.runs ?? 0) : [],
+    );
+    const fresh = batch.map(({ run }) => run);
+    const comment = { marker: markerOf(clone), body: commentBody(fresh, clone, written) };
     await attempt(async () => {
       await writeComment(api, { name, pull }, comment);
-      const wrote = Object.fromEntries(shas.map((sha) => [sha, next[sha]]));
-      saveSent(store, { ...sentIn(store), ...wrote });
+      const wrote = [...Map.groupBy(batch, ({ sha }) => sha)].map(([sha, runs]) => [
+        sha,
+        { pull, runs: (before[sha]?.runs ?? 0) + runs.length },
+      ]);
+      saveSent(store, { ...sentIn(store), ...Object.fromEntries(wrote) });
     });
   }
 }

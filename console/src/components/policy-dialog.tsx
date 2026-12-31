@@ -92,9 +92,9 @@ export function PolicyDialog(props: Props) {
         {admin && note !== GONE && (
           <div className="grid gap-3 border-t pt-4">
             <p>
-              今は承認を記録するだけで、マージの条件はまだ変わりません。変わった後は、この範囲の PR
-              は、Approve を待たずにマージされます（ほかの理由で待つ PR は、待ったままです）。承認は
-              30 日で切れます。
+              承認すると、自律型のリポジトリでは、この範囲の PR が、Approve
+              を待たずにマージされます（ほかの理由で待つ PR は、待ったままです）。承認は 30
+              日で切れます。
             </p>
             <Button
               className="h-10 sm:h-8 sm:w-fit"

@@ -58,7 +58,7 @@ const run = (dir: string, input: string) =>
 describe("サブエージェントの役の見分け", () => {
   it("4 つの役と、その他を見分ける。種類の名前が無いものは残さない", () => {
     const wordOf = (type: string | undefined) => activityOf(ended(type))?.word;
-    assert.equal(wordOf("prereview"), "review");
+    assert.equal(wordOf("factory-prereview"), "review");
     assert.equal(wordOf("factory-verify"), "verify");
     assert.equal(wordOf("factory-classify"), "classify");
     assert.equal(wordOf("factory-code"), "code");
@@ -211,7 +211,7 @@ describe("手元の記録（activity-record）", () => {
     const wrong = ["", "/home/me", "a b", "a|b", "a\nb", "a".repeat(65), 1, undefined];
     for (const id of wrong) {
       assert.equal(activityOf({ ...bash("git status"), tool_use_id: id }), null, String(id));
-      assert.equal(activityOf({ ...ended("prereview"), agent_id: id }), null, String(id));
+      assert.equal(activityOf({ ...ended("factory-prereview"), agent_id: id }), null, String(id));
     }
     assert.equal(activityOf({ ...bash("git status"), hook_event_name: "PostToolUse" }), null);
     assert.equal(activityOf({ ...bash("git status"), tool_name: "Read" }), null);
@@ -220,7 +220,7 @@ describe("手元の記録（activity-record）", () => {
 
   it("壊れた行・一覧に無い語の行は読み飛ばし、同じ ID は 1 件にする", () => {
     const dir = fakeRepo();
-    handle(ended("prereview"), dir);
+    handle(ended("factory-prereview"), dir);
     const added = [
       '{"kind":"bash","id"',
       "null",
@@ -229,7 +229,7 @@ describe("手元の記録（activity-record）", () => {
       '{"kind":"bash","id":"toolu_2","word":"git","command":"git push"}',
     ];
     appendFileSync(logOf(dir), `${added.join("\n")}\n`);
-    handle(ended("prereview"), dir);
+    handle(ended("factory-prereview"), dir);
     assert.deepEqual(activities(dir, "work"), [
       { kind: "agent", id: "a1b2", word: "review" },
       { kind: "bash", id: "toolu_2", word: "git" },
