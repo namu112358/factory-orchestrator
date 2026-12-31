@@ -409,6 +409,18 @@ describe("承認済みの方針", () => {
     }
   });
 
+  it("ブランチの名前が指す Issue も、方針の Issue かその子でなければ待たせる", async () => {
+    for (const [issue, conclusion] of [
+      [8, "success"],
+      [9, "neutral"],
+    ] as const) {
+      const { f, github } = await approved();
+      github.own = pullOf(PR, CHILD, { headRefName: `claude/issue-${issue}` });
+      await receive(f);
+      expect(github.conclusions, String(issue)).toEqual([conclusion]);
+    }
+  });
+
   it("ほかの待つ理由は、方針があっても外さない", async () => {
     const cases: Partial<ApprovalGithub>[] = [
       { own: pullOf(PR, CHILD, { baseRefName: "side" }) },

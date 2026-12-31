@@ -245,7 +245,7 @@ async function answerNow(github: Github, rules: Rules, seen: Seen): Promise<Judg
   if (rules.mode === undefined) return null;
   const { baseBranch: base } = rules.naming;
   const rule = { mode: rules.mode, base };
-  const claimed = claimedPolicy(pull, rule, rules.repository);
+  const claimed = claimedPolicy(pull, rule, rules);
   const policy = await coveringPolicy(github, rules, claimed);
   const waiting = waitingReason(pull, rule, policy !== undefined);
   return { sha, reason: waiting ?? (await listReason(github, base, sha)), policy };

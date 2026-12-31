@@ -120,34 +120,42 @@ const reasonOfOne = (pull: Pull, { mode, base }: Rule): string | undefined => {
     : approvalReason(pull.body, history, mode);
 };
 
-const LINK_WORD = "(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?|refs?)";
-const HAS_LINK_WORD = new RegExp(String.raw`(?<![\p{L}\p{N}])${LINK_WORD}(?![\p{L}\p{N}])`, "iu");
+const HAS_LINK_WORD =
+  /(?<![\p{L}\p{N}])(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?|refs?)(?![\p{L}\p{N}])/iu;
 const REFERENCE = /(?:(?<![\w.-])([\w.-]+\/[\w.-]+))?(?:#|\/issues\/|\/pull\/|\bGH-)(\d+)/giu;
 
-/**
- * 本文が結ぶ Issue。結ぶ行が無いか、別のリポジトリのものがあれば空。linkedIssues は読めない形（URL・引用・飾り）を落とすので、
- * 結ぶ言葉のある行と、番号か URL で始まるその続きの行の番号を、全部足す（数えすぎても、待つだけで済む）
- */
-const linkedAnyhow = (body: string, repository: string): number[] => {
-  const linked = linkedIssues(body, repository);
-  const found = body
+/** 結ぶ言葉のある行と、番号か URL で始まるその続きの行の番号（name は、別のリポジトリかもしれない `owner/name`） */
+const mentionsIn = (body: string) =>
+  body
     .split(/\n(?![^\p{L}\n]*(?:#\d|GH-|https?:))/iu)
     .filter((line) => HAS_LINK_WORD.test(line))
-    .flatMap((line) => [...line.matchAll(REFERENCE)]);
-  const elsewhere = found.some(
-    ([, name]) => name && name.toLowerCase() !== repository.toLowerCase(),
+    .flatMap((line) => [...line.matchAll(REFERENCE)])
+    .map(([, name, issue]) => ({ name, issue: Number(issue) }));
+
+type Place = { repository: string; naming: Naming };
+
+/**
+ * PR が結ぶ Issue。本文に結ぶ行が無いか、別のリポジトリのものがあれば空。linkedIssues は読めない形（URL・引用・飾り）を落とすので、
+ * mentionsIn の番号も全部足す（数えすぎても、待つだけで済む）。ブランチの名前が指す Issue は、本文に無くても結ばれている
+ */
+const linkedAnyhow = ({ body, headRefName }: Pull, { repository, naming }: Place): number[] => {
+  const linked = linkedIssues(body, repository);
+  const mentions = mentionsIn(body);
+  const elsewhere = mentions.some(
+    ({ name }) => name && name.toLowerCase() !== repository.toLowerCase(),
   );
-  return elsewhere || linked.length === 0
-    ? []
-    : [...new Set([...linked, ...found.map((m) => Number(m[2]))])];
+  if (elsewhere || linked.length === 0) return [];
+  const own = issueOfBranch(headRefName, naming);
+  const written = [...linked, ...mentions.map(({ issue }) => issue)];
+  return [...new Set(own === null ? written : [...written, own])];
 };
 
 /** 有効なら待たせなくてよい方針（ID は本文が指すもの）と、PR が結ぶ Issue。方針では外せない理由があれば undefined */
-export const claimedPolicy = (pull: ApprovalPull, { mode, base }: Rule, repository: string) => {
+export const claimedPolicy = (pull: ApprovalPull, { mode, base }: Rule, place: Place) => {
   const history = historyOf(pull);
   if (pull.baseRefName !== base || history === undefined) return undefined;
   const id = policyOf(pull.body, history, mode);
-  const issues = linkedAnyhow(pull.body, repository);
+  const issues = linkedAnyhow(pull, place);
   return id === undefined || issues.length === 0 ? undefined : { id, issues };
 };
 
