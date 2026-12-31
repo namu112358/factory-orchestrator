@@ -29,12 +29,20 @@ export function git(dir, ...args) {
  * @param {string | null} dir
  * @returns {Tree | null}
  */
-function treeOf(dir) {
+export function treeOf(dir) {
   if (dir === null || !existsSync(dir)) return null;
   const root = git(dir, "rev-parse", "--show-toplevel");
   if (root === null) return null;
   return { root, common: resolve(root, git(root, "rev-parse", "--git-common-dir") ?? ".git") };
 }
+
+/**
+ * もう origin にある commit か
+ * @param {string} root
+ * @param {string} sha
+ */
+export const isPushed = (root, sha) =>
+  git(root, "rev-list", "-n1", sha, "--not", "--remotes=origin") === "";
 
 /** `-` は、前のブランチを指す名前 @param {string} arg */
 const isOption = (arg) => arg.startsWith("-") && arg !== "-";
