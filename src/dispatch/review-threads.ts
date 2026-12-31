@@ -5,8 +5,8 @@
 import { isPaused } from "../director/contract.ts";
 import { readChecks } from "../github/core/observe.ts";
 import type { ReviewThreadsRequest } from "../github/core/review-threads-request.ts";
+import { judgesReviewThreads } from "../repository/core/feature-settings.ts";
 import { namingOf } from "../repository/naming.ts";
-import { judgesReviewThreads } from "../repository/repository.ts";
 import { directorOf } from "../repository/scope.ts";
 import { RETRY, Unanswered } from "./app-github.ts";
 import { type GithubVerdict, writeResult } from "./core/dispatch.ts";

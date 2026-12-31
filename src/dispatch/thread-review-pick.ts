@@ -1,5 +1,6 @@
 import { isPaused } from "../director/contract.ts";
-import { judgesReviewThreads, repositoryOf } from "../repository/repository.ts";
+import { judgesReviewThreads } from "../repository/core/feature-settings.ts";
+import { repositoryOf } from "../repository/repository.ts";
 import { lastWeek } from "./core/thread-review.ts";
 
 const CLOSED_LIMIT = 30;

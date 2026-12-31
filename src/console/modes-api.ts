@@ -6,7 +6,8 @@ import {
   type Readiness,
 } from "./core/modes.ts";
 import { toolStatuses, toolWarnings } from "./core/tools.ts";
-import { readManaged, whenManaged } from "./managers.ts";
+import { readManaged } from "./managed-list.ts";
+import { whenManaged } from "./managers.ts";
 import { type ApiAnswer, type PortsEnv, refuse } from "./ports-api.ts";
 import type { Session } from "./session.ts";
 import { rowNamed } from "./settings-store.ts";
