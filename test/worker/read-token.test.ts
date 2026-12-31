@@ -8,6 +8,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { syncLabels } from "../../src/dispatch/labels.ts";
 import {
   appFrom,
+  appInstallationPermissions,
   appJwt,
   appOwner,
   forgetReadTokens,
@@ -229,6 +230,41 @@ describe("App として呼ぶ口", () => {
       { now: NOW, timeoutMs: 20 },
     );
     expect(owner).toBeNull();
+    expect(error).toHaveBeenCalled();
+    error.mockRestore();
+  });
+});
+
+describe("アカウントのインストールの権限", () => {
+  /** 1 ページめは 100 件の別のアカウント、2 ページめの先頭が acme。続きのページもいつも 100 件ある */
+  const pages = (broken?: number) => {
+    const asked: number[] = [];
+    const fetcher = ((input: RequestInfo | URL) => {
+      const page = Number(new URL(String(input)).searchParams.get("page"));
+      asked.push(page);
+      if (page === broken) return Promise.resolve(Response.json({}, { status: 502 }));
+      const list = Array.from({ length: 100 }, (_, i) => ({
+        account: { login: page === 2 && i === 0 ? "Acme" : `stranger-${page}-${i}` },
+        permissions: { issues: page === 2 && i === 0 ? "write" : "read" },
+      }));
+      return Promise.resolve(Response.json(list));
+    }) as typeof fetch;
+    return { asked, fetcher };
+  };
+
+  it("2 ページめにあるアカウントの権限を読み、見つけたら続きを読まない", async () => {
+    const api = pages();
+    expect(await appInstallationPermissions(await app(), api.fetcher, "acme")).toEqual({
+      issues: "write",
+    });
+    expect(api.asked).toEqual([1, 2]);
+  });
+
+  it("見つかる前に読めなくなったら null を返す", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const api = pages(2);
+    expect(await appInstallationPermissions(await app(), api.fetcher, "acme")).toBeNull();
+    expect(api.asked).toEqual([1, 2]);
     expect(error).toHaveBeenCalled();
     error.mockRestore();
   });

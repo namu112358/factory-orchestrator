@@ -1,23 +1,17 @@
-import { INSTALLATIONS_PER_PAGE, installedAccountsOf } from "./core/app-token.ts";
-import { answerOf, appClient, appJwt, appOwner, type ReadTokenEnv } from "./read-token.ts";
-
-const DEFAULT_GITHUB_API = "https://api.github.com";
+import { installedAccountsOf } from "./core/app-token.ts";
+import { appInstallations, appOwner, type ReadTokenEnv } from "./read-token.ts";
 
 async function installedAccounts(
   env: ReadTokenEnv,
   fetcher: typeof fetch,
 ): Promise<Set<string> | null> {
-  const jwt = await appJwt(env);
-  if (jwt === null) return null;
-  // 行き先を変える答えに、JWT を付けたまま付いていかない
-  const direct: typeof fetch = (input, init) => fetcher(input, { ...init, redirect: "manual" });
-  const client = appClient({ api: env.GITHUB_API_URL || DEFAULT_GITHUB_API }, direct, jwt);
-  const found = await answerOf(() =>
-    client.request("GET /app/installations", { per_page: INSTALLATIONS_PER_PAGE }),
-  );
-  const accounts = installedAccountsOf(found.json);
+  const found = await appInstallations(env, fetcher);
+  if (found === null) return null;
+  const accounts = found.complete ? installedAccountsOf(found.list) : null;
   if (accounts === null)
-    console.error(`App の入っているアカウントを読めませんでした（HTTP ${found.status}）`);
+    console.error(
+      `App の入っているアカウントを読み切れませんでした（HTTP ${found.status}・${found.list.length} 件まで）`,
+    );
   return accounts;
 }
 
