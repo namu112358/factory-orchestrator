@@ -7,7 +7,7 @@ import { RequestError } from "@octokit/request-error";
 import type { Naming } from "../repository/core/naming.ts";
 import type { GithubClient } from "./client.ts";
 import { countedHead, maybeReady, readAttended, readyToReview } from "./core/attended.ts";
-import { needsLinkedRead } from "./core/linked.ts";
+import { needsLinkedRead } from "./core/linked-read.ts";
 import {
   authorToAsk,
   candidateRefs,

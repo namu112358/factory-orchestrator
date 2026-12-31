@@ -8,12 +8,8 @@ import { linkedHoldOf, linkedStart, linkedWant } from "../../src/director/core/n
 import { planOne } from "../../src/director/core/plan-ledger.ts";
 import { gateState } from "../../src/director/core/plan.ts";
 import { LABELS } from "../../src/flow/core/labels.ts";
-import {
-  bodyIssues,
-  closingIssues,
-  needsLinkedRead,
-  pickLinkedPull,
-} from "../../src/github/core/linked.ts";
+import { needsLinkedRead } from "../../src/github/core/linked-read.ts";
+import { bodyIssues, closingIssues, pickLinkedPull } from "../../src/github/core/linked.ts";
 import { observe } from "../../src/github/core/observe.ts";
 import {
   GO,
