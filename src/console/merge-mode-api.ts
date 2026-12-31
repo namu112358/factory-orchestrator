@@ -1,11 +1,9 @@
-import type { MergeMode } from "../flow/core/change-class.ts";
 import {
-  type CostsCappedChange,
-  type MergeModeChange,
-  parseCostsCappedChange,
-  parseMergeModeChange,
-  savedCostsCapped,
-  savedMergeMode,
+  needsLimitsCheck,
+  parseTargetChange,
+  type SavedTarget,
+  savedTarget,
+  type TargetChange,
 } from "./core/merge-mode.ts";
 import { listManaged } from "./managed-list.ts";
 import { whenManaged } from "./managers.ts";
@@ -15,9 +13,8 @@ import { MALFORMED, rowNamed, writeSetting } from "./settings-store.ts";
 import { visible } from "./view.ts";
 
 /**
- * Merge Mode（台帳の settings の MERGE_MODE）と、支払い先の上限の印（COSTS_CAPPED）を、リポジトリごとに選ぶ
- * （docs/design/console.md の「Merge Mode を選ぶ」）。別の道にするのは、印の記録の表がまだ無い D1 でも、Merge Mode は変えられるようにするため。
- * 見るのは、そのリポジトリを GitHub で見られる人、変えるのは、どちらも守りが弱まるので、管理する人（managers.ts）だけ
+ * 「レビューする対象」（台帳の settings の MERGE_MODE）を、リポジトリごとに選ぶ（docs/design/console.md の「レビューする対象を選ぶ」）。
+ * 見るのは、そのリポジトリを GitHub で見られる人、変えるのは、守りが弱まるので、管理する人（managers.ts）だけ
  */
 type Row = {
   repository: string;
@@ -26,137 +23,87 @@ type Row = {
   changed_at: number | null;
 };
 
-const rowsWith =
-  (changes: "merge_mode_changes" | "costs_capped_changes") =>
-  async (env: PortsEnv, who: Session, account: string): Promise<Row[]> => {
-    const found = await env.DB.prepare(
-      `SELECT r.repository, r.settings, c.changed_by, c.changed_at
-       FROM repositories r
-       LEFT JOIN ${changes} c ON c.id =
-         (SELECT MAX(id) FROM ${changes} WHERE repository = r.repository)
-       WHERE lower(r.repository) LIKE ?1 AND ${visible("r.repository", { id: "?2", account: "?3" })}
-       ORDER BY r.repository`,
-    )
-      .bind(`${account}/%`, who.view, account)
-      .all<Row>();
-    return found.results;
-  };
-
-const modeRows = rowsWith("merge_mode_changes");
-const costsRows = rowsWith("costs_capped_changes");
-
-export const listMergeModes = (env: PortsEnv, who: Session, account: string): Promise<ApiAnswer> =>
-  listManaged(env, who, account, {
-    rows: modeRows,
-    chosen: (settings) => ({ merge_mode: savedMergeMode(settings).mode }),
-  });
-
-const UNKNOWN = refuse(400, "本体の Worker が見ていないリポジトリです");
-
-async function store(
-  env: PortsEnv,
-  who: Session,
-  given: { row: Row; from: MergeMode | null; to: MergeMode; now: number },
-): Promise<ApiAnswer> {
-  const { row, from, to, now } = given;
-  const note = env.DB.prepare(
-    `INSERT INTO merge_mode_changes (repository, from_mode, to_mode, changed_by, changed_at)
-     SELECT ?1, ?2, ?3, ?4, ?5 WHERE changes() > 0`,
-  ).bind(row.repository, from, to, who.login.toLowerCase(), now);
-  const refused = await writeSetting(env, { row, name: "MERGE_MODE", value: to, now }, note);
-  return refused ?? { status: 200, body: { changed: true, merge_mode: to } };
+/** 前の 2 つの表は、もう書かず、「最後に変えた」を出すために読む */
+async function targetRows(env: PortsEnv, who: Session, account: string): Promise<Row[]> {
+  const found = await env.DB.prepare(
+    `WITH changes AS (
+       SELECT repository, changed_by, changed_at, 3 AS source, id FROM review_target_changes
+       UNION ALL SELECT repository, changed_by, changed_at, 2, id FROM costs_capped_changes
+       UNION ALL SELECT repository, changed_by, changed_at, 1, id FROM merge_mode_changes
+     ), latest AS (
+       SELECT repository, changed_by, changed_at,
+         ROW_NUMBER() OVER (PARTITION BY repository ORDER BY changed_at DESC, source DESC, id DESC) AS place
+       FROM changes
+     )
+     SELECT r.repository, r.settings, c.changed_by, c.changed_at
+     FROM repositories r
+     LEFT JOIN latest c ON c.repository = r.repository AND c.place = 1
+     WHERE lower(r.repository) LIKE ?1 AND ${visible("r.repository", { id: "?2", account: "?3" })}
+     ORDER BY r.repository`,
+  )
+    .bind(`${account}/%`, who.view, account)
+    .all<Row>();
+  return found.results;
 }
 
-/** 書かない理由（無ければ null）。もう頼んだ型なら、画面が古くても断らない（返事だけが失われた後の送り直し） */
-function refusal(
-  { mode, malformed }: ReturnType<typeof savedMergeMode>,
-  { merge_mode: to, shown }: MergeModeChange,
+export const listReviewTargets = (
+  env: PortsEnv,
+  who: Session,
+  account: string,
+): Promise<ApiAnswer> =>
+  listManaged(env, who, account, {
+    rows: targetRows,
+    chosen: (settings): SavedTarget => {
+      const { malformed: _, ...saved } = savedTarget(settings);
+      return saved;
+    },
+  });
+
+/** 書かずに返す答え（書くなら null） */
+function unwritten(
+  { value: from, malformed }: ReturnType<typeof savedTarget>,
+  asked: TargetChange,
 ): ApiAnswer | null {
   if (malformed) return MALFORMED;
-  return mode === to || mode === shown
-    ? null
-    : refuse(409, "画面の型が、今の型と違います。読み直してください");
+  // もう頼んだ値なら、画面が古くても断らない（返事だけが失われた後の送り直し）
+  if (from === asked.target) return { status: 200, body: { changed: false, target: from } };
+  if (from !== asked.shown) {
+    return refuse(409, "画面の設定が、今の設定と違います。読み直してください");
+  }
+  return needsLimitsCheck(from, asked.target) && !asked.limits_checked
+    ? refuse(400, "支払い先の上限を確かめてから、選んでください")
+    : null;
 }
 
 async function change(
   env: PortsEnv,
   who: Session,
   account: string,
-  { asked, now }: { asked: MergeModeChange; now: number },
+  { asked, now }: { asked: TargetChange; now: number },
 ): Promise<ApiAnswer> {
-  const { repository, merge_mode: to } = asked;
-  const rows = await modeRows(env, who, account);
-  const row = rowNamed(rows, repository);
-  if (row === undefined) return UNKNOWN;
-  const saved = savedMergeMode(row.settings);
-  const refused = refusal(saved, asked);
-  if (refused !== null) return refused;
-  const from = saved.mode;
-  if (from === to) return { status: 200, body: { changed: false, merge_mode: to } };
-  return store(env, who, { row, from, to, now });
+  const { target: to } = asked;
+  const row = rowNamed(await targetRows(env, who, account), asked.repository);
+  if (row === undefined) return refuse(400, "本体の Worker が見ていないリポジトリです");
+  const saved = savedTarget(row.settings);
+  const answer = unwritten(saved, asked);
+  if (answer !== null) return answer;
+  const note = env.DB.prepare(
+    `INSERT INTO review_target_changes (repository, from_value, to_value, changed_by, changed_at)
+     SELECT ?1, ?2, ?3, ?4, ?5 WHERE changes() > 0`,
+  ).bind(row.repository, saved.value, to, who.login.toLowerCase(), now);
+  const failed = await writeSetting(env, { row, name: "MERGE_MODE", value: to, now }, note);
+  return failed ?? { status: 200, body: { changed: true, target: to } };
 }
 
-type Switch<Asked> = {
-  parse: (body: unknown) => Asked | null;
-  refused: string;
-  run: (
-    env: PortsEnv,
-    who: Session,
-    account: string,
-    given: { asked: Asked; now: number },
-  ) => Promise<ApiAnswer>;
-};
-
-const switching =
-  <Asked extends { repository: string }>({ parse, refused, run }: Switch<Asked>) =>
-  (
-    env: PortsEnv,
-    who: Session,
-    account: string,
-    { body, now }: { body: unknown; now: number },
-  ): Promise<ApiAnswer> =>
-    whenManaged(env, who, account, {
-      asked: parse(body),
-      malformed: "切り替えの中身の形が合いません",
-      refused,
-      run: (asked) => run(env, who, account, { asked, now }),
-    });
-
-export const changeMergeMode = switching({
-  parse: parseMergeModeChange,
-  refused: "Merge Mode を変えられるのは、管理する人だけです",
-  run: change,
-});
-
-export const listCostsCapped = (env: PortsEnv, who: Session, account: string): Promise<ApiAnswer> =>
-  listManaged(env, who, account, {
-    rows: costsRows,
-    chosen: (settings) => ({ on: savedCostsCapped(settings).on }),
-  });
-
-async function turnCostsCapped(
+export const changeReviewTarget = (
   env: PortsEnv,
   who: Session,
   account: string,
-  { asked: { repository, on }, now }: { asked: CostsCappedChange; now: number },
-): Promise<ApiAnswer> {
-  const row = rowNamed(await costsRows(env, who, account), repository);
-  if (row === undefined) return UNKNOWN;
-  const before = savedCostsCapped(row.settings);
-  if (before.malformed) return MALFORMED;
-  if (before.on === on) return { status: 200, body: { changed: false, on } };
-  const from = before.saved ? Number(before.on) : null;
-  const note = env.DB.prepare(
-    `INSERT INTO costs_capped_changes (repository, from_on, to_on, changed_by, changed_at)
-     SELECT ?1, ?2, ?3, ?4, ?5 WHERE changes() > 0`,
-  ).bind(row.repository, from, Number(on), who.login.toLowerCase(), now);
-  const setting = { row, name: "COSTS_CAPPED", value: String(on), now };
-  const refused = await writeSetting(env, setting, note);
-  return refused ?? { status: 200, body: { changed: true, on } };
-}
-
-export const changeCostsCapped = switching({
-  parse: parseCostsCappedChange,
-  refused: "支払い先の上限の印を入・切できるのは、管理する人だけです",
-  run: turnCostsCapped,
-});
+  { body, now }: { body: unknown; now: number },
+): Promise<ApiAnswer> =>
+  whenManaged(env, who, account, {
+    asked: parseTargetChange(body),
+    malformed: "切り替えの中身の形が合いません",
+    refused: "レビューする対象を変えられるのは、管理する人だけです",
+    run: (asked) => change(env, who, account, { asked, now }),
+  });
