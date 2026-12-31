@@ -255,8 +255,6 @@ const COMMITS_BY_NAME = new Map([
 const SHELLS = new Set(["bash", "sh", "zsh", "dash"]);
 /** 値を 1 つ取るシェルの長い選択肢 */
 const SHELL_VALUE_OPTIONS = new Set(["--rcfile", "--init-file"]);
-/** bash は長い選択肢を `-` 1 つでも受ける。そのうち `c` を含むもの（-c を含むまとまりと取り違えない） */
-const SINGLE_DASH_LONG = new Set(["-norc", "-rcfile", "-restricted"]);
 /** 短い選択肢のまとまり（-lc・+x など） */
 const SHORT_OPTIONS = /^[-+][A-Za-z]+$/;
 /** -c か、c を含むまとまり */
@@ -278,15 +276,18 @@ function shellValueCount(option) {
 }
 
 /**
- * シェルの -c（-lc・-ce のようなまとまりも）が動かすコマンドの文字列（無ければ空）。
- * -c のすぐ後とは限らない。シェルは、残りの選択肢とその値を読み終えた後の、最初の語を動かす（bash -c -e "…"）
+ * シェルの -c（-lc・-ce のようなまとまりも）が動かすコマンドの文字列の候補。
+ * -c のすぐ後とは限らない。シェルは、残りの選択肢とその値を読み終えた後の、最初の語を動かす（bash -c -e "…"）。
+ * -c に見える語が、前の選択肢の値や名前のことがある（--rcfile -coo -c "…"・zsh の -ocorrect -c "…"）ので、最初の 1 つに決めず、どれも起点にする
  * @param {string[]} words
  */
-function shellScript(words) {
-  let i = words.findIndex((w) => COMMAND_OPTION.test(w) && !SINGLE_DASH_LONG.has(w));
-  if (i < 0) return "";
-  while (i < words.length && /^[-+]/.test(words[i])) i += 1 + shellValueCount(words[i]);
-  return words[i] ?? "";
+function shellScripts(words) {
+  return words.flatMap((word, at) => {
+    if (!COMMAND_OPTION.test(word)) return [];
+    let i = at;
+    while (i < words.length && /^[-+]/.test(words[i])) i += 1 + shellValueCount(words[i]);
+    return words.slice(i, i + 1);
+  });
 }
 
 /**
@@ -298,7 +299,7 @@ function shellScript(words) {
  */
 function matchesInShell(name, words, byName, depth) {
   if (depth >= MAX_DEPTH) return false;
-  if (SHELLS.has(name)) return runs(shellScript(words), byName, depth + 1);
+  if (SHELLS.has(name)) return shellScripts(words).some((script) => runs(script, byName, depth + 1));
   return name === "eval" && runs(words.slice(1).join(" "), byName, depth + 1);
 }
 

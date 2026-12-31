@@ -132,6 +132,10 @@ describe("外へ送るコマンドの見分け（isOutward）", () => {
       // bash は、長い選択肢を - 1 つでも受ける
       "bash -norc -c",
       "bash -rcfile x -c",
+      // -c に見える語が、前の選択肢の値や名前
+      "bash --rcfile -coo -c",
+      "bash --init-file -coo -c",
+      "zsh -ocorrect -c",
     ]) {
       for (const inner of ["git push", "gh pr edit 3"]) {
         const command = `${shell} "${inner}"`;
@@ -144,7 +148,6 @@ describe("外へ送るコマンドの見分け（isOutward）", () => {
     for (const c of [
       'bash --rcfile "git push"',
       'bash --norc "git push"',
-      'bash -norc "git push"',
       'bash -l "git push"',
       'bash -C "git push"',
       'bash -lc "pnpm test"',
