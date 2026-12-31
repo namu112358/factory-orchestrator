@@ -119,6 +119,7 @@ export function findWatched(
 /** 台帳に行のあるリポジトリには継がない Worker の値。止め方は持ち主が行で選び、画面も行だけを見せる（docs/design/console.md） */
 const NOT_INHERITED = {
   MERGE_MODE: undefined,
+  COSTS_CAPPED: undefined,
   LOCAL_CI_MODE: undefined,
   PROTECTED_PATHS: undefined,
   TRUNK_MERGE_PROTECTION: undefined,

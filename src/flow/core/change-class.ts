@@ -30,10 +30,21 @@ export type MergeMode = "hitl" | "hotl";
 export const mergeModeOf = (value: string | undefined): MergeMode =>
   value === "hotl" ? "hotl" : "hitl";
 
-const waits = (kind: ChangeKind, mode: MergeMode): boolean =>
-  mode === "hitl"
-    ? kind !== "変わらない"
-    : kind === "守りを弱める" || kind === "リスクが高い" || kind === "費用が増える";
+/**
+ * 承認の判定に渡す止め方。"hotl-capped" は、使っている支払い先のどれにも上限を付けたと持ち主が印を付けた自律型で、「費用が増える」を
+ * 待たせない。印を別に渡すと、渡し忘れた所だけ答えが食い違い、慎重型にも付けられるので、1 つの値にする
+ */
+export type ApprovalMode = MergeMode | "hotl-capped";
+
+/** 上限の印は "true" のときだけ数え、慎重型では効かせない */
+export const approvalModeOf = (mode: MergeMode, capped: string | undefined): ApprovalMode =>
+  mode === "hotl" && capped === "true" ? "hotl-capped" : mode;
+
+const waits = (kind: ChangeKind, mode: ApprovalMode): boolean => {
+  if (mode === "hitl") return kind !== "変わらない";
+  if (kind === "費用が増える") return mode !== "hotl-capped";
+  return kind === "守りを弱める" || kind === "リスクが高い";
+};
 
 type Classified = { kind: ChangeKind; reason: string };
 
@@ -84,7 +95,7 @@ const LOOSE =
  * 「大きい」などは普通の言葉なので、saysWeaker ほど広げず、「区分:」（間は記号だけ）から「—」までに限る。「リスクが高い」と
  * 「費用が増える」は、表の行やコロンの無い形でも数える。行や名前の途中のコメント・記号・空白で読み落とさないように、除いた文も読む
  */
-const waitingKindIn = (body: string, mode: MergeMode): ChangeKind | undefined => {
+const waitingKindIn = (body: string, mode: ApprovalMode): ChangeKind | undefined => {
   const shown = withoutComments(body);
   const texts = [body, shown, bare(shown)];
   if (texts.some(saysWeaker)) return "守りを弱める";
@@ -109,7 +120,7 @@ const hasUnknownKind = (body: string): boolean =>
     return name !== "" && kindOf(name) === undefined;
   });
 
-const bodyReason = (body: string, mode: MergeMode): string | undefined => {
+const bodyReason = (body: string, mode: ApprovalMode): string | undefined => {
   if (classificationOf(body) === undefined || hasUnknownKind(body))
     return "本文に、区分の行が無いか、読めない";
   const kind = waitingKindIn(body, mode);
@@ -117,7 +128,7 @@ const bodyReason = (body: string, mode: MergeMode): string | undefined => {
   return saysSelfDecided(body) ? "区分を、この変更を書いた AI が自分で決めている" : undefined;
 };
 
-const pastReason = (past: string | null, mode: MergeMode): string | undefined => {
+const pastReason = (past: string | null, mode: ApprovalMode): string | undefined => {
   if (past === null) return "本文の前の版に、読めないものがある";
   const kind = waitingKindIn(past, mode);
   if (kind !== undefined) return `本文の前の版で、区分が「${kind}」だった`;
@@ -131,7 +142,7 @@ const pastReason = (past: string | null, mode: MergeMode): string | undefined =>
 export const approvalReason = (
   body: string,
   history: readonly (string | null)[],
-  mode: MergeMode,
+  mode: ApprovalMode,
 ): string | undefined =>
   bodyReason(body, mode) ??
   history.map((past) => pastReason(past, mode)).find((reason) => reason !== undefined);

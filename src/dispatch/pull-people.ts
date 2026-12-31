@@ -1,5 +1,5 @@
 import type { GithubClient } from "../github/client.ts";
-import { chosenMergeMode, repositoryOf } from "../repository/repository.ts";
+import { chosenApprovalMode, repositoryOf } from "../repository/repository.ts";
 import { type GithubVerdict, writeResult, type WriteResult } from "./core/dispatch.ts";
 import {
   assigned,
@@ -38,7 +38,7 @@ export async function settlePeople(
   target: Target,
   { request, pull }: { request: PeopleRequest; pull: unknown },
 ): Promise<number | null> {
-  const people = pullPeople(pull, chosenMergeMode(env));
+  const people = pullPeople(pull, chosenApprovalMode(env));
   if (people === null) return null;
   const step = peopleStep(request, people);
   const rows: Row[] = [];
