@@ -18,6 +18,7 @@ import start from "../../docs/jobs/start.md";
 import verify from "../../docs/jobs/verify.md";
 import entry from "../../docs/routine/entry.md";
 import threadJudge from "../../docs/routine/thread-judge.md";
+import threadReview from "../../docs/routine/thread-review.md";
 
 /**
  * 手順の文を Worker に束ねる。仕事をするリポジトリに docs/jobs/ が無くても、オーケストレーターが `/claim` の答えと相談の文で渡せるようにするため
@@ -53,3 +54,6 @@ export const ASSESS_GUIDE: string = assess;
 
 /** レビューのスレッドを判定する基準。判定用の Routine にも Claude API にも、同じ文を渡す */
 export const THREAD_JUDGE_GUIDE: string = threadJudge;
+
+/** その判定を、別の AI が見直すときの基準 */
+export const THREAD_REVIEW_GUIDE: string = threadReview;
