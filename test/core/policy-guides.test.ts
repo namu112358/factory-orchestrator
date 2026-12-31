@@ -82,7 +82,7 @@ describe("型の確かめ方（docs/jobs/classify.md）", () => {
     for (const kind of picked) {
       const body = `区分: ${kind} — a`;
       assert.equal(approvalReason(body, [], "hotl"), undefined, kind);
-      const reason = approvalReason(body, [], "hitl");
+      const reason = approvalReason(body, [], "behavior");
       assert.ok(reason !== undefined && guide.includes(`「${reason}」`), kind);
     }
   });
