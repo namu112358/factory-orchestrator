@@ -37,24 +37,23 @@ const wordsOf = (text: string): string => text.replace(ITEM_MARK, "").trim();
 const levelOf = ({ kind, shown }: BodyLine): number =>
   kind === "text" ? (HEADING.exec(shown)?.[1]?.length ?? 0) : 0;
 
-/** その名前の見出しの下の文を、見出しごとに返す（次の同じ深さか浅い見出しまで）。中身の無い見出しは、無いものとする */
+/** その名前の見出しの下の文を、見出しごとに返す（次の同じ深さか浅い見出しまで） */
 function sectionsOf(lines: readonly BodyLine[], name: string): string[][] {
   return lines.flatMap((heading, at) => {
     const level = levelOf(heading);
     if (level === 0 || heading.shown.trim().slice(level).trim() !== name) return [];
     const rest = lines.slice(at + 1);
     const end = rest.findIndex((l) => levelOf(l) > 0 && levelOf(l) <= level);
-    const under = rest.slice(0, end === -1 ? rest.length : end).map((l) => wordsOf(l.shown));
-    const words = under.filter((text) => text !== "");
-    return words.length > 0 ? [words] : [];
+    const under = end === -1 ? rest : rest.slice(0, end);
+    return [under.map((l) => wordsOf(l.shown)).filter((words) => words !== "")];
   });
 }
 
-/** 「目的」「受入条件」の見える文が同じか。どちらかの見出しが無ければ、同じと言えない */
+/** 「目的」「受入条件」の見える文が同じか。どちらかの見出しか、最初の見出しの中身が無ければ、同じと言えない */
 export const sameScope = (before: readonly BodyLine[], now: readonly BodyLine[]): boolean =>
   ["目的", "受入条件"].every((name) => {
-    const [was, is] = [before, now].map((lines) => JSON.stringify(sectionsOf(lines, name)));
-    return is !== "[]" && was === is;
+    const [was, is] = [before, now].map((lines) => sectionsOf(lines, name));
+    return is?.[0]?.[0] !== undefined && JSON.stringify(was) === JSON.stringify(is);
   });
 
 /** 残りの受入条件が、どれも Issue の「受入条件」の見える行か。同じ名前の見出しが後ろにもあれば、前の版の写しとみて読まない */

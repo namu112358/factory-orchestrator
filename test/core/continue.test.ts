@@ -17,7 +17,7 @@ type Change = Partial<ContinueFacts>;
 const BODY = "## 目的\n速くする。\n\n## 受入条件\n- [ ] A\n- [ ] B\n- [ ] C";
 const LABELS = ["next:implement", "risk:moderate", "effort:medium"];
 const LIGHT = "risk:minor effort:low";
-const remaining = { criteria: ["A"], next: "A を作る", files: ["src/a.ts"], human: false };
+const remaining = { criteria: ["C"], next: "C を作る", files: ["src/a.ts"], human: false };
 
 const FACTS: ContinueFacts = {
   remaining,
@@ -63,7 +63,7 @@ answers(null, "どの場合にも当たらない", {}, { codeowners: "", ...guar
 answers(null, "チェックの印だけが変わった", bodies(BODY.replace("[ ] B", "[x] B")));
 answers(null, "見立てが軽くなった", labels(LIGHT, LABELS.join(" ")));
 answers(null, "記号の入ったファイルの名前", files("app/(shop)/[id]/page.tsx docs/設計.md"));
-answers(null, "2 回めの続きで、残りが減った", again(1, "A", "B"));
+answers(null, "2 回めの続きで、残りが減った", again(1, "B", "C"));
 answers("no-remaining", "1. 残りが無いか、形が合わない", { remaining: null });
 answers("off-scope", "2. 受入条件に無い残り", left({ criteria: ["A", "D"] }));
 answers(
@@ -93,7 +93,7 @@ answers("guarded-files", "4. 番人", files("src/a.ts src/guard.ts"), files(".gi
 answers("guarded-files", "4. 仕組みのファイル", files(".claude/a.json"), files("docs/jobs/a.md"));
 answers("guarded-files", "4. PROTECTED_PATHS のファイル", files("migrations/0001_a.sql"));
 const UNSURE =
-  "docs/ src/dispatch src/*.ts src/{a,guard}.ts /AGENTS.md `AGENTS.md` ./src/guard.ts docs/../AGENTS.md a.ts・AGENTS.md AGENTS.md（注）";
+  "docs/ src/dispatch pkg.d/guard src/*.ts src/{a,guard}.ts /AGENTS.md `AGENTS.md` ./src/guard.ts docs/../AGENTS.md a.ts・AGENTS.md AGENTS.md（注）";
 for (const path of UNSURE.split(" ")) {
   answers("guarded-files", `4. 1 つのファイルと言い切れないパス ${path}`, files(path));
 }
@@ -102,7 +102,7 @@ answers("guarded-files", "4. 設定を読めない", guards("", "unavailable"));
 answers("guarded-files", "4. 設定に読めない項目がある", guards("*.sql", undefined));
 answers("needs-human", "5. 人の操作か答えが要る", left({ human: true }));
 answers("no-progress", "6. PR がマージされずに閉じた", { merged: false });
-answers("no-progress", "6. 2 回めの続きで、残りが減っていない", again(1, "A"), again(1, "B", "C"));
+answers("no-progress", "6. 2 回めの続きで、残りが減っていない", again(1, "C"), again(1, "A", "B"));
 answers("no-progress", "6. 2 回めの続きで、前の残りが分からない", { continued: 1 });
 answers("held", "7. リポジトリを止めている", { stopped: true });
 for (const label of ["state:needs-answer", "state:needs-help", "next:human"]) {
@@ -110,7 +110,7 @@ for (const label of ["state:needs-answer", "state:needs-help", "next:human"]) {
 }
 answers("untrusted-author", "8. 書いた人が外の人", { authorTrust: "outside" });
 answers("untrusted-author", "8. 書いた人を確かめられない", { authorTrust: "unverified" });
-answers("limit", "9. 2 回続けた", again(2, "A", "B"));
+answers("limit", "9. 2 回続けた", again(2, "B", "C"));
 answers("no-remaining", "2 つ以上に当たれば、番号の小さいほう", { remaining: null, stopped: true });
 
 it("仕組みのファイルの一覧は、整えの手順書（docs/jobs/refine.md）と同じ", () => {

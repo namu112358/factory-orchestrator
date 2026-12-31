@@ -44,10 +44,11 @@ it("inCriteria: チェックと箇条書きの印を除いて、文字どおり�
 
 it("inCriteria: 見出しが無い本文・隠しコメント・後ろに残した前の版の受入条件には当たらない", () => {
   assert.equal(inCriteria("A が動く", left("A が動く")), false);
-  for (const hidden of ["<!--\n- B が動く\n-->", "<!--\n- B が動く"]) {
-    assert.equal(inCriteria(BODY.replace("- [x] B が動く", hidden), left("B が動く")), false);
-  }
-  assert.equal(inCriteria(`${BODY}\n## 受入条件\n- 前の条件`, left("前の条件")), false);
+  assert.equal(inCriteria(BODY.replace("- [x]", "<!--\n-"), left("B が動く")), false);
+  assert.equal(inCriteria(BODY.replace("- [x] B", "<!--\n- B\n-->"), left("B")), false);
+  const old = "\n## 受入条件\n- 前の条件";
+  assert.equal(inCriteria(BODY + old, left("前の条件")), false);
+  assert.equal(inCriteria(`## 受入条件\n<!-- 書く -->${old}`, left("前の条件")), false);
 });
 
 it("inCriteria: 節は、次の同じ深さか浅い見出しまで。小さい見出しと、囲みの中の `#` では切れない", () => {
