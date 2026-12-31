@@ -74,11 +74,12 @@ export class PlanObserve {
     return fact.conclusion === "success" && readsCheck(fact, this.host.naming());
   }
 
-  /** 会話で進めた PR のうち、衝突したことも、Ready にすることも、門のチェックを待つことも無く、台帳に行を作らないもの */
+  /** 会話で進めた PR のうち、衝突したことも、Ready にすることも、チェックを待つことも無く、台帳に行を作らないもの */
   untouched(issue: number, { pull }: Observed): boolean {
     if (pull?.attended === undefined || issueRow(this.host.sql, issue) !== null) return false;
     if (pull.conflict || pull.conflictPending) return false;
-    return pull.attended.ready !== true && !gatesMissing(pull);
+    const { ready, unfinished } = pull.attended;
+    return ready !== true && unfinished !== true && !gatesMissing(pull);
   }
 
   /** 会話で進めた PR では、担当者を直しの回の持ち主にする（Issue の出来事が届かないので、読んだ姿から覚える） */

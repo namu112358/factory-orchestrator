@@ -124,10 +124,11 @@ function applyAction(
   }
 }
 
-/** 最初に見た時刻を残すため、もう見た頭なら足さない */
+/** 最初に見た時刻を残すため、もう見た頭なら足さない。最後に閉じる前に見た頭は、開き直した後に見た時刻に替える */
 function seeHead(next: Draft, a: Extract<PlanAction, { type: "see-head" }>, now: number): void {
-  if (next.heads.some((h) => h.pr === a.pr && h.sha === a.sha)) return;
-  next.heads.push({ pr: a.pr, sha: a.sha, firstSeenAt: now });
+  const head = next.heads.find((h) => h.pr === a.pr && h.sha === a.sha);
+  if (head === undefined) next.heads.push({ pr: a.pr, sha: a.sha, firstSeenAt: now });
+  else if (next.closedAt !== null && head.firstSeenAt <= next.closedAt) head.firstSeenAt = now;
 }
 
 function applyRunAction(
@@ -158,6 +159,18 @@ function markLabelCleared(next: Draft, since: number, now: number): void {
   }
 }
 
+const newWait = (a: Extract<PlanAction, { type: "wait" }>, now: number): WaitRow => ({
+  reason: a.reason,
+  since: now,
+  labelWrittenAt: a.labelWritten ? now : null,
+  releasedAt: null,
+  labelClearedAt: null,
+  run: a.run,
+  sha: a.sha,
+  toldAt: null,
+  ...(a.unfinished === true ? { unfinished: true } : {}),
+});
+
 function applyWaitAction(
   next: Draft,
   a: Extract<PlanAction, { type: "wait" | "unwait" | "label-cleared" | "tell" }>,
@@ -165,16 +178,7 @@ function applyWaitAction(
 ): void {
   switch (a.type) {
     case "wait": {
-      next.waits.push({
-        reason: a.reason,
-        since: now,
-        labelWrittenAt: a.labelWritten ? now : null,
-        releasedAt: null,
-        labelClearedAt: null,
-        run: a.run,
-        sha: a.sha,
-        toldAt: null,
-      });
+      next.waits.push(newWait(a, now));
       break;
     }
     case "unwait": {
