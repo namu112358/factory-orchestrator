@@ -216,10 +216,12 @@ Approve の後に足された commit（衝突の直しも）が、見直され�
 
 PR が持ち主の Approve を待つか（[classify.md](../jobs/classify.md)）を、本体の Worker が判定し、App の名前のチェック `merge-approval` に書きます（`src/dispatch/approval-check.ts`）。Mergify（`.mergify.yml`）は、これが success でない PR を、持ち主の Approve まで列に入れません。
 
-- Worker に置くのは、型（慎重型・自律型）をリポジトリごとの設定 `MERGE_MODE` から読めて、ほかのリポジトリでも、ワークフローを置かずに同じ判定を使えるためです。GitHub Actions で判定していたときと違い、判定に使うのは配った版だけで、PR の中身では変わりません。判定を変えた PR は、配ってから効きます。設定の無いリポジトリには書きません（台帳を読めない間と、`settings` が壊れて Merge Mode も読めないときの AI の回の PR を除く）。Worker に置いた値は、台帳に行の無い環境変数のリポジトリだけに効きます。行があれば行の設定だけを読むので、管理画面の表示とずれません。台帳を読めない間は、行の値が分からないので、慎重型で判定します。
+- Worker に置くのは、「レビューする対象」をリポジトリごとの設定 `MERGE_MODE` から読めて、ほかのリポジトリでも、ワークフローを置かずに同じ判定を使えるためです。GitHub Actions で判定していたときと違い、判定に使うのは配った版だけで、PR の中身では変わりません。判定を変えた PR は、配ってから効きます。設定の無いリポジトリには書きません（台帳を読めない間と、`settings` が壊れて Merge Mode も読めないときの AI の回の PR を除く）。Worker に置いた値は、台帳に行の無い環境変数のリポジトリだけに効きます。行があれば行の設定だけを読むので、管理画面の表示とずれません。台帳を読めない間は、行の値が分からないので、慎重型で判定します。
 - AI の回の PR が、リポジトリの設定 `PROTECTED_PATHS` のファイルを変えていれば、区分によらず待たせます（[repositories.md](repositories.md) の「AI の回に変えさせないファイル」）。
-- 自律型で、設定 `COSTS_CAPPED` が `true` なら、「費用が増える」だけでは待たせません（[classify.md](../jobs/classify.md) の「リポジトリの止め方」）。
-- 自律型では、「守りを弱める」「リスクが高い」で待つ PR のうち、本文に `方針: <承認の ID> の範囲内 — <理由>` の行があり、その方針（[console.md](console.md) の「方針の案」）が有効なものを待たせません（Issue #1822）。
+- `MERGE_MODE` の 4 つの値（`all`・`behavior`・`high-risk`・`irreversible`）と前の値（`hitl`・`hotl`）が、どの区分を待たせるかは、[classify.md](../jobs/classify.md) の「リポジトリの止め方」にあります。前の `hotl` だけは、設定 `COSTS_CAPPED` が `true` になるまで「費用が増える」も待たせます。支払い先の上限を確かめていないためです。
+  - 承認のほかの判定が今の段を読む関数（`src/repository/repository.ts` の `chosenReviewScope`）は、上限を確かめていない `hotl` に `behavior` を返します。`high-risk` を返すと、確かめる前に自動が広がるためです。
+  - 前の版の Worker に戻すと、新しい値は「知らない値」なので慎重型（`behavior` と同じ）で動き、区分「重いが取り消せる」は「表に無い名前」として待ちます。どちらも待つ側です。ただし `all` のリポジトリでは、戻している間と、台帳を読めない間は、「変わらない」を待たせません。
+- 自律型（`high-risk`・`irreversible`・`hotl`）では、「守りを弱める」「リスクが高い」「重いが取り消せる」で待つ PR のうち、本文に `方針: <承認の ID> の範囲内 — <理由>` の行があり、その方針（[console.md](console.md) の「方針の案」）が有効なものを待たせません（Issue #1822）。
   - 範囲に収まるかは、書いた本人でない AI が判定し、Worker は確かめられません。確かめるのは、承認が同じリポジトリの有効なものか、結んだ Issue（本文の結ぶ行とその続きの行の番号・ブランチの名前が指すもの・GitHub の画面の横の欄で結んだもの）が全部、方針の Issue かその直接の子か、「範囲外」と書いたことが無いか、だけです。判定の誤りは、後から見つけます。どの方針で待たせなかったかは、チェックの要約に出ます。版を配る前の一覧（`scripts/release-review.ts`）は、この要約を読んで印を付けます。
   - 外せるのは区分の理由だけで、ほかの待つ理由が 1 つでも残れば待ちます。「費用が増える」は、方針でなく予算の枠で決めるので外しません。
   - 「範囲外」は、判定の行に限らず、本文と前の版のどこにあっても数えます。書き方の違いで見落とすより、待たせすぎるほうがよいためです。子は GitHub の親子で見ます。親子は後から付け替えられますが、結ぶ Issue も本文で選べるので、分割の記録に絞っても守りは変わりません。
@@ -383,7 +385,7 @@ PR の中身を読んで危なさを分ける役を、リポジトリごとの�
 `/claim` は、その回を取れたのが先の 1 つなら、仕事の中身（`job`・ブランチの名前 `branch`・PR の向き先 `base`。`docs/design/naming.md`）と、その回だけに効く合言葉を返します（オーケストレーターのトランザクションの中で、core の `claim` と、回ごとに 1 行の記録で決める）。取れなければ「何もせずに終える」を返します。どちらも 200 です。鍵が合わない・空なら 401、本文の形が合わなければ 400 です。
 
 ```json
-{ "claimed": true, "action": "work", "issue": 7, "run": 2, "job": "implement", "token": "<43 文字>", "done_url": "https://<Worker の URL>/done", "pr_creator": "routine", "explainer": true, "auto_scope": { "risk": "<上限のラベル>", "effort": "<上限のラベル>" }, "merge_mode": "hitl" }
+{ "claimed": true, "action": "work", "issue": 7, "run": 2, "job": "implement", "token": "<43 文字>", "done_url": "https://<Worker の URL>/done", "pr_creator": "routine", "explainer": true, "auto_scope": { "risk": "<上限のラベル>", "effort": "<上限のラベル>" }, "merge_mode": "hitl", "approval_kinds": ["守りを弱める", "…"] }
 { "claimed": false, "action": "exit" }
 ```
 
@@ -391,7 +393,7 @@ PR の中身を読んで危なさを分ける役を、リポジトリごとの�
 
 `explainer` は、`/done` の `pull_request` で `explainer` を受けられる印です。`pull_request` は知らない項目があると断るので、手順書は、この印を見てから送ります（印の無い古い Worker に送ると、PR を作れなくなる）。
 
-`merge_mode` は、そのリポジトリの Merge Mode（`hitl` は慎重型・`hotl` は自律型。[console.md](console.md) の「Merge Mode を選ぶ」）です。`auto_scope` は、自動で進める危険度と手間の上限（`src/flow/core/flow.json` の `scope.auto`）です。実装の回は、コードを読んで見立て直したときに、付いているラベルより重く、この上限も超えていれば、PR を作らずに `blocked` で止まります（Issue #614）。手順の文に値を写さず、答えで渡します（対象のリポジトリには `flow.json` が無いため）。
+`merge_mode` は、迷ったときの進め方（`hitl` は慎重型・`hotl` は自律型）です。台帳の `MERGE_MODE` が `all`・`behavior` なら `hitl`、`high-risk`・`irreversible` なら `hotl` にします。前の版の手順書を読む回にも通じるように、新しい値はそのまま渡しません。それだけでは `high-risk` と `irreversible`、`all` と `behavior` を見分けられないので、今の設定で待つ区分の一覧を `approval_kinds` で渡します。手順書は、これを見て、承認の問いと解説を付けるかを決めます。`auto_scope` は、自動で進める危険度と手間の上限（`src/flow/core/flow.json` の `scope.auto`）です。実装の回は、コードを読んで見立て直したときに、付いているラベルより重く、この上限も超えていれば、PR を作らずに `blocked` で止まります（Issue #614）。手順の文に値を写さず、答えで渡します（対象のリポジトリには `flow.json` が無いため）。
 
 - 取れるのは、台帳のいちばん新しい回で、まだ終わらず取られていないときだけです。取った後は、生存の知らせで最後の生存の時刻を進めます（取ってから・最後の生存から 20 分で、見直しが期限切れとして出し直す）。
 - 合言葉は 32 バイトの乱数（base64url）です。オーケストレーターは SHA-256 だけを持ちます。

@@ -31,15 +31,35 @@ it("lastTag は、release-please の台帳の版に v を付ける", () => {
   assert.match(lastTag(), /^v\d+\.\d+\.\d+$/u);
 });
 
-describe("reviewComment", () => {
-  const pull = (number: number, line: string) => ({
-    number,
-    title: `題${number}`,
-    body: line,
-    undo: OK,
-    policy: "なし" as const,
-  });
+const pull = (number: number, line: string) => ({
+  number,
+  title: `題${number}`,
+  body: line,
+  undo: OK,
+  policy: "なし" as const,
+});
 
+it("「重いが取り消せる」を、上限の長さの理由ごと、「リスクが高い」の次に畳まずに出す", () => {
+  const heads = ["配る前に見る。", "配る前に見る。D1 に表を足す。"];
+  const reasons = heads.map((head) => head.padEnd(200, "あ"));
+  const text = reviewComment(
+    [
+      pull(1, "区分: 費用が増える — x"),
+      pull(2, "区分: リスクが高い — x"),
+      ...reasons.map((reason, i) => pull(3 + i, `区分: 重いが取り消せる — ${reason}`)),
+      pull(5, "区分: 小さい — x"),
+    ],
+    "o/r",
+  );
+  const shown = text.split("<details>")[0]!;
+  const under = shown.split("### 重いが取り消せる変更（2 件）")[1]!.split("### ")[0]!;
+  for (const [i, reason] of reasons.entries())
+    assert.ok(under.includes(`| #${3 + i} | 題${3 + i} | ${reason} |`));
+  assert.ok(shown.indexOf("### リスクが高い") < shown.indexOf("### 重いが取り消せる"));
+  assert.ok(shown.indexOf("### 重いが取り消せる") < shown.indexOf("### 費用が増える"));
+});
+
+describe("reviewComment", () => {
   it("大きい変更とリスクが高い変更を畳まずに出し、残りは畳んで、どの PR も 1 回ずつ並べる", () => {
     const text = reviewComment(
       [
