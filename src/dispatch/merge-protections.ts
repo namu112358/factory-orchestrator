@@ -145,16 +145,17 @@ export async function oneCommitCheck<M extends { body: unknown; ack: () => void 
   return now;
 }
 
-/** commit ごとに 1 つずつ、間を空けて頼み直す */
+/** commit ごとに 1 つずつ、間を空けて頼み直す。first は、先に空けておく数 */
 export const askEach = (
   env: Env,
   kind: CommitRequest["kind"],
   shas: readonly string[],
+  first = 0,
 ): Promise<void> =>
   askApart(
     env,
     shas.map((sha) => ({ kind, sha })),
-    0,
+    first,
   );
 
 async function recheckAll(env: Env, read: Read, merged?: number): Promise<void> {

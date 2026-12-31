@@ -10,8 +10,9 @@ import {
   UNREAD,
 } from "../github/core/checks-passed.ts";
 import { readHeadChecks } from "../github/observe.ts";
-import { openPulls } from "../github/pull-verdict.ts";
+import { openPulls, type Read } from "../github/pull-verdict.ts";
 import { namingOf } from "../repository/naming.ts";
+import { usesTrunkMergeProtection } from "../repository/repository.ts";
 import { directorOf } from "../repository/scope.ts";
 import { settleWork } from "./app-github.ts";
 import type { Deps } from "./deps.ts";
@@ -33,6 +34,16 @@ const checkIn = (env: Env, d: Deps): CommitCheck<Passed> => ({
   },
 });
 
+/**
+ * 同じ毎時に積まれるマージの決まりの判定が終わってから始める。同じ時刻に届くと、1 回の受け取りで判定するのは 1 つなので積み直しが
+ * 重なり、キューの操作が PR の数の 2 乗で増える
+ */
+async function recheckAll(env: Env, read: Read): Promise<void> {
+  const open = await openPulls(read);
+  const ahead = usesTrunkMergeProtection(env) ? new Set(open.map((p) => p.head.sha)).size : 0;
+  await askEach(env, "checks-passed", headsToMark(open), ahead);
+}
+
 export async function handleChecksPassed(
   message: Message<unknown>,
   { sha }: ChecksPassedRequest,
@@ -45,8 +56,6 @@ export async function handleChecksPassed(
   }
   await settleWork(message, "付いたチェックが全部通ったかのチェック", async () => {
     const github = await githubFor(env, message.attempts, d, checkIn(env, d));
-    await (sha === null
-      ? askEach(env, "checks-passed", headsToMark(await openPulls(github.read)))
-      : settle(github, sha));
+    await (sha === null ? recheckAll(env, github.read) : settle(github, sha));
   });
 }

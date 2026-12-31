@@ -33,10 +33,10 @@ const run = (name: string, conclusion: string | null, app = EXTRA_APP) => ({
 
 const NAMED = [run("check", "success"), run("pr-title", "success")];
 
-const pull = (login = "someone", ref = "topic", from = REPO) => ({
+const pull = (login = "someone", ref = "topic", from = REPO, sha = HEAD) => ({
   number: 41,
   user: { login },
-  head: { ref, sha: HEAD, repo: from },
+  head: { ref, sha, repo: from },
   base: { ref: "main", repo: REPO },
 });
 
@@ -189,6 +189,17 @@ describe("付いたチェックが全部通ったかのチェック", () => {
       expect(answers().at(-1)).toBe("success");
     },
   );
+
+  it("マージの決まりの判定と、同じ時刻に頼まない", async () => {
+    const { f, github } = await setUp();
+    f.extraVars["TRUNK_MERGE_PROTECTION"] = "true";
+    github.pulls = ["a1", "b2", "c3"].map((s) => pull("someone", "topic", REPO, s.repeat(20)));
+    await runReconcile(f.workerEnv(), f.github.fetch);
+    await f.pump();
+    // すぐ受けた 1 つ（偽の GitHub に PR の中身が無く、受け直しになる）のほかの、2 種類 × 3 commit
+    const times = f.statusQueue.filter((m) => m.attempts === 1).map((m) => m.notBefore);
+    expect([times.length, new Set(times).size]).toEqual([5, 5]);
+  });
 
   it("版の PR・列の一時的な PR・影・App の無いリポジトリには書かない。似せた名前の PR には書く", async () => {
     const { github, hourly, answers } = await setUp();
