@@ -2,7 +2,7 @@ import * as v from "valibot";
 
 import { positiveInt, record } from "../../flow/core/schema.ts";
 import { masked } from "./masked-text.ts";
-import type { ReviewThread, ThreadsPage } from "./review-threads.ts";
+import type { ReviewThread, ThreadsPage, WriterKind } from "./review-threads.ts";
 import { markOf, type Seen, type Settled } from "./thread-judge.ts";
 
 /** 第三者役の判定を、レビューのスレッドに書く頼みと、書く文・書くかどうかの判定（docs/design/worker.md の「判定をスレッドに書く」） */
@@ -78,11 +78,17 @@ export function verdictToPost(judged: Verdict, { instructs, closed }: PostedBefo
 
 const hidden = (id: string): string => `<!-- factory-thread-judge:${id} -->`;
 
+const HEAD = "**第三者役の判定: ";
+
 const HEADS: Record<Verdict, string> = {
-  close: "**第三者役の判定: 片付いています**",
-  instruct: "**第三者役の判定: まだ片付いていません**",
-  human: "**第三者役の判定: 人の判断が要ります**",
+  close: `${HEAD}片付いています**`,
+  instruct: `${HEAD}まだ片付いていません**`,
+  human: `${HEAD}人の判断が要ります**`,
 };
+
+/** 第三者役が書いた返信か。控えの文は、終わりの印が切られたり伏せられたりするので、頭の文で見分ける */
+export const isJudgeReply = ({ by, body }: { by: WriterKind; body: string }): boolean =>
+  by === "bot" && body.startsWith(HEAD);
 
 /** AI は人の判断が要るとは言っていないのに、人に回すときの文（verdictToPost） */
 const handedOver = (

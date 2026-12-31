@@ -77,11 +77,13 @@ function redacted(text: string, secrets: readonly string[]): string {
 
 const CUT = "…（以下略）";
 
+export const shortened = (text: string, limit: number): string =>
+  text.length > limit ? `${text.slice(0, limit)}${CUT}` : text;
+
 /** 名前を探すのも伏せるのも、切る前の文でする（切った先にある名前と、切れ目にかかった値を見落とさない） */
 export function keepText(text: string, secrets: readonly string[], limit: number): Kept {
   if (hasSecretName(text)) return { dropped: "secret-name" };
-  const safe = redacted(text, secrets);
-  return { text: safe.length > limit ? `${safe.slice(0, limit)}${CUT}` : safe };
+  return { text: shortened(redacted(text, secrets), limit) };
 }
 
 /** これより短い値を伏せると、ふつうの語まで消える */

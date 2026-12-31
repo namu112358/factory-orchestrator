@@ -11,12 +11,14 @@ import {
   storedAnswer,
 } from "./core/issue-label.ts";
 import { isThreadJudgeRequest } from "./core/thread-judge.ts";
+import { isThreadReviewRequest } from "./core/thread-review.ts";
 import { defaultDeps, type Deps } from "./deps.ts";
 import { choose } from "./issue-label-choose.ts";
 import { apply, END, finish, type Run, type Stop } from "./issue-label-run.ts";
 import { type LabelRun, noteLabelRun, readLabelRun } from "./issue-label-store.ts";
 import { handlePullRisk } from "./pull-risk.ts";
 import { handleThreadJudge } from "./thread-judge.ts";
+import { handleThreadReview } from "./thread-review.ts";
 import { REPOSITORY } from "./write.ts";
 
 async function labelFrom(run: Run, before: LabelRun | null): Promise<Stop> {
@@ -87,7 +89,12 @@ async function handleMessage(
   settings: LabelSettings,
 ): Promise<void> {
   const body = message.body;
-  const known = [isPullRiskRequest, isThreadJudgeRequest, isIssueLabelRequest];
+  const known = [
+    isPullRiskRequest,
+    isThreadJudgeRequest,
+    isThreadReviewRequest,
+    isIssueLabelRequest,
+  ];
   if (!known.some((matches) => matches(body))) {
     console.error("Issue のラベル付けの頼みの形が合いません", message.id);
     message.ack();
@@ -102,6 +109,8 @@ async function handleMessage(
     await handlePullRisk(message, body, env, d);
   } else if (isThreadJudgeRequest(body)) {
     await handleThreadJudge(message, body, env, d);
+  } else if (isThreadReviewRequest(body)) {
+    await handleThreadReview(message, body, env, d);
   }
 }
 
@@ -111,7 +120,7 @@ async function handleMessage(
  * 付けるのは仮の見立てで、確定はリファインメントの回がする。オーケストレーターのラベルの写し（`LabelSync`）では送らない
  * （見立てのラベルを含む写しは、確定を書いたものとして数えられる。src/flow/core/assessment.ts の wroteAssessment）。
  * Routine もキーも登録していないアカウントでは何もしない。止め札では、途中の記録を終えるだけ。影では、選んだものを記録するだけ。
- * 同じキューで、PR の危なさの判定とレビューのスレッドの判定も受ける（pull-risk.ts・thread-judge.ts。Claude API に聞くものを、GitHub への写しと分けるため）
+ * 同じキューで、PR の危なさの判定と、レビューのスレッドの判定・その見直しも受ける（pull-risk.ts・thread-judge.ts・thread-review.ts。Claude API に聞くものを、GitHub への写しと分けるため）
  */
 export async function handleIssueLabelBatch(
   batch: MessageBatch<unknown>,

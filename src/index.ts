@@ -14,6 +14,7 @@ import { handleSessionWork } from "./dispatch/session-work.ts";
 import { recheckStoredApp, withStoredApp } from "./dispatch/stored-app.ts";
 import { connectionsUnknown, withStoredConnections } from "./dispatch/stored-connections.ts";
 import { publishToConsole } from "./dispatch/stored-ports.ts";
+import { askThreadReviews } from "./dispatch/thread-review-pick.ts";
 import { otherAccountCheck } from "./github/other-account.ts";
 import { forwardPendingSafely } from "./ingest/forward.ts";
 import { handleGithub, handleSignal } from "./ingest/ingest.ts";
@@ -326,6 +327,15 @@ export default withCoverage({
       (scoped) => keepFindings(scoped, Date.now()),
       (repository, error) => {
         console.error("検査とレビューの指摘を足せませんでした", repository, error);
+        reportCaughtError(error, "scheduled");
+      },
+      skip,
+    );
+    await eachWatched(
+      env,
+      (scoped) => askThreadReviews(scoped, Date.now()),
+      (repository, error) => {
+        console.error("スレッドの判定の見直しを頼めませんでした", repository, error);
         reportCaughtError(error, "scheduled");
       },
       skip,
