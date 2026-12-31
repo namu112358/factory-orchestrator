@@ -329,7 +329,11 @@ describe("Issue を読む口", () => {
       body: [{ id: 2, body: "新しい" }],
     });
     expect(await get(g, `${REPO}/issues/41/timeline`)).toMatchObject({
-      body: [{ event: "cross-referenced", source: { issue: { number: 141 } } }],
+      body: [
+        { event: "commented", id: 1 },
+        { event: "commented", id: 2 },
+        { event: "cross-referenced", source: { issue: { number: 141 } } },
+      ],
     });
   });
 
