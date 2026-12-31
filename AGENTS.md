@@ -16,6 +16,11 @@ CI（`.github/workflows/ci.yml` の `check`）が、PR ごとに同じ 4 つを�
 
 `pnpm run lint` の負債の検査（`fallow audit` と `scripts/debt-gate.ts`）は、`origin/main` との merge-base を土台にして、変更が足した負債（Fallow の audit・Qlty の smells）だけで落とします。`origin/main` が古いと関係ない差分まで見るので、先に `git fetch origin main` をします。Qlty CLI は初回に `qlty-releases.s3.amazonaws.com` から取ります（版と hash は `scripts/qlty-smells.ts`）。
 
+`src/*/core/` を変えたら、PR を作る前に 1 回 `pnpm run test:mutation` を流します（`origin/main` との merge-base から変えた行をわざと壊し、node:test のテストが落ちるかを見る。約 1 分半。変えていなければすぐ終わる）。出た見逃し（`Survived`）のうち、使う人から見た動きが変わる本物には、テストを足します。同じ動きのままの壊し方や文言など、直さなくてよいものは、そのままにします。マージは止めません。
+
+- 11 件めからと、どのテストも届かない所（`No coverage`）の中身は、続けて `pnpm exec fallow mutation tasks` で見ます。Worker と画面のテストは数えないので、そちらで確かめている所も出ます。
+- `pending` は、時間の上限で見ていない数です。終了コード 2 か `No mutant was counted` のとき、`src/*/core/` を変えたのに `No mutation data` のとき（壊せる行が無いか、設定の誤り）は、1 件も調べられていません（見逃しが無いのとは違う）。
+
 ## 動かし方
 
 - 管理画面: `pnpm run build:console && pnpm run console:demo` で、作り物のデータの入った画面が `http://localhost:8788` に開きます（「GitHub でログイン」を押すと、偽の相手で通る。秘密の値は要らない）。変更前と変更後を並べるときは、`--port` で分けます。
