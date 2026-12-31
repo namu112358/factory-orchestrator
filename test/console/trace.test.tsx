@@ -32,17 +32,26 @@ const SPANS = [
 const UNKNOWN = agent("unknown", [1, 2], { name: "unknown-subagent" });
 
 const open = async (over: object = {}) => {
-  const trace = { repository: "Acme/app", pr: 7, cost_usd: 2.5, dropped_spans: 0, spans: SPANS };
+  const trace = {
+    repository: "Acme/app",
+    pr: 7,
+    title: null,
+    cost_usd: 2.5,
+    dropped_spans: 0,
+    spans: SPANS,
+  };
   const path = "GET /api/accounts/acme/trace?repository=Acme%2Fapp&pr=7";
-  adminApi().on(path, { ...trace, ...over });
+  const api = adminApi().on(path, { ...trace, ...over });
   await openAt("/trace?pr=7");
   await screen.findByText("スパン");
+  return { api, path };
 };
 const figure = (title: string) => screen.getByText(title).nextElementSibling?.textContent;
 
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 describe("PR のトレース", () => {
@@ -55,6 +64,30 @@ describe("PR のトレース", () => {
     expect(figure("別のエージェント")).toBe("2");
     expect(figure("失敗と突き返し")).toBe("2");
     expect(figure("費用")).toBe("$2.50");
+  });
+
+  it("題があれば、題を PR へのリンクにし、番号とリポジトリの名前も出す", async () => {
+    await open({ title: "demo の題" });
+    const link = screen.getByRole("link", { name: "#7 demo の題" });
+    expect(link.getAttribute("href")).toBe("https://github.com/Acme/app/pull/7");
+    expect(screen.getByText(/^Acme\/app ・ .+ から$/u)).toBeTruthy();
+    expect(screen.queryByText(/題の記録がありません/u)).toBeNull();
+  });
+
+  it("題の記録が無ければ、番号とリポジトリの名前を出し、無いと分かる", async () => {
+    await open();
+    expect(screen.getByRole("link", { name: "#7 Acme/app" })).toBeTruthy();
+    expect(screen.getByText(/題の記録がありません/u)).toBeTruthy();
+  });
+
+  it("読み直しに失敗したら、前の数字を残したまま、失敗を出す", async () => {
+    const { api, path } = await open();
+    api.on(path, { error: "読めませんでした" }, 500);
+    vi.spyOn(Date, "now").mockReturnValue(Date.now() + 60_000);
+    window.dispatchEvent(new Event("visibilitychange"));
+    expect(await screen.findByText("読めませんでした")).toBeTruthy();
+    expect(figure("費用")).toBe("$2.50");
+    expect(figure("スパン")).toBe("6");
   });
 
   it.each([
