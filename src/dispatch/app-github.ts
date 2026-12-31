@@ -1,7 +1,8 @@
 /**
  * App の名前で書く受け手（approval-check.ts・merge-protections.ts・trunk-enqueue.ts）が、GitHub に聞く口
  */
-import { DEFAULT_RETRY_AFTER_SECONDS, type GithubVerdict } from "./core/dispatch.ts";
+import { NotFound, type Read } from "../github/pull-verdict.ts";
+import { DEFAULT_RETRY_AFTER_SECONDS, type GithubVerdict, writeResult } from "./core/dispatch.ts";
 import type { WriteUse } from "./core/write-permissions.ts";
 import type { Deps } from "./deps.ts";
 import { appTokenFor, githubCall, writeClient } from "./github-call.ts";
@@ -30,4 +31,38 @@ export async function appGithub(env: Env, attempts: number, d: Deps, use: WriteU
     ask: (route: string, params: object) =>
       githubCall(d, () => client.request(route, { ...repo, ...params }), attempts),
   };
+}
+
+type Ask = Awaited<ReturnType<typeof appGithub>>["ask"];
+
+/** GET だけの口。404 は NotFound、ほかの失敗は Unanswered を投げる */
+export const readVia =
+  (ask: Ask): Read =>
+  async <T>(path: string, query: Record<string, string> = {}): Promise<T> => {
+    const { status, verdict, body } = await ask(`GET /repos/{owner}/{repo}/${path}`, query);
+    if (status === 404) throw new NotFound(path);
+    if (verdict.kind !== "ok") throw new Unanswered(verdict);
+    return body as T;
+  };
+
+/** チェックを書く仕事を 1 つ流し、伝言を片付ける。上限と 5xx は遅らせて受け直し、ほかの失敗はあきらめる。what はログに出す仕事の名前 */
+export async function settleWork(
+  message: Message<unknown>,
+  what: string,
+  work: () => Promise<void>,
+): Promise<void> {
+  let verdict: GithubVerdict = { kind: "ok" };
+  try {
+    await work();
+  } catch (error) {
+    console.error(`${what}を終えられませんでした`, message.body, error);
+    verdict = error instanceof Unanswered ? error.verdict : RETRY;
+  }
+  const result = writeResult(verdict, "written", message.attempts);
+  if (result === "retry" && verdict.kind === "retry") {
+    message.retry({ delaySeconds: verdict.delaySeconds });
+    return;
+  }
+  if (result === "gave-up") console.error(`${what}をあきらめました`, message.body);
+  message.ack();
 }

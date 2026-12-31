@@ -339,22 +339,28 @@ async function askIssueWrites(
   payload: unknown,
   delivery: string,
 ): Promise<void> {
-  const requests = [
+  const bodies = [
     parentIssueRequestOf(event, payload) ??
       parentReopenRequestOf(event, payload) ??
       splitRequestOf(event, payload),
     workingAssigneeRequestOf(event, payload),
-  ].flatMap((body) => (body === null ? [] : [{ body }]));
+  ];
+  await askWrites(env, bodies, "親の Issue の確かめ・分割・担当者", delivery);
+}
+
+/** null は除いて、写しのキューに積む。積めなくても投げない */
+async function askWrites(
+  env: Env,
+  bodies: readonly (object | null)[],
+  what: string,
+  delivery: string,
+): Promise<void> {
+  const requests = bodies.flatMap((body) => (body === null ? [] : [{ body }]));
   if (requests.length === 0) return;
   try {
     await env.GITHUB_SYNC_QUEUE.sendBatch(requests);
   } catch (error) {
-    console.error(
-      "親の Issue の確かめ・分割・担当者の頼みを積めませんでした",
-      delivery,
-      requests,
-      error,
-    );
+    console.error(`${what}の頼みを積めませんでした`, delivery, requests, error);
   }
 }
 
@@ -424,13 +430,9 @@ async function askApprovalCheck(
   payload: unknown,
   delivery: string,
 ): Promise<void> {
+  if (!checksApproval(env)) return;
   const request = approvalCheckRequestOf(event, payload);
-  if (request === null || !checksApproval(env)) return;
-  try {
-    await env.GITHUB_SYNC_QUEUE.sendBatch([{ body: request }]);
-  } catch (error) {
-    console.error("承認の要否の確かめを積めませんでした", delivery, request, error);
-  }
+  await askWrites(env, [request], "承認の要否の確かめ", delivery);
 }
 
 /** 積めなくても受け口は落とさない（毎時の突き合わせがまた積む） */
@@ -440,13 +442,9 @@ async function askProtectionsCheck(
   payload: unknown,
   delivery: string,
 ): Promise<void> {
+  if (!usesTrunkMergeProtection(env)) return;
   const request = protectionsCheckRequestOf(event, payload);
-  if (request === null || !usesTrunkMergeProtection(env)) return;
-  try {
-    await env.GITHUB_SYNC_QUEUE.sendBatch([{ body: request }]);
-  } catch (error) {
-    console.error("マージの決まりの判定を積めませんでした", delivery, request, error);
-  }
+  await askWrites(env, [request], "マージの決まりの判定", delivery);
 }
 
 /**
