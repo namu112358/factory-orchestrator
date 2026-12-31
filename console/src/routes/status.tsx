@@ -28,7 +28,7 @@ function Status({ account, repository }: Readonly<{ account: string; repository:
           {repositories
             .filter((status) => status.repository === repository)
             .map((status) => (
-              <StatusCard key={status.repository} status={status} />
+              <StatusCard key={status.repository} account={account} status={status} />
             ))}
           <p className="text-xs text-muted-foreground">
             Issue
