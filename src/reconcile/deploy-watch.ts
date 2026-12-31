@@ -178,6 +178,27 @@ async function askIssue(
 }
 
 /**
+ * Slack の知らせと Issue の頼みを渡し、両方を渡せたかを返す。片方を渡せなくても、もう片方は渡す（Slack を渡せなければ投げる）。
+ * 次の回にもう 1 度渡しても、Slack の受け手は同じ ID の 2 通めを捨て、Issue の受け手は開いているものがあれば作らない
+ */
+async function handOver(
+  env: WatchEnv,
+  scopes: readonly WatchEnv[],
+  target: WatchEnv,
+  notice: DeployNotice,
+): Promise<boolean> {
+  const [slack, issue] = await Promise.allSettled([
+    target.SLACK_QUEUE.send(notice),
+    askIssue(env, scopes, notice),
+  ]);
+  if (issue.status === "rejected") {
+    console.error("見張りの Issue の頼みを積めませんでした", issue.reason);
+  }
+  if (slack.status === "rejected") throw slack.reason;
+  return issue.status === "fulfilled";
+}
+
+/**
  * 配った後の見張り（docs/design/worker.md）。毎時の仕事の終わりに 1 回呼ぶ。配布はどのリポジトリにも効くので、
  * リポジトリごとではなく、見ている全部をまとめて比べ、知らせも 1 通にする。
  * D1 を共有する別の Worker の失敗を、この配布のせいにしないよう、skip（毎時の仕事と同じ判定）のリポジトリは数えない
@@ -212,16 +233,6 @@ export async function watchDeploy(
     baselineDays: BASELINE_DAYS,
     worsened,
   };
-  // 片方を渡せなくても、もう片方は渡す。両方を渡せたときだけ印を書く。次の回にもう 1 度渡しても、Slack の受け手は
-  // 同じ ID の 2 通めを捨て、Issue の受け手は開いているものがあれば作らない
-  const [slack, issue] = await Promise.allSettled([
-    target.SLACK_QUEUE.send(notice),
-    askIssue(env, scopes, notice),
-  ]);
-  if (issue.status === "rejected") {
-    console.error("見張りの Issue の頼みを積めませんでした", issue.reason);
-  }
-  if (slack.status === "rejected") throw slack.reason;
-  if (issue.status === "rejected") return;
+  if (!(await handOver(env, scopes, target, notice))) return;
   await watchRow(env.DB, worker, { ...watch, notifiedAt: now }).run();
 }
