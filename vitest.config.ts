@@ -3,11 +3,6 @@ import { join } from "node:path";
 import { cloudflareTest, readD1Migrations } from "@cloudflare/vitest-plugin";
 import { configDefaults, defineConfig } from "vitest/config";
 
-const JUNIT: ["junit", object] = [
-  "junit",
-  { outputFile: "test-results/worker.xml", addFileAttribute: true, includeConsoleOutput: false },
-];
-
 export default defineConfig({
   plugins: [
     cloudflareTest(async () => ({
@@ -44,10 +39,8 @@ export default defineConfig({
   test: {
     include: ["test/worker/**/*.test.ts"],
     setupFiles: ["./test/worker/setup.ts"],
-    // CI の flaky-tests のジョブが Trunk に送る結果。テストの出したログは、送るものを増やさないように入れない
     reporters: [
       ...configDefaults.reporters,
-      ...(process.env.GITHUB_ACTIONS === "true" ? [JUNIT] : []),
       // CI の check-worker のジョブから Mergify Test Engine に送る（手元では何もしない）
       "@mergifyio/vitest",
     ],
