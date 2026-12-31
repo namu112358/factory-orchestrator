@@ -74,18 +74,22 @@ export class PlanObserve {
     return fact.conclusion === "success" && readsCheck(fact, this.host.naming());
   }
 
-  /** 会話で進めた PR のうち、衝突したことも、Ready にすることも、門のチェックを待つことも無く、台帳に行を作らないもの */
+  /** 会話で進めた PR のうち、衝突したことも、Ready にすることも、チェックを待つことも無く、台帳に行を作らないもの */
   untouched(issue: number, { pull }: Observed): boolean {
     if (pull?.attended === undefined || issueRow(this.host.sql, issue) !== null) return false;
     if (pull.conflict || pull.conflictPending) return false;
-    return pull.attended.ready !== true && !gatesMissing(pull);
+    const { ready, unfinished } = pull.attended;
+    return ready !== true && unfinished !== true && !gatesMissing(pull);
   }
 
-  /** 会話で進めた PR では、担当者を直しの回の持ち主にする（Issue の出来事が届かないので、読んだ姿から覚える） */
-  noteOwner(issue: number, { pull, assignees }: Observed, now: number): void {
-    if (pull?.attended === undefined) return;
+  /**
+   * 読んだ担当者を、起動する回の持ち主に合わせて台帳に写す。読み始めた時刻（GitHub の時刻に合わせて秒に落とす）で書くのは、読む間に
+   * 届いた新しい出来事を、古い姿で消さないため
+   */
+  noteOwner(issue: number, { assignees }: Observed, started: number): void {
     const people = { sender: null, assignee: null, author: null, mark: false, assignees };
-    this.host.owners().notePeople(issue, people, { at: now, now, ownMarkAt: null });
+    const at = started - (started % 1000);
+    this.host.owners().notePeople(issue, people, { at, now: started, ownMarkAt: null });
   }
 
   private isUnbound(number: number): boolean {

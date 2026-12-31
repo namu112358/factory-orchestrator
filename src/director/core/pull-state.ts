@@ -15,11 +15,15 @@ export const passed = (pull: ObservedPull | null): boolean =>
 const failed = (pull: ObservedPull): boolean =>
   [pull.ci, pull.review].some((c) => c.state === "failure") || sentBack(pull);
 
-/** 落ちているもの。body: 題と本文のチェックだけ（直しても頭の commit が替わらない）。other: それ以外が落ちている */
-export type Failing = "body" | "other";
+/**
+ * 落ちているもの。body: 題と本文のチェックだけ（直しても頭の commit が替わらない）。conflict: 土台との衝突だけ（直しの上限に
+ * 数えない）。other: それ以外が落ちている（衝突が重なったものを含む）
+ */
+export type Failing = "body" | "conflict" | "other";
 
 export function failingOf(pull: ObservedPull): Failing | null {
   if (!failed(pull)) return null;
+  if (pull.conflict && !failed({ ...pull, conflict: false })) return "conflict";
   const body = pull.bodyOnly === true && pull.review.state !== "failure" && !sentBack(pull);
   return body ? "body" : "other";
 }
@@ -35,10 +39,14 @@ export const noLongerPassing = (pull: ObservedPull | null): boolean =>
   pull === null || failed(pull) || [pull.ci, pull.review].some(halted);
 
 /**
- * 欠けていた門のチェックが付き、全部通った。会話で進めた PR の ci と review は、通ったものとして渡されることがあるので、読んだ
+ * 待っていたチェック（欠けていた門を含む）が付き、全部通った。会話で進めた PR の ci と review は、通ったものとして渡されることがあるので、読んだ
  * 答え（ready）で決める。衝突の計算中のほかに読まないのは、人が Ready にしたか draft に戻したときで、もう待つものが無い
  */
-export function gatesSettled(pull: ObservedPull | null): boolean {
+function gatesSettled(pull: ObservedPull | null): boolean {
   if (pull?.attended === undefined) return pull !== null && passed(pull) && !gatesMissing(pull);
   return !pull.conflictPending && pull.attended.ready !== false;
 }
+
+/** チェックを待つ人待ちの原因が消えた: 付いて全部通ったか、合格のまま待つ姿ではなくなった */
+export const checksOver = (pull: ObservedPull | null): boolean =>
+  noLongerPassing(pull) || gatesSettled(pull);

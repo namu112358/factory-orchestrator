@@ -31,7 +31,7 @@
  * - `GET /repos/{owner}/{repo}/issues/{n}/timeline`: 本文に番号のある PR からの参照（ほかの出来事は返さない）
  * - `GET /repos/{owner}/{repo}/issues/{n}/comments?since=`: コメント（`comments` と、その書いた時刻）。since より前は返さない
  * - `GET /repos/{owner}/{repo}/issues/comments/{id}`: 1 つのコメント（`issueComments` に置いたもの。知らない番号は 404。
- *   `issue_url` は、置いた `repository`（無ければ呼ばれたリポジトリ）のその Issue）
+ *   `issue_url` は、置いた `repository`（無ければ呼ばれたリポジトリ）のその Issue。`written` に置いた欄（書いた人・時刻）も入る）
  * - `GET /repos/{owner}/{repo}/pulls`: PR（`pulls` に置いたもの）
  * - `GET /repos/{owner}/{repo}/pulls/{n}`: 1 つの PR（知らない番号は 404。土台との衝突 `mergeable`・`mergeable_state` はここだけ）
  * - `GET /repos/{owner}/{repo}/commits/{ref}/check-runs`: チェック（`checks` に ref（SHA かブランチの名前）で置いたもの。無ければ空。ページの分け方は出来事と同じ）
@@ -222,8 +222,10 @@ export class FakeGithub {
   readonly pushers = new Map<string, string[]>();
   /** 置いた回数だけ、`GET /activity` が 503 で失敗する */
   failActivity = 0;
-  /** Issue の番号 → 担当者 */
+  /** Issue の番号 → 担当者。置いていない Issue の担当者は、作った人（factory.ts の issueLabel）と同じ defaultAssignee */
   readonly issueAssignees = new Map<number, string[]>();
+  /** null なら、置いていない Issue の担当者は空 */
+  defaultAssignee: string | null = "someone";
   /** 置いた回数だけ、`DELETE /issues/{n}/assignees` が 503 で失敗する */
   failUnassign = 0;
   /** 担当者に足せない人（小文字のログイン名） */
@@ -262,7 +264,10 @@ export class FakeGithub {
   }
 
   /** コメントの番号 → `GET /issues/comments/{id}` の答えの元 */
-  readonly issueComments = new Map<number, { issue: number; body: string; repository?: string }>();
+  readonly issueComments = new Map<
+    number,
+    { issue: number; body: string; repository?: string; written?: object }
+  >();
 
   labelsOf(issue: number): string[] {
     return [...(this.labels.get(issue) ?? [])].sort(byCodeUnit);
@@ -552,7 +557,7 @@ export class FakeGithub {
     if (!pull && !this.labels.has(number))
       return Response.json({ message: "Not Found" }, { status: 404 });
     const body = await request.json<{ assignees: string[] }>();
-    const now = (pull ? pull.assignees : this.issueAssignees.get(number)) ?? [];
+    const now = (pull ? pull.assignees : this.assigneesOf(number)) ?? [];
     const adding = body.assignees.filter(
       (l) => !this.unassignable.has(l.toLowerCase()) && !now.includes(l),
     );
@@ -568,8 +573,13 @@ export class FakeGithub {
       : this.assign(number, request);
   }
 
+  assigneesOf(issue: number): string[] {
+    const fallback = this.defaultAssignee === null ? [] : [this.defaultAssignee];
+    return this.issueAssignees.get(issue) ?? fallback;
+  }
+
   private assigneesJson(issue: number) {
-    return (this.issueAssignees.get(issue) ?? []).map((login) => ({ login }));
+    return this.assigneesOf(issue).map((login) => ({ login }));
   }
 
   private async unassign(issue: number, request: Request): Promise<Response> {
@@ -578,7 +588,7 @@ export class FakeGithub {
       return new Response(null, { status: 503 });
     }
     const body = await request.json<{ assignees: string[] }>();
-    const now = this.issueAssignees.get(issue) ?? [];
+    const now = this.assigneesOf(issue);
     this.issueAssignees.set(
       issue,
       now.filter((l) => !body.assignees.includes(l)),
@@ -785,6 +795,7 @@ export class FakeGithub {
       id,
       body: found.body,
       issue_url: `https://api.github.com/repos/${repository}/issues/${found.issue}`,
+      ...found.written,
     });
   }
 

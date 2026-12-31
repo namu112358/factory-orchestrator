@@ -29,6 +29,7 @@ import {
   removesHuman,
   reopenAssessment,
 } from "./plan-labels.ts";
+import { noteOwnerHold, ownerHoldOf } from "./plan-owner.ts";
 import {
   laneKept,
   noteAutoPick,
@@ -261,8 +262,9 @@ export class PlanDecide {
     if (!waiting(next)) this.sql.exec("DELETE FROM human_entries WHERE issue = ?", issue);
 
     // 関門で数える番と、移りの記録
-    const turn: Turn = fire ? "ai" : gateState(p, next).turn;
-    const passed = p.phase === "approve-wait";
+    const gate = gateState(p, next);
+    const turn: Turn = fire ? "ai" : gate.turn;
+    const { passed } = gate;
     const d: Decided = { issue, head, now, reason, p, next, fire, turn, passed };
     this.recordTurn(d, { waitingSince, ...labels, readyKey, adding: change.adding });
     const touchSignals = {
@@ -320,8 +322,9 @@ export class PlanDecide {
     // 整えの回の終わりで書くラベル（1 度だけ。今の姿にあるものは書かない）。plan は、これを付いたものとして決める
     // （書き終える前の見直しでも、整えの後の待ちに進む）
     const pending = addingLeft(parseAdding(head.mode_add), observed.labels);
+    const ownerHold = ownerHoldOf(this.host, issue, observed, now);
     const held = (first: Plan & { job: Job }) =>
-      overlap.held(first.job) || this.startHeld(first, now);
+      ownerHold === "unassigned" || overlap.held(first.job) || this.startHeld(first, now);
     const p = liftRuns(
       planOne(ledger, observed, now, {
         others,
@@ -333,6 +336,7 @@ export class PlanDecide {
       }),
       Math.max(head.run_floor, 0),
     );
+    noteOwnerHold(this.sql, p, ownerHold);
     return { ledger, p, waitingSince, pending };
   }
 
@@ -457,7 +461,8 @@ export class PlanDecide {
 
   /** Approve 待ちの入りと出（D1 の approval_waits） */
   private noteApproval(d: Decided, observed: Observed): void {
-    const { issue, head, now, reason, turn, passed } = d;
+    const { issue, head, now, reason, turn } = d;
+    const passed = d.p.phase === "approve-wait";
     let approvalId = head.approval_id;
     if (passed && approvalId === null) {
       approvalId = crypto.randomUUID();

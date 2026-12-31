@@ -636,6 +636,20 @@ describe("G. 実装の PR が Issue に結ぶ形（docs/jobs/implement.md・fix.
     assert.match(fix, /`Closes #<issue>`・`Refs #<issue>`/u);
     assert.match(fix, /本文の結び方も合わせます/u);
   });
+
+  it("大きさで止められて一部を外す直しは、送る前に Refs に替え、残りを leftovers で知らせる", () => {
+    const [, rest = ""] = fix.split("\n### 分ける");
+    const [split = ""] = rest.split("\n### 分けない");
+    const refs = split.indexOf("`Closes #<issue>` を `Refs #<issue>` に替えます");
+    const push = split.indexOf("**7 で送り、");
+    assert.ok(refs !== -1 && refs < push);
+    assert.match(split, /`git log --format=%B origin\/<base>\.\.HEAD` で確かめます/u);
+    assert.match(split.slice(push), /`leftovers` を足し/u);
+    assert.match(
+      read("docs/jobs/start.md"),
+      /`Refs` で結ぶ PR がこの Issue に残した分は、.*入れます/u,
+    );
+  });
 });
 
 describe("PR の本文の見出し（.github/pull_request_template.md・docs/jobs/implement.md）", () => {
@@ -647,6 +661,30 @@ describe("PR の本文の見出し（.github/pull_request_template.md・docs/job
     assert.ok(
       read("docs/jobs/implement.md").includes(`PR の本文は、${headings.join("")}の順の見出し`),
     );
+  });
+
+  it("400 行を超えるときの小見出しと 2 行の名前が、ひな形・手順書・決まり・レビューの基準で同じ", () => {
+    const [, scope = ""] = read(".github/pull_request_template.md").split(
+      "## スコープと影響範囲\n",
+    );
+    const heading = /^### .+$/mu.exec(scope)?.[0] ?? "";
+    const names = [...scope.matchAll(/^([^\s:<]+): </gmu)].map((match) => `${match[1]}:`);
+    assert.equal(heading, "### これ以上分けられない根拠");
+    assert.deepEqual(names, ["考えた分け方:", "分けない理由:"]);
+    for (const path of [
+      "docs/jobs/implement.md",
+      "docs/jobs/fix.md",
+      "docs/jobs/record.md",
+      "AGENTS.md",
+      ".pullfrog/review.md",
+    ]) {
+      const text = read(path);
+      assert.ok(text.includes(`\`${heading}\``), path);
+      assert.ok(text.includes("400 行"), path);
+    }
+    for (const path of ["docs/jobs/implement.md", "docs/jobs/fix.md", ".pullfrog/review.md"]) {
+      for (const name of names) assert.ok(read(path).includes(name), `${path}: ${name}`);
+    }
   });
 });
 

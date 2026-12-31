@@ -29,6 +29,7 @@ const event = (over: Partial<EventRow>): EventRow => ({
   agent_id: null,
   parent_agent_id: null,
   of_subagent: 0,
+  basis: null,
   ...over,
 });
 const claim = (over: Partial<ClaimRow>): ClaimRow => ({
@@ -79,6 +80,27 @@ describe("費用", () => {
   it("費用の値の無い呼び出しだけなら null、値のあるものがあれば、その合計", () => {
     assert.equal(totalCost(attended([event({ cost_usd: null })])), null);
     assert.equal(totalCost(attended([event({ cost_usd: null }), event({ cost_usd: 2 })])), 2);
+  });
+});
+
+describe("PR に結んだ根拠", () => {
+  const basisOf = ([run]: TraceSpan[]) => (run?.kind === "run" ? run.cost_basis : undefined);
+
+  it("費用の値の無い根拠は、0 でなく null にする", () => {
+    const spans = attended([
+      event({ basis: "named", cost_usd: null }),
+      event({ basis: "time-only", cost_usd: null }),
+      event({ basis: "time-only", cost_usd: 2 }),
+    ]);
+    assert.deepEqual(basisOf(spans), [
+      { basis: "named", cost_usd: null },
+      { basis: "time-only", cost_usd: 2 },
+    ]);
+  });
+
+  it("人と進めたセッションに呼び出しの記録が無ければ空、自動の回は null にする", () => {
+    assert.deepEqual(basisOf(attended([event({ name: "claude_code.tool_result" })])), []);
+    assert.equal(basisOf(runSpans(claimedRuns([claim({})]), [event({})])), null);
   });
 });
 

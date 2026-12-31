@@ -50,6 +50,7 @@ import type {
   ParentIssueRequest,
   ParentReopenRequest,
 } from "../../../src/github/core/parent-issue.ts";
+import type { ProposalCheckRequest } from "../../../src/ingest/core/proposal-request.ts";
 import { forwardPendingSafely } from "../../../src/ingest/forward.ts";
 import { handleGithub, handleSignal } from "../../../src/ingest/ingest.ts";
 import {
@@ -211,6 +212,7 @@ export class Factory {
     | SplitRequest
     | EvidenceCheckRequest
     | ApprovalCheckRequest
+    | ProposalCheckRequest
   >[] = [];
   /** 本物では syncQueue と同じキュー（受け手も同じ handleGithubSyncBatch） */
   readonly readyQueue: Queued<ReadyRequest>[] = [];
@@ -352,6 +354,7 @@ export class Factory {
             | SplitRequest
             | EvidenceCheckRequest
             | ApprovalCheckRequest
+            | ProposalCheckRequest
           >
         >,
       ) =>
@@ -763,6 +766,7 @@ export async function clearRecords(): Promise<void> {
       "local_findings",
       "local_checks",
       "local_activities",
+      "policy_proposals",
       "pull_outcomes",
       "session_pulls",
       "session_works",

@@ -28,7 +28,7 @@ const MODES = [
     mode: "hotl",
     label: "自律型（HOTL）",
     merge:
-      "守りを弱める PR と、リスクの高い PR だけ、人が承認するまで待ちます。ほかは、検査と AI のレビューが通ればマージします。",
+      "守りを弱める PR・リスクの高い PR・費用が増える PR だけ、人が承認するまで待ちます。ほかは、検査と AI のレビューが通ればマージします。",
     doubt:
       "計画づくりでも実装でも、AI が根拠を調べて決め、結論を Issue と PR に残します。目的・守り・お金・好みに関わることと、取り消せないことは、人に聞きます。",
   },
@@ -106,7 +106,7 @@ function Choice({ account, row, canChange }: ChoiceProps) {
       {asking && (
         <ConfirmDialog
           title={`${repository} を自律型にしますか？`}
-          description="守りを弱める PR と、リスクの高い PR のほかは、人が見ないままマージされるようになります。AI が決めたことは、PR と、版を配る前の一覧で見ます。"
+          description="守りを弱める PR・リスクの高い PR・費用が増える PR のほかは、人が見ないままマージされるようになります。AI が決めたことは、PR と、版を配る前の一覧で見ます。"
           action="自律型にする"
           pending={save.isPending}
           onConfirm={() => send("hotl")}

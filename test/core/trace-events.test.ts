@@ -19,6 +19,7 @@ const event = (id: string, over: Partial<EventRow>): EventRow => ({
   agent_id: null,
   parent_agent_id: null,
   of_subagent: 0,
+  basis: null,
   ...over,
 });
 const made = (at: number, pr: number, session = "s", repository = REPOSITORY) => ({

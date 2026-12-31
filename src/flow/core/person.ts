@@ -206,6 +206,13 @@ export function ownerOf(record: OwnerRecord | null): Owner | null {
   );
 }
 
+/**
+ * 担当者が空か。bot だけなら、空としない（人に替えも足しもしないので、待っても人の担当者は入らない）。人がいるかは台帳で見る
+ * （assignees を読む間に届いた、新しい出来事を先にする）
+ */
+export const unassigned = (record: OwnerRecord | null, assignees: readonly string[]): boolean =>
+  (record?.assignee ?? null) === null && (assignees.length === 0 || humansOf(assignees).length > 0);
+
 /** 担当者を替えてよいか。空か、人の担当者がみな仕組みの入れた人のときだけ（bot だけなら替えない） */
 export function replaceable(assignees: readonly string[], placed: OwnerRecord["placed"]): boolean {
   const humans = humansOf(assignees);

@@ -24,7 +24,7 @@ import type { Owners } from "../../dispatch/core/slot.ts";
  * 整えの後の待ちに進む）。
  *
  * オーケストレーターが出す人待ちは、同じ理由・回・頭の commit で人が解いたものを、出し直さない。原因がもう今の姿に無ければ出さない。
- * 同じ頭の commit に、直しを 2 度頼まない（例外は、題と本文のチェックだけを理由に頼んだ回。reassess.ts の fixNext）。
+ * 同じ頭の commit に、直しを 2 度頼まない（例外は、違う理由で頼んだ回。reassess.ts の covers）。
  * GitHub の時刻と Worker の時計は比べない（例外は、開き直した PR の見分け。pullPhase）。
  */
 import { JOB_DEF, WAIT_DEF } from "../../flow/core/flow.ts";
@@ -52,21 +52,16 @@ import { handover } from "./handover.ts";
 import { LABEL_SINK, type Sink, type Stake, type Write, writesOf } from "./label-of.ts";
 import { liveRun } from "./live-run.ts";
 import { autoPick, blockedStart, excludedStart, linkedPlan, nextWork } from "./next-work.ts";
-import {
-  failingOf,
-  gatesSettled,
-  halted,
-  headChanged,
-  noLongerPassing,
-  passed,
-} from "./pull-state.ts";
-import { bodyMark, fixNext, makesPull, queueStuck } from "./reassess.ts";
+import { checksOver, halted, headChanged, noLongerPassing, passed } from "./pull-state.ts";
+import { fixWait, makesPull, queueStuck, reasonMark } from "./reassess.ts";
 import { type Requested, requeueStep, type RequeueWrite } from "./requeue.ts";
+import { sinceOpened } from "./since-opened.ts";
 
 /**
  * 台帳の回の行（時刻はどれも Worker の時計）。firedAt: `/fire` が受けた時刻。pr・sha: 頼んだときの PR と頭の commit（直しの回数を
  * 今の PR について数え、同じ頭に直しを 2 度頼まないため）。madePr: PR を作って終えた実装の回が作った PR（/done が渡さなければ、
- * その後に最初に見た開いた PR を結ぶ）。「今の PR」は、これで決める。bodyOnly: 題と本文のチェックの失敗だけを理由に頼んだ
+ * その後に最初に見た開いた PR を結ぶ）。「今の PR」は、これで決める。bodyOnly: 題と本文のチェックの失敗だけを理由に頼んだ。
+ * conflictOnly: 土台との衝突だけを理由に頼んだ（前の版の行には無い）
  */
 export type RunRow = {
   run: number;
@@ -82,13 +77,15 @@ export type RunRow = {
   endedAt: number | null;
   madePr: number | null;
   bodyOnly?: boolean;
+  conflictOnly?: boolean;
 };
 
 /**
  * 台帳の人待ちの行（時刻はどれも Worker の時計）。labelWrittenAt: 人が止めた・足りないもののときは入った時刻。releasedAt: 解いた行も
  * 残す。labelClearedAt: 解いた後に理由のラベルを外し終えた時刻（外し終えるまでは、残ったラベルを自動で付けたものとして読む）。
  * run・sha: 入ったときの回と PR の頭の commit（同じ原因で出し直さない・頭が替わったら解くため）。answeredAt: 答え待ちに、
- * 問いより後の人の答えのコメントが届いた時刻（plan-ledger.ts の answered。届けば、ラベルを外したのと同じに解く）
+ * 問いより後の人の答えのコメントが届いた時刻（plan-ledger.ts の answered。届けば、ラベルを外したのと同じに解く）。
+ * unfinished: 会話で進めた PR のチェックが付かない・終わらないので入った expired（回の期限切れや衝突から来た expired と、解け方が違う）
  */
 export type WaitRow = {
   reason: WaitReason;
@@ -100,6 +97,7 @@ export type WaitRow = {
   sha: string | null;
   toldAt: number | null;
   answeredAt?: number | null;
+  unfinished?: boolean;
 };
 
 /** firstSeenAt は Worker の時計 */
@@ -131,7 +129,7 @@ const signalled = (f: LabelFlags): boolean => f.refine || f.implement;
  * 外すまで待つ）
  */
 const UNLOCKS: Readonly<Record<WaitReason, ((row: WaitRow, now: Now) => boolean) | null>> = {
-  expired: (_, n) => passed(n.pull),
+  expired: (row, n) => (row.unfinished === true ? checksOver(n.pull) : passed(n.pull)),
   "fire-failed": (_, n) => passed(n.pull),
   "fire-mismatch": (_, n) => passed(n.pull),
   "routine-failed": (_, n) => passed(n.pull),
@@ -147,7 +145,7 @@ const UNLOCKS: Readonly<Record<WaitReason, ((row: WaitRow, now: Now) => boolean)
   reopened: (row, n) =>
     headChanged(row, n.pull) || (!queueStuck(n.runs, n.pull) && noLongerPassing(n.pull)),
   // 頭が替わっただけでは解かない: 動かし直し（requeue.ts）が頭を替え続けるので、替わるたびに解くと、知らせを繰り返す
-  "gate-missing": (_, n) => noLongerPassing(n.pull) || gatesSettled(n.pull),
+  "gate-missing": (_, n) => checksOver(n.pull),
   // 受入条件を満たしたかは自動では分からないので、自動では解かない
   "pr-merged": null,
   answer: null,
@@ -168,7 +166,10 @@ const humanReleasable = (reason: WaitReason): boolean => WAIT_DEF[reason].humanR
  * 解いた人待ちの入った時刻。Write は GitHub に書く差分（label-of.ts）
  */
 export type PlanAction =
-  | ({ type: "fire"; issue: number } & Pick<RunRow, "run" | "job" | "pr" | "sha" | "bodyOnly">)
+  | ({ type: "fire"; issue: number } & Pick<
+      RunRow,
+      "run" | "job" | "pr" | "sha" | "bodyOnly" | "conflictOnly"
+    >)
   | {
       type: "end-run";
       issue: number;
@@ -185,6 +186,7 @@ export type PlanAction =
       labelWritten: boolean;
       run: number | null;
       sha: string | null;
+      unfinished?: true;
     }
   | { type: "unwait"; issue: number; labelCleared: boolean }
   | { type: "label-cleared"; issue: number; since: number }
@@ -457,19 +459,18 @@ function heldPhase(h: HoldFacts): Partial_ | null {
   );
 }
 
-/** 閉じた Issue の後始末の書き込み。current: 解いていない人待ち */
-function closing({
-  issue,
-  runs,
-  waits,
-  current,
-  stopping,
-}: Pick<HoldFacts, "issue" | "runs" | "waits" | "stopping"> & {
-  current: WaitRow | null;
-}): PlanAction[] {
+/**
+ * 閉じた Issue の後始末の書き込み。current: 解いていない人待ち。rows: このまとまりの台帳の行。頭だけの台帳（会話で進めた PR）も
+ * 区切り、開き直した後に、閉じる前の時刻から期限を数えない
+ */
+function closing(
+  { issue, stopping }: Pick<HoldFacts, "issue" | "stopping">,
+  current: WaitRow | null,
+  rows: readonly unknown[],
+): PlanAction[] {
   const actions = [...stopping];
   if (current !== null) actions.push({ type: "unwait", issue, labelCleared: false });
-  if (runs.length > 0 || waits.length > 0) actions.push({ type: "close", issue });
+  if (rows.length > 0) actions.push({ type: "close", issue });
   return actions;
 }
 
@@ -512,7 +513,8 @@ function raiser({
     };
     if (UNLOCKS[reason]?.(row, view)) return null;
     const same = (w: WaitRow) => w.reason === reason && w.run === run && w.sha === sha;
-    if (waits.some((w) => same(w) && (w.releasedAt !== null || w === current))) return null;
+    const alike = waits.filter((w) => w.unfinished !== true);
+    if (alike.some((w) => same(w) && (w.releasedAt !== null || w === current))) return null;
     const kind = WAIT_KIND[reason];
     // 理由のラベルがもう付いていれば（Routine が先に付けた）、書き終えたものとする（オーケストレーターは書かないので、書き終えた時刻が来ない）。
     // 外す途中（前の人待ちの消し残し）のラベルは、新しい人待ちの書き終えに数えない
@@ -554,14 +556,7 @@ function derive(ledger: Ledger, obs: Observed, now: number, autoRefine: boolean)
     ...d,
     ledger: [...acts, ...(d.ledger ?? [])],
   });
-  // 最後に閉じた後のものだけ（開き直しは、新しい仕事のまとまり）
-  const opened = ledger.closedAt ?? Number.NEGATIVE_INFINITY;
-  const rows = ledger.runs
-    .filter((r) => r.requestedAt > opened)
-    .toSorted((a, b) => a.run - b.run)
-    .map((r) => ({ ...r }));
-  const waits = ledger.waits.filter((w) => w.since > opened).toSorted((a, b) => a.since - b.since);
-  const heads = ledger.heads.filter((h) => h.firstSeenAt > opened);
+  const { rows, waits, heads } = sinceOpened(ledger);
   const current = waits.findLast((w) => w.releasedAt === null) ?? null;
   const f = labelFlags(obs.labels);
   const mine = drivenByAi(rows, obs.pull);
@@ -579,7 +574,8 @@ function derive(ledger: Ledger, obs: Observed, now: number, autoRefine: boolean)
 
   // 1. 終わり
   if (!obs.open) {
-    return result({ phase: "done", ledger: closing({ issue, runs, waits, current, stopping }) });
+    const left = [...runs, ...waits, ...heads];
+    return result({ phase: "done", ledger: closing({ issue, stopping }, current, left) });
   }
   const view: Now = { pull: openPull, flags: f, runs };
   const { headSeenAt, actions: sighted } = seeHead({ issue, openPull, heads, now });
@@ -679,10 +675,10 @@ function pullPhase(
   const head = pull.headSha;
   // raise は決めるだけ（書かない）なので、先に当たったものだけを使う
   const halt = halted(pull.ci) || halted(pull.review) ? raise("check-halted", null, head) : null;
-  const next = fixNext(runs, failingOf(pull), pull);
+  const next = fixWait(runs, pull, now);
   // 上限の人待ちを人が同じ頭で解いた後は、直しを頼む
   const limited = next?.limit ? raise("fix-limit", null, head) : null;
-  const fix = limited ?? (next && { phase: "fix-wait" as const, job: next.job });
+  const fix = limited ?? (next && { phase: "fix-wait" as const, ...next.wait });
   // 人が閉じて開き直した PR は、新しい commit が積まれるまで Mergify の列に戻らない。開き直した後に頭の commit が替わって
   // いなければ、Approve 待ちにせず人待ちにする。headSeenAt は Worker の時計、reopenedAt は GitHub の時刻なので、
   // ここだけは 2 つの時計を比べる（ずれは秒の単位。開き直しの前後に頭を替えた直後だけ、見分けを誤りうる）
@@ -721,7 +717,7 @@ function fireOf(job: Job | null, ledger: Ledger, obs: Observed): PlanAction[] {
   const pull = obs.pull?.state === "open" ? obs.pull : null;
   const pr = PULL_JOBS.has(job) ? (pull?.number ?? null) : null;
   const sha = pull?.headSha ?? null;
-  const mark = bodyMark(job, ledger.runs, pull);
+  const mark = reasonMark(job, ledger.runs, pull);
   return [{ type: "fire", issue: obs.issue, run: nextRun(ledger), job, pr, sha, ...mark }];
 }
 
@@ -771,11 +767,14 @@ export function gateWork(p: { phase: string | null; job: Job | null }): Work {
 const AI_PHASES: ReadonlySet<Phase> = new Set<Phase>(["refining", "implementing", "fixing"]);
 const OUTSIDE_PHASES: ReadonlySet<Phase> = new Set<Phase>(["review-wait", "approve-wait"]);
 
+/** 次の衝突の直しまで空けている（reassess.ts の fixWait）。人待ちにせず、枠を使わない外の番にする */
+const resting = (p: Plan): boolean => p.phase === "fix-wait" && p.job === null;
+
 function turnOf(p: Plan): Turn {
   if (p.phase === "done") return "done";
   if (p.job !== null) return "waiting";
   if (AI_PHASES.has(p.phase)) return "ai";
-  return OUTSIDE_PHASES.has(p.phase) ? "outside" : "human";
+  return OUTSIDE_PHASES.has(p.phase) || resting(p) ? "outside" : "human";
 }
 
 /** gate.ts は今の決まりの IssueState で数えるので、導いた状態をその形にする */
@@ -789,7 +788,7 @@ export function gateState(p: Plan, ledger: Ledger): IssueState {
     turn,
     waitingSince: turn === "waiting" ? since : null,
     work: gateWork(p),
-    passed: p.phase === "approve-wait",
+    passed: p.phase === "approve-wait" || resting(p),
     rank: p.rank,
     lane: p.lane,
   };

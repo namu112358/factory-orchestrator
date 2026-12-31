@@ -12,7 +12,7 @@ import {
 } from "./core/trace.ts";
 import { type ApiAnswer, type PortsEnv, refuse } from "./ports-api.ts";
 import type { Session } from "./session.ts";
-import { spellings } from "./spellings.ts";
+import { rowsOf, spellings } from "./spellings.ts";
 import { readRunSpans } from "./trace-runs.ts";
 
 /**
@@ -20,15 +20,6 @@ import { readRunSpans } from "./trace-runs.ts";
  * 記録の綴りは、台帳の行と大文字・小文字が違うことがあるので、区別せずに引く
  */
 type Of = { repository: string; pr: number };
-
-/** SQL の ?1 はリポジトリ、?2 は PR の番号 */
-const rowsOf = (
-  table: "check_results" | "local_checks" | "pr_revisions" | "pull_requests",
-  columns: string,
-): string =>
-  `WITH RECURSIVE ${spellings("names", table)}
-   SELECT ${columns} FROM names n CROSS JOIN ${table} t ON t.repository = n.repository
-   WHERE lower(n.repository) = lower(?1) AND t.pr = ?2`;
 
 type Pull = PullTimes & { issue: number | null };
 

@@ -50,9 +50,11 @@ import { parseSignal, signalToTurnEvent, type Signal } from "./core/signal.ts";
 import { signalDraftCheck } from "./draft-check.ts";
 import { type EventReading, eventRecords, type OpenedEvent, saveRecords } from "./event-records.ts";
 import { keepFindings } from "./findings.ts";
+import { rejectForeign } from "./foreign.ts";
 import { handOver, type Handover, type InboxInput } from "./forward.ts";
 import { handleInstallation } from "./installation.ts";
 import { keepOutcomes } from "./outcomes.ts";
+import { keepProposal } from "./proposals.ts";
 import { rejectJson } from "./rejection.ts";
 
 /** フックの知らせの鍵を受けるヘッダ（無ければ `Authorization: Bearer` を見る） */
@@ -151,6 +153,18 @@ async function scopeOfEvent(env: Env, delivery: string, payload: unknown): Promi
   return json({ stored: false, unwatched: true });
 }
 
+/** 出来事を処理する環境変数。ここで終わる出来事（インストール・受けない出来事）は、その答え */
+async function admit(
+  env: Env,
+  got: { delivery: string; event: string; payload: unknown },
+  fetcher: typeof fetch,
+): Promise<Env | Response> {
+  if (isInstallationEvent(got.event)) return handleInstallation(env, got, fetcher);
+  // 台帳より先に確かめる（よそのアカウントの行があっても・台帳が空の配りでも受けない）
+  const rejected = await rejectForeign(env, got, fetcher);
+  return rejected ?? scopeOfEvent(env, got.delivery, got.payload);
+}
+
 /** 署名・ヘッダ・本文を確かめ、出来事のリポジトリの環境変数を決める。受けないときは、その答え */
 async function openEvent(
   request: Request,
@@ -169,9 +183,7 @@ async function openEvent(
     return badRequest("配送の ID か出来事の種類がありません", "missing-header");
   const payload = parsePayload(raw, request.headers.get("content-type"));
   if (payload === undefined) return badRequest("本文が JSON ではありません", "bad-body");
-  const scoped = isInstallationEvent(event)
-    ? await handleInstallation(env, { delivery, event, payload }, fetcher)
-    : await scopeOfEvent(env, delivery, payload);
+  const scoped = await admit(env, { delivery, event, payload }, fetcher);
   return scoped instanceof Response ? scoped : { env: scoped, delivery, event, payload };
 }
 
@@ -198,7 +210,7 @@ function storedAnswer(done: { duplicate: boolean; keep: boolean; deferred: boole
  * 記録を D1 にもオーケストレーターにも残せなければ 500。
  * 番の出来事にも事実にもならず、Issue の出来事でもなく、捨てた理由も無い出来事（コメント・チェックの途中経過など）は、
  * github_events に書かず `{ stored: false, skipped: true }` を返す（D1 の 1 日の書き込みの上限のため）。手元の記録のコメントは
- * local_findings・local_checks・local_activities に写す（keepFindings）。オーケストレーターへ渡す出来事（土台が進んだ合図）は、書かなくても渡す。
+ * local_findings・local_checks・local_activities に（keepFindings）、方針の案のコメントは policy_proposals に写す（keepProposal）。オーケストレーターへ渡す出来事（土台が進んだ合図）は、書かなくても渡す。
  */
 export async function handleGithub(
   request: Request,
@@ -232,10 +244,11 @@ export async function handleGithub(
   await askApprovalCheck(env, event, payload, delivery);
   await askPullRisk(opened);
   await askProtectionsCheck(env, event, payload, delivery);
-  await keepFindings(env, { event, payload, delivery, receivedAt }, (login) =>
-    askWriter(env, login, fetcher, permissionTimeoutMs),
-  );
-  await keepOutcomes(env, { event, payload, delivery, receivedAt });
+  const delivered = { event, payload, delivery, receivedAt };
+  const isWriter = (login: string) => askWriter(env, login, fetcher, permissionTimeoutMs);
+  await keepFindings(env, delivered, isWriter);
+  await keepProposal(env, delivered, isWriter);
+  await keepOutcomes(env, delivered);
 
   // D1 に書かない出来事・D1 で重複した出来事でも、オーケストレーターへ渡すものは渡す
   const moving = deliveryInput(
@@ -316,7 +329,8 @@ async function handEvent(
  * 子の Issue が閉じたら親を閉じてよいかの確かめを、閉じた親に開いた子ができたら親を開け直してよいかの確かめを、写しのキューに
  * 積む（受け手は src/dispatch/parent-issue.ts）。積めなくても受け口は落とさない（番の出来事の扱いを止めない。親は人が閉じ・
  * 開けられる。開け直しは毎時の突き合わせも拾う）。分割の案を認めるコメントも、ここで積む（受け手は split-issue.ts。積めなければ、
- * 人がもう一度コメントする）。作業中になった Issue の担当者を確かめる頼みも積む（受け手は working-assignee.ts。毎時の突き合わせも拾う）
+ * 人がもう一度コメントする）。空の担当者を確かめる頼みは、親を開け直す頼みと同じ出来事（子の開き直し）でも要るので、並べて積む
+ * （受け手は working-assignee.ts。毎時の突き合わせも拾う）
  */
 async function askIssueWrites(
   env: Env,
@@ -324,19 +338,20 @@ async function askIssueWrites(
   payload: unknown,
   delivery: string,
 ): Promise<void> {
-  const request =
+  const requests = [
     parentIssueRequestOf(event, payload) ??
-    parentReopenRequestOf(event, payload) ??
-    splitRequestOf(event, payload) ??
-    workingAssigneeRequestOf(event, payload);
-  if (request === null) return;
+      parentReopenRequestOf(event, payload) ??
+      splitRequestOf(event, payload),
+    workingAssigneeRequestOf(event, payload),
+  ].flatMap((body) => (body === null ? [] : [{ body }]));
+  if (requests.length === 0) return;
   try {
-    await env.GITHUB_SYNC_QUEUE.sendBatch([{ body: request }]);
+    await env.GITHUB_SYNC_QUEUE.sendBatch(requests);
   } catch (error) {
     console.error(
       "親の Issue の確かめ・分割・担当者の頼みを積めませんでした",
       delivery,
-      request,
+      requests,
       error,
     );
   }

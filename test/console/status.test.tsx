@@ -12,6 +12,7 @@ const STATUS = "GET /api/accounts/acme/status";
 const issue = (over: Record<string, unknown> = {}) => ({
   issue: 7,
   title: "書き出しを直す",
+  pr: null,
   since: null,
   place: "person",
   state: "問いへの答え待ち",
@@ -43,6 +44,15 @@ const answer = (over: Record<string, unknown> = {}) => ({
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+});
+
+it("PR のある Issue から、その PR のトレースを開ける", async () => {
+  const manual = issue({ issue: 9, title: "手で進める", place: "manual", pr: 31 });
+  adminApi().on(STATUS, answer({ issues: [issue({ pr: 30 }), manual, issue({ issue: 8 })] }));
+  await openAt("/status");
+  const link = await screen.findByRole("link", { name: "PR #30 のトレース" });
+  expect(link.getAttribute("href")).toBe("/trace?repository=Acme%2Fapp&pr=30");
+  expect(screen.getAllByText(/のトレース$/u)).toHaveLength(2);
 });
 
 describe("Issue の状況", () => {

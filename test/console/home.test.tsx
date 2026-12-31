@@ -25,6 +25,7 @@ const activityPath = ({ hours, name = "Acme/app" }: { hours: number; name?: stri
 type Given = { issue: number } & Record<string, unknown>;
 const issue = (given: Given) => ({
   title: `題 ${given.issue}`,
+  pr: null,
   since: null,
   place: "running",
   state: "実装中",

@@ -4,6 +4,7 @@ import { slotOf, waitSlotOf } from "./core/limits.ts";
 import { gateRetryOf, type Review, standingOf, withReviews } from "./core/standing.ts";
 import type { ApiAnswer, PortsEnv } from "./ports-api.ts";
 import type { Session } from "./session.ts";
+import { spellings } from "./spellings.ts";
 import { visible } from "./view.ts";
 
 /**
@@ -51,13 +52,34 @@ async function reviewsSince(
   return reviews;
 }
 
+/** Issue ごとの PR。いくつもあれば、開いているもの、無ければ最新のもの */
+async function pullsOf(
+  env: PortsEnv,
+  repository: string,
+  issues: readonly number[],
+): Promise<Map<number, number>> {
+  const { results } = await env.DB.prepare(
+    `WITH RECURSIVE ${spellings("names", "pull_requests")}
+     SELECT t.issue, t.pr FROM json_each(?1) asked CROSS JOIN names n
+       CROSS JOIN pull_requests t ON t.repository = n.repository AND t.issue = asked.value
+     WHERE lower(n.repository) = lower(?2)
+     ORDER BY t.closed_at IS NULL AND t.merged_at IS NULL, t.pr`,
+  )
+    .bind(JSON.stringify(issues), repository)
+    .all<{ issue: number; pr: number }>();
+  return new Map(results.map(({ issue, pr }) => [issue, pr]));
+}
+
 async function statusOf(env: PortsEnv, { snapshot: text, recorded, ...row }: Row, now: number) {
   const snapshot = parseSnapshot(text);
   if (snapshot === null || recorded === null || row.read_at === null) {
     return { ...row, read_at: null, stopped_until: null, issues: [] };
   }
   const numbers = snapshot.issues.map((i) => i.issue);
-  const reviews = await reviewsSince(env, recorded, numbers, row.read_at);
+  const [reviews, pulls] = await Promise.all([
+    reviewsSince(env, recorded, numbers, row.read_at),
+    pullsOf(env, recorded, numbers),
+  ]);
   const setting = { mode: row.mode, autoRefine: snapshot.autoRefine };
   const issues = snapshot.issues.flatMap((listed) => {
     const issue = withReviews(listed, reviews.get(listed.issue) ?? []);
@@ -68,7 +90,8 @@ async function statusOf(env: PortsEnv, { snapshot: text, recorded, ...row }: Row
     const waits_slot = waitSlotOf(issue, setting);
     // bot は持ち主と読まない。本体は作った人を持ち主にするが、担当者がいる Issue の控えには作った人が無い
     const owner = login(issue.people[0]);
-    const at = { issue: issue.issue, title, since, retry_at, slot, waits_slot, owner };
+    const pr = pulls.get(issue.issue) ?? null;
+    const at = { issue: issue.issue, title, since, retry_at, slot, waits_slot, owner, pr };
     return [{ ...at, ...standingOf(issue, setting) }];
   });
   const until = snapshot.stoppedUntil;

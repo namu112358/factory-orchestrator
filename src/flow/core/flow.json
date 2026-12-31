@@ -184,9 +184,9 @@
       "kind": "help",
       "slack": "expired",
       "humanRelease": true,
-      "unlock": "今の PR が通った",
-      "cause": "回の期限切れが続いた（出し直しの上限）か、PR が外の番の期限を過ぎても動かず、レビューの起こし直しも効かなかった",
-      "todo": "Routine が起動できているか・PR のチェックが止まっていないかを確かめる。PR を自分で進めてもよい。続けてよければ state:needs-help を外す"
+      "unlock": "今の PR が通った（会話で進めた PR のチェックを待つものは、付いて全部通った・土台と衝突した・人が Ready にしたか draft に戻した・受け持てない形に替わった、のどれか）",
+      "cause": "回の期限切れが続いた（出し直しの上限）か、PR が外の番の期限を過ぎても動かず、レビューの起こし直しも効かなかった。会話で進めた draft の PR は、設定の名前（CI_CHECK_NAMES）のチェックが付かない・チェックかレビューが終わらないまま、頭の commit を見てから外の番の期限を過ぎた",
+      "todo": "Routine が起動できているか・PR のチェックが付いているか・止まっていないかを確かめる。PR を自分で進めてもよい。続けてよければ state:needs-help を外す"
     },
     {
       "id": "fire-failed",
@@ -221,7 +221,7 @@
       "slack": "help",
       "humanRelease": true,
       "unlock": "今の PR が通った、または頭の commit が入ったときと違う",
-      "cause": "PR のチェックが落ちた（変更の要求・土台との衝突を含む）まま、直しの回数が上限（MAX_FIXES）に達し、見直し（reassess）の回数も上限（MAX_REASSESS）に達した",
+      "cause": "PR のチェックが落ちた（変更の要求を含む。土台と衝突しているだけのものは含まない）まま、直しの回数が上限（MAX_FIXES。衝突だけを理由にした直しは数えない）に達し、見直し（reassess）の回数も上限（MAX_REASSESS）に達した",
       "todo": "PR を自分で直して push する（衝突なら土台を merge で取り込む）か、方針を Issue に書き直す。自動で続けるなら state:needs-help を外す"
     },
     {
@@ -315,8 +315,8 @@
     },
     {
       "id": "expired",
-      "text": "期限切れが続いた",
-      "action": "Routine が起動できているか・PR のチェックが止まっていないかを確かめ、続けてよければ state:needs-help を外す"
+      "text": "期限切れが続いたか、PR のチェックが付かない・終わらない",
+      "action": "Routine が起動できているか・PR のチェックが付いているか・止まっていないかを確かめ、続けてよければ state:needs-help を外す"
     },
     {
       "id": "fire",

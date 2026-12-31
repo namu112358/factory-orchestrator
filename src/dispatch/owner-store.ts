@@ -8,11 +8,12 @@ import {
   placedNow,
   type People,
   type Placed,
+  unassigned,
 } from "../flow/core/person.ts";
 import { HandoffStore, type HandoffStoreHost } from "./handoff-store.ts";
 import { loadOwner } from "./owner-row.ts";
 
-export type { AssignResult } from "./handoff-store.ts";
+export type { AssignResult, HandoffStoreHost } from "./handoff-store.ts";
 
 /**
  * marker: 実装の札を最後に付けた人。runOwner: 今の回の持ち主（OwnerStore の runOwner）。placed: 仕組みが担当者に入れた人の控え
@@ -55,9 +56,11 @@ export function addOwnerColumns(
 /** 回の持ち主（表 issue_owners）。トランザクションは張らない（呼ぶ側のオーケストレーターの RPC の口が張る） */
 export class OwnerStore {
   readonly handoffs: HandoffStore;
+  private readonly host: HandoffStoreHost;
   private readonly sql: SqlExec;
 
   constructor(host: HandoffStoreHost) {
+    this.host = host;
     this.sql = host.sql;
     this.handoffs = new HandoffStore(host);
   }
@@ -68,7 +71,11 @@ export class OwnerStore {
     clock: { now: number; ownMarkAt: number | null },
   ): void {
     const at = event?.at ?? people?.at;
-    if (people && at !== undefined) this.notePeople(issue, people, { at, ...clock });
+    if (!people || at === undefined) return;
+    this.notePeople(issue, people, { at, ...clock });
+    // 番の出来事は、受けた側が見直しに積む
+    if (event === null)
+      this.host.assigned({ issue, assignees: people.assignees ?? [], now: clock.now });
   }
 
   /**
@@ -109,6 +116,11 @@ export class OwnerStore {
       runOwner: this.runOwner(issue),
       placed: placedNow(record?.placed ?? null),
     };
+  }
+
+  /** assignees は、GitHub から読んだ担当者 */
+  unassigned(issue: number, assignees: readonly string[]): boolean {
+    return unassigned(loadOwner(this.sql, issue), assignees);
   }
 
   /** 今の持ち主（担当者 → 実装の札を付けた人 → 作った人。分からなければ null） */
