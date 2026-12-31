@@ -16,6 +16,7 @@ import { labelAsk } from "./issue-label-routine.ts";
 import { riskAsk } from "./pull-risk-routine.ts";
 import { badInput, CLAIM_TOKEN_HEADER, readJson } from "./routine.ts";
 import { threadAsk } from "./thread-judge-routine.ts";
+import { threadReviewAsk } from "./thread-review-routine.ts";
 
 /**
  * 判定用の Routine のセッションが呼ぶ口（docs/design/routines.md の「判定用の Routine」）。セッションは GitHub を読まず、
@@ -26,6 +27,7 @@ const HANDLERS: Record<AskKind, AskHandler> = {
   "pull-risk": riskAsk,
   "issue-label": labelAsk,
   "thread-judge": threadAsk,
+  "thread-review": threadReviewAsk("thread-review"),
 };
 
 const handlerOf = (kind: string): AskHandler | null =>

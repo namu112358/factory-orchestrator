@@ -21,7 +21,7 @@ afterEach(cleanConsole);
 
 const MODES = "/api/accounts/acme/repositories";
 const TIMELINE = "/api/accounts/acme/timeline";
-const SECRET = "Acme/secret";
+const HIDDEN = "Acme/secret";
 
 /** 台帳に 2 つ（app・secret）。secret には、dev-a の口と、切り替えの記録がある */
 async function seedSecret(): Promise<void> {
@@ -29,7 +29,7 @@ async function seedSecret(): Promise<void> {
   await env.DB.prepare(
     "INSERT INTO repositories (repository, mode, settings, updated_at) VALUES (?, 'shadow', '{}', 0)",
   )
-    .bind(SECRET)
+    .bind(HIDDEN)
     .run();
   const a = await signIn("code-a");
   const saved = await call(PORTS, {
@@ -42,12 +42,12 @@ async function seedSecret(): Promise<void> {
     `INSERT INTO repository_mode_changes (repository, from_mode, to_mode, changed_by, changed_at)
      VALUES (?, 'live', 'shadow', 'boss', 1)`,
   )
-    .bind(SECRET)
+    .bind(HIDDEN)
     .run();
 }
 
 afterEach(async () => {
-  await env.DB.prepare("DELETE FROM repositories WHERE repository = ?").bind(SECRET).run();
+  await env.DB.prepare("DELETE FROM repositories WHERE repository = ?").bind(HIDDEN).run();
 });
 
 const texts = async (who: { token: string; cookie: string }): Promise<string> => {
@@ -80,21 +80,21 @@ describe("見られるリポジトリ", () => {
     for (const code of ["code-a", "code-owner"]) {
       const who = await signIn(code);
       const ports = (await (await call(PORTS, who)).json()) as { repositories: string[] };
-      expect(ports.repositories, code).toEqual(["Acme/app", SECRET]);
+      expect(ports.repositories, code).toEqual(["Acme/app", HIDDEN]);
       const modes = (await (await call(MODES, who)).json()) as {
         repositories: { repository: string }[];
       };
       expect(
         modes.repositories.map((r) => r.repository),
         code,
-      ).toEqual(["Acme/app", SECRET]);
+      ).toEqual(["Acme/app", HIDDEN]);
       const timeline = (await (await call(TIMELINE, who)).json()) as {
         items: { repository: string }[];
       };
       expect(
         timeline.items.map((item) => item.repository),
         code,
-      ).toEqual([SECRET]);
+      ).toEqual([HIDDEN]);
     }
   });
 
@@ -122,7 +122,7 @@ describe("見られるリポジトリ", () => {
     expect((await change("acme/secret")).status).toBe(400);
     expect(await change("acme/secret")).toEqual(await change("acme/unknown"));
     const mode = await env.DB.prepare("SELECT mode FROM repositories WHERE repository = ?")
-      .bind(SECRET)
+      .bind(HIDDEN)
       .first();
     expect(mode).toEqual({ mode: "shadow" });
   });
@@ -189,7 +189,7 @@ describe("見られるリポジトリの控え", () => {
     const names = async (who: { token: string; cookie: string }) =>
       ((await (await call(PORTS, who)).json()) as { repositories: string[] }).repositories;
     const wide = await signIn("code-admin", "access-y");
-    expect(await names(wide)).toEqual(["Acme/app", SECRET]);
+    expect(await names(wide)).toEqual(["Acme/app", HIDDEN]);
     const narrow = await signIn("code-admin-external", "access-y", { cookie: wide.cookie });
     expect(await names(narrow), "聞き直した acme").toEqual(["Acme/app"]);
     const kept = await env.DB.prepare(

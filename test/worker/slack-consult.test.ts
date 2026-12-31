@@ -14,7 +14,7 @@ import { handleSlackRequest } from "../../src/slack/slack-action.ts";
 import type { SlackActionEnv } from "../../src/slack/slack-edge.ts";
 import { FakeGithub } from "./support/fake-github.ts";
 
-const SECRET = "test-slack-signing-secret";
+const SIGNING_KEY = "test-slack-signing-secret";
 const NOW = 1_800_000_000_000;
 const USERS = JSON.stringify({ alice: "U0AAAAAAA", bob: "U0BBBBBBB" });
 const RESPONSE_URL = "https://hooks.slack.com/actions/T0/1/test";
@@ -71,7 +71,7 @@ const slackEnv = (sent: unknown[], over: Partial<SlackActionEnv> = {}): SlackAct
   ({
     ...env,
     DIRECTOR_MODE: "live",
-    SLACK_SIGNING_SECRET: SECRET,
+    SLACK_SIGNING_SECRET: SIGNING_KEY,
     SLACK_BOT_TOKEN: "xoxb-test-not-a-real-token",
     SLACK_USERS: USERS,
     GITHUB_READ_TOKEN: "test-github-read-token",
@@ -135,7 +135,7 @@ async function press(
     headers: {
       "content-type": "application/x-www-form-urlencoded",
       "x-slack-request-timestamp": ts,
-      "x-slack-signature": `v0=${await hmacHex(SECRET, `v0:${ts}:${body}`)}`,
+      "x-slack-signature": `v0=${await hmacHex(SIGNING_KEY, `v0:${ts}:${body}`)}`,
     },
     body,
   });

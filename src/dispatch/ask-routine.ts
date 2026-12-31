@@ -20,7 +20,7 @@ import { accountOf } from "./label-ask.ts";
  * wait: 受け直して、答えを待つか起動し直す・elsewhere: 重なった別の依頼が、もう待っている・
  * unavailable: Routine では判定できない（起動できない・期限までに答えが無い）
  */
-type AskOutcome =
+export type AskOutcome =
   | { kind: "wait"; delaySeconds: number }
   | { kind: "elsewhere" }
   | { kind: "unavailable" };

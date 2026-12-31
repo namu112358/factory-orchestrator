@@ -30,7 +30,7 @@ function pointsOf(input: unknown, receivedAt: number) {
 
 const T = Date.UTC(2026, 11, 15, 1, 0, 0);
 const NANOS = `${T}000000`;
-const SECRET = "プロンプトに書いた秘密の文-ZQX81";
+const PROMPT = "プロンプトに書いた秘密の文-ZQX81";
 
 const str = (key: string, v: string) => ({ key, value: { stringValue: v } });
 const int = (key: string, v: number) => ({ key, value: { intValue: String(v) } });
@@ -85,7 +85,7 @@ describe("parseLogs（OTLP の logs を残す形に直す）", () => {
           str("tool_name", "Bash"),
           str("success", "true"),
           int("duration_ms", 1234),
-          str("tool_parameters", SECRET),
+          str("tool_parameters", PROMPT),
           str("decision_type", "accept"),
           str("decision_source", "config"),
         ]),
@@ -102,7 +102,7 @@ describe("parseLogs（OTLP の logs を残す形に直す）", () => {
     assert.deepEqual([e.toolName, e.success, e.durationMs], ["Bash", true, 1234]);
     assert.deepEqual([e.decision, e.decisionSource], ["accept", "config"]);
     assert.ok(e.attributeKeys.includes("tool_parameters"), "名前は残る");
-    assert.ok(!JSON.stringify(e).includes(SECRET), "値は残らない");
+    assert.ok(!JSON.stringify(e).includes(PROMPT), "値は残らない");
   });
 
   it("api_request の費用とトークン、tool_decision の判定と出どころを読む", () => {
@@ -147,9 +147,9 @@ describe("parseLogs（OTLP の logs を残す形に直す）", () => {
       logs([
         record(
           "user_prompt",
-          [str("prompt", SECRET), str("user.email", "x@example.com"), int("prompt_length", 9)],
+          [str("prompt", PROMPT), str("user.email", "x@example.com"), int("prompt_length", 9)],
           {
-            body: { stringValue: SECRET },
+            body: { stringValue: PROMPT },
           },
         ),
       ]),
@@ -158,7 +158,7 @@ describe("parseLogs（OTLP の logs を残す形に直す）", () => {
     assert.equal(e.name, "claude_code.user_prompt");
     assert.deepEqual(e.attributes["prompt_length"], 9);
     const text = JSON.stringify(e);
-    assert.ok(!text.includes(SECRET));
+    assert.ok(!text.includes(PROMPT));
     assert.ok(!text.includes("x@example.com"));
   });
 
@@ -170,7 +170,7 @@ describe("parseLogs（OTLP の logs を残す形に直す）", () => {
         { attributes: [str("event.name", "brand_new_event")] },
         { attributes: [str("event.name", "other.vendor.event")] },
         { body: { stringValue: "claude_code.something_new" } },
-        { body: { stringValue: SECRET } },
+        { body: { stringValue: PROMPT } },
       ]),
       T,
     );
@@ -194,7 +194,7 @@ describe("parseLogs（OTLP の logs を残す形に直す）", () => {
       logs([
         record("tool_result", [
           { key: "tool_name", value: { stringValue: "x".repeat(500) } },
-          { key: "weird", value: { arrayValue: { values: [{ stringValue: SECRET }] } } },
+          { key: "weird", value: { arrayValue: { values: [{ stringValue: PROMPT }] } } },
           { key: "success", value: { kvlistValue: { values: [] } } },
           { nokey: true },
         ]),
@@ -204,7 +204,7 @@ describe("parseLogs（OTLP の logs を残す形に直す）", () => {
     assert.equal(e.toolName?.length, MAX_TEXT);
     assert.equal(e.success, null);
     assert.ok(e.attributeKeys.includes("weird"));
-    assert.ok(!JSON.stringify(e).includes(SECRET));
+    assert.ok(!JSON.stringify(e).includes(PROMPT));
   });
 
   it("Issue と回が無ければ null。セッションの ID は resource からも読む", () => {
@@ -637,7 +637,7 @@ describe("parseTraces", () => {
         span(
           "claude_code.tool",
           [str("tool_name", "Bash"), { key: "success", value: { boolValue: false } }],
-          { spanId: "AAAABBBBCCCCDDDD", status: { code: "STATUS_CODE_ERROR", message: SECRET } },
+          { spanId: "AAAABBBBCCCCDDDD", status: { code: "STATUS_CODE_ERROR", message: PROMPT } },
         ),
       ]),
       T + 99_000,
@@ -692,7 +692,7 @@ describe("parseTraces", () => {
     assert.equal(tool.status, "error");
     assert.equal(tool.toolName, "Bash");
     assert.equal(tool.success, false);
-    assert.ok(!JSON.stringify(tool).includes(SECRET), "状態のメッセージは残さない");
+    assert.ok(!JSON.stringify(tool).includes(PROMPT), "状態のメッセージは残さない");
   });
 
   it("本文に当たる属性と events の中身は値を残さず、属性の名前と events の名前だけ残す", () => {
@@ -702,11 +702,11 @@ describe("parseTraces", () => {
           "claude_code.tool.execution",
           [
             str("tool_name", "Bash"),
-            str("user_prompt", SECRET),
-            str("tool_input", SECRET),
-            str("full_command", SECRET),
-            str("file_path", `/home/${SECRET}`),
-            str("new.attribute", SECRET),
+            str("user_prompt", PROMPT),
+            str("tool_input", PROMPT),
+            str("full_command", PROMPT),
+            str("file_path", `/home/${PROMPT}`),
+            str("new.attribute", PROMPT),
             str("user.email", "x@example.com"),
             int("user_prompt_length", 30),
           ],
@@ -715,17 +715,17 @@ describe("parseTraces", () => {
               {
                 name: "tool.output",
                 timeUnixNano: NANOS,
-                attributes: [str("output", SECRET), str("bash_output", SECRET)],
+                attributes: [str("output", PROMPT), str("bash_output", PROMPT)],
               },
               { name: "tool.output", attributes: [] },
-              { name: "", attributes: [str("x", SECRET)] },
+              { name: "", attributes: [str("x", PROMPT)] },
             ],
           },
         ),
       ]),
       T,
     );
-    assert.ok(!JSON.stringify(s).includes(SECRET));
+    assert.ok(!JSON.stringify(s).includes(PROMPT));
     assert.ok(!JSON.stringify(s).includes("x@example.com"));
     for (const key of ["user_prompt", "tool_input", "full_command", "file_path", "new.attribute"]) {
       assert.ok(s.attributeKeys.includes(key), `${key} の名前は残る`);

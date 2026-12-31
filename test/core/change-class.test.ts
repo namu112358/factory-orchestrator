@@ -3,13 +3,19 @@ import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 
 import {
+  type ApprovalMode,
   approvalModeOf,
+  approvalOutput,
   approvalReason,
+  type ChangeKind,
   classificationOf,
   exceptionReason,
   KINDS,
   mergeModeOf,
+  passedPolicy,
   policyOf,
+  reviewScopeOf,
+  waitingKinds,
   saysWeaker,
 } from "../../src/flow/core/change-class.ts";
 
@@ -51,35 +57,12 @@ describe("approvalReason", () => {
   const small = "区分: 小さい — 文言だけ";
   const weaker = "区分: 守りを弱める — 検査を外す";
 
-  it("止め方ごとに待たせる区分。慎重型は、振る舞いが変わらないもののほか全部", () => {
-    const waiting = (mode: "hitl" | "hotl") =>
-      KINDS.filter((kind) => approvalReason(`区分: ${kind} — 理由`, [], mode) !== undefined);
-    assert.deepEqual(waiting("hotl"), ["守りを弱める", "リスクが高い", "費用が増える"]);
-    assert.deepEqual(waiting("hitl"), [
-      "守りを弱める",
-      "リスクが高い",
-      "費用が増える",
-      "大きい",
-      "小さい",
-    ]);
-  });
-
-  it("止め方を決めていないか、読めなければ慎重型にする", () => {
-    assert.deepEqual(["hotl", "hitl", "hootl", "", undefined].map(mergeModeOf), [
-      "hotl",
-      "hitl",
-      "hitl",
-      "hitl",
-      "hitl",
-    ]);
-  });
-
   it("前の版で待つ区分だったら、軽く書き換えても待たせる（前の名前でも）", () => {
     const none = "区分: 変わらない — 整理";
     for (const past of ["区分: リスクが高い — a", "-区分: 見えないがリスクが高い — a"]) {
       assert.ok(approvalReason(none, [past], "hotl"), past);
     }
-    assert.ok(approvalReason(none, ["+区分: 小さい — a"], "hitl"));
+    assert.ok(approvalReason(none, ["+区分: 小さい — a"], "behavior"));
     assert.equal(approvalReason(none, ["+区分: 小さい — a", none], "hotl"), undefined);
     // 説明の文は、区分の行と読まない
     assert.equal(
@@ -125,7 +108,7 @@ describe("approvalReason", () => {
   });
 
   it("自律型では、「大きい」より軽い区分なら待たせない", () => {
-    for (const kind of KINDS.slice(3)) {
+    for (const kind of KINDS.slice(4)) {
       assert.equal(
         approvalReason(`区分: ${kind} — 理由`, ["区分:", small], "hotl"),
         undefined,
@@ -180,38 +163,44 @@ describe("approvalReason", () => {
   });
 });
 
-describe("approvalReason の「費用が増える」", () => {
+describe("approvalReason の「費用が増える」と「重いが取り消せる」", () => {
   const small = "区分: 小さい — 文言だけ";
 
-  it("「費用が増える」も、飾り・コメント・表・コロンの無い形・前の版で読み、理由や説明の文では待たせない", () => {
-    for (const line of [
-      "区分: 費用が増える — a",
-      "区分: **費用が増える** — a",
-      "**区分**: 「費用が増える」",
-      "> 区分: 費用が増える — a",
-      "```\n区分: 費用が増える — a\n```",
-      "<!--\n区分: 費用が増える — a\n-->",
-      "区分: <!-- x --> 費用が増える — a",
-      "区分: 費用<!-- x -->が増える — a",
-      "区分: 費用が 増える — a",
-      "区分: 費用**が増える** — a",
-      "区分: 大きい・費用が増える — a",
-      "区分 費用が増える",
-      "| 区分 | 費用が増える |",
-      "区分は、費用が増える",
-      "区分（変更）: 費用が増える",
-      "-区分: 費用が増える — a",
-    ]) {
-      assert.ok(approvalReason(`${small}\n\n${line}`, [], "hotl"), line);
-      const past = "本文の前の版で、区分が「費用が増える」だった";
-      assert.equal(approvalReason(small, [line], "hotl"), past, line);
-    }
-    for (const text of [
-      "区分: 小さい — 費用が増える所は無い",
-      `${small}\n区分の名前は「費用が増える」など`,
-      `${small}\n\n費用が増える変更ではない`,
-    ]) {
-      assert.equal(approvalReason(text, [text], "hotl"), undefined, text);
+  it("どちらも、飾り・コメント・表・コロンの無い形・前の版で読み、理由や説明の文では待たせない", () => {
+    for (const [kind, mode] of [
+      ["費用が増える", "hotl"],
+      ["重いが取り消せる", "high-risk"],
+    ] as const) {
+      const [front, back] = [kind.slice(0, 2), kind.slice(2)];
+      for (const line of [
+        `区分: ${kind} — a`,
+        `区分: **${kind}** — a`,
+        `**区分**: 「${kind}」`,
+        `> 区分: ${kind} — a`,
+        `\`\`\`\n区分: ${kind} — a\n\`\`\``,
+        `<!--\n区分: ${kind} — a\n-->`,
+        `区分: <!-- x --> ${kind} — a`,
+        `区分: ${front}<!-- x -->${back} — a`,
+        `区分: ${front} ${back} — a`,
+        `区分: ${front}**${back}** — a`,
+        `区分: 大きい・${kind} — a`,
+        `区分 ${kind}`,
+        `| 区分 | ${kind} |`,
+        `区分は、${kind}`,
+        `区分（変更）: ${kind}`,
+        `-区分: ${kind} — a`,
+      ]) {
+        assert.ok(approvalReason(`${small}\n\n${line}`, [], mode), line);
+        const past = `本文の前の版で、区分が「${kind}」だった`;
+        assert.equal(approvalReason(small, [line], mode), past, line);
+      }
+      for (const text of [
+        `区分: 小さい — ${kind}所は無い`,
+        `${small}\n区分の名前は「${kind}」など`,
+        `${small}\n\n${kind}変更ではない`,
+      ]) {
+        assert.equal(approvalReason(text, [text], mode), undefined, text);
+      }
     }
   });
 
@@ -227,7 +216,7 @@ describe("approvalReason の「費用が増える」", () => {
       const line = `区分: ${other} — b`;
       for (const body of [`${cost}\n${line}`, `${line}\n${cost}`]) {
         assert.equal(classificationOf(body)?.kind, heavier, body);
-        for (const mode of ["hitl", "hotl"] as const)
+        for (const mode of ["behavior", "hotl"] as const)
           assert.equal(approvalReason(body, [], mode), `区分が「${heavier}」`, body);
       }
     }
@@ -238,13 +227,92 @@ describe("approvalReason の「費用が増える」", () => {
   });
 });
 
+describe("設定「レビューする対象」", () => {
+  const TABLE = {
+    all: [...KINDS],
+    behavior: KINDS.filter((kind) => kind !== "変わらない"),
+    hotl: ["守りを弱める", "リスクが高い", "重いが取り消せる", "費用が増える"],
+    "high-risk": ["守りを弱める", "リスクが高い", "重いが取り消せる"],
+    irreversible: ["守りを弱める", "リスクが高い"],
+  } as const satisfies Record<ApprovalMode, readonly ChangeKind[]>;
+  const MODES = Object.keys(TABLE) as ApprovalMode[];
+  const waiting = (mode: ApprovalMode) =>
+    KINDS.filter((kind) => approvalReason(`区分: ${kind} — 理由`, [], mode) !== undefined);
+
+  it("値と区分の組み合わせごとに、待つかどうかが決めたとおりになる", () => {
+    for (const mode of MODES) {
+      assert.deepEqual(waiting(mode), TABLE[mode], mode);
+      assert.deepEqual(waitingKinds(mode), TABLE[mode], mode);
+    }
+  });
+
+  it("上の段で待たない PR は、下の段でも待たない", () => {
+    const pairs = KINDS.flatMap((now) => KINDS.map((past) => [now, past] as const));
+    for (const [now, past] of pairs) {
+      const waits = MODES.map((mode) =>
+        Boolean(approvalReason(`区分: ${now} — a`, [`区分: ${past} — a`], mode)),
+      );
+      // 待つ段が上から続き、待たなくなった後に、また待つことが無い
+      assert.deepEqual(
+        waits,
+        waits.toSorted((a, b) => Number(b) - Number(a)),
+        `${now} ${past}`,
+      );
+    }
+  });
+
+  it("台帳の値を読む。前の値も読み、知らない値は behavior に倒す。COSTS_CAPPED は hotl だけに効く", () => {
+    for (const capped of [undefined, "true"]) {
+      for (const value of ["all", "behavior", "high-risk", "irreversible"])
+        assert.equal(approvalModeOf(value, capped), value);
+      for (const value of ["hitl", "hootl", "", "ALL", "toString", undefined])
+        assert.equal(approvalModeOf(value, capped), "behavior", value);
+    }
+    assert.equal(approvalModeOf("hotl", undefined), "hotl");
+    assert.equal(approvalModeOf("hotl", "true"), "high-risk");
+  });
+
+  it("前の値のままなら、前からある区分で待つ PR は変わらない", () => {
+    const former = (value: string, capped?: string) =>
+      waiting(approvalModeOf(value, capped)).filter((kind) => kind !== "重いが取り消せる");
+    assert.deepEqual(former("hitl"), [
+      "守りを弱める",
+      "リスクが高い",
+      "費用が増える",
+      "大きい",
+      "小さい",
+    ]);
+    assert.deepEqual(former("hotl"), ["守りを弱める", "リスクが高い", "費用が増える"]);
+    assert.deepEqual(former("hotl", "true"), ["守りを弱める", "リスクが高い"]);
+  });
+
+  it("支払い先の上限を確かめていない自律型は、段では behavior、迷ったときは自律型にする", () => {
+    assert.deepEqual(MODES.map(reviewScopeOf), [
+      "all",
+      "behavior",
+      "behavior",
+      "high-risk",
+      "irreversible",
+    ]);
+    assert.deepEqual(MODES.map(mergeModeOf), ["hitl", "hitl", "hotl", "hotl", "hotl"]);
+  });
+
+  it("区分の名前は、ほかの区分の名前を含まない（名前の一部でも読むので、取り違える）", () => {
+    for (const kind of KINDS)
+      assert.deepEqual(
+        KINDS.filter((other) => kind.includes(other)),
+        [kind],
+      );
+  });
+});
+
 describe("支払い先に上限を付けた自律型", () => {
   const capped = approvalModeOf("hotl", "true");
   const cost = "区分: 費用が増える — a";
 
   it("「費用が増える」だけが待たなくなり、慎重型と、切・書き損じでは今のまま待つ", () => {
     const waiting = KINDS.filter((kind) => approvalReason(`区分: ${kind} — a`, [], capped));
-    assert.deepEqual(waiting, ["守りを弱める", "リスクが高い"]);
+    assert.deepEqual(waiting, ["守りを弱める", "リスクが高い", "重いが取り消せる"]);
     assert.equal(approvalReason(cost, [cost], capped), undefined);
     for (const value of [undefined, "", "false", "True"])
       assert.ok(approvalReason(cost, [], approvalModeOf("hotl", value)), value);
@@ -272,14 +340,22 @@ describe("policyOf", () => {
 
   it("「守りを弱める」と「リスクが高い」だけで待つ PR の、方針の ID を返す", () => {
     assert.equal(policyOf(body, [body, weaker], "hotl"), ID);
-    assert.equal(policyOf(`区分: リスクが高い — a\n${line}`, [], "hotl-capped"), ID);
+    assert.equal(policyOf(`区分: リスクが高い — a\n${line}`, [], "high-risk"), ID);
     assert.equal(policyOf(`区分: 小さい — a\n${line}`, [weaker], "hotl"), ID);
     assert.equal(policyOf(`${weaker}\r\n方針: \`${ID}\` の範囲内 — a`, [], "hotl"), ID);
   });
 
+  it("「重いが取り消せる」も外し、「レビューする対象」が high-risk と irreversible なら効き、all と behavior では効かない", () => {
+    const heavy = `区分: 重いが取り消せる — a\n${line}`;
+    assert.equal(policyOf(heavy, [], "high-risk"), ID);
+    assert.equal(policyOf(body, [heavy], "irreversible"), ID);
+    for (const mode of ["all", "behavior"] as const)
+      for (const text of [body, heavy]) assert.equal(policyOf(text, [], mode), undefined, mode);
+  });
+
   it("もともと待たない PR・慎重型・区分か方針の行の無い PR では、返さない", () => {
     assert.equal(policyOf(`区分: 小さい — a\n${line}`, [], "hotl"), undefined);
-    assert.equal(policyOf(body, [], "hitl"), undefined);
+    assert.equal(policyOf(body, [], "behavior"), undefined);
     for (const text of [weaker, line]) assert.equal(policyOf(text, [weaker], "hotl"), undefined);
   });
 
@@ -312,7 +388,26 @@ describe("policyOf", () => {
       assert.equal(policyOf(`${body}\n${text}`, [weaker], "hotl"), undefined, text);
     for (const past of [cost, `${weaker}\n${cost}`, unknown])
       assert.equal(policyOf(body, [past], "hotl"), undefined, past);
-    assert.equal(policyOf(`${body}\n${cost}`, [cost], "hotl-capped"), ID);
+    assert.equal(policyOf(`${body}\n${cost}`, [cost], "high-risk"), ID);
+  });
+});
+
+describe("passedPolicy", () => {
+  const id = "0f8fad5b-d9cb-469f-a165-70867728950e";
+  const passed = (policy?: string) => approvalOutput({ reason: undefined, policy }).summary;
+
+  it("approvalOutput の書いた要約から、方針の ID を読む。区分で待たないか、待つ PR は「なし」", () => {
+    assert.deepEqual(passedPolicy("success", passed(id)), { id });
+    assert.equal(passedPolicy("success", passed()), "なし");
+    const { summary } = approvalOutput({ reason: "区分が「守りを弱める」", policy: id });
+    assert.equal(passedPolicy("neutral", summary), "なし");
+  });
+
+  it("チェックが無いか、知らない要約と結果なら「不明」", () => {
+    for (const summary of [undefined, null, "", id, `${passed(id)}。`, passed("abc")])
+      assert.equal(passedPolicy("success", summary), "不明", String(summary));
+    for (const conclusion of [undefined, null, "failure"])
+      assert.equal(passedPolicy(conclusion, passed(id)), "不明", String(conclusion));
   });
 });
 

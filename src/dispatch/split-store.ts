@@ -18,6 +18,8 @@ export type SplitRow = {
   auto_reason: AutoReason | null;
   approved_at: number | null;
   finished_at: number | null;
+  /** 管理画面で認めた記録のコメント */
+  approval_comment_id: number | null;
 };
 
 export type SplitChildRow = {
@@ -87,11 +89,21 @@ export class SplitStore {
     );
   }
 
+  async approvalCommented(id: string, commentId: number): Promise<void> {
+    await this.run(
+      `UPDATE issue_splits SET approval_comment_id = ?4
+       WHERE repository = ?1 AND issue = ?2 AND plan_id = ?3`,
+      id,
+      commentId,
+    );
+  }
+
   /** いちばん新しい案（認められるのは、これだけ） */
   latest(): Promise<SplitRow | null> {
     return this.db
       .prepare(
-        `SELECT plan_id, run, plan, parent, comment_id, author, proposed_at, approved_by, auto_reason, approved_at, finished_at
+        `SELECT plan_id, run, plan, parent, comment_id, author, proposed_at, approved_by, auto_reason, approved_at, finished_at,
+           approval_comment_id
          FROM issue_splits WHERE repository = ? AND issue = ? ORDER BY run DESC, proposed_at DESC, rowid DESC LIMIT 1`,
       )
       .bind(this.repository, this.issue)

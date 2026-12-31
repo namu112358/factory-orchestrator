@@ -316,11 +316,29 @@ const policyProposal: Row = [
   AT,
 ];
 
+/** 承認した方針。Issue へのコメントは、まだ書けていない */
+const policyApproval = (now: number): Row[] => [
+  [
+    `INSERT INTO policy_proposals (repository, comment_id, issue, text, author, updated_at)
+     VALUES ('acme/app', 3, 25, ?, 'demo-partner', ?)`,
+    "### 変えてよいこと\n\n画面の文言\n\n### 含まないこと\n\n権限\n\n### 戻し方\n\nPR を戻す",
+    AT,
+  ],
+  [
+    `INSERT INTO policy_approvals (id, repository, issue, text, approved_by, approved_at, expires_at)
+     SELECT 'demo-approval', repository, issue, text, 'demo-user', ?, ?
+     FROM policy_proposals WHERE issue = 25`,
+    now - DAY,
+    now + 29 * DAY,
+  ],
+];
+
 const records = (now: number): Row[] => [
   ...fires(now),
   ...activity(now),
   ...reviewedPull(AT),
   policyProposal,
+  ...policyApproval(now),
   demoRun(24, "implement", now - 20 * 60_000, null),
   demoRun(26, "refine", now - 50 * 60_000, null),
   demoRun(23, "fix", now - 5 * 60 * 60_000, "expired"),

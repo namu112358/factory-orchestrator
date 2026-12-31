@@ -37,13 +37,15 @@ type Given = {
   reviews?: Review[];
   pulls?: [number, number][];
   merged?: MergedPull[];
+  today?: number;
 };
 const board = (
   issues: SnapshotIssue[],
-  { mode = "live", reviews = [], pulls = [], merged = [] }: Given = {},
+  { mode = "live", reviews = [], pulls = [], merged = [], today = 0 }: Given = {},
 ) =>
   boardOf(issues, {
     readAt: 40,
+    today,
     setting: { mode, autoRefine: true },
     reviews: new Map([[1, reviews]]),
     pulls: new Map(pulls),
@@ -143,6 +145,14 @@ describe("今日マージ", () => {
     for (const phase of ["review-wait", "approve-wait", "fix-wait", "fixing"] as const) {
       assert.deepEqual(at(given, { phase }), [[1, 9, "merged", "題"]], phase);
     }
+  });
+
+  it("昨日のマージは、待っていた Issue を列から外すだけで、今日マージには出さない", () => {
+    const given: Given = { mode: "paused", pulls: [[1, 9]], merged: [pullOf()] };
+    assert.deepEqual(at({ ...given, today: 51 }, { phase: "review-wait" }), []);
+    assert.deepEqual(at({ ...given, today: 50 }, { phase: "review-wait" }), [
+      [1, 9, "merged", "題"],
+    ]);
   });
 
   it("まだ動いている Issue は、今の列にだけ出す", () => {

@@ -89,6 +89,7 @@
         "src/repository/core/provision.ts",
         "src/repository/core/queues.ts",
         "src/repository/core/registry.ts",
+        "src/repository/core/source-repository.ts",
         "scripts/provision-repository.ts"
       ]
     },

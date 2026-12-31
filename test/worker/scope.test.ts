@@ -7,7 +7,14 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { Director } from "../../src/director/director.ts";
 import { candidatePorts, portOf } from "../../src/dispatch/core/ports.ts";
-import { limitsOf, ownerLimitsIn, portBookOf, refineLimitsOf } from "../../src/dispatch/ports.ts";
+import {
+  carryOwnerPortOrders,
+  limitsOf,
+  ownerLimitsIn,
+  ownerPortOrdersIn,
+  portBookOf,
+  refineLimitsOf,
+} from "../../src/dispatch/ports.ts";
 import worker from "../../src/index.ts";
 import { chosenApprovalMode } from "../../src/repository/repository.ts";
 import {
@@ -134,14 +141,14 @@ describe("Merge Mode（行の値と Worker の値）", () => {
     const settings = JSON.stringify({ MERGE_MODE: "hotl", COSTS_CAPPED: "true" });
     await env.DB.prepare("UPDATE repositories SET settings = ?").bind(settings).run();
     expect(await modes({ ...capped, COSTS_CAPPED: "false" })).toEqual(
-      Array.from({ length: 3 }, () => "hotl-capped"),
+      Array.from({ length: 3 }, () => "high-risk"),
     );
     const DB = {
       prepare: () => {
         throw new Error("D1_ERROR");
       },
     } as unknown as D1Database;
-    expect(await modes({ ...capped, DB })).toEqual(["hitl", "hitl", "hitl"]);
+    expect(await modes({ ...capped, DB })).toEqual(["behavior", "behavior", "behavior"]);
   });
 
   it("Trunk の設定も、リポジトリの載っていない依頼では行の値にする", async () => {
@@ -311,7 +318,7 @@ describe("リポジトリの名前のオーケストレーター", () => {
     await env.DB.exec("DELETE FROM fire_ports");
   });
 
-  it("人が自分で選んだ、同時に進める数を重ねる", async () => {
+  it("人が自分で選んだ、同時に進める数と起動用 API の使い方を重ねる", async () => {
     const name = `owner/own-${crypto.randomUUID()}`;
     await insert(name, "live", "{}");
     await env.DB.prepare("INSERT INTO owner_limits VALUES (?, 'dev-a', 'implement', 1, 1)")
@@ -321,6 +328,32 @@ describe("リポジトリの名前のオーケストレーター", () => {
       { login: "dev-a", kind: "implement", max: 1, registered: false },
     ]);
     await env.DB.exec("DELETE FROM owner_limits");
+    await env.DB.prepare("INSERT INTO owner_port_orders VALUES (?, 'dev-a', 'rotate', 1)")
+      .bind(name)
+      .run();
+    expect(ownerPortOrdersIn(await scopeOf(name, Date.now() + 60_000))).toEqual([
+      { login: "dev-a", order: "rotate" },
+    ]);
+    await env.DB.exec("DELETE FROM owner_port_orders");
+  });
+
+  it("起動用 API の使い方は、選んだ人がいないか表がまだ無ければ既定で動き、D1 が答えないときは、前の選択のまま", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const before = { ownerPortOrders: [{ login: "dev-a", order: "rotate" }] };
+    const failing = (message: string) => ({
+      GITHUB_REPOSITORY: "owner/one",
+      DB: {
+        prepare: () => {
+          throw new Error(message);
+        },
+      } as unknown as D1Database,
+    });
+    const bare = { DB: env.DB, GITHUB_REPOSITORY: "owner/one" };
+    expect(await carryOwnerPortOrders(bare, before)).toBe(bare);
+    const missing = failing("D1_ERROR: no such table: owner_port_orders");
+    expect(await carryOwnerPortOrders(missing, before)).toBe(missing);
+    const kept = await carryOwnerPortOrders(failing("D1_ERROR: down"), before);
+    expect(ownerPortOrdersIn(kept)).toEqual(before.ownerPortOrders);
   });
 
   it("台帳に行が無ければ、止め札として動く（外へ出さない）", async () => {

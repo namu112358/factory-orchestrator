@@ -118,6 +118,9 @@ export const CI_CHECK_NAMES: readonly string[] = ["check", TITLE_CHECK_NAME];
  */
 export const APPROVAL_CHECK_NAME = "merge-approval";
 
+/** オーケストレーターの App が書く、人の Approve のほかに付いたチェックが全部通ったかのチェック（src/dispatch/checks-passed.ts） */
+export const CHECKS_PASSED_NAME = "checks-passed";
+
 /**
  * この名前のチェックでも、この App が付けたものでなければ数えない。同じ App の実行そのもののチェック（`pullfrog`）は、合否には数えない。
  * `.mergify.yml` の条件のチェックの名前も、これに合わせる（test/core/fix.test.ts が確かめる）。Pullfrog は列の試しの PR を

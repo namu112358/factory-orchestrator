@@ -393,7 +393,7 @@ export function readChecks(
 }
 
 /** readChecks（draft）がまとめるチェック。named は設定の名前と門、extra は名前を知らずに数えるもの */
-function countedRuns(json: unknown, naming: Naming) {
+export function countedRuns(json: unknown, naming: Naming) {
   const runs = checkRunsOf(json);
   return {
     runs,

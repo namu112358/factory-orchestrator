@@ -19,12 +19,12 @@ import {
 } from "../../src/slack/core/slack-action.ts";
 import { dmBlocks } from "../../src/slack/core/slack.ts";
 
-const SECRET = "test-slack-signing-secret";
+const SIGNING_KEY = "test-slack-signing-secret";
 const NOW = 1_800_000_000_000;
 const TS = String(NOW / 1000);
 const BODY = "payload=%7B%7D";
 
-const sign = (body: string, timestamp: string, secret = SECRET) =>
+const sign = (body: string, timestamp: string, secret = SIGNING_KEY) =>
   `v0=${createHmac("sha256", secret).update(`v0:${timestamp}:${body}`).digest("hex")}`;
 
 const hmac = (secret: string, message: string) =>
@@ -33,7 +33,7 @@ const hmac = (secret: string, message: string) =>
 const verify = (over: Partial<Parameters<typeof verifySlackSignature>[0]> = {}) =>
   verifySlackSignature({
     hmac,
-    secret: SECRET,
+    secret: SIGNING_KEY,
     timestamp: TS,
     signature: sign(BODY, TS),
     body: BODY,

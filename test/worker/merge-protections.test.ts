@@ -92,6 +92,8 @@ class ProtectionsGithub {
 
   private write(run: Omit<Run, "app">): Response {
     const app = { id: APP_ID, slug: "n-factory-orchestrator" };
+    // 毎時の突き合わせは、checks-passed も書く（checks-passed.test.ts）
+    if (run.name !== "Trunk Merge Protection") return Response.json({}, { status: 201 });
     this.written.push({ ...run, conclusion: run.conclusion ?? null, app });
     this.onWrite();
     return Response.json({}, { status: 201 });

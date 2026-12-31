@@ -2,6 +2,8 @@ import { isShadow } from "../director/contract.ts";
 import { humanHeld, labelFlags, LABELS, onlyAnswer } from "../flow/core/labels.ts";
 import { login } from "../flow/core/person.ts";
 import {
+  approvalComment,
+  approvalMarker,
   AUTO_APPROVER,
   CHILD_START,
   childBody,
@@ -42,8 +44,7 @@ type Work = {
 };
 
 /**
- * 分ける頼みの受け手。積むのは、認めるコメント（`/split <案の番号>`）を受けた受け口か、自動で分ける案を残したところ
- * （split-propose.ts）。コメントなら書き込みの権限を確かめ、いちばん新しい案のとおりに
+ * 分ける頼みの受け手。積むのは、認めるコメント（`/split <案の番号>`）を受けた受け口か、自動で分ける案を残したところ（split-propose.ts）。人が認めたなら書き込みの権限を確かめ、いちばん新しい案のとおりに
  * 子の Issue・sub-issue・依存を作る。進みを D1 に書くので、途中で失敗しても、受け直しか同じコメントの書き直しで続きから進む
  */
 export async function handleSplit(
@@ -117,7 +118,7 @@ async function approve(
   if (unfit !== null) return unfit;
   const owners = assigneeCandidates([...issue.assignees, login(issue.author)]);
   const work = { issue: request.issue, row, plan, labels: issue.labels, owners, env };
-  await buildAlone({ ...work, github, store, d }, issue.body ?? "", request.login);
+  await buildAlone({ ...work, github, store, d }, issue.body ?? "", request);
   return "split";
 }
 
@@ -211,13 +212,15 @@ function approvable(request: SplitRequest, row: SplitRow, issue: Seen): boolean 
 }
 
 /** 同じ頼みが並んで届いても、1 つの受け手だけが作る */
-async function buildAlone(w: Work, body: string, approver: string): Promise<void> {
+async function buildAlone(w: Work, body: string, request: SplitRequest): Promise<void> {
+  const approver = request.login;
   const id = w.row.plan_id;
   if (!(await w.store.lease(id, w.d.now())))
     throw new SplitStopped("ほかの受け手が作っています", retry);
   try {
     // 手を取る前に読んだ行では、先の受け手が作り始めていたかが分からない
     const row = (await w.store.latest()) ?? w.row;
+    if (request.via === "console") await recordApproval({ ...w, row }, request);
     await w.store.approve(id, approver, w.d.now());
     // 作り始めた後の続きなら、先に認めた人のままにする（台帳の印と同じ）
     const first = row.approved_at === null ? approver : row.approved_by;
@@ -226,6 +229,23 @@ async function buildAlone(w: Work, body: string, approver: string): Promise<void
   } finally {
     await w.store.release(id);
   }
+}
+
+/** 管理画面で認めた記録を、作り始める前に書く。書けなければ投げて、作らずに受け直す */
+async function recordApproval({ issue, row, github, store }: Work, request: SplitRequest) {
+  // 手を取るまでの間に案が替わった。見ていない案を認めたとは書かず、受け直しで古い案として断る
+  if (row.plan_id !== request.plan) throw new SplitStopped("認めた後に案が替わりました", retry);
+  if (row.approval_comment_id !== null) return;
+  const { plan_id: id, author, proposed_at: since } = row;
+  const before =
+    author === null
+      ? null
+      : await github.lostComment(issue, approvalMarker(issue, id), { author, since });
+  const written =
+    before ?? (await github.comment(issue, approvalComment(issue, id, request.login)))?.id ?? null;
+  // 書けたのに番号を読めないときは、受け直しが印で見つける
+  if (written === null) throw new SplitStopped("認めた記録のコメントの番号を読めません", retry);
+  await store.approvalCommented(id, written);
 }
 
 async function build(w: Work, body: string): Promise<void> {

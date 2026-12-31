@@ -14,9 +14,11 @@ import {
   undoOf,
   writeReview,
 } from "../../scripts/release-review.ts";
-import { KINDS } from "../../src/flow/core/change-class.ts";
+import { approvalOutput, KINDS, type PassedPolicy } from "../../src/flow/core/change-class.ts";
+import { APPROVAL_CHECK_NAME, ROUTINE_PR_AUTHOR } from "../../src/flow/core/rules.ts";
 
 const OK: Undo = { result: "戻せる", migration: false };
+const POLICY = "0f8fad5b-d9cb-469f-a165-70867728950e";
 
 it("pullNumbers は、題の終わりの番号だけを、重ねずに読む", () => {
   assert.deepEqual(
@@ -29,14 +31,35 @@ it("lastTag は、release-please の台帳の版に v を付ける", () => {
   assert.match(lastTag(), /^v\d+\.\d+\.\d+$/u);
 });
 
-describe("reviewComment", () => {
-  const pull = (number: number, line: string) => ({
-    number,
-    title: `題${number}`,
-    body: line,
-    undo: OK,
-  });
+const pull = (number: number, line: string) => ({
+  number,
+  title: `題${number}`,
+  body: line,
+  undo: OK,
+  policy: "なし" as const,
+});
 
+it("「重いが取り消せる」を、上限の長さの理由ごと、「リスクが高い」の次に畳まずに出す", () => {
+  const heads = ["配る前に見る。", "配る前に見る。D1 に表を足す。"];
+  const reasons = heads.map((head) => head.padEnd(200, "あ"));
+  const text = reviewComment(
+    [
+      pull(1, "区分: 費用が増える — x"),
+      pull(2, "区分: リスクが高い — x"),
+      ...reasons.map((reason, i) => pull(3 + i, `区分: 重いが取り消せる — ${reason}`)),
+      pull(5, "区分: 小さい — x"),
+    ],
+    "o/r",
+  );
+  const shown = text.split("<details>")[0]!;
+  const under = shown.split("### 重いが取り消せる変更（2 件）")[1]!.split("### ")[0]!;
+  for (const [i, reason] of reasons.entries())
+    assert.ok(under.includes(`| #${3 + i} | 題${3 + i} | ${reason} |`));
+  assert.ok(shown.indexOf("### リスクが高い") < shown.indexOf("### 重いが取り消せる"));
+  assert.ok(shown.indexOf("### 重いが取り消せる") < shown.indexOf("### 費用が増える"));
+});
+
+describe("reviewComment", () => {
   it("大きい変更とリスクが高い変更を畳まずに出し、残りは畳んで、どの PR も 1 回ずつ並べる", () => {
     const text = reviewComment(
       [
@@ -112,7 +135,7 @@ describe("reviewComment", () => {
       "o/r",
     );
     for (const [i, [, word]] of undos.entries()) {
-      assert.ok(text.includes(`| #${10 + i} | 題${10 + i} | x | ${word} | [`), word);
+      assert.ok(text.includes(`| #${10 + i} | 題${10 + i} | x | ${word} |  | [`), word);
       assert.ok(text.includes(`- #${20 + i}（${word}） 題${20 + i} [`), word);
     }
     assert.match(text, /検査が通ることも、ほかの PR と続けて取り消せることも示しません/u);
@@ -130,6 +153,40 @@ describe("reviewComment", () => {
       assert.ok(text.includes(`#${number}（${undos[i % undos.length]![1]}）`), `#${number}`);
   });
 
+  const policies: [PassedPolicy, string][] = [
+    [{ id: POLICY }, `方針 ${POLICY}`],
+    ["なし", ""],
+    ["不明", "方針は不明"],
+  ];
+
+  it("方針の印を、表と箇条書きの PR ごとに出す", () => {
+    const text = reviewComment(
+      policies.flatMap(([policy], i) => [
+        { ...pull(10 + i, "区分: 守りを弱める — x"), policy },
+        { ...pull(20 + i, "区分なし"), policy },
+      ]),
+      "o/r",
+    );
+    for (const [i, [, word]] of policies.entries()) {
+      assert.ok(text.includes(`| #${10 + i} | 題${10 + i} | x | 戻せる | ${word} | [`), word);
+      const inline = word === "" ? "" : `・${word}`;
+      assert.ok(text.includes(`- #${20 + i}（戻せる${inline}） 題${20 + i} [`), word);
+    }
+  });
+
+  it("全部の PR に方針の印があって番号だけになった節でも、印を残し、字数の上限を超えない", () => {
+    const pulls = Array.from({ length: 900 }, (_, i) => ({
+      ...pull(1000 + i, `区分: 守りを弱める — ${"あ".repeat(300)}`),
+      undo: { result: "戻せる", migration: true } as const,
+      policy: { id: POLICY },
+    }));
+    const text = reviewComment(pulls, "o/r");
+    assert.ok(text.length <= 65_000, `${text.length} 字`);
+    assert.ok(text.includes("（長いので番号だけ）"));
+    for (const { number } of pulls)
+      assert.ok(text.includes(`#${number}（戻せる・D1 は戻らない・方針 ${POLICY}）`), `#${number}`);
+  });
+
   it("大きい変更が無ければ、無いと書く", () => {
     assert.match(reviewComment([], "o/r"), /区分が「大きい」の PR はありません/u);
   });
@@ -142,6 +199,7 @@ describe("reviewComment", () => {
           title: "a | b www.example.com",
           body: "区分: 大きい — @someone &#64;someone <img src=x> [x](https://example.com)",
           undo: OK,
+          policy: "なし",
         },
       ],
       "o/r",
@@ -152,7 +210,10 @@ describe("reviewComment", () => {
 });
 
 it("「止めるべきだった」は、目的と受入条件のある雛形の、題の入った Issue の下書きを開く", () => {
-  const text = reviewComment([{ number: 7, title: "a", body: "", undo: OK }], "o/r");
+  const text = reviewComment(
+    [{ number: 7, title: "a", body: "", undo: OK, policy: "なし" }],
+    "o/r",
+  );
   const url = new URL(/\((https:[^)]+)\)/u.exec(text)![1]!);
   assert.equal(url.origin + url.pathname, "https://github.com/o/r/issues/new");
   assert.match(url.searchParams.get("title")!, /^#7 /u);
@@ -284,6 +345,47 @@ describe("取り消せるかを試す", () => {
 });
 
 describe("writeReview", () => {
+  it("方針の印は、マージした頭の commit に App が付けたチェックだけで決め、読めなければ「不明」にして書き続ける", async () => {
+    const own = ROUTINE_PR_AUTHOR.replace("[bot]", "");
+    const run = (slug: string, reason?: string, policy?: string) => ({
+      name: APPROVAL_CHECK_NAME,
+      conclusion: reason === undefined ? "success" : "neutral",
+      app: { slug },
+      output: approvalOutput({ reason, policy }),
+    });
+    const other = run("github-actions", undefined, POLICY);
+    const cases: [string, unknown, string][] = [
+      ["方針で通った", { check_runs: [other, run(own, undefined, POLICY)] }, `方針 ${POLICY}`],
+      ["区分が軽くて通った（本文に方針の行）", { check_runs: [other, run(own)] }, ""],
+      ["持ち主が Approve した", { check_runs: [run(own, "区分が「守りを弱める」")] }, ""],
+      ["読めない（404）", undefined, "方針は不明"],
+      ["形の違う答え", { check_runs: [null] }, "方針は不明"],
+      ["ほかの App のチェックだけ", { check_runs: [other] }, "方針は不明"],
+    ];
+    const answers = cases.flatMap(([title, checks], i) => [
+      [
+        `/pulls/${i + 1}`,
+        {
+          title,
+          body: `区分: 小さい — x\n方針: ${POLICY} の範囲内 — y`,
+          head: { sha: `head${i + 1}` },
+        },
+      ],
+      [`/commits/head${i + 1}/check-runs?check_name=${APPROVAL_CHECK_NAME}&filter=latest`, checks],
+    ]);
+    const { sent, fetcher } = github({
+      "/compare/v1.0.0...main": {
+        commits: cases.map((_, i) => ({ sha: "x", commit: { message: `a (#${i + 1})` } })),
+      },
+      "/pulls/2": undefined,
+      ...(Object.fromEntries(answers) as Record<string, unknown>),
+    });
+    await writeReview("o/r", "v1.0.0", "t", { fetcher });
+    const { body } = JSON.parse(sent[0]!.body) as { body: string };
+    for (const [i, [title, , word]] of cases.entries())
+      assert.ok(body.includes(`| #${i + 1} | ${title} | x | 不明 | ${word} | [`), title);
+  });
+
   it("release-please の版の PR に、コメントを 1 つ書く", async () => {
     const { sent, fetcher } = github({});
     await writeReview("o/r", "v1.0.0", "t", { fetcher });

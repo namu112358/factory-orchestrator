@@ -185,37 +185,28 @@ const labelWritesSchema = v.object({
 });
 export type LabelWrites = v.InferOutput<typeof labelWritesSchema>;
 
-const mergeMode = v.picklist(["hitl", "hotl"]);
-export type MergeMode = v.InferOutput<typeof mergeMode>;
+const reviewTarget = v.picklist(["all", "behavior", "high-risk", "irreversible"]);
+export type ReviewTarget = v.InferOutput<typeof reviewTarget>;
 
-const mergeModesSchema = v.object({
+const reviewTargetsSchema = v.object({
   repositories: v.array(
     v.object({
       repository: v.string(),
       admin,
-      /** まだ選んでいなければ null（慎重型として動く） */
-      merge_mode: v.nullable(mergeMode),
+      /** 台帳の値そのまま（前の Merge Mode の値や、知らない値のこともある） */
+      value: v.nullable(v.string()),
+      /** 当たる段。null は、まだ選んでいないか、読めない（unread） */
+      target: v.nullable(reviewTarget),
+      /** 「高危険度のみ」に当たる前の値で、費用が増える PR がまだ待つ */
+      costs_wait: v.boolean(),
+      unread: v.boolean(),
       changed_by: v.nullable(v.string()),
       changed_at: v.nullable(v.number()),
     }),
   ),
 });
-export type MergeModes = v.InferOutput<typeof mergeModesSchema>;
-export type RepositoryMergeMode = MergeModes["repositories"][number];
-
-const costsCappedSchema = v.object({
-  repositories: v.array(
-    v.object({
-      repository: v.string(),
-      /** 支払い先のどれにも上限を付けたという印。自律型で「費用が増える」PR を待たせない */
-      on: v.boolean(),
-      changed_by: v.nullable(v.string()),
-      changed_at: v.nullable(v.number()),
-    }),
-  ),
-});
-export type CostsCapped = v.InferOutput<typeof costsCappedSchema>;
-export type RepositoryCostsCapped = CostsCapped["repositories"][number];
+export type ReviewTargets = v.InferOutput<typeof reviewTargetsSchema>;
+export type RepositoryReviewTarget = ReviewTargets["repositories"][number];
 
 const trunkSchema = v.object({
   repositories: v.array(
@@ -457,16 +448,10 @@ export const limitsQuery = (account: string) =>
     queryFn: async () => v.parse(limitsSchema, await request(accountPath(account, "limits"))),
   });
 
-export const mergeModesQuery = (account: string) =>
+export const reviewTargetsQuery = (account: string) =>
   queryOptions({
     queryKey: ["account", account, "merge"],
-    queryFn: async () => v.parse(mergeModesSchema, await request(accountPath(account, "merge"))),
-  });
-
-export const costsCappedQuery = (account: string) =>
-  queryOptions({
-    queryKey: ["account", account, "costs"],
-    queryFn: async () => v.parse(costsCappedSchema, await request(accountPath(account, "costs"))),
+    queryFn: async () => v.parse(reviewTargetsSchema, await request(accountPath(account, "merge"))),
   });
 
 export const trunkQuery = (account: string) =>
@@ -561,11 +546,12 @@ export type OwnLimitRequest = {
 export const saveOwnLimit = (account: string, body: OwnLimitRequest): Promise<unknown> =>
   request(accountPath(account, "own-limits"), { method: "PUT", body });
 
-/** shown: 選んだときに画面に出ていた、今の型 */
-type MergeModeRequest = {
+/** shown: 選んだときに画面に出ていた、台帳の値。limits_checked: 支払い先の上限を確かめ終えたか */
+type ReviewTargetRequest = {
   repository: string;
-  merge_mode: MergeMode;
-  shown: MergeMode | null;
+  target: ReviewTarget;
+  shown: string | null;
+  limits_checked: boolean;
 };
 
 export const resumeRest = (
@@ -573,13 +559,8 @@ export const resumeRest = (
   body: { repository: string; account: string },
 ): Promise<unknown> => request(accountPath(account, "rests"), { method: "POST", body });
 
-export const saveMergeMode = (account: string, body: MergeModeRequest): Promise<unknown> =>
+export const saveReviewTarget = (account: string, body: ReviewTargetRequest): Promise<unknown> =>
   request(accountPath(account, "merge"), { method: "PUT", body });
-
-export const saveCostsCapped = (
-  account: string,
-  body: { repository: string; on: boolean },
-): Promise<unknown> => request(accountPath(account, "costs"), { method: "PUT", body });
 
 export type TrunkRequest = {
   repository: string;

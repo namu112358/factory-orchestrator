@@ -1,0 +1,228 @@
+/** 人の Approve のほかに、付いたチェックが全部通ったかのチェック。毎時の突き合わせから偽の GitHub まで通す。値はすべて作り物 */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { forgetReadTokens } from "../../src/github/read-token.ts";
+import { runReconcile } from "../../src/reconcile/reconcile.ts";
+import { testAppPem } from "./support/app-key.ts";
+import { Factory, type Mode } from "./support/factory.ts";
+import { clearRecords } from "./support/records.ts";
+
+beforeEach(async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  await clearRecords();
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+const HEAD = "a1".repeat(20);
+const APP = { id: 12345, slug: "n-factory-orchestrator" };
+const REPO = { full_name: "owner/repo" };
+
+const EXTRA_APP = { id: 9, slug: "extra-app" };
+
+/** conclusion が null なら流れている途中 */
+const run = (name: string, conclusion: string | null, app = EXTRA_APP) => ({
+  name,
+  status: conclusion === null ? "in_progress" : "completed",
+  conclusion,
+  app,
+  output: { summary: "" },
+});
+
+const NAMED = [run("check", "success"), run("pr-title", "success")];
+
+const pull = (login = "someone", ref = "topic", from = REPO, sha = HEAD) => ({
+  number: 41,
+  user: { login },
+  head: { ref, sha, repo: from },
+  base: { ref: "main", repo: REPO },
+});
+
+type Written = { status: string; conclusion?: string; output: { summary: string } };
+
+async function setUp(mode: Mode = "live") {
+  const f = await Factory.create(mode);
+  f.extraVars = { GITHUB_APP_ID: String(APP.id), GITHUB_APP_PRIVATE_KEY: await testAppPem() };
+  const github = {
+    pulls: [pull()],
+    runs: NAMED,
+    statuses: [] as object[],
+    /** この口は、置いた status で失敗する */
+    broken: new Map<string, number>(),
+    /** App のトークンを作る口の status。null なら作れる */
+    tokenStatus: null as number | null,
+    written: [] as Written[],
+    onWrite: (): void => undefined,
+  };
+  const reads = new Map<string, () => unknown>([
+    ["/pulls", () => github.pulls],
+    [
+      `/commits/${HEAD}/check-runs`,
+      () => ({
+        check_runs: [
+          ...github.runs,
+          ...github.written.slice(-1).map((w) => ({ conclusion: null, ...w, app: APP })),
+        ],
+      }),
+    ],
+    [`/commits/${HEAD}/statuses`, () => github.statuses],
+  ]);
+  const rest = f.github.fetch;
+  f.github.fetch = async (input, init) => {
+    const request = new Request(input, init);
+    const path = new URL(request.url).pathname.replace(/^\/repos\/[^/]+\/[^/]+/u, "");
+    const refused = path.endsWith("/access_tokens") ? github.tokenStatus : null;
+    const status = refused ?? github.broken.get(path);
+    if (status !== undefined) return new Response(null, { status });
+    if (path === "/check-runs") {
+      github.written.push(await request.clone().json());
+      github.onWrite();
+      return Response.json({}, { status: 201 });
+    }
+    const read = reads.get(path);
+    return read === undefined ? rest(request) : Response.json(read());
+  };
+  const hourly = async () => {
+    await runReconcile(f.workerEnv(), f.github.fetch);
+    // 1 回めで commit ごとに頼み直し、2 回めで判定する
+    await f.pump();
+    await f.pump();
+  };
+  const answers = () => github.written.map((w) => w.conclusion ?? w.status);
+  return { f, github, hourly, answers };
+}
+
+describe("付いたチェックが全部通ったかのチェック", () => {
+  it("設定に無いチェックを待ち、落ちれば failure、通れば success にし、名前を中身に出す。同じ答えは書かない", async () => {
+    const { github, hourly, answers } = await setUp();
+    for (const conclusion of [null, "failure", "success", "success", null]) {
+      github.runs = [...NAMED, run("scan", conclusion)];
+      await hourly();
+    }
+    expect(answers()).toEqual(["in_progress", "failure", "success", "in_progress"]);
+    expect(github.written[0]).toMatchObject({ name: "checks-passed", head_sha: HEAD });
+    for (const n of [0, 1]) expect(github.written[n]?.output.summary).toContain("`scan`");
+  });
+
+  it("commit status も数え、読む権限が無ければ、チェックだけで決めてそう書く", async () => {
+    const { github, hourly, answers } = await setUp();
+    github.statuses = [{ context: "qlty check", state: "failure", creator: { login: "a" } }];
+    await hourly();
+    expect(github.written[0]?.output.summary).toContain("`qlty check`");
+    github.broken.set(`/commits/${HEAD}/statuses`, 403);
+    await hourly();
+    expect(answers()).toEqual(["failure", "success"]);
+    expect(github.written[1]?.output.summary).toContain("commit status を読む権限が無い");
+  });
+
+  it("持ち主の Approve・Mergify・自分自身を待たない", async () => {
+    const { github, hourly, answers } = await setUp();
+    const mergify = { id: 8, slug: "mergify" };
+    github.runs = [
+      ...NAMED,
+      run("merge-approval", "neutral", APP),
+      run("Trunk Merge Protection", null, APP),
+      run("Mergify Merge Queue", null, mergify),
+      run("Mergify Merge Protections", "failure", mergify),
+    ];
+    // 自分の in_progress が付いているところから始める
+    github.runs.push(run("scan", null));
+    await hourly();
+    github.runs.pop();
+    await hourly();
+    expect(answers()).toEqual(["in_progress", "success"]);
+  });
+
+  it("ほかの App の同じ名前のチェックは数える", async () => {
+    const { github, hourly, answers } = await setUp();
+    github.runs = [...NAMED, run("checks-passed", "failure")];
+    await hourly();
+    expect(answers()).toEqual(["failure"]);
+  });
+
+  it("PR の作者が bot でない設定でも、自分の答えを待たない", async () => {
+    const { f, github, hourly, answers } = await setUp();
+    f.extraVars["ROUTINE_PR_AUTHOR"] = "someone";
+    github.runs = [...NAMED, run("scan", null)];
+    await hourly();
+    github.runs = NAMED;
+    await hourly();
+    expect(answers()).toEqual(["in_progress", "success"]);
+  });
+
+  it.each([
+    [422, 0],
+    [502, 1],
+  ])("App のトークンを作れない答えが %i なら、受け直しは %i 件", async (status, left) => {
+    forgetReadTokens();
+    const { f, github, answers } = await setUp();
+    github.tokenStatus = status;
+    const body = { kind: "checks-passed" as const, sha: HEAD };
+    await f.workerEnv().GITHUB_SYNC_QUEUE.sendBatch([{ body }]);
+    await f.pump();
+    forgetReadTokens();
+    expect(answers()).toEqual([]);
+    expect(f.statusQueue).toHaveLength(left);
+  });
+
+  it("書く間にチェックが落ちれば、書き直す", async () => {
+    const { github, hourly, answers } = await setUp();
+    github.onWrite = () => {
+      github.runs = [...NAMED, run("scan", "failure")];
+    };
+    await hourly();
+    expect(answers()).toEqual(["success", "failure"]);
+  });
+
+  it.each([`/commits/${HEAD}/check-runs`, `/commits/${HEAD}/statuses`, "/pulls"])(
+    "%s を読めなければ、前の success を残さない",
+    async (path) => {
+      const { f, github, hourly, answers } = await setUp();
+      await hourly();
+      const body = { kind: "checks-passed" as const, sha: HEAD };
+      github.broken.set(path, 502);
+      await f.workerEnv().GITHUB_SYNC_QUEUE.sendBatch([{ body }]);
+      await f.pump();
+      expect(answers()).toEqual(["success", "in_progress"]);
+      github.broken.clear();
+      await f.advance(15 * 60_000);
+      await f.pump();
+      expect(answers().at(-1)).toBe("success");
+    },
+  );
+
+  it("マージの決まりの判定と、同じ時刻に頼まない", async () => {
+    const { f, github } = await setUp();
+    f.extraVars["TRUNK_MERGE_PROTECTION"] = "true";
+    github.pulls = ["a1", "b2", "c3"].map((s) => pull("someone", "topic", REPO, s.repeat(20)));
+    await runReconcile(f.workerEnv(), f.github.fetch);
+    await f.pump();
+    // すぐ受けた 1 つ（偽の GitHub に PR の中身が無く、受け直しになる）のほかの、2 種類 × 3 commit
+    const times = f.statusQueue.filter((m) => m.attempts === 1).map((m) => m.notBefore);
+    expect([times.length, new Set(times).size]).toEqual([5, 5]);
+  });
+
+  it("版の PR・列の一時的な PR・影・App の無いリポジトリには書かない。似せた名前の PR には書く", async () => {
+    const { github, hourly, answers } = await setUp();
+    for (const [login, ref] of [
+      ["github-actions[bot]", "release-please--branches--main"],
+      ["mergify[bot]", "mergify/merge-queue/abc"],
+    ] as const) {
+      github.pulls = [pull(login, ref)];
+      await hourly();
+    }
+    expect(answers()).toEqual([]);
+    github.pulls = [pull("someone", "release-please--branches--main")];
+    await hourly();
+    expect(answers()).toEqual(["success"]);
+    const shadow = await setUp("shadow");
+    await shadow.hourly();
+    const bare = await setUp();
+    bare.f.extraVars = {};
+    await bare.hourly();
+    expect([...shadow.answers(), ...bare.answers()]).toEqual([]);
+    expect(bare.f.statusQueue).toEqual([]);
+  });
+});

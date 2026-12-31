@@ -1,4 +1,5 @@
 import { authorStanding } from "../github/core/observe.ts";
+import { pageRows } from "../github/core/schema.ts";
 import { directorOf } from "../repository/scope.ts";
 import { placeAssignee, type Turn, watchedCall } from "./assign.ts";
 import type { GithubVerdict } from "./core/dispatch.ts";
@@ -6,6 +7,7 @@ import {
   isElsewhere,
   listsIssue,
   lostChild,
+  lostComment,
   mayHaveNewer,
   splitIssueOf,
   writtenComment,
@@ -105,6 +107,21 @@ export class SplitClient {
     body: string,
   ): Promise<{ id: number; author: string | null } | null> {
     return writtenComment(await this.must("POST /{issue}/comments", { issue, body }));
+  }
+
+  /** 前の受け取りで書き、答えを失ったコメント。since より後のものから探す */
+  async lostComment(
+    issue: number,
+    marker: string,
+    { author, since }: { author: string; since: number },
+  ): Promise<number | null> {
+    const from = new Date(since).toISOString();
+    for (let page = 1; ; page++) {
+      const query = { issue, since: from, per_page: 100, page };
+      const list = await this.must("GET /{issue}/comments", query);
+      const found = lostComment(list, marker, author);
+      if (found !== null || pageRows(list).length < 100) return found;
+    }
   }
 
   async create(child: { title: string; body: string; labels: string[] }): Promise<Made> {

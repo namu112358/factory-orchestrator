@@ -6,6 +6,7 @@ import { APP_STATE_COOKIE, finishApp, listCreated, startApp } from "./app-api.ts
 import { clientOf, listApps } from "./app-store.ts";
 import { removeAskRoutine, saveAskRoutine, showAskRoutine } from "./ask-routine-api.ts";
 import { connectAxiom, disconnectAxiom, showAxiom, testAxiom } from "./axiom-api.ts";
+import { showBoard } from "./board-api.ts";
 import { changeClaudeKeys, removeClaudeKey, showClaudeKey } from "./claude-key-api.ts";
 import { accessConfig } from "./core/access.ts";
 import { readAppClients } from "./core/app-clients.ts";
@@ -16,14 +17,10 @@ import { changeLabelInstructions, listLabelInstructions } from "./label-instruct
 import { tryLabels } from "./label-trial-api.ts";
 import { changeLabelSetting, listLabelWrites } from "./label-write-api.ts";
 import { changeLimit, listLimits } from "./limits-api.ts";
-import {
-  changeCostsCapped,
-  changeMergeMode,
-  listCostsCapped,
-  listMergeModes,
-} from "./merge-mode-api.ts";
+import { changeReviewTarget, listReviewTargets } from "./merge-mode-api.ts";
 import { changeMode, listModes } from "./modes-api.ts";
 import { changeOwnLimit, listOwnLimits } from "./own-limits-api.ts";
+import { changeOwnPortOrder, listOwnPortOrders } from "./own-port-order-api.ts";
 import { approvePolicy, revokePolicy } from "./policy-approvals-api.ts";
 import { listPolicies } from "./policy-proposals-api.ts";
 import { changePortOrder, listPortOrders } from "./port-order-api.ts";
@@ -294,6 +291,12 @@ type Handlers = {
   methods: readonly string[];
 };
 
+const readOnly = (list: Handlers["list"]): Handlers => ({
+  list,
+  write: () => Promise.resolve(refuse(405, "使えないメソッドです")),
+  methods: [],
+});
+
 /** `/api/accounts/<アカウント>/<名前>` の名前ごとの受け手 */
 const RESOURCES: Record<string, Handlers> = {
   ports: {
@@ -310,26 +313,11 @@ const RESOURCES: Record<string, Handlers> = {
     write: (_request, env, at, given) => changeMode(env, at.who, at.account, given),
     methods: ["PUT"],
   },
-  status: {
-    list: (env, at, now) => showStatus(env, at.who, at.account, now),
-    write: () => Promise.resolve({ status: 405, body: { error: "使えないメソッドです" } }),
-    methods: [],
-  },
-  activity: {
-    list: (env, at, now, query) => showActivity(env, at, { query, now }),
-    write: () => Promise.resolve({ status: 405, body: { error: "使えないメソッドです" } }),
-    methods: [],
-  },
-  timeline: {
-    list: (env, at, _now, query) => showTimeline(env, at, query),
-    write: () => Promise.resolve({ status: 405, body: { error: "使えないメソッドです" } }),
-    methods: [],
-  },
-  trace: {
-    list: (env, at, now, query) => showTrace(env, at, { query, now }),
-    write: () => Promise.resolve({ status: 405, body: { error: "使えないメソッドです" } }),
-    methods: [],
-  },
+  status: readOnly((env, at, now) => showStatus(env, at.who, at.account, now)),
+  board: readOnly((env, at, now, query) => showBoard(env, at, { query, now })),
+  activity: readOnly((env, at, now, query) => showActivity(env, at, { query, now })),
+  timeline: readOnly((env, at, _now, query) => showTimeline(env, at, query)),
+  trace: readOnly((env, at, now, query) => showTrace(env, at, { query, now })),
   claude: {
     list: (env, at) => showClaudeKey(env, at.who, at.account),
     write: (request, env, at, given) =>
@@ -393,14 +381,14 @@ const RESOURCES: Record<string, Handlers> = {
     write: (_request, env, at, given) => changePortOrder(env, at.who, at.account, given),
     methods: ["PUT"],
   },
-  merge: {
-    list: (env, at) => listMergeModes(env, at.who, at.account),
-    write: (_request, env, at, given) => changeMergeMode(env, at.who, at.account, given),
+  "own-port-order": {
+    list: (env, at) => listOwnPortOrders(env, at.who, at.account),
+    write: (_request, env, at, given) => changeOwnPortOrder(env, at.who, at.account, given),
     methods: ["PUT"],
   },
-  costs: {
-    list: (env, at) => listCostsCapped(env, at.who, at.account),
-    write: (_request, env, at, given) => changeCostsCapped(env, at.who, at.account, given),
+  merge: {
+    list: (env, at) => listReviewTargets(env, at.who, at.account),
+    write: (_request, env, at, given) => changeReviewTarget(env, at.who, at.account, given),
     methods: ["PUT"],
   },
   policies: {
@@ -445,13 +433,13 @@ function refuseWrite(request: Request, methods: Handlers["methods"]): ApiAnswer 
 }
 
 /** コラボレーターに任せる書き込み。道を足したときに黙って広がらないよう、許すものを並べる */
-const COLLABORATOR_WRITES = new Set(["ports", "own-limits"]);
+const COLLABORATOR_WRITES = new Set(["ports", "own-limits", "own-port-order"]);
 
 async function refuseCollaborator(env: ConsoleEnv, at: At, name: string) {
   if (COLLABORATOR_WRITES.has(name) || isAdmin(env.CONSOLE_ADMINS, at.who.login)) return null;
   if (!(await collaboratingIn(env, at.who.view)).includes(at.account)) return null;
   const error =
-    "個人のアカウントのコラボレーターが変えられるのは、自分の起動用 API と、自分の「同時に進める Issue の数」だけです";
+    "個人のアカウントのコラボレーターが変えられるのは、自分の起動用 API とその使い方と、自分の「同時に進める Issue の数」だけです";
   return { status: 403, body: { error } };
 }
 

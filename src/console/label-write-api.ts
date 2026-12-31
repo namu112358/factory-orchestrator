@@ -11,9 +11,8 @@ import { whenManaged } from "./managers.ts";
 import { type ApiAnswer, type PortsEnv, refuse } from "./ports-api.ts";
 import { NO_TRACE, pullfrogTraces } from "./pullfrog.ts";
 import type { Session } from "./session.ts";
-import { MALFORMED, rowNamed, whenReady, writeSetting } from "./settings-store.ts";
+import { MALFORMED, rowNamed, settingRowsOf, whenReady, writeSetting } from "./settings-store.ts";
 import { RECORDED } from "./tools.ts";
-import { visible } from "./view.ts";
 
 /**
  * Claude API が選んだ見立てのラベルを GitHub に付けるか（台帳の settings の ISSUE_LABEL_WRITE）と、選ぶモデル（ISSUE_LABEL_MODEL）を、リポジトリごとに切り替える
@@ -29,19 +28,12 @@ type Row = {
   recorded: string;
 };
 
-async function rowsOf(env: PortsEnv, who: Session, account: string): Promise<Row[]> {
-  const found = await env.DB.prepare(
-    `SELECT r.repository, r.mode, r.settings, c.changed_by, c.changed_at, ${RECORDED}
-     FROM repositories r
-     LEFT JOIN label_write_changes c ON c.id =
-       (SELECT MAX(id) FROM label_write_changes WHERE repository = r.repository)
-     WHERE lower(r.repository) LIKE ?1 AND ${visible("r.repository", { id: "?2", account: "?3" })}
-     ORDER BY r.repository`,
-  )
-    .bind(`${account}/%`, who.view, account)
-    .all<Row>();
-  return found.results;
-}
+const rowsOf = (env: PortsEnv, who: Session, account: string): Promise<Row[]> =>
+  settingRowsOf<Row>(env, who, account, {
+    columns: `, r.mode, c.changed_by, c.changed_at, ${RECORDED}`,
+    join: `LEFT JOIN label_write_changes c ON c.id =
+       (SELECT MAX(id) FROM label_write_changes WHERE repository = r.repository)`,
+  });
 
 export const listLabelWrites = (env: PortsEnv, who: Session, account: string): Promise<ApiAnswer> =>
   whenReady(async () => {

@@ -90,7 +90,7 @@ const UNCOUNTED = [
   { app: "mergify", checks: null },
   {
     app: ROUTINE_PR_AUTHOR.replace("[bot]", ""),
-    checks: ["merge-approval", "Trunk Merge Protection"],
+    checks: ["merge-approval", "Trunk Merge Protection", "checks-passed"],
   },
 ];
 
@@ -127,6 +127,27 @@ describe("/claim の tools.review.mention", () => {
     f.extraVars = { ...f.extraVars, REVIEW_MENTION: "true" };
     const answer = await (await claim(f, 4002, 1)).json();
     expect(answer).toMatchObject({ tools: { review: { mention: "@pullfrog review" } } });
+    await f.settle();
+  });
+});
+
+describe("POST /claim の merge_mode と approval_kinds", () => {
+  const HEAVY = ["守りを弱める", "リスクが高い"];
+  const HIGH = [...HEAVY, "重いが取り消せる"];
+  const BEHAVIOR = [...HIGH, "費用が増える", "大きい", "小さい"];
+  it.each([
+    ["all", "hitl", [...BEHAVIOR, "変わらない"]],
+    ["behavior", "hitl", BEHAVIOR],
+    ["high-risk", "hotl", HIGH],
+    ["irreversible", "hotl", HEAVY],
+    ["hotl", "hotl", [...HIGH, "費用が増える"]],
+    [undefined, "hitl", BEHAVIOR],
+  ])("「レビューする対象」が %s なら、merge_mode は %s", async (mode, merge_mode, kinds) => {
+    const f = await seed(4002);
+    if (mode !== undefined) f.extraVars = { ...f.extraVars, MERGE_MODE: mode };
+    const response = await claim(f, 4002, 1);
+    const expected = { claimed: true, merge_mode, approval_kinds: kinds };
+    expect(await response.json()).toMatchObject(expected);
     await f.settle();
   });
 });

@@ -51,10 +51,10 @@ export function deployNoticeId(version: string, deployedAt: number): string {
   return `deploy:${version}:${deployedAt}`;
 }
 
-const worsenedLine = ({ check, before, after }: Worsened, days: number): string =>
+export const worsenedText = ({ check, before, after }: Worsened, days: number): string =>
   check === "inbox"
-    ? `• ${CHECK_TEXT[check]}: ${after.bad} 件（配る前の ${days} 日は ${before.bad} 件）`
-    : `• ${CHECK_TEXT[check]}: ${after.total} 件のうち ${after.bad} 件が失敗` +
+    ? `${CHECK_TEXT[check]}: ${after.bad} 件（配る前の ${days} 日は ${before.bad} 件）`
+    : `${CHECK_TEXT[check]}: ${after.total} 件のうち ${after.bad} 件が失敗` +
       `（配る前の ${days} 日は ${before.total} 件のうち ${before.bad} 件）`;
 
 export function deployText(notice: DeployNotice): string {
@@ -63,7 +63,7 @@ export function deployText(notice: DeployNotice): string {
   const sha = notice.sha === null ? "" : `・commit ${notice.sha.slice(0, 7)}`;
   return [
     `⚠️ Worker を配った後に、失敗が増えています（配った時刻 <!date^${seconds}^{date_num} {time}|${iso}>${sha}）`,
-    ...notice.worsened.map((row) => worsenedLine(row, notice.baselineDays)),
+    ...notice.worsened.map((row) => `• ${worsenedText(row, notice.baselineDays)}`),
     "GitHub や Claude の側の障害のこともあります。自動では戻しません。戻すときの手順: docs/runbooks/deploy.md の「戻す」",
   ].join("\n");
 }

@@ -15,11 +15,12 @@ import { handleSessionWork } from "./dispatch/session-work.ts";
 import { recheckStoredApp, withStoredApp } from "./dispatch/stored-app.ts";
 import { connectionsUnknown, withStoredConnections } from "./dispatch/stored-connections.ts";
 import { publishToConsole } from "./dispatch/stored-ports.ts";
-import { pickThreadReviews } from "./dispatch/thread-review-pick.ts";
+import { askThreadReviews } from "./dispatch/thread-review-pick.ts";
 import { otherAccountCheck } from "./github/other-account.ts";
 import { forwardPendingSafely } from "./ingest/forward.ts";
 import { handleGithub, handleSignal } from "./ingest/ingest.ts";
 import { recordRejection, registryUnavailable, reject, rejectJson } from "./ingest/rejection.ts";
+import { uninstallForeign } from "./ingest/uninstall.ts";
 import { watchDeploy } from "./reconcile/deploy-watch.ts";
 import { keepFindings } from "./reconcile/findings.ts";
 import { watchHooks } from "./reconcile/hook-watch.ts";
@@ -274,16 +275,16 @@ async function runWatches(scoped: Env, now: number): Promise<void> {
   ]);
 }
 
-/** レビューのスレッドの見直す判定を選び、期限の過ぎた控えと結果を消す */
+/** レビューのスレッドの判定の見直しを頼み、期限の過ぎた控えと結果を消す */
 async function reviewJudgments(
   env: Env,
   skip: ReturnType<typeof otherAccountCheck>,
 ): Promise<void> {
   await eachWatched(
     env,
-    (scoped) => pickThreadReviews(scoped, Date.now()),
+    (scoped) => askThreadReviews(scoped, Date.now()),
     (repository, error) => {
-      console.error("スレッドの判定の見直しを選べませんでした", repository, error);
+      console.error("スレッドの判定の見直しを頼めませんでした", repository, error);
       reportCaughtError(error, "scheduled");
     },
     skip,
@@ -326,6 +327,11 @@ export default withCoverage({
     // 管理画面の Worker が読む、口を暗号にする公開鍵と、この Worker の様子。置けなくても、毎時の仕事は続ける
     await publishToConsole(placed, fetch, controller.scheduledTime).catch((error: unknown) => {
       console.error("管理画面に渡す公開鍵と様子を置けませんでした", error);
+      reportCaughtError(error, "scheduled");
+    });
+    // よそのインストールが残ると、skip が、別の Worker の受け持つリポジトリを自分のものと読むので、先に消す
+    await uninstallForeign(env, controller.scheduledTime).catch((error: unknown) => {
+      console.error("よそのアカウントの App のインストールを消す仕事が落ちました", error);
       reportCaughtError(error, "scheduled");
     });
     const skip = otherAccountCheck(env);

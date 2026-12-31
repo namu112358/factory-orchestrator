@@ -794,8 +794,10 @@ describe("release.yml（版を作ったときに配る）", () => {
     assert.equal(ifOf(list), "needs.release-please.outputs.release_created != 'true'");
     assert.match(
       list,
-      /\n {4}permissions:\n {6}contents: read\n {6}issues: write\n {6}pull-requests: write\n/u,
+      /\n {4}permissions:\n(?: {6}#.*\n)* {6}checks: read\n {6}contents: read\n {6}issues: write\n {6}pull-requests: write\n/u,
     );
+    // チェックを読めるのは、一覧のジョブだけ
+    assert.equal(release.match(/checks: /gu)?.length, 1);
     assert.match(j.get("deploy") ?? "", /\n {4}needs: release-please\n/u);
   });
 
