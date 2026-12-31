@@ -36,6 +36,7 @@ type Props = Readonly<{
   after: RefObject<HTMLElement | null>;
 }>;
 
+const focusOn = (target: Props["after"]) => target.current?.focus();
 const replaced = (error: unknown): never => {
   throw error instanceof ApiError && error.status === 409 ? new Error(REPLACED) : error;
 };
@@ -59,7 +60,7 @@ function useRewrite({ account, policies: { repository }, after }: Props, onMutat
       await writeComment(account, repository, findApproval(all, id));
     },
     onSettled: () => {
-      after.current?.focus();
+      focusOn(after);
       return queryClient.invalidateQueries({ queryKey: query.queryKey });
     },
   });
@@ -78,14 +79,13 @@ function useRevoke({ account, after }: Props) {
   const returnFocus = () => {
     const listed = findApproval(queryClient.getQueryData(queryKey), asking?.id) !== undefined;
     // 要素を渡すと、その中の初めのリンク（これから消える行）に移り、行と一緒にフォーカスが無くなる
-    if (!listed) after.current?.focus();
+    if (!listed) focusOn(after);
     return listed;
   };
   return { asking, setAsking, revoke, returnFocus };
 }
 
 type Tried = Readonly<{ error: Error | null; variables: Approval | undefined }>;
-
 const noteOf = ({ error, variables }: Tried): Error | null =>
   error && new Error(`#${variables?.issue}: ${error.message}`);
 
