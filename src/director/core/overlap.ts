@@ -2,9 +2,11 @@
  * 触るファイルの重なり。重なる仕事が動いている間は、実装に着手しない（Issue #763。軽い場所だけの重なりは除く）。分からないものは重なりに数えない
  * （止めない方に倒す）
  */
+import { protectedFiles, type Protection } from "../../dispatch/core/protected-paths.ts";
+import type { ReviewScope } from "../../flow/core/change-class.ts";
 
-/** 動いている Issue（開いた PR がある・実装の回が動いている）の触るファイル */
-type LiveTouch = { issue: number; files: readonly string[] };
+/** 動いている Issue（開いた PR がある・実装の回が動いている）の触るファイル。settled: settledTouch */
+type LiveTouch = { issue: number; files: readonly string[]; settled?: boolean };
 
 /** 会話の PR を数える上限。頭ごとの上限だけだと、毎日 push される PR が実装を止め続ける */
 export const ATTENDED_HEAD_MS = 24 * 60 * 60_000;
@@ -36,30 +38,111 @@ const narrower = (a: string, b: string): string => (a.length >= b.length ? a : b
 
 const isLight = (path: string): boolean => LIGHT_PLACES.some((place) => path.startsWith(place));
 
+/**
+ * 番人のファイル（末尾の `/` は外す）。`.github/CODEOWNERS` との一致は test/core/overlap.test.ts が確かめる。衝突を直すと承認の
+ * 取り直しが要るので、相手が Approve 待ちでも待たせる
+ */
+export const GUARDED_PATHS: readonly string[] = [
+  ".mergify.yml",
+  ".github",
+  ".pullfrog/review.md",
+  "docs/jobs/classify.md",
+  ".claude/agents/factory-classify.md",
+  "scripts/release-review.ts",
+  "src/flow/core/change-class.ts",
+  "src/github/core/approval-check.ts",
+  "src/dispatch/approval-check.ts",
+  "src/dispatch/core/approval.ts",
+  "src/dispatch/protected-paths.ts",
+  "src/dispatch/core/protected-paths.ts",
+  "src/reconcile/approval-recheck.ts",
+  "src/repository/repository.ts",
+  "src/console/merge-mode-api.ts",
+  "src/console/managers.ts",
+  "src/console/core/merge-mode.ts",
+  "src/console/policy-approvals-api.ts",
+  "src/console/policy-proposals-api.ts",
+  "src/console/core/policy-approval.ts",
+  "src/github/core/approval-recall.ts",
+  "src/dispatch/approval-recall.ts",
+  "src/dispatch/core/approval-recall.ts",
+  "src/dispatch/core/evidence.ts",
+];
+
+/** 番号の取り合いは、文字の衝突にならない */
+const MIGRATIONS = "migrations/";
+
+/**
+ * Approve 待ちの相手を待たないときに、それでも待たせるファイル。null なら、Approve 待ちの相手でも待つ
+ * （「レビューする対象」が「不可逆のみ」でない・PROTECTED_PATHS を読み切れない）
+ */
+export function relaxedFor(
+  scope: ReviewScope | undefined,
+  protection: Protection,
+): Protection | null {
+  const unsure = protection.unread !== undefined || protection.unreadable.length > 0;
+  if (scope !== "irreversible" || unsure) return null;
+  return { ...protection, paths: [...GUARDED_PATHS, ...protection.paths] };
+}
+
+/** ディレクトリどうしの重なりは、中に待たせるファイルがあるか分からないので、待たせる */
+const alwaysHolds = (path: string, always: Protection): boolean =>
+  path.endsWith("/") ||
+  path.includes(MIGRATIONS) ||
+  protectedFiles(always, {
+    from: "",
+    files: [{ filename: path, previous_filename: null }],
+    partial: false,
+  }).length > 0;
+
+/**
+ * Approve 待ちで、中身がほぼ固まった相手か。full でない（見積もりで数えている）間は、番人のファイルや migrations/ を
+ * 見落としうるので数えない
+ */
+export const settledTouch = (phase: string | null, full: boolean): boolean =>
+  phase === "approve-wait" && full;
+
 export function overlaps(a: readonly string[], b: readonly string[]): boolean {
   return a.some((x) => b.some((y) => touches(x, y)));
 }
 
-/** 着手を待たせる重なりがあるか。軽い場所だけの重なりは数えない */
-function overlapHolds(a: readonly string[], b: readonly string[]): boolean {
-  return a.some((x) => b.some((y) => touches(x, y) && !isLight(narrower(x, y))));
+/** 着手を待たせる重なりがあるか。軽い場所だけの重なりは数えない。always: これに当たる重なりだけを数える（null なら全部） */
+function overlapHolds(
+  a: readonly string[],
+  b: readonly string[],
+  always: Protection | null,
+): boolean {
+  const holds = (path: string) => !isLight(path) && (always === null || alwaysHolds(path, always));
+  return a.some((x) => b.some((y) => touches(x, y) && holds(narrower(x, y))));
 }
 
-/** 着手を止めている Issue の番号（小さい順）。自分の見積もりが無ければ止めない */
+/** 着手を止めている Issue の番号（小さい順）。自分の見積もりが無ければ止めない。relaxed: relaxedFor */
 export function blockersOf(
   issue: number,
   mine: readonly string[] | null,
   live: readonly LiveTouch[],
+  relaxed: Protection | null,
 ): number[] {
   if (mine === null || mine.length === 0) return [];
   return live
-    .filter((l) => l.issue !== issue && overlapHolds(mine, l.files))
+    .filter((l) => l.issue !== issue && overlapHolds(mine, l.files, l.settled ? relaxed : null))
     .map((l) => l.issue)
     .toSorted((a, b) => a - b);
 }
 
-/** 台帳に覚える、見直した Issue の触るファイル。sha: PR の変更ファイルを読んだ頭の commit（見積もりなら null） */
-type TouchRecord = { files: readonly string[] | null; sha: string | null; live: boolean };
+/**
+ * 台帳に覚える、見直した Issue の触るファイル。sha: PR の変更ファイルを読んだ頭の commit（見積もりなら null）・
+ * full: files が、その頭の変更ファイルの全部（読めずに見積もりで数えていない・1 回で読める数を超えていない）
+ */
+type TouchRecord = {
+  files: readonly string[] | null;
+  sha: string | null;
+  full: boolean;
+  live: boolean;
+};
+
+/** 1 回で読む変更ファイルの数（github/observe.ts の per_page）。ここまで来たら、残りがあるかを見分けられない */
+const MAX_READ_FILES = 100;
 
 /**
  * 見直した Issue の触るファイルと、動いているか。開いた PR があれば、その頭の変更ファイル（今読んだもの。読んでいなければ、
@@ -68,7 +151,7 @@ type TouchRecord = { files: readonly string[] | null; sha: string | null; live: 
 export function touchRecord(input: {
   pull: { headSha: string } | null;
   read: { sha: string; files: readonly string[] | null } | null;
-  before: { files: readonly string[] | null; sha: string | null };
+  before: Omit<TouchRecord, "live">;
   estimate: readonly string[] | null;
   implementing: boolean;
 }): TouchRecord {
@@ -76,23 +159,25 @@ export function touchRecord(input: {
   if (pull !== null) {
     // 読めなかった・空だったときも頭を覚える（同じ頭で読み直さない。見積もりで数える）
     if (read !== null && read.sha === pull.headSha) {
-      return { files: read.files ?? estimate, sha: pull.headSha, live: true };
+      const full = read.files !== null && read.files.length < MAX_READ_FILES;
+      return { files: read.files ?? estimate, sha: pull.headSha, full, live: true };
     }
     if (before.sha === pull.headSha && before.files !== null) {
-      return { files: before.files, sha: before.sha, live: true };
+      return { ...before, live: true };
     }
-    return { files: estimate, sha: null, live: true };
+    return { files: estimate, sha: null, full: false, live: true };
   }
-  return { files: estimate, sha: null, live: implementing };
+  return { files: estimate, sha: null, full: false, live: implementing };
 }
 
-/** 重なりで止めている待ちの Issue を見直させるか（動かなくなった・触るファイルが替わった） */
+/** 重なりで止めている待ちの Issue を見直させるか（動かなくなった・触るファイルが替わった・Approve 待ちに入った） */
 export function touchReleased(
-  before: { files: readonly string[] | null; live: boolean },
-  after: TouchRecord,
+  before: { files: readonly string[] | null; live: boolean; settled: boolean },
+  after: { files: readonly string[] | null; live: boolean; settled: boolean },
 ): boolean {
   if (!before.live) return false;
   if (!after.live) return true;
+  if (after.settled && !before.settled) return true;
   const a = before.files ?? [];
   const b = after.files ?? [];
   return a.length !== b.length || a.some((x) => !b.includes(x));
