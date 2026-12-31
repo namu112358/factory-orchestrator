@@ -167,11 +167,13 @@ export async function comparePull(pull: number, ports: Ports): Promise<string> {
     (error: unknown) => console.error(error),
   );
   if (!runs) {
-    // 払い始めた後なら、まだ動いている回の額が分からないので、取り置いたままにする
-    const used = purse.spent === 0 ? 0 : left;
+    // 回を始めた後なら、まだ動いている回の額が分からないので、取り置いたままにする
+    const used = purse.started ? left : 0;
     return write({ used, result: false, text: "流せませんでした: 回の用意か控えで落ちた。" });
   }
-  const result = runs.some((run) => run.error === undefined);
+  // 片方の版しか流せていなければ比べになっていないので、残りの額で流し直せるように、結果があるとは数えない
+  const ran = new Set(runs.filter((run) => run.error === undefined).map((run) => run.version));
+  const result = ran.size === 2;
   const text = report(runs.map(plain));
   // コメントを書けなくても、払った結果を手元に残す
   console.log(text);

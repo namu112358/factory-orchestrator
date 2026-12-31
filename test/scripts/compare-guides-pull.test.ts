@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
+import { globSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
+import { setTimeout } from "node:timers/promises";
 
 import { comparePull, type Ports } from "../../scripts/compare-guides-pull.ts";
 import { setEnv, tempFolder } from "./support/sample-repo.ts";
@@ -28,6 +29,13 @@ function github({ comments = [], now = NEW, fork = false }: World = {}) {
     const at = Number(/&page=(\d+)$/u.exec(path)?.[1] ?? assert.fail(`知らない道: ${path}`)) - 1;
     return JSON.stringify(comments.slice(at * 100, (at + 1) * 100));
   };
+  const routes: [string, () => string][] = [
+    ["/pulls/5", () => JSON.stringify(pull)],
+    [`/compare/a%2Fb...${HEAD}`, () => HEAD],
+    [`/contents/docs/jobs/refine.md?ref=${HEAD}`, () => String(blobs.shift())],
+    ["/owner/permission", () => "admin"],
+    ["/permission", () => "read"],
+  ];
   const gh: Ports["gh"] = (args, input) => {
     const [path = "", method, to] = args;
     if (path === "-X") {
@@ -35,11 +43,8 @@ function github({ comments = [], now = NEW, fork = false }: World = {}) {
       wrote.push({ to: `${method} ${to}`, body });
       return "99\n";
     }
-    if (path.endsWith("/pulls/5")) return JSON.stringify(pull);
-    if (path.endsWith(`/compare/a%2Fb...${HEAD}`)) return `${HEAD}\n`;
-    if (path.includes("/contents/docs/jobs/refine.md?")) return `${blobs.shift()}\n`;
-    if (path.endsWith("/permission")) return path.includes("/owner/") ? "admin\n" : "read\n";
-    return page(path);
+    const route = routes.find(([end]) => path.endsWith(end));
+    return route ? `${route[1]()}\n` : page(path);
   };
   return { gh, wrote };
 }
@@ -55,8 +60,8 @@ const sample: Ports["samples"][number] = {
   expected: { outcome: "blocked", files: null },
 };
 
-/** 偽の道具を置いて流す。answer: 見本の回の Claude Code の答え・without: 起こせない道具 */
-function place(t: TestContext, { answer = {}, without = "" } = {}) {
+/** 偽の道具を置いて流す。answer: 見本の回の Claude Code の答え・first: 答える前にすること（sh）・without: 起こせない道具 */
+function place(t: TestContext, { answer = {}, first = "", without = "" } = {}) {
   const dir = tempFolder(t);
   const calls = join(dir, "calls");
   writeFileSync(calls, "");
@@ -64,6 +69,7 @@ function place(t: TestContext, { answer = {}, without = "" } = {}) {
   const claude = `[ "$1" = --version ] && exit 0
 printf x >> '${calls}'
 [ -z "$GH_TOKEN" ] || exit 9
+${first}
 echo '${JSON.stringify({ ...given, result: HIDDEN })}'`;
   for (const [name, lines] of Object.entries({ bwrap: "exit 0", socat: "exit 0", claude }))
     writeFileSync(join(dir, name), `#!/bin/sh\n${name === without ? "exit 1" : lines}\n`, {
@@ -71,6 +77,7 @@ echo '${JSON.stringify({ ...given, result: HIDDEN })}'`;
     });
   setEnv(t, { PATH: `${dir}:${process.env["PATH"]}`, RUNNER_TEMP: dir, GH_TOKEN: HIDDEN });
   return {
+    dir,
     calls: () => readFileSync(calls, "utf8").length,
     run: (gh: Ports["gh"], ports: Partial<Ports> = {}) =>
       comparePull(5, { gh, fetchCommit: () => {}, samples: [sample], ...ports }),
@@ -175,4 +182,29 @@ test("Claude Code の返事は PR に出さず、1 回も流せなければ、�
   assert.ok(body.startsWith(mark(NEW, "0.20", "no")));
   assert.match(body, /流せなかった: Claude Code が誤りで終わった/u);
   assert.doesNotMatch(body, new RegExp(HIDDEN, "u"));
+});
+
+test("片方の版しか流せなければ、比べになっていないので、結果があるとは数えない", async (t) => {
+  const first = `mkdir ../../one 2>/dev/null || { echo '{"is_error":true}'; exit 0; }`;
+  const { calls, run } = place(t, { first });
+  const { gh, wrote } = github();
+  await run(gh);
+  assert.equal(calls(), 2);
+  assert.ok(wrote.at(-1)?.body.startsWith(mark(NEW, "0.60", "no")));
+});
+
+test("回を始めた後に控えで落ちたら、使った額が 0 に見えても、取り置いた額を戻さない", async (t) => {
+  t.mock.method(console, "error", () => {});
+  // 控えのファイルの場所をフォルダにして、書けなくする
+  const { dir, run } = place(t, {
+    answer: { total_cost_usd: 0 },
+    first: "mkdir -p ../../runs.jsonl",
+  });
+  const { gh, wrote } = github();
+  await run(gh);
+  assert.ok(wrote.at(-1)?.body.startsWith(mark(NEW, "4.00", "no")));
+  assert.match(wrote.at(-1)?.body ?? "", /用意か控えで落ちた/u);
+  // もう 1 つの回が書き終える前に、フォルダを片付けない
+  while (globSync("compare-guides-*/7-*/answer.json", { cwd: dir }).length < 2)
+    await setTimeout(20);
 });
