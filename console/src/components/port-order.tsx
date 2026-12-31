@@ -1,6 +1,6 @@
 import type { Port } from "../lib/api.ts";
 import type { PortUse } from "../lib/port-order-api.ts";
-import { byLogin, type FiredKind, isNumbered, portsFor } from "../lib/port-order.ts";
+import { byAccount, byLogin, type FiredKind, isNumbered, portsFor } from "../lib/port-order.ts";
 import { KIND_WORDS } from "../lib/words.ts";
 
 const ROWS: readonly (readonly [FiredKind, string])[] = [
@@ -19,11 +19,6 @@ function nameOf(same: readonly Port[], all: readonly Port[]): string {
 }
 
 const eachOf = (group: readonly Port[]): Port[][] => group.map((port) => [port]);
-
-/** 交互に使うのはアカウントごと。同じアカウントの中では、番の若いものから使う */
-const byAccount = (group: readonly Port[]): Port[][] => [
-  ...Map.groupBy(group, ({ label, slot }) => (label === "" ? slot : label)).values(),
-];
 
 type Wording = {
   split: (group: readonly Port[]) => Port[][];

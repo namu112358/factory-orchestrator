@@ -29,12 +29,12 @@ const order = async () => {
   return [...region.querySelectorAll("dd")].map((dd) => dd.textContent);
 };
 
-/** 実装は、main が 1 番めと 3 番め・sub が 2 番め */
+/** 実装は、main が 1 番めと 3 番め（大文字と小文字だけが違う）・sub が 2 番め */
 const PORTS_OF_THREE = portsAnswer({
   ports: [
     portOf({ kind: "implement", label: "main" }),
     portOf({ kind: "implement", label: "sub", slot: 1 }),
-    portOf({ kind: "implement", label: "main", slot: 2 }),
+    portOf({ kind: "implement", label: "Main", slot: 2 }),
     portOf({ kind: "refine", label: "main" }),
     portOf({ kind: "", label: "spare" }),
   ],
@@ -53,7 +53,7 @@ describe("起動用 API の使い方", () => {
     expect(await pressed(), "何も選んでいなければ、上から順").toEqual(["上から順"]);
     expect((await section()).textContent).toContain("1 つずつ別のアカウントとして数えます");
     expect((await order())[1]).toBe(
-      "main（実装・1 番め） → sub（実装・2 番め） → main（実装・3 番め） → spare（フォールバック）",
+      "main（実装・1 番め） → sub（実装・2 番め） → Main（実装・3 番め） → spare（フォールバック）",
     );
 
     api.on(GET, portOrderAnswer("rotate"));
