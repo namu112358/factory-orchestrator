@@ -30,7 +30,7 @@ import {
   removesHuman,
   reopenAssessment,
 } from "./plan-labels.ts";
-import { noteOwnerHold, ownerHoldOf } from "./plan-owner.ts";
+import { noteOwnerHold, ownerHoldOf, waitOf } from "./plan-owner.ts";
 import {
   laneKept,
   noteAutoPick,
@@ -325,12 +325,11 @@ export class PlanDecide {
   ): { ledger: Ledger; p: Planned; waitingSince: number; pending: StatusLabel[] } {
     const ledger = this.engine.load(issue);
     const { others, owners } = gateInputs(this.sql, this.host, issue, now);
-    const waitingSince =
-      head.turn === "waiting" && head.waiting_since !== null ? head.waiting_since : now;
     // 整えの回の終わりで書くラベル（1 度だけ。今の姿にあるものは書かない）。plan は、これを付いたものとして決める
     // （書き終える前の見直しでも、整えの後の待ちに進む）
     const pending = addingLeft(parseAdding(head.mode_add), observed.labels);
     const ownerHold = ownerHoldOf(this.host, issue, observed, now);
+    const { waitingSince, slotless } = waitOf(head, ownerHold, now);
     const held = (first: Plan & { job: Job }) =>
       ownerHold === "unassigned" || overlap.held(first.job) || this.startHeld(first, now);
     const p = liftRuns(
@@ -339,12 +338,7 @@ export class PlanDecide {
         waitingSince,
         owners,
         limits: planLimits(this.host),
-        options: {
-          adding: pending,
-          autoRefine: this.engine.settings().autoRefine,
-          // 担当者が入った後も、起動するまでは待ちの番のままなので、枠を取り直す
-          slotless: ownerHold === "unassigned" || head.turn === "waiting",
-        },
+        options: { adding: pending, autoRefine: this.engine.settings().autoRefine, slotless },
         held,
       }),
       Math.max(head.run_floor, 0),

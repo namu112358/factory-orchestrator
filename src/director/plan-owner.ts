@@ -19,6 +19,13 @@ export function ownerHoldOf(
   return owners.handoffs.until(issue, now) === null ? null : "handoff";
 }
 
+/** 待ち始めた時刻と、枠を持っていないか（担当者が入った後も、起動するまでは待ちの番のままなので、枠を取り直す） */
+export function waitOf(head: GateRow, hold: OwnerHold | null, now: number) {
+  const waiting = head.turn === "waiting";
+  const slotless = waiting || hold === "unassigned";
+  return { waitingSince: (waiting ? head.waiting_since : null) ?? now, slotless };
+}
+
 /** 起動する仕事があるのに待たせたときだけ、理由を残す */
 export function noteOwnerHold(sql: PlanSql, p: Planned, hold: OwnerHold | null): void {
   const waits = p.job !== null && !p.actions.some((a) => a.type === "fire");
