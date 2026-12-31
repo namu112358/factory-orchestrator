@@ -31,10 +31,11 @@ export const threadReviewAsk: AskHandler = {
       context: { batch, seen: shown.map(({ id, sha }) => ({ id, sha })) },
     };
   },
-  file: async (at, ask, given) => {
+  file: (at, ask, given) => {
     const file = reviewFileOf(given, v.parse(claimedShape, ask.context).seen);
-    if (file === null) return { problem: "パスの形が合わない" };
-    return readForRoutine(at, ask, { given: file.path, ref: file.ref });
+    return file === null
+      ? Promise.resolve({ problem: "パスの形が合わない" })
+      : readForRoutine(at, ask, { given: file.path, ref: file.ref });
   },
   answer: async ({ env, d }, ask, given) => {
     const { batch, seen } = v.parse(claimedShape, ask.context);

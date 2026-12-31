@@ -64,7 +64,7 @@ const judged = (thread: string, over: Json = {}) => {
   };
   const names = Object.keys(row);
   return env.DB.prepare(
-    `INSERT INTO review_thread_judgments (${names.join()}) VALUES (${names.map(() => "?").join()})`,
+    `INSERT INTO review_thread_judgments (${names.join(",")}) VALUES (${names.map(() => "?").join(",")})`,
   ).bind(...Object.values(row));
 };
 const rows = async (): Promise<Json[]> =>
