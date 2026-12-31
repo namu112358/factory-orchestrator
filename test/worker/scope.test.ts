@@ -141,14 +141,14 @@ describe("Merge Mode（行の値と Worker の値）", () => {
     const settings = JSON.stringify({ MERGE_MODE: "hotl", COSTS_CAPPED: "true" });
     await env.DB.prepare("UPDATE repositories SET settings = ?").bind(settings).run();
     expect(await modes({ ...capped, COSTS_CAPPED: "false" })).toEqual(
-      Array.from({ length: 3 }, () => "hotl-capped"),
+      Array.from({ length: 3 }, () => "high-risk"),
     );
     const DB = {
       prepare: () => {
         throw new Error("D1_ERROR");
       },
     } as unknown as D1Database;
-    expect(await modes({ ...capped, DB })).toEqual(["hitl", "hitl", "hitl"]);
+    expect(await modes({ ...capped, DB })).toEqual(["behavior", "behavior", "behavior"]);
   });
 
   it("Trunk の設定も、リポジトリの載っていない依頼では行の値にする", async () => {

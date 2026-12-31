@@ -131,6 +131,21 @@ describe("/claim の tools.review.mention", () => {
   });
 });
 
+describe("POST /claim の merge_mode", () => {
+  it.each([
+    ["all", "hitl"],
+    ["behavior", "hitl"],
+    ["high-risk", "hotl"],
+    ["irreversible", "hotl"],
+  ])("「レビューする対象」が %s なら、merge_mode は %s", async (MERGE_MODE, merge_mode) => {
+    const f = await seed(4002);
+    f.extraVars = { ...f.extraVars, MERGE_MODE };
+    const response = await claim(f, 4002, 1);
+    expect(await response.json()).toMatchObject({ claimed: true, merge_mode });
+    await f.settle();
+  });
+});
+
 describe("POST /claim", () => {
   it("選んだ Merge Mode を、迷ったときの進め方として渡す", async () => {
     const f = await seed(4002);

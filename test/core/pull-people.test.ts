@@ -51,10 +51,10 @@ describe("PR の答えの人の欄（pullPeople）", () => {
   });
 
   it("慎重型を選ぶと「大きい」「小さい」でも待ち、選んでいなければ待たない", () => {
-    const guarded = (kind: string, mode: "hitl" | "hotl" | undefined) =>
+    const guarded = (kind: string, mode: "behavior" | "hotl" | undefined) =>
       pullPeople({ body: `区分: ${kind} — 理由` }, mode)?.guarded;
     for (const kind of ["大きい", "小さい"]) {
-      assert.equal(guarded(kind, "hitl"), true, kind);
+      assert.equal(guarded(kind, "behavior"), true, kind);
       assert.equal(guarded(kind, undefined), false, kind);
     }
   });
@@ -62,7 +62,7 @@ describe("PR の答えの人の欄（pullPeople）", () => {
   it("支払い先に上限を付けた自律型では、「費用が増える」で持ち主に頼まない", () => {
     const body = { body: "区分: 費用が増える — 理由" };
     assert.equal(pullPeople(body, "hotl")?.guarded, true);
-    assert.equal(pullPeople(body, "hotl-capped")?.guarded, false);
+    assert.equal(pullPeople(body, "high-risk")?.guarded, false);
   });
 });
 

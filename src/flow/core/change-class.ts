@@ -7,6 +7,7 @@
 export const KINDS = [
   "守りを弱める",
   "リスクが高い",
+  "重いが取り消せる",
   "費用が増える",
   "大きい",
   "小さい",
@@ -20,30 +21,47 @@ const FORMER_RISKY = "見えないがリスクが高い";
 const kindOf = (name: string): ChangeKind | undefined =>
   name === FORMER_RISKY ? "リスクが高い" : KINDS.find((kind) => kind === name);
 
-/**
- * マージの止め方。慎重型（HITL: human in the loop）は振る舞いが変わる PR を全部、自律型（HOTL: human on the loop）は守りを弱める PR・
- * リスクの高い PR・費用が増える PR だけを、持ち主に待たせる。HOOTL（human out of the loop。守りを弱める PR も人を通さない）は選べない（docs/jobs/classify.md）
- */
+/** 迷ったときの進め方。慎重型（hitl）は人に聞き、自律型（hotl）は AI が決める（docs/jobs/doubt.md）。台帳の前の値でもある */
 export type MergeMode = "hitl" | "hotl";
 
-/** 決めていないか読めなければ、慎重型に倒す（書き忘れで、人が見ないままマージされないように） */
-export const mergeModeOf = (value: string | undefined): MergeMode =>
-  value === "hotl" ? "hotl" : "hitl";
-
 /**
- * 承認の判定に渡す止め方。"hotl-capped" は、使っている支払い先のどれにも上限を付けたと持ち主が印を付けた自律型で、「費用が増える」を
- * 待たせない。印を別に渡すと、渡し忘れた所だけ答えが食い違い、慎重型にも付けられるので、1 つの値にする
+ * 設定「レビューする対象」の値ごとに、持ち主に待たせるいちばん軽い区分。KINDS の並びで、それより重い区分も全部待たせる
+ * （上の段で待たない PR が、下の段で待つことが無い）。「守りを弱める」も待たせない段は選べない（docs/jobs/classify.md）
  */
-export type ApprovalMode = MergeMode | "hotl-capped";
+const LIGHTEST_WAITING = {
+  all: "変わらない",
+  behavior: "小さい",
+  "high-risk": "重いが取り消せる",
+  irreversible: "リスクが高い",
+} as const satisfies Record<string, ChangeKind>;
+export type ReviewScope = keyof typeof LIGHTEST_WAITING;
 
-/** 上限の印は "true" のときだけ数え、慎重型では効かせない */
-export const approvalModeOf = (mode: MergeMode, capped: string | undefined): ApprovalMode =>
-  mode === "hotl" && capped === "true" ? "hotl-capped" : mode;
+/** 承認の判定に渡す止め方。"hotl" は、支払い先の上限を確かめていない前の自律型で、「費用が増える」も待たせる */
+export type ApprovalMode = ReviewScope | "hotl";
+
+const isScope = (value: string | undefined): value is ReviewScope =>
+  value !== undefined && Object.hasOwn(LIGHTEST_WAITING, value);
+
+/** 前の値の "hitl" と知らない値は behavior に倒す（書き損じで、人が見ないままマージされないように）。上限の印は "hotl" の "true" だけ数える */
+export const approvalModeOf = (
+  value: string | undefined,
+  capped: string | undefined,
+): ApprovalMode => {
+  if (value === "hotl") return capped === "true" ? "high-risk" : "hotl";
+  return isScope(value) ? value : "behavior";
+};
+
+/** 承認のほかの判定が読む段。支払い先の上限を確かめるまでは、前の自律型でも自動を広げない */
+export const reviewScopeOf = (mode: ApprovalMode): ReviewScope =>
+  mode === "hotl" ? "behavior" : mode;
+
+const asksPeople = (mode: ApprovalMode): boolean => mode === "all" || mode === "behavior";
+
+export const mergeModeOf = (mode: ApprovalMode): MergeMode => (asksPeople(mode) ? "hitl" : "hotl");
 
 const waits = (kind: ChangeKind, mode: ApprovalMode): boolean => {
-  if (mode === "hitl") return kind !== "変わらない";
-  if (kind === "費用が増える") return mode !== "hotl-capped";
-  return kind === "守りを弱める" || kind === "リスクが高い";
+  const lightest = mode === "hotl" ? "費用が増える" : LIGHTEST_WAITING[mode];
+  return KINDS.indexOf(kind) <= KINDS.indexOf(lightest);
 };
 
 type Waits = (kind: ChangeKind) => boolean;
@@ -90,12 +108,11 @@ export const saysWeaker = (body: string): boolean =>
 
 /** 「区分」と名前の間が、記号・「は」・括弧書きだけの形 */
 const LOOSE =
-  /区分(?:は|[（(][^）)\r\n]{0,40}[）)])?[^\p{L}\p{N}\r\n]*(?:見えないが)?(リスクが高い|費用が増える)/gu;
+  /区分(?:は|[（(][^）)\r\n]{0,40}[）)])?[^\p{L}\p{N}\r\n]*(?:見えないが)?(リスクが高い|重いが取り消せる|費用が増える)/gu;
 
 /**
  * 待つ区分の行があれば、いちばん重いもの。太字・かぎ括弧・囲み・コメント・引用・箇条書き・差分の形でも数える（saysWeaker と同じ理由）。
- * 「大きい」などは普通の言葉なので、saysWeaker ほど広げず、「区分:」（間は記号だけ）から「—」までに限る。「リスクが高い」と
- * 「費用が増える」は、表の行やコロンの無い形でも数える。行や名前の途中のコメント・記号・空白で読み落とさないように、除いた文も読む
+ * 「大きい」などは普通の言葉なので、saysWeaker ほど広げず、「区分:」（間は記号だけ）から「—」までに限る。LOOSE の区分は、表の行やコロンの無い形でも数える。行や名前の途中のコメント・記号・空白で読み落とさないように、除いた文も読む
  */
 const waitingKindIn = (body: string, waitsFor: Waits): ChangeKind | undefined => {
   const shown = withoutComments(body);
@@ -153,8 +170,12 @@ export const approvalReason = (
   mode: ApprovalMode,
 ): string | undefined => reasonIn(body, history, (kind) => waits(kind, mode));
 
-/** 承認済みの方針（Issue #1822）で、待たせなくてよい区分。費用は、方針でなく予算の枠（"hotl-capped"）で決める */
-const COVERED: ReadonlySet<ChangeKind> = new Set(["守りを弱める", "リスクが高い"]);
+/** 承認済みの方針（Issue #1822）で、待たせなくてよい区分。費用は、方針でなく予算の枠で決める */
+const COVERED: ReadonlySet<ChangeKind> = new Set([
+  "守りを弱める",
+  "リスクが高い",
+  "重いが取り消せる",
+]);
 
 /** 本文・コメントを除いた文・記号も除いた文。どれかに当たれば数える（見落とすと、待つべき PR を通す） */
 const says = (text: string, found: (form: string) => boolean): boolean =>
@@ -180,7 +201,7 @@ export const policyOf = (
   history: History,
   mode: ApprovalMode,
 ): string | undefined => {
-  if (mode === "hitl" || approvalReason(body, history, mode) === undefined) return undefined;
+  if (asksPeople(mode) || approvalReason(body, history, mode) === undefined) return undefined;
   const outside = (text: string | null) => text === null || says(text, (t) => t.includes("範囲外"));
   if ([body, ...history].some(outside) || says(body, saysSelfDecided)) return undefined;
   const left = reasonIn(body, history, (kind) => waits(kind, mode) && !COVERED.has(kind));
