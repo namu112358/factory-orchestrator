@@ -831,8 +831,7 @@ describe("アカウントごとに交互に使う（FIRE_PORT_ORDER の rotate�
   it("同じアカウントの口が 2 つ、別のアカウントが 1 つなら、起動はアカウントごとに半分ずつ", async () => {
     const { f, fires } = await setup([port(URL_1, "a1"), port(URL_2, "a1"), port(URL_3, "a2")]);
     await runEvery(f, 192841, 6, 2 * HOUR);
-    const [p1, p2, p3] = fires.map((p) => p.calls.length);
-    expect([(p1 ?? 0) + (p2 ?? 0), p3]).toEqual([3, 3]);
+    expect(fires.map((p) => p.calls.length)).toEqual([3, 0, 3]);
   });
 
   it("仕事を指定した口が使える間は、フォールバックを使わない", async () => {
@@ -846,6 +845,20 @@ describe("アカウントごとに交互に使う（FIRE_PORT_ORDER の rotate�
     fires[1].mode = "not-found";
     await runOnce(f, 192855);
     expect(fallback.calls).toHaveLength(1);
+    // 指定した口がどれも 429 で待つ間にフォールバックが 5xx を返しても、待ちが明けたら指定した口に戻る
+    for (const fire of fires) Object.assign(fire, { mode: "rate-limited", retryAfterSeconds: 60 });
+    fallback.mode = "server-error";
+    await start(f, 192856, "dev-a");
+    await f.settle();
+    fires[0].mode = "ok";
+    await f.advance(10 * 60_000);
+    await f.settle();
+    expect((await attempts(192856)).map((r) => [r["port"], r["result"]])).toEqual([
+      ["default/implement", "rate-limited"],
+      ["default/implement#2", "rate-limited"],
+      ["default", "error"],
+      ["default/implement", "fired"],
+    ]);
   });
 
   it("5xx が続くと、同じ口を間を空けて MAX_FIRE_FAILURES 回試してから、次に移る", async () => {

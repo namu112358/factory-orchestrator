@@ -254,15 +254,19 @@ type PortRoom = {
 const byRemaining = (a: PortRoom, b: PortRoom): number => b.remaining - a.remaining;
 
 /**
- * retrying を先頭に置かないと、失敗した直後に別のアカウントが先になり、fireRetryDelay が待ち 0 秒を返して、間を空けずに
- * 行き来する。retrying どうしは登録の順のままにする（used で並べると、同じ行き来が起きる）
+ * rotate の組（小さいほど先）。やり直す口を先に置かないと、失敗した直後に別のアカウントが先になり、fireRetryDelay が待ち 0 秒を
+ * 返して、間を空けずに行き来する。フォールバックは、やり直す間も、残りのある指定した口より後にする（指定した口の 429 の待ちが
+ * 明けたら、そちらに戻る）
  */
-const byTurn = (a: PortRoom, b: PortRoom): number => {
-  if (a.retrying || b.retrying) return Number(b.retrying) - Number(a.retrying);
-  return (
-    Number(b.room) - Number(a.room) || Number(a.fallback) - Number(b.fallback) || a.used - b.used
-  );
+const turnGroup = ({ retrying, room, fallback }: PortRoom): number => {
+  const [again, ready, low] = fallback ? [2, 3, 5] : [0, 1, 4];
+  if (retrying) return again;
+  return room ? ready : low;
 };
+
+/** やり直す口どうしは登録の順のままにする（使った順で並べると、同じ行き来が起きる） */
+const byTurn = (a: PortRoom, b: PortRoom): number =>
+  turnGroup(a) - turnGroup(b) || (a.retrying ? 0 : a.used - b.used);
 
 /**
  * 環境変数 FIRE_PORT_ORDER。起動の受け手は、並べた順に、使い切っていない・429 で待っていない最初の口を呼ぶ

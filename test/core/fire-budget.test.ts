@@ -579,6 +579,22 @@ describe("アカウントごとに交互に使う（rotate。Issue #1928）", ()
     }
   });
 
+  it("やり直すフォールバックは、残りのある指定した口より後・残りの少ない指定した口とほかのフォールバックより先", () => {
+    const own = ["login:dev-a/implement", "login:dev-a", "login:dev-a#2"];
+    const retrying = new Set(["login:dev-a#2"]);
+    assert.deepEqual(rotate(own, { retrying }), [
+      "login:dev-a/implement",
+      "login:dev-a#2",
+      "login:dev-a",
+    ]);
+    const calls = new Map([["login:dev-a/implement", times(8)]]);
+    assert.deepEqual(rotate(own, { retrying, calls }), [
+      "login:dev-a#2",
+      "login:dev-a",
+      "login:dev-a/implement",
+    ]);
+  });
+
   it("first と most-room は、最後に使った順とやり直す口を見ない", () => {
     const seen = { used: new Map([["login:dev-a", 9]]), retrying: new Set(["login:dev-a#3"]) };
     for (const order of ["first", "most-room"] as const) {
