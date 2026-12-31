@@ -310,13 +310,7 @@ export const ENV_NAMES: readonly EnvName[] = [
     use: "1 時間の GitHub の読みの回数の上限（無ければ、GitHub の本物の残りだけで止める）",
   },
   { name: "MERGE_MODE", kind: "var", need: "optional", use: "hitl か hotl", perRepository: true },
-  {
-    name: "LOCAL_CI_MODE",
-    kind: "var",
-    need: "optional",
-    use: "手元の検査の記録の扱い（off か observe。無ければ off）",
-    perRepository: true,
-  },
+  { name: "LOCAL_CI_MODE", kind: "var", need: "optional", use: "off/observe", perRepository: true },
   {
     name: "PROTECTED_PATHS",
     kind: "var",
