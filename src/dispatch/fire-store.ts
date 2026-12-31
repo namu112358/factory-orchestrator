@@ -14,6 +14,7 @@ import {
   type FirePortView,
   type PortUsed,
 } from "./core/fire-budget.ts";
+import { portOrderFor } from "./core/owner-port-orders.ts";
 import {
   candidatePorts,
   type FireWait,
@@ -24,7 +25,13 @@ import {
 } from "./core/ports.ts";
 import type { HandoffStore } from "./handoff-store.ts";
 import type { OwnerStore } from "./owner-store.ts";
-import { fireBudgetOf, firePortOrderOf, portAccountsOf, portBookOf } from "./ports.ts";
+import {
+  fireBudgetOf,
+  firePortOrderOf,
+  ownerPortOrdersIn,
+  portAccountsOf,
+  portBookOf,
+} from "./ports.ts";
 
 /** 起動の手が空いた時間。この間に同じ依頼が来たら、後で受け直す（同じ依頼で `/fire` を 2 回呼ばない） */
 export const FIRE_LEASE_MS = 2 * 60_000;
@@ -346,7 +353,7 @@ export class FireStore {
   }
 
   /**
-   * 試す口の並びを、口の選び方（FIRE_PORT_ORDER）で並べ直す（既定は、その仕事を呼べる口が先・残りが少ない口は後ろ。
+   * 試す口の並びを、口の選び方（その人が選んだもの。無ければ FIRE_PORT_ORDER）で並べ直す（既定は、その仕事を呼べる口が先・残りが少ない口は後ろ。
    * 残りはアカウントの残りも含める）
    */
   byRoom(candidates: readonly string[], request: FireRequest, now: number): string[] {
@@ -354,7 +361,11 @@ export class FireStore {
       calls: this.fireCalls(now),
       budget: fireBudgetOf(this.host.env()),
       accounts: portAccountsOf(this.host.env()),
-      order: firePortOrderOf(this.host.env()),
+      order: portOrderFor(
+        candidates,
+        ownerPortOrdersIn(this.host.env()),
+        firePortOrderOf(this.host.env()),
+      ),
       limited: this.limitedPorts(now),
       used: this.portUsed(request.job),
       retrying: this.failedPorts(request, false),
