@@ -44,6 +44,12 @@ function runDeadline(run: Run): { at: number; end: Expire["end"] } {
   };
 }
 
+/** 最後の回が、終わらず、期限も過ぎていないか（終わりを知らせずに落ちた rereview の行は開いたまま残るので、期限も見る） */
+export function runningAt(runs: readonly Run[], now: number): boolean {
+  const last = runs.at(-1);
+  return last?.end === null && now < runDeadline(last).at;
+}
+
 /**
  * 最後の回が動いているか・期限が切れたか・人が止めたら降ろすか。runs は古い順で、handover が引き取った後のもの。
  * PR が開いた実装の回は、PR の事実に任せるので進行中と数えず、期限も見ないが、/done の前なら人が止めたときに降ろす
