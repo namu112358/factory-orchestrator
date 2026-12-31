@@ -45,6 +45,14 @@ export function inAutoScope(names: readonly string[]): boolean {
   });
 }
 
+/** 見立て（危険度・手間）のどちらかが、前より重いか。どちらかの見立てが無ければ、重くないと言えないので重いとする */
+export const heavier = (names: readonly string[], than: readonly string[]): boolean =>
+  SCOPED_KINDS.some((kind) => {
+    const rank = rankOf(kind, names);
+    const before = rankOf(kind, than);
+    return rank === null || before === null || rank > before;
+  });
+
 export const refineLaneOf = (names: readonly string[]): RefineLane =>
   inAutoScope(names) ? "scope" : "priority";
 
