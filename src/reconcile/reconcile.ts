@@ -1,4 +1,5 @@
 import { beforeD1RowidsMigration, type RowidSnapshot } from "../d1/core/d1-writes.ts";
+import type { ChecksPassedRequest } from "../github/core/checks-passed.ts";
 import type { ProtectionsCheckRequest } from "../github/core/protections-check.ts";
 import { GithubReader, type RunStatus } from "../github/reader.ts";
 import { repositoryOf, usesTrunkMergeProtection } from "../repository/repository.ts";
@@ -32,16 +33,22 @@ export type ReconcileResult = {
 };
 
 /**
- * マージの決まりを判定し直す頼み。PR を通さずに main の設定が替わったとき・commit status が付いたとき・出来事を
- * 受けられなかったときも、答えが変わるため。積めなくても突き合わせは止めない（次の回にまた積む）
+ * commit ごとの判定（マージの決まりと、付いたチェックが全部通ったか）をし直す頼み。PR を通さずに main の設定が替わったとき・
+ * commit status が付いたとき・出来事を受けられなかったときも、答えが変わるため。後のほうは App の名前でしか書けないので、App の値が
+ * あるときだけ積む。積めなくても突き合わせは止めない（次の回にまた積む）
  */
-async function recheckProtections(env: ReconcileEnv): Promise<void> {
-  if (!usesTrunkMergeProtection(env)) return;
-  const body: ProtectionsCheckRequest = { kind: "protections-check", sha: null };
+async function recheckCommits(env: ReconcileEnv): Promise<void> {
+  const protections: ProtectionsCheckRequest = { kind: "protections-check", sha: null };
+  const passed: ChecksPassedRequest = { kind: "checks-passed", sha: null };
+  const bodies = [
+    ...(usesTrunkMergeProtection(env) ? [protections] : []),
+    ...(env.GITHUB_APP_ID ? [passed] : []),
+  ];
+  if (bodies.length === 0) return;
   try {
-    await env.GITHUB_SYNC_QUEUE.sendBatch([{ body }]);
+    await env.GITHUB_SYNC_QUEUE.sendBatch(bodies.map((body) => ({ body })));
   } catch (error) {
-    console.error("マージの決まりを判定し直す頼みを積めませんでした", error);
+    console.error("commit ごとの判定をし直す頼みを積めませんでした", error);
   }
 }
 
@@ -69,7 +76,7 @@ export async function runReconcile(
   const swept = await director.planSweep(sweep);
   const reader = new GithubReader(config.token, config.repository, fetcher);
   await recheckApprovals(env, reader);
-  await recheckProtections(env);
+  await recheckCommits(env);
   if (mainCiIssues !== undefined) {
     await askIssueFixes(env, issueFixes ?? []);
     await checkMainCi(env, reader, mainCiIssues, Date.now());

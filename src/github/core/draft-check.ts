@@ -1,6 +1,6 @@
 import * as v from "valibot";
 
-import { APPROVAL_CHECK_NAME } from "../../flow/core/rules.ts";
+import { APPROVAL_CHECK_NAME, CHECKS_PASSED_NAME } from "../../flow/core/rules.ts";
 import { record } from "../../flow/core/schema.ts";
 import type { Naming } from "../../repository/core/naming.ts";
 import { CHECK_NAME as PROTECTIONS_CHECK_NAME } from "./merge-protections.ts";
@@ -8,7 +8,11 @@ import { CHECK_NAME as PROTECTIONS_CHECK_NAME } from "./merge-protections.ts";
 const MERGIFY_APP_SLUG = "mergify";
 
 /** オーケストレーターの App が書くチェック */
-const OWN_CHECKS: readonly string[] = [APPROVAL_CHECK_NAME, PROTECTIONS_CHECK_NAME];
+const OWN_CHECKS: readonly string[] = [
+  APPROVAL_CHECK_NAME,
+  PROTECTIONS_CHECK_NAME,
+  CHECKS_PASSED_NAME,
+];
 
 const ownRunShape = record({
   name: v.picklist(OWN_CHECKS),

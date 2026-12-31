@@ -29,7 +29,7 @@ import { enqueueReady } from "./trunk-enqueue.ts";
 const PASSES = 2;
 
 /** commit ごとに判定して、App の名前で書くチェック */
-type CommitCheck<V> = {
+export type CommitCheck<V> = {
   name: string;
   runOf: (sha: string, verdict: V) => Run;
   /** この commit に書くか（開いている PR の頭か） */
@@ -54,7 +54,7 @@ type Github<V> = CommitCheck<V> & {
   write: (sha: string, verdict: V) => Promise<GithubVerdict>;
 };
 
-async function githubFor<V>(
+export async function githubFor<V>(
   env: Env,
   attempts: number,
   d: Deps,
@@ -105,7 +105,7 @@ async function needsUnreadable<V>(
 }
 
 /** 確かめ終えずに抜けるときは、前に書いた success を残さないように「判定できない」を書く */
-async function settle<V>(github: Github<V>, sha: string): Promise<V | null> {
+export async function settle<V>(github: Github<V>, sha: string): Promise<V | null> {
   try {
     return await writeUntilSame(github, sha);
   } catch (error) {
@@ -145,18 +145,22 @@ export async function oneCommitCheck<M extends { body: unknown; ack: () => void 
   return now;
 }
 
-async function recheckAll(
+/** commit ごとに 1 つずつ、間を空けて頼み直す。first は、先に空けておく数 */
+export const askEach = (
   env: Env,
-  { read }: Pick<Github<Verdict>, "read">,
-  merged?: number,
-): Promise<void> {
-  if (merged !== undefined && !(await changesConfig(read, merged))) return;
-  const shas = await headsToJudge(read);
-  await askApart(
+  kind: CommitRequest["kind"],
+  shas: readonly string[],
+  first = 0,
+): Promise<void> =>
+  askApart(
     env,
-    shas.map((sha) => ({ kind: "protections-check", sha })),
-    0,
+    shas.map((sha) => ({ kind, sha })),
+    first,
   );
+
+async function recheckAll(env: Env, read: Read, merged?: number): Promise<void> {
+  if (merged !== undefined && !(await changesConfig(read, merged))) return;
+  await askEach(env, "protections-check", await headsToJudge(read));
 }
 
 /** 設定を入れていないリポジトリと影では書かない。上限と 5xx は遅らせて受け直し、ほかの失敗はあきらめる */
@@ -174,7 +178,7 @@ export async function handleProtectionsCheck(
     const github = await githubFor(env, message.attempts, d, PROTECTIONS);
     // settle の外で列に入れる。入れられなくても、合否の答えは「判定できない」に替えない
     await (sha === null
-      ? recheckAll(env, github, merged)
+      ? recheckAll(env, github.read, merged)
       : enqueueReady(env, message.attempts, d, { sha, verdict: await settle(github, sha) }));
   });
 }
