@@ -364,6 +364,11 @@ export class Director extends DurableObject<Env> {
     return promiseOf(() => this.checkWindows.open(sha, this.now()));
   }
 
+  /** 受け口が、その頼みを積めなかった */
+  closeCheckWindow(sha: string): Promise<void> {
+    return promiseOf(() => this.checkWindows.close(sha));
+  }
+
   /**
    * 受け口が D1 に書けなかった記録を、送り待ちに積む。D1 が戻ったら、ほかの記録と同じく古い順に書く。
    * ここでは D1 に書きに行かない（書けなかった直後なので）。送り待ちがあるので、アラームが RETRY_MS 後までに書き直す
@@ -554,9 +559,7 @@ export class Director extends DurableObject<Env> {
    */
   async endLabel(sync: LabelSync, written: boolean, gaveUp = false): Promise<void> {
     const now = this.now();
-    this.ctx.storage.transactionSync(() => {
-      this.labels.end(sync, written, gaveUp, now);
-    });
+    this.ctx.storage.transactionSync(() => this.labels.end(sync, written, gaveUp, now));
     await this.scheduleAlarm(now, false);
   }
 

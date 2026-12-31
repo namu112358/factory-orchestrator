@@ -325,6 +325,21 @@ describe("出来事ですぐ判定し直す", () => {
     error.mockRestore();
   });
 
+  it("積めなかった出来事の後は、次の出来事ですぐまた頼む", async () => {
+    const { f, checkRun, asked } = await setUpEvents();
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    f.queueDown = true;
+    await checkRun("created", null);
+    f.queueDown = false;
+    await checkRun("completed", "failure");
+    expect(asked()).toHaveLength(1);
+    expect(error).toHaveBeenCalledOnce();
+    error.mockRestore();
+    await runInDurableObject(f.stub, (d: Director) => d.closeCheckWindow(HEAD));
+    await checkRun("created", null);
+    expect(asked()).toHaveLength(2);
+  });
+
   it("オーケストレーターが作り直されたら、まとめている間を忘れて、もう 1 回頼む", async () => {
     const { f } = await setUp();
     const open = () => runInDurableObject(f.stub, (d: Director) => d.openCheckWindow(HEAD));

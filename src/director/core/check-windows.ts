@@ -14,4 +14,9 @@ export class CheckWindows {
     this.closesAt.set(sha, now + WINDOW_MS);
     return true;
   }
+
+  /** 頼みを積めなかったので、次の出来事でまた頼む */
+  close(sha: string): void {
+    this.closesAt.delete(sha);
+  }
 }

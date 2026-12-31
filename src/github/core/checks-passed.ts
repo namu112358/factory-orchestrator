@@ -6,7 +6,7 @@ import { record } from "../../flow/core/schema.ts";
 import type { Naming } from "../../repository/core/naming.ts";
 import { extraStateOf, gatesOf, stateOf } from "./check-state.ts";
 import { countedStatusSha } from "./commit-status.ts";
-import { countsInDraft } from "./draft-check.ts";
+import { countsInDraft, withoutOwn } from "./draft-check.ts";
 import { ownPull } from "./github.ts";
 import { countedRuns } from "./observe.ts";
 import { isQueueHead } from "./queue-pulls.ts";
@@ -27,33 +27,33 @@ export const isChecksPassedRequest = (x: unknown): x is ChecksPassedRequest =>
 export const CHECKS_PASSED_DELAY_SECONDS = 60;
 
 type Event = ReturnType<typeof readEvent>;
-type AppNaming = Pick<Naming, "prAuthor">;
+type App = { id: number | null; slug: string | null };
+
+/** 自分の App は、名前（PR の作者）だけでなく ID でも見る。PR の作者が bot でない設定でも、自分の書き込みで判定を繰り返さないため */
+type OwnApp = Pick<Naming, "prAuthor"> & { appId: string | undefined };
+
+const counts = (name: string, app: App, own: OwnApp): boolean =>
+  countsInDraft({ name, appSlug: app.slug }, own) &&
+  withoutOwn([{ name, app }], own.appId).length > 0;
 
 /** 通った終わりでは頼まない（組の終わりで 1 回にまとまる） */
-function changedRunSha({ action, check_run: run }: Event, naming: AppNaming): string | null {
-  if (run === null || !countsInDraft({ name: run.name ?? "", appSlug: run.app.slug }, naming))
-    return null;
+function changedRunSha({ action, check_run: run }: Event, own: OwnApp): string | null {
+  if (run === null || !counts(run.name ?? "", run.app, own)) return null;
   const failed = action === "completed" && extraStateOf(run) !== "success";
   return action === "created" || failed ? run.head_sha : null;
 }
 
-/** 数えないチェックだけの組（Mergify と、この App）では頼まない。自分の書き込みで判定を繰り返さないため */
-function endedSuiteSha({ action, check_suite: suite }: Event, naming: AppNaming): string | null {
-  const counted = countsInDraft({ name: CHECKS_PASSED_NAME, appSlug: suite.app.slug }, naming);
-  return action === "completed" && counted ? suite.head_sha : null;
-}
+/** 数えないチェックだけの組（Mergify と、この App）では頼まない */
+const endedSuiteSha = ({ action, check_suite: suite }: Event, own: OwnApp): string | null =>
+  action === "completed" && counts(CHECKS_PASSED_NAME, suite.app, own) ? suite.head_sha : null;
 
 const NEW_HEAD: ReadonlySet<string | null> = new Set(["opened", "reopened", "synchronize"]);
 
 /** 答えが変わりうる出来事なら、その commit。開いている PR の頭かは、受け手が確かめる */
-export function changedChecksSha(
-  event: string,
-  payload: unknown,
-  naming: AppNaming,
-): string | null {
+export function changedChecksSha(event: string, payload: unknown, own: OwnApp): string | null {
   const read = readEvent(payload);
-  if (event === "check_run") return changedRunSha(read, naming);
-  if (event === "check_suite") return endedSuiteSha(read, naming);
+  if (event === "check_run") return changedRunSha(read, own);
+  if (event === "check_suite") return endedSuiteSha(read, own);
   if (event === "pull_request")
     return NEW_HEAD.has(read.action) ? read.pull_request.head.sha : null;
   return countedStatusSha(event, payload);

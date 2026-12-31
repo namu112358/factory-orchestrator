@@ -93,7 +93,7 @@ export const checkRunShape = record({
   head_sha: text,
   started_at: isoTime,
   completed_at: isoTime,
-  app: nested({ slug: text }),
+  app: nested({ id, slug: text }),
   output: nested({ title: text }),
   pull_requests: rows(pullShape),
   details_url: text,
@@ -172,7 +172,7 @@ export const eventShape = record({
   check_suite: nested({
     conclusion: text,
     head_sha: text,
-    app: nested({ slug: text }),
+    app: nested({ id, slug: text }),
     pull_requests: rows(pullShape),
   }),
   review: orEmpty(reviewShape),

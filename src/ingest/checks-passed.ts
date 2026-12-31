@@ -19,6 +19,16 @@ async function opensWindow(env: Env, sha: string, delivery: string): Promise<boo
   }
 }
 
+/** 閉じられなくても、まとめている間が過ぎれば、また頼める */
+async function closeWindow(env: Env, sha: string, delivery: string): Promise<void> {
+  const director = directorOf(env);
+  try {
+    await director.closeCheckWindow(sha);
+  } catch (error) {
+    console.error("付いたチェックの判定をまとめる間を閉じられませんでした", delivery, sha, error);
+  }
+}
+
 /**
  * 付いたチェックが全部通ったかを、commit ごとに 1 分にまとめて判定し直す頼みを積む（出来事ごとに積むと、キューの操作が
  * 1 日に数万回増える）。積めなくても受け口は落とさない（次の出来事か、毎時の突き合わせがまた積む）
@@ -29,13 +39,15 @@ export async function askChecksPassed({
   payload,
   delivery,
 }: OpenedEvent): Promise<void> {
-  if (!(env as { GITHUB_APP_ID?: string }).GITHUB_APP_ID || isShadow(env.DIRECTOR_MODE)) return;
-  const sha = changedChecksSha(event, payload, namingOf(env));
+  const appId = (env as { GITHUB_APP_ID?: string }).GITHUB_APP_ID;
+  if (!appId || isShadow(env.DIRECTOR_MODE)) return;
+  const sha = changedChecksSha(event, payload, { ...namingOf(env), appId });
   if (sha === null || !(await opensWindow(env, sha, delivery))) return;
   const body: ChecksPassedRequest = { kind: "checks-passed", sha };
   try {
     await env.GITHUB_SYNC_QUEUE.sendBatch([{ body, delaySeconds: CHECKS_PASSED_DELAY_SECONDS }]);
   } catch (error) {
     console.error("付いたチェックの判定を積めませんでした", delivery, sha, error);
+    await closeWindow(env, sha, delivery);
   }
 }

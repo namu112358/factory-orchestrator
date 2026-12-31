@@ -25,4 +25,13 @@ describe("付いたチェックの判定をまとめる間", () => {
     assert.equal(windows.open("a", closed), true);
     assert.equal(windows.open("a", closed + 1), false);
   });
+
+  it("頼みを積めなければ閉じ、次の出来事でまた頼む。ほかの commit は閉じない", () => {
+    const windows = new CheckWindows();
+    windows.open("a", T);
+    windows.open("b", T);
+    windows.close("a");
+    assert.equal(windows.open("a", T + 1), true);
+    assert.equal(windows.open("b", T + 1), false);
+  });
 });

@@ -55,7 +55,7 @@ describe("付いたチェックが全部通ったか", () => {
 });
 
 describe("判定し直す出来事", () => {
-  const BOT = { prAuthor: "my-factory[bot]" };
+  const BOT = { prAuthor: "my-factory[bot]", appId: "12" };
   const HEAD = "a1".repeat(20);
   const shaOf = (event: string, payload: object) => changedChecksSha(event, payload, BOT);
   const ofRun = (action: string, conclusion: string | null, name = "scan", slug = "extra") =>
@@ -89,6 +89,21 @@ describe("判定し直す出来事", () => {
     assert.equal(ofSuite("completed", "my-factory"), null);
     assert.equal(ofSuite("completed", "mergify"), null);
     assert.equal(ofRun("created", null, "scan", "my-factory"), HEAD);
+  });
+
+  it("PR の作者が bot でない設定でも、App の ID で自分のチェックと組を見分ける", () => {
+    const own = { prAuthor: "someone", appId: "12" };
+    const suite = (id: number) => {
+      const check_suite = { head_sha: HEAD, app: { id, slug: "my-factory" } };
+      return changedChecksSha("check_suite", { action: "completed", check_suite }, own);
+    };
+    const ofApp = (id: number, name: string) => {
+      const check_run = { ...run(name, null), app: { id, slug: "my-factory" }, head_sha: HEAD };
+      return changedChecksSha("check_run", { action: "created", check_run }, own);
+    };
+    assert.deepEqual([suite(12), suite(13)], [null, HEAD]);
+    assert.deepEqual([ofApp(12, "checks-passed"), ofApp(13, "checks-passed")], [null, HEAD]);
+    assert.equal(ofApp(12, "scan"), HEAD);
   });
 
   it("commit status は、流れている途中も見る。数えないものは見ない", () => {
