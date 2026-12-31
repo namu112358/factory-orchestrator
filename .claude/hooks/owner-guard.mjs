@@ -253,11 +253,52 @@ const COMMITS_BY_NAME = new Map([
 ]);
 
 const SHELLS = new Set(["bash", "sh", "zsh", "dash"]);
+/** 値を 1 つ取るシェルの長い選択肢 */
+const SHELL_VALUE_OPTIONS = new Set(["--rcfile", "--init-file"]);
+/** 短い選択肢のまとまり（-lc・+x など） */
+const SHORT_OPTIONS = /^[-+][A-Za-z]+$/;
 
 /** @param {string[]} words */
 function isGitPush(words) {
   const i = firstArg(words, 1, GIT_VALUE_OPTIONS);
   return i >= 0 && words[i] === "push";
+}
+
+/** @param {string | undefined} word */
+function isShellOption(word) {
+  return word !== undefined && (word.startsWith("-") || word.startsWith("+"));
+}
+
+/**
+ * -c か、c を含むまとまり（-lc・-ce など）
+ * @param {string} word
+ */
+function isCommandOption(word) {
+  return word.startsWith("-") && word.includes("c") && SHORT_OPTIONS.test(word);
+}
+
+/**
+ * シェルの選択肢が、後ろの語から取る値の数。まとまりの中の o・O は、どこにあっても 1 つずつ取る（-oc pipefail "…"）
+ * @param {string} option
+ */
+function shellValueCount(option) {
+  if (SHELL_VALUE_OPTIONS.has(option)) return 1;
+  return SHORT_OPTIONS.test(option) ? option.replaceAll(/[^oO]/g, "").length : 0;
+}
+
+/**
+ * シェルの -c（-lc・-ce のようなまとまりも）が動かすコマンドの文字列の候補。
+ * -c のすぐ後とは限らない。シェルは、残りの選択肢とその値を読み終えた後の、最初の語を動かす（bash -c -e "…"）。
+ * -c に見える語が、前の選択肢の値や名前のことがある（--rcfile -coo -c "…"・zsh の -ocorrect -c "…"）ので、最初の 1 つに決めず、どれも起点にする
+ * @param {string[]} words
+ */
+function shellScripts(words) {
+  return words.flatMap((word, at) => {
+    if (!isCommandOption(word)) return [];
+    let i = at;
+    while (isShellOption(words[i])) i += 1 + shellValueCount(words[i]);
+    return words.slice(i, i + 1);
+  });
 }
 
 /**
@@ -269,10 +310,7 @@ function isGitPush(words) {
  */
 function matchesInShell(name, words, byName, depth) {
   if (depth >= MAX_DEPTH) return false;
-  if (SHELLS.has(name)) {
-    const c = words.indexOf("-c");
-    return c > 0 && c + 1 < words.length && runs(words[c + 1], byName, depth + 1);
-  }
+  if (SHELLS.has(name)) return shellScripts(words).some((script) => runs(script, byName, depth + 1));
   return name === "eval" && runs(words.slice(1).join(" "), byName, depth + 1);
 }
 
