@@ -5,6 +5,7 @@ import { env } from "cloudflare:workers";
 import { afterEach, beforeAll, beforeEach, expect, it } from "vitest";
 
 import { planReviewStatement } from "../../src/director/records.ts";
+import { jstDay, jstDayStart } from "../../src/flow/core/jst-day.ts";
 import {
   call,
   cleanWithHidden,
@@ -19,6 +20,7 @@ import {
 
 const BOARD = "/api/accounts/acme/board";
 const READ_AT = NOW - 1000;
+const TODAY = jstDayStart(jstDay(NOW));
 
 beforeAll(prepareConsole);
 beforeEach(async () => {
@@ -27,7 +29,7 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   await cleanWithHidden();
-  for (const table of ["issue_snapshots", "plan_shadow", "runs"]) {
+  for (const table of ["issue_snapshots", "plan_shadow", "runs", "pull_facts", "pull_issues"]) {
     await env.DB.exec(`DELETE FROM ${table}`);
   }
 });
@@ -75,12 +77,27 @@ const review = (issue: number, phase: string, over: object = {}, repository = RE
     totalMs: 1,
     ...over,
   } as Parameters<typeof planReviewStatement>[2]).run();
-const pull = (pr: number, issue: number, repository = REPOSITORY) =>
+const pull = (pr: number, issue: number | null, repository = REPOSITORY) =>
   env.DB.prepare("INSERT INTO pull_requests (repository, pr, issue) VALUES (?, ?, ?)").bind(
     repository,
     pr,
     issue,
   );
+const merge = (pr: number, at = NOW - 10) =>
+  env.DB.prepare("UPDATE pull_requests SET merged_at = ?, closed_at = ? WHERE pr = ?")
+    .bind(at, at, pr)
+    .run();
+const link = (pr: number, issue: number) =>
+  env.DB.prepare("INSERT INTO pull_issues (repository, pr, issue) VALUES (?, ?, ?)")
+    .bind(REPOSITORY, pr, issue)
+    .run();
+const fact = (pr: number, title: string) =>
+  env.DB.prepare(
+    `INSERT INTO pull_facts (repository, pr, merged_at, by_person, review_failed, sonar_failed, returned, title)
+     VALUES (?, ?, 1, 0, 0, 0, 0, ?)`,
+  )
+    .bind(REPOSITORY, pr, title)
+    .run();
 
 type Card = { issue: number | null; pr: number | null; column: string; role: string | null } & {
   title: string | null;
@@ -143,15 +160,77 @@ it("見直しの記録が入ると、次の読みで列が変わり、閉じた 
   expect(await places()).toEqual([]);
 });
 
+it("PR のマージが入ると、止めたリポジトリで見直しが無くても、次の読みで今日マージに移る", async () => {
+  await mode("paused");
+  await put([listed(1, { phase: "review-wait" })]);
+  await pull(7, 1).run();
+  expect(await places()).toEqual([[1, 7, "review", null]]);
+  await merge(7);
+  expect((await shownOf()).cards).toEqual([
+    {
+      issue: 1,
+      pr: 7,
+      title: "題 1",
+      column: "merged",
+      role: null,
+      state: "マージ済み",
+      since: NOW - 10,
+      reason: null,
+      todo: null,
+    },
+  ]);
+});
+
+it("日付の変わる前にマージした PR の Issue は、待っていた列にも今日マージにも出さない", async () => {
+  await mode("paused");
+  await put([listed(1, { phase: "review-wait" })], REPOSITORY, TODAY - 100);
+  await pull(7, 1).run();
+  await merge(7, TODAY - 1);
+  expect(await places()).toEqual([]);
+  await merge(7, TODAY);
+  expect(await places()).toEqual([[1, 7, "merged", null]]);
+});
+
+it("ブランチから引けない PR は、本文で結んだ Issue に寄せ、題は PR のものを使う。控えが無くても出す", async () => {
+  for (const pr of [7, 8]) {
+    await pull(pr, null).run();
+    await merge(pr);
+  }
+  await link(7, 1);
+  await fact(7, "PR の題");
+  const cards = async () =>
+    (await shownOf()).cards
+      .map(({ issue, pr, title }) => [issue, pr, title])
+      .toSorted((a, b) => Number(a[1]) - Number(b[1]));
+  const expected = [
+    [1, 7, "PR の題"],
+    [null, 8, null],
+  ];
+  expect(await cards()).toEqual(expected);
+  expect(await shownOf()).toMatchObject({ read_at: null, manual: null });
+  await put([]);
+  expect(await cards()).toEqual(expected);
+});
+
+it("今日マージは、番号の大きいほうから 300 件の PR だけを見る", async () => {
+  await env.DB.batch(Array.from({ length: 301 }, (_, i) => pull(100 + i, null)));
+  await merge(100);
+  await merge(101);
+  expect(await places()).toEqual([[null, 101, "merged", null]]);
+});
+
 it("台帳と記録で大文字と小文字が違っても、控え・見直し・PR を見つける", async () => {
   const recorded = REPOSITORY.toUpperCase();
   await put([listed(1), listed(2)], recorded);
+  await pull(9, 3, recorded).run();
+  await merge(9);
   await review(1, "review-wait", {}, recorded);
   await pull(7, 1, recorded).run();
   await pull(8, 2, REPOSITORY.toLowerCase()).run();
   expect(await places()).toEqual([
     [1, 7, "review", "review"],
     [2, 8, "build", "build"],
+    [3, 9, "merged", null],
   ]);
 });
 
@@ -176,6 +255,8 @@ it("paused と shadow では、動いている役を返さない", async () => {
 
 it("見られないリポジトリは、名前も題も件数も出さず、名指ししても台帳に無いものと同じ答えで断る", async () => {
   await put([listed(1, { title: "秘密の題" })], HIDDEN);
+  await pull(7, 1, HIDDEN).run();
+  await merge(7);
   expect(JSON.stringify(await read())).toContain("秘密の題");
   for (const code of ["code-external", "code-admin-external"]) {
     const { repositories } = await read({}, code);
@@ -230,9 +311,15 @@ it("過ぎた PR・見直し・回がいくら増えても、読む行は増え�
   const numbers = Array.from({ length: 90 }, (_, i) => 5000 + i);
   await put(numbers.map((issue) => listed(issue)));
   await env.DB.batch(numbers.map((issue) => pull(issue + 1000, issue)));
+  // 今日マージで見る件数は、先に埋めておく
+  await env.DB.batch(Array.from({ length: 210 }, (_, i) => pull(3000 + i, 1000 + i)));
+  for (let pr = 3000; pr < 3140; pr++) {
+    await merge(pr);
+    await fact(pr, "PR の題");
+  }
   for (const issue of numbers) await review(issue, "review-wait");
   const before = await rowsRead();
-  expect(before).toBeLessThan(1500);
+  expect(before).toBeLessThan(1600);
   await env.DB.batch(Array.from({ length: 600 }, (_, i) => pull(2 + i, 1 + i)));
   for (const issue of numbers) await review(issue, "implementing", { at: READ_AT - 1 });
   await env.DB.prepare(
