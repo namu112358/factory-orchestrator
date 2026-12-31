@@ -14,13 +14,13 @@ Worker が外に見せる口（道）と、オーケストレーターから外�
 
 オーケストレーターへ渡す番の出来事の時刻（`at`）は、GitHub で起きた時刻（本文の `updated_at`・`closed_at`・`created_at`・`merged_at`・`completed_at`・`submitted_at`。`src/github/core/github.ts` の `githubEventTime`）です。読めなければ受けた時刻を使います。送り直し・届く順の入れ替わりでも前後が変わらないようにするためです（下の「古い出来事」）。`github_events` などの `received_at` は、受けた時刻のままです。
 
-| 道             | 確かめること                                                                                          | 残す先                                                                                                                                                                                                                                              |
-| -------------- | ----------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `POST /github` | `X-Hub-Signature-256`（`GITHUB_WEBHOOK_SECRET` の HMAC-SHA256）。合わなければ 401                     | `github_events`・`tasks`（Issue の出来事だけ）・`local_findings`・`local_checks`・`local_activities`（手元の記録のコメントだけ）・`policy_proposals`（方針の案のコメントだけ）・`pull_outcomes`（マージした PR のその後。[records.md](records.md)） |
-| `POST /signal` | `X-Factory-Signal-Key: <鍵>`（`SIGNAL_KEY`。無ければ `Authorization: Bearer <鍵>`）。合わなければ 401 | `session_signals`                                                                                                                                                                                                                                   |
+| 道             | 確かめること                                                                                          | 残す先                                                                                                                                                                                                                                                                                                   |
+| -------------- | ----------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `POST /github` | `X-Hub-Signature-256`（`GITHUB_WEBHOOK_SECRET` の HMAC-SHA256）。合わなければ 401                     | `github_events`・`tasks`（Issue の出来事だけ）・`local_findings`・`local_checks`・`local_activities`（手元の記録のコメントだけ）・`local_ci_checks`（手元の CI の記録のコメントだけ）・`policy_proposals`（方針の案のコメントだけ）・`pull_outcomes`（マージした PR のその後。[records.md](records.md)） |
+| `POST /signal` | `X-Factory-Signal-Key: <鍵>`（`SIGNAL_KEY`。無ければ `Authorization: Bearer <鍵>`）。合わなければ 401 | `session_signals`                                                                                                                                                                                                                                                                                        |
 
 - `POST /github` は、`X-GitHub-Delivery`（配送の ID）と `X-GitHub-Event`（出来事の種類）を読みます。同じ配送の ID が 2 回届いたら、2 回めは入れずに 200（`{"stored":false,"duplicate":true}`）を返します。本文は JSON（`application/json`）と form（`payload=`）のどちらも受けます。
-- 番の出来事にも PR・チェック・レビューの事実にもならず、Issue の出来事でもなく、捨てた理由も無い出来事（コメント・チェックの `created`・`in_progress`・`check_suite` など）は、`github_events` に残さず `{ "stored": false, "skipped": true }` を返します（手元の記録のコメントは `local_findings`・`local_checks`・`local_activities` に、方針の案のコメントは `policy_proposals` に写したうえで、同じ答えを返す。D1 の 1 日の書き込みの上限のため。Issue #271。[docs/design/d1-writes.md](d1-writes.md)）。土台のブランチへの `push`（土台が進んだ合図。Issue #270）も残しませんが、オーケストレーターへは渡します。
+- 番の出来事にも PR・チェック・レビューの事実にもならず、Issue の出来事でもなく、捨てた理由も無い出来事（コメント・チェックの `created`・`in_progress`・`check_suite` など）は、`github_events` に残さず `{ "stored": false, "skipped": true }` を返します（手元の記録のコメントは `local_findings`・`local_checks`・`local_activities` に、手元の CI の記録のコメントは `local_ci_checks` に、方針の案のコメントは `policy_proposals` に写したうえで、同じ答えを返す。D1 の 1 日の書き込みの上限のため。Issue #271。[docs/design/d1-writes.md](d1-writes.md)）。土台のブランチへの `push`（土台が進んだ合図。Issue #270）も残しませんが、オーケストレーターへは渡します。
 - `github_events` に残すのは、配送の ID・出来事の種類と action・Issue と PR の番号・ラベルの名前・チェックの名前と結論・レビューの種類・マージされたか・送った人のログイン名・受けた時刻です。
 - `tasks` は、Issue の出来事を受けるたびに、その時点の `type:*`・`risk:*`・`effort:*` のラベルの値を写します（`effort:*` は接頭辞ごと `effort:low` の形で列 `difficulty` に入り、前からの難しさの値と見分ける）。
 - `POST /signal` の本文は、`.claude/hooks/notify.mjs` が送る JSON です。
@@ -66,6 +66,14 @@ Worker が外に見せる口（道）と、オーケストレーターから外�
 - **`SubagentStart` のフックで役を取る**: スレッドの中継（`.claude/hooks/prereview-bridge/`）に無く、足すとプラグインの入れ直しが要ります。`SubagentStop` で足ります。
 - **突き返しの記録と同じ手元のファイルに貯める**: `.claude/hooks/findings.mjs` の `findings()` は 1 行壊れると全件を空と読むので、今の記録まで失います。
 - **つないだコマンドに語をいくつも付ける**: 1 回の時間をどちらに数えるかが決まりません。
+
+### 手元の CI の記録
+
+Local CI（`local-ci.json` の検査を手元で流すもの。Issue #1660）の結果を、PR のコメント（印は `local-ci-record`）から `local_ci_checks` に写します。手元の記録はセッションのコンテナと一緒に消えるので、CI の答えと後から比べられるようにするためです。改ざんできない証明としては扱いません。
+
+- コメントには 1 回を 1 行の JSON で載せます。検査の id と CI のジョブの名前は宣言（`local-ci.json`）の自由な文字列なので、表にすると記号の入った行が崩れます。形の合わない回は、一部だけを残すと「全部流した」の印が嘘になるので、丸ごと捨てます。
+- 残すのは、commit と土台の SHA・検査の id・合否・数えなかった理由の種類・秒数・道具の版・CI のジョブの名前・流した時刻・全部流したかの印だけです。検査の出力とコマンドは、秘密の値や手元のパスが混ざりうるので、読みません。
+- 主キーは commit と検査から始めます。CI との比べは commit と検査で引くので、索引を足さずに済むためです。PR の番号は鍵に入れず、最初に届いた PR とします（積んだ PR の両方から、同じ回が届くことがある）。
 
 ## 毎時の突き合わせ
 
