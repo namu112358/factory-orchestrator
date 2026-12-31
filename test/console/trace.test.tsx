@@ -32,17 +32,26 @@ const SPANS = [
 const UNKNOWN = agent("unknown", [1, 2], { name: "unknown-subagent" });
 
 const open = async (over: object = {}) => {
-  const trace = { repository: "Acme/app", pr: 7, cost_usd: 2.5, dropped_spans: 0, spans: SPANS };
+  const trace = {
+    repository: "Acme/app",
+    pr: 7,
+    title: null,
+    cost_usd: 2.5,
+    dropped_spans: 0,
+    spans: SPANS,
+  };
   const path = "GET /api/accounts/acme/trace?repository=Acme%2Fapp&pr=7";
-  adminApi().on(path, { ...trace, ...over });
+  const api = adminApi().on(path, { ...trace, ...over });
   await openAt("/trace?pr=7");
   await screen.findByText("スパン");
+  return { api, path };
 };
 const figure = (title: string) => screen.getByText(title).nextElementSibling?.textContent;
 
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 describe("PR のトレース", () => {
@@ -55,6 +64,30 @@ describe("PR のトレース", () => {
     expect(figure("別のエージェント")).toBe("2");
     expect(figure("失敗と突き返し")).toBe("2");
     expect(figure("費用")).toBe("$2.50");
+  });
+
+  it("題があれば、題を PR へのリンクにし、番号とリポジトリの名前も出す", async () => {
+    await open({ title: "demo の題" });
+    const link = screen.getByRole("link", { name: "#7 demo の題" });
+    expect(link.getAttribute("href")).toBe("https://github.com/Acme/app/pull/7");
+    expect(screen.getByText(/^Acme\/app ・ .+ から$/u)).toBeTruthy();
+    expect(screen.queryByText(/題の記録がありません/u)).toBeNull();
+  });
+
+  it("題の記録が無ければ、番号とリポジトリの名前を出し、無いと分かる", async () => {
+    await open();
+    expect(screen.getByRole("link", { name: "#7 Acme/app" })).toBeTruthy();
+    expect(screen.getByText(/題の記録がありません/u)).toBeTruthy();
+  });
+
+  it("読み直しに失敗したら、前の数字を残したまま、失敗を出す", async () => {
+    const { api, path } = await open();
+    api.on(path, { error: "読めませんでした" }, 500);
+    vi.spyOn(Date, "now").mockReturnValue(Date.now() + 60_000);
+    window.dispatchEvent(new Event("visibilitychange"));
+    expect(await screen.findByText("読めませんでした")).toBeTruthy();
+    expect(figure("費用")).toBe("$2.50");
+    expect(figure("スパン")).toBe("6");
   });
 
   it.each([
@@ -182,5 +215,68 @@ describe("スパンの木", () => {
     expect(names()).not.toContain("GitHub のチェック check失敗");
     await userEvent.click(rowOf("push"));
     expect(names()).toContain("GitHub のチェック check失敗");
+  });
+});
+
+/** 棒の左端と右端。軸の全体が 100 */
+const barOf = (words: string): [number, number] | null => {
+  const rect = rowOf(words).querySelector("rect");
+  if (rect === null) return null;
+  const [x, width] = ["x", "width"].map((name) => Number.parseFloat(rect.getAttribute(name) ?? ""));
+  return [x ?? Number.NaN, (x ?? Number.NaN) + (width ?? Number.NaN)];
+};
+const colorOf = (words: string) => rowOf(words).querySelector("svg[role=img]")?.classList.value;
+
+describe("時刻の棒", () => {
+  it("軸の全体に対する位置と幅で出し、同時に動いた 2 つは重なる", async () => {
+    await open({ spans: TREE });
+    // 全体は 40 分。5〜15 分と 10〜18 分
+    expect(barOf("サブエージェント 1")).toEqual([12.5, 37.5]);
+    expect(barOf("サブエージェント 2")).toEqual([25, 45]);
+  });
+
+  it("始まりか終わりの記録が無ければ、棒でなく点を出し、どちらも無ければ何も出さない", async () => {
+    const noStart = span("check", [30, 30], { name: "late", start: null });
+    const lost = span("check", [0, 0], { name: "lost", start: null, end: null });
+    await open({ spans: [...TREE, noStart, lost] });
+    expect(barOf("マージの列")).toBeNull();
+    expect(rowOf("マージの列").querySelector("circle")?.getAttribute("cx")).toBe("100%");
+    expect(barOf("late")).toBeNull();
+    expect(rowOf("late").querySelector("circle")?.getAttribute("cx")).toBe("75%");
+    expect(rowOf("lost").querySelector("rect, circle")).toBeNull();
+  });
+
+  it("短いスパンにも幅を付け、軸の右端でも外に出さない", async () => {
+    await open({ spans: [agent("main", [0, 1000]), span("push", [1000, 1000])] });
+    const [left, right] = barOf("push") ?? [0, 0];
+    expect(right - left).toBeGreaterThan(0.5);
+    expect(right).toBe(100);
+  });
+
+  it("時刻の記録が 1 つだけでも出せる", async () => {
+    await open({ spans: [span("push", [0, 0])] });
+    expect(barOf("push")?.[0]).toBe(0);
+  });
+
+  it("本体・サブエージェントごと・検査・チェック・列を別の色にし、差し戻しは枠も付ける", async () => {
+    await open({ spans: TREE });
+    const kinds = ["本体", "サブエージェント 1", "サブエージェント 2", "ローカルの検査"];
+    const colors = [...kinds, "GitHub のチェック", "マージの列"].map(colorOf);
+    expect(new Set(colors).size).toBe(6);
+    expect(colorOf("AI の呼び出しと道具 1 件")).toBe(colorOf("サブエージェント 2"));
+    const framed = (words: string) => rowOf(words).querySelector(".stroke-destructive") !== null;
+    expect(framed("サブエージェント 1")).toBe(true);
+    expect(framed("サブエージェント 2")).toBe(false);
+  });
+
+  it.each([
+    ["40 分", new Date(2027, 0, 15, 17, 3), 40, ["17:10", "17:20", "17:30", "17:40"]],
+    ["日をまたぐ", new Date(2027, 0, 15, 21, 30), 300, ["22:00", "1/16", "2:00"]],
+    ["何日も", new Date(2027, 0, 15, 12, 0), 5760, ["1/16", "1/17", "1/18", "1/19"]],
+  ] as const)("目盛りは、時計で切りのよい所に置く: %s", async (_when, from, minutes, words) => {
+    const start = from.getTime();
+    await open({ spans: [agent("main", [0, 0], { start, end: start + minutes * 60_000 })] });
+    const axis = screen.getByRole("columnheader", { name: "時刻の軸" });
+    expect([...axis.querySelectorAll("text")].map((tick) => tick.textContent)).toEqual(words);
   });
 });

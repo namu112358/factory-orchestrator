@@ -158,7 +158,7 @@ PR の危なさを Claude に判定させるチェックは、API の上限や�
 
 ### 証拠が古くなった印
 
-人が差分でなく証拠を見て承認できるように、証拠が今のコードのものかを見えるようにします。PR に commit が足されたときと Ready になったときに、受け口が写しのキューに頼みを積み、受け手（`src/dispatch/evidence.ts`）が、古ければ証拠の先頭に印を出します。
+人が差分でなく証拠を見て承認できるように、証拠が今のコードのものかを見えるようにします。PR に commit が足されたときと Ready になったときに、受け口が写しのキューに頼みを積み、受け手（`src/dispatch/evidence.ts`）が、古ければ証拠の先頭に印を出します。図解の解説（Artifacts の `解説`）にも、同じ決まりで印を出します（下の「証拠」は、解説も含む）。
 
 - どの commit の証拠かは、証拠の文に書かれた SHA から読みます。GitHub の `commit_oid` に結ぶと、次の push の後に既定の一覧から証拠ごと消えるためです。書かれた SHA が PR に無ければ、rebase で外れた commit とみて、GitHub に残っているものと比べます。
 - 証拠の commit と頭を直に比べず、それぞれが土台に足した変更どうしを比べます。直に比べると、土台を取り込んだだけで、ほかの PR の変更まで数えます。それで違ったファイルも、2 つの commit で中身が同じなら外します（積む PR の下の層がマージされると、下の層の変更が土台の側に移るため）。
@@ -317,11 +317,13 @@ PR の中身を読んで危なさを分ける役を、リポジトリごとの�
 `/claim` は、その回を取れたのが先の 1 つなら、仕事の中身（`job`・ブランチの名前 `branch`・PR の向き先 `base`。`docs/design/naming.md`）と、その回だけに効く合言葉を返します（オーケストレーターのトランザクションの中で、core の `claim` と、回ごとに 1 行の記録で決める）。取れなければ「何もせずに終える」を返します。どちらも 200 です。鍵が合わない・空なら 401、本文の形が合わなければ 400 です。
 
 ```json
-{ "claimed": true, "action": "work", "issue": 7, "run": 2, "job": "implement", "token": "<43 文字>", "done_url": "https://<Worker の URL>/done", "pr_creator": "routine", "auto_scope": { "risk": "<上限のラベル>", "effort": "<上限のラベル>" }, "merge_mode": "hitl" }
+{ "claimed": true, "action": "work", "issue": 7, "run": 2, "job": "implement", "token": "<43 文字>", "done_url": "https://<Worker の URL>/done", "pr_creator": "routine", "explainer": true, "auto_scope": { "risk": "<上限のラベル>", "effort": "<上限のラベル>" }, "merge_mode": "hitl" }
 { "claimed": false, "action": "exit" }
 ```
 
 `pr_creator` は、PR を作る App（`GITHUB_PR_APP_ID`。無ければ読み書きの App の `GITHUB_APP_ID`）と秘密鍵（読み書きの App と同じ App なら `GITHUB_APP_PRIVATE_KEY`、別の App なら `GITHUB_PR_APP_PRIVATE_KEY`）がそろい、`GITHUB_REPOSITORY` が読めれば `app`、ほかは `routine` です。`app` のとき、Routine は PR を作らず、`/done` の `pull_request` で渡します（下）。
+
+`explainer` は、`/done` の `pull_request` で `explainer` を受けられる印です。`pull_request` は知らない項目があると断るので、手順書は、この印を見てから送ります（印の無い古い Worker に送ると、PR を作れなくなる）。
 
 `merge_mode` は、そのリポジトリの Merge Mode（`hitl` は慎重型・`hotl` は自律型。[console.md](console.md) の「Merge Mode を選ぶ」）です。`auto_scope` は、自動で進める危険度と手間の上限（`src/flow/core/flow.json` の `scope.auto`）です。実装の回は、コードを読んで見立て直したときに、付いているラベルより重く、この上限も超えていれば、PR を作らずに `blocked` で止まります（Issue #614）。手順の文に値を写さず、答えで渡します（対象のリポジトリには `flow.json` が無いため）。
 
@@ -339,7 +341,7 @@ PR の中身を読んで危なさを分ける役を、リポジトリごとの�
 
 `/done` の `outcome` は、`src/flow/core/flow.json` の `ends` のうち `by` が `routine` のもので、回を取ったときの仕事が受けるもの（`jobs`）です。答えは 200 の `{ "done": true, "issue": 7, "run": 2, "outcome": "..." }` で、同じ `/done` を 2 回受けても答えも台帳も同じです。合言葉が合わなければ 401、回が古い（期限切れで出し直した後など）か前に違う終わり方を受けていれば 409、本文の形が合わなければ 400 です。
 
-`pr-created` の `/done` は、任意の `pull_request`（`{ "head": "<ブランチ>", "title": "<題>", "body": "<本文>", "evidence": "<任意。証拠の HTML>" }`）を受けます。受けたら Worker が、ブランチが設定の形でその Issue に戻るか（違えば 400）と、合言葉と回（何も書かずに。オーケストレーターの `checkDone`）を確かめてから、PR を作る App のトークン（Pull requests の書き込みと Contents の読み取り、このリポジトリだけに絞る。Contents は、非公開のリポジトリで、PR にするブランチを GitHub が見つけるのに要ると見ている）で draft の PR を作り、終わりを受けます。答えには作った PR の番号（`pull_request`）が足されます。同じブランチの PR がもう開いていれば、その PR を作ったものとします。作れなければ 502（`reason` が `pr-create-failed`）で、終わりは受けません。答えの `detail` とログには、GitHub が断った文（`message` と `errors`）を、長さに上限を付けて入れます。`evidence` があれば、PR を作った後に、同じ App で PR の Artifacts に置きます。Worker が置くのは、PR ができるのが `/done` の中で、`/done` の後の Routine の書き込みはフックに断られるためです。長すぎる `evidence` は、縮めて送り直せるように、PR を作る前に 400（`reason` が `evidence-too-long`）で断ります。GitHub は、作ったばかりの PR に一時的に 500 を返すことがあるので、2 回まで置き直します。それでも置けなかったときは終わりを受け、結果（`placed`・`failed`）を答えの `evidence` に入れます。commit には結びません（結ぶと、次の push の後に GitHub の既定の一覧から外れる）。前に受けた終わりの呼び直しは、PR を作らずに通します。Routine が自分で PR を作ると、クラウドの中継が GitHub への資格を持ち主のものに差し替えるので、作者が持ち主になります（持ち主は Code Owner として Approve できない）。
+`pr-created` の `/done` は、任意の `pull_request`（`{ "head": "<ブランチ>", "title": "<題>", "body": "<本文>", "evidence": "<任意。証拠の HTML>", "explainer": "<任意。図解の解説の HTML>" }`）を受けます。受けたら Worker が、ブランチが設定の形でその Issue に戻るか（違えば 400）と、合言葉と回（何も書かずに。オーケストレーターの `checkDone`）を確かめてから、PR を作る App のトークン（Pull requests の書き込みと Contents の読み取り、このリポジトリだけに絞る。Contents は、非公開のリポジトリで、PR にするブランチを GitHub が見つけるのに要ると見ている）で draft の PR を作り、終わりを受けます。答えには作った PR の番号（`pull_request`）が足されます。同じブランチの PR がもう開いていれば、その PR を作ったものとします。作れなければ 502（`reason` が `pr-create-failed`）で、終わりは受けません。答えの `detail` とログには、GitHub が断った文（`message` と `errors`）を、長さに上限を付けて入れます。`evidence`・`explainer` があれば、PR を作った後に、同じ App で PR の Artifacts に、`evidence`・`解説` の名前で置きます。Worker が置くのは、PR ができるのが `/done` の中で、`/done` の後の Routine の書き込みはフックに断られるためです。長すぎれば、縮めて送り直せるように、PR を作る前に 400（`reason` が `evidence-too-long` か `explainer-too-long`）で断ります。GitHub は、作ったばかりの PR に一時的に 500 を返すことがあるので、2 回まで置き直します。それでも置けなかったときは終わりを受け、結果（`placed`・`failed`）を、渡されたものごとに答えの `evidence`・`explainer` に入れます（片方を置けなくても、もう片方は置く）。commit には結びません（結ぶと、次の push の後に GitHub の既定の一覧から外れる）。前に受けた終わりの呼び直しは、PR を作らずに通します。Routine が自分で PR を作ると、クラウドの中継が GitHub への資格を持ち主のものに差し替えるので、作者が持ち主になります（持ち主は Code Owner として Approve できない）。
 
 ## `POST /owner`（古い回のセッションが降りる。Issue #65）
 
@@ -455,7 +457,7 @@ Claude Code の OpenTelemetry（OTLP/HTTP の JSON）を受け、D1 に残しま
 - 鍵: `Authorization: Bearer <OTLP_KEY>`。合わない・無い・`OTLP_KEY` が置かれていないときは 401 です（`/signal` と同じ比べ方）。
 - 本文: `application/json` だけを受けます。protobuf（`application/x-protobuf`）と圧縮（`Content-Encoding`）は 415、JSON でない・形が合わないものは 400、1 MiB を超えるもの・記録（点）が 2000 を超えるものは 413 です。受けたら 200 で `{}`（`ExportLogsServiceResponse`・`ExportMetricsServiceResponse`）を返します。
 - 同じ記録を 2 回受けても行は増えません（OTLP の送り手の送り直しで数が狂わない）。時刻の無い記録・点は、受けた時刻を鍵に入れません。
-- 残す属性は、許した名前だけです（`src/telemetry/core/otlp.ts` の `EVENT_ATTRIBUTES`・`METRIC_ATTRIBUTES`・`RESOURCE_ATTRIBUTES`）。プロンプトの本文・道具の入力・API の本文・エラーの文は、届いても残しません。人と組織を指す属性（`user.*`・`organization.*`。`user.id`・`user.email`・`user.account_uuid`・`user.account_id`・`organization.id` など）は、値だけでなく属性の名前の一覧にも入れません。`anthropic.custom_base_url` は真偽値のときだけ残します（文字列なら URL や秘密の値になりうるので捨てる）。記録の本文（`body`）は、`claude_code.*` の形の名前のときだけ名前として読み、ほかは捨てます。
+- 残す属性は、許した名前だけです（`src/telemetry/core/otlp.ts` の `EVENT_ATTRIBUTES`・`METRIC_ATTRIBUTES`・`RESOURCE_ATTRIBUTES`）。プロンプトの本文・道具の入力・API の本文・エラーの文は、届いても残しません。人と組織を指す属性（`user.*`・`organization.*`。`user.id`・`user.email`・`user.account_uuid`・`user.account_id`・`organization.id` など）は、値だけでなく属性の名前の一覧にも入れません。`anthropic.custom_base_url` は真偽値のときだけ残します（文字列なら URL や秘密の値になりうるので捨てる）。記録の本文（`body`）は、`claude_code.*` の形の名前のときだけ名前として読み、ほかは捨てます。`hook_event` と `hook_source` は、フックの登録（`claude_code.hook_registered`）の出所を見分け、リポジトリの設定のフックをプラグインや組織の設定のフックと区別するために残します。フックの名前・matcher・プラグインの名前は残しません。
 - 許可の判定（`claude_code.tool_decision`）は、断ったもの（`decision` が `reject`）だけを残します。フックを動かし始めた・終えた印（`claude_code.hook_execution_start`・`claude_code.hook_execution_complete`）は残しません（どちらも問い合わせが読まないので、D1 の 1 日の書き込みの上限のために残さない。Issue #271。[docs/design/d1-writes.md](d1-writes.md)）。生存（下）は、残すかに関わらず受けた記録すべてから作ります。
 - 知らない名前のイベント・知らない属性でも落としません。許した属性の JSON（`attributes`）と、受けた属性の名前の一覧（`attribute_keys`・`resource_keys`。値は無し）を残すので、後から形を調べられます。名前は、記録の属性 `event.name`（試しでは接頭辞の無い `tool_result` などで届いた）などから読み、接頭辞の無い名前には `claude_code.` を付けてそろえます。名前の分からないイベントは `(unknown)` になります。数は、文字列でも数でも読みます。
 - Issue と回は、`OTEL_RESOURCE_ATTRIBUTES` の `factory.issue`・`factory.round` で読みます（記録の属性を先に見て、無ければ resource の属性。文字列の数も受ける）。回は列 `run` に入れます（0019 より前は `round`）。記録を受けるたびに、届いたセッションの行（`sessions`）を書き直します。
