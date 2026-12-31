@@ -169,7 +169,6 @@ const TraceRow = memo(function TraceRow({ node, depth, open, ...props }: RowProp
       className={cn(
         COLUMNS,
         "cursor-pointer items-center pb-1.5 outline-none @2xl/main:pb-0 hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset aria-selected:bg-primary/15",
-        // 下に留めた詳細の裏に、矢印で移った行を隠さない
         "@max-3xl/main:in-data-detail:scroll-mb-[45svh]",
       )}
     >

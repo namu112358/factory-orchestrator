@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import type { Span } from "../lib/trace-api.ts";
 import { fitTo, type Period } from "../lib/trace-axis.ts";
@@ -22,6 +22,10 @@ export function TraceChart({ spans }: Readonly<{ spans: readonly Span[] }>) {
     const shown = zoomed === null ? null : fitTo(whole, zoomed);
     return { ...(shown ?? whole), origin: whole.from };
   }, [whole, zoomed]);
+  // 押した行を、下に留めた詳細の裏に隠さない
+  useEffect(() => {
+    chart.current?.querySelector("[aria-selected=true]")?.scrollIntoView({ block: "nearest" });
+  }, [selected]);
   const close = () => {
     setSelected(null);
     // 押したボタンが消えても、キーボードの位置を失わない

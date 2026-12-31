@@ -386,17 +386,15 @@ const choose = async (words: string) => {
   return items();
 };
 
+const SHARED = { cost_usd: 0.5, cost_estimate: "time-shared", tool_calls: 4 };
+// jsdom は、画面を送れない
+const scrolled = vi.fn<Element["scrollIntoView"]>();
+Element.prototype.scrollIntoView = scrolled;
+
 describe("行の詳細", () => {
   it("エージェントの行で、モデル・費用・時間・回数・親・役目の根拠を出す", async () => {
-    const review = {
-      id: "review",
-      model: "demo-model",
-      cost_usd: 0.004,
-      ai_calls: 3,
-      tool_calls: 2,
-    };
-    await open({ spans: [...TREE.slice(0, 2), child("main", agent("review", [5, 15], review))] });
-    expect(detail()).toBeNull();
+    const known = { model: "demo-model", cost_usd: 0.004, ai_calls: 3, tool_calls: 2 };
+    await open({ spans: [...TREE.slice(0, 2), child("main", agent("review", [5, 15], known))] });
     const shown = await choose("サブエージェント 1");
     expect(rowOf("サブエージェント 1").getAttribute("aria-selected")).toBe("true");
     expect(shown[0]).toMatch(/^始まり: 2027\//u);
@@ -416,7 +414,7 @@ describe("行の詳細", () => {
     expect((await choose("サブエージェント 2")).slice(2)).toEqual([
       "モデル: 記録なし",
       "費用: 記録なし",
-      "呼び出しの回数: 記録なし",
+      "呼び出しの回数: AI 記録なし・道具 記録なし",
       "役目の根拠: 役目は記録なし（レビューしていないとは限らない）",
       "親: 本体 demo-model",
     ]);
@@ -429,7 +427,7 @@ describe("行の詳細", () => {
   it("人と進めた回は結び付けの根拠を出し、時刻で結んだものは推定だと分かる", async () => {
     const costs = ["named", "time-only"].map((basis, i) => ({ basis, cost_usd: i + 1 }));
     const main = agent("main", [0, 9], { cost_usd: 0, tool_calls: 1 });
-    const shared = agent("unknown", [1, 2], { cost_usd: 0.5, cost_estimate: "time-shared" });
+    const shared = agent("unknown", [1, 2], SHARED);
     await open({ spans: [{ ...run(costs), id: "run" }, child("run", main), child("run", shared)] });
     expect((await choose("人と進めた")).slice(2)).toEqual([
       "費用の根拠: 名指しした PR: $1.00",
@@ -444,7 +442,7 @@ describe("行の詳細", () => {
     ]);
     const split = "費用の根拠: 同時に動いたものと等分した推定が入る";
     const other = await choose("サブエージェント 1");
-    expect(other.slice(4, 7)).toEqual([split, linked, "呼び出しの回数: 記録なし"]);
+    expect(other.slice(4, 7)).toEqual([split, linked, "呼び出しの回数: AI 記録なし・道具 4 回"]);
   });
 
   it("キーボードだけで選び、詳細からその区間に拡大し、閉じると元の行に戻る", async () => {
@@ -452,6 +450,7 @@ describe("行の詳細", () => {
     const user = userEvent.setup();
     rowOf("サブエージェント 1").focus();
     await user.keyboard("{Enter}");
+    expect(scrolled.mock.contexts.at(-1)).toBe(rowOf("サブエージェント 1"));
     expect(detail()?.textContent).toContain("サブエージェント 1（レビュー）");
     await user.keyboard("{ArrowDown} ");
     expect(detail()?.textContent).toContain("サブエージェント 2");

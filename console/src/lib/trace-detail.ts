@@ -32,7 +32,8 @@ const ROLE_WORDS: Record<Agent["role"], string | null> = {
 /** 0 回は、どのサブエージェントのものか分からない呼び出しがあるだけのことがある */
 function callWords({ ai_calls: ai, tool_calls: tools, ...agent }: Agent): string {
   const isUnsure = agent.cost_usd === null || agent.cost_estimate !== null;
-  return ai === 0 && isUnsure ? NONE : `AI ${ai} 回・道具 ${tools} 回`;
+  const words = (count: number) => (count === 0 && isUnsure ? NONE : `${count} 回`);
+  return `AI ${words(ai)}・道具 ${words(tools)}`;
 }
 
 function agentItems(agent: Agent, run: Span | undefined): Item[] {
