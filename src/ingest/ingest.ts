@@ -3,6 +3,7 @@ import { withRunColumn } from "../d1/run-column.ts";
 import { type RecordStatement } from "../director/contract.ts";
 import { type People, peopleOf } from "../flow/core/person.ts";
 import { approvalCheckRequestOf } from "../github/core/approval-check.ts";
+import { approvalRecallRequestOf } from "../github/core/approval-recall.ts";
 import {
   EVIDENCE_CHECK_DELAY_SECONDS,
   evidenceCheckRequestOf,
@@ -243,6 +244,8 @@ export async function handleGithub(
   await askLabels(env, event, payload, delivery);
   await askFollowUps(opened);
   await askApprovalCheck(env, event, payload, delivery);
+  // 積めなくても受け口は落とさない（次の push で、また積む）。証拠と違って待たない（マージの列に入る前に外すため）
+  await askWrites(env, [approvalRecallRequestOf(event, payload)], "承認の外し直し", delivery);
   await askPullRisk(opened);
   await askProtectionsCheck(env, event, payload, delivery);
   const delivered = { event, payload, delivery, receivedAt };

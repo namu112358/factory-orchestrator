@@ -44,6 +44,7 @@ import { AI_DEADLINE_MS } from "../../../src/flow/core/rules.ts";
 import type { SplitRequest } from "../../../src/flow/core/split.ts";
 import type { Action } from "../../../src/flow/core/types.ts";
 import type { ApprovalCheckRequest } from "../../../src/github/core/approval-check.ts";
+import type { ApprovalRecallRequest } from "../../../src/github/core/approval-recall.ts";
 import type { EvidenceCheckRequest } from "../../../src/github/core/evidence-check.ts";
 import type { MainCiRequest } from "../../../src/github/core/main-ci-request.ts";
 import type {
@@ -137,6 +138,7 @@ export class Factory {
     | SplitRequest
     | EvidenceCheckRequest
     | ApprovalCheckRequest
+    | ApprovalRecallRequest
     | ProposalCheckRequest
   >[] = [];
   /** 本物では syncQueue と同じキュー（受け手も同じ handleGithubSyncBatch） */
@@ -279,6 +281,7 @@ export class Factory {
             | SplitRequest
             | EvidenceCheckRequest
             | ApprovalCheckRequest
+            | ApprovalRecallRequest
             | ProposalCheckRequest
           >
         >,
