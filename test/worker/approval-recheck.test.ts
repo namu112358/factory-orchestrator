@@ -7,6 +7,7 @@ import { env } from "cloudflare:workers";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Director } from "../../src/director/director.ts";
+import { APPROVAL_CHECK_NAME } from "../../src/flow/core/rules.ts";
 import worker from "../../src/index.ts";
 import { runReconcile } from "../../src/reconcile/reconcile.ts";
 import { scopeFor } from "../../src/repository/scope.ts";
@@ -34,7 +35,7 @@ const BODY = `区分: 守りを弱める — 検査を外す\n方針: ${ID} の�
 
 class Scene {
   readonly f: Factory;
-  /** 書かれたチェックの答え */
+  /** 書かれた承認のチェックの答え */
   readonly runs: { conclusion: string; summary: string }[] = [];
   /** GitHub に届いた要求の、リポジトリの名前 */
   readonly touched = new Set<string>();
@@ -71,17 +72,19 @@ class Scene {
   }
 
   private async record(request: Request): Promise<Response> {
-    const { conclusion, output } = await request.json<{
+    const { name, conclusion, output } = await request.json<{
+      name: string;
       conclusion: string;
       output: { summary: string };
     }>();
-    this.runs.push({ conclusion, summary: output.summary });
+    // 毎時の突き合わせは、checks-passed も書く（checks-passed.test.ts）
+    if (name === APPROVAL_CHECK_NAME) this.runs.push({ conclusion, summary: output.summary });
     return Response.json({}, { status: 201 });
   }
 
   private last(): object[] {
     return this.runs.slice(-1).map(({ conclusion, summary }) => ({
-      name: "merge-approval",
+      name: APPROVAL_CHECK_NAME,
       head_sha: HEAD,
       conclusion,
       output: { summary },
@@ -133,8 +136,8 @@ class Scene {
   }
 
   revoke = () => this.save(POLICIES, "DELETE", { id: ID });
-  target = (target: string, shown: string) =>
-    this.save(MERGE, "PUT", { repository: REPOSITORY, target, shown, limits_checked: true });
+  retarget = (change: { target: string; shown: string }) =>
+    this.save(MERGE, "PUT", { repository: REPOSITORY, ...change, limits_checked: true });
 
   /** 積まれた依頼を、本物の受け手に、箱が空になるまで渡す */
   async drain(): Promise<string[]> {
@@ -236,10 +239,10 @@ describe("管理画面の変更の後の判定し直し", () => {
 
   it("「レビューする対象」を替えると、毎時を待たずに、今の値の答えにする", async () => {
     expect(await scene.hourly()).toEqual(["success"]);
-    await scene.target("behavior", "high-risk");
+    await scene.retarget({ target: "behavior", shown: "high-risk" });
     expect(await scene.drain()).toEqual(["success", "neutral"]);
     vi.setSystemTime(Date.now() + 1);
-    await scene.target("high-risk", "behavior");
+    await scene.retarget({ target: "high-risk", shown: "behavior" });
     expect(await scene.drain()).toEqual(["success", "neutral", "success"]);
   });
 
