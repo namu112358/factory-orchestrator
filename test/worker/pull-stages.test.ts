@@ -123,6 +123,21 @@ const activity = (pr: number, kind: "agent" | "bash", id: string, word: string) 
     received_at: 1,
   });
 
+/** 手元のレビューの記録。at は終わりの何分か */
+const review = (pr: number, name: string, verdict: "stop" | "pass", minute: number) =>
+  insert("local_findings", {
+    repository: REPOSITORY,
+    pr,
+    clone: "clone",
+    kind: "review",
+    name,
+    verdict,
+    head: "abc1234",
+    output: "x",
+    at: at(minute),
+    received_at: 1,
+  });
+
 /** 起動 0 → 実装 1〜11 → サブエージェント 11〜14 → push 15 → CI 15〜20（落ちる）→ 直し 20〜22 → push 22 → CI 22〜26 → 列 27〜31 */
 const autoPull = () => [
   pull(1, "claude/issue-1001", 15, 31),
@@ -205,6 +220,15 @@ describe("queries/pull-stages.sql", () => {
         lost_s: 7 * 60,
       },
     ]);
+  });
+
+  it("自己レビューの突き返しを、local_stops に数えない", async () => {
+    await env.DB.batch([
+      ...autoPull(),
+      review(1, "prereview", "stop", 14),
+      review(1, "self-review", "stop", 12),
+    ]);
+    expect(await run(pullStages)).toMatchObject([{ pr: 1, local_stops: 1 }]);
   });
 
   it("人と進めたセッションの費用を、session_requests と同じ決め方で PR に分ける", async () => {
@@ -320,6 +344,19 @@ describe("queries/pull-timeline.sql", () => {
       { lane: "ci", what: "check", start_s: 1320, end_s: 1560, note: null },
     ]);
     expect(await timelineOf(2)).toEqual([]);
+  });
+
+  it("自己レビューの記録があっても、サブエージェントの行（役と合否）が変わらない", async () => {
+    await env.DB.batch([...autoPull(), review(1, "self-review", "stop", 14)]);
+    const alone = await timelineOf(1);
+    await review(1, "prereview", "stop", 14).run();
+    const rejected = await timelineOf(1);
+    await env.DB.prepare("DELETE FROM local_findings").run();
+    const none = await timelineOf(1);
+    expect(alone).toEqual(none);
+    expect(rejected).not.toEqual(none);
+    await env.DB.batch([review(1, "prereview", "stop", 14), review(1, "self-review", "pass", 14)]);
+    expect(await timelineOf(1)).toEqual(rejected);
   });
 
   /** autoPull に、ID の付いたコマンド 2 つとサブエージェント 2 体を足す */

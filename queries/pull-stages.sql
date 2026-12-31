@@ -15,7 +15,7 @@
 --   ai_s         上のうち、AI が答えを作っていた秒
 --   *_usd        段階ごとの費用（米ドル。Claude Code の見積もり）。verify_usd はサブエージェントの全部
 --   ci_stops・pullfrog_stops・sonar_stops
---                突き返された commit の数。local_stops: push の前に手元で止まった回数
+--                突き返された commit の数。local_stops: push の前に手元で止まった回数（自己レビューは除く）
 --   lost_s       突き返された push から、次の push までの秒の合計
 --   after_merge  マージの後に、戻された・直しの原因と指された数
 --
@@ -230,7 +230,7 @@ r AS (
     s.a AS started_at, p.end_at, (s.z - s.a) / 1000 AS total_s, t.*, c.*,
     (SELECT COUNT(*) FROM push WHERE push.repo = p.repo AND push.pr = p.pr) AS pushes,
     COALESCE(x.ci_stops, 0) AS ci_stops, COALESCE(x.pullfrog_stops, 0) AS pullfrog_stops, COALESCE(x.sonar_stops, 0) AS sonar_stops,
-    (SELECT COUNT(*) FROM local_findings AS f WHERE f.repository = p.repo AND f.pr = p.pr AND f.verdict = 'stop') AS local_stops,
+    (SELECT COUNT(*) FROM local_findings AS f WHERE f.repository = p.repo AND f.pr = p.pr AND f.verdict = 'stop' AND f.name <> 'self-review') AS local_stops,
     lost.lost_s,
     (SELECT COUNT(*) FROM pull_outcomes AS o WHERE o.repository = p.repo AND o.pr = p.pr) AS after_merge
   FROM p JOIN span AS s ON s.repo = p.repo AND s.pr = p.pr

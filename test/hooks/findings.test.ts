@@ -166,6 +166,15 @@ describe("レビュー役の返事の記録（prereview-record）", () => {
     assert.equal(findings(dir, "work").length, 1);
   });
 
+  it("同じ commit・同じ文でも、名前の違うレビューは別の記録にする", () => {
+    const { dir, head } = fakeRepo();
+    const review = { kind: "review", verdict: "pass", head, output: "合格" };
+    for (const name of ["prereview", "self-review", "self-review"])
+      record(dir, "work", { ...review, name });
+    const names = findings(dir, "work").map((f: { name: string }) => f.name);
+    assert.deepEqual(names, ["prereview", "self-review"]);
+  });
+
   it("ほかの役の返事・決まった行の無い返事・知らない commit は残さない", () => {
     const { dir, head } = fakeRepo();
     for (const agent_type of ["claude", "prereview"]) {
@@ -480,6 +489,12 @@ describe("PR のコメント（push-report）", () => {
     assert.ok(body.startsWith(markerOf("c")));
     assert.match(body, /\| 検査（lint） \| 1 \|/u);
     assert.match(body, /\| レビュー（prereview） \| 2 \|/u);
+  });
+
+  it("自己レビューの突き返しは、レビュー役の回数に足さず、別の行に出す", () => {
+    const review = { ...check("x"), kind: "review", name: "prereview", at: "t" };
+    const body = commentBody([review, { ...review, name: "self-review" }], markerOf("c"));
+    assert.match(body, /\| レビュー（prereview） \| 1 \|\n\| レビュー（self-review） \| 1 \|/u);
   });
 
   it("時間は回数に数えず、中身が上限まであっても GitHub の上限に収まるだけ載せる", () => {
