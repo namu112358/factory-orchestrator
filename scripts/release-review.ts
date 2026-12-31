@@ -38,23 +38,43 @@ export const pullNumbers = (messages: readonly string[]): number[] => [
 
 const ROOT = resolve(import.meta.dirname, "..");
 
+type Ran = { status: number | null; out: string };
+
+const gitIn =
+  (cwd: string) =>
+  (...args: string[]): Ran => {
+    const ran = spawnSync("/usr/bin/git", args, {
+      cwd,
+      stdio: ["ignore", "pipe", "ignore"],
+      encoding: "utf8",
+      timeout: 10_000,
+    });
+    // 起動できなかったときは、stdout が null になる
+    return { status: ran.status, out: (ran.stdout ?? "").trim() };
+  };
+
+/** 1 本だけ取り消してみた結果。終わりの番号が 0 と 1 のほかは、試せていない */
+const attempt = (git: ReturnType<typeof gitIn>, sha: string, head: string): Undo["result"] => {
+  const merged = git("merge-tree", "--write-tree", `--merge-base=${sha}`, head, `${sha}^`);
+  if (merged.status === 1) return "衝突する";
+  if (merged.status !== 0) return "不明";
+  // もう取り消してある PR などは、衝突しなくても、取り消しで戻るものが無い
+  return git("diff", "--quiet", head, merged.out).status === 1 ? "戻せる" : "不明";
+};
+
 /** その commit だけを head から取り消したときに衝突するかを、作業の木を変えずに試す */
 export const undoOf = (sha: string, head: string, cwd = ROOT): Undo => {
-  const git = (...args: string[]): number | null =>
-    spawnSync("/usr/bin/git", args, { cwd, stdio: "ignore", timeout: 10_000 }).status;
+  const git = gitIn(cwd);
   const parent = `${sha}^`;
   const known =
     [sha, head].every((s) => /^[0-9a-f]{40}$/u.test(s)) &&
     // 浅い clone で親が無いときも、merge-tree は衝突と同じ 1 で終わるので、先に確かめる
-    [sha, parent, head].every((rev) => git("cat-file", "-e", `${rev}^{commit}`) === 0);
+    [sha, parent, head].every((rev) => git("cat-file", "-e", `${rev}^{commit}`).status === 0);
   if (!known) return { result: "不明", migration: false };
-  const changed = git("diff", "--quiet", parent, sha, "--", "migrations/*.sql");
-  const merged = git("merge-tree", "--write-tree", `--merge-base=${sha}`, head, parent);
+  const changed = git("diff", "--quiet", parent, sha, "--", "migrations/*.sql").status;
+  if (changed === 1) return { result: attempt(git, sha, head), migration: true };
   // マイグレーションを確かめられないまま「戻せる」と出すと、D1 も戻るように読める
-  if ((changed !== 0 && changed !== 1) || (merged !== 0 && merged !== 1)) {
-    return { result: "不明", migration: changed === 1 };
-  }
-  return { result: merged === 0 ? "戻せる" : "衝突する", migration: changed === 1 };
+  return { result: changed === 0 ? attempt(git, sha, head) : "不明", migration: false };
 };
 
 const mark = ({ result, migration }: Undo): string =>
@@ -131,7 +151,7 @@ export const reviewComment = (pulls: readonly Merged[], repository: string, dire
   const head = [
     `${MARKER}\n## 配る前に見る変更`,
     "マージの前に聞いてほしかったものがあれば、右の「止めるべきだった」を押してください（Issue の下書きが開きます）。無ければ、何もしなくて配れます。",
-    "「取り消し」は、その PR を 1 本だけ、この一覧の末尾の main から取り消してみた結果です。「戻せる」は衝突しないという意味だけで、取り消した後に検査が通ることも、ほかの PR と続けて取り消せることも示しません。「D1 は戻らない」は、マイグレーションを含むので、取り消してもデータベースは元に戻らないという意味です。「不明」は試せなかったもので、「D1 は戻らない」が無くても、マイグレーションを含むことがあります。",
+    "「取り消し」は、その PR を 1 本だけ、この一覧の末尾の main から取り消してみた結果です。「戻せる」は衝突しないという意味だけで、取り消した後に検査が通ることも、ほかの PR と続けて取り消せることも示しません。「D1 は戻らない」は、マイグレーションを含むので、取り消してもデータベースは元に戻らないという意味です。「不明」は、試せなかったものか、取り消しても main が変わらないもの（もう取り消してある PR など）で、「D1 は戻らない」が無くても、マイグレーションを含むことがあります。",
     ...(direct === 0
       ? []
       : [`PR の番号が無い commit が ${direct} 件あり、この一覧には入っていません。`]),

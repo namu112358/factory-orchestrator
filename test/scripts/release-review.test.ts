@@ -201,10 +201,17 @@ describe("取り消せるかを試す", () => {
   const repo = join(dir, "repo");
   const git = (...args: string[]) =>
     execFileSync("/usr/bin/git", args, { cwd: repo, encoding: "utf8" }).trim();
+  // 手元の署名とフックの設定に左右させない
+  const author = [
+    "user.name=t",
+    "user.email=t@example.com",
+    "commit.gpgsign=false",
+    "core.hooksPath=/dev/null",
+  ].flatMap((value) => ["-c", value]);
   const commit = (path: string, content: string, message: string): string => {
     writeFileSync(join(repo, path), content);
     git("add", "-A");
-    git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", message);
+    git(...author, "commit", "-qm", message);
     return git("rev-parse", "HEAD");
   };
   mkdirSync(join(repo, "migrations"), { recursive: true });
@@ -221,6 +228,17 @@ describe("取り消せるかを試す", () => {
     assert.deepEqual(undoOf(migration, head, repo), { result: "戻せる", migration: true });
     assert.equal(git("status", "--porcelain"), "");
     assert.equal(git("rev-parse", "HEAD"), head);
+  });
+
+  it("もう取り消してある PR は、衝突しなくても「戻せる」にせず「不明」にする", () => {
+    git("checkout", "-q", "--detach");
+    git("rm", "-q", "b.txt", "migrations/0001_x.sql");
+    git(...author, "commit", "-qm", "revert: b と c を戻す (#7)");
+    const reverted = git("rev-parse", "HEAD");
+    git("checkout", "-q", "main");
+    assert.deepEqual(undoOf(clean, reverted, repo), { result: "不明", migration: false });
+    assert.deepEqual(undoOf(migration, reverted, repo), { result: "不明", migration: true });
+    assert.deepEqual(undoOf(clean, head, repo), OK);
   });
 
   it("commit か、その親か、比べる先が手元に無いときと、SHA の形でないときは「不明」にする", () => {
