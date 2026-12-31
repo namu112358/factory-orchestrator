@@ -86,7 +86,7 @@ function shownOf(one: ConclusionText, index: number) {
 }
 
 export const conclusionMaterial = (shown: readonly ConclusionText[]) => ({
-  threads: shown.map(shownOf),
+  threads: shown.map((one, index) => shownOf(one, index)),
 });
 
 const PATCH_PATH = "`<スレッドの番号>@<後の変更の番号>/<パス>`（例: `1@2/src/a.ts`）";
