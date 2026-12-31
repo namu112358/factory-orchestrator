@@ -105,17 +105,19 @@ export const byRoutine = (pull: ApprovalPull, naming: Naming): boolean =>
 
 type Rule = { mode: ApprovalMode; base: string };
 
+/** 本文の前の版（読めなかった版は null）。全部を取れていなければ undefined */
+const historyOf = ({ userContentEdits: edits }: Pull): (string | null)[] | undefined =>
+  // 1 度も書き換えていなければ、nodes は空で totalCount は 0
+  edits === null || edits.totalCount !== edits.nodes.length
+    ? undefined
+    : edits.nodes.map((edit) => edit?.diff ?? null);
+
 const reasonOfOne = (pull: Pull, { mode, base }: Rule): string | undefined => {
   if (pull.baseRefName !== base) return `向き先が ${base} でない`;
-  const edits = pull.userContentEdits;
-  // 1 度も書き換えていなければ、nodes は空で totalCount は 0
-  return edits === null || edits.totalCount !== edits.nodes.length
+  const history = historyOf(pull);
+  return history === undefined
     ? "本文の前の版を、全部は読めない"
-    : approvalReason(
-        pull.body,
-        edits.nodes.map((edit) => edit?.diff ?? null),
-        mode,
-      );
+    : approvalReason(pull.body, history, mode);
 };
 
 const LINK_WORD = "(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?|refs?)";
@@ -142,11 +144,9 @@ const linkedAnyhow = (body: string, repository: string): number[] => {
 
 /** 有効なら待たせなくてよい方針（ID は本文が指すもの）と、PR が結ぶ Issue。方針では外せない理由があれば undefined */
 export const claimedPolicy = (pull: ApprovalPull, { mode, base }: Rule, repository: string) => {
-  const edits = pull.userContentEdits;
-  if (pull.baseRefName !== base || edits === null || edits.totalCount !== edits.nodes.length)
-    return undefined;
-  const past = edits.nodes.map((edit) => edit?.diff ?? null);
-  const id = policyOf(pull.body, past, mode);
+  const history = historyOf(pull);
+  if (pull.baseRefName !== base || history === undefined) return undefined;
+  const id = policyOf(pull.body, history, mode);
   const issues = linkedAnyhow(pull.body, repository);
   return id === undefined || issues.length === 0 ? undefined : { id, issues };
 };
