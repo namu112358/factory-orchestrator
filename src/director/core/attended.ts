@@ -1,10 +1,11 @@
 /**
  * 会話で進めた PR（github/core/attended.ts）の決め方。plan.ts が、AI が作った PR と同じに導いたものを、土台との衝突を解く直しだけに
  * 絞る（列への戻し・レビューの起こし直しはしない。中身は会話が進めている）。検査とレビューが通った draft は Ready にする。
- * 門のチェックが欠けていれば Ready にせず、頭も替えず（会話の次の push が断られる）、長く付かなければ人に知らせる
+ * チェックが付かない・終わらない間は Ready にせず、頭も替えず（会話の次の push が断られる）、長く続けば人に知らせる
  */
 import { WAIT_DEF } from "../../flow/core/flow.ts";
 import { LABELS, type LabelFlags } from "../../flow/core/labels.ts";
+import { OUTSIDE_DEADLINE_MS } from "../../flow/core/rules.ts";
 import type { Job, Phase, WaitReason } from "../../flow/core/types.ts";
 import { gatesMissing, type ObservedPull } from "../../github/core/observe.ts";
 import type { Stake } from "./label-of.ts";
@@ -38,10 +39,12 @@ export const readies = (phase: Phase, f: LabelFlags, pull: ObservedPull): boolea
 
 type Unwait = { type: "unwait"; issue: number; labelCleared: boolean };
 
-type GateWait = {
+/** Ready にできないまま長く続いた理由。unfinished: 検査かレビューが付かない・終わらない */
+type StuckReason = { reason: "gate-missing" } | { reason: "expired"; unfinished: true };
+
+type StuckWait = StuckReason & {
   type: "wait";
   issue: number;
-  reason: "gate-missing";
   labelWritten: false;
   run: null;
   sha: string;
@@ -67,6 +70,7 @@ type Waits = readonly {
   since: number;
   releasedAt: number | null;
   labelClearedAt: number | null;
+  unfinished?: boolean;
 }[];
 
 /** 台帳のうち、決めるのに使うもの（plan.ts の Ledger） */
@@ -89,14 +93,17 @@ const labelGone = (reason: WaitReason, labels: readonly string[]): boolean => {
  * 衝突が消えたので解く人待ちの理由（この見直しで入ったものは、書き終えてから解く。人が付けた札は、人が外す）。
  * Ready にできない人待ちは衝突と関わらないので、plan.ts の UNLOCKS に任せる
  */
-const settledWait = (d: Step): WaitReason | null =>
-  (d.wait !== null && KEPT.has(d.wait)) || d.ledger.some((a) => a.type === "wait") ? null : d.wait;
+function settledWait(d: Step, waits: Waits): WaitReason | null {
+  const unfinished = waits.findLast((w) => w.releasedAt === null)?.unfinished === true;
+  const kept = unfinished || (d.wait !== null && KEPT.has(d.wait));
+  return kept || d.ledger.some((a) => a.type === "wait") ? null : d.wait;
+}
 
 const KEPT: ReadonlySet<WaitReason> = new Set(["human", "ready-failed", "gate-missing"]);
 
 type Unwaited<D extends Step> =
   | D
-  | (Omit<D, "ledger"> & { ledger: (D["ledger"][number] | Unwait | GateWait)[] });
+  | (Omit<D, "ledger"> & { ledger: (D["ledger"][number] | Unwait | StuckWait)[] });
 
 /** 前の衝突の直しから間を空けている（reassess.ts の fixWait）なら、その終わる時刻 */
 const restUntil = (d: Step): number | null =>
@@ -112,7 +119,7 @@ const askedStep = <D extends Step>(d: D, idle: D, pull: Attended, now: number): 
 };
 
 function waitedStep<D extends Step>(d: D, pull: Attended, seen: Seen, waits: Waits): Unwaited<D> {
-  const solved = pull.conflict || pull.conflictPending ? null : settledWait(d);
+  const solved = pull.conflict || pull.conflictPending ? null : settledWait(d, waits);
   if (solved === null) return d;
   const labelCleared = labelGone(solved, seen.labels);
   const unwait: Unwait = { type: "unwait", issue: seen.issue, labelCleared };
@@ -159,36 +166,59 @@ const LEFT: ReadonlySet<Phase> = new Set(["human-driven", "approve-wait"]);
 
 const isAttended = (pull: ObservedPull | null): pull is Attended => pull?.attended !== undefined;
 
+/** 同じ理由で知らせた人待ちか（回の期限切れや衝突から来た expired は、チェックを待つ知らせに数えない） */
+const sameTell = (w: Waits[number], stuck: StuckReason): boolean =>
+  w.reason === stuck.reason && (stuck.reason !== "expired" || w.unfinished === true);
+
 /**
  * 今の頭について、もう知らせたか。人待ちの間に替わった頭も、知らせたものとする（push のたびに知らせ直さない）。解いた後に
  * 見た新しい頭は、また数える（衝突で解いた後も欠けたままのとき、だれにも知らされずに残さない）。
  * 閉じる前の知らせは、開き直したら数えない
  */
-function gateTold(pull: Attended, { waits, heads, closedAt }: Rows): boolean {
-  const head = heads.find((h) => h.pr === pull.number && h.sha === pull.headSha);
-  const seenAt = head?.firstSeenAt ?? Infinity;
+function told(stuck: StuckReason, seenAt: number, { waits, closedAt }: Rows): boolean {
   return waits
-    .filter((w) => w.reason === "gate-missing" && w.since > (closedAt ?? -Infinity))
+    .filter((w) => sameTell(w, stuck) && w.since > (closedAt ?? -Infinity))
     .some((w) => w.releasedAt === null || w.releasedAt >= seenAt);
 }
 
-/** 門のチェックが欠けて Ready にできない PR は、知らせる時刻に見直し、過ぎていれば人待ちにする（next:human では触らない） */
-function gateStep<D extends Step>(d: Unwaited<D>, { pull, seen, rows, now }: Context): Unwaited<D> {
+/** 今の頭を最初に見た時刻（最後に閉じた後だけ。まだ見ていなければ null） */
+const headSeenAt = (pull: Attended, { heads, closedAt }: Rows): number | null =>
+  heads.find(
+    (h) =>
+      h.pr === pull.number && h.sha === pull.headSha && h.firstSeenAt > (closedAt ?? -Infinity),
+  )?.firstSeenAt ?? null;
+
+/** Ready にできない理由と、人に知らせる時刻。待つものが無ければ null */
+function stuckOn(pull: Attended, seenAt: number): { stuck: StuckReason; due: number } | null {
+  if (pull.attended.unfinished === true) {
+    return { stuck: { reason: "expired", unfinished: true }, due: seenAt + OUTSIDE_DEADLINE_MS };
+  }
+  const due = gateTellDue(pull);
+  return due === null ? null : { stuck: { reason: "gate-missing" }, due };
+}
+
+/** チェックを待って Ready にできない PR は、知らせる時刻に見直し、過ぎていれば人待ちにする（next:human では触らない） */
+function stuckStep<D extends Step>(
+  d: Unwaited<D>,
+  { pull, seen, rows, now }: Context,
+): Unwaited<D> {
   const mine = d.phase === "human-driven" && !seen.labels.includes(LABELS.human);
-  const due = mine ? gateTellDue(pull) : null;
-  if (due === null || gateTold(pull, rows)) return d;
+  const seenAt = headSeenAt(pull, rows);
+  const waiting = mine ? stuckOn(pull, seenAt ?? now) : null;
+  if (waiting === null || told(waiting.stuck, seenAt ?? Infinity, rows)) return d;
+  const { stuck, due } = waiting;
   const releasing = d.ledger.some((a) => a.type === "unwait");
   const at = releasing ? Math.max(due, now + UNWAIT_GAP_MS) : due;
   if (now < at) return { ...d, nextAt: at };
-  const wait: GateWait = {
+  const wait: StuckWait = {
     type: "wait",
     issue: seen.issue,
-    reason: "gate-missing",
+    ...stuck,
     labelWritten: false,
     run: null,
     sha: pull.headSha,
   };
-  return { ...d, phase: "human-wait", wait: "gate-missing", ledger: [...d.ledger, wait] };
+  return { ...d, phase: "human-wait", wait: stuck.reason, ledger: [...d.ledger, wait] };
 }
 
 export function attendedStep<D extends Step>(
@@ -201,7 +231,7 @@ export function attendedStep<D extends Step>(
   if (!isAttended(pull) || d.phase === "done") return d;
   if (pull.attended.outside === true) return leftStep(d, seen, rows.waits);
   const context: Context = { pull, seen, rows, now };
-  return gateStep(conflictStep(d, context), context);
+  return stuckStep(conflictStep(d, context), context);
 }
 
 /** 土台との衝突だけを直し、ほかは会話に任せる */

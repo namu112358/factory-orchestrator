@@ -63,7 +63,7 @@ type FieldValues = Readonly<Record<string, string | number | null>>;
  * attended: 会話で進めた PR（attended.ts）。土台との衝突だけを直す。quietAt は会話が手を離したと見る時刻（衝突しているときだけ、
  * オーケストレーターが入れる）。outside: 直しを受け持てない PR（向き先が土台でないなど。直しの途中で積み直されることもある）。
  * ready: Ready にしてよい draft（検査とレビューが通り、門のチェックが欠けていない。読まなければ無い）。会話で進めた PR の
- * gateMissing は、検査とレビューが通ったときだけ入れる
+ * gateMissing は、検査とレビューが通ったときだけ入れる。unfinished: 検査かレビューが付かない・終わらないので Ready にできない
  */
 export type ObservedPull = {
   number: number;
@@ -83,7 +83,7 @@ export type ObservedPull = {
   gateSeen?: readonly string[];
   gateMissing?: readonly string[];
   bodyOnly?: boolean;
-  attended?: { quietAt: number | null; outside?: boolean; ready?: boolean };
+  attended?: { quietAt: number | null; outside?: boolean; ready?: boolean; unfinished?: boolean };
 };
 
 /**
@@ -312,6 +312,9 @@ const ciRunsOf = (runs: CheckRun[], naming: Naming): CheckRun[] =>
 const othersHold = (runs: CheckRun[], naming: Naming): boolean =>
   ciRunsOf(runs, naming).every((r) => stateOf(r) !== "failure" || isBodyCheck(r.name));
 
+const namesWhole = (runs: CheckRun[], naming: Naming): boolean =>
+  naming.ciChecks.every((name) => runs.some((r) => r.name === name));
+
 /**
  * 後から付くチェック（`needs` のあるジョブなど）を待たずに Ready にしないよう、設定の名前がそろうまでは、付いたものがすべて
  * 通っていても none と読む。pending にすると、CI が起動しない衝突した PR を needsConflictRead が見つけられない
@@ -322,8 +325,7 @@ function ciOf(runs: CheckRun[], naming: Naming): Check {
   }
   const ci = combine(ciRunsOf(runs, naming));
   if (ci.state !== "success") return ci;
-  const whole = naming.ciChecks.every((name) => runs.some((r) => r.name === name));
-  return whole ? ci : { state: "none", completedAt: null };
+  return namesWhole(runs, naming) ? ci : { state: "none", completedAt: null };
 }
 
 /**
@@ -348,7 +350,8 @@ export function readsCheck(
 
 /**
  * `GET /repos/{owner}/{repo}/commits/{sha}/check-runs` の答えから読む。同じ名前のチェックが何度も流れたら、いちばん新しく
- * 始まったものだけを読む（流し直しで前の結果を上書きする）。マージの列のチェックの題も同じ答えから読む（読む回数は増やさない）
+ * 始まったものだけを読む（流し直しで前の結果を上書きする）。マージの列のチェックの題も同じ答えから読む（読む回数は増やさない）。
+ * unfinished: 数えるチェックのどれかが、付いていないか終わっていない（ほかが落ちていても見る）
  */
 export function readChecks(
   json: unknown,
@@ -357,6 +360,7 @@ export function readChecks(
 ): {
   ci: Check;
   review: Check;
+  unfinished: boolean;
   queueFailed: boolean;
   queueLeft: boolean;
   gateSeen: string[];
@@ -373,9 +377,12 @@ export function readChecks(
   const queue = latest(runs.filter((r) => isQueueCheck(r.name, naming.mergeQueue)))[0];
   const exit = queueExit(queue?.output.title, naming.mergeQueue);
   const ci = ciOf(runs, naming);
+  const review = reviewOf(runs, naming);
+  const states = [ci.state, review.state, ...ciRunsOf(runs, naming).map(stateOf)];
   return {
     ci,
-    review: reviewOf(runs, naming),
+    review,
+    unfinished: !namesWhole(runs, naming) || states.some((s) => s === "none" || s === "pending"),
     queueFailed: exit === "failed",
     queueLeft: exit !== null,
     gateSeen,
@@ -605,8 +612,11 @@ function linkedOf(linked: unknown, issue: number): number | null {
   return linked === undefined ? null : pickLinkedPull(linked, issue);
 }
 
-function checksOf(reads: Reads, naming: Naming): ReturnType<typeof readChecks> {
-  if (reads.checks !== undefined) return readChecks(reads.checks, naming, reads.knownGates);
+function checksOf(reads: Reads, naming: Naming): Omit<ReturnType<typeof readChecks>, "unfinished"> {
+  if (reads.checks !== undefined) {
+    const { unfinished: _, ...checks } = readChecks(reads.checks, naming, reads.knownGates);
+    return checks;
+  }
   const none: Check = { state: "none", completedAt: null };
   return {
     ci: none,
