@@ -19,12 +19,10 @@ import {
 
 type Entry = { scope: string | undefined; text: string; links: string; issues: string };
 
-const ENTRY_HEAD = /^\* (?:\*\*([^*]+?):\*\* )?/u;
-const ENTRY_TEXT = /(.+?)((?: \(\[[^\]]+\]\([^)\s]+\)\))*)/u;
+const ENTRY = /^\* (?:\*\*([^*]+?):\*\* )?(.+?)((?: \(\[[^\]]+\]\([^)\s]+\)\))*)$/u;
 // release-please は、commit の本文の終わりの `Closes #<番号>` も `Refs #<番号>` も、行の末尾に同じ `, refs [#<番号>](<URL>) …` で足す。
 // `, closes` は、Action の v5.0.2 までの形
-const ENTRY_ISSUES = /(?:, (?:refs|closes) ((?:\[[^\]]+\]\([^)\s]+\)[ ,]*)+))?$/u;
-const ENTRY = new RegExp(ENTRY_HEAD.source + ENTRY_TEXT.source + ENTRY_ISSUES.source, "u");
+const ENTRY_ISSUES = /, (?:refs|closes) ((?:\[[^\]]+\]\([^)\s]+\)[ ,]*)+)$/u;
 const LINK = /\(\[([^\]]+)\]\(([^)\s]+)\)\)/gu;
 const REF = /\[([^[\]]+)\]\(([^)\s]+)\)/gu;
 
@@ -55,9 +53,10 @@ const trimBlank = (lines: string[]): string[] => {
 };
 
 const parseEntry = (line: string): Entry | undefined => {
-  const m = ENTRY.exec(line);
+  const issues = ENTRY_ISSUES.exec(line);
+  const m = ENTRY.exec(line.slice(0, issues?.index));
   if (m === null) return undefined;
-  return { scope: m[1], text: m[2]!, links: m[3] ?? "", issues: m[4] ?? "" };
+  return { scope: m[1], text: m[2]!, links: m[3] ?? "", issues: issues?.[1] ?? "" };
 };
 
 type Notes = {
