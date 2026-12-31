@@ -3,7 +3,7 @@
 
 -- 理由の文を残すので、控えと同じく 90 日で消す（src/reconcile/judgments.ts）
 CREATE TABLE IF NOT EXISTS review_thread_reviews (
-  id INTEGER PRIMARY KEY,
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
   repository TEXT NOT NULL,           -- judged_at までの 5 つで、見直す控え（review_thread_judgments の行）を指す
   thread TEXT NOT NULL,
   sha TEXT NOT NULL,

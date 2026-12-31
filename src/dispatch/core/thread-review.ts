@@ -42,7 +42,7 @@ export type Shown = { id: number; sha: string; text: ReviewText };
 
 const seenShape = record({ id: positiveInt, sha: v.string() });
 export const seenReviews = v.array(seenShape);
-export type SeenReview = v.InferOutput<typeof seenShape>;
+type SeenReview = v.InferOutput<typeof seenShape>;
 
 const numberOf = (index: number): string => String(index + 1);
 
