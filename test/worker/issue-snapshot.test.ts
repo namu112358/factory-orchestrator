@@ -19,7 +19,8 @@ import {
   seed,
   signIn,
 } from "./support/console.ts";
-import { Factory, HOUR, issueLabel } from "./support/factory.ts";
+import { Factory } from "./support/factory.ts";
+import { HOUR, issueLabel } from "./support/inputs.ts";
 import { GO, label, poke } from "./support/plan-flow.ts";
 import { clearRecords } from "./support/records.ts";
 

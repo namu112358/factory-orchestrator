@@ -4,8 +4,9 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { Factory, issueLabel, MIN } from "./support/factory.ts";
+import { Factory } from "./support/factory.ts";
 import type { FakeLabelChange } from "./support/fake-github.ts";
+import { issueLabel, MIN } from "./support/inputs.ts";
 import { clearRecords, count } from "./support/records.ts";
 
 beforeEach(async () => {
@@ -30,7 +31,7 @@ async function human(
   if (action === "labeled") f.github.addLabel(issue, label);
   else f.github.removeLabel(issue, label);
   const others = f.github.labelsOf(issue).filter((l) => l !== label);
-  const sent = await f.webhook(issueLabel(issue, label, f.now, action, others));
+  const sent = await f.webhook(issueLabel(issue, label, f.now, { action, others }));
   expect(sent.status).toBe(200);
 }
 
@@ -45,7 +46,7 @@ function takeEchoes(f: Factory, issue: number): FakeLabelChange[] {
 async function deliver(f: Factory, echoes: FakeLabelChange[]): Promise<void> {
   for (const e of echoes) {
     const others = e.labels.filter((l) => l !== e.label);
-    const sent = await f.webhook(issueLabel(e.issue, e.label, e.at, e.action, others));
+    const sent = await f.webhook(issueLabel(e.issue, e.label, e.at, { action: e.action, others }));
     expect(sent.status).toBe(200);
   }
 }

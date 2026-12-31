@@ -8,7 +8,8 @@ import type { Director } from "../../src/director/director.ts";
 import { initPlanTables, loadLedger, saveLedger } from "../../src/director/plan-store.ts";
 import { promiseOf } from "../../src/flow/core/promise.ts";
 import type { DmNotice } from "../../src/slack/core/slack.ts";
-import { Factory, HOUR, MIN, T0 } from "./support/factory.ts";
+import { Factory } from "./support/factory.ts";
+import { HOUR, MIN, T0 } from "./support/inputs.ts";
 import {
   approvable,
   checks,

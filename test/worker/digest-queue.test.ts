@@ -6,7 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { DigestNotice } from "../../src/slack/core/slack.ts";
 import { runDigest } from "../../src/slack/slack.ts";
-import { Factory, issueLabel } from "./support/factory.ts";
+import { Factory } from "./support/factory.ts";
+import { issueLabel } from "./support/inputs.ts";
 import { clearRecords } from "./support/records.ts";
 
 beforeEach(async () => {
@@ -34,7 +35,7 @@ function capture(f: Factory) {
 /** 枠が空いていれば関門が AI の番にする */
 async function planReady(f: Factory, issue: number): Promise<void> {
   f.github.labels.set(issue, new Set(GO));
-  await f.webhook(issueLabel(issue, "next:implement", f.now, "labeled", f.github.labelsOf(issue)));
+  await f.webhook(issueLabel(issue, "next:implement", f.now, { others: f.github.labelsOf(issue) }));
   await f.settle();
 }
 

@@ -16,11 +16,10 @@ import { handleOtlpLogs, type OtlpEnv } from "../../src/telemetry/otlp.ts";
 import {
   D1_WRITE_LIMIT_ERROR,
   Factory,
-  issueLabel,
-  MIN,
   PLAN_COALESCE_MS,
   writeFailingD1,
 } from "./support/factory.ts";
+import { issueLabel, MIN } from "./support/inputs.ts";
 import { GO } from "./support/plan-flow.ts";
 import { clearRecords, count } from "./support/records.ts";
 

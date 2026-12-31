@@ -15,7 +15,8 @@ import { sha256 } from "../../src/dispatch/claim-store.ts";
 import { START_DEADLINE_MS } from "../../src/flow/core/rules.ts";
 import worker from "../../src/index.ts";
 import { OWN_DIRECTOR } from "../../src/repository/core/registry.ts";
-import { Factory, MIN } from "./support/factory.ts";
+import { Factory } from "./support/factory.ts";
+import { MIN } from "./support/inputs.ts";
 import { fires, GO, label } from "./support/plan-flow.ts";
 import { clearRecords, rows } from "./support/records.ts";
 
