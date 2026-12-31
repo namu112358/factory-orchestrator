@@ -25,7 +25,7 @@ function subagentsOf(spans: readonly Span[]): number | null {
 const ESTIMATED: ReadonlySet<string> = new Set(["later-work", "time-only"]);
 
 /** 時刻だけで結んだ費用が、合計に入っているか（docs/design/worker.md の「POST /work」） */
-function isEstimated(span: Span): boolean {
+export function isEstimated(span: Span): boolean {
   if (span.kind === "agent") return span.cost_estimate !== null;
   const costs = span.kind === "run" ? (span.cost_basis ?? []) : [];
   return costs.some(({ basis, cost_usd: cost }) => cost !== null && ESTIMATED.has(basis));
@@ -37,6 +37,10 @@ export const summaryOf = ({ spans }: Trace) => ({
   failed: spans.filter(({ result }) => result === "failure" || result === "rejected").length,
   estimated: spans.some(isEstimated),
 });
+
+/** 0 でない費用を、0 ドルに見せない */
+export const formatUsd = (usd: number): string =>
+  usd > 0 && usd < 0.01 ? "$0.01 未満" : `$${usd.toFixed(2)}`;
 
 export function formatDuration(ms: number): string {
   const seconds = Math.round(ms / 1000);
