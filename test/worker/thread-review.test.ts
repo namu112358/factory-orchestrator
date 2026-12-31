@@ -1,9 +1,11 @@
 /** 第三者役の判定から、別の AI に見直させるものを選ぶ（src/dispatch/thread-review-pick.ts） */
+import { createScheduledController } from "cloudflare:test";
 import { env } from "cloudflare:workers";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { lastWeek } from "../../src/dispatch/core/thread-review.ts";
 import { pickThreadReviews } from "../../src/dispatch/thread-review-pick.ts";
+import worker from "../../src/index.ts";
 import { forgetJudgments } from "../../src/reconcile/judgments.ts";
 import { clearRecords } from "./support/factory.ts";
 import { type Json, NOW, REPO, riskEnv } from "./support/risk-world.ts";
@@ -14,6 +16,7 @@ const { from, until } = lastWeek(NOW);
 
 beforeEach(clearRecords);
 afterEach(async () => {
+  vi.restoreAllMocks();
   await env.DB.exec("DELETE FROM repositories");
 });
 
@@ -117,6 +120,14 @@ describe("見直す判定を選ぶ", () => {
     await pick({ DIRECTOR_MODE: "paused" });
     expect(await rows()).toEqual([]);
     await pick({ DIRECTOR_MODE: "shadow" });
+    expect(await threads()).toEqual(["t1"]);
+  });
+
+  it("毎時の仕事が選ぶ", async () => {
+    vi.spyOn(Date, "now").mockReturnValue(NOW);
+    await env.DB.batch(judged("t1", { repository: env.GITHUB_REPOSITORY }));
+    const controller = createScheduledController({ scheduledTime: new Date(NOW) });
+    await worker.scheduled(controller, { ...env, REVIEW_THREAD_JUDGE: "true" } as unknown as Env);
     expect(await threads()).toEqual(["t1"]);
   });
 });
