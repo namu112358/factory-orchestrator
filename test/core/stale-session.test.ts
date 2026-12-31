@@ -150,6 +150,35 @@ describe("judgeSession: PR", () => {
   });
 });
 
+describe("judgeSession: 知らせの続きと、人の動きの見分け", () => {
+  const moved = { kind: "keep", reason: "moved" };
+  const byOwner = { actor: { login: "dev-a" }, author_association: "OWNER" };
+  const comment = (body: string, created_at: string) => ({
+    event: "commented",
+    created_at,
+    body,
+    ...byOwner,
+  });
+  const note = comment(mergedSessionComment([9]), at(NOW - STALE_SESSION_MS - 2));
+  const human = { label: { name: "next:human" } };
+
+  it("書き込みの権限がある人のコメントでも、印が無ければ人の動きに数える", () => {
+    assert.deepEqual(judge([comment("続けています", at(NOW - 1))]), moved);
+  });
+
+  it("理由のコメントの直後でも、next:human を付けたのでなければ人の動きに数える", () => {
+    assert.deepEqual(judge([note, wrote("dev-a", human)]), { kind: "release" });
+    assert.deepEqual(judge([note, wrote("dev-a", { ...human, event: "unlabeled" })]), moved);
+    assert.deepEqual(judge([note, wrote("dev-a", { label: { name: "bug" } })]), moved);
+  });
+
+  it("next:human を付けても、直前が理由のコメントでなければ人の動きに数える", () => {
+    const old = comment("続けています", at(NOW - STALE_SESSION_MS - 2));
+    for (const before of [[], [old], [{ ...note, author_association: "NONE" }]])
+      assert.deepEqual(judge([...before, wrote("dev-a", human)]), moved);
+  });
+});
+
 describe("judgeSession: 印を付けた時刻", () => {
   const mark = (ms: number, name = "state:working") =>
     wrote("factory[bot]", { created_at: at(NOW - ms), label: { name } });
