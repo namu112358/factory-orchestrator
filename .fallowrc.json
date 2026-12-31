@@ -62,5 +62,11 @@
       "ignore": false
     },
     "ignore": ["**/*.test.*"]
+  },
+  // 判定のコードをわざと壊し、テストの見逃しを探す（pnpm run test:mutation）。知らせるだけなので、点の下限（minScore）は置かない
+  "mutation": {
+    // 書かないと Vitest のほうが選ばれ、1 件も調べられない。Worker と画面のテストは、node:test では動かず、数に入らない
+    "runner": "node-test",
+    "include": ["src/*/core/**"]
   }
 }

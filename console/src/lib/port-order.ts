@@ -21,6 +21,14 @@ export const byLogin = (ports: readonly Port[]): { login: string; own: Port[] }[
     own: ports.filter((port) => port.login === login),
   }));
 
+/**
+ * 1 人の、同じ仕事のものを、交互に使う単位（Claude のアカウント）ごとに分ける。
+ * 本体の Worker の portAccounts と同じ数え方（大文字と小文字は区別せず、名前が無ければ 1 つずつ別。test/core/port-order.test.ts が突き合わせる）
+ */
+export const byAccount = <P extends Pick<Port, "label" | "slot">>(group: readonly P[]): P[][] => [
+  ...Map.groupBy(group, ({ label, slot }) => (label === "" ? slot : label.toLowerCase())).values(),
+];
+
 const sameWork = (a: Port, b: Port): boolean =>
   a.repository === b.repository && a.login === b.login && a.kind === b.kind;
 

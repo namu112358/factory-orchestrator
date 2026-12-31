@@ -3,13 +3,13 @@
  * （費用がかかるので CI には入れず、結果で PR を止めない）。
  *
  *   node --experimental-strip-types --no-warnings scripts/compare-guides.ts --before origin/main --after HEAD \
- *     --model <モデル> [--issue 525 --issue 778] [--times 3] [--jobs 3] [--budget 2] [--go]
+ *     --model <モデル> [--issue 525 --issue 778] [--times 3] [--jobs 3] [--budget 2] [--total <$>] [--go]
  *
  * `--go` が無ければ、流す回数と費用の上限だけを出す。見本は scripts/guide-trial/refine/ にある。
  *
  * GitHub とオーケストレーターには届かない。gh と curl は偽物（scripts/guide-trial/fake-cli.ts）で、書き込みは控えるだけ。シェルは
  * Claude Code のサンドボックスの中で動き、外に出られず、このリポジトリも、ほかの回のフォルダも読めない（見本の答えと、後の履歴を見せない）。
- * サンドボックスを使えない所では流さない（Linux では bubblewrap と socat が要る）。
+ * 流す人の認証の環境変数とファイルも、シェルからは見えない。サンドボックスを使えない所では流さない（Linux では bubblewrap と socat が要る）。
  */
 import { randomUUID } from "node:crypto";
 import {
@@ -24,11 +24,12 @@ import {
 import { join, resolve } from "node:path";
 
 import { positive, readArgs } from "./args.ts";
-import { askClaude, DEFAULT_TIMEOUT_MS } from "./guide-trial/claude.ts";
+import { type Asked, askClaude, DEFAULT_TIMEOUT_MS } from "./guide-trial/claude.ts";
 import { DONE_URL, type State } from "./guide-trial/fake-cli.ts";
 import { type Guides, guidesAt, localized, promptOf } from "./guide-trial/guides.ts";
 import { inParallel, pickSamples } from "./guide-trial/jobs.ts";
 import {
+  type Cut,
   problemsOf,
   redone,
   report,
@@ -37,11 +38,12 @@ import {
   type Version,
 } from "./guide-trial/judge.ts";
 import { changedIn, placeRepository, placeTools } from "./guide-trial/place.ts";
+import { Purse } from "./guide-trial/purse.ts";
 import { repositoryPlaces, settingsOf } from "./guide-trial/sandbox.ts";
 import { tempDir } from "./paths.ts";
 
 const USAGE =
-  "compare-guides.ts --before <commit> --after <commit> --model <モデル> [--issue <番号>] [--times <回>] [--jobs <並べる数>] [--budget <1 回の上限の $>] [--go]";
+  "compare-guides.ts --before <commit> --after <commit> --model <モデル> [--issue <番号>] [--times <回>] [--jobs <並べる数>] [--budget <1 回の上限の $>] [--total <全部の回の上限の $>] [--go]";
 const ROOT = resolve(import.meta.dirname, "..");
 const PARTS = join(import.meta.dirname, "guide-trial");
 const SAMPLES = join(PARTS, "refine");
@@ -55,6 +57,8 @@ export type Options = {
   times: number;
   jobs: number;
   budget: number;
+  /** 全部の回で使う額の上限（$） */
+  total: number;
   go: boolean;
 };
 
@@ -70,6 +74,7 @@ export function parseOptions(args: string[]): Options {
         times: { type: "string", default: "3" },
         jobs: { type: "string", default: "3" },
         budget: { type: "string", default: "2" },
+        total: { type: "string" },
         go: { type: "boolean", default: false },
       },
     },
@@ -84,6 +89,7 @@ export function parseOptions(args: string[]): Options {
     times: positive("times", values.times),
     jobs: positive("jobs", values.jobs),
     budget: positive("budget", values.budget, false),
+    total: values.total === undefined ? Infinity : positive("total", values.total, false),
     go: values.go,
   };
 }
@@ -138,11 +144,16 @@ const folderOf = ({ sample, version, attempt }: Job): string =>
 /** 終わった回の結果を足していく控え */
 const RESULTS = "runs.jsonl";
 
-type Trial = { out: string; closed: string[]; jobs: readonly Job[]; options: Options };
+type Trial = {
+  out: string;
+  closed: string[];
+  jobs: readonly Job[];
+  options: Pick<Options, "model" | "jobs" | "budget">;
+  purse: Purse;
+};
 
-async function runJob(job: Job, guides: Guides, trial: Trial): Promise<Run> {
-  const { sample, version, attempt } = job;
-  const { out, closed, jobs, options } = trial;
+function placeJob(job: Job, guides: Guides, { out, closed, jobs }: Trial): string {
+  const { sample } = job;
   const own = folderOf(job);
   const others = [RESULTS, ...jobs.map(folderOf).filter((name) => name !== own)];
   const dir = join(out, own);
@@ -155,42 +166,70 @@ async function runJob(job: Job, guides: Guides, trial: Trial): Promise<Run> {
   write("tmp/claim.json", claimOf(sample, token, localized(guides, dir)));
   write("state.json", firstState(sample, token));
   write("settings.json", settingsOf({ out, own, others, closed }));
-  const { answer } = await askClaude({
-    dir,
-    prompt: promptOf(dir),
-    model: options.model,
-    budget: options.budget,
-    timeoutMs: DEFAULT_TIMEOUT_MS,
-  });
-  const state = JSON.parse(readFileSync(join(dir, "state.json"), "utf8")) as State;
-  const problems = problemsOf(sample, { ...state, changed: changedIn(join(dir, "repo")) });
-  return { issue: sample.issue, version, attempt, problems, redone: redone(state.done), ...answer };
+  return dir;
 }
 
-/** 1 回の失敗で、残りの回の結果と表を失わない */
-const unrun = ({ sample, version, attempt }: Job, error: string): Run => ({
+const unrun = ({ sample, version, attempt }: Job, cut: Cut, error: string, cost = 0): Run => ({
   issue: sample.issue,
   version,
   attempt,
   problems: [],
   redone: 0,
-  cost: 0,
+  cost,
+  cut,
   error: error.slice(0, 200),
 });
+
+/** lowered: 1 回の上限を、合計の残りに合わせて下げてある（そこで止まったのは、手順書のせいではない） */
+function judged(job: Job, dir: string, { answer, stopped }: Asked, lowered: boolean): Run {
+  const { cost, error } = answer;
+  if (stopped === "budget" && lowered)
+    return unrun(job, "rest", "合計の上限の残りが足りず、途中で止まった", cost);
+  if (error !== undefined)
+    return unrun(job, stopped === "timeout" ? "timeout" : "claude", error, cost);
+  const { sample, version, attempt } = job;
+  const state = JSON.parse(readFileSync(join(dir, "state.json"), "utf8")) as State;
+  const problems = problemsOf(sample, { ...state, changed: changedIn(join(dir, "repo")) });
+  return { issue: sample.issue, version, attempt, problems, redone: redone(state.done), cost };
+}
+
+/** 1 回の失敗で、残りの回の結果と表も、払った額も失わない */
+async function runJob(job: Job, guides: Guides, trial: Trial): Promise<Run> {
+  const { options, purse } = trial;
+  const held = await purse.take(options.budget);
+  if (held === null) return unrun(job, "total", "合計の上限に届いたので始めなかった");
+  let cost: number | null = 0;
+  try {
+    const dir = placeJob(job, guides, trial);
+    cost = null;
+    const asked = await askClaude({
+      dir,
+      prompt: promptOf(dir),
+      model: options.model,
+      budget: held.budget,
+      timeoutMs: DEFAULT_TIMEOUT_MS,
+    });
+    cost = asked.cost;
+    return judged(job, dir, asked, held.budget < options.budget);
+  } catch (error) {
+    return unrun(job, "place", String(error), cost ?? 0);
+  } finally {
+    held.settle(cost);
+  }
+}
 
 export async function runAll(
   jobs: readonly Job[],
   guides: Record<Version, Guides>,
-  options: Options,
+  options: Trial["options"],
+  purse: Purse,
 ): Promise<Run[]> {
   const real = realpathSync(mkdtempSync(join(tempDir(process.env), "compare-guides-")));
   console.error(`控え: ${real}`);
-  const trial = { out: real, closed: repositoryPlaces(ROOT), jobs, options };
+  const trial = { out: real, closed: repositoryPlaces(ROOT), jobs, options, purse };
   const runs: Run[] = [];
   await inParallel(jobs, options.jobs, async (job) => {
-    const run = await runJob(job, guides[job.version], trial).catch((error: unknown) =>
-      unrun(job, String(error)),
-    );
+    const run = await runJob(job, guides[job.version], trial);
     runs.push(run);
     // 途中で止めても、払った分の結果を残す
     appendFileSync(join(real, RESULTS), `${JSON.stringify(run)}\n`);
@@ -207,11 +246,11 @@ async function main(args: string[]): Promise<void> {
   const jobs = jobsOf(pickSamples(readSamples(), options.issues), options.times);
   if (!options.go) {
     console.log(
-      `${jobs.length} 回流します（費用の上限はおよそ $${jobs.length * options.budget}）。流すときは --go を足します。`,
+      `${jobs.length} 回流します（費用の上限はおよそ $${Math.min(jobs.length * options.budget, options.total)}）。流すときは --go を足します。`,
     );
     return;
   }
-  console.log(report(await runAll(jobs, guides, options)));
+  console.log(report(await runAll(jobs, guides, options, new Purse(options.total))));
 }
 
 if (process.argv[1] !== undefined && resolve(process.argv[1]) === import.meta.filename) {
