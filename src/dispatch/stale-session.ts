@@ -2,6 +2,7 @@ import { isShadow } from "../director/contract.ts";
 import { LABELS } from "../flow/core/labels.ts";
 import type { GithubClient } from "../github/client.ts";
 import { pageRows } from "../github/core/schema.ts";
+import { sessionNotice } from "../github/core/session-notice.ts";
 import {
   judgeSession,
   mergedSessionComment,
@@ -152,7 +153,7 @@ async function letGo(call: Call): Promise<Outcome> {
  */
 async function handToHuman(
   call: Call,
-  { pulls, told }: Extract<SessionVerdict, { kind: "ask" }>,
+  { pulls, told, markedAt }: Extract<SessionVerdict, { kind: "ask" }>,
 ): Promise<Outcome> {
   const { client, at, d, attempts } = call;
   if (!told) {
@@ -169,8 +170,21 @@ async function handToHuman(
     attempts,
   );
   if (marked.verdict.kind !== "ok") return { verdict: marked.verdict, reason: "label-failed" };
+  await notify(call, markedAt);
   const removed = await removeLabel(call);
   return { verdict: removed, reason: removed.kind === "ok" ? "asked" : "remove-failed" };
+}
+
+/**
+ * 作業中を外す前に積む（外した後に落ちると、受け直しは印の無い Issue を見て終わり、知らせが出ない）。重なりは受け手が ID で捨てる。
+ * 積めなくても、ラベルの書き込みは続ける
+ */
+async function notify({ env, at }: Call, markedAt: number | null): Promise<void> {
+  try {
+    await env.SLACK_QUEUE.send(sessionNotice(at.issue_number, markedAt));
+  } catch (error) {
+    console.error("人の番にした知らせを Slack のキューに渡せませんでした", at.issue_number, error);
+  }
 }
 
 const comment = ({ client, at, d, attempts }: Call, body: string) =>
