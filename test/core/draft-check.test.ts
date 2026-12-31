@@ -21,7 +21,7 @@ describe("draft の間に数えるチェック", () => {
     assert.equal(counts("Mergify Merge Protections", "github-actions"), true);
   });
 
-  for (const name of ["merge-approval", "Trunk Merge Protection"]) {
+  for (const name of ["merge-approval", "Trunk Merge Protection", "checks-passed"]) {
     it(`${name} は、オーケストレーターの App が付けたものだけを除く`, () => {
       assert.equal(counts(name, "my-factory"), false);
       assert.equal(counts(name, "github-actions"), true);

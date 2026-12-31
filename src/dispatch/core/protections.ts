@@ -1,6 +1,10 @@
 import * as v from "valibot";
 
 import { record } from "../../flow/core/schema.ts";
+import {
+  type ChecksPassedRequest,
+  isChecksPassedRequest,
+} from "../../github/core/checks-passed.ts";
 import { CHECK_NAME, summaryOf, TITLE, type Verdict } from "../../github/core/merge-protections.ts";
 import {
   isProtectionsCheckRequest,
@@ -56,10 +60,10 @@ export const sameRun = (mine: Answer | undefined, now: Run): boolean =>
   mine.output.summary === now.output.summary;
 
 /** GitHub を何度も読む、commit ごとの判定の頼み */
-export type CommitRequest = ProtectionsCheckRequest & { sha: string };
+export type CommitRequest = (ProtectionsCheckRequest | ChecksPassedRequest) & { sha: string };
 
 function commitRequestOf({ body }: { body: unknown }): CommitRequest | null {
-  if (!isProtectionsCheckRequest(body)) return null;
+  if (!isProtectionsCheckRequest(body) && !isChecksPassedRequest(body)) return null;
   const { kind, sha } = body;
   return sha === null ? null : { kind, sha };
 }
