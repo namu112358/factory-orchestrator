@@ -1,9 +1,10 @@
 /**
- * 自己レビューとレビュー役の比べ（queries/self-review-pairs.sql・self-review-judge.sql）
+ * 自己レビューとレビュー役の比べ（queries/self-review-pairs.sql・self-review-judge.sql）と、自己レビューの費用（self-review-costs.sql）
  */
 import { env } from "cloudflare:workers";
 import { afterEach, expect, it } from "vitest";
 
+import costs from "../../queries/self-review-costs.sql?raw";
 import judge from "../../queries/self-review-judge.sql?raw";
 import pairs from "../../queries/self-review-pairs.sql?raw";
 import { MIN, run } from "./support/queries.ts";
@@ -13,7 +14,13 @@ const START = Date.UTC(2027, 0, 1);
 const SIZE = "- a.ts:1 — 400 行を超えるのに、分け方が残っている — 差分は 500 行";
 const BUG = "- b.ts:2 — 壊れる入力がある — 400 行のファイルで落ちる";
 
-afterEach(() => env.DB.prepare("DELETE FROM local_findings").run());
+afterEach(() =>
+  env.DB.batch(
+    ["local_findings", "local_activities", "otel_events"].map((table) =>
+      env.DB.prepare(`DELETE FROM ${table}`),
+    ),
+  ),
+);
 
 type Review = { pr?: number; clone?: string; findings?: string };
 
@@ -29,7 +36,7 @@ const review =
     const output =
       name === "prereview"
         ? `${word}\nprereview: verdict=${verdict} head=${head}`
-        : `self-review: start=${new Date(START).toISOString()}\n${word}`;
+        : `self-review: start=${new Date(START + (minute - 5) * MIN).toISOString()}\n${word}`;
     return env.DB.prepare(
       `INSERT INTO local_findings (repository, pr, clone, kind, name, verdict, head, output, at, received_at)
        VALUES (?, ?, ?, 'review', ?, ?, ?, ?, ?, 0)`,
@@ -158,5 +165,78 @@ it("判定に渡すのは組の番号と止める指摘の行だけで、対応�
   expect(await run(key)).toEqual([
     { pair, side: "first", size_only: 0, reviewer_is: "a" },
     { pair, side: "first", size_only: 1, reviewer_is: "b" },
+  ]);
+});
+
+let id = 0;
+type Event = { tool?: string; cost?: number; agent?: boolean };
+
+const event = (session: string, minute: number, { tool, cost, agent = false }: Event) => {
+  id += 1;
+  const attributes = { ...(tool && { tool_use_id: tool }), ...(agent && { agent_id: "x" }) };
+  return env.DB.prepare(
+    `INSERT INTO otel_events (repository, id, name, at, session_id, cost_usd, attributes, attribute_keys,
+       resource, resource_keys, received_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, '{}', '[]', 0)`,
+  ).bind(
+    REPOSITORY,
+    `e${id}`,
+    tool ? "claude_code.tool_result" : "claude_code.api_request",
+    START + minute * MIN,
+    session,
+    cost ?? null,
+    JSON.stringify(attributes),
+    JSON.stringify(Object.keys(attributes)),
+  );
+};
+const command = (tool: string, clone = "c1") =>
+  env.DB.prepare(
+    `INSERT INTO local_activities (repository, pr, clone, kind, id, word, received_at)
+     VALUES (?, 1, ?, 'bash', ?, 'other', 0)`,
+  ).bind(REPOSITORY, clone, tool);
+
+it("費用は、始まりから結果までの、そのセッションの本体の分だけを足し、その行までの合計も出す", async () => {
+  await env.DB.batch([
+    self("a1", "stop", 10),
+    self("a2", "pass", 30),
+    ...["t1", "t2"].map((tool) => command(tool)),
+    command("other", "c2"),
+    event("s1", 6, { tool: "t1" }),
+    event("s1", 4, { cost: 100 }),
+    event("s1", 7, { cost: 0.25 }),
+    event("s1", 8, { cost: 100, agent: true }),
+    event("s1", 9, { cost: 0.5 }),
+    event("s1", 11, { cost: 100 }),
+    // 同じ時間に別の clone で動いていたセッション
+    event("s2", 6, { tool: "other" }),
+    event("s2", 7, { cost: 100 }),
+    event("s1", 26, { tool: "t2" }),
+    event("s1", 27, { cost: 0.5 }),
+  ]);
+  const [first, second] = await run(costs);
+  expect(first).toMatchObject({
+    n: 1,
+    head: "a1",
+    started_at: START + 5 * MIN,
+    sessions: 1,
+    requests: 2,
+    cost_usd: 0.75,
+    measured: 1,
+    total_usd: 0.75,
+  });
+  expect(second).toMatchObject({ n: 2, head: "a2", cost_usd: 0.5, measured: 2, total_usd: 1.25 });
+});
+
+it.each([
+  ["2 つのセッションが動いていた", 2, ["s1", "s2"]],
+  ["道具の記録が無い", 0, []],
+])("%sときの費用は、0 でなく NULL にする", async (_, sessions, used) => {
+  await env.DB.batch([
+    self("a1", "stop", 10),
+    event("s1", 7, { cost: 1 }),
+    ...used.flatMap((session) => [command(session), event(session, 6, { tool: session })]),
+  ]);
+  expect(await run(costs)).toMatchObject([
+    { sessions, requests: null, cost_usd: null, measured: 0, total_usd: null },
   ]);
 });
