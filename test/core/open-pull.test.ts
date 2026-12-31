@@ -6,9 +6,8 @@ import { describe, it } from "node:test";
 
 import {
   createdPullNumber,
-  evidenceBody,
-  evidenceFits,
-  evidenceWaitMs,
+  artifactBody,
+  artifactWaitMs,
   headFitsIssue,
   openPullBody,
   openPullNumber,
@@ -16,6 +15,7 @@ import {
   prAppKey,
   prCreator,
   refusalText,
+  tooLongArtifact,
 } from "../../src/dispatch/core/open-pull.ts";
 import { DEFAULT_NAMING, parseNaming } from "../../src/repository/core/naming.ts";
 
@@ -148,26 +148,28 @@ describe("refusalText（GitHub が断った答えの文）", () => {
   });
 });
 
-describe("evidenceBody（PR の Artifacts に置く証拠）", () => {
+describe("PR の Artifacts に置く証拠と解説", () => {
   it("HTML として置き、commit に結ばない（次の push の後も既定の一覧に残す）", () => {
-    assert.deepEqual(evidenceBody("<p>前と後</p>"), {
+    assert.deepEqual(artifactBody("<p>前と後</p>"), {
       type: "embedded_html",
       body: "<p>前と後</p>",
     });
   });
 
   it("長さの上限までは受け、超えたら断る。無ければ受ける", () => {
-    assert.equal(evidenceFits("x".repeat(900_000)), true);
-    assert.equal(evidenceFits("x".repeat(900_001)), false);
-    assert.equal(evidenceFits(undefined), true);
+    const [fits, long] = ["x".repeat(900_000), "x".repeat(900_001)];
+    assert.equal(tooLongArtifact({}), null);
+    assert.equal(tooLongArtifact({ evidence: fits, explainer: fits }), null);
+    assert.equal(tooLongArtifact({ evidence: long, explainer: fits }), "evidence");
+    assert.equal(tooLongArtifact({ evidence: fits, explainer: long }), "explainer");
   });
 
   it("一時的な失敗だけ、2 回まで置き直す", () => {
     assert.deepEqual(
-      [0, 1, 2].map((tried) => evidenceWaitMs(500, tried)),
+      [0, 1, 2].map((tried) => artifactWaitMs(500, tried)),
       [1000, 3000, null],
     );
-    assert.equal(evidenceWaitMs(0, 0), 1000);
-    for (const status of [403, 404, 422]) assert.equal(evidenceWaitMs(status, 0), null);
+    assert.equal(artifactWaitMs(0, 0), 1000);
+    for (const status of [403, 404, 422]) assert.equal(artifactWaitMs(status, 0), null);
   });
 });

@@ -1,5 +1,5 @@
 /**
- * PR の Artifacts に置いた証拠が、今の頭の commit でも通用するかの判定と、証拠の先頭に出す印。
+ * PR の Artifacts に置いた証拠と解説が、今の頭の commit でも通用するかの判定と、その先頭に出す印（下で「証拠」と書く所は、解説も同じ）。
  * 証拠は commit に結べない（結ぶと次の push の後に GitHub の既定の一覧から外れる）ので、証拠の文に書かれた SHA から読む
  */
 import * as v from "valibot";
@@ -7,25 +7,27 @@ import * as v from "valibot";
 import { byCodeUnit } from "../../flow/core/order.ts";
 import { positiveInt, record } from "../../flow/core/schema.ts";
 import { nested, present, read, rows, text } from "../../github/core/schema.ts";
-import { EVIDENCE_NAME } from "./open-pull.ts";
+import { ARTIFACT_NAMES } from "./open-pull.ts";
 
 const artifactRows = rows(
   record({
     number: positiveInt,
-    name: v.literal(EVIDENCE_NAME),
+    name: v.picklist([ARTIFACT_NAMES.evidence, ARTIFACT_NAMES.explainer]),
     type: v.literal("embedded_html"),
     body: v.string(),
   }),
 );
 
-export type Evidence = { number: number; body: string };
+type EvidenceName = (typeof ARTIFACT_NAMES)[keyof typeof ARTIFACT_NAMES];
 
-/** `GET /pulls/{n}/artifacts` の答えの証拠。置いた人（App とセッション）が違うと、同じ名前で 2 つありうる */
+export type Evidence = { number: number; name: EvidenceName; body: string };
+
+/** `GET /pulls/{n}/artifacts` の答えの証拠と解説。置いた人（App とセッション）が違うと、同じ名前で 2 つありうる */
 export const evidencesOf = (json: unknown): Evidence[] =>
   v
     .parse(artifactRows, json)
     .filter(present)
-    .map(({ number, body }) => ({ number, body }));
+    .map(({ number, name, body }) => ({ number, name, body }));
 
 const MARK_START = "<!-- factory:evidence-mark -->";
 const MARK_END = "<!-- /factory:evidence-mark -->";
@@ -206,20 +208,27 @@ function shownFiles(files: readonly string[]): string {
   return files.slice(0, MAX_SHOWN).map(code).join("・") + (rest > 0 ? ` ほか ${rest} 件` : "");
 }
 
-function markText(doubt: Doubt): [title: string, detail: string] {
+/** 印の文での呼び名と、その commit の言い方（解説は、確かめたものではない） */
+const WORDS: Record<EvidenceName, { noun: string; madeAt: string }> = {
+  [ARTIFACT_NAMES.evidence]: { noun: "証拠", madeAt: "確かめたのは" },
+  [ARTIFACT_NAMES.explainer]: { noun: "解説", madeAt: "説明しているのは" },
+};
+
+function markText(doubt: Doubt, name: EvidenceName): [title: string, detail: string] {
+  const { noun, madeAt } = WORDS[name];
   if (doubt.kind === "stale")
     return [
-      "この証拠は、今のコードのものではありません",
-      `確かめたのは commit ${short(doubt.commit)} です。その後に、動きに関わるファイルが変わりました: ${shownFiles(doubt.files)}`,
+      `この${noun}は、今のコードのものではありません`,
+      `${madeAt} commit ${short(doubt.commit)} です。その後に、動きに関わるファイルが変わりました: ${shownFiles(doubt.files)}`,
     ];
   if (doubt.kind === "unclear")
     return [
-      "この証拠が、今のコードのものか分かりません",
-      `確かめたのは commit ${short(doubt.commit)} です。その後にも commit がありますが、変更が多く、動きが変わったかを比べられませんでした。`,
+      `この${noun}が、今のコードのものか分かりません`,
+      `${madeAt} commit ${short(doubt.commit)} です。その後にも commit がありますが、変更が多く、動きが変わったかを比べられませんでした。`,
     ];
   return [
-    "この証拠が、どの commit のものか分かりません",
-    "この PR の commit の SHA が、証拠に書かれていないか、GitHub から読めません。",
+    `この${noun}が、どの commit のものか分かりません`,
+    `この PR の commit の SHA が、${noun}に書かれていないか、GitHub から読めません。`,
   ];
 }
 
@@ -227,9 +236,12 @@ const STYLE =
   "margin:0 0 16px;padding:12px 16px;border:2px solid #d4a72c;border-radius:8px;background:#fff8c5;color:#1f2328;font:15px/1.6 sans-serif;overflow-wrap:anywhere";
 
 /** 印を付け直した証拠。今のコードのものなら、前の印を外すだけ */
-export function markedEvidence(html: string, freshness: Freshness): string {
-  const plain = withoutMark(html);
+export function markedEvidence(
+  { name, body }: Pick<Evidence, "name" | "body">,
+  freshness: Freshness,
+): string {
+  const plain = withoutMark(body);
   if (freshness.kind === "current") return plain;
-  const [title, detail] = markText(freshness);
+  const [title, detail] = markText(freshness, name);
   return withMark(plain, `<div style="${STYLE}"><strong>${title}</strong><br>${detail}</div>`);
 }
