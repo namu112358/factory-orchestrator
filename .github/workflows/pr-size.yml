@@ -1,0 +1,28 @@
+name: PR size
+
+# 400 行を超えた PR の本文に、これ以上分けられない根拠があるかを確かめる（docs/jobs/implement.md の「PR の大きさ」）。秘密の値は使わない。
+# 今は知らせるだけ（落とすかは check.mjs の ENFORCE）。本文を直したら確かめ直す（edited）ので、重い ci.yml の check と分ける。
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+
+permissions: {}
+
+jobs:
+  pr-size:
+    name: pr-size
+    # 列の試しの PR は Mergify が本文を何度も書き換えるので流さない。外す PR の判定は、流れる PR では check.mjs がする
+    if: ${{ github.event.pull_request.user.login != 'mergify[bot]' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Action として呼ばずに直に流す（理由は issue-link.yml と同じ）
+      - run: node .github/actions/pr-size/check.mjs
+        env:
+          INPUT_TOKEN: ${{ github.token }}
