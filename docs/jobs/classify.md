@@ -121,13 +121,15 @@
 
 1 つでも欠けるか、確かめられないか、言い切れなければ、この節を使わず、上の表とほかの節のとおりに決めます（待つ側に倒す）。
 
+下の 3 つのコマンドの枠は、それぞれ別に流せます（変数は、別の呼び出しに残らないため。枠の頭の番号とブランチは、毎回埋める）。エラーで止まったら、確かめられなかったとみなし、この節を使いません。
+
 **同じかの比べ方。** 作業の木を変えず、commit も作らずに、取り消した結果を作って比べます。「同じ」と出たときだけ、条件 1 を満たします。元の commit かその親が手元に無ければ、fetch してから流し直します（浅い clone なら `git fetch --unshallow origin`）。fetch できない・衝突した・コマンドが動かないときは、当たりません。
 
 ```bash
 PR=<元の PR の番号>; BASE=<向き先のブランチ>
-sha=$(gh api "repos/{owner}/{repo}/pulls/$PR" --jq 'select(.merged) | .merge_commit_sha')
-git cat-file -e "$sha^{commit}" && git cat-file -e "$sha^^{commit}" &&
-  git merge-base --is-ancestor "$sha" "origin/$BASE" &&
+sha=$(gh api "repos/{owner}/{repo}/pulls/${PR:?}" --jq 'select(.merged) | .merge_commit_sha')
+git cat-file -e "${sha:?}^{commit}" && git cat-file -e "$sha^^{commit}" &&
+  git merge-base --is-ancestor "$sha" "origin/${BASE:?}" &&
   git log -1 --format=%s "$sha" | grep -q "(#$PR)\$" &&
   [ "$(git diff --numstat -M "$sha^" "$sha" | awk '{ n++; a += $1; d += $2 } END { print n + 0, a + 0, d + 0 }')" = \
     "$(gh api "repos/{owner}/{repo}/pulls/$PR" --jq '"\(.changed_files) \(.additions) \(.deletions)"')" ] &&
@@ -141,25 +143,30 @@ git cat-file -e "$sha^{commit}" && git cat-file -e "$sha^^{commit}" &&
 **待たなかったかの確かめ方。** 次の両方を満たすときだけ、待たずに入ったとします。
 
 ```bash
-head=$(gh api "repos/{owner}/{repo}/pulls/$PR" --jq .head.sha)
-gh api "repos/{owner}/{repo}/commits/$head/check-runs?check_name=merge-approval" \
-  --jq '.check_runs[] | [.conclusion, .output.summary] | @tsv'
-gh api "repos/{owner}/{repo}/pulls/$PR/reviews?per_page=100" \
-  --jq '"読んだ数: \(length)", (.[] | select(.user.type != "Bot") | [.state, .user.login] | @tsv)'
+PR=<元の PR の番号>
+head=$(gh api "repos/{owner}/{repo}/pulls/${PR:?}" --jq .head.sha)
+gh api "repos/{owner}/{repo}/commits/${head:?}/check-runs?check_name=merge-approval" \
+  --jq '.check_runs[] | [.conclusion, .output.summary] | @tsv' &&
+  gh api "repos/{owner}/{repo}/pulls/$PR/reviews?per_page=100" \
+    --jq '"読んだ数: \(length)", (.[] | select(.user.type != "Bot") | [.state, .user.login] | @tsv)'
 ```
 
 - チェックの行が 1 つ以上あり、全部が `success` で、要約に「承認済みの方針」が無い。待つ PR のチェックは `neutral` で、Approve してマージした後も `neutral` のまま残る。方針の範囲内で通した PR は、持ち主が先に承認しているので、待ったのと同じに扱う。
 - レビューに、人の `APPROVED` も `DISMISSED`（後で外された承認かもしれない）も無い。「読んだ数」（bot の分も入る）が 100 なら、`&page=2` から順に、100 より少なくなるまで読む。
 
-チェックが無い・読めないときは、待ったとみなします。
+チェックが無い・読めない・「読んだ数」が出ないときは、待ったとみなします。
 
 **前提にしていないかの確かめ方。** 元の PR の後に、向き先のブランチに入った commit を、1 つ残らず見ます（承認されて入ったものも、待たずに入ったものも）。
 
 ```bash
-git fetch origin "$BASE"
-git log --reverse --stat --format='%n%h %s%n%b' "$sha..origin/$BASE"
+PR=<元の PR の番号>; BASE=<向き先のブランチ>
+sha=$(gh api "repos/{owner}/{repo}/pulls/${PR:?}" --jq 'select(.merged) | .merge_commit_sha')
+git fetch origin "${BASE:?}" &&
+  git rev-list --count "${sha:?}..origin/$BASE" &&
+  git log --reverse --stat --format='%n%h %s%n%b' "$sha..origin/$BASE"
 ```
 
+- 最初に出る数が、後に入った commit の数。後に入った変更が無いと言えるのは、`0` と出たときだけ（何も出ないのは、確かめられていない）。確かめた後に入ったものは出ないので、区分を見直すたびに流し直す。
 - 次のどれかがあれば、差分と、その PR の本文・結んだ Issue も読む。元の PR の番号が出てくる・元の PR が足した名前（関数・設定・検査・決まり）を使う・同じファイルか同じ仕組みを変える・検査や歯止めや決まりを外す・緩める。
 - 元の PR があることを理由にした変更や、元の PR が無いと守りが減る・動かない変更が 1 つでもあれば、当たらない。
 - 数が多くて全部は見られない・理由が書かれていなくて分からないときも、言い切れないので当たらない。
