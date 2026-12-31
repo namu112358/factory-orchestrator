@@ -156,6 +156,9 @@ describe("案のコメントと本文", () => {
     assert.match(wide(plan()), /`type:epic` を外して/u);
     assert.match(wide(rest), /「分ける前の本文」に戻して/u);
     assert.doesNotMatch(wide(rest), /type:epic/u);
+    const inside = splitComment({ issue: 7, id, plan: parsedPlan(plan()), auto: "scope" });
+    assert.match(inside, /危険度と手間が自動で進める範囲なので/u);
+    assert.doesNotMatch(inside, /レビューする対象/u);
   });
 
   it("引用や、ほかの文のあるコメントは、認めたと読まない", () => {
