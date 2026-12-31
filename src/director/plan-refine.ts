@@ -18,7 +18,7 @@ import {
   type IssueRow,
   type PlanSql,
 } from "./plan-store.ts";
-import { forgetOverlaps, holdOverlapped } from "./plan-touch.ts";
+import { forgetOverlaps, holdOverlapped, touchLedgers } from "./plan-touch.ts";
 import { gateStates, queuedOf } from "./plan-views.ts";
 
 /** リファインメントの 2 つの列と実装の枠を分けて数え、人が自分で選んだ数を重ねる */
@@ -131,7 +131,7 @@ function fittingWaiters(c: StartContext & { overlapGate: boolean }, unreadable =
   // 枠が埋まっているときは、重なりと起動の口の残りを数えずに終える
   const all = gateStates(host, contenders(sql, unreadable));
   if (selectToStart(all.others, all.owners, limits).length === 0) return { ready: [], held: [] };
-  if (c.overlapGate) holdOverlapped(sql);
+  if (c.overlapGate) holdOverlapped(touchLedgers(host, c.now));
   const rows = contenders(sql, unreadable);
   const { others, owners } = gateStates(host, rows);
   const holds = startHolds(c, rows);

@@ -6,6 +6,7 @@ import { byCodeUnit } from "../flow/core/order.ts";
 import { MAX_FIRE_WAIT_MS } from "../flow/core/rules.ts";
 import type { Action, Job, StatusLabel, Turn, Work, WrittenLabel } from "../flow/core/types.ts";
 import { carryConflict, nextConflictSha, type Observed } from "../github/core/observe.ts";
+import type { PrFact } from "../github/core/pulls.ts";
 import type { ObservedRead } from "../github/observe.ts";
 import { addingLeft, encodeAdding, parseAdding } from "./core/label-of.ts";
 import {
@@ -40,7 +41,14 @@ import {
   wakeWaiters,
 } from "./plan-refine.ts";
 import type { IssueRow } from "./plan-store.ts";
-import { noteTouch, overlapHold, type OverlapHold } from "./plan-touch.ts";
+import {
+  noteClosed,
+  noteRead,
+  noteTouch,
+  overlapHold,
+  type OverlapHold,
+  touchLedgers,
+} from "./plan-touch.ts";
 import { gateInputs, occupies } from "./plan-views.ts";
 
 /** 写しが失われたときに、ラベルの書き込みを送り直すまでの間 */
@@ -236,7 +244,7 @@ export class PlanDecide {
     const observed = this.noteConflict(issue, seen, head, now);
     // 触るファイルが重なる仕事が動いていれば、実装を起動せず待たせる（動いている側が動かなくなったら、合図で見直す）
     const estimate = this.engine.settings().overlapGate ? (read.touch?.estimate ?? null) : null;
-    const overlap = overlapHold(this.sql, issue, estimate);
+    const overlap = overlapHold(touchLedgers(this.host, now), issue, estimate);
     const assess = assessDiff(head.assess_labels, observed.labels);
     const { ledger, p, waitingSince, pending } = this.planIssue(
       { issue, now, overlap },
@@ -271,7 +279,7 @@ export class PlanDecide {
       ask: (w: number) => this.engine.signal(w, "overlap", true, now),
       released: (free: readonly number[]) => this.wakeReleased(free, now),
     };
-    noteTouch(this.sql, touchSignals, {
+    noteTouch(touchLedgers(this.host, now), touchSignals, {
       issue,
       head,
       pull: observed.pull,
@@ -352,6 +360,15 @@ export class PlanDecide {
   /** 触るファイルの重なりが解けた待ちのうち、空きに入るものだけを見直す */
   wakeReleased(free: readonly number[], now: number): void {
     this.wake({ cause: "overlap", now, only: (w) => free.includes(w) });
+  }
+
+  /** 決める前に、読んだ PR と読めない Issue の触るファイルを、台帳に合わせる */
+  noteRead(issue: number, read: ObservedRead, now: number): void {
+    noteRead(touchLedgers(this.host, now), issue, read, (free) => this.wakeReleased(free, now));
+  }
+
+  notePull(pull: PrFact, now: number): void {
+    noteClosed(touchLedgers(this.host, now), pull, (free) => this.wakeReleased(free, now));
   }
 
   private wake(wake: Wake): void {

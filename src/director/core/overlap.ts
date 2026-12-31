@@ -6,6 +6,18 @@
 /** 動いている Issue（開いた PR がある・実装の回が動いている）の触るファイル */
 type LiveTouch = { issue: number; files: readonly string[] };
 
+/** 会話の PR を数える上限。頭ごとの上限だけだと、毎日 push される PR が実装を止め続ける */
+export const ATTENDED_HEAD_MS = 24 * 60 * 60_000;
+export const ATTENDED_PULL_MS = 72 * 60 * 60_000;
+
+/** 会話の PR を、まだ重なりに数えるか */
+export function attendedCounts(
+  seen: { headSeenAt: number; pullSeenAt: number },
+  now: number,
+): boolean {
+  return now - seen.headSeenAt < ATTENDED_HEAD_MS && now - seen.pullSeenAt < ATTENDED_PULL_MS;
+}
+
 /** `/` で終わるものはディレクトリとして、その下を全部触るとみなす */
 function touches(a: string, b: string): boolean {
   if (a === b) return true;
