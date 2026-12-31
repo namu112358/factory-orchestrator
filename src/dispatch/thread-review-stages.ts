@@ -1,5 +1,6 @@
 import { THREAD_CONCLUSION_GUIDE, THREAD_REVIEW_GUIDE } from "../flow/guides.ts";
 import { namingOf } from "../repository/naming.ts";
+import { readTool } from "./core/ask-reading.ts";
 import { CHANGES_PAGE, changesOf, UNREAD_CHANGES } from "./core/later-changes.ts";
 import {
   CONCLUSION_ANSWER_SCHEMA,
@@ -51,7 +52,7 @@ type Stage = {
   instructions: string;
   routineGuide: string;
   schema: Record<string, unknown>;
-  readPath: string;
+  tool: ReturnType<typeof readTool>;
   answers: (answer: unknown, seen: readonly SeenReview[]) => Reviewed[];
   note: typeof noteReviews;
   noteFailure: typeof noteUnreviewed;
@@ -159,7 +160,7 @@ export const STAGES: Record<ThreadReviewRequest["kind"], Stage> = {
     instructions: reviewInstructions(THREAD_REVIEW_GUIDE),
     routineGuide: reviewRoutineGuide(THREAD_REVIEW_GUIDE),
     schema: REVIEW_ANSWER_SCHEMA,
-    readPath: REVIEW_READ_PATH,
+    tool: readTool("スレッドを判定したときの commit の", REVIEW_READ_PATH),
     answers: reviewAnswers,
     note: noteReviews,
     noteFailure: noteUnreviewed,
@@ -169,7 +170,7 @@ export const STAGES: Record<ThreadReviewRequest["kind"], Stage> = {
     instructions: conclusionInstructions(THREAD_CONCLUSION_GUIDE),
     routineGuide: conclusionRoutineGuide(THREAD_CONCLUSION_GUIDE),
     schema: CONCLUSION_ANSWER_SCHEMA,
-    readPath: CONCLUSION_READ_PATH,
+    tool: readTool("判定したときの commit の中身か、後の変更の差分の", CONCLUSION_READ_PATH),
     answers: conclusionAnswers,
     note: noteConclusions,
     noteFailure: noteUnconcluded,

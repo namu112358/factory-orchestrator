@@ -43,6 +43,9 @@ describe("後の変更", () => {
       assert.equal(patchIn({ files }, path), "renamed: a.ts → b.ts\n+b");
     assert.match(patchIn({ files }, "c.png") ?? "", /差分は返らなかった/u);
     assert.equal(patchIn({ files }, "d.ts"), null);
+    const many = Array.from({ length: 300 }, (_, i) => ({ filename: `${i}`, status: "added" }));
+    assert.match(patchIn({ files: many }, "d.ts") ?? "", /一部しか読めていない/u);
+    assert.equal(patchIn({ files: many.slice(1) }, "d.ts"), null);
   });
 
   it("番号で、見せた変更の commit だけを選ぶ", () => {

@@ -6,7 +6,6 @@
 import { judgesReviewThreads } from "../repository/core/feature-settings.ts";
 import { askReading } from "./claude-reading.ts";
 import { claudeClient } from "./claude.ts";
-import { readTool } from "./core/ask-reading.ts";
 import { ISSUE_LABEL_MAX_ATTEMPTS } from "./core/issue-label.ts";
 import { apiAnswer } from "./core/thread-judge.ts";
 import { reviewFileOf, type SeenReview, type ThreadReviewRequest } from "./core/thread-review.ts";
@@ -32,7 +31,7 @@ async function reviewByClaude(
   { keys, attempts }: { keys: ClaudeKey[]; attempts: number },
 ): Promise<void> {
   const { env, d, batch, kind } = run;
-  const { instructions, schema, readPath, answers, note, noteFailure } = STAGES[kind];
+  const { instructions, schema, tool, answers, note, noteFailure } = STAGES[kind];
   const started = d.now();
   const reader = await riskReader(env, d, attempts);
   const { reply } = await withClaudeKeys({ env, now: started }, keys, (apiKey) =>
@@ -41,7 +40,7 @@ async function reviewByClaude(
       system: instructions,
       question: JSON.stringify(material),
       schema,
-      tool: readTool("スレッドを判定したときの commit などの、", readPath),
+      tool,
       read: async (given) => {
         const file = reviewFileOf(given, seen);
         return file && (await (file.patch ? reader.patch : reader.file)(file.path, file.ref));

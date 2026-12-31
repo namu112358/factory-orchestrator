@@ -85,7 +85,7 @@ export async function openConclusions(env: Env, { batch, now }: At): Promise<Con
   return (found?.results ?? []).map(conclusionTarget);
 }
 
-/** マージの commit から引く。squash か、マージの commit でないものは、入らない */
+/** PR のマージの commit（squash なら、その 1 つ）から引く。ほかの commit は入らない */
 export async function fatesOf(
   env: Env,
   shas: readonly string[],

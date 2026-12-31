@@ -52,11 +52,16 @@ const filesShape = record({
   ),
 });
 
+/** 1 度に返るファイルの数。これを超える commit は、分けて返る */
+const FILES_PAGE = 300;
+const PARTLY_READ =
+  "（変えたファイルが多く、一部しか読めていない。このファイルを変えたかは分からない）";
+
 /** body: `GET /commits/{ref}` の答え。名前を変えた commit は、前の名前でも引ける。そのファイルを変えていなければ null */
 export function patchIn(body: unknown, path: string): string | null {
   const { files } = v.parse(filesShape, body);
   const file = files.find((f) => f.filename === path || f.previous_filename === path);
-  if (file === undefined) return null;
+  if (file === undefined) return files.length < FILES_PAGE ? null : PARTLY_READ;
   const { filename, previous_filename: before, status, patch } = file;
   const name = before === undefined ? filename : `${before} → ${filename}`;
   return `${status}: ${name}\n${patch ?? "（差分は返らなかった。大きすぎるか、文字のファイルでないか、名前だけの変更）"}`;
