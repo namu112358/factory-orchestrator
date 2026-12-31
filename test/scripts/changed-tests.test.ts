@@ -27,10 +27,11 @@ const WORKER = inside({
   "test/worker/support/bench.ts": "env.DIRECTOR.getByName(name)",
   "test/worker/entry.test.ts": `import { exports } from "cloudflare:workers";`,
   "test/worker/bench.test.ts": `import { f } from "./support/bench.ts";`,
+  "test/worker/self.test.ts": `import { SELF } from "cloudflare:test";`,
   "test/worker/scope.test.ts": `import { directorOf } from "../../src/scope.ts";`,
   "test/worker/b.test.ts": `import { b } from "../../src/b.ts";\nconst q = await import("../../queries/q.sql?raw");`,
 });
-const RUNNING = ["entry", "bench", "scope"].map((name) => `test/worker/${name}.test.ts`);
+const RUNNING = ["entry", "bench", "self", "scope"].map((name) => `test/worker/${name}.test.ts`);
 
 describe("変更に関わるテストを選ぶ（select）", () => {
   it("import のつながりで届くテストを選ぶ。型だけの import・動的な import・?raw の付いた import もたどる", () => {

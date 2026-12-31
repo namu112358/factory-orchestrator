@@ -48,7 +48,10 @@ const SHARED = [
 const TRACED = [
   /^(?:\.claude|\.claude-plugin|\.github|\.pullfrog|\.qlty|ast-grep|console|docs|queries|rule-packs|scripts|src|test)\//u,
   // 一番上の、文書と、検査やサービスの設定
-  /^(?:\.(?:dependency-cruiser\.cjs|(?:fallowrc|oxfmtrc|oxlint-complexity|oxlintrc|release-please-manifest)\.json|gitignore|mergify\.yml|prettierignore)|[^/]+\.md|(?:knip|release-[^/]+)\.json|(?:sgconfig|socket)\.yml|sonar-project\.properties)$/u,
+  /^[^/]+\.md$/u,
+  /^\.(?:fallowrc|oxfmtrc|oxlint-complexity|oxlintrc|release-please-manifest)\.json$/u,
+  /^\.(?:dependency-cruiser\.cjs|gitignore|mergify\.yml|prettierignore)$/u,
+  /^(?:knip\.json|release-[^/]+\.json|sgconfig\.yml|socket\.yml|sonar-project\.properties)$/u,
 ];
 
 const IMPORT = /\b(?:from|import)\b[\s(]*["'](?<to>(?:\.{1,2}|@)(?:\/[^"'?]*)?)["'?]/gu;
@@ -107,11 +110,10 @@ const reach = (
 const runsWorker = (test: string, imports: Imports, read: Read) => {
   if (reach(test, imports).has(ENTRY)) return true;
   const parts = [...reach(test, imports, (file) => file.startsWith("test/"))];
-  const has = (file: string, words: RegExp) => words.test(read(file) ?? "");
   return parts.some(
     (part) =>
-      has(part, RUNS_WORKER) ||
-      imports(part).some((file) => file.startsWith("src/") && has(file, RUNS_DIRECTOR)),
+      RUNS_WORKER.test(read(part) ?? "") ||
+      imports(part).some((file) => file.startsWith("src/") && RUNS_DIRECTOR.test(read(file) ?? "")),
   );
 };
 
