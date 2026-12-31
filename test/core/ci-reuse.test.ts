@@ -8,17 +8,18 @@ import { runInNewContext } from "node:vm";
 
 const REPOSITORY = "o/r";
 const TREE = "a".repeat(40);
-const SPLIT = ["check-static", "check-node", "check-worker"];
+const SPLIT = ["check-static", "check-node", "check-worker"] as const;
+type Job = (typeof SPLIT)[number] | "reuse" | "check" | "sonar";
 
 const ci = readFileSync(new URL("../../.github/workflows/ci.yml", import.meta.url), "utf8");
-const jobOf = (id: string): string => {
-  const job = new RegExp(
-    `\\n {2}${id}:\\n {4}name: [^]*?(?=\\n(?: {2}#.*\\n| {2}[\\w-]+:\\n|\\n)|$)`,
-    "u",
-  );
-  return job.exec(ci)?.[0] ?? assert.fail(id);
+const jobOf = (id: Job): string => {
+  const start = ci.indexOf(`\n  ${id}:\n    name: `);
+  assert.notEqual(start, -1, id);
+  const rest = ci.slice(start + 1);
+  const end = rest.search(/\n(?: {2}#.*\n| {2}[\w-]+:\n|\n)/u);
+  return end === -1 ? rest : rest.slice(0, end);
 };
-const scriptOf = (id: string): string =>
+const scriptOf = (id: Job): string =>
   /\n {8}run: \|\n([^]*)$/u.exec(jobOf(id))?.[1] ?? assert.fail(id);
 
 /** gh の代わりを置いて段を流す。gh は、url に当たる answers を返し、無ければ失敗する */
@@ -140,7 +141,8 @@ describe("CI の reuse は、同じ中身で check に通った列の試しだ�
 });
 
 describe("CI の check は、列の試しを使い回した push の飛ばしだけを通す", () => {
-  const check = (event: string, runId: string, results: string[]) => {
+  type Outcome = { event: string; runId?: string; results: readonly string[] };
+  const check = ({ event, runId = "", results }: Outcome) => {
     const needs = {
       ...Object.fromEntries(SPLIT.map((id, i) => [id, { result: results[i], outputs: {} }])),
       reuse: { result: "success", outputs: runId === "" ? {} : { "run-id": runId } },
@@ -152,24 +154,25 @@ describe("CI の check は、列の試しを使い回した push の飛ばしだ
   const success = SPLIT.map(() => "success");
 
   it("push で、ID があり、全部が skipped なら通り、比べた相手をまとめに書く", () => {
-    const { status, summary } = check("push", "7", skipped);
+    const { status, summary } = check({ event: "push", runId: "7", results: skipped });
     assert.equal(status, 0);
     assert.ok(summary.includes(TREE), summary);
     assert.ok(summary.includes(`https://github.com/${REPOSITORY}/actions/runs/7\n`), summary);
   });
 
   it("ほかの skipped と、失敗・取り消しは落とす", () => {
-    assert.equal(check("push", "", skipped).status, 1);
-    assert.equal(check("pull_request", "", skipped).status, 1);
-    assert.equal(check("pull_request", "7", skipped).status, 1);
+    assert.equal(check({ event: "push", results: skipped }).status, 1);
+    assert.equal(check({ event: "pull_request", results: skipped }).status, 1);
+    assert.equal(check({ event: "pull_request", runId: "7", results: skipped }).status, 1);
     for (const result of ["success", "failure", "cancelled"]) {
-      assert.equal(check("push", "7", [result, "skipped", "skipped"]).status, 1, result);
+      const results = [result, "skipped", "skipped"];
+      assert.equal(check({ event: "push", runId: "7", results }).status, 1, result);
     }
   });
 
   it("全部流れて通ったときは、飛ばしたと書かない", () => {
     for (const event of ["push", "pull_request"]) {
-      const { status, summary } = check(event, "", success);
+      const { status, summary } = check({ event, results: success });
       assert.deepEqual({ status, summary }, { status: 0, summary: "" });
     }
   });
@@ -177,26 +180,34 @@ describe("CI の check は、列の試しを使い回した push の飛ばしだ
 
 describe("CI のジョブが流れる条件", () => {
   type Scene = { event: string; head?: string; runId?: string; result?: string };
+  const conditionOf = (id: Job): string => {
+    const job = jobOf(id);
+    const block = /\n {4}if: >-\n((?: {6}.*\n)+)/u.exec(job)?.[1];
+    return block ?? /\n {4}if: (.*)\n/u.exec(job)?.[1] ?? assert.fail(id);
+  };
+  const valuesOf = ({ event, head = "", runId = "", result = "success" }: Scene) =>
+    new Map([
+      ["github.event_name", event],
+      ["github.head_ref", head],
+      ["github.event.pull_request.user.login", ""],
+      ["needs.reuse.outputs.run-id", runId],
+      ["needs.dynamic-ci.outputs.sonar", ""],
+      ...SPLIT.flatMap((id): [string, string][] => [
+        [`needs.dynamic-ci.outputs.${id}`, ""],
+        [`needs.${id}.result`, result],
+      ]),
+    ]);
   /** ジョブの if を、GitHub の式と同じに読む（実行は取り消されていないとする） */
-  const runs = (id: string, { event, head = "", runId = "", result = "success" }: Scene) => {
-    const block = /\n {4}if: >-\n((?: {6}.*\n)+)/u.exec(jobOf(id))?.[1];
-    const expression = block ?? /\n {4}if: (.*)\n/u.exec(jobOf(id))?.[1] ?? assert.fail(id);
-    const value = (path: string): string => {
-      if (path === "github.event_name") return event;
-      if (path === "github.head_ref") return head;
-      if (path === "github.event.pull_request.user.login") return "";
-      if (path === "needs.reuse.outputs.run-id") return runId;
-      if (path.startsWith("needs.dynamic-ci.outputs.")) return "";
-      return /^needs\.check-\w+\.result$/u.test(path) ? result : assert.fail(path);
-    };
-    const js = expression.replaceAll(/(?:github|needs)\.[\w.-]+/gu, (path) =>
-      JSON.stringify(value(path)),
+  const runs = (id: Job, scene: Scene) => {
+    const values = valuesOf(scene);
+    const js = conditionOf(id).replaceAll(/(?:github|needs)\.[\w.-]+/gu, (path) =>
+      JSON.stringify(values.get(path) ?? assert.fail(path)),
     );
     const startsWith = (text: string, prefix: string) => text.startsWith(prefix);
     return Boolean(runInNewContext(js, { startsWith, cancelled: () => false }));
   };
   const flowing = (scene: Scene) =>
-    ["reuse", ...SPLIT, "check", "sonar"].filter((id) => runs(id, scene));
+    (["reuse", ...SPLIT, "check", "sonar"] as const).filter((id) => runs(id, scene));
 
   it("PR と列の試しでは、今までどおり検査を全部流す", () => {
     const pull = { event: "pull_request", head: "claude/issue-1" };
