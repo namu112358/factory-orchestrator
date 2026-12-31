@@ -21,19 +21,20 @@ const FILLS: Record<Lane, string> = {
 export function TraceBar({ node, range }: Readonly<{ node: Node; range: Range }>) {
   const mark = markOf(node, range);
   if (mark === null) return null;
-  const bad = node.result?.bad === true;
+  // 線を先に描いて、枠を塗りの外側だけに出す。短い棒で、種類の色が枠に隠れないように
+  const frame = node.result?.bad === true ? "stroke-destructive stroke-4 [paint-order:stroke]" : "";
   return (
     <svg
       role="img"
       aria-label={mark.words}
       className={cn("block h-3.5 w-full overflow-visible", FILLS[node.lane])}
     >
-      <Shape mark={mark} className={bad ? "stroke-destructive stroke-2" : undefined} />
+      <Shape mark={mark} className={frame} />
     </svg>
   );
 }
 
-function Shape({ mark, className }: Readonly<{ mark: Mark; className: string | undefined }>) {
+function Shape({ mark, className }: Readonly<{ mark: Mark; className: string }>) {
   const x = percent(mark.x);
   if (mark.width === null) return <circle cx={x} cy="7" r="4" className={className} />;
   return <rect x={x} y="1" width={percent(mark.width)} height="12" rx="2" className={className} />;
