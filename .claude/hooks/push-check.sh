@@ -7,6 +7,7 @@ printf '%s' "$input" | node "$(dirname "$0")/push-check.mjs"
 code=$?
 case $code in
 0 | 2) exit "$code" ;;
+*) ;; # 下で決める
 esac
 
 # コマンドの文字列に、送る語があるかだけを見る（JSON の文字列なので、中の " は \" になっている）。紛らわしいものは断る。

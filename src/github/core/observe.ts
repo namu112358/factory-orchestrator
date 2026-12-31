@@ -2,6 +2,7 @@ import * as v from "valibot";
 
 import { REVIEW_WRITERS } from "../../flow/core/rules.ts";
 import { intAtLeast, record } from "../../flow/core/schema.ts";
+import { isSplitChild } from "../../flow/core/split.ts";
 import { autoRefinable } from "../../flow/core/triage.ts";
 import { isQueueCheck, queueExit } from "../../repository/core/merge-queue.ts";
 import {
@@ -16,7 +17,7 @@ import {
 } from "../../repository/core/naming.ts";
 /**
  * GitHub の今の姿を、REST の答えの JSON から読む。出来事は使わない（出来事は「この Issue を見直せ」という合図だけにする）。
- * 本文・題・コメントの文は読まない（PR の本文の閉じる言葉だけは linked.ts が読む）。
+ * 本文・題・コメントの文は読まない（PR の本文の閉じる言葉は linked.ts が、分割で作った子の印は flow/core/split.ts が読む）。
  */
 import {
   awaitsSummary,
@@ -110,6 +111,7 @@ export type AuthorTrust = "trusted" | "outside" | "unverified";
  * pull: Issue のブランチの PR のうち、いちばん新しい開いた PR。開いた PR が無ければ、いちばん新しい PR。
  * blockedBy: 開いている前提の Issue（GitHub の Issue の依存の blocked by）の数。無ければ 0 と読む
  * authorTrust: 書いた人の信頼（自動のリファインメントで拾うかだけに使う）。observe は必ず入れる。無ければ unverified として扱う（拾わない）
+ * splitChild: 分割で作った子（本文の印だけで見る。個人のトークンで作った子もあるので、書いた人の種類では見分けない）
  * linkedPull: 枝の形に合わない、同じリポジトリの枝の開いた PR のうち、本文の閉じる言葉でこの Issue を指す、いちばん新しいもの
  * （linked.ts。linked-read.ts の needsLinkedRead のときだけ読む。読まなかった・無ければ null か無い）
  */
@@ -124,16 +126,11 @@ export type Observed = {
   blockedBy?: number;
   pull: ObservedPull | null;
   authorTrust?: AuthorTrust;
+  splitChild?: boolean;
   linkedPull?: number | null;
 };
 
-const STATUS_CATEGORIES = [
-  "backlog",
-  "planned",
-  "started",
-  "completed",
-  "not_planned",
-] as const satisfies readonly StatusCategory[];
+const STATUS_CATEGORIES = ["backlog", "planned", "started", "completed", "not_planned"] as const;
 
 const statusShape = record({ name: v.string(), category: v.picklist(STATUS_CATEGORIES) });
 
@@ -172,6 +169,7 @@ const issueShape = record({
   issue_dependencies_summary: v.optional(v.unknown()),
   user: nested({ login: text, type: text }),
   author_association: text,
+  body: text,
 });
 
 // blocked_by は開いている前提だけを数える（閉じたものも含む数は total_blocked_by）。依存を変えた直後の数秒は、前の数を返す
@@ -233,6 +231,7 @@ export function readIssue(json: unknown): Omit<Observed, "pull"> | null {
     status: read(statusShape, r.status),
     fields: readFields(r.issue_field_values),
     blockedBy: read(dependenciesShape, r.issue_dependencies_summary)?.blocked_by ?? 0,
+    splitChild: isSplitChild(r.body ?? ""),
   };
 }
 
