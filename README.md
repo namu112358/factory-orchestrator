@@ -2,7 +2,7 @@
 
 GitHub の Issue を、リファインメント・実装・直し・レビューの順に AI のエージェント（Claude Code の Routine）へ流すオーケストレーターです。Issue ごとに「今だれの番か」と期限を Cloudflare（Worker・Durable Object・Queues・D1）に持ち、次の仕事を起こします。自分ではコードを書きません。書くのは Routine、検査するのは CI とレビュー役、マージするのは人かマージの列です。レビュー役（既定は Pullfrog）とマージの列（既定は Mergify）は、リポジトリごとに使わないことも選べます。
 
-エージェント向けの決まりとファイルの置き場は [AGENTS.md](AGENTS.md) にあります。
+エージェント向けの決まりは [AGENTS.md](AGENTS.md)、ファイルの置き場は [docs/layout.md](docs/layout.md) にあります。
 
 ## できること
 
