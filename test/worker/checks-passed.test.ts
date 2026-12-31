@@ -1,6 +1,8 @@
-/** 人の Approve のほかに、付いたチェックが全部通ったかのチェック。毎時の突き合わせから偽の GitHub まで通す。値はすべて作り物 */
+/** 人の Approve のほかに、付いたチェックが全部通ったかのチェック。毎時の突き合わせと受け口から偽の GitHub まで通す。値はすべて作り物 */
+import { runInDurableObject } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import type { Director } from "../../src/director/director.ts";
 import { forgetReadTokens } from "../../src/github/read-token.ts";
 import { runReconcile } from "../../src/reconcile/reconcile.ts";
 import { testAppPem } from "./support/app-key.ts";
@@ -224,5 +226,119 @@ describe("付いたチェックが全部通ったかのチェック", () => {
     await bare.hourly();
     expect([...shadow.answers(), ...bare.answers()]).toEqual([]);
     expect(bare.f.statusQueue).toEqual([]);
+  });
+});
+
+describe("出来事ですぐ判定し直す", () => {
+  const SECOND = 1000;
+
+  async function setUpEvents(mode: Mode = "live") {
+    const all = await setUp(mode);
+    const { f, github } = all;
+    const checkRun = (action: string, conclusion: string | null, name = "scan", app = EXTRA_APP) =>
+      f.webhook({
+        event: "check_run",
+        payload: {
+          action,
+          check_run: { ...run(name, conclusion, app), id: 7, head_sha: HEAD, pull_requests: [] },
+        },
+      });
+    const asked = () => f.statusQueue.filter((m) => "kind" in m.body && isAsked(m.body));
+    const isAsked = (body: object) => (body as { kind: string }).kind === "checks-passed";
+    const wait = async (seconds: number) => {
+      await f.advance(seconds * SECOND);
+      await f.pump();
+    };
+    return { ...all, github, checkRun, asked, wait };
+  }
+
+  it("success の後に流し直しが始まるか、新しいチェックが落ちると、1 分で success でなくなる", async () => {
+    const { github, hourly, answers, checkRun, wait } = await setUpEvents();
+    await hourly();
+    for (const [action, conclusion] of [
+      ["created", null],
+      ["completed", "failure"],
+    ] as const) {
+      github.runs = [...NAMED, run("scan", conclusion)];
+      await checkRun(action, conclusion);
+      await wait(60);
+    }
+    expect(answers()).toEqual(["success", "in_progress", "failure"]);
+  });
+
+  it("1 分の間の出来事は 1 件にまとめ、最後の姿で判定する。閉じた後の出来事は、また頼む", async () => {
+    const { github, answers, checkRun, asked, wait } = await setUpEvents();
+    await checkRun("created", null);
+    await wait(30);
+    await checkRun("created", null, "other");
+    await checkRun("completed", "failure");
+    expect(asked()).toHaveLength(1);
+    github.runs = [...NAMED, run("scan", "failure")];
+    await wait(30);
+    expect(answers()).toEqual(["failure"]);
+    await checkRun("created", null);
+    expect(asked()).toHaveLength(1);
+  });
+
+  it("組の終わり・commit status・新しい頭の commit でも頼む", async () => {
+    const app = { slug: "github-actions" };
+    for (const w of [
+      {
+        event: "check_suite",
+        payload: { action: "completed", check_suite: { head_sha: HEAD, app, pull_requests: [] } },
+      },
+      {
+        event: "status",
+        payload: { sha: HEAD, state: "pending", context: "qlty", sender: { login: "a" } },
+      },
+      { event: "pull_request", payload: { action: "synchronize", pull_request: pull() } },
+    ]) {
+      const { f, answers, asked, wait } = await setUpEvents();
+      await f.webhook(w);
+      expect(asked(), w.event).toHaveLength(1);
+      await wait(60);
+      expect(answers(), w.event).toEqual(["success"]);
+    }
+  });
+
+  it("自分の書き込みで届く出来事では、頼まない", async () => {
+    const { f, checkRun, asked } = await setUpEvents();
+    const { slug } = APP;
+    await checkRun("created", null, "checks-passed", APP);
+    await checkRun("completed", "failure", "checks-passed", APP);
+    const check_suite = { head_sha: HEAD, app: { slug }, pull_requests: [] };
+    await f.webhook({ event: "check_suite", payload: { action: "completed", check_suite } });
+    expect(asked()).toEqual([]);
+  });
+
+  it("オーケストレーターに聞けなければ、まとめずに頼む。積めなくても、受け口は 200 を返す", async () => {
+    const { f, checkRun, asked } = await setUpEvents();
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    f.directorDown = true;
+    await checkRun("created", null);
+    await checkRun("created", null);
+    expect(asked()).toHaveLength(2);
+    f.queueDown = true;
+    expect((await checkRun("created", null)).status).toBe(200);
+    expect(asked()).toHaveLength(2);
+    expect(error).toHaveBeenCalled();
+    error.mockRestore();
+  });
+
+  it("オーケストレーターが作り直されたら、まとめている間を忘れて、もう 1 回頼む", async () => {
+    const { f } = await setUp();
+    const open = () => runInDurableObject(f.stub, (d: Director) => d.openCheckWindow(HEAD));
+    expect([await open(), await open()]).toEqual([true, false]);
+    await f.restart();
+    expect(await open()).toBe(true);
+  });
+
+  it("影と、App の無いリポジトリでは頼まない", async () => {
+    const shadow = await setUpEvents("shadow");
+    await shadow.checkRun("created", null);
+    const bare = await setUpEvents();
+    bare.f.extraVars = {};
+    await bare.checkRun("created", null);
+    expect([...shadow.asked(), ...bare.asked()]).toEqual([]);
   });
 });

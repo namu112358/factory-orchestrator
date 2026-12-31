@@ -144,6 +144,7 @@ type DirectorOp = (typeof DIRECTOR_OPS)[number];
 const DIRECTOR_OP_OF: Readonly<Record<string, DirectorOp>> = {
   receive: "signal",
   draftCheck: "signal",
+  openCheckWindow: "signal",
   defer: "signal",
   planSweep: "review",
   restateStopped: "review",

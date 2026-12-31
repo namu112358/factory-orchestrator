@@ -48,6 +48,7 @@ import {
   usesTrunkMergeProtection,
 } from "../repository/repository.ts";
 import { directorOf, lookupScope } from "../repository/scope.ts";
+import { askChecksPassed } from "./checks-passed.ts";
 import { writesCheckDirectly } from "./core/checks.ts";
 import { keyReason, type RejectReason } from "./core/rejection.ts";
 import { parseSignal, signalToTurnEvent, type Signal } from "./core/signal.ts";
@@ -249,6 +250,7 @@ export async function handleGithub(
   await askApprovalCheck(env, event, payload, delivery);
   await askPullRisk(opened);
   await askProtectionsCheck(env, event, payload, delivery);
+  await askChecksPassed(opened);
   const delivered = { event, payload, delivery, receivedAt };
   const isWriter = (login: string) => askWriter(env, login, fetcher, permissionTimeoutMs);
   await keepFindings(env, delivered, isWriter);

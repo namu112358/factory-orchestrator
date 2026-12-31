@@ -274,7 +274,7 @@
     {
       "files": ["src/director/director.ts"],
       "rules": {
-        "max-lines": ["error", { "max": 619, "skipBlankLines": true, "skipComments": true }]
+        "max-lines": ["error", { "max": 618, "skipBlankLines": true, "skipComments": true }]
       }
     },
     {

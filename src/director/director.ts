@@ -62,6 +62,7 @@ import {
   type RecordStatement,
 } from "./contract.ts";
 import { nextAlarmAt } from "./core/alarm.ts";
+import { CheckWindows } from "./core/check-windows.ts";
 import { D1WriteError, Outbox } from "./outbox.ts";
 import { knownGates } from "./plan-gates.ts";
 import { ownerSignals } from "./plan-owner.ts";
@@ -105,6 +106,7 @@ export class Director extends DurableObject<Env> {
   private readonly outbox: Outbox;
   private readonly axiom: AxiomCountStore;
   private readonly permissions: ReviewerPermissions;
+  private readonly checkWindows = new CheckWindows();
   private readonly scope = new DirectorScope(this.ctx, () => this.env);
 
   constructor(ctx: DurableObjectState, env: Env) {
@@ -357,6 +359,11 @@ export class Director extends DurableObject<Env> {
     if (this.planner.draftCheck(on, this.now())) await this.ensureAlarm();
   }
 
+  /** この commit の付いたチェックの判定を、受け口が頼むか（もう頼んであれば false） */
+  openCheckWindow(sha: string): Promise<boolean> {
+    return promiseOf(() => this.checkWindows.open(sha, this.now()));
+  }
+
   /**
    * 受け口が D1 に書けなかった記録を、送り待ちに積む。D1 が戻ったら、ほかの記録と同じく古い順に書く。
    * ここでは D1 に書きに行かない（書けなかった直後なので）。送り待ちがあるので、アラームが RETRY_MS 後までに書き直す
@@ -526,12 +533,8 @@ export class Director extends DurableObject<Env> {
    * 影のときに届いた起動の依頼を、呼ばずに捨てたことを残す（live の間に積まれ、影へ戻した後に届いた依頼）。
    * 依頼の状態は変えない（live に戻した後は、期限切れの出し直しが新しい回で頼み直す）。
    */
-  async dropFire(request: FireRequest): Promise<void> {
-    const now = this.now();
-    this.ctx.storage.transactionSync(() => {
-      this.fires.dropFire(request, now);
-    });
-    await this.afterWrite(now);
+  dropFire(request: FireRequest): Promise<void> {
+    return this.written((now) => this.fires.dropFire(request, now));
   }
 
   /**
@@ -576,10 +579,8 @@ export class Director extends DurableObject<Env> {
   /**
    * PR を Ready にする書き込みを、受け手があきらめた。Ready の失敗の人待ちに入り、見直す（今が人待ちなら入らない）
    */
-  async readyFailed(request: ReadyRequest): Promise<void> {
-    const now = this.now();
-    this.ctx.storage.transactionSync(() => this.planner.readyFailed(request, now));
-    await this.afterWrite(now);
+  readyFailed(request: ReadyRequest): Promise<void> {
+    return this.written((now) => this.planner.readyFailed(request, now));
   }
 
   /** 会話で進めた PR の頭の commit が、もう一度は Ready になっているか（Ready の受け手が、書く前に聞く） */

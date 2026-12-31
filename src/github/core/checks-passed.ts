@@ -5,10 +5,12 @@ import { CHECKS_PASSED_NAME } from "../../flow/core/rules.ts";
 import { record } from "../../flow/core/schema.ts";
 import type { Naming } from "../../repository/core/naming.ts";
 import { extraStateOf, gatesOf, stateOf } from "./check-state.ts";
+import { countedStatusSha } from "./commit-status.ts";
+import { countsInDraft } from "./draft-check.ts";
 import { ownPull } from "./github.ts";
 import { countedRuns } from "./observe.ts";
 import { isQueueHead } from "./queue-pulls.ts";
-import { present, type Pull, pullShape, rows } from "./schema.ts";
+import { present, type Pull, pullShape, readEvent, rows } from "./schema.ts";
 
 /** sha が null なら、開いている PR の頭の commit ごとに頼み直す（毎時の突き合わせ） */
 const ChecksPassedRequestSchema = record({
@@ -20,6 +22,42 @@ export type ChecksPassedRequest = v.InferOutput<typeof ChecksPassedRequestSchema
 
 export const isChecksPassedRequest = (x: unknown): x is ChecksPassedRequest =>
   v.is(ChecksPassedRequestSchema, x);
+
+/** 出来事を受けてから判定するまで。この間の出来事は、1 回の判定にまとめる（src/director/core/check-windows.ts） */
+export const CHECKS_PASSED_DELAY_SECONDS = 60;
+
+type Event = ReturnType<typeof readEvent>;
+type AppNaming = Pick<Naming, "prAuthor">;
+
+/** 通った終わりでは頼まない（組の終わりで 1 回にまとまる） */
+function changedRunSha({ action, check_run: run }: Event, naming: AppNaming): string | null {
+  if (run === null || !countsInDraft({ name: run.name ?? "", appSlug: run.app.slug }, naming))
+    return null;
+  const failed = action === "completed" && extraStateOf(run) !== "success";
+  return action === "created" || failed ? run.head_sha : null;
+}
+
+/** 数えないチェックだけの組（Mergify と、この App）では頼まない。自分の書き込みで判定を繰り返さないため */
+function endedSuiteSha({ action, check_suite: suite }: Event, naming: AppNaming): string | null {
+  const counted = countsInDraft({ name: CHECKS_PASSED_NAME, appSlug: suite.app.slug }, naming);
+  return action === "completed" && counted ? suite.head_sha : null;
+}
+
+const NEW_HEAD: ReadonlySet<string | null> = new Set(["opened", "reopened", "synchronize"]);
+
+/** 答えが変わりうる出来事なら、その commit。開いている PR の頭かは、受け手が確かめる */
+export function changedChecksSha(
+  event: string,
+  payload: unknown,
+  naming: AppNaming,
+): string | null {
+  const read = readEvent(payload);
+  if (event === "check_run") return changedRunSha(read, naming);
+  if (event === "check_suite") return endedSuiteSha(read, naming);
+  if (event === "pull_request")
+    return NEW_HEAD.has(read.action) ? read.pull_request.head.sha : null;
+  return countedStatusSha(event, payload);
+}
 
 /**
  * 版の PR。名前だけで外すと、似せた名前の PR にチェックが付かないので、作者と出所も見る。ほかの作者が作る版の PR には付く
