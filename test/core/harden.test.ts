@@ -385,6 +385,9 @@ describe("A. Mergify の門を縛る（.mergify.yml）", () => {
       "src/console/merge-mode-api.ts",
       "src/console/managers.ts",
       "src/console/core/merge-mode.ts",
+      "src/console/policy-approvals-api.ts",
+      "src/console/policy-proposals-api.ts",
+      "src/console/core/policy-approval.ts",
     ];
     const free = [
       "migrations/0033_repositories.sql",
