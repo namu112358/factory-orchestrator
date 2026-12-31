@@ -236,6 +236,21 @@ Sub issues は、閉じた親の Issue に開いた子が足されたときに�
 git diff v<入っている版> v<最新の版> -- .claude/hooks/factory-pull
 ```
 
+## 手元の検査の記録が無い push を断る（持ち主の作業・試し）
+
+`.claude/hooks/local-ci/` のプラグインは、一番上に `local-ci.json` のあるリポジトリで、手元の検査を流して記録を残す手順（スキル）と、記録の無い push を断るフックを足します。手元と CI の答えを比べるための記録で、CI は減りません。
+
+**断るのは、台帳の設定 `LOCAL_CI_MODE` が `observe` のリポジトリだけです。** Worker（`GET /local-ci`）に聞き、値が無い・届かないなら何もしません。値を選ぶ画面はまだ無いので、入れただけでは、どのリポジトリの push も断られません。
+
+このリポジトリでは、同じフックが `.claude/settings.json` からも動きます。プロジェクトのスレッドでも、上の `prereview-bridge` が代わりに動かすので、このプラグインは要りません。要るのは、フックを `settings.json` に持たないほかのリポジトリです。両方が動いても、断るのは先の 1 つだけです。
+
+1. 版のタグを checkout し、`(cd .claude/hooks/local-ci && zip -r /tmp/local-ci.zip .)` で zip を作ります。
+2. 上の節の 2 と同じ画面で上げます。環境には `FACTORY_WORKER_URL` と、Worker のホストの許可が要ります。鍵は要りません。
+3. 対象のリポジトリの一番上に `local-ci.json` を置きます（形は、このリポジトリのものに合わせる）。
+4. `observe` を選んだリポジトリの新しいスレッドで、commit した後に `git push` を流し、「手元の検査の記録が無い」と断られるのと、出てきたコマンドを流した後に送れるのを確かめます。`--dry-run` は何も送らないので、断られません。
+
+上げ直すかは、`factory-pull` と同じに、`git diff v<入っている版> v<最新の版> -- .claude/hooks/local-ci` で見ます。
+
 ## 人の名義の PR を、bot の名義で作り直す
 
 このリポジトリでは、人の名義の PR は `main` に入りません（`.mergify.yml`。理由は [worker.md](../design/worker.md) の「`POST /pull`」）。ブランチはそのまま使えます。
