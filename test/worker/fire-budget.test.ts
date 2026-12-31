@@ -5,9 +5,10 @@
 import { runInDurableObject } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { clearRecords, Factory, HOUR, MIN } from "./support/factory.ts";
+import { Factory, HOUR, MIN } from "./support/factory.ts";
 import { FakeFire } from "./support/fake-fire.ts";
 import { checks, fires, GO, implemented, label, poke, SHA } from "./support/plan-flow.ts";
+import { clearRecords } from "./support/records.ts";
 
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["Date"] });

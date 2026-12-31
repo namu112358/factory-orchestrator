@@ -6,9 +6,10 @@ import { hourOf } from "../../src/d1/core/d1-pace.ts";
 import { forgetReadTokens } from "../../src/github/read-token.ts";
 import { publishIssues } from "../../src/telemetry/issue-snapshot.ts";
 import { testAppPem } from "./support/app-key.ts";
-import { clearRecords, Factory, HOUR, MIN, rows } from "./support/factory.ts";
+import { Factory, HOUR, MIN } from "./support/factory.ts";
 import { FAKE_INSTALLATION_TOKEN } from "./support/fake-github.ts";
 import { GO, label } from "./support/plan-flow.ts";
+import { clearRecords, rows } from "./support/records.ts";
 
 const LIMIT = 5000;
 const HELD = "急ぐ見直しを後に回しました（GitHub の読みの上限）";

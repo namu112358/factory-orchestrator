@@ -14,7 +14,7 @@ import {
   seed,
   signIn,
 } from "./support/console.ts";
-import { clearRecords, rows } from "./support/factory.ts";
+import { clearRecords, rows } from "./support/records.ts";
 
 const PR = 7;
 const ISSUE = 70;

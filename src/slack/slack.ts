@@ -8,6 +8,7 @@ import { readToken, type WriteTokenEnv } from "../github/read-token.ts";
 import { routePrefix } from "../repository/core/registry.ts";
 import { directorOf } from "../repository/scope.ts";
 import { type DeployNotice, deployText } from "./core/deploy-notice.ts";
+import { type HookNotice, hookText } from "./core/hook-notice.ts";
 import { issueReadRetrySeconds } from "./core/issue-read.ts";
 import { type JudgeNotice, judgeText } from "./core/judge-notice.ts";
 import { reconcileWindow } from "./core/reconcile-window.ts";
@@ -22,6 +23,7 @@ import {
   digestText,
   digestWanted,
   dmBlocks,
+  dmRow,
   type DmBlock,
   dmText,
   entryIdOf,
@@ -29,12 +31,14 @@ import {
   type DmNotice,
   type HumanEntry,
   issueMeta,
+  type IssueDm,
   type IssueMeta,
   isSlackNotice,
   noticeResult,
   type QueueStats,
   restDmText,
   type RestNotice,
+  sessionDmText,
   type SqlUsage,
   SLACK_MAX_ATTEMPTS,
   type SlackNotice,
@@ -245,13 +249,15 @@ export type NoticeDirector = { isHumanEntry(issue: number, id: string): Promise<
 
 /**
  * 人がすることの無い知らせなら、送らない理由。left: もう今の人の番でない・auto-split: 承認を待たずに分ける案の答え待ち
- * （分かれないまま残ったら、再通知で知らせる）
+ * （分かれないまま残ったら、再通知で知らせる）。止まった会話の知らせは、人の番の台帳に入りが無いので聞かない
  */
 async function idleReason(
   env: SlackEnv,
-  { id, issue, commentId, remind }: DmNotice,
+  notice: IssueDm,
   director: NoticeDirector,
 ): Promise<string | null> {
+  if (notice.kind !== "dm") return null;
+  const { id, issue, commentId, remind } = notice;
   if (!(await director.isHumanEntry(issue, id))) return "left";
   if (remind === true || commentId === undefined) return null;
   return (await isAutoSplit(env, issue, commentId)) ? "auto-split" : null;
@@ -259,7 +265,7 @@ async function idleReason(
 
 async function targetUnlessIdle(
   env: SlackEnv,
-  notice: DmNotice,
+  notice: IssueDm,
   o: { d: SlackDeps; director: NoticeDirector; attempts: number },
 ): ReturnType<typeof dmTarget> {
   const idle = await idleReason(env, notice, o.director);
@@ -280,17 +286,20 @@ function dmSetting(env: SlackEnv): { token: string } | { skip: string } {
   return { token };
 }
 
-function dmMessage(
+type FoundIssue = Extract<DmTarget, { kind: "send" }>;
+
+async function dmMessage(
   env: SlackEnv,
-  notice: DmNotice,
-  title: string,
-  question: string | null,
-): SlackMessage {
+  notice: IssueDm,
+  { meta, github }: FoundIssue,
+): Promise<SlackMessage> {
+  if (notice.kind !== "dm") return { text: sessionDmText(env.GITHUB_REPOSITORY ?? "", meta) };
+  const question = await readQuestion(github, notice);
   const input = {
     repository: env.GITHUB_REPOSITORY ?? "",
     scoped: routePrefix(env) !== "",
     issue: notice.issue,
-    title,
+    title: meta.title,
     reason: notice.reason,
     pr: notice.pr,
     remind: notice.remind === true,
@@ -307,12 +316,12 @@ function dmMessage(
  */
 async function handleDm(
   message: Message<unknown>,
-  notice: DmNotice,
+  notice: IssueDm,
   env: SlackEnv,
   d: SlackDeps,
   director: NoticeDirector,
 ): Promise<void> {
-  const base = { id: notice.id, kind: "dm" as const, issue: notice.issue, reason: notice.reason };
+  const base = dmRow(notice);
   const skip = async (detail: string) => {
     await recordSkipped(env, base, detail, d.now());
     message.ack();
@@ -330,8 +339,7 @@ async function handleDm(
     ...new Set(target.meta.people.flatMap((login) => users.get(login.toLowerCase()) ?? [])),
   ];
   if (ids.length === 0) return skip("no-slack-user");
-  const question = await readQuestion(target.github, notice);
-  const dm = dmMessage(env, notice, target.meta.title, question);
+  const dm = await dmMessage(env, notice, target);
   let delay: number | null = null;
   for (const slackId of ids) {
     const row = { ...base, id: `${notice.id}:${slackId}`, slackId };
@@ -398,23 +406,25 @@ function handleDeploy(
   return sendToChannel(message, { row, text: () => deployText(notice) }, env, d);
 }
 
-/** 判定のチェックの見張り・判定をスレッドに書けなかったことの見張り */
+type WatchNotice = JudgeNotice | ThreadPostNotice | HookNotice;
+
+function watchContent(notice: WatchNotice, repository: string): { count: number; text: string } {
+  if (notice.kind === "judge")
+    return { count: notice.pulls.length, text: judgeText(notice, repository) };
+  if (notice.kind === "hooks") return { count: notice.runs, text: hookText(notice, repository) };
+  return { count: notice.replies + notice.closes, text: threadPostText(notice, repository) };
+}
+
+/** 毎時の見張りの知らせ（判定のチェック・判定をスレッドに書けなかったこと・リポジトリのフック） */
 function handleWatch(
   message: Message<unknown>,
-  notice: JudgeNotice | ThreadPostNotice,
+  notice: WatchNotice,
   env: SlackEnv,
   d: SlackDeps,
 ): Promise<void> {
-  const repository = env.GITHUB_REPOSITORY ?? "";
-  const { count, text } =
-    notice.kind === "judge"
-      ? { count: notice.pulls.length, text: () => judgeText(notice, repository) }
-      : {
-          count: notice.replies + notice.closes,
-          text: () => threadPostText(notice, repository),
-        };
+  const { count, text } = watchContent(notice, env.GITHUB_REPOSITORY ?? "");
   const row = { id: notice.id, count, reason: notice.kind };
-  return sendToChannel(message, { row, text }, env, d);
+  return sendToChannel(message, { row, text: () => text }, env, d);
 }
 
 /** 行の id は知らせの ID（休みのひと続きごと）なので、配り直しでも 2 通にしない */
@@ -450,15 +460,14 @@ async function handleRest(
 /** オーケストレーターに聞かずに送る知らせ */
 function handlePlain(
   message: Message<unknown>,
-  notice: Exclude<SlackNotice, DmNotice>,
+  notice: Exclude<SlackNotice, IssueDm>,
   env: SlackEnv,
   d: SlackDeps,
 ): Promise<void> {
   if (notice.kind === "rest") return handleRest(message, notice, env, d);
   if (notice.kind === "deploy") return handleDeploy(message, notice, env, d);
-  if (notice.kind === "judge" || notice.kind === "thread-post")
-    return handleWatch(message, notice, env, d);
-  return handleDigest(message, notice, env, d);
+  if (notice.kind === "digest") return handleDigest(message, notice, env, d);
+  return handleWatch(message, notice, env, d);
 }
 
 /**
@@ -472,7 +481,7 @@ function retryOrGiveUp(message: Message<unknown>, notice: SlackNotice, error: un
       JSON.stringify({
         kind: notice.kind,
         id: notice.id,
-        issue: notice.kind === "dm" ? notice.issue : null,
+        issue: "issue" in notice ? notice.issue : null,
         count: notice.kind === "digest" ? notice.count : null,
       }),
       error,
@@ -502,7 +511,7 @@ async function handleMessage(
     return;
   }
   try {
-    await (notice.kind === "dm"
+    await (notice.kind === "dm" || notice.kind === "merged-session"
       ? handleDm(message, notice, env, d, director)
       : handlePlain(message, notice, env, d));
   } catch (error) {

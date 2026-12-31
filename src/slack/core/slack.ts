@@ -9,6 +9,7 @@ import {
 import type { Limits } from "../../dispatch/core/ports.ts";
 import { occupiesSlot, type Owners, slotKindOf } from "../../dispatch/core/slot.ts";
 import { SLACK_DEF } from "../../flow/core/flow.ts";
+import { LABELS } from "../../flow/core/labels.ts";
 import { byCodeUnit } from "../../flow/core/order.ts";
 import { loginKey } from "../../flow/core/person.ts";
 import { APPROVAL_REMIND_MS, HUMAN_REMIND_MS } from "../../flow/core/rules.ts";
@@ -21,7 +22,9 @@ import {
 } from "../../flow/core/schema.ts";
 import { SLACK_CHANNEL } from "../../flow/core/slack-target.ts";
 import { HUMAN_REASONS, type HumanReason, type IssueState } from "../../flow/core/types.ts";
+import { type SessionNotice, SessionNoticeSchema } from "../../github/core/session-notice.ts";
 import { DeployNoticeSchema } from "./deploy-notice.ts";
+import { HookNoticeSchema } from "./hook-notice.ts";
 import { JudgeNoticeSchema } from "./judge-notice.ts";
 import {
   boldLine,
@@ -255,6 +258,15 @@ export function restDmText(input: { until: number }): string {
   return [
     "起動の口のアカウントが、どれも使用量の上限で休みになりました。休みが解けるまで、起動を待たせます。",
     `いちばん早く休みが解ける時刻: <!date^${seconds}^{date_num} {time}|${iso}>`,
+  ].join("\n");
+}
+
+/** 実装の済んだ、止まった会話の Issue を人の番にした DM の文 */
+export function sessionDmText(repository: string, meta: Pick<IssueMeta, "issue" | "title">) {
+  return [
+    `*<${issueUrl(repository, meta.issue)}|#${meta.issue}> ${shortTitle(meta.title)}*`,
+    `結ばれた PR はマージ済みですが、Issue が開いたまま動きが無いので、\`${LABELS.working}\` を外して人の番にしました。`,
+    `すること: 終わっていれば Issue を閉じる。残りがあれば Issue に書き、AI に任せるなら \`${LABELS.implement}\`（整え直すなら \`${LABELS.refine}\`）を付けてから \`${LABELS.human}\` を外す`,
   ].join("\n");
 }
 
@@ -566,6 +578,8 @@ const SlackNoticeSchema = v.union([
   DeployNoticeSchema,
   JudgeNoticeSchema,
   ThreadPostNoticeSchema,
+  HookNoticeSchema,
+  SessionNoticeSchema,
 ]);
 
 /**
@@ -575,7 +589,9 @@ const SlackNoticeSchema = v.union([
  *   （id は入りの id に `:remind` を付けたもの）。
  * digest: id は時間帯で決まる。
  * deploy: 配った後に失敗が増えた知らせ（deploy-notice.ts）。judge: 判定のチェックが止まった・直った知らせ（judge-notice.ts）。
- * thread-post: 判定をレビューのスレッドに書けなかった知らせ（thread-post-notice.ts）。
+ * thread-post: 判定をレビューのスレッドに書けなかった知らせ（thread-post-notice.ts）。hooks: AI の回でリポジトリのフックが
+ *   動かなくなった・また動いた知らせ（hook-notice.ts）。
+ * merged-session: 実装の済んだ、止まった会話の Issue を人の番にした知らせ（src/github/core/session-notice.ts）。
  */
 export type DmNotice = v.InferOutput<typeof DmNoticeSchema>;
 export type DigestNotice = v.InferOutput<typeof DigestNoticeSchema>;
@@ -584,7 +600,17 @@ export type DigestNotice = v.InferOutput<typeof DigestNoticeSchema>;
  * owner: 小文字のログイン名（既定の口は null）・until: いちばん早く休みが解ける時刻
  */
 export type RestNotice = v.InferOutput<typeof RestNoticeSchema>;
+/** 1 つの Issue の、対応する人への DM */
+export type IssueDm = DmNotice | SessionNotice;
 export type SlackNotice = v.InferOutput<typeof SlackNoticeSchema>;
+
+/** slack_notices の行。kind は CHECK で限られるので、止まった会話の知らせも dm の行にし、理由で見分ける */
+export const dmRow = (notice: IssueDm) => ({
+  id: notice.id,
+  kind: "dm" as const,
+  issue: notice.issue,
+  reason: notice.kind === "dm" ? notice.reason : notice.kind,
+});
 
 /** 1 通めと別の ID にする */
 const REMIND_SUFFIX = ":remind";

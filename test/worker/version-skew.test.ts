@@ -10,7 +10,7 @@ import { MISSING_METHOD_RETRIES, MISSING_METHOD_RETRY_WAIT_MS } from "../../src/
 import { promiseOf } from "../../src/flow/core/promise.ts";
 import { handOver } from "../../src/ingest/forward.ts";
 import { handleState } from "../../src/telemetry/state.ts";
-import { clearRecords } from "./support/factory.ts";
+import { clearRecords } from "./support/records.ts";
 
 const MISSING = 'The RPC receiver does not implement the method "receive".';
 

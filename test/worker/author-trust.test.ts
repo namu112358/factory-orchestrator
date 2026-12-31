@@ -6,8 +6,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { PERMISSION_CACHE_MS } from "../../src/flow/core/rules.ts";
-import { clearRecords, Factory, MIN } from "./support/factory.ts";
+import { Factory, MIN } from "./support/factory.ts";
 import { label } from "./support/plan-flow.ts";
+import { clearRecords } from "./support/records.ts";
 
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["Date"] });

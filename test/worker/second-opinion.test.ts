@@ -8,9 +8,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { handleDone } from "../../src/dispatch/routine.ts";
 import { byCodeUnit } from "../../src/flow/core/order.ts";
-import { clearRecords, Factory } from "./support/factory.ts";
+import { Factory } from "./support/factory.ts";
 import { FAKE_REPOSITORY } from "./support/fake-github.ts";
 import { label } from "./support/plan-flow.ts";
+import { clearRecords } from "./support/records.ts";
 import { newKey, storeClaudeKeys } from "./support/stored-port.ts";
 
 const SEEN = { risk: "risk:minor", effort: "effort:medium", priority: "priority:p2" };

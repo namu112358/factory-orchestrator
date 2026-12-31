@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
@@ -11,7 +19,9 @@ import { sendsCommits } from "../../.claude/hooks/owner-guard.mjs";
 import * as pushCheck from "../../.claude/hooks/push-check.mjs";
 
 const { CHECKS, decide, NO_DEPS, runScript, TAIL_CHARS } = pushCheck;
-const HOOK = join(import.meta.dirname, "..", "..", ".claude", "hooks", "push-check.mjs");
+const HOOKS = join(import.meta.dirname, "..", "..", ".claude", "hooks");
+/** settings.json が呼ぶ起動役 */
+const HOOK = join(HOOKS, "push-check.sh");
 
 const bash = (command: string) => ({
   hook_event_name: "PreToolUse",
@@ -41,10 +51,10 @@ function fakeProject(scripts: Record<string, string>, withDeps = true) {
   return dir;
 }
 
-function runHook(input: unknown, root: string) {
+function runHook(input: unknown, root: string, { hook = HOOK, env = {} } = {}) {
   return new Promise<{ code: number | null; err: string }>((resolve) => {
-    const child = spawn(process.execPath, [HOOK], {
-      env: { ...process.env, CLAUDE_PROJECT_DIR: root },
+    const child = spawn("/bin/sh", [hook], {
+      env: { ...process.env, CLAUDE_PROJECT_DIR: root, ...env },
       stdio: ["pipe", "ignore", "pipe"],
     });
     let err = "";
@@ -209,5 +219,102 @@ describe("フックとして動かす", () => {
   it("入力の JSON が読めなければ、通す", async () => {
     const dir = fakeProject({ ...scripts, lint: "exit 1" });
     assert.deepEqual(await runHook("not json", dir), { code: 0, err: "" });
+  });
+});
+
+/** 中身を替えた push-check.mjs の横に、本物の起動役を置く */
+function brokenHook(source: string) {
+  const dir = mkdtempSync(join(tmpdir(), "push-check-broken-"));
+  const hook = join(dir, "push-check.sh");
+  copyFileSync(HOOK, hook);
+  writeFileSync(join(dir, "push-check.mjs"), source);
+  return { dir, hook };
+}
+
+/** 起動役の使う道具だけがあり、node の無い PATH */
+function noNodePath() {
+  const dir = mkdtempSync(join(tmpdir(), "push-check-path-"));
+  for (const name of ["cat", "dirname", "grep"]) {
+    const file = [`/bin/${name}`, `/usr/bin/${name}`].find((path) => existsSync(path));
+    symlinkSync(file ?? assert.fail(`${name} が無い`), join(dir, name));
+  }
+  return dir;
+}
+
+const alive = (pid: number) => {
+  try {
+    process.kill(pid, 0);
+    // 親のいなくなった子は、片付けられるまで Z で残ることがある
+    return !/^State:\s+Z/mu.test(readFileSync(`/proc/${pid}/status`, "utf8"));
+  } catch {
+    return false;
+  }
+};
+
+describe("検査が終わらなかったとき", () => {
+  it("時間切れなら、途中の検査の名前と次にすることを出して断り、検査の子のプロセスも止める", async () => {
+    const dir = fakeProject({ typecheck: "sleep 60 & echo $! > pid; wait" });
+    const env = { PUSH_CHECK_LIMIT_MS: "1500" };
+    const r = await runHook(bash("git push"), dir, { env });
+    assert.equal(r.code, 2);
+    assert.match(r.err, /時間切れ.*pnpm run typecheck/u);
+    assert.match(r.err, /手で流して/u);
+    assert.equal(alive(Number(readFileSync(join(dir, "pid"), "utf8"))), false);
+  });
+
+  it("時間は検査の全部で数え、合図を無視する検査でも、検査ごとの秒数を出して断る", async () => {
+    const dir = fakeProject({
+      typecheck: "sleep 1",
+      "format:check": "trap '' TERM; while :; do sleep 0.05; done",
+    });
+    const r = await runHook(bash("git push"), dir, { env: { PUSH_CHECK_LIMIT_MS: "2000" } });
+    assert.equal(r.code, 2);
+    assert.match(r.err, /時間切れ.*pnpm run format:check/u);
+    assert.match(r.err, /typecheck 1\.\d 秒・format:check \d\.\d 秒/u);
+  });
+
+  it("判定の途中の例外は、送るコマンドなら断る", async () => {
+    const dir = fakeProject({});
+    const input = { ...bash("git push"), cwd: 1 };
+    const r = await runHook(input, dir);
+    assert.equal(r.code, 2);
+    assert.match(r.err, /検査を流せなかった/u);
+    assert.deepEqual(await runHook({ ...input, tool_input: { command: "ls" } }, dir), {
+      code: 0,
+      err: "",
+    });
+  });
+
+  it("読み込みの失敗・強制終了・node が無いときは、送るコマンドだけを断る", async () => {
+    const importFails = brokenHook('import "./no-such-file.mjs";');
+    const killed = brokenHook('process.kill(process.pid, "SIGKILL");');
+    const noNode = { hook: killed.hook, env: { PATH: noNodePath() } };
+    for (const options of [{ hook: importFails.hook }, { hook: killed.hook }, noNode]) {
+      for (const command of [
+        "git push",
+        String.raw`git commit -m "a \"b\"" && git -C ../x push origin HEAD`,
+        "cd x\ngh stack submit --auto",
+        "gh-stack sync",
+      ]) {
+        const r = await runHook(bash(command), importFails.dir, options);
+        assert.equal(r.code, 2, command);
+        assert.match(r.err, /終わらずに落ちた/u);
+      }
+      for (const command of ["ls", "git status", "gh pr view 1", 'echo "push"']) {
+        const input = bash(command);
+        const said = { ...input, tool_input: { command, description: "git push の前に見る" } };
+        assert.equal((await runHook(said, importFails.dir, options)).code, 0, command);
+      }
+    }
+  });
+
+  it("起動役は、入力をそのまま渡し、0 と 2 の答えと出力をそのまま返す", async () => {
+    const source = (code: number) =>
+      `let raw = ""; for await (const c of process.stdin) raw += c; process.stderr.write(raw); process.exit(${code});`;
+    const input = bash(String.raw`printf '%s\n' "$HOME" && git push # 日本語`);
+    for (const code of [0, 2]) {
+      const { dir, hook } = brokenHook(source(code));
+      assert.deepEqual(await runHook(input, dir, { hook }), { code, err: JSON.stringify(input) });
+    }
   });
 });

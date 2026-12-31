@@ -6,9 +6,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import pullLedger from "../../queries/pull-ledger.sql?raw";
 import pullOutcomes from "../../queries/pull-outcomes.sql?raw";
-import { clearRecords, Factory, MIN, rows } from "./support/factory.ts";
+import { Factory, MIN } from "./support/factory.ts";
 import { FAKE_REPOSITORY as REPO } from "./support/fake-github.ts";
 import { labels, merged, outcome, revision, run, spent } from "./support/pull-rows.ts";
+import { clearRecords, rows } from "./support/records.ts";
 
 const DAY = 86_400_000;
 const SHA = "15abe61776fb7651148cdd48a2d766b6a0902377";

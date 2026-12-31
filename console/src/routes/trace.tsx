@@ -10,7 +10,7 @@ import { TraceChart } from "@/components/trace-chart";
 import { Card, CardContent } from "@/components/ui/card";
 
 import { type Trace, traceQuery } from "../lib/trace-api.ts";
-import { formatDuration, summaryOf } from "../lib/trace-summary.ts";
+import { formatDuration, formatUsd, summaryOf } from "../lib/trace-summary.ts";
 import { formatTime } from "../lib/words.ts";
 
 const pullNumber = v.optional(v.pipe(v.number(), v.integer(), v.minValue(1)));
@@ -54,9 +54,10 @@ function PullTrace({ account, repository, pr }: Props) {
   return (
     <>
       <QueryErrorNote error={error} />
-      <Card>
+      {/* 既定の overflow-hidden では、行の詳細を画面の端に留められない */}
+      <Card className="overflow-clip">
         <Summary trace={data} />
-        {data.spans.length > 0 && <TraceChart spans={data.spans} />}
+        {data.spans.length > 0 && <TraceChart spans={data.spans} dropped={data.dropped_spans} />}
       </Card>
     </>
   );
@@ -74,7 +75,7 @@ function Summary({ trace }: Readonly<{ trace: Trace }>) {
     ["スパン", trace.spans.length],
     ["別のエージェント", subagents ?? "記録なし"],
     ["失敗と突き返し", failed],
-    [estimated ? "費用（推定を含む）" : "費用", cost === null ? "記録なし" : `$${cost.toFixed(2)}`],
+    [estimated ? "費用（推定を含む）" : "費用", cost === null ? "記録なし" : formatUsd(cost)],
   ] as const;
   return (
     <CardContent className="grid gap-4">

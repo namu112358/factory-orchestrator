@@ -145,6 +145,7 @@
         ".mergify.yml",
         ".pullfrog/**",
         "scripts/annotations.ts",
+        "scripts/changed-tests.ts",
         "scripts/changed-workflows.ts",
         "scripts/check-pr-title.ts",
         "scripts/complexity-ratchet.ts",

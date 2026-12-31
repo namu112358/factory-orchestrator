@@ -29,8 +29,9 @@ import {
   seed,
   signIn,
 } from "./support/console.ts";
-import { clearRecords, Factory, issueLabel, MIN, rows } from "./support/factory.ts";
+import { Factory, issueLabel, MIN } from "./support/factory.ts";
 import { FakeFire } from "./support/fake-fire.ts";
+import { clearRecords, rows } from "./support/records.ts";
 import { newKey, register } from "./support/stored-port.ts";
 
 const GO = "next:implement";

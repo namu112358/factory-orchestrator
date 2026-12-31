@@ -19,9 +19,10 @@ import {
 import { forgetReadTokens } from "../../src/github/read-token.ts";
 import { testAppPem } from "./support/app-key.ts";
 import { deliver, opened, REF } from "./support/attended.ts";
-import { clearRecords, count, Factory, rows } from "./support/factory.ts";
+import { Factory } from "./support/factory.ts";
 import { FAKE_REPOSITORY, type FakePull } from "./support/fake-github.ts";
 import { approvable, checks, fires, poke, SHA, start } from "./support/plan-flow.ts";
+import { clearRecords, count, rows } from "./support/records.ts";
 
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
@@ -243,9 +244,8 @@ describe("会話で進めた PR の直しが始まった後", () => {
         sender: { login: "someone" },
       },
     });
-    await f.webhook(
-      comment(7110, f.github.labelsOf(7110), "<!-- push-check-findings clone=0 -->\n### 記録"),
-    );
+    for (const mark of ["push-check-findings", "local-ci-record"])
+      await f.webhook(comment(7110, f.github.labelsOf(7110), `<!-- ${mark} clone=0 -->\n### 記録`));
     await f.settle();
     expect(fires(f, 7110), "フックの記録は答えでない").toHaveLength(1);
     await f.webhook(comment(7110, f.github.labelsOf(7110)));

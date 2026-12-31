@@ -215,3 +215,102 @@ describe("Issue の状況", () => {
     expect(await screen.findByText("読めません")).toBeTruthy();
   });
 });
+
+const POLICIES = "/api/accounts/acme/policies";
+const textOf = (allowed: string): string =>
+  `### 変えてよいこと\n\n${allowed}\n\n### 含まないこと\n\nお金の上限\n\n### 戻し方\n\nPR を戻す`;
+const listOf = (issues: Record<number, string>, admin = true) => {
+  const proposals = Object.entries(issues).map(([number, allowed]) => {
+    const written = { author: "dev-b", updated_at: 1_800_000_000_000 };
+    return { issue: Number(number), text: textOf(allowed), ...written };
+  });
+  return { repositories: [{ repository: "Acme/app", admin, proposals }] };
+};
+const withPolicies = (policies: unknown) =>
+  adminApi()
+    .on(STATUS, answer({ issues: [issue(), issue({ issue: 8, place: "running" })] }))
+    .on(`GET ${POLICIES}`, policies);
+const approveButton = () => screen.findByRole("button", { name: "この方針を承認する" });
+const openProposal = async (number = 7) => {
+  await openAt("/status");
+  await userEvent.click(await screen.findByRole("button", { name: `#${number} の方針の案を読む` }));
+  return within(await screen.findByRole("dialog"));
+};
+
+describe("方針の案", () => {
+  it("人の番の行から案を開き、キーボードだけで、出ている文のまま承認できる", async () => {
+    const fake = withPolicies(listOf({ 7: "宛先" })).on(`POST ${POLICIES}`, { commented: true });
+    await openAt("/status");
+    const mine = within(await screen.findByRole("region", { name: "人の番" }));
+    (await mine.findByRole("button", { name: "#7 の方針の案を読む" })).focus();
+    await userEvent.keyboard("{Enter}");
+    const dialog = within(await screen.findByRole("dialog"));
+    for (const title of ["変えてよいこと", "含まないこと", "戻し方"]) {
+      expect(dialog.getByRole("heading", { name: title })).toBeTruthy();
+    }
+    expect(dialog.getByText(/Approve を待たずにマージされます/u)).toBeTruthy();
+    const card = document.querySelector("[data-slot=card]");
+    const button = await approveButton();
+    for (let i = 0; i < 5 && document.activeElement !== button; i += 1) await userEvent.tab();
+    expect(document.activeElement).toBe(button);
+    fake.on(`GET ${POLICIES}`, listOf({}));
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(card?.contains(document.activeElement)).toBe(true));
+    expect(fake.sent.map(({ method, path, body }) => [method, path, body])).toEqual([
+      ["POST", POLICIES, { repository: "Acme/app", issue: 7, text: textOf("宛先") }],
+    ]);
+  });
+
+  it("開いている間に案が替わったら、古い案は承認されず、新しい案が出る", async () => {
+    const fake = withPolicies(listOf({ 7: "前の範囲" }));
+    const dialog = await openProposal();
+    fake
+      .on(`GET ${POLICIES}`, listOf({ 7: "新しい範囲" }))
+      .on(`POST ${POLICIES}`, { error: "画面の案が、今の案と違います" }, 409);
+    await userEvent.click(await approveButton());
+    expect(await dialog.findByText("新しい範囲")).toBeTruthy();
+    expect(dialog.queryByText("前の範囲")).toBeNull();
+    expect(dialog.getByRole("status").textContent).toContain("まだ承認していません");
+    expect(fake.sent).toHaveLength(1);
+    fake.on(`POST ${POLICIES}`, { commented: true });
+    await userEvent.click(await approveButton());
+    await waitFor(() => expect(fake.sent).toHaveLength(2));
+    expect(fake.sent[1]?.body).toMatchObject({ text: textOf("新しい範囲") });
+    // 開いたボタンが残っていれば、閉じた後のフォーカスはそこに戻る
+    const opener = await screen.findByRole("button", { name: "#7 の方針の案を読む" });
+    await waitFor(() => expect(document.activeElement).toBe(opener));
+  });
+
+  it("承認を待つ案がもう無ければ、承認のボタンを出さない", async () => {
+    const fake = withPolicies(listOf({ 7: "宛先" }));
+    const dialog = await openProposal();
+    fake
+      .on(`GET ${POLICIES}`, listOf({}))
+      .on(`POST ${POLICIES}`, { error: "閉じた Issue の案は承認できません" }, 409);
+    await userEvent.click(await approveButton());
+    expect(await dialog.findByText(/待っている案はもうありません/u)).toBeTruthy();
+    expect(dialog.queryByText("宛先")).toBeNull();
+    expect(dialog.queryByRole("button", { name: /承認/u })).toBeNull();
+  });
+
+  it("Issue へのコメントを書けていなければ、承認が有効なことを伝え、もう一度押せる", async () => {
+    const fake = withPolicies(listOf({ 7: "宛先" })).on(`POST ${POLICIES}`, { commented: false });
+    const dialog = await openProposal();
+    fake.on(`GET ${POLICIES}`, listOf({}));
+    await userEvent.click(await approveButton());
+    expect(await dialog.findByText(/承認は有効ですが/u)).toBeTruthy();
+    fake.on(`POST ${POLICIES}`, { commented: true });
+    await userEvent.click(await approveButton());
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(fake.sent).toHaveLength(2);
+  });
+
+  it("人の番に行の無い Issue の案も開け、管理しない人には承認を出さない", async () => {
+    withPolicies(listOf({ 8: "宛先" }, false));
+    const dialog = await openProposal(8);
+    expect(screen.getByRole("region", { name: "方針の案", hidden: true })).toBeTruthy();
+    expect(dialog.getByText(/承認できるのは/u)).toBeTruthy();
+    expect(dialog.queryByRole("button", { name: /承認/u })).toBeNull();
+  });
+});

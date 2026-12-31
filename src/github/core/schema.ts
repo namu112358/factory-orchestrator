@@ -119,10 +119,11 @@ export type Review = v.InferOutput<typeof reviewShape>;
 
 /**
  * オーケストレーターが書くコメントの印（`docs/jobs/questions.md`・`src/flow/core/interactive-note.ts`・`leftovers.ts` が付ける隠しコメント）。
- * PoC では持ち主と Routine が同じアカウントなので、書き手でなく印で自動コメントを見分ける。push-check-findings は、フック
- * （`.claude/hooks/push-report.mjs`）が人の資格で PR に書く記録（回の終わりに書くので、問いより後になる）
+ * PoC では持ち主と Routine が同じアカウントなので、書き手でなく印で自動コメントを見分ける。push-check-findings と
+ * local-ci-record は、フック（`.claude/hooks/push-report.mjs` と、Local CI のプラグイン）が人の資格で PR に書く記録（回の終わりに
+ * 書くので、問いより後になる）
  */
-const MARK = /<!--\s*(?:routines-metrics:|push-check-findings\b)/u;
+const MARK = /<!--\s*(?:routines-metrics:|(?:push-check-findings|local-ci-record)\b)/u;
 
 /**
  * issue_comment のコメント。本文は、自動コメントの印があるか・分割の案を認めるものか（marked）の真偽にして読み、文そのものは持たない（本文が読めなければ null）

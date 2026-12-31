@@ -15,8 +15,9 @@ import {
   seedWithHidden,
   signIn,
 } from "./support/console.ts";
-import { clearRecords, Factory, MIN, rows } from "./support/factory.ts";
+import { Factory, MIN } from "./support/factory.ts";
 import { FAKE_REPOSITORY } from "./support/fake-github.ts";
+import { clearRecords, rows } from "./support/records.ts";
 
 const PATH = "/api/accounts/acme/policies";
 const T = Date.UTC(2026, 11, 30);

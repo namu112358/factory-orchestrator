@@ -18,8 +18,9 @@ const span = (kind: string, minutes: [number, number], over: object = {}) => ({
   result: null,
   ...over,
 });
+const NO_COST = { cost_usd: null, cost_estimate: null, ai_calls: 0, tool_calls: 0 };
 const agent = (role: string, minutes: [number, number], over: object = {}) =>
-  span("agent", minutes, { role, model: null, cost_estimate: null, ...over });
+  span("agent", minutes, { role, model: null, ...NO_COST, ...over });
 const run = (basis: object[] | null) => span("run", [0, 20], { cost_basis: basis });
 const SPANS = [
   run(null),
@@ -152,6 +153,8 @@ const rowOf = (words: string): HTMLElement => {
   return found;
 };
 
+const detail = () => screen.queryByRole("region", { name: "行の詳細" });
+
 describe("スパンの木", () => {
   it("入れ子の順に、種類と結果を文字で出し、AI の呼び出しと道具は畳んでおく", async () => {
     await open({ spans: TREE });
@@ -204,16 +207,18 @@ describe("スパンの木", () => {
     expect(names()).toHaveLength(10);
     await user.keyboard("{End}");
     expect(at()).toContain("マージの列");
-    await user.keyboard("{Home}{Enter}");
+    await user.keyboard("{Home}{ArrowLeft}");
     expect(names()[1]).toBe("ローカルの検査 lint合格");
     expect(body().filter((row) => row.tabIndex === 0)).toEqual([document.activeElement]);
   });
 
-  it("押しても開け閉めできる", async () => {
+  it("矢印の印を押しても開け閉めでき、行は選ばない", async () => {
     await open({ spans: TREE });
-    await userEvent.click(rowOf("push"));
+    const mark = () => rowOf("push").querySelector("[data-toggle]") as HTMLElement;
+    await userEvent.click(mark());
     expect(names()).not.toContain("GitHub のチェック check失敗");
-    await userEvent.click(rowOf("push"));
+    expect(detail()).toBeNull();
+    await userEvent.click(mark());
     expect(names()).toContain("GitHub のチェック check失敗");
   });
 });
@@ -354,6 +359,11 @@ describe("全体図と拡大", () => {
     expect(shownFrame()).toBeNull();
   });
 
+  it("時刻が 1 つだけの記録では、区間の枠を出さない", async () => {
+    await open({ spans: [span("push", [0, 0])] });
+    expect(screen.getByRole("img", { name: "全体図" }).querySelectorAll("rect")).toHaveLength(1);
+  });
+
   it("1 分より狭くは拡大せず、時刻の記録が無ければ全体図を出さない", async () => {
     await open({ spans: [agent("main", [0, 3])] });
     await userEvent.click(button("拡大"));
@@ -363,5 +373,200 @@ describe("全体図と拡大", () => {
     cleanup();
     await open({ spans: [span("check", [0, 0], { start: null, end: null })] });
     expect(screen.queryByRole("img", { name: "全体図" })).toBeNull();
+  });
+});
+
+/** 詳細の項目を「題: 値」で */
+const items = () =>
+  [...(detail()?.querySelectorAll("dl > div") ?? [])].map((item) =>
+    [...item.children].map((part) => part.textContent).join(": "),
+  );
+const choose = async (words: string) => {
+  await userEvent.click(rowOf(words));
+  return items();
+};
+
+const SHARED = { cost_usd: 0.5, cost_estimate: "time-shared", tool_calls: 4 };
+// jsdom は、画面を送れない
+const scrolled = vi.fn<Element["scrollIntoView"]>();
+Element.prototype.scrollIntoView = scrolled;
+
+describe("行の詳細", () => {
+  it("エージェントの行で、モデル・費用・時間・回数・親・役目の根拠を出す", async () => {
+    const known = { model: "demo-model", cost_usd: 0.004, ai_calls: 3, tool_calls: 2 };
+    await open({ spans: [...TREE.slice(0, 2), child("main", agent("review", [5, 15], known))] });
+    const shown = await choose("サブエージェント 1");
+    expect(rowOf("サブエージェント 1").getAttribute("aria-selected")).toBe("true");
+    expect(shown[0]).toMatch(/^始まり: 2027\//u);
+    expect(shown.slice(1)).toEqual([
+      "時間: 10 分",
+      "モデル: demo-model",
+      "費用: $0.01 未満",
+      "呼び出しの回数: AI 3 回・道具 2 回",
+      "役目の根拠: 手元のレビューの記録と、終わりの時刻が合う",
+      "親: 本体 demo-model",
+    ]);
+  });
+
+  it("記録の無い項目は「記録なし」にし、種類が持たない項目は出さない", async () => {
+    const lost = child("gone", span("check", [0, 0], { name: "lost", start: null, end: null }));
+    await open({ spans: [...TREE, lost] });
+    expect((await choose("サブエージェント 2")).slice(2)).toEqual([
+      "モデル: 記録なし",
+      "費用: 記録なし",
+      "呼び出しの回数: AI 記録なし・道具 記録なし",
+      "役目の根拠: 役目は記録なし（レビューしていないとは限らない）",
+      "親: 本体 demo-model",
+    ]);
+    expect(await choose("lost")).toEqual(["始まり: 記録なし", "時間: 記録なし", "親: 記録なし"]);
+    expect(button("この区間に拡大").matches(":disabled")).toBe(true);
+    expect(await choose("push")).toHaveLength(1);
+    expect((await choose("AI の呼び出しと道具 1 件")).at(-1)).toMatch(/^親: サブエージェント 2/u);
+  });
+
+  it("人と進めた回は結び付けの根拠を出し、時刻で結んだものは推定だと分かる", async () => {
+    const costs = ["named", "time-only"].map((basis, i) => ({ basis, cost_usd: i + 1 }));
+    const main = agent("main", [0, 9], { cost_usd: 0, tool_calls: 1 });
+    const shared = agent("unknown", [1, 2], SHARED);
+    await open({ spans: [{ ...run(costs), id: "run" }, child("run", main), child("run", shared)] });
+    expect((await choose("人と進めた")).slice(2)).toEqual([
+      "費用の根拠: 名指しした PR: $1.00",
+      "費用の根拠: 時刻だけで結んだ PR（推定）: $2.00",
+    ]);
+    const linked = "費用の根拠: この回は、PR への結び付けに推定が入る";
+    const calls = "呼び出しの回数: AI 0 回・道具 1 回";
+    expect((await choose("本体")).slice(3, 6)).toEqual([
+      "費用（推定を含む）: $0.00",
+      linked,
+      calls,
+    ]);
+    const split = "費用の根拠: 同時に動いたものと等分した推定が入る";
+    const other = await choose("サブエージェント 1");
+    expect(other.slice(4, 7)).toEqual([split, linked, "呼び出しの回数: AI 記録なし・道具 4 回"]);
+  });
+
+  it("どのサブエージェントか分からない分は、費用をほかの行へ移したことを出し、推定とは書かない", async () => {
+    const over = { name: "unknown-subagent", cost_usd: 0, ai_calls: 5 };
+    await open({ spans: [agent("main", [0, 9]), agent("unknown", [1, 2], over)] });
+    expect((await choose("どのサブエージェントか記録なし")).slice(3, 6)).toEqual([
+      "費用: $0.00",
+      "費用の根拠: 時刻で結べた分は含まない（それぞれのサブエージェントの費用に入る）",
+      "呼び出しの回数: AI 5 回・道具 0 回",
+    ]);
+  });
+
+  it("キーボードだけで選び、詳細からその区間に拡大し、閉じると元の行に戻る", async () => {
+    await open({ spans: TREE });
+    const user = userEvent.setup();
+    rowOf("サブエージェント 1").focus();
+    await user.keyboard("{Enter}");
+    expect(scrolled.mock.contexts.at(-1)).toBe(rowOf("サブエージェント 1"));
+    expect(detail()?.textContent).toContain("サブエージェント 1（レビュー）");
+    await user.keyboard("{ArrowDown} ");
+    expect(detail()?.textContent).toContain("サブエージェント 2");
+    await user.tab();
+    await user.tab();
+    expect(document.activeElement).toBe(button("この区間に拡大"));
+    await user.keyboard("{Enter}");
+    // 10〜18 分
+    expect(barOf("サブエージェント 2")).toEqual([0, 100]);
+    expect(shownFrame()?.getAttribute("x")).toBe("25%");
+    await user.tab({ shift: true });
+    await user.keyboard("{Enter}");
+    expect(detail()).toBeNull();
+    expect(document.activeElement).toBe(rowOf("サブエージェント 2"));
+  });
+});
+
+const search = () => screen.getByRole("searchbox", { name: "行を名前で絞り込む" });
+const badOnly = () => screen.getByRole("switch", { name: "失敗と差し戻しだけ" });
+
+describe("行の絞り込み", () => {
+  it("名前で絞ると、当たった行と根までの親だけを残し、閉じていたまとめも開く", async () => {
+    await open({ spans: TREE });
+    await userEvent.type(search(), " bash ");
+    expect(names()).toEqual([
+      "回 実装",
+      "本体 demo-model",
+      "AI の呼び出しと道具 2 件失敗 1 件",
+      "道具 Bash失敗",
+    ]);
+    expect(rowOf("道具 Bash").getAttribute("aria-level")).toBe("4");
+    expect(screen.getByText("当てはまる行: 1 件")).toBeTruthy();
+    const strip = screen.getByRole("img", { name: "全体図" });
+    expect(strip.querySelectorAll("rect")).toHaveLength(TREE.length);
+  });
+
+  it("失敗と差し戻しだけにし、名前と重ねると両方に当たる行だけにする", async () => {
+    await open({ spans: TREE });
+    await userEvent.click(badOnly());
+    expect(names()).toEqual([
+      "回 実装",
+      "本体 demo-model",
+      "AI の呼び出しと道具 2 件失敗 1 件",
+      "道具 Bash失敗",
+      "サブエージェント 1（レビュー） 差し戻し",
+      "push 0123456",
+      "GitHub のチェック check失敗",
+    ]);
+    await userEvent.type(search(), "check");
+    expect(names()).toEqual(["push 0123456", "GitHub のチェック check失敗"]);
+  });
+
+  it("まとめた行の文字だけに当たっても残さず、当たりが無いことを文で出す", async () => {
+    await open({ spans: TREE });
+    await userEvent.type(search(), "2 件");
+    expect(screen.getByText("当てはまる行はありません。")).toBeTruthy();
+    expect(screen.queryByRole("treegrid")).toBeNull();
+  });
+
+  it("絞り込みを消すと、閉じた行と開いた行も含めて、元の木に戻る", async () => {
+    await open({ spans: TREE });
+    const press = (words: string) =>
+      userEvent.click(rowOf(words).querySelector("[data-toggle]") as HTMLElement);
+    await press("push");
+    await press("AI の呼び出しと道具 2 件");
+    const before = names();
+    await userEvent.type(search(), "check");
+    // 先に閉じていた親の中でも、当たりは見える
+    expect(names()).toEqual(["push 0123456", "GitHub のチェック check失敗"]);
+    await press("push");
+    expect(names()).toEqual(["push 0123456"]);
+    await userEvent.clear(search());
+    await userEvent.type(search(), "無い名前");
+    await userEvent.clear(search());
+    expect(names()).toEqual(before);
+    expect(screen.queryByText(/当てはまる行/u)).toBeNull();
+  });
+
+  it("キーボードだけで絞り込み、当たった行を選べる", async () => {
+    await open({ spans: TREE });
+    const user = userEvent.setup();
+    search().focus();
+    await user.keyboard("bash");
+    await user.tab();
+    expect(document.activeElement).toBe(badOnly());
+    await user.keyboard(" ");
+    expect(badOnly().getAttribute("aria-checked")).toBe("true");
+    await user.tab();
+    await user.keyboard("{End}{Enter}");
+    expect(detail()?.textContent).toContain("道具 Bash");
+  });
+
+  it("選んだ行が絞り込みで消えたら詳細も消し、絞り込みを消すと戻す", async () => {
+    await open({ spans: TREE });
+    await choose("ローカルの検査");
+    await userEvent.type(search(), "bash");
+    expect(detail()).toBeNull();
+    await userEvent.clear(search());
+    expect(detail()?.textContent).toContain("ローカルの検査 lint");
+  });
+
+  it("上限で省いた行があるときだけ、絞り込みで見つからないと出す", async () => {
+    await open({ spans: TREE, dropped_spans: 12 });
+    expect(screen.getByText("省いた 12 件は、絞り込みでは見つかりません。")).toBeTruthy();
+    cleanup();
+    await open({ spans: TREE });
+    expect(screen.queryByText(/絞り込みでは見つかりません/u)).toBeNull();
   });
 });
