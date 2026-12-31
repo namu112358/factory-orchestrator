@@ -4,7 +4,7 @@ import { repositoryOf } from "../repository/repository.ts";
 import { lastWeek, type ThreadReviewRequest } from "./core/thread-review.ts";
 import { dropReplaced, REPLACED } from "./thread-review-store.ts";
 
-/** 前の週の判定から、見直すものを選んで頼む所。毎時の仕事が、リポジトリごとに 1 回呼ぶ（受け手は thread-review.ts） */
+/** 前の週の判定から見直すものを選び、見直したものに結論を出すよう頼む所。毎時の仕事が、リポジトリごとに 1 回呼ぶ（受け手は thread-review.ts） */
 
 const CLOSED_LIMIT = 30;
 const OPEN_LIMIT = 10;
@@ -41,7 +41,30 @@ const PICK = `INSERT INTO review_thread_reviews
 /** 頼んだまま、これだけ過ぎても終わらないものは、依頼が失われた（止め札の間に捨てた・受け手が落ちた）とみなす */
 const LOST_MS = 6 * 60 * 60_000;
 
-const WAITING = "(state = 'picked' OR (state = 'asked' AND asked_at <= ?2))";
+/** mark: 頼む行に印（?3）を付ける・asked: 印の付いた行を、頼んだことにする */
+type Step = { kind: ThreadReviewRequest["kind"]; waiting: string; mark: string; asked: string };
+
+const REVIEW: Step = {
+  kind: "thread-review",
+  waiting: "(state = 'picked' OR (state = 'asked' AND asked_at <= ?2))",
+  mark: "state = 'picked', batch = ?3",
+  asked: "state = 'asked', asked_at = ?1 WHERE batch = ?2 AND state = 'picked'",
+};
+
+/** 見直しの答えは D1 に固まっているので、閉じた役の理由を見せても、もう変わらない */
+const CONCLUSION: Step = {
+  kind: "thread-conclusion",
+  waiting: `(state = 'reviewed' AND verdict <> 'unknown' AND (conclusion_state IS NULL
+    OR (conclusion_state = 'asked' AND conclusion_asked_at <= ?2)))`,
+  mark: "conclusion_state = NULL, conclusion_batch = ?3, agreed = (verdict = 'close') = closed",
+  asked: `conclusion_state = 'asked', conclusion_asked_at = ?1
+    WHERE conclusion_batch = ?2 AND state = 'reviewed' AND conclusion_state IS NULL`,
+};
+
+/** 見直しで判断できなかったものは、AI に聞かずに、結論も「判断できない」とする */
+const SETTLE_UNKNOWN = `UPDATE review_thread_reviews SET conclusion_state = 'concluded',
+    conclusion = 'unknown', concluded_at = ?1
+  WHERE repository = ?2 AND state = 'reviewed' AND verdict = 'unknown' AND conclusion_state IS NULL`;
 
 async function pick(env: Env, now: number): Promise<void> {
   const { from, until } = lastWeek(now);
@@ -53,30 +76,34 @@ async function pick(env: Env, now: number): Promise<void> {
 }
 
 /** 印は積む前に付け、頼んだことは積んだ後に残す。積めなければ、次の時間に頼み直す */
-async function ask(env: Env, ids: readonly number[], now: number): Promise<void> {
+async function ask(env: Env, step: Step, ids: readonly number[], now: number): Promise<void> {
   const batch = crypto.randomUUID();
   const mark = env.DB.prepare(
-    `UPDATE review_thread_reviews SET state = 'picked', batch = ?3 WHERE id = ?1 AND ${WAITING}`,
+    `UPDATE review_thread_reviews SET ${step.mark} WHERE id = ?1 AND ${step.waiting}`,
   );
   await env.DB.batch(ids.map((id) => mark.bind(id, now - LOST_MS, batch)));
-  await env.ISSUE_LABEL_QUEUE.send({ kind: "thread-review", batch } satisfies ThreadReviewRequest);
-  await env.DB.prepare(
-    `UPDATE review_thread_reviews SET state = 'asked', asked_at = ?1
-     WHERE batch = ?2 AND state = 'picked'`,
-  )
-    .bind(now, batch)
-    .run();
+  await env.ISSUE_LABEL_QUEUE.send({ kind: step.kind, batch } satisfies ThreadReviewRequest);
+  await env.DB.prepare(`UPDATE review_thread_reviews SET ${step.asked}`).bind(now, batch).run();
 }
 
-/** GitHub に書かないので、影でも見直す。閉じた判定と閉じなかった判定は、混ぜて頼む（並びから判定が分からないように） */
-export async function askThreadReviews(env: Env, now: number): Promise<void> {
-  if (isPaused(env.DIRECTOR_MODE) || !judgesReviewThreads(env)) return;
-  await pick(env, now);
+/** 閉じた判定と閉じなかった判定は、混ぜて頼む（並びから判定が分からないように） */
+async function askWaiting(env: Env, step: Step, now: number): Promise<void> {
   const { results } = await env.DB.prepare(
-    `SELECT id FROM review_thread_reviews WHERE repository = ?1 AND ${WAITING} ORDER BY random()`,
+    `SELECT id FROM review_thread_reviews WHERE repository = ?1 AND ${step.waiting}
+     ORDER BY random()`,
   )
     .bind(repositoryOf(env), now - LOST_MS)
     .all<{ id: number }>();
   const ids = results.map(({ id }) => id);
-  for (let at = 0; at < ids.length; at += BATCH) await ask(env, ids.slice(at, at + BATCH), now);
+  for (let at = 0; at < ids.length; at += BATCH)
+    await ask(env, step, ids.slice(at, at + BATCH), now);
+}
+
+/** GitHub に書かないので、影でも見直す */
+export async function askThreadReviews(env: Env, now: number): Promise<void> {
+  if (isPaused(env.DIRECTOR_MODE) || !judgesReviewThreads(env)) return;
+  await pick(env, now);
+  await askWaiting(env, REVIEW, now);
+  await env.DB.prepare(SETTLE_UNKNOWN).bind(now, repositoryOf(env)).run();
+  await askWaiting(env, CONCLUSION, now);
 }
