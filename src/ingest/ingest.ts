@@ -35,11 +35,11 @@ import {
 import { splitRequestOf } from "../github/core/split-approval.ts";
 import { workingAssigneeRequestOf } from "../github/core/working-assignee.ts";
 import { fetchWriter } from "../github/writer.ts";
+import { judgesReviewThreads } from "../repository/core/feature-settings.ts";
 import { isInstallationEvent } from "../repository/core/installation.ts";
 import { namingOf } from "../repository/naming.ts";
 import {
   checksApproval,
-  judgesReviewThreads,
   repositoryOf,
   usesTrunkMergeProtection,
 } from "../repository/repository.ts";

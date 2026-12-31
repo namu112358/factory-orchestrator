@@ -7,7 +7,8 @@ import {
   savedCostsCapped,
   savedMergeMode,
 } from "./core/merge-mode.ts";
-import { listManaged, whenManaged } from "./managers.ts";
+import { listManaged } from "./managed-list.ts";
+import { whenManaged } from "./managers.ts";
 import { type ApiAnswer, type PortsEnv, refuse } from "./ports-api.ts";
 import type { Session } from "./session.ts";
 import { MALFORMED, rowNamed, writeSetting } from "./settings-store.ts";

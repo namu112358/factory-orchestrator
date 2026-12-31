@@ -14,7 +14,8 @@ import {
   slackTestProblem,
   type SlackUserChange,
 } from "./core/slack-target.ts";
-import { managesAccount, listManaged, whenManaged } from "./managers.ts";
+import { listManaged } from "./managed-list.ts";
+import { managesAccount, whenManaged } from "./managers.ts";
 import { type ApiAnswer, type PortsEnv, refuse } from "./ports-api.ts";
 import type { Session } from "./session.ts";
 import { MALFORMED, rowNamed, whenReady, writeSetting } from "./settings-store.ts";
