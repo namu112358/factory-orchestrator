@@ -13,8 +13,8 @@ import { testAppPem } from "./support/app-key.ts";
 const MINE = "my-account/app";
 const THEIRS = "their-account/app";
 
-/** App の持ち主は my-account。installed は App の入っているアカウント（null なら 502）、brokenPage は 502 を返すページ */
-const github = (o: { owner?: number; installed?: string[] | null; brokenPage?: number } = {}) => {
+/** App の持ち主は my-account。installed は App の入っているアカウント、brokenPage は一覧で 502 を返すページ */
+const github = (o: { owner?: number; installed?: string[]; brokenPage?: number } = {}) => {
   const asked: string[] = [];
   const fetcher = ((input: RequestInfo | URL) => {
     const { pathname, searchParams } = new URL(
@@ -26,11 +26,10 @@ const github = (o: { owner?: number; installed?: string[] | null; brokenPage?: n
       return Promise.resolve(
         Response.json({ owner: { login: "My-Account" } }, { status: o.owner ?? 200 }),
       );
-    if (pathname === "/app/installations" && o.installed !== null && page !== o.brokenPage) {
-      const shown = (o.installed ?? ["My-Account"]).slice((page - 1) * 100, page * 100);
-      return Promise.resolve(Response.json(shown.map((login) => ({ account: { login } }))));
-    }
-    return Promise.resolve(Response.json({}, { status: 502 }));
+    if (pathname !== "/app/installations" || page === o.brokenPage)
+      return Promise.resolve(Response.json({}, { status: 502 }));
+    const shown = (o.installed ?? ["My-Account"]).slice((page - 1) * 100, page * 100);
+    return Promise.resolve(Response.json(shown.map((login) => ({ account: { login } }))));
   }) as typeof fetch;
   return { asked, fetcher };
 };
@@ -93,9 +92,7 @@ describe("otherAccountCheck", () => {
   it("GitHub が答えないときは、飛ばさない", async () => {
     const values = await app();
     expect(await otherAccountCheck(values, github({ owner: 502 }).fetcher)(THEIRS)).toBe(false);
-    expect(await otherAccountCheck(values, github({ installed: null }).fetcher)(THEIRS)).toBe(
-      false,
-    );
+    expect(await otherAccountCheck(values, github({ brokenPage: 1 }).fetcher)(THEIRS)).toBe(false);
   });
 
   it("App が無い・個人のトークンがあるときは、GitHub に聞かずに回す", async () => {
