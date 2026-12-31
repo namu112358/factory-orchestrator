@@ -4,7 +4,8 @@
 import { runInDurableObject } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { Factory, MIN } from "./support/factory.ts";
+import { Factory } from "./support/factory.ts";
+import { MIN } from "./support/inputs.ts";
 import { approvable, checks, fired, GO, poke, put, SHA, STOP } from "./support/plan-flow.ts";
 import { clearRecords } from "./support/records.ts";
 

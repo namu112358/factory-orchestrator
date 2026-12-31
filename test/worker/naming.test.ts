@@ -10,7 +10,8 @@ import { handleClaim } from "../../src/dispatch/routine.ts";
 import { promiseOf } from "../../src/flow/core/promise.ts";
 import worker from "../../src/index.ts";
 import { handleGithub } from "../../src/ingest/ingest.ts";
-import { Factory, issueLabel, pullRepos } from "./support/factory.ts";
+import { Factory } from "./support/factory.ts";
+import { issueLabel, pullRepos } from "./support/inputs.ts";
 import { GO } from "./support/plan-flow.ts";
 import { clearRecords } from "./support/records.ts";
 
