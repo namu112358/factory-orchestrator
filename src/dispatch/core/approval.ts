@@ -4,7 +4,7 @@
  */
 import * as v from "valibot";
 
-import { approvalOutput, approvalReason, type MergeMode } from "../../flow/core/change-class.ts";
+import { approvalOutput, approvalReason, type ApprovalMode } from "../../flow/core/change-class.ts";
 import { APPROVAL_CHECK_NAME } from "../../flow/core/rules.ts";
 import { positiveInt, record } from "../../flow/core/schema.ts";
 import { read, text } from "../../github/core/schema.ts";
@@ -96,7 +96,7 @@ export const byRoutine = (pull: ApprovalPull, naming: Naming): boolean =>
     (one) => one.headRefOid === pull.headRefOid && issueOfBranch(one.headRefName, naming) !== null,
   );
 
-type Rule = { mode: MergeMode; base: string };
+type Rule = { mode: ApprovalMode; base: string };
 
 const reasonOfOne = (pull: Pull, { mode, base }: Rule): string | undefined => {
   if (pull.baseRefName !== base) return `向き先が ${base} でない`;
