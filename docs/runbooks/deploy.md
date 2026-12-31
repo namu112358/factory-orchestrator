@@ -9,7 +9,7 @@ Worker を配るのは、GitHub Actions のワークフロー `.github/workflows
 main への push では配りません。配るのは、版を出したときと、手で起動したとき（下の「起動する」）だけです。
 
 1. main への push ごとに、`.github/workflows/release.yml`（Release）の release-please が、版の PR（題は `chore(main): release <版>`）を作り直します。版の PR には、前の版からの変更履歴（`CHANGELOG.md`）と、`package.json` の版の上げが入ります。
-2. 版の PR では CI のジョブを流さず、Mergify も自分ではマージしません。画面に「Approve workflows to run」が出ても、押す必要はありません（押さなくても列に入ります）。**配ると決めるのは人**です。「配る前に見る変更」のコメント（前の版からの大きい変更・守りを弱める変更・リスクが高い変更・費用が増える変更の一覧と、畳んだ残りの全部。main への push のたびに `scripts/release-review.ts` が書き直す。PR ごとの「取り消し」の印は、1 本だけ main から取り消したときに衝突するかで、検査が通るかは示さない。「方針」の印は、承認済みの方針の範囲内と AI が判定して、区分の Approve を待たせなかった PR なので、範囲に収まっているかを見る）と変更履歴を読み（マージの前に聞いてほしかったものがあれば、その行の「止めるべきだった」を押すと、Issue の下書きが開く）、当てていないマイグレーション（`migrations/`）が無いかを確かめてから、持ち主が版の PR に `@mergifyio queue` とコメントします。Mergify が版の PR 用の列（`.mergify.yml` の `release`）に入れ、Socket が通っていればマージします。コメントできるのは持ち主だけです。版の PR は、先に列にいる PR より前に出ます（`priority_rules`）。main より遅れると列に入らず、入った後でも外れます。release-please は、変更履歴に載らない変更（書き直しや CI など）だけが入ったときも版の PR を作り直します（`release-please-config.json` の `always-update`）。作り直されると、待っていたコメントも Mergify が取り消すので、作り直された後にコメントし直します。main の ruleset は更新の制限で Mergify と迂回した管理者しか main を更新できないので、マージボタンで入れるには bypass が要ります。
+2. 版の PR では CI のジョブを流さず、Mergify も自分ではマージしません。画面に「Approve workflows to run」が出ても、押す必要はありません（押さなくても列に入ります）。**配ると決めるのは人**です。「配る前に見る変更」のコメント（前の版からの大きい変更・守りを弱める変更・リスクが高い変更・重いが取り消せる変更・費用が増える変更の一覧と、畳んだ残りの全部。main への push のたびに `scripts/release-review.ts` が書き直す。PR ごとの「取り消し」の印は、1 本だけ main から取り消したときに衝突するかで、検査が通るかは示さない。「方針」の印は、承認済みの方針の範囲内と AI が判定して、区分の Approve を待たせなかった PR なので、範囲に収まっているかを見る）と変更履歴を読み（マージの前に聞いてほしかったものがあれば、その行の「止めるべきだった」を押すと、Issue の下書きが開く）、当てていないマイグレーション（`migrations/`）が無いかを確かめてから、持ち主が版の PR に `@mergifyio queue` とコメントします。Mergify が版の PR 用の列（`.mergify.yml` の `release`）に入れ、Socket が通っていればマージします。コメントできるのは持ち主だけです。版の PR は、先に列にいる PR より前に出ます（`priority_rules`）。main より遅れると列に入らず、入った後でも外れます。release-please は、変更履歴に載らない変更（書き直しや CI など）だけが入ったときも版の PR を作り直します（`release-please-config.json` の `always-update`）。作り直されると、待っていたコメントも Mergify が取り消すので、作り直された後にコメントし直します。main の ruleset は更新の制限で Mergify と迂回した管理者しか main を更新できないので、マージボタンで入れるには bypass が要ります。
 3. マージした push で、release-please がタグと GitHub Release を作り、同じ実行の中で Deploy を呼びます（`GITHUB_TOKEN` で作った Release は、`release` の出来事でほかのワークフローを起こさないため）。
 
 版と変更履歴は、PR の題（squash の commit の題）から作ります。題は `<種類>(<scope>): <題>` にします。種類は `release-please-config.json` の `changelog-sections` に、scope は `release-scopes.json` にあるものだけで、PR の CI の `check` が確かめます。`feat`（版の 2 つ目の数を上げる）・`fix`・`perf`・`revert` が変更履歴に出て、scope が要ります。ほか（`docs`・`ci`・`chore` など）は出ず、scope を省けます。
@@ -124,7 +124,7 @@ Worker を足すときは、3 と 4 だけを行います（[add-repository.md](
 
 ## 起動する
 
-版を出したときに動くほか、値を変えたときなどに手で起動します。手の起動では、版を作らずに main の先頭を配ります。
+版を出したときに動くほか、値を変えたときなどに手で起動します。手の起動では、版を作らずに main の先頭を配ります。マージの前に人が見ていない変更も本番に出るので、先に、開いている版の PR の「配る前に見る変更」を読みます。
 
 1. Actions → Deploy → Run workflow を開き、ブランチは `main` を選びます。
 2. `only` は空のままにします（並べた全 Worker に配る）。1 つだけ配るときは、その環境の名前を入れます。
@@ -170,7 +170,7 @@ Worker を足すときは、3 と 4 だけを行います（[add-repository.md](
 
 ## 戻す
 
-配った後の 24 時間に失敗がはっきり増えると、Slack のまとめのチャンネルに「Worker を配った後に、失敗が増えています」と 1 度だけ出ます（[worker.md](../design/worker.md) の「配った後の見張り」）。並んだ種類の失敗を Worker のログで見て、配布のせいなら、次の手順で戻します。GitHub や Claude の障害なら、戻さずに待ちます。
+配った後の 24 時間に失敗がはっきり増えると、Slack のまとめのチャンネルに「Worker を配った後に、失敗が増えています」と 1 度だけ出て、このリポジトリに「配った後に失敗が増えている」の Issue もできます（開いているものがあれば、重ねて作りません。[worker.md](../design/worker.md) の「配った後の見張り」）。並んだ種類の失敗を Worker のログで見て、配布のせいなら、次の手順で戻します。GitHub や Claude の障害なら、戻さずに待ちます。
 
 戻す道は 2 つです。
 

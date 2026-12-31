@@ -112,7 +112,10 @@ const compareShape = record({ files: v.array(v.unknown()) });
 /** `GET /compare` が返すファイルの上限。ここまで来たら、残りがあるかを答えから見分けられない */
 const MAX_COMPARED = 300;
 
-type Changes = ReadonlyMap<string, { kind: string; patch: string | null }>;
+/** previous: 改名の元 */
+type Change = { kind: string; patch: string | null; previous: string | null };
+
+export type Changes = ReadonlyMap<string, Change>;
 
 /** @@ の行番号は、土台を取り込むだけで変わる */
 const hunks = (patch: string): string => patch.replaceAll(/^@@.*$/gmu, "@@");
@@ -121,13 +124,17 @@ const hunks = (patch: string): string => patch.replaceAll(/^@@.*$/gmu, "@@");
 export function changesOf(json: unknown): Changes | null {
   const files = read(compareShape, json)?.files;
   if (files === undefined || files.length >= MAX_COMPARED) return null;
-  const changes = new Map<string, { kind: string; patch: string | null }>();
+  const changes = new Map<string, Change>();
   for (const row of files) {
     const f = read(fileShape, row);
     if (f === null) return null;
     // 大きいファイルとバイナリには patch が無いので、中身の SHA で比べる
     const kind = JSON.stringify([f.status, f.previous_filename, f.patch === null ? f.sha : null]);
-    changes.set(f.filename, { kind, patch: f.patch === null ? null : hunks(f.patch) });
+    changes.set(f.filename, {
+      kind,
+      patch: f.patch === null ? null : hunks(f.patch),
+      previous: f.previous_filename,
+    });
   }
   return changes;
 }
@@ -151,23 +158,25 @@ const QUIET = [
 const changesBehavior = (path: string): boolean => !QUIET.some((q) => q.test(path));
 
 /**
- * 証拠の commit から頭までに、PR の変更の中身が変わったファイルのうち、動きに関わるもの。
+ * 前の commit から頭までに、PR の変更の中身が変わったファイル。証拠の印と、承認を外す判定（approval-recall.ts）が使う。
  * 2 つの commit を直に比べず、それぞれが土台に足した変更どうしを比べる（土台の取り込みを、PR の変更と数えないため）。
  * 前後の行も比べるのは、同じ行を別の所へ動かした変更を見落とさないため。取り込みの commit だけ（mergedOnly）なら動かしていないので、
  * 土台が近くを変えただけのファイルを数えないように、前後の行は見ない
  */
-export function changedSince(atEvidence: Changes, atHead: Changes, mergedOnly: boolean): string[] {
+export function changedPaths(earlier: Changes, atHead: Changes, mergedOnly: boolean): string[] {
   const same = (path: string): boolean => {
-    const [before, after] = [atEvidence.get(path), atHead.get(path)];
+    const [before, after] = [earlier.get(path), atHead.get(path)];
     if (before?.kind !== after?.kind) return false;
     return mergedOnly
       ? changedLines(before?.patch) === changedLines(after?.patch)
       : before?.patch === after?.patch;
   };
-  return [...new Set([...atEvidence.keys(), ...atHead.keys()])]
-    .filter((path) => changesBehavior(path) && !same(path))
-    .toSorted(byCodeUnit);
+  return [...new Set([...earlier.keys(), ...atHead.keys()])].filter((path) => !same(path));
 }
+
+/** 証拠の commit から頭までに中身が変わったファイルのうち、動きに関わるもの */
+export const changedSince = (atEvidence: Changes, atHead: Changes, mergedOnly: boolean): string[] =>
+  changedPaths(atEvidence, atHead, mergedOnly).filter(changesBehavior).toSorted(byCodeUnit);
 
 const treeShape = record({
   truncated: v.literal(false),
