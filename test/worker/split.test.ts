@@ -3,11 +3,13 @@
  * 値はすべて作り物
  */
 import { runInDurableObject } from "cloudflare:test";
+import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { nextAutoPickDayAt } from "../../src/director/core/auto-pick.ts";
 import type { Director } from "../../src/director/director.ts";
 import { GITHUB_SYNC_MAX_ATTEMPTS } from "../../src/dispatch/core/dispatch.ts";
+import { forgetAutoStage } from "../../src/repository/auto-stage.ts";
 import { Factory } from "./support/factory.ts";
 import { FAKE_ID_BASE } from "./support/fake-github.ts";
 import { HOUR, MIN } from "./support/inputs.ts";
@@ -17,6 +19,7 @@ import { clearRecords, rows } from "./support/records.ts";
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
   await clearRecords();
+  forgetAutoStage();
 });
 
 afterEach(() => {
@@ -382,6 +385,153 @@ describe("自動で進める範囲の Issue", () => {
       expect(f.github.comments.get(9857)).toHaveLength(2);
     },
   );
+});
+
+describe("自動で進める範囲が「広い」", () => {
+  const whole = { risk: "risk:severe", effort: "effort:high" };
+  const HEAVY = {
+    ...PLAN,
+    whole,
+    children: [child("api"), { ...child("store"), risk: "risk:critical" }],
+  };
+  const OUTSIDER = { login: "stranger", association: "NONE" };
+
+  const setStage = (stage: string, perDay: number | null = 5) =>
+    env.DB.prepare(
+      "INSERT INTO auto_scope_changes (stage, per_day, changed_by, changed_at) VALUES (?, ?, 'boss', 0)",
+    )
+      .bind(stage, perDay)
+      .run();
+
+  async function later(f: Factory): Promise<void> {
+    await f.advance(HOUR);
+    await f.settle();
+  }
+
+  it("範囲の外の Issue と risk:critical の子を含む案も、コメント無しで分かれ、理由と取り消し方を書く", async () => {
+    await setStage("wide");
+    const f = await live();
+    await propose(f, 9861, HEAVY, ["risk:severe"]);
+    const text = f.github.comments.get(9861)?.at(-1);
+    expect(text).toContain("「自動で進める範囲」が「広い」なので");
+    expect(text).toContain("not planned");
+    await later(f);
+    expect(f.github.created).toHaveLength(2);
+    expect(f.github.labelsOf(9861)).toContain("type:epic");
+    expect(await rows("SELECT approved_by, auto_reason FROM issue_splits")).toEqual([
+      { approved_by: "(auto)", auto_reason: "wide" },
+    ]);
+  });
+
+  it.each([
+    { name: "行が無い", stages: [] },
+    { name: "standard に戻した", stages: [["wide"], ["standard"]] },
+    { name: "知らない値", stages: [["wide"], ["wider"]] },
+    { name: "1 日の上限が無い", stages: [["wide", null]] },
+  ] as { name: string; stages: [string, (number | null)?][] }[])(
+    "$name なら、範囲の外の案は認めるまで作らない",
+    async ({ stages }) => {
+      for (const stage of stages) await setStage(...stage);
+      const f = await live();
+      await propose(f, 9862, HEAVY);
+      expect(f.github.comments.get(9862)?.at(-1)).toContain("### 決めてください");
+      await later(f);
+      expect(f.github.created).toEqual([]);
+    },
+  );
+
+  it.each([
+    { name: "外の人の Issue", role: "read" },
+    { name: "書いた人を確かめられない Issue", role: null },
+    { name: "問いと一緒に届いた案", extra: { comment_id: 77 } },
+    { name: "実装しない種類の Issue", added: "type:spike" },
+  ])("$name は、認めるまで分かれない", async ({ role, extra, added }) => {
+    await setStage("wide");
+    const f = await live();
+    const token = await refining(f, 9863);
+    if (role !== undefined) f.github.authors.set(9863, OUTSIDER);
+    // 権限を聞けない（login が読めない）
+    if (role === null) f.github.authors.set(9863, { ...OUTSIDER, login: "" });
+    if (added !== undefined) f.github.labels.get(9863)?.add(added);
+    expect(await f.done(9863, 1, "blocked", token, { split: HEAVY, ...extra })).toBe(200);
+    await f.settle();
+    expect(f.github.comments.get(9863)?.at(-1)).toContain("### 決めてください");
+    await later(f);
+    expect(f.github.created).toEqual([]);
+  });
+
+  it("書き込みの権限を聞けた人の Issue は分かれ、外の人の Issue でも、範囲の内の案は標準と同じに分かれる", async () => {
+    await setStage("wide");
+    const f = await live();
+    f.github.permissions.set("stranger", "write");
+    f.github.authors.set(9864, OUTSIDER);
+    await propose(f, 9864, HEAVY);
+    await later(f);
+    expect(f.github.created).toHaveLength(2);
+    f.github.permissions.delete("stranger");
+    f.github.authors.set(9760, OUTSIDER);
+    const inside = { risk: "risk:moderate", effort: "effort:medium" };
+    await propose(f, 9760, { ...PLAN, whole: inside });
+    await later(f);
+    expect(f.github.created).toHaveLength(4);
+  });
+
+  it("案を出した後に standard に戻すと、覚えている間でも作らずに知らせ、/split で分けられる", async () => {
+    await setStage("wide");
+    const f = await live();
+    const id = await propose(f, 9866, HEAVY);
+    await setStage("standard");
+    await f.advance(40_000);
+    await f.settle();
+    expect(f.github.created).toEqual([]);
+    expect(f.github.comments.get(9866)?.at(-1)).toContain("「標準」に戻った");
+    await comment(f, 9866, `/split ${id}`);
+    await f.settle();
+    expect(f.github.created).toHaveLength(2);
+  });
+
+  it("wide で出した案でも、分ける前に人が実装しない種類を付けたら作らない", async () => {
+    await setStage("wide");
+    const f = await live();
+    await propose(f, 9867, HEAVY);
+    f.github.labels.get(9867)?.add("type:spike");
+    await later(f);
+    expect(f.github.created).toEqual([]);
+    expect(f.github.comments.get(9867)?.at(-1)).toContain("ラベルが変わった");
+  });
+
+  it("前からある案は、wide に替えても分かれない。書き終える前に落ちた /done の呼び直しでも同じ", async () => {
+    const f = await live();
+    await propose(f, 9868, HEAVY);
+    const token = await refining(f, 9869);
+    const send = () => f.done(9869, 1, "blocked", token, { split: HEAVY });
+    const failed = failOnce(f, {
+      hits: (r) => r.method === "POST" && r.url.endsWith("/issues/9869/comments"),
+      reached: false,
+      after: () => undefined,
+    });
+    expect(await send()).toBe(502);
+    expect(failed()).toBe(true);
+    await setStage("wide");
+    forgetAutoStage();
+    expect(await send()).toBe(200);
+    await f.settle();
+    await later(f);
+    expect(f.github.comments.get(9869)?.at(-1)).toContain("### 決めてください");
+    expect(f.github.created).toEqual([]);
+  });
+
+  it("wide で分けた子も、1 日の上限に数える", async () => {
+    await setStage("wide");
+    const f = await live();
+    f.extraVars = { PLAN_AUTO_PICK_PER_DAY: "1", WIP_LIMIT_REFINE_SCOPE_PER_OWNER: "9" };
+    await propose(f, 9870, HEAVY);
+    await later(f);
+    const made = f.github.created.map((c) => c.number);
+    expect(made).toHaveLength(2);
+    await sweepOver(f, ...made);
+    expect(made.flatMap((n) => fires(f, n))).toHaveLength(1);
+  });
 });
 
 type Children = { api: number; store: number };

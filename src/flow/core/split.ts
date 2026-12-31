@@ -1,6 +1,6 @@
 /**
  * 大きい Issue を子の Issue に分ける案。リファインメントの回が `/done`（blocked）の split で渡し、オーケストレーターが
- * 子の Issue を作る。自動で進める範囲の Issue は人の承認を待たず、ほかは人が Issue のコメントで認めてから作る。案はオーケストレーターが D1 に持ち、GitHub の本文からは読まない（起票者が直せる本文を、認めた案として読まないため）。
+ * 子の Issue を作る。自動で進める範囲の Issue（設定が「広い」なら、範囲の外も）は人の承認を待たず、ほかは人が Issue のコメントで認めてから作る。案はオーケストレーターが D1 に持ち、GitHub の本文からは読まない（起票者が直せる本文を、認めた案として読まないため）。
  */
 import * as v from "valibot";
 
@@ -66,7 +66,10 @@ export type SplitChild = SplitPlan["children"][number];
 /** 人のログインと重ならない、自動で認めた印（issue_splits の approved_by と、頼みの login） */
 export const AUTO_APPROVER = "(auto)";
 
-/** 人の承認を待たずに分けてよいか。labels は Issue に今付いているラベルで、見立てと食い違えば重い側で決める */
+/** 承認を待たずに分ける理由。scope: 危険度と手間が自動の範囲・wide: 範囲の外だが、設定「自動で進める範囲」が「広い」 */
+export type AutoReason = "scope" | "wide";
+
+/** 危険度と手間だけで、人の承認を待たずに分けてよいか。labels は Issue に今付いているラベルで、見立てと食い違えば重い側で決める */
 export function splitsAlone(plan: SplitPlan, labels: readonly string[]): boolean {
   if (plan.whole === undefined || excluded(labels)) return false;
   const { risk, effort } = plan.whole;
@@ -168,17 +171,33 @@ const details = (summary: string, body: readonly string[]): string[] => [
   "",
 ];
 
-/** 案の後に書く、これからどうなるか。auto は、承認を待たずに分けるとき */
-function nextLines(id: string, rest: boolean, auto: boolean): string[] {
+/** 承認を待たない理由と、範囲の外を分けたときの取り消し方 */
+function autoLines(reason: AutoReason, rest: boolean): string[] {
+  if (reason === "scope")
+    return [
+      "危険度と手間が自動で進める範囲なので、承認を待たずに分けます。することはありません。",
+      "",
+    ];
+  const resume = rest
+    ? "この Issue の本文を、折りたたみの「分ける前の本文」に戻して"
+    : "この Issue の `type:epic` を外して";
+  return [
+    "設定「自動で進める範囲」が「広い」なので、危険度と手間によらず、承認を待たずに分けます。することはありません。",
+    "",
+    `- 分けた後に取り消すなら、始まっていない子を「not planned」で閉じます。分けずに続けるなら、${resume} \`${LABELS.refine}\` を付けます。`,
+  ];
+}
+
+/** 案の後に書く、これからどうなるか。auto は、承認を待たずに分ける理由（待つなら null） */
+function nextLines(id: string, rest: boolean, auto: AutoReason | null): string[] {
   const command = ["  ```", `  /split ${id}`, "  ```", ""];
-  if (auto) {
+  if (auto !== null) {
     return [
       rest
         ? "このあと、上の Issue を同じ Epic に足します。この Issue は残りの仕事に狭め、上がすべて終わってから進めます。"
         : "このあと、この Issue は Epic（`type:epic`）になり、上の Issue がその子になります。",
       "",
-      "危険度と手間が自動で進める範囲なので、承認を待たずに分けます。することはありません。",
-      "",
+      ...autoLines(auto, rest),
       "- しばらく待っても分かれなければ、次の 1 行だけのコメントで分けられます（書き込みの権限がある人だけ）。",
       "",
       ...command,
@@ -199,12 +218,12 @@ function nextLines(id: string, rest: boolean, auto: boolean): string[] {
   ];
 }
 
-/** 案のコメント。auto は、承認を待たずに分けるとき */
+/** 案のコメント。auto は、承認を待たずに分ける理由 */
 export function splitComment(o: {
   issue: number;
   id: string;
   plan: SplitPlan;
-  auto?: boolean;
+  auto?: AutoReason | null;
 }): string {
   const { children, rest, covers } = o.plan;
   const at = new Map<string, string>([
@@ -221,7 +240,7 @@ export function splitComment(o: {
       return `${i + 1}. **${c.title}**（\`${c.effort}\`・\`${c.risk}\`${after}）`;
     }),
     "",
-    ...nextLines(o.id, rest !== undefined, o.auto === true),
+    ...nextLines(o.id, rest !== undefined, o.auto ?? null),
     ...details(
       "元の受入条件の割り当て",
       bullets(covers.map((c) => `${c.criterion} → ${names(c.by)}`)),

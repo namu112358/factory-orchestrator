@@ -134,6 +134,16 @@ describe("案のコメントと本文", () => {
     assert.match(comment, /大きいか、目的が 2 つ以上ある/u);
   });
 
+  it("「広い」で分ける案の取り消し方は、Epic にするか、元の Issue を狭めるかで変わる", () => {
+    const { goal, tasks, acceptance } = child("rest");
+    const rest = plan({ rest: { goal, tasks, acceptance } });
+    const wide = (input: unknown) =>
+      splitComment({ issue: 7, id, plan: parsedPlan(input), auto: "wide" });
+    assert.match(wide(plan()), /`type:epic` を外して/u);
+    assert.match(wide(rest), /「分ける前の本文」に戻して/u);
+    assert.doesNotMatch(wide(rest), /type:epic/u);
+  });
+
   it("引用や、ほかの文のあるコメントは、認めたと読まない", () => {
     for (const body of [`/split ${id} でよい`, `> /split ${id}`, "/split", "/split XYZ", "はい"])
       assert.equal(approvedPlan(body), null, body);

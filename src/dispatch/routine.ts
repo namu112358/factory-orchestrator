@@ -275,7 +275,7 @@ async function recordOpened(
 }
 
 /**
- * split の付いた `/done` で、分割の案を残してコメントに書く（自動で進める範囲なら、分ける頼みも積む）。合言葉と回と仕事を先に確かめる。書いたコメントの番号を返す
+ * split の付いた `/done` で、分割の案を残してコメントに書く（承認を待たない案なら、分ける頼みも積む）。合言葉と回と仕事を先に確かめる。書いたコメントの番号を返す
  * （前に受けた終わりの呼び直し・影なら null）
  */
 function splitForDone(
@@ -293,7 +293,7 @@ function splitForDone(
 }
 
 async function recordSplit(
-  { issue, run, outcome, token }: DoneInput & { token: string },
+  { issue, run, outcome, token, commentId }: DoneInput & { token: string },
   plan: SplitPlan,
   env: Env,
   deps: Deps,
@@ -301,7 +301,9 @@ async function recordSplit(
   const checked = await directorOf(env).checkDone({ issue, run, outcome, token });
   if (!checked.ok) return refused(checked.reason);
   if (checked.job !== "refine") return refused("mismatch");
-  return checked.repeated ? null : proposeSplit({ issue, run, plan }, env, deps);
+  return checked.repeated
+    ? null
+    : proposeSplit({ issue, run, plan, asked: commentId !== undefined }, env, deps);
 }
 
 /**
