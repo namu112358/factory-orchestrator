@@ -631,6 +631,9 @@ describe("push の前の検査が終わらなかったとき（prereview-bridge�
       assert.match(push.stderr, /終わらずに落ちた/u);
       assert.equal(run("git status").status, 0);
     }
+    // 起動役の無い古いブランチに切り替えたとき、戻るためのコマンドまで断らない（dash は、ファイルが無いと 2 で終わる）
+    rmSync(join(repo, ".claude/hooks/push-check.sh"));
+    assert.equal(run("git checkout -").status, 0);
   });
 });
 
