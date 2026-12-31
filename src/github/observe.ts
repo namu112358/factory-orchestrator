@@ -6,7 +6,7 @@ import { RequestError } from "@octokit/request-error";
 
 import type { Naming } from "../repository/core/naming.ts";
 import type { GithubClient } from "./client.ts";
-import { maybeReady, readAttended, readyToReview } from "./core/attended.ts";
+import { countedHead, maybeReady, readAttended, readyToReview } from "./core/attended.ts";
 import { needsLinkedRead } from "./core/linked-read.ts";
 import {
   authorToAsk,
@@ -49,6 +49,9 @@ export type ObservedTouch = {
   files: { sha: string; paths: string[] | null } | null;
 };
 
+/** 会話で進めた PR の触るファイル。counted: 重なりに数える PR か。files: 頭の変更ファイル（読んだときだけ） */
+type AttendedTouch = { counted: boolean; files: ObservedTouch["files"] };
+
 /** 読んだ答え。outcome が ok でなければ observed は null */
 export type ObservedRead = {
   outcome: "ok" | "not-found" | "failed" | "rate-limited" | "skipped";
@@ -56,6 +59,7 @@ export type ObservedRead = {
   calls: number;
   observed: Observed | null;
   touch?: ObservedTouch;
+  attendedTouch?: AttendedTouch;
 };
 
 /**
@@ -293,7 +297,7 @@ async function readTouch(
 }
 
 async function readFiles(
-  row: PullRow,
+  row: Pick<PullRow, "number" | "headSha">,
   { client, repo }: Reader,
 ): Promise<{ sha: string; paths: string[] | null }> {
   try {
@@ -387,6 +391,8 @@ type AttendedFrom = Via & {
   knownGates: readonly string[];
   wasReady: (sha: string) => boolean;
   isWriter: (login: string) => Promise<WriterAnswer>;
+  wantFiles: boolean;
+  touchSha: string | null;
 };
 
 /** 会話で進めた draft の PR を、Ready にしてよいか（チェック（ページごとに 1 回）とレビュー（1 回）と、権限を聞いた回数だけ読む） */
@@ -407,7 +413,19 @@ async function readReady(
   return { ...observed, pull: { ...pull, ...waiting, attended } };
 }
 
-/** 会話で進めた PR の今の姿を読む（1 回。Ready にしうる draft なら、チェックとレビューも読む） */
+/** 重なりに数える PR か。wantFiles で、頭が touchSha と違えば、変更ファイルも読む（1 回） */
+async function readAttendedTouch(
+  json: unknown,
+  { pr, naming, from }: { pr: number; naming: Naming; from: AttendedFrom },
+  reader: Reader,
+): Promise<AttendedTouch> {
+  const headSha = countedHead(json, naming);
+  if (headSha === null) return { counted: false, files: null };
+  if (!from.wantFiles || headSha === from.touchSha) return { counted: true, files: null };
+  return { counted: true, files: await readFiles({ number: pr, headSha }, reader) };
+}
+
+/** 会話で進めた PR の今の姿を読む（1 回。Ready にしうる draft なら、チェックとレビューも、頭が替わっていれば変更ファイルも読む） */
 export function readAttendedPull(
   env: ReadEnv,
   pr: number,
@@ -428,7 +446,8 @@ export function readAttendedPull(
       };
     }
     const seen = await readReady(observed, naming, from, { reader, count });
-    return { outcome: "ok", detail: null, calls: count.calls, observed: seen };
+    const attendedTouch = await readAttendedTouch(data, { pr, naming, from }, reader);
+    return { outcome: "ok", detail: null, calls: count.calls, observed: seen, attendedTouch };
   });
 }
 

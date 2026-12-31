@@ -239,6 +239,7 @@ describe("題と本文のチェックだけを直した後（Issue #1112）を p
   it.each([
     ["issue-link", 9711],
     ["pr-title", 9712],
+    ["pr-size", 9716],
   ])(
     "%s を直した後に同じ頭で check が落ちたら、すぐ直しの回を起動する。くり返さない",
     async (name, issue) => {

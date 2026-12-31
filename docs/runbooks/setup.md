@@ -171,22 +171,35 @@ Sub issues は、閉じた親の Issue に開いた子が足されたときに�
 
 クラウドのセッションの既定の Node は 22 で、CI は 26 です。22 のままだと、CI で通るテストの一部が落ち、`local-ci.json` の検査のうち Node を使うものは「版が違う」と記録されて、CI と比べられません。
 
-1. クラウドの環境の設定のセットアップスクリプトに、次を足します。置くのは、人と進めるセッションの環境と、Routine の環境の両方です。もとのスクリプトがあれば、その後ろに足します（`exit` で終わるものなら、その `exit` の前）。
+1. どの環境にも、セットアップスクリプトとして下の同じ 1 本を貼ります（環境の設定の今の中身と置き換えます）。置くのは、人と進めるセッションの環境と、Routine の環境の両方です。環境ごとに違うと、環境を足すたびに何を入れるかを考え直すことになります。もとのスクリプトにリポジトリだけの準備があれば、置き換える前に、下の分け方でリポジトリの側へ移します。
+
+   - 環境のスクリプトには、どのリポジトリでも使う道具だけを置きます。環境とリポジトリの結び付きを外しても、どのリポジトリでも動くように、スクリプトの中でリポジトリのファイルは読みません。
+   - 依存の導入や DB の用意など、そのリポジトリだけの準備は、リポジトリのスクリプトに置き、そのリポジトリの AGENTS.md に「最初に流す」と書きます。`SessionStart` フックは、プロジェクトのスレッドと、リポジトリが 2 つ以上のセッションでは動かないためです（[公式の説明](https://code.claude.com/docs/en/cloud-environments#limitations-in-cloud-sessions)）。
 
    ```bash
    #!/bin/bash
+   # どの環境にも同じものを貼る。リポジトリごとの準備は、ここに書かず、リポジトリの側に置く。
    # 別の bash に渡す（|| の左の ( ) では set -e が効かず、ハッシュが合わなくても先へ進む）
    bash -euo pipefail <<'INSTALL' || echo "Node 26 を入れられなかった（既定の Node のまま始める）" >&2
    base=https://nodejs.org/dist/latest-v26.x
    work=$(mktemp -d)
    trap 'rm -rf "$work"' EXIT
    cd "$work"
-   curl -fsS --retry 3 -O "$base/SHASUMS256.txt"
+   get() { curl -fsS --retry 3 --connect-timeout 10 --max-time 90 -O "$1"; }
+   get "$base/SHASUMS256.txt"
    file=$(awk '/linux-x64\.tar\.xz$/ { print $2 }' SHASUMS256.txt)
-   curl -fsS --retry 3 -O "$base/$file"
+   get "$base/$file"
    grep " $file\$" SHASUMS256.txt | sha256sum -c -
-   mkdir -p /opt/node26 /root/.local/bin
-   tar xJf "$file" -C /opt/node26 --strip-components=1
+   # 別の場所で組み立て、動くと分かってから入れ替える（途中で失敗しても、前の Node 26 が残る）
+   new=/opt/node26.new
+   rm -rf "$new"
+   mkdir -p "$new" /root/.local/bin
+   tar xJf "$file" -C "$new" --strip-components=1
+   # npm install -g の置き先を、PATH の通った /root/.local にする（無いと、入れた道具が見つからない）
+   echo "prefix=/root/.local" >> "$new/lib/node_modules/npm/npmrc"
+   "$new/bin/node" --version
+   rm -rf /opt/node26
+   mv "$new" /opt/node26
    for name in node npm npx; do ln -sfn "/opt/node26/bin/$name" "/root/.local/bin/$name"; done
    INSTALL
    exit 0
