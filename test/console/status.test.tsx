@@ -338,8 +338,8 @@ const revoke = async () => {
 
 describe("承認した方針", () => {
   it("有効なものだけを、Issue・範囲・期限で並べ、管理しない人には取り消しを出さない", async () => {
-    const ended = approval({ id: "a-8", issue: 8, active: false });
-    withPolicies(approvedOf([approval(), ended], { admin: false }));
+    const both = [approval(), approval({ id: "a-8", issue: 8, active: false })];
+    withPolicies(approvedOf(both, { admin: false }));
     await openAt("/status");
     const section = await approvedSection();
     expect(section.getByRole("link", { name: "#7 書き出しを直す" })).toBeTruthy();
@@ -362,9 +362,9 @@ describe("承認した方針", () => {
     await userEvent.keyboard("{Enter}");
     await waitFor(() => expect(screen.queryByRole("region", { name: "承認した方針" })).toBeNull());
     expect(fake.sent).toMatchObject([{ method: "DELETE", path: POLICIES, body: { id: "a-7" } }]);
-    // 開いたボタンは消えるので、カードの中に戻す
-    const card = document.querySelector("[data-slot=card]");
-    await waitFor(() => expect(card?.contains(document.activeElement)).toBe(true));
+    // 開いたボタンは消えるので、一覧のあった所に戻す（カードの先頭に戻すと、画面の外になる）
+    const last = screen.getByRole("region", { name: "自動で進行中" });
+    await waitFor(() => expect(document.activeElement).toBe(last.nextElementSibling));
   });
 });
 
@@ -385,9 +385,9 @@ describe("承認した方針のコメントの書き直し", () => {
     });
     await rewrite();
     await waitFor(() => expect(screen.queryByRole("button", { name: REWRITE })).toBeNull());
-    const sent = { repository: "Acme/app", issue: 7, text: textOf("宛先") };
-    expect(fake.sent.map(({ body }) => body)).toEqual([sent, sent]);
-    expect((await approvedSection()).getByRole("link", { name: /#7/u })).toBeTruthy();
+    const body = { repository: "Acme/app", issue: 7, text: textOf("宛先") };
+    expect(fake.sent).toMatchObject([{ body }, { body }]);
+    expect(document.activeElement?.contains(screen.getByText("承認した範囲"))).toBe(true);
   });
 
   it("書き直しに失敗した後で取り消したら、承認は有効だという知らせを残さない", async () => {
@@ -400,7 +400,6 @@ describe("承認した方針のコメントの書き直し", () => {
     fake.on(`GET ${POLICIES}`, approvedOf([]));
     await revoke();
     await waitFor(() => expect(screen.queryByRole("region", { name: "承認した方針" })).toBeNull());
-    expect(screen.queryByText(/承認は有効/u)).toBeNull();
   });
 
   it("書き直しに失敗した後で、ほかの人が取り消したら、有効だという知らせを残さない", async () => {

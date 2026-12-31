@@ -303,8 +303,7 @@ const demoRun = (issue: number, job: string, firedAt: number, end: string | null
 ];
 
 const APPROVED_TEXT =
-  "### 変えてよいこと\n\n画面の文言と、一覧の並び順を変えられるようにする。\n\n" +
-  "### 含まないこと\n\n権限と、払うお金の上限\n\n### 戻し方\n\nこの方針で入った PR を戻す。";
+  "### 変えてよいこと\n\n画面の文言\n\n### 含まないこと\n\n権限\n\n### 戻し方\n\nPR を戻す";
 
 /** 承認を待つ方針の案。「人の番」の Issue に 1 つ */
 const policyProposal: Row = [

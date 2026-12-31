@@ -22,8 +22,8 @@ type Props = {
   action: string;
   destructive?: boolean;
   pending: boolean;
-  /** 閉じた後にフォーカスを戻す所。開いたボタンが消えるときに渡す（true は、開いたボタン） */
-  finalFocus?: () => HTMLElement | true | null;
+  /** 閉じた後にフォーカスを戻す所。開いたボタンが消えるときに渡す（true は開いたボタン、false は動かさない） */
+  finalFocus?: () => boolean;
   onConfirm: () => void;
   onClose: () => void;
 };

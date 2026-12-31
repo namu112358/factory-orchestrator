@@ -42,6 +42,7 @@ export function StatusCard({ account, status }: Props) {
   // 承認して一覧から消えた後も、ダイアログの中の知らせを読めるように、開いた案をここに残す
   const [opened, setOpened] = useState<Proposal | null>(null);
   const card = useRef<HTMLDivElement>(null);
+  const approved = useRef<HTMLDivElement>(null);
   const titleOf = (issue: number) => issues.find((i) => i.issue === issue)?.title;
   const mine = new Set(on("person").map((i) => i.issue));
   return (
@@ -62,9 +63,9 @@ export function StatusCard({ account, status }: Props) {
         />
       ))}
       <OtherProposals proposals={proposals.filter((p) => !mine.has(p.issue))} onOpen={setOpened} />
-      {policies !== undefined && (
-        <ApprovedPolicies account={account} policies={policies} titleOf={titleOf} after={card} />
-      )}
+      <div ref={approved} tabIndex={-1}>
+        {policies && <ApprovedPolicies {...{ account, policies, titleOf }} after={approved} />}
+      </div>
       <Manual repository={repository} issues={on("manual")} />
       {opened !== null && (
         <PolicyDialog

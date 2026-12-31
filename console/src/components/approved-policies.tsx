@@ -31,7 +31,7 @@ type Props = Readonly<{
   account: string;
   policies: RepositoryPolicies;
   titleOf: (issue: number) => string | undefined;
-  /** 押したボタンが消えたときに、代わりにフォーカスを戻す所 */
+  /** 押したボタンが消えたときに、代わりにフォーカスを戻す所。一覧が空でも、画面の同じ位置に残るもの */
   after: RefObject<HTMLElement | null>;
 }>;
 
@@ -42,20 +42,20 @@ function useRewrite({ account, policies: { repository }, after }: Props) {
     mutationFn: async ({ id, issue, text }: Approval) => {
       // 書き直しは承認と同じ要求なので、ほかの人が取り消した後に送ると、承認し直してしまう。先に読み直す
       const latest = await queryClient.fetchQuery({ ...query, staleTime: 0 });
-      const found = latest.repositories
-        .find((r) => r.repository === repository)
-        ?.approvals.find((a) => a.id === id);
+      const found = latest.repositories.flatMap((r) => r.approvals).find((a) => a.id === id);
       if (found?.active !== true) throw new Error(ENDED);
       if (found.comment_id !== null) return;
       const { commented } = await approvePolicy(account, { repository, issue, text });
       if (!commented) throw new Error(STILL);
     },
-    onSuccess: () => after.current?.focus(),
-    onSettled: () => queryClient.invalidateQueries({ queryKey: query.queryKey }),
+    onSettled: () => {
+      after.current?.focus();
+      return queryClient.invalidateQueries({ queryKey: query.queryKey });
+    },
   });
 }
 
-function useRevoke(account: string) {
+function useRevoke({ account, after }: Props) {
   const queryClient = useQueryClient();
   const { queryKey } = policiesQuery(account);
   const [asking, setAsking] = useState<Approval | null>(null);
@@ -65,11 +65,14 @@ function useRevoke(account: string) {
     apply: withoutApproval,
     onDone: () => setAsking(null),
   });
-  const isListed = (id: string) =>
-    queryClient
-      .getQueryData(queryKey)
-      ?.repositories.some((r) => r.approvals.some((a) => a.id === id)) === true;
-  return { asking, setAsking, revoke, isListed };
+  const returnFocus = () => {
+    const all = queryClient.getQueryData(queryKey)?.repositories ?? [];
+    const listed = all.some((r) => r.approvals.some((a) => a.id === asking?.id));
+    // 要素を渡すと、その中の初めのリンク（これから消える行）に移り、行と一緒にフォーカスが無くなる
+    if (!listed) after.current?.focus();
+    return listed;
+  };
+  return { asking, setAsking, revoke, returnFocus };
 }
 
 type Tried = Readonly<{ error: Error | null; variables: Approval | undefined }>;
@@ -85,9 +88,9 @@ const noteOf = (words: string | null | undefined, on: Approval | undefined): Err
   words == null ? null : new Error(`#${on?.issue}: ${words}`);
 
 export function ApprovedPolicies(props: Props) {
-  const { account, policies, titleOf, after } = props;
+  const { policies, titleOf } = props;
   const { repository, admin, proposals } = policies;
-  const { asking, setAsking, revoke, isListed } = useRevoke(account);
+  const { asking, setAsking, revoke, returnFocus } = useRevoke(props);
   const rewrite = useRewrite(props);
   const approvals = policies.approvals.filter((a) => a.active);
   const error =
@@ -134,7 +137,7 @@ export function ApprovedPolicies(props: Props) {
           action="取り消す"
           destructive
           pending={revoke.isPending}
-          finalFocus={() => (isListed(asking.id) ? true : after.current)}
+          finalFocus={returnFocus}
           onConfirm={() => {
             rewrite.reset();
             revoke.mutate(asking);
@@ -181,10 +184,8 @@ function Details({ approval }: Readonly<{ approval: Approval }>) {
         <p className="text-warning-text">Issue へのコメントは、まだ書けていません。</p>
       )}
       <details>
-        <summary className="w-fit cursor-pointer">承認した範囲</summary>
-        <div className="pt-2">
-          <PolicyText text={approval.text} />
-        </div>
+        <summary className="w-fit cursor-pointer pb-2">承認した範囲</summary>
+        <PolicyText text={approval.text} />
       </details>
     </>
   );
