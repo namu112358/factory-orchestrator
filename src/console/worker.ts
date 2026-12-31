@@ -25,6 +25,7 @@ import {
 } from "./merge-mode-api.ts";
 import { changeMode, listModes } from "./modes-api.ts";
 import { changeOwnLimit, listOwnLimits } from "./own-limits-api.ts";
+import { changeOwnPortOrder, listOwnPortOrders } from "./own-port-order-api.ts";
 import { approvePolicy, revokePolicy } from "./policy-approvals-api.ts";
 import { listPolicies } from "./policy-proposals-api.ts";
 import { changePortOrder, listPortOrders } from "./port-order-api.ts";
@@ -385,6 +386,11 @@ const RESOURCES: Record<string, Handlers> = {
     write: (_request, env, at, given) => changePortOrder(env, at.who, at.account, given),
     methods: ["PUT"],
   },
+  "own-port-order": {
+    list: (env, at) => listOwnPortOrders(env, at.who, at.account),
+    write: (_request, env, at, given) => changeOwnPortOrder(env, at.who, at.account, given),
+    methods: ["PUT"],
+  },
   merge: {
     list: (env, at) => listMergeModes(env, at.who, at.account),
     write: (_request, env, at, given) => changeMergeMode(env, at.who, at.account, given),
@@ -437,13 +443,13 @@ function refuseWrite(request: Request, methods: Handlers["methods"]): ApiAnswer 
 }
 
 /** コラボレーターに任せる書き込み。道を足したときに黙って広がらないよう、許すものを並べる */
-const COLLABORATOR_WRITES = new Set(["ports", "own-limits"]);
+const COLLABORATOR_WRITES = new Set(["ports", "own-limits", "own-port-order"]);
 
 async function refuseCollaborator(env: ConsoleEnv, at: At, name: string) {
   if (COLLABORATOR_WRITES.has(name) || isAdmin(env.CONSOLE_ADMINS, at.who.login)) return null;
   if (!(await collaboratingIn(env, at.who.view)).includes(at.account)) return null;
   const error =
-    "個人のアカウントのコラボレーターが変えられるのは、自分の起動用 API と、自分の「同時に進める Issue の数」だけです";
+    "個人のアカウントのコラボレーターが変えられるのは、自分の起動用 API とその使い方と、自分の「同時に進める Issue の数」だけです";
   return { status: 403, body: { error } };
 }
 

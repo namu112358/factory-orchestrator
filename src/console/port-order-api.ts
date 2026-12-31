@@ -16,7 +16,7 @@ import { MALFORMED, rowNamed, settingRowsOf, whenReady, writeSetting } from "./s
  * （docs/design/console.md の「起動用 API の使い方を選ぶ」）。見るのは、そのリポジトリを GitHub で見られる人、
  * 変えるのは、全員の起動に効くので、管理する人（managers.ts）だけ
  */
-async function readOrders(env: PortsEnv, who: Session, account: string) {
+export async function readOrders(env: PortsEnv, who: Session, account: string) {
   const [rows, facts] = await Promise.all([
     settingRowsOf(env, who, account),
     factsOf(env, account),
