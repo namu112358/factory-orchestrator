@@ -631,9 +631,12 @@ describe("push の前の検査が終わらなかったとき（prereview-bridge�
       assert.match(push.stderr, /終わらずに落ちた/u);
       assert.equal(run("git status").status, 0);
     }
-    // 起動役の無い古いブランチに切り替えたとき、戻るためのコマンドまで断らない（dash は、ファイルが無いと 2 で終わる）
+    // 起動役の無い古いブランチでは、前と同じに検査を直に動かす（dash は、ファイルが無いと 2 で終わり、何でも断ってしまう）
+    cpSync(join(HOOKS, "push-check.mjs"), pushCheck);
+    writeFileSync(join(repo, "package.json"), JSON.stringify({ scripts: { typecheck: "exit 1" } }));
     rmSync(join(repo, ".claude/hooks/push-check.sh"));
     assert.equal(run("git checkout -").status, 0);
+    assert.equal(run("git push").status, 2);
   });
 });
 
