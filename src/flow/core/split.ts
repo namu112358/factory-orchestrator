@@ -5,6 +5,7 @@
 import * as v from "valibot";
 
 import { ASSESSABLE } from "./assessment.ts";
+import { LABELS } from "./labels.ts";
 import { positiveInt, record } from "./schema.ts";
 import { excluded, inAutoScope } from "./triage.ts";
 
@@ -279,6 +280,12 @@ const SplitRequestSchema = record({
 export type SplitRequest = v.InferOutput<typeof SplitRequestSchema>;
 
 export const isSplitRequest = (x: unknown): x is SplitRequest => v.is(SplitRequestSchema, x);
+
+/**
+ * 前提を結び終えた子に付ける、着手の合図。合図の無い Issue を自動で拾わないリポジトリでも始めるため。実装の合図にしないのは、
+ * 見立てが自動の範囲より重い子を、整えの後に人の番で止めるため
+ */
+export const CHILD_START = LABELS.refine;
 
 /** 子に付ける優先度。`priority:p0` は人だけの印なので、いちばん近い p1 にする */
 export function childPriority(labels: readonly string[]): string | null {

@@ -104,3 +104,26 @@ export const fired = (f: Factory, issues: readonly number[]) =>
 /** 偽の GitHub が受けた、その Issue のラベルの書き込み */
 export const labelWrites = (f: Factory, issue: number) =>
   f.github.writes.filter((w) => w.path.includes(`/issues/${issue}/labels`));
+
+/** 毎時の突き合わせと同じに、見直させる */
+export async function sweepOver(f: Factory, ...issues: number[]): Promise<void> {
+  await f.stub.planSweep(issues);
+  await f.settle();
+}
+
+/** hits: 失敗させる呼び出し。reached: GitHub には届き、答えだけを失う。after: 失敗した後、受け直しの前に起きること */
+type Fault = { hits: (r: Request) => boolean; reached: boolean; after: () => void };
+
+/** 当たる最初の 1 回だけ、GitHub の呼び出しを 502 にする。答えは、失敗させ終えたか */
+export function failOnce(f: Factory, { hits, reached, after }: Fault): () => boolean {
+  const real = f.github.fetch;
+  let failed = false;
+  f.github.fetch = async (input, init) => {
+    if (failed || !hits(new Request(input, init))) return real(input, init);
+    failed = true;
+    if (reached) await real(input, init);
+    after();
+    return new Response(null, { status: 502 });
+  };
+  return () => failed;
+}
