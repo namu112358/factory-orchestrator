@@ -7,7 +7,8 @@ import * as v from "valibot";
 const Id = v.pipe(v.number(), v.safeInteger(), v.minValue(1));
 const Login = v.pipe(v.string(), v.nonEmpty(), v.toLowerCase());
 
-const Installation = v.object({ id: Id, account: v.object({ id: Id, login: Login }) });
+const Account = v.object({ id: Id, login: Login });
+const Installation = v.object({ id: Id, account: Account });
 
 export type Installed = v.InferOutput<typeof Installation>;
 
@@ -25,9 +26,9 @@ export function installedOf(json: unknown): Installed | null {
   return read.success ? read.output : null;
 }
 
-/** `GET /app` の答えから、App の持ち主の ID を読む */
+/** `GET /app` の答えから、App の持ち主の ID を読む。名前の無い持ち主（Enterprise）は、その組織を見分けられないので null */
 export function appOwnerIdOf(json: unknown): number | null {
-  const read = v.safeParse(v.object({ owner: v.object({ id: Id }) }), json);
+  const read = v.safeParse(v.object({ owner: Account }), json);
   return read.success ? read.output.owner.id : null;
 }
 

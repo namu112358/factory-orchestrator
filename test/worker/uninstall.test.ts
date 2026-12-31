@@ -19,10 +19,17 @@ type Options = {
   app?: object | null;
   installed?: Item[];
   refuse?: (id: number) => number;
+  /** このページから先の一覧は 500 */
+  brokenPage?: number;
 };
 
 /** インストールの一覧を持つ GitHub。消すと一覧から減る。removals は消す呼び出しの ID */
-const github = ({ app = { owner: OWNER }, installed = [], refuse = () => 204 }: Options = {}) => {
+const github = ({
+  app = { owner: OWNER },
+  installed = [],
+  refuse = () => 204,
+  brokenPage = Infinity,
+}: Options = {}) => {
   const removals: number[] = [];
   let left = installed;
   const fetcher = ((input: RequestInfo | URL, init?: RequestInit) => {
@@ -37,9 +44,9 @@ const github = ({ app = { owner: OWNER }, installed = [], refuse = () => 204 }: 
       return Promise.resolve(new Response(null, { status }));
     }
     if (pathname === "/app" && app !== null) return Promise.resolve(Response.json(app));
-    if (pathname !== "/app/installations")
-      return Promise.resolve(new Response(null, { status: 500 }));
     const page = Number(searchParams.get("page") ?? 1);
+    if (pathname !== "/app/installations" || page >= brokenPage)
+      return Promise.resolve(new Response(null, { status: 500 }));
     return Promise.resolve(Response.json(left.slice((page - 1) * 100, page * 100)));
   }) as typeof fetch;
   return { removals, fetcher };
@@ -106,6 +113,14 @@ describe("毎時の仕事", () => {
   it("100 件を越えた先のページのものも消す", async () => {
     const mine = Array.from({ length: 100 }, (_, i) => ({ id: 1000 + i, account: OWNER }));
     const api = github({ installed: [...mine, ...strangers(1)] });
+    vi.stubGlobal("fetch", api.fetcher);
+    await run(0);
+    expect(api.removals).toEqual([1]);
+  });
+
+  it("一覧を途中までしか読めなくても、読めた分は消す", async () => {
+    const mine = Array.from({ length: 99 }, (_, i) => ({ id: 1000 + i, account: OWNER }));
+    const api = github({ installed: [...strangers(1), ...mine, { id: 2000 }], brokenPage: 2 });
     vi.stubGlobal("fetch", api.fetcher);
     await run(0);
     expect(api.removals).toEqual([1]);

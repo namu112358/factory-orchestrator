@@ -41,7 +41,13 @@ describe("読み方", () => {
 
   it("App の持ち主の ID", () => {
     assert.equal(appOwnerIdOf({ owner: { id: 100, login: "x" } }), 100);
-    for (const json of [undefined, {}, { owner: null }, { owner: { login: "x" } }])
+    for (const json of [
+      undefined,
+      {},
+      { owner: null },
+      { owner: { login: "x" } },
+      { owner: { id: 100, slug: "x" } },
+    ])
       assert.equal(appOwnerIdOf(json), null);
   });
 });

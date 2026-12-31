@@ -27,7 +27,7 @@ function loginsOf(env: UninstallEnv): ReadonlySet<string> {
 /** App として呼ぶ口。App の値が無い・鍵を読めなければ null */
 async function appApi(env: UninstallEnv, fetcher: typeof fetch): Promise<GithubClient | null> {
   const token = await appJwt(env);
-  if (token === null) return null;
+  if (!token) return null;
   return githubClient({
     token,
     // 行き先を変える答えに、JWT を付けたまま付いていかない
@@ -67,7 +67,7 @@ async function uninstall(api: GithubClient, { id, account }: Installed): Promise
 export async function uninstallForeign(
   env: UninstallEnv,
   now: number,
-  fetcher: typeof fetch = (input, init) => fetch(input, init),
+  fetcher: typeof fetch = fetch,
 ): Promise<void> {
   if (isPaused(env.DIRECTOR_MODE)) return;
   const api = await appApi(env, fetcher);
