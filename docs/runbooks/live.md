@@ -26,7 +26,7 @@
 
 ### 2-1. Routine を作る
 
-1. Routine を新しく作ります。開くリポジトリは、Issue を実装するリポジトリです。
+1. Routine を新しく作ります。開くリポジトリは、Issue を実装するリポジトリの 1 つだけにします（2 つ以上だと、リポジトリのフックが動かない。[add-repository.md](add-repository.md) の「フックが動く条件」）。
 2. 指示文には、`docs/routine/prompt.md` の「指示文」の節を、そのまま貼ります。手順は起動のたびに Worker から取るので、手順が変わっても貼り直しは要りません。
 3. API のトリガーを足し、トリガーの URL とトークンを控えます。トークンは、この後すぐに Worker の GitHub の環境の Secrets に置き、ほかには残しません（人ごとの口・台帳のリポジトリの口は `ROUTINE_FIRE_PORTS_BY_LOGIN`、環境の値で指すリポジトリの既定の口は `WORKER_SECRET_ROUTINE_FIRE_TOKEN`）。
 4. Routine を動かす環境に、次の 2-2 で作る環境を選びます。
