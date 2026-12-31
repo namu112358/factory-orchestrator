@@ -124,6 +124,7 @@
         ".github/workflows/ci.yml",
         ".github/workflows/pr-title.yml",
         ".github/workflows/issue-link.yml",
+        ".github/workflows/pr-size.yml",
         ".github/actions/**",
         ".github/ISSUE_TEMPLATE/**",
         ".github/workflows/release.yml",
