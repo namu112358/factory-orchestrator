@@ -172,4 +172,58 @@ Worker を足すときは、3 と 4 だけを行います（[add-repository.md](
 
 配った後の 24 時間に失敗がはっきり増えると、Slack のまとめのチャンネルに「Worker を配った後に、失敗が増えています」と 1 度だけ出ます（[worker.md](../design/worker.md) の「配った後の見張り」）。並んだ種類の失敗を Worker のログで見て、配布のせいなら、次の手順で戻します。GitHub や Claude の障害なら、戻さずに待ちます。
 
-元に戻す PR（revert。題は `revert: <題>`）をマージし、版を出します。急ぐときは、マージの後に Run workflow で配ります。マイグレーションは戻しません（当てたものは当てたまま）。Routine の指示文を今の形（`GET /entry/1` で手順を取る）に貼り替えた後は、`migrations/0062_claim_paste.sql` の入る前の版へ戻しません。手順を取れず、すべての Routine が仕事を取らずに終わるためです（戻すなら、先に指示文を前の形に貼り戻す）。動き方だけを戻すとき（`live` → `shadow`）は、Worker の環境の `WORKER_VAR_DIRECTOR_MODE` を `shadow` に替えて、Run workflow で配り直します（[live.md](live.md) の「止め方」）。
+戻す道は 2 つです。
+
+- **Rollback**: Cloudflare の画面で、Worker を前の版に戻します。本番を急いで止めたいときだけ使い、下の「Rollback してよい条件」を先に確かめます。エージェントはしません。
+- **取り消しの PR**: ほかのときと、条件が 1 つでも外れたとき。元に戻す PR（revert。題は `revert: <題>`）か、直しの PR をマージし、版を出します。急ぐときは、マージの後に Run workflow で配ります。
+
+どちらの道でも、マイグレーションは戻しません（当てたものは当てたまま）。Routine の指示文を今の形（`GET /entry/1` で手順を取る）に貼り替えた後は、`migrations/0062_claim_paste.sql` の入る前の版（v0.24.0 以前）へ戻しません。手順を取れず、すべての Routine が仕事を取らずに終わるためです（戻すなら、先に指示文を前の形に貼り戻す）。
+
+動き方だけを戻すとき（`live` → `shadow`）は、Worker の環境の `WORKER_VAR_DIRECTOR_MODE` を `shadow` に替えて、Run workflow で配り直します（[live.md](live.md) の「止め方」）。
+
+### Rollback してよい条件
+
+戻す先と今の版の間が、次のすべてに当たるときだけ Rollback します。
+
+- Durable Object のクラスの追加・削除・改名が無い（あると、[Cloudflare も断る](https://developers.cloudflare.com/durable-objects/reference/durable-objects-migrations/)）。バインディング（キュー・D1 など）も、消えたり替わったりしていない。
+- マイグレーションが、前の版のコードが読み書きする列や表を、消しても替えてもいない。
+- オーケストレーター（Durable Object）の中の SQLite の表が、前の版のコードが読めない形に替わっていない。
+- 戻す先が、上の `0062_claim_paste.sql` の決まりに当たらない。
+
+### 条件に当たるかを差分で見る
+
+今の版は `/health` の `version`、戻す先は前の版のタグです（手の起動で配った版に戻すなら、その Deploy の実行の commit）。
+
+```bash
+git fetch origin main --tags
+TO=v0.0.0        # 戻す先
+NOW=0000000      # /health の version
+git diff "$TO" "$NOW" -- wrangler.jsonc wrangler.console.jsonc
+git diff "$TO" "$NOW" -- migrations/
+git diff "$TO" "$NOW" -- $(git grep -lE 'CREATE TABLE|ADD COLUMN' "$NOW" -- src | cut -d: -f2)
+```
+
+1. **設定**: `exports`・`durable_objects` と、消えた・替わったバインディングを見ます。
+2. **`migrations/`**: 足されたファイルの頭の「配る順」の説明を読み、`DROP`・`RENAME`・`UPDATE`・`DELETE` と、既定値の無い `NOT NULL` の列・制約の追加を探します。表や列を足すだけなら当たりません。ビューの作り直しは、前の版の Worker がそのビューを読むかで決めます（`git grep <ビューの名前> "$TO" -- src console`）。
+3. **オーケストレーターの表**: 起動のときに `src/director/schema.ts` などが形を替えるので、`migrations/` には出ません。列や表を足すだけか、前からある列に入れる値の意味や形（JSON の中身・語の一覧）が替わったかを見ます。
+
+読んでも決められなければ、条件が外れたと読み、取り消しの PR にします。
+
+### Rollback の順番（持ち主）
+
+1. 取り消しの PR をマージするまで、次の版を配りません（版の PR・Run workflow・`approve` で待っている配りの承認）。問題のある変更が、また本番に出るためです。
+2. Cloudflare の画面の Worker の配りの履歴で、戻す先の版に Rollback します。画面で設定を保存しても版が増えるので、「1 つ前」ではなく、戻す先の Deploy の実行の時刻にできた版を選びます。
+   1. 先に管理画面の Worker を戻します。配りは本体が先なので、「新しい本体と前の管理画面」の組は、配るたびに起きているためです。
+   2. 次に本体の Worker を戻します。`DEPLOY_ENVIRONMENTS` に並べた Worker は、すべて同じ版にそろえます。
+3. 確かめます。
+   - 本体は、Worker ごとに `GET /health` の `version` が戻す先の commit で、`mode` が思ったとおりなこと。Rollback で変数と秘密の値も前の版の値に戻るかは、Cloudflare の文書で確かめられていません。戻ると、画面で `paused` にした `DIRECTOR_MODE` が `live` に戻る恐れがあります。違っていたら、[live.md](live.md) の「止め方」の 5 で止めます。
+   - 管理画面は `/health` が無いので、配りの履歴で、今の版が 2 で選んだものなこと。
+4. 取り消しの PR をマージし、版を出します。
+
+### Rollback で変わらないもの
+
+替わるのは Worker の版だけです。[つないだ先は戻りません](https://developers.cloudflare.com/workers/versions-and-deployments/rollbacks/)。
+
+- D1 の表と行。
+- Durable Object の保存データ（オーケストレーターの台帳）。
+- キューに残った依頼。新しい版が積んだものも、前の版が受けます。
