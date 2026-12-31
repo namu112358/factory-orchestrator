@@ -22,6 +22,7 @@ import {
   digestText,
   digestWanted,
   dmBlocks,
+  dmRow,
   type DmBlock,
   dmText,
   entryIdOf,
@@ -29,12 +30,14 @@ import {
   type DmNotice,
   type HumanEntry,
   issueMeta,
+  type IssueDm,
   type IssueMeta,
   isSlackNotice,
   noticeResult,
   type QueueStats,
   restDmText,
   type RestNotice,
+  sessionDmText,
   type SqlUsage,
   SLACK_MAX_ATTEMPTS,
   type SlackNotice,
@@ -245,13 +248,15 @@ export type NoticeDirector = { isHumanEntry(issue: number, id: string): Promise<
 
 /**
  * 人がすることの無い知らせなら、送らない理由。left: もう今の人の番でない・auto-split: 承認を待たずに分ける案の答え待ち
- * （分かれないまま残ったら、再通知で知らせる）
+ * （分かれないまま残ったら、再通知で知らせる）。止まった会話の知らせは、人の番の台帳に入りが無いので聞かない
  */
 async function idleReason(
   env: SlackEnv,
-  { id, issue, commentId, remind }: DmNotice,
+  notice: IssueDm,
   director: NoticeDirector,
 ): Promise<string | null> {
+  if (notice.kind !== "dm") return null;
+  const { id, issue, commentId, remind } = notice;
   if (!(await director.isHumanEntry(issue, id))) return "left";
   if (remind === true || commentId === undefined) return null;
   return (await isAutoSplit(env, issue, commentId)) ? "auto-split" : null;
@@ -259,7 +264,7 @@ async function idleReason(
 
 async function targetUnlessIdle(
   env: SlackEnv,
-  notice: DmNotice,
+  notice: IssueDm,
   o: { d: SlackDeps; director: NoticeDirector; attempts: number },
 ): ReturnType<typeof dmTarget> {
   const idle = await idleReason(env, notice, o.director);
@@ -280,17 +285,20 @@ function dmSetting(env: SlackEnv): { token: string } | { skip: string } {
   return { token };
 }
 
-function dmMessage(
+type FoundIssue = Extract<DmTarget, { kind: "send" }>;
+
+async function dmMessage(
   env: SlackEnv,
-  notice: DmNotice,
-  title: string,
-  question: string | null,
-): SlackMessage {
+  notice: IssueDm,
+  { meta, github }: FoundIssue,
+): Promise<SlackMessage> {
+  if (notice.kind !== "dm") return { text: sessionDmText(env.GITHUB_REPOSITORY ?? "", meta) };
+  const question = await readQuestion(github, notice);
   const input = {
     repository: env.GITHUB_REPOSITORY ?? "",
     scoped: routePrefix(env) !== "",
     issue: notice.issue,
-    title,
+    title: meta.title,
     reason: notice.reason,
     pr: notice.pr,
     remind: notice.remind === true,
@@ -307,12 +315,12 @@ function dmMessage(
  */
 async function handleDm(
   message: Message<unknown>,
-  notice: DmNotice,
+  notice: IssueDm,
   env: SlackEnv,
   d: SlackDeps,
   director: NoticeDirector,
 ): Promise<void> {
-  const base = { id: notice.id, kind: "dm" as const, issue: notice.issue, reason: notice.reason };
+  const base = dmRow(notice);
   const skip = async (detail: string) => {
     await recordSkipped(env, base, detail, d.now());
     message.ack();
@@ -330,8 +338,7 @@ async function handleDm(
     ...new Set(target.meta.people.flatMap((login) => users.get(login.toLowerCase()) ?? [])),
   ];
   if (ids.length === 0) return skip("no-slack-user");
-  const question = await readQuestion(target.github, notice);
-  const dm = dmMessage(env, notice, target.meta.title, question);
+  const dm = await dmMessage(env, notice, target);
   let delay: number | null = null;
   for (const slackId of ids) {
     const row = { ...base, id: `${notice.id}:${slackId}`, slackId };
@@ -450,7 +457,7 @@ async function handleRest(
 /** オーケストレーターに聞かずに送る知らせ */
 function handlePlain(
   message: Message<unknown>,
-  notice: Exclude<SlackNotice, DmNotice>,
+  notice: Exclude<SlackNotice, IssueDm>,
   env: SlackEnv,
   d: SlackDeps,
 ): Promise<void> {
@@ -472,7 +479,7 @@ function retryOrGiveUp(message: Message<unknown>, notice: SlackNotice, error: un
       JSON.stringify({
         kind: notice.kind,
         id: notice.id,
-        issue: notice.kind === "dm" ? notice.issue : null,
+        issue: "issue" in notice ? notice.issue : null,
         count: notice.kind === "digest" ? notice.count : null,
       }),
       error,
@@ -502,7 +509,7 @@ async function handleMessage(
     return;
   }
   try {
-    await (notice.kind === "dm"
+    await (notice.kind === "dm" || notice.kind === "merged-session"
       ? handleDm(message, notice, env, d, director)
       : handlePlain(message, notice, env, d));
   } catch (error) {
