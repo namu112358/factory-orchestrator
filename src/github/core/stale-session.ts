@@ -171,12 +171,15 @@ function moveOf(
   };
 }
 
-const latest = (moves: readonly Move[]): number => Math.max(0, ...moves.map((m) => m.at));
-
 /** オーケストレーター自身の書き込みを除いた、最後の動き。どの出来事よりも後の更新は、だれのものか分からないので動きに数える */
 function lastMove(moves: readonly Move[], { updatedAt, editedAt }: SessionFacts): number {
-  const others = Math.max(latest(moves.filter((m) => !m.own)), editedAt ?? 0);
-  const unexplained = updatedAt !== null && updatedAt > latest(moves) + DRIFT_MS;
+  let all = 0;
+  let others = editedAt ?? 0;
+  for (const { at, own } of moves) {
+    all = Math.max(all, at);
+    if (!own) others = Math.max(others, at);
+  }
+  const unexplained = updatedAt !== null && updatedAt > all + DRIFT_MS;
   return unexplained ? Math.max(others, updatedAt) : others;
 }
 

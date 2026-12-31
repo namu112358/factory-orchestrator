@@ -1,8 +1,6 @@
 import * as v from "valibot";
 
-import { humanHeld, labelFlags } from "../../flow/core/labels.ts";
 import { record } from "../../flow/core/schema.ts";
-import { autoRefinable } from "../../flow/core/triage.ts";
 import { ownPull } from "./github.ts";
 import { proseLines } from "./prose.ts";
 import { pullShape, rows, text } from "./schema.ts";
@@ -97,29 +95,4 @@ export function pickLinkedPull(json: unknown, issue: number): number | null {
     return closingIssues(body, r.base.repo.full_name).includes(issue) ? [r.number] : [];
   });
   return numbers.length === 0 ? null : Math.max(...numbers);
-}
-
-/**
- * 開いた PR の一覧を読むか。読んだ答えで変わるのは「オーケストレーターがまだ実装していない Issue に、新しく整え・実装を起動するか」だけなので、
- * 開いた Issue に枝の形の開いた PR が無く（あれば、もう起動しない）、next:human が無いときで、次のどれかのときだけ読む。
- * - want が any: このまとまりに AI の回がもうある（整えの後の実装・答えの後の整えの出し直しは、合図のラベルが GitHub に無くても
- *   起動するため）
- * - 人待ちのラベルが無く、着手の合図か next:refine があるか、自動で拾いうる（autoPick: 自動で拾う設定で、まだ AI の回が無い）
- */
-export function needsLinkedRead(
-  issue: { open: boolean; labels: readonly string[] } | null,
-  pull: { state: string } | null,
-  want: "signal" | "any",
-  autoPick: boolean,
-): boolean {
-  if (issue === null || !issue.open || pull?.state === "open") return false;
-  if (labelFlags(issue.labels).human) return false;
-  // 答えのコメントで人待ちが解ける見直しは、state:needs-* が付いたまま起動するので、AI の回があれば人待ちのラベルでも読む
-  return want === "any" || signalled(issue.labels, autoPick);
-}
-
-function signalled(labels: readonly string[], autoPick: boolean): boolean {
-  const f = labelFlags(labels);
-  if (humanHeld(f)) return false;
-  return f.implement || f.refine || (autoPick && autoRefinable(labels));
 }

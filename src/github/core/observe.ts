@@ -110,7 +110,7 @@ export type AuthorTrust = "trusted" | "outside" | "unverified";
  * blockedBy: 開いている前提の Issue（GitHub の Issue の依存の blocked by）の数。無ければ 0 と読む
  * authorTrust: 書いた人の信頼（自動のリファインメントで拾うかだけに使う）。observe は必ず入れる。無ければ unverified として扱う（拾わない）
  * linkedPull: 枝の形に合わない、同じリポジトリの枝の開いた PR のうち、本文の閉じる言葉でこの Issue を指す、いちばん新しいもの
- * （linked.ts。needsLinkedRead のときだけ読む。読まなかった・無ければ null か無い）
+ * （linked.ts。linked-read.ts の needsLinkedRead のときだけ読む。読まなかった・無ければ null か無い）
  */
 export type Observed = {
   issue: number;
@@ -607,7 +607,7 @@ export type Reads = {
   writers?: ReadonlySet<string>;
   /** Issue を書いた人（authorToAsk）の書き込みの権限。聞かなかった・聞けなければ無いか null */
   authorWriter?: boolean | null;
-  /** `GET /pulls?state=open` の答え（linked.ts の needsLinkedRead のときだけ読む） */
+  /** `GET /pulls?state=open` の答え（linked-read.ts の needsLinkedRead のときだけ読む） */
   linked?: unknown;
 };
 
