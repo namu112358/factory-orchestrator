@@ -1,7 +1,9 @@
+import { SOURCE_REPOSITORY } from "../../repository/core/source-repository.ts";
+
 /** Fallow Cloud の実行時カバレッジを送るかの決め方（docs/runbooks/fallow.md）。送るのは src/telemetry/coverage.ts */
 
 /** 配りのワークフローの FALLOW_PROJECT_ID と同じ（inventory・source map・配りの登録と揃える。test/core/deploy-workflow.test.ts） */
-export const COVERAGE_PROJECT_ID = "namu112358/factory-orchestrator";
+export const COVERAGE_PROJECT_ID = SOURCE_REPOSITORY;
 
 type CoverageConfig = {
   apiKey: string;
