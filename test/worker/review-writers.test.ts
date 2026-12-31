@@ -73,8 +73,8 @@ async function expectNoFix(f: Factory, issue: number): Promise<void> {
   expect(fires(f, issue)).toHaveLength(1);
 }
 
-/** Issue・PR・チェック・レビュー */
-const BASE_READS = 4;
+/** Issue・PR・チェック・commit status（draft なので）・レビュー */
+const BASE_READS = 5;
 
 describe("見直しが、書き込みの権限を持つ人のレビューを数える（Issue #216）", () => {
   for (const [association, role] of [

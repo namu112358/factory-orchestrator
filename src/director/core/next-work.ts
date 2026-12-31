@@ -24,7 +24,7 @@ function implementedYet(ledger: {
 }
 
 /**
- * 閉じる言葉でこの Issue を指す人の PR を読むか（github/core/linked.ts の needsLinkedRead の want）。AI の実装の回があれば、人の
+ * 閉じる言葉でこの Issue を指す人の PR を読むか（github/core/linked-read.ts の needsLinkedRead の want）。AI の実装の回があれば、人の
  * PR があっても止めないので読まない（null）。このまとまりに AI の回があれば、合図のラベルを問わず読む（any）
  */
 export function linkedWant(ledger: Parameters<typeof implementedYet>[0]): "signal" | "any" | null {

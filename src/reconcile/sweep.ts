@@ -169,7 +169,7 @@ type SweepRead = {
   issueLabels?: IssueView[];
   /** GitHub を読めた回だけ。土台の CI の落ちで自動で作った、開いている Issue */
   mainCiIssues?: number[];
-  /** GitHub を読めた回だけ。親を開け直してよいかの確かめ（親ごとに 1 つ）・止まった会話の印を外す頼み・担当者が空の Issue と PR に担当者を入れる頼み */
+  /** GitHub を読めた回だけ。親を開け直してよいかの確かめ（親ごとに 1 つ）・止まった会話の印を確かめる頼み・担当者が空の Issue と PR に担当者を入れる頼み */
   issueFixes?: IssueFix[];
 };
 
@@ -219,7 +219,7 @@ export async function readSweep(
     issueMeta: extras.metas,
     issueLabels: issues,
     mainCiIssues: extras.mainCi,
-    // 担当者を入れると Issue の動いた時刻が進み、止まった会話に見えなくなるので、印を外す頼みを先に積む
+    // App の名前で書けない間は、担当者を入れたことも動きに見えるので、止まった会話の印を確かめる頼みを先に積む
     issueFixes: [
       ...parentReopenRequests(extras.rows),
       ...staleSessionRequests(extras.rows, now),

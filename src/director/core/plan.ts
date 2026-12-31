@@ -24,7 +24,7 @@ import type { Owners } from "../../dispatch/core/slot.ts";
  * 整えの後の待ちに進む）。
  *
  * オーケストレーターが出す人待ちは、同じ理由・回・頭の commit で人が解いたものを、出し直さない。原因がもう今の姿に無ければ出さない。
- * 同じ頭の commit に、直しを 2 度頼まない（例外は、違う理由で頼んだ回。reassess.ts の covers）。
+ * 同じ頭の commit に、直しを 2 度頼まない（例外は、違う理由で頼んだ回と、blocked で止まって人が答えた回。reassess.ts の covers・holdsHead）。
  * GitHub の時刻と Worker の時計は比べない（例外は、開き直した PR の見分け。pullPhase）。
  */
 import { JOB_DEF, WAIT_DEF } from "../../flow/core/flow.ts";

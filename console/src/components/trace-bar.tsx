@@ -5,9 +5,9 @@ import { type Mark, markOf, type Range, ticksOf } from "../lib/trace-axis.ts";
 import type { Lane, Node } from "../lib/trace-tree.ts";
 
 /** 位置は SVG の属性で決める。CSP の style-src 'self' が style 属性を止めるため */
-const percent = (value: number): string => `${value}%`;
+export const percent = (value: number): string => `${value}%`;
 
-const FILLS: Record<Lane, string> = {
+export const FILLS: Record<Lane, string> = {
   plain: "fill-muted-foreground",
   main: "fill-trace-main",
   sub1: "fill-trace-sub1",
