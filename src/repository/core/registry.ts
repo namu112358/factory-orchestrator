@@ -69,7 +69,7 @@ export function parseSettings(text: string): ParsedSettings {
  * GitHub はリポジトリの名前の大文字と小文字を区別しない。手で足した行の綴りが環境変数と違っても、同じリポジトリとして扱う。
  * そのときの綴りは環境変数のもの（D1 の記録の `repository` の列に、もう入っている綴り）にする
  */
-const sameRepository = (a: string, b: string): boolean =>
+export const sameRepository = (a: string, b: string): boolean =>
   a.trim().toLowerCase() === b.trim().toLowerCase();
 
 /**
