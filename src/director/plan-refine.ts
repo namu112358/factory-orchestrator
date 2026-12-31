@@ -17,8 +17,9 @@ import {
   gateRows,
   type IssueRow,
   type PlanSql,
+  type WaitTouch,
 } from "./plan-store.ts";
-import { forgetOverlaps, holdOverlapped, touchLedgers } from "./plan-touch.ts";
+import { forgetOverlaps, type OverlapLedgers, rejudgeWaits, touchLedgers } from "./plan-touch.ts";
 import { gateStates, queuedOf } from "./plan-views.ts";
 
 /** リファインメントの 2 つの列と実装の枠を分けて数え、人が自分で選んだ数を重ねる */
@@ -116,6 +117,30 @@ function startHolds(c: StartContext, rows: readonly GateRow[]): Map<number, Star
   return holds;
 }
 
+/**
+ * 重なりのほかに始められない理由の無い待ち。枠は、動いている仕事とその待ちだけで数える（ほかの待ちとの並びでは外さない）。
+ * except: 見直している Issue。自分が今使っている枠は、起動を決めるときと同じく数えない
+ */
+function startsAlone(c: StartContext, waits: readonly WaitTouch[], except: number): WaitTouch[] {
+  if (waits.length === 0) return [];
+  const limits = planLimits(c.host);
+  const holds = startHolds(c, waits);
+  const running = gateRows(c.sql, except).filter((r) => r.turn !== "waiting");
+  const { others, owners } = gateStates(c.host, [...running, ...waits]);
+  const working = others.filter((s) => s.turn !== "waiting");
+  const fits = new Set(
+    others
+      .filter((s) => s.turn === "waiting")
+      .flatMap((s) => selectToStart([...working, s], owners, limits)),
+  );
+  return waits.filter((w) => fits.has(w.issue) && !holds.has(w.issue));
+}
+
+export const overlapLedgers = (c: StartContext): OverlapLedgers => ({
+  ...touchLedgers(c.host, c.now),
+  startsAlone: (waits, except) => startsAlone(c, waits, except),
+});
+
 type Fitting = { ready: number[]; held: (StartHold & { issue: number })[] };
 
 /**
@@ -128,12 +153,12 @@ function fittingWaiters(c: StartContext & { overlapGate: boolean }, unreadable =
   const { sql, host } = c;
   const limits = planLimits(host);
   if (!c.overlapGate) forgetOverlaps(sql);
-  // 枠が埋まっているときは、重なりと起動の口の残りを数えずに終える
-  const all = gateStates(host, contenders(sql, unreadable));
-  if (selectToStart(all.others, all.owners, limits).length === 0) return { ready: [], held: [] };
-  if (c.overlapGate) holdOverlapped(touchLedgers(host, c.now));
+  // 下の return より前で判定し直す。止めた待ちは候補に入らないので、後にすると、先の待ちが始められなくなっても解けない
+  else rejudgeWaits(overlapLedgers(c));
   const rows = contenders(sql, unreadable);
   const { others, owners } = gateStates(host, rows);
+  // 枠が埋まっているときは、起動の口の残りを数えずに終える
+  if (selectToStart(others, owners, limits).length === 0) return { ready: [], held: [] };
   const holds = startHolds(c, rows);
   const startable = (at: number | null) =>
     selectToStart(

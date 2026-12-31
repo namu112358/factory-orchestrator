@@ -255,7 +255,8 @@ describe("触るファイルの重なりが解けたとき", () => {
     expect(fired(f, [5303, 5304])).toEqual([5303]);
     expect(await reviews(5304)).toBe(still);
     expect(f.github.calls.slice(calls).filter((c) => c.path.includes("/issues/5304"))).toEqual([]);
-    expect(await f.planOf(5304)).toMatchObject({ turn: "waiting", overlapWith: [5302] });
+    // 5303 も動き出したので、相手に入る
+    expect(await f.planOf(5304)).toMatchObject({ turn: "waiting", overlapWith: [5302, 5303] });
   });
 
   it("空きより多く解けたら、空きに入るものだけを見直し、残りは次に枠が空いたときに起動する", async () => {

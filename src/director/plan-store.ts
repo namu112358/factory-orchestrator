@@ -373,6 +373,28 @@ export function liveTouches(
   });
 }
 
+/** 実装の待ちの控えと、触るファイル */
+export type WaitTouch = GateRow & { waiting_since: number; touch: string };
+
+/**
+ * before までに待ち始め、担当者にも GitHub の読みにも止められていない実装の待ち（除く Issue のほか）。人の番・前提の Issue で
+ * 待つものは、turn か job が違うので入らない
+ */
+export function longWaits(sql: PlanSql, before: number, except: number): WaitTouch[] {
+  return sql
+    .exec<WaitTouch>(
+      `SELECT issue, turn, waiting_since, passed, phase, job, queue_rank, refine_lane, overlap_with,
+         unreadable_since, owner_hold, touch
+       FROM plan_issues
+       WHERE turn != 'done' AND turn = 'waiting' AND job = 'implement' AND waiting_since <= ?
+         AND touch IS NOT NULL AND touch_live = 0 AND owner_hold IS NULL AND unreadable_since IS NULL
+         AND issue != ?`,
+      before,
+      except,
+    )
+    .toArray();
+}
+
 export function loadLedger(sql: PlanSql, issue: number): Ledger {
   const head = issueRow(sql, issue);
   const runs = sql

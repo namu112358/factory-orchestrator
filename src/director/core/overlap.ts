@@ -3,7 +3,7 @@
  * （止めない方に倒す）
  */
 
-/** 動いている Issue（開いた PR がある・実装の回が動いている）の触るファイル */
+/** 着手を止めうる Issue（動いている仕事か、先の待ち）の触るファイル */
 type LiveTouch = { issue: number; files: readonly string[] };
 
 /** 会話の PR を数える上限。頭ごとの上限だけだと、毎日 push される PR が実装を止め続ける */
@@ -56,6 +56,28 @@ export function blockersOf(
     .filter((l) => l.issue !== issue && overlapHolds(mine, l.files))
     .map((l) => l.issue)
     .toSorted((a, b) => a - b);
+}
+
+/**
+ * 待ち始めてからこれだけたった実装は、触るファイルの重なる、後から待ちに入った実装を止める。無いと、触るファイルの多い
+ * 実装ほど後の実装に追い越され続ける（目安の根拠は docs/design/director.md の「触るファイルが重なる仕事」）
+ */
+export const EARLIER_WAIT_MS = 3 * 60 * 60_000;
+
+/** 実装の待ちの並び。since: 待ち始めた時刻 */
+type WaitPlace = { issue: number; since: number };
+
+/**
+ * 先の待ちが、後の実装を止めるか。順が (since, 番号) の一方向なので、互いに重なる待ちが並んでも待ち合いにならない。
+ * urgent: 人が急がせた（priority:p0）後の実装は、先の待ちでは止めない
+ */
+export function goesBefore(
+  earlier: WaitPlace,
+  later: WaitPlace & { urgent: boolean },
+  now: number,
+): boolean {
+  if (later.urgent || now - earlier.since < EARLIER_WAIT_MS) return false;
+  return earlier.since === later.since ? earlier.issue < later.issue : earlier.since < later.since;
 }
 
 /** 台帳に覚える、見直した Issue の触るファイル。sha: PR の変更ファイルを読んだ頭の commit（見積もりなら null） */

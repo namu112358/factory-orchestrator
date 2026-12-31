@@ -6,6 +6,8 @@ import {
   ATTENDED_PULL_MS,
   attendedCounts,
   blockersOf,
+  EARLIER_WAIT_MS,
+  goesBefore,
   overlaps,
   touchRecord,
   touchReleased,
@@ -246,5 +248,48 @@ describe("毎時のまとめの待ちの行", () => {
       queueLine({ ...q, oldestWaitingSince: null }, 0),
       "作業中 1 本（枠 alice 1/3）・待ち 2 本（重なりで止めている #12 #15）",
     );
+  });
+});
+
+describe("先の待ちが、後から待ちに入った実装を止めるか", () => {
+  const NOW = 1_000 * EARLIER_WAIT_MS;
+  const long = NOW - EARLIER_WAIT_MS;
+  const later = (issue: number, since: number, urgent = false) => ({ issue, since, urgent });
+
+  it("待ち始めてから EARLIER_WAIT_MS たったら止める。1 ミリ秒前なら止めない", () => {
+    assert.equal(goesBefore({ issue: 1, since: long }, later(2, NOW), NOW), true);
+    assert.equal(goesBefore({ issue: 1, since: long + 1 }, later(2, NOW), NOW), false);
+  });
+
+  it("止めるのは、待ち始めた時刻が前のもの。同じ時刻なら番号の小さいもの。自分は止めない", () => {
+    assert.equal(goesBefore({ issue: 9, since: long - 1 }, later(2, long), NOW), true);
+    assert.equal(goesBefore({ issue: 1, since: long }, later(2, long - 1), NOW), false);
+    assert.equal(goesBefore({ issue: 1, since: long }, later(2, long), NOW), true);
+    assert.equal(goesBefore({ issue: 2, since: long }, later(1, long), NOW), false);
+    assert.equal(goesBefore({ issue: 2, since: long }, later(2, long), NOW), false);
+  });
+
+  it("人が急がせた後の実装は止めない", () => {
+    assert.equal(goesBefore({ issue: 1, since: long }, later(2, NOW, true), NOW), false);
+  });
+
+  it("互いに重なる待ちが並んでも、先のものから 1 件ずつ始められる", () => {
+    const waits = [
+      { issue: 7, since: long - 2, files: ["src/a.ts"] },
+      { issue: 5, since: long - 1, files: ["src/a.ts"] },
+      { issue: 3, since: long, files: ["src/a.ts"] },
+      { issue: 4, since: long, files: ["src/a.ts"] },
+    ];
+    const order: number[] = [];
+    while (order.length < waits.length) {
+      const left = waits.filter((w) => !order.includes(w.issue));
+      const free = left.filter((w) => {
+        const before = left.filter((x) => goesBefore(x, later(w.issue, w.since), NOW));
+        return blockersOf(w.issue, w.files, before).length === 0;
+      });
+      assert.equal(free.length, 1);
+      order.push(free[0]!.issue);
+    }
+    assert.deepEqual(order, [7, 5, 3, 4]);
   });
 });

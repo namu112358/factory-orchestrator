@@ -218,7 +218,7 @@ function startOf(issue: Listed): Start {
     return {
       hold: "overlap",
       overlap_with: issue.overlapWith,
-      reason: `同じファイルに触る ${numbers(issue.overlapWith)} が終わるのを待っている`,
+      reason: `同じファイルに触る ${numbers(issue.overlapWith)} が先に済むのを待っている`,
     };
   }
   if (issue.changed === true) {

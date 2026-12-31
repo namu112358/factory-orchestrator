@@ -34,6 +34,7 @@ import { noteOwnerHold, ownerHoldOf, waitOf } from "./plan-owner.ts";
 import {
   laneKept,
   noteAutoPick,
+  overlapLedgers,
   planLimits,
   refineSlot,
   startHold,
@@ -41,14 +42,7 @@ import {
   wakeWaiters,
 } from "./plan-refine.ts";
 import type { IssueRow } from "./plan-store.ts";
-import {
-  noteClosed,
-  noteRead,
-  noteTouch,
-  overlapHold,
-  type OverlapHold,
-  touchLedgers,
-} from "./plan-touch.ts";
+import { noteClosed, noteRead, noteTouch, overlapHold, type OverlapHold } from "./plan-touch.ts";
 import { gateInputs, occupies } from "./plan-views.ts";
 
 /** 写しが失われたときに、ラベルの書き込みを送り直すまでの間 */
@@ -242,9 +236,9 @@ export class PlanDecide {
     const head = this.engine.ensure(issue);
     noteGates(this.sql, seen.pull, now);
     const observed = this.noteConflict(issue, seen, head, now);
-    // 触るファイルが重なる仕事が動いていれば、実装を起動せず待たせる（動いている側が動かなくなったら、合図で見直す）
+    // 触るファイルが重なる仕事が動いているか先に待っていれば、実装を起動せず待たせる（解けたら、合図で見直す）
     const estimate = this.engine.settings().overlapGate ? (read.touch?.estimate ?? null) : null;
-    const overlap = overlapHold(touchLedgers(this.host, now), issue, estimate);
+    const overlap = overlapHold(this.ledgers(now), issue, estimate);
     const assess = assessDiff(head.assess_labels, observed.labels);
     const { ledger, p, waitingSince, pending } = this.planIssue(
       { issue, now, overlap },
@@ -279,7 +273,7 @@ export class PlanDecide {
       ask: (w: number) => this.engine.signal(w, "overlap", true, now),
       released: (free: readonly number[]) => this.wakeReleased(free, now),
     };
-    noteTouch(touchLedgers(this.host, now), touchSignals, {
+    noteTouch(this.ledgers(now), touchSignals, {
       issue,
       head,
       pull: observed.pull,
@@ -331,7 +325,7 @@ export class PlanDecide {
     const ownerHold = ownerHoldOf(this.host, issue, observed, now);
     const { waitingSince, slotless } = waitOf(head, ownerHold, now);
     const held = (first: Plan & { job: Job }) =>
-      ownerHold === "unassigned" || overlap.held(first.job) || this.startHeld(first, now);
+      ownerHold === "unassigned" || overlap.held(first, waitingSince) || this.startHeld(first, now);
     const p = liftRuns(
       planOne(ledger, observed, now, {
         others,
@@ -347,10 +341,18 @@ export class PlanDecide {
     return { ledger, p, waitingSince, pending };
   }
 
+  private startContext(now: number) {
+    const { autoPickPerDay } = this.engine.settings();
+    return { sql: this.sql, host: this.host, autoPickPerDay, now };
+  }
+
+  private ledgers(now: number) {
+    return overlapLedgers(this.startContext(now));
+  }
+
   /** 1 日の上限か起動の口の残りで待たせるなら、空く時刻に見直す */
   private startHeld(first: Plan & { job: Job }, now: number): boolean {
-    const { autoPickPerDay } = this.engine.settings();
-    const hold = startHold({ sql: this.sql, host: this.host, autoPickPerDay, now }, first);
+    const hold = startHold(this.startContext(now), first);
     if (hold === null) return false;
     this.engine.signal(first.issue, hold.cause, hold.urgent, now, hold.at);
     return true;
@@ -363,11 +365,11 @@ export class PlanDecide {
 
   /** 決める前に、読んだ PR と読めない Issue の触るファイルを、台帳に合わせる */
   noteRead(issue: number, read: ObservedRead, now: number): void {
-    noteRead(touchLedgers(this.host, now), issue, read, (free) => this.wakeReleased(free, now));
+    noteRead(this.ledgers(now), issue, read, (free) => this.wakeReleased(free, now));
   }
 
   notePull(pull: PrFact, now: number): void {
-    noteClosed(touchLedgers(this.host, now), pull, (free) => this.wakeReleased(free, now));
+    noteClosed(this.ledgers(now), pull, (free) => this.wakeReleased(free, now));
   }
 
   private wake(wake: Wake): void {

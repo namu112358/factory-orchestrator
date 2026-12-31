@@ -1,14 +1,30 @@
 /**
  * 触るファイルが重なる仕事が動いている間は、実装に着手しない（Issue #763）。値はすべて作り物。
  */
+import { runInDurableObject } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { ATTENDED_HEAD_MS, ATTENDED_PULL_MS } from "../../src/director/core/overlap.ts";
+import {
+  ATTENDED_HEAD_MS,
+  ATTENDED_PULL_MS,
+  EARLIER_WAIT_MS,
+} from "../../src/director/core/overlap.ts";
 import { ROUTINE_PR_AUTHOR } from "../../src/flow/core/rules.ts";
 import { deliver, opened } from "./support/attended.ts";
 import { Factory } from "./support/factory.ts";
 import type { FakePull } from "./support/fake-github.ts";
-import { fires, GO, implemented, label, poke, PR, pullOf, SHA } from "./support/plan-flow.ts";
+import {
+  fires,
+  GO,
+  implemented,
+  label,
+  poke,
+  PR,
+  pullOf,
+  put,
+  SHA,
+  STOP,
+} from "./support/plan-flow.ts";
 import { clearRecords } from "./support/records.ts";
 
 beforeEach(async () => {
@@ -366,5 +382,187 @@ describe("設計の文書だけの重なりでは、実装の着手を待たせ�
     f.github.files.set(7221, changed(DOC));
     await push(f, pull, SHA(72_210));
     expect(fires(f, 9758)).toHaveLength(1);
+  });
+});
+
+const LIMITS = { WIP_LIMIT_PER_OWNER: "5" };
+
+/** 先の待ち first が、会話の PR に止められたまま ms だけたつ。first は、PR の触らないファイルも 1 つ触る */
+async function waited(f: Factory, pr: number, first: number, ms = EARLIER_WAIT_MS) {
+  f.extraVars = { ...LIMITS };
+  const pull = await talk(f, pr);
+  await wants(f, first, "src/a.ts", "src/b.ts");
+  expect(await heldBy(f, first)).toEqual([pr]);
+  await f.advance(ms);
+  return pull;
+}
+
+async function close(f: Factory, pull: FakePull): Promise<void> {
+  pull.state = "closed";
+  await deliver(f, pull, "closed");
+  await f.settle();
+}
+
+async function merge(f: Factory, issue: number): Promise<void> {
+  const pull = pullOf(f, issue);
+  if (pull) Object.assign(pull, { state: "closed", mergedAt: new Date(f.now).toISOString() });
+  f.github.labels.delete(issue);
+  await poke(f, issue);
+  await f.settle();
+}
+
+describe("長く待つ実装は、触るファイルの重なる、後からの実装に追い越されない", () => {
+  it("動いている仕事と重ならない後の実装も待たせ、先の待ち → 後の実装の順に始める", async () => {
+    const f = await Factory.create("live");
+    const pull = await waited(f, 7301, 9801);
+    await wants(f, 9802, "src/b.ts");
+    await wants(f, 9803, "src/z.ts");
+    await label(f, 9804, GO);
+    await f.settle();
+    expect(await heldBy(f, 9802)).toEqual([9801]);
+    expect([9802, 9803, 9804].map((n) => fires(f, n).length)).toEqual([0, 1, 1]);
+
+    await close(f, pull);
+    expect(fires(f, 9801)).toHaveLength(1);
+    expect(fires(f, 9802), "先の待ちが動いている").toHaveLength(0);
+    expect(await heldBy(f, 9802)).toEqual([9801]);
+    await merge(f, 9801);
+    expect(fires(f, 9802)).toHaveLength(1);
+  });
+
+  it("3 時間より前なら、後の実装を止めない", async () => {
+    const f = await Factory.create("live");
+    await waited(f, 7302, 9805, EARLIER_WAIT_MS - 10 * 60_000);
+    await wants(f, 9806, "src/b.ts");
+    expect(fires(f, 9806)).toHaveLength(1);
+  });
+
+  it("priority:p0 の後の実装は止めない。p1 は止める", async () => {
+    const f = await Factory.create("live");
+    await waited(f, 7303, 9807);
+    f.github.bodies.set(9808, estimate("src/b.ts"));
+    f.github.bodies.set(9809, estimate("src/b.ts"));
+    await put(f, [9809], [...GO, "priority:p1"]);
+    await put(f, [9808], [...GO, "priority:p0"]);
+    expect([fires(f, 9808).length, fires(f, 9809).length]).toEqual([1, 0]);
+    expect(await heldBy(f, 9809)).toEqual([9807]);
+  });
+
+  it("PLAN_OVERLAP_GATE が false なら止めない", async () => {
+    const f = await Factory.create("live");
+    await waited(f, 7304, 9810);
+    f.extraVars = { ...LIMITS, PLAN_OVERLAP_GATE: "false" };
+    await wants(f, 9811, "src/b.ts");
+    expect(fires(f, 9811)).toHaveLength(1);
+    expect(await heldBy(f, 9811)).toBeNull();
+  });
+
+  it("互いに重なる待ちが 3 件並んでも、先のものから順に始まる", async () => {
+    const f = await Factory.create("live");
+    const pull = await waited(f, 7305, 9814);
+    await wants(f, 9813);
+    await wants(f, 9812);
+    await f.advance(EARLIER_WAIT_MS);
+    await hourly(f);
+    expect(await heldBy(f, 9812)).toEqual([7305, 9813, 9814]);
+    const order = [9814, 9813, 9812];
+    const started = () => order.filter((n) => fires(f, n).length > 0);
+    await close(f, pull);
+    expect(started()).toEqual([9814]);
+    await merge(f, 9814);
+    expect(started()).toEqual([9814, 9813]);
+    await merge(f, 9813);
+    expect(started()).toEqual(order);
+  });
+});
+
+describe("先の待ちが、重なりのほかの理由で始められないなら、後の実装を止めない", () => {
+  /** 先の待ちが後の実装を止めている所に、change を起こす。答えは、後の実装が始まったか */
+  async function released(
+    f: Factory,
+    [pr, first, later]: readonly [number, number, number],
+    change: () => Promise<void> | void,
+  ): Promise<number> {
+    await waited(f, pr, first);
+    await wants(f, later, "src/b.ts");
+    expect(await heldBy(f, later)).toEqual([first]);
+    await change();
+    await f.settle();
+    return fires(f, later).length;
+  }
+
+  it("人の番になったら、その見直しで解く", async () => {
+    const f = await Factory.create("live");
+    const n = await released(f, [7311, 9821, 9822], () => label(f, 9821, [...GO, ...STOP]));
+    expect(n).toBe(1);
+  });
+
+  it("前提の Issue が開いたら、その見直しで解く", async () => {
+    const f = await Factory.create("live");
+    const n = await released(f, [7312, 9823, 9824], () => {
+      f.github.blockedBy.set(9823, 1);
+      return poke(f, 9823);
+    });
+    expect(n).toBe(1);
+  });
+
+  it("担当者が空になったら、その見直しで解く", async () => {
+    const f = await Factory.create("live");
+    const n = await released(f, [7313, 9825, 9826], () => {
+      const at = new Date(f.now).toISOString();
+      f.github.issueAssignees.set(9825, []);
+      f.github.events.set(9825, [{ event: "unassigned", created_at: at }]);
+      return poke(f, 9825);
+    });
+    expect((await f.planOf(9825))?.ownerHold).toBe("unassigned");
+    expect(n).toBe(1);
+  });
+
+  it("GitHub で読めなくなったら、候補から外した所で解く", async () => {
+    const f = await Factory.create("live");
+    const n = await released(f, [7314, 9827, 9828], () => {
+      f.github.labels.delete(9827);
+      return poke(f, 9827);
+    });
+    expect(n).toBe(1);
+  });
+
+  it("同時に動かす枠に入らない間は止めず、空いたら止める", async () => {
+    const f = await Factory.create("live");
+    f.extraVars = { ...LIMITS };
+    f.github.issueAssignees.set(9829, ["dev-a"]);
+    f.github.issueAssignees.set(9831, ["dev-a"]);
+    await waited(f, 7315, 9829);
+    f.github.issueAssignees.set(9830, ["dev-b"]);
+    f.github.issueAssignees.set(9832, ["dev-b"]);
+    await wants(f, 9831, "src/z.ts");
+    expect(fires(f, 9831)).toHaveLength(1);
+    f.extraVars = { WIP_LIMIT_PER_OWNER: "1" };
+    await wants(f, 9830, "src/b.ts");
+    expect(fires(f, 9830), "dev-a の枠は埋まっている").toHaveLength(1);
+    f.extraVars = { WIP_LIMIT_PER_OWNER: "2" };
+    await wants(f, 9832, "src/b.ts");
+    expect(await heldBy(f, 9832)).toEqual([9829, 9830]);
+  });
+
+  it("起動の口の残りが無くなったら、毎時の突き合わせまでに解く", async () => {
+    const f = await Factory.create("live");
+    const url = "https://fire-1.invalid/v1/claude_code/routines/trig_1/fire";
+    f.github.issueAssignees.set(9833, ["dev-a"]);
+    const n = await released(f, [7316, 9833, 9834], async () => {
+      f.extraVars = {
+        ...LIMITS,
+        ROUTINE_FIRE_PORTS_DEV_A: JSON.stringify([{ url, token: "test-token-1" }]),
+      };
+      const until = f.now + 5 * HOUR;
+      await runInDurableObject(f.stub, (_i, state) => {
+        state.storage.sql.exec(
+          "INSERT INTO fire_ports (port, limited_until) VALUES ('login:dev-a', ?)",
+          until,
+        );
+      });
+      await hourly(f);
+    });
+    expect(n).toBe(1);
   });
 });

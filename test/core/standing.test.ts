@@ -107,7 +107,11 @@ describe("台帳に載った Issue", () => {
       standingOf(issueOf({ phase: "implement-wait", ...over }), LIVE);
     assert.match(wait({ blockedBy: 2 }).reasons[0]!, /前提の Issue が 2 件/u);
     assert.match(wait({ linkedHold: 7 }).todo!, /#7/u);
-    assert.match(wait({ overlapWith: [3, 4] }).reasons[0]!, /#3・#4/u);
+    // 相手は、動いている仕事のことも、まだ始まっていない先の待ちのこともある
+    assert.equal(
+      wait({ overlapWith: [3, 4] }).reasons[0],
+      "同じファイルに触る #3・#4 が先に済むのを待っている",
+    );
     assert.match(wait({}).reasons[0]!, /順番/u);
   });
 
