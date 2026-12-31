@@ -49,7 +49,7 @@ async function appApi(
 
 /**
  * 消さないアカウント。App の持ち主は、控え（appSelf）を使わずに読み直す（名前の変更や App の移転の後に、
- * 古い控えで消さないため）。読めなければ null で、呼び手は何も消さない
+ * 古い控えで消さないため）。読めなければ null
  */
 async function keepersOf(env: UninstallEnv, api: GithubClient): Promise<Keepers | null> {
   const { status, json } = await answerOf(() => api.request("GET /app"));
@@ -59,6 +59,18 @@ async function keepersOf(env: UninstallEnv, api: GithubClient): Promise<Keepers 
     return null;
   }
   return { appOwnerId, logins: loginsOf(env) };
+}
+
+/** App として呼ぶ口と、消さないアカウント。どちらかを読めなければ null で、呼び手は何も消さない */
+async function openApp(
+  env: UninstallEnv,
+  fetcher: typeof fetch,
+  timeoutMs: number,
+): Promise<{ api: GithubClient; keepers: Keepers } | null> {
+  const api = await appApi(env, fetcher, timeoutMs);
+  if (api === null) return null;
+  const keepers = await keepersOf(env, api);
+  return keepers === null ? null : { api, keepers };
 }
 
 /** 404 は、もう無いものとして成功に数える */
@@ -79,16 +91,15 @@ export async function uninstallForeign(
   fetcher: typeof fetch = fetch,
 ): Promise<void> {
   if (isPaused(env.DIRECTOR_MODE)) return;
-  const api = await appApi(env, fetcher, TIMEOUT_MS);
-  const keepers = api === null ? null : await keepersOf(env, api);
-  if (api === null || keepers === null) return;
+  const app = await openApp(env, fetcher, TIMEOUT_MS);
+  if (app === null) return;
   // 消すとページがずれるので、読み終えてから消す。読み切れなくても、1 件ずつ決められるので、読めた分は消す
   const found = await appInstallations(env, fetcher);
   if (found === null) return;
   if (!found.complete)
     console.error(`App のインストールの一覧を読み切れませんでした（HTTP ${found.status}）`);
   const installed = found.list.map(installedOf).filter((one) => one !== null);
-  for (const one of pickRemovals(installed, keepers, now)) await uninstall(api, one);
+  for (const one of pickRemovals(installed, app.keepers, now)) await uninstall(app.api, one);
 }
 
 /**
@@ -104,9 +115,8 @@ export async function uninstallCreated(
   if (created === null || isPaused(env.DIRECTOR_MODE)) return false;
   // 名前だけで残すと決まれば、GitHub を呼ばない
   if (loginsOf(env).has(created.account.login)) return false;
-  const api = await appApi(env, fetcher, EVENT_TIMEOUT_MS);
-  const keepers = api === null ? null : await keepersOf(env, api);
-  if (api === null || keepers === null || !isRemovable(created, keepers)) return false;
-  await uninstall(api, created);
+  const app = await openApp(env, fetcher, EVENT_TIMEOUT_MS);
+  if (app === null || !isRemovable(created, app.keepers)) return false;
+  await uninstall(app.api, created);
   return true;
 }
