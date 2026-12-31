@@ -11,9 +11,10 @@ import { RETRY_MS } from "../../src/director/director.ts";
 import { forgetReadTokens } from "../../src/github/read-token.ts";
 import { handleState } from "../../src/telemetry/state.ts";
 import { testAppPem } from "./support/app-key.ts";
-import { clearRecords, Factory, MIN } from "./support/factory.ts";
+import { Factory, MIN } from "./support/factory.ts";
 import { FAKE_INSTALLATION_TOKEN, FAKE_REPOSITORY } from "./support/fake-github.ts";
 import { GO } from "./support/plan-flow.ts";
+import { clearRecords } from "./support/records.ts";
 
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["Date"] });

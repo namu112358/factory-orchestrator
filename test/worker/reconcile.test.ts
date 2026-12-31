@@ -22,9 +22,10 @@ import {
   runReconcile,
   sweepIssues,
 } from "../../src/reconcile/reconcile.ts";
-import { clearRecords, count, Factory, HOUR, issueLabel, rows } from "./support/factory.ts";
+import { Factory, HOUR, issueLabel } from "./support/factory.ts";
 import { FAKE_REPOSITORY } from "./support/fake-github.ts";
 import { GO, label, start } from "./support/plan-flow.ts";
+import { clearRecords, count, rows } from "./support/records.ts";
 
 const NO_FORWARD = { forwarded: 0, failed: 0, skipped: 0, more: false };
 

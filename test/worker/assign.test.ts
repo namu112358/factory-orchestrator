@@ -7,8 +7,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { GITHUB_SYNC_MAX_ATTEMPTS } from "../../src/dispatch/core/dispatch.ts";
 import { sendActions } from "../../src/dispatch/dispatch.ts";
-import { clearRecords, Factory, MIN, type Mode, rows } from "./support/factory.ts";
+import { Factory, MIN, type Mode } from "./support/factory.ts";
 import { start } from "./support/plan-flow.ts";
+import { clearRecords, rows } from "./support/records.ts";
 
 const ISSUE = 74201;
 const OTHER = 74202;

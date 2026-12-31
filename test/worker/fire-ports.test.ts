@@ -14,8 +14,9 @@ import { portBookOf, portVarsOf } from "../../src/dispatch/ports.ts";
 import { withStoredPorts } from "../../src/dispatch/stored-ports.ts";
 import { scopeFor } from "../../src/repository/scope.ts";
 import { handleState } from "../../src/telemetry/state.ts";
-import { clearRecords, count, Factory, rows } from "./support/factory.ts";
+import { Factory } from "./support/factory.ts";
 import { FakeFire } from "./support/fake-fire.ts";
+import { clearRecords, count, rows } from "./support/records.ts";
 import { newKey, register, STORED_TOKEN, STORED_URL } from "./support/stored-port.ts";
 
 beforeEach(async () => {

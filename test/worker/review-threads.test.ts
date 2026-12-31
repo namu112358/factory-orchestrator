@@ -8,8 +8,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import counts from "../../queries/review-threads.sql?raw";
 import type { Director } from "../../src/director/director.ts";
 import { REVIEW_THREADS_DELAY_SECONDS } from "../../src/github/core/review-threads-request.ts";
-import { clearRecords, Factory, MIN, type Mode } from "./support/factory.ts";
+import { Factory, MIN, type Mode } from "./support/factory.ts";
 import { FAKE_REPOSITORY } from "./support/fake-github.ts";
+import { clearRecords } from "./support/records.ts";
 
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["Date"] });

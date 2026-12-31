@@ -28,10 +28,11 @@ import { handleGithubSyncBatch } from "../../src/dispatch/github-sync.ts";
 import { promiseOf } from "../../src/flow/core/promise.ts";
 import { START_DEADLINE_MS } from "../../src/flow/core/rules.ts";
 import type { Action } from "../../src/flow/core/types.ts";
-import { clearRecords, Factory, MIN, PLAN_COALESCE_MS, rows } from "./support/factory.ts";
+import { Factory, MIN, PLAN_COALESCE_MS } from "./support/factory.ts";
 import { FakeFire } from "./support/fake-fire.ts";
 import { FakeGithub } from "./support/fake-github.ts";
 import { GO, label, labelWrites, start } from "./support/plan-flow.ts";
+import { clearRecords, rows } from "./support/records.ts";
 import { newKey, register, STORED_TOKEN, STORED_URL } from "./support/stored-port.ts";
 
 beforeEach(async () => {

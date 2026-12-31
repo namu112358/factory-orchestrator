@@ -5,7 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { runReconcile } from "../../src/reconcile/reconcile.ts";
 import { testAppPem } from "./support/app-key.ts";
-import { clearRecords, Factory, type Mode } from "./support/factory.ts";
+import { Factory, type Mode } from "./support/factory.ts";
+import { clearRecords } from "./support/records.ts";
 
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["Date"] });

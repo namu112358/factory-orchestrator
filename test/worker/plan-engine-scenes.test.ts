@@ -9,7 +9,7 @@ import {
   OUTSIDE_DEADLINE_MS,
   START_DEADLINE_MS,
 } from "../../src/flow/core/rules.ts";
-import { clearRecords, Factory, HOUR, MIN, pullRepos, rows } from "./support/factory.ts";
+import { Factory, HOUR, MIN, pullRepos } from "./support/factory.ts";
 import {
   approvable,
   checks,
@@ -25,6 +25,7 @@ import {
   SHA,
   start,
 } from "./support/plan-flow.ts";
+import { clearRecords, rows } from "./support/records.ts";
 
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["Date"] });

@@ -4,7 +4,7 @@
       "name": "next:refine",
       "color": "c5def5",
       "description": "リファインメントを頼む（回を取ったら自動で外れる）",
-      "addedBy": ["human"]
+      "addedBy": ["human", "director"]
     },
     {
       "name": "next:implement",

@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { handleAskClaim, handleAskDone, handleAskFile } from "../../src/dispatch/ask-endpoints.ts";
 import { labelRetryDelay } from "../../src/dispatch/core/issue-label.ts";
-import { clearRecords } from "./support/factory.ts";
+import { clearRecords } from "./support/records.ts";
 import {
   askCall,
   type Call,

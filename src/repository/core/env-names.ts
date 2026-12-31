@@ -360,7 +360,7 @@ export const ENV_NAMES: readonly EnvName[] = [
     name: "PLAN_AUTO_PICK_PER_DAY",
     kind: "var",
     need: "optional",
-    use: "自動のリファインメントで 1 日に拾う件数の上限（リポジトリごとに数える）",
+    use: "自動のリファインメントで 1 日に拾う件数の上限（分割でできた子も数える。リポジトリごと）",
   },
   {
     name: "REVIEW_THREAD_JUDGE",

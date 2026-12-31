@@ -6,11 +6,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { LabelDirector } from "../../src/dispatch/deps.ts";
 import { handleStaleSession } from "../../src/dispatch/stale-session.ts";
+import { sessionNotice } from "../../src/github/core/session-notice.ts";
 import { forgetReadTokens } from "../../src/github/read-token.ts";
+import { handleSlackBatch, type SlackEnv } from "../../src/slack/slack.ts";
 import { testAppPem } from "./support/app-key.ts";
-import { clearRecords, Factory } from "./support/factory.ts";
+import { Factory } from "./support/factory.ts";
 import { FAKE_REPOSITORY, type FakePull } from "./support/fake-github.ts";
 import { SHA, start } from "./support/plan-flow.ts";
+import { clearRecords } from "./support/records.ts";
 
 const DAY = 86_400_000;
 const ISSUE = 8800;
@@ -38,7 +41,12 @@ function session(f: Factory, issue: number, days: number): void {
   f.github.createdAt.set(issue, at);
   f.github.updatedAt.set(issue, at);
   f.github.timelines.set(issue, [
-    { event: "labeled", created_at: iso(at), actor: { login: "dev-a" } },
+    {
+      event: "labeled",
+      label: { name: "state:working" },
+      created_at: iso(at),
+      actor: { login: "dev-a" },
+    },
   ]);
 }
 
@@ -268,5 +276,135 @@ describe("実装の済んだ、止まった会話", () => {
     vi.setSystemTime(Date.now() + 3 * DAY);
     await hour(f);
     expect(f.github.labelsOf(ISSUE)).toEqual([]);
+  });
+});
+
+describe("人の番にした知らせ", () => {
+  type Box = { queued: unknown[]; down: boolean };
+
+  beforeEach(async () => {
+    await env.DB.prepare("DELETE FROM slack_notices").run();
+  });
+
+  /** 知らせのキューを箱に替えた台 */
+  async function withSlack(): Promise<{ f: Factory; box: Box }> {
+    const f = await withApp();
+    const box: Box = { queued: [], down: false };
+    const send = (body: unknown) =>
+      box.down
+        ? Promise.reject(new Error("キューに渡せない（試験）"))
+        : Promise.resolve(void box.queued.push(body));
+    Object.assign(f.extraVars, { SLACK_QUEUE: { send } });
+    return { f, box };
+  }
+
+  const hour = async (f: Factory) => {
+    await f.cron();
+    await f.pump();
+  };
+
+  /** 箱の知らせを受け手に渡し、Slack に送った宛先と文を返す */
+  async function deliver(f: Factory, box: Box, extra: Partial<SlackEnv> = {}) {
+    const posts: { channel: string; text: string }[] = [];
+    const ack = vi.fn();
+    const messages = box.queued.map((body) => ({ id: "s", attempts: 1, body, ack }));
+    const live = {
+      ...f.workerEnv(),
+      SLACK_BOT_TOKEN: "xoxb-test",
+      SLACK_USERS: JSON.stringify({ "dev-a": "U0AAAAAAA" }),
+      ...extra,
+    } as unknown as SlackEnv;
+    await handleSlackBatch({ messages } as unknown as MessageBatch<unknown>, live, {
+      now: Date.now,
+      fetch: (input, init) => {
+        const url = String(input instanceof Request ? input.url : input);
+        if (!url.startsWith("https://slack.com/")) return f.github.fetch(input, init);
+        posts.push(JSON.parse(String(init?.body)) as { channel: string; text: string });
+        return Promise.resolve(Response.json({ ok: true, channel: "D0AAAAAAA", ts: "1.0" }));
+      },
+    });
+    expect(ack).toHaveBeenCalledTimes(messages.length);
+    return posts;
+  }
+
+  it("担当者に、番号・題・リンク・することを 1 回だけ DM で知らせる", async () => {
+    const { f, box } = await withSlack();
+    session(f, ISSUE, 5);
+    f.github.pulls.push(merged(900, `Refs #${ISSUE}`, 4));
+    await hour(f);
+    // 作業中を外す書き込みだけが失敗したのと同じ姿
+    f.github.labels.get(ISSUE)?.add("state:working");
+    await hour(f);
+    expect(box.queued).toHaveLength(2);
+    const posts = await deliver(f, box);
+    expect(posts).toHaveLength(1);
+    expect(posts[0]?.channel).toBe("U0AAAAAAA");
+    for (const part of [`/issues/${ISSUE}|#${ISSUE}>`, "Issue を閉じる", "`next:implement`"])
+      expect(posts[0]?.text).toContain(part);
+    const { results } = await env.DB.prepare(
+      "SELECT kind, issue, reason, result FROM slack_notices WHERE issue = ?",
+    )
+      .bind(ISSUE)
+      .all();
+    expect(results).toEqual([
+      { kind: "dm", issue: ISSUE, reason: "merged-session", result: "sent" },
+    ]);
+  });
+
+  it("印を付け直してまた止まったら、もう 1 回知らせる", async () => {
+    const { f, box } = await withSlack();
+    session(f, ISSUE, 5);
+    f.github.pulls.push(merged(900, `Refs #${ISSUE}`, 4));
+    await hour(f);
+    expect(await deliver(f, box)).toHaveLength(1);
+    vi.setSystemTime(Date.now() + DAY);
+    session(f, ISSUE, 0);
+    vi.setSystemTime(Date.now() + 4 * DAY);
+    await hour(f);
+    expect(await deliver(f, box)).toHaveLength(1);
+  });
+
+  it("印を外すだけのときと、影では積まない", async () => {
+    const { f, box } = await withSlack();
+    session(f, ISSUE, 5);
+    await hour(f);
+    expect(f.github.labelsOf(ISSUE)).toEqual([]);
+    f.mode = "shadow";
+    session(f, ISSUE + 1, 5);
+    f.github.pulls.push(merged(900, `Refs #${ISSUE + 1}`, 4));
+    await hour(f);
+    expect(f.github.labelsOf(ISSUE + 1)).toEqual(["state:working"]);
+    expect(box.queued).toEqual([]);
+  });
+
+  it("キューに渡せなくても、コメントとラベルは書く", async () => {
+    const { f, box } = await withSlack();
+    box.down = true;
+    session(f, ISSUE, 5);
+    f.github.pulls.push(merged(900, `Refs #${ISSUE}`, 4));
+    await hour(f);
+    expect(f.github.labelsOf(ISSUE)).toEqual(["next:human"]);
+    expect(f.github.comments.get(ISSUE)).toHaveLength(1);
+  });
+
+  it("受け手は、影・閉じた Issue・Slack の分からない担当者には送らない", async () => {
+    const { f, box } = await withSlack();
+    const reasons: unknown[] = [];
+    const cases = [
+      [{ DIRECTOR_MODE: "shadow" }, "open"],
+      [{}, "closed"],
+      [{ SLACK_USERS: "{}" }, "open"],
+    ] as const;
+    for (const [i, [extra, state]] of cases.entries()) {
+      session(f, ISSUE + i, 5);
+      if (state === "closed") f.github.closed.add(ISSUE + i);
+      box.queued = [sessionNotice(ISSUE + i, 1)];
+      expect(await deliver(f, box, extra as unknown as Partial<SlackEnv>)).toEqual([]);
+      const row = await env.DB.prepare("SELECT detail FROM slack_notices WHERE issue = ?")
+        .bind(ISSUE + i)
+        .first("detail");
+      reasons.push(row);
+    }
+    expect(reasons).toEqual(["not-live", "closed", "no-slack-user"]);
   });
 });

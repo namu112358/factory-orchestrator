@@ -11,8 +11,9 @@ import { RETRY_MS, type Director } from "../../src/director/director.ts";
 import { byCodeUnit } from "../../src/flow/core/order.ts";
 import type { TurnEvent } from "../../src/flow/core/types.ts";
 import { handleState } from "../../src/telemetry/state.ts";
-import { clearRecords, count, Factory, rows } from "./support/factory.ts";
+import { Factory } from "./support/factory.ts";
 import { GO, label, start } from "./support/plan-flow.ts";
+import { clearRecords, count, rows } from "./support/records.ts";
 
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["Date"] });

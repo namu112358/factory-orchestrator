@@ -8,8 +8,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Director } from "../../src/director/director.ts";
 import { type People, peopleOf } from "../../src/flow/core/person.ts";
 import { AI_DEADLINE_MS, OUTSIDE_DEADLINE_MS } from "../../src/flow/core/rules.ts";
-import { clearRecords, Factory, MIN, type Mode, rows } from "./support/factory.ts";
+import { Factory, MIN, type Mode } from "./support/factory.ts";
 import { checks, fires, implemented, SHA, start } from "./support/plan-flow.ts";
+import { clearRecords, rows } from "./support/records.ts";
 
 const ISSUE = 78101;
 const OTHER = 78102;

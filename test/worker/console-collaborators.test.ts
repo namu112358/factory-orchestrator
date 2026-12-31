@@ -126,6 +126,7 @@ describe("コラボレーターができること", () => {
       ],
       ["PUT", "/api/accounts/acme/port-order", { repository, order: "rotate", shown: null }],
       ["PUT", "/api/accounts/acme/merge", { repository, merge_mode: "hotl", shown: null }],
+      ["PUT", "/api/accounts/acme/costs", { repository, on: true }],
       ["PUT", "/api/accounts/acme/trunk", { repository, feature: "merge-protection", on: true }],
       ["PUT", "/api/accounts/acme/labels", { repository, write: true }],
       ["PUT", "/api/accounts/acme/instructions", { repository, base: 0, instructions: "重く見る" }],

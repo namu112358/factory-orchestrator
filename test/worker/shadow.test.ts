@@ -26,9 +26,10 @@ import {
   SLACK_QUEUE_NAME,
   type SlackEnv,
 } from "../../src/slack/slack.ts";
-import { clearRecords, Factory, HOUR, rows } from "./support/factory.ts";
+import { Factory, HOUR } from "./support/factory.ts";
 import { FAKE_REPOSITORY } from "./support/fake-github.ts";
 import { checks, implemented, poke, SHA, start } from "./support/plan-flow.ts";
+import { clearRecords, rows } from "./support/records.ts";
 
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["Date"] });

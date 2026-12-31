@@ -10,9 +10,10 @@ import { prCreator } from "../../src/dispatch/core/open-pull.ts";
 import { handleClaim, handleDone } from "../../src/dispatch/routine.ts";
 import { handleSessionPull } from "../../src/dispatch/session-pull.ts";
 import { testAppPem } from "./support/app-key.ts";
-import { clearRecords, Factory, rows } from "./support/factory.ts";
+import { Factory } from "./support/factory.ts";
 import { FAKE_REPOSITORY } from "./support/fake-github.ts";
 import { GO, label, openPull, SHA } from "./support/plan-flow.ts";
+import { clearRecords, rows } from "./support/records.ts";
 
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
