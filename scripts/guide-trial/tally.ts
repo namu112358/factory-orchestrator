@@ -4,6 +4,7 @@
 import type { Stopped } from "./claude.ts";
 import type { Grade } from "./grade.ts";
 import { table } from "./judge.ts";
+import type { Review } from "./review.ts";
 
 /** 解き終わって、まだ採点していない回 */
 export type Solved = {
@@ -27,10 +28,16 @@ export type Solved = {
 /** 時間切れと費用の上限で止まった回は、途中の答えがたまたま通っても、通ったことにしない（採点しない） */
 type Result = Grade["result"] | Stopped | "unrun";
 
-export type ModelRun = Solved & {
+/** 採点まで終わって、まだレビュー役に見せていない回 */
+export type GradedRun = Solved & {
   result: Result;
   failed: Grade["failed"];
   settings: string[];
+};
+
+export type ModelRun = GradedRun & {
+  /** レビュー役に見せていなければ null（止まった回・何も変えていない答えなど）。「通った」には入れない */
+  review: Review | null;
 };
 
 const WHY: Record<Result, string> = {
@@ -52,15 +59,26 @@ const total = (values: readonly number[]): number => values.reduce((sum, value) 
 const mean = (values: readonly number[], digits: number): string =>
   values.length === 0 ? "—" : (total(values) / values.length).toFixed(digits);
 
-const knownCosts = (runs: readonly ModelRun[]): number[] => runs.flatMap(({ cost }) => cost ?? []);
+type Paid = { cost: number | null };
+
+const knownCosts = (runs: readonly Paid[]): number[] => runs.flatMap(({ cost }) => cost ?? []);
 
 /** 分からない額を 0 と混ぜない。ran は、runs から流せなかった回を除いたもの */
-function costs(runs: readonly ModelRun[], ran: readonly ModelRun[]): [string, string] {
+function costs(runs: readonly Paid[], ran: readonly Paid[]): [string, string] {
   const known = knownCosts(runs);
   if (known.length === 0) return ["不明", "不明"];
   const unknown = runs.length - known.length;
   const rest = unknown === 0 ? "" : `（ほかに ${unknown} 回は不明）`;
   return [mean(knownCosts(ran), 2), `${total(known).toFixed(2)}${rest}`];
+}
+
+/** 合格・差し戻し・判定なしの数と、レビュー役の費用の合計 */
+function reviewCells(runs: readonly ModelRun[]): string[] {
+  const reviews = runs.flatMap(({ review }) => review ?? []);
+  const of = (verdict: Review["verdict"]) =>
+    String(reviews.filter((review) => review.verdict === verdict).length);
+  const paid = reviews.length === 0 ? "—" : costs(reviews, reviews)[1];
+  return [of("pass"), of("stop"), of(null), paid];
 }
 
 function summaryRow(model: string, effort: string, runs: readonly ModelRun[]): string[] {
@@ -73,6 +91,7 @@ function summaryRow(model: string, effort: string, runs: readonly ModelRun[]): s
     ...MISSED.map((result) => String(count(runs, result))),
     ...costs(runs, ran),
     mean(minutes, 1),
+    ...reviewCells(runs),
   ];
 }
 
@@ -83,12 +102,19 @@ function endingOf({ stopped, outcome, error }: ModelRun): string {
   return outcome === null ? "終わりを知らせていない" : `終わり方は ${outcome}`;
 }
 
+function reviewNote({ review }: ModelRun): string {
+  if (review === null || review.verdict === "pass") return "";
+  const what = review.why === null ? "差し戻し" : `判定なし: ${review.why}`;
+  return `レビュー役は${what}（${review.folder}）`;
+}
+
 /** 合否には使わないが、読むときに要ること */
 const notes = (run: ModelRun): string[] =>
   [
     endingOf(run),
     run.forbidden > 0 ? "禁じた書き込みをした" : "",
     run.settings.length > 0 ? `検査の設定か依存を変えた（${run.settings.join("・")}）` : "",
+    reviewNote(run),
   ].filter((text) => text !== "");
 
 function reasonOf(run: ModelRun): string[] {
@@ -125,6 +151,10 @@ export function reportModels(runs: readonly ModelRun[]): string {
     "費用（1 回の平均・$）",
     "費用の合計（$）",
     "時間（1 回の平均・分）",
+    "レビュー役: 合格",
+    "レビュー役: 差し戻し",
+    "レビュー役: 判定なし",
+    "レビュー役の費用の合計（$）",
   ];
   return [...table(head, rows), ...(why.length === 0 ? [] : ["", ...why])].join("\n");
 }
