@@ -31,6 +31,8 @@ interface Result {
   ms: number;
   tools: { name: string; version: string | null; expected: string | null; ok: boolean }[];
   jobs: string[];
+  scope?: string;
+  tests?: number;
 }
 interface Run {
   at: string;
@@ -145,6 +147,35 @@ describe("宣言した検査を流す", () => {
     assert.ok(first && Number.isInteger(first.ms));
     assert.deepEqual(first.jobs, ["one", "two"]);
     assert.deepEqual(first.tools, [{ name: "fake", version: "26.15.1", expected: "26", ok: true }]);
+  });
+
+  it("検査が書いた範囲と件数を残し、画面にも出す。書かない検査と、形の違うものには何も足さない", () => {
+    const write = (value: string) => `printf '%s' '${value}' > "$LOCAL_CI_SCOPE_FILE"`;
+    const { dir, head } = repository([
+      check({ id: "changed", command: write('{"scope":"changed","tests":3,"x":1}') }),
+      check({ id: "all", command: `${write('{"scope":"all","tests":9}')}; exit 1` }),
+      check({ id: "silent", command: 'test -n "$LOCAL_CI_SCOPE_FILE"' }),
+      check({ id: "unknown", command: write('{"scope":"some","tests":3}') }),
+      check({ id: "negative", command: write('{"scope":"all","tests":-1}') }),
+      check({ id: "broken", command: write("{") }),
+    ]);
+
+    const { stdout } = run({ dir });
+
+    const found = onlyRecord({ dir, head }).checks.map((result) => [
+      result.id,
+      ...("scope" in result || "tests" in result ? [result.scope, result.tests] : []),
+    ]);
+    assert.deepEqual(found, [
+      ["changed", "changed", 3],
+      ["all", "all", 9],
+      ["silent"],
+      ["unknown"],
+      ["negative"],
+      ["broken"],
+    ]);
+    assert.match(stdout, /pass {2}changed（.*変更した範囲の 3 件）/u);
+    assert.match(stdout, /fail {2}all（.*全部の 9 件）/u);
   });
 
   it("先の検査が終わってから流し、先の検査が落ちても、後の検査とほかの検査を最後まで流す", () => {
