@@ -541,6 +541,46 @@ describe("deploy-worker.yml（承認のジョブ）", () => {
   });
 });
 
+describe("deploy-worker.yml（当てていないマイグレーションを出す段）", () => {
+  const script = runOf(
+    steps(jobs(worker).get("estimate") ?? "").find((s) => s.includes("\n        id: pending\n")) ??
+      "",
+  );
+  const known = readdirSync(new URL("../../migrations/", import.meta.url))
+    .filter((f) => f.endsWith(".sql"))
+    .sort(byCodeUnit)
+    .slice(-2);
+  /** wrangler の代わりに、決めた答えと終わりの値を返す */
+  const run = (answer: string, code = 0) => {
+    const dir = mkdtempSync(join(tmpdir(), "deploy-pending-"));
+    writeFileSync(join(dir, "answer"), answer);
+    writeFileSync(join(dir, "pnpm"), `#!/bin/sh\ncat "${dir}/answer"\nexit ${code}\n`);
+    chmodSync(join(dir, "pnpm"), 0o755);
+    return runBash(script, {
+      PATH: `${dir}:${process.env.PATH ?? ""}`,
+      CONFIG: "wrangler.deploy.local.jsonc",
+    });
+  };
+
+  it("当てていないものがあれば名前を渡し（承認のジョブが動く）、無いと答えたときだけ空にする", () => {
+    const listed = run(`Migrations to be applied:\n${known.map((f) => `│ ${f} │`).join("\n")}\n`);
+    assert.equal(listed.code, 0, listed.stdout);
+    assert.equal(listed.output, `pending=${known.join(" ")}\n`);
+    assert.equal(run("✅ No migrations to apply!\n").output, "pending=\n");
+  });
+
+  it("一覧を取れない・答えの形が違う・名前を拾えないときは、空とせずに止まる", () => {
+    for (const r of [
+      run("No migrations to apply", 1),
+      run("知らない答え"),
+      run("Migrations to be applied:\n│ 9999_unknown.sql │\n"),
+    ]) {
+      assert.equal(r.code, 1, r.stdout);
+      assert.equal(r.output, "");
+    }
+  });
+});
+
 describe("deploy-worker.yml（書き込みの行数を見積もる段）", () => {
   const script = runOf(
     steps(jobs(worker).get("estimate") ?? "").find((s) => s.includes("書き込みの行数を見積もる")) ??
