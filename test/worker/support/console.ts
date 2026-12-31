@@ -242,6 +242,8 @@ export type Call = {
   headers?: Record<string, string>;
   env?: ConsoleEnv;
   now?: number;
+  /** 管理画面の Worker から外への口。書かなければ、偽の GitHub と Access だけ */
+  fetch?: typeof fetch;
 };
 
 /** ヘッダを書かない書き込みには、画面のスクリプトと同じヘッダを付ける */
@@ -262,7 +264,7 @@ export async function call(path: string, c: Call = {}): Promise<Response> {
     ...(c.body === undefined ? {} : { body: JSON.stringify(c.body) }),
   });
   return handleConsole(request, c.env ?? consoleEnv(), {
-    fetch: outside,
+    fetch: c.fetch ?? outside,
     now: () => c.now ?? NOW,
     screen,
   });
