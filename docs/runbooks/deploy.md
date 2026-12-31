@@ -1,6 +1,6 @@
 # 配る（GitHub Actions）
 
-Worker を配るのは、GitHub Actions のワークフロー `.github/workflows/deploy.yml`（Deploy）だけです。版（Release）を出すと動き（下の「いつ配るか」）、リポジトリの変数 `DEPLOY_ENVIRONMENTS` に並べた Worker へ、1 つずつ順に配ります。当てていないマイグレーションがあるときだけ、人の承認を待ってから当てます。エージェントは Deploy を起動しません。
+Worker を配るのは、GitHub Actions のワークフロー `.github/workflows/deploy.yml`（Deploy）だけです。版（Release）を出すと動き（下の「いつ配るか」）、リポジトリの変数 `DEPLOY_ENVIRONMENTS` に並べた Worker へ、1 つずつ順に配ります。当てていないマイグレーションがあるときだけ、人の承認を待ってから当てます。エージェントは Deploy を起動しません。例外は、本番を急いで止めるために、持ち主が Cloudflare の画面で前の版に戻すとき（下の「戻す」の Rollback）だけです。
 
 この文書の名前と値は、どれも作り物です。
 
@@ -187,7 +187,9 @@ Worker を足すときは、3 と 4 だけを行います（[add-repository.md](
 
 - Durable Object のクラスの追加・削除・改名が無い（あると、[Cloudflare も断る](https://developers.cloudflare.com/durable-objects/reference/durable-objects-migrations/)）。バインディング（キュー・D1 など）も、消えたり替わったりしていない。
 - マイグレーションが、前の版のコードが読み書きする列や表を、消しても替えてもいない。
-- オーケストレーター（Durable Object）の中の SQLite の表が、前の版のコードが読めない形に替わっていない。
+- オーケストレーター（Durable Object）の保存データ（SQLite の表の形と、表と KV に入れる値）が、前の版のコードが読めない形や意味に替わっていない。
+- 戻す先を配った後に、秘密の値（鍵）を替えていない。Rollback で前の値に戻る恐れがあり、止めた鍵に戻ると動かなくなるためです。
+- `DIRECTOR_MODE` を画面で `paused` にして止めている途中でない。`live` に戻って動き出す恐れがあります。もう止まっているので、取り消しの PR で戻します。
 - 戻す先が、上の `0062_claim_paste.sql` の決まりに当たらない。
 
 ### 条件に当たるかを差分で見る
@@ -200,12 +202,18 @@ TO=v0.0.0        # 戻す先
 NOW=0000000      # /health の version
 git diff "$TO" "$NOW" -- wrangler.jsonc wrangler.console.jsonc
 git diff "$TO" "$NOW" -- migrations/
-git diff "$TO" "$NOW" -- $(git grep -lE 'CREATE TABLE|ADD COLUMN' "$NOW" -- src | cut -d: -f2)
+git diff "$TO" "$NOW" -- src ':!src/console'
 ```
 
 1. **設定**: `exports`・`durable_objects` と、消えた・替わったバインディングを見ます。
 2. **`migrations/`**: 足されたファイルの頭の「配る順」の説明を読み、`DROP`・`RENAME`・`UPDATE`・`DELETE` と、既定値の無い `NOT NULL` の列・制約の追加を探します。表や列を足すだけなら当たりません。ビューの作り直しは、前の版の Worker がそのビューを読むかで決めます（`git grep <ビューの名前> "$TO" -- src console`）。
-3. **オーケストレーターの表**: 起動のときに `src/director/schema.ts` などが形を替えるので、`migrations/` には出ません。列や表を足すだけか、前からある列に入れる値の意味や形（JSON の中身・語の一覧）が替わったかを見ます。
+3. **オーケストレーターの保存データ**: 表の形は起動のときに `src/director/schema.ts` などが替え、値はほかのファイルでも作るので、`migrations/` には出ません。値の形を決める所は散らばっていて、ファイルを絞ると見落とすので、管理画面のほかの `src` を全部出し、次を探します。どれも、足すだけなら当たりません。前からあるものの形や意味が替わっていたら、前の版がその値をどう読むかを `git grep <名前> "$TO" -- src` で見て決めます。
+   - 表の形: `CREATE TABLE`・`ADD COLUMN`・`DROP`・`RENAME`。
+   - 列に入れる値: `INSERT`・`UPDATE` と、その値を作る所。`JSON.stringify` に渡す型（`src/**/core/` にもある）と、前からある列の決め方（真偽の条件など）も見ます。
+   - 語の一覧: `src/flow/core/` の `flow.json`・`types.ts`（仕事・終わり方・段階など）。前からある列に新しい語が入るなら、前の版が知らない語を読めるかを見ます。
+   - KV の値: `kv.put` と、その鍵。
+
+秘密の値を替えたかは、差分に出ません。Worker の GitHub の環境の Secrets の更新の日時が、戻す先の Deploy の実行より新しくないかを見ます。
 
 読んでも決められなければ、条件が外れたと読み、取り消しの PR にします。
 
@@ -216,7 +224,7 @@ git diff "$TO" "$NOW" -- $(git grep -lE 'CREATE TABLE|ADD COLUMN' "$NOW" -- src 
    1. 先に管理画面の Worker を戻します。配りは本体が先なので、「新しい本体と前の管理画面」の組は、配るたびに起きているためです。
    2. 次に本体の Worker を戻します。`DEPLOY_ENVIRONMENTS` に並べた Worker は、すべて同じ版にそろえます。
 3. 確かめます。
-   - 本体は、Worker ごとに `GET /health` の `version` が戻す先の commit で、`mode` が思ったとおりなこと。Rollback で変数と秘密の値も前の版の値に戻るかは、Cloudflare の文書で確かめられていません。戻ると、画面で `paused` にした `DIRECTOR_MODE` が `live` に戻る恐れがあります。違っていたら、[live.md](live.md) の「止め方」の 5 で止めます。
+   - 本体は、Worker ごとに `GET /health` の `version` が戻す先の commit で、`mode` が思ったとおりなこと。Rollback で変数と秘密の値も前の版の値に戻るかは、Cloudflare の文書で確かめられていません。戻ると、戻す先の後に替えた `DIRECTOR_MODE` も前の値になります。違っていたら、[live.md](live.md) の「止め方」の 5 で止めます。
    - 管理画面は `/health` が無いので、配りの履歴で、今の版が 2 で選んだものなこと。
 4. 取り消しの PR をマージし、版を出します。
 
