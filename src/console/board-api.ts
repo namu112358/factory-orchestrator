@@ -1,8 +1,10 @@
 import { parseSnapshot } from "../flow/core/issue-snapshot.ts";
+import { jstDay, jstDayStart } from "../flow/core/jst-day.ts";
 import { targetOf } from "./ask-worker.ts";
-import { boardOf } from "./core/board.ts";
+import { boardOf, type MergedPull } from "./core/board.ts";
 import { type ApiAnswer, type PortsEnv, refuse } from "./ports-api.ts";
 import type { Session } from "./session.ts";
+import { spellings } from "./spellings.ts";
 import { pullsOf, reviewsSince } from "./status-api.ts";
 import { visible } from "./view.ts";
 
@@ -18,21 +20,54 @@ type Kept = {
 /** 控えの欄はどれも NOT NULL なので、LEFT JOIN で空になるのは、控えの行が無いときの全部だけ */
 type Row = { repository: string; mode: string } & (Kept | Record<keyof Kept, null>);
 
-async function boardIn(env: PortsEnv, { repository, mode, ...kept }: Row) {
+/** merged_at の索引が無いので、番号の大きいほうからこの数だけを読む（docs/design/console.md の「カンバン」） */
+const RECENT_PULLS = 300;
+
+/** since からマージした PR。綴りごとに件数を区切るため、綴りの行ごとに 1 つの配列にまとめてから開く */
+async function mergedSince(
+  env: PortsEnv,
+  repository: string,
+  since: number,
+): Promise<MergedPull[]> {
+  const { results } = await env.DB.prepare(
+    `WITH RECURSIVE ${spellings("names", "pull_requests")}
+     SELECT m.value AS pull FROM names n CROSS JOIN json_each((
+       SELECT json_group_array(json_object('pr', t.pr, 'merged_at', t.merged_at,
+         'title', (SELECT f.title FROM pull_facts f WHERE f.repository = t.repository AND f.pr = t.pr),
+         'issues', json(CASE WHEN t.issue IS NOT NULL THEN json_array(t.issue) ELSE
+           (SELECT json_group_array(i.issue) FROM pull_issues i
+            WHERE i.repository = t.repository AND i.pr = t.pr) END)))
+       FROM (SELECT repository, pr, issue, merged_at FROM pull_requests
+             WHERE repository = n.repository ORDER BY pr DESC LIMIT ${RECENT_PULLS}) t
+       WHERE t.merged_at >= ?2)) m
+     WHERE lower(n.repository) = lower(?1)`,
+  )
+    .bind(repository, since)
+    .all<{ pull: string }>();
+  return results.map(({ pull }) => JSON.parse(pull) as MergedPull);
+}
+
+async function boardIn(env: PortsEnv, { repository, mode, ...kept }: Row, now: number) {
   const row = { repository, mode };
-  const unread = { ...row, read_at: null, manual: null, cards: [] };
-  if (kept.recorded === null) return unread;
+  const today = jstDayStart(jstDay(now));
+  const snapshot = kept.recorded === null ? null : parseSnapshot(kept.snapshot);
+  if (kept.recorded === null || snapshot === null) {
+    const merged = await mergedSince(env, repository, today);
+    const none = { reviews: new Map(), pulls: new Map() };
+    const setting = { mode, autoRefine: false };
+    const { cards } = boardOf([], { readAt: now, today, setting, ...none, merged });
+    return { ...row, read_at: null, manual: null, cards };
+  }
   const { recorded, read_at } = kept;
-  const snapshot = parseSnapshot(kept.snapshot);
-  if (snapshot === null) return unread;
   const numbers = snapshot.issues.map(({ issue }) => issue);
-  const [reviews, pulls] = await Promise.all([
+  const [reviews, pulls, merged] = await Promise.all([
     reviewsSince(env, recorded, numbers, read_at),
     pullsOf(env, recorded, numbers),
+    // 控えの後のマージは、昨日のものも、待っていた Issue を列から外すのに要る
+    mergedSince(env, recorded, Math.min(today, read_at)),
   ]);
   const setting = { mode, autoRefine: snapshot.autoRefine };
-  // 今日マージした PR は、まだ読まない（docs/design/console.md の「カンバン」）
-  const read = { readAt: read_at, setting, reviews, pulls, merged: [] };
+  const read = { readAt: read_at, today, setting, reviews, pulls, merged };
   return { ...row, read_at, ...boardOf(snapshot.issues, read) };
 }
 
@@ -59,6 +94,6 @@ export async function showBoard(
   )
     .bind(at.account, `${at.account}/%`, at.who.view, asked)
     .all<Row>();
-  const repositories = await Promise.all(found.results.map((row) => boardIn(env, row)));
+  const repositories = await Promise.all(found.results.map((row) => boardIn(env, row, now)));
   return { status: 200, body: { now, repositories } };
 }
