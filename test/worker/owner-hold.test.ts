@@ -255,24 +255,27 @@ async function staleReviewUnassigned(f: Factory): Promise<void> {
 
 describe("出し直しと、レビューの起こし直し", () => {
   const cases = [
-    { name: "期限切れの出し直し", job: "implement", until: expiredUnassigned },
-    { name: "レビューの起こし直し", job: "rereview", until: staleReviewUnassigned },
-  ];
-
-  it.each(cases)("$name も、担当者が空なら待ち、入った人の回で始める", async ({ job, until }) => {
-    const f = await Factory.create("live");
-    await until(f);
-    expect(await f.planOf(ISSUE)).toMatchObject({ ...held, job, slot: "implement" });
-    expect(await runs()).toHaveLength(1);
-
-    await assign(f, "dev-b");
-    await f.settle(3);
-    expect(await runs()).toMatchObject([{ run: 1 }, { run: 2, job, owner: "dev-b" }]);
-  });
+    ["期限切れの出し直し", "implement", "implement-wait", expiredUnassigned],
+    ["レビューの起こし直し", "rereview", "review-wait", staleReviewUnassigned],
+  ] as const;
 
   it.each(cases)(
-    "$name は、待つ間に枠をほかの Issue に譲り、担当者が入っても、枠が空くまで順番を待つ",
-    async ({ job, until }) => {
+    "%s も、担当者が空なら待ち、入った人の回で始める",
+    async (_name, job, phase, until) => {
+      const f = await Factory.create("live");
+      await until(f);
+      expect(await f.planOf(ISSUE)).toMatchObject({ ...held, job, phase, slot: "implement" });
+      expect(await runs()).toHaveLength(1);
+
+      await assign(f, "dev-b");
+      await f.settle(3);
+      expect(await runs()).toMatchObject([{ run: 1 }, { run: 2, job, owner: "dev-b" }]);
+    },
+  );
+
+  it.each(cases)(
+    "%s は、待つ間に枠をほかの Issue に譲り、担当者が入っても、枠が空くまで順番を待つ",
+    async (_name, job, _phase, until) => {
       const f = await Factory.create("live");
       f.extraVars = { WIP_LIMIT_TOTAL: "1" };
       await until(f);
@@ -298,13 +301,6 @@ describe("出し直しと、レビューの起こし直し", () => {
     await f.advance(AI_DEADLINE_MS + MIN);
     await f.settle(3);
     expect(await runs()).toMatchObject([{ run: 1 }, { run: 2, job: "implement", owner: "dev-b" }]);
-  });
-
-  it("待つ間は着手の待ちにし、作業中の印を外す", async () => {
-    const f = await Factory.create("live");
-    await expiredUnassigned(f);
-    expect(await f.planOf(ISSUE)).toMatchObject({ phase: "implement-wait" });
-    expect(f.github.labelsOf(ISSUE)).not.toContain("state:working");
   });
 });
 

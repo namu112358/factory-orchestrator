@@ -225,6 +225,21 @@ describe("付け替えの頼みが、5 分を過ぎて届く", () => {
     expect(await runOwners()).toEqual([{ run: 1, owner: "dev-z" }]);
   });
 
+  it("付けた後に外せないまま、付けた人の回が動いていれば、前の担当者を外し終える", async () => {
+    const f = await openPlaced(["dev-z"]);
+    f.github.failUnassign = 4;
+    await mark(f, "dev-a");
+    await f.pump();
+    await changed(f, { action: "assigned", who: "dev-a", by: "dev-token" });
+    for (let i = 0; i < 10; i++) {
+      await f.advance(MIN);
+      await f.pump();
+    }
+    expect(await runOwners()).toEqual([{ run: 1, owner: "dev-a" }]);
+    expect(f.github.failUnassign).toBe(0);
+    expect(assigneesOf(f)).toEqual(["dev-a"]);
+  });
+
   it("枠が無くて回が動いていなければ、今までどおり付け替える", async () => {
     const f = await openPlaced(["dev-z"]);
     f.extraVars = { WIP_LIMIT_TOTAL: "1" };
