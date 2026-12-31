@@ -266,6 +266,11 @@ function isGitPush(words) {
   return i >= 0 && words[i] === "push";
 }
 
+/** @param {string | undefined} word */
+function isShellOption(word) {
+  return word !== undefined && (word.startsWith("-") || word.startsWith("+"));
+}
+
 /**
  * シェルの選択肢が、後ろの語から取る値の数。まとまりの中の o・O は、どこにあっても 1 つずつ取る（-oc pipefail "…"）
  * @param {string} option
@@ -285,7 +290,7 @@ function shellScripts(words) {
   return words.flatMap((word, at) => {
     if (!COMMAND_OPTION.test(word)) return [];
     let i = at;
-    while (i < words.length && /^[-+]/.test(words[i])) i += 1 + shellValueCount(words[i]);
+    while (isShellOption(words[i])) i += 1 + shellValueCount(words[i]);
     return words.slice(i, i + 1);
   });
 }
