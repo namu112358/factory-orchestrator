@@ -42,21 +42,18 @@ type Answer = v.InferOutput<typeof runsShape>["check_runs"][number];
 export const answerIn = (
   json: unknown,
   appId: string | undefined,
-  name = CHECK_NAME,
+  name: string,
 ): Answer | undefined =>
   read(runsShape, json)?.check_runs.find(
     (run) => run.name === name && String(run.app.id) === appId,
   );
 
-type Run = { status: string; conclusion: string | undefined; output: { summary: string } };
+export type Run = { status: string; conclusion: string | undefined; output: { summary: string } };
 
-const sameRun = (mine: Answer | undefined, now: Run): boolean =>
+export const sameRun = (mine: Answer | undefined, now: Run): boolean =>
   mine?.status === now.status &&
   mine.conclusion === (now.conclusion ?? null) &&
   mine.output.summary === now.output.summary;
-
-export const sameAnswer = (mine: Answer | undefined, verdict: Verdict): boolean =>
-  sameRun(mine, protectionsCheckRun("", verdict));
 
 /** GitHub を何度も読む、commit ごとの判定の頼み */
 export type CommitRequest = ProtectionsCheckRequest & { sha: string };

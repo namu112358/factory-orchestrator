@@ -5,7 +5,11 @@ import { type ReadTokenEnv, sourcedReadToken } from "./read-token.ts";
 const REPOSITORY = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u;
 
 /** repo は、Octokit の道の `{owner}`・`{repo}` に渡す */
-export type RepositoryClient = { client: GithubClient; repo: { owner: string; repo: string } };
+export type RepositoryClient = {
+  client: GithubClient;
+  repo: { owner: string; repo: string };
+  appId?: string | undefined;
+};
 
 /** 対象のリポジトリを、読み取りのトークンで読む口。トークンか、リポジトリの名前が無ければ null */
 export async function repositoryClient(
@@ -27,5 +31,5 @@ export async function repositoryClient(
     ...options,
     onRateLimit: onRateLimit && ((rate) => onRateLimit(rate, source)),
   });
-  return { client, repo: { owner, repo } };
+  return { client, repo: { owner, repo }, appId: env.GITHUB_APP_ID };
 }

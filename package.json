@@ -30,7 +30,8 @@
     "coverage:node": "node --run build:console && node --experimental-strip-types --no-warnings --import ./test/support/fetch-guard.mjs --test --experimental-test-coverage --test-coverage-include=\"src/**\" --test-coverage-include=\"scripts/**\" --test-coverage-include=\".claude/hooks/**\" --test-coverage-include=\".github/actions/**\" --test-reporter=dot --test-reporter-destination=stdout --test-reporter=./scripts/node-test-annotations.ts --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=coverage/node.lcov --test-reporter=./scripts/node-test-junit.ts --test-reporter-destination=coverage/node.xml \"test/core/*.test.ts\" \"test/hooks/*.test.ts\" \"test/scripts/*.test.ts\" \"test/built/*.test.ts\"",
     "console:demo": "node --experimental-strip-types --no-warnings scripts/console-demo.ts",
     "debt:fallow": "fallow audit --base \"$(/usr/bin/git merge-base HEAD origin/main)\"",
-    "debt:qlty": "node --experimental-strip-types --no-warnings scripts/debt-gate.ts"
+    "debt:qlty": "node --experimental-strip-types --no-warnings scripts/debt-gate.ts",
+    "test:mutation": "NODE_OPTIONS=\"--import=$PWD/test/support/fetch-guard.mjs\" fallow mutation --allow-dirty --base \"$(/usr/bin/git merge-base HEAD origin/main)\" --time-budget 80s"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "1.25.0",
