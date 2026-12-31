@@ -56,16 +56,19 @@ async function setUp(mode: Mode = "live") {
     written: [] as Written[],
     onWrite: (): void => undefined,
   };
-  const reads: Record<string, () => unknown> = {
-    "/pulls": () => github.pulls,
-    [`/commits/${HEAD}/check-runs`]: () => ({
-      check_runs: [
-        ...github.runs,
-        ...github.written.slice(-1).map((w) => ({ conclusion: null, ...w, app: APP })),
-      ],
-    }),
-    [`/commits/${HEAD}/statuses`]: () => github.statuses,
-  };
+  const reads = new Map<string, () => unknown>([
+    ["/pulls", () => github.pulls],
+    [
+      `/commits/${HEAD}/check-runs`,
+      () => ({
+        check_runs: [
+          ...github.runs,
+          ...github.written.slice(-1).map((w) => ({ conclusion: null, ...w, app: APP })),
+        ],
+      }),
+    ],
+    [`/commits/${HEAD}/statuses`, () => github.statuses],
+  ]);
   const rest = f.github.fetch;
   f.github.fetch = async (input, init) => {
     const request = new Request(input, init);
@@ -78,7 +81,7 @@ async function setUp(mode: Mode = "live") {
       github.onWrite();
       return Response.json({}, { status: 201 });
     }
-    const read = reads[path];
+    const read = reads.get(path);
     return read === undefined ? rest(request) : Response.json(read());
   };
   const hourly = async () => {
