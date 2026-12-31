@@ -54,19 +54,11 @@ class EvidenceGithub {
       });
     if (path === `/pulls/${PR}/commits`)
       return Response.json(this.commits.map((sha) => ({ sha, parents: [{}] })));
-    if (path === `/pulls/${PR}/artifacts`)
-      return Response.json([
-        { number: 3, name: "evidence", type: "embedded_html", body: this.body },
-        ...(this.explainer === null
-          ? []
-          : [{ number: 4, name: "解説", type: "embedded_html", body: this.explainer }]),
-      ]);
+    if (path === `/pulls/${PR}/artifacts`) return Response.json(this.artifacts());
     const patched = new RegExp(`^/pulls/${PR}/artifacts/(\\d+)$`, "u").exec(path);
     if (method === "PATCH" && patched) {
       const { body } = await request.json<{ body: string }>();
-      this.patches.push({ number: patched[1], body });
-      if (patched[1] === "4") this.explainer = body;
-      else this.body = body;
+      this.patch(patched[1], body);
       return Response.json({});
     }
     const tree = /^\/git\/trees\/([0-9a-f]{40})$/u.exec(path);
@@ -79,6 +71,19 @@ class EvidenceGithub {
     }
     const compared = /^\/compare\/main\.\.\.([0-9a-f]+)$/u.exec(path);
     return compared ? this.compare(compared[1]) : null;
+  }
+
+  private artifacts() {
+    const evidence = { number: 3, name: "evidence", type: "embedded_html", body: this.body };
+    return this.explainer === null
+      ? [evidence]
+      : [evidence, { number: 4, name: "解説", type: "embedded_html", body: this.explainer }];
+  }
+
+  private patch(number: string, body: string): void {
+    this.patches.push({ number, body });
+    if (number === "4") this.explainer = body;
+    else this.body = body;
   }
 
   private compare(sha: string): Response {

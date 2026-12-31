@@ -74,7 +74,7 @@ describe("証拠の commit", () => {
     const none = { candidates: [], mergedOnly: false };
     assert.deepEqual(evidenceCommits(`<img src="data:image/png;base64,x/${A}/y">`, commits), none);
     const withMark = marked("<p>証拠</p>", { kind: "unclear", commit: A });
-    assert.match(withMark, new RegExp(A.slice(0, 7), "u"));
+    assert.ok(withMark.includes(A.slice(0, 7)));
     assert.deepEqual(evidenceCommits(withMark, commits), none);
   });
 
