@@ -46,7 +46,7 @@ GitHub の時刻（チェックの `completed_at` など）と Worker の時計�
 | `next:human`                             | リファインメントの終わり。会話の AI が、人の答えか作業を待つとき（問いを 1 つ書いてから）。分割で子を作る間も一時的に付く                                           | AI を止めて自分で決めるとき（付ける）・AI に戻すとき（`next:implement` か `next:refine` を付けてから外す） |
 | `state:needs-answer`                     | 問いを残して終わった回                                                                                                                                              | AI を止めるとき（付ける）・答えのコメントで解けなかったとき（外す）                                        |
 | `state:needs-help`                       | 期限切れ・上限など、人の助けが要る終わり                                                                                                                            | AI を止めるとき（付ける）・原因を直した後（外す。自動で解けない理由もあるため）                            |
-| `state:working`                          | オーケストレーター（AI の回）と、会話の AI（自分が進めている Issue）                                                                                                | 触らない。会話が終わったのに残っていれば外す                                                               |
+| `state:working`                          | オーケストレーター（AI の回）と、会話の AI（自分が進めている Issue）                                                                                                | 触らない。会話が終わったのに残っていれば外す（実装が済んでいれば `next:human` に替える）                   |
 | `type:epic`・`type:spike`・`type:kaizen` | 人。`type:epic` は、認めた分割でも付く                                                                                                                              | 実装しない Issue と示すとき                                                                                |
 
 オーケストレーターが番として書くラベルは、`state:working` と `state:needs-*` だけです（`state:needs-*` は人と Routine も付け、人が外すと続く）。`next:*` は、ほかの場面では読むだけにします。例外は、整えの回が終わったら整えの回が決めた進め方（`refined` なら `next:implement`・`refined-interactive` なら `next:human`）を 1 度だけ書く（Issue #353）ことと、`next:refine` をリファインメントを始めたときに外す（頼みを受け取った印）ことと、Issue が閉じたら `next:*` を全部外す（仕事のまとまりの終わり。Issue #155）ことと、AI の回が作った PR がマージされて Issue が開いたままなら `next:implement` を外す（人待ち `pr-merged` の間も外す。仕事のまとまりの終わり。Issue #147・#310）ことと、リファインメントの見立てを確定するときに `risk:*`・`effort:*`・`priority:*` を書くこと（下の「見立ての確定」）です。合図は今の姿のラベルだけで読みます。人が進め方を替えるときは、付けてから外します（外す → 付けるの順だと、間に合図の無い姿が見え、足りないものの人待ちになりうる）。`next:human` と `next:implement` が並んだら、人が進めるほうが勝ちます。`next:human` と `next:refine` も同じですが、整えの回が付けた `next:human` が残ったまま人が `next:refine` を足したときだけは、オーケストレーターが `next:human` を 1 度外し、整え直しに進めます。整えの回が付けたことと、`next:refine` の無い姿で付いていたことを台帳に控えて（`handed_back`）見分け、`next:human` が一度でも外れたら控えを消すので、その後に人が付けた `next:human` は止めたままにします。控えはラベルの出来事でなく見直しで見た姿で進めるので、見直しの間の数秒のうちに人が `next:human` を外して付け直すと見分けられません。逆に、整えの回が終わった直後の見直しより先に足した `next:refine` は頼みと読まず、付け直すまで動かしません。
@@ -228,7 +228,11 @@ draft の間は、設定の名前（`CI_CHECK_NAMES`）・門・レビュー役�
 - **設定に無いチェックの読み方**: `skipped`・`neutral` は通ったと読みます（GitHub の必須チェックと同じ）。設定の名前・門・レビュー役では、今までどおり、まだと読みます。終わっていない・`stale` は、まだです。`failure`・`timed_out` は直しの回になり、上限を超えたら人の番です。`cancelled`・`action_required` は、設定の名前と同じく、直しでなく人待ち `check-halted` になります（直しても通らないため）。
 - **流し直し**: App と名前の組ごとに、いちばん新しく始まったものだけを読みます。限界として、同じ App の別のワークフローに同じ名前のジョブがあると、新しいほうだけを読みます（GitHub Actions のチェックは、どのワークフローでも App が同じ）。古いほうが落ちていても気付かないので、ジョブの名前は分けます。
 - **衝突**: 衝突した PR では GitHub Actions が CI を始めないので、設定の名前がそろわない間は、ほかのチェックが流れていても・落ちていても衝突を読みます（`ciMissing`・`needsConflictRead`）。ただし、付いた設定の名前と、設定に無いチェックの両方が落ちたときは読みません（直しの回が起動し、そこで衝突も見る）。設定に無いチェックが `cancelled`・`action_required` なら、衝突していても、直しでなく人待ち `check-halted` が先になります。
-- commit status は読みません（App の権限と Webhook の出来事を足す必要がある）。
+- **commit status も数えます**（Issue #1663）。context ごとに最新の 1 件を、`success` は通った、`pending` はまだ、`failure`・`error` は落ちたと読みます（`src/github/core/commit-status.ts`）。
+  - 数えないのは、Mergify が付けたものと、`Trunk Merge Protection`（`scripts/merge-protections.ts`）だけです（`UNCOUNTED_STATUSES`）。承認を待つ commit status も特別扱いせず、出す側のリポジトリを直します（[add-repository.md](../runbooks/add-repository.md) の「draft の間に通らないものが無いかを確かめる」）。
+  - まとめの答え（`/commits/{sha}/status`）でなく履歴（`/commits/{sha}/statuses`）を読むのは、まとめには付けた人が無く、Mergify のものを context の名前で当てることになるためです。
+  - 終わった `status` の出来事は、draft の PR のチェックの合図と同じに、1 分後の見直しにまとめます（`draftCheck`）。出来事に PR の番号が無いので、台帳で頭の commit から引きます。
+  - 読む権限が無ければ（403・404）、数えずにチェックだけで決め、見直しの記録（`plan_shadow.detail`）に残します。読みの上限（二次の上限の 403 も）は、権限が無いと読まず、読み直します。読めていないまま Ready にしないためです。
 - テストは `test/core/draft-ready.test.ts` と `test/worker/draft-ready.test.ts` にあります。
 
 ### 検査が通った、会話で進めた draft の PR（Issue #1596）
@@ -361,12 +365,14 @@ CodeQL の既定の設定は、PR を開いた push で解析が始まらない�
 
 - 網（Issue #202）: 直近 1 時間に、自分のリポジトリ（`github_events.repository`）で Issue の出来事（受け口で捨てた `ignored` の出来事を除く）を受けたのに、その Issue の最後の出来事より後の見直しの記録（`plan_shadow` の `engine = plan`・同じリポジトリ）が無い Issue。ラベルで拾われない Issue（自動で付けるラベルの無い、人が進めている Issue など）でも拾い、オーケストレーターに届かなかった合図や、見直しの前に落ちた合図を見直します。D1 から読むのは `src/reconcile/sweep.ts` の `readNetIssues`、ラベルで拾った Issue と合わせて上限（`NET_LIMIT`。50 件）で切るのは `src/reconcile/core/reconcile.ts` の `withNet` です。網から足すのは古い出来事の順に上限まで。超えた分は、その回の記録（`reconcile_runs.detail`）に件数を書き、次の回に任せます。
 
-担当者が空の Issue には、ラベルに関わらず（`next:human`・Epic も）、同じ一覧から、担当者を入れます（[routines.md](routines.md) の「回の持ち主の決め方」）。入れると Issue の動いた時刻が進むので、下の「3 日動きが無い」は数え直しになります。数え直しを避けるため、印を外す頼みを先に積みます。
+担当者が空の Issue には、ラベルに関わらず（`next:human`・Epic も）、同じ一覧から、担当者を入れます（[routines.md](routines.md) の「回の持ち主の決め方」）。下の「3 日動きが無い」は、オーケストレーター自身の書き込みでは数え直しません。
 
 同じ一覧から、止まった会話の `state:working` も外します（`src/github/core/stale-session.ts`。書くのは `src/dispatch/stale-session.ts`）。
 
 - 会話の AI が進めている印に `state:working` を使うのは、AI の回が台帳に無い Issue のこの印を、見直しが拾いも外しもしないためです。`next:human` を使うと、人が決めることのある Issue と見分けられません（2026-12-27 に 22 件付いていて、人の答えが要るのは 2 件だけでした）。AI の回があった Issue では、`state:working` は AI の回が付けたものと見分けられず、見直しが外して回を起動しうるので、`next:human` のままにします（`docs/jobs/record.md` の「始めるとき」）。
-- 会話は終わりを知らせずに止まるので、外し忘れた Issue はだれも進めないまま残ります。3 日動きが無く、触れている PR も無ければ外し、コメントに理由を書きます。人の番にはしません（人がすることは無いため）。外れた後は、合図の無い Issue と同じ決まりで拾われます。
+- 会話は終わりを知らせずに止まるので、外し忘れた Issue はだれも進めないまま残ります。3 日動きが無く、触れている PR も無ければ外し、コメントに理由を書きます。外れた後は、合図の無い Issue と同じ決まりで拾われます。
+- 結ばれた PR（`Closes`・`Refs`）にマージ済みのものがあれば、`next:human` を付けてから外し、閉じるか残りを書くかを、コメントで 1 回だけ聞きます。印を外すだけにすると、自動で拾うリポジトリで、実装の済んだ Issue を AI の回が新しい仕事として拾うためです（会話の枝の `Refs` の PR は、見直しからその Issue の PR として見えない）。閉じないのは、受入条件を満たしたかが、マージだけでは分からないためです。触れただけの PR では聞きません。
+- 「動き」は Issue の timeline から読み、オーケストレーターの App の書き込みを数えません。更新の時刻だけで見ると、担当者を自動で入れるだけで 3 日が始めからになるためです。どの出来事よりも後の更新と、timeline に出ない本文の直し（受け口の記録から読む）は動きに数えます。App の名前を読めない・個人のトークンで書いた間は、自身の書き込みも動きに数えます（人と見分けられないので、外さない側に倒す）。更新の時刻で先に絞れないので、作って 3 日たった `state:working` の Issue は、毎時 1 件ずつ GitHub を読みます。
 - 触れている PR は、開いているものと、閉じてから 3 日たっていないものを、`Refs` で結んだものも数えます（Issue の timeline で見る）。承認を何日も待つ PR があり、PR の動きは Issue の更新の時刻に出ないためです。閉じた後も待つのは、会話の AI が結果を書いて閉じるまでの間に、AI の回が始めないようにするためです。
 
 開いている Issue の一覧を読めなかったときも、台帳の Issue と網の Issue は見直します。毎時のまとめ（Slack）は今までどおり出します（人待ちの Issue と Approve 待ちの Issue は、plan の台帳から）。
@@ -391,17 +397,18 @@ CodeQL の既定の設定は、PR を開いた push で解析が始まらない�
 
 ### 1 回の見直し（Issue 1 つ）
 
-| 読むもの                                                                                      | REST                                                                | 回数                                                            |
-| --------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- | --------------------------------------------------------------- |
-| Issue（開閉・ラベル・担当者・閉じた時刻・ステータス・フィールド）                             | `GET /repos/{o}/{r}/issues/{n}`                                     | 1                                                               |
-| Issue のブランチの PR（`head=` で絞る）                                                       | `GET /repos/{o}/{r}/pulls?state=all&head={o}:{branch}&per_page=100` | ブランチの名前ごとに 1（既定の形なら 1）                        |
-| 頭の commit のチェック（CI と Pullfrog の合否・マージの列のチェックの題。Issue #270）         | `GET /repos/{o}/{r}/commits/{sha}/check-runs?per_page=100`          | 1（開いた PR があるとき。100 件を超えれば 100 件ごとに 1 足す） |
-| 頭の commit への変更を求めるレビュー                                                          | `GET /repos/{o}/{r}/pulls/{n}/reviews?per_page=100`                 | 1（開いた PR があるとき）                                       |
-| 土台との衝突（`mergeable`・`mergeable_state`。Issue #237）                                    | `GET /repos/{o}/{r}/pulls/{n}`                                      | 1（下の注のとき）                                               |
-| PR を開き直した時刻（PR の出来事の `reopened`。Issue #225）                                   | `GET /repos/{o}/{r}/issues/{PR の番号}/events?per_page=100`         | 1（チェックが通ったとき。2 ページ以上なら 2）                   |
-| 書き手の権限（頭の commit にレビューした、author_association で分からない人だけ。Issue #216） | `GET /repos/{o}/{r}/collaborators/{login}/permission`               | 人ごとに 1（オーケストレーターが 1 時間覚えるので、ふつう 0）   |
+| 読むもの                                                                                      | REST                                                                | 回数                                                                     |
+| --------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| Issue（開閉・ラベル・担当者・閉じた時刻・ステータス・フィールド）                             | `GET /repos/{o}/{r}/issues/{n}`                                     | 1                                                                        |
+| Issue のブランチの PR（`head=` で絞る）                                                       | `GET /repos/{o}/{r}/pulls?state=all&head={o}:{branch}&per_page=100` | ブランチの名前ごとに 1（既定の形なら 1）                                 |
+| 頭の commit のチェック（CI と Pullfrog の合否・マージの列のチェックの題。Issue #270）         | `GET /repos/{o}/{r}/commits/{sha}/check-runs?per_page=100`          | 1（開いた PR があるとき。100 件を超えれば 100 件ごとに 1 足す）          |
+| 頭の commit の commit status（Issue #1663）                                                   | `GET /repos/{o}/{r}/commits/{sha}/statuses?per_page=100`            | 1（開いた draft の PR があるとき。100 件を超えれば 100 件ごとに 1 足す） |
+| 頭の commit への変更を求めるレビュー                                                          | `GET /repos/{o}/{r}/pulls/{n}/reviews?per_page=100`                 | 1（開いた PR があるとき）                                                |
+| 土台との衝突（`mergeable`・`mergeable_state`。Issue #237）                                    | `GET /repos/{o}/{r}/pulls/{n}`                                      | 1（下の注のとき）                                                        |
+| PR を開き直した時刻（PR の出来事の `reopened`。Issue #225）                                   | `GET /repos/{o}/{r}/issues/{PR の番号}/events?per_page=100`         | 1（チェックが通ったとき。2 ページ以上なら 2）                            |
+| 書き手の権限（頭の commit にレビューした、author_association で分からない人だけ。Issue #216） | `GET /repos/{o}/{r}/collaborators/{login}/permission`               | 人ごとに 1（オーケストレーターが 1 時間覚えるので、ふつう 0）            |
 
-- **REST: 開いた PR が無ければ 2 回、あれば 4 回。開いた PR の頭の commit で CI のチェックが 1 つも無いときと、落ちたのが題と本文のチェックだけのとき（どちらも、変更を求めるレビューが無い）は 5 回。CI と Pullfrog の合否が通ったときは、衝突を読む 1 回と、衝突していなければ PR の出来事を読む 1 回（Issue #225）を足して 6 回（出来事が 100 件を超えれば 7 回）。頭の commit のチェックが 100 件を超えれば、どの場合も 100 件ごとに 1 回足す。**
+- **REST: 開いた PR が無ければ 2 回、あれば 4 回。開いた PR の頭の commit で CI のチェックが 1 つも無いときと、落ちたのが題と本文のチェックだけのとき（どちらも、変更を求めるレビューが無い）は 5 回。CI と Pullfrog の合否が通ったときは、衝突を読む 1 回と、衝突していなければ PR の出来事を読む 1 回（Issue #225）を足して 6 回（出来事が 100 件を超えれば 7 回）。頭の commit のチェックが 100 件を超えれば、どの場合も 100 件ごとに 1 回足す。draft の PR では、どの場合も commit status の 1 回を足す。**
 - 書き手の権限は、レビューを読んだ後、頭の commit への「変更を求める」・Approve のうち、author_association が `REVIEW_WRITERS` でなく Pullfrog でもない人だけを聞きます（`src/github/core/observe.ts` の `reviewersToAsk`）。オーケストレーターの覚え（`reviewer_permissions`。受け口と共有）があれば聞かず、聞けた答えを覚えます。権限がある人のレビューは数え、無い・聞けない人は数えません。GitHub に聞いた回数だけ、見直しの読む回数に足します（Issue #216）。
 - 土台との衝突は、PR の一覧の答え（`pull-request-simple`）に入っていないので、一覧と同じ答えからは取れません（Issue #237 を書いたときの見込みと違う）。そのため、衝突が決め手になりうるときだけ、PR 1 つの答えを 1 回足して読みます（`src/github/core/observe.ts` の `needsConflictRead`）。読むのは、(1) CI と Pullfrog の合否が通ったとき（読まなければ Approve 待ち）と、(2) 頭の commit に CI のチェックが 1 つも無いとき（土台と衝突した PR では GitHub Actions が CI を起動しないので、読まなければレビュー待ちのまま止まり、実装の枠をふさぐ）と、(3) 落ちたのが題と本文のチェックだけで、Pullfrog は落ちていないときです。CI が流れている途中・ほかのチェックが落ちた・取り消し・承認待ち・Pullfrog が落ちた・変更を求めるレビューがあるときは読みません（4 回のまま。`test/worker/plan-engine-pulls.test.ts` の「読む回数」）。Approve 待ちの Issue と CI の無いレビュー待ちの Issue は出来事が少なく、毎時の突き合わせで 1 時間に 1 回ほど見直すので、増えるのはその Issue 1 本につき 1 時間に 1 回ほど（と、PR を開いてから CI が始まるまでの見直し）です。
 - ステータスとフィールドは、Issue を読む 1 回の答え（`status`・`issue_field_values`）に入っていて、回数は増えません。開いている Issue の一覧（`GET /issues?state=open`）の行にも `status` が入っていることを確かめました。
@@ -440,7 +447,7 @@ CodeQL の既定の設定は、PR を開いた push で解析が始まらない�
 | `plan_reads`       | 時間帯ごとに読んだ回数                                                                                                                                        |
 | `plan_rate_limits` | 読みのトークンの枠の残りの控え（上限・残り・枠が戻る時刻。トークンの出所ごとに 1 行）                                                                         |
 
-取った記録の合言葉・セッションの ID（`claims`）・起動の依頼（`fires`）・PR の版（`pulls`・`pull_revisions`）・回の持ち主（`issue_owners`）・人待ちの入り（`human_entries`）・起動の口を呼んだ時刻（`fire_calls`。口ごとの回数を数えて、残りが少なければリファインメントと実装を待たせる。Issue #238。[routines.md](routines.md) の「起動の回数を数えて絞る」）も、オーケストレーターの表に持ちます。
+取った記録の合言葉・セッションの ID（`claims`）・起動の依頼（`fires`）・PR の版（`pulls`・`pull_revisions`）・回の持ち主（`issue_owners`）・人待ちの入り（`human_entries`）・起動の口を呼んだ時刻（`fire_calls`。口ごとの回数を数えて、残りが少なければリファインメントと実装を待たせる。Issue #238。[routines.md](routines.md) の「起動の回数を数えて絞る」）・起動の口を最後に使った順（`fire_port_used`。Issue #1928）も、オーケストレーターの表に持ちます。
 
 ## 記録（D1）
 

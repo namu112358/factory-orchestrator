@@ -79,6 +79,11 @@ async function claimToken(f: Factory, issue: number, run: number): Promise<strin
   return body.token;
 }
 
+const UNCOUNTED_STATUSES = [
+  { creator: "mergify[bot]", context: null },
+  { creator: null, context: "Trunk Merge Protection" },
+];
+
 const UNCOUNTED = [
   { app: "mergify", checks: null },
   {
@@ -187,6 +192,7 @@ describe("POST /claim", () => {
       },
       queue: { check: "Mergify Merge Queue", failed_titles: ["Dequeued — checks failed"] },
       uncounted: UNCOUNTED,
+      uncounted_statuses: UNCOUNTED_STATUSES,
     });
     await f.settle();
     const view = await f.planOf(4001);

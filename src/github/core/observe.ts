@@ -29,6 +29,7 @@ import {
   stateOf,
   withExtra,
 } from "./check-state.ts";
+import { statusRunsOf } from "./commit-status.ts";
 import { countsInDraft } from "./draft-check.ts";
 import { ownPull } from "./github.ts";
 import { pickLinkedPull } from "./linked.ts";
@@ -110,7 +111,7 @@ export type AuthorTrust = "trusted" | "outside" | "unverified";
  * blockedBy: 開いている前提の Issue（GitHub の Issue の依存の blocked by）の数。無ければ 0 と読む
  * authorTrust: 書いた人の信頼（自動のリファインメントで拾うかだけに使う）。observe は必ず入れる。無ければ unverified として扱う（拾わない）
  * linkedPull: 枝の形に合わない、同じリポジトリの枝の開いた PR のうち、本文の閉じる言葉でこの Issue を指す、いちばん新しいもの
- * （linked.ts。needsLinkedRead のときだけ読む。読まなかった・無ければ null か無い）
+ * （linked.ts。linked-read.ts の needsLinkedRead のときだけ読む。読まなかった・無ければ null か無い）
  */
 export type Observed = {
   issue: number;
@@ -366,7 +367,8 @@ function extraRunsOf(runs: CheckRun[], naming: Naming): CheckRun[] {
 /**
  * `GET /repos/{owner}/{repo}/commits/{sha}/check-runs` の答えから読む。同じ名前のチェックが何度も流れたら、いちばん新しく
  * 始まったものだけを読む（流し直しで前の結果を上書きする）。マージの列のチェックの題も同じ答えから読む（読む回数は増やさない）。
- * draft の間だけ、付いたほかのチェックも全部 ci に入れる（Ready の後に付いて人の承認を待つチェックが落ちても、直しを頼まないため）。
+ * draft の間だけ、付いたほかのチェックと commit status（答えに足した `statuses`）も全部 ci に入れる（Ready の後に付いて人の承認を待つ
+ * チェックが落ちても、直しを頼まないため）。
  * unfinished: 数えるチェックのどれかが、付いていないか終わっていない（ほかが落ちていても見る）
  */
 export function readChecks(
@@ -389,7 +391,7 @@ export function readChecks(
   const queue = latest(runs.filter((r) => isQueueCheck(r.name, naming.mergeQueue)))[0];
   const exit = queueExit(queue?.output.title, naming.mergeQueue);
   const named = ciOf(runs, naming);
-  const extraRuns = draft ? extraRunsOf(runs, naming) : [];
+  const extraRuns = draft ? [...extraRunsOf(runs, naming), ...statusRunsOf(json)] : [];
   const extra = combine(extraRuns, extraStateOf);
   const ci = withExtra(named, extra);
   const review = reviewOf(runs, naming);
@@ -607,7 +609,7 @@ export type Reads = {
   writers?: ReadonlySet<string>;
   /** Issue を書いた人（authorToAsk）の書き込みの権限。聞かなかった・聞けなければ無いか null */
   authorWriter?: boolean | null;
-  /** `GET /pulls?state=open` の答え（linked.ts の needsLinkedRead のときだけ読む） */
+  /** `GET /pulls?state=open` の答え（linked-read.ts の needsLinkedRead のときだけ読む） */
   linked?: unknown;
 };
 
