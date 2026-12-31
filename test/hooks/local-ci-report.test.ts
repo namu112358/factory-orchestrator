@@ -87,6 +87,15 @@ describe("手元の検査の記録のコメント（local-ci）", () => {
       assert.equal(body.includes(hidden), false, hidden);
   });
 
+  it("テストを流した範囲と件数も載せる。無い検査には出さない。今の Worker は読み飛ばす", () => {
+    const run = runAt({ at: "2026-12-31T04:00:00.000Z" });
+    const checks = run.checks.map((check) => ({ ...check, scope: "changed", tests: 3 }));
+    const body = commentBody([{ ...run, checks }], CLONE) as string;
+    assert.match(body, /"scope":"changed","tests":3/u);
+    assert.doesNotMatch(commentBody([run], CLONE) as string, /"scope"|"tests"/u);
+    assert.equal(readBack({ body })?.runs.length, 1);
+  });
+
   it("長ければ、GitHub の上限に収まるよう古い回を丸ごと省き、数を書く", () => {
     const runs = Array.from({ length: 400 }, (_, minute) =>
       runAt({ at: new Date(Date.UTC(2026, 11, 31, 0, minute)).toISOString() }),

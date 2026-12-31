@@ -17,13 +17,16 @@ export const markerOf = (clone) => `<!-- local-ci-record clone=${clone} -->`;
  * @param {Run} run
  */
 function lineOf({ head, base, at, complete, checks }) {
-  const shown = checks.map(({ id, verdict, reasons, ms, tools, jobs }) => ({
+  const shown = checks.map(({ id, verdict, reasons, ms, tools, jobs, scope, tests }) => ({
     id,
     verdict,
     reasons,
     ms,
     tools: tools.map(({ name, version }) => ({ name, version })),
     jobs,
+    // 無ければ、JSON に出ない
+    scope,
+    tests,
   }));
   return JSON.stringify({ head, base, at, complete, checks: shown })
     .replaceAll("@", String.raw`\u0040`)
