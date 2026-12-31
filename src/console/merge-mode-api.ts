@@ -1,3 +1,4 @@
+import { askRecheck } from "./ask-worker.ts";
 import {
   needsLimitsCheck,
   parseTargetChange,
@@ -70,7 +71,7 @@ async function change(
   env: PortsEnv,
   who: Session,
   account: string,
-  { asked, now }: { asked: TargetChange; now: number },
+  { asked, now, fetch: fetcher }: { asked: TargetChange; now: number; fetch: typeof fetch },
 ): Promise<ApiAnswer> {
   const { target: to } = asked;
   const row = rowNamed(await targetRows(env, who, account), asked.repository);
@@ -83,18 +84,20 @@ async function change(
      SELECT ?1, ?2, ?3, ?4, ?5 WHERE changes() > 0`,
   ).bind(row.repository, saved.value, to, who.login.toLowerCase(), now);
   const failed = await writeSetting(env, { row, name: "MERGE_MODE", value: to, now }, note);
-  return failed ?? { status: 200, body: { changed: true, target: to } };
+  if (failed !== null) return failed;
+  await askRecheck(env, who, account, { repository: row.repository, fetch: fetcher });
+  return { status: 200, body: { changed: true, target: to } };
 }
 
 export const changeReviewTarget = (
   env: PortsEnv,
   who: Session,
   account: string,
-  { body, now }: { body: unknown; now: number },
+  { body, now, fetch: fetcher }: { body: unknown; now: number; fetch: typeof fetch },
 ): Promise<ApiAnswer> =>
   whenManaged(env, who, account, {
     asked: parseTargetChange(body),
     malformed: "切り替えの中身の形が合いません",
     refused: "レビューする対象を変えられるのは、管理する人だけです",
-    run: (asked) => change(env, who, account, { asked, now }),
+    run: (asked) => change(env, who, account, { asked, now, fetch: fetcher }),
   });
