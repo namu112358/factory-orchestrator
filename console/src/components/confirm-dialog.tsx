@@ -15,6 +15,10 @@ type Props = {
   title: string;
   description: ReactNode;
   warnings?: readonly string[];
+  /** 送る前に、人が印を付けて確かめるもの */
+  children?: ReactNode;
+  /** 確かめ終えるまで送らせないとき */
+  blocked?: boolean;
   action: string;
   destructive?: boolean;
   pending: boolean;
@@ -38,12 +42,13 @@ export function ConfirmDialog({ warnings = [], ...props }: Readonly<Props>) {
             ))}
           </ul>
         )}
+        {props.children}
         <AlertDialogFooter>
           <AlertDialogCancel className="h-10 sm:h-8">やめる</AlertDialogCancel>
           <Button
             className="h-10 sm:h-8"
             variant={props.destructive === true ? "destructive" : "default"}
-            disabled={props.pending}
+            disabled={props.pending || props.blocked === true}
             onClick={props.onConfirm}
           >
             {props.action}

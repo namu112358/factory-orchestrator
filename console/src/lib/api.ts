@@ -203,6 +203,20 @@ const mergeModesSchema = v.object({
 export type MergeModes = v.InferOutput<typeof mergeModesSchema>;
 export type RepositoryMergeMode = MergeModes["repositories"][number];
 
+const costsCappedSchema = v.object({
+  repositories: v.array(
+    v.object({
+      repository: v.string(),
+      /** 支払い先のどれにも上限を付けたという印。自律型で「費用が増える」PR を待たせない */
+      on: v.boolean(),
+      changed_by: v.nullable(v.string()),
+      changed_at: v.nullable(v.number()),
+    }),
+  ),
+});
+export type CostsCapped = v.InferOutput<typeof costsCappedSchema>;
+export type RepositoryCostsCapped = CostsCapped["repositories"][number];
+
 const trunkSchema = v.object({
   repositories: v.array(
     v.object({
@@ -449,6 +463,12 @@ export const mergeModesQuery = (account: string) =>
     queryFn: async () => v.parse(mergeModesSchema, await request(accountPath(account, "merge"))),
   });
 
+export const costsCappedQuery = (account: string) =>
+  queryOptions({
+    queryKey: ["account", account, "costs"],
+    queryFn: async () => v.parse(costsCappedSchema, await request(accountPath(account, "costs"))),
+  });
+
 export const trunkQuery = (account: string) =>
   queryOptions({
     queryKey: ["account", account, "trunk"],
@@ -542,7 +562,7 @@ export const saveOwnLimit = (account: string, body: OwnLimitRequest): Promise<un
   request(accountPath(account, "own-limits"), { method: "PUT", body });
 
 /** shown: 選んだときに画面に出ていた、今の型 */
-export type MergeModeRequest = {
+type MergeModeRequest = {
   repository: string;
   merge_mode: MergeMode;
   shown: MergeMode | null;
@@ -555,6 +575,11 @@ export const resumeRest = (
 
 export const saveMergeMode = (account: string, body: MergeModeRequest): Promise<unknown> =>
   request(accountPath(account, "merge"), { method: "PUT", body });
+
+export const saveCostsCapped = (
+  account: string,
+  body: { repository: string; on: boolean },
+): Promise<unknown> => request(accountPath(account, "costs"), { method: "PUT", body });
 
 export type TrunkRequest = {
   repository: string;
