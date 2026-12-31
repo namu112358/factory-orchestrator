@@ -8,6 +8,7 @@ import { readToken, type WriteTokenEnv } from "../github/read-token.ts";
 import { routePrefix } from "../repository/core/registry.ts";
 import { directorOf } from "../repository/scope.ts";
 import { type DeployNotice, deployText } from "./core/deploy-notice.ts";
+import { type HookNotice, hookText } from "./core/hook-notice.ts";
 import { issueReadRetrySeconds } from "./core/issue-read.ts";
 import { type JudgeNotice, judgeText } from "./core/judge-notice.ts";
 import { reconcileWindow } from "./core/reconcile-window.ts";
@@ -398,23 +399,25 @@ function handleDeploy(
   return sendToChannel(message, { row, text: () => deployText(notice) }, env, d);
 }
 
-/** 判定のチェックの見張り・判定をスレッドに書けなかったことの見張り */
+type WatchNotice = JudgeNotice | ThreadPostNotice | HookNotice;
+
+function watchContent(notice: WatchNotice, repository: string): { count: number; text: string } {
+  if (notice.kind === "judge")
+    return { count: notice.pulls.length, text: judgeText(notice, repository) };
+  if (notice.kind === "hooks") return { count: notice.runs, text: hookText(notice, repository) };
+  return { count: notice.replies + notice.closes, text: threadPostText(notice, repository) };
+}
+
+/** 毎時の見張りの知らせ（判定のチェック・判定をスレッドに書けなかったこと・リポジトリのフック） */
 function handleWatch(
   message: Message<unknown>,
-  notice: JudgeNotice | ThreadPostNotice,
+  notice: WatchNotice,
   env: SlackEnv,
   d: SlackDeps,
 ): Promise<void> {
-  const repository = env.GITHUB_REPOSITORY ?? "";
-  const { count, text } =
-    notice.kind === "judge"
-      ? { count: notice.pulls.length, text: () => judgeText(notice, repository) }
-      : {
-          count: notice.replies + notice.closes,
-          text: () => threadPostText(notice, repository),
-        };
+  const { count, text } = watchContent(notice, env.GITHUB_REPOSITORY ?? "");
   const row = { id: notice.id, count, reason: notice.kind };
-  return sendToChannel(message, { row, text }, env, d);
+  return sendToChannel(message, { row, text: () => text }, env, d);
 }
 
 /** 行の id は知らせの ID（休みのひと続きごと）なので、配り直しでも 2 通にしない */
@@ -456,7 +459,7 @@ function handlePlain(
 ): Promise<void> {
   if (notice.kind === "rest") return handleRest(message, notice, env, d);
   if (notice.kind === "deploy") return handleDeploy(message, notice, env, d);
-  if (notice.kind === "judge" || notice.kind === "thread-post")
+  if (notice.kind === "judge" || notice.kind === "thread-post" || notice.kind === "hooks")
     return handleWatch(message, notice, env, d);
   return handleDigest(message, notice, env, d);
 }

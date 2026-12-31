@@ -22,6 +22,7 @@ import {
 import { SLACK_CHANNEL } from "../../flow/core/slack-target.ts";
 import { HUMAN_REASONS, type HumanReason, type IssueState } from "../../flow/core/types.ts";
 import { DeployNoticeSchema } from "./deploy-notice.ts";
+import { HookNoticeSchema } from "./hook-notice.ts";
 import { JudgeNoticeSchema } from "./judge-notice.ts";
 import {
   boldLine,
@@ -566,6 +567,7 @@ const SlackNoticeSchema = v.union([
   DeployNoticeSchema,
   JudgeNoticeSchema,
   ThreadPostNoticeSchema,
+  HookNoticeSchema,
 ]);
 
 /**
@@ -575,7 +577,8 @@ const SlackNoticeSchema = v.union([
  *   （id は入りの id に `:remind` を付けたもの）。
  * digest: id は時間帯で決まる。
  * deploy: 配った後に失敗が増えた知らせ（deploy-notice.ts）。judge: 判定のチェックが止まった・直った知らせ（judge-notice.ts）。
- * thread-post: 判定をレビューのスレッドに書けなかった知らせ（thread-post-notice.ts）。
+ * thread-post: 判定をレビューのスレッドに書けなかった知らせ（thread-post-notice.ts）。hooks: AI の回でリポジトリのフックが
+ *   動かなくなった・また動いた知らせ（hook-notice.ts）。
  */
 export type DmNotice = v.InferOutput<typeof DmNoticeSchema>;
 export type DigestNotice = v.InferOutput<typeof DigestNoticeSchema>;
