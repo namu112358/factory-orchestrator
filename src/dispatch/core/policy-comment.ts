@@ -17,8 +17,8 @@ export type PolicyApproval = {
 /** `routines-metrics:` で始めるのは、自動コメントと読ませて、答え待ちの Issue への答えと数えさせないため（github/core/schema.ts） */
 const markerOf = (id: string): string => `<!-- routines-metrics:policy-approval id=${id} -->`;
 
-/** GitHub のコメントの上限（65,536 字）から、前後の文の分を引いた長さ */
-const MAX_TEXT = 64_000;
+/** GitHub のコメントの上限（65,536 字）から、前後の文の分を引いた、囲みも含めた長さ */
+const MAX_QUOTED = 64_000;
 
 /** 承認した文は、隠しコメントも見え、人の名前で知らせが飛ばないように、囲みの中にそのまま出す */
 function quoted(given: string): string {
@@ -27,9 +27,16 @@ function quoted(given: string): string {
   return `${fence}markdown\n${given}\n${fence}`;
 }
 
+/** 文の中の「`」が長く続くほど囲みも伸びるので、囲んだ長さで比べて、収まるまで 1 割ずつ切る */
+function fitting(given: string): string {
+  let kept = given;
+  while (quoted(kept).length > MAX_QUOTED) kept = kept.slice(0, Math.floor(kept.length * 0.9));
+  return kept.toWellFormed();
+}
+
 export function policyComment(approval: PolicyApproval): string {
   const { id, text: whole } = approval;
-  const cut = whole.length > MAX_TEXT;
+  const kept = fitting(whole);
   return [
     markerOf(id),
     "",
@@ -39,9 +46,9 @@ export function policyComment(approval: PolicyApproval): string {
     `- 承認した人: \`${approval.approved_by}\``,
     `- 期限: ${jstMinute(approval.expires_at)}（日本時間）`,
     "",
-    cut ? "承認した文（長いので、途中までです）:" : "承認した文:",
+    kept.length < whole.length ? "承認した文（長いので、途中までです）:" : "承認した文:",
     "",
-    quoted(cut ? whole.slice(0, MAX_TEXT).toWellFormed() : whole),
+    quoted(kept),
     "",
     "このコメントは控えです。承認の元は管理画面の記録で、ここを書き換えても承認は変わりません。取り消しは、ここには出ません。",
   ].join("\n");

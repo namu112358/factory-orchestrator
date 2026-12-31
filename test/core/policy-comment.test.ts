@@ -39,10 +39,12 @@ describe("承認した方針のコメント", () => {
   });
 
   it("GitHub の上限を超える文は、切ったと分かるように載せる", () => {
-    const body = policyComment(approval(`a${"😀".repeat(33_000)}`));
-    assert.ok(body.length <= 65_536);
-    assert.ok(body.isWellFormed());
-    assert.match(body, /長いので、途中まで/u);
+    for (const text of [`a${"😀".repeat(33_000)}`, "`".repeat(30_000), "`".repeat(65_000)]) {
+      const body = policyComment(approval(text));
+      assert.ok(body.length <= 65_536, String(body.length));
+      assert.ok(body.isWellFormed());
+      assert.match(body, /長いので、途中まで/u);
+    }
   });
 });
 
