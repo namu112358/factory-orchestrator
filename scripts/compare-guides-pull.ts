@@ -7,6 +7,7 @@
  * （PR を止めない）。PR は公開されるので、モデルの返事と標準エラーは載せず、決まった文だけを出す。
  */
 import { spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 
 import { positive, readArgs } from "./args.ts";
@@ -181,8 +182,13 @@ export async function comparePull(pull: number, ports: Ports): Promise<string> {
   return "結果を PR のコメントに残しました";
 }
 
+/** PATH から探さない（PATH に置かれた別の gh に、GitHub の認証を渡さないため） */
+const GH_PLACES = ["/usr/bin/gh", "/usr/local/bin/gh", "/opt/homebrew/bin/gh"];
+
 function ghApi(args: readonly string[], input = ""): string {
-  const { status, stdout, stderr } = spawnSync("gh", ["api", ...args], {
+  const gh = GH_PLACES.find((path) => existsSync(path));
+  if (gh === undefined) throw new Error(`gh が無い（探した場所: ${GH_PLACES.join("・")}）`);
+  const { status, stdout, stderr } = spawnSync(gh, ["api", ...args], {
     cwd: ROOT,
     input,
     encoding: "utf8",

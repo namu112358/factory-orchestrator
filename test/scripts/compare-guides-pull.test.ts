@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { globSync, readFileSync, writeFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { existsSync, globSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { setTimeout } from "node:timers/promises";
@@ -207,4 +207,18 @@ test("回を始めた後に控えで落ちたら、使った額が 0 に見え�
   // もう 1 つの回が書き終える前に、フォルダを片付けない
   while (globSync("compare-guides-*/7-*/answer.json", { cwd: dir }).length < 2)
     await setTimeout(20);
+});
+
+test("PATH に置かれた別の gh は動かさない", (t) => {
+  const dir = tempFolder(t);
+  const called = join(dir, "called");
+  writeFileSync(join(dir, "gh"), `#!/bin/sh\ntouch '${called}'\n`, { mode: 0o755 });
+  const script = join(import.meta.dirname, "../../scripts/compare-guides-pull.ts");
+  // 認証を渡さないので、本物の gh は GitHub につなぐ前に落ちる
+  const env = { PATH: `${dir}:/usr/bin:/bin`, HOME: dir, GH_CONFIG_DIR: dir };
+  const args = ["--experimental-strip-types", "--no-warnings", script, "--pull", "5"];
+  const { status, stderr } = spawnSync(process.execPath, args, { env, encoding: "utf8" });
+  assert.equal(existsSync(called), false);
+  assert.equal(status, 0);
+  assert.match(stderr, /gh/u);
 });
