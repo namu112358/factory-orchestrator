@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 
 import {
@@ -6,10 +7,14 @@ import {
   ATTENDED_PULL_MS,
   attendedCounts,
   blockersOf,
+  GUARDED_PATHS,
   overlaps,
+  relaxedFor,
+  settledTouch,
   touchRecord,
   touchReleased,
 } from "../../src/director/core/overlap.ts";
+import { protectionOf } from "../../src/dispatch/core/protected-paths.ts";
 import { estimateOf, estimateOfIssue, pullFilesOf } from "../../src/github/core/touches.ts";
 import { queueLine, type QueueStats } from "../../src/slack/core/slack.ts";
 
@@ -38,7 +43,7 @@ const REFINED = `## 目的
 `;
 
 const holds = (mine: string[], files: string[]): boolean =>
-  blockersOf(1, mine, [{ issue: 2, files }]).length > 0;
+  blockersOf(1, mine, [{ issue: 2, files }], null).length > 0;
 
 describe("触るファイルの見積もり（本文）", () => {
   it("節の箇条書きの、各行の最初の `パス` を読む。./ は外し、重ねて書いたものは 1 つ。節の後と元の本文は読まない", () => {
@@ -102,10 +107,10 @@ describe("重なり", () => {
       { issue: 20, files: ["src/"] },
       { issue: 5, files: ["src/a.ts"] },
     ];
-    assert.deepEqual(blockersOf(5, ["src/a.ts"], live), [10, 20]);
-    assert.deepEqual(blockersOf(5, ["test/a.ts"], live), []);
-    assert.deepEqual(blockersOf(5, null, live), []);
-    assert.deepEqual(blockersOf(5, [], live), []);
+    assert.deepEqual(blockersOf(5, ["src/a.ts"], live, null), [10, 20]);
+    assert.deepEqual(blockersOf(5, ["test/a.ts"], live, null), []);
+    assert.deepEqual(blockersOf(5, null, live, null), []);
+    assert.deepEqual(blockersOf(5, [], live, null), []);
   });
 
   it("設計の文書だけの重なりは止めない。ほかのファイルも重なれば止める", () => {
@@ -133,8 +138,8 @@ describe("重なり", () => {
       { issue: 10, files: [doc] },
       { issue: 20, files: [doc, "src/a.ts"] },
     ];
-    assert.deepEqual(blockersOf(5, [doc, "src/a.ts"], live), [20]);
-    assert.deepEqual(blockersOf(5, [doc], live), []);
+    assert.deepEqual(blockersOf(5, [doc, "src/a.ts"], live, null), [20]);
+    assert.deepEqual(blockersOf(5, [doc], live, null), []);
   });
 });
 
@@ -153,7 +158,7 @@ describe("会話の PR を数える上限", () => {
 });
 
 describe("見直した Issue の触るファイル", () => {
-  const before = { files: ["old.ts"], sha: "s1" };
+  const before = { files: ["old.ts"], sha: "s1", full: true };
   const estimate = ["est.ts"];
 
   it("開いた PR があれば動いている。今読んだ頭の変更ファイル、無ければ同じ頭で前に読んだもの、無ければ見積もり", () => {
@@ -166,16 +171,17 @@ describe("見直した Issue の触るファイル", () => {
         estimate,
         implementing: false,
       }),
-      { files: ["new.ts"], sha: "s2", live: true },
+      { files: ["new.ts"], sha: "s2", full: true, live: true },
     );
     assert.deepEqual(
       touchRecord({ pull: { headSha: "s1" }, read: null, before, estimate, implementing: false }),
-      { files: ["old.ts"], sha: "s1", live: true },
+      { files: ["old.ts"], sha: "s1", full: true, live: true },
     );
     // 頭が替わったのに読まなかった・読めなかったら、見積もりで数える（次に読む）
     assert.deepEqual(touchRecord({ pull, read: null, before, estimate, implementing: false }), {
       files: ["est.ts"],
       sha: null,
+      full: false,
       live: true,
     });
     assert.deepEqual(
@@ -186,7 +192,7 @@ describe("見直した Issue の触るファイル", () => {
         estimate: null,
         implementing: false,
       }),
-      { files: null, sha: "s2", live: true },
+      { files: null, sha: "s2", full: false, live: true },
     );
     assert.deepEqual(
       touchRecord({
@@ -196,7 +202,7 @@ describe("見直した Issue の触るファイル", () => {
         estimate,
         implementing: false,
       }),
-      { files: ["est.ts"], sha: "s2", live: true },
+      { files: ["est.ts"], sha: "s2", full: false, live: true },
     );
   });
 
@@ -206,25 +212,102 @@ describe("見直した Issue の触るファイル", () => {
       {
         files: ["est.ts"],
         sha: null,
+        full: false,
         live: true,
       },
     );
     assert.deepEqual(
       touchRecord({ pull: null, read: null, before, estimate, implementing: false }),
-      { files: ["est.ts"], sha: null, live: false },
+      { files: ["est.ts"], sha: null, full: false, live: false },
     );
   });
 
-  it("動いていた Issue が動かなくなった・触るファイルが替わったら、止めている待ちを見直させる", () => {
-    const was = { files: ["a.ts"], live: true };
-    assert.equal(touchReleased(was, { files: ["a.ts"], sha: null, live: false }), true);
-    assert.equal(touchReleased(was, { files: ["b.ts"], sha: "s", live: true }), true);
-    assert.equal(touchReleased(was, { files: ["a.ts", "b.ts"], sha: "s", live: true }), true);
-    assert.equal(touchReleased(was, { files: ["a.ts"], sha: "s", live: true }), false);
-    assert.equal(
-      touchReleased({ files: null, live: false }, { files: null, sha: null, live: false }),
-      false,
+  it("変更ファイルが 1 回で読める数に届いたら、全部は読めていないとする", () => {
+    const full = (count: number) =>
+      touchRecord({
+        pull: { headSha: "s2" },
+        read: { sha: "s2", files: Array.from({ length: count }, (_, i) => `src/${i}.ts`) },
+        before,
+        estimate,
+        implementing: false,
+      }).full;
+    assert.deepEqual([full(99), full(100)], [true, false]);
+  });
+
+  it("動いていた Issue が動かなくなった・触るファイルが替わった・Approve 待ちに入ったら、止めている待ちを見直させる", () => {
+    const was = { files: ["a.ts"], live: true, settled: false };
+    assert.equal(touchReleased(was, { ...was, live: false }), true);
+    assert.equal(touchReleased(was, { ...was, files: ["b.ts"] }), true);
+    assert.equal(touchReleased(was, { ...was, files: ["a.ts", "b.ts"] }), true);
+    assert.equal(touchReleased(was, was), false);
+    const settled = { ...was, settled: true };
+    assert.equal(touchReleased(was, settled), true);
+    assert.equal(touchReleased(settled, settled), false);
+    assert.equal(touchReleased(settled, was), false);
+    const idle = { files: null, live: false, settled: false };
+    assert.equal(touchReleased(idle, idle), false);
+  });
+});
+
+describe("Approve 待ちの相手を待たない（不可逆のみ）", () => {
+  const plain = protectionOf(undefined, undefined);
+  const relaxed = relaxedFor("irreversible", protectionOf("AGENTS.md,docs/jobs/", undefined));
+  const blockers = (mine: string[], files: string[], settled = true) =>
+    blockersOf(1, mine, [{ issue: 2, files, settled }], relaxed);
+
+  it("番人のファイルの一覧は .github/CODEOWNERS と同じ", () => {
+    const listed = readFileSync(new URL("../../.github/CODEOWNERS", import.meta.url), "utf8")
+      .split("\n")
+      .filter((line) => line.trim() !== "" && !line.startsWith("#"))
+      .map((line) => line.split(/\s+/u)[0]!.replaceAll(/^\/|\/$/gu, ""));
+    assert.deepEqual(GUARDED_PATHS, listed);
+  });
+
+  it("緩めるのは「不可逆のみ」だけ。PROTECTED_PATHS を読み切れなければ緩めない", () => {
+    assert.notEqual(relaxedFor("irreversible", plain), null);
+    for (const scope of ["all", "behavior", "high-risk", undefined] as const) {
+      assert.equal(relaxedFor(scope, plain), null, scope);
+    }
+    assert.equal(relaxedFor("irreversible", protectionOf("AGENTS.md,/docs", undefined)), null);
+    assert.equal(relaxedFor("irreversible", protectionOf(undefined, "not-string")), null);
+  });
+
+  it("変更ファイルを全部読めた Approve 待ちだけを、待たない相手にする", () => {
+    assert.equal(settledTouch("approve-wait", true), true);
+    assert.equal(settledTouch("approve-wait", false), false);
+    assert.equal(settledTouch("fix-wait", true), false);
+    assert.deepEqual(blockers(["src/a.ts"], ["src/a.ts"]), []);
+    assert.deepEqual(blockers(["src/a.ts"], ["src/a.ts"], false), [2]);
+    assert.deepEqual(
+      blockersOf(1, ["src/a.ts"], [{ issue: 2, files: ["src/a.ts"], settled: true }], null),
+      [2],
     );
+  });
+
+  it("番人のファイル・migrations/・PROTECTED_PATHS で重なれば待つ。見積もりがフォルダ名でも同じ", () => {
+    for (const [mine, file] of [
+      [".mergify.yml", ".mergify.yml"],
+      [".github/", ".github/workflows/ci.yml"],
+      ["src/github/core/", "src/github/core/approval-check.ts"],
+      ["migrations/", "migrations/0031_a.sql"],
+      ["db/", "db/migrations/0001.sql"],
+      ["AGENTS.md", "AGENTS.md"],
+      ["docs/", "docs/jobs/fix.md"],
+    ] as const) {
+      assert.deepEqual(blockers([mine], [file]), [2], `${mine} と ${file}`);
+      assert.deepEqual(
+        blockers([mine, "src/a.ts"], ["src/a.ts", file]),
+        [2],
+        `ほかも重なる ${file}`,
+      );
+    }
+    assert.deepEqual(blockers(["src/github/core/"], ["src/github/core/touches.ts"]), []);
+    assert.deepEqual(
+      blockers(["src/a.ts"], ["src/a.ts", ".mergify.yml"]),
+      [],
+      "重ならない所の番人",
+    );
+    assert.deepEqual(blockers(["src/"], ["src/"]), [2], "中に何があるか分からない");
   });
 });
 
