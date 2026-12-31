@@ -81,6 +81,8 @@ jobs:
       group: release-review-list
       cancel-in-progress: false
     permissions:
+      # 方針で Approve を待たなかった PR を、チェック merge-approval から見分ける
+      checks: read
       contents: read
       issues: write
       pull-requests: write

@@ -4,11 +4,13 @@ import { describe, it } from "node:test";
 
 import {
   approvalModeOf,
+  approvalOutput,
   approvalReason,
   classificationOf,
   exceptionReason,
   KINDS,
   mergeModeOf,
+  passedPolicy,
   policyOf,
   saysWeaker,
 } from "../../src/flow/core/change-class.ts";
@@ -313,6 +315,25 @@ describe("policyOf", () => {
     for (const past of [cost, `${weaker}\n${cost}`, unknown])
       assert.equal(policyOf(body, [past], "hotl"), undefined, past);
     assert.equal(policyOf(`${body}\n${cost}`, [cost], "hotl-capped"), ID);
+  });
+});
+
+describe("passedPolicy", () => {
+  const id = "0f8fad5b-d9cb-469f-a165-70867728950e";
+  const passed = (policy?: string) => approvalOutput({ reason: undefined, policy }).summary;
+
+  it("approvalOutput の書いた要約から、方針の ID を読む。区分で待たないか、待つ PR は「なし」", () => {
+    assert.deepEqual(passedPolicy("success", passed(id)), { id });
+    assert.equal(passedPolicy("success", passed()), "なし");
+    const { summary } = approvalOutput({ reason: "区分が「守りを弱める」", policy: id });
+    assert.equal(passedPolicy("neutral", summary), "なし");
+  });
+
+  it("チェックが無いか、知らない要約と結果なら「不明」", () => {
+    for (const summary of [undefined, null, "", id, `${passed(id)}。`, passed("abc")])
+      assert.equal(passedPolicy("success", summary), "不明", String(summary));
+    for (const conclusion of [undefined, null, "failure"])
+      assert.equal(passedPolicy(conclusion, passed(id)), "不明", String(conclusion));
   });
 });
 
