@@ -102,11 +102,22 @@ export const PORTS = "/api/accounts/acme/ports";
 export const RECENT = "/api/accounts/acme/timeline?repository=Acme%2Fapp";
 export const RESTS = "/api/accounts/acme/rests";
 export const PORT_ORDER = "/api/accounts/acme/port-order";
+export const OWN_PORT_ORDER = "/api/accounts/acme/own-port-order";
 export const MODES = "/api/accounts/acme/repositories";
 
 export const portOrderAnswer = (order: string | null, admin = true) => ({
   order: "first",
   repositories: [{ repository: "Acme/app", admin, order }],
+});
+
+/** choices は、ログイン名ごとの、自分で選んだ使い方 */
+export const ownPortOrderAnswer = (choices: Record<string, string> = {}) => ({
+  repositories: [
+    {
+      repository: "Acme/app",
+      choices: Object.entries(choices).map(([login, order]) => ({ login, order })),
+    },
+  ],
 });
 
 /** 管理する人が、アカウント acme に入ったときの答え */
@@ -120,6 +131,7 @@ export const adminApi = (): FakeApi =>
     .on("GET /api/accounts/acme/limits", { total: null, repositories: [] })
     .on("GET /api/accounts/acme/own-limits", { registered: true, repositories: [] })
     .on(`GET ${PORT_ORDER}`, portOrderAnswer("first"))
+    .on(`GET ${OWN_PORT_ORDER}`, ownPortOrderAnswer())
     .on(`GET ${RESTS}`, { now: 0, repositories: [] })
     .on("GET /api/accounts/acme/merge", { repositories: [] })
     .on("GET /api/accounts/acme/trunk", { repositories: [] })

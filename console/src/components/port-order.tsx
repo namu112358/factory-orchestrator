@@ -46,12 +46,12 @@ const isPlain = (own: readonly Port[]): boolean =>
 
 type Props = Readonly<{
   ports: readonly Port[];
-  /** 今の使い方。null は、分からない */
-  order: PortUse | null;
+  /** その人の、今の使い方。null は、分からない */
+  orderOf: (login: string) => PortUse | null;
 }>;
 
 /** 仕事ごとに、どの起動用 API から使うか。1 つしか無い人は、迷わないので出さない */
-export function PortOrder({ ports, order }: Props) {
+export function PortOrder({ ports, orderOf }: Props) {
   const people = byLogin(ports);
   const shown = people.filter(({ own }) => own.length > 1 && !isPlain(own));
   return shown.map(({ login, own }) => (
@@ -65,7 +65,7 @@ export function PortOrder({ ports, order }: Props) {
         {ROWS.map(([kind, word]) => (
           <div key={kind} className="flex flex-wrap gap-x-4">
             <dt className="w-24 shrink-0 text-muted-foreground">{word}</dt>
-            <dd>{orderText(portsFor(own, kind), own, order)}</dd>
+            <dd>{orderText(portsFor(own, kind), own, orderOf(login))}</dd>
           </div>
         ))}
       </dl>
