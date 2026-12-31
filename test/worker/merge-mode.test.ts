@@ -1,5 +1,5 @@
 /**
- * Merge Mode を管理画面で選ぶ（src/console/merge-mode-api.ts）
+ * Merge Mode と、支払い先の上限の印を、管理画面で選ぶ（src/console/merge-mode-api.ts）
  */
 import { env } from "cloudflare:workers";
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -42,6 +42,7 @@ beforeEach(seed);
 afterEach(async () => {
   await cleanConsole();
   await env.DB.exec("DELETE FROM merge_mode_changes");
+  await env.DB.exec("DELETE FROM costs_capped_changes");
 });
 
 describe("Merge Mode を選ぶ", () => {
@@ -101,6 +102,81 @@ describe("Merge Mode を選ぶ", () => {
       expect(await settings()).toBe("{}");
     } finally {
       await env.DB.exec("ALTER TABLE merge_mode_changes_later RENAME TO merge_mode_changes");
+    }
+  });
+});
+
+const COSTS = "/api/accounts/acme/costs";
+
+const turn = (who: Call, on: unknown, repository = "acme/app") =>
+  call(COSTS, { ...who, method: "PUT", body: { repository, on } });
+const turns = async () =>
+  (
+    await env.DB.prepare(
+      "SELECT repository, from_on, to_on, changed_by, changed_at FROM costs_capped_changes ORDER BY id",
+    ).all()
+  ).results;
+
+describe("支払い先の上限の印を入・切する", () => {
+  it("ほかの設定を残して書き、だれがいつ変えたかを残す", async () => {
+    await settle('{"MERGE_MODE":"hotl"}');
+    const boss = await signIn("code-admin");
+    const row = { repository: REPOSITORY, admin: true };
+    expect(await (await call(COSTS, boss)).json()).toEqual({
+      repositories: [{ ...row, on: false, changed_by: null, changed_at: null }],
+    });
+
+    expect(await (await turn(boss, true)).json()).toEqual({ changed: true, on: true });
+    expect(JSON.parse((await settings()) ?? "")).toEqual({
+      MERGE_MODE: "hotl",
+      COSTS_CAPPED: "true",
+    });
+    expect(await (await turn(boss, true)).json(), "送り直し").toEqual({ changed: false, on: true });
+    expect((await turn(boss, false)).status).toBe(200);
+    expect(await settings()).toContain('"COSTS_CAPPED":"false"');
+
+    const by = { repository: REPOSITORY, changed_by: "boss", changed_at: NOW };
+    expect(await (await call(COSTS, boss)).json()).toEqual({
+      repositories: [{ ...by, admin: true, on: false }],
+    });
+    expect(await turns()).toEqual([
+      { ...by, from_on: null, to_on: 1 },
+      { ...by, from_on: 1, to_on: 0 },
+    ]);
+  });
+
+  it("管理しない人・形の合わない要求・見ていないリポジトリ・壊れた設定は断り、記録も残さない", async () => {
+    const member = await signIn("code-a");
+    expect((await turn(member, true)).status).toBe(403);
+    expect(await (await call(COSTS, member)).json()).toMatchObject({
+      repositories: [{ admin: false }],
+    });
+    const boss = await signIn("code-admin");
+    expect((await turn(boss, "true")).status, "真偽値でない").toBe(400);
+    expect((await turn(boss, true, "acme/unknown")).status).toBe(400);
+    expect(await settings()).toBe("{}");
+    await settle("[]");
+    expect((await turn(boss, true)).status, "設定が壊れている").toBe(409);
+    expect(await settings()).toBe("[]");
+    expect(await turns()).toEqual([]);
+  });
+
+  it("本体の Worker が入と読まない値は、切と出す", async () => {
+    await settle('{"COSTS_CAPPED":"True"}');
+    const boss = await signIn("code-admin");
+    expect(await (await call(COSTS, boss)).json()).toMatchObject({ repositories: [{ on: false }] });
+  });
+
+  it("表がまだ無い D1 では、印だけを断り、Merge Mode は変えられる", async () => {
+    const boss = await signIn("code-admin");
+    await env.DB.exec("ALTER TABLE costs_capped_changes RENAME TO costs_capped_changes_later");
+    try {
+      expect((await call(COSTS, boss)).status).toBe(503);
+      expect((await turn(boss, true)).status).toBe(503);
+      expect(await settings()).toBe("{}");
+      expect((await put(boss, "hitl")).status).toBe(200);
+    } finally {
+      await env.DB.exec("ALTER TABLE costs_capped_changes_later RENAME TO costs_capped_changes");
     }
   });
 });
