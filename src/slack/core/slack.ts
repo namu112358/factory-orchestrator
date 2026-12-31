@@ -23,15 +23,19 @@ import {
 import { SLACK_CHANNEL } from "../../flow/core/slack-target.ts";
 import { HUMAN_REASONS, type HumanReason, type IssueState } from "../../flow/core/types.ts";
 import { type SessionNotice, SessionNoticeSchema } from "../../github/core/session-notice.ts";
+import { BlockedPullsSchema, blockedPullsText, blockedPullsWanted } from "./blocked-pulls.ts";
 import { DeployNoticeSchema } from "./deploy-notice.ts";
 import { HookNoticeSchema } from "./hook-notice.ts";
 import { JudgeNoticeSchema } from "./judge-notice.ts";
 import {
   boldLine,
   cutMrkdwn,
-  escapeSlack,
+  formatAge,
   inlineMrkdwn,
   linesToMrkdwn,
+  MAX_TITLE,
+  mention,
+  shortTitle,
   toMrkdwn,
 } from "./mrkdwn.ts";
 import {
@@ -69,8 +73,6 @@ const obj = (x: unknown): Json | null =>
 const pos = (x: unknown): number | null =>
   typeof x === "number" && Number.isSafeInteger(x) && x > 0 ? x : null;
 
-const MAX_TITLE = 100;
-
 /** people: 担当者（いなければ作った人）のログイン名。本文は読まない。 */
 export type IssueMeta = { issue: number; title: string; people: string[]; open: boolean };
 
@@ -99,11 +101,6 @@ export function issueMeta(json: unknown): IssueMeta | null {
 export function issueMetas(json: unknown): IssueMeta[] {
   return Array.isArray(json) ? json.flatMap((row) => issueMeta(row) ?? []) : [];
 }
-
-const shortTitle = (title: string): string => {
-  const one = title.replaceAll(/\s+/gu, " ").trim();
-  return escapeSlack(one.length > MAX_TITLE ? `${one.slice(0, MAX_TITLE)}…` : one);
-};
 
 const issueUrl = (repository: string, issue: number): string =>
   `https://github.com/${repository}/issues/${issue}`;
@@ -270,14 +267,6 @@ export function sessionDmText(repository: string, meta: Pick<IssueMeta, "issue" 
   ].join("\n");
 }
 
-export function formatAge(ms: number): string {
-  const minutes = Math.max(0, Math.floor(ms / 60_000));
-  if (minutes < 60) return `${minutes} 分`;
-  const hours = Math.floor(minutes / 60);
-  if (hours < 48) return `${hours} 時間`;
-  return `${Math.floor(hours / 24)} 日`;
-}
-
 /** since: 人の番に入った時刻 */
 export type HumanEntry = { issue: number; reason: HumanReason; since: number };
 
@@ -409,13 +398,14 @@ const DIGEST_ENTRIES = {
   approvals: v.optional(record({ count, groups: v.array(ApprovalGroupSchema) })),
   queue: v.optional(QueueStatsSchema),
   sqlUsage: v.optional(SqlUsageSchema),
+  blocked: v.optional(BlockedPullsSchema),
 };
 
 const DigestSchema = record(DIGEST_ENTRIES);
 
 /**
  * count: 人の番で入れた Issue の件数（何人に入っていても 1 件）。
- * approvals・queue・sqlUsage は、この形より前にキューに積んだまとめには無い（sqlUsage は読めなかったときも無い）
+ * approvals・queue・sqlUsage・blocked は、この形より前にキューに積んだまとめには無い（sqlUsage は読めなかったときも無い）
  */
 type Digest = v.InferOutput<typeof DigestSchema>;
 
@@ -478,13 +468,14 @@ function byPeople<E extends Entry, T extends Entry>(
   };
 }
 
+type DigestExtra = Pick<Digest, "queue" | "sqlUsage" | "blocked">;
+
 /** 開いている一覧に無い Issue（閉じた・読めなかった）は入れない。担当者が何人もいれば、それぞれの人に入れる。 */
 export function digest(
   entries: readonly HumanEntry[],
   metas: readonly IssueMeta[],
   approvals: readonly ApprovalEntry[] = [],
-  queue?: QueueStats,
-  sqlUsage?: SqlUsage,
+  { queue, sqlUsage, blocked }: DigestExtra = {},
 ): Digest {
   const title = (meta: IssueMeta) => meta.title.slice(0, MAX_TITLE + 1);
   const human = byPeople(entries, metas, (e, meta) => ({ ...e, title: title(meta) }));
@@ -494,8 +485,12 @@ export function digest(
     approvals: approval,
     ...(queue ? { queue } : {}),
     ...(sqlUsage ? { sqlUsage } : {}),
+    ...(blocked ? { blocked } : {}),
   };
 }
+
+/** 突き合わせが読んだ、開いている Issue の姿と、マージに進めない PR */
+export type OpenRead = { metas: readonly IssueMeta[] } & Pick<Digest, "blocked">;
 
 /** 同じ Issue が人の番と Approve 待ちの両方に入ることは無い */
 export function digestCount(d: Digest): number {
@@ -504,7 +499,7 @@ export function digestCount(d: Digest): number {
 
 /** 作業中の本数だけがあるときは送らない */
 export function digestWanted(d: Digest): boolean {
-  return digestCount(d) > 0 || (d.queue?.waiting ?? 0) > 0;
+  return digestCount(d) > 0 || (d.queue?.waiting ?? 0) > 0 || blockedPullsWanted(d.blocked);
 }
 
 /** now はまとめを作った時刻 */
@@ -529,9 +524,7 @@ export function digestText(
     if (lines.length > 0) lines.push("");
     lines.push(`${heading}（${total} 件）`);
     for (const g of groups) {
-      const id = users.get(g.login.toLowerCase());
-      const who = id ? `<@${id}>` : escapeSlack(g.login);
-      lines.push("", `${who}（${g.total} 件）`);
+      lines.push("", `${mention(users, g.login)}（${g.total} 件）`);
       for (const item of g.items) {
         lines.push(
           `• <${issueUrl(repository, item.issue)}|#${item.issue}> ${shortTitle(item.title)}` +
@@ -545,7 +538,8 @@ export function digestText(
   section("Approve を待っている PR", d.approvals?.count ?? 0, d.approvals?.groups ?? [], (item) =>
     item.pr === null ? "PR" : `<${pullUrl(repository, item.pr)}|PR #${item.pr}>`,
   );
-  return lines.join("\n");
+  const blocked = blockedPullsText(d.blocked, users, repository, now);
+  return [lines.join("\n"), blocked].filter((text) => text !== "").join("\n\n");
 }
 
 const DmNoticeSchema = record({
@@ -561,7 +555,7 @@ const DmNoticeSchema = record({
 
 const DigestNoticeSchema = v.pipe(
   record({ kind: v.literal("digest"), id: nonEmptyText(), at: finiteNumber, ...DIGEST_ENTRIES }),
-  v.check((d) => d.count + (d.approvals?.count ?? 0) + (d.queue?.waiting ?? 0) > 0),
+  v.check((d) => digestWanted(d)),
 );
 
 const RestNoticeSchema = record({

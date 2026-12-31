@@ -1,4 +1,4 @@
-import { notifyWorker, targetOf } from "./ask-worker.ts";
+import { askRecheck, notifyWorker, targetOf } from "./ask-worker.ts";
 import {
   type ApproveAsk,
   approvalExpiry,
@@ -36,7 +36,7 @@ async function store(env: PortsEnv, who: Session, asked: ApproveAsk, now: number
   const by = who.login.toLowerCase();
   const shown = `FROM ${LATEST_PROPOSALS} WHERE repository = ?1 AND issue = ?2 AND text = ?3`;
   const active = `repository = ?1 AND issue = ?2 AND ${activeApproval("?4")}`;
-  const [, added, kept] = await env.DB.batch<{ id: string; expires_at: number }>([
+  const [replaced, added, kept] = await env.DB.batch<{ id: string; expires_at: number }>([
     env.DB.prepare(
       `UPDATE policy_approvals SET revoked_at = ?4, revoked_by = ?5
        WHERE ${active} AND text <> ?3 AND EXISTS (SELECT 1 ${shown})`,
@@ -53,7 +53,12 @@ async function store(env: PortsEnv, who: Session, asked: ApproveAsk, now: number
     ).bind(...at),
   ]);
   const approval = kept?.results[0];
-  return approval && { approved: (added?.meta.changes ?? 0) > 0, ...approval };
+  return (
+    approval && {
+      replaced: (replaced?.meta.changes ?? 0) > 0,
+      answer: { approved: (added?.meta.changes ?? 0) > 0, ...approval },
+    }
+  );
 }
 
 async function commented(env: PortsEnv, id: string): Promise<boolean> {
@@ -99,8 +104,10 @@ async function approve(
   if (proposal !== undefined && closedIn(row)(proposal)) return CLOSED;
   const stored = await store(env, who, asked, now);
   if (stored === undefined) return CHANGED;
-  const comment = await tell(env, who, account, { ...given, id: stored.id });
-  return { status: 200, body: { ...stored, commented: comment } };
+  const { replaced, answer } = stored;
+  if (replaced) await askRecheck(env, who, account, { ...given, repository: row.repository });
+  const comment = await tell(env, who, account, { ...given, id: answer.id });
+  return { status: 200, body: { ...answer, commented: comment } };
 }
 
 export const approvePolicy = (
@@ -137,7 +144,7 @@ export async function revokePolicy(
   env: PortsEnv,
   who: Session,
   account: string,
-  { body, now }: { body: unknown; now: number },
+  { body, now, fetch: fetcher }: { body: unknown; now: number; fetch: typeof fetch },
 ): Promise<ApiAnswer> {
   const id = parseRevoke(body);
   if (id === null) return refuse(400, "取り消す承認の形が合いません");
@@ -154,6 +161,8 @@ export async function revokePolicy(
     if (!manages(found.repository)) {
       return refuse(403, "方針の承認を取り消せるのは、管理する人だけです");
     }
-    return revoke(env, id, { by: who.login.toLowerCase(), now });
+    const answer = await revoke(env, id, { by: who.login.toLowerCase(), now });
+    await askRecheck(env, who, account, { repository: found.repository, fetch: fetcher });
+    return answer;
   });
 }
