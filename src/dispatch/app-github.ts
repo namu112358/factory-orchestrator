@@ -47,7 +47,7 @@ export const readVia =
   };
 
 /** App に権限が無ければ、受け直しても作れない（毎時の頼みのたびに、上限まで受け直さない） */
-function failureOf(error: unknown): GithubVerdict {
+export function failureOf(error: unknown): GithubVerdict {
   if (error instanceof Unanswered) return error.verdict;
   return error instanceof UnmadeWriteToken && error.refused ? { kind: "fatal" } : RETRY;
 }

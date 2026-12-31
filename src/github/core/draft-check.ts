@@ -36,11 +36,20 @@ type Uncounted = { app: string; checks: readonly string[] | null };
  * draft の間も数えないチェック。Ready の後か人の Approve の後でしか通らないものだけ（リポジトリごとに外す設定は作らない。例外が
  * 増えると、決まりが読めなくなる）。同じ名前でも、ほかの App が付けたチェックは数える
  */
-export function uncountedInDraft(naming: Pick<Naming, "prAuthor">): Uncounted[] {
+function uncountedInDraft(naming: Pick<Naming, "prAuthor">): Uncounted[] {
   const own = ownAppSlug(naming);
   const mergify = { app: MERGIFY_APP_SLUG, checks: null };
   return own === null ? [mergify] : [mergify, { app: own, checks: OWN_CHECKS }];
 }
+
+/** 直しの回に渡す一覧。Ready の判定が `withoutOwn` で App の ID でも除く分を足す */
+export const uncountedForFix = (
+  naming: Pick<Naming, "prAuthor">,
+  appId: string | undefined,
+): (Uncounted | { app_id: string; checks: readonly string[] })[] => [
+  ...uncountedInDraft(naming),
+  ...(appId ? [{ app_id: appId, checks: OWN_CHECKS }] : []),
+];
 
 export function countsInDraft(
   check: { name: string; appSlug: string | null },

@@ -176,6 +176,26 @@ describe("Issue のブランチの draft の PR", () => {
       },
     });
   });
+
+  it("PR の作者が bot でない設定では、この App のチェックを ID で、直さない一覧に入れて渡す", async () => {
+    const f = await Factory.create("live");
+    f.extraVars = {
+      ROUTINE_PR_AUTHOR: "someone",
+      GITHUB_APP_ID: "12345",
+      GITHUB_APP_PRIVATE_KEY: await testAppPem(),
+    };
+    await implemented(f, 8411);
+    await see(f, 8411, [extra("scan", "failure")]);
+    expect(await f.claim(8411, 2, "session-fix")).toMatchObject({
+      job: "fix",
+      tools: {
+        uncounted: [
+          { app: "mergify", checks: null },
+          { app_id: "12345", checks: ["merge-approval", "Trunk Merge Protection"] },
+        ],
+      },
+    });
+  });
 });
 
 describe("会話で進めた draft の PR", () => {
