@@ -28,7 +28,7 @@
 - Worker の `DIRECTOR_MODE` が `paused` の間に入れたリポジトリも、`paused` で足され、ラベルを作りません（戻し方は上と同じ）。
 - App を外したリポジトリは、行を残して `paused` になります。入れ直したときは、人が `mode` を戻します。
 - 環境変数のリポジトリ（`GITHUB_REPOSITORY`）は、台帳に足されません。今までどおり環境変数で動きます。
-- 届かなかったインストールの出来事（URL の誤りの 404・台帳に書けなかった 500・App の持ち主を読めなかった 503）は、GitHub が送り直しません。原因を直した後、App の設定の Advanced → Recent Deliveries で `installation_repositories`（App を初めて入れたときは `installation`）を Redeliver すると、台帳に入ります。一覧に無ければ、人が行を足します。
+- 届かなかったインストールの出来事（URL の誤りの 404・台帳に書けなかった 500・App の持ち主を読めなかった 503）は、GitHub が送り直しません。原因を直した後、App の設定の Advanced → Recent Deliveries で `installation_repositories`（App を初めて入れたときは `installation`）を Redeliver すると、台帳に入ります。一覧に無ければ、人が行を足します（外した出来事なら、人が行を `paused` にします）。
 
 ## 寄せると変わること
 

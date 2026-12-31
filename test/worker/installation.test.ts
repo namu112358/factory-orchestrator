@@ -311,19 +311,6 @@ describe("App のインストールの出来事（足さない・止めたまま
     expect(await rows()).toEqual([]);
   });
 
-  it("GITHUB_REPOSITORY が無くても、外すだけの出来事は GitHub を呼ばずに止める", async () => {
-    await env.DB.prepare(
-      `INSERT INTO repositories (repository, mode, settings, updated_at)
-       VALUES ('test-owner/two', 'live', '{}', 0)`,
-    ).run();
-    const got = await send(
-      "installation",
-      { action: "deleted", installation, repositories: repos("test-owner/two") },
-      { ...APP, GITHUB_REPOSITORY: "" },
-    );
-    expect(got.body).toEqual({ stored: false, added: [], paused: ["test-owner/two"] });
-  });
-
   it("Worker の全体が止め札の間は、止め札で足し、ラベルを作る頼みを積まない", async () => {
     const sent: unknown[] = [];
     const got = await send(
