@@ -6,11 +6,11 @@ import { AccountOnly } from "@/components/account-only";
 import { QueryErrorNote } from "@/components/error-note";
 import { PullLink } from "@/components/issue-link";
 import { RepositoryOnly } from "@/components/repository-only";
-import { TraceTree } from "@/components/trace-tree";
+import { TraceChart } from "@/components/trace-chart";
 import { Card, CardContent } from "@/components/ui/card";
 
 import { type Trace, traceQuery } from "../lib/trace-api.ts";
-import { formatDuration, summaryOf } from "../lib/trace-summary.ts";
+import { formatDuration, formatUsd, summaryOf } from "../lib/trace-summary.ts";
 import { formatTime } from "../lib/words.ts";
 
 const pullNumber = v.optional(v.pipe(v.number(), v.integer(), v.minValue(1)));
@@ -33,7 +33,12 @@ function Screen({ account }: Readonly<{ account: string }>) {
   // 見られないリポジトリの名指しは API が断る。選べる先頭のリポジトリに替えると、同じ番号の別の PR を見せる
   return (
     <RepositoryOnly>
-      {(shown) => <PullTrace account={account} repository={asked ?? shown} pr={pr} />}
+      {(shown) => {
+        const repository = asked ?? shown;
+        // 別の PR に移ったら、開け閉めと拡大を引き継がない
+        const key = `${repository}#${pr}`;
+        return <PullTrace key={key} account={account} repository={repository} pr={pr} />;
+      }}
     </RepositoryOnly>
   );
 }
@@ -49,9 +54,10 @@ function PullTrace({ account, repository, pr }: Props) {
   return (
     <>
       <QueryErrorNote error={error} />
-      <Card>
+      {/* 既定の overflow-hidden では、行の詳細を画面の端に留められない */}
+      <Card className="overflow-clip">
         <Summary trace={data} />
-        {data.spans.length > 0 && <TraceTree spans={data.spans} />}
+        {data.spans.length > 0 && <TraceChart spans={data.spans} />}
       </Card>
     </>
   );
@@ -69,7 +75,7 @@ function Summary({ trace }: Readonly<{ trace: Trace }>) {
     ["スパン", trace.spans.length],
     ["別のエージェント", subagents ?? "記録なし"],
     ["失敗と突き返し", failed],
-    [estimated ? "費用（推定を含む）" : "費用", cost === null ? "記録なし" : `$${cost.toFixed(2)}`],
+    [estimated ? "費用（推定を含む）" : "費用", cost === null ? "記録なし" : formatUsd(cost)],
   ] as const;
   return (
     <CardContent className="grid gap-4">

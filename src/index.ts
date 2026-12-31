@@ -7,6 +7,7 @@ import { handleGithubSyncBatch } from "./dispatch/github-sync.ts";
 import { handleIssueLabelBatch } from "./dispatch/issue-label.ts";
 import { handleLabelTrial } from "./dispatch/label-trial.ts";
 import { handleLocalCi } from "./dispatch/local-ci.ts";
+import { handlePolicyComment } from "./dispatch/policy-comment.ts";
 import { handleRefuse } from "./dispatch/refuse.ts";
 import { handleClaim, handleDone, handleOwner } from "./dispatch/routine.ts";
 import { handleInstalled, handleSessionPull } from "./dispatch/session-pull.ts";
@@ -109,6 +110,7 @@ const ROUTES: Record<string, Route> = {
   "/local-ci": { method: "GET", handle: (_request, env) => handleLocalCi(env) },
   "/work": { method: "POST", handle: (request, env) => handleSessionWork(request, env) },
   "/trial": { method: "POST", handle: (request, env) => handleLabelTrial(request, env) },
+  "/policy": { method: "POST", handle: (request, env) => handlePolicyComment(request, env) },
   "/resume": { method: "POST", handle: (request, env) => handleAccountResume(request, env) },
   "/slack": {
     method: "POST",

@@ -69,6 +69,8 @@ Webhook を GitHub App で受けている Worker（[app-webhook.md](app-webhook.
 
 7. **AI の回に変えさせないファイルを決める（人。使うときだけ）**: 下の「AI の回に変えさせないファイルを決める」に従います。
 
+8. **`live` にする前に、draft の PR に付くチェックと commit status を見る（人）**: 下の「draft の間に通らないものが無いかを確かめる」に従います。
+
 D1 の書き込みの上限（`D1_WRITE_ROWS_PER_HOUR`・`D1_DAILY_WRITE_LIMIT`）と見直しの読みの任意の上限（`PLAN_READS_PER_HOUR`。無ければ、GitHub の残りだけで止める）は、オーケストレーター（リポジトリ）ごとに数えます。置いているなら、リポジトリを足すときに、数で割った値に置き直します。
 
 ## フックが動く条件
@@ -103,6 +105,17 @@ npx wrangler d1 execute routines-metrics --remote --command \
 - PR を作る前に断るのは、オーケストレーターの App が PR を作るリポジトリ（`pr_creator` が `app`）だけです。
 - 台帳に行の無いリポジトリ（Worker の環境変数だけで動く）では、Worker の変数 `PROTECTED_PATHS` に同じ形で置きます。行を足したら、行に書き直します（継がない）。
 
+## draft の間に通らないものが無いかを確かめる
+
+draft の PR は、付いたチェックと commit status が全部通るまで Ready になりません（[director.md](../design/director.md) の「付いたチェックが全部通ったら Ready にする」）。人の承認やほかの記録を待つ間に `failure` や `pending` を出すものがあると、draft のまま止まるか、直しの回が無駄に起動します。リポジトリごとに外す設定は無いので、`live` にする前に、draft の PR の頭の commit で見ます。
+
+```bash
+gh api "repos/example-owner/example-repo/commits/<sha>/status" --jq '.statuses[] | {context, state, description}'
+gh api "repos/example-owner/example-repo/commits/<sha>/check-runs" --jq '.check_runs[] | {name, app: .app.slug, status, conclusion}'
+```
+
+承認や記録を待つだけのものがあれば、出す側（そのリポジトリのワークフローなど）を、待つ間は check run の `neutral` にするか、Ready の後に付けるように直します。Mergify が付けるものと、`Trunk Merge Protection` は数えないので、そのままで構いません。
+
 ## スクリプトで作る（`scripts/provision-repository.ts`）
 
 流す人の `gh` のログインと、`npx wrangler` のログイン（キューを作れる Cloudflare のアカウント）を使います。新しいトークンは作りません。
@@ -131,7 +144,7 @@ node --experimental-strip-types scripts/provision-repository.ts \
 - 作るもの:
   - キュー: `<頭>-github-sync`・`<頭>-fire`・`<頭>-issue-label`・`<頭>-slack`（名前の終わりは `src/repository/core/queues.ts` から取る）。
   - ラベル: `src/flow/core/labels.ts` の `LABEL_SPECS`（色と説明は `src/flow/core/flow.json` の `labels`）。
-  - Webhook: 送り先 `<Worker の URL>/github`・Content type `json`・出来事は Issues・Pull requests・Pull request reviews・Issue comments・Check runs・Check suites・Sub issues（[setup.md](setup.md) の「GitHub の Webhook を置く」と同じ）。今ある Webhook は送り先の URL で見分けます。
+  - Webhook: 送り先 `<Worker の URL>/github`・Content type `json`・出来事は Issues・Pull requests・Pull request reviews・Issue comments・Check runs・Check suites・Sub issues・Statuses（[setup.md](setup.md) の「GitHub の Webhook を置く」と同じ）。今ある Webhook は送り先の URL で見分けます。
 - 何度流しても同じ結果になります。あるものは作り直しません。ラベルの色・説明がずれていれば、dry-run で出し、`--apply` で直します（`PATCH`）。
 - Webhook がずれている（出来事・Content type・止まっている）ときは、出すだけで直しません。GitHub の画面で人が直します。今ある Webhook・ラベルは消しません。
 - `--apply` で Webhook を作る必要があるのに `GITHUB_WEBHOOK_SECRET` が無ければ、Webhook だけ作らずに理由を出します（キューとラベルは作ります）。
