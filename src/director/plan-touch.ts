@@ -169,7 +169,8 @@ export function noteRead(
 
 /** 会話で進めた PR が閉じた出来事なら、止めている待ちを判定し直す（GitHub は読まない） */
 export function noteClosed(ledgers: TouchLedgers, pull: PrFact, released: Released): void {
-  if (pull.kind !== "pull" || pull.open || ledgers.pulls.touchOf(pull.pr) === null) return;
+  if (pull.kind !== "pull" || pull.open) return;
+  if (ledgers.pulls.touchOf(pull.pr) === null) return;
   releaseBlocked(ledgers, pull.pr, released);
 }
 

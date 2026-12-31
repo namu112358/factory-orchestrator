@@ -63,9 +63,15 @@ export class PlanObserve {
   followed(fact: PrFact): { pr: number; cause: string } | null {
     const { pr } = fact;
     if (pr === null || !this.isUnbound(pr)) return null;
-    const listed = fact.kind === "pull" && issueRow(this.host.sql, pr) !== null;
-    if (listed || (this.mayPass(fact) && this.draft(pr))) return { pr, cause: "pull" };
-    return fact.kind === "pull" && this.unread(pr) ? { pr, cause: FILES_CAUSE } : null;
+    const cause = this.causeOf(fact, pr);
+    return cause === null ? null : { pr, cause };
+  }
+
+  private causeOf(fact: PrFact, pr: number): string | null {
+    if (this.mayPass(fact) && this.draft(pr)) return "pull";
+    if (fact.kind !== "pull") return null;
+    if (issueRow(this.host.sql, pr) !== null) return "pull";
+    return this.unread(pr) ? FILES_CAUSE : null;
   }
 
   private draft(pr: number): boolean {
@@ -99,10 +105,12 @@ export class PlanObserve {
    */
   untouched(issue: number, { pull }: Observed, cause: string): boolean {
     if (pull?.attended === undefined || issueRow(this.host.sql, issue) !== null) return false;
-    if (cause === FILES_CAUSE) return true;
+    return cause === FILES_CAUSE || this.idle(pull, pull.attended);
+  }
+
+  private idle(pull: ObservedPull, attended: NonNullable<ObservedPull["attended"]>): boolean {
     if (pull.conflict || pull.conflictPending) return false;
-    const { ready, unfinished } = pull.attended;
-    return ready !== true && unfinished !== true && !gatesMissing(pull);
+    return attended.ready !== true && attended.unfinished !== true && !gatesMissing(pull);
   }
 
   /**
