@@ -15,29 +15,39 @@ const askedShape = record(asked);
 /** 指摘と返信の文は入れない（頼みの記録は消えないため） */
 const claimedShape = record({ ...asked, seen: seenReviews });
 
-export const threadReviewAsk = (kind: ThreadReviewRequest["kind"]): AskHandler => ({
-  claim: async ({ env, d }, { context }) => {
+type Stage = (typeof STAGES)[ThreadReviewRequest["kind"]];
+
+const claimOf =
+  (stage: Stage): AskHandler["claim"] =>
+  async ({ env, d }, { context }) => {
     const { batch } = v.parse(askedShape, context);
-    const run = { env, d, ask: await githubAsk(env, d, 1), batch };
-    const opened = await STAGES[kind].open(run, false);
+    const opened = await stage.open({ env, d, ask: await githubAsk(env, d, 1), batch }, false);
     if (opened === null) return null;
     const { material, seen } = opened;
-    return { guide: STAGES[kind].routineGuide, material, context: { batch, seen } };
-  },
-  file: (at, ask, given) => {
-    const file = reviewFileOf(given, v.parse(claimedShape, ask.context).seen);
-    return file === null
-      ? Promise.resolve({ problem: "パスの形が合わない" })
-      : readForRoutine(at, ask, { given: file.path, ref: file.ref, patch: file.patch });
-  },
-  answer: async ({ env, d }, ask, given) => {
+    return { guide: stage.routineGuide, material, context: { batch, seen } };
+  };
+
+const file: AskHandler["file"] = (at, ask, given) => {
+  const found = reviewFileOf(given, v.parse(claimedShape, ask.context).seen);
+  return found === null
+    ? Promise.resolve({ problem: "パスの形が合わない" })
+    : readForRoutine(at, ask, { given: found.path, ref: found.ref, patch: found.patch });
+};
+
+const answerOf =
+  ({ answers, instructions, note }: Stage): AskHandler["answer"] =>
+  async ({ env, d }, ask, given) => {
     const { batch, seen } = v.parse(claimedShape, ask.context);
-    const { answers, instructions, note } = STAGES[kind];
     const reviews = answers(given, seen);
     // 欠けた答えは、期限までに直して送り直せる
     if (reviews.length < seen.length) return false;
     const by = { by: "routine", model: null } as const;
     await keepAnswers({ env, d, batch }, reviews, { instructions, note, ...by });
     return true;
-  },
+  };
+
+export const threadReviewAsk = (kind: ThreadReviewRequest["kind"]): AskHandler => ({
+  claim: claimOf(STAGES[kind]),
+  file,
+  answer: answerOf(STAGES[kind]),
 });

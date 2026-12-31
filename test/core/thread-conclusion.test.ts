@@ -50,10 +50,20 @@ describe("後の変更", () => {
       { id: 1, sha: "aaa", later: ["bbb", "ccc"] },
       { id: 2, sha: "ddd" },
     ];
+    const later = Array.from({ length: 12 }, (_, i) => `c${i + 1}`);
     const patch = { path: "src/a.ts", ref: "ccc", patch: true };
     assert.deepEqual(reviewFileOf("1@2/src/a.ts", seen), patch);
+    const twelve = Array.from({ length: 12 }, (_, i) => ({ id: i + 1, sha: `s${i + 1}`, later }));
+    assert.equal(reviewFileOf("12/a.ts", twelve)?.ref, "s12");
+    assert.equal(reviewFileOf("12@11/a.ts", twelve)?.ref, "c11");
     assert.deepEqual(reviewFileOf("1/src/a.ts", seen), { path: "src/a.ts", ref: "aaa" });
-    for (const given of ["1@3/src/a.ts", "1@0/src/a.ts", "2@1/src/a.ts", "1@/src/a.ts"])
+    for (const given of [
+      "1@3/src/a.ts",
+      "1@0/src/a.ts",
+      "2@1/src/a.ts",
+      "1@/src/a.ts",
+      "x1/src/a.ts",
+    ])
       assert.equal(reviewFileOf(given, seen), null);
   });
 });
@@ -71,9 +81,16 @@ describe("閉じた後のスレッド", () => {
     assert.equal(reopenedOf({ ...closing, closedByApp: false }, now(false)), "not-closed");
   });
 
-  it("理由が控えにあればそのまま、無くて返信も見つからなければ null のまま", () => {
+  it("理由が控えにあればそのまま、無ければその判定の返信の文、返信も無ければ null のまま", () => {
+    const reply = (id: string, by: "bot" | "person") => {
+      const body = `${by} の文 <!-- factory-thread-judge:${id} -->`;
+      return { id: 1, author: null, by, at: 1, editedAt: null, url: "u", body };
+    };
+    const comments = [reply("p", "person"), reply("q", "bot"), reply("p", "bot")];
     const judge = { verdict: "close" as const, reason: "理由", instruction: null };
-    assert.equal(judgeShown(judge, closing, null).reason, "理由");
+    assert.equal(judgeShown(judge, closing, { resolved: true, comments }).reason, "理由");
+    const found = judgeShown({ ...judge, reason: null }, closing, { resolved: true, comments });
+    assert.equal(found.reason, comments[2]?.body);
     assert.equal(judgeShown({ ...judge, reason: null }, closing, now(true)).reason, null);
   });
 });
