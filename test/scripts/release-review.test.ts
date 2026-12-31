@@ -9,6 +9,7 @@ import {
   reviewComment,
   writeReview,
 } from "../../scripts/release-review.ts";
+import { KINDS } from "../../src/flow/core/change-class.ts";
 
 it("pullNumbers は、題の終わりの番号だけを、重ねずに読む", () => {
   assert.deepEqual(
@@ -50,6 +51,18 @@ describe("reviewComment", () => {
       order.toSorted((a, b) => a - b),
     );
     assert.equal(text.match(/\[止めるべきだった\]\(/gu)?.length, 6);
+  });
+
+  it("どの区分の PR も 1 回だけ出し、「費用が増える」は件数つきの見出しの下に畳まずに出す", () => {
+    const pulls = KINDS.map((kind, i) => pull(11 + i, `区分: ${kind} — 理由`));
+    const text = reviewComment(pulls, "o/r");
+    for (const { number } of pulls)
+      assert.equal(text.split(`| #${number} |`).length, 2, `#${number}`);
+    const cost = 11 + KINDS.indexOf("費用が増える");
+    const under = text.split("\n\n### 費用が増える変更（1 件）\n\n")[1]?.split("\n\n")[0];
+    assert.ok(under?.includes(`| #${cost} |`));
+    assert.ok(text.indexOf("### リスクが高い変更") < text.indexOf("### 費用が増える変更"));
+    assert.ok(text.indexOf(`| #${cost} |`) < text.indexOf("<details>"));
   });
 
   it("コメントの字数の上限に収まるまで、軽い区分から番号だけにし、どの PR の番号も落とさない", () => {

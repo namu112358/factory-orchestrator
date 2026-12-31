@@ -52,8 +52,14 @@ describe("approvalReason", () => {
   it("止め方ごとに待たせる区分。慎重型は、振る舞いが変わらないもののほか全部", () => {
     const waiting = (mode: "hitl" | "hotl") =>
       KINDS.filter((kind) => approvalReason(`区分: ${kind} — 理由`, [], mode) !== undefined);
-    assert.deepEqual(waiting("hotl"), ["守りを弱める", "リスクが高い"]);
-    assert.deepEqual(waiting("hitl"), ["守りを弱める", "リスクが高い", "大きい", "小さい"]);
+    assert.deepEqual(waiting("hotl"), ["守りを弱める", "リスクが高い", "費用が増える"]);
+    assert.deepEqual(waiting("hitl"), [
+      "守りを弱める",
+      "リスクが高い",
+      "費用が増える",
+      "大きい",
+      "小さい",
+    ]);
   });
 
   it("止め方を決めていないか、読めなければ慎重型にする", () => {
@@ -117,7 +123,7 @@ describe("approvalReason", () => {
   });
 
   it("自律型では、「大きい」より軽い区分なら待たせない", () => {
-    for (const kind of KINDS.slice(2)) {
+    for (const kind of KINDS.slice(3)) {
       assert.equal(
         approvalReason(`区分: ${kind} — 理由`, ["区分:", small], "hotl"),
         undefined,
@@ -169,6 +175,64 @@ describe("approvalReason", () => {
       assert.ok(approvalReason(`${small}\n\n${risky}`, [], "hotl"), risky);
       assert.ok(approvalReason(small, [risky], "hotl"), risky);
     }
+  });
+});
+
+describe("approvalReason の「費用が増える」", () => {
+  const small = "区分: 小さい — 文言だけ";
+
+  it("「費用が増える」も、飾り・コメント・表・コロンの無い形・前の版で読み、理由や説明の文では待たせない", () => {
+    for (const line of [
+      "区分: 費用が増える — a",
+      "区分: **費用が増える** — a",
+      "**区分**: 「費用が増える」",
+      "> 区分: 費用が増える — a",
+      "```\n区分: 費用が増える — a\n```",
+      "<!--\n区分: 費用が増える — a\n-->",
+      "区分: <!-- x --> 費用が増える — a",
+      "区分: 費用<!-- x -->が増える — a",
+      "区分: 費用が 増える — a",
+      "区分: 費用**が増える** — a",
+      "区分: 大きい・費用が増える — a",
+      "区分 費用が増える",
+      "| 区分 | 費用が増える |",
+      "区分は、費用が増える",
+      "区分（変更）: 費用が増える",
+      "-区分: 費用が増える — a",
+    ]) {
+      assert.ok(approvalReason(`${small}\n\n${line}`, [], "hotl"), line);
+      const past = "本文の前の版で、区分が「費用が増える」だった";
+      assert.equal(approvalReason(small, [line], "hotl"), past, line);
+    }
+    for (const text of [
+      "区分: 小さい — 費用が増える所は無い",
+      `${small}\n区分の名前は「費用が増える」など`,
+      `${small}\n\n費用が増える変更ではない`,
+    ]) {
+      assert.equal(approvalReason(text, [text], "hotl"), undefined, text);
+    }
+  });
+
+  it("「費用が増える」とほかの区分があれば、書き方と順によらず重いほうにする", () => {
+    const cost = "区分: 費用が増える — a";
+    for (const [other, heavier] of [
+      ["守りを弱める", "守りを弱める"],
+      ["リスクが高い", "リスクが高い"],
+      ["大きい", "費用が増える"],
+      ["小さい", "費用が増える"],
+      ["変わらない", "費用が増える"],
+    ] as const) {
+      const line = `区分: ${other} — b`;
+      for (const body of [`${cost}\n${line}`, `${line}\n${cost}`]) {
+        assert.equal(classificationOf(body)?.kind, heavier, body);
+        for (const mode of ["hitl", "hotl"] as const)
+          assert.equal(approvalReason(body, [], mode), `区分が「${heavier}」`, body);
+      }
+    }
+    assert.equal(
+      approvalReason("区分: 小さい — a", [`${cost}\n区分: 大きい・リスクが高い — b`], "hotl"),
+      "本文の前の版で、区分が「リスクが高い」だった",
+    );
   });
 });
 

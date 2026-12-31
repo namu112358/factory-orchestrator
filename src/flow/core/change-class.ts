@@ -4,7 +4,14 @@
  */
 
 /** 重い順。docs/jobs/classify.md の表と同じ（一致は test/core/change-class.test.ts が確かめる） */
-export const KINDS = ["守りを弱める", "リスクが高い", "大きい", "小さい", "変わらない"] as const;
+export const KINDS = [
+  "守りを弱める",
+  "リスクが高い",
+  "費用が増える",
+  "大きい",
+  "小さい",
+  "変わらない",
+] as const;
 export type ChangeKind = (typeof KINDS)[number];
 
 const FORMER_RISKY = "見えないがリスクが高い";
@@ -14,8 +21,8 @@ const kindOf = (name: string): ChangeKind | undefined =>
   name === FORMER_RISKY ? "リスクが高い" : KINDS.find((kind) => kind === name);
 
 /**
- * マージの止め方。慎重型（HITL: human in the loop）は振る舞いが変わる PR を全部、自律型（HOTL: human on the loop）は守りを弱める PR と
- * リスクの高い PR だけを、持ち主に待たせる。HOOTL（human out of the loop。守りを弱める PR も人を通さない）は選べない（docs/jobs/classify.md）
+ * マージの止め方。慎重型（HITL: human in the loop）は振る舞いが変わる PR を全部、自律型（HOTL: human on the loop）は守りを弱める PR・
+ * リスクの高い PR・費用が増える PR だけを、持ち主に待たせる。HOOTL（human out of the loop。守りを弱める PR も人を通さない）は選べない（docs/jobs/classify.md）
  */
 export type MergeMode = "hitl" | "hotl";
 
@@ -24,7 +31,9 @@ export const mergeModeOf = (value: string | undefined): MergeMode =>
   value === "hotl" ? "hotl" : "hitl";
 
 const waits = (kind: ChangeKind, mode: MergeMode): boolean =>
-  mode === "hitl" ? kind !== "変わらない" : kind === "守りを弱める" || kind === "リスクが高い";
+  mode === "hitl"
+    ? kind !== "変わらない"
+    : kind === "守りを弱める" || kind === "リスクが高い" || kind === "費用が増える";
 
 type Classified = { kind: ChangeKind; reason: string };
 
@@ -67,24 +76,24 @@ export const saysWeaker = (body: string): boolean =>
   body.split(/[\r\n]/u).some((line) => line.includes("区分") && line.includes("守りを弱める"));
 
 /** 「区分」と名前の間が、記号・「は」・括弧書きだけの形 */
-const LOOSE_RISKY =
-  /区分(?:は|[（(][^）)\r\n]{0,40}[）)])?[^\p{L}\p{N}\r\n]*(?:見えないが)?リスクが高い/u;
+const LOOSE =
+  /区分(?:は|[（(][^）)\r\n]{0,40}[）)])?[^\p{L}\p{N}\r\n]*(?:見えないが)?(リスクが高い|費用が増える)/gu;
 
 /**
  * 待つ区分の行があれば、いちばん重いもの。太字・かぎ括弧・囲み・コメント・引用・箇条書き・差分の形でも数える（saysWeaker と同じ理由）。
- * 「大きい」などは普通の言葉なので、saysWeaker ほど広げず、「区分:」（間は記号だけ）から「—」までに限る。「リスクが高い」は
- * 表の行やコロンの無い形でも数える。行や名前の途中のコメント・記号・空白で読み落とさないように、除いた文も読む
+ * 「大きい」などは普通の言葉なので、saysWeaker ほど広げず、「区分:」（間は記号だけ）から「—」までに限る。「リスクが高い」と
+ * 「費用が増える」は、表の行やコロンの無い形でも数える。行や名前の途中のコメント・記号・空白で読み落とさないように、除いた文も読む
  */
 const waitingKindIn = (body: string, mode: MergeMode): ChangeKind | undefined => {
   const shown = withoutComments(body);
   const texts = [body, shown, bare(shown)];
   if (texts.some(saysWeaker)) return "守りを弱める";
-  if (texts.some((text) => LOOSE_RISKY.test(text))) return "リスクが高い";
   const found = new Set(
     texts.flatMap((text) =>
-      [...text.matchAll(/区分[^\p{L}\p{N}\r\n:：]*[:：]([^—\r\n]*)/gu)].flatMap(([, names]) =>
-        KINDS.filter((kind) => names!.includes(kind)),
-      ),
+      [
+        ...text.matchAll(LOOSE),
+        ...text.matchAll(/区分[^\p{L}\p{N}\r\n:：]*[:：]([^—\r\n]*)/gu),
+      ].flatMap(([, names]) => KINDS.filter((kind) => names!.includes(kind))),
     ),
   );
   return KINDS.find((kind) => found.has(kind) && waits(kind, mode));
