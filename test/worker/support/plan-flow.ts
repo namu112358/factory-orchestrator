@@ -4,7 +4,8 @@
  */
 import { expect } from "vitest";
 
-import { type Factory, issueLabel } from "./factory.ts";
+import type { Factory } from "./factory.ts";
+import { issueLabel } from "./inputs.ts";
 
 export const SHA = (n: number) => n.toString(16).padStart(40, "0");
 export const PR = (issue: number) => 100 + (issue % 100);

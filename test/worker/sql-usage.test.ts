@@ -12,7 +12,8 @@ import { byCodeUnit } from "../../src/flow/core/order.ts";
 import { digestText, isSlackNotice, type DigestNotice } from "../../src/slack/core/slack.ts";
 import { runDigest } from "../../src/slack/slack.ts";
 import { handleState } from "../../src/telemetry/state.ts";
-import { Factory, HOUR, T0 } from "./support/factory.ts";
+import { Factory } from "./support/factory.ts";
+import { HOUR, T0 } from "./support/inputs.ts";
 import { clearRecords } from "./support/records.ts";
 
 beforeEach(async () => {

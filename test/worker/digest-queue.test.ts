@@ -6,7 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { DigestNotice } from "../../src/slack/core/slack.ts";
 import { runDigest } from "../../src/slack/slack.ts";
-import { Factory, issueLabel } from "./support/factory.ts";
+import { Factory } from "./support/factory.ts";
+import { issueLabel } from "./support/inputs.ts";
 import { clearRecords } from "./support/records.ts";
 
 beforeEach(async () => {

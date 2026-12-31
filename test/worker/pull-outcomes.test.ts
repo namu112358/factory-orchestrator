@@ -6,8 +6,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import pullLedger from "../../queries/pull-ledger.sql?raw";
 import pullOutcomes from "../../queries/pull-outcomes.sql?raw";
-import { Factory, MIN } from "./support/factory.ts";
+import { Factory } from "./support/factory.ts";
 import { FAKE_REPOSITORY as REPO } from "./support/fake-github.ts";
+import { MIN } from "./support/inputs.ts";
 import { labels, merged, outcome, revision, run, spent } from "./support/pull-rows.ts";
 import { clearRecords, rows } from "./support/records.ts";
 

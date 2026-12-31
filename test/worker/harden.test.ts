@@ -18,7 +18,8 @@ import {
 import { forgetReadTokens } from "../../src/github/read-token.ts";
 import { handleState } from "../../src/telemetry/state.ts";
 import { testAppPem } from "./support/app-key.ts";
-import { Factory, MIN, PLAN_COALESCE_MS, pullRepos, pullRequest } from "./support/factory.ts";
+import { Factory, PLAN_COALESCE_MS } from "./support/factory.ts";
+import { MIN, pullRepos, pullRequest } from "./support/inputs.ts";
 import {
   checks,
   fires,

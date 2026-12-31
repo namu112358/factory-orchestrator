@@ -19,7 +19,8 @@ import {
 } from "../../src/flow/core/rules.ts";
 import { handleSignal } from "../../src/ingest/ingest.ts";
 import { handleOtlpLogs, type OtlpEnv } from "../../src/telemetry/otlp.ts";
-import { Factory, MIN, PLAN_COALESCE_MS, pullRequest } from "./support/factory.ts";
+import { Factory, PLAN_COALESCE_MS } from "./support/factory.ts";
+import { MIN, pullRequest } from "./support/inputs.ts";
 import { checks, GO, label, poke } from "./support/plan-flow.ts";
 import { clearRecords, rows } from "./support/records.ts";
 

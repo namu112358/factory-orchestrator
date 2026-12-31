@@ -30,8 +30,9 @@ import {
   type NoticeDirector,
   type SlackEnv,
 } from "../../src/slack/slack.ts";
-import { Factory, HOUR, issueLabel, MIN, type Mode, T0 } from "./support/factory.ts";
+import { Factory, type Mode } from "./support/factory.ts";
 import { FakeGithub } from "./support/fake-github.ts";
+import { HOUR, issueLabel, MIN, T0 } from "./support/inputs.ts";
 import {
   checks,
   fires,
@@ -269,10 +270,7 @@ describe("人の番に入ったときの DM", () => {
       section("*<https://github.com/test-owner/test-repo/issues/101|#101> 題 101*"),
       { type: "context", elements: [{ type: "mrkdwn", text: "🙋 人の番 ・ 助けが要る" }] },
     ]);
-    expect(blocks[4]).toEqual({
-      type: "actions",
-      elements: [issueButton(101)],
-    });
+    expect(blocks[4]).toEqual({ type: "actions", elements: [issueButton(101)] });
     const id = box.notices[0].id;
     expect(await rows("id = ?", `${id}:U0AAAAAAA`)).toEqual([
       expect.objectContaining({

@@ -2,8 +2,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { OUTSIDE_DEADLINE_MS, ROUTINE_PR_AUTHOR } from "../../src/flow/core/rules.ts";
-import { Factory, pullRequest } from "./support/factory.ts";
+import { Factory } from "./support/factory.ts";
 import type { FakePull } from "./support/fake-github.ts";
+import { pullRequest } from "./support/inputs.ts";
 import { checks, fires, SHA } from "./support/plan-flow.ts";
 import { clearRecords, count } from "./support/records.ts";
 

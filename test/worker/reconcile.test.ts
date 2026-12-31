@@ -22,8 +22,9 @@ import {
   runReconcile,
   sweepIssues,
 } from "../../src/reconcile/reconcile.ts";
-import { Factory, HOUR, issueLabel } from "./support/factory.ts";
+import { Factory } from "./support/factory.ts";
 import { FAKE_REPOSITORY } from "./support/fake-github.ts";
+import { HOUR, issueLabel } from "./support/inputs.ts";
 import { GO, label, start } from "./support/plan-flow.ts";
 import { clearRecords, count, rows } from "./support/records.ts";
 

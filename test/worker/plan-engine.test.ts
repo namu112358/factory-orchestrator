@@ -16,7 +16,8 @@ import {
   PULLFROG_CHECK_NAME,
 } from "../../src/flow/core/rules.ts";
 import { publishIssues } from "../../src/telemetry/issue-snapshot.ts";
-import { Factory, HOUR, issueLabel, MIN, PLAN_COALESCE_MS } from "./support/factory.ts";
+import { Factory, PLAN_COALESCE_MS } from "./support/factory.ts";
+import { HOUR, issueLabel, MIN } from "./support/inputs.ts";
 import {
   approvable,
   checks,

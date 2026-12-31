@@ -8,8 +8,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { nextAutoPickDayAt } from "../../src/director/core/auto-pick.ts";
 import type { Director } from "../../src/director/director.ts";
 import { GITHUB_SYNC_MAX_ATTEMPTS } from "../../src/dispatch/core/dispatch.ts";
-import { Factory, HOUR, MIN } from "./support/factory.ts";
+import { Factory } from "./support/factory.ts";
 import { FAKE_ID_BASE } from "./support/fake-github.ts";
+import { HOUR, MIN } from "./support/inputs.ts";
 import { failOnce, fires, GO, label, sweepOver } from "./support/plan-flow.ts";
 import { clearRecords, rows } from "./support/records.ts";
 
