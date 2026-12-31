@@ -307,10 +307,8 @@ const countedAssociation = (association: string | null): boolean =>
   association !== null && REVIEW_WRITERS.includes(association);
 
 /** レビュー役を使わないリポジトリでは、合否を通ったものとして扱う（待たず、起こし直さない） */
-function reviewOf(runs: CheckRun[], naming: Naming): Check {
-  if (naming.reviewCheck === null) return { state: "success", completedAt: null };
-  return combine(latest(runs.filter((r) => isReviewCheck(r.name, r.app.slug, naming))));
-}
+const reviewOf = (runs: CheckRun[], naming: Naming): Check =>
+  naming.reviewCheck === null ? { state: "success", completedAt: null } : combine(runs);
 
 /** 設定の名前と門のチェック */
 const ciRunsOf = (runs: CheckRun[], naming: Naming): CheckRun[] =>
@@ -387,15 +385,16 @@ export function readChecks(
   gateMissing: string[];
   bodyOnly: boolean;
 } {
-  const runs = checkRunsOf(json);
+  const counted = countedRuns(json, naming);
+  const { runs } = counted;
   const queue = latest(runs.filter((r) => isQueueCheck(r.name, naming.mergeQueue)))[0];
   const exit = queueExit(queue?.output.title, naming.mergeQueue);
   const named = ciOf(runs, naming);
-  const extraRuns = draft ? [...extraRunsOf(runs, naming), ...statusRunsOf(json)] : [];
+  const extraRuns = draft ? counted.extra : [];
   const extra = combine(extraRuns, extraStateOf);
   const ci = withExtra(named, extra);
-  const review = reviewOf(runs, naming);
-  const each = [...ciRunsOf(runs, naming).map(stateOf), ...extraRuns.map(extraStateOf)];
+  const review = reviewOf(counted.review, naming);
+  const each = [...counted.named.map(stateOf), ...extraRuns.map(extraStateOf)];
   const states = [named.state, review.state, ...each];
   return {
     ci,
@@ -406,6 +405,17 @@ export function readChecks(
     queueLeft: exit !== null,
     ...gatesOf(runs, knownGates),
     bodyOnly: named.state === "failure" && extra.state !== "failure" && othersHold(runs, naming),
+  };
+}
+
+/** readChecks（draft）がまとめるチェック。named は設定の名前と門、extra は名前を知らずに数えるもの */
+function countedRuns(json: unknown, naming: Naming) {
+  const runs = checkRunsOf(json);
+  return {
+    runs,
+    named: ciRunsOf(runs, naming),
+    review: latest(runs.filter((r) => isReviewCheck(r.name, r.app.slug, naming))),
+    extra: [...extraRunsOf(runs, naming), ...statusRunsOf(json)],
   };
 }
 
