@@ -32,6 +32,7 @@ const FORK = "c3".repeat(20);
 const LIST = ".oxlint-complexity.json";
 const SMALL = "区分: 小さい — 文言だけ";
 const RISKY = "区分: リスクが高い — 表を足す";
+const COSTLY = "区分: 費用が増える — 起動が増える";
 const WEAKER = "区分: 守りを弱める — 検査を外す";
 
 const pullOf = (number: number, body: string, given: object = {}) => ({
@@ -179,6 +180,7 @@ describe("承認の要否のチェック", () => {
     [
       ["軽い区分", { own: pullOf(PR, SMALL) }, "success"],
       ["リスクが高い", { own: pullOf(PR, RISKY) }, "neutral"],
+      ["費用が増える", { own: pullOf(PR, COSTLY) }, "neutral"],
       ["区分が無い", { own: pullOf(PR, "本文") }, "neutral"],
       [
         "重い区分から軽く書き換えた",
