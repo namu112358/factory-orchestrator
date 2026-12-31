@@ -130,14 +130,15 @@ export const PULLFROG_APP_SLUG = "pullfrog";
 export const SONAR_CHECK = { name: "SonarCloud Code Analysis", appSlug: "sonarqubecloud" } as const;
 
 /**
- * CI のほかに、成功を求める門のチェック（App のチェックと、Issue の結び。`.mergify.yml` の main の必須チェックの規則と同じもの）。付けた App まで縛り、
+ * CI のほかに、成功を求める門のチェック（App のチェックと、Issue の結びと、PR の大きさ。`.mergify.yml` の main の必須チェックの規則と同じもの）。付けた App まで縛り、
  * 失敗したら CI と同じく AI の番に戻す。列の試しの PR で流れるかを確かめていないので、列の試しでも確かめる条件には置かない
  * （test/core/fix.test.ts が確かめる）。Socket の Project Report は知らせだけなので数えない。CodeQL（code scanning の既定の設定）は
  * 求めない。PR を開いた最初の push で走らないことがあり、チェックが付かないまま、次の push までマージが止まった（PR #851・#871・#877）。
  * `release` は版の PR（release-please）にも求めるか。版の PR では CI を流さない（ci.yml）ので、CI から解析を送る SonarQube Cloud は付かない。
  * Aikido（PR の検査の App。aikido-pr-checks）も求めない。Aikido の側でスキャンが始まらず、チェックが付かないままマージが止まった
  * （PR #895）。設定は Aikido の画面にしか無く、ここからは直せない
- * `issue-link`（PR が Issue に結ばれているか。.github/workflows/issue-link.yml）は CI と同じ App が付けるが、CI_CHECK_NAMES でなくここに置く。
+ * `issue-link`（PR が Issue に結ばれているか。.github/workflows/issue-link.yml）と `pr-size`（400 行を超えた PR に、分けられない根拠が
+ * あるか。.github/workflows/pr-size.yml）は CI と同じ App が付けるが、CI_CHECK_NAMES でなくここに置く。
  * 入れていないリポジトリで、付かないチェックを待たせないため（ここのものは、付いたことのあるリポジトリでだけ欠けを数える）
  * Codacy は、指摘があると failure でなく action_required で終わる。コードを直せば通るので、`failsWith` で失敗と読む（ほかのチェックの
  * action_required は、人の承認待ち）。CodeScene の名前の `(main)` は CodeScene の側が付ける（ほかの名前で付くリポジトリでは数えない）
@@ -162,6 +163,7 @@ export const GATE_CHECKS: readonly {
     release: false,
   },
   { name: "issue-link", appSlug: "github-actions", release: false },
+  { name: "pr-size", appSlug: "github-actions", release: false },
 ];
 
 /**
@@ -171,9 +173,9 @@ export const GATE_CHECKS: readonly {
 export const JUDGE_CHECK_NAMES: readonly string[] = ["risk-classify"];
 
 /**
- * PR の題と本文だけを読むチェック。直しても commit が替わらないので、ほかの失敗と見分ける（director/core/reassess.ts の fixNext）
+ * PR の題と本文だけを直せば通るチェック。直しても commit が替わらないので（`pr-size` は、分けて直せば替わる）、ほかの失敗と見分ける（director/core/reassess.ts の fixNext）
  */
-export const BODY_CHECKS: readonly string[] = [TITLE_CHECK_NAME, "issue-link"];
+export const BODY_CHECKS: readonly string[] = [TITLE_CHECK_NAME, "issue-link", "pr-size"];
 
 /**
  * AI が作った PR の作者。オーケストレーターが PR を作る GitHub App の bot。環境変数で替えられる既定（core/naming.ts）。
