@@ -636,6 +636,20 @@ describe("G. 実装の PR が Issue に結ぶ形（docs/jobs/implement.md・fix.
     assert.match(fix, /`Closes #<issue>`・`Refs #<issue>`/u);
     assert.match(fix, /本文の結び方も合わせます/u);
   });
+
+  it("大きさで止められて一部を外す直しは、送る前に Refs に替え、残りを leftovers で知らせる", () => {
+    const [, rest = ""] = fix.split("\n### 分ける");
+    const [split = ""] = rest.split("\n### 分けない");
+    const refs = split.indexOf("`Closes #<issue>` を `Refs #<issue>` に替えます");
+    const push = split.indexOf("**7 で送り、");
+    assert.ok(refs !== -1 && refs < push);
+    assert.match(split, /`git log --format=%B origin\/<base>\.\.HEAD` で確かめます/u);
+    assert.match(split.slice(push), /`leftovers` を足し/u);
+    assert.match(
+      read("docs/jobs/start.md"),
+      /`Refs` で結ぶ PR がこの Issue に残した分は、.*入れます/u,
+    );
+  });
 });
 
 describe("PR の本文の見出し（.github/pull_request_template.md・docs/jobs/implement.md）", () => {
@@ -659,6 +673,7 @@ describe("PR の本文の見出し（.github/pull_request_template.md・docs/job
     assert.deepEqual(names, ["考えた分け方:", "分けない理由:"]);
     for (const path of [
       "docs/jobs/implement.md",
+      "docs/jobs/fix.md",
       "docs/jobs/record.md",
       "AGENTS.md",
       ".pullfrog/review.md",
@@ -667,7 +682,7 @@ describe("PR の本文の見出し（.github/pull_request_template.md・docs/job
       assert.ok(text.includes(`\`${heading}\``), path);
       assert.ok(text.includes("400 行"), path);
     }
-    for (const path of ["docs/jobs/implement.md", ".pullfrog/review.md"]) {
+    for (const path of ["docs/jobs/implement.md", "docs/jobs/fix.md", ".pullfrog/review.md"]) {
       for (const name of names) assert.ok(read(path).includes(name), `${path}: ${name}`);
     }
   });
