@@ -21,6 +21,7 @@ import { changeMode, listModes } from "./modes-api.ts";
 import { changeOwnLimit, listOwnLimits } from "./own-limits-api.ts";
 import { approvePolicy, revokePolicy } from "./policy-approvals-api.ts";
 import { listPolicies } from "./policy-proposals-api.ts";
+import { changePortOrder, listPortOrders } from "./port-order-api.ts";
 import {
   type ApiAnswer,
   listPorts,
@@ -379,6 +380,11 @@ const RESOURCES: Record<string, Handlers> = {
   "own-limits": {
     list: (env, at) => listOwnLimits(env, at.who, at.account),
     write: (_request, env, at, given) => changeOwnLimit(env, at.who, at.account, given),
+    methods: ["PUT"],
+  },
+  "port-order": {
+    list: (env, at) => listPortOrders(env, at.who, at.account),
+    write: (_request, env, at, given) => changePortOrder(env, at.who, at.account, given),
     methods: ["PUT"],
   },
   merge: {
