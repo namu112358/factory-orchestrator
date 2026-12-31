@@ -6,6 +6,7 @@
  *
  * 版の PR の本文に書かないのは、release-please が本文を毎回作り直すため。
  */
+import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
@@ -15,7 +16,11 @@ export type Merged = {
   number: number;
   title: string;
   body: string;
+  undo: Undo;
 };
+
+/** 取り消したら D1 は戻らない印は、マイグレーションを含むかを確かめられたときだけ付ける */
+export type Undo = { result: "戻せる" | "衝突する" | "不明"; migration: boolean };
 
 export const MARKER = "<!-- factory:release-review -->";
 /** release.yml の GITHUB_TOKEN で書くコメントの作者。印だけでは、ほかの人が同じ印のコメントを置ける */
@@ -30,6 +35,30 @@ export const pullNumbers = (messages: readonly string[]): number[] => [
     }),
   ),
 ];
+
+const ROOT = resolve(import.meta.dirname, "..");
+
+/** その commit だけを head から取り消したときに衝突するかを、作業の木を変えずに試す */
+export const undoOf = (sha: string, head: string, cwd = ROOT): Undo => {
+  const git = (...args: string[]): number | null =>
+    spawnSync("/usr/bin/git", args, { cwd, stdio: "ignore", timeout: 10_000 }).status;
+  const parent = `${sha}^`;
+  const known =
+    [sha, head].every((s) => /^[0-9a-f]{40}$/u.test(s)) &&
+    // 浅い clone で親が無いときも、merge-tree は衝突と同じ 1 で終わるので、先に確かめる
+    [sha, parent, head].every((rev) => git("cat-file", "-e", `${rev}^{commit}`) === 0);
+  if (!known) return { result: "不明", migration: false };
+  const changed = git("diff", "--quiet", parent, sha, "--", "migrations/*.sql");
+  const merged = git("merge-tree", "--write-tree", `--merge-base=${sha}`, head, parent);
+  // マイグレーションを確かめられないまま「戻せる」と出すと、D1 も戻るように読める
+  if ((changed !== 0 && changed !== 1) || (merged !== 0 && merged !== 1)) {
+    return { result: "不明", migration: changed === 1 };
+  }
+  return { result: merged === 0 ? "戻せる" : "衝突する", migration: changed === 1 };
+};
+
+const mark = ({ result, migration }: Undo): string =>
+  migration ? `${result}・D1 は戻らない` : result;
 
 /** PR の題と理由は誰かの書いた文なので、書式・HTML・人への知らせ（@）として働かせない */
 const plain = (s: string): string =>
@@ -53,9 +82,12 @@ type Row = Merged & { reason: string; missed: string };
 
 const table = (rows: readonly Row[]): string =>
   [
-    "| PR | 変更 | 何が変わるか | 違ったら |",
-    "| -- | -- | -- | -- |",
-    ...rows.map((r) => `| #${r.number} | ${plain(r.title)} | ${plain(r.reason)} | ${r.missed} |`),
+    "| PR | 変更 | 何が変わるか | 取り消し | 違ったら |",
+    "| -- | -- | -- | -- | -- |",
+    ...rows.map(
+      (r) =>
+        `| #${r.number} | ${plain(r.title)} | ${plain(r.reason)} | ${mark(r.undo)} | ${r.missed} |`,
+    ),
   ].join("\n");
 
 const folded = (summary: string, content: string): string =>
@@ -66,7 +98,7 @@ type Section = { wrap: (content: string) => string; full: string; short: string 
 
 const section = (rows: readonly Row[], wrap: Section["wrap"], full = table(rows)): Section[] => {
   if (rows.length === 0) return [];
-  const numbers = rows.map((r) => `#${r.number}`).join(" ");
+  const numbers = rows.map((r) => `#${r.number}（${mark(r.undo)}）`).join(" ");
   return [{ wrap, full, short: `（長いので番号だけ）${numbers}` }];
 };
 
@@ -99,6 +131,7 @@ export const reviewComment = (pulls: readonly Merged[], repository: string, dire
   const head = [
     `${MARKER}\n## 配る前に見る変更`,
     "マージの前に聞いてほしかったものがあれば、右の「止めるべきだった」を押してください（Issue の下書きが開きます）。無ければ、何もしなくて配れます。",
+    "「取り消し」は、その PR を 1 本だけ、この一覧の末尾の main から取り消してみた結果です。「戻せる」は衝突しないという意味だけで、取り消した後に検査が通ることも、ほかの PR と続けて取り消せることも示しません。「D1 は戻らない」は、マイグレーションを含むので、取り消してもデータベースは元に戻らないという意味です。「不明」は試せなかったもので、「D1 は戻らない」が無くても、マイグレーションを含むことがあります。",
     ...(direct === 0
       ? []
       : [`PR の番号が無い commit が ${direct} 件あり、この一覧には入っていません。`]),
@@ -122,7 +155,9 @@ export const reviewComment = (pulls: readonly Merged[], repository: string, dire
           `区分の無い PR（${unknown.length} 件。大きい変更が混ざっていることがある）`,
           content,
         ),
-      unknown.map((p) => `- #${p.number} ${plain(p.title)} ${p.missed}`).join("\n"),
+      unknown
+        .map((p) => `- #${p.number}（${mark(p.undo)}） ${plain(p.title)} ${p.missed}`)
+        .join("\n"),
     ),
     // AI が軽い区分に付け間違えた PR を、人が見つけられるように、数だけにせず全部並べる
     ...section(small, (content) => folded(`小さい変更（${small.length} 件）`, content)),
@@ -177,6 +212,7 @@ const allPages = async <T>(read: (query: Query) => Promise<T[]>): Promise<T[]> =
   }
 };
 
+type Commit = { sha: string; commit: { message: string } };
 type Pull = { title: string; body: string | null };
 type VersionPull = { number: number; head: { ref: string }; user: { login: string } };
 type Comment = { id: number; body?: string; user: { login: string } | null };
@@ -190,12 +226,30 @@ export const lastTag = (): string => {
   return `v${(JSON.parse(manifest) as { ".": string })["."]}`;
 };
 
+/** 一覧に出す PR。取り消しは、一覧の末尾の commit から試す */
+const mergedPulls = async (
+  call: Api,
+  commits: readonly Commit[],
+  cwd: string,
+): Promise<Merged[]> => {
+  const head = commits.at(-1)?.sha ?? "";
+  const pulls: Merged[] = [];
+  for (const number of pullNumbers(commits.map((c) => c.commit.message))) {
+    const { title, body } = await call<Pull>(`pulls/${number}`);
+    const own = commits.filter((c) => pullNumbers([c.commit.message])[0] === number);
+    // 同じ番号の commit が 2 つ以上あると、1 つだけ試しても PR を取り消した結果にならない
+    const undo = undoOf(own.length === 1 ? own[0]!.sha : "", head, cwd);
+    pulls.push({ number, title, body: body ?? "", undo });
+  }
+  return pulls;
+};
+
 /** 版の PR が開いていなければ何もしない（版を出した直後の push など） */
 export const writeReview = async (
   repository: string,
   tag: string,
   token: string,
-  fetcher: typeof fetch,
+  { fetcher, cwd = ROOT }: { fetcher: typeof fetch; cwd?: string },
 ): Promise<string> => {
   const call = api(repository, token, fetcher);
   const open = await allPages((paging) =>
@@ -207,18 +261,14 @@ export const writeReview = async (
   if (version === undefined) return "版の PR が無い";
 
   const commits = await allPages(async (paging) => {
-    const found = await call<{ commits: { sha: string; commit: { message: string } }[] }>(
+    const found = await call<{ commits: Commit[] }>(
       `compare/${encodeURIComponent(tag)}...main`,
       paging,
     );
     return found.commits;
   });
-  const pulls: Merged[] = [];
   const messages = commits.map((c) => c.commit.message);
-  for (const number of pullNumbers(messages)) {
-    const { title, body } = await call<Pull>(`pulls/${number}`);
-    pulls.push({ number, title, body: body ?? "" });
-  }
+  const pulls = await mergedPulls(call, commits, cwd);
   const thread = `issues/${Number(version.number)}/comments`;
   const comments = await allPages((paging) => call<Comment[]>(thread, paging));
   const mine = comments.find((c) => c.user?.login === AUTHOR && c.body?.startsWith(MARKER));
@@ -237,7 +287,7 @@ if (process.argv[1] !== undefined && resolve(process.argv[1]) === import.meta.fi
   try {
     const { GITHUB_REPOSITORY: repository, GH_TOKEN: token } = process.env;
     if (!repository || !token) throw new Error("GITHUB_REPOSITORY と GH_TOKEN が要る");
-    console.log(await writeReview(repository, lastTag(), token, fetch));
+    console.log(await writeReview(repository, lastTag(), token, { fetcher: fetch }));
   } catch (error) {
     // 改行を残すと、GitHub の答えの値で、ログに別の行（Actions のコマンド）を作れる
     console.error(String(error).replaceAll(/[\r\n]/gu, " "));

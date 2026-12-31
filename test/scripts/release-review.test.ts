@@ -1,15 +1,22 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { describe, it } from "node:test";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, describe, it } from "node:test";
 
 import {
   lastTag,
   MARKER,
   pullNumbers,
   reviewComment,
+  type Undo,
+  undoOf,
   writeReview,
 } from "../../scripts/release-review.ts";
 import { KINDS } from "../../src/flow/core/change-class.ts";
+
+const OK: Undo = { result: "戻せる", migration: false };
 
 it("pullNumbers は、題の終わりの番号だけを、重ねずに読む", () => {
   assert.deepEqual(
@@ -27,6 +34,7 @@ describe("reviewComment", () => {
     number,
     title: `題${number}`,
     body: line,
+    undo: OK,
   });
 
   it("大きい変更とリスクが高い変更を畳まずに出し、残りは畳んで、どの PR も 1 回ずつ並べる", () => {
@@ -42,9 +50,15 @@ describe("reviewComment", () => {
       "o/r",
     );
     assert.ok(text.startsWith(MARKER));
-    const order = ["| #2 |", "| #3 |", "| #4 |", "<details>", "- #5 題5", "| #1 |", "| #6 |"].map(
-      (s) => text.indexOf(s),
-    );
+    const order = [
+      "| #2 |",
+      "| #3 |",
+      "| #4 |",
+      "<details>",
+      "- #5（戻せる） 題5",
+      "| #1 |",
+      "| #6 |",
+    ].map((s) => text.indexOf(s));
     assert.ok(!order.includes(-1));
     assert.deepEqual(
       order,
@@ -82,6 +96,40 @@ describe("reviewComment", () => {
     assert.ok(!text.includes("| #3000 |"));
   });
 
+  const undos: [Undo, string][] = [
+    [OK, "戻せる"],
+    [{ result: "衝突する", migration: false }, "衝突する"],
+    [{ result: "戻せる", migration: true }, "戻せる・D1 は戻らない"],
+    [{ result: "不明", migration: false }, "不明"],
+  ];
+
+  it("取り消しの印を、表と箇条書きの PR ごとに出し、「戻せる」が示さないことを書く", () => {
+    const text = reviewComment(
+      undos.flatMap(([undo], i) => [
+        { ...pull(10 + i, "区分: 大きい — x"), undo },
+        { ...pull(20 + i, "区分なし"), undo },
+      ]),
+      "o/r",
+    );
+    for (const [i, [, word]] of undos.entries()) {
+      assert.ok(text.includes(`| #${10 + i} | 題${10 + i} | x | ${word} | [`), word);
+      assert.ok(text.includes(`- #${20 + i}（${word}） 題${20 + i} [`), word);
+    }
+    assert.match(text, /検査が通ることも、ほかの PR と続けて取り消せることも示しません/u);
+  });
+
+  it("長くて番号だけになった節にも取り消しの印を残し、字数の上限を超えない", () => {
+    const pulls = Array.from({ length: 900 }, (_, i) => ({
+      ...pull(1000 + i, `区分: 変わらない — ${"あ".repeat(300)}`),
+      undo: undos[i % undos.length]![0],
+    }));
+    const text = reviewComment(pulls, "o/r");
+    assert.ok(text.length <= 65_000, `${text.length} 字`);
+    assert.ok(text.includes("（長いので番号だけ）"));
+    for (const [i, { number }] of pulls.entries())
+      assert.ok(text.includes(`#${number}（${undos[i % undos.length]![1]}）`), `#${number}`);
+  });
+
   it("大きい変更が無ければ、無いと書く", () => {
     assert.match(reviewComment([], "o/r"), /区分が「大きい」の PR はありません/u);
   });
@@ -93,6 +141,7 @@ describe("reviewComment", () => {
           number: 1,
           title: "a | b www.example.com",
           body: "区分: 大きい — @someone &#64;someone <img src=x> [x](https://example.com)",
+          undo: OK,
         },
       ],
       "o/r",
@@ -103,7 +152,7 @@ describe("reviewComment", () => {
 });
 
 it("「止めるべきだった」は、目的と受入条件のある雛形の、題の入った Issue の下書きを開く", () => {
-  const text = reviewComment([{ number: 7, title: "a", body: "" }], "o/r");
+  const text = reviewComment([{ number: 7, title: "a", body: "", undo: OK }], "o/r");
   const url = new URL(/\((https:[^)]+)\)/u.exec(text)![1]!);
   assert.equal(url.origin + url.pathname, "https://github.com/o/r/issues/new");
   assert.match(url.searchParams.get("title")!, /^#7 /u);
@@ -114,42 +163,112 @@ it("「止めるべきだった」は、目的と受入条件のある雛形の�
   assert.match(readFileSync(template, "utf8"), /^## 目的$[^]*^## 受入条件$/mu);
 });
 
-describe("writeReview", () => {
-  type Sent = { method: string; path: string; body: string };
-  const github = (over: Record<string, unknown>) => {
-    const sent: Sent[] = [];
-    const answers: Record<string, unknown> = {
-      "/pulls?state=open": [
-        { number: 8, head: { ref: "release-please--main" }, user: { login: "someone" } },
-        {
-          number: 9,
-          head: { ref: "release-please--main" },
-          user: { login: "github-actions[bot]" },
-        },
-      ],
-      "/compare/v1.0.0...main": {
-        commits: [{ sha: "0123456789", commit: { message: "feat: a (#2)" } }],
+type Sent = { method: string; path: string; body: string };
+const github = (over: Record<string, unknown>) => {
+  const sent: Sent[] = [];
+  const answers: Record<string, unknown> = {
+    "/pulls?state=open": [
+      { number: 8, head: { ref: "release-please--main" }, user: { login: "someone" } },
+      {
+        number: 9,
+        head: { ref: "release-please--main" },
+        user: { login: "github-actions[bot]" },
       },
-      "/pulls/2": { number: 2, title: "a", body: "区分: 大きい — b" },
-      "/issues/9/comments": [],
-      ...over,
-    };
-    const fetcher = ((url: string, init: { method: string; body?: string }) => {
-      const path = url.replace("https://api.github.com/repos/o/r", "");
-      if (init.method !== "GET") sent.push({ method: init.method, path, body: init.body ?? "" });
-      const key = Object.keys(answers).find((k) => answers[k] !== undefined && path.startsWith(k));
-      if (key === undefined)
-        return init.method === "GET"
-          ? Promise.resolve(new Response("", { status: 404 }))
-          : Promise.resolve(Response.json({}));
-      return Promise.resolve(Response.json(answers[key]));
-    }) as unknown as typeof fetch;
-    return { sent, fetcher };
+    ],
+    "/compare/v1.0.0...main": {
+      commits: [{ sha: "0123456789", commit: { message: "feat: a (#2)" } }],
+    },
+    "/pulls/2": { number: 2, title: "a", body: "区分: 大きい — b" },
+    "/issues/9/comments": [],
+    ...over,
   };
+  const fetcher = ((url: string, init: { method: string; body?: string }) => {
+    const path = url.replace("https://api.github.com/repos/o/r", "");
+    if (init.method !== "GET") sent.push({ method: init.method, path, body: init.body ?? "" });
+    const key = Object.keys(answers).find((k) => answers[k] !== undefined && path.startsWith(k));
+    if (key === undefined)
+      return init.method === "GET"
+        ? Promise.resolve(new Response("", { status: 404 }))
+        : Promise.resolve(Response.json({}));
+    return Promise.resolve(Response.json(answers[key]));
+  }) as unknown as typeof fetch;
+  return { sent, fetcher };
+};
 
+describe("取り消せるかを試す", () => {
+  const dir = mkdtempSync(join(tmpdir(), "release-review-"));
+  after(() => rmSync(dir, { recursive: true, force: true }));
+  const repo = join(dir, "repo");
+  const git = (...args: string[]) =>
+    execFileSync("/usr/bin/git", args, { cwd: repo, encoding: "utf8" }).trim();
+  const commit = (path: string, content: string, message: string): string => {
+    writeFileSync(join(repo, path), content);
+    git("add", "-A");
+    git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", message);
+    return git("rev-parse", "HEAD");
+  };
+  mkdirSync(join(repo, "migrations"), { recursive: true });
+  git("init", "-q", "-b", "main");
+  commit("a.txt", "1\n", "始まり");
+  const clash = commit("a.txt", "2\n", "feat: a (#1)");
+  const clean = commit("b.txt", "b\n", "feat: b (#2)");
+  const migration = commit("migrations/0001_x.sql", "SELECT 1;\n", "feat: c (#3)");
+  const head = commit("a.txt", "3\n", "feat: d (#4)");
+
+  it("戻せる・衝突する・マイグレーションを含むを分け、作業の木を変えない", () => {
+    assert.deepEqual(undoOf(clean, head, repo), OK);
+    assert.deepEqual(undoOf(clash, head, repo), { result: "衝突する", migration: false });
+    assert.deepEqual(undoOf(migration, head, repo), { result: "戻せる", migration: true });
+    assert.equal(git("status", "--porcelain"), "");
+    assert.equal(git("rev-parse", "HEAD"), head);
+  });
+
+  it("commit か、その親か、比べる先が手元に無いときと、SHA の形でないときは「不明」にする", () => {
+    const shallow = join(dir, "shallow");
+    execFileSync("/usr/bin/git", ["clone", "-q", "--depth=1", `file://${repo}`, shallow]);
+    const unknown: Undo = { result: "不明", migration: false };
+    // head は手元にあるが、親が無い
+    assert.deepEqual(undoOf(head, head, shallow), unknown);
+    assert.deepEqual(undoOf(clean, head, shallow), unknown);
+    assert.deepEqual(undoOf(clean, "0".repeat(40), repo), unknown);
+    assert.deepEqual(undoOf("--output=x", head, repo), unknown);
+    assert.deepEqual(undoOf(clean, head, join(dir, "none")), unknown);
+  });
+
+  it("一覧の PR ごとに、末尾の commit から試した印を書く。同じ番号の commit が 2 つあれば「不明」", async () => {
+    const commits = [
+      { sha: clash, commit: { message: "feat: a (#1)" } },
+      { sha: clean, commit: { message: "feat: b (#2)" } },
+      { sha: migration, commit: { message: "feat: c (#3)" } },
+      { sha: "f".repeat(40), commit: { message: "feat: e (#5)" } },
+      { sha: clean, commit: { message: "feat: f (#6)" } },
+      { sha: head, commit: { message: "feat: f (#6)" } },
+    ];
+    const { sent, fetcher } = github({
+      "/compare/v1.0.0...main": { commits },
+      "/pulls/2": undefined,
+      "/pulls/": { title: "題", body: "区分: 小さい — x" },
+    });
+    await writeReview("o/r", "v1.0.0", "t", { fetcher, cwd: repo });
+    const { body } = JSON.parse(sent[0]!.body) as { body: string };
+    const marks = [...body.matchAll(/^\| #(\d+) \| 題 \| x \| ([^|]+) \|/gmu)].map((m) => [
+      m[1],
+      m[2],
+    ]);
+    assert.deepEqual(marks, [
+      ["1", "衝突する"],
+      ["2", "戻せる"],
+      ["3", "戻せる・D1 は戻らない"],
+      ["5", "不明"],
+      ["6", "不明"],
+    ]);
+  });
+});
+
+describe("writeReview", () => {
   it("release-please の版の PR に、コメントを 1 つ書く", async () => {
     const { sent, fetcher } = github({});
-    await writeReview("o/r", "v1.0.0", "t", fetcher);
+    await writeReview("o/r", "v1.0.0", "t", { fetcher });
     assert.deepEqual(
       sent.map((s) => [s.method, s.path]),
       [["POST", "/issues/9/comments"]],
@@ -164,7 +283,7 @@ describe("writeReview", () => {
         { id: 71, body: `${MARKER}\n前`, user: { login: "github-actions[bot]" } },
       ],
     });
-    await writeReview("o/r", "v1.0.0", "t", fetcher);
+    await writeReview("o/r", "v1.0.0", "t", { fetcher });
     assert.deepEqual(
       sent.map((s) => [s.method, s.path]),
       [["PATCH", "/issues/comments/71"]],
@@ -180,7 +299,7 @@ describe("writeReview", () => {
       "/compare/v1.0.0...main?per_page=100&page=2": page(1, "feat: a (#2)"),
       "/compare/v1.0.0...main": undefined,
     });
-    await writeReview("o/r", "v1.0.0", "t", fetcher);
+    await writeReview("o/r", "v1.0.0", "t", { fetcher });
     assert.match(sent[0]!.body, /\| #2 \|/u);
     assert.match(sent[0]!.body, /番号が無い commit が 100 件/u);
     assert.match(sent[0]!.body, /0123456 までの一覧/u);
@@ -188,16 +307,16 @@ describe("writeReview", () => {
 
   it("版の PR が無ければ、何も書かない", async () => {
     const { sent, fetcher } = github({ "/pulls?state=open": [] });
-    await writeReview("o/r", "v1.0.0", "t", fetcher);
+    await writeReview("o/r", "v1.0.0", "t", { fetcher });
     assert.deepEqual(sent, []);
   });
 
   it("リポジトリの名前とタグの値で、送り先の道を変えさせない", async () => {
     const { sent, fetcher } = github({ "/compare/..%2F..%2Fx%3Fy...main": { commits: [] } });
-    await writeReview("o/r", "../../x?y", "t", fetcher);
+    await writeReview("o/r", "../../x?y", "t", { fetcher });
     assert.equal(sent.length, 1);
     for (const name of ["o/r/../x", "../r", "o/.."]) {
-      await assert.rejects(writeReview(name, "v1.0.0", "t", fetcher), /owner\/repo の形/u);
+      await assert.rejects(writeReview(name, "v1.0.0", "t", { fetcher }), /owner\/repo の形/u);
     }
   });
 
@@ -207,7 +326,7 @@ describe("writeReview", () => {
         commits: [{ sha: "0123456789", commit: { message: "a (#404)" } }],
       },
     });
-    await assert.rejects(writeReview("o/r", "v1.0.0", "t", fetcher), /HTTP 404/u);
+    await assert.rejects(writeReview("o/r", "v1.0.0", "t", { fetcher }), /HTTP 404/u);
     assert.deepEqual(sent, []);
   });
 });
