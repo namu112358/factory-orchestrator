@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 
 import { ErrorNote, QueryErrorNote } from "@/components/error-note";
-import { CappedConfirm, HotlConfirm } from "@/components/merge-mode-confirm";
+import { MergeModeConfirm } from "@/components/merge-mode-confirm";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 
 import {
@@ -152,30 +152,15 @@ function Choice({ account, row, capped }: RowProps & Readonly<{ account: string 
     if (to.type === "hitl" || now === "hotl-capped") send(to);
     else setAsking(to);
   };
-  const Confirm = asking?.type === "hotl-capped" ? CappedConfirm : HotlConfirm;
   return (
     <>
-      <ToggleGroup
-        aria-label={`${repository} の Merge Mode`}
-        className="grid w-full grid-cols-1 rounded-lg bg-muted p-1 lg:grid-cols-3"
+      <TypeToggle
+        label={`${repository} の Merge Mode`}
+        now={now}
         disabled={!row.admin || save.isPending}
-        value={now === null ? [] : [now]}
-        onValueChange={([chosen]) => {
-          const to = TYPES.find(({ type }) => type === chosen);
-          if (to !== undefined) choose(to);
-        }}
-      >
-        {TYPES.map(({ type, label }) => (
-          <ToggleGroupItem
-            key={type}
-            value={type}
-            disabled={type === "hotl-capped" && capped === undefined}
-            className="h-10 text-muted-foreground aria-pressed:bg-primary aria-pressed:text-primary-foreground aria-pressed:shadow-sm sm:h-8"
-          >
-            {label}
-          </ToggleGroupItem>
-        ))}
-      </ToggleGroup>
+        cappedDisabled={capped === undefined}
+        onChoose={choose}
+      />
       <ErrorNote error={save.error} />
       {mode === null && (
         <p className="text-sm text-muted-foreground">
@@ -183,7 +168,8 @@ function Choice({ account, row, capped }: RowProps & Readonly<{ account: string 
         </p>
       )}
       {asking !== null && (
-        <Confirm
+        <MergeModeConfirm
+          capped={asking.capped === true}
           repository={repository}
           pending={save.isPending}
           onConfirm={() => send(asking)}
@@ -194,10 +180,45 @@ function Choice({ account, row, capped }: RowProps & Readonly<{ account: string 
   );
 }
 
+type TypeToggleProps = Readonly<{
+  label: string;
+  now: TypeName | null;
+  disabled: boolean;
+  /** 「費用は任せる」だけを選べなくする */
+  cappedDisabled: boolean;
+  onChoose: (to: Chosen) => void;
+}>;
+
+function TypeToggle({ label, now, disabled, cappedDisabled, onChoose }: TypeToggleProps) {
+  return (
+    <ToggleGroup
+      aria-label={label}
+      className="grid w-full grid-cols-1 rounded-lg bg-muted p-1 lg:grid-cols-3"
+      disabled={disabled}
+      value={now === null ? [] : [now]}
+      onValueChange={([chosen]) => {
+        const to = TYPES.find(({ type }) => type === chosen);
+        if (to !== undefined) onChoose(to);
+      }}
+    >
+      {TYPES.map((one) => (
+        <ToggleGroupItem
+          key={one.type}
+          value={one.type}
+          disabled={cappedDisabled && one.type === "hotl-capped"}
+          className="h-10 text-muted-foreground aria-pressed:bg-primary aria-pressed:text-primary-foreground aria-pressed:shadow-sm sm:h-8"
+        >
+          {one.label}
+        </ToggleGroupItem>
+      ))}
+    </ToggleGroup>
+  );
+}
+
 function CostsUnread({ mode }: Readonly<{ mode: MergeMode | null }>) {
   return (
     <p className="text-sm text-warning-text">
-      支払い先の上限の設定を読めないので、「自律型（費用は任せる）」は、今は選べません。
+      支払い先の上限の設定を読めないので、「自律型（費用は任せる）」は、今は選べません。「自律型（HOTL）」への切り替えも、設定を切れずに失敗することがあります。
       {mode === "hotl" && "今は自律型ですが、費用が増える PR を待たせているかは分かりません。"}
     </p>
   );
@@ -221,8 +242,6 @@ function Differences() {
 }
 
 function Notes({ row, capped }: RowProps) {
-  // 自律型の 2 つの間の切り替えは、印の記録にだけ残る
-  const last = (capped?.changed_at ?? 0) > (row.changed_at ?? 0) ? capped : row;
   return (
     <>
       <p className="text-xs text-muted-foreground">
@@ -232,11 +251,18 @@ function Notes({ row, capped }: RowProps) {
         から変わります。
         {!row.admin && "変えられるのは、GitHub でそのリポジトリの Admin の権限を持つ人だけです。"}
       </p>
-      {last?.changed_at != null && (
-        <p className="text-xs text-muted-foreground">
-          最後に変えた: {formatShortTime(last.changed_at)}　{last.changed_by}
-        </p>
-      )}
+      <LastChange row={row} capped={capped} />
     </>
+  );
+}
+
+function LastChange({ row, capped }: RowProps) {
+  // 自律型の 2 つの間の切り替えは、印の記録にだけ残る
+  const last = (capped?.changed_at ?? 0) > (row.changed_at ?? 0) ? capped : row;
+  if (last?.changed_at == null) return null;
+  return (
+    <p className="text-xs text-muted-foreground">
+      最後に変えた: {formatShortTime(last.changed_at)}　{last.changed_by}
+    </p>
   );
 }

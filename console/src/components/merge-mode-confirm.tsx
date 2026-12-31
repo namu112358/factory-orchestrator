@@ -10,7 +10,12 @@ type Props = Readonly<{
   onClose: () => void;
 }>;
 
-export function HotlConfirm({ repository, ...props }: Props) {
+/** 自律型の 2 つは、任せるものが違うので、確かめることも分ける */
+export function MergeModeConfirm({ capped, ...props }: Props & Readonly<{ capped: boolean }>) {
+  return capped ? <CappedConfirm {...props} /> : <HotlConfirm {...props} />;
+}
+
+function HotlConfirm({ repository, ...props }: Props) {
   return (
     <ConfirmDialog
       title={`${repository} を自律型にしますか？`}
@@ -28,7 +33,7 @@ const CHECKS = [
 ] as const;
 
 /** 上限が本当にあるかは画面から確かめられないので、支払い先ごとに人が印を付けるまで送らせない */
-export function CappedConfirm({ repository, ...props }: Props) {
+function CappedConfirm({ repository, ...props }: Props) {
   const [checked, setChecked] = useState<readonly string[]>([]);
   const toggle = (check: string) =>
     setChecked((now) =>

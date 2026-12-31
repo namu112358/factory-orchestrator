@@ -246,6 +246,7 @@ describe("費用が増える PR を待たせない型", () => {
       {},
       { timeout: 10_000 },
     );
+    expect((await section()).textContent).toContain("設定を切れずに失敗することがあります");
     expect(await disabled(CAPPED)).toBe(true);
     expect(await disabled("自律型（HOTL）")).toBe(false);
     expect(await pressed("自律型（HOTL）")).toBe("false");
