@@ -64,12 +64,13 @@ it("「重いが取り消せる」を、上限の長さの理由ごと、「リ�
   assert.ok(shown.indexOf("### 重いが取り消せる") < shown.indexOf("### 費用が増える"));
 });
 
-it("取り消しの PR の理由（classify.md の例の形）を、自律型では待たせず、最初の畳みより前に出す", () => {
+it("取り消しの PR の理由（classify.md の例の形）を、自律型では待たせず（慎重型では待つ）、最初の畳みより前に出す", () => {
   const guide = readFileSync(new URL("../../docs/jobs/classify.md", import.meta.url), "utf8");
   const line = /`(区分: 大きい — #123 の取り消し。[^`]+)`/u.exec(guide)?.[1];
   assert.ok(line);
   for (const mode of ["high-risk", "irreversible", "hotl"] as const)
     assert.equal(approvalReason(line, [], mode), undefined, mode);
+  for (const mode of ["all", "behavior"] as const) assert.ok(approvalReason(line, [], mode), mode);
   const text = reviewComment([pull(1, "区分: 小さい — x"), pull(200, line)], "o/r");
   const shown = text.split("<details>")[0]!;
   assert.ok(shown.includes(`| #200 | 題200 | ${line.replace("区分: 大きい — ", "")} |`));
