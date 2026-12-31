@@ -108,7 +108,8 @@ function needsConfirm(value: string | null, to: ReviewTarget): boolean {
 }
 
 function Choice({ account, row, unread }: ChoiceProps) {
-  const [asking, setAsking] = useState<ReviewTarget | null>(null);
+  // shown は、確かめを開いたときの値。開いている間の読み直しで替えると、ほかの人の変更を、断られずに上書きする
+  const [asking, setAsking] = useState<Omit<Asked, "repository" | "limits_checked"> | null>(null);
   const save = useSave({
     queryKey: reviewTargetsQuery(account).queryKey,
     save: (asked: Asked) => saveReviewTarget(account, asked),
@@ -116,11 +117,10 @@ function Choice({ account, row, unread }: ChoiceProps) {
     onDone: () => setAsking(null),
   });
   const { repository, value } = row;
-  const send = (target: ReviewTarget, checked: boolean) =>
-    save.mutate({ repository, target, shown: value, limits_checked: checked });
-  const choose = (to: ReviewTarget) => {
-    if (needsConfirm(value, to)) setAsking(to);
-    else send(to, false);
+  const choose = (target: ReviewTarget) => {
+    const asked = { target, shown: value };
+    if (needsConfirm(value, target)) setAsking(asked);
+    else save.mutate({ repository, ...asked, limits_checked: false });
   };
   return (
     <>
@@ -135,10 +135,10 @@ function Choice({ account, row, unread }: ChoiceProps) {
       <NowNote row={row} unread={unread} />
       {asking !== null && (
         <MergeModeConfirm
-          target={asking}
+          target={asking.target}
           repository={repository}
           pending={save.isPending}
-          onConfirm={() => send(asking, true)}
+          onConfirm={() => save.mutate({ repository, ...asking, limits_checked: true })}
           onClose={() => setAsking(null)}
         />
       )}

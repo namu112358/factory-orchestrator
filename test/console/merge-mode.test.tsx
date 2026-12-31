@@ -1,6 +1,7 @@
 /**
  * 「動かし方と枠」の画面の「レビューする対象」（console/src/components/merge-mode-choice.tsx）
  */
+import { focusManager } from "@tanstack/react-query";
 import { cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -48,6 +49,8 @@ async function confirm(name: string) {
 
 afterEach(() => {
   cleanup();
+  focusManager.setFocused(undefined);
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -121,6 +124,26 @@ describe("レビューする対象", () => {
     await waitFor(async () => expect(document.activeElement).toBe(await button("高危険度のみ")));
     await userEvent.keyboard("{ArrowUp}");
     await waitFor(async () => expect(document.activeElement).toBe(await button("振る舞いの変更")));
+  });
+
+  it("確かめている間に今の値が変わっても、確かめを開いたときの値を送る", async () => {
+    const fake = adminApi()
+      .on(`GET ${PATH}`, answer())
+      .on(`PUT ${PATH}`, { error: "読み直してください" }, 409);
+    await openAt("/settings");
+    await userEvent.click(await button("不可逆のみ"));
+    await screen.findByRole("alertdialog");
+    fake.on(
+      `GET ${PATH}`,
+      answer({ value: "all", target: "all", changed_by: "other", changed_at: AT }),
+    );
+    // 読んだばかりの値は読み直さないので、時計を進めてから画面に戻る
+    vi.spyOn(Date, "now").mockReturnValue(Date.now() + 60_000);
+    focusManager.setFocused(false);
+    focusManager.setFocused(true);
+    await waitFor(() => expect(document.body.textContent).toMatch(/最後に変えた: .*other/u));
+    await confirm("不可逆のみ");
+    await waitFor(() => expect(fake.sent).toMatchObject([{ body: { shown: "behavior" } }]));
   });
 
   it("書けなければ、理由を出し、今の段のままにする", async () => {
