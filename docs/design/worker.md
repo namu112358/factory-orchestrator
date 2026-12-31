@@ -47,6 +47,14 @@ Worker が外に見せる口（道）と、オーケストレーターから外�
 - 毎時の渡し直しは、1 つ渡せなくても止めずに次へ進みます。失敗した行は失敗の回数（`attempts`）と理由（`last_error`）を数え、5 回（`src/d1/core/retry.ts`）続いたら飛ばして印（`skipped_at`）を付けます。100 行ずつ読み進め、1 回に試すのは 1000 行までです（残りは次の回）。
 - 受け口が断ったリクエスト（4xx）は、`rejected_requests`（`migrations/0007_rejections.sql`。口 `otlp-traces` は `0009_rejections_traces.sql`、口 `owner` は `0013_rejections_owner.sql` で足した）に、1 分ごと・口・メソッド・状態・理由（`no-key`・`bad-key`・`bad-signature`・`bad-body`・`bad-type`・`too-large` など。`src/ingest/core/rejection.ts`）・鍵の来方（専用のヘッダ・`Authorization: Bearer`・それ以外・無し）ごとの数として残します。ヘッダ・鍵・本文・クエリ・IP・User-Agent の値は残さず、書き込みに失敗しても応答は変えません。内訳は `queries/rejections.sql` で見ます（テストは `test/worker/rejections.test.ts`）。
 
+### 自己レビューの記録
+
+書いた本人の自己レビューを、レビュー役の結果と同じ commit で比べるために残します（親は Issue #2179）。書くのは `.claude/hooks/self-review.mjs` で、`local_findings` に、レビュー役（`prereview`）と違う名前 `self-review` で写ります。
+
+- 自己申告なので、push を通す合否には使いません。突き返しの回数と合否を読む集計（`queries/`・管理画面のトレース）も、この名前の行を除きます。`local_findings` を読む集計を足すときも、除くかを決めます。
+- 始まりの時刻は、本文の 1 行め（`self-review: start=<ISO 8601 の UTC>`）に置きます。1 回の費用を出すのに要りますが、始まりだけの行を足すと合格の数に混ざるためです。
+- レビュー役の結果が先にある commit・始まりの無い結果・同じ commit への 2 回めの結果は断ります。レビュー役の結果と 1 対 1 で比べられなくなるためです。
+
 ### 役とコマンドの種類の記録
 
 サブエージェントが何の役で動いたかと、Bash のコマンドが何をしていたかを、手元の記録のコメントの表（`| 種別 | 語 | ID |`）から `local_activities` に写します（親は Issue #1743）。OpenTelemetry の記録だけでは、自分で定義した役の名前が `custom` に伏せられ、コマンドは `Bash` までしか分からないためです。
