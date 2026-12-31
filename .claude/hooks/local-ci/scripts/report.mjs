@@ -159,15 +159,17 @@ async function unsentByPull({ root, store, name, api }, attempt) {
 }
 
 /**
- * 今回書く回。収まらない分は、次に動いたときに書けるよう、古い順に選ぶ。1 回だけで長すぎる回は、いつまでも後ろを止めるので、書いたことにする
+ * 今回書く回。収まらない分は、次に動いたときに書けるよう、古い commit から選ぶ。書いた数は記録のファイルの先頭から数えるので、commit の中の順は変えない
  * @param {Record[]} records
  * @param {Sent} sent
  */
 function nextBatch(records, sent) {
   const fresh = records
-    .flatMap(({ sha, runs }) => runs.slice(sent[sha]?.runs ?? 0).map((run) => ({ sha, run })))
-    .toSorted((a, b) => a.run.at.localeCompare(b.run.at));
-  return fresh.slice(0, Math.max(1, fitting(fresh.map(({ run }) => run)).length));
+    .map(({ sha, runs }) => runs.slice(sent[sha]?.runs ?? 0).map((run) => ({ sha, run })))
+    .filter((runs) => runs.length > 0)
+    .toSorted(([a], [b]) => a.run.at.localeCompare(b.run.at))
+    .flat();
+  return fresh.slice(0, fitting(fresh.map(({ run }) => run)).length);
 }
 
 /**

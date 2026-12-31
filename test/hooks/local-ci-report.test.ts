@@ -101,7 +101,7 @@ describe("手元の検査の記録のコメント（local-ci）", () => {
       Date.parse(runs[0]!.at),
       "まだ書いていない回は、古くても省かない",
     );
-    assert.ok(body.includes(`古い ${400 - kept.length} 回は省きました`));
+    assert.ok(body.includes(`${400 - kept.length} 回は省きました`));
   });
 });
 
@@ -309,12 +309,29 @@ describe("手元の検査の記録を PR に書くフック（local-ci）", () =
     assert.equal(repo.github.calls - calls, 3, "書けた PR は、読み直さない");
   });
 
+  it("clone の 1 つ上で始まるスレッドでも書き、印に入れる置き場の名前は変わらない", async () => {
+    const repo = clone();
+    const head = repo.commit();
+    repo.record({ head });
+    repo.github.pulls.set(head, [OPEN_7]);
+    await repo.run({ input: { cwd: join(repo.dir, "..") } });
+    repo.record({ head });
+    await repo.run();
+    assert.deepEqual(repo.heads({ pull: 7 }), [[head, head]]);
+    const id = readFileSync(join(repo.store, "clone"), "utf8");
+    assert.ok(repo.github.comments[0]?.body.startsWith(markerOf(id)));
+  });
+});
+
+describe("1 つのコメントに収まらない記録（local-ci）", () => {
   it("まだ書いていない回が 1 つのコメントに収まらなければ、残りを次に動いたときに書き、どの回も抜けない", async () => {
     const repo = clone();
     const [first, second] = [repo.commit(), repo.commit()];
     const start = Date.now() - 1000;
     const all = Array.from({ length: 600 }, (_, turn) => start + turn);
-    for (const [turn, at] of all.entries()) repo.record({ head: turn % 2 ? first : second, at });
+    // 時計が戻って、同じ commit の中の時刻が前後しても抜けない
+    for (const [turn, at] of [...all.slice(300), ...all.slice(0, 300)].entries())
+      repo.record({ head: turn % 2 ? first : second, at });
     for (const sha of [first, second]) repo.github.pulls.set(sha, [OPEN_7]);
     const read = new Set<number>();
     for (let turn = 0; turn < 10; turn += 1) {
@@ -332,17 +349,29 @@ describe("手元の検査の記録を PR に書くフック（local-ci）", () =
     assert.equal(repo.github.calls, calls, "書き終えたら、GitHub を読まない");
   });
 
-  it("clone の 1 つ上で始まるスレッドでも書き、印に入れる置き場の名前は変わらない", async () => {
+  it("1 回だけで長すぎる回は載せず、書いたことにして、前後の回を止めない", async () => {
     const repo = clone();
     const head = repo.commit();
-    repo.record({ head });
     repo.github.pulls.set(head, [OPEN_7]);
-    await repo.run({ input: { cwd: join(repo.dir, "..") } });
-    repo.record({ head });
+    const start = Date.now() - 1000;
+    repo.record({ head, at: start });
     await repo.run();
-    assert.deepEqual(repo.heads({ pull: 7 }), [[head, head]]);
-    const id = readFileSync(join(repo.store, "clone"), "utf8");
-    assert.ok(repo.github.comments[0]?.body.startsWith(markerOf(id)));
+    const long = runAt({ at: new Date(start + 1).toISOString(), head });
+    const checks = long.checks.map((check) => ({ ...check, jobs: ["x".repeat(61_000)] }));
+    writeFileSync(join(repo.store, `${head}.jsonl`), `${JSON.stringify({ ...long, checks })}\n`, {
+      flag: "a",
+    });
+    repo.record({ head, at: start + 2 });
+    await repo.run();
+    const [comment] = repo.github.comments;
+    assert.deepEqual(
+      readBack(comment!)?.runs.map(({ at }) => at),
+      [start + 2, start],
+    );
+    assert.match(comment!.body, /長いので、1 回は省きました/u);
+    const { calls } = repo.github;
+    await repo.run();
+    assert.equal(repo.github.calls, calls, "載せられない回を、書き直し続けない");
   });
 });
 
