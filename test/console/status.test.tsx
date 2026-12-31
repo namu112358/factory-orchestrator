@@ -277,6 +277,9 @@ describe("方針の案", () => {
     await userEvent.click(await approveButton());
     await waitFor(() => expect(fake.sent).toHaveLength(2));
     expect(fake.sent[1]?.body).toMatchObject({ text: textOf("新しい範囲") });
+    // 開いたボタンが残っていれば、閉じた後のフォーカスはそこに戻る
+    const opener = await screen.findByRole("button", { name: "#7 の方針の案を読む" });
+    await waitFor(() => expect(document.activeElement).toBe(opener));
   });
 
   it("承認を待つ案がもう無ければ、承認のボタンを出さない", async () => {

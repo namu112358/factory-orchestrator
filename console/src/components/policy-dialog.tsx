@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { type RefObject, useRef, useState } from "react";
+import { type RefObject, useState } from "react";
 
 import { ErrorNote } from "@/components/error-note";
 import { IssueLink } from "@/components/issue-link";
@@ -22,7 +22,7 @@ type Props = Readonly<{
   title: string | undefined;
   admin: boolean;
   proposal: Proposal;
-  /** 承認すると開いたボタンが消えるので、代わりにフォーカスを戻す所 */
+  /** 承認などで、開いたボタンが消えたときに、代わりにフォーカスを戻す所 */
   after: RefObject<HTMLElement | null>;
   onClose: () => void;
 }>;
@@ -41,12 +41,14 @@ function useApprove({ account, repository, proposal, onClose }: Props) {
   const [note, setNote] = useState<string | null>(null);
   const queryClient = useQueryClient();
   const { queryKey } = policiesQuery(account);
-  const reread = async () => {
-    await queryClient.invalidateQueries({ queryKey });
-    const latest = queryClient
+  const findLatest = () =>
+    queryClient
       .getQueryData(queryKey)
       ?.repositories.find((r) => r.repository === repository)
       ?.proposals.find((p) => p.issue === shown.issue);
+  const reread = async () => {
+    await queryClient.invalidateQueries({ queryKey });
+    const latest = findLatest();
     if (latest === undefined) setNote(GONE);
     else if (latest.text !== shown.text) {
       setShown(latest);
@@ -64,19 +66,17 @@ function useApprove({ account, repository, proposal, onClose }: Props) {
     // 読み直しを待つ間は、ボタンを押せないままにする
     onError: (error) => (error instanceof ApiError && error.status === 409 ? reread() : undefined),
   });
-  return { shown, note, approve };
+  return { shown, note, approve, findLatest };
 }
 
 export function PolicyDialog(props: Props) {
   const { repository, title, admin, after, onClose } = props;
-  const { shown, note, approve } = useApprove(props);
-  // finalFocus は初めに描いたときの関数が呼ばれるので、今の姿は ref から読ませる
-  const sent = useRef(false);
+  const { shown, note, approve, findLatest } = useApprove(props);
   return (
     <Dialog open onOpenChange={(open) => !open && !approve.isPending && onClose()}>
       <DialogContent
         className="max-h-[92dvh] grid-cols-[minmax(0,1fr)] overflow-y-auto sm:max-w-2xl"
-        finalFocus={() => (sent.current ? after.current : true)}
+        finalFocus={() => (findLatest() === undefined ? after.current : true)}
       >
         <DialogHeader>
           <DialogTitle className="pr-8">方針の案</DialogTitle>
@@ -99,10 +99,7 @@ export function PolicyDialog(props: Props) {
             <Button
               className="h-10 sm:h-8 sm:w-fit"
               disabled={approve.isPending}
-              onClick={() => {
-                sent.current = true;
-                approve.mutate();
-              }}
+              onClick={() => approve.mutate()}
             >
               {approve.isPending ? "承認しています…" : "この方針を承認する"}
             </Button>
