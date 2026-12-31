@@ -148,7 +148,7 @@ describe("案のコメントと本文", () => {
     assert.match(comment, /大きいか、目的が 2 つ以上ある/u);
   });
 
-  it("「広い」で分ける案の取り消し方は、Epic にするか、元の Issue を狭めるかで変わる", () => {
+  it("設定の段で待たずに分ける案の取り消し方は、Epic にするか、元の Issue を狭めるかで変わる", () => {
     const { goal, tasks, acceptance } = child("rest");
     const rest = plan({ rest: { goal, tasks, acceptance } });
     const wide = (input: unknown) =>

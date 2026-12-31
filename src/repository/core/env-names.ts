@@ -369,6 +369,13 @@ export const ENV_NAMES: readonly EnvName[] = [
     use: "自動のリファインメントで 1 日に拾う件数の上限（分割でできた子も数える。リポジトリごと）",
   },
   {
+    name: "AUTO_START_PER_DAY",
+    kind: "var",
+    need: "optional",
+    use: "1 日に自動で始める数の上限。MERGE_MODE が high-risk/irreversible で、1 以上の整数があれば、自動の範囲の外の分割も承認を待たない（台帳の行だけを読む）",
+    perRepository: true,
+  },
+  {
     name: "REVIEW_THREAD_JUDGE",
     kind: "var",
     need: "optional",

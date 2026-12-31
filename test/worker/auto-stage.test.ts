@@ -1,64 +1,43 @@
-/** 全リポジトリに共通の設定「自動で進める範囲」の今の段階を、D1 から読むところ */
+/** 計画・分割・実装をどこまで人に聞かずに始めるかを、台帳の行から読むところ */
 import { env } from "cloudflare:workers";
-import { beforeEach, expect, it } from "vitest";
+import { afterEach, expect, it } from "vitest";
 
-import { forgetAutoStage, readAutoStage } from "../../src/repository/auto-stage.ts";
+import { readAutoStage } from "../../src/repository/auto-stage.ts";
 import { scopeFor } from "../../src/repository/scope.ts";
-import { MIN, T0 } from "./support/inputs.ts";
-import { clearRecords } from "./support/records.ts";
 
-beforeEach(async () => {
-  await clearRecords();
-  forgetAutoStage();
-});
+afterEach(() => env.DB.exec("DELETE FROM repositories"));
 
-const set = (stage: string) =>
+const WIDE = { MERGE_MODE: "high-risk", AUTO_START_PER_DAY: "5" };
+
+const put = (repository: string, settings: object) =>
   env.DB.prepare(
-    "INSERT INTO auto_scope_changes (stage, per_day, changed_by, changed_at) VALUES (?, 5, 'boss', 0)",
+    `INSERT INTO repositories (repository, mode, settings, updated_at) VALUES (?, 'live', ?, 0)
+     ON CONFLICT (repository) DO UPDATE SET settings = excluded.settings`,
   )
-    .bind(stage)
+    .bind(repository, JSON.stringify(settings))
     .run();
 
-const broken = {
-  prepare: () => {
-    throw new Error("D1_ERROR（試験）");
-  },
-} as unknown as D1Database;
-
-it("いちばん新しい行を 1 分だけ覚え、fresh なら読み直す", async () => {
-  await set("wide");
-  expect(await readAutoStage(env.DB, { now: T0 })).toBe("wide");
-  await set("standard");
-  expect(await readAutoStage(env.DB, { now: T0 + MIN - 1 })).toBe("wide");
-  expect(await readAutoStage(env.DB, { now: T0 + MIN - 1, fresh: true })).toBe("standard");
-  await set("wide");
-  expect(await readAutoStage(env.DB, { now: T0 + 2 * MIN })).toBe("wide");
+it("広げたリポジトリだけが広く、仕事を受けた後の変更もすぐ読む。行を消しても、受けたときの値では広げない", async () => {
+  await put("acme/one", WIDE);
+  await put("other/two", { MERGE_MODE: "high-risk" });
+  const one = (await scopeFor(env, "acme/one"))!;
+  const two = (await scopeFor({ ...env, ...WIDE }, "other/two"))!;
+  expect([await readAutoStage(one), await readAutoStage(two)]).toEqual(["wide", "standard"]);
+  await put("acme/one", { ...WIDE, MERGE_MODE: "behavior" });
+  expect(await readAutoStage(one)).toBe("standard");
+  await put("acme/one", WIDE);
+  expect(await readAutoStage(one)).toBe("wide");
+  await env.DB.exec("DELETE FROM repositories");
+  expect(await readAutoStage(one)).toBe("standard");
 });
 
-it("読めなければ standard にし、覚えない", async () => {
-  await set("wide");
-  expect(await readAutoStage(broken, { now: T0 })).toBe("standard");
-  expect(await readAutoStage(env.DB, { now: T0 })).toBe("wide");
-  expect(await readAutoStage(broken, { now: T0, fresh: true })).toBe("standard");
-});
-
-it("1 度入れると、持ち主のアカウントの違うリポジトリでも同じに効く", async () => {
-  const names = ["acme/one", "other/two"];
-  try {
-    for (const name of names)
-      await env.DB.prepare(
-        "INSERT INTO repositories (repository, mode, settings, updated_at) VALUES (?, 'live', '{}', 0)",
-      )
-        .bind(name)
-        .run();
-    await set("wide");
-    for (const name of names) {
-      forgetAutoStage();
-      const scoped = await scopeFor(env, name);
-      expect(scoped?.GITHUB_REPOSITORY).toBe(name);
-      expect(await readAutoStage(scoped!.DB, { now: T0 })).toBe("wide");
-    }
-  } finally {
-    await env.DB.exec("DELETE FROM repositories");
-  }
+it("台帳を読めなければ標準", async () => {
+  await put("acme/one", WIDE);
+  const one = (await scopeFor(env, "acme/one"))!;
+  const DB = {
+    prepare: () => {
+      throw new Error("D1_ERROR（試験）");
+    },
+  } as unknown as D1Database;
+  expect(await readAutoStage({ ...one, DB })).toBe("standard");
 });

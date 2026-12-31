@@ -52,7 +52,7 @@ async function trusts({ standing }: SplitIssue, env: Env, deps: Deps): Promise<b
 }
 
 /**
- * 承認を待たずに分ける理由。待つなら null。問いと書いた人を見るのは、設定が「広い」ことで初めて自動になる案だけ（自動の範囲の案は、
+ * 承認を待たずに分ける理由。待つなら null。問いと書いた人を見るのは、設定「レビューする対象」の段で初めて自動になる案だけ（自動の範囲の案は、
  * どの設定でも同じに分ける）
  */
 async function autoReasonOf(
@@ -63,7 +63,7 @@ async function autoReasonOf(
 ): Promise<AutoReason | null> {
   if (splitsAlone(o.plan, issue.labels)) return "scope";
   if (o.asked || excluded(issue.labels)) return null;
-  if ((await readAutoStage(env.DB, { now: deps.now() })) !== "wide") return null;
+  if ((await readAutoStage(env)) !== "wide") return null;
   return (await trusts(issue, env, deps)) ? "wide" : null;
 }
 

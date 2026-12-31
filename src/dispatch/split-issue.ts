@@ -96,7 +96,7 @@ const CHANGED = (id: string): string =>
   `ラベルが変わったので、承認を待たずに分けるのをやめました。まだ何も作っていません。この案で分けるなら、\`/split ${id}\` とコメントしてください。`;
 
 const REVERTED = (id: string): string =>
-  `設定「自動で進める範囲」が「広い」だと確かめられなかった（「標準」に戻ったか、読めなかった）ので、承認を待たずに分けるのをやめました。まだ何も作っていません。この案で分けるなら、\`/split ${id}\` とコメントしてください。`;
+  `設定「レビューする対象」が「高危険度のみ」か「不可逆のみ」で、自動で始める 1 日の上限もある、と確かめられなかった（設定が変わったか、読めなかった）ので、承認を待たずに分けるのをやめました。まだ何も作っていません。この案で分けるなら、\`/split ${id}\` とコメントしてください。`;
 
 async function approve(
   request: SplitRequest,
@@ -162,24 +162,24 @@ async function autoUnfit(
     if (now - row.proposed_at > WAIT_MS) return "not-waiting";
     throw new SplitStopped("案を出した回の答え待ちになっていません", retry);
   }
-  const stopped = await stoppedBy(row, plan, issue.labels, { env, now });
+  const stopped = await stoppedBy(row, plan, issue.labels, env);
   if (stopped === null) return null;
   const text = stopped === "changed" ? CHANGED : REVERTED;
   await github.comment(request.issue, notice(text(row.plan_id)));
   return stopped;
 }
 
-/** 承認を待たずに分ける理由が、もう成り立たないか。範囲の内として出した案を、後から「広い」で通すことはしない */
+/** 承認を待たずに分ける理由が、もう成り立たないか。範囲の内として出した案を、後から設定の段で通すことはしない */
 async function stoppedBy(
   row: SplitRow,
   plan: SplitPlan,
   labels: readonly string[],
-  { env, now }: { env: Env; now: number },
+  env: Env,
 ): Promise<"changed" | "reverted" | null> {
   if (!onlyAnswer(labelFlags(labels))) return "changed";
   if (row.auto_reason !== "wide") return splitsAlone(plan, labels) ? null : "changed";
   if (excluded(labels)) return "changed";
-  return (await readAutoStage(env.DB, { now, fresh: true })) === "wide" ? null : "reverted";
+  return (await readAutoStage(env)) === "wide" ? null : "reverted";
 }
 
 /** Issue を読まずに分かる、作らない理由。無ければ null */

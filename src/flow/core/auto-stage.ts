@@ -1,8 +1,16 @@
-/** 全リポジトリに共通の設定「自動で進める範囲」の段階。標準（standard）は、危険度と手間が自動の範囲のものだけを、人に聞かずに進める */
+import type { ReviewScope } from "./change-class.ts";
+
+/** 計画・分割・実装を、人に聞かずにどこまで始めるか。標準（standard）は、危険度と手間が自動の範囲のものだけ */
 export type AutoStage = "standard" | "wide";
 
-/** 設定の行から読む。行が無い・知らない段階・1 日の上限の無い wide は、狭い側の standard にする */
-export function autoStageOf(row: { stage: unknown; per_day: unknown } | null): AutoStage {
-  const capped = Number.isSafeInteger(row?.per_day) && Number(row?.per_day) >= 1;
-  return row?.stage === "wide" && capped ? "wide" : "standard";
+/**
+ * 「レビューする対象」の段と、1 日に自動で始める数の上限（AUTO_START_PER_DAY）から決める。段だけを選んだリポジトリで、使う量の
+ * 歯止めの無いまま広げないため、上限が 1 以上の整数でなければ standard にする
+ */
+export function autoStageOf(scope: ReviewScope | undefined, perDay: unknown): AutoStage {
+  const capped =
+    typeof perDay === "string" &&
+    /^[1-9]\d*$/u.test(perDay) &&
+    Number.isSafeInteger(Number(perDay));
+  return capped && (scope === "high-risk" || scope === "irreversible") ? "wide" : "standard";
 }

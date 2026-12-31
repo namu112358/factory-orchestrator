@@ -9,9 +9,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { nextAutoPickDayAt } from "../../src/director/core/auto-pick.ts";
 import type { Director } from "../../src/director/director.ts";
 import { GITHUB_SYNC_MAX_ATTEMPTS } from "../../src/dispatch/core/dispatch.ts";
-import { forgetAutoStage } from "../../src/repository/auto-stage.ts";
 import { Factory } from "./support/factory.ts";
-import { FAKE_ID_BASE } from "./support/fake-github.ts";
+import { FAKE_ID_BASE, FAKE_REPOSITORY } from "./support/fake-github.ts";
 import { HOUR, MIN } from "./support/inputs.ts";
 import { failOnce, fires, GO, label, sweepOver } from "./support/plan-flow.ts";
 import { clearRecords, rows } from "./support/records.ts";
@@ -19,7 +18,6 @@ import { clearRecords, rows } from "./support/records.ts";
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
   await clearRecords();
-  forgetAutoStage();
 });
 
 afterEach(() => {
@@ -387,33 +385,87 @@ describe("自動で進める範囲の Issue", () => {
   );
 });
 
-describe("自動で進める範囲が「広い」", () => {
-  const whole = { risk: "risk:severe", effort: "effort:high" };
-  const HEAVY = {
-    ...PLAN,
-    whole,
-    children: [child("api"), { ...child("store"), risk: "risk:critical" }],
-  };
-  const OUTSIDER = { login: "stranger", association: "NONE" };
+const HEAVY = {
+  ...PLAN,
+  whole: { risk: "risk:severe", effort: "effort:high" },
+  children: [child("api"), { ...child("store"), risk: "risk:critical" }],
+};
+const OUTSIDER = { login: "stranger", association: "NONE" };
 
-  const setStage = (stage: string, perDay: number | null = 5) =>
-    env.DB.prepare(
-      "INSERT INTO auto_scope_changes (stage, per_day, changed_by, changed_at) VALUES (?, ?, 'boss', 0)",
-    )
-      .bind(stage, perDay)
-      .run();
+const WIDE = { MERGE_MODE: "irreversible", AUTO_START_PER_DAY: "5" };
+const STANDARD = { ...WIDE, MERGE_MODE: "behavior" };
 
-  async function later(f: Factory): Promise<void> {
-    await f.advance(HOUR);
-    await f.settle();
-  }
+const configure = (settings: object | string, repository = FAKE_REPOSITORY) =>
+  env.DB.prepare(
+    `INSERT INTO repositories (repository, mode, settings, updated_at) VALUES (?, 'live', ?, 0)
+     ON CONFLICT (repository) DO UPDATE SET settings = excluded.settings`,
+  )
+    .bind(repository, typeof settings === "string" ? settings : JSON.stringify(settings))
+    .run();
+
+async function later(f: Factory): Promise<void> {
+  await f.advance(HOUR);
+  await f.settle();
+}
+
+describe("「レビューする対象」の段の読み方", () => {
+  afterEach(() => env.DB.exec("DELETE FROM repositories"));
+
+  it.each([
+    { name: "高危険度のみ", settings: { ...WIDE, MERGE_MODE: "high-risk" } },
+    { name: "不可逆のみ", settings: WIDE },
+    {
+      name: "支払い先の上限を確かめた前の自律型",
+      settings: { ...WIDE, MERGE_MODE: "hotl", COSTS_CAPPED: "true" },
+    },
+  ])("$name なら、範囲の外の案も分かれる", async ({ settings }) => {
+    await configure(settings);
+    const f = await live();
+    await propose(f, 9871, HEAVY);
+    await later(f);
+    expect(f.github.created).toHaveLength(2);
+  });
+
+  it.each([
+    { name: "すべて", settings: { ...WIDE, MERGE_MODE: "all" } },
+    { name: "振る舞いの変更", settings: STANDARD },
+    { name: "支払い先の上限を確かめていない前の自律型", settings: { ...WIDE, MERGE_MODE: "hotl" } },
+    { name: "選んでいない", settings: { AUTO_START_PER_DAY: "5" } },
+    { name: "知らない値", settings: { ...WIDE, MERGE_MODE: "wider" } },
+    { name: "1 日の上限が無い", settings: { MERGE_MODE: "irreversible" } },
+    { name: "1 日の上限が 0", settings: { ...WIDE, AUTO_START_PER_DAY: "0" } },
+    { name: "settings が壊れている", settings: "{" },
+    { name: "台帳に行が無い", settings: null },
+  ])("$name なら、範囲の外の案は認めるまで作らない", async ({ settings }) => {
+    const f = await live();
+    // Worker 全体に置いた値は、どのリポジトリも広げない
+    f.extraVars = WIDE;
+    if (settings !== null) await configure(settings);
+    await propose(f, 9862, HEAVY);
+    expect(f.github.comments.get(9862)?.at(-1)).toContain("### 決めてください");
+    await later(f);
+    expect(f.github.created).toEqual([]);
+  });
+
+  it("ほかのリポジトリだけを広げても、このリポジトリの案は認めるまで分かれない", async () => {
+    await configure(WIDE, "other/repo");
+    await configure(STANDARD);
+    const f = await live();
+    await propose(f, 9873, HEAVY);
+    await later(f);
+    expect(f.github.created).toEqual([]);
+  });
+});
+
+describe("「レビューする対象」の段で、範囲の外も承認を待たない", () => {
+  afterEach(() => env.DB.exec("DELETE FROM repositories"));
 
   it("範囲の外の Issue と risk:critical の子を含む案も、コメント無しで分かれ、理由と取り消し方を書く", async () => {
-    await setStage("wide");
+    await configure(WIDE);
     const f = await live();
     await propose(f, 9861, HEAVY, ["risk:severe"]);
     const text = f.github.comments.get(9861)?.at(-1);
-    expect(text).toContain("「自動で進める範囲」が「広い」なので");
+    expect(text).toContain("設定「レビューする対象」が");
     expect(text).toContain("not planned");
     await later(f);
     expect(f.github.created).toHaveLength(2);
@@ -424,30 +476,13 @@ describe("自動で進める範囲が「広い」", () => {
   });
 
   it.each([
-    { name: "行が無い", stages: [] },
-    { name: "standard に戻した", stages: [["wide"], ["standard"]] },
-    { name: "知らない値", stages: [["wide"], ["wider"]] },
-    { name: "1 日の上限が無い", stages: [["wide", null]] },
-  ] as { name: string; stages: [string, (number | null)?][] }[])(
-    "$name なら、範囲の外の案は認めるまで作らない",
-    async ({ stages }) => {
-      for (const stage of stages) await setStage(...stage);
-      const f = await live();
-      await propose(f, 9862, HEAVY);
-      expect(f.github.comments.get(9862)?.at(-1)).toContain("### 決めてください");
-      await later(f);
-      expect(f.github.created).toEqual([]);
-    },
-  );
-
-  it.each([
     { name: "外の人の Issue", role: "read" },
     { name: "書いた人を確かめられない Issue", role: null },
     { name: "問いと一緒に届いた案", extra: { comment_id: 77 } },
     { name: "形の合わない問いの番号と一緒に届いた案", extra: { comment_id: "77" } },
     { name: "実装しない種類の Issue", added: "type:spike" },
   ])("$name は、認めるまで分かれない", async ({ role, extra, added }) => {
-    await setStage("wide");
+    await configure(WIDE);
     const f = await live();
     const token = await refining(f, 9863);
     if (role !== undefined) f.github.authors.set(9863, OUTSIDER);
@@ -461,8 +496,8 @@ describe("自動で進める範囲が「広い」", () => {
     expect(f.github.created).toEqual([]);
   });
 
-  it("書き込みの権限を聞けた人の Issue は分かれ、外の人の Issue でも、範囲の内の案は標準と同じに分かれる", async () => {
-    await setStage("wide");
+  it("書き込みの権限を聞けた人の Issue は分かれ、外の人の Issue でも、範囲の内の案は今までどおり分かれる", async () => {
+    await configure(WIDE);
     const f = await live();
     f.github.permissions.set("stranger", "write");
     f.github.authors.set(9864, OUTSIDER);
@@ -477,22 +512,22 @@ describe("自動で進める範囲が「広い」", () => {
     expect(f.github.created).toHaveLength(4);
   });
 
-  it("案を出した後に standard に戻すと、覚えている間でも作らずに知らせ、/split で分けられる", async () => {
-    await setStage("wide");
+  it("案を出した後に段を戻すと、作らずに知らせ、/split で分けられる", async () => {
+    await configure(WIDE);
     const f = await live();
     const id = await propose(f, 9866, HEAVY);
-    await setStage("standard");
+    await configure(STANDARD);
     await f.advance(40_000);
     await f.settle();
     expect(f.github.created).toEqual([]);
-    expect(f.github.comments.get(9866)?.at(-1)).toContain("「標準」に戻った");
+    expect(f.github.comments.get(9866)?.at(-1)).toContain("確かめられなかった");
     await comment(f, 9866, `/split ${id}`);
     await f.settle();
     expect(f.github.created).toHaveLength(2);
   });
 
-  it("wide で出した案でも、分ける前に人が実装しない種類を付けたら作らない", async () => {
-    await setStage("wide");
+  it("段で待たない案でも、分ける前に人が実装しない種類を付けたら作らない", async () => {
+    await configure(WIDE);
     const f = await live();
     await propose(f, 9867, HEAVY);
     f.github.labels.get(9867)?.add("type:spike");
@@ -501,7 +536,7 @@ describe("自動で進める範囲が「広い」", () => {
     expect(f.github.comments.get(9867)?.at(-1)).toContain("ラベルが変わった");
   });
 
-  it("前からある案は、wide に替えても分かれない。書き終える前に落ちた /done の呼び直しでも同じ", async () => {
+  it("前からある案は、段を替えても分かれない。書き終える前に落ちた /done の呼び直しでも同じ", async () => {
     const f = await live();
     await propose(f, 9868, HEAVY);
     const token = await refining(f, 9869);
@@ -513,8 +548,7 @@ describe("自動で進める範囲が「広い」", () => {
     });
     expect(await send()).toBe(502);
     expect(failed()).toBe(true);
-    await setStage("wide");
-    forgetAutoStage();
+    await configure(WIDE);
     expect(await send()).toBe(200);
     await f.settle();
     await later(f);
@@ -522,8 +556,8 @@ describe("自動で進める範囲が「広い」", () => {
     expect(f.github.created).toEqual([]);
   });
 
-  it("wide で分けた子も、1 日の上限に数える", async () => {
-    await setStage("wide");
+  it("段で待たずに分けた子も、1 日の上限に数える", async () => {
+    await configure(WIDE);
     const f = await live();
     f.extraVars = { PLAN_AUTO_PICK_PER_DAY: "1", WIP_LIMIT_REFINE_SCOPE_PER_OWNER: "9" };
     await propose(f, 9870, HEAVY);

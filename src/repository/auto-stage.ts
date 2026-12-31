@@ -1,34 +1,17 @@
 import { type AutoStage, autoStageOf } from "../flow/core/auto-stage.ts";
-
-/** 行を読み直す間 */
-const FRESH_MS = 60_000;
-
-let known: { at: number; stage: AutoStage } | null = null;
-
-/** テスト用。覚えた段階を忘れる */
-export function forgetAutoStage(): void {
-  known = null;
-}
+import { findWatched } from "./core/registry.ts";
+import { watchedRepositoriesOf } from "./registry.ts";
+import { chosenReviewScope, repositoryOf } from "./repository.ts";
 
 /**
- * 「自動で進める範囲」の今の段階（D1 の auto_scope_changes のいちばん新しい行）。どのリポジトリでも同じ値で、台帳の行と環境変数には
- * 置かない。読めなければ standard にし、覚えない。fresh なら、覚えを使わない（戻した直後に、前の段階で進めないため）
+ * このリポジトリの今の段階。渡された env の値は、仕事を受けたときのものなので使わず、呼ぶたびに台帳の行を読む（戻した直後に、前の
+ * 段階で進めないため）。行が無い・読めないときは standard
  */
 export async function readAutoStage(
-  db: D1Database,
-  { now, fresh = false }: { now: number; fresh?: boolean },
+  env: Parameters<typeof watchedRepositoriesOf>[0],
 ): Promise<AutoStage> {
-  const remembered = fresh ? null : known;
-  if (remembered !== null && now - remembered.at < FRESH_MS) return remembered.stage;
-  try {
-    const row = await db
-      .prepare("SELECT stage, per_day FROM auto_scope_changes ORDER BY id DESC LIMIT 1")
-      .first<{ stage: unknown; per_day: unknown }>();
-    known = { at: now, stage: autoStageOf(row) };
-    return known.stage;
-  } catch (error) {
-    console.error("「自動で進める範囲」の設定を読めないので、標準として扱います", error);
-    known = null;
-    return "standard";
-  }
+  const { repositories } = await watchedRepositoriesOf(env);
+  const row = findWatched(repositories, repositoryOf(env));
+  if (row?.source !== "registry") return "standard";
+  return autoStageOf(chosenReviewScope(row.settings), row.settings["AUTO_START_PER_DAY"]);
 }
