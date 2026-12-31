@@ -1,9 +1,12 @@
 import { isShadow } from "../director/contract.ts";
 import { CONSULT_GUIDE, ENTRY_GUIDE, JOB_GUIDES } from "../flow/guides.ts";
+import { sameRepository } from "../repository/core/registry.ts";
+import { SOURCE_REPOSITORY } from "../repository/core/source-repository.ts";
 import { repositoryOf } from "../repository/repository.ts";
 import { type SkipRepository, watchedScopes } from "../repository/scope.ts";
 import { type DeployNotice, deployNoticeId } from "../slack/core/deploy-notice.ts";
 import { digestChannel } from "../slack/core/slack.ts";
+import { deployIssueRequest } from "./core/deploy-issue.ts";
 import {
   BASELINE_DAYS,
   BASELINE_MS,
@@ -149,6 +152,52 @@ async function keepWatch(
   await env.DB.batch([row, deploy]);
 }
 
+/** 1 つ前の版の commit。前の行が無いか、その行の commit が分からなければ null */
+const previousSha = (db: D1Database, worker: string, deployedAt: number): Promise<string | null> =>
+  db
+    .prepare(
+      `SELECT sha FROM deploys WHERE worker = ? AND deployed_at < ?
+       ORDER BY deployed_at DESC LIMIT 1`,
+    )
+    .bind(worker, deployedAt)
+    .first<string>("sha");
+
+/** 配布元のリポジトリに Issue を作る頼みを積む。書くのは写しの受け手で、影・止め札なら受け手が捨てる */
+async function askIssue(
+  env: WatchEnv,
+  scopes: readonly WatchEnv[],
+  notice: DeployNotice,
+): Promise<void> {
+  const source = scopes.find((s) => sameRepository(s.GITHUB_REPOSITORY ?? "", SOURCE_REPOSITORY));
+  if (source === undefined) {
+    console.warn("配布元のリポジトリを見ていないので、見張りの Issue は作りません", notice.id);
+    return;
+  }
+  const previous = await previousSha(env.DB, env.WORKER_PUBLIC_URL, notice.deployedAt);
+  await source.GITHUB_SYNC_QUEUE.sendBatch([{ body: deployIssueRequest(notice, previous) }]);
+}
+
+/**
+ * Slack の知らせと Issue の頼みを渡し、両方を渡せたかを返す。片方を渡せなくても、もう片方は渡す（Slack を渡せなければ投げる）。
+ * 次の回にもう 1 度渡しても、Slack の受け手は同じ ID の 2 通めを捨て、Issue の受け手は開いているものがあれば作らない
+ */
+async function handOver(
+  env: WatchEnv,
+  scopes: readonly WatchEnv[],
+  target: WatchEnv,
+  notice: DeployNotice,
+): Promise<boolean> {
+  const [slack, issue] = await Promise.allSettled([
+    target.SLACK_QUEUE.send(notice),
+    askIssue(env, scopes, notice),
+  ]);
+  if (issue.status === "rejected") {
+    console.error("見張りの Issue の頼みを積めませんでした", issue.reason);
+  }
+  if (slack.status === "rejected") throw slack.reason;
+  return issue.status === "fulfilled";
+}
+
 /**
  * 配った後の見張り（docs/design/worker.md）。毎時の仕事の終わりに 1 回呼ぶ。配布はどのリポジトリにも効くので、
  * リポジトリごとではなく、見ている全部をまとめて比べ、知らせも 1 通にする。
@@ -184,7 +233,6 @@ export async function watchDeploy(
     baselineDays: BASELINE_DAYS,
     worsened,
   };
-  // 印を書けずに次の回でもう 1 度渡しても、受け手が同じ ID の 2 通めを捨てる
-  await target.SLACK_QUEUE.send(notice);
+  if (!(await handOver(env, scopes, target, notice))) return;
   await watchRow(env.DB, worker, { ...watch, notifiedAt: now }).run();
 }
