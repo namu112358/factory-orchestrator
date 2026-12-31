@@ -66,7 +66,8 @@ async function stepFor(
 ): Promise<AssignStep> {
   const { marker, placed, running, runOwner } = await directorOf(env).issueOwners(request.issue);
   const asked = (name: string | null) => loginKey(name ?? "") === loginKey(request.login);
-  if (running && !asked(runOwner) && overdue(request, now)) return { kind: "stale" };
+  const othersRun = running && !asked(runOwner);
+  if (othersRun && overdue(request, now)) return { kind: "stale" };
   const current = asked(marker);
   return current ? assignStep(request, issue, placed) : { kind: "stale" };
 }
