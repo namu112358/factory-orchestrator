@@ -9,7 +9,7 @@ import {
   ScrollTextIcon,
   UserIcon,
 } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useRef, useState } from "react";
 
 import { QueryErrorNote } from "@/components/error-note";
 import { IssueLink } from "@/components/issue-link";
@@ -40,9 +40,10 @@ export function StatusCard({ account, status }: Props) {
   const proposals = policies?.proposals ?? [];
   // 承認して一覧から消えた後も、ダイアログの中の知らせを読めるように、開いた案をここに残す
   const [opened, setOpened] = useState<Proposal | null>(null);
+  const card = useRef<HTMLDivElement>(null);
   const mine = new Set(on("person").map((i) => i.issue));
   return (
-    <Card className="gap-0 pb-0">
+    <Card ref={card} tabIndex={-1} className="gap-0 pb-0 outline-none">
       <CardContent className="grid gap-2 pb-4">
         <RepositoryHeading name={repository} mode={status.mode} />
         <Freshness status={status} />
@@ -67,6 +68,7 @@ export function StatusCard({ account, status }: Props) {
           title={issues.find((i) => i.issue === opened.issue)?.title}
           admin={policies?.admin ?? false}
           proposal={opened}
+          after={card}
           onClose={() => setOpened(null)}
         />
       )}
