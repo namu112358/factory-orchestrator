@@ -257,8 +257,6 @@ const SHELLS = new Set(["bash", "sh", "zsh", "dash"]);
 const SHELL_VALUE_OPTIONS = new Set(["--rcfile", "--init-file"]);
 /** 短い選択肢のまとまり（-lc・+x など） */
 const SHORT_OPTIONS = /^[-+][A-Za-z]+$/;
-/** -c か、c を含むまとまり */
-const COMMAND_OPTION = /^-[A-Zabd-z]*c[A-Za-z]*$/;
 
 /** @param {string[]} words */
 function isGitPush(words) {
@@ -269,6 +267,14 @@ function isGitPush(words) {
 /** @param {string | undefined} word */
 function isShellOption(word) {
   return word !== undefined && (word.startsWith("-") || word.startsWith("+"));
+}
+
+/**
+ * -c か、c を含むまとまり（-lc・-ce など）
+ * @param {string} word
+ */
+function isCommandOption(word) {
+  return word.startsWith("-") && word.includes("c") && SHORT_OPTIONS.test(word);
 }
 
 /**
@@ -288,7 +294,7 @@ function shellValueCount(option) {
  */
 function shellScripts(words) {
   return words.flatMap((word, at) => {
-    if (!COMMAND_OPTION.test(word)) return [];
+    if (!isCommandOption(word)) return [];
     let i = at;
     while (isShellOption(words[i])) i += 1 + shellValueCount(words[i]);
     return words.slice(i, i + 1);
