@@ -21,20 +21,19 @@ export const DEMO_SECOND = "demo-second";
 
 export type Row = readonly [sql: string, ...values: (string | number | null)[]];
 
-type Person = readonly [login: string, label: string];
+type Person = readonly [login: string, label: string, slot?: number];
 
-/** place は、2 番めから `<仕事>#<番号>` と書く */
-const port = (keyId: string, place: string, tail: string, [login, label]: Person): Row => [
+const port = (keyId: string, kind: string, tail: string, [login, label, slot]: Person): Row => [
   `INSERT INTO fire_ports (account, login, repository, kind, slot, label, key_id, wrapped_key, iv,
      ciphertext, token_tail, updated_at, updated_by)
    VALUES ('acme', ?1, 'acme/app', ?2, ?7, ?3, ?4, 'demo', 'demo', 'demo', ?5, ?6, ?1)`,
   login,
-  place.split("#")[0] ?? "",
+  kind,
   label,
   keyId,
   tail,
   AT,
-  Number(place.split("#")[1] ?? 1) - 1,
+  slot ?? 0,
 ];
 
 /** 2 人めは、登録ごとに Claude のアカウントが違う。長いメールアドレスは、狭い画面で折り返す */
@@ -46,7 +45,7 @@ const ports = (keyId: string): Row[] => [
     "demo-partner",
     "demo-partner.with-a-very-long-address@accounts.example.com",
   ]),
-  port(keyId, "implement#2", "NP34", ["demo-partner", "spare"]),
+  port(keyId, "implement", "NP34", ["demo-partner", "spare", 1]),
   port(keyId, "", "ST78", ["demo-partner", "backup"]),
 ];
 
