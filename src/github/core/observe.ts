@@ -29,6 +29,7 @@ import {
   stateOf,
   withExtra,
 } from "./check-state.ts";
+import { statusRunsOf } from "./commit-status.ts";
 import { countsInDraft } from "./draft-check.ts";
 import { ownPull } from "./github.ts";
 import { pickLinkedPull } from "./linked.ts";
@@ -366,7 +367,8 @@ function extraRunsOf(runs: CheckRun[], naming: Naming): CheckRun[] {
 /**
  * `GET /repos/{owner}/{repo}/commits/{sha}/check-runs` の答えから読む。同じ名前のチェックが何度も流れたら、いちばん新しく
  * 始まったものだけを読む（流し直しで前の結果を上書きする）。マージの列のチェックの題も同じ答えから読む（読む回数は増やさない）。
- * draft の間だけ、付いたほかのチェックも全部 ci に入れる（Ready の後に付いて人の承認を待つチェックが落ちても、直しを頼まないため）。
+ * draft の間だけ、付いたほかのチェックと commit status（答えに足した `statuses`）も全部 ci に入れる（Ready の後に付いて人の承認を待つ
+ * チェックが落ちても、直しを頼まないため）。
  * unfinished: 数えるチェックのどれかが、付いていないか終わっていない（ほかが落ちていても見る）
  */
 export function readChecks(
@@ -389,7 +391,7 @@ export function readChecks(
   const queue = latest(runs.filter((r) => isQueueCheck(r.name, naming.mergeQueue)))[0];
   const exit = queueExit(queue?.output.title, naming.mergeQueue);
   const named = ciOf(runs, naming);
-  const extraRuns = draft ? extraRunsOf(runs, naming) : [];
+  const extraRuns = draft ? [...extraRunsOf(runs, naming), ...statusRunsOf(json)] : [];
   const extra = combine(extraRuns, extraStateOf);
   const ci = withExtra(named, extra);
   const review = reviewOf(runs, naming);

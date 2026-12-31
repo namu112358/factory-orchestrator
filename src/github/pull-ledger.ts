@@ -76,6 +76,7 @@ export function initPullTables(sql: Pick<SqlStorage, "exec">): void {
         sha TEXT NOT NULL,
         PRIMARY KEY (pr, sha)
       );
+      CREATE INDEX IF NOT EXISTS pulls_head ON pulls (head_sha);
     `);
 }
 
@@ -295,6 +296,14 @@ export class PullLedger {
         )
         .toArray()[0]?.target ?? null
     );
+  }
+
+  /** 頭がこの commit の、開いている PR（commit status の出来事には PR の番号が無い） */
+  openPullsAt(sha: string): number[] {
+    return this.sql
+      .exec<{ pr: number }>("SELECT pr FROM pulls WHERE head_sha = ? AND open = 1", sha)
+      .toArray()
+      .map((r) => r.pr);
   }
 
   private noteReadyFact(fact: PullFact): void {

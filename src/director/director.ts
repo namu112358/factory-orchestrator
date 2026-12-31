@@ -350,11 +350,11 @@ export class Director extends DurableObject<Env> {
   }
 
   /**
-   * 見直しが読まないチェックが PR で終わった合図。記録は受け口が D1 に書くので、配送の表にも送り待ちにも書かない
+   * 見直しが読まないチェックが PR で終わった・commit status が commit で終わった合図。記録は受け口が D1 に書くので、配送の表にも送り待ちにも書かない
    * （2 回届いても、同じ 1 回の見直しにまとまる）
    */
-  async draftCheck(pr: number): Promise<void> {
-    if (this.planner.draftCheck(pr, this.now())) await this.ensureAlarm();
+  async draftCheck(on: Parameters<PlanEngine["draftCheck"]>[0]): Promise<void> {
+    if (this.planner.draftCheck(on, this.now())) await this.ensureAlarm();
   }
 
   /**

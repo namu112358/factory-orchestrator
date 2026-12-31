@@ -4,6 +4,7 @@ import { FLOW } from "../flow/core/flow.ts";
 import { leftoversNote } from "../flow/core/leftovers.ts";
 import { parseSplitPlan, type SplitPlan } from "../flow/core/split.ts";
 import { ASSESS_GUIDE, JOB_GUIDES } from "../flow/guides.ts";
+import { UNCOUNTED_STATUSES } from "../github/core/commit-status.ts";
 import { uncountedInDraft } from "../github/core/draft-check.ts";
 import type { RejectReason } from "../ingest/core/rejection.ts";
 import { checkKey, credential } from "../ingest/ingest.ts";
@@ -158,7 +159,11 @@ function workOf(
     pr_creator: prCreator(env as Env & OpenPullEnv),
     explainer: true,
     // draft でも直さないチェックは、Ready の判定と同じ一覧から渡す（docs/jobs/fix.md）
-    tools: { ...claimTools(naming), uncounted: uncountedInDraft(naming) },
+    tools: {
+      ...claimTools(naming),
+      uncounted: uncountedInDraft(naming),
+      uncounted_statuses: UNCOUNTED_STATUSES,
+    },
     auto_scope: FLOW.scope.auto,
     merge_mode: chosenMergeMode(env) ?? "hitl",
   };
