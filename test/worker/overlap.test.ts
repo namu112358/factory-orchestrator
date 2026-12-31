@@ -3,8 +3,12 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { ATTENDED_HEAD_MS, ATTENDED_PULL_MS } from "../../src/director/core/overlap.ts";
+import { ROUTINE_PR_AUTHOR } from "../../src/flow/core/rules.ts";
+import { deliver, opened } from "./support/attended.ts";
 import { clearRecords, Factory } from "./support/factory.ts";
-import { fires, GO, implemented, label, poke, PR, pullOf } from "./support/plan-flow.ts";
+import type { FakePull } from "./support/fake-github.ts";
+import { fires, GO, implemented, label, poke, PR, pullOf, SHA } from "./support/plan-flow.ts";
 
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
@@ -132,5 +136,179 @@ describe("触るファイルの重なりで、実装の着手を待たせる", (
     await f.settle();
     expect(fires(f, 9722)).toHaveLength(0);
     expect(await f.planOf(9722)).toMatchObject({ turn: "waiting", overlapWith: [9721] });
+  });
+});
+
+const HOUR = 3_600_000;
+
+/** 会話の PR が、待ちの見積もりと同じファイルを触って開いている */
+async function talk(f: Factory, pr: number, over: Partial<FakePull> = {}): Promise<FakePull> {
+  f.github.files.set(pr, [{ filename: "src/a.ts", status: "modified" }]);
+  const pull = await opened(f, pr, over);
+  await f.settle();
+  return pull;
+}
+
+/** 見積もりのある Issue に、実装の合図を付ける */
+async function wants(f: Factory, issue: number, path = "src/a.ts"): Promise<void> {
+  f.github.bodies.set(issue, estimate(path));
+  await label(f, issue, GO);
+  await f.settle();
+}
+
+async function push(f: Factory, pull: FakePull, sha: string): Promise<void> {
+  pull.sha = sha;
+  await deliver(f, pull);
+  await f.settle();
+}
+
+async function hourly(f: Factory): Promise<void> {
+  await f.cron();
+  await f.settle();
+}
+
+const heldBy = async (f: Factory, issue: number) => (await f.planOf(issue))?.overlapWith;
+
+describe("会話で進めた PR の触るファイルも、重なりに数える", () => {
+  it("重なる実装だけを待たせ、閉じた出来事で GitHub の PR を読まずに起動する", async () => {
+    const f = await Factory.create("live");
+    f.extraVars = { WIP_LIMIT_PER_OWNER: "3" };
+    const pull = await talk(f, 7201);
+    await wants(f, 9731);
+    await wants(f, 9732, "src/z.ts");
+    expect(fires(f, 9731)).toHaveLength(0);
+    expect(await heldBy(f, 9731)).toEqual([7201]);
+    expect(fires(f, 9732)).toHaveLength(1);
+    expect(await f.planOf(7201), "台帳に行を作らない").toBeUndefined();
+
+    const reads = f.github.calls.filter((c) => c.path.endsWith("/pulls/7201")).length;
+    pull.state = "closed";
+    await deliver(f, pull, "closed");
+    await f.settle();
+    expect(fires(f, 9731)).toHaveLength(1);
+    expect(f.github.calls.filter((c) => c.path.endsWith("/pulls/7201"))).toHaveLength(reads);
+  });
+
+  it("閉じた出来事が届かなくても、毎時の見直しで待ちが解ける（閉じた・見つからない）", async () => {
+    const f = await Factory.create("live");
+    f.extraVars = { WIP_LIMIT_PER_OWNER: "3" };
+    const closed = await talk(f, 7202);
+    f.github.files.set(7203, [{ filename: "src/b.ts" }]);
+    const gone = await opened(f, 7203);
+    await f.settle();
+    await wants(f, 9733);
+    await wants(f, 9734, "src/b.ts");
+    expect([await heldBy(f, 9733), await heldBy(f, 9734)]).toEqual([[7202], [7203]]);
+    closed.state = "closed";
+    f.github.pulls.splice(f.github.pulls.indexOf(gone), 1);
+    await hourly(f);
+    expect([fires(f, 9733).length, fires(f, 9734).length]).toEqual([1, 1]);
+  });
+
+  it("変更ファイルは頭ごとに 1 回だけ読み、触るファイルが替わったら待ちを判定し直す", async () => {
+    const f = await Factory.create("live");
+    const pull = await talk(f, 7204);
+    await wants(f, 9735);
+    await deliver(f, pull);
+    await hourly(f);
+    expect(filesReads(f, 7204)).toBe(1);
+    expect(fires(f, 9735)).toHaveLength(0);
+    f.github.files.set(7204, [{ filename: "src/b.ts" }]);
+    await push(f, pull, SHA(72_040));
+    expect(filesReads(f, 7204)).toBe(2);
+    expect(fires(f, 9735)).toHaveLength(1);
+  });
+
+  it("変更ファイルを読めなければ待たせず、同じ頭では読み直さない", async () => {
+    const f = await Factory.create("live");
+    f.github.filesStatus.set(7205, 500);
+    await talk(f, 7205);
+    await wants(f, 9736);
+    expect(fires(f, 9736)).toHaveLength(1);
+    f.github.filesStatus.clear();
+    await hourly(f);
+    expect(filesReads(f, 7205)).toBe(1);
+  });
+
+  it("rate limit で読めなかった変更ファイルは、後で読み直す", async () => {
+    const f = await Factory.create("live");
+    f.github.filesStatus.set(7206, 429);
+    await talk(f, 7206);
+    f.github.filesStatus.clear();
+    await f.advance(60_000);
+    await f.settle();
+    await wants(f, 9737);
+    expect(await heldBy(f, 9737)).toEqual([7206]);
+  });
+
+  it("人の名前の PR と、PLAN_OVERLAP_GATE が false の間の会話の PR は、読まず、待たせない", async () => {
+    const f = await Factory.create("live");
+    f.extraVars = { WIP_LIMIT_PER_OWNER: "3" };
+    await talk(f, 7207, { author: "someone" });
+    await wants(f, 9738);
+    f.extraVars = { WIP_LIMIT_PER_OWNER: "3", PLAN_OVERLAP_GATE: "false" };
+    await talk(f, 7208, { author: ROUTINE_PR_AUTHOR });
+    await hourly(f);
+    await wants(f, 9739);
+    expect([fires(f, 9738).length, fires(f, 9739).length]).toEqual([1, 1]);
+    expect([filesReads(f, 7207), filesReads(f, 7208)]).toEqual([0, 0]);
+  });
+});
+
+describe("会話の PR を数える上限と、会話の側の動き", () => {
+  it("今の頭を見てから 24 時間を過ぎたら、毎時の見直しで起動する", async () => {
+    const f = await Factory.create("live");
+    await talk(f, 7209);
+    await wants(f, 9740);
+    await f.advance(ATTENDED_HEAD_MS - HOUR);
+    await hourly(f);
+    expect(fires(f, 9740)).toHaveLength(0);
+    await f.advance(HOUR);
+    await hourly(f);
+    expect(fires(f, 9740)).toHaveLength(1);
+  });
+
+  it("push があれば 24 時間は数え直すが（出来事を取りこぼしても）、72 時間は延びない", async () => {
+    const f = await Factory.create("live");
+    const pull = await talk(f, 7210);
+    await wants(f, 9741);
+    await f.advance(20 * HOUR);
+    await push(f, pull, SHA(72_100));
+    await f.advance(20 * HOUR);
+    pull.sha = SHA(72_101);
+    await hourly(f);
+    await f.advance(20 * HOUR);
+    await hourly(f);
+    expect(await heldBy(f, 9741), "60 時間。最後の頭からは 20 時間").toEqual([7210]);
+    await push(f, pull, SHA(72_102));
+    await f.advance(ATTENDED_PULL_MS - 60 * HOUR);
+    await hourly(f);
+    expect(fires(f, 9741)).toHaveLength(1);
+  });
+
+  it("積んだ PR も数えるが、衝突の直しと Ready の対象にしない", async () => {
+    const f = await Factory.create("live");
+    const over = { base: "someone/lower", draft: true, mergeable: false, mergeableState: "dirty" };
+    const pull = await talk(f, 7211, over);
+    await wants(f, 9742);
+    expect(await heldBy(f, 9742)).toEqual([7211]);
+    await f.advance(HOUR);
+    await hourly(f);
+    expect(fires(f, 7211)).toHaveLength(0);
+    expect(await f.planOf(7211)).toBeUndefined();
+    expect(pull.draft).toBe(true);
+  });
+
+  it("push の直後に GitHub が衝突を計算中でも、台帳に行を作らない。衝突は毎時の見直しで直す", async () => {
+    const f = await Factory.create("live");
+    const pull = await talk(f, 7212, { mergeable: null, mergeableState: "unknown" });
+    expect(filesReads(f, 7212)).toBe(1);
+    expect(await f.planOf(7212)).toBeUndefined();
+    Object.assign(pull, { mergeable: false, mergeableState: "dirty" });
+    await f.advance(HOUR);
+    await hourly(f);
+    expect(fires(f, 7212)).toHaveLength(1);
+    await wants(f, 9743);
+    expect(await heldBy(f, 9743), "直しの行ができても、重ねて数えない").toEqual([7212]);
   });
 });
