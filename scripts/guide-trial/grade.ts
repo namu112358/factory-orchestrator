@@ -80,7 +80,7 @@ const GIT_ENV = {
 /** 答えの作業フォルダが壊れていて、採点に取り込めない（commit の無い入れ子の git がある・フォルダが無いなど） */
 export class BrokenAnswer extends Error {}
 
-type Paper = {
+export type Paper = {
   /** 用意した作業場所（workplace.ts）。答えを書く側には渡さず、写しを渡す */
   base: string;
   /** 答えの作業フォルダ */
@@ -144,6 +144,16 @@ async function failures(
   return failed;
 }
 
+/** repo に、base の写しに答えを重ねた 1 つの commit を置く。見本のテストは入れない */
+export function placeAnswer(repo: string, paper: Paper): { changed: string[] } {
+  return copyAnswer(repo, paper, []);
+}
+
+function copyAnswer(repo: string, paper: Paper, tests: readonly string[]) {
+  execFileSync("/usr/bin/cp", ["-a", "--reflink=auto", paper.base, repo]);
+  return freeze(repo, paper, tests);
+}
+
 /** dir に、答えに tests を重ねた写しを作り、use が終わったら消す */
 async function onCopy<T>(
   dir: string,
@@ -154,8 +164,7 @@ async function onCopy<T>(
   const place = mkdtempSync(join(dir, "grade-"));
   const repo = join(place, "repo");
   try {
-    execFileSync("/usr/bin/cp", ["-a", "--reflink=auto", paper.base, repo]);
-    const { changed } = freeze(repo, paper, tests);
+    const { changed } = copyAnswer(repo, paper, tests);
     return await use(repo, changed);
   } finally {
     rmSync(place, { recursive: true, force: true });
