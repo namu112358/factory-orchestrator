@@ -21,19 +21,22 @@ export const mainCiMarker = (sha: string): string => `<!-- routines-metrics:main
 const FENCE = /^(?:`{3}|~{3})/u;
 
 /**
- * 印の行の SHA。オーケストレーターは 1 行めに書くが、リファインメントは元の本文を末尾の「元の本文」へ移す（docs/jobs/refine.md）ので、
+ * 印の行。オーケストレーターは 1 行めに書くが、リファインメントは元の本文を末尾の「元の本文」へ移す（docs/jobs/refine.md）ので、
  * どの行でも読む。コードの囲みの中は、人が印を写しただけと見て読まない
  */
-export function markedSha(body: string | null): string | null {
+function markedLine(body: string | null, marker: RegExp): RegExpExecArray | null {
   let fenced = false;
   for (const line of body?.split("\n") ?? []) {
     const trimmed = line.trim();
     if (FENCE.test(trimmed)) fenced = !fenced;
-    const sha = fenced ? undefined : MARKER.exec(trimmed)?.[1];
-    if (sha !== undefined) return sha;
+    const found = fenced ? null : marker.exec(trimmed);
+    if (found !== null) return found;
   }
   return null;
 }
+
+export const markedSha = (body: string | null): string | null =>
+  markedLine(body, MARKER)?.[1] ?? null;
 
 const issueRowShape = record({
   number: id,
@@ -44,20 +47,27 @@ const issueRowShape = record({
 
 /**
  * `GET /repos/{owner}/{repo}/issues` の答えのうち、自動で作った Issue の番号。印だけでは数えない（誰でも本文に印を書いてオーケストレーターに
- * 閉じさせられるため）。ラベルは書き込みの権限がある人とオーケストレーターしか付けられないので、ラベルも要る
+ * 閉じさせたり、作らせなくしたりできるため）。ラベルは書き込みの権限がある人とオーケストレーターしか付けられないので、ラベルも要る
  */
-export function mainCiIssues(json: unknown): number[] {
+export function markedIssues(
+  json: unknown,
+  marker: RegExp,
+  ourLabel: (name: string | null) => boolean,
+): number[] {
   const list = read(v.array(v.unknown()), json) ?? [];
   return list.flatMap((row) => {
     const r = read(issueRowShape, row);
     const ours =
       r !== null &&
       r.pull_request === undefined &&
-      markedSha(r.body) !== null &&
-      r.labels.filter(present).some((l) => l.name === MAIN_CI_LABEL);
+      markedLine(r.body, marker) !== null &&
+      r.labels.filter(present).some((l) => ourLabel(l.name));
     return ours && r.number !== null ? [r.number] : [];
   });
 }
+
+export const mainCiIssues = (json: unknown): number[] =>
+  markedIssues(json, MARKER, (name) => name === MAIN_CI_LABEL);
 
 const MainCiRequestSchema = v.union([
   record({
