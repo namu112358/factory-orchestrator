@@ -90,6 +90,7 @@
    - PR の題の形（題の形を確かめる CI のチェックか、その段で落ちた）: 題を `<種類>(<scope>): <題>` に直します（種類は `release-please-config.json` の `changelog-sections` から、scope は `release-scopes.json` から選ぶ。落ちたログに scope の一覧が出る。[implement.md](implement.md) の「すること」の 2）。題は commit ではないので、PR を書き換えます（`gh api -X PATCH "repos/{owner}/{repo}/pulls/<number>" -f title="<新しい題>"`）。題を変えると（`edited`）、CI が同じ頭の commit でもう一度動きます。題のほかに直すものが無ければ、5・6・7 の commit・返事・送りは要らず、題を変えたらすぐに `fixed` で終えます。
    - レビュー: `gh api "repos/{owner}/{repo}/pulls/<number>/reviews"` と、行への指摘 `gh api "repos/{owner}/{repo}/pulls/<number>/comments"`。レビュー役の bot（`/claim` の答えの `tools.review.bot`。合否のチェックの名前は `tools.review.check`。`tools.review` が `null` なら、レビュー役を使わないリポジトリ）の指摘のうち、止める指摘（[prereview.md](prereview.md) の「レビューの基準を探す」の基準）を直します。止めない指摘は、直すか、直さない理由を返事に書きます。人のレビューの指摘も、同じに扱います。400 行を超えることへの指摘は、下の「PR が大きいと止められたとき」のとおりにします。人が「A」「B」とだけ答えたら、PR の本文の「決めてほしいこと」の選択肢として読みます。
 4. 直します。直した後に、`AGENTS.md` の「コマンド」の 4 つが通ることを確かめます。通らなければ直し続けます。
+   - 指摘や落ちた検査の原因がコードの誤りだったら、[implement.md](implement.md) の「同じ形の誤りを探す」もします（会話で進めた PR の衝突を解く回では、しない）。ただし、探すのは、この PR が足した変更（`git diff origin/<base>...HEAD`）の中だけです。その途中で気付いた、前からあった誤りは直さず、`leftovers` で残します。探した結果は、6 で本文に書きます（ほかに合わせる所が無くても）。
 5. コミットします（まだ送りません）。
    - コミットの後、差分をサブエージェントに見せます（[prereview.md](prereview.md)）。合格（または呼べずに飛ばした）なら、次の行に進みます。3 回続けて差し戻されたら、送らず・返事も書かずに、通らなかった指摘の要点を Issue にコメントしてから `blocked` で終えます。
    - 直しで振る舞いが変わったときは、レビューを飛ばしたときも、動かして確かめ直します（[verify.md](verify.md)。前の証拠は、前の commit のものになるため）。終わったら（変わらなければ、そのまま）次の行に進みます。
