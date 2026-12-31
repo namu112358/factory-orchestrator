@@ -41,15 +41,7 @@ const PICK = `INSERT INTO review_thread_reviews
 /** 頼んだまま、これだけ過ぎても終わらないものは、依頼が失われた（止め札の間に捨てた・受け手が落ちた）とみなす */
 const LOST_MS = 6 * 60 * 60_000;
 
-/** mark: 頼む行に印（?3）を付ける・asked: 印の付いた行を、頼んだことにする */
-type Step = { kind: ThreadReviewRequest["kind"]; waiting: string; mark: string; asked: string };
-
-const REVIEW: Step = {
-  kind: "thread-review",
-  waiting: "(state = 'picked' OR (state = 'asked' AND asked_at <= ?2))",
-  mark: "state = 'picked', batch = ?3",
-  asked: "state = 'asked', asked_at = ?1 WHERE batch = ?2 AND state = 'picked'",
-};
+const WAITING = "(state = 'picked' OR (state = 'asked' AND asked_at <= ?2))";
 
 async function pick(env: Env, now: number): Promise<void> {
   const { from, until } = lastWeek(now);
@@ -61,32 +53,30 @@ async function pick(env: Env, now: number): Promise<void> {
 }
 
 /** 印は積む前に付け、頼んだことは積んだ後に残す。積めなければ、次の時間に頼み直す */
-async function ask(env: Env, step: Step, ids: readonly number[], now: number): Promise<void> {
+async function ask(env: Env, ids: readonly number[], now: number): Promise<void> {
   const batch = crypto.randomUUID();
   const mark = env.DB.prepare(
-    `UPDATE review_thread_reviews SET ${step.mark} WHERE id = ?1 AND ${step.waiting}`,
+    `UPDATE review_thread_reviews SET state = 'picked', batch = ?3 WHERE id = ?1 AND ${WAITING}`,
   );
   await env.DB.batch(ids.map((id) => mark.bind(id, now - LOST_MS, batch)));
-  await env.ISSUE_LABEL_QUEUE.send({ kind: step.kind, batch } satisfies ThreadReviewRequest);
-  await env.DB.prepare(`UPDATE review_thread_reviews SET ${step.asked}`).bind(now, batch).run();
+  await env.ISSUE_LABEL_QUEUE.send({ kind: "thread-review", batch } satisfies ThreadReviewRequest);
+  await env.DB.prepare(
+    `UPDATE review_thread_reviews SET state = 'asked', asked_at = ?1
+     WHERE batch = ?2 AND state = 'picked'`,
+  )
+    .bind(now, batch)
+    .run();
 }
 
-/** 閉じた判定と閉じなかった判定は、混ぜて頼む（並びから判定が分からないように） */
-async function askWaiting(env: Env, step: Step, now: number): Promise<void> {
+/** GitHub に書かないので、影でも見直す。閉じた判定と閉じなかった判定は、混ぜて頼む（並びから判定が分からないように） */
+export async function askThreadReviews(env: Env, now: number): Promise<void> {
+  if (isPaused(env.DIRECTOR_MODE) || !judgesReviewThreads(env)) return;
+  await pick(env, now);
   const { results } = await env.DB.prepare(
-    `SELECT id FROM review_thread_reviews WHERE repository = ?1 AND ${step.waiting}
-     ORDER BY random()`,
+    `SELECT id FROM review_thread_reviews WHERE repository = ?1 AND ${WAITING} ORDER BY random()`,
   )
     .bind(repositoryOf(env), now - LOST_MS)
     .all<{ id: number }>();
   const ids = results.map(({ id }) => id);
-  for (let at = 0; at < ids.length; at += BATCH)
-    await ask(env, step, ids.slice(at, at + BATCH), now);
-}
-
-/** GitHub に書かないので、影でも見直す */
-export async function askThreadReviews(env: Env, now: number): Promise<void> {
-  if (isPaused(env.DIRECTOR_MODE) || !judgesReviewThreads(env)) return;
-  await pick(env, now);
-  await askWaiting(env, REVIEW, now);
+  for (let at = 0; at < ids.length; at += BATCH) await ask(env, ids.slice(at, at + BATCH), now);
 }

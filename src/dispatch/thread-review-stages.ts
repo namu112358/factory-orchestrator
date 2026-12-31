@@ -58,11 +58,10 @@ async function openReview(
   { env, d, ask, batch }: ReviewRun,
   last: boolean,
 ): Promise<Opened | null> {
-  const at = { batch, now: d.now() };
   const found = await readAll(
-    await openReviews(env, at),
+    await openReviews(env, { batch, now: d.now() }),
     (target) => orUnread(textOf(ask, target, threadReader(ask, target.thread)), last),
-    (ids) => noteUnreadable(env, at, ids),
+    (ids) => noteUnreadable(env, { batch, now: d.now() }, ids),
   );
   if (found.length === 0) return null;
   return {

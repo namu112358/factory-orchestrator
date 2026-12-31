@@ -83,7 +83,7 @@ type At = Pick<Run, "env" | "d" | "batch" | "kind"> & { attempts: number };
 async function endFailed(error: unknown, { env, d, batch, kind, attempts }: At) {
   const { result, httpStatus, delaySeconds } = judgeFailureOf(error, attempts);
   // 誤りの文は、問いの中身を含みうるので出さない
-  console.error("スレッドの判定の見直しが終わりませんでした", kind, batch, httpStatus, result);
+  console.error("スレッドの判定の見直しが終わりませんでした", batch, httpStatus, result);
   if (result === "retry" && attempts < ISSUE_LABEL_MAX_ATTEMPTS) return delaySeconds;
   const failure = result === "retry" ? "gave-up" : result;
   await STAGES[kind].noteFailure(env, { batch, now: d.now() }, failure).catch((error_: unknown) => {

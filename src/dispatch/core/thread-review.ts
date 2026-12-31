@@ -95,62 +95,42 @@ export function reviewFileOf(
   return at === undefined || path === undefined ? null : { path, ref: at.sha };
 }
 
-export type Reviewed = { id: number; verdict: string; reason: string };
+const VERDICTS = ["close", "keep", "unknown"] as const;
+const answerShape = record({ thread: v.string(), verdict: v.picklist(VERDICTS), reason: said });
+export type Reviewed = { id: number; verdict: (typeof VERDICTS)[number]; reason: string };
 
-/** 番号ごとに 1 つの答え（verdicts のどれかと理由）の、読み方と JSON の形 */
-const answersOf = (verdicts: readonly [string, ...string[]]) => {
-  const shape = record({ thread: v.string(), verdict: v.picklist(verdicts), reason: said });
-  const properties = {
-    thread: { type: "string" },
-    verdict: { type: "string", enum: [...verdicts] },
-    reason: { type: "string" },
-  };
-  const item = {
-    type: "object",
-    properties,
-    required: Object.keys(properties),
-    additionalProperties: false,
-  };
-  return {
-    read(answer: unknown, seen: readonly SeenReview[]): Reviewed[] {
-      const answers = answersIn(
-        shape,
-        answer,
-        seen.map((_, i) => numberOf(i)),
-      );
-      return seen.flatMap(({ id }, i) => {
-        const own = answers.get(numberOf(i));
-        return own === undefined ? [] : [{ id, verdict: own.verdict, reason: own.reason }];
-      });
+export function reviewAnswers(answer: unknown, seen: readonly SeenReview[]): Reviewed[] {
+  const answers = answersIn(
+    answerShape,
+    answer,
+    seen.map((_, i) => numberOf(i)),
+  );
+  return seen.flatMap(({ id }, i) => {
+    const own = answers.get(numberOf(i));
+    return own === undefined ? [] : [{ id, verdict: own.verdict, reason: own.reason }];
+  });
+}
+
+export const REVIEW_ANSWER_SCHEMA = {
+  type: "object",
+  properties: {
+    threads: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          thread: { type: "string" },
+          verdict: { type: "string", enum: [...VERDICTS] },
+          reason: { type: "string" },
+        },
+        required: ["thread", "verdict", "reason"],
+        additionalProperties: false,
+      },
     },
-    schema: {
-      type: "object",
-      properties: { threads: { type: "array", items: item } },
-      required: ["threads"],
-      additionalProperties: false,
-    },
-    /** Routine の手順の終わり */
-    steps: answerSteps(
-      `{"threads": [{"thread": "スレッドの番号", "verdict": "${verdicts.join(" か ")}", "reason": "…"}]}`,
-      `（スレッドごとに 1 つで、欠けも重なりも無い。reason は空でなく、${MAX_ANSWER_CHARS} 文字まで）`,
-    ),
-  };
+  },
+  required: ["threads"],
+  additionalProperties: false,
 };
-
-const ANSWERS = answersOf(["close", "keep", "unknown"]);
-export const reviewAnswers = ANSWERS.read;
-export const REVIEW_ANSWER_SCHEMA = ANSWERS.schema;
-
-/** Routine のセッションに、材料を分けさせる所 */
-const TAKE_MATERIAL = `まず、材料をファイルに分けます。
-
-\`\`\`bash
-jq '.material' /tmp/ask/claim.json > /tmp/ask/threads.json
-wc -l -c /tmp/ask/threads.json
-\`\`\`
-
-1 度に読めない長さなら、分けて、終わりまで読みます。どれも、`;
-const GIVEN_MATERIAL = "利用者のメッセージは、材料を入れた JSON です。";
 
 const instructionsFor = (given: string, reading: string, guide: string): string =>
   `GitHub の PR のレビューのスレッドを、下の基準（criteria）で、1 つずつ見直してください。渡したスレッドのすべてに、1 つずつ答えます。
@@ -165,14 +145,25 @@ ${guide}
 
 export const reviewInstructions = (guide: string): string =>
   instructionsFor(
-    GIVEN_MATERIAL,
+    "利用者のメッセージは、材料を入れた JSON です。",
     `ほかの行とファイルは、道具 ${READ_TOOL_NAME} で、そのスレッドを判定したときの commit の中身を読めます。パスは ${REVIEW_READ_PATH} の形です。`,
     guide,
   );
 
 export const reviewRoutineGuide = (guide: string): string =>
   instructionsFor(
-    TAKE_MATERIAL,
+    `まず、材料をファイルに分けます。
+
+\`\`\`bash
+jq '.material' /tmp/ask/claim.json > /tmp/ask/threads.json
+wc -l -c /tmp/ask/threads.json
+\`\`\`
+
+1 度に読めない長さなら、分けて、終わりまで読みます。どれも、`,
     `ほかの行とファイルは、そのスレッドを判定したときの commit の中身を読めます${readingSteps(REVIEW_READ_PATH)}`,
     guide,
-  ) + ANSWERS.steps;
+  ) +
+  answerSteps(
+    `{"threads": [{"thread": "スレッドの番号", "verdict": "${VERDICTS.join(" か ")}", "reason": "…"}]}`,
+    `（スレッドごとに 1 つで、欠けも重なりも無い。reason は空でなく、${MAX_ANSWER_CHARS} 文字まで）`,
+  );
