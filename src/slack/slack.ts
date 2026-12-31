@@ -35,6 +35,7 @@ import {
   type IssueMeta,
   isSlackNotice,
   noticeResult,
+  type OpenRead,
   type QueueStats,
   restDmText,
   type RestNotice,
@@ -565,24 +566,21 @@ async function sqlUsageOf(director: DigestDirector): Promise<SqlUsage | undefine
 }
 
 /**
- * metas は突き合わせが読んだ開いている Issue の姿。null（GitHub を読めなかった）なら、その時間帯はまとめない。
+ * open は突き合わせが読んだ、開いている Issue の姿と、マージに進めない PR。null（GitHub を読めなかった）なら、その時間帯はまとめない。
  * 知らせの ID は時間帯で決まるので、Cron が同じ時間帯に 2 回動いても、受け手が 2 通めを出さない。
  */
 export async function runDigest(
   env: Env,
   scheduledTime: number,
-  metas: readonly IssueMeta[] | null,
+  open: OpenRead | null,
   director: DigestDirector = directorOf(env),
 ): Promise<DigestRun> {
-  if (metas === null) return { status: "no-github", count: 0 };
-  const made = digest(
-    await director.humanEntries(),
-    metas,
-    await director.approvalEntries(),
-    await director.queueStats(),
-    await sqlUsageOf(director),
-  );
-  const count = digestCount(made);
+  if (open === null) return { status: "no-github", count: 0 };
+  const made = digest(await director.humanEntries(), open.metas, await director.approvalEntries(), {
+    queue: await director.queueStats(),
+    sqlUsage: await sqlUsageOf(director),
+    blocked: open.blocked,
+  });
   if (!digestWanted(made)) return { status: "empty", count: 0 };
   const notice: DigestNotice = {
     kind: "digest",
@@ -591,5 +589,5 @@ export async function runDigest(
     ...made,
   };
   await env.SLACK_QUEUE.send(notice satisfies SlackNotice);
-  return { status: "queued", count };
+  return { status: "queued", count: digestCount(made) };
 }

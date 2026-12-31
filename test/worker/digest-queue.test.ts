@@ -20,6 +20,7 @@ afterEach(() => {
 });
 
 const GO = ["next:implement"];
+const OPEN = { metas: [] };
 
 function capture(f: Factory) {
   const sent: unknown[] = [];
@@ -88,19 +89,29 @@ describe("待ちの列と枠の数字（Issue #193）", () => {
     await planReady(f, 9951);
     await planReady(f, 9952);
     const { sent, env } = capture(f);
-    const run = await runDigest(env, f.now, [], f.stub);
+    const run = await runDigest(env, f.now, OPEN, f.stub);
     expect(run).toEqual({ status: "queued", count: 0 });
     const notice = sent[0] as DigestNotice;
     expect(notice).toMatchObject({ kind: "digest", count: 0, queue: { working: 1, waiting: 1 } });
   });
 
+  it("runDigest: マージに進めない PR だけがあっても queued で、まとめに載せる（Issue #1999）", async () => {
+    const f = await Factory.create("live");
+    const { sent, env } = capture(f);
+    const items = [{ pr: 7, title: "題", people: ["someone"], createdAt: f.now }];
+    const blocked = { items, unread: 0 };
+    const run = await runDigest(env, f.now, { metas: [], blocked }, f.stub);
+    expect(run).toEqual({ status: "queued", count: 0 });
+    expect((sent[0] as DigestNotice).blocked).toEqual(blocked);
+  });
+
   it("runDigest: 作業中だけ・何も無いときは empty", async () => {
     const f = await Factory.create("live");
     const { sent, env } = capture(f);
-    expect(await runDigest(env, f.now, [], f.stub)).toEqual({ status: "empty", count: 0 });
+    expect(await runDigest(env, f.now, OPEN, f.stub)).toEqual({ status: "empty", count: 0 });
     await planReady(f, 9961);
     expect(await f.planOf(9961)).toMatchObject({ turn: "ai" });
-    expect(await runDigest(env, f.now, [], f.stub)).toEqual({ status: "empty", count: 0 });
+    expect(await runDigest(env, f.now, OPEN, f.stub)).toEqual({ status: "empty", count: 0 });
     expect(sent).toEqual([]);
   });
 });

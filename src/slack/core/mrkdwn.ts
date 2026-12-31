@@ -10,6 +10,27 @@ export function escapeSlack(text: string): string {
   return text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 }
 
+export const MAX_TITLE = 100;
+
+export const shortTitle = (title: string): string => {
+  const one = title.replaceAll(/\s+/gu, " ").trim();
+  return escapeSlack(one.length > MAX_TITLE ? `${one.slice(0, MAX_TITLE)}…` : one);
+};
+
+/** Slack の利用者が分からなければ、ログイン名のまま */
+export function mention(users: ReadonlyMap<string, string>, login: string): string {
+  const id = users.get(login.toLowerCase());
+  return id ? `<@${id}>` : escapeSlack(login);
+}
+
+export function formatAge(ms: number): string {
+  const minutes = Math.max(0, Math.floor(ms / 60_000));
+  if (minutes < 60) return `${minutes} 分`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 48) return `${hours} 時間`;
+  return `${Math.floor(hours / 24)} 日`;
+}
+
 const HEADING = /^#{1,6}\s(.*)$/u;
 const BULLET = /^[-*+]\s(.*)$/u;
 const QUOTE = /^>\s?(.*)$/u;
