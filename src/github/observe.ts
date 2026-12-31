@@ -7,6 +7,7 @@ import { RequestError } from "@octokit/request-error";
 import type { Naming } from "../repository/core/naming.ts";
 import type { GithubClient } from "./client.ts";
 import { countedHead, maybeReady, readAttended, readyToReview } from "./core/attended.ts";
+import { withoutOwn } from "./core/draft-check.ts";
 import { needsLinkedRead } from "./core/linked-read.ts";
 import {
   authorToAsk,
@@ -244,7 +245,7 @@ async function readAllChecks(
   row: PullRow,
   reader: Reader,
 ): Promise<{ checks: unknown; detail: string | null }> {
-  const runs = { check_runs: await readCheckRuns(row.headSha, reader) };
+  const runs = { check_runs: withoutOwn(await readCheckRuns(row.headSha, reader), reader.appId) };
   if (!row.draft) return { checks: runs, detail: null };
   const statuses = await readStatuses(row.headSha, reader);
   if (statuses === null) return { checks: runs, detail: STATUSES_DENIED };
