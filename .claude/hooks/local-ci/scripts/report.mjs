@@ -196,7 +196,7 @@ function treesAt(starts) {
         .map((child) => join(start, child))
         .filter((child) => existsSync(join(child, ".git"))),
     ]);
-  const trees = places.map(treeOf).filter((tree) => tree !== null);
+  const trees = places.map((place) => treeOf(place)).filter((tree) => tree !== null);
   return [...new Map(trees.map((tree) => [tree.common, tree])).values()];
 }
 
