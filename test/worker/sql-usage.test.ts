@@ -132,6 +132,8 @@ const spyWrites = (f: Factory) =>
     vi.spyOn((instance as unknown as Spyable).meter, "write"),
   );
 
+const OPEN = { metas: [] };
+
 describe("オーケストレーターの読み書きの行の数え", () => {
   it("1 回の合図で、数えの書き込みは sql_usage_ops の日付の行へ 1 回の文だけ", async () => {
     const f = await Factory.create("live");
@@ -405,7 +407,7 @@ describe("毎時のまとめ", () => {
     await f.stub.d1Status();
     const lineOf = async () => {
       const { sent, env: cronEnv } = capture();
-      const run = await runDigest(cronEnv, T0, [], {
+      const run = await runDigest(cronEnv, T0, OPEN, {
         humanEntries: () => Promise.resolve([]),
         approvalEntries: () => Promise.resolve([]),
         queueStats: () => Promise.resolve(waiting),
@@ -437,7 +439,7 @@ describe("毎時のまとめ", () => {
 
     // 人の番も待ちの列も 0 件なら、超えていても出さない
     const { sent, env: cronEnv } = capture();
-    const run = await runDigest(cronEnv, T0, [], {
+    const run = await runDigest(cronEnv, T0, OPEN, {
       humanEntries: () => Promise.resolve([]),
       approvalEntries: () => Promise.resolve([]),
       queueStats: () => Promise.resolve({ ...waiting, waiting: 0, oldestWaitingSince: null }),
@@ -449,7 +451,7 @@ describe("毎時のまとめ", () => {
 
   it("オーケストレーターの数えを読めなくても、まとめは出す（行を足さない）", async () => {
     const { sent, env: cronEnv } = capture();
-    const run = await runDigest(cronEnv, T0, [], {
+    const run = await runDigest(cronEnv, T0, OPEN, {
       humanEntries: () => Promise.resolve([]),
       approvalEntries: () => Promise.resolve([]),
       queueStats: () => Promise.resolve(waiting),

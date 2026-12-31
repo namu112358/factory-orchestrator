@@ -1018,7 +1018,7 @@ describe("毎時のまとめ", () => {
       open: true,
     }));
     const scheduled = T0 + 3 * HOUR;
-    const run = await runDigest(cronEnv, scheduled, metas, f.stub);
+    const run = await runDigest(cronEnv, scheduled, { metas }, f.stub);
     expect(run).toEqual({ status: "queued", count: 3 });
     const notice = sent[0] as DigestNotice;
     expect(notice.id).toBe(digestId(Date.UTC(2031, 0, 6, 12)));
@@ -1028,7 +1028,7 @@ describe("毎時のまとめ", () => {
     ]);
 
     // Cron が同じ時間帯にもう 1 回動いても、受け手は 2 通めを出さない
-    await runDigest(cronEnv, scheduled + 10 * MIN, metas, f.stub);
+    await runDigest(cronEnv, scheduled + 10 * MIN, { metas }, f.stub);
     const fake = new FakeSlack();
     await deliver(fake, sent as SlackNotice[], slackEnv());
     expect(fake.posts).toHaveLength(1);
@@ -1054,15 +1054,11 @@ describe("毎時のまとめ", () => {
     await leaveHelpWait(f, 211);
     await toHelpWait(f, 212);
     const { sent, env: cronEnv } = capture();
-    const run = await runDigest(
-      cronEnv,
-      T0 + HOUR,
-      [
-        { issue: 211, title: "t", people: ["alice"], open: true },
-        { issue: 212, title: "t", people: ["alice"], open: false },
-      ],
-      f.stub,
-    );
+    const metas = [
+      { issue: 211, title: "t", people: ["alice"], open: true },
+      { issue: 212, title: "t", people: ["alice"], open: false },
+    ];
+    const run = await runDigest(cronEnv, T0 + HOUR, { metas }, f.stub);
     expect(run).toEqual({ status: "empty", count: 0 });
     expect(sent).toEqual([]);
   });

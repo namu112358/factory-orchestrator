@@ -165,6 +165,8 @@ export const eventShape = record({
   comment: commentShape,
   pull_request: orEmpty(pullShape),
   label: named,
+  /** edited の出来事で、替わった欄だけがある。前の値は読まない */
+  changes: nested({ body: orNull(record({})) }),
   /** check_run が無いときだけ check_suite を読む所があるので、無いことを null で分ける */
   check_run: orNull(checkRunShape),
   check_suite: nested({

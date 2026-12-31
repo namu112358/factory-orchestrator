@@ -77,7 +77,7 @@ Local CI（`local-ci.json` の検査を手元で流すもの。Issue #1660）の
 - 書くのは、プラグインの `.claude/hooks/local-ci/scripts/report.mjs` です。`LOCAL_CI_MODE` が `observe` のときだけ書きます。`off` のリポジトリで `run.mjs` を手で流しただけで、公開の PR にコメントが付かないようにするためです。
 - どの PR に載せるかは、記録の commit ごとに GitHub に聞きます（開いている PR が 2 つ以上あれば、番号の小さいほう）。記録にブランチは無く、置き場は worktree で共通なので、今のブランチの PR に全部載せると、別の PR の記録が混ざります。終わったブランチのために GitHub を読み続けないよう、最後の記録から 1 日を過ぎた commit は探しません。
 - 2 つの入口（下の `GET /local-ci` の節）が同時に「コメントが無い」と読むと、コメントが 2 つできます。Stop の入力には `tool_use_id` が無いので、書く間だけ鍵のファイルを置き、後から来たほうは何もしません。
-- CI の答えとの食い違いは `queries/local-ci-mismatches.sql` で読みます。
+- CI の答えとの食い違いは `queries/local-ci-mismatches.sql`、PR の CI を減らした効き目（実行機の時間と待ち時間）は `queries/ci-runner-time.sql` で読みます。
 
 ## 毎時の突き合わせ
 

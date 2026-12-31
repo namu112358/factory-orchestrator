@@ -170,7 +170,7 @@ describe("影の経路（Issue #286）", () => {
       await runDigest(
         digestEnv,
         f.now,
-        [{ issue: 3001, title: "題", people: ["someone"], open: true }],
+        { metas: [{ issue: 3001, title: "題", people: ["someone"], open: true }] },
         f.stub,
       ),
       "まとめは作る（送るのは受け手）",
