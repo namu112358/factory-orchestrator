@@ -13,24 +13,28 @@ import { testAppPem } from "./support/app-key.ts";
 const MINE = "my-account/app";
 const THEIRS = "their-account/app";
 
-/** App の持ち主は my-account。installed は App の入っているアカウント（null なら 502） */
-const github = (o: { owner?: number; installed?: string[] | null } = {}) => {
+/** App の持ち主は my-account。installed は App の入っているアカウント、brokenPage は一覧で 502 を返すページ */
+const github = (o: { owner?: number; installed?: string[]; brokenPage?: number } = {}) => {
   const asked: string[] = [];
   const fetcher = ((input: RequestInfo | URL) => {
-    const { pathname } = new URL(input instanceof Request ? input.url : String(input));
+    const { pathname, searchParams } = new URL(
+      input instanceof Request ? input.url : String(input),
+    );
+    const page = Number(searchParams.get("page") ?? 1);
     asked.push(pathname);
     if (pathname === "/app")
       return Promise.resolve(
         Response.json({ owner: { login: "My-Account" } }, { status: o.owner ?? 200 }),
       );
-    if (pathname === "/app/installations" && o.installed !== null)
-      return Promise.resolve(
-        Response.json((o.installed ?? ["My-Account"]).map((login) => ({ account: { login } }))),
-      );
-    return Promise.resolve(Response.json({}, { status: 502 }));
+    if (pathname !== "/app/installations" || page === o.brokenPage)
+      return Promise.resolve(Response.json({}, { status: 502 }));
+    const shown = (o.installed ?? ["My-Account"]).slice((page - 1) * 100, page * 100);
+    return Promise.resolve(Response.json(shown.map((login) => ({ account: { login } }))));
   }) as typeof fetch;
   return { asked, fetcher };
 };
+
+const strangers = (count: number) => Array.from({ length: count }, (_, i) => `stranger-${i}`);
 
 const app = async () => ({ GITHUB_APP_ID: "7", GITHUB_APP_PRIVATE_KEY: await testAppPem() });
 
@@ -69,12 +73,26 @@ describe("otherAccountCheck", () => {
     expect(await otherAccountCheck(await app(), api.fetcher)(THEIRS)).toBe(false);
   });
 
+  it("インストールが 100 件を越えても、次のページまで読んで決める", async () => {
+    const second = github({ installed: [...strangers(100), "Their-Account"] });
+    expect(await otherAccountCheck(await app(), second.fetcher)(THEIRS)).toBe(false);
+    const absent = github({ installed: strangers(150) });
+    expect(await otherAccountCheck(await app(), absent.fetcher)(THEIRS)).toBe(true);
+    expect(absent.asked.filter((path) => path === "/app/installations")).toHaveLength(2);
+  });
+
+  it("途中のページを読めない・10 ページで読み切れないときは、よそのものと言い切らない", async () => {
+    const broken = github({ installed: strangers(150), brokenPage: 2 });
+    expect(await otherAccountCheck(await app(), broken.fetcher)(THEIRS)).toBe(false);
+    const endless = github({ installed: strangers(1500) });
+    expect(await otherAccountCheck(await app(), endless.fetcher)(THEIRS)).toBe(false);
+    expect(endless.asked.filter((path) => path === "/app/installations")).toHaveLength(10);
+  });
+
   it("GitHub が答えないときは、飛ばさない", async () => {
     const values = await app();
     expect(await otherAccountCheck(values, github({ owner: 502 }).fetcher)(THEIRS)).toBe(false);
-    expect(await otherAccountCheck(values, github({ installed: null }).fetcher)(THEIRS)).toBe(
-      false,
-    );
+    expect(await otherAccountCheck(values, github({ brokenPage: 1 }).fetcher)(THEIRS)).toBe(false);
   });
 
   it("App が無い・個人のトークンがあるときは、GitHub に聞かずに回す", async () => {

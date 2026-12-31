@@ -15,8 +15,10 @@ import {
   appOwnerOf,
   appSlugOf,
   type AccessTokenRequest,
+  INSTALLATION_PAGES,
   installationIdOf,
   installationPermissionsOf,
+  INSTALLATIONS_PER_PAGE,
   isRepositoryName,
   jwtTimes,
   pkcs8Of,
@@ -198,6 +200,55 @@ async function readAppSelf(
   return owner === null ? null : { owner, slug: appSlugOf(found.json) };
 }
 
+type Installations = {
+  list: unknown[];
+  /** 終わりのページまで読んだ。false なら、list に無いことを「入っていない」と読まない */
+  complete: boolean;
+  /** 最後に読んだページの HTTP の status */
+  status: number;
+};
+
+type InstallationsRead = {
+  now?: number;
+  timeoutMs?: number;
+  /** true を返したページで、続きを読むのをやめる */
+  enough?: (page: unknown[]) => boolean;
+};
+
+/**
+ * App のインストールの一覧（`GET /app/installations`）を、次のページまで読む。App の値が無い・鍵を読めなければ null
+ */
+export async function appInstallations(
+  env: ReadTokenEnv,
+  fetcher: typeof fetch,
+  { now, timeoutMs, enough }: InstallationsRead = {},
+): Promise<Installations | null> {
+  const jwt = await appJwt(env, now);
+  if (jwt === null) return null;
+  // 行き先を変える答えに、JWT を付けたまま付いていかない
+  const direct: typeof fetch = (input, init) => fetcher(input, { ...init, redirect: "manual" });
+  const api = env.GITHUB_API_URL || DEFAULT_GITHUB_API;
+  return await readInstallations(appClient({ api }, direct, jwt, timeoutMs), enough);
+}
+
+async function readInstallations(
+  client: GithubClient,
+  enough: InstallationsRead["enough"] = () => false,
+): Promise<Installations> {
+  const read: Installations = { list: [], complete: false, status: 0 };
+  for (let page = 1; page <= INSTALLATION_PAGES; page += 1) {
+    const { status, json } = await answerOf(() =>
+      client.request("GET /app/installations", { per_page: INSTALLATIONS_PER_PAGE, page }),
+    );
+    read.status = status;
+    if (!Array.isArray(json)) break;
+    read.list.push(...(json as unknown[]));
+    read.complete = json.length < INSTALLATIONS_PER_PAGE;
+    if (read.complete || enough(json)) break;
+  }
+  return read;
+}
+
 /**
  * App が、そのアカウントのインストールで持っている権限。App の設定（`GET /app` の permissions）でなくインストールを読むのは、
  * 権限を足しても、入れたアカウントが承認するまで、インストールの権限は前のままだから。
@@ -209,14 +260,13 @@ export async function appInstallationPermissions(
   account: string,
   { now = Date.now(), timeoutMs = OWNER_TIMEOUT_MS }: { now?: number; timeoutMs?: number } = {},
 ): Promise<Record<string, unknown> | null> {
-  const app = appKeyFrom(appValuesOf(env));
-  const jwt = app === null ? null : await signJwt(app.appId, app.pem, now);
-  if (app === null || jwt === null) return null;
-  // 行き先を変える答えに、JWT を付けたまま付いていかない
-  const direct: typeof fetch = (input, init) => fetcher(input, { ...init, redirect: "manual" });
-  const client = appClient(app, direct, jwt, timeoutMs);
-  const found = await answerOf(() => client.request("GET /app/installations", { per_page: 100 }));
-  const permissions = installationPermissionsOf(found.json, account);
+  const found = await appInstallations(env, fetcher, {
+    now,
+    timeoutMs,
+    enough: (page) => installationPermissionsOf(page, account) !== null,
+  });
+  if (found === null) return null;
+  const permissions = installationPermissionsOf(found.list, account);
   if (permissions === null)
     console.error(`App のインストールの権限を読めませんでした（HTTP ${found.status}）`);
   return permissions;
