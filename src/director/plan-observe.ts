@@ -114,12 +114,12 @@ export class PlanObserve {
   }
 
   /**
-   * 読んだ担当者を、起動する回の持ち主に合わせて台帳に写す。読み始めた時刻（GitHub の時刻に合わせて秒に落とす）で書くのは、読む間に
-   * 届いた新しい出来事を、古い姿で消さないため
+   * 読んだ担当者を、起動する回の持ち主に合わせて台帳に写す。読み始めた秒の直前の時刻で書くのは、読む間に
+   * 届いた新しい出来事を、古い姿で消さないため（GitHub の時刻は秒までなので、同じ秒の出来事も新しいものとする）
    */
   noteOwner(issue: number, { assignees }: Observed, started: number): void {
     const people = { sender: null, assignee: null, author: null, mark: false, assignees };
-    const at = started - (started % 1000);
+    const at = started - (started % 1000) - 1;
     this.host.owners().notePeople(issue, people, { at, now: started, ownMarkAt: null });
   }
 
