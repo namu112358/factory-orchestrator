@@ -1,3 +1,5 @@
+import { directorOf } from "../repository/scope.ts";
+import { placeAssignee, type Turn, watchedCall } from "./assign.ts";
 import type { GithubVerdict } from "./core/dispatch.ts";
 import {
   isElsewhere,
@@ -153,6 +155,21 @@ export class SplitClient {
 
   async removeLabel(issue: number, name: string): Promise<void> {
     await this.must("DELETE /{issue}/labels/{name}", { issue, name }, true);
+  }
+
+  /** 仕組みが入れた担当者として控え、担当者にする。担当者にできない人なら false */
+  async assign(env: Env, issue: number, login: string): Promise<boolean> {
+    const { client, repo } = this.github;
+    const turn: Turn = { attempts: this.attempts, live: null };
+    const call = watchedCall(this.d, client, turn);
+    const stopped = await placeAssignee(env, call, { ...repo, issue_number: issue }, login);
+    if (stopped === null) return true;
+    if (stopped.reason !== "not-assignable") {
+      throw new SplitStopped("子の担当者を書けませんでした", stopped.verdict);
+    }
+    // 入らなかった人の控えを消す
+    await directorOf(env).assignSettled(issue, { login, live: turn.live });
+    return false;
   }
 
   async rewrite(issue: number, body: string): Promise<void> {

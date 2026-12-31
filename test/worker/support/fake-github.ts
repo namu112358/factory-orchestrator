@@ -443,6 +443,7 @@ export class FakeGithub {
     this.labels.set(number, new Set(labels));
     this.bodies.set(number, body.body);
     this.authors.set(number, { login: FAKE_BOT, association: "NONE", type: "Bot" });
+    this.issueAssignees.set(number, []);
     this.created.push({ number, title: body.title, body: body.body, labels });
     return Response.json(this.issueJson(number), { status: 201 });
   }

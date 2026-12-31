@@ -1,7 +1,9 @@
 import { isShadow } from "../director/contract.ts";
 import { humanHeld, labelFlags, LABELS, onlyAnswer } from "../flow/core/labels.ts";
+import { login } from "../flow/core/person.ts";
 import {
   AUTO_APPROVER,
+  CHILD_START,
   childBody,
   childMarker,
   childPriority,
@@ -13,6 +15,7 @@ import {
   type SplitPlan,
   type SplitRequest,
 } from "../flow/core/split.ts";
+import { assigneeCandidates } from "../github/core/working-assignee.ts";
 import { fetchWriter } from "../github/writer.ts";
 import { directorOf } from "../repository/scope.ts";
 import { DEFAULT_RETRY_AFTER_SECONDS, writeResult } from "./core/dispatch.ts";
@@ -28,6 +31,9 @@ type Work = {
   row: SplitRow;
   plan: SplitPlan;
   labels: string[];
+  /** 子の担当者にする人を、試す順に */
+  owners: string[];
+  env: Env;
   github: SplitClient;
   store: SplitStore;
   d: Deps;
@@ -104,7 +110,10 @@ async function approve(
   const { plan } = parsed;
   const unfit = await unfitReason({ request, row, issue, plan, github }, env, d.now());
   if (unfit !== null) return unfit;
-  const work = { issue: request.issue, row, plan, labels: issue.labels };
+  // 作り始めた後の続きなら、先に認めた人のままにする（台帳の印と同じ）
+  const approver = row.approved_at === null ? request.login : row.approved_by;
+  const owners = assigneeCandidates([login(approver), ...issue.assignees, login(issue.author)]);
+  const work = { issue: request.issue, row, plan, labels: issue.labels, owners, env };
   await buildAlone({ ...work, github, store, d }, issue.body ?? "", request.login);
   return "split";
 }
@@ -184,14 +193,14 @@ function approvable(request: SplitRequest, row: SplitRow, issue: Seen): boolean 
 }
 
 /** 同じ頼みが並んで届いても、1 つの受け手だけが作る */
-async function buildAlone(w: Work, body: string, login: string): Promise<void> {
+async function buildAlone(w: Work, body: string, approver: string): Promise<void> {
   const id = w.row.plan_id;
   if (!(await w.store.lease(id, w.d.now())))
     throw new SplitStopped("ほかの受け手が作っています", retry);
   try {
     // 手を取る前に読んだ行では、先の受け手が作り始めていたかが分からない
     const row = (await w.store.latest()) ?? w.row;
-    await w.store.approve(id, login, w.d.now());
+    await w.store.approve(id, approver, w.d.now());
     await build({ ...w, row }, body);
   } finally {
     await w.store.release(id);
@@ -251,10 +260,26 @@ async function link(
     if (before !== undefined) await w.github.blockedBy(row.child, before.child_id);
   }
   await w.github.addSubIssue(w.row.parent ?? w.issue, row.child_id);
-  const priority = childPriority(w.labels);
-  if (priority !== null) await w.github.addLabels(row.child, [priority]);
-  await w.github.removeLabel(row.child, CHILD_HOLD);
+  await start(w, row.child);
   await w.store.linked(w.row.plan_id, child.key, w.d.now());
+}
+
+/**
+ * 担当者・優先度・合図の順に付け、止める印を外す。止める印がもう無ければ、前の受け取りで外し終えている（答えだけを失った）ので
+ * 触らない。合図を付け直すと、もう始まった整えをやり直させる
+ */
+async function start(w: Work, child: number): Promise<void> {
+  const { labels, assignees } = await w.github.issue(child);
+  if (!labels.includes(CHILD_HOLD)) return;
+  if (assignees.length === 0) await assignFirst(w, child);
+  const priority = childPriority(w.labels);
+  await w.github.addLabels(child, [...(priority === null ? [] : [priority]), CHILD_START]);
+  await w.github.removeLabel(child, CHILD_HOLD);
+}
+
+/** だれも担当者にできなくても、分割は止めない（空のままなら、起動の前に人に聞く。working-assignee.ts） */
+async function assignFirst(w: Work, child: number): Promise<void> {
+  for (const name of w.owners) if (await w.github.assign(w.env, child, name)) return;
 }
 
 /** 元の Issue を残りの仕事に狭め、足した兄弟のすべてを前提にする */
