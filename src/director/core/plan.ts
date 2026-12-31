@@ -376,19 +376,19 @@ function pullFactPhase(e: PullFacts): Partial_ | null {
   return pullPhase(e.runs, e.waits, pull, e.headSeenAt, e.now, raise);
 }
 
-/** seen: 見えている PR（今の PR でなくても入る） */
 type NextFacts = Pick<Ended, "runs" | "last" | "raise"> & {
-  seen: ObservedPull | null;
   flags: LabelFlags;
-  labels: readonly string[];
   autoRefine: boolean;
+  obs: Observed;
 };
 
-/** 「8.」の判定 */
-function nextPhase({ runs, last, raise, seen, flags, labels, autoRefine }: NextFacts): Partial_ {
-  const fresh = autoRefine && runs.length === 0 && seen === null;
-  const next = nextWork(flags, last, fresh, labels);
-  if (next) return next;
+/** 「8.」の判定。分割で作った子の最初の整えは、合図があっても、自動で拾ったものとして 1 日の上限に数える */
+function nextPhase({ runs, last, raise, flags, autoRefine, obs }: NextFacts): Partial_ {
+  // 今の PR でなくても、見えている PR があれば、新しい Issue ではない
+  const fresh = runs.length === 0 && obs.pull === null;
+  const next = nextWork(flags, last, autoRefine && fresh, obs.labels);
+  const counted = fresh && obs.splitChild === true && next?.job === "refine";
+  if (next) return counted ? { ...next, auto: true } : next;
   const waited = last === null ? null : raise("missing", last.run, null);
   return waited ?? { phase: "human-driven" };
 }
@@ -631,9 +631,7 @@ function derive(ledger: Ledger, obs: Observed, now: number, autoRefine: boolean)
   if (fact) return result(fact);
 
   // 8. 次の仕事
-  return result(
-    nextPhase({ runs, last, raise, seen: obs.pull, flags: f, labels: obs.labels, autoRefine }),
-  );
+  return result(nextPhase({ runs, last, raise, flags: f, autoRefine, obs }));
 }
 
 /** 起こし直した回数。宛先違いで断られた回は、着手していないので数えない（人が解いてからも動かなければ、もう一度起こす） */

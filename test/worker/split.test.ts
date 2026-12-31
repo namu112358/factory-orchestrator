@@ -5,6 +5,7 @@
 import { runInDurableObject } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { nextAutoPickDayAt } from "../../src/director/core/auto-pick.ts";
 import type { Director } from "../../src/director/director.ts";
 import { GITHUB_SYNC_MAX_ATTEMPTS } from "../../src/dispatch/core/dispatch.ts";
 import { clearRecords, Factory, HOUR, MIN, rows } from "./support/factory.ts";
@@ -420,6 +421,32 @@ describe("分けた後の子の始まり", () => {
       f.github.blockedBy.set(api, 0);
       await sweepOver(f, api, store);
       expect(fires(f, api)).toHaveLength(1);
+    },
+  );
+
+  it.each(["false", "true"])(
+    "自動で拾う設定が %s でも、1 日の上限に数え、届いたら残りの子は日が替わってから始まる",
+    async (auto) => {
+      const f = await live();
+      f.extraVars = {
+        PLAN_AUTO_REFINE: auto,
+        PLAN_AUTO_PICK_PER_DAY: "1",
+        WIP_LIMIT_REFINE_SCOPE_PER_OWNER: "9",
+      };
+      const loose = { ...PLAN, children: [child("api"), child("store")] };
+      const made = Object.values(await splitUp(f, loose));
+      f.github.blockedBy.clear();
+      await sweepOver(f, ...made);
+      expect(made.flatMap((n) => fires(f, n))).toHaveLength(1);
+
+      const midnight = nextAutoPickDayAt(f.now);
+      await f.advanceTo(midnight - MIN);
+      await f.settle();
+      const held = made.find((n) => fires(f, n).length === 0) ?? 0;
+      expect(await f.planOf(held)).toMatchObject({ phase: "refine-wait", turn: "waiting" });
+      await f.advanceTo(midnight + MIN);
+      await f.settle();
+      expect(fires(f, held)).toHaveLength(1);
     },
   );
 

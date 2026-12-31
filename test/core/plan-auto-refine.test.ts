@@ -46,6 +46,18 @@ describe("自動のリファインメント（next:refine の札なしに拾う�
     assert.equal(fires(decide(["priority:p1", LABELS.human])).length, 0);
   });
 
+  it("分割で作った子の最初の整えは、合図があっても自動で拾ったものに数える。後の整えと、ふつうの Issue は数えない", () => {
+    const auto = (o: Partial<Observed>, l: Ledger = ledger()) =>
+      plan(l, observed({ labels: [LABELS.refine], ...o }), NOW, { room: true }).auto;
+    const again = ledger([
+      run({ run: 1, job: "refine", end: "refined", endedAt: T0 + 20 * 60_000 }),
+    ]);
+    assert.equal(auto({ splitChild: true }), true);
+    assert.equal(auto({ splitChild: true }, again), false);
+    assert.equal(auto({ splitChild: true, labels: [LABELS.implement] }), false);
+    assert.equal(auto({}), false);
+  });
+
   it("オーケストレーターのリファインメントの後で人が合図を外した Issue は、拾い直さない", () => {
     const refined = run({ run: 1, job: "refine", end: "refined", endedAt: T0 + 20 * 60_000 });
     const p = plan(ledger([refined]), observed({ labels: ["priority:p0"] }), NOW, {
