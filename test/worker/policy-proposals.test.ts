@@ -468,8 +468,94 @@ describe("方針の案の承認", () => {
   });
 
   it("形の合わない中身は断る", async () => {
+    for (const body of [null, {}, { id: 1 }]) {
+      expect((await ask("DELETE", body)).status).toBe(400);
+    }
     for (const over of [{ issue: 0 }, { issue: "7" }, { text: null }, { repository: 1 }]) {
       expect((await approve(over)).status).toBe(400);
     }
+  });
+});
+
+describe("承認の取り消し", () => {
+  let f: Factory;
+  beforeEach(async () => {
+    f = await Factory.create("live");
+    await send(f, {});
+  });
+  const approved = async (over?: object, asked?: Asked) =>
+    String((await approve(over, asked)).body["id"]);
+  const revoke = (id: string, asked?: Asked) => ask("DELETE", { id }, asked);
+
+  it("取り消すと有効でなくなり、人と時刻が一覧に出て、同じ文を承認し直せる", async () => {
+    const id = await approved();
+    const done = { revoked_at: NOW + MIN, revoked_by: "lead" };
+    expect(await revoke(id, { now: NOW + MIN })).toEqual({
+      status: 200,
+      body: { revoked: true, id, ...done },
+    });
+    const { body } = await ask("GET", undefined, { now: NOW + MIN });
+    expect((body as { repositories: object[] }).repositories[0]).toMatchObject({
+      proposals: [{ text: textOf("案 1") }],
+      approvals: [{ id, active: false, ...done }],
+    });
+
+    const again = await approve({}, { now: NOW + 2 * MIN });
+    expect(again).toMatchObject({ status: 200, body: { approved: true } });
+    expect(again.body["id"]).not.toBe(id);
+    expect(await listed(NOW + 2 * MIN)).toEqual({
+      waiting: [],
+      approvals: [
+        [textOf("案 1"), true],
+        [textOf("案 1"), false],
+      ],
+    });
+  });
+
+  it("二重に押しても 200 で、初めの時刻と人が残る", async () => {
+    const id = await approved();
+    await revoke(id, { now: NOW + 1 });
+    expect(await revoke(id, { as: "code-admin", now: NOW + MIN })).toEqual({
+      status: 200,
+      body: { revoked: false, id, revoked_at: NOW + 1, revoked_by: "lead" },
+    });
+    expect(await stored()).toMatchObject([{ revoked_at: NOW + 1, revoked_by: "lead" }]);
+  });
+
+  it("新しい案の承認で取り消されたものは書き換えず、今の承認も止めない", async () => {
+    const old = await approved();
+    await send(f, { id: 4, body: bodyOf("狭めた案") });
+    await approve({ text: textOf("狭めた案") }, { now: NOW + 1 });
+    expect((await revoke(old, { as: "code-admin", now: NOW + MIN })).body).toMatchObject({
+      revoked: false,
+      revoked_at: NOW + 1,
+      revoked_by: "lead",
+    });
+    expect((await listed(NOW + MIN)).approvals?.[0]).toEqual([textOf("狭めた案"), true]);
+  });
+
+  it("期限の切れた承認と、閉じた Issue の承認も取り消せる", async () => {
+    const id = await approved();
+    await snapshot(T + MIN, [8]);
+    expect((await revoke(id, { now: NOW + 30 * DAY })).body).toMatchObject({ revoked: true });
+  });
+
+  it("管理しない人と、個人のアカウントのコラボレーターは取り消せない", async () => {
+    const id = await approved();
+    for (const as of ["code-a", "code-helper", "code-lead-removed"]) {
+      expect((await revoke(id, { as })).status, as).toBe(403);
+    }
+    expect(await stored()).toMatchObject([{ revoked_at: null, revoked_by: null }]);
+  });
+
+  it("見られないリポジトリの承認は、無い ID と同じ答えで断る", async () => {
+    await send(f, { repository: HIDDEN, id: 2 });
+    const id = await approved({ repository: HIDDEN }, { as: "code-admin" });
+    for (const as of ["code-admin-external", "code-external"]) {
+      const refused = await revoke(id, { as });
+      expect(refused.status, as).toBe(404);
+      expect(refused).toEqual(await revoke("none", { as }));
+    }
+    expect(await stored()).toMatchObject([{ revoked_at: null }]);
   });
 });

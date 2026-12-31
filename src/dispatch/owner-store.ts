@@ -10,18 +10,20 @@ import {
   type Placed,
   unassigned,
 } from "../flow/core/person.ts";
-import { HandoffStore, type HandoffStoreHost } from "./handoff-store.ts";
+import { HandoffStore, type HandoffStoreHost, jsonOf } from "./handoff-store.ts";
 import { loadOwner } from "./owner-row.ts";
 
 export type { AssignResult, HandoffStoreHost } from "./handoff-store.ts";
 
 /**
- * marker: 実装の札を最後に付けた人。runOwner: 今の回の持ち主（OwnerStore の runOwner）。placed: 仕組みが担当者に入れた人の控え
+ * marker: 実装の札を最後に付けた人。runOwner: 今の回の持ち主（OwnerStore の runOwner）。placed: 仕組みが担当者に入れた人の控え。
+ * running: 回が今動いている
  */
 export type IssueOwners = {
   marker: string | null;
   runOwner: string | null;
   placed: readonly Placed[];
+  running: boolean;
 };
 
 export function initOwnerTables(sql: SqlExec): void {
@@ -31,7 +33,8 @@ export function initOwnerTables(sql: SqlExec): void {
       -- assignee: 担当者のうち人の 1 人め・author: Issue を作った人・seen_at: assignee・author を書いた出来事の時刻・
       -- run_owner: 今の回を起動したときの持ち主（作業中の数を、人ごとに数えるのに使う）・
       -- placed: 仕組みが担当者に入れた人と時刻の JSON の並び（NULL は、控える前の版が書いたきりの行）・
-      -- handoff: 書き終えていない付け替えの、担当者にする人と頼んだ時刻の JSON
+      -- handoff: 書き終えていない付け替えの、担当者にする人と頼んだ時刻の JSON・
+      -- assignees: 担当者の全員（bot も）の JSON の並び（NULL は、控える前の版が書いたきりの行）
       CREATE TABLE IF NOT EXISTS issue_owners (
         issue INTEGER PRIMARY KEY,
         marked_by TEXT,
@@ -41,7 +44,8 @@ export function initOwnerTables(sql: SqlExec): void {
         seen_at INTEGER,
         run_owner TEXT,
         placed TEXT,
-        handoff TEXT
+        handoff TEXT,
+        assignees TEXT
       );
     `);
 }
@@ -51,6 +55,7 @@ export function addOwnerColumns(
 ): void {
   addColumn("issue_owners", "placed", "TEXT");
   addColumn("issue_owners", "handoff", "TEXT");
+  addColumn("issue_owners", "assignees", "TEXT");
 }
 
 /** 回の持ち主（表 issue_owners）。トランザクションは張らない（呼ぶ側のオーケストレーターの RPC の口が張る） */
@@ -91,30 +96,32 @@ export class OwnerStore {
     const record = known ?? EMPTY_OWNER;
     const next = noteOwner(record, people, at);
     this.sql.exec(
-      `INSERT INTO issue_owners (issue, marked_by, marked_at, assignee, author, seen_at, run_owner, placed)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO issue_owners (issue, marked_by, marked_at, assignee, assignees, author, seen_at, run_owner, placed)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (issue) DO UPDATE SET
          marked_by = excluded.marked_by, marked_at = excluded.marked_at, assignee = excluded.assignee,
-         author = excluded.author, seen_at = excluded.seen_at, placed = excluded.placed`,
+         assignees = excluded.assignees, author = excluded.author, seen_at = excluded.seen_at, placed = excluded.placed`,
       issue,
       next.markedBy,
       next.markedAt,
       next.assignee,
+      jsonOf(next.assignees),
       next.author,
       next.seenAt,
       known?.runOwner ?? null,
-      next.placed === null ? null : JSON.stringify(next.placed),
+      jsonOf(next.placed),
     );
     const handoff = handoffOf(record, people, at, ownMarkAt);
     if (handoff !== null) this.handoffs.ask(issue, { login: handoff, at: now });
   }
 
-  of(issue: number): IssueOwners {
+  of(issue: number, now: number): IssueOwners {
     const record = loadOwner(this.sql, issue);
     return {
       marker: record?.markedBy ?? null,
       runOwner: this.runOwner(issue),
       placed: placedNow(record?.placed ?? null),
+      running: this.host.running(issue, now),
     };
   }
 

@@ -614,6 +614,31 @@ describe("POST /otlp/v1/logs の残し方", () => {
   });
 });
 
+describe("POST /otlp/v1/logs のフックの登録の残し方", () => {
+  it("フックの登録（hook_registered）は、出来事と出所を残し、matcher とプラグインの名前は残さない", async () => {
+    const session = newSession();
+    await postLogs(
+      logs([
+        record("hook_registered", session, 1, [
+          str("hook_event", "PreToolUse"),
+          str("hook_source", "pluginHook"),
+          str("hook_matcher", SECRET),
+          str("plugin.name", "plugin-name-ZQX81"),
+        ]),
+      ]),
+    );
+    const rows = await eventsOf(session);
+    expect(rows.map((r) => r.name)).toEqual(["claude_code.hook_registered"]);
+    expect(JSON.parse(rows[0].attributes as string)).toMatchObject({
+      hook_event: "PreToolUse",
+      hook_source: "pluginHook",
+    });
+    const text = JSON.stringify(rows);
+    expect(text).not.toContain(SECRET);
+    expect(text).not.toContain("plugin-name-ZQX81");
+  });
+});
+
 describe("POST /otlp/v1/logs の生存の印の重なり", () => {
   it("同じ回の生存の印が、Issue と回の属性からも、2 つのセッションの ID からも見つかっても、1 回だけ渡す", async () => {
     const issue = 1304;

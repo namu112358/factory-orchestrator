@@ -28,6 +28,9 @@ type Engine = {
   sawRateLimit: OnRateLimit;
 };
 
+/** 会話で進めた PR の変更ファイルだけを読みに行く合図 */
+export const FILES_CAUSE = "pull-files";
+
 /** 見直しが読む今の姿（Issue か、会話で進めた PR）。判定は github/core/observe.ts と github/core/attended.ts */
 export class PlanObserve {
   private readonly host: PlanHost;
@@ -54,14 +57,21 @@ export class PlanObserve {
   }
 
   /**
-   * 事実が、会話で進めた PR の見直しになるなら、その番号。台帳に載せた PR は PR の出来事のたびに、draft の PR は、Ready に
-   * してよくなりうる出来事（next:human を外したことを含む）で見直す
+   * 事実が、会話で進めた PR の見直しになるなら、その番号と合図。台帳に載せた PR は PR の出来事のたびに、draft の PR は、Ready に
+   * してよくなりうる出来事（next:human を外したことを含む）で見直す。ほかの PR は、頭が替わったら変更ファイルだけを読みに行く
    */
-  followed(fact: PrFact): number | null {
+  followed(fact: PrFact): { pr: number; cause: string } | null {
     const { pr } = fact;
     if (pr === null || !this.isUnbound(pr)) return null;
-    const listed = fact.kind === "pull" && issueRow(this.host.sql, pr) !== null;
-    return listed || (this.mayPass(fact) && this.draft(pr)) ? pr : null;
+    const cause = this.causeOf(fact, pr);
+    return cause === null ? null : { pr, cause };
+  }
+
+  private causeOf(fact: PrFact, pr: number): string | null {
+    if (this.mayPass(fact) && this.draft(pr)) return "pull";
+    if (fact.kind !== "pull") return null;
+    if (issueRow(this.host.sql, pr) !== null) return "pull";
+    return this.unread(pr) ? FILES_CAUSE : null;
   }
 
   private draft(pr: number): boolean {
@@ -74,21 +84,42 @@ export class PlanObserve {
     return fact.conclusion === "success" && readsCheck(fact, this.host.naming());
   }
 
-  /** 会話で進めた PR のうち、衝突したことも、Ready にすることも、チェックを待つことも無く、台帳に行を作らないもの */
-  untouched(issue: number, { pull }: Observed): boolean {
-    if (pull?.attended === undefined || issueRow(this.host.sql, issue) !== null) return false;
-    if (pull.conflict || pull.conflictPending) return false;
-    const { ready, unfinished } = pull.attended;
-    return ready !== true && unfinished !== true && !gatesMissing(pull);
+  /** 会話で進めた PR の今の頭の変更ファイルを、読みに行くか */
+  private unread(pr: number): boolean {
+    return (
+      this.engine.settings().overlapGate &&
+      this.pulls.unreadTouch(pr, this.host.naming().prAuthor) &&
+      !this.awaited(pr)
+    );
+  }
+
+  /** もう見直しを待っていれば、その見直しが変更ファイルも読む（土台が進んだ後の見直しを、衝突の計算より前に早めない） */
+  private awaited(pr: number): boolean {
+    const pending = "SELECT 1 FROM plan_pending WHERE issue = ? AND taken = 0";
+    return this.host.sql.exec(pending, pr).toArray().length > 0;
   }
 
   /**
-   * 読んだ担当者を、起動する回の持ち主に合わせて台帳に写す。読み始めた時刻（GitHub の時刻に合わせて秒に落とす）で書くのは、読む間に
-   * 届いた新しい出来事を、古い姿で消さないため
+   * 会話で進めた PR のうち、衝突したことも、Ready にすることも、チェックを待つことも無く、台帳に行を作らないもの。
+   * 変更ファイルだけを読みに行った見直しでは、衝突を見ない（push の直後は GitHub が衝突を計算中で、PR ごとに行ができるため）
+   */
+  untouched(issue: number, { pull }: Observed, cause: string): boolean {
+    if (pull?.attended === undefined || issueRow(this.host.sql, issue) !== null) return false;
+    return cause === FILES_CAUSE || this.idle(pull, pull.attended);
+  }
+
+  private idle(pull: ObservedPull, attended: NonNullable<ObservedPull["attended"]>): boolean {
+    if (pull.conflict || pull.conflictPending) return false;
+    return attended.ready !== true && attended.unfinished !== true && !gatesMissing(pull);
+  }
+
+  /**
+   * 読んだ担当者を、起動する回の持ち主に合わせて台帳に写す。読み始めた秒の直前の時刻で書くのは、読む間に
+   * 届いた新しい出来事を、古い姿で消さないため（GitHub の時刻は秒までなので、同じ秒の出来事も新しいものとする）
    */
   noteOwner(issue: number, { assignees }: Observed, started: number): void {
     const people = { sender: null, assignee: null, author: null, mark: false, assignees };
-    const at = started - (started % 1000);
+    const at = started - (started % 1000) - 1;
     this.host.owners().notePeople(issue, people, { at, now: started, ownMarkAt: null });
   }
 
@@ -126,6 +157,8 @@ export class PlanObserve {
       knownGates: knownGates(host.sql, started),
       wasReady: (sha) => this.pulls.wasReady(pr, sha),
       isWriter: (name) => host.isWriter(name),
+      wantFiles: this.engine.settings().overlapGate,
+      touchSha: this.pulls.touchSha(pr),
     });
     const pull = read.observed?.pull ?? null;
     this.noteReadyHead(pull);
