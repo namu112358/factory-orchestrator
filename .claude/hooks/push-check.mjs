@@ -3,6 +3,7 @@
 // レビュー役の合格は、git の pre-push フック（prereview-push.mjs）が見る。ここでは、それが入っていることだけを確かめる。
 // 突き返したものと、検査ごとにかかった時間は記録し、push-report.mjs が PR に残す。
 // 断り方（終了コード 2 と、理由の標準エラー）は https://code.claude.com/docs/en/hooks-reference による。
+// 終わらなかったとき（時間切れ・例外）も断る。このプロセスごと落ちたときは、起動役の push-check.sh が断る。
 // テストは、数秒で済み、CI でよく落ちていた test:scripts だけを流し、ほかは CI に任せる（待つ時間のほうが長くなるため）。
 
 import { spawnSync } from "node:child_process";
@@ -19,6 +20,12 @@ export const CHECKS = ["typecheck", "format:check", "lint", "test:scripts", "lin
 /** 理由に載せる、出力の末尾の長さ */
 export const TAIL_CHARS = 4_000;
 
+/**
+ * 検査の全部にかけてよい時間。settings.json の期限（300 秒）で打ち切られると、Claude Code は push を通すので、その前に自分で断る。
+ * 環境変数は試験で短くするためで、延ばせない
+ */
+const LIMIT_MS = Math.min(270_000, Number(process.env.PUSH_CHECK_LIMIT_MS) || Infinity);
+
 export const NO_DEPS =
   "依存（node_modules）が無いので、push の前の検査を流せない。pnpm install を流してから、もう一度送る。";
 
@@ -26,27 +33,47 @@ export const NO_DEPS =
  * package.json のスクリプトを流す。pnpm を PATH から探さないよう、今の node の --run で流す
  * @param {string} script
  * @param {string} root
- * @returns {{ status: number | null, output: string }}
+ * @param {number} ms 待つ時間
+ * @returns {{ status: number | null, output: string, timedOut?: boolean }}
  */
-export function runScript(script, root) {
+export function runScript(script, root, ms = LIMIT_MS) {
   const result = spawnSync(process.execPath, ["--run", script], {
     cwd: root,
     encoding: "utf8",
+    // 0 は「待ち続ける」になる
+    timeout: Math.max(1, Math.round(ms)),
+    // 時間切れで、node --run が起こした子（tsc など）も一緒に止めるために、別のプロセスグループにする
+    detached: true,
     maxBuffer: 64 * 1024 * 1024,
     // CI の check と同じく、wrangler の利用の記録を Cloudflare へ送らない
     env: { ...process.env, WRANGLER_SEND_METRICS: "false" },
   });
+  const timedOut = result.error?.code === "ETIMEDOUT";
+  if (timedOut) killGroup(result.pid);
   const error = result.error ? `\n${result.error.message}` : "";
-  return { status: result.status, output: `${result.stdout ?? ""}${result.stderr ?? ""}${error}` };
+  const output = `${result.stdout ?? ""}${result.stderr ?? ""}${error}`;
+  // 打ち切りの合図を受けて、自分で 0 で終わることがある
+  return timedOut ? { status: null, output, timedOut } : { status: result.status, output };
+}
+
+/** @param {number} pid */
+function killGroup(pid) {
+  try {
+    process.kill(-pid, "SIGKILL");
+  } catch {
+    // もう全部終わっている
+  }
 }
 
 /**
- * @param {string} script
- * @param {string} output
+ * @param {{ script: string, output: string, timedOut?: boolean }} failed
  */
-export function failReason(script, output) {
+export function failReason({ script, output, timedOut }) {
   const tail = output.length > TAIL_CHARS ? `…${output.slice(-TAIL_CHARS)}` : output;
-  return `push の前の検査（pnpm run ${script}）が落ちた。直して commit してから、もう一度送る（フックを回り込まない）。\n${tail.trim()}`;
+  const what = timedOut
+    ? `push の前の検査が時間切れになった（${Math.round(LIMIT_MS / 1000)} 秒。pnpm run ${script} の途中）。確かめていない commit は送らない。pnpm run ${script} を手で流して、遅い原因を直してから`
+    : `push の前の検査（pnpm run ${script}）が落ちた。直して commit してから`;
+  return `${what}、もう一度送る（フックを回り込まない）。\n${tail.trim()}`;
 }
 
 /**
@@ -176,7 +203,7 @@ function saveRuns(dir, runs) {
   }
 }
 
-/** @typedef {{ script: string, passed: boolean, output: string, ms: number, at: string }} CheckRun at は終わった時刻 */
+/** @typedef {{ script: string, passed: boolean, output: string, timedOut?: boolean, ms: number, at: string }} CheckRun at は終わった時刻 */
 
 /**
  * @param {string} root
@@ -187,10 +214,11 @@ function runChecks(root, run) {
   const runs = [];
   for (const script of CHECKS) {
     const from = performance.now();
-    const { status, output } = run(script, root);
+    // performance.now() は、このプロセスの始まりから数える
+    const { status, output, timedOut } = run(script, root, LIMIT_MS - from);
     const passed = status === 0;
     const ms = Math.round(performance.now() - from);
-    runs.push({ script, passed, output, ms, at: new Date().toISOString() });
+    runs.push({ script, passed, output, timedOut, ms, at: new Date().toISOString() });
     if (!passed) break;
   }
   return runs;
@@ -224,7 +252,7 @@ function checkRefusal({ dir, ours, root }, run) {
   const runs = runChecks(root, run);
   if (ours) saveRuns(dir, runs);
   const failed = runs.find(({ passed }) => !passed);
-  return failed ? failReason(failed.script, failed.output) : null;
+  return failed ? failReason(failed) : null;
 }
 
 /**
@@ -246,16 +274,24 @@ export function decide(input, { root, run = runScript, exists = existsSync } = {
 }
 
 async function main() {
-  const result = decide(await readInput());
-  if (result.decision !== "deny") return 0;
-  process.stderr.write(`${result.reason}\n`);
+  const input = await readInput();
+  const reason = refusalOf(input);
+  if (reason === undefined) return 0;
+  process.stderr.write(`${reason}\n`);
   return 2;
 }
 
-if (isMain(import.meta.url)) {
-  const code = await main().catch((error) => {
-    process.stderr.write(`push-check: 検査を流せなかったので通します（${error?.message ?? error}）\n`);
-    return 0;
-  });
-  process.exit(code);
+/**
+ * @param {any} input
+ * @returns {string | undefined} 断る理由。送るコマンドなら、判定の途中の例外でも断る
+ */
+function refusalOf(input) {
+  if (pushCommand(input) === null) return undefined;
+  try {
+    return decide(input).reason;
+  } catch (error) {
+    return `push の前の検査を流せなかった（${error?.stack ?? error}）。確かめていない commit は送らない。原因を直してから、もう一度送る（フックを回り込まない）。`;
+  }
 }
+
+if (isMain(import.meta.url)) process.exit(await main());
