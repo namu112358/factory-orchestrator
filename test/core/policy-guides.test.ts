@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 
 import { policyComment } from "../../src/dispatch/core/policy-comment.ts";
-import { policyOf } from "../../src/flow/core/change-class.ts";
+import { approvalReason, policyOf } from "../../src/flow/core/change-class.ts";
 import { proposalText } from "../../src/ingest/core/proposals.ts";
 
 const read = (path: string) => readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
@@ -70,5 +70,20 @@ describe("方針の行の形", () => {
       expires_at: 1,
     });
     assert.ok(comment.startsWith(`${prefix}${ID} -->`));
+  });
+});
+
+describe("型の確かめ方（docs/jobs/classify.md）", () => {
+  const guide = read("docs/jobs/classify.md");
+  const picked = /区分: \(([^)]+)\) —/u.exec(guide)?.[1]?.split("|") ?? [];
+
+  it("手順が選ぶ区分は、自律型では待たせず、慎重型では手順に書いた要約で待たせる", () => {
+    assert.ok(picked.length > 0);
+    for (const kind of picked) {
+      const body = `区分: ${kind} — a`;
+      assert.equal(approvalReason(body, [], "hotl"), undefined, kind);
+      const reason = approvalReason(body, [], "hitl");
+      assert.ok(reason !== undefined && guide.includes(`「${reason}」`), kind);
+    }
   });
 });
