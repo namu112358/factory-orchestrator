@@ -15,7 +15,7 @@ import { handleSessionWork } from "./dispatch/session-work.ts";
 import { recheckStoredApp, withStoredApp } from "./dispatch/stored-app.ts";
 import { connectionsUnknown, withStoredConnections } from "./dispatch/stored-connections.ts";
 import { publishToConsole } from "./dispatch/stored-ports.ts";
-import { pickThreadReviews } from "./dispatch/thread-review-pick.ts";
+import { askThreadReviews } from "./dispatch/thread-review-pick.ts";
 import { otherAccountCheck } from "./github/other-account.ts";
 import { forwardPendingSafely } from "./ingest/forward.ts";
 import { handleGithub, handleSignal } from "./ingest/ingest.ts";
@@ -274,16 +274,16 @@ async function runWatches(scoped: Env, now: number): Promise<void> {
   ]);
 }
 
-/** レビューのスレッドの見直す判定を選び、期限の過ぎた控えと結果を消す */
+/** レビューのスレッドの判定の見直しを頼み、期限の過ぎた控えと結果を消す */
 async function reviewJudgments(
   env: Env,
   skip: ReturnType<typeof otherAccountCheck>,
 ): Promise<void> {
   await eachWatched(
     env,
-    (scoped) => pickThreadReviews(scoped, Date.now()),
+    (scoped) => askThreadReviews(scoped, Date.now()),
     (repository, error) => {
-      console.error("スレッドの判定の見直しを選べませんでした", repository, error);
+      console.error("スレッドの判定の見直しを頼めませんでした", repository, error);
       reportCaughtError(error, "scheduled");
     },
     skip,
