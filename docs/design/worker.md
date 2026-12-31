@@ -405,11 +405,11 @@ PR の中身を読んで危なさを分ける役を、リポジトリごとの�
 `/claim` は、その回を取れたのが先の 1 つなら、仕事の中身（`job`・ブランチの名前 `branch`・PR の向き先 `base`。`docs/design/naming.md`）と、その回だけに効く合言葉を返します（オーケストレーターのトランザクションの中で、core の `claim` と、回ごとに 1 行の記録で決める）。取れなければ「何もせずに終える」を返します。どちらも 200 です。鍵が合わない・空なら 401、本文の形が合わなければ 400 です。
 
 ```json
-{ "claimed": true, "action": "work", "issue": 7, "run": 2, "job": "implement", "token": "<43 文字>", "done_url": "https://<Worker の URL>/done", "pr_creator": "routine", "explainer": true, "auto_scope": { "risk": "<上限のラベル>", "effort": "<上限のラベル>" }, "merge_mode": "hitl", "approval_kinds": ["守りを弱める", "…"] }
+{ "claimed": true, "action": "work", "issue": 7, "run": 2, "job": "implement", "token": "<43 文字>", "done_url": "https://<Worker の URL>/done", "pr_creator": "app", "explainer": true, "auto_scope": { "risk": "<上限のラベル>", "effort": "<上限のラベル>" }, "merge_mode": "hitl", "approval_kinds": ["守りを弱める", "…"] }
 { "claimed": false, "action": "exit" }
 ```
 
-`pr_creator` は、PR を作る App（`GITHUB_PR_APP_ID`。無ければ読み書きの App の `GITHUB_APP_ID`）と秘密鍵（読み書きの App と同じ App なら `GITHUB_APP_PRIVATE_KEY`、別の App なら `GITHUB_PR_APP_PRIVATE_KEY`）がそろい、`GITHUB_REPOSITORY` が読めれば `app`、ほかは `routine` です。`app` のとき、Routine は PR を作らず、`/done` の `pull_request` で渡します（下）。
+`pr_creator` は、PR を作る App（`GITHUB_PR_APP_ID`。無ければ読み書きの App の `GITHUB_APP_ID`）と秘密鍵（読み書きの App と同じ App なら `GITHUB_APP_PRIVATE_KEY`、別の App なら `GITHUB_PR_APP_PRIVATE_KEY`）がそろい、`GITHUB_REPOSITORY` が読めれば `app`、ほかは `routine` です。Routine は PR を作らず、`/done` の `pull_request` で渡します（下）。`app` でなければ、PR を作る手段が無いので、実装の回は作り始める前に、見直しの回は作り直しを選ばずに、足りない値を Issue に書いて `blocked` で止まります（手順は `docs/jobs/implement.md` の「PR を作る App が無いとき」）。起動は止めません。止まった理由を Issue に残すためです。
 
 `explainer` は、`/done` の `pull_request` で `explainer` を受けられる印です。`pull_request` は知らない項目があると断るので、手順書は、この印を見てから送ります（印の無い古い Worker に送ると、PR を作れなくなる）。
 

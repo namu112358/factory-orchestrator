@@ -17,7 +17,7 @@ D1 は作りません（同じアカウントの Worker は 1 つを共有する
 
 1. **決める**: 見るリポジトリ（`owner/name`）・Worker の名前・キューの名前の頭（`QUEUE_PREFIX`）を決めます（付け方は [deploy.md](deploy.md) の「名前の決め方」）。分けて配る考え方とキューの名前の付け方は [repositories.md](../design/repositories.md) の「決めたこと」「Worker をもう 1 つ配る手順」にあります。今の仕組みが動いているリポジトリに影で並べるときは、先に [shadow.md](shadow.md) の「先に結論」「前提」を読みます。
 2. **D1 の形を確かめる**: `migrations/` を最後まで当ててあること（2 つめのリポジトリは、`0031_repository_split.sql` を当てる前の D1 には入りません）。
-3. **GitHub App を入れる（人）**: 見るリポジトリのアカウントの GitHub App（非公開。アカウントごとに 1 つ）を、見るリポジトリに入れます。そのアカウントにまだ App が無ければ、[setup.md](setup.md) の「秘密の値を置く」の権限で作ります。オーケストレーターは、この App のインストールのトークンで読み書きし（`GITHUB_APP_ID`・`GITHUB_APP_PRIVATE_KEY`）、AI が作った PR も作ります（App の Pull requests は Read and write。`GITHUB_PR_APP_ID` は、PR を別の App に作らせるときだけ置きます）。個人のトークン（`GITHUB_READ_TOKEN`・`GITHUB_WRITE_TOKEN`）は、App を使わないときだけ置きます。
+3. **GitHub App を入れる（人）**: 見るリポジトリのアカウントの GitHub App（非公開。アカウントごとに 1 つ）を、見るリポジトリに入れます。そのアカウントにまだ App が無ければ、[setup.md](setup.md) の「秘密の値を置く」の権限で作ります。オーケストレーターは、この App のインストールのトークンで読み書きし（`GITHUB_APP_ID`・`GITHUB_APP_PRIVATE_KEY`）、AI が作った PR も作ります（App の Pull requests は Read and write。`GITHUB_PR_APP_ID` は、PR を別の App に作らせるときだけ置きます）。**App の値が無いと、AI の実装は始まる前に止まり、Issue で値を置くよう頼みます**（人の名義の PR を作らないため）。個人のトークン（`GITHUB_READ_TOKEN`・`GITHUB_WRITE_TOKEN`）は、App を使わないときだけ置きます（AI の PR は作れません）。
 4. **GitHub の環境と値（人）**: [deploy.md](deploy.md) の「初めて入れる」の 3 に従い、Worker の GitHub の環境を作り、配りの値と Worker の値（`WORKER_SECRET_<名前>`・`WORKER_VAR_<名前>`）を置きます。どの値を置くか（台帳で指すときに置かない値も）は [setup.md](setup.md) の「見るリポジトリの指し方」と、[repositories.md](../design/repositories.md) の「環境に置く値」「秘密の値」です。
 5. **キューを作る（スクリプト）**: 下の「スクリプトで作る」を、まず dry-run で流し、`--apply` で作ります。この段で、ラベルと Webhook も一緒に作れます。Webhook の秘密の値がまだ無ければ、Webhook だけ後（7 で配った後）で、もう一度流して作ります。
 6. **配る Worker に並べる（人）**: 環境の名前を、リポジトリの変数 `DEPLOY_ENVIRONMENTS` に足します。配りは、必ず要る秘密の値か、GitHub に書く資格（App の 2 つか `GITHUB_WRITE_TOKEN`）が環境に無いと止まります（名前・要るかどうか・用途は `src/repository/core/env-names.ts` の表 1 か所）。
@@ -102,7 +102,7 @@ npx wrangler d1 execute routines-metrics --remote --command \
 - 読めない書き方: 空の項目（終わりのカンマも）・`/` か `!` で始まる・`*`・`\`・改行を含む・`.` や `..` や `//` を含む。1 つでもあると、AI の回の PR は、変えたファイルによらず持ち主を待ち、どれが読めないかがチェック `merge-approval` に出ます。配列など、文字列でない値も同じです。
 - 前もって要るもの: `merge-approval` が付くように、管理画面で「レビューする対象」を選びます。待たせるときの結果は `neutral` で、必須チェックに入れただけでは止まりません。リポジトリのマージの決まりに「`merge-approval` が `success` でなければ、持ち主の Approve を待つ」を入れます（このリポジトリの `.mergify.yml` の形）。
 - この設定で待つ PR が draft でなくなると、回の持ち主（その Issue の実装を始めた人）にレビューを頼みます。PR ごとに 1 回だけです。持ち主が分からない・持ち主が PR の作者のときは頼めないので、チェック `merge-approval` で見ます。
-- PR を作る前に断るのは、オーケストレーターの App が PR を作るリポジトリ（`pr_creator` が `app`）だけです。
+- PR を作る前に断るのは、AI の回が `/done` で PR を作らせるときです。PR を作る App の値が無いリポジトリでは、その前に AI の実装が止まります。
 - 台帳に行の無いリポジトリ（Worker の環境変数だけで動く）では、Worker の変数 `PROTECTED_PATHS` に同じ形で置きます。行を足したら、行に書き直します（継がない）。
 
 ## draft の間に通らないものが無いかを確かめる
