@@ -139,7 +139,7 @@ function NameCell({ node, depth, open }: Pick<RowProps, "node" | "depth" | "open
   return (
     // max-w-0 が無いと、長い名前が列を押し広げて、横にはみ出す
     <td title={`${kind} ${name}`.trim()} className="w-full max-w-0 px-2">
-      <div className={cn("flex h-7.5 items-center gap-1.5", INDENTS[depth] ?? INDENTS.at(-1))}>
+      <div className={cn("flex min-h-7.5 items-center gap-1.5", INDENTS[depth] ?? INDENTS.at(-1))}>
         <ChevronRightIcon
           aria-hidden="true"
           className={cn(
@@ -148,7 +148,8 @@ function NameCell({ node, depth, open }: Pick<RowProps, "node" | "depth" | "open
             children.length === 0 && "invisible",
           )}
         />
-        <span className="min-w-0 truncate">
+        {/* 狭い幅で切ると、どのエージェントの何の役目かが読めないので、折り返す */}
+        <span className="min-w-0 wrap-anywhere @2xl/main:truncate">
           {kind} <span className="text-muted-foreground">{name}</span>
         </span>
         {result !== null && (
