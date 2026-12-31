@@ -130,7 +130,7 @@ function Notes({ note, error }: Readonly<{ note: string | null; error: Error | n
 const TITLES = /^#{1,6}[ \t]+(変えてよいこと|含まないこと|戻し方)[ \t]*$/mu;
 
 /** 承認するのは原文なので、節の見出しだけを目立たせ、ほかは隠しコメントも含めてそのまま出す */
-function PolicyText({ text }: Readonly<{ text: string }>) {
+export function PolicyText({ text }: Readonly<{ text: string }>) {
   // 題を囲んで分けるので、奇数番めが題になる
   const parts = text.split(TITLES).map((part) => part.trim());
   return (
