@@ -399,6 +399,9 @@ describe("A. Mergify の門を縛る（.mergify.yml）", () => {
       ".pullfrog/label.md",
       "src/flow/core/rules.ts",
       "docs/jobs/implement.md",
+      // 番人のファイルから分けた、判定に関わらない部品
+      "src/repository/core/feature-settings.ts",
+      "src/console/managed-list.ts",
     ];
     for (const path of guarded) assert.match(path, pattern, path);
     for (const path of free) assert.doesNotMatch(path, pattern, path);
