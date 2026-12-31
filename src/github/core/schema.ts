@@ -173,6 +173,10 @@ export const eventShape = record({
     pull_requests: rows(pullShape),
   }),
   review: orEmpty(reviewShape),
+  /** status の出来事だけが、一番上に持つ欄 */
+  sha: text,
+  state: text,
+  context: text,
   sender: nested({ login: text }),
 });
 
