@@ -9,19 +9,24 @@ import { TraceOverview } from "./trace-overview.tsx";
 import { TraceTree } from "./trace-tree.tsx";
 
 /** 表示する区間は 1 つだけ持ち、全体図・軸・棒で同じものを使う */
-export function TraceChart({ spans }: Readonly<{ spans: readonly Span[] }>) {
+function useShownRange(spans: readonly Span[]) {
   /** null は全体。時刻で持ち、読み直しで全体が延びても同じ区間を見せる */
   const [zoomed, setZoomed] = useState<Period | null>(null);
-  const [selected, setSelected] = useState<string | null>(null);
-  const chart = useRef<HTMLDivElement>(null);
-  const tree = useMemo(() => treeOf(spans), [spans]);
-  const place = useMemo(() => placeOf(tree, selected), [tree, selected]);
   const whole = useMemo(() => rangeOf(spans), [spans]);
   const range = useMemo(() => {
     if (whole === null) return null;
     const shown = zoomed === null ? null : fitTo(whole, zoomed);
     return { ...(shown ?? whole), origin: whole.from };
   }, [whole, zoomed]);
+  return { whole, range, setZoomed };
+}
+
+export function TraceChart({ spans }: Readonly<{ spans: readonly Span[] }>) {
+  const { whole, range, setZoomed } = useShownRange(spans);
+  const [selected, setSelected] = useState<string | null>(null);
+  const chart = useRef<HTMLDivElement>(null);
+  const tree = useMemo(() => treeOf(spans), [spans]);
+  const place = useMemo(() => placeOf(tree, selected), [tree, selected]);
   // 押した行を、下に留めた詳細の裏に隠さない
   useEffect(() => {
     chart.current?.querySelector("[aria-selected=true]")?.scrollIntoView({ block: "nearest" });

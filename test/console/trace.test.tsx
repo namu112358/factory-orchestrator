@@ -445,6 +445,16 @@ describe("行の詳細", () => {
     expect(other.slice(4, 7)).toEqual([split, linked, "呼び出しの回数: AI 記録なし・道具 4 回"]);
   });
 
+  it("どのサブエージェントか分からない分は、費用をほかの行へ移したことを出し、推定とは書かない", async () => {
+    const over = { name: "unknown-subagent", cost_usd: 0, ai_calls: 5 };
+    await open({ spans: [agent("main", [0, 9]), agent("unknown", [1, 2], over)] });
+    expect((await choose("どのサブエージェントか記録なし")).slice(3, 6)).toEqual([
+      "費用: $0.00",
+      "費用の根拠: 時刻で結べた分は含まない（それぞれのサブエージェントの費用に入る）",
+      "呼び出しの回数: AI 5 回・道具 0 回",
+    ]);
+  });
+
   it("キーボードだけで選び、詳細からその区間に拡大し、閉じると元の行に戻る", async () => {
     await open({ spans: TREE });
     const user = userEvent.setup();
