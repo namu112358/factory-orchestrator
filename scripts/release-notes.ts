@@ -17,13 +17,14 @@ import {
   type Section,
 } from "./release-config.ts";
 
-type Entry = { scope: string | undefined; text: string; links: string; closes: string };
+type Entry = { scope: string | undefined; text: string; links: string; issues: string };
 
 const ENTRY_HEAD = /^\* (?:\*\*([^*]+?):\*\* )?/u;
 const ENTRY_TEXT = /(.+?)((?: \(\[[^\]]+\]\([^)\s]+\)\))*)/u;
-// release-please は、commit の本文の `Closes #<番号>` を行の末尾に `, closes [#<番号>](<URL>) …` で足す
-const ENTRY_CLOSES = /(?:, closes ((?:\[[^\]]+\]\([^)\s]+\)[ ,]*)+))?$/u;
-const ENTRY = new RegExp(ENTRY_HEAD.source + ENTRY_TEXT.source + ENTRY_CLOSES.source, "u");
+// release-please は、commit の本文の終わりの `Closes #<番号>` も `Refs #<番号>` も、行の末尾に同じ `, refs [#<番号>](<URL>) …` で足す。
+// `, closes` は、Action の v5.0.2 までの形
+const ENTRY_ISSUES = /(?:, (?:refs|closes) ((?:\[[^\]]+\]\([^)\s]+\)[ ,]*)+))?$/u;
+const ENTRY = new RegExp(ENTRY_HEAD.source + ENTRY_TEXT.source + ENTRY_ISSUES.source, "u");
 const LINK = /\(\[([^\]]+)\]\(([^)\s]+)\)\)/gu;
 const REF = /\[([^[\]]+)\]\(([^)\s]+)\)/gu;
 
@@ -40,9 +41,9 @@ const linkCell = (links: string): string => {
   return (prs.length > 0 ? prs : all).map((l) => `[${l.text}](${l.url})`).join(" ");
 };
 
-/** 閉じた Issue のリンク */
-const issueCell = (closes: string): string =>
-  [...closes.matchAll(REF)].map(([, text, url]) => `[${text}](${url})`).join(" ");
+/** 結んだ Issue（閉じたとは限らない）のリンク */
+const issueCell = (issues: string): string =>
+  [...issues.matchAll(REF)].map(([, text, url]) => `[${text}](${url})`).join(" ");
 
 const cell = (s: string): string => s.replaceAll("|", String.raw`\|`);
 
@@ -56,7 +57,7 @@ const trimBlank = (lines: string[]): string[] => {
 const parseEntry = (line: string): Entry | undefined => {
   const m = ENTRY.exec(line);
   if (m === null) return undefined;
-  return { scope: m[1], text: m[2]!, links: m[3] ?? "", closes: m[4] ?? "" };
+  return { scope: m[1], text: m[2]!, links: m[3] ?? "", issues: m[4] ?? "" };
 };
 
 type Notes = {
@@ -141,7 +142,7 @@ export const rewriteNotes = (
       entries.filter(pick).map((e) => {
         const text = withScope && e.scope !== undefined ? `**${e.scope}:** ${e.text}` : e.text;
         const type = typeOf.get(section) ?? cell(section);
-        return `| ${type} | ${cell(text)} | ${linkCell(e.links)} | ${issueCell(e.closes)} |`;
+        return `| ${type} | ${cell(text)} | ${linkCell(e.links)} | ${issueCell(e.issues)} |`;
       }),
     );
 
