@@ -73,16 +73,17 @@ const PULL_PHASES: ReadonlySet<Phase | null> = new Set([
   "approve-wait",
   "fix-wait",
   "fixing",
-  "human-wait",
 ]);
 
-/** マージは記録に入ったが、その後の見直しがまだ無い（止めたリポジトリでは、ずっと来ない） */
+/**
+ * 状態を見た（seenAt）後に、待っていた PR がマージされた。見直しが来れば状態が変わるが、止めたリポジトリでは、ずっと来ない。
+ * 人待ちは、マージで解けない理由もあるので、移さない。since は、見直しても状態が同じなら進まないので使わない
+ */
 const justMerged = (
-  { phase, since }: Listed,
-  pr: number | null,
+  { phase }: Listed,
+  { pr, seenAt }: { pr: number | null; seenAt: number },
   merged: readonly MergedPull[],
-): boolean =>
-  PULL_PHASES.has(phase) && merged.some((m) => m.pr === pr && (since ?? 0) <= m.merged_at);
+): boolean => PULL_PHASES.has(phase) && merged.some((m) => m.pr === pr && seenAt < m.merged_at);
 
 /** open: 開いている Issue の列（列に入れないものは null） */
 function endedBy({ issues }: MergedPull, open: ReadonlyMap<number, Column | null>) {
@@ -143,21 +144,24 @@ function goingCard({ issue, pr, standing, column }: Going, live: boolean): Card[
   ];
 }
 
-/** manual: 自動に回っていない Issue の数。merged: 今日マージした PR */
+/** readAt: 控えを読んだ時刻。manual: 自動に回っていない Issue の数。merged: 今日マージした PR */
 export function boardOf(
   listed: readonly SnapshotIssue[],
   read: {
+    readAt: number;
     setting: Setting;
     reviews: ReadonlyMap<number, readonly Review[]>;
     pulls: ReadonlyMap<number, number>;
     merged: readonly MergedPull[];
   },
 ): { manual: number; cards: Card[] } {
-  const { setting, reviews, pulls, merged } = read;
+  const { readAt, setting, reviews, pulls, merged } = read;
   const going = listed.flatMap((before): Going[] => {
-    const issue = withReviews(before, reviews.get(before.issue) ?? []);
+    const later = reviews.get(before.issue) ?? [];
+    const issue = withReviews(before, later);
+    const seenAt = Math.max(readAt, ...later.map(({ at }) => at));
     const pr = pulls.get(before.issue) ?? null;
-    if (issue === null || justMerged(issue, pr, merged)) return [];
+    if (issue === null || justMerged(issue, { pr, seenAt }, merged)) return [];
     const standing = standingOf(issue, setting);
     return [{ issue, pr, standing, column: columnOf(issue, standing) }];
   });

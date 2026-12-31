@@ -43,6 +43,7 @@ const board = (
   { mode = "live", reviews = [], pulls = [], merged = [] }: Given = {},
 ) =>
   boardOf(issues, {
+    readAt: 40,
     setting: { mode, autoRefine: true },
     reviews: new Map([[1, reviews]]),
     pulls: new Map(pulls),
@@ -139,13 +140,7 @@ describe("今日マージ", () => {
 
   it("見直しがまだ無くても、待っていた PR がマージされていれば移す", () => {
     const given: Given = { pulls: [[1, 9]], merged: [pullOf()] };
-    for (const phase of [
-      "review-wait",
-      "approve-wait",
-      "fix-wait",
-      "fixing",
-      "human-wait",
-    ] as const) {
+    for (const phase of ["review-wait", "approve-wait", "fix-wait", "fixing"] as const) {
       assert.deepEqual(at(given, { phase }), [[1, 9, "merged", "題"]], phase);
     }
   });
@@ -156,10 +151,23 @@ describe("今日マージ", () => {
     assert.deepEqual(working, [[1, 9, "build", "題"]]);
     const next = at({ pulls: [[1, 10]], merged }, { phase: "review-wait" });
     assert.deepEqual(next, [[1, 10, "review", "題"]]);
-    const later = at({ pulls: [[1, 9]], merged }, { phase: "review-wait", since: 51 });
-    assert.deepEqual(later, [[1, 9, "review", "題"]]);
-    const asked = at({ pulls: [[1, 9]], merged }, { phase: "human-wait", since: 51 });
-    assert.deepEqual(asked, [[1, 9, "you", "題"]]);
+  });
+
+  it("マージの後に見直しても状態が同じなら、since が古くても今の列に残す", () => {
+    for (const phase of ["review-wait", "fixing"] as const) {
+      const reviews: Review[] = [{ phase, wait: null, at: 51 }];
+      const cards = at({ pulls: [[1, 9]], merged: [pullOf()], reviews }, { phase });
+      assert.notEqual(cards[0]?.[2], "merged", phase);
+      const listed = at({ pulls: [[1, 9]], merged: [pullOf({ merged_at: 39 })] }, { phase });
+      assert.notEqual(listed[0]?.[2], "merged", phase);
+    }
+  });
+
+  it("人待ちは、どの理由でも、PR がマージされてもあなたの番に残す", () => {
+    for (const wait of WAIT_REASONS) {
+      const cards = at({ pulls: [[1, 9]], merged: [pullOf()] }, { phase: "human-wait", wait });
+      assert.deepEqual(cards, [[1, 9, "you", "題"]], wait);
+    }
   });
 
   it("自動に回らなくなった Issue の PR は、件数にも今日マージにも入れる", () => {
