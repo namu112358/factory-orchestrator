@@ -1,6 +1,4 @@
-import { REVIEW_WRITERS } from "../../flow/core/rules.ts";
-import { record } from "../../flow/core/schema.ts";
-import { id, nested, orNull, read, text } from "../../github/core/schema.ts";
+import { recordComment, type RecordComment } from "./record-comment.ts";
 
 /**
  * push の前に手元で突き返された記録・検査にかかった時間・役とコマンドの種類のコメント（`.claude/hooks/push-report.mjs` の commentBody が書く）を読む。
@@ -43,16 +41,10 @@ type Activity = {
   id: string;
 };
 
-export type FindingsComment = {
-  pr: number;
-  /** 記録の置き場（セッションのコンテナごと） */
-  clone: string;
+export type FindingsComment = Omit<RecordComment, "lines"> & {
   findings: Finding[];
   times: CheckTime[];
   activities: Activity[];
-  login: string | null;
-  /** author_association だけで、書き込みの権限のある人と分かるか */
-  trusted: boolean;
 };
 
 const MARKER = /^<!-- push-check-findings clone=([0-9a-f-]{36}) -->$/u;
@@ -62,14 +54,6 @@ const TIME =
   /^\| (?<name>[\w:-]+) \| (?<verdict>突き返し|合格) \| (?<seconds>\d+\.\d) \| (?<head>[0-9a-f]{7}) \| (?<iso>[0-9TZ:.-]+) \|$/u;
 const ACTIVITY = /^\| (?<kind>agent|bash) \| (?<word>[a-z]+) \| (?<id>[A-Za-z0-9_-]{1,64}) \|$/u;
 const FENCE = /^(`{3,})text$/u;
-
-const WRITTEN: ReadonlySet<string | null> = new Set(["created", "edited"]);
-
-const commentShape = record({
-  action: text,
-  issue: nested({ number: id, pull_request: orNull(record({})) }),
-  comment: nested({ body: text, author_association: text, user: nested({ login: text }) }),
-});
 
 const verdictOf = (word: string | undefined) => (word === "合格" ? "pass" : "stop");
 
@@ -144,27 +128,10 @@ function recordsIn(
   };
 }
 
-/** PR に書いた・書き直したコメント */
-function pullComment(event: string, payload: unknown) {
-  const p = event === "issue_comment" ? read(commentShape, payload) : null;
-  if (p === null || !WRITTEN.has(p.action) || p.issue.pull_request === null) return null;
-  return p.issue.number === null ? null : { pr: p.issue.number, comment: p.comment };
-}
-
-/** 記録のコメントでなければ null。書き手を信じてよいかは決めない（公開のリポジトリでは、誰でも同じ形のコメントを書ける） */
+/** 記録のコメントでなければ null。書き手を信じてよいかは決めない */
 export function findingsComment(event: string, payload: unknown): FindingsComment | null {
-  const written = pullComment(event, payload);
-  if (written === null) return null;
-  const { pr, comment } = written;
-  // 画面で直したコメントは、改行が CRLF になる
-  const lines = (comment.body ?? "").replaceAll("\r\n", "\n").split("\n");
-  const clone = MARKER.exec(lines[0] ?? "")?.[1];
-  if (clone === undefined) return null;
-  return {
-    pr,
-    clone,
-    ...recordsIn(lines),
-    login: comment.user.login,
-    trusted: REVIEW_WRITERS.includes(comment.author_association ?? ""),
-  };
+  const comment = recordComment(event, payload, MARKER);
+  if (comment === null) return null;
+  const { lines, ...rest } = comment;
+  return { ...rest, ...recordsIn(lines) };
 }
