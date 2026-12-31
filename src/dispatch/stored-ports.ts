@@ -4,6 +4,7 @@ import { appInstallationPermissions, appSelf } from "../github/read-token.ts";
 import { TOOL_SETTINGS } from "../repository/core/naming.ts";
 import { missingAppPermissions } from "./core/app-permissions.ts";
 import { axiomConfigOf, type AxiomVars } from "./core/axiom-target.ts";
+import { parseFirePortOrder } from "./core/fire-budget.ts";
 import {
   DEFAULT_PORTS_NAME,
   type PortKind,
@@ -238,6 +239,8 @@ function workerFacts(
     tools: placed(TOOL_SETTINGS),
     // 管理画面が、リポジトリごとの設定が無いときの、同時に進める数を出すのに使う
     limits: placed(LIMIT_VARS),
+    // 同じく、起動用 API の使い方を出すのに使う
+    fire_port_order: parseFirePortOrder(placed(["FIRE_PORT_ORDER"])["FIRE_PORT_ORDER"]).order,
   };
 }
 

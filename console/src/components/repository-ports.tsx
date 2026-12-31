@@ -1,14 +1,19 @@
+import { useQuery } from "@tanstack/react-query";
 import { PlusIcon } from "lucide-react";
 
 import { AccountRests } from "@/components/account-rests";
+import { QueryErrorNote } from "@/components/error-note";
 import { PersonPorts } from "@/components/person-ports";
 import { PortOrder } from "@/components/port-order";
+import { PortOrderChoice } from "@/components/port-order-choice";
 import { RepositoryHeading } from "@/components/repository-heading";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 
+import type { Port } from "../lib/api.ts";
+import { portOrdersQuery } from "../lib/port-order-api.ts";
 import { byLogin } from "../lib/port-order.ts";
-import type { RepositoryView } from "../lib/repository-view.ts";
+import { type RepositoryView, rowOf } from "../lib/repository-view.ts";
 
 type Props = Readonly<{
   account: string;
@@ -77,7 +82,24 @@ function PortList({ account, view, onRegister }: Props) {
           ))}
         </ul>
       )}
-      <PortOrder ports={ports} />
+      <PortUsage account={account} name={name} ports={ports} />
     </section>
+  );
+}
+
+type UsageProps = Readonly<{ account: string; name: string; ports: readonly Port[] }>;
+
+function PortUsage({ account, name, ports }: UsageProps) {
+  const { data, error, isPending } = useQuery(portOrdersQuery(account));
+  // 読める前に順を出すと、違う使い方の順が一瞬見える
+  if (isPending) return null;
+  // 台帳に行の無いリポジトリには、変える先が無い
+  const row = rowOf(data, name);
+  return (
+    <>
+      <QueryErrorNote error={error} />
+      {row !== undefined && <PortOrderChoice account={account} row={row} />}
+      <PortOrder ports={ports} order={row?.order ?? null} />
+    </>
   );
 }

@@ -1,6 +1,6 @@
 # 配る（GitHub Actions）
 
-Worker を配るのは、GitHub Actions のワークフロー `.github/workflows/deploy.yml`（Deploy）だけです。版（Release）を出すと動き（下の「いつ配るか」）、リポジトリの変数 `DEPLOY_ENVIRONMENTS` に並べた Worker へ、1 つずつ順に配ります。当てていないマイグレーションがあるときだけ、人の承認を待ってから当てます。エージェントは Deploy を起動しません。
+Worker を配るのは、GitHub Actions のワークフロー `.github/workflows/deploy.yml`（Deploy）だけです。版（Release）を出すと動き（下の「いつ配るか」）、リポジトリの変数 `DEPLOY_ENVIRONMENTS` に並べた Worker へ、1 つずつ順に配ります。当てていないマイグレーションがあるときだけ、人の承認を待ってから当てます。エージェントは Deploy を起動しません。例外は、本番を急いで止めるために、持ち主が Cloudflare の画面で前の版に戻すとき（下の「戻す」の Rollback）だけです。
 
 この文書の名前と値は、どれも作り物です。
 
@@ -9,7 +9,7 @@ Worker を配るのは、GitHub Actions のワークフロー `.github/workflows
 main への push では配りません。配るのは、版を出したときと、手で起動したとき（下の「起動する」）だけです。
 
 1. main への push ごとに、`.github/workflows/release.yml`（Release）の release-please が、版の PR（題は `chore(main): release <版>`）を作り直します。版の PR には、前の版からの変更履歴（`CHANGELOG.md`）と、`package.json` の版の上げが入ります。
-2. 版の PR では CI のジョブを流さず、Mergify も自分ではマージしません。画面に「Approve workflows to run」が出ても、押す必要はありません（押さなくても列に入ります）。**配ると決めるのは人**です。「配る前に見る変更」のコメント（前の版からの大きい変更・守りを弱める変更・リスクが高い変更・費用が増える変更の一覧と、畳んだ残りの全部。main への push のたびに `scripts/release-review.ts` が書き直す）と変更履歴を読み（マージの前に聞いてほしかったものがあれば、その行の「止めるべきだった」を押すと、Issue の下書きが開く）、当てていないマイグレーション（`migrations/`）が無いかを確かめてから、持ち主が版の PR に `@mergifyio queue` とコメントします。Mergify が版の PR 用の列（`.mergify.yml` の `release`）に入れ、Socket が通っていればマージします。コメントできるのは持ち主だけです。版の PR は、先に列にいる PR より前に出ます（`priority_rules`）。main より遅れると列に入らず、入った後でも外れます。release-please は、変更履歴に載らない変更（書き直しや CI など）だけが入ったときも版の PR を作り直します（`release-please-config.json` の `always-update`）。作り直されると、待っていたコメントも Mergify が取り消すので、作り直された後にコメントし直します。main の ruleset は更新の制限で Mergify と迂回した管理者しか main を更新できないので、マージボタンで入れるには bypass が要ります。
+2. 版の PR では CI のジョブを流さず、Mergify も自分ではマージしません。画面に「Approve workflows to run」が出ても、押す必要はありません（押さなくても列に入ります）。**配ると決めるのは人**です。「配る前に見る変更」のコメント（前の版からの大きい変更・守りを弱める変更・リスクが高い変更・費用が増える変更の一覧と、畳んだ残りの全部。main への push のたびに `scripts/release-review.ts` が書き直す。PR ごとの「取り消し」の印は、1 本だけ main から取り消したときに衝突するかで、検査が通るかは示さない）と変更履歴を読み（マージの前に聞いてほしかったものがあれば、その行の「止めるべきだった」を押すと、Issue の下書きが開く）、当てていないマイグレーション（`migrations/`）が無いかを確かめてから、持ち主が版の PR に `@mergifyio queue` とコメントします。Mergify が版の PR 用の列（`.mergify.yml` の `release`）に入れ、Socket が通っていればマージします。コメントできるのは持ち主だけです。版の PR は、先に列にいる PR より前に出ます（`priority_rules`）。main より遅れると列に入らず、入った後でも外れます。release-please は、変更履歴に載らない変更（書き直しや CI など）だけが入ったときも版の PR を作り直します（`release-please-config.json` の `always-update`）。作り直されると、待っていたコメントも Mergify が取り消すので、作り直された後にコメントし直します。main の ruleset は更新の制限で Mergify と迂回した管理者しか main を更新できないので、マージボタンで入れるには bypass が要ります。
 3. マージした push で、release-please がタグと GitHub Release を作り、同じ実行の中で Deploy を呼びます（`GITHUB_TOKEN` で作った Release は、`release` の出来事でほかのワークフローを起こさないため）。
 
 版と変更履歴は、PR の題（squash の commit の題）から作ります。題は `<種類>(<scope>): <題>` にします。種類は `release-please-config.json` の `changelog-sections` に、scope は `release-scopes.json` にあるものだけで、PR の CI の `check` が確かめます。`feat`（版の 2 つ目の数を上げる）・`fix`・`perf`・`revert` が変更履歴に出て、scope が要ります。ほか（`docs`・`ci`・`chore` など）は出ず、scope を省けます。
@@ -172,4 +172,66 @@ Worker を足すときは、3 と 4 だけを行います（[add-repository.md](
 
 配った後の 24 時間に失敗がはっきり増えると、Slack のまとめのチャンネルに「Worker を配った後に、失敗が増えています」と 1 度だけ出ます（[worker.md](../design/worker.md) の「配った後の見張り」）。並んだ種類の失敗を Worker のログで見て、配布のせいなら、次の手順で戻します。GitHub や Claude の障害なら、戻さずに待ちます。
 
-元に戻す PR（revert。題は `revert: <題>`）をマージし、版を出します。急ぐときは、マージの後に Run workflow で配ります。マイグレーションは戻しません（当てたものは当てたまま）。Routine の指示文を今の形（`GET /entry/1` で手順を取る）に貼り替えた後は、`migrations/0062_claim_paste.sql` の入る前の版へ戻しません。手順を取れず、すべての Routine が仕事を取らずに終わるためです（戻すなら、先に指示文を前の形に貼り戻す）。動き方だけを戻すとき（`live` → `shadow`）は、Worker の環境の `WORKER_VAR_DIRECTOR_MODE` を `shadow` に替えて、Run workflow で配り直します（[live.md](live.md) の「止め方」）。
+戻す道は 2 つです。
+
+- **Rollback**: Cloudflare の画面で、Worker を前の版に戻します。本番を急いで止めたいときだけ使い、下の「Rollback してよい条件」を先に確かめます。エージェントはしません。
+- **取り消しの PR**: ほかのときと、条件が 1 つでも外れたとき。元に戻す PR（revert。題は `revert: <題>`）か、直しの PR をマージし、版を出します。急ぐときは、マージの後に Run workflow で配ります。
+
+どちらの道でも、マイグレーションは戻しません（当てたものは当てたまま）。Routine の指示文を今の形（`GET /entry/1` で手順を取る）に貼り替えた後は、`migrations/0062_claim_paste.sql` の入る前の版（v0.24.0 以前）へ戻しません。手順を取れず、すべての Routine が仕事を取らずに終わるためです（戻すなら、先に指示文を前の形に貼り戻す）。
+
+動き方だけを戻すとき（`live` → `shadow`）は、Worker の環境の `WORKER_VAR_DIRECTOR_MODE` を `shadow` に替えて、Run workflow で配り直します（[live.md](live.md) の「止め方」）。
+
+### Rollback してよい条件
+
+戻す先と今の版の間が、次のすべてに当たるときだけ Rollback します。
+
+- Durable Object のクラスの追加・削除・改名が無い（あると、[Cloudflare も断る](https://developers.cloudflare.com/durable-objects/reference/durable-objects-migrations/)）。バインディング（キュー・D1 など）も、消えたり替わったりしていない。
+- マイグレーションが、前の版のコードが読み書きする列や表を、消しても替えてもいない。
+- オーケストレーター（Durable Object）の保存データ（SQLite の表の形と、表と KV に入れる値）が、前の版のコードが読めない形や意味に替わっていない。
+- 戻す先を配った後に、秘密の値（鍵）を替えていない。Rollback で前の値に戻る恐れがあり、止めた鍵に戻ると動かなくなるためです。
+- `DIRECTOR_MODE` を画面で `paused` にして止めている途中でない。`live` に戻って動き出す恐れがあります。もう止まっているので、取り消しの PR で戻します。
+- 戻す先が、上の `0062_claim_paste.sql` の決まりに当たらない。
+
+### 条件に当たるかを差分で見る
+
+今の版は `/health` の `version`、戻す先は前の版のタグです（手の起動で配った版に戻すなら、その Deploy の実行の commit）。
+
+```bash
+git fetch origin main --tags
+TO=v0.0.0        # 戻す先
+NOW=0000000      # /health の version
+git diff "$TO" "$NOW" -- wrangler.jsonc wrangler.console.jsonc
+git diff "$TO" "$NOW" -- migrations/
+git diff "$TO" "$NOW" -- src ':!src/console'
+```
+
+1. **設定**: `exports`・`durable_objects` と、消えた・替わったバインディングを見ます。
+2. **`migrations/`**: 足されたファイルの頭の「配る順」の説明を読み、`DROP`・`RENAME`・`UPDATE`・`DELETE` と、既定値の無い `NOT NULL` の列・制約の追加を探します。表や列を足すだけなら当たりません。ビューの作り直しは、前の版の Worker がそのビューを読むかで決めます（`git grep <ビューの名前> "$TO" -- src console`）。
+3. **オーケストレーターの保存データ**: 表の形は起動のときに `src/director/schema.ts` などが替え、値はほかのファイルでも作るので、`migrations/` には出ません。値の形を決める所は散らばっていて、ファイルを絞ると見落とすので、管理画面のほかの `src` を全部出し、次を探します。どれも、足すだけなら当たりません。前からあるものの形や意味が替わっていたら、前の版がその値をどう読むかを `git grep <名前> "$TO" -- src` で見て決めます。
+   - 表の形: `CREATE TABLE`・`ADD COLUMN`・`DROP`・`RENAME`。
+   - 列に入れる値: `INSERT`・`UPDATE` と、その値を作る所。`JSON.stringify` に渡す型（`src/**/core/` にもある）と、前からある列の決め方（真偽の条件など）も見ます。
+   - 語の一覧: `src/flow/core/` の `flow.json`・`types.ts`（仕事・終わり方・段階など）。前からある列に新しい語が入るなら、前の版が知らない語を読めるかを見ます。
+   - KV の値: `kv.put` と、その鍵。
+
+秘密の値を替えたかは、差分に出ません。Worker の GitHub の環境の Secrets の更新の日時が、戻す先の Deploy の実行より新しくないかを見ます。
+
+読んでも決められなければ、条件が外れたと読み、取り消しの PR にします。
+
+### Rollback の順番（持ち主）
+
+1. 取り消しの PR をマージするまで、次の版を配りません（版の PR・Run workflow・`approve` で待っている配りの承認）。問題のある変更が、また本番に出るためです。
+2. Cloudflare の画面の Worker の配りの履歴で、戻す先の版に Rollback します。画面で設定を保存しても版が増えるので、「1 つ前」ではなく、戻す先の Deploy の実行の時刻にできた版を選びます。
+   1. 先に管理画面の Worker を戻します。配りは本体が先なので、「新しい本体と前の管理画面」の組は、配るたびに起きているためです。
+   2. 次に本体の Worker を戻します。`DEPLOY_ENVIRONMENTS` に並べた Worker は、すべて同じ版にそろえます。
+3. 確かめます。
+   - 本体は、Worker ごとに `GET /health` の `version` が戻す先の commit で、`mode` が思ったとおりなこと。Rollback で変数と秘密の値も前の版の値に戻るかは、Cloudflare の文書で確かめられていません。戻ると、戻す先の後に替えた `DIRECTOR_MODE` も前の値になります。違っていたら、[live.md](live.md) の「止め方」の 5 で止めます。
+   - 管理画面は `/health` が無いので、配りの履歴で、今の版が 2 で選んだものなこと。
+4. 取り消しの PR をマージし、版を出します。
+
+### Rollback で変わらないもの
+
+替わるのは Worker の版だけです。[つないだ先は戻りません](https://developers.cloudflare.com/workers/versions-and-deployments/rollbacks/)。
+
+- D1 の表と行。
+- Durable Object の保存データ（オーケストレーターの台帳）。
+- キューに残った依頼。新しい版が積んだものも、前の版が受けます。

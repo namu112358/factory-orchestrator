@@ -26,10 +26,12 @@ import { changeMode, listModes } from "./modes-api.ts";
 import { changeOwnLimit, listOwnLimits } from "./own-limits-api.ts";
 import { approvePolicy, revokePolicy } from "./policy-approvals-api.ts";
 import { listPolicies } from "./policy-proposals-api.ts";
+import { changePortOrder, listPortOrders } from "./port-order-api.ts";
 import {
   type ApiAnswer,
   listPorts,
   type PortsEnv,
+  refuse,
   registerPort,
   removePort,
   renamePort,
@@ -386,6 +388,11 @@ const RESOURCES: Record<string, Handlers> = {
     write: (_request, env, at, given) => changeOwnLimit(env, at.who, at.account, given),
     methods: ["PUT"],
   },
+  "port-order": {
+    list: (env, at) => listPortOrders(env, at.who, at.account),
+    write: (_request, env, at, given) => changePortOrder(env, at.who, at.account, given),
+    methods: ["PUT"],
+  },
   merge: {
     list: (env, at) => listMergeModes(env, at.who, at.account),
     write: (_request, env, at, given) => changeMergeMode(env, at.who, at.account, given),
@@ -432,9 +439,7 @@ const RESOURCES: Record<string, Handlers> = {
 };
 
 function refuseWrite(request: Request, methods: Handlers["methods"]): ApiAnswer | null {
-  if (!methods.includes(request.method)) {
-    return { status: 405, body: { error: "使えないメソッドです" } };
-  }
+  if (!methods.includes(request.method)) return refuse(405, "使えないメソッドです");
   if (!sameSite(request)) return { status: 403, body: { error: "画面から呼んでください" } };
   return null;
 }
@@ -457,9 +462,7 @@ async function resource(
   d: Deps,
 ): Promise<ApiAnswer> {
   const { at, name, handlers } = to;
-  if (!at.who.accounts.includes(at.account)) {
-    return { status: 403, body: { error: "入れないアカウントです" } };
-  }
+  if (!at.who.accounts.includes(at.account)) return refuse(403, "入れないアカウントです");
   if (request.method === "GET") {
     return handlers.list(env, at, d.now(), new URL(request.url).searchParams);
   }

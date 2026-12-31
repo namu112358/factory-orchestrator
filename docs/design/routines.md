@@ -153,7 +153,7 @@ Routine の起動の API は、1 つの口で 1 時間に約 30 回までです�
 | `FIRE_HOLD_REFINE_AT`       | 残りがこの回数以下なら優先度の列のリファインメントを待たせる（上限未満）                                                                                                                                      | 10      |
 | `FIRE_HOLD_IMPLEMENT_AT`    | 残りがこの回数以下なら、自動の範囲の列のリファインメントと実装も待たせる（上限未満で、`FIRE_HOLD_REFINE_AT` 以下。大きければ 2 つとも既定。置いていなければ、既定の 4 と `FIRE_HOLD_REFINE_AT` の小さいほう） | 4       |
 | `FIRE_LIMIT_PER_ACCOUNT`    | 時間の幅の中で 1 つのアカウント（同じ `account` の口を合わせて）を呼べる回数（1〜9999 で、`FIRE_HOLD_REFINE_AT` より大きい。時間の幅は `FIRE_LIMIT_WINDOW_MINUTES` を共有。下の Issue #306）                  | 100     |
-| `FIRE_PORT_ORDER`           | 口の選び方（`first`・`most-room`・`rotate`。無い・知らない値なら `first`。知らない値は記録に出す。下の Issue #306）                                                                                           | `first` |
+| `FIRE_PORT_ORDER`           | 口の選び方（`first`・`most-room`・`rotate`。無い・知らない値なら `first`。知らない値は記録に出す。リポジトリごとに変えられる。下の Issue #306）                                                               | `first` |
 
 #### アカウントの段と口の選び方（Issue #306）
 

@@ -3,6 +3,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { forgetReadTokens } from "../../src/github/read-token.ts";
 import { runReconcile } from "../../src/reconcile/reconcile.ts";
 import { testAppPem } from "./support/app-key.ts";
 import { Factory, type Mode } from "./support/factory.ts";
@@ -315,6 +316,25 @@ describe("マージの決まりのチェック", () => {
     github.extra = [{ ...ci("success"), id: 9, check_suite: { id: 9 } }];
     await receive(f);
     expect(github.answers).toEqual(["failure"]);
+  });
+});
+
+describe("App のトークンを作れないとき", () => {
+  it.each([
+    [422, 0],
+    [502, 1],
+  ])("答えが %i なら、受け直しは %i 件", async (status, left) => {
+    forgetReadTokens();
+    const { f, github } = await setUp();
+    const rest = f.github.fetch;
+    f.github.fetch = (input, init) =>
+      new Request(input, init).url.endsWith("/access_tokens")
+        ? Promise.resolve(new Response(null, { status }))
+        : rest(input, init);
+    await receive(f);
+    forgetReadTokens();
+    expect(github.answers).toEqual([]);
+    expect(f.statusQueue).toHaveLength(left);
   });
 });
 

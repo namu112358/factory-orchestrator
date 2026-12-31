@@ -799,6 +799,12 @@ describe("release.yml（版を作ったときに配る）", () => {
     assert.match(j.get("deploy") ?? "", /\n {4}needs: release-please\n/u);
   });
 
+  it("配る前に見る一覧は、取り消せるかを試せるように、履歴を全部取る", () => {
+    const checkout = steps(j.get("review-list") ?? "")[0] ?? "";
+    assert.match(checkout, /uses: actions\/checkout@/u);
+    assert.match(checkout, /\n {10}fetch-depth: 0\n/u);
+  });
+
   it("版を作ったときだけ、Release の本文を機能ごとに括り直す。失敗しても配りを止めない", () => {
     const job = j.get("release-please") ?? "";
     const added = steps(job).slice(1);
