@@ -12,13 +12,15 @@ type LiveTouch = { issue: number; files: readonly string[]; settled?: boolean };
 export const ATTENDED_HEAD_MS = 24 * 60 * 60_000;
 export const ATTENDED_PULL_MS = 72 * 60 * 60_000;
 
+type AttendedSeen = { headSeenAt: number; pullSeenAt: number };
+
+/** 会話の PR を重なりに数える期限（この時刻からは数えない） */
+export const attendedUntil = (seen: AttendedSeen): number =>
+  Math.min(seen.headSeenAt + ATTENDED_HEAD_MS, seen.pullSeenAt + ATTENDED_PULL_MS);
+
 /** 会話の PR を、まだ重なりに数えるか */
-export function attendedCounts(
-  seen: { headSeenAt: number; pullSeenAt: number },
-  now: number,
-): boolean {
-  return now - seen.headSeenAt < ATTENDED_HEAD_MS && now - seen.pullSeenAt < ATTENDED_PULL_MS;
-}
+export const attendedCounts = (seen: AttendedSeen, now: number): boolean =>
+  now < attendedUntil(seen);
 
 /**
  * 重なっても着手を待たせない場所。衝突が少なく、文書の食い違いは直しで戻せる（数字と理由は docs/design/director.md の

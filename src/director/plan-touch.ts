@@ -7,6 +7,7 @@ import type { PrFact } from "../github/core/pulls.ts";
 import type { ObservedRead, ObservedTouch } from "../github/observe.ts";
 import { chosenReviewScope, unreadSettingsOf } from "../repository/repository.ts";
 import {
+  attendedUntil,
   blockersOf,
   relaxedFor,
   settledTouch,
@@ -219,6 +220,48 @@ function releaseBlocked(ledgers: TouchLedgers, issue: number, released: Released
     .toArray();
   const free = rejudge(ledgers, blocked);
   if (free.length > 0) released(free);
+}
+
+/**
+ * 待ちを止めている会話の PR の、いちばん早い数える期限（無ければ null）。過ぎた期限も返す（releaseExpired が判定し直すと、
+ * その PR は overlap_with から外れる）
+ */
+function attendedExpiryAt({ sql, pulls }: Pick<TouchLedgers, "sql" | "pulls">): number | null {
+  const blockers = new Set(
+    sql
+      .exec<{ overlap_with: string }>(
+        "SELECT overlap_with FROM plan_issues WHERE turn = 'waiting' AND overlap_with IS NOT NULL",
+      )
+      .toArray()
+      .flatMap((r) => parseList<number>(r.overlap_with) ?? []),
+  );
+  if (blockers.size === 0) return null;
+  const times = pulls
+    .openTouches()
+    .filter((p) => blockers.has(p.pr))
+    .map(attendedUntil);
+  return times.length === 0 ? null : Math.min(...times);
+}
+
+/** 会話の PR を数える期限が来ていたら、止めている待ちを判定し直す（GitHub は読まない） */
+export function releaseExpired(
+  host: PlanHost,
+  { overlapGate }: { overlapGate: boolean },
+  wake: { wakeReleased: (free: readonly number[], now: number) => void },
+): void {
+  if (!overlapGate) return;
+  const ledgers = touchLedgers(host, host.now());
+  const at = attendedExpiryAt(ledgers);
+  // Issue の番号は 1 からなので、0 を渡して、除く Issue を無しにする
+  if (at !== null && at <= ledgers.now)
+    releaseBlocked(ledgers, 0, (free) => wake.wakeReleased(free, ledgers.now));
+}
+
+/** アラームを掛ける、いちばん近い時刻。会話の PR を数える期限は保存せず、毎回台帳から求める */
+export function wakeAt(host: PlanHost, gate: boolean, due: number | null): number | null {
+  const expiry = gate ? attendedExpiryAt({ sql: host.sql, pulls: host.pulls() }) : null;
+  if (expiry === null) return due;
+  return due === null ? expiry : Math.min(due, expiry);
 }
 
 /**

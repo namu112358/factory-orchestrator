@@ -1,6 +1,7 @@
 /**
  * 触るファイルが重なる仕事が動いている間は、実装に着手しない（Issue #763）。値はすべて作り物。
  */
+import { runInDurableObject } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ATTENDED_HEAD_MS, ATTENDED_PULL_MS } from "../../src/director/core/overlap.ts";
@@ -323,6 +324,87 @@ describe("会話の PR を数える上限と、会話の側の動き", () => {
     expect(fires(f, 7212)).toHaveLength(1);
     await wants(f, 9743);
     expect(await heldBy(f, 9743), "直しの行ができても、重ねて数えない").toEqual([7212]);
+  });
+});
+
+describe("会話の PR を数える期限が来たら、毎時の見直しを待たずに判定し直す", () => {
+  const MINUTE = 60_000;
+
+  /** 会話の PR 7231 だけに止められた待ち 9781 */
+  async function blocked(): Promise<{ f: Factory; pull: FakePull }> {
+    const f = await Factory.create("live");
+    f.extraVars = { WIP_LIMIT_PER_OWNER: "3" };
+    const pull = await talk(f, 7231);
+    await wants(f, 9781);
+    expect(await heldBy(f, 9781)).toEqual([7231]);
+    return { f, pull };
+  }
+
+  async function until(f: Factory, ms: number): Promise<void> {
+    await f.advance(ms);
+    await f.settle();
+  }
+
+  it("期限の時刻の後に起動し、アラームは繰り返し鳴らない", async () => {
+    const { f } = await blocked();
+    await until(f, ATTENDED_HEAD_MS - HOUR);
+    expect(fires(f, 9781)).toHaveLength(0);
+    const reads = filesReads(f, 7231);
+    await until(f, HOUR + MINUTE);
+    expect(fires(f, 9781)).toHaveLength(1);
+    expect(await heldBy(f, 9781)).toBeNull();
+    expect(filesReads(f, 7231)).toBe(reads);
+    expect(await f.advance(10 * MINUTE)).toBeLessThan(3);
+  });
+
+  it("期限の前の push で延びた期限で判定し、72 時間の上限で起動する", async () => {
+    const { f, pull } = await blocked();
+    for (const n of [1, 2, 3]) {
+      await until(f, 20 * HOUR);
+      await push(f, pull, { sha: SHA(72_310 + n) });
+    }
+    await until(f, ATTENDED_PULL_MS - 60 * HOUR - HOUR);
+    expect(fires(f, 9781), "71 時間。最後の頭からは 11 時間").toHaveLength(0);
+    await until(f, HOUR + MINUTE);
+    expect(fires(f, 9781)).toHaveLength(1);
+  });
+
+  it("ほかの相手とも重なっていれば起動せず、その相手の期限で起動する", async () => {
+    const f = await Factory.create("live");
+    f.extraVars = { WIP_LIMIT_PER_OWNER: "3" };
+    await talk(f, 7232);
+    await f.advance(10 * HOUR);
+    await talk(f, 7233, { ref: "someone/thread-y" });
+    await wants(f, 9782);
+    expect(await heldBy(f, 9782)).toEqual([7232, 7233]);
+    await until(f, ATTENDED_HEAD_MS - 10 * HOUR + MINUTE);
+    expect(fires(f, 9782)).toHaveLength(0);
+    expect(await heldBy(f, 9782)).toEqual([7233]);
+    await until(f, 10 * HOUR);
+    expect(fires(f, 9782)).toHaveLength(1);
+  });
+
+  it("止めている待ちが無ければ、アラームを足さない", async () => {
+    const f = await Factory.create("live");
+    await talk(f, 7234);
+    await until(f, MINUTE);
+    expect(await f.alarmAt()).toBeNull();
+  });
+
+  it("アラームを失ってオーケストレーターが起き直しても、期限に起動する", async () => {
+    const { f } = await blocked();
+    await runInDurableObject(f.stub, (_i, state) => state.storage.deleteAlarm());
+    await f.restart();
+    expect(await f.alarmAt()).not.toBeNull();
+    await until(f, ATTENDED_HEAD_MS + MINUTE);
+    expect(fires(f, 9781)).toHaveLength(1);
+  });
+
+  it("関門を切にした後は、期限が過ぎてもアラームが繰り返し鳴らない", async () => {
+    const { f } = await blocked();
+    f.extraVars = { WIP_LIMIT_PER_OWNER: "3", PLAN_OVERLAP_GATE: "false" };
+    expect(await f.advance(ATTENDED_HEAD_MS + HOUR)).toBeLessThan(5);
+    expect(await f.advance(HOUR)).toBeLessThan(3);
   });
 });
 
