@@ -352,6 +352,103 @@ describe("毎時の判定し直し", () => {
   });
 });
 
+describe("承認済みの方針", () => {
+  const ID = "0f8fad5b-d9cb-469f-a165-70867728950e";
+  const LINE = `方針: ${ID} の範囲内 — a`;
+  const CHILD = `${WEAKER}\n${LINE}\n\nCloses #8`;
+  const HOUR = 60 * 60_000;
+
+  /** #7 の方針を承認し、#8 をその子にする */
+  const approved = async (body = CHILD, { repository = "owner/repo", hours = 24 } = {}) => {
+    const { f, github } = await setUp();
+    github.own = pullOf(PR, body);
+    f.github.parents.set(8, 7);
+    f.github.parents.set(9, 6);
+    await env.DB.prepare(
+      `INSERT INTO policy_approvals (id, repository, issue, text, approved_by, approved_at, expires_at)
+       VALUES (?, ?, 7, 'a', 'dev-a', 0, ?)`,
+    )
+      .bind(ID, repository, f.now + hours * HOUR)
+      .run();
+    return { f, github };
+  };
+  const revoke = (f: Factory) =>
+    env.DB.prepare("UPDATE policy_approvals SET revoked_at = ?").bind(f.now).run();
+
+  it("方針の Issue かその子に結ぶ PR を待たせず、要約に方針を出す", async () => {
+    for (const body of [CHILD, CHILD.replace("#8", "#7"), `${CHILD}\nRefs #7`]) {
+      await clearRecords();
+      const { f, github } = await approved(body);
+      await receive(f);
+      expect(github.conclusions, body).toEqual(["success"]);
+      expect(github.runs[0]?.summary).toContain(ID);
+    }
+  });
+
+  it("別のリポジトリ・期限切れの承認と、方針と関わらない Issue が 1 つでもある PR は待たせる", async () => {
+    const cases: [string, Parameters<typeof approved>[1]][] = [
+      [CHILD, { repository: "owner/other" }],
+      [CHILD, { hours: 0 }],
+      [CHILD.replace("#8", "#9"), {}],
+      [CHILD.replace("#8", "#10"), {}],
+      [`${CHILD}\nRefs #9`, {}],
+      [`${WEAKER}\n${LINE}`, {}],
+    ];
+    for (const [body, given] of cases) {
+      await clearRecords();
+      const { f, github } = await approved(body, given);
+      await receive(f);
+      expect(github.conclusions, JSON.stringify([body, given])).toEqual(["neutral"]);
+    }
+  });
+
+  it("ほかの待つ理由は、方針があっても外さない", async () => {
+    const cases: Partial<ApprovalGithub>[] = [
+      { own: pullOf(PR, CHILD, { baseRefName: "side" }) },
+      { own: pullOf(PR, CHILD, edited([CHILD], 101)) },
+      { others: [pullOf(6, CHILD)] },
+      { files: [{ filename: LIST }], lists: { [FORK]: {}, [HEAD]: { "src/a.ts": 30 } } },
+    ];
+    for (const given of cases) {
+      await clearRecords();
+      const { f, github } = await approved();
+      Object.assign(github, given);
+      await receive(f);
+      expect(github.conclusions, JSON.stringify(given)).toEqual(["neutral"]);
+    }
+  });
+
+  it("取り消しと期限切れの後は、毎時の判定し直しで待つ側に戻す", async () => {
+    const ends = [revoke, (f: Factory) => f.advance(24 * HOUR)];
+    for (const end of ends) {
+      await clearRecords();
+      const { f, github } = await approved();
+      await receive(f);
+      await end(f);
+      await runReconcile(f.workerEnv(), f.github.fetch);
+      await f.pump();
+      expect(github.conclusions).toEqual(["success", "neutral"]);
+    }
+  });
+
+  it("D1 か親の Issue を読めなければ、success にしない", async () => {
+    const { f, github } = await approved();
+    github.fixed["/issues/8/parent"] = () => new Response(null, { status: 502 });
+    await receive(f);
+    expect(github.conclusions).toEqual(["neutral"]);
+
+    await env.DB.exec("ALTER TABLE policy_approvals RENAME TO policy_approvals_away");
+    try {
+      const broken = await setUp();
+      broken.github.own = pullOf(PR, CHILD);
+      await receive(broken.f);
+      expect(broken.github.conclusions).toEqual(["neutral"]);
+    } finally {
+      await env.DB.exec("ALTER TABLE policy_approvals_away RENAME TO policy_approvals");
+    }
+  });
+});
+
 describe("AI の回に変えさせないファイル", () => {
   const AI = { headRefName: "claude/issue-7" };
   const NONE = pullOf(PR, "区分: 変わらない — 整理", AI);

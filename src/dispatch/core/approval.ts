@@ -4,9 +4,16 @@
  */
 import * as v from "valibot";
 
-import { approvalOutput, approvalReason, type ApprovalMode } from "../../flow/core/change-class.ts";
+import {
+  type ApprovalAnswer,
+  type ApprovalMode,
+  approvalOutput,
+  approvalReason,
+  policyOf,
+} from "../../flow/core/change-class.ts";
 import { APPROVAL_CHECK_NAME } from "../../flow/core/rules.ts";
 import { positiveInt, record } from "../../flow/core/schema.ts";
+import { linkedIssues } from "../../github/core/linked.ts";
 import { read, text } from "../../github/core/schema.ts";
 import type { Naming } from "../../repository/core/naming.ts";
 import { issueOfBranch } from "./open-pull.ts";
@@ -111,9 +118,24 @@ const reasonOfOne = (pull: Pull, { mode, base }: Rule): string | undefined => {
       );
 };
 
-/** 待たせる理由。待たせなければ undefined。チェックは commit に付くので、同じ頭の commit の PR は、閉じたものも全部見る */
-export const waitingReason = (pull: ApprovalPull, rule: Rule): string | undefined => {
-  const own = reasonOfOne(pull, rule);
+/** 有効なら待たせなくてよい方針（ID は本文が指すもの）と、PR が結ぶ Issue。方針では外せない理由があれば undefined */
+export const claimedPolicy = (pull: ApprovalPull, { mode, base }: Rule, repository: string) => {
+  const edits = pull.userContentEdits;
+  if (pull.baseRefName !== base || edits === null || edits.totalCount !== edits.nodes.length)
+    return undefined;
+  const past = edits.nodes.map((edit) => edit?.diff ?? null);
+  const id = policyOf(pull.body, past, mode);
+  const issues = linkedIssues(pull.body, repository);
+  return id === undefined || issues.length === 0 ? undefined : { id, issues };
+};
+
+/** 待たせる理由。待たせなければ undefined。covered は、この PR の区分を有効な方針で外せたか。チェックは commit に付くので、同じ頭の commit の PR は、閉じたものも全部見る */
+export const waitingReason = (
+  pull: ApprovalPull,
+  rule: Rule,
+  covered = false,
+): string | undefined => {
+  const own = covered ? undefined : reasonOfOne(pull, rule);
   if (own !== undefined) return own;
   const { associatedPullRequests: sharing } = pull.commits.nodes[0].commit;
   if (sharing.totalCount !== sharing.nodes.length) return "同じ commit の PR を、全部は読めない";
@@ -144,12 +166,12 @@ export const listChange = ({ from, files, partial }: Compared) => ({
 });
 
 /** 待つときは neutral（失敗ではなく承認の待ちなので、赤くしない） */
-export const approvalCheckRun = (sha: string, reason: string | undefined) => ({
+export const approvalCheckRun = (sha: string, answer: ApprovalAnswer) => ({
   name: APPROVAL_CHECK_NAME,
   head_sha: sha,
   status: "completed" as const,
-  conclusion: reason === undefined ? ("success" as const) : ("neutral" as const),
-  output: approvalOutput(reason),
+  conclusion: answer.reason === undefined ? ("success" as const) : ("neutral" as const),
+  output: approvalOutput(answer),
 });
 
 const runsShape = record({
@@ -166,9 +188,9 @@ const runsShape = record({
 /** `GET /check-runs` の答え（App ごとに最新の 1 件）に、この App の同じ答えがあるか。読めなければ、無いとみなして書き直す */
 export const alreadyAnswered = (
   json: unknown,
-  { appId, reason }: { appId: string | undefined; reason: string | undefined },
+  { appId, ...answer }: ApprovalAnswer & { appId: string | undefined },
 ): boolean => {
-  const { conclusion, output } = approvalCheckRun("", reason);
+  const { conclusion, output } = approvalCheckRun("", answer);
   const mine = read(runsShape, json)?.check_runs.filter(
     (run) => run.name === APPROVAL_CHECK_NAME && String(run.app.id) === appId,
   );

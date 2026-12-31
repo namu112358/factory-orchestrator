@@ -2,12 +2,16 @@
  * PR が持ち主の Approve を待つかを判定し、App の名前でチェックを書く頼みの受け手（積むのは受け口。判定は core/approval.ts）
  */
 import { isShadow } from "../director/contract.ts";
-import { type ApprovalMode, exceptionReason } from "../flow/core/change-class.ts";
+import {
+  type ApprovalAnswer,
+  type ApprovalMode,
+  exceptionReason,
+} from "../flow/core/change-class.ts";
 import { APPROVAL_CHECK_NAME } from "../flow/core/rules.ts";
 import type { ApprovalCheckRequest } from "../github/core/approval-check.ts";
 import type { Naming } from "../repository/core/naming.ts";
 import { namingOf } from "../repository/naming.ts";
-import { checksApproval, chosenApprovalMode } from "../repository/repository.ts";
+import { checksApproval, chosenApprovalMode, repositoryOf } from "../repository/repository.ts";
 import { appGithub, RETRY, Unanswered } from "./app-github.ts";
 import {
   alreadyAnswered,
@@ -16,6 +20,7 @@ import {
   type ApprovalPull,
   approvalPullOf,
   byRoutine,
+  claimedPolicy,
   EXCEPTION_LIST,
   judged,
   listChange,
@@ -29,6 +34,7 @@ import {
   protectedReason,
   type Protection,
 } from "./core/protected-paths.ts";
+import { isElsewhere, splitIssueOf } from "./core/split-answers.ts";
 import type { Deps } from "./deps.ts";
 import { protectionIn } from "./protected-paths.ts";
 import { askReviewOnce } from "./review-ask.ts";
@@ -37,7 +43,14 @@ import { askReviewOnce } from "./review-ask.ts";
 const PASSES = 2;
 
 /** mode: 選んでいなければ undefined（settings が壊れて読めないときだけ、ここまで来る） */
-type Rules = { mode: ApprovalMode | undefined; naming: Naming; protection: Protection };
+type Rules = {
+  mode: ApprovalMode | undefined;
+  naming: Naming;
+  protection: Protection;
+  repository: string;
+  /** 方針の Issue。承認が無い・取り消された・期限が切れた・別のリポジトリのものなら null */
+  policyIssue: (id: string) => Promise<number | null>;
+};
 
 /**
  * Merge Mode を選んでいないリポジトリと、影では書かない。上限と 5xx は遅らせて受け直し、ほかの失敗はあきらめる
@@ -85,10 +98,20 @@ async function judgeAndAsk(
     mode: chosenApprovalMode(env),
     naming: namingOf(env),
     protection: protectionIn(env),
+    repository: repositoryOf(env),
+    policyIssue: (id: string) => policyIssue(env, id, d.now()),
   };
   const issue = (await settle(github, rules, request))?.askFor ?? null;
   return issue === null ? { kind: "ok" } : await askReviewOnce(env, d, { issue, pr, attempts });
 }
+
+const policyIssue = async (env: Env, id: string, now: number): Promise<number | null> =>
+  await env.DB.prepare(
+    `SELECT issue FROM policy_approvals
+     WHERE id = ? AND repository = ? AND revoked_at IS NULL AND expires_at > ?`,
+  )
+    .bind(id, repositoryOf(env).toLowerCase(), now)
+    .first<number>("issue");
 
 type Answer = { verdict: GithubVerdict; body: unknown };
 
@@ -99,7 +122,9 @@ type Github = {
   /** 同じ答えのチェックが、この App の名前でもう付いているか */
   has: (answer: Judged) => Promise<boolean>;
   read: () => Promise<Answer>;
-  write: (sha: string, reason: string | undefined) => Promise<Answer>;
+  /** 同じリポジトリの親の Issue の番号。無ければ null */
+  parent: (issue: number) => Promise<number | null>;
+  write: (sha: string, answer: ApprovalAnswer) => Promise<Answer>;
 };
 
 async function githubFor(env: Env, pr: number, attempts: number, d: Deps): Promise<Github> {
@@ -107,7 +132,7 @@ async function githubFor(env: Env, pr: number, attempts: number, d: Deps): Promi
   const variables = { owner: repo.owner, name: repo.repo, number: pr };
   return {
     read: () => ask("POST /graphql", { query: APPROVAL_QUERY, variables }),
-    has: async ({ sha, reason }) => {
+    has: async ({ sha, reason, policy }) => {
       const found = await ask("GET /repos/{owner}/{repo}/commits/{ref}/check-runs", {
         ref: sha,
         check_name: APPROVAL_CHECK_NAME,
@@ -116,10 +141,12 @@ async function githubFor(env: Env, pr: number, attempts: number, d: Deps): Promi
       return alreadyAnswered(bodyOf(found), {
         appId,
         reason,
+        policy,
       });
     },
-    write: (sha, reason) =>
-      ask("POST /repos/{owner}/{repo}/check-runs", approvalCheckRun(sha, reason)),
+    parent: (issue) => parentOf(ask, repo, issue),
+    write: (sha, answer) =>
+      ask("POST /repos/{owner}/{repo}/check-runs", approvalCheckRun(sha, answer)),
     compare: async (base, head) => {
       const basehead = `${base}...${head}`;
       const compared = comparedOf(
@@ -140,6 +167,20 @@ async function githubFor(env: Env, pr: number, attempts: number, d: Deps): Promi
   };
 }
 
+async function parentOf(
+  ask: Awaited<ReturnType<typeof appGithub>>["ask"],
+  { owner, repo }: { owner: string; repo: string },
+  issue: number,
+): Promise<number | null> {
+  const found = await ask("GET /repos/{owner}/{repo}/issues/{issue_number}/parent", {
+    issue_number: issue,
+  });
+  if (found.status === 404) return null;
+  const parent = splitIssueOf(bodyOf(found));
+  if (parent === null) throw new Unanswered(RETRY);
+  return isElsewhere(parent.repository_url, `${owner}/${repo}`) ? null : parent.number;
+}
+
 function bodyOf({ verdict, body }: Answer): unknown {
   if (verdict.kind !== "ok") throw new Unanswered(verdict);
   return body;
@@ -157,7 +198,7 @@ async function listReason(github: Github, base: string, head: string): Promise<s
 }
 
 /** askFor: 変えさせないファイルで待つ、Issue のブランチの PR なら、その Issue（回の持ち主にレビューを頼む） */
-type Judged = { sha: string; reason: string | undefined; askFor?: number | null };
+type Judged = ApprovalAnswer & { sha: string; askFor?: number | null };
 
 /** AI の回の PR が、変えさせないファイルを変えたか、その設定を読めないので待たせる理由 */
 async function guardReason(
@@ -169,6 +210,21 @@ async function guardReason(
   const compared =
     protection.paths.length === 0 ? null : await github.compare(pull.baseRefName, pull.headRefOid);
   return protectedReason(protection, compared);
+}
+
+/** 本文が指す方針が有効で、PR の結ぶ Issue がどれも方針の Issue かその子なら、その ID。結びは本文で選べるので、1 つでも違えば通さない */
+async function coveringPolicy(
+  github: Github,
+  { policyIssue: approved, repository }: Rules,
+  pull: ApprovalPull,
+  rule: Parameters<typeof claimedPolicy>[1],
+): Promise<string | undefined> {
+  const claimed = claimedPolicy(pull, rule, repository);
+  const of = claimed && (await approved(claimed.id));
+  if (claimed === undefined || typeof of !== "number") return undefined;
+  for (const issue of claimed.issues)
+    if (issue !== of && (await github.parent(issue)) !== of) return undefined;
+  return claimed.id;
 }
 
 /** 読めた頭の commit と、確かめ終えられなければ neutral を書いてよいか */
@@ -189,12 +245,14 @@ async function answerNow(github: Github, rules: Rules, seen: Seen): Promise<Judg
   }
   if (rules.mode === undefined) return null;
   const { baseBranch: base } = rules.naming;
-  const waiting = waitingReason(pull, { mode: rules.mode, base });
-  return { sha, reason: waiting ?? (await listReason(github, base, sha)) };
+  const rule = { mode: rules.mode, base };
+  const policy = await coveringPolicy(github, rules, pull, rule);
+  const waiting = waitingReason(pull, rule, policy !== undefined);
+  return { sha, reason: waiting ?? (await listReason(github, base, sha)), policy };
 }
 
-const sameAnswer = (next: Judged | null, { sha, reason }: Judged): boolean =>
-  next?.sha === sha && next.reason === reason;
+const sameAnswer = (next: Judged | null, { sha, reason, policy }: Judged): boolean =>
+  next?.sha === sha && next.reason === reason && next.policy === policy;
 
 /**
  * 付いている答えを返す（判定しない PR なら null）。書いた後にもう一度読む。読んでから書くまでに本文が替わると、後の頼みの neutral を、
@@ -209,7 +267,7 @@ async function writeUntilSame(
   if (recheck && now !== null && (await github.has(now))) return now;
   for (let pass = 0; pass < PASSES; pass++) {
     if (now === null) return null;
-    bodyOf(await github.write(now.sha, now.reason));
+    bodyOf(await github.write(now.sha, now));
     const next = await answerNow(github, rules, seen);
     if (sameAnswer(next, now)) return now;
     now = next;
@@ -232,7 +290,7 @@ async function settle(
     return await writeUntilSame(github, rules, { seen, recheck });
   } catch (error) {
     if (!seen.writable) throw error;
-    const { verdict } = await github.write(seen.sha, "区分を確かめられなかった");
+    const { verdict } = await github.write(seen.sha, { reason: "区分を確かめられなかった" });
     throw verdict.kind === "retry" ? new Unanswered(verdict) : error;
   }
 }

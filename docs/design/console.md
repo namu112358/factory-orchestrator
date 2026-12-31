@@ -373,7 +373,7 @@ AI（判定用の Routine か Claude API）が選んだラベルを GitHub に�
 
 ## 方針の案
 
-「だれに、どの権限を広げるか」のような判断を、PR ごとでなく Issue で 1 回だけ承認するための API です（`/api/accounts/<アカウント>/policies`。GET で待っている案と承認した方針の一覧、POST で承認、DELETE で取り消し）。承認すると、オーケストレーターの bot が、承認の ID と文を Issue にコメントします。画面はまだ無く、承認しても、マージの条件は変わりません。
+「だれに、どの権限を広げるか」のような判断を、PR ごとでなく Issue で 1 回だけ承認するための API です（`/api/accounts/<アカウント>/policies`。GET で待っている案と承認した方針の一覧、POST で承認、DELETE で取り消し）。承認すると、オーケストレーターの bot が、承認の ID と文を Issue にコメントします。画面はまだありません。承認した方針の範囲に収まる PR は、持ち主の Approve を待ちません（条件は [worker.md](worker.md) の「承認の要否のチェック」）。
 
 案は、Issue のコメントに次の形で書きます（読む所は `src/ingest/core/proposals.ts`）。
 

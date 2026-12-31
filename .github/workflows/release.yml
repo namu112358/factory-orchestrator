@@ -80,7 +80,9 @@ jobs:
     concurrency:
       group: release-review-list
       cancel-in-progress: false
+    # checks: read は、方針で Approve を待たなかった PR を、チェック merge-approval の要約で見分けるため
     permissions:
+      checks: read
       contents: read
       issues: write
       pull-requests: write
