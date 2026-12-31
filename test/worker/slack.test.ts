@@ -290,7 +290,7 @@ describe("人の番に入ったときの DM", () => {
     await implemented(f, 102);
     checks(f, SHA(102), "cancelled", "pending");
     // 合図の同じ配送が 2 回届く。続けて見直しをもう 1 回流しても、知らせは 1 つ
-    const signal = issueLabel(102, "next:implement", f.now, "labeled", f.github.labelsOf(102));
+    const signal = issueLabel(102, "next:implement", f.now, { others: f.github.labelsOf(102) });
     expect((await f.webhook(signal, "same-102")).status).toBe(200);
     expect((await f.webhook(signal, "same-102")).status).toBe(200);
     await f.settle();

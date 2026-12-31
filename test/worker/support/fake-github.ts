@@ -239,7 +239,7 @@ export class FakeGithub {
   readonly pushers = new Map<string, string[]>();
   /** 置いた回数だけ、`GET /activity` が 503 で失敗する */
   failActivity = 0;
-  /** Issue の番号 → 担当者。置いていない Issue の担当者は、作った人（factory.ts の issueLabel）と同じ defaultAssignee */
+  /** Issue の番号 → 担当者。置いていない Issue の担当者は、作った人（inputs.ts の issueLabel）と同じ defaultAssignee */
   readonly issueAssignees = new Map<number, string[]>();
   /** null なら、置いていない Issue の担当者は空 */
   defaultAssignee: string | null = "someone";

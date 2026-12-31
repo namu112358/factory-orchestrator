@@ -26,8 +26,7 @@ export const issueLabel = (
   issue: number,
   label: string,
   at: number,
-  action: "labeled" | "unlabeled" = "labeled",
-  others: string[] = [],
+  { action = "labeled", others = [] }: { action?: "labeled" | "unlabeled"; others?: string[] } = {},
 ) => ({
   event: "issues",
   payload: {
@@ -56,9 +55,8 @@ export const pullRequest = (
   pr: number,
   at: number,
   kind: "opened" | "merged" | "closed",
-  fork = false,
 ) => {
-  const { headRepo, base } = pullRepos(fork);
+  const { headRepo, base } = pullRepos();
   return {
     event: "pull_request",
     payload: {
@@ -76,4 +74,11 @@ export const pullRequest = (
       sender: { login: "someone" },
     },
   };
+};
+
+/** 同じ PR を、fork のブランチから出たものにする */
+export const fromFork = ({ event, payload }: ReturnType<typeof pullRequest>) => {
+  const { pull_request: pull } = payload;
+  const head = { ...pull.head, repo: pullRepos(true).headRepo };
+  return { event, payload: { ...payload, pull_request: { ...pull, head } } };
 };

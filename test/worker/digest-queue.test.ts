@@ -35,7 +35,7 @@ function capture(f: Factory) {
 /** 枠が空いていれば関門が AI の番にする */
 async function planReady(f: Factory, issue: number): Promise<void> {
   f.github.labels.set(issue, new Set(GO));
-  await f.webhook(issueLabel(issue, "next:implement", f.now, "labeled", f.github.labelsOf(issue)));
+  await f.webhook(issueLabel(issue, "next:implement", f.now, { others: f.github.labelsOf(issue) }));
   await f.settle();
 }
 

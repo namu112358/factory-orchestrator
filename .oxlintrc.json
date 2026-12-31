@@ -553,7 +553,7 @@
       }
     },
     {
-      "files": ["test/worker/support/factory.ts", "test/worker/support/inputs.ts"],
+      "files": ["test/worker/support/factory.ts"],
       "rules": { "max-params": ["error", { "max": 5 }] }
     }
   ]
