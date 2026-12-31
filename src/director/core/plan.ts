@@ -52,9 +52,10 @@ import { handover } from "./handover.ts";
 import { LABEL_SINK, type Sink, type Stake, type Write, writesOf } from "./label-of.ts";
 import { liveRun } from "./live-run.ts";
 import { autoPick, blockedStart, excludedStart, linkedPlan, nextWork } from "./next-work.ts";
-import { gatesSettled, halted, headChanged, noLongerPassing, passed } from "./pull-state.ts";
+import { checksOver, halted, headChanged, noLongerPassing, passed } from "./pull-state.ts";
 import { fixWait, makesPull, queueStuck, reasonMark } from "./reassess.ts";
 import { type Requested, requeueStep, type RequeueWrite } from "./requeue.ts";
+import { sinceOpened } from "./since-opened.ts";
 
 /**
  * 台帳の回の行（時刻はどれも Worker の時計）。firedAt: `/fire` が受けた時刻。pr・sha: 頼んだときの PR と頭の commit（直しの回数を
@@ -83,7 +84,8 @@ export type RunRow = {
  * 台帳の人待ちの行（時刻はどれも Worker の時計）。labelWrittenAt: 人が止めた・足りないもののときは入った時刻。releasedAt: 解いた行も
  * 残す。labelClearedAt: 解いた後に理由のラベルを外し終えた時刻（外し終えるまでは、残ったラベルを自動で付けたものとして読む）。
  * run・sha: 入ったときの回と PR の頭の commit（同じ原因で出し直さない・頭が替わったら解くため）。answeredAt: 答え待ちに、
- * 問いより後の人の答えのコメントが届いた時刻（plan-ledger.ts の answered。届けば、ラベルを外したのと同じに解く）
+ * 問いより後の人の答えのコメントが届いた時刻（plan-ledger.ts の answered。届けば、ラベルを外したのと同じに解く）。
+ * unfinished: 会話で進めた PR のチェックが付かない・終わらないので入った expired（回の期限切れや衝突から来た expired と、解け方が違う）
  */
 export type WaitRow = {
   reason: WaitReason;
@@ -95,6 +97,7 @@ export type WaitRow = {
   sha: string | null;
   toldAt: number | null;
   answeredAt?: number | null;
+  unfinished?: boolean;
 };
 
 /** firstSeenAt は Worker の時計 */
@@ -126,7 +129,7 @@ const signalled = (f: LabelFlags): boolean => f.refine || f.implement;
  * 外すまで待つ）
  */
 const UNLOCKS: Readonly<Record<WaitReason, ((row: WaitRow, now: Now) => boolean) | null>> = {
-  expired: (_, n) => passed(n.pull),
+  expired: (row, n) => (row.unfinished === true ? checksOver(n.pull) : passed(n.pull)),
   "fire-failed": (_, n) => passed(n.pull),
   "fire-mismatch": (_, n) => passed(n.pull),
   "routine-failed": (_, n) => passed(n.pull),
@@ -142,7 +145,7 @@ const UNLOCKS: Readonly<Record<WaitReason, ((row: WaitRow, now: Now) => boolean)
   reopened: (row, n) =>
     headChanged(row, n.pull) || (!queueStuck(n.runs, n.pull) && noLongerPassing(n.pull)),
   // 頭が替わっただけでは解かない: 動かし直し（requeue.ts）が頭を替え続けるので、替わるたびに解くと、知らせを繰り返す
-  "gate-missing": (_, n) => noLongerPassing(n.pull) || gatesSettled(n.pull),
+  "gate-missing": (_, n) => checksOver(n.pull),
   // 受入条件を満たしたかは自動では分からないので、自動では解かない
   "pr-merged": null,
   answer: null,
@@ -183,6 +186,7 @@ export type PlanAction =
       labelWritten: boolean;
       run: number | null;
       sha: string | null;
+      unfinished?: true;
     }
   | { type: "unwait"; issue: number; labelCleared: boolean }
   | { type: "label-cleared"; issue: number; since: number }
@@ -455,19 +459,18 @@ function heldPhase(h: HoldFacts): Partial_ | null {
   );
 }
 
-/** 閉じた Issue の後始末の書き込み。current: 解いていない人待ち */
-function closing({
-  issue,
-  runs,
-  waits,
-  current,
-  stopping,
-}: Pick<HoldFacts, "issue" | "runs" | "waits" | "stopping"> & {
-  current: WaitRow | null;
-}): PlanAction[] {
+/**
+ * 閉じた Issue の後始末の書き込み。current: 解いていない人待ち。rows: このまとまりの台帳の行。頭だけの台帳（会話で進めた PR）も
+ * 区切り、開き直した後に、閉じる前の時刻から期限を数えない
+ */
+function closing(
+  { issue, stopping }: Pick<HoldFacts, "issue" | "stopping">,
+  current: WaitRow | null,
+  rows: readonly unknown[],
+): PlanAction[] {
   const actions = [...stopping];
   if (current !== null) actions.push({ type: "unwait", issue, labelCleared: false });
-  if (runs.length > 0 || waits.length > 0) actions.push({ type: "close", issue });
+  if (rows.length > 0) actions.push({ type: "close", issue });
   return actions;
 }
 
@@ -510,7 +513,8 @@ function raiser({
     };
     if (UNLOCKS[reason]?.(row, view)) return null;
     const same = (w: WaitRow) => w.reason === reason && w.run === run && w.sha === sha;
-    if (waits.some((w) => same(w) && (w.releasedAt !== null || w === current))) return null;
+    const alike = waits.filter((w) => w.unfinished !== true);
+    if (alike.some((w) => same(w) && (w.releasedAt !== null || w === current))) return null;
     const kind = WAIT_KIND[reason];
     // 理由のラベルがもう付いていれば（Routine が先に付けた）、書き終えたものとする（オーケストレーターは書かないので、書き終えた時刻が来ない）。
     // 外す途中（前の人待ちの消し残し）のラベルは、新しい人待ちの書き終えに数えない
@@ -552,14 +556,7 @@ function derive(ledger: Ledger, obs: Observed, now: number, autoRefine: boolean)
     ...d,
     ledger: [...acts, ...(d.ledger ?? [])],
   });
-  // 最後に閉じた後のものだけ（開き直しは、新しい仕事のまとまり）
-  const opened = ledger.closedAt ?? Number.NEGATIVE_INFINITY;
-  const rows = ledger.runs
-    .filter((r) => r.requestedAt > opened)
-    .toSorted((a, b) => a.run - b.run)
-    .map((r) => ({ ...r }));
-  const waits = ledger.waits.filter((w) => w.since > opened).toSorted((a, b) => a.since - b.since);
-  const heads = ledger.heads.filter((h) => h.firstSeenAt > opened);
+  const { rows, waits, heads } = sinceOpened(ledger);
   const current = waits.findLast((w) => w.releasedAt === null) ?? null;
   const f = labelFlags(obs.labels);
   const mine = drivenByAi(rows, obs.pull);
@@ -577,7 +574,8 @@ function derive(ledger: Ledger, obs: Observed, now: number, autoRefine: boolean)
 
   // 1. 終わり
   if (!obs.open) {
-    return result({ phase: "done", ledger: closing({ issue, runs, waits, current, stopping }) });
+    const left = [...runs, ...waits, ...heads];
+    return result({ phase: "done", ledger: closing({ issue, stopping }, current, left) });
   }
   const view: Now = { pull: openPull, flags: f, runs };
   const { headSeenAt, actions: sighted } = seeHead({ issue, openPull, heads, now });
