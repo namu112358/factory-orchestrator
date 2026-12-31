@@ -14,41 +14,41 @@ const OWNER = { id: 100, login: "App-Owner" };
 const ENV_OWNER = { id: 300, login: "Test-Owner" };
 
 type Item = { id: number; account?: unknown };
-type Options = {
+type Served = {
   /** null なら 500 */
-  app?: object | null;
-  installed?: Item[];
-  refuse?: (id: number) => number;
+  app: object | null;
+  installed: Item[];
   /** このページから先の一覧は 500 */
-  brokenPage?: number;
+  brokenPage: number;
+};
+type Options = Partial<Served> & { refuse?: (id: number) => number };
+
+const answer = (status: number) => new Response(null, { status });
+
+const read = ({ pathname, searchParams }: URL, { app, installed, brokenPage }: Served) => {
+  if (pathname === "/app" && app !== null) return Response.json(app);
+  const page = Number(searchParams.get("page") ?? 1);
+  if (pathname !== "/app/installations" || page >= brokenPage) return answer(500);
+  return Response.json(installed.slice((page - 1) * 100, page * 100));
 };
 
 /** インストールの一覧を持つ GitHub。消すと一覧から減る。removals は消す呼び出しの ID */
-const github = ({
-  app = { owner: OWNER },
-  installed = [],
-  refuse = () => 204,
-  brokenPage = Infinity,
-}: Options = {}) => {
+const github = ({ refuse = () => 204, ...options }: Options = {}) => {
   const removals: number[] = [];
-  let left = installed;
-  const fetcher = ((input: RequestInfo | URL, init?: RequestInit) => {
-    const { pathname, searchParams } = new URL(
-      input instanceof Request ? input.url : String(input),
-    );
-    if (init?.method === "DELETE") {
-      const id = Number(pathname.split("/").at(-1));
-      removals.push(id);
-      const status = refuse(id);
-      if (status === 204) left = left.filter((one) => one.id !== id);
-      return Promise.resolve(new Response(null, { status }));
-    }
-    if (pathname === "/app" && app !== null) return Promise.resolve(Response.json(app));
-    const page = Number(searchParams.get("page") ?? 1);
-    if (pathname !== "/app/installations" || page >= brokenPage)
-      return Promise.resolve(new Response(null, { status: 500 }));
-    return Promise.resolve(Response.json(left.slice((page - 1) * 100, page * 100)));
-  }) as typeof fetch;
+  const served: Served = { app: { owner: OWNER }, installed: [], brokenPage: Infinity, ...options };
+  const remove = (id: number) => {
+    removals.push(id);
+    const status = refuse(id);
+    if (status === 204) served.installed = served.installed.filter((one) => one.id !== id);
+    return answer(status);
+  };
+  const fetcher: typeof fetch = (input, init) => {
+    const { method, url } = new Request(input, init);
+    const target = new URL(url);
+    const removing = method === "DELETE";
+    const id = Number(target.pathname.split("/").at(-1));
+    return Promise.resolve(removing ? remove(id) : read(target, served));
+  };
   return { removals, fetcher };
 };
 
