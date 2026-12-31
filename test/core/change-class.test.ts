@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 
 import {
+  approvalModeOf,
   approvalReason,
   classificationOf,
   exceptionReason,
@@ -233,6 +234,31 @@ describe("approvalReason の「費用が増える」", () => {
       approvalReason("区分: 小さい — a", [`${cost}\n区分: 大きい・リスクが高い — b`], "hotl"),
       "本文の前の版で、区分が「リスクが高い」だった",
     );
+  });
+});
+
+describe("支払い先に上限を付けた自律型", () => {
+  const capped = approvalModeOf("hotl", "true");
+  const cost = "区分: 費用が増える — a";
+
+  it("「費用が増える」だけが待たなくなり、慎重型と、切・書き損じでは今のまま待つ", () => {
+    const waiting = KINDS.filter((kind) => approvalReason(`区分: ${kind} — a`, [], capped));
+    assert.deepEqual(waiting, ["守りを弱める", "リスクが高い"]);
+    assert.equal(approvalReason(cost, [cost], capped), undefined);
+    for (const value of [undefined, "", "false", "True"])
+      assert.ok(approvalReason(cost, [], approvalModeOf("hotl", value)), value);
+    assert.ok(approvalReason(cost, [], approvalModeOf("hitl", "true")));
+  });
+
+  it("前の版か同じ本文に重い区分があるとき・AI が自分で決めたとき・読めない版があるときは待つ", () => {
+    const weaker = "区分: 守りを弱める — a";
+    const risky = "区分: リスクが高い — a";
+    for (const heavy of [weaker, risky, "区分: 守りを弱める・費用が増える — a"]) {
+      assert.ok(approvalReason(cost, [heavy], capped), heavy);
+      assert.ok(approvalReason(`${cost}\n${heavy}`, [], capped), heavy);
+    }
+    assert.ok(approvalReason("区分: 費用が増える — 書いた AI が決めた。a", [], capped));
+    assert.ok(approvalReason(cost, [null], capped));
   });
 });
 
