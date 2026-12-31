@@ -15,6 +15,7 @@ import {
   passedPolicy,
   policyOf,
   reviewScopeOf,
+  waitingKinds,
   saysWeaker,
 } from "../../src/flow/core/change-class.ts";
 
@@ -239,7 +240,10 @@ describe("設定「レビューする対象」", () => {
     KINDS.filter((kind) => approvalReason(`区分: ${kind} — 理由`, [], mode) !== undefined);
 
   it("値と区分の組み合わせごとに、待つかどうかが決めたとおりになる", () => {
-    for (const mode of MODES) assert.deepEqual(waiting(mode), TABLE[mode], mode);
+    for (const mode of MODES) {
+      assert.deepEqual(waiting(mode), TABLE[mode], mode);
+      assert.deepEqual(waitingKinds(mode), TABLE[mode], mode);
+    }
   });
 
   it("上の段で待たない PR は、下の段でも待たない", () => {

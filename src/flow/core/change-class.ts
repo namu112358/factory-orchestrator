@@ -64,6 +64,10 @@ const waits = (kind: ChangeKind, mode: ApprovalMode): boolean => {
   return KINDS.indexOf(kind) <= KINDS.indexOf(lightest);
 };
 
+/** 今の設定で、持ち主の Approve を待つ区分（`/claim` の approval_kinds） */
+export const waitingKinds = (mode: ApprovalMode): ChangeKind[] =>
+  KINDS.filter((kind) => waits(kind, mode));
+
 type Waits = (kind: ChangeKind) => boolean;
 
 type Classified = { kind: ChangeKind; reason: string };

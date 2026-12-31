@@ -131,17 +131,23 @@ describe("/claim の tools.review.mention", () => {
   });
 });
 
-describe("POST /claim の merge_mode", () => {
+describe("POST /claim の merge_mode と approval_kinds", () => {
+  const HEAVY = ["守りを弱める", "リスクが高い"];
+  const HIGH = [...HEAVY, "重いが取り消せる"];
+  const BEHAVIOR = [...HIGH, "費用が増える", "大きい", "小さい"];
   it.each([
-    ["all", "hitl"],
-    ["behavior", "hitl"],
-    ["high-risk", "hotl"],
-    ["irreversible", "hotl"],
-  ])("「レビューする対象」が %s なら、merge_mode は %s", async (MERGE_MODE, merge_mode) => {
+    ["all", "hitl", [...BEHAVIOR, "変わらない"]],
+    ["behavior", "hitl", BEHAVIOR],
+    ["high-risk", "hotl", HIGH],
+    ["irreversible", "hotl", HEAVY],
+    ["hotl", "hotl", [...HIGH, "費用が増える"]],
+    [undefined, "hitl", BEHAVIOR],
+  ])("「レビューする対象」が %s なら、merge_mode は %s", async (mode, merge_mode, kinds) => {
     const f = await seed(4002);
-    f.extraVars = { ...f.extraVars, MERGE_MODE };
+    if (mode !== undefined) f.extraVars = { ...f.extraVars, MERGE_MODE: mode };
     const response = await claim(f, 4002, 1);
-    expect(await response.json()).toMatchObject({ claimed: true, merge_mode });
+    const expected = { claimed: true, merge_mode, approval_kinds: kinds };
+    expect(await response.json()).toMatchObject(expected);
     await f.settle();
   });
 });

@@ -7,10 +7,10 @@
 次のどれかに当たる PR だけです（人と進めた PR も同じ）。当たらなければ作らず、本文には「人の確認」の 1 行（[classify.md](classify.md)）だけを書きます（承認の要らない PR に、読むものを増やさない）。
 
 - 変えたファイルが、土台のブランチの `CODEOWNERS`（`.github/`・一番上・`docs/` の順に探し、最初に見つかったもの）で、持ち主のいるパスに当たる。
-- リポジトリの `.mergify.yml` が、チェック `merge-approval` を条件にしていて、区分が、リポジトリの止め方で待つもの（[classify.md](classify.md)）か、区分を自分で決めた（[classify.md](classify.md) の「流れ」の 4）か、区分のほかに待つとき（[classify.md](classify.md) の「次のときも、マージは持ち主の Approve を待ちます」）に当たる。区分は、レビュー役の返事（[prereview.md](prereview.md)）で見ます。レビュー役の区分が無いか、確かめた結果で決め直すときは、頼む前には分からないので、頼みの文に「区分が、待つものになったら、これも作る」と添えます。
+- リポジトリの `.mergify.yml` が、チェック `merge-approval` を条件にしていて、区分が、今の設定で待つもの（[classify.md](classify.md) の「待つ区分の確かめ方」）か、区分を自分で決めた（[classify.md](classify.md) の「流れ」の 4）か、区分のほかに待つとき（[classify.md](classify.md) の「次のときも、マージは持ち主の Approve を待ちます」）に当たる。区分は、レビュー役の返事（[prereview.md](prereview.md)）で見ます。レビュー役の区分が無いか、確かめた結果で決め直すときは、頼む前には分からないので、頼みの文に「区分が、待つものになったら、これも作る」と添えます。
 - 土台のブランチの決まりが、人の承認を求めている。`gh api "repos/{owner}/{repo}/rules/branches/<base>" --jq '[.[] | select(.type == "pull_request") | .parameters.required_approving_review_count] | max // 0'` が 1 以上。
 
-読めなかったものは、当たらないとします。
+読めなかったものは、当たらないとします（待つ区分だけは、「待つ区分の確かめ方」に従う）。会話のセッションが、PR を作った後に待つと分かったら、そこで「人の確認」の行を「決めてほしいこと」に替え、解説を置きます。
 
 ### 承認済みの方針に収まる PR
 
