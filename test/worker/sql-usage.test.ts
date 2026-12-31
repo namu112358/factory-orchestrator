@@ -1,7 +1,8 @@
 /**
  * オーケストレーターの SQLite の 1 日の読み書きの行の数え。1 回の合図の数えの書き込みが 1 回の文まで・
  * 日をまたぐと新しい日の行が 0 から作られる・GET /state の sqlUsage（動きごとの数え byOp）・設定で上限を変える・
- * 毎時のまとめの 1 行・何も無い 1 時間の読み書き・GET /state の読みが済んだ Issue と送り待ちの数に比例しない。
+ * 毎時のまとめの 1 行・何も無い 1 時間の読み書き・GET /state の読みが済んだ Issue と送り待ちの数に比例しない・
+ * 合図とアラームの読みが済んだ Issue の数に比例しない。
  */
 import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
@@ -359,6 +360,28 @@ describe("動きごとの数え（Issue #309）", () => {
     );
     expect(outbox - small, `送り待ちは上限（50 行）までしか数えない。${detail}`).toBeLessThan(100);
     expect(more, `済んだ Issue と送り待ちを増やしても変わらない。${detail}`).toBe(both);
+  });
+
+  it("合図 1 回とアラーム 1 回の読みは、済んだ Issue の数に比例して増えない", async () => {
+    const reads = async (done: number) => {
+      await clearRecords();
+      const f = await Factory.create("live");
+      await fill(f, done, 0);
+      const receive = (id: string, issue: number) =>
+        f.stub.receive({ deliveryId: id, issue, event: { type: "ready", at: f.now } });
+      await receive("reads-1", 3094);
+      const signal = await totalDuring(f, () => receive("reads-2", 3095));
+      const alarm = await totalDuring(f, async () => {
+        expect(await runDurableObjectAlarm(f.stub), "アラームが動いた").toBe(true);
+      });
+      return { signal: signal.read, alarm: alarm.read };
+    };
+    const none = await reads(0);
+    const many = await reads(1_000);
+    const detail = `0 件: ${JSON.stringify(none)}／1,000 件: ${JSON.stringify(many)}`;
+    expect(none.signal, detail).toBeGreaterThan(0);
+    expect(many.signal, detail).toBe(none.signal);
+    expect(many.alarm, detail).toBe(none.alarm);
   });
 
   it("GET /state の plan には、済んでいない Issue は全部、済んだ Issue は見直した新しい順に 20 件まで出る", async () => {

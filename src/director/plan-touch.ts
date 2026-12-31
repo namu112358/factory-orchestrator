@@ -227,10 +227,11 @@ function releaseBlocked(ledgers: TouchLedgers, issue: number, released: Released
  * その PR は overlap_with から外れる）
  */
 function attendedExpiryAt({ sql, pulls }: Pick<TouchLedgers, "sql" | "pulls">): number | null {
+  // turn != 'done' は、部分索引 plan_issues_open を使わせるため（無いと、合図のたびに済んだ Issue も全部読む）
   const blockers = new Set(
     sql
       .exec<{ overlap_with: string }>(
-        "SELECT overlap_with FROM plan_issues WHERE turn = 'waiting' AND overlap_with IS NOT NULL",
+        "SELECT overlap_with FROM plan_issues WHERE turn != 'done' AND turn = 'waiting' AND overlap_with IS NOT NULL",
       )
       .toArray()
       .flatMap((r) => parseList<number>(r.overlap_with) ?? []),
