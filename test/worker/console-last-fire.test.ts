@@ -17,8 +17,9 @@ import {
   seed,
   signIn,
 } from "./support/console.ts";
-import { clearRecords, Factory } from "./support/factory.ts";
+import { Factory } from "./support/factory.ts";
 import { fires, GO, label } from "./support/plan-flow.ts";
+import { clearRecords } from "./support/records.ts";
 
 beforeAll(prepareConsole);
 afterEach(cleanConsole);

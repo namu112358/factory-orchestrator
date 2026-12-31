@@ -8,7 +8,7 @@ import type { Director } from "../../src/director/director.ts";
 import { initPlanTables, loadLedger, saveLedger } from "../../src/director/plan-store.ts";
 import { promiseOf } from "../../src/flow/core/promise.ts";
 import type { DmNotice } from "../../src/slack/core/slack.ts";
-import { clearRecords, count, Factory, HOUR, MIN, T0 } from "./support/factory.ts";
+import { Factory, HOUR, MIN, T0 } from "./support/factory.ts";
 import {
   approvable,
   checks,
@@ -23,6 +23,7 @@ import {
   pullOf,
   SHA,
 } from "./support/plan-flow.ts";
+import { clearRecords, count } from "./support/records.ts";
 
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["Date"] });

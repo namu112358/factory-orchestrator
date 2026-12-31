@@ -16,8 +16,9 @@ import {
   seed,
   signIn,
 } from "./support/console.ts";
-import { clearRecords, Factory, MIN, rows } from "./support/factory.ts";
+import { Factory, MIN } from "./support/factory.ts";
 import { FAKE_INSTALLATION_TOKEN } from "./support/fake-github.ts";
+import { clearRecords, rows } from "./support/records.ts";
 
 const PATH = "/api/accounts/acme/policies";
 const TEXT = "### 変えてよいこと\n\n案\n\n### 含まないこと\n\nなし\n\n### 戻し方\n\n消す";

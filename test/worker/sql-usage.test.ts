@@ -12,7 +12,8 @@ import { byCodeUnit } from "../../src/flow/core/order.ts";
 import { digestText, isSlackNotice, type DigestNotice } from "../../src/slack/core/slack.ts";
 import { runDigest } from "../../src/slack/slack.ts";
 import { handleState } from "../../src/telemetry/state.ts";
-import { clearRecords, Factory, HOUR, T0 } from "./support/factory.ts";
+import { Factory, HOUR, T0 } from "./support/factory.ts";
+import { clearRecords } from "./support/records.ts";
 
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["Date"] });

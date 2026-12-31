@@ -16,16 +16,7 @@ import {
   PULLFROG_CHECK_NAME,
 } from "../../src/flow/core/rules.ts";
 import { publishIssues } from "../../src/telemetry/issue-snapshot.ts";
-import {
-  clearRecords,
-  count,
-  Factory,
-  HOUR,
-  issueLabel,
-  MIN,
-  PLAN_COALESCE_MS,
-  rows,
-} from "./support/factory.ts";
+import { Factory, HOUR, issueLabel, MIN, PLAN_COALESCE_MS } from "./support/factory.ts";
 import {
   approvable,
   checks,
@@ -40,6 +31,7 @@ import {
   SHA,
   start,
 } from "./support/plan-flow.ts";
+import { clearRecords, count, rows } from "./support/records.ts";
 
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["Date"] });

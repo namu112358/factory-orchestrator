@@ -5,7 +5,7 @@ import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { nextAutoPickDayAt } from "../../src/director/core/auto-pick.ts";
-import { clearRecords, Factory, issueLabel, MIN } from "./support/factory.ts";
+import { Factory, issueLabel, MIN } from "./support/factory.ts";
 import { FakeFire } from "./support/fake-fire.ts";
 import {
   approvable,
@@ -21,6 +21,7 @@ import {
   SHA,
   STOP,
 } from "./support/plan-flow.ts";
+import { clearRecords } from "./support/records.ts";
 
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["Date"] });

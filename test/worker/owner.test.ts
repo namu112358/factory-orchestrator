@@ -4,8 +4,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AI_DEADLINE_MS } from "../../src/flow/core/rules.ts";
 import worker from "../../src/index.ts";
-import { clearRecords, Factory } from "./support/factory.ts";
+import { Factory } from "./support/factory.ts";
 import { GO, label, openPull, poke, SHA } from "./support/plan-flow.ts";
+import { clearRecords } from "./support/records.ts";
 
 const BASE = "https://worker.example";
 

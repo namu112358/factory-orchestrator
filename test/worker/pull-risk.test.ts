@@ -5,7 +5,8 @@ import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import compare from "../../queries/pull-risk.sql?raw";
-import { clearRecords, Factory, pullRequest } from "./support/factory.ts";
+import { Factory, pullRequest } from "./support/factory.ts";
+import { clearRecords } from "./support/records.ts";
 import {
   type Json,
   BASE,

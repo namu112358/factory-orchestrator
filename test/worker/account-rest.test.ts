@@ -13,8 +13,9 @@ import { promiseOf } from "../../src/flow/core/promise.ts";
 import { START_DEADLINE_MS } from "../../src/flow/core/rules.ts";
 import type { RestNotice, SlackNotice } from "../../src/slack/core/slack.ts";
 import { handleState } from "../../src/telemetry/state.ts";
-import { clearRecords, Factory, MIN, rows } from "./support/factory.ts";
+import { Factory, MIN } from "./support/factory.ts";
 import { FakeFire } from "./support/fake-fire.ts";
+import { clearRecords, rows } from "./support/records.ts";
 
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["Date"] });

@@ -6,8 +6,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { nextAutoPickDayAt } from "../../src/director/core/auto-pick.ts";
 import { OWNER_LIMITS } from "../../src/dispatch/core/owner-limits.ts";
-import { clearRecords, Factory, MIN } from "./support/factory.ts";
+import { Factory, MIN } from "./support/factory.ts";
 import { fires, label } from "./support/plan-flow.ts";
+import { clearRecords } from "./support/records.ts";
 
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["Date"] });

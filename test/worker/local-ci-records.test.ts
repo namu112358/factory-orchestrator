@@ -4,7 +4,8 @@
 import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { clearRecords, Factory, MIN, rows } from "./support/factory.ts";
+import { Factory, MIN } from "./support/factory.ts";
+import { clearRecords, rows } from "./support/records.ts";
 
 const CLONE = "0b6f3c1e-8a55-4c8e-9d3a-2f1f6f0f7a11";
 const HEAD = "15abe61776fb7651148cdd48a2d766b6a0902377";
