@@ -1,0 +1,50 @@
+/**
+ * 比べの全部の回で使う額（$）の上限。並べて流しても超えないように、動いている回の上限まで足して数える。
+ */
+
+/** `--max-budget-usd` は、返事が 1 つ終わってから確かめるので、少し超えて止まる。その分を空けておく */
+const SLACK = 0.05;
+
+/** 残りがこれより少なければ始めない。`refine` の 1 回の平均（約 $0.19）に足りず、途中で止まって払い損になる */
+const LEAST = 0.2;
+
+/** settle: 取り置いた上限を返し、使った額を数える。額が分からなければ（null）、その回の上限まで使ったと数える */
+type Held = { budget: number; settle: (cost: number | null) => void };
+
+export class Purse {
+  private readonly total: number;
+  /** 動いている回に取り置いた額 */
+  private readonly held = new Map<symbol, number>();
+  private wake = Promise.withResolvers<void>();
+  spent = 0;
+
+  constructor(total: number) {
+    this.total = total;
+  }
+
+  /**
+   * 1 回の上限を most までで取り置く。残りが足りなければ、動いている回の終わりを待ち、それでも足りなければ、残りに合わせて下げる。
+   * 始めても払い損になる残りなら null
+   */
+  async take(most: number): Promise<Held | null> {
+    while (this.left() < most && this.held.size > 0) await this.wake.promise;
+    const budget = Math.min(most, this.left());
+    if (budget < Math.min(most, LEAST)) return null;
+    const key = Symbol("回");
+    this.held.set(key, budget + SLACK);
+    return { budget, settle: (cost) => this.settle(key, cost ?? budget) };
+  }
+
+  /** 次の回に渡せる上限 */
+  private left(): number {
+    const held = [...this.held.values()].reduce((sum, one) => sum + one, 0);
+    return this.total - this.spent - held - SLACK;
+  }
+
+  private settle(key: symbol, cost: number): void {
+    this.held.delete(key);
+    this.spent += cost;
+    this.wake.resolve();
+    this.wake = Promise.withResolvers<void>();
+  }
+}
