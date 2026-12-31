@@ -18,7 +18,7 @@ export function repositoryPlaces(root: string): string[] {
   return [...new Set([root, ...trees, shared])];
 }
 
-type Places = {
+export type Places = {
   /** すべての回のフォルダを置く控えのフォルダ */
   out: string;
   /** この回のフォルダの名前（out の中） */
