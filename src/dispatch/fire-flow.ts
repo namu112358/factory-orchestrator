@@ -100,7 +100,7 @@ export class FireFlow {
   ): NextPort<PortPick> {
     const spent = this.fires.spentPorts(request);
     const pick = pickPort(
-      this.fires.byRoom(candidates, request.job, now),
+      this.fires.byRoom(candidates, request, now),
       spent,
       this.fires.limitedPorts(now),
       this.host.accountRest().restingPorts(candidates, now),
@@ -154,7 +154,7 @@ export class FireFlow {
     }
     const port = pick.port;
     this.fires.holdFire(request, now + FIRE_LEASE_MS, now);
-    this.fires.countCall(port, now);
+    this.fires.countCall(port, request.job, now);
     // /fire を呼ぶ前に、結果の分からない試みとして残す（結果を渡す前に受け手が落ちても、起動を数えられる）
     const attemptId = crypto.randomUUID();
     this.host.enqueue({
