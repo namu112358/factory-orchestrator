@@ -9,8 +9,8 @@
 --
 -- reason（待ちの行すべてが同じときだけ名前を付け、混ざれば「分からない」）:
 --   着手の止め: 起動する仕事が無い。前提・実装しない種類・人の PR のどれかは、記録からは分けられない。
---   起動の口の残り・1 日の上限: その見直しの次の見直しが、その理由の合図（fire-budget・auto-pick）で起きた。
---   分からない: ほか（枠・触るファイルの重なり・担当者などは、記録に残らない）。
+--   分からない: ほか（枠・触るファイルの重なり・起動の口の残り・1 日の上限などは、記録から分けられない）。起動した見直しの
+--     cause が fire-budget・auto-pick でも、分かるのは最後に待ったものだけで、待ちの全部の理由ではないので、名前を付けない。
 --
 -- 注意:
 --   1. 突き合わせが起動した回を「Webhook だけでは始まらなかった」とは言い切れない。待っている期日やほかの合図は、突き合わせで
@@ -64,22 +64,15 @@ since(days) AS (VALUES (14)),
 scope(pattern) AS (VALUES ('*')),
 seq AS (
   SELECT rowid AS rid, repository, issue, at, cause, phase, job,
-    (SELECT json_extract(value, '$.job') FROM json_each(actions) WHERE json_extract(value, '$.type') = 'fire') AS fired_job,
-    LEAD(cause) OVER w AS next_cause
+    (SELECT json_extract(value, '$.job') FROM json_each(actions) WHERE json_extract(value, '$.type') = 'fire') AS fired_job
   FROM plan_shadow
   WHERE engine = 'plan' AND outcome = 'ok' AND repository GLOB (SELECT pattern FROM scope)
-  WINDOW w AS (PARTITION BY repository, issue ORDER BY at, rowid)
 ),
 -- head: 状態が替わったか、前の行が起動した所で、区間を分ける（同じ Issue の 2 回の待ちを足さない）
 marked AS (
   SELECT *,
     CASE WHEN phase IS LAG(phase) OVER w AND LAG(fired_job) OVER w IS NULL THEN 0 ELSE 1 END AS head,
-    CASE
-      WHEN job IS NULL THEN '着手の止め'
-      WHEN next_cause = 'fire-budget' THEN '起動の口の残り'
-      WHEN next_cause = 'auto-pick' THEN '1 日の上限'
-      ELSE '分からない'
-    END AS why
+    CASE WHEN job IS NULL THEN '着手の止め' ELSE '分からない' END AS why
   FROM seq
   WINDOW w AS (PARTITION BY repository, issue ORDER BY at, rid)
 ),

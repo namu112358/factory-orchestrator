@@ -102,7 +102,8 @@ describe("問い合わせ: 起動の前の待ちと、突き合わせが起動�
       review(1, 10, "implement-wait"),
       review(1, 30, "implement-wait", { fire: "implement" }),
       review(2, 0, "implement-wait", { job: "implement" }),
-      review(2, 10, "implement-wait", { cause: "fire-budget", fire: "implement" }),
+      // 枠を待った後に起動の口の残りを待っても、記録には最後の合図しか残らない
+      review(2, 200, "implement-wait", { cause: "fire-budget", fire: "implement" }),
       review(3, 0, "refine-wait", { job: "refine" }),
       review(3, 10, "refine-wait", { cause: "auto-pick", fire: "refine" }),
       review(4, 0, "implement-wait"),
@@ -112,8 +113,8 @@ describe("問い合わせ: 起動の前の待ちと、突き合わせが起動�
     // 起動した見直し自体の job は、待ちの理由に数えない
     expect(await run(waits)).toEqual([
       waitRow(1, "other", "着手の止め", [30]),
-      waitRow(2, "other", "起動の口の残り", [10]),
-      waitRow(3, "other", "1 日の上限", [10]),
+      waitRow(2, "other", "分からない", [200]),
+      waitRow(3, "other", "分からない", [10]),
       waitRow(4, "other", "分からない", [15]),
     ]);
   });
