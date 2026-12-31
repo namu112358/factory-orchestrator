@@ -6,8 +6,8 @@ import { RequestError } from "@octokit/request-error";
 
 import type { Naming } from "../repository/core/naming.ts";
 import type { GithubClient } from "./client.ts";
-import { maybeReady, readAttended, readyToReview } from "./core/attended.ts";
-import { needsLinkedRead } from "./core/linked.ts";
+import { countedHead, maybeReady, readAttended, readyToReview } from "./core/attended.ts";
+import { needsLinkedRead } from "./core/linked-read.ts";
 import {
   authorToAsk,
   candidateRefs,
@@ -49,13 +49,17 @@ export type ObservedTouch = {
   files: { sha: string; paths: string[] | null } | null;
 };
 
-/** 読んだ答え。outcome が ok でなければ observed は null */
+/** 会話で進めた PR の触るファイル。counted: 重なりに数える PR か。files: 頭の変更ファイル（読んだときだけ） */
+type AttendedTouch = { counted: boolean; files: ObservedTouch["files"] };
+
+/** 読んだ答え。outcome が ok でなければ observed は null。ok の detail は、読めずに飛ばしたものの記録 */
 export type ObservedRead = {
   outcome: "ok" | "not-found" | "failed" | "rate-limited" | "skipped";
   detail: string | null;
   calls: number;
   observed: Observed | null;
   touch?: ObservedTouch;
+  attendedTouch?: AttendedTouch;
 };
 
 /**
@@ -77,7 +81,15 @@ const hasNextPage = (link: string | undefined): boolean =>
   link?.split(",").some((part) => /;\s*rel="next"\s*$/u.test(part)) ?? false;
 
 // 前から順に見る（PR のレビューの道は /pulls も含むので、/reviews を先に）
-const READ_KINDS = ["check-runs", "reviews", "files", "compare", "events", "pulls"] as const;
+const READ_KINDS = [
+  "check-runs",
+  "statuses",
+  "reviews",
+  "files",
+  "compare",
+  "events",
+  "pulls",
+] as const;
 
 /** 読めなかった答えの種類（トークンに足りない権限を、記録から見分ける）。route は Octokit の道の形なので、番号と commit は入らない */
 const readKind = (path: string): string =>
@@ -85,10 +97,13 @@ const readKind = (path: string): string =>
 
 class ReadError extends Error {
   readonly outcome: ObservedRead["outcome"];
+  /** 読む権限が無い（上限の 403 は含まない） */
+  readonly denied: boolean;
 
-  constructor(message: string, outcome: ObservedRead["outcome"]) {
+  constructor(message: string, outcome: ObservedRead["outcome"], denied = false) {
     super(message);
     this.outcome = outcome;
+    this.denied = denied;
   }
 }
 
@@ -102,6 +117,16 @@ function failedOutcome({
   return limited ? "rate-limited" : "failed";
 }
 
+/**
+ * 権限が無くて断られた答え。非公開のものは 404 で隠すこともある。二次の上限の 403 は、残りが 0 とは限らないので、見出しと文でも除く
+ * （権限が無いと読み違えると、読めていないまま Ready にする）
+ */
+function deniedBy({ status, headers, data }: NonNullable<RequestError["response"]>): boolean {
+  if (status === 404) return true;
+  if (status !== 403 || headers["x-ratelimit-remaining"] === "0") return false;
+  return headers["retry-after"] === undefined && !/rate limit|abuse/iu.test(JSON.stringify(data));
+}
+
 /** Octokit の誤りを ReadError に読み替える。GitHub の答えの本文は文に入れない */
 function readErrorOf(error: unknown, path: string): ReadError {
   // Octokit は、届かなかったときも status 500 の RequestError にする。答えが無ければ届かなかったと見る
@@ -113,6 +138,7 @@ function readErrorOf(error: unknown, path: string): ReadError {
   return new ReadError(
     `GitHub の API が ${response.status} を返しました（${readKind(path)}）`,
     failedOutcome(response),
+    deniedBy(response),
   );
 }
 
@@ -167,41 +193,81 @@ async function readBranchPulls(
   return pulls;
 }
 
-/** 頭の commit のチェックを、全部のページ読む（落ちたチェックが後ろのページにあっても見落とさないため） */
-async function readCheckRuns(sha: string, { client, repo }: Reader): Promise<unknown> {
-  const runs: unknown[] = [];
+type RowsPage = { rows: unknown; link: string | undefined };
+
+/** 一覧を、全部のページ読む（落ちたチェックが後ろのページにあっても見落とさないため） */
+async function readAllRows(
+  kind: (typeof READ_KINDS)[number],
+  readPage: (query: { per_page: number; page?: number }) => Promise<RowsPage>,
+): Promise<unknown[]> {
+  const all: unknown[] = [];
   for (let page = 1; ; page++) {
-    const answer = await client.request("GET /repos/{owner}/{repo}/commits/{ref}/check-runs", {
-      ...repo,
-      ref: sha,
-      per_page: 100,
-      ...(page > 1 ? { page } : {}),
-    });
-    const rows: unknown = answer.data.check_runs;
+    const { rows, link } = await readPage({ per_page: 100, ...(page > 1 ? { page } : {}) });
     // 空と読むと、後ろのページの落ちたチェックを見落とす
     if (!Array.isArray(rows)) {
-      throw new ReadError("GitHub の API の答えを読めません（check-runs）", "failed");
+      throw new ReadError(`GitHub の API の答えを読めません（${kind}）`, "failed");
     }
-    runs.push(...rows);
-    if (!hasNextPage(answer.headers.link)) return { check_runs: runs };
+    all.push(...rows);
+    if (!hasNextPage(link)) return all;
   }
 }
+
+/** 頭の commit のチェック */
+const readCheckRuns = (sha: string, { client, repo }: Reader): Promise<unknown[]> =>
+  readAllRows("check-runs", async (query) => {
+    const route = "GET /repos/{owner}/{repo}/commits/{ref}/check-runs";
+    const { data, headers } = await client.request(route, { ...repo, ref: sha, ...query });
+    return { rows: data.check_runs, link: headers.link };
+  });
+
+const STATUSES_DENIED =
+  "commit status を読む権限が無いので、Ready の条件に入れていません（App の Commit statuses の Read-only が要る）";
+
+/**
+ * 頭の commit の commit status。まとめの答え（`/status`）には付けた人が無いので、履歴の一覧を読む。読む権限が無ければ null
+ */
+async function readStatuses(sha: string, { client, repo }: Reader): Promise<unknown[] | null> {
+  try {
+    return await readAllRows("statuses", async (query) => {
+      const route = "GET /repos/{owner}/{repo}/commits/{ref}/statuses";
+      const { data, headers } = await client.request(route, { ...repo, ref: sha, ...query });
+      return { rows: data, link: headers.link };
+    });
+  } catch (error) {
+    if (error instanceof ReadError && error.denied) return null;
+    throw error;
+  }
+}
+
+/** チェックの答えに、draft の間だけ数える commit status を足す。detail は、読めなかったことの記録 */
+async function readAllChecks(
+  row: PullRow,
+  reader: Reader,
+): Promise<{ checks: unknown; detail: string | null }> {
+  const runs = { check_runs: await readCheckRuns(row.headSha, reader) };
+  if (!row.draft) return { checks: runs, detail: null };
+  const statuses = await readStatuses(row.headSha, reader);
+  if (statuses === null) return { checks: runs, detail: STATUSES_DENIED };
+  return { checks: { ...runs, statuses }, detail: null };
+}
+
+type PullDetail = Pick<Reads, "knownGates" | "checks" | "reviews">;
 
 /** 開いた PR の、頭の commit のチェック（ページごとに 1 回）とレビュー（1 回）。開いた PR が無ければ読まない */
 async function readPullDetail(
   row: PullRow | null,
   knownGates: readonly string[] | undefined,
   reader: Reader,
-): Promise<Pick<Reads, "knownGates" | "checks" | "reviews">> {
-  if (!needsPullDetail(row)) return {};
+): Promise<{ reads: PullDetail; detail: string | null }> {
+  if (!needsPullDetail(row)) return { reads: {}, detail: null };
   const { client, repo } = reader;
-  const checks = await readCheckRuns(row.headSha, reader);
+  const { checks, detail } = await readAllChecks(row, reader);
   const reviews = await client.request("GET /repos/{owner}/{repo}/pulls/{pull_number}/reviews", {
     ...repo,
     pull_number: row.number,
     per_page: 100,
   });
-  return { knownGates, checks, reviews: reviews.data };
+  return { reads: { knownGates, checks, reviews: reviews.data }, detail };
 }
 
 /** 頭の commit にレビューした人（core の reviewersToAsk）のうち、書き込みの権限がある人。asked は GitHub に実際に聞いた回数 */
@@ -293,7 +359,7 @@ async function readTouch(
 }
 
 async function readFiles(
-  row: PullRow,
+  row: Pick<PullRow, "number" | "headSha">,
   { client, repo }: Reader,
 ): Promise<{ sha: string; paths: string[] | null }> {
   try {
@@ -387,27 +453,41 @@ type AttendedFrom = Via & {
   knownGates: readonly string[];
   wasReady: (sha: string) => boolean;
   isWriter: (login: string) => Promise<WriterAnswer>;
+  wantFiles: boolean;
+  touchSha: string | null;
 };
 
-/** 会話で進めた draft の PR を、Ready にしてよいか（チェック（ページごとに 1 回）とレビュー（1 回）と、権限を聞いた回数だけ読む） */
+/** 会話で進めた draft の PR を、Ready にしてよいか（チェックと commit status（ページごとに 1 回）とレビュー（1 回）と、権限を聞いた回数だけ読む） */
 async function readReady(
   observed: Observed,
   naming: Naming,
   { isWriter, wasReady, knownGates }: AttendedFrom,
   { reader, count }: { reader: Reader; count: { calls: number } },
-): Promise<Observed> {
-  if (!maybeReady(observed, wasReady)) return observed;
+): Promise<{ observed: Observed; detail: string | null }> {
+  if (!maybeReady(observed, wasReady)) return { observed, detail: null };
   const { pull } = observed;
-  const detail = await readPullDetail(pull, knownGates, reader);
-  const { writers, asked } = await askReviewWriters(detail.reviews, pull, naming, isWriter);
+  const { reads, detail } = await readPullDetail(pull, knownGates, reader);
+  const { writers, asked } = await askReviewWriters(reads.reviews, pull, naming, isWriter);
   count.calls += asked;
-  const readiness = readyToReview({ ...detail, writers }, pull.headSha, naming);
+  const readiness = readyToReview({ ...reads, writers }, pull.headSha, naming);
   const { ready, unfinished, waiting } = readiness;
   const attended = { quietAt: null, ready, unfinished };
-  return { ...observed, pull: { ...pull, ...waiting, attended } };
+  return { observed: { ...observed, pull: { ...pull, ...waiting, attended } }, detail };
 }
 
-/** 会話で進めた PR の今の姿を読む（1 回。Ready にしうる draft なら、チェックとレビューも読む） */
+/** 重なりに数える PR か。wantFiles で、頭が touchSha と違えば、変更ファイルも読む（1 回） */
+async function readAttendedTouch(
+  json: unknown,
+  { pr, naming, from }: { pr: number; naming: Naming; from: AttendedFrom },
+  reader: Reader,
+): Promise<AttendedTouch> {
+  const headSha = countedHead(json, naming);
+  if (headSha === null) return { counted: false, files: null };
+  if (!from.wantFiles || headSha === from.touchSha) return { counted: true, files: null };
+  return { counted: true, files: await readFiles({ number: pr, headSha }, reader) };
+}
+
+/** 会話で進めた PR の今の姿を読む（1 回。Ready にしうる draft なら、チェックとレビューも、頭が替わっていれば変更ファイルも読む） */
 export function readAttendedPull(
   env: ReadEnv,
   pr: number,
@@ -428,7 +508,8 @@ export function readAttendedPull(
       };
     }
     const seen = await readReady(observed, naming, from, { reader, count });
-    return { outcome: "ok", detail: null, calls: count.calls, observed: seen };
+    const attendedTouch = await readAttendedTouch(data, { pr, naming, from }, reader);
+    return { outcome: "ok", calls: count.calls, ...seen, attendedTouch };
   });
 }
 
@@ -466,12 +547,12 @@ async function readAround(
   const refs = candidateRefs(issue, naming, logins, from.knownRefs);
   const pulls = await readBranchPulls(refs, reader);
   const row = pickPull(pulls, issue, naming);
-  const detail = await readPullDetail(row, from.knownGates, reader);
-  const { writers, asked } = await askReviewWriters(detail.reviews, row, naming, from.isWriter);
+  const { reads: pullReads, detail } = await readPullDetail(row, from.knownGates, reader);
+  const { writers, asked } = await askReviewWriters(pullReads.reviews, row, naming, from.isWriter);
   count.calls += asked;
   const author = await authorWriter(issueJson, row, from);
   if (author.asked) count.calls++;
-  const base = { issue: issueJson, pulls, ...detail, writers, authorWriter: author.writer };
+  const base = { issue: issueJson, pulls, ...pullReads, writers, authorWriter: author.writer };
   const reads = { ...base, linked: await readLinked(issueJson, row, from, reader) };
   const observed =
     row === null ? observe(reads, naming) : await readMore(reads, row, naming, reader);
@@ -483,12 +564,13 @@ async function readAround(
       observed: null,
     };
   const touch = await readTouch(issueJson, row, from, reader);
-  return { outcome: "ok", detail: null, calls: count.calls, observed, touch };
+  return { outcome: "ok", detail, calls: count.calls, observed, touch };
 }
 
 /**
  * 1 つの Issue の今の姿を読む。Issue（1 回）・その Issue のブランチの PR（`head=` で絞って、ブランチの名前ごとに 1 回。既定の形なら
- * 1 回）と、開いた PR があれば頭の commit のチェック（100 件ごとに 1 回）とレビュー（1 回）。チェックが通った・CI のチェックが無いときは、
+ * 1 回）と、開いた PR があれば頭の commit のチェック（100 件ごとに 1 回）とレビュー（1 回）。draft なら commit status も読む
+ * （100 件ごとに 1 回。権限が無ければ、数えずに detail に残す）。チェックが通った・CI のチェックが無いときは、
  * 土台と衝突しているかを PR 1 つの答えで読む（1 回。一覧の答えには無い。needsConflictRead）。列から外れた・門のチェックが欠けた PR が通っていれば、
  * 土台より遅れているかを比べる答えで読む（1 回。needsBehindRead）。`{login}` を含む形は、回の持ち主（from.logins）と
  * 担当者で作る。台帳が知っている PR のブランチ（from.knownRefs）も読む。

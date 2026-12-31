@@ -25,3 +25,23 @@ export function savedMergeMode(settings: string): { mode: MergeMode | null; malf
   const found = v.safeParse(mode, read.settings["MERGE_MODE"]);
   return { mode: found.success ? found.output : null, malformed: read.malformed };
 }
+
+const costsSchema = record({ repository: v.string(), on: v.boolean() });
+
+export type CostsCappedChange = v.InferOutput<typeof costsSchema>;
+
+export function parseCostsCappedChange(body: unknown): CostsCappedChange | null {
+  const read = v.safeParse(costsSchema, body);
+  return read.success ? read.output : null;
+}
+
+/** 台帳の、支払い先の上限の印。本体の Worker（approvalModeOf）と同じく、"true" だけを入と読む。saved は、台帳に設定があるか */
+export function savedCostsCapped(settings: string): {
+  on: boolean;
+  saved: boolean;
+  malformed: boolean;
+} {
+  const read = parseSettings(settings);
+  const value = read.settings["COSTS_CAPPED"];
+  return { on: value === "true", saved: value !== undefined, malformed: read.malformed };
+}

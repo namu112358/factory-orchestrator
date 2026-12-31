@@ -269,6 +269,7 @@ describe("開いている Issue の空の担当者", () => {
 
   it("止まった会話の Issue は、担当者を入れる前に印を外す", async () => {
     const f = await unassigned();
+    f.github.createdAt.set(ISSUE, Date.now() - 4 * DAY);
     f.github.updatedAt.set(ISSUE, Date.now() - 4 * DAY);
     await f.cron();
     await f.pump();

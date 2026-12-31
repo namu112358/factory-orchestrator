@@ -724,3 +724,185 @@ describe("GET /state のアカウントの段と口の選び方（Issue #306）"
     expect((await state(f)).body.firePortOrder).toBe("first");
   });
 });
+
+describe("アカウントごとに交互に使う（FIRE_PORT_ORDER の rotate。Issue #1928）", () => {
+  const HOUR = 60 * 60_000;
+  type Port = { url: string; token: string; account?: string };
+  const port = (url: string, account?: string): Port => ({
+    url,
+    token: "test-token",
+    ...(account === undefined ? {} : { account }),
+  });
+  const TWO = [port(URL_1, "a1"), port(URL_2, "a2")];
+  const ROTATE = { FIRE_PORT_ORDER: "rotate" };
+
+  /** 枠は広くして、関門で待たせない */
+  const setup = async (
+    list: Port[] | Record<string, Port[]>,
+    vars: Record<string, string> = ROTATE,
+    name = "ROUTINE_FIRE_PORTS_DEV_A",
+  ) => {
+    const f = await Factory.create("live");
+    f.extraVars = {
+      [name]: JSON.stringify(list),
+      WIP_LIMIT_PER_OWNER: "9",
+      ...vars,
+    };
+    const fires = [new FakeFire(), new FakeFire(), new FakeFire()] as const;
+    ports(f, [URL_1, fires[0]], [URL_2, fires[1]], [URL_3, fires[2]]);
+    return { f, fires };
+  };
+
+  /** 起動して回を終える（期限切れの出し直しで、起動を増やさない）。返すのは、呼んだ口 */
+  const runOnce = async (f: Factory, issue: number) => {
+    await start(f, issue, "dev-a");
+    await f.settle();
+    const { token } = await f.claim(issue, 1, `session-${issue}`);
+    expect(await f.done(issue, 1, "blocked", token ?? "")).toBe(200);
+    await f.settle();
+    return (await attempts(issue)).map((r) => r["port"]);
+  };
+
+  const runEvery = async (f: Factory, first: number, times: number, gap: number) => {
+    const used: unknown[] = [];
+    for (let i = 0; i < times; i++) {
+      used.push(...(await runOnce(f, first + i)));
+      await f.advance(gap);
+    }
+    return used;
+  };
+
+  it("2 時間おきに 4 回起動すると、1・2・1・2 番めの順に使う", async () => {
+    const { f } = await setup(TWO);
+    expect(await runEvery(f, 192801, 4, 2 * HOUR)).toEqual([
+      "login:dev-a",
+      "login:dev-a#2",
+      "login:dev-a",
+      "login:dev-a#2",
+    ]);
+  });
+
+  it("続けて 2 件起動しても、別のアカウントになる", async () => {
+    const { f, fires } = await setup(TWO);
+    await start(f, 192811, "dev-a");
+    await start(f, 192812, "dev-a");
+    await f.settle();
+    expect(fires.map((p) => p.calls.length)).toEqual([1, 1, 0]);
+  });
+
+  it("429 で待つ・使い切ったアカウントは飛ばし、使えるようになったら順に戻る", async () => {
+    const { f, fires } = await setup(TWO);
+    fires[0].mode = "rate-limited";
+    fires[0].retryAfterSeconds = 3 * 3600;
+    expect(await runEvery(f, 192821, 2, HOUR)).toEqual([
+      "login:dev-a",
+      "login:dev-a#2",
+      "login:dev-a#2",
+    ]);
+    fires[0].mode = "ok";
+    await f.advance(2 * HOUR);
+    expect(await runEvery(f, 192823, 3, HOUR)).toEqual([
+      "login:dev-a",
+      "login:dev-a#2",
+      "login:dev-a",
+    ]);
+    // 2 番めが、やり直しても無駄な答えを返す（この依頼では使い切り）
+    fires[1].mode = "not-found";
+    expect(await runOnce(f, 192826)).toEqual(["login:dev-a#2", "login:dev-a"]);
+    fires[1].mode = "ok";
+    expect(await runOnce(f, 192827)).toEqual(["login:dev-a#2"]);
+  });
+
+  it("休みのアカウントは飛ばし、休みが明けたら順に戻る", async () => {
+    const { f } = await setup(TWO);
+    await runOnce(f, 192831);
+    const until = f.now + 3 * HOUR;
+    await runInDurableObject(f.stub, (_i, state) => {
+      state.storage.sql.exec(
+        "INSERT INTO account_rests (owner, account, until, since) VALUES ('dev-a', 'a2', ?, 0)",
+        until,
+      );
+    });
+    expect(await runEvery(f, 192832, 2, HOUR)).toEqual(["login:dev-a", "login:dev-a"]);
+    await f.advance(2 * HOUR);
+    expect(await runEvery(f, 192834, 2, HOUR)).toEqual(["login:dev-a#2", "login:dev-a"]);
+  });
+
+  it("同じアカウントの口が 2 つ、別のアカウントが 1 つなら、起動はアカウントごとに半分ずつ", async () => {
+    const { f, fires } = await setup([port(URL_1, "a1"), port(URL_2, "a1"), port(URL_3, "a2")]);
+    await runEvery(f, 192841, 6, 2 * HOUR);
+    expect(fires.map((p) => p.calls.length)).toEqual([3, 0, 3]);
+  });
+
+  it("仕事を指定した口が使える間は、フォールバックを使わない", async () => {
+    // 登録の無い人の口: 仕事を指定した 2 つの後に、種類を分けない ROUTINE_FIRE_URL の口
+    const { f, fires } = await setup({ implement: TWO }, ROTATE, "ROUTINE_FIRE_PORTS_DEFAULT");
+    const fallback = new FakeFire();
+    ports(f, [URL_DEFAULT, fallback]);
+    await runEvery(f, 192851, 4, 2 * HOUR);
+    expect([...fires.slice(0, 2), fallback].map((p) => p.calls.length)).toEqual([2, 2, 0]);
+    fires[0].mode = "not-found";
+    fires[1].mode = "not-found";
+    await runOnce(f, 192855);
+    expect(fallback.calls).toHaveLength(1);
+    // 指定した口がどれも 429 で待つ間にフォールバックが 5xx を返しても、待ちが明けたら指定した口に戻る
+    for (const fire of fires) Object.assign(fire, { mode: "rate-limited", retryAfterSeconds: 60 });
+    fallback.mode = "server-error";
+    await start(f, 192856, "dev-a");
+    await f.settle();
+    fires[0].mode = "ok";
+    await f.advance(10 * 60_000);
+    await f.settle();
+    expect((await attempts(192856)).map((r) => [r["port"], r["result"]])).toEqual([
+      ["default/implement", "rate-limited"],
+      ["default/implement#2", "rate-limited"],
+      ["default", "error"],
+      ["default/implement", "fired"],
+    ]);
+  });
+
+  it("5xx が続くと、同じ口を間を空けて MAX_FIRE_FAILURES 回試してから、次に移る", async () => {
+    const { f, fires } = await setup(TWO);
+    fires[0].mode = "server-error";
+    await start(f, 192861, "dev-a");
+    await f.settle();
+    // 間を空けるので、すぐには 2 番めを呼ばない
+    expect(fires[1].calls).toHaveLength(0);
+    for (let i = 0; i < 20 && fires[1].calls.length === 0; i++) {
+      await f.advance(5 * 60_000);
+      await f.settle();
+    }
+    expect(await attempts(192861)).toEqual([
+      ...Array.from({ length: MAX_FIRE_FAILURES }, () => ({
+        port: "login:dev-a",
+        result: "error",
+        http_status: 503,
+      })),
+      { port: "login:dev-a#2", result: "fired", http_status: 200 },
+    ]);
+  });
+
+  it("最後に使った順は、選び方によらず、仕事の種類ごとに書く。first は今までどおり 1 番めを使う", async () => {
+    const { f, fires } = await setup(TWO, {});
+    expect(await runEvery(f, 192871, 2, 2 * HOUR)).toEqual(["login:dev-a", "login:dev-a"]);
+    const used = await runInDurableObject(f.stub, (_i, state) =>
+      state.storage.sql.exec("SELECT port, kind FROM fire_port_used").toArray(),
+    );
+    expect(used).toEqual([{ port: "login:dev-a", kind: "implement" }]);
+
+    // 切り替えた直後から 2 番めを使う
+    f.extraVars = { ...f.extraVars, FIRE_PORT_ORDER: "rotate" };
+    expect(await runOnce(f, 192873)).toEqual(["login:dev-a#2"]);
+
+    // リファインメントは、実装の使われ方によらず 1 番めから
+    await runInDurableObject(f.stub, (_i, state) => {
+      state.storage.sql.exec("DELETE FROM fire_port_used WHERE port = 'login:dev-a#2'");
+    });
+    const before = fires[0].calls.length;
+    f.github.addLabel(192874, "next:refine");
+    f.github.issueAssignees.set(192874, ["dev-a"]);
+    await f.webhook(labeled(192874, "next:refine", f.now, "dev-a"));
+    await f.settle();
+    expect(fires.map((p) => p.calls.length)).toEqual([before + 1, 1, 0]);
+  });
+});

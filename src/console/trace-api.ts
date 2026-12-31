@@ -35,6 +35,14 @@ async function readPull(env: PortsEnv, { repository, pr }: Of): Promise<Pull | n
   return { opened_at, merged_at, closed_at, issue };
 }
 
+/** マージした PR の題を先に読む。マージの前は、作ったときの題しか無い */
+async function readTitle(env: PortsEnv, { repository, pr }: Of): Promise<string | null> {
+  const merged = `${rowsOf("pull_facts", "t.title")} AND t.title IS NOT NULL`;
+  const created = `${rowsOf("session_pulls", "t.title")} ORDER BY t.at DESC LIMIT 1`;
+  const title = (sql: string) => env.DB.prepare(sql).bind(repository, pr).first<string>("title");
+  return (await title(merged)) ?? (await title(created));
+}
+
 async function readLocalChecks(env: PortsEnv, { repository, pr }: Of): Promise<LocalCheckRow[]> {
   const columns = "t.clone, t.name, t.verdict, t.duration_ms, t.at";
   const { results } = await env.DB.prepare(rowsOf("local_checks", columns))
@@ -103,7 +111,8 @@ export async function showTrace(
   const found = await readPull(env, of);
   const pull = found ?? UNKNOWN;
   const until = pull.merged_at ?? pull.closed_at ?? now;
-  const [localChecks, pushes, checks, queue, runs] = await Promise.all([
+  const [title, localChecks, pushes, checks, queue, runs] = await Promise.all([
+    readTitle(env, of),
     readLocalChecks(env, of),
     readPushes(env, of),
     readChecks(env, of),
@@ -116,6 +125,6 @@ export async function showTrace(
   const cost = totalCost(all);
   return {
     status: 200,
-    body: { repository, pr, cost_usd: cost, dropped_spans: dropped, spans },
+    body: { repository, pr, title, cost_usd: cost, dropped_spans: dropped, spans },
   };
 }

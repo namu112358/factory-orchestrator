@@ -79,6 +79,11 @@ async function claimToken(f: Factory, issue: number, run: number): Promise<strin
   return body.token;
 }
 
+const UNCOUNTED_STATUSES = [
+  { creator: "mergify[bot]", context: null },
+  { creator: null, context: "Trunk Merge Protection" },
+];
+
 const UNCOUNTED = [
   { app: "mergify", checks: null },
   {
@@ -175,6 +180,7 @@ describe("POST /claim", () => {
       risk: "risk:moderate",
       effort: "effort:medium",
     });
+    expect(won[0].explainer, "/done で解説を受けられる印").toBe(true);
     expect(won[0].merge_mode, "選んでいなければ慎重型").toBe("hitl");
     expect(won[0].tools).toEqual({
       ci: ["check", "pr-title"],
@@ -186,6 +192,7 @@ describe("POST /claim", () => {
       },
       queue: { check: "Mergify Merge Queue", failed_titles: ["Dequeued — checks failed"] },
       uncounted: UNCOUNTED,
+      uncounted_statuses: UNCOUNTED_STATUSES,
     });
     await f.settle();
     const view = await f.planOf(4001);

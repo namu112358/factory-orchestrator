@@ -401,12 +401,20 @@ describe("CI のほかの App のチェック（GATE_CHECKS）", () => {
     assert.equal(event("issue-link", "github-actions"), "check-halted");
   });
 
-  it("Issue に結ばれていない PR（issue-link の失敗）は、CI の失敗と同じに読む", () => {
+  it("Issue に結ばれていない PR（issue-link）と、大きいのに根拠の無い PR（pr-size）の失敗は、CI の失敗と同じに読み、本文の直しと見分ける", () => {
     const passed = [checkRun("check", "completed", "success"), TITLE];
-    const link = (conclusion: string) =>
-      checkRun("issue-link", "completed", conclusion, { app: { slug: "github-actions" } });
-    assert.equal(readChecks({ check_runs: [...passed, link("failure")] }).ci.state, "failure");
-    assert.equal(readChecks({ check_runs: [...passed, link("success")] }).ci.state, "success");
+    for (const name of ["issue-link", "pr-size"]) {
+      const read = (conclusion: string) =>
+        readChecks({
+          check_runs: [
+            ...passed,
+            checkRun(name, "completed", conclusion, { app: { slug: "github-actions" } }),
+          ],
+        });
+      assert.equal(read("failure").ci.state, "failure", name);
+      assert.equal(read("failure").bodyOnly, true, name);
+      assert.equal(read("success").ci.state, "success", name);
+    }
   });
 
   it("CodeQL は、最初の push で付かないことがあるので、合否に数えない", () => {

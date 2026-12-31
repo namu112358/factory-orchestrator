@@ -35,7 +35,7 @@ import {
 } from "./core/plan-ledger.ts";
 import type { Ledger } from "./core/plan.ts";
 import { PlanDecide } from "./plan-decide.ts";
-import { signalDraftCheck } from "./plan-draft-check.ts";
+import { type DraftSignal, signalDraftCheck } from "./plan-draft-check.ts";
 import type { PlanHost } from "./plan-host.ts";
 import {
   assessmentWritten,
@@ -44,7 +44,7 @@ import {
   handOver,
   settleAssessment,
 } from "./plan-labels.ts";
-import { PlanObserve } from "./plan-observe.ts";
+import { FILES_CAUSE, PlanObserve } from "./plan-observe.ts";
 import { type NextRead, PlanReads } from "./plan-reads.ts";
 import { limitsRaised, planLimits, wakeWaiters } from "./plan-refine.ts";
 import {
@@ -57,7 +57,6 @@ import {
   STOPPED_KEY,
   stopChanged,
 } from "./plan-store.ts";
-import { dropTouch } from "./plan-touch.ts";
 import { leaveQueue, MAX_READ_ATTEMPTS, noteReadable } from "./plan-unreadable.ts";
 import {
   approvalsOf,
@@ -160,7 +159,7 @@ export class PlanEngine {
       `INSERT INTO plan_pending (issue, due_at, urgent, attempts, cause, taken) VALUES (?, ?, ?, 0, ?, 0)
        ON CONFLICT (issue) DO UPDATE SET due_at = MIN(plan_pending.due_at, excluded.due_at),
          urgent = MAX(plan_pending.urgent, excluded.urgent), taken = 0,
-         cause = CASE WHEN plan_pending.cause = 'deadline' THEN excluded.cause ELSE plan_pending.cause END`,
+         cause = CASE WHEN plan_pending.cause IN ('deadline', '${FILES_CAUSE}') THEN excluded.cause ELSE plan_pending.cause END`,
       issue,
       due,
       urgent ? 1 : 0,
@@ -210,15 +209,16 @@ export class PlanEngine {
   /** 出来事が、ほかの Issue や会話で進めた PR の見直しにもなるなら積む（積んだら true） */
   moved({ baseMoved, pull }: { baseMoved?: true; pull?: PrFact }, now: number): boolean {
     const others = baseMoved === true && this.baseMoved(now) > 0;
-    const pr = pull === undefined ? null : this.observer.followed(pull);
-    if (pr === null) return others;
-    this.signal(pr, "pull", true, now);
+    if (pull !== undefined) this.decider.notePull(pull, now);
+    const to = pull === undefined ? null : this.observer.followed(pull);
+    if (to === null) return others;
+    this.signal(to.pr, to.cause, true, now);
     return true;
   }
 
-  /** 見直しが読まないチェックが、この PR で終わった。見直しに積んだら true */
-  draftCheck(pr: number, now: number): boolean {
-    return signalDraftCheck(this.host, this, pr, now);
+  /** 見直しが読まないチェックか commit status が終わった。見直しに積んだら true */
+  draftCheck(on: DraftSignal, now: number): boolean {
+    return signalDraftCheck(this.host, this, on, now);
   }
 
   /** 枠の上限を増やしたら、待ちを見直す（次に枠が空くか、毎時の突き合わせまで待たせない） */
@@ -329,7 +329,8 @@ export class PlanEngine {
       // 見直しの間に合図が届いた行は残す
       this.sql.exec("DELETE FROM plan_pending WHERE issue = ? AND taken = 1", issue);
       if (read.observed !== null) noteReadable(this.host, issue);
-      if (read.observed === null || this.observer.untouched(issue, read.observed)) {
+      this.decider.noteRead(issue, read, now);
+      if (read.observed === null || this.observer.untouched(issue, read.observed, cause)) {
         this.retryRead(read, { issue, cause, attempts, urgent, now });
         this.host.enqueue(this.decider.reviewRecord(read, { issue, cause, now, timing }, null));
         return;
@@ -348,9 +349,6 @@ export class PlanEngine {
   ): void {
     const { issue, now } = r;
     const attempts = r.attempts + 1;
-    if (outcome === "not-found") {
-      dropTouch(this.sql, issue, (free) => this.decider.wakeReleased(free, now));
-    }
     if (leaveQueue(this.host, issue, { outcome, attempts }, now)) this.wakeNow("unreadable", now);
     const retried = outcome === "failed" || outcome === "rate-limited";
     if (!retried || attempts >= MAX_READ_ATTEMPTS) return;

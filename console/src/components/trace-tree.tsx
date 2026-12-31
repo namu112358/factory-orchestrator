@@ -1,14 +1,21 @@
 import { cn } from "cn";
 import { ChevronRightIcon } from "lucide-react";
-import { type KeyboardEvent, memo, useCallback, useMemo, useState } from "react";
+import { type KeyboardEvent, memo, type MouseEvent, useCallback, useMemo, useState } from "react";
 
-import type { Span } from "../lib/trace-api.ts";
+import type { Range } from "../lib/trace-axis.ts";
 import { formatDuration } from "../lib/trace-summary.ts";
-import { type Node, type Row, rowsOf, treeOf } from "../lib/trace-tree.ts";
+import { type Node, type Row, rowsOf } from "../lib/trace-tree.ts";
 import { formatShortTime } from "../lib/words.ts";
+import { AxisLines, AxisWords, TraceBar } from "./trace-bar.tsx";
 
 /** 字下げ。これより深い行は、最後の幅にそろえる */
 const INDENTS = ["pl-0", "pl-3", "pl-6", "pl-9", "pl-12", "pl-15"] as const;
+
+/** 広い画面では、左に木、右に棒。狭い画面では、名前と時間の下に棒を置く */
+const COLUMNS =
+  "grid grid-cols-[minmax(0,1fr)_auto] @2xl/main:grid-cols-[minmax(0,5fr)_7rem_minmax(0,6fr)]";
+/** 拡大で棒が消えても行の高さを変えないよう、棒の高さを空けておく */
+const BAR_CELL = "col-span-2 min-h-3.5 px-2 font-normal @2xl/main:col-span-1";
 
 function timeWords({ kind, start, end }: Node): string {
   if (start === null) return end === null ? "時刻の記録なし" : "始まりの記録なし";
@@ -18,10 +25,10 @@ function timeWords({ kind, start, end }: Node): string {
 }
 
 type Place = { rows: readonly Row[]; index: number; row: Row };
-/** 移る先の行。開け閉めするなら toggle。何もしないなら null */
-type Move = (place: Place) => number | "toggle" | null;
+/** 移る先の行。開け閉めするなら toggle、詳細を出すなら select。何もしないなら null */
+type Move = (place: Place) => number | "toggle" | "select" | null;
 
-const press: Move = ({ row }) => (row.node.children.length > 0 ? "toggle" : null);
+const unfold: Move = ({ row }) => (row.node.children.length > 0 ? "toggle" : null);
 const toParent: Move = ({ rows, row }) =>
   row.parent === null ? null : rows.findIndex(({ node }) => node.id === row.parent);
 const MOVES: ReadonlyMap<string, Move> = new Map<string, Move>([
@@ -29,10 +36,10 @@ const MOVES: ReadonlyMap<string, Move> = new Map<string, Move>([
   ["ArrowUp", ({ index }) => Math.max(index - 1, 0)],
   ["Home", () => 0],
   ["End", ({ rows }) => rows.length - 1],
-  ["ArrowRight", (place) => (place.row.open ? place.index + 1 : press(place))],
+  ["ArrowRight", (place) => (place.row.open ? place.index + 1 : unfold(place))],
   ["ArrowLeft", (place) => (place.row.open ? "toggle" : toParent(place))],
-  ["Enter", press],
-  [" ", press],
+  ["Enter", () => "select"],
+  [" ", () => "select"],
 ]);
 
 /** Alt と矢印などは、ブラウザの操作に使う */
@@ -43,11 +50,22 @@ function moveFor(event: KeyboardEvent, rows: readonly Row[], index: number): Ret
   return MOVES.get(event.key)?.({ rows, index, row }) ?? null;
 }
 
+/** キーでも、押したときと同じ所を通す */
+function press(row: HTMLElement | undefined, what: "toggle" | "select"): void {
+  (what === "select" ? row : row?.querySelector<HTMLElement>("[data-toggle]"))?.click();
+}
+
+type TreeProps = Readonly<{
+  tree: readonly Node[];
+  range: Range;
+  selected: string | null;
+  onSelect: (id: string) => void;
+}>;
+
 /** スパンの木。Tab で止まるのは 1 行だけで、中は矢印のキーで移る */
-export function TraceTree({ spans }: Readonly<{ spans: readonly Span[] }>) {
+export function TraceTree({ tree, range, selected, onSelect }: TreeProps) {
   const [toggled, setToggled] = useState<ReadonlySet<string>>(new Set());
   const [focused, setFocused] = useState<string | null>(null);
-  const tree = useMemo(() => treeOf(spans), [spans]);
   const rows = useMemo(() => rowsOf(tree, toggled), [tree, toggled]);
   const toggle = useCallback((id: string) => {
     setToggled((before) => {
@@ -66,32 +84,30 @@ export function TraceTree({ spans }: Readonly<{ spans: readonly Span[] }>) {
     if (move === null) return;
     event.preventDefault();
     const shown = event.currentTarget.querySelectorAll<HTMLElement>("tbody > tr");
-    // 開け閉めも、押したときと同じ所を通す
-    if (move === "toggle") shown[index]?.click();
-    else shown[move]?.focus();
+    if (typeof move === "number") shown[move]?.focus();
+    else press(shown[index], move);
   };
   return (
-    <div className="border-t px-2 @2xl/main:px-4">
+    <div className="relative border-t px-2 @2xl/main:px-4">
+      <Backdrop range={range} />
       <table
         role="treegrid"
         aria-label="スパンの木"
-        className="w-full text-xs"
+        className="relative block text-xs"
         onKeyDown={onKeyDown}
       >
-        <thead className="border-b text-left text-muted-foreground">
-          <tr>
-            <th className="px-2 py-1 font-normal">名前と結果</th>
-            <th className="px-2 py-1 font-normal">時間</th>
-          </tr>
-        </thead>
-        <tbody>
+        <TraceHead range={range} />
+        <tbody className="block">
           {rows.map((row, i) => (
             <TraceRow
               key={row.node.id}
               node={row.node}
               depth={row.depth}
               open={row.open}
+              range={range}
               isStop={i === index}
+              isSelected={row.node.id === selected}
+              onSelect={onSelect}
               onToggle={toggle}
               onFocus={setFocused}
             />
@@ -102,51 +118,89 @@ export function TraceTree({ spans }: Readonly<{ spans: readonly Span[] }>) {
   );
 }
 
+function Backdrop({ range }: Readonly<{ range: Range }>) {
+  return (
+    <div className={cn("absolute inset-0 px-2 @2xl/main:px-4", COLUMNS)}>
+      <div className="col-span-2 px-2 @2xl/main:col-span-1 @2xl/main:col-start-3">
+        <AxisLines range={range} />
+      </div>
+    </div>
+  );
+}
+
+function TraceHead({ range }: Readonly<{ range: Range }>) {
+  return (
+    <thead className="block border-b text-left text-muted-foreground">
+      <tr className={cn("items-center", COLUMNS)}>
+        <th className="px-2 py-1 font-normal">名前と結果</th>
+        <th className="px-2 py-1 text-right font-normal">時間</th>
+        <th aria-label="時刻の軸" className={BAR_CELL}>
+          <AxisWords range={range} />
+        </th>
+      </tr>
+    </thead>
+  );
+}
+
 type RowProps = Readonly<{
   node: Node;
   depth: number;
   open: boolean;
+  range: Range;
   isStop: boolean;
+  isSelected: boolean;
+  onSelect: (id: string) => void;
   onToggle: (id: string) => void;
   onFocus: (id: string) => void;
 }>;
 
 /** 行が 2,000 個あっても、変わった行だけを描き直す */
 const TraceRow = memo(function TraceRow({ node, depth, open, ...props }: RowProps) {
-  const { isStop, onToggle, onFocus } = props;
+  const { range, isStop, isSelected, onSelect, onToggle, onFocus } = props;
   const hasChildren = node.children.length > 0;
   return (
     <tr
       tabIndex={isStop ? 0 : -1}
       aria-level={depth + 1}
       aria-expanded={hasChildren ? open : undefined}
+      aria-selected={isSelected}
       onFocus={() => onFocus(node.id)}
-      onClick={hasChildren ? () => onToggle(node.id) : undefined}
+      onClick={() => onSelect(node.id)}
       className={cn(
-        "outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
-        hasChildren && "cursor-pointer",
+        COLUMNS,
+        "cursor-pointer items-center pb-1.5 outline-none @2xl/main:pb-0 hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset aria-selected:bg-primary/15",
+        "@max-3xl/main:in-data-detail:scroll-mb-[45svh]",
       )}
     >
-      <NameCell node={node} depth={depth} open={open} />
+      <NameCell node={node} depth={depth} open={open} onToggle={onToggle} />
       <td className="px-2 text-right whitespace-nowrap tabular-nums">{timeWords(node)}</td>
+      <td className={BAR_CELL}>
+        <TraceBar node={node} range={range} />
+      </td>
     </tr>
   );
 });
 
-function NameCell({ node, depth, open }: Pick<RowProps, "node" | "depth" | "open">) {
-  const { kind, name, result, children } = node;
+type NameProps = Pick<RowProps, "node" | "depth" | "open" | "onToggle">;
+
+function NameCell({ node, depth, open, onToggle }: NameProps) {
+  const { id, kind, name, result, children } = node;
+  const toggle = (event: MouseEvent) => {
+    event.stopPropagation();
+    onToggle(id);
+  };
   return (
-    // max-w-0 が無いと、長い名前が列を押し広げて、横にはみ出す
-    <td title={`${kind} ${name}`.trim()} className="w-full max-w-0 px-2">
+    <td title={`${kind} ${name}`.trim()} className="px-2">
       <div className={cn("flex min-h-7.5 items-center gap-1.5", INDENTS[depth] ?? INDENTS.at(-1))}>
-        <ChevronRightIcon
+        {/* 指で押せるように、印より広く受ける。キーボードと読み上げでは、行そのものを開け閉めする */}
+        <span
           aria-hidden="true"
-          className={cn(
-            "size-3.5 shrink-0",
-            open && "rotate-90",
-            children.length === 0 && "invisible",
-          )}
-        />
+          data-toggle=""
+          className={cn("-m-2 shrink-0 p-2", children.length === 0 && "invisible")}
+          onClick={toggle}
+        >
+          <ChevronRightIcon className={cn("size-3.5", open && "rotate-90")} />
+        </span>
         {/* 狭い幅で切ると、どのエージェントの何の役目かが読めないので、折り返す */}
         <span className="min-w-0 wrap-anywhere @2xl/main:truncate">
           {kind} <span className="text-muted-foreground">{name}</span>

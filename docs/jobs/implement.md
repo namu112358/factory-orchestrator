@@ -16,7 +16,7 @@
    - PR の本文の終わりで、Issue に結びます（Issue #239）。PR で Issue の終わりの条件（受入条件）を**すべて**満たしたときは、`Closes #<issue>` と書きます（マージで GitHub が Issue を閉じる）。**一部だけ**のときは、`Refs #<issue>` と書き、残り（満たしていない条件）を本文に書きます。迷ったら `Refs` にします（閉じる側に倒さない）。行の頭から書きます。結ぶ行に書くのは、この Issue だけです（親の Epic は `Refs` で並べてよい。ほかの Issue は、別の行の文の中で、`Closes` などの閉じる言葉を付けずに触れる。2 つ以上に結ぶと `issue-link` のチェックが落ちる）。結んだ Issue の本文に「目的」と「受入条件」の見出しと中身が無いと、`issue-link` のチェックが落ちるので、無ければ Issue の本文の終わりに足します（今ある文は消さない）。
    - 仕事の途中で決めたこと（選んだ案・捨てた案と理由）は、PR の「採用しなかった案」に書きます。受入条件やスコープを変える決定は、Issue のコメントにも短く残します（[record.md](https://github.com/namu112358/factory-orchestrator/blob/main/docs/jobs/record.md)）。
    - 前にマージした PR が生んだ不具合の直しで、その PR が Issue・履歴（`git log`・`git blame`）から分かるときは、本文に `原因: #<PR の番号>` を 1 行で書きます（マージした PR のその後を数えるため）。推測では書きません。その PR を戻すときは、`Reverts #<PR の番号>` を 1 行で書きます。
-   - commit の後、push の前に、差分をサブエージェントに見せます（[prereview.md](prereview.md)）。合格（または呼べずに飛ばした）なら、別のサブエージェントに変更前と変更後を動かして確かめさせ（[verify.md](verify.md)）、変更の区分を本文に書いて（レビュー役の返事にある。確かめた結果が想定と違うときなどは、別のサブエージェントに決め直させる。[classify.md](classify.md)。人の承認を待つ PR では、[approve.md](approve.md) の「承認の前に見る所」も作らせる）、push して PR を作ります。3 回続けて差し戻されたら、push も PR の作成もせずに、Issue にコメントしてから `blocked` で終えます。
+   - commit の後、push の前に、差分をサブエージェントに見せます（[prereview.md](prereview.md)）。合格（または呼べずに飛ばした）なら、別のサブエージェントに変更前と変更後を動かして確かめさせ（[verify.md](verify.md)）、変更の区分を本文に書いて（レビュー役の返事にある。確かめた結果が想定と違うときなどは、別のサブエージェントに決め直させる。[classify.md](classify.md)。人の承認を待つ PR では、[approve.md](approve.md) の「解説」も作らせる）、push して PR を作ります。3 回続けて差し戻されたら、push も PR の作成もせずに、Issue にコメントしてから `blocked` で終えます。
    - draft のまま終えます。Ready for Review にしません（PR の頭の commit に付いたチェックとレビューの合否が全部通ったら、オーケストレーターが Ready にします）。マージもしません（Ready になった PR のマージは、そのリポジトリのマージの列か人がします）。
    - PR に付いたレビューのスレッドは、自分で閉じません（Resolve しない）。片付いたかは第三者役が判定し、オーケストレーターが閉じます。
    - 指摘や落ちた検査は、オーケストレーターが別の回（仕事 `fix`、[fix.md](fix.md)）として直させます。
@@ -82,7 +82,7 @@ stat=$(git diff --numstat "origin/<base>...HEAD" -- . ':(exclude)*.lock' ':(excl
 | 設定・CI       | 動いた実行へのリンク。マージの後にしか動かないなら、そう書く                      |
 | 文書・決まり   | 前と後の文。どこから読まれて効くか                                                |
 
-- 本文には、証拠の要点を必ず書きます。動かして確かめたときは、主張ごとに「合っている・違う・確かめられなかった」を 1 行ずつ書き、「確かめられなかった」には理由を付けます。画像と、本文に収まらない長い出力は、PR の Artifacts のタブに `evidence` の名前で置き、「Artifacts のタブの `evidence`」と本文から指します（タブは GitHub の公開プレビューで、有効にしていない人には見えない）。どちらも無ければ、本文だけで足ります（人の承認を待つ PR では、「承認の前に見る所」を置くので、いつも要る。[approve.md](approve.md)）。
+- 本文には、証拠の要点を必ず書きます。動かして確かめたときは、主張ごとに「合っている・違う・確かめられなかった」を 1 行ずつ書き、「確かめられなかった」には理由を付けます。画像と、本文に収まらない長い出力は、PR の Artifacts のタブに `evidence` の名前で置き、「Artifacts のタブの `evidence`」と本文から指します（タブは GitHub の公開プレビューで、有効にしていない人には見えない）。どちらも無ければ、本文だけで足ります（人の承認を待つ PR では、ほかに「解説」も置く。[approve.md](approve.md)）。
 - タブに置くものは、1 つの HTML（`/tmp/evidence.html`）にまとめます。画像は `data:` の URL で埋め込み、全体を 90 万字までにします（画像は縮めるか JPEG にする）。動くものは、動く WebP の画像にします。mp4 は、クラウドのセッションから GitHub へ送る所で断られるので使いません。確かめた commit の SHA を中に書きます（オーケストレーターは、この SHA で、証拠が今のコードのものかを確かめます）。
 - 証拠を置いた後に、動きに関わる変更を足したら、確かめ直して置き直します。文書・テストだけの変更と、土台の取り込みだけなら、そのままで構いません。置き直さないと、push の約 5 分後に、オーケストレーターが証拠の先頭に「今のコードのものではない」と出します（マージは止めない）。
 - `pr_creator` が `app` のときは、`/done` の `pull_request` に `evidence`（HTML の文字列）を足すと、オーケストレーターが PR に置きます。長いので、本文はファイルに作って送ります。
@@ -94,15 +94,18 @@ stat=$(git diff --numstat "origin/<base>...HEAD" -- . ':(exclude)*.lock' ':(excl
     --data-binary @/tmp/done-evidence.json
   ```
 
-  答えの `evidence` が `placed` なら置けています。`failed` でも PR はできていて、終わりも受けられています。やり直さずに終えます。400 で `reason` が `evidence-too-long` なら、PR はまだできていません。画像を縮めて呼び直し、それでも断られたら `evidence` を外して、本文の案内も直して呼びます。
+  解説（`/tmp/explainer.html`。[approve.md](approve.md)）があれば、`/claim` の答えの `explainer` が `true` のときだけ（ほかは、送ると PR を作れない）、同じように `--rawfile explainer /tmp/explainer.html` と `| .pull_request.explainer = $explainer` を足して、一緒に送ります。証拠が無ければ、解説だけにします。
 
-- PR がもうある回（`fix`、`reassess` で直しを続ける回、自分で PR を作った回）は、`/done` の前に自分で置きます（`/done` の後の書き込みは、フックに断られる）。前の `evidence` があれば、その番号の中身を替えます。置けなくても、やり直さずに `/done` へ進みます。
+  答えの `evidence`・`explainer` が `placed` なら置けています。`failed` でも PR はできていて、終わりも受けられています。やり直さずに終えます。400 で `reason` が `evidence-too-long` か `explainer-too-long` なら、PR はまだできていません。画像を縮めて呼び直し、それでも断られたら、長いほうを外して、本文の案内も直して呼びます。
+
+- PR がもうある回（`fix`、`reassess` で直しを続ける回、自分で PR を作った回）は、`/done` の前に自分で置きます（`/done` の後の書き込みは、フックに断られる）。同じ名前のものがあれば、その番号の中身を替えます。証拠と解説の両方があれば、1 行めを替えて 2 回流します。置けなくても、やり直さずに `/done` へ進みます。
 
   ```bash
+  NAME=evidence ID=evidence FILE=/tmp/evidence.html   # 解説なら NAME=解説 ID=%E8%A7%A3%E8%AA%AC FILE=/tmp/explainer.html
   ARTIFACTS="repos/{owner}/{repo}/pulls/<PR の番号>/artifacts"
-  N=$(gh api "$ARTIFACTS?commit_oid=all&per_page=100" --jq '[.[] | select(.name == "evidence" and .type == "embedded_html")][0].number // empty')
-  if [[ "$N" =~ ^[0-9]+$ ]]; then gh api -X PATCH "$ARTIFACTS/$N" -F body=@/tmp/evidence.html --silent
-  else gh api -X PUT "$ARTIFACTS/evidence" -f type=embedded_html -F body=@/tmp/evidence.html --silent; fi
+  N=$(NAME="$NAME" gh api "$ARTIFACTS?commit_oid=all&per_page=100" --jq '[.[] | select(.name == env.NAME and .type == "embedded_html")][0].number // empty')
+  if [[ "$N" =~ ^[0-9]+$ ]]; then gh api -X PATCH "$ARTIFACTS/$N" -F body=@"$FILE" --silent
+  else gh api -X PUT "$ARTIFACTS/$ID" -f type=embedded_html -F body=@"$FILE" --silent; fi
   ```
 
 - 本文に載せる出力は、違いの分かる所だけを抜きます。画像にも出力にも、秘密の値・本物の ID・ホスト名が入っていないことを確かめます（公開のリポジトリでは誰でも読める）。

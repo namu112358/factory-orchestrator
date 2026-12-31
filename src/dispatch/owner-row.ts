@@ -11,6 +11,7 @@ export function loadOwner(sql: SqlExec, issue: number): OwnerRow | null {
       marked_by: string | null;
       marked_at: number | null;
       assignee: string | null;
+      assignees: string | null;
       author: string | null;
       seen_at: number | null;
       run_owner: string | null;
@@ -23,6 +24,7 @@ export function loadOwner(sql: SqlExec, issue: number): OwnerRow | null {
     markedBy: row.marked_by,
     markedAt: row.marked_at,
     assignee: row.assignee,
+    assignees: row.assignees === null ? null : (JSON.parse(row.assignees) as string[]),
     author: row.author,
     seenAt: row.seen_at,
     runOwner: row.run_owner,

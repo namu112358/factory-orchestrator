@@ -1,4 +1,9 @@
-import { type MergeMode, mergeModeOf } from "../flow/core/change-class.ts";
+import {
+  type ApprovalMode,
+  approvalModeOf,
+  type MergeMode,
+  mergeModeOf,
+} from "../flow/core/change-class.ts";
 import { mayUseTrunk } from "./core/merge-queue.ts";
 import type { UnreadSettings } from "./core/registry.ts";
 
@@ -17,6 +22,12 @@ export function repositoryOf(env: { GITHUB_REPOSITORY?: string }): string {
 export const chosenMergeMode = (env: object): MergeMode | undefined => {
   const { MERGE_MODE } = env as { MERGE_MODE?: string };
   return MERGE_MODE ? mergeModeOf(MERGE_MODE) : undefined;
+};
+
+/** 承認の判定に使う止め方。Merge Mode に、支払い先の上限の印（COSTS_CAPPED）を重ねる。Merge Mode を選んでいなければ undefined */
+export const chosenApprovalMode = (env: object): ApprovalMode | undefined => {
+  const mode = chosenMergeMode(env);
+  return mode && approvalModeOf(mode, (env as { COSTS_CAPPED?: string }).COSTS_CAPPED);
 };
 
 /** 守りの設定を読めなかったわけ（core/registry.ts・scope.ts が、環境変数と一緒に渡す）。読めていれば undefined */

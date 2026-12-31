@@ -13,7 +13,6 @@ import {
   appSlugOf,
   installationIdOf,
   installationPermissionsOf,
-  INSTALLATIONS_PER_PAGE,
   installedAccountsOf,
   jwtTimes,
   pkcs8Of,
@@ -106,15 +105,11 @@ describe("答えの読み方", () => {
     assert.equal(installationPermissionsOf({ message: "Bad credentials" }, "example-org"), null);
   });
 
-  it("App の入っているアカウント（言い切れない答えは null）", () => {
+  it("App の入っているアカウント（読めないものが 1 つでもあれば null）", () => {
     const on = (login: string) => ({ account: { login } });
     assert.deepEqual(installedAccountsOf([on("Example-Org")]), new Set(["example-org"]));
     assert.deepEqual(installedAccountsOf([]), new Set());
-    assert.equal(installedAccountsOf({ message: "Bad credentials" }), null);
     assert.equal(installedAccountsOf([on("a"), { account: null }]), null);
-    const full = Array.from({ length: INSTALLATIONS_PER_PAGE }, (_, i) => on(`a${i}`));
-    assert.equal(installedAccountsOf(full), null, "続きがあるかもしれない");
-    assert.equal(installedAccountsOf(full.slice(1))?.size, INSTALLATIONS_PER_PAGE - 1);
   });
 
   it("トークンと期限", () => {
@@ -146,6 +141,7 @@ describe("読むトークンの頼み方", () => {
         issues: "write",
         metadata: "read",
         pull_requests: "write",
+        statuses: "read",
         workflows: "write",
       },
     };
@@ -157,6 +153,7 @@ describe("読むトークンの頼み方", () => {
         issues: "read",
         metadata: "read",
         pull_requests: "read",
+        statuses: "read",
       },
     });
   });

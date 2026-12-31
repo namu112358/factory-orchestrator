@@ -124,7 +124,14 @@ node --experimental-strip-types scripts/estimate-d1-writes.ts migrations/00NN_xx
 
 ## GitHub の Webhook を置く
 
-リポジトリの Webhook の送り先を `https://<Worker の URL>/github`、Content type を `application/json`、Secret を `GITHUB_WEBHOOK_SECRET` と同じ値にします。出来事は、Issues・Pull requests・Pull request reviews・Issue comments・Check runs・Check suites・Sub issues を選びます。
+リポジトリの Webhook の送り先を `https://<Worker の URL>/github`、Content type を `application/json`、Secret を `GITHUB_WEBHOOK_SECRET` と同じ値にします。出来事は、Issues・Pull requests・Pull request reviews・Issue comments・Check runs・Check suites・Sub issues・Statuses を選びます。
+
+Statuses は、draft の PR の commit status（Qlty や配りのサービスが付ける、チェックでない合否）が終わったときに、見直して Ready にするのに使います（届かなくても、毎時の突き合わせが拾います）。前から動いている Webhook には、持ち主が足します。GitHub App で受けているなら、App の Repository permissions の Commit statuses を Read-only にし、Subscribe to events で Status を選び、App を入れたアカウントで増えた権限を承認します。承認するまで、非公開のリポジトリでは commit status を数えずに、今までどおりチェックだけで Ready にします。読めていないことは、見直しの記録に残ります。
+
+```bash
+npx wrangler d1 execute routines-metrics --remote --command \
+  "SELECT repository, MAX(at) AS last_at, detail FROM plan_shadow WHERE outcome = 'ok' AND detail IS NOT NULL GROUP BY repository, detail"
+```
 
 Sub issues は、閉じた親の Issue に開いた子が足されたときに、自動で閉じた親を開け直すのに使います（届かなくても、毎時の突き合わせが拾います）。前から動いている Webhook には、持ち主が Sub issues を足します（`scripts/provision-repository.ts` は「足りない出来事」と出すだけで直しません）。Webhook を GitHub App で受けているなら、App の Subscribe to events にも Sub issues を足し、Repository permissions の Issues が足りているかを確かめます。足した後、Webhook の Recent Deliveries で `sub_issues` の `sub_issue_added` の実物の本文を開き、`sub_issue`（`number`・`state`）と `parent_issue`（`state`）の欄があることを確かめます（オーケストレーターは GitHub の文書の形で読む）。
 
@@ -137,9 +144,9 @@ Sub issues は、閉じた親の Issue に開いた子が足されたときに�
 - `GITHUB_WRITE_TOKEN` は、Issues と Pull requests の書き込みの権限が要ります。門のチェックが付かない PR に空の commit を積む（[director.md](../design/director.md) の Issue #878 の節）には、Contents の書き込みも要ります。PR のブランチに土台を取り込む（`update-branch`）のも、GitHub の文書の上ではこの権限で足ります（GitHub App のトークンなら Contents の書き込みも要ります。実地では確かめていないので、`update-branch` が 403 になったら Contents の書き込みを足します）。書き込みの権限が要るのはこれだけで、読むだけの `GITHUB_READ_TOKEN` とは分けます。
 - GitHub を読むのは、GitHub App（`GITHUB_APP_ID`・`GITHUB_APP_PRIVATE_KEY` の 2 つで 1 組）か `GITHUB_READ_TOKEN` です。App があれば App を先に使います。
   - **非公開のリポジトリは App にします。** PR のチェックの結果（check-runs）は、公開のリポジトリなら権限なしで読めますが、非公開では Checks の read が要り、fine-grained の個人のトークンにはその権限がありません（classic のトークンの `repo` なら読めるが、書き込みまで持つ）。読めないと、開いた PR のある Issue の見直しが 403 で失敗し続けます。
-  - App は、Repository permissions を Contents の Read-only、Checks・Issues・Pull requests の Read and write にし（App があれば、オーケストレーターは GitHub への書き込みと AI の PR を作るのも App でします。下の 2 つ。Contents は、土台とブランチを比べる読みに要る。Webhooks の Read-only も足すと、下の「落とした Webhook の配達を数える」が App のトークンでも働く）、Webhook は Active を外して作り（台帳で指すなら、[app-webhook.md](app-webhook.md) の手順で向けてから Active を入れる）、見るリポジトリにだけ入れます。App ID を `GITHUB_APP_ID`（変数）、生成した秘密鍵（`.pem` の中身をそのまま）を `GITHUB_APP_PRIVATE_KEY`（秘密の値）に置きます。インストールの ID は置きません（対象のリポジトリから引く）。
+  - App は、Repository permissions を Contents の Read-only、Checks・Issues・Pull requests の Read and write、Commit statuses の Read-only にし（App があれば、オーケストレーターは GitHub への書き込みと AI の PR を作るのも App でします。下の 2 つ。Contents は、土台とブランチを比べる読みに要る。Webhooks の Read-only も足すと、下の「落とした Webhook の配達を数える」が App のトークンでも働く）、Webhook は Active を外して作り（台帳で指すなら、[app-webhook.md](app-webhook.md) の手順で向けてから Active を入れる）、見るリポジトリにだけ入れます。App ID を `GITHUB_APP_ID`（変数）、生成した秘密鍵（`.pem` の中身をそのまま）を `GITHUB_APP_PRIVATE_KEY`（秘密の値）に置きます。インストールの ID は置きません（対象のリポジトリから引く）。
   - App のトークンを作れないとき（鍵が読めない・App が入っていない）は、理由を Worker のログに出して `GITHUB_READ_TOKEN` に倒します。
-  - 読むトークンは、App に入っている権限のうち読むもの（Checks・Contents・Issues・Metadata・Pull requests・Webhooks）だけを、read で頼んで作ります。下の書き込みの権限を App に足しても、読むトークンは読むだけです。
+  - 読むトークンは、App に入っている権限のうち読むもの（Checks・Commit statuses・Contents・Issues・Metadata・Pull requests・Webhooks）だけを、read で頼んで作ります。下の書き込みの権限を App に足しても、読むトークンは読むだけです。
 - GitHub に書くのも、同じ App です。App の Repository permissions の Issues と Pull requests が Read and write なら、オーケストレーターは書くたびに、使い道の権限だけに絞ったインストールのトークンを作って書きます（`src/dispatch/core/write-permissions.ts`）。書き手は `<App の slug>[bot]` になります。
   - PR のブランチに土台を取り込む（`update-branch`）トークンは、Contents の書き込みも頼みます。App の Contents を Read-only のままにすると、このトークンを作れず、`update-branch` は `GITHUB_WRITE_TOKEN` で書きます（Contents の書き込みを App に入れるかは、リポジトリごとに決めます。入れると、App のトークンでブランチに push できるようになります。土台が `.github/workflows/` を変えた後の取り込みは、Workflows の権限が無い App のトークンでは断られる見込みで、実地では確かめていません。断られても `GITHUB_WRITE_TOKEN` には倒れないので、入れるなら Workflows の書き込みも足すかを確かめてからにします）。
   - 非公開のリポジトリの PR を自動で Ready にするにも、App に Contents の書き込みが要る見込みです（読み取りだけでは断られた。GitHub の文書には無い。Issue #1679）。足すと、App のトークンでブランチに push できるようになります。足さなければ、Ready にするトークンは Pull requests の書き込みだけで作ります。公開のリポジトリはそれで Ready になり、非公開のリポジトリでは断られて、人が「Ready for review」を押します。
@@ -171,22 +178,35 @@ Sub issues は、閉じた親の Issue に開いた子が足されたときに�
 
 クラウドのセッションの既定の Node は 22 で、CI は 26 です。22 のままだと、CI で通るテストの一部が落ち、`local-ci.json` の検査のうち Node を使うものは「版が違う」と記録されて、CI と比べられません。
 
-1. クラウドの環境の設定のセットアップスクリプトに、次を足します。置くのは、人と進めるセッションの環境と、Routine の環境の両方です。もとのスクリプトがあれば、その後ろに足します（`exit` で終わるものなら、その `exit` の前）。
+1. どの環境にも、セットアップスクリプトとして下の同じ 1 本を貼ります（環境の設定の今の中身と置き換えます）。置くのは、人と進めるセッションの環境と、Routine の環境の両方です。環境ごとに違うと、環境を足すたびに何を入れるかを考え直すことになります。もとのスクリプトにリポジトリだけの準備があれば、置き換える前に、下の分け方でリポジトリの側へ移します。
+
+   - 環境のスクリプトには、どのリポジトリでも使う道具だけを置きます。環境とリポジトリの結び付きを外しても、どのリポジトリでも動くように、スクリプトの中でリポジトリのファイルは読みません。
+   - 依存の導入や DB の用意など、そのリポジトリだけの準備は、リポジトリのスクリプトに置き、そのリポジトリの AGENTS.md に「最初に流す」と書きます。`SessionStart` フックは、プロジェクトのスレッドと、リポジトリが 2 つ以上のセッションでは動かないためです（[公式の説明](https://code.claude.com/docs/en/cloud-environments#limitations-in-cloud-sessions)）。
 
    ```bash
    #!/bin/bash
+   # どの環境にも同じものを貼る。リポジトリごとの準備は、ここに書かず、リポジトリの側に置く。
    # 別の bash に渡す（|| の左の ( ) では set -e が効かず、ハッシュが合わなくても先へ進む）
    bash -euo pipefail <<'INSTALL' || echo "Node 26 を入れられなかった（既定の Node のまま始める）" >&2
    base=https://nodejs.org/dist/latest-v26.x
    work=$(mktemp -d)
    trap 'rm -rf "$work"' EXIT
    cd "$work"
-   curl -fsS --retry 3 -O "$base/SHASUMS256.txt"
+   get() { curl -fsS --retry 3 --connect-timeout 10 --max-time 90 -O "$1"; }
+   get "$base/SHASUMS256.txt"
    file=$(awk '/linux-x64\.tar\.xz$/ { print $2 }' SHASUMS256.txt)
-   curl -fsS --retry 3 -O "$base/$file"
+   get "$base/$file"
    grep " $file\$" SHASUMS256.txt | sha256sum -c -
-   mkdir -p /opt/node26 /root/.local/bin
-   tar xJf "$file" -C /opt/node26 --strip-components=1
+   # 別の場所で組み立て、動くと分かってから入れ替える（途中で失敗しても、前の Node 26 が残る）
+   new=/opt/node26.new
+   rm -rf "$new"
+   mkdir -p "$new" /root/.local/bin
+   tar xJf "$file" -C "$new" --strip-components=1
+   # npm install -g の置き先を、PATH の通った /root/.local にする（無いと、入れた道具が見つからない）
+   echo "prefix=/root/.local" >> "$new/lib/node_modules/npm/npmrc"
+   "$new/bin/node" --version
+   rm -rf /opt/node26
+   mv "$new" /opt/node26
    for name in node npm npx; do ln -sfn "/opt/node26/bin/$name" "/root/.local/bin/$name"; done
    INSTALL
    exit 0
