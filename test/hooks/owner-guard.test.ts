@@ -106,6 +106,56 @@ function runHook(input: unknown, hookEnv: Record<string, string>, script = HOOK)
 }
 
 describe("外へ送るコマンドの見分け（isOutward）", () => {
+  it("シェルの -c を、ほかの選択肢とまとめても・間に選択肢があっても、中のコマンドを見る", () => {
+    for (const shell of [
+      "bash -lc",
+      "sh -ec",
+      "bash -l -c",
+      "bash -ce",
+      "bash -c -e",
+      "bash -c +x",
+      "bash -c --",
+      "/bin/bash -lc",
+      "env X=1 bash -lc",
+      // 値を取る選択肢の値を、コマンドの文字列と取り違えない
+      "bash -eo pipefail -c",
+      "bash -co pipefail",
+      "bash -oc pipefail",
+      "bash -c -o pipefail",
+      "bash -c +o pipefail",
+      "bash -cO extglob",
+      "bash -coo pipefail nounset",
+      "bash +x -c",
+      "bash --rcfile x -c",
+      "bash --init-file x -c",
+      "bash -c --rcfile x",
+      // bash は、長い選択肢を - 1 つでも受ける
+      "bash -norc -c",
+      "bash -rcfile x -c",
+    ]) {
+      for (const inner of ["git push", "gh pr edit 3"]) {
+        const command = `${shell} "${inner}"`;
+        assert.equal(isOutward(command), true, command);
+      }
+    }
+  });
+
+  it("シェルの長い選択肢を -c と取り違えない・送らない中身は外へ送らない", () => {
+    for (const c of [
+      'bash --rcfile "git push"',
+      'bash --norc "git push"',
+      'bash -norc "git push"',
+      'bash -l "git push"',
+      'bash -C "git push"',
+      'bash -lc "pnpm test"',
+      'bash -lc "echo x" "git push"',
+      "bash -lc",
+      "bash -co pipefail",
+    ]) {
+      assert.equal(isOutward(c), false, c);
+    }
+  });
+
   it("git push・PR を作る・変える gh・書き込みの gh api は、外へ送るもの", () => {
     for (const c of [
       "git push",

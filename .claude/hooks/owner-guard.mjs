@@ -253,11 +253,40 @@ const COMMITS_BY_NAME = new Map([
 ]);
 
 const SHELLS = new Set(["bash", "sh", "zsh", "dash"]);
+/** 値を 1 つ取るシェルの長い選択肢 */
+const SHELL_VALUE_OPTIONS = new Set(["--rcfile", "--init-file"]);
+/** bash は長い選択肢を `-` 1 つでも受ける。そのうち `c` を含むもの（-c を含むまとまりと取り違えない） */
+const SINGLE_DASH_LONG = new Set(["-norc", "-rcfile", "-restricted"]);
+/** 短い選択肢のまとまり（-lc・+x など） */
+const SHORT_OPTIONS = /^[-+][A-Za-z]+$/;
+/** -c か、c を含むまとまり */
+const COMMAND_OPTION = /^-[A-Zabd-z]*c[A-Za-z]*$/;
 
 /** @param {string[]} words */
 function isGitPush(words) {
   const i = firstArg(words, 1, GIT_VALUE_OPTIONS);
   return i >= 0 && words[i] === "push";
+}
+
+/**
+ * シェルの選択肢が、後ろの語から取る値の数。まとまりの中の o・O は、どこにあっても 1 つずつ取る（-oc pipefail "…"）
+ * @param {string} option
+ */
+function shellValueCount(option) {
+  if (SHELL_VALUE_OPTIONS.has(option)) return 1;
+  return SHORT_OPTIONS.test(option) ? option.replaceAll(/[^oO]/g, "").length : 0;
+}
+
+/**
+ * シェルの -c（-lc・-ce のようなまとまりも）が動かすコマンドの文字列（無ければ空）。
+ * -c のすぐ後とは限らない。シェルは、残りの選択肢とその値を読み終えた後の、最初の語を動かす（bash -c -e "…"）
+ * @param {string[]} words
+ */
+function shellScript(words) {
+  let i = words.findIndex((w) => COMMAND_OPTION.test(w) && !SINGLE_DASH_LONG.has(w));
+  if (i < 0) return "";
+  while (i < words.length && /^[-+]/.test(words[i])) i += 1 + shellValueCount(words[i]);
+  return words[i] ?? "";
 }
 
 /**
@@ -269,10 +298,7 @@ function isGitPush(words) {
  */
 function matchesInShell(name, words, byName, depth) {
   if (depth >= MAX_DEPTH) return false;
-  if (SHELLS.has(name)) {
-    const c = words.indexOf("-c");
-    return c > 0 && c + 1 < words.length && runs(words[c + 1], byName, depth + 1);
-  }
+  if (SHELLS.has(name)) return runs(shellScript(words), byName, depth + 1);
   return name === "eval" && runs(words.slice(1).join(" "), byName, depth + 1);
 }
 

@@ -96,6 +96,7 @@ describe("コマンドの種類の見分け（commandWord）", () => {
       "pnpm exec ast-grep test --skip-snapshot-tests",
       "cd /repo && timeout 600 pnpm test 2>&1 | tail -20",
       "bash -c 'pnpm test'",
+      'bash -lc "pnpm test"',
     ],
     check: [
       "pnpm run typecheck",
