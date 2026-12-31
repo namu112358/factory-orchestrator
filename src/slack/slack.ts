@@ -459,9 +459,8 @@ function handlePlain(
 ): Promise<void> {
   if (notice.kind === "rest") return handleRest(message, notice, env, d);
   if (notice.kind === "deploy") return handleDeploy(message, notice, env, d);
-  if (notice.kind === "judge" || notice.kind === "thread-post" || notice.kind === "hooks")
-    return handleWatch(message, notice, env, d);
-  return handleDigest(message, notice, env, d);
+  if (notice.kind === "digest") return handleDigest(message, notice, env, d);
+  return handleWatch(message, notice, env, d);
 }
 
 /**

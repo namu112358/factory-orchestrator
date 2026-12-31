@@ -93,7 +93,7 @@ async function expectsHooks(env: ReconcileEnv, fetcher: typeof fetch): Promise<b
 export async function watchHooks(
   env: ReconcileEnv,
   now: number,
-  fetcher: typeof fetch = (input, init) => fetch(input, init),
+  fetcher: typeof fetch = fetch,
 ): Promise<void> {
   const { stops, recoveries } = hookNotices(await readRuns(env, now), now);
   for (const notice of recoveries) await env.SLACK_QUEUE.send(notice);
