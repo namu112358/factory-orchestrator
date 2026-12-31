@@ -31,7 +31,7 @@ const file: AskHandler["file"] = (at, ask, given) => {
   const found = reviewFileOf(given, v.parse(claimedShape, ask.context).seen);
   return found === null
     ? Promise.resolve({ problem: "パスの形が合わない" })
-    : readForRoutine(at, ask, { given: found.path, ref: found.ref, patch: found.patch });
+    : readForRoutine(at, ask, { given: found.path, ref: found.ref });
 };
 
 const answerOf =

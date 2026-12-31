@@ -4,7 +4,7 @@ import { repositoryOf } from "../repository/repository.ts";
 import { lastWeek, type ThreadReviewRequest } from "./core/thread-review.ts";
 import { dropReplaced, REPLACED } from "./thread-review-store.ts";
 
-/** 前の週の判定から見直すものを選び、見直したものに結論を出すよう頼む所。毎時の仕事が、リポジトリごとに 1 回呼ぶ（受け手は thread-review.ts） */
+/** 前の週の判定から、見直すものを選んで頼む所。毎時の仕事が、リポジトリごとに 1 回呼ぶ（受け手は thread-review.ts） */
 
 const CLOSED_LIMIT = 30;
 const OPEN_LIMIT = 10;
@@ -51,21 +51,6 @@ const REVIEW: Step = {
   asked: "state = 'asked', asked_at = ?1 WHERE batch = ?2 AND state = 'picked'",
 };
 
-/** 見直しの答えは D1 に固まっているので、閉じた役の理由を見せても、もう変わらない */
-const CONCLUSION: Step = {
-  kind: "thread-conclusion",
-  waiting: `(state = 'reviewed' AND verdict <> 'unknown' AND (conclusion_state IS NULL
-    OR (conclusion_state = 'asked' AND conclusion_asked_at <= ?2)))`,
-  mark: "conclusion_state = NULL, conclusion_batch = ?3, agreed = (verdict = 'close') = closed",
-  asked: `conclusion_state = 'asked', conclusion_asked_at = ?1
-    WHERE conclusion_batch = ?2 AND state = 'reviewed' AND conclusion_state IS NULL`,
-};
-
-/** 見直しで判断できなかったものは、AI に聞かずに、結論も「判断できない」とする */
-const SETTLE_UNKNOWN = `UPDATE review_thread_reviews SET conclusion_state = 'concluded',
-    conclusion = 'unknown', concluded_at = ?1
-  WHERE repository = ?2 AND state = 'reviewed' AND verdict = 'unknown' AND conclusion_state IS NULL`;
-
 async function pick(env: Env, now: number): Promise<void> {
   const { from, until } = lastWeek(now);
   const statement = env.DB.prepare(PICK);
@@ -104,6 +89,4 @@ export async function askThreadReviews(env: Env, now: number): Promise<void> {
   if (isPaused(env.DIRECTOR_MODE) || !judgesReviewThreads(env)) return;
   await pick(env, now);
   await askWaiting(env, REVIEW, now);
-  await env.DB.prepare(SETTLE_UNKNOWN).bind(now, repositoryOf(env)).run();
-  await askWaiting(env, CONCLUSION, now);
 }

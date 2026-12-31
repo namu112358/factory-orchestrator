@@ -9,10 +9,10 @@ import { answerSteps } from "./routine-ask.ts";
 import { answersIn, KEEP_CHARS, MAX_ANSWER_CHARS, said } from "./thread-judge.ts";
 import { isJudgeReply } from "./thread-post.ts";
 
-/** 第三者役の判定を、別の AI に見直させるときの、週の区切り・材料の形・答えの読み方（docs/design/worker.md の「判定の週ごとの見直し」）。2 段目だけのものは thread-conclusion.ts */
+/** 第三者役の判定を、別の AI に見直させるときの、週の区切り・材料の形・答えの読み方（docs/design/worker.md の「判定の週ごとの見直し」） */
 
 const ThreadReviewSchema = record({
-  kind: v.picklist(["thread-review", "thread-conclusion"]),
+  kind: v.picklist(["thread-review"]),
   batch: v.pipe(v.string(), v.uuid()),
 });
 export type ThreadReviewRequest = v.InferOutput<typeof ThreadReviewSchema>;
@@ -72,16 +72,12 @@ export function codeIn(around: Kept): Pick<ReviewText, "code"> | null {
   return around.dropped === "no-code" ? { code: null } : null;
 }
 
-/** 見せた 1 件。commit は 1 件ごとに違うので、AI には番号で呼ばせ、どの版を読ませるかは Worker が決める。later: 2 段目で差分を読ませる、後の変更の commit（見せた順） */
-const seenShape = record({
-  id: positiveInt,
-  sha: v.string(),
-  later: v.optional(v.array(v.string())),
-});
+/** 見せた 1 件。commit は 1 件ごとに違うので、AI には番号で呼ばせ、どの版を読ませるかは Worker が決める */
+const seenShape = record({ id: positiveInt, sha: v.string() });
 export const seenReviews = v.array(seenShape);
 export type SeenReview = v.InferOutput<typeof seenShape>;
 
-export const numberOf = (index: number): string => String(index + 1);
+const numberOf = (index: number): string => String(index + 1);
 
 export const reviewMaterial = (shown: readonly ReviewText[]) => ({
   threads: shown.map((text, i) => ({ thread: numberOf(i), ...text })),
@@ -89,24 +85,20 @@ export const reviewMaterial = (shown: readonly ReviewText[]) => ({
 
 export const REVIEW_READ_PATH = "`<スレッドの番号>/<リポジトリの根からのパス>`（例: `1/src/a.ts`）";
 
-/** patch: 中身でなく、その commit の差分を読む */
-type ReviewFile = { path: string; ref: string; patch?: true };
-
-/** `<番号>/<パス>` を、そのスレッドを判定したときの commit のパスに、`<番号>@<後の変更の番号>/<パス>` を、その変更の差分にする */
-export function reviewFileOf(given: unknown, seen: readonly SeenReview[]): ReviewFile | null {
-  const [, number, change, path] =
-    /^(\d+)(?:@(\d+))?\/(.+)$/su.exec(typeof given === "string" ? given : "") ?? [];
+/** `<番号>/<パス>` を、そのスレッドを判定したときの commit のパスにする */
+export function reviewFileOf(
+  given: unknown,
+  seen: readonly SeenReview[],
+): { path: string; ref: string } | null {
+  const [, number, path] = /^(\d+)\/(.+)$/su.exec(typeof given === "string" ? given : "") ?? [];
   const at = seen.find((_, i) => numberOf(i) === number);
-  if (at === undefined || path === undefined) return null;
-  if (change === undefined) return { path, ref: at.sha };
-  const ref = at.later?.find((_, i) => numberOf(i) === change);
-  return ref === undefined ? null : { path, ref, patch: true };
+  return at === undefined || path === undefined ? null : { path, ref: at.sha };
 }
 
 export type Reviewed = { id: number; verdict: string; reason: string };
 
 /** 番号ごとに 1 つの答え（verdicts のどれかと理由）の、読み方と JSON の形 */
-export const answersOf = (verdicts: readonly [string, ...string[]]) => {
+const answersOf = (verdicts: readonly [string, ...string[]]) => {
   const shape = record({ thread: v.string(), verdict: v.picklist(verdicts), reason: said });
   const properties = {
     thread: { type: "string" },
@@ -150,7 +142,7 @@ export const reviewAnswers = ANSWERS.read;
 export const REVIEW_ANSWER_SCHEMA = ANSWERS.schema;
 
 /** Routine のセッションに、材料を分けさせる所 */
-export const TAKE_MATERIAL = `まず、材料をファイルに分けます。
+const TAKE_MATERIAL = `まず、材料をファイルに分けます。
 
 \`\`\`bash
 jq '.material' /tmp/ask/claim.json > /tmp/ask/threads.json
@@ -158,7 +150,7 @@ wc -l -c /tmp/ask/threads.json
 \`\`\`
 
 1 度に読めない長さなら、分けて、終わりまで読みます。どれも、`;
-export const GIVEN_MATERIAL = "利用者のメッセージは、材料を入れた JSON です。";
+const GIVEN_MATERIAL = "利用者のメッセージは、材料を入れた JSON です。";
 
 const instructionsFor = (given: string, reading: string, guide: string): string =>
   `GitHub の PR のレビューのスレッドを、下の基準（criteria）で、1 つずつ見直してください。渡したスレッドのすべてに、1 つずつ答えます。

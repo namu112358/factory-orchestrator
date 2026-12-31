@@ -20,7 +20,7 @@ export type ReviewTarget = {
   >;
 };
 
-export type ReviewRow = {
+type Row = {
   id: number;
   thread: string;
   sha: string;
@@ -34,26 +34,22 @@ export type ReviewRow = {
   dropped: string;
 };
 
-export const SAME_JUDGMENT = `j.repository = r.repository AND j.thread = r.thread AND j.sha = r.sha
+const SAME_JUDGMENT = `j.repository = r.repository AND j.thread = r.thread AND j.sha = r.sha
   AND j.last_reply = r.last_reply AND j.judged_at = r.judged_at`;
 
-/** 選んだ後に控えが消えたか、判定し直されて替わった。判断できなかったもの（unreadable）と分け、選ぶ件数にも、結論の割合にも数えない */
+/** 選んだ後に控えが消えたか、判定し直されて替わった。判断できなかったもの（unreadable）と分け、選ぶ件数にも数えない */
 export const REPLACED = "replaced";
-
-/** 見直して、まだ結論の無いもの */
-export const UNCONCLUDED = "coalesce(conclusion_state, 'asked') = 'asked'";
 
 /** 終わりを書くときは、これを同じまとまりの先頭に置く。頼んでいる間に替わったものに、結果を付けないため */
 export const dropReplaced = (env: Env, now: number): D1PreparedStatement =>
   env.DB.prepare(
     `UPDATE review_thread_reviews AS r SET state = 'undecided', failure = '${REPLACED}',
        reviewed_at = ?1
-     WHERE r.repository = ?2 AND (r.state IN ('picked', 'asked')
-         OR (r.state = 'reviewed' AND ${UNCONCLUDED}))
+     WHERE r.repository = ?2 AND r.state IN ('picked', 'asked')
        AND NOT EXISTS (SELECT 1 FROM review_thread_judgments AS j WHERE ${SAME_JUDGMENT})`,
   ).bind(now, repositoryOf(env));
 
-export function targetOf(row: ReviewRow): ReviewTarget {
+function targetOf(row: Row): ReviewTarget {
   const { id, thread, sha, judged_at: judgedAt, path, line, finding, code } = row;
   const replies = JSON.parse(row.replies) as KeptTexts["replies"];
   const dropped = JSON.parse(row.dropped) as KeptTexts["dropped"];
@@ -61,7 +57,7 @@ export function targetOf(row: ReviewRow): ReviewTarget {
   return { id, thread, sha, judgedAt, kept };
 }
 
-export type At = { batch: string; now: number };
+type At = { batch: string; now: number };
 
 /** このまとまりで、まだ見直していないもの。選んだ順（閉じた判定が先）では並べない */
 export async function openReviews(env: Env, { batch, now }: At): Promise<ReviewTarget[]> {
@@ -72,7 +68,7 @@ export async function openReviews(env: Env, { batch, now }: At): Promise<ReviewT
      WHERE r.batch = ? AND r.repository = ? AND r.state IN ('picked', 'asked')
      ORDER BY r.thread, r.id`,
   ).bind(batch, repositoryOf(env));
-  const [, found] = await env.DB.batch<ReviewRow>([dropReplaced(env, now), open]);
+  const [, found] = await env.DB.batch<Row>([dropReplaced(env, now), open]);
   return (found?.results ?? []).map(targetOf);
 }
 
@@ -91,13 +87,10 @@ export async function noteUnreadable(
   await env.DB.batch([dropReplaced(env, now), ...ids.map((id) => statement.bind(now, id, batch))]);
 }
 
-/** どの方法でも答えを得られなかった理由 */
-export type ReviewFailure = Exclude<JudgeFailure, "retry"> | "no-key" | "unusable";
-
 export async function noteUnreviewed(
   env: Env,
   { batch, now }: At,
-  failure: ReviewFailure,
+  failure: Exclude<JudgeFailure, "retry"> | "no-key" | "unusable",
 ): Promise<void> {
   const undecided = env.DB.prepare(
     `UPDATE review_thread_reviews SET state = 'undecided', failure = ?, reviewed_at = ?
@@ -107,10 +100,6 @@ export async function noteUnreviewed(
 }
 
 export type KeptReview = Pick<Reviewed, "id" | "verdict"> & { reason: Kept };
-
-/** 残した理由の文と、残さなかったわけ */
-export const reasonColumns = (reason: Kept): [string | null, string | null] =>
-  "text" in reason ? [reason.text, null] : [null, reason.dropped];
 
 /** Routine のモデルは分からず、選べもしないので、どちらも Routine なら同じとみなす。片方だけが Routine なら、分からない（NULL） */
 const REVIEWED = `UPDATE review_thread_reviews AS r SET state = 'reviewed', verdict = ?1, reason = ?2,
@@ -130,8 +119,9 @@ export async function noteReviews(
   const statement = env.DB.prepare(REVIEWED);
   await env.DB.batch([
     dropReplaced(env, now),
-    ...reviews.map(({ id, verdict, reason }) =>
-      statement.bind(verdict, ...reasonColumns(reason), guide, by, model, now, id, batch),
-    ),
+    ...reviews.map(({ id, verdict, reason }) => {
+      const [text, dropped] = "text" in reason ? [reason.text, null] : [null, reason.dropped];
+      return statement.bind(verdict, text, dropped, guide, by, model, now, id, batch);
+    }),
   ]);
 }

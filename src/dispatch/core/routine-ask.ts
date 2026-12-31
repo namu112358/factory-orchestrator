@@ -5,12 +5,7 @@ import { record } from "../../flow/core/schema.ts";
 /** 判定用の Routine への頼み（docs/design/routines.md の「判定用の Routine」） */
 
 /** 足すときは、受け手を src/dispatch/ask-endpoints.ts に足す */
-export type AskKind =
-  | "pull-risk"
-  | "issue-label"
-  | "thread-judge"
-  | "thread-review"
-  | "thread-conclusion";
+export type AskKind = "pull-risk" | "issue-label" | "thread-judge" | "thread-review";
 
 /** 起動してから答えを受けるまで。セッションの用意に分の単位でかかるので、API の判定（6 分余り）より長く取る */
 export const ASK_DEADLINE_MS = 20 * 60_000;

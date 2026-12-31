@@ -1,6 +1,6 @@
 import { RETRY, Unanswered } from "./app-github.ts";
 import { keepText } from "./core/kept-text.ts";
-import { THREAD_COMMENTS_QUERY, type ThreadNow, threadNowOf } from "./core/review-threads.ts";
+import { THREAD_COMMENTS_QUERY, threadCommentsOf } from "./core/review-threads.ts";
 import { codeAround, KEEP_CHARS } from "./core/thread-judge.ts";
 import {
   bodiesThen,
@@ -16,19 +16,20 @@ import { guideVersion, headFiles, secretsOf } from "./thread-judge-run.ts";
 import type { JudgedBy } from "./thread-judge-store.ts";
 import type { KeptReview, noteReviews, ReviewTarget } from "./thread-review-store.ts";
 
-/** 判定の見直しの、どちらの段（thread-review-stages.ts）でも同じ所: 控えから材料を作る・残さなかった文を読み直す・答えを残す形にする */
+/** 判定の見直しの、どの種類の頼み（thread-review-stages.ts）でも同じ所: 控えから材料を作る・残さなかった文を読み直す・答えを残す形にする */
 
 export type ReviewRun = { env: Env; d: Deps; ask: GithubAsk; batch: string };
 
 type Kept = ReviewTarget["kept"];
 
-type ReadThread = () => Promise<ThreadNow | "gone">;
+/** スレッドのコメント。消えていれば gone */
+type ReadThread = () => Promise<Exclude<ReturnType<typeof threadCommentsOf>, null>>;
 
 export const threadReader =
   (ask: GithubAsk, thread: string): ReadThread =>
   async () => {
     const variables = { id: thread };
-    const found = threadNowOf(
+    const found = threadCommentsOf(
       await ask("POST /graphql", { query: THREAD_COMMENTS_QUERY, variables }),
     );
     if (found === null) throw new Unanswered(RETRY);
@@ -45,7 +46,7 @@ async function talkOf(
   ];
   if (said.every(({ body }) => body !== null)) return talkIn(said);
   const now = await readThread();
-  const then = now === "gone" ? [] : bodiesThen(now.comments, judgedAt, said.length);
+  const then = now === "gone" ? [] : bodiesThen(now, judgedAt, said.length);
   return talkIn(said.map(({ by, body }, i) => ({ by, body: body ?? then[i] ?? null })));
 }
 
@@ -81,7 +82,7 @@ export const orUnread = <T>(reading: Promise<T>, last: boolean): Promise<T | nul
     throw error;
   });
 
-/** instructions: 渡した手順の文・note: その段の結果を残す所 */
+/** instructions: 渡した手順の文・note: その種類の結果を残す所 */
 type Keeping = { instructions: string; note: typeof noteReviews };
 
 export async function keepAnswers(

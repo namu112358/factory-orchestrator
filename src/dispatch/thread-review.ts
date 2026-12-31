@@ -1,6 +1,6 @@
 /**
- * 第三者役の判定を、閉じた役の判定を見せずに別の AI に見直させ、次に、理由と後で起きたことを見せて結論を出させ、D1 に残す受け手
- * （docs/design/worker.md の「判定の週ごとの見直し」と「見直しの結論」）。段ごとに違う所は thread-review-stages.ts。
+ * 第三者役の判定を、閉じた役の判定を見せずに別の AI に見直させ、D1 に残す受け手（docs/design/worker.md の「判定の週ごとの見直し」）。
+ * 頼みの種類ごとに違う所は thread-review-stages.ts。
  * 頼むのは thread-review-pick.ts。GitHub には書かない
  */
 import { judgesReviewThreads } from "../repository/core/feature-settings.ts";
@@ -43,7 +43,7 @@ async function reviewByClaude(
       tool,
       read: async (given) => {
         const file = reviewFileOf(given, seen);
-        return file && (await (file.patch ? reader.patch : reader.file)(file.path, file.ref));
+        return file && (await reader.file(file.path, file.ref));
       },
       now: d.now,
       started,

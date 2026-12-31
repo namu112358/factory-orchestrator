@@ -17,7 +17,6 @@ import research from "../../docs/jobs/research.md";
 import start from "../../docs/jobs/start.md";
 import verify from "../../docs/jobs/verify.md";
 import entry from "../../docs/routine/entry.md";
-import threadConclusion from "../../docs/routine/thread-conclusion.md";
 import threadJudge from "../../docs/routine/thread-judge.md";
 import threadReview from "../../docs/routine/thread-review.md";
 
@@ -58,6 +57,3 @@ export const THREAD_JUDGE_GUIDE: string = threadJudge;
 
 /** その判定を、別の AI が見直すときの基準 */
 export const THREAD_REVIEW_GUIDE: string = threadReview;
-
-/** 見直した判定に、妥当だったかの結論を出す基準 */
-export const THREAD_CONCLUSION_GUIDE: string = threadConclusion;
