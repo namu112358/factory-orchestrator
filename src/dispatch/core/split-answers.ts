@@ -65,9 +65,17 @@ export const isElsewhere = (repositoryUrl: string | null, repository: string): b
 export const listsIssue = (json: unknown, issueId: number): boolean =>
   v.parse(rows(nested({ id })), json).some((row) => row?.id === issueId);
 
-const commentShape = record({ id: positiveInt, user: nested({ login: text }) });
+const commentShape = record({ id: positiveInt, body: text, user: nested({ login: text }) });
 
 export function writtenComment(json: unknown): { id: number; author: string | null } | null {
   const comment = read(commentShape, json);
   return comment === null ? null : { id: comment.id, author: comment.user.login };
+}
+
+/** 書いた後に答えを失ったコメントの番号。印は誰でも写せるので、書いたアカウントも照らす */
+export function lostComment(json: unknown, marker: string, author: string): number | null {
+  const found = pageRows(json)
+    .map((row) => read(commentShape, row))
+    .find((comment) => comment?.user.login === author && comment.body?.startsWith(marker));
+  return found?.id ?? null;
 }
