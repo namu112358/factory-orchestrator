@@ -5,6 +5,7 @@ import {
   type FirePortOrder,
   parseFirePortOrder,
 } from "../../dispatch/core/fire-budget.ts";
+import { OWN_PORT_ORDERS } from "../../dispatch/core/owner-port-orders.ts";
 import { record } from "../../flow/core/schema.ts";
 import { parseSettings } from "../../repository/core/registry.ts";
 
@@ -14,7 +15,7 @@ export const PORT_ORDER_NAME = "FIRE_PORT_ORDER";
 const changeSchema = record({
   repository: v.string(),
   /** most-room は、起動がまばらだと 1 番めに偏り、交互と見分けにくいので、画面からは選ばせない */
-  order: v.picklist(["first", "rotate"]),
+  order: v.picklist(OWN_PORT_ORDERS),
   /** 画面に出ていた今の使い方。違っていたら、何から何へ変えるのかを人が見誤っているので、書かない */
   shown: v.nullable(v.picklist(FIRE_PORT_ORDER_NAMES)),
 });
@@ -23,6 +24,24 @@ export type PortOrderChange = v.InferOutput<typeof changeSchema>;
 
 export function parsePortOrderChange(body: unknown): PortOrderChange | null {
   const read = v.safeParse(changeSchema, body);
+  return read.success ? read.output : null;
+}
+
+const ownChangeSchema = record({
+  repository: v.string(),
+  /** null は、リポジトリの使い方に合わせる */
+  order: v.nullable(v.picklist(OWN_PORT_ORDERS)),
+  /** 画面に出ていた、自分の使い方と既定。どちらかが古いと、何から何へ変えるのかを見誤る */
+  shown: record({
+    own: v.nullable(v.picklist(OWN_PORT_ORDERS)),
+    shared: v.nullable(v.picklist(FIRE_PORT_ORDER_NAMES)),
+  }),
+});
+
+export type OwnPortOrderChange = v.InferOutput<typeof ownChangeSchema>;
+
+export function parseOwnPortOrderChange(body: unknown): OwnPortOrderChange | null {
+  const read = v.safeParse(ownChangeSchema, body);
   return read.success ? read.output : null;
 }
 
