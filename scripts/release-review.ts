@@ -10,13 +10,19 @@ import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
-import { type ChangeKind, classificationOf } from "../src/flow/core/change-class.ts";
+import {
+  type ChangeKind,
+  classificationOf,
+  type PassedPolicy,
+  passedPolicy,
+} from "../src/flow/core/change-class.ts";
 
 export type Merged = {
   number: number;
   title: string;
   body: string;
   undo: Undo;
+  policy: PassedPolicy;
 };
 
 /** 取り消したら D1 は戻らない印は、マイグレーションを含むかを確かめられたときだけ付ける */
@@ -80,6 +86,15 @@ export const undoOf = (sha: string, head: string, cwd = ROOT): Undo => {
 const mark = ({ result, migration }: Undo): string =>
   migration ? `${result}・D1 は戻らない` : result;
 
+const policyMark = (policy: PassedPolicy): string => {
+  if (policy === "なし") return "";
+  return policy === "不明" ? "方針は不明" : `方針 ${policy.id}`;
+};
+
+/** 表の外で、番号の後に付ける印 */
+const marks = ({ undo, policy }: Merged): string =>
+  [mark(undo), policyMark(policy)].filter((s) => s !== "").join("・");
+
 /** PR の題と理由は誰かの書いた文なので、書式・HTML・人への知らせ（@）として働かせない */
 const plain = (s: string): string =>
   s
@@ -102,11 +117,11 @@ type Row = Merged & { reason: string; missed: string };
 
 const table = (rows: readonly Row[]): string =>
   [
-    "| PR | 変更 | 何が変わるか | 取り消し | 違ったら |",
-    "| -- | -- | -- | -- | -- |",
+    "| PR | 変更 | 何が変わるか | 取り消し | 方針 | 違ったら |",
+    "| -- | -- | -- | -- | -- | -- |",
     ...rows.map(
       (r) =>
-        `| #${r.number} | ${plain(r.title)} | ${plain(r.reason)} | ${mark(r.undo)} | ${r.missed} |`,
+        `| #${r.number} | ${plain(r.title)} | ${plain(r.reason)} | ${mark(r.undo)} | ${policyMark(r.policy)} | ${r.missed} |`,
     ),
   ].join("\n");
 
@@ -118,7 +133,7 @@ type Section = { wrap: (content: string) => string; full: string; short: string 
 
 const section = (rows: readonly Row[], wrap: Section["wrap"], full = table(rows)): Section[] => {
   if (rows.length === 0) return [];
-  const numbers = rows.map((r) => `#${r.number}（${mark(r.undo)}）`).join(" ");
+  const numbers = rows.map((r) => `#${r.number}（${marks(r)}）`).join(" ");
   return [{ wrap, full, short: `（長いので番号だけ）${numbers}` }];
 };
 
@@ -152,6 +167,7 @@ export const reviewComment = (pulls: readonly Merged[], repository: string, dire
     `${MARKER}\n## 配る前に見る変更`,
     "マージの前に聞いてほしかったものがあれば、右の「止めるべきだった」を押してください（Issue の下書きが開きます）。無ければ、何もしなくて配れます。",
     "「取り消し」は、その PR を 1 本だけ、この一覧の末尾の main から取り消してみた結果です。「戻せる」は衝突しないという意味だけで、取り消した後に検査が通ることも、ほかの PR と続けて取り消せることも示しません。「D1 は戻らない」は、マイグレーションを含むので、取り消してもデータベースは元に戻らないという意味です。「不明」は、試せなかったものか、取り消しても main が変わらないもの（もう取り消してある PR など）で、「D1 は戻らない」が無くても、マイグレーションを含むことがあります。",
+    "「方針」と ID の印は、区分だけなら Approve を待つはずの PR を、承認済みの方針の範囲内と AI が判定して待たせなかった、という意味です。判定の誤りは機械では止まらないので、範囲に収まっているかを見てください。番人のパス（CODEOWNERS）に触る PR は、この印があっても Approve を待っています。「方針は不明」は、判定のチェックを読めなかったものです。",
     ...(direct === 0
       ? []
       : [`PR の番号が無い commit が ${direct} 件あり、この一覧には入っていません。`]),
@@ -175,9 +191,7 @@ export const reviewComment = (pulls: readonly Merged[], repository: string, dire
           `区分の無い PR（${unknown.length} 件。大きい変更が混ざっていることがある）`,
           content,
         ),
-      unknown
-        .map((p) => `- #${p.number}（${mark(p.undo)}） ${plain(p.title)} ${p.missed}`)
-        .join("\n"),
+      unknown.map((p) => `- #${p.number}（${marks(p)}） ${plain(p.title)} ${p.missed}`).join("\n"),
     ),
     // AI が軽い区分に付け間違えた PR を、人が見つけられるように、数だけにせず全部並べる
     ...section(small, (content) => folded(`小さい変更（${small.length} 件）`, content)),
@@ -233,7 +247,11 @@ const allPages = async <T>(read: (query: Query) => Promise<T[]>): Promise<T[]> =
 };
 
 type Commit = { sha: string; commit: { message: string } };
-type Pull = { title: string; body: string | null };
+type Pull = { title: string; body: string | null; head: { sha: string } };
+type Checks = {
+  check_runs: { name: string; conclusion: unknown; app: { slug: string }; output: Output }[];
+};
+type Output = { summary: unknown };
 type VersionPull = { number: number; head: { ref: string }; user: { login: string } };
 type Comment = { id: number; body?: string; user: { login: string } | null };
 
@@ -246,6 +264,25 @@ export const lastTag = (): string => {
   return `v${(JSON.parse(manifest) as { ".": string })["."]}`;
 };
 
+/** src/flow/core/rules.ts の値と同じ（テストが確かめる）。読み込むと、依存を入れていない一覧のジョブで動かない */
+const APPROVAL_CHECK_NAME = "merge-approval";
+const APP_SLUG = "n-factory-orchestrator";
+
+/** 本文の `方針:` の行は、待たなかった PR にも書けるので、App のチェックで見る。読めなくても、一覧は作る */
+const policyFor = async (call: Api, { head }: Pull): Promise<PassedPolicy> => {
+  try {
+    const { check_runs: runs } = await call<Checks>(
+      `commits/${encodeURIComponent(head.sha)}/check-runs`,
+      { check_name: APPROVAL_CHECK_NAME, filter: "latest", per_page: String(PAGE) },
+    );
+    // 同じ名前のチェックは、ほかの App やワークフローも付けられる
+    const own = runs.find((r) => r.name === APPROVAL_CHECK_NAME && r.app.slug === APP_SLUG);
+    return passedPolicy(own?.conclusion, own?.output.summary);
+  } catch {
+    return "不明";
+  }
+};
+
 /** 一覧に出す PR。取り消しは、一覧の末尾の commit から試す */
 const mergedPulls = async (
   call: Api,
@@ -255,11 +292,12 @@ const mergedPulls = async (
   const head = commits.at(-1)?.sha ?? "";
   const pulls: Merged[] = [];
   for (const number of pullNumbers(commits.map((c) => c.commit.message))) {
-    const { title, body } = await call<Pull>(`pulls/${number}`);
+    const pull = await call<Pull>(`pulls/${number}`);
     const own = commits.filter((c) => pullNumbers([c.commit.message])[0] === number);
     // 同じ番号の commit が 2 つ以上あると、1 つだけ試しても PR を取り消した結果にならない
     const undo = undoOf(own.length === 1 ? own[0]!.sha : "", head, cwd);
-    pulls.push({ number, title, body: body ?? "", undo });
+    const policy = await policyFor(call, pull);
+    pulls.push({ number, title: pull.title, body: pull.body ?? "", undo, policy });
   }
   return pulls;
 };
