@@ -10,8 +10,7 @@ import {
 import { managedBy, whenManaged } from "./managers.ts";
 import { type ApiAnswer, type PortsEnv, refuse } from "./ports-api.ts";
 import type { Session } from "./session.ts";
-import { MALFORMED, rowNamed, whenReady, writeSetting } from "./settings-store.ts";
-import { visible } from "./view.ts";
+import { MALFORMED, rowNamed, settingRowsOf, whenReady, writeSetting } from "./settings-store.ts";
 
 /**
  * Trunk 向けの機能と、マージの列に Trunk を使うか（台帳の settings の TRUNK_*・MERGE_QUEUE_CHECK）を、リポジトリごとに入・切する（docs/design/console.md の
@@ -33,19 +32,12 @@ async function baseOf(env: PortsEnv, account: string): Promise<Record<string, st
   return parseFacts(status?.facts)?.tools ?? {};
 }
 
-async function rowsOf(env: PortsEnv, who: Session, account: string): Promise<Row[]> {
-  const found = await env.DB.prepare(
-    `SELECT r.repository, r.settings, c.changed_by, c.changed_at
-     FROM repositories r
-     LEFT JOIN trunk_feature_changes c ON c.id =
-       (SELECT MAX(id) FROM trunk_feature_changes WHERE repository = r.repository)
-     WHERE lower(r.repository) LIKE ?1 AND ${visible("r.repository", { id: "?2", account: "?3" })}
-     ORDER BY r.repository`,
-  )
-    .bind(`${account}/%`, who.view, account)
-    .all<Row>();
-  return found.results;
-}
+const rowsOf = (env: PortsEnv, who: Session, account: string): Promise<Row[]> =>
+  settingRowsOf<Row>(env, who, account, {
+    columns: ", c.changed_by, c.changed_at",
+    join: `LEFT JOIN trunk_feature_changes c ON c.id =
+       (SELECT MAX(id) FROM trunk_feature_changes WHERE repository = r.repository)`,
+  });
 
 export const listTrunk = (env: PortsEnv, who: Session, account: string): Promise<ApiAnswer> =>
   whenReady(async () => {
