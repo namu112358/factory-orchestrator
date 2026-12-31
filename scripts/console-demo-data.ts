@@ -197,13 +197,14 @@ const CHECKS = [
 const checked = (repository: string, pr: number, count: number): Row[] => [
   pull(repository, pr),
   ...CHECKS.slice(0, count).map(([name, app], i): Row => [
-    `INSERT INTO check_results (repository, pr, sha, name, app_slug, conclusion, completed_at)
-     VALUES (?, ?, 'demo', ?, ?, 'success', ?)`,
+    `INSERT INTO check_results (repository, pr, sha, name, app_slug, conclusion, started_at, completed_at)
+     VALUES (?, ?, 'demo', ?, ?, 'success', ?, ?)`,
     repository,
     pr,
     name,
     app,
-    AT + i * 60_000,
+    AT,
+    AT + (i + 1) * 60_000,
   ]),
 ];
 
