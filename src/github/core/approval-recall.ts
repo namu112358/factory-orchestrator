@@ -17,13 +17,17 @@ export const isApprovalRecallRequest = (x: unknown): x is ApprovalRecallRequest 
 /** GitHub が push の前の頭を返すと、今の頭を承認していると読み違えるので、少しだけ待つ。検査が通って列に入るよりは、ずっと早い */
 export const APPROVAL_RECALL_DELAY_SECONDS = 10;
 
+/** 閉じている間の push には synchronize が来ず、開き直したときに頭が進む */
+const mayMoveHead = (action: string | null): boolean =>
+  action === "synchronize" || action === "reopened";
+
 export function approvalRecallRequestOf(
   event: string,
   payload: unknown,
 ): ApprovalRecallRequest | null {
   if (event !== "pull_request") return null;
   const { action, pull_request: pull } = readEvent(payload);
-  return action === "synchronize" && pull.number !== null
+  return mayMoveHead(action) && pull.number !== null
     ? { kind: "approval-recall", pr: pull.number }
     : null;
 }

@@ -45,10 +45,12 @@ const at = (files: Record<string, Entry>, others: Record<string, Entry> = {}) =>
 describe("承認を外す頼み", () => {
   const payload = (action: string) => ({ action, pull_request: { number: 12 } });
 
-  it("commit が足されたときだけ積む", () => {
-    const request = approvalRecallRequestOf("pull_request", payload("synchronize"));
-    assert.deepEqual(request, { kind: "approval-recall", pr: 12 });
-    assert.ok(isApprovalRecallRequest(request));
+  it("commit が足されたときと、開き直したときだけ積む", () => {
+    for (const action of ["synchronize", "reopened"]) {
+      const request = approvalRecallRequestOf("pull_request", payload(action));
+      assert.deepEqual(request, { kind: "approval-recall", pr: 12 });
+      assert.ok(isApprovalRecallRequest(request));
+    }
     assert.equal(approvalRecallRequestOf("pull_request", payload("edited")), null);
     assert.equal(approvalRecallRequestOf("pull_request_review", payload("synchronize")), null);
     assert.equal(approvalRecallRequestOf("pull_request", { action: "synchronize" }), null);

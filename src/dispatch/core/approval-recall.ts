@@ -70,10 +70,26 @@ const touched = (from: Changes, to: Changes): string[] => {
 /** 1 つの commit の、土台に足した変更（比べられなければ null）と、`GET /git/trees/{commit}?recursive=1` の答え */
 export type Snapshot = { changes: Changes | null; tree: unknown };
 
+type Entries = NonNullable<ReturnType<typeof entriesOf>>;
+
+/** changed から、変更がまるごと土台に移ったファイルを除き、差分に出ないもの（実行の権限と、改名の元の復活）を足す */
+function withTrees(
+  changed: readonly string[],
+  [from, to]: readonly [Changes, Changes],
+  [before, after]: readonly [Entries, Entries],
+): string[] {
+  const movedToBase = (path: string): boolean =>
+    !to.has(path) && before.get(path)?.sha === after.get(path)?.sha;
+  const modeChanged = touched(from, to).filter(
+    (path) => before.get(path)?.mode !== after.get(path)?.mode,
+  );
+  return [...new Set([...changed.filter((path) => !movedToBase(path)), ...modeChanged])];
+}
+
 /**
  * 承認した commit から頭までに、中身が変わったファイル。比べられなければ null。
  * 積む PR の下の層がマージされて、変更がまるごと土台に移ったファイルは数えない。頭にまだ変更があるファイルは、中身が同じでも数える
- * （土台の変更を打ち消す取り込みを、見落とさないため）。実行の権限と、改名の元の復活は、差分に出ないので木で見る
+ * （土台の変更を打ち消す取り込みを、見落とさないため）
  */
 export function changedAfterApproval(
   approved: Snapshot,
@@ -84,14 +100,8 @@ export function changedAfterApproval(
   if (from === null || to === null) return null;
   const changed = changedPaths(from, to, mergedOnly);
   const [before, after] = [entriesOf(approved.tree), entriesOf(head.tree)];
-  if (!before || !after) return changed.toSorted(byCodeUnit);
-  const movedToBase = (path: string): boolean =>
-    !to.has(path) && before.get(path)?.sha === after.get(path)?.sha;
-  const modeChanged = touched(from, to).filter(
-    (path) => before.get(path)?.mode !== after.get(path)?.mode,
-  );
-  const found = new Set([...changed.filter((path) => !movedToBase(path)), ...modeChanged]);
-  return [...found].toSorted(byCodeUnit);
+  const found = before && after ? withTrees(changed, [from, to], [before, after]) : changed;
+  return found.toSorted(byCodeUnit);
 }
 
 const MAX_SHOWN = 20;

@@ -71,20 +71,29 @@ async function recall(ask: Ask, pr: number): Promise<void> {
   const approvals = approvalsOf(await readReviews(ask));
   const older = approvals.filter(({ commit }) => commit !== target.head);
   if (older.length === 0) return;
-  const stale = await staleOf(ask, older, target);
+  const stale = await stillGiven(ask, await staleOf(ask, older, target));
   if (stale.length === 0) return;
-  // 比べている間に付いた新しい承認は、比べた答えでは外さない
-  const now = new Map(approvalsOf(await readReviews(ask)).map((a) => [a.login, a]));
-  const current = stale.filter(
-    ({ approval }) => now.get(approval.login)?.reviews.at(-1) === approval.reviews.at(-1),
-  );
-  // 1 つ外せなくても残りは外し、最後に受け直すか、あきらめる
-  const failed: Answer[] = [];
-  for (const { approval, message } of current)
-    failed.push(...(await withdraw(ask, approval, message)));
-  console.log("承認を外しました", { pr, people: current.length, failed: failed.length });
+  const failed = await withdrawAll(ask, stale);
+  console.log("承認を外しました", { pr, people: stale.length, failed: failed.length });
   const worst = failed.find(({ verdict }) => verdict.kind === "retry") ?? failed[0];
   if (worst !== undefined) throw new Unanswered(worst.verdict);
+}
+
+/** 読み直しても残っているもの。比べている間に付いた新しい承認は、比べた答えでは外さない */
+async function stillGiven(ask: Ask, stale: readonly Stale[]): Promise<Stale[]> {
+  if (stale.length === 0) return [];
+  const now = new Map(approvalsOf(await readReviews(ask)).map((a) => [a.login, a]));
+  return stale.filter(
+    ({ approval }) => now.get(approval.login)?.reviews.at(-1) === approval.reviews.at(-1),
+  );
+}
+
+/** 1 つ外せなくても残りは外し、外せなかった答えを返す */
+async function withdrawAll(ask: Ask, stale: readonly Stale[]): Promise<Answer[]> {
+  const failed: Answer[] = [];
+  for (const { approval, message } of stale)
+    failed.push(...(await withdraw(ask, approval, message)));
+  return failed;
 }
 
 async function readReviews(ask: Ask): Promise<Review[]> {
@@ -112,23 +121,29 @@ async function readCommits(ask: Ask): Promise<PullCommit[]> {
   return commits;
 }
 
+type Head = Target & { commits: readonly PullCommit[]; snapshot: Snapshot };
+
 async function staleOf(ask: Ask, older: readonly Approval[], target: Target): Promise<Stale[]> {
   const commits = await readCommits(ask);
-  const atHead = await snapshot(ask, target.base, target.head);
+  const head = { ...target, commits, snapshot: await snapshot(ask, target.base, target.head) };
   const stale: Stale[] = [];
   for (const approval of older) {
-    const { commit } = approval;
-    const files =
-      commit === null
-        ? null
-        : changedAfterApproval(
-            await snapshot(ask, target.base, commit),
-            atHead,
-            mergedOnlySince(commit, target.head, commits),
-          );
-    if (files?.length !== 0) stale.push({ approval, message: recallMessage(commit, files) });
+    const files = await changedFiles(ask, approval.commit, head);
+    if (files?.length !== 0)
+      stale.push({ approval, message: recallMessage(approval.commit, files) });
   }
   return stale;
+}
+
+/** 承認した commit から頭までに、中身が変わったファイル。比べられなければ null */
+async function changedFiles(
+  ask: Ask,
+  commit: string | null,
+  { base, head, commits, snapshot: atHead }: Head,
+): Promise<string[] | null> {
+  if (commit === null) return null;
+  const approved = await snapshot(ask, base, commit);
+  return changedAfterApproval(approved, atHead, mergedOnlySince(commit, head, commits));
 }
 
 async function snapshot(ask: Ask, base: string, commit: string): Promise<Snapshot> {

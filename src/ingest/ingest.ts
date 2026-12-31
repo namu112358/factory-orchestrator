@@ -414,7 +414,7 @@ function followUpsOf(opened: OpenedEvent): MessageSendRequest[] {
   ];
 }
 
-/** 積めなくても受け口は落とさない（承認の外し直しは次の push で、証拠の印は次の push か Ready で、担当者は毎時の突き合わせで、判定の要るスレッドは次の返信か push か検査の終わりで、また積む） */
+/** 積めなくても受け口は落とさない（承認の外し直しは次の push か開き直しで、証拠の印は次の push か Ready で、担当者は毎時の突き合わせで、判定の要るスレッドは次の返信か push か検査の終わりで、また積む） */
 async function askFollowUps(opened: OpenedEvent): Promise<void> {
   const requests = followUpsOf(opened);
   if (requests.length === 0) return;

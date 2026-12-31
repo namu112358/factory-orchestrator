@@ -58,11 +58,17 @@ class ReviewGithub {
   answer(request: Request, path: string): Response | null | Promise<Response | null> {
     const failed = this.failures[`${request.method} ${path.split("/").at(-1)}`]?.shift();
     if (failed !== undefined) return new Response(null, { status: failed });
-    if (request.method !== "GET") return this.write(path, request);
+    return request.method === "GET" ? this.read(path, request) : this.write(path, request);
+  }
+
+  private read(path: string, request: Request): Response | null {
     const compared = /^\/compare\/main\.\.\.([0-9a-f]+)$/u.exec(path);
     if (compared) return this.compare(compared[1]);
     const tree = /^\/git\/trees\/([0-9a-f]{40})$/u.exec(path);
-    if (tree) return this.tree(tree[1]);
+    return tree ? this.tree(tree[1]) : this.pull(path, request);
+  }
+
+  private pull(path: string, request: Request): Response | null {
     if (path === `/pulls/${PR}`)
       return Response.json({
         number: PR,
@@ -138,11 +144,11 @@ async function setUp(mode: Mode = "live") {
   return { f, github };
 }
 
-async function push(f: Factory): Promise<void> {
+async function push(f: Factory, action = "synchronize"): Promise<void> {
   const response = await f.webhook({
     event: "pull_request",
     payload: {
-      action: "synchronize",
+      action,
       pull_request: {
         number: PR,
         state: "open",
@@ -168,6 +174,13 @@ describe("Approve の後に commit が足されたとき", () => {
     expect(github.messages[0]).toContain("`src/a.ts`・`src/b.ts`");
 
     await push(f);
+    expect(github.writes).toEqual(DONE);
+  });
+
+  it("閉じている間に中身が変わった PR を開き直しても、外す", async () => {
+    const { f, github } = await setUp();
+    github.changes[HEAD] = { "src/a.ts": "+2" };
+    await push(f, "reopened");
     expect(github.writes).toEqual(DONE);
   });
 
