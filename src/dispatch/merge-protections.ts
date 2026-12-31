@@ -7,15 +7,20 @@ import type { ProtectionsCheckRequest } from "../github/core/protections-check.t
 import {
   changesConfig,
   headsToJudge,
-  NotFound,
   numbersAt,
   type Read,
   verdictOf,
 } from "../github/pull-verdict.ts";
 import { usesTrunkMergeProtection } from "../repository/repository.ts";
-import { appGithub, RETRY, Unanswered } from "./app-github.ts";
-import { type GithubVerdict, writeResult } from "./core/dispatch.ts";
-import { answerIn, protectionsCheckRun, sameAnswer, splitChecks } from "./core/protections.ts";
+import { appGithub, readVia, RETRY, settleWork, Unanswered } from "./app-github.ts";
+import type { GithubVerdict } from "./core/dispatch.ts";
+import {
+  answerIn,
+  type CommitRequest,
+  protectionsCheckRun,
+  sameAnswer,
+  splitChecks,
+} from "./core/protections.ts";
 import type { Deps } from "./deps.ts";
 import { enqueueReady } from "./trunk-enqueue.ts";
 
@@ -31,12 +36,7 @@ type Github = {
 
 async function githubFor(env: Env, attempts: number, d: Deps): Promise<Github> {
   const { ask, appId } = await appGithub(env, attempts, d);
-  const read = async <T>(path: string, query: Record<string, string> = {}): Promise<T> => {
-    const { status, verdict, body } = await ask(`GET /repos/{owner}/{repo}/${path}`, query);
-    if (status === 404) throw new NotFound(path);
-    if (verdict.kind !== "ok") throw new Unanswered(verdict);
-    return body as T;
-  };
+  const read = readVia(ask);
   return {
     read,
     answer: async (sha) => {
@@ -92,9 +92,9 @@ const BATCH = 100;
 /** 1 件の判定で GitHub を 12 回から 25 回ほど読む。Workers の無料の枠は、外への呼び出しが 1 回の起動で 50 回までなので、間を空けて分ける */
 const APART_SECONDS = 10;
 
-async function askApart(env: Env, shas: readonly string[], first: number): Promise<void> {
-  const requests = shas.map((sha, i) => ({
-    body: { kind: "protections-check", sha } satisfies ProtectionsCheckRequest,
+async function askApart(env: Env, bodies: readonly CommitRequest[], first: number): Promise<void> {
+  const requests = bodies.map((body, i) => ({
+    body,
     delaySeconds: (first + i) * APART_SECONDS,
   }));
   for (let i = 0; i < requests.length; i += BATCH)
@@ -102,7 +102,7 @@ async function askApart(env: Env, shas: readonly string[], first: number): Promi
 }
 
 /** 1 回の起動で判定する commit を 1 つにし、ほかは積み直す。積み直せなければ、受けた頼みを全部そのまま返す */
-export async function oneProtectionsCheck<M extends { body: unknown; ack: () => void }>(
+export async function oneCommitCheck<M extends { body: unknown; ack: () => void }>(
   messages: readonly M[],
   env: Env,
 ): Promise<readonly M[]> {
@@ -110,7 +110,7 @@ export async function oneProtectionsCheck<M extends { body: unknown; ack: () => 
   try {
     await askApart(env, later, 1);
   } catch (error) {
-    console.error("マージの決まりの判定を積み直せませんでした", error);
+    console.error("commit の判定を積み直せませんでした", error);
     return messages;
   }
   for (const message of dropped) message.ack();
@@ -119,7 +119,12 @@ export async function oneProtectionsCheck<M extends { body: unknown; ack: () => 
 
 async function recheckAll(env: Env, { read }: Github, merged?: number): Promise<void> {
   if (merged !== undefined && !(await changesConfig(read, merged))) return;
-  await askApart(env, await headsToJudge(read), 0);
+  const shas = await headsToJudge(read);
+  await askApart(
+    env,
+    shas.map((sha) => ({ kind: "protections-check", sha })),
+    0,
+  );
 }
 
 /** 設定を入れていないリポジトリと影では書かない。上限と 5xx は遅らせて受け直し、ほかの失敗はあきらめる */
@@ -133,27 +138,11 @@ export async function handleProtectionsCheck(
     message.ack();
     return;
   }
-  let verdict: GithubVerdict = { kind: "ok" };
-  try {
+  await settleWork(message, "マージの決まりのチェックか、Trunk の列への頼み", async () => {
     const github = await githubFor(env, message.attempts, d);
     // settle の外で列に入れる。入れられなくても、合否の答えは「判定できない」に替えない
     await (sha === null
       ? recheckAll(env, github, merged)
       : enqueueReady(env, message.attempts, d, { sha, verdict: await settle(github, sha) }));
-  } catch (error) {
-    console.error(
-      "マージの決まりのチェックか、Trunk の列への頼みを終えられませんでした",
-      sha,
-      error,
-    );
-    verdict = error instanceof Unanswered ? error.verdict : RETRY;
-  }
-  const result = writeResult(verdict, "written", message.attempts);
-  if (result === "retry" && verdict.kind === "retry") {
-    message.retry({ delaySeconds: verdict.delaySeconds });
-    return;
-  }
-  if (result === "gave-up")
-    console.error("マージの決まりのチェックか、Trunk の列への頼みをあきらめました", sha);
-  message.ack();
+  });
 }

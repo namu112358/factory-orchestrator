@@ -1,5 +1,6 @@
 import * as v from "valibot";
 
+import { login } from "../../flow/core/person.ts";
 import { positiveInt, record } from "../../flow/core/schema.ts";
 import {
   id,
@@ -21,14 +22,16 @@ const issueShape = record({
   repository_url: text,
   user: nested({ login: text }),
   labels: rows(nested({ name: text })),
+  assignees: rows(nested({ login: text })),
 });
 
-/** 分割の受け手が GitHub の答えから読む Issue。番号か id が読めなければ null */
+/** 分割の受け手が GitHub の答えから読む Issue。担当者は、bot なら null。番号か id が読めなければ null */
 export function splitIssueOf(json: unknown) {
   const issue = read(issueShape, json);
   if (issue === null) return null;
   const labels = issue.labels.filter(present).flatMap((l) => (l.name === null ? [] : [l.name]));
-  return { ...issue, labels, author: issue.user.login };
+  const assignees = issue.assignees.map((a) => login(a?.login));
+  return { ...issue, labels, assignees, author: issue.user.login };
 }
 
 /**
