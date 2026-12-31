@@ -12,8 +12,8 @@ import {
   visibleLines,
 } from "../issue-link/check.mjs";
 
-/** 根拠の無い PR を落とすか。false の間は、注釈で知らせるだけで成功にする。true にするのは、GATE_CHECKS に pr-size のある版を配った後（Issue #1829） */
-const ENFORCE = false;
+/** これより前に作られた PR は、根拠が無くても注釈で知らせるだけにする（決まりができる前からの PR を、途中で止めないため） */
+export const ENFORCE_FROM = Date.parse("2027-01-04T00:00:00Z");
 
 export const MAX_LINES = 400;
 export const HEADING = "これ以上分けられない根拠";
@@ -106,23 +106,30 @@ export const sizeProblem = async (pull, read) => {
   return lines <= MAX_LINES ? undefined : problemText(lines, missing);
 };
 
+/** 根拠が無いときに落とす PR か。作られた時刻を読めなければ、落とす側にする */
+export const isEnforced = (pull) => {
+  const isOlder = Date.parse(pull.created_at) < ENFORCE_FROM;
+  return !isOlder;
+};
+
 export const run = async (env, fetcher) => {
   const read = reader(env, fetcher);
-  return sizeProblem(await currentPull(env, read), read);
+  const pull = await currentPull(env, read);
+  return { problem: await sizeProblem(pull, read), enforced: isEnforced(pull) };
 };
 
 /** ログに出す行と、終わりの値 */
-export const report = (problem, enforce = ENFORCE) => {
+export const report = ({ problem, enforced }) => {
   if (problem === undefined) {
     return {
       line: `${MAX_LINES} 行以下か、これ以上分けられない根拠があります（または、機械が作る PR です）`,
       exitCode: 0,
     };
   }
-  const level = enforce ? "error" : "warning";
+  const level = enforced ? "error" : "warning";
   return {
     line: `::${level} title=pr-size::${problem}。直し方: ${GUIDE}`,
-    exitCode: enforce ? 1 : 0,
+    exitCode: enforced ? 1 : 0,
   };
 };
 
