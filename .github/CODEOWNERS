@@ -33,3 +33,9 @@
 /src/console/policy-approvals-api.ts @namu112358
 /src/console/policy-proposals-api.ts @namu112358
 /src/console/core/policy-approval.ts @namu112358
+
+# Approve の後に中身が変わった PR の承認を外す所と、中身の比べ方（証拠の印と同じ部品）。緩めると、見ていない中身が前の承認でマージされる
+/src/github/core/approval-recall.ts @namu112358
+/src/dispatch/approval-recall.ts @namu112358
+/src/dispatch/core/approval-recall.ts @namu112358
+/src/dispatch/core/evidence.ts @namu112358
