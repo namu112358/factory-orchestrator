@@ -378,6 +378,11 @@ describe("toTurnEvent（Issue の本文の変更。Issue #2217）", () => {
     for (const labels of [["next:implement"], ["state:needs-help"], ["type:feat", "risk:minor"]]) {
       assert.deepEqual(edited(body, labels), { issue: 7, event: { type: "touch", at: T } });
     }
+    // 前の本文が空だった Issue に、本文を書いた
+    for (const before of [{}, { from: null }]) {
+      const event = edited({ body: before }, ["next:implement"]);
+      assert.deepEqual(event, { issue: 7, event: { type: "touch", at: T } });
+    }
     assert.equal(edited({ title: { from: BODY } }, ["next:implement"]), null);
     assert.equal(edited(undefined, ["next:implement"]), null);
     assert.equal(edited(body, []), null);
