@@ -27,6 +27,8 @@ type Changes = Record<string, string>;
 /** PR と証拠だけの偽の GitHub。ほかの口は、もとの偽の GitHub に渡す */
 class EvidenceGithub {
   body = HTML;
+  /** 図解の解説。null なら置いていない */
+  explainer: string | null = null;
   state = "open";
   head = HEAD;
   commits = [OLD, HEAD];
@@ -52,15 +54,11 @@ class EvidenceGithub {
       });
     if (path === `/pulls/${PR}/commits`)
       return Response.json(this.commits.map((sha) => ({ sha, parents: [{}] })));
-    if (path === `/pulls/${PR}/artifacts`)
-      return Response.json([
-        { number: 3, name: "evidence", type: "embedded_html", body: this.body },
-      ]);
+    if (path === `/pulls/${PR}/artifacts`) return Response.json(this.artifacts());
     const patched = new RegExp(`^/pulls/${PR}/artifacts/(\\d+)$`, "u").exec(path);
     if (method === "PATCH" && patched) {
       const { body } = await request.json<{ body: string }>();
-      this.patches.push({ number: patched[1], body });
-      this.body = body;
+      this.patch(patched[1], body);
       return Response.json({});
     }
     const tree = /^\/git\/trees\/([0-9a-f]{40})$/u.exec(path);
@@ -73,6 +71,19 @@ class EvidenceGithub {
     }
     const compared = /^\/compare\/main\.\.\.([0-9a-f]+)$/u.exec(path);
     return compared ? this.compare(compared[1]) : null;
+  }
+
+  private artifacts() {
+    const evidence = { number: 3, name: "evidence", type: "embedded_html", body: this.body };
+    return this.explainer === null
+      ? [evidence]
+      : [evidence, { number: 4, name: "解説", type: "embedded_html", body: this.explainer }];
+  }
+
+  private patch(number: string, body: string): void {
+    this.patches.push({ number, body });
+    if (number === "4") this.explainer = body;
+    else this.body = body;
   }
 
   private compare(sha: string): Response {
@@ -187,6 +198,23 @@ describe("証拠を置いた後に commit が足されたとき", () => {
     await pushAndCheck(f);
     expect(github.patches).toHaveLength(2);
     expect(github.body).toBe(HTML);
+  });
+
+  it("解説にも、同じ決まりで解説に合う文の印を出し、今の commit で置き直すと消えたままになる", async () => {
+    const { f, github } = await setUp();
+    github.explainer = HTML;
+    github.changes[HEAD] = { "src/a.ts": "+2" };
+    await pushAndCheck(f);
+    expect(github.patches.map((p) => p.number)).toEqual(["3", "4"]);
+    expect(github.explainer).toContain("この解説は、今のコードのものではありません");
+    expect(github.explainer).not.toContain("この証拠");
+    expect(github.body).toContain("この証拠は、今のコードのものではありません");
+
+    const replaced = `<p>${HEAD}</p>`;
+    github.explainer = replaced;
+    await pushAndCheck(f);
+    expect(github.patches).toHaveLength(2);
+    expect(github.explainer).toBe(replaced);
   });
 
   it("比べている間に置き直された証拠は、上書きしない", async () => {

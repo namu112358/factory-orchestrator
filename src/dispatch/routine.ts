@@ -15,7 +15,12 @@ import { chosenMergeMode } from "../repository/repository.ts";
 import { directorOf } from "../repository/scope.ts";
 import { sha256, type ClaimResult } from "./claim-store.ts";
 import type { CommentRequest } from "./core/dispatch.ts";
-import { evidenceFits, type EvidenceResult, headFitsIssue, prCreator } from "./core/open-pull.ts";
+import {
+  headFitsIssue,
+  type PlacedArtifacts,
+  prCreator,
+  tooLongArtifact,
+} from "./core/open-pull.ts";
 import { type OwnerAnswer, parseOwnerInput } from "./core/owner.ts";
 import { type ClaimInput, type DoneInput, parseClaimInput, parseDoneInput } from "./core/run.ts";
 import { defaultDeps, type Deps } from "./deps.ts";
@@ -80,6 +85,7 @@ async function claimUnlessPaused(
  * 仕事の手順は互いを参照するので、仕事ごとに絞らず全部を返す（Routine は答えをファイルに置き、要る手順だけを取り出して読む）。
  * auto_scope: 自動で進める危険度・手間の上限。実装の回が、見立てより重いと分かったときに止まる線にする（docs/jobs/implement.md）。
  * merge_mode: 慎重型（hitl）か自律型（hotl）か。迷ったときに、人に聞くか AI が決めるかを分ける（docs/jobs/doubt.md）。
+ * explainer: `/done` の pull_request で explainer（図解の解説）を受けられる印。知らない版は、知らない項目の付いた `/done` を断るので、手順書はこれを見てから送る。
  * pr_creator: app なら、Routine は PR を作らず、`/done` の pull_request で渡す（オーケストレーターの App が作る。src/dispatch/core/open-pull.ts）。
  */
 export async function handleClaim(request: Request, env: Env): Promise<Response> {
@@ -150,6 +156,7 @@ function workOf(
     // 呼ばれた `/claim` の隣（リポジトリの頭 `/r/<owner>/<name>` を保つ）
     done_url: new URL("done", url).href,
     pr_creator: prCreator(env as Env & OpenPullEnv),
+    explainer: true,
     // draft でも直さないチェックは、Ready の判定と同じ一覧から渡す（docs/jobs/fix.md）
     tools: { ...claimTools(naming), uncounted: uncountedInDraft(naming) },
     auto_scope: FLOW.scope.auto,
@@ -169,8 +176,8 @@ function refused(reason: "unauthorized" | "stale" | "conflict" | "mismatch"): Re
   return rejectJson("前に違う終わり方を受けています", 409, "conflict");
 }
 
-/** 作った PR について、`/done` の答えに足す項目（evidence は、渡されなければ undefined で、JSON には出ない） */
-type Opened = { pull_request: number; evidence: EvidenceResult | undefined };
+/** 作った PR について、`/done` の答えに足す項目（evidence・explainer は、渡されたときだけ） */
+type Opened = { pull_request: number } & PlacedArtifacts;
 
 /** PR を作る前に断る答え。作ってよければ null */
 function pullUnfit(
@@ -185,18 +192,17 @@ function pullUnfit(
     return rejectJson("ブランチが、この Issue のものではありません", 400, "bad-head");
   }
   // 受けてからでは縮めて送り直せないので、PR を作る前に断る
-  if (!evidenceFits(input.pullRequest.evidence)) {
-    return json(
-      { error: "証拠が長すぎます。縮めて呼び直してください", reason: "evidence-too-long" },
-      400,
-    );
+  const tooLong = tooLongArtifact(input.pullRequest);
+  if (tooLong !== null) {
+    const error = `${tooLong} が長すぎます。縮めて呼び直してください`;
+    return json({ error, reason: `${tooLong}-too-long` }, 400);
   }
   return null;
 }
 
 /**
  * pull_request の付いた `/done` で、オーケストレーターの App が PR を作る。合言葉と回を先に確かめ（受けられない `/done` で PR を作らない）、
- * ブランチがその Issue のものかを確かめる。作れなければ 502（Routine は呼び直すか、failed で終える）。作れたら PR の番号と、証拠を置いた結果。
+ * ブランチがその Issue のものかを確かめる。作れなければ 502（Routine は呼び直すか、failed で終える）。作れたら PR の番号と、証拠と解説を置いた結果。
  * AI の回に変えさせないファイルをブランチが変えていれば、作らずに 400（終わりも受けないので、戻して push し、呼び直せる）。
  * 前に受けた終わりの呼び直しなら作らずに null（その間に PR が閉じていても、finish の duplicate と同じに通す）。
  * 止め札（paused）では作らずに 503（終わりも受けない。受けると、PR の無いまま pr-created に進むため）。shadow では作る
@@ -252,7 +258,7 @@ function pullFailed(issue: number, reason: string): Response {
 }
 
 async function recordOpened(
-  { number: pr, assignment, evidence }: OpenedPull,
+  { number: pr, assignment, placed }: OpenedPull,
   { issue, assignee }: { issue: number; assignee: string | null },
   env: Env,
   deps: Deps,
@@ -260,7 +266,7 @@ async function recordOpened(
   if (assignee !== null && assignment !== undefined) {
     await recordAssignment(env, deps, { issue, pr, assignee }, assignment);
   }
-  return { pull_request: pr, evidence };
+  return { pull_request: pr, ...placed };
 }
 
 /**
@@ -299,7 +305,7 @@ async function recordSplit(
  * 任意の `comment_id`（問いを書いたコメントの番号）は、オーケストレーターが答え待ちの入りに持ち、人の番の DM に文を出すのに使う（形が合わなければ捨てる）。
  * `risk`・`effort`・`priority`（リファインメントの見立て）は、`refined`・`refined-interactive` では 3 つとも要り、無い・一覧に無い値なら
  * 400（回は終わらないので、足して呼び直せる）。確定した後に届いた見立ては、受けて捨てる。ほかの終わり方では読まない。
- * 任意の `pull_request`（`{ head, title, body, evidence? }`。pr-created だけ）があれば、受ける前にオーケストレーターの App が PR を作る（openPullForDone）。
+ * 任意の `pull_request`（`{ head, title, body, evidence?, explainer? }`。pr-created だけ）があれば、受ける前にオーケストレーターの App が PR を作る（openPullForDone）。
  * 任意の `split`（リファインメントの blocked だけ）は、大きい Issue を分ける案（splitForDone）。
  * 任意の `leftovers`（範囲の外にした仕事のうち、扱う Issue の無いもの）は、終わりを受けた後に Issue のコメントで人に知らせる（announceLeftovers）。
  * 同じ `/done` を 2 回受けても、答えは同じ。

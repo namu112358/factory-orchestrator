@@ -24,6 +24,8 @@ afterEach(() => {
 });
 
 const REPO = FAKE_REPOSITORY;
+/** 「解説」を URL に入れた形 */
+const EXPLAINER_PATH = "/artifacts/%E8%A7%A3%E8%AA%AC";
 
 /** PR を作るトークンに求める範囲（1 つのリポジトリの、PR の書き込みと中身の読み取りだけ） */
 const PR_TOKEN = {
@@ -39,7 +41,7 @@ type Fake = {
   minted: unknown[];
   /** POST /issues/{n}/assignees に送られた PR の番号と本文 */
   assigned: { pr: number; body: unknown }[];
-  /** PUT /pulls/{n}/artifacts/{name} に送られた先と本文 */
+  /** PUT /pulls/{n}/artifacts/{name} に送られた先（符号化したまま）と本文 */
   placed: { path: string; body: unknown }[];
   fetcher: typeof fetch;
 };
@@ -73,7 +75,7 @@ const isPrToken = (init: RequestInit): boolean =>
  * 偽の GitHub。pulls: POST /pulls の status（201 なら number 77 の PR を作る）・refusal: 断るときの本文・open: 同じブランチの開いた PR の番号・
  * unreadable: 開いた PR の一覧を読めない（500）・
  * unassignable: 担当者に足せない（本物と同じに、201 で、足せない人を外した担当者を返す）・
- * artifact: PUT /pulls/{n}/artifacts/{name} の status（並べると 1 回ずつ使い、最後のものを続ける）・pushers: ブランチに push した人（新しい順。無ければ、読めない）・
+ * artifact: PUT /pulls/{n}/artifacts/{name} の status（並べると 1 回ずつ使い、最後のものを続ける）・explainer: 解説だけの status・pushers: ブランチに push した人（新しい順。無ければ、読めない）・
  * holders: Issue の番号ごとの担当者・compare: GET /compare/main...{ブランチ} の答え
  */
 function fakeGithub(
@@ -84,6 +86,7 @@ function fakeGithub(
     unreadable?: boolean;
     unassignable?: boolean;
     artifact?: number | number[];
+    explainer?: number;
     pushers?: string[];
     holders?: Record<number, string[]>;
     compare?: () => Response;
@@ -108,6 +111,8 @@ function fakeGithub(
     if (method === "POST") return assignAnswer(path, body);
     if (method !== "PUT" || !path.includes("/artifacts/")) return null;
     placed.push({ path, body });
+    if (path.endsWith(EXPLAINER_PATH) && opts.explainer !== undefined)
+      return Response.json({}, { status: opts.explainer });
     const answers = [opts.artifact ?? 201].flat();
     return Response.json({}, { status: answers[placed.length - 1] ?? answers.at(-1) });
   };
@@ -688,6 +693,99 @@ describe("/done の pull_request の evidence", () => {
     expect(fake.asked).toEqual([]);
     const again = await send(evidence);
     expect(await again.json()).toMatchObject({ pull_request: 77, evidence: "placed" });
+  });
+});
+
+describe("/done の pull_request の explainer", () => {
+  const evidence = "<p>前と後</p>";
+  const explainer = "<p>図解</p>";
+  const bothPlaced = { evidence: "placed", explainer: "placed" };
+  type Html = { evidence?: string; explainer?: string };
+
+  async function doneWith(issue: number, html: Html, opts: Parameters<typeof fakeGithub>[0] = {}) {
+    const f = await Factory.create("live");
+    const token = await claimed(f, issue);
+    const fake = fakeGithub(opts);
+    const workerEnv = await appEnv(f);
+    const send = async (given: Html) => {
+      const body = {
+        issue,
+        run: 1,
+        outcome: "pr-created",
+        pull_request: { ...pull(issue), ...given },
+      };
+      const response = await done(workerEnv, fake, body, token);
+      return { status: response.status, answer: await response.json<Record<string, unknown>>() };
+    };
+    return { fake, send, ...(await send(html)) };
+  }
+
+  const placedAt = (fake: Fake) =>
+    fake.placed.map(({ path, body }) => [path.replace(/^.*\/pulls\/77/u, ""), body]);
+  const html = (body: string) => ({ type: "embedded_html", body });
+
+  it("渡した分だけを、解説の名前（URL では符号化する）と evidence の名前で置く", async () => {
+    const both = await doneWith(4741, { evidence, explainer });
+    expect(both.answer).toMatchObject({ pull_request: 77, ...bothPlaced });
+    expect(placedAt(both.fake)).toEqual([
+      ["/artifacts/evidence", html(evidence)],
+      [EXPLAINER_PATH, html(explainer)],
+    ]);
+    expect(both.fake.sent).toEqual([expect.not.objectContaining({ explainer: expect.anything() })]);
+
+    const only = await doneWith(4742, { explainer });
+    expect(only.answer).toMatchObject({ pull_request: 77, explainer: "placed" });
+    expect(only.answer).not.toHaveProperty("evidence");
+    expect(placedAt(only.fake)).toEqual([[EXPLAINER_PATH, html(explainer)]]);
+
+    const old = await doneWith(4743, { evidence });
+    expect(old.answer).not.toHaveProperty("explainer");
+    expect(placedAt(old.fake)).toEqual([["/artifacts/evidence", html(evidence)]]);
+
+    const none = await doneWith(4744, {});
+    expect(none.answer).toEqual({
+      done: true,
+      issue: 4744,
+      run: 1,
+      outcome: "pr-created",
+      pull_request: 77,
+    });
+    expect(none.fake.placed).toEqual([]);
+  });
+
+  it("片方を置けなくても、もう片方は置き、どちらを置けなかったかを答える", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const noEvidence = await doneWith(
+      4745,
+      { evidence, explainer },
+      { artifact: 403, explainer: 201 },
+    );
+    expect(noEvidence).toMatchObject({
+      status: 200,
+      answer: { done: true, evidence: "failed", explainer: "placed" },
+    });
+    const noExplainer = await doneWith(4746, { evidence, explainer }, { explainer: 403 });
+    expect(noExplainer).toMatchObject({
+      status: 200,
+      answer: { done: true, evidence: "placed", explainer: "failed" },
+    });
+  });
+
+  it("長すぎる解説は、PR を作る前に断り、縮めて呼び直せる", async () => {
+    const { fake, send, ...refused } = await doneWith(4747, {
+      evidence,
+      explainer: "x".repeat(900_001),
+    });
+    expect(refused).toMatchObject({ status: 400, answer: { reason: "explainer-too-long" } });
+    expect(fake.asked).toEqual([]);
+    expect((await send({ evidence, explainer })).answer).toMatchObject(bothPlaced);
+  });
+
+  it("POST /pull では受けない（セッションが自分で置く）", async () => {
+    const fake = fakeGithub();
+    const answer = await ask(await sessionEnv(), fake, { ...input, explainer }, withKey);
+    expect(answer.status).toBe(400);
+    expect(fake.asked).toEqual([]);
   });
 });
 
