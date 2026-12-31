@@ -7,6 +7,11 @@
       "name": "factory-pull",
       "description": "人と進めるセッションの PR を、オーケストレーターの入ったリポジトリで、その bot の名前で作る",
       "source": "./.claude/hooks/factory-pull"
+    },
+    {
+      "name": "local-ci",
+      "description": "手元の検査を流して記録を残し、Local CI のモードが observe のリポジトリでは、記録の無い push を断る",
+      "source": "./.claude/hooks/local-ci"
     }
   ]
 }
