@@ -2,8 +2,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { MAX_FIXES, OUTSIDE_DEADLINE_MS, ROUTINE_PR_AUTHOR } from "../../src/flow/core/rules.ts";
-import { Factory, pullRequest } from "./support/factory.ts";
+import { testAppPem } from "./support/app-key.ts";
+import { Factory } from "./support/factory.ts";
 import type { FakePull } from "./support/fake-github.ts";
+import { pullRequest } from "./support/inputs.ts";
 import { checks, fires, implemented, poke, pullOf, SHA } from "./support/plan-flow.ts";
 import { clearRecords, count } from "./support/records.ts";
 
@@ -28,6 +30,9 @@ const extra = (name: string, conclusion: string | null, slug = "extra-app", minu
   started_at: new Date(Date.UTC(2026, 11, 30, 0, minute)).toISOString(),
 });
 type Extra = ReturnType<typeof extra>;
+
+/** 衝突した PR で、Socket が見ずに終えた形 */
+const SOCKET_SKIPPED = extra("Socket Security: Pull Request Alerts", "neutral", "socket-security");
 
 /** 設定の名前とレビュー役は通り、ほかに more が付いている */
 function green(f: Factory, sha: string, more: Extra[]): void {
@@ -63,6 +68,24 @@ describe("Issue のブランチの draft の PR", () => {
       extra("scan", "cancelled", "extra-app", 1),
     ]);
     expect(pullOf(f, 8402)?.draft).toBe(false);
+  });
+
+  it("PR の作者が bot でない設定でも、この App のチェックは待たず、ほかの App の同じ名前のチェックは待つ", async () => {
+    const f = await Factory.create("live");
+    f.extraVars = {
+      ROUTINE_PR_AUTHOR: "someone",
+      GITHUB_APP_ID: "12345",
+      GITHUB_APP_PRIVATE_KEY: await testAppPem(),
+    };
+    await implemented(f, 8410);
+    const waiting = (id: number) => {
+      const check = extra("Trunk Merge Protection", null, "own-app");
+      return { ...check, app: { ...check.app, id } };
+    };
+    await see(f, 8410, [waiting(999)]);
+    expect(pullOf(f, 8410)?.draft).toBe(true);
+    await see(f, 8410, [waiting(12345)]);
+    expect(pullOf(f, 8410)?.draft).toBe(false);
   });
 
   it("落ちたら直しの回を起動し、上限を超えたら人の番にする", async () => {
@@ -114,6 +137,31 @@ describe("Issue のブランチの draft の PR", () => {
     expect(fires(f, 8406)).toHaveLength(2);
   });
 
+  it("CI が始まらない衝突した PR で、Socket の門が neutral で終わっていても、直しに回す", async () => {
+    const f = await Factory.create("live");
+    await implemented(f, 8408);
+    const pull = pullOf(f, 8408)!;
+    pull.mergeable = false;
+    pull.mergeableState = "dirty";
+    f.github.checks.set(pull.sha, [
+      SOCKET_SKIPPED,
+      extra("pullfrog-approval", "success", "pullfrog"),
+    ]);
+    await poke(f, 8408);
+    await f.settle();
+    expect(fires(f, 8408)).toHaveLength(2);
+    expect(await f.claim(8408, 2, "session-fix")).toMatchObject({ job: "fix" });
+  });
+
+  it("Socket の門が neutral なら、衝突していなくても Ready にせず、直しも頼まない", async () => {
+    const f = await Factory.create("live");
+    await implemented(f, 8409);
+    await see(f, 8409, [SOCKET_SKIPPED]);
+    expect(await f.planOf(8409)).toMatchObject({ phase: "review-wait" });
+    expect(pullOf(f, 8409)?.draft).toBe(true);
+    expect(fires(f, 8409)).toHaveLength(1);
+  });
+
   it("直しの回に、直さないチェックの一覧を渡す", async () => {
     const f = await Factory.create("live");
     await implemented(f, 8407);
@@ -124,6 +172,26 @@ describe("Issue のブランチの draft の PR", () => {
         uncounted: [
           { app: "mergify", checks: null },
           { app: OWN_APP, checks: expect.arrayContaining(["merge-approval"]) as string[] },
+        ],
+      },
+    });
+  });
+
+  it("PR の作者が bot でない設定では、この App のチェックを ID で、直さない一覧に入れて渡す", async () => {
+    const f = await Factory.create("live");
+    f.extraVars = {
+      ROUTINE_PR_AUTHOR: "someone",
+      GITHUB_APP_ID: "12345",
+      GITHUB_APP_PRIVATE_KEY: await testAppPem(),
+    };
+    await implemented(f, 8411);
+    await see(f, 8411, [extra("scan", "failure")]);
+    expect(await f.claim(8411, 2, "session-fix")).toMatchObject({
+      job: "fix",
+      tools: {
+        uncounted: [
+          { app: "mergify", checks: null },
+          { app_id: "12345", checks: ["merge-approval", "Trunk Merge Protection"] },
         ],
       },
     });

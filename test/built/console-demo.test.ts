@@ -74,7 +74,7 @@ describe("見本の管理画面", () => {
     };
     const mine = ports.find((port) => port.repository === "acme/website");
     assert.equal(mine?.token_tail, "EF56");
-    assert.ok(ports.length === 5 && ports.every((port) => port.current));
+    assert.ok(ports.length === 7 && ports.every((port) => port.current));
   });
 
   it("自動化の成績に、どの長さの期間でも、今と前の両方の記録がある", async () => {

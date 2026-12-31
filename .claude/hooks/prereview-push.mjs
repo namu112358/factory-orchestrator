@@ -49,7 +49,7 @@ export function reviewState(dir, sha) {
 }
 
 const ASK =
-  "レビュー役の合格が無い。Agent ツールで subagent_type が prereview のサブエージェントを呼び、作業ディレクトリ・目的（Issue の番号か、変更の目的）・向き先のブランチを渡す。";
+  "レビュー役の合格が無い。Agent ツールで subagent_type が factory-prereview のサブエージェントを呼び、作業ディレクトリ・目的（Issue の番号か、変更の目的）・向き先のブランチを渡す。";
 const FIX = "レビュー役が差し戻した。止める指摘を直して commit し、もう一度レビュー役に見せる。";
 const NO_DETOUR = "合格の記録を自分で書く・--no-verify を付ける、で回り込まない。";
 

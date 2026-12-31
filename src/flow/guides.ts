@@ -13,6 +13,7 @@ import questions from "../../docs/jobs/questions.md";
 import reassess from "../../docs/jobs/reassess.md";
 import refine from "../../docs/jobs/refine.md";
 import rereview from "../../docs/jobs/rereview.md";
+import research from "../../docs/jobs/research.md";
 import start from "../../docs/jobs/start.md";
 import verify from "../../docs/jobs/verify.md";
 import entry from "../../docs/routine/entry.md";
@@ -37,6 +38,7 @@ export const JOB_GUIDES: Readonly<Record<string, string>> = {
   "reassess.md": reassess,
   "refine.md": refine,
   "rereview.md": rereview,
+  "research.md": research,
   "start.md": start,
   "verify.md": verify,
 };

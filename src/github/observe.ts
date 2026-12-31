@@ -7,6 +7,7 @@ import { RequestError } from "@octokit/request-error";
 import type { Naming } from "../repository/core/naming.ts";
 import type { GithubClient } from "./client.ts";
 import { countedHead, maybeReady, readAttended, readyToReview } from "./core/attended.ts";
+import { withoutOwn } from "./core/draft-check.ts";
 import { needsLinkedRead } from "./core/linked-read.ts";
 import {
   authorToAsk,
@@ -244,7 +245,7 @@ async function readAllChecks(
   row: PullRow,
   reader: Reader,
 ): Promise<{ checks: unknown; detail: string | null }> {
-  const runs = { check_runs: await readCheckRuns(row.headSha, reader) };
+  const runs = { check_runs: withoutOwn(await readCheckRuns(row.headSha, reader), reader.appId) };
   if (!row.draft) return { checks: runs, detail: null };
   const statuses = await readStatuses(row.headSha, reader);
   if (statuses === null) return { checks: runs, detail: STATUSES_DENIED };
@@ -570,7 +571,7 @@ async function readAround(
 /**
  * 1 つの Issue の今の姿を読む。Issue（1 回）・その Issue のブランチの PR（`head=` で絞って、ブランチの名前ごとに 1 回。既定の形なら
  * 1 回）と、開いた PR があれば頭の commit のチェック（100 件ごとに 1 回）とレビュー（1 回）。draft なら commit status も読む
- * （100 件ごとに 1 回。権限が無ければ、数えずに detail に残す）。チェックが通った・CI のチェックが無いときは、
+ * （100 件ごとに 1 回。権限が無ければ、数えずに detail に残す）。チェックが通った・設定の名前の CI のチェックがそろわないときは、
  * 土台と衝突しているかを PR 1 つの答えで読む（1 回。一覧の答えには無い。needsConflictRead）。列から外れた・門のチェックが欠けた PR が通っていれば、
  * 土台より遅れているかを比べる答えで読む（1 回。needsBehindRead）。`{login}` を含む形は、回の持ち主（from.logins）と
  * 担当者で作る。台帳が知っている PR のブランチ（from.knownRefs）も読む。

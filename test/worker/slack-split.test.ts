@@ -10,7 +10,7 @@ import {
   SLACK_QUEUE_NAME,
   type SlackEnv,
 } from "../../src/slack/slack.ts";
-import { T0 } from "./support/factory.ts";
+import { T0 } from "./support/inputs.ts";
 import { clearRecords, rows } from "./support/records.ts";
 
 const slackEnv = {

@@ -6,8 +6,9 @@ import { hourOf } from "../../src/d1/core/d1-pace.ts";
 import { forgetReadTokens } from "../../src/github/read-token.ts";
 import { publishIssues } from "../../src/telemetry/issue-snapshot.ts";
 import { testAppPem } from "./support/app-key.ts";
-import { Factory, HOUR, MIN } from "./support/factory.ts";
+import { Factory } from "./support/factory.ts";
 import { FAKE_INSTALLATION_TOKEN } from "./support/fake-github.ts";
+import { HOUR, MIN } from "./support/inputs.ts";
 import { GO, label } from "./support/plan-flow.ts";
 import { clearRecords, rows } from "./support/records.ts";
 

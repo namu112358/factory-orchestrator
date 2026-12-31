@@ -3,10 +3,9 @@
  * 書けなかったことは D1 に残り、毎時の見張り（src/reconcile/thread-post-watch.ts）が知らせる
  */
 import { isPaused, isShadow } from "../director/contract.ts";
-import { UnmadeWriteToken } from "../github/read-token.ts";
-import { judgesReviewThreads } from "../repository/repository.ts";
-import { appGithub, RETRY, Unanswered } from "./app-github.ts";
-import { type GithubVerdict, writeResult } from "./core/dispatch.ts";
+import { judgesReviewThreads } from "../repository/core/feature-settings.ts";
+import { appGithub, failureOf, Unanswered } from "./app-github.ts";
+import { writeResult } from "./core/dispatch.ts";
 import { postBody, postStep, type ThreadPostRequest, verdictToPost } from "./core/thread-post.ts";
 import type { Deps } from "./deps.ts";
 import { githubAsk } from "./github-ask.ts";
@@ -52,12 +51,6 @@ async function write(
   return "written";
 }
 
-/** App に権限が無くてトークンを作れないのは、受け直しても同じ */
-function verdictOf(error: unknown): GithubVerdict {
-  if (error instanceof Unanswered) return error.verdict;
-  return error instanceof UnmadeWriteToken && error.refused ? { kind: "fatal" } : RETRY;
-}
-
 /** 受け直すなら、その秒数を返す */
 async function post(run: Run): Promise<number | null> {
   const { env, d, request } = run;
@@ -78,7 +71,7 @@ async function post(run: Run): Promise<number | null> {
 async function failed({ env, d, request, attempts }: Run, error: unknown): Promise<number | null> {
   const { id, pr } = request;
   console.error("スレッドの判定を GitHub に書けませんでした", pr, error);
-  const verdict = verdictOf(error);
+  const verdict = failureOf(error);
   // 印が切れてから受け直す。返信が GitHub の読みに出るのも、その間に待てる
   if (verdict.kind === "retry" && writeResult(verdict, "written", attempts) === "retry")
     return Math.max(verdict.delaySeconds, POST_LEASE_MS / 1000);

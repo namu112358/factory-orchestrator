@@ -27,3 +27,9 @@
 /src/console/merge-mode-api.ts @namu112358
 /src/console/managers.ts @namu112358
 /src/console/core/merge-mode.ts @namu112358
+
+# 方針の承認を書く所と、どれが今の案か・有効な承認か・いつまで有効かを決める所。緩めると、承認済みの方針の範囲内として、
+# 後の PR が Approve を待たずに入る（Issue #1822）
+/src/console/policy-approvals-api.ts @namu112358
+/src/console/policy-proposals-api.ts @namu112358
+/src/console/core/policy-approval.ts @namu112358

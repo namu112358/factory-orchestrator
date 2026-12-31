@@ -9,7 +9,8 @@ import {
   OUTSIDE_DEADLINE_MS,
   START_DEADLINE_MS,
 } from "../../src/flow/core/rules.ts";
-import { Factory, HOUR, MIN, pullRepos } from "./support/factory.ts";
+import { Factory } from "./support/factory.ts";
+import { HOUR, MIN, pullRepos } from "./support/inputs.ts";
 import {
   approvable,
   checks,

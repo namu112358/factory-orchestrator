@@ -14,11 +14,18 @@ import {
   slackTestProblem,
   type SlackUserChange,
 } from "./core/slack-target.ts";
-import { managesAccount, listManaged, whenManaged } from "./managers.ts";
+import { listManaged } from "./managed-list.ts";
+import { managesAccount, whenManaged } from "./managers.ts";
 import { type ApiAnswer, type PortsEnv, refuse } from "./ports-api.ts";
 import type { Session } from "./session.ts";
-import { MALFORMED, rowNamed, whenReady, writeSetting } from "./settings-store.ts";
-import { visible } from "./view.ts";
+import {
+  MALFORMED,
+  rowNamed,
+  type SettingRow,
+  settingRowsOf,
+  whenReady,
+  writeSetting,
+} from "./settings-store.ts";
 
 /**
  * Slack の宛先（人ごとの DM と、リポジトリごとのまとめのチャンネル）を登録し、試しに送る（docs/design/console.md の「連携」）。
@@ -132,32 +139,19 @@ export const changeSlackUser = (
     return refused ?? storeUser(env, { account, by: who.login.toLowerCase(), now }, asked);
   });
 
-type Row = { repository: string; settings: string };
-
-async function rowsOf(env: PortsEnv, who: Session, account: string): Promise<Row[]> {
-  const found = await env.DB.prepare(
-    `SELECT r.repository, r.settings FROM repositories r
-     WHERE lower(r.repository) LIKE ?1 AND ${visible("r.repository", { id: "?2", account: "?3" })}
-     ORDER BY r.repository`,
-  )
-    .bind(`${account}/%`, who.view, account)
-    .all<Row>();
-  return found.results;
-}
-
 export const listSlackChannels = (
   env: PortsEnv,
   who: Session,
   account: string,
 ): Promise<ApiAnswer> =>
   listManaged(env, who, account, {
-    rows: rowsOf,
+    rows: settingRowsOf,
     chosen: (settings) => ({ channel: savedChannel(settings).channel }),
   });
 
 async function storeChannel(
   env: PortsEnv,
-  row: Row,
+  row: SettingRow,
   { asked, now }: { asked: SlackChannelChange; now: number },
 ): Promise<ApiAnswer> {
   const { channel, malformed } = savedChannel(row.settings);
@@ -182,7 +176,7 @@ export const changeSlackChannel = (
     malformed: "チャンネル ID の形が合いません",
     refused: "まとめのチャンネルを変えられるのは、管理する人だけです",
     run: async (asked) => {
-      const row = rowNamed(await rowsOf(env, who, account), asked.repository);
+      const row = rowNamed(await settingRowsOf(env, who, account), asked.repository);
       return row === undefined ? UNKNOWN_REPOSITORY : storeChannel(env, row, { asked, now });
     },
   });

@@ -171,11 +171,32 @@ export function placeOf(
   return null;
 }
 
-/** 見えている行。toggled は、はじめの開け閉めから変えた行 */
-export function rowsOf(nodes: readonly Node[], toggled: ReadonlySet<string>): Row[] {
+export type Filter = Readonly<{ word: string; badOnly: boolean }>;
+type Hit = (node: Node) => boolean;
+
+/** 絞り込んでいなければ null */
+export function hitOf({ word, badOnly }: Filter): Hit | null {
+  const asked = word.trim().toLowerCase();
+  if (asked === "" && !badOnly) return null;
+  return ({ span, kind, name, result }) =>
+    // まとめた行の「失敗 N 件」や件数に当てると、中の当たらない行だけのまとめが残る
+    span !== null &&
+    `${kind} ${name}`.toLowerCase().includes(asked) &&
+    (!badOnly || result?.bad === true);
+}
+
+/** 当たった行と、根までの親だけの木。当たりが見えるように、親は開いておく */
+export const filterTree = (nodes: readonly Node[], hit: Hit): Node[] =>
+  nodes.flatMap((node) => {
+    const children = filterTree(node.children, hit);
+    return children.length > 0 || hit(node) ? [{ ...node, folded: false, children }] : [];
+  });
+
+/** 見えている行。isToggled は、はじめの開け閉めから変えた行か */
+export function rowsOf(nodes: readonly Node[], isToggled: (id: string) => boolean): Row[] {
   const visit = (list: readonly Node[], depth: number, parent: string | null): Row[] =>
     list.flatMap((node) => {
-      const open = node.children.length > 0 && node.folded === toggled.has(node.id);
+      const open = node.children.length > 0 && node.folded === isToggled(node.id);
       const row = { node, depth, parent, open };
       return open ? [row, ...visit(node.children, depth + 1, node.id)] : [row];
     });

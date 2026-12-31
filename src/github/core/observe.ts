@@ -7,7 +7,6 @@ import { autoRefinable } from "../../flow/core/triage.ts";
 import { isQueueCheck, queueExit } from "../../repository/core/merge-queue.ts";
 import {
   DEFAULT_NAMING,
-  isBodyCheck,
   isCiCheck,
   isGateCheck,
   isReviewBot,
@@ -20,7 +19,6 @@ import {
  * 本文・題・コメントの文は読まない（PR の本文の閉じる言葉は linked.ts が、分割で作った子の印は flow/core/split.ts が読む）。
  */
 import {
-  awaitsSummary,
   type Check,
   type CheckState,
   combine,
@@ -34,6 +32,7 @@ import { statusRunsOf } from "./commit-status.ts";
 import { countsInDraft } from "./draft-check.ts";
 import { ownPull } from "./github.ts";
 import { pickLinkedPull } from "./linked.ts";
+import { ciMissingOf, ciOf, ciRunsOf, namesWhole, othersHold } from "./named-checks.ts";
 import {
   type CheckRun,
   checkRunShape,
@@ -72,7 +71,8 @@ type FieldValues = Readonly<Record<string, string | number | null>>;
  * gateSeen: 頭の commit に付いている門のチェック（GATE_CHECKS の名前）。オーケストレーターが、そのリポジトリで付くものとして覚える。
  * gateMissing: そのリポジトリで付くはず（Reads.knownGates）なのに、頭の commit に付いていない門のチェック。付いていないものは
  * ci のまとめに入らない（まだと読まない）ので、別に持つ。どちらも無ければ空と読む。
- * ciMissing: 設定の名前（CI_CHECK_NAMES）がそろっていない。ほかのチェックが流れている・落ちていると ci に出ないので、別に持つ。
+ * ciMissing: 設定の名前（CI_CHECK_NAMES）がそろっていない。ほかのチェックが流れている・落ちているか、門を待っていると ci に
+ * 出ないので、別に持つ。
  * bodyOnly: 落ちた CI・門のチェックが、題と本文のチェック（BODY_CHECKS）だけ（ci のまとめは内訳を持たないので、別に持つ）。
  * attended: 会話で進めた PR（attended.ts）。土台との衝突だけを直す。quietAt は会話が手を離したと見る時刻（衝突しているときだけ、
  * オーケストレーターが入れる）。outside: 直しを受け持てない PR（向き先が土台でないなど。直しの途中で積み直されることもある）。
@@ -309,29 +309,6 @@ const countedAssociation = (association: string | null): boolean =>
 const reviewOf = (runs: CheckRun[], naming: Naming): Check =>
   naming.reviewCheck === null ? { state: "success", completedAt: null } : combine(runs);
 
-/** 設定の名前と門のチェック */
-const ciRunsOf = (runs: CheckRun[], naming: Naming): CheckRun[] =>
-  latest(runs.filter((r) => isCiCheck(r.name, naming) || isGateCheck(r.name, r.app.slug)));
-
-const othersHold = (runs: CheckRun[], naming: Naming): boolean =>
-  ciRunsOf(runs, naming).every((r) => stateOf(r) !== "failure" || isBodyCheck(r.name));
-
-const namesWhole = (runs: CheckRun[], naming: Naming): boolean =>
-  naming.ciChecks.every((name) => runs.some((r) => r.name === name));
-
-/**
- * 後から付くチェック（`needs` のあるジョブなど）を待たずに Ready にしないよう、設定の名前がそろうまでは、付いたものがすべて
- * 通っていても none と読む。pending にすると、CI が起動しない衝突した PR を needsConflictRead が見つけられない
- */
-function ciOf(runs: CheckRun[], naming: Naming): Check {
-  if (naming.ciChecks.some((name) => awaitsSummary(runs, name))) {
-    return { state: "pending", completedAt: null };
-  }
-  const ci = combine(ciRunsOf(runs, naming));
-  if (ci.state !== "success") return ci;
-  return namesWhole(runs, naming) ? ci : { state: "none", completedAt: null };
-}
-
 /**
  * 終わったチェックの出来事が、見直しの答えを変えうるか。readChecks が読むチェックだけが変えうるので、ほかは届いても見直さない
  * （GitHub を読まない。draft の PR だけは、まとめて見直す。draft-check.ts）。マージの列のチェックは、題が「列のテストで落ちて
@@ -398,7 +375,7 @@ export function readChecks(
   return {
     ci,
     review,
-    ciMissing: named.state === "none",
+    ciMissing: ciMissingOf(runs, named, naming),
     unfinished: !namesWhole(runs, naming) || states.some((s) => s === "none" || s === "pending"),
     queueFailed: exit === "failed",
     queueLeft: exit !== null,
@@ -532,7 +509,7 @@ export function nextConflictSha(
  * （`GET /pulls/{n}`）にしか無いので、衝突が決め手になりうるときだけ読む。開いた PR で、変更を求めるレビューが無く、次のどれか:
  * - CI とレビューの合否が通った（読まなければ Approve 待ち）
  * - 頭の commit に、設定の名前の CI のチェックがそろっていない（土台と衝突した PR では GitHub Actions が CI を起動しないので、
- *   読まなければレビュー待ちのまま止まる）。ほかのチェックが流れていても・落ちていても読む
+ *   読まなければレビュー待ちのまま止まる）。ほかのチェックが流れていても・落ちていても、門を待っていても読む
  * - 落ちたのが題と本文のチェックだけで、レビューは落ちていない（衝突した PR では、本文を直しても検査が流れ直さず、古い失敗が
  *   残るので、読まなければ衝突に気付けない）
  * ほかのチェックが落ちたと分かっているときと、CI が流れている途中のときは読まない（読む回数を増やさない。CI が流れていれば、
