@@ -1,0 +1,120 @@
+import type { Span } from "./trace-api.ts";
+import { rangeOf, UNKNOWN_SUBAGENT } from "./trace-summary.ts";
+import { JOB_WORDS } from "./words.ts";
+
+export type Node = {
+  id: string;
+  /** 何の行か */
+  kind: string;
+  name: string;
+  result: { words: string; bad: boolean } | null;
+  start: number | null;
+  end: number | null;
+  /** はじめは畳んでおく */
+  folded: boolean;
+  children: readonly Node[];
+};
+export type Row = { node: Node; depth: number; parent: string | null; open: boolean };
+
+type Agent = Extract<Span, { kind: "agent" }>;
+type Words = Pick<Node, "kind" | "name">;
+
+const isDetail = ({ kind }: Span): boolean => kind === "ai_call" || kind === "tool";
+/** API は、名前の記録が無いものを unknown にする */
+const named = (name: string): string => (name === "unknown" ? "名前は記録なし" : name);
+
+function resultOf({ kind, result }: Span): Node["result"] {
+  if (result === null) return null;
+  if (result === "failure") return { words: "失敗", bad: true };
+  if (result === "rejected") return { words: "差し戻し", bad: true };
+  return { words: kind === "agent" || kind === "local_check" ? "合格" : "成功", bad: false };
+}
+
+/** order は、始まりの順の番号。どのサブエージェントのものか分からない分には無い */
+function agentWords({ role, model, name }: Agent, order: number | undefined): Words {
+  const own = { name: model ?? "" };
+  if (role === "main") return { ...own, kind: "本体" };
+  if (name === UNKNOWN_SUBAGENT || order === undefined) {
+    return { ...own, kind: "どのサブエージェントか記録なし" };
+  }
+  const duty = role === "review" ? "レビュー" : "役目は記録なし";
+  return { ...own, kind: `サブエージェント ${order}（${duty}）` };
+}
+
+const KINDS: Record<Exclude<Span["kind"], "agent">, string> = {
+  run: "回",
+  ai_call: "AI の呼び出し",
+  tool: "道具",
+  local_check: "ローカルの検査",
+  push: "push",
+  check: "GitHub のチェック",
+  queue: "マージの列",
+};
+
+/** 人と進めた回の名前は、セッションの ID なので出さない */
+const runName = ({ name, cost_basis: basis }: Extract<Span, { kind: "run" }>): string =>
+  basis === null ? (JOB_WORDS[name] ?? named(name)) : "人と進めたセッション";
+
+function nameOf(span: Exclude<Span, Agent>): string {
+  if (span.kind === "run") return runName(span);
+  if (span.kind === "queue") return "";
+  return span.kind === "push" ? span.name.slice(0, 7) : named(span.name);
+}
+
+const wordsOf = (span: Span, order: number | undefined): Words =>
+  span.kind === "agent" ? agentWords(span, order) : { kind: KINDS[span.kind], name: nameOf(span) };
+
+/** エージェントの行ごと畳むと、下のサブエージェントまで隠れるので、AI の呼び出しと道具だけの行を挟む */
+function detailGroup(parent: string, children: readonly Node[]): Node[] {
+  if (children.length === 0) return [];
+  const range = rangeOf(children);
+  const failed = children.filter(({ result }) => result?.bad === true).length;
+  return [
+    {
+      id: `details:${parent}`,
+      kind: "AI の呼び出しと道具",
+      name: `${children.length} 件`,
+      result: failed === 0 ? null : { words: `失敗 ${failed} 件`, bad: true },
+      start: range?.from ?? null,
+      end: range?.to ?? null,
+      folded: true,
+      children,
+    },
+  ];
+}
+
+/** spans は始まりの順（API の答えのまま）。親の記録が無いスパンは、いちばん上に置く */
+export function treeOf(spans: readonly Span[]): Node[] {
+  const ids = new Set(spans.map(({ id }) => id));
+  const under = Map.groupBy(spans, ({ parent_id: parent }) =>
+    parent !== null && ids.has(parent) ? parent : null,
+  );
+  const subagents = spans.filter(
+    (span) => span.kind === "agent" && span.role !== "main" && span.name !== UNKNOWN_SUBAGENT,
+  );
+  const orders = new Map(subagents.map(({ id }, i) => [id, i + 1]));
+  const nodeOf = (span: Span): Node => {
+    const { id, start, end } = span;
+    const words = wordsOf(span, orders.get(id));
+    const below = (under.get(id) ?? []).map((child) => ({
+      detail: isDetail(child),
+      node: nodeOf(child),
+    }));
+    const details = below.filter(({ detail }) => detail).map(({ node }) => node);
+    const others = below.filter(({ detail }) => !detail).map(({ node }) => node);
+    const children = [...detailGroup(id, details), ...others];
+    return { id, ...words, result: resultOf(span), start, end, folded: false, children };
+  };
+  return (under.get(null) ?? []).map(nodeOf);
+}
+
+/** 見えている行。toggled は、はじめの開け閉めから変えた行 */
+export function rowsOf(nodes: readonly Node[], toggled: ReadonlySet<string>): Row[] {
+  const visit = (list: readonly Node[], depth: number, parent: string | null): Row[] =>
+    list.flatMap((node) => {
+      const open = node.children.length > 0 && node.folded === toggled.has(node.id);
+      const row = { node, depth, parent, open };
+      return open ? [row, ...visit(node.children, depth + 1, node.id)] : [row];
+    });
+  return visit(nodes, 0, null);
+}

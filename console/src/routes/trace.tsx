@@ -6,6 +6,7 @@ import { AccountOnly } from "@/components/account-only";
 import { QueryErrorNote } from "@/components/error-note";
 import { PullLink } from "@/components/issue-link";
 import { RepositoryOnly } from "@/components/repository-only";
+import { TraceTree } from "@/components/trace-tree";
 import { Card, CardContent } from "@/components/ui/card";
 
 import { type Trace, traceQuery } from "../lib/trace-api.ts";
@@ -48,6 +49,7 @@ function PullTrace({ account, repository, pr }: Props) {
   return (
     <Card>
       <Summary trace={data} />
+      {data.spans.length > 0 && <TraceTree spans={data.spans} />}
     </Card>
   );
 }
