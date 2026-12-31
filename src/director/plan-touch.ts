@@ -48,7 +48,7 @@ type Later = {
 function blockersIn(ledgers: OverlapLedgers, except: number): (later: Later) => number[] {
   const { sql, now } = ledgers;
   const live = liveTouches(ledgers, except);
-  const long = longWaits(sql, now - EARLIER_WAIT_MS, except);
+  const long = longWaits(sql, { before: now - EARLIER_WAIT_MS, except });
   const waits = ledgers.startsAlone(long, except).map((w) => ({
     issue: w.issue,
     since: w.waiting_since,

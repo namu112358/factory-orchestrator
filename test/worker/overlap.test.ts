@@ -387,13 +387,15 @@ describe("設計の文書だけの重なりでは、実装の着手を待たせ�
 
 const LIMITS = { WIP_LIMIT_PER_OWNER: "5" };
 
+type EarlierWait = { pr: number; first: number; ms?: number };
+
 /** 先の待ち first が、会話の PR に止められたまま ms だけたつ。first は、PR の触らないファイルも 1 つ触る */
-async function waited(f: Factory, pr: number, first: number, ms = EARLIER_WAIT_MS) {
+async function waited(f: Factory, wait: EarlierWait): Promise<FakePull> {
   f.extraVars = { ...LIMITS };
-  const pull = await talk(f, pr);
-  await wants(f, first, "src/a.ts", "src/b.ts");
-  expect(await heldBy(f, first)).toEqual([pr]);
-  await f.advance(ms);
+  const pull = await talk(f, wait.pr);
+  await wants(f, wait.first, "src/a.ts", "src/b.ts");
+  expect(await heldBy(f, wait.first)).toEqual([wait.pr]);
+  await f.advance(wait.ms ?? EARLIER_WAIT_MS);
   return pull;
 }
 
@@ -403,18 +405,10 @@ async function close(f: Factory, pull: FakePull): Promise<void> {
   await f.settle();
 }
 
-async function merge(f: Factory, issue: number): Promise<void> {
-  const pull = pullOf(f, issue);
-  if (pull) Object.assign(pull, { state: "closed", mergedAt: new Date(f.now).toISOString() });
-  f.github.labels.delete(issue);
-  await poke(f, issue);
-  await f.settle();
-}
-
 describe("長く待つ実装は、触るファイルの重なる、後からの実装に追い越されない", () => {
   it("動いている仕事と重ならない後の実装も待たせ、先の待ち → 後の実装の順に始める", async () => {
     const f = await Factory.create("live");
-    const pull = await waited(f, 7301, 9801);
+    const pull = await waited(f, { pr: 7301, first: 9801 });
     await wants(f, 9802, "src/b.ts");
     await wants(f, 9803, "src/z.ts");
     await label(f, 9804, GO);
@@ -426,20 +420,22 @@ describe("長く待つ実装は、触るファイルの重なる、後からの�
     expect(fires(f, 9801)).toHaveLength(1);
     expect(fires(f, 9802), "先の待ちが動いている").toHaveLength(0);
     expect(await heldBy(f, 9802)).toEqual([9801]);
-    await merge(f, 9801);
+    f.github.labels.delete(9801);
+    await poke(f, 9801);
+    await f.settle();
     expect(fires(f, 9802)).toHaveLength(1);
   });
 
   it("3 時間より前なら、後の実装を止めない", async () => {
     const f = await Factory.create("live");
-    await waited(f, 7302, 9805, EARLIER_WAIT_MS - 10 * 60_000);
+    await waited(f, { pr: 7302, first: 9805, ms: EARLIER_WAIT_MS - 10 * 60_000 });
     await wants(f, 9806, "src/b.ts");
     expect(fires(f, 9806)).toHaveLength(1);
   });
 
   it("priority:p0 の後の実装は止めない。p1 は止める", async () => {
     const f = await Factory.create("live");
-    await waited(f, 7303, 9807);
+    await waited(f, { pr: 7303, first: 9807 });
     f.github.bodies.set(9808, estimate("src/b.ts"));
     f.github.bodies.set(9809, estimate("src/b.ts"));
     await put(f, [9809], [...GO, "priority:p1"]);
@@ -450,7 +446,7 @@ describe("長く待つ実装は、触るファイルの重なる、後からの�
 
   it("PLAN_OVERLAP_GATE が false なら止めない", async () => {
     const f = await Factory.create("live");
-    await waited(f, 7304, 9810);
+    await waited(f, { pr: 7304, first: 9810 });
     f.extraVars = { ...LIMITS, PLAN_OVERLAP_GATE: "false" };
     await wants(f, 9811, "src/b.ts");
     expect(fires(f, 9811)).toHaveLength(1);
@@ -459,7 +455,7 @@ describe("長く待つ実装は、触るファイルの重なる、後からの�
 
   it("互いに重なる待ちが 3 件並んでも、先のものから順に始まる", async () => {
     const f = await Factory.create("live");
-    const pull = await waited(f, 7305, 9814);
+    const pull = await waited(f, { pr: 7305, first: 9814 });
     await wants(f, 9813);
     await wants(f, 9812);
     await f.advance(EARLIER_WAIT_MS);
@@ -469,10 +465,12 @@ describe("長く待つ実装は、触るファイルの重なる、後からの�
     const started = () => order.filter((n) => fires(f, n).length > 0);
     await close(f, pull);
     expect(started()).toEqual([9814]);
-    await merge(f, 9814);
-    expect(started()).toEqual([9814, 9813]);
-    await merge(f, 9813);
-    expect(started()).toEqual(order);
+    for (const [i, gone] of [9814, 9813].entries()) {
+      f.github.labels.delete(gone);
+      await poke(f, gone);
+      await f.settle();
+      expect(started()).toEqual(order.slice(0, i + 2));
+    }
   });
 });
 
@@ -483,7 +481,7 @@ describe("先の待ちが、重なりのほかの理由で始められないな�
     [pr, first, later]: readonly [number, number, number],
     change: () => Promise<void> | void,
   ): Promise<number> {
-    await waited(f, pr, first);
+    await waited(f, { pr, first });
     await wants(f, later, "src/b.ts");
     expect(await heldBy(f, later)).toEqual([first]);
     await change();
@@ -532,7 +530,7 @@ describe("先の待ちが、重なりのほかの理由で始められないな�
     f.extraVars = { ...LIMITS };
     f.github.issueAssignees.set(9829, ["dev-a"]);
     f.github.issueAssignees.set(9831, ["dev-a"]);
-    await waited(f, 7315, 9829);
+    await waited(f, { pr: 7315, first: 9829 });
     f.github.issueAssignees.set(9830, ["dev-b"]);
     f.github.issueAssignees.set(9832, ["dev-b"]);
     await wants(f, 9831, "src/z.ts");

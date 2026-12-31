@@ -87,10 +87,11 @@ export function initPlanTables(sql: PlanSql): void {
   createPlanTables(sql);
   createReadTables(sql);
   addPlanColumns(sql);
-  // 控え（views。GET /state）が、済んだ Issue を全部は読まないための部分索引
+  // 控え（views。GET /state）と、待ちの判定し直しごとの重なりの読み（liveTouches）が、済んだ Issue を全部は読まないための部分索引
   sql.exec(`
     CREATE INDEX IF NOT EXISTS plan_issues_open ON plan_issues (issue) WHERE turn != 'done';
     CREATE INDEX IF NOT EXISTS plan_issues_done ON plan_issues (reviewed_at) WHERE turn = 'done';
+    CREATE INDEX IF NOT EXISTS plan_issues_live ON plan_issues (issue) WHERE touch_live = 1;
   `);
 }
 
@@ -380,7 +381,7 @@ export type WaitTouch = GateRow & { waiting_since: number; touch: string };
  * before までに待ち始め、担当者にも GitHub の読みにも止められていない実装の待ち（除く Issue のほか）。人の番・前提の Issue で
  * 待つものは、turn か job が違うので入らない
  */
-export function longWaits(sql: PlanSql, before: number, except: number): WaitTouch[] {
+export function longWaits(sql: PlanSql, range: { before: number; except: number }): WaitTouch[] {
   return sql
     .exec<WaitTouch>(
       `SELECT issue, turn, waiting_since, passed, phase, job, queue_rank, refine_lane, overlap_with,
@@ -389,8 +390,8 @@ export function longWaits(sql: PlanSql, before: number, except: number): WaitTou
        WHERE turn != 'done' AND turn = 'waiting' AND job = 'implement' AND waiting_since <= ?
          AND touch IS NOT NULL AND touch_live = 0 AND owner_hold IS NULL AND unreadable_since IS NULL
          AND issue != ?`,
-      before,
-      except,
+      range.before,
+      range.except,
     )
     .toArray();
 }
