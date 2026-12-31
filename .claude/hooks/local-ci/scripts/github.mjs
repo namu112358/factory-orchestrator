@@ -22,6 +22,8 @@ export const ghApi = (signal) => async (args, body) => {
     signal,
     maxBuffer: 64 * 1024 * 1024,
   });
+  // gh が読む前に終わったときの失敗は、下の await が知らせる
+  running.child.stdin?.on("error", () => {});
   running.child.stdin?.end(body);
   return JSON.parse((await running).stdout);
 };

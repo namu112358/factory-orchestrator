@@ -10,6 +10,7 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -70,6 +71,17 @@ const sentFile = (store) => join(store, "sent.json");
  */
 const sentIn = (store) =>
   existsSync(sentFile(store)) ? JSON.parse(readFileSync(sentFile(store), "utf8")) : {};
+
+/**
+ * 書きかけを、もう片方の入口に読ませない
+ * @param {string} store
+ * @param {Sent} sent
+ */
+function saveSent(store, sent) {
+  const next = `${sentFile(store)}.next`;
+  writeFileSync(next, JSON.stringify(sent));
+  renameSync(next, sentFile(store));
+}
 
 /**
  * まだ書いていない回のある、push した commit の記録
@@ -165,7 +177,7 @@ async function send(target, attempt) {
     await attempt(async () => {
       await writeComment(api, { name, pull }, comment);
       const wrote = Object.fromEntries(shas.map((sha) => [sha, next[sha]]));
-      writeFileSync(sentFile(store), JSON.stringify({ ...sentIn(store), ...wrote }));
+      saveSent(store, { ...sentIn(store), ...wrote });
     });
   }
 }
