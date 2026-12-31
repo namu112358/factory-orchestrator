@@ -1,11 +1,14 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { isElsewhere, mayHaveNewer } from "../../src/dispatch/core/split-answers.ts";
+import { isElsewhere, lostComment, mayHaveNewer } from "../../src/dispatch/core/split-answers.ts";
 import {
+  approvalComment,
+  approvalMarker,
   approvedPlan,
   childBody,
   childPriority,
+  isSplitRequest,
   parseSplitPlan,
   restBody,
   splitComment,
@@ -222,5 +225,33 @@ describe("GitHub の答えの読み方", () => {
     assert.equal(isElsewhere("https://api.github.com/repos/Owner/Repo", "owner/repo"), false);
     assert.equal(isElsewhere("https://api.github.com/repos/other/repo", "owner/repo"), true);
     assert.equal(isElsewhere(null, "owner/repo"), false);
+  });
+});
+
+describe("管理画面で認めた記録", () => {
+  const id = "0123456789ab";
+  const body = approvalComment(7, id, "boss");
+  const mine = { id: 3, body, user: { login: "app[bot]" } };
+
+  it("1 行めに Issue・案・認めた人が入る", () => {
+    const first = `<!-- routines-metrics:split-approved issue=7 plan=${id} by=boss -->`;
+    assert.equal(body.split("\n")[0], first);
+    assert.match(body, /`boss` さんが、分割の案 `0123456789ab` を管理画面で認めました/u);
+  });
+
+  it("同じ案の、自分の書いた記録だけを見つける", () => {
+    const find = (rows: unknown, of = id) => lostComment(rows, approvalMarker(7, of), "app[bot]");
+    const copied = { ...mine, id: 1, user: { login: "stranger" } };
+    const quoted = { ...mine, id: 2, body: `> ${body}` };
+    assert.equal(find([copied, quoted, null, mine]), 3);
+    assert.equal(find([mine], "f".repeat(12)), null);
+    assert.equal(find({}), null);
+  });
+
+  it("頼みの via は、無いか console だけを受ける", () => {
+    const request = { kind: "split-issue", issue: 7, plan: id, login: "boss" };
+    assert.equal(isSplitRequest(request), true);
+    assert.equal(isSplitRequest({ ...request, via: "console" }), true);
+    assert.equal(isSplitRequest({ ...request, via: "other" }), false);
   });
 });

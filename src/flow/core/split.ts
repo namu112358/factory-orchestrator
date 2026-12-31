@@ -1,6 +1,6 @@
 /**
  * 大きい Issue を子の Issue に分ける案。リファインメントの回が `/done`（blocked）の split で渡し、オーケストレーターが
- * 子の Issue を作る。自動で進める範囲の Issue は人の承認を待たず、ほかは人が Issue のコメントで認めてから作る。案はオーケストレーターが D1 に持ち、GitHub の本文からは読まない（起票者が直せる本文を、認めた案として読まないため）。
+ * 子の Issue を作る。自動で進める範囲の Issue は人の承認を待たず、ほかは人が認めてから作る。案はオーケストレーターが D1 に持ち、GitHub の本文からは読まない（起票者が直せる本文を、認めた案として読まないため）。
  */
 import * as v from "valibot";
 
@@ -275,12 +275,25 @@ const SplitRequestSchema = record({
   issue: positiveInt,
   plan: PlanIdSchema,
   login: v.pipe(v.string(), v.minLength(1), v.maxLength(39)),
+  /** 管理画面から認めた。コメントと違って Issue に跡が無いので、受け手が記録を書く */
+  via: v.optional(v.literal("console")),
 });
 
 /** 写しのキューに積む、分ける頼み。認めるコメントからなら、書き手の権限は受け手が確かめる。自動なら login は AUTO_APPROVER */
 export type SplitRequest = v.InferOutput<typeof SplitRequestSchema>;
 
 export const isSplitRequest = (x: unknown): x is SplitRequest => v.is(SplitRequestSchema, x);
+
+/** 記録のコメントの頭。案に 1 つなので、認めた人（by）が違っても同じものと見る */
+export const approvalMarker = (issue: number, id: string): string =>
+  `<!-- routines-metrics:split-approved issue=${issue} plan=${id} by=`;
+
+/** 管理画面で認めた記録。`@` を付けないのは、押した本人に知らせを飛ばさないため */
+export const approvalComment = (issue: number, id: string, login: string): string =>
+  [
+    `${approvalMarker(issue, id)}${login} -->`,
+    `\`${login}\` さんが、分割の案 \`${id}\` を管理画面で認めました。この案のとおりに分けます。`,
+  ].join("\n");
 
 /**
  * 前提を結び終えた子に付ける、着手の合図。合図の無い Issue を自動で拾わないリポジトリでも始めるため。実装の合図にしないのは、

@@ -7,7 +7,7 @@ import { parsePort } from "./ports.ts";
 export const OWNER_PORT_ORDERS = "ownerPortOrders";
 
 /** most-room を選べないのは、リポジトリの使い方を画面で選ぶときと同じ（docs/design/console.md の「起動用 API の使い方を選ぶ」） */
-const OWN_PORT_ORDERS = ["first", "rotate"] as const satisfies FirePortOrder[];
+export const OWN_PORT_ORDERS = ["first", "rotate"] as const satisfies FirePortOrder[];
 
 export type OwnerPortOrder = { login: string; order: (typeof OWN_PORT_ORDERS)[number] };
 

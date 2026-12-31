@@ -93,6 +93,7 @@ describe("コラボレーターができること", () => {
       "/api/accounts/acme/limits",
       "/api/accounts/acme/own-limits",
       "/api/accounts/acme/port-order",
+      "/api/accounts/acme/own-port-order",
       "/api/accounts/acme/merge",
       "/api/accounts/acme/trunk",
       "/api/accounts/acme/instructions",

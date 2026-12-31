@@ -170,22 +170,22 @@ function issueLabelNames(p: GithubEvent): string[] {
 }
 
 /**
- * 見立ての無い Issue は、開いただけ・ほかのラベルが付いただけでは見直さない（見立てのラベルが付けばその出来事で、付かなければ
+ * 見立ての無い Issue は、開いただけ・ほかのラベルが付いただけ・本文を直しただけでは見直さない（見立てのラベルが付けばその出来事で、付かなければ
  * 毎時の突き合わせで見直す。すぐに拾うと、見立てが付く前に、範囲の外として数えてしまう）
  */
 function touched(action: string | null, labels: readonly string[]): boolean {
   const fresh = autoRefinable(labels);
   if (action === "opened") return fresh && assessed(labels);
-  if (action === "labeled") return !fresh || assessed(labels);
+  if (action === "labeled" || action === "edited") return !fresh || assessed(labels);
   return action === "unlabeled";
 }
 
 /**
- * ほかのラベルの付け外しと、見立てのラベルを付けて開いたもの（自動のリファインメントで拾う。flow/core/triage.ts）は、
+ * ほかのラベルの付け外し・本文の変更と、見立てのラベルを付けて開いたもの（自動のリファインメントで拾う。flow/core/triage.ts）は、
  * 番を動かさない見直しの合図にする
  */
 function touchEvent(
-  action: "opened" | "labeled" | "unlabeled",
+  action: "opened" | "labeled" | "unlabeled" | "edited",
   labels: readonly string[],
   time: number,
 ): TurnEvent | null {
@@ -244,31 +244,29 @@ function unlabeledEvent(
   return touchEvent("unlabeled", labels, time);
 }
 
+/** 題だけの変更は、触るファイルの見積もりを変えないので読まない */
+function editedEvent(p: GithubEvent, labels: readonly string[], time: number): TurnEvent | null {
+  return p.changes.body === null ? null : touchEvent("edited", labels, time);
+}
+
+type IssueReader = (p: GithubEvent, labels: readonly string[], time: number) => TurnEvent | null;
+
+/** 表に無い action は読まない。action は外から来る文字列なので、`constructor` などに当たらない Map で引く */
+const ISSUE_READERS: ReadonlyMap<string | null, IssueReader> = new Map<string | null, IssueReader>([
+  ["closed", (_p, _labels, time) => ({ type: "closed", at: time })],
+  ["opened", (_p, labels, time) => openedEvent(labels, time)],
+  ["labeled", (p, labels, time) => labeledEvent(p.label.name, labels, time)],
+  ["unlabeled", (p, labels, time) => unlabeledEvent(p.label.name, labels, time)],
+  ["edited", editedEvent],
+]);
+
 /**
- * action とラベルで読み手を 1 つに決め、その答えをそのまま返す。読み手の null は「番を動かさない」で、「次の判定へ」ではない
- * （`??` でつなぐと、動かさないはずの出来事が touch になる）
+ * action で読み手を 1 つに決め、その答えをそのまま返す。読み手の null は「番を動かさない」で、「次の判定へ」ではない
+ * （ほかの読み手に `??` でつなぐと、動かさないはずの出来事が touch になる）
  */
 function issueEvent(p: GithubEvent, time: number): TurnEvent | null {
   // issue.labels は、ラベルを付けた・外した後のラベルの一覧
-  const labels = issueLabelNames(p);
-  switch (p.action) {
-    case "closed": {
-      return { type: "closed", at: time };
-    }
-    case "opened": {
-      return openedEvent(labels, time);
-    }
-    case "labeled": {
-      return labeledEvent(p.label.name, labels, time);
-    }
-    case "unlabeled": {
-      return unlabeledEvent(p.label.name, labels, time);
-    }
-    case null:
-    default: {
-      return null;
-    }
-  }
+  return ISSUE_READERS.get(p.action)?.(p, issueLabelNames(p), time) ?? null;
 }
 
 function fromIssues(p: GithubEvent, time: number): IssueTurnEvent | null {

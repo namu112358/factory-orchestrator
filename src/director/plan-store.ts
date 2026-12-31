@@ -1,9 +1,10 @@
 import { hourOf } from "../d1/core/d1-pace.ts";
+import type { Protection } from "../dispatch/core/protected-paths.ts";
 import type { Job, RefineLane, RunEnd, Turn, WaitReason } from "../flow/core/types.ts";
 import type { PullLedger } from "../github/pull-ledger.ts";
 import { autoPickDay } from "./core/auto-pick.ts";
 import type { HandedBack } from "./core/label-of.ts";
-import { attendedCounts } from "./core/overlap.ts";
+import { attendedCounts, settledTouch } from "./core/overlap.ts";
 import type { Ledger, RunRow, WaitRow } from "./core/plan.ts";
 import { encodeRequested, parseRequested } from "./core/requeue.ts";
 
@@ -43,6 +44,7 @@ export type IssueRow = {
   touch: string | null;
   touch_sha: string | null;
   touch_live: number;
+  touch_full: number | null;
   overlap_with: string | null;
   blocked_by: number | null;
   auto_skip: string | null;
@@ -201,6 +203,8 @@ const HOLD_COLUMNS: readonly (readonly [name: string, type: string])[] = [
   ["unreadable_since", "INTEGER"],
   // owner_hold: 担当者が決まるのを待って起動を待たせている理由（OwnerHold。待たせていなければ NULL）
   ["owner_hold", "TEXT"],
+  // touch_full: touch が、頭 touch_sha の変更ファイルの全部か（core/overlap.ts の TouchRecord.full）。前の版の行は NULL（分からない）
+  ["touch_full", "INTEGER"],
 ];
 
 function addColumns(
@@ -352,24 +356,32 @@ export function parseList<T extends string | number>(raw: string | null): T[] | 
   }
 }
 
-/** 触るファイルの重なりを数える台帳と、数える時刻 */
-export type TouchLedgers = { sql: PlanSql; pulls: PullLedger; now: number };
+/** 触るファイルの重なりを数える台帳と、数える時刻。relaxed: core/overlap.ts の relaxedFor */
+export type TouchLedgers = {
+  sql: PlanSql;
+  pulls: PullLedger;
+  now: number;
+  relaxed: Protection | null;
+};
 
-/** 動いている Issue（除く Issue のほか）と、開いている会話の PR の触るファイル（core/overlap.ts） */
+/** 動いている Issue（除く Issue のほか）と、開いている会話の PR の触るファイル（core/overlap.ts）。会話の PR は、Approve 待ちかが台帳で分からない */
 export function liveTouches(
   { sql, pulls, now }: TouchLedgers,
   except: number,
-): { issue: number; files: string[] }[] {
+): { issue: number; files: string[]; settled: boolean }[] {
   const issues = sql
-    .exec<{ issue: number; touch: string }>(
-      "SELECT issue, touch FROM plan_issues WHERE touch_live = 1 AND touch IS NOT NULL AND issue != ?",
+    .exec<{ issue: number; touch: string; phase: string | null; touch_full: number | null }>(
+      "SELECT issue, touch, phase, touch_full FROM plan_issues WHERE touch_live = 1 AND touch IS NOT NULL AND issue != ?",
       except,
     )
     .toArray();
   const attended = pulls.openTouches().filter((p) => attendedCounts(p, now));
-  return [...issues, ...attended.map((p) => ({ issue: p.pr, touch: p.touch }))].flatMap((r) => {
-    const files = parseList<string>(r.touch);
-    return files === null ? [] : [{ issue: r.issue, files }];
+  return [
+    ...issues.map((r) => ({ ...r, settled: settledTouch(r.phase, r.touch_full === 1) })),
+    ...attended.map((p) => ({ issue: p.pr, touch: p.touch, settled: false })),
+  ].flatMap(({ issue, touch, settled }) => {
+    const files = parseList<string>(touch);
+    return files === null ? [] : [{ issue, files, settled }];
   });
 }
 

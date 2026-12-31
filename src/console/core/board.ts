@@ -144,18 +144,22 @@ function goingCard({ issue, pr, standing, column }: Going, live: boolean): Card[
   ];
 }
 
-/** readAt: 控えを読んだ時刻。manual: 自動に回っていない Issue の数。merged: 今日マージした PR */
+/**
+ * readAt: 控えを読んだ時刻。manual: 自動に回っていない Issue の数。today: 今日の始まり。
+ * merged: 今日か、控えを読んだ後にマージした PR。昨日のものは、待っていた Issue を列から外すのにだけ使う
+ */
 export function boardOf(
   listed: readonly SnapshotIssue[],
   read: {
     readAt: number;
+    today: number;
     setting: Setting;
     reviews: ReadonlyMap<number, readonly Review[]>;
     pulls: ReadonlyMap<number, number>;
     merged: readonly MergedPull[];
   },
 ): { manual: number; cards: Card[] } {
-  const { readAt, setting, reviews, pulls, merged } = read;
+  const { readAt, today, setting, reviews, pulls, merged } = read;
   const going = listed.flatMap((before): Going[] => {
     const later = reviews.get(before.issue) ?? [];
     const issue = withReviews(before, later);
@@ -168,8 +172,9 @@ export function boardOf(
   const open = new Map(going.map(({ issue, column }) => [issue.issue, column]));
   const titles = new Map(listed.map(({ issue, title }) => [issue, title]));
   const cards = going.flatMap((one) => goingCard(one, setting.mode === "live"));
+  const ended = merged.filter(({ merged_at }) => merged_at >= today);
   return {
     manual: going.length - cards.length,
-    cards: [...cards, ...mergedCards(merged, open, titles)],
+    cards: [...cards, ...mergedCards(ended, open, titles)],
   };
 }
