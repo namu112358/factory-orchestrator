@@ -6,9 +6,10 @@ import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { handleClaim } from "../../src/dispatch/routine.ts";
-import { clearRecords, Factory, pullRequest, rows } from "./support/factory.ts";
+import { Factory, pullRequest } from "./support/factory.ts";
 import { FakeFire } from "./support/fake-fire.ts";
 import { checks } from "./support/plan-flow.ts";
+import { clearRecords, rows } from "./support/records.ts";
 
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["Date"] });

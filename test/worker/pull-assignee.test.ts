@@ -4,8 +4,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { PULL_ASSIGNEE_DELAY_SECONDS } from "../../src/github/core/pull-assignee.ts";
-import { clearRecords, Factory, type Mode } from "./support/factory.ts";
+import { Factory, type Mode } from "./support/factory.ts";
 import { FAKE_REPOSITORY, type FakePull } from "./support/fake-github.ts";
+import { clearRecords } from "./support/records.ts";
 
 const PR = 74401;
 

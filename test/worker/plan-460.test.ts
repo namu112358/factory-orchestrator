@@ -27,9 +27,10 @@ import {
 } from "../../src/flow/core/rules.ts";
 import { MERGIFY } from "../../src/repository/core/merge-queue.ts";
 import type { DmNotice } from "../../src/slack/core/slack.ts";
-import { clearRecords, Factory, MIN } from "./support/factory.ts";
+import { Factory, MIN } from "./support/factory.ts";
 import { FAKE_REPOSITORY, FakeGithub } from "./support/fake-github.ts";
 import { approvable, checks, fires, implemented, poke, pullOf, SHA } from "./support/plan-flow.ts";
+import { clearRecords } from "./support/records.ts";
 
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["Date"] });

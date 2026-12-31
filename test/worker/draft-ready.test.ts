@@ -2,9 +2,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { MAX_FIXES, OUTSIDE_DEADLINE_MS, ROUTINE_PR_AUTHOR } from "../../src/flow/core/rules.ts";
-import { clearRecords, count, Factory, pullRequest } from "./support/factory.ts";
+import { Factory, pullRequest } from "./support/factory.ts";
 import type { FakePull } from "./support/fake-github.ts";
 import { checks, fires, implemented, poke, pullOf, SHA } from "./support/plan-flow.ts";
+import { clearRecords, count } from "./support/records.ts";
 
 const OWN_APP = ROUTINE_PR_AUTHOR.replace("[bot]", "");
 const HOUR = 60 * 60_000;

@@ -9,7 +9,7 @@ import { forgetReadTokens } from "../../src/github/read-token.ts";
 import { watchThreadPosts } from "../../src/reconcile/thread-post-watch.ts";
 import { handleSlackBatch, type SlackEnv } from "../../src/slack/slack.ts";
 import { testAppPem } from "./support/app-key.ts";
-import { clearRecords } from "./support/factory.ts";
+import { clearRecords } from "./support/records.ts";
 import { type Json, NOW, riskEnv, SHA } from "./support/risk-world.ts";
 import { newKey, storeClaudeKeys } from "./support/stored-port.ts";
 import {

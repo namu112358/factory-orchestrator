@@ -9,8 +9,9 @@ import type { FireResult } from "../../src/director/contract.ts";
 import { backoffSeconds, type FireRequest } from "../../src/dispatch/core/dispatch.ts";
 import { FIRE_LEASE_MS } from "../../src/dispatch/fire-store.ts";
 import { MAX_FIRE_WAIT_MS } from "../../src/flow/core/rules.ts";
-import { clearRecords, Factory, PLAN_COALESCE_MS } from "./support/factory.ts";
+import { Factory, PLAN_COALESCE_MS } from "./support/factory.ts";
 import { GO, label } from "./support/plan-flow.ts";
+import { clearRecords } from "./support/records.ts";
 
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["Date"] });

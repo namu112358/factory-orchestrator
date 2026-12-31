@@ -5,8 +5,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AI_DEADLINE_MS } from "../../src/flow/core/rules.ts";
 import { forwardPending } from "../../src/ingest/forward.ts";
 import { handleGithub, handleSignal } from "../../src/ingest/ingest.ts";
-import { clearRecords, count as countRows, Factory, MIN } from "./support/factory.ts";
+import { Factory, MIN } from "./support/factory.ts";
 import { GO, start } from "./support/plan-flow.ts";
+import { clearRecords, count as countRows } from "./support/records.ts";
 
 const URL_BASE = "https://worker.example";
 const encoder = new TextEncoder();

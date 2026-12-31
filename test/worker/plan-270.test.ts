@@ -16,7 +16,7 @@ import {
 import { BASE_MOVED_DELAY_MS } from "../../src/director/plan.ts";
 import { PULLFROG_APP_SLUG, PULLFROG_CHECK_NAME } from "../../src/flow/core/rules.ts";
 import { MERGIFY } from "../../src/repository/core/merge-queue.ts";
-import { clearRecords, count, Factory, pullRequest } from "./support/factory.ts";
+import { Factory, pullRequest } from "./support/factory.ts";
 import { FAKE_REPOSITORY } from "./support/fake-github.ts";
 import {
   approvable,
@@ -28,6 +28,7 @@ import {
   SHA,
   start,
 } from "./support/plan-flow.ts";
+import { clearRecords, count } from "./support/records.ts";
 
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["Date"] });

@@ -10,9 +10,10 @@ import { sessionNotice } from "../../src/github/core/session-notice.ts";
 import { forgetReadTokens } from "../../src/github/read-token.ts";
 import { handleSlackBatch, type SlackEnv } from "../../src/slack/slack.ts";
 import { testAppPem } from "./support/app-key.ts";
-import { clearRecords, Factory } from "./support/factory.ts";
+import { Factory } from "./support/factory.ts";
 import { FAKE_REPOSITORY, type FakePull } from "./support/fake-github.ts";
 import { SHA, start } from "./support/plan-flow.ts";
+import { clearRecords } from "./support/records.ts";
 
 const DAY = 86_400_000;
 const ISSUE = 8800;

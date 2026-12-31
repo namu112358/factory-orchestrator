@@ -30,8 +30,9 @@ import type { ParentIssueRequest } from "../../src/github/core/parent-issue.ts";
 import type { DmNotice } from "../../src/slack/core/slack.ts";
 import { handleSlackBatch, SLACK_QUEUE_NAME, type SlackEnv } from "../../src/slack/slack.ts";
 import { testAppPem } from "./support/app-key.ts";
-import { clearRecords, Factory, HOUR, type Mode } from "./support/factory.ts";
+import { Factory, HOUR, type Mode } from "./support/factory.ts";
 import { checks, implemented, poke, SHA, start } from "./support/plan-flow.ts";
+import { clearRecords } from "./support/records.ts";
 
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["Date"] });

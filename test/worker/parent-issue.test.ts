@@ -6,7 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { MAX_BACKOFF_SECONDS } from "../../src/dispatch/core/dispatch.ts";
 import { parentCloseComment, parentReopenComment } from "../../src/github/core/parent-issue.ts";
-import { clearRecords, Factory } from "./support/factory.ts";
+import { Factory } from "./support/factory.ts";
+import { clearRecords } from "./support/records.ts";
 
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["Date"] });

@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import counts from "../../queries/review-thread-verdicts.sql?raw";
 import { handleAskClaim, handleAskDone, handleAskFile } from "../../src/dispatch/ask-endpoints.ts";
 import { forgetJudgments } from "../../src/reconcile/judgments.ts";
-import { clearRecords } from "./support/factory.ts";
+import { clearRecords } from "./support/records.ts";
 import { askCall, BASE, type Json, limited, NOW, SHA } from "./support/risk-world.ts";
 import { newKey, storeAskRoutine, storeClaudeKeys } from "./support/stored-port.ts";
 import {

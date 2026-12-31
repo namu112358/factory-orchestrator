@@ -6,9 +6,10 @@ import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AUTO_APPROVER, childMarker } from "../../src/flow/core/split.ts";
-import { clearRecords, Factory, type Mode } from "./support/factory.ts";
+import { Factory, type Mode } from "./support/factory.ts";
 import { FAKE_REPOSITORY } from "./support/fake-github.ts";
 import { start } from "./support/plan-flow.ts";
+import { clearRecords } from "./support/records.ts";
 
 const ISSUE = 74301;
 const PARENT = 74300;

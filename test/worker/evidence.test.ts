@@ -5,7 +5,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { EVIDENCE_CHECK_DELAY_SECONDS } from "../../src/github/core/evidence-check.ts";
-import { clearRecords, Factory, type Mode } from "./support/factory.ts";
+import { Factory, type Mode } from "./support/factory.ts";
+import { clearRecords } from "./support/records.ts";
 
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["Date"] });

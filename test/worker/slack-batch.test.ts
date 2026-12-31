@@ -16,7 +16,8 @@ import {
   SLACK_QUEUE_NAME,
   type SlackEnv,
 } from "../../src/slack/slack.ts";
-import { clearRecords, T0 } from "./support/factory.ts";
+import { T0 } from "./support/factory.ts";
+import { clearRecords } from "./support/records.ts";
 
 const slackEnv = {
   ...env,
