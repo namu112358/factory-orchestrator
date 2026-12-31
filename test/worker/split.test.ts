@@ -5,11 +5,12 @@
 import { runInDurableObject } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { nextAutoPickDayAt } from "../../src/director/core/auto-pick.ts";
 import type { Director } from "../../src/director/director.ts";
 import { GITHUB_SYNC_MAX_ATTEMPTS } from "../../src/dispatch/core/dispatch.ts";
 import { clearRecords, Factory, HOUR, MIN, rows } from "./support/factory.ts";
 import { FAKE_ID_BASE } from "./support/fake-github.ts";
-import { GO, label } from "./support/plan-flow.ts";
+import { failOnce, fires, GO, label, sweepOver } from "./support/plan-flow.ts";
 
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
@@ -162,7 +163,12 @@ describe("認めるコメント", () => {
     expect(f.github.dependencies.get(api)).toEqual([store]);
     expect(f.github.dependencies.get(store)).toBeUndefined();
     expect([f.github.parents.get(api), f.github.parents.get(store)]).toEqual([9811, 9811]);
-    expect(f.github.labelsOf(api)).toEqual(["effort:medium", "priority:p2", "risk:moderate"]);
+    expect(f.github.labelsOf(api)).toEqual([
+      "effort:medium",
+      "next:refine",
+      "priority:p2",
+      "risk:moderate",
+    ]);
     // 前提と優先度が付くまで、自動で拾われないように止めておく
     expect(f.github.created.every((c) => c.labels.includes("next:human"))).toBe(true);
     const onApi = f.github.writes.filter((w) => w.path.includes(`/issues/${api}/`));
@@ -376,6 +382,216 @@ describe("自動で進める範囲の Issue", () => {
   );
 });
 
+type Children = { api: number; store: number };
+
+const PARENT = 9831;
+
+/** PARENT を分けて、子を 1 度見直す。子の番号を返す */
+async function splitUp(f: Factory, plan: object = PLAN): Promise<Children> {
+  const id = await propose(f, PARENT, plan);
+  await comment(f, PARENT, `/split ${id}`);
+  await f.settle();
+  const made = numbers(f);
+  const children = { api: made.get("api") ?? 0, store: made.get("store") ?? 0 };
+  if (children.api > 0) f.github.blockedBy.set(children.api, 1);
+  return children;
+}
+
+describe("分けた後の子の始まり", () => {
+  it.each(["false", "true"])(
+    "自動で拾う設定が %s でも、認めた人の回で整えが始まる。前提のある子は、閉じてから始まる",
+    async (auto) => {
+      const f = await live();
+      f.extraVars = { PLAN_AUTO_REFINE: auto };
+      const { api, store } = await splitUp(f);
+      for (const made of [api, store]) {
+        expect(f.github.labelsOf(made)).toContain("next:refine");
+        expect(f.github.labelsOf(made)).not.toContain("next:human");
+        expect(f.github.assigneesOf(made)).toEqual(["boss"]);
+        const writes = f.github.writes.filter((w) => w.path.includes(`/issues/${made}/`));
+        const tails = writes.map((w) => decodeURIComponent(w.path.split(`/${made}/`)[1] ?? ""));
+        expect(tails.slice(-3)).toEqual(["assignees", "labels", "labels/next:human"]);
+      }
+      await sweepOver(f, api, store);
+      expect([fires(f, store).length, fires(f, api).length]).toEqual([1, 0]);
+      expect(await f.claim(store, 1)).toMatchObject({ claimed: true, job: "refine" });
+      expect((await f.stub.issueOwners(store)).runOwner).toBe("boss");
+
+      f.github.close(store);
+      f.github.blockedBy.set(api, 0);
+      await sweepOver(f, api, store);
+      expect(fires(f, api)).toHaveLength(1);
+    },
+  );
+
+  it.each(["false", "true"])(
+    "自動で拾う設定が %s でも、1 日の上限に数え、届いたら残りの子は日が替わってから始まる",
+    async (auto) => {
+      const f = await live();
+      const limits = { PLAN_AUTO_PICK_PER_DAY: "1", WIP_LIMIT_REFINE_SCOPE_PER_OWNER: "9" };
+      f.extraVars = { PLAN_AUTO_REFINE: auto, ...limits };
+      const children = [child("api"), child("store")];
+      const made = Object.values(await splitUp(f, { ...PLAN, children }));
+      f.github.blockedBy.clear();
+      await sweepOver(f, ...made);
+      expect(made.flatMap((n) => fires(f, n))).toHaveLength(1);
+      const midnight = nextAutoPickDayAt(f.now);
+      await f.advanceTo(midnight - MIN);
+      const held = made.find((n) => fires(f, n).length === 0) ?? 0;
+      expect(await f.planOf(held)).toMatchObject({ phase: "refine-wait", turn: "waiting" });
+      await f.advanceTo(midnight + MIN);
+      await f.settle();
+      expect(fires(f, held)).toHaveLength(1);
+    },
+  );
+
+  it("見立てが自動の範囲より重い子は、整えの後に人の番で止まる", async () => {
+    const f = await live();
+    const { store } = await splitUp(f);
+    await sweepOver(f, store);
+    const { token = "" } = await f.claim(store, 1);
+    await f.settle();
+    const heavy = { risk: "risk:severe", effort: "effort:medium", priority: "priority:p2" };
+    expect(await f.done(store, 1, "refined", token, heavy)).toBe(200);
+    await f.settle();
+    await sweepOver(f, store);
+    expect(f.github.labelsOf(store)).toContain("next:human");
+    expect(f.github.labelsOf(store)).not.toContain("next:implement");
+    expect(fires(f, store)).toHaveLength(1);
+  });
+
+  it.each(["false", "true"])(
+    "自動で拾う設定が %s でも、残りの仕事にした元の Issue は、兄弟が閉じたら続きが始まる",
+    async (auto) => {
+      const f = await live();
+      f.extraVars = { PLAN_AUTO_REFINE: auto };
+      f.github.labels.set(9800, new Set(["type:epic"]));
+      f.github.parents.set(PARENT, 9800);
+      f.github.issueAssignees.set(PARENT, ["boss"]);
+      const { store } = await splitUp(f, REST_PLAN);
+      f.github.blockedBy.set(PARENT, 1);
+      await sweepOver(f, PARENT);
+      expect(fires(f, PARENT)).toHaveLength(1);
+      f.github.close(store);
+      f.github.blockedBy.set(PARENT, 0);
+      await sweepOver(f, PARENT);
+      expect(fires(f, PARENT)).toHaveLength(2);
+      expect(await f.claim(PARENT, 2)).toMatchObject({ claimed: true, job: "refine" });
+    },
+  );
+
+  it("自動で分けたか、認めた人を担当者にできなければ、元の Issue の担当者を入れる", async () => {
+    const whole = { risk: "risk:moderate", effort: "effort:medium" };
+    for (const plan of [PLAN, { ...PLAN, whole }]) {
+      await clearRecords();
+      const f = await live();
+      f.github.unassignable.add("boss");
+      f.github.issueAssignees.set(PARENT, ["helper[bot]", "dev-p"]);
+      const { store } = await splitUp(f, plan);
+      expect(f.github.assigneesOf(store)).toEqual(["dev-p"]);
+      expect((await f.stub.issueOwners(store)).placed).toMatchObject([{ login: "dev-p" }]);
+    }
+  });
+
+  it("だれも担当者にできなくても、分割は終わる", async () => {
+    const f = await live();
+    for (const name of ["boss", "dev-p"]) f.github.unassignable.add(name);
+    f.github.issueAssignees.set(PARENT, ["dev-p"]);
+    f.github.authors.set(PARENT, { login: "helper[bot]", association: "NONE" });
+    const { api, store } = await splitUp(f);
+    for (const made of [api, store]) {
+      expect(f.github.assigneesOf(made)).toEqual([]);
+      expect(f.github.labelsOf(made)).toContain("next:refine");
+    }
+    expect(f.github.labelsOf(PARENT)).toContain("type:epic");
+  });
+});
+
+describe("子を始める途中の失敗", () => {
+  it("止める印を外した答えだけを失ったら、受け直しで、外れた合図も人が替えた担当者も戻さない", async () => {
+    const f = await live();
+    const id = await propose(f, PARENT);
+    const failed = failOnce(f, {
+      hits: (r) =>
+        r.method === "DELETE" && r.url.includes(`/${f.github.created[0]?.number}/labels/`),
+      reached: true,
+      // 受け直す前に、子の整えが始まって合図が外れ、人が担当者を替えた
+      after: () => {
+        const made = f.github.created[0]?.number ?? 0;
+        f.github.removeLabel(made, "next:refine");
+        f.github.issueAssignees.set(made, ["dev-b"]);
+      },
+    });
+    await comment(f, PARENT, `/split ${id}`);
+    await f.settle();
+    await f.advance(HOUR);
+    await f.settle();
+    const { store = 0, api = 0 } = Object.fromEntries(numbers(f));
+    expect(failed()).toBe(true);
+    expect(f.github.labelsOf(store)).toEqual(["effort:medium", "priority:p2", "risk:moderate"]);
+    expect(f.github.assigneesOf(store)).toEqual(["dev-b"]);
+    expect(f.github.labelsOf(api)).toContain("next:refine");
+    expect(f.github.labelsOf(PARENT)).toEqual(["priority:p2", "type:epic"]);
+  });
+
+  it("担当者の書き込みを GitHub が受けなくても、合図を付けて分割は終わる", async () => {
+    const f = await live();
+    const id = await propose(f, PARENT);
+    const real = f.github.fetch;
+    f.github.fetch = (input, init) =>
+      new Request(input, init).url.endsWith("/assignees")
+        ? Promise.resolve(Response.json({ message: "Forbidden" }, { status: 403 }))
+        : real(input, init);
+    await comment(f, PARENT, `/split ${id}`);
+    await f.settle();
+    const store = numbers(f).get("store") ?? 0;
+    expect(f.github.assigneesOf(store)).toEqual([]);
+    expect(f.github.labelsOf(store)).toContain("next:refine");
+    expect(f.github.labelsOf(PARENT)).toEqual(["priority:p2", "type:epic"]);
+  });
+
+  it("途中で止まった後に別の人が認めても、子の担当者は先に認めた人にする", async () => {
+    const f = await live();
+    f.github.permissions.set("second", "admin");
+    const id = await propose(f, PARENT);
+    const real = f.github.fetch;
+    let down = true;
+    f.github.fetch = (input, init) =>
+      down && new Request(input, init).url.endsWith("/sub_issues")
+        ? Promise.resolve(new Response(null, { status: 502 }))
+        : real(input, init);
+    await comment(f, PARENT, `/split ${id}`);
+    for (let i = 0; i < GITHUB_SYNC_MAX_ATTEMPTS; i++) {
+      await f.advance(HOUR);
+      await f.settle();
+    }
+    down = false;
+    await comment(f, PARENT, `/split ${id}`, "second");
+    await f.settle();
+    const made = [...numbers(f).values()];
+    expect(made).toHaveLength(2);
+    for (const issue of made) expect(f.github.assigneesOf(issue)).toEqual(["boss"]);
+  });
+
+  it("止める印を外す前の失敗では、人が替えた担当者を残して続ける", async () => {
+    const f = await live();
+    const id = await propose(f, PARENT);
+    const failed = failOnce(f, {
+      hits: (r) => r.method === "POST" && r.url.endsWith(`/${f.github.created[0]?.number}/labels`),
+      reached: false,
+      after: () => f.github.issueAssignees.set(f.github.created[0]?.number ?? 0, ["dev-b"]),
+    });
+    await comment(f, PARENT, `/split ${id}`);
+    await f.settle();
+    await f.advance(HOUR);
+    await f.settle();
+    const store = numbers(f).get("store") ?? 0;
+    expect(failed()).toBe(true);
+    expect(f.github.assigneesOf(store)).toEqual(["dev-b"]);
+    expect(f.github.labelsOf(store)).toContain("next:refine");
+  });
+});
+
 describe("途中の失敗", () => {
   /** 認めた後の書き込みのうち、n 番めを、GitHub が行った後に答えを失わせる */
   function loseAnswer(f: Factory, n: number): void {
@@ -391,7 +607,7 @@ describe("途中の失敗", () => {
   }
 
   it("どの書き込みの答えを失っても、受け直しで続きから作り、子も結びも重ならない", async () => {
-    for (let n = 1; n <= 10; n++) {
+    for (let n = 1; n <= 13; n++) {
       await clearRecords();
       const f = await live();
       const id = await propose(f, 9820);

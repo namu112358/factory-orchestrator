@@ -8,6 +8,7 @@ import { outcomeFits } from "../../src/dispatch/core/run.ts";
 import { type CodeLists, FLOW, flowErrors, WAIT_DEF } from "../../src/flow/core/flow.ts";
 import { LABEL_SPECS, LABELS } from "../../src/flow/core/labels.ts";
 import { byCodeUnit } from "../../src/flow/core/order.ts";
+import { CHILD_START } from "../../src/flow/core/split.ts";
 import {
   DIRECTOR_ENDS,
   DONE_OUTCOMES,
@@ -22,7 +23,7 @@ import { ACTION_TEXT, REASON_TEXT } from "../../src/slack/core/slack.ts";
 
 const CODE: CodeLists = {
   labels: Object.values(LABELS),
-  ownLabels: OWN_LABELS,
+  ownLabels: [...OWN_LABELS, CHILD_START],
   jobs: JOBS,
   phases: PHASES,
   doneOutcomes: DONE_OUTCOMES,
@@ -77,10 +78,7 @@ describe("flow.json", () => {
       f[section].find((r) => r.id === id || r.name === id)!;
     const cases: [(f: Record<string, Record<string, unknown>[]>) => void, RegExp][] = [
       [(f) => (at("labels", "next:refine")(f).color = "red"), /labels\[\d+\]\.color が色の形/u],
-      [
-        (f) => (at("labels", "next:refine")(f).addedBy = ["human", "director"]),
-        /next:refine の addedBy/u,
-      ],
+      [(f) => (at("labels", "next:refine")(f).addedBy = ["human"]), /next:refine の addedBy/u],
       [
         (f) => (at("labels", "state:needs-help")(f).addedBy = ["human"]),
         /state:needs-help の addedBy/u,
