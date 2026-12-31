@@ -255,8 +255,8 @@ async function runHourly(
     reportCaughtError(error, "scheduled");
   }
   try {
-    const metas = result.status === "ok" ? (result.issueMeta ?? []) : null;
-    const made = await runDigest(env, scheduledTime, metas);
+    const open = result.status === "ok" ? { metas: result.issueMeta ?? [] } : null;
+    const made = await runDigest(env, scheduledTime, open);
     if (made.status === "no-github")
       console.warn("Issue の姿を読めなかったので、まとめを出しません");
   } catch (error) {

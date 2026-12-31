@@ -9,7 +9,7 @@ import { initialState } from "../../src/director/core/gate.ts";
 import { parseSlackUsers, slackUsersBroken } from "../../src/flow/core/slack-target.ts";
 import type { HumanReason, IssueState } from "../../src/flow/core/types.ts";
 import { issueReadRetrySeconds } from "../../src/slack/core/issue-read.ts";
-import { escapeSlack } from "../../src/slack/core/mrkdwn.ts";
+import { escapeSlack, formatAge } from "../../src/slack/core/mrkdwn.ts";
 import { parseQuestionDoc } from "../../src/slack/core/questions.ts";
 import {
   ACTION_TEXT,
@@ -23,7 +23,6 @@ import {
   dmBlocks,
   dmText,
   entryIdOf,
-  formatAge,
   issueMeta,
   issueMetas,
   isSlackNotice,
