@@ -658,11 +658,13 @@ describe("G. 実装の PR が Issue に結ぶ形（docs/jobs/implement.md・fix.
 describe("不具合を直すとき、同じ形の誤りを探す決まり（docs/jobs/implement.md・fix.md。Issue #2101）", () => {
   const sectionOf = (text: string): string =>
     (text.split("\n## 同じ形の誤りを探す\n")[1] ?? "").split("\n## ")[0];
-  const section = sectionOf(read("docs/jobs/implement.md"));
+  const implement = read("docs/jobs/implement.md");
+  const section = sectionOf(implement);
 
   it("不具合の直しだけにかかり、探さずに終えてよい場合がある", () => {
     assert.match(section, /種類が `fix` になる変更）だけで行い/u);
     assert.match(section, /その場所だけの事情なら、ここで終えます/u);
+    assert.match(implement, /^ {3}- 不具合の直しなら、.*下の「同じ形の誤りを探す」/mu);
   });
 
   it("同じ PR に収まらないものは、leftovers で残す", () => {
