@@ -12,7 +12,7 @@ import {
   visibleLines,
 } from "../issue-link/check.mjs";
 
-/** 根拠の無い PR を落とすか。false の間は、注釈で知らせるだけで成功にする */
+/** 根拠の無い PR を落とすか。false の間は、注釈で知らせるだけで成功にする。true にするのは、GATE_CHECKS に pr-size のある版を配った後（Issue #1829） */
 const ENFORCE = false;
 
 export const MAX_LINES = 400;
