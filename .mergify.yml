@@ -45,7 +45,7 @@ merge_protections:
   # 元の PR は列に入る前に、この規則と queue_conditions で App のチェックを通している。
   # issue-link は、PR が目的と受入条件のある Issue に結ばれているか（.github/workflows/issue-link.yml）。人が手で押すマージも止めるため、ここにも置く
   # pr-size は、400 行を超えた PR に、これ以上分けられない根拠があるか（.github/workflows/pr-size.yml）。版の PR には付かない（GITHUB_TOKEN で作るので
-  # 流れない）ので求めない。落とすのは、GATE_CHECKS に pr-size のある版を配った後にする（先に落とすと、直しの回が起動しないまま止まる。Issue #1829）
+  # 流れない）ので求めない
   # 頭のブランチの除外は、列の試しの PR 自身の Mergify Merge Protections（ruleset の必須チェック）に、この規則を当てないため
   - name: main に入れる PR は CI・SonarQube Cloud・Socket・Codacy・CodeScene・Issue の結び・PR の大きさを通す
     if:

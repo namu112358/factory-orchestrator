@@ -9,7 +9,17 @@ import { describe, it } from "node:test";
 // @ts-expect-error: 依存を持たない .mjs（型の宣言は無い）
 import * as check from "../../.github/actions/pr-size/check.mjs";
 
-const { HEADING, isGenerated, missingReasons, NAMES, report, run, sizeProblem } = check;
+const {
+  ENFORCE_FROM,
+  HEADING,
+  isEnforced,
+  isGenerated,
+  missingReasons,
+  NAMES,
+  report,
+  run,
+  sizeProblem,
+} = check;
 const read = (path: string) => readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
 
 const REPO = { full_name: "acme/app" };
@@ -26,7 +36,9 @@ const PULL = {
   head: { ref: "x", repo: REPO },
   base: { repo: REPO },
   body: "" as string | null,
+  created_at: new Date(ENFORCE_FROM).toISOString(),
 };
+const OLDER = new Date(ENFORCE_FROM - 1000).toISOString();
 const pullOf = (files: File[], changes: Partial<typeof PULL> = {}) => ({
   ...PULL,
   ...changes,
@@ -143,17 +155,26 @@ describe("除く PR", () => {
 });
 
 describe("結果を出す", () => {
-  it("今は注釈を出して成功にし、切り替えると落とす", () => {
-    const now = report("足りない");
-    assert.match(now.line, /^::warning title=pr-size::足りない。直し方: https:/u);
-    assert.equal(now.exitCode, 0);
-    const enforced = report("足りない", true);
-    assert.match(enforced.line, /^::error title=pr-size::足りない/u);
-    assert.equal(enforced.exitCode, 1);
-    for (const enforce of [true, false]) {
-      assert.equal(report(undefined, enforce).exitCode, 0);
-      assert.doesNotMatch(report(undefined, enforce).line, /^::/u);
+  it("落とさない PR は注釈を出して成功にし、落とす PR は失敗にする", () => {
+    const older = report({ problem: "足りない", enforced: false });
+    assert.match(older.line, /^::warning title=pr-size::足りない。直し方: https:/u);
+    assert.equal(older.exitCode, 0);
+    const newer = report({ problem: "足りない", enforced: true });
+    assert.match(newer.line, /^::error title=pr-size::足りない/u);
+    assert.equal(newer.exitCode, 1);
+    for (const enforced of [true, false]) {
+      const passed = report({ problem: undefined, enforced });
+      assert.equal(passed.exitCode, 0);
+      assert.doesNotMatch(passed.line, /^::/u);
     }
+  });
+
+  it("境目より前に作られた PR だけを外し、作られた時刻を読めなければ落とす側にする", () => {
+    assert.ok(Number.isFinite(ENFORCE_FROM));
+    assert.equal(isEnforced({ created_at: OLDER }), false);
+    assert.equal(isEnforced({ created_at: PULL.created_at }), true);
+    for (const pull of [{}, { created_at: null }, { created_at: "x" }])
+      assert.equal(isEnforced(pull), true, JSON.stringify(pull));
   });
 
   it("出来事の本文でなく今の PR を読み、GitHub が落ちたら通さない", async () => {
@@ -166,14 +187,19 @@ describe("結果を出す", () => {
       INPUT_TOKEN: "t",
     };
     const files = [file("a.ts", 401)];
-    const github = (body: string, filesStatus: number) => (url: string) =>
+    const github = (body: string, filesStatus: number, created_at?: string) => (url: string) =>
       Promise.resolve(
         url.endsWith("/pulls/7")
-          ? new Response(JSON.stringify(pullOf(files, { body })))
+          ? new Response(JSON.stringify(pullOf(files, { body, ...(created_at && { created_at }) })))
           : new Response(JSON.stringify(files), { status: filesStatus }),
       );
-    assert.match(await run(env, github("", 200)), /401 行/u);
-    assert.equal(await run(env, github(GOOD, 200)), undefined);
+    const failed = await run(env, github("", 200));
+    assert.match(failed.problem, /401 行/u);
+    assert.equal(report(failed).exitCode, 1);
+    assert.equal(report(await run(env, github(GOOD, 200))).exitCode, 0);
+    const older = report(await run(env, github("", 200, OLDER)));
+    assert.match(older.line, /^::warning .*401 行/u);
+    assert.equal(older.exitCode, 0);
     await assert.rejects(run(env, github("", 500)), /HTTP 500/u);
     await assert.rejects(
       run(env, () => Promise.resolve(new Response("", { status: 404 }))),
@@ -181,7 +207,7 @@ describe("結果を出す", () => {
     );
   });
 
-  it("シンボリックリンク越しでも確かめ、読めなければ、知らせるだけの間も落ちる", () => {
+  it("シンボリックリンク越しでも確かめ、読めなければ落ちる", () => {
     const link = join(mkdtempSync(join(tmpdir(), "pr-size-")), "check.mjs");
     symlinkSync(join(import.meta.dirname, "../../.github/actions/pr-size/check.mjs"), link);
     const env = { GITHUB_EVENT_PATH: "/nonexistent" };
