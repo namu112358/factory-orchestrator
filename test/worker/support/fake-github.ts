@@ -34,6 +34,7 @@
  *   `issue_url` は、置いた `repository`（無ければ呼ばれたリポジトリ）のその Issue。`written` に置いた欄（書いた人・時刻）も入る）
  * - `GET /repos/{owner}/{repo}/pulls`: PR（`pulls` に置いたもの）
  * - `GET /repos/{owner}/{repo}/pulls/{n}`: 1 つの PR（知らない番号は 404。土台との衝突 `mergeable`・`mergeable_state` はここだけ）
+ * - `GET /repos/{owner}/{repo}/commits/{ref}/statuses`: commit status（`statuses` に置いたもの。`statusesAnswer` を置けば、その失敗）
  * - `GET /repos/{owner}/{repo}/commits/{ref}/check-runs`: チェック（`checks` に ref（SHA かブランチの名前）で置いたもの。無ければ空。ページの分け方は出来事と同じ）
  * - `GET /repos/{owner}/{repo}/compare/{base}...{head}`: 頭が head の PR の `behindBy`（無ければ 0）を behind_by に返す
  * - `GET /repos/{owner}/{repo}/pulls/{n}/reviews`: レビュー（`reviews` に置いたもの。無ければ空）
@@ -153,6 +154,14 @@ export class FakeGithub {
       details_url?: string;
     }[]
   >();
+  /** commit → 付いた commit status。新しい順 */
+  readonly statuses = new Map<
+    string,
+    { context: string; state: string; creator?: { login: string }; updated_at?: string }[]
+  >();
+  /** 置くと、commit status を読む口がこの答えを返す */
+  statusesAnswer: { status: number; message: string; headers?: Record<string, string> } | null =
+    null;
   /** Issue → 前提（POST /issues/{n}/dependencies/blocked_by で結んだもの） */
   readonly dependencies = new Map<number, number[]>();
   /** 子 → 親 */
@@ -926,10 +935,17 @@ export class FakeGithub {
       const found = this.pulls.find((p) => p.sha === compare[1]);
       return Response.json({ status: "diverged", behind_by: found?.behindBy ?? 0, ahead_by: 1 });
     }
-    const checks = /^\/commits\/([^/]+)\/check-runs$/u.exec(path);
-    if (!checks) return null;
-    const all = this.checks.get(checks[1]) ?? [];
+    const read = /^\/commits\/([^/]+)\/(check-runs|statuses)$/u.exec(path);
+    if (!read) return null;
+    if (read[2] === "statuses") return this.statusesRead(read[1], query, url);
+    const all = this.checks.get(read[1]) ?? [];
     return pageOf(all, query, url, (rows) => ({ check_runs: rows }));
+  }
+
+  private statusesRead(sha: string, query: URLSearchParams, url?: URL): Response {
+    if (this.statusesAnswer === null) return pageOf(this.statuses.get(sha) ?? [], query, url);
+    const { status, message, headers = {} } = this.statusesAnswer;
+    return Response.json({ message }, { status, headers });
   }
 }
 

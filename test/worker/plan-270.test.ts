@@ -167,7 +167,7 @@ describe("土台が進んだら、開いた PR のある Issue を見直す（Is
     expect(
       (await reads(9802)) - readsBefore[9802],
       "読みは 1 回の見直しの分だけ",
-    ).toBeLessThanOrEqual(5);
+    ).toBeLessThanOrEqual(6);
     expect((await reviews(9803)) - before[9803], "PR の無い Issue は見直さない").toBe(0);
     expect((await reads(9803)) - readsBefore[9803]).toBe(0);
   });

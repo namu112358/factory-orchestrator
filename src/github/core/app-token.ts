@@ -144,6 +144,7 @@ const READ_PERMISSION_NAMES = [
   "metadata",
   "pull_requests",
   "repository_hooks",
+  "statuses",
 ] as const;
 
 /**
