@@ -1,7 +1,7 @@
 name: PR size
 
 # 400 行を超えた PR の本文に、これ以上分けられない根拠があるかを確かめる（docs/jobs/implement.md の「PR の大きさ」）。秘密の値は使わない。
-# 今は知らせるだけ（落とすかは check.mjs の ENFORCE）。本文を直したら確かめ直す（edited）ので、重い ci.yml の check と分ける。
+# マージの必須チェック（.mergify.yml）だが、根拠が無くても、今は知らせるだけ（落とすかは check.mjs の ENFORCE）。本文を直したら確かめ直す（edited）ので、重い ci.yml の check と分ける。
 on:
   pull_request:
     types: [opened, synchronize, reopened, edited]
