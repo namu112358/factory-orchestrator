@@ -10,7 +10,7 @@ import { forgetStoredApps, withStoredApp } from "../../src/dispatch/stored-app.t
 import { publishToConsole } from "../../src/dispatch/stored-ports.ts";
 import worker from "../../src/index.ts";
 import { testAppPem } from "./support/app-key.ts";
-import { sign } from "./support/factory.ts";
+import { sign } from "./support/inputs.ts";
 import { newKey } from "./support/stored-port.ts";
 
 const PEM = "-----BEGIN RSA PRIVATE KEY-----\ntest-not-a-real-key\n-----END RSA PRIVATE KEY-----";

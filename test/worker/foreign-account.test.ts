@@ -9,7 +9,7 @@ import type { Director } from "../../src/director/director.ts";
 import { forgetReadTokens } from "../../src/github/read-token.ts";
 import { handleGithub } from "../../src/ingest/ingest.ts";
 import { testAppPem } from "./support/app-key.ts";
-import { issueLabel, sign, T0 } from "./support/factory.ts";
+import { issueLabel, sign, T0 } from "./support/inputs.ts";
 
 type Delivery = {
   event: string;

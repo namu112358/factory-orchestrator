@@ -11,8 +11,9 @@ import { RETRY_MS } from "../../src/director/director.ts";
 import { forgetReadTokens } from "../../src/github/read-token.ts";
 import { handleState } from "../../src/telemetry/state.ts";
 import { testAppPem } from "./support/app-key.ts";
-import { Factory, MIN } from "./support/factory.ts";
+import { Factory } from "./support/factory.ts";
 import { FAKE_INSTALLATION_TOKEN, FAKE_REPOSITORY } from "./support/fake-github.ts";
+import { MIN } from "./support/inputs.ts";
 import { GO } from "./support/plan-flow.ts";
 import { clearRecords } from "./support/records.ts";
 

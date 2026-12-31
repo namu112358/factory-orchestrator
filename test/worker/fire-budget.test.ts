@@ -5,8 +5,9 @@
 import { runInDurableObject } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { Factory, HOUR, MIN } from "./support/factory.ts";
+import { Factory } from "./support/factory.ts";
 import { FakeFire } from "./support/fake-fire.ts";
+import { HOUR, MIN } from "./support/inputs.ts";
 import { checks, fires, GO, implemented, label, poke, SHA } from "./support/plan-flow.ts";
 import { clearRecords } from "./support/records.ts";
 

@@ -12,8 +12,9 @@ import rebuildPulls from "../../queries/rebuild-pull-requests.sql?raw";
 import rebuildReviews from "../../queries/rebuild-reviews.sql?raw";
 import { RETRY_MS } from "../../src/director/director.ts";
 import { PULLFROG_APP_SLUG, PULLFROG_CHECK_NAME } from "../../src/flow/core/rules.ts";
-import { Factory, MIN, pullRepos } from "./support/factory.ts";
+import { Factory } from "./support/factory.ts";
 import { FAKE_REPOSITORY } from "./support/fake-github.ts";
+import { MIN, pullRepos } from "./support/inputs.ts";
 import { checks, start } from "./support/plan-flow.ts";
 import { clearRecords, rows } from "./support/records.ts";
 

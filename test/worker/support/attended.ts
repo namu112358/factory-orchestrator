@@ -2,8 +2,9 @@
 import { expect } from "vitest";
 
 import { ROUTINE_PR_AUTHOR } from "../../../src/flow/core/rules.ts";
-import { type Factory, pullRequest } from "./factory.ts";
+import type { Factory } from "./factory.ts";
 import type { FakePull } from "./fake-github.ts";
+import { pullRequest } from "./inputs.ts";
 import { SHA } from "./plan-flow.ts";
 
 export const REF = "someone/thread-x";
