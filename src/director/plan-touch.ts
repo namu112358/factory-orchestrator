@@ -1,20 +1,30 @@
 /**
  * 触るファイルの重なり（core/overlap.ts）を、オーケストレーターの台帳（plan_issues の touch・touch_sha・touch_live・overlap_with）につなぐ
  */
+import { protectionOf } from "../dispatch/core/protected-paths.ts";
 import type { Job, Phase, Turn } from "../flow/core/types.ts";
 import type { PrFact } from "../github/core/pulls.ts";
 import type { ObservedRead, ObservedTouch } from "../github/observe.ts";
-import { blockersOf, touchRecord, touchReleased } from "./core/overlap.ts";
+import { chosenReviewScope, unreadSettingsOf } from "../repository/repository.ts";
+import {
+  blockersOf,
+  relaxedFor,
+  settledTouch,
+  touchRecord,
+  touchReleased,
+} from "./core/overlap.ts";
 import type { PlanHost } from "./plan-host.ts";
 import { type IssueRow, liveTouches, parseList, type TouchLedgers } from "./plan-store.ts";
 
 type PlanSql = Pick<SqlStorage, "exec">;
 
-export const touchLedgers = (host: PlanHost, now: number): TouchLedgers => ({
-  sql: host.sql,
-  pulls: host.pulls(),
-  now,
-});
+export function touchLedgers(host: PlanHost, now: number): TouchLedgers {
+  const env = host.env();
+  const { PROTECTED_PATHS } = env as { PROTECTED_PATHS?: string };
+  const protection = protectionOf(PROTECTED_PATHS, unreadSettingsOf(env));
+  const relaxed = relaxedFor(chosenReviewScope(env), protection);
+  return { sql: host.sql, pulls: host.pulls(), now, relaxed };
+}
 
 type TouchPull = { state: string; headSha: string; attended?: unknown };
 
@@ -30,7 +40,7 @@ export function overlapHold(
   return {
     held: (job) => {
       if (job !== "implement" || estimate === null) return false;
-      blocked = blockersOf(issue, estimate, liveTouches(ledgers, issue));
+      blocked = blockersOf(issue, estimate, liveTouches(ledgers, issue), ledgers.relaxed);
       return blocked.length > 0;
     },
     overlapWith: () => blocked,
@@ -41,8 +51,8 @@ export function overlapHold(
 type Released = (issues: readonly number[]) => void;
 
 /**
- * 見直した Issue の触るファイルと、動いているか・重なりで止めている Issue を覚える。動かなくなった・触るファイルが替わったら、
- * 重なりで止めている待ちを判定し直す。ask: 変更ファイルを読ませる Issue に合図を送る
+ * 見直した Issue の触るファイルと、動いているか・重なりで止めている Issue を覚える。動かなくなった・触るファイルが替わった・
+ * Approve 待ちに入ったら、重なりで止めている待ちを判定し直す。ask: 変更ファイルを読ませる Issue に合図を送る
  */
 export function noteTouch(
   ledgers: TouchLedgers,
@@ -62,18 +72,25 @@ export function noteTouch(
   const waiting = decided.turn === "waiting";
   // 実装の待ちが現れた: PR の変更ファイルをまだ読んでいない動いている Issue（実装中を除く）に読ませる（次の見直しで重なりに数える）
   if (enteredImplementWait(head, decided)) askUnread(sql, issue, ask);
-  const before = { files: parseList<string>(head.touch), sha: head.touch_sha };
+  const full = head.touch_full === 1;
+  const before = { files: parseList<string>(head.touch), sha: head.touch_sha, full };
   const record = recordOf(input, before);
   const overlapWith = waiting ? input.overlapWith : [];
   sql.exec(
-    "UPDATE plan_issues SET touch = ?, touch_sha = ?, touch_live = ?, overlap_with = ? WHERE issue = ?",
+    "UPDATE plan_issues SET touch = ?, touch_sha = ?, touch_full = ?, touch_live = ?, overlap_with = ? WHERE issue = ?",
     record.files === null ? null : JSON.stringify(record.files),
     record.sha,
+    record.full ? 1 : 0,
     record.live ? 1 : 0,
     overlapWith.length > 0 ? JSON.stringify(overlapWith) : null,
     issue,
   );
-  if (touchReleased({ files: before.files, live: head.touch_live === 1 }, record)) {
+  const was = {
+    files: before.files,
+    live: head.touch_live === 1,
+    settled: settledTouch(head.phase, full),
+  };
+  if (touchReleased(was, { ...record, settled: settledTouch(decided.phase, record.full) })) {
     releaseBlocked(ledgers, issue, released);
   }
 }
@@ -91,7 +108,7 @@ const countedPull = (pull: TouchPull | null): TouchPull | null =>
 
 function recordOf(
   { pull, touch, decided }: NoteInput,
-  before: { files: string[] | null; sha: string | null },
+  before: { files: string[] | null; sha: string | null; full: boolean },
 ): ReturnType<typeof touchRecord> {
   const files = touch?.files ?? null;
   return touchRecord({
@@ -150,8 +167,8 @@ function noteAttendedTouch(
   if (files === null) return;
   const before = parseList<string>(pulls.touchOf(pr));
   pulls.rememberTouch(pr, files, now);
-  const after = { files: files.paths, sha: files.sha, live: true };
-  if (touchReleased({ files: before, live: before !== null }, after)) {
+  const after = { files: files.paths, live: true, settled: false };
+  if (touchReleased({ files: before, live: before !== null, settled: false }, after)) {
     releaseBlocked(ledgers, pr, released);
   }
 }
@@ -182,7 +199,7 @@ function rejudge(ledgers: TouchLedgers, waits: readonly WaitRow[]): number[] {
   const live = liveTouches(ledgers, 0);
   const free: number[] = [];
   for (const w of waits) {
-    const blockers = blockersOf(w.issue, parseList<string>(w.touch), live);
+    const blockers = blockersOf(w.issue, parseList<string>(w.touch), live, ledgers.relaxed);
     const next = blockers.length === 0 ? null : JSON.stringify(blockers);
     if (next === null) free.push(w.issue);
     if (next !== w.overlap_with) {
