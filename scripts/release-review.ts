@@ -161,7 +161,8 @@ export const reviewComment = (pulls: readonly Merged[], repository: string, dire
   const of = (kind: ChangeKind): Row[] =>
     read.filter((p) => p.found?.kind === kind).map((p) => ({ ...p, reason: p.found!.reason }));
   const [big, guard, risky] = [of("大きい"), of("守りを弱める"), of("リスクが高い")];
-  const [cost, small, same] = [of("費用が増える"), of("小さい"), of("変わらない")];
+  const [heavy, cost] = [of("重いが取り消せる"), of("費用が増える")];
+  const [small, same] = [of("小さい"), of("変わらない")];
   const unknown = read.filter((p) => p.found === undefined).map((p) => ({ ...p, reason: "" }));
   const head = [
     `${MARKER}\n## 配る前に見る変更`,
@@ -183,6 +184,7 @@ export const reviewComment = (pulls: readonly Merged[], repository: string, dire
         `### 守りを弱める・権限や払うお金の上限を広げる変更（${guard.length} 件）\n\n${content}`,
     ),
     ...section(risky, (content) => `### リスクが高い変更（${risky.length} 件）\n\n${content}`),
+    ...section(heavy, (content) => `### 重いが取り消せる変更（${heavy.length} 件）\n\n${content}`),
     ...section(cost, (content) => `### 費用が増える変更（${cost.length} 件）\n\n${content}`),
     ...section(
       unknown,
