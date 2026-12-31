@@ -48,7 +48,7 @@ export const workerUrlOf = async (env: PortsEnv, account: string): Promise<strin
 /** 届いたかは、本体の Worker の答えでなく、D1 の結果で見る */
 export async function notifyWorker(
   url: string,
-  id: string,
+  id: string | undefined,
   { fetch: fetcher, timeoutMs }: { fetch: typeof fetch; timeoutMs: number },
 ): Promise<void> {
   try {
@@ -63,6 +63,30 @@ export async function notifyWorker(
     if (!response.ok) console.error("本体の Worker が頼みを断りました", response.status);
   } catch (error) {
     console.error("本体の Worker に頼みを知らせられませんでした", error);
+  }
+}
+
+/** 画面の保存を長く待たせない */
+const RECHECK_TIMEOUT_MS = 5000;
+
+/**
+ * 承認の要否が変わる変更を保存した後に、開いている PR を判定し直させる。届かなくても保存は成功のままにする（毎時の判定し直しが拾う）
+ */
+export async function askRecheck(
+  env: PortsEnv,
+  who: Session,
+  account: string,
+  { repository, fetch: fetcher }: { repository: string; fetch: typeof fetch },
+): Promise<void> {
+  try {
+    const target = await targetOf(env, who, account, repository);
+    if (target === null || target.url === null) return;
+    await notifyWorker(`${target.url}/r/${target.repository}/recheck`, undefined, {
+      fetch: fetcher,
+      timeoutMs: RECHECK_TIMEOUT_MS,
+    });
+  } catch (error) {
+    console.error("承認の要否の判定し直しを頼めませんでした", repository, error);
   }
 }
 

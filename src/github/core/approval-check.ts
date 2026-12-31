@@ -12,7 +12,7 @@ const ApprovalCheckRequestSchema = record({
   kind: v.literal("approval-check"),
   pr: positiveInt,
   sha: v.string(),
-  /** 毎時の判定し直し。同じ答えがもう付いていれば書かない */
+  /** 開いている PR の判定し直し。同じ答えがもう付いていれば書かない */
   recheck: v.optional(v.boolean()),
 });
 
@@ -41,6 +41,14 @@ export function approvalCheckRequestOf(
     ? { kind: "approval-check", pr, sha: head.sha }
     : null;
 }
+
+/** 開いている PR を全部判定し直す頼み。承認の取り消しと「レビューする対象」の変更では、PR の出来事が届かないため */
+const ApprovalSweepRequestSchema = record({ kind: v.literal("approval-sweep") });
+
+export type ApprovalSweepRequest = v.InferOutput<typeof ApprovalSweepRequestSchema>;
+
+export const isApprovalSweepRequest = (x: unknown): x is ApprovalSweepRequest =>
+  v.is(ApprovalSweepRequestSchema, x);
 
 const openPulls = v.array(record({ number: positiveInt, head: record({ sha: v.string() }) }));
 

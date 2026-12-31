@@ -640,6 +640,11 @@ export class Director extends DurableObject<Env> {
     return promiseOf(() => this.permissions.remember(login, writer, this.now()));
   }
 
+  /** 承認の要否が変わる変更を、まだ判定し直していなければ取る（`POST /recheck`） */
+  takeApprovalChange(at: number): Promise<boolean> {
+    return promiseOf(() => this.scope.takeApprovalChange(at));
+  }
+
   /** このリポジトリの PR に付くはずの門のチェックの名前（plan-gates.ts） */
   knownGates(): Promise<string[]> {
     return promiseOf(() => knownGates(this.meter.sql, this.now()));

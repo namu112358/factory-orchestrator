@@ -21,6 +21,7 @@ import { forwardPendingSafely } from "./ingest/forward.ts";
 import { handleGithub, handleSignal } from "./ingest/ingest.ts";
 import { recordRejection, registryUnavailable, reject, rejectJson } from "./ingest/rejection.ts";
 import { uninstallForeign } from "./ingest/uninstall.ts";
+import { handleApprovalSweep, handleRecheck } from "./reconcile/approval-recheck.ts";
 import { watchDeploy } from "./reconcile/deploy-watch.ts";
 import { keepFindings } from "./reconcile/findings.ts";
 import { watchHooks } from "./reconcile/hook-watch.ts";
@@ -113,6 +114,7 @@ const ROUTES: Record<string, Route> = {
   "/work": { method: "POST", handle: (request, env) => handleSessionWork(request, env) },
   "/trial": { method: "POST", handle: (request, env) => handleLabelTrial(request, env) },
   "/policy": { method: "POST", handle: (request, env) => handlePolicyComment(request, env) },
+  "/recheck": { method: "POST", handle: (_request, env) => handleRecheck(env) },
   "/resume": { method: "POST", handle: (request, env) => handleAccountResume(request, env) },
   "/slack": {
     method: "POST",
@@ -207,6 +209,7 @@ async function handleBatch(batch: MessageBatch<unknown>, env: Env): Promise<void
   if (kind === "github-sync") {
     return await handleGithubSyncBatch(batch, env, {
       slackPress: (message) => Promise.resolve(handleSlackPress(message)),
+      approvalSweep: (message) => handleApprovalSweep(message, env),
     });
   }
   if (kind === "issue-label") return await handleIssueLabelBatch(batch, env);
