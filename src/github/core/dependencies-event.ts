@@ -45,6 +45,6 @@ export function unblockedRequestOf(event: string, payload: unknown): UnblockedRe
   const p = read(eventShape, payload);
   if (p?.action !== "blocked_by_removed") return null;
   const { number: issue, state, repository_url } = p.blocked_issue;
-  if (issue === null || state !== "open" || !isOwnUrl(repository_url, p.repository)) return null;
-  return { kind: "unblocked", issue };
+  if (issue === null || state !== "open") return null;
+  return isOwnUrl(repository_url, p.repository) ? { kind: "unblocked", issue } : null;
 }

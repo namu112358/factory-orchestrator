@@ -98,14 +98,21 @@ async function handleIssueKind(
 ): Promise<boolean> {
   const body = message.body;
   if (isAutoIssueRequest(body)) await handleAutoIssue(message, body, env, d);
-  else if (isParentIssueRequest(body)) await handleParentIssue(message, body, env, d);
-  else if (isParentReopenRequest(body)) await handleParentReopen(message, body, env, d);
   else if (isStaleSessionRequest(body))
     await handleStaleSession(message, body, { env, director, d });
   else if (isWorkingAssigneeRequest(body)) await handleWorkingAssignee(message, body, env, d);
   else if (isSplitRequest(body)) await handleSplit(message, body, env, d);
   else if (isProposalCheckRequest(body)) await handleProposalCheck(message, body, env, d);
   else if (isUnblockedRequest(body)) await handleUnblocked(message, body, env);
+  else return handleParentKind(message, env, d);
+  return true;
+}
+
+/** 親の Issue を閉じる・開け直す件を受けたら true */
+async function handleParentKind(message: Message<unknown>, env: Env, d: Deps): Promise<boolean> {
+  const body = message.body;
+  if (isParentIssueRequest(body)) await handleParentIssue(message, body, env, d);
+  else if (isParentReopenRequest(body)) await handleParentReopen(message, body, env, d);
   else return false;
   return true;
 }
