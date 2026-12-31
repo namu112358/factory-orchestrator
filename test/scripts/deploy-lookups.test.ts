@@ -45,23 +45,23 @@ describe("subdomainOf", () => {
   });
 
   it("まだ無い・届かない・権限が無い・読めない答えでは、理由を返す（答えの中身は入れない）", () => {
-    const secret = "do-not-print";
+    const unprintable = "do-not-print";
     const cases: [Answer, RegExp][] = [
       [
-        { status: 404, body: { errors: [{ message: secret }] } },
+        { status: 404, body: { errors: [{ message: unprintable }] } },
         /まだ無いか、アカウントの ID が違う/u,
       ],
       [ok({ subdomain: null }), /まだ無い/u],
       [ok({}), /まだ無い/u],
       [{ status: 0, body: undefined }, /届かない/u],
       [
-        { status: 403, body: { errors: [{ message: secret }] } },
+        { status: 403, body: { errors: [{ message: unprintable }] } },
         /HTTP 403.*Workers Scripts の編集/u,
       ],
       [{ status: 401, body: undefined }, /HTTP 401/u],
-      [{ status: 500, body: secret }, /HTTP 500/u],
-      [{ status: 200, body: secret }, /まだ無い/u],
-      [ok({ subdomain: `x\n::add-mask::${secret}` }), /読めない/u],
+      [{ status: 500, body: unprintable }, /HTTP 500/u],
+      [{ status: 200, body: unprintable }, /まだ無い/u],
+      [ok({ subdomain: `x\n::add-mask::${unprintable}` }), /読めない/u],
       [ok({ subdomain: "a.b" }), /読めない/u],
       [ok({ subdomain: 1 }), /読めない/u],
     ];
@@ -69,7 +69,7 @@ describe("subdomainOf", () => {
       const found = subdomainOf(answer);
       assert.equal(found.ok, false);
       assert.match(reasonOf(found), reason);
-      assert.ok(!reasonOf(found).includes(secret));
+      assert.ok(!reasonOf(found).includes(unprintable));
     }
   });
 });
