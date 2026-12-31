@@ -28,14 +28,14 @@ export function parsePortOrderChange(body: unknown): PortOrderChange | null {
 
 /**
  * 今の使い方。台帳の設定が勝ち、無ければ base（本体の Worker の環境の値で決まるもの。まだ伝わっていなければ null）。
- * 台帳の知らない値は、本体の Worker と同じ読み方で first になる
+ * 台帳の知らない値は、本体の Worker と同じ読み方で first になる。saved は、台帳に書いてあるままの値（無ければ null）
  */
 export function portOrderOf(
   settings: string,
   base: FirePortOrder | null,
-): { order: FirePortOrder | null; malformed: boolean } {
+): { order: FirePortOrder | null; saved: string | null; malformed: boolean } {
   const read = parseSettings(settings);
-  const saved = read.settings[PORT_ORDER_NAME];
-  const order = saved === undefined ? base : parseFirePortOrder(saved).order;
-  return { order, malformed: read.malformed };
+  const saved = read.settings[PORT_ORDER_NAME] ?? null;
+  const order = saved === null ? base : parseFirePortOrder(saved).order;
+  return { order, saved, malformed: read.malformed };
 }

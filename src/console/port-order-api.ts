@@ -35,13 +35,13 @@ export const listPortOrders = (env: PortsEnv, who: Session, account: string): Pr
     return { status: 200, body: { order: base, repositories } };
   });
 
-/** 書かない理由（無ければ null）。もう頼んだ使い方なら、画面が古くても断らない（返事だけが失われた後の送り直し） */
+/** 書かない理由（無ければ null）。もう頼んだ使い方を保存してあれば、画面が古くても断らない（返事だけが失われた後の送り直し） */
 function refusal(
-  { order: now, malformed }: ReturnType<typeof portOrderOf>,
+  { order: now, saved, malformed }: ReturnType<typeof portOrderOf>,
   { order, shown }: PortOrderChange,
 ): ApiAnswer | null {
   if (malformed) return MALFORMED;
-  return now === order || now === shown
+  return saved === order || now === shown
     ? null
     : refuse(409, "画面の使い方が、今の使い方と違います。読み直してください");
 }
@@ -57,7 +57,8 @@ async function change(
   const row = rowNamed(rows, repository);
   if (row === undefined) return refuse(400, "本体の Worker が見ていないリポジトリです");
   const current = portOrderOf(row.settings, base);
-  const changed = current.order !== order;
+  // 環境の値と同じでも書く。書かないと、環境の値が変わったときに、選んだ使い方まで変わる
+  const changed = current.saved !== order;
   const setting = { row, name: PORT_ORDER_NAME, value: order, now };
   const refused = refusal(current, asked) ?? (changed ? await writeSetting(env, setting) : null);
   return refused ?? { status: 200, body: { changed, order } };

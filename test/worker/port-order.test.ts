@@ -88,6 +88,18 @@ describe("起動用 API の使い方の変更", () => {
     expect(await used({ FIRE_PORT_ORDER: "most-room" })).toBe("first");
   });
 
+  it("環境の値と同じ使い方を選んでも保存し、後で環境の値が変わっても、選んだ使い方のまま", async () => {
+    await facts({ fire_port_order: "rotate" });
+    const boss = await signIn("code-admin");
+    expect((await put(boss, "rotate", "first")).status, "画面の値が古い").toBe(409);
+    expect(await (await put(boss, "rotate", "rotate")).json()).toEqual({
+      changed: true,
+      order: "rotate",
+    });
+    expect(JSON.parse((await settings()) ?? "")).toEqual({ FIRE_PORT_ORDER: "rotate" });
+    expect(await used({ FIRE_PORT_ORDER: "first" })).toBe("rotate");
+  });
+
   it("本体の Worker がまだ値を伝えていなければ null と答え、そのままでも選べる", async () => {
     await facts({ app: true });
     const boss = await signIn("code-admin");
