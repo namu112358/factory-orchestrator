@@ -31,7 +31,7 @@ type Work = {
   row: SplitRow;
   plan: SplitPlan;
   labels: string[];
-  /** 子の担当者にする人を、試す順に */
+  /** 子の担当者にする人を、試す順に（分割を認めた人は、手を取ってから先頭に足す） */
   owners: string[];
   env: Env;
   github: SplitClient;
@@ -110,9 +110,7 @@ async function approve(
   const { plan } = parsed;
   const unfit = await unfitReason({ request, row, issue, plan, github }, env, d.now());
   if (unfit !== null) return unfit;
-  // 作り始めた後の続きなら、先に認めた人のままにする（台帳の印と同じ）
-  const approver = row.approved_at === null ? request.login : row.approved_by;
-  const owners = assigneeCandidates([login(approver), ...issue.assignees, login(issue.author)]);
+  const owners = assigneeCandidates([...issue.assignees, login(issue.author)]);
   const work = { issue: request.issue, row, plan, labels: issue.labels, owners, env };
   await buildAlone({ ...work, github, store, d }, issue.body ?? "", request.login);
   return "split";
@@ -201,7 +199,10 @@ async function buildAlone(w: Work, body: string, approver: string): Promise<void
     // 手を取る前に読んだ行では、先の受け手が作り始めていたかが分からない
     const row = (await w.store.latest()) ?? w.row;
     await w.store.approve(id, approver, w.d.now());
-    await build({ ...w, row }, body);
+    // 作り始めた後の続きなら、先に認めた人のままにする（台帳の印と同じ）
+    const first = row.approved_at === null ? approver : row.approved_by;
+    const owners = assigneeCandidates([login(first), ...w.owners]);
+    await build({ ...w, row, owners }, body);
   } finally {
     await w.store.release(id);
   }

@@ -525,6 +525,45 @@ describe("子を始める途中の失敗", () => {
     expect(f.github.labelsOf(9836)).toEqual(["priority:p2", "type:epic"]);
   });
 
+  it("担当者の書き込みを GitHub が受けなくても、合図を付けて分割は終わる", async () => {
+    const f = await live();
+    const id = await propose(f, 9838);
+    const real = f.github.fetch;
+    f.github.fetch = (input, init) =>
+      new Request(input, init).url.endsWith("/assignees")
+        ? Promise.resolve(Response.json({ message: "Forbidden" }, { status: 403 }))
+        : real(input, init);
+    await comment(f, 9838, `/split ${id}`);
+    await f.settle();
+    const store = numbers(f).get("store") ?? 0;
+    expect(f.github.assigneesOf(store)).toEqual([]);
+    expect(f.github.labelsOf(store)).toContain("next:refine");
+    expect(f.github.labelsOf(9838)).toEqual(["priority:p2", "type:epic"]);
+  });
+
+  it("途中で止まった後に別の人が認めても、子の担当者は先に認めた人にする", async () => {
+    const f = await live();
+    f.github.permissions.set("second", "admin");
+    const id = await propose(f, 9839);
+    const real = f.github.fetch;
+    let down = true;
+    f.github.fetch = (input, init) =>
+      down && new Request(input, init).url.endsWith("/sub_issues")
+        ? Promise.resolve(new Response(null, { status: 502 }))
+        : real(input, init);
+    await comment(f, 9839, `/split ${id}`);
+    for (let i = 0; i < GITHUB_SYNC_MAX_ATTEMPTS; i++) {
+      await f.advance(HOUR);
+      await f.settle();
+    }
+    down = false;
+    await comment(f, 9839, `/split ${id}`, "second");
+    await f.settle();
+    const made = [...numbers(f).values()];
+    expect(made).toHaveLength(2);
+    for (const issue of made) expect(f.github.assigneesOf(issue)).toEqual(["boss"]);
+  });
+
   it("止める印を外す前の失敗では、人が替えた担当者を残して続ける", async () => {
     const f = await live();
     const id = await propose(f, 9837);
