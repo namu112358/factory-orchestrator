@@ -18,7 +18,10 @@ const spanSchema = v.variant("kind", [
     kind: v.literal("agent"),
     role: v.picklist(["main", "review", "unknown"]),
     model: v.nullable(v.string()),
+    cost_usd: v.nullable(v.number()),
     cost_estimate: v.nullable(v.string()),
+    ai_calls: v.number(),
+    tool_calls: v.number(),
   }),
   v.object({
     ...common,
