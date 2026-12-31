@@ -16,20 +16,18 @@ import { join } from "node:path";
 import { text } from "node:stream/consumers";
 
 import { stepsIn } from "./push.mjs";
-import { git, NEW, Refs } from "./refs.mjs";
+import { git, isPushed, NEW, Refs } from "./refs.mjs";
+import { observes, repositoryAt } from "./worker.mjs";
 
 /** @typedef {{ root: string, store: string, sha: string }} Target store は、記録の置き場 */
 
-const REMOTE = /[/:](?<name>[\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/u;
 /** フックの時間切れ（10 秒）より先に諦める */
 const ASK_TIMEOUT_MS = 5_000;
 const MARK_KEEP_MS = 60 * 60_000;
 
 /** @param {Target} target */
 const isSettled = ({ root, store, sha }) =>
-  sha !== NEW &&
-  (existsSync(join(store, `${sha}.jsonl`)) ||
-    git(root, "rev-list", "-n1", sha, "--not", "--remotes=origin") === "");
+  sha !== NEW && (existsSync(join(store, `${sha}.jsonl`)) || isPushed(root, sha));
 
 /**
  * 記録の要る push。もう origin にある commit と、記録のある commit は除く
@@ -71,20 +69,6 @@ function isTaken(store, id) {
   }
 }
 
-/**
- * 本体の Worker の `GET /local-ci`（台帳に無ければ 404）
- * @param {string} worker 環境の値に、リポジトリの頭（`/r/<owner>/<name>`）まで入れてあることがある
- * @param {string} name
- * @param {RequestInit} init
- * @param {typeof fetch} send
- */
-async function observes(worker, name, init, send) {
-  const base = worker.replace(/(?:\/r\/[^/]+\/[^/]+)?\/?$/u, "");
-  const answer = await send(`${base}/r/${name}/local-ci`, init);
-  if (!answer.ok && answer.status !== 404) throw new Error(`HTTP ${answer.status}`);
-  return answer.ok && (await answer.json()).mode === "observe";
-}
-
 /** @param {Target} target */
 function reasonOf({ root, sha }) {
   const how = `数分かかることがあるので、裏で流して待つ。落ちた検査があっても、流してあれば送れる（CI の答えと比べる記録を貯めるため）:
@@ -103,8 +87,7 @@ function byRepository(targets) {
   /** @type {Map<string, Target>} */
   const found = new Map();
   for (const target of targets.toReversed()) {
-    const url = git(target.root, "remote", "get-url", "origin") ?? "";
-    const name = REMOTE.exec(url)?.groups?.name;
+    const name = repositoryAt(target.root);
     if (name !== undefined) found.set(name, target);
   }
   return found;
