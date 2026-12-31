@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { type RefObject, useEffect, useRef, useState } from "react";
+import { type RefObject, useRef, useState } from "react";
 
 import { ErrorNote } from "@/components/error-note";
 import { IssueLink } from "@/components/issue-link";
@@ -72,12 +72,6 @@ export function PolicyDialog(props: Props) {
   const { shown, note, approve } = useApprove(props);
   // finalFocus は初めに描いたときの関数が呼ばれるので、今の姿は ref から読ませる
   const sent = useRef(false);
-  const notes = useRef<HTMLDivElement>(null);
-  const told = note !== null || approve.error !== null;
-  // 押したボタンは案の下にある。替わった案を、知らせから順に読めるようにする
-  useEffect(() => {
-    if (told) notes.current?.focus();
-  }, [told]);
   return (
     <Dialog open onOpenChange={(open) => !open && !approve.isPending && onClose()}>
       <DialogContent
@@ -93,11 +87,7 @@ export function PolicyDialog(props: Props) {
             <IssueLink repository={repository} issue={{ issue: shown.issue, title }} />
           </p>
         </DialogHeader>
-        {told && (
-          <div ref={notes} tabIndex={-1} className="grid gap-2 outline-none">
-            {note === null ? <ErrorNote error={approve.error} /> : <p role="status">{note}</p>}
-          </div>
-        )}
+        <Notes note={note} error={approve.error} />
         {note !== GONE && <PolicyText text={shown.text} />}
         {admin && note !== GONE && (
           <div className="grid gap-3 border-t pt-4">
@@ -125,6 +115,17 @@ export function PolicyDialog(props: Props) {
         )}
       </DialogContent>
     </Dialog>
+  );
+}
+
+/** 押したボタンは案の下にある。替わった案を、知らせから順に読めるようにする */
+const focus = (box: HTMLElement | null) => box?.focus();
+function Notes({ note, error }: Readonly<{ note: string | null; error: Error | null }>) {
+  if (note === null && error === null) return null;
+  return (
+    <div ref={focus} tabIndex={-1} className="grid gap-2 outline-none">
+      {note === null ? <ErrorNote error={error} /> : <p role="status">{note}</p>}
+    </div>
   );
 }
 
