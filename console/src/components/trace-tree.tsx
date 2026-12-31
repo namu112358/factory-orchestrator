@@ -57,23 +57,38 @@ function press(row: HTMLElement | undefined, what: "toggle" | "select"): void {
 
 type TreeProps = Readonly<{
   tree: readonly Node[];
+  /** 絞り込みごとに違う文字 */
+  scope: string;
   range: Range;
   selected: string | null;
   onSelect: (id: string) => void;
 }>;
 
-/** スパンの木。Tab で止まるのは 1 行だけで、中は矢印のキーで移る */
-export function TraceTree({ tree, range, selected, onSelect }: TreeProps) {
+/** 開け閉めを絞り込みごとに分けて覚え、絞り込みを消したら元の開け閉めに戻す */
+function useRows(tree: readonly Node[], scope: string) {
   const [toggled, setToggled] = useState<ReadonlySet<string>>(new Set());
+  const rows = useMemo(
+    () => rowsOf(tree, (id) => toggled.has(`${scope}:${id}`)),
+    [tree, scope, toggled],
+  );
+  const toggle = useCallback(
+    (id: string) => {
+      const key = `${scope}:${id}`;
+      setToggled((before) => {
+        const after = new Set(before);
+        if (!after.delete(key)) after.add(key);
+        return after;
+      });
+    },
+    [scope],
+  );
+  return { rows, toggle };
+}
+
+/** スパンの木。Tab で止まるのは 1 行だけで、中は矢印のキーで移る */
+export function TraceTree({ tree, scope, range, selected, onSelect }: TreeProps) {
   const [focused, setFocused] = useState<string | null>(null);
-  const rows = useMemo(() => rowsOf(tree, toggled), [tree, toggled]);
-  const toggle = useCallback((id: string) => {
-    setToggled((before) => {
-      const after = new Set(before);
-      if (!after.delete(id)) after.add(id);
-      return after;
-    });
-  }, []);
+  const { rows, toggle } = useRows(tree, scope);
   // 読み直しで行が消えても、Tab で入れるようにする
   const index = Math.max(
     rows.findIndex(({ node }) => node.id === focused),
@@ -87,6 +102,8 @@ export function TraceTree({ tree, range, selected, onSelect }: TreeProps) {
     if (typeof move === "number") shown[move]?.focus();
     else press(shown[index], move);
   };
+  // 呼ぶ側で外すと、覚えた開け閉めが消える
+  if (rows.length === 0) return null;
   return (
     <div className="relative border-t px-2 @2xl/main:px-4">
       <Backdrop range={range} />
