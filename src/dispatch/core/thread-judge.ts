@@ -285,7 +285,7 @@ export function codeAround(file: HeadFile | undefined, line: number | null): Kep
 export const KEEP_CHARS = 8000;
 const KEEP_REPLIES = 40;
 
-export type KeptReply = { by: WriterKind; text: string | null };
+type KeptReply = { by: WriterKind; text: string | null };
 
 /** 控えの文の列。残さなかった文は null にし、dropped にどれをなぜ残さなかったかだけを残す */
 export type KeptTexts = {
