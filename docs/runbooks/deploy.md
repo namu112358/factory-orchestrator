@@ -94,7 +94,7 @@ Worker の値は、**Worker ごとの GitHub の環境（Environment）1 つ**�
 
 1. **Actions に PR を作らせる。** リポジトリの Settings → Actions → General → Workflow permissions で、「Allow GitHub Actions to create and approve pull requests」を入れます（無いと、release-please が版の PR を作れずに止まる）。
 2. **承認の環境を作る。** リポジトリの Settings → Environments → New environment で、名前を `deploy-approval` にします。
-   - Required reviewers に、マイグレーションを当ててよい人を置きます。
+   - Required reviewers に、マイグレーションを当ててよい人を置きます。空だと、印があっても `approve` は待たずに通り、人の承認なしで当たります。
    - Environment variables に、`DEPLOY_APPROVAL` = `true` を置きます（無いと、当てずに止まります）。
 3. **Worker の環境を作る。** New environment で、上の「名前の決め方」の名前（例: `factory-example-owner`）にします。
    - Required reviewers は置きません（マイグレーションの承認は 2 の環境で待ちます）。
@@ -129,7 +129,7 @@ Worker を足すときは、3 と 4 だけを行います（[add-repository.md](
 1. Actions → Deploy → Run workflow を開き、ブランチは `main` を選びます。
 2. `only` は空のままにします（並べた全 Worker に配る）。1 つだけ配るときは、その環境の名前を入れます。
 3. `d1_writes_remaining` に、D1 の今日の書き込みの残り（100,000 行から、Cloudflare のダッシュボードの D1 で見る今日の書き込みを引いた値）を入れます。空のときは、1 日の上限（100,000 行）と比べます。版を出して動いたときは空です。
-4. 当てていないマイグレーションがあると、`approve` が承認を待ちます。`estimate` のまとめ（Summary）で、当てるファイルと見積もりを読み、下の「マイグレーションの順」に合うことも確かめてから、Review deployments で承認します。止めるときは Reject します（何も当てず、配りません）。表や列を足すだけの変更は、マージの前に人が見ていないことがあります（[classify.md](../jobs/classify.md) の「足すだけのデータベースの変更」）。Reject しても変更は `main` に残り、戻す PR を入れるまで、後の版の配りも同じ所で承認を待ちます。
+4. 当てていないマイグレーションがあると、`approve` が承認を待ちます。`estimate` のまとめ（Summary）で、当てるファイルと見積もりを読み、下の「マイグレーションの順」に合うことも確かめてから、Review deployments で承認します。止めるときは Reject します（何も当てず、配りません）。表や列を足すだけの変更は、マージの前に人が見ていないことがあります（[classify.md](../jobs/classify.md) の「足すだけのデータベースの変更」）。`migrations/` のそのファイルを開き、足すだけであることも確かめます。Reject しても変更は `main` に残り、戻す PR を入れるまで、後の版の配りも同じ所で承認を待ちます。
 5. `deploy` のまとめで、`/health` の `version` が合ったこと・`mode` が思ったとおり（`live`・`shadow`）なことを確かめます。
 
 ### マイグレーションの順
