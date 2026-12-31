@@ -220,6 +220,27 @@ describe("承認の要否のチェック", () => {
     }
   });
 
+  it("支払い先に上限を付けた自律型では、「費用が増える」だけを待たせない", async () => {
+    const past = (body: string) => ({ own: pullOf(PR, COSTLY, edited([body])) });
+    const given: [Partial<ApprovalGithub>, string | undefined, string | undefined, string][] = [
+      [past(COSTLY), "hotl", "true", "success"],
+      [{ others: [pullOf(6, COSTLY)] }, "hotl", "true", "success"],
+      [past(WEAKER), "hotl", "true", "neutral"],
+      [{ own: pullOf(PR, WEAKER) }, "hotl", "true", "neutral"],
+      [{ own: pullOf(PR, RISKY) }, "hotl", "true", "neutral"],
+      [past(COSTLY), "hotl", "false", "neutral"],
+      [past(COSTLY), "hotl", undefined, "neutral"],
+      [past(COSTLY), "hitl", "true", "neutral"],
+    ];
+    for (const [pulls, mode, capped, conclusion] of given) {
+      const { f, github } = await setUp("live", mode);
+      if (capped !== undefined) f.extraVars = { ...f.extraVars, COSTS_CAPPED: capped };
+      Object.assign(github, pulls);
+      await receive(f);
+      expect(github.conclusions, JSON.stringify([pulls, mode, capped])).toEqual([conclusion]);
+    }
+  });
+
   it("Merge Mode を選んでいない・影・fork・版の PR・閉じた PR では書かない", async () => {
     const unset = await setUp("live", null);
     await receive(unset.f);

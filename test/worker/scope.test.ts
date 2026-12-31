@@ -9,6 +9,7 @@ import type { Director } from "../../src/director/director.ts";
 import { candidatePorts, portOf } from "../../src/dispatch/core/ports.ts";
 import { limitsOf, ownerLimitsIn, portBookOf, refineLimitsOf } from "../../src/dispatch/ports.ts";
 import worker from "../../src/index.ts";
+import { chosenApprovalMode } from "../../src/repository/repository.ts";
 import {
   directorOf,
   repositoryOfMessage,
@@ -116,6 +117,31 @@ describe("Merge Mode（行の値と Worker の値）", () => {
     expect(await modesOf(autonomous)).toEqual(["hotl", "hotl", "hotl", "hotl"]);
     await insert("owner/one", "live", JSON.stringify({ MERGE_MODE: "hitl" }));
     expect(await modesOf(autonomous)).toEqual(["hitl", "hitl", "hitl", "hitl"]);
+  });
+
+  it("支払い先の上限の印も、どの入り口でも行の値にし、台帳を読めない間は効かせない", async () => {
+    const capped = { ...autonomous, COSTS_CAPPED: "true" };
+    const modes = async (given: typeof capped) =>
+      (
+        await Promise.all([
+          scopeOfPrefix(given, null),
+          scopeFor(given, "owner/one"),
+          withOwnSettings(given),
+        ])
+      ).map((scoped) => chosenApprovalMode(scoped as object));
+    await insert("owner/one", "live", JSON.stringify({ MERGE_MODE: "hotl" }));
+    expect(await modes(capped)).toEqual(["hotl", "hotl", "hotl"]);
+    const settings = JSON.stringify({ MERGE_MODE: "hotl", COSTS_CAPPED: "true" });
+    await env.DB.prepare("UPDATE repositories SET settings = ?").bind(settings).run();
+    expect(await modes({ ...capped, COSTS_CAPPED: "false" })).toEqual(
+      Array.from({ length: 3 }, () => "hotl-capped"),
+    );
+    const DB = {
+      prepare: () => {
+        throw new Error("D1_ERROR");
+      },
+    } as unknown as D1Database;
+    expect(await modes({ ...capped, DB })).toEqual(["hitl", "hitl", "hitl"]);
   });
 
   it("Trunk の設定も、リポジトリの載っていない依頼では行の値にする", async () => {
