@@ -5,6 +5,7 @@ import { readForRoutine } from "./ask-file.ts";
 import type { AskHandler } from "./ask-store.ts";
 import { reviewFileOf, seenReviews, type ThreadReviewRequest } from "./core/thread-review.ts";
 import { githubAsk } from "./github-ask.ts";
+import { askNext } from "./thread-review-pick.ts";
 import { keepAnswers } from "./thread-review-run.ts";
 import { STAGES } from "./thread-review-stages.ts";
 
@@ -31,11 +32,14 @@ const file: AskHandler["file"] = (at, ask, given) => {
   const found = reviewFileOf(given, v.parse(claimedShape, ask.context).seen);
   return found === null
     ? Promise.resolve({ problem: "パスの形が合わない" })
-    : readForRoutine(at, ask, { given: found.path, ref: found.ref });
+    : readForRoutine(at, ask, { given: found.path, ref: found.ref, patch: found.patch });
 };
 
 const answerOf =
-  ({ answers, instructions, note }: Stage): AskHandler["answer"] =>
+  (
+    kind: ThreadReviewRequest["kind"],
+    { answers, instructions, note }: Stage,
+  ): AskHandler["answer"] =>
   async ({ env, d }, ask, given) => {
     const { batch, seen } = v.parse(claimedShape, ask.context);
     const reviews = answers(given, seen);
@@ -43,11 +47,12 @@ const answerOf =
     if (reviews.length < seen.length) return false;
     const by = { by: "routine", model: null } as const;
     await keepAnswers({ env, d, batch }, reviews, { instructions, note, ...by });
+    await askNext(env, kind, d.now());
     return true;
   };
 
 export const threadReviewAsk = (kind: ThreadReviewRequest["kind"]): AskHandler => ({
   claim: claimOf(STAGES[kind]),
   file,
-  answer: answerOf(STAGES[kind]),
+  answer: answerOf(kind, STAGES[kind]),
 });
