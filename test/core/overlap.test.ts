@@ -6,7 +6,7 @@ import {
   ATTENDED_PULL_MS,
   attendedCounts,
   blockersOf,
-  overlaps,
+  overlapHolds,
   touchRecord,
   touchReleased,
 } from "../../src/director/core/overlap.ts";
@@ -83,12 +83,12 @@ describe("PR の変更ファイル", () => {
 
 describe("重なり", () => {
   it("同じファイルか、/ で終わるディレクトリの下なら重なる", () => {
-    assert.equal(overlaps(["src/a.ts"], ["src/a.ts"]), true);
-    assert.equal(overlaps(["docs/jobs/"], ["docs/jobs/fix.md"]), true);
-    assert.equal(overlaps(["docs/jobs/fix.md"], ["docs/jobs/"]), true);
-    assert.equal(overlaps(["src/a.ts"], ["src/a.tsx", "src/"]), true);
-    assert.equal(overlaps(["src/a.ts"], ["src/a.tsx", "src/b.ts"]), false);
-    assert.equal(overlaps(["docs/jobs"], ["docs/jobs/fix.md"]), false);
+    assert.equal(overlapHolds(["src/a.ts"], ["src/a.ts"]), true);
+    assert.equal(overlapHolds(["docs/jobs/"], ["docs/jobs/fix.md"]), true);
+    assert.equal(overlapHolds(["docs/jobs/fix.md"], ["docs/jobs/"]), true);
+    assert.equal(overlapHolds(["src/a.ts"], ["src/a.tsx", "src/"]), true);
+    assert.equal(overlapHolds(["src/a.ts"], ["src/a.tsx", "src/b.ts"]), false);
+    assert.equal(overlapHolds(["docs/jobs"], ["docs/jobs/fix.md"]), false);
   });
 
   it("止めるのは、自分の見積もりと重なる、動いているほかの Issue。見積もりが無ければ止めない", () => {
@@ -102,6 +102,35 @@ describe("重なり", () => {
     assert.deepEqual(blockersOf(5, ["test/a.ts"], live), []);
     assert.deepEqual(blockersOf(5, null, live), []);
     assert.deepEqual(blockersOf(5, [], live), []);
+  });
+
+  it("設計の文書だけの重なりは止めない。ほかのファイルも重なれば止める", () => {
+    const doc = "docs/design/director.md";
+    assert.equal(overlapHolds([doc], [doc]), false);
+    assert.equal(overlapHolds([doc, "src/a.ts"], [doc, "src/b.ts"]), false);
+    assert.equal(overlapHolds([doc, "src/a.ts"], [doc, "src/a.ts"]), true);
+    assert.equal(overlapHolds(["docs/design.md"], ["docs/design.md"]), true);
+    assert.equal(overlapHolds(["docs/runbooks/live.md"], ["docs/runbooks/live.md"]), true);
+  });
+
+  it("片方がディレクトリなら、狭いほうのパスで軽いかを決める", () => {
+    const doc = "docs/design/director.md";
+    assert.equal(overlapHolds(["docs/"], [doc]), false);
+    assert.equal(overlapHolds([doc], ["docs/"]), false);
+    assert.equal(overlapHolds(["docs/"], ["docs/design/"]), false);
+    assert.equal(overlapHolds(["docs/design/"], ["docs/design/"]), false);
+    assert.equal(overlapHolds(["docs/"], ["docs/"]), true);
+    assert.equal(overlapHolds(["docs/"], [doc, "docs/jobs/fix.md"]), true);
+  });
+
+  it("相手が複数なら、軽くない重なりのある相手だけを返す", () => {
+    const doc = "docs/design/director.md";
+    const live = [
+      { issue: 10, files: [doc] },
+      { issue: 20, files: [doc, "src/a.ts"] },
+    ];
+    assert.deepEqual(blockersOf(5, [doc, "src/a.ts"], live), [20]);
+    assert.deepEqual(blockersOf(5, [doc], live), []);
   });
 });
 
