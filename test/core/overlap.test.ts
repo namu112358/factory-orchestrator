@@ -37,6 +37,9 @@ const REFINED = `## 目的
 </details>
 `;
 
+const holds = (mine: string[], files: string[]): boolean =>
+  blockersOf(1, mine, [{ issue: 2, files }]).length > 0;
+
 describe("触るファイルの見積もり（本文）", () => {
   it("節の箇条書きの、各行の最初の `パス` を読む。./ は外し、重ねて書いたものは 1 つ。節の後と元の本文は読まない", () => {
     assert.deepEqual(estimateOf(REFINED), [
@@ -89,6 +92,7 @@ describe("重なり", () => {
     assert.equal(overlaps(["src/a.ts"], ["src/a.tsx", "src/"]), true);
     assert.equal(overlaps(["src/a.ts"], ["src/a.tsx", "src/b.ts"]), false);
     assert.equal(overlaps(["docs/jobs"], ["docs/jobs/fix.md"]), false);
+    assert.equal(overlaps(["docs/design/a.md"], ["docs/design/a.md"]), true, "軽い場所も重なり");
   });
 
   it("止めるのは、自分の見積もりと重なる、動いているほかの Issue。見積もりが無ければ止めない", () => {
@@ -102,6 +106,35 @@ describe("重なり", () => {
     assert.deepEqual(blockersOf(5, ["test/a.ts"], live), []);
     assert.deepEqual(blockersOf(5, null, live), []);
     assert.deepEqual(blockersOf(5, [], live), []);
+  });
+
+  it("設計の文書だけの重なりは止めない。ほかのファイルも重なれば止める", () => {
+    const doc = "docs/design/director.md";
+    assert.equal(holds([doc], [doc]), false);
+    assert.equal(holds([doc, "src/a.ts"], [doc, "src/b.ts"]), false);
+    assert.equal(holds([doc, "src/a.ts"], [doc, "src/a.ts"]), true);
+    assert.equal(holds(["docs/design.md"], ["docs/design.md"]), true);
+    assert.equal(holds(["docs/runbooks/live.md"], ["docs/runbooks/live.md"]), true);
+  });
+
+  it("片方がディレクトリなら、狭いほうのパスで軽いかを決める", () => {
+    const doc = "docs/design/director.md";
+    assert.equal(holds(["docs/"], [doc]), false);
+    assert.equal(holds([doc], ["docs/"]), false);
+    assert.equal(holds(["docs/"], ["docs/design/"]), false);
+    assert.equal(holds(["docs/design/"], ["docs/design/"]), false);
+    assert.equal(holds(["docs/"], ["docs/"]), true);
+    assert.equal(holds(["docs/"], [doc, "docs/jobs/fix.md"]), true);
+  });
+
+  it("相手が複数なら、軽くない重なりのある相手だけを返す", () => {
+    const doc = "docs/design/director.md";
+    const live = [
+      { issue: 10, files: [doc] },
+      { issue: 20, files: [doc, "src/a.ts"] },
+    ];
+    assert.deepEqual(blockersOf(5, [doc, "src/a.ts"], live), [20]);
+    assert.deepEqual(blockersOf(5, [doc], live), []);
   });
 });
 
