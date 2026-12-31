@@ -17,7 +17,15 @@ afterEach(async () => {
   await env.DB.exec("DELETE FROM repositories");
 });
 
-const judged = (thread: string, over: Json = {}) => {
+const insert = (table: string, row: Json) => {
+  const names = Object.keys(row);
+  const marks = names.map(() => "?").join(",");
+  return env.DB.prepare(`INSERT INTO ${table} (${names.join(",")}) VALUES (${marks})`).bind(
+    ...Object.values(row),
+  );
+};
+/** 判定の控えと、それを GitHub に書いた記録。ふつうは、閉じ終えたもの */
+const judged = (thread: string, over: Json = {}, written: Json = {}) => {
   const row: Json = {
     repository: REPO,
     thread,
@@ -37,14 +45,16 @@ const judged = (thread: string, over: Json = {}) => {
     judged_at: from,
     ...over,
   };
-  const names = Object.keys(row);
-  const marks = names.map(() => "?").join(",");
-  return env.DB.prepare(
-    `INSERT INTO review_thread_judgments (${names.join(",")}) VALUES (${marks})`,
-  ).bind(...Object.values(row));
+  const { repository, sha, last_reply, pr, verdict } = row;
+  const target = { repository, thread, sha, last_reply, pr, verdict, posted: verdict };
+  const ends = { round: 1, state: "judged", post: "written", found_at: from, updated_at: from };
+  return [
+    insert("review_thread_judgments", row),
+    insert("review_thread_targets", { ...target, ...ends, ...written }),
+  ];
 };
 const many = (count: number, name: string, over: Json = {}) =>
-  Array.from({ length: count }, (_, i) => judged(`${name}${i}`, over));
+  Array.from({ length: count }, (_, i) => judged(`${name}${i}`, over)).flat();
 
 const pick = (over: Json = {}, now = NOW) =>
   pickThreadReviews(riskEnv("", { REVIEW_THREAD_JUDGE: "true", ...over }), now);
@@ -55,11 +65,11 @@ const threads = async () => (await rows()).map((row) => row["thread"]);
 describe("見直す判定を選ぶ", () => {
   it("前の週の判定だけを、少なければ全部選ぶ", async () => {
     await env.DB.batch([
-      judged("first"),
-      judged("last", { judged_at: until - 1, verdict: "human" }),
-      judged("before", { judged_at: from - 1 }),
-      judged("after", { judged_at: until }),
-      judged("other", { repository: "Acme/other" }),
+      ...judged("first"),
+      ...judged("last", { judged_at: until - 1, verdict: "human" }),
+      ...judged("before", { judged_at: from - 1 }),
+      ...judged("after", { judged_at: until }),
+      ...judged("other", { repository: "Acme/other" }),
     ]);
     await pick();
     expect(await rows()).toMatchObject([
@@ -78,6 +88,22 @@ describe("見直す判定を選ぶ", () => {
     expect(await rows()).toEqual(picked);
   });
 
+  it("閉じると判定しても、実際に閉じなかったものは、どちらにも選ばない。影で書かなかったものは選ぶ", async () => {
+    await env.DB.batch([
+      ...judged("closed"),
+      ...judged("shadow", {}, { post: "shadow", posted: null }),
+      ...judged("handed-over", {}, { posted: "human" }),
+      ...judged("not-closed", {}, { post: "failed" }),
+      ...judged("moved", {}, { post: "moved", posted: null }),
+      ...judged("waiting", {}, { post: "waiting", posted: null }),
+    ]);
+    await pick();
+    expect(await rows()).toMatchObject([
+      { thread: "closed", closed: 1 },
+      { thread: "shadow", closed: 1 },
+    ]);
+  });
+
   it("リポジトリごとに数える", async () => {
     await env.DB.batch([...many(31, "a"), ...many(31, "b", { repository: "Acme/other" })]);
     await pick();
@@ -86,7 +112,7 @@ describe("見直す判定を選ぶ", () => {
   });
 
   it("設定が切・止め札なら選ばない。影なら選ぶ", async () => {
-    await judged("t1").run();
+    await env.DB.batch(judged("t1"));
     await pick({ REVIEW_THREAD_JUDGE: "false" });
     await pick({ DIRECTOR_MODE: "paused" });
     expect(await rows()).toEqual([]);
@@ -97,7 +123,7 @@ describe("見直す判定を選ぶ", () => {
 
 describe("選んだ行を消す", () => {
   it("90 日で消す", async () => {
-    await judged("t1").run();
+    await env.DB.batch(judged("t1"));
     await pick();
     await forgetJudgments(env, NOW + 90 * DAY - 1);
     expect(await threads()).toEqual(["t1"]);
@@ -106,7 +132,7 @@ describe("選んだ行を消す", () => {
   });
 
   it("台帳から外したリポジトリの分だけを消す", async () => {
-    await env.DB.batch([judged("t1"), judged("t2", { repository: "Acme/other" })]);
+    await env.DB.batch([...judged("t1"), ...judged("t2", { repository: "Acme/other" })]);
     await pick();
     await pick({ GITHUB_REPOSITORY: "Acme/other" });
     await env.DB.exec(

@@ -12,7 +12,7 @@ CREATE TABLE IF NOT EXISTS review_thread_reviews (
   last_reply INTEGER NOT NULL,
   judged_at INTEGER NOT NULL,         -- 判定し直すと、控えの行が置き替わる。見直しの途中で替わったものを、取り違えない
   week INTEGER NOT NULL,              -- 判定した週の始まり（日本時間の月曜の 0 時）
-  closed INTEGER NOT NULL CHECK (closed IN (0, 1)),  -- 選んだときの控えの判定が close か。見直す AI には見せない
+  closed INTEGER NOT NULL CHECK (closed IN (0, 1)),  -- 1: 閉じた（影なら、閉じるはずだった）・0: 閉じないと判定した。見直す AI には見せない
   state TEXT NOT NULL,                -- picked（選んだ）・asked（頼んだ）・reviewed（見直した）・undecided（どの方法でも判定できなかった）
   batch TEXT,                         -- まとめて頼んだ印
   verdict TEXT,                       -- close（閉じてよい）・keep（開けておく）・unknown（判断できない）。見直していなければ NULL
