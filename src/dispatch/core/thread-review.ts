@@ -90,7 +90,7 @@ export const reviewMaterial = (shown: readonly ReviewText[]) => ({
 export const REVIEW_READ_PATH = "`<スレッドの番号>/<リポジトリの根からのパス>`（例: `1/src/a.ts`）";
 
 /** patch: 中身でなく、その commit の差分を読む */
-export type ReviewFile = { path: string; ref: string; patch?: true };
+type ReviewFile = { path: string; ref: string; patch?: true };
 
 /** `<番号>/<パス>` を、そのスレッドを判定したときの commit のパスに、`<番号>@<後の変更の番号>/<パス>` を、その変更の差分にする */
 export function reviewFileOf(given: unknown, seen: readonly SeenReview[]): ReviewFile | null {
