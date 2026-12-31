@@ -38,7 +38,7 @@ const capturingEnvWith = (sessionRun: SessionRun | null): OtlpEnv => ({
 });
 const capturingEnv = capturingEnvWith(null);
 const handedLike = (prefix: string) => handed.filter((d) => d.deliveryId.startsWith(prefix));
-const SECRET = "プロンプトに書いた秘密の文-ZQX81";
+const PROMPT = "プロンプトに書いた秘密の文-ZQX81";
 const T = Date.UTC(2026, 11, 15, 1, 0, 0);
 
 const str = (key: string, v: string) => ({ key, value: { stringValue: v } });
@@ -285,17 +285,17 @@ describe("POST /otlp/v1/logs の残し方", () => {
     await postLogs(
       logs([
         {
-          ...record("user_prompt", session, 1, [str("prompt", SECRET), int("prompt_length", 30)]),
-          body: { stringValue: SECRET },
+          ...record("user_prompt", session, 1, [str("prompt", PROMPT), int("prompt_length", 30)]),
+          body: { stringValue: PROMPT },
         },
         record("tool_result", session, 2, [
           str("tool_name", "Bash"),
-          str("tool_parameters", JSON.stringify({ command: SECRET })),
-          str("tool_input", SECRET),
-          str("error", SECRET),
+          str("tool_parameters", JSON.stringify({ command: PROMPT })),
+          str("tool_input", PROMPT),
+          str("error", PROMPT),
         ]),
         record("api_request", session, 3, [
-          str("body", SECRET),
+          str("body", PROMPT),
           str("user.email", "x@example.com"),
         ]),
       ]),
@@ -303,7 +303,7 @@ describe("POST /otlp/v1/logs の残し方", () => {
     const rows = await eventsOf(session);
     expect(rows).toHaveLength(3);
     const text = JSON.stringify(rows);
-    expect(text).not.toContain(SECRET);
+    expect(text).not.toContain(PROMPT);
     expect(text).not.toContain("x@example.com");
     expect(JSON.parse(rows[1].attribute_keys as string)).toContain("tool_parameters");
   });
@@ -348,7 +348,7 @@ describe("POST /otlp/v1/logs の残し方", () => {
               str("event.name", "user_prompt"),
               str("session.id", session),
               { key: "event.sequence", value: { intValue: 8 } },
-              str("prompt", SECRET),
+              str("prompt", PROMPT),
               ...factory,
               ...person,
             ],
@@ -375,7 +375,7 @@ describe("POST /otlp/v1/logs の残し方", () => {
     });
     expect(rows[1]).toMatchObject({ name: "claude_code.user_prompt", issue: 1320, run: 1 });
     const text = JSON.stringify(rows);
-    for (const word of ["PERSON", "x@example.com", "user.", "organization.", SECRET]) {
+    for (const word of ["PERSON", "x@example.com", "user.", "organization.", PROMPT]) {
       expect(text, `${word} が残らない`).not.toContain(word);
     }
     expect(
@@ -622,7 +622,7 @@ describe("POST /otlp/v1/logs のフックの登録の残し方", () => {
         record("hook_registered", session, 1, [
           str("hook_event", "PreToolUse"),
           str("hook_source", "pluginHook"),
-          str("hook_matcher", SECRET),
+          str("hook_matcher", PROMPT),
           str("plugin.name", "plugin-name-ZQX81"),
         ]),
       ]),
@@ -634,7 +634,7 @@ describe("POST /otlp/v1/logs のフックの登録の残し方", () => {
       hook_source: "pluginHook",
     });
     const text = JSON.stringify(rows);
-    expect(text).not.toContain(SECRET);
+    expect(text).not.toContain(PROMPT);
     expect(text).not.toContain("plugin-name-ZQX81");
   });
 });
