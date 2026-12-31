@@ -3,7 +3,7 @@
  * 値だけを探して伏せると漏れる）。名前の無い文は、値の形で分かるものを伏せてから残す
  */
 
-import { HIDDEN, masked, plain } from "./masked-text.ts";
+import { HIDDEN, masked, plain, RANDOM_RUN } from "./masked-text.ts";
 
 /** secret-name: 秘密らしい名前がある・no-code: 行かファイルが無い・unread: 読めなかった・too-many: 多すぎる */
 export type DropReason = "secret-name" | "no-code" | "unread" | "too-many";
@@ -67,9 +67,6 @@ export function hasSecretName(text: string): boolean {
 
 /** 区切りの記号を含めて続く、長い字の並び。値を記号で短く切らせないため、パスや URL も 1 つの並びとして見る */
 const LONG_RUN = /[\w+/=.~%-]{20,}/gu;
-
-/** 長い並びのうち、乱数と見るもの（数がある・大文字と小文字の混ざる 32 字以上）。数の入った長いパスも伏せるが、場所は別の列に残る */
-const RANDOM_RUN = /\d|^(?=.*[a-z])(?=.*[A-Z]).{32}/u;
 
 /** secrets: 環境の秘密の値。伏せるものが無ければ、元の文字のまま返す（全角の記号まで替わると、GitHub の文と突き合わせにくい） */
 function redacted(text: string, secrets: readonly string[]): string {

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import { hasSecretName, keepText, secretValues } from "../../src/dispatch/core/kept-text.ts";
+import { masked } from "../../src/dispatch/core/masked-text.ts";
 
 const keep = (text: string, secrets: string[] = [], limit = 1000) => keepText(text, secrets, limit);
 const NAMED = { dropped: "secret-name" };
@@ -116,6 +117,73 @@ describe("名前の無い文の、伏せる値", () => {
     assert.deepEqual(keep(half), { text: half });
     const wide = "task-runner と risk-assessment と surveyJson：直す（再確認）…";
     assert.deepEqual(keep(wide), { text: wide });
+  });
+
+  it("字の替わる所がほかにあっても、ふつうの語は途中から伏せない", () => {
+    for (const mark of ["⚠️ ", "👨‍👩‍👧 ", "①", "ＡＢＣ と ", "\u200B", "1️⃣ ", "が\u3099 ", "™ "])
+      for (const word of [
+        "task-runner",
+        "right-aligned",
+        "pnpm-lock.yaml",
+        "surveyJson",
+        "task-runner2",
+      ]) {
+        const text = `${mark}${word} を直す`;
+        assert.deepEqual(keep(text), { text }, text);
+      }
+  });
+
+  it("字の替わった所の前後にある値は、語の途中でも伏せる", () => {
+    for (const [text, kept] of [
+      ["⚠️ task-runner の abc\u200Bghp_abcdefABCDEF", "⚠ task-runner の abc***"],
+      ["risk-list の xｇhp_abcdefABCDEF と task-runner", "risk-list の x*** と task-runner"],
+      ["x①sk-abcdef と surveyJson", "x1*** と surveyJson"],
+      ["abcghp_abc\u200BdefABCDEF", "abc***"],
+      ["x\uFE0Fsk-abcdef", "x***"],
+      ["𝐱sk-abcdef と 𠮷 と task-runner", "x*** と 𠮷 と task-runner"],
+      // 環境の値を伏せた後も、位置がずれない
+      ["plain-value task-runner abc\u200Bsk-abcdef", "*** task-runner abc***"],
+      ["a\u200Bsk-xyz.ghp_abcdef", "a***"],
+    ] as const)
+      assert.deepEqual(keep(text, ["plain-value"]), { text: kept }, text);
+  });
+
+  it("字の替わった所から離れていても、決まったふつうの語でなければ伏せる", () => {
+    for (const [text, kept] of [
+      ["⚠️ abcghp_abcdefABCDEF と task-runner", "⚠ abc*** と task-runner"],
+      ["a\u200Bbcsk-abcde1 と surveyJson", "abc*** と surveyJson"],
+      ["⚠️ xeyJabcdef.eyJabc.abc", "⚠ x***"],
+      ["⚠️ abcsk-abcdefgh と abcSK-ABCDEFGH", "⚠ abc*** と abc***"],
+      ["⚠️ xtask-abcdefgh", "⚠ xta***"],
+    ] as const)
+      assert.deepEqual(keep(text), { text: kept }, text);
+  });
+
+  it("ふつうの語に直に続く値は、語だけを残して伏せる", () => {
+    for (const [text, kept] of [
+      ["⚠️ task-abcghp_abcdefABCDEF", "⚠ task-abc***"],
+      ["⚠️ task-runnerghp_abcdefABCDEF", "⚠ task-runner***"],
+      ["⚠️ right-xsk-abcdefgh", "⚠ right-x***"],
+      ["⚠️ surveyJson.xeyJabcdef.abc", "⚠ surveyJson.x***"],
+      ["⚠️ pnpm-lock.xnpm_abcdefgh と task-runner", "⚠ pnpm-lock.x*** と task-runner"],
+    ] as const) {
+      assert.deepEqual(keep(text), { text: kept }, text);
+      assert.equal(masked(text, []), kept, text);
+    }
+  });
+
+  it("値の頭がつながって、ふつうの語と同じ字になっても、長い乱数は返信でも伏せる", () => {
+    const mixed = "abcdefghijklmnopABCDEFGHIJKLMNOP";
+    for (const value of ["sk-ant-api03-abcdefghijkl", `sk-${mixed}`])
+      assert.equal(masked(`⚠️ ta${value} を直す`, []), "⚠ ta*** を直す", value);
+  });
+
+  it("ふつうの語が長く続いても、伏せる時間が長さの 2 乗で増えない", () => {
+    const text = `⚠️ ${"task-".repeat(200_000)}`;
+    const started = performance.now();
+    assert.equal(masked(text, []), text);
+    // 2 乗なら、この長さで 10 秒を大きく超える。ふつうは 1 秒もかからない
+    assert.ok(performance.now() - started < 5000);
   });
 
   it("伏せるものが無ければ、全角の記号と見えない文字を替えない", () => {
