@@ -36,8 +36,12 @@ const narrower = (a: string, b: string): string => (a.length >= b.length ? a : b
 
 const isLight = (path: string): boolean => LIGHT_PLACES.some((place) => path.startsWith(place));
 
+export function overlaps(a: readonly string[], b: readonly string[]): boolean {
+  return a.some((x) => b.some((y) => touches(x, y)));
+}
+
 /** 着手を待たせる重なりがあるか。軽い場所だけの重なりは数えない */
-export function overlapHolds(a: readonly string[], b: readonly string[]): boolean {
+function overlapHolds(a: readonly string[], b: readonly string[]): boolean {
   return a.some((x) => b.some((y) => touches(x, y) && !isLight(narrower(x, y))));
 }
 
