@@ -261,4 +261,10 @@ describe("unassigned（担当者が空か）", () => {
     assert.equal(unassigned(EMPTY_OWNER, ["dev-a"]), true);
     assert.equal(unassigned(EMPTY_OWNER, ["helper[bot]"]), false);
   });
+
+  it("台帳に担当者の全員があれば、読んだ姿を見ない", () => {
+    const of = (assignees: string[]) => noteOwner(EMPTY_OWNER, people({ assignees }), T);
+    assert.equal(unassigned(of([]), ["helper[bot]"]), true);
+    assert.equal(unassigned(of(["helper[bot]"]), []), false);
+  });
 });

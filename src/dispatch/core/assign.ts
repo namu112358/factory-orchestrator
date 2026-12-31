@@ -14,10 +14,15 @@ import { nonEmptyText, positiveInt, record } from "../../flow/core/schema.ts";
 import type { Action } from "../../flow/core/types.ts";
 import { nested, read, text } from "../../github/core/schema.ts";
 
+/** 書き込みが失敗し続けても、起動を止めたままにしない */
+const HANDOFF_WAIT_MS = 5 * 60_000;
+
 const AssignRequestSchema = record({
   kind: v.literal("assign"),
   issue: positiveInt,
   login: nonEmptyText(),
+  // 頼んだ時刻。前の版が積んだ頼みには無い
+  at: v.optional(v.number()),
 });
 
 /**
@@ -29,6 +34,7 @@ export const assignRequestOf = (a: Extract<Action, { type: "assign" }>): AssignR
   kind: "assign",
   issue: a.issue,
   login: a.login,
+  ...(a.at === undefined ? {} : { at: a.at }),
 });
 
 export function isAssignRequest(x: unknown): x is AssignRequest {
@@ -37,6 +43,10 @@ export function isAssignRequest(x: unknown): x is AssignRequest {
 
 const assigneesShape = record({ assignees: v.array(nested({ login: text })) });
 const stateShape = record({ state: text });
+
+/** 起動を待たせる期限を過ぎて届いた頼みか（過ぎた後は、前の担当者の回がもう動いていることがある） */
+export const overdue = ({ at }: AssignRequest, now: number): boolean =>
+  at !== undefined && at + HANDOFF_WAIT_MS <= now;
 
 /** stale: 閉じた Issue・人が担当者を明示的に入れた Issue・担当者が bot だけの Issue・読めない答え */
 export type AssignStep =
@@ -76,9 +86,6 @@ export function settles(handoff: Handoff | null, name: string | null): boolean {
   if (handoff === null || name === null) return false;
   return loginKey(handoff.login) === loginKey(name);
 }
-
-/** 書き込みが失敗し続けても、起動を止めたままにしない */
-const HANDOFF_WAIT_MS = 5 * 60_000;
 
 /**
  * 付け替えの書き込みを待って起動を待たせるなら、待つ期限。待たずに始めると、その回は前の担当者のものになる。書く前に頼んだ人の

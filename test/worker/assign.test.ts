@@ -8,8 +8,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GITHUB_SYNC_MAX_ATTEMPTS } from "../../src/dispatch/core/dispatch.ts";
 import { sendActions } from "../../src/dispatch/dispatch.ts";
 import { clearRecords, Factory, MIN, type Mode, rows } from "./support/factory.ts";
+import { start } from "./support/plan-flow.ts";
 
 const ISSUE = 74201;
+const OTHER = 74202;
 const ASSIGNEES = `/repos/owner/repo/issues/${ISSUE}/assignees`;
 
 beforeEach(async () => {
@@ -210,6 +212,44 @@ describe("付け替えの書き込みを待つ", () => {
   });
 });
 
+describe("付け替えの頼みが、5 分を過ぎて届く", () => {
+  it("回がもう動いていれば、書かずに捨て、回の持ち主と担当者をそろえたままにする", async () => {
+    const f = await openPlaced(["dev-z"]);
+    await mark(f, "dev-a");
+    await f.advance(5 * MIN);
+    expect(await f.planOf(ISSUE)).toMatchObject({ turn: "ai" });
+    await f.settle();
+    expect(assigneesOf(f)).toEqual(["dev-z"]);
+    expect(assignWrites(f)).toEqual([]);
+    expect(f.statusQueue).toEqual([]);
+    expect(await runOwners()).toEqual([{ run: 1, owner: "dev-z" }]);
+  });
+
+  it("付けた後に外せないまま、付けた人の回が動いていれば、前の担当者を外し終える", async () => {
+    const f = await openPlaced(["dev-z"]);
+    f.github.failUnassign = 4;
+    await mark(f, "dev-a");
+    await f.pump();
+    await changed(f, { action: "assigned", who: "dev-a", by: "dev-token" });
+    for (let i = 0; i < 10; i++) await f.advance(MIN).then(() => f.pump());
+    expect(await runOwners()).toEqual([{ run: 1, owner: "dev-a" }]);
+    expect(f.github.failUnassign).toBe(0);
+    expect(assigneesOf(f)).toEqual(["dev-a"]);
+  });
+
+  it("枠が無くて回が動いていなければ、今までどおり付け替える", async () => {
+    const f = await openPlaced(["dev-z"]);
+    f.extraVars = { WIP_LIMIT_TOTAL: "1" };
+    await start(f, OTHER);
+    await mark(f, "dev-a");
+    await f.advance(5 * MIN);
+    expect(await f.planOf(ISSUE)).toMatchObject({ turn: "waiting" });
+    await f.settle();
+    expect(assigneesOf(f)).toEqual(["dev-a"]);
+    expect(assignWrites(f)).toEqual(["POST", "DELETE"]);
+  });
+});
+
 describe("人が明示的に入れた担当者", () => {
   it("担当者の出来事は台帳に覚えるだけで、見直しを始めない", async () => {
     const f = await open(["dev-d"]);
@@ -391,8 +431,8 @@ describe("担当者を替えない・書き直すとき", () => {
         return Promise.resolve();
       },
     };
-    const action = { type: "assign", issue: ISSUE, login: "dev-a" } as const;
+    const action = { type: "assign", issue: ISSUE, login: "dev-a", at: 1_000 } as const;
     await sendActions({ GITHUB_SYNC_QUEUE: queue } as unknown as Env, [action]);
-    expect(sent).toEqual([{ kind: "assign", issue: ISSUE, login: "dev-a" }]);
+    expect(sent).toEqual([{ kind: "assign", issue: ISSUE, login: "dev-a", at: 1_000 }]);
   });
 });

@@ -1,9 +1,10 @@
 /** 担当者が決まるまで、起動を待たせる（docs/design/routines.md の「回の持ち主の決め方」） */
 import type { HandoffStoreHost, OwnerStore } from "../dispatch/owner-store.ts";
 import type { Observed } from "../github/core/observe.ts";
+import { runningAt } from "./core/live-run.ts";
 import type { Planned } from "./core/plan-ledger.ts";
 import type { PlanHost } from "./plan-host.ts";
-import { type GateRow, issueRow, type OwnerHold, type PlanSql } from "./plan-store.ts";
+import { type GateRow, issueRow, loadLedger, type OwnerHold, type PlanSql } from "./plan-store.ts";
 
 /** 会話で進めた PR の担当者は pull-assignee が入れるので、待たせない */
 export function ownerHoldOf(
@@ -35,13 +36,14 @@ function awaitsOwnerOf(sql: PlanSql, issue: number): boolean {
   return reviewing.toArray().length > 0;
 }
 
-/** 担当者の付け替えが済んだか、担当者が入ったときの、見直しの合図（engine は後から作られるので、呼ぶたびに引く） */
+/** 回の持ち主の台帳に渡す、回が動いているかと、担当者の付け替えが済んだ・担当者が入ったときの見直しの合図（engine は後から作られるので、呼ぶたびに引く） */
 export const ownerSignals = (
   sql: PlanSql,
   engine: () => {
     signal(issue: number, cause: string, urgent: boolean, now: number, at: number): void;
   },
-): Pick<HandoffStoreHost, "review" | "assigned"> => ({
+): Pick<HandoffStoreHost, "review" | "assigned" | "running"> => ({
+  running: (issue, now) => runningAt(loadLedger(sql, issue).runs, now),
   review: (issue, now) => engine().signal(issue, "handoff", true, now, now),
   // 待たせている Issue と、担当者を読んだ後かもしれない見直し中の Issue だけにする（ほかも見直すと、見立ての付く前の Issue を拾う）
   assigned: ({ issue, assignees, now }) => {

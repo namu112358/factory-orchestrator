@@ -339,7 +339,12 @@ export class PlanDecide {
         waitingSince,
         owners,
         limits: planLimits(this.host),
-        options: { adding: pending, autoRefine: this.engine.settings().autoRefine },
+        options: {
+          adding: pending,
+          autoRefine: this.engine.settings().autoRefine,
+          // 担当者が入った後も、起動するまでは待ちの番のままなので、枠を取り直す
+          slotless: ownerHold === "unassigned" || head.turn === "waiting",
+        },
         held,
       }),
       Math.max(head.run_floor, 0),

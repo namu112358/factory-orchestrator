@@ -51,7 +51,14 @@ import { initialState, selectToStart } from "./gate.ts";
 import { handover } from "./handover.ts";
 import { LABEL_SINK, type Sink, type Stake, type Write, writesOf } from "./label-of.ts";
 import { liveRun } from "./live-run.ts";
-import { autoPick, blockedStart, excludedStart, linkedPlan, nextWork } from "./next-work.ts";
+import {
+  autoPick,
+  blockedStart,
+  excludedStart,
+  linkedPlan,
+  nextWork,
+  regated,
+} from "./next-work.ts";
 import { checksOver, halted, headChanged, noLongerPassing, passed } from "./pull-state.ts";
 import { fixWait, makesPull, queueStuck, reasonMark } from "./reassess.ts";
 import { type Requested, requeueStep, type RequeueWrite } from "./requeue.ts";
@@ -227,13 +234,15 @@ export type PlanOptions = {
   adding?: readonly string[];
   /** 合図の無い Issue も自動のリファインメントで拾うか（PLAN_AUTO_REFINE）。切なら、拾った待ちも、起動する前なら外れる */
   autoRefine?: boolean;
+  /** 枠を持っていない（担当者が空か、もう待ちの番）ので、出し直し・起こし直しも関門を通す */
+  slotless?: boolean;
 };
 
 type Derived = {
   phase: Phase;
   wait: WaitReason | null;
   job: Job | null;
-  /** 関門を通さずに起動する仕事（出し直し・起こし直し。枠はもう使っている） */
+  /** 関門を通さずに起動する仕事（出し直し・起こし直し。枠はもう使っている。使っていなければ regated が job に移す） */
   reissue: Job | null;
   ledger: PlanAction[];
   nextAt: number | null;
@@ -735,7 +744,7 @@ export function plan(ledger: Ledger, obs: Observed, now: number, options: PlanOp
   // 実装しない種類も同じく job を持たせない。ラベルは書き換えず、人が種類か合図を外すまで止めておく
   const excluded = excludedStart(all.job, seen.labels);
   // 閉じる言葉でこの Issue を指す人の PR があれば、新しい着手の job を持たせず、書き込みも人に任せる（derive は Qlty の smell を持つので外で）
-  const d = linkedPlan(all, { blockedBy, excluded }, obs, ledger);
+  const d = regated(linkedPlan(all, { blockedBy, excluded }, obs, ledger), options.slotless);
   const fire = d.reissue ?? (options.room !== false ? d.job : null);
   const actions: PlanAction[] = [...d.ledger, ...fireOf(fire, ledger, obs)];
   if (obs.pull?.draft && readies(d.phase, labelFlags(seen.labels), obs.pull)) {
