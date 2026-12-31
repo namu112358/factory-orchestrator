@@ -118,23 +118,25 @@ describe("承認の後に変わったファイル", () => {
   });
 
   /** 同じ形の処理が並ぶファイルに、足した行。中身の SHA は、行のある場所で変わる */
-  const guard = (line: number, blob: string) =>
-    at({ "src/a.ts": { patch: `@@ -${line},2 +${line},3 @@\n {\n+guard()\n run()`, blob } });
+  const guard = (line: number, version: number) => {
+    const patch = `@@ -${line},2 +${line},3 @@\n {\n+guard()\n run()`;
+    return at({ "src/a.ts": { patch, blob: `${version}` } });
+  };
 
   it("取り込みでない commit があれば、前後の行が同じ別の場所へ移した変更も数える", () => {
-    assert.deepEqual(changedAfterApproval(guard(1, "1"), guard(9, "2"), false), ["src/a.ts"]);
+    assert.deepEqual(changedAfterApproval(guard(1, 1), guard(9, 2), false), ["src/a.ts"]);
   });
 
   it("土台が減らした行の分だけ下へ移し、行番号まで同じになった変更も数える", () => {
-    assert.deepEqual(changedAfterApproval(guard(9, "1"), guard(9, "2"), false), ["src/a.ts"]);
+    assert.deepEqual(changedAfterApproval(guard(9, 1), guard(9, 2), false), ["src/a.ts"]);
   });
 
   it("土台を取り込んだだけなら、行番号と中身の SHA が変わっても、変わっていない", () => {
-    assert.deepEqual(changedAfterApproval(guard(1, "1"), guard(9, "2"), true), []);
+    assert.deepEqual(changedAfterApproval(guard(1, 1), guard(9, 2), true), []);
   });
 
   it("取り込みでない commit があっても、中身の SHA が同じファイルは数えない。SHA が無ければ数える", () => {
-    assert.deepEqual(changedAfterApproval(guard(1, "1"), guard(1, "1"), false), []);
+    assert.deepEqual(changedAfterApproval(guard(1, 1), guard(1, 1), false), []);
     const files = [{ filename: "src/a.ts", status: "modified", sha: null, patch: "+1" }];
     const unknown = { changes: changesOf({ files }), tree: null };
     assert.deepEqual(changedAfterApproval(unknown, unknown, false), ["src/a.ts"]);
