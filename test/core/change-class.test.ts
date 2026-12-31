@@ -4,13 +4,11 @@ import { describe, it } from "node:test";
 
 import {
   approvalModeOf,
-  approvalOutput,
   approvalReason,
   classificationOf,
   exceptionReason,
   KINDS,
   mergeModeOf,
-  passedPolicy,
   policyOf,
   saysWeaker,
 } from "../../src/flow/core/change-class.ts";
@@ -312,19 +310,17 @@ describe("policyOf", () => {
 
   it("外せない理由が 1 つでも残れば、重い区分に隠れていても、返さない", () => {
     const own = `${body}\n書いた AI が決めた。`;
-    for (const text of [own, `${body}\n${cost}`, `${body}\n区分: とても大きい — a`, line])
+    for (const text of [
+      own,
+      `${body}\n書いた **AI** が決めた`,
+      `${body}\n${cost}`,
+      `${body}\n区分: とても大きい — a`,
+      line,
+    ])
       assert.equal(policyOf(text, [weaker], "hotl"), undefined, text);
     for (const past of [cost, `${weaker}\n${cost}`, "区分: とても大きい — a"])
       assert.equal(policyOf(body, [past], "hotl"), undefined, past);
     assert.equal(policyOf(`${body}\n${cost}`, [cost], "hotl-capped"), ID);
-  });
-
-  it("チェックの要約から、待たせなかった方針の ID だけを読み戻せる", () => {
-    const readBack = (answer: Parameters<typeof approvalOutput>[0]) =>
-      passedPolicy(approvalOutput(answer).summary);
-    assert.equal(readBack({ reason: undefined, policy: ID }), ID);
-    assert.equal(readBack({ reason: "複雑度の例外", policy: ID }), undefined);
-    assert.equal(readBack({ reason: undefined }), undefined);
   });
 });
 

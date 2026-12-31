@@ -156,9 +156,9 @@ export const approvalReason = (
 /** 承認済みの方針（Issue #1822）で、待たせなくてよい区分。費用は、方針でなく予算の枠（"hotl-capped"）で決める */
 const COVERED: ReadonlySet<ChangeKind> = new Set(["守りを弱める", "リスクが高い"]);
 
-/** 囲みの中の文や説明に書いただけでも数える（見落とすと、範囲の外の PR を待たせずに通す） */
-const saysOutside = (text: string): boolean =>
-  [text, withoutComments(text), bare(withoutComments(text))].some((t) => t.includes("範囲外"));
+/** 本文・コメントを除いた文・記号も除いた文。どれかに当たれば数える（見落とすと、待つべき PR を通す） */
+const says = (text: string, found: (form: string) => boolean): boolean =>
+  [text, withoutComments(text), bare(withoutComments(text))].some(found);
 
 const POLICY_LINE =
   /^方針[:：]\s*`?([\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12})`?\s*の範囲内\s*—\s*\S/u;
@@ -181,15 +181,14 @@ export const policyOf = (
   mode: ApprovalMode,
 ): string | undefined => {
   if (mode === "hitl" || approvalReason(body, history, mode) === undefined) return undefined;
-  if ([body, ...history].some((text) => text === null || saysOutside(text))) return undefined;
+  const outside = (text: string | null) => text === null || says(text, (t) => t.includes("範囲外"));
+  if ([body, ...history].some(outside) || says(body, saysSelfDecided)) return undefined;
   const left = reasonIn(body, history, (kind) => waits(kind, mode) && !COVERED.has(kind));
   return left === undefined ? policyIn(body) : undefined;
 };
 
 /** 承認の要否の答え。reason は待たせる理由（待たせなければ undefined）、policy は、待たせないことにした方針の ID */
 export type ApprovalAnswer = { reason: string | undefined; policy?: string | undefined };
-
-const BY_POLICY = "承認済みの方針で待たせない: ";
 
 /** 判定のチェックの題と要約。題は、このチェックが知っていること（区分での要否）だけを言う（番人のパスは別の規則が待たせる） */
 export const approvalOutput = ({
@@ -205,13 +204,9 @@ export const approvalOutput = ({
       }
     : {
         title: "承認済みの方針の範囲内なので、人の承認を求めない",
-        summary: `${BY_POLICY}${policy}（${guarded}）`,
+        summary: `承認済みの方針で待たせない: ${policy}（${guarded}）`,
       };
 };
-
-/** チェックの要約から、待たせないことにした方針の ID を読み戻す */
-export const passedPolicy = (summary: string): string | undefined =>
-  summary.startsWith(BY_POLICY) ? summary.slice(BY_POLICY.length).split("（")[0] : undefined;
 
 /** ファイルごとの上限。1 件に 1 ファイルと 1 つの数でなければ投げる（ほかの形は test/scripts/complexity-ratchet.test.ts が断る） */
 const maxima = (text: string): Map<string, number> => {

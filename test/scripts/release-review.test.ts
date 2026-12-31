@@ -9,8 +9,7 @@ import {
   reviewComment,
   writeReview,
 } from "../../scripts/release-review.ts";
-import { approvalOutput, KINDS } from "../../src/flow/core/change-class.ts";
-import { APPROVAL_CHECK_NAME } from "../../src/flow/core/rules.ts";
+import { KINDS } from "../../src/flow/core/change-class.ts";
 
 it("pullNumbers は、題の終わりの番号だけを、重ねずに読む", () => {
   assert.deepEqual(
@@ -131,7 +130,7 @@ describe("writeReview", () => {
       "/compare/v1.0.0...main": {
         commits: [{ sha: "0123456789", commit: { message: "feat: a (#2)" } }],
       },
-      "/pulls/2": { number: 2, title: "a", body: "区分: 大きい — b", head: { sha: "c2" } },
+      "/pulls/2": { number: 2, title: "a", body: "区分: 大きい — b" },
       "/issues/9/comments": [],
       ...over,
     };
@@ -156,25 +155,6 @@ describe("writeReview", () => {
       [["POST", "/issues/9/comments"]],
     );
     assert.match(sent[0]!.body, /\| #2 \|/u);
-  });
-
-  it("本体の Worker のチェックが方針で通した PR だけに、方針の印を付ける", async () => {
-    const { summary } = approvalOutput({ reason: undefined, policy: "id-1" });
-    const passed = { app: { slug: "factory" }, conclusion: "success", output: { summary } };
-    const cases: [object, boolean][] = [
-      [passed, true],
-      [{ ...passed, app: { slug: "github-actions" } }, false],
-      [{ ...passed, conclusion: "neutral", output: { summary: "区分が「守りを弱める」" } }, false],
-    ];
-    for (const [run, marked] of cases) {
-      const body = "区分: 守りを弱める — b\n方針: id-1 の範囲内 — c";
-      const { sent, fetcher } = github({
-        "/pulls/2": { number: 2, title: "a", body, head: { sha: "c2" } },
-        [`/commits/c2/check-runs?check_name=${APPROVAL_CHECK_NAME}`]: { check_runs: [run] },
-      });
-      await writeReview("o/r", "v1.0.0", "t", fetcher);
-      assert.equal(sent[0]!.body.includes("方針 id-1 で、Approve なし"), marked);
-    }
   });
 
   it("自分のコメントがあれば書き直し、ほかの人の同じ印のコメントには触らない", async () => {

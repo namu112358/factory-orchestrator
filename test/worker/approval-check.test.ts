@@ -376,7 +376,7 @@ describe("承認済みの方針", () => {
     env.DB.prepare("UPDATE policy_approvals SET revoked_at = ?").bind(f.now).run();
 
   it("方針の Issue かその子に結ぶ PR を待たせず、要約に方針を出す", async () => {
-    for (const body of [CHILD, CHILD.replace("#8", "#7"), `${CHILD}\nRefs #7`]) {
+    for (const body of [CHILD, CHILD.replace("#8", "#7"), `${CHILD}\nRefs owner/repo#7`]) {
       await clearRecords();
       const { f, github } = await approved(body);
       await receive(f);
@@ -399,6 +399,26 @@ describe("承認済みの方針", () => {
       const { f, github } = await approved(body, given);
       await receive(f);
       expect(github.conclusions, JSON.stringify([body, given])).toEqual(["neutral"]);
+    }
+  });
+
+  it("結ぶ行の形が崩れていても、方針と関わらない Issue を見落とさない", async () => {
+    const more = [
+      "Closes https://github.com/owner/repo/issues/9",
+      "Refs owner/repo#9",
+      "Closes #7, owner/repo#9",
+      "Refs #7 と #9",
+      "**Refs** #9",
+      "> Refs #9",
+      "Closes GH-9",
+      "Closes\nhttps://github.com/owner/repo/issues/9",
+      "Closes owner/other#7",
+    ];
+    for (const line of more) {
+      await clearRecords();
+      const { f, github } = await approved(`${CHILD}\n${line}`);
+      await receive(f);
+      expect(github.conclusions, line).toEqual(["neutral"]);
     }
   });
 

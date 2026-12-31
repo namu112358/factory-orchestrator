@@ -9,22 +9,17 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
-import { type ChangeKind, classificationOf, passedPolicy } from "../src/flow/core/change-class.ts";
+import { type ChangeKind, classificationOf } from "../src/flow/core/change-class.ts";
 
 export type Merged = {
   number: number;
   title: string;
   body: string;
-  /** 持ち主の Approve を待たせなかった、承認済みの方針の ID */
-  policy?: string | undefined;
 };
 
 export const MARKER = "<!-- factory:release-review -->";
 /** release.yml の GITHUB_TOKEN で書くコメントの作者。印だけでは、ほかの人が同じ印のコメントを置ける */
 const AUTHOR = "github-actions[bot]";
-
-/** 依存を入れずに流すので、rules.ts（valibot を読む）の APPROVAL_CHECK_NAME は使えない */
-const APPROVAL_CHECK = "merge-approval";
 
 /** squash の commit の題の終わりの `(#<番号>)` */
 export const pullNumbers = (messages: readonly string[]): number[] => [
@@ -60,10 +55,7 @@ const table = (rows: readonly Row[]): string =>
   [
     "| PR | 変更 | 何が変わるか | 違ったら |",
     "| -- | -- | -- | -- |",
-    ...rows.map((r) => {
-      const by = r.policy === undefined ? "" : `**方針 ${plain(r.policy)} で、Approve なし** `;
-      return `| #${r.number} | ${plain(r.title)} | ${by}${plain(r.reason)} | ${r.missed} |`;
-    }),
+    ...rows.map((r) => `| #${r.number} | ${plain(r.title)} | ${plain(r.reason)} | ${r.missed} |`),
   ].join("\n");
 
 const folded = (summary: string, content: string): string =>
@@ -74,9 +66,7 @@ type Section = { wrap: (content: string) => string; full: string; short: string 
 
 const section = (rows: readonly Row[], wrap: Section["wrap"], full = table(rows)): Section[] => {
   if (rows.length === 0) return [];
-  const numbers = rows
-    .map((r) => `#${r.number}${r.policy === undefined ? "" : "（方針）"}`)
-    .join(" ");
+  const numbers = rows.map((r) => `#${r.number}`).join(" ");
   return [{ wrap, full, short: `（長いので番号だけ）${numbers}` }];
 };
 
@@ -187,14 +177,7 @@ const allPages = async <T>(read: (query: Query) => Promise<T[]>): Promise<T[]> =
   }
 };
 
-type Pull = { title: string; body: string | null; head: { sha: string } };
-type Checks = {
-  check_runs: {
-    app: { slug?: string } | null;
-    conclusion: string;
-    output: { summary: string | null };
-  }[];
-};
+type Pull = { title: string; body: string | null };
 type VersionPull = { number: number; head: { ref: string }; user: { login: string } };
 type Comment = { id: number; body?: string; user: { login: string } | null };
 
@@ -205,23 +188,6 @@ export const lastTag = (): string => {
     "utf8",
   );
   return `v${(JSON.parse(manifest) as { ".": string })["."]}`;
-};
-
-/**
- * 方針で待たせなかった PR なら、その ID。本文の `方針:` の行は、方針が効かずに Approve を待った PR にも残るので、本体の Worker の
- * 書いたチェックで見る。同じ名前のチェックはワークフローも書けるので、GitHub Actions のものは数えない
- */
-const policyOfMerged = async (call: Api, { body, head }: Pull): Promise<string | undefined> => {
-  // 読む回数を増やさないように、方針に触れない PR のチェックは読まない
-  if (body?.includes("方針") !== true) return undefined;
-  const { check_runs: runs } = await call<Checks>(
-    `commits/${encodeURIComponent(head.sha)}/check-runs`,
-    { check_name: APPROVAL_CHECK },
-  );
-  return runs
-    .filter((run) => run.app?.slug !== "github-actions" && run.conclusion === "success")
-    .map((run) => passedPolicy(run.output.summary ?? ""))
-    .find((id) => id !== undefined);
 };
 
 /** 版の PR が開いていなければ何もしない（版を出した直後の push など） */
@@ -250,9 +216,8 @@ export const writeReview = async (
   const pulls: Merged[] = [];
   const messages = commits.map((c) => c.commit.message);
   for (const number of pullNumbers(messages)) {
-    const pull = await call<Pull>(`pulls/${number}`);
-    const policy = await policyOfMerged(call, pull);
-    pulls.push({ number, title: pull.title, body: pull.body ?? "", policy });
+    const { title, body } = await call<Pull>(`pulls/${number}`);
+    pulls.push({ number, title, body: body ?? "" });
   }
   const thread = `issues/${Number(version.number)}/comments`;
   const comments = await allPages((paging) => call<Comment[]>(thread, paging));

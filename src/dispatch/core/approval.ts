@@ -118,6 +118,30 @@ const reasonOfOne = (pull: Pull, { mode, base }: Rule): string | undefined => {
       );
 };
 
+const LINK_WORD = "(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?|refs?)";
+const LINK_AT_END = new RegExp(String.raw`(\b${LINK_WORD}):?[ \t]*\r?\n\s*`, "giu");
+const HAS_LINK_WORD = new RegExp(String.raw`(?<![\p{L}\p{N}])${LINK_WORD}(?![\p{L}\p{N}])`, "iu");
+const REFERENCE = /(?:(?<![\w.-])([\w.-]+\/[\w.-]+))?(?:#|\/issues\/|\/pull\/|\bGH-)(\d+)/giu;
+
+/**
+ * 本文が結ぶ Issue。結ぶ行が無いか、別のリポジトリのものがあれば空。linkedIssues は読めない形（URL・引用・飾り）を落とすので、
+ * 結ぶ言葉のある行の番号を全部足す（数えすぎても、待つだけで済む）
+ */
+const linkedAnyhow = (body: string, repository: string): number[] => {
+  const linked = linkedIssues(body, repository);
+  const found = body
+    .replaceAll(LINK_AT_END, "$1 ")
+    .split("\n")
+    .filter((line) => HAS_LINK_WORD.test(line))
+    .flatMap((line) => [...line.matchAll(REFERENCE)]);
+  const elsewhere = found.some(
+    ([, name]) => name && name.toLowerCase() !== repository.toLowerCase(),
+  );
+  return elsewhere || linked.length === 0
+    ? []
+    : [...new Set([...linked, ...found.map((m) => Number(m[2]))])];
+};
+
 /** 有効なら待たせなくてよい方針（ID は本文が指すもの）と、PR が結ぶ Issue。方針では外せない理由があれば undefined */
 export const claimedPolicy = (pull: ApprovalPull, { mode, base }: Rule, repository: string) => {
   const edits = pull.userContentEdits;
@@ -125,7 +149,7 @@ export const claimedPolicy = (pull: ApprovalPull, { mode, base }: Rule, reposito
     return undefined;
   const past = edits.nodes.map((edit) => edit?.diff ?? null);
   const id = policyOf(pull.body, past, mode);
-  const issues = linkedIssues(pull.body, repository);
+  const issues = linkedAnyhow(pull.body, repository);
   return id === undefined || issues.length === 0 ? undefined : { id, issues };
 };
 
