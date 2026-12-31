@@ -24,7 +24,7 @@ const ROOT = join(import.meta.dirname, "..", "..");
 const PLUGIN = join(ROOT, ".claude/hooks/local-ci");
 const CLONE = "0b6f3c1e-8a55-4c8e-9d3a-2f1f6f0f7a11";
 const HEAD = "15abe61776fb7651148cdd48a2d766b6a0902377";
-const SECRET = "/home/me/secret";
+const UNLISTED = "/home/me/work";
 
 type RunInput = { at: string; head?: string };
 /** run.mjs の残す 1 回（載せないものも入っている） */
@@ -43,8 +43,8 @@ const runAt = ({ at, head = HEAD }: RunInput) => ({
       ms: 1234,
       tools: [{ name: "node", version: "26.15.1", expected: "27", ok: false }],
       jobs: ["check ``` x"],
-      output: SECRET,
-      command: SECRET,
+      output: UNLISTED,
+      command: UNLISTED,
     },
   ],
 });
@@ -83,7 +83,7 @@ describe("手元の検査の記録のコメント（local-ci）", () => {
         ],
       })),
     );
-    for (const hidden of [SECRET, "@someone", "<b>", "expected", "exit"])
+    for (const hidden of [UNLISTED, "@someone", "<b>", "expected", "exit"])
       assert.equal(body.includes(hidden), false, hidden);
   });
 
@@ -115,15 +115,16 @@ class FakeGitHub {
     this.calls += 1;
     await Promise.resolve();
     const path = args.at(-1) ?? "";
-    const sha = /commits\/(\w+)\/pulls/u.exec(path)?.[1];
-    if (sha !== undefined) return this.pulls.get(sha) ?? [];
+    const [, , , kind, sha = ""] = path.split("/");
+    if (kind === "commits") return this.pulls.get(sha) ?? [];
     if (args[0] !== "-X") return this.pageOf({ path });
     if (path.includes(`/${this.failsToWrite}/`)) throw new Error("HTTP 502");
     return this.write({ method: args[1], path, body });
   };
 
   private pageOf({ path }: Pick<Write, "path">) {
-    const [, pull, page] = /issues\/(\d+)\/comments\?per_page=100&page=(\d+)/u.exec(path) ?? [];
+    const { pathname, searchParams } = new URL(path, "https://api.example");
+    const [pull, page] = [pathname.split("/").at(-2), searchParams.get("page")];
     const all = this.comments.filter((comment) => comment.pull === Number(pull));
     return all.slice((Number(page) - 1) * 100, Number(page) * 100);
   }
