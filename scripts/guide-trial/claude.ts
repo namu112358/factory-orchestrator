@@ -109,7 +109,7 @@ export function failedAnswer(
   if (killed === true)
     return {
       cost: 0,
-      error: `${timeoutMs / 60_000} 分で時間切れ（費用は分からず、表に入っていない）`,
+      error: `${timeoutMs / 60_000} 分で時間切れ（費用は分からない）`,
     };
   if (stdout) return answerOf(stdout);
   return { cost: 0, error: (stderr || message).slice(0, 200) };
