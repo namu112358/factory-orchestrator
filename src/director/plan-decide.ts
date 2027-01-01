@@ -41,7 +41,7 @@ import {
   type Wake,
   wakeWaiters,
 } from "./plan-refine.ts";
-import type { IssueRow } from "./plan-store.ts";
+import { type IssueRow, noteStart } from "./plan-store.ts";
 import {
   noteClosed,
   noteRead,
@@ -245,15 +245,14 @@ export class PlanDecide {
     const estimate = this.engine.settings().overlapGate ? (read.touch?.estimate ?? null) : null;
     const overlap = overlapHold(touchLedgers(this.host, now), issue, estimate);
     const assess = assessDiff(head.assess_labels, observed.labels);
-    const { ledger, p, waitingSince, pending } = this.planIssue(
-      { issue, now, overlap },
-      { ...observed, labels: assessedLabels(observed.labels, assess) },
-      head,
-    );
+    const labeled = { ...observed, labels: assessedLabels(observed.labels, assess) };
+    const at = { issue, now, overlap };
+    const { ledger, p, waitingSince, pending } = this.planIssue(at, labeled, head);
     const fire = p.actions.find((a) => a.type === "fire");
     const owner = fire ? this.host.owners().fixRunOwner(issue) : null;
     const next = applyPlan(ledger, p.actions, now, owner);
     this.engine.save(next);
+    noteStart(this.sql, next, fire, labeled);
     noteAutoPick(this.sql, p, now);
 
     const reason = `plan:${p.phase}`;
