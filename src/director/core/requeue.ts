@@ -102,7 +102,7 @@ const passing = (pull: ObservedPull): boolean =>
   !pull.conflictPending;
 
 /** 最後に閉じた後の回だけ（開き直しは、新しい仕事のまとまり） */
-const openedRuns = (input: RequeueInput): RequeueInput["runs"] =>
+const openedRuns = (input: Pick<RequeueInput, "runs" | "closedAt">): RequeueInput["runs"] =>
   input.runs.filter((r) => r.requestedAt > (input.closedAt ?? Number.NEGATIVE_INFINITY));
 
 /**
@@ -115,18 +115,21 @@ function working(input: RequeueInput): boolean {
 }
 
 /** AI の回が作った PR か（最後に PR を作った回が、別の PR に結ばれていない） */
-function ownPull(input: RequeueInput, pull: ObservedPull): boolean {
-  const runs = openedRuns(input);
-  if (!runs.some((r) => r.job === "implement") || working(input)) return false;
+export function madeByAi(ledger: Pick<RequeueInput, "runs" | "closedAt">, pr: number): boolean {
+  const runs = openedRuns(ledger);
+  if (!runs.some((r) => r.job === "implement")) return false;
   // 作り直すと決めた見直しの回も、PR を作った回
   const made = runs.filter(
     (r) => (r.job === "implement" || r.job === "reassess") && r.end === "pr-created",
   );
   const bound = made.at(-1)?.madePr ?? null;
-  if (bound !== null) return bound === pull.number;
+  if (bound !== null) return bound === pr;
   // ほかの回に結ばれた PR は、最後の回の PR ではない（current-pull.ts と同じ。違えると、人待ちを出しては解くのをくり返す）
-  return !made.some((r) => r.madePr === pull.number);
+  return !made.some((r) => r.madePr === pr);
 }
+
+const ownPull = (input: RequeueInput, pull: ObservedPull): boolean =>
+  !working(input) && madeByAi(input, pull.number);
 
 const waitAction = (
   input: RequeueInput,
