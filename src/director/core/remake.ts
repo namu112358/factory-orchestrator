@@ -34,6 +34,9 @@ export type RemakeSource = {
 /** rev: 行を書くたびに、表の全部の行を通して 1 つ進む番号 */
 export type Remake = RemakeSource & { stage: RemakeStage; newPr: number | null; rev: number };
 
+/** underway と同じ段階。部分索引を使わせるため、文にそのまま入れる */
+export const UNDERWAY_SQL = "stage IN ('closing', 'copying', 'reopening')";
+
 /** newPr: copying に進むときだけ渡す */
 export type RemakeMove = { stage: RemakeStage; newPr?: number };
 
@@ -46,3 +49,7 @@ export function movedTo(row: Remake, { stage, newPr }: RemakeMove): Remake | nul
   if ((stage === "copying") !== (newPr !== undefined)) return null;
   return { ...row, stage, newPr: newPr ?? row.newPr };
 }
+
+/** 行のどれかが、この Issue を指すか */
+export const concerns = (rows: readonly Pick<Remake, "issues">[], issue: number): boolean =>
+  rows.some((r) => r.issues.includes(issue));
