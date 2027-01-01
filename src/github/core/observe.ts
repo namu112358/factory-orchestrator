@@ -185,6 +185,14 @@ const trustedByLook = (r: IssueJson): boolean =>
   r.user.type === "Bot" ||
   (r.author_association !== null && REVIEW_WRITERS.includes(r.author_association));
 
+/** Issue を書いた人を、GitHub に聞かずに信頼できるか。できなければ、login の書き込みの権限を聞いて決める */
+export function authorStanding(json: unknown): { trusted: boolean; login: string | null } {
+  const r = read(issueShape, json);
+  return r === null
+    ? { trusted: false, login: null }
+    : { trusted: trustedByLook(r), login: r.user.login || null };
+}
+
 /**
  * 書き込みの権限を GitHub に聞く、Issue を書いた人（小文字）。自動のリファインメントで拾いうる（autoRefinable）Issue で、
  * 内の人にも bot にも見えないときだけ。ほかは null（聞かない）

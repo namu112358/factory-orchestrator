@@ -1,3 +1,4 @@
+import { authorStanding } from "../github/core/observe.ts";
 import { pageRows } from "../github/core/schema.ts";
 import { directorOf } from "../repository/scope.ts";
 import { placeAssignee, type Turn, watchedCall } from "./assign.ts";
@@ -81,9 +82,10 @@ export class SplitClient {
   }
 
   async issue(issue: number) {
-    const found = splitIssueOf(await this.must("GET /{issue}", { issue }));
+    const json = await this.must("GET /{issue}", { issue });
+    const found = splitIssueOf(json);
     if (found === null) throw new SplitStopped("Issue の答えを読めません", { kind: "fatal" });
-    return found;
+    return { ...found, standing: authorStanding(json) };
   }
 
   /** 親の Issue の番号。無ければ null、別のリポジトリの Issue なら elsewhere */
