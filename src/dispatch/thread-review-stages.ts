@@ -1,7 +1,15 @@
 import { THREAD_CONCLUSION_GUIDE, THREAD_REVIEW_GUIDE } from "../flow/guides.ts";
 import { namingOf } from "../repository/naming.ts";
 import { readTool } from "./core/ask-reading.ts";
-import { CHANGES_PAGE, changesOf, UNREAD_CHANGES } from "./core/later-changes.ts";
+import {
+  type Changes,
+  CHANGES_PAGE,
+  changesOf,
+  joinedChanges,
+  pushedChanges,
+  pushedOf,
+  UNREAD_CHANGES,
+} from "./core/later-changes.ts";
 import {
   CONCLUSION_ANSWER_SCHEMA,
   CONCLUSION_READ_PATH,
@@ -92,8 +100,10 @@ async function openReview(
   };
 }
 
+const NO_CHANGES: Changes = { state: "none", commits: [] };
+
 /** 1 件に 1 回だけ読む（外への呼び出しの数に、上限がある）。差分は、AI が要るものだけを読む */
-async function changesAfter({ env, ask }: ReviewRun, target: ConclusionTarget) {
+async function changesInBase({ env, ask }: ReviewRun, target: ConclusionTarget) {
   return changesOf(
     await ask("GET /repos/{owner}/{repo}/commits", {
       sha: namingOf(env).baseBranch,
@@ -102,6 +112,20 @@ async function changesAfter({ env, ask }: ReviewRun, target: ConclusionTarget) {
       per_page: CHANGES_PAGE,
     }),
   );
+}
+
+/** 土台の一覧には出ない、マージ前の PR に足された変更。fork の PR も読めるよう、ブランチでなく PR の ref で引く */
+async function changesInPull(ask: ReviewRun["ask"], { sha, pull, kept }: ConclusionTarget) {
+  if (pull.merged) return NO_CHANGES;
+  const head = `refs/pull/${pull.number}/head`;
+  const compared = await ask("GET /repos/{owner}/{repo}/compare/{basehead}", {
+    basehead: `${sha}...${head}`,
+  });
+  const pushed = pushedOf(compared);
+  if (pushed === null) return UNREAD_CHANGES;
+  if (pushed.shas.size === 0) return NO_CHANGES;
+  const params = { sha: head, path: kept.path, per_page: CHANGES_PAGE };
+  return pushedChanges(pushed, await ask("GET /repos/{owner}/{repo}/commits", params));
 }
 
 /** 後の出来事は、読めなくても「読めなかった」と見せて続ける。null: 判定したときの文が分からない */
@@ -119,7 +143,9 @@ async function conclusionText(
   if (text === null) return null;
   const now = found === "gone" ? null : found;
   const { closed, review, closing, pull } = target;
-  const changes = (await orUnread(changesAfter(run, target), last)) ?? UNREAD_CHANGES;
+  const inBase = (await orUnread(changesInBase(run, target), last)) ?? UNREAD_CHANGES;
+  const inPull = (await orUnread(changesInPull(ask, target), last)) ?? UNREAD_CHANGES;
+  const { changes, own } = joinedChanges(inBase, inPull);
   return {
     text,
     closed,
@@ -128,6 +154,7 @@ async function conclusionText(
     reopened: reopenedOf(closing, now),
     pull,
     changes,
+    pushed: own,
     fates: await fatesOf(
       env,
       changes.commits.map(({ sha }) => sha),
