@@ -69,12 +69,12 @@ const CommentRequestSchema = record({
   issue: positiveInt,
   run: positiveInt,
   body: nonEmptyText(MAX_NOTE_LENGTH),
-  /** 無ければ、refined-interactive の決まった文 */
+  /** 無ければ、refined-interactive・researched の決まった文 */
   note: v.optional(v.literal("leftovers")),
 });
 
 /**
- * refined-interactive の決まった文か、範囲の外にした仕事の知らせ。受け手は、同じ Issue・回・種類のコメントをもう書いていれば
+ * refined-interactive・researched の決まった文か、範囲の外にした仕事の知らせ。受け手は、同じ Issue・回・種類のコメントをもう書いていれば
  * 書かない。影のときは書かずに捨てる
  */
 export type CommentRequest = v.InferOutput<typeof CommentRequestSchema>;
