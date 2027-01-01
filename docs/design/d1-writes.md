@@ -102,6 +102,7 @@ SELECT s.repository,
        json_extract(h.value, '$.targets') AS targets,
        json_extract(h.value, '$.dropped') AS dropped
 FROM issue_snapshots s, json_each(s.snapshot, '$.limitHits') h
+WHERE json_type(s.snapshot, '$.limitHits') = 'array'
 ORDER BY day DESC, s.repository;
 ```
 

@@ -79,7 +79,10 @@ export function addOutboxColumns(
   sql.exec("CREATE INDEX IF NOT EXISTS outbox_dispatched ON outbox (dispatched, seq)");
 }
 
-export function initOutboxSideTables(sql: SqlExec): void {
+export function initOutboxSideTables(
+  sql: SqlExec,
+  addColumn: (table: string, column: string, type: string) => void,
+): void {
   sql.exec(`
       -- 溜め置きに積まずに捨てた細かい記録の数（Issue #321。UTC の日ごと）。over_limit: 上限に達していた・throttled: 絞っていた
       CREATE TABLE IF NOT EXISTS outbox_drops (
@@ -95,15 +98,9 @@ export function initOutboxSideTables(sql: SqlExec): void {
         moved_at INTEGER NOT NULL
       );
     `);
-}
-
-/** outbox_drops の *_at: 上限ごとの、その日に最初に当たった時刻。捨てた数が 0 の日にも行を作る */
-export function addDropColumns(
-  addColumn: (table: string, column: string, type: string) => void,
-): void {
-  addColumn("outbox_drops", "over_limit_at", "INTEGER");
-  addColumn("outbox_drops", "throttled_at", "INTEGER");
-  addColumn("outbox_drops", "paced_at", "INTEGER");
+  // 上限ごとの、その日に最初に当たった時刻。捨てた数が 0 の日にも行を作る
+  for (const column of ["over_limit_at", "throttled_at", "paced_at"])
+    addColumn("outbox_drops", column, "INTEGER");
 }
 
 /** 送り待ち（表 outbox・outbox_drops・outbox_dead）。積んだ記録を送り、D1 に書く */

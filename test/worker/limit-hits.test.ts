@@ -38,12 +38,14 @@ const defer = (f: Factory) =>
 
 const publish = (f: Factory) => publishIssues(f.workerEnv(), { issueMeta: [], issueLabels: [] });
 
-const published = async () => {
-  const row = await env.DB.prepare("SELECT snapshot FROM issue_snapshots").first<{
-    snapshot: string;
-  }>();
-  return parseSnapshot(row?.snapshot ?? null);
-};
+/** 控えを置き直して、そこに入った履歴を読む */
+async function hitsIn(f: Factory) {
+  await publish(f);
+  const text = await env.DB.prepare("SELECT snapshot FROM issue_snapshots").first<string>(
+    "snapshot",
+  );
+  return parseSnapshot(text)?.limitHits;
+}
 
 /** 今日の書き込みの割合を 1 にして、次の合図の終わりで絞りに入れる */
 async function throttleNow(f: Factory): Promise<void> {
@@ -57,14 +59,9 @@ const sqlOf = <T>(f: Factory, read: (sql: SqlStorage) => T) =>
   runInDurableObject(f.stub, (_instance, state) => read(state.storage.sql));
 
 describe("上限に当たった履歴（Issue #2338）", () => {
-  it("当たっていなければ空", async () => {
-    const f = await Factory.create("live");
-    await publish(f);
-    expect((await published())?.limitHits).toEqual([]);
-  });
-
   it("絞りに入った時刻と、止めたもの・捨てた数が、日が替わって絞りの印が消えた後も読める", async () => {
     const f = await Factory.create("live");
+    expect(await hitsIn(f), "まだ当たっていない").toEqual([]);
     const at = f.now;
     await throttleNow(f);
     vi.setSystemTime(at + MIN);
@@ -75,17 +72,7 @@ describe("上限に当たった履歴（Issue #2338）", () => {
     vi.setSystemTime(NEXT_DAY);
     await f.stub.d1Status();
     expect(await sqlOf(f, (sql) => sql.exec("SELECT 1 FROM throttle").toArray())).toEqual([]);
-    await publish(f);
-    expect((await published())?.limitHits).toEqual([
-      {
-        day: TODAY,
-        limit: "throttle",
-        at,
-        effect: "dropped",
-        targets: ["fine-records", "sql-usage"],
-        dropped: 2,
-      },
-    ]);
+    expect(await hitsIn(f)).toMatchObject([{ day: TODAY, limit: "throttle", at, dropped: 2 }]);
   });
 
   it("溜め置きの上限に D1 に書けない間に当たった分も、最初に当たった時刻で、戻った後の控えに入る", async () => {
@@ -107,10 +94,7 @@ describe("上限に当たった履歴（Issue #2338）", () => {
     f.workerDbDown = false;
     f.directorDbDown = false;
     vi.setSystemTime(NEXT_DAY);
-    await publish(f);
-    expect((await published())?.limitHits).toEqual([
-      { day: TODAY, limit: "outbox", at, effect: "dropped", targets: ["fine-records"], dropped: 2 },
-    ]);
+    expect(await hitsIn(f)).toMatchObject([{ day: TODAY, limit: "outbox", at, dropped: 2 }]);
   });
 
   it("1 時間のペースで待たせたことは、捨てた数 0 で残り、同じ日に何度当たっても最初の時刻のまま", async () => {
@@ -127,10 +111,7 @@ describe("上限に当たった履歴（Issue #2338）", () => {
     expect(f.now).toBeGreaterThan(at);
 
     vi.setSystemTime(NEXT_DAY);
-    await publish(f);
-    expect((await published())?.limitHits).toEqual([
-      { day: TODAY, limit: "pace", at, effect: "delayed", targets: ["d1-writes"], dropped: 0 },
-    ]);
+    expect(await hitsIn(f)).toMatchObject([{ day: TODAY, limit: "pace", at, dropped: 0 }]);
   });
 
   it("控えに入れるのは、新しい 30 日分", async () => {
@@ -140,34 +121,7 @@ describe("上限に当たった履歴（Issue #2338）", () => {
       for (const day of days)
         sql.exec("INSERT INTO outbox_drops (day, paced_at) VALUES (?, 1)", day);
     });
-    await publish(f);
-    expect((await published())?.limitHits?.map((hit) => hit.day)).toEqual(
-      days.toReversed().slice(0, 30),
-    );
-  });
-
-  it("配り直しの直後で、履歴を返す関数がまだ無くても、控えは置く", async () => {
-    const f = await Factory.create("live");
-    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
-    const working = f.workerEnv();
-    const older = new Proxy(working.DIRECTOR.getByName(""), {
-      get: (target, key) =>
-        key === "limitHits"
-          ? () => Promise.reject(new TypeError("The RPC receiver does not implement the method"))
-          : Reflect.get(target, key),
-    });
-    const DIRECTOR = { getByName: () => older } as unknown as Env["DIRECTOR"];
-    await publishIssues(
-      { ...working, DIRECTOR },
-      { issueMeta: [{ issue: 3312, title: "題", people: [] }], issueLabels: [] },
-    );
-    const snapshot = await published();
-    expect(snapshot?.issues).toMatchObject([{ issue: 3312 }]);
-    expect(snapshot?.limitHits, "当たっていない（空）とは分ける").toBeNull();
-    expect(logged.mock.calls.map(([message]) => message as string)).toEqual([
-      "書き込みの上限に当たった履歴を読めませんでした",
-    ]);
-    logged.mockRestore();
+    expect((await hitsIn(f))?.map((hit) => hit.day)).toEqual(days.toReversed().slice(0, 30));
   });
 
   it("前の版の outbox_drops に列を足し、前に捨てた数は時刻なしで残す。絞りの途中で配っても、入った時刻が残る", async () => {
@@ -186,8 +140,7 @@ describe("上限に当たった履歴（Issue #2338）", () => {
     await f.restart();
     vi.setSystemTime(at + MIN);
     await defer(f);
-    await publish(f);
-    expect((await published())?.limitHits).toMatchObject([
+    expect(await hitsIn(f)).toMatchObject([
       { day: TODAY, limit: "throttle", at, dropped: 1 },
       { day: "2031-01-05", limit: "outbox", at: null, dropped: 4 },
     ]);

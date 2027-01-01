@@ -11,34 +11,16 @@ export type LimitDay = {
   paced_at: number | null;
 };
 
+const DROPPED = { effect: "dropped", targets: ["fine-records"] } satisfies Partial<LimitHit>;
+
 /** 絞っている間は数えも書かないが、書かなかった数えは dropped に入らない（数えていないので分からない） */
 export function limitHitsOf(days: readonly LimitDay[]): LimitHit[] {
-  return days.flatMap((d) => {
+  return days.flatMap(({ day, ...d }) => {
+    const throttle = { ...DROPPED, targets: [...DROPPED.targets, "sql-usage" as const] };
     const hits: LimitHit[] = [
-      {
-        day: d.day,
-        limit: "throttle",
-        at: d.throttled_at,
-        effect: "dropped",
-        targets: ["fine-records", "sql-usage"],
-        dropped: d.throttled,
-      },
-      {
-        day: d.day,
-        limit: "outbox",
-        at: d.over_limit_at,
-        effect: "dropped",
-        targets: ["fine-records"],
-        dropped: d.over_limit,
-      },
-      {
-        day: d.day,
-        limit: "pace",
-        at: d.paced_at,
-        effect: "delayed",
-        targets: ["d1-writes"],
-        dropped: 0,
-      },
+      { day, limit: "throttle", at: d.throttled_at, ...throttle, dropped: d.throttled },
+      { day, limit: "outbox", at: d.over_limit_at, ...DROPPED, dropped: d.over_limit },
+      { day, limit: "pace", at: d.paced_at, effect: "delayed", targets: ["d1-writes"], dropped: 0 },
     ];
     return hits.filter((hit) => hit.at !== null || hit.dropped > 0);
   });
