@@ -9,7 +9,7 @@ import { isInstalled, nameOfRemote, readOrigin, runHook } from "./guard.mjs";
 const PULL_URL = /github\.com\/(?<name>[\w.-]+\/[\w.-]+)\/pull\/\d+/giu;
 /** 番号だけの `#12` は Issue と区別できないので当てない。`PR 3 件` は数 */
 const PULL_NUMBER =
-  /(?<![a-z])(?:PR|pull request|プルリクエスト|プルリク) ?(?:番号 ?)?[#＃]? ?\d+(?!\d| ?[件本つ個])/iu;
+  /(?<![a-z])(?:PRs?|pull requests?|プルリクエスト|プルリク) ?(?:番号 ?)?[#＃]? ?\d+(?!\d| ?[件本つ個])/iu;
 
 const APPROVE = "(?:承認|approve|アプルーブ)";
 /** @param {string[]} sources 空白を除いた文に当てる（日本語と英字の間の空白は、人によって有る無しが違うため） */
@@ -17,12 +17,12 @@ const patterns = (...sources) => sources.map((source) => new RegExp(source, "iu"
 /** 相手に動いてもらう言い方。文のほかの所が報告でも、頼みと数える */
 const ASKS = patterns(
   // 承認してください・Approve を押してもらえますか
-  `${APPROVE}(?:ボタン)?を?(?:して|押して|付けて|つけて)(?:(?:くださ|下さ)[いれ]|(?:いただ|頂)(?:け(?!ました|た)|きた[いく])|もら(?:え(?!ました|た)|いたい)|(?:ほし|欲し)い|お(?:いて)?(?:くださ|下さ)い)`,
+  `${APPROVE}(?:ボタン)?を?(?:して|押して|付けて|つけて)(?:、?(?:から)?マージして)?(?:(?:くださ|下さ)(?:い(?!まし)|れ)|(?:いただ|頂)(?:け(?!ました|た)|きた[いく])|もら(?:え(?!ました|た)|いたい)|(?:ほし|欲し)い|お(?:いて)?(?:くださ|下さ)い)`,
   // 承認してよいですか・承認してもいい？
   `${APPROVE}を?しても?(?:(?:よ|良|い)い|よろしい|大丈夫|構いません|かまいません)(?:です|でしょう)?[か?？]`,
   `${APPROVE}するか(?:どうか)?を?(?:決めて|選んで|教えて|判断して)(?!いただきました|もらいました)`,
   `${APPROVE}(?:しますか|できますか|しませんか)`,
-  `${APPROVE}[をの]?(?:お願い(?:し(?:ます|たい)|いたします|致します|できます|です|$)|(?:くださ|下さ)い|(?:いただ|頂)(?:け(?!ました|た)|きたい)|もら(?:え(?!ました|た)|いたい)|(?:ほし|欲し)い)`,
+  `${APPROVE}(?:(?:と|・)マージ)?(?:だけ)?[をの、]?(?:お願い(?:し(?:ます|たい)|いたします|致します|できます|です|$)|(?:くださ|下さ)い|(?:いただ|頂)(?:け(?!ました|た)|きたい)|もら(?:え(?!ました|た)|いたい)|(?:ほし|欲し)い)`,
   `${APPROVE}[がは]?(?:待ち|必要)に(?:なり|入り)`,
   "(?:please|canyou|couldyou)(?:reviewand)?approve",
 );
@@ -35,11 +35,13 @@ const WAITS = patterns(
 const REPORTED = /(?:た|んだ)(?:です|よ|ね)?[^\p{L}\p{N}]*$/u;
 /** 「承認待ちは無くなりました」「承認の必要はありません」「承認待ちでした」など、頼みが残っていない言い方 */
 const SETTLED = new RegExp(
-  `${APPROVE}(?:を|の|は|が)?(?:お願い|待ち|必要|要る)(?:[^、はがも]{0,8}(?:は|も|が(?<!ですが|ますが))、?[^、（(]{0,8})?(?:無[いくし]|な(?:い|く|し|かった)|(?:あり)?ません|でした|だった|解消|ゼロ|[0０]件)`,
+  `${APPROVE}(?:を|の|は|が)?(?:お願い|待ち|必要|要る)(?:[^、はがも]{0,8}(?:は|も|が(?<!ですが|ますが))、?[^、（(]{0,8})?(?:無[いくし]|な(?:い|く|し|かった)|(?:あり)?ません|でした|だった|解消|ゼロ|[0０]件)|${APPROVE}を?待ってい(?:ました|た)`,
   "iu",
 );
 /** カードの選択肢。「Approve」「A（承認）」のような名前だけで、承認を頼んでいると分かる */
 const APPROVE_OPTION = new RegExp(`^(?:はい[、,]?|[A-Z\\d][\\s.．:：)）(（]*)?${APPROVE}(?!しない|済)`, "iu");
+/** 「Approve（おすすめ）」のような選択肢の名前 */
+const ADVISED_OPTION = /(?:おすすめ|お勧め|推奨)(?!し(?:ない|ません))/u;
 
 /** 「何が変わるかは PR を見てください」を数えないため、これだけは後ろに続く語を限る */
 const CHANGE = /^何が(?:どう)?変わるか(?![はもを])/u;
@@ -105,42 +107,62 @@ function headsOf(body) {
 
 /** @param {string} sentence */
 function isAsk(sentence) {
-  if (SETTLED.test(sentence)) return false;
-  const asking = REPORTED.test(sentence) ? ASKS : [...ASKS, ...WAITS];
+  const settled = SETTLED.test(sentence) || REPORTED.test(sentence);
+  const asking = settled ? ASKS : [...ASKS, ...WAITS];
   return asking.some((ask) => ask.test(sentence));
 }
 
 /**
- * かぎ括弧の中は、PR の題などの引用なので見ない
+ * 語の途中に入って見分けを外す飾り（太字・コード・リンク）を外す。
+ * かぎ括弧の中は、PR の題などの引用なので消す。ただし「Approve」のように承認の語だけなら、ボタンの名前なので残す
  * @param {string} body
  */
-const asksApproval = (body) =>
+const plainOf = (body) =>
   body
-    .replaceAll(/「[^「」\n]*」|『[^『』\n]*』/gu, "")
+    .replaceAll(/\[([^[\]\n]*)\]\([^()\s]*\)/gu, "$1")
+    .replaceAll(/[*_`~]/gu, "")
+    .replaceAll(new RegExp(`[「『](${APPROVE}(?:する|ボタン)?)[」』]`, "giu"), "$1")
+    .replaceAll(/「[^「」\n]*」|『[^『』\n]*』/gu, "");
+
+/** @param {string} plain */
+const asksApproval = (plain) =>
+  plain
     .split(/(?<=[。！？!?])|\n/u)
     .some((sentence) => isAsk(sentence.replaceAll(/\s/gu, "")));
+
+/**
+ * @param {string} plain
+ * @param {string[][][]} choices
+ * @returns {string[]} 足りないもの
+ */
+function missingOf(plain, choices) {
+  const heads = headsOf(plain);
+  const has = (/** @type {RegExp} */ label) => heads.some((head) => label.test(head));
+  const explained = choices.some((options) => options.every((words) => words.length >= 2));
+  const advised = choices.flat().some(([name = ""]) => ADVISED_OPTION.test(name));
+  /** @type {[string, boolean][]} */
+  const parts = [
+    ["何が変わるか（使う人から見て）", has(CHANGE)],
+    ["決めること（選ぶことと、選ぶと起きること）", explained || has(DECISION)],
+    ["おすすめ（と、その理由）", advised || has(ADVICE)],
+  ];
+  return parts.filter(([, found]) => !found).map(([part]) => part);
+}
 
 /**
  * @param {any} input フックの標準入力の JSON
  * @returns {{ repositories: string[], missing: string[] } | null} PR の承認を頼んでいなければ null
  */
 export function readAsk(input) {
-  const texts = textsOf(input.tool_input);
-  const body = texts.join("\n");
+  const body = textsOf(input.tool_input).join("\n");
+  const plain = plainOf(body);
   const repositories = [...body.matchAll(PULL_URL)].map((found) => String(found.groups?.name));
-  if (repositories.length === 0 && !PULL_NUMBER.test(body.replaceAll(/\s+/gu, " "))) return null;
-  const choices = String(input.tool_name).endsWith("request_decision") ? choicesOf(input.tool_input) : [];
+  if (repositories.length === 0 && !PULL_NUMBER.test(plain.replaceAll(/\s+/gu, " "))) return null;
+  const isCard = String(input.tool_name).endsWith("request_decision");
+  const choices = isCard ? choicesOf(input.tool_input) : [];
   const named = choices.flat().some(([name = ""]) => APPROVE_OPTION.test(name.trim()));
-  if (!named && !asksApproval(body)) return null;
-
-  const heads = headsOf(body);
-  const has = (/** @type {RegExp} */ label) => heads.some((head) => label.test(head));
-  const explained = choices.some((options) => options.every((words) => words.length >= 2));
-  const missing = [];
-  if (!has(CHANGE)) missing.push("何が変わるか（使う人から見て）");
-  if (!explained && !has(DECISION)) missing.push("決めること（選ぶことと、選ぶと起きること）");
-  if (!has(ADVICE)) missing.push("おすすめ（と、その理由）");
-  return { repositories: [...new Set(repositories)], missing };
+  if (!named && !asksApproval(plain)) return null;
+  return { repositories: [...new Set(repositories)], missing: missingOf(plain, choices) };
 }
 
 /**

@@ -214,6 +214,17 @@ describe("承認の頼みの見分け", () => {
       "PR #12 を承認してよいですか？",
       "PR 12 を承認してもよろしいでしょうか",
       "PR #12 を承認してもいい？",
+      `${URL_1} を **Approve** してください`,
+      `${URL_1} を \`Approve\` してください`,
+      `${URL_1} を[承認](${URL_1})してください`,
+      "PR **#12** の **承認**をお願いします",
+      "[PR #12](https://example.com/a) は **承認** 待ちです",
+      "PR #12 の「Approve」を押してください",
+      "PR #12 を承認して、マージしてください",
+      "PR #12 の承認だけお願いします",
+      "PR #12 の承認、お願いします",
+      "PRs #12 と #13 を承認してください",
+      "PR #12 は承認待ちでしたが、もう一度承認してください",
       "PR #12 の承認をいただきたいです",
       "PR #12 を承認するか決めてください",
       "PR 番号 12 は承認待ちです",
@@ -238,6 +249,8 @@ describe("承認の頼みの見分け", () => {
       "PR #12 に承認の必要はありません",
       "PR #12 は承認済みです。確認してください",
       "承認待ちの PR #12 がマージされました",
+      "PR #12 の承認を待っていましたが、承認されたのでマージします",
+      "PR #12 を承認してくださいましたので、マージします",
       "承認をお願いしていた PR #12 はマージされました",
       "PR #12 の承認を待ってマージしました",
       "PR #12 は承認が必要なので、承認をもらってマージしました",
@@ -304,6 +317,8 @@ describe("承認の頼みに要るもの", () => {
       missing(card({ question, links, options, reason: "おすすめの理由: 早い" })),
       [],
     );
+    const advised = [{ ...options[0], label: "Approve（おすすめ）" }, options[1]];
+    assert.deepEqual(missing(card({ question, options: advised, reason: "早い" })), []);
     const bareOptions = [{ id: "a", label: "Approve" }, options[1]];
     assert.deepEqual(missing(card({ question, options: bareOptions })), [
       "何が変わるか",
