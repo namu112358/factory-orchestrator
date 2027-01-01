@@ -122,22 +122,28 @@ describe("土台との衝突だけの直しの間を空ける（Issue #1835）�
     expect(await see(scene)).toMatchObject({ turn: "ai", run: 3, job: "fix" });
   });
 
-  it("前の版の plan_runs に列を足し、前の行は印なし（理由が分からない）で読む", async () => {
-    const f = await Factory.create("live");
-    await implemented(f, 9723);
-    await runInDurableObject(f.stub, (_instance: Director, state) => {
-      const { sql } = state.storage;
-      expect(loadLedger(sql, 9723).runs.map((r) => r.conflictOnly)).toEqual([false]);
-      sql.exec("ALTER TABLE plan_runs DROP COLUMN conflict_only");
-      initPlanTables(sql);
-      initPlanTables(sql);
-      const before = loadLedger(sql, 9723);
-      expect(before.runs.map((r) => r.conflictOnly)).toEqual([undefined]);
-      saveLedger(sql, before);
-      expect(loadLedger(sql, 9723)).toStrictEqual(before);
-      const marked = { ...before, runs: before.runs.map((r) => ({ ...r, conflictOnly: true })) };
-      saveLedger(sql, marked);
-      expect(loadLedger(sql, 9723)).toEqual(marked);
-    });
-  });
+  it.each([
+    { issue: 9723, column: "conflict_only", mark: "conflictOnly", fresh: false },
+    { issue: 9724, column: "passed_since", mark: "passedSince", fresh: undefined },
+  ] as const)(
+    "前の版の plan_runs に $column の列を足し、前の行は印なし（理由が分からない）で読み、足した印は残す",
+    async ({ issue, column, mark, fresh }) => {
+      const f = await Factory.create("live");
+      await implemented(f, issue);
+      await runInDurableObject(f.stub, (_instance: Director, state) => {
+        const { sql } = state.storage;
+        expect(loadLedger(sql, issue).runs.map((r) => r[mark])).toEqual([fresh]);
+        sql.exec(`ALTER TABLE plan_runs DROP COLUMN ${column}`);
+        initPlanTables(sql);
+        initPlanTables(sql);
+        const before = loadLedger(sql, issue);
+        expect(before.runs.map((r) => r[mark])).toEqual([undefined]);
+        saveLedger(sql, before);
+        expect(loadLedger(sql, issue)).toStrictEqual(before);
+        const marked = { ...before, runs: before.runs.map((r) => ({ ...r, [mark]: true })) };
+        saveLedger(sql, marked);
+        expect(loadLedger(sql, issue)).toStrictEqual(marked);
+      });
+    },
+  );
 });

@@ -1,11 +1,12 @@
 /**
- * 流れの定義（flow.json）を型つきで読む。コードは種類の一覧（WAIT_REASONS・DONE_OUTCOMES・JOBS・HUMAN_REASONS・PHASES・LABELS・TRIAGE_KINDS）
- * だけを持ち、意味・文・つながりは flow.json から引く。両者が一致することは flowErrors で確かめる（test/core/flow.test.ts）
+ * 流れの定義（flow.json）を型つきで読む。コードは種類の一覧（WAIT_REASONS・DONE_OUTCOMES・JOBS・HUMAN_REASONS・PHASES・LABELS・TRIAGE_KINDS・
+ * AFTER_DEPLOY_KINDS）だけを持ち、意味・文・つながりは flow.json から引く。両者が一致することは flowErrors で確かめる（test/core/flow.test.ts）
  */
 import * as v from "valibot";
 
 import data from "./flow.json" with { type: "json" };
 import {
+  type AfterDeployKind,
   type HumanReason,
   type Job,
   type Phase,
@@ -104,6 +105,7 @@ function flowSchema() {
       triage: uniqueRows(TriageRow, "name"),
       scope: row({ auto: Line, refine: Line }),
       review: row({ risk: TEXT }),
+      afterDeploy: uniqueRows(row({ id: TEXT, meaning: TEXT }), "id"),
     },
     "がオブジェクトでない",
   );
@@ -131,7 +133,7 @@ type WaitDef = Narrow<
 >;
 type SlackDef = Narrow<Row<"SlackRow">, { id: HumanReason }>;
 /**
- * リファインメントの枠と並びの順を決めるラベル。人か見立てが付ける。rank は小さいほど先（exclude は null）
+ * リファインメントの枠と並びの順を決めるラベルと、順を持たないラベル（UNRANKED_KINDS）。人か見立てが付ける。rank は小さいほど先
  */
 type TriageDef = Narrow<Row<"TriageRow">, { kind: TriageKind }>;
 /**
@@ -142,6 +144,8 @@ export type ScopeLine = "auto" | "refine";
 type ScopeDef = Readonly<Record<ScopeLine, Readonly<Record<ScopedKind, string>>>>;
 /** AI が作った PR に人のレビューを頼む危険度の線（triage のラベルの名前。その rank 以上が要る） */
 type ReviewDef = Readonly<{ risk: string }>;
+/** 配った後に確かめるときに見る記録。1 つの ID が 1 つの記録を指す */
+type AfterDeployDef = Readonly<{ id: AfterDeployKind; meaning: string }>;
 
 type Flow = {
   labels: readonly LabelDef[];
@@ -153,6 +157,7 @@ type Flow = {
   triage: readonly TriageDef[];
   scope: ScopeDef;
   review: ReviewDef;
+  afterDeploy: readonly AfterDeployDef[];
 };
 
 export const FLOW = data as Flow;
@@ -181,6 +186,7 @@ export type CodeLists = {
   /** 自動で解く理由（UNLOCKS に述語があるもの） */
   selfUnlocks: readonly string[];
   triageKinds: readonly string[];
+  afterDeploy: readonly string[];
 };
 
 function joinKey(at: string, key: unknown): string {
@@ -267,6 +273,11 @@ export function flowErrors(raw: unknown, code: CodeLists): string[] {
       code.slack,
     ),
     ...triageErrors(f, labelNames, code),
+    ...sameSet(
+      "afterDeploy",
+      f.afterDeploy.map((a) => a.id),
+      code.afterDeploy,
+    ),
   ];
 }
 
@@ -299,12 +310,15 @@ function endErrors(f: Flow, code: CodeLists): string[] {
   ];
 }
 
+/** 順を持たない（rank が null の）kind */
+const UNRANKED_KINDS: readonly TriageKind[] = ["exclude", "pair"];
+
 function triageErrors(f: Flow, labelNames: readonly string[], code: CodeLists): string[] {
   const rows = f.triage.flatMap((t) => [
     ...within(`triage ${t.name} の kind`, [t.kind], code.triageKinds),
-    ...((t.rank === null) === (t.kind === "exclude")
+    ...((t.rank === null) === UNRANKED_KINDS.includes(t.kind)
       ? []
-      : [`triage ${t.name} の rank は、exclude だけ null にする`]),
+      : [`triage ${t.name} の rank は、${UNRANKED_KINDS.join("・")} だけ null にする`]),
     ...(labelNames.includes(t.name) ? [`triage ${t.name} は labels と重なっている`] : []),
   ]);
   return [...rows, ...scopeErrors(f), ...reviewErrors(f)];

@@ -16,13 +16,12 @@ export type UsageLimitVars = {
 };
 
 /**
- * オーケストレーターの SQLite の既定の上限。Durable Objects の SQLite の Workers Free の 1 日の上限（読み 5,000,000 行・書き 100,000 行）。
- * 出どころ: https://developers.cloudflare.com/durable-objects/platform/pricing/ と
- * https://developers.cloudflare.com/durable-objects/platform/limits/ （docs/design/director.md）
+ * オーケストレーターの SQLite の既定の上限。Workers Paid に日ごとの上限は無いので、31 日続けても月の込みの枠（読み 250 億行・
+ * 書き 5,000 万行）に収まる値を、暴走に気付いて抑えるために置く（値の決め方と出どころは docs/design/director.md）
  */
 export const DIRECTOR_USAGE_DEFAULTS: UsageLimits = {
-  readLimit: 5_000_000,
-  writtenLimit: 100_000,
+  readLimit: 500_000_000,
+  writtenLimit: 1_000_000,
   alertRatio: 0.8,
 };
 
@@ -155,6 +154,7 @@ const DIRECTOR_OP_OF: Readonly<Record<string, DirectorOp>> = {
   firePorts: "state",
   fireLimits: "state",
   sqlUsage: "state",
+  afkPeople: "state",
   beginFire: "fire",
   fireResult: "fire",
   dropFire: "fire",

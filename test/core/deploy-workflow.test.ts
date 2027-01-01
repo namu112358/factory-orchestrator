@@ -1,5 +1,5 @@
 /**
- * 配りのワークフローの守り。Worker の環境は承認なしで動くので、マイグレーションを当てるのは承認の後だけで、
+ * 配りのワークフローの守り。Worker の環境は承認なしで動くので、マイグレーションを当てるのは承認のジョブの後だけで、
  * 承認の環境が用意されていなければ止まることを確かめる。
  * 字の形で見る（YAML の読み手を依存に足さないため。段の書き方を変えたら、ここも合わせる）。
  * 名前や印を確かめる段だけは、中のスクリプトを bash で流して確かめる（jq を使う）。
@@ -9,6 +9,7 @@ import { spawnSync } from "node:child_process";
 import {
   chmodSync,
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
@@ -62,10 +63,12 @@ function runOf(step: string): string {
 function runBash(
   script: string,
   env: Record<string, string>,
+  cwd?: string,
 ): { code: number; stdout: string; summary: string; output: string } {
   const dir = mkdtempSync(join(tmpdir(), "deploy-guard-"));
   const files = { GITHUB_STEP_SUMMARY: join(dir, "summary.md"), GITHUB_OUTPUT: join(dir, "out") };
   const r = spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", script], {
+    cwd,
     env: { PATH: process.env.PATH ?? "", ...files, ...env },
     encoding: "utf8",
   });
@@ -551,16 +554,34 @@ describe("deploy-worker.yml（当てていないマイグレーションを出�
     .sort(byCodeUnit)
     .slice(-2);
   /** wrangler の代わりに、決めた答えと終わりの値を返す */
-  const run = (answer: string, code = 0) => {
+  const run = (answer: string, code = 0, cwd?: string) => {
     const dir = mkdtempSync(join(tmpdir(), "deploy-pending-"));
     writeFileSync(join(dir, "answer"), answer);
     writeFileSync(join(dir, "pnpm"), `#!/bin/sh\ncat "${dir}/answer"\nexit ${code}\n`);
     chmodSync(join(dir, "pnpm"), 0o755);
-    return runBash(script, {
-      PATH: `${dir}:${process.env.PATH ?? ""}`,
-      CONFIG: "wrangler.deploy.local.jsonc",
-    });
+    return runBash(
+      script,
+      { PATH: `${dir}:${process.env.PATH ?? ""}`, CONFIG: "wrangler.deploy.local.jsonc" },
+      cwd,
+    );
   };
+
+  it("4 桁と 14 桁が混ざっても、どの名前も欠けずに、当たる順に渡す", () => {
+    const files = [
+      "0088_a.sql",
+      "0089_b.sql",
+      "20270101084500_c.sql",
+      "20270101084501_a.sql",
+      "20270102000000_b_2.sql",
+    ];
+    const cwd = mkdtempSync(join(tmpdir(), "deploy-mixed-"));
+    mkdirSync(join(cwd, "migrations"));
+    for (const f of files) writeFileSync(join(cwd, "migrations", f), "");
+    const table = files.toReversed().map((f) => `│ ${f} │`);
+    const r = run(`Migrations to be applied:\n${table.join("\n")}\n`, 0, cwd);
+    assert.equal(r.code, 0, r.stdout);
+    assert.equal(r.output, `pending=${files.join(" ")}\n`);
+  });
 
   it("当てていないものがあれば名前を渡し（承認のジョブが動く）、無いと答えたときだけ空にする", () => {
     const listed = run(`Migrations to be applied:\n${known.map((f) => `│ ${f} │`).join("\n")}\n`);

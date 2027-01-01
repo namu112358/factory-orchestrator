@@ -2,9 +2,9 @@
  * 対象のスレッドを、PR ごとにまとめて第三者役の AI に判定させ、D1 に残す受け手（docs/design/worker.md の「レビューのスレッドの判定」）。
  * GitHub に書くのは thread-post.ts
  */
+import type { ReviewThread } from "../github/core/review-threads.ts";
 import { judgesReviewThreads } from "../repository/core/feature-settings.ts";
 import { ISSUE_LABEL_MAX_ATTEMPTS } from "./core/issue-label.ts";
-import type { ReviewThread } from "./core/review-threads.ts";
 import type { ThreadJudgeRequest } from "./core/thread-judge.ts";
 import type { Deps } from "./deps.ts";
 import { githubAsk } from "./github-ask.ts";

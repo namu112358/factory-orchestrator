@@ -3,6 +3,7 @@ import { withInstructions } from "../flow/core/assess-guide.ts";
 import { waitingKinds } from "../flow/core/change-class.ts";
 import { FLOW } from "../flow/core/flow.ts";
 import { leftoversNote } from "../flow/core/leftovers.ts";
+import { pairable } from "../flow/core/pair-mode.ts";
 import { parseSplitPlan, type SplitPlan } from "../flow/core/split.ts";
 import { ASSESS_GUIDE, JOB_GUIDES } from "../flow/guides.ts";
 import { UNCOUNTED_STATUSES } from "../github/core/commit-status.ts";
@@ -13,6 +14,7 @@ import { reject, rejectJson } from "../ingest/rejection.ts";
 import { claimBranch, claimTools, type Naming, safeBranch } from "../repository/core/naming.ts";
 import { labelInstructionsOf } from "../repository/label-instructions.ts";
 import { namingOf } from "../repository/naming.ts";
+import { readPairMode } from "../repository/pair-mode.ts";
 import { chosenApprovalMode, chosenMergeMode } from "../repository/repository.ts";
 import { directorOf } from "../repository/scope.ts";
 import { sha256, type ClaimResult } from "./claim-store.ts";
@@ -29,6 +31,7 @@ import { defaultDeps, type Deps } from "./deps.ts";
 import { openPull, type OpenedPull, type OpenPullEnv } from "./open-pull.ts";
 import { protectedInBranch } from "./protected-paths.ts";
 import { recordAssignment } from "./pull-people.ts";
+import { answerProblem } from "./research-answer.ts";
 import { withSecondOpinion } from "./second-opinion.ts";
 import { proposeSplit } from "./split-propose.ts";
 
@@ -90,6 +93,7 @@ async function claimUnlessPaused(
  * approval_kinds: 今の設定で持ち主の Approve を待つ区分。merge_mode では「レビューする対象」の段を見分けられないので、問いと解説を付けるかはこれで決める（docs/jobs/approve.md）。
  * explainer: `/done` の pull_request で explainer（図解の解説）を受けられる印。知らない版は、知らない項目の付いた `/done` を断るので、手順書はこれを見てから送る。
  * accepts_remaining: `/done` の remaining を受けられる印。残りの中身は、別の名前（remaining）で渡せるように空けてある。
+ * pair: 2 体で実装してよいか。設定と仕事だけで決め、Issue のラベル（pair:*）は手順書が読む（docs/design/routines.md の「2 体で実装する設定」）。
  * pr_creator: app なら、Routine は PR を作らず、`/done` の pull_request で渡す（オーケストレーターの App が作る。src/dispatch/core/open-pull.ts）。
  */
 export async function handleClaim(request: Request, env: Env): Promise<Response> {
@@ -112,7 +116,11 @@ export async function handleClaim(request: Request, env: Env): Promise<Response>
   });
   return json(
     result.claimed
-      ? { ...workOf(input, result, request.url, env), guides: await guidesOf(env) }
+      ? {
+          ...workOf(input, result, request.url, env),
+          pair: pairable(result.job) && (await readPairMode(env)),
+          guides: await guidesOf(env),
+        }
       : { claimed: false, action: "exit" },
   );
 }
@@ -310,6 +318,26 @@ async function recordSplit(
 }
 
 /**
+ * 調査の答えのコメントが Issue に無い・確かめられない `researched` を断る答え（受けてよければ null）。受けると、答えが無いのに
+ * 「答えが出た」と人に知らせるため。終わりは受けないので、書いてから呼び直せる。409 にしない理由は protectedRefusal と同じ
+ */
+async function unanswered(
+  { issue, run, outcome }: DoneInput,
+  token: string,
+  env: Env,
+  deps: Deps,
+): Promise<Response | null> {
+  if (outcome !== "researched") return null;
+  const checked = await directorOf(env).checkDone({ issue, run, outcome, token });
+  if (!checked.ok) return refused(checked.reason);
+  const reason = checked.repeated ? null : await answerProblem(env, deps, { issue, run });
+  if (reason === null) return null;
+  return reason === "answer-missing"
+    ? json({ error: "この回の答えのコメントが、Issue にありません", reason }, 400)
+    : json({ error: "答えのコメントを確かめられませんでした", reason }, 502);
+}
+
+/**
  * POST /done: 合言葉（`/claim` が返した token）は `X-Factory-Done-Token` で受ける（無ければ `Authorization: Bearer`）。
  * 任意の `prereview`（push の前のレビューの結果）は、形の合う項目だけを D1 に残し、合わない値は捨てて `/done` そのものは受ける。
  * 任意の `pair`（2 体で実装した回の結果。pr-created だけ）は、受けた終わりの分だけを D1 の pair_runs に残す。形が合わなければ捨てる。
@@ -317,6 +345,7 @@ async function recordSplit(
  * `risk`・`effort`・`priority`（リファインメントの見立て）は、`refined`・`refined-interactive` では 3 つとも要り、無い・一覧に無い値なら
  * 400（回は終わらないので、足して呼び直せる）。確定した後に届いた見立ては、受けて捨てる。ほかの終わり方では読まない。
  * 任意の `pull_request`（`{ head, title, body, evidence?, explainer? }`。pr-created だけ）があれば、受ける前にオーケストレーターの App が PR を作る（openPullForDone）。
+ * `researched` は、その回の答えのコメントが Issue にあるときだけ受ける（unanswered）。
  * 任意の `split`（リファインメントの blocked だけ）は、大きい Issue を分ける案（splitForDone）。
  * 任意の `leftovers`（範囲の外にした仕事のうち、扱う Issue の無いもの）は、終わりを受けた後に Issue のコメントで人に知らせる（announceLeftovers）。
  * 任意の `remaining`（`{ criteria, next, files, human }`。pr-created・fixed だけ）は、分けた PR の残りとして台帳に置く。形が合わなければ、残りは無いものにする。
@@ -335,7 +364,7 @@ export async function handleDone(
   const { pullRequest, split, asked: _, leftovers, ...input } = parsed;
   const opened =
     pullRequest === undefined
-      ? null
+      ? await unanswered(parsed, token, env, deps)
       : await openPullForDone({ ...input, pullRequest }, token, env, deps);
   if (opened instanceof Response) return opened;
   const proposed = split === undefined ? null : await splitForDone(parsed, token, env, deps);

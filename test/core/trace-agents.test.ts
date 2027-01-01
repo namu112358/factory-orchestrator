@@ -110,6 +110,7 @@ describe("自動の回", () => {
       [{ outcome: "pr-created" }, "success"],
       [{ outcome: "fixed" }, "success"],
       [{ outcome: "refined" }, "success"],
+      [{ outcome: "researched" }, "success"],
       [{ outcome: "failed" }, "failure"],
       [{ outcome: "blocked" }, null],
       [{ end_kind: "expired", outcome: null }, "failure"],

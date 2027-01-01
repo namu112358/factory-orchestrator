@@ -140,7 +140,7 @@ ORDER BY c.issue, c.run, e.name;
 
    既定の口（`ROUTINE_FIRE_URL`・`ROUTINE_FIRE_TOKEN`）を置かないときは、人ごとの口（[routines.md](../design/routines.md) の「口を登録する手順」）を置きます。どちらも無い人の Issue は、起動せずに人の番（`state:needs-help`）になります。
 
-5. デプロイします。GitHub Actions の Deploy を起動し、マイグレーションがあれば approve で承認します（[deploy.md](deploy.md)。`/health` の `mode` が `live` になったことを、`deploy` のまとめで確かめる）。
+5. デプロイします。当てていないマイグレーションの中身を見てから、GitHub Actions の Deploy を起動します（途中では待たずに当たる。[deploy.md](deploy.md) の「データベースの変更を見る」。`/health` の `mode` が `live` になったことを、`deploy` のまとめで確かめる）。
 
 ## 4. 確かめ方
 

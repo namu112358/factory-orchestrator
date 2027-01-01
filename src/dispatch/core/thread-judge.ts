@@ -1,10 +1,10 @@
 import * as v from "valibot";
 
 import { positiveInt, record } from "../../flow/core/schema.ts";
+import type { ReviewThread, WriterKind } from "../../github/core/review-threads.ts";
 import { MAX_FILE_CHARS, READ_TOOL_NAME, readingSteps } from "./ask-reading.ts";
 import { type DropReason, type Kept, keepText } from "./kept-text.ts";
 import type { RequestedIssue } from "./pull-risk.ts";
-import type { ReviewThread, WriterKind } from "./review-threads.ts";
 import { answerSteps } from "./routine-ask.ts";
 
 /** レビューのスレッドを第三者役に判定させるときの、材料の作り方・答えの読み方・控えに残すもの（docs/design/worker.md の「レビューのスレッドの判定」） */

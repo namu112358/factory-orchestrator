@@ -1,6 +1,6 @@
 # 仕事 `fix`（PR の指摘と落ちた検査を直す）
 
-`/claim` の答えの `job` が `fix` のときの手順です。実装の Routine が作った PR で、レビューの合否か CI（`/claim` の答えの `tools.ci` のチェック）か App のチェック（静的解析・依存の検査など）が失敗したとき、draft の PR に付いたほかのチェックが失敗したとき、変更を求めるレビューが付いたとき、PR が土台（PR の元のブランチ）と衝突したとき（チェックが通っていても、衝突で CI が動かずチェックが無くても。Issue #237）、または PR だけの CI は通ったのに、マージの列で土台の最新に重ねたテストが落ちて列から外れたとき（Issue #270）に起動されます。回の進め方（[start.md](start.md)）から読まれます。
+`/claim` の答えの `job` が `fix` のときの手順です。実装の Routine が作った PR で、レビューの合否か CI（`/claim` の答えの `tools.ci` のチェック）か App のチェック（静的解析・依存の検査など）が失敗したとき、PR に付いたほかのチェックが失敗したとき（draft でも Ready でも）、変更を求めるレビューが付いたとき、PR が土台（PR の元のブランチ）と衝突したとき（チェックが通っていても、衝突で CI が動かずチェックが無くても。Issue #237）、または PR だけの CI は通ったのに、マージの列で土台の最新に重ねたテストが落ちて列から外れたとき（Issue #270）に起動されます。回の進め方（[start.md](start.md)）から読まれます。
 
 ## 守ること
 
@@ -80,7 +80,7 @@
      取り込んだ後に、下の 4 で `AGENTS.md` の「コマンド」の 4 つを流し、落ちたものを直します。手元では落ちない（列の失敗が一時的だった・土台がその後で直った）ときも、土台を取り込んだコミットは送ります（頭の commit が変わり、CI がもう一度動いて、また列に入る）。PR がもう土台の最新を含んでいて、取り込むものが無い（`Already up to date`）のに手元で 4 つが通るときは、送るものがありません。空のコミットは送らず、列の失敗を手元で出せなかったことを Issue にコメントしてから `blocked` で終えます（人が答えるまで、オーケストレーターは同じ頭の commit に直しを頼み直さない）。列のチェックが無い・題がほかのもの（待っているだけ・人が外したなど）なら、このための直しは要りません。
 
    - 頭のコミットのチェック: `gh api "repos/{owner}/{repo}/commits/<sha>/check-runs?per_page=100&page=1"`（100 件あれば、`page` を 1 つずつ上げて、100 件より少ないページまで読む）。同じ App の同じ名前が何度も流れていたら、いちばん新しく始まったものだけを見ます。`conclusion` が `failure`・`timed_out` のものと、Codacy の `action_required`（指摘があるときの返し方）が、落ちた検査です。CI（`tools.ci` のどれか）が落ちたときは、手元で `AGENTS.md` の「コマンド」の 4 つ（`pnpm run typecheck`・`pnpm test`・`pnpm run format:check`・`pnpm run lint`）を流して、同じ失敗を出します。PR の題の形も、手元で確かめます（`PR_TITLE="$(gh api "repos/{owner}/{repo}/pulls/<number>" --jq .title)" node --experimental-strip-types scripts/check-pr-title.ts`）。
-   - 設定に無いチェック: **draft の PR では、`tools.ci` に無いチェックの失敗も直します**（どの App のものでも。1 つでも落ちていると Ready になりません）。GitHub Actions のジョブなら、実行のログ（`gh api "repos/{owner}/{repo}/actions/jobs/<チェックの id>/logs"`）から理由を読み、手元で同じ失敗を出して直します。ほかの App のものは、次の項のとおりにします。Ready の PR では、頼まれた理由でないので、直しません（CI・次の項の App のチェック・レビューだけを直す）。
+   - 設定に無いチェック: **`tools.ci` に無いチェックの失敗も直します**（どの App のものでも。draft でも Ready でも。1 つでも落ちていると、draft は Ready になりません）。GitHub Actions のジョブなら、実行のログ（`gh api "repos/{owner}/{repo}/actions/jobs/<チェックの id>/logs"`）から理由を読み、手元で同じ失敗を出して直します。ほかの App のものは、次の項のとおりにします。
      - **`/claim` の答えの `tools.uncounted` に当たるチェックは、落ちていても待っていても直しません。** Ready の後か人の承認の後でしか通らないためです。`app` がチェックの `app.slug` と同じか（大文字・小文字は区別しない）、`app_id` が `app.id` と同じで、`checks` が `null` か、`checks` にチェックの名前があれば、当たります。
      - commit status（チェックでない合否）も、同じに直します。`gh api "repos/{owner}/{repo}/commits/<sha>/statuses?per_page=100"`（新しい順。100 件あれば次のページも読む）で、`context` ごとに最初の 1 件だけを見て、`state` が `failure`・`error` のものが落ちています。理由は `description` と `target_url` から読みます。`tools.uncounted_statuses` のどれかに当たるもの（`creator` が `creator.login` と、`context` が `context` と同じ。`null` の欄は、どれでも当たる）は直しません。
      - PR の変更と関わりなく落ちている（土台でも落ちる・外のサービスの不調など）なら、検査を外したり緩めたりせず、理由を Issue にコメントしてから `blocked` で終えます。

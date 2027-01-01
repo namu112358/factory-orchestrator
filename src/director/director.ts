@@ -1,7 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 
-import { d1DrainEndsAt } from "../d1/core/d1-pace.ts";
-import { usageDay, usageView, type OpRows, type UsageView } from "../d1/core/sql-usage.ts";
+import { usageView, type OpRows, type UsageView } from "../d1/core/sql-usage.ts";
 import { D1Health } from "../d1/d1-health.ts";
 import { meterMethods, SqlMeter, type SqlExec } from "../d1/sql-meter.ts";
 import { ThrottleGate, type ThrottleView } from "../d1/throttle-gate.ts";
@@ -51,6 +50,8 @@ import { sendNotices } from "../slack/slack.ts";
 import { AxiomCountStore } from "../telemetry/axiom-counts.ts";
 import type { AxiomCounts } from "../telemetry/core/axiom.ts";
 import { prepareTelemetry, recordCoverage, reportCaughtError } from "../telemetry/coverage.ts";
+import { AfkStore } from "./afk-store.ts";
+import { CheckRetries } from "./check-retries.ts";
 import {
   isShadow,
   type BeginFire,
@@ -61,7 +62,7 @@ import {
   type FireResult,
   type RecordStatement,
 } from "./contract.ts";
-import { nextAlarmAt } from "./core/alarm.ts";
+import { earliest, nextAlarmAt } from "./core/alarm.ts";
 import { CheckWindows } from "./core/check-windows.ts";
 import { D1WriteError, Outbox } from "./outbox.ts";
 import { knownGates } from "./plan-gates.ts";
@@ -106,8 +107,14 @@ export class Director extends DurableObject<Env> {
   private readonly outbox: Outbox;
   private readonly axiom: AxiomCountStore;
   private readonly permissions: ReviewerPermissions;
+  private readonly afk = new AfkStore(() => ({
+    sql: this.sql,
+    db: this.scope.env.DB,
+    owners: this.owners,
+  }));
   private readonly checkWindows = new CheckWindows();
   private readonly scope = new DirectorScope(this.ctx, () => this.env);
+  private readonly checkRetries = new CheckRetries(this.ctx.storage.kv, () => this.scope.env);
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -129,6 +136,7 @@ export class Director extends DurableObject<Env> {
       nextLabelSeq: (issue) => this.labels.nextLabelSeq(issue),
       owners: () => this.owners,
       fireHold: (issue, work, now) => this.fires.fireHold(issue, work, now),
+      afkApplies: (issue, now) => this.afk.applies(issue, now),
       pulls: () => this.pulls,
       runFloor: (issue) => this.scope.floors.floor(this.sql, issue),
       enterHuman: (issue, why, now) => this.humans.enter(issue, why, now),
@@ -323,7 +331,7 @@ export class Director extends DurableObject<Env> {
   }
 
   private signalIssue(delivery: Delivery, issue: number, now: number): ReceiveResult {
-    // 見直しが読まないチェック（Pullfrog の実行そのもの・ほかの App のチェック）の終わりでは、見直さない（draft の PR は draftCheck）
+    // 見直しが読まないチェック（Pullfrog の実行そのもの・ほかの App のチェック）の終わりでは、見直さない（設定に無いチェックは draftCheck）
     const { event, pull } = delivery;
     const read = pull?.kind !== "check" || readsCheck(pull, namingOf(this.scope.env));
     // 番に関係のないラベルの付け外し（touch）も、ほかの出来事と同じく見直しの合図にする（まとめで 1 回）
@@ -361,9 +369,11 @@ export class Director extends DurableObject<Env> {
     return promiseOf(() => this.checkWindows.open(sha, this.now()));
   }
 
-  /** 受け口が、その頼みを積めなかった */
-  closeCheckWindow(sha: string): Promise<void> {
-    return promiseOf(() => this.checkWindows.close(sha));
+  /** 受け口が、その頼みを積めなかった。次の出来事でまた頼めるようにし、来なくてもアラームで積み直す */
+  async closeCheckWindow(sha: string): Promise<void> {
+    this.checkWindows.close(sha);
+    this.checkRetries.missed(sha, this.now());
+    await this.ensureAlarm();
   }
 
   /**
@@ -379,31 +389,7 @@ export class Director extends DurableObject<Env> {
 
   /** `GET /state` の `d1`。数は、聞かれたときだけ数える */
   d1Status(): Promise<D1Status> {
-    return promiseOf(() => {
-      const row = this.d1Health.row();
-      const now = this.now();
-      const counts = this.outbox.counts();
-      const written = this.d1Health.written(now);
-      const rowsPerHour = this.d1Health.rowsPerHour();
-      return {
-        failing: row?.failing === 1,
-        since: row?.since ?? null,
-        error: row?.error ?? null,
-        ...counts,
-        dead: this.outbox.deadCount(),
-        writtenThisHour: written.rows,
-        rowsPerHour,
-        drainEndsAt: d1DrainEndsAt({
-          pending: counts.pending,
-          written: written.rows,
-          records: written.records,
-          limit: rowsPerHour,
-          now,
-        }),
-        outboxLimit: directorThrottleOf(this.scope.env).outboxLimit,
-        dropped: this.outbox.dropsOf(usageDay(now)),
-      };
-    });
+    return promiseOf(() => this.outbox.status());
   }
 
   /**
@@ -417,6 +403,7 @@ export class Director extends DurableObject<Env> {
     let failed = false;
     // 読み書きの行は、見直し・送り待ちの書き戻し・そのほか（次のアラーム）に分けて数える
     this.meter.label("review");
+    await this.afk.load();
     try {
       if (this.scope.floors.blocked) failed = true;
       else await this.planner.runDue();
@@ -427,6 +414,7 @@ export class Director extends DurableObject<Env> {
     }
     this.meter.label("outbox");
     try {
+      await this.checkRetries.run(this.now());
       // 何度書いても落ちる記録の回数は、アラームのときだけ数える（出来事のたびの flush では数えない）
       await this.flushSafely({ countFailures: true });
       // 書けない状態から戻った印があれば、開いている Issue を全部見直しに積む（D1 が戻ったのが今の flush でも）
@@ -681,6 +669,11 @@ export class Director extends DurableObject<Env> {
     });
   }
 
+  /** `GET /state` の afk */
+  afkPeople(): ReturnType<AfkStore["people"]> {
+    return this.afk.people(this.now());
+  }
+
   /** `GET /state` の claimAuth */
   claimAuth(): Promise<ClaimAuthSummary> {
     return promiseOf(() => this.claims.authSummary());
@@ -834,12 +827,13 @@ export class Director extends DurableObject<Env> {
   }
 
   /**
-   * 見直しの待ち（plan_pending）か会話の PR を数える期限があるのに、アラームが無いか、いちばん近いものより遅ければ、その時刻に掛け直す（早めるだけで、
+   * 見直しの待ち（plan_pending）・会話の PR を数える期限・チェックの判定の積み直しがあるのに、アラームが無いか、いちばん近いものより遅ければ、その時刻に掛け直す（早めるだけで、
    * 外さない・遅らせない）。期限が過ぎた待ちは、すぐ鳴る。オーケストレーターを作ったときと、台帳に書いた直後（D1 に書く前）に呼ぶ
    */
   private async ensureAlarm(): Promise<void> {
     // 追いつき待ちの印が残っていれば（印を立てた後に作り直された）、すぐ鳴らす
-    const next = this.catchUp.mark() !== null ? this.now() : this.planner.nextWakeAt();
+    const due = earliest(this.planner.nextWakeAt(), this.checkRetries.nextAt());
+    const next = this.catchUp.mark() !== null ? this.now() : due;
     if (next === null) return;
     const alarm = await this.ctx.storage.getAlarm();
     if (alarm === null || alarm > next) await this.ctx.storage.setAlarm(next);
@@ -875,6 +869,7 @@ export class Director extends DurableObject<Env> {
       unsent: () => !isShadow(this.scope.env.DIRECTOR_MODE) && this.humans.hasUnsent(),
       draining: this.outbox.draining,
       catchUp: !failed && this.catchUp.mark() !== null,
+      checkRetry: this.checkRetries.nextAt(),
     });
     await (next === null ? this.ctx.storage.deleteAlarm() : this.ctx.storage.setAlarm(next));
   }

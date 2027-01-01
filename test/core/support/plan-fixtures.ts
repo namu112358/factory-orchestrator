@@ -1,3 +1,4 @@
+import { applyPlan } from "../../../src/director/core/plan-ledger.ts";
 import {
   type HeadRow,
   type Ledger,
@@ -130,44 +131,18 @@ export function afterWrites(o: Observed, p: Plan): Observed {
   return { ...o, labels, pull: ready && o.pull ? { ...o.pull, draft: false } : o.pull };
 }
 
-/** 回の行に、1 つの action を当てた後 */
-function runsAfter(runs: RunRow[], a: PlanAction, now: number): RunRow[] {
-  if (a.type === "fire") {
-    const times = { requestedAt: now, firedAt: now, claimedAt: null };
-    return [...runs, run({ run: a.run, job: a.job, pr: a.pr, sha: a.sha, ...times })];
-  }
-  if (a.type === "end-run")
-    return runs.map((r) => (r.run === a.run ? { ...r, end: a.end, endedAt: a.at } : r));
-  if (a.type === "bind-pr") return runs.map((r) => (r.run === a.run ? { ...r, madePr: a.pr } : r));
-  return runs;
-}
-
-/** 人待ちの行に、1 つの action を当てた後。解くと、理由のラベルも外し終えたとする（書き込みを当てた） */
-function waitsAfter(waits: WaitRow[], a: PlanAction, now: number): WaitRow[] {
-  const patchOpen = (patch: Partial<WaitRow>) =>
-    waits.map((w) => (w.releasedAt === null ? { ...w, ...patch } : w));
-  if (a.type === "unwait") return patchOpen({ releasedAt: now, labelClearedAt: now });
-  if (a.type === "tell") return patchOpen({ toldAt: now });
-  if (a.type === "wait") {
-    const times = { since: now, labelWrittenAt: now };
-    return [...waits, waitRow({ reason: a.reason, run: a.run, sha: a.sha, ...times })];
-  }
-  return waits;
-}
-
-/** ラベルを書き終えた時刻も、now にする */
+/** 起動と、ラベルを書き終えた時刻も、now にする。自動で解いた行のラベルは、本番と同じに、解いた後で外し終える */
 export function afterLedger(l: Ledger, p: Plan, now: number): Ledger {
-  let runs = [...l.runs];
-  let waits = [...l.waits];
-  const heads = [...l.heads];
-  let closedAt = l.closedAt;
-  for (const a of p.actions) {
-    runs = runsAfter(runs, a, now);
-    waits = waitsAfter(waits, a, now);
-    if (a.type === "see-head") heads.push({ pr: a.pr, sha: a.sha, firstSeenAt: now });
-    if (a.type === "close") closedAt = now;
-  }
-  return { ...l, runs, waits, heads, closedAt };
+  const next = applyPlan(l, p.actions, now);
+  return {
+    ...next,
+    runs: next.runs.map((r) => ({ ...r, firedAt: r.firedAt ?? now })),
+    waits: next.waits.map((w) => ({
+      ...w,
+      labelWrittenAt: w.labelWrittenAt ?? now,
+      labelClearedAt: w.labelClearedAt ?? (w.releasedAt === null ? null : now + 1),
+    })),
+  };
 }
 
 /** 1 回見直して、すべて書いた後の台帳と姿 */

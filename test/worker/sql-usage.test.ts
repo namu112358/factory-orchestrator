@@ -232,8 +232,8 @@ describe("オーケストレーターの読み書きの行の数え", () => {
     );
     expect(sqlUsage).toMatchObject({
       day: "2031-01-06",
-      readLimit: 5_000_000,
-      writtenLimit: 100_000,
+      readLimit: 500_000_000,
+      writtenLimit: 1_000_000,
       alertRatio: 0.8,
       throttle: { active: false, since: null, ratio: 0.9 },
     });
@@ -241,8 +241,8 @@ describe("オーケストレーターの読み書きの行の数え", () => {
     const rowsWritten = sqlUsage.rowsWritten as number;
     expect(rowsRead).toBeGreaterThan(0);
     expect(rowsWritten).toBeGreaterThan(0);
-    expect(sqlUsage.readRatio).toBe(rowsRead / 5_000_000);
-    expect(sqlUsage.writtenRatio).toBe(rowsWritten / 100_000);
+    expect(sqlUsage.readRatio).toBe(rowsRead / 500_000_000);
+    expect(sqlUsage.writtenRatio).toBe(rowsWritten / 1_000_000);
   });
 
   it("上限・しきい値を環境変数で変えると、割合が変わる（合わない値は既定）", async () => {
@@ -256,10 +256,10 @@ describe("オーケストレーターの読み書きの行の数え", () => {
       DIRECTOR_ROWS_ALERT_RATIO: "0.5",
     };
     const changed = await f.stub.sqlUsage();
-    expect(changed).toMatchObject({ readLimit: 5_000_000, writtenLimit: 1000, alertRatio: 0.5 });
+    expect(changed).toMatchObject({ readLimit: 500_000_000, writtenLimit: 1000, alertRatio: 0.5 });
     expect(changed.writtenRatio).toBe(changed.rowsWritten / 1000);
     expect(changed.writtenRatio).toBeGreaterThan(base.writtenRatio ?? 0);
-    expect(changed.readRatio).toBe(changed.rowsRead / 5_000_000);
+    expect(changed.readRatio).toBe(changed.rowsRead / 500_000_000);
   });
 });
 
@@ -318,7 +318,7 @@ describe("動きごとの数え（Issue #309）", () => {
   });
 
   /**
-   * 何も起きていない 1 時間の目安（docs/design/director.md）。1 日の上限の 10%（読み 500,000 行・書き 10,000 行）を 24 で割った値。
+   * 何も起きていない 1 時間の目安（docs/design/director.md）。1 日に読み 500,000 行・書き 10,000 行（無料の枠の 10%）を 24 で割った値。
    * 済んだ Issue 200 件で、読み 約 400 行（毎時の突き合わせが台帳を読む分）・書き 数行
    */
   const IDLE_HOUR_READ = 20_000;

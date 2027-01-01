@@ -6,9 +6,11 @@ import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { closedIn } from "../../src/console/policy-proposals-api.ts";
 import type { Director } from "../../src/director/director.ts";
 import { planReviewStatement } from "../../src/director/records.ts";
 import { parseSnapshot } from "../../src/flow/core/issue-snapshot.ts";
+import { runReconcile } from "../../src/reconcile/reconcile.ts";
 import { publishIssues } from "../../src/telemetry/issue-snapshot.ts";
 import {
   call,
@@ -34,7 +36,15 @@ const clean = async () => {
   await env.DB.prepare("DELETE FROM repositories WHERE repository = ?").bind(HIDDEN).run();
 };
 
-describe("控えを置く", () => {
+const stored = () =>
+  env.DB.prepare("SELECT repository, snapshot, read_at FROM issue_snapshots").all<{
+    repository: string;
+    snapshot: string;
+    read_at: number;
+  }>();
+
+/** テストごとに、時刻を偽にして空の表から始め、後片付けをする */
+const freshRecords = () => {
   beforeEach(async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     await clearRecords();
@@ -43,13 +53,10 @@ describe("控えを置く", () => {
     vi.useRealTimers();
     await clean();
   });
+};
 
-  const stored = () =>
-    env.DB.prepare("SELECT repository, snapshot, read_at FROM issue_snapshots").all<{
-      repository: string;
-      snapshot: string;
-      read_at: number;
-    }>();
+describe("控えを置く", () => {
+  freshRecords();
 
   it("一覧に台帳の状態を重ね、流れに関係の無いラベルは入れず、次の回は同じ行を書き直す", async () => {
     const f = await Factory.create("live");
@@ -77,6 +84,24 @@ describe("控えを置く", () => {
       { issue: 9732, phase: null, since: null },
     ]);
     expect(parseSnapshot(results[0]?.snapshot ?? null)?.issues[0]?.since).toBeGreaterThan(0);
+  });
+
+  it("親子と前提を控えに入れ、読めていない Issue は分からないとする", async () => {
+    const f = await Factory.create("live");
+    const links = {
+      parent: 9,
+      children: { total: 2, completed: 1 },
+      blockers: { count: 2, issues: [7] },
+    };
+    await publishIssues(f.workerEnv(), {
+      issueMeta: [1, 2].map((issue) => ({ issue, title: "題", people: [] })),
+      issueLabels: [],
+      issueLinks: [{ issue: 1, ...links }],
+    });
+    expect(parseSnapshot((await stored()).results[0]?.snapshot ?? null)?.issues).toMatchObject([
+      { issue: 1, ...links },
+      { issue: 2, parent: null, children: null, blockers: null },
+    ]);
   });
 
   it("見直しが止まっている間に置き直しても、動き出す時刻を残す", async () => {
@@ -172,6 +197,36 @@ describe("控えを置く", () => {
       await publish(f);
       expect(await until()).toBeNull();
     });
+  });
+});
+
+describe("一覧を読み切れなかった回の控え", () => {
+  freshRecords();
+
+  it("一覧を途中で読み切れなかった回は、前の控えと時刻が残り、開いている Issue の案を閉じたと読まない", async () => {
+    const f = await Factory.create("live");
+    for (let n = 1; n <= 620; n++) f.github.labels.set(n, new Set());
+    const readAt = f.now;
+    await publishIssues(f.workerEnv(), await runReconcile(f.workerEnv(), f.github.fetch));
+    const before = (await stored()).results;
+    const listed = parseSnapshot(before[0]?.snapshot ?? null)?.issues.map(({ issue }) => issue);
+    expect(listed, "501 件め以降も控えに入る").toHaveLength(620);
+    expect(listed).toContain(1);
+
+    vi.setSystemTime(readAt + HOUR);
+    const broken = ((input: RequestInfo | URL, init?: RequestInit) =>
+      new URL(input instanceof Request ? input.url : input).searchParams.get("page") === "6"
+        ? Promise.resolve(new Response(null, { status: 502 }))
+        : f.github.fetch(input, init)) as typeof fetch;
+    const failed = await runReconcile(f.workerEnv(), broken);
+    expect(failed).toMatchObject({ status: "failed", issues: null });
+    await publishIssues(f.workerEnv(), failed);
+    const after = (await stored()).results;
+    expect(after).toEqual(before);
+    const closed = closedIn(after[0]!);
+    expect(closed({ issue: 1, updated_at: readAt - 1 } as Parameters<typeof closed>[0])).toBe(
+      false,
+    );
   });
 });
 

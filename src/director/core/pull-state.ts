@@ -9,8 +9,12 @@ import { gatesMissing, type ObservedPull } from "../../github/core/observe.ts";
 const sentBack = (pull: ObservedPull): boolean =>
   pull.changesRequestedAt !== null || pull.conflict || pull.queueFailed;
 
-export const passed = (pull: ObservedPull | null): boolean =>
+export const green = (pull: ObservedPull | null): boolean =>
   pull !== null && [pull.ci, pull.review].every((c) => c.state === "success") && !sentBack(pull);
+
+/** 人待ちを解いてよいか。列に入っていて読まないだけで解くと、原因が残ったまま知らせが消え、列から外れるたびに知らせ直す */
+export const passed = (pull: ObservedPull | null): boolean =>
+  green(pull) && pull?.ci.unread !== true;
 
 const failed = (pull: ObservedPull): boolean =>
   [pull.ci, pull.review].some((c) => c.state === "failure") || sentBack(pull);

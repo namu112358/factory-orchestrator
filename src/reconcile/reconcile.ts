@@ -7,12 +7,14 @@ import { directorOf } from "../repository/scope.ts";
 import { reconcileWindow } from "../slack/core/reconcile-window.ts";
 import type { IssueMeta } from "../slack/core/slack.ts";
 import { recheckApprovals, scheduleExpirySweeps } from "./approval-recheck.ts";
+import { withBlockers } from "./blockers.ts";
+import type { IssueLinks } from "./core/issue-links.ts";
 import type { IssueView } from "./core/reconcile.ts";
 import { askIssueFixes } from "./issue-requests.ts";
 import { checkMainCi } from "./main-ci.ts";
 import { githubConfig, readSweep, type ReconcileEnv } from "./sweep.ts";
 
-export { MAX_ISSUE_PAGES, sweepIssues } from "./sweep.ts";
+export { sweepIssues } from "./sweep.ts";
 
 /** 受け箱から渡し直した数。ingest の forwardPending の答えと同じ形（reconcile は ingest を読まないので、受ける形をここに持つ） */
 type ForwardCounts = { forwarded: number; failed: number; skipped: number; more: boolean };
@@ -30,6 +32,8 @@ export type ReconcileResult = {
   issueMeta?: IssueMeta[];
   /** 管理画面の控えが使う（GitHub を読めた回だけ） */
   issueLabels?: IssueView[];
+  /** 管理画面の控えが使う（GitHub を読めた回だけ） */
+  issueLinks?: IssueLinks[];
 };
 
 /**
@@ -58,10 +62,11 @@ async function recheckCommits(env: ReconcileEnv): Promise<void> {
  * 無い Issue（網。readNetIssues）と、オーケストレーターの台帳に終わっていない回・解いていない
  * 人待ちがある Issue・前の見直しでオーケストレーターが進めている状態だった Issue（オーケストレーターの planSweep）。落ちた Webhook は、ここで拾う。
  * - 秘密の値（GITHUB_READ_TOKEN）かリポジトリの名前（GITHUB_REPOSITORY）が無ければ、GitHub を読まずに飛ばす。
- * - 一覧を読めなかった・上限に当たったときも、台帳の Issue と網の Issue は見直しに積む（見直しは 1 本ずつ読む）。
+ * - 一覧を最後のページまで読めなかったとき（GitHub の読みの上限に当たったときなど）も、台帳の Issue と網の Issue は見直しに積む（見直しは 1 本ずつ読む）。
  * - 一覧を読めた回だけ、土台のブランチの CI の落ちを Issue にする・通ったら閉じる（checkMainCi。自動で作った Issue が分からない
  *   回に作ると、重ねて作るため）。親を持つ開いた子から、閉じた親を開け直してよいかの確かめと、
  *   止まった会話の印を外す頼み・担当者が空の Issue に担当者を入れる頼みも積む（askIssueFixes）。
+ * - 前提の番号は 1 件ずつ読むので、見直しと頼みを遅らせないよう、最後に読む（withBlockers）。
  */
 export async function runReconcile(
   env: ReconcileEnv,
@@ -72,7 +77,11 @@ export async function runReconcile(
     return { apiCalls: 0, issues: null, status: "skipped", detail: config.skipped };
   }
   const director = directorOf(env);
-  const { sweep, mainCiIssues, issueFixes, ...read } = await readSweep(env, fetcher, Date.now());
+  const { sweep, mainCiIssues, issueFixes, links, ...read } = await readSweep(
+    env,
+    fetcher,
+    Date.now(),
+  );
   const swept = await director.planSweep(sweep);
   const reader = new GithubReader(config.token, config.repository, fetcher);
   await recheckApprovals(env, reader);
@@ -82,7 +91,8 @@ export async function runReconcile(
     await askIssueFixes(env, issueFixes ?? []);
     await checkMainCi(env, reader, mainCiIssues, Date.now());
   }
-  return { ...read, apiCalls: read.apiCalls + reader.calls, swept };
+  const linked = links && { issueLinks: await withBlockers(reader, links) };
+  return { ...read, ...linked, apiCalls: read.apiCalls + reader.calls, swept };
 }
 
 /**

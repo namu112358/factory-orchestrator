@@ -103,6 +103,7 @@ type Card = { issue: number | null; pr: number | null; column: string; role: str
   title: string | null;
 };
 type Shown = { repository: string; read_at: number | null; manual: number | null; cards: Card[] };
+const UNREAD = { read_at: null, manual: null, cards: [], epics: null, blocks: null, unknown: null };
 type Who = Awaited<ReturnType<typeof signIn>>;
 const ask = (who: Who, query: Record<string, string> = {}) =>
   call([BOARD, new URLSearchParams(query)].join("?"), who);
@@ -122,7 +123,13 @@ const places = async () =>
 it("画面に要るものを、リポジトリごとに返す", async () => {
   await put([
     listed(1, { phase: "human-wait", wait: "answer", since: 5 }),
-    listed(2, { labels: ["type:epic"], phase: null }),
+    listed(2, {
+      labels: ["type:epic"],
+      phase: null,
+      children: { total: 3, completed: 1 },
+      blockers: { count: 0, issues: [] },
+    }),
+    listed(3, { phase: "human-driven", parent: 2, blockers: { count: 2, issues: [1] } }),
   ]);
   await pull(7, 1).run();
   const { now, repositories } = await read();
@@ -132,7 +139,11 @@ it("画面に要るものを、リポジトリごとに返す", async () => {
     repository: REPOSITORY,
     mode: "live",
     read_at: READ_AT,
-    manual: 1,
+    manual: 2,
+    epics: [{ issue: 2, title: "題 2", total: 3, completed: 1, later: 1 }],
+    blocks: [{ issue: 1, title: "題 1", waiting: [3] }],
+    // 1 は前の版の控えの形（欄が無い）、3 は別のリポジトリの前提がある
+    unknown: [1, 3],
     cards: [
       {
         issue: 1,
@@ -144,10 +155,11 @@ it("画面に要るものを、リポジトリごとに返す", async () => {
         since: 5,
         reason: expect.any(String),
         todo: expect.any(String),
+        parent: null,
       },
     ],
   });
-  expect(repositories[1]).toMatchObject({ read_at: null, manual: null, cards: [] });
+  expect(repositories[1]).toMatchObject(UNREAD);
 });
 
 it("見直しの記録が入ると、次の読みで列が変わり、閉じた Issue は消える", async () => {
@@ -162,7 +174,7 @@ it("見直しの記録が入ると、次の読みで列が変わり、閉じた 
 
 it("PR のマージが入ると、止めたリポジトリで見直しが無くても、次の読みで今日マージに移る", async () => {
   await mode("paused");
-  await put([listed(1, { phase: "review-wait" })]);
+  await put([listed(1, { phase: "review-wait", parent: 2 })]);
   await pull(7, 1).run();
   expect(await places()).toEqual([[1, 7, "review", null]]);
   await merge(7);
@@ -177,6 +189,7 @@ it("PR のマージが入ると、止めたリポジトリで見直しが無く�
       since: NOW - 10,
       reason: null,
       todo: null,
+      parent: 2,
     },
   ]);
 });
@@ -254,15 +267,19 @@ it("paused と shadow では、動いている役を返さない", async () => {
 });
 
 it("見られないリポジトリは、名前も題も件数も出さず、名指ししても台帳に無いものと同じ答えで断る", async () => {
-  await put([listed(1, { title: "秘密の題" })], HIDDEN);
+  const children = { total: 4321, completed: 0 };
+  const blockers = { count: 1, issues: [8765] };
+  await put([listed(1, { title: "秘密の題", children, blockers })], HIDDEN);
   await pull(7, 1, HIDDEN).run();
   await merge(7);
-  expect(JSON.stringify(await read())).toContain("秘密の題");
+  const seen = (await read()).repositories.find((r) => r.repository === HIDDEN);
+  expect(seen).toMatchObject({
+    epics: [{ issue: 1, title: "秘密の題", total: 4321 }],
+    blocks: [{ issue: 8765, waiting: [1] }],
+  });
   for (const code of ["code-external", "code-admin-external"]) {
     const { repositories } = await read({}, code);
-    expect(repositories, code).toEqual([
-      { repository: REPOSITORY, mode: "live", read_at: null, manual: null, cards: [] },
-    ]);
+    expect(repositories, code).toEqual([{ repository: REPOSITORY, mode: "live", ...UNREAD }]);
     const who = await signIn(code);
     const named = async (name: string) => {
       const response = await ask(who, { repository: name });
@@ -279,7 +296,7 @@ it("読めない控えは、読んだ時刻を空で返す", async () => {
   await env.DB.prepare("INSERT INTO issue_snapshots VALUES (?, '{}', ?)")
     .bind(REPOSITORY, READ_AT)
     .run();
-  expect(await shownOf()).toMatchObject({ read_at: null, manual: null, cards: [] });
+  expect(await shownOf()).toMatchObject(UNREAD);
 });
 
 it("書き込みは受けない", async () => {
