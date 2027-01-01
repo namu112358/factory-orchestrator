@@ -192,6 +192,25 @@ type SweepRead = {
 export const joined = (a: string, b: string | null) => (b === null ? a : `${a}。${b}`);
 
 /** GitHub を読めない・読まないときも、網の Issue は返す */
+async function netOnly(
+  env: ReconcileEnv,
+  now: number,
+  read: { status: RunStatus; detail: string; apiCalls: number },
+): Promise<SweepRead> {
+  const net = await sweepWithNet(env, [], now);
+  return { ...read, detail: joined(read.detail, net.note), issues: null, sweep: net.issues };
+}
+
+/** 切れた一覧では、載らなかった開いた PR と Issue が、無いものに見えるので、比べる一覧を返さない */
+function comparedList(
+  rows: readonly unknown[],
+  whole: boolean,
+  net: number[] | null,
+): Pick<SweepRead, "list"> {
+  if (!whole || net === null) return {};
+  return { list: { ...openList(rows), net } };
+}
+
 export async function readSweep(
   env: ReconcileEnv,
   fetcher: typeof fetch,
@@ -199,14 +218,7 @@ export async function readSweep(
 ): Promise<SweepRead> {
   const config = await githubConfig(env, fetcher);
   if ("skipped" in config) {
-    const net = await sweepWithNet(env, [], now);
-    return {
-      status: "skipped",
-      detail: joined(config.skipped, net.note),
-      apiCalls: 0,
-      issues: null,
-      sweep: net.issues,
-    };
+    return netOnly(env, now, { status: "skipped", detail: config.skipped, apiCalls: 0 });
   }
   const reader = new GithubReader(config.token, config.repository, fetcher);
   const extras: Extras = { metas: [], mainCi: [], rows: [] };
@@ -216,25 +228,20 @@ export async function readSweep(
     ({ issues, whole } = await readOpenIssues(reader, extras));
   } catch (error) {
     if (!(error instanceof GithubApiError)) throw error;
-    const net = await sweepWithNet(env, [], now);
-    return {
+    return netOnly(env, now, {
       status: error.rateLimited ? "rate-limited" : "failed",
-      detail: joined(error.message, net.note),
+      detail: error.message,
       apiCalls: reader.calls,
-      issues: null,
-      sweep: net.issues,
-    };
+    });
   }
   const net = await sweepWithNet(env, sweepIssues(issues, autoRefinesIn(env)), now);
-  // 切れた一覧では、載らなかった開いた PR と Issue が、無いものに見える
-  const compared = whole && net.net !== null ? { ...openList(extras.rows), net: net.net } : null;
   return {
     status: "ok",
     detail: net.note,
     apiCalls: reader.calls,
     issues: issues.length,
     sweep: net.issues,
-    ...(compared === null ? {} : { list: compared }),
+    ...comparedList(extras.rows, whole, net.net),
     issueMeta: extras.metas,
     issueLabels: issues,
     links: issueLinks(extras.rows, config.repository),
