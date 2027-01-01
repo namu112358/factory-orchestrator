@@ -14,6 +14,7 @@ const ROLES = [
   { agent: "factory-verify", guide: "verify.md", model: "sonnet" },
   { agent: "factory-classify", guide: "classify.md", model: "inherit" },
   { agent: "factory-code", guide: "delegate.md", model: "sonnet" },
+  { agent: "factory-code", guide: "fix.md", model: "sonnet" },
 ];
 
 /** 使える道具を読むだけに絞り、頼みの文も定義に持つので、下の決まりに当てない（名前の一致は test/hooks/findings.test.ts） */
@@ -60,7 +61,7 @@ describe("サブエージェントの役の定義", () => {
       const call = callOf(guide, agent);
       assert.match(
         call,
-        guide === "delegate.md"
+        agent === "factory-code"
           ? /選べなければ `general-purpose` にします/u
           : /選べなければ指定せずに呼びます/u,
       );

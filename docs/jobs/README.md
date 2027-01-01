@@ -8,7 +8,7 @@
 
 仕事に合わない終わり方（例: `refine` の回の `pr-created`）は、Worker が 409 で受けません。そのときは、同じ合言葉で `failed` を送り直せます。
 
-サブエージェントは、モデルを指定しなければ本体と同じモデルで動きます。安くするのは、間違えても後の関門で止まる役だけで、手間の小さい Issue のコードを書く役（[delegate.md](delegate.md)）と、動かして確かめる役（[verify.md](verify.md)）は `sonnet` を指定します。push の前のレビューと変更の区分は、見落とすと人が見ないままマージされるので、本体と同じモデルのままです。どのモデルがいくら使ったかは `queries/cost-by-model.sql` で見ます。試した記録は `docs/results/cheap-subagents.md` です。
+サブエージェントは、モデルを指定しなければ本体と同じモデルで動きます。安くするのは、間違えても後の関門で止まる役だけで、手間の小さい Issue のコードを書く役（[delegate.md](delegate.md)）と、書き方の検査だけが落ちた直しの回で書き直す役（[fix.md](fix.md) の「書き方の検査だけが落ちたときの短い進め方」。前の直しとの比べは `queries/style-fixes.sql`）と、動かして確かめる役（[verify.md](verify.md)）は `sonnet` を指定します。push の前のレビューと変更の区分は、見落とすと人が見ないままマージされるので、本体と同じモデルのままです。どのモデルがいくら使ったかは `queries/cost-by-model.sql` で見ます。試した記録は `docs/results/cheap-subagents.md` です。
 
 `implement` と `fix` は、commit の後・push の前に、差分を別の文脈のサブエージェントに見せます（[prereview.md](prereview.md)。Issue #68）。3 回続けて差し戻されたら、push せずに `blocked` で終えます。回数と結果は `/done` の任意の項目 `prereview` で知らせ、オーケストレーターは D1 の `routine_dones` の `prereview_*` の列に残します（項目が無い `/done` も、今までどおり受けます）。
 
