@@ -20,7 +20,12 @@ import {
   initHumanEntriesTable,
 } from "../slack/human-entries.ts";
 import { initAxiomCountsTable } from "../telemetry/axiom-counts.ts";
-import { addOutboxColumns, initOutboxSideTables, initOutboxTable } from "./outbox.ts";
+import {
+  addDropColumns,
+  addOutboxColumns,
+  initOutboxSideTables,
+  initOutboxTable,
+} from "./outbox.ts";
 import { initRemakeTable } from "./remake-store.ts";
 
 const FIRST_TABLES = `
@@ -48,6 +53,8 @@ export function initDirectorSchema(sql: SqlExec): void {
   initThrottleTable(sql);
   initCatchUpTables(sql);
   initOutboxSideTables(sql);
+  // outbox_drops は上で作るので、addColumns の中では足せない
+  addDropColumns((table, column, type) => addColumn(sql, table, column, type));
   initD1WritesTable(sql);
   initAxiomCountsTable(sql);
   initRemakeTable(sql);

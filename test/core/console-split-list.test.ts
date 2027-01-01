@@ -38,7 +38,13 @@ const kept = (phase: Phase | null, labels: string[] = HELD, readAt = AT + MIN) =
     children: null,
     blockers: null,
   };
-  const snapshot = { autoRefine: false, issues: [issue], stoppedUntil: null, accountRests: [] };
+  const snapshot = {
+    autoRefine: false,
+    issues: [issue],
+    stoppedUntil: null,
+    accountRests: [],
+    limitHits: null,
+  };
   return { readAt, snapshot };
 };
 /** ほかの Issue だけが載った控え */
