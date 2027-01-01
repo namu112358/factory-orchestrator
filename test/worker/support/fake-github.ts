@@ -5,7 +5,7 @@
  * - `DELETE /repos/{owner}/{repo}/issues/{n}/labels/{name}`: 付いていれば外して 200、無ければ 404（本物と同じ）。
  * - `POST /repos/{owner}/{repo}/issues/{n}/labels`（`{ labels: [...] }`）: 足して 200。付いていても同じ。
  * - `POST /graphql`（`markPullRequestReadyForReview`。変数 id は PR の node_id `PR_<番号>`）: その PR の draft を外す。
- *   reviewThreads の問い合わせ（読むだけなので writes に入れない）には、`reviewThreads` に置いたスレッドを返す。
+ *   reviewThreads の問い合わせ（読むだけなので、method を QUERY と残し、writes に入れない）には、`reviewThreads` に置いたスレッドを返す。
  * - `PATCH /repos/{owner}/{repo}/issues/{n}`（知らない番号は 404）: `{ state: "closed" }` なら閉じ（`state_reason` と閉じた時刻を残す）、`{ state: "open" }` なら開ける。
  * - `POST /repos/{owner}/{repo}/issues`（`{ title, body, labels }`）: 次の番号で Issue を作り、`created` に積んで 201。
  * - `PUT /repos/{owner}/{repo}/pulls/{n}/update-branch`（`{ expected_head_sha }`）: 本物と同じに、頭が expected_head_sha と違う・
@@ -227,9 +227,6 @@ export class FakeGithub {
   /** 置くと、`GET /hooks/{id}/deliveries` がこの status で失敗する */
   deliveriesStatus: number | null = null;
   readonly calls: { method: string; path: string }[] = [];
-
-  /** calls のうち、GraphQL で読んだだけのもの */
-  private readonly asked = new Set<unknown>();
   /** 呼ばれた道と問いの文字列（`?` から。無ければ空）。calls と同じ並び */
   readonly queries: { path: string; query: string }[] = [];
   failNext: { count: number; status: number } = { count: 0, status: 502 };
@@ -309,7 +306,7 @@ export class FakeGithub {
 
   /** GET でないもの */
   get writes(): { method: string; path: string }[] {
-    return this.calls.filter((c) => c.method !== "GET" && !this.asked.has(c));
+    return this.calls.filter((c) => c.method !== "GET" && c.method !== "QUERY");
   }
 
   /** Webhook は送らない。送るかはテストが決める */
@@ -392,7 +389,8 @@ export class FakeGithub {
 
   /** 番号を持たない POST の口（graphql・App のトークン・Issue の作成）。ほかの口なら null */
   private postShared(pathname: string, request: Request): Promise<Response> | Response | null {
-    if (pathname === "/graphql") return this.graphql(request, this.calls.at(-1));
+    if (pathname === "/graphql")
+      return this.graphql(request, [this.calls.at(-1), this.authorizations.at(-1)]);
     if (pathname === ACCESS_TOKENS_PATH) return this.mintToken(request);
     return /^\/repos\/[^/]+\/[^/]+\/issues$/u.test(pathname) ? this.createIssue(request) : null;
   }
@@ -497,11 +495,14 @@ export class FakeGithub {
     this.echoes.push({ issue, label, action, labels: this.labelsOf(issue), at: Date.now() });
   }
 
-  private async graphql(request: Request, call: unknown): Promise<Response> {
+  private async graphql(
+    request: Request,
+    recorded: ({ method: string } | undefined)[],
+  ): Promise<Response> {
     type Body = { query: string; variables: { id: string; number?: number } };
     const body = await request.json<Body>();
     if (body.query.includes("reviewThreads")) {
-      this.asked.add(call);
+      for (const r of recorded) if (r) r.method = "QUERY";
       return this.threadsJson(body.variables.number ?? 0);
     }
     const pull = this.pulls.find((p) => `PR_${p.number}` === body.variables.id);
