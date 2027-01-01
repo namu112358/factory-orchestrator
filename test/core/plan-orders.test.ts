@@ -109,6 +109,11 @@ const FIXED: Readonly<Record<string, readonly [order: string, end: string]>> = {
     "会話のPR > 次に見直す時刻になる > 衝突する > 衝突が消える > 次に見直す時刻になる",
     "human-wait expired",
   ],
+  "#1713 会話の Ready の PR で、残ったチェックの知らせが通って解けても、同じ頭でまた落ちたら知らせ直す":
+    [
+      "会話のPR > 人がReadyにする > 検査とレビューが通る > 検査が落ちる > 次に見直す時刻になる > 検査が通る > 検査が落ちる > 次に見直す時刻になる",
+      "human-wait expired",
+    ],
   "取り消されたチェックの知らせが自動で解けた後に、同じ頭でまた取り消されたら知らせ直す": [
     "AIのPRのレビュー待ち > 検査が取り消される > 検査とレビューが通る > 検査が取り消される",
     "human-wait check-halted",
