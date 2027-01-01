@@ -47,7 +47,7 @@ import {
 import { PlanObserve } from "./plan-observe.ts";
 import { type NextRead, PlanReads } from "./plan-reads.ts";
 import { waitReady } from "./plan-ready.ts";
-import { limitsRaised, planLimits, wakeWaiters } from "./plan-refine.ts";
+import { limitsRaised, planLimits, wakeHeld, wakeWaiters } from "./plan-refine.ts";
 import {
   initPlanTables,
   issueRow,
@@ -207,7 +207,8 @@ export class PlanEngine {
 
   /** 出来事が、ほかの Issue や会話で進めた PR の見直しにもなるなら積む（積んだら true） */
   moved({ baseMoved, pull }: { baseMoved?: true; pull?: PrFact }, now: number): boolean {
-    const others = baseMoved === true && this.baseMoved(now) > 0;
+    const based = baseMoved === true && this.baseMoved(now) > 0;
+    const others = wakeHeld(this.sql, this, pull, now) || based;
     if (pull !== undefined) this.decider.notePull(pull, now);
     const to = pull === undefined ? null : this.observer.followed(pull);
     if (to === null) return others;

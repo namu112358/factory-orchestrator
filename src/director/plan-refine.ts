@@ -5,6 +5,7 @@ import type { Limits } from "../dispatch/core/ports.ts";
 import { ownerLimitsIn, refineLimitsOf } from "../dispatch/ports.ts";
 import { autoPickedRank, urgentRank } from "../flow/core/triage.ts";
 import type { Job, RefineLane, Turn } from "../flow/core/types.ts";
+import type { PrFact } from "../github/core/pulls.ts";
 import { nextAutoPickDayAt } from "./core/auto-pick.ts";
 import { gateWork, selectToStart } from "./core/gate.ts";
 import type { Plan } from "./core/plan.ts";
@@ -194,4 +195,21 @@ export function wakeWaiters(
   for (const issue of ready.filter(only)) engine.signal(issue, cause, true, now, at);
   for (const h of held.filter((x) => only(x.issue)))
     engine.signal(h.issue, h.cause, h.urgent, now, h.at);
+}
+
+/**
+ * 人の PR があるので着手を止めている Issue を、その PR の出来事で見直しに積む（閉じた・本文の閉じる言葉が消えたら始まる。毎時の
+ * 突き合わせまで待たせない）。まだ止めるかは、見直しが決める。積んだら true
+ */
+export function wakeHeld(
+  sql: PlanSql,
+  engine: Pick<WakeEngine, "signal">,
+  pull: PrFact | undefined,
+  now: number,
+): boolean {
+  if (pull?.kind !== "pull") return false;
+  const query = "SELECT issue FROM plan_issues WHERE linked_hold = ? ORDER BY issue";
+  const held = sql.exec<{ issue: number }>(query, pull.pr).toArray();
+  for (const { issue } of held) engine.signal(issue, "linked-pull", true, now);
+  return held.length > 0;
 }
