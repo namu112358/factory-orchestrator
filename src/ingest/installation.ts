@@ -9,11 +9,13 @@ import {
 import { addRepositories, pauseRepositories } from "../repository/registry.ts";
 import { ownerOf } from "./core/foreign-account.ts";
 import { foreignAmong } from "./foreign.ts";
+import { uninstallCreated } from "./uninstall.ts";
 
 type InstallationEnv = {
   DB: D1Database;
   GITHUB_SYNC_QUEUE: Pick<Queue, "send">;
   GITHUB_REPOSITORY?: string;
+  GITHUB_ACCOUNT?: string;
   GITHUB_APP_ID?: string;
   GITHUB_APP_PRIVATE_KEY?: string;
   GITHUB_API_URL?: string;
@@ -127,9 +129,25 @@ async function splitChange(
   return { adding: toAdd(change, env, account), removing, foreign };
 }
 
+async function updateLedger(
+  env: InstallationEnv,
+  change: InstallationChange,
+  { delivery, fetcher }: { delivery: string; fetcher: typeof fetch },
+): Promise<Response> {
+  const split = await splitChange(env, change, fetcher);
+  if (split === null) {
+    console.error("Worker のアカウントを読めないので、台帳を書けません", delivery);
+    return json({ error: "App の持ち主を読めませんでした" }, 503);
+  }
+  if (split.foreign.size > 0)
+    console.warn("よそのアカウントのリポジトリは、台帳で止めません", delivery, [...split.foreign]);
+  return record(env, change, { ...split, delivery });
+}
+
 /**
  * App のインストールの出来事で、台帳にリポジトリを足す・止める。Worker の App（GITHUB_APP_ID）の出来事だけを受ける
- * （App を使っていない配りは、台帳を人が書く）。Worker のアカウントを読めない・台帳に書けなければ、何も書かずに失敗を返す
+ * （App を使っていない配りは、台帳を人が書く）。よそのアカウントに入った出来事なら、台帳に進まずにそのインストールを消す。
+ * Worker のアカウントを読めない・台帳に書けなければ、何も書かずに失敗を返す
  * （GitHub は送り直さないので、App の画面の配送の一覧から送り直すか、人が行を足す）
  */
 export async function handleInstallation(
@@ -144,12 +162,7 @@ export async function handleInstallation(
     console.warn("この Worker の App でないインストールの出来事です", delivery);
     return json({ stored: false, ignored: "other-app" });
   }
-  const split = await splitChange(env, change, fetcher);
-  if (split === null) {
-    console.error("Worker のアカウントを読めないので、台帳を書けません", delivery);
-    return json({ error: "App の持ち主を読めませんでした" }, 503);
-  }
-  if (split.foreign.size > 0)
-    console.warn("よそのアカウントのリポジトリは、台帳で止めません", delivery, [...split.foreign]);
-  return record(env, change, { ...split, delivery });
+  if (await uninstallCreated(env, { event, payload }, fetcher))
+    return json({ stored: false, added: [], paused: [] });
+  return updateLedger(env, change, { delivery, fetcher });
 }
