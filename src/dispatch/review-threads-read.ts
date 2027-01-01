@@ -1,12 +1,12 @@
-import { directorOf } from "../repository/scope.ts";
-import { RETRY, Unanswered } from "./app-github.ts";
 import {
-  repliersOf,
   REVIEW_THREADS_QUERY,
   type ReviewThread,
   type ThreadsPage,
   threadsPageOf,
-} from "./core/review-threads.ts";
+} from "../github/core/review-threads.ts";
+import { directorOf } from "../repository/scope.ts";
+import { RETRY, Unanswered } from "./app-github.ts";
+import { repliersOf } from "./core/review-threads.ts";
 import type { GithubAsk } from "./github-ask.ts";
 
 /** PR の未解決のレビューのスレッドを GitHub から読む所（対象を見つけるときと、判定するときが使う） */

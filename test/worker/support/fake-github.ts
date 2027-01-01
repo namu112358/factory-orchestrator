@@ -31,7 +31,8 @@
  *   `parents` で同じ親を持つ子の数と、そのうち閉じた数。Issue の答えには、閉じた Issue の `state_reason`・`closed_at`
  *   （`closeInfo` に置いたもの）と、親を持つ Issue の `parent_issue_url` も入る
  * - `GET /repos/{owner}/{repo}/issues/{n}/timeline`: `timelines` に置いた出来事と、コメントと、本文に番号のある PR からの参照（ページは分けない）
- * - `GET /repos/{owner}/{repo}/issues/{n}/comments?since=`: コメント（`comments` と、その書いた時刻）。since より前は返さない
+ * - `GET /repos/{owner}/{repo}/issues/{n}/comments?since=`: コメント（`comments` と、その書いた時刻と人）。since より前は返さない。
+ *   per_page があれば、page のページだけを返す
  * - `GET /repos/{owner}/{repo}/issues/comments/{id}`: 1 つのコメント（`issueComments` に置いたもの。知らない番号は 404。
  *   `issue_url` は、置いた `repository`（無ければ呼ばれたリポジトリ）のその Issue。`written` に置いた欄（書いた人・時刻）も入る）
  * - `GET /repos/{owner}/{repo}/pulls`: PR（`pulls` に置いたもの）
@@ -275,11 +276,15 @@ export class FakeGithub {
   /** comments と同じ並びの、書いた時刻（UNIX 時刻のミリ秒） */
   readonly commentedAt = new Map<number, number[]>();
 
+  /** `<Issue>:<comments の並びの番号>` → 書いた人（無ければ bot） */
+  private readonly commentAuthors = new Map<string, string>();
+
   /** 閉じた Issue の閉じ方と時刻 */
   readonly closeInfo = new Map<number, { reason: string; at: number }>();
 
   /** at に書いたコメントを置く（Webhook は送らない） */
-  addComment(issue: number, body: string, at: number = Date.now()): void {
+  addComment(issue: number, body: string, at: number = Date.now(), author = FAKE_BOT): void {
+    this.commentAuthors.set(`${issue}:${this.comments.get(issue)?.length ?? 0}`, author);
     this.comments.set(issue, [...(this.comments.get(issue) ?? []), body]);
     this.commentedAt.set(issue, [...(this.commentedAt.get(issue) ?? []), at]);
   }
@@ -711,7 +716,7 @@ export class FakeGithub {
           : (this.dependencies.get(issue) ?? []);
       return Response.json(found.map((n) => this.issueJson(n)));
     }
-    return this.commentsJson(issue, query.get("since"));
+    return this.commentsJson(issue, query);
   }
 
   private dependentsOf(issue: number) {
@@ -726,23 +731,25 @@ export class FakeGithub {
     ];
   }
 
-  private commentsJson(issue: number, since: string | null): Response {
+  private commentsJson(issue: number, query: URLSearchParams): Response {
+    const since = query.get("since");
+    const size = Number(query.get("per_page") ?? Infinity);
+    const start = size === Infinity ? 0 : (Number(query.get("page") ?? 1) - 1) * size;
     const from = since === null ? -Infinity : Date.parse(since);
     const at = this.commentedAt.get(issue) ?? [];
-    return Response.json(
-      (this.comments.get(issue) ?? []).flatMap((body, i) =>
-        (at[i] ?? 0) < from
-          ? []
-          : [
-              {
-                id: i + 1,
-                body,
-                created_at: new Date(at[i] ?? 0).toISOString(),
-                user: { login: FAKE_BOT },
-              },
-            ],
-      ),
+    const found = (this.comments.get(issue) ?? []).flatMap((body, i) =>
+      (at[i] ?? 0) < from
+        ? []
+        : [
+            {
+              id: i + 1,
+              body,
+              created_at: new Date(at[i] ?? 0).toISOString(),
+              user: { login: this.commentAuthors.get(`${issue}:${i}`) ?? FAKE_BOT },
+            },
+          ],
     );
+    return Response.json(found.slice(start, start + size));
   }
 
   /** `timelines` に置いた出来事・コメント（どれも bot のもの）・本文に番号のある PR からの参照 */

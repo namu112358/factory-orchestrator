@@ -1,6 +1,10 @@
+import {
+  THREAD_COMMENTS_QUERY,
+  type ThreadNow,
+  threadNowOf,
+} from "../github/core/review-threads.ts";
 import { RETRY, Unanswered } from "./app-github.ts";
 import { keepText } from "./core/kept-text.ts";
-import { THREAD_COMMENTS_QUERY, type ThreadNow, threadNowOf } from "./core/review-threads.ts";
 import { codeAround, KEEP_CHARS } from "./core/thread-judge.ts";
 import {
   bodiesThen,

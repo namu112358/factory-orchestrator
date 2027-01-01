@@ -2,7 +2,7 @@ import type { PullLedger } from "../github/pull-ledger.ts";
 import type { PlanHost } from "./plan-host.ts";
 
 /**
- * 見直しが読まないチェックが終わってから見直すまで。1 つの commit に何十件も付くので、ほかの合図より長くまとめる
+ * 設定に無いチェックが終わってから見直すまで。1 つの commit に何十件も付くので、ほかの合図より長くまとめる
  */
 const DRAFT_CHECK_DELAY_MS = 60_000;
 
@@ -17,12 +17,12 @@ type Engine = {
 };
 
 /**
- * 見直しが読まないチェックが終わった PR が、台帳で draft なら、急がない見直しに積む（積んだら true）。もっと早い見直しが待って
+ * 設定に無いチェックが終わった PR が、台帳で開いていれば、急がない見直しに積む（積んだら true）。もっと早い見直しが待って
  * いれば書かない（チェックの数だけ書き込みを増やさない。期限の目覚ましは、生存の知らせで延びるので数えない）
  */
 function signalPull(host: PlanHost, engine: Engine, pr: number, now: number): boolean {
   const pulls: PullLedger = host.pulls();
-  const target = pulls.draftTarget(pr, host.naming().prAuthor);
+  const target = pulls.checkTarget(pr, host.naming().prAuthor);
   if (target === null) return false;
   const due = now + DRAFT_CHECK_DELAY_MS;
   const sooner = host.sql.exec(

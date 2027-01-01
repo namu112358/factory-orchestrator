@@ -9,10 +9,15 @@ import { repositoryOf } from "../repository/repository.ts";
 import { directorOf } from "../repository/scope.ts";
 import { reportCaughtError } from "./coverage.ts";
 
+type Links = Pick<SnapshotIssue, "issue" | "parent" | "children" | "blockers">;
+
+const NO_LINKS: Omit<Links, "issue"> = { parent: null, children: null, blockers: null };
+
 /** 毎時の突き合わせが読んだ、開いている Issue（GitHub を読めなかった回は、どちらも無い） */
 type OpenIssues = {
   issueMeta?: readonly { issue: number; title: string; people: string[] }[];
   issueLabels?: readonly { issue: number; labels: readonly string[] }[];
+  issueLinks?: readonly Links[];
 };
 
 type View = Awaited<ReturnType<ReturnType<typeof directorOf>["planSnapshot"]>>[number];
@@ -20,7 +25,7 @@ type View = Awaited<ReturnType<ReturnType<typeof directorOf>["planSnapshot"]>>[n
 type Listed = Pick<SnapshotIssue, "issue" | "title" | "people" | "labels">;
 
 /** 台帳に無い Issue（合図も見直しも、まだ無い）は、状態を空にする */
-function ledgerOf(view: View | undefined): Omit<SnapshotIssue, keyof Listed> {
+function ledgerOf(view: View | undefined): Omit<SnapshotIssue, keyof Listed | keyof Links> {
   if (view === undefined) {
     const none = { phase: null, wait: null, since: null, linkedHold: null, autoSkip: null };
     return { ...none, retry: null, blockedBy: 0, overlapWith: [] };
@@ -42,19 +47,21 @@ function ledgerOf(view: View | undefined): Omit<SnapshotIssue, keyof Listed> {
  */
 export async function publishIssues(
   env: Env,
-  { issueMeta, issueLabels }: OpenIssues,
+  { issueMeta, issueLabels, issueLinks = [] }: OpenIssues,
 ): Promise<void> {
   if (issueMeta === undefined || issueLabels === undefined) return;
   // 台帳を読む間に終わった見直しを、画面が「控えより後」と読めるよう、読む前の時刻にする
   const readAt = Date.now();
   const views = new Map((await directorOf(env).planSnapshot()).map((view) => [view.issue, view]));
   const labels = new Map(issueLabels.map((row) => [row.issue, row.labels]));
+  const links = new Map(issueLinks.map((row) => [row.issue, row]));
   const issues = issueMeta.map(({ issue, title, people }): SnapshotIssue => ({
     issue,
     title,
     people,
     labels: flowLabels(labels.get(issue) ?? []),
     ...ledgerOf(views.get(issue)),
+    ...(links.get(issue) ?? NO_LINKS),
   }));
   const snapshot: Omit<IssueSnapshot, "accountRests"> = {
     autoRefine: autoRefinesIn(env),

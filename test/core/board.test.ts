@@ -23,6 +23,9 @@ const issueOf = (over: Partial<SnapshotIssue> = {}): SnapshotIssue => ({
   linkedHold: null,
   autoSkip: null,
   retry: null,
+  parent: null,
+  children: null,
+  blockers: null,
   ...over,
 });
 const pullOf = (over: Partial<MergedPull> = {}): MergedPull => ({
