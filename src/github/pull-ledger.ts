@@ -85,6 +85,8 @@ export function initPullTables(sql: Pick<SqlStorage, "exec">): void {
 // pulls.draft: draft か（1・0。無い行は NULL）
 // pulls.touch: 会話で進めた PR の変更ファイル（JSON の配列。読めなければ NULL）・touch_sha: それを読んだ頭の commit（読めなくても
 // 覚え、同じ頭では読み直さない）
+// pulls.base_ref: 向き先のブランチ（直しの回の /claim に返す。無い行は NULL）・base_at: それがいつの姿か（出来事の updated_at か、
+// 見直しの読み始め）。見直しは at を進めないので、後から届いた古い出来事を見分けるのに、at と別に持つ
 export function addPullColumns(
   addColumn: (table: string, column: string, type: string) => void,
 ): void {
@@ -93,10 +95,18 @@ export function addPullColumns(
   addColumn("pulls", "draft", "INTEGER");
   addColumn("pulls", "touch", "TEXT");
   addColumn("pulls", "touch_sha", "TEXT");
+  addColumn("pulls", "base_ref", "TEXT");
+  addColumn("pulls", "base_at", "INTEGER");
 }
+
+/** 事実に向き先があり、覚えた向き先より古くない */
+const NEWER_BASE = `excluded.base_ref IS NOT NULL
+               AND (pulls.base_at IS NULL OR excluded.base_at >= pulls.base_at)`;
 
 /** 差分の大きさが分からない（チェック・レビューから知った版）。0 行の差分と分ける */
 const UNSIZED = { additions: null, deletions: null, changedFiles: null };
+
+type PullRefs = { ref: string | null; base: string | null };
 
 /**
  * PR の台帳（表 pulls・pull_revisions）。
@@ -177,14 +187,16 @@ export class PullLedger {
   ): void {
     if (known?.at == null || fact.updatedAt === null || fact.updatedAt >= known.at) {
       this.sql.exec(
-        `INSERT INTO pulls (pr, issue, head_sha, open, at, head_ref, author, draft)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO pulls (pr, issue, head_sha, open, at, head_ref, author, draft, base_ref, base_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT (pr) DO UPDATE SET
              issue = COALESCE(excluded.issue, pulls.issue), head_sha = excluded.head_sha,
              open = excluded.open, at = COALESCE(excluded.at, pulls.at),
              head_ref = COALESCE(excluded.head_ref, pulls.head_ref),
              author = COALESCE(excluded.author, pulls.author),
-             draft = COALESCE(excluded.draft, pulls.draft)`,
+             draft = COALESCE(excluded.draft, pulls.draft),
+             base_ref = CASE WHEN ${NEWER_BASE} THEN excluded.base_ref ELSE pulls.base_ref END,
+             base_at = CASE WHEN ${NEWER_BASE} THEN excluded.base_at ELSE pulls.base_at END`,
         fact.pr,
         issue,
         fact.headSha,
@@ -193,8 +205,23 @@ export class PullLedger {
         fact.headRef,
         fact.author,
         fact.draft === undefined ? null : Number(fact.draft),
+        fact.baseRef ?? null,
+        fact.baseRef === undefined ? null : fact.updatedAt,
       );
     }
+  }
+
+  /** 見直しが読んだ向き先を覚える。at（読み始め）より新しい出来事か見直しが書いた行は、書き直さない */
+  noteBase(pr: number, base: string, at: number): void {
+    this.sql.exec(
+      `UPDATE pulls SET base_ref = ?, base_at = ?
+         WHERE pr = ? AND COALESCE(at, 0) <= ? AND COALESCE(base_at, 0) <= ?`,
+      base,
+      at,
+      pr,
+      at,
+      at,
+    );
   }
 
   private newRevision(
@@ -246,15 +273,16 @@ export class PullLedger {
       .flatMap((r) => (r.head_ref === null ? [] : [r.head_ref]));
   }
 
-  /** その Issue の開いている PR のブランチ（いちばん新しい PR。無ければ null） */
-  openPullRef(issue: number): string | null {
+  /** その Issue の開いている PR のブランチと向き先（いちばん新しい PR。無ければ null） */
+  openPullRef(issue: number): PullRefs | null {
     return (
       this.sql
-        .exec<{ head_ref: string | null }>(
-          "SELECT head_ref FROM pulls WHERE issue = ? AND open = 1 ORDER BY pr DESC LIMIT 1",
+        .exec<PullRefs>(
+          `SELECT head_ref AS ref, base_ref AS base FROM pulls
+             WHERE issue = ? AND open = 1 ORDER BY pr DESC LIMIT 1`,
           issue,
         )
-        .toArray()[0]?.head_ref ?? null
+        .toArray()[0] ?? null
     );
   }
 
@@ -394,15 +422,16 @@ export class PullLedger {
       .toArray();
   }
 
-  /** この番号が、Issue に結ばれない PR のものなら、そのブランチ（Issue の番号・Issue に結ばれた PR なら null） */
-  unboundRef(number: number): { ref: string | null } | null {
-    const row = this.sql
-      .exec<{ head_ref: string | null }>(
-        "SELECT head_ref FROM pulls WHERE pr = ? AND issue IS NULL",
-        number,
-      )
-      .toArray()[0];
-    return row === undefined ? null : { ref: row.head_ref };
+  /** この番号が、Issue に結ばれない PR のものなら、そのブランチと向き先（Issue の番号・Issue に結ばれた PR なら null） */
+  unboundRef(number: number): PullRefs | null {
+    return (
+      this.sql
+        .exec<PullRefs>(
+          "SELECT head_ref AS ref, base_ref AS base FROM pulls WHERE pr = ? AND issue IS NULL",
+          number,
+        )
+        .toArray()[0] ?? null
+    );
   }
 
   /** 頭の commit を最初に見た時刻（見ていなければ null） */
