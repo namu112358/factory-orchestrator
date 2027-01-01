@@ -24,6 +24,7 @@ import { handleGithub, handleSignal } from "./ingest/ingest.ts";
 import { recordRejection, registryUnavailable, reject, rejectJson } from "./ingest/rejection.ts";
 import { uninstallForeign } from "./ingest/uninstall.ts";
 import { handleApprovalSweep, handleRecheck } from "./reconcile/approval-recheck.ts";
+import { keepCostTotals } from "./reconcile/cost-totals.ts";
 import { watchDeploy } from "./reconcile/deploy-watch.ts";
 import { keepFindings } from "./reconcile/findings.ts";
 import { watchHooks } from "./reconcile/hook-watch.ts";
@@ -377,6 +378,11 @@ export default withCoverage({
       skip,
     );
     await reviewJudgments(env, skip);
+    // D1 を共有するリポジトリの分をまとめて入れるので、リポジトリごとには回さない
+    await keepCostTotals(env, Date.now()).catch((error: unknown) => {
+      console.error("利用記録の合計を残せませんでした", error);
+      reportCaughtError(error, "scheduled");
+    });
     // 過去の分を埋める間は長くかかるので、ほかの仕事を待たせないよう、最後に流す
     await eachWatched(
       env,

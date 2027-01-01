@@ -44,6 +44,7 @@ export async function clearRecords(): Promise<void> {
       "runs",
       "sessions",
       "otel_events",
+      "otel_totals",
       "plan_shadow",
       "comment_writes",
       "pull_people_writes",
@@ -67,7 +68,9 @@ export async function clearRecords(): Promise<void> {
       "issue_split_children",
       "split_approvals",
       "afk",
-    ].map((table) => env.DB.prepare(`DELETE FROM ${table}`)),
+    ]
+      .map((table) => env.DB.prepare(`DELETE FROM ${table}`))
+      .concat(env.DB.prepare("UPDATE otel_totals_until SET until = 0")),
   );
 }
 

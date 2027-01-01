@@ -19,7 +19,7 @@
 --            4 つは重ならない（足すと、やりとりしたトークンの全部）。NULL は記録なし。大半は、単価の安い cache_read
 --
 -- 前提:
---   1. 1 つのセッションが PR をいくつも作ったら、時刻で分ける（決め方は migrations/0075_session_cost_basis.sql の session_requests）。
+--   1. 1 つのセッションが PR をいくつも作ったら、時刻で分ける（決め方は migrations/0093_otel_totals.sql の session_request_links）。
 --      作業を伝えないまま前の PR を直した分は、次に作った PR に入る。
 --      PR を名指しして作業を伝えた後、伝え直さずに新しい PR を作ると、その分も名指しした PR に入る。
 --   2. /claim を呼んだセッション（回を取れなかったものも）は除く。

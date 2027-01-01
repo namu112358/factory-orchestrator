@@ -326,6 +326,15 @@ describe("人と進めた PR", () => {
     expect(body.spans.filter((s) => s.kind === "ai_call")).toHaveLength(2);
   });
 
+  it("費用の合計に入れた後も、記録が残っている間は同じものを出す", async () => {
+    await env.DB.batch(mixed());
+    const before = await read();
+    await env.DB.prepare("UPDATE otel_totals_until SET until = ?")
+      .bind(NOW + 1)
+      .run();
+    expect(await read()).toEqual(before);
+  });
+
   it("/claim を呼んだセッションは、人と進めた分に入れない", async () => {
     await env.DB.batch([
       pull(null),

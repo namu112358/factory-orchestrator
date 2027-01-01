@@ -1,7 +1,7 @@
 -- OTel の記録から、仕事（job）ごとの費用とトークン、どの回にも結べなかったセッションの「その他」
 --
 -- 何が分かるか:
---   ビュー run_costs（1 行 = 回）を仕事ごとに足し合わせた行と、どの回にも結べなかった otel_events の記録を足した「その他」の行を、
+--   ビュー run_costs（1 行 = 回）を仕事ごとに足し合わせた行と、どの回にも結べなかった記録（ビュー otel_costs）を足した「その他」の行を、
 --   UNION ALL で並べる（Issue #187。#52 の続き）。Issue・回ごとの費用は run_costs と queries/otel-cost-by-issue.sql で出す。
 --
 -- 読み方（列は bucket・repository・job・runs・sessions・api_requests・input_tokens・output_tokens・cache_read_tokens・
@@ -19,8 +19,8 @@
 --      issue が分かっていて run が分からない（かつ /claim で結べない）セッションも、別の行を作らずここに入れる。
 --      結べても回の行（runs）が無いセッションは run_costs のどの行にも出ないので、これも「その他」に入れる（合計を元の表とそろえる）。
 --   2. cost_usd は Claude Code が見積もった値で、請求の額とは違うことがある。メトリクス（claude_code.cost.usage）は使わない。
---   3. 1 つのセッションが 2 つ以上の回を取ったときは、run_costs が両方の回に足すので、全行の合計が otel_events の合計より大きくなる。
---      各セッションが 1 つの回だけを取るなら、全行の cost_usd の合計は SELECT SUM(cost_usd) FROM otel_events と合う（丸めの差を除く）。
+--   3. 1 つのセッションが 2 つ以上の回を取ったときは、run_costs が両方の回に足すので、全行の合計が記録の合計より大きくなる。
+--      各セッションが 1 つの回だけを取るなら、全行の cost_usd の合計は SELECT SUM(cost_usd) FROM otel_costs と合う（丸めの差を除く）。
 WITH
 linked AS (
   SELECT repository, issue, run, session_id FROM sessions WHERE issue IS NOT NULL AND run IS NOT NULL
@@ -56,13 +56,13 @@ SELECT
   NULL AS job,
   0 AS runs,
   COUNT(DISTINCT e.session_id) AS sessions,
-  SUM(CASE WHEN e.name = 'claude_code.api_request' THEN 1 ELSE 0 END) AS api_requests,
+  SUM(CASE WHEN e.name = 'claude_code.api_request' THEN e.events ELSE 0 END) AS api_requests,
   SUM(COALESCE(e.input_tokens, 0)) AS input_tokens,
   SUM(COALESCE(e.output_tokens, 0)) AS output_tokens,
   SUM(COALESCE(e.cache_read_tokens, 0)) AS cache_read_tokens,
   SUM(COALESCE(e.cache_creation_tokens, 0)) AS cache_creation_tokens,
   ROUND(SUM(COALESCE(e.cost_usd, 0)), 6) AS cost_usd
-FROM otel_events AS e
+FROM otel_costs AS e
 WHERE e.session_id IS NULL
    OR NOT EXISTS (SELECT 1 FROM counted AS k WHERE k.session_id = e.session_id)
 GROUP BY e.repository

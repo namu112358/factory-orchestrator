@@ -75,8 +75,8 @@ async function readClaimedEvents(env: PortsEnv, sessions: string[]): Promise<Eve
 }
 
 /**
- * ビューは PR の番号だけで絞ると otel_events を全部読むので、session_id で先に絞る。ビューに ID は無く、同じ時刻に終わった呼び出しが
- * 2 つあると、そのまま結べば 2 行ずつに増えるので、時刻を重ねずに取り出してから戻す（割り当てと根拠は session_id と時刻だけで決まる）
+ * ビューは PR の番号だけで絞ると otel_events を全部読むので、session_id で先に絞る。費用のビュー session_requests は、合計に入れた
+ * 分を 1 件ずつには出さないので、残っている記録を全部出す session_request_links を読む
  */
 async function readAttendedEvents(
   env: PortsEnv,
@@ -85,12 +85,11 @@ async function readAttendedEvents(
 ): Promise<EventRow[]> {
   const { results } = await env.DB.prepare(
     `WITH mine AS MATERIALIZED (
-       SELECT DISTINCT session_id, at, basis FROM session_requests
+       SELECT id, basis FROM session_request_links
        WHERE ${IN_SESSIONS} AND pr = ?3 AND lower(repository) = lower(?2))
      SELECT ${EVENT_COLUMNS}, m.basis FROM otel_events AS e
-     LEFT JOIN mine AS m
-       ON m.session_id = e.session_id AND m.at = e.at AND e.name = 'claude_code.api_request'
-     WHERE ${OF_SESSIONS} AND (e.name <> 'claude_code.api_request' OR m.at IS NOT NULL)
+     LEFT JOIN mine AS m ON m.id = e.id
+     WHERE ${OF_SESSIONS} AND (e.name <> 'claude_code.api_request' OR m.id IS NOT NULL)
      ORDER BY e.at, e.id`,
   )
     .bind(JSON.stringify(sessions), repository, pr)
