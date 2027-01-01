@@ -136,6 +136,10 @@ describe("PR に next:human が付いている間", () => {
     assert.deepEqual([fixing.phase, types(fixing)], ["fixing", []]);
     assert.equal(occupies(fixing, runs), true);
 
+    const pushed = [implemented(), run({ run: 2, job: "rereview", pr: 20, claimedAt: NOW })];
+    const moved = decide({ runs: pushed, pull: { headSha: "a2" } }, true);
+    assert.deepEqual([types(moved), occupies(moved, pushed)], [["see-head"], true], "新しい頭");
+
     const opening = [run({ run: 1, job: "implement", requestedAt: T0, aliveAt: T0 + 30 * MIN })];
     const handing = decide({ runs: opening, now: T0 + 32 * MIN }, true);
     assert.deepEqual([handing.phase, types(handing)], ["review-wait", []]);
