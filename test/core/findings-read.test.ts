@@ -13,7 +13,7 @@ const run = (job: "implement" | "refine" | "fix", madePr: number | null, request
   pr: null,
   sha: null,
   requestedAt,
-  end: madePr === null ? null : ("pr-created" as const),
+  end: (madePr === null ? null : "pr-created") as "pr-created" | "failed" | null,
   madePr,
 });
 
@@ -26,7 +26,8 @@ describe("AI の回が作った PR か（台帳で見る）", () => {
     assert.equal(of([run("implement", 20), run("implement", 21, 11)]), false);
   });
 
-  it("実装の回が無い・閉じる前の回しか無いなら、AI の PR と見ない", () => {
+  it("PR を作った回が無い・閉じる前の回しか無いなら、AI の PR と見ない", () => {
+    assert.equal(of([{ ...run("implement", null), end: "failed" }]), false);
     assert.equal(of([]), false);
     assert.equal(of([run("refine", null)]), false);
     assert.equal(of([run("implement", 20)], 15), false);

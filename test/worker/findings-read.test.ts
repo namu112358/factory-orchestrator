@@ -6,7 +6,17 @@ import { readObserved } from "../../src/github/observe.ts";
 import { DEFAULT_NAMING } from "../../src/repository/core/naming.ts";
 import { Factory } from "./support/factory.ts";
 import { FAKE_REPOSITORY, FakeGithub } from "./support/fake-github.ts";
-import { checks, fires, implemented, label, openPull, poke, PR, SHA } from "./support/plan-flow.ts";
+import {
+  checks,
+  fires,
+  implemented,
+  label,
+  openPull,
+  poke,
+  PR,
+  SHA,
+  start,
+} from "./support/plan-flow.ts";
 import { clearRecords } from "./support/records.ts";
 
 const ENV = { GITHUB_READ_TOKEN: "read-token", GITHUB_REPOSITORY: FAKE_REPOSITORY };
@@ -57,7 +67,7 @@ const observed = (g: FakeGithub, from: From = {}, fetcher: typeof fetch = g.fetc
     isWriter: (login) => Promise.resolve({ writer: login === "dev-a", asked: false }),
     ...from,
   });
-const asksThreads = (g: FakeGithub) => g.calls.filter((c) => c.path === "/graphql").length;
+const asksThreads = (g: FakeGithub) => g.calls.filter((c) => c.method === "QUERY").length;
 
 describe("返信の無い指摘を、GitHub から読む", () => {
   it("返信の無いスレッドと本文の ID と、最後に付いた時刻を持たせる。答えたものと、権限の無い人のものは入れない", async () => {
@@ -243,6 +253,19 @@ describe("オーケストレーターの見直しで読む", () => {
     await f.settle();
     expect(asksThreads(f.github)).toBeGreaterThan(0);
     expect(fires(f, 9852)).toHaveLength(2);
+  });
+
+  it("実装の回が PR を作らずに終わった後に、人と進めるセッションが開いた PR では読まない", async () => {
+    const f = await Factory.create("live");
+    const token = await start(f, 9854);
+    expect(await f.done(9854, 1, "failed", token)).toBe(200);
+    await f.settle();
+    openPull(f, 9854, SHA(9854));
+    checks(f, SHA(9854), "success");
+    await poke(f, 9854);
+    await f.settle();
+    expect(f.github.calls.some((c) => c.path.endsWith("/check-runs"))).toBe(true);
+    expect(asksThreads(f.github)).toBe(0);
   });
 
   it("AI の実装の回の無い PR（人と進めるセッション）では読まない", async () => {
