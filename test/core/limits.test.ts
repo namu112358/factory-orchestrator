@@ -2,10 +2,17 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import { parseLimitChange } from "../../src/console/core/limits.ts";
+import { ATTENDED_QUIET_MS } from "../../src/director/core/attended.ts";
+import { ATTENDED_HEAD_MS, ATTENDED_PULL_MS } from "../../src/director/core/overlap.ts";
+import { MAX_CONFLICT_RECHECKS, planSettings } from "../../src/director/core/plan-ledger.ts";
 import { DEFAULT_FIRE_BUDGET } from "../../src/dispatch/core/fire-budget.ts";
 import LIMITS from "../../src/flow/core/limits.json" with { type: "json" };
-import { limitErrors } from "../../src/flow/core/limits.ts";
+import { capOf, limitErrors, limitOf } from "../../src/flow/core/limits.ts";
 import * as rules from "../../src/flow/core/rules.ts";
+import { AUTO_SPLIT_WAIT_MS } from "../../src/flow/core/split.ts";
+import { INSTALLATION_PAGES } from "../../src/github/core/app-token.ts";
+import { REVIEW_THREADS_QUERY } from "../../src/github/core/review-threads.ts";
+import { STALE_SESSION_MS, staleSessionComment } from "../../src/github/core/stale-session.ts";
 import { NET_LIMIT } from "../../src/reconcile/core/reconcile.ts";
 import { ENV_NAMES } from "../../src/repository/core/env-names.ts";
 
@@ -77,6 +84,19 @@ describe("limits.json の形", () => {
       "start-deadline の env の NO_SUCH_NAME は env-names.ts に無い",
     );
   });
+
+  it("上限なし（null）は、環境の値で置ける行だけに許す", () => {
+    const withNull = (id: string): string =>
+      errorsOf((rows) => (rows.find((row) => row["id"] === id)!["value"] = null));
+    assert.equal(withNull("max-fixes"), "max-fixes は env が無いので、value を null にできない");
+    assert.equal(withNull("wip-per-owner"), "");
+  });
+
+  it("上限なしの行は、数として読めない", () => {
+    assert.equal(capOf("reads-per-hour"), null);
+    assert.equal(capOf("max-fixes"), 3);
+    assert.throws(() => limitOf("reads-per-hour"), /reads-per-hour は既定が上限なし/u);
+  });
 });
 
 it("移した上限の値が、移す前と同じ", () => {
@@ -124,4 +144,53 @@ it("起動の回数・突き合わせの網・管理画面で選べる数が、�
     parseLimitChange({ repository: "acme/app", kind: "implement", limit, shown: 3 });
   assert.equal(asked(10)?.limit, 10);
   assert.equal(asked(11), null);
+});
+
+it("見直しと GitHub の読みの上限が、移す前と同じ", () => {
+  assert.deepEqual(
+    {
+      MAX_CONFLICT_RECHECKS,
+      ATTENDED_HEAD_MS,
+      ATTENDED_PULL_MS,
+      ATTENDED_QUIET_MS,
+      INSTALLATION_PAGES,
+      STALE_SESSION_MS,
+      AUTO_SPLIT_WAIT_MS,
+    },
+    {
+      MAX_CONFLICT_RECHECKS: 5,
+      ATTENDED_HEAD_MS: 24 * 60 * MIN,
+      ATTENDED_PULL_MS: 72 * 60 * MIN,
+      ATTENDED_QUIET_MS: 30 * MIN,
+      INSTALLATION_PAGES: 10,
+      STALE_SESSION_MS: 3 * 24 * 60 * MIN,
+      AUTO_SPLIT_WAIT_MS: 5 * MIN,
+    },
+  );
+  assert.match(staleSessionComment(), /^3 日のあいだ/mu);
+  assert.match(REVIEW_THREADS_QUERY, /comments\(first: 100\)/u);
+  const { readsPerHour, autoPickPerDay } = planSettings({});
+  assert.deepEqual(
+    [readsPerHour, autoPickPerDay, planSettings({}, "wide").autoPickPerDay],
+    [null, null, null],
+  );
+});
+
+// 定数を外に出していないものと、Worker の殻にあるもの
+it("見直しと GitHub の読みの残りの上限は、定義の数で比べる", () => {
+  const expected = {
+    "read-attempts": 3,
+    "reviews-per-alarm": 20,
+    "reads-per-alarm": 30,
+    "flush-batches": 20,
+    "max-continues": 2,
+    "check-ask": 60,
+    "read-page": 100,
+    "split-children": 8,
+  };
+  const values = new Map(LIMITS.limits.map((l) => [l.id, l.value]));
+  assert.deepEqual(
+    Object.fromEntries(Object.keys(expected).map((id) => [id, values.get(id)])),
+    expected,
+  );
 });

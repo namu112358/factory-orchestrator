@@ -8,6 +8,7 @@
 import type { FireRequest, LabelSync, ReadyRequest } from "../dispatch/core/dispatch.ts";
 import type { OwnerAnswer } from "../dispatch/core/owner.ts";
 import type { DoneInput } from "../dispatch/core/run.ts";
+import { limitOf } from "../flow/core/limits.ts";
 import { AI_DEADLINE_MS, START_DEADLINE_MS } from "../flow/core/rules.ts";
 import type { Job, TurnEvent } from "../flow/core/types.ts";
 import type { SweepList } from "../github/core/issue-stamp.ts";
@@ -85,13 +86,13 @@ export type { PlanView } from "./plan-views.ts";
 /** 回数ごとに延ばす */
 export const READ_RETRY_MS = 60_000;
 /** 残りは次のアラーム */
-const REVIEWS_PER_ALARM = 20;
+const REVIEWS_PER_ALARM = limitOf("reviews-per-alarm");
 /**
  * 1 回のアラームで GitHub を読む回数の目安。Workers の無料の枠は、1 回の呼び出しで外へ出せるのが 50 回までで、超えた見直しは
  * 読めずに落ちる。目安に届く前に始めた最後の見直しの分（ふつうは 7 回まで。ブランチの候補とレビューの書き手が多い Issue では
  * それより増える）と、GitHub App のトークンを作る 2 回を残して切り上げる（残りは次のアラーム）
  */
-export const READS_PER_ALARM = 30;
+export const READS_PER_ALARM = limitOf("reads-per-alarm");
 /** 見直しが終わらないまま（オーケストレーターが落ちた）、もう一度見直すまでの間 */
 export const TAKEN_LEASE_MS = 5 * 60_000;
 /**

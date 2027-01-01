@@ -8,6 +8,7 @@ import type { SqlExec } from "../d1/sql-meter.ts";
 import { noteLimitHit, type ThrottleGate } from "../d1/throttle-gate.ts";
 import { directorThrottleOf } from "../dispatch/ports.ts";
 import type { LimitHit } from "../flow/core/issue-snapshot.ts";
+import { limitOf } from "../flow/core/limits.ts";
 import type { Action } from "../flow/core/types.ts";
 import { type D1Status, isShadow } from "./contract.ts";
 import type { OutboxRecord, RecordOf } from "./records.ts";
@@ -17,7 +18,7 @@ import { recordStatements } from "./statements.ts";
 const OUTBOX_COUNT_CAP = 50;
 
 /** 1 回の flush で D1 に書く batch の数の上限（1 batch は 50 行。残りは次のアラームで続ける） */
-export const FLUSH_MAX_BATCHES = 20;
+export const FLUSH_MAX_BATCHES = limitOf("flush-batches");
 
 /** 控えに入れる、上限に当たった日の数（新しい順。1 行の控えが増え続けないように切る。表の行は消さない） */
 const LIMIT_HIT_DAYS = 30;

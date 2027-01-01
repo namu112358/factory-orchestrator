@@ -27,15 +27,41 @@ const LIMIT_IDS = [
   "read-floor-urgent",
   "net-per-sweep",
   "console-wip-choice",
+  "conflict-rechecks",
+  "read-attempts",
+  "reviews-per-alarm",
+  "reads-per-alarm",
+  "flush-batches",
+  "max-continues",
+  "attended-head",
+  "attended-pull",
+  "attended-quiet",
+  "check-ask",
+  "reads-per-hour",
+  "auto-pick-per-day",
+  "auto-start-per-day",
+  "read-page",
+  "thread-comments",
+  "installation-pages",
+  "stale-session",
+  "split-children",
+  "auto-split-wait",
 ] as const;
 type LimitId = (typeof LIMIT_IDS)[number];
 
-const VALUES: ReadonlyMap<string, number> = new Map(data.limits.map((l) => [l.id, l.value]));
+const VALUES: ReadonlyMap<string, number | null> = new Map(data.limits.map((l) => [l.id, l.value]));
 
-/** 定義の単位のままの値 */
-export function limitOf(id: LimitId): number {
+/** 定義の単位のままの値。既定が上限なしなら null */
+export function capOf(id: LimitId): number | null {
   const value = VALUES.get(id);
   if (value === undefined) throw new Error(`limits.json に ${id} が無い`);
+  return value;
+}
+
+/** 値のある上限の、定義の単位のままの値 */
+export function limitOf(id: LimitId): number {
+  const value = capOf(id);
+  if (value === null) throw new Error(`${id} は既定が上限なし（capOf で読む）`);
   return value;
 }
 
@@ -50,10 +76,9 @@ function limitsSchema() {
   );
   const row = v.strictObject({
     id: TEXT,
-    value: v.pipe(
-      v.number("が数でない"),
-      v.integer("が整数でない"),
-      v.minValue(1, "が 1 より小さい"),
+    /** null は、既定が上限なし（env で置いたときだけ効く） */
+    value: v.nullable(
+      v.pipe(v.number("が数でない"), v.integer("が整数でない"), v.minValue(1, "が 1 より小さい")),
     ),
     unit: v.picklist(["回", "件", "分", "%"], "が知らない単位"),
     /** PR・Issue ごとに数えるものは repository とし、何ごとに数えるかは effect に書く */
@@ -83,6 +108,9 @@ export function limitErrors(raw: unknown, envNames: readonly string[]): string[]
       .filter((id) => !(LIMIT_IDS as readonly string[]).includes(id))
       .map((id) => `${id} はコードに無い`),
     ...ids.filter((id, i) => ids.indexOf(id) !== i).map((id) => `${id} が重なっている`),
+    ...limits
+      .filter((l) => l.value === null && l.env === null)
+      .map((l) => `${l.id} は env が無いので、value を null にできない`),
     ...limits
       .filter((l) => l.env !== null && !envNames.includes(l.env))
       .map((l) => `${l.id} の env の ${l.env} は env-names.ts に無い`),

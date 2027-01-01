@@ -6,6 +6,7 @@
  */
 import { WAIT_DEF } from "../../flow/core/flow.ts";
 import { LABELS, type LabelFlags } from "../../flow/core/labels.ts";
+import { limitMs } from "../../flow/core/limits.ts";
 import { OUTSIDE_DEADLINE_MS } from "../../flow/core/rules.ts";
 import type { Job, Phase, WaitReason } from "../../flow/core/types.ts";
 import { gatesMissing, type ObservedPull } from "../../github/core/observe.ts";
@@ -14,7 +15,7 @@ import type { Stake } from "./label-of.ts";
 import { gateTellDue, UNWAIT_GAP_MS } from "./requeue.ts";
 
 /** 会話が最後に動いてから、直しの回に任せるまでの長さ（会話が自分で解いている途中に、同じ衝突を解きに行かない） */
-export const ATTENDED_QUIET_MS = 30 * 60_000;
+export const ATTENDED_QUIET_MS = limitMs("attended-quiet");
 
 /** seenAt: 頭の commit を最初に見た時刻。activeAt: PR を作った・続けた会話が最後に動いた時刻（分からなければ null） */
 export const quietAtOf = (seenAt: number, activeAt: number | null): number =>

@@ -5,13 +5,14 @@
 import { ownedPaths } from "../../dispatch/core/codeowners.ts";
 import { type Protection, protectedFiles } from "../../dispatch/core/protected-paths.ts";
 import { humanHeld, labelFlags } from "../../flow/core/labels.ts";
+import { limitOf } from "../../flow/core/limits.ts";
 import { inCriteria, reduced, type Remaining, sameScope } from "../../flow/core/remaining.ts";
 import { heavier, inAutoScope } from "../../flow/core/triage.ts";
 import type { AuthorTrust } from "../../github/core/observe.ts";
 import { readMarkdown } from "../../slack/core/fences.ts";
 
 /** 人が合図を付けてから、自動で続ける回数の上限（PR は合わせて 3 本） */
-const MAX_CONTINUES = 2;
+const MAX_CONTINUES = limitOf("max-continues");
 
 /** 自動で始めてよい上限を広げても、続きは人に聞く */
 const ALWAYS_ASK = "risk:critical";
