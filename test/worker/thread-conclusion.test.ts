@@ -357,8 +357,9 @@ describe("判定用の Routine での結論", () => {
   it("マージ前の PR に、判定の後に push された変更も、元の PR のものとして見せ、差分を読ませる", async () => {
     await reviewed("t1");
     const before = commit("d".repeat(40), "判定の前から PR にある");
-    const late = { onPull: [commit(FIX, "後で push"), before], pushed: [FIX, UNKNOWN] };
-    const w = github({ commits: [commit(OWN, "土台の変更")], ...late });
+    const taken = commit(OWN, "土台の変更");
+    const late = { onPull: [commit(FIX, "後で push"), taken, before], pushed: [FIX, OWN] };
+    const w = github({ commits: [taken], ...late });
     const { thread } = await claimed(w);
     expect(thread["after"]).toMatchObject({
       pull: { merged: false },

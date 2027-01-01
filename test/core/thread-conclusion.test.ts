@@ -56,6 +56,9 @@ describe("後の変更", () => {
     const many = pushedOf({ ...compared, total_commits: 3 });
     assert.ok(many);
     assert.equal(pushedChanges(many, [commit("old")]).state, "more");
+    const full = Array.from({ length: CHANGES_PAGE }, (_, i) => commit(i === 0 ? "a" : `old${i}`));
+    assert.equal(pushedChanges(pushed, full).state, "more");
+    assert.equal(pushedChanges(pushed, full.slice(1)).state, "none");
     assert.equal(pushedOf({ message: "x" }), null);
   });
 
@@ -65,14 +68,15 @@ describe("後の変更", () => {
       commits: days.map((day) => ({ sha: day, title: "題", at: `2027-01-${day}T00:00:00Z` })),
     });
     const joined = joinedChanges(changes("all", "04", "02"), changes("all", "04", "03"));
-    assert.equal(joined.state, "all");
+    assert.equal(joined.changes.state, "all");
+    assert.deepEqual([...joined.own], ["03"], "取り込んだ土台の commit は、PR のものとしない");
     assert.deepEqual(
-      joined.commits.map(({ sha }) => sha),
+      joined.changes.commits.map(({ sha }) => sha),
       ["04", "03", "02"],
     );
     const undated = { state: "all" as const, commits: [{ sha: "x", title: "題", at: null }] };
-    assert.equal(joinedChanges(undated, changes("all", "01")).commits[1]?.sha, "x");
-    const state = (base: Changes, pull: Changes) => joinedChanges(base, pull).state;
+    assert.equal(joinedChanges(undated, changes("all", "01")).changes.commits[1]?.sha, "x");
+    const state = (base: Changes, pull: Changes) => joinedChanges(base, pull).changes.state;
     assert.equal(state(changes("none"), changes("none")), "none");
     assert.equal(state(changes("none"), changes("unreadable")), "unreadable");
     assert.equal(state(changes("unreadable"), changes("all", "01")), "more");

@@ -145,7 +145,7 @@ async function conclusionText(
   const { closed, review, closing, pull } = target;
   const inBase = (await orUnread(changesInBase(run, target), last)) ?? UNREAD_CHANGES;
   const inPull = (await orUnread(changesInPull(ask, target), last)) ?? UNREAD_CHANGES;
-  const changes = joinedChanges(inBase, inPull);
+  const { changes, own } = joinedChanges(inBase, inPull);
   return {
     text,
     closed,
@@ -154,7 +154,7 @@ async function conclusionText(
     reopened: reopenedOf(closing, now),
     pull,
     changes,
-    pushed: new Set(inPull.commits.map(({ sha }) => sha)),
+    pushed: own,
     fates: await fatesOf(
       env,
       changes.commits.map(({ sha }) => sha),

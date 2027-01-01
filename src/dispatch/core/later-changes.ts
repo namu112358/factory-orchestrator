@@ -64,7 +64,9 @@ export function pushedChanges({ shas, partly }: Pushed, listed: unknown): Change
   const read = v.safeParse(commitsShape, listed);
   if (!read.success) return UNREAD_CHANGES;
   const found = changesOf(read.output.filter(({ sha }) => shas.has(sha)));
-  return partly ? { ...found, state: "more" } : found;
+  // 読んだ数が上限なら、その先にも足された commit がありうる
+  const cut = partly || read.output.length >= CHANGES_PAGE;
+  return cut ? { ...found, state: "more" } : found;
 }
 
 function stateOf(states: readonly Changes["state"][], count: number): Changes["state"] {
@@ -73,12 +75,19 @@ function stateOf(states: readonly Changes["state"][], count: number): Changes["s
   return count === 0 ? "none" : "all";
 }
 
-/** 土台のブランチと、まだマージされていない PR の変更を、新しい順の 1 つの一覧にする */
-export function joinedChanges(base: Changes, pushed: Changes): Changes {
+/** 土台のブランチと、まだマージされていない PR の変更を、新しい順の 1 つの一覧にする。own: PR だけにあるもの（取り込んだ土台の commit は除く） */
+export function joinedChanges(
+  base: Changes,
+  pushed: Changes,
+): { changes: Changes; own: ReadonlySet<string> } {
   const known = new Set(base.commits.map(({ sha }) => sha));
-  const commits = [...base.commits, ...pushed.commits.filter(({ sha }) => !known.has(sha))];
+  const own = pushed.commits.filter(({ sha }) => !known.has(sha));
+  const commits = [...base.commits, ...own];
   commits.sort((a, b) => (b.at ?? "").localeCompare(a.at ?? ""));
-  return { state: stateOf([base.state, pushed.state], commits.length), commits };
+  return {
+    changes: { state: stateOf([base.state, pushed.state], commits.length), commits },
+    own: new Set(own.map(({ sha }) => sha)),
+  };
 }
 
 const filesShape = record({
