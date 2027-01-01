@@ -119,23 +119,27 @@ describe("控えを置く", () => {
     expect(await latest()).toMatchObject({ stoppedUntil: 123 });
   });
 
-  it("止まっている時刻の書き直しを頼めなくても、置いた控えは残り、落ちない", async () => {
+  // limitHits は、配り直しの直後に、この関数の無い前の版が答えるとき。null は、当たっていない（空）と分ける
+  it.each([
+    ["restateStopped", "見直しが止まっている時刻の書き直しを頼めませんでした", []],
+    ["limitHits", "書き込みの上限に当たった履歴を読めませんでした", null],
+  ])("%s を呼べなくても、控えは置き、落ちない", async (method, log, hits) => {
     const f = await Factory.create("live");
     const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
     const working = f.workerEnv();
     const director = working.DIRECTOR.getByName("");
     const refusing = new Proxy(director, {
       get: (target, key) =>
-        key === "restateStopped"
+        key === method
           ? () => Promise.reject(new Error("届かない（試験）"))
           : Reflect.get(target, key),
     });
     const DIRECTOR = { getByName: () => refusing } as unknown as Env["DIRECTOR"];
     await publishIssues({ ...working, DIRECTOR }, { issueMeta: [], issueLabels: [] });
-    expect((await stored()).results).toHaveLength(1);
-    expect(logged.mock.calls.map(([message]) => message as string)).toEqual([
-      "見直しが止まっている時刻の書き直しを頼めませんでした",
-    ]);
+    const { results } = await stored();
+    expect(results).toHaveLength(1);
+    expect(parseSnapshot(results[0]?.snapshot ?? null)?.limitHits).toEqual(hits);
+    expect(logged.mock.calls.map(([message]) => message as string)).toEqual([log]);
     logged.mockRestore();
   });
 

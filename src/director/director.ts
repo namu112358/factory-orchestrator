@@ -257,10 +257,9 @@ export class Director extends DurableObject<Env> {
       throttleRatio: () => directorThrottleOf(self.scope.env).throttleRatio,
       released: (previous, now) => {
         const mark = throttleRecovery(previous, null, now);
-        if (mark !== null) {
-          self.catchUp.raise(mark);
-          void self.ctx.storage.setAlarm(now);
-        }
+        if (mark === null) return;
+        self.catchUp.raise(mark);
+        void self.ctx.storage.setAlarm(now);
       },
     });
   }
@@ -394,6 +393,11 @@ export class Director extends DurableObject<Env> {
   /** `GET /state` の `d1`。数は、聞かれたときだけ数える */
   d1Status(): Promise<D1Status> {
     return promiseOf(() => this.outbox.status());
+  }
+
+  /** 書き込みの上限に当たった日の記録（毎時の控えが読む。docs/design/director.md の「上限に当たった履歴」） */
+  limitHits(): Promise<ReturnType<Outbox["limitHits"]>> {
+    return promiseOf(() => this.outbox.limitHits());
   }
 
   /**
