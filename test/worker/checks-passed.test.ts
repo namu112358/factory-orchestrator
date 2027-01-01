@@ -43,7 +43,7 @@ const pull = (login = "someone", ref = "topic", from = REPO, sha = HEAD) => ({
   base: { ref: "main", repo: REPO },
 });
 
-type Written = { status: string; conclusion?: string; output: { summary: string } };
+type Written = { name: string; status: string; conclusion?: string; output: { summary: string } };
 
 async function setUp(mode: Mode = "live") {
   const f = await Factory.create(mode);
@@ -80,7 +80,10 @@ async function setUp(mode: Mode = "live") {
     const status = refused ?? github.broken.get(path);
     if (status !== undefined) return new Response(null, { status });
     if (path === "/check-runs") {
-      github.written.push(await request.clone().json());
+      const written = await request.clone().json<Written>();
+      // 承認の要否のチェックも、同じ出来事と突き合わせで書かれる
+      if (written.name !== "checks-passed") return Response.json({}, { status: 201 });
+      github.written.push(written);
       github.onWrite();
       return Response.json({}, { status: 201 });
     }

@@ -65,8 +65,8 @@ describe("変わっていない Issue を、毎時の突き合わせで読まな
     expect(paths.filter(snapshot), "前提のある Issue ごとに 1 回").toHaveLength(25);
     expect(
       paths.filter((p) => !p.endsWith("/check-runs") && !snapshot(p)),
-      "土台の CI と控えのほかは一覧だけ",
-    ).toEqual(["/repos/owner/repo/issues"]);
+      "土台の CI と控えのほかは、Issue と PR の一覧だけ",
+    ).toEqual(["/repos/owner/repo/issues", "/repos/owner/repo/pulls"]);
   });
 
   it("ラベル・更新の時刻・前提の数だけが替わった Issue を、Webhook が無くても見直す", async () => {

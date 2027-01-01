@@ -77,7 +77,7 @@ describe("管理画面の控えに渡す、親子と前提", () => {
         ]),
     });
     expect(asked).toEqual([2]);
-    expect(result).toMatchObject({ status: "ok", apiCalls: 3 });
+    expect(result).toMatchObject({ status: "ok", apiCalls: 4 });
     expect(result.issueLinks).toEqual([
       { issue: 1, parent: 9, children: { total: 2, completed: 1 }, blockers: null },
       { issue: 2, parent: null, children: null, blockers: { count: 2, issues: [7] } },
