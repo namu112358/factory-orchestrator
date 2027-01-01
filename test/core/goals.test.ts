@@ -85,6 +85,15 @@ describe("止まっている目的", () => {
     ]);
   });
 
+  it("元の前提の番号が分からなければ、順に待つ子どうしの番号を省き、分からない前提だけを出す", () => {
+    const chain = [blockedBy(1, 1, null), blockedBy(2, 1, [1]), blockedBy(3, 1, [2])];
+    assert.deepEqual(waits(chain), [["unknown", [1]]]);
+    assert.deepEqual(waits([...chain, blockedBy(4, 1, [30])]), [
+      ["blocked", [30]],
+      ["unknown", [1]],
+    ]);
+  });
+
   it("人の PR と、止めたリポジトリも、待っているものに入れる。人の番を先に出す", () => {
     const pull = childOf(1, "waiting", { hold: "person-pull", linkedHold: 30 });
     assert.deepEqual(waits([held(2, "stopped"), pull, person]), [
