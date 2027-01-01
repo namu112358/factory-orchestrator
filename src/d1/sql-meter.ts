@@ -1,4 +1,12 @@
-import { directorOpOf, opsView, usageDay, type OpRows } from "./core/sql-usage.ts";
+import {
+  directorOpOf,
+  opsView,
+  usageDay,
+  usageView,
+  type OpRows,
+  type UsageLimits,
+  type UsageView,
+} from "./core/sql-usage.ts";
 
 /** 数える包み（SqlMeter.sql）と本物の両方がこの形 */
 export type SqlExec = Pick<SqlStorage, "exec">;
@@ -19,6 +27,9 @@ export const SQL_USAGE_TABLE = `
     PRIMARY KEY (day, op)
   ) WITHOUT ROWID;
 `;
+
+/** 今日の行と、上限に対する割合 */
+export type MeterUsage = UsageView & { alertRatio: number; byOp: Record<string, OpRows> };
 
 const METER_OP = "meter";
 
@@ -156,7 +167,12 @@ export class SqlMeter {
   }
 
   /** 書いた行と、まだ書いていない分の合計 */
-  today(): { day: string; rowsRead: number; rowsWritten: number; ops: Record<string, OpRows> } {
+  private today(): {
+    day: string;
+    rowsRead: number;
+    rowsWritten: number;
+    ops: Record<string, OpRows>;
+  } {
     const day = usageDay(this.now());
     const written = this.real
       .exec<{ op: string; rows_read: number; rows_written: number; meter_written: number }>(
@@ -180,6 +196,15 @@ export class SqlMeter {
       rowsWritten += r.rowsWritten;
     }
     return { day, rowsRead, rowsWritten, ops };
+  }
+
+  usage(limits: UsageLimits): MeterUsage {
+    const { day, rowsRead, rowsWritten, ops } = this.today();
+    return {
+      ...usageView(day, rowsRead, rowsWritten, limits),
+      alertRatio: limits.alertRatio,
+      byOp: ops,
+    };
   }
 
   /** 行が 0 の動きは除く */
