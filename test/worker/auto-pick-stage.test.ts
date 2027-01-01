@@ -59,16 +59,28 @@ describe("広い段階", () => {
     expect(fires(f, 20514)).toHaveLength(0);
   });
 
-  it("1 日の上限に届いたら、残りは日が替わってから始まる", async () => {
-    const limits = { AUTO_START_PER_DAY: "1", WIP_LIMIT_REFINE_PRIORITY_PER_OWNER: "9" };
-    const f = await factory({ ...WIDE, ...limits });
-    await opened(f, 20516);
-    await opened(f, 20517);
-    expect([fires(f, 20516).length, fires(f, 20517).length]).toEqual([1, 0]);
-    await f.advanceTo(nextAutoPickDayAt(f.now) + MIN);
-    await f.settle();
-    expect(fires(f, 20517)).toHaveLength(1);
-  });
+  it.each([
+    { name: "広いままなら始まる", vars: {}, issues: [20516, 20517], started: 1 },
+    {
+      name: "標準に戻していれば始まらない",
+      vars: { MERGE_MODE: "behavior" },
+      issues: [20522, 20523],
+      started: 0,
+    },
+  ] as const)(
+    "1 日の上限に届いたら残りは待ち、日が替わったとき、$name",
+    async ({ vars, issues: [first, held], started }) => {
+      const limits = { AUTO_START_PER_DAY: "1", WIP_LIMIT_REFINE_PRIORITY_PER_OWNER: "9" };
+      const f = await factory({ ...WIDE, ...limits });
+      await opened(f, first);
+      await opened(f, held);
+      expect([fires(f, first).length, fires(f, held).length]).toEqual([1, 0]);
+      f.extraVars = { ...f.extraVars, ...vars };
+      await f.advanceTo(nextAutoPickDayAt(f.now) + MIN);
+      await f.settle();
+      expect(fires(f, held)).toHaveLength(started);
+    },
+  );
 
   it("毎時の突き合わせも、台帳の行で広げたリポジトリでは合図の無い Issue を拾う", async () => {
     const { directorName: _, ...settings } = WIDE;
@@ -95,16 +107,5 @@ describe("標準と読む", () => {
     const f = await factory(vars);
     await opened(f, 20521);
     expect(fires(f, 20521)).toHaveLength(0);
-  });
-
-  it("標準に戻すと、上限で待っていた Issue は、日が替わっても始まらない", async () => {
-    const limits = { AUTO_START_PER_DAY: "1", WIP_LIMIT_REFINE_PRIORITY_PER_OWNER: "9" };
-    const f = await factory({ ...WIDE, ...limits });
-    await opened(f, 20522);
-    await opened(f, 20523);
-    f.extraVars = { ...f.extraVars, MERGE_MODE: "behavior" };
-    await f.advanceTo(nextAutoPickDayAt(f.now) + MIN);
-    await f.settle();
-    expect(fires(f, 20523)).toHaveLength(0);
   });
 });
