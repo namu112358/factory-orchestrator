@@ -327,20 +327,6 @@ export class PullLedger {
     );
   }
 
-  /** 開いている、Issue に結ばれない author の PR で、今の頭の変更ファイルをまだ読んでいないか */
-  unreadTouch(pr: number, author: string): boolean {
-    return (
-      this.sql
-        .exec(
-          `SELECT 1 FROM pulls WHERE pr = ? AND issue IS NULL AND open = 1 AND head_ref IS NOT NULL
-             AND head_sha IS NOT touch_sha AND (author IS NULL OR LOWER(author) = LOWER(?))`,
-          pr,
-          author,
-        )
-        .toArray().length > 0
-    );
-  }
-
   /** 会話で進めた PR の変更ファイルを読んだ頭（読んでいなければ null） */
   touchSha(pr: number): string | null {
     return this.touchRow(pr)?.touch_sha ?? null;

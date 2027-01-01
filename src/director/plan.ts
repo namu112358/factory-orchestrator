@@ -45,7 +45,7 @@ import {
   handOver,
   settleAssessment,
 } from "./plan-labels.ts";
-import { FILES_CAUSE, PlanObserve } from "./plan-observe.ts";
+import { PlanObserve } from "./plan-observe.ts";
 import { type NextRead, PlanReads } from "./plan-reads.ts";
 import { limitsRaised, planLimits, wakeWaiters } from "./plan-refine.ts";
 import {
@@ -162,7 +162,7 @@ export class PlanEngine {
       `INSERT INTO plan_pending (issue, due_at, urgent, attempts, cause, taken) VALUES (?, ?, ?, 0, ?, 0)
        ON CONFLICT (issue) DO UPDATE SET due_at = MIN(plan_pending.due_at, excluded.due_at),
          urgent = MAX(plan_pending.urgent, excluded.urgent), taken = 0,
-         cause = CASE WHEN plan_pending.cause IN ('deadline', '${FILES_CAUSE}') THEN excluded.cause ELSE plan_pending.cause END`,
+         cause = CASE WHEN plan_pending.cause = 'deadline' THEN excluded.cause ELSE plan_pending.cause END`,
       issue,
       due,
       urgent ? 1 : 0,
@@ -215,7 +215,7 @@ export class PlanEngine {
     if (pull !== undefined) this.decider.notePull(pull, now);
     const to = pull === undefined ? null : this.observer.followed(pull);
     if (to === null) return others;
-    this.signal(to.pr, to.cause, true, now);
+    this.signal(to, "pull", true, now);
     return true;
   }
 
@@ -338,7 +338,7 @@ export class PlanEngine {
       this.sql.exec("DELETE FROM plan_pending WHERE issue = ? AND taken = 1", issue);
       if (read.observed !== null) noteReadable(this.host, issue);
       this.decider.noteRead(issue, read, now);
-      if (read.observed === null || this.observer.untouched(issue, read.observed, cause)) {
+      if (read.observed === null || this.observer.untouched(issue, read.observed)) {
         this.retryRead(read, { issue, cause, attempts, urgent, now });
         this.host.enqueue(this.decider.reviewRecord(read, { issue, cause, now, timing }, null));
         return;

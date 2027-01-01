@@ -28,9 +28,6 @@ type Engine = {
   sawRateLimit: OnRateLimit;
 };
 
-/** 会話で進めた PR の変更ファイルだけを読みに行く合図 */
-export const FILES_CAUSE = "pull-files";
-
 /** 見直しが読む今の姿（Issue か、会話で進めた PR）。判定は github/core/observe.ts と github/core/attended.ts */
 export class PlanObserve {
   private readonly host: PlanHost;
@@ -57,32 +54,23 @@ export class PlanObserve {
   }
 
   /**
-   * 事実が、会話で進めた PR の見直しになるなら、その番号と合図。台帳に載せた PR は PR の出来事のたびに、draft の PR は、Ready に
-   * してよくなりうる出来事（next:human を外したことを含む）で、Ready の PR は、見直しが読むチェックが終わるたびに（落ちたことも、
-   * 知らせるかを決める）見直す。ほかの PR は、頭が替わったら変更ファイルだけを読みに行く
+   * 事実が、会話で進めた PR の見直しになるなら、その番号。PR の出来事ではいつも見直す（変更ファイルと、残ったチェックを数え始める
+   * ため）。ほかに、draft の PR は Ready にしてよくなりうる出来事、Ready の PR は見直しが読むチェックの終わり（落ちたことも）で見直す
    */
-  followed(fact: PrFact): { pr: number; cause: string } | null {
+  followed(fact: PrFact): number | null {
     const { pr } = fact;
-    if (pr === null || !this.isUnbound(pr)) return null;
-    const cause = this.causeOf(fact, pr);
-    return cause === null ? null : { pr, cause };
+    return pr !== null && this.isUnbound(pr) && this.wakes(fact, pr) ? pr : null;
   }
 
-  private causeOf(fact: PrFact, pr: number): string | null {
-    if (this.draft(pr) ? this.mayPass(fact) : this.checkEnded(fact, pr)) return "pull";
-    if (fact.kind !== "pull") return null;
-    if (issueRow(this.host.sql, pr) !== null) return "pull";
-    return this.unread(pr) ? FILES_CAUSE : null;
+  private wakes(fact: PrFact, pr: number): boolean {
+    if (this.draft(pr)) return this.mayPass(fact);
+    if (fact.kind === "pull" && issueRow(this.host.sql, pr) !== null) return true;
+    if (this.pulls.checkTarget(pr, this.host.naming().prAuthor) !== pr) return false;
+    return fact.kind === "pull" ? !this.awaited(pr) : fact.kind === "check" && this.reads(fact);
   }
 
   private draft(pr: number): boolean {
     return this.pulls.unboundDraft(pr, this.host.naming().prAuthor);
-  }
-
-  /** Ready の PR で、見直しが読むチェックが終わったか（読まないチェックは plan-draft-check.ts） */
-  private checkEnded(fact: PrFact, pr: number): boolean {
-    const { prAuthor } = this.host.naming();
-    return fact.kind === "check" && this.reads(fact) && this.pulls.checkTarget(pr, prAuthor) === pr;
   }
 
   private reads(check: Parameters<typeof readsCheck>[0]): boolean {
@@ -95,16 +83,7 @@ export class PlanObserve {
     return fact.conclusion === "success" && this.reads(fact);
   }
 
-  /** 会話で進めた PR の今の頭の変更ファイルを、読みに行くか */
-  private unread(pr: number): boolean {
-    return (
-      this.engine.settings().overlapGate &&
-      this.pulls.unreadTouch(pr, this.host.naming().prAuthor) &&
-      !this.awaited(pr)
-    );
-  }
-
-  /** もう見直しを待っていれば、その見直しが変更ファイルも読む（土台が進んだ後の見直しを、衝突の計算より前に早めない） */
+  /** もう見直しを待っていれば、その見直しに任せる（土台が進んだ後の見直しを、衝突の計算より前に早めない） */
   private awaited(pr: number): boolean {
     const pending = "SELECT 1 FROM plan_pending WHERE issue = ? AND taken = 0";
     return this.host.sql.exec(pending, pr).toArray().length > 0;
@@ -112,11 +91,10 @@ export class PlanObserve {
 
   /**
    * 会話で進めた PR のうち、衝突したことも、Ready にすることも、チェックを待つことも無く、台帳に行を作らないもの。
-   * 変更ファイルだけを読みに行った見直しでは、衝突を見ない（push の直後は GitHub が衝突を計算中で、PR ごとに行ができるため）
    */
-  untouched(issue: number, { pull }: Observed, cause: string): boolean {
+  untouched(issue: number, { pull }: Observed): boolean {
     if (pull?.attended === undefined || issueRow(this.host.sql, issue) !== null) return false;
-    return cause === FILES_CAUSE || this.idle(pull, pull.attended);
+    return this.idle(pull, pull.attended);
   }
 
   private idle(pull: ObservedPull, attended: NonNullable<ObservedPull["attended"]>): boolean {

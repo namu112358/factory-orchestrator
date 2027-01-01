@@ -764,12 +764,31 @@ describe("会話で進めた PR に、Ready の後に通っていないチェッ
     expect(await f.planOf(7404)).toMatchObject({ phase: "human-wait", wait: "expired" });
   });
 
+  it("チェックが 1 つも終わらなくても、next:human を外した後でも、毎時の突き合わせを待たずに数え始める", async () => {
+    const f = await Factory.create("live");
+    checks(f, SHA(7407), "pending");
+    await opened(f, 7407);
+    checks(f, SHA(7408), "failure");
+    f.github.labels.set(7408, new Set(["next:human"]));
+    const freed = await opened(f, 7408);
+    await f.settle();
+    await f.advance(9 * HOUR);
+    expect(await f.planOf(7407)).toMatchObject({ phase: "human-wait", wait: "expired" });
+    expect(await told(freed)).toBe(0);
+    f.github.labels.set(7408, new Set());
+    await deliver(f, freed, "unlabeled");
+    await f.advance(5 * HOUR);
+    await f.settle();
+    expect(await f.planOf(7408)).toMatchObject({ phase: "human-wait", wait: "expired" });
+  });
+
   it("全部通った PR・next:human の PR では知らせず、台帳にも載せない", async () => {
     const f = await Factory.create("live");
+    checks(f, SHA(7402), "success");
     const green = await opened(f, 7402);
+    f.github.labels.set(7403, new Set(["next:human"]));
     const human = await opened(f, 7403);
     await f.settle();
-    f.github.labels.set(7403, new Set(["next:human"]));
     extra(f, green, "success");
     extra(f, human, "failure");
     for (const pull of [green, human]) await ended(f, pull);
