@@ -2,37 +2,29 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { applyPlan, emptyLedger } from "../../src/director/core/plan-ledger.ts";
-import { type Ledger, plan, type RunRow } from "../../src/director/core/plan.ts";
+import { emptyLedger } from "../../src/director/core/plan-ledger.ts";
+import type { Ledger, RunRow } from "../../src/director/core/plan.ts";
 import { LABELS } from "../../src/flow/core/labels.ts";
-import { OUTSIDE_DEADLINE_MS, ROUTINE_PR_AUTHOR } from "../../src/flow/core/rules.ts";
-import { readAttended, readyToReview } from "../../src/github/core/attended.ts";
-import { type Observed, type ObservedPull } from "../../src/github/core/observe.ts";
+import { OUTSIDE_DEADLINE_MS } from "../../src/flow/core/rules.ts";
+import { readyToReview } from "../../src/github/core/attended.ts";
+import {
+  attendedPull as seen,
+  check,
+  GREEN,
+  HEAD,
+  HELP,
+  HOUR,
+  NAMED,
+  PR,
+  REVIEW,
+  type Run,
+  step,
+  T0,
+  waits,
+  written,
+} from "./support/attended-pull.ts";
 
-const T0 = Date.UTC(2026, 11, 30);
-const HOUR = 60 * 60_000;
-const HEAD = "a".repeat(40);
 const NEXT = "b".repeat(40);
-
-type Of = { slug?: string; min?: number };
-/** conclusion が null なら流れている途中 */
-const check = (
-  name: string,
-  conclusion: string | null,
-  { slug = "github-actions", min = 0 }: Of = {},
-) => ({
-  name,
-  status: conclusion === null ? "in_progress" : "completed",
-  conclusion,
-  app: { slug },
-  started_at: new Date(T0 + min * 60_000).toISOString(),
-  completed_at: conclusion === null ? null : new Date(T0 + (min + 1) * 60_000).toISOString(),
-});
-type Run = ReturnType<typeof check>;
-
-const NAMED = [check("check", "success"), check("pr-title", "success")];
-const REVIEW = check("pullfrog-approval", "success", { slug: "pullfrog" });
-const GREEN = [...NAMED, REVIEW];
 
 describe("会話で進めた PR のチェックが、付いていないか終わっていない", () => {
   const ready = (runs: Run[]) =>
@@ -77,37 +69,11 @@ const fixedAt = (pr: number, at: number): RunRow => ({
 });
 
 describe("チェックが付かない・終わらない、会話で進めた draft の PR", () => {
-  const PR = 900;
-  const HELP = [LABELS.help];
-  const seen = (more: Partial<ObservedPull>, labels: string[] = [], over = {}): Observed => {
-    const o = readAttended({
-      number: PR,
-      state: "open",
-      draft: true,
-      user: { login: ROUTINE_PR_AUTHOR },
-      head: { ref: "someone/thread-x", sha: HEAD, repo: { full_name: "o/r" } },
-      base: { ref: "main", repo: { full_name: "o/r" } },
-      labels: labels.map((name) => ({ name })),
-      mergeable: true,
-      mergeable_state: "clean",
-      ...over,
-    });
-    assert.ok(o?.pull);
-    return { ...o, pull: { ...o.pull, ...more } };
-  };
   const waiting = (sha = HEAD, labels: string[] = []) =>
     seen({ headSha: sha, attended: { quietAt: null, ready: false, unfinished: true } }, labels);
   /** 落ちたチェックだけが残っている */
   const failed = (sha = HEAD, labels: string[] = []) =>
     seen({ headSha: sha, attended: { quietAt: null, ready: false, unfinished: false } }, labels);
-  const step = (l: Ledger, o: Observed, now: number) => {
-    const p = plan(l, o, now, { room: true });
-    return { p, next: applyPlan(l, p.actions, now) };
-  };
-  const written = (l: Ledger, at: number): Ledger => ({
-    ...l,
-    waits: l.waits.map((w) => ({ ...w, labelWrittenAt: at })),
-  });
   const told = (): Ledger => {
     const { next } = step(emptyLedger(PR), waiting(), T0);
     const at = T0 + OUTSIDE_DEADLINE_MS;
@@ -115,8 +81,6 @@ describe("チェックが付かない・終わらない、会話で進めた dra
     assert.deepEqual([p.phase, p.wait], ["human-wait", "expired"]);
     return written(after, at);
   };
-  const waits = (p: { actions: readonly { type: string }[] }) =>
-    p.actions.filter((a) => a.type === "wait").length;
 
   it("頭の commit を見てから 4 時間は会話に任せ、過ぎたら人待ち expired にする", () => {
     const first = step(emptyLedger(PR), waiting(), T0);

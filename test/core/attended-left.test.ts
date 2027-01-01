@@ -2,38 +2,28 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { applyPlan, emptyLedger } from "../../src/director/core/plan-ledger.ts";
-import { type Ledger, plan } from "../../src/director/core/plan.ts";
+import { emptyLedger } from "../../src/director/core/plan-ledger.ts";
+import type { Ledger } from "../../src/director/core/plan.ts";
 import { LABELS } from "../../src/flow/core/labels.ts";
 import { OUTSIDE_DEADLINE_MS, ROUTINE_PR_AUTHOR } from "../../src/flow/core/rules.ts";
 import type { WaitReason } from "../../src/flow/core/types.ts";
-import { leftChecks, maybeLeft, readAttended } from "../../src/github/core/attended.ts";
-import { type Observed, type ObservedPull } from "../../src/github/core/observe.ts";
-
-const T0 = Date.UTC(2026, 11, 30);
-const HOUR = 60 * 60_000;
-const HEAD = "a".repeat(40);
-const PR = 900;
-const HELP = [LABELS.help];
-
-type Of = { slug?: string; min?: number };
-/** conclusion が null なら流れている途中 */
-const check = (
-  name: string,
-  conclusion: string | null,
-  { slug = "github-actions", min = 0 }: Of = {},
-) => ({
-  name,
-  status: conclusion === null ? "in_progress" : "completed",
-  conclusion,
-  app: { slug },
-  started_at: new Date(T0 + min * 60_000).toISOString(),
-  completed_at: conclusion === null ? null : new Date(T0 + (min + 1) * 60_000).toISOString(),
-});
-type Run = ReturnType<typeof check>;
-
-const NAMED = [check("check", "success"), check("pr-title", "success")];
-const GREEN = [...NAMED, check("pullfrog-approval", "success", { slug: "pullfrog" })];
+import { leftChecks, maybeLeft } from "../../src/github/core/attended.ts";
+import type { ObservedPull } from "../../src/github/core/observe.ts";
+import {
+  attendedPull,
+  check,
+  GREEN,
+  HEAD,
+  HELP,
+  HOUR,
+  NAMED,
+  PR,
+  type Run,
+  step,
+  T0,
+  waits,
+  written,
+} from "./support/attended-pull.ts";
 
 describe("会話で進めた PR に、Ready の後に通っていないチェックが残っている", () => {
   const leftOf = (...more: Run[]) => leftChecks({ check_runs: [...GREEN, ...more] });
@@ -84,30 +74,11 @@ describe("会話で進めた PR に、Ready の後に通っていないチェッ
   });
 });
 
-const open = (more: Partial<ObservedPull>, labels: string[] = [], draft = false): Observed => {
-  const o = readAttended({
-    number: PR,
-    state: "open",
-    draft,
-    user: { login: ROUTINE_PR_AUTHOR },
-    head: { ref: "someone/thread-x", sha: HEAD, repo: { full_name: "o/r" } },
-    base: { ref: "main", repo: { full_name: "o/r" } },
-    labels: labels.map((name) => ({ name })),
-    mergeable: true,
-    mergeable_state: "clean",
-  });
-  assert.ok(o?.pull);
-  return { ...o, pull: { ...o.pull, ...more } };
-};
+const open = (more: Partial<ObservedPull>, labels: string[] = [], draft = false) =>
+  attendedPull(more, labels, { draft });
 const left = (movedAt: number | null, labels: string[] = [], unfinished = true) =>
   open({ checksMovedAt: movedAt, attended: { quietAt: null, ready: false, unfinished } }, labels);
 
-const step = (l: Ledger, o: Observed, now: number) => {
-  const p = plan(l, o, now, { room: true });
-  return { p, next: applyPlan(l, p.actions, now) };
-};
-const waits = (p: { actions: readonly { type: string }[] }) =>
-  p.actions.filter((a) => a.type === "wait").length;
 /** 知らせて、ラベルも書き終えた */
 const told = (reason: WaitReason, unfinished: boolean): Ledger => ({
   ...emptyLedger(PR),
@@ -147,13 +118,24 @@ describe("通っていないチェックが残った、会話で進めた Ready 
     const { p, next } = step(first.next, left(moved), due);
     assert.deepEqual([p.phase, p.wait, waits(p)], ["human-wait", "expired", 1]);
     assert.ok(p.actions.every((a) => a.type !== "fire"));
-    const l = { ...next, waits: next.waits.map((w) => ({ ...w, labelWrittenAt: due })) };
+    const l = written(next, due);
     const again = step(l, left(moved, HELP), due + 9 * HOUR);
     assert.deepEqual([again.p.wait, waits(again.p)], ["expired", 0]);
     assert.equal(step(l, left(moved, HELP, false), due + HOUR).p.wait, "expired", "列の中");
     const passed = step(l, open({}, HELP), due + HOUR);
     assert.deepEqual([passed.p.phase, passed.p.wait], ["human-driven", null]);
-    assert.equal(step(passed.next, left(moved), due + 20 * HOUR).p.wait, null, "同じ頭");
+  });
+
+  it("同じ頭でまた落ちたら、通って解けた後は 4 時間で知らせ直し、人がラベルを外した後は知らせ直さない", () => {
+    const again = T0 + 30 * HOUR;
+    const due = again + OUTSIDE_DEADLINE_MS;
+    const passed = step(told("expired", true), open({}, HELP), T0 + 20 * HOUR);
+    const first = step(passed.next, left(again), again);
+    assert.deepEqual([first.p.wait, first.p.nextAt], [null, due]);
+    assert.equal(step(first.next, left(again), due).p.wait, "expired");
+    const freed = step(told("expired", true), left(T0), T0 + 20 * HOUR);
+    const { p } = step(freed.next, left(again), due);
+    assert.deepEqual([freed.p.wait, p.wait, p.nextAt], [null, null, null]);
   });
 
   it("列に入っている間と next:human では、期限を過ぎても知らせない", () => {
