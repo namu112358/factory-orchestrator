@@ -112,8 +112,13 @@ const compareShape = record({ files: v.array(v.unknown()) });
 /** `GET /compare` が返すファイルの上限。ここまで来たら、残りがあるかを答えから見分けられない */
 const MAX_COMPARED = 300;
 
-/** previous: 改名の元 */
-type Change = { kind: string; patch: string | null; previous: string | null };
+/** previous: 改名の元・sha: ファイルの中身の SHA。土台が同じファイルを変えても変わるので、changedPaths では比べない */
+type Change = {
+  kind: string;
+  patch: string | null;
+  previous: string | null;
+  sha: string | null;
+};
 
 export type Changes = ReadonlyMap<string, Change>;
 
@@ -134,6 +139,7 @@ export function changesOf(json: unknown): Changes | null {
       kind,
       patch: f.patch === null ? null : hunks(f.patch),
       previous: f.previous_filename,
+      sha: f.sha,
     });
   }
   return changes;
