@@ -1,4 +1,5 @@
 import type { ReviewScope } from "./change-class.ts";
+import type { AutoLine } from "./flow.ts";
 
 /** 計画・分割・実装を、人に聞かずにどこまで始めるか。標準（standard）は、危険度と手間が自動の範囲のものだけ */
 export type AutoStage = "standard" | "wide";
@@ -14,3 +15,11 @@ export function autoStageOf(scope: ReviewScope | undefined, perDay: unknown): Au
     Number.isSafeInteger(Number(perDay));
   return capped && (scope === "high-risk" || scope === "irreversible") ? "wide" : "standard";
 }
+
+/** 自動で進める危険度と手間の上限（flow.json の scope の線）。書いた人を信頼できない Issue は、段階によらず標準の上限にする */
+export const autoLineOf = (stage: AutoStage, trusted: boolean): AutoLine =>
+  stage === "wide" && trusted ? "wide" : "auto";
+
+/** 合図の無い Issue も拾うか。広い段階では、リポジトリの PLAN_AUTO_REFINE によらず拾う */
+export const autoRefines = (stage: AutoStage, setting: string | undefined): boolean =>
+  stage === "wide" || setting === "true";

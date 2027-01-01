@@ -13,6 +13,7 @@ import type { Job, TurnEvent } from "../flow/core/types.ts";
 import type { CurrentRun, PrFact } from "../github/core/pulls.ts";
 import type { RateLimit, TokenSource } from "../github/core/rate-limit.ts";
 import type { ObservedRead } from "../github/observe.ts";
+import { autoStageIn } from "../repository/auto-stage.ts";
 import type { QueueStats } from "../slack/core/slack.ts";
 import { addingLeft, encodeAdding, parseAdding, refinedLabels } from "./core/label-of.ts";
 import {
@@ -44,6 +45,7 @@ import {
   handOver,
   settleAssessment,
 } from "./plan-labels.ts";
+import { lineNow } from "./plan-line.ts";
 import { FILES_CAUSE, PlanObserve } from "./plan-observe.ts";
 import { type NextRead, PlanReads } from "./plan-reads.ts";
 import { limitsRaised, planLimits, wakeWaiters } from "./plan-refine.ts";
@@ -119,7 +121,7 @@ export class PlanEngine {
   }
 
   settings(): PlanSettings {
-    return planSettings(this.host.env() as unknown as PlanVars);
+    return planSettings(this.host.env() as unknown as PlanVars, autoStageIn(this.host.env()));
   }
 
   // ---- 台帳 ----
@@ -343,7 +345,8 @@ export class PlanEngine {
         return;
       }
       this.observer.noteOwner(issue, read.observed, started);
-      handOver(this.sql, this.ensure(issue), read.observed);
+      const line = lineNow(this.settings(), read.observed);
+      handOver(this.sql, this.ensure(issue), read.observed, line);
       this.decider.decide(read, read.observed, { issue, cause, now, timing });
     });
     return read.calls;

@@ -5,6 +5,7 @@ import { combineOwner, type OwnerAnswer } from "../dispatch/core/owner.ts";
 import type { Limits } from "../dispatch/core/ports.ts";
 import { type SlotKind, slotKindOf } from "../dispatch/core/slot.ts";
 import type { OwnerStore } from "../dispatch/owner-store.ts";
+import type { AutoLine } from "../flow/core/flow.ts";
 import type { IssueState, Job, RefineLane, Turn } from "../flow/core/types.ts";
 import type { CurrentRun } from "../github/core/pulls.ts";
 import { type QueueStats, queueStats } from "../slack/core/slack.ts";
@@ -63,6 +64,10 @@ export type PlanView = {
   /** 門のチェックが付かず、今の PR を動かし直した回数と、次に動かし直す時刻（core/requeue.ts。していなければ null） */
   gateRetry: { tries: number; nextAt: number } | null;
 };
+
+/** `/claim` の答えの auto_scope に使う上限 */
+export const lineKept = (sql: PlanSql, issue: number): AutoLine =>
+  issueRow(sql, issue)?.auto_line ?? "auto";
 
 export const occupies = (turn: Turn, passed: boolean) =>
   turn === "ai" || (turn === "outside" && !passed);

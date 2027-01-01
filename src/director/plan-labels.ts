@@ -11,6 +11,7 @@ import {
   encodeAssessment,
   wroteAssessment,
 } from "../flow/core/assessment.ts";
+import type { AutoLine } from "../flow/core/flow.ts";
 import { LABELS } from "../flow/core/labels.ts";
 import { WRITTEN_LABELS } from "../flow/core/rules.ts";
 import { handsOver } from "../flow/core/triage.ts";
@@ -27,6 +28,7 @@ import {
   refinedLabels,
 } from "./core/label-of.ts";
 import type { Plan } from "./core/plan.ts";
+import { handLine, notePassed } from "./plan-line.ts";
 import type { IssueRow } from "./plan-store.ts";
 
 type Sql = Pick<SqlStorage, "exec">;
@@ -70,15 +72,19 @@ export function handBack(sql: Sql, issue: number, run: number, outcome: DoneOutc
 }
 
 /**
- * 整えの回が実装に回した Issue の、確定した見立て（確定の後に人が替えたラベルも含む）が自動の範囲の外なら、人に渡した終わり方に
+ * 整えの回が実装に回した Issue の、確定した見立て（確定の後に人が替えたラベルも含む）が自動で進める上限（line）の外なら、人に渡した終わり方に
  * 書き替える。next:implement を書く前の 1 度だけ見る（後から人が付けた next:implement には従うため）。閉じた Issue には何も
  * 書かないので、渡さない
  */
-export function handOver(sql: Sql, head: IssueRow, seen: Pick<Observed, "open" | "labels">): void {
+export function handOver(
+  sql: Sql,
+  head: IssueRow,
+  seen: Pick<Observed, "open" | "labels">,
+  line: AutoLine,
+): void {
   const { issue } = head;
   if (!seen.open || !addingLeft(parseAdding(head.mode_add), seen.labels).includes(LABELS.implement))
     return;
-  if (!handsOver(assessedLabels(seen.labels, assessDiff(head.assess_labels, seen.labels)))) return;
   const [last] = sql
     .exec<{ run: number; end: string | null }>(
       "SELECT run, end FROM plan_runs WHERE issue = ? ORDER BY run DESC LIMIT 1",
@@ -86,6 +92,12 @@ export function handOver(sql: Sql, head: IssueRow, seen: Pick<Observed, "open" |
     )
     .toArray();
   if (last?.end !== "refined") return;
+  const labels = assessedLabels(seen.labels, assessDiff(head.assess_labels, seen.labels));
+  const judged = handLine(head, last.run, line);
+  if (!handsOver(labels, judged)) {
+    notePassed(sql, head, { run: last.run, line: judged, labels });
+    return;
+  }
   const outcome = "refined-interactive";
   sql.exec("UPDATE plan_runs SET end = ? WHERE issue = ? AND run = ?", outcome, issue, last.run);
   sql.exec(

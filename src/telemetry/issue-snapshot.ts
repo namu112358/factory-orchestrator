@@ -4,6 +4,7 @@ import {
   parseReviewed,
   type SnapshotIssue,
 } from "../flow/core/issue-snapshot.ts";
+import { autoRefinesIn } from "../repository/auto-stage.ts";
 import { repositoryOf } from "../repository/repository.ts";
 import { directorOf } from "../repository/scope.ts";
 import { reportCaughtError } from "./coverage.ts";
@@ -40,7 +41,7 @@ function ledgerOf(view: View | undefined): Omit<SnapshotIssue, keyof Listed> {
  * オーケストレーターへの口も持たないので、毎時の突き合わせが読んだ一覧に、台帳の見直しの答えを重ねて渡す
  */
 export async function publishIssues(
-  env: Env & { PLAN_AUTO_REFINE?: string },
+  env: Env,
   { issueMeta, issueLabels }: OpenIssues,
 ): Promise<void> {
   if (issueMeta === undefined || issueLabels === undefined) return;
@@ -56,7 +57,7 @@ export async function publishIssues(
     ...ledgerOf(views.get(issue)),
   }));
   const snapshot: Omit<IssueSnapshot, "accountRests"> = {
-    autoRefine: env.PLAN_AUTO_REFINE === "true",
+    autoRefine: autoRefinesIn(env),
     issues,
     stoppedUntil: null,
   };

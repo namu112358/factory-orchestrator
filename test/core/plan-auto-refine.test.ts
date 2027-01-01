@@ -194,6 +194,13 @@ describe("自動で拾う 1 日の件数", () => {
     assert.equal(nextAutoPickDayAt(midnight), midnight + 24 * HOUR);
   });
 
+  it("広い段階では AUTO_START_PER_DAY だけを上限に使い、標準では使わない", () => {
+    const vars = { PLAN_AUTO_PICK_PER_DAY: "9", AUTO_START_PER_DAY: "2" };
+    assert.equal(planSettings(vars, "wide").autoPickPerDay, 2);
+    assert.equal(planSettings(vars).autoPickPerDay, 9);
+    assert.equal(planSettings({}, "wide").autoRefine, true);
+  });
+
   it("上限は、置かなければ・読めなければ無し", () => {
     assert.equal(planSettings({}).autoPickPerDay, null);
     assert.equal(planSettings({ PLAN_AUTO_PICK_PER_DAY: "x" }).autoPickPerDay, null);

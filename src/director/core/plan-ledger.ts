@@ -1,6 +1,7 @@
 import type { OwnerAnswer } from "../../dispatch/core/owner.ts";
 import type { Limits } from "../../dispatch/core/ports.ts";
 import type { Owners } from "../../dispatch/core/slot.ts";
+import { autoRefines, type AutoStage } from "../../flow/core/auto-stage.ts";
 import { LABELS } from "../../flow/core/labels.ts";
 import type { DoneOutcome, IssueState, Job } from "../../flow/core/types.ts";
 import type { Observed } from "../../github/core/observe.ts";
@@ -448,6 +449,7 @@ export type PlanVars = {
   PLAN_CONFLICT_RECHECK_MS?: string;
   PLAN_AUTO_REFINE?: string;
   PLAN_AUTO_PICK_PER_DAY?: string;
+  AUTO_START_PER_DAY?: string;
   PLAN_OVERLAP_GATE?: string;
 };
 
@@ -455,8 +457,8 @@ export type PlanVars = {
  * coalesceMs: 合図から見直すまで待つ長さ（同じ Issue の合図を 1 回の見直しにまとめる）。readsPerHour: 1 時間に GitHub を読む
  * 回数の上限（無い・読めなければ null で、上限無し。効き方は core/read-hold.ts）。conflictRecheckMs: 衝突を
  * 読んだら GitHub が計算中だったとき、もう一度見直すまでの間。autoRefine: 合図の無い Issue も自動のリファインメントで拾うか
- * （flow/core/triage.ts。リポジトリごとに明示して入れる。既定は切）。autoPickPerDay: その 1 日の件数の
- * 上限（無い・読めなければ null で、上限無し）。overlapGate: 触るファイルが重なる仕事が動いている間、
+ * （flow/core/triage.ts。リポジトリごとに明示して入れるか、stage が wide のとき。既定は切）。autoPickPerDay: その 1 日の件数の
+ * 上限（無い・読めなければ null で、上限無し。stage が wide なら AUTO_START_PER_DAY）。overlapGate: 触るファイルが重なる仕事が動いている間、
  * 実装に着手しないか（core/overlap.ts。既定は入）
  */
 export type PlanSettings = {
@@ -466,6 +468,7 @@ export type PlanSettings = {
   autoRefine: boolean;
   autoPickPerDay: number | null;
   overlapGate: boolean;
+  stage: AutoStage;
 };
 
 export const DEFAULT_COALESCE_MS = 3_000;
@@ -481,7 +484,7 @@ const nonNegative = <T>(raw: string | undefined, fallback: T): number | T => {
 };
 
 /** 読めない値は既定 */
-export function planSettings(vars: PlanVars): PlanSettings {
+export function planSettings(vars: PlanVars, stage: AutoStage = "standard"): PlanSettings {
   const readsPerHour = nonNegative(vars.PLAN_READS_PER_HOUR, null);
   return {
     coalesceMs: nonNegative(vars.PLAN_COALESCE_MS, DEFAULT_COALESCE_MS),
@@ -490,9 +493,13 @@ export function planSettings(vars: PlanVars): PlanSettings {
       1_000,
       nonNegative(vars.PLAN_CONFLICT_RECHECK_MS, DEFAULT_CONFLICT_RECHECK_MS),
     ),
-    autoRefine: vars.PLAN_AUTO_REFINE === "true",
-    autoPickPerDay: nonNegative(vars.PLAN_AUTO_PICK_PER_DAY, null),
+    autoRefine: autoRefines(stage, vars.PLAN_AUTO_REFINE),
+    autoPickPerDay: nonNegative(
+      stage === "wide" ? vars.AUTO_START_PER_DAY : vars.PLAN_AUTO_PICK_PER_DAY,
+      null,
+    ),
     overlapGate: vars.PLAN_OVERLAP_GATE !== "false",
+    stage,
   };
 }
 

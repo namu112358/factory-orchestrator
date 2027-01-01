@@ -1,7 +1,6 @@
 import type { RunEndKind } from "../d1/core/runs.ts";
 import { assessDiff, assessedLabels } from "../flow/core/assessment.ts";
 import { WAIT_DEF } from "../flow/core/flow.ts";
-import { interactiveNote } from "../flow/core/interactive-note.ts";
 import { byCodeUnit } from "../flow/core/order.ts";
 import { MAX_FIRE_WAIT_MS } from "../flow/core/rules.ts";
 import type { Action, Job, StatusLabel, Turn, Work, WrittenLabel } from "../flow/core/types.ts";
@@ -31,6 +30,7 @@ import {
   removesHuman,
   reopenAssessment,
 } from "./plan-labels.ts";
+import { lineNow, noteBody, noteFiredLine } from "./plan-line.ts";
 import { noteOwnerHold, ownerHoldOf, waitOf } from "./plan-owner.ts";
 import {
   laneKept,
@@ -253,6 +253,8 @@ export class PlanDecide {
     const next = applyPlan(ledger, p.actions, now, owner);
     this.engine.save(next);
     noteStart(this.sql, next, fire, labeled);
+    const line = lineNow(this.engine.settings(), observed);
+    noteFiredLine(this.sql, { head, ledger, fire }, line);
     noteAutoPick(this.sql, p, now);
 
     const reason = `plan:${p.phase}`;
@@ -412,13 +414,13 @@ export class PlanDecide {
     return { labelsKey, labelsSeq };
   }
 
-  /** refined-interactive の決まった文のコメント（その回に 1 回だけ。送ったら印を消す） */
+  /** 整えの回の終わりの決まった文のコメント（その回に 1 回だけ。送ったら印を消す） */
   private sendNote(c: SendContext): Action | null {
     const { issue, head, send } = c;
     const noteAction: Action | null =
       head.note_run === null
         ? null
-        : { type: "comment", issue, run: head.note_run, body: interactiveNote(head.note_run) };
+        : { type: "comment", issue, run: head.note_run, body: noteBody(head, head.note_run) };
     if (noteAction !== null) {
       send(noteAction);
       this.sql.exec("UPDATE plan_issues SET note_run = NULL WHERE issue = ?", issue);
