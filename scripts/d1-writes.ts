@@ -498,7 +498,7 @@ const numberOf = (file: string): number | undefined => {
 export const priorMigrations = (files: readonly string[], target: string): string[] => {
   const base = target.split(/[\\/]/u).pop()!;
   const n = numberOf(base);
-  if (n === undefined) throw new Error(`マイグレーションの名前（NNNN_名前.sql）でない: ${base}`);
+  if (n === undefined) throw new Error(`マイグレーションの名前（番号_名前.sql）でない: ${base}`);
   return files
     .filter((f) => {
       const k = numberOf(f);

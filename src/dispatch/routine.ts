@@ -31,6 +31,7 @@ import { defaultDeps, type Deps } from "./deps.ts";
 import { openPull, type OpenedPull, type OpenPullEnv } from "./open-pull.ts";
 import { protectedInBranch } from "./protected-paths.ts";
 import { recordAssignment } from "./pull-people.ts";
+import { answerProblem } from "./research-answer.ts";
 import { withSecondOpinion } from "./second-opinion.ts";
 import { proposeSplit } from "./split-propose.ts";
 
@@ -317,12 +318,33 @@ async function recordSplit(
 }
 
 /**
+ * 調査の答えのコメントが Issue に無い・確かめられない `researched` を断る答え（受けてよければ null）。受けると、答えが無いのに
+ * 「答えが出た」と人に知らせるため。終わりは受けないので、書いてから呼び直せる。409 にしない理由は protectedRefusal と同じ
+ */
+async function unanswered(
+  { issue, run, outcome }: DoneInput,
+  token: string,
+  env: Env,
+  deps: Deps,
+): Promise<Response | null> {
+  if (outcome !== "researched") return null;
+  const checked = await directorOf(env).checkDone({ issue, run, outcome, token });
+  if (!checked.ok) return refused(checked.reason);
+  const reason = checked.repeated ? null : await answerProblem(env, deps, { issue, run });
+  if (reason === null) return null;
+  return reason === "answer-missing"
+    ? json({ error: "この回の答えのコメントが、Issue にありません", reason }, 400)
+    : json({ error: "答えのコメントを確かめられませんでした", reason }, 502);
+}
+
+/**
  * POST /done: 合言葉（`/claim` が返した token）は `X-Factory-Done-Token` で受ける（無ければ `Authorization: Bearer`）。
  * 任意の `prereview`（push の前のレビューの結果）は、形の合う項目だけを D1 に残し、合わない値は捨てて `/done` そのものは受ける。
  * 任意の `comment_id`（問いを書いたコメントの番号）は、オーケストレーターが答え待ちの入りに持ち、人の番の DM に文を出すのに使う（形が合わなければ捨てる）。
  * `risk`・`effort`・`priority`（リファインメントの見立て）は、`refined`・`refined-interactive` では 3 つとも要り、無い・一覧に無い値なら
  * 400（回は終わらないので、足して呼び直せる）。確定した後に届いた見立ては、受けて捨てる。ほかの終わり方では読まない。
  * 任意の `pull_request`（`{ head, title, body, evidence?, explainer? }`。pr-created だけ）があれば、受ける前にオーケストレーターの App が PR を作る（openPullForDone）。
+ * `researched` は、その回の答えのコメントが Issue にあるときだけ受ける（unanswered）。
  * 任意の `split`（リファインメントの blocked だけ）は、大きい Issue を分ける案（splitForDone）。
  * 任意の `leftovers`（範囲の外にした仕事のうち、扱う Issue の無いもの）は、終わりを受けた後に Issue のコメントで人に知らせる（announceLeftovers）。
  * 任意の `remaining`（`{ criteria, next, files, human }`。pr-created・fixed だけ）は、分けた PR の残りとして台帳に置く。形が合わなければ、残りは無いものにする。
@@ -341,7 +363,7 @@ export async function handleDone(
   const { pullRequest, split, asked: _, leftovers, ...input } = parsed;
   const opened =
     pullRequest === undefined
-      ? null
+      ? await unanswered(parsed, token, env, deps)
       : await openPullForDone({ ...input, pullRequest }, token, env, deps);
   if (opened instanceof Response) return opened;
   const proposed = split === undefined ? null : await splitForDone(parsed, token, env, deps);

@@ -21,5 +21,25 @@ export function interactiveNote(run: number): string {
   ].join("\n");
 }
 
+/**
+ * 調査の回が `researched` で終えたとき、オーケストレーターが Issue に 1 回だけ書くコメントの文。1 行めの印は、調査の答えの印
+ * （`routines-metrics:research run=`。docs/jobs/research.md）と別の名前にして、この文を答えと数えさせない
+ */
+export function researchedNote(run: number): string {
+  const [human, implement, refine] = [LABELS.human, LABELS.implement, LABELS.refine];
+  return [
+    `<!-- routines-metrics:answered-note run=${run} -->`,
+    `調査を終え、**答えをこの Issue のコメントに書きました**（\`${human}\`）。このコメントに返信するだけでは、何も始まりません。`,
+    "",
+    "人が次にすること（どれか 1 つ）:",
+    "",
+    `- AI に実装させる: \`${implement}\` を付けてから \`${human}\` を外します。`,
+    `- 答えをもとに Issue を整え直させる: \`${refine}\` を付けます（もう付いていれば、外して付け直す）。\`${human}\` は自動で外れます。`,
+    "- もう要らない: Issue を閉じます。",
+    "",
+    "`type:spike` が付いていれば、先に外してください。付いたままでは、実装にも整え直しにも進みません。",
+  ].join("\n");
+}
+
 /** 1 つのコメントの本文の長さの上限（GitHub の上限より十分小さい） */
 export const MAX_NOTE_LENGTH = 4_000;

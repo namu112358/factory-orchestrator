@@ -2,13 +2,9 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import {
-  NO_REPLY,
-  repliersOf,
-  threadsPageOf,
-  threadTargets,
-} from "../../src/dispatch/core/review-threads.ts";
+import { NO_REPLY, repliersOf, threadTargets } from "../../src/dispatch/core/review-threads.ts";
 import { reviewThreadsRequestOf } from "../../src/github/core/review-threads-request.ts";
+import { threadsPageOf } from "../../src/github/core/review-threads.ts";
 import { DEFAULT_NAMING } from "../../src/repository/core/naming.ts";
 
 const T = Date.UTC(2031, 0, 6, 9, 0);

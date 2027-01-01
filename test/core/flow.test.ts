@@ -10,6 +10,7 @@ import { LABEL_SPECS, LABELS } from "../../src/flow/core/labels.ts";
 import { byCodeUnit } from "../../src/flow/core/order.ts";
 import { CHILD_START } from "../../src/flow/core/split.ts";
 import {
+  AFTER_DEPLOY_KINDS,
   DIRECTOR_ENDS,
   DONE_OUTCOMES,
   HUMAN_REASONS,
@@ -34,6 +35,7 @@ const CODE: CodeLists = {
   slack: HUMAN_REASONS,
   selfUnlocks: WAIT_REASONS.filter(selfUnlocks),
   triageKinds: TRIAGE_KINDS,
+  afterDeploy: AFTER_DEPLOY_KINDS,
 };
 
 const copy = (): Record<string, Record<string, unknown>[]> => structuredClone(FLOW) as never;
@@ -65,6 +67,10 @@ describe("flow.json", () => {
     assert.match(
       errorsOf((f) => (f.jobs = f.jobs.filter((j) => j.id !== "fix"))).join("\n"),
       /jobs に fix が無い/u,
+    );
+    assert.match(
+      errorsOf((f) => (f.afterDeploy[0].id = "labels")).join("\n"),
+      /afterDeploy に label が無い\nafterDeploy の labels はコードに無い/u,
     );
   });
 
@@ -183,7 +189,7 @@ describe("flow.json から作る値", () => {
   it("仕事ごとに受ける終わり方", () => {
     const fits = (job: (typeof JOBS)[number]) => DONE_OUTCOMES.filter((o) => outcomeFits(job, o));
     assert.deepEqual(fits("refine"), ["refined", "refined-interactive", "blocked", "failed"]);
-    assert.deepEqual(fits("research"), ["blocked", "failed"]);
+    assert.deepEqual(fits("research"), ["researched", "blocked", "failed"]);
     assert.deepEqual(fits("implement"), ["pr-created", "blocked", "failed"]);
     assert.deepEqual(fits("fix"), ["fixed", "blocked", "failed"]);
     assert.deepEqual(fits("rereview"), ["pr-created", "blocked", "failed"]);
@@ -192,7 +198,7 @@ describe("flow.json から作る値", () => {
   it("整えの終わり方から書くラベル", () => {
     assert.deepEqual(refinedLabels("refined"), [LABELS.implement]);
     assert.deepEqual(refinedLabels("refined-interactive"), [LABELS.human]);
-    for (const outcome of DONE_OUTCOMES.filter((o) => !o.startsWith("refined"))) {
+    for (const outcome of DONE_OUTCOMES.filter((o) => !/^(refined|researched)/u.test(o))) {
       assert.deepEqual(refinedLabels(outcome), [], outcome);
     }
   });
