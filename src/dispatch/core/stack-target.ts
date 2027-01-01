@@ -4,12 +4,12 @@ import { pullShape, read } from "../../github/core/schema.ts";
 export type Below = { issue: number; pr: number; branch: string };
 
 /**
- * `/done` で作る PR の置き方。base: 向き先。compareWith: 変えさせないファイルの確かめの土台。stackOn: スタックにつなぐ下の PR（つながないなら null）。
+ * `/done` で作る PR の置き方。base: 向き先。compareWith: 変えさせないファイルの確かめの土台（どれから見ても変わったものだけを、この回の変更とする）。stackOn: スタックにつなぐ下の PR（つながないなら null）。
  * unlinkable: 下の PR がマージされずに閉じているので、つなげない。catchUp: 作った後に、既定のブランチの取り込みを 1 回頼む
  */
 export type StackTarget = {
   base: string;
-  compareWith: string;
+  compareWith: readonly string[];
   stackOn: number | null;
   unlinkable: boolean;
   catchUp: boolean;
@@ -17,7 +17,7 @@ export type StackTarget = {
 
 export const unstacked = (baseBranch: string): StackTarget => ({
   base: baseBranch,
-  compareWith: baseBranch,
+  compareWith: [baseBranch],
   stackOn: null,
   unlinkable: false,
   catchUp: false,
@@ -25,21 +25,22 @@ export const unstacked = (baseBranch: string): StackTarget => ({
 
 /**
  * 下の PR の今の姿（`GET /pulls/{n}` の答え）から決める。読めなければ null。
- * compareWith を下の PR の頭にするのは、下の層だけが変えたファイルで上の層を断らないため。既定のブランチだと、squash で入った下の層の
- * 変更も差分に残り、ブランチの名前だと、消えた後に比べられず確かめが素通りする。
+ * 下の PR の頭とも比べるのは、下の層だけが変えたファイルで上の層を断らないため（ブランチの名前だと、消えた後に比べられない）。
+ * 既定のブランチとも比べるのは、既定のブランチから切った・取り込んだ回で、ほかの PR の変更を上の層のものと数えないため。
  * マージされずに閉じていても向き先を替えないのは、既定のブランチへ向けると、捨てた下の層の変更が差分に混ざるため
  */
 export function stackTarget(below: Below, json: unknown, baseBranch: string): StackTarget | null {
   const pull = read(pullShape, json);
   const sha = pull?.head.sha ?? null;
   if (pull === null || sha === null) return null;
+  const compareWith = [sha, baseBranch];
   if (pull.merged === true || pull.merged_at !== null)
-    return { ...unstacked(baseBranch), compareWith: sha, catchUp: true };
+    return { ...unstacked(baseBranch), compareWith, catchUp: true };
   if (pull.state !== "open" && pull.state !== "closed") return null;
   const open = pull.state === "open";
   return {
     base: below.branch,
-    compareWith: sha,
+    compareWith,
     stackOn: open ? below.pr : null,
     unlinkable: !open,
     catchUp: false,

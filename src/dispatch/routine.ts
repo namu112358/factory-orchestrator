@@ -271,7 +271,7 @@ async function openUnlessProtected(
   const target = await stackTargetOf(env, deps, below);
   if (target === null) return pullFailed(issue, "下の層の PR を読めません");
   const { head } = pullRequest;
-  const files = await protectedInBranch(env, deps, { base: target.compareWith, head });
+  const files = await protectedInBranch(env, deps, { bases: target.compareWith, head });
   if (files.length > 0) return protectedRefusal(files);
   // 影では PR は作るが（openPullForDone の説明）、担当者は、ほかの書き込みと同じく足さない
   const shadow = isShadow(env.DIRECTOR_MODE);

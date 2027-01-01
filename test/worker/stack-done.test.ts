@@ -212,21 +212,36 @@ describe("積む相手のある回の /done", () => {
 });
 
 describe("積む相手のある回の、変えさせないファイルの確かめ", () => {
-  it.each<Lower>(["open", "merged"])(
-    "下の層（%s）だけが変えていれば断らず、上の層が変えていれば断る",
-    async (lower) => {
-      const own: string[] = ["src/a.ts"];
-      const changed = { [LOWER_SHA]: own, main: [GUARDED], [LOWER.branch]: [GUARDED] };
-      const s = await scene(lower === "open" ? 5211 : 5212, { lower, changed });
-      own.push(GUARDED);
+  /** foreign: 上の層でなく、ほかの PR の変更が差分に出る土台。上の層の変更は、どの土台との差分にも出る */
+  const cases: [string, Lower, string][] = [
+    ["下の層から切り、下の層が開いている", "open", "main"],
+    ["下の層から切り、下の層がマージされた", "merged", "main"],
+    ["既定のブランチから切った・取り込み、下の層が開いている", "open", LOWER_SHA],
+    ["既定のブランチから切り、下の層がマージされた", "merged", LOWER_SHA],
+    ["既定のブランチから切り、下の層が閉じた", "closed", LOWER_SHA],
+  ];
+  it.each(cases)(
+    "%s: ほかの PR だけが変えていれば断らず、上の層が変えていれば断る",
+    async (title, lower, foreign) => {
+      quiet();
+      const changed = { [LOWER_SHA]: ["src/a.ts"], main: ["src/a.ts"] };
+      const s = await scene(5211 + cases.findIndex(([t]) => t === title), { lower, changed });
+      changed[LOWER_SHA] = [GUARDED];
+      changed.main = [GUARDED];
       const refused = await s.done();
       expect(refused.status).toBe(400);
       expect(await refused.json()).toMatchObject({ reason: "protected-paths", files: [GUARDED] });
       expect(s.made()).toEqual([]);
-      own.pop();
+      changed[foreign === "main" ? LOWER_SHA : "main"] = ["src/a.ts"];
       expect((await s.done()).status).toBe(200);
     },
   );
+
+  it("片方の差分を読めなければ、読めたほうだけで断る", async () => {
+    quiet();
+    const s = await scene(5217, { changed: { [LOWER_SHA]: [GUARDED] } });
+    expect((await s.done()).status).toBe(400);
+  });
 });
 
 describe("積む相手の無い回の /done", () => {

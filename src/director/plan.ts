@@ -1,4 +1,3 @@
-import type { Finish } from "../dispatch/claim-store.ts";
 /**
  * オーケストレーターの決め方（今の姿を読んで決める形。docs/design/director.md）。オーケストレーター（src/director/director.ts）の中で動き、台帳（plan の Ledger を
  * そのまま表にしたもの）をオーケストレーターの SQLite に持つ。
@@ -6,6 +5,7 @@ import type { Finish } from "../dispatch/claim-store.ts";
  * 合図を Issue ごとにまとめ（plan_pending）、アラームで 1 回ずつ、今の姿を読み・決め・台帳を書き、差分を送る口に渡す。
  * 決めることと台帳の書き込みは、1 つのトランザクションの中で済ませる。
  */
+import type { Finish } from "../dispatch/claim-store.ts";
 import type { FireRequest, LabelSync, ReadyRequest } from "../dispatch/core/dispatch.ts";
 import type { OwnerAnswer } from "../dispatch/core/owner.ts";
 import { AI_DEADLINE_MS, START_DEADLINE_MS } from "../flow/core/rules.ts";

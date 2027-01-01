@@ -15,20 +15,20 @@ const pull = (o: Record<string, unknown> = {}) => ({
 const target = (json: unknown) => stackTarget(BELOW, json, "main");
 
 describe("積む PR の置き方（stackTarget）", () => {
-  it("下の PR が開いていれば、下の層へ向けてつなぎ、下の PR の頭と比べる", () => {
+  it("下の PR が開いていれば、下の層へ向けてつなぎ、下の PR の頭と既定のブランチの両方と比べる", () => {
     assert.deepEqual(target(pull()), {
       base: BELOW.branch,
-      compareWith: sha,
+      compareWith: [sha, "main"],
       stackOn: 60,
       unlinkable: false,
       catchUp: false,
     });
   });
 
-  it("マージされていれば、既定のブランチへ向け、つながずに取り込みを頼む。比べるのは下の PR の頭のまま", () => {
+  it("マージされていれば、既定のブランチへ向け、つながずに取り込みを頼む。比べる相手は同じ", () => {
     const merged = {
       base: "main",
-      compareWith: sha,
+      compareWith: [sha, "main"],
       stackOn: null,
       unlinkable: false,
       catchUp: true,
@@ -41,7 +41,7 @@ describe("積む PR の置き方（stackTarget）", () => {
   it("マージされずに閉じていれば、向き先を替えず、つなげないものとする", () => {
     assert.deepEqual(target(pull({ state: "closed" })), {
       base: BELOW.branch,
-      compareWith: sha,
+      compareWith: [sha, "main"],
       stackOn: null,
       unlinkable: true,
       catchUp: false,
@@ -56,7 +56,7 @@ describe("積む PR の置き方（stackTarget）", () => {
   it("積む相手が無ければ、既定のブランチへ向け、既定のブランチと比べる", () => {
     assert.deepEqual(unstacked("main"), {
       base: "main",
-      compareWith: "main",
+      compareWith: ["main"],
       stackOn: null,
       unlinkable: false,
       catchUp: false,
