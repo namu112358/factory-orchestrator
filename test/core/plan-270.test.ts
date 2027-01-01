@@ -26,11 +26,10 @@ import {
 } from "../../src/director/core/plan.ts";
 import { LABELS } from "../../src/flow/core/labels.ts";
 import { MAX_FIXES } from "../../src/flow/core/rules.ts";
+import { carryConflict, nextConflictSha } from "../../src/github/core/carry-conflict.ts";
 import { baseAdvanced } from "../../src/github/core/github.ts";
 import {
-  carryConflict,
   needsConflictRead,
-  nextConflictSha,
   observe,
   readChecks,
   readMergeable,
