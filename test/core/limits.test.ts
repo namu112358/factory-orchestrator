@@ -15,6 +15,8 @@ const errorsOf = (change: (rows: Row[]) => void): string => {
   change(copy.limits);
   return limitErrors(copy, ENV).join("\n");
 };
+const assertErrorAt = (errors: string, path: string): void =>
+  assert.ok(errors.includes(`${path} `), `${path} の誤りが無い: ${errors}`);
 
 describe("limits.json の形", () => {
   it("形・コードの一覧・環境の値の名前に合う", () => {
@@ -24,9 +26,9 @@ describe("limits.json の形", () => {
   it("どの項目も、消すか空にすると誤りになる", () => {
     LIMITS.limits.forEach((limit, i) => {
       for (const key of Object.keys(limit)) {
-        assert.match(
+        assertErrorAt(
           errorsOf((rows) => delete rows[i]![key]),
-          new RegExp(`limits\\.${i}\\.${key}`, "u"),
+          `limits.${i}.${key}`,
         );
         assert.notEqual(
           errorsOf((rows) => (rows[i]![key] = " ")),
@@ -62,9 +64,9 @@ describe("limits.json の形", () => {
       { value: 1.5 },
     ]) {
       const key = Object.keys(bad)[0]!;
-      assert.match(
+      assertErrorAt(
         errorsOf((rows) => Object.assign(rows[0]!, bad)),
-        new RegExp(`limits\\.0\\.${key}`, "u"),
+        `limits.0.${key}`,
       );
     }
     assert.equal(
