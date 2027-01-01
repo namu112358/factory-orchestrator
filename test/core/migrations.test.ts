@@ -102,6 +102,18 @@ describe("isAllowedMigrationName", () => {
       assert.equal(isAllowedMigrationName(file), false, file);
     }
   });
+
+  it("配りが拾えない字（`.`・空白・ASCII でない字）を含む名前は落とす", () => {
+    for (const file of [
+      "20270101084500_a.b.sql",
+      "20270101084500_a b.sql",
+      "20270101084500_表を足す.sql",
+      "20270101084500_é.sql",
+      "0001_a.b.sql",
+    ]) {
+      assert.equal(isAllowedMigrationName(file), false, file);
+    }
+  });
 });
 
 describe("migrationOverlaps", () => {

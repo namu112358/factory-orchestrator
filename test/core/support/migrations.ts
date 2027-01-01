@@ -30,6 +30,8 @@ export type MigrationOverlap = {
 export const LAST_SEQUENTIAL = "0089";
 
 const NUMBERED = /^(\d+)_.*\.sql$/u;
+/** deploy-worker.yml が拾う形と同じ。合わない名前は、配りの見積もりと承認の一覧から黙って抜ける */
+const DEPLOYABLE = /^[0-9]+_[A-Za-z0-9_-]+\.sql$/u;
 const TIMESTAMP = /^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})$/u;
 
 export function migrationNumber(file: string): string | null {
@@ -43,8 +45,9 @@ function isTimestamp(number: string): boolean {
   return !Number.isNaN(time) && new Date(time).toISOString() === iso;
 }
 
-/** 番号が、今ある 4 桁か、実在する日時の 14 桁か */
+/** 配りが拾える名前で、番号が、今ある 4 桁か、実在する日時の 14 桁か */
 export function isAllowedMigrationName(file: string): boolean {
+  if (!DEPLOYABLE.test(file)) return false;
   const number = migrationNumber(file);
   if (number === null) return false;
   if (number.length === 4) return number <= LAST_SEQUENTIAL;
