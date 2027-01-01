@@ -402,6 +402,7 @@ describe("POST /claim の呼び直し", () => {
     const again = await (await asSession("session-a")).json<Claimed>();
     expect(again).toMatchObject({ claimed: true, action: "work", job: "implement" });
     expect(again.token, "合言葉はハッシュしか持たないので、出し直す").not.toBe(first.token);
+    expect(MAX_RECLAIMS).toBe(5);
     for (let i = 1; i < MAX_RECLAIMS; i++) {
       expect(await (await asSession("session-a")).json()).toMatchObject({ claimed: true });
     }

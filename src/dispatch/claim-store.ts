@@ -1,5 +1,6 @@
 import type { SqlExec } from "../d1/sql-meter.ts";
 import type { AutoLine } from "../flow/core/flow.ts";
+import { limitOf } from "../flow/core/limits.ts";
 import { START_DEADLINE_MS } from "../flow/core/rules.ts";
 import type { DoneOutcome, Job } from "../flow/core/types.ts";
 import type { RunDone } from "../github/core/pulls.ts";
@@ -162,7 +163,7 @@ export type OwnerByToken = { issue: number; run: number; given: ArrayBuffer };
 /**
  * 同じセッションの呼び直しで足せる合言葉の数。呼び直し続けるセッションでも、合言葉の行が際限なく増えないように
  */
-export const MAX_RECLAIMS = 5;
+export const MAX_RECLAIMS = limitOf("reclaims");
 
 // claims.session_id: 回を取ったセッションが名乗った ID（生存の知らせを、Issue と回に結ぶ）
 export function addClaimSessionColumn(

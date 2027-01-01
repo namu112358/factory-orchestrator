@@ -1,5 +1,6 @@
 import { CONFLICT_FIX_GAP_MS, MAX_FIXES, MAX_REASSESS } from "../../flow/core/rules.ts";
 import type { Job, RunEnd } from "../../flow/core/types.ts";
+import type { UnansweredFindings } from "../../github/core/findings.ts";
 import type { ObservedPull } from "../../github/core/observe.ts";
 import { type Failing, failingOf, noLongerPassing } from "./pull-state.ts";
 
@@ -147,4 +148,13 @@ export function reasonMark(
   if (reason === "body") return { bodyOnly: true };
   // 見直しの回は、衝突だけを理由には頼まない（出し直しの間に衝突だけになっても、衝突の直しに数えない）
   return job === "fix" && reason === "conflict" ? { conflictOnly: true } : {};
+}
+
+/** 起動する回に残す、頼んだ時点の返信の無い指摘の ID。不明と、読まなかったときは残さない（0 件と混ぜない） */
+export function findingsMark(
+  job: Job,
+  pull: ObservedPull | null,
+): { findings?: UnansweredFindings["ids"] } {
+  const ids = marksReason(job) ? pull?.findings?.ids : undefined;
+  return ids === undefined ? {} : { findings: ids };
 }

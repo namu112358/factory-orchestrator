@@ -1,10 +1,19 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 
 import { parseLimitChange } from "../../src/console/core/limits.ts";
+import { DEFAULT_ACCOUNT_REST_MINUTES } from "../../src/dispatch/core/account-rest.ts";
+import { keyTrouble } from "../../src/dispatch/core/claude-keys.ts";
+import { GITHUB_SYNC_MAX_ATTEMPTS, MAX_FIRE_FAILURES } from "../../src/dispatch/core/dispatch.ts";
 import { DEFAULT_FIRE_BUDGET } from "../../src/dispatch/core/fire-budget.ts";
+import { ISSUE_LABEL_MAX_ATTEMPTS } from "../../src/dispatch/core/issue-label.ts";
+import { MAX_SETUP_ATTEMPTS } from "../../src/dispatch/core/label-setup.ts";
+import { DEFAULT_REFINE_LIMITS } from "../../src/dispatch/core/ports.ts";
+import { ASK_DEADLINE_MS, MAX_ASK_FIRES } from "../../src/dispatch/core/routine-ask.ts";
+import { parseDoneInput } from "../../src/dispatch/core/run.ts";
 import LIMITS from "../../src/flow/core/limits.json" with { type: "json" };
-import { limitErrors } from "../../src/flow/core/limits.ts";
+import { limitErrors, limitOf } from "../../src/flow/core/limits.ts";
 import * as rules from "../../src/flow/core/rules.ts";
 import { NET_LIMIT } from "../../src/reconcile/core/reconcile.ts";
 import { ENV_NAMES } from "../../src/repository/core/env-names.ts";
@@ -124,4 +133,56 @@ it("起動の回数・突き合わせの網・管理画面で選べる数が、�
     parseLimitChange({ repository: "acme/app", kind: "implement", limit, shown: 3 });
   assert.equal(asked(10)?.limit, 10);
   assert.equal(asked(11), null);
+});
+
+// 休みまでの回数は account-rest、口の数は ports、担当者の付け替えの待ちは assign の各 test/core、
+// 呼び直しの数と口の記録を残す長さは test/worker の routine・account-rest が、境目の動きで確かめる
+describe("起動・受け付け・やり直しの上限が、移す前と同じ", () => {
+  it("定数の値", () => {
+    assert.deepEqual(
+      {
+        MAX_FIRE_FAILURES,
+        GITHUB_SYNC_MAX_ATTEMPTS,
+        ISSUE_LABEL_MAX_ATTEMPTS,
+        MAX_SETUP_ATTEMPTS,
+        DEFAULT_ACCOUNT_REST_MINUTES,
+        DEFAULT_REFINE_LIMITS,
+        ASK_DEADLINE_MS,
+        MAX_ASK_FIRES,
+      },
+      {
+        MAX_FIRE_FAILURES: 5,
+        GITHUB_SYNC_MAX_ATTEMPTS: 10,
+        ISSUE_LABEL_MAX_ATTEMPTS: 10,
+        MAX_SETUP_ATTEMPTS: 5,
+        DEFAULT_ACCOUNT_REST_MINUTES: 60,
+        DEFAULT_REFINE_LIMITS: { priority: 1, scope: 2 },
+        ASK_DEADLINE_MS: 20 * MIN,
+        MAX_ASK_FIRES: 3,
+      },
+    );
+  });
+
+  it("起動のキューの max_retries は 100 で、定義と同じ", () => {
+    const wrangler = readFileSync(new URL("../../wrangler.jsonc", import.meta.url), "utf8");
+    const match = /"queue": "routines-metrics-fire", "max_retries": (\d+)/u.exec(wrangler);
+    assert.equal(match?.[1], "100");
+    assert.equal(limitOf("fire-queue-retries"), 100);
+  });
+
+  it("断られた Claude API のキーは 60 分、Retry-After の無い 429 は 1 分、後ろに回す", () => {
+    const rest = (status: number) => keyTrouble({ status, code: null, retryAfter: null })?.restMs;
+    assert.equal(rest(401), 60 * MIN);
+    assert.equal(rest(429), MIN);
+  });
+
+  it("分けた PR の残りは、JSON で 65,536 文字まで持ち、超えたら捨てる", () => {
+    const sent = (length: number) => {
+      const remaining = { criteria: ["A"], next: "", files: [], human: false };
+      remaining.next = "x".repeat(length - JSON.stringify(remaining).length);
+      return parseDoneInput({ issue: 1, run: 1, outcome: "pr-created", remaining })?.remaining;
+    };
+    assert.equal(JSON.stringify(sent(65_536)).length, 65_536);
+    assert.equal(sent(65_537), null);
+  });
 });
