@@ -18,6 +18,7 @@ import { quietAtOf } from "./core/attended.ts";
 import { linkedWant, noRunsYet } from "./core/next-work.ts";
 import type { PlanSettings } from "./core/plan-ledger.ts";
 import type { Ledger } from "./core/plan.ts";
+import { madeByAi } from "./core/requeue.ts";
 import { stampToKeep } from "./core/sweep-skip.ts";
 import { knownGates } from "./plan-gates.ts";
 import type { PlanHost } from "./plan-host.ts";
@@ -137,6 +138,7 @@ export class PlanObserve {
         askAuthor: this.askAuthor(issue),
         askAnyAuthor: this.engine.settings().stage === "wide",
         wantLinked: linkedWant(this.engine.load(issue)),
+        aiPull: (pr) => madeByAi(this.engine.load(issue), pr),
         onRateLimit: (rate, source) => this.engine.sawRateLimit(rate, source),
       },
     );
