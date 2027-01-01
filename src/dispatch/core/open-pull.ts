@@ -205,6 +205,12 @@ export function stackStep(
 /** 作ったスタックの番号（答えが読めなければ null） */
 export const createdStackNumber = (json: unknown): number | null => v.parse(numbered, json).number;
 
+/** `GET /pulls?head=&state=open` の答えの PR の番号の全部（同じブランチでも、向き先が違えば 2 つ以上開ける） */
+export const openPullNumbers = (json: unknown): number[] =>
+  v
+    .parse(rows(numbered), json)
+    .map((row) => row?.number ?? null)
+    .filter(present);
+
 /** `GET /pulls?head=&state=open` の答えの PR の番号（同じブランチの PR がもう開いていたとき。無ければ null） */
-export const openPullNumber = (json: unknown): number | null =>
-  v.parse(rows(numbered), json)[0]?.number ?? null;
+export const openPullNumber = (json: unknown): number | null => openPullNumbers(json)[0] ?? null;

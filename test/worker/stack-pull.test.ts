@@ -18,7 +18,7 @@ const REFUSAL = { message: "Resource not accessible by integration" };
 
 type Call = { method: string; url: URL; body: unknown };
 /** pulls: ブランチごとの開いた PR の番号。stacks: スタックの番号ごとの、下から順の PR の番号 */
-type World = { pulls: Record<string, number>; stacks: Record<number, number[]> };
+type World = { pulls: Record<string, number[]>; stacks: Record<number, number[]> };
 type Place = "list" | "find" | "create" | "add";
 type Serve = (world: World, call: Call) => Response;
 
@@ -36,7 +36,7 @@ const numbers = (list: number[]) => list.map((number) => ({ number }));
 function makePull({ pulls }: World, head: string): Response {
   if (pulls[head] !== undefined) return Response.json({}, { status: 422 });
   const number = 71 + Object.keys(pulls).length;
-  pulls[head] = number;
+  pulls[head] = [number];
   return Response.json({ number }, { status: 201 });
 }
 
@@ -52,10 +52,8 @@ const pullNumbers = (body: unknown) => (body as { pull_requests: number[] }).pul
 const served = new Map<Place, Serve>([
   [
     "list",
-    ({ pulls }, { url }) => {
-      const number = pulls[url.searchParams.get("head")?.split(":")[1] ?? ""];
-      return Response.json(number === undefined ? [] : numbers([number]));
-    },
+    ({ pulls }, { url }) =>
+      Response.json(numbers(pulls[url.searchParams.get("head")?.split(":")[1] ?? ""] ?? [])),
   ],
   [
     "find",
@@ -170,7 +168,7 @@ async function send(
 }
 
 const lowerOpen = (stacks: World["stacks"] = {}): World => ({
-  pulls: { "someone/first": 70 },
+  pulls: { "someone/first": [70] },
   stacks,
 });
 
@@ -227,6 +225,19 @@ describe("POST /pull で積んだ PR を、スタックにつなぐ", () => {
     },
   );
 
+  it("積む先のブランチに開いた PR が 2 つあれば、どれも選ばず、スタックの口を呼ばずに理由を答える", async () => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const fake = fakeGithub({ pulls: { "someone/first": [70, 68] }, stacks: { 9: [70] } });
+    const detail = expect.stringMatching(/#70・#68.*どれにつなぐか決められません/u);
+    expect(await send(fake, { base: "someone/first" })).toMatchObject({
+      pull_request: 72,
+      stack: { linked: false, http_status: 200, detail },
+      todo: expect.stringContaining("つなげませんでした"),
+    });
+    expect(fake.stackCalls()).toEqual([]);
+    expect(logged.mock.calls).toEqual([[expect.any(String), { pr: 72, status: 200, detail }]]);
+  });
+
   it("base が無い・既定のブランチ・開いた PR が無い・影なら、試みず、stack も答えない", async () => {
     const tries: [{ base?: string }, Record<string, string>?][] = [
       [{}],
@@ -235,7 +246,7 @@ describe("POST /pull で積んだ PR を、スタックにつなぐ", () => {
       [{ base: "someone/first" }, { DIRECTOR_MODE: "shadow" }],
     ];
     for (const [given, over] of tries) {
-      const fake = fakeGithub({ pulls: { "someone/first": 70, main: 69 }, stacks: {} });
+      const fake = fakeGithub({ pulls: { "someone/first": [70], main: [69] }, stacks: {} });
       expect(await send(fake, given, over)).not.toHaveProperty("stack");
       expect(fake.stackCalls()).toEqual([]);
     }

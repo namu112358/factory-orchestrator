@@ -11,6 +11,7 @@ import {
   headFitsIssue,
   openPullBody,
   openPullNumber,
+  openPullNumbers,
   prAppId,
   prAppKey,
   prCreator,
@@ -117,11 +118,13 @@ describe("PR を作る本文と答え", () => {
   it("作った PR の番号と、同じブランチの開いた PR の番号を読む", () => {
     assert.equal(createdPullNumber({ number: 12 }), 12);
     assert.equal(openPullNumber([{ number: 12 }, { number: 9 }]), 12);
+    assert.deepEqual(openPullNumbers([{ number: 12 }, {}, null, { number: 9 }]), [12, 9]);
     for (const bad of [undefined, null, {}, { number: "12" }, { number: 0 }, { number: 1.5 }]) {
       assert.equal(createdPullNumber(bad), null, JSON.stringify(bad));
     }
     for (const bad of [undefined, [], {}, [{}]]) {
       assert.equal(openPullNumber(bad), null, JSON.stringify(bad));
+      assert.deepEqual(openPullNumbers(bad), [], JSON.stringify(bad));
     }
   });
 });

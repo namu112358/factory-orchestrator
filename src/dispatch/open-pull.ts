@@ -17,6 +17,7 @@ import {
   OPEN_PULL_PERMISSIONS,
   openPullBody,
   openPullNumber,
+  openPullNumbers,
   type PlacedArtifacts,
   prAppId,
   prAppKey,
@@ -115,12 +116,21 @@ export async function openPull(
   return { ...opened, placed, ...(stack === null ? {} : { stack }) };
 }
 
-/** 下の層（below のブランチ）の開いた PR と、upper の PR をスタックにつなぐ。下の層の開いた PR が無ければ、何もせず null */
+/**
+ * 下の層（below のブランチ）の開いた PR と、upper の PR をスタックにつなぐ。下の層の開いた PR が無ければ、何もせず null。
+ * 2 つ以上あれば、どれに積んだのか分からないので、選ばずにつなげなかったと答える
+ */
 async function linkStack(below: Branch, upper: number): Promise<StackLink | null> {
   const listed = await listOpen(below);
   if (listed.status !== 200) return unlinked(listed);
-  const lower = openPullNumber(listed.json);
-  return lower === null ? null : await linkLayers(below, { lower, upper });
+  const [lower, ...others] = openPullNumbers(listed.json);
+  if (lower === undefined) return null;
+  if (others.length > 0) {
+    const open = [lower, ...others].map((number) => `#${number}`).join("・");
+    const detail = `下の層のブランチに開いた PR が 2 つ以上あり（${open}）、どれにつなぐか決められません`;
+    return { linked: false, http_status: listed.status, detail };
+  }
+  return await linkLayers(below, { lower, upper });
 }
 
 async function linkLayers(target: Target, layers: Layers): Promise<StackLink> {
