@@ -36,13 +36,13 @@ const PLACES = [
 
 type Props = Readonly<{ account: string; status: RepositoryStatus }>;
 
-/** 分け終えた案は一覧から消える。分けている案が減ったら、行を読み直す */
+/** 分け終えた案は一覧から消える。分け始めた案が減ったら、行を読み直す */
 function useSplits(account: string, repository: string) {
   const { data, error } = useQuery(splitsQuery(account));
   const plans = splitsOf(data, repository);
   const queryClient = useQueryClient();
-  const building = plans.filter((s) => s.stage === "building").map((s) => s.issue);
-  const key = building.join(",");
+  const started = plans.filter((s) => s.stage !== "waiting").map((s) => s.issue);
+  const key = started.join(",");
   useEffect(() => {
     if (key === "") return;
     return () => void queryClient.invalidateQueries({ queryKey: statusQuery(account).queryKey });

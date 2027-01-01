@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { type ReactNode, type RefObject, useState } from "react";
+import { type ReactNode, type RefObject, useRef, useState } from "react";
 
 import { IssueLink } from "@/components/issue-link";
 import { LabelBadges } from "@/components/label-badges";
@@ -21,6 +21,7 @@ import {
   type SplitWork,
   withBuilding,
 } from "../lib/split-api.ts";
+import { statusQuery } from "../lib/status-api.ts";
 import { formatTime } from "../lib/words.ts";
 
 type Props = Readonly<{
@@ -34,7 +35,8 @@ type Props = Readonly<{
 
 const CHANGED =
   "案が変わっていました。下の新しい案は、まだ認めていません。読んでから、もう一度押してください。";
-const DONE = "分ける仕事が終わりました。できた Issue は、上の Issue で確かめてください。";
+const DONE =
+  "分ける仕事が終わったか、Issue が閉じました。できた Issue は、上の Issue で確かめてください。";
 const GONE =
   "認めるのを待つ案は、もうありません（分け終えたか、案を直しているか、Issue が閉じました）。";
 
@@ -59,12 +61,15 @@ function useApprove({ account, repository, split }: Props) {
   const findLatest = (all = queryClient.getQueryData(queryKey)) =>
     splitsOf(all, repository).find((s) => s.issue === shown.issue);
   const latest = findLatest(useQuery(query).data);
+  // ボタンが無効になるのは次の描画からなので、その前の 2 回めはここで止める
+  const sending = useRef(false);
   const approve = useMutation({
     mutationFn: () => approveSplit(account, asked),
     onMutate: () => setChanged(false),
     onSuccess: async ({ stage }) => {
       if (stage === "building")
         queryClient.setQueryData(queryKey, (all) => all && withBuilding(all, asked));
+      else void queryClient.invalidateQueries({ queryKey: statusQuery(account).queryKey });
       await queryClient.invalidateQueries({ queryKey });
     },
     // 読み直しを待つ間は、ボタンを押せないままにする
@@ -75,16 +80,24 @@ function useApprove({ account, repository, split }: Props) {
       setShown(next);
       setChanged(true);
     },
+    onSettled: () => {
+      sending.current = false;
+    },
   });
+  const press = () => {
+    if (sending.current) return;
+    sending.current = true;
+    approve.mutate();
+  };
   const over = latest === undefined || approve.data?.stage === "finished";
   const started = approve.isSuccess || shown.stage !== "waiting";
   const note = noteOf({ over, started, changed });
-  return { shown, stage: stageOf(shown, latest), over, note, approve };
+  return { shown, stage: stageOf(shown, latest), over, note, approve, press };
 }
 
 export function SplitDialog(props: Props) {
   const { repository, after, onClose } = props;
-  const { shown, stage, over, note, approve } = useApprove(props);
+  const { shown, stage, over, note, approve, press } = useApprove(props);
   const title = shown.title ?? undefined;
   return (
     <Dialog open onOpenChange={(open) => !open && !approve.isPending && onClose()}>
@@ -103,9 +116,7 @@ export function SplitDialog(props: Props) {
         </DialogHeader>
         <Notes note={note} error={approve.error} />
         <Plan split={shown} />
-        {!over && (
-          <Approve stage={stage} pending={approve.isPending} onApprove={() => approve.mutate()} />
-        )}
+        {!over && <Approve stage={stage} pending={approve.isPending} onApprove={press} />}
       </DialogContent>
     </Dialog>
   );
@@ -117,6 +128,7 @@ const STAGES = {
       "認めると、子の Issue ができ、仕事が動き出します。直してほしいときは、上の Issue に、直す点をコメントします。",
     button: "この案で分ける",
   },
+  sending: { words: "認めています。", button: "分けています…" },
   building: { words: "子の Issue を作っています。閉じても進みます。", button: "分けています…" },
   stopped: {
     words: "作っている途中で止まりました。続きから作ると、残りの子ができ、仕事が動き出します。",
@@ -127,7 +139,7 @@ const STAGES = {
 type ApproveProps = Readonly<{ stage: Split["stage"]; pending: boolean; onApprove: () => void }>;
 
 function Approve({ stage, pending, onApprove }: ApproveProps) {
-  const { words, button } = STAGES[pending ? "building" : stage];
+  const { words, button } = STAGES[pending ? "sending" : stage];
   return (
     <div className="grid gap-3 border-t pt-4">
       <p role="status">{words}</p>

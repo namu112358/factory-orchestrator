@@ -1,7 +1,7 @@
 /**
  * 「Issue の状況」から、分割の案を読み、認める（console/src/components/split-dialog.tsx）
  */
-import { cleanup, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -174,7 +174,7 @@ describe("分割の案を認める", () => {
     fake
       .on(`GET ${SPLITS}`, listOf([]))
       .on(STATUS, { repositories: [statusOf("Acme/app", [issue(8)])] });
-    await dialog.findByText(/分ける仕事が終わりました/u, {}, { timeout: 5000 });
+    await dialog.findByText(/分ける仕事が終わったか/u, {}, { timeout: 5000 });
     expect(dialog.queryByRole("button", { name: /分け/u })).toBeNull();
     await waitFor(() => expect(screen.queryByText("題 7", { selector: "li *" })).toBeNull());
     await userEvent.keyboard("{Escape}");
@@ -184,12 +184,27 @@ describe("分割の案を認める", () => {
   it("答えを待つ間は、二重に押せず、閉じない", async () => {
     const fake = withSplits([split()]).hang(`POST ${SPLITS}`);
     await openPlan();
-    await press(APPROVE);
+    const button = screen.getByRole("button", { name: APPROVE });
+    // 描き直しを待たない、続けての 2 回
+    act(() => {
+      fireEvent.click(button);
+      fireEvent.click(button);
+    });
     expect(await disabled("分けています…")).toBe(true);
-    await press("分けています…");
     await userEvent.keyboard("{Escape}");
     expect(screen.getByRole("dialog")).toBeTruthy();
     expect(plansSent(fake)).toHaveLength(1);
+  });
+
+  it("もう分け終えていた案を認めたら、知らせて、行を読み直す", async () => {
+    const fake = withSplits([split()]).on(`POST ${SPLITS}`, { stage: "finished" });
+    const dialog = await openPlan();
+    fake
+      .on(`GET ${SPLITS}`, listOf([]))
+      .on(STATUS, { repositories: [statusOf("Acme/app", [issue(8)])] });
+    await press(APPROVE);
+    await dialog.findByText(/分ける仕事が終わったか/u);
+    await waitFor(() => expect(screen.queryByText("題 7", { selector: "li *" })).toBeNull());
   });
 
   it.each([
