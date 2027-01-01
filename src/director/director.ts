@@ -1,6 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
 
-import { d1DrainEndsAt } from "../d1/core/d1-pace.ts";
 import { usageDay, usageView, type OpRows, type UsageView } from "../d1/core/sql-usage.ts";
 import { D1Health } from "../d1/d1-health.ts";
 import { meterMethods, SqlMeter, type SqlExec } from "../d1/sql-meter.ts";
@@ -51,6 +50,7 @@ import { sendNotices } from "../slack/slack.ts";
 import { AxiomCountStore } from "../telemetry/axiom-counts.ts";
 import type { AxiomCounts } from "../telemetry/core/axiom.ts";
 import { prepareTelemetry, recordCoverage, reportCaughtError } from "../telemetry/coverage.ts";
+import { AfkStore } from "./afk-store.ts";
 import {
   isShadow,
   type BeginFire,
@@ -106,6 +106,11 @@ export class Director extends DurableObject<Env> {
   private readonly outbox: Outbox;
   private readonly axiom: AxiomCountStore;
   private readonly permissions: ReviewerPermissions;
+  private readonly afk = new AfkStore(() => ({
+    sql: this.sql,
+    db: this.scope.env.DB,
+    owners: this.owners,
+  }));
   private readonly checkWindows = new CheckWindows();
   private readonly scope = new DirectorScope(this.ctx, () => this.env);
 
@@ -129,6 +134,7 @@ export class Director extends DurableObject<Env> {
       nextLabelSeq: (issue) => this.labels.nextLabelSeq(issue),
       owners: () => this.owners,
       fireHold: (issue, work, now) => this.fires.fireHold(issue, work, now),
+      afkApplies: (issue, now) => this.afk.applies(issue, now),
       pulls: () => this.pulls,
       runFloor: (issue) => this.scope.floors.floor(this.sql, issue),
       enterHuman: (issue, why, now) => this.humans.enter(issue, why, now),
@@ -383,23 +389,13 @@ export class Director extends DurableObject<Env> {
       const row = this.d1Health.row();
       const now = this.now();
       const counts = this.outbox.counts();
-      const written = this.d1Health.written(now);
-      const rowsPerHour = this.d1Health.rowsPerHour();
       return {
         failing: row?.failing === 1,
         since: row?.since ?? null,
         error: row?.error ?? null,
         ...counts,
         dead: this.outbox.deadCount(),
-        writtenThisHour: written.rows,
-        rowsPerHour,
-        drainEndsAt: d1DrainEndsAt({
-          pending: counts.pending,
-          written: written.rows,
-          records: written.records,
-          limit: rowsPerHour,
-          now,
-        }),
+        ...this.d1Health.pace(counts.pending, now),
         outboxLimit: directorThrottleOf(this.scope.env).outboxLimit,
         dropped: this.outbox.dropsOf(usageDay(now)),
       };
@@ -417,6 +413,7 @@ export class Director extends DurableObject<Env> {
     let failed = false;
     // 読み書きの行は、見直し・送り待ちの書き戻し・そのほか（次のアラーム）に分けて数える
     this.meter.label("review");
+    await this.afk.load();
     try {
       if (this.scope.floors.blocked) failed = true;
       else await this.planner.runDue();
@@ -679,6 +676,11 @@ export class Director extends DurableObject<Env> {
       if (!this.claims.launchFits(input)) return "unauthorized";
       return this.planner.refuse(input.issue, input.run, now) ? "refused" : "stale";
     });
+  }
+
+  /** `GET /state` の afk */
+  afkPeople(): ReturnType<AfkStore["people"]> {
+    return this.afk.people(this.now());
   }
 
   /** `GET /state` の claimAuth */

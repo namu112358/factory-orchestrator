@@ -37,6 +37,7 @@ async function repositoriesView(env: AxiomEnv, unavailable: string[]) {
  * claimAuth: 取った回を、共有の合言葉（key）と起動の札（token）のどちらで通したかの数と、いちばん新しい時刻（数え始める前の回は入らない）。
  * missingEnv: 名前だけを返し、値・値の長さ・値の一部は返さない。人ごとの ROUTINE_FIRE_PORTS_<ログイン名> は判定に入れない。
  * オーケストレーターには聞かない（Worker の env だけで決める）。
+ * afk: 済んでいない Issue の担当者のうち、今 AFK の人（until が null なら、終わったと伝えるまで続く）。D1 を読めなければ null。
  * repositories: 対象のリポジトリ（D1 の台帳と環境変数から。docs/design/repositories.md）。設定は名前だけを返す。
  * 台帳を読めなければ、環境変数のリポジトリだけを返し、unavailable に repositories を足す。
  * unavailable: 配り直しの直後で、オーケストレーターが前の版のまま動き、呼んだ関数が無かった項目の名前。その項目は答えから抜く
@@ -96,6 +97,7 @@ export async function handleState(request: Request, env: AxiomEnv): Promise<Resp
     ...catchUp,
     ...(axiom === undefined ? {} : { axiom: axiomView(axiomConfig(env) !== null, axiom) }),
     ...claimAuth,
+    ...(await field("afk", () => director.afkPeople())),
     d1Writes: await d1UsageSafely(env, Date.now()),
     repositories,
     missingEnv: missingEnv(presentEnvNames(env as unknown as Record<string, unknown>)),

@@ -146,6 +146,21 @@ export const HUMAN_REASONS = [
 
 export type HumanReason = (typeof HUMAN_REASONS)[number];
 
+/** PR の本文の `配った後:` の行に書く、記録の種類（定義は flow.json の afterDeploy） */
+export const AFTER_DEPLOY_KINDS = [
+  "label",
+  "ready",
+  "comment",
+  "assignee",
+  "reviewer",
+  "thread-reply",
+  "issue-label",
+  "issue-split",
+  "人",
+] as const;
+
+export type AfterDeployKind = (typeof AFTER_DEPLOY_KINDS)[number];
+
 /**
  * 関門で数える Issue の番（plan の見直しの答えから作る。core/plan.ts の gateState）。
  * 関門が読むのは issue・turn・waitingSince・passed と work・lane（枠の種類）だけ。ほかの欄は使わない埋め草（core/gate.ts の
