@@ -24,12 +24,19 @@ import { knownGates } from "./plan-gates.ts";
 import type { PlanHost } from "./plan-host.ts";
 import { issueRow } from "./plan-store.ts";
 import { sessionActiveAt } from "./session-activity.ts";
+import { splitRecorded } from "./split-record.ts";
 
 type Engine = {
   settings(): PlanSettings;
   load(issue: number): Ledger;
   sawRateLimit: OnRateLimit;
 };
+
+/**
+ * 見直しで読んだ姿を、いつのものとして台帳に書くか。読み始めた秒の直前にするのは、読む間に届いた新しい出来事を、古い姿で消さない
+ * ため（GitHub の時刻は秒までなので、同じ秒の出来事も新しいものとする）
+ */
+const readAsOf = (started: number): number => started - (started % 1000) - 1;
 
 /** 見直しが読む今の姿（Issue か、会話で進めた PR）。判定は github/core/observe.ts と github/core/attended.ts */
 export class PlanObserve {
@@ -107,23 +114,26 @@ export class PlanObserve {
     return attended.ready !== true && attended.unfinished !== true && !gatesMissing(pull);
   }
 
-  /**
-   * 読んだ担当者を、起動する回の持ち主に合わせて台帳に写す。読み始めた秒の直前の時刻で書くのは、読む間に
-   * 届いた新しい出来事を、古い姿で消さないため（GitHub の時刻は秒までなので、同じ秒の出来事も新しいものとする）
-   */
+  /** 読んだ担当者を、起動する回の持ち主に合わせて台帳に写す */
   noteOwner(issue: number, { assignees }: Observed, started: number): void {
     const people = { sender: null, assignee: null, author: null, mark: false, assignees };
-    const at = started - (started % 1000) - 1;
-    this.host.owners().notePeople(issue, people, { at, now: started, ownMarkAt: null });
+    this.host
+      .owners()
+      .notePeople(issue, people, { at: readAsOf(started), now: started, ownMarkAt: null });
+  }
+
+  /** 配る前からある行と、Webhook を取りこぼした向き先の替わりを、読んだ姿で埋める */
+  noteBase({ pull }: Observed, started: number): void {
+    if (pull?.baseRef != null) this.pulls.noteBase(pull.number, pull.baseRef, readAsOf(started));
   }
 
   private isUnbound(number: number): boolean {
     return this.pulls.unboundRef(number) !== null;
   }
 
-  private readIssue(issue: number, started: number): Promise<ObservedRead> {
+  private async readIssue(issue: number, started: number): Promise<ObservedRead> {
     const { host } = this;
-    return readObserved(
+    const read = await readObserved(
       host.env() as unknown as ReadEnv,
       issue,
       host.naming(),
@@ -142,6 +152,23 @@ export class PlanObserve {
         onRateLimit: (rate, source) => this.engine.sawRateLimit(rate, source),
       },
     );
+    if (read.observed === null) return read;
+    return { ...read, observed: await this.withSplitRecord(issue, read.observed) };
+  }
+
+  /**
+   * 段階が「広い」で、控えも本文の印も無いときだけ、分割の記録を読む（上限が変わるのは、このときだけ）。bot の書いた Issue に
+   * 絞らないのは、App を置かない Worker では、子を人のアカウントが作るため
+   */
+  private async withSplitRecord(issue: number, observed: Observed): Promise<Observed> {
+    const known = issueRow(this.host.sql, issue)?.split_origin ?? observed.splitOrigin ?? null;
+    if (this.engine.settings().stage !== "wide" || known !== null) return observed;
+    try {
+      return { ...observed, splitRecorded: await splitRecorded(this.host.env(), issue) };
+    } catch (error) {
+      console.warn("分割の記録を読めないので、標準の上限で見ます", { issue }, error);
+      return observed;
+    }
   }
 
   /** 会話がいつ手を離したかは、衝突しているとき（直しを頼みうるとき）だけ聞く */

@@ -299,6 +299,20 @@ async function readReopenEvents(row: PullRow, { client, repo }: Reader): Promise
   return events;
 }
 
+/** 頭の commit を、PR の今の向き先と比べた答え。向き先を読めなければ、既定のブランチと比べる */
+async function readCompare(
+  row: PullRow,
+  naming: Naming,
+  { client, repo }: Reader,
+): Promise<unknown> {
+  const answer = await client.request("GET /repos/{owner}/{repo}/compare/{basehead}", {
+    ...repo,
+    basehead: `${row.baseRef ?? naming.baseBranch}...${row.headSha}`,
+    per_page: 1,
+  });
+  return answer.data;
+}
+
 /**
  * 決め手になりうるときだけ、もう少し読む。土台との衝突は、PR 1 つの答えにしか無い。衝突が決め手になりうるとき（チェックが通った・
  * 設定の名前の CI のチェックがそろわない・題と本文のチェックだけが落ちた）だけ読む。開き直した時刻は、PR が通った（Approve 待ちになりうる）ときだけ読む。
@@ -326,13 +340,7 @@ async function readMore(
     observed = observe({ ...reads, pull, events }, naming);
   }
   if (!needsBehindRead(observed?.pull ?? null)) return observed;
-  const compare = (
-    await client.request("GET /repos/{owner}/{repo}/compare/{basehead}", {
-      ...repo,
-      basehead: `${naming.baseBranch}...${row.headSha}`,
-      per_page: 1,
-    })
-  ).data;
+  const compare = await readCompare(row, naming, reader);
   return observe({ ...reads, pull, events, compare }, naming);
 }
 

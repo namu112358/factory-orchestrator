@@ -94,6 +94,8 @@ export type ObservedPull = {
   state: "open" | "closed" | "merged";
   draft: boolean;
   headSha: string;
+  /** 向き先のブランチ。答えから読めなければ null */
+  baseRef?: string | null;
   closedAt: number | null;
   ci: Check;
   review: Check;
@@ -126,6 +128,7 @@ export type AuthorTrust = "trusted" | "outside" | "unverified";
  * authorTrust: 書いた人の信頼（自動のリファインメントで拾うかと、自動で進める上限に使う）。observe は必ず入れる。無ければ unverified として扱う（拾わない）
  * splitChild: 分割で作った子（本文の印だけで見る。個人のトークンで作った子もあるので、書いた人の種類では見分けない）
  * splitOrigin: 分割で作った子の、元の Issue を書いた人の信頼（split.ts の splitOriginOf）
+ * splitRecorded: 分割の記録（D1）に、分割で作った子として載っているか（director/plan-observe.ts が足す。読まなかった・読めなければ無い）
  * linkedPull: 枝の形に合わない、同じリポジトリの枝の開いた PR のうち、本文の閉じる言葉でこの Issue を指す、いちばん新しいもの
  * （linked.ts。linked-read.ts の needsLinkedRead のときだけ読む。読まなかった・無ければ null か無い）
  */
@@ -142,6 +145,7 @@ export type Observed = {
   authorTrust?: AuthorTrust;
   splitChild?: boolean;
   splitOrigin?: SplitOrigin | null;
+  splitRecorded?: boolean;
   linkedPull?: number | null;
   body?: string | null;
 };
@@ -307,6 +311,7 @@ export function pickPull(
         state,
         draft: r.draft === true,
         headSha: r.head.sha,
+        baseRef: r.base.ref,
         closedAt: state === "open" ? null : (r.closed_at ?? mergedAt),
         ...(markedHuman(r) ? { held: true } : {}),
       },
@@ -554,7 +559,7 @@ export function needsReopenRead(
 }
 
 /**
- * 土台より遅れているかを読むか。列から外れた・門のチェックが付かない AI が作った PR を、土台の取り込みで動かすか決めるのにだけ使う
+ * 向き先のブランチ（土台）より遅れているかを読むか。列から外れた・門のチェックが付かない AI が作った PR を、土台の取り込みで動かすか決めるのにだけ使う
  * （director/core/requeue.ts）ので、開いた PR が列から外れた（draft でないときだけ）・門のチェックが欠け、チェックが通り、
  * 衝突していない（計算中でもない）ときだけ読む。
  * `GET /pulls/{n}` の `mergeable_state` は、土台に追いつくことを求める保護の規則が無いリポジトリでは、遅れていても `clean` を
