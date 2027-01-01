@@ -1,4 +1,5 @@
 import {
+  LIMIT_MALFORMED,
   LIMIT_NAMES,
   type LimitChange,
   limitsOf,
@@ -114,7 +115,7 @@ export const changeLimit = (
 ): Promise<ApiAnswer> =>
   whenManaged(env, who, account, {
     asked: parseLimitChange(given.body),
-    malformed: "数の形が合いません（1 から 10 の整数）",
+    malformed: LIMIT_MALFORMED,
     refused: "同時に進める数を変えられるのは、管理する人だけです",
     run: (asked) => change(env, who, account, { asked, now: given.now }),
   });
