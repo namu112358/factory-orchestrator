@@ -10,6 +10,7 @@ import type { OwnerAnswer } from "../dispatch/core/owner.ts";
 import type { DoneInput } from "../dispatch/core/run.ts";
 import { AI_DEADLINE_MS, START_DEADLINE_MS } from "../flow/core/rules.ts";
 import type { Job, TurnEvent } from "../flow/core/types.ts";
+import type { SweepList } from "../github/core/issue-stamp.ts";
 import type { CurrentRun, PrFact } from "../github/core/pulls.ts";
 import type { RateLimit, TokenSource } from "../github/core/rate-limit.ts";
 import type { ObservedRead } from "../github/observe.ts";
@@ -59,6 +60,7 @@ import {
   STOPPED_KEY,
   stopChanged,
 } from "./plan-store.ts";
+import { keepStamp, openIssues, type SweepCount, unchangedSince } from "./plan-sweep.ts";
 import { releaseExpired, wakeAt } from "./plan-touch.ts";
 import { leaveQueue, MAX_READ_ATTEMPTS, noteReadable, requeueRead } from "./plan-unreadable.ts";
 import {
@@ -77,6 +79,7 @@ import {
   waitingRunOf,
 } from "./plan-views.ts";
 
+export type { SweepCount, SweepList } from "./plan-sweep.ts";
 export type { PlanView } from "./plan-views.ts";
 
 /** 回数ごとに延ばす */
@@ -178,23 +181,16 @@ export class PlanEngine {
   /**
    * 毎時の突き合わせ: 台帳に終わっていない回・解いていない人待ちがある Issue、前の見直しでオーケストレーターが進めている状態（終わり・人が
    * 進めている、のほか。マージ・閉じたの Webhook が落ちても拾う）だった Issue、触るファイルの重なりで動いている側に数えている
-   * Issue（人が進めている PR も。落ちた合図で待ちを止めたままにしない）と、会話で進めた PR と、渡された Issue を、急がない見直しに積む
+   * Issue（人が進めている PR も。落ちた合図で待ちを止めたままにしない）と、会話で進めた PR と、渡された Issue を、急がない見直しに積む。
+   * list（読めた一覧）があれば、前の見直しから変わっていない Issue は積まない（plan-sweep.ts）。追いつきは渡さない（全部積む）
    */
-  sweep(issues: readonly number[], now: number): number {
-    const open = this.sql
-      .exec<{ issue: number }>(
-        `SELECT DISTINCT r.issue FROM plan_runs r JOIN plan_issues i ON i.issue = r.issue
-         WHERE r.end IS NULL AND r.requested_at > COALESCE(i.closed_at, -1)
-         UNION SELECT DISTINCT w.issue FROM plan_waits w JOIN plan_issues i ON i.issue = w.issue
-         WHERE w.released_at IS NULL AND w.since > COALESCE(i.closed_at, -1)
-         UNION SELECT issue FROM plan_issues WHERE phase IS NULL OR phase NOT IN ('done', 'human-driven')
-         UNION SELECT issue FROM plan_issues WHERE touch_live = 1`,
-      )
-      .toArray()
-      .map((r) => r.issue);
+  sweep(issues: readonly number[], now: number, list: SweepList | null = null): SweepCount {
+    const open = openIssues(this.sql, list);
     const all = [...new Set([...open, ...this.observer.unbound(), ...issues])].filter((n) => n > 0);
-    for (const issue of all) this.signal(issue, "reconcile", false, now, now);
-    return all.length;
+    const unchanged = list === null ? new Set<number>() : unchangedSince(this.host, list, now);
+    const swept = all.filter((issue) => !unchanged.has(issue));
+    for (const issue of swept) this.signal(issue, "reconcile", false, now, now);
+    return { swept: swept.length, skipped: all.length - swept.length };
   }
 
   /**
@@ -338,7 +334,9 @@ export class PlanEngine {
       this.sql.exec("DELETE FROM plan_pending WHERE issue = ? AND taken = 1", issue);
       if (read.observed !== null) noteReadable(this.host, issue);
       this.decider.noteRead(issue, read, now);
+      const stamp = this.observer.stampOf(issue, read);
       if (read.observed === null || this.observer.untouched(issue, read.observed)) {
+        keepStamp(this.sql, issue, null);
         this.retryRead(read, { issue, cause, attempts, urgent, now });
         this.host.enqueue(this.decider.reviewRecord(read, { issue, cause, now, timing }, null));
         return;
@@ -346,6 +344,7 @@ export class PlanEngine {
       this.observer.noteOwner(issue, read.observed, started);
       handOver(this.sql, this.ensure(issue), read.observed, this.settings());
       this.decider.decide(read, read.observed, { issue, cause, now, timing });
+      keepStamp(this.sql, issue, stamp);
     });
     return read.calls;
   }
