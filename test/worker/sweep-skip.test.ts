@@ -209,6 +209,22 @@ describe("変わっていない Issue を、毎時の突き合わせで読まな
 });
 
 describe("変わっていなくても読み直す回", () => {
+  it("最後に全部を見直してから 1 日ごとに 1 回だけ、変わっていない Issue も全部読み直す", async () => {
+    const f = await quiet();
+    // 全部を見直した初めの回から 3 時間めが quiet の終わり
+    const read: number[] = [];
+    for (let hour = 3; hour <= 50; hour++) {
+      const { issues, result } = await hourly(f);
+      if (issues.length === 0) {
+        expect(result.detail, `${hour} 時間め`).toContain("3 件は読み飛ばしました");
+        continue;
+      }
+      expect(issues, `${hour} 時間め`).toEqual([6001, 6002, 6003]);
+      read.push(hour);
+    }
+    expect(read).toEqual([24, 48]);
+  });
+
   it("一覧が 500 件を超えても、最後まで読んで比べる。501 件め以降の変わっていない Issue も読まない", async () => {
     const f = await quiet();
     const pulls = Array.from({ length: 600 }, (_, i) => ({ number: 7000 + i, pull_request: {} }));

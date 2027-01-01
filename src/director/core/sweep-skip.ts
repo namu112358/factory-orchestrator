@@ -21,16 +21,28 @@ export function stampToKeep(
   return stamp;
 }
 
-/** 前の突き合わせで見たもの。basis: Worker の版と設定。pulls: 台帳が開いていると知らなかった PR */
-export type SweepSeen = { basis: string; pulls: readonly number[] };
+/** 突き合わせで見たもの。basis: Worker の版と設定。pulls: 台帳が開いていると知らなかった PR */
+type SweepView = { basis: string; pulls: readonly number[] };
+
+/** 前の突き合わせで見たもの。fullAt: 最後に、比べずに全部を見直した時刻 */
+export type SweepSeen = SweepView & { fullAt: number };
+
+/** 全部を読み直す間隔。毎時の起動が数分早まっても次の毎時へずれないように、1 日より 30 分短くする */
+const FULL_SWEEP_MS = 23.5 * 3_600_000;
 
 /**
  * Issue を比べずに全部見直すか。版か設定が替わると、GitHub が同じでも答えが変わりうる。台帳の知らない PR が新しく現れたら、開いた
- * Webhook が届いていないが、一覧の行からは、どの Issue の PR かが分からない
+ * Webhook が届いていないが、一覧の行からは、どの Issue の PR かが分からない。1 日 1 回は、思い付いていない見落としを拾うため
  */
-export function sweepsAll(before: SweepSeen | null, now: SweepSeen): boolean {
-  if (before === null || before.basis !== now.basis) return true;
-  return now.pulls.some((pr) => !before.pulls.includes(pr));
+function sweepsAll(before: SweepSeen, view: SweepView, now: number): boolean {
+  if (before.basis !== view.basis || now - before.fullAt >= FULL_SWEEP_MS) return true;
+  return view.pulls.some((pr) => !before.pulls.includes(pr));
+}
+
+/** 次の突き合わせのために控えるもの。fullAt が now なら、この回は全部を見直す */
+export function nextSeen(before: SweepSeen | null, view: SweepView, now: number): SweepSeen {
+  const fullAt = before === null || sweepsAll(before, view, now) ? now : before.fullAt;
+  return { ...view, fullAt };
 }
 
 /**

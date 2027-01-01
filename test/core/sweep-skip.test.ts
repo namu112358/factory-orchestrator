@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import {
+  nextSeen,
   stampToKeep,
   type SweepRow,
-  sweepsAll,
   unchangedIssues,
 } from "../../src/director/core/sweep-skip.ts";
 import { issueStamp, openList, settledStamp } from "../../src/github/core/issue-stamp.ts";
@@ -47,7 +47,8 @@ describe("変わったかを比べる印（issueStamp）", () => {
     const updated = Date.parse(json().updated_at);
     assert.equal(settledStamp(json(), updated), null);
     assert.equal(settledStamp(json(), updated + 1_999), null);
-    assert.equal(settledStamp(json(), updated + 2_000), issueStamp(json()));
+    for (const wait of [2_000, 2_001])
+      assert.equal(settledStamp(json(), updated + wait), issueStamp(json()));
     assert.equal(settledStamp(null, updated), null);
   });
 
@@ -88,16 +89,28 @@ describe("台帳に控える印（stampToKeep）", () => {
   });
 });
 
-describe("全部見直すか（sweepsAll）", () => {
-  const before = { basis: "版 1", pulls: [3] };
-  it("控えが無い・版か設定が替わった・知らない PR が新しく現れたら、全部見直す", () => {
-    assert.equal(sweepsAll(null, before), true);
-    assert.equal(sweepsAll(before, { ...before, basis: "版 2" }), true);
-    assert.equal(sweepsAll(before, { ...before, pulls: [3, 4] }), true);
+describe("全部見直すか（nextSeen）", () => {
+  const view = { basis: "版 1", pulls: [3] };
+  const before = { ...view, fullAt: NOW };
+  const later = NOW + 3_600_000;
+
+  it("控えが無い・版か設定が替わった・知らない PR が新しく現れたら、全部見直し、その時刻を控える", () => {
+    assert.deepEqual(nextSeen(null, view, later), { ...view, fullAt: later });
+    for (const over of [{ basis: "版 2" }, { pulls: [3, 4] }]) {
+      const changed = { ...view, ...over };
+      assert.deepEqual(nextSeen(before, changed, later), { ...changed, fullAt: later });
+    }
   });
-  it("前からある知らない PR だけか、減っただけなら、比べる", () => {
-    assert.equal(sweepsAll(before, before), false);
-    assert.equal(sweepsAll(before, { ...before, pulls: [] }), false);
+
+  it("前からある知らない PR だけか、減っただけなら、比べる。全部見直した時刻は動かさない", () => {
+    assert.deepEqual(nextSeen(before, view, later), before);
+    assert.deepEqual(nextSeen(before, { ...view, pulls: [] }, later), { ...before, pulls: [] });
+  });
+
+  it("最後に全部見直してから 1 日たったら、全部見直す。毎時の起動が 30 分まで早まっても、次の毎時へずれない", () => {
+    const early = NOW + 23.5 * 3_600_000;
+    assert.equal(nextSeen(before, view, early - 1).fullAt, NOW);
+    for (const at of [early, early + 1]) assert.equal(nextSeen(before, view, at).fullAt, at);
   });
 });
 

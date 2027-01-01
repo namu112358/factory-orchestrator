@@ -1,7 +1,7 @@
 /** 毎時の突き合わせの読み飛ばし（判定は core/sweep-skip.ts）を、オーケストレーターの台帳につなぐ */
 import type { SweepList } from "../github/core/issue-stamp.ts";
 import { ENV_NAMES } from "../repository/core/env-names.ts";
-import { type SweepRow, type SweepSeen, sweepsAll, unchangedIssues } from "./core/sweep-skip.ts";
+import { nextSeen, type SweepRow, type SweepSeen, unchangedIssues } from "./core/sweep-skip.ts";
 import type { PlanHost } from "./plan-host.ts";
 import type { PlanSql } from "./plan-store.ts";
 
@@ -113,13 +113,12 @@ function sweepRows(sql: PlanSql, listed: readonly number[]): SweepRow[] {
     }));
 }
 
-/** 読み飛ばす Issue。今の版・設定・知らない PR を、次の突き合わせのために控える */
+/** 読み飛ばす Issue。今の版・設定・知らない PR と、全部を見直した時刻を、次の突き合わせのために控える */
 export function unchangedSince(host: PlanHost, list: SweepList, now: number): Set<number> {
   const { sql, kv } = host;
   const before = kv.get<SweepSeen>(SEEN_KEY) ?? null;
-  const seen = { basis: basisOf(host.env()), pulls: unknownPulls(sql, list.pulls) };
+  const view = { basis: basisOf(host.env()), pulls: unknownPulls(sql, list.pulls) };
+  const seen = nextSeen(before, view, now);
   if (JSON.stringify(before) !== JSON.stringify(seen)) kv.put(SEEN_KEY, seen);
-  return sweepsAll(before, seen)
-    ? new Set()
-    : unchangedIssues(sweepRows(sql, list.pulls), list, now);
+  return seen.fullAt === now ? new Set() : unchangedIssues(sweepRows(sql, list.pulls), list, now);
 }
