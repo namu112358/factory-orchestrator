@@ -137,7 +137,7 @@ describe("閉じた後のスレッド", () => {
   it("理由が控えにあればそのまま、無ければその判定の返信の文、返信も無ければ null のまま", () => {
     const reply = (id: string, by: "bot" | "person") => {
       const body = `${by} の文 <!-- factory-thread-judge:${id} -->`;
-      return { id: 1, author: null, by, at: 1, editedAt: null, url: "u", body };
+      return { id: 1, author: null, account: null, by, at: 1, editedAt: null, url: "u", body };
     };
     const comments = [reply("p", "person"), reply("q", "bot"), reply("p", "bot")];
     const judge = { verdict: "close" as const, reason: "理由", instruction: null };
