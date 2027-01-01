@@ -120,6 +120,7 @@ export function findWatched(
 const NOT_INHERITED = {
   MERGE_MODE: undefined,
   COSTS_CAPPED: undefined,
+  AUTO_START_PER_DAY: undefined,
   LOCAL_CI_MODE: undefined,
   PROTECTED_PATHS: undefined,
   TRUNK_MERGE_PROTECTION: undefined,

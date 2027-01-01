@@ -17,8 +17,10 @@ import {
   type SplitPlan,
   type SplitRequest,
 } from "../flow/core/split.ts";
+import { excluded } from "../flow/core/triage.ts";
 import { assigneeCandidates } from "../github/core/working-assignee.ts";
 import { fetchWriter } from "../github/writer.ts";
+import { readAutoStage } from "../repository/auto-stage.ts";
 import { directorOf } from "../repository/scope.ts";
 import { DEFAULT_RETRY_AFTER_SECONDS, writeResult } from "./core/dispatch.ts";
 import type { Deps } from "./deps.ts";
@@ -93,6 +95,9 @@ const STALE =
 const CHANGED = (id: string): string =>
   `ラベルが変わったので、承認を待たずに分けるのをやめました。まだ何も作っていません。この案で分けるなら、\`/split ${id}\` とコメントしてください。`;
 
+const REVERTED = (id: string): string =>
+  `設定「レビューする対象」が「高危険度のみ」か「不可逆のみ」で、自動で始める 1 日の上限もある、と確かめられなかった（設定が変わったか、読めなかった）ので、承認を待たずに分けるのをやめました。まだ何も作っていません。この案で分けるなら、\`/split ${id}\` とコメントしてください。`;
+
 async function approve(
   request: SplitRequest,
   env: Env,
@@ -157,9 +162,24 @@ async function autoUnfit(
     if (now - row.proposed_at > WAIT_MS) return "not-waiting";
     throw new SplitStopped("案を出した回の答え待ちになっていません", retry);
   }
-  if (onlyAnswer(labelFlags(issue.labels)) && splitsAlone(plan, issue.labels)) return null;
-  await github.comment(request.issue, notice(CHANGED(row.plan_id)));
-  return "changed";
+  const stopped = await stoppedBy(row, plan, issue.labels, env);
+  if (stopped === null) return null;
+  const text = stopped === "changed" ? CHANGED : REVERTED;
+  await github.comment(request.issue, notice(text(row.plan_id)));
+  return stopped;
+}
+
+/** 承認を待たずに分ける理由が、もう成り立たないか。範囲の内として出した案を、後から設定の段で通すことはしない */
+async function stoppedBy(
+  row: SplitRow,
+  plan: SplitPlan,
+  labels: readonly string[],
+  env: Env,
+): Promise<"changed" | "reverted" | null> {
+  if (!onlyAnswer(labelFlags(labels))) return "changed";
+  if (row.auto_reason !== "wide") return splitsAlone(plan, labels) ? null : "changed";
+  if (excluded(labels)) return "changed";
+  return (await readAutoStage(env)) === "wide" ? null : "reverted";
 }
 
 /** Issue を読まずに分かる、作らない理由。無ければ null */

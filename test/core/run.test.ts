@@ -52,6 +52,18 @@ describe("問いのコメントの番号（comment_id）", () => {
       },
     );
   });
+
+  it("分割の案と一緒なら、形が合わなくても、問いが届いたと読む", () => {
+    const done = { issue: 7, run: 2, outcome: "blocked", split: {} } as const;
+    assert.equal(parseDoneInput(done)?.asked, false);
+    for (const given of [9, "9", 0, null]) {
+      assert.equal(
+        parseDoneInput({ ...done, comment_id: given })?.asked,
+        true,
+        JSON.stringify(given),
+      );
+    }
+  });
 });
 
 describe("範囲の外にした仕事（leftovers）", () => {
