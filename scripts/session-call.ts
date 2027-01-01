@@ -37,7 +37,7 @@ export function sessionCall(
 }
 
 /** notice: 送った後にすることの知らせ。答えを読む側の邪魔をしないよう、標準エラーに出す */
-export type Sent = { ok: boolean; answer: string; notice?: string };
+export type Sent = { ok: boolean; status: number; answer: string; notice?: string };
 
 export async function sendCall(call: Call | string, ports: Ports): Promise<Sent> {
   if (typeof call === "string") throw new Error(call);
@@ -48,9 +48,8 @@ export async function sendCall(call: Call | string, ports: Ports): Promise<Sent>
     redirect: "error",
   });
   const answer = await response.text();
-  return response.ok
-    ? { ok: true, answer }
-    : { ok: false, answer: `HTTP ${response.status}: ${answer}` };
+  const { ok, status } = response;
+  return { ok, status, answer: ok ? answer : `HTTP ${status}: ${answer}` };
 }
 
 /** コマンドとして流す。断られたら終了コード 1 */

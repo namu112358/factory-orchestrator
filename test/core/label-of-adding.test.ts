@@ -22,6 +22,10 @@ describe("refinedLabels: 整えの回の終わり方から、自動で 1 度だ�
     assert.deepEqual(refinedLabels("refined-interactive"), [LABELS.human]);
   });
 
+  it("researched: next:human", () => {
+    assert.deepEqual(refinedLabels("researched"), [LABELS.human]);
+  });
+
   it("ほかの終わり方は書かない", () => {
     for (const outcome of ["blocked", "failed", "pr-created"] as const) {
       assert.deepEqual(refinedLabels(outcome), [], outcome);

@@ -28,6 +28,9 @@ const issueOf = (over: Partial<SnapshotIssue> = {}): SnapshotIssue => ({
   linkedHold: null,
   autoSkip: null,
   retry: null,
+  parent: null,
+  children: null,
+  blockers: null,
   ...over,
 });
 
@@ -353,6 +356,22 @@ describe("控えの読み取り", () => {
     const { retry: _, ...old } = listedJson();
     const text = JSON.stringify({ autoRefine: true, issues: [old] });
     assert.equal(parseSnapshot(text)?.issues[0]?.retry, null);
+  });
+
+  it("親子と前提は、前の版の控えに無くても、形が合わなくても、そこだけを分からないとする", () => {
+    const read = (issue: object) =>
+      parseSnapshot(JSON.stringify({ autoRefine: true, issues: [issue] }))?.issues[0];
+    const { parent: _p, children: _c, blockers: _b, ...old } = listedJson();
+    assert.deepEqual(read(old), listedJson());
+    assert.deepEqual(read({ ...old, parent: "3", children: [], blockers: { count: 1 } }), {
+      ...listedJson(),
+    });
+    const filled = {
+      parent: 3,
+      children: { total: 2, completed: 1 },
+      blockers: { count: 2, issues: [4] },
+    };
+    assert.deepEqual(read({ ...old, ...filled }), { ...listedJson(), ...filled });
   });
 
   it("壊れた控えは無いものとし、知らない状態の名前だけなら、ほかを残す", () => {

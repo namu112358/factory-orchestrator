@@ -7,7 +7,7 @@ import type { SqlExec } from "../d1/sql-meter.ts";
 import type { ThrottleGate } from "../d1/throttle-gate.ts";
 import { directorThrottleOf } from "../dispatch/ports.ts";
 import type { Action } from "../flow/core/types.ts";
-import { isShadow } from "./contract.ts";
+import { type D1Status, isShadow } from "./contract.ts";
 import type { OutboxRecord, RecordOf } from "./records.ts";
 import { recordStatements } from "./statements.ts";
 
@@ -183,7 +183,7 @@ export class Outbox {
     );
   }
 
-  dropsOf(day: string): OutboxDrops {
+  private dropsOf(day: string): OutboxDrops {
     const row = this.sql
       .exec<{ over_limit: number; throttled: number }>(
         "SELECT over_limit, throttled FROM outbox_drops WHERE day = ?",
@@ -193,7 +193,7 @@ export class Outbox {
     return { day, overLimit: row?.over_limit ?? 0, throttled: row?.throttled ?? 0 };
   }
 
-  deadCount(): number {
+  private deadCount(): number {
     return this.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM outbox_dead").one().n;
   }
 
@@ -238,6 +238,24 @@ export class Outbox {
       undispatched: this.sql
         .exec<{ n: number }>("SELECT COUNT(*) AS n FROM outbox WHERE dispatched IS NULL")
         .one().n,
+    };
+  }
+
+  /** `GET /state` の `d1` */
+  status(): D1Status {
+    const health = this.host.d1Health();
+    const row = health.row();
+    const now = this.host.now();
+    const counts = this.counts();
+    return {
+      failing: row?.failing === 1,
+      since: row?.since ?? null,
+      error: row?.error ?? null,
+      ...counts,
+      dead: this.deadCount(),
+      ...health.pace(counts.pending, now),
+      outboxLimit: directorThrottleOf(this.host.env()).outboxLimit,
+      dropped: this.dropsOf(usageDay(now)),
     };
   }
 

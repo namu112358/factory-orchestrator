@@ -59,16 +59,16 @@
 
 1. 実装の Routine が、ブランチを送って `/done` を `pr-created` で呼び、オーケストレーターが draft の PR を作る（PR を作る App の値が無いリポジトリでは、作り始める前に `blocked` で止まる。[implement.md](implement.md)）。オーケストレーターは外の番にする（PR を開いた出来事が先に届けば、それで。期限 4 時間。`OUTSIDE_DEADLINE_MS`。切れたらレビューを起こし直す `rereview`。Pullfrog の合否がもう通っていて CI だけを待っているときは、起こし直しても無駄なので起動せず、人の番にする）。
 2. draft のまま、Pullfrog がレビューしてチェック `pullfrog-approval` を付け、CI のチェック `check` も流れる。
-3. どちらかが失敗する（draft の間は、設定に無いチェックが落ちたときも。変更を求めるレビューが付いたときも。両方が通っていても、PR が土台と衝突したときも。Issue #237）と、オーケストレーターは AI の番にし、仕事を `fix` にして、回を 1 つ上げて Routine を起動する（関門は通さない。外の番も AI の番も同じ枠を使う）。
+3. どちらかが失敗する（設定に無いチェックが落ちたときも。変更を求めるレビューが付いたときも。両方が通っていても、PR が土台と衝突したときも。Issue #237）と、オーケストレーターは AI の番にし、仕事を `fix` にして、回を 1 つ上げて Routine を起動する（関門は通さない。外の番も AI の番も同じ枠を使う）。
 4. Routine（[fix.md](fix.md)）は、PR のブランチを取り、土台と衝突していれば土台を merge で取り込んで解き、指摘と落ちた検査を直して（draft のまま）ブランチに送り、指摘のスレッドに返事を書いて、`/done` を `fixed` で呼ぶ。オーケストレーターは外の番に戻す（期限 4 時間。直す前に通った commit は忘れる）。
 5. 2〜4 をくり返す。直しが 3 回（`MAX_FIXES`。土台との衝突だけを理由にした直しは数えず、代わりに 1 時間に 1 回までにする）続いた後に、また失敗したら、オーケストレーターは人の番の前に見直し（`reassess`。[reassess.md](reassess.md)）を起動する。見直しの回は、直しを続ける（`fixed`）・PR を閉じて作り直す（`pr-created`。ブランチの末尾 `-r<n>`）・人に渡す（`blocked`）のどれかを決め、理由を Issue に残す。見直しは Issue ごとに 1 回（`MAX_REASSESS`。決めて終えた回だけを数える）で、続けても作り直しても、その後にまた上限で失敗したら、オーケストレーターは人の番にし、`state:needs-help` を写す。
 6. PR の頭の commit で、`check`・`pr-title`・門のチェック（SonarQube Cloud・Socket・Codacy・CodeScene・Issue の結び `issue-link`・PR の大きさ `pr-size`。`src/flow/core/rules.ts` の `GATE_CHECKS`）と `pullfrog-approval` がどれも成功し、付いたほかのチェックと commit status も全部通ったら（`skipped`・`neutral` も通ったと読む。[director.md](../design/director.md) の「付いたチェックが全部通ったら Ready にする」）、オーケストレーターが PR を Ready for Review にする（Routine は起動しない）。GraphQL の `markPullRequestReadyForReview` を、GitHub への写しのキュー（github-sync）の受け手が呼ぶ。受け手は、呼ぶ前に PR を読み、まだ開いていて、頭がその commit で、draft のときだけ呼ぶ。影のときは呼ばない。オーケストレーターは外の番のまま、人の Approve を待つ（Approve 待ち。Issue #122。期限は持たず、`state:needs-help` にしない。Ready から 24 時間（`APPROVAL_REMIND_MS`）動かなければ、担当者に Slack の DM を 1 回送る。毎時のまとめにも「Approve を待っている PR」として出す。Approve 待ちは関門の枠を使わない）。
 7. Mergify（`.mergify.yml`）は draft を入れない（`-draft`）。Ready になった PR を、Mergify が自分で列に入れ（`merge_protections_settings` の `auto_merge_conditions`。Issue #76）、`queue_rules` の条件（`check`・`pr-title`（PR の題の形）・門のチェック・`pullfrog-approval` の成功・変更を求めるレビューが 0。列の試しの PR でも確かめるマージの条件と規則の成功の条件には `pr-title`・`pullfrog-approval`・門のチェックを置かない。列の試しの PR では付かないことがある・流れるかを確かめていないため）が通ったら squash でマージする。`auto_merge_conditions` は `merge_protections` の規則が無いと効かないので、列に入れる PR に当たる規則を 1 つ置く（成功の条件は `check`）。チェックは付けた App まで縛る（`@github-actions/check`・`@github-actions/pr-title`・`@pullfrog/pullfrog-approval`）。列に入れるのは、このリポジトリのブランチから Routine のアカウントが出した PR で、ブランチの名前は問わない（人の名義の PR は、必須チェックで止める。番人のパス（`CODEOWNERS`）に当たるか、承認の要否のチェック `merge-approval` が成功でない PR は、持ち主の Approve を待つ。版の PR は外す。アカウントの設定を替えたら、`.mergify.yml` も合わせる。[../naming.md](../design/naming.md)）。Routine が bot 向けのコマンドで列に入れることはしない。マージされると、オーケストレーターは「終わり」にする。
-8. Ready の後に push があり、チェックが失敗に変わったら、直す仕事を起動する（draft には戻さない）。
+8. Ready の後にチェックが失敗に変わったら、設定に無いチェックでも、直す仕事を起動する（draft には戻さない。マージの列に入っている間は、設定に無いチェックを読まない）。
 
 決めたこと:
 
-- 合否は `pullfrog-approval`（Pullfrog の App、slug `pullfrog` が付けたものだけ）で読む。名前と slug は `src/flow/core/rules.ts` にある。`pullfrog`（実行そのもののチェック）は合否には数えない（draft の間は、付いたほかのチェックと同じに数えるので、失敗すると直しの回になる）。`pullfrog-approval` が無く `pullfrog` だけが成功したときは、通ったとしない（外の番の期限で起こし直し、2 回で人の番）。
+- 合否は `pullfrog-approval`（Pullfrog の App、slug `pullfrog` が付けたものだけ）で読む。名前と slug は `src/flow/core/rules.ts` にある。`pullfrog`（実行そのもののチェック）は合否には数えない（付いたほかのチェックと同じに数えるので、失敗すると直しの回になる）。`pullfrog-approval` が無く `pullfrog` だけが成功したときは、通ったとしない（外の番の期限で起こし直し、2 回で人の番）。
 - 「指摘あり」は、`pullfrog-approval` の失敗（`failure`・`timed_out`）と、変更を求めるレビュー（`changes_requested`）の両方で受ける。指摘が無いときのレビューの種類（`APPROVED`・`COMMENTED`）は、どちらも番を動かさない。
 - 直しの回数（台帳の `fixes`）は、関門を通って新しく着手するときに 0 に戻す。直した後に通っても戻さない（1 つの PR で 3 回まで。土台との衝突だけを理由にした直しは数えない）。
 - 古い回の `fixed`（期限切れで出し直した後に届いた）は、回の番号が合わないので受け流す。

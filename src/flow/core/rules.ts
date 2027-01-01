@@ -1,18 +1,21 @@
 import { LABELS } from "./labels.ts";
+import { limitMs, limitOf } from "./limits.ts";
 import type { StatusLabel } from "./types.ts";
 
+/** 値の理由・当たると起きることは limits.json にある */
+export const START_DEADLINE_MS = limitMs("start-deadline");
+export const AI_DEADLINE_MS = limitMs("ai-deadline");
+export const OUTSIDE_DEADLINE_MS = limitMs("outside-deadline");
+export const MAX_FIXES = limitOf("max-fixes");
+export const CONFLICT_FIX_GAP_MS = limitMs("conflict-fix-gap");
+export const MAX_REASSESS = limitOf("max-reassess");
+export const WIP_LIMIT = limitOf("wip-per-owner");
+export const MAX_EXPIRED = limitOf("max-expired");
+export const MAX_BLOCKED = limitOf("max-blocked");
+export const MAX_FIRE_WAIT_MS = limitMs("fire-wait");
+export const REQUEUE_HOLD_MS = limitMs("requeue-hold");
+
 const MINUTE_MS = 60_000;
-
-/** 関門を通ってから、Routine が回を取るまでの期限 */
-export const START_DEADLINE_MS = 15 * MINUTE_MS;
-
-/**
- * AI の番の期限（回を取った後）。知らせ（生存）が届くたびに、届いた時刻からこの長さに延ばす。
- * 20 分にした根拠: 本物の otel_events で、同じセッションの道具の結果と API の呼び出しの間隔は、
- * 中央値約 2 秒・99% 点約 42 秒・作業中の最大約 135 秒だった。前景の道具 1 回の長さの上限（Bash の 10 分）に、
- * 生存の間引き（1 分に 1 回）と OTLP の送りの遅れを足しても収まる長さにした（docs/results/cloudflare-factory-poc.md）
- */
-export const AI_DEADLINE_MS = 20 * MINUTE_MS;
 
 /**
  * PR を開いた実装の回が /done を送るまで、PR をその回に任せる長さ。起点は、その PR を初めて見た時刻で、push や生存の
@@ -22,16 +25,6 @@ export const AI_DEADLINE_MS = 20 * MINUTE_MS;
 export const HANDOVER_GRACE_MS = 5 * MINUTE_MS;
 
 const HOUR_MS = 60 * MINUTE_MS;
-
-/**
- * 外の番（PR のレビュー・CI を待つ）の期限。MAX_EXPIRED 回続けて切れたら人の番にする。
- * 4 時間にした根拠: 本番の開発の流れ（Issue 16 本・PR 16 本）を流し直した実測で、PR で何も起きないいちばん長い間は
- * 中央値 160 分・最大 764 分、最初のレビューまでは中央値 5 分・最大 182 分だった。30 分では、ふつうに待っている PR を
- * 起こし直してしまう。4 時間なら、最初のレビューの最大（約 3 時間）を 1 回で待て、2 回（8 時間）は、何も起きない間の
- * 中央値（160 分）の 3 倍になる。最大（約 13 時間）の PR は、2 回めで人の番になりうるが、
- * 頭の commit でチェックが両方通れば、オーケストレーターが人待ちを解いて Approve 待ちに進める（core/plan.ts）
- */
-export const OUTSIDE_DEADLINE_MS = 4 * HOUR_MS;
 
 /**
  * Approve 待ちは期限で人の番にしない（Ready から Approve まで、本番の実測で中央値 53 分・最大 696 分。60 分の期限では、
@@ -44,37 +37,6 @@ export const APPROVAL_REMIND_MS = 24 * HOUR_MS;
  * 人待ちに入るごとに 1 回だけ。その後は毎時のまとめだけ
  */
 export const HUMAN_REMIND_MS = 24 * HOUR_MS;
-
-/**
- * 1 つの PR で起動する直しの回数の上限。これだけ直しても、また失敗したら人の番にする。土台との衝突だけを理由に頼んだ直しは
- * 数えない（土台が進むと起きるもので、PR の中身が直らないことを表さないため）
- */
-export const MAX_FIXES = 3;
-
-/** 土台との衝突だけを理由にした直しを、1 つの PR で続けて頼むときに空ける長さ。前の衝突の直しを頼んだ時刻から数える */
-export const CONFLICT_FIX_GAP_MS = HOUR_MS;
-
-/**
- * 直しが MAX_FIXES に達した後に挟む見直し（仕事 reassess）の、Issue ごとの回数の上限。数えるのは、決めて終えた回（続けて直した
- * fixed・作り直した pr-created）だけ。上限の後は人の番（fix-limit）。続けると決めても直しの回数は数え直さないので、続けた後に
- * また落ちたら人の番になる（何度でも見直して続ける、とならないよう、慎重な側にした）
- */
-export const MAX_REASSESS = 1;
-
-/**
- * 人ごとの作業中の Issue の数の上限の既定（WIP_LIMIT_PER_OWNER。core/ports.ts）。Approve 待ちは数えない。
- * Approve 待ちから直しに戻ると、関門を通らずに枠を使うので、一時的に上限を超えることがある
- */
-export const WIP_LIMIT = 3;
-
-/** この回数だけ期限切れが続いたら人の番にする（着手しない期限切れ・着手した後に黙った期限切れを、それぞれ数える） */
-export const MAX_EXPIRED = 2;
-
-/**
- * 同じ仕事の回がこの回数だけ続けて blocked で終えたら、答え待ちでなく助けの人待ち（answer-loop）にする（答えても同じ所で
- * 止まり続けるのは、問いと答えのやり取りでは片付かない）
- */
-export const MAX_BLOCKED = 3;
 
 /**
  * オーケストレーターが付ける・外すことのある、状態と番を表すラベル。写しの受け手が受けてよいラベルの検査に使う。
@@ -93,12 +55,6 @@ export const WRITTEN_LABELS: readonly StatusLabel[] = [
   LABELS.implement,
   LABELS.human,
 ];
-
-/**
- * 起動を待つ長さの上限。起動の上限（429）や 5xx で /fire を遅らせている回は、着手の期限で出し直さずに待つが、
- * 最初に起動を試みてからこの長さを過ぎたら、起動をあきらめて人の番にする（state:needs-help を写す）
- */
-export const MAX_FIRE_WAIT_MS = 60 * MINUTE_MS;
 
 /**
  * .github/workflows/pr-title.yml のジョブ（PR の題の形）。Mergify の列の試しの PR では流さない（skipped）ので、
@@ -169,6 +125,20 @@ export const GATE_CHECKS: readonly {
   { name: "pr-size", appSlug: "github-actions", release: false },
 ];
 
+export const CODACY_BOT = "codacy-production[bot]";
+
+/**
+ * 始めたレビューのスレッドを指摘に数える bot。レビュー役（REVIEW_CHECK の App）は、ここに無くても数える。すべての bot にすると、
+ * オーケストレーター自身とマージの列の書き込みまで数え、GATE_CHECKS の App だけにすると、GitHub Advanced Security を落とす
+ */
+export const FINDING_BOTS: readonly string[] = [
+  CODACY_BOT,
+  "codescene-access[bot]",
+  "sonarqubecloud[bot]",
+  "github-advanced-security[bot]",
+  "qltysh[bot]",
+];
+
 /**
  * PR の危なさを Claude に判定させるジョブ（GitHub Actions）。危ないという判定でも成功で終わり、失敗は、判定できなかったことを表す。
  * 続けて落ちたら知らせる（src/reconcile/judge-watch.ts）
@@ -186,12 +156,6 @@ export const BODY_CHECKS: readonly string[] = [TITLE_CHECK_NAME, "issue-link", "
  * `.mergify.yml` の `author=` を、これに合わせる（test/core/harden.test.ts が確かめる）。Mergify の設定は変数を読めないので、両方に書く。
  */
 export const ROUTINE_PR_AUTHOR = "n-factory-orchestrator[bot]";
-
-/**
- * オーケストレーターが土台の取り込み（update-branch）を頼んでから、頭の commit が替わるのを待つ長さ。GitHub の取り込みは数秒で済むので、
- * 過ぎても替わらなければ、取り込めなかったとして人待ちにする
- */
-export const REQUEUE_HOLD_MS = 10 * MINUTE_MS;
 
 /**
  * AI が作った PR の CI とレビューが通ってから、門のチェック（GATE_CHECKS）のどれかが付かないまま、この長さが過ぎたら、オーケストレーターが頭の

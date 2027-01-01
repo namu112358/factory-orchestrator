@@ -117,7 +117,7 @@ export function PolicyDialog(props: Props) {
 
 /** 押したボタンは案の下にある。替わった案を、知らせから順に読めるようにする */
 const focus = (box: HTMLElement | null) => box?.focus();
-function Notes({ note, error }: Readonly<{ note: string | null; error: Error | null }>) {
+export function Notes({ note, error }: Readonly<{ note: string | null; error: Error | null }>) {
   if (note === null && error === null) return null;
   return (
     <div ref={focus} tabIndex={-1} className="grid gap-2 outline-none">

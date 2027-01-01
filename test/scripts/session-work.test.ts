@@ -24,7 +24,7 @@ describe("今の作業を伝える（scripts/session-work.ts）", () => {
   it("種類・題・セッションを、origin のリポジトリの口に送る", async () => {
     const p = ports();
     const sent = await tellWork(["--kind", "survey", "--title", "調べる"], env, p);
-    assert.deepEqual(sent, { ok: true, answer: "answer" });
+    assert.deepEqual(sent, { ok: true, status: 200, answer: "answer" });
     assert.deepEqual(p.asked, [
       {
         url: "https://worker.example/r/o/r/work",
@@ -41,7 +41,7 @@ describe("今の作業を伝える（scripts/session-work.ts）", () => {
 
   it("断られた答えを返す", async () => {
     const sent = await tellWork(["--kind", "fix", "--title", "直す"], env, ports(401));
-    assert.deepEqual(sent, { ok: false, answer: "HTTP 401: answer" });
+    assert.deepEqual(sent, { ok: false, status: 401, answer: "HTTP 401: answer" });
   });
 
   it("種類が無い・違うときは一覧を、送り先が無いときは理由を出し、送らない", async () => {

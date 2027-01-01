@@ -69,4 +69,4 @@ PR の題は `<種類>(<scope>): <題>` の形にします。版と変更履歴�
 
 ## 配り
 
-Cloudflare へ配るのは、GitHub Actions の Deploy だけです。版の PR を人がマージすると版（Release）ができ、並べた Worker すべてに配ります。当てていないマイグレーションがあるときだけ、人の承認を待ちます。Worker の値と秘密の値は、Worker ごとの GitHub の環境に置き、リポジトリには書きません。
+Cloudflare へ配るのは、GitHub Actions の Deploy だけです。版の PR を人がマージすると版（Release）ができ、並べた Worker すべてに配ります。データベースの変更は、持ち主が版の PR をマージする前に見ます。配りの途中では、人の承認を待ちません。Worker の値と秘密の値は、Worker ごとの GitHub の環境に置き、リポジトリには書きません。

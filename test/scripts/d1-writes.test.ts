@@ -413,6 +413,23 @@ describe("priorMigrations", () => {
     ]);
     assert.throws(() => priorMigrations(files, "x.sql"), /マイグレーションの名前/u);
   });
+
+  it("14 桁の番号は、4 桁の後に、時刻の順で並べる", () => {
+    const files = [
+      "20270102000000_d.sql",
+      "20270101084501_c.sql",
+      "0089_a.sql",
+      "20270101084500_b.sql",
+      "0088_z.sql",
+    ];
+    assert.deepEqual(priorMigrations(files, "migrations/20270102000000_d.sql"), [
+      "0088_z.sql",
+      "0089_a.sql",
+      "20270101084500_b.sql",
+      "20270101084501_c.sql",
+    ]);
+    assert.deepEqual(priorMigrations(files, "0089_a.sql"), ["0088_z.sql"]);
+  });
 });
 
 describe("行数の入力", () => {

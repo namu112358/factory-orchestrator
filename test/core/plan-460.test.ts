@@ -447,7 +447,9 @@ describe("取り込みを頼まないとき", () => {
   });
 
   it("AI の回が動いている間は、その回に任せる", () => {
-    const fix = run({ run: 2, job: "fix", pr: 20, sha: SHA_A, requestedAt: NOW - MIN });
+    const at = NOW - MIN;
+    const times = { requestedAt: at, firedAt: at, claimedAt: at };
+    const fix = run({ run: 2, job: "fix", pr: 20, sha: SHA_A, ...times });
     const p = plan(ledger({}, fix), observed(), NOW);
     assert.deepEqual(updates(p), []);
     assert.equal(p.phase, "fixing");
