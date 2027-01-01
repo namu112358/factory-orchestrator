@@ -67,7 +67,7 @@ import type { Remake, RemakeMove, RemakeSource } from "./core/remake.ts";
 import { D1WriteError, Outbox } from "./outbox.ts";
 import { knownGates } from "./plan-gates.ts";
 import { ownerSignals } from "./plan-owner.ts";
-import { claimOwnerOf, withAssessed } from "./plan-views.ts";
+import { claimViews, withAssessed } from "./plan-views.ts";
 import { PlanEngine, type PlanView } from "./plan.ts";
 import type { OutboxRecord } from "./records.ts";
 import { RemakeStore } from "./remake-store.ts";
@@ -224,7 +224,7 @@ export class Director extends DurableObject<Env> {
       runOwner: (issue) => self.owners.runOwner(issue),
       accountRest: () => self.accountRest,
       pulls: () => self.pulls,
-      claimOwner: (claim) => claimOwnerOf(self.meter.sql, claim),
+      ...claimViews(self.meter.sql),
     });
   }
 

@@ -14,6 +14,7 @@ import {
   restBody,
   splitComment,
   splitOrder,
+  splitOriginOf,
   splitsAlone,
 } from "../../src/flow/core/split.ts";
 import { splitRequestOf } from "../../src/github/core/split-approval.ts";
@@ -188,8 +189,24 @@ describe("案のコメントと本文", () => {
 
   it("子の本文に、照らすための印と元の Issue を書く", () => {
     const [first] = parsedPlan(plan()).children;
-    assert.match(childBody(7, id, first!), /^<!-- routines-metrics:split-child issue=7 .*key=api/u);
+    assert.match(
+      childBody(7, id, first!, true),
+      /^<!-- routines-metrics:split-child issue=7 .*key=api/u,
+    );
   });
+});
+
+it("子の、元の Issue を書いた人を信頼できたと読むのは、作るときに 2 行めへ残した印だけ", () => {
+  const id = "0123456789ab";
+  const [first] = parsedPlan(plan()).children;
+  const trusted = childBody(7, id, first!, true);
+  const without = childBody(7, id, first!, false);
+  assert.equal(splitOriginOf(trusted), "trusted");
+  assert.equal(splitOriginOf(trusted.replaceAll("\n", "\r\n")), "trusted");
+  assert.equal(splitOriginOf(without), "untrusted");
+  assert.equal(splitOriginOf(`${without}\n${trusted.split("\n")[1]}`), "untrusted");
+  assert.equal(splitOriginOf(`## 目的\n${trusted}`), "untrusted");
+  assert.equal(splitOriginOf("ふつうの本文"), null);
 });
 
 describe("childPriority", () => {

@@ -26,12 +26,8 @@ import { failingOf, halted, passed } from "../../../src/director/core/pull-state
 import { LABELS } from "../../../src/flow/core/labels.ts";
 import type { DoneOutcome, Job, Phase } from "../../../src/flow/core/types.ts";
 import { maybeReady } from "../../../src/github/core/attended.ts";
-import {
-  carryConflict,
-  nextConflictSha,
-  type Observed,
-  type ObservedPull,
-} from "../../../src/github/core/observe.ts";
+import { carryConflict, nextConflictSha } from "../../../src/github/core/carry-conflict.ts";
+import type { Observed, ObservedPull } from "../../../src/github/core/observe.ts";
 import { afterWrites, check, HOUR, MIN, observed, PENDING, pull, T0 } from "./plan-fixtures.ts";
 
 type World = {

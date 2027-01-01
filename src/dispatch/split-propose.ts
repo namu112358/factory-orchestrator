@@ -45,7 +45,11 @@ function misfit(plan: SplitPlan, parent: number | null): Response | null {
 }
 
 /** 書いた人を、自動で拾うときと同じに信頼できるか。確かめられなければ false */
-async function trusts({ standing }: SplitIssue, env: Env, deps: Deps): Promise<boolean> {
+export async function trusts(
+  { standing }: Pick<SplitIssue, "standing">,
+  env: Env,
+  deps: Deps,
+): Promise<boolean> {
   if (standing.trusted || standing.login === null) return standing.trusted;
   const options = { timeoutMs: CALL_TIMEOUT_MS };
   return (await fetchWriter(env, standing.login, deps.fetch as typeof fetch, options)) === true;
