@@ -1,19 +1,21 @@
 /**
  * 会話で進めた PR（人と進めるセッションが、オーケストレーターの App に作らせたもの）の今の姿。ブランチの名前から Issue を引けないので、
  * PR の番号をそのまま台帳の番号にする（GitHub の Issue と PR は番号が重ならない）。
- * 中身は会話が進めるので、直しの決め手は土台との衝突だけ（CI とレビューは通ったものとして渡す）。CI とレビューと門のチェックを
- * 読むのは、draft を Ready にしてよいかを決めるときだけ
+ * 中身は会話が進めるので、直しの決め手は土台との衝突だけ（CI とレビューは通ったものとして渡す）。CI とレビューと門のチェックは、
+ * draft を Ready にしてよいかと、Ready の後に通っていないものが残っていることを人に知らせるかを決めるのにだけ読む
  */
 import { LABELS } from "../../flow/core/labels.ts";
+import { inQueue } from "../../repository/core/merge-queue.ts";
 import {
   DEFAULT_NAMING,
   matchBranch,
   type Naming,
   safeBranch,
 } from "../../repository/core/naming.ts";
-import type { Check } from "./check-state.ts";
+import { type Check, queueRunOf } from "./check-state.ts";
 import { ownPull } from "./github.ts";
 import {
+  countedRuns,
   type Observed,
   type ObservedPull,
   readChangesRequested,
@@ -86,22 +88,44 @@ export function readAttended(json: unknown, naming: Naming = DEFAULT_NAMING): Ob
   };
 }
 
-const openDraft = (pull: ObservedPull): boolean =>
-  pull.state === "open" && pull.draft && pull.attended?.outside !== true;
+type WithPull = Observed & { pull: ObservedPull };
 
 const unconflicted = (pull: ObservedPull): boolean => !pull.conflict && !pull.conflictPending;
 
+/** チェックを読む PR か。next:human は「自動で触らない」印なので、Ready にも、知らせもしない */
+function readable(observed: Observed): observed is WithPull {
+  const { pull, labels } = observed;
+  if (pull?.state !== "open" || labels.includes(LABELS.human)) return false;
+  return pull.attended?.outside !== true && unconflicted(pull);
+}
+
+/** Ready の後に、通っていないチェックが残っていないかを読む PR か */
+export const maybeLeft = (observed: Observed): observed is WithPull =>
+  readable(observed) && !observed.pull.draft;
+
 /**
- * Ready にしてよいか決めるために、チェックとレビューを読む draft か。next:human は「自動で触らない」印なので、Ready にもしない。
+ * Ready にしてよいか決めるために、チェックとレビューを読む draft か。
  * wasReady: 一度 Ready になった頭の commit か（今 draft なら人が戻したので、同じ頭では、また Ready にしない）
  */
 export function maybeReady(
   observed: Observed,
   wasReady: (sha: string) => boolean,
-): observed is Observed & { pull: ObservedPull } {
-  const { pull, labels } = observed;
-  if (pull === null || labels.includes(LABELS.human)) return false;
-  return openDraft(pull) && unconflicted(pull) && !wasReady(pull.headSha);
+): observed is WithPull {
+  return readable(observed) && observed.pull.draft && !wasReady(observed.pull.headSha);
+}
+
+/**
+ * Ready の後に、頭の commit に通っていないチェックが残っているか（数えるものは readChecks）。全部通っていれば null。
+ * 列に入っている間は、知らせず（unfinished を立てない）、もう知らせた人待ちも解かない（ready は false）
+ */
+export function leftChecks(
+  checks: unknown,
+  naming: Naming = DEFAULT_NAMING,
+): Pick<ObservedPull, "checksMovedAt" | "attended"> | null {
+  const { ci, review, checksMovedAt } = readChecks(checks, naming, [], false);
+  if ([ci, review].every((c) => c.state === "success") && ci.unread !== true) return null;
+  const queued = inQueue(queueRunOf(countedRuns(checks, naming).runs, naming.mergeQueue));
+  return { checksMovedAt, attended: { quietAt: null, ready: false, unfinished: !queued } };
 }
 
 /**

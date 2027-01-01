@@ -6,7 +6,14 @@ import { RequestError } from "@octokit/request-error";
 
 import type { Naming } from "../repository/core/naming.ts";
 import type { GithubClient } from "./client.ts";
-import { countedHead, maybeReady, readAttended, readyToReview } from "./core/attended.ts";
+import {
+  countedHead,
+  leftChecks,
+  maybeLeft,
+  maybeReady,
+  readAttended,
+  readyToReview,
+} from "./core/attended.ts";
 import { withoutOwn } from "./core/draft-check.ts";
 import { needsLinkedRead } from "./core/linked-read.ts";
 import {
@@ -18,6 +25,7 @@ import {
   needsReopenRead,
   observe,
   type Observed,
+  type ObservedPull,
   pickPull,
   type PullRow,
   type Reads,
@@ -472,6 +480,17 @@ type AttendedFrom = Via & {
   touchSha: string | null;
 };
 
+/** Ready の後に、通っていないチェックが残っているか（チェックと commit status をページごとに 1 回読む） */
+async function readLeft(
+  observed: Observed & { pull: ObservedPull },
+  naming: Naming,
+  reader: Reader,
+): Promise<{ observed: Observed; detail: string | null }> {
+  const { checks, detail } = await readAllChecks(observed.pull, reader);
+  const pull = { ...observed.pull, ...leftChecks(checks, naming) };
+  return { observed: { ...observed, pull }, detail };
+}
+
 /** 会話で進めた draft の PR を、Ready にしてよいか（チェックと commit status（ページごとに 1 回）とレビュー（1 回）と、権限を聞いた回数だけ読む） */
 async function readReady(
   observed: Observed,
@@ -479,6 +498,7 @@ async function readReady(
   { isWriter, wasReady, knownGates }: AttendedFrom,
   { reader, count }: { reader: Reader; count: { calls: number } },
 ): Promise<{ observed: Observed; detail: string | null }> {
+  if (maybeLeft(observed)) return readLeft(observed, naming, reader);
   if (!maybeReady(observed, wasReady)) return { observed, detail: null };
   const { pull } = observed;
   const { reads, detail } = await readPullDetail(pull, knownGates, reader);
@@ -502,7 +522,7 @@ async function readAttendedTouch(
   return { counted: true, files: await readFiles({ number: pr, headSha }, reader) };
 }
 
-/** 会話で進めた PR の今の姿を読む（1 回。Ready にしうる draft なら、チェックとレビューも、頭が替わっていれば変更ファイルも読む） */
+/** 会話で進めた PR の今の姿を読む（1 回。Ready にしうる draft ならチェックとレビューも、Ready の後ならチェックも、頭が替わっていれば変更ファイルも読む） */
 export function readAttendedPull(
   env: ReadEnv,
   pr: number,
