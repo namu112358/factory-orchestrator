@@ -13,7 +13,7 @@ import { dirname, join } from "node:path";
 import { text } from "node:stream/consumers";
 
 import { findings, git, loggedBranches, record, storeDir, verdictOf } from "./findings.mjs";
-import { repositoryAt } from "./local-ci/scripts/worker.mjs";
+import { askWorker, repositoryAt } from "./local-ci/scripts/worker.mjs";
 import { isMain } from "./owner-guard.mjs";
 import { branchAt, RECORD_NAME } from "./prereview-record.mjs";
 
@@ -65,6 +65,14 @@ function branchOf(dir, sha) {
 }
 
 /**
+ * 別の clone の合否は手元に無い。もう origin にあるなら合格とみなす（prereview-push.mjs の reviewState と同じ）
+ * @param {string} dir
+ * @param {string} branch
+ */
+const sideAtOrigin = (dir, branch) =>
+  git(dir, ["rev-parse", "--verify", "-q", `refs/remotes/origin/${branch}`]) === null ? "first" : "again";
+
+/**
  * どちらの側の自己レビューか。セッションの記憶では、会話の要約や引き継ぎの後に取り違えるので、手元の記録で決める
  * @param {string} dir
  * @param {string} branch
@@ -72,11 +80,7 @@ function branchOf(dir, sha) {
  */
 function sideOf(dir, branch) {
   const last = findings(dir, branch).findLast((f) => f.kind === "review" && f.name === RECORD_NAME);
-  if (last === undefined) {
-    // 別の clone の合否は手元に無い。もう origin にあるなら合格とみなす（prereview-push.mjs の reviewState と同じ）
-    const pushed = git(dir, ["rev-parse", "--verify", "-q", `refs/remotes/origin/${branch}`]);
-    return pushed === null ? "first" : "again";
-  }
+  if (last === undefined) return sideAtOrigin(dir, branch);
   if (last.verdict === "stop") throw new Error("差し戻しの後の見せ直しでは、自己レビューをしない");
   if (selfReviewOf(dir, last.head)?.verdict === "stop") {
     throw new Error("自己レビューだけが見つけた指摘の後の見せ直しでは、自己レビューをしない");
@@ -84,20 +88,23 @@ function sideOf(dir, branch) {
   return "again";
 }
 
+/** @param {string} dir */
+async function workerAnswer(dir) {
+  const worker = process.env.FACTORY_WORKER_URL;
+  const name = repositoryAt(dir);
+  if (!worker || !name) throw new Error("聞く先（FACTORY_WORKER_URL と origin）が分からない");
+  const init = { signal: AbortSignal.timeout(ASK_TIMEOUT_MS), redirect: /** @type {const} */ ("error") };
+  const response = await askWorker(worker, `${name}/self-review`, init, fetch);
+  if (!response.ok) throw new Error(`Worker が ${response.status} で答えた`);
+  return response.json();
+}
+
 /**
  * @param {string} dir
  * @param {"first" | "again"} side
  */
 async function assertWanted(dir, side) {
-  const worker = process.env.FACTORY_WORKER_URL;
-  const name = repositoryAt(dir);
-  if (!worker || !name) throw new Error("聞く先（FACTORY_WORKER_URL と origin）が分からない");
-  // 環境の値に、リポジトリの頭（/r/<owner>/<name>）まで入れてあることがある
-  const base = worker.replace(/(?:\/r\/[^/]+\/[^/]+)?\/?$/u, "");
-  const init = { signal: AbortSignal.timeout(ASK_TIMEOUT_MS), redirect: /** @type {const} */ ("error") };
-  const response = await fetch(`${base}/r/${name}/self-review`, init);
-  if (!response.ok) throw new Error(`Worker が ${response.status} で答えた`);
-  const answer = await response.json();
+  const answer = await workerAnswer(dir);
   if (answer?.[side] !== true) throw new Error(`Worker が「しない」と答えた（${side}）`);
 }
 

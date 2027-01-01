@@ -33,8 +33,7 @@ function fakeRepo() {
   return { dir, head: commit(dir) };
 }
 
-type Answer = { first: unknown; again: unknown };
-const BOTH: Answer = { first: true, again: true };
+const BOTH = { first: true, again: true };
 const answering =
   (body: unknown, status = 200): RequestListener =>
   (_request, response) => {
@@ -57,12 +56,10 @@ after(() => {
   server.close();
 });
 
+type Place = { dir: string; body?: string; url?: string };
 /** 書いた本人と同じに、コマンドとして流す */
-async function run(dir: string, args: string[], body = "", url: string | undefined = worker.url) {
-  const env = {
-    PATH: process.env["PATH"],
-    ...(url === undefined ? {} : { FACTORY_WORKER_URL: url }),
-  };
+async function run(args: string[], { dir, body = "", url = worker.url }: Place) {
+  const env = { PATH: process.env["PATH"], FACTORY_WORKER_URL: url };
   const child = spawn(process.execPath, [SCRIPT, ...args], { cwd: dir, env });
   let stderr = "";
   child.stderr.on("data", (chunk) => (stderr += String(chunk)));
@@ -72,18 +69,16 @@ async function run(dir: string, args: string[], body = "", url: string | undefin
 }
 
 /** 聞く先の答えを替えて、始まりを流す */
-async function startWith(answer: RequestListener, dir: string, url?: string) {
+async function startWith(answer: RequestListener, place: Place) {
   worker.answer = answer;
   worker.asked = [];
-  try {
-    return await run(dir, ["start"], "", url);
-  } finally {
-    worker.answer = answering(BOTH);
-  }
+  const result = await run(["start"], place);
+  worker.answer = answering(BOTH);
+  return result;
 }
 
 /** レビュー役の返事を、フックに届く形で渡す */
-const review = (dir: string, head: string, verdict: "pass" | "stop") =>
+const review = ({ dir, head }: ReturnType<typeof fakeRepo>, verdict: "pass" | "stop") =>
   handle(
     {
       hook_event_name: "SubagentStop",
@@ -103,8 +98,8 @@ describe("自己レビューの記録（self-review）", () => {
   it("始まりの時刻を 1 行めに置き、レビュー役と違う名前で、見た commit に 1 件残す", async () => {
     const { dir, head } = fakeRepo();
     const began = Date.now();
-    assert.deepEqual(await run(dir, ["start"]), OK);
-    assert.deepEqual(await run(dir, ["stop"], "- a.ts:1 — テストが無い\n"), OK);
+    assert.deepEqual(await run(["start"], { dir }), OK);
+    assert.deepEqual(await run(["stop"], { dir, body: "- a.ts:1 — テストが無い\n" }), OK);
     const [found, ...rest] = findings(dir, "work");
     assert.deepEqual(rest, []);
     assert.deepEqual(
@@ -120,8 +115,8 @@ describe("自己レビューの記録（self-review）", () => {
 
   it("合格でも、レビュー役の合格が無い commit の push は断られる", async () => {
     const { dir, head } = fakeRepo();
-    await run(dir, ["start"]);
-    assert.deepEqual(await run(dir, ["pass"], "止める指摘は無い"), OK);
+    await run(["start"], { dir });
+    assert.deepEqual(await run(["pass"], { dir, body: "止める指摘は無い" }), OK);
     assert.equal(verdictOf(dir, head), null);
     const line = `refs/heads/work ${head} refs/heads/work ${"0".repeat(40)}\n`;
     assert.match(refusal(dir, line, false) ?? "", /合格が無い/u);
@@ -129,43 +124,43 @@ describe("自己レビューの記録（self-review）", () => {
 
   it("レビュー役の結果が先にある commit では、短い SHA で渡しても、始まりも結果も断る", async () => {
     const { dir, head } = fakeRepo();
-    await run(dir, ["start"]);
+    await run(["start"], { dir });
     saveVerdict(dir, head, "stop");
     for (const args of [["start"], ["pass"], ["stop", head.slice(0, 8)]])
-      refused(await run(dir, args, "x"), /レビュー役の結果がもうある/u);
+      refused(await run(args, { dir, body: "x" }), /レビュー役の結果がもうある/u);
     assert.deepEqual(findings(dir, "work"), []);
   });
 
   it("始まりの無い結果・同じ commit への 2 回めの結果は断る。足した commit は、始めからやり直す", async () => {
     const { dir } = fakeRepo();
-    refused(await run(dir, ["pass"], "x"), /始まりが無い/u);
-    await run(dir, ["start"]);
-    assert.deepEqual(await run(dir, ["pass"], "1 回め"), OK);
+    refused(await run(["pass"], { dir, body: "x" }), /始まりが無い/u);
+    await run(["start"], { dir });
+    assert.deepEqual(await run(["pass"], { dir, body: "1 回め" }), OK);
     git(dir, "checkout", "-q", "-b", "other");
-    refused(await run(dir, ["stop"], "2 回め"), /自己レビューの結果がもうある/u);
-    refused(await run(dir, ["start"]), /自己レビューの結果がもうある/u);
+    refused(await run(["stop"], { dir, body: "2 回め" }), /自己レビューの結果がもうある/u);
+    refused(await run(["start"], { dir }), /自己レビューの結果がもうある/u);
     commit(dir);
-    refused(await run(dir, ["pass"], "x"), /始まりが無い/u);
+    refused(await run(["pass"], { dir, body: "x" }), /始まりが無い/u);
     assert.equal(findings(dir, "work").length, 1);
     assert.deepEqual(findings(dir, "other"), []);
   });
 
   it("始まりを 2 回流しても、初めの時刻のまま", async () => {
     const { dir } = fakeRepo();
-    await run(dir, ["start"]);
+    await run(["start"], { dir });
     const between = new Date().toISOString();
-    assert.deepEqual(await run(dir, ["start"]), OK);
-    await run(dir, ["pass"], "x");
+    assert.deepEqual(await run(["start"], { dir }), OK);
+    await run(["pass"], { dir, body: "x" });
     const [, startedAt = ""] = /start=(\S+)/u.exec(findings(dir, "work")[0].output) ?? [];
     assert.ok(startedAt !== "" && startedAt <= between);
   });
 
   it("空の本文・知らない commit・知らない言葉は、残さずに断る", async () => {
     const { dir } = fakeRepo();
-    await run(dir, ["start"]);
-    refused(await run(dir, ["pass"], " \n"), /本文が空/u);
-    refused(await run(dir, ["start", "none"]), /commit が見つからない/u);
-    refused(await run(dir, ["ok"], "x"), /使い方/u);
+    await run(["start"], { dir });
+    refused(await run(["pass"], { dir, body: " \n" }), /本文が空/u);
+    refused(await run(["start", "none"], { dir }), /commit が見つからない/u);
+    refused(await run(["ok"], { dir, body: "x" }), /使い方/u);
     assert.deepEqual(findings(dir, "work"), []);
   });
 
@@ -173,12 +168,13 @@ describe("自己レビューの記録（self-review）", () => {
     const { dir } = fakeRepo();
     git(dir, "checkout", "-q", "--detach");
     commit(dir);
-    refused(await run(dir, ["start"]), /ブランチが無い/u);
+    refused(await run(["start"], { dir }), /ブランチが無い/u);
   });
 });
 
 /** 始まりが残っていれば、結果を渡せる */
-const leftNoStart = async (dir: string) => refused(await run(dir, ["pass"], "x"), /始まりが無い/u);
+const leftNoStart = async ({ dir }: Place) =>
+  refused(await run(["pass"], { dir, body: "x" }), /始まりが無い/u);
 
 describe("自己レビューをするか（self-review の start）", () => {
   it("Worker が「しない」・404・500・形の違う答え・転送を返せば、始まりを残さず断る", async () => {
@@ -197,67 +193,59 @@ describe("自己レビューをするか（self-review の start）", () => {
       [redirect, /記録しなかった/u],
     ];
     for (const [answer, reason] of answers) {
-      refused(await startWith(answer, dir), reason);
+      refused(await startWith(answer, { dir }), reason);
       assert.deepEqual(worker.asked, ["/r/o/r/self-review"]);
-      await leftNoStart(dir);
+      await leftNoStart({ dir });
     }
   });
 
   it("Worker が答えない・届かない・聞く先が無いときも、始まりを残さず断る", async () => {
     const { dir } = fakeRepo();
-    refused(await startWith(() => {}, dir), /記録しなかった/u);
-    refused(await run(dir, ["start"], "", "http://127.0.0.1:1"), /記録しなかった/u);
-    refused(await run(dir, ["start"], "", ""), /FACTORY_WORKER_URL/u);
-    await leftNoStart(dir);
+    refused(await startWith(() => {}, { dir }), /記録しなかった/u);
+    refused(await run(["start"], { dir, url: "http://127.0.0.1:1" }), /記録しなかった/u);
+    refused(await run(["start"], { dir, url: "" }), /FACTORY_WORKER_URL/u);
+    await leftNoStart({ dir });
   });
 
   it("環境の値にリポジトリの頭が入っていても、作業中のリポジトリのことを聞く", async () => {
     const { dir } = fakeRepo();
-    assert.deepEqual(await startWith(answering(BOTH), dir, `${worker.url}/r/x/y/`), OK);
+    assert.deepEqual(await startWith(answering(BOTH), { dir, url: `${worker.url}/r/x/y/` }), OK);
     assert.deepEqual(worker.asked, ["/r/o/r/self-review"]);
   });
 
   it("記録が無ければ最初の 1 回、origin にブランチがあるか合格の後なら見せ直しとして聞く", async () => {
     const onlyAgain = answering({ first: false, again: true });
     const onlyFirst = answering({ first: true, again: false });
-    const fresh = fakeRepo();
-    assert.deepEqual(await startWith(onlyFirst, fresh.dir), OK);
+    assert.deepEqual(await startWith(onlyFirst, fakeRepo()), OK);
 
     const elsewhere = fakeRepo();
     git(elsewhere.dir, "update-ref", "refs/remotes/origin/work", elsewhere.head);
-    refused(await startWith(onlyFirst, elsewhere.dir), /（again）/u);
-    assert.deepEqual(await startWith(onlyAgain, elsewhere.dir), OK);
+    refused(await startWith(onlyFirst, elsewhere), /（again）/u);
+    assert.deepEqual(await startWith(onlyAgain, elsewhere), OK);
 
     const passed = fakeRepo();
-    review(passed.dir, passed.head, "pass");
+    review(passed, "pass");
     commit(passed.dir);
-    refused(await startWith(onlyFirst, passed.dir), /（again）/u);
-    assert.deepEqual(await startWith(onlyAgain, passed.dir), OK);
+    refused(await startWith(onlyFirst, passed), /（again）/u);
+    assert.deepEqual(await startWith(onlyAgain, passed), OK);
   });
 
-  it("差し戻しの後の見せ直しでは、Worker に聞かずに断る。その後に合格すれば、また聞く", async () => {
-    const { dir, head } = fakeRepo();
-    review(dir, head, "stop");
-    const fixed = commit(dir);
-    refused(await startWith(answering(BOTH), dir), /差し戻しの後/u);
-    assert.deepEqual(worker.asked, []);
-    await leftNoStart(dir);
-    review(dir, fixed, "pass");
-    commit(dir);
-    assert.deepEqual(await startWith(answering(BOTH), dir), OK);
-  });
-
-  it("自己レビューだけが差し戻した commit の直しでは断り、その直しが合格すれば、また聞く", async () => {
-    const { dir, head } = fakeRepo();
-    await run(dir, ["start"]);
-    assert.deepEqual(await run(dir, ["stop"], "- a.ts:1 — 壊れる — 困る"), OK);
-    review(dir, head, "pass");
-    const fixed = commit(dir);
-    refused(await startWith(answering(BOTH), dir), /自己レビューだけが見つけた/u);
-    assert.deepEqual(worker.asked, []);
-    await leftNoStart(dir);
-    review(dir, fixed, "pass");
-    commit(dir);
-    assert.deepEqual(await startWith(answering(BOTH), dir), OK);
+  it("差し戻しの後と、自己レビューだけが差し戻した後の見せ直しでは、Worker に聞かずに断る。その後に合格すれば、また聞く", async () => {
+    for (const [verdict, reason] of [
+      ["stop", /差し戻しの後/u],
+      ["pass", /自己レビューだけが見つけた/u],
+    ] as const) {
+      const { dir, head } = fakeRepo();
+      await run(["start"], { dir });
+      if (verdict === "pass") await run(["stop"], { dir, body: "- a.ts:1 — 壊れる — 困る" });
+      review({ dir, head }, verdict);
+      const fixed = commit(dir);
+      refused(await startWith(answering(BOTH), { dir }), reason);
+      assert.deepEqual(worker.asked, []);
+      await leftNoStart({ dir });
+      review({ dir, head: fixed }, "pass");
+      commit(dir);
+      assert.deepEqual(await startWith(answering(BOTH), { dir }), OK);
+    }
   });
 });

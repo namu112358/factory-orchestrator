@@ -260,9 +260,8 @@ export function report(root, api = ghApi) {
     if (pulls === null) return true;
     if (pulls.length === 0) return false;
     const { number } = pulls[0];
-    const isSame = sent.number === number;
-    const from = isSame ? sent.from : (sent.next ?? sent.to);
-    const activeFrom = isSame ? sent.active.from : sent.active.to;
+    const start = (/** @type {Range} */ range) => (sent.number === number ? range.from : range.to);
+    const [from, activeFrom] = [start({ ...sent, to: sent.next ?? sent.to }), start(sent.active)];
     const held = heldFrom(all);
     const shown = all.filter((f, i) => i >= from && (f.name !== SELF_REVIEW || i < held));
     const body = commentBody(shown, marker, active.slice(activeFrom));
