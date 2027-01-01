@@ -1,17 +1,21 @@
 /** AI の回が作った PR に next:human を付ける・外すのを、受け口・偽の GitHub・台帳まで通す。値はすべて作り物 */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { OUTSIDE_DEADLINE_MS } from "../../src/flow/core/rules.ts";
 import { deliver } from "./support/attended.ts";
 import { Factory } from "./support/factory.ts";
 import {
   checks,
   fires,
+  GO,
   implemented,
   labelWrites,
   poke,
   PR,
   pullOf,
+  put,
   SHA,
+  sweepOver,
 } from "./support/plan-flow.ts";
 import { clearRecords } from "./support/records.ts";
 
@@ -104,5 +108,19 @@ describe("AI の回が作った PR の next:human", () => {
     expect(fires(f, 8504)).toHaveLength(2);
     expect(await f.stub.heldByAi(8504)).toBe(true);
     expect(labelWrites(f, 8504), "Issue の state:working に触らない").toHaveLength(written);
+  });
+
+  it("空けた枠がほかの仕事で埋まっていたら、外した後の起こし直しは待たせる", async () => {
+    const f = await Factory.create("live");
+    f.extraVars = { WIP_LIMIT_PER_OWNER: "1" };
+    await implemented(f, 8505);
+    await hold(f, 8505, true);
+    await f.advance(OUTSIDE_DEADLINE_MS + 60_000);
+    await sweepOver(f, 8505);
+    await put(f, [8506], GO);
+    expect(fires(f, 8506), "止めた PR の枠で始まる").toHaveLength(1);
+    await hold(f, 8505, false);
+    expect(fires(f, 8505)).toHaveLength(1);
+    expect(await f.planOf(8505)).toMatchObject({ turn: "waiting", job: "rereview" });
   });
 });

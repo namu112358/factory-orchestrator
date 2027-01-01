@@ -50,6 +50,9 @@ const asking = (d: Step): boolean =>
 const untouched = (d: Step): boolean =>
   !asking(d) && (d.wait !== null || !PULL_PHASES.has(d.phase));
 
+const stops = (d: Step, pull: ObservedPull | null, rows: Rows): boolean =>
+  heldOpen(pull) && implementedYet(rows) && !untouched(d);
+
 /** 除いた人待ちと起動は、印が外れた後の見直しが、今の姿と台帳から決め直す */
 export function heldStep<D extends Step>(
   d: D,
@@ -57,7 +60,7 @@ export function heldStep<D extends Step>(
   rows: Rows,
   now: number,
 ): D & { parked: boolean } {
-  if (!heldOpen(pull) || !implementedYet(rows) || untouched(d)) return { ...d, parked: false };
+  if (!stops(d, pull, rows)) return { ...d, parked: false };
   return {
     ...d,
     phase: PULL_PHASES.has(d.phase) ? d.phase : "review-wait",
