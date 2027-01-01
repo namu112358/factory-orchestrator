@@ -94,6 +94,18 @@ describe("止まっている目的", () => {
     ]);
   });
 
+  it("輪になった子の番号は、関わりの無い元の前提や、番号の分からない前提があっても省かない", () => {
+    const loop = [blockedBy(10, 1, [11]), blockedBy(11, 1, [10])];
+    assert.deepEqual(waits([...loop, blockedBy(1, 1, null)]), [
+      ["blocked", [10, 11]],
+      ["unknown", [1]],
+    ]);
+    assert.deepEqual(waits([...loop, blockedBy(1, 1, [30])]), [["blocked", [10, 11, 30]]]);
+    const way = [blockedBy(10, 2, [11, 30]), blockedBy(11, 1, [10])];
+    assert.deepEqual(waits(way), [["blocked", [30]]]);
+    assert.deepEqual(waits(way, [30]), [["blocked", [10, 11]]]);
+  });
+
   it("人の PR と、止めたリポジトリも、待っているものに入れる。人の番を先に出す", () => {
     const pull = childOf(1, "waiting", { hold: "person-pull", linkedHold: 30 });
     assert.deepEqual(waits([held(2, "stopped"), pull, person]), [

@@ -48,21 +48,32 @@ function waitsOf({ issue, standing }: Child, closed: ReadonlySet<number>): Wait[
   return HELD.get(standing.hold)?.(issue, closed) ?? [];
 }
 
-/**
- * 順に待つ子どうしの番号が並ぶと、元の待ちが埋もれるので、前提を待っている子は除く。
- * どれも残らないときは、番号の分からない前提が元の待ちなら blocked ごと省き、それも無ければ（輪など）除かない
- */
-function rootsOf(waits: readonly Wait[], children: readonly Child[]): Wait[] {
-  const blocked = new Set(
-    children.filter(({ standing }) => standing.hold === "blocked").map(({ issue }) => issue.issue),
+type Blocked = ReadonlyMap<number, Child["issue"]>;
+
+/** 前提を辿ると、ほかに出ている元の待ち（前提を待っていない Issue か、番号の分からない前提）に行き着く。輪の中だけなら行き着かない */
+function hasRoot(blocker: number, blocked: Blocked, closed: ReadonlySet<number>): boolean {
+  const seen = new Set([blocker]);
+  // Set は、回している間に足したものも順に回る
+  for (const number of seen) {
+    const issue = blocked.get(number);
+    if (issue === undefined || isUnknown(issue)) return true;
+    for (const next of issue.blockers?.issues ?? []) if (!closed.has(next)) seen.add(next);
+  }
+  return false;
+}
+
+/** 順に待つ子どうしの番号が並ぶと、元の待ちが埋もれるので、元の待ちに行き着く子は除く */
+function rootsOf(wait: Wait, children: readonly Child[], closed: ReadonlySet<number>): Wait[] {
+  if (wait.on !== "blocked") return [wait];
+  const blocked: Blocked = new Map(
+    children
+      .filter(({ standing }) => standing.hold === "blocked")
+      .map(({ issue }) => [issue.issue, issue]),
   );
-  const unknown = waits.some(({ on }) => on === "unknown");
-  return waits.flatMap((wait) => {
-    if (wait.on !== "blocked") return [wait];
-    const numbers = wait.numbers.filter((blocker) => !blocked.has(blocker));
-    if (numbers.length > 0) return [{ ...wait, numbers }];
-    return unknown ? [] : [wait];
-  });
+  const numbers = wait.numbers.filter(
+    (blocker) => !blocked.has(blocker) || !hasRoot(blocker, blocked, closed),
+  );
+  return numbers.length > 0 ? [{ ...wait, numbers }] : [];
 }
 
 const merged = (on: Wait["on"], waits: readonly Wait[]): Wait[] => {
@@ -92,9 +103,8 @@ export function goalOf(
   if (completed >= total) return { stage: "done", waits: [] };
   if (children.some(({ standing }) => standing.place === "running")) return CLEAR;
   const found = children.flatMap((child) => waitsOf(child, closed));
-  const held = rootsOf(
-    ORDER.flatMap((on) => merged(on, found)),
-    children,
+  const held = ORDER.flatMap((on) => merged(on, found)).flatMap((wait) =>
+    rootsOf(wait, children, closed),
   );
   const waits = held.length > 0 ? held : startOf(children);
   return waits.length > 0 ? { stage: "stuck", waits } : CLEAR;
