@@ -130,7 +130,7 @@ function seeHead(next: Draft, a: Extract<PlanAction, { type: "see-head" }>, now:
 /** もうある回の行を変えるもの */
 type RunWrite = Extract<PlanAction, { type: "end-run" | "bind-pr" | "run-passed" }>;
 const isRunWrite = (a: PlanAction): a is RunWrite =>
-  a.type === "end-run" || a.type === "bind-pr" || a.type === "run-passed";
+  ["end-run", "bind-pr", "run-passed"].includes(a.type);
 
 function applyRunAction(next: Draft, a: RunWrite): void {
   const r = next.runs.find((x) => x.run === a.run);

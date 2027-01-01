@@ -5,45 +5,28 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import {
-  type Broken,
-  everyOrder,
-  longOrders,
-  runOrder,
-  shortest,
-  type World,
-} from "./support/plan-orders.ts";
+import { type Broken, everyOrder, longOrders, runOrder, shortest } from "./support/plan-orders.ts";
 
 const SEPARATOR = " > ";
 
 const told = ({ order, promise }: Broken): string =>
   `約束「${promise}」が破れました。流し直す: PLAN_ORDER="${order.join(SEPARATOR)}" node --experimental-strip-types --no-warnings --test test/core/plan-orders.test.ts`;
 
-/** 約束ごとに、いちばん短い 1 つ */
+/** 約束ごとに、いちばん短い 1 つ（後に入れたものが残るので、長い順に入れる） */
 function report(found: readonly Broken[]): string[] {
-  const first = new Map<string, Broken>();
-  for (const b of found) {
-    const known = first.get(b.promise);
-    if (known === undefined || b.order.length < known.order.length) first.set(b.promise, b);
-  }
-  return [...first.values()].map((b) => told(shortest(b)));
+  const longestFirst = found.toSorted((a, b) => b.order.length - a.order.length);
+  const shortestOf = new Map(longestFirst.map((b) => [b.promise, b]));
+  return [...shortestOf.values()].map((b) => told(shortest(b)));
 }
-
-const stateOf = (w: World) => ({
-  phase: w.last?.phase,
-  wait: w.last?.wait,
-  job: w.last?.job,
-  nextAt: w.last?.nextAt,
-  labels: w.labels,
-});
 
 /** 1 つの順番を、途中の姿を出しながら流す */
 function replay(order: readonly string[]): void {
   for (let n = 1; n <= order.length; n++) {
     const at = runOrder(order.slice(0, n));
     assert.ok(at, `当てられない出来事: ${order[n - 1]}`);
-    console.log(order[n - 1], stateOf(at.w));
-    assert.deepEqual(at.broken === null ? [] : [told(at.broken)], []);
+    const { labels, last } = at.w;
+    console.log(order[n - 1], { labels, ...last });
+    assert.deepEqual(at.broken.map(told), []);
   }
 }
 
@@ -51,7 +34,7 @@ function replay(order: readonly string[]): void {
 function endOf(order: string): string {
   const at = runOrder(order.split(SEPARATOR));
   assert.ok(at, `当てられない出来事がある: ${order}`);
-  assert.equal(at.broken && told(at.broken), null);
+  assert.deepEqual(at.broken.map(told), []);
   return [at.w.last?.phase, at.w.last?.wait].filter(Boolean).join(" ");
 }
 
@@ -100,6 +83,14 @@ const FIXED: Readonly<Record<string, readonly [order: string, end: string]>> = {
   "一度通った後の直しも、期限切れの上限に数え、1 回の期限切れで人に知らせる": [
     "AIのPRの直しの途中 > 担当者が外れる > 次に見直す時刻になる > 検査とレビューが通る > 担当者が付く > 検査が落ちる > 回が着手する > 次に見直す時刻になる",
     "human-wait expired",
+  ],
+  "期限切れの直しが残る PR がマージされたら、直しを起動せず、マージを知らせる": [
+    "AIのPRの直しの途中 > 検査とレビューが通る > 次に見直す時刻になる > PRがマージされる",
+    "human-wait pr-merged",
+  ],
+  "一度も通らないまま期限切れの直しが残る PR でも、マージされたら、マージを知らせる": [
+    "AIのPRの直しの途中 > 担当者が外れる > 次に見直す時刻になる > PRがマージされる",
+    "human-wait pr-merged",
   ],
   "#1326 直しの起動を待つ間に衝突が消えたら、state:working を外す": [
     "会話のPR > 枠が埋まる > 衝突する > 次に見直す時刻になる > 衝突が消える",

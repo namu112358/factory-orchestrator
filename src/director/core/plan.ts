@@ -306,16 +306,21 @@ function reissuePhase({ pull, now, raise }: Facts, last: RunRow): Partial_ | nul
   return { phase: phaseOfJob(last.job), reissue: last.job, nextAt: now + START_DEADLINE_MS };
 }
 
-/** 最後の回が期限切れ: 出し直すか、人待ち。頼んだ後に一度通った PR は、「7.」の PR の事実で決める */
+/** 頼んだ後に一度通った、開いている PR か */
+const reached = (pull: ObservedPull | null, last: RunRow): pull is ObservedPull =>
+  last.passedSince === true && pull?.state === "open";
+
+/** 期限切れの回の続きが要らない PR か: マージされたか、一度通った後に何も落ちていない */
+const settledPull = (pull: ObservedPull | null, last: RunRow): boolean =>
+  pull?.state === "merged" || (reached(pull, last) && failingOf(pull) === null);
+
+/** 最後の回が期限切れ: 出し直すか、人待ち。続きが要らない PR は、「7.」の PR の事実で決める */
 function expiredPhase(e: Ended, last: RunRow): Partial_ | null {
-  if (last.end !== "expired") return null;
-  const { runs, pull, raise } = e;
-  const reached = last.passedSince === true && pull?.state === "open";
-  if (reached && failingOf(pull) === null) return null;
+  if (last.end !== "expired" || settledPull(e.pull, last)) return null;
   // 一度通った後にまた落ちたときも、上限には数える（数えないと、通っては落ちる PR で、人に知らせずに起動し続ける）
-  if (expiredTail(runs) >= MAX_EXPIRED) return raise("expired", last.run, last.sha);
+  if (expiredTail(e.runs) >= MAX_EXPIRED) return e.raise("expired", last.run, last.sha);
   // 通って枠を空けた後の直しは、出し直しでなく、新しい直しとして関門を通す
-  return reached ? null : reissuePhase(e, last);
+  return reached(e.pull, last) ? null : reissuePhase(e, last);
 }
 
 /** 「6.」の判定。null なら「7.」へ進む */
