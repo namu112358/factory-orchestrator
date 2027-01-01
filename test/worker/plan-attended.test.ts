@@ -699,20 +699,83 @@ describe("会話で進めた PR に、Ready の後に通っていないチェッ
     },
   );
 
-  it("全部通った PR・next:human の PR・列に入っている PR では知らせず、台帳にも載せない", async () => {
+  let ids = 74_050;
+
+  /** 見直しが読むチェックが終わった Webhook */
+  async function named(f: Factory, pull: FakePull, name: string, conclusion: string) {
+    const id = ++ids;
+    const at = new Date(f.now).toISOString();
+    const side = { repo: { full_name: FAKE_REPOSITORY } };
+    const slug = name === "pullfrog-approval" ? "pullfrog" : "github-actions";
+    const head = { ...side, ref: pull.ref, sha: pull.sha };
+    const check_run = {
+      id,
+      name,
+      status: "completed",
+      conclusion,
+      head_sha: pull.sha,
+      started_at: at,
+      completed_at: at,
+      app: { slug },
+      pull_requests: [{ number: pull.number, head, base: { ...side, ref: "main" } }],
+    };
+    const repository = { full_name: FAKE_REPOSITORY };
+    await f.webhook({
+      event: "check_run",
+      payload: { action: "completed", check_run, repository },
+    });
+    await f.settle();
+  }
+
+  it("設定の名前とレビュー役のチェックも、毎時の突き合わせを待たずに、落ちたら数え始め、通れば解く", async () => {
+    const f = await Factory.create("live");
+    const pull = await opened(f, 7405);
+    await f.settle();
+    checks(f, pull.sha, "failure", "success");
+    await named(f, pull, "check", "failure");
+    await f.advance(4 * HOUR);
+    await f.settle();
+    expect(await f.planOf(7405)).toMatchObject({ phase: "human-wait", wait: "expired" });
+    checks(f, pull.sha, "success", "pending");
+    await named(f, pull, "check", "success");
+    expect(await f.planOf(7405)).toMatchObject({ wait: "expired" });
+    checks(f, pull.sha, "success");
+    await named(f, pull, "pullfrog-approval", "success");
+    expect(await f.planOf(7405)).toMatchObject({ phase: "human-driven", wait: null });
+    expect([await told(pull), fires(f, 7405).length]).toEqual([1, 0]);
+  });
+
+  it("列に入っている間は知らせず、外れた出来事で見直して知らせる", async () => {
+    const f = await Factory.create("live");
+    const pull = await opened(f, 7404);
+    await f.settle();
+    extra(f, pull, "failure", true);
+    await ended(f, pull);
+    await later(f, 9 * HOUR);
+    await later(f, 9 * HOUR);
+    expect([await told(pull), f.github.labelsOf(7404)]).toEqual([0, []]);
+    const left = f.github.checks.get(pull.sha) ?? [];
+    f.github.checks.set(
+      pull.sha,
+      left.map((c) => ({ ...c, status: "completed", conclusion: c.conclusion ?? "neutral" })),
+    );
+    await deliver(f, pull, "unlabeled");
+    await f.settle();
+    expect(await f.planOf(7404)).toMatchObject({ phase: "human-wait", wait: "expired" });
+  });
+
+  it("全部通った PR・next:human の PR では知らせず、台帳にも載せない", async () => {
     const f = await Factory.create("live");
     const green = await opened(f, 7402);
     const human = await opened(f, 7403);
-    const queued = await opened(f, 7404);
     await f.settle();
     f.github.labels.set(7403, new Set(["next:human"]));
     extra(f, green, "success");
     extra(f, human, "failure");
-    extra(f, queued, "failure", true);
-    for (const pull of [green, human, queued]) await ended(f, pull);
+    for (const pull of [green, human]) await ended(f, pull);
     await later(f, 9 * HOUR);
     await later(f, 9 * HOUR);
-    for (const pull of [green, human, queued]) {
+    for (const pull of [green, human]) {
       expect(await told(pull)).toBe(0);
       expect(await f.planOf(pull.number)).toBeUndefined();
     }

@@ -58,7 +58,8 @@ export class PlanObserve {
 
   /**
    * 事実が、会話で進めた PR の見直しになるなら、その番号と合図。台帳に載せた PR は PR の出来事のたびに、draft の PR は、Ready に
-   * してよくなりうる出来事（next:human を外したことを含む）で見直す。ほかの PR は、頭が替わったら変更ファイルだけを読みに行く
+   * してよくなりうる出来事（next:human を外したことを含む）で、Ready の PR は、見直しが読むチェックが終わるたびに（落ちたことも、
+   * 知らせるかを決める）見直す。ほかの PR は、頭が替わったら変更ファイルだけを読みに行く
    */
   followed(fact: PrFact): { pr: number; cause: string } | null {
     const { pr } = fact;
@@ -68,7 +69,7 @@ export class PlanObserve {
   }
 
   private causeOf(fact: PrFact, pr: number): string | null {
-    if (this.mayPass(fact) && this.draft(pr)) return "pull";
+    if (this.draft(pr) ? this.mayPass(fact) : this.checkEnded(fact, pr)) return "pull";
     if (fact.kind !== "pull") return null;
     if (issueRow(this.host.sql, pr) !== null) return "pull";
     return this.unread(pr) ? FILES_CAUSE : null;
@@ -78,10 +79,20 @@ export class PlanObserve {
     return this.pulls.unboundDraft(pr, this.host.naming().prAuthor);
   }
 
+  /** Ready の PR で、見直しが読むチェックが終わったか（読まないチェックは plan-draft-check.ts） */
+  private checkEnded(fact: PrFact, pr: number): boolean {
+    const { prAuthor } = this.host.naming();
+    return fact.kind === "check" && this.reads(fact) && this.pulls.checkTarget(pr, prAuthor) === pr;
+  }
+
+  private reads(check: Parameters<typeof readsCheck>[0]): boolean {
+    return readsCheck(check, this.host.naming());
+  }
+
   private mayPass(fact: PrFact): boolean {
     if (fact.kind === "pull") return true;
     if (fact.kind === "review") return fact.state === "approved";
-    return fact.conclusion === "success" && readsCheck(fact, this.host.naming());
+    return fact.conclusion === "success" && this.reads(fact);
   }
 
   /** 会話で進めた PR の今の頭の変更ファイルを、読みに行くか */
@@ -110,6 +121,8 @@ export class PlanObserve {
 
   private idle(pull: ObservedPull, attended: NonNullable<ObservedPull["attended"]>): boolean {
     if (pull.conflict || pull.conflictPending) return false;
+    // 列の中で通っていないものが残る PR も載せる（載せないと、列から外れた出来事で見直せない）
+    if (!pull.draft) return attended.ready !== false;
     return attended.ready !== true && attended.unfinished !== true && !gatesMissing(pull);
   }
 
