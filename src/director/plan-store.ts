@@ -235,19 +235,32 @@ const HOLD_COLUMNS: readonly (readonly [name: string, type: string])[] = [
   ["split_origin", "TEXT"],
 ];
 
+/** plan_runs に後から足した列。前の版の行は、どれも NULL */
+const RUN_COLUMNS: readonly (readonly [name: string, type: string])[] = [
+  // body_only: 題と本文のチェックの失敗だけを理由に頼んだ回（core/plan.ts の RunRow.bodyOnly）。NULL は印なし
+  ["body_only", "INTEGER"],
+  // conflict_only: 土台との衝突だけを理由に頼んだ回（1）か、ほかの理由（0）。NULL は理由が分からない
+  ["conflict_only", "INTEGER"],
+  // passed_since: 頼んだ後に PR が通った回（core/run-passed.ts）。NULL は印なし
+  ["passed_since", "INTEGER"],
+  // findings: 頼んだ時点の返信の無い指摘の ID（JSON の配列。core/plan.ts の RunRow.findings）。NULL は不明か、読まなかった
+  ["findings", "TEXT"],
+];
+
 function addColumns(
   sql: PlanSql,
+  table: "plan_issues" | "plan_runs",
   have: readonly string[],
   columns: readonly (readonly [string, string])[],
 ): void {
   for (const [name, type] of columns) {
-    if (!have.includes(name)) sql.exec(`ALTER TABLE plan_issues ADD COLUMN ${name} ${type}`);
+    if (!have.includes(name)) sql.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${type}`);
   }
 }
 
 function addPlanColumns(sql: PlanSql): void {
   const columns = sql.exec("SELECT * FROM plan_issues LIMIT 0").columnNames;
-  addColumns(sql, columns, PLAN_COLUMNS);
+  addColumns(sql, "plan_issues", columns, PLAN_COLUMNS);
   // touch: 触るファイル（JSON の配列。分からなければ NULL）・touch_sha: PR の変更ファイルを読んだ頭の commit（見積もりなら NULL）・
   // touch_live: 動いている（開いた PR がある・実装の回が動いている）・overlap_with: 重なりで着手を止めている Issue（JSON の配列）。
   // core/overlap.ts
@@ -257,7 +270,7 @@ function addPlanColumns(sql: PlanSql): void {
       ALTER TABLE plan_issues ADD COLUMN touch_live INTEGER NOT NULL DEFAULT 0;
       ALTER TABLE plan_issues ADD COLUMN overlap_with TEXT`);
   }
-  addColumns(sql, columns, HOLD_COLUMNS);
+  addColumns(sql, "plan_issues", columns, HOLD_COLUMNS);
   // answered_at: 答え待ちに、問いより後の人の答えのコメントが届いた時刻（core/plan.ts の WaitRow.answeredAt）
   const waits = sql.exec("SELECT * FROM plan_waits LIMIT 0").columnNames;
   if (!waits.includes("answered_at")) {
@@ -267,19 +280,8 @@ function addPlanColumns(sql: PlanSql): void {
   if (!waits.includes("unfinished")) {
     sql.exec("ALTER TABLE plan_waits ADD COLUMN unfinished INTEGER");
   }
-  // body_only: 題と本文のチェックの失敗だけを理由に頼んだ回（core/plan.ts の RunRow.bodyOnly）。前の版の行は NULL（印なし）
   const runs = sql.exec("SELECT * FROM plan_runs LIMIT 0").columnNames;
-  if (!runs.includes("body_only")) sql.exec("ALTER TABLE plan_runs ADD COLUMN body_only INTEGER");
-  // conflict_only: 土台との衝突だけを理由に頼んだ回（1）か、ほかの理由（0）。前の版の行は NULL（理由が分からない）
-  if (!runs.includes("conflict_only")) {
-    sql.exec("ALTER TABLE plan_runs ADD COLUMN conflict_only INTEGER");
-  }
-  // passed_since: 頼んだ後に PR が通った回（core/run-passed.ts）。前の版の行は NULL（印なし）
-  if (!runs.includes("passed_since")) {
-    sql.exec("ALTER TABLE plan_runs ADD COLUMN passed_since INTEGER");
-  }
-  // findings: 頼んだ時点の返信の無い指摘の ID（JSON の配列。core/plan.ts の RunRow.findings）。不明・読まなかった・前の版の行は NULL
-  if (!runs.includes("findings")) sql.exec("ALTER TABLE plan_runs ADD COLUMN findings TEXT");
+  addColumns(sql, "plan_runs", runs, RUN_COLUMNS);
   // taken: 見直しを始めた（読み終えて決めるまで行を残す。途中で落ちても、TAKEN_LEASE_MS 後にもう一度見直す）。
   // 見直しの間に届いた合図は 0 に戻し、見直しの後も行を残す（次の 1 回）
   const pending = sql.exec("SELECT * FROM plan_pending LIMIT 0").columnNames;
