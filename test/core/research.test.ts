@@ -4,6 +4,7 @@ import { describe, it } from "node:test";
 
 import { labelOf, writesOf } from "../../src/director/core/label-of.ts";
 import { plan } from "../../src/director/core/plan.ts";
+import { answerAuthors } from "../../src/dispatch/core/research-answer.ts";
 import { LABELS } from "../../src/flow/core/labels.ts";
 import type { RunEnd } from "../../src/flow/core/types.ts";
 import { HOUR, ledger, MIN, observed, run, T0 } from "./support/plan-fixtures.ts";
@@ -35,6 +36,47 @@ describe("調査の回の後の、次の仕事", () => {
     const expired = run({ run: 1, job: "research", end: "expired", endedAt: T0 + HOUR });
     const p = plan(ledger([expired]), observed(), T0 + HOUR, { room: false, slotless: true });
     assert.deepEqual([p.phase, p.job], ["research-wait", "research"]);
+  });
+});
+
+describe("答えが出た後の、次の仕事", () => {
+  it("next:human が外れても、合図が無ければ人の番のまま", () => {
+    const p = after("researched");
+    assert.deepEqual([p.phase, p.job], ["human-driven", null]);
+  });
+
+  it("人が付けた合図は、実装か整えに進める。next:human が残っていれば進めない", () => {
+    assert.equal(after("researched", [LABELS.refine]).job, "refine");
+    assert.equal(after("researched", [LABELS.implement]).job, "implement");
+    assert.equal(after("researched", [LABELS.implement, LABELS.human]).job, null);
+  });
+});
+
+describe("答えのコメントを書いた人", () => {
+  const MARK = "<!-- routines-metrics:research run=2 -->";
+  const from = (login: string | null, body: string | null) => ({ body, user: { login } });
+
+  it("1 行めがその回の印のコメントだけを、書いた人ごとに 1 回数える", () => {
+    const answers = [
+      from("dev-a", `${MARK}\n\n## 答え`),
+      from("dev-a", MARK),
+      from("dev-b", `${MARK}\r\n## 答え`),
+    ];
+    assert.deepEqual(answerAuthors(answers, 2), ["dev-a", "dev-b"]);
+  });
+
+  it("前の回の印・1 行めに無い印・読めないコメントは数えない", () => {
+    const others = [
+      from("dev-a", "<!-- routines-metrics:research run=1 -->\n答え"),
+      from("dev-a", "<!-- routines-metrics:research run=21 -->\n答え"),
+      from("dev-a", `答え\n${MARK}`),
+      from("dev-a", `> ${MARK}`),
+      from("dev-a", null),
+      from(null, MARK),
+      { body: MARK, user: null },
+      null,
+    ];
+    assert.deepEqual(answerAuthors(others, 2), []);
   });
 });
 
