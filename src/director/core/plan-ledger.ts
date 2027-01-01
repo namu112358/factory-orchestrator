@@ -303,6 +303,14 @@ export function finished(
   };
 }
 
+/** 作った PR を積む相手とつなげたかを、回に残す（つなぐ相手でなければ undefined で、そのまま） */
+export const stackLinkWritten = (
+  ledger: Ledger,
+  run: number,
+  stackLinked: boolean | undefined,
+): Ledger =>
+  stackLinked === undefined ? ledger : patchRun(ledger, run, (r) => ({ ...r, stackLinked }));
+
 /** 答え待ちに入った回の問い（claims の comment_id・done_at。どちらも無ければ null） */
 export type Question = { commentId: number | null; doneAt: number | null };
 

@@ -10,6 +10,7 @@ import { handleClaim } from "../../src/dispatch/routine.ts";
 import { Factory } from "./support/factory.ts";
 import { GO, label } from "./support/plan-flow.ts";
 import { clearRecords } from "./support/records.ts";
+import { LOWER, putBelow } from "./support/stack.ts";
 
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
@@ -19,18 +20,6 @@ beforeEach(async () => {
 afterEach(() => {
   vi.useRealTimers();
 });
-
-const LOWER = { issue: 6, pr: 60, branch: "claude/issue-6" };
-
-/** 積む相手を、起動した回に書く */
-const putBelow = (f: Factory, issue: number) =>
-  runInDurableObject(f.stub, (_instance, { storage }) => {
-    const ledger = loadLedger(storage.sql, issue);
-    saveLedger(storage.sql, {
-      ...ledger,
-      runs: ledger.runs.map((r) => ({ ...r, below: LOWER })),
-    });
-  });
 
 async function ask(f: Factory, issue: number) {
   const request = new Request("https://worker.example/claim", {

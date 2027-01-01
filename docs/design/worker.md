@@ -485,6 +485,14 @@ PR の中身を読んで危なさを分ける役を、リポジトリごとの�
 
 `pr-created` の `/done` は、任意の `pull_request`（`{ "head": "<ブランチ>", "title": "<題>", "body": "<本文>", "evidence": "<任意。証拠の HTML>", "explainer": "<任意。図解の解説の HTML>" }`）を受けます。受けたら Worker が、ブランチが設定の形でその Issue に戻るか（違えば 400）と、合言葉と回（何も書かずに。オーケストレーターの `checkDone`）を確かめてから、PR を作る App のトークン（Pull requests の書き込みと Contents の読み取り、このリポジトリだけに絞る。Contents は、非公開のリポジトリで、PR にするブランチを GitHub が見つけるのに要ると見ている）で draft の PR を作り、終わりを受けます。答えには作った PR の番号（`pull_request`）が足されます。同じブランチの PR がもう開いていれば、その PR を作ったものとします。作れなければ 502（`reason` が `pr-create-failed`）で、終わりは受けません。答えの `detail` とログには、GitHub が断った文（`message` と `errors`）を、長さに上限を付けて入れます。`evidence`・`explainer` があれば、PR を作った後に、同じ App で PR の Artifacts に、`evidence`・`解説` の名前で置きます。Worker が置くのは、PR ができるのが `/done` の中で、`/done` の後の Routine の書き込みはフックに断られるためです。長すぎれば、縮めて送り直せるように、PR を作る前に 400（`reason` が `evidence-too-long` か `explainer-too-long`）で断ります。GitHub は、作ったばかりの PR に一時的に 500 を返すことがあるので、2 回まで置き直します。それでも置けなかったときは終わりを受け、結果（`placed`・`failed`）を、渡されたものごとに答えの `evidence`・`explainer` に入れます（片方を置けなくても、もう片方は置く）。commit には結びません（結ぶと、次の push の後に GitHub の既定の一覧から外れる）。前に受けた終わりの呼び直しは、PR を作らずに通します。Routine が自分で PR を作ると、クラウドの中継が GitHub への資格を持ち主のものに差し替えるので、作者が持ち主になります（持ち主は Code Owner として Approve できない）。
 
+積む相手（下の層）のある実装の回の `pull_request` は、PR を作る前に下の PR を GitHub から 1 回読み、置き方を決めます（`src/dispatch/core/stack-target.ts`）。台帳の写しは出来事の分だけ遅れ、マージとただ閉じたのも分けていないためです。読めなければ、作らずに 502（`pr-create-failed`）です。
+
+- **開いている**: 下の層のブランチへ向け、下の PR の番号でスタックにつなぎます。つなげなくても PR の番号を返し、つなげたかを、終わりと同じトランザクションで台帳の回（`plan_runs.stack_linked`）に残します。
+- **マージされた**: 既定のブランチへ向け、つながず、`update-branch` で取り込みを 1 回頼みます。下の層は squash で入るので、取り込まないとその変更が差分に残るためです。PR はもうできているので、頼めなくても `/done` は断りません。台帳の `update_key` には書きません（書くと、列から外れた PR の戻しが「もう頼んだ」と読む）。
+- **マージされずに閉じた**: 下の層へ向けたまま作り、つなげなかったと残します。既定のブランチへ向けると、捨てた下の層の変更が差分に混ざるためです。
+
+変えさせないファイルの確かめは、どの場合も下の PR の頭の commit と比べます。既定のブランチと比べると下の層の変更まで断り、ブランチの名前では、消えた後に比べられず素通りするためです。呼び直しまでに向き先が替わると GitHub は同じブランチから 2 つめの PR を作れるので、もう開いている PR があれば、それを作ったものとします。
+
 ## `POST /owner`（古い回のセッションが降りる。Issue #65）
 
 `.claude/hooks/owner-guard.mjs`（PreToolUse の Bash）が、外へ送るコマンド（`git push`・PR を作る・変える `gh pr`・書き込みの `gh api`・送りとマージの `gh stack`）の前に呼びます。`/claim` が返した合言葉（`X-Factory-Done-Token`）と本文の `issue`・`run` で聞けば、その回が今の回かを答えます（合言葉がその回のものでなければ 401）。フックは `/tmp/claim.json` から取ります。それが無ければ、移す間は鍵を `/claim` と同じ（`X-Factory-Claim-Key`）で受け、本文 `{ "session_id": "...", "env_session_id": "<任意>" }`（形は `/claim` の `session_id` と同じ。合わなければ 400）の、`/claim` で名乗った ID で引きます。どちらも読むだけで番は動かしません。答えは 200 の `{ "owner": "current" | "stale" | "unknown" }` です（判定は `src/dispatch/core/owner.ts`）。

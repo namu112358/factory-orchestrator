@@ -228,6 +228,7 @@ export const claimViews = (sql: PlanSql) => ({
   claimOwner: (claim: Parameters<typeof claimOwnerOf>[1]): OwnerAnswer => claimOwnerOf(sql, claim),
   autoLine: (issue: number): AutoLine => issueRow(sql, issue)?.auto_line ?? "auto",
   stackBase: (claim: { issue: number; run: number }): string | null => stackBaseOf(sql, claim),
+  below: (claim: { issue: number; run: number }): Below | null => belowOf(sql, claim),
 });
 
 export function waitingNowOf(sql: PlanSql, issue: number): boolean {

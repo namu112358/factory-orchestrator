@@ -28,6 +28,7 @@ import {
 } from "./core/open-pull.ts";
 import { type OwnerAnswer, parseOwnerInput } from "./core/owner.ts";
 import { type ClaimInput, type DoneInput, parseClaimInput, parseDoneInput } from "./core/run.ts";
+import type { Below } from "./core/stack-target.ts";
 import { defaultDeps, type Deps } from "./deps.ts";
 import { openPull, type OpenedPull, type OpenPullEnv } from "./open-pull.ts";
 import { protectedInBranch } from "./protected-paths.ts";
@@ -35,6 +36,7 @@ import { recordAssignment } from "./pull-people.ts";
 import { answerProblem } from "./research-answer.ts";
 import { withSecondOpinion } from "./second-opinion.ts";
 import { proposeSplit } from "./split-propose.ts";
+import { askCatchUp, linkResult, stackTargetOf } from "./stack-target.ts";
 
 const json = (body: unknown, status = 200) => Response.json(body, { status });
 
@@ -210,7 +212,10 @@ function refused(reason: "unauthorized" | "stale" | "conflict" | "mismatch"): Re
 }
 
 /** 作った PR について、`/done` の答えに足す項目（evidence・explainer は、渡されたときだけ） */
-type Opened = { pull_request: number } & PlacedArtifacts;
+type OpenedAnswer = { pull_request: number } & PlacedArtifacts;
+
+/** stackLinked: 積む相手の PR とスタックにつなげたか（終わりと一緒に台帳に残す。つなぐ相手でなければ無い） */
+type Opened = { answer: OpenedAnswer; stackLinked?: boolean };
 
 /** PR を作る前に断る答え。作ってよければ null */
 function pullUnfit(
@@ -236,6 +241,7 @@ function pullUnfit(
 /**
  * pull_request の付いた `/done` で、オーケストレーターの App が PR を作る。合言葉と回を先に確かめ（受けられない `/done` で PR を作らない）、
  * ブランチがその Issue のものかを確かめる。作れなければ 502（Routine は呼び直すか、failed で終える）。作れたら PR の番号と、証拠と解説を置いた結果。
+ * 積む相手のある回では、下の層へ向けて作ってスタックにつなぐ。下の層がもうマージされていれば、既定のブランチへ向け、取り込みを 1 回頼む（core/stack-target.ts）。
  * AI の回に変えさせないファイルをブランチが変えていれば、作らずに 400（終わりも受けないので、戻して push し、呼び直せる）。
  * 前に受けた終わりの呼び直しなら作らずに null（その間に PR が閉じていても、finish の duplicate と同じに通す）。
  * 止め札（paused）では作らずに 503（終わりも受けない。受けると、PR の無いまま pr-created に進むため）。shadow では作る
@@ -253,24 +259,35 @@ async function openPullForDone(
   const { pullRequest: _, ...done } = input;
   const checked = await director.checkDone({ ...done, token });
   if (!checked.ok) return refused(checked.reason);
-  return checked.repeated ? null : openUnlessProtected(input, checked.owner, env, deps);
+  return checked.repeated ? null : openUnlessProtected(input, checked, env, deps);
 }
 
 async function openUnlessProtected(
   { issue, pullRequest }: DoneInput & { pullRequest: NonNullable<DoneInput["pullRequest"]> },
-  owner: string | null,
+  { owner, below = null }: { owner: string | null; below?: Below | null },
   env: Env,
   deps: Deps,
 ): Promise<Opened | Response> {
-  const { baseBranch: base } = namingOf(env);
-  const files = await protectedInBranch(env, deps, { base, head: pullRequest.head });
+  const target = await stackTargetOf(env, deps, below);
+  if (target === null) return pullFailed(issue, "下の層の PR を読めません");
+  const { head } = pullRequest;
+  const files = await protectedInBranch(env, deps, { base: target.compareWith, head });
   if (files.length > 0) return protectedRefusal(files);
   // 影では PR は作るが（openPullForDone の説明）、担当者は、ほかの書き込みと同じく足さない
-  const assignee = isShadow(env.DIRECTOR_MODE) ? null : owner;
-  const opened = await openPull(env as Env & OpenPullEnv, deps, pullRequest, { base, assignee });
-  return opened.ok
-    ? recordOpened(opened, { issue, assignee }, env, deps)
-    : pullFailed(issue, opened.reason);
+  const shadow = isShadow(env.DIRECTOR_MODE);
+  const assignee = shadow ? null : owner;
+  const opened = await openPull(env as Env & OpenPullEnv, deps, pullRequest, {
+    base: target.base,
+    assignee,
+    // 呼び直しまでに下の層がマージされて向き先が替わっても、2 つめの PR を作らない
+    reuse: below !== null,
+    stackOn: shadow ? null : target.stackOn,
+  });
+  if (!opened.ok) return pullFailed(issue, opened.reason);
+  if (target.catchUp) await askCatchUp(env, { issue, pr: opened.number, sha: opened.sha });
+  const answer = await recordOpened(opened, { issue, assignee }, env, deps);
+  const stackLinked = shadow ? undefined : linkResult(target, opened);
+  return { answer, ...(stackLinked === undefined ? {} : { stackLinked }) };
 }
 
 /** 409 にしない（AI の回は、409 を「古い回なので何もせずに終える」と読む） */
@@ -295,7 +312,7 @@ async function recordOpened(
   { issue, assignee }: { issue: number; assignee: string | null },
   env: Env,
   deps: Deps,
-): Promise<Opened> {
+): Promise<OpenedAnswer> {
   if (assignee !== null && assignment !== undefined) {
     await recordAssignment(env, deps, { issue, pr, assignee }, assignment);
   }
@@ -446,6 +463,7 @@ async function finishDone(
     ...input,
     ...settled,
     ...(commentId === null ? {} : { commentId }),
+    ...(opened?.stackLinked === undefined ? {} : { stackLinked: opened.stackLinked }),
     token,
   });
   if (!result.ok) return refused(result.reason);
@@ -454,7 +472,7 @@ async function finishDone(
     issue: input.issue,
     run: input.run,
     outcome: result.outcome,
-    ...opened,
+    ...opened?.answer,
     ...(leftovers ? { leftovers: await announceLeftovers(input, leftovers, env) } : {}),
   });
 }
