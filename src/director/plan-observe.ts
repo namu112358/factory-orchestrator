@@ -32,6 +32,12 @@ type Engine = {
   sawRateLimit: OnRateLimit;
 };
 
+/**
+ * 見直しで読んだ姿を、いつのものとして台帳に書くか。読み始めた秒の直前にするのは、読む間に届いた新しい出来事を、古い姿で消さない
+ * ため（GitHub の時刻は秒までなので、同じ秒の出来事も新しいものとする）
+ */
+const readAsOf = (started: number): number => started - (started % 1000) - 1;
+
 /** 見直しが読む今の姿（Issue か、会話で進めた PR）。判定は github/core/observe.ts と github/core/attended.ts */
 export class PlanObserve {
   private readonly host: PlanHost;
@@ -108,14 +114,17 @@ export class PlanObserve {
     return attended.ready !== true && attended.unfinished !== true && !gatesMissing(pull);
   }
 
-  /**
-   * 読んだ担当者を、起動する回の持ち主に合わせて台帳に写す。読み始めた秒の直前の時刻で書くのは、読む間に
-   * 届いた新しい出来事を、古い姿で消さないため（GitHub の時刻は秒までなので、同じ秒の出来事も新しいものとする）
-   */
+  /** 読んだ担当者を、起動する回の持ち主に合わせて台帳に写す */
   noteOwner(issue: number, { assignees }: Observed, started: number): void {
     const people = { sender: null, assignee: null, author: null, mark: false, assignees };
-    const at = started - (started % 1000) - 1;
-    this.host.owners().notePeople(issue, people, { at, now: started, ownMarkAt: null });
+    this.host
+      .owners()
+      .notePeople(issue, people, { at: readAsOf(started), now: started, ownMarkAt: null });
+  }
+
+  /** 配る前からある行と、Webhook を取りこぼした向き先の替わりを、読んだ姿で埋める */
+  noteBase({ pull }: Observed, started: number): void {
+    if (pull?.baseRef != null) this.pulls.noteBase(pull.number, pull.baseRef, readAsOf(started));
   }
 
   private isUnbound(number: number): boolean {

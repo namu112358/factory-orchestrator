@@ -92,6 +92,8 @@ export type ObservedPull = {
   state: "open" | "closed" | "merged";
   draft: boolean;
   headSha: string;
+  /** 向き先のブランチ。答えから読めなければ null */
+  baseRef?: string | null;
   closedAt: number | null;
   ci: Check;
   review: Check;
@@ -308,6 +310,7 @@ export function pickPull(
         state,
         draft: r.draft === true,
         headSha: sha,
+        baseRef: r.base.ref,
         closedAt: state === "open" ? null : (r.closed_at ?? mergedAt),
       },
     ];
@@ -554,7 +557,7 @@ export function needsReopenRead(
 }
 
 /**
- * 土台より遅れているかを読むか。列から外れた・門のチェックが付かない AI が作った PR を、土台の取り込みで動かすか決めるのにだけ使う
+ * 向き先のブランチ（土台）より遅れているかを読むか。列から外れた・門のチェックが付かない AI が作った PR を、土台の取り込みで動かすか決めるのにだけ使う
  * （director/core/requeue.ts）ので、開いた PR が列から外れた（draft でないときだけ）・門のチェックが欠け、チェックが通り、
  * 衝突していない（計算中でもない）ときだけ読む。
  * `GET /pulls/{n}` の `mergeable_state` は、土台に追いつくことを求める保護の規則が無いリポジトリでは、遅れていても `clean` を

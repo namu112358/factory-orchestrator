@@ -9,13 +9,19 @@ import { SHA } from "./plan-flow.ts";
 
 export const REF = "someone/thread-x";
 
-type Delivered = "opened" | "closed" | "converted_to_draft" | "ready_for_review" | "unlabeled";
+type Delivered =
+  | "opened"
+  | "closed"
+  | "converted_to_draft"
+  | "edited"
+  | "ready_for_review"
+  | "unlabeled";
 
 /** PR の今の姿を、Webhook として届ける */
 export async function deliver(f: Factory, pull: FakePull, kind: Delivered = "opened", at = f.now) {
   const base = kind === "closed" ? "closed" : "opened";
   const w = pullRequest(1, pull.number, at, base);
-  const { head, ...rest } = w.payload.pull_request;
+  const { head, base: target, ...rest } = w.payload.pull_request;
   const payload = {
     ...w.payload,
     action: kind,
@@ -25,6 +31,7 @@ export async function deliver(f: Factory, pull: FakePull, kind: Delivered = "ope
       draft: pull.draft,
       user: { login: pull.author ?? ROUTINE_PR_AUTHOR },
       head: { ...head, ref: pull.ref, sha: pull.sha },
+      base: { ...target, ref: pull.base ?? target.ref },
     },
   };
   expect((await f.webhook({ event: w.event, payload })).status).toBe(200);

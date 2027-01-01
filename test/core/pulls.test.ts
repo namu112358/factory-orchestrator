@@ -173,8 +173,15 @@ describe("prFact（PR の今の姿と draft）", () => {
       deletions: 4,
       changedFiles: 3,
       updatedAt: T + 1000,
+      baseRef: "main",
       draft: true,
     });
+  });
+
+  it("向き先の読めない答えには、欄ごと入れない", () => {
+    const broken = pull({ base: { ref: 1, repo: REPO } });
+    const fact = prFact("pull_request", { action: "edited", pull_request: broken });
+    assert.equal(fact !== null && "baseRef" in fact, false);
   });
 
   it("draft に戻した出来事だけに、turnedDraft が付く", () => {
