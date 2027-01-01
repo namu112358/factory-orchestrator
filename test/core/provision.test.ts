@@ -70,6 +70,7 @@ describe("desiredSet", () => {
         "check_run",
         "check_suite",
         "sub_issues",
+        "issue_dependencies",
         "status",
       ],
     });

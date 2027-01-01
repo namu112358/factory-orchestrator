@@ -124,7 +124,7 @@ node --experimental-strip-types scripts/estimate-d1-writes.ts migrations/00NN_xx
 
 ## GitHub の Webhook を置く
 
-リポジトリの Webhook の送り先を `https://<Worker の URL>/github`、Content type を `application/json`、Secret を `GITHUB_WEBHOOK_SECRET` と同じ値にします。出来事は、Issues・Pull requests・Pull request reviews・Issue comments・Check runs・Check suites・Sub issues・Statuses を選びます。
+リポジトリの Webhook の送り先を `https://<Worker の URL>/github`、Content type を `application/json`、Secret を `GITHUB_WEBHOOK_SECRET` と同じ値にします。出来事は、Issues・Pull requests・Pull request reviews・Issue comments・Check runs・Check suites・Sub issues・Issue dependencies・Statuses を選びます。
 
 Statuses は、draft の PR の commit status（Qlty や配りのサービスが付ける、チェックでない合否）が終わったときに、見直して Ready にするのに使います（届かなくても、毎時の突き合わせが拾います）。前から動いている Webhook には、持ち主が足します。GitHub App で受けているなら、App の Repository permissions の Commit statuses を Read-only にし、Subscribe to events で Status を選び、App を入れたアカウントで増えた権限を承認します。承認するまで、非公開のリポジトリでは commit status を数えずに、今までどおりチェックだけで Ready にします。読めていないことは、見直しの記録に残ります。
 
@@ -134,6 +134,8 @@ npx wrangler d1 execute routines-metrics --remote --command \
 ```
 
 Sub issues は、閉じた親の Issue に開いた子が足されたときに、自動で閉じた親を開け直すのに使います（届かなくても、毎時の突き合わせが拾います）。前から動いている Webhook には、持ち主が Sub issues を足します（`scripts/provision-repository.ts` は「足りない出来事」と出すだけで直しません）。Webhook を GitHub App で受けているなら、App の Subscribe to events にも Sub issues を足し、Repository permissions の Issues が足りているかを確かめます。足した後、Webhook の Recent Deliveries で `sub_issues` の `sub_issue_added` の実物の本文を開き、`sub_issue`（`number`・`state`）と `parent_issue`（`state`）の欄があることを確かめます（オーケストレーターは GitHub の文書の形で読む）。
+
+Issue dependencies は、Issue の前提（Blocked by）を外したときに、待っていた Issue をすぐに見直すのに使います（届かなくても、毎時の突き合わせが拾います）。前から動いている Webhook には、持ち主が Issue dependencies を足します。Webhook を GitHub App で受けているなら、App の Subscribe to events で Issue dependencies を選びます（要る権限は Repository permissions の Issues の Read だけなので、増やしません）。足した後、別のリポジトリの Issue を前提に付けて外し、Webhook の Recent Deliveries で `issue_dependencies` の `blocked_by_removed` の実物の本文を開いて、`blocked_issue` に `number`・`state`・`repository_url` があり、`repository_url` が `repository` と同じリポジトリを指すことを確かめます（オーケストレーターは GitHub の文書の形で読み、合わなければ何もせずに毎時の突き合わせに任せる）。
 
 ## 秘密の値を置く
 
