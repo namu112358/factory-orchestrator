@@ -106,7 +106,9 @@ export type Version = "before" | "after";
  */
 export type Cut = "total" | "rest" | "timeout" | "claude" | "place";
 
-/** cut と error: 回そのものを流せなかったわけと、その詳しい文（合否に数えない） */
+/**
+ * cut と error: 回そのものを流せなかったわけと、その詳しい文（合否に数えない）。guessed: 額が分からず、cost はその回の上限
+ */
 export type Run = {
   issue: number;
   version: Version;
@@ -114,6 +116,7 @@ export type Run = {
   problems: string[];
   redone: number;
   cost: number;
+  guessed?: true;
   cut?: Cut;
   error?: string;
 };
@@ -162,6 +165,7 @@ function summaryRow(version: Version, runs: readonly Run[]): string[] {
 function notes(runs: readonly Run[]): string[] {
   const capped = runs.filter((r) => r.cut === "total" || r.cut === "rest").length;
   const ran = runs.filter((r) => r.error === undefined);
+  const guessed = runs.filter((r) => r.guessed).length;
   const pairs = new Set(ran.map((r) => `${r.issue} ${r.version}`));
   return [
     // 上限で 2 回めから始められなかったときも、結果は 1 件 1 回ずつ
@@ -171,6 +175,9 @@ function notes(runs: readonly Run[]): string[] {
       : [
           `費用の合計の上限に届いたので、${capped} 回は始めなかったか、途中で止めました（「流せなかった」に数え、合格率に入れていません）。`,
         ]),
+    ...(guessed === 0
+      ? []
+      : [`額の分からない ${guessed} 回は、その回の上限まで使ったと数えて、費用に入れています。`]),
   ].flatMap((line) => ["", line]);
 }
 

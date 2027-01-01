@@ -2,14 +2,18 @@
  * 比べの全部の回で使う額（$）の上限。並べて流しても超えないように、動いている回の上限まで足して数える。
  */
 
-/** `--max-budget-usd` は、返事が 1 つ終わってから確かめるので、少し超えて止まる。その分を空けておく */
-const SLACK = 0.05;
+/**
+ * `--max-budget-usd` は、返事が 1 つ終わってから確かめるので、最後の返事の分だけ超えて止まる。その分を空けておく。
+ * `refine` でいちばん大きい返事は、整えた本文の書き込み（見本では 7 千字まで）。考える分と読み込みを足しても収まる額で、
+ * 1 回の平均が約 $0.19 のまま、$4 で 20 回を始められる額にする
+ */
+const SLACK = 0.15;
 
 /** 残りがこれより少なければ始めない。`refine` の 1 回の平均（約 $0.19）に足りず、途中で止まって払い損になる */
 const LEAST = 0.2;
 
-/** settle: 取り置いた上限を返し、使った額を数える。額が分からなければ（null）、その回の上限まで使ったと数える */
-type Held = { budget: number; settle: (cost: number | null) => void };
+/** settle: 取り置いた上限を返し、使った額を数えて返す。額が分からなければ（null）、その回の上限まで使ったと数える */
+type Held = { budget: number; settle: (cost: number | null) => number };
 
 export class Purse {
   private readonly total: number;
@@ -44,10 +48,11 @@ export class Purse {
     return this.total - this.spent - held - SLACK;
   }
 
-  private settle(key: symbol, cost: number): void {
+  private settle(key: symbol, cost: number): number {
     this.held.delete(key);
     this.spent += cost;
     this.wake.resolve();
     this.wake = Promise.withResolvers<void>();
+    return cost;
   }
 }
