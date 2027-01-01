@@ -7,6 +7,8 @@ import { directorOf } from "../repository/scope.ts";
 import { reconcileWindow } from "../slack/core/reconcile-window.ts";
 import type { IssueMeta } from "../slack/core/slack.ts";
 import { recheckApprovals, scheduleExpirySweeps } from "./approval-recheck.ts";
+import { withBlockers } from "./blockers.ts";
+import type { IssueLinks } from "./core/issue-links.ts";
 import type { IssueView } from "./core/reconcile.ts";
 import { askIssueFixes } from "./issue-requests.ts";
 import { checkMainCi } from "./main-ci.ts";
@@ -30,6 +32,8 @@ export type ReconcileResult = {
   issueMeta?: IssueMeta[];
   /** 管理画面の控えが使う（GitHub を読めた回だけ） */
   issueLabels?: IssueView[];
+  /** 管理画面の控えが使う（GitHub を読めた回だけ） */
+  issueLinks?: IssueLinks[];
 };
 
 /**
@@ -62,6 +66,7 @@ async function recheckCommits(env: ReconcileEnv): Promise<void> {
  * - 一覧を読めた回だけ、土台のブランチの CI の落ちを Issue にする・通ったら閉じる（checkMainCi。自動で作った Issue が分からない
  *   回に作ると、重ねて作るため）。親を持つ開いた子から、閉じた親を開け直してよいかの確かめと、
  *   止まった会話の印を外す頼み・担当者が空の Issue に担当者を入れる頼みも積む（askIssueFixes）。
+ * - 前提の番号は 1 件ずつ読むので、見直しと頼みを遅らせないよう、最後に読む（withBlockers）。
  */
 export async function runReconcile(
   env: ReconcileEnv,
@@ -72,7 +77,11 @@ export async function runReconcile(
     return { apiCalls: 0, issues: null, status: "skipped", detail: config.skipped };
   }
   const director = directorOf(env);
-  const { sweep, mainCiIssues, issueFixes, ...read } = await readSweep(env, fetcher, Date.now());
+  const { sweep, mainCiIssues, issueFixes, links, ...read } = await readSweep(
+    env,
+    fetcher,
+    Date.now(),
+  );
   const swept = await director.planSweep(sweep);
   const reader = new GithubReader(config.token, config.repository, fetcher);
   await recheckApprovals(env, reader);
@@ -82,7 +91,8 @@ export async function runReconcile(
     await askIssueFixes(env, issueFixes ?? []);
     await checkMainCi(env, reader, mainCiIssues, Date.now());
   }
-  return { ...read, apiCalls: read.apiCalls + reader.calls, swept };
+  const linked = links && { issueLinks: await withBlockers(reader, links) };
+  return { ...read, ...linked, apiCalls: read.apiCalls + reader.calls, swept };
 }
 
 /**

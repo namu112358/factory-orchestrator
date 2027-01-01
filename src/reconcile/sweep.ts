@@ -13,6 +13,7 @@ import { GithubApiError, GithubReader, type RunStatus } from "../github/reader.t
 import { autoRefinesIn } from "../repository/auto-stage.ts";
 import { repositoryOf } from "../repository/repository.ts";
 import { issueMetas, type IssueMeta } from "../slack/core/slack.ts";
+import { type IssueLinks, issueLinks } from "./core/issue-links.ts";
 import { parentReopenRequests } from "./core/parent-reopen.ts";
 /**
  * 見直しに積む Issue を読む（開いている Issue の一覧と網）。毎時の突き合わせ（src/reconcile/reconcile.ts）と、オーケストレーターが書けない状態から
@@ -168,6 +169,8 @@ type SweepRead = {
   issueMeta?: IssueMeta[];
   /** GitHub を読めた回だけ */
   issueLabels?: IssueView[];
+  /** GitHub を読めた回だけ。前提の番号は、まだ読んでいない（src/reconcile/blockers.ts が足す） */
+  links?: IssueLinks[];
   /** GitHub を読めた回だけ。土台の CI の落ちで自動で作った、開いている Issue */
   mainCiIssues?: number[];
   /** GitHub を読めた回だけ。親を開け直してよいかの確かめ（親ごとに 1 つ）・止まった会話の印を確かめる頼み・担当者が空の Issue と PR に担当者を入れる頼み */
@@ -218,6 +221,7 @@ export async function readSweep(
     sweep: net.issues,
     issueMeta: extras.metas,
     issueLabels: issues,
+    links: issueLinks(extras.rows, config.repository),
     mainCiIssues: extras.mainCi,
     // App の名前で書けない間は、担当者を入れたことも動きに見えるので、止まった会話の印を確かめる頼みを先に積む
     issueFixes: [
