@@ -1,6 +1,8 @@
-/** 人の Approve のほかに、付いたチェックが全部通ったかのチェック。毎時の突き合わせから偽の GitHub まで通す。値はすべて作り物 */
+/** 人の Approve のほかに、付いたチェックが全部通ったかのチェック。毎時の突き合わせと受け口から偽の GitHub まで通す。値はすべて作り物 */
+import { runInDurableObject } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { Director } from "../../src/director/director.ts";
 import { forgetReadTokens } from "../../src/github/read-token.ts";
 import { runReconcile } from "../../src/reconcile/reconcile.ts";
 import { testAppPem } from "./support/app-key.ts";
@@ -224,5 +226,188 @@ describe("付いたチェックが全部通ったかのチェック", () => {
     await bare.hourly();
     expect([...shadow.answers(), ...bare.answers()]).toEqual([]);
     expect(bare.f.statusQueue).toEqual([]);
+  });
+});
+
+const SECOND = 1000;
+
+async function setUpEvents(mode: Mode = "live") {
+  const all = await setUp(mode);
+  const { f, github } = all;
+  const checkRun = (action: string, conclusion: string | null, name = "scan", app = EXTRA_APP) =>
+    f.webhook({
+      event: "check_run",
+      payload: {
+        action,
+        check_run: { ...run(name, conclusion, app), id: 7, head_sha: HEAD, pull_requests: [] },
+      },
+    });
+  const asked = () => f.statusQueue.filter((m) => "kind" in m.body && isAsked(m.body));
+  const isAsked = (body: object) => (body as { kind: string }).kind === "checks-passed";
+  const wait = async (seconds: number) => {
+    await f.advance(seconds * SECOND);
+    await f.pump();
+  };
+  return { ...all, github, checkRun, asked, wait };
+}
+
+describe("出来事ですぐ判定し直す", () => {
+  it("success の後に流し直しが落ちて終わると、1 分で failure になる。流れている間は、前の success が残る", async () => {
+    const { github, hourly, answers, checkRun, asked, wait } = await setUpEvents();
+    await hourly();
+    github.runs = [...NAMED, run("scan", null)];
+    await checkRun("created", null);
+    expect(asked()).toEqual([]);
+    await wait(60);
+    expect(answers()).toEqual(["success"]);
+    github.runs = [...NAMED, run("scan", "failure")];
+    await checkRun("completed", "failure");
+    await wait(60);
+    expect(answers()).toEqual(["success", "failure"]);
+  });
+
+  it("1 分の間の出来事は 1 件にまとめ、最後の姿で判定する。閉じた後の出来事は、また頼む", async () => {
+    const { github, answers, checkRun, asked, wait } = await setUpEvents();
+    await checkRun("completed", "failure");
+    await wait(30);
+    await checkRun("completed", "failure", "other");
+    await checkRun("completed", "failure");
+    expect(asked()).toHaveLength(1);
+    github.runs = [...NAMED, run("scan", "failure")];
+    await wait(30);
+    expect(answers()).toEqual(["failure"]);
+    await checkRun("completed", "failure");
+    expect(asked()).toHaveLength(1);
+  });
+
+  it("組の終わり・commit status・新しい頭の commit でも頼む", async () => {
+    const app = { slug: "github-actions" };
+    for (const w of [
+      {
+        event: "check_suite",
+        payload: { action: "completed", check_suite: { head_sha: HEAD, app, pull_requests: [] } },
+      },
+      {
+        event: "status",
+        payload: { sha: HEAD, state: "success", context: "qlty", sender: { login: "a" } },
+      },
+      { event: "pull_request", payload: { action: "synchronize", pull_request: pull() } },
+    ]) {
+      const { f, answers, asked, wait } = await setUpEvents();
+      await f.webhook(w);
+      expect(asked(), w.event).toHaveLength(1);
+      await wait(60);
+      expect(answers(), w.event).toEqual(["success"]);
+    }
+  });
+
+  it("自分の書き込みで届く出来事では、頼まない", async () => {
+    const { f, checkRun, asked } = await setUpEvents();
+    const { slug } = APP;
+    await checkRun("created", null, "checks-passed", APP);
+    await checkRun("completed", "failure", "checks-passed", APP);
+    const check_suite = { head_sha: HEAD, app: { slug }, pull_requests: [] };
+    await f.webhook({ event: "check_suite", payload: { action: "completed", check_suite } });
+    expect(asked()).toEqual([]);
+  });
+
+  it("オーケストレーターに聞けなければ、まとめずに頼む。積めなくても、受け口は 200 を返す", async () => {
+    const { f, checkRun, asked } = await setUpEvents();
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    f.directorDown = true;
+    await checkRun("completed", "failure");
+    await checkRun("completed", "failure");
+    expect(asked()).toHaveLength(2);
+    f.queueDown = true;
+    expect((await checkRun("completed", "failure")).status).toBe(200);
+    expect(asked()).toHaveLength(2);
+    expect(error).toHaveBeenCalled();
+    error.mockRestore();
+  });
+
+  it("積めなかった出来事の後は、次の出来事ですぐまた頼む", async () => {
+    const { f, checkRun, asked } = await setUpEvents();
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    f.queueDown = true;
+    await checkRun("completed", "failure");
+    f.queueDown = false;
+    await checkRun("completed", "failure");
+    expect(asked()).toHaveLength(1);
+    expect(error).toHaveBeenCalledOnce();
+    error.mockRestore();
+    await runInDurableObject(f.stub, (d: Director) => d.closeCheckWindow(HEAD));
+    await checkRun("completed", "failure");
+    expect(asked()).toHaveLength(2);
+  });
+
+  it("オーケストレーターが作り直されたら、まとめている間を忘れて、もう 1 回頼む", async () => {
+    const { f } = await setUp();
+    const open = () => runInDurableObject(f.stub, (d: Director) => d.openCheckWindow(HEAD));
+    expect([await open(), await open()]).toEqual([true, false]);
+    await f.restart();
+    expect(await open()).toBe(true);
+  });
+
+  it("影と、App の無いリポジトリでは頼まない", async () => {
+    const shadow = await setUpEvents("shadow");
+    await shadow.checkRun("completed", "failure");
+    const bare = await setUpEvents();
+    bare.f.extraVars = {};
+    await bare.checkRun("completed", "failure");
+    expect([...shadow.asked(), ...bare.asked()]).toEqual([]);
+  });
+});
+
+describe("受け口で捨てる出来事", () => {
+  it("main と列の試しの commit・チェックの始まり・pending では、オーケストレーターに聞かず、頼みも積まない", async () => {
+    const { f, asked } = await setUpEvents();
+    const open = vi.spyOn(Director.prototype, "openCheckWindow");
+    const repository = { default_branch: "main" };
+    const scan = (head_branch: string, conclusion: string | null) => ({
+      ...run("scan", conclusion),
+      id: 7,
+      head_sha: HEAD,
+      check_suite: { head_branch },
+      pull_requests: [],
+    });
+    const status = (state: string, name: string) => ({
+      event: "status",
+      payload: {
+        sha: HEAD,
+        state,
+        context: "qlty",
+        sender: { login: "a" },
+        branches: [{ name, commit: { sha: HEAD } }],
+        repository,
+      },
+    });
+    const suite = (head_branch: string) => ({ ...scan(head_branch, "success"), head_branch });
+    const offPulls = ["main", "mergify/merge-queue/0a1b2c"].flatMap((ref) => [
+      {
+        event: "check_run",
+        payload: { action: "completed", check_run: scan(ref, "failure"), repository },
+      },
+      {
+        event: "check_suite",
+        payload: { action: "completed", check_suite: suite(ref), repository },
+      },
+      {
+        event: "pull_request",
+        payload: { action: "synchronize", pull_request: pull("a", ref), repository },
+      },
+      status("failure", ref),
+    ]);
+    for (const w of [
+      ...offPulls,
+      { event: "check_run", payload: { action: "created", check_run: scan("topic", null) } },
+      status("pending", "topic"),
+    ])
+      expect((await f.webhook(w)).status, w.event).toBe(200);
+    expect(asked()).toEqual([]);
+    expect(open).not.toHaveBeenCalled();
+    await f.webhook(status("failure", "topic"));
+    expect(open).toHaveBeenCalledOnce();
+    expect(asked()).toHaveLength(1);
+    open.mockRestore();
   });
 });
