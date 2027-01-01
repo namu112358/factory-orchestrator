@@ -25,7 +25,7 @@ import {
 import { failingOf, halted, passed } from "../../../src/director/core/pull-state.ts";
 import { LABELS } from "../../../src/flow/core/labels.ts";
 import type { DoneOutcome, Job, Phase } from "../../../src/flow/core/types.ts";
-import { maybeReady } from "../../../src/github/core/attended.ts";
+import { maybeLeft, maybeReady } from "../../../src/github/core/attended.ts";
 import { carryConflict, nextConflictSha } from "../../../src/github/core/carry-conflict.ts";
 import type { Observed, ObservedPull } from "../../../src/github/core/observe.ts";
 import { afterWrites, check, HOUR, MIN, observed, PENDING, pull, T0 } from "./plan-fixtures.ts";
@@ -243,8 +243,8 @@ const headSeenAt = ({ ledger, pull: real, now }: World): number =>
 const isOpen = (w: World) => (w.talk ? w.pull?.state === "open" : w.open);
 
 /**
- * 会話の PR の、plan に渡る姿（src/github/core/attended.ts の readAttended と readyToReview、quietAt は src/director/plan-observe.ts）。
- * 検査とレビューは、Ready にしてよいか決めるときのほかは、通ったものとして渡る
+ * 会話の PR の、plan に渡る姿（src/github/core/attended.ts の readAttended・readyToReview・leftChecks、quietAt は
+ * src/director/plan-observe.ts）。検査とレビューは、Ready にしてよいか決めるときのほかは、通ったものとして渡る
  */
 function attendedView(w: World, real: ObservedPull): ObservedPull {
   const { ci: _ci, review: _review, gateMissing: _gates, ...rest } = real;
@@ -263,7 +263,16 @@ function attendedView(w: World, real: ObservedPull): ObservedPull {
     return { ...base, attended: { quietAt: quietAtOf(headSeenAt(w), null) } };
   }
   const seen = observed({ labels: w.labels, pull: base });
+  if (maybeLeft(seen)) return leftView(base, real);
   return maybeReady(seen, (sha) => w.readied.includes(sha)) ? draftView(base, real) : base;
+}
+
+/** Ready の後の姿（src/github/core/attended.ts の leftChecks）。列に入っている間は、出来事に無いので作らない */
+function leftView(base: ObservedPull, { ci, review }: ObservedPull): ObservedPull {
+  const left = [ci, review].filter((c) => c.state !== "success");
+  if (left.length === 0) return base;
+  const checksMovedAt = Math.max(...left.map((c) => c.completedAt ?? 0)) || null;
+  return { ...base, checksMovedAt, attended: { quietAt: null, ready: false, unfinished: true } };
 }
 
 /** Ready にしてよいか決めるときの姿（src/github/core/attended.ts の readyToReview） */
@@ -416,17 +425,20 @@ const SILENT: Readonly<Record<string, Silent>> = {
     when: (w) =>
       waitsOf(w).some((x) => x.reason === "missing" && x.run === w.ledger.runs.at(-1)?.run),
   },
-  "会話の PR は、チェックが付かない・終わらない・門が欠けた draft のほかは、会話が進める": {
-    plan: { phase: "human-driven" },
-    world: { talk: true },
-    pull: { conflict: false },
-    when: (w) => !stuckDraft(w),
-  },
-  "会話の PR の cancelled・action_required は、限界として知らせない（docs/design/director.md）": {
-    plan: { phase: "human-driven" },
-    world: { talk: true },
-    when: (w) => w.pull !== null && halted(w.pull.ci),
-  },
+  "会話の PR は、チェックが付かない・終わらない・門が欠けた draft と、チェックが残った Ready のほかは、会話が進める":
+    {
+      plan: { phase: "human-driven" },
+      world: { talk: true },
+      pull: { conflict: false },
+      when: (w) => !stuckTalk(w),
+    },
+  "会話の draft の cancelled・action_required は、限界として知らせない（docs/design/director.md）":
+    {
+      plan: { phase: "human-driven" },
+      world: { talk: true },
+      pull: { draft: true },
+      when: (w) => w.pull !== null && halted(w.pull.ci),
+    },
   "衝突の計算中は、少し後に読み直し、続けば毎時の突き合わせが見直す（conflictRecheck）": {
     pull: { conflictPending: true },
   },
@@ -461,8 +473,11 @@ const quiet = (w: World, p: Plan): boolean =>
 /** 閉じた後の、今のまとまりに回があるか */
 const ranYet = (w: World): boolean => w.ledger.runs.some((r) => r.requestedAt > beganAt(w));
 
-/** 会話の draft が、チェックを待っているか、門だけが欠けている（draftView が gateMissing を渡すのは、そのときだけ） */
-function stuckDraft(w: World): boolean {
+/**
+ * 会話の PR が、チェックを待っているか（Ready の後は落ちたものも）、門だけが欠けている（draftView が gateMissing を渡すのは、
+ * そのときだけ）
+ */
+function stuckTalk(w: World): boolean {
   const seen = observe(w).pull;
   const gateOnly = seen?.gateMissing !== undefined;
   return seen?.attended?.ready === false && (gateOnly || seen.attended.unfinished === true);
