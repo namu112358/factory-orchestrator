@@ -89,7 +89,7 @@ Local CI（`local-ci.json` の検査を手元で流すもの。Issue #1660）の
 
 ## 毎時の突き合わせ
 
-毎時の Cron は、渡し直しの後で、開いている Issue の一覧（100 件ずつ 5 ページまで）を読み、次の Issue をオーケストレーターの急がない見直しに積みます（`src/reconcile/reconcile.ts`。オーケストレーターの `planSweep`。[docs/design/director.md](director.md) の「毎時の突き合わせ」）。落ちた Webhook は、ここで拾います。
+毎時の Cron は、渡し直しの後で、開いている Issue の一覧（100 件ずつ、最後のページまで）を読み、次の Issue をオーケストレーターの急がない見直しに積みます（`src/reconcile/reconcile.ts`。オーケストレーターの `planSweep`。[docs/design/director.md](director.md) の「毎時の突き合わせ」）。落ちた Webhook は、ここで拾います。
 
 - 開いていて、合図のラベル（`next:refine`、または `next:implement`）か、自動で付けるラベル（`state:working`・`state:needs-*`）がある Issue。
 - オーケストレーターの台帳に、終わっていない回・解いていない人待ちがある Issue と、前の見直しで終わり・人が進めている以外だった Issue。

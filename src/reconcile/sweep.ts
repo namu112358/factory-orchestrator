@@ -101,28 +101,30 @@ async function sweepWithNet(
 /** 一覧の続きの位置 */
 type PagePosition = { page?: number; after?: string };
 
-/**
- * 答えの `Link` の `rel="next"` から、次のページの位置を読む。次のページが無ければ null。
- * URL そのものは呼ばない（src/github/observe.ts の lastPage と同じ理由）。`after` も読むのは、番号だけで送ると、読んでいる間に
- * Issue が閉じたときに行がずれ、開いている Issue を飛ばすため
- */
-function nextPageOf(link: string | undefined): PagePosition | null {
-  const url = /<([^<>]+)>;\s*rel="next"/u.exec(link ?? "")?.[1];
-  if (url === undefined) return null;
-  const query = URL.parse(url)?.searchParams;
-  const page = Number(query?.get("page"));
-  const after = query?.get("after");
+function positionOf(query: URLSearchParams): PagePosition {
+  const page = Number(query.get("page"));
+  const after = query.get("after");
   return {
     ...(Number.isSafeInteger(page) && page > 0 ? { page } : {}),
     ...(after ? { after } : {}),
   };
 }
 
+/**
+ * 答えの `Link` の `rel="next"` から、次のページの位置を読む。次のページが無ければ null。位置を読めなければ空（終わりとは読まない）。
+ * URL そのものは呼ばない（src/github/observe.ts の lastPage と同じ理由）。`after` も読むのは、番号だけで送ると、読んでいる間に
+ * Issue が閉じたときに行がずれ、開いている Issue を飛ばすため
+ */
+function nextPageOf(link: string | undefined): PagePosition | null {
+  const url = /<([^<>]+)>;\s*rel="next"/u.exec(link ?? "")?.[1];
+  if (url === undefined) return null;
+  return positionOf(URL.parse(url)?.searchParams ?? new URLSearchParams());
+}
+
+type OpenPage = { rows: unknown[]; next: PagePosition | null };
+
 /** 200 でも配列でなければ、API の失敗としてその回を諦める */
-async function openIssuesPage(
-  reader: GithubReader,
-  at: PagePosition,
-): Promise<{ rows: unknown[]; next: PagePosition | null }> {
+async function openIssuesPage(reader: GithubReader, at: PagePosition): Promise<OpenPage> {
   const { data, headers } = await reader.client.request("GET /repos/{owner}/{repo}/issues", {
     ...reader.repository,
     state: "open",
@@ -136,29 +138,43 @@ async function openIssuesPage(
 }
 
 /**
- * 開いている Issue と PR の行を、次のページが無くなるまで読む。同じ番号は 1 回だけ返す。件数の上限は無い。
- * 次のページがあるのに新しい番号が 1 つも無ければ、同じページが返り続けていると見て諦める（毎時の仕事が、ほかのリポジトリに
- * 進まなくなるのを防ぐ）
+ * まだ seen に無い番号の行と、次のページの位置を読む。次のページがあるのに新しい番号が 1 つも無ければ、同じページが返り続けていると
+ * 見て諦める（毎時の仕事が、ほかのリポジトリに進まなくなるのを防ぐ）
  */
+async function unseenPage(
+  reader: GithubReader,
+  at: PagePosition,
+  seen: Set<number>,
+): Promise<OpenPage> {
+  const { rows, next } = await openIssuesPage(reader, at);
+  const unseen = unseenRows(rows, seen);
+  if (next !== null && unseen.length === 0)
+    throw new GithubApiError("次のページがあるのに、新しい番号がありません", false);
+  return { rows: unseen, next };
+}
+
+/** 何ページめで読み切れなかったかを足した失敗。GitHub の失敗でないものは、そのまま返す */
+function unreadAt(page: number, error: unknown): unknown {
+  if (!(error instanceof GithubApiError)) return error;
+  return new GithubApiError(
+    `開いている Issue と PR の一覧を ${page} ページめで読み切れませんでした: ${error.message}`,
+    error.rateLimited,
+    error.status,
+  );
+}
+
+/** 開いている Issue と PR の行を、次のページが無くなるまで読む。同じ番号は 1 回だけ返す。件数の上限は無い */
 async function openRows(reader: GithubReader): Promise<unknown[]> {
   const found: unknown[] = [];
   const seen = new Set<number>();
   let at: PagePosition | null = { page: 1 };
   for (let page = 1; at !== null; page++) {
     try {
-      const read = await openIssuesPage(reader, at);
-      const unseen = unseenRows(read.rows, seen);
-      if (read.next !== null && unseen.length === 0)
-        throw new GithubApiError("次のページがあるのに、新しい番号がありません", false);
-      found.push(...unseen);
+      const read: OpenPage = await unseenPage(reader, at, seen);
+      found.push(...read.rows);
       at = read.next;
     } catch (error) {
-      if (!(error instanceof GithubApiError)) throw error;
-      throw new GithubApiError(
-        `開いている Issue と PR の一覧を ${page} ページめで読み切れませんでした: ${error.message}`,
-        error.rateLimited,
-        error.status,
-      );
+      throw unreadAt(page, error);
     }
   }
   return found;

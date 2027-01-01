@@ -24,6 +24,7 @@ import {
 import { Factory } from "./support/factory.ts";
 import { FAKE_REPOSITORY } from "./support/fake-github.ts";
 import { HOUR, issueLabel } from "./support/inputs.ts";
+import { fullPage, listPage, pagesOf } from "./support/issue-pages.ts";
 import { GO, label, start } from "./support/plan-flow.ts";
 import { clearRecords, count, rows } from "./support/records.ts";
 
@@ -64,29 +65,6 @@ function pagedGithub(page: (n: number) => Response | Promise<Response>) {
     })) as typeof fetch;
   return { fetcher, calls };
 }
-
-/** 一覧の 1 ページ。next があれば、本物と同じに `Link` を付ける（道はリポジトリの ID の形） */
-const listPage = (found: Row[], next: number | null, after = `after-${next}`) =>
-  Response.json(
-    found,
-    next === null
-      ? {}
-      : {
-          headers: {
-            link: `<https://api.github.com/repositories/1/issues?state=open&per_page=100&after=${encodeURIComponent(after)}&page=${next}>; rel="next"`,
-          },
-        },
-  );
-
-/** 一覧を読んだページの番号 */
-const pagesOf = (calls: readonly string[]) =>
-  calls
-    .map((c) => new URL(c, "https://x"))
-    .filter((url) => url.pathname.endsWith("/issues"))
-    .map((url) => url.searchParams.get("page"));
-
-const fullPage = (page: number) =>
-  Array.from({ length: 100 }, (_, i) => issueRow(page * 1000 + i, GO));
 
 /** 台帳に、ラベルが外れても見直しに積む Issue を 1 つ作る（実装中の回がある） */
 async function ledgerIssue(f: Factory, issue: number): Promise<void> {
@@ -217,7 +195,7 @@ describe("毎時の突き合わせ", () => {
     const f = await Factory.create("live");
     await ledgerIssue(f, 2040);
     const github = pagedGithub((page) =>
-      page === 1 ? listPage(fullPage(4), 2) : new Response("x", { status: 502 }),
+      page === 1 ? listPage({ rows: fullPage(4), next: 2 }) : new Response("x", { status: 502 }),
     );
     const result = await runReconcile(f.workerEnv(), github.fetcher);
     expect(result).toMatchObject({ status: "failed", apiCalls: 2, issues: null, swept: 1 });
@@ -276,10 +254,12 @@ describe("毎時の突き合わせ: 一覧を最後のページまで読む", ()
     const oldest = 10_000 - 839;
     f.github.labels.set(oldest, new Set(GO));
     const github = pagedGithub((page) =>
-      listPage(
-        numbers.slice((page - 1) * 100, page * 100).map((n) => issueRow(n, n === oldest ? GO : [])),
-        page < 9 ? page + 1 : null,
-      ),
+      listPage({
+        rows: numbers
+          .slice((page - 1) * 100, page * 100)
+          .map((n) => issueRow(n, n === oldest ? GO : [])),
+        next: page < 9 ? page + 1 : null,
+      }),
     );
     const result = await runReconcile(f.workerEnv(), github.fetcher);
     expect(result).toMatchObject({ status: "ok", detail: null, issues: 840, swept: 1 });
@@ -294,7 +274,9 @@ describe("毎時の突き合わせ: 一覧を最後のページまで読む", ()
     const page1 = Array.from({ length: 100 }, (_, i) => issueRow(4000 - i));
     const page2 = [issueRow(3901), ...Array.from({ length: 99 }, (_, i) => issueRow(3900 - i))];
     const github = pagedGithub((page) =>
-      page === 1 ? listPage(page1, 2, "cursor==") : listPage(page2, null),
+      listPage(
+        page === 1 ? { rows: page1, next: 2, after: "cursor==" } : { rows: page2, next: null },
+      ),
     );
     const result = await runReconcile(f.workerEnv(), github.fetcher);
     expect(result).toMatchObject({ status: "ok", issues: 199 });
@@ -309,14 +291,19 @@ describe("毎時の突き合わせ: 一覧を最後のページまで読む", ()
     ["一覧でない答え", () => Response.json({ message: "何か" }), "failed", "一覧ではありません"],
     ["空の答え", () => Response.json(null), "failed", "一覧ではありません"],
     ["終わりと紛らわしい 409", () => new Response("x", { status: 409 }), "failed", "409"],
-    ["同じページの繰り返し", () => listPage(fullPage(5), 7), "failed", "新しい番号がありません"],
+    [
+      "同じページの繰り返し",
+      () => listPage({ rows: fullPage(5), next: 7 }),
+      "failed",
+      "新しい番号がありません",
+    ],
   ])(
     "6 ページめで読み切れない（%s）と、何ページめかと理由を記録し、読んだ分を使わない",
     async (_, respond, status, reason) => {
       const f = await Factory.create("live");
       await ledgerIssue(f, 2045);
       const github = pagedGithub((page) =>
-        page <= 5 ? listPage(fullPage(page), page + 1) : respond(),
+        page <= 5 ? listPage({ rows: fullPage(page), next: page + 1 }) : respond(),
       );
       const result = await runReconcile(f.workerEnv(), github.fetcher);
       expect(result).toMatchObject({ status, apiCalls: 6, issues: null, swept: 1 });
