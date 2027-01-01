@@ -8,9 +8,7 @@ import { readToken, type WriteTokenEnv } from "../github/read-token.ts";
 import { routePrefix } from "../repository/core/registry.ts";
 import { directorOf } from "../repository/scope.ts";
 import { type DeployNotice, deployText } from "./core/deploy-notice.ts";
-import { type HookNotice, hookText } from "./core/hook-notice.ts";
 import { issueReadRetrySeconds } from "./core/issue-read.ts";
-import { type JudgeNotice, judgeText } from "./core/judge-notice.ts";
 import { reconcileWindow } from "./core/reconcile-window.ts";
 import {
   classifySlack,
@@ -47,7 +45,7 @@ import {
   slackMessageRef,
   unreachable,
 } from "./core/slack.ts";
-import { type ThreadPostNotice, threadPostText } from "./core/thread-post-notice.ts";
+import { watchContent, type WatchNotice } from "./core/watch-notice.ts";
 import {
   claimRow,
   finishRow,
@@ -407,16 +405,7 @@ function handleDeploy(
   return sendToChannel(message, { row, text: () => deployText(notice) }, env, d);
 }
 
-type WatchNotice = JudgeNotice | ThreadPostNotice | HookNotice;
-
-function watchContent(notice: WatchNotice, repository: string): { count: number; text: string } {
-  if (notice.kind === "judge")
-    return { count: notice.pulls.length, text: judgeText(notice, repository) };
-  if (notice.kind === "hooks") return { count: notice.runs, text: hookText(notice, repository) };
-  return { count: notice.replies + notice.closes, text: threadPostText(notice, repository) };
-}
-
-/** 毎時の見張りの知らせ（判定のチェック・判定をスレッドに書けなかったこと・リポジトリのフック） */
+/** 毎時の見張りの知らせ（判定のチェック・判定をスレッドに書けなかったこと・判定の見直しの結果・リポジトリのフック） */
 function handleWatch(
   message: Message<unknown>,
   notice: WatchNotice,
