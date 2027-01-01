@@ -36,17 +36,19 @@ function sideAfter(before: ReviewRow["verdict"] | undefined): keyof SelfReviewAn
 /** 組と側の決め方は queries/self-review-pairs.sql と同じ（変えるときは両方を直す）。rows は古い順 */
 function countStops(rows: readonly ReviewRow[]): Record<keyof SelfReviewAnswer, number> {
   const reviews = rows.filter((row) => row.name === "prereview");
-  const firstReviews = oldestByCommit(reviews);
   const selfReviews = oldestByCommit(rows.filter((row) => row.name === "self-review"));
-  const isPaired = (review: ReviewRow): boolean => {
-    const own = selfReviews.get(commitOf(review));
-    return own !== undefined && own.at < review.at && firstReviews.get(commitOf(review)) === review;
-  };
+  const isAfterSelfReview = (review: ReviewRow): boolean =>
+    (selfReviews.get(commitOf(review))?.at ?? Infinity) < review.at;
+  const pairedStops = new Set(
+    [...oldestByCommit(reviews).values()]
+      .filter((review) => review.verdict === "stop")
+      .filter(isAfterSelfReview),
+  );
   const stops = { first: 0, again: 0 };
   const lastVerdict = new Map<number, ReviewRow["verdict"]>();
   for (const review of reviews) {
     const side = sideAfter(lastVerdict.get(review.pr));
-    if (side !== null && review.verdict === "stop" && isPaired(review)) stops[side] += 1;
+    if (side !== null && pairedStops.has(review)) stops[side] += 1;
     lastVerdict.set(review.pr, review.verdict);
   }
   return stops;

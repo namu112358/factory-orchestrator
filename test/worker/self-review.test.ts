@@ -11,7 +11,8 @@ const answerAt = async (path: string) => {
 };
 const answerOf = (repository: string) => answerAt(`/r/${repository}/self-review`);
 
-const settle = async (repository: string, settings: string, mode = "live") => {
+type Entry = { repository: string; settings: string; mode?: string };
+const settle = async ({ repository, settings, mode = "live" }: Entry) => {
   await env.DB.prepare(
     "INSERT OR REPLACE INTO repositories (repository, mode, settings, updated_at) VALUES (?, ?, ?, 0)",
   )
@@ -51,30 +52,34 @@ it.each([
   ["壊れた設定", "{", NEITHER],
   ["回数", limited("10"), BOTH],
 ])("台帳の設定が %s（%s）のときの答え", async (_name, settings, expected) => {
-  expect(await answerOf(await settle("owner/one", settings))).toEqual(expected);
+  expect(await answerOf(await settle({ repository: "owner/one", settings }))).toEqual(expected);
 });
 
 it("止めたリポジトリと、行の無い環境変数のリポジトリはしない。台帳に無いリポジトリは 404", async () => {
-  expect(await answerOf(await settle("owner/one", limited("10"), "paused"))).toEqual(NEITHER);
+  expect(
+    await answerOf(
+      await settle({ repository: "owner/one", settings: limited("10"), mode: "paused" }),
+    ),
+  ).toEqual(NEITHER);
   expect(await answerAt("/self-review")).toEqual(NEITHER);
   expect(await answerOf("owner/unknown")).toBe(404);
 });
 
 it("回数が設定の値に達するとやめ、0 に戻してもしない。ほかのリポジトリの回数には入れない", async () => {
-  const one = await settle("owner/one", limited("2"));
-  const two = await settle("owner/two", limited("2"));
+  const one = await settle({ repository: "owner/one", settings: limited("2") });
+  const two = await settle({ repository: "owner/two", settings: limited("2") });
   await keep(one, [{ pr: 1 }]);
   expect(await answerOf(one)).toEqual(BOTH);
   await keep(one, [{ pr: 2, at: 2 }]);
   expect(await answerOf(one)).toEqual(NEITHER);
   expect(await answerOf(two)).toEqual(BOTH);
-  await settle(one, limited("0"));
+  await settle({ repository: one, settings: limited("0") });
   expect(await answerOf(one)).toEqual(NEITHER);
 });
 
 it("差し戻しが 30 件たまった側だけをやめ、設定の無いほかのリポジトリはしないまま", async () => {
-  const one = await settle("owner/one", limited("380"));
-  const other = await settle("owner/other", "{}");
+  const one = await settle({ repository: "owner/one", settings: limited("380") });
+  const other = await settle({ repository: "owner/other", settings: "{}" });
   const prs = Array.from({ length: 30 }, (_, i) => i + 1);
   await keep(one, prs.slice(1).flatMap(pair));
   expect(await answerOf(one)).toEqual(BOTH);
@@ -84,7 +89,7 @@ it("差し戻しが 30 件たまった側だけをやめ、設定の無いほか
 });
 
 it("PR を作り直して 2 つの PR に載った記録は、1 組にまとめる", async () => {
-  const one = await settle("owner/one", limited("380"));
+  const one = await settle({ repository: "owner/one", settings: limited("380") });
   const copied = pair(1).flatMap((row) => [row, { ...row, pr: 101 }]);
   await keep(one, [...copied, ...Array.from({ length: 28 }, (_, i) => pair(i + 2)).flat()]);
   expect(await answerOf(one)).toEqual(BOTH);
