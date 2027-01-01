@@ -10,6 +10,16 @@
             "timeout": 10
           }
         ]
+      },
+      {
+        "matcher": "(post_message|edit_message|request_decision)$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "NODE_USE_ENV_PROXY=1 node --no-warnings \"${CLAUDE_PLUGIN_ROOT}/scripts/approval-ask.mjs\"",
+            "timeout": 10
+          }
+        ]
       }
     ]
   }

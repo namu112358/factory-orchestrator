@@ -38,7 +38,7 @@ export const nameOfRemote = (url) => REMOTE.exec(url.trim())?.groups?.name;
 export const workerRoot = (url) => url.replace(/(?:\/r\/[^/]+\/[^/]+)?\/?$/u, "");
 
 /** @param {string} dir */
-const readOrigin = (dir) =>
+export const readOrigin = (dir) =>
   spawnSync("/usr/bin/git", ["-C", dir, "remote", "get-url", "origin"], { encoding: "utf8" }).stdout ?? "";
 
 /** フックの時間切れ（hooks.json の timeout）より先に諦める */
@@ -50,7 +50,7 @@ const ASK_TIMEOUT_MS = 5_000;
  * @param {string} repository
  * @param {typeof fetch} send
  */
-async function isInstalled(worker, repository, send) {
+export async function isInstalled(worker, repository, send) {
   const response = await send(`${workerRoot(worker)}/r/${repository}/installed`, {
     redirect: "error",
     signal: AbortSignal.timeout(ASK_TIMEOUT_MS),
@@ -81,11 +81,15 @@ NODE_USE_ENV_PROXY=1 node "${script}" --title "<題>" --body-file <一時のデ�
 作れない環境なら、スクリプトが、gh で作る形を答える。`;
 }
 
-if (process.argv[1] && realpathSync(process.argv[1]) === import.meta.filename) {
+/**
+ * フックとして流す。確かめられなければ通す
+ * @param {typeof refusal} refuse
+ */
+export async function runHook(refuse) {
   try {
     const input = JSON.parse(await text(process.stdin));
     const place = { env: process.env, claimed: isClaimed(process.env) };
-    const reason = await refusal(input, place);
+    const reason = await refuse(input, place);
     if (reason !== null) {
       process.stderr.write(`${reason}\n`);
       process.exitCode = 2;
@@ -94,3 +98,6 @@ if (process.argv[1] && realpathSync(process.argv[1]) === import.meta.filename) {
     process.stderr.write(`factory-pull: 確かめられなかったので通します（${error}）\n`);
   }
 }
+
+if (process.argv[1] && realpathSync(process.argv[1]) === import.meta.filename)
+  await runHook(refusal);
