@@ -33,7 +33,10 @@ const remakeOf = ({ new_pr, issues, ...row }: RemakeRow): Remake => ({
 });
 
 /** 見直しの合図の口（src/director/plan.ts の PlanEngine） */
-type Planner = { signal(issue: number, cause: string, urgent: boolean, now: number): void };
+type Planner = {
+  signal(issue: number, cause: string, urgent: boolean, now: number): void;
+  wakeNow(cause: string, now: number): void;
+};
 
 /** トランザクションは張らない（呼ぶ側の RPC の口が張る） */
 export class RemakeStore {
@@ -106,6 +109,8 @@ export class RemakeStore {
       now,
       now,
     );
+    // 空いた枠に入るはずだった待ちが、この行で見直されなくなると、後ろの待ちを起こすものが無くなる
+    this.planner.wakeNow("remake", now);
     return row;
   }
 

@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { RemakeMove, RemakeSource } from "../../src/director/contract.ts";
 import type { Director } from "../../src/director/director.ts";
-import { Factory } from "./support/factory.ts";
+import { Factory, PLAN_COALESCE_MS } from "./support/factory.ts";
 import { HOUR } from "./support/inputs.ts";
 import {
   fires,
@@ -214,5 +214,22 @@ describe("枠の取り合い", () => {
     await f.done(22620, 1, "blocked", token);
     await f.settle();
     expect([fires(f, ISSUE).length, fires(f, LAST).length]).toEqual([0, 1]);
+  });
+
+  it("空いた枠に入るはずの待ちが、見直す前か読む間に途中になったら、後ろの待ちを起動する", async () => {
+    for (const reading of [false, true]) {
+      const f = await Factory.create("live");
+      f.extraVars = { WIP_LIMIT_PER_OWNER: "1" };
+      const LAST = 22623;
+      const token = await start(f, 22620);
+      await put(f, [ISSUE, LAST], GO);
+      await f.done(22620, 1, "blocked", token);
+      // 終わった回の見直しが枠を空け、先頭の待ちを起こすところまで進める
+      await f.advance(PLAN_COALESCE_MS);
+      if (reading) await whileReading(f, (d) => d.beginRemake(source(ISSUE)));
+      else await director(f).beginRemake(source(ISSUE));
+      await f.settle();
+      expect([fires(f, ISSUE).length, fires(f, LAST).length], `読む間: ${reading}`).toEqual([0, 1]);
+    }
   });
 });
