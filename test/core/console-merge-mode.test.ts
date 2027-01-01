@@ -9,6 +9,7 @@ import {
   needsLimitsCheck,
   parseTargetChange,
   savedTarget,
+  startsMore,
 } from "../../src/console/core/merge-mode.ts";
 
 const TARGETS = ["all", "behavior", "high-risk", "irreversible"] as const;
@@ -123,6 +124,22 @@ describe("1 日に自動で始める数の上限", () => {
       null,
       "確認が増える段",
     );
+  });
+});
+
+describe("たまっている Issue を、すぐに見直させるか", () => {
+  const more = (now: number | null, stage: "standard" | "wide", asked: object) =>
+    startsMore({ per_day: now, auto_start: stage }, { ...ASKED, ...asked });
+
+  it("「広い」になったときと、上限を増やしたときだけ", () => {
+    assert.equal(more(null, "standard", {}), true);
+    assert.equal(more(20, "standard", {}), true, "前の上限のまま、段を選んだ");
+    assert.equal(more(19, "wide", {}), true);
+    assert.equal(more(20, "wide", {}), false);
+    assert.equal(more(21, "wide", {}), false);
+    assert.equal(more(20, "wide", { per_day: null }), false);
+    assert.equal(more(null, "standard", { per_day: null }), false, "上限が無い");
+    assert.equal(more(20, "wide", { target: "behavior", per_day: null }), false);
   });
 });
 

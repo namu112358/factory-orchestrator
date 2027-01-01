@@ -10,6 +10,7 @@ import { RunFloors } from "./run-floors.ts";
 
 const SCOPE_NAME_KEY = "scope.name";
 const APPROVAL_CHANGE_KEY = "approval.change";
+const START_CHANGE_KEY = "start.change";
 
 /** 台帳の行を読み直す間（動かし方を書き換えてから、オーケストレーターに効くまでの長さ） */
 const RESCOPE_MS = 30_000;
@@ -52,12 +53,15 @@ export class DirectorScope {
   }
 
   /** at（変更の時刻）が、前に取った変更より新しいときだけ取る。鍵の無い受け口が、1 つの変更で何度も積まないため */
-  takeApprovalChange(at: number): boolean {
+  private takeChange(key: string, at: number): boolean {
     const { kv } = this.ctx.storage;
-    if ((kv.get<number>(APPROVAL_CHANGE_KEY) ?? 0) >= at) return false;
-    kv.put(APPROVAL_CHANGE_KEY, at);
+    if ((kv.get<number>(key) ?? 0) >= at) return false;
+    kv.put(key, at);
     return true;
   }
+
+  takeApprovalChange = (at: number): boolean => this.takeChange(APPROVAL_CHANGE_KEY, at);
+  takeStartChange = (at: number): boolean => this.takeChange(START_CHANGE_KEY, at);
 
   private repository(name: string): string | undefined {
     if (name === OWN_DIRECTOR) return this.base().GITHUB_REPOSITORY?.trim() || undefined;

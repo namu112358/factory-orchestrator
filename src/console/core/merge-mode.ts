@@ -101,3 +101,13 @@ export function missingCheck(
     ? "支払い先の上限を確かめてから、選んでください"
     : null;
 }
+
+/** 書いた後に、前より多く自動で始まるか（たまっている Issue を、すぐに見直させる） */
+export function startsMore(
+  saved: Pick<SavedTarget, "per_day" | "auto_start">,
+  asked: TargetChange,
+): boolean {
+  const perDay = asked.per_day ?? saved.per_day;
+  if (!asksLimits(asked.target) || perDay === null) return false;
+  return saved.auto_start !== "wide" || perDay > (saved.per_day ?? 0);
+}

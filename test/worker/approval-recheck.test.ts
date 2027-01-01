@@ -250,9 +250,13 @@ describe("管理画面の変更の後の判定し直し", () => {
   it("「レビューする対象」を替えると、毎時を待たずに、今の値の答えにする", async () => {
     expect(await scene.hourly()).toEqual(["success"]);
     await scene.retarget({ target: "behavior", shown: "high-risk", per_day: null });
+    expect(scene.knocked, "狭めただけなら、Issue は見直さない").toEqual([
+      `/r/${REPOSITORY}/recheck`,
+    ]);
     expect(await scene.drain()).toEqual(["success", "neutral"]);
     vi.setSystemTime(Date.now() + 1);
     await scene.retarget({ target: "high-risk", shown: "behavior", per_day: 20 });
+    expect(scene.knocked).toContain(`/r/${REPOSITORY}/starts`);
     expect(await scene.drain()).toEqual(["success", "neutral", "success"]);
   });
 

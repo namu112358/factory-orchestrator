@@ -90,26 +90,36 @@ export async function askWorker(
 /** 画面の保存を長く待たせない */
 const RECHECK_TIMEOUT_MS = 5000;
 
-/**
- * 承認の要否が変わる変更を保存した後に、開いている PR を判定し直させる。届かなくても保存は成功のままにする（毎時の判定し直しが拾う）
- */
-export async function askRecheck(
+type Again = { repository: string; fetch: typeof fetch };
+
+/** 保存した変更を、本体の Worker にすぐ見させる。届かなくても保存は成功のままにする（毎時の突き合わせが拾う） */
+async function askAgain(
   env: PortsEnv,
   who: Session,
   account: string,
-  { repository, fetch: fetcher }: { repository: string; fetch: typeof fetch },
+  { repository, fetch: fetcher, path }: Again & { path: string },
 ): Promise<void> {
   try {
     const target = await targetOf(env, who, account, repository);
     if (target === null || target.url === null) return;
-    await notifyWorker(`${target.url}/r/${target.repository}/recheck`, undefined, {
+    await notifyWorker(`${target.url}/r/${target.repository}/${path}`, undefined, {
       fetch: fetcher,
       timeoutMs: RECHECK_TIMEOUT_MS,
     });
   } catch (error) {
-    console.error("承認の要否の判定し直しを頼めませんでした", repository, error);
+    console.error("保存した変更の見直しを頼めませんでした", path, repository, error);
   }
 }
+
+type Asking = [env: PortsEnv, who: Session, account: string, given: Again];
+
+/** 承認の要否が変わる変更の後に、開いている PR を判定し直させる */
+export const askRecheck = (...[env, who, account, given]: Asking): Promise<void> =>
+  askAgain(env, who, account, { ...given, path: "recheck" });
+
+/** 自動で始める範囲が広がる変更の後に、たまっている Issue を見直させる */
+export const askStarts = (...[env, who, account, given]: Asking): Promise<void> =>
+  askAgain(env, who, account, { ...given, path: "starts" });
 
 /** repository: 小文字。そのリポジトリの設定で試す。null なら、アカウントの設定で試す */
 export type ConnectionTest = {

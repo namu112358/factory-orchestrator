@@ -1,9 +1,10 @@
-import { askRecheck } from "./ask-worker.ts";
+import { askRecheck, askStarts } from "./ask-worker.ts";
 import {
   missingCheck,
   parseTargetChange,
   type SavedTarget,
   savedTarget,
+  startsMore,
   type TargetChange,
 } from "./core/merge-mode.ts";
 import { listManaged } from "./managed-list.ts";
@@ -98,7 +99,11 @@ async function change(
   );
   if (failed !== null) return failed;
   // 承認の要否は、段だけで決まる
-  if (moved) await askRecheck(env, who, account, { repository: row.repository, fetch: fetcher });
+  const given = { repository: row.repository, fetch: fetcher };
+  await Promise.all([
+    moved && askRecheck(env, who, account, given),
+    startsMore(saved, asked) && askStarts(env, who, account, given),
+  ]);
   return { status: 200, body: { changed: true, target: to } };
 }
 

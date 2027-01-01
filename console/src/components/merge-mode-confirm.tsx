@@ -18,11 +18,11 @@ const LIMITS =
 const STARTS = [
   [
     "聞かずに進むもの",
-    "合図の無い Issue を拾う・計画・分割・実装（risk:severe・effort:high まで）。たまっている Issue も、1 時間ほどの間に拾い始めます。",
+    "合図の無い Issue を拾う・計画・分割・実装（risk:severe・effort:high まで）。たまっている Issue も、保存の後すぐに見直して拾います。",
   ],
   [
     "変わらず人を待つもの",
-    "答えの要る問い・risk:critical・effort:huge・マージの前の承認・マイグレーション。",
+    "答えの要る問い・risk:critical・effort:huge・.github/workflows/ と .claude/ の変更・書き込みの権限が無い人の書いた重い Issue・マージの前の承認・マイグレーション。",
   ],
   ["増えるもの", "Claude の使用量・Issue・PR。"],
   [
@@ -63,6 +63,19 @@ function perDayOf(text: string): number | null {
   return /^\d+$/u.test(text) && number >= 1 && Number.isSafeInteger(number) ? number : null;
 }
 
+function Starts() {
+  return (
+    <dl className="grid gap-2 text-sm">
+      {STARTS.map(([name, words]) => (
+        <div key={name}>
+          <dt className="font-medium">{name}</dt>
+          <dd className="text-muted-foreground wrap-anywhere">{words}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
 type Props = Readonly<{
   asking: Asking;
   pending: boolean;
@@ -92,14 +105,7 @@ export function MergeModeConfirm({ asking, onConfirm, ...props }: Props) {
       }
       {...props}
     >
-      <dl className="grid gap-2 text-sm">
-        {STARTS.map(([name, words]) => (
-          <div key={name}>
-            <dt className="font-medium">{name}</dt>
-            <dd className="text-muted-foreground wrap-anywhere">{words}</dd>
-          </div>
-        ))}
-      </dl>
+      <Starts />
       <label className="grid gap-1 text-sm">
         <span className="font-medium">1 日に自動で始める数の上限（1 以上の整数）</span>
         <Input
@@ -111,7 +117,9 @@ export function MergeModeConfirm({ asking, onConfirm, ...props }: Props) {
           value={text}
           onChange={(event) => setText(event.target.value)}
         />
-        <span className="text-muted-foreground">人が頼んだものと、priority:p0 は数えません。</span>
+        <span className="text-muted-foreground">
+          人が頼んだものは数えません。priority:p0 は、上限に届いても始めます。
+        </span>
       </label>
       {!lowers && (
         <fieldset className="grid gap-3 text-sm">
