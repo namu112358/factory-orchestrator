@@ -53,6 +53,9 @@ async function closeLastChild(
   expect(response.status).toBe(200);
 }
 
+/** 同じ閉じた出来事が積む、前提を待っていた Issue の頼み（dependents.test.ts）は除く */
+const asked = (f: Factory) => f.statusQueue.filter((m) => m.body.kind !== "dependents");
+
 const parentWrites = (f: Factory) =>
   f.github.writes.filter(
     (c) => c.path.endsWith(`/issues/${PARENT}`) || c.path.includes(`/issues/${PARENT}/`),
@@ -62,7 +65,7 @@ describe("子の Issue が閉じたときの親", () => {
   it("issues の closed で頼みを積み、子がすべて閉じた親にコメントしてから閉じる", async () => {
     const f = await Factory.create();
     await closeLastChild(f);
-    expect(f.statusQueue.map((m) => m.body)).toEqual([{ kind: "parent-issue", child: 9702 }]);
+    expect(asked(f).map((m) => m.body)).toEqual([{ kind: "parent-issue", child: 9702 }]);
 
     await f.pump();
     expect(f.github.comments.get(PARENT)).toEqual([expect.stringContaining("#9702")]);
@@ -102,7 +105,7 @@ describe("子の Issue が閉じたときの親", () => {
       },
     });
     // 開いた Issue の空の担当者を確かめる頼みは、親の有無に関わらず積む
-    expect(f.statusQueue.map((m) => m.body)).toEqual([{ kind: "working-assignee", issue: 9712 }]);
+    expect(asked(f).map((m) => m.body)).toEqual([{ kind: "working-assignee", issue: 9712 }]);
   });
 
   it("parent_issue_url がある子の閉じでも積む", async () => {
@@ -110,7 +113,7 @@ describe("子の Issue が閉じたときの親", () => {
     await f.webhook(
       closedIssue(9714, { parent_issue_url: "https://api.github.com/repos/owner/repo/issues/1" }),
     );
-    expect(f.statusQueue.map((m) => m.body)).toEqual([{ kind: "parent-issue", child: 9714 }]);
+    expect(asked(f).map((m) => m.body)).toEqual([{ kind: "parent-issue", child: 9714 }]);
   });
 
   it("開いた子が残る・流れのラベルを持つ・未チェックの項目が残る親は閉じない", async () => {
@@ -131,7 +134,7 @@ describe("子の Issue が閉じたときの親", () => {
     await f.pump();
     expect(f.github.calls.filter((c) => c.path.endsWith("/issues/9720/parent"))).toHaveLength(1);
     expect(f.github.writes).toEqual([]);
-    expect(f.statusQueue).toEqual([]);
+    expect(asked(f)).toEqual([]);
   });
 
   it("5xx なら遅らせて受け直し、次に閉じる", async () => {
@@ -139,7 +142,7 @@ describe("子の Issue が閉じたときの親", () => {
     await closeLastChild(f);
     f.github.failNext = { count: 1, status: 502 };
     await f.pump();
-    expect(f.statusQueue).toHaveLength(1);
+    expect(asked(f)).toHaveLength(1);
     expect(f.github.closed.has(PARENT)).toBe(false);
     await f.advance(MAX_BACKOFF_SECONDS * 1000);
     await f.pump();
