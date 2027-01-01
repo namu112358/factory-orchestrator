@@ -99,6 +99,10 @@ export function addPullColumns(
   addColumn("pulls", "base_at", "INTEGER");
 }
 
+/** 閉じた（マージも）と知っている PR か。知らない PR は false */
+export const knownClosed = (sql: Pick<SqlStorage, "exec">, pr: number): boolean =>
+  sql.exec("SELECT 1 FROM pulls WHERE pr = ? AND open = 0", pr).toArray().length > 0;
+
 /** 事実に向き先があり、覚えた向き先より古くない */
 const NEWER_BASE = `excluded.base_ref IS NOT NULL
                AND (pulls.base_at IS NULL OR excluded.base_at >= pulls.base_at)`;

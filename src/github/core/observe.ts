@@ -87,7 +87,8 @@ type FieldValues = Readonly<Record<string, string | number | null>>;
  * オーケストレーターが入れる）。outside: 直しを受け持てない PR（向き先が土台でないなど。直しの途中で積み直されることもある）。
  * ready: Ready にしてよい draft（検査とレビューが通り、門のチェックが欠けていない。読まなければ無い）。会話で進めた PR の
  * gateMissing は、検査とレビューが通ったときだけ入れる。unfinished: 検査かレビューが付かない・終わらないので Ready にできない
- * （Ready の後は、落ちたものも含めて通っていないチェックが残った。列に入っている間は立てず、ready だけを false にする）
+ * （Ready の後は、落ちたものも含めて通っていないチェックが残った。列に入っている間は立てず、ready だけを false にする）。
+ * awaitsApproval: 持ち主の Approve を待つ PR（draft-check.ts の awaitsApprovalIn）。会話で進めた PR には入れない
  */
 export type ObservedPull = {
   number: number;
@@ -112,6 +113,7 @@ export type ObservedPull = {
   bodyOnly?: boolean;
   checksMovedAt?: number | null;
   held?: boolean;
+  awaitsApproval?: boolean;
   findings?: UnansweredFindings | null;
   attended?: { quietAt: number | null; outside?: boolean; ready?: boolean; unfinished?: boolean };
 };
@@ -284,6 +286,7 @@ export type PullRow = Omit<
   | "ciMissing"
   | "bodyOnly"
   | "checksMovedAt"
+  | "awaitsApproval"
   | "findings"
   | "attended"
 >;
@@ -597,6 +600,8 @@ export type Reads = {
   issue: unknown;
   pulls: unknown;
   checks?: unknown;
+  /** checks から除いた、この App の merge-approval が待っているか（draft-check.ts の awaitsApprovalIn） */
+  awaitsApproval?: boolean;
   reviews?: unknown;
   /** `GET /pulls/{n}` の答え（needsConflictRead のときだけ読む） */
   pull?: unknown;
@@ -623,10 +628,10 @@ function checksOf(
   reads: Reads,
   naming: Naming,
   draft: boolean,
-): Omit<ReturnType<typeof readChecks>, "unfinished"> {
+): Omit<ReturnType<typeof readChecks>, "unfinished"> & Pick<ObservedPull, "awaitsApproval"> {
   if (reads.checks !== undefined) {
     const { unfinished: _, ...checks } = readChecks(reads.checks, naming, reads.knownGates, draft);
-    return checks;
+    return reads.awaitsApproval === true ? { ...checks, awaitsApproval: true } : checks;
   }
   const none: Check = { state: "none", completedAt: null };
   return {

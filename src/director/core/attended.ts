@@ -38,9 +38,14 @@ const attendedReady = (phase: Phase, f: LabelFlags, pull: ObservedPull): boolean
 
 const stopped = (pull: ObservedPull): boolean => gatesMissing(pull) || heldOpen(pull);
 
-/** draft を Ready にするか。付くはずの門のチェックが欠けている間と、PR に next:human が付いている間はしない（会話で進めた PR では、ready がもう見ている） */
-export const readies = (phase: Phase, f: LabelFlags, pull: ObservedPull): boolean =>
-  (phase === "approve-wait" && !stopped(pull)) || attendedReady(phase, f, pull);
+/**
+ * draft を Ready にするか。付くはずの門のチェックが欠けている間と、PR に next:human が付いている間はしない（会話で進めた PR では、
+ * ready がもう見ている）。AFK の間に衝突したまま置く PR も、衝突が解けるまでしない（マージできない PR を、見てよいものとして人に届けない）
+ */
+export const readies = (phase: Phase, f: LabelFlags, pull: ObservedPull): boolean => {
+  const mergeable = !stopped(pull) && !pull.conflict;
+  return (phase === "approve-wait" && mergeable) || attendedReady(phase, f, pull);
+};
 
 type Unwait = { type: "unwait"; issue: number; labelCleared: boolean };
 

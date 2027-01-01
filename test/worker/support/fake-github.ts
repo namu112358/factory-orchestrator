@@ -153,7 +153,7 @@ export class FakeGithub {
       name: string;
       status: string;
       conclusion: string | null;
-      app?: { slug: string };
+      app?: { slug?: string; id?: number };
       started_at?: string;
       completed_at?: string;
       output?: { title: string | null };

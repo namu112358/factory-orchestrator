@@ -136,6 +136,12 @@ describe("同時に進める Issue の数", () => {
     expect((await choice()).value).toBe("3");
   });
 
+  it("選べるのは 1 から 10 件まで", async () => {
+    api();
+    await openAt("/settings");
+    expect([...(await choice()).options].map((o) => o.value)).toEqual([..."123456789", "10"]);
+  });
+
   it("今の数が分からないときは、不明と出し、選ぶと確かめる。10 より多い今の数も、そのまま出す", async () => {
     const limits = { implement: null, "refine-scope": 15, "refine-priority": 1 };
     api()

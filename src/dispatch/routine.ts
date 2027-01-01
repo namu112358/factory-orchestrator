@@ -152,13 +152,15 @@ function branchOf(
 /** 今の PR を続ける仕事 */
 const CONTINUES_PULL: ReadonlySet<Job> = new Set<Job>(["fix", "rereview", "reassess"]);
 
-/** 直しの回が、積んだ PR に下の層を飛ばして既定のブランチを取り込まないよう、今の PR の向き先を渡す */
+/**
+ * 直しの回には、積んだ PR に下の層を飛ばして既定のブランチを取り込まないよう、今の PR の向き先を渡す。積む実装の回には、下の層のブランチを渡す
+ */
 function baseOf(
-  { job, pullBase }: Extract<ClaimResult, { claimed: true }>,
+  { job, pullBase, stackBase }: Extract<ClaimResult, { claimed: true }>,
   naming: Naming,
 ): string {
-  const base = pullBase ?? null;
-  return CONTINUES_PULL.has(job) && safeBranch(base) ? base : naming.baseBranch;
+  const base = (CONTINUES_PULL.has(job) ? pullBase : stackBase) ?? null;
+  return safeBranch(base) ? base : naming.baseBranch;
 }
 
 /** 取れた回に返す、仕事の中身 */

@@ -1,11 +1,13 @@
 import { d1Take } from "../d1/core/d1-pace.ts";
+import { type LimitDay, limitHitsOf } from "../d1/core/limit-hits.ts";
 import { D1_DEAD_AFTER, errorMessage, isPermanentD1Error } from "../d1/core/retry.ts";
 import { usageDay } from "../d1/core/sql-usage.ts";
 import { isFineRecord, isThrottled, outboxAdmit } from "../d1/core/throttle.ts";
 import type { D1Health } from "../d1/d1-health.ts";
 import type { SqlExec } from "../d1/sql-meter.ts";
-import type { ThrottleGate } from "../d1/throttle-gate.ts";
+import { noteLimitHit, type ThrottleGate } from "../d1/throttle-gate.ts";
 import { directorThrottleOf } from "../dispatch/ports.ts";
+import type { LimitHit } from "../flow/core/issue-snapshot.ts";
 import type { Action } from "../flow/core/types.ts";
 import { type D1Status, isShadow } from "./contract.ts";
 import type { OutboxRecord, RecordOf } from "./records.ts";
@@ -16,6 +18,9 @@ const OUTBOX_COUNT_CAP = 50;
 
 /** 1 回の flush で D1 に書く batch の数の上限（1 batch は 50 行。残りは次のアラームで続ける） */
 export const FLUSH_MAX_BATCHES = 20;
+
+/** 控えに入れる、上限に当たった日の数（新しい順。1 行の控えが増え続けないように切る。表の行は消さない） */
+const LIMIT_HIT_DAYS = 30;
 
 /** 送り待ちの「すること」を送る 1 区切りの行の数（キューの sendBatch は 1 回に 100 件まで） */
 const DISPATCH_CHUNK = 50;
@@ -74,7 +79,10 @@ export function addOutboxColumns(
   sql.exec("CREATE INDEX IF NOT EXISTS outbox_dispatched ON outbox (dispatched, seq)");
 }
 
-export function initOutboxSideTables(sql: SqlExec): void {
+export function initOutboxSideTables(
+  sql: SqlExec,
+  addColumn: (table: string, column: string, type: string) => void,
+): void {
   sql.exec(`
       -- 溜め置きに積まずに捨てた細かい記録の数（Issue #321。UTC の日ごと）。over_limit: 上限に達していた・throttled: 絞っていた
       CREATE TABLE IF NOT EXISTS outbox_drops (
@@ -90,6 +98,9 @@ export function initOutboxSideTables(sql: SqlExec): void {
         moved_at INTEGER NOT NULL
       );
     `);
+  // 上限ごとの、その日に最初に当たった時刻。捨てた数が 0 の日にも行を作る
+  for (const column of ["over_limit_at", "throttled_at", "paced_at"])
+    addColumn("outbox_drops", column, "INTEGER");
 }
 
 /** 送り待ち（表 outbox・outbox_drops・outbox_dead）。積んだ記録を送り、D1 に書く */
@@ -165,12 +176,18 @@ export class Outbox {
     const day = usageDay(now);
     const throttled = reason === "throttled" ? 1 : 0;
     this.sql.exec(
-      `INSERT INTO outbox_drops (day, over_limit, throttled) VALUES (?, ?, ?)
+      `INSERT INTO outbox_drops (day, over_limit, throttled, over_limit_at, throttled_at)
+       VALUES (?, ?, ?, ?, ?)
        ON CONFLICT (day) DO UPDATE SET over_limit = over_limit + excluded.over_limit,
-         throttled = throttled + excluded.throttled`,
+         throttled = throttled + excluded.throttled,
+         over_limit_at = COALESCE(over_limit_at, excluded.over_limit_at),
+         throttled_at = COALESCE(throttled_at, excluded.throttled_at)`,
       day,
       1 - throttled,
       throttled,
+      throttled === 1 ? null : now,
+      // 絞りに入ったときに書けなかった（か、列を足す前に入った）日も、入った時刻を残す
+      throttled === 1 ? (this.host.throttle().load()?.since ?? now) : null,
     );
     const key = `${day}:${reason}`;
     if (this.dropLogged.has(key)) return;
@@ -191,6 +208,19 @@ export class Outbox {
       )
       .toArray()[0];
     return { day, overLimit: row?.over_limit ?? 0, throttled: row?.throttled ?? 0 };
+  }
+
+  /** 新しい日の順 */
+  limitHits(): LimitHit[] {
+    return limitHitsOf(
+      this.sql
+        .exec<LimitDay>(
+          `SELECT day, over_limit, throttled, over_limit_at, throttled_at, paced_at
+           FROM outbox_drops ORDER BY day DESC LIMIT ?`,
+          LIMIT_HIT_DAYS,
+        )
+        .toArray(),
+    );
   }
 
   private deadCount(): number {
@@ -335,6 +365,7 @@ export class Outbox {
     );
     if (pace.nextAt !== null) {
       this.pacedAt = pace.nextAt;
+      noteLimitHit(this.sql, "paced_at", now);
       return "paced";
     }
     const rows = decided.slice(0, pace.take);

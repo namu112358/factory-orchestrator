@@ -183,6 +183,7 @@ describe("動きの分け方（Issue #309）", () => {
     for (const name of ["planSnapshot", "d1Status", "firePorts", "fireLimits", "sqlUsage"]) {
       assert.equal(directorOpOf(name), "state", name);
     }
+    assert.equal(directorOpOf("limitHits"), "state");
     assert.equal(directorOpOf("afkPeople"), "state");
     assert.equal(directorOpOf("beginFire"), "fire");
     assert.equal(directorOpOf("endLabel"), "label");
