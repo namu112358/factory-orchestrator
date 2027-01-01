@@ -3,7 +3,7 @@ import * as v from "valibot";
 import type { SnapshotIssue } from "../../flow/core/issue-snapshot.ts";
 import { intAtLeast, record } from "../../flow/core/schema.ts";
 import { isOwnUrl } from "../../github/core/dependencies-event.ts";
-import { id, nested, orNull, rows, text } from "../../github/core/schema.ts";
+import { id, nested, orNull, present, rows, text } from "../../github/core/schema.ts";
 
 const count = orNull(intAtLeast(0));
 
@@ -43,15 +43,18 @@ function blockersOf({ issue_dependencies_summary: { blocked_by: open } }: LinkRo
 
 /** 開いている Issue の一覧（`GET /repos/{owner}/{repo}/issues?state=open` のすべてのページの行）から読む */
 export function issueLinks(issues: readonly unknown[], repository: string): IssueLinks[] {
-  return v.parse(rows(linkRow), issues).flatMap((row): IssueLinks[] => {
-    if (row === null || row.number === null || row.pull_request !== undefined) return [];
-    return [
-      {
-        issue: row.number,
-        parent: parentOf(row, repository),
-        children: childrenOf(row),
-        blockers: blockersOf(row),
-      },
-    ];
-  });
+  return v
+    .parse(rows(linkRow), issues)
+    .filter(present)
+    .flatMap((row): IssueLinks[] => {
+      if (row.number === null || row.pull_request !== undefined) return [];
+      return [
+        {
+          issue: row.number,
+          parent: parentOf(row, repository),
+          children: childrenOf(row),
+          blockers: blockersOf(row),
+        },
+      ];
+    });
 }

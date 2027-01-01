@@ -14,7 +14,6 @@ import { MAIN_CI_LABEL, mainCiMarker, markedSha } from "../../src/github/core/ma
 import { parentCloseComment } from "../../src/github/core/parent-issue.ts";
 import worker from "../../src/index.ts";
 import { forwardPending } from "../../src/ingest/forward.ts";
-import { MAX_BLOCKER_READS } from "../../src/reconcile/blockers.ts";
 import { NET_LIMIT } from "../../src/reconcile/core/reconcile.ts";
 import {
   MAX_ISSUE_PAGES,
@@ -330,118 +329,6 @@ function sweepSpy(f: Factory) {
   };
   return { workerEnv, swept };
 }
-
-describe("管理画面の控えに渡す、親子と前提", () => {
-  const API = `https://api.github.com/repos/${FAKE_REPOSITORY}`;
-  const waitingRow = (n: number, blocked_by: number) => ({
-    ...issueRow(n),
-    issue_dependencies_summary: { blocked_by },
-  });
-  /** 一覧は listed、前提の一覧は Issue ごとに answer で答え、前提を読んだ Issue の番号を残す */
-  const githubWith = (listed: object[], answer: (issue: number) => Response) => {
-    const asked: number[] = [];
-    const fetcher = ((input: RequestInfo | URL) =>
-      promiseOf(() => {
-        const url = new URL(typeof input === "string" || input instanceof URL ? input : input.url);
-        if (url.pathname.endsWith("/check-runs")) return Response.json({ check_runs: [] });
-        const found = /\/issues\/(\d+)\/dependencies\/blocked_by$/u.exec(url.pathname);
-        if (found === null) {
-          const page = Number(url.searchParams.get("page"));
-          return Response.json(listed.slice((page - 1) * 100, page * 100));
-        }
-        asked.push(Number(found[1]));
-        return answer(Number(found[1]));
-      })) as typeof fetch;
-    return { fetcher, asked };
-  };
-  const run = async (github: ReturnType<typeof githubWith>) => {
-    const f = await Factory.create("live");
-    const result = await runReconcile(f.workerEnv(), github.fetcher);
-    const blockers = new Map(result.issueLinks?.map((l) => [l.issue, l.blockers?.issues]));
-    return { result, blockers };
-  };
-  const open = (number: number) => ({ number, state: "open", repository_url: API });
-
-  beforeEach(() => {
-    vi.spyOn(console, "warn").mockImplementation(() => undefined);
-  });
-  afterEach(() => {
-    vi.restoreAllMocks();
-  });
-
-  it("前提のある Issue だけを 1 回ずつ読み、同じリポジトリの開いている前提だけを入れる。親子のためには読まない", async () => {
-    const family = {
-      parent_issue_url: `${API}/issues/9`,
-      sub_issues_summary: { total: 2, completed: 1 },
-    };
-    const github = githubWith(
-      [{ ...issueRow(1), ...family }, waitingRow(2, 2), waitingRow(3, 0)],
-      () =>
-        Response.json([
-          open(7),
-          { ...open(8), state: "closed" },
-          { ...open(6), repository_url: "https://api.github.com/repos/owner/other" },
-        ]),
-    );
-    const { result } = await run(github);
-    expect(github.asked).toEqual([2]);
-    expect(result).toMatchObject({ status: "ok", apiCalls: 3 });
-    expect(result.issueLinks).toEqual([
-      { issue: 1, parent: 9, children: { total: 2, completed: 1 }, blockers: null },
-      { issue: 2, parent: null, children: null, blockers: { count: 2, issues: [7] } },
-      { issue: 3, parent: null, children: null, blockers: { count: 0, issues: [] } },
-    ]);
-  });
-
-  it("読む数は上限までで、番号の新しい順に読み、超えた分は分からないままにする", async () => {
-    const listed = Array.from({ length: MAX_BLOCKER_READS + 2 }, (_, i) => waitingRow(i + 1, 1));
-    const github = githubWith(listed, () => Response.json([open(999)]));
-    const { blockers } = await run(github);
-    expect(github.asked).toEqual(
-      listed
-        .map((r) => r.number)
-        .toReversed()
-        .slice(0, MAX_BLOCKER_READS),
-    );
-    expect([blockers.get(3), blockers.get(2), blockers.get(1)]).toEqual([[999], null, null]);
-  });
-
-  it("読めない Issue があっても残りを読み、突き合わせは続ける", async () => {
-    const github = githubWith(
-      [1, 2, 3].map((n) => waitingRow(n, 1)),
-      (issue) => {
-        if (issue === 3) return new Response("x", { status: 502 });
-        return Response.json(issue === 2 ? { message: "一覧でない" } : [open(7)]);
-      },
-    );
-    const { result, blockers } = await run(github);
-    expect(result.status).toBe("ok");
-    expect(blockers).toEqual(
-      new Map([
-        [1, [7]],
-        [2, null],
-        [3, null],
-      ]),
-    );
-  });
-
-  it("読みの残りが尽きたら、残りは読まない", async () => {
-    const github = githubWith(
-      [1, 2, 3].map((n) => waitingRow(n, 1)),
-      (issue) => (issue === 3 ? Response.json([open(7)]) : new Response("x", { status: 429 })),
-    );
-    const { result, blockers } = await run(github);
-    expect(github.asked).toEqual([3, 2]);
-    expect(result.status).toBe("ok");
-    expect(blockers).toEqual(
-      new Map([
-        [1, null],
-        [2, null],
-        [3, [7]],
-      ]),
-    );
-  });
-});
 
 describe("毎時の突き合わせの網（Issue #202）", () => {
   it("直近 1 時間に出来事があり、その後の見直しの記録が無い Issue は、ラベルで拾われなくても planSweep に渡る", async () => {

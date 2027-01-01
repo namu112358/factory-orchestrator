@@ -1,11 +1,12 @@
 import { dependentsOf } from "../github/core/dependents.ts";
-import { GithubApiError, type GithubReader } from "../github/reader.ts";
+import type { GithubReader } from "../github/reader.ts";
 import type { IssueLinks } from "./core/issue-links.ts";
+import { stopsReading } from "./findings.ts";
 
 /** 1 回の突き合わせで、リポジトリごとに前提の番号を読む Issue の数の上限（1 件で 1 回読む） */
 export const MAX_BLOCKER_READS = 100;
 
-type Read = { issues: number[] | null; rateLimited: boolean };
+type Read = { issues: number[] | null; stops: boolean };
 
 /** 開いている、同じリポジトリの前提の番号。読めないか、答えが一覧の形でなければ null */
 async function readBlockers(reader: GithubReader, issue: number): Promise<Read> {
@@ -17,22 +18,22 @@ async function readBlockers(reader: GithubReader, issue: number): Promise<Read> 
     );
     // 逆向きの一覧（blocking）と、行の形が同じ
     const found = dependentsOf(data, `${owner}/${repo}`);
-    return { issues: found?.issues ?? null, rateLimited: false };
+    return { issues: found?.issues ?? null, stops: false };
   } catch (error) {
-    console.warn(`#${issue} の前提の番号を読めませんでした`, error);
-    return { issues: null, rateLimited: error instanceof GithubApiError && error.rateLimited };
+    console.warn("前提の番号を読めませんでした", issue, error);
+    return { issues: null, stops: stopsReading(error) };
   }
 }
 
-/** 読みの残りが尽きたら、そこで止める */
+/** 読みの残りか、外への呼び出しを使い切ったら、そこで止める */
 async function readEach(
   reader: GithubReader,
   waiting: readonly number[],
 ): Promise<Map<number, number[]>> {
   const found = new Map<number, number[]>();
   for (const issue of waiting) {
-    const { issues, rateLimited } = await readBlockers(reader, issue);
-    if (rateLimited) break;
+    const { issues, stops } = await readBlockers(reader, issue);
+    if (stops) break;
     if (issues !== null) found.set(issue, issues);
   }
   return found;

@@ -11,6 +11,8 @@ import { reportCaughtError } from "./coverage.ts";
 
 type Links = Pick<SnapshotIssue, "issue" | "parent" | "children" | "blockers">;
 
+const NO_LINKS: Omit<Links, "issue"> = { parent: null, children: null, blockers: null };
+
 /** 毎時の突き合わせが読んだ、開いている Issue（GitHub を読めなかった回は、どちらも無い） */
 type OpenIssues = {
   issueMeta?: readonly { issue: number; title: string; people: string[] }[];
@@ -59,9 +61,7 @@ export async function publishIssues(
     people,
     labels: flowLabels(labels.get(issue) ?? []),
     ...ledgerOf(views.get(issue)),
-    parent: links.get(issue)?.parent ?? null,
-    children: links.get(issue)?.children ?? null,
-    blockers: links.get(issue)?.blockers ?? null,
+    ...(links.get(issue) ?? NO_LINKS),
   }));
   const snapshot: Omit<IssueSnapshot, "accountRests"> = {
     autoRefine: autoRefinesIn(env),
