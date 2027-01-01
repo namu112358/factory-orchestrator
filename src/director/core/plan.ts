@@ -95,7 +95,8 @@ export type RunRow = {
  * 残す。labelClearedAt: 解いた後に理由のラベルを外し終えた時刻（外し終えるまでは、残ったラベルを自動で付けたものとして読む）。
  * run・sha: 入ったときの回と PR の頭の commit（同じ原因で出し直さない・頭が替わったら解くため）。answeredAt: 答え待ちに、
  * 問いより後の人の答えのコメントが届いた時刻（plan-ledger.ts の answered。届けば、ラベルを外したのと同じに解く）。
- * unfinished: 会話で進めた PR のチェックが付かない・終わらないので入った expired（回の期限切れや衝突から来た expired と、解け方が違う）
+ * unfinished: 会話で進めた PR のチェックが付かない・終わらない（Ready の後は、落ちたままも）ので入った expired（回の期限切れや衝突から
+ * 来た expired と、解け方が違う）
  */
 export type WaitRow = {
   reason: WaitReason;
@@ -155,7 +156,7 @@ const UNLOCKS: Readonly<Record<WaitReason, ((row: WaitRow, now: Now) => boolean)
   reopened: (row, n) =>
     headChanged(row, n.pull) || (!queueStuck(n.runs, n.pull) && noLongerPassing(n.pull)),
   // 頭が替わっただけでは解かない: 動かし直し（requeue.ts）が頭を替え続けるので、替わるたびに解くと、知らせを繰り返す
-  "gate-missing": (_, n) => checksOver(n.pull),
+  "gate-missing": (_, n) => checksOver(n.pull, "gate"),
   // 受入条件を満たしたかは自動では分からないので、自動では解かない
   "pr-merged": null,
   answer: null,
@@ -238,7 +239,7 @@ export type PlanOptions = {
   room?: boolean;
   sink?: Sink;
   adding?: readonly string[];
-  /** 合図の無い Issue も自動のリファインメントで拾うか（PLAN_AUTO_REFINE）。切なら、拾った待ちも、起動する前なら外れる */
+  /** 合図の無い Issue も自動のリファインメントで拾うか（flow/core/auto-stage.ts の autoRefines）。切なら、拾った待ちも、起動する前なら外れる */
   autoRefine?: boolean;
   /** 枠を持っていない（担当者が空か、もう待ちの番）ので、出し直し・起こし直しも関門を通す */
   slotless?: boolean;

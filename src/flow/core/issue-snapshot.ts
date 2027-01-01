@@ -60,7 +60,7 @@ const restSchema = v.object({
 export type SnapshotRest = v.InferOutput<typeof restSchema>;
 
 const snapshotSchema = v.object({
-  /** 合図の無い Issue も自動のリファインメントで拾う設定（PLAN_AUTO_REFINE）か */
+  /** 合図の無い Issue も自動のリファインメントで拾うか（core/auto-stage.ts の autoRefines） */
   autoRefine: v.boolean(),
   issues: v.array(issueSchema),
   /** 見直しが GitHub の読みの残りか任意の上限で全部止まっているとき、動き出す見込みの時刻（過ぎた時刻も残る。前の版の控えには無い） */

@@ -2,7 +2,7 @@ import * as v from "valibot";
 
 import { REVIEW_WRITERS } from "../../flow/core/rules.ts";
 import { intAtLeast, record } from "../../flow/core/schema.ts";
-import { isSplitChild } from "../../flow/core/split.ts";
+import { isSplitChild, type SplitOrigin, splitOriginOf } from "../../flow/core/split.ts";
 import { autoRefinable } from "../../flow/core/triage.ts";
 import { isQueueCheck, queueExit } from "../../repository/core/merge-queue.ts";
 import {
@@ -28,6 +28,7 @@ import {
   gatesOf,
   lastMoveOf,
   latest,
+  queueRunOf,
   stateOf,
   withExtra,
 } from "./check-state.ts";
@@ -84,6 +85,7 @@ type FieldValues = Readonly<Record<string, string | number | null>>;
  * オーケストレーターが入れる）。outside: 直しを受け持てない PR（向き先が土台でないなど。直しの途中で積み直されることもある）。
  * ready: Ready にしてよい draft（検査とレビューが通り、門のチェックが欠けていない。読まなければ無い）。会話で進めた PR の
  * gateMissing は、検査とレビューが通ったときだけ入れる。unfinished: 検査かレビューが付かない・終わらないので Ready にできない
+ * （Ready の後は、落ちたものも含めて通っていないチェックが残った。列に入っている間は立てず、ready だけを false にする）
  */
 export type ObservedPull = {
   number: number;
@@ -118,8 +120,9 @@ export type AuthorTrust = "trusted" | "outside" | "unverified";
 /**
  * pull: Issue のブランチの PR のうち、いちばん新しい開いた PR。開いた PR が無ければ、いちばん新しい PR。
  * blockedBy: 開いている前提の Issue（GitHub の Issue の依存の blocked by）の数。無ければ 0 と読む
- * authorTrust: 書いた人の信頼（自動のリファインメントで拾うかだけに使う）。observe は必ず入れる。無ければ unverified として扱う（拾わない）
+ * authorTrust: 書いた人の信頼（自動のリファインメントで拾うかと、自動で進める上限に使う）。observe は必ず入れる。無ければ unverified として扱う（拾わない）
  * splitChild: 分割で作った子（本文の印だけで見る。個人のトークンで作った子もあるので、書いた人の種類では見分けない）
+ * splitOrigin: 分割で作った子の、元の Issue を書いた人の信頼（split.ts の splitOriginOf）
  * linkedPull: 枝の形に合わない、同じリポジトリの枝の開いた PR のうち、本文の閉じる言葉でこの Issue を指す、いちばん新しいもの
  * （linked.ts。linked-read.ts の needsLinkedRead のときだけ読む。読まなかった・無ければ null か無い）
  */
@@ -135,6 +138,7 @@ export type Observed = {
   pull: ObservedPull | null;
   authorTrust?: AuthorTrust;
   splitChild?: boolean;
+  splitOrigin?: SplitOrigin | null;
   linkedPull?: number | null;
   body?: string | null;
 };
@@ -204,11 +208,12 @@ export function authorStanding(json: unknown): { trusted: boolean; login: string
 
 /**
  * 書き込みの権限を GitHub に聞く、Issue を書いた人（小文字）。自動のリファインメントで拾いうる（autoRefinable）Issue で、
- * 内の人にも bot にも見えないときだけ。ほかは null（聞かない）
+ * 内の人にも bot にも見えないときだけ。ほかは null（聞かない）。any なら、拾いうるかを問わず、開いた Issue で聞く
  */
-export function authorToAsk(json: unknown): string | null {
+export function authorToAsk(json: unknown, any = false): string | null {
   const r = read(issueShape, json);
-  if (r === null || trustedByLook(r) || !autoRefinable(r.labels.filter(present))) return null;
+  if (r === null || trustedByLook(r)) return null;
+  if (!(any ? r.state === "open" : autoRefinable(r.labels.filter(present)))) return null;
   const login = r.user.login;
   return login === null || login === "" ? null : login.toLowerCase();
 }
@@ -249,6 +254,7 @@ export function readIssue(json: unknown): Omit<Observed, "pull"> | null {
     fields: readFields(r.issue_field_values),
     blockedBy: read(dependenciesShape, r.issue_dependencies_summary)?.blocked_by ?? 0,
     splitChild: isSplitChild(r.body ?? ""),
+    splitOrigin: splitOriginOf(r.body ?? ""),
   };
 }
 
@@ -381,9 +387,8 @@ export function readChecks(
   gateMissing: string[];
   bodyOnly: boolean;
 } {
-  const counted = countedRuns(json, naming);
-  const { runs } = counted;
-  const queue = latest(runs.filter((r) => isQueueCheck(r.name, naming.mergeQueue)))[0];
+  const { runs, ...counted } = countedRuns(json, naming);
+  const queue = queueRunOf(runs, naming.mergeQueue);
   const exit = queueExit(queue?.output.title, naming.mergeQueue);
   const named = ciOf(runs, naming);
   const [extraRuns, unread] = countsExtra(draft, queue) ? [counted.extra, []] : [[], counted.extra];
@@ -503,27 +508,6 @@ export function readMergeable(json: unknown, headSha: string): "conflict" | "cle
   if (state === "unknown") return "unknown";
   if (state === "dirty" || r.mergeable === false) return "conflict";
   return r.mergeable === null || r.mergeable === undefined ? "unknown" : "clean";
-}
-
-/**
- * GitHub が計算中で衝突を読めなかった見直しで、前の見直しが同じ頭の commit に衝突を読んでいれば、衝突のままとする。直しの待ちに
- * いた PR を、計算中だけを理由にレビュー待ち・Approve 待ちへ戻さない
- */
-export function carryConflict(observed: Observed, knownConflictSha: string | null): Observed {
-  const pull = observed.pull;
-  if (pull?.state !== "open" || !pull.conflictPending) return observed;
-  if (knownConflictSha === null || knownConflictSha !== pull.headSha) return observed;
-  return { ...observed, pull: { ...pull, conflict: true } };
-}
-
-/** 次の見直しの carryConflict に渡す控え。計算中は、衝突が無くなったとは言えないので、前の控えを残す */
-export function nextConflictSha(
-  pull: ObservedPull | null,
-  knownConflictSha: string | null,
-): string | null {
-  if (pull?.state !== "open") return null;
-  if (pull.conflictPending) return knownConflictSha;
-  return pull.conflict ? pull.headSha : null;
 }
 
 /**

@@ -539,6 +539,40 @@ describe("PR のコメント（push-report）", () => {
   });
 });
 
+describe("PR のコメントの、自己レビュー（push-report）", () => {
+  it("自己レビューは、レビュー役の返事が来るまで載せず、来たら元の時刻のまま載せる", () => {
+    const { dir, head } = fakeRepo();
+    const github = fakeGithub();
+    record(dir, "work", check("前の検査"));
+    record(dir, "work", { ...check("自分で見た"), kind: "review", name: "self-review", head });
+    record(dir, "work", check("後の検査"));
+    assert.deepEqual(report(dir, github.api), []);
+    assert.match(github.comments[1].body, /前の検査[^]*後の検査/u);
+    assert.doesNotMatch(github.comments[1].body, /自分で見た|self-review/u);
+    prereview.handle(stopEvent(reply("stop", head)), dir);
+    assert.deepEqual(report(dir, github.api), []);
+    const { at } = findings(dir, "work")[1];
+    assert.ok(
+      github.comments[1].body.includes(
+        `レビュー（self-review）・突き返し・${head.slice(0, 7)}・${at}`,
+      ),
+    );
+    assert.match(github.comments[1].body, /自分で見た[^]*src\/a\.ts:1/u);
+  });
+
+  it("載せずにおいた自己レビューは、返事の前に PR を作り直しても、次の PR に載る", () => {
+    const { dir, head } = fakeRepo();
+    record(dir, "work", check("前の PR"));
+    record(dir, "work", { ...check("自分で見た"), kind: "review", name: "self-review", head });
+    report(dir, fakeGithub().api);
+    prereview.handle(stopEvent(reply("stop", head)), dir);
+    const next = fakeGithub([{ number: 8 }]);
+    report(dir, next.api);
+    assert.match(next.comments[1].body, /自分で見た[^]*src\/a\.ts:1/u);
+    assert.doesNotMatch(next.comments[1].body, /前の PR/u);
+  });
+});
+
 describe("PR のコメントの、役とコマンドの種類（push-report）", () => {
   const ran = (dir: string, id: string, command = "pnpm test") =>
     activity.handle({ hook_event_name: "PreToolUse", tool_use_id: id, ...push(command, dir) }, dir);

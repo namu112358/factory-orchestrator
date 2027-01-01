@@ -6,7 +6,14 @@ import { RequestError } from "@octokit/request-error";
 
 import type { Naming } from "../repository/core/naming.ts";
 import type { GithubClient } from "./client.ts";
-import { countedHead, maybeReady, readAttended, readyToReview } from "./core/attended.ts";
+import {
+  countedHead,
+  leftChecks,
+  maybeLeft,
+  maybeReady,
+  readAttended,
+  readyToReview,
+} from "./core/attended.ts";
 import { withoutOwn } from "./core/draft-check.ts";
 import { needsLinkedRead } from "./core/linked-read.ts";
 import {
@@ -18,6 +25,7 @@ import {
   needsReopenRead,
   observe,
   type Observed,
+  type ObservedPull,
   pickPull,
   type PullRow,
   type Reads,
@@ -394,14 +402,15 @@ async function readFiles(
 
 /**
  * 自動で拾いうる Issue（PR が無い）を書いた人（core の authorToAsk）の書き込みの権限。聞かなければ writer は null。
- * 拾うかだけに使う
+ * askAnyAuthor なら、拾ったか合図が付いたかを問わず、開いた PR が無い間は聞く
  */
 function authorWriter(
   issueJson: unknown,
   row: PullRow | null,
-  from: { askAuthor?: boolean; isWriter?: (login: string) => Promise<WriterAnswer> },
+  from: Pick<ObservedFrom, "askAuthor" | "askAnyAuthor" | "isWriter">,
 ): Promise<WriterAnswer> {
-  const login = from.askAuthor && row === null ? authorToAsk(issueJson) : null;
+  const any = from.askAnyAuthor === true && row?.state !== "open";
+  const login = any || (from.askAuthor && row === null) ? authorToAsk(issueJson, any) : null;
   if (login === null || from.isWriter === undefined)
     return Promise.resolve({ writer: null, asked: false });
   return from.isWriter(login);
@@ -472,6 +481,17 @@ type AttendedFrom = Via & {
   touchSha: string | null;
 };
 
+/** Ready の後に、通っていないチェックが残っているか（チェックと commit status をページごとに 1 回読む） */
+async function readLeft(
+  observed: Observed & { pull: ObservedPull },
+  naming: Naming,
+  reader: Reader,
+): Promise<{ observed: Observed; detail: string | null }> {
+  const { checks, detail } = await readAllChecks(observed.pull, reader);
+  const pull = { ...observed.pull, ...leftChecks(checks, naming) };
+  return { observed: { ...observed, pull }, detail };
+}
+
 /** 会話で進めた draft の PR を、Ready にしてよいか（チェックと commit status（ページごとに 1 回）とレビュー（1 回）と、権限を聞いた回数だけ読む） */
 async function readReady(
   observed: Observed,
@@ -479,6 +499,7 @@ async function readReady(
   { isWriter, wasReady, knownGates }: AttendedFrom,
   { reader, count }: { reader: Reader; count: { calls: number } },
 ): Promise<{ observed: Observed; detail: string | null }> {
+  if (maybeLeft(observed)) return readLeft(observed, naming, reader);
   if (!maybeReady(observed, wasReady)) return { observed, detail: null };
   const { pull } = observed;
   const { reads, detail } = await readPullDetail(pull, knownGates, reader);
@@ -502,7 +523,7 @@ async function readAttendedTouch(
   return { counted: true, files: await readFiles({ number: pr, headSha }, reader) };
 }
 
-/** 会話で進めた PR の今の姿を読む（1 回。Ready にしうる draft なら、チェックとレビューも、頭が替わっていれば変更ファイルも読む） */
+/** 会話で進めた PR の今の姿を読む（1 回。Ready にしうる draft ならチェックとレビューも、Ready の後ならチェックも、頭が替わっていれば変更ファイルも読む） */
 export function readAttendedPull(
   env: ReadEnv,
   pr: number,
@@ -548,6 +569,7 @@ type ObservedFrom = {
   wantFiles?: boolean;
   touchSha?: string | null;
   askAuthor?: boolean;
+  askAnyAuthor?: boolean;
   wantLinked?: "signal" | "any" | null;
   onRateLimit?: OnRateLimit;
 };
@@ -596,6 +618,7 @@ async function readAround(
  * from.wantFiles が真で、開いた PR の頭が from.touchSha（前に変更ファイルを読んだ頭）と違えば、変更ファイルも読む（1 回）
  * askAuthor（自動のリファインメントで拾う設定）なら、PR の無い、自動で拾いうる Issue を書いた人のうち、内の人にも bot にも
  * 見えない人の権限も isWriter で聞く（core の authorToAsk。答えは Observed.authorTrust）
+ * askAnyAuthor（段階が「広い」）なら、自動で進める上限を決めるために、拾いうる Issue でなくても聞く
  * wantLinked（AI の実装の回がまだ無い）なら、閉じる言葉でこの Issue を指す人の PR を、開いた PR の一覧で読む（readLinked。
  * 答えは Observed.linkedPull）
  * onRateLimit には、答え（失敗も）ごとに、読みのトークンの枠の残りと、その出所を渡す（トークンを作る呼び出しは別の枠なので渡さない）
