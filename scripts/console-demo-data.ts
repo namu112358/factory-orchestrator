@@ -2,6 +2,7 @@
  * 見本の管理画面（scripts/console-demo.ts）に入れるデータと、Worker が外へ聞く相手（GitHub・Access・Claude API）の代わり。
  * 値はすべて作り物。知らない相手への要求は断るので、見本から外へは何も出ない
  */
+import { splitProposal } from "./console-demo-split.ts";
 import { reviewedPull } from "./console-demo-trace.ts";
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -338,6 +339,7 @@ const records = (now: number): Row[] => [
   ...activity(now),
   ...reviewedPull(AT),
   policyProposal,
+  splitProposal(AT),
   ...policyApproval(now),
   demoRun(24, "implement", now - 20 * 60_000, null),
   demoRun(26, "refine", now - 50 * 60_000, null),
@@ -385,6 +387,7 @@ const snapshot = (now: number): Row => [
       snapshotIssue(24, { phase: "implementing" }),
       snapshotIssue(25, { phase: "review-wait" }),
       snapshotIssue(26, { phase: "refining", labels: ["risk:minor", "effort:low"] }),
+      snapshotIssue(28, { phase: "human-wait", wait: "answer", labels: ["state:needs-answer"] }),
       snapshotIssue(27, { phase: "implementing", people: ["demo-partner"] }),
       ...WAITING.map(([issue, over]) => snapshotIssue(issue, { phase: "implement-wait", ...over })),
     ],
@@ -500,6 +503,7 @@ const demoTrial = (): Row => [
 /** 本体の Worker に頼んだものの、作り物の結果 */
 export const demoAnswers = (now: number): Row[] => [
   demoTrial(),
+  ["UPDATE split_approvals SET result = 'requested' WHERE result = 'queued'"],
   ...demoResume(now),
   ["UPDATE policy_approvals SET comment_id = 2 WHERE comment_id IS NULL"],
   [
