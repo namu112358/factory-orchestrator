@@ -17,6 +17,8 @@ export class Purse {
   private readonly held = new Map<symbol, number>();
   private wake = Promise.withResolvers<void>();
   spent = 0;
+  /** 1 回でも始めたか。始めた後は、spent が 0 でも、動いている回が払っていることがある */
+  started = false;
 
   constructor(total: number) {
     this.total = total;
@@ -32,6 +34,7 @@ export class Purse {
     if (budget < Math.min(most, LEAST)) return null;
     const key = Symbol("回");
     this.held.set(key, budget + SLACK);
+    this.started = true;
     return { budget, settle: (cost) => this.settle(key, cost ?? budget) };
   }
 

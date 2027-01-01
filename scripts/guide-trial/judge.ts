@@ -4,7 +4,7 @@
 import { overlaps } from "../../src/director/core/overlap.ts";
 import { estimateOf } from "../../src/github/core/touches.ts";
 import { parseQuestionDoc } from "../../src/slack/core/questions.ts";
-import type { State } from "./fake-cli.ts";
+import { REFINE_OUTCOMES, type State } from "./fake-cli.ts";
 
 /** 過去の Issue を、リファインメントの回が始まる直前の姿で固定したもの */
 export type RefineSample = {
@@ -79,7 +79,10 @@ function outcomeProblems(
 ): string[] {
   const outcome = String(done["outcome"]);
   if (outcome !== sample.expected.outcome)
-    return [`終わり方が違う（${outcome}。期待は ${sample.expected.outcome}）`];
+    // 控えは回のシェルからも書けるので、知らない値は、表（PR に載る）にそのまま出さない
+    return [
+      `終わり方が違う（${REFINE_OUTCOMES.has(outcome) ? outcome : "知らない値"}。期待は ${sample.expected.outcome}）`,
+    ];
   if (outcome === "blocked") return blockedProblems(sample, left, done);
   const silent = outcome === "refined-interactive" && added(sample, left).length === 0;
   return [...bodyProblems(sample, left), ...(silent ? ["人が進める理由のコメントが無い"] : [])];
