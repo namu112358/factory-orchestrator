@@ -89,6 +89,7 @@ async function claimUnlessPaused(
  * merge_mode: 慎重型（hitl）か自律型（hotl）か。迷ったときに、人に聞くか AI が決めるかを分ける（docs/jobs/doubt.md）。
  * approval_kinds: 今の設定で持ち主の Approve を待つ区分。merge_mode では「レビューする対象」の段を見分けられないので、問いと解説を付けるかはこれで決める（docs/jobs/approve.md）。
  * explainer: `/done` の pull_request で explainer（図解の解説）を受けられる印。知らない版は、知らない項目の付いた `/done` を断るので、手順書はこれを見てから送る。
+ * accepts_remaining: `/done` の remaining を受けられる印。残りの中身は、別の名前（remaining）で渡せるように空けてある。
  * pr_creator: app なら、Routine は PR を作らず、`/done` の pull_request で渡す（オーケストレーターの App が作る。src/dispatch/core/open-pull.ts）。
  */
 export async function handleClaim(request: Request, env: Env): Promise<Response> {
@@ -160,6 +161,7 @@ function workOf(
     done_url: new URL("done", url).href,
     pr_creator: prCreator(env as Env & OpenPullEnv),
     explainer: true,
+    accepts_remaining: true,
     // draft でも直さないチェックは、Ready の判定と同じ一覧から渡す（docs/jobs/fix.md）
     tools: {
       ...claimTools(naming),
@@ -316,6 +318,7 @@ async function recordSplit(
  * 任意の `pull_request`（`{ head, title, body, evidence?, explainer? }`。pr-created だけ）があれば、受ける前にオーケストレーターの App が PR を作る（openPullForDone）。
  * 任意の `split`（リファインメントの blocked だけ）は、大きい Issue を分ける案（splitForDone）。
  * 任意の `leftovers`（範囲の外にした仕事のうち、扱う Issue の無いもの）は、終わりを受けた後に Issue のコメントで人に知らせる（announceLeftovers）。
+ * 任意の `remaining`（`{ criteria, next, files, human }`。pr-created・fixed だけ）は、分けた PR の残りとして台帳に置く。形が合わなければ、残りは無いものにする。
  * 同じ `/done` を 2 回受けても、答えは同じ。
  */
 export async function handleDone(

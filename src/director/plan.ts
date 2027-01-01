@@ -53,6 +53,7 @@ import {
   type IssueRow,
   issuesWithPull,
   loadLedger,
+  noteRemaining,
   saveLedger,
   STOPPED_KEY,
   stopChanged,
@@ -525,7 +526,8 @@ export class PlanEngine {
       run,
       outcome,
       assessment,
-    }: Pick<DoneInput, "issue" | "run" | "outcome" | "assessment">,
+      remaining,
+    }: Pick<DoneInput, "issue" | "run" | "outcome" | "assessment" | "remaining">,
     now: number,
   ): boolean {
     this.ensure(issue);
@@ -536,6 +538,7 @@ export class PlanEngine {
     if (adding !== null) {
       this.sql.exec("UPDATE plan_issues SET mode_add = ? WHERE issue = ?", adding, issue);
     }
+    noteRemaining(this.sql, issue, outcome, remaining);
     settleAssessment(this.sql, issue, assessment, now);
     handBack(this.sql, issue, run, outcome);
     this.signal(issue, `done:${outcome}`, true, now);

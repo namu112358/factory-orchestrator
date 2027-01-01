@@ -16,7 +16,8 @@ import {
 } from "../../repository/core/naming.ts";
 /**
  * GitHub の今の姿を、REST の答えの JSON から読む。出来事は使わない（出来事は「この Issue を見直せ」という合図だけにする）。
- * 本文・題・コメントの文は読まない（PR の本文の閉じる言葉は linked.ts が、分割で作った子の印は flow/core/split.ts が読む）。
+ * 題・コメントの文は読まない（PR の本文の閉じる言葉は linked.ts が、分割で作った子の印は flow/core/split.ts が読む）。Issue の本文は、
+ * 実装を始めたときの控え（director/plan-store.ts の noteStart）に渡すだけで、ここでは決めるのに使わない。
  */
 import {
   type Check,
@@ -128,6 +129,7 @@ export type Observed = {
   authorTrust?: AuthorTrust;
   splitChild?: boolean;
   linkedPull?: number | null;
+  body?: string | null;
 };
 
 const STATUS_CATEGORIES = ["backlog", "planned", "started", "completed", "not_planned"] as const;
@@ -242,6 +244,8 @@ export function readIssue(json: unknown): Omit<Observed, "pull"> | null {
     splitChild: isSplitChild(r.body ?? ""),
   };
 }
+
+const bodyOf = (json: unknown): string | null => read(issueShape, json)?.body ?? null;
 
 /** PR の一覧の 1 行（チェックとレビューは別に読む） */
 export type PullRow = Omit<
@@ -644,6 +648,7 @@ export function observe(reads: Reads, naming: Naming = DEFAULT_NAMING): Observed
     ...base,
     authorTrust: authorTrustOf(reads.issue, reads.authorWriter),
     linkedPull: linkedOf(reads.linked, base.issue),
+    body: bodyOf(reads.issue),
   };
   const row = pickPull(reads.pulls, issue.issue, naming);
   if (row === null) return { ...issue, pull: null };

@@ -100,7 +100,10 @@ type ClaimStoreHost = {
   /** 台帳でその回の終わりを受けられるか */
   canFinish(issue: number, run: number): boolean;
   /** 台帳にその回の終わりを書く */
-  finish(done: Pick<DoneInput, "issue" | "run" | "outcome" | "assessment">, now: number): void;
+  finish(
+    done: Pick<DoneInput, "issue" | "run" | "outcome" | "assessment" | "remaining">,
+    now: number,
+  ): void;
   runOwner(issue: number): string | null;
   accountRest(): AccountRestStore;
   pulls(): PullLedger;
