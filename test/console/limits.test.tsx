@@ -12,6 +12,7 @@ const STATUS = "/api/accounts/acme/status";
 
 const limitsAnswer = (over: Record<string, unknown> = {}, row: Record<string, unknown> = {}) => ({
   total: null,
+  total_known: true,
   repositories: [
     {
       repository: "Acme/app",

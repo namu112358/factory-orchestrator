@@ -99,9 +99,11 @@ export function limitsOf(
   };
 }
 
-/** すべての仕事と人を合わせた上限（無ければ null）。画面からは変えられない */
-export const totalLimitOf = (base: Vars | null): number | null =>
-  parseLimits((base ?? {}) as LimitVars).limits.total;
+/** すべての仕事と人を合わせた上限（無ければ null）。画面からは変えられない。known: 本体の Worker の値が伝わっているか */
+export const totalLimitOf = (base: Vars | null): { total: number | null; known: boolean } => ({
+  total: parseLimits((base ?? {}) as LimitVars).limits.total,
+  known: base !== null,
+});
 
 const BUSY: Readonly<Partial<Record<Phase, "refine" | "implement">>> = {
   refining: "refine",
