@@ -6,9 +6,11 @@ import { env } from "cloudflare:workers";
 import { describe, expect, it, vi } from "vitest";
 
 import type { Director } from "../../src/director/director.ts";
+import { testAppPem } from "./support/app-key.ts";
+import { deliver } from "./support/attended.ts";
 import { Factory } from "./support/factory.ts";
-import { MIN } from "./support/inputs.ts";
-import { fires, GO, label } from "./support/plan-flow.ts";
+import { HOUR, MIN } from "./support/inputs.ts";
+import { approvable, checks, fires, GO, label, PR, pullOf, SHA } from "./support/plan-flow.ts";
 import { startEachTestClean } from "./support/records.ts";
 
 const ISSUE = 23041;
@@ -35,14 +37,20 @@ async function withoutTable<T>(run: () => Promise<T>): Promise<T> {
 async function begin(f: Factory, issue: number, logins: string[]): Promise<void> {
   f.github.issueAssignees.set(issue, logins);
   await label(f, issue, GO);
+  await assigned(f, issue, logins);
+  await f.settle();
+}
+
+/** 担当者が替わった出来事 */
+async function assigned(f: Factory, issue: number, logins: string[]): Promise<void> {
+  f.github.issueAssignees.set(issue, logins);
   const people = { sender: null, assignee: null, author: null, mark: false, assignees: logins };
   await f.stub.receive({
-    deliveryId: `assign-${issue}`,
+    deliveryId: `assign-${issue}-${f.now}`,
     issue,
     event: null,
     people: { ...people, at: f.now },
   });
-  await f.settle();
 }
 
 /** アラームの見直しの前に読んだ控えで決めた答え */
@@ -95,6 +103,80 @@ describe("見直しの前に読む控え", () => {
       await f.settle();
     });
     expect(await applies(f, ISSUE)).toBe(false);
+  });
+});
+
+describe("AFK の間に、土台と衝突した PR", () => {
+  const APP = 12345;
+  const HELD = 23051;
+
+  /** Approve 待ちの PR が、チェックの通ったまま土台と衝突した。答えは merge-approval の結論と、書いた App */
+  async function conflicted(f: Factory, { approval = "neutral", app = APP, draft = false } = {}) {
+    f.extraVars = { GITHUB_APP_ID: String(APP), GITHUB_APP_PRIVATE_KEY: await testAppPem() };
+    f.github.issueAssignees.set(HELD, ["dev-a"]);
+    await approvable(f, HELD);
+    answer(f, approval, app);
+    const pull = Object.assign(pullOf(f, HELD)!, { mergeable: false, draft });
+    await deliver(f, pull);
+    await label(f, HELD, [...f.github.labelsOf(HELD)]);
+    await f.settle();
+  }
+
+  function answer(f: Factory, conclusion: string, app = APP): void {
+    checks(f, SHA(HELD), "success");
+    const named = { name: "merge-approval", status: "completed", conclusion, app: { id: app } };
+    f.github.checks.get(SHA(HELD))!.push(named);
+  }
+
+  /** 実装の回を除いた起動の数 */
+  const asked = (f: Factory) => fires(f, HELD).length - 1;
+
+  it("直さず、人待ちにもせず、Ready にもせずに置き、終わりの予定を過ぎると直す", async () => {
+    const f = await Factory.create("live");
+    await leave("dev-a", f.now, f.now + 30 * HOUR);
+    await conflicted(f, { draft: true });
+    await f.advance(20 * HOUR);
+    await f.settle();
+    expect(await f.planOf(HELD)).toMatchObject({ phase: "approve-wait", wait: null });
+    expect([asked(f), pullOf(f, HELD)?.draft]).toEqual([0, true]);
+
+    await f.advance(10 * HOUR);
+    await f.settle();
+    expect(asked(f), "突き合わせを待たない").toBe(1);
+  });
+
+  it("AFK でない人の PR・Approve の要らない PR・ほかの App の答えの PR は、今までどおり直す", async () => {
+    for (const { away, ...o } of [
+      { away: "dev-z" },
+      { away: "dev-a", approval: "success" },
+      { away: "dev-a", app: APP + 1 },
+    ]) {
+      await env.DB.exec("DELETE FROM afk");
+      const f = await Factory.create("live");
+      await leave(away, f.now);
+      await conflicted(f, o);
+      expect(asked(f), JSON.stringify({ away, ...o })).toBe(1);
+    }
+  });
+
+  it("置いている間に Approve されるか、担当者が替わると、突き合わせを待たずに直す", async () => {
+    const approved = (f: Factory) => {
+      answer(f, "success");
+      return runInDurableObject(f.stub, (d: Director) => d.draftCheck({ approved: PR(HELD) }));
+    };
+    const handed = (f: Factory) => assigned(f, HELD, ["dev-b"]);
+    for (const change of [approved, handed]) {
+      await env.DB.exec("DELETE FROM afk");
+      const f = await Factory.create("live");
+      await leave("dev-a", f.now);
+      await conflicted(f);
+      expect(asked(f)).toBe(0);
+      await f.advance(5 * MIN);
+      await change(f);
+      await f.advance(2 * MIN);
+      await f.settle();
+      expect(asked(f), change.name).toBe(1);
+    }
   });
 });
 
