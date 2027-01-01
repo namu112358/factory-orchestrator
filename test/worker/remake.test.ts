@@ -226,8 +226,9 @@ describe("枠の取り合い", () => {
       await f.done(22620, 1, "blocked", token);
       // 終わった回の見直しが枠を空け、先頭の待ちを起こすところまで進める
       await f.advance(PLAN_COALESCE_MS);
-      if (reading) await whileReading(f, (d) => d.beginRemake(source(ISSUE)));
-      else await director(f).beginRemake(source(ISSUE));
+      await (reading
+        ? whileReading(f, (d) => d.beginRemake(source(ISSUE)))
+        : director(f).beginRemake(source(ISSUE)));
       await f.settle();
       expect([fires(f, ISSUE).length, fires(f, LAST).length], `読む間: ${reading}`).toEqual([0, 1]);
     }
