@@ -32,9 +32,9 @@ const keep = (response: Response): void => {
 type Modes = { repositories: { repository: string; mode: string }[] };
 const PORTS = "/api/accounts/acme/ports";
 const MODES = "/api/accounts/acme/repositories";
-const write = (path: string, body: unknown): Promise<Response> =>
+const write = (path: string, body: unknown, method = "PUT"): Promise<Response> =>
   ask(path, {
-    method: "PUT",
+    method,
     headers: { "x-factory-console": "1", "content-type": "application/json" },
     body: JSON.stringify(body),
   });
@@ -115,6 +115,19 @@ describe("見本の管理画面", () => {
     for (const kind of ["run", "ai_call", "tool", "local_check", "push", "check"]) {
       assert.ok(kinds.has(kind), kind);
     }
+  });
+
+  it("待っている分割の案を認めると、分けている途中になる", async () => {
+    const SPLITS = "/api/accounts/acme/splits";
+    type Splits = { repositories: { splits: { issue: number; plan: string; stage: string }[] }[] };
+    const read = async () =>
+      ((await (await ask(SPLITS)).json()) as Splits).repositories.flatMap((r) => r.splits);
+    const [waiting, ...others] = await read();
+    assert.deepEqual([waiting?.issue, waiting?.stage, others], [28, "waiting", []]);
+    const body = { repository: "acme/app", issue: 28, plan: waiting?.plan };
+    const approved = await write(SPLITS, body, "POST");
+    assert.deepEqual(await approved.json(), { stage: "building" });
+    assert.equal((await read())[0]?.stage, "building");
   });
 
   it("もう 1 つの App でログインすると、前のアカウントを残したまま、足したアカウントで開く", async () => {
