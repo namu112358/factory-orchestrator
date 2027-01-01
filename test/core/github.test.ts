@@ -403,7 +403,8 @@ describe("toTurnEvent（ラベルが重なった Issue の出来事）", () => {
       ["labeled", "next:research", ["next:research"], "refine"],
       ["labeled", "next:research", ["next:research", "state:needs-help"], undefined],
       ["unlabeled", "next:research", [], "unrefine"],
-      ["unlabeled", "next:research", ["next:refine"], undefined],
+      ["unlabeled", "next:research", ["next:refine"], "unrefine"],
+      ["unlabeled", "next:research", ["next:research"], undefined],
       ["unlabeled", "state:needs-answer", ["next:research", "next:implement"], "refine"],
     ];
     for (const [action, label, labels, type] of cases) {

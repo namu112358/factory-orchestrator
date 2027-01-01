@@ -240,9 +240,9 @@ function unlabeledEvent(
   time: number,
 ): TurnEvent | null {
   const flags = labelFlags(labels);
-  if (isRefineLabel(label)) {
-    // 出来事の後のラベルにまだどちらかがあれば（付け直しと前後した）、外したと読まない
-    return refineSignal(flags) ? null : { type: "unrefine", at: time };
+  if (label !== null && isRefineLabel(label)) {
+    // 出来事の後のラベルにまだあれば（付け直しと前後した）、外したと読まない。もう一方が残っていれば、始めるものが替わるので見直す
+    return labels.includes(label) ? null : { type: "unrefine", at: time };
   }
   if (label !== null && isHumanLabel(label)) return releasedEvent(flags, time);
   if (label !== null && isSignalLabel(label)) return signalEvent(flags, time);

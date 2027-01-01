@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { byCodeUnit } from "../../src/flow/core/order.ts";
 import { ASSESSED, Factory } from "./support/factory.ts";
-import { HOUR, pullRequest } from "./support/inputs.ts";
+import { HOUR, MIN, pullRequest } from "./support/inputs.ts";
 import { fires, GO, label, poke } from "./support/plan-flow.ts";
 import { clearRecords } from "./support/records.ts";
 
@@ -86,34 +86,36 @@ describe("閉じる言葉で Issue を指す人の PR（Issue #868）", () => {
     expect((await view(f, ISSUE))?.linkedHold).toBeNull();
   });
 
-  it.each([
-    { when: "マージされずに閉じた", change: { state: "closed" as const }, signal: "next:research" },
-    { when: "本文の閉じる言葉が消えた", change: { body: "作りました" }, signal: "next:research" },
-    {
-      when: "マージされずに閉じた",
-      change: { state: "closed" as const },
-      signal: "next:implement",
+  it.each(["closed", "merged", "edited"] as const)(
+    "人の PR を待つ調査は、その PR の出来事（%s）で見直す",
+    async (kind) => {
+      const f = await Factory.create("live");
+      const pull = humanPull();
+      f.github.pulls.push(pull);
+      await label(f, ISSUE, ["next:research"]);
+      await f.settle();
+      expect((await view(f, ISSUE))?.linkedHold).toBe(900);
+      if (kind === "edited") pull.body = "作りました";
+      else pull.state = "closed";
+      const { event, payload } = pullRequest(
+        ISSUE,
+        900,
+        f.now,
+        kind === "merged" ? kind : "closed",
+      );
+      const head = { ...payload.pull_request.head, ref: pull.ref };
+      const pull_request = { ...payload.pull_request, state: pull.state, head };
+      const action = kind === "edited" ? kind : "closed";
+      await f.webhook({ event, payload: { ...payload, action, pull_request } });
+      // マージの直後は、GitHub がまだ Issue を閉じていないことがある
+      await f.settle(2);
+      expect(fires(f, ISSUE)).toHaveLength(kind === "merged" ? 0 : 1);
+      if (kind === "merged") f.github.close(ISSUE);
+      await f.advance(MIN);
+      await f.settle();
+      expect(fires(f, ISSUE)).toHaveLength(kind === "merged" ? 0 : 1);
     },
-  ])("人の PR が$whenら、その出来事だけで $signal の仕事を起動する", async ({ change, signal }) => {
-    const f = await Factory.create("live");
-    const pull = humanPull();
-    f.github.pulls.push(pull);
-    await label(f, ISSUE, [signal]);
-    await f.settle();
-    expect(fires(f, ISSUE)).toHaveLength(0);
-    Object.assign(pull, change);
-    const { event, payload } = pullRequest(ISSUE, 900, f.now, "closed");
-    const open = pull.state === "open";
-    const head = { ...payload.pull_request.head, ref: pull.ref };
-    const edited = { state: pull.state, closed_at: open ? null : payload.pull_request.closed_at };
-    const body = { ...payload, action: open ? "edited" : "closed" };
-    await f.webhook({
-      event,
-      payload: { ...body, pull_request: { ...payload.pull_request, ...edited, head } },
-    });
-    await f.settle();
-    expect(fires(f, ISSUE)).toHaveLength(1);
-  });
+  );
 
   it("合図のある Issue だけ、開いた PR の一覧を読む", async () => {
     const f = await Factory.create("live");

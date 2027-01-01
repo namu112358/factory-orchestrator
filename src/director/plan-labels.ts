@@ -118,18 +118,11 @@ export function handOver(
   handBack(sql, issue, last.run, outcome);
 }
 
-const SIGNALS: ReadonlySet<string> = new Set([
-  LABELS.human,
-  LABELS.refine,
-  LABELS.research,
-  LABELS.implement,
-]);
-
-/** 前の見直しが送った写し（labels_key）が、人が付け直しうるラベル（合図と next:human）を外すものか */
+/** 前の見直しが送った写し（labels_key）が、next:human か、調査の始まりの合図（いつも next:research を含む）を外すものか */
 export function removesSignal(labelsKey: string | null): boolean {
   if (labelsKey === null) return false;
   const { remove } = JSON.parse(labelsKey) as { remove: string[] };
-  return remove.some((l) => SIGNALS.has(l));
+  return remove.includes(LABELS.human) || remove.includes(LABELS.research);
 }
 
 /** 今の姿で控えを進める。答えは進めた後の控え */
