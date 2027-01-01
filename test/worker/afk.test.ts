@@ -56,11 +56,11 @@ async function assigned(f: Factory, issue: number, logins: string[]): Promise<vo
 /** アラームの見直しの前に読んだ控えで決めた答え */
 const applies = (f: Factory, issue: number) =>
   runInDurableObject(f.stub, (director: Director) =>
-    (director as unknown as { afk: { applies(i: number, now: number): boolean } }).afk.applies(
+    (director as unknown as { afk: { now(i: number, now: number): unknown } }).afk.now(
       issue,
       f.now,
     ),
-  );
+  ).then((afk) => afk !== null);
 
 const peopleOf = (f: Factory) => f.stub.afkPeople();
 /** 断られた応答には afk が無いので、[] とも null とも合わない */
