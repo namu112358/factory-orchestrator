@@ -212,6 +212,22 @@ describe("会話で進めた PR が土台と衝突した", () => {
 });
 
 describe("会話で進めた PR の直しが始まった後", () => {
+  it("起動した後に向き先が替わったら、その PR の今の向き先を土台として渡す", async () => {
+    const f = await Factory.create("live");
+    const pull = await opened(f, 7115);
+    await f.advance(ATTENDED_QUIET_MS);
+    conflicts(pull, true);
+    await baseMoves(f);
+    pull.base = "someone/lower";
+    await deliver(f, pull, "edited");
+    expect(await f.claim(7115, 1, "session-fix")).toMatchObject({
+      claimed: true,
+      job: "fix",
+      branch: REF,
+      base: "someone/lower",
+    });
+  });
+
   it("PR に書いた問いに、人が PR へのコメントで答えたら、直しを続ける", async () => {
     const f = await Factory.create("live");
     const pull = await opened(f, 7110);

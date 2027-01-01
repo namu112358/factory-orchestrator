@@ -1,5 +1,6 @@
 import type { Limits } from "../../dispatch/core/ports.ts";
 import type { Owners } from "../../dispatch/core/slot.ts";
+import type { Below } from "../../dispatch/core/stack-target.ts";
 /**
  * GitHub の今の姿を読んで、次にすることを決める。今の決まり（turn.ts・deadline.ts・run.ts）の隣に置き、置き換えない。
  * 純関数で、台帳（GitHub が知らないことだけ）と今の姿と今の時刻から決める。環境変数も時計も読まない。
@@ -72,6 +73,7 @@ import { sinceOpened } from "./since-opened.ts";
  * その後に最初に見た開いた PR を結ぶ）。「今の PR」は、これで決める。bodyOnly: 題と本文のチェックの失敗だけを理由に頼んだ。
  * conflictOnly: 土台との衝突だけを理由に頼んだ（前の版の行には無い）。passedSince: 頼んだ後に PR が通った（run-passed.ts）。
  * findings: 直しか見直しを頼んだ時点の、返信の無い指摘の ID。空は、読んで 0 件だった。無いのは、不明・読まなかった・前の版の行
+ * below: 積む相手（実装の回だけ。無ければ、既定のブランチから始める）。stackLinked: 作った PR を、積む相手の PR とスタックにつなげたか（つなぐ相手でなければ無い）
  */
 export type RunRow = {
   run: number;
@@ -90,6 +92,8 @@ export type RunRow = {
   conflictOnly?: boolean;
   passedSince?: boolean;
   findings?: UnansweredFindings["ids"];
+  below?: Below;
+  stackLinked?: boolean;
 };
 
 /**

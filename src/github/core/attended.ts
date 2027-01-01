@@ -191,6 +191,7 @@ function observedPull(
     state,
     draft: pull.draft === true,
     headSha,
+    baseRef: pull.base.ref,
     closedAt: pull.closed_at,
     ci: PASSED,
     review: PASSED,
