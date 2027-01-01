@@ -1,6 +1,6 @@
 import type { PullLedger } from "../github/pull-ledger.ts";
 import type { PlanHost } from "./plan-host.ts";
-import { holdsConflict, reviewing } from "./plan-owner.ts";
+import { holdsConflict, mayHoldAttended, reviewing } from "./plan-owner.ts";
 
 /**
  * 設定に無いチェックが終わってから見直すまで。1 つの commit に何十件も付くので、ほかの合図より長くまとめる
@@ -53,8 +53,12 @@ function targetsOf(host: PlanHost, on: DraftSignal): readonly number[] {
   if ("sha" in on) return pulls.openPullsAt(on.sha);
   const target = pulls.checkTarget(on.approved, host.naming().prAuthor);
   if (target === null) return [];
-  // 初めて置く見直しの途中なら、待ちの答えを読んだ後かもしれない
-  return holdsConflict(host.sql, target) || reviewing(host.sql, target) ? [on.approved] : [];
+  // 会話で進めた PR は、台帳の番号が PR の番号。初めて置く見直しの途中なら、待ちの答えを読んだ後かもしれない
+  const held =
+    target === on.approved
+      ? mayHoldAttended(host.sql, target)
+      : holdsConflict(host.sql, target) || reviewing(host.sql, target);
+  return held ? [on.approved] : [];
 }
 
 /** 1 つでも見直しに積んだら true */

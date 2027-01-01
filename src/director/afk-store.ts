@@ -43,17 +43,11 @@ export class AfkStore {
     this.known = (await this.read()) ?? new Map();
   }
 
-  /** その Issue に AFK が効くか（控えで決める） */
-  applies(issue: number, now: number): boolean {
+  /** その Issue に効いている AFK と、切れる予定の時刻（控えで決める）。効かなければ null。assignees を渡さなければ、台帳の担当者で決める */
+  now(issue: number, now: number, assignees?: readonly string[]): AfkNow | null {
     const owners: OwnerStore = this.host().owners;
-    return afkApplies(owners.assignees(issue), this.known, now);
-  }
-
-  /** その Issue に効いている AFK と、切れる予定の時刻。効かなければ null */
-  now(issue: number, now: number): AfkNow | null {
-    if (!this.applies(issue, now)) return null;
-    const owners: OwnerStore = this.host().owners;
-    return { until: afkEndsAt(owners.assignees(issue), this.known) };
+    const all = assignees ?? owners.assignees(issue);
+    return afkApplies(all, this.known, now) ? { until: afkEndsAt(all, this.known) } : null;
   }
 
   /** 済んでいない Issue の担当者のうち、今 AFK の人。D1 を読めなければ null（だれもいない [] と分ける） */

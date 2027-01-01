@@ -46,6 +46,10 @@ export function holdsConflict(sql: PlanSql, issue: number): boolean {
 export const reviewing = (sql: PlanSql, issue: number): boolean =>
   sql.exec("SELECT 1 FROM plan_pending WHERE issue = ? AND taken = 1", issue).toArray().length > 0;
 
+/** AFK の間、衝突を直さずに置いた会話の PR かもしれないか（置いても Approve 待ちにならないので、衝突しているかで見る） */
+export const mayHoldAttended = (sql: PlanSql, pr: number): boolean =>
+  (issueRow(sql, pr)?.conflict_sha ?? null) !== null || reviewing(sql, pr);
+
 /** 担当者を待たせているか、担当者を読んだ後かもしれない見直しの途中か */
 const awaitsOwnerOf = (sql: PlanSql, issue: number): boolean =>
   issueRow(sql, issue)?.owner_hold === "unassigned" || reviewing(sql, issue);

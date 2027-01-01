@@ -237,10 +237,11 @@ export function attendedStep<D extends Step>(
   return stuckStep(conflictStep(d, context), context);
 }
 
-/** 土台との衝突だけを直し、ほかは会話に任せる */
+/** 土台との衝突だけを直し、ほかは会話に任せる。AFK の間に置く衝突（conflict-hold.ts）も会話に任せ、AFK が切れる時刻に見直す */
 function conflictStep<D extends Step>(d: D, { pull, seen, rows, now }: Context): Unwaited<D> {
   const { waits } = rows;
   const idle = handedBack(d, seen, waits);
+  if (d.phase === "approve-wait" && pull.conflict) return { ...idle, nextAt: d.nextAt };
   if (LEFT.has(d.phase)) return idle;
   return d.job !== null || d.reissue !== null || restUntil(d) !== null
     ? askedStep(d, idle, pull, now)
