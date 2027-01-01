@@ -38,6 +38,15 @@ const DONE = "分ける仕事が終わりました。できた Issue は、上�
 const GONE =
   "認めるのを待つ案は、もうありません（分け終えたか、案を直しているか、Issue が閉じました）。";
 
+function noteOf({ over, started, changed }: Record<"over" | "started" | "changed", boolean>) {
+  if (over) return started ? DONE : GONE;
+  return changed ? CHANGED : null;
+}
+
+/** 進みは今の一覧から読む。案が替わっていれば、押すと断られて新しい案に替わる */
+const stageOf = (shown: Split, latest: Split | undefined) =>
+  latest?.plan === shown.plan ? latest.stage : "waiting";
+
 /** 断られたら一覧を読み直し、案が替わっていれば、その Issue の新しい案に替える */
 function useApprove({ account, repository, split }: Props) {
   // 開いた後に一覧が読み直されても、出ている案を替えない（読んでいない案を認めさせない）
@@ -67,13 +76,10 @@ function useApprove({ account, repository, split }: Props) {
       setChanged(true);
     },
   });
-  // 進みは今の一覧から読む。案が替わっていれば、押すと断られて新しい案に替わる
-  const stage = latest?.plan === shown.plan ? latest.stage : "waiting";
   const over = latest === undefined || approve.data?.stage === "finished";
   const started = approve.isSuccess || shown.stage !== "waiting";
-  const ending = started ? DONE : GONE;
-  const notice = changed ? CHANGED : null;
-  return { shown, stage, over, note: over ? ending : notice, approve };
+  const note = noteOf({ over, started, changed });
+  return { shown, stage: stageOf(shown, latest), over, note, approve };
 }
 
 export function SplitDialog(props: Props) {
