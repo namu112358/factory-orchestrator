@@ -9,6 +9,7 @@ import {
 } from "../../dispatch/core/ports.ts";
 import type { SlotKind } from "../../dispatch/core/slot.ts";
 import type { SnapshotIssue } from "../../flow/core/issue-snapshot.ts";
+import { limitOf } from "../../flow/core/limits.ts";
 import { record } from "../../flow/core/schema.ts";
 import { refineLaneOf } from "../../flow/core/triage.ts";
 import type { Phase } from "../../flow/core/types.ts";
@@ -23,8 +24,9 @@ export const LIMIT_NAMES = {
   "refine-priority": REFINE_LIMIT_VARS.priority,
 } as const satisfies Record<SlotKind, string>;
 
-/** 押し間違いで使用量が跳ねないための上限。これより多くするなら、本体の Worker の環境の値で決める */
-const MAX_LIMIT = 10;
+const MAX_LIMIT = limitOf("console-wip-choice");
+
+export const LIMIT_MALFORMED = `数の形が合いません（1 から ${MAX_LIMIT} の整数）`;
 
 // 0 は受けない。人が頼んだ Issue まで、理由の見えないまま待ち続ける（止めるのは動かし方の「stop」）
 const limitSchema = v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(MAX_LIMIT));

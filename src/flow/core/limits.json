@@ -8,7 +8,7 @@
       "env": null,
       "decidedBy": "unknown",
       "reason": "起動したのに着手しない回を見分けるための長さ。15 分にした根拠は、記録に見つからない（PR #3 で、元の PoC から持ち込んだ）",
-      "effect": "起動が通ってからこの長さの間に Routine が回を取らないと、その回を期限切れで終え、同じ仕事を新しい回で出し直す（続けて max-expired 回で人の番）。回を取る札の期限も同じで、過ぎると取れない。管理画面は、過ぎても取る知らせの無い口を、仕事を取らなかった口として出す",
+      "effect": "起動が通ってからこの長さの間に Routine が回を取らないと、その回を期限切れで終え、同じ仕事を新しい回で出し直す（続けて max-expired 回で人の番）。回を取る札の期限も同じで、過ぎると取れない。管理画面は、過ぎても取る知らせの無い口を、仕事を取らなかった口として出す。取る知らせの無い回が、アカウントの名前を登録した口で、同じアカウントのまま続くと、そのアカウントを休ませる（休みの間は、そのアカウントの口で起動しない）",
       "counted": false,
       "seenIn": "管理画面の「起動用 API」"
     },
@@ -131,6 +131,114 @@
       "effect": "土台の取り込み（update-branch）を頼んでからこの長さの間、頭の commit が替わるのを待ち、過ぎても替わらなければ人の番（reopened）にする。付かない検査を始めさせ直すために頼んだときは、その間だけ次の判定を待つ",
       "counted": false,
       "seenIn": "Issue の state:needs-help と Slack の DM"
+    },
+    {
+      "id": "fire-per-port",
+      "value": 30,
+      "unit": "回",
+      "scope": "port",
+      "env": "FIRE_LIMIT",
+      "decidedBy": "external",
+      "reason": "Routine の起動の API の上限（https://code.claude.com/docs/en/routines）が、1 つの口で 1 時間に約 30 回までのため。成功した答えに残りの回数が付かず、当たるまで残りが分からないので、自分で数える（Issue #238）",
+      "effect": "fire-window の間に 1 つの口を呼んだ回数を引いた残りで、起動を絞る。残りが fire-hold-refine・fire-hold-implement 以下なら、その仕事を待たせる。残りが 0 なら、人が急がせた Issue（priority:p0）のリファインメントと実装も待たせる。どれも、候補の口が 1 つでも空いていれば待たせず、空いた時刻に起動し直す（人の番にはしない）。直し・レビューの起こし直し・期限切れの出し直しは待たせない",
+      "counted": false,
+      "seenIn": "管理画面のホーム（始まらない理由。ほかの待ちと合わせて「起動の順番を待っている」と出る）"
+    },
+    {
+      "id": "fire-window",
+      "value": 60,
+      "unit": "分",
+      "scope": "port",
+      "env": "FIRE_LIMIT_WINDOW_MINUTES",
+      "decidedBy": "external",
+      "reason": "Routine の起動の API の上限（https://code.claude.com/docs/en/routines）が、1 時間ごとに数えられるため（Issue #238）",
+      "effect": "fire-per-port と fire-per-account の回数を数える時間の幅。呼んだ回数は、この長さが過ぎるまで残りを減らし続け、残りが少なくて待たせた起動は、古い呼び出しがこの幅の外へ出る時刻まで待つ",
+      "counted": false,
+      "seenIn": "管理画面のホーム（始まらない理由。ほかの待ちと合わせて「起動の順番を待っている」と出る）"
+    },
+    {
+      "id": "fire-hold-refine",
+      "value": 10,
+      "unit": "回",
+      "scope": "port",
+      "env": "FIRE_HOLD_REFINE_AT",
+      "decidedBy": "unknown",
+      "reason": "上限に近いとき、リファインメントより実装と直しを先に通すため（リファインメントの起動が続いて上限に当たり、34 分のあいだ実装も直しも起動できなかった。Issue #238）。10 回は同じ Issue に例として書かれた値で、そうした根拠は、記録に見つからない",
+      "effect": "口の残りとアカウントの残りの小さいほうが、候補のどの口でもこの回数以下なら、優先度の列のリファインメントを、残りが増えるまで待たせる（人が急がせた Issue は待たせない）。口を試す順でも、残りがこの回数以下の口を後ろに回すことがある（リファインメントのとき）",
+      "counted": false,
+      "seenIn": "管理画面のホーム（始まらない理由。ほかの待ちと合わせて「起動の順番を待っている」と出る）"
+    },
+    {
+      "id": "fire-hold-implement",
+      "value": 4,
+      "unit": "回",
+      "scope": "port",
+      "env": "FIRE_HOLD_IMPLEMENT_AT",
+      "decidedBy": "unknown",
+      "reason": "最後の数回を、直しとレビューの起こし直しのために残すため（Issue #238）。4 回は同じ Issue に例として書かれた値で、そうした根拠は、記録に見つからない",
+      "effect": "口の残りとアカウントの残りの小さいほうが、候補のどの口でもこの回数以下なら、実装と、自動の範囲の列のリファインメントも、残りが増えるまで待たせる（人が急がせた Issue は待たせない）。口を試す順でも、残りがこの回数以下の口を後ろに回すことがある（実装のとき）",
+      "counted": false,
+      "seenIn": "管理画面のホーム（始まらない理由。ほかの待ちと合わせて「起動の順番を待っている」と出る）"
+    },
+    {
+      "id": "fire-per-account",
+      "value": 100,
+      "unit": "回",
+      "scope": "account",
+      "env": "FIRE_LIMIT_PER_ACCOUNT",
+      "decidedBy": "external",
+      "reason": "Routine の起動の API の上限（https://code.claude.com/docs/en/routines）が、アカウントごとにも 1 時間に約 100 回までのため。1 つのアカウントに口が 4 つ以上あると、口の残りがあってもこちらに先に当たる（Issue #306）",
+      "effect": "fire-window の間に、同じアカウントの名前の口を呼んだ回数を合わせて引いた残りでも、起動を絞る。口の残りとの小さいほうで、fire-per-port と同じに待たせる。アカウントの名前の無い口は数えない",
+      "counted": false,
+      "seenIn": "管理画面のホーム（始まらない理由。ほかの待ちと合わせて「起動の順番を待っている」と出る）"
+    },
+    {
+      "id": "read-floor-calm",
+      "value": 40,
+      "unit": "%",
+      "scope": "repository",
+      "env": null,
+      "decidedBy": "ai",
+      "reason": "GitHub の読みの枠を使い切る前に、急がない見直しから止めるため。割合にしたのは、枠の大きさがインストールの規模で変わるため。値は目安で、本物の残りの減り方を測ったものではない（PR #1355・Issue #1329 の「AI が決めたこと」）",
+      "effect": "次に読むトークンの GitHub の枠の残りが、枠のこの割合を切ると、急がない見直し（毎時の突き合わせなど）を、枠が戻る時刻まで後に回す。残りの控えが無いときと、枠が戻る時刻を過ぎた控えのときは、止めない",
+      "counted": false,
+      "seenIn": null
+    },
+    {
+      "id": "read-floor-urgent",
+      "value": 10,
+      "unit": "%",
+      "scope": "repository",
+      "env": null,
+      "decidedBy": "ai",
+      "reason": "急ぐ見直しは、本物の上限に当たる直前まで続けるため。値は目安で、本物の残りの減り方を測ったものではない（PR #1355・Issue #1329 の「AI が決めたこと」）",
+      "effect": "次に読むトークンの GitHub の枠の残りが、枠のこの割合を切ると、急ぐ見直し（人の操作・PR の出来事・着手と終わりの知らせ・期限）も、枠が戻る時刻まで後に回す。read-floor-calm と合わせて見直しが全部止まり、起動・ラベル・Ready への切り替えも進まない",
+      "counted": false,
+      "seenIn": "管理画面のホームと「Issue の状況」（見直しが止まっていることと、動き出す時刻）"
+    },
+    {
+      "id": "net-per-sweep",
+      "value": 50,
+      "unit": "件",
+      "scope": "repository",
+      "env": null,
+      "decidedBy": "unknown",
+      "reason": "毎時の突き合わせ 1 回で足す見直しの数を抑えるため。50 件は Issue #202 に例として書かれた値で、そうした根拠は、記録に見つからない",
+      "effect": "出来事を受けたのに見直しの記録が無い Issue のうち、1 回の突き合わせで見直しに足すのは、古い出来事の順にこの件数まで。超えた分は次の回に回し、件数を突き合わせの記録（reconcile_runs）に残す。D1 から読むのもこの 4 倍までで、そこまで届いた回は、変わっていない Issue を飛ばさずに全部を見直す",
+      "counted": false,
+      "seenIn": null
+    },
+    {
+      "id": "console-wip-choice",
+      "value": 10,
+      "unit": "件",
+      "scope": "owner",
+      "env": null,
+      "decidedBy": "unknown",
+      "reason": "押し間違いで使用量が跳ねないため。これより多くするなら、使用量を考えて環境の値（WIP_LIMIT_PER_OWNER・WIP_LIMIT_REFINE_SCOPE_PER_OWNER・WIP_LIMIT_REFINE_PRIORITY_PER_OWNER）で決める（PR #1036）。10 件にした根拠は、記録に見つからない",
+      "effect": "管理画面で選べる、同時に進める Issue の数（リポジトリの既定と自分の数の、実装とリファインメントのどちらも）の上限。これより大きい数は選択肢に出ず、送っても断る。環境の値で決めた大きい数は、そのまま効く",
+      "counted": false,
+      "seenIn": "管理画面の「動かし方と枠」"
     }
   ]
 }

@@ -3,7 +3,9 @@ import * as v from "valibot";
 import { APPROVAL_CHECK_NAME, CHECKS_PASSED_NAME } from "../../flow/core/rules.ts";
 import { record } from "../../flow/core/schema.ts";
 import type { Naming } from "../../repository/core/naming.ts";
+import { latest } from "./check-state.ts";
 import { CHECK_NAME as PROTECTIONS_CHECK_NAME } from "./merge-protections.ts";
+import { checkRunShape, present, read } from "./schema.ts";
 
 const MERGIFY_APP_SLUG = "mergify";
 
@@ -28,6 +30,18 @@ export const withoutOwn = (runs: readonly unknown[], appId: string | undefined):
     const own = v.safeParse(ownRunShape, run);
     return !own.success || String(own.output.app.id) !== appId;
   });
+
+/**
+ * `GET /check-runs` の行で、この App（ID で見る）の merge-approval が、持ち主の Approve を待っているか。同じ名前のチェックは
+ * ほかの App も付けられるので、数えない
+ */
+export function awaitsApprovalIn(runs: readonly unknown[], appId: string | undefined): boolean {
+  const mine = runs
+    .map((run) => read(checkRunShape, run))
+    .filter(present)
+    .filter((run) => run.name === APPROVAL_CHECK_NAME && String(run.app.id) === appId);
+  return latest(mine)[0]?.conclusion === "neutral";
+}
 
 /** PR を作る bot の App の slug（`<slug>[bot]`）。bot でなければ、App が分からないので null */
 const ownAppSlug = ({ prAuthor }: Pick<Naming, "prAuthor">): string | null =>
