@@ -333,6 +333,7 @@ export class Factory {
     return {
       ...env,
       DIRECTOR_MODE: this.mode,
+      GITHUB_SYNC_QUEUE: this.workerEnv().GITHUB_SYNC_QUEUE,
       DB: db,
       ...this.engineVars(),
       ...this.extraVars,

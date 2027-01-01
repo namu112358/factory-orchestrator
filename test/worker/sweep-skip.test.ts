@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { runReconcile } from "../../src/reconcile/reconcile.ts";
 import { Factory } from "./support/factory.ts";
 import { HOUR, pullRequest } from "./support/inputs.ts";
+import { listPage } from "./support/issue-pages.ts";
 import { GO, implemented, openPull, PR, pullOf, SHA, start } from "./support/plan-flow.ts";
 import { clearRecords } from "./support/records.ts";
 
@@ -207,19 +208,29 @@ describe("変わっていない Issue を、毎時の突き合わせで読まな
   });
 });
 
-describe("比べる材料が足りない回は、読み飛ばさない", () => {
-  it("一覧が上限のページで切れた回は、比べずに全部積む", async () => {
+describe("変わっていなくても読み直す回", () => {
+  it("一覧が 500 件を超えても、最後まで読んで比べる。501 件め以降の変わっていない Issue も読まない", async () => {
     const f = await quiet();
-    const page = Array.from({ length: 100 }, (_, i) => ({ number: 7000 + i, pull_request: {} }));
-    const cut: typeof fetch = (input, init) => {
+    const pulls = Array.from({ length: 600 }, (_, i) => ({ number: 7000 + i, pull_request: {} }));
+    const long: typeof fetch = (input, init) => {
       const url = new URL(new Request(input, init).url);
-      return url.pathname.endsWith("/issues")
-        ? Promise.resolve(Response.json(page))
-        : f.github.fetch(input, init);
+      if (!url.pathname.endsWith("/issues")) return f.github.fetch(input, init);
+      const page = Number(url.searchParams.get("page"));
+      if (page > 6) {
+        url.searchParams.set("page", "1");
+        return f.github.fetch(url, init);
+      }
+      const rows = pulls.slice((page - 1) * 100, page * 100);
+      return Promise.resolve(listPage({ rows, next: page + 1 }));
     };
     await f.advance(HOUR);
-    const result = await runReconcile(f.workerEnv(), cut);
-    expect(result).toMatchObject({ status: "ok", swept: 2, detail: null });
+    const first = await runReconcile(f.workerEnv(), long);
+    expect(first, "知らない PR が現れた回は全部").toMatchObject({ status: "ok", swept: 3 });
+    await f.settle();
+    await f.advance(HOUR);
+    const next = await runReconcile(f.workerEnv(), long);
+    expect(next).toMatchObject({ status: "ok", swept: 0 });
+    expect(next.detail).toContain("3 件は読み飛ばしました");
   });
 
   it("替わった直後に見直した Issue は、同じ秒のうちに本文がまた替わっていても、次の回に見直す", async () => {

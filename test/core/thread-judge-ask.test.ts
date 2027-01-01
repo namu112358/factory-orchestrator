@@ -95,6 +95,7 @@ describe("答えから控えまで", () => {
       finding: {
         id: 1,
         author: null,
+        account: "pullfrog[bot]",
         by: "bot" as const,
         at: 1,
         editedAt: null,

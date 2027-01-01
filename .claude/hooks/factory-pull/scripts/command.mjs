@@ -263,15 +263,14 @@ function* located(items, cwd) {
  * PR を作る最初の gh と、その作る先。作らないコマンドなら null
  * @param {string} command
  * @param {string} cwd
- * @param {string} passMark 頭に付いていれば数えない代入
  * @returns {Target | null}
  */
-export function findPull(command, cwd, passMark) {
+export function findPull(command, cwd) {
   const reader = new Reader(withoutHeredocs(command).replaceAll("\\\n", " "));
   // 組にならない `)`（case の腕）で止まらず、終わりまで読む
   while (!reader.done()) reader.list();
   for (const { prefix, rest, dir } of located(reader.items, cwd)) {
-    const found = prefix.includes(passMark) ? null : ghPull(prefix, rest, dir);
+    const found = ghPull(prefix, rest, dir);
     if (found !== null) return found;
   }
   return null;

@@ -24,12 +24,10 @@ import {
   NET_LIMIT,
   NET_WINDOW_MS,
   parseIssues,
+  unseenRows,
   withNet,
   type IssueView,
 } from "./core/reconcile.ts";
-
-/** 1 ページ 100 件 */
-export const MAX_ISSUE_PAGES = 5;
 
 const REPOSITORY = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u;
 
@@ -108,18 +106,86 @@ async function sweepWithNet(
   return { issues: merged.issues, note, net };
 }
 
+/** 一覧の続きの位置 */
+type PagePosition = { page?: number; after?: string };
+
+function positionOf(query: URLSearchParams): PagePosition {
+  const page = Number(query.get("page"));
+  const after = query.get("after");
+  return {
+    ...(Number.isSafeInteger(page) && page > 0 ? { page } : {}),
+    ...(after ? { after } : {}),
+  };
+}
+
+/**
+ * 答えの `Link` の `rel="next"` から、次のページの位置を読む。次のページが無ければ null。位置を読めなければ空（終わりとは読まない）。
+ * URL そのものは呼ばない（src/github/observe.ts の lastPage と同じ理由）。`after` も読むのは、番号だけで送ると、読んでいる間に
+ * Issue が閉じたときに行がずれ、開いている Issue を飛ばすため
+ */
+function nextPageOf(link: string | undefined): PagePosition | null {
+  const url = /<([^<>]+)>;\s*rel="next"/u.exec(link ?? "")?.[1];
+  if (url === undefined) return null;
+  return positionOf(URL.parse(url)?.searchParams ?? new URLSearchParams());
+}
+
+type OpenPage = { rows: unknown[]; next: PagePosition | null };
+
 /** 200 でも配列でなければ、API の失敗としてその回を諦める */
-async function openIssuesPage(reader: GithubReader, page: number): Promise<unknown[]> {
-  const { data } = await reader.client.request("GET /repos/{owner}/{repo}/issues", {
+async function openIssuesPage(reader: GithubReader, at: PagePosition): Promise<OpenPage> {
+  const { data, headers } = await reader.client.request("GET /repos/{owner}/{repo}/issues", {
     ...reader.repository,
     state: "open",
     per_page: 100,
-    page,
+    ...at,
   });
   const json: unknown = data;
   if (!Array.isArray(json))
     throw new GithubApiError("GitHub の API の答えが一覧ではありません: /issues", false);
-  return json;
+  return { rows: json, next: nextPageOf(headers.link) };
+}
+
+/**
+ * まだ seen に無い番号の行と、次のページの位置を読む。次のページがあるのに新しい番号が 1 つも無ければ、同じページが返り続けていると
+ * 見て諦める（毎時の仕事が、ほかのリポジトリに進まなくなるのを防ぐ）
+ */
+async function unseenPage(
+  reader: GithubReader,
+  at: PagePosition,
+  seen: Set<number>,
+): Promise<OpenPage> {
+  const { rows, next } = await openIssuesPage(reader, at);
+  const unseen = unseenRows(rows, seen);
+  if (next !== null && unseen.length === 0)
+    throw new GithubApiError("次のページがあるのに、新しい番号がありません", false);
+  return { rows: unseen, next };
+}
+
+/** 何ページめで読み切れなかったかを足した失敗。GitHub の失敗でないものは、そのまま返す */
+function unreadAt(page: number, error: unknown): unknown {
+  if (!(error instanceof GithubApiError)) return error;
+  return new GithubApiError(
+    `開いている Issue と PR の一覧を ${page} ページめで読み切れませんでした: ${error.message}`,
+    error.rateLimited,
+    error.status,
+  );
+}
+
+/** 開いている Issue と PR の行を、次のページが無くなるまで読む。同じ番号は 1 回だけ返す。件数の上限は無い */
+async function openRows(reader: GithubReader): Promise<unknown[]> {
+  const found: unknown[] = [];
+  const seen = new Set<number>();
+  let at: PagePosition | null = { page: 1 };
+  for (let page = 1; at !== null; page++) {
+    try {
+      const read: OpenPage = await unseenPage(reader, at, seen);
+      found.push(...read.rows);
+      at = read.next;
+    } catch (error) {
+      throw unreadAt(page, error);
+    }
+  }
+  return found;
 }
 
 /** 一覧から issues のほかに読むもの（読んだ回だけ埋める） */
@@ -130,23 +196,15 @@ type Extras = {
 };
 
 /**
- * 読めない・GitHub の上限に当たったら例外（読んだ分は使わない）。whole: 一覧の終わりまで読んだ（MAX_ISSUE_PAGES で切れていない）。人待ちのまとめに使う題・担当者・作った人と、土台の CI の落ちでオーケストレーターが
+ * 読めない・上限に当たったら例外（読んだ分は使わない）。人待ちのまとめに使う題・担当者・作った人と、土台の CI の落ちでオーケストレーターが
  * 作った Issue（本文の印とラベルだけを読む）と、親を持つ子も、同じ一覧から読む（API を余計に呼ばない）
  */
-async function readOpenIssues(
-  reader: GithubReader,
-  extras: Extras,
-): Promise<{ issues: IssueView[]; whole: boolean }> {
-  const issues: IssueView[] = [];
-  for (let page = 1; page <= MAX_ISSUE_PAGES; page++) {
-    const json = await openIssuesPage(reader, page);
-    issues.push(...parseIssues(json));
-    extras.metas.push(...issueMetas(json));
-    extras.mainCi.push(...mainCiIssues(json));
-    extras.rows.push(...json);
-    if (json.length < 100) return { issues, whole: true };
-  }
-  return { issues, whole: false };
+async function readOpenIssues(reader: GithubReader, extras: Extras): Promise<IssueView[]> {
+  const json = await openRows(reader);
+  extras.metas.push(...issueMetas(json));
+  extras.mainCi.push(...mainCiIssues(json));
+  extras.rows.push(...json);
+  return parseIssues(json);
 }
 
 export async function githubConfig(
@@ -175,7 +233,7 @@ type SweepRead = {
   apiCalls: number;
   issues: number | null;
   sweep: number[];
-  /** 台帳と比べる一覧（一覧の終わりまでと網を読めた回だけ。無ければ、比べずに全部積む） */
+  /** 台帳と比べる一覧（一覧と網を読めた回だけ。無ければ、比べずに全部積む） */
   list?: SweepList;
   /** GitHub を読めた回だけ */
   issueMeta?: IssueMeta[];
@@ -201,15 +259,8 @@ async function netOnly(
   return { ...read, detail: joined(read.detail, net.note), issues: null, sweep: net.issues };
 }
 
-/** 切れた一覧では、載らなかった開いた PR と Issue が、無いものに見えるので、比べる一覧を返さない */
-function comparedList(
-  rows: readonly unknown[],
-  whole: boolean,
-  net: number[] | null,
-): Pick<SweepRead, "list"> {
-  if (!whole || net === null) return {};
-  return { list: { ...openList(rows), net } };
-}
+const comparedList = (rows: readonly unknown[], net: number[] | null): Pick<SweepRead, "list"> =>
+  net === null ? {} : { list: { ...openList(rows), net } };
 
 export async function readSweep(
   env: ReconcileEnv,
@@ -223,9 +274,8 @@ export async function readSweep(
   const reader = new GithubReader(config.token, config.repository, fetcher);
   const extras: Extras = { metas: [], mainCi: [], rows: [] };
   let issues: IssueView[];
-  let whole: boolean;
   try {
-    ({ issues, whole } = await readOpenIssues(reader, extras));
+    issues = await readOpenIssues(reader, extras);
   } catch (error) {
     if (!(error instanceof GithubApiError)) throw error;
     return netOnly(env, now, {
@@ -241,7 +291,7 @@ export async function readSweep(
     apiCalls: reader.calls,
     issues: issues.length,
     sweep: net.issues,
-    ...comparedList(extras.rows, whole, net.net),
+    ...comparedList(extras.rows, net.net),
     issueMeta: extras.metas,
     issueLabels: issues,
     links: issueLinks(extras.rows, config.repository),
