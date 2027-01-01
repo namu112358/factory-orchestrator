@@ -60,7 +60,9 @@ export async function isInstalled(worker, repository, send) {
   });
   if (response.status === 404) return false;
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
-  return (await response.json()).installed === true;
+  const { installed } = await response.json();
+  if (typeof installed !== "boolean") throw new Error("installed が真偽値でない");
+  return installed;
 }
 
 /**

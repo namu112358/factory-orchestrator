@@ -228,11 +228,13 @@ describe("案内", () => {
       assert.equal(PULL_MATCHER.test(`mcp__github__${name}`), false, name);
   });
 
-  it("Worker に届かない・時間切れ・5xx なら、PR 作りだけを断り、流し直させる", async () => {
+  it("Worker に届かない・時間切れ・5xx・答えに真偽値の installed が無いなら、PR 作りだけを断り、流し直させる", async () => {
     const failures = [
       () => Promise.reject(new TypeError("fetch failed")),
       () => Promise.reject(new DOMException("timeout", "TimeoutError")),
       () => Promise.resolve(new Response("", { status: 500 })),
+      () => Promise.resolve(Response.json({})),
+      () => Promise.resolve(Response.json({ installed: "true" })),
     ];
     for (const fetch of failures) {
       const place = { env, claimed: false, fetch };
