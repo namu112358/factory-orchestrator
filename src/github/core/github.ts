@@ -211,6 +211,11 @@ function openedEvent(labels: readonly string[], time: number): TurnEvent | null 
   return refineSignal(flags) ? refineEvent(flags, time) : touchEvent("opened", labels, time);
 }
 
+const heldEvent = (label: string, time: number): TurnEvent => ({
+  type: label === LABELS.answer ? "blocked" : "hold",
+  at: time,
+});
+
 function labeledEvent(
   label: string | null,
   labels: readonly string[],
@@ -218,8 +223,7 @@ function labeledEvent(
 ): TurnEvent | null {
   const flags = labelFlags(labels);
   if (isRefineLabel(label)) return refineEvent(flags, time);
-  if (label === LABELS.answer) return { type: "blocked", at: time };
-  if (label === LABELS.help) return { type: "hold", at: time };
+  if (label !== null && isHumanLabel(label)) return heldEvent(label, time);
   if (label !== null && isSignalLabel(label)) return signalEvent(flags, time);
   return touchEvent("labeled", labels, time);
 }
