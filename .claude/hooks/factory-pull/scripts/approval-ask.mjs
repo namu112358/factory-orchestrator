@@ -12,24 +12,34 @@ const PULL_NUMBER =
   /(?<![a-z])(?:PR|pull request|プルリクエスト|プルリク) ?(?:番号 ?)?[#＃]? ?\d+(?!\d| ?[件本つ個])/iu;
 
 const APPROVE = "(?:承認|approve|アプルーブ)";
-/** 空白を除いた文に当てる（日本語と英字の間の空白は、人によって有る無しが違うため） */
-const ASKS = [
+/** @param {string[]} sources 空白を除いた文に当てる（日本語と英字の間の空白は、人によって有る無しが違うため） */
+const patterns = (...sources) => sources.map((source) => new RegExp(source, "iu"));
+/** 相手に動いてもらう言い方。文のほかの所が報告でも、頼みと数える */
+const ASKS = patterns(
   // 承認してください・Approve を押してもらえますか
   `${APPROVE}(?:ボタン)?を?(?:して|押して|付けて|つけて)(?:(?:くださ|下さ)[いれ]|(?:いただ|頂)(?:け(?!ました|た)|きた[いく])|もら(?:え(?!ました|た)|いたい)|(?:ほし|欲し)い|お(?:いて)?(?:くださ|下さ)い)`,
-  // 承認してよいですか・承認してもよろしいでしょうか
-  `${APPROVE}を?しても?(?:(?:よ|良|い)い|よろしい|大丈夫|構いません|かまいません)(?:です|でしょう)?か`,
-  `${APPROVE}(?:しますか|できますか|しませんか|(?:を|の|は|が)?(?:お願い(?!しました|していました|済)|おねがい|待ち|待って|(?:くださ|下さ)い|(?:いただ|頂)け(?!ました|た)|もらえ(?!ました|た)|必要|要り(?!ません)|要る))`,
+  // 承認してよいですか・承認してもいい？
+  `${APPROVE}を?しても?(?:(?:よ|良|い)い|よろしい|大丈夫|構いません|かまいません)(?:です|でしょう)?[か?？]`,
+  `${APPROVE}するか(?:どうか)?を?(?:決めて|選んで|教えて|判断して)(?!いただきました|もらいました)`,
+  `${APPROVE}(?:しますか|できますか|しませんか)`,
+  `${APPROVE}[をの]?(?:お願い(?:し(?:ます|たい)|いたします|致します|できます|です|$)|(?:くださ|下さ)い|(?:いただ|頂)(?:け(?!ました|た)|きたい)|もら(?:え(?!ました|た)|いたい)|(?:ほし|欲し)い)`,
+  `${APPROVE}[がは]?(?:待ち|必要)に(?:なり|入り)`,
   "(?:please|canyou|couldyou)(?:reviewand)?approve",
+);
+/** 待っていると言うだけの言い方。「承認待ちの PR がマージされました」のように、文の終わりが報告なら数えない */
+const WAITS = patterns(
+  `${APPROVE}[をのはが]?(?:お願い|おねがい|待ち|待って|必要|要り(?!ません)|要る)`,
   "(?:needs?|requires?|awaiting|waitingfor)(?:your)?approval",
   "approval(?:is)?(?:needed|required)",
-].map((source) => new RegExp(source, "iu"));
+);
+const REPORTED = /(?:た|んだ)(?:です|よ|ね)?[^\p{L}\p{N}]*$/u;
 /** 「承認待ちは無くなりました」「承認の必要はありません」「承認待ちでした」など、頼みが残っていない言い方 */
 const SETTLED = new RegExp(
   `${APPROVE}(?:を|の|は|が)?(?:お願い|待ち|必要|要る)(?:[^、はがも]{0,8}(?:は|も|が(?<!ですが|ますが))、?[^、（(]{0,8})?(?:無[いくし]|な(?:い|く|し|かった)|(?:あり)?ません|でした|だった|解消|ゼロ|[0０]件)`,
   "iu",
 );
 /** カードの選択肢。「Approve」「A（承認）」のような名前だけで、承認を頼んでいると分かる */
-const APPROVE_OPTION = new RegExp(`^(?:[A-Z\\d][\\s.．:：)）(（]*)?${APPROVE}(?!しない|済)`, "iu");
+const APPROVE_OPTION = new RegExp(`^(?:はい[、,]?|[A-Z\\d][\\s.．:：)）(（]*)?${APPROVE}(?!しない|済)`, "iu");
 
 /** 「何が変わるかは PR を見てください」を数えないため、これだけは後ろに続く語を限る */
 const CHANGE = /^何が(?:どう)?変わるか(?![はもを])/u;
@@ -75,7 +85,7 @@ function choicesOf(value) {
 
 /** 行の頭の飾り（見出し・箇条書き・太字・表の罫線・絵文字・番号）を外す */
 const bare = (/** @type {string} */ line) =>
-  line.replace(/^[^\p{L}\p{N}]*(?:\d+\s*[.．)）、][^\p{L}\p{N}]*)?/u, "");
+  line.replace(/^[^\p{L}\p{Nd}]*(?:\d+\s*[.．)）、][^\p{L}\p{Nd}]*)?/u, "");
 
 /** 表の見出しの下の罫線か */
 const isRule = (line = "") => line.includes("-") && /^[\s|:-]+$/u.test(line);
@@ -93,12 +103,22 @@ function headsOf(body) {
     .map(bare);
 }
 
-/** @param {string} body */
+/** @param {string} sentence */
+function isAsk(sentence) {
+  if (SETTLED.test(sentence)) return false;
+  const asking = REPORTED.test(sentence) ? ASKS : [...ASKS, ...WAITS];
+  return asking.some((ask) => ask.test(sentence));
+}
+
+/**
+ * かぎ括弧の中は、PR の題などの引用なので見ない
+ * @param {string} body
+ */
 const asksApproval = (body) =>
   body
-    .split(/[。！？!?\n]/u)
-    .map((sentence) => sentence.replaceAll(/\s/gu, ""))
-    .some((sentence) => !SETTLED.test(sentence) && ASKS.some((ask) => ask.test(sentence)));
+    .replaceAll(/「[^「」\n]*」|『[^『』\n]*』/gu, "")
+    .split(/(?<=[。！？!?])|\n/u)
+    .some((sentence) => isAsk(sentence.replaceAll(/\s/gu, "")));
 
 /**
  * @param {any} input フックの標準入力の JSON
