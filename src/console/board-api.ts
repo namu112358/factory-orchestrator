@@ -56,7 +56,7 @@ async function boardIn(env: PortsEnv, { repository, mode, ...kept }: Row, now: n
     const none = { reviews: new Map(), pulls: new Map() };
     const setting = { mode, autoRefine: false };
     const { cards } = boardOf([], { readAt: now, today, setting, ...none, merged });
-    return { ...row, read_at: null, manual: null, cards };
+    return { ...row, read_at: null, manual: null, cards, epics: null, blocks: null, unknown: null };
   }
   const { recorded, read_at } = kept;
   const numbers = snapshot.issues.map(({ issue }) => issue);
