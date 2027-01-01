@@ -10,6 +10,7 @@ import {
 } from "../github/core/working-assignee.ts";
 import { readToken } from "../github/read-token.ts";
 import { GithubApiError, GithubReader, type RunStatus } from "../github/reader.ts";
+import { autoRefinesIn } from "../repository/auto-stage.ts";
 import { repositoryOf } from "../repository/repository.ts";
 import { issueMetas, type IssueMeta } from "../slack/core/slack.ts";
 import { parentReopenRequests } from "./core/parent-reopen.ts";
@@ -38,7 +39,7 @@ export type ReconcileEnv = Omit<Env, "GITHUB_REPOSITORY"> & {
   GITHUB_APP_PRIVATE_KEY?: string;
 };
 
-/** autoRefine: PLAN_AUTO_REFINE が "true"（自動のリファインメントで拾う Issue も積む） */
+/** autoRefine: 自動のリファインメントで拾う Issue も積む */
 export function sweepIssues(issues: readonly IssueView[], autoRefine = false): number[] {
   return issues
     .filter((v) => {
@@ -208,8 +209,7 @@ export async function readSweep(
       sweep: net.issues,
     };
   }
-  const autoRefine = (env as Record<string, unknown>)["PLAN_AUTO_REFINE"] === "true";
-  const net = await sweepWithNet(env, sweepIssues(issues, autoRefine), now);
+  const net = await sweepWithNet(env, sweepIssues(issues, autoRefinesIn(env)), now);
   return {
     status: "ok",
     detail: net.note,

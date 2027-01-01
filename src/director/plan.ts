@@ -13,6 +13,7 @@ import type { Job, TurnEvent } from "../flow/core/types.ts";
 import type { CurrentRun, PrFact } from "../github/core/pulls.ts";
 import type { RateLimit, TokenSource } from "../github/core/rate-limit.ts";
 import type { ObservedRead } from "../github/observe.ts";
+import { autoStageIn } from "../repository/auto-stage.ts";
 import type { QueueStats } from "../slack/core/slack.ts";
 import { addingLeft, encodeAdding, parseAdding, refinedLabels } from "./core/label-of.ts";
 import {
@@ -119,7 +120,7 @@ export class PlanEngine {
   }
 
   settings(): PlanSettings {
-    return planSettings(this.host.env() as unknown as PlanVars);
+    return planSettings(this.host.env() as unknown as PlanVars, autoStageIn(this.host.env()));
   }
 
   // ---- 台帳 ----

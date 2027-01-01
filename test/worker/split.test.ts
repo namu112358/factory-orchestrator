@@ -566,9 +566,10 @@ describe("「レビューする対象」の段で、範囲の外も承認を待�
   });
 
   it("段で待たずに分けた子も、1 日の上限に数える", async () => {
-    await configure(WIDE);
+    const capped = { ...WIDE, AUTO_START_PER_DAY: "1" };
+    await configure(capped);
     const f = await live();
-    f.extraVars = { PLAN_AUTO_PICK_PER_DAY: "1", WIP_LIMIT_REFINE_SCOPE_PER_OWNER: "9" };
+    f.extraVars = { ...capped, directorName: "main", WIP_LIMIT_REFINE_SCOPE_PER_OWNER: "9" };
     await propose(f, 9870, HEAVY);
     await later(f);
     const made = f.github.created.map((c) => c.number);
