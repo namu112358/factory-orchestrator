@@ -661,14 +661,14 @@ describe("書き方の検査だけが落ちた直しの、短い進め方（docs
     assert.match(steps, /どちらの種類でも呼べないときは、本体が今までの進め方で直します/u);
     assert.match(steps, /`AGENTS\.md` の「コマンド」の 4 つを本体が流し/u);
     assert.match(steps, /「すること」の 5（push の前のレビューから）・6・7 に進みます/u);
+    assert.match(steps, /この PR が変えたほかの関数.*も同じ規則に当たらないかを見て/u);
   });
 
   it("commit に残す行を、次の回が読んで、同じ検査なら今までの進め方に戻る", () => {
     const mark = "直し方: 軽いモデル（<チェックの名前>）";
     assert.ok(steps.includes(`commit の本文に、落ちていた検査ごとに \`${mark}\` の 1 行を`));
     const rule = conditions.split("\n").find((line) => line.includes(`\`${mark}\``)) ?? "";
-    assert.match(rule, /`git log --format=%B origin\/<base>\.\.HEAD`/u);
-    assert.match(rule, /行があれば、使わない/u);
+    assert.match(rule, /`git log --format=%B origin\/<base>\.\.HEAD`.*行があれば、使わない/u);
   });
 });
 
