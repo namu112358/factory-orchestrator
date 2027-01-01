@@ -24,10 +24,7 @@ export const splitProposal = (at: number): Row => [
       { ...child("screen", "feat: 宛先を選ぶ画面を足す", "宛先を画面で選べる"), after: ["api"] },
     ],
     rest: work("古い宛先の設定を使わない"),
-    covers: [
-      { criterion: "通知の宛先を画面で選べる", by: ["api", "screen"] },
-      { criterion: "古い設定が残らない", by: ["rest"] },
-    ],
+    covers: [{ criterion: "通知の宛先を画面だけで選べる", by: ["api", "screen", "rest"] }],
   }),
   at,
 ];
