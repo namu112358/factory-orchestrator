@@ -62,6 +62,20 @@ describe("Issue のブランチの PR の、Ready の後", () => {
     return f;
   };
 
+  /** 列に入っても外れても人待ちのままで、起動せず、チェックが通れば解ける */
+  const heldInQueue = async (f: Factory, issue: number, scan: Extra, wait: string) => {
+    const { sha } = pullOf(f, issue)!;
+    const before = fires(f, issue).length;
+    for (const queue of [null, "neutral"]) {
+      await see(f, issue, [extra("Mergify Merge Queue", queue, "mergify"), scan], sha);
+      expect(await f.planOf(issue)).toMatchObject({ phase: "human-wait", wait });
+    }
+    expect(fires(f, issue)).toHaveLength(before);
+    const passing = [extra("Mergify Merge Queue", null, "mergify"), extra("scan", "success")];
+    await see(f, issue, passing, sha);
+    expect(await f.planOf(issue)).toMatchObject({ phase: "approve-wait" });
+  };
+
   it("Ready の後に落ちたら、直しの回を起動する。上限を超えたら人の番", async () => {
     const f = await readied(8404);
     const pull = pullOf(f, 8404)!;
@@ -76,6 +90,13 @@ describe("Issue のブランチの PR の、Ready の後", () => {
     await see(f, 8404, [extra("scan", "failure")], pull.sha);
     expect(await f.planOf(8404)).toMatchObject({ phase: "human-wait", wait: "fix-limit" });
     expect(pull.draft).toBe(false);
+    await heldInQueue(f, 8404, extra("scan", "failure"), "fix-limit");
+  });
+
+  it("列に入って読まなくなっただけでは、止まったチェックの人待ちを解かない", async () => {
+    const f = await readied(8416);
+    await see(f, 8416, [extra("scan", "cancelled")]);
+    await heldInQueue(f, 8416, extra("scan", "cancelled"), "check-halted");
   });
 
   it("Ready の後に commit status が落ちても、直しの回を起動する", async () => {

@@ -1,4 +1,5 @@
 import { GATE_CHECKS } from "../../flow/core/rules.ts";
+import { inQueue } from "../../repository/core/merge-queue.ts";
 import { conclusionOf } from "../../repository/core/naming.ts";
 import { type CheckRun, present } from "./schema.ts";
 
@@ -11,8 +12,8 @@ export type CheckState =
   | "action_required"
   | "none";
 
-/** completedAt は、いちばん新しく終わったチェックの時刻 */
-export type Check = { state: CheckState; completedAt: number | null };
+/** completedAt は、いちばん新しく終わったチェックの時刻。unread: 列に入っていて数えなかったチェックに、通っていないものがある */
+export type Check = { state: CheckState; completedAt: number | null; unread?: true };
 
 /** neutral・skipped・stale は、通ったとも落ちたとも読まない（ここに無い結論は、まだ） */
 const STATE_OF_CONCLUSION: ReadonlyMap<string | null, CheckState> = new Map([
@@ -54,13 +55,18 @@ export function combine(runs: CheckRun[], read = stateOf): Check {
 /** 必ず現れるはずの名前がそろわない（none）ことは、ほかが通っていても隠さない */
 const MERGE_ORDER: readonly CheckState[] = [...ORDER.slice(0, -1), "none", "success"];
 
-/** 設定の名前のまとめに、ほかのチェックのまとめ（1 つも無ければ none）を重ねる */
-export function withExtra(named: Check, extra: Check): Check {
+/** 設定の名前のまとめに、ほかのチェックのまとめ（1 つも無ければ none）を重ねる。unread は、数えなかったもの */
+export function withExtra(named: Check, extra: Check, unread: CheckRun[]): Check {
+  if (unread.some((r) => extraStateOf(r) !== "success")) return { ...named, unread: true };
   if (extra.state === "none") return named;
   const state = MERGE_ORDER.find((s) => s === named.state || s === extra.state) ?? "pending";
   const done = [named.completedAt, extra.completedAt].filter(present);
   return { state, completedAt: done.length === 0 ? null : Math.max(...done) };
 }
+
+/** 名前を知らないチェックも数えるか（draft の渡し方は observe.ts の readChecks） */
+export const countsExtra = (draft: boolean | null, queue: CheckRun | undefined): boolean =>
+  draft !== null && (draft || !inQueue(queue));
 
 /** 通っていないチェックが、最後に始まったか終わった時刻。extra は、名前を設定に書いていないもの */
 export function lastMoveOf(named: CheckRun[], extra: CheckRun[]): number | null {

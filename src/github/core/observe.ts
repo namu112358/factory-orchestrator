@@ -4,7 +4,7 @@ import { REVIEW_WRITERS } from "../../flow/core/rules.ts";
 import { intAtLeast, record } from "../../flow/core/schema.ts";
 import { isSplitChild } from "../../flow/core/split.ts";
 import { autoRefinable } from "../../flow/core/triage.ts";
-import { inQueue, isQueueCheck, queueExit } from "../../repository/core/merge-queue.ts";
+import { isQueueCheck, queueExit } from "../../repository/core/merge-queue.ts";
 import {
   DEFAULT_NAMING,
   isCiCheck,
@@ -23,6 +23,7 @@ import {
   type Check,
   type CheckState,
   combine,
+  countsExtra,
   extraStateOf,
   gatesOf,
   lastMoveOf,
@@ -383,9 +384,9 @@ export function readChecks(
   const queue = latest(runs.filter((r) => isQueueCheck(r.name, naming.mergeQueue)))[0];
   const exit = queueExit(queue?.output.title, naming.mergeQueue);
   const named = ciOf(runs, naming);
-  const extraRuns = draft === true || (draft === false && !inQueue(queue)) ? counted.extra : [];
+  const [extraRuns, unread] = countsExtra(draft, queue) ? [counted.extra, []] : [[], counted.extra];
   const extra = combine(extraRuns, extraStateOf);
-  const ci = withExtra(named, extra);
+  const ci = withExtra(named, extra, unread);
   const review = reviewOf(counted.review, naming);
   const each = [...counted.named.map(stateOf), ...extraRuns.map(extraStateOf)];
   const states = [named.state, review.state, ...each];

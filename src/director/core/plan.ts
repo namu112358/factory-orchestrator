@@ -59,7 +59,7 @@ import {
   nextWork,
   regated,
 } from "./next-work.ts";
-import { checksOver, halted, headChanged, noLongerPassing, passed } from "./pull-state.ts";
+import { checksOver, halted, headChanged, noLongerPassing, passed, allPass } from "./pull-state.ts";
 import { fixWait, makesPull, queueStuck, reasonMark } from "./reassess.ts";
 import { type Requested, requeueStep, type RequeueWrite } from "./requeue.ts";
 import { sinceOpened } from "./since-opened.ts";
@@ -136,12 +136,12 @@ const signalled = (f: LabelFlags): boolean => f.refine || f.implement;
  * 外すまで待つ）
  */
 const UNLOCKS: Readonly<Record<WaitReason, ((row: WaitRow, now: Now) => boolean) | null>> = {
-  expired: (row, n) => (row.unfinished === true ? checksOver(n.pull) : passed(n.pull)),
-  "fire-failed": (_, n) => passed(n.pull),
-  "fire-mismatch": (_, n) => passed(n.pull),
-  "routine-failed": (_, n) => passed(n.pull),
-  "check-halted": (_, n) => passed(n.pull),
-  "fix-limit": (row, n) => passed(n.pull) || headChanged(row, n.pull),
+  expired: (row, n) => (row.unfinished === true ? checksOver(n.pull) : allPass(n.pull)),
+  "fire-failed": (_, n) => allPass(n.pull),
+  "fire-mismatch": (_, n) => allPass(n.pull),
+  "routine-failed": (_, n) => allPass(n.pull),
+  "check-halted": (_, n) => allPass(n.pull),
+  "fix-limit": (row, n) => allPass(n.pull) || headChanged(row, n.pull),
   "ready-failed": (row, n) => n.pull === null || !n.pull.draft || headChanged(row, n.pull),
   "pr-closed": (_, n) => n.pull !== null,
   missing: (_, n) => signalled(n.flags),
