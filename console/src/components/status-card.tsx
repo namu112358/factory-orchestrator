@@ -37,14 +37,18 @@ const PLACES = [
 type Props = Readonly<{ account: string; status: RepositoryStatus }>;
 
 /** 分け終えた案は一覧から消える。分けている案が減ったら、行を読み直す */
-function useReadAfterSplit(account: string, plans: readonly Split[]) {
+function useSplits(account: string, repository: string) {
+  const { data, error } = useQuery(splitsQuery(account));
+  const plans = splitsOf(data, repository);
   const queryClient = useQueryClient();
   const building = plans.filter((s) => s.stage === "building").map((s) => s.issue);
-  const key = building.join();
+  const key = building.join(",");
   useEffect(() => {
     if (key === "") return;
     return () => void queryClient.invalidateQueries({ queryKey: statusQuery(account).queryKey });
   }, [queryClient, account, key]);
+  const [opened, setOpened] = useState<Split | null>(null);
+  return { error, plans, opened, setOpened };
 }
 
 export function StatusCard({ account, status }: Props) {
@@ -56,16 +60,13 @@ export function StatusCard({ account, status }: Props) {
   // 承認して一覧から消えた後も、ダイアログの中の知らせを読めるように、開いた案をここに残す
   const [opened, setOpened] = useState<Proposal | null>(null);
   const card = useRef<HTMLDivElement>(null);
-  const splits = useQuery(splitsQuery(account));
-  const plans = splitsOf(splits.data, repository);
-  useReadAfterSplit(account, plans);
-  const [openedSplit, setOpenedSplit] = useState<Split | null>(null);
+  const splits = useSplits(account, repository);
   const approved = useRef<HTMLDivElement>(null);
   const titleOf = (issue: number) => issues.find((i) => i.issue === issue)?.title;
   const mine = new Set(on("person").map((i) => i.issue));
   const buttonsOf = (waits: (plan: { issue: number }) => boolean) => ({
     proposals: proposals.filter(waits).map((p) => openProposal(p, setOpened)),
-    splits: plans.filter(waits).map((s) => openSplit(s, setOpenedSplit)),
+    splits: splits.plans.filter(waits).map((s) => openSplit(s, splits.setOpened)),
   });
   const others = buttonsOf((plan) => !mine.has(plan.issue));
   return (
@@ -102,12 +103,10 @@ export function StatusCard({ account, status }: Props) {
           onClose={() => setOpened(null)}
         />
       )}
-      {openedSplit !== null && (
+      {splits.opened !== null && (
         <SplitDialog
-          {...{ account, repository }}
-          split={openedSplit}
-          after={card}
-          onClose={() => setOpenedSplit(null)}
+          {...{ account, repository, after: card, split: splits.opened }}
+          onClose={() => splits.setOpened(null)}
         />
       )}
     </Card>

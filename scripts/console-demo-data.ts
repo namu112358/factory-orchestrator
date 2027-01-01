@@ -2,6 +2,7 @@
  * 見本の管理画面（scripts/console-demo.ts）に入れるデータと、Worker が外へ聞く相手（GitHub・Access・Claude API）の代わり。
  * 値はすべて作り物。知らない相手への要求は断るので、見本から外へは何も出ない
  */
+import { splitProposal } from "./console-demo-split.ts";
 import { reviewedPull } from "./console-demo-trace.ts";
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -333,49 +334,12 @@ const policyApproval = (now: number): Row[] => [
   ],
 ];
 
-const splitWork = (name: string) => ({
-  goal: `${name}ようにする。`,
-  tasks: [`${name}所を作る`],
-  acceptance: [`${name}（テスト）`],
-});
-
-/** 認めるのを待つ分割の案。「人の番」の Issue に 1 つ */
-const splitProposal: Row = [
-  `INSERT INTO issue_splits (repository, issue, plan_id, run, plan, comment_id, proposed_at)
-   VALUES ('acme/app', 28, 'dec0de000028', 1, ?, 4, ?)`,
-  JSON.stringify({
-    children: [
-      {
-        key: "api",
-        title: "feat: 通知の宛先を返す API を足す",
-        ...splitWork("通知の宛先を読める"),
-        risk: "risk:moderate",
-        effort: "effort:low",
-      },
-      {
-        key: "screen",
-        title: "feat: 通知の宛先を選ぶ画面を足す",
-        ...splitWork("通知の宛先を画面で選べる"),
-        after: ["api"],
-        risk: "risk:moderate",
-        effort: "effort:medium",
-      },
-    ],
-    rest: splitWork("古い宛先の設定を使わない"),
-    covers: [
-      { criterion: "通知の宛先を画面で選べる", by: ["api", "screen"] },
-      { criterion: "古い設定が残らない", by: ["rest"] },
-    ],
-  }),
-  AT,
-];
-
 const records = (now: number): Row[] => [
   ...fires(now),
   ...activity(now),
   ...reviewedPull(AT),
   policyProposal,
-  splitProposal,
+  splitProposal(AT),
   ...policyApproval(now),
   demoRun(24, "implement", now - 20 * 60_000, null),
   demoRun(26, "refine", now - 50 * 60_000, null),

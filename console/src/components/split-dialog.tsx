@@ -72,7 +72,8 @@ function useApprove({ account, repository, split }: Props) {
   const over = latest === undefined || approve.data?.stage === "finished";
   const started = approve.isSuccess || shown.stage !== "waiting";
   const ending = started ? DONE : GONE;
-  return { shown, stage, over, note: over ? ending : changed ? CHANGED : null, approve };
+  const notice = changed ? CHANGED : null;
+  return { shown, stage, over, note: over ? ending : notice, approve };
 }
 
 export function SplitDialog(props: Props) {
