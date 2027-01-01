@@ -83,7 +83,7 @@ export const placedNow = (placed: OwnerRecord["placed"]): readonly Placed[] =>
 const isPlaced = (placed: OwnerRecord["placed"], name: string): boolean =>
   (placed ?? []).some((p) => loginKey(p.login) === loginKey(name));
 
-const humansOf = (logins: readonly unknown[]): string[] =>
+export const humansOf = (logins: readonly unknown[]): string[] =>
   logins.map(login).filter((l): l is string => l !== null);
 
 const assigneesOf = (rows: unknown): Pick<People, "assignees"> =>
