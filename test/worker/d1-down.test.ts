@@ -542,7 +542,7 @@ describe("D1 が戻った後の書き戻しのペース（Issue #284）", () => 
     expect(empty).toMatchObject({
       pending: 0,
       writtenThisHour: 0,
-      rowsPerHour: 5_000,
+      rowsPerHour: 20_000,
       drainEndsAt: null,
     });
 
