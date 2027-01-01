@@ -6,6 +6,7 @@ import {
   ATTENDED_HEAD_MS,
   ATTENDED_PULL_MS,
   attendedCounts,
+  attendedUntil,
   blockersOf,
   GUARDED_PATHS,
   overlaps,
@@ -154,6 +155,17 @@ describe("会話の PR を数える上限", () => {
     assert.equal(counts(ATTENDED_HEAD_MS - 1, ATTENDED_PULL_MS - 1), true);
     assert.equal(counts(ATTENDED_HEAD_MS, ATTENDED_HEAD_MS), false);
     assert.equal(counts(0, ATTENDED_PULL_MS), false);
+  });
+
+  it("期限は、頭を見てから 24 時間と、PR を見てから 72 時間の早いほう", () => {
+    const seen = { headSeenAt: 1000, pullSeenAt: 1000 };
+    assert.equal(attendedUntil(seen), 1000 + ATTENDED_HEAD_MS);
+    const late = { headSeenAt: 1000 + 60 * 3_600_000, pullSeenAt: 1000 };
+    assert.equal(attendedUntil(late), 1000 + ATTENDED_PULL_MS);
+    for (const x of [seen, late]) {
+      assert.equal(attendedCounts(x, attendedUntil(x) - 1), true);
+      assert.equal(attendedCounts(x, attendedUntil(x)), false);
+    }
   });
 });
 

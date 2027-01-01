@@ -829,12 +829,12 @@ export class Director extends DurableObject<Env> {
   }
 
   /**
-   * 見直しの待ち（plan_pending）があるのに、アラームが無いか、いちばん近い待ちより遅ければ、その時刻に掛け直す（早めるだけで、
+   * 見直しの待ち（plan_pending）か会話の PR を数える期限があるのに、アラームが無いか、いちばん近いものより遅ければ、その時刻に掛け直す（早めるだけで、
    * 外さない・遅らせない）。期限が過ぎた待ちは、すぐ鳴る。オーケストレーターを作ったときと、台帳に書いた直後（D1 に書く前）に呼ぶ
    */
   private async ensureAlarm(): Promise<void> {
     // 追いつき待ちの印が残っていれば（印を立てた後に作り直された）、すぐ鳴らす
-    const next = this.catchUp.mark() !== null ? this.now() : this.planner.nextDue();
+    const next = this.catchUp.mark() !== null ? this.now() : this.planner.nextWakeAt();
     if (next === null) return;
     const alarm = await this.ctx.storage.getAlarm();
     if (alarm === null || alarm > next) await this.ctx.storage.setAlarm(next);
@@ -863,7 +863,7 @@ export class Director extends DurableObject<Env> {
       failed,
       retryMs: RETRY_MS,
       drainMs: DRAIN_MS,
-      nextDue: failed ? null : this.planner.nextDue(),
+      nextDue: failed ? null : this.planner.nextWakeAt(),
       remind: this.humans.nextReminder(now),
       pacedUntil: this.outbox.pacedUntil,
       pending: this.outbox.hasPending(),
