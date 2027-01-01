@@ -20,6 +20,7 @@ const idle: AlarmInput = {
   unsent: () => false,
   draining: false,
   catchUp: false,
+  checkRetry: null,
 };
 
 const at = (over: Partial<AlarmInput>) => nextAlarmAt({ ...idle, ...over });
@@ -29,7 +30,7 @@ describe("nextAlarmAt", () => {
     assert.equal(at({}), null);
   });
 
-  it("7 つのうち、いちばん近い時刻を取る", () => {
+  it("8 つのうち、いちばん近い時刻を取る", () => {
     const cases: [string, Partial<AlarmInput>, number][] = [
       ["見直しの待ち", { nextDue: NOW + 5_000 }, NOW + 5_000],
       ["再通知", { remind: NOW + 7_000 }, NOW + 7_000],
@@ -45,6 +46,9 @@ describe("nextAlarmAt", () => {
       ["上限で止めた flush は DRAIN 後", { draining: true }, NOW + DRAIN],
       ["DRAIN 後より遅い期限は詰める", { draining: true, nextDue: NOW + 5_000 }, NOW + DRAIN],
       ["DRAIN 後より早い期限はそのまま", { draining: true, nextDue: NOW + 500 }, NOW + 500],
+      ["チェックの判定の積み直し", { checkRetry: NOW + 6_000 }, NOW + 6_000],
+      ["積み直しより早い見直し", { checkRetry: NOW + 6_000, nextDue: NOW + 5_000 }, NOW + 5_000],
+      ["積み直しより遅い見直し", { checkRetry: NOW + 6_000, nextDue: NOW + 9_000 }, NOW + 6_000],
       ["追いつきの印はすぐ", { catchUp: true, nextDue: NOW + 5_000 }, NOW],
     ];
     for (const [name, over, want] of cases) assert.equal(at(over), want, name);
@@ -69,6 +73,11 @@ describe("nextAlarmAt", () => {
       at({ failed: true, nextDue: NOW + 10, remind: NOW + 20, catchUp: true }),
       NOW + RETRY,
     );
+  });
+
+  it("見直しが失敗した後も、チェックの判定の積み直しを待たせない", () => {
+    assert.equal(at({ failed: true, checkRetry: NOW + 20 }), NOW + 20);
+    assert.equal(at({ failed: true, checkRetry: NOW + 2 * RETRY }), NOW + RETRY);
   });
 
   it("失敗の後も、上限で止めた flush の続きは DRAIN 後", () => {

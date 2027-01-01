@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { LABELS } from "../../src/flow/core/labels.ts";
+import { labelFlags, LABELS } from "../../src/flow/core/labels.ts";
 import {
+  assessed,
   autoRefinable,
+  excluded,
   handsOver,
+  heavier,
   inAutoScope,
   needsReview,
   autoPickedRank,
@@ -184,5 +187,34 @@ describe("AI が作った PR に人のレビューを頼むか（needsReview）"
     assert.equal(needsReview([]), false);
     assert.equal(needsReview(["priority:p0"]), false);
     assert.equal(needsReview(["risk:minor", "risk:severe"]), true);
+  });
+});
+
+describe("2 体で実装するかのラベル（pair:use・pair:skip）", () => {
+  const judge = (names: readonly string[]) => ({
+    flags: labelFlags(names),
+    excluded: excluded(names),
+    assessed: assessed(names),
+    autoRefinable: autoRefinable(names),
+    handsOver: handsOver(names),
+    heavier: heavier(names, ["risk:minor", "effort:low"]),
+    lane: refineLaneOf(names),
+    ranks: [queueRank(names, true), queueRank(names, false)],
+    review: needsReview(names),
+  });
+
+  it("付けても外しても、ラベルから決まる判定は変わらない", () => {
+    for (const names of [
+      [],
+      [LABELS.implement, "priority:p1", "risk:moderate", "effort:medium"],
+      [LABELS.refine, "priority:p3"],
+      [LABELS.human, "risk:critical", "effort:high"],
+      [LABELS.answer, LABELS.implement],
+      ["type:epic"],
+    ]) {
+      for (const pair of [["pair:use"], ["pair:skip"], ["pair:use", "pair:skip"]]) {
+        assert.deepEqual(judge([...names, ...pair]), judge(names), [...names, ...pair].join(" "));
+      }
+    }
   });
 });

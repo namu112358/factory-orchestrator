@@ -116,6 +116,7 @@ type QuietType =
   | "gates-settled"
   | "label-cleared"
   | "labels"
+  | "run-passed"
   | "see-head"
   | "stop-run"
   | "tell"
@@ -127,6 +128,7 @@ const QUIET: ReadonlySet<PlanAction["type"]> = new Set<QuietType>([
   "gates-settled",
   "label-cleared",
   "labels",
+  "run-passed",
   "see-head",
   "stop-run",
   "tell",

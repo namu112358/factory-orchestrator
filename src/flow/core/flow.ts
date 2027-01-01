@@ -133,7 +133,7 @@ type WaitDef = Narrow<
 >;
 type SlackDef = Narrow<Row<"SlackRow">, { id: HumanReason }>;
 /**
- * リファインメントの枠と並びの順を決めるラベル。人か見立てが付ける。rank は小さいほど先（exclude は null）
+ * リファインメントの枠と並びの順を決めるラベルと、順を持たないラベル（UNRANKED_KINDS）。人か見立てが付ける。rank は小さいほど先
  */
 type TriageDef = Narrow<Row<"TriageRow">, { kind: TriageKind }>;
 /**
@@ -313,12 +313,15 @@ function endErrors(f: Flow, code: CodeLists): string[] {
   ];
 }
 
+/** 順を持たない（rank が null の）kind */
+const UNRANKED_KINDS: readonly TriageKind[] = ["exclude", "pair"];
+
 function triageErrors(f: Flow, labelNames: readonly string[], code: CodeLists): string[] {
   const rows = f.triage.flatMap((t) => [
     ...within(`triage ${t.name} の kind`, [t.kind], code.triageKinds),
-    ...((t.rank === null) === (t.kind === "exclude")
+    ...((t.rank === null) === UNRANKED_KINDS.includes(t.kind)
       ? []
-      : [`triage ${t.name} の rank は、exclude だけ null にする`]),
+      : [`triage ${t.name} の rank は、${UNRANKED_KINDS.join("・")} だけ null にする`]),
     ...(labelNames.includes(t.name) ? [`triage ${t.name} は labels と重なっている`] : []),
   ]);
   return [...rows, ...scopeErrors(f), ...reviewErrors(f)];

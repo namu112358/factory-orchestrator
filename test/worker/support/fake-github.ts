@@ -21,7 +21,8 @@
  *   引いたものと、`foreignDependents` に置いた別のリポジトリのもの）
  *
  * 読む口（毎時の突き合わせが呼ぶ。ラベルは書く口と同じものを返す）:
- * - `GET /repos/{owner}/{repo}/issues?state=open&per_page=&page=`: 開いている Issue とラベル（`bodies` に置いた Issue は本文も）
+ * - `GET /repos/{owner}/{repo}/issues?state=open&per_page=&page=`: 開いている Issue とラベル（`bodies` に置いた Issue は本文も。
+ *   次のページがあれば、本物と同じに `Link` を返す）
  * - `GET /repos/{owner}/{repo}/issues?state=closed&labels=&per_page=&page=`: 閉じた Issue のうち、labels（`,` 区切り）を
  *   すべて持つもの（本物と同じ。labels が無ければ閉じた Issue のすべて）
  * - `GET /repos/{owner}/{repo}/issues/{n}`: 1 つの Issue の開閉（知らない番号は 404）。`unreadable` に置いた Issue は、置いた status で
@@ -807,7 +808,7 @@ export class FakeGithub {
   private read(pathname: string, query: URLSearchParams, url?: URL): Response {
     const path = pathname.replace(/^\/repos\/[^/]+\/[^/]+/u, "");
     return (
-      this.issueRead(pathname, path, query) ??
+      this.issueRead(pathname, path, query, url) ??
       this.issuePartRead(path, query, url) ??
       this.pullRead(path) ??
       this.pullPartRead(path) ??
@@ -819,8 +820,13 @@ export class FakeGithub {
   }
 
   /** Issue の一覧と 1 件・番号で引く 1 つのコメント */
-  private issueRead(pathname: string, path: string, query: URLSearchParams): Response | null {
-    if (path === "/issues") return this.issueListJson(query);
+  private issueRead(
+    pathname: string,
+    path: string,
+    query: URLSearchParams,
+    url?: URL,
+  ): Response | null {
+    if (path === "/issues") return this.issueListJson(query, url);
     const comment = /^\/issues\/comments\/(\d+)$/u.exec(path);
     if (comment) return this.issueCommentJson(Number(comment[1]), pathname);
     const one = /^\/issues\/(\d+)$/u.exec(path);
@@ -836,9 +842,7 @@ export class FakeGithub {
       : Response.json({ message: "Not Found" }, { status: 404 });
   }
 
-  private issueListJson(query: URLSearchParams): Response {
-    const perPage = Number(query.get("per_page") ?? 30);
-    const page = Number(query.get("page") ?? 1);
+  private issueListJson(query: URLSearchParams, url?: URL): Response {
     const all = query.get("state") === "all";
     const closed = query.get("state") === "closed";
     const wanted = (query.get("labels") ?? "").split(",").filter((l) => l !== "");
@@ -851,7 +855,7 @@ export class FakeGithub {
       ...pulls.map((p) => ({ ...this.pullJson(p), pull_request: {} })),
       ...found.map((n) => this.issueJson(n)),
     ];
-    return Response.json(listed.slice((page - 1) * perPage, page * perPage));
+    return pageOf(listed, query, url);
   }
 
   private issueCommentJson(id: number, pathname: string): Response {

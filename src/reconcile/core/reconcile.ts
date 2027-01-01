@@ -24,6 +24,19 @@ export function parseIssues(json: unknown): IssueView[] {
   });
 }
 
+const numbered = record({ number: id });
+
+/** まだ seen に無い番号の行だけを返し、その番号を seen に足す。番号を読めない行は捨てる */
+export function unseenRows(json: readonly unknown[], seen: Set<number>): unknown[] {
+  return json.filter((row) => {
+    const read = v.safeParse(numbered, row);
+    const number = read.success ? read.output.number : null;
+    if (number === null || seen.has(number)) return false;
+    seen.add(number);
+    return true;
+  });
+}
+
 /** 網（出来事があったのに見直しの記録が無い Issue）から、1 回の突き合わせで足す数の上限 */
 export const NET_LIMIT = 50;
 

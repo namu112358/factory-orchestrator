@@ -488,6 +488,20 @@
       "rank": 3,
       "color": "3e1f8c",
       "description": "手間の見込み 4 時間超。分けてから進める。自動の範囲の外"
+    },
+    {
+      "name": "pair:use",
+      "kind": "pair",
+      "rank": null,
+      "color": "bfdadc",
+      "description": "2 体で実装する。全体の設定が入のときだけ効く（切なら 1 体で進む）"
+    },
+    {
+      "name": "pair:skip",
+      "kind": "pair",
+      "rank": null,
+      "color": "bfdadc",
+      "description": "2 体で実装しない。全体の設定が入でも、1 体で進める"
     }
   ],
   "scope": {
