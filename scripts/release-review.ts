@@ -114,95 +114,94 @@ const shown = (s: string): string => plain(s.replaceAll(/\s+/gu, " "));
 type Change = { data: "消える" | "消えない" | "分からない"; what: string };
 export type Migration = { file: string; pull: number | undefined; changes: readonly Change[] };
 
-/** 名前 1 つ（引用あり・なし）。`main.` などの頭は読み飛ばす。IF と OR は、読めない名前の前の語を名前と取り違えない */
-const ONE = String.raw`(?:"(?:[^"]|"")+"|\x60[^\x60]+\x60|\[[^\]]+\]|[^\s"'\x60\[\](),;.]+)`;
-const NAME = String.raw`(?!(?:IF|OR)\s)(?:${ONE}\s*\.\s*)?(${ONE})(?=[\s(]|$)`;
-const NEW = `(?:IF NOT EXISTS )?${NAME}`;
+/**
+ * 形を読むための文。区切りを空白 1 つにし、終わりにも置く（名前の後に空白があれば、名前を読み切れている）。
+ * 引用した名前と英数字でない名前は、仮の語（names の番号と q。数字で始まる名前は無いので、重ならない）に替える
+ */
+type Simple = { sql: string; text: string; named: (word: string) => string };
 
-/** 文の頭からの形。空白 1 つは、改行も入れた 1 つ以上の空白に当たる */
-const form = (pattern: string): RegExp => {
-  const spaced = pattern.replaceAll(" ", String.raw`\s+`);
-  return new RegExp(`^${spaced}`, "iu");
+const simple = (sql: string): Simple => {
+  const names: string[] = [];
+  const words = sql.replaceAll(/"(?:[^"]|"")+"|`[^`]+`|\[[^[\]]+\]|[^\s"'`[\](),;.]+/gu, (name) => {
+    if (/^\w+$/u.test(name)) return name;
+    const bare = /^["`[]/u.test(name) ? name.slice(1, -1) : name;
+    return ` ${names.push(bare) - 1}q `;
+  });
+  const text = `${words} `
+    .replaceAll(/[\s(),]+/gu, " ")
+    .replaceAll(/\bIF (?:NOT )?EXISTS /giu, "")
+    .replaceAll(/\b\w+ ?\. ?(\w+)/gu, "$1"); // `main.` などの頭
+  return { sql, text, named: (word) => names[Number.parseInt(word, 10)] ?? word };
 };
 
-const DROP_TABLE = form(`DROP TABLE (?:IF EXISTS )?${NAME}$`);
-const RENAME_TABLE = form(`ALTER TABLE ${NAME} RENAME TO ${NAME}$`);
-
+const DROP_TABLE = /^DROP TABLE (\w+) $/iu;
+const RENAME_TABLE = /^ALTER TABLE (\w+) RENAME TO (\w+) $/iu;
 type Form = readonly [RegExp, (a: string, b: string) => string];
 
 const LOSING: readonly Form[] = [
   [DROP_TABLE, (t) => `表 ${t} を消す`],
-  [form(`ALTER TABLE ${NAME} DROP COLUMN ${NAME}$`), (t, c) => `表 ${t} の列 ${c} を消す`],
-  [form(`DELETE FROM ${NAME}`), (t) => `表 ${t} の行を消す`],
-  [form(`UPDATE (?:OR [a-z]+ )?${NAME}`), (t) => `表 ${t} の行を書き換える`],
+  [/^ALTER TABLE (\w+) DROP COLUMN (\w+) $/iu, (t, c) => `表 ${t} の列 ${c} を消す`],
+  [/^DELETE FROM (\w+) /iu, (t) => `表 ${t} の行を消す`],
+  [/^UPDATE (?:OR [a-z]+ )?(?!OR )(\w+) /iu, (t) => `表 ${t} の行を書き換える`],
+  [/^(?:INSERT OR )?REPLACE INTO (\w+) /iu, (t) => `表 ${t} に行を入れる（重なる行は置き換える）`],
   [
-    form(`(?:REPLACE|INSERT OR REPLACE) INTO ${NAME}`),
-    (t) => `表 ${t} に行を入れる（重なる行は置き換える）`,
-  ],
-  [
-    form(String.raw`INSERT (?:OR [a-z]+ )?INTO ${NAME}[^]*\bDO UPDATE\b`),
+    /^INSERT (?:OR [a-z]+ )?INTO (\w+) .*\bDO UPDATE\b/iu,
     (t) => `表 ${t} に行を入れる（重なる行は書き換える）`,
   ],
 ];
 
 /** 消えないと分かる形だけを並べる。危ない語を探す形にすると、想定外の文が「消えるデータは無い」に入る */
 const KEEPING: readonly Form[] = [
+  [/^INSERT (?:OR (?:IGNORE|ABORT|FAIL|ROLLBACK) )?INTO (\w+) /iu, (t) => `表 ${t} に行を入れる`],
+  [/^CREATE TABLE (\w+) /iu, (t) => `表 ${t} を作る`],
+  [/^CREATE (?:UNIQUE )?INDEX (\w+) ON (\w+) /iu, (i, t) => `表 ${t} に索引 ${i} を作る`],
+  [/^CREATE VIEW (\w+) /iu, (v) => `ビュー ${v} を作る`],
   [
-    form(`INSERT (?:OR (?:IGNORE|ABORT|FAIL|ROLLBACK) )?INTO ${NAME}`),
-    (t) => `表 ${t} に行を入れる`,
-  ],
-  [form(`CREATE TABLE ${NEW}`), (t) => `表 ${t} を作る`],
-  [form(`CREATE (?:UNIQUE )?INDEX ${NEW} ON ${NAME}`), (i, t) => `表 ${t} に索引 ${i} を作る`],
-  [form(`CREATE VIEW ${NEW}`), (v) => `ビュー ${v} を作る`],
-  [
-    form(String.raw`CREATE TRIGGER ${NEW} [^]*?\bON ${NAME}[^]*\bEND$`),
+    /^CREATE TRIGGER (\w+) .*?\bON (\w+) .*\bEND $/iu,
     (g, t) => `トリガー ${g} を作る（当てた後の、表 ${t} への書き込みで動く）`,
   ],
-  [form(`ALTER TABLE ${NAME} ADD COLUMN ${NAME}`), (t, c) => `表 ${t} に列 ${c} を足す`],
+  [/^ALTER TABLE (\w+) ADD COLUMN (\w+) /iu, (t, c) => `表 ${t} に列 ${c} を足す`],
   [RENAME_TABLE, (t, to) => `表 ${t} の名前を ${to} に変える`],
   [
-    form(`ALTER TABLE ${NAME} RENAME COLUMN ${NAME} TO ${NAME}$`),
+    /^ALTER TABLE (\w+) RENAME COLUMN (\w+) TO \w+ $/iu,
     (t, c) => `表 ${t} の列 ${c} の名前を変える`,
   ],
-  [form(`DROP INDEX (?:IF EXISTS )?${NAME}$`), (i) => `索引 ${i} を消す`],
-  [form(`DROP VIEW (?:IF EXISTS )?${NAME}$`), (v) => `ビュー ${v} を消す`],
-  [form(`DROP TRIGGER (?:IF EXISTS )?${NAME}$`), (g) => `トリガー ${g} を消す`],
+  [/^DROP INDEX (\w+) $/iu, (i) => `索引 ${i} を消す`],
+  [/^DROP VIEW (\w+) $/iu, (v) => `ビュー ${v} を消す`],
+  [/^DROP TRIGGER (\w+) $/iu, (g) => `トリガー ${g} を消す`],
 ];
 
-const unquote = (name: string): string => (/^["`[]/u.test(name) ? name.slice(1, -1) : name);
-
-/** 当たる形が無ければ undefined */
-const whatIn = (forms: readonly Form[], sql: string): string | undefined => {
+const whatIn = (forms: readonly Form[], { text, named }: Simple): string | undefined => {
   for (const [pattern, what] of forms) {
-    const found = pattern.exec(sql);
+    const found = pattern.exec(text);
     if (found === null) continue;
-    const [a = "", b = ""] = found.slice(1).map((name) => shown(unquote(name)));
+    const [a = "", b = ""] = found.slice(1).map((word) => shown(named(word)));
     return what(a, b);
   }
   return undefined;
 };
 
 /** 消した表の名前に、後で別の表の名前を変えているか。SQLite の名前は、大文字と小文字を区別しない */
-const rebuilt = (dropped: string, later: readonly string[]): boolean =>
-  later.some((sql) => {
-    const to = RENAME_TABLE.exec(sql)?.[2];
-    return to !== undefined && unquote(to).toLowerCase() === unquote(dropped).toLowerCase();
+const rebuilt = (dropped: string, later: readonly Simple[]): boolean =>
+  later.some(({ text, named }) => {
+    const to = RENAME_TABLE.exec(text)?.[2];
+    return to !== undefined && named(to).toLowerCase() === dropped.toLowerCase();
   });
 
-const changeOf = (sql: string, later: readonly string[]): Change => {
-  const dropped = DROP_TABLE.exec(sql)?.[1];
-  if (dropped !== undefined && rebuilt(dropped, later))
-    return { data: "消える", what: `表 ${shown(unquote(dropped))} を作り直す（元の表は消す）` };
-  const losing = whatIn(LOSING, sql);
+const changeOf = (read: Simple, later: readonly Simple[]): Change => {
+  const dropped = read.named(DROP_TABLE.exec(read.text)?.[1] ?? "");
+  if (dropped !== "" && rebuilt(dropped, later))
+    return { data: "消える", what: `表 ${shown(dropped)} を作り直す（元の表は消す）` };
+  const losing = whatIn(LOSING, read);
   if (losing !== undefined) return { data: "消える", what: losing };
-  const keeping = whatIn(KEEPING, sql);
+  const keeping = whatIn(KEEPING, read);
   if (keeping !== undefined) return { data: "消えない", what: keeping };
-  const start = Array.from(sql.replaceAll(/\s+/gu, " ")).slice(0, 40).join("");
+  const start = Array.from(read.sql.replaceAll(/\s+/gu, " ")).slice(0, 40).join("");
   return { data: "分からない", what: `読み取れない文「${shown(start)}」` };
 };
 
 export const changesOf = (sql: string): Change[] => {
-  const statements = splitStatements(sql).map((s) => s.masked);
+  const statements = splitStatements(sql).map((s) => simple(s.masked));
   return statements.map((s, i) => changeOf(s, statements.slice(i + 1)));
 };
 
