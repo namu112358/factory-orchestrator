@@ -32,6 +32,13 @@ const focusLater = () => {
   window.dispatchEvent(new Event("visibilitychange"));
 };
 
+/** 読み込みの途中で分が替わると、画面の時刻と食い違うので、開く前に時計を止める */
+const stopClock = (): string => {
+  const now = Date.now();
+  vi.spyOn(Date, "now").mockReturnValue(now);
+  return formatTime(now);
+};
+
 describe("入り口", () => {
   it("ログインしていなければ、GitHub でのログインだけを出す", async () => {
     new FakeApi().on("GET /api/me", { error: "ログインしてください" }, 401).install();
@@ -108,9 +115,9 @@ describe("入り口", () => {
 
   it("開いたまま全部の読み込みが届かなくなったら、いつの内容かを 1 つだけ出し、届いたら消す", async () => {
     const api = adminApi();
+    const read = stopClock();
     await openAt("/settings");
     expect(await screen.findByRole("button", { name: "stop" })).toBeTruthy();
-    const read = formatTime(Date.now());
     const answers = new Map(api.answers);
     api.answers.clear();
     focusLater();
@@ -125,9 +132,9 @@ describe("入り口", () => {
 
   it("一度も読めていない読み込みがあっても、残っている中身の時刻を出す", async () => {
     const api = adminApi().on(`GET ${PORTS}`, { error: "今は読めません" }, 503);
+    const read = stopClock();
     await openAt("/settings");
     expect(await screen.findByRole("button", { name: "stop" })).toBeTruthy();
-    const read = formatTime(Date.now());
     api.expireAccess();
     focusLater();
     expect(await screen.findByText(new RegExp(`${read} に読み込んだ内容です`, "u"))).toBeTruthy();

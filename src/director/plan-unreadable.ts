@@ -43,3 +43,21 @@ export function leaveQueue(
   kv.put(READ_OK_KEY, false);
   return true;
 }
+
+/** 読めなかった見直しを、もう一度積む */
+export function requeueRead(
+  sql: PlanSql,
+  r: { issue: number; urgent: boolean; attempts: number; cause: string },
+  dueAt: number,
+): void {
+  sql.exec(
+    `INSERT INTO plan_pending (issue, due_at, urgent, attempts, cause, taken) VALUES (?, ?, ?, ?, ?, 0)
+     ON CONFLICT (issue) DO UPDATE SET due_at = MIN(plan_pending.due_at, excluded.due_at),
+       attempts = MAX(plan_pending.attempts, excluded.attempts)`,
+    r.issue,
+    dueAt,
+    r.urgent ? 1 : 0,
+    r.attempts,
+    r.cause,
+  );
+}
