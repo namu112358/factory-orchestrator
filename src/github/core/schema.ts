@@ -21,7 +21,9 @@ const count = orNull(intAtLeast(0));
 const flag = orNull(v.boolean());
 
 /** ISO の時刻の文字列を UNIX 時刻のミリ秒にする */
-export const isoTime = orNull(v.pipe(v.string(), v.transform(Date.parse), v.finite()));
+export const time = v.pipe(v.string(), v.transform(Date.parse), v.finite());
+
+export const isoTime = orNull(time);
 
 /**
  * 無い・形が合わないなら、どの欄も無い object（欄はそれぞれ null）にする。shape の欄は、どれも無くても読めるものにする

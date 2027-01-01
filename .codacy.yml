@@ -1,0 +1,8 @@
+---
+# Codacy の設定。このファイルがあると、Codacy の画面の「Ignored files」は効かない。
+# test/ は、複雑さ（metric）だけから外す。Codacy は PR で増えた複雑さを合計で見るので、場面を並べるテストは、
+# 読みやすく関数に分けるほど上限を超える。指摘と重複の検査は test/ でも残すので、全体の exclude_paths は使わない
+engines:
+  metric:
+    exclude_paths:
+      - "test/**"

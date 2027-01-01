@@ -19,6 +19,7 @@ import type { ReviewThread } from "../../src/github/core/review-threads.ts";
 const comment = (id: number, body = `文 ${id}`, editedAt: number | null = null) => ({
   id,
   author: "dev-a",
+  account: "dev-a",
   by: "person" as const,
   at: 1,
   editedAt,

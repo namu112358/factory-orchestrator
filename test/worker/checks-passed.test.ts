@@ -3,6 +3,7 @@ import { runInDurableObject } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { Director } from "../../src/director/director.ts";
+import { PlanEngine } from "../../src/director/plan.ts";
 import { forgetReadTokens } from "../../src/github/read-token.ts";
 import { runReconcile } from "../../src/reconcile/reconcile.ts";
 import { testAppPem } from "./support/app-key.ts";
@@ -355,6 +356,108 @@ describe("出来事ですぐ判定し直す", () => {
     bare.f.extraVars = {};
     await bare.checkRun("completed", "failure");
     expect([...shadow.asked(), ...bare.asked()]).toEqual([]);
+  });
+});
+
+describe("最後の出来事で積めなかったとき", () => {
+  /** success の後、キューが使えない間に、落ちた check_run が 1 件だけ届く */
+  async function missLast() {
+    const all = await setUpEvents();
+    const { f, github, hourly, checkRun } = all;
+    await hourly();
+    github.runs = [...NAMED, run("scan", "failure")];
+    f.queueDown = true;
+    expect((await checkRun("completed", "failure")).status).toBe(200);
+    return all;
+  }
+  const kept = (f: Factory) =>
+    runInDurableObject(f.stub, (_d, state) => state.storage.kv.get("checks-passed.unasked"));
+
+  beforeEach(() => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it.each([false, true])(
+    "キューが戻れば、ほかの出来事も毎時の突き合わせも無しに failure になる（作り直し: %s）",
+    async (restarted) => {
+      const { f, answers, wait } = await missLast();
+      await wait(90);
+      expect(answers()).toEqual(["success"]);
+      if (restarted) await f.restart();
+      f.queueDown = false;
+      await wait(60);
+      expect(answers()).toEqual(["success", "failure"]);
+      expect([await kept(f), await f.alarmAt()]).toEqual([undefined, null]);
+    },
+  );
+
+  it("T+59 秒にも同じ commit で積めなければ、その 60 秒後まで判定しない", async () => {
+    const { f, answers, asked, checkRun, wait } = await missLast();
+    await wait(59);
+    expect((await checkRun("completed", "failure")).status).toBe(200);
+    f.queueDown = false;
+    await wait(1);
+    expect([asked().length, await kept(f)]).toEqual([1, undefined]);
+    await wait(57);
+    expect(answers()).toEqual(["success"]);
+    await wait(3);
+    expect(answers()).toEqual(["success", "failure"]);
+  });
+
+  it("送っている途中で同じ commit が積めなければ、送れた後も残し、次のアラームで積む", async () => {
+    const { f, github, answers, wait } = await missLast();
+    f.queueDown = false;
+    const push = f.statusQueue.push.bind(f.statusQueue);
+    let missed: Promise<void> | undefined;
+    const director = await runInDurableObject(f.stub, (d) => d);
+    vi.spyOn(f.statusQueue, "push").mockImplementationOnce((...messages) => {
+      missed = director.closeCheckWindow(HEAD);
+      return push(...messages);
+    });
+    await wait(60);
+    await missed;
+    expect(answers()).toEqual(["success", "failure"]);
+    expect(await kept(f)).toMatchObject([{ sha: HEAD }]);
+    github.runs = NAMED;
+    await wait(60);
+    expect(answers()).toEqual(["success", "failure", "success"]);
+    expect([await kept(f), await f.alarmAt()]).toEqual([undefined, null]);
+  });
+
+  it("キューが使えないままなら、1 時間でやめ、覚えもアラームも残さない", async () => {
+    const { f, asked, wait } = await missLast();
+    await wait(59 * 60);
+    expect(await kept(f)).toHaveLength(1);
+    await wait(60);
+    expect([await kept(f), await f.alarmAt()]).toEqual([undefined, null]);
+    f.queueDown = false;
+    await wait(10 * 60);
+    expect(asked()).toEqual([]);
+  });
+
+  it.each(["shadow", "paused"] as const)("%s の間は積み直さず、live に戻れば積む", async (mode) => {
+    const { f, answers, wait } = await missLast();
+    f.queueDown = false;
+    f.mode = mode;
+    await wait(120);
+    expect(answers()).toEqual(["success"]);
+    f.mode = "live";
+    await wait(60);
+    expect(answers()).toEqual(["success", "failure"]);
+  });
+
+  it("見直しが失敗しても積み直し、積み直しの失敗は見直しを止めない", async () => {
+    const { f, answers, wait } = await missLast();
+    const runDue = vi.spyOn(PlanEngine.prototype, "runDue");
+    await wait(60);
+    expect(runDue).toHaveBeenCalled();
+    runDue.mockRejectedValueOnce(new Error("見直しの失敗（試験）"));
+    f.queueDown = false;
+    await wait(60);
+    expect(answers()).toEqual(["success", "failure"]);
   });
 });
 

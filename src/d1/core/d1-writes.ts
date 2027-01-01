@@ -1,7 +1,7 @@
 /**
  * D1 に書く行を減らす決め方と、1 日の書き込みの見積もり（docs/design/d1-writes.md）。
  *
- * D1 は、表の行と索引に書いた行の両方を「書いた行」として数え、無料の枠では 1 日（UTC）に 10 万行まで。
+ * D1 は、表の行と索引に書いた行の両方を「書いた行」として数える。Workers Paid では月 5,000 万行まで込みで、超えた分に費用がかかる。
  * 分析に使わない記録は書かず、毎時の突き合わせが残した表ごとの rowid の最大（その時点までに入れた行の目印）と今の rowid の
  * 最大の差から、今日入れた行を見積もる。
  */
@@ -10,8 +10,8 @@ export const API_REQUEST = "claude_code.api_request";
 const TOOL_DECISION = "claude_code.tool_decision";
 const API_ERROR = "claude_code.api_error";
 
-/** D1 の無料の枠（索引に書いた行も数える） */
-export const DEFAULT_D1_DAILY_WRITE_LIMIT = 100_000;
+/** 31 日続けても月の込みの枠（5,000 万行。索引に書いた行も数える）に収まる値。割合の表示にだけ使う */
+export const DEFAULT_D1_DAILY_WRITE_LIMIT = 1_500_000;
 
 /** 費用・トークン・道具の数と失敗・止まった理由に使うので、いつも書く OTel のイベント */
 const ALWAYS_KEPT: ReadonlySet<string> = new Set([TOOL_RESULT, API_REQUEST, API_ERROR]);
@@ -67,7 +67,7 @@ export function parseD1WriteLimit(raw: string | undefined): number {
 
 const DAY_MS = 24 * 60 * 60_000;
 
-/** D1 の 1 日の上限は UTC の 0 時に戻る */
+/** 1 日の見積もりは UTC の 0 時から数える */
 export function utcDayStart(now: number): number {
   return Math.floor(now / DAY_MS) * DAY_MS;
 }

@@ -69,7 +69,7 @@
 - **`@cloudflare/vite-plugin` は 1.x** です。2.x は `wrangler.console.jsonc` を読みません。
 - **Void は選びませんでした**（2026-12-26 に公式文書で比べた。作って試してはいない）。強みがこのアプリの形に合わないためです。
   - ログイン: Void は、[Access の検証と GitHub などのログインを併用しないよう案内している](https://void.cloud/guide/auth#cloudflare-access)。アカウントごとに別の GitHub App でログインする形も、固定の設定を前提とする標準から外れる。
-  - D1: 表の変更を配るときにまとめて当てられるのが利点だが、ここでは本体の Worker と D1 を共有し、変更は人が承認するので使えない。
+  - D1: 表の変更を配るときにまとめて当てられるのが利点だが、ここでは本体の Worker と D1 を共有し、変更は、配る前に持ち主が見てから当てるので使えない。
   - 安定: TanStack Start は 1.0 で API の安定を約束している。Void は 2026-10 の 1.1 から約 10 週間で 1.20 まで進み、変化が速い。
   - 見直すとき: GitHub でのログインをやめて Access だけにするか、本体の Worker も含めて Void にそろえるとき。ただし、本体・スクリプト・ワークフローのうち Void で減らせるのは多くて約 8%（約 3.5 万行のうち、配りの設定とワークフロー約 2,000 行と、作り直す前の管理画面の入り口・ログイン・HTML 約 800 行。2026-12-26 の見積もり）で、アカウントごとに Worker を分けている間は効きにくい。
 - **Access の印とログインの控えの署名は、jose に任せます**（`src/console/access.ts`・`session.ts`）。Cloudflare が勧める `ctx.access` は、[静的なファイルを持つ Worker には渡らない](https://developers.cloudflare.com/workers/configuration/cloudflare-access/)ので使えません。渡るようになったら、印の確かめごと消せます。控えの中身と期限の決まりは、自分で持ちます。TanStack Start の `useSession` に寄せないのは、門が画面（TanStack Start）の手前で動くためです。

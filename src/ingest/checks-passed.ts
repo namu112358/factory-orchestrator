@@ -19,19 +19,19 @@ async function opensWindow(env: Env, sha: string, delivery: string): Promise<boo
   }
 }
 
-/** 閉じられなくても、まとめている間が過ぎれば、また頼める */
-async function closeWindow(env: Env, sha: string, delivery: string): Promise<void> {
+/** 積み直しはオーケストレーターに任せる。届かなければ、次の出来事か毎時の突き合わせがまた積む */
+async function leaveToDirector(env: Env, sha: string, delivery: string): Promise<void> {
   const director = directorOf(env);
   try {
     await director.closeCheckWindow(sha);
   } catch (error) {
-    console.error("付いたチェックの判定をまとめる間を閉じられませんでした", delivery, sha, error);
+    console.error("付いたチェックの判定の積み直しを頼めませんでした", delivery, sha, error);
   }
 }
 
 /**
  * 付いたチェックが全部通ったかを、commit ごとに 1 分にまとめて判定し直す頼みを積む（出来事ごとに積むと、キューの操作が
- * 1 日に数万回増える）。積めなくても受け口は落とさない（次の出来事か、毎時の突き合わせがまた積む）
+ * 1 日に数万回増える）。積めなくても受け口は落とさない（オーケストレーターがアラームで積み直す）
  */
 export async function askChecksPassed({
   env,
@@ -48,6 +48,6 @@ export async function askChecksPassed({
     await env.GITHUB_SYNC_QUEUE.sendBatch([{ body, delaySeconds: CHECKS_PASSED_DELAY_SECONDS }]);
   } catch (error) {
     console.error("付いたチェックの判定を積めませんでした", delivery, sha, error);
-    await closeWindow(env, sha, delivery);
+    await leaveToDirector(env, sha, delivery);
   }
 }
