@@ -3,7 +3,7 @@ name: Deploy a Worker
 # 1 つの Worker（GitHub の環境）に配る。呼ぶのは deploy.yml だけ（手順は docs/runbooks/deploy.md）。
 # 値は Worker の環境の Secrets・Variables だけから読み、ファイルにもログにも出さない（Secrets は GitHub が伏せる。wrangler の出す URL は消す）。
 # Worker の秘密の値も、配るときに入れる。Cloudflare のダッシュボードで足した変数は、配ると消える（消える前に estimate で止める）。
-# Worker の環境は承認なしで動く。当てていないマイグレーションがあるときだけ、承認の環境で人の承認を待ってから当てる。
+# Worker の環境は承認なしで動く。当てていないマイグレーションがあるときだけ、承認の環境の印を確かめてから当てる（必須のレビュアーを置いていなければ、人を待たない）。
 on:
   workflow_call:
     inputs:
@@ -236,7 +236,7 @@ jobs:
 
   approve:
     name: approve
-    # 承認の環境は値を持たず、必須のレビュアーだけを置く。無い名前の環境を GitHub は保護なしで作るので、印で確かめる
+    # 承認の環境は値を持たない。必須のレビュアーは任意で、置いたときだけここで人を待つ。無い名前の環境を GitHub は保護なしで作るので、印で確かめる
     needs: estimate
     if: needs.estimate.outputs.pending != ''
     runs-on: ubuntu-latest
