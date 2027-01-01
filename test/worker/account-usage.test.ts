@@ -39,7 +39,7 @@ async function claimed(f: Factory, issue: number, owner: string): Promise<string
   await label(f, issue, GO);
   await f.settle();
   const { token } = await f.claim(issue, 1, `session-${issue}`);
-  if (token === undefined) throw new Error("回を取れませんでした（試験）");
+  if (!token) throw new Error("回を取れませんでした（試験）");
   return token;
 }
 
