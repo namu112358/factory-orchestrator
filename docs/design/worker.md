@@ -447,7 +447,7 @@ PR の中身を読んで危なさを分ける役を、リポジトリごとの�
 `/claim` は、その回を取れたのが先の 1 つなら、仕事の中身（`job`・ブランチの名前 `branch`・PR の向き先 `base`。`docs/design/naming.md`）と、その回だけに効く合言葉を返します（オーケストレーターのトランザクションの中で、core の `claim` と、回ごとに 1 行の記録で決める）。取れなければ「何もせずに終える」を返します。どちらも 200 です。鍵が合わない・空なら 401、本文の形が合わなければ 400 です。
 
 ```json
-{ "claimed": true, "action": "work", "issue": 7, "run": 2, "job": "implement", "token": "<43 文字>", "done_url": "https://<Worker の URL>/done", "pr_creator": "app", "explainer": true, "accepts_remaining": true, "auto_scope": { "risk": "<上限のラベル>", "effort": "<上限のラベル>" }, "merge_mode": "hitl", "approval_kinds": ["守りを弱める", "…"] }
+{ "claimed": true, "action": "work", "issue": 7, "run": 2, "job": "implement", "token": "<43 文字>", "done_url": "https://<Worker の URL>/done", "pr_creator": "app", "explainer": true, "accepts_remaining": true, "auto_scope": { "risk": "<上限のラベル>", "effort": "<上限のラベル>" }, "merge_mode": "hitl", "approval_kinds": ["守りを弱める", "…"], "pair": false }
 { "claimed": false, "action": "exit" }
 ```
 
@@ -458,6 +458,8 @@ PR の中身を読んで危なさを分ける役を、リポジトリごとの�
 `accepts_remaining` は、`/done` の `remaining`（分けた PR の残り。[director.md](director.md) の「分けた PR の残り」）を受けて持てる印です。前の版は黙って捨てるので、送る側が見分けるために置きます。
 
 `merge_mode` は、迷ったときの進め方（`hitl` は慎重型・`hotl` は自律型）です。台帳の `MERGE_MODE`（[console.md](console.md) の「レビューする対象を選ぶ」）が `all`・`behavior` なら `hitl`、`high-risk`・`irreversible` なら `hotl` にします。前の版の手順書を読む回にも通じるように、新しい値はそのまま渡しません。それだけでは `high-risk` と `irreversible`、`all` と `behavior` を見分けられないので、今の設定で待つ区分の一覧を `approval_kinds` で渡します。手順書は、これを見て、承認の問いと解説を付けるかを決めます。`auto_scope` は、自動で進める危険度と手間の上限（`src/flow/core/flow.json` の `scope.auto`）です。実装の回は、コードを読んで見立て直したときに、付いているラベルより重く、この上限も超えていれば、PR を作らずに `blocked` で止まります（Issue #614）。手順の文に値を写さず、答えで渡します（対象のリポジトリには `flow.json` が無いため）。
+
+`pair` は、2 体で実装してよいかです。`true` になるのは、全リポジトリに共通の設定が入で、仕事が `implement` のときだけです（[routines.md](routines.md) の「2 体で実装する設定」）。設定は、回を取れた後に D1 から読みます。読めなくても回は落とさず、`false` を返します。
 
 - 取れるのは、台帳のいちばん新しい回で、まだ終わらず取られていないときだけです。取った後は、生存の知らせで最後の生存の時刻を進めます（取ってから・最後の生存から 20 分で、見直しが期限切れとして出し直す）。
 - 合言葉は 32 バイトの乱数（base64url）です。オーケストレーターは SHA-256 だけを持ちます。

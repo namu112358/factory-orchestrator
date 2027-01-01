@@ -65,6 +65,7 @@ export async function clearRecords(): Promise<void> {
       "issue_splits",
       "issue_split_children",
       "split_approvals",
+      "pair_mode_changes",
     ].map((table) => env.DB.prepare(`DELETE FROM ${table}`)),
   );
 }

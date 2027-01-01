@@ -107,6 +107,7 @@ describe("flow.json", () => {
         /scope\.auto\.effort が scope\.refine\.effort より重い/u,
       ],
       [(f) => (at("triage", "priority:p3")(f).rank = null), /priority:p3 の rank は/u],
+      [(f) => (at("triage", "pair:use")(f).rank = 0), /pair:use の rank は/u],
       [
         (f) => (at("triage", "priority:p3")(f).name = "next:refine"),
         /triage next:refine は labels と重なっ/u,
@@ -130,6 +131,10 @@ describe("flow.json", () => {
     assert.deepEqual(
       FLOW.triage.filter((t) => t.kind === "exclude").map((t) => t.name),
       ["type:epic", "type:spike", "type:kaizen"],
+    );
+    assert.deepEqual(
+      FLOW.triage.filter((t) => t.kind === "pair").map((t) => t.name),
+      ["pair:use", "pair:skip"],
     );
   });
 
@@ -197,6 +202,12 @@ describe("flow.json から作る値", () => {
       new Set(LABEL_SPECS.map((l) => l.name)),
       new Set([...Object.values(LABELS), ...FLOW.triage.map((t) => t.name)]),
     );
+    for (const name of ["pair:use", "pair:skip"]) {
+      assert.ok(
+        LABEL_SPECS.some((l) => l.name === name),
+        name,
+      );
+    }
     assert.deepEqual(
       LABEL_SPECS.find((l) => l.name === LABELS.implement),
       {

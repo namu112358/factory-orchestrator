@@ -355,6 +355,38 @@ describe("実装しない種類", () => {
   });
 });
 
+describe("2 体で実装するかのラベル", () => {
+  const PAIR = ["pair:skip", "pair:use"];
+
+  /** 合図の無い・人が進める・実装に回す Issue のラベルを、first から then に替えたときの、それぞれの台帳と起動の回数 */
+  async function flow(first: string[], then: string[]) {
+    await clearRecords();
+    vi.setSystemTime(0);
+    const f = await Factory.create("live");
+    const seen: unknown[] = [];
+    for (const extra of [first, then]) {
+      await label(f, 9192, extra);
+      await label(f, 9193, ["next:human", ...extra]);
+      await label(f, 9194, [...GO, ...extra]);
+      await f.settle();
+      for (const issue of [9192, 9193, 9194]) seen.push(await f.planOf(issue));
+      seen.push(f.fire.fired);
+    }
+    return { seen, labels: f.github.labelsOf(9192) };
+  }
+
+  it("pair:use・pair:skip を付けても外しても、起動・待ち・人の番は変わらない", async () => {
+    const { seen } = await flow([], []);
+    expect(seen[1], "人の番").toMatchObject({ phase: "human-driven", run: null });
+    expect(seen[2], "起動した").toMatchObject({ run: 1, turn: "ai" });
+    expect(seen[3], "起動は 1 回").toBe(1);
+    const added = await flow([], PAIR);
+    expect(added.seen, "後から付けた").toEqual(seen);
+    expect(added.labels, "オーケストレーターは外さない").toEqual(PAIR);
+    expect((await flow(PAIR, [])).seen, "後から外した").toEqual(seen);
+  });
+});
+
 describe("壊す試験を plan で流す", () => {
   it("同じ Webhook が 3 回届いても、起動は 1 回", async () => {
     const f = await Factory.create("live");
