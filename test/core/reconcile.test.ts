@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { NET_LIMIT, parseIssues, withNet } from "../../src/reconcile/core/reconcile.ts";
+import { NET_LIMIT, parseIssues, unseenRows, withNet } from "../../src/reconcile/core/reconcile.ts";
 
 describe("突き合わせ: GitHub の API の答えを読む", () => {
   it("開いている Issue: PR を捨て、ラベルの名前だけを読む", () => {
@@ -20,6 +20,21 @@ describe("突き合わせ: GitHub の API の答えを読む", () => {
       { issue: 5, labels: [""] },
     ]);
     assert.deepEqual(parseIssues({ message: "Not Found" }), []);
+  });
+});
+
+describe("突き合わせ: 一覧のページをまとめる", () => {
+  it("まだ見ていない番号の行だけを返す。番号を読めない行は捨てる", () => {
+    const seen = new Set<number>();
+    const pull = { number: 2, pull_request: {} };
+    assert.deepEqual(unseenRows([{ number: 1 }, pull, "x", { number: -1 }], seen), [
+      { number: 1 },
+      pull,
+    ]);
+    assert.deepEqual(unseenRows([{ number: 2 }, { number: 3 }, { number: 3 }], seen), [
+      { number: 3 },
+    ]);
+    assert.deepEqual(unseenRows([{ number: 1 }], seen), []);
   });
 });
 
