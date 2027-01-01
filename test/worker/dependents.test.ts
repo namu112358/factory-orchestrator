@@ -4,10 +4,16 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { UNBLOCKED_DELAY_SECONDS } from "../../src/github/core/dependencies-event.ts";
-import { Factory, type Mode } from "./support/factory.ts";
-import { failOnce, fired, GO, implemented, label, poke, put, STOP } from "./support/plan-flow.ts";
+import { Factory } from "./support/factory.ts";
+import { failOnce, fired, GO, implemented, put, STOP } from "./support/plan-flow.ts";
 import { clearRecords } from "./support/records.ts";
+import {
+  blocked,
+  itUnblocks,
+  type Setup,
+  startedByHourly,
+  startedAfter,
+} from "./support/unblock-flow.ts";
 
 const BLOCKER = 9370;
 const WAITING = 9371;
@@ -21,17 +27,15 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-type Setup = { mode?: Mode; open?: number; labels?: string[]; vars?: Record<string, string> };
+/** BLOCKER を前提にして、その前提が開いていることにする */
+function block(f: Factory, issue = WAITING): void {
+  f.github.dependencies.set(issue, [BLOCKER]);
+  f.github.blockedBy.set(issue, 1);
+}
 
-/** BLOCKER を前提にして、開いている前提が open 件ある WAITING */
-async function waiting({ mode = "live", open = 1, labels = GO, vars = {} }: Setup = {}) {
-  const f = await Factory.create(mode);
-  f.extraVars = vars;
+async function waiting(setup?: Setup): Promise<Factory> {
+  const f = await blocked(WAITING, setup);
   f.github.dependencies.set(WAITING, [BLOCKER]);
-  f.github.blockedBy.set(WAITING, open);
-  await label(f, WAITING, labels);
-  await f.settle();
-  expect(f.fire.fired).toBe(0);
   return f;
 }
 
@@ -51,15 +55,18 @@ async function close(f: Factory, left = 0, delivery?: string): Promise<void> {
   expect((await f.webhook(closed(), delivery)).status).toBe(200);
 }
 
-async function wait(f: Factory, seconds = UNBLOCKED_DELAY_SECONDS): Promise<void> {
-  await f.advance(seconds * 1000);
-  await f.settle();
+/** 前提を閉じて見直しまで待ち、起動した数を返す */
+async function startedByClose(f: Factory, left = 0): Promise<number> {
+  await close(f, left);
+  return startedAfter(f);
 }
 
 const listReads = (f: Factory) =>
   f.github.calls.filter((c) => c.path.endsWith("/dependencies/blocking"));
 
 describe("前提の Issue が閉じたとき", () => {
+  itUnblocks(WAITING, waiting, close);
+
   it.each([
     ["実装", GO],
     ["整え", ["next:refine"]],
@@ -67,56 +74,30 @@ describe("前提の Issue が閉じたとき", () => {
     const f = await waiting({ labels });
     await close(f);
     expect(listReads(f), "受け口では読まない").toEqual([]);
-    await wait(f);
+    await startedAfter(f);
     expect(fired(f, [WAITING])).toEqual([WAITING]);
     expect(listReads(f)).toHaveLength(1);
-  });
-
-  it("ほかの前提が開いていれば、起動しない", async () => {
-    const f = await waiting({ open: 2 });
-    await close(f, 1);
-    await wait(f);
-    expect(f.fire.fired).toBe(0);
-    expect(await f.planOf(WAITING)).toMatchObject({ job: null, blockedBy: 1 });
-  });
-
-  it("閉じた直後のほかの合図で前の数を読んでも、後の見直しで起動する", async () => {
-    const f = await waiting();
-    await f.webhook(closed());
-    await poke(f, WAITING);
-    await f.settle(3);
-    expect(f.fire.fired, "GitHub がまだ前の数を返している").toBe(0);
-    f.github.blockedBy.set(WAITING, 0);
-    await wait(f);
-    expect(f.fire.fired).toBe(1);
   });
 
   it("同じ出来事が 2 回届いても、起動は 1 回だけ", async () => {
     const f = await waiting();
     await close(f, 0, "same-delivery");
     await close(f, 0, "same-delivery");
-    await wait(f);
-    await close(f);
-    await wait(f);
-    expect(f.fire.fired).toBe(1);
+    await startedAfter(f);
+    expect(await startedByClose(f)).toBe(1);
   });
 
   it("人の番の Issue は、起動しない", async () => {
-    const f = await waiting({ labels: STOP });
-    await close(f);
-    await wait(f);
-    expect(f.fire.fired).toBe(0);
+    expect(await startedByClose(await waiting({ labels: STOP }))).toBe(0);
   });
 
   it("枠が空いていなければ、起動しない", async () => {
     const f = await Factory.create();
     f.extraVars = { WIP_LIMIT_PER_OWNER: "1" };
     await put(f, [9380], GO);
-    f.github.dependencies.set(WAITING, [BLOCKER]);
-    f.github.blockedBy.set(WAITING, 1);
+    block(f);
     await put(f, [WAITING], GO);
-    await close(f);
-    await wait(f);
+    await startedByClose(f);
     expect(fired(f, [9380, WAITING])).toEqual([9380]);
   });
 
@@ -126,20 +107,11 @@ describe("前提の Issue が閉じたとき", () => {
     f.github.bodies.set(9381, body);
     await implemented(f, 9381);
     f.github.bodies.set(WAITING, body);
-    f.github.dependencies.set(WAITING, [BLOCKER]);
-    f.github.blockedBy.set(WAITING, 1);
+    block(f);
     await put(f, [WAITING], GO);
-    await close(f);
-    await wait(f);
+    await startedByClose(f);
     expect(fired(f, [WAITING])).toEqual([]);
     expect(await f.planOf(WAITING)).toMatchObject({ overlapWith: [9381] });
-  });
-
-  it("影では起動しない", async () => {
-    const f = await waiting({ mode: "shadow" });
-    await close(f);
-    await wait(f);
-    expect(f.fire.fired).toBe(0);
   });
 
   it("待ちがいくつもあって枠が 1 つなら、起動の順は毎時の突き合わせと同じ", async () => {
@@ -151,8 +123,7 @@ describe("前提の Issue が閉じたとき", () => {
         [9373, "priority:p2"],
         [9374, "priority:p1"],
       ] as const) {
-        f.github.dependencies.set(issue, [BLOCKER]);
-        f.github.blockedBy.set(issue, 1);
+        block(f, issue);
         await put(f, [issue], [...GO, priority]);
       }
       f.github.close(BLOCKER);
@@ -160,13 +131,10 @@ describe("前提の Issue が閉じたとき", () => {
       await wake(f);
       return fired(f, [9372, 9373, 9374]);
     };
-    const hourly = await first(async (f) => {
-      await f.cron();
-      await f.settle();
-    });
+    const hourly = await first(async (f) => void (await startedByHourly(f)));
     const event = await first(async (f) => {
       await f.webhook(closed());
-      await wait(f);
+      await startedAfter(f);
     });
     expect(event).toHaveLength(1);
     expect(event).toEqual(hourly);
@@ -181,7 +149,7 @@ describe("待っている Issue の一覧の読み", () => {
     // 閉じた Issue そのものの見直しは、前からある読み
     await f.settle();
     const before = f.github.calls.length;
-    await wait(f);
+    await startedAfter(f);
     expect(f.github.calls.slice(before).map((c) => c.path)).toEqual([
       `/repos/owner/repo/issues/${BLOCKER}/dependencies/blocking`,
     ]);
@@ -191,9 +159,7 @@ describe("待っている Issue の一覧の読み", () => {
     const f = await waiting();
     f.github.dependencies.delete(WAITING);
     f.github.foreignDependents.set(BLOCKER, [WAITING]);
-    await close(f);
-    await wait(f);
-    expect(f.fire.fired).toBe(0);
+    expect(await startedByClose(f)).toBe(0);
   });
 
   it("1 ページに収まらなければ、続きも読む", async () => {
@@ -204,10 +170,8 @@ describe("待っている Issue の一覧の読み", () => {
       f.github.close(20_000 + i);
     }
     f.github.dependencies.set(WAITING, [BLOCKER]);
-    await close(f);
-    await wait(f);
+    expect(await startedByClose(f)).toBe(1);
     expect(listReads(f)).toHaveLength(2);
-    expect(f.fire.fired).toBe(1);
   });
 
   it("一時的に読めなければ、受け直す", async () => {
@@ -217,23 +181,9 @@ describe("待っている Issue の一覧の読み", () => {
       reached: false,
       after: () => undefined,
     });
-    await close(f);
-    await wait(f);
+    expect(await startedByClose(f)).toBe(0);
     expect(failed()).toBe(true);
-    expect(f.fire.fired).toBe(0);
-    await wait(f, 600);
-    expect(f.fire.fired).toBe(1);
-  });
-
-  it("オーケストレーターに届かなければ、受け直す", async () => {
-    const f = await waiting();
-    await close(f);
-    f.directorDown = true;
-    await wait(f);
-    expect(f.fire.fired).toBe(0);
-    f.directorDown = false;
-    await wait(f, 600);
-    expect(f.fire.fired).toBe(1);
+    expect(await startedAfter(f, 600)).toBe(1);
   });
 
   it.each([
@@ -247,23 +197,8 @@ describe("待っている Issue の一覧の読み", () => {
         ? Promise.resolve(Response.json(body, { status }))
         : real(input, init);
     await close(f);
-    await wait(f, 600);
-    expect(f.fire.fired).toBe(0);
+    expect(await startedAfter(f, 600)).toBe(0);
     expect(f.statusQueue).toEqual([]);
-    await f.cron();
-    await f.settle();
-    expect(f.fire.fired).toBe(1);
-  });
-
-  it("キューに積めなくても受け口は落ちず、毎時の突き合わせが拾う", async () => {
-    const f = await waiting();
-    f.queueDown = true;
-    await close(f);
-    f.queueDown = false;
-    await wait(f);
-    expect(f.fire.fired).toBe(0);
-    await f.cron();
-    await f.settle();
-    expect(f.fire.fired).toBe(1);
+    expect(await startedByHourly(f)).toBe(1);
   });
 });
