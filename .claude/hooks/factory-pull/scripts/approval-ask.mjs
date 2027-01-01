@@ -11,35 +11,54 @@ const PULL_URL = /github\.com\/(?<name>[\w.-]+\/[\w.-]+)\/pull\/\d+/giu;
 const PULL_NUMBER =
   /(?<![a-z])(?:PRs?|pull requests?|プルリクエスト|プルリク) ?(?:番号 ?)?[#＃]? ?\d+(?!\d| ?[件本つ個])/iu;
 
-const APPROVE = "(?:承認|approve|アプルーブ)";
-/** @param {string[]} sources 空白を除いた文に当てる（日本語と英字の間の空白は、人によって有る無しが違うため） */
-const patterns = (...sources) => sources.map((source) => new RegExp(source, "iu"));
-/** 相手に動いてもらう言い方。文のほかの所が報告でも、頼みと数える */
-const ASKS = patterns(
-  // 承認してください・Approve を押してもらえますか
-  `${APPROVE}(?:ボタン)?を?(?:して|押して|付けて|つけて)(?:、?(?:から)?マージして)?(?:(?:くださ|下さ)(?:い(?!まし)|れ)|(?:いただ|頂)(?:け(?!ました|た)|きた[いく])|もら(?:え(?!ました|た)|いたい)|(?:ほし|欲し)い|お(?:いて)?(?:くださ|下さ)い)`,
+/** 書き方の違いを先にそろえ、見分けの正規表現を短くする。上から順に当てる */
+const SPELLINGS = /** @type {const} */ ([
+  [/\bapprove\b|アプルーブ/giu, "承認"],
+  [/下さ/gu, "くださ"],
+  [/頂/gu, "いただ"],
+  [/欲し/gu, "ほし"],
+  [/致し/gu, "いたし"],
+  [/宜し/gu, "よろし"],
+  [/良い/gu, "よい"],
+]);
+/** 節に分ける前に、承認の語の周りだけをつなげる（空白を除いた文に当てる） */
+const JOINS = /** @type {const} */ ([
+  [/承認(?:する)?ボタン/gu, "承認"],
+  [/承認[と・]マージ/gu, "承認"],
+  [/承認を?(?:押し|付け|つけ)て/gu, "承認して"],
+  [/承認して(?:から)?、?マージして/gu, "承認して"],
+  [/(?<=承認(?:だけ|のほど)?[をのがは]?)、/gu, ""],
+]);
+
+/**
+ * 節の終わりが、はっきりした頼みか、承認待ちだと言い切る形のときだけ当てる。
+ * ほかの言い方（「承認待ちの PR は…」「承認待ちになります」など）は通す。頼むものの無い報告を止めると、書き直しようがないため
+ */
+const ASKS = [
+  // 承認してください・承認をよろしくお願いします
+  /承認(?:だけ|のほど)?[をのがは]?(?:して)?(?:おいて)?(?:ください(?:ませ)?|(?:よろしく)?お願い(?:(?:いた)?します|です)?)$/u,
+  // 承認していただけますか・承認をもらえませんか
+  /承認[をのがは]?(?:して)?(?:いただけ|もらえ|くれ|ください|お願いでき)(?:ます|ません|る|ない)?(?:(?:でしょう)?か[?？]?|[?？])$/u,
+  // 承認してほしいです・承認をお願いしたいのです
+  /承認[をのがは]?(?:して)?(?:いただきたい|もらいたい|ほしい|お願いしたい)(?:と思います|[のん]?です)?$/u,
+  // 承認していただけると助かります
+  /承認[をのがは]?(?:して)?(?:いただけ|もらえ)(?:る|ます|れば|たら)?と?(?:助か|幸い|うれし|嬉し|ありがた)/u,
   // 承認してよいですか・承認してもいい？
-  `${APPROVE}を?しても?(?:(?:よ|良|い)い|よろしい|大丈夫|構いません|かまいません)(?:です|でしょう)?[か?？]`,
-  `${APPROVE}するか(?:どうか)?を?(?:決めて|選んで|教えて|判断して)(?!いただきました|もらいました)`,
-  `${APPROVE}(?:しますか|できますか|しませんか)`,
-  `${APPROVE}(?:(?:と|・)マージ)?(?:だけ)?[をの、]?(?:お願い(?:し(?:ます|たい)|いたします|致します|できます|です|$)|(?:くださ|下さ)い|(?:いただ|頂)(?:け(?!ました|た)|きたい)|もら(?:え(?!ました|た)|いたい)|(?:ほし|欲し)い)`,
-  `${APPROVE}[がは]?(?:待ち|必要)に(?:なり|入り)`,
-  "(?:please|canyou|couldyou)(?:reviewand)?approve",
-);
-/** 待っていると言うだけの言い方。「承認待ちの PR がマージされました」のように、文の終わりが報告なら数えない */
-const WAITS = patterns(
-  `${APPROVE}[をのはが]?(?:お願い|おねがい|待ち|待って|必要|要り(?!ません)|要る)`,
-  "(?:needs?|requires?|awaiting|waitingfor)(?:your)?approval",
-  "approval(?:is)?(?:needed|required)",
-);
-const REPORTED = /(?:た|んだ)(?:です|よ|ね)?[^\p{L}\p{N}]*$/u;
-/** 「承認待ちは無くなりました」「承認の必要はありません」「承認待ちでした」など、頼みが残っていない言い方 */
-const SETTLED = new RegExp(
-  `${APPROVE}(?:を|の|は|が)?(?:お願い|待ち|必要|要る)(?:[^、はがも]{0,8}(?:は|も|が(?<!ですが|ますが))、?[^、（(]{0,8})?(?:無[いくし]|な(?:い|く|し|かった)|(?:あり)?ません|でした|だった|解消|ゼロ|[0０]件)|${APPROVE}を?待ってい(?:ました|た)`,
-  "iu",
-);
+  /承認して(?:もらって)?も?(?:(?:よ|い|よろし)い|大丈夫)(?:(?:です|でしょう)か[?？]?|[?？])$/u,
+  /承認しても?(?:構|かま)いませんか[?？]?$/u,
+  /承認(?:し|でき)(?:ます|ません)か[?？]?$/u,
+  /承認(?:する|しても?[よい]い)か(?:どうか)?を?ご?(?:決めて|選んで|教えて|判断(?:して)?)ください$/u,
+  // PR #12 は承認待ちです・PR #12 の承認を待っています
+  /承認待ち(?:の状態)?です$|[はがも]承認待ち$/u,
+  /承認を?お?待(?:って|ちして)(?:い|おり)ます$/u,
+  // 「この種類の PR は承認が必要です」のような決まりの説明と分けるため、番号の付いた PR の話だけに限る
+  /(?:(?:PR|プルリク)[^はがも]*\d|^)[はがも](?:あなたの|持ち主の)?承認が必要です$/iu,
+  /(?:please|canyou|couldyou)(?:reviewand)?承認/iu,
+  /(?<!longer)(?:needs|requires|isawaiting|iswaitingfor)(?:your)?approval$/iu,
+];
 /** カードの選択肢。「Approve」「A（承認）」のような名前だけで、承認を頼んでいると分かる */
-const APPROVE_OPTION = new RegExp(`^(?:はい[、,]?|[A-Z\\d][\\s.．:：)）(（]*)?${APPROVE}(?!しない|済)`, "iu");
+const APPROVE_OPTION =
+  /^(?:はい[、,]?|[A-Z\d]案?[.．:：)）(（]*)?(?:PR[#＃]?\d+を)?承認(?:する|します)?(?:[^\p{L}\p{N}]|$)/iu;
 /** 「Approve（おすすめ）」のような選択肢の名前 */
 const ADVISED_OPTION = /(?:おすすめ|お勧め|推奨)(?!し(?:ない|ません))/u;
 
@@ -105,30 +124,49 @@ function headsOf(body) {
     .map(bare);
 }
 
-/** @param {string} sentence */
-function isAsk(sentence) {
-  const settled = SETTLED.test(sentence) || REPORTED.test(sentence);
-  const asking = settled ? ASKS : [...ASKS, ...WAITS];
-  return asking.some((ask) => ask.test(sentence));
-}
+/**
+ * @param {string} text
+ * @param {readonly (readonly [RegExp, string])[]} rules
+ */
+const rewrite = (text, rules) =>
+  rules.reduce((rest, [from, to]) => rest.replaceAll(from, to), text);
+
+/** かぎ括弧で囲んだ、ボタンの名前と見出しの語。断る文がかぎ括弧で見せるので、そのまま写しても数える */
+const QUOTED_LABEL =
+  /[「『]((?:承認(?:する|ボタン)?|何が(?:どう)?変わるか|決め(?:る|てほしい)こと|(?:AI\s*の\s*)?(?:おすすめ|お勧め|推奨))[:：]?)[」』]/gu;
 
 /**
- * 語の途中に入って見分けを外す飾り（太字・コード・リンク）を外す。
- * かぎ括弧の中は、PR の題などの引用なので消す。ただし「Approve」のように承認の語だけなら、ボタンの名前なので残す
+ * 語の途中に入って見分けを外す飾り（太字・コード・リンク）を外す。かぎ括弧の中は、PR の題などの引用なので消す
  * @param {string} body
  */
 const plainOf = (body) =>
-  body
+  rewrite(body, SPELLINGS)
     .replaceAll(/\[([^[\]\n]*)\]\([^()\s]*\)/gu, "$1")
     .replaceAll(/[*_`~]/gu, "")
-    .replaceAll(new RegExp(`[「『](${APPROVE}(?:する|ボタン)?)[」』]`, "giu"), "$1")
+    .replaceAll(QUOTED_LABEL, "$1")
     .replaceAll(/「[^「」\n]*」|『[^『』\n]*』/gu, "");
+
+/**
+ * 記号と改行で区切った節。空白は除く（日本語と英字の間の空白は、人によって有る無しが違うため）
+ * @param {string} plain
+ */
+function clausesOf(plain) {
+  const packed = plain
+    .replaceAll(/https?:\/\/[!-~]+/gu, " PR#0 ")
+    // 「承認してください PR #12」のように、句点を置かずに続ける書き方
+    .replaceAll(/(?<=ください|です|ます)[^\S\n]+/gu, "。")
+    .replaceAll(/[^\S\n]+/gu, "");
+  const clauses = rewrite(packed, JOINS).match(/[\p{L}\p{N}#＃]+[?？]?/gu) ?? [];
+  return clauses.map((clause) => clause.replace(/(?<=です|ます|ください|たい|ほしい)(?:が|けど|けれど)?[ねよ]?$/u, ""));
+}
 
 /** @param {string} plain */
 const asksApproval = (plain) =>
-  plain
-    .split(/(?<=[。！？!?])|\n/u)
-    .some((sentence) => isAsk(sentence.replaceAll(/\s/gu, "")));
+  clausesOf(plain).some((clause) => ASKS.some((ask) => ask.test(clause)));
+
+/** @param {string} name */
+const isApproveOption = (name) =>
+  APPROVE_OPTION.test(rewrite(bare(plainOf(name)).replaceAll(/\s/gu, ""), JOINS));
 
 /**
  * @param {string} plain
@@ -160,7 +198,7 @@ export function readAsk(input) {
   if (repositories.length === 0 && !PULL_NUMBER.test(plain.replaceAll(/\s+/gu, " "))) return null;
   const isCard = String(input.tool_name).endsWith("request_decision");
   const choices = isCard ? choicesOf(input.tool_input) : [];
-  const named = choices.flat().some(([name = ""]) => APPROVE_OPTION.test(name.trim()));
+  const named = choices.flat().some(([name = ""]) => isApproveOption(name));
   if (!named && !asksApproval(plain)) return null;
   return { repositories: [...new Set(repositories)], missing: missingOf(plain, choices) };
 }

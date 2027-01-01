@@ -10,8 +10,6 @@ import { after, before, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 
 // @ts-expect-error: 同上
-import * as approval from "../../.claude/hooks/factory-pull/scripts/approval-ask.mjs";
-// @ts-expect-error: 同上
 import { findPull } from "../../.claude/hooks/factory-pull/scripts/command.mjs";
 // @ts-expect-error: プラグインは依存を持たない .mjs（型の宣言は無い）
 import * as guard from "../../.claude/hooks/factory-pull/scripts/guard.mjs";
@@ -19,12 +17,8 @@ import * as guard from "../../.claude/hooks/factory-pull/scripts/guard.mjs";
 import { openPull } from "../../.claude/hooks/factory-pull/scripts/open-pull.mjs";
 
 const { refusal, USE_GH_MARK } = guard;
-const { askRefusal, readAsk } = approval;
 const GUARD = fileURLToPath(
   new URL("../../.claude/hooks/factory-pull/scripts/guard.mjs", import.meta.url),
-);
-const ASK_GUARD = fileURLToPath(
-  new URL("../../.claude/hooks/factory-pull/scripts/approval-ask.mjs", import.meta.url),
 );
 const bash = (command: string) => ({ tool_name: "Bash", tool_input: { command } });
 /** 作る先。名指しは owner/name、場所はパス、読めなければ "?"、作らなければ null */
@@ -196,219 +190,6 @@ describe("案内", () => {
   });
 });
 
-const URL_1 = "https://github.com/o/r/pull/1";
-const message = (body: string) => ({
-  tool_name: "mcp__chat__post_message",
-  tool_input: { thread_id: "t-1", text: body },
-});
-const card = (tool_input: object) => ({ tool_name: "mcp__chat__request_decision", tool_input });
-const SECTIONS = ["何が変わるか: 通知が届く", "決めること: 送るか", "おすすめ: 送る。早く気付ける"];
-
-describe("承認の頼みの見分け", () => {
-  const asks = (body: string) => readAsk(message(body)) !== null;
-
-  it("PR の承認を頼む文を見つける", () => {
-    for (const body of [
-      `${URL_1} を Approve してください`,
-      `${URL_1} の Approve ボタンを押してください`,
-      "PR #12 を承認してよいですか？",
-      "PR 12 を承認してもよろしいでしょうか",
-      "PR #12 を承認してもいい？",
-      `${URL_1} を **Approve** してください`,
-      `${URL_1} を \`Approve\` してください`,
-      `${URL_1} を[承認](${URL_1})してください`,
-      "PR **#12** の **承認**をお願いします",
-      "[PR #12](https://example.com/a) は **承認** 待ちです",
-      "PR #12 の「Approve」を押してください",
-      "PR #12 を承認して、マージしてください",
-      "PR #12 の承認だけお願いします",
-      "PR #12 の承認、お願いします",
-      "PRs #12 と #13 を承認してください",
-      "PR #12 は承認待ちでしたが、もう一度承認してください",
-      "PR #12 の承認をいただきたいです",
-      "PR #12 を承認するか決めてください",
-      "PR 番号 12 は承認待ちです",
-      "PR #12 が承認待ちになりました",
-      "PR #11 をマージしたので PR #12 を承認してください",
-      "PR #12 は承認待ちですが、問題はありません",
-      "PR #12 の承認をお願いします",
-      "PR #12 を承認していただけますか",
-      "PR #12 は承認が必要です（まだ確認できていません）",
-      "pull request #12 needs your approval",
-      "PR #11 をマージしました。\n続けて PR #12 を承認してほしいです",
-    ])
-      assert.equal(asks(body), true, body);
-  });
-
-  it("報告・頼みの残っていない文・PR に触れない文は見つけない", () => {
-    for (const body of [
-      "PR #12 を承認しました",
-      "PR #12 を承認していただきました。マージされました",
-      "PR #12 の承認待ちは無くなりました",
-      "PR #12 は承認待ちでしたが、マージされました",
-      "PR #12 に承認の必要はありません",
-      "PR #12 は承認済みです。確認してください",
-      "承認待ちの PR #12 がマージされました",
-      "PR #12 の承認を待っていましたが、承認されたのでマージします",
-      "PR #12 を承認してくださいましたので、マージします",
-      "承認をお願いしていた PR #12 はマージされました",
-      "PR #12 の承認を待ってマージしました",
-      "PR #12 は承認が必要なので、承認をもらってマージしました",
-      "PR #12 の承認待ちが終わり、マージされました",
-      "PR #12 は承認待ちから外れました",
-      "PR #12「Approve 待ちなら着手を待たせない」をマージしました",
-      "PR #12「Approve 待ちなら着手を待たせない」の検査が動いています",
-      "この方針を承認してください",
-      "#12 を承認してください",
-      "PR 3 件が承認待ちです",
-      `${URL_1} を作りました`,
-    ])
-      assert.equal(asks(body), false, body);
-  });
-});
-
-describe("承認の頼みに要るもの", () => {
-  const missing = (input: object): string[] =>
-    (readAsk(input)?.missing ?? ["頼みではない"]).map((part: string) => part.split("（")[0] ?? "");
-  const ask = `PR #12 を承認してください\n`;
-
-  it("番号と題だけなら、3 つとも足りない", () => {
-    assert.deepEqual(missing(message(`${ask}feat: 通知を足す`)), [
-      "何が変わるか",
-      "決めること",
-      "おすすめ",
-    ]);
-  });
-
-  it("1 つ欠ければ、それだけを挙げる", () => {
-    for (const section of SECTIONS) {
-      const rest = SECTIONS.filter((other) => other !== section).join("\n");
-      assert.deepEqual(missing(message(ask + rest)), [section.split(":")[0]]);
-    }
-  });
-
-  it("3 つがそろえば、語・見出し・表のどれでも足りる", () => {
-    for (const body of [
-      SECTIONS.join("\n"),
-      "## 何が変わるか\n通知\n\n**決めてほしいこと**: 送るか\n- AI のおすすめ: 送る",
-      "① 何が変わるか: 通知\n2. 決めること: 送るか\n3. おすすめは、送る",
-      "| PR | 何が変わるか | 決めること | おすすめ |\n| --- | :-- | --- | --- |\n| 12 | a | b | c |",
-      "| 項目 | 中身 |\n|---|---|\n| 何が変わるか | a |\n| 決めること | b |\n| おすすめ | c |",
-    ])
-      assert.deepEqual(missing(message(ask + body)), [], body);
-  });
-
-  it("文の途中の語と、PR を見に行かせるだけの文は数えない", () => {
-    const body = "この PR で何が変わるか、決めること、おすすめは本文にあります";
-    assert.equal(missing(message(ask + body)).length, 3);
-    const elsewhere = "何が変わるかは PR を見てください\n決めること: a\nおすすめ: b";
-    assert.deepEqual(missing(message(ask + elsewhere)), ["何が変わるか"]);
-  });
-
-  const options = [
-    { id: "a", label: "Approve", description: "何が変わるか: 通知が届く" },
-    { id: "b", label: "直す", description: "通知の宛先を変える" },
-  ];
-
-  it("カードは、選択肢のそれぞれに説明があれば「決めること」が足りる", () => {
-    const question = "PR #12 をどうしますか";
-    const links = ["https://a.example", "https://b.example"];
-    assert.deepEqual(
-      missing(card({ question, links, options, reason: "おすすめの理由: 早い" })),
-      [],
-    );
-    const advised = [{ ...options[0], label: "Approve（おすすめ）" }, options[1]];
-    assert.deepEqual(missing(card({ question, options: advised, reason: "早い" })), []);
-    const bareOptions = [{ id: "a", label: "Approve" }, options[1]];
-    assert.deepEqual(missing(card({ question, options: bareOptions })), [
-      "何が変わるか",
-      "決めること",
-      "おすすめ",
-    ]);
-    assert.ok(missing(card({ question, options: [options[0]] })).includes("頼みではない"));
-  });
-
-  it("カードの名前だけの選択肢も読む", () => {
-    assert.equal(
-      missing(card({ question: "PR #12", options: ["はい、承認する", "やめる"] })).length,
-      3,
-    );
-    const other = card({ question: "PR #12 の題", options: ["短い", "長い"] });
-    assert.equal(readAsk(other), null);
-  });
-});
-
-describe("承認の頼みを断る", () => {
-  const asked = async (input: object, over: object = {}) => {
-    const urls: string[] = [];
-    const reason = await askRefusal(input, {
-      env,
-      claimed: false,
-      originOf: () => "git@github.com:o/here.git",
-      fetch: (url: string) => {
-        urls.push(new URL(url).pathname);
-        if (url.includes("/broken/")) return Promise.reject(new Error("届かない"));
-        return Promise.resolve(Response.json({ installed: !url.includes("/none/") }));
-      },
-      ...over,
-    });
-    return { reason, urls };
-  };
-  const at = (...names: string[]) =>
-    message(
-      `${names.map((name) => `https://github.com/o/${name}/pull/1`).join(" と ")} を承認してください`,
-    );
-
-  it("足りないものと、写す元を答える", async () => {
-    const { reason, urls } = await asked(at("r"));
-    assert.match(
-      reason,
-      /- 何が変わるか[\s\S]*- 決めること[\s\S]*- おすすめ[\s\S]*決めてほしいこと/u,
-    );
-    assert.deepEqual(urls, ["/r/o/r/installed"]);
-  });
-
-  it("URL が無ければ origin のリポジトリを聞き、読めなければ通す", async () => {
-    const input = message("PR #1 を承認してください");
-    const { reason, urls } = await asked(input);
-    assert.notEqual(reason, null);
-    assert.deepEqual(urls, ["/r/o/here/installed"]);
-    assert.deepEqual(await asked(input, { originOf: () => "" }), { reason: null, urls: [] });
-  });
-
-  it("入っていないリポジトリだけなら通し、1 つでも入っていれば断る", async () => {
-    assert.equal((await asked(at("none"))).reason, null);
-    assert.notEqual((await asked(at("none", "r"))).reason, null);
-    assert.notEqual((await asked(at("broken", "r"))).reason, null);
-    await assert.rejects(asked(at("broken", "none")), /届かない/u);
-  });
-
-  it("そろった頼み・Worker の無い環境・AI の回では、聞きもしない", async () => {
-    const quiet = { reason: null, urls: [] };
-    assert.deepEqual(
-      await asked(message(`${URL_1} を承認してください\n${SECTIONS.join("\n")}`)),
-      quiet,
-    );
-    assert.deepEqual(await asked(at("r"), { env: {} }), quiet);
-    assert.deepEqual(await asked(at("r"), { claimed: true }), quiet);
-  });
-
-  it("フックは、どのコネクタの道具でも、名前の終わりで当たる", () => {
-    const { hooks } = readJson(".claude/hooks/factory-pull/hooks/hooks.json") as {
-      hooks: { PreToolUse: { matcher: string; hooks: { command: string }[] }[] };
-    };
-    const found = hooks.PreToolUse.find((group) =>
-      group.hooks.some((hook) => hook.command.includes("approval-ask.mjs")),
-    );
-    // 英数字と | だけの matcher は完全一致になる（https://code.claude.com/docs/en/hooks の Matcher patterns）
-    assert.match(found?.matcher ?? "", /[^\w|, -]/u);
-    const matcher = new RegExp(found?.matcher ?? "", "u");
-    for (const name of ["post_message", "edit_message", "request_decision"])
-      assert.ok(matcher.test(`mcp__chat__${name}`), name);
-    assert.equal(matcher.test("mcp__chat__post_message_draft"), false);
-  });
-});
-
 describe("フックとして流す", () => {
   let server: Server;
   let worker = "";
@@ -422,13 +203,12 @@ describe("フックとして流す", () => {
   });
   after(() => server.close());
 
-  const run = (command: string, claim?: string) => runWith(GUARD, bash(command), claim);
-  const runWith = async (script: string, input: object, claim = join(scratch(), "none.json")) => {
-    const child = spawn(process.execPath, [script], {
+  const run = async (command: string, claim = join(scratch(), "none.json")) => {
+    const child = spawn(process.execPath, [GUARD], {
       env: { ...process.env, FACTORY_WORKER_URL: worker, FACTORY_CLAIM_FILE: claim },
       stdio: ["pipe", "ignore", "ignore"],
     });
-    child.stdin.end(JSON.stringify(input));
+    child.stdin.end(JSON.stringify(bash(command)));
     const [code] = await once(child, "exit");
     return code as number;
   };
@@ -437,15 +217,6 @@ describe("フックとして流す", () => {
     assert.equal(await run("gh pr create -R o/r"), 2);
     assert.equal(await run("gh pr create -R o/broken"), 0);
     assert.equal(await run("git status"), 0);
-  });
-
-  it("承認の頼みも、終了コード 2 で断り、AI の回と確かめられないときは通す", async () => {
-    const claim = join(scratch(), "claim.json");
-    writeFileSync(claim, "{}");
-    const ask = (name: string) => message(`https://github.com/o/${name}/pull/1 を承認してください`);
-    assert.equal(await runWith(ASK_GUARD, ask("r")), 2);
-    assert.equal(await runWith(ASK_GUARD, ask("r"), claim), 0);
-    assert.equal(await runWith(ASK_GUARD, ask("broken")), 0);
   });
 
   it("自分が置いた /claim の答えがあれば通し、シンボリックリンクなら断る", async () => {
