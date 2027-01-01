@@ -12,7 +12,7 @@ export type CheckState =
   | "action_required"
   | "none";
 
-/** completedAt は、いちばん新しく終わったチェックの時刻。unread: 列に入っていて数えなかったチェックに、通っていないものがある */
+/** completedAt は、いちばん新しく終わったチェックの時刻。unread: 数えなかったチェック（列に入っている間など）に、通っていないものがある */
 export type Check = { state: CheckState; completedAt: number | null; unread?: true };
 
 /** neutral・skipped・stale は、通ったとも落ちたとも読まない（ここに無い結論は、まだ） */

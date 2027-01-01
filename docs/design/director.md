@@ -254,7 +254,7 @@ Routine が動いている間に人が止めたら（`state:needs-*` を付け�
 
 - **数えないもの**は、Mergify の App のチェックと、オーケストレーターの App が書くチェックだけです（`countsInDraft` と、App の ID で見る `withoutOwn`。直しの回にも、`uncountedForFix` で同じ一覧を渡す）。Ready の後か人の Approve の後でしか通らないためです。リポジトリごとに外す設定は作りません（例外が増えると、決まりが読めなくなる）。
 - **Ready の後も数えます**（Issue #1713）。一覧に無いチェックが落ちた PR が、マージも直しもされずに残らないためです。落ちれば直しの回（上限を超えたら人の番）、終わらなければ 4 時間（`OUTSIDE_DEADLINE_MS`）で人待ち `expired` です。
-  - **列に入っている間だけは数えません。** 直しを送ると頭の commit が替わり、列から外れるためです。列に入っているかは、列のチェックが終わっていないことで読みます（`src/repository/core/merge-queue.ts` の `inQueue`。Mergify は、列に入った時に始め、マージするか外れると終える）。設定の名前・門・レビュー役は、列の中でも今までどおり数えます。読まなかったものが通っていなければ、人待ちは解きません（`allPass`。解くと、列から外れた後に、上限を超えて直しが起動する）。
+  - **列に入っている間だけは数えません。** 直しを送ると頭の commit が替わり、列から外れるためです。列に入っているかは、列のチェックが終わっていないことで読みます（`src/repository/core/merge-queue.ts` の `inQueue`。Mergify は、列に入った時に始め、マージするか外れると終える）。設定の名前・門・レビュー役は、列の中でも今までどおり数えます。読まなかったものが通っていなければ、人待ちは解きません（`passed`。解くと、列から外れた後に、上限を超えて直しが起動する）。
   - 列のチェックを付けないツール（`MERGE_QUEUE_CHECK` が `none`。Trunk）では、列の中かが分からないので、いつも数えます。数えないと、列を使わないリポジトリで落ちた PR が残ります。限界として、Trunk の列に入っている間に落ちると、直しの push で列から外れます（設定の名前が落ちたときと同じ）。
   - 期限は、頭の commit を見た時刻か、通っていないチェックが最後に動いた時刻（`checksMovedAt`）の遅いほうから数えます。Approve を長く待った PR で何かが流れ始めたとたんに、期限切れと知らせないためです。
   - 会話で進めた PR は、Ready の後はチェックを読みません（直しは会話に任せる）。
@@ -446,16 +446,16 @@ CodeQL の既定の設定は、PR を開いた push で解析が始まらない�
 
 ### 1 回の見直し（Issue 1 つ）
 
-| 読むもの                                                                                      | REST                                                                | 回数                                                            |
-| --------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- | --------------------------------------------------------------- |
-| Issue（開閉・ラベル・担当者・閉じた時刻・ステータス・フィールド）                             | `GET /repos/{o}/{r}/issues/{n}`                                     | 1                                                               |
-| Issue のブランチの PR（`head=` で絞る）                                                       | `GET /repos/{o}/{r}/pulls?state=all&head={o}:{branch}&per_page=100` | ブランチの名前ごとに 1（既定の形なら 1）                        |
-| 頭の commit のチェック（CI と Pullfrog の合否・マージの列のチェックの題。Issue #270）         | `GET /repos/{o}/{r}/commits/{sha}/check-runs?per_page=100`          | 1（開いた PR があるとき。100 件を超えれば 100 件ごとに 1 足す） |
-| 頭の commit の commit status（Issue #1663）                                                   | `GET /repos/{o}/{r}/commits/{sha}/statuses?per_page=100`            | 1（開いた PR があるとき。100 件を超えれば 100 件ごとに 1 足す） |
-| 頭の commit への変更を求めるレビュー                                                          | `GET /repos/{o}/{r}/pulls/{n}/reviews?per_page=100`                 | 1（開いた PR があるとき）                                       |
-| 土台との衝突（`mergeable`・`mergeable_state`。Issue #237）                                    | `GET /repos/{o}/{r}/pulls/{n}`                                      | 1（下の注のとき）                                               |
-| PR を開き直した時刻（PR の出来事の `reopened`。Issue #225）                                   | `GET /repos/{o}/{r}/issues/{PR の番号}/events?per_page=100`         | 1（チェックが通ったとき。2 ページ以上なら 2）                   |
-| 書き手の権限（頭の commit にレビューした、author_association で分からない人だけ。Issue #216） | `GET /repos/{o}/{r}/collaborators/{login}/permission`               | 人ごとに 1（オーケストレーターが 1 時間覚えるので、ふつう 0）   |
+| 読むもの                                                                                      | REST                                                                | 回数                                                                     |
+| --------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| Issue（開閉・ラベル・担当者・閉じた時刻・ステータス・フィールド）                             | `GET /repos/{o}/{r}/issues/{n}`                                     | 1                                                                        |
+| Issue のブランチの PR（`head=` で絞る）                                                       | `GET /repos/{o}/{r}/pulls?state=all&head={o}:{branch}&per_page=100` | ブランチの名前ごとに 1（既定の形なら 1）                                 |
+| 頭の commit のチェック（CI と Pullfrog の合否・マージの列のチェックの題。Issue #270）         | `GET /repos/{o}/{r}/commits/{sha}/check-runs?per_page=100`          | 1（開いた PR があるとき。100 件を超えれば 100 件ごとに 1 足す）          |
+| 頭の commit の commit status（Issue #1663）                                                   | `GET /repos/{o}/{r}/commits/{sha}/statuses?per_page=100`            | 1（開いた Issue の PR があるとき。100 件を超えれば 100 件ごとに 1 足す） |
+| 頭の commit への変更を求めるレビュー                                                          | `GET /repos/{o}/{r}/pulls/{n}/reviews?per_page=100`                 | 1（開いた PR があるとき）                                                |
+| 土台との衝突（`mergeable`・`mergeable_state`。Issue #237）                                    | `GET /repos/{o}/{r}/pulls/{n}`                                      | 1（下の注のとき）                                                        |
+| PR を開き直した時刻（PR の出来事の `reopened`。Issue #225）                                   | `GET /repos/{o}/{r}/issues/{PR の番号}/events?per_page=100`         | 1（チェックが通ったとき。2 ページ以上なら 2）                            |
+| 書き手の権限（頭の commit にレビューした、author_association で分からない人だけ。Issue #216） | `GET /repos/{o}/{r}/collaborators/{login}/permission`               | 人ごとに 1（オーケストレーターが 1 時間覚えるので、ふつう 0）            |
 
 - **REST: 開いた PR が無ければ 2 回、あれば 5 回。開いた PR の頭の commit で設定の名前の CI のチェックがそろわないときと、落ちたのが題と本文のチェックだけのとき（どちらも、変更を求めるレビューが無い）は 6 回。CI と Pullfrog の合否が通ったときは、衝突を読む 1 回と、衝突していなければ PR の出来事を読む 1 回（Issue #225）を足して 7 回（出来事が 100 件を超えれば 8 回）。頭の commit のチェックか commit status が 100 件を超えれば、どの場合も 100 件ごとに 1 回足す。**
 - 書き手の権限は、レビューを読んだ後、頭の commit への「変更を求める」・Approve のうち、author_association が `REVIEW_WRITERS` でなく Pullfrog でもない人だけを聞きます（`src/github/core/observe.ts` の `reviewersToAsk`）。オーケストレーターの覚え（`reviewer_permissions`。受け口と共有）があれば聞かず、聞けた答えを覚えます。権限がある人のレビューは数え、無い・聞けない人は数えません。GitHub に聞いた回数だけ、見直しの読む回数に足します（Issue #216）。

@@ -59,7 +59,7 @@ import {
   nextWork,
   regated,
 } from "./next-work.ts";
-import { checksOver, halted, headChanged, noLongerPassing, passed, allPass } from "./pull-state.ts";
+import { checksOver, green, halted, headChanged, noLongerPassing, passed } from "./pull-state.ts";
 import { fixWait, makesPull, queueStuck, reasonMark } from "./reassess.ts";
 import { type Requested, requeueStep, type RequeueWrite } from "./requeue.ts";
 import { sinceOpened } from "./since-opened.ts";
@@ -136,12 +136,12 @@ const signalled = (f: LabelFlags): boolean => f.refine || f.implement;
  * 外すまで待つ）
  */
 const UNLOCKS: Readonly<Record<WaitReason, ((row: WaitRow, now: Now) => boolean) | null>> = {
-  expired: (row, n) => (row.unfinished === true ? checksOver(n.pull) : allPass(n.pull)),
-  "fire-failed": (_, n) => allPass(n.pull),
-  "fire-mismatch": (_, n) => allPass(n.pull),
-  "routine-failed": (_, n) => allPass(n.pull),
-  "check-halted": (_, n) => allPass(n.pull),
-  "fix-limit": (row, n) => allPass(n.pull) || headChanged(row, n.pull),
+  expired: (row, n) => (row.unfinished === true ? checksOver(n.pull) : passed(n.pull)),
+  "fire-failed": (_, n) => passed(n.pull),
+  "fire-mismatch": (_, n) => passed(n.pull),
+  "routine-failed": (_, n) => passed(n.pull),
+  "check-halted": (_, n) => passed(n.pull),
+  "fix-limit": (row, n) => passed(n.pull) || headChanged(row, n.pull),
   "ready-failed": (row, n) => n.pull === null || !n.pull.draft || headChanged(row, n.pull),
   "pr-closed": (_, n) => n.pull !== null,
   missing: (_, n) => signalled(n.flags),
@@ -643,10 +643,7 @@ function approvePhase(reopened: boolean, head: string, raise: Raise): Partial_ {
   return waited ?? { phase: "approve-wait" };
 }
 
-/**
- * 今の頭の commit で、動かないまま OUTSIDE_DEADLINE_MS が過ぎたら、レビューを起こし直す（2 回めは人待ち）。Ready の後に流れ始めた
- * チェックは、古い頭でもすぐ期限切れにしないよう、動いた時刻（GitHub の時計）から数える
- */
+/** 今の頭の commit で、動かないまま OUTSIDE_DEADLINE_MS が過ぎたら、レビューを起こし直す（2 回めは人待ち） */
 function reviewWait({
   runs,
   waits,
@@ -662,7 +659,7 @@ function reviewWait({
   const lastMove =
     max(
       headSeenAt,
-      pull.checksMovedAt,
+      pull.checksMovedAt, // 古い頭で流れ始めたチェックを、すぐ期限切れにしない
       ...onHead.flatMap((r) => [r.requestedAt, r.claimedAt, r.endedAt]),
       ...waits.map((w) => w.releasedAt),
     ) ?? now;
@@ -693,7 +690,7 @@ function pullPhase(
   // いなければ、Approve 待ちにせず人待ちにする。headSeenAt は Worker の時計、reopenedAt は GitHub の時刻なので、
   // ここだけは 2 つの時計を比べる（ずれは秒の単位。開き直しの前後に頭を替えた直後だけ、見分けを誤りうる）
   const reopened = pull.reopenedAt !== null && headSeenAt <= pull.reopenedAt;
-  const settled = passed(pull) ? approvePhase(reopened, head, raise) : null;
+  const settled = green(pull) ? approvePhase(reopened, head, raise) : null;
   const decided = halt ?? fix ?? settled;
   if (decided) return decided;
   return reviewWait({ runs, waits, pull, headSeenAt, now, raise });

@@ -9,12 +9,12 @@ import { gatesMissing, type ObservedPull } from "../../github/core/observe.ts";
 const sentBack = (pull: ObservedPull): boolean =>
   pull.changesRequestedAt !== null || pull.conflict || pull.queueFailed;
 
-export const passed = (pull: ObservedPull | null): boolean =>
+export const green = (pull: ObservedPull | null): boolean =>
   pull !== null && [pull.ci, pull.review].every((c) => c.state === "success") && !sentBack(pull);
 
 /** 人待ちを解いてよいか。列に入っていて読まないだけで解くと、列から外れた後に同じ頭では出し直せず、上限を超えて直しが起動する */
-export const allPass = (pull: ObservedPull | null): boolean =>
-  passed(pull) && pull?.ci.unread !== true;
+export const passed = (pull: ObservedPull | null): boolean =>
+  green(pull) && pull?.ci.unread !== true;
 
 const failed = (pull: ObservedPull): boolean =>
   [pull.ci, pull.review].some((c) => c.state === "failure") || sentBack(pull);
