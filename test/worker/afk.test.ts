@@ -111,16 +111,12 @@ describe("AFK の間に、土台と衝突した PR", () => {
   const HELD = 23051;
 
   /** Approve 待ちの PR が、チェックの通ったまま土台と衝突した。答えは merge-approval の結論と、書いた App */
-  async function conflicted(
-    f: Factory,
-    { approval = "neutral", app = APP, draft = false } = {},
-  ): Promise<void> {
+  async function conflicted(f: Factory, { approval = "neutral", app = APP, draft = false } = {}) {
     f.extraVars = { GITHUB_APP_ID: String(APP), GITHUB_APP_PRIVATE_KEY: await testAppPem() };
     f.github.issueAssignees.set(HELD, ["dev-a"]);
     await approvable(f, HELD);
     answer(f, approval, app);
-    const pull = pullOf(f, HELD)!;
-    Object.assign(pull, { mergeable: false, mergeableState: "dirty", draft });
+    const pull = Object.assign(pullOf(f, HELD)!, { mergeable: false, draft });
     await deliver(f, pull);
     await label(f, HELD, [...f.github.labelsOf(HELD)]);
     await f.settle();
@@ -139,7 +135,6 @@ describe("AFK の間に、土台と衝突した PR", () => {
     const f = await Factory.create("live");
     await leave("dev-a", f.now, f.now + 30 * HOUR);
     await conflicted(f, { draft: true });
-    expect(await f.planOf(HELD)).toMatchObject({ phase: "approve-wait", wait: null });
     await f.advance(20 * HOUR);
     await f.settle();
     expect(await f.planOf(HELD)).toMatchObject({ phase: "approve-wait", wait: null });

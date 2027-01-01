@@ -8,7 +8,8 @@ import { directorOf } from "../repository/scope.ts";
 import type { OpenedEvent } from "./event-records.ts";
 
 /**
- * 設定に無いチェックの完了（と、この App の merge-approval が通ったこと）を、開いている PR の見直しの合図としてだけ渡す（開いているかは、オーケストレーターが台帳で見る）。
+ * 設定に無いチェックの完了と、この App の merge-approval が通ったことを、開いている PR の見直しの合図としてだけ渡す（開いているかは、
+ * オーケストレーターが台帳で見る）。
  * 渡せなくても受け口は落とさない（毎時の突き合わせが拾う）
  */
 export async function signalDraftCheck(

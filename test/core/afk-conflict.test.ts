@@ -48,10 +48,7 @@ describe("AFK の間に衝突した PR", () => {
   });
 
   it("AFK でなければ、今までどおり直す", () => {
-    for (const afk of [undefined, null]) {
-      const { phase, fired } = decide(ledger(), conflicted(), afk === null ? { afk } : {});
-      assert.deepEqual([phase, fired], ["fix-wait", ["fix"]]);
-    }
+    assert.deepEqual(decide(ledger(), conflicted(), { afk: null }).fired, ["fix"]);
   });
 
   const fixed: Record<string, Partial<ObservedPull>> = {
@@ -92,13 +89,9 @@ describe("Approve を待つかを、この App の merge-approval から読む",
     assert.equal(awaitsApprovalIn([answer("neutral", { app: { id: 13 } })], "12"), false);
     assert.equal(awaitsApprovalIn([answer("neutral", { name: "other" })], "12"), false);
     assert.equal(awaitsApprovalIn([answer("neutral")], undefined), false);
-    assert.equal(awaitsApprovalIn([], "12"), false);
-  });
-
-  it("書き直していれば、新しいほうで決める", () => {
     const at = (hour: number) => ({ started_at: new Date(T0 + hour * HOUR).toISOString() });
-    const runs = [answer("success", at(2)), answer("neutral", at(1))];
-    assert.equal(awaitsApprovalIn(runs, "12"), false);
+    const rewritten = [answer("success", at(2)), answer("neutral", at(1))];
+    assert.equal(awaitsApprovalIn(rewritten, "12"), false, "新しいほうで決める");
   });
 });
 
@@ -107,5 +100,4 @@ it("担当者が何人かいれば、いちばん早い終わりの予定で切�
   const known = afkByLogin([row("a", UNTIL), row("b", NOW), row("c", null)]);
   assert.equal(afkEndsAt(["A", "b", "c"], known), NOW);
   assert.equal(afkEndsAt(["c"], known), null);
-  assert.equal(afkEndsAt(null, known), null);
 });

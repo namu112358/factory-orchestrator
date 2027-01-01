@@ -10,6 +10,7 @@ import type { HandedBack } from "./core/label-of.ts";
 import { attendedCounts, settledTouch } from "./core/overlap.ts";
 import { startOf } from "./core/plan-ledger.ts";
 import type { Ledger, RunRow, WaitRow } from "./core/plan.ts";
+import { UNDERWAY_SQL } from "./core/remake.ts";
 import { encodeRequested, parseRequested } from "./core/requeue.ts";
 
 /** 台帳の表（src/director/plan.ts の PlanEngine が持つ）。オーケストレーターの数える包みを受ける */
@@ -300,7 +301,10 @@ export function issuesWithPull(sql: PlanSql): number[] {
     .map((r) => r.issue);
 }
 
-/** 関門の入力に読む、済んでいない Issue の控え（除く Issue のほか） */
+/**
+ * 関門の入力に読む、済んでいない Issue の控え（除く Issue のほか）。作り直しの途中の PR が指す待ちは、見直さず起動もしないので
+ * 読まない（空きに入ると数えると、後ろの待ちをふさぐ）
+ */
 export type GateRow = Pick<
   IssueRow,
   | "issue"
@@ -319,7 +323,9 @@ export type GateRow = Pick<
 export function gateRows(sql: PlanSql, except: number): GateRow[] {
   return sql
     .exec<GateRow>(
-      "SELECT issue, turn, waiting_since, passed, phase, job, queue_rank, refine_lane, overlap_with, unreadable_since, owner_hold FROM plan_issues WHERE turn != 'done' AND issue != ?",
+      `SELECT issue, turn, waiting_since, passed, phase, job, queue_rank, refine_lane, overlap_with, unreadable_since, owner_hold FROM plan_issues
+       WHERE turn != 'done' AND issue != ? AND NOT (turn = 'waiting' AND issue IN (
+         SELECT j.value FROM remakes r, json_each(r.issues) j WHERE r.${UNDERWAY_SQL}))`,
       except,
     )
     .toArray();

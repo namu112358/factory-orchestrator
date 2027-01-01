@@ -8,6 +8,7 @@ import type { PullLedger } from "../github/pull-ledger.ts";
 import type { Naming } from "../repository/core/naming.ts";
 import type { AfkNow } from "./core/conflict-hold.ts";
 import type { Question } from "./core/plan-ledger.ts";
+import type { RemakeStore } from "./remake-store.ts";
 
 /**
  * D1 の plan_shadow に engine = plan で残す。列 turn・work・passed・rule_phase・agree は使わない（NULL のまま。列は残す）
@@ -114,6 +115,8 @@ export type PlanHost = {
   /** 回が、取る知らせの来ないまま期限切れで終わった（起動した口のアカウントを休ませるかを決める） */
   unclaimedExpired?(issue: number, run: number, now: number): void;
   githubFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response>;
+  /** 人の名義の PR を作り直す途中の行（src/director/remake-store.ts） */
+  remakes(): RemakeStore;
   /** 覚え → 無ければ GitHub に聞く */
   isWriter(login: string): Promise<WriterAnswer>;
 };

@@ -42,12 +42,13 @@ export function holdsConflict(sql: PlanSql, issue: number): boolean {
   return row?.phase === "approve-wait" && row.conflict_sha !== null;
 }
 
+/** 見直しの途中か（前の姿を読んだ後かもしれない） */
+export const reviewing = (sql: PlanSql, issue: number): boolean =>
+  sql.exec("SELECT 1 FROM plan_pending WHERE issue = ? AND taken = 1", issue).toArray().length > 0;
+
 /** 担当者を待たせているか、担当者を読んだ後かもしれない見直しの途中か */
-function awaitsOwnerOf(sql: PlanSql, issue: number): boolean {
-  if (issueRow(sql, issue)?.owner_hold === "unassigned") return true;
-  const reviewing = sql.exec("SELECT 1 FROM plan_pending WHERE issue = ? AND taken = 1", issue);
-  return reviewing.toArray().length > 0;
-}
+const awaitsOwnerOf = (sql: PlanSql, issue: number): boolean =>
+  issueRow(sql, issue)?.owner_hold === "unassigned" || reviewing(sql, issue);
 
 /** 回の持ち主の台帳に渡す、回が動いているかと、担当者の付け替えが済んだ・担当者が入ったときの見直しの合図（engine は後から作られるので、呼ぶたびに引く） */
 export const ownerSignals = (

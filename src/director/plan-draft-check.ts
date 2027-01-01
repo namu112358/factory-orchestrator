@@ -1,6 +1,6 @@
 import type { PullLedger } from "../github/pull-ledger.ts";
 import type { PlanHost } from "./plan-host.ts";
-import { holdsConflict } from "./plan-owner.ts";
+import { holdsConflict, reviewing } from "./plan-owner.ts";
 
 /**
  * 設定に無いチェックが終わってから見直すまで。1 つの commit に何十件も付くので、ほかの合図より長くまとめる
@@ -52,7 +52,9 @@ function targetsOf(host: PlanHost, on: DraftSignal): readonly number[] {
   if (typeof on === "number") return [on];
   if ("sha" in on) return pulls.openPullsAt(on.sha);
   const target = pulls.checkTarget(on.approved, host.naming().prAuthor);
-  return target !== null && holdsConflict(host.sql, target) ? [on.approved] : [];
+  if (target === null) return [];
+  // 初めて置く見直しの途中なら、待ちの答えを読んだ後かもしれない
+  return holdsConflict(host.sql, target) || reviewing(host.sql, target) ? [on.approved] : [];
 }
 
 /** 1 つでも見直しに積んだら true */

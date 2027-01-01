@@ -140,6 +140,7 @@ export class Director extends DurableObject<Env> {
       fireHold: (issue, work, now) => this.fires.fireHold(issue, work, now),
       afk: (issue, now) => this.afk.now(issue, now),
       pulls: () => this.pulls,
+      remakes: () => this.remakes,
       runFloor: (issue) => this.scope.floors.floor(this.sql, issue),
       enterHuman: (issue, why, now) => this.humans.enter(issue, why, now),
       question: (issue, run) => this.claims.question(issue, run),
@@ -174,7 +175,7 @@ export class Director extends DurableObject<Env> {
     this.outbox = Director.outboxOf(this);
     this.axiom = new AxiomCountStore(this.meter.sql);
     this.permissions = new ReviewerPermissions(this.meter.sql);
-    this.remakes = new RemakeStore(this.meter.sql, () => this.planner);
+    this.remakes = new RemakeStore(this.meter.sql, this.planner);
     initDirectorSchema(this.sql);
     this.planner.init();
     // 作り直された後の最初の呼び出し（アラームを含む）の前に、見直しの待ちに合うアラームを掛け直す

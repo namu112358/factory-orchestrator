@@ -150,24 +150,6 @@ describe("開いている PR で、設定に無いチェックが終わった", 
     expect(await reviews(issue), "ほかの App の同じ名前").toBe(before + 1);
   });
 
-  it("この App の merge-approval が通ったら、衝突を置いている PR だけを見直す", async () => {
-    const f = await Factory.create("live");
-    const issue = 8108;
-    const pr = await draftIssue(f, issue);
-    await inDirector(
-      f,
-      `UPDATE plan_issues SET phase = 'approve-wait', conflict_sha = '${SHA(pr)}' WHERE issue = ${issue}`,
-    );
-    const before = await reviews(issue);
-    await completed(f, pr, { name: "merge-approval", slug: OWN_APP, failed: true });
-    await completed(f, pr, { name: "checks-passed", slug: OWN_APP });
-    await f.advance(5 * MIN);
-    expect(await reviews(issue)).toBe(before);
-    await completed(f, pr, { name: "merge-approval", slug: OWN_APP });
-    await f.advance(MIN);
-    expect(await reviews(issue)).toBe(before + 1);
-  });
-
   it("先に待つのが期限の目覚ましなら、生存の知らせで延びない合図に替え、期限が遠いときだけ急がない扱いにする", async () => {
     const f = await Factory.create("live");
     const issue = 8104;
@@ -236,4 +218,21 @@ describe("開いている PR で、設定に無いチェックが終わった", 
     expect(await rows("SELECT id FROM check_results WHERE pr = ?", pr)).toHaveLength(1);
     expect(await rows("SELECT delivery_id FROM director_inbox")).toEqual([]);
   });
+});
+
+it("この App の merge-approval が通ったら、衝突を置いた PR と、見直しの途中の PR だけを見直しに積む", async () => {
+  const f = await Factory.create("live");
+  const pr = await draftIssue(f, 8108);
+  const pending = async (o: { failed?: boolean } = {}) => {
+    await completed(f, pr, { name: "merge-approval", slug: OWN_APP, ...o });
+    return inDirector(f, "SELECT taken FROM plan_pending WHERE issue = 8108");
+  };
+  await inDirector(f, "DELETE FROM plan_pending");
+  expect(await pending(), "置いていない").toEqual([]);
+  await inDirector(f, "UPDATE plan_issues SET phase = 'approve-wait', conflict_sha = 'a1'");
+  expect(await pending({ failed: true })).toEqual([]);
+  expect(await pending()).toEqual([{ taken: 0 }]);
+  await inDirector(f, "UPDATE plan_issues SET conflict_sha = NULL");
+  await inDirector(f, "UPDATE plan_pending SET taken = 1");
+  expect(await pending(), "見直しの途中").toEqual([{ taken: 0 }]);
 });
