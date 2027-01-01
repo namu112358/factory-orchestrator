@@ -10,11 +10,21 @@ import { refinedIn } from "./core/next-work.ts";
 import type { Ledger } from "./core/plan.ts";
 import type { IssueRow, PlanSql } from "./plan-store.ts";
 
-/** 今の段階と、読んだ書き手の信頼から決まる上限 */
-export const lineNow = (
+/**
+ * 今の段階と、書き手の信頼から決まる上限。分割で作った子は bot が書くので、元の Issue の書き手も見る。整えが本文を書き換えるので、
+ * 最初に読んだ値を控えて使う
+ */
+export function lineNow(
+  sql: PlanSql,
+  head: IssueRow,
   { stage }: { stage: AutoStage },
-  { authorTrust }: Pick<Observed, "authorTrust">,
-): AutoLine => autoLineOf(stage, authorTrust === "trusted");
+  { authorTrust, splitOrigin = null }: Pick<Observed, "authorTrust" | "splitOrigin">,
+): AutoLine {
+  const origin = head.split_origin ?? splitOrigin;
+  if (head.split_origin !== origin)
+    sql.exec("UPDATE plan_issues SET split_origin = ? WHERE issue = ?", origin, head.issue);
+  return autoLineOf(stage, authorTrust === "trusted" && origin !== "untrusted");
+}
 
 const setLine = (sql: PlanSql, issue: number, line: AutoLine): void => {
   sql.exec("UPDATE plan_issues SET auto_line = ? WHERE issue = ?", line, issue);

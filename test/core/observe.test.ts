@@ -79,6 +79,7 @@ describe("形の合わない答え（欄ごとに読む）", () => {
       fields: { n: null, m: "t" },
       blockedBy: 0,
       splitChild: false,
+      splitOrigin: null,
     });
     assert.equal(readIssue({ number: 7, pull_request: null }), null, "PR の行は値を問わない");
     assert.equal(readIssue([{ number: 7 }]), null);
@@ -156,6 +157,7 @@ describe("今の姿の読み（observe）", () => {
       fields: { Priority: "High", Estimate: 3 },
       blockedBy: 2,
       splitChild: false,
+      splitOrigin: null,
     });
     assert.equal(readIssue({ number: 8, pull_request: {} }), null);
     assert.equal(

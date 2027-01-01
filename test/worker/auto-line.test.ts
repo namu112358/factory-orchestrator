@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { wideNote } from "../../src/flow/core/wide-note.ts";
 import { Factory } from "./support/factory.ts";
+import { HOUR } from "./support/inputs.ts";
 import { fires, label, poke, sweepOver } from "./support/plan-flow.ts";
 import { clearRecords } from "./support/records.ts";
 
@@ -42,6 +43,8 @@ async function refined(f: Factory, issue: number, seen = HEAVY): Promise<unknown
   const claim: { token?: string; auto_scope?: unknown } = await f.claim(issue, 1);
   expect(claim).toMatchObject({ claimed: true, job: "refine" });
   await f.settle();
+  // 整えの回は本文を書き換える
+  f.github.bodies.set(issue, "整えた本文");
   expect(await f.done(issue, 1, "refined", claim.token ?? "", seen)).toBe(200);
   await f.settle();
   return claim.auto_scope;
@@ -113,6 +116,33 @@ describe("広い段階", () => {
     expect(await refined(f, 20516)).toEqual(AUTO);
     expect(f.github.labelsOf(20516)).toContain("next:human");
   });
+});
+
+describe("分割で作った子", () => {
+  it.each([
+    { name: "外の人", author: STRANGER, line: AUTO, started: 1 },
+    { name: "信頼できる人", author: MEMBER, line: WIDER, started: 2 },
+  ])(
+    "元の Issue を書いたのが $name なら、その人の上限で進む",
+    async ({ author, line, started }) => {
+      const f = await factory(WIDE);
+      await opened(f, 20531, author, ["next:refine"]);
+      const { token = "" } = await f.claim(20531, 1);
+      await f.settle();
+      const work = { goal: "使える", tasks: ["足す"], acceptance: ["通る"], after: [], ...AUTO };
+      const children = ["a", "b"].map((key) => ({ ...work, key, title: key }));
+      const covers = [{ criterion: "使える", by: ["a", "b"] }];
+      const split = { children, covers, whole: AUTO };
+      expect(await f.done(20531, 1, "blocked", token, { split })).toBe(200);
+      await f.settle();
+      await f.advance(HOUR);
+      await f.settle();
+      const child = f.github.created[0]?.number ?? 0;
+      await sweepOver(f, child);
+      expect(await refined(f, child)).toEqual(line);
+      expect(fires(f, child)).toHaveLength(started);
+    },
+  );
 });
 
 describe("標準に戻す・標準と読む", () => {

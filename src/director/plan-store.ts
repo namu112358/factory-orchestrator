@@ -2,6 +2,7 @@ import { hourOf } from "../d1/core/d1-pace.ts";
 import type { Protection } from "../dispatch/core/protected-paths.ts";
 import type { AutoLine } from "../flow/core/flow.ts";
 import type { Remaining } from "../flow/core/remaining.ts";
+import type { SplitOrigin } from "../flow/core/split.ts";
 import type { DoneOutcome, Job, RefineLane, RunEnd, Turn, WaitReason } from "../flow/core/types.ts";
 import type { PullLedger } from "../github/pull-ledger.ts";
 import { autoPickDay } from "./core/auto-pick.ts";
@@ -61,6 +62,7 @@ export type IssueRow = {
   started_labels: string | null;
   auto_line: AutoLine | null;
   wide_run: number | null;
+  split_origin: SplitOrigin | null;
 };
 
 type RunTableRow = {
@@ -223,6 +225,8 @@ const HOLD_COLUMNS: readonly (readonly [name: string, type: string])[] = [
   ["auto_line", "TEXT"],
   // wide_run: 標準の上限の外の Issue を、広い段階なので人に渡さず実装へ進めた、整えの回
   ["wide_run", "INTEGER"],
+  // split_origin: 分割で作った子の、元の Issue を書いた人の信頼（最初に読んだ値。子でなければ NULL）
+  ["split_origin", "TEXT"],
 ];
 
 function addColumns(

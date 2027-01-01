@@ -345,8 +345,9 @@ export class PlanEngine {
         return;
       }
       this.observer.noteOwner(issue, read.observed, started);
-      const line = lineNow(this.settings(), read.observed);
-      handOver(this.sql, this.ensure(issue), read.observed, line);
+      const head = this.ensure(issue);
+      const line = lineNow(this.sql, head, this.settings(), read.observed);
+      handOver(this.sql, head, read.observed, line);
       this.decider.decide(read, read.observed, { issue, cause, now, timing });
     });
     return read.calls;

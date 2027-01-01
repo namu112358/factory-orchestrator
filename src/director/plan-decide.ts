@@ -253,7 +253,7 @@ export class PlanDecide {
     const next = applyPlan(ledger, p.actions, now, owner);
     this.engine.save(next);
     noteStart(this.sql, next, fire, labeled);
-    const line = lineNow(this.engine.settings(), observed);
+    const line = lineNow(this.sql, head, this.engine.settings(), observed);
     noteFiredLine(this.sql, { head, ledger, fire }, line);
     noteAutoPick(this.sql, p, now);
 
