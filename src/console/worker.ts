@@ -56,6 +56,7 @@ import {
 import { approveSplit } from "./split-approvals-api.ts";
 import { listSplits } from "./splits-api.ts";
 import { showStatus } from "./status-api.ts";
+import { showStorage } from "./storage-api.ts";
 import { showTimeline } from "./timeline-api.ts";
 import { showTrace } from "./trace-api.ts";
 import { changeTrunk, listTrunk } from "./trunk-api.ts";
@@ -330,6 +331,7 @@ const RESOURCES: Record<string, Handlers> = {
     methods: ["PUT"],
   },
   status: readOnly((env, at, now) => showStatus(env, at.who, at.account, now)),
+  storage: readOnly((env, _at, now) => showStorage(env, now)),
   board: readOnly((env, at, now, query) => showBoard(env, at, { query, now })),
   activity: readOnly((env, at, now, query) => showActivity(env, at, { query, now })),
   timeline: readOnly((env, at, _now, query) => showTimeline(env, at, query)),
@@ -367,16 +369,8 @@ const RESOURCES: Record<string, Handlers> = {
     },
     methods: ["PUT", "POST", "DELETE"],
   },
-  "slack-users": {
-    list: (env, at) => listSlackUsers(env, at.who, at.account),
-    write: (_request, env, at, given) => changeSlackUser(env, at.who, at.account, given),
-    methods: ["PUT"],
-  },
-  "slack-channels": {
-    list: (env, at) => listSlackChannels(env, at.who, at.account),
-    write: (_request, env, at, given) => changeSlackChannel(env, at.who, at.account, given),
-    methods: ["PUT"],
-  },
+  "slack-users": choosable(listSlackUsers, changeSlackUser),
+  "slack-channels": choosable(listSlackChannels, changeSlackChannel),
   "slack-tests": {
     list: () => Promise.resolve({ status: 405, body: { error: "使えないメソッドです" } }),
     write: (_request, env, at, given) => testSlack(env, at.who, at.account, given),
@@ -396,11 +390,7 @@ const RESOURCES: Record<string, Handlers> = {
     },
     methods: ["POST", "DELETE"],
   },
-  trunk: {
-    list: (env, at) => listTrunk(env, at.who, at.account),
-    write: (_request, env, at, given) => changeTrunk(env, at.who, at.account, given),
-    methods: ["PUT"],
-  },
+  trunk: choosable(listTrunk, changeTrunk),
   instructions: {
     list: (env, at) => listLabelInstructions(env, at.who, at.account),
     write: (_request, env, at, given) => changeLabelInstructions(env, at.who, at.account, given),
@@ -421,11 +411,7 @@ const RESOURCES: Record<string, Handlers> = {
     write: (_request, env, at, given) => approveSplit(env, at.who, at.account, given),
     methods: ["POST"],
   },
-  labels: {
-    list: (env, at) => listLabelWrites(env, at.who, at.account),
-    write: (_request, env, at, given) => changeLabelSetting(env, at.who, at.account, given),
-    methods: ["PUT"],
-  },
+  labels: choosable(listLabelWrites, changeLabelSetting),
 };
 
 function refuseWrite(request: Request, methods: Handlers["methods"]): ApiAnswer | null {
