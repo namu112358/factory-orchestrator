@@ -4,13 +4,14 @@
  */
 import { protectedFiles, type Protection } from "../../dispatch/core/protected-paths.ts";
 import type { ReviewScope } from "../../flow/core/change-class.ts";
+import { limitMs, limitOf } from "../../flow/core/limits.ts";
 
 /** 動いている Issue（開いた PR がある・実装の回が動いている）の触るファイル。settled: settledTouch */
 type LiveTouch = { issue: number; files: readonly string[]; settled?: boolean };
 
 /** 会話の PR を数える上限。頭ごとの上限だけだと、毎日 push される PR が実装を止め続ける */
-export const ATTENDED_HEAD_MS = 24 * 60 * 60_000;
-export const ATTENDED_PULL_MS = 72 * 60 * 60_000;
+export const ATTENDED_HEAD_MS = limitMs("attended-head");
+export const ATTENDED_PULL_MS = limitMs("attended-pull");
 
 type AttendedSeen = { headSeenAt: number; pullSeenAt: number };
 
@@ -145,7 +146,7 @@ type TouchRecord = {
 };
 
 /** 1 回で読む変更ファイルの数（github/observe.ts の per_page）。ここまで来たら、残りがあるかを見分けられない */
-const MAX_READ_FILES = 100;
+const MAX_READ_FILES = limitOf("read-page");
 
 /**
  * 見直した Issue の触るファイルと、動いているか。開いた PR があれば、その頭の変更ファイル（今読んだもの。読んでいなければ、

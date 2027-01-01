@@ -3,6 +3,7 @@ import type { Limits } from "../../dispatch/core/ports.ts";
 import type { Owners } from "../../dispatch/core/slot.ts";
 import { autoRefines, type AutoStage } from "../../flow/core/auto-stage.ts";
 import { LABELS } from "../../flow/core/labels.ts";
+import { capOf, limitOf } from "../../flow/core/limits.ts";
 import type { DoneOutcome, IssueState, Job } from "../../flow/core/types.ts";
 import type { Observed } from "../../github/core/observe.ts";
 /**
@@ -480,7 +481,7 @@ export type PlanSettings = {
 export const DEFAULT_COALESCE_MS = 3_000;
 export const DEFAULT_CONFLICT_RECHECK_MS = 45_000;
 /** 衝突が計算中で続けて読み直す回数の上限（超えたら、毎時の突き合わせに任せる） */
-export const MAX_CONFLICT_RECHECKS = 5;
+export const MAX_CONFLICT_RECHECKS = limitOf("conflict-rechecks");
 
 const nonNegative = <T>(raw: string | undefined, fallback: T): number | T => {
   const v = (raw ?? "").trim();
@@ -491,7 +492,7 @@ const nonNegative = <T>(raw: string | undefined, fallback: T): number | T => {
 
 /** 読めない値は既定 */
 export function planSettings(vars: PlanVars, stage: AutoStage = "standard"): PlanSettings {
-  const readsPerHour = nonNegative(vars.PLAN_READS_PER_HOUR, null);
+  const readsPerHour = nonNegative(vars.PLAN_READS_PER_HOUR, capOf("reads-per-hour"));
   return {
     coalesceMs: nonNegative(vars.PLAN_COALESCE_MS, DEFAULT_COALESCE_MS),
     readsPerHour: readsPerHour === null ? null : Math.max(1, readsPerHour),
@@ -500,10 +501,10 @@ export function planSettings(vars: PlanVars, stage: AutoStage = "standard"): Pla
       nonNegative(vars.PLAN_CONFLICT_RECHECK_MS, DEFAULT_CONFLICT_RECHECK_MS),
     ),
     autoRefine: autoRefines(stage, vars.PLAN_AUTO_REFINE),
-    autoPickPerDay: nonNegative(
-      stage === "wide" ? vars.AUTO_START_PER_DAY : vars.PLAN_AUTO_PICK_PER_DAY,
-      null,
-    ),
+    autoPickPerDay:
+      stage === "wide"
+        ? nonNegative(vars.AUTO_START_PER_DAY, capOf("auto-start-per-day"))
+        : nonNegative(vars.PLAN_AUTO_PICK_PER_DAY, capOf("auto-pick-per-day")),
     overlapGate: vars.PLAN_OVERLAP_GATE !== "false",
     stage,
   };
