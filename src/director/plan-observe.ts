@@ -24,6 +24,7 @@ import { knownGates } from "./plan-gates.ts";
 import type { PlanHost } from "./plan-host.ts";
 import { issueRow } from "./plan-store.ts";
 import { sessionActiveAt } from "./session-activity.ts";
+import { splitRecorded } from "./split-record.ts";
 
 type Engine = {
   settings(): PlanSettings;
@@ -121,9 +122,9 @@ export class PlanObserve {
     return this.pulls.unboundRef(number) !== null;
   }
 
-  private readIssue(issue: number, started: number): Promise<ObservedRead> {
+  private async readIssue(issue: number, started: number): Promise<ObservedRead> {
     const { host } = this;
-    return readObserved(
+    const read = await readObserved(
       host.env() as unknown as ReadEnv,
       issue,
       host.naming(),
@@ -142,6 +143,23 @@ export class PlanObserve {
         onRateLimit: (rate, source) => this.engine.sawRateLimit(rate, source),
       },
     );
+    if (read.observed === null) return read;
+    return { ...read, observed: await this.withSplitRecord(issue, read.observed) };
+  }
+
+  /**
+   * 段階が「広い」で、控えも本文の印も無いときだけ、分割の記録を読む（上限が変わるのは、このときだけ）。bot の書いた Issue に
+   * 絞らないのは、App を置かない Worker では、子を人のアカウントが作るため
+   */
+  private async withSplitRecord(issue: number, observed: Observed): Promise<Observed> {
+    const known = issueRow(this.host.sql, issue)?.split_origin ?? observed.splitOrigin ?? null;
+    if (this.engine.settings().stage !== "wide" || known !== null) return observed;
+    try {
+      return { ...observed, splitRecorded: await splitRecorded(this.host.env(), issue) };
+    } catch (error) {
+      console.warn("分割の記録を読めないので、標準の上限で見ます", { issue }, error);
+      return observed;
+    }
   }
 
   /** 会話がいつ手を離したかは、衝突しているとき（直しを頼みうるとき）だけ聞く */
