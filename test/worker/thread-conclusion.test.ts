@@ -11,6 +11,7 @@ import { lastWeek } from "../../src/dispatch/core/thread-review.ts";
 import { handleIssueLabelBatch } from "../../src/dispatch/issue-label.ts";
 import { askThreadReviews } from "../../src/dispatch/thread-review-pick.ts";
 import { REVIEW_MODEL } from "../../src/dispatch/thread-review.ts";
+import { forgetJudgments } from "../../src/reconcile/judgments.ts";
 import { judged, reviews as rows } from "./support/judged-rows.ts";
 import { clearRecords } from "./support/records.ts";
 import { askCall, type Json, NOW, REPO, riskEnv, world } from "./support/risk-world.ts";
@@ -20,7 +21,9 @@ import { answering } from "./support/thread-world.ts";
 const HOUR = 3_600_000;
 const { from } = lastWeek(NOW);
 const JUDGED = from + 24 * HOUR;
+const WEEK = 7 * 24 * HOUR;
 const SHA = "1".repeat(40);
+const HEAD = "refs/pull/7/head";
 const POST = crypto.randomUUID();
 const [OWN, FIX, UNKNOWN] = ["a", "b", "c"].map((c) => c.repeat(40)) as [string, string, string];
 const DONE = { acked: true, retried: null };
@@ -81,9 +84,16 @@ const commit = (sha: string, title: string) => ({
 });
 const failing = () => Response.json({}, { status: 502 });
 
-type Now = { resolved?: boolean; reply?: string; commits?: Json[] };
+/** pushed: 判定した commit より後に、PR に足された commit・onPull: PR の頭から読む、このファイルを変えた commit */
+type Now = {
+  resolved?: boolean;
+  reply?: string;
+  commits?: Json[];
+  pushed?: string[];
+  onPull?: Json[];
+};
 const github = (
-  { resolved = true, reply = "返信", commits = [] }: Now = {},
+  { resolved = true, reply = "返信", commits = [], pushed = [], onPull = [] }: Now = {},
   { routes, ...more }: Parameters<typeof world>[0] = {},
 ) => {
   const comment = {
@@ -100,7 +110,9 @@ const github = (
     files: { "src/a.ts": "1 行め\n" },
     routes: {
       "/graphql": () => Response.json({ data: { node } }),
-      commits: () => Response.json(commits),
+      commits: ({ url }) => Response.json(url.searchParams.get("sha") === HEAD ? onPull : commits),
+      [`compare/${SHA}...${HEAD}`]: () =>
+        Response.json({ total_commits: pushed.length, commits: pushed.map((sha) => ({ sha })) }),
       [`commits/${FIX}`]: () => Response.json({ files: [file] }),
       ...routes,
     },
@@ -178,6 +190,29 @@ describe("結論を頼む", () => {
     expect(await askAll(NOW + 6 * HOUR), "失われたら頼み直す").toHaveLength(1);
   });
 
+  it("判定から 7 日たつ前は頼まず、たったら 1 度だけ頼む。控えは、待つ間に消えない", async () => {
+    await reviewed("t1");
+    await reviewed("unknown", {}, {}, { verdict: "unknown" });
+    const due = JUDGED + WEEK;
+    expect(await askAll(due - 1)).toEqual([]);
+    expect(await rows(), "「判断できない」は待たない").toMatchObject([
+      { conclusion_state: null },
+      { conclusion_state: "concluded", conclusion: "unknown" },
+    ]);
+    await forgetJudgments(env, due);
+    expect(await askAll(due)).toHaveLength(1);
+    expect(await askAll(due + HOUR)).toEqual([]);
+    expect(await rows()).toMatchObject([{ conclusion_state: "asked" }, {}]);
+  });
+
+  it("同時に頼んでも、同じ行を 2 つのまとまりに入れない", async () => {
+    for (let i = 0; i < 7; i += 1) await reviewed(`t${i}`);
+    const sent = (await Promise.all([askAll(), askAll(), askAll()])).flat();
+    const marked = new Set((await rows()).map((row) => row["conclusion_batch"]));
+    expect(new Set(sent.map(({ batch }) => batch))).toEqual(marked);
+    expect(sent).toHaveLength(2);
+  });
+
   it("設定が切・止め札なら、何もしない", async () => {
     await reviewed("t1");
     await reviewed("t2", {}, {}, { verdict: "unknown" });
@@ -187,7 +222,7 @@ describe("結論を頼む", () => {
   });
 });
 
-describe("見直しが終わったら、毎時の仕事を待たずに結論を頼む", () => {
+describe("見直しが終わったとき、もう 7 日たっていれば、毎時の仕事を待たずに結論を頼む", () => {
   const waiting = { state: "picked", verdict: null, reason: null };
   const keep = answer({ verdict: "keep" });
   const queueTo = (sent: Json[]) => ({
@@ -223,6 +258,18 @@ describe("見直しが終わったら、毎時の仕事を待たずに結論を�
     expect(await receive(github({}, { claude }), sent[0] ?? {}, { over })).toEqual(DONE);
     expect(sent).toHaveLength(1);
     expect(await rows()).toMatchObject([{ conclusion: "doubtful" }]);
+  });
+
+  it("7 日たっていなければ、時が来るまで頼まない", async () => {
+    const judgedAt = NOW - WEEK + HOUR;
+    await reviewed("t1", { judged_at: judgedAt }, {}, { ...waiting, judged_at: judgedAt });
+    const w = github();
+    await claimed(w);
+    const sent: Json[] = [];
+    await call(w, handleAskDone, { answer: keep, over: envWith(sent) });
+    expect(sent).toEqual([]);
+    expect(await rows()).toMatchObject([{ state: "reviewed", conclusion_state: null }]);
+    expect(await askAll(NOW + HOUR)).toEqual(NEXT);
   });
 
   it("積めなくても、見直しの答えは受け終え、毎時の仕事が頼み直す", async () => {
@@ -305,6 +352,35 @@ describe("判定用の Routine での結論", () => {
     const { results } = await env.DB.prepare("SELECT context FROM routine_asks").all();
     expect(JSON.stringify(results), "頼みの記録に文を残さない").not.toMatch(/指摘|理由|直し/u);
     expect(await askAll(NOW + 24 * HOUR), "2 度頼まない").toEqual([]);
+  });
+
+  it("マージ前の PR に、判定の後に push された変更も、元の PR のものとして見せ、差分を読ませる", async () => {
+    await reviewed("t1");
+    const before = commit("d".repeat(40), "判定の前から PR にある");
+    const late = { onPull: [commit(FIX, "後で push"), before], pushed: [FIX, UNKNOWN] };
+    const w = github({ commits: [commit(OWN, "土台の変更")], ...late });
+    const { thread } = await claimed(w);
+    expect(thread["after"]).toMatchObject({
+      pull: { merged: false },
+      changes: {
+        state: "all",
+        list: [
+          { change: "1", title: "土台の変更", pull: null, own: false },
+          { change: "2", title: "後で push", pull: 7, own: true },
+        ],
+      },
+    });
+    const patch = await call(w, handleAskFile, { path: "1@2/src/a.ts" });
+    expect(patch.body["content"]).toContain("+直した行");
+  });
+
+  it("マージされた PR では、土台のブランチだけを読む", async () => {
+    await reviewed("t1");
+    await merged(7, OWN).run();
+    const w = github({ onPull: [commit(FIX, "後で push")], pushed: [FIX] });
+    const { thread } = await claimed(w);
+    expect(thread["after"].changes).toEqual({ state: "none", list: [] });
+    expect(w.calls.filter((c) => c.url.pathname.includes("/compare/"))).toEqual([]);
   });
 
   it("控えに残さなかった理由は、App の返信の文で代える", async () => {
@@ -394,7 +470,10 @@ describe("読めなかったとき・替わったとき", () => {
     const [body = {}] = await askAll();
     const w = github(
       {},
-      { claude: () => answering(answer()), routes: { "/graphql": failing, commits: failing } },
+      {
+        claude: () => answering(answer()),
+        routes: { "/graphql": failing, commits: failing, [`compare/${SHA}...${HEAD}`]: failing },
+      },
     );
     expect((await receive(w, body)).retried).toBeGreaterThan(0);
     expect(w.asked()).toEqual([]);

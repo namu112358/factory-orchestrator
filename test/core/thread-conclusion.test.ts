@@ -2,7 +2,15 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { CHANGES_PAGE, changesOf, patchIn } from "../../src/dispatch/core/later-changes.ts";
+import {
+  CHANGES_PAGE,
+  type Changes,
+  changesOf,
+  joinedChanges,
+  patchIn,
+  pushedChanges,
+  pushedOf,
+} from "../../src/dispatch/core/later-changes.ts";
 import {
   conclusionAnswers,
   conclusionInstructions,
@@ -34,6 +42,42 @@ describe("後の変更", () => {
     assert.equal(changesOf([undated]).commits[0]?.at, null);
     for (const body of [null, { message: "x" }, [{ sha: "a" }]])
       assert.deepEqual(changesOf(body), { state: "unreadable", commits: [] });
+  });
+
+  it("PR に足された commit だけを選び、多くて見きれないときは「一部」とする", () => {
+    const compared = { total_commits: 2, commits: [{ sha: "a" }, { sha: "b" }] };
+    const listed = [commit("a"), commit("old")];
+    const pushed = pushedOf(compared);
+    assert.ok(pushed);
+    const found = pushedChanges(pushed, listed);
+    assert.deepEqual([found.state, found.commits.map(({ sha }) => sha)], ["all", ["a"]]);
+    assert.equal(pushedChanges(pushed, [commit("old")]).state, "none");
+    assert.equal(pushedChanges(pushed, null).state, "unreadable");
+    const many = pushedOf({ ...compared, total_commits: 3 });
+    assert.ok(many);
+    assert.equal(pushedChanges(many, [commit("old")]).state, "more");
+    assert.equal(pushedOf({ message: "x" }), null);
+  });
+
+  it("土台と PR の変更を、重ねずに新しい順に並べる。片方でも欠けたら「全部」としない", () => {
+    const changes = (state: Changes["state"], ...days: string[]): Changes => ({
+      state,
+      commits: days.map((day) => ({ sha: day, title: "題", at: `2027-01-${day}T00:00:00Z` })),
+    });
+    const joined = joinedChanges(changes("all", "04", "02"), changes("all", "04", "03"));
+    assert.equal(joined.state, "all");
+    assert.deepEqual(
+      joined.commits.map(({ sha }) => sha),
+      ["04", "03", "02"],
+    );
+    const undated = { state: "all" as const, commits: [{ sha: "x", title: "題", at: null }] };
+    assert.equal(joinedChanges(undated, changes("all", "01")).commits[1]?.sha, "x");
+    const state = (base: Changes, pull: Changes) => joinedChanges(base, pull).state;
+    assert.equal(state(changes("none"), changes("none")), "none");
+    assert.equal(state(changes("none"), changes("unreadable")), "unreadable");
+    assert.equal(state(changes("unreadable"), changes("all", "01")), "more");
+    assert.equal(state(changes("all", "01"), changes("more", "02")), "more");
+    assert.equal(state(changes("none"), changes("more")), "more");
   });
 
   it("差分は、頼んだファイルの分だけを、前の名前でも引く。返らなかった差分を「無い」と混ぜない", () => {
