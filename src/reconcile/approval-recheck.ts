@@ -2,6 +2,8 @@ import { isShadow } from "../director/contract.ts";
 import {
   type ApprovalSweepRequest,
   approvalRechecks,
+  EXPIRY_SWEEP_WINDOW_MS,
+  expirySweepDelays,
   isApprovalSweepRequest,
 } from "../github/core/approval-check.ts";
 import { GithubApiError, GithubReader } from "../github/reader.ts";
@@ -47,6 +49,32 @@ export async function recheckApprovals(env: ReconcileEnv, reader: GithubReader):
   } catch (error) {
     const reason = error instanceof GithubApiError ? error.message : error;
     console.error("承認の要否を判定し直せませんでした", reason);
+  }
+}
+
+/**
+ * 間もなく切れる承認の期限の直後に届くように、判定し直しを積む。毎時に呼ぶ。届いたときの D1 の今の姿で判定するので、
+ * その前に取り消されていても困らない。積めなくても突き合わせは止めない（期限の後の毎時の判定し直しが拾う）
+ */
+export async function scheduleExpirySweeps(env: ReconcileEnv, now: number): Promise<void> {
+  if (!checksApproval(env)) return;
+  try {
+    const { results } = await env.DB.prepare(
+      `SELECT expires_at FROM policy_approvals
+       WHERE repository = ?1 AND revoked_at IS NULL AND expires_at > ?2 AND expires_at <= ?3`,
+    )
+      .bind(repositoryOf(env).toLowerCase(), now, now + EXPIRY_SWEEP_WINDOW_MS)
+      .all<{ expires_at: number }>();
+    const delays = expirySweepDelays(
+      results.map((row) => row.expires_at),
+      now,
+    );
+    if (delays.length > 0)
+      await env.GITHUB_SYNC_QUEUE.sendBatch(
+        delays.map((delaySeconds) => ({ body: SWEEP, delaySeconds })),
+      );
+  } catch (error) {
+    console.error("承認の期限の判定し直しを積めませんでした", error);
   }
 }
 

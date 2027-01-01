@@ -6,7 +6,7 @@ import { repositoryOf, usesTrunkMergeProtection } from "../repository/repository
 import { directorOf } from "../repository/scope.ts";
 import { reconcileWindow } from "../slack/core/reconcile-window.ts";
 import type { IssueMeta } from "../slack/core/slack.ts";
-import { recheckApprovals } from "./approval-recheck.ts";
+import { recheckApprovals, scheduleExpirySweeps } from "./approval-recheck.ts";
 import type { IssueView } from "./core/reconcile.ts";
 import { askIssueFixes } from "./issue-requests.ts";
 import { checkMainCi } from "./main-ci.ts";
@@ -76,6 +76,7 @@ export async function runReconcile(
   const swept = await director.planSweep(sweep);
   const reader = new GithubReader(config.token, config.repository, fetcher);
   await recheckApprovals(env, reader);
+  await scheduleExpirySweeps(env, Date.now());
   await recheckCommits(env);
   if (mainCiIssues !== undefined) {
     await askIssueFixes(env, issueFixes ?? []);
