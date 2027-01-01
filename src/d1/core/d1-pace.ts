@@ -1,13 +1,13 @@
 /**
  * D1 が戻った後の書き戻しのペース。1 時間（時刻の時間帯）にオーケストレーターが D1 に書く行の数に上限を置き、
- * 溜めた送り待ち（outbox）を、戻った日の 1 日の上限を使い切らないよう、時間をかけて書く。
+ * 溜めた送り待ち（outbox）を、月の込みの枠を一度に使わないよう、時間をかけて書く。
  * 行は D1 に送る文の数で数える（影の記録も数える。索引の分は数えない）。
  */
 
 export const HOUR_MS = 3_600_000;
 
-/** 1 時間にオーケストレーターが D1 に書く行の既定の上限（無料の枠の 1 日 10 万行の 5%） */
-export const DEFAULT_D1_WRITE_ROWS_PER_HOUR = 5_000;
+/** 1 時間にオーケストレーターが D1 に書く行の既定の上限（値の決め方は docs/design/director.md の「書き戻しのペース」） */
+export const DEFAULT_D1_WRITE_ROWS_PER_HOUR = 20_000;
 
 /** 任意。秘密でない */
 export type D1PaceVars = { D1_WRITE_ROWS_PER_HOUR?: string };
