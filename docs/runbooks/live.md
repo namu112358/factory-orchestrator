@@ -84,8 +84,8 @@
 - OpenTelemetry の記録は、`otel_events.session_id`（Claude Code の `session.id`）と `routine_claims.session_id` を結んで、Issue と回に当てます。トレースのスパン（`otel_spans.session_id`）も同じに結びます（`queries/otel-spans-by-issue.sql`）。
 
 ```sql
-SELECT c.issue, c.run, e.name, COUNT(*) AS events, SUM(e.cost_usd) AS cost_usd
-FROM otel_events e
+SELECT c.issue, c.run, e.name, SUM(e.events) AS events, SUM(e.cost_usd) AS cost_usd
+FROM otel_costs e -- 30 日たった分は合計から読む
 JOIN (
   -- 回を取ったセッションの呼び直しも claimed = 1 で残るので、重ねて足さないよう畳む
   SELECT DISTINCT issue, run, session_id FROM routine_claims WHERE claimed = 1

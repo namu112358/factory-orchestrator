@@ -76,31 +76,40 @@ const event = (session: string | null, at: number, o: Event = {}) =>
     resource_keys: "[]",
     received_at: o.received ?? at + 1000,
   });
-const work = (session: string, at: number, pr: number | null = null, repository = REPO) =>
-  insert("session_works", { repository, session_id: session, at, kind: "fix", title: "作業", pr });
-const made = (session: string, pr: number, at: number, repository = REPO) =>
-  insert("session_pulls", { repository, session_id: session, pr, title: `題 ${pr}`, at });
-const claim = (issue: number, n: number, session: string) =>
+type Work = { session: string; at: number; pr?: number; repository?: string };
+const work = (o: Work) =>
+  insert("session_works", {
+    repository: o.repository ?? REPO,
+    session_id: o.session,
+    at: o.at,
+    kind: "fix",
+    title: "作業",
+    pr: o.pr ?? null,
+  });
+type Made = { session: string; pr: number; at: number };
+const made = (o: Made) =>
+  insert("session_pulls", {
+    repository: REPO,
+    session_id: o.session,
+    pr: o.pr,
+    title: `題 ${o.pr}`,
+    at: o.at,
+  });
+type Claim = { issue: number; run: number; session: string };
+const claim = (o: Claim) =>
   insert("routine_claims", {
     repository: REPO,
     id: `c-${++seq}`,
-    issue,
-    run: n,
+    issue: o.issue,
+    run: o.run,
     claimed: 1,
-    session_id: session,
+    session_id: o.session,
     received_at: FIRST,
   });
 const session = (id: string) => insert("sessions", { repository: REPO, session_id: id });
-const activity = (kind: string, id: string, word: string) =>
-  insert("local_activities", {
-    repository: REPO,
-    pr: 1,
-    clone: "clone",
-    kind,
-    id,
-    word,
-    received_at: 1,
-  });
+type Activity = { kind: string; id: string; word: string };
+const activity = (o: Activity) =>
+  insert("local_activities", { repository: REPO, pr: 1, clone: "clone", ...o, received_at: 1 });
 
 /** 受けた日 4 日分に散らした、自動の回と人と進めたセッションの見本 */
 const sample = () => [
@@ -108,8 +117,8 @@ const sample = () => [
   run(7, 1, "implement"),
   run(7, 2, "fix"),
   session("auto"),
-  claim(7, 1, "auto"),
-  claim(7, 2, "auto"),
+  claim({ issue: 7, run: 1, session: "auto" }),
+  claim({ issue: 7, run: 2, session: "auto" }),
   revision(70, 7, 1, 1),
   merged(70, 7, NOW),
   event("auto", FIRST + 23 * HOUR, { usd: 0.1, model: "model-a", issue: 7 }),
@@ -119,12 +128,12 @@ const sample = () => [
   event("auto", FIRST + 27 * HOUR, { tool: "t-1", success: 0 }),
   event("auto", FIRST + 28 * HOUR, { tool: "t-2", success: 1 }),
   event("auto", LIMIT + DAY, { usd: 0.3, model: "model-a" }),
-  activity("agent", "a-1", "code"),
+  activity({ kind: "agent", id: "a-1", word: "code" }),
   // コマンドの記録だけが結べる回。サブエージェントの役は「不明」になる
   run(8, 1, "implement"),
   session("bash"),
-  claim(8, 1, "bash"),
-  activity("bash", "t-3", "test"),
+  claim({ issue: 8, run: 1, session: "bash" }),
+  activity({ kind: "bash", id: "t-3", word: "test" }),
   event("bash", FIRST + 2 * DAY, { usd: 0.5, agent: "b-1" }),
   event("bash", FIRST + 2 * DAY, { tool: "t-3", success: 1 }),
   // 回に結べない記録と、セッションの分からない記録
@@ -132,21 +141,21 @@ const sample = () => [
   event(null, FIRST + DAY, { usd: 0.25 }),
   event("unpriced", FIRST + DAY, { usd: null }),
   // 作業を伝えて PR を 2 つ作り、合計に入れた後に再開したセッション
-  work("made", FIRST),
-  made("made", 1, FIRST + 2 * HOUR),
+  work({ session: "made", at: FIRST }),
+  made({ session: "made", pr: 1, at: FIRST + 2 * HOUR }),
   merged(1, null, NOW),
   event("made", FIRST + HOUR, { usd: 2 }),
   event("made", FIRST + 3 * HOUR, { usd: 4 }),
-  work("made", FIRST + 30 * HOUR),
-  made("made", 2, FIRST + 32 * HOUR),
+  work({ session: "made", at: FIRST + 30 * HOUR }),
+  made({ session: "made", pr: 2, at: FIRST + 32 * HOUR }),
   merged(2, null, NOW),
   event("made", FIRST + 31 * HOUR, { usd: 8 }),
-  work("made", LIMIT + 2 * DAY, 1),
+  work({ session: "made", at: LIMIT + 2 * DAY, pr: 1 }),
   event("made", LIMIT + 2 * DAY + HOUR, { usd: 16 }),
   // 割り当て先のリポジトリが、記録と違うセッション
   event("moved", FIRST + 5 * HOUR, { usd: 32, repository: "" }),
-  made("moved", 3, FIRST + DAY),
-  work("named", FIRST, 4, "o/other"),
+  made({ session: "moved", pr: 3, at: FIRST + DAY }),
+  work({ session: "named", at: FIRST, pr: 4, repository: "o/other" }),
   event("named", FIRST + 5 * HOUR, { usd: 64 }),
   // 起きてから何日も遅れて届いた記録
   event("made", FIRST + 4 * HOUR, { usd: 128, received: LIMIT + 3 * DAY }),
@@ -219,7 +228,7 @@ describe("費用の集計の答え", () => {
   it("合計に入れた後に作った PR へは、結び直さない。残った記録は結ぶ", async () => {
     await env.DB.batch([event("a", FIRST, { usd: 1 }), event("a", LIMIT + DAY, { usd: 2 })]);
     await keepAll();
-    await made("a", 1, LIMIT + 2 * DAY).run();
+    await made({ session: "a", pr: 1, at: LIMIT + 2 * DAY }).run();
     expect(await rows("SELECT pr, cost_usd FROM session_pull_costs ORDER BY pr")).toEqual([
       { pr: null, cost_usd: 1 },
       { pr: 1, cost_usd: 2 },
