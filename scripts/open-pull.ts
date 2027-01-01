@@ -43,6 +43,9 @@ const TELL =
 const FIX = "渡した値の誤りです。直して流し直します。";
 const RETRY = `一時的な失敗のことがあるので、2 回まで流し直します（PR は重なりません）。それでも続くなら: ${TELL}`;
 
+/** Bash の時間切れで止められると、次にすることを出せないので、先に諦める */
+const TIMEOUT_MS = 20_000;
+
 /** 断られたときに、次にすること */
 function nextOf(status: number): string {
   if (status === 400) return FIX;
@@ -72,7 +75,9 @@ export async function openPull(
   const remote = ports.git("remote", "get-url", "origin");
   const call = callOf({ title, body, head, base, remote }, env);
   if (typeof call === "string") throw new Error(`${call}\n${TELL}`);
-  const sent = await sendCall(call, ports).catch((error: unknown) => {
+  const limited: typeof fetch = (url, init) =>
+    ports.fetch(url, { ...init, signal: AbortSignal.timeout(TIMEOUT_MS) });
+  const sent = await sendCall(call, { ...ports, fetch: limited }).catch((error: unknown) => {
     throw new Error(`Worker に届きません（${String(error)}）\n${RETRY}`);
   });
   return sent.ok ? sent : { ...sent, answer: `${sent.answer}\n${nextOf(sent.status)}` };

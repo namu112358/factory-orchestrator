@@ -113,9 +113,17 @@ describe("流す", () => {
       assert.ok(answer.startsWith(`HTTP ${status}: answer\n`), answer);
       assert.match(answer, next);
     }
-    const down = { ...ports(), fetch: () => Promise.reject(new TypeError("fetch failed")) };
+    let signal: unknown;
+    const down = {
+      ...ports(),
+      fetch: ((_url: string, init: RequestInit) => {
+        signal = init.signal;
+        return Promise.reject(new TypeError("fetch failed"));
+      }) as typeof fetch,
+    };
     const unreachable = /Worker に届きません.*fetch failed.*\n.*流し直します.*頼んだ人に伝えます/u;
     await assert.rejects(openPull(args(), env, down), unreachable);
+    assert.ok(signal instanceof AbortSignal, "答えの無い Worker を待ち続けない");
     const unset = /bot の名前で作れません.*\n.*gh や GitHub のコネクタでは作りません.*伝えます/u;
     await assert.rejects(openPull(args(), {}, ports()), unset);
   });

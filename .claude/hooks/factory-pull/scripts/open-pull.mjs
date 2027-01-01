@@ -127,7 +127,7 @@ function verdictOf(answer) {
   const text = answer.status === 0 ? answer.text : `HTTP ${answer.status}: ${answer.text}`;
   if (FINAL.has(answer.status)) return { code: STOP, text: `${text}\n${FIX}` };
   if (directorDown(answer))
-    return { code: STOP, text: `${text}\nAI が進めているかを確かめられない。gh や GitHub のコネクタでも作らず、頼んだ人に伝える` };
+    return { code: STOP, text: `${text}\nAI が進めているかを確かめられない。gh や GitHub のコネクタでも作らず、ブランチを残して、頼んだ人に伝える。後で同じコマンドを流し直せる` };
   return { code: UNAVAILABLE, text };
 }
 
