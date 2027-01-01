@@ -23,8 +23,12 @@ function isClaimed(env) {
   return stat !== undefined && stat.isFile() && stat.uid === process.getuid?.();
 }
 
-/** サーバーの名前はコネクタごとに違うので、末尾の道具の名前だけを見る（hooks.json の matcher と同じ） */
-const PULL_TOOL = /^mcp__.*__create_pull_request$/u;
+/**
+ * サーバーの名前はコネクタごとに違うので、末尾の道具の名前だけを見る（hooks.json の matcher と同じ）
+ * @param {unknown} tool
+ */
+const isPullTool = (tool) =>
+  typeof tool === "string" && tool.startsWith("mcp__") && tool.endsWith("__create_pull_request");
 const NAME_PART = /^[\w.-]+$/u;
 const REMOTE = /[/:](?<name>[\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/u;
 /** @param {string} url */
@@ -66,7 +70,7 @@ export async function isInstalled(worker, repository, send) {
  */
 function repositoryOf(input, originOf) {
   const { command, owner, repo } = input.tool_input ?? {};
-  if (PULL_TOOL.test(input.tool_name))
+  if (isPullTool(input.tool_name))
     return [owner, repo].every((part) => NAME_PART.test(part ?? "")) ? `${owner}/${repo}` : undefined;
   const target = findPull(String(command ?? ""), input.cwd ?? process.cwd());
   if (target === null) return undefined;

@@ -23,6 +23,10 @@ const GUARD = fileURLToPath(
 const HOOKS = new URL("../../.claude/hooks/factory-pull/hooks/hooks.json", import.meta.url);
 const bash = (command: string) => ({ tool_name: "Bash", tool_input: { command } });
 const MCP_PULL = "mcp__github__create_pull_request";
+/** 記号や空白のあるコネクタの名前は `_` に替わり、区切りの前にも `_` が並ぶ */
+const MCP_PULL_ODD = "mcp__GitHub__work___create_pull_request";
+/** hooks.json の matcher と同じ形 */
+const PULL_MATCHER = /^mcp__.*__create_pull_request$/u;
 const mcp = (tool_input: object, tool_name = MCP_PULL) => ({ tool_name, tool_input });
 /** 作る先。名指しは owner/name、場所はパス、読めなければ "?"、作らなければ null */
 function pullAt(command: string): string | null {
@@ -196,6 +200,7 @@ describe("案内", () => {
     const { reason, urls } = await at(pull);
     assert.match(reason ?? "", /scripts\/open-pull\.mjs/u);
     assert.deepEqual(urls, ["https://worker.example/r/o/r/installed"]);
+    assert.equal((await at(mcp(pull.tool_input, MCP_PULL_ODD))).reason, reason);
     assert.equal((await at(pull, 200, false)).reason, null);
     assert.equal((await at(pull, 404)).reason, null);
     assert.match((await at(pull, 503)).reason ?? "", /時間をおいて/u);
@@ -216,12 +221,11 @@ describe("案内", () => {
     const matchers = hooks.PreToolUse.filter((group) =>
       group.hooks.some((hook) => hook.command.includes("guard.mjs")),
     ).map((group) => group.matcher);
-    assert.deepEqual(matchers, ["Bash", "^mcp__.*__create_pull_request$"]);
-    const matcher = new RegExp(matchers[1] ?? "", "u");
-    for (const name of [MCP_PULL, "mcp__claude_ai_GitHub__create_pull_request"])
-      assert.ok(matcher.test(name), name);
+    assert.deepEqual(matchers, ["Bash", PULL_MATCHER.source]);
+    for (const name of [MCP_PULL, MCP_PULL_ODD, "mcp__claude_ai_GitHub__create_pull_request"])
+      assert.ok(PULL_MATCHER.test(name), name);
     for (const name of ["create_pull_request_with_copilot", "pull_request_read"])
-      assert.equal(matcher.test(`mcp__github__${name}`), false, name);
+      assert.equal(PULL_MATCHER.test(`mcp__github__${name}`), false, name);
   });
 
   it("Worker に届かない・時間切れ・5xx なら、PR 作りだけを断り、流し直させる", async () => {

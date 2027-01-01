@@ -58,6 +58,16 @@ export function callOf(input: Input, env: Record<string, string | undefined>): C
   return sessionCall({ path: "/pull", body, remote, notSet: NOT_SET }, env);
 }
 
+/** 作れなければ、答えに次にすることを添える */
+async function sendPull(call: Call, ports: Ports): Promise<Sent> {
+  const limited: typeof fetch = (url, init) =>
+    ports.fetch(url, { ...init, signal: AbortSignal.timeout(TIMEOUT_MS) });
+  const sent = await sendCall(call, { ...ports, fetch: limited }).catch((error: unknown) => {
+    throw new Error(`Worker に届きません（${String(error)}）\n${RETRY}`);
+  });
+  return sent.ok ? sent : { ...sent, answer: `${sent.answer}\n${nextOf(sent.status)}` };
+}
+
 /** 本文のファイルは一時のディレクトリのものだけを読む（PR の本文は公開されるので、思わぬファイルを載せない） */
 export async function openPull(
   args: string[],
@@ -75,12 +85,7 @@ export async function openPull(
   const remote = ports.git("remote", "get-url", "origin");
   const call = callOf({ title, body, head, base, remote }, env);
   if (typeof call === "string") throw new Error(`${call}\n${TELL}`);
-  const limited: typeof fetch = (url, init) =>
-    ports.fetch(url, { ...init, signal: AbortSignal.timeout(TIMEOUT_MS) });
-  const sent = await sendCall(call, { ...ports, fetch: limited }).catch((error: unknown) => {
-    throw new Error(`Worker に届きません（${String(error)}）\n${RETRY}`);
-  });
-  return sent.ok ? sent : { ...sent, answer: `${sent.answer}\n${nextOf(sent.status)}` };
+  return await sendPull(call, ports);
 }
 
 if (process.argv[1] && realpathSync(resolve(process.argv[1])) === import.meta.filename) {
