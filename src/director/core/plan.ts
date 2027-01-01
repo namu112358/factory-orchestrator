@@ -20,12 +20,12 @@ import type { Owners } from "../../dispatch/core/slot.ts";
  *    自動で拾ってよい Issue（flow/core/triage.ts）は、リファインメントの待ちにする。オーケストレーターが着手した後で合図が足りなければ人待ち
  *    （足りないものを 1 回だけ知らせる）。どれも無ければ人が進めている。
  *
- * 整えの回が終わった直後は、自動で 1 度だけ付けるラベル（options.adding）を、今の姿に付いたものとして決める（書き終える前の見直しでも、
+ * 整えか調査の回が終わった直後は、自動で 1 度だけ付けるラベル（options.adding）を、今の姿に付いたものとして決める（書き終える前の見直しでも、
  * 整えの後の待ちに進む）。
  *
  * オーケストレーターが出す人待ちは、同じ理由・回・頭の commit で人が解いたものを、出し直さない。原因がもう今の姿に無ければ出さない。
  * 同じ頭の commit に、直しを 2 度頼まない（例外は、違う理由で頼んだ回と、blocked で止まって人が答えた回。reassess.ts の covers・holdsHead）。
- * GitHub の時刻と Worker の時計は比べない（例外は、開き直した PR の見分け。pullPhase）。
+ * GitHub の時刻と Worker の時計は比べない（例外は、開き直した PR の見分け（pullPhase）と、Ready の後のチェックの期限（reviewWait））。
  */
 import { JOB_DEF, WAIT_DEF } from "../../flow/core/flow.ts";
 import { LABELS, type LabelFlags, labelFlags } from "../../flow/core/labels.ts";
@@ -45,7 +45,7 @@ import {
 import type { Observed, ObservedPull } from "../../github/core/observe.ts";
 import { readies, attendedStep, drivenByAi, handsOff } from "./attended.ts";
 import { currentPull } from "./current-pull.ts";
-import { releasedNow, waitOfEnd } from "./end-wait.ts";
+import { expiredTail, releasedByHuman, releasedNow, settledCause, waitOfEnd } from "./end-wait.ts";
 import { gateWork, initialState, selectToStart } from "./gate.ts";
 import { handover } from "./handover.ts";
 import { LABEL_SINK, type Sink, type Stake, type Write, writesOf } from "./label-of.ts";
@@ -59,16 +59,17 @@ import {
   nextWork,
   regated,
 } from "./next-work.ts";
-import { checksOver, halted, headChanged, noLongerPassing, passed } from "./pull-state.ts";
+import { checksOver, green, halted, headChanged, noLongerPassing, passed } from "./pull-state.ts";
 import { fixWait, makesPull, queueStuck, reasonMark } from "./reassess.ts";
 import { type Requested, requeueStep, type RequeueWrite } from "./requeue.ts";
+import { markPassed, reached, type RunPassed, settledPull } from "./run-passed.ts";
 import { sinceOpened } from "./since-opened.ts";
 
 /**
  * 台帳の回の行（時刻はどれも Worker の時計）。firedAt: `/fire` が受けた時刻。pr・sha: 頼んだときの PR と頭の commit（直しの回数を
  * 今の PR について数え、同じ頭に直しを 2 度頼まないため）。madePr: PR を作って終えた実装の回が作った PR（/done が渡さなければ、
  * その後に最初に見た開いた PR を結ぶ）。「今の PR」は、これで決める。bodyOnly: 題と本文のチェックの失敗だけを理由に頼んだ。
- * conflictOnly: 土台との衝突だけを理由に頼んだ（前の版の行には無い）
+ * conflictOnly: 土台との衝突だけを理由に頼んだ（前の版の行には無い）。passedSince: 頼んだ後に PR が通った（run-passed.ts）
  */
 export type RunRow = {
   run: number;
@@ -85,6 +86,7 @@ export type RunRow = {
   madePr: number | null;
   bodyOnly?: boolean;
   conflictOnly?: boolean;
+  passedSince?: boolean;
 };
 
 /**
@@ -147,8 +149,8 @@ const UNLOCKS: Readonly<Record<WaitReason, ((row: WaitRow, now: Now) => boolean)
   missing: (_, n) => signalled(n.flags),
   "pr-missing": (_, n) => n.pull !== null,
   // 頭の commit が替わった（Mergify が列に入れ直す）・PR が開いていない・直しが要る（failed）・チェックが止まった（halted）。
-  // pending では解かない: 開き直すと CI が同じ頭で走り直すので、pending で解くと、通った後に同じ頭では出し直されず、
-  // 黙って Approve 待ちで止まる。列のテストで落ちただけで、頼む直しが無い間も解かない（解くと、同じ頭では出し直されず黙って止まる）
+  // pending では解かない: 開き直すと CI が同じ頭で走り直すので、pending で解くと、通った後に同じことをもう一度知らせる。
+  // 列のテストで落ちただけで、頼む直しが無い間も解かない（解くと、人待ちを出しては解くのをくり返す）
   reopened: (row, n) =>
     headChanged(row, n.pull) || (!queueStuck(n.runs, n.pull) && noLongerPassing(n.pull)),
   // 頭が替わっただけでは解かない: 動かし直し（requeue.ts）が頭を替え続けるので、替わるたびに解くと、知らせを繰り返す
@@ -185,6 +187,7 @@ export type PlanAction =
       at: number;
     }
   | { type: "bind-pr"; issue: number; run: number; pr: number }
+  | RunPassed
   | { type: "stop-run"; issue: number; run: number }
   | {
       type: "wait";
@@ -225,7 +228,7 @@ export type Plan = {
 };
 
 /**
- * room: 関門に空きがあるか（待ちなら起動する）。adding: この見直しで書き足すラベル（整えの回の終わりの進め方。
+ * room: 関門に空きがあるか（待ちなら起動する）。adding: この見直しで書き足すラベル（整えか調査の回の終わりの進め方。
  * next:implement か next:human）。付いたものとして決める
  */
 export type PlanOptions = {
@@ -260,27 +263,11 @@ const max = (...xs: (number | null | undefined)[]): number | null => {
   return ns.length === 0 ? null : Math.max(...ns);
 };
 
-function expiredTail(runs: readonly RunRow[]): number {
-  let n = 0;
-  for (const run of runs.toReversed()) {
-    if (run.job === "rereview") continue;
-    if (run.end !== "expired") break;
-    n++;
-  }
-  return n;
-}
-
 const phaseOfJob = (job: Job): Phase => JOB_DEF[job].phase;
 
 /** その種類の人待ちの理由のラベルが付いている */
 const labelled = (kind: WaitKind | null, f: LabelFlags): boolean =>
   kind !== null && (kind === "answer" ? f.answer : f.help);
-/** 書き終えた理由のラベルを人が外した */
-const labelRemoved = (row: WaitRow, f: LabelFlags): boolean =>
-  !f.answer && !f.help && row.labelWrittenAt !== null;
-/** 人が解いた: 理由のラベルを外したか、答え待ちに答えた */
-const releasedByHuman = (row: WaitRow, f: LabelFlags): boolean =>
-  labelRemoved(row, f) || (row.answeredAt ?? null) !== null;
 /** 終わり方が求める人待ちを、記録してよい（理由のラベルが付いているか、答え待ちのラベルを助けに書き替える） */
 const recordable = (reason: WaitReason, looped: boolean, f: LabelFlags): boolean =>
   looped || labelled(WAIT_KIND[reason], f);
@@ -305,13 +292,20 @@ type Facts = {
 /** work: 起こし直しを除いた回。last: その最後の回 */
 type Ended = Facts & { work: readonly RunRow[]; last: RunRow | null };
 
-/** 最後の回が期限切れ: 出し直すか、人待ち */
-function expiredPhase({ runs, pull, now, raise }: Ended, last: RunRow): Partial_ | null {
-  if (last.end !== "expired") return null;
-  if (expiredTail(runs) >= MAX_EXPIRED) return raise("expired", last.run, last.sha);
+/** 期限切れの回を出し直す */
+function reissuePhase({ pull, now, raise }: Facts, last: RunRow): Partial_ | null {
   // AI が作った PR がもう閉じていれば、閉じた PR に向けて出し直さない。人が解いた後は「7.」へ進む
   if (pull?.state === "closed") return closedPullWait(pull, raise);
   return { phase: phaseOfJob(last.job), reissue: last.job, nextAt: now + START_DEADLINE_MS };
+}
+
+/** 最後の回が期限切れ: 出し直すか、人待ち。続きが要らない PR は、「7.」の PR の事実で決める */
+function expiredPhase(e: Ended, last: RunRow): Partial_ | null {
+  if (last.end !== "expired" || settledPull(e.pull, last)) return null;
+  // 一度通った後にまた落ちたときも、上限には数える（数えないと、通っては落ちる PR で、人に知らせずに起動し続ける）
+  if (expiredTail(e.runs) >= MAX_EXPIRED) return e.raise("expired", last.run, last.sha);
+  // 通って枠を空けた後の直しは、出し直しでなく、新しい直しとして関門を通す
+  return reached(e.pull, last) ? null : reissuePhase(e, last);
 }
 
 /** 「6.」の判定。null なら「7.」へ進む */
@@ -520,9 +514,7 @@ function raiser({
       toldAt: null,
     };
     if (UNLOCKS[reason]?.(row, view)) return null;
-    const same = (w: WaitRow) => w.reason === reason && w.run === run && w.sha === sha;
-    const alike = waits.filter((w) => w.unfinished !== true);
-    if (alike.some((w) => same(w) && (w.releasedAt !== null || w === current))) return null;
+    if (settledCause(waits, row, current)) return null;
     const kind = WAIT_KIND[reason];
     // 理由のラベルがもう付いていれば（Routine が先に付けた）、書き終えたものとする（オーケストレーターは書かないので、書き終えた時刻が来ない）。
     // 外す途中（前の人待ちの消し残し）のラベルは、新しい人待ちの書き終えに数えない
@@ -549,7 +541,9 @@ function currentRun(o: {
   const taken = handover({ issue, run: rows.at(-1) ?? null, pr, heads, now });
   // handover が回の写しを書き換えた後に読む
   const live = liveRun({ issue, runs: rows, pullOpen: openPull !== null, now });
-  return { ...live, holdingDue: taken.holdingDue, actions: [...taken.actions, ...live.actions] };
+  const marked = markPassed({ issue, runs: live.runs, active: live.active, pull: openPull });
+  const actions = [...taken.actions, ...live.actions, ...marked.actions];
+  return { ...live, runs: marked.runs, holdingDue: taken.holdingDue, actions };
 }
 
 function derive(ledger: Ledger, obs: Observed, now: number, autoRefine: boolean): Derived {
@@ -659,6 +653,7 @@ function reviewWait({
   const lastMove =
     max(
       headSeenAt,
+      pull.checksMovedAt, // 古い頭で流れ始めたチェックを、すぐ期限切れにしない
       ...onHead.flatMap((r) => [r.requestedAt, r.claimedAt, r.endedAt]),
       ...waits.map((w) => w.releasedAt),
     ) ?? now;
@@ -689,7 +684,7 @@ function pullPhase(
   // いなければ、Approve 待ちにせず人待ちにする。headSeenAt は Worker の時計、reopenedAt は GitHub の時刻なので、
   // ここだけは 2 つの時計を比べる（ずれは秒の単位。開き直しの前後に頭を替えた直後だけ、見分けを誤りうる）
   const reopened = pull.reopenedAt !== null && headSeenAt <= pull.reopenedAt;
-  const settled = passed(pull) ? approvePhase(reopened, head, raise) : null;
+  const settled = green(pull) ? approvePhase(reopened, head, raise) : null;
   const decided = halt ?? fix ?? settled;
   if (decided) return decided;
   return reviewWait({ runs, waits, pull, headSeenAt, now, raise });

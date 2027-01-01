@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import {
   CircleAlertIcon,
@@ -10,7 +10,7 @@ import {
   SplitIcon,
   UserIcon,
 } from "lucide-react";
-import { type ReactNode, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 
 import { ApprovedPolicies } from "@/components/approved-policies";
 import { QueryErrorNote } from "@/components/error-note";
@@ -24,7 +24,7 @@ import { Card, CardContent } from "@/components/ui/card";
 
 import { policiesQuery, type Proposal } from "../lib/policy-api.ts";
 import { type Split, splitsOf, splitsQuery } from "../lib/split-api.ts";
-import type { RepositoryStatus, Standing } from "../lib/status-api.ts";
+import { type RepositoryStatus, type Standing, statusQuery } from "../lib/status-api.ts";
 import { troublesOf } from "../lib/status-words.ts";
 import { formatShortTime } from "../lib/words.ts";
 
@@ -36,6 +36,21 @@ const PLACES = [
 
 type Props = Readonly<{ account: string; status: RepositoryStatus }>;
 
+/** 分け終えた案は一覧から消える。分け始めた案が減ったら、行を読み直す */
+function useSplits(account: string, repository: string) {
+  const { data, error } = useQuery(splitsQuery(account));
+  const plans = splitsOf(data, repository);
+  const queryClient = useQueryClient();
+  const started = plans.filter((s) => s.stage !== "waiting").map((s) => s.issue);
+  const key = started.join(",");
+  useEffect(() => {
+    if (key === "") return;
+    return () => void queryClient.invalidateQueries({ queryKey: statusQuery(account).queryKey });
+  }, [queryClient, account, key]);
+  const [opened, setOpened] = useState<Split | null>(null);
+  return { error, plans, opened, setOpened };
+}
+
 export function StatusCard({ account, status }: Props) {
   const { repository, issues } = status;
   const on = (place: Standing["place"]) => issues.filter((i) => i.place === place);
@@ -45,15 +60,13 @@ export function StatusCard({ account, status }: Props) {
   // 承認して一覧から消えた後も、ダイアログの中の知らせを読めるように、開いた案をここに残す
   const [opened, setOpened] = useState<Proposal | null>(null);
   const card = useRef<HTMLDivElement>(null);
-  const splits = useQuery(splitsQuery(account));
-  const plans = splitsOf(splits.data, repository);
-  const [openedSplit, setOpenedSplit] = useState<Split | null>(null);
+  const splits = useSplits(account, repository);
   const approved = useRef<HTMLDivElement>(null);
   const titleOf = (issue: number) => issues.find((i) => i.issue === issue)?.title;
   const mine = new Set(on("person").map((i) => i.issue));
   const buttonsOf = (waits: (plan: { issue: number }) => boolean) => ({
     proposals: proposals.filter(waits).map((p) => openProposal(p, setOpened)),
-    splits: plans.filter(waits).map((s) => openSplit(s, setOpenedSplit)),
+    splits: splits.plans.filter(waits).map((s) => openSplit(s, splits.setOpened)),
   });
   const others = buttonsOf((plan) => !mine.has(plan.issue));
   return (
@@ -90,8 +103,11 @@ export function StatusCard({ account, status }: Props) {
           onClose={() => setOpened(null)}
         />
       )}
-      {openedSplit !== null && (
-        <SplitDialog {...{ repository }} split={openedSplit} onClose={() => setOpenedSplit(null)} />
+      {splits.opened !== null && (
+        <SplitDialog
+          {...{ account, repository, after: card, split: splits.opened }}
+          onClose={() => splits.setOpened(null)}
+        />
       )}
     </Card>
   );
@@ -277,8 +293,9 @@ const openButton = (issue: number, words: string, onClick: () => void) => (
 );
 const openProposal = (proposal: Proposal, onOpen: (proposal: Proposal) => void) =>
   openButton(proposal.issue, "方針の案を読む", () => onOpen(proposal));
+const PROGRESS = { waiting: "", building: "（分けています）", stopped: "（途中で止まりました）" };
 const openSplit = (split: Split, onOpen: (split: Split) => void) =>
-  openButton(split.issue, "分割の案を見る", () => onOpen(split));
+  openButton(split.issue, `分割の案を見る${PROGRESS[split.stage]}`, () => onOpen(split));
 
 type OthersProps = Readonly<Pick<HeadingProps, "title" | "Icon"> & { buttons: ReactNode[] }>;
 

@@ -74,7 +74,7 @@ async function keep(
 }
 
 /** 続けて呼んでも断られるだけの誤り。残りは次の回が読む */
-const stopsReading = (error: unknown): boolean =>
+export const stopsReading = (error: unknown): boolean =>
   outOfCalls(error) || (error instanceof GithubApiError && error.rateLimited);
 
 /** 1 つずつ読む。読めないものは飛ばして続け、次の回でもう一度読む（1 つの失敗で、後ろを読まないままにしない） */

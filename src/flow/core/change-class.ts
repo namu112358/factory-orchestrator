@@ -81,7 +81,7 @@ const withoutComments = (body: string): string => {
 const bare = (text: string): string => text.replaceAll(/[^\p{L}\p{N}\r\n:：—]/gu, "");
 
 /** ひな形の説明（HTML のコメント）と、囲みの中の例は読まない */
-const visibleLines = (body: string): string[] => {
+export const visibleLines = (body: string): string[] => {
   const text = withoutComments(body.replaceAll("\r\n", "\n"));
   let fence = "";
   return text.split("\n").filter((line) => {

@@ -129,9 +129,9 @@ describe("1 日の書き込みの見積もり（d1Usage）", () => {
     expect(aliased).toEqual([...ROWID_UNCOUNTED_TABLES].sort(byCodeUnit));
   });
 
-  it("上限の設定が無ければ 10 万行", async () => {
+  it("上限の設定が無ければ 150 万行", async () => {
     const usage = await d1Usage(env, Date.now());
-    expect(usage.limit).toBe(100_000);
+    expect(usage.limit).toBe(1_500_000);
   });
 });
 

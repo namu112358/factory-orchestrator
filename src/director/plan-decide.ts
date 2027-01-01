@@ -1,7 +1,7 @@
 import type { RunEndKind } from "../d1/core/runs.ts";
 import { assessDiff, assessedLabels } from "../flow/core/assessment.ts";
 import { WAIT_DEF } from "../flow/core/flow.ts";
-import { interactiveNote } from "../flow/core/interactive-note.ts";
+import { interactiveNote, researchedNote } from "../flow/core/interactive-note.ts";
 import { byCodeUnit } from "../flow/core/order.ts";
 import { MAX_FIRE_WAIT_MS } from "../flow/core/rules.ts";
 import type { Action, Job, StatusLabel, Turn, Work, WrittenLabel } from "../flow/core/types.ts";
@@ -115,6 +115,7 @@ type QuietType =
   | "gates-settled"
   | "label-cleared"
   | "labels"
+  | "run-passed"
   | "see-head"
   | "stop-run"
   | "tell"
@@ -126,6 +127,7 @@ const QUIET: ReadonlySet<PlanAction["type"]> = new Set<QuietType>([
   "gates-settled",
   "label-cleared",
   "labels",
+  "run-passed",
   "see-head",
   "stop-run",
   "tell",
@@ -323,7 +325,7 @@ export class PlanDecide {
   ): { ledger: Ledger; p: Planned; waitingSince: number; pending: StatusLabel[] } {
     const ledger = this.engine.load(issue);
     const { others, owners } = gateInputs(this.sql, this.host, issue, now);
-    // 整えの回の終わりで書くラベル（1 度だけ。今の姿にあるものは書かない）。plan は、これを付いたものとして決める
+    // 整えか調査の回の終わりで書くラベル（1 度だけ。今の姿にあるものは書かない）。plan は、これを付いたものとして決める
     // （書き終える前の見直しでも、整えの後の待ちに進む）
     const pending = addingLeft(parseAdding(head.mode_add), observed.labels);
     const ownerHold = ownerHoldOf(this.host, issue, observed, now);
@@ -412,17 +414,16 @@ export class PlanDecide {
     return { labelsKey, labelsSeq };
   }
 
-  /** refined-interactive の決まった文のコメント（その回に 1 回だけ。送ったら印を消す） */
+  /** refined-interactive・researched の決まった文のコメント（その回に 1 回だけ。送ったら印を消す） */
   private sendNote(c: SendContext): Action | null {
-    const { issue, head, send } = c;
-    const noteAction: Action | null =
-      head.note_run === null
-        ? null
-        : { type: "comment", issue, run: head.note_run, body: interactiveNote(head.note_run) };
-    if (noteAction !== null) {
-      send(noteAction);
-      this.sql.exec("UPDATE plan_issues SET note_run = NULL WHERE issue = ?", issue);
-    }
+    const { issue, head, ledger, send } = c;
+    const run = head.note_run;
+    if (run === null) return null;
+    const researched = ledger.runs.find((r) => r.run === run)?.end === "researched";
+    const body = researched ? researchedNote(run) : interactiveNote(run);
+    const noteAction: Action = { type: "comment", issue, run, body };
+    send(noteAction);
+    this.sql.exec("UPDATE plan_issues SET note_run = NULL WHERE issue = ?", issue);
     return noteAction;
   }
 
