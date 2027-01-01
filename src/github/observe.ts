@@ -14,7 +14,7 @@ import {
   readAttended,
   readyToReview,
 } from "./core/attended.ts";
-import { withoutOwn } from "./core/draft-check.ts";
+import { awaitsApprovalIn, withoutOwn } from "./core/draft-check.ts";
 import { settledStamp } from "./core/issue-stamp.ts";
 import { needsLinkedRead } from "./core/linked-read.ts";
 import {
@@ -255,11 +255,12 @@ async function readStatuses(sha: string, { client, repo }: Reader): Promise<unkn
 async function readAllChecks(
   row: Pick<PullRow, "headSha">,
   reader: Reader,
-): Promise<{ checks: unknown; detail: string | null }> {
-  const runs = { check_runs: withoutOwn(await readCheckRuns(row.headSha, reader), reader.appId) };
+): Promise<{ checks: unknown; awaitsApproval: boolean; detail: string | null }> {
+  const all = await readCheckRuns(row.headSha, reader);
+  const awaitsApproval = awaitsApprovalIn(all, reader.appId);
   const statuses = await readStatuses(row.headSha, reader);
-  if (statuses === null) return { checks: runs, detail: STATUSES_DENIED };
-  return { checks: { ...runs, statuses }, detail: null };
+  const checks = { check_runs: withoutOwn(all, reader.appId), ...(statuses && { statuses }) };
+  return { checks, awaitsApproval, detail: statuses === null ? STATUSES_DENIED : null };
 }
 
 /** 頭の commit に付いたチェックと commit status。PR の見直しと同じ読み方。読めなければ投げる */
@@ -277,7 +278,7 @@ export async function readHeadChecks(
   return { checks: read.checks, statusesRead: read.detail === null };
 }
 
-type PullDetail = Pick<Reads, "knownGates" | "checks" | "reviews">;
+type PullDetail = Pick<Reads, "knownGates" | "checks" | "awaitsApproval" | "reviews">;
 
 /** 開いた PR の、頭の commit のチェック（ページごとに 1 回）とレビュー（1 回）。開いた PR が無ければ読まない */
 async function readPullDetail(
@@ -287,13 +288,13 @@ async function readPullDetail(
 ): Promise<{ reads: PullDetail; detail: string | null }> {
   if (!needsPullDetail(row)) return { reads: {}, detail: null };
   const { client, repo } = reader;
-  const { checks, detail } = await readAllChecks(row, reader);
+  const { checks, awaitsApproval, detail } = await readAllChecks(row, reader);
   const reviews = await client.request("GET /repos/{owner}/{repo}/pulls/{pull_number}/reviews", {
     ...repo,
     pull_number: row.number,
     per_page: 100,
   });
-  return { reads: { knownGates, checks, reviews: reviews.data }, detail };
+  return { reads: { knownGates, checks, awaitsApproval, reviews: reviews.data }, detail };
 }
 
 /** 頭の commit にレビューした人（core の reviewersToAsk）のうち、書き込みの権限がある人。asked は GitHub に実際に聞いた回数 */

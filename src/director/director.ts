@@ -138,7 +138,7 @@ export class Director extends DurableObject<Env> {
       nextLabelSeq: (issue) => this.labels.nextLabelSeq(issue),
       owners: () => this.owners,
       fireHold: (issue, work, now) => this.fires.fireHold(issue, work, now),
-      afkApplies: (issue, now) => this.afk.applies(issue, now),
+      afk: (issue, now) => this.afk.now(issue, now),
       pulls: () => this.pulls,
       runFloor: (issue) => this.scope.floors.floor(this.sql, issue),
       enterHuman: (issue, why, now) => this.humans.enter(issue, why, now),
