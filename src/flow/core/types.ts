@@ -5,8 +5,8 @@ export type Turn = "ai" | "outside" | "human" | "waiting" | "done";
 export const JOBS = ["refine", "research", "implement", "fix", "rereview", "reassess"] as const;
 export type Job = (typeof JOBS)[number];
 
-/** flow.json の triage の kind。exclude は実装しない種類（type:*）で、付いた Issue には、合図があってもリファインメント・実装を起動しない */
-export const TRIAGE_KINDS = ["priority", "risk", "effort", "exclude"] as const;
+/** flow.json の triage の kind。exclude は実装しない種類（type:*）で、付いた Issue には、合図があってもリファインメント・実装を起動しない。pair は 2 体で実装するかの指定（pair:*）で、オーケストレーターの判定には使わず、手順書が読む */
+export const TRIAGE_KINDS = ["priority", "risk", "effort", "exclude", "pair"] as const;
 export type TriageKind = (typeof TRIAGE_KINDS)[number];
 
 /** flow.json の scope が線を引く種類 */
