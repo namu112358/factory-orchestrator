@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import {
   CircleAlertIcon,
@@ -10,7 +10,7 @@ import {
   SplitIcon,
   UserIcon,
 } from "lucide-react";
-import { type ReactNode, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 
 import { ApprovedPolicies } from "@/components/approved-policies";
 import { QueryErrorNote } from "@/components/error-note";
@@ -24,7 +24,7 @@ import { Card, CardContent } from "@/components/ui/card";
 
 import { policiesQuery, type Proposal } from "../lib/policy-api.ts";
 import { type Split, splitsOf, splitsQuery } from "../lib/split-api.ts";
-import type { RepositoryStatus, Standing } from "../lib/status-api.ts";
+import { type RepositoryStatus, type Standing, statusQuery } from "../lib/status-api.ts";
 import { troublesOf } from "../lib/status-words.ts";
 import { formatShortTime } from "../lib/words.ts";
 
@@ -35,6 +35,17 @@ const PLACES = [
 ] as const;
 
 type Props = Readonly<{ account: string; status: RepositoryStatus }>;
+
+/** 分け終えた案は一覧から消える。分けている案が減ったら、行を読み直す */
+function useReadAfterSplit(account: string, plans: readonly Split[]) {
+  const queryClient = useQueryClient();
+  const building = plans.filter((s) => s.stage === "building").map((s) => s.issue);
+  const key = building.join();
+  useEffect(() => {
+    if (key === "") return;
+    return () => void queryClient.invalidateQueries({ queryKey: statusQuery(account).queryKey });
+  }, [queryClient, account, key]);
+}
 
 export function StatusCard({ account, status }: Props) {
   const { repository, issues } = status;
@@ -47,6 +58,7 @@ export function StatusCard({ account, status }: Props) {
   const card = useRef<HTMLDivElement>(null);
   const splits = useQuery(splitsQuery(account));
   const plans = splitsOf(splits.data, repository);
+  useReadAfterSplit(account, plans);
   const [openedSplit, setOpenedSplit] = useState<Split | null>(null);
   const approved = useRef<HTMLDivElement>(null);
   const titleOf = (issue: number) => issues.find((i) => i.issue === issue)?.title;
@@ -91,7 +103,12 @@ export function StatusCard({ account, status }: Props) {
         />
       )}
       {openedSplit !== null && (
-        <SplitDialog {...{ repository }} split={openedSplit} onClose={() => setOpenedSplit(null)} />
+        <SplitDialog
+          {...{ account, repository }}
+          split={openedSplit}
+          after={card}
+          onClose={() => setOpenedSplit(null)}
+        />
       )}
     </Card>
   );
@@ -277,8 +294,9 @@ const openButton = (issue: number, words: string, onClick: () => void) => (
 );
 const openProposal = (proposal: Proposal, onOpen: (proposal: Proposal) => void) =>
   openButton(proposal.issue, "方針の案を読む", () => onOpen(proposal));
+const PROGRESS = { waiting: "", building: "（分けています）", stopped: "（途中で止まりました）" };
 const openSplit = (split: Split, onOpen: (split: Split) => void) =>
-  openButton(split.issue, "分割の案を見る", () => onOpen(split));
+  openButton(split.issue, `分割の案を見る${PROGRESS[split.stage]}`, () => onOpen(split));
 
 type OthersProps = Readonly<Pick<HeadingProps, "title" | "Icon"> & { buttons: ReactNode[] }>;
 
