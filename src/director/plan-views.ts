@@ -8,9 +8,8 @@ import type { OwnerStore } from "../dispatch/owner-store.ts";
 import type { IssueState, Job, RefineLane, Turn } from "../flow/core/types.ts";
 import type { CurrentRun } from "../github/core/pulls.ts";
 import { type QueueStats, queueStats } from "../slack/core/slack.ts";
-import { initialState } from "./core/gate.ts";
+import { gateWork, initialState } from "./core/gate.ts";
 import { awaitingFire, heldByAi, lastRun, ownerOfRun, waiting } from "./core/plan-ledger.ts";
-import { gateWork } from "./core/plan.ts";
 import { gateRetryMs, parseRequested } from "./core/requeue.ts";
 import {
   type GateRow,
