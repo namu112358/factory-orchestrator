@@ -3,25 +3,18 @@
  */
 import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type { Director } from "../../src/director/director.ts";
 import { Factory } from "./support/factory.ts";
 import { MIN } from "./support/inputs.ts";
 import { fires, GO, label } from "./support/plan-flow.ts";
-import { clearRecords } from "./support/records.ts";
+import { startEachTestClean } from "./support/records.ts";
 
 const ISSUE = 23041;
 const OTHER = 23042;
 
-beforeEach(async () => {
-  vi.useFakeTimers({ toFake: ["Date"] });
-  await clearRecords();
-});
-
-afterEach(() => {
-  vi.useRealTimers();
-});
+startEachTestClean();
 
 const leave = (login: string, since: number, until: number | null = null) =>
   env.DB.prepare("INSERT INTO afk (login, since, until) VALUES (?, ?, ?)")
@@ -62,7 +55,6 @@ const applies = (f: Factory, issue: number) =>
   );
 
 const peopleOf = (f: Factory) => f.stub.afkPeople();
-
 /** 断られた応答には afk が無いので、[] とも null とも合わない */
 const shownAfk = async (f: Factory) => (await f.state<{ afk: unknown }>()).afk;
 
