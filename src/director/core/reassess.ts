@@ -32,6 +32,10 @@ const NOT_ASKED: ReadonlySet<RunEnd | null> = new Set([
 const decided = (runs: readonly FixRun[]): number =>
   runs.filter((r) => r.job === "reassess" && (r.end === "fixed" || r.end === "pr-created")).length;
 
+/** 起こし直した回数。宛先違いで断られた回は、着手していないので数えない（人が解いてからも動かなければ、もう一度起こす） */
+export const rereviewed = (onHead: readonly FixRun[]): number =>
+  onHead.filter((r) => r.job === "rereview" && r.end !== "fire-mismatch").length;
+
 /** この PR に頼んだ回 */
 const askedOn = <R extends FixRun>(runs: readonly R[], pr: number): R[] =>
   runs.filter((r) => r.pr === pr && !NOT_ASKED.has(r.end));

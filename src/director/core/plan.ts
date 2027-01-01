@@ -63,7 +63,7 @@ import {
   regated,
 } from "./next-work.ts";
 import { checksOver, green, halted, headChanged, noLongerPassing, passed } from "./pull-state.ts";
-import { fixWait, makesPull, queueStuck, reasonMark } from "./reassess.ts";
+import { fixWait, makesPull, queueStuck, reasonMark, rereviewed } from "./reassess.ts";
 import { type Requested, requeueStep, type RequeueWrite } from "./requeue.ts";
 import { markPassed, reached, type RunPassed, settledPull } from "./run-passed.ts";
 import { sinceOpened } from "./since-opened.ts";
@@ -647,10 +647,6 @@ function derive(ledger: Ledger, obs: Observed, now: number, options: PlanOptions
       nextPhase(next),
   );
 }
-
-/** 起こし直した回数。宛先違いで断られた回は、着手していないので数えない（人が解いてからも動かなければ、もう一度起こす） */
-const rereviewed = (onHead: readonly RunRow[]): number =>
-  onHead.filter((r) => r.job === "rereview" && r.end !== "fire-mismatch").length;
 
 /** 検査とレビューが通った PR。開き直しただけなら、Approve を待たずに人待ち */
 function approvePhase(reopened: boolean, head: string, raise: Raise): Partial_ {
