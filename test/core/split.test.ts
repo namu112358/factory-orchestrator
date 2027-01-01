@@ -10,6 +10,7 @@ import {
   childPriority,
   isSplitRequest,
   parseSplitPlan,
+  recordedApprover,
   restBody,
   splitComment,
   splitOrder,
@@ -254,12 +255,18 @@ describe("管理画面で認めた記録", () => {
   });
 
   it("同じ案の、自分の書いた記録だけを見つける", () => {
-    const find = (rows: unknown, of = id) => lostComment(rows, approvalMarker(7, of), "app[bot]");
+    const find = (rows: unknown, of = id) =>
+      lostComment(rows, approvalMarker(7, of), "app[bot]")?.id ?? null;
     const copied = { ...mine, id: 1, user: { login: "stranger" } };
     const quoted = { ...mine, id: 2, body: `> ${body}` };
     assert.equal(find([copied, quoted, null, mine]), 3);
     assert.equal(find([mine], "f".repeat(12)), null);
     assert.equal(find({}), null);
+  });
+
+  it("記録から、認めた人を読む", () => {
+    assert.equal(recordedApprover(body), "boss");
+    assert.equal(recordedApprover(`> ${body}`), null);
   });
 
   it("頼みの via は、無いか console だけを受ける", () => {

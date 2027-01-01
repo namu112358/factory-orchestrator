@@ -12,6 +12,7 @@ import { handleRefuse } from "./dispatch/refuse.ts";
 import { handleClaim, handleDone, handleOwner } from "./dispatch/routine.ts";
 import { handleInstalled, handleSessionPull } from "./dispatch/session-pull.ts";
 import { handleSessionWork } from "./dispatch/session-work.ts";
+import { handleSplitApproval } from "./dispatch/split-approval.ts";
 import { recheckStoredApp, withStoredApp } from "./dispatch/stored-app.ts";
 import { connectionsUnknown, withStoredConnections } from "./dispatch/stored-connections.ts";
 import { publishToConsole } from "./dispatch/stored-ports.ts";
@@ -116,6 +117,7 @@ const ROUTES: Record<string, Route> = {
   "/policy": { method: "POST", handle: (request, env) => handlePolicyComment(request, env) },
   "/recheck": { method: "POST", handle: (_request, env) => handleRecheck(env) },
   "/resume": { method: "POST", handle: (request, env) => handleAccountResume(request, env) },
+  "/split": { method: "POST", handle: (request, env) => handleSplitApproval(request, env) },
   "/slack": {
     method: "POST",
     handle: whenSettingsKnown((request, env) =>
