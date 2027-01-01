@@ -113,7 +113,7 @@ describe("溜め置きの上限（Issue #321）", () => {
     await f.stub.defer([statement("default-1")]);
     expect(await outboxKinds(f)).toEqual({ d1: 1 });
     const d1 = await f.stub.d1Status();
-    expect(d1.outboxLimit).toBe(10_000);
+    expect(d1.outboxLimit).toBe(100_000);
     expect(d1.dropped).toEqual({ day: "2031-01-06", overLimit: 0, throttled: 0 });
 
     f.extraVars = { DIRECTOR_ROWS_WRITTEN_LIMIT: "2000" };

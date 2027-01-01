@@ -12,7 +12,7 @@ const sentBack = (pull: ObservedPull): boolean =>
 export const green = (pull: ObservedPull | null): boolean =>
   pull !== null && [pull.ci, pull.review].every((c) => c.state === "success") && !sentBack(pull);
 
-/** 人待ちを解いてよいか。列に入っていて読まないだけで解くと、列から外れた後に同じ頭では出し直せず、上限を超えて直しが起動する */
+/** 人待ちを解いてよいか。列に入っていて読まないだけで解くと、原因が残ったまま知らせが消え、列から外れるたびに知らせ直す */
 export const passed = (pull: ObservedPull | null): boolean =>
   green(pull) && pull?.ci.unread !== true;
 

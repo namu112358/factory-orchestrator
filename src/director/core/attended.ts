@@ -9,6 +9,7 @@ import { LABELS, type LabelFlags } from "../../flow/core/labels.ts";
 import { OUTSIDE_DEADLINE_MS } from "../../flow/core/rules.ts";
 import type { Job, Phase, WaitReason } from "../../flow/core/types.ts";
 import { gatesMissing, type ObservedPull } from "../../github/core/observe.ts";
+import { countsAsTold, type Release } from "./end-wait.ts";
 import type { Stake } from "./label-of.ts";
 import { gateTellDue, UNWAIT_GAP_MS } from "./requeue.ts";
 
@@ -66,13 +67,7 @@ type Attended = ObservedPull & Required<Pick<ObservedPull, "attended">>;
 type Seen = { issue: number; labels: readonly string[]; pull: ObservedPull | null };
 
 /** 台帳の人待ちの行（plan.ts の WaitRow） */
-type Waits = readonly {
-  reason: WaitReason;
-  since: number;
-  releasedAt: number | null;
-  labelClearedAt: number | null;
-  unfinished?: boolean;
-}[];
+type Waits = readonly (Release & { reason: WaitReason; since: number; unfinished?: boolean })[];
 
 /** 台帳のうち、決めるのに使うもの（plan.ts の Ledger） */
 type Rows = {
@@ -121,7 +116,8 @@ const askedStep = <D extends Step>(d: D, idle: D, pull: Attended, now: number): 
 
 function waitedStep<D extends Step>(d: D, pull: Attended, seen: Seen, waits: Waits): Unwaited<D> {
   const solved = pull.conflict || pull.conflictPending ? null : settledWait(d, waits);
-  if (solved === null) return d;
+  // 起動を待つ間に人が止めると、回の行が無いまま state:working だけが残る
+  if (solved === null) return d.stake === "none" ? { ...d, stake: "ran" } : d;
   const labelCleared = labelGone(solved, seen.labels);
   const unwait: Unwait = { type: "unwait", issue: seen.issue, labelCleared };
   return handedBack({ ...d, ledger: [...d.ledger, unwait] }, seen, waits);
@@ -178,7 +174,7 @@ const sameTell = (w: Waits[number], stuck: StuckReason): boolean =>
  */
 function told(stuck: StuckReason, seenAt: number, { waits, closedAt }: Rows): boolean {
   return waits
-    .filter((w) => sameTell(w, stuck) && w.since > (closedAt ?? -Infinity))
+    .filter((w) => sameTell(w, stuck) && w.since > (closedAt ?? -Infinity) && countsAsTold(w))
     .some((w) => w.releasedAt === null || w.releasedAt >= seenAt);
 }
 

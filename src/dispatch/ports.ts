@@ -169,7 +169,7 @@ export function fireBudgetOf(env: object): FireBudget {
 }
 
 /**
- * オーケストレーターの SQLite の 1 日の読み書きの行の上限と、毎時のまとめに 1 行足すしきい値（無ければ Workers Free の上限と 0.8。
+ * オーケストレーターの SQLite の 1 日の読み書きの行の上限と、毎時のまとめに 1 行足すしきい値（無ければ DIRECTOR_USAGE_DEFAULTS。
  * docs/design/director.md）
  */
 export function directorUsageLimitsOf(env: object): UsageLimits {

@@ -2,7 +2,7 @@
 
 Worker を初めて配るまでに、人が用意するものです。配りそのものは [deploy.md](deploy.md)、影から書き込みありに替えるのは [live.md](live.md) にあります。
 
-初めて配るまでの準備（Worker の GitHub の環境・D1）は人の作業です。その後は、版（Release）を出したときに配られます（版の PR を人がマージする。[docs/runbooks/deploy.md](deploy.md) の「いつ配るか」。当てていないマイグレーションがあるときだけ、人の承認を待つ）。
+初めて配るまでの準備（Worker の GitHub の環境・D1）は人の作業です。その後は、版（Release）を出したときに配られます（版の PR を人がマージする。[docs/runbooks/deploy.md](deploy.md) の「いつ配るか」。データベースの変更は、そのマージの前に持ち主が見る。配りの途中では待たない）。
 
 配るのは GitHub Actions の Deploy（`.github/workflows/deploy.yml`）です。Worker の値（下の表の値・秘密の値・任意の設定）は、どれも Worker ごとの GitHub の環境に置きます。手順と名前は [docs/runbooks/deploy.md](deploy.md) にあります。下の表の値は `wrangler.jsonc` では置き換えず、環境に置きます（ワークフローが差し込んだ設定のファイルを作る）。
 
@@ -250,9 +250,9 @@ Issue dependencies は、Issue の前提（Blocked by）を外したときに、
 
 ## オーケストレーターの入ったリポジトリで、bot の名前で PR を作る（持ち主の作業・試し）
 
-下の「人と進めるセッションを、自動の回とそろえる」の手順は、このリポジトリの `AGENTS.md` とスクリプトに頼ります。`.claude/hooks/factory-pull/` のプラグインは、同じことを、手順（スキル）と `gh pr create` を止めて案内するフックで、オーケストレーターの入ったリポジトリならどこでもできるようにします。
+下の「人と進めるセッションを、自動の回とそろえる」の手順は、このリポジトリの `AGENTS.md` とスクリプトに頼ります。`.claude/hooks/factory-pull/` のプラグインは、同じことを、手順（スキル）と、`gh` や GitHub の MCP（コネクタ）での PR 作りを止めて案内するフックで、オーケストレーターの入ったリポジトリならどこでもできるようにします。
 
-**効くのは、オーケストレーターの入ったリポジトリだけです。** 配るのは組織でも、フックが PR を作るたびに Worker（`GET /installed`）に聞き、台帳に無い・App を外した・確かめられないリポジトリと、`FACTORY_WORKER_URL` の無い環境では何もしません。スキルの説明の 1 行だけは、どのリポジトリの一覧にも出ます。リポジトリを台帳に足せば効き始め、足すときの作業は増えません。
+**効くのは、オーケストレーターの入ったリポジトリだけです。** 配るのは組織でも、フックが PR を作るたびに Worker（`GET /installed`）に聞き、台帳に無い・App を外した・止めているリポジトリと、`FACTORY_WORKER_URL` の無い環境では何もしません。Worker に聞けないとき（届かない・5xx など）は、どのリポジトリでも PR 作りだけを断り、時間をおいて流し直させます。スキルの説明の 1 行だけは、どのリポジトリの一覧にも出ます。リポジトリを台帳に足せば効き始め、足すときの作業は増えません。
 
 リポジトリの `.claude/settings.json`（`extraKnownMarketplaces`・`enabledPlugins`）で有効にする形にはしません。クラウドのセッションは、信頼を確かめる画面を出せないので、リポジトリが指す配布元を足さないためです（[公式の説明](https://code.claude.com/docs/en/plugins/loading)）。手元でも、入れる操作が人ごとに要ります。
 
@@ -262,7 +262,10 @@ Issue dependencies は、Issue の前提（Blocked by）を外したときに、
    管理設定（`extraKnownMarketplaces`・`enabledPlugins`）では配りません。プロジェクトのスレッドに届くと公式の文書に書かれていないためです。claude.ai に上げたプラグインは、スレッドの始まりに入ります（[公式の説明](https://code.claude.com/docs/en/plugins/loading)）。claude.ai の「Sync from GitHub」も、非公開のリポジトリしか受けないので使いません（[公式の条件](https://claude.com/docs/plugins/org-sync)）。
 
 3. 環境ごとに、下の「人と進めるセッションを、自動の回とそろえる」の 1 と 2 の鍵と値を置きます。鍵は、どの環境でも同じ値です。環境を使える人は全員、その鍵を読め、この鍵を置いた Worker の台帳にあるリポジトリすべてに draft の PR を作れます。Worker は、だれが頼んだかを確かめません。
-4. 新しいスレッドで `claude plugin list` に `factory-pull@synced` が loaded と出ることと、小さな PR の作者が bot になることを確かめます。GitHub のコネクタのような `gh` を使わない作り方は、フックでは止まりません。
+4. 新しいスレッドで `claude plugin list` に `factory-pull@synced` が loaded と出ることと、小さな PR の作者が bot になることを確かめます。
+5. GitHub のコネクタのあるスレッドでは、コネクタで PR を作らせ、止まることも確かめます。当てるのは、名前の終わりが `__create_pull_request` の道具だけです（GitHub の公式の MCP サーバーの名前。コネクタでの名前は確かめていません）。止まらなければ、そのスレッドに出る道具の名前に、`.claude/hooks/factory-pull/hooks/hooks.json` の matcher と `.claude/hooks/factory-pull/scripts/guard.mjs` の関数 `isPullTool`（名前の始まりが `mcp__`、終わりが `__create_pull_request` かを見る）を合わせます。
+
+bot で作れないときに `gh` へ切り替える案内を無くした版（Issue #2260）を配ったら、プラグインの zip を上げ直し、上の 4 と 5 を新しいスレッドで確かめます。上げ直すまでは、前の版が `gh` での作り方を案内し続けます。
 
 このプラグインは、会話で PR の承認を頼む文とカード（道具の名前の終わりが `post_message`・`edit_message`・`request_decision`）に、「何が変わるか」「決めること」「おすすめ」のどれかが無いときも止めます。次のことに気を付けます。
 
@@ -341,4 +344,4 @@ PR の作者を bot にし、費用を PR ごとに見られるようにしま�
 4. 手元の Claude Code には、同じ環境変数と `FACTORY_PULL_KEY`・`OTEL_EXPORTER_OTLP_HEADERS`（`Authorization=Bearer <OTLP_KEY>`）を、リポジトリの外（シェルの設定など）に置きます。
 5. 新しいスレッドで小さな PR を作り、作者が bot になることと、`queries/session-costs.sql` に PR の行が出ることを確かめます。作業の種類は、セッションが `AGENTS.md` のとおりに自分で伝えるので、足す設定はありません。
 
-鍵を替えるとき（漏れたときなど）は、すべての Worker の GitHub の環境の Secrets を替えて配り、終わったらすぐに、すべてのクラウドの環境の `FACTORY_PULL_KEY`（まだネットワークの秘密の値で置いている環境は、上の 2 のとおり環境変数に移す）と、手元の Claude Code の値を替えます。Worker は 1 つずつ配られ、鍵は 1 つしか受けないので、替え終わるまでの間と、替える前に始まったスレッドでは、bot の名義で PR を作れません（401）。401 のセッションは自分で gh に切り替え、人の名義の PR を出すので、動いているスレッドには、替える前に、終わるまで PR を作らないよう伝えます。
+鍵を替えるとき（漏れたときなど）は、すべての Worker の GitHub の環境の Secrets を替えて配り、終わったらすぐに、すべてのクラウドの環境の `FACTORY_PULL_KEY`（まだネットワークの秘密の値で置いている環境は、上の 2 のとおり環境変数に移す）と、手元の Claude Code の値を替えます。Worker は 1 つずつ配られ、鍵は 1 つしか受けないので、替え終わるまでの間と、替える前に始まったスレッドでは、bot の名義で PR を作れません（401）。401 のセッションは PR を作らずに止まり、ブランチを残して、頼んだ人に伝えます。替え終わったら、新しいスレッドで同じブランチを取り出し、同じコマンドを流し直します。

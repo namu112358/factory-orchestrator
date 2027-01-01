@@ -6,6 +6,7 @@ import { MAX_BLOCKER_READS } from "../../src/reconcile/blockers.ts";
 import { runReconcile } from "../../src/reconcile/reconcile.ts";
 import { Factory } from "./support/factory.ts";
 import { FAKE_REPOSITORY } from "./support/fake-github.ts";
+import { listPage } from "./support/issue-pages.ts";
 import { clearRecords } from "./support/records.ts";
 
 const API = `https://api.github.com/repos/${FAKE_REPOSITORY}`;
@@ -34,7 +35,8 @@ async function reconcileWith({ listed, answer }: Github) {
       const found = /\/issues\/(\d+)\/dependencies\/blocked_by$/u.exec(url.pathname);
       if (found === null) {
         const page = Number(url.searchParams.get("page"));
-        return Response.json(listed.slice((page - 1) * 100, page * 100));
+        const next = listed.length > page * 100 ? page + 1 : null;
+        return listPage({ rows: listed.slice((page - 1) * 100, page * 100), next });
       }
       const number = Number(found[1]);
       asked.push(number);
