@@ -13,6 +13,7 @@ import { readAppClients } from "./core/app-clients.ts";
 import { accountName } from "./core/manifest.ts";
 import { isAdmin } from "./core/ports-input.ts";
 import { authorizeUrl, type LoginEnv, type Person, whoIs } from "./github-login.ts";
+import { handover } from "./handover-api.ts";
 import { changeLabelInstructions, listLabelInstructions } from "./label-instructions-api.ts";
 import { tryLabels } from "./label-trial-api.ts";
 import { changeLabelSetting, listLabelWrites } from "./label-write-api.ts";
@@ -387,6 +388,7 @@ const RESOURCES: Record<string, Handlers> = {
   "own-port-order": choosable(listOwnPortOrders, changeOwnPortOrder),
   merge: choosable(listReviewTargets, changeReviewTarget),
   "local-ci": choosable(localCi.list, localCi.change),
+  handover: choosable(handover.list, handover.change),
   policies: {
     list: (env, at, now) => listPolicies(env, at.who, at.account, now),
     write: (request, env, at, given) => {
