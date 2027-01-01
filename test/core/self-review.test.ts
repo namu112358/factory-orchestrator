@@ -44,6 +44,7 @@ describe("回数の上限", () => {
     const rows = pulls(3, [self("a")]);
     assert.deepEqual(selfReviewAnswer(4, rows), BOTH);
     assert.deepEqual(selfReviewAnswer(3, rows), NEITHER);
+    assert.deepEqual(selfReviewAnswer(2, rows), NEITHER, "たまった後に、設定を下げた");
     assert.deepEqual(selfReviewAnswer(0, []), NEITHER);
   });
 
@@ -65,12 +66,14 @@ describe("組になった差し戻しが 30 件たまった側", () => {
 
   it("最初の 1 回の側だけをやめる", () => {
     assert.deepEqual(answer(pulls(29, first)), BOTH);
-    assert.deepEqual(answer(pulls(30, first)), { first: false, again: true });
+    for (const count of [30, 31])
+      assert.deepEqual(answer(pulls(count, first)), { first: false, again: true });
   });
 
   it("見せ直しの側だけをやめる", () => {
     assert.deepEqual(answer(pulls(29, again)), BOTH);
-    assert.deepEqual(answer(pulls(30, again)), { first: true, again: false });
+    for (const count of [30, 31])
+      assert.deepEqual(answer(pulls(count, again)), { first: true, again: false });
   });
 
   it("直前のレビュー役は、別の clone の、組になっていない行も見る", () => {

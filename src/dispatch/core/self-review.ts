@@ -21,25 +21,33 @@ export type ReviewRow = {
 export const selfReviewLimit = (value: string | undefined): number =>
   value !== undefined && /^\d+$/u.test(value) ? Math.min(Number(value), MAX_SELF_REVIEWS) : 0;
 
+const commitOf = ({ pr, clone, head }: ReviewRow): string => JSON.stringify([pr, clone, head]);
+
+/** commit ごとの、いちばん古い行 */
+const oldestByCommit = (rows: readonly ReviewRow[]): Map<string, ReviewRow> =>
+  new Map(rows.toReversed().map((row) => [commitOf(row), row]));
+
+/** 差し戻しの後の見せ直しは、どちらの側にも数えない */
+function sideAfter(before: ReviewRow["verdict"] | undefined): keyof SelfReviewAnswer | null {
+  if (before === undefined) return "first";
+  return before === "pass" ? "again" : null;
+}
+
 /** 組と側の決め方は queries/self-review-pairs.sql と同じ（変えるときは両方を直す）。rows は古い順 */
-function countStops(rows: readonly ReviewRow[]): { first: number; again: number } {
+function countStops(rows: readonly ReviewRow[]): Record<keyof SelfReviewAnswer, number> {
+  const reviews = rows.filter((row) => row.name === "prereview");
+  const firstReviews = oldestByCommit(reviews);
+  const selfReviews = oldestByCommit(rows.filter((row) => row.name === "self-review"));
+  const isPaired = (review: ReviewRow): boolean => {
+    const own = selfReviews.get(commitOf(review));
+    return own !== undefined && own.at < review.at && firstReviews.get(commitOf(review)) === review;
+  };
   const stops = { first: 0, again: 0 };
-  const selfReviewedAt = new Map<string, number>();
-  const reviewed = new Set<string>();
   const lastVerdict = new Map<number, ReviewRow["verdict"]>();
-  for (const { pr, clone, name, verdict, head, at } of rows) {
-    const commit = JSON.stringify([pr, clone, head]);
-    if (name === "self-review") {
-      if (!selfReviewedAt.has(commit)) selfReviewedAt.set(commit, at);
-      continue;
-    }
-    const before = lastVerdict.get(pr);
-    const paired = !reviewed.has(commit) && (selfReviewedAt.get(commit) ?? at) < at;
-    if (paired && verdict === "stop" && before !== "stop") {
-      stops[before === undefined ? "first" : "again"] += 1;
-    }
-    reviewed.add(commit);
-    lastVerdict.set(pr, verdict);
+  for (const review of reviews) {
+    const side = sideAfter(lastVerdict.get(review.pr));
+    if (side !== null && review.verdict === "stop" && isPaired(review)) stops[side] += 1;
+    lastVerdict.set(review.pr, review.verdict);
   }
   return stops;
 }
