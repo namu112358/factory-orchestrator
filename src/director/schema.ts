@@ -21,6 +21,7 @@ import {
 } from "../slack/human-entries.ts";
 import { initAxiomCountsTable } from "../telemetry/axiom-counts.ts";
 import { addOutboxColumns, initOutboxSideTables, initOutboxTable } from "./outbox.ts";
+import { initRemakeTable } from "./remake-store.ts";
 
 const FIRST_TABLES = `
       CREATE TABLE IF NOT EXISTS deliveries (
@@ -49,6 +50,7 @@ export function initDirectorSchema(sql: SqlExec): void {
   initOutboxSideTables(sql);
   initD1WritesTable(sql);
   initAxiomCountsTable(sql);
+  initRemakeTable(sql);
 }
 
 // 前からあるオーケストレーターの表に、列を足す（行は壊さない）

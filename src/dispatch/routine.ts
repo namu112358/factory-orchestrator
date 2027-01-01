@@ -3,6 +3,7 @@ import { withInstructions } from "../flow/core/assess-guide.ts";
 import { waitingKinds } from "../flow/core/change-class.ts";
 import { FLOW } from "../flow/core/flow.ts";
 import { leftoversNote } from "../flow/core/leftovers.ts";
+import { pairable } from "../flow/core/pair-mode.ts";
 import { parseSplitPlan, type SplitPlan } from "../flow/core/split.ts";
 import { ASSESS_GUIDE, JOB_GUIDES } from "../flow/guides.ts";
 import { UNCOUNTED_STATUSES } from "../github/core/commit-status.ts";
@@ -13,6 +14,7 @@ import { reject, rejectJson } from "../ingest/rejection.ts";
 import { claimBranch, claimTools, type Naming, safeBranch } from "../repository/core/naming.ts";
 import { labelInstructionsOf } from "../repository/label-instructions.ts";
 import { namingOf } from "../repository/naming.ts";
+import { readPairMode } from "../repository/pair-mode.ts";
 import { chosenApprovalMode, chosenMergeMode } from "../repository/repository.ts";
 import { directorOf } from "../repository/scope.ts";
 import { sha256, type ClaimResult } from "./claim-store.ts";
@@ -86,11 +88,12 @@ async function claimUnlessPaused(
  * 取れなくても 200（「何もせずに終える」を返す）。
  * 取れたら、手順の文（`guides`。docs/jobs/ のファイル名 → 中身）も返す。Routine は、リポジトリの docs/jobs/ ではなく、これを読む。
  * 仕事の手順は互いを参照するので、仕事ごとに絞らず全部を返す（Routine は答えをファイルに置き、要る手順だけを取り出して読む）。
- * auto_scope: 自動で進める危険度・手間の上限。実装の回が、見立てより重いと分かったときに止まる線にする（docs/jobs/implement.md）。
+ * auto_scope: 自動で進める危険度・手間の上限。整えの回が人に渡す線と、実装の回が、見立てより重いと分かったときに止まる線にする（docs/jobs/refine.md・implement.md）。
  * merge_mode: 慎重型（hitl）か自律型（hotl）か。迷ったときに、人に聞くか AI が決めるかを分ける（docs/jobs/doubt.md）。
  * approval_kinds: 今の設定で持ち主の Approve を待つ区分。merge_mode では「レビューする対象」の段を見分けられないので、問いと解説を付けるかはこれで決める（docs/jobs/approve.md）。
  * explainer: `/done` の pull_request で explainer（図解の解説）を受けられる印。知らない版は、知らない項目の付いた `/done` を断るので、手順書はこれを見てから送る。
  * accepts_remaining: `/done` の remaining を受けられる印。残りの中身は、別の名前（remaining）で渡せるように空けてある。
+ * pair: 2 体で実装してよいか。設定と仕事だけで決め、Issue のラベル（pair:*）は手順書が読む（docs/design/routines.md の「2 体で実装する設定」）。
  * pr_creator: app なら、Routine は PR を作らず、`/done` の pull_request で渡す（オーケストレーターの App が作る。src/dispatch/core/open-pull.ts）。
  */
 export async function handleClaim(request: Request, env: Env): Promise<Response> {
@@ -113,7 +116,11 @@ export async function handleClaim(request: Request, env: Env): Promise<Response>
   });
   return json(
     result.claimed
-      ? { ...workOf(input, result, request.url, env), guides: await guidesOf(env) }
+      ? {
+          ...workOf(input, result, request.url, env),
+          pair: pairable(result.job) && (await readPairMode(env)),
+          guides: await guidesOf(env),
+        }
       : { claimed: false, action: "exit" },
   );
 }
@@ -169,7 +176,7 @@ function workOf(
       uncounted: uncountedForFix(naming, (env as OpenPullEnv).GITHUB_APP_ID),
       uncounted_statuses: UNCOUNTED_STATUSES,
     },
-    auto_scope: FLOW.scope.auto,
+    auto_scope: FLOW.scope[result.autoLine ?? "auto"],
     merge_mode: chosenMergeMode(env) ?? "hitl",
     approval_kinds: waitingKinds(chosenApprovalMode(env) ?? "behavior"),
   };

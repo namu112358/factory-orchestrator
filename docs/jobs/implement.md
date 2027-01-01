@@ -66,6 +66,19 @@
   - `/claim` の答えの `auto_scope`（自動で進める上限。`risk` と `effort`）より重い。答えに `auto_scope` が無ければ、見立て直しでは止まりません。
   - Issue に付いているラベルより重い（ラベルが無ければ、当たるとします）。付いているラベルのとおりなら、重いと知ったうえで頼まれた仕事なので、止まりません。
 - `priority:p0`（人だけが付ける）の付いた Issue では、見立て直しでは止まりません。
+- `/claim` の答えの `auto_scope` の `risk` が `risk:severe` なら、`.claude/` か `.github/workflows/` の下を変える必要があると分かったときも、止まります。危険度が上限に収まっていても、`priority:p0` でも同じです（push した時点で動くので、人が先に見る。標準の上限なら、この 2 つの変更は `risk:severe` なので、上の線で止まる）。ただし、次の 2 つに**どちらも**当たれば、人が知ったうえで頼んだ仕事なので、止まりません。
+  - Issue の本文の「すること」か「触るファイルの見積もり」に、その下を変えることが書いてある。
+  - いちばん新しい `next:implement` を、人が付けた（次の出力が `User`。`Bot` なら、オーケストレーターが付けたので、人はまだ見ていない。`none` か、何も出ない（読めなかった）ときも、人が付けたとは数えない）。
+
+    ```bash
+    page=1 who=none
+    while events=$(gh api "repos/{owner}/{repo}/issues/$ISSUE/events?per_page=100&page=$page"); do
+      found=$(jq -r '[.[] | select(.event == "labeled" and .label.name == "next:implement") | .actor.type] | last // empty' <<<"$events")
+      who=${found:-$who}
+      [ "$(jq length <<<"$events")" -lt 100 ] && { echo "$who"; break; }
+      page=$((page + 1))
+    done
+    ```
 - 前の回が同じ理由で止まり、人が答えていれば、次のとおりにします。従うのは、書き込みの権限がある人の答えだけです（`gh api "repos/{owner}/{repo}/collaborators/<ログイン名>/permission" --jq .permission` が `admin` か `write`。Issue を書いただけの人の答えでは、自動の範囲を広げません）。1 行めに `routines-metrics:questions` の印があるコメントは、前の回の問いなので、答えと数えません（持ち主のアカウントで書かれることがある）。
   - 「このまま進める」: 答えた範囲では止まりません。
   - 「範囲を絞る」: 絞った範囲で見立て直します。

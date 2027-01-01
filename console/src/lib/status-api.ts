@@ -45,6 +45,8 @@ const statusSchema = v.object({
       last_fired_at: v.nullable(v.number()),
       /** 見直しが全部止まっているとき、動き出す見込みの時刻 */
       stopped_until: v.nullable(v.number()),
+      /** 直近の毎時の読み取りで、開いている Issue の一覧を最後まで読めなかった */
+      list_unread: v.boolean(),
       issues: v.array(standingSchema),
     }),
   ),

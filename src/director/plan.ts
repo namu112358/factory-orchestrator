@@ -342,7 +342,7 @@ export class PlanEngine {
         return;
       }
       this.observer.noteOwner(issue, read.observed, started);
-      handOver(this.sql, this.ensure(issue), read.observed);
+      handOver(this.sql, this.ensure(issue), read.observed, this.settings());
       this.decider.decide(read, read.observed, { issue, cause, now, timing });
       keepStamp(this.sql, issue, stamp);
     });

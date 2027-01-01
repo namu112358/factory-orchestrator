@@ -1,8 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 
-import { usageView, type OpRows, type UsageView } from "../d1/core/sql-usage.ts";
 import { D1Health } from "../d1/d1-health.ts";
-import { meterMethods, SqlMeter, type SqlExec } from "../d1/sql-meter.ts";
+import { meterMethods, SqlMeter, type MeterUsage, type SqlExec } from "../d1/sql-meter.ts";
 import { ThrottleGate, type ThrottleView } from "../d1/throttle-gate.ts";
 import { AccountRestStore } from "../dispatch/account-rest-store.ts";
 import {
@@ -64,12 +63,14 @@ import {
 } from "./contract.ts";
 import { earliest, nextAlarmAt } from "./core/alarm.ts";
 import { CheckWindows } from "./core/check-windows.ts";
+import type { Remake, RemakeMove, RemakeSource } from "./core/remake.ts";
 import { D1WriteError, Outbox } from "./outbox.ts";
 import { knownGates } from "./plan-gates.ts";
 import { ownerSignals } from "./plan-owner.ts";
-import { claimOwnerOf, withAssessed } from "./plan-views.ts";
+import { claimViews, withAssessed } from "./plan-views.ts";
 import { PlanEngine, type PlanView, type SweepCount, type SweepList } from "./plan.ts";
 import type { OutboxRecord } from "./records.ts";
+import { RemakeStore } from "./remake-store.ts";
 import { initDirectorSchema } from "./schema.ts";
 import { DirectorScope } from "./scope.ts";
 
@@ -107,6 +108,7 @@ export class Director extends DurableObject<Env> {
   private readonly outbox: Outbox;
   private readonly axiom: AxiomCountStore;
   private readonly permissions: ReviewerPermissions;
+  private readonly remakes: RemakeStore;
   private readonly afk = new AfkStore(() => ({
     sql: this.sql,
     db: this.scope.env.DB,
@@ -172,6 +174,7 @@ export class Director extends DurableObject<Env> {
     this.outbox = Director.outboxOf(this);
     this.axiom = new AxiomCountStore(this.meter.sql);
     this.permissions = new ReviewerPermissions(this.meter.sql);
+    this.remakes = new RemakeStore(this.meter.sql, () => this.planner);
     initDirectorSchema(this.sql);
     this.planner.init();
     // 作り直された後の最初の呼び出し（アラームを含む）の前に、見直しの待ちに合うアラームを掛け直す
@@ -221,7 +224,7 @@ export class Director extends DurableObject<Env> {
       runOwner: (issue) => self.owners.runOwner(issue),
       accountRest: () => self.accountRest,
       pulls: () => self.pulls,
-      claimOwner: (claim) => claimOwnerOf(self.meter.sql, claim),
+      ...claimViews(self.meter.sql),
     });
   }
 
@@ -599,6 +602,21 @@ export class Director extends DurableObject<Env> {
     return promiseOf(() => this.planner.waitingRun(issue));
   }
 
+  /** 人の名義の PR を作り直す行を、元を閉じる前に書く（docs/design/director.md の「人の名義の PR を作り直す途中」） */
+  beginRemake(source: RemakeSource): Promise<Remake> {
+    return this.written((now) => this.remakes.begin(source, now));
+  }
+
+  /** 作り直しの段階を進めるか、終える。進めない段階なら null */
+  moveRemake(pr: number, to: RemakeMove): Promise<Remake | null> {
+    return this.written((now) => this.remakes.move(pr, to, now));
+  }
+
+  /** 作り直しの途中の行（読むだけ） */
+  remakesUnderway(): Promise<Remake[]> {
+    return promiseOf(() => this.remakes.underway());
+  }
+
   /**
    * Axiom へ流した数に足す（受け口は 1 回の受け取りにつき 1 回、受け手は 1 つの batch につき 1 回呼ぶ）。
    * 足す分が全部 0 なら書かない。負・整数でない値は 0 として扱う（core の axiomDelta）
@@ -767,19 +785,11 @@ export class Director extends DurableObject<Env> {
    * 今日（UTC）の SQLite の読み書きの行と、上限に対する割合・しきい値（`GET /state` の `sqlUsage` と毎時のまとめが読む）。
    * 読むこと自体も今日の数えに入る
    */
-  sqlUsage(): Promise<
-    UsageView & { alertRatio: number; byOp: Record<string, OpRows>; throttle: ThrottleView }
-  > {
-    return promiseOf(() => {
-      const limits = directorUsageLimitsOf(this.scope.env);
-      const today = this.meter.today();
-      return {
-        ...usageView(today.day, today.rowsRead, today.rowsWritten, limits),
-        alertRatio: limits.alertRatio,
-        byOp: today.ops,
-        throttle: this.throttle.view(this.now()),
-      };
-    });
+  sqlUsage(): Promise<MeterUsage & { throttle: ThrottleView }> {
+    return promiseOf(() => ({
+      ...this.meter.usage(directorUsageLimitsOf(this.scope.env)),
+      throttle: this.throttle.view(this.now()),
+    }));
   }
 
   /**
