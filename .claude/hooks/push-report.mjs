@@ -12,6 +12,8 @@ import { dirname, join } from "node:path";
 import { activeBranches, activities, lastActiveAt } from "./activity-record.mjs";
 import { findings, git, loggedBranches, storeDir, storeId } from "./findings.mjs";
 import { isMain, isOutward, readInput } from "./owner-guard.mjs";
+import { RECORD_NAME } from "./prereview-record.mjs";
+import { NAME as SELF_REVIEW } from "./self-review.mjs";
 
 const COMMENTS_PER_PAGE = 100;
 /**
@@ -225,6 +227,15 @@ const hasNews = ({ sent, all, active }, activeAt) =>
   (sent.active.to !== active.length && Date.now() - activeAt < ACTIVE_MS);
 
 /**
+ * レビュー役の返事より前に、自己レビューの指摘を公開しない（レビュー役は PR のコメントを読める）
+ * @param {readonly Finding[]} all
+ */
+function published(all) {
+  const reviewed = all.findLastIndex((f) => f.kind === "review" && f.name === RECORD_NAME);
+  return all.filter((f, i) => f.name !== SELF_REVIEW || i < reviewed);
+}
+
+/**
  * @param {string} root
  * @param {typeof ghApi} api
  * @returns {string[]} 送れなかったブランチ（PR がまだ無いブランチは含まない）
@@ -249,7 +260,7 @@ export function report(root, api = ghApi) {
     const { number } = pulls[0];
     const start = (/** @type {Range} */ range) => (sent.number === number ? range.from : range.to);
     const [from, activeFrom] = [start(sent), start(sent.active)];
-    const body = commentBody(all.slice(from), marker, active.slice(activeFrom));
+    const body = commentBody(published(all.slice(from)), marker, active.slice(activeFrom));
     if (!upsert(api, path, number, { marker, body })) return true;
     mkdirSync(dirname(file), { recursive: true });
     const next = { from: activeFrom, to: active.length };

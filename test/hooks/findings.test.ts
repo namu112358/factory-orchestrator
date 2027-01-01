@@ -497,6 +497,26 @@ describe("PR のコメント（push-report）", () => {
     assert.match(body, /\| レビュー（prereview） \| 1 \|\n\| レビュー（self-review） \| 1 \|/u);
   });
 
+  it("自己レビューは、レビュー役の返事が来るまで載せず、来たら元の時刻のまま載せる", () => {
+    const { dir, head } = fakeRepo();
+    const github = fakeGithub();
+    record(dir, "work", check("前の検査"));
+    record(dir, "work", { ...check("自分で見た"), kind: "review", name: "self-review", head });
+    record(dir, "work", check("後の検査"));
+    assert.deepEqual(report(dir, github.api), []);
+    assert.match(github.comments[1].body, /前の検査[^]*後の検査/u);
+    assert.doesNotMatch(github.comments[1].body, /自分で見た|self-review/u);
+    prereview.handle(stopEvent(reply("stop", head)), dir);
+    assert.deepEqual(report(dir, github.api), []);
+    const { at } = findings(dir, "work")[1];
+    assert.ok(
+      github.comments[1].body.includes(
+        `レビュー（self-review）・突き返し・${head.slice(0, 7)}・${at}`,
+      ),
+    );
+    assert.match(github.comments[1].body, /自分で見た[^]*src\/a\.ts:1/u);
+  });
+
   it("時間は回数に数えず、中身が上限まであっても GitHub の上限に収まるだけ載せる", () => {
     const time = {
       kind: "time",
