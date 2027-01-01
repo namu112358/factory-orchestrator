@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
+import { parseLimitChange } from "../../src/console/core/limits.ts";
+import { DEFAULT_FIRE_BUDGET } from "../../src/dispatch/core/fire-budget.ts";
 import LIMITS from "../../src/flow/core/limits.json" with { type: "json" };
 import { limitErrors } from "../../src/flow/core/limits.ts";
 import * as rules from "../../src/flow/core/rules.ts";
+import { NET_LIMIT } from "../../src/reconcile/core/reconcile.ts";
 import { ENV_NAMES } from "../../src/repository/core/env-names.ts";
 
 const ENV = ENV_NAMES.map((e) => e.name);
@@ -105,4 +108,20 @@ it("移した上限の値が、移す前と同じ", () => {
       REQUEUE_HOLD_MS: 10 * MIN,
     },
   );
+});
+
+// 読みの残りの 40%・10% は、test/core/read-hold.test.ts が境目の残りの数で確かめる
+it("起動の回数・突き合わせの網・管理画面で選べる数が、移す前と同じ", () => {
+  assert.deepEqual(DEFAULT_FIRE_BUDGET, {
+    limit: 30,
+    windowMs: 60 * MIN,
+    holdRefineAt: 10,
+    holdImplementAt: 4,
+    accountLimit: 100,
+  });
+  assert.equal(NET_LIMIT, 50);
+  const asked = (limit: number) =>
+    parseLimitChange({ repository: "acme/app", kind: "implement", limit, shown: 3 });
+  assert.equal(asked(10)?.limit, 10);
+  assert.equal(asked(11), null);
 });

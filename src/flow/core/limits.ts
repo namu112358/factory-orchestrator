@@ -18,6 +18,15 @@ const LIMIT_IDS = [
   "max-blocked",
   "fire-wait",
   "requeue-hold",
+  "fire-per-port",
+  "fire-window",
+  "fire-hold-refine",
+  "fire-hold-implement",
+  "fire-per-account",
+  "read-floor-calm",
+  "read-floor-urgent",
+  "net-per-sweep",
+  "console-wip-choice",
 ] as const;
 type LimitId = (typeof LIMIT_IDS)[number];
 
