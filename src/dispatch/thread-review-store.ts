@@ -1,6 +1,6 @@
+import type { WriterKind } from "../github/core/review-threads.ts";
 import { repositoryOf } from "../repository/repository.ts";
 import type { Kept } from "./core/kept-text.ts";
-import type { WriterKind } from "./core/review-threads.ts";
 import type { KeptTexts } from "./core/thread-judge.ts";
 import { REPLACED, type Reviewed } from "./core/thread-review.ts";
 import type { JudgeFailure } from "./judge-failure.ts";

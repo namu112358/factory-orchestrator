@@ -1,6 +1,6 @@
+import type { ThreadNow } from "../../github/core/review-threads.ts";
 import { READ_TOOL_NAME, readingSteps } from "./ask-reading.ts";
 import type { Changes } from "./later-changes.ts";
-import type { ThreadNow } from "./review-threads.ts";
 import { isReplyOf, type Verdict } from "./thread-post.ts";
 import {
   answersOf,
