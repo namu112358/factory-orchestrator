@@ -106,7 +106,7 @@ describe("開いている PR で、設定に無いチェックが終わった", 
     expect(await reviews(issue), "後の完了は、次の 1 回").toBe(before + 2);
   });
 
-  it("会話で進めた draft の PR も見直す。Ready なら見直さない", async () => {
+  it("会話で進めた PR も、draft でも Ready でも見直す", async () => {
     const f = await Factory.create("live");
     for (const [pr, draft] of [
       [8111, true],
@@ -119,7 +119,7 @@ describe("開いている PR で、設定に無いチェックが終わった", 
       const before = await reviews(pr);
       await completed(f, pr, { failed: true });
       await f.advance(2 * MIN);
-      expect((await reviews(pr)) - before, String(pr)).toBe(draft ? 1 : 0);
+      expect((await reviews(pr)) - before, String(pr)).toBe(1);
     }
   });
 

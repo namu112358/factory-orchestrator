@@ -28,6 +28,7 @@ import {
   gatesOf,
   lastMoveOf,
   latest,
+  queueRunOf,
   stateOf,
   withExtra,
 } from "./check-state.ts";
@@ -82,6 +83,7 @@ type FieldValues = Readonly<Record<string, string | number | null>>;
  * オーケストレーターが入れる）。outside: 直しを受け持てない PR（向き先が土台でないなど。直しの途中で積み直されることもある）。
  * ready: Ready にしてよい draft（検査とレビューが通り、門のチェックが欠けていない。読まなければ無い）。会話で進めた PR の
  * gateMissing は、検査とレビューが通ったときだけ入れる。unfinished: 検査かレビューが付かない・終わらないので Ready にできない
+ * （Ready の後は、落ちたものも含めて通っていないチェックが残った。列に入っている間は立てず、ready だけを false にする）
  */
 export type ObservedPull = {
   number: number;
@@ -383,9 +385,8 @@ export function readChecks(
   gateMissing: string[];
   bodyOnly: boolean;
 } {
-  const counted = countedRuns(json, naming);
-  const { runs } = counted;
-  const queue = latest(runs.filter((r) => isQueueCheck(r.name, naming.mergeQueue)))[0];
+  const { runs, ...counted } = countedRuns(json, naming);
+  const queue = queueRunOf(runs, naming.mergeQueue);
   const exit = queueExit(queue?.output.title, naming.mergeQueue);
   const named = ciOf(runs, naming);
   const [extraRuns, unread] = countsExtra(draft, queue) ? [counted.extra, []] : [[], counted.extra];
