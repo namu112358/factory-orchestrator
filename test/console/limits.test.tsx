@@ -49,6 +49,7 @@ const statusAnswer = (issues: unknown[], read_at: number | null = 1_800_000_000_
       read_at,
       last_fired_at: null,
       stopped_until: null,
+      list_unread: false,
       issues,
     },
   ],
