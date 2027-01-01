@@ -98,6 +98,7 @@ class ReviewGithub {
       files: Object.entries(files).map(([filename, patch]) => ({
         filename,
         status: "modified",
+        sha: patch,
         patch,
       })),
     });
@@ -190,6 +191,18 @@ describe("Approve の後に commit が足されたとき", () => {
     github.changes[HEAD] = { "src/a.ts": "@@ -9 +9,2 @@\n c()\n+1" };
     await push(f);
     expect(github.writes).toEqual([]);
+  });
+
+  it("足した行を、前後の行が同じ別の場所へふつうの commit で移せば外し、中身が同じなら残す", async () => {
+    const same = await setUp();
+    await push(same.f);
+    expect(same.github.writes).toEqual([]);
+
+    const { f, github } = await setUp();
+    github.changes[HEAD] = { "src/a.ts": "@@ -9 +9,2 @@\n b()\n+1" };
+    await push(f);
+    expect(github.writes).toEqual(DONE);
+    expect(github.messages[0]).toContain("`src/a.ts`");
   });
 
   it("衝突を解いた取り込みで中身が変われば、外す", async () => {
