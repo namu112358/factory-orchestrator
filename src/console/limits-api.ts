@@ -48,10 +48,12 @@ export async function readLimits(env: PortsEnv, who: Session, account: string) {
 export const listLimits = (env: PortsEnv, who: Session, account: string): Promise<ApiAnswer> =>
   whenReady(async () => {
     const [{ rows, base }, manages] = await readManaged(env, who, account, readLimits);
+    const { total, known } = totalLimitOf(base);
     return {
       status: 200,
       body: {
-        total: totalLimitOf(base),
+        total,
+        total_known: known,
         // 設定の中身は返さない（ここに要らない値が入っている）
         repositories: rows.map(({ settings, ...shown }) => ({
           ...shown,

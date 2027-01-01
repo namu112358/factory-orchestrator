@@ -13,6 +13,8 @@ export type Slots = {
   used: Count;
   limit: Count;
   free: Count;
+  /** 空きが null なのは、全体の上限がまだ伝わっていないから（待てば分かる） */
+  checking: boolean;
   /** すべての仕事と人を合わせた上限（無ければ null） */
   total: number | null;
   /** 自分のほかに動いている人と、その数 */
@@ -50,7 +52,7 @@ function limitsOf({ status, limits, own }: Given): (kind: Slot) => Count {
 
 /** ログインした人の枠。使っている数の数え方は「動かし方と枠」の画面と同じ（API の slot） */
 export function slotsOf(given: Given): Slots {
-  const { status, me, limits } = given;
+  const { status, me, limits, own } = given;
   const running = status.issues.filter((issue) => issue.slot !== null);
   const mine = running.filter((issue) => isMine(issue, me));
   const people = Map.groupBy(
@@ -60,11 +62,12 @@ export function slotsOf(given: Given): Slots {
   const total = limits?.total ?? null;
   const left = total === null ? Infinity : total - running.length;
   const known = status.read_at !== null;
+  const checking = known && own !== undefined && limits?.total_known === false;
   const limitOf = limitsOf(given);
   const lanes = WORKS.map(({ kind, title }): Lane => {
     const used = known ? mine.filter((issue) => issue.slot === kind).length : null;
     const limit = limitOf(kind);
-    const free = used === null || limit === null ? null : atMost(limit - used, left);
+    const free = checking || used === null || limit === null ? null : atMost(limit - used, left);
     return { kind, title, used, limit, free };
   });
   return {
@@ -72,6 +75,7 @@ export function slotsOf(given: Given): Slots {
     used: known ? mine.length : null,
     limit: sum(lanes.map((lane) => lane.limit)),
     free: atMost(sum(lanes.map((lane) => lane.free)), left),
+    checking,
     total,
     others: [...people].map(([name, issues]) => [name, issues.length]),
   };
