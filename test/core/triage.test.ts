@@ -196,7 +196,7 @@ describe("2 体で実装するかのラベル（pair:use・pair:skip）", () => 
     excluded: excluded(names),
     assessed: assessed(names),
     autoRefinable: autoRefinable(names),
-    handsOver: handsOver(names),
+    handsOver: [handsOver(names, "auto"), handsOver(names, "wide")],
     heavier: heavier(names, ["risk:minor", "effort:low"]),
     lane: refineLaneOf(names),
     ranks: [queueRank(names, true), queueRank(names, false)],

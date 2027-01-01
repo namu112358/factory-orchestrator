@@ -2,7 +2,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { wideNote } from "../../src/flow/core/wide-note.ts";
-import { Factory } from "./support/factory.ts";
+import { factory, MEMBER, opened, STANDARD, STRANGER, WIDE } from "./support/auto-stage.ts";
+import type { Factory } from "./support/factory.ts";
 import { HOUR } from "./support/inputs.ts";
 import { fires, label, poke, sweepOver } from "./support/plan-flow.ts";
 import { clearRecords } from "./support/records.ts";
@@ -19,24 +20,6 @@ afterEach(() => {
 const HEAVY = { risk: "risk:severe", effort: "effort:high", priority: "priority:p2" };
 const AUTO = { risk: "risk:moderate", effort: "effort:medium" };
 const WIDER = { risk: "risk:severe", effort: "effort:high" };
-const MEMBER = { login: "member", association: "MEMBER" };
-const STRANGER = { login: "stranger", association: "NONE" };
-
-/** 台帳の行を重ねた後の環境変数。directorName は、行があることの印 */
-const WIDE = { MERGE_MODE: "high-risk", AUTO_START_PER_DAY: "9", directorName: "main" };
-const STANDARD = { ...WIDE, MERGE_MODE: "behavior" };
-
-async function factory(vars: Record<string, string>): Promise<Factory> {
-  const f = await Factory.create("live");
-  f.extraVars = vars;
-  return f;
-}
-
-async function opened(f: Factory, issue: number, author = MEMBER, labels: string[] = []) {
-  f.github.authors.set(issue, author);
-  await label(f, issue, labels);
-  await f.settle();
-}
 
 /** 整えの回を取って refined で終える。/claim の答えの auto_scope を返す */
 async function refined(f: Factory, issue: number, seen = HEAVY): Promise<unknown> {
