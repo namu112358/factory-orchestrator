@@ -118,19 +118,21 @@ phases(phase, sort_order) AS (
   VALUES
     ('refine-wait', 1),
     ('refining', 2),
-    ('implement-wait', 3),
-    ('implementing', 4),
-    ('review-wait', 5),
-    ('approve-wait', 6),
-    ('fix-wait', 7),
-    ('fixing', 8),
-    ('human-wait', 9),
-    ('human-driven', 10)
+    ('research-wait', 3),
+    ('researching', 4),
+    ('implement-wait', 5),
+    ('implementing', 6),
+    ('review-wait', 7),
+    ('approve-wait', 8),
+    ('fix-wait', 9),
+    ('fixing', 10),
+    ('human-wait', 11),
+    ('human-driven', 12)
 ),
 keys AS (
   SELECT phase, NULL AS wait, sort_order FROM phases
   UNION
-  SELECT 'human-wait', wait, 9
+  SELECT 'human-wait', wait, 11
   FROM changes
   WHERE phase = 'human-wait' AND wait IS NOT NULL
 )

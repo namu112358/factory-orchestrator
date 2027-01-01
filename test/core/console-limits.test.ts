@@ -37,8 +37,9 @@ describe("管理画面で、今どの数に入っているか（slotOf）", () =
 describe("着手を待っている Issue が、始まるとどの数に入るか（waitSlotOf）", () => {
   it("着手の待ちだけに入り、オーケストレーターの種類の分け方と同じ", () => {
     for (const phase of PHASES) {
-      const refine = phase === "refine-wait";
-      const job = refine ? "refine" : "implement";
+      const refine = phase === "refine-wait" || phase === "research-wait";
+      const waiting = phase === "research-wait" ? "research" : "refine";
+      const job = refine ? waiting : "implement";
       const plan = { issue: 1, phase, job, rank: 0, lane: "scope" } as unknown as Plan;
       const state = gateState(plan, { runs: [], waits: [] } as never);
       const want = refine || phase === "implement-wait" ? slotKindOf(state) : null;

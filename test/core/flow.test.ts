@@ -178,6 +178,7 @@ describe("flow.json から作る値", () => {
   it("仕事ごとに受ける終わり方", () => {
     const fits = (job: (typeof JOBS)[number]) => DONE_OUTCOMES.filter((o) => outcomeFits(job, o));
     assert.deepEqual(fits("refine"), ["refined", "refined-interactive", "blocked", "failed"]);
+    assert.deepEqual(fits("research"), ["blocked", "failed"]);
     assert.deepEqual(fits("implement"), ["pr-created", "blocked", "failed"]);
     assert.deepEqual(fits("fix"), ["fixed", "blocked", "failed"]);
     assert.deepEqual(fits("rereview"), ["pr-created", "blocked", "failed"]);

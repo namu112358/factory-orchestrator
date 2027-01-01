@@ -456,6 +456,7 @@ describe("口の種類（refine・implement。Issue #129）", () => {
 
   it("仕事の種類: refine はリファインメント、実装・直し・レビューの起こし直しは implement", () => {
     assert.equal(portKindOf("refine"), "refine");
+    assert.equal(portKindOf("research"), "refine", "調査はリファインメントの口");
     for (const job of ["implement", "fix", "rereview"] as const) {
       assert.equal(portKindOf(job), "implement", job);
     }

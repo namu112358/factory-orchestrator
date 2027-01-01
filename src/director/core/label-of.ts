@@ -148,37 +148,29 @@ function humanWaitLabel(wait: WaitKind | null, sink: Sink, stake: Stake): LabelW
   return set(sink.wait[wait], stake === "merged" ? [LABELS.implement] : []);
 }
 
+/** 状態だけで決まるもの（人待ちと人が進めているは、理由と回のかかわりで決める） */
+const LABEL_OF: Readonly<Record<Exclude<Phase, "human-wait" | "human-driven">, LabelWant>> = {
+  "refine-wait": set(null),
+  refining: set(LABELS.working, [LABELS.refine]),
+  "research-wait": set(null),
+  researching: set(LABELS.working),
+  "implement-wait": set(null),
+  implementing: set(LABELS.working),
+  "review-wait": set(LABELS.working),
+  "approve-wait": set(LABELS.working),
+  "fix-wait": set(LABELS.working),
+  fixing: set(LABELS.working),
+  done: set(null, [LABELS.refine, LABELS.implement, LABELS.human]),
+};
+
 export function labelOf(
   phase: Phase,
   wait: WaitKind | null,
   sink: Sink = LABEL_SINK,
   stake: Stake = "none",
 ): LabelWant {
-  switch (phase) {
-    case "refine-wait":
-    case "implement-wait": {
-      return set(null);
-    }
-    case "refining": {
-      return set(LABELS.working, [LABELS.refine]);
-    }
-    case "implementing":
-    case "review-wait":
-    case "approve-wait":
-    case "fix-wait":
-    case "fixing": {
-      return set(LABELS.working);
-    }
-    case "human-wait": {
-      return humanWaitLabel(wait, sink, stake);
-    }
-    case "human-driven": {
-      return afterRuns(stake);
-    }
-    case "done": {
-      return set(null, [LABELS.refine, LABELS.implement, LABELS.human]);
-    }
-  }
+  if (phase === "human-wait") return humanWaitLabel(wait, sink, stake);
+  return phase === "human-driven" ? afterRuns(stake) : LABEL_OF[phase];
 }
 
 export type Write =
