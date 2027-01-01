@@ -41,6 +41,15 @@ function threadsUnread(answer: unknown): Unknown {
   return new Unknown(type === null ? reason : `${reason}: ${type}`);
 }
 
+/** スレッドの 1 ページ。読めないものや、ほかの commit のものが混ざれば不明 */
+function wholePageOf(answer: unknown, headSha: string) {
+  const page = threadsPageOf(answer);
+  if (page === null) throw threadsUnread(answer);
+  if (page.headSha !== headSha) throw new Unknown("読む間に頭の commit が替わりました");
+  if (page.unreadable > 0) throw new Unknown("最後まで読めないスレッドがあります");
+  return page;
+}
+
 /** 未解決のスレッドの全部。欠けがあれば不明（どれに返信が無いかを言い切れない） */
 async function readThreads(
   { number, headSha }: Pick<ObservedPull, "number" | "headSha">,
@@ -54,10 +63,7 @@ async function readThreads(
       query: REVIEW_THREADS_QUERY,
       variables,
     });
-    const page = threadsPageOf(data);
-    if (page === null) throw threadsUnread(data);
-    if (page.headSha !== headSha) throw new Unknown("読む間に頭の commit が替わりました");
-    if (page.unreadable > 0) throw new Unknown("最後まで読めないスレッドがあります");
+    const page = wholePageOf(data, headSha);
     threads.push(...page.threads);
     after = page.next;
   } while (after !== null);
@@ -89,6 +95,19 @@ const readComments = (
     return { rows: data, link: headers.link };
   });
 
+/** 本文の指摘への返信。指摘が無ければ読まない */
+async function readReplies(
+  number: number,
+  bodies: readonly { at: number }[],
+  reader: RepositoryClient,
+) {
+  if (bodies.length === 0) return [];
+  const since = Math.min(...bodies.map((b) => b.at));
+  const replies = bodyRepliesOf(await readComments(number, since, reader));
+  if (replies === null) throw new Unknown("コメントの答えを読めません");
+  return replies;
+}
+
 /** 書き込みの権限がある人。1 人でも聞けなければ不明（権限のある人の指摘や返信を、無いものと読まない） */
 async function writersAmong(
   logins: readonly string[],
@@ -113,13 +132,7 @@ async function readUnanswered(target: Target, judge: Judge, reading: Reading) {
   const bodies = bodyFindingsOf(target.reviews ?? (await readReviews(target.number, reader)));
   if (bodies === null) throw new Unknown("レビューの答えを読めません");
   const threads = await readThreads(target, reader);
-  const replies =
-    bodies.length === 0
-      ? []
-      : bodyRepliesOf(
-          await readComments(target.number, Math.min(...bodies.map((b) => b.at)), reader),
-        );
-  if (replies === null) throw new Unknown("コメントの答えを読めません");
+  const replies = await readReplies(target.number, bodies, reader);
   const logins = [...threadLoginsToAsk(threads), ...bodyLoginsToAsk([...bodies, ...replies])];
   const writers = await writersAmong(logins, judge, reading);
   return unansweredFindings([
@@ -137,6 +150,13 @@ type Around = Judge & {
   aiPull?: ((pr: number) => boolean) | undefined;
 };
 
+/** 不明にした理由を、見直しの detail に足したもの */
+function detailWith(detail: string | null, error: unknown): string {
+  const reason = error instanceof Error ? error.message : String(error);
+  const note = `返信の無い指摘は不明です（${reason}）`;
+  return detail === null ? note : `${detail}。${note}`;
+}
+
 /** 読む PR（needsFindingsRead）なら、今の姿に、返信の無い指摘を足す。読めなければ不明にし、理由を detail に足す */
 export async function withFindings(seen: Seen, around: Around, reading: Reading): Promise<Seen> {
   const { observed, detail } = seen;
@@ -151,8 +171,6 @@ export async function withFindings(seen: Seen, around: Around, reading: Reading)
     const target = { ...pull, reviews: moreReviews ? null : reads.reviews };
     return { observed: put(await readUnanswered(target, around, reading)), detail };
   } catch (error) {
-    const reason = error instanceof Error ? error.message : String(error);
-    const note = `返信の無い指摘は不明です（${reason}）`;
-    return { observed: put(null), detail: detail === null ? note : `${detail}。${note}` };
+    return { observed: put(null), detail: detailWith(detail, error) };
   }
 }
