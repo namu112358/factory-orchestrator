@@ -47,6 +47,23 @@ describe("estimate-d1-writes が読む場所", () => {
     }
   });
 
+  it("14 桁のマイグレーションを受け、それより前の番号のファイルだけを前提に読む", () => {
+    const dir = join(work, "mixed");
+    mkdirSync(dir);
+    const sql = {
+      "0001_logs.sql": "CREATE TABLE logs (id INTEGER PRIMARY KEY, a TEXT, b TEXT, c TEXT);",
+      "20270101000000_index_a.sql": "CREATE INDEX logs_a ON logs (a);",
+      "20270101000001_fill.sql": "UPDATE logs SET a = '', b = '', c = '';",
+      "20270101000002_index_b.sql":
+        "CREATE INDEX logs_b ON logs (b); CREATE INDEX logs_c ON logs (c);",
+    };
+    for (const [name, text] of Object.entries(sql)) writeFileSync(join(dir, name), text);
+    const r = run(["mixed/20270101000001_fill.sql", "--rows", "logs=100"]);
+    assert.equal(r.status, 0, r.stderr);
+    // 100 行 × (1 + 前に足した索引 1)。後の番号の索引 2 つは数えない
+    assert.match(r.stdout, /合計: 200 行/u);
+  });
+
   it("今のディレクトリの外のマイグレーション・--schema-dir・行数のファイルは読まずに、誤りで終わる", () => {
     for (const args of [
       [join(outside, "0002_rebuild.sql"), "--rows-file", "counts.json"],
