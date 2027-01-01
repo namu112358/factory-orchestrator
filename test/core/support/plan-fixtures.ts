@@ -139,6 +139,8 @@ function runsAfter(runs: RunRow[], a: PlanAction, now: number): RunRow[] {
   if (a.type === "end-run")
     return runs.map((r) => (r.run === a.run ? { ...r, end: a.end, endedAt: a.at } : r));
   if (a.type === "bind-pr") return runs.map((r) => (r.run === a.run ? { ...r, madePr: a.pr } : r));
+  if (a.type === "run-passed")
+    return runs.map((r) => (r.run === a.run ? { ...r, passedSince: true } : r));
   return runs;
 }
 

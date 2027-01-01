@@ -1,0 +1,33 @@
+import type { RunEnd } from "../../flow/core/types.ts";
+import type { ObservedPull } from "../../github/core/observe.ts";
+import { passed } from "./pull-state.ts";
+
+type Run = { run: number; job: string; end: RunEnd | null; passedSince?: boolean };
+
+/** 頼んだ後に PR が通った回 */
+export type RunPassed = { type: "run-passed"; issue: number; run: number };
+
+/** 衝突の計算中は、まだ通ったと読まない */
+const passes = (pull: ObservedPull | null): boolean =>
+  passed(pull) && pull?.conflictPending !== true;
+
+/**
+ * 頼んだ後に PR が通ったことを、回に残す。今の姿だけで見分けると、通った後の push や検査の流れ直しで、何も落ちていない PR に、
+ * 期限切れの回を出し直す
+ */
+export function markPassed<R extends Run>(o: {
+  issue: number;
+  runs: readonly R[];
+  active: R | null;
+  pull: ObservedPull | null;
+}): { runs: readonly R[]; actions: RunPassed[] } {
+  const { issue, runs, active } = o;
+  const last = passes(o.pull) ? runs.findLast((r) => r.job !== "rereview") : undefined;
+  const unfinished = last === active || last?.end === "expired";
+  if (last === undefined || !unfinished) return { runs, actions: [] };
+  if (last.passedSince === true) return { runs, actions: [] };
+  return {
+    runs: runs.map((r) => (r === last ? { ...r, passedSince: true } : r)),
+    actions: [{ type: "run-passed", issue, run: last.run }],
+  };
+}

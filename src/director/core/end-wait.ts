@@ -1,4 +1,5 @@
 import { END_DEF } from "../../flow/core/flow.ts";
+import type { LabelFlags } from "../../flow/core/labels.ts";
 import { MAX_BLOCKED } from "../../flow/core/rules.ts";
 import type { Job, RunEnd, WaitReason } from "../../flow/core/types.ts";
 
@@ -49,6 +50,13 @@ export type Release = {
   answeredAt?: number | null;
 };
 
+/** 書き終えた理由のラベルを人が外した */
+const labelRemoved = (row: Release, f: LabelFlags): boolean =>
+  !f.answer && !f.help && row.labelWrittenAt !== null;
+/** 人が解いた: 理由のラベルを外したか、答え待ちに答えた */
+export const releasedByHuman = (row: Release, f: LabelFlags): boolean =>
+  labelRemoved(row, f) || (row.answeredAt ?? null) !== null;
+
 /**
  * 人が解いた行か。人が解くのは、書き終えた理由のラベルを外したときなので、解いた時刻と外し終えた時刻が同じになる（plan.ts の
  * unwait の labelCleared）。自動で解いた行は、オーケストレーターが後からラベルを外す
@@ -62,3 +70,36 @@ const freedByHuman = (w: Release): boolean =>
  * だれにも知らされずに止まる
  */
 export const countsAsTold = (w: Release): boolean => w.releasedAt === null || freedByHuman(w);
+
+/**
+ * この原因の人待ちを、もう出し直さないか。current: この見直しで解いた人待ち。回の終わり方から来た行（run を持つ）は、終わり方が
+ * 後から変わらないので、自動で解けた後も数える
+ */
+export function settledCause<W extends Cause>(
+  waits: readonly W[],
+  row: Pick<Cause, "reason" | "run" | "sha">,
+  current: W | null,
+): boolean {
+  return waits
+    .filter((w) => w.unfinished !== true && (w.releasedAt !== null || w === current))
+    .filter((w) => w.reason === row.reason && w.run === row.run && w.sha === row.sha)
+    .some((w) => w.run !== null || countsAsTold(w));
+}
+
+type Cause = Release & {
+  reason: WaitReason;
+  run: number | null;
+  sha: string | null;
+  unfinished?: boolean;
+};
+
+/** 続けて期限切れになった回の数（起こし直しは数えない） */
+export function expiredTail(runs: readonly Ended[]): number {
+  let n = 0;
+  for (const run of runs.toReversed()) {
+    if (run.job === "rereview") continue;
+    if (run.end !== "expired") break;
+    n++;
+  }
+  return n;
+}

@@ -45,7 +45,7 @@ import {
 import type { Observed, ObservedPull } from "../../github/core/observe.ts";
 import { readies, attendedStep, drivenByAi, handsOff } from "./attended.ts";
 import { currentPull } from "./current-pull.ts";
-import { countsAsTold, releasedNow, waitOfEnd } from "./end-wait.ts";
+import { expiredTail, releasedByHuman, releasedNow, settledCause, waitOfEnd } from "./end-wait.ts";
 import { gateWork, initialState, selectToStart } from "./gate.ts";
 import { handover } from "./handover.ts";
 import { LABEL_SINK, type Sink, type Stake, type Write, writesOf } from "./label-of.ts";
@@ -59,16 +59,24 @@ import {
   nextWork,
   regated,
 } from "./next-work.ts";
-import { checksOver, halted, headChanged, noLongerPassing, passed } from "./pull-state.ts";
+import {
+  checksOver,
+  failingOf,
+  halted,
+  headChanged,
+  noLongerPassing,
+  passed,
+} from "./pull-state.ts";
 import { fixWait, makesPull, queueStuck, reasonMark } from "./reassess.ts";
 import { type Requested, requeueStep, type RequeueWrite } from "./requeue.ts";
+import { markPassed, type RunPassed } from "./run-passed.ts";
 import { sinceOpened } from "./since-opened.ts";
 
 /**
  * 台帳の回の行（時刻はどれも Worker の時計）。firedAt: `/fire` が受けた時刻。pr・sha: 頼んだときの PR と頭の commit（直しの回数を
  * 今の PR について数え、同じ頭に直しを 2 度頼まないため）。madePr: PR を作って終えた実装の回が作った PR（/done が渡さなければ、
  * その後に最初に見た開いた PR を結ぶ）。「今の PR」は、これで決める。bodyOnly: 題と本文のチェックの失敗だけを理由に頼んだ。
- * conflictOnly: 土台との衝突だけを理由に頼んだ（前の版の行には無い）
+ * conflictOnly: 土台との衝突だけを理由に頼んだ（前の版の行には無い）。passedSince: 頼んだ後に PR が通った（run-passed.ts）
  */
 export type RunRow = {
   run: number;
@@ -85,6 +93,7 @@ export type RunRow = {
   madePr: number | null;
   bodyOnly?: boolean;
   conflictOnly?: boolean;
+  passedSince?: boolean;
 };
 
 /**
@@ -185,6 +194,7 @@ export type PlanAction =
       at: number;
     }
   | { type: "bind-pr"; issue: number; run: number; pr: number }
+  | RunPassed
   | { type: "stop-run"; issue: number; run: number }
   | {
       type: "wait";
@@ -260,27 +270,11 @@ const max = (...xs: (number | null | undefined)[]): number | null => {
   return ns.length === 0 ? null : Math.max(...ns);
 };
 
-function expiredTail(runs: readonly RunRow[]): number {
-  let n = 0;
-  for (const run of runs.toReversed()) {
-    if (run.job === "rereview") continue;
-    if (run.end !== "expired") break;
-    n++;
-  }
-  return n;
-}
-
 const phaseOfJob = (job: Job): Phase => JOB_DEF[job].phase;
 
 /** その種類の人待ちの理由のラベルが付いている */
 const labelled = (kind: WaitKind | null, f: LabelFlags): boolean =>
   kind !== null && (kind === "answer" ? f.answer : f.help);
-/** 書き終えた理由のラベルを人が外した */
-const labelRemoved = (row: WaitRow, f: LabelFlags): boolean =>
-  !f.answer && !f.help && row.labelWrittenAt !== null;
-/** 人が解いた: 理由のラベルを外したか、答え待ちに答えた */
-const releasedByHuman = (row: WaitRow, f: LabelFlags): boolean =>
-  labelRemoved(row, f) || (row.answeredAt ?? null) !== null;
 /** 終わり方が求める人待ちを、記録してよい（理由のラベルが付いているか、答え待ちのラベルを助けに書き替える） */
 const recordable = (reason: WaitReason, looped: boolean, f: LabelFlags): boolean =>
   looped || labelled(WAIT_KIND[reason], f);
@@ -305,14 +299,23 @@ type Facts = {
 /** work: 起こし直しを除いた回。last: その最後の回 */
 type Ended = Facts & { work: readonly RunRow[]; last: RunRow | null };
 
-/** 最後の回が期限切れ: 出し直すか、人待ち */
-function expiredPhase({ runs, pull, now, raise }: Ended, last: RunRow): Partial_ | null {
-  // PR が検査とレビューを通っていれば、出し直さない（担当者か枠を待つ間に人が push して通ると、要らない回が起動する）
-  if (last.end !== "expired" || (passed(pull) && pull?.conflictPending !== true)) return null;
-  if (expiredTail(runs) >= MAX_EXPIRED) return raise("expired", last.run, last.sha);
+/** 期限切れの回を出し直す */
+function reissuePhase({ pull, now, raise }: Facts, last: RunRow): Partial_ | null {
   // AI が作った PR がもう閉じていれば、閉じた PR に向けて出し直さない。人が解いた後は「7.」へ進む
   if (pull?.state === "closed") return closedPullWait(pull, raise);
   return { phase: phaseOfJob(last.job), reissue: last.job, nextAt: now + START_DEADLINE_MS };
+}
+
+/** 最後の回が期限切れ: 出し直すか、人待ち。頼んだ後に一度通った PR は、「7.」の PR の事実で決める */
+function expiredPhase(e: Ended, last: RunRow): Partial_ | null {
+  if (last.end !== "expired") return null;
+  const { runs, pull, raise } = e;
+  const reached = last.passedSince === true && pull?.state === "open";
+  if (reached && failingOf(pull) === null) return null;
+  // 一度通った後にまた落ちたときも、上限には数える（数えないと、通っては落ちる PR で、人に知らせずに起動し続ける）
+  if (expiredTail(runs) >= MAX_EXPIRED) return raise("expired", last.run, last.sha);
+  // 通って枠を空けた後の直しは、出し直しでなく、新しい直しとして関門を通す
+  return reached ? null : reissuePhase(e, last);
 }
 
 /** 「6.」の判定。null なら「7.」へ進む */
@@ -521,10 +524,7 @@ function raiser({
       toldAt: null,
     };
     if (UNLOCKS[reason]?.(row, view)) return null;
-    const same = (w: WaitRow) => w.reason === reason && w.run === run && w.sha === sha;
-    // 回の終わり方から来た人待ち（run を持つ）は、自動で解けた後も出し直さない（終わった回の終わり方は、もう変わらない）
-    const alike = waits.filter((w) => w.unfinished !== true && (run !== null || countsAsTold(w)));
-    if (alike.some((w) => same(w) && (w.releasedAt !== null || w === current))) return null;
+    if (settledCause(waits, row, current)) return null;
     const kind = WAIT_KIND[reason];
     // 理由のラベルがもう付いていれば（Routine が先に付けた）、書き終えたものとする（オーケストレーターは書かないので、書き終えた時刻が来ない）。
     // 外す途中（前の人待ちの消し残し）のラベルは、新しい人待ちの書き終えに数えない
@@ -551,7 +551,9 @@ function currentRun(o: {
   const taken = handover({ issue, run: rows.at(-1) ?? null, pr, heads, now });
   // handover が回の写しを書き換えた後に読む
   const live = liveRun({ issue, runs: rows, pullOpen: openPull !== null, now });
-  return { ...live, holdingDue: taken.holdingDue, actions: [...taken.actions, ...live.actions] };
+  const marked = markPassed({ issue, runs: live.runs, active: live.active, pull: openPull });
+  const actions = [...taken.actions, ...live.actions, ...marked.actions];
+  return { ...live, runs: marked.runs, holdingDue: taken.holdingDue, actions };
 }
 
 function derive(ledger: Ledger, obs: Observed, now: number, autoRefine: boolean): Derived {

@@ -16,9 +16,9 @@ import {
   waitsWritten,
 } from "../../../src/director/core/plan-ledger.ts";
 import { gateState, type Ledger, type Plan, plan } from "../../../src/director/core/plan.ts";
-import { halted, passed } from "../../../src/director/core/pull-state.ts";
+import { failingOf, halted, passed } from "../../../src/director/core/pull-state.ts";
 import { LABELS } from "../../../src/flow/core/labels.ts";
-import type { DoneOutcome, Phase } from "../../../src/flow/core/types.ts";
+import type { DoneOutcome, Job, Phase } from "../../../src/flow/core/types.ts";
 import { maybeReady } from "../../../src/github/core/attended.ts";
 import {
   carryConflict,
@@ -53,6 +53,10 @@ export type World = {
   /** 一度 Ready になった頭 */
   readied: readonly string[];
   conflictSha: string | null;
+  /** 開いた PR が通ってから、まだ何も落ちていない */
+  calm: boolean;
+  /** calm の間に直しを起動した */
+  needless: boolean;
   /** 人が解いた人待ちの、入った時刻 */
   freed: readonly number[];
   last: Plan | null;
@@ -94,15 +98,16 @@ const pushed: Apply = (w) => {
 };
 
 const currentRun = (w: World) => w.ledger.runs.findLast((r) => r.end === null);
+const claimedRun = (w: World, jobs: readonly Job[]) =>
+  [currentRun(w)].find((r) => typeof r?.claimedAt === "number" && jobs.includes(r.job));
 
 /** 取った回が /done を呼ぶ */
 const done =
-  (jobs: readonly string[], outcome: DoneOutcome, before: Apply = (w) => w): Apply =>
+  (jobs: readonly Job[], outcome: DoneOutcome, before: Apply = (w) => w): Apply =>
   (w) => {
-    const run = currentRun(w);
-    if (run === undefined || run.claimedAt === null || !jobs.includes(run.job)) return null;
+    const run = claimedRun(w, jobs);
     const ready = before(w);
-    if (ready === null) return null;
+    if (run === undefined || ready === null) return null;
     const { ledger, stale } = finished(ready.ledger, run.run, outcome, w.now);
     return stale ? null : { ...ready, ledger };
   };
@@ -129,83 +134,82 @@ const freeing =
   };
 
 /** 名前は、落ちた順番の表示と PLAN_ORDER の指定に使う */
-const EVENTS: Readonly<Record<string, Apply>> = {
-  検査が通る: (w) => withPull(w, { ci: PASS(w.now) }),
-  検査が落ちる: (w) => withPull(w, { ci: FAIL(w.now) }),
-  検査が取り消される: (w) => withPull(w, { ci: { state: "cancelled", completedAt: w.now } }),
-  検査が流れ直す: (w) => withPull(w, { ci: PENDING }),
-  レビューが通る: (w) => withPull(w, { review: PASS(w.now), changesRequestedAt: null }),
-  レビューが落ちる: (w) => withPull(w, { review: FAIL(w.now) }),
-  検査とレビューが通る: (w) =>
-    withPull(w, { ci: PASS(w.now), review: PASS(w.now), changesRequestedAt: null }),
-  変更を求められる: (w) => withPull(w, { changesRequestedAt: w.now }),
-  門が欠ける: (w) => withPull(w, { gateMissing: ["gate"] }),
-  門が付く: (w) => (w.pull?.gateMissing?.length ? withPull(w, { gateMissing: [] }) : null),
-  衝突する: (w) => withPull(w, { conflict: true, conflictPending: false }),
-  衝突を計算中になる: (w) => withPull(w, { conflict: false, conflictPending: true }),
-  衝突が消える: (w) =>
-    w.pull?.conflict || w.pull?.conflictPending
-      ? withPull(w, { conflict: false, conflictPending: false })
-      : null,
-  土台が進む: (w) => (w.pull?.behind ? null : withPull(w, { behind: true })),
-  時間切れで列から外れる: (w) => (passing(w) ? withPull(w, { queueLeft: true }) : null),
-  列のテストで落ちる: (w) =>
-    passing(w) ? withPull(w, { queueLeft: true, queueFailed: true }) : null,
-  人が列に入れ直す: (w) =>
-    w.pull?.queueLeft ? withPull(w, { queueLeft: false, queueFailed: false }) : null,
-  人がpushする: pushed,
-  取り込みで頭が替わる: (w) =>
-    w.ledger.updateRequested?.sha === w.pull?.headSha ? pushed(w) : null,
-  PRを閉じる: (w) => withPull(w, { state: "closed", closedAt: w.now }),
-  PRを開き直す: (w) =>
-    w.pull?.state === "closed"
-      ? { ...w, pull: { ...w.pull, state: "open", closedAt: null, reopenedAt: w.now } }
-      : null,
-  PRがマージされる: (w) => withPull(w, { state: "merged", closedAt: w.now }),
-  人がReadyにする: (w) => (w.pull?.draft ? withPull(w, { draft: false }) : null),
-  人がdraftに戻す: (w) => (w.pull?.draft ? null : withPull(w, { draft: true })),
-  Issueを閉じる: (w) => (w.open && !w.talk ? { ...w, open: false } : null),
-  Issueを開き直す: (w) => (w.open || w.talk ? null : { ...w, open: true }),
-  実装の合図を付ける: putLabel(LABELS.implement),
-  実装の合図を外す: dropLabel(LABELS.implement),
-  人が引き取る: putLabel(LABELS.human),
-  人が手を離す: dropLabel(LABELS.human),
-  人が止める: putLabel(LABELS.help),
-  人待ちのラベルを外す: freeing(dropLabel(LABELS.help, LABELS.answer)),
-  問いに答える: freeing((w) =>
-    changed(
-      w,
-      answered(w.ledger, () => null, { commentId: 1, at: w.now }, w.now),
+const EVENTS = new Map(
+  Object.entries<Apply>({
+    検査が通る: (w) => withPull(w, { ci: PASS(w.now) }),
+    検査が落ちる: (w) => withPull(w, { ci: FAIL(w.now) }),
+    検査が取り消される: (w) => withPull(w, { ci: { state: "cancelled", completedAt: w.now } }),
+    検査が流れ直す: (w) => withPull(w, { ci: PENDING }),
+    レビューが通る: (w) => withPull(w, { review: PASS(w.now), changesRequestedAt: null }),
+    レビューが落ちる: (w) => withPull(w, { review: FAIL(w.now) }),
+    検査とレビューが通る: (w) =>
+      withPull(w, { ci: PASS(w.now), review: PASS(w.now), changesRequestedAt: null }),
+    変更を求められる: (w) => withPull(w, { changesRequestedAt: w.now }),
+    門が欠ける: (w) => withPull(w, { gateMissing: ["gate"] }),
+    門が付く: (w) => (w.pull?.gateMissing?.length ? withPull(w, { gateMissing: [] }) : null),
+    衝突する: (w) => withPull(w, { conflict: true, conflictPending: false }),
+    衝突を計算中になる: (w) => withPull(w, { conflict: false, conflictPending: true }),
+    衝突が消える: (w) =>
+      w.pull?.conflict || w.pull?.conflictPending
+        ? withPull(w, { conflict: false, conflictPending: false })
+        : null,
+    土台が進む: (w) => (w.pull?.behind ? null : withPull(w, { behind: true })),
+    時間切れで列から外れる: (w) => (passing(w) ? withPull(w, { queueLeft: true }) : null),
+    列のテストで落ちる: (w) =>
+      passing(w) ? withPull(w, { queueLeft: true, queueFailed: true }) : null,
+    人が列に入れ直す: (w) =>
+      w.pull?.queueLeft ? withPull(w, { queueLeft: false, queueFailed: false }) : null,
+    人がpushする: pushed,
+    取り込みで頭が替わる: (w) =>
+      w.ledger.updateRequested?.sha === w.pull?.headSha ? pushed(w) : null,
+    PRを閉じる: (w) => withPull(w, { state: "closed", closedAt: w.now }),
+    PRを開き直す: (w) =>
+      w.pull?.state === "closed"
+        ? { ...w, pull: { ...w.pull, state: "open", closedAt: null, reopenedAt: w.now } }
+        : null,
+    PRがマージされる: (w) => withPull(w, { state: "merged", closedAt: w.now }),
+    人がReadyにする: (w) => (w.pull?.draft ? withPull(w, { draft: false }) : null),
+    人がdraftに戻す: (w) => (w.pull?.draft ? null : withPull(w, { draft: true })),
+    Issueを閉じる: (w) => (w.open && !w.talk ? { ...w, open: false } : null),
+    Issueを開き直す: (w) => (w.open || w.talk ? null : { ...w, open: true }),
+    実装の合図を付ける: putLabel(LABELS.implement),
+    実装の合図を外す: dropLabel(LABELS.implement),
+    人が引き取る: putLabel(LABELS.human),
+    人が手を離す: dropLabel(LABELS.human),
+    人が止める: putLabel(LABELS.help),
+    人待ちのラベルを外す: freeing(dropLabel(LABELS.help, LABELS.answer)),
+    問いに答える: freeing((w) =>
+      changed(
+        w,
+        answered(w.ledger, () => null, { commentId: 1, at: w.now }, w.now),
+      ),
     ),
-  ),
-  回が着手する: (w) =>
-    changed(w, claimed(w.ledger, currentRun(w)?.run ?? 0, w.now)?.ledger ?? null),
-  起動が断られる: (w) => changed(w, refused(w.ledger, currentRun(w)?.run ?? 0, w.now)),
-  起動を諦める: (w) => {
-    const run = currentRun(w);
-    return run === undefined ? null : changed(w, fireGaveUp(w.ledger, run.run, run.job, w.now));
-  },
-  回がPRを作る: (w) => {
-    const run = currentRun(w);
-    return run?.job === "implement" && run.claimedAt !== null ? openPull(w) : null;
-  },
-  実装の回がPRを作って終わる: done(["implement"], "pr-created", (w) => openPull(w) ?? w),
-  直しの回がpushして終わる: done(["fix", "reassess"], "fixed", pushed),
-  直しの回がpushせずに終わる: done(["fix", "reassess"], "fixed"),
-  起こし直しの回が終わる: done(["rereview"], "pr-created"),
-  回が問いで止まる: done(["implement", "fix", "reassess", "rereview"], "blocked"),
-  回が失敗で終わる: done(["implement", "fix", "reassess", "rereview"], "failed"),
-  枠が埋まる: (w) => (w.room ? { ...w, room: false } : null),
-  枠が空く: (w) => (w.room ? null : { ...w, room: true }),
-  担当者が外れる: (w) => (w.assigned && !w.talk ? { ...w, assigned: false } : null),
-  担当者が付く: (w) => (w.assigned ? null : { ...w, assigned: true }),
-  五時間たつ: (w) => {
-    const now = w.now + 5 * HOUR;
-    return (w.last?.nextAt ?? now) < now ? null : { ...w, now };
-  },
-  次に見直す時刻になる: (w) =>
-    typeof w.last?.nextAt === "number" ? { ...w, now: Math.max(w.now, w.last.nextAt) } : null,
-};
+    回が着手する: (w) =>
+      changed(w, claimed(w.ledger, currentRun(w)?.run ?? 0, w.now)?.ledger ?? null),
+    起動が断られる: (w) => changed(w, refused(w.ledger, currentRun(w)?.run ?? 0, w.now)),
+    起動を諦める: (w) => {
+      const run = currentRun(w);
+      return run === undefined ? null : changed(w, fireGaveUp(w.ledger, run.run, run.job, w.now));
+    },
+    回がPRを作る: (w) => (claimedRun(w, ["implement"]) ? openPull(w) : null),
+    実装の回がPRを作って終わる: done(["implement"], "pr-created", (w) => openPull(w) ?? w),
+    直しの回がpushして終わる: done(["fix", "reassess"], "fixed", pushed),
+    直しの回がpushせずに終わる: done(["fix", "reassess"], "fixed"),
+    起こし直しの回が終わる: done(["rereview"], "pr-created"),
+    回が問いで止まる: done(["implement", "fix", "reassess", "rereview"], "blocked"),
+    回が失敗で終わる: done(["implement", "fix", "reassess", "rereview"], "failed"),
+    枠が埋まる: (w) => (w.room ? { ...w, room: false } : null),
+    枠が空く: (w) => (w.room ? null : { ...w, room: true }),
+    担当者が外れる: (w) => (w.assigned && !w.talk ? { ...w, assigned: false } : null),
+    担当者が付く: (w) => (w.assigned ? null : { ...w, assigned: true }),
+    五時間たつ: (w) => {
+      const now = w.now + 5 * HOUR;
+      return (w.last?.nextAt ?? now) < now ? null : { ...w, now };
+    },
+    次に見直す時刻になる: (w) =>
+      typeof w.last?.nextAt === "number" ? { ...w, now: Math.max(w.now, w.last.nextAt) } : null,
+  }),
+);
 
 const isOpen = (w: World) => (w.talk ? w.pull?.state === "open" : w.open);
 
@@ -214,7 +218,7 @@ const isOpen = (w: World) => (w.talk ? w.pull?.state === "open" : w.open);
  * 検査とレビューは、Ready にしてよいか決めるときのほかは、通ったものとして渡る
  */
 function attendedView(w: World, real: ObservedPull): ObservedPull {
-  const { ci, review, gateMissing = [], changesRequestedAt, ...rest } = real;
+  const { ci: _ci, review: _review, gateMissing: _gates, ...rest } = real;
   const shut = { changesRequestedAt: null, reopenedAt: null, behind: false };
   const success = { state: "success", completedAt: null } as const;
   const base: ObservedPull = {
@@ -231,7 +235,12 @@ function attendedView(w: World, real: ObservedPull): ObservedPull {
     return { ...base, attended: { quietAt: quietAtOf(head?.firstSeenAt ?? w.now, null) } };
   }
   const seen = observed({ labels: w.labels, pull: base });
-  if (!maybeReady(seen, (sha) => w.readied.includes(sha))) return base;
+  return maybeReady(seen, (sha) => w.readied.includes(sha)) ? draftView(base, real) : base;
+}
+
+/** Ready にしてよいか決めるときの姿（src/github/core/attended.ts の readyToReview） */
+function draftView(base: ObservedPull, real: ObservedPull): ObservedPull {
+  const { ci, review, gateMissing = [], changesRequestedAt } = real;
   const unfinished = [ci, review].some((c) => c.state === "pending");
   const green = [ci, review].every((c) => c.state === "success") && changesRequestedAt === null;
   const waiting = green && gateMissing.length > 0;
@@ -242,8 +251,30 @@ function attendedView(w: World, real: ObservedPull): ObservedPull {
   };
 }
 
+const UNREAD: Partial<ObservedPull> = {
+  ci: { state: "none", completedAt: null },
+  review: { state: "none", completedAt: null },
+  changesRequestedAt: null,
+  conflict: false,
+  conflictPending: false,
+  queueFailed: false,
+  queueLeft: false,
+  gateMissing: [],
+  reopenedAt: null,
+  behind: false,
+};
+
+/** 閉じた・マージされた PR は、チェック・レビュー・衝突を読まない（src/github/core/observe.ts の observe） */
+const issueView = (real: ObservedPull): ObservedPull =>
+  real.state === "open" ? real : { ...real, ...UNREAD };
+
+function pullView(w: World): ObservedPull | null {
+  if (w.pull === null) return null;
+  return w.talk ? attendedView(w, w.pull) : issueView(w.pull);
+}
+
 function observe(w: World): Observed {
-  const seen = w.pull !== null && w.talk ? attendedView(w, w.pull) : w.pull;
+  const seen = pullView(w);
   const o = observed({ issue: w.ledger.issue, open: isOpen(w), labels: w.labels, pull: seen });
   return carryConflict(o, w.conflictSha);
 }
@@ -257,28 +288,50 @@ const optionsOf = (w: World) => ({
 /** ラベルの書き込みは、見直しより後に終わる */
 const WRITE_MS = 1000;
 
+/** 台帳に書くことと、ラベルを書き終えた時刻を当てた台帳 */
+function ledgerAfter(w: World, p: Plan, at: number): Ledger {
+  let ledger = applyPlan(w.ledger, p.actions, w.now);
+  for (const a of p.actions) {
+    if (a.type !== "labels") continue;
+    ledger = readyCleared({ ...ledger, waits: waitsWritten(ledger, a, at) }, a.remove, p.phase, at);
+  }
+  return ledger;
+}
+
+/** plan の台帳の印を見ずに、GitHub の姿だけで数える */
+function calmAfter(w: World, seen: ObservedPull | null): boolean {
+  if (seen?.state !== "open" || failingOf(seen) !== null) return false;
+  return w.calm || (passed(seen) && !seen.conflictPending);
+}
+
+const startsFix = (p: Plan): boolean =>
+  p.actions.some((a) => a.type === "fire" && a.job !== "rereview");
+
+/** Ready の書き込みを当てた PR と、一度 Ready になった頭 */
+function readyAfter({ pull: real, readied }: World, wrote: Observed): Partial<World> {
+  if (real === null) return {};
+  const draft = real.draft && wrote.pull?.draft !== false;
+  const head = real.state === "open" && !draft ? [real.headSha] : [];
+  return { pull: { ...real, draft }, readied: [...new Set([...readied, ...head])] };
+}
+
 /** 1 回見直して、台帳と GitHub への書き込みを当てる */
 function reviewed(w: World): { p: Plan; w: World } {
   const o = observe(w);
   const p = plan(w.ledger, o, w.now, optionsOf(w));
   const wrote = afterWrites(o, p);
   const at = w.now + WRITE_MS;
-  const draft = w.pull?.draft === true && wrote.pull?.draft !== false;
-  let ledger = applyPlan(w.ledger, p.actions, w.now);
-  for (const a of p.actions) {
-    if (a.type !== "labels") continue;
-    ledger = readyCleared({ ...ledger, waits: waitsWritten(ledger, a, at) }, a.remove, p.phase, at);
-  }
-  const head = w.pull?.state === "open" && !draft ? [w.pull.headSha] : [];
+  const calm = calmAfter(w, o.pull);
   return {
     p,
     w: {
       ...w,
       now: p.actions.length > 0 ? at + WRITE_MS : w.now,
-      ledger,
+      ledger: ledgerAfter(w, p, at),
+      calm,
+      needless: w.needless || (calm && startsFix(p)),
       labels: wrote.labels,
-      pull: w.pull && { ...w.pull, draft },
-      readied: [...new Set([...w.readied, ...head])],
+      ...readyAfter(w, wrote),
       conflictSha: nextConflictSha(o.pull, w.conflictSha),
       last: p,
     },
@@ -348,8 +401,12 @@ const PROMISES: Readonly<Record<string, (w: World, p: Plan) => boolean>> = {
     (p.nextAt === null || (p.actions.length === 0 && p.nextAt <= w.now)) &&
     !(p.phase === "human-wait" && waitsOf(w).some((x) => x.releasedAt === null)) &&
     !Object.values(SILENT).some((known) => known(w, p)),
-  "2 通った PR を直しの待ちに残さない": (w, p) =>
-    p.phase === "fix-wait" && w.pull?.state === "open" && !w.pull.conflictPending && passed(w.pull),
+  "2 通った PR を直しの待ちに残さず、また落ちるまで直しを起動しない": (w, p) =>
+    w.needless ||
+    (p.phase === "fix-wait" &&
+      w.pull?.state === "open" &&
+      !w.pull.conflictPending &&
+      passed(w.pull)),
   "3 state:working を残さない": (w, p) =>
     w.labels.includes(LABELS.working) && !WORKING_PHASES.has(p.phase),
 };
@@ -394,7 +451,7 @@ const brokenOf = (w: World, p: Plan): string | null =>
 
 /** 当てられない出来事なら null */
 function after(w: World, name: string): ReturnType<typeof settle> | null {
-  const apply = EVENTS[name];
+  const apply = EVENTS.get(name);
   if (apply === undefined) throw new Error(`知らない出来事: ${name}`);
   const next = apply({ ...w, now: w.now + MIN });
   return next === null ? null : settle(next);
@@ -412,6 +469,8 @@ const world = (o: Partial<World> = {}): World => ({
   heads: 0,
   readied: [],
   conflictSha: null,
+  calm: false,
+  needless: false,
   freed: [],
   last: null,
   ...o,
@@ -461,27 +520,44 @@ export function runOrder(order: readonly string[]): { w: World; broken: Broken |
   return { w: at.w, broken: null };
 }
 
-/** 当てられる出来事だけを、決まった長さまで総当たりする。見つけた破れと、流した見直しの数を返す */
+type Step = { order: readonly string[]; at: ReturnType<typeof settle> };
+
+function startStep(name: string): Step {
+  const start = runOrder([name]);
+  if (start === null) throw new Error(`当てられない始まり: ${name}`);
+  return { order: [name], at: { w: start.w, broken: start.broken?.promise ?? null } };
+}
+
+/** 1 つ先の、当てられる出来事を全部 */
+const nextSteps = ({ order, at }: Step): Step[] =>
+  [...EVENTS.keys()].flatMap((event) => {
+    const next = after(at.w, event);
+    return next === null ? [] : [{ order: [...order, event], at: next }];
+  });
+
+const brokenIn = (steps: readonly Step[]): Broken[] =>
+  steps.flatMap(({ order, at }) => (at.broken === null ? [] : [{ order, promise: at.broken }]));
+
+/** 当てられる出来事だけを、決まった長さまで総当たりする（破れた順番の先は流さない）。見つけた破れと、流した出来事の数を返す */
 export function everyOrder(depth: number): { broken: Broken[]; steps: number } {
-  const broken: Broken[] = [];
-  let steps = 0;
-  const walk = (w: World, order: readonly string[], left: number): void => {
-    if (left === 0) return;
-    for (const event of Object.keys(EVENTS)) {
-      const next = after(w, event);
-      if (next === null) continue;
-      steps++;
-      const ran = [...order, event];
-      if (next.broken === null) walk(next.w, ran, left - 1);
-      else broken.push({ order: ran, promise: next.broken });
-    }
+  const walk = (from: Step, left: number): { broken: Broken[]; steps: number } => {
+    if (left === 0 || from.at.broken !== null) return { broken: [], steps: 0 };
+    const steps = nextSteps(from);
+    const deeper = steps.map((s) => walk(s, left - 1));
+    return {
+      broken: [...brokenIn(steps), ...deeper.flatMap((d) => d.broken)],
+      steps: deeper.reduce((n, d) => n + d.steps, steps.length),
+    };
   };
-  for (const name of Object.keys(STARTS)) {
-    const start = runOrder([name]);
-    if (start?.broken) broken.push(start.broken);
-    else if (start !== null) walk(start.w, [name], depth);
-  }
-  return { broken, steps };
+  const walks = Object.keys(STARTS).map((name) => {
+    const from = startStep(name);
+    const walked = walk(from, depth);
+    return { ...walked, broken: [...brokenIn([from]), ...walked.broken] };
+  });
+  return {
+    broken: walks.flatMap((x) => x.broken),
+    steps: walks.reduce((n, x) => n + x.steps, 0),
+  };
 }
 
 /** 種から決まる 0 以上 1 未満の数（線形合同法）。毎回同じ順番を流すため、Math.random は使わない */
@@ -498,17 +574,17 @@ export function longOrders(count: number, length: number): Broken[] {
   const random = seeded(2207);
   const pick = (names: readonly string[]): string =>
     names[Math.floor(random() * names.length)] ?? "";
+  const events = [...EVENTS.keys()];
+  /** 当てられる出来事が出るまで引き直す */
+  const extend = ({ order, at }: Step): Step => {
+    const event = pick(events);
+    const next = after(at.w, event);
+    return next === null ? extend({ order, at }) : { order: [...order, event], at: next };
+  };
   return Array.from({ length: count }, () => {
-    const order = [pick(Object.keys(STARTS))];
-    let at = runOrder(order);
-    while (at !== null && at.broken === null && order.length <= length) {
-      const event = pick(Object.keys(EVENTS));
-      const next = after(at.w, event);
-      if (next === null) continue;
-      order.push(event);
-      at = { w: next.w, broken: next.broken === null ? null : { order, promise: next.broken } };
-    }
-    return at?.broken ?? [];
+    let step = startStep(pick(Object.keys(STARTS)));
+    while (step.at.broken === null && step.order.length <= length) step = extend(step);
+    return brokenIn([step]);
   }).flat();
 }
 
