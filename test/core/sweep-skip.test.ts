@@ -60,18 +60,21 @@ describe("台帳に控える印（stampToKeep）", () => {
 
   it("開いていて、一覧に出ない続きが無ければ控える", () => {
     assert.equal(stampToKeep(open, "印", false), "印");
+    assert.equal(stampToKeep({ ...open, authorTrust: "trusted" }, "印", true), "印");
+    assert.equal(stampToKeep({ ...open, authorTrust: "outside" }, "印", false), "印");
     assert.equal(
       stampToKeep({ ...open, pull: pull("closed"), linkedPull: null }, "印", false),
       "印",
     );
   });
 
-  it("読めない・閉じた・開いた PR がある・人の PR に止められている・書いた人の権限を聞けないなら控えない", () => {
+  it("読めない・閉じた・開いた PR がある・人の PR に止められている・書いた人の権限で拾わないなら控えない", () => {
     assert.equal(stampToKeep(null, "印", false), null);
     assert.equal(stampToKeep({ ...open, open: false }, "印", false), null);
     assert.equal(stampToKeep({ ...open, pull: pull("open") }, "印", false), null);
     assert.equal(stampToKeep({ ...open, linkedPull: 12 }, "印", false), null);
-    assert.equal(stampToKeep(open, "印", true), null);
+    assert.equal(stampToKeep({ ...open, authorTrust: "outside" }, "印", true), null);
+    assert.equal(stampToKeep({ ...open, authorTrust: "unverified" }, "印", true), null);
     assert.equal(stampToKeep(open, null, false), null);
   });
 });

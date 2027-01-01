@@ -7,14 +7,16 @@ import type { Observed } from "../../github/core/observe.ts";
 
 /**
  * 見直しの後に、台帳に控える印。Issue の一覧に変化が出ないものを持つ Issue は控えない（null。毎時の見直しを続ける）:
- * 開いた PR がある・人の PR に止められている・書いた人の権限を聞けなかった。閉じた Issue と、読めなかった見直しも控えない
+ * 開いた PR がある・人の PR に止められている・書いた人に権限が無い・聞けないので拾わない（権限は、後から付いても Issue に出ない）。閉じた Issue と、読めなかった見直しも控えない
+ * picks: 自動で拾いうる Issue か
  */
 export function stampToKeep(
-  seen: Pick<Observed, "open" | "pull" | "linkedPull"> | null,
+  seen: Pick<Observed, "open" | "pull" | "linkedPull" | "authorTrust"> | null,
   stamp: string | null,
-  authorUnknown: boolean,
+  picks: boolean,
 ): string | null {
-  if (seen === null || !seen.open || authorUnknown) return null;
+  if (seen === null || !seen.open) return null;
+  if (picks && seen.authorTrust !== "trusted") return null;
   if (seen.pull?.state === "open" || (seen.linkedPull ?? null) !== null) return null;
   return stamp;
 }

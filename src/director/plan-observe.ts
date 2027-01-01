@@ -208,11 +208,8 @@ export class PlanObserve {
 
   /** 台帳に控える印。決めて台帳を書く前に呼ぶ（起動した後は、書いた人の権限を聞いたかが分からなくなる） */
   stampOf(issue: number, { observed, stamp }: ObservedRead): string | null {
-    const unknown =
-      observed?.authorTrust === "unverified" &&
-      autoRefinable(observed.labels) &&
-      this.askAuthor(issue);
-    return stampToKeep(observed, stamp ?? null, unknown);
+    const picks = observed !== null && autoRefinable(observed.labels) && this.askAuthor(issue);
+    return stampToKeep(observed, stamp ?? null, picks);
   }
 
   /** 書いた人は、新しい Issue を自動で拾うかだけに使う（動いている Issue では聞かない） */

@@ -112,6 +112,28 @@ describe("変わっていない Issue を、毎時の突き合わせで読まな
     expect((await hourly(f)).issues).toEqual([]);
   });
 
+  it("書いた人に権限が無い・聞けないので拾わない Issue は、変わっていなくても聞き直し、権限が付いたら始める", async () => {
+    const f = await Factory.create("live");
+    f.extraVars = { PLAN_AUTO_REFINE: "true" };
+    const outsider = (issue: number, login: string) => {
+      put(f, issue, []);
+      f.github.authors.set(issue, { login, association: "NONE" });
+    };
+    outsider(6301, "outside-a");
+    outsider(6302, "outside-b");
+    f.github.permissionFailures.set("outside-b", 502);
+    for (let i = 0; i < 3; i++) expect((await hourly(f)).issues).toEqual([6301, 6302]);
+    f.github.permissions.set("outside-a", "write");
+    f.github.permissions.set("outside-b", "write");
+    f.github.permissionFailures.clear();
+    await hourly(f);
+    expect(await f.planOf(6301)).toMatchObject({ run: 1, autoSkip: null });
+    expect(await f.planOf(6302), "枠の空きを待つ").toMatchObject({
+      turn: "waiting",
+      autoSkip: null,
+    });
+  });
+
   it("一覧を読めなかった回は、台帳の Issue を今までどおり全部積む", async () => {
     const f = await quiet();
     await f.advance(HOUR);
