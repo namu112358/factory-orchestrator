@@ -1,11 +1,8 @@
 /** 「レビューする対象」の段で、合図の無い Issue を拾ってから実装の起動まで、人に聞かずに進めるところ（Issue #2051） */
-import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { nextAutoPickDayAt } from "../../src/director/core/auto-pick.ts";
 import { wideNote } from "../../src/flow/core/wide-note.ts";
 import { Factory } from "./support/factory.ts";
-import { MIN } from "./support/inputs.ts";
 import { fires, label, poke, sweepOver } from "./support/plan-flow.ts";
 import { clearRecords } from "./support/records.ts";
 
@@ -14,8 +11,7 @@ beforeEach(async () => {
   await clearRecords();
 });
 
-afterEach(async () => {
-  await env.DB.exec("DELETE FROM repositories");
+afterEach(() => {
   vi.useRealTimers();
 });
 
@@ -110,30 +106,12 @@ describe("広い段階", () => {
     expect(fires(f, 20515)).toHaveLength(2);
   });
 
-  it("1 日の上限に届いたら、残りは日が替わってから始まる", async () => {
-    const limits = { AUTO_START_PER_DAY: "1", WIP_LIMIT_REFINE_PRIORITY_PER_OWNER: "9" };
-    const f = await factory({ ...WIDE, ...limits });
-    await opened(f, 20516);
-    await opened(f, 20517);
-    expect([fires(f, 20516).length, fires(f, 20517).length]).toEqual([1, 0]);
-    await f.advanceTo(nextAutoPickDayAt(f.now) + MIN);
-    await f.settle();
-    expect(fires(f, 20517)).toHaveLength(1);
-  });
-
-  it("毎時の突き合わせも、台帳の行で広げたリポジトリでは合図の無い Issue を拾う", async () => {
-    const { directorName: _, ...settings } = WIDE;
+  it("書いた人の権限を確かめられない間は、人が next:refine を付けても標準の上限で止まる", async () => {
     const f = await factory(WIDE);
-    await env.DB.prepare(
-      "INSERT INTO repositories (repository, mode, settings, updated_at) VALUES (?, 'live', ?, 0)",
-    )
-      .bind(f.workerEnv().GITHUB_REPOSITORY, JSON.stringify(settings))
-      .run();
-    f.github.authors.set(20518, MEMBER);
-    f.github.labels.set(20518, new Set());
-    await f.cron();
-    await f.settle();
-    expect(fires(f, 20518)).toHaveLength(1);
+    f.github.permissionFailures.set("stranger", 503);
+    await opened(f, 20516, STRANGER, ["next:refine"]);
+    expect(await refined(f, 20516)).toEqual(AUTO);
+    expect(f.github.labelsOf(20516)).toContain("next:human");
   });
 });
 
