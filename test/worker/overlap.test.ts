@@ -158,6 +158,7 @@ const HOUR = 3_600_000;
 /** 会話の PR が、待ちの見積もりと同じファイルを触って開いている */
 async function talk(f: Factory, pr: number, over: Partial<FakePull> = {}): Promise<FakePull> {
   f.github.files.set(pr, [{ filename: "src/a.ts", status: "modified" }]);
+  checks(f, over.sha ?? SHA(pr), "success");
   const pull = await opened(f, pr, over);
   await f.settle();
   return pull;
@@ -313,14 +314,14 @@ describe("会話の PR を数える上限と、会話の側の動き", () => {
     expect(pull.draft).toBe(true);
   });
 
-  it("push の直後に GitHub が衝突を計算中でも、台帳に行を作らない。衝突は毎時の見直しで直す", async () => {
+  it("push の直後に GitHub が衝突を計算中なら、台帳に載せて読み直し、毎時の見直しを待たずに衝突を直す", async () => {
     const f = await Factory.create("live");
     const pull = await talk(f, 7212, { mergeable: null, mergeableState: "unknown" });
     expect(filesReads(f, 7212)).toBe(1);
-    expect(await f.planOf(7212)).toBeUndefined();
+    expect(await f.planOf(7212)).toMatchObject({ phase: "human-driven" });
     Object.assign(pull, { mergeable: false, mergeableState: "dirty" });
     await f.advance(HOUR);
-    await hourly(f);
+    await f.settle();
     expect(fires(f, 7212)).toHaveLength(1);
     await wants(f, 9743);
     expect(await heldBy(f, 9743), "直しの行ができても、重ねて数えない").toEqual([7212]);
