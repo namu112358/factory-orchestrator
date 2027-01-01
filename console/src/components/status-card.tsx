@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import {
   CircleAlertIcon,
@@ -7,21 +7,24 @@ import {
   type LucideIcon,
   RefreshCwIcon,
   ScrollTextIcon,
+  SplitIcon,
   UserIcon,
 } from "lucide-react";
-import { type ReactNode, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 
 import { ApprovedPolicies } from "@/components/approved-policies";
 import { QueryErrorNote } from "@/components/error-note";
 import { IssueLink } from "@/components/issue-link";
 import { PolicyDialog } from "@/components/policy-dialog";
 import { RepositoryHeading } from "@/components/repository-heading";
+import { SplitDialog } from "@/components/split-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 
 import { policiesQuery, type Proposal } from "../lib/policy-api.ts";
-import type { RepositoryStatus, Standing } from "../lib/status-api.ts";
+import { type Split, splitsOf, splitsQuery } from "../lib/split-api.ts";
+import { type RepositoryStatus, type Standing, statusQuery } from "../lib/status-api.ts";
 import { troublesOf } from "../lib/status-words.ts";
 import { formatShortTime } from "../lib/words.ts";
 
@@ -33,6 +36,21 @@ const PLACES = [
 
 type Props = Readonly<{ account: string; status: RepositoryStatus }>;
 
+/** 分け終えた案は一覧から消える。分け始めた案が減ったら、行を読み直す */
+function useSplits(account: string, repository: string) {
+  const { data, error } = useQuery(splitsQuery(account));
+  const plans = splitsOf(data, repository);
+  const queryClient = useQueryClient();
+  const started = plans.filter((s) => s.stage !== "waiting").map((s) => s.issue);
+  const key = started.join(",");
+  useEffect(() => {
+    if (key === "") return;
+    return () => void queryClient.invalidateQueries({ queryKey: statusQuery(account).queryKey });
+  }, [queryClient, account, key]);
+  const [opened, setOpened] = useState<Split | null>(null);
+  return { error, plans, opened, setOpened };
+}
+
 export function StatusCard({ account, status }: Props) {
   const { repository, issues } = status;
   const on = (place: Standing["place"]) => issues.filter((i) => i.place === place);
@@ -42,15 +60,21 @@ export function StatusCard({ account, status }: Props) {
   // 承認して一覧から消えた後も、ダイアログの中の知らせを読めるように、開いた案をここに残す
   const [opened, setOpened] = useState<Proposal | null>(null);
   const card = useRef<HTMLDivElement>(null);
+  const splits = useSplits(account, repository);
   const approved = useRef<HTMLDivElement>(null);
   const titleOf = (issue: number) => issues.find((i) => i.issue === issue)?.title;
   const mine = new Set(on("person").map((i) => i.issue));
+  const buttonsOf = (waits: (plan: { issue: number }) => boolean) => ({
+    proposals: proposals.filter(waits).map((p) => openProposal(p, setOpened)),
+    splits: splits.plans.filter(waits).map((s) => openSplit(s, splits.setOpened)),
+  });
+  const others = buttonsOf((plan) => !mine.has(plan.issue));
   return (
     <Card ref={card} tabIndex={-1} className="gap-0 pb-0 outline-none">
       <CardContent className="grid gap-2 pb-4">
         <RepositoryHeading name={repository} mode={status.mode} />
         <Freshness status={status} />
-        <QueryErrorNote error={error} />
+        <QueryErrorNote error={error ?? splits.error} />
       </CardContent>
       {PLACES.map(({ place, ...look }) => (
         <Section
@@ -58,24 +82,31 @@ export function StatusCard({ account, status }: Props) {
           {...look}
           repository={repository}
           issues={on(place)}
-          proposals={place === "person" ? proposals : []}
-          onOpen={setOpened}
+          buttonsOf={(issue) =>
+            place === "person" && Object.values(buttonsOf((plan) => plan.issue === issue))
+          }
         />
       ))}
-      <OtherProposals proposals={proposals.filter((p) => !mine.has(p.issue))} onOpen={setOpened} />
+      <Others title="方針の案" Icon={ScrollTextIcon} buttons={others.proposals} />
+      <Others title="分割の案" Icon={SplitIcon} buttons={others.splits} />
       <div ref={approved} tabIndex={-1}>
         {policies && <ApprovedPolicies {...{ account, policies, titleOf }} after={approved} />}
       </div>
       <Manual repository={repository} issues={on("manual")} />
       {opened !== null && (
         <PolicyDialog
-          account={account}
-          repository={repository}
+          {...{ account, repository }}
           title={titleOf(opened.issue)}
           admin={policies?.admin ?? false}
           proposal={opened}
           after={card}
           onClose={() => setOpened(null)}
+        />
+      )}
+      {splits.opened !== null && (
+        <SplitDialog
+          {...{ account, repository, after: card, split: splits.opened }}
+          onClose={() => splits.setOpened(null)}
         />
       )}
     </Card>
@@ -139,13 +170,12 @@ function SectionHeading({ title, Icon, tone, count }: Readonly<HeadingProps>) {
 type IssuesProps = { repository: string; issues: readonly Standing[] };
 type SectionProps = IssuesProps &
   Omit<HeadingProps, "count"> & {
-    /** 行から開ける方針の案 */
-    proposals: readonly Proposal[];
-    onOpen: Open;
+    /** 行から開ける、方針の案と分割の案 */
+    buttonsOf: (issue: number) => ReactNode;
   };
 
 function Section(props: Readonly<SectionProps>) {
-  const { title, Icon, tone, repository, issues, proposals, onOpen } = props;
+  const { title, Icon, tone, repository, issues, buttonsOf } = props;
   if (issues.length === 0) return null;
   return (
     <section className="grid gap-1 border-t px-(--card-spacing) py-4" aria-label={title}>
@@ -164,11 +194,7 @@ function Section(props: Readonly<SectionProps>) {
               )}
             </div>
             <Next issue={issue} />
-            {proposals
-              .filter((p) => p.issue === issue.issue)
-              .map((p) => (
-                <OpenProposal key={p.issue} proposal={p} onOpen={onOpen} />
-              ))}
+            {buttonsOf(issue.issue)}
           </li>
         ))}
       </ul>
@@ -260,28 +286,26 @@ function Manual({ repository, issues }: Readonly<IssuesProps>) {
   );
 }
 
-type Open = (proposal: Proposal) => void;
+const openButton = (issue: number, words: string, onClick: () => void) => (
+  <Button key={issue} variant="outline" className="h-10 w-fit sm:h-8" onClick={onClick}>
+    #{issue} の{words}
+  </Button>
+);
+const openProposal = (proposal: Proposal, onOpen: (proposal: Proposal) => void) =>
+  openButton(proposal.issue, "方針の案を読む", () => onOpen(proposal));
+const PROGRESS = { waiting: "", building: "（分けています）", stopped: "（途中で止まりました）" };
+const openSplit = (split: Split, onOpen: (split: Split) => void) =>
+  openButton(split.issue, `分割の案を見る${PROGRESS[split.stage]}`, () => onOpen(split));
 
-function OpenProposal({ proposal, onOpen }: Readonly<{ proposal: Proposal; onOpen: Open }>) {
-  return (
-    <Button variant="outline" className="h-10 w-fit sm:h-8" onClick={() => onOpen(proposal)}>
-      #{proposal.issue} の方針の案を読む
-    </Button>
-  );
-}
+type OthersProps = Readonly<Pick<HeadingProps, "title" | "Icon"> & { buttons: ReactNode[] }>;
 
-type OtherProps = Readonly<{ proposals: readonly Proposal[]; onOpen: Open }>;
-
-/** 案を待つ間も自動で進む Issue があるので、「人の番」に行の無い案をここに出す */
-function OtherProposals({ proposals, onOpen }: OtherProps) {
-  if (proposals.length === 0) return null;
-  const look = { title: "方針の案", Icon: ScrollTextIcon, tone: "secondary" } as const;
+/** 案を待つ間も自動で進む Issue や、控えにまだ無い Issue があるので、「人の番」に行の無い案をここに出す */
+function Others({ buttons, ...look }: OthersProps) {
+  if (buttons.length === 0) return null;
   return (
     <section className="grid gap-3 border-t px-(--card-spacing) py-4" aria-label={look.title}>
-      <SectionHeading {...look} count={proposals.length} />
-      {proposals.map((p) => (
-        <OpenProposal key={p.issue} proposal={p} onOpen={onOpen} />
-      ))}
+      <SectionHeading {...look} tone="secondary" count={buttons.length} />
+      {buttons}
     </section>
   );
 }

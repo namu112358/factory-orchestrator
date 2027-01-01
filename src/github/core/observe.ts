@@ -23,8 +23,10 @@ import {
   type Check,
   type CheckState,
   combine,
+  countsExtra,
   extraStateOf,
   gatesOf,
+  lastMoveOf,
   latest,
   stateOf,
   withExtra,
@@ -75,6 +77,7 @@ type FieldValues = Readonly<Record<string, string | number | null>>;
  * ciMissing: 設定の名前（CI_CHECK_NAMES）がそろっていない。ほかのチェックが流れている・落ちているか、門を待っていると ci に
  * 出ないので、別に持つ。
  * bodyOnly: 落ちた CI・門のチェックが、題と本文のチェック（BODY_CHECKS）だけ（ci のまとめは内訳を持たないので、別に持つ）。
+ * checksMovedAt: Ready の後に、通っていないチェックが最後に動いた（始まった・終わった）GitHub の時刻。無ければ null（draft では入れない）。
  * attended: 会話で進めた PR（attended.ts）。土台との衝突だけを直す。quietAt は会話が手を離したと見る時刻（衝突しているときだけ、
  * オーケストレーターが入れる）。outside: 直しを受け持てない PR（向き先が土台でないなど。直しの途中で積み直されることもある）。
  * ready: Ready にしてよい draft（検査とレビューが通り、門のチェックが欠けていない。読まなければ無い）。会話で進めた PR の
@@ -99,6 +102,7 @@ export type ObservedPull = {
   gateMissing?: readonly string[];
   ciMissing?: boolean;
   bodyOnly?: boolean;
+  checksMovedAt?: number | null;
   attended?: { quietAt: number | null; outside?: boolean; ready?: boolean; unfinished?: boolean };
 };
 
@@ -263,6 +267,7 @@ export type PullRow = Omit<
   | "gateMissing"
   | "ciMissing"
   | "bodyOnly"
+  | "checksMovedAt"
   | "attended"
 >;
 
@@ -323,7 +328,7 @@ const reviewOf = (runs: CheckRun[], naming: Naming): Check =>
 
 /**
  * 終わったチェックの出来事が、見直しの答えを変えうるか。readChecks が読むチェックだけが変えうるので、ほかは届いても見直さない
- * （GitHub を読まない。draft の PR だけは、まとめて見直す。draft-check.ts）。マージの列のチェックは、題が「列のテストで落ちて
+ * （GitHub を読まない。設定に無いチェックは、まとめて見直す。draft-check.ts）。マージの列のチェックは、題が「列のテストで落ちて
  * 外れた」を示すときだけ見直す（列が動くたびに題が変わるので、待っている間の出来事では読まない）。題の無い事実（題を残す前の
  * 受け箱の行）は、見直す
  */
@@ -341,7 +346,7 @@ export function readsCheck(
   );
 }
 
-/** 名前を知らずに数える、draft の PR に付いたほかのチェック。別の App の同じ名前のチェックは、混ぜずに両方読む */
+/** 名前を知らずに数える、付いたほかのチェック。別の App の同じ名前のチェックは、混ぜずに両方読む */
 function extraRunsOf(runs: CheckRun[], naming: Naming): CheckRun[] {
   const extra = runs.filter((r) => {
     const check = { name: r.name ?? "", appSlug: r.app.slug };
@@ -353,20 +358,21 @@ function extraRunsOf(runs: CheckRun[], naming: Naming): CheckRun[] {
 /**
  * `GET /repos/{owner}/{repo}/commits/{sha}/check-runs` の答えから読む。同じ名前のチェックが何度も流れたら、いちばん新しく
  * 始まったものだけを読む（流し直しで前の結果を上書きする）。マージの列のチェックの題も同じ答えから読む（読む回数は増やさない）。
- * draft の間だけ、付いたほかのチェックと commit status（答えに足した `statuses`）も全部 ci に入れる（Ready の後に付いて人の承認を待つ
- * チェックが落ちても、直しを頼まないため）。
+ * draft を渡すと、付いたほかのチェックと commit status（答えに足した `statuses`）も全部 ci に入れる。Ready（false）で列に入っている間
+ * だけは入れない（直しを送ると、列から外れるため）。渡さなければ（null）、設定の名前・門・レビュー役だけを読む。
  * unfinished: 数えるチェックのどれかが、付いていないか終わっていない（ほかが落ちていても見る）
  */
 export function readChecks(
   json: unknown,
   naming: Naming = DEFAULT_NAMING,
   knownGates: readonly string[] = [],
-  draft = false,
+  draft: boolean | null = null,
 ): {
   ci: Check;
   review: Check;
   ciMissing: boolean;
   unfinished: boolean;
+  checksMovedAt: number | null;
   queueFailed: boolean;
   queueLeft: boolean;
   gateSeen: string[];
@@ -378,9 +384,9 @@ export function readChecks(
   const queue = latest(runs.filter((r) => isQueueCheck(r.name, naming.mergeQueue)))[0];
   const exit = queueExit(queue?.output.title, naming.mergeQueue);
   const named = ciOf(runs, naming);
-  const extraRuns = draft ? counted.extra : [];
+  const [extraRuns, unread] = countsExtra(draft, queue) ? [counted.extra, []] : [[], counted.extra];
   const extra = combine(extraRuns, extraStateOf);
-  const ci = withExtra(named, extra);
+  const ci = withExtra(named, extra, unread);
   const review = reviewOf(counted.review, naming);
   const each = [...counted.named.map(stateOf), ...extraRuns.map(extraStateOf)];
   const states = [named.state, review.state, ...each];
@@ -389,6 +395,8 @@ export function readChecks(
     review,
     ciMissing: ciMissingOf(runs, named, naming),
     unfinished: !namesWhole(runs, naming) || states.some((s) => s === "none" || s === "pending"),
+    checksMovedAt:
+      draft === false ? lastMoveOf([...counted.named, ...counted.review], extraRuns) : null,
     queueFailed: exit === "failed",
     queueLeft: exit !== null,
     ...gatesOf(runs, knownGates),
@@ -396,7 +404,7 @@ export function readChecks(
   };
 }
 
-/** readChecks（draft）がまとめるチェック。named は設定の名前と門、extra は名前を知らずに数えるもの */
+/** readChecks がまとめるチェック。named は設定の名前と門、extra は名前を知らずに数えるもの */
 export function countedRuns(json: unknown, naming: Naming) {
   const runs = checkRunsOf(json);
   return {
@@ -629,6 +637,7 @@ function checksOf(
   return {
     ci: none,
     review: none,
+    checksMovedAt: null,
     queueFailed: false,
     queueLeft: false,
     gateSeen: [],

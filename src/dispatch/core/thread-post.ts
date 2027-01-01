@@ -1,8 +1,8 @@
 import * as v from "valibot";
 
 import { positiveInt, record } from "../../flow/core/schema.ts";
+import type { ReviewThread, ThreadsPage, WriterKind } from "../../github/core/review-threads.ts";
 import { masked } from "./masked-text.ts";
-import type { ReviewThread, ThreadsPage, WriterKind } from "./review-threads.ts";
 import { markOf, type Seen, type Settled } from "./thread-judge.ts";
 
 /** 第三者役の判定を、レビューのスレッドに書く頼みと、書く文・書くかどうかの判定（docs/design/worker.md の「判定をスレッドに書く」） */

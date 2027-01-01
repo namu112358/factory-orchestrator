@@ -37,7 +37,7 @@ const ownAppSlug = ({ prAuthor }: Pick<Naming, "prAuthor">): string | null =>
 type Uncounted = { app: string; checks: readonly string[] | null };
 
 /**
- * draft の間も数えないチェック。Ready の後か人の Approve の後でしか通らないものだけ（リポジトリごとに外す設定は作らない。例外が
+ * 数えないチェック（draft でも Ready の後でも同じ）。Ready の後か人の Approve の後でしか通らないものだけ（リポジトリごとに外す設定は作らない。例外が
  * 増えると、決まりが読めなくなる）。同じ名前でも、ほかの App が付けたチェックは数える
  */
 function uncountedInDraft(naming: Pick<Naming, "prAuthor">): Uncounted[] {

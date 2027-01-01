@@ -69,10 +69,10 @@ const answering =
 const isIssue = (path: string) => path.endsWith(`/issues/${ISSUE}`);
 
 describe("オーケストレーターの見直しの読み（readObserved）", () => {
-  it("通った・列から外れた PR は、7 回読んで今の姿を返す", async () => {
+  it("通った・列から外れた PR は、8 回読んで今の姿を返す", async () => {
     const g = passedPull();
     const read = await readObserved(ENV, ISSUE, DEFAULT_NAMING, g.fetch);
-    expect(read).toMatchObject({ outcome: "ok", detail: null, calls: 7 });
+    expect(read).toMatchObject({ outcome: "ok", detail: null, calls: 8 });
     expect(read.observed?.pull).toMatchObject({ number: PULL, queueLeft: true });
   });
 
@@ -197,13 +197,14 @@ describe("オーケストレーターの見直しが、PR のチェックとレ�
       `/issues/${ISSUE}`,
       "/pulls",
       `/commits/${SHA}/check-runs`,
+      `/commits/${SHA}/statuses`,
       `/pulls/${PULL}/reviews`,
       "asked",
       "remembered",
       conflict,
     ]);
-    // GitHub への要求 5 回と、聞いた権限 1 回
-    expect(read).toMatchObject({ outcome: "failed", calls: 6, observed: null });
+    // GitHub への要求 6 回と、聞いた権限 1 回
+    expect(read).toMatchObject({ outcome: "failed", calls: 7, observed: null });
   });
 });
 
@@ -321,7 +322,7 @@ describe("オーケストレーターの見直しの読みの誤りの種類", (
     ["改名した後の名前", RENAMED, RENAMED, 1],
   ])("リポジトリが%sなら、そのまま読む", async (_name, from, now, asked) => {
     const { read, seen } = await readFrom(from, now);
-    expect(read).toMatchObject({ outcome: "ok", calls: 7 + asked });
+    expect(read).toMatchObject({ outcome: "ok", calls: 8 + asked });
     expect(seen.filter((path) => path === `/repos/${FAKE_REPOSITORY}`)).toHaveLength(asked);
   });
 

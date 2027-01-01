@@ -124,7 +124,9 @@ function fakeGithub(
   const readAnswer = (path: string, body: unknown): Response | null =>
     tokenAnswer(path, body, minted) ?? personAnswer(path, opts) ?? compareAnswer(path);
   /** 開いた PR の一覧（GET /pulls）と、PR を作る口（POST /pulls） */
-  const pullsAnswer = (method: string, body: unknown): Response => {
+  const pullsAnswer = (method: string, body: unknown, head: string | null): Response => {
+    // 積む先のブランチに開いた PR は無い（あるときのスタックへのつなぎは stack-pull.test.ts）
+    if (head?.endsWith(":someone/lower")) return Response.json([]);
     if (method === "GET" && opts.unreadable) return new Response("{}", { status: 500 });
     if (method === "GET") return Response.json((opts.open ?? []).map((number) => ({ number })));
     sent.push(body);
@@ -142,7 +144,7 @@ function fakeGithub(
     if (added !== null) return added;
     if (!authorized || url.pathname !== `/repos/${REPO}/pulls`)
       return new Response("{}", { status: 401 });
-    return pullsAnswer(method, body);
+    return pullsAnswer(method, body, url.searchParams.get("head"));
   };
   const fetcher = ((input: RequestInfo | URL, init?: RequestInit) =>
     Promise.resolve(answer(new URL(String(input)), init))) as typeof fetch;
