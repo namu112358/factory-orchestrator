@@ -49,6 +49,7 @@ import {
 import { parseQuestionDoc, type QuestionDoc } from "./questions.ts";
 import { type ActionButton, actionButtons, type DmInput } from "./slack-action.ts";
 import { ThreadPostNoticeSchema } from "./thread-post-notice.ts";
+import { ThreadReviewNoticeSchema } from "./thread-review-notice.ts";
 
 /**
  * 文面には、Issue の番号・題・人の番の理由・Issue と PR の URL だけを入れる（本文・コードは入れない）。DM の URL はリンクのボタンに置く。
@@ -572,6 +573,7 @@ const SlackNoticeSchema = v.union([
   DeployNoticeSchema,
   JudgeNoticeSchema,
   ThreadPostNoticeSchema,
+  ThreadReviewNoticeSchema,
   HookNoticeSchema,
   SessionNoticeSchema,
 ]);
@@ -584,7 +586,7 @@ const SlackNoticeSchema = v.union([
  * digest: id は時間帯で決まる。
  * deploy: 配った後に失敗が増えた知らせ（deploy-notice.ts）。judge: 判定のチェックが止まった・直った知らせ（judge-notice.ts）。
  * thread-post: 判定をレビューのスレッドに書けなかった知らせ（thread-post-notice.ts）。hooks: AI の回でリポジトリのフックが
- *   動かなくなった・また動いた知らせ（hook-notice.ts）。
+ *   動かなくなった・また動いた知らせ（hook-notice.ts）。thread-review: 判定の見直しの、週ごとの結果（thread-review-notice.ts）。
  * merged-session: 実装の済んだ、止まった会話の Issue を人の番にした知らせ（src/github/core/session-notice.ts）。
  */
 export type DmNotice = v.InferOutput<typeof DmNoticeSchema>;

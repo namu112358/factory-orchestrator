@@ -44,6 +44,7 @@ import {
 import { handleSlackPress, handleSlackRequest } from "./slack/slack-action.ts";
 import { handleSlackTest } from "./slack/slack-test.ts";
 import { deferSlackBatch, handleSlackBatch, runDigest } from "./slack/slack.ts";
+import { watchThreadReviews } from "./slack/thread-review-watch.ts";
 import { handleAxiomTest } from "./telemetry/axiom-test.ts";
 import { reportCaughtError, trackRoute, withCoverage } from "./telemetry/coverage.ts";
 import { handleHealth } from "./telemetry/health.ts";
@@ -278,6 +279,7 @@ async function runWatches(scoped: Env, now: number): Promise<void> {
   await Promise.all([
     watchJudges(scoped, now),
     watchThreadPosts(scoped, now),
+    watchThreadReviews(scoped, now),
     watchHooks(scoped, now),
   ]);
 }

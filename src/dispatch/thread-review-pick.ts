@@ -1,8 +1,8 @@
 import { isPaused } from "../director/contract.ts";
 import { judgesReviewThreads } from "../repository/core/feature-settings.ts";
 import { repositoryOf } from "../repository/repository.ts";
-import { lastWeek, type ThreadReviewRequest } from "./core/thread-review.ts";
-import { dropReplaced, REPLACED } from "./thread-review-store.ts";
+import { lastWeek, REPLACED, type ThreadReviewRequest } from "./core/thread-review.ts";
+import { dropReplaced } from "./thread-review-store.ts";
 
 /** 前の週の判定から見直すものを選び、見直したものに結論を出すよう頼む所。受け手は thread-review.ts */
 
