@@ -84,23 +84,35 @@ describe("手元の検査（Local CI）", () => {
     expect(screen.queryByRole("alertdialog")).toBeNull();
   });
 
-  it("確かめている間に今の値が変わっても、開いたときの値を送り、断られた理由を出す", async () => {
+  it("確かめている間にほかの人が observe にしても、開いたときの値を送り、今のモードを出す", async () => {
     const fake = adminApi()
       .on(`GET ${PATH}`, answer("off"))
-      .on(`PUT ${PATH}`, { error: "読み直してください" }, 409);
+      // もう頼んだモードなら、サーバーは古い画面でも断らない
+      .on(`PUT ${PATH}`, { changed: false, mode: "observe" });
     await openAt("/settings");
     await userEvent.click(await button("observe"));
     await screen.findByRole("alertdialog");
     fake.on(`GET ${PATH}`, answer("observe", { changed_by: "other", changed_at: AT }));
     // 読んだばかりの値は読み直さないので、時計を進めてから画面に戻る
-    const later = Date.now() + 60 * 60 * 1000;
-    vi.spyOn(Date, "now").mockReturnValue(later);
+    vi.spyOn(Date, "now").mockReturnValue(Date.now() + 60_000);
     focusManager.setFocused(false);
     focusManager.setFocused(true);
-    await screen.findByText(/最後に変えた: .*other/u);
+    await waitFor(() => expect(document.body.textContent).toMatch(/最後に変えた: .*other/u));
     await userEvent.click(screen.getByRole("button", { name: "「observe」にする" }));
-    expect(await screen.findByText("読み直してください")).toBeTruthy();
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(await pressed()).toEqual(["observe"]);
     expect(fake.sent).toMatchObject([{ body: { mode: "observe", shown: "off" } }]);
+  });
+
+  it("書けなければ、理由を出し、今のモードのままにする", async () => {
+    adminApi()
+      .on(`GET ${PATH}`, answer("off"))
+      .on(`PUT ${PATH}`, { error: "読み直してください" }, 409);
+    await openAt("/settings");
+    await userEvent.click(await button("observe"));
+    await userEvent.click(await screen.findByRole("button", { name: "「observe」にする" }));
+    expect(await screen.findByText("読み直してください")).toBeTruthy();
+    expect(await pressed()).toEqual(["off"]);
   });
 
   it("管理しない人は変えられない", async () => {
