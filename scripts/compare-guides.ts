@@ -5,7 +5,7 @@
  *   node --experimental-strip-types --no-warnings scripts/compare-guides.ts --before origin/main --after HEAD \
  *     --model <モデル> [--issue 525 --issue 778] [--times 3] [--jobs 3] [--budget 2] [--total <$>] [--go]
  *
- * `--go` が無ければ、流す回数と費用の上限だけを出す。見本は scripts/guide-trial/refine/ にある。
+ * `--go` が無ければ、流す回数と費用の上限だけを出す。`--total` が約 0.35 より小さいと、1 回も始めない。見本は scripts/guide-trial/refine/ にある。
  *
  * GitHub とオーケストレーターには届かない。gh と curl は偽物（scripts/guide-trial/fake-cli.ts）で、書き込みは控えるだけ。シェルは
  * Claude Code のサンドボックスの中で動き、外に出られず、このリポジトリも、ほかの回のフォルダも読めない（見本の答えと、後の履歴を見せない）。
