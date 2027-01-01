@@ -687,8 +687,8 @@ describe("本物で見つかった小さな残り（Issue #155）を plan で流
     await f.webhook(checkDone(9602, sha, PULLFROG_CHECK_NAME, PULLFROG_APP_SLUG));
     await f.settle();
     // 両方が通った PR の見直しは、土台との衝突を PR 1 つの答えで読む 1 回と、開き直した時刻を PR の出来事で
-    // 読む 1 回が足される（6 回。draft の 1 回めは、commit status の 1 回も足す）
-    expect((await reads(9602)) - before, "読むチェックの 2 回だけ見直す（7 回と 6 回）").toBe(13);
+    // 読む 1 回が足される（7 回）
+    expect((await reads(9602)) - before, "読むチェックの 2 回だけ見直す（7 回ずつ）").toBe(14);
     expect(await f.planOf(9602)).toMatchObject({ phase: "approve-wait" });
   });
 
