@@ -1,5 +1,6 @@
 import { LABELS, labelFlags } from "../flow/core/labels.ts";
 import { autoRefinable } from "../flow/core/triage.ts";
+import { openList, type SweepList } from "../github/core/issue-stamp.ts";
 import { mainCiIssues } from "../github/core/main-ci-request.ts";
 import type { ParentReopenRequest } from "../github/core/parent-issue.ts";
 import { pullAssigneeRequests, type PullAssigneeRequest } from "../github/core/pull-assignee.ts";
@@ -59,10 +60,14 @@ export function sweepIssues(issues: readonly IssueView[], autoRefine = false): n
 const NET_READ_LIMIT = NET_LIMIT * 4;
 
 /**
- * 網: since 以後に Issue の出来事を受けたのに、その Issue の最後の出来事より後の見直しの記録が無い Issue。読めなければ空
+ * 網: since 以後に Issue の出来事を受けたのに、その Issue の最後の出来事より後の見直しの記録が無い Issue。読めなければ null
  * （突き合わせは止めない）
  */
-async function readNetIssues(db: D1Database, repository: string, since: number): Promise<number[]> {
+async function readNetIssues(
+  db: D1Database,
+  repository: string,
+  since: number,
+): Promise<number[] | null> {
   try {
     const result = await db
       .prepare(
@@ -82,21 +87,23 @@ async function readNetIssues(db: D1Database, repository: string, since: number):
     return result.results.map((r) => r.issue);
   } catch (error) {
     console.error("突き合わせの網を D1 から読めませんでした", error);
-    return [];
+    return null;
   }
 }
 
+/** net: 網の全部。読めない・読む上限に当たったなら null（どれが網の Issue か言い切れない） */
 async function sweepWithNet(
   env: ReconcileEnv,
   swept: readonly number[],
   now: number,
-): Promise<{ issues: number[]; note: string | null }> {
-  const net = await readNetIssues(env.DB, repositoryOf(env), now - NET_WINDOW_MS);
-  const merged = withNet(swept, net);
-  if (merged.deferred === 0) return { issues: merged.issues, note: null };
+): Promise<{ issues: number[]; note: string | null; net: number[] | null }> {
+  const read = await readNetIssues(env.DB, repositoryOf(env), now - NET_WINDOW_MS);
+  const net = read !== null && read.length < NET_READ_LIMIT ? read : null;
+  const merged = withNet(swept, read ?? []);
+  if (merged.deferred === 0) return { issues: merged.issues, note: null, net };
   const note = `網の Issue のうち ${merged.deferred} 件は上限（${NET_LIMIT} 件）を超えたので次の回へ回しました`;
   console.warn(note);
-  return { issues: merged.issues, note };
+  return { issues: merged.issues, note, net };
 }
 
 /** 一覧の続きの位置 */
@@ -226,6 +233,8 @@ type SweepRead = {
   apiCalls: number;
   issues: number | null;
   sweep: number[];
+  /** 台帳と比べる一覧（一覧と網を読めた回だけ。無ければ、比べずに全部積む） */
+  list?: SweepList;
   /** GitHub を読めた回だけ */
   issueMeta?: IssueMeta[];
   /** GitHub を読めた回だけ */
@@ -238,9 +247,21 @@ type SweepRead = {
   issueFixes?: IssueFix[];
 };
 
-const joined = (a: string, b: string | null) => (b === null ? a : `${a}。${b}`);
+export const joined = (a: string, b: string | null) => (b === null ? a : `${a}。${b}`);
 
 /** GitHub を読めない・読まないときも、網の Issue は返す */
+async function netOnly(
+  env: ReconcileEnv,
+  now: number,
+  read: { status: RunStatus; detail: string; apiCalls: number },
+): Promise<SweepRead> {
+  const net = await sweepWithNet(env, [], now);
+  return { ...read, detail: joined(read.detail, net.note), issues: null, sweep: net.issues };
+}
+
+const comparedList = (rows: readonly unknown[], net: number[] | null): Pick<SweepRead, "list"> =>
+  net === null ? {} : { list: { ...openList(rows), net } };
+
 export async function readSweep(
   env: ReconcileEnv,
   fetcher: typeof fetch,
@@ -248,14 +269,7 @@ export async function readSweep(
 ): Promise<SweepRead> {
   const config = await githubConfig(env, fetcher);
   if ("skipped" in config) {
-    const net = await sweepWithNet(env, [], now);
-    return {
-      status: "skipped",
-      detail: joined(config.skipped, net.note),
-      apiCalls: 0,
-      issues: null,
-      sweep: net.issues,
-    };
+    return netOnly(env, now, { status: "skipped", detail: config.skipped, apiCalls: 0 });
   }
   const reader = new GithubReader(config.token, config.repository, fetcher);
   const extras: Extras = { metas: [], mainCi: [], rows: [] };
@@ -264,14 +278,11 @@ export async function readSweep(
     issues = await readOpenIssues(reader, extras);
   } catch (error) {
     if (!(error instanceof GithubApiError)) throw error;
-    const net = await sweepWithNet(env, [], now);
-    return {
+    return netOnly(env, now, {
       status: error.rateLimited ? "rate-limited" : "failed",
-      detail: joined(error.message, net.note),
+      detail: error.message,
       apiCalls: reader.calls,
-      issues: null,
-      sweep: net.issues,
-    };
+    });
   }
   const net = await sweepWithNet(env, sweepIssues(issues, autoRefinesIn(env)), now);
   return {
@@ -280,6 +291,7 @@ export async function readSweep(
     apiCalls: reader.calls,
     issues: issues.length,
     sweep: net.issues,
+    ...comparedList(extras.rows, net.net),
     issueMeta: extras.metas,
     issueLabels: issues,
     links: issueLinks(extras.rows, config.repository),

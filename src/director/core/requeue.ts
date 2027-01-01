@@ -103,7 +103,7 @@ const passing = (pull: ObservedPull): boolean =>
   !pull.conflictPending;
 
 /** 最後に閉じた後の回だけ（開き直しは、新しい仕事のまとまり） */
-const openedRuns = (input: RequeueInput): RequeueInput["runs"] =>
+const openedRuns = (input: Pick<RequeueInput, "runs" | "closedAt">): RequeueInput["runs"] =>
   input.runs.filter((r) => r.requestedAt > (input.closedAt ?? Number.NEGATIVE_INFINITY));
 
 /**
@@ -115,14 +115,22 @@ function working(input: RequeueInput): boolean {
   return openedRuns(input).some((r) => r.end === null && r.job !== "rereview" && !ended.has(r.run));
 }
 
+/** PR を作った回。作り直すと決めた見直しの回も入る */
+const makers = (runs: RequeueInput["runs"]): RequeueInput["runs"] =>
+  runs.filter((r) => (r.job === "implement" || r.job === "reassess") && r.end === "pr-created");
+
+/**
+ * 最後に PR を作った回に結ばれた PR か。ownPull と違い、結ばれた記録が無ければ false（回が PR を作らずに終わった後に、人と進める
+ * セッションが同じ名前のブランチで開いた PR を、AI の回のものと読まない）
+ */
+export const madeByAi = (ledger: Pick<RequeueInput, "runs" | "closedAt">, pr: number): boolean =>
+  makers(openedRuns(ledger)).at(-1)?.madePr === pr;
+
 /** AI の回が作った PR か（最後に PR を作った回が、別の PR に結ばれていない） */
 function ownPull(input: RequeueInput, pull: ObservedPull): boolean {
   const runs = openedRuns(input);
   if (!runs.some((r) => r.job === "implement") || working(input)) return false;
-  // 作り直すと決めた見直しの回も、PR を作った回
-  const made = runs.filter(
-    (r) => (r.job === "implement" || r.job === "reassess") && r.end === "pr-created",
-  );
+  const made = makers(runs);
   const bound = made.at(-1)?.madePr ?? null;
   if (bound !== null) return bound === pull.number;
   // ほかの回に結ばれた PR は、最後の回の PR ではない（current-pull.ts と同じ。違えると、人待ちを出しては解くのをくり返す）

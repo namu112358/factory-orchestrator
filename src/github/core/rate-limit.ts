@@ -12,8 +12,12 @@ const countOf = (raw: string | null): number | null => {
   return Number.isSafeInteger(n) ? n : null;
 };
 
-/** 3 つの見出しのどれかが無い・読めない・上限が 0 なら null */
+/**
+ * 3 つの見出しのどれかが無い・読めない・上限が 0 なら null。REST の枠でない（GraphQL など）答えも null: 残りが別なので、混ぜると
+ * 見直しを後に回す判定が狂う
+ */
 export function rateLimitOf(headers: { get(name: string): string | null }): RateLimit | null {
+  if ((headers.get("x-ratelimit-resource") ?? "core") !== "core") return null;
   const limit = countOf(headers.get("x-ratelimit-limit"));
   const remaining = countOf(headers.get("x-ratelimit-remaining"));
   const reset = countOf(headers.get("x-ratelimit-reset"));

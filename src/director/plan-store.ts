@@ -10,6 +10,7 @@ import type { HandedBack } from "./core/label-of.ts";
 import { attendedCounts, settledTouch } from "./core/overlap.ts";
 import { startOf } from "./core/plan-ledger.ts";
 import type { Ledger, RunRow, WaitRow } from "./core/plan.ts";
+import { UNDERWAY_SQL } from "./core/remake.ts";
 import { encodeRequested, parseRequested } from "./core/requeue.ts";
 
 /** 台帳の表（src/director/plan.ts の PlanEngine が持つ）。オーケストレーターの数える包みを受ける */
@@ -60,6 +61,7 @@ export type IssueRow = {
   remaining: string | null;
   started_body: string | null;
   started_labels: string | null;
+  seen_stamp: string | null;
   auto_line: AutoLine | null;
   wide_run: number | null;
   split_origin: SplitOrigin | null;
@@ -222,6 +224,8 @@ const HOLD_COLUMNS: readonly (readonly [name: string, type: string])[] = [
   // 「目的」「受入条件」と危険度・手間が変わっていないかを比べる（core/continue.ts の ContinueFacts.started）
   ["started_body", "TEXT"],
   ["started_labels", "TEXT"],
+  // seen_stamp: 最後に成功した見直しで読んだ Issue の印（core/sweep-skip.ts の stampToKeep。毎時の突き合わせで、一覧と比べる）
+  ["seen_stamp", "TEXT"],
   // auto_line: 整え・実装の回が使う、自動で進める上限（flow.json の scope の線。plan-line.ts）。前の版の行は NULL（標準）
   ["auto_line", "TEXT"],
   // wide_run: 標準の上限の外の Issue を、広い段階なので人に渡さず実装へ進めた、整えの回
@@ -297,7 +301,10 @@ export function issuesWithPull(sql: PlanSql): number[] {
     .map((r) => r.issue);
 }
 
-/** 関門の入力に読む、済んでいない Issue の控え（除く Issue のほか） */
+/**
+ * 関門の入力に読む、済んでいない Issue の控え（除く Issue のほか）。作り直しの途中の PR が指す待ちは、見直さず起動もしないので
+ * 読まない（空きに入ると数えると、後ろの待ちをふさぐ）
+ */
 export type GateRow = Pick<
   IssueRow,
   | "issue"
@@ -316,7 +323,9 @@ export type GateRow = Pick<
 export function gateRows(sql: PlanSql, except: number): GateRow[] {
   return sql
     .exec<GateRow>(
-      "SELECT issue, turn, waiting_since, passed, phase, job, queue_rank, refine_lane, overlap_with, unreadable_since, owner_hold FROM plan_issues WHERE turn != 'done' AND issue != ?",
+      `SELECT issue, turn, waiting_since, passed, phase, job, queue_rank, refine_lane, overlap_with, unreadable_since, owner_hold FROM plan_issues
+       WHERE turn != 'done' AND issue != ? AND NOT (turn = 'waiting' AND issue IN (
+         SELECT j.value FROM remakes r, json_each(r.issues) j WHERE r.${UNDERWAY_SQL}))`,
       except,
     )
     .toArray();
