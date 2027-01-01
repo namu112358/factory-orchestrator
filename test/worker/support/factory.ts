@@ -48,6 +48,7 @@ import type {
   ApprovalSweepRequest,
 } from "../../../src/github/core/approval-check.ts";
 import type { ApprovalRecallRequest } from "../../../src/github/core/approval-recall.ts";
+import type { UnblockedRequest } from "../../../src/github/core/dependencies-event.ts";
 import type { EvidenceCheckRequest } from "../../../src/github/core/evidence-check.ts";
 import type { MainCiRequest } from "../../../src/github/core/main-ci-request.ts";
 import type {
@@ -144,6 +145,7 @@ export class Factory {
     | ApprovalSweepRequest
     | ApprovalRecallRequest
     | ProposalCheckRequest
+    | UnblockedRequest
   >[] = [];
   /** 本物では syncQueue と同じキュー（受け手も同じ handleGithubSyncBatch） */
   readonly readyQueue: Queued<ReadyRequest>[] = [];
@@ -288,6 +290,7 @@ export class Factory {
             | ApprovalSweepRequest
             | ApprovalRecallRequest
             | ProposalCheckRequest
+            | UnblockedRequest
           >
         >,
       ) =>
