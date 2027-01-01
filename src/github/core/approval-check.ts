@@ -42,13 +42,27 @@ export function approvalCheckRequestOf(
     : null;
 }
 
-/** 開いている PR を全部判定し直す頼み。承認の取り消しと「レビューする対象」の変更では、PR の出来事が届かないため */
+/** 開いている PR を全部判定し直す頼み。承認の取り消し・期限切れと「レビューする対象」の変更では、PR の出来事が届かないため */
 const ApprovalSweepRequestSchema = record({ kind: v.literal("approval-sweep") });
 
 export type ApprovalSweepRequest = v.InferOutput<typeof ApprovalSweepRequestSchema>;
 
 export const isApprovalSweepRequest = (x: unknown): x is ApprovalSweepRequest =>
   v.is(ApprovalSweepRequestSchema, x);
+
+const MINUTE_MS = 60_000;
+
+/** 次の毎時の突き合わせまでに切れる承認を探す幅。次の回が遅れて始まっても間が空かないように、1 時間より長くする */
+export const EXPIRY_SWEEP_WINDOW_MS = 70 * MINUTE_MS;
+
+/**
+ * 承認の期限ごとの、判定し直しまでの秒数。期限より早く届くと、まだ有効と読んで待つ側に戻らないので、切れた次の分の頭まで待つ。
+ * 同じ分に切れるものは 1 回にまとめる（幅の中の分の数は、キューが 1 回に受ける 100 件を超えない）
+ */
+export function expirySweepDelays(expiries: readonly number[], now: number): number[] {
+  const minutes = new Set(expiries.map((at) => Math.floor(at / MINUTE_MS) + 1));
+  return [...minutes].map((minute) => Math.ceil((minute * MINUTE_MS - now) / 1000));
+}
 
 const openPulls = v.array(record({ number: positiveInt, head: record({ sha: v.string() }) }));
 
