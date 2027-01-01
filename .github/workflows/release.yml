@@ -15,7 +15,7 @@ jobs:
     name: release-please
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    # 版の PR を書くのは 1 つずつ。配り（deploy）の待ちとは分ける（承認の待ちの間も版の PR を直せる）
+    # 版の PR を書くのは 1 つずつ。配り（deploy）の待ちとは分ける（配っている間も版の PR を直せる）
     concurrency:
       group: release-please
       cancel-in-progress: false
