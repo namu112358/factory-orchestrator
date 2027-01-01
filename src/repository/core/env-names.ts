@@ -379,7 +379,7 @@ export const ENV_NAMES: readonly EnvName[] = [
     name: "AUTO_START_PER_DAY",
     kind: "var",
     need: "optional",
-    use: "1 日に自動で始める数の上限。MERGE_MODE が high-risk/irreversible で、1 以上の整数があれば、合図の無い Issue も拾い、自動の範囲の外の分割も承認を待たない（台帳の行だけを読む）",
+    use: "1 日に自動で始める数の上限。MERGE_MODE が high-risk/irreversible で、1 以上の整数があれば、合図の無い Issue も拾い、自動の範囲の外の分割と実装（risk:severe・effort:high まで）も人に聞かない（台帳の行だけを読む）",
     perRepository: true,
   },
   {

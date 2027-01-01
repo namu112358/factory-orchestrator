@@ -112,6 +112,10 @@ describe("flow.json", () => {
         (f) => (scope(f).auto.effort = "effort:huge"),
         /scope\.auto\.effort が scope\.refine\.effort より重い/u,
       ],
+      [
+        (f) => (scope(f).wide.effort = "effort:low"),
+        /auto\.effort が scope\.wide\.effort より重い/u,
+      ],
       [(f) => (at("triage", "priority:p3")(f).rank = null), /priority:p3 の rank は/u],
       [(f) => (at("triage", "pair:use")(f).rank = 0), /pair:use の rank は/u],
       [
@@ -132,6 +136,7 @@ describe("flow.json", () => {
     assert.deepEqual(FLOW.scope, {
       auto: { risk: "risk:moderate", effort: "effort:medium" },
       refine: { risk: "risk:moderate", effort: "effort:high" },
+      wide: { risk: "risk:severe", effort: "effort:high" },
     });
     assert.deepEqual(FLOW.review, { risk: "risk:severe" });
     assert.deepEqual(

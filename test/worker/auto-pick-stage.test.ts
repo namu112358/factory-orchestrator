@@ -37,21 +37,11 @@ async function opened(f: Factory, issue: number, author = MEMBER): Promise<void>
 }
 
 describe("広い段階", () => {
-  it.each(["false", "true"])(
-    "PLAN_AUTO_REFINE が %s でも合図の無い Issue を拾い、重い見立てなら整えの後に人の番で止まる",
-    async (auto) => {
-      const f = await factory({ ...WIDE, PLAN_AUTO_REFINE: auto });
-      await opened(f, 20511);
-      const { token = "", job } = await f.claim(20511, 1);
-      expect(job).toBe("refine");
-      await f.settle();
-      const heavy = { risk: "risk:severe", effort: "effort:high", priority: "priority:p2" };
-      expect(await f.done(20511, 1, "refined", token, heavy)).toBe(200);
-      await f.settle();
-      expect(f.github.labelsOf(20511)).toContain("next:human");
-      expect(fires(f, 20511)).toHaveLength(1);
-    },
-  );
+  it.each(["false", "true"])("PLAN_AUTO_REFINE が %s でも合図の無い Issue を拾う", async (auto) => {
+    const f = await factory({ ...WIDE, PLAN_AUTO_REFINE: auto });
+    await opened(f, 20511);
+    expect(await f.claim(20511, 1)).toMatchObject({ claimed: true, job: "refine" });
+  });
 
   it("外の人の Issue は拾わない", async () => {
     const f = await factory(WIDE);
