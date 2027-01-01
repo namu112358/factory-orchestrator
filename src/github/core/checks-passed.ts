@@ -111,7 +111,7 @@ export function headsToMark(json: unknown): string[] {
 type OpenChecks = { failed: string[]; waiting: string[] };
 
 /**
- * 通っていないチェック。数えるものと 1 つずつの読み方は、draft の readChecks と同じ。レビューの合否は、付いていれば数え、付くのは待たない
+ * 通っていないチェック。数えるものと 1 つずつの読み方は、readChecks に draft を渡したときと同じ（列に入っている間も数える）。レビューの合否は、付いていれば数え、付くのは待たない
  * （レビュー役が見ない PR もあるため）
  */
 export function openChecks(

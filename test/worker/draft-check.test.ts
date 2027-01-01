@@ -1,4 +1,4 @@
-/** draft の PR で、見直しが読まないチェックが終わったら、まとめて見直す（受け口からオーケストレーターまで）。値はすべて作り物 */
+/** 開いている PR で、設定に無いチェックが終わったら、まとめて見直す（受け口からオーケストレーターまで）。値はすべて作り物 */
 import { runInDurableObject } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -80,7 +80,7 @@ const queued = async (f: Factory) =>
     )
   )[0]?.n;
 
-describe("draft の PR で、設定に無いチェックが終わった", () => {
+describe("開いている PR で、設定に無いチェックが終わった", () => {
   it("20 件続けて終わっても、成功も失敗も 1 分後の 1 回にまとめ、配送の表と送り待ちに書かない", async () => {
     const f = await Factory.create("live");
     const issue = 8101;
@@ -123,7 +123,7 @@ describe("draft の PR で、設定に無いチェックが終わった", () => 
     }
   });
 
-  it("Ready の PR では見直さない", async () => {
+  it("Ready の PR でも見直す", async () => {
     const f = await Factory.create("live");
     const issue = 8102;
     await approvable(f, issue);
@@ -131,7 +131,7 @@ describe("draft の PR で、設定に無いチェックが終わった", () => 
     const before = await reviews(issue);
     await completed(f, PR(issue), {});
     await f.advance(5 * MIN);
-    expect(await reviews(issue)).toBe(before);
+    expect(await reviews(issue)).toBe(before + 1);
   });
 
   it("Mergify と、オーケストレーターの App が書くチェックでは見直さない", async () => {
