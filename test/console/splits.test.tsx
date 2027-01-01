@@ -100,7 +100,7 @@ describe("分割の案を読む", () => {
     expect(others.getByRole("button", { name: "#40 の分割の案を見る" })).toBeTruthy();
   });
 
-  it("子の見立てと順番を並べ、中身・残す仕事・受入条件の割り当ては開いて読める", async () => {
+  it("子の見立てと順番を並べる", async () => {
     withSplits([split()]);
     const dialog = await openPlan();
     const [first, second] = dialog
@@ -111,6 +111,11 @@ describe("分割の案を読む", () => {
     for (const words of ["2. screen を作る", "risk:severe", "effort:low", "ある子: 1"]) {
       expect(second?.textContent).toContain(words);
     }
+  });
+
+  it("中身・残す仕事・受入条件の割り当ては開いて読め、リンクは Issue だけに向く", async () => {
+    withSplits([split()]);
+    const dialog = await openPlan();
     const shownIn = (summary: string) => dialog.getByText(summary).closest("details");
     expect(shownIn("1 の中身")?.open).toBe(false);
     await userEvent.click(dialog.getByText("1 の中身"));
