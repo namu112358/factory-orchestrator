@@ -34,6 +34,9 @@ const kept = (phase: Phase | null, labels: string[] = HELD, readAt = AT + MIN) =
     linkedHold: null,
     autoSkip: null,
     retry: null,
+    parent: null,
+    children: null,
+    blockers: null,
   };
   const snapshot = { autoRefine: false, issues: [issue], stoppedUntil: null, accountRests: [] };
   return { readAt, snapshot };
