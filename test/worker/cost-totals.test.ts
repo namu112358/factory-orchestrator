@@ -1,5 +1,5 @@
 /**
- * 30 日たった利用記録の合計（src/reconcile/cost-totals.ts・migrations/0093_otel_totals.sql）。
+ * 30 日たった利用記録の合計（src/reconcile/cost-totals.ts・migrations/20270101113730_otel_totals.sql）。
  * 合計に入れる前・入れた後・元の記録を消した後で、費用の問い合わせの答えを比べる
  */
 import { createScheduledController } from "cloudflare:test";
