@@ -33,14 +33,12 @@ type D1SizeView = { limit: number; high: boolean } & (
   | { kind: "unread"; last: Reading | null }
 );
 
-function forecastOf(rows: readonly D1SizeRow[], now: number): Forecast {
+/** last は、rows のいちばん新しい行 */
+function forecastOf(rows: readonly D1SizeRow[], last: D1SizeRow, now: number): Forecast {
   const since = usageDay(now - (PACE_DAYS - 1) * DAY_MS);
   const recent = rows.filter((row) => usageDay(row.readAt) >= since);
   const first = recent[0];
-  const last = recent.at(-1);
-  if (first === undefined || last === undefined || recent.length < MIN_ROWS) {
-    return { kind: "short" };
-  }
+  if (first === undefined || recent.length < MIN_ROWS) return { kind: "short" };
   const grown = last.size - first.size;
   if (grown <= 0) return { kind: "flat" };
   const perMs = grown / (last.readAt - first.readAt);
@@ -62,5 +60,5 @@ export function d1SizeView(rows: readonly D1SizeRow[], now: number): D1SizeView 
   // 満杯になると大きさの行も書けなくなるので、読めていなくても、最後の値が超えていれば目立たせる
   const view = { limit: LIMIT_BYTES, high: overThreshold(ratio, ALERT_RATIO) };
   if (now - last.readAt > STALE_MS) return { ...view, kind: "unread", last: reading };
-  return { ...view, kind: "read", ...reading, forecast: forecastOf(sorted, now) };
+  return { ...view, kind: "read", ...reading, forecast: forecastOf(sorted, last, now) };
 }
