@@ -14,7 +14,12 @@ import {
   unansweredThreads,
 } from "./core/findings.ts";
 import type { Observed, ObservedPull, Reads } from "./core/observe.ts";
-import { REVIEW_THREADS_QUERY, type ReviewThread, threadsPageOf } from "./core/review-threads.ts";
+import {
+  refusalTypeOf,
+  REVIEW_THREADS_QUERY,
+  type ReviewThread,
+  threadsPageOf,
+} from "./core/review-threads.ts";
 import { readAllRows } from "./read-rows.ts";
 import type { RepositoryClient } from "./repository-client.ts";
 
@@ -28,6 +33,13 @@ type Judge = {
 
 /** 不明にする理由（見直しの記録に残る） */
 class Unknown extends Error {}
+
+/** 上限と権限の不足を、形の違いと見分けられるよう、GitHub が付けた誤りの種類を足す */
+function threadsUnread(answer: unknown): Unknown {
+  const type = refusalTypeOf(answer);
+  const reason = "スレッドの答えを読めません";
+  return new Unknown(type === null ? reason : `${reason}: ${type}`);
+}
 
 /** 未解決のスレッドの全部。欠けがあれば不明（どれに返信が無いかを言い切れない） */
 async function readThreads(
@@ -43,7 +55,7 @@ async function readThreads(
       variables,
     });
     const page = threadsPageOf(data);
-    if (page === null) throw new Unknown("スレッドの答えを読めません");
+    if (page === null) throw threadsUnread(data);
     if (page.headSha !== headSha) throw new Unknown("読む間に頭の commit が替わりました");
     if (page.unreadable > 0) throw new Unknown("最後まで読めないスレッドがあります");
     threads.push(...page.threads);

@@ -11,7 +11,8 @@ export function needsFindingsRead(
   naming: Naming,
   aiPull: (pr: number) => boolean = () => false,
 ): boolean {
-  if (state !== "open" || checks === undefined || !aiPull(number)) return false;
+  if (checks === undefined) return false;
+  if (state !== "open" || !aiPull(number)) return false;
   const { unfinished, gateMissing } = readChecks(checks, naming, knownGates, draft);
   return !unfinished && gateMissing.length === 0;
 }

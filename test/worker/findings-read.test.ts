@@ -67,6 +67,37 @@ const observed = (g: FakeGithub, from: From = {}, fetcher: typeof fetch = g.fetc
     isWriter: (login) => Promise.resolve({ writer: login === "dev-a", asked: false }),
     ...from,
   });
+
+/** 1 ページめのレビュー。次のページがある */
+const firstReviews = () =>
+  Response.json([review(21, "")], {
+    headers: { link: `<https://api.test/x?page=2>; rel="next"` },
+  });
+
+/** 1 ページめのスレッド（t0）。次のページがある */
+async function firstThreads(response: Response): Promise<Response> {
+  const text = (await response.text())
+    .replace('"hasNextPage":false,"endCursor":null', '"hasNextPage":true,"endCursor":"c1"')
+    .replace('"t1"', '"t0"');
+  return new Response(text, { headers: response.headers });
+}
+
+/** レビューとスレッドを、2 ページに分けて返す */
+function twoPages(g: FakeGithub): typeof fetch {
+  let threadPages = 0;
+  return async (input, init) => {
+    const { pathname, searchParams } = new URL(String(input));
+    if (pathname.endsWith("/reviews"))
+      return searchParams.get("page") === "2"
+        ? Response.json([review(22, "後ろのページ")])
+        : firstReviews();
+    if (pathname.endsWith("/comments")) return Response.json([]);
+    const response = await g.fetch(input, init);
+    const first = pathname === "/graphql" && threadPages++ === 0;
+    return first ? firstThreads(response) : response;
+  };
+}
+
 const asksThreads = (g: FakeGithub) => g.calls.filter((c) => c.method === "QUERY").length;
 
 describe("返信の無い指摘を、GitHub から読む", () => {
@@ -103,26 +134,7 @@ describe("返信の無い指摘を、GitHub から読む", () => {
 
   it("レビューとスレッドは、次のページも読む", async () => {
     const g = world();
-    const rest = { rel: `<https://api.test/x?page=2>; rel="next"` };
-    let threadPages = 0;
-    const read = await observed(g, {}, async (input, init) => {
-      const url = new URL(String(input));
-      if (url.pathname.endsWith("/reviews")) {
-        const second = url.searchParams.get("page") === "2";
-        const rows = second ? [review(22, "後ろのページ")] : [review(21, "")];
-        return Response.json(rows, second ? {} : { headers: { link: rest.rel } });
-      }
-      if (url.pathname.endsWith("/comments")) return Response.json([]);
-      const response = await g.fetch(input, init);
-      if (url.pathname !== "/graphql" || threadPages++ > 0) return response;
-      const text = await response.text();
-      return new Response(
-        text
-          .replace('"hasNextPage":false,"endCursor":null', '"hasNextPage":true,"endCursor":"c1"')
-          .replace('"t1"', '"t0"'),
-        { headers: response.headers },
-      );
-    });
+    const read = await observed(g, {}, twoPages(g));
     expect(read.observed?.pull?.findings?.ids).toEqual(["thread:t0", "thread:t1", "review:22"]);
   });
 
@@ -194,6 +206,17 @@ describe("読まないときと、読めないとき", () => {
       detail: expect.stringContaining("返信の無い指摘は不明です") as string,
       observed: { pull: { ci: { state: "success" }, findings: null } },
     });
+  });
+
+  it.each([
+    ["RATE_LIMITED", "スレッドの答えを読めません: RATE_LIMITED"],
+    ["FORBIDDEN", "スレッドの答えを読めません: FORBIDDEN"],
+    [undefined, "スレッドの答えを読めません"],
+  ])("GraphQL の誤りの種類（%s）を、不明の理由に残す", async (type, reason) => {
+    const g = world();
+    g.graphqlErrors = [{ ...(type === undefined ? {} : { type }), message: "秘密かもしれない文" }];
+    const read = await observed(g);
+    expect(read.detail).toBe(`返信の無い指摘は不明です（${reason}）`);
   });
 
   it("読む間に頭の commit が替わったら、不明にする", async () => {

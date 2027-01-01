@@ -7,7 +7,11 @@ import { needsFindingsRead } from "../../src/github/core/findings-read.ts";
 import type { PullRow } from "../../src/github/core/observe.ts";
 import { DEFAULT_NAMING } from "../../src/repository/core/naming.ts";
 
-const run = (job: "implement" | "refine" | "fix", madePr: number | null, requestedAt = 10) => ({
+const run = (
+  job: "implement" | "reassess" | "refine" | "fix",
+  madePr: number | null,
+  requestedAt = 10,
+) => ({
   run: requestedAt,
   job,
   pr: null,
@@ -24,6 +28,7 @@ describe("AI の回が作った PR か（台帳で見る）", () => {
   it("最後に PR を作った回に結ばれた PR だけ。直しの回が動いていても読む", () => {
     assert.equal(of([run("implement", 20), run("fix", null, 11)]), true);
     assert.equal(of([run("implement", 20), run("implement", 21, 11)]), false);
+    assert.equal(of([run("implement", 19), run("reassess", 20, 11)]), true);
   });
 
   it("PR を作った回が無い・閉じる前の回しか無いなら、AI の PR と見ない", () => {

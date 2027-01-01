@@ -136,6 +136,8 @@ export type FakeLabelChange = {
   at: number;
 };
 
+type GraphqlBody = { query: string; variables: { id: string; number?: number } };
+
 export class FakeGithub {
   /** テストが取り出して、Webhook として届ける */
   readonly echoes: FakeLabelChange[] = [];
@@ -499,12 +501,15 @@ export class FakeGithub {
     request: Request,
     recorded: ({ method: string } | undefined)[],
   ): Promise<Response> {
-    type Body = { query: string; variables: { id: string; number?: number } };
-    const body = await request.json<Body>();
+    const body = await request.json<GraphqlBody>();
     if (body.query.includes("reviewThreads")) {
       for (const r of recorded) if (r) r.method = "QUERY";
       return this.threadsJson(body.variables.number ?? 0);
     }
+    return this.markReady(body, request);
+  }
+
+  private markReady(body: GraphqlBody, request: Request): Response {
     const pull = this.pulls.find((p) => `PR_${p.number}` === body.variables.id);
     if (this.graphqlErrors) return Response.json({ data: null, errors: this.graphqlErrors });
     if (this.readyNeedsContents && lacksWrite(request, "contents")) {
