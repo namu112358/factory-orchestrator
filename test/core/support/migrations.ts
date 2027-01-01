@@ -27,7 +27,7 @@ export type MigrationOverlap = {
  * 4 桁の最後の番号。これより後は、作成時刻の 14 桁だけを許す。
  * 4 桁の「次の番号」は、並んで進む PR どうしで重なるので、上げて通さない。
  */
-export const LAST_SEQUENTIAL = "0089";
+export const LAST_SEQUENTIAL = "0090";
 
 const NUMBERED = /^(\d+)_.*\.sql$/u;
 /** deploy-worker.yml が拾う形と同じ。合わない名前は、配りの見積もりと承認の一覧から黙って抜ける */
