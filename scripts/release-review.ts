@@ -1,6 +1,7 @@
 /**
  * 版を配る前に人がまとめて見る一覧を、版の PR のコメント 1 つに書く（main への push のたびに同じコメントを書き直す）。
- * 前の版からマージした PR を、本文の `区分:` の行（docs/jobs/classify.md）で分ける。
+ * 前の版からマージした PR を、本文の `区分:` の行（docs/jobs/classify.md）で分ける。先頭には、足された
+ * マイグレーションが今あるデータを消すかを、SQL から読んで並べる。
  *
  *   GH_TOKEN=… GITHUB_REPOSITORY=<owner>/<repo> node --experimental-strip-types scripts/release-review.ts
  *
@@ -16,6 +17,8 @@ import {
   type PassedPolicy,
   passedPolicy,
 } from "../src/flow/core/change-class.ts";
+import { byCodeUnit } from "../src/flow/core/order.ts";
+import { splitStatements } from "./sql-statements.ts";
 
 export type Merged = {
   number: number;
@@ -104,6 +107,190 @@ const plain = (s: string): string =>
     .replaceAll("://", ":\u200B//")
     .replaceAll(/www(?=\.)/giu, "$&\u200B");
 
+/** SQL とファイルの名前は改行も持てるので、表の 1 行に収める */
+const shown = (s: string): string => plain(s.replaceAll(/\s+/gu, " "));
+
+/** マイグレーションの 1 つの文がすること。what は、書式を働かせない形にしてある */
+type Change = { data: "消える" | "消えない" | "分からない"; what: string };
+export type Migration = { file: string; pull: number | undefined; changes: readonly Change[] };
+
+/** 名前 1 つ（引用あり・なし）。`main.` などの頭は読み飛ばす。IF と OR は、読めない名前の前の語を名前と取り違えない */
+const ONE = String.raw`(?:"(?:[^"]|"")+"|\x60[^\x60]+\x60|\[[^\]]+\]|[^\s"'\x60\[\](),;.]+)`;
+const NAME = String.raw`(?!(?:IF|OR)\s)(?:${ONE}\s*\.\s*)?(${ONE})(?=[\s(]|$)`;
+const NEW = `(?:IF NOT EXISTS )?${NAME}`;
+
+/** 文の頭からの形。空白 1 つは、改行も入れた 1 つ以上の空白に当たる */
+const form = (pattern: string): RegExp => {
+  const spaced = pattern.replaceAll(" ", String.raw`\s+`);
+  return new RegExp(`^${spaced}`, "iu");
+};
+
+const DROP_TABLE = form(`DROP TABLE (?:IF EXISTS )?${NAME}$`);
+const RENAME_TABLE = form(`ALTER TABLE ${NAME} RENAME TO ${NAME}$`);
+
+type Form = readonly [RegExp, (a: string, b: string) => string];
+
+const LOSING: readonly Form[] = [
+  [DROP_TABLE, (t) => `表 ${t} を消す`],
+  [form(`ALTER TABLE ${NAME} DROP COLUMN ${NAME}$`), (t, c) => `表 ${t} の列 ${c} を消す`],
+  [form(`DELETE FROM ${NAME}`), (t) => `表 ${t} の行を消す`],
+  [form(`UPDATE (?:OR [a-z]+ )?${NAME}`), (t) => `表 ${t} の行を書き換える`],
+  [
+    form(`(?:REPLACE|INSERT OR REPLACE) INTO ${NAME}`),
+    (t) => `表 ${t} に行を入れる（重なる行は置き換える）`,
+  ],
+  [
+    form(String.raw`INSERT (?:OR [a-z]+ )?INTO ${NAME}[^]*\bDO UPDATE\b`),
+    (t) => `表 ${t} に行を入れる（重なる行は書き換える）`,
+  ],
+];
+
+/** 消えないと分かる形だけを並べる。危ない語を探す形にすると、想定外の文が「消えるデータは無い」に入る */
+const KEEPING: readonly Form[] = [
+  [
+    form(`INSERT (?:OR (?:IGNORE|ABORT|FAIL|ROLLBACK) )?INTO ${NAME}`),
+    (t) => `表 ${t} に行を入れる`,
+  ],
+  [form(`CREATE TABLE ${NEW}`), (t) => `表 ${t} を作る`],
+  [form(`CREATE (?:UNIQUE )?INDEX ${NEW} ON ${NAME}`), (i, t) => `表 ${t} に索引 ${i} を作る`],
+  [form(`CREATE VIEW ${NEW}`), (v) => `ビュー ${v} を作る`],
+  [
+    form(String.raw`CREATE TRIGGER ${NEW} [^]*?\bON ${NAME}[^]*\bEND$`),
+    (g, t) => `トリガー ${g} を作る（当てた後の、表 ${t} への書き込みで動く）`,
+  ],
+  [form(`ALTER TABLE ${NAME} ADD COLUMN ${NAME}`), (t, c) => `表 ${t} に列 ${c} を足す`],
+  [RENAME_TABLE, (t, to) => `表 ${t} の名前を ${to} に変える`],
+  [
+    form(`ALTER TABLE ${NAME} RENAME COLUMN ${NAME} TO ${NAME}$`),
+    (t, c) => `表 ${t} の列 ${c} の名前を変える`,
+  ],
+  [form(`DROP INDEX (?:IF EXISTS )?${NAME}$`), (i) => `索引 ${i} を消す`],
+  [form(`DROP VIEW (?:IF EXISTS )?${NAME}$`), (v) => `ビュー ${v} を消す`],
+  [form(`DROP TRIGGER (?:IF EXISTS )?${NAME}$`), (g) => `トリガー ${g} を消す`],
+];
+
+const unquote = (name: string): string => (/^["`[]/u.test(name) ? name.slice(1, -1) : name);
+
+/** 当たる形が無ければ undefined */
+const whatIn = (forms: readonly Form[], sql: string): string | undefined => {
+  for (const [pattern, what] of forms) {
+    const found = pattern.exec(sql);
+    if (found === null) continue;
+    const [a = "", b = ""] = found.slice(1).map((name) => shown(unquote(name)));
+    return what(a, b);
+  }
+  return undefined;
+};
+
+/** 消した表の名前に、後で別の表の名前を変えているか。SQLite の名前は、大文字と小文字を区別しない */
+const rebuilt = (dropped: string, later: readonly string[]): boolean =>
+  later.some((sql) => {
+    const to = RENAME_TABLE.exec(sql)?.[2];
+    return to !== undefined && unquote(to).toLowerCase() === unquote(dropped).toLowerCase();
+  });
+
+const changeOf = (sql: string, later: readonly string[]): Change => {
+  const dropped = DROP_TABLE.exec(sql)?.[1];
+  if (dropped !== undefined && rebuilt(dropped, later))
+    return { data: "消える", what: `表 ${shown(unquote(dropped))} を作り直す（元の表は消す）` };
+  const losing = whatIn(LOSING, sql);
+  if (losing !== undefined) return { data: "消える", what: losing };
+  const keeping = whatIn(KEEPING, sql);
+  if (keeping !== undefined) return { data: "消えない", what: keeping };
+  const start = Array.from(sql.replaceAll(/\s+/gu, " ")).slice(0, 40).join("");
+  return { data: "分からない", what: `読み取れない文「${shown(start)}」` };
+};
+
+export const changesOf = (sql: string): Change[] => {
+  const statements = splitStatements(sql).map((s) => s.masked);
+  return statements.map((s, i) => changeOf(s, statements.slice(i + 1)));
+};
+
+/** 名前の先頭の数。4 桁の番号の後に、14 桁の作成時刻が並ぶ */
+const order = (file: string): number => Number(/^\d+/u.exec(file)?.[0] ?? Number.MAX_VALUE);
+
+/** tag から head までに足されたマイグレーション。1 つでも読めなければ undefined（一部だけを全部に見せない） */
+export const addedMigrations = (tag: string, head: string, cwd = ROOT): Migration[] | undefined => {
+  const git = gitIn(cwd);
+  const from = `refs/tags/${tag}`;
+  const out = (...args: string[]): string => {
+    const ran = git(...args);
+    if (ran.status !== 0) throw new Error(`git ${args[0]} が落ちた`);
+    return ran.out;
+  };
+  const added = ["--no-renames", "--diff-filter=A"];
+  try {
+    // タグか commit が手元に無いときも、ここで落ちる
+    out("merge-base", "--is-ancestor", from, `${head}^{commit}`);
+    const paths = out("diff", ...added, "--name-only", "-z", from, head, "--", "migrations/*.sql");
+    return paths
+      .split("\0")
+      .filter((path) => path !== "")
+      .map((path) => {
+        const log = ["log", "-1", ...added, "--format=%s", `${from}..${head}`, "--", path];
+        return {
+          file: path.replace("migrations/", ""),
+          pull: pullNumbers([out("--literal-pathspecs", ...log)])[0],
+          changes: changesOf(out("cat-file", "blob", `${head}:${path}`)),
+        };
+      })
+      .toSorted((a, b) => order(a.file) - order(b.file) || byCodeUnit(a.file, b.file));
+  } catch (error) {
+    console.error(`DB の変更の一覧を作れない: ${String(error).replaceAll(/[\r\n]/gu, " ")}`);
+    return undefined;
+  }
+};
+
+const has = ({ changes }: Migration, data: Change["data"]): boolean =>
+  // 文が無いファイルも、消えないとは言えない
+  changes.some((c) => c.data === data) || (data === "分からない" && changes.length === 0);
+
+const dataMark = (m: Migration): string => {
+  const unknown = has(m, "分からない");
+  if (has(m, "消える"))
+    return `⚠️ **消える・書き換わる**${unknown ? "（ほかに、**分からない**文もある）" : ""}`;
+  return unknown ? "❓ **分からない**" : "消えるデータは無い";
+};
+
+/** 消す・書き換える文と読み取れない文を、先に出す */
+const whatOf = ({ changes }: Migration): string => {
+  const of = (data: Change["data"]) => changes.filter((c) => c.data === data).map((c) => c.what);
+  const all = [...of("消える"), ...of("分からない"), ...of("消えない")];
+  return all.length === 0 ? "SQL の文が無い" : [...new Set(all)].join("、");
+};
+
+const migrationTable = (rows: readonly { m: Migration; what: string }[]): string =>
+  [
+    "| ファイル | PR | データ | すること |",
+    "| -- | -- | -- | -- |",
+    ...rows.map(({ m, what }) => {
+      const pull = m.pull === undefined ? "PR の番号なし" : `#${m.pull}`;
+      return `| ${shown(m.file)} | ${pull} | ${dataMark(m)} | ${what} |`;
+    }),
+  ].join("\n");
+
+/** room に収まるまで、することを文の数だけにする。消えるデータの無いファイルから先に縮める */
+const fittedTable = (migrations: readonly Migration[], room: number): string => {
+  const rows = migrations.map((m) => ({ m, what: whatOf(m) }));
+  const last = rows.toReversed();
+  const safe = last.filter(({ m }) => !has(m, "消える") && !has(m, "分からない"));
+  for (const row of [...safe, ...last.filter((r) => !safe.includes(r))]) {
+    if (migrationTable(rows).length <= room) break;
+    row.what = `（長いので文の数だけ）${row.m.changes.length} 文`;
+  }
+  return migrationTable(rows);
+};
+
+const databaseChanges = (migrations: readonly Migration[] | undefined, room: number): string => {
+  if (migrations === undefined)
+    return "⚠️ **DB の変更の一覧を作れませんでした。** DB の変更があるかも、消えるデータがあるかも、ここからは分かりません。`migrations/` の差分を見てください。";
+  if (migrations.length === 0)
+    return "DB の変更はありません（前の版から足されたマイグレーションが無い）。";
+  const count = (data: Change["data"]): number => migrations.filter((m) => has(m, data)).length;
+  const intro = `DB の変更が ${migrations.length} 件あります（データが消える・書き換わる ${count("消える")} 件、分からない ${count("分からない")} 件）。「分からない」は、機械で読み取れない文があるという意味なので、ファイルの中身を見てください。\n\n`;
+  return `${intro}${fittedTable(migrations, room - intro.length)}`;
+};
+
 /** 押すと、Issue の下書きが開く。コメントの字数の上限があるので、本文は URL に入れず雛形に任せる */
 const missed = (repository: string, number: number): string => {
   const query = new URLSearchParams({
@@ -140,10 +327,12 @@ const section = (rows: readonly Row[], wrap: Section["wrap"], full = table(rows)
 /** GitHub のコメントは 65,536 字まで。超えると書き込みごと断られるので、後から足す行の分も空けておく */
 const LIMIT = 65_000;
 
+const shortest = (sections: readonly Section[]): string[] => sections.map((s) => s.wrap(s.short));
+
 /** 上限に収まるまで、後ろ（軽い区分）の節から順に番号だけにする。どの PR も番号は落とさない */
 const fitted = (sections: readonly Section[], room: number): string[] => {
   const full = sections.map((s) => s.wrap(s.full));
-  const short = sections.map((s) => s.wrap(s.short));
+  const short = shortest(sections);
   for (let kept = sections.length; kept > 0; kept -= 1) {
     const out = [...full.slice(0, kept), ...short.slice(kept)];
     if (out.join("\n\n").length <= room) return out;
@@ -151,8 +340,16 @@ const fitted = (sections: readonly Section[], room: number): string[] => {
   return short;
 };
 
-/** direct は、題に PR の番号が無い commit の数（一覧から黙って落とさない） */
-export const reviewComment = (pulls: readonly Merged[], repository: string, direct = 0): string => {
+/**
+ * direct は、題に PR の番号が無い commit の数（一覧から黙って落とさない）。migrations が undefined なら、
+ * DB の変更の一覧を作れなかったと書く
+ */
+export const reviewComment = (
+  pulls: readonly Merged[],
+  repository: string,
+  direct = 0,
+  migrations?: readonly Migration[],
+): string => {
   const read = pulls.map((p) => ({
     ...p,
     found: classificationOf(p.body),
@@ -164,8 +361,7 @@ export const reviewComment = (pulls: readonly Merged[], repository: string, dire
   const [heavy, cost] = [of("重いが取り消せる"), of("費用が増える")];
   const [small, same] = [of("小さい"), of("変わらない")];
   const unknown = read.filter((p) => p.found === undefined).map((p) => ({ ...p, reason: "" }));
-  const head = [
-    `${MARKER}\n## 配る前に見る変更`,
+  const notes = [
     "マージの前に聞いてほしかったものがあれば、右の「止めるべきだった」を押してください（Issue の下書きが開きます）。無ければ、何もしなくて配れます。",
     "「取り消し」は、その PR を 1 本だけ、この一覧の末尾の main から取り消してみた結果です。「戻せる」は衝突しないという意味だけで、取り消した後に検査が通ることも、ほかの PR と続けて取り消せることも示しません。「D1 は戻らない」は、マイグレーションを含むので、取り消してもデータベースは元に戻らないという意味です。「不明」は、試せなかったものか、取り消しても main が変わらないもの（もう取り消してある PR など）で、「D1 は戻らない」が無くても、マイグレーションを含むことがあります。",
     "「方針」と ID の印は、区分だけなら Approve を待つはずの PR を、承認済みの方針の範囲内と AI が判定して待たせなかった、という意味です。判定の誤りは機械では止まらないので、範囲に収まっているかを見てください。番人のパス（CODEOWNERS）に触る PR は、この印があっても Approve を待っています。「方針は不明」は、判定のチェックを読めなかったものです。",
@@ -199,6 +395,10 @@ export const reviewComment = (pulls: readonly Merged[], repository: string, dire
     ...section(small, (content) => folded(`小さい変更（${small.length} 件）`, content)),
     ...section(same, (content) => folded(`動きの変わらない変更（${same.length} 件）`, content)),
   ];
+  const title = `${MARKER}\n## 配る前に見る変更`;
+  const rest = [title, notes, ...shortest(sections)].join("\n\n").length;
+  const database = databaseChanges(migrations, LIMIT - rest);
+  const head = [title, database, notes].join("\n\n");
   return `${[head, ...fitted(sections, LIMIT - head.length)].join("\n\n")}\n`;
 };
 
@@ -334,9 +534,12 @@ export const writeReview = async (
   const mine = comments.find((c) => c.user?.login === AUTHOR && c.body?.startsWith(MARKER));
   const direct = messages.filter((m) => pullNumbers([m]).length === 0).length;
   // 書き直しが落ちて前の一覧が残ったときに、古いと分かるようにする
-  const upTo = commits.at(-1)?.sha.slice(0, 7);
+  const last = commits.at(-1)?.sha;
+  const upTo = last?.slice(0, 7);
   const range = upTo === undefined ? "前の版からの変更はありません。" : `${upTo} までの一覧です。`;
-  const body = { body: `${reviewComment(pulls, repository, direct)}\n${range}\n` };
+  const migrations = last === undefined ? [] : addedMigrations(tag, last, cwd);
+  const text = reviewComment(pulls, repository, direct, migrations);
+  const body = { body: `${text}\n${range}\n` };
   await (mine === undefined
     ? call(thread, {}, { method: "POST", body })
     : call(`issues/comments/${Number(mine.id)}`, {}, { method: "PATCH", body }));
