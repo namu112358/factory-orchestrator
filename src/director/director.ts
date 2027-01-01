@@ -323,7 +323,7 @@ export class Director extends DurableObject<Env> {
   }
 
   private signalIssue(delivery: Delivery, issue: number, now: number): ReceiveResult {
-    // 見直しが読まないチェック（Pullfrog の実行そのもの・ほかの App のチェック）の終わりでは、見直さない（draft の PR は draftCheck）
+    // 見直しが読まないチェック（Pullfrog の実行そのもの・ほかの App のチェック）の終わりでは、見直さない（設定に無いチェックは draftCheck）
     const { event, pull } = delivery;
     const read = pull?.kind !== "check" || readsCheck(pull, namingOf(this.scope.env));
     // 番に関係のないラベルの付け外し（touch）も、ほかの出来事と同じく見直しの合図にする（まとめで 1 回）

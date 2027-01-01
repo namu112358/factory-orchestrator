@@ -107,14 +107,14 @@ npx wrangler d1 execute routines-metrics --remote --command \
 
 ## draft の間に通らないものが無いかを確かめる
 
-draft の PR は、付いたチェックと commit status が全部通るまで Ready になりません（[director.md](../design/director.md) の「付いたチェックが全部通ったら Ready にする」）。人の承認やほかの記録を待つ間に `failure` や `pending` を出すものがあると、draft のまま止まるか、直しの回が無駄に起動します。リポジトリごとに外す設定は無いので、`live` にする前に、draft の PR の頭の commit で見ます。
+draft の PR は、付いたチェックと commit status が全部通るまで Ready になりません（[director.md](../design/director.md) の「付いたチェックが全部通ったら Ready にする」）。人の承認やほかの記録を待つ間に `failure` や `pending` を出すものがあると、draft のまま止まるか、直しの回が無駄に起動します。Ready の後に付いて落ちるものも同じです。リポジトリごとに外す設定は無いので、`live` にする前に、draft の PR と Ready の PR の頭の commit で見ます。
 
 ```bash
 gh api "repos/example-owner/example-repo/commits/<sha>/status" --jq '.statuses[] | {context, state, description}'
 gh api "repos/example-owner/example-repo/commits/<sha>/check-runs" --jq '.check_runs[] | {name, app: .app.slug, status, conclusion}'
 ```
 
-承認や記録を待つだけのものがあれば、出す側（そのリポジトリのワークフローなど）を、待つ間は check run の `neutral` にするか、Ready の後に付けるように直します。Mergify が付けるものと、`Trunk Merge Protection` は数えないので、そのままで構いません。
+承認や記録を待つだけのものがあれば、出す側（そのリポジトリのワークフローなど）を、待つ間は check run の `neutral` にするように直します。Mergify が付けるものと、`Trunk Merge Protection` は数えないので、そのままで構いません。
 
 ## スクリプトで作る（`scripts/provision-repository.ts`）
 
