@@ -193,7 +193,7 @@ describe("会話で進めた PR が土台と衝突した", () => {
     const f = await Factory.create("live");
     conflicts(await opened(f, 7106, { author: "someone" }), true);
     conflicts(await opened(f, 7107, { fork: true }), true);
-    await opened(f, 7108);
+    checks(f, (await opened(f, 7108)).sha, "success");
     const closed = await opened(f, 7109);
     conflicts(closed, true);
     closed.state = "closed";
@@ -633,5 +633,88 @@ describe("会話で進めた draft の PR に、覚えた門のチェックが�
     green(f, pull);
     await review(f, pull);
     expect(pull.draft).toBe(false);
+  });
+});
+
+describe("会話で進めた PR に、Ready の後に通っていないチェックが残った", () => {
+  const HOUR = 60 * 60_000;
+
+  /** 設定の名前とレビュー役は通り、一覧に無いチェックは conclusion（null なら流れている途中） */
+  function extra(f: Factory, { sha }: FakePull, conclusion: string | null, queued = false): void {
+    checks(f, sha, "success");
+    const at = new Date(f.now).toISOString();
+    const run = (name: string, slug: string, result: string | null) => ({
+      name,
+      status: result === null ? "in_progress" : "completed",
+      conclusion: result,
+      app: { slug },
+      started_at: at,
+      ...(result === null ? {} : { completed_at: at }),
+    });
+    const queue = queued ? [run("Mergify Merge Queue", "mergify", null)] : [];
+    const passed = f.github.checks.get(sha) ?? [];
+    f.github.checks.set(sha, [...passed, run("extra", "someone", conclusion), ...queue]);
+  }
+
+  /** 一覧に無いチェックが終わった合図 */
+  async function ended(f: Factory, pull: FakePull): Promise<void> {
+    await runInDurableObject(f.stub, (d: Director) => d.draftCheck(pull.number));
+    await f.advance(60_000);
+    await f.settle();
+  }
+
+  const told = (pull: FakePull) =>
+    count(
+      `SELECT COUNT(*) AS n FROM plan_shadow WHERE issue = ${pull.number} AND actions LIKE '%"type":"wait"%'`,
+    );
+
+  const later = async (f: Factory, ms: number) => {
+    await f.advance(ms);
+    await f.cron();
+    await f.settle();
+  };
+
+  it.each(["failure", null])(
+    "%s のまま 4 時間で 1 回だけ知らせ、直しは頼まず、通れば解く",
+    async (c) => {
+      const f = await Factory.create("live");
+      const pull = await opened(f, 7401);
+      await f.settle();
+      extra(f, pull, c);
+      await ended(f, pull);
+      await f.advance(4 * HOUR - 120_000);
+      await f.settle();
+      expect(await told(pull)).toBe(0);
+      await f.advance(180_000);
+      await f.settle();
+      expect(await f.planOf(7401)).toMatchObject({ phase: "human-wait", wait: "expired" });
+      expect(f.github.labelsOf(7401)).toEqual(["state:needs-help"]);
+      await later(f, 12 * HOUR);
+      expect([await told(pull), fires(f, 7401).length]).toEqual([1, 0]);
+
+      extra(f, pull, "success");
+      await ended(f, pull);
+      expect(await f.planOf(7401)).toMatchObject({ phase: "human-driven", wait: null });
+      expect(f.github.labelsOf(7401)).toEqual([]);
+    },
+  );
+
+  it("全部通った PR・next:human の PR・列に入っている PR では知らせず、台帳にも載せない", async () => {
+    const f = await Factory.create("live");
+    const green = await opened(f, 7402);
+    const human = await opened(f, 7403);
+    const queued = await opened(f, 7404);
+    await f.settle();
+    f.github.labels.set(7403, new Set(["next:human"]));
+    extra(f, green, "success");
+    extra(f, human, "failure");
+    extra(f, queued, "failure", true);
+    for (const pull of [green, human, queued]) await ended(f, pull);
+    await later(f, 9 * HOUR);
+    await later(f, 9 * HOUR);
+    for (const pull of [green, human, queued]) {
+      expect(await told(pull)).toBe(0);
+      expect(await f.planOf(pull.number)).toBeUndefined();
+    }
   });
 });

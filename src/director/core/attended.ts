@@ -1,7 +1,8 @@
 /**
  * 会話で進めた PR（github/core/attended.ts）の決め方。plan.ts が、AI が作った PR と同じに導いたものを、土台との衝突を解く直しだけに
  * 絞る（列への戻し・レビューの起こし直しはしない。中身は会話が進めている）。検査とレビューが通った draft は Ready にする。
- * チェックが付かない・終わらない間は Ready にせず、頭も替えず（会話の次の push が断られる）、長く続けば人に知らせる
+ * チェックが付かない・終わらない間は Ready にせず、頭も替えず（会話の次の push が断られる）、長く続けば人に知らせる。
+ * Ready の後に、落ちた・終わらないチェックが残ったときも同じ
  */
 import { WAIT_DEF } from "../../flow/core/flow.ts";
 import { LABELS, type LabelFlags } from "../../flow/core/labels.ts";
@@ -39,7 +40,7 @@ export const readies = (phase: Phase, f: LabelFlags, pull: ObservedPull): boolea
 
 type Unwait = { type: "unwait"; issue: number; labelCleared: boolean };
 
-/** Ready にできないまま長く続いた理由。unfinished: 検査かレビューが付かない・終わらない */
+/** 進めないまま長く続いた理由。unfinished: 検査かレビューが付かない・終わらない（Ready の後は、落ちたままも） */
 type StuckReason = { reason: "gate-missing" } | { reason: "expired"; unfinished: true };
 
 type StuckWait = StuckReason & {
@@ -188,16 +189,17 @@ const headSeenAt = (pull: Attended, { heads, closedAt }: Rows): number | null =>
       h.pr === pull.number && h.sha === pull.headSha && h.firstSeenAt > (closedAt ?? -Infinity),
   )?.firstSeenAt ?? null;
 
-/** Ready にできない理由と、人に知らせる時刻。待つものが無ければ null */
+/** 進めない理由と、人に知らせる時刻。待つものが無ければ null。checksMovedAt は GitHub の時刻（plan.ts の reviewWait と同じ例外） */
 function stuckOn(pull: Attended, seenAt: number): { stuck: StuckReason; due: number } | null {
   if (pull.attended.unfinished === true) {
-    return { stuck: { reason: "expired", unfinished: true }, due: seenAt + OUTSIDE_DEADLINE_MS };
+    const due = Math.max(seenAt, pull.checksMovedAt ?? 0) + OUTSIDE_DEADLINE_MS;
+    return { stuck: { reason: "expired", unfinished: true }, due };
   }
   const due = gateTellDue(pull);
   return due === null ? null : { stuck: { reason: "gate-missing" }, due };
 }
 
-/** チェックを待って Ready にできない PR は、知らせる時刻に見直し、過ぎていれば人待ちにする（next:human では触らない） */
+/** チェックを待って進めない PR は、知らせる時刻に見直し、過ぎていれば人待ちにする（next:human では触らない） */
 function stuckStep<D extends Step>(
   d: Unwaited<D>,
   { pull, seen, rows, now }: Context,
