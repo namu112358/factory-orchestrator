@@ -16,6 +16,8 @@ const splitSchema = v.object({
   title: v.nullable(v.string()),
   /** 案の番号 */
   plan: v.string(),
+  /** building: 認めた後、分け終えるまで。stopped: 作っている途中で止まった（認めると続きから作る） */
+  stage: v.picklist(["waiting", "building", "stopped"]),
   proposed_at: v.number(),
   children: v.array(
     v.object({
@@ -40,6 +42,11 @@ const splitsSchema = v.object({
 });
 type Splits = v.InferOutput<typeof splitsSchema>;
 
+/** 子は本体の Worker が後から作るので、分けている間だけ読み直す。分け終えた案は、一覧から消える */
+const BUILDING_READ_MS = 3000;
+const isBuilding = (all: Splits | undefined): boolean =>
+  all?.repositories.some((r) => r.splits.some((s) => s.stage === "building")) ?? false;
+
 export const splitsOf = (all: Splits | undefined, repository: string): readonly Split[] =>
   all?.repositories.find((r) => r.repository === repository)?.splits ?? [];
 
@@ -47,4 +54,25 @@ export const splitsQuery = (account: string) =>
   queryOptions({
     queryKey: ["account", account, "splits"],
     queryFn: async () => v.parse(splitsSchema, await request(accountPath(account, "splits"))),
+    refetchInterval: ({ state }) => (isBuilding(state.data) ? BUILDING_READ_MS : false),
   });
+
+type SplitRequest = { repository: string; issue: number; plan: string };
+
+const approvedSchema = v.object({ stage: v.picklist(["building", "finished"]) });
+
+/** plan は、画面に出ていた案の番号。今の案と違えば 409 */
+export const approveSplit = async (account: string, body: SplitRequest) =>
+  v.parse(approvedSchema, await request(accountPath(account, "splits"), { method: "POST", body }));
+
+/** 認めた直後の一覧。読み直しに失敗しても、もう一度押せる姿に戻さない */
+export const withBuilding = (all: Splits, asked: SplitRequest): Splits => ({
+  repositories: all.repositories.map((r) => ({
+    ...r,
+    splits: r.splits.map((s) =>
+      r.repository === asked.repository && s.issue === asked.issue && s.plan === asked.plan
+        ? { ...s, stage: "building" as const }
+        : s,
+    ),
+  })),
+});
