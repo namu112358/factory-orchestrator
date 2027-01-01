@@ -41,24 +41,29 @@ const PICK = `INSERT INTO review_thread_reviews
 /** 頼んだまま、これだけ過ぎても終わらないものは、依頼が失われた（止め札の間に捨てた・受け手が落ちた）とみなす */
 const LOST_MS = 6 * 60 * 60_000;
 
-/** mark: 頼む行に印（?3）を付ける・asked: 印の付いた行を、頼んだことにする */
-type Step = { kind: ThreadReviewRequest["kind"]; waiting: string; mark: string; asked: string };
+/** 結論は 1 度だけなので、後の出来事（開き直し・直し・戻し）が起きるだけの時間を、判定から置く */
+const AFTERMATH_MS = 7 * 24 * 60 * 60_000;
+
+/** waiting: 頼む行（?2 は今）・mark: 頼んだことにして、まとまりの印（?3）を付ける・release: 積めなかったまとまりを、頼む前に戻す */
+type Step = { kind: ThreadReviewRequest["kind"]; waiting: string; mark: string; release: string };
 
 const REVIEW: Step = {
   kind: "thread-review",
-  waiting: "(state = 'picked' OR (state = 'asked' AND asked_at <= ?2))",
-  mark: "state = 'picked', batch = ?3",
-  asked: "state = 'asked', asked_at = ?1 WHERE batch = ?2 AND state = 'picked'",
+  waiting: `(state = 'picked' OR (state = 'asked' AND asked_at <= ?2 - ${LOST_MS}))`,
+  mark: "state = 'asked', asked_at = ?2, batch = ?3",
+  release: "state = 'picked' WHERE batch = ?1 AND state = 'asked'",
 };
 
 /** 見直しの答えは D1 に固まっているので、閉じた役の理由を見せても、もう変わらない */
 const CONCLUSION: Step = {
   kind: "thread-conclusion",
-  waiting: `(state = 'reviewed' AND verdict <> 'unknown' AND (conclusion_state IS NULL
-    OR (conclusion_state = 'asked' AND conclusion_asked_at <= ?2)))`,
-  mark: "conclusion_state = NULL, conclusion_batch = ?3, agreed = (verdict = 'close') = closed",
-  asked: `conclusion_state = 'asked', conclusion_asked_at = ?1
-    WHERE conclusion_batch = ?2 AND state = 'reviewed' AND conclusion_state IS NULL`,
+  waiting: `(state = 'reviewed' AND verdict <> 'unknown' AND judged_at <= ?2 - ${AFTERMATH_MS}
+    AND (conclusion_state IS NULL
+      OR (conclusion_state = 'asked' AND conclusion_asked_at <= ?2 - ${LOST_MS})))`,
+  mark: `conclusion_state = 'asked', conclusion_asked_at = ?2, conclusion_batch = ?3,
+    agreed = (verdict = 'close') = closed`,
+  release: `conclusion_state = NULL
+    WHERE conclusion_batch = ?1 AND state = 'reviewed' AND conclusion_state = 'asked'`,
 };
 
 /** 見直しで判断できなかったものは、AI に聞かずに、結論も「判断できない」とする */
@@ -75,28 +80,31 @@ async function pick(env: Env, now: number): Promise<void> {
   await env.DB.batch([dropReplaced(env, now), picking(1, CLOSED_LIMIT), picking(0, OPEN_LIMIT)]);
 }
 
-/** 印は積む前に付け、頼んだことは積んだ後に残す。積めなければ、次の時間に頼み直す */
-async function ask(env: Env, step: Step, ids: readonly number[], now: number): Promise<void> {
+/**
+ * 選ぶのと頼んだことにするのを 1 つの文でし、同時に走っても、同じ行を 2 つのまとまりに入れない。印の後に落ちて積めなかった分は、
+ * LOST_MS の後に頼み直す。閉じた判定と閉じなかった判定は、混ぜて頼む（並びから判定が分からないように）
+ */
+async function askSome(env: Env, step: Step, now: number): Promise<boolean> {
   const batch = crypto.randomUUID();
-  const mark = env.DB.prepare(
-    `UPDATE review_thread_reviews SET ${step.mark} WHERE id = ?1 AND ${step.waiting}`,
-  );
-  await env.DB.batch(ids.map((id) => mark.bind(id, now - LOST_MS, batch)));
-  await env.ISSUE_LABEL_QUEUE.send({ kind: step.kind, batch } satisfies ThreadReviewRequest);
-  await env.DB.prepare(`UPDATE review_thread_reviews SET ${step.asked}`).bind(now, batch).run();
+  const { meta } = await env.DB.prepare(
+    `UPDATE review_thread_reviews SET ${step.mark} WHERE id IN (
+       SELECT id FROM review_thread_reviews WHERE repository = ?1 AND ${step.waiting}
+       ORDER BY random() LIMIT ${BATCH})`,
+  )
+    .bind(repositoryOf(env), now, batch)
+    .run();
+  if (meta.changes === 0) return false;
+  try {
+    await env.ISSUE_LABEL_QUEUE.send({ kind: step.kind, batch } satisfies ThreadReviewRequest);
+  } catch (error) {
+    await env.DB.prepare(`UPDATE review_thread_reviews SET ${step.release}`).bind(batch).run();
+    throw error;
+  }
+  return true;
 }
 
-/** 閉じた判定と閉じなかった判定は、混ぜて頼む（並びから判定が分からないように） */
 async function askWaiting(env: Env, step: Step, now: number): Promise<void> {
-  const { results } = await env.DB.prepare(
-    `SELECT id FROM review_thread_reviews WHERE repository = ?1 AND ${step.waiting}
-     ORDER BY random()`,
-  )
-    .bind(repositoryOf(env), now - LOST_MS)
-    .all<{ id: number }>();
-  const ids = results.map(({ id }) => id);
-  for (let at = 0; at < ids.length; at += BATCH)
-    await ask(env, step, ids.slice(at, at + BATCH), now);
+  while (await askSome(env, step, now));
 }
 
 /** GitHub に書かないので、影でも見直す */
@@ -107,7 +115,7 @@ async function askConclusions(env: Env, now: number): Promise<void> {
   await askWaiting(env, CONCLUSION, now);
 }
 
-/** 毎時の仕事が、リポジトリごとに 1 回呼ぶ。結論は、見直しが終わったときに頼めなかった分だけが残っている */
+/** 毎時の仕事が、リポジトリごとに 1 回呼ぶ。結論は、時が来たものを頼む */
 export async function askThreadReviews(env: Env, now: number): Promise<void> {
   if (isOff(env)) return;
   await pick(env, now);
@@ -115,7 +123,7 @@ export async function askThreadReviews(env: Env, now: number): Promise<void> {
   await askConclusions(env, now);
 }
 
-/** 見直しが終わったら、毎時の仕事を待たずに結論を頼む。頼めなくても、見直しの答えは受け終えているので、投げない */
+/** 見直しが終わったときに、もう時が来ているものは、毎時の仕事を待たずに結論を頼む。頼めなくても、見直しの答えは受け終えているので、投げない */
 export async function askNext(
   env: Env,
   kind: ThreadReviewRequest["kind"],
