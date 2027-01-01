@@ -1,6 +1,6 @@
 /**
  * 状態の名前から、オーケストレーターが書くもの（ラベル・人待ちの理由・進め方）を決める。書くのは、今の姿との差分だけ。
- * 人が付けるラベルと合図は読むだけにする。例外は、整えの回が終わったときに 1 度だけ書くもの（refinedLabels と、見立ての確定。flow/core/assessment.ts）と、
+ * 人が付けるラベルと合図は読むだけにする。例外は、整えか調査の回が終わったときに 1 度だけ書くもの（refinedLabels と、見立ての確定。flow/core/assessment.ts）と、
  * 整え直しの頼みで外す next:human（askedAgain）。
  */
 import { END_DEF, FLOW } from "../../flow/core/flow.ts";
@@ -34,7 +34,7 @@ export const LABEL_SINK: Sink = {
 
 /**
  * オーケストレーターが書く番のラベル。ほかのラベルは読むだけにする。例外: refine はリファインメントを始めたら外し、合図は Issue が閉じたら
- * 外す（開き直したら、人が合図を付け直すまで待つ）。整えの回の終わりに書くラベル（refinedLabels）は番のラベルではないので、
+ * 外す（開き直したら、人が合図を付け直すまで待つ）。整えか調査の回の終わりに書くラベル（refinedLabels）は番のラベルではないので、
  * ここには入れない
  */
 export const OWN_LABELS: readonly string[] = [LABELS.working, LABELS.answer, LABELS.help];
@@ -77,8 +77,8 @@ export function addingLeft(adding: readonly StatusLabel[], done: readonly string
 }
 
 /**
- * 整えの回が付けた next:human の控え（plan_issues.handed_back）。wrote: 付けると決めた・alone: next:refine の無い姿で
- * 付いているのを見た・null: 整えの回が付けたものではない（または、もう外れた）
+ * 整えか調査の回が付けた next:human の控え（plan_issues.handed_back）。wrote: 付けると決めた・alone: next:refine の無い姿で
+ * 付いているのを見た・null: 整えか調査の回が付けたものではない（または、もう外れた）
  */
 export type HandedBack = "wrote" | "alone" | null;
 
@@ -96,7 +96,7 @@ export function handedNext(
   return labels.includes(LABELS.refine) ? handed : "alone";
 }
 
-/** 整えの回が付けた next:human が残ったまま、人が next:refine を足した（整え直しの頼み） */
+/** 整えか調査の回が付けた next:human が残ったまま、人が next:refine を足した（整え直しの頼み） */
 export const askedAgain = (handed: HandedBack, labels: readonly string[]): boolean =>
   handed === "alone" && labels.includes(LABELS.human) && labels.includes(LABELS.refine);
 
