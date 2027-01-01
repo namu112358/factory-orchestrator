@@ -32,7 +32,7 @@
 
 ## 整える仕事の流れ（Issue #50）
 
-1. 人が Issue を作る。自動で拾うリポジトリ（`PLAN_AUTO_REFINE`）では、書き込みの権限がある人の Issue は、これだけでよい。ほかのリポジトリと、外の人の Issue では、ラベル `next:refine` を付ける（後から付けてもよい）。
+1. 人が Issue を作る。自動で拾うリポジトリ（`PLAN_AUTO_REFINE` か、段階が「広い」）では、書き込みの権限がある人の Issue は、これだけでよい。ほかのリポジトリと、外の人の Issue では、ラベル `next:refine` を付ける（後から付けてもよい）。
 2. オーケストレーターは、その Issue を待ちの番にし、次の仕事を `refine` にする。枠は、実装と同じ人ごとの 3 つを分け合う（待ち始めた順に通す。[../routines.md](../design/routines.md)）。
 3. 関門を通ると、オーケストレーターが Routine を起動する。`/claim` の答えの `job` は `refine`。
 4. Routine は Issue の本文を整える（[refine.md](refine.md)）。回を取ると、オーケストレーターは `next:refine` を外す（`state:working` だけにする）。決められない点が残れば、質問をコメントして `blocked` で終える。オーケストレーターは人の番にし、`state:needs-answer` を写す。人が Issue にコメントで答えると（`state:needs-answer` を外してもよい）、整えの待ちに戻す（`next:refine` は付け直さない。台帳で、整えの回が整い終えていないと分かるため）。

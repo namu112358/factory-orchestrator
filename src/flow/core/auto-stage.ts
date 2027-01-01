@@ -14,3 +14,7 @@ export function autoStageOf(scope: ReviewScope | undefined, perDay: unknown): Au
     Number.isSafeInteger(Number(perDay));
   return capped && (scope === "high-risk" || scope === "irreversible") ? "wide" : "standard";
 }
+
+/** 合図の無い Issue も拾うか。広い段階では、リポジトリの PLAN_AUTO_REFINE によらず拾う */
+export const autoRefines = (stage: AutoStage, setting: string | undefined): boolean =>
+  stage === "wide" || setting === "true";
