@@ -1,7 +1,7 @@
 /**
  * Release の本文の組み直し。見本は release-please の本文の形（種類の節・太字の scope・PR とコミットのリンク・互換を壊す変更・scope の無い行）。
  * PR のリンクは release-please の形（`/issues/<番号>`）で入れ、`/pull/<番号>` で出るのを見る。
- * 閉じた Issue（行の末尾の `, closes [#<番号>](…)`。1 つ・2 つ）は Issue の列に出る。
+ * 結んだ Issue（行の末尾の `, refs [#<番号>](…)`。1 つ・2 つ）は Issue の列に出る。
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -111,6 +111,25 @@ describe("rewriteNotes", () => {
       rewrite(body),
       ["## 0.1.1 (2026-12-18)", "", "### 🧩 その他", "", "読めない行", ""].join("\n"),
     );
+  });
+
+  it("行の末尾の `, refs` も `, closes`（Action の v5.0.2 までの形）も、Issue の列に出す（#2141 の本文の #1930 の行）", () => {
+    const repo = "https://github.com/namu112358/factory-orchestrator";
+    for (const word of ["refs", "closes"]) {
+      const body = [
+        "## 0.30.0 (2026-12-31)",
+        "",
+        "### 足したこと",
+        "",
+        `* **console:** 起動用 API の使い方を、自分の分だけ選ぶ API を足す ([#2186](${repo}/issues/2186)) ([770ef53](${repo}/commit/770ef53826b805d9f4a3923df2f9c0b2db2ed2b7)), ${word} [#1930](${repo}/issues/1930)`,
+      ].join("\n");
+      assert.ok(
+        rewrite(body).endsWith(
+          `\n| \`feat\` | 起動用 API の使い方を、自分の分だけ選ぶ API を足す | [#2186](${repo}/pull/2186) | [#1930](${repo}/issues/1930) |\n`,
+        ),
+        word,
+      );
+    }
   });
 
   it("題の途中の括弧と `, closes` は題に残し、行の末尾のリンクだけを PR と Issue にする", () => {

@@ -774,6 +774,15 @@ describe("release.yml（版を作ったときに配る）", () => {
     );
   });
 
+  it("release-please-action は、版の PR の本文に `closes` と書かない v5.0.3 以上にする", () => {
+    const version = /release-please-action@[0-9a-f]{40} # v(\d+)\.(\d+)\.(\d+)\n/u.exec(release);
+    const [major = 0, minor = 0, patch = 0] = (version ?? []).slice(1).map(Number);
+    assert.ok(
+      major > 5 || (major === 5 && (minor > 0 || patch >= 3)),
+      `v${major}.${minor}.${patch} は、版の PR のマージで、仕事の残っている Issue を閉じる`,
+    );
+  });
+
   it("Release ができたときだけ、deploy.yml を Secrets ごと呼ぶ", () => {
     const deploy = j.get("deploy") ?? "";
     assert.equal(ifOf(deploy), "needs.release-please.outputs.release_created == 'true'");
