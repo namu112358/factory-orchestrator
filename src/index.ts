@@ -10,6 +10,7 @@ import { handleLocalCi } from "./dispatch/local-ci.ts";
 import { handlePolicyComment } from "./dispatch/policy-comment.ts";
 import { handleRefuse } from "./dispatch/refuse.ts";
 import { handleClaim, handleDone, handleOwner } from "./dispatch/routine.ts";
+import { handleSelfReview } from "./dispatch/self-review.ts";
 import { handleInstalled, handleSessionPull } from "./dispatch/session-pull.ts";
 import { handleSessionWork } from "./dispatch/session-work.ts";
 import { handleSplitApproval } from "./dispatch/split-approval.ts";
@@ -112,6 +113,7 @@ const ROUTES: Record<string, Route> = {
   "/pull": { method: "POST", handle: (request, env) => handleSessionPull(request, env) },
   "/installed": { method: "GET", handle: (_request, env) => handleInstalled(env) },
   "/local-ci": { method: "GET", handle: (_request, env) => handleLocalCi(env) },
+  "/self-review": { method: "GET", handle: (_request, env) => handleSelfReview(env) },
   "/work": { method: "POST", handle: (request, env) => handleSessionWork(request, env) },
   "/trial": { method: "POST", handle: (request, env) => handleLabelTrial(request, env) },
   "/policy": { method: "POST", handle: (request, env) => handlePolicyComment(request, env) },
