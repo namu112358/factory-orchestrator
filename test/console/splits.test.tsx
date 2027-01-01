@@ -35,6 +35,7 @@ const statusOf = (name: string, issues: readonly object[]) => ({
   read_at: Date.now(),
   last_fired_at: null,
   stopped_until: null,
+  list_unread: false,
   issues,
 });
 const work = (name: string) => ({

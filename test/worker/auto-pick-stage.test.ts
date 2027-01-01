@@ -3,9 +3,9 @@ import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { nextAutoPickDayAt } from "../../src/director/core/auto-pick.ts";
-import { Factory } from "./support/factory.ts";
+import { factory, MEMBER, opened, STANDARD, STRANGER, WIDE } from "./support/auto-stage.ts";
 import { MIN } from "./support/inputs.ts";
-import { fires, label } from "./support/plan-flow.ts";
+import { fires } from "./support/plan-flow.ts";
 import { clearRecords } from "./support/records.ts";
 
 beforeEach(async () => {
@@ -18,40 +18,12 @@ afterEach(async () => {
   vi.useRealTimers();
 });
 
-const MEMBER = { login: "member", association: "MEMBER" };
-const STRANGER = { login: "stranger", association: "NONE" };
-
-/** 台帳の行を重ねた後の環境変数。directorName は、行があることの印 */
-const WIDE = { MERGE_MODE: "high-risk", AUTO_START_PER_DAY: "9", directorName: "main" };
-
-async function factory(vars: Record<string, string>): Promise<Factory> {
-  const f = await Factory.create("live");
-  f.extraVars = vars;
-  return f;
-}
-
-async function opened(f: Factory, issue: number, author = MEMBER): Promise<void> {
-  f.github.authors.set(issue, author);
-  await label(f, issue, []);
-  await f.settle();
-}
-
 describe("広い段階", () => {
-  it.each(["false", "true"])(
-    "PLAN_AUTO_REFINE が %s でも合図の無い Issue を拾い、重い見立てなら整えの後に人の番で止まる",
-    async (auto) => {
-      const f = await factory({ ...WIDE, PLAN_AUTO_REFINE: auto });
-      await opened(f, 20511);
-      const { token = "", job } = await f.claim(20511, 1);
-      expect(job).toBe("refine");
-      await f.settle();
-      const heavy = { risk: "risk:severe", effort: "effort:high", priority: "priority:p2" };
-      expect(await f.done(20511, 1, "refined", token, heavy)).toBe(200);
-      await f.settle();
-      expect(f.github.labelsOf(20511)).toContain("next:human");
-      expect(fires(f, 20511)).toHaveLength(1);
-    },
-  );
+  it.each(["false", "true"])("PLAN_AUTO_REFINE が %s でも合図の無い Issue を拾う", async (auto) => {
+    const f = await factory({ ...WIDE, PLAN_AUTO_REFINE: auto });
+    await opened(f, 20511);
+    expect(await f.claim(20511, 1)).toMatchObject({ claimed: true, job: "refine" });
+  });
 
   it("外の人の Issue は拾わない", async () => {
     const f = await factory(WIDE);
@@ -101,7 +73,7 @@ describe("広い段階", () => {
 describe("標準と読む", () => {
   it.each([
     { name: "1 日の上限が無い", vars: { MERGE_MODE: "high-risk", directorName: "main" } },
-    { name: "振る舞いの変更", vars: { ...WIDE, MERGE_MODE: "behavior" } },
+    { name: "振る舞いの変更", vars: STANDARD },
     { name: "台帳に行が無い", vars: { MERGE_MODE: "high-risk", AUTO_START_PER_DAY: "9" } },
   ])("$name なら拾わない", async ({ vars }) => {
     const f = await factory(vars);

@@ -263,9 +263,27 @@ export const isSplitChild = (body: string): boolean => body.startsWith(CHILD_MAR
 export const childMarker = (issue: number, id: string, childKey: string): string =>
   `${CHILD_MARK}issue=${issue} plan=${id} key=${childKey} -->`;
 
-export const childBody = (issue: number, id: string, child: SplitChild): string =>
+/** 子の本文の 2 行め。元の Issue を書いた人を信頼できた（子を書くのは bot なので、子の書き手からは分からない） */
+const TRUSTED_ORIGIN = "<!-- routines-metrics:split-origin trusted -->";
+
+/** 分割で作った子の、元の Issue を書いた人を信頼できたか */
+export type SplitOrigin = "trusted" | "untrusted";
+
+/**
+ * 子でなければ null。信頼できたと読むのは、作ったときの置き場の印だけ（案の文は外の人の本文から来うるので、ほかの所の同じ文は信じない）。
+ * 整えた後は印が「元の本文」の中に移るので、読んだ最初の値を控えて使う（director/plan-line.ts）
+ */
+export const splitOriginOf = (body: string): SplitOrigin | null => {
+  if (!body.includes(CHILD_MARK)) return null;
+  return isSplitChild(body) && body.split(/\r?\n/u, 2)[1] === TRUSTED_ORIGIN
+    ? "trusted"
+    : "untrusted";
+};
+
+export const childBody = (issue: number, id: string, child: SplitChild, trusted: boolean): string =>
   [
     childMarker(issue, id, child.key),
+    ...(trusted ? [TRUSTED_ORIGIN] : []),
     `#${issue} を分けた Issue です。`,
     "",
     ...workLines(child),

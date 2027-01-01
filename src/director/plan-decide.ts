@@ -1,11 +1,11 @@
 import type { RunEndKind } from "../d1/core/runs.ts";
 import { assessDiff, assessedLabels } from "../flow/core/assessment.ts";
 import { WAIT_DEF } from "../flow/core/flow.ts";
-import { interactiveNote, researchedNote } from "../flow/core/interactive-note.ts";
 import { byCodeUnit } from "../flow/core/order.ts";
 import { MAX_FIRE_WAIT_MS } from "../flow/core/rules.ts";
 import type { Action, Job, StatusLabel, Turn, Work, WrittenLabel } from "../flow/core/types.ts";
-import { carryConflict, nextConflictSha, type Observed } from "../github/core/observe.ts";
+import { carryConflict, nextConflictSha } from "../github/core/carry-conflict.ts";
+import type { Observed } from "../github/core/observe.ts";
 import type { PrFact } from "../github/core/pulls.ts";
 import type { ObservedRead } from "../github/observe.ts";
 import { gateWork } from "./core/gate.ts";
@@ -31,6 +31,7 @@ import {
   removesHuman,
   reopenAssessment,
 } from "./plan-labels.ts";
+import { lineNow, noteBody, noteFiredLine } from "./plan-line.ts";
 import { noteOwnerHold, ownerHoldOf, waitOf } from "./plan-owner.ts";
 import {
   laneKept,
@@ -255,6 +256,8 @@ export class PlanDecide {
     const next = applyPlan(ledger, p.actions, now, owner);
     this.engine.save(next);
     noteStart(this.sql, next, fire, labeled);
+    const line = lineNow(this.sql, head, this.engine.settings(), observed);
+    noteFiredLine(this.sql, { head, ledger, fire }, line);
     noteAutoPick(this.sql, p, now);
 
     const reason = `plan:${p.phase}`;
@@ -414,14 +417,12 @@ export class PlanDecide {
     return { labelsKey, labelsSeq };
   }
 
-  /** refined-interactive・researched の決まった文のコメント（その回に 1 回だけ。送ったら印を消す） */
+  /** 整えか調査の回の終わりの決まった文のコメント（その回に 1 回だけ。送ったら印を消す） */
   private sendNote(c: SendContext): Action | null {
     const { issue, head, ledger, send } = c;
     const run = head.note_run;
     if (run === null) return null;
-    const researched = ledger.runs.find((r) => r.run === run)?.end === "researched";
-    const body = researched ? researchedNote(run) : interactiveNote(run);
-    const noteAction: Action = { type: "comment", issue, run, body };
+    const noteAction: Action = { type: "comment", issue, run, body: noteBody(head, ledger, run) };
     send(noteAction);
     this.sql.exec("UPDATE plan_issues SET note_run = NULL WHERE issue = ?", issue);
     return noteAction;

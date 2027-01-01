@@ -1,0 +1,116 @@
+/** 人の名義の PR を作り直す途中の行（判定は core/remake.ts。理由は docs/design/director.md の「人の名義の PR を作り直す途中」） */
+import {
+  movedTo,
+  type Remake,
+  type RemakeMove,
+  type RemakeSource,
+  underway,
+} from "./core/remake.ts";
+import { parseList, type PlanSql } from "./plan-store.ts";
+import type { PlanEngine } from "./plan.ts";
+
+/** 終えた行も消さない（閉じた PR は開き直せるので、承認を待たせ続ける） */
+export function initRemakeTable(sql: PlanSql): void {
+  sql.exec(`
+    CREATE TABLE IF NOT EXISTS remakes (
+      pr INTEGER PRIMARY KEY, branch TEXT NOT NULL, base TEXT NOT NULL, sha TEXT NOT NULL,
+      issues TEXT NOT NULL, stage TEXT NOT NULL, new_pr INTEGER, rev INTEGER NOT NULL,
+      started_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS remakes_rev ON remakes (rev);
+    CREATE INDEX IF NOT EXISTS remakes_underway ON remakes (pr)
+      WHERE stage IN ('closing', 'copying', 'reopening');
+  `);
+}
+
+type RemakeRow = Omit<Remake, "issues" | "newPr"> & { issues: string; new_pr: number | null };
+
+const remakeOf = ({ new_pr, issues, ...row }: RemakeRow): Remake => ({
+  ...row,
+  issues: parseList<number>(issues) ?? [],
+  newPr: new_pr,
+});
+
+/** トランザクションは張らない（呼ぶ側の RPC の口が張る） */
+export class RemakeStore {
+  private readonly sql: PlanSql;
+  private readonly planner: () => Pick<PlanEngine, "signal">;
+
+  /** sql は、オーケストレーターの数える包み */
+  constructor(sql: PlanSql, planner: () => Pick<PlanEngine, "signal">) {
+    this.sql = sql;
+    this.planner = planner;
+  }
+
+  private rows(where: string, ...bindings: unknown[]): Remake[] {
+    return this.sql
+      .exec<RemakeRow>(
+        `SELECT pr, branch, base, sha, issues, stage, new_pr, rev FROM remakes WHERE ${where}`,
+        ...bindings,
+      )
+      .toArray()
+      .map(remakeOf);
+  }
+
+  private find(pr: number): Remake | null {
+    return this.rows("pr = ?", pr)[0] ?? null;
+  }
+
+  /** いちばん新しい更新の番号 */
+  private latest(): number {
+    const last = "SELECT COALESCE(MAX(rev), 0) AS rev FROM remakes";
+    return this.sql.exec<{ rev: number }>(last).one().rev;
+  }
+
+  /** 途中の行。古い順 */
+  underway(): Remake[] {
+    return this.rows("stage IN ('closing', 'copying', 'reopening') ORDER BY pr");
+  }
+
+  /** 行を書く。同じ元の PR の行がもうあれば（終えた行も）、それを返す */
+  begin(source: RemakeSource, now: number): Remake {
+    const found = this.find(source.pr);
+    if (found !== null) return found;
+    const issues = [...new Set(source.issues)];
+    const row: Remake = {
+      ...source,
+      issues,
+      stage: "closing",
+      newPr: null,
+      rev: this.latest() + 1,
+    };
+    this.sql.exec(
+      `INSERT INTO remakes (pr, branch, base, sha, issues, stage, rev, started_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      row.pr,
+      row.branch,
+      row.base,
+      row.sha,
+      JSON.stringify(issues),
+      row.stage,
+      row.rev,
+      now,
+      now,
+    );
+    return row;
+  }
+
+  /** 段階を進める。終えたら、指す Issue をすぐ見直しに積む。行が無いか、進めない段階なら null */
+  move(pr: number, to: RemakeMove, now: number): Remake | null {
+    const before = this.find(pr);
+    const after = before && movedTo(before, to);
+    if (after === null) return null;
+    const row = { ...after, rev: this.latest() + 1 };
+    this.sql.exec(
+      "UPDATE remakes SET stage = ?, new_pr = ?, rev = ?, updated_at = ? WHERE pr = ?",
+      row.stage,
+      row.newPr,
+      row.rev,
+      now,
+      pr,
+    );
+    if (!underway(row))
+      for (const issue of row.issues) this.planner().signal(issue, "remade", true, now);
+    return row;
+  }
+}

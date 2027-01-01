@@ -10,7 +10,8 @@ import { closedIn } from "../../src/console/policy-proposals-api.ts";
 import type { Director } from "../../src/director/director.ts";
 import { planReviewStatement } from "../../src/director/records.ts";
 import { parseSnapshot } from "../../src/flow/core/issue-snapshot.ts";
-import { runReconcile } from "../../src/reconcile/reconcile.ts";
+import type { RunStatus } from "../../src/github/reader.ts";
+import { recordReconcile, runReconcile } from "../../src/reconcile/reconcile.ts";
 import { publishIssues } from "../../src/telemetry/issue-snapshot.ts";
 import {
   call,
@@ -33,6 +34,7 @@ const clean = async () => {
   await env.DB.exec("DELETE FROM issue_snapshots");
   await env.DB.exec("DELETE FROM plan_shadow");
   await env.DB.exec("DELETE FROM runs");
+  await env.DB.exec("DELETE FROM reconcile_runs");
   await env.DB.prepare("DELETE FROM repositories WHERE repository = ?").bind(HIDDEN).run();
 };
 
@@ -305,19 +307,62 @@ describe("Issue の状況の API の PR", () => {
   });
 });
 
-describe("Issue の状況の API", () => {
+type Body = { repositories: { repository: string; read_at: number; issues: unknown[] }[] };
+const read = async (code: string) => {
+  const response = await call(STATUS, await signIn(code));
+  expect(response.status).toBe(200);
+  return (await response.json()) as Body;
+};
+
+describe("Issue の状況の API の、一覧を読み切れなかった知らせ", () => {
   beforeAll(prepareConsole);
   afterEach(async () => {
     await cleanConsole();
     await clean();
   });
 
-  type Body = { repositories: { repository: string; read_at: number; issues: unknown[] }[] };
-  const read = async (code: string) => {
-    const response = await call(STATUS, await signIn(code));
-    expect(response.status).toBe(200);
-    return (await response.json()) as Body;
-  };
+  it("直近 3 時間の最後の突き合わせが一覧を読み切れなかったときだけ、控えの有無に関わらず知らせる", async () => {
+    await seed();
+    await live();
+    const ran = (status: RunStatus, ago: number, repository = REPOSITORY) =>
+      recordReconcile(
+        { ...env, GITHUB_REPOSITORY: repository } as unknown as Env,
+        NOW - ago * HOUR,
+        NOW,
+        { status, detail: null, apiCalls: 0, issues: null },
+        { forwarded: 0, failed: 0, skipped: 0, more: false },
+      );
+    const unread = async () => (await read("code-a")).repositories[0];
+    expect(await unread()).toMatchObject({ read_at: null, list_unread: false });
+    await ran("failed", 4);
+    await ran("failed", 0, HIDDEN);
+    expect(await unread(), "古い記録と、ほかのリポジトリの記録").toMatchObject({
+      list_unread: false,
+    });
+    await ran("failed", 2, REPOSITORY.toUpperCase());
+    expect(await unread()).toMatchObject({ read_at: null, list_unread: true });
+    await put(REPOSITORY, [listed(1)]);
+    expect(await unread()).toMatchObject({
+      read_at: NOW,
+      list_unread: true,
+      issues: [{ issue: 1 }],
+    });
+    await ran("ok", 1);
+    expect(await unread(), "次の回で読み切れた").toMatchObject({ list_unread: false });
+    for (const status of ["rate-limited", "skipped"] as const) {
+      await env.DB.exec("DELETE FROM reconcile_runs");
+      await ran(status, 0);
+      expect(await unread(), status).toMatchObject({ list_unread: true });
+    }
+  });
+});
+
+describe("Issue の状況の API", () => {
+  beforeAll(prepareConsole);
+  afterEach(async () => {
+    await cleanConsole();
+    await clean();
+  });
 
   it("見直しが止まっている時刻は、今より後だけを返す。項目が無い・読めない控えでも、一覧は出す", async () => {
     await seed();
