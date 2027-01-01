@@ -20,8 +20,6 @@ const answer = (row: Record<string, unknown> = {}) => ({
       value: "behavior",
       target: "behavior",
       costs_wait: false,
-      per_day: null,
-      auto_start: "standard",
       unread: false,
       changed_by: null,
       changed_at: null,
@@ -99,16 +97,7 @@ describe("レビューする対象", () => {
     await userEvent.click(send);
     await waitFor(async () => expect(await pressed()).toEqual([name]));
     expect(fake.sent).toMatchObject([
-      {
-        body: {
-          repository: "Acme/app",
-          target,
-          shown: "behavior",
-          limits_checked: true,
-          per_day: 20,
-          shown_per_day: null,
-        },
-      },
+      { body: { repository: "Acme/app", target, shown: "behavior", limits_checked: true } },
     ]);
   });
 
@@ -122,9 +111,7 @@ describe("レビューする対象", () => {
     await openAt("/settings");
     await userEvent.click(await button(name));
     await waitFor(() =>
-      expect(fake.sent).toMatchObject([
-        { body: { target, shown: from, limits_checked: false, per_day: null } },
-      ]),
+      expect(fake.sent).toMatchObject([{ body: { target, shown: from, limits_checked: false } }]),
     );
     expect(screen.queryByRole("alertdialog")).toBeNull();
   });
@@ -166,95 +153,6 @@ describe("レビューする対象", () => {
     await confirm("不可逆のみ");
     expect(await screen.findByText("読み直してください")).toBeTruthy();
     expect(await pressed()).toEqual(["振る舞いの変更"]);
-  });
-});
-
-describe("1 日に自動で始める数の上限", () => {
-  const HIGH = { value: "high-risk", target: "high-risk" };
-  const open = async (name: string, row: Record<string, unknown>) => {
-    const fake = adminApi()
-      .on(`GET ${PATH}`, answer(row))
-      .on(`PUT ${PATH}`, { changed: true, target: "high-risk" });
-    await openAt("/settings");
-    const opener = await button(name);
-    const before = await text();
-    await userEvent.click(opener);
-    const dialog = await screen.findByRole("alertdialog");
-    const input = within(dialog).getByRole<HTMLInputElement>("spinbutton");
-    const send = (label: string) =>
-      within(dialog).getByRole<HTMLButtonElement>("button", { name: label });
-    return { fake, before, dialog, input, send };
-  };
-  const type = async (input: HTMLInputElement, words: string) => {
-    await userEvent.clear(input);
-    if (words !== "") await userEvent.type(input, words);
-  };
-
-  it("上限が無い間は「標準」のままと出し、段を変えずに上限だけを入れられる", async () => {
-    const { fake, before, dialog, input, send } = await open("1 日の上限を入れる", HIGH);
-    expect(before).toContain("自動の開始は「標準」のままです");
-    expect(input.value).toBe("20");
-    for (const words of ["聞かずに進むもの", "変わらず人を待つもの", "増えるもの", "止め方"]) {
-      expect(dialog.textContent).toContain(words);
-    }
-    for (const check of within(dialog).getAllByRole("checkbox")) await userEvent.click(check);
-    for (const bad of ["", "0", "1.5", "-1"]) {
-      await type(input, bad);
-      expect(send("この上限にする").disabled, bad).toBe(true);
-    }
-    await type(input, "7");
-    fake.on(`GET ${PATH}`, answer({ ...HIGH, per_day: 7, auto_start: "wide" }));
-    await userEvent.click(send("この上限にする"));
-    await waitFor(async () => expect(await text()).toContain("聞かずに始めます（1 日 7 件まで）"));
-    expect(fake.sent).toMatchObject([
-      {
-        body: {
-          target: "high-risk",
-          shown: "high-risk",
-          limits_checked: true,
-          per_day: 7,
-          shown_per_day: null,
-        },
-      },
-    ]);
-  });
-
-  it("減らすのは確かめずに送れ、増やすには確かめが要る", async () => {
-    const wide = { ...HIGH, per_day: 5, auto_start: "wide" };
-    const { fake, dialog, input, send } = await open("1 日の上限を変える", wide);
-    expect(input.value).toBe("5");
-    await type(input, "6");
-    expect(within(dialog).getAllByRole("checkbox")).toHaveLength(3);
-    expect(send("この上限にする").disabled).toBe(true);
-    await type(input, "4");
-    expect(within(dialog).queryAllByRole("checkbox")).toEqual([]);
-    await userEvent.click(send("この上限にする"));
-    await waitFor(() =>
-      expect(fake.sent).toMatchObject([
-        { body: { per_day: 4, shown_per_day: 5, limits_checked: false } },
-      ]),
-    );
-  });
-
-  it("前に入れた上限を、段を選ぶときの初めの値にする", async () => {
-    const { input } = await open("不可逆のみ", { per_day: 8 });
-    expect(input.value).toBe("8");
-  });
-
-  it("前の値では、選び直すと変わることを書く。読めないときは、どちらとも言い切らない", async () => {
-    const fake = adminApi().on(`GET ${PATH}`, answer(HOTL));
-    await openAt("/settings");
-    await button("高危険度のみ");
-    expect(await text()).toContain("「高危険度のみ」を選び直して 1 日の上限を入れると");
-    expect(within(await section()).queryByRole("button", { name: /1 日の上限/u })).toBeNull();
-    cleanup();
-
-    fake.on(`GET ${PATH}`, answer({ ...HIGH, unread: true }));
-    await openAt("/settings");
-    await button("高危険度のみ");
-    expect(await text()).toContain("今の設定を読めない");
-    expect(await text()).not.toContain("「標準」のまま");
-    expect(await text()).not.toContain("聞かずに始めます");
   });
 });
 

@@ -168,11 +168,6 @@ const mergeModes: Row[] = [
      VALUES ('acme/app', NULL, 'hotl', 'demo-user', ?)`,
     AT,
   ],
-  [
-    `INSERT INTO auto_start_changes (repository, from_value, to_value, changed_by, changed_at)
-     VALUES ('acme/legacy', NULL, 20, 'demo-user', ?)`,
-    AT,
-  ],
 ];
 
 const trunkFeatures: Row = [
@@ -185,7 +180,6 @@ const trunkFeatures: Row = [
 const SETTINGS = [
   '{"ISSUE_LABEL_WRITE":"false","MERGE_MODE":"hotl"}',
   '{"MERGE_QUEUE_CHECK":"none","TRUNK_MERGE_PROTECTION":"true","TRUNK_AUTO_MERGE":"true"}',
-  '{"MERGE_MODE":"high-risk","AUTO_START_PER_DAY":"20"}',
 ];
 
 const pull = (repository: string, pr: number): Row => [

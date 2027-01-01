@@ -128,14 +128,7 @@ describe("手元の検査の API が断るとき", () => {
       expect((await call(PATH, boss)).status).toBe(503);
       expect((await put(boss, "observe", "off")).status).toBe(503);
       expect(await settings()).toBe("{}");
-      const body = {
-        repository: "acme/app",
-        target: "all",
-        shown: null,
-        limits_checked: false,
-        per_day: null,
-        shown_per_day: null,
-      };
+      const body = { repository: "acme/app", target: "all", shown: null, limits_checked: false };
       const merge = await call("/api/accounts/acme/merge", { ...boss, method: "PUT", body });
       expect(merge.status).toBe(200);
     } finally {

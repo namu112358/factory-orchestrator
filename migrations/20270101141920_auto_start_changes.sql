@@ -1,5 +1,5 @@
--- 管理画面から、1 日に自動で始める数の上限（台帳の settings の AUTO_START_PER_DAY）を変えた記録（docs/design/console.md の「レビューする対象を選ぶ」）。
--- 配る順: どちらが先でもよい。表が無い間、管理画面は「レビューする対象」の切り替えだけを断る。
+-- 管理画面から、1 日に自動で始める数の上限（台帳の settings の AUTO_START_PER_DAY）を変えた記録（docs/design/director.md の「自動のリファインメント」）。
+-- 配る順: どちらが先でもよい。表が無い間、本体の Worker は `POST /starts` を 503 で断る（毎時の突き合わせは止まらない）。
 CREATE TABLE IF NOT EXISTS auto_start_changes (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   repository TEXT NOT NULL,

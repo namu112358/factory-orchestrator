@@ -1,10 +1,9 @@
-import { askRecheck, askStarts } from "./ask-worker.ts";
+import { askRecheck } from "./ask-worker.ts";
 import {
-  missingCheck,
+  needsLimitsCheck,
   parseTargetChange,
   type SavedTarget,
   savedTarget,
-  startsMore,
   type TargetChange,
 } from "./core/merge-mode.ts";
 import { listManaged } from "./managed-list.ts";
@@ -14,7 +13,7 @@ import type { Session } from "./session.ts";
 import { MALFORMED, rowNamed, settingRowsOf, writeSetting } from "./settings-store.ts";
 
 /**
- * 「レビューする対象」（台帳の settings の MERGE_MODE）と、1 日に自動で始める数の上限（AUTO_START_PER_DAY）を、リポジトリごとに選ぶ（docs/design/console.md の「レビューする対象を選ぶ」）。
+ * 「レビューする対象」（台帳の settings の MERGE_MODE）を、リポジトリごとに選ぶ（docs/design/console.md の「レビューする対象を選ぶ」）。
  * 見るのは、そのリポジトリを GitHub で見られる人、変えるのは、守りが弱まるので、管理する人（managers.ts）だけ
  */
 type Row = {
@@ -24,7 +23,7 @@ type Row = {
   changed_at: number | null;
 };
 
-/** merge_mode_changes と costs_capped_changes は、もう書かず、「最後に変えた」を出すために読む */
+/** 前の 2 つの表は、もう書かず、「最後に変えた」を出すために読む */
 const targetRows = (env: PortsEnv, who: Session, account: string): Promise<Row[]> =>
   settingRowsOf<Row>(env, who, account, {
     columns: ", c.changed_by, c.changed_at",
@@ -32,8 +31,7 @@ const targetRows = (env: PortsEnv, who: Session, account: string): Promise<Row[]
        SELECT repository, changed_by, changed_at,
          ROW_NUMBER() OVER (PARTITION BY repository ORDER BY changed_at DESC, source DESC, id DESC) AS place
        FROM (
-         SELECT repository, changed_by, changed_at, 4 AS source, id FROM auto_start_changes
-         UNION ALL SELECT repository, changed_by, changed_at, 3, id FROM review_target_changes
+         SELECT repository, changed_by, changed_at, 3 AS source, id FROM review_target_changes
          UNION ALL SELECT repository, changed_by, changed_at, 2, id FROM costs_capped_changes
          UNION ALL SELECT repository, changed_by, changed_at, 1, id FROM merge_mode_changes
        )
@@ -55,43 +53,18 @@ export const listReviewTargets = (
 
 /** 書かずに返す答え（書くなら null） */
 function unwritten(
-  saved: ReturnType<typeof savedTarget>,
+  { value: from, malformed }: ReturnType<typeof savedTarget>,
   asked: TargetChange,
-  limit: number | null,
 ): ApiAnswer | null {
-  if (saved.malformed) return MALFORMED;
+  if (malformed) return MALFORMED;
   // もう頼んだ値なら、画面が古くても断らない（返事だけが失われた後の送り直し）
-  if (saved.value === asked.target && limit === null) {
-    return { status: 200, body: { changed: false, target: asked.target } };
-  }
-  if (saved.value !== asked.shown || saved.per_day !== asked.shown_per_day) {
+  if (from === asked.target) return { status: 200, body: { changed: false, target: from } };
+  if (from !== asked.shown) {
     return refuse(409, "画面の設定が、今の設定と違います。読み直してください");
   }
-  const missing = missingCheck(saved, asked);
-  return missing === null ? null : refuse(400, missing);
-}
-
-type Written = {
-  repository: string;
-  by: string;
-  now: number;
-  saved: SavedTarget;
-  to: string;
-  /** 変えないなら null */
-  limit: number | null;
-};
-
-/** 段と上限のうち、変えたものだけの記録 */
-function notesOf(env: PortsEnv, { repository, by, now, saved, to, limit }: Written) {
-  const note = (table: string, from: string | number | null, value: string | number) =>
-    env.DB.prepare(
-      `INSERT INTO ${table} (repository, from_value, to_value, changed_by, changed_at)
-       SELECT ?1, ?2, ?3, ?4, ?5 WHERE changes() > 0`,
-    ).bind(repository, from, value, by.toLowerCase(), now);
-  return [
-    ...(saved.value === to ? [] : [note("review_target_changes", saved.value, to)]),
-    ...(limit === null ? [] : [note("auto_start_changes", saved.per_day, limit)]),
-  ];
+  return needsLimitsCheck(from, asked.target) && !asked.limits_checked
+    ? refuse(400, "支払い先の上限を確かめてから、選んでください")
+    : null;
 }
 
 async function change(
@@ -104,23 +77,15 @@ async function change(
   const row = rowNamed(await targetRows(env, who, account), asked.repository);
   if (row === undefined) return refuse(400, "本体の Worker が見ていないリポジトリです");
   const saved = savedTarget(row.settings);
-  const limit = asked.per_day === saved.per_day ? null : asked.per_day;
-  const answer = unwritten(saved, asked, limit);
+  const answer = unwritten(saved, asked);
   if (answer !== null) return answer;
-  const also = limit === null ? {} : { AUTO_START_PER_DAY: String(limit) };
-  const notes = notesOf(env, { repository: row.repository, by: who.login, now, saved, to, limit });
-  const failed = await writeSetting(
-    env,
-    { row, name: "MERGE_MODE", value: to, also, now },
-    ...notes,
-  );
+  const note = env.DB.prepare(
+    `INSERT INTO review_target_changes (repository, from_value, to_value, changed_by, changed_at)
+     SELECT ?1, ?2, ?3, ?4, ?5 WHERE changes() > 0`,
+  ).bind(row.repository, saved.value, to, who.login.toLowerCase(), now);
+  const failed = await writeSetting(env, { row, name: "MERGE_MODE", value: to, now }, note);
   if (failed !== null) return failed;
-  // 承認の要否は、段だけで決まる
-  const given = { repository: row.repository, fetch: fetcher };
-  await Promise.all([
-    saved.value !== to && askRecheck(env, who, account, given),
-    startsMore(saved, asked) && askStarts(env, who, account, given),
-  ]);
+  await askRecheck(env, who, account, { repository: row.repository, fetch: fetcher });
   return { status: 200, body: { changed: true, target: to } };
 }
 
