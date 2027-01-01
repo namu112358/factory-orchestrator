@@ -59,18 +59,10 @@ import {
   nextWork,
   regated,
 } from "./next-work.ts";
-import {
-  checksOver,
-  failingOf,
-  green,
-  halted,
-  headChanged,
-  noLongerPassing,
-  passed,
-} from "./pull-state.ts";
+import { checksOver, green, halted, headChanged, noLongerPassing, passed } from "./pull-state.ts";
 import { fixWait, makesPull, queueStuck, reasonMark } from "./reassess.ts";
 import { type Requested, requeueStep, type RequeueWrite } from "./requeue.ts";
-import { markPassed, type RunPassed } from "./run-passed.ts";
+import { markPassed, reached, type RunPassed, settledPull } from "./run-passed.ts";
 import { sinceOpened } from "./since-opened.ts";
 
 /**
@@ -306,14 +298,6 @@ function reissuePhase({ pull, now, raise }: Facts, last: RunRow): Partial_ | nul
   if (pull?.state === "closed") return closedPullWait(pull, raise);
   return { phase: phaseOfJob(last.job), reissue: last.job, nextAt: now + START_DEADLINE_MS };
 }
-
-/** 頼んだ後に一度通った、開いている PR か */
-const reached = (pull: ObservedPull | null, last: RunRow): pull is ObservedPull =>
-  last.passedSince === true && pull?.state === "open";
-
-/** 期限切れの回の続きが要らない PR か: マージされたか、一度通った後に何も落ちていない */
-const settledPull = (pull: ObservedPull | null, last: RunRow): boolean =>
-  pull?.state === "merged" || (reached(pull, last) && failingOf(pull) === null);
 
 /** 最後の回が期限切れ: 出し直すか、人待ち。続きが要らない PR は、「7.」の PR の事実で決める */
 function expiredPhase(e: Ended, last: RunRow): Partial_ | null {

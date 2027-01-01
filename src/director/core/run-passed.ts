@@ -1,6 +1,6 @@
 import type { RunEnd } from "../../flow/core/types.ts";
 import type { ObservedPull } from "../../github/core/observe.ts";
-import { green } from "./pull-state.ts";
+import { failingOf, green } from "./pull-state.ts";
 
 type Run = { run: number; job: string; end: RunEnd | null; passedSince?: boolean };
 
@@ -34,3 +34,13 @@ export function markPassed<R extends Run>(o: {
     actions: [{ type: "run-passed", issue, run: last.run }],
   };
 }
+
+/** 頼んだ後に一度通った、開いている PR か */
+export const reached = (
+  pull: ObservedPull | null,
+  last: Pick<Run, "passedSince">,
+): pull is ObservedPull => last.passedSince === true && pull?.state === "open";
+
+/** 期限切れの回の続きが要らない PR か: マージされたか、一度通った後に何も落ちていない */
+export const settledPull = (pull: ObservedPull | null, last: Pick<Run, "passedSince">): boolean =>
+  pull?.state === "merged" || (reached(pull, last) && failingOf(pull) === null);

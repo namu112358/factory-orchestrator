@@ -440,7 +440,8 @@ const SILENT: Readonly<Record<string, Silent>> = {
   },
   "会話の PR では、人待ちの間に替わった頭も、人が解けば出し直さない": {
     world: { talk: true },
-    when: (w) => freedWaits(w).some((x) => (x.releasedAt ?? 0) >= headSeenAt(w)),
+    when: (w) =>
+      freedWaits(w).some((x) => (x.releasedAt ?? 0) >= headSeenAt(w) && nothingSince(w, x)),
   },
 };
 
