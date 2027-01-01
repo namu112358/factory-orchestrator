@@ -156,8 +156,9 @@ jobs:
           if grep -q "No migrations to apply" <<<"$out"; then
             pending=""
           elif grep -q "Migrations to be applied" <<<"$out"; then
-            # 表の中のファイルの名前を、migrations/ にあるものだけ拾う（番号の順）
-            pending="$({ grep -oE '[0-9]{4}_[A-Za-z0-9_-]+\.sql' <<<"$out" || true; } | sort -u | while read -r f; do
+            # 表の中のファイルの名前を、migrations/ にあるものだけ拾う（番号の順。4 桁は 0 で始まるので、字の順でも 14 桁の前に並ぶ）。
+            # 番号は桁数によらず全部を拾う。途中から拾うと、そのファイルだけが見積もりと承認から黙って抜ける
+            pending="$({ grep -oE '[0-9]+_[A-Za-z0-9_-]+\.sql' <<<"$out" || true; } | sort -u | while read -r f; do
               if [ -f "migrations/$f" ]; then echo "$f"; fi
             done | paste -sd' ' -)"
             if [ -z "$pending" ]; then
