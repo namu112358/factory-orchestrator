@@ -9,6 +9,7 @@ import {
   type RestVerdict,
 } from "./core/account-rest.ts";
 import type { FireRequest } from "./core/dispatch.ts";
+import type { OwnerAnswer } from "./core/owner.ts";
 import { type AccountRest, ownerAccounts, portAccount, restingPorts } from "./core/ports.ts";
 import { accountRestMsOf, portBookOf } from "./ports.ts";
 
@@ -93,6 +94,9 @@ export function initAccountRestTables(sql: SqlExec): void {
     `);
 }
 
+/** 回を起動した口の持ち主（既定の口は ''）とアカウント */
+export type RunAccount = { owner: string; account: string };
+
 /** 起動した口の行（runResolved の判定の前に読む） */
 type ResolvedRun = {
   owner: string;
@@ -162,6 +166,26 @@ export class AccountRestStore {
       acc?.account ?? null,
       now,
     );
+  }
+
+  /**
+   * 今の回かの答え（owner。札が合わなければ null で、そのまま null を返す）に、回を起動した口のアカウントを添える。
+   * 口に account を書いていない回・起動した口を残していない回は、account が null
+   */
+  runAccount(
+    { issue, run }: { issue: number; run: number },
+    owner: OwnerAnswer | null,
+  ): { owner: OwnerAnswer; account: RunAccount | null } | null {
+    if (owner === null) return null;
+    const row = this.sql
+      .exec<{ owner: string; account: string | null }>(
+        "SELECT owner, account FROM run_ports WHERE issue = ? AND run = ?",
+        issue,
+        run,
+      )
+      .toArray()[0];
+    const account = row?.account ?? null;
+    return { owner, account: row && account !== null ? { owner: row.owner, account } : null };
   }
 
   /**

@@ -32,6 +32,7 @@ Issue #271 の数（表の行）: `otel_events` 約 1 万・`github_events` 約 
   - `github_events` の約 3 割が、番にも事実にもならない出来事（チェックの `created`・`in_progress`・`check_suite`・コメント）。
 - `director_inbox`: 受け口は出来事をオーケストレーターへ直に渡し、受け箱に入れるのは届かなかったときだけです（Issue #249。2026-12-16 の途中で入った）。`src/ingest/forward.ts` の `handOver` は、オーケストレーターの `receive` が投げたときだけ `inboxStatement` を流します（`test/worker/ingest.test.ts` の「番の出来事をオーケストレーターへ直に渡す（受け箱には入れない）」）。ふだんの日は 0 行に近いとみなしました。
 - 表にない書き込み（`sessions` の書き直し・`runs` などのオーケストレーターの記録・`tasks`）は、前も後も変えていません。
+- アカウントの使用量（`account_usages`。Issue #2194）は、この後に足した書き込みです。1 回の知らせで 2 行までを上書きします（主キーは変わらないので、索引は書かない。初めての行だけ、索引を含めて 1 行で 2 行）。行の書き換えなので、`GET /state` の `d1Writes` には入りません。
 
 ## 減らしたもの
 

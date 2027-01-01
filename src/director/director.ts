@@ -345,10 +345,8 @@ export class Director extends DurableObject<Env> {
 
   /** 配送を覚え、事実（PR・人）を台帳に書く。前に受けた配送なら false */
   private noteDelivery(delivery: Delivery, now: number): boolean {
-    const seen = this.sql.exec(
-      "SELECT 1 FROM deliveries WHERE delivery_id = ?",
-      delivery.deliveryId,
-    );
+    const id = delivery.deliveryId;
+    const seen = this.sql.exec("SELECT 1 FROM deliveries WHERE delivery_id = ?", id);
     if (seen.toArray().length > 0) return false;
     this.sql.exec(
       "INSERT INTO deliveries (delivery_id, received_at) VALUES (?, ?)",
@@ -663,6 +661,11 @@ export class Director extends DurableObject<Env> {
     return promiseOf(() =>
       "given" in query ? this.claims.ownerByToken(query) : this.planner.owner(query),
     );
+  }
+
+  /** 回ごとの札で、今の回かと、起動した口のアカウントを答える（`POST /usage`。読むだけ）。札がその回のものでなければ null */
+  runAccount(query: OwnerByToken): Promise<ReturnType<AccountRestStore["runAccount"]>> {
+    return promiseOf(() => this.accountRest.runAccount(query, this.claims.ownerByToken(query)));
   }
 
   /**
