@@ -2,9 +2,9 @@ import * as v from "valibot";
 
 import { jstDay, jstDayStart } from "../../flow/core/jst-day.ts";
 import { positiveInt, record } from "../../flow/core/schema.ts";
+import type { WriterKind } from "../../github/core/review-threads.ts";
 import { READ_TOOL_NAME, readingSteps } from "./ask-reading.ts";
 import { type Kept, shortened } from "./kept-text.ts";
-import type { WriterKind } from "./review-threads.ts";
 import { answerSteps } from "./routine-ask.ts";
 import { answersIn, KEEP_CHARS, MAX_ANSWER_CHARS, said } from "./thread-judge.ts";
 import { isJudgeReply } from "./thread-post.ts";

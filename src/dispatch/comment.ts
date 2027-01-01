@@ -6,7 +6,7 @@ import { writeOnce, writeTokenFor } from "./github-call.ts";
 import { failedCall, notConfigured, REPOSITORY, type WriteOutcome } from "./write.ts";
 
 /**
- * Issue にコメントを書く頼みを受ける（refined-interactive の決まった文・範囲の外にした仕事の知らせ）。影のときは、書かずに、書くはずだった
+ * Issue にコメントを書く頼みを受ける（refined-interactive・researched の決まった文・範囲の外にした仕事の知らせ）。影のときは、書かずに、書くはずだった
  * 中身を残して捨てる。同じ Issue・回・種類のコメントを、もう書いていれば（comment_writes）書かない（同じ回で 2 回書かない）。
  * 上限と 5xx は遅らせて受け直し、ほかの失敗はあきらめる。結果は D1 の comment_writes に残す。ほかの処理は止めない
  */

@@ -16,6 +16,10 @@ const wait = v.fallback(v.nullable(v.picklist(WAIT_REASONS)), null);
 const retrySchema = v.object({ tries: v.number(), nextAt: v.number() });
 export type GateRetry = v.InferOutput<typeof retrySchema>;
 
+/** 後から足した欄。前の版の控えに無くても、形が合わなくても null と読み、控えの全部は捨てない */
+const added = <S extends v.GenericSchema>(schema: S) =>
+  v.optional(v.fallback(v.nullable(schema), null), null);
+
 const issueSchema = v.object({
   issue: v.number(),
   title: v.string(),
@@ -33,6 +37,15 @@ const issueSchema = v.object({
   autoSkip: v.nullable(v.string()),
   /** 動かし直していなければ null（前の版の控えには無い） */
   retry: v.optional(v.nullable(retrySchema), null),
+  /** 同じリポジトリの親（無いか、別のリポジトリにあれば null） */
+  parent: added(v.number()),
+  /** 子の数（閉じたものと、別のリポジトリのものも入る） */
+  children: added(v.object({ total: v.number(), completed: v.number() })),
+  /**
+   * 開いている前提。blockedBy は着手を止めた数で、合図の無い Issue では 0 になる。issues は同じリポジトリの分だけの番号で、
+   * 読めなければ null。これが null か count より少なければ、番号の分からない前提がある
+   */
+  blockers: added(v.object({ count: v.number(), issues: v.nullable(v.array(v.number())) })),
 });
 export type SnapshotIssue = v.InferOutput<typeof issueSchema>;
 

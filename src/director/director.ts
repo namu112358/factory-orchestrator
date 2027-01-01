@@ -1,6 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 
-import { usageDay, usageView, type OpRows, type UsageView } from "../d1/core/sql-usage.ts";
+import { usageView, type OpRows, type UsageView } from "../d1/core/sql-usage.ts";
 import { D1Health } from "../d1/d1-health.ts";
 import { meterMethods, SqlMeter, type SqlExec } from "../d1/sql-meter.ts";
 import { ThrottleGate, type ThrottleView } from "../d1/throttle-gate.ts";
@@ -50,6 +50,7 @@ import { sendNotices } from "../slack/slack.ts";
 import { AxiomCountStore } from "../telemetry/axiom-counts.ts";
 import type { AxiomCounts } from "../telemetry/core/axiom.ts";
 import { prepareTelemetry, recordCoverage, reportCaughtError } from "../telemetry/coverage.ts";
+import { AfkStore } from "./afk-store.ts";
 import { CheckRetries } from "./check-retries.ts";
 import {
   isShadow,
@@ -106,6 +107,11 @@ export class Director extends DurableObject<Env> {
   private readonly outbox: Outbox;
   private readonly axiom: AxiomCountStore;
   private readonly permissions: ReviewerPermissions;
+  private readonly afk = new AfkStore(() => ({
+    sql: this.sql,
+    db: this.scope.env.DB,
+    owners: this.owners,
+  }));
   private readonly checkWindows = new CheckWindows();
   private readonly scope = new DirectorScope(this.ctx, () => this.env);
   private readonly checkRetries = new CheckRetries(this.ctx.storage.kv, () => this.scope.env);
@@ -130,6 +136,7 @@ export class Director extends DurableObject<Env> {
       nextLabelSeq: (issue) => this.labels.nextLabelSeq(issue),
       owners: () => this.owners,
       fireHold: (issue, work, now) => this.fires.fireHold(issue, work, now),
+      afkApplies: (issue, now) => this.afk.applies(issue, now),
       pulls: () => this.pulls,
       runFloor: (issue) => this.scope.floors.floor(this.sql, issue),
       enterHuman: (issue, why, now) => this.humans.enter(issue, why, now),
@@ -324,7 +331,7 @@ export class Director extends DurableObject<Env> {
   }
 
   private signalIssue(delivery: Delivery, issue: number, now: number): ReceiveResult {
-    // 見直しが読まないチェック（Pullfrog の実行そのもの・ほかの App のチェック）の終わりでは、見直さない（draft の PR は draftCheck）
+    // 見直しが読まないチェック（Pullfrog の実行そのもの・ほかの App のチェック）の終わりでは、見直さない（設定に無いチェックは draftCheck）
     const { event, pull } = delivery;
     const read = pull?.kind !== "check" || readsCheck(pull, namingOf(this.scope.env));
     // 番に関係のないラベルの付け外し（touch）も、ほかの出来事と同じく見直しの合図にする（まとめで 1 回）
@@ -382,21 +389,7 @@ export class Director extends DurableObject<Env> {
 
   /** `GET /state` の `d1`。数は、聞かれたときだけ数える */
   d1Status(): Promise<D1Status> {
-    return promiseOf(() => {
-      const row = this.d1Health.row();
-      const now = this.now();
-      const counts = this.outbox.counts();
-      return {
-        failing: row?.failing === 1,
-        since: row?.since ?? null,
-        error: row?.error ?? null,
-        ...counts,
-        dead: this.outbox.deadCount(),
-        ...this.d1Health.pace(counts.pending, now),
-        outboxLimit: directorThrottleOf(this.scope.env).outboxLimit,
-        dropped: this.outbox.dropsOf(usageDay(now)),
-      };
-    });
+    return promiseOf(() => this.outbox.status());
   }
 
   /**
@@ -410,6 +403,7 @@ export class Director extends DurableObject<Env> {
     let failed = false;
     // 読み書きの行は、見直し・送り待ちの書き戻し・そのほか（次のアラーム）に分けて数える
     this.meter.label("review");
+    await this.afk.load();
     try {
       if (this.scope.floors.blocked) failed = true;
       else await this.planner.runDue();
@@ -673,6 +667,11 @@ export class Director extends DurableObject<Env> {
       if (!this.claims.launchFits(input)) return "unauthorized";
       return this.planner.refuse(input.issue, input.run, now) ? "refused" : "stale";
     });
+  }
+
+  /** `GET /state` の afk */
+  afkPeople(): ReturnType<AfkStore["people"]> {
+    return this.afk.people(this.now());
   }
 
   /** `GET /state` の claimAuth */

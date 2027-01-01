@@ -1,13 +1,15 @@
-/** 判定の見直しの結果を、週に 1 通 Slack で知らせる（src/slack/thread-review-watch.ts） */
+/** 判定の見直しの結果を、週に 1 通 Slack で知らせる（src/slack/thread-review-watch.ts）。同じ数え方の集計（queries/thread-review-weeks.sql） */
 import { createScheduledController } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import threadReviewWeeks from "../../queries/thread-review-weeks.sql?raw";
 import { lastWeek } from "../../src/dispatch/core/thread-review.ts";
 import worker from "../../src/index.ts";
 import { handleSlackBatch, type SlackEnv } from "../../src/slack/slack.ts";
 import { watchThreadReviews } from "../../src/slack/thread-review-watch.ts";
 import { judged } from "./support/judged-rows.ts";
+import { run } from "./support/queries.ts";
 import { clearRecords } from "./support/records.ts";
 import { type Json, NOW, REPO, riskEnv } from "./support/risk-world.ts";
 
@@ -157,5 +159,109 @@ describe("判定の見直しの結果の知らせ", () => {
     const controller = createScheduledController({ scheduledTime: new Date(SENDING) });
     await worker.scheduled(controller, given as unknown as Env);
     expect(send).toHaveBeenCalledWith(expect.objectContaining({ id: `thread-review:${from}` }));
+  });
+});
+
+describe("queries/thread-review-weeks.sql", () => {
+  const OTHER = "Acme/other";
+  const other = (row: Json): Review => ({
+    kept: { repository: OTHER },
+    review: { repository: OTHER, ...row },
+  });
+  const foundAfter = (minutes: number) => ({ found_at: from + minutes * MIN });
+
+  it("リポジトリをまたいだ合計と、リポジトリごとの数・妥当の割合・判定の時間の中央値を出す", async () => {
+    await reviewed("t1");
+    await reviewed("t2", { target: foundAfter(6), review: { conclusion: "doubtful" } });
+    await reviewed("t3", { review: { closed: 0 } });
+    await reviewed("t4", { review: { ...waiting, state: "undecided", failure: "no-key" } });
+    await reviewed("t5", { review: { ...waiting, state: "undecided", failure: "replaced" } });
+    await reviewed("t6", { ...other({ conclusion: "unknown" }), target: foundAfter(9) });
+    await reviewed("t7", { ...other({ ...waiting, state: "asked" }), target: foundAfter(8) });
+
+    const none = { open_concluded: 0, open_valid: 0, open_doubtful: 0, open_unknown: 0 };
+    const one = { open_concluded: 1, open_valid: 1, open_doubtful: 0, open_unknown: 0 };
+    const week = new Date(from + 9 * 60 * MIN).toISOString().slice(0, 10);
+    const closed = (valid: number, doubtful: number, unknown: number, pct: number) => ({
+      closed_concluded: valid + doubtful + unknown,
+      closed_valid: valid,
+      closed_doubtful: doubtful,
+      closed_unknown: unknown,
+      closed_valid_pct: pct,
+    });
+    expect(await run(threadReviewWeeks)).toEqual([
+      // 時間は 10・4・10・10・1・2 分
+      {
+        week,
+        repository: "*",
+        ...closed(1, 1, 1, 33),
+        ...one,
+        open_valid_pct: 100,
+        undecided: 1,
+        waiting: 1,
+        judging_median_minutes: 7,
+      },
+      {
+        week,
+        repository: REPO,
+        ...closed(1, 1, 0, 50),
+        ...one,
+        open_valid_pct: 100,
+        undecided: 1,
+        waiting: 0,
+        judging_median_minutes: 10,
+      },
+      {
+        week,
+        repository: OTHER,
+        ...closed(0, 0, 1, 0),
+        ...none,
+        open_valid_pct: null,
+        undecided: 0,
+        waiting: 1,
+        judging_median_minutes: 1.5,
+      },
+    ]);
+  });
+
+  it("Slack の知らせと同じ数になる", async () => {
+    await reviewed("t1", { target: foundAfter(3) });
+    await reviewed("t2", { review: { conclusion: "doubtful" } });
+    await reviewed("t3", { review: { closed: 0, conclusion: "unknown" } });
+    await reviewed("t4", { review: { ...waiting, conclusion_state: "undecided" } });
+    const [notice] = (await queued()) as [Json & { closed: Json; open: Json; medianMs: number }];
+    const [row] = await run(threadReviewWeeks);
+    expect(row).toMatchObject({
+      closed_valid: notice.closed["valid"],
+      closed_doubtful: notice.closed["doubtful"],
+      open_unknown: notice.open["unknown"],
+      undecided: notice["undecided"],
+      judging_median_minutes: notice.medianMs / MIN,
+    });
+  });
+
+  it("判定にかかった時間の記録が無い行は、中央値に入れない", async () => {
+    await reviewed("t1");
+    await reviewed("t2");
+    await env.DB.exec("DELETE FROM review_thread_targets WHERE thread = 't1'");
+    expect(await run(threadReviewWeeks)).toMatchObject([
+      { closed_valid: 2, judging_median_minutes: 10 },
+      { closed_valid: 2, judging_median_minutes: 10 },
+    ]);
+    await env.DB.exec("DELETE FROM review_thread_targets");
+    expect(await run(threadReviewWeeks)).toMatchObject([
+      { judging_median_minutes: null },
+      { judging_median_minutes: null },
+    ]);
+  });
+
+  it("新しい週から並べ、scope を替えると、そのリポジトリだけになる", async () => {
+    await reviewed("t1");
+    await reviewed("t2", { ...other({ week: from - WEEK }) });
+    const rows = await run<{ week: string; repository: string }>(threadReviewWeeks);
+    expect(rows.map(({ repository }) => repository)).toEqual(["*", REPO, "*", OTHER]);
+    expect(rows[0]?.week).not.toBe(rows[2]?.week);
+    const scoped = threadReviewWeeks.replace("VALUES ('*')", `VALUES ('${OTHER}')`);
+    expect(await run(scoped)).toMatchObject([{ repository: "*" }, { repository: OTHER }]);
   });
 });

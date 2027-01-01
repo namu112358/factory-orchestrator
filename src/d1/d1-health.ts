@@ -128,15 +128,12 @@ export class D1Health {
     );
   }
 
-  /** `GET /state` の `d1` のうち、書き戻しのペース */
+  /** 書き戻しのペース（pending: 送り待ちの数） */
   pace(pending: number, now: number) {
-    const { rows, records } = this.written(now);
+    const { rows: written, records } = this.written(now);
     const limit = this.rowsPerHour();
-    return {
-      writtenThisHour: rows,
-      rowsPerHour: limit,
-      drainEndsAt: d1DrainEndsAt({ pending, written: rows, records, limit, now }),
-    };
+    const drainEndsAt = d1DrainEndsAt({ pending, written, records, limit, now });
+    return { writtenThisHour: written, rowsPerHour: limit, drainEndsAt };
   }
 
   noteWritten(now: number, rows: number, records: number): void {

@@ -79,6 +79,24 @@ describe("控えを置く", () => {
     expect(parseSnapshot(results[0]?.snapshot ?? null)?.issues[0]?.since).toBeGreaterThan(0);
   });
 
+  it("親子と前提を控えに入れ、読めていない Issue は分からないとする", async () => {
+    const f = await Factory.create("live");
+    const links = {
+      parent: 9,
+      children: { total: 2, completed: 1 },
+      blockers: { count: 2, issues: [7] },
+    };
+    await publishIssues(f.workerEnv(), {
+      issueMeta: [1, 2].map((issue) => ({ issue, title: "題", people: [] })),
+      issueLabels: [],
+      issueLinks: [{ issue: 1, ...links }],
+    });
+    expect(parseSnapshot((await stored()).results[0]?.snapshot ?? null)?.issues).toMatchObject([
+      { issue: 1, ...links },
+      { issue: 2, parent: null, children: null, blockers: null },
+    ]);
+  });
+
   it("見直しが止まっている間に置き直しても、動き出す時刻を残す", async () => {
     const f = await Factory.create("live");
     const publish = () => publishIssues(f.workerEnv(), { issueMeta: [], issueLabels: [] });
