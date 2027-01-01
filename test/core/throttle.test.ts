@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
+import { DIRECTOR_USAGE_DEFAULTS } from "../../src/d1/core/sql-usage.ts";
 import {
   isFineRecord,
   isThrottled,
@@ -103,6 +104,20 @@ describe("書く量の絞り", () => {
   it("割合がしきい値を超えたら、その日の絞りに入る（ちょうどしきい値は入らない）", () => {
     assert.equal(nextThrottle(null, input(T, 90_000)), null);
     assert.deepEqual(nextThrottle(null, input(T, 90_001)), { day: "2026-12-16", since: T });
+  });
+
+  it("既定の値では、1 日 12 万行でも絞らず、90 万行を超えたら絞る", () => {
+    const { writtenLimit } = DIRECTOR_USAGE_DEFAULTS;
+    const by = (written: number) =>
+      nextThrottle(null, {
+        now: T,
+        written,
+        writtenLimit,
+        throttleRatio: THROTTLE_RATIO_DEFAULT,
+      });
+    assert.equal(by(120_000), null);
+    assert.equal(by(900_000), null);
+    assert.deepEqual(by(900_001), { day: "2026-12-16", since: T });
   });
 
   it("絞りに入ったら、割合が下がって見えても日が替わるまで絞り続ける", () => {

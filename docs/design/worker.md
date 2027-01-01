@@ -578,7 +578,7 @@ PR の中身を読んで危なさを分ける役を、リポジトリごとの�
 
 `labelGaveUp` は、ラベルの写しの受け手が書くのをあきらめ、まだ後の写しで書き直していない写しの番号と時刻（`{ "seq": 3, "at": 1797303723456 }`）です。GitHub のラベルが、見直しで決めたものと食い違っているかもしれない印です。
 
-`d1Writes` は、今日（UTC）D1 全体に書いた行の見積もり（索引の分を含む）と、1 日の上限（設定 `D1_DAILY_WRITE_LIMIT`。無ければ 10 万行）に対する割合（`ratio`）です。行を書き換えた分と、`uncounted` の表（`rowid` が GitHub の ID になる `check_results`・`reviews`）は入りません。`d1.writtenThisHour`（オーケストレーターがこの時間帯に D1 へ流した文の数）とは、数える範囲と単位が違います（`src/telemetry/state.ts` の説明）。読み方は [docs/design/d1-writes.md](d1-writes.md) にあります（Issue #271）。
+`d1Writes` は、今日（UTC）D1 全体に書いた行の見積もり（索引の分を含む）と、1 日の上限（設定 `D1_DAILY_WRITE_LIMIT`。無ければ 150 万行）に対する割合（`ratio`）です。行を書き換えた分と、`uncounted` の表（`rowid` が GitHub の ID になる `check_results`・`reviews`）は入りません。`d1.writtenThisHour`（オーケストレーターがこの時間帯に D1 へ流した文の数）とは、数える範囲と単位が違います（`src/telemetry/state.ts` の説明）。読み方は [docs/design/d1-writes.md](d1-writes.md) にあります（Issue #271）。
 
 ## `GET /health`
 
