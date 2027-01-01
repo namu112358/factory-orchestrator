@@ -55,6 +55,7 @@ export async function handleStartSweep(
     if (!isShadow(env.DIRECTOR_MODE) && (await readAutoStage(env)) === "wide") {
       const { sweep, status, detail } = await readSweep(env, fetch, Date.now());
       if (status !== "ok") console.error("Issue の一覧を読めませんでした", detail);
+      // 一覧を渡すと、変わっていない Issue を飛ばす。設定が替わると、Issue が同じでも答えが変わる
       await directorOf(env).planSweep(sweep);
     }
   } catch (error) {
