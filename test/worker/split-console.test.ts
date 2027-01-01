@@ -7,10 +7,11 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 
 import { handleSplitApproval } from "../../src/dispatch/split-approval.ts";
 import { approvalComment } from "../../src/flow/core/split.ts";
+import { publishIssues } from "../../src/telemetry/issue-snapshot.ts";
 import { call, cleanConsole, prepareConsole, signIn } from "./support/console.ts";
 import { Factory } from "./support/factory.ts";
 import { FAKE_REPOSITORY } from "./support/fake-github.ts";
-import { HOUR } from "./support/inputs.ts";
+import { HOUR, MIN } from "./support/inputs.ts";
 import { label } from "./support/plan-flow.ts";
 import { clearRecords, rows } from "./support/records.ts";
 
@@ -60,6 +61,7 @@ afterEach(async () => {
   vi.useRealTimers();
   await cleanConsole();
   await env.DB.exec("DELETE FROM repositories WHERE repository LIKE 'owner/%'");
+  await env.DB.exec("DELETE FROM issue_snapshots");
 });
 
 type Press = { code?: string; vars?: object; down?: boolean; body?: object };
@@ -163,5 +165,107 @@ describe("断る", () => {
     for (const body of [{ plan: "main" }, { issue: 0 }, { repository: 1 }])
       expect((await press({ body })).status).toBe(400);
     expect(await rows("SELECT 1 FROM split_approvals")).toEqual([]);
+  });
+});
+
+/** 本体の Worker が毎時置く控え。labels が null なら、閉じていて一覧に無い */
+const publish = (labels: string[] | null) =>
+  publishIssues(f.workerEnv(), {
+    issueMeta: labels === null ? [] : [{ issue: ISSUE, title: "大きい仕事", people: ["boss"] }],
+    issueLabels: labels === null ? [] : [{ issue: ISSUE, labels }],
+  });
+
+type Listed = { repositories: { repository: string; splits: Record<string, unknown>[] }[] };
+async function list(code = "code-writer"): Promise<Listed> {
+  const response = await call(SPLITS, {
+    ...(await signIn(code, undefined, { now: f.now })),
+    now: f.now,
+  });
+  expect(response.status).toBe(200);
+  return response.json<Listed>();
+}
+const stages = async () =>
+  (await list()).repositories.flatMap(({ splits }) => splits.map(({ stage }) => stage));
+
+describe("一覧", () => {
+  it("待っている案の中身・案の番号・今の段階を返し、見られないリポジトリの案は出さない", async () => {
+    await rows(
+      "INSERT INTO issue_splits (repository, issue, plan_id, run, plan, comment_id, proposed_at) SELECT 'owner/hidden', issue, plan_id, run, plan, comment_id, proposed_at FROM issue_splits",
+    );
+    const split = { issue: ISSUE, title: null, plan, stage: "waiting", ...PLAN, rest: null };
+    const proposed_at = expect.any(Number) as number;
+    expect(await list()).toEqual({
+      repositories: [{ repository: FAKE_REPOSITORY, splits: [{ ...split, proposed_at }] }],
+    });
+    await f.advance(MIN);
+    await publish(f.github.labelsOf(ISSUE));
+    const { repositories } = await list();
+    expect(repositories[0]?.splits).toMatchObject([{ title: "大きい仕事", stage: "waiting" }]);
+  });
+
+  it("残す仕事があれば返し、読めない案は、ほかの案を残して外す", async () => {
+    const rest = { ...PLAN, rest: work };
+    await rows("UPDATE issue_splits SET plan = ?", JSON.stringify(rest));
+    await rows(
+      "INSERT INTO issue_splits (repository, issue, plan_id, run, plan, comment_id, proposed_at) SELECT repository, issue + 1, plan_id, run, '{}', comment_id, proposed_at FROM issue_splits",
+    );
+    expect((await list()).repositories[0]?.splits).toMatchObject([{ issue: ISSUE, rest: work }]);
+  });
+
+  it("Issue ごとにいちばん新しい案だけを出し、それがまだコメントになっていなければ何も出さない", async () => {
+    const copy = (id: string, run: number, commentId: number | null) =>
+      rows(
+        `INSERT INTO issue_splits (repository, issue, plan_id, run, plan, comment_id, proposed_at)
+         SELECT repository, issue, ?, ?, plan, ?, proposed_at FROM issue_splits WHERE plan_id = ?`,
+        id,
+        run,
+        commentId,
+        plan,
+      );
+    await copy("b".repeat(12), 2, 5);
+    const ids = async () => (await list()).repositories[0]?.splits.map((s) => s["plan"]);
+    expect(await ids()).toEqual(["b".repeat(12)]);
+    await copy("c".repeat(12), 3, null);
+    expect(await ids()).toEqual([]);
+  });
+
+  it("認めると作っている途中になり、分け終えると消える", async () => {
+    await press();
+    expect(await stages()).toEqual(["building"]);
+    await f.settle();
+    expect(f.github.created).toHaveLength(2);
+    expect(await stages()).toEqual([]);
+  });
+
+  it("断られた頼みでは段階が変わらず、途中で止まった案は stopped と出す", async () => {
+    await press({ code: "code-viewer" });
+    expect(await stages()).toEqual(["waiting"]);
+    await rows("UPDATE issue_splits SET approved_by = 'boss', approved_at = ?", f.now);
+    expect(await stages()).toEqual(["stopped"]);
+    await rows("UPDATE issue_splits SET lease_until = ?", f.now + 1);
+    expect(await stages()).toEqual(["building"]);
+  });
+
+  it("直しを頼まれて作り直している案は、控えを待たずに外し、閉じた Issue の案も外す", async () => {
+    await f.advance(MIN);
+    await publish(f.github.labelsOf(ISSUE));
+    expect(await stages()).toEqual(["waiting"]);
+    await f.advance(MIN);
+    const labels = ["priority:p2", "next:refine"];
+    await label(f, ISSUE, labels);
+    await f.settle();
+    expect(await f.planOf(ISSUE)).toMatchObject({ phase: "refine-wait" });
+    expect(await stages()).toEqual([]);
+    await rows("DELETE FROM plan_shadow");
+    expect(await stages()).toEqual(["waiting"]);
+    await publish(null);
+    expect(await stages()).toEqual([]);
+  });
+
+  it("承認を待たずに分ける案は、自動で分かれないまま 5 分を過ぎてから出す", async () => {
+    await rows("UPDATE issue_splits SET approved_by = '(auto)', proposed_at = ?", f.now - 5 * MIN);
+    expect(await stages()).toEqual([]);
+    await rows("UPDATE issue_splits SET proposed_at = proposed_at - 1");
+    expect(await stages()).toEqual(["waiting"]);
   });
 });

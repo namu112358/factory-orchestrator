@@ -66,6 +66,9 @@ export type SplitChild = SplitPlan["children"][number];
 /** 人のログインと重ならない、自動で認めた印（issue_splits の approved_by と、頼みの login） */
 export const AUTO_APPROVER = "(auto)";
 
+/** 承認を待たない案が、自動で分かれるのを待つ長さ。過ぎたら、人が答えて次の回に移ったか、失敗したと見る */
+export const AUTO_SPLIT_WAIT_MS = 5 * 60_000;
+
 /** 承認を待たずに分ける理由。scope: 危険度と手間が自動の範囲・wide: 範囲の外だが、設定「レビューする対象」の段で待たない（core/auto-stage.ts） */
 export type AutoReason = "scope" | "wide";
 
