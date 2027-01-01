@@ -55,6 +55,10 @@ const checkRun = (
 const TITLE = checkRun("pr-title", "completed", "success");
 
 describe("形の合わない答え（欄ごとに読む）", () => {
+  it("フィールドの無い答えは、空と読む", () => {
+    assert.deepEqual(readFields(null), {});
+  });
+
   it("形の合わない欄だけを捨て、ほかの欄は読む（ラベルは名前の object でも文字列でも読む）", () => {
     const issue = readIssue({
       number: 7,
@@ -164,7 +168,6 @@ describe("今の姿の読み（observe）", () => {
       readIssue({ number: 9, state: "open", status: { name: "X", category: "weird" } })?.status,
       null,
     );
-    assert.deepEqual(readFields(null), {});
   });
 
   it("Issue のブランチの PR を選ぶ（開いたもののいちばん新しいもの。無ければいちばん新しいもの。fork と別の Issue は数えない）", () => {
