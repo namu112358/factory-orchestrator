@@ -312,6 +312,7 @@ async function recordSplit(
 /**
  * POST /done: 合言葉（`/claim` が返した token）は `X-Factory-Done-Token` で受ける（無ければ `Authorization: Bearer`）。
  * 任意の `prereview`（push の前のレビューの結果）は、形の合う項目だけを D1 に残し、合わない値は捨てて `/done` そのものは受ける。
+ * 任意の `pair`（2 体で実装した回の結果。pr-created だけ）は、受けた終わりの分だけを D1 の pair_runs に残す。形が合わなければ捨てる。
  * 任意の `comment_id`（問いを書いたコメントの番号）は、オーケストレーターが答え待ちの入りに持ち、人の番の DM に文を出すのに使う（形が合わなければ捨てる）。
  * `risk`・`effort`・`priority`（リファインメントの見立て）は、`refined`・`refined-interactive` では 3 つとも要り、無い・一覧に無い値なら
  * 400（回は終わらないので、足して呼び直せる）。確定した後に届いた見立ては、受けて捨てる。ほかの終わり方では読まない。

@@ -8,6 +8,7 @@ import { MAX_FIRE_WAIT_MS } from "../../flow/core/rules.ts";
 import { positiveInt, record } from "../../flow/core/schema.ts";
 import { DONE_OUTCOMES, type DoneOutcome, type Job } from "../../flow/core/types.ts";
 import { type PullRequestInput, PullRequestInputSchema } from "./open-pull.ts";
+import { type Pair, PairSchema } from "./pair.ts";
 import { type PreReview, PreReviewSchema } from "./prereview.ts";
 import { SessionIdSchema } from "./session-id.ts";
 
@@ -65,6 +66,10 @@ const optionalOf = ({
 const leftoversOf = (leftovers: string[] | undefined): { leftovers?: string[] } =>
   leftovers?.length ? { leftovers } : {};
 
+/** PR を作らない終わり方では読まずに捨てる（比べるのは PR だけ） */
+const pairOf = (outcome: DoneOutcome, pair: Pair | undefined): { pair?: Pair } =>
+  outcome === "pr-created" && pair !== undefined ? { pair } : {};
+
 /** 見立ての要らない終わり方では読まずに捨てる */
 function assessmentOf(outcome: DoneOutcome, given: unknown): { assessment?: Assessment } {
   const parsed = needsAssessment(outcome) ? v.safeParse(AssessmentSchema, given) : null;
@@ -86,6 +91,7 @@ function remainingOf(outcome: DoneOutcome, given: unknown): { remaining?: Remain
 
 /**
  * 合言葉はヘッダで受ける。prereview は、合う項目が 1 つも無ければキーごと持たない。
+ * pair: 2 体で実装した回の結果（pr-created だけ。ほかの終わり方と、形が合わないときは捨てる）。
  * commentId: 問いを書いた Issue のコメントの番号（人の番の DM に文を出すのに使う。文は持たない）。
  * pullRequest: オーケストレーターの App に作らせる PR（pr-created だけ。src/dispatch/core/open-pull.ts）。形が合わなければ `/done` ごと断る
  * （捨てると、オーケストレーターが来ない PR を待つ）。
@@ -101,6 +107,7 @@ const DoneInputSchema = v.pipe(
     run: positiveInt,
     outcome: v.picklist(DONE_OUTCOMES),
     prereview: v.fallback(v.optional(PreReviewSchema), undefined),
+    pair: v.fallback(v.optional(PairSchema), undefined),
     comment_id: v.optional(v.unknown()),
     pull_request: v.optional(PullRequestInputSchema),
     split: v.optional(v.unknown()),
@@ -123,6 +130,7 @@ const DoneInputSchema = v.pipe(
     run,
     outcome,
     ...optionalOf(rest),
+    ...pairOf(outcome, rest.pair),
     ...leftoversOf(rest.leftovers),
     ...remainingOf(outcome, rest.remaining),
     ...assessmentOf(outcome, rest),
@@ -140,7 +148,7 @@ export function parseClaimInput(input: unknown): ClaimInput | null {
   return parsed.success ? parsed.output : null;
 }
 
-/** prereview・comment_id・leftovers・remaining の形が合わなくても `/done` は断らない（合う項目だけを拾う） */
+/** prereview・pair・comment_id・leftovers・remaining の形が合わなくても `/done` は断らない（合う項目だけを拾う） */
 export function parseDoneInput(input: unknown): DoneInput | null {
   const parsed = v.safeParse(DoneInputSchema, input);
   return parsed.success ? parsed.output : null;

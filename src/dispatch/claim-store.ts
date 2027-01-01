@@ -6,6 +6,7 @@ import type { PullLedger } from "../github/pull-ledger.ts";
 import type { AccountRestStore } from "./account-rest-store.ts";
 import { launchVerdict, type ClaimAuth, type LaunchVerdict } from "./core/launch-token.ts";
 import type { OwnerAnswer } from "./core/owner.ts";
+import type { Pair } from "./core/pair.ts";
 import type { PreReview } from "./core/prereview.ts";
 import type { Refusal } from "./core/refuse.ts";
 import { outcomeFits, type ClaimInput, type DoneInput } from "./core/run.ts";
@@ -80,6 +81,8 @@ export type DoneRecord = {
   result: "accepted" | "duplicate" | "stale" | "conflict" | "mismatch";
   /** push の前のレビューの結果（形の合う項目だけ。無ければ持たない） */
   prereview?: PreReview;
+  /** 2 体で実装した回の結果（受けた終わりの分だけを D1 に残す） */
+  pair?: Pair;
   at: number;
 };
 
@@ -404,6 +407,7 @@ export class ClaimStore {
       outcome: input.outcome,
       result: verdict === "fresh" ? "accepted" : verdict,
       ...(input.prereview ? { prereview: input.prereview } : {}),
+      ...(input.pair ? { pair: input.pair } : {}),
       at: now,
     });
     if (verdict === "fresh") this.accept(input, now);
