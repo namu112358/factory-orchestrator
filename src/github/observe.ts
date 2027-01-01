@@ -15,6 +15,7 @@ import {
   readyToReview,
 } from "./core/attended.ts";
 import { withoutOwn } from "./core/draft-check.ts";
+import { settledStamp } from "./core/issue-stamp.ts";
 import { needsLinkedRead } from "./core/linked-read.ts";
 import {
   authorToAsk,
@@ -69,6 +70,8 @@ export type ObservedRead = {
   observed: Observed | null;
   touch?: ObservedTouch;
   attendedTouch?: AttendedTouch;
+  /** 読んだ Issue の、変わったかを比べる印（core/issue-stamp.ts） */
+  stamp?: string | null;
 };
 
 /**
@@ -578,7 +581,7 @@ type ObservedFrom = {
 async function readAround(
   issueJson: unknown,
   { issue, naming, from }: { issue: number; naming: Naming; from: ObservedFrom },
-  { reader, count }: { reader: Reader; count: { calls: number } },
+  { reader, count, readAt }: { reader: Reader; count: { calls: number }; readAt: number },
 ): Promise<ObservedRead> {
   const logins = [...(from.logins ?? []), ...(readIssue(issueJson)?.assignees ?? [])];
   const refs = candidateRefs(issue, naming, logins, from.knownRefs);
@@ -601,7 +604,8 @@ async function readAround(
       observed: null,
     };
   const touch = await readTouch(issueJson, row, from, reader);
-  return { outcome: "ok", detail, calls: count.calls, observed, touch };
+  const stamp = settledStamp(issueJson, readAt);
+  return { outcome: "ok", detail, calls: count.calls, observed, touch, stamp };
 }
 
 /**
@@ -632,7 +636,8 @@ export function readObserved(
 ): Promise<ObservedRead> {
   const { onRateLimit } = from;
   return reading(env, { fetcher, onRateLimit }, async (reader, count) => {
+    const reads = { reader, count, readAt: Date.now() };
     const issueJson = await readIssueJson(issue, reader);
-    return readAround(issueJson, { issue, naming, from }, { reader, count }).catch(besideIssue);
+    return readAround(issueJson, { issue, naming, from }, reads).catch(besideIssue);
   });
 }
