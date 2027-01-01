@@ -1,3 +1,4 @@
+import { autoRefinable } from "../flow/core/triage.ts";
 import {
   gatesMissing,
   type Observed,
@@ -17,6 +18,7 @@ import { quietAtOf } from "./core/attended.ts";
 import { linkedWant, noRunsYet } from "./core/next-work.ts";
 import type { PlanSettings } from "./core/plan-ledger.ts";
 import type { Ledger } from "./core/plan.ts";
+import { stampToKeep } from "./core/sweep-skip.ts";
 import { knownGates } from "./plan-gates.ts";
 import type { PlanHost } from "./plan-host.ts";
 import { issueRow } from "./plan-store.ts";
@@ -194,6 +196,12 @@ export class PlanObserve {
         )
         .toArray().length > 0
     );
+  }
+
+  /** 台帳に控える印。決めて台帳を書く前に呼ぶ（起動した後は、書いた人の権限を聞いたかが分からなくなる） */
+  stampOf(issue: number, { observed, stamp }: ObservedRead): string | null {
+    const picks = observed !== null && autoRefinable(observed.labels) && this.askAuthor(issue);
+    return stampToKeep(observed, stamp ?? null, picks);
   }
 
   /** 新しい Issue を自動で拾うかを決めるために、書いた人を聞くか */
