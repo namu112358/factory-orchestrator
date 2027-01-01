@@ -135,6 +135,7 @@
         ".github/tools/**",
         ".dependency-cruiser.cjs",
         "sonar-project.properties",
+        ".codacy.yml",
         "socket.yml",
         "sgconfig.yml",
         "ast-grep/**",
