@@ -67,6 +67,16 @@ const touched = (from: Changes, to: Changes): string[] => {
   return [...new Set(all)];
 };
 
+/**
+ * 両方の変更に出て、中身の SHA が違うファイル。足した行を、前後の行が同じ別の場所へ移した変更は、差分では見分けられない
+ * （行番号は土台の変更でも動き、移した分と打ち消し合うこともある）
+ */
+const contentMoved = (from: Changes, to: Changes): string[] =>
+  [...from].flatMap(([path, { sha }]) => {
+    const after = to.get(path);
+    return after === undefined || (sha !== null && sha === after.sha) ? [] : [path];
+  });
+
 /** 1 つの commit の、土台に足した変更（比べられなければ null）と、`GET /git/trees/{commit}?recursive=1` の答え */
 export type Snapshot = { changes: Changes | null; tree: unknown };
 
@@ -98,7 +108,12 @@ export function changedAfterApproval(
 ): string[] | null {
   const [from, to] = [approved.changes, head.changes];
   if (from === null || to === null) return null;
-  const changed = changedPaths(from, to, mergedOnly);
+  const changed = [
+    ...new Set([
+      ...changedPaths(from, to, mergedOnly),
+      ...(mergedOnly ? [] : contentMoved(from, to)),
+    ]),
+  ];
   const [before, after] = [entriesOf(approved.tree), entriesOf(head.tree)];
   const found = before && after ? withTrees(changed, [from, to], [before, after]) : changed;
   return found.toSorted(byCodeUnit);
