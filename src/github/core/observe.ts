@@ -357,15 +357,15 @@ function extraRunsOf(runs: CheckRun[], naming: Naming): CheckRun[] {
 /**
  * `GET /repos/{owner}/{repo}/commits/{sha}/check-runs` の答えから読む。同じ名前のチェックが何度も流れたら、いちばん新しく
  * 始まったものだけを読む（流し直しで前の結果を上書きする）。マージの列のチェックの題も同じ答えから読む（読む回数は増やさない）。
- * 付いたほかのチェックと commit status（答えに足した `statuses`）も全部 ci に入れる。列に入っている間だけは入れない（直しを送ると、
- * 列から外れるため）。
+ * draft を渡すと、付いたほかのチェックと commit status（答えに足した `statuses`）も全部 ci に入れる。Ready（false）で列に入っている間
+ * だけは入れない（直しを送ると、列から外れるため）。渡さなければ（null）、設定の名前・門・レビュー役だけを読む。
  * unfinished: 数えるチェックのどれかが、付いていないか終わっていない（ほかが落ちていても見る）
  */
 export function readChecks(
   json: unknown,
   naming: Naming = DEFAULT_NAMING,
   knownGates: readonly string[] = [],
-  draft = false,
+  draft: boolean | null = null,
 ): {
   ci: Check;
   review: Check;
@@ -383,7 +383,7 @@ export function readChecks(
   const queue = latest(runs.filter((r) => isQueueCheck(r.name, naming.mergeQueue)))[0];
   const exit = queueExit(queue?.output.title, naming.mergeQueue);
   const named = ciOf(runs, naming);
-  const extraRuns = !draft && inQueue(queue) ? [] : counted.extra;
+  const extraRuns = draft === true || (draft === false && !inQueue(queue)) ? counted.extra : [];
   const extra = combine(extraRuns, extraStateOf);
   const ci = withExtra(named, extra);
   const review = reviewOf(counted.review, naming);
@@ -394,7 +394,8 @@ export function readChecks(
     review,
     ciMissing: ciMissingOf(runs, named, naming),
     unfinished: !namesWhole(runs, naming) || states.some((s) => s === "none" || s === "pending"),
-    checksMovedAt: draft ? null : lastMoveOf([...counted.named, ...counted.review], extraRuns),
+    checksMovedAt:
+      draft === false ? lastMoveOf([...counted.named, ...counted.review], extraRuns) : null,
     queueFailed: exit === "failed",
     queueLeft: exit !== null,
     ...gatesOf(runs, knownGates),

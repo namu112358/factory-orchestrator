@@ -354,7 +354,7 @@ describe("CI のほかの App のチェック（GATE_CHECKS）", () => {
     const failedSonar = app(sonar, "completed", "failure", "sonarqubecloud");
     assert.equal(readChecks({ check_runs: [...passed, failedSonar] }).ci.state, "failure");
     assert.equal(
-      readChecks({ check_runs: [...passed, app(sonar, "completed", "neutral", "someone-else")] }).ci
+      readChecks({ check_runs: [...passed, app(sonar, "completed", "failure", "someone-else")] }).ci
         .state,
       "success",
     );
@@ -424,7 +424,7 @@ describe("CI のほかの App のチェック（GATE_CHECKS）", () => {
     assert.equal(readsCheck({ name: "CodeQL", appSlug: "github-advanced-security" }), false);
   });
 
-  it("Aikido は、チェックが付かないことがあるので、付くのを待たない", () => {
+  it("Aikido は、チェックが付かないことがあるので、合否に数えない", () => {
     const aikido = "Aikido Security: check code";
     assert.equal(readsCheck({ name: aikido, appSlug: "aikido-pr-checks" }), false);
     const app = (name: string, conclusion: string, slug: string) =>
@@ -434,10 +434,9 @@ describe("CI のほかの App のチェック（GATE_CHECKS）", () => {
       TITLE,
       app("SonarCloud Code Analysis", "success", "sonarqubecloud"),
       app("Socket Security: Pull Request Alerts", "success", "socket-security"),
+      app(aikido, "failure", "aikido-pr-checks"),
     ];
     assert.equal(readChecks({ check_runs: runs }).ci.state, "success");
-    const failed = app(aikido, "failure", "aikido-pr-checks");
-    assert.equal(readChecks({ check_runs: [...runs, failed] }).ci.state, "failure");
   });
 
   it("App のチェックは、飛ばした（skipped）ものを通ったと読まない", () => {

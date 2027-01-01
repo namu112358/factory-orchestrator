@@ -88,9 +88,9 @@ describe("付いたものを全部数える、設定に無いチェック", () =
       assert.equal(read([...queued, check("scan", conclusion)], false).ci.state, "success");
     }
     const statuses = [{ context: "ci/x", state: "failure", creator: { login: "x" } }];
-    const json = { check_runs: queued, statuses };
-    assert.equal(readChecks(json).ci.state, "success");
-    assert.equal(readChecks({ ...json, check_runs: GREEN }).ci.state, "failure");
+    const readyState = (check_runs: Run[]) =>
+      readChecks({ check_runs, statuses }, DEFAULT_NAMING, [], false).ci.state;
+    assert.deepEqual([readyState(queued), readyState(GREEN)], ["success", "failure"]);
     const named = [check("check", "failure"), check("pr-title", "success"), REVIEW];
     assert.equal(read([...named, queue(null, "In merge queue")], false).ci.state, "failure");
   });
@@ -98,7 +98,7 @@ describe("付いたものを全部数える、設定に無いチェック", () =
   it("列のチェックを付けないツール（none）では、列の中かが分からないので数える", () => {
     const { naming } = parseNaming({ MERGE_QUEUE_CHECK: "none" });
     const runs = [...GREEN, queue(null, "In merge queue"), check("scan", "failure")];
-    assert.equal(readChecks({ check_runs: runs }, naming).ci.state, "failure");
+    assert.equal(readChecks({ check_runs: runs }, naming, [], false).ci.state, "failure");
   });
 
   it("checksMovedAt は、Ready の後の、通っていないものが最後に動いた時刻", () => {
@@ -114,7 +114,8 @@ describe("付いたものを全部数える、設定に無いチェック", () =
     assert.equal(read(failed, false).checksMovedAt, T0 + 6 * 60_000);
     const updated_at = new Date(T0 + 7 * 60_000).toISOString();
     const statuses = [{ context: "ci/x", state: "pending", creator: { login: "x" }, updated_at }];
-    assert.equal(readChecks({ check_runs: GREEN, statuses }).checksMovedAt, T0 + 7 * 60_000);
+    const moved = readChecks({ check_runs: GREEN, statuses }, DEFAULT_NAMING, [], false);
+    assert.equal(moved.checksMovedAt, T0 + 7 * 60_000);
   });
 
   it("Mergify と、オーケストレーターの App のチェックは、落ちていても待っていても数えない", () => {
