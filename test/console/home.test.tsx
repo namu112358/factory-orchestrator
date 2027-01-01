@@ -57,6 +57,7 @@ const statusOf = (issues: unknown[], over: Record<string, unknown> = {}) => ({
       read_at: Date.now(),
       last_fired_at: null,
       stopped_until: null,
+      list_unread: false,
       issues,
       ...over,
     },
@@ -273,6 +274,22 @@ describe("ホームの「ひとことの状況」", () => {
     api([], { mode: "shadow" });
     await openAt("/");
     expect(await summary()).toContain("起動も書き込みもしません");
+  });
+
+  it("一覧を読み切れなかったことを、控えの有無に関わらず出す。止めた間と、読み切れた後は出さない", async () => {
+    const words = "開いている Issue を最後まで読めませんでした";
+    for (const over of [{}, { read_at: null }]) {
+      api([], { list_unread: true, ...over });
+      await openAt("/");
+      expect(await summary(), JSON.stringify(over)).toContain(words);
+      cleanup();
+    }
+    for (const over of [{ list_unread: false }, { list_unread: true, mode: "paused" }]) {
+      api([], over);
+      await openAt("/");
+      expect(await summary(), JSON.stringify(over)).not.toContain(words);
+      cleanup();
+    }
   });
 
   it("見直しの停止と、自分のアカウントの休みを、動いている数より先に出す", async () => {
