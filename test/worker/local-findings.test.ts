@@ -33,6 +33,12 @@ const REVIEW = one({
   at: "2026-12-21T10:00:00.000Z",
   output: "差し戻し",
 });
+const SELF = one({
+  label: "レビュー（self-review）",
+  verdict: "突き返し",
+  at: "2026-12-21T10:30:00.000Z",
+  output: "self-review: start=2026-12-21T10:20:00.000Z",
+});
 const PASS = one({
   label: "レビュー（prereview）",
   verdict: "合格",
@@ -99,6 +105,20 @@ describe("手元の指摘を D1 に写す", () => {
       { ...review, verdict: "stop", output: "差し戻し" },
       { ...review, verdict: "pass", output: "合格" },
     ]);
+  });
+
+  it("自己レビューの行を、レビュー役の行と別の名前で写し、local-findings.sql の数を変えない", async () => {
+    const f = await Factory.create("live");
+    await f.webhook(comment([REVIEW, PASS]));
+    const before = (await env.DB.prepare(localFindings).all()).results;
+    expect(before).toHaveLength(1);
+    await f.webhook(comment([REVIEW, PASS, SELF], { action: "edited" }));
+    expect((await stored()).map(({ name, verdict }) => [name, verdict])).toEqual([
+      ["prereview", "stop"],
+      ["self-review", "stop"],
+      ["prereview", "pass"],
+    ]);
+    expect((await env.DB.prepare(localFindings).all()).results).toEqual(before);
   });
 
   it("書き込みの権限の無い人・聞けなかった人のコメントは写さず、権限を確かめられた人の分は写す", async () => {

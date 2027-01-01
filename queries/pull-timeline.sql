@@ -181,7 +181,7 @@ recorded AS MATERIALIZED (
 sub_ AS (
   SELECT e.repo, e.pr, e.job, e.session_id, e.z - e.d AS a, e.z,
     (SELECT l.word FROM local_activities AS l WHERE l.repository = e.repo AND l.kind = 'agent' AND l.id = e.activity_id) AS word,
-    (SELECT f.verdict FROM local_findings AS f WHERE f.repository = e.repo AND f.pr = e.pr AND f.kind = 'review' AND ABS(f.at - e.z) < 4000 LIMIT 1) AS verdict,
+    (SELECT f.verdict FROM local_findings AS f WHERE f.repository = e.repo AND f.pr = e.pr AND f.kind = 'review' AND f.name <> 'self-review' AND ABS(f.at - e.z) < 4000 LIMIT 1) AS verdict,
     ROW_NUMBER() OVER (PARTITION BY e.session_id ORDER BY e.z - e.d, e.z) AS n
   FROM ev AS e WHERE e.name = 'claude_code.subagent_completed'
 ),

@@ -526,12 +526,8 @@ export class Director extends DurableObject<Env> {
    * 影のときに届いた起動の依頼を、呼ばずに捨てたことを残す（live の間に積まれ、影へ戻した後に届いた依頼）。
    * 依頼の状態は変えない（live に戻した後は、期限切れの出し直しが新しい回で頼み直す）。
    */
-  async dropFire(request: FireRequest): Promise<void> {
-    const now = this.now();
-    this.ctx.storage.transactionSync(() => {
-      this.fires.dropFire(request, now);
-    });
-    await this.afterWrite(now);
+  dropFire(request: FireRequest): Promise<void> {
+    return this.written((now) => this.fires.dropFire(request, now));
   }
 
   /**
@@ -634,6 +630,11 @@ export class Director extends DurableObject<Env> {
   /** GitHub に聞けた書き手の書き込みの権限を覚える（聞いた時刻はオーケストレーターの時計） */
   rememberPermission(login: string, writer: boolean): Promise<void> {
     return promiseOf(() => this.permissions.remember(login, writer, this.now()));
+  }
+
+  /** 承認の要否が変わる変更を、まだ判定し直していなければ取る（`POST /recheck`） */
+  takeApprovalChange(at: number): Promise<boolean> {
+    return promiseOf(() => this.scope.takeApprovalChange(at));
   }
 
   /** このリポジトリの PR に付くはずの門のチェックの名前（plan-gates.ts） */
