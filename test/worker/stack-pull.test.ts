@@ -20,6 +20,7 @@ type Call = { method: string; url: URL; body: unknown };
 /** pulls: ブランチごとの開いた PR の番号。stacks: スタックの番号ごとの、下から順の PR の番号 */
 type World = { pulls: Record<string, number>; stacks: Record<number, number[]> };
 type Place = "list" | "find" | "create" | "add";
+type Serve = (world: World, call: Call) => Response;
 
 /** その書き込み・読みの、断る口としての名前（ほかの口は null） */
 function placeOf({ method, url }: Call): Place | null {
@@ -48,28 +49,40 @@ const shown = (world: World, number: number) => ({
 const pullNumbers = (body: unknown) => (body as { pull_requests: number[] }).pull_requests;
 
 /** 断らないときの、口ごとの答え */
-const served: Record<Place, (world: World, call: Call) => Response> = {
-  list: ({ pulls }, { url }) => {
-    const number = pulls[url.searchParams.get("head")?.split(":")[1] ?? ""];
-    return Response.json(number === undefined ? [] : numbers([number]));
-  },
-  find: (world, { url }) => {
-    const asked = Number(url.searchParams.get("pull_request"));
-    const found = Object.keys(world.stacks).map(Number);
-    return Response.json(
-      found.filter((n) => world.stacks[n]?.includes(asked)).map((n) => shown(world, n)),
-    );
-  },
-  create: (world, { body }) => {
-    world.stacks[501] = pullNumbers(body);
-    return Response.json(shown(world, 501), { status: 201 });
-  },
-  add: (world, { url, body }) => {
-    const number = Number(url.pathname.split("/").at(-2));
-    world.stacks[number]?.push(...pullNumbers(body));
-    return Response.json(shown(world, number));
-  },
-};
+const served = new Map<Place, Serve>([
+  [
+    "list",
+    ({ pulls }, { url }) => {
+      const number = pulls[url.searchParams.get("head")?.split(":")[1] ?? ""];
+      return Response.json(number === undefined ? [] : numbers([number]));
+    },
+  ],
+  [
+    "find",
+    (world, { url }) => {
+      const asked = Number(url.searchParams.get("pull_request"));
+      const found = Object.keys(world.stacks).map(Number);
+      return Response.json(
+        found.filter((n) => world.stacks[n]?.includes(asked)).map((n) => shown(world, n)),
+      );
+    },
+  ],
+  [
+    "create",
+    (world, { body }) => {
+      world.stacks[501] = pullNumbers(body);
+      return Response.json(shown(world, 501), { status: 201 });
+    },
+  ],
+  [
+    "add",
+    (world, { url, body }) => {
+      const number = Number(url.pathname.split("/").at(-2));
+      world.stacks[number]?.push(...pullNumbers(body));
+      return Response.json(shown(world, number));
+    },
+  ],
+]);
 
 /** その口を、その status で断る（0 なら届かない） */
 function refused(status: number): Response {
@@ -78,23 +91,31 @@ function refused(status: number): Response {
 }
 
 /** 積む先の一覧とスタックの口のほかの、PR を作るまでに呼ばれる口の答え */
-const others: Record<string, (world: World, call: Call) => Response> = {
-  [`GET ${ROOT}/installation`]: () => Response.json({ id: 42 }),
-  "POST /app/installations/42/access_tokens": () =>
-    Response.json(
-      { token: "pr-token", expires_at: new Date(Date.now() + 3_600_000).toISOString() },
-      { status: 201 },
-    ),
-  [`GET ${ROOT}/activity`]: () =>
-    Response.json([{ activity_type: "push", actor: { login: "someone" } }]),
-  [`POST ${ROOT}/pulls`]: (world, { body }) => makePull(world, (body as { head: string }).head),
-};
+const others = new Map<string, Serve>([
+  [`GET ${ROOT}/installation`, () => Response.json({ id: 42 })],
+  [
+    "POST /app/installations/42/access_tokens",
+    () =>
+      Response.json(
+        { token: "pr-token", expires_at: new Date(Date.now() + 3_600_000).toISOString() },
+        { status: 201 },
+      ),
+  ],
+  [
+    `GET ${ROOT}/activity`,
+    () => Response.json([{ activity_type: "push", actor: { login: "someone" } }]),
+  ],
+  [`POST ${ROOT}/pulls`, (world, { body }) => makePull(world, (body as { head: string }).head)],
+]);
+
+const answerWith = (serve: Serve | undefined, world: World, call: Call): Response =>
+  serve?.(world, call) ?? new Response("{}", { status: 404 });
 
 function otherAnswer(world: World, call: Call): Response {
   const { method, url } = call;
   if (url.pathname.endsWith("/assignees"))
     return Response.json({ assignees: [{ login: "someone" }] }, { status: 201 });
-  return others[`${method} ${url.pathname}`]?.(world, call) ?? new Response("{}", { status: 404 });
+  return answerWith(others.get(`${method} ${url.pathname}`), world, call);
 }
 
 /** スタックを持つ偽の GitHub。refuse: その口だけ、その status で断る（0 なら届かない） */
@@ -104,7 +125,7 @@ function fakeGithub(world: World, refuse: Partial<Record<Place, number>> = {}) {
     const place = placeOf(call);
     if (place === null) return otherAnswer(world, call);
     const status = refuse[place];
-    return status === undefined ? served[place](world, call) : refused(status);
+    return status === undefined ? answerWith(served.get(place), world, call) : refused(status);
   };
   const fetcher = (async (input: RequestInfo | URL, init: RequestInit = {}) => {
     const body: unknown = init.body ? JSON.parse(String(init.body)) : undefined;
