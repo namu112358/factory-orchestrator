@@ -18,7 +18,12 @@ type Row = {
   snapshot: string | null;
   read_at: number | null;
   last_fired_at: number | null;
+  /** 直近の突き合わせの記録。無ければ null */
+  last_run: string | null;
 };
+
+/** 直近の突き合わせと見る長さ。止まった後に、古い失敗を出し続けない */
+const RECENT_RUN_MS = 3 * 60 * 60 * 1000;
 
 /** Issue ごとに索引（plan_shadow_issue_at）で引く。リポジトリだけで引くと、過ぎた見直しを全部読む */
 export async function reviewsSince(
@@ -70,7 +75,12 @@ export async function pullsOf(
   return new Map(results.map(({ issue, pr }) => [issue, pr]));
 }
 
-async function statusOf(env: PortsEnv, { snapshot: text, recorded, ...row }: Row, now: number) {
+async function statusOf(
+  env: PortsEnv,
+  { snapshot: text, recorded, last_run, ...rest }: Row,
+  now: number,
+) {
+  const row = { ...rest, list_unread: last_run !== null && last_run !== "ok" };
   const snapshot = parseSnapshot(text);
   if (snapshot === null || recorded === null || row.read_at === null) {
     return { ...row, read_at: null, stopped_until: null, issues: [] };
@@ -106,14 +116,17 @@ export async function showStatus(
 ): Promise<ApiAnswer> {
   const found = await env.DB.prepare(
     `SELECT r.repository, r.mode, s.repository AS recorded, s.snapshot, s.read_at,
-       (SELECT MAX(fired_at) FROM runs WHERE repository = s.repository) AS last_fired_at
+       (SELECT MAX(fired_at) FROM runs WHERE repository = s.repository) AS last_fired_at,
+       (SELECT status FROM reconcile_runs
+        WHERE window_at > ?4 AND lower(repository) = lower(r.repository)
+        ORDER BY window_at DESC, finished_at DESC LIMIT 1) AS last_run
      FROM repositories r LEFT JOIN issue_snapshots s ON s.repository =
        (SELECT repository FROM issue_snapshots WHERE lower(repository) = lower(r.repository)
         ORDER BY read_at DESC LIMIT 1)
      WHERE lower(r.repository) LIKE ?2 AND ${visible("r.repository", { id: "?3", account: "?1" })}
      ORDER BY r.repository`,
   )
-    .bind(account, `${account}/%`, who.view)
+    .bind(account, `${account}/%`, who.view, now - RECENT_RUN_MS)
     .all<Row>();
   const repositories = await Promise.all(found.results.map((row) => statusOf(env, row, now)));
   return { status: 200, body: { repositories } };

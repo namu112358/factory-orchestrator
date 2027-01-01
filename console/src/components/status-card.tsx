@@ -115,13 +115,19 @@ export function StatusCard({ account, status }: Props) {
 
 function Freshness({ status }: Readonly<{ status: RepositoryStatus }>) {
   const paused = status.mode === "paused";
+  const troubles = troublesOf(status, Date.now()).map((words) => (
+    <Stopped key={words}>{words}</Stopped>
+  ));
   if (status.read_at === null) {
     return (
-      <p className="text-muted-foreground">
-        {paused
-          ? "止めているので、読み取りません。見るには「動かし方と枠」の画面で「shadow」か「running」にします。"
-          : "まだ読み取っていません。本体の Worker が毎時読み取ります。"}
-      </p>
+      <>
+        {troubles}
+        <p className="text-muted-foreground">
+          {paused
+            ? "止めているので、読み取りません。見るには「動かし方と枠」の画面で「shadow」か「running」にします。"
+            : "まだ読み取っていません。本体の Worker が毎時読み取ります。"}
+        </p>
+      </>
     );
   }
   return (
@@ -131,9 +137,7 @@ function Freshness({ status }: Readonly<{ status: RepositoryStatus }>) {
           止めているので、一覧は止める前のものです。続けるには「動かし方と枠」の画面で「running」にします。
         </p>
       )}
-      {troublesOf(status, Date.now()).map((words) => (
-        <Stopped key={words}>{words}</Stopped>
-      ))}
+      {troubles}
       <p className="text-xs text-muted-foreground">
         {formatShortTime(status.read_at)} の一覧　開いている Issue {status.issues.length}{" "}
         件　最後の自動の起動{" "}
