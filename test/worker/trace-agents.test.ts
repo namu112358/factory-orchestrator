@@ -355,14 +355,14 @@ it("自動の回と人と進めた分の両方がある PR では、両方を返
 const review = (
   minute: number,
   verdict: "stop" | "pass",
-  over: { pr?: number; kind?: string } = {},
+  over: { pr?: number; kind?: string; name?: string } = {},
 ) =>
   insert("local_findings", {
     repository: UPPER,
     pr: over.pr ?? PR,
     clone: "c",
     kind: over.kind ?? "review",
-    name: "prereview",
+    name: over.name ?? "prereview",
     verdict,
     head: "abc1234",
     output: "body-of-review",
@@ -394,6 +394,22 @@ describe("レビューの役目", () => {
       "agent:auto:subagent:d": ["unknown", null],
     });
     expect(JSON.stringify(body)).not.toContain("body-of-review");
+  });
+
+  it("自己レビューの記録では、レビューにせず、レビュー役の合否も変えない", async () => {
+    await env.DB.batch([
+      pull(ISSUE),
+      ...claimRun({ run: 1, job: "implement", session: "auto" }),
+      ...["a", "b"].map((agent, i) => ended("auto", [i, i + 1], { agent })),
+      review(1, "pass"),
+      review(1, "stop", { name: "self-review" }),
+      review(2, "stop", { name: "self-review" }),
+    ]);
+    expect(rolesOf(await read())).toEqual({
+      "agent:auto:main": ["main", null],
+      "agent:auto:subagent:a": ["review", "success"],
+      "agent:auto:subagent:b": ["unknown", null],
+    });
   });
 
   it("ほかの PR に分けたサブエージェントも、同じ記録に合えば数え、どちらとも決めない", async () => {

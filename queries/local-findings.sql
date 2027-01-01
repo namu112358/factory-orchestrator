@@ -13,9 +13,10 @@
 --
 -- 前提:
 --   1. 中身を読むときは、次の文を流す:
---      SELECT pr, name, head, output FROM local_findings WHERE verdict = 'stop' ORDER BY at DESC LIMIT 20
+--      SELECT pr, name, head, output FROM local_findings WHERE verdict = 'stop' AND name <> 'self-review' ORDER BY at DESC LIMIT 20
 --   2. PR のコメントに載った記録だけ。フックの動かないセッション・PR にならなかったブランチの分・コメントが長くて一度も
 --      載らなかった古い分は入らない。
+--   3. 書いた本人の自己レビュー（name が self-review）は除く。止めた段ではなく、レビュー役と比べるための記録のため。
 SELECT
   repository,
   date(at / 1000, 'unixepoch', 'weekday 0', '-6 days') AS week,
@@ -25,5 +26,6 @@ SELECT
   SUM(verdict = 'pass') AS passes,
   COUNT(DISTINCT CASE WHEN verdict = 'stop' THEN pr END) AS prs
 FROM local_findings
+WHERE name <> 'self-review'
 GROUP BY repository, week, kind, name
 ORDER BY week DESC, repository, stops DESC, kind, name

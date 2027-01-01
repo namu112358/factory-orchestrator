@@ -160,8 +160,9 @@ export function record(dir, branch, finding) {
   const keep = KEEP_CHARS[finding.kind];
   const output = finding.kind === "check" ? text.slice(-keep) : text.slice(0, keep);
   // 同じレビューの返事が 2 つのフック（SubagentStop と SubagentHandback）から届く
-  const same = (/** @type {Finding} */ f) =>
-    f.kind === "review" && f.head === finding.head && f.output === output;
+  const keyOf = (/** @type {Omit<Finding, "at">} */ f) => JSON.stringify([f.kind, f.name, f.head, f.output]);
+  const key = keyOf({ ...finding, output });
+  const same = (/** @type {Finding} */ f) => keyOf(f) === key;
   if (finding.kind === "review" && findings(dir, branch).some(same)) return;
   mkdirSync(dirname(file), { recursive: true });
   appendFileSync(file, `${JSON.stringify({ at: new Date().toISOString(), ...finding, output })}\n`);
