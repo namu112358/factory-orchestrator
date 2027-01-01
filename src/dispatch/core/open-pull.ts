@@ -6,7 +6,7 @@
 import * as v from "valibot";
 
 import { isRepositoryName } from "../../github/core/app-token.ts";
-import { id, nested, present, rows, text } from "../../github/core/schema.ts";
+import { id, nested, orNull, present, rows, text } from "../../github/core/schema.ts";
 import { matchBranch, type Naming } from "../../repository/core/naming.ts";
 import { SessionIdSchema } from "./session-id.ts";
 
@@ -164,6 +164,36 @@ export function refusalText(json: unknown): string {
     .join(" / ")
     .slice(0, MAX_REFUSAL);
 }
+
+/** 積んだ PR をスタックにつないだ結果。`POST /pull` の答えの stack。http_status は GitHub の答え（届かなければ 0） */
+export type StackLink =
+  | { linked: true; number: number | null }
+  | { linked: false; http_status: number; detail: string };
+
+const stackRows = rows(
+  nested({ number: id, open: orNull(v.boolean()), pull_requests: rows(numbered) }),
+);
+
+/**
+ * `GET /stacks?pull_request=<下の PR>` の答えから決める、積んだ PR のつなぎ方。
+ * linked: もうつながっている。add: 下の PR のスタックに足す。create: 2 つで新しく作る。
+ * 公開プレビューの口なので、絞り込みが効かない答えで関係ないスタックに足さないよう、下の PR が入っているかも見る
+ */
+export function stackStep(
+  json: unknown,
+  lower: number,
+  upper: number,
+): { kind: "linked" | "add"; number: number } | { kind: "create" } {
+  for (const row of v.parse(stackRows, json).filter(present)) {
+    const pulls = new Set(row.pull_requests.map((pull) => pull?.number));
+    if (row.number === null || row.open === false || !pulls.has(lower)) continue;
+    return { kind: pulls.has(upper) ? "linked" : "add", number: row.number };
+  }
+  return { kind: "create" };
+}
+
+/** 作ったスタックの番号（答えが読めなければ null） */
+export const createdStackNumber = (json: unknown): number | null => v.parse(numbered, json).number;
 
 /** `GET /pulls?head=&state=open` の答えの PR の番号（同じブランチの PR がもう開いていたとき。無ければ null） */
 export const openPullNumber = (json: unknown): number | null =>

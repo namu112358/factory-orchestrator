@@ -15,6 +15,7 @@ import {
   prAppKey,
   prCreator,
   refusalText,
+  stackStep,
   tooLongArtifact,
 } from "../../src/dispatch/core/open-pull.ts";
 import { DEFAULT_NAMING, parseNaming } from "../../src/repository/core/naming.ts";
@@ -122,6 +123,35 @@ describe("PR を作る本文と答え", () => {
     for (const bad of [undefined, [], {}, [{}]]) {
       assert.equal(openPullNumber(bad), null, JSON.stringify(bad));
     }
+  });
+});
+
+describe("stackStep（積んだ PR のつなぎ方）", () => {
+  const stack = (number: unknown, pulls: unknown[], open: unknown = true) => ({
+    number,
+    open,
+    pull_requests: pulls.map((pull) => ({ number: pull })),
+  });
+
+  it("下の PR のスタックに、上の PR がもう入っていればそのまま、無ければ足す", () => {
+    assert.deepEqual(stackStep([stack(5, [10, 11])], 10, 11), { kind: "linked", number: 5 });
+    assert.deepEqual(stackStep([stack(5, [9, 10])], 10, 11), { kind: "add", number: 5 });
+  });
+
+  it("使えるスタックが無ければ、新しく作る", () => {
+    for (const json of [
+      [],
+      undefined,
+      {},
+      [stack(5, [10], false)],
+      [stack(5, [8, 9])],
+      [stack("5", [10])],
+      [{}, null],
+    ]) {
+      assert.deepEqual(stackStep(json, 10, 11), { kind: "create" }, JSON.stringify(json));
+    }
+    const closedFirst = [stack(4, [10], false), stack(5, [10])];
+    assert.deepEqual(stackStep(closedFirst, 10, 11), { kind: "add", number: 5 });
   });
 });
 
