@@ -157,7 +157,7 @@ export function autoSkipOf(
 
 /** 合図が無いとき、最後の回から決まる次の仕事。人に渡して終えた回の後は、人が合図を付けるまで始めない */
 function afterLast({ job, end }: { job: Job; end: RunEnd | null }): NextWork | null {
-  if (end === "refined-interactive") return { phase: "human-driven" };
+  if (end === "refined-interactive" || end === "researched") return { phase: "human-driven" };
   if (job === "research") return { phase: "research-wait", job };
   return job === "refine" && end !== "refined" ? { phase: "refine-wait", job } : null;
 }

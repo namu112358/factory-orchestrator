@@ -79,6 +79,7 @@ export type DoneOutcome =
   | "refined"
   | "refined-interactive"
   | "fixed"
+  | "researched"
   | "blocked"
   | "failed";
 
@@ -87,6 +88,7 @@ export const DONE_OUTCOMES: readonly DoneOutcome[] = [
   "refined",
   "refined-interactive",
   "fixed",
+  "researched",
   "blocked",
   "failed",
 ];
@@ -235,5 +237,5 @@ export type Action =
     }
   /** 実装の札を付けた人を、Issue の担当者にする（src/flow/core/person.ts の handoffOf）。at: 頼んだ時刻（前の版が積んだ頼みには無い） */
   | { type: "assign"; issue: number; login: string; at?: number }
-  /** 整えの回が refined-interactive で終えたとき、1 回だけ書く */
+  /** 整えの回が refined-interactive、調査の回が researched で終えたとき、1 回だけ書く */
   | { type: "comment"; issue: number; run: number; body: string };

@@ -95,6 +95,15 @@
       "meaning": "指摘と落ちた検査を直してブランチを更新した（見直しでは、続けると決めて直した）"
     },
     {
+      "id": "researched",
+      "name": "調べて答えた",
+      "by": "routine",
+      "jobs": ["research"],
+      "wait": null,
+      "adds": ["next:human"],
+      "meaning": "調べた答えを Issue にコメントした（分からなかったと答えたときも）。次にどうするかは人が決める"
+    },
+    {
       "id": "blocked",
       "name": "人に確かめることがあって止まった",
       "by": "routine",

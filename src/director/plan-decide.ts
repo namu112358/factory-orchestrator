@@ -1,7 +1,7 @@
 import type { RunEndKind } from "../d1/core/runs.ts";
 import { assessDiff, assessedLabels } from "../flow/core/assessment.ts";
 import { WAIT_DEF } from "../flow/core/flow.ts";
-import { interactiveNote } from "../flow/core/interactive-note.ts";
+import { interactiveNote, researchedNote } from "../flow/core/interactive-note.ts";
 import { byCodeUnit } from "../flow/core/order.ts";
 import { MAX_FIRE_WAIT_MS } from "../flow/core/rules.ts";
 import type { Action, Job, StatusLabel, Turn, Work, WrittenLabel } from "../flow/core/types.ts";
@@ -412,17 +412,16 @@ export class PlanDecide {
     return { labelsKey, labelsSeq };
   }
 
-  /** refined-interactive の決まった文のコメント（その回に 1 回だけ。送ったら印を消す） */
+  /** refined-interactive・researched の決まった文のコメント（その回に 1 回だけ。送ったら印を消す） */
   private sendNote(c: SendContext): Action | null {
-    const { issue, head, send } = c;
-    const noteAction: Action | null =
-      head.note_run === null
-        ? null
-        : { type: "comment", issue, run: head.note_run, body: interactiveNote(head.note_run) };
-    if (noteAction !== null) {
-      send(noteAction);
-      this.sql.exec("UPDATE plan_issues SET note_run = NULL WHERE issue = ?", issue);
-    }
+    const { issue, head, ledger, send } = c;
+    const run = head.note_run;
+    if (run === null) return null;
+    const researched = ledger.runs.find((r) => r.run === run)?.end === "researched";
+    const body = researched ? researchedNote(run) : interactiveNote(run);
+    const noteAction: Action = { type: "comment", issue, run, body };
+    send(noteAction);
+    this.sql.exec("UPDATE plan_issues SET note_run = NULL WHERE issue = ?", issue);
     return noteAction;
   }
 

@@ -180,7 +180,7 @@ const PLAN_COLUMNS: readonly (readonly [name: string, type: string])[] = [
   ["conflict_rechecks", "INTEGER NOT NULL DEFAULT 0"],
   // update_key: オーケストレーターが最後に土台の取り込みを頼んだ PR・頭の commit・時刻（core/requeue.ts。消さない）
   ["update_key", "TEXT"],
-  // note_run: refined-interactive を受けた回（決まった文のコメントを 1 回書くまで残す）
+  // note_run: refined-interactive か researched を受けた回（決まった文のコメントを 1 回書くまで残す）
   ["note_run", "INTEGER"],
   // queue_rank: 関門の待ちの並びの順（core/plan.ts の Plan.rank）。前の版の行は NULL（core/gate.ts の UNRANKED として数える）
   ["queue_rank", "INTEGER"],

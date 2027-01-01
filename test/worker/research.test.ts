@@ -6,10 +6,12 @@ import { runInDurableObject } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Director } from "../../src/director/director.ts";
+import { handleDone } from "../../src/dispatch/routine.ts";
+import { researchedNote } from "../../src/flow/core/interactive-note.ts";
 import { Factory } from "./support/factory.ts";
 import { FakeFire } from "./support/fake-fire.ts";
 import { MIN } from "./support/inputs.ts";
-import { fires, label } from "./support/plan-flow.ts";
+import { fires, label, poke } from "./support/plan-flow.ts";
 import { clearRecords, rows } from "./support/records.ts";
 
 beforeEach(async () => {
@@ -73,6 +75,112 @@ describe("調査の続き", () => {
     expect(f.github.labelsOf(20468)).not.toContain("state:needs-answer");
     expect(fires(f, 20468)).toHaveLength(2);
     await claim(f, 20468, 3);
+  });
+});
+
+const markOf = (run: number) => `<!-- routines-metrics:research run=${run} -->\n\n## 答え`;
+
+/** 書き込みの権限がある dev-a が、答えを書く */
+function answer(f: Factory, issue: number, body = markOf(2)): void {
+  f.github.permissions.set("dev-a", "write");
+  f.github.addComment(issue, body, Date.now(), "dev-a");
+}
+
+async function researched(
+  f: Factory,
+  issue: number,
+  token: string,
+  run = 2,
+): Promise<[number, unknown]> {
+  const request = new Request("https://worker.example/done", {
+    method: "POST",
+    headers: { "x-factory-done-token": token },
+    body: JSON.stringify({ issue, run, outcome: "researched" }),
+  });
+  const deps = { fetch: f.github.fetch, now: () => Date.now() };
+  const response = await handleDone(request, f.workerEnv(), deps);
+  const { reason } = await response.json<{ reason?: string }>();
+  return [response.status, reason];
+}
+
+describe("researched（答えが出た）", () => {
+  it("next:human と決まった文を 1 回だけ書き、Issue は開いたままで、実装も整えも起動しない", async () => {
+    const f = await Factory.create("live");
+    const token = await researching(f, 20480);
+    answer(f, 20480);
+    expect(await researched(f, 20480, token)).toEqual([200, undefined]);
+    await f.settle();
+    expect(f.github.labelsOf(20480)).toEqual(["next:human"]);
+    f.github.removeLabel(20480, "next:human");
+    await poke(f, 20480);
+    await f.settle();
+    await poke(f, 20480);
+    await f.settle();
+    expect(f.github.labelsOf(20480)).toEqual([]);
+    expect(f.github.comments.get(20480)).toEqual([markOf(2), researchedNote(2)]);
+    expect(f.github.closed.has(20480)).toBe(false);
+    expect(await f.planOf(20480)).toMatchObject({ phase: "human-driven", turn: "human" });
+    expect(fires(f, 20480)).toHaveLength(1);
+  });
+
+  it("人が next:refine を足すと、調査の回が付けた next:human を外して整え直す", async () => {
+    const f = await Factory.create("live");
+    const token = await researching(f, 20481);
+    answer(f, 20481);
+    await researched(f, 20481, token);
+    await f.settle();
+    f.github.addLabel(20481, "next:refine");
+    await poke(f, 20481);
+    await f.settle();
+    expect(f.github.labelsOf(20481)).not.toContain("next:human");
+    expect(await f.planOf(20481)).toMatchObject({ turn: "ai", run: 3, job: "refine" });
+  });
+
+  it("答えが無ければ断り、書いてから呼び直せば受ける。もう受けた終わりは確かめ直さない", async () => {
+    const f = await Factory.create("live");
+    const token = await researching(f, 20482);
+    answer(f, 20482, markOf(1));
+    answer(f, 20482, `答え\n${markOf(2)}`);
+    f.github.addComment(20482, markOf(2), Date.now(), "outsider");
+    expect(await researched(f, 20482, token)).toEqual([400, "answer-missing"]);
+    await f.settle();
+    expect(await f.planOf(20482)).toMatchObject({ phase: "researching" });
+    answer(f, 20482);
+    expect((await researched(f, 20482, token))[0]).toBe(200);
+    f.github.comments.delete(20482);
+    expect((await researched(f, 20482, token))[0]).toBe(200);
+  });
+
+  it("コメントが 100 件を超えても、答えを見つける", async () => {
+    const f = await Factory.create("live");
+    const token = await researching(f, 20483);
+    for (let i = 0; i < 100; i++) f.github.addComment(20483, "話");
+    answer(f, 20483);
+    expect((await researched(f, 20483, token))[0]).toBe(200);
+  });
+
+  it("コメントか権限を読めなければ、無いとは言わず 502 で断る", async () => {
+    const f = await Factory.create("live");
+    const token = await researching(f, 20484);
+    answer(f, 20484);
+    f.github.failNext = { count: 1, status: 500 };
+    expect(await researched(f, 20484, token)).toEqual([502, "answer-unreadable"]);
+    f.github.permissionFailures.set("dev-a", 500);
+    expect(await researched(f, 20484, token)).toEqual([502, "answer-unreadable"]);
+    f.github.permissionFailures.clear();
+    expect((await researched(f, 20484, token))[0]).toBe(200);
+  });
+
+  it("合言葉が違う・仕事が違う /done は、GitHub を読まずに断る", async () => {
+    const f = await Factory.create("live");
+    await label(f, 20486, ["next:refine"]);
+    await f.settle();
+    const refine = (await f.claim(20486, 1, "session-20486")).token as string;
+    await f.settle();
+    const before = f.github.calls.length;
+    expect((await researched(f, 20486, "wrong", 1))[0]).toBe(401);
+    expect(await researched(f, 20486, refine, 1)).toEqual([409, "mismatch"]);
+    expect(f.github.calls).toHaveLength(before);
   });
 });
 

@@ -62,9 +62,9 @@ const setHanded = (sql: Sql, issue: number, handed: HandedBack): void => {
   sql.exec("UPDATE plan_issues SET handed_back = ? WHERE issue = ?", handed, issue);
 };
 
-/** 整えの回が人に渡して終わったら、付ける next:human とコメントを控える。ほかの終わり方なら、前の回の控えを捨てる */
+/** 整えか調査の回が人に渡して終わったら、付ける next:human とコメントを控える。ほかの終わり方なら、前の回の控えを捨てる */
 export function handBack(sql: Sql, issue: number, run: number, outcome: DoneOutcome): void {
-  const handed = outcome === "refined-interactive";
+  const handed = outcome === "refined-interactive" || outcome === "researched";
   setHanded(sql, issue, handed ? "wrote" : null);
   if (handed) sql.exec("UPDATE plan_issues SET note_run = ? WHERE issue = ?", run, issue);
 }
