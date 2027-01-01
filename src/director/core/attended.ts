@@ -9,6 +9,7 @@ import { OUTSIDE_DEADLINE_MS } from "../../flow/core/rules.ts";
 import type { Job, Phase, WaitReason } from "../../flow/core/types.ts";
 import { gatesMissing, type ObservedPull } from "../../github/core/observe.ts";
 import type { Stake } from "./label-of.ts";
+import { heldOpen } from "./pull-state.ts";
 import { gateTellDue, UNWAIT_GAP_MS } from "./requeue.ts";
 
 /** 会話が最後に動いてから、直しの回に任せるまでの長さ（会話が自分で解いている途中に、同じ衝突を解きに行かない） */
@@ -33,9 +34,11 @@ export const handsOff = (f: LabelFlags, pull: ObservedPull | null): boolean =>
 const attendedReady = (phase: Phase, f: LabelFlags, pull: ObservedPull): boolean =>
   phase === "human-driven" && !f.human && pull.attended?.ready === true;
 
-/** draft を Ready にするか。付くはずの門のチェックが欠けている間はしない（会話で進めた PR では、ready がもう見ている） */
+const stopped = (pull: ObservedPull): boolean => gatesMissing(pull) || heldOpen(pull);
+
+/** draft を Ready にするか。付くはずの門のチェックが欠けている間と、PR に next:human が付いている間はしない（会話で進めた PR では、ready がもう見ている） */
 export const readies = (phase: Phase, f: LabelFlags, pull: ObservedPull): boolean =>
-  (phase === "approve-wait" && !gatesMissing(pull)) || attendedReady(phase, f, pull);
+  (phase === "approve-wait" && !stopped(pull)) || attendedReady(phase, f, pull);
 
 type Unwait = { type: "unwait"; issue: number; labelCleared: boolean };
 

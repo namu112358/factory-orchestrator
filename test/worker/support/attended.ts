@@ -9,7 +9,13 @@ import { SHA } from "./plan-flow.ts";
 
 export const REF = "someone/thread-x";
 
-type Delivered = "opened" | "closed" | "converted_to_draft" | "ready_for_review" | "unlabeled";
+type Delivered =
+  | "opened"
+  | "closed"
+  | "converted_to_draft"
+  | "ready_for_review"
+  | "labeled"
+  | "unlabeled";
 
 /** PR の今の姿を、Webhook として届ける */
 export async function deliver(f: Factory, pull: FakePull, kind: Delivered = "opened", at = f.now) {

@@ -48,6 +48,7 @@ import { currentPull } from "./current-pull.ts";
 import { releasedNow, waitOfEnd } from "./end-wait.ts";
 import { gateWork, initialState, selectToStart } from "./gate.ts";
 import { handover } from "./handover.ts";
+import { heldStep } from "./held-pull.ts";
 import { LABEL_SINK, type Sink, type Stake, type Write, writesOf } from "./label-of.ts";
 import { liveRun } from "./live-run.ts";
 import {
@@ -222,6 +223,8 @@ export type Plan = {
   blockedBy: number;
   /** 実装しない種類（flow.json の triage の exclude）なので着手を止めた */
   excluded: boolean;
+  /** PR に next:human が付いていて、動いている回も無い（枠を使わない。held-pull.ts） */
+  parked: boolean;
 };
 
 /**
@@ -701,7 +704,7 @@ const nextRun = (ledger: Ledger): number => (max(...ledger.runs.map((r) => r.run
 const missingOf = (f: LabelFlags): string[] => (f.implement ? [] : [LABELS.implement]);
 
 /** 列から外れた・門のチェックが欠けた AI が作った PR（requeue.ts）は、頭を替える・替わるのを待つ・人待ちにする */
-function requeued(d: Derived, ledger: Ledger, obs: Observed, now: number): Derived {
+function requeued<D extends Derived>(d: D, ledger: Ledger, obs: Observed, now: number): D {
   const step = requeueStep(
     { ...ledger, phase: d.phase, wait: d.wait, actions: d.ledger },
     obs.pull,
@@ -735,7 +738,8 @@ export function plan(ledger: Ledger, obs: Observed, now: number, options: PlanOp
   const adding = (options.adding ?? []).filter((l) => !obs.labels.includes(l));
   const seen: Observed = adding.length === 0 ? obs : { ...obs, labels: [...obs.labels, ...adding] };
   const derived = derive(ledger, seen, now, autoPick(options, obs));
-  const all = requeued(attendedStep(derived, seen, ledger, now), ledger, obs, now);
+  const held = heldStep(attendedStep(derived, seen, ledger, now), obs.pull, ledger, now);
+  const all = requeued(held, ledger, obs, now);
   // 止めた待ちは job を持たないので、起動せず、関門の枠も取らない。前提が閉じても、この Issue の出来事は届かないので、
   // src/dispatch/dependents.ts が見直しに積む（前提を外したときは src/github/core/dependencies-event.ts）。取りこぼしは毎時の突き合わせが拾う
   const blockedBy = blockedStart(all.job, obs.blockedBy);
@@ -759,7 +763,7 @@ export function plan(ledger: Ledger, obs: Observed, now: number, options: PlanOp
   const { phase, job, nextAt } = d;
   const auto = d.auto === true;
   const queued = { rank: queueRank(seen.labels, auto), lane: refineLaneOf(seen.labels), auto };
-  const stopped = { blockedBy, excluded };
+  const stopped = { blockedBy, excluded, parked: d.parked };
   return { issue: obs.issue, phase, wait: d.wait, job, actions, nextAt, ...queued, ...stopped };
 }
 
@@ -792,7 +796,7 @@ export function gateState(p: Plan, ledger: Ledger): IssueState {
     turn,
     waitingSince: turn === "waiting" ? since : null,
     work: gateWork(p),
-    passed: p.phase === "approve-wait" || resting(p),
+    passed: p.phase === "approve-wait" || resting(p) || p.parked,
     rank: p.rank,
     lane: p.lane,
   };

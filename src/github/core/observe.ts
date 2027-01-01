@@ -33,7 +33,7 @@ import {
 } from "./check-state.ts";
 import { statusRunsOf } from "./commit-status.ts";
 import { countsInDraft } from "./draft-check.ts";
-import { ownPull } from "./github.ts";
+import { markedHuman, ownPull } from "./github.ts";
 import { pickLinkedPull } from "./linked.ts";
 import { ciMissingOf, ciOf, ciRunsOf, namesWhole, othersHold } from "./named-checks.ts";
 import {
@@ -78,6 +78,8 @@ type FieldValues = Readonly<Record<string, string | number | null>>;
  * 出ないので、別に持つ。
  * bodyOnly: 落ちた CI・門のチェックが、題と本文のチェック（BODY_CHECKS）だけ（ci のまとめは内訳を持たないので、別に持つ）。
  * checksMovedAt: Ready の後に、通っていないチェックが最後に動いた（始まった・終わった）GitHub の時刻。無ければ null（draft では入れない）。
+ * held: Issue のブランチの PR に next:human が付いている（付いたときだけ入れる）。Issue のラベルには混ぜない（混ぜると、動いている回まで
+ * 降ろす）。会話で進めた PR では入れない（PR のラベルを、そのまま labels に持つ）。
  * attended: 会話で進めた PR（attended.ts）。土台との衝突だけを直す。quietAt は会話が手を離したと見る時刻（衝突しているときだけ、
  * オーケストレーターが入れる）。outside: 直しを受け持てない PR（向き先が土台でないなど。直しの途中で積み直されることもある）。
  * ready: Ready にしてよい draft（検査とレビューが通り、門のチェックが欠けていない。読まなければ無い）。会話で進めた PR の
@@ -103,6 +105,7 @@ export type ObservedPull = {
   ciMissing?: boolean;
   bodyOnly?: boolean;
   checksMovedAt?: number | null;
+  held?: boolean;
   attended?: { quietAt: number | null; outside?: boolean; ready?: boolean; unfinished?: boolean };
 };
 
@@ -284,19 +287,18 @@ export function pickPull(
 ): PullRow | null {
   const readable = v.parse(rows(pullShape), json).filter(present);
   const pulls = readable.flatMap((r): PullRow[] => {
-    const { number } = r;
-    const { sha } = r.head;
-    if (number === null || sha === null || !ownPull(r)) return [];
+    const { number, merged_at: mergedAt } = r;
+    if (number === null || r.head.sha === null || !ownPull(r)) return [];
     if (matchBranch(r.head.ref, naming)?.issue !== issue) return [];
-    const mergedAt = r.merged_at;
     const state = pullStateOf(r.state, mergedAt);
     return [
       {
         number,
         state,
         draft: r.draft === true,
-        headSha: sha,
+        headSha: r.head.sha,
         closedAt: state === "open" ? null : (r.closed_at ?? mergedAt),
+        ...(markedHuman(r) ? { held: true } : {}),
       },
     ];
   });

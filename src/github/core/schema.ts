@@ -77,6 +77,7 @@ export const pullShape = record({
   closed_at: isoTime,
   merged_at: isoTime,
   merge_commit_sha: text,
+  labels: rows(nested({ name: text })),
   additions: count,
   deletions: count,
   changed_files: count,

@@ -2,6 +2,10 @@
 import type { Check } from "../../github/core/check-state.ts";
 import { gatesMissing, type ObservedPull } from "../../github/core/observe.ts";
 
+/** 開いている間だけ止める（マージされた・閉じた PR の後始末は、印が残っていても進める） */
+export const heldOpen = (pull: ObservedPull | null): boolean =>
+  pull?.state === "open" && pull.held === true;
+
 /**
  * 衝突を読むのは、チェックが通ったとき・設定の名前の CI のチェックがそろわないとき・落ちたのが題と本文のチェックだけのとき
  * （github/core/observe.ts の needsConflictRead）
