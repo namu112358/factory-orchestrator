@@ -142,7 +142,8 @@ describe("今日マージ", () => {
       merged: [pullOf()],
     });
     const merged = { issue: 1, pr: 9, title: "題", column: "merged", role: null, since: 50 };
-    assert.deepEqual(cards, [{ ...merged, state: "マージ済み", reason: null, todo: null }]);
+    const rest = { state: "マージ済み", reason: null, todo: null, parent: null };
+    assert.deepEqual(cards, [{ ...merged, ...rest }]);
   });
 
   it("見直しがまだ無くても、待っていた PR がマージされていれば移す", () => {
@@ -221,5 +222,67 @@ describe("今日マージ", () => {
     assert.deepEqual(mergedIn([epic, issueOf({ phase: "implementing" })]), []);
     assert.deepEqual(mergedIn([epic, issueOf({ phase: "human-driven" })]), [2]);
     assert.deepEqual(mergedIn([]), [1, 2]);
+  });
+});
+
+describe("Epic の進みと親", () => {
+  const children = { total: 5, completed: 2 };
+  const epic = issueOf({ issue: 2, title: "目的", labels: ["type:epic"], children });
+  const child = (over: Partial<SnapshotIssue>) => issueOf({ parent: 2, ...over });
+  const shown = { issue: 2, title: "目的", ...children };
+  const done: Review = { phase: "done", wait: null, at: 60 };
+
+  it("自動に回っていない Epic も返し、列に入らない子だけを「これから」に数える", () => {
+    const { epics, cards } = board([
+      epic,
+      child({ issue: 3, phase: "human-driven" }),
+      child({ issue: 4, phase: "implementing" }),
+      issueOf({ issue: 5, phase: "human-driven" }),
+    ]);
+    assert.deepEqual(epics, [{ ...shown, later: 1 }]);
+    assert.deepEqual(
+      cards.map((c) => [c.issue, c.parent]),
+      [[4, 2]],
+    );
+  });
+
+  it("子の無い Issue と、数の分からない Issue は、Epic にしない", () => {
+    const none = issueOf({ issue: 3, children: { total: 0, completed: 0 } });
+    assert.deepEqual(board([none, issueOf()]).epics, []);
+  });
+
+  it("マージした直後の子は「これから」に数えず、今日マージのカードに親を付ける", () => {
+    const waiting = child({ phase: "review-wait" });
+    for (const reviews of [[], [done]]) {
+      const given: Given = { pulls: [[1, 9]], merged: [pullOf()], reviews };
+      const { epics, cards } = board([epic, waiting], given);
+      assert.deepEqual(epics, [{ ...shown, later: 0 }]);
+      assert.deepEqual(
+        cards.map((c) => [c.column, c.parent]),
+        [["merged", 2]],
+      );
+    }
+  });
+
+  it("控えの後に閉じた Epic は返さず、PR がマージされただけなら残す", () => {
+    const own = issueOf({ phase: "review-wait", children });
+    const given: Given = { pulls: [[1, 9]], merged: [pullOf()] };
+    assert.equal(board([own], given).epics.length, 1);
+    assert.deepEqual(board([own], { ...given, reviews: [done] }).epics, []);
+  });
+
+  it("控えの後に閉じた Issue は、詰まりからも待っている側からも外し、マージされただけなら残す", () => {
+    const on = (issue: number) => ({ count: 1, issues: [issue] });
+    const issues = [
+      issueOf({ phase: "review-wait", blockers: on(7) }),
+      issueOf({ issue: 3, blockers: on(1) }),
+    ];
+    const given: Given = { pulls: [[1, 9]], merged: [pullOf()] };
+    assert.deepEqual(board(issues, given).blocks, [
+      { issue: 7, title: null, waiting: [1, 3] },
+      { issue: 1, title: "題", waiting: [3] },
+    ]);
+    const closed = board(issues, { ...given, reviews: [done] });
+    assert.deepEqual([closed.blocks, closed.unknown], [[], []]);
   });
 });
