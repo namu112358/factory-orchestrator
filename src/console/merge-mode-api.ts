@@ -71,6 +71,29 @@ function unwritten(
   return missing === null ? null : refuse(400, missing);
 }
 
+type Written = {
+  repository: string;
+  by: string;
+  now: number;
+  saved: SavedTarget;
+  to: string;
+  /** 変えないなら null */
+  limit: number | null;
+};
+
+/** 段と上限のうち、変えたものだけの記録 */
+function notesOf(env: PortsEnv, { repository, by, now, saved, to, limit }: Written) {
+  const note = (table: string, from: string | number | null, value: string | number) =>
+    env.DB.prepare(
+      `INSERT INTO ${table} (repository, from_value, to_value, changed_by, changed_at)
+       SELECT ?1, ?2, ?3, ?4, ?5 WHERE changes() > 0`,
+    ).bind(repository, from, value, by.toLowerCase(), now);
+  return [
+    ...(saved.value === to ? [] : [note("review_target_changes", saved.value, to)]),
+    ...(limit === null ? [] : [note("auto_start_changes", saved.per_day, limit)]),
+  ];
+}
+
 async function change(
   env: PortsEnv,
   who: Session,
@@ -84,24 +107,18 @@ async function change(
   const limit = asked.per_day === saved.per_day ? null : asked.per_day;
   const answer = unwritten(saved, asked, limit);
   if (answer !== null) return answer;
-  const moved = saved.value !== to;
-  const note = (table: string, from: string | number | null, value: string | number) =>
-    env.DB.prepare(
-      `INSERT INTO ${table} (repository, from_value, to_value, changed_by, changed_at)
-       SELECT ?1, ?2, ?3, ?4, ?5 WHERE changes() > 0`,
-    ).bind(row.repository, from, value, who.login.toLowerCase(), now);
   const also = limit === null ? {} : { AUTO_START_PER_DAY: String(limit) };
+  const notes = notesOf(env, { repository: row.repository, by: who.login, now, saved, to, limit });
   const failed = await writeSetting(
     env,
     { row, name: "MERGE_MODE", value: to, also, now },
-    ...(moved ? [note("review_target_changes", saved.value, to)] : []),
-    ...(limit === null ? [] : [note("auto_start_changes", saved.per_day, limit)]),
+    ...notes,
   );
   if (failed !== null) return failed;
   // 承認の要否は、段だけで決まる
   const given = { repository: row.repository, fetch: fetcher };
   await Promise.all([
-    moved && askRecheck(env, who, account, given),
+    saved.value !== to && askRecheck(env, who, account, given),
     startsMore(saved, asked) && askStarts(env, who, account, given),
   ]);
   return { status: 200, body: { changed: true, target: to } };

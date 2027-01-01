@@ -139,7 +139,7 @@ describe("たまっている Issue を、すぐに見直させるか", () => {
     assert.equal(more(21, "wide", {}), false);
     assert.equal(more(20, "wide", { per_day: null }), false);
     assert.equal(more(null, "standard", { per_day: null }), false, "上限が無い");
-    assert.equal(more(20, "wide", { target: "behavior", per_day: null }), false);
+    assert.equal(more(20, "standard", { target: "behavior", per_day: null }), false);
   });
 });
 

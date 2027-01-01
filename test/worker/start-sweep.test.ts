@@ -1,8 +1,9 @@
 /** 自動で始める範囲が広がったとき、毎時の突き合わせを待たずに、たまっている Issue を見直すこと（src/reconcile/start-sweep.ts） */
-import { createExecutionContext, createMessageBatch } from "cloudflare:test";
+import { createExecutionContext, createMessageBatch, runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
+import type { Director } from "../../src/director/director.ts";
 import worker from "../../src/index.ts";
 import { MEMBER, opened, WIDE } from "./support/auto-stage.ts";
 import { Factory } from "./support/factory.ts";
@@ -95,4 +96,13 @@ it("積んだ後に「標準」へ戻すと、拾わない", async () => {
   await save({ ...SETTINGS, MERGE_MODE: "behavior" }, 9);
   await deliver();
   expect(fires(f, 21704)).toHaveLength(0);
+});
+
+it("オーケストレーターを作り直しても、もう積んだ変更は取らない。承認の判定し直しとは別に数える", async () => {
+  const take = (at: number) =>
+    runInDurableObject(f.stub, (instance: Director) => instance.takeStartChange(at));
+  await runInDurableObject(f.stub, (instance: Director) => instance.takeApprovalChange(9));
+  expect(await take(5)).toBe(true);
+  await f.restart();
+  expect([await take(5), await take(6)]).toEqual([false, true]);
 });
