@@ -1,4 +1,9 @@
-import { parseRetry, parseReviewed, parseSnapshot } from "../flow/core/issue-snapshot.ts";
+import {
+  type IssueSnapshot,
+  parseRetry,
+  parseReviewed,
+  parseSnapshot,
+} from "../flow/core/issue-snapshot.ts";
 import { login } from "../flow/core/person.ts";
 import { slotOf, waitSlotOf } from "./core/limits.ts";
 import { gateRetryOf, type Review, standingOf, withReviews } from "./core/standing.ts";
@@ -75,23 +80,18 @@ export async function pullsOf(
   return new Map(results.map(({ issue, pr }) => [issue, pr]));
 }
 
-async function statusOf(
+async function standingsOf(
   env: PortsEnv,
-  { snapshot: text, recorded, last_run, ...rest }: Row,
-  now: number,
+  { recorded, mode, readAt }: { recorded: string; mode: string; readAt: number },
+  snapshot: IssueSnapshot,
 ) {
-  const row = { ...rest, list_unread: last_run !== null && last_run !== "ok" };
-  const snapshot = parseSnapshot(text);
-  if (snapshot === null || recorded === null || row.read_at === null) {
-    return { ...row, read_at: null, stopped_until: null, issues: [] };
-  }
   const numbers = snapshot.issues.map((i) => i.issue);
   const [reviews, pulls] = await Promise.all([
-    reviewsSince(env, recorded, numbers, row.read_at),
+    reviewsSince(env, recorded, numbers, readAt),
     pullsOf(env, recorded, numbers),
   ]);
-  const setting = { mode: row.mode, autoRefine: snapshot.autoRefine };
-  const issues = snapshot.issues.flatMap((listed) => {
+  const setting = { mode, autoRefine: snapshot.autoRefine };
+  return snapshot.issues.flatMap((listed) => {
     const issue = withReviews(listed, reviews.get(listed.issue) ?? []);
     if (issue === null) return [];
     const { title, since } = issue;
@@ -104,6 +104,20 @@ async function statusOf(
     const at = { issue: issue.issue, title, since, retry_at, slot, waits_slot, owner, pr };
     return [{ ...at, ...standingOf(issue, setting) }];
   });
+}
+
+async function statusOf(
+  env: PortsEnv,
+  { snapshot: text, recorded, last_run, ...rest }: Row,
+  now: number,
+) {
+  const row = { ...rest, list_unread: last_run !== null && last_run !== "ok" };
+  const snapshot = parseSnapshot(text);
+  if (snapshot === null || recorded === null || row.read_at === null) {
+    return { ...row, read_at: null, stopped_until: null, issues: [] };
+  }
+  const from = { recorded, mode: row.mode, readAt: row.read_at };
+  const issues = await standingsOf(env, from, snapshot);
   const until = snapshot.stoppedUntil;
   return { ...row, stopped_until: until !== null && until > now ? until : null, issues };
 }
