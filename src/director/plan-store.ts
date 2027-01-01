@@ -118,7 +118,7 @@ function createPlanTables(sql: PlanSql): void {
     -- run_floor: 台帳を作った時に、その Issue で前に使っていた回の番号（起動する回をこれより上にする）。
     -- turn・waiting_since・passed: 関門で数える番（待ちの順は、待ちに入った時刻を持つ。#125 と同じ決め方）。
     -- labels_key・labels_seq・ready_key: 送ったばかりの書き込み（同じ書き込みを 2 度送らない）。status_key は使わない（前の版の列）。
-    -- mode_add: 整えの回の終わり（/done の refined・refined-interactive）で 1 度だけ書くラベル（進め方の next:implement か next:human。
+    -- mode_add: 整えか調査の回の終わり（/done の refined・refined-interactive・researched）で 1 度だけ書くラベル（進め方の next:implement か next:human。
     -- カンマでつなぐ。前の名前の値も読める。書き終えるか、今の姿にあれば、そのラベルを消す。Issue #353）
     CREATE TABLE IF NOT EXISTS plan_issues (
       issue INTEGER PRIMARY KEY,
@@ -200,7 +200,7 @@ const HOLD_COLUMNS: readonly (readonly [name: string, type: string])[] = [
   ["assessed_at", "INTEGER"],
   // assess_labels: 確定した見立てのうち、まだ書き終えていないもの（カンマでつなぐ。書き終えるか、今の姿がそろえば消す）
   ["assess_labels", "TEXT"],
-  // handed_back: 整えの回が付けた next:human が、付いたままか（core/label-of.ts の HandedBack）
+  // handed_back: 整えか調査の回が付けた next:human が、付いたままか（core/label-of.ts の HandedBack）
   ["handed_back", "TEXT"],
   // refine_lane: リファインメントの枠の列。動いている回は、起動したときの列のまま（plan-refine.ts の laneKept）
   ["refine_lane", "TEXT"],

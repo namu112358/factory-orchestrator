@@ -24,7 +24,7 @@ export type Work = Exclude<Job, "research" | "rereview" | "reassess">;
 /** 口・枠・起動の絞りで、リファインメントとして数える仕事 */
 export const countsAsRefine = (job: Job | null): boolean => job === "refine" || job === "research";
 
-/** next:* は人の指示（整えの回の終わりにだけオーケストレーターが 1 度書く）、state:* は自動の表示（人待ちは人も付け外しする） */
+/** next:* は人の指示（整えか調査の回の終わりにだけオーケストレーターが 1 度書く）、state:* は自動の表示（人待ちは人も付け外しする） */
 export type StatusLabel =
   | "next:refine"
   | "next:implement"
@@ -99,6 +99,10 @@ export const DIRECTOR_ENDS = ["expired", "fire-failed", "fire-mismatch", "stoppe
 export const RECORD_ENDS = ["superseded"] as const;
 
 export type RunEnd = DoneOutcome | (typeof DIRECTOR_ENDS)[number];
+
+/** 人に渡して終えた回。オーケストレーターが next:human と決まった文を 1 度だけ書き、人が合図を付けるまで次を始めない */
+export const handedToHuman = (end: RunEnd | null): boolean =>
+  end === "refined-interactive" || end === "researched";
 
 /** 台帳に持つ人待ちの理由（定義は flow.json の waits） */
 export const WAIT_REASONS = [

@@ -323,7 +323,7 @@ export class PlanDecide {
   ): { ledger: Ledger; p: Planned; waitingSince: number; pending: StatusLabel[] } {
     const ledger = this.engine.load(issue);
     const { others, owners } = gateInputs(this.sql, this.host, issue, now);
-    // 整えの回の終わりで書くラベル（1 度だけ。今の姿にあるものは書かない）。plan は、これを付いたものとして決める
+    // 整えか調査の回の終わりで書くラベル（1 度だけ。今の姿にあるものは書かない）。plan は、これを付いたものとして決める
     // （書き終える前の見直しでも、整えの後の待ちに進む）
     const pending = addingLeft(parseAdding(head.mode_add), observed.labels);
     const ownerHold = ownerHoldOf(this.host, issue, observed, now);
