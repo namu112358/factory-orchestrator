@@ -123,6 +123,7 @@ export type AuthorTrust = "trusted" | "outside" | "unverified";
  * authorTrust: 書いた人の信頼（自動のリファインメントで拾うかと、自動で進める上限に使う）。observe は必ず入れる。無ければ unverified として扱う（拾わない）
  * splitChild: 分割で作った子（本文の印だけで見る。個人のトークンで作った子もあるので、書いた人の種類では見分けない）
  * splitOrigin: 分割で作った子の、元の Issue を書いた人の信頼（split.ts の splitOriginOf）
+ * splitRecorded: 分割の記録（D1）に、分割で作った子として載っているか（director/plan-observe.ts が足す。読まなかった・読めなければ無い）
  * linkedPull: 枝の形に合わない、同じリポジトリの枝の開いた PR のうち、本文の閉じる言葉でこの Issue を指す、いちばん新しいもの
  * （linked.ts。linked-read.ts の needsLinkedRead のときだけ読む。読まなかった・無ければ null か無い）
  */
@@ -139,6 +140,7 @@ export type Observed = {
   authorTrust?: AuthorTrust;
   splitChild?: boolean;
   splitOrigin?: SplitOrigin | null;
+  splitRecorded?: boolean;
   linkedPull?: number | null;
   body?: string | null;
 };
