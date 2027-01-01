@@ -15,7 +15,7 @@ const changeSchema = record({
   shown: mode,
 });
 
-export type LocalCiChange = v.InferOutput<typeof changeSchema>;
+type LocalCiChange = v.InferOutput<typeof changeSchema>;
 
 export function parseLocalCiChange(body: unknown): LocalCiChange | null {
   const read = v.safeParse(changeSchema, body);

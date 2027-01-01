@@ -1,8 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 
-import { usageView, type OpRows, type UsageView } from "../d1/core/sql-usage.ts";
 import { D1Health } from "../d1/d1-health.ts";
-import { meterMethods, SqlMeter, type SqlExec } from "../d1/sql-meter.ts";
+import { meterMethods, SqlMeter, type MeterUsage, type SqlExec } from "../d1/sql-meter.ts";
 import { ThrottleGate, type ThrottleView } from "../d1/throttle-gate.ts";
 import { AccountRestStore } from "../dispatch/account-rest-store.ts";
 import {
@@ -51,6 +50,7 @@ import { AxiomCountStore } from "../telemetry/axiom-counts.ts";
 import type { AxiomCounts } from "../telemetry/core/axiom.ts";
 import { prepareTelemetry, recordCoverage, reportCaughtError } from "../telemetry/coverage.ts";
 import { AfkStore } from "./afk-store.ts";
+import { CheckRetries } from "./check-retries.ts";
 import {
   isShadow,
   type BeginFire,
@@ -61,10 +61,9 @@ import {
   type FireResult,
   type RecordStatement,
 } from "./contract.ts";
-import { nextAlarmAt } from "./core/alarm.ts";
+import { earliest, nextAlarmAt } from "./core/alarm.ts";
 import { CheckWindows } from "./core/check-windows.ts";
 import type { Remake, RemakeMove, RemakeSource } from "./core/remake.ts";
-import { d1StatusOf } from "./d1-status.ts";
 import { D1WriteError, Outbox } from "./outbox.ts";
 import { knownGates } from "./plan-gates.ts";
 import { ownerSignals } from "./plan-owner.ts";
@@ -117,6 +116,7 @@ export class Director extends DurableObject<Env> {
   }));
   private readonly checkWindows = new CheckWindows();
   private readonly scope = new DirectorScope(this.ctx, () => this.env);
+  private readonly checkRetries = new CheckRetries(this.ctx.storage.kv, () => this.scope.env);
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -372,9 +372,11 @@ export class Director extends DurableObject<Env> {
     return promiseOf(() => this.checkWindows.open(sha, this.now()));
   }
 
-  /** 受け口が、その頼みを積めなかった */
-  closeCheckWindow(sha: string): Promise<void> {
-    return promiseOf(() => this.checkWindows.close(sha));
+  /** 受け口が、その頼みを積めなかった。次の出来事でまた頼めるようにし、来なくてもアラームで積み直す */
+  async closeCheckWindow(sha: string): Promise<void> {
+    this.checkWindows.close(sha);
+    this.checkRetries.missed(sha, this.now());
+    await this.ensureAlarm();
   }
 
   /**
@@ -388,9 +390,9 @@ export class Director extends DurableObject<Env> {
     await this.scheduleAlarm(now, false);
   }
 
-  /** `GET /state` の `d1` */
+  /** `GET /state` の `d1`。数は、聞かれたときだけ数える */
   d1Status(): Promise<D1Status> {
-    return promiseOf(() => d1StatusOf(this.d1Health, this.outbox, this.scope.env, this.now()));
+    return promiseOf(() => this.outbox.status());
   }
 
   /**
@@ -415,6 +417,7 @@ export class Director extends DurableObject<Env> {
     }
     this.meter.label("outbox");
     try {
+      await this.checkRetries.run(this.now());
       // 何度書いても落ちる記録の回数は、アラームのときだけ数える（出来事のたびの flush では数えない）
       await this.flushSafely({ countFailures: true });
       // 書けない状態から戻った印があれば、開いている Issue を全部見直しに積む（D1 が戻ったのが今の flush でも）
@@ -782,19 +785,11 @@ export class Director extends DurableObject<Env> {
    * 今日（UTC）の SQLite の読み書きの行と、上限に対する割合・しきい値（`GET /state` の `sqlUsage` と毎時のまとめが読む）。
    * 読むこと自体も今日の数えに入る
    */
-  sqlUsage(): Promise<
-    UsageView & { alertRatio: number; byOp: Record<string, OpRows>; throttle: ThrottleView }
-  > {
-    return promiseOf(() => {
-      const limits = directorUsageLimitsOf(this.scope.env);
-      const today = this.meter.today();
-      return {
-        ...usageView(today.day, today.rowsRead, today.rowsWritten, limits),
-        alertRatio: limits.alertRatio,
-        byOp: today.ops,
-        throttle: this.throttle.view(this.now()),
-      };
-    });
+  sqlUsage(): Promise<MeterUsage & { throttle: ThrottleView }> {
+    return promiseOf(() => ({
+      ...this.meter.usage(directorUsageLimitsOf(this.scope.env)),
+      throttle: this.throttle.view(this.now()),
+    }));
   }
 
   /**
@@ -842,12 +837,13 @@ export class Director extends DurableObject<Env> {
   }
 
   /**
-   * 見直しの待ち（plan_pending）か会話の PR を数える期限があるのに、アラームが無いか、いちばん近いものより遅ければ、その時刻に掛け直す（早めるだけで、
+   * 見直しの待ち（plan_pending）・会話の PR を数える期限・チェックの判定の積み直しがあるのに、アラームが無いか、いちばん近いものより遅ければ、その時刻に掛け直す（早めるだけで、
    * 外さない・遅らせない）。期限が過ぎた待ちは、すぐ鳴る。オーケストレーターを作ったときと、台帳に書いた直後（D1 に書く前）に呼ぶ
    */
   private async ensureAlarm(): Promise<void> {
     // 追いつき待ちの印が残っていれば（印を立てた後に作り直された）、すぐ鳴らす
-    const next = this.catchUp.mark() !== null ? this.now() : this.planner.nextWakeAt();
+    const due = earliest(this.planner.nextWakeAt(), this.checkRetries.nextAt());
+    const next = this.catchUp.mark() !== null ? this.now() : due;
     if (next === null) return;
     const alarm = await this.ctx.storage.getAlarm();
     if (alarm === null || alarm > next) await this.ctx.storage.setAlarm(next);
@@ -883,6 +879,7 @@ export class Director extends DurableObject<Env> {
       unsent: () => !isShadow(this.scope.env.DIRECTOR_MODE) && this.humans.hasUnsent(),
       draining: this.outbox.draining,
       catchUp: !failed && this.catchUp.mark() !== null,
+      checkRetry: this.checkRetries.nextAt(),
     });
     await (next === null ? this.ctx.storage.deleteAlarm() : this.ctx.storage.setAlarm(next));
   }
