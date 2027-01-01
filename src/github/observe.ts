@@ -8,6 +8,7 @@ import type { Naming } from "../repository/core/naming.ts";
 import type { GithubClient } from "./client.ts";
 import { countedHead, maybeReady, readAttended, readyToReview } from "./core/attended.ts";
 import { withoutOwn } from "./core/draft-check.ts";
+import { issueStamp } from "./core/issue-stamp.ts";
 import { needsLinkedRead } from "./core/linked-read.ts";
 import {
   authorToAsk,
@@ -61,6 +62,8 @@ export type ObservedRead = {
   observed: Observed | null;
   touch?: ObservedTouch;
   attendedTouch?: AttendedTouch;
+  /** 読んだ Issue の、変わったかを比べる印（core/issue-stamp.ts） */
+  stamp?: string | null;
 };
 
 /**
@@ -580,7 +583,8 @@ async function readAround(
       observed: null,
     };
   const touch = await readTouch(issueJson, row, from, reader);
-  return { outcome: "ok", detail, calls: count.calls, observed, touch };
+  const stamp = issueStamp(issueJson);
+  return { outcome: "ok", detail, calls: count.calls, observed, touch, stamp };
 }
 
 /**

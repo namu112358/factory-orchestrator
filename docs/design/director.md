@@ -409,8 +409,15 @@ CodeQL の既定の設定は、PR を開いた push で解析が始まらない�
 - 台帳に終わっていない回・解いていない人待ちがある Issue
 - 前の見直しで、終わり・人が進めている以外だった Issue（レビュー待ち・Approve 待ちなど。マージ・閉じたの Webhook が落ちても拾う）
 - 開いていて、合図のラベル（`next:refine`、または `next:implement`）か、自動で付けるラベル（`state:working`・`state:needs-*`）がある Issue
-
 - 網（Issue #202）: 直近 1 時間に、自分のリポジトリ（`github_events.repository`）で Issue の出来事（受け口で捨てた `ignored` の出来事を除く）を受けたのに、その Issue の最後の出来事より後の見直しの記録（`plan_shadow` の `engine = plan`・同じリポジトリ）が無い Issue。ラベルで拾われない Issue（自動で付けるラベルの無い、人が進めている Issue など）でも拾い、オーケストレーターに届かなかった合図や、見直しの前に落ちた合図を見直します。D1 から読むのは `src/reconcile/sweep.ts` の `readNetIssues`、ラベルで拾った Issue と合わせて上限（`NET_LIMIT`。50 件）で切るのは `src/reconcile/core/reconcile.ts` の `withNet` です。網から足すのは古い出来事の順に上限まで。超えた分は、その回の記録（`reconcile_runs.detail`）に件数を書き、次の回に任せます。
+
+ただし、前の見直しから変わっていない Issue は、読まずに飛ばします（Issue #2222。判定は `src/director/core/sweep-skip.ts`、台帳とのつなぎは `src/director/plan-sweep.ts`）。待ち・人の番・人が進めている Issue を毎時読み直すと、変わっていないのに、見直しの読みの約 18% を使っていたためです（2026-12-28 からの記録）。
+
+- 比べるのは、更新の時刻・ラベル・開いた前提の数です。前提が閉じても更新の時刻は替わらないことがあるので、数も比べます。控え（`plan_issues.seen_stamp`）は、前の一覧でなく、最後に成功した見直しが読んだ答えから作ります。見直しが古い答えを読んでいたときも、次の一覧との違いで拾うためです。
+- 一覧に変化が出ないものは、比べずに見直します: 開いた PR がある・回が動いている・会話で進めた PR・人の PR に止められている・前の読みに失敗した・書き手の権限を聞けなかった・書き終えていないラベルか担当者がある・期限を過ぎた・一覧に無い（閉じた・移された）・網の Issue。
+- 次の回は、全部を見直します: 一覧か網を読めなかった・Worker の版かリポジトリの設定が替わった（GitHub が同じでも答えが変わりうる）・台帳の知らない PR が一覧に新しく現れた（開いた Webhook が届いていないが、一覧の行からは、どの Issue の PR かが分からない）。
+- 書けない状態から戻ったときの追いつきでは、飛ばさずに全部を見直します。
+- 飛ばした数は、その回の記録（`reconcile_runs.detail`）に書きます。
 
 担当者が空の Issue には、ラベルに関わらず（`next:human`・Epic も）、同じ一覧から、担当者を入れます（[routines.md](routines.md) の「回の持ち主の決め方」）。下の「3 日動きが無い」は、オーケストレーター自身の書き込みでは数え直しません。
 
@@ -477,7 +484,7 @@ CodeQL の既定の設定は、PR を開いた push で解析が始まらない�
 - 5 分おきに Issue ごとに REST で読むと、上限の半分近くを見回りだけで使います。一覧をまとめて読めば 4 分の 1 です。
 - これに、出来事ごとの見直し（Webhook 1 つで、その Issue を 1 回読む。REST で 2〜4 回）が足されます。
 - **見直しは、毎時の突き合わせ・書き手の権限の問い合わせと同じ読み取りのトークン（`GITHUB_READ_TOKEN`）の上限を分け合います。** そのため、GitHub の答えにある残りを見て、少なくなれば見直しを後に回します（上の「読みの残りで止める」）。
-- 毎時の突き合わせ（`src/reconcile/reconcile.ts`）が読むのは、開いている Issue の一覧（1 時間に〜5 回）だけです。
+- 毎時の突き合わせ（`src/reconcile/reconcile.ts`）が読むのは、開いている Issue の一覧（1 時間に〜5 回）だけです。続く見直しの読みは、変わった Issue と、開いた PR のある Issue などの分だけです（上の「毎時の突き合わせ」）。PR の無い Issue が何件あっても、何も変わっていなければ 0 回です。
 - 304（ETag の条件付きの読み）は、REST の上限に数えられないと GitHub は書いています。見回りの多くは変わっていない Issue なので、減らせる見込みがあります（確かめていない）。
 
 ## 台帳（オーケストレーターの SQLite）
@@ -581,7 +588,7 @@ D1 は分析のための記録です。オーケストレーターを動かす�
 
 - **書けない状態（扱う範囲）**: D1 に書けない（`d1_status` の `failing`）と、書く量の絞り（下の「溜め置きの上限と書く量の絞り」）の 2 つです。オーケストレーター自身の SQLite の 1 日の書き込みの上限に当たった状態（オーケストレーターが何も書けない）は扱いません（絞りが手前で止めるため）。
 - **戻りの印**: D1 に書けない → 書ける、に変わったとき（`src/d1/d1-health.ts` の `note`）と、絞りが日替わりで解けたとき（`src/d1/throttle-gate.ts` の `gate`）に、オーケストレーターの表 `catch_up`（1 行。`cause`: `d1`・`throttle`・`since`: 書けなくなった時刻・`at`: 戻った時刻）に印を立てます。判定は `src/reconcile/core/catch-up.ts` の `d1Recovery`・`throttleRecovery`。使う前に別の戻りが来たら 1 つにまとめます（`mergeMark`。`since` は早い方）。印は永続するので、オーケストレーターが作り直されても残り、作り直した後のアラームで使います。
-- **読み直し**: 印を立てたら、すぐのアラームを掛けます。印がある最初のアラームで、毎時の突き合わせと同じ読み方（`src/reconcile/sweep.ts` の `readSweep`。開いている Issue の一覧と網）と同じ積み方（`planSweep`。台帳の Issue も足す）で見直しに積み、同じトランザクションで印を下ろします。2 回め以降のアラーム・合図では積みません。一覧を読めない（`GITHUB_READ_TOKEN` が無い・API の失敗）ときも、台帳と網の Issue は積み、印は下ろします（何度も読み直さない）。
+- **読み直し**: 印を立てたら、すぐのアラームを掛けます。印がある最初のアラームで、毎時の突き合わせと同じ読み方（`src/reconcile/sweep.ts` の `readSweep`。開いている Issue の一覧と網）で読み、台帳の Issue も足して、変わっていない Issue も飛ばさずに見直しに積み、同じトランザクションで印を下ろします。2 回め以降のアラーム・合図では積みません。一覧を読めない（`GITHUB_READ_TOKEN` が無い・API の失敗）ときも、台帳と網の Issue は積み、印は下ろします（何度も読み直さない）。
 - **落とした Webhook の数え**: 同じ回に、受け口へ送る Webhook の配達の一覧を読みます（`src/reconcile/deliveries.ts`）。新しい順に読み、`delivered_at` が `since` 以降で `status_code` が 2xx でない配達を数えます。`since` より前の配達に出たら止め、読むのは 5 ページ（`MAX_DELIVERY_PAGES`。500 件）までです（読み切れなければ `complete: false`）。GitHub の `status=failure` の絞りは使いません（400〜599 だけを返し、つながらなかった配達を落とす）。数え方は `src/reconcile/core/catch-up.ts`。配り直し（redeliver）はしません（読み直しで足りる）。
   1. リポジトリの Webhook（[setup.md](../runbooks/setup.md) の「GitHub の Webhook を置く」で置くもの）: `GET /repos/{owner}/{repo}/hooks` から、`config.url` の道が `/github` で終わる Webhook を 1 つ選び、`GET .../hooks/{id}/deliveries` を読みます。1 つ見つかれば、App は読みません（App に寄せる途中で両方ある間も、二重に数えない）。
   2. GitHub App の Webhook: リポジトリの受け口の Webhook が見つからない・一覧の権限が無いときに、App の値（`GITHUB_APP_ID`・`GITHUB_APP_PRIVATE_KEY`）があれば、`GET /app/hook/config` の `url` の道が `/github` で終わるときだけ、`GET /app/hook/deliveries` を読みます。どちらの口もインストールのトークンでは読めないので、App の JWT で呼びます。App の配達はアカウントの全部のリポジトリの分が混ざるので、`repository_id` が見るリポジトリ（`GET /repos/{owner}/{repo}` の `id`）と同じ行だけを数えます（`repository_id` の無いインストールの出来事などは数えない。オーケストレーターも `catchUp` もリポジトリごとなので）。`since` に届いたかは、ほかのリポジトリの行も含めて見ます。ほかのリポジトリの配達が多いと、先に 5 ページの上限に当たります。

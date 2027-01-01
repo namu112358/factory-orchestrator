@@ -58,6 +58,7 @@ export type IssueRow = {
   remaining: string | null;
   started_body: string | null;
   started_labels: string | null;
+  seen_stamp: string | null;
 };
 
 type RunTableRow = {
@@ -216,6 +217,8 @@ const HOLD_COLUMNS: readonly (readonly [name: string, type: string])[] = [
   // 「目的」「受入条件」と危険度・手間が変わっていないかを比べる（core/continue.ts の ContinueFacts.started）
   ["started_body", "TEXT"],
   ["started_labels", "TEXT"],
+  // seen_stamp: 最後に成功した見直しで読んだ Issue の印（core/sweep-skip.ts の stampToKeep。毎時の突き合わせで、一覧と比べる）
+  ["seen_stamp", "TEXT"],
 ];
 
 function addColumns(

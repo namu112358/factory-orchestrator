@@ -1,5 +1,6 @@
 import { LABELS, labelFlags } from "../flow/core/labels.ts";
 import { autoRefinable } from "../flow/core/triage.ts";
+import { openList, type SweepList } from "../github/core/issue-stamp.ts";
 import { mainCiIssues } from "../github/core/main-ci-request.ts";
 import type { ParentReopenRequest } from "../github/core/parent-issue.ts";
 import { pullAssigneeRequests, type PullAssigneeRequest } from "../github/core/pull-assignee.ts";
@@ -60,10 +61,14 @@ export function sweepIssues(issues: readonly IssueView[], autoRefine = false): n
 const NET_READ_LIMIT = NET_LIMIT * 4;
 
 /**
- * 網: since 以後に Issue の出来事を受けたのに、その Issue の最後の出来事より後の見直しの記録が無い Issue。読めなければ空
+ * 網: since 以後に Issue の出来事を受けたのに、その Issue の最後の出来事より後の見直しの記録が無い Issue。読めなければ null
  * （突き合わせは止めない）
  */
-async function readNetIssues(db: D1Database, repository: string, since: number): Promise<number[]> {
+async function readNetIssues(
+  db: D1Database,
+  repository: string,
+  since: number,
+): Promise<number[] | null> {
   try {
     const result = await db
       .prepare(
@@ -83,21 +88,23 @@ async function readNetIssues(db: D1Database, repository: string, since: number):
     return result.results.map((r) => r.issue);
   } catch (error) {
     console.error("突き合わせの網を D1 から読めませんでした", error);
-    return [];
+    return null;
   }
 }
 
+/** net: 網の全部。読めない・読む上限に当たったなら null（どれが網の Issue か言い切れない） */
 async function sweepWithNet(
   env: ReconcileEnv,
   swept: readonly number[],
   now: number,
-): Promise<{ issues: number[]; note: string | null }> {
-  const net = await readNetIssues(env.DB, repositoryOf(env), now - NET_WINDOW_MS);
-  const merged = withNet(swept, net);
-  if (merged.deferred === 0) return { issues: merged.issues, note: null };
+): Promise<{ issues: number[]; note: string | null; net: number[] | null }> {
+  const read = await readNetIssues(env.DB, repositoryOf(env), now - NET_WINDOW_MS);
+  const net = read !== null && read.length < NET_READ_LIMIT ? read : null;
+  const merged = withNet(swept, read ?? []);
+  if (merged.deferred === 0) return { issues: merged.issues, note: null, net };
   const note = `網の Issue のうち ${merged.deferred} 件は上限（${NET_LIMIT} 件）を超えたので次の回へ回しました`;
   console.warn(note);
-  return { issues: merged.issues, note };
+  return { issues: merged.issues, note, net };
 }
 
 /** 200 でも配列でなければ、API の失敗としてその回を諦める */
@@ -164,6 +171,8 @@ type SweepRead = {
   apiCalls: number;
   issues: number | null;
   sweep: number[];
+  /** 台帳と比べる一覧（GitHub と網を読めた回だけ。無ければ、比べずに全部積む） */
+  list?: SweepList;
   /** GitHub を読めた回だけ */
   issueMeta?: IssueMeta[];
   /** GitHub を読めた回だけ */
@@ -174,7 +183,7 @@ type SweepRead = {
   issueFixes?: IssueFix[];
 };
 
-const joined = (a: string, b: string | null) => (b === null ? a : `${a}。${b}`);
+export const joined = (a: string, b: string | null) => (b === null ? a : `${a}。${b}`);
 
 /** GitHub を読めない・読まないときも、網の Issue は返す */
 export async function readSweep(
@@ -216,6 +225,7 @@ export async function readSweep(
     apiCalls: reader.calls,
     issues: issues.length,
     sweep: net.issues,
+    ...(net.net === null ? {} : { list: { ...openList(extras.rows), net: net.net } }),
     issueMeta: extras.metas,
     issueLabels: issues,
     mainCiIssues: extras.mainCi,

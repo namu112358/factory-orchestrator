@@ -10,7 +10,7 @@ import { recheckApprovals, scheduleExpirySweeps } from "./approval-recheck.ts";
 import type { IssueView } from "./core/reconcile.ts";
 import { askIssueFixes } from "./issue-requests.ts";
 import { checkMainCi } from "./main-ci.ts";
-import { githubConfig, readSweep, type ReconcileEnv } from "./sweep.ts";
+import { githubConfig, joined, readSweep, type ReconcileEnv } from "./sweep.ts";
 
 export { MAX_ISSUE_PAGES, sweepIssues } from "./sweep.ts";
 
@@ -57,6 +57,7 @@ async function recheckCommits(env: ReconcileEnv): Promise<void> {
  * 積むのは、開いていて合図のラベルか自動で付けるラベルがある Issue（sweepIssues）と、直近 1 時間に出来事があったのに見直しの記録が
  * 無い Issue（網。readNetIssues）と、オーケストレーターの台帳に終わっていない回・解いていない
  * 人待ちがある Issue・前の見直しでオーケストレーターが進めている状態だった Issue（オーケストレーターの planSweep）。落ちた Webhook は、ここで拾う。
+ * 一覧を読めた回は、前の見直しから変わっていない Issue を読み飛ばす（src/director/core/sweep-skip.ts）。
  * - 秘密の値（GITHUB_READ_TOKEN）かリポジトリの名前（GITHUB_REPOSITORY）が無ければ、GitHub を読まずに飛ばす。
  * - 一覧を読めなかった・上限に当たったときも、台帳の Issue と網の Issue は見直しに積む（見直しは 1 本ずつ読む）。
  * - 一覧を読めた回だけ、土台のブランチの CI の落ちを Issue にする・通ったら閉じる（checkMainCi。自動で作った Issue が分からない
@@ -72,8 +73,12 @@ export async function runReconcile(
     return { apiCalls: 0, issues: null, status: "skipped", detail: config.skipped };
   }
   const director = directorOf(env);
-  const { sweep, mainCiIssues, issueFixes, ...read } = await readSweep(env, fetcher, Date.now());
-  const swept = await director.planSweep(sweep);
+  const { sweep, list, mainCiIssues, issueFixes, ...read } = await readSweep(
+    env,
+    fetcher,
+    Date.now(),
+  );
+  const { swept, skipped } = await director.planSweep(sweep, list);
   const reader = new GithubReader(config.token, config.repository, fetcher);
   await recheckApprovals(env, reader);
   await scheduleExpirySweeps(env, Date.now());
@@ -82,7 +87,11 @@ export async function runReconcile(
     await askIssueFixes(env, issueFixes ?? []);
     await checkMainCi(env, reader, mainCiIssues, Date.now());
   }
-  return { ...read, apiCalls: read.apiCalls + reader.calls, swept };
+  const detail =
+    skipped > 0
+      ? joined(`変わっていない Issue ${skipped} 件は読み飛ばしました`, read.detail)
+      : read.detail;
+  return { ...read, detail, apiCalls: read.apiCalls + reader.calls, swept };
 }
 
 /**

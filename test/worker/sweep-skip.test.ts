@@ -1,0 +1,159 @@
+/** 毎時の突き合わせで、変わっていない Issue を読み飛ばす（src/director/plan-sweep.ts）。判定の場合分けは test/core/sweep-skip.test.ts */
+import { runInDurableObject } from "cloudflare:test";
+import { env } from "cloudflare:workers";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { runReconcile } from "../../src/reconcile/reconcile.ts";
+import { Factory } from "./support/factory.ts";
+import { HOUR } from "./support/inputs.ts";
+import { GO, implemented, openPull, SHA, start } from "./support/plan-flow.ts";
+import { clearRecords } from "./support/records.ts";
+
+beforeEach(async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  await clearRecords();
+});
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+/** 一覧と 1 件の答えに、比べる材料（更新の時刻と前提の数）が入る Issue を置く。Webhook は送らない */
+function put(f: Factory, issue: number, labels: string[], blockedBy = 0): void {
+  f.github.labels.set(issue, new Set(labels));
+  f.github.updatedAt.set(issue, f.now);
+  f.github.blockedBy.set(issue, blockedBy);
+}
+
+/** 毎時の突き合わせを 1 回流し、見直しまで終える。答えは、結果と、Issue ごとに GitHub を読んだか */
+async function hourly(f: Factory) {
+  await f.advance(HOUR);
+  const from = f.github.calls.length;
+  const result = await runReconcile(f.workerEnv(), f.github.fetch);
+  await f.settle();
+  const paths = f.github.calls.slice(from).map((c) => c.path);
+  const issues = paths.flatMap((p) => /\/issues\/(\d+)$/u.exec(p)?.[1] ?? []).map(Number);
+  return { result, paths, issues: [...new Set(issues)].toSorted((a, b) => a - b) };
+}
+
+/** 止めた待ち・人の番・人が進めている Issue を 1 件ずつ置き、印を控えるまで流す */
+async function quiet(): Promise<Factory> {
+  const f = await Factory.create("live");
+  f.github.listsPulls = true;
+  put(f, 6001, GO, 1);
+  put(f, 6002, ["state:needs-answer"]);
+  put(f, 6003, ["state:working"]);
+  await hourly(f);
+  await hourly(f);
+  expect((await hourly(f)).issues, "変わらなければ読まない").toEqual([]);
+  return f;
+}
+
+describe("変わっていない Issue を、毎時の突き合わせで読まない", () => {
+  it("PR の無い Issue が 50 件で何も変わっていなければ、読むのは一覧だけ", async () => {
+    const f = await Factory.create("live");
+    const kinds = [GO, ["state:needs-answer"], ["state:working"], ["next:refine"]];
+    for (let i = 0; i < 50; i++) put(f, 6100 + i, kinds[i % kinds.length] ?? GO, 1);
+    const first = await hourly(f);
+    expect(first.issues, "初めは全部読む").toHaveLength(50);
+    await hourly(f);
+    const { result, paths } = await hourly(f);
+    expect(result).toMatchObject({ status: "ok", issues: 50, swept: 0 });
+    expect(result.detail).toContain("50 件は読み飛ばしました");
+    expect(
+      paths.filter((p) => !p.endsWith("/check-runs")),
+      "土台の CI のほかは一覧だけ",
+    ).toEqual(["/repos/owner/repo/issues"]);
+  });
+
+  it("ラベル・更新の時刻・前提の数だけが替わった Issue を、Webhook が無くても見直す", async () => {
+    const f = await quiet();
+    f.github.labels.set(6002, new Set(["next:human", "state:needs-answer"]));
+    expect((await hourly(f)).issues, "ラベル").toEqual([6002]);
+    f.github.updatedAt.set(6003, f.now);
+    expect((await hourly(f)).issues, "本文・コメント").toEqual([6003]);
+    f.github.blockedBy.set(6001, 0);
+    expect((await hourly(f)).issues, "前提").toContain(6001);
+    expect(await f.planOf(6001), "前提が閉じたので始める").toMatchObject({ run: 1 });
+  });
+
+  it("閉じた Webhook が届かなかった Issue も、終わりになる", async () => {
+    const f = await quiet();
+    f.github.close(6001);
+    expect((await hourly(f)).issues).toEqual([6001]);
+    expect(await f.planOf(6001)).toMatchObject({ phase: "done" });
+  });
+
+  it("開いた PR のある Issue と、回が動いている Issue は、変わっていなくても読む", async () => {
+    const f = await Factory.create("live");
+    put(f, 6201, GO);
+    put(f, 6202, GO);
+    await implemented(f, 6201);
+    await start(f, 6202);
+    for (const issue of [6201, 6202]) f.github.updatedAt.set(issue, f.now);
+    for (let i = 0; i < 2; i++) {
+      await f.heartbeat(6202, 1, "session-6202-1");
+      expect((await hourly(f)).issues, `${i + 1} 回め`).toEqual(
+        expect.arrayContaining([6201, 6202]),
+      );
+    }
+  });
+
+  it("開いた Webhook の届かなかった PR が一覧に現れた回は、全部見直す。次の回は比べる", async () => {
+    const f = await quiet();
+    openPull(f, 6003, SHA(6003));
+    expect((await hourly(f)).issues).toEqual([6001, 6002, 6003]);
+    expect((await hourly(f)).issues, "PR のある Issue だけ").toEqual([6003]);
+  });
+
+  it("設定が替わった回は、全部見直す", async () => {
+    const f = await quiet();
+    f.extraVars = { PLAN_OVERLAP_GATE: "false" };
+    expect((await hourly(f)).issues).toEqual([6001, 6002, 6003]);
+    expect((await hourly(f)).issues).toEqual([]);
+  });
+
+  it("一覧を読めなかった回は、台帳の Issue を今までどおり全部積む", async () => {
+    const f = await quiet();
+    await f.advance(HOUR);
+    const broken = (() => Promise.resolve(new Response("x", { status: 502 }))) as typeof fetch;
+    expect(await runReconcile(f.workerEnv(), broken)).toMatchObject({ status: "failed", swept: 2 });
+  });
+
+  it("網の Issue は、変わっていなくても見直す。網を読めない回は、比べずに全部積む", async () => {
+    const f = await quiet();
+    await f.advance(HOUR);
+    await env.DB.prepare(
+      `INSERT INTO github_events (delivery_id, event, action, issue, received_at, repository)
+       VALUES ('sweep-net', 'issues', 'edited', 6002, ?, 'owner/repo')`,
+    )
+      .bind(f.now - 1)
+      .run();
+    expect(await runReconcile(f.workerEnv(), f.github.fetch)).toMatchObject({ swept: 1 });
+    const workerEnv = f.workerEnv();
+    const DB = {
+      prepare: () => ({ bind: () => ({ all: () => Promise.reject(new Error("D1")) }) }),
+    };
+    const blind = { ...workerEnv, DB: DB as unknown as D1Database };
+    expect(await runReconcile(blind, f.github.fetch)).toMatchObject({ swept: 3 });
+  });
+
+  it("読めなかった見直しの Issue は、変わっていなくても、次の回に見直す", async () => {
+    const f = await quiet();
+    f.github.unreadable.set(6002, { status: 502 });
+    f.github.updatedAt.set(6002, f.now);
+    expect((await hourly(f)).issues).toEqual([6002]);
+    // 読み直しも使い切ってから、読めるようになる
+    await f.advance(HOUR);
+    f.github.unreadable.clear();
+    expect((await hourly(f)).issues).toEqual([6002]);
+    expect((await hourly(f)).issues).toEqual([]);
+  });
+
+  it("書けない状態から戻ったときの追いつきは、変わっていない Issue も積む", async () => {
+    const f = await quiet();
+    const swept = await runInDurableObject(f.stub, (director) =>
+      director.planSweep([6001, 6002, 6003]),
+    );
+    expect(swept).toEqual({ swept: 3, skipped: 0 });
+  });
+});

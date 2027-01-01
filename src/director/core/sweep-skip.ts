@@ -1,0 +1,69 @@
+import type { Observed } from "../../github/core/observe.ts";
+
+/**
+ * 毎時の突き合わせで、前の見直しから変わっていない Issue を読み飛ばすかの判定（docs/design/director.md の「毎時の突き合わせ」）。
+ * 迷うものは読み飛ばさない（読み飛ばすと、次に気付くきっかけが無い）
+ */
+
+/**
+ * 見直しの後に、台帳に控える印。Issue の一覧に変化が出ないものを持つ Issue は控えない（null。毎時の見直しを続ける）:
+ * 開いた PR がある・人の PR に止められている・書いた人の権限を聞けなかった。閉じた Issue と、読めなかった見直しも控えない
+ */
+export function stampToKeep(
+  seen: Pick<Observed, "open" | "pull" | "linkedPull"> | null,
+  stamp: string | null,
+  authorUnknown: boolean,
+): string | null {
+  if (seen === null || !seen.open || authorUnknown) return null;
+  if (seen.pull?.state === "open" || (seen.linkedPull ?? null) !== null) return null;
+  return stamp;
+}
+
+/** 前の突き合わせで見たもの。basis: Worker の版と設定。pulls: 台帳が開いていると知らなかった PR */
+export type SweepSeen = { basis: string; pulls: readonly number[] };
+
+/**
+ * Issue を比べずに全部見直すか。版か設定が替わると、GitHub が同じでも答えが変わりうる。台帳の知らない PR が新しく現れたら、開いた
+ * Webhook が届いていないが、一覧の行からは、どの Issue の PR かが分からない
+ */
+export function sweepsAll(before: SweepSeen | null, now: SweepSeen): boolean {
+  if (before === null || before.basis !== now.basis) return true;
+  return now.pulls.some((pr) => !before.pulls.includes(pr));
+}
+
+/**
+ * 台帳に残る、一覧に出ない続き。running: 終わっていない回・unsettled: 書き終えていないラベルか担当者・unasked: 書き手の権限を
+ * 聞けていない答え・touchLive: 触るファイルの重なりで、動いている側に数えている
+ */
+export type SweepRow = {
+  issue: number;
+  stamp: string;
+  nextAt: number | null;
+  running: boolean;
+  unsettled: boolean;
+  unasked: boolean;
+  touchLive: boolean;
+};
+
+/** 期限を過ぎたのに見直していなければ、目覚ましを取りこぼしている */
+const quiet = (r: SweepRow, now: number): boolean => {
+  const pending = [r.running, r.unsettled, r.unasked, r.touchLive].includes(true);
+  return !pending && (r.nextAt === null || r.nextAt > now);
+};
+
+/** 読み飛ばす Issue。一覧に無い Issue（閉じた・移された）と網の Issue は入らない */
+export function unchangedIssues(
+  rows: readonly SweepRow[],
+  list: {
+    stamps: readonly (readonly [issue: number, stamp: string | null])[];
+    net: readonly number[];
+  },
+  now: number,
+): Set<number> {
+  const stamps = new Map(list.stamps);
+  const net = new Set(list.net);
+  const same = rows.filter(
+    (r) => !net.has(r.issue) && stamps.get(r.issue) === r.stamp && quiet(r, now),
+  );
+  return new Set(same.map((r) => r.issue));
+}

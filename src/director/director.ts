@@ -67,7 +67,7 @@ import { D1WriteError, Outbox } from "./outbox.ts";
 import { knownGates } from "./plan-gates.ts";
 import { ownerSignals } from "./plan-owner.ts";
 import { claimOwnerOf, withAssessed } from "./plan-views.ts";
-import { PlanEngine, type PlanView } from "./plan.ts";
+import { PlanEngine, type PlanView, type SweepCount, type SweepList } from "./plan.ts";
 import type { OutboxRecord } from "./records.ts";
 import { initDirectorSchema } from "./schema.ts";
 import { DirectorScope } from "./scope.ts";
@@ -232,7 +232,7 @@ export class Director extends DurableObject<Env> {
       now: () => self.now(),
       githubFetch: (input, init) => self.githubFetch(input, init),
       transaction: (fn) => self.ctx.storage.transactionSync(fn),
-      sweep: (issues, now) => self.planner.sweep(issues, now),
+      sweep: (issues, now) => self.planner.sweep(issues, now).swept,
     });
   }
 
@@ -459,13 +459,13 @@ export class Director extends DurableObject<Env> {
 
   /**
    * 毎時の突き合わせ。台帳に終わっていない回・解いていない人待ちがある Issue と、渡された Issue（開いていて合図のラベルがある）を、
-   * 急がない見直しに積む。積んだ数を返す
+   * 急がない見直しに積む。list（読めた一覧）を渡すと、変わっていない Issue は読み飛ばす
    */
-  async planSweep(issues: readonly number[]): Promise<number> {
+  async planSweep(issues: readonly number[], list?: SweepList): Promise<SweepCount> {
     const now = this.now();
-    const n = this.ctx.storage.transactionSync(() => this.planner.sweep(issues, now));
-    if (n > 0) await this.scheduleAlarm(now, false);
-    return n;
+    const count = this.ctx.storage.transactionSync(() => this.planner.sweep(issues, now, list));
+    if (count.swept > 0) await this.scheduleAlarm(now, false);
+    return count;
   }
 
   /** 毎時の控えに動き出す時刻が無いとき、止まっている間なら書き直す（docs/design/console.md の「見直しが全部止まったこと」） */
