@@ -71,23 +71,33 @@ const targets = (threads: unknown[], { writers = ["dev-a"], passed = true, draft
   });
 
 describe("スレッドの読み方", () => {
+  it("bot の名前は [bot] を補って account に持ち、author には入れない", () => {
+    const names = (author: Author) => {
+      const finding = pageOf([thread("t1", [comment(1, author)])]).threads[0]?.finding;
+      return [finding?.author, finding?.account];
+    };
+    assert.deepEqual(names(bot("codacy-production")), [null, "codacy-production[bot]"]);
+    assert.deepEqual(names(user("dev-a")), ["dev-a", "dev-a"]);
+    assert.deepEqual(names(null), [null, null]);
+  });
+
   it("指摘・返信・ファイル・行・書いた人・古くなったかを読む。片付いたスレッドは除く", () => {
     const page = pageOf([
       thread("t1", [comment(1, bot("pullfrog")), comment(2, user("dev-a"))], { isOutdated: true }),
       thread("t2", [comment(3, user("dev-b"))], { isResolved: true }),
     ]);
-    const at = T - 60 * MIN;
-    const url = (id: number) => `https://github.test/pull/7#discussion_r${id}`;
+    const rest = (id: number) => {
+      const url = `https://github.test/pull/7#discussion_r${id}`;
+      return { id, at: T - 60 * MIN, editedAt: null, url, body: `文 ${id}` };
+    };
     assert.deepEqual(page.threads, [
       {
         id: "t1",
         path: "src/a.ts",
         line: 3,
         outdated: true,
-        finding: { id: 1, author: null, by: "bot", at, editedAt: null, url: url(1), body: "文 1" },
-        replies: [
-          { id: 2, author: "dev-a", by: "person", at, editedAt: null, url: url(2), body: "文 2" },
-        ],
+        finding: { ...rest(1), author: null, account: "pullfrog[bot]", by: "bot" },
+        replies: [{ ...rest(2), author: "dev-a", account: "dev-a", by: "person" }],
       },
     ]);
     assert.equal(page.unreadable, 0);
