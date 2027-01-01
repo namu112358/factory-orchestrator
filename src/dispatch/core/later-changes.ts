@@ -23,7 +23,7 @@ const commitsShape = v.array(
 
 type Commit = { sha: string; title: string; at: string | null };
 
-/** none: この名前のファイルを変えた commit は無い・more: 新しいものだけで、全部ではない・unreadable: 読めなかった */
+/** none: この名前のファイルを変えた commit は無い・more: 一部だけ・unreadable: 読めなかった */
 export type Changes = { state: "none" | "all" | "more" | "unreadable"; commits: Commit[] };
 
 export const UNREAD_CHANGES: Changes = { state: "unreadable", commits: [] };
@@ -39,6 +39,55 @@ export function changesOf(body: unknown): Changes {
   }));
   if (commits.length === 0) return { state: "none", commits };
   return { state: read.output.length > MAX_CHANGES ? "more" : "all", commits };
+}
+
+const comparedShape = record({
+  total_commits: v.number(),
+  commits: v.array(record({ sha: v.string() })),
+});
+
+/** 判定した commit より後に、PR に足された commit。partly: 多くて、全部は返っていない */
+type Pushed = { shas: ReadonlySet<string>; partly: boolean };
+
+/** body: `GET /compare/{判定した commit}...{PR の頭}` の答え。読めなければ null */
+export function pushedOf(body: unknown): Pushed | null {
+  const read = v.safeParse(comparedShape, body);
+  if (!read.success) return null;
+  const { commits, total_commits: total } = read.output;
+  return { shas: new Set(commits.map(({ sha }) => sha)), partly: total > commits.length };
+}
+
+/**
+ * listed: PR の頭から、このファイルを変えた commit を読んだ答え。commit の日時では選ばない（判定の前に作り、後で push したものが漏れる）
+ */
+export function pushedChanges({ shas, partly }: Pushed, listed: unknown): Changes {
+  const read = v.safeParse(commitsShape, listed);
+  if (!read.success) return UNREAD_CHANGES;
+  const found = changesOf(read.output.filter(({ sha }) => shas.has(sha)));
+  // 読んだ数が上限なら、その先にも足された commit がありうる
+  const cut = partly || read.output.length >= CHANGES_PAGE;
+  return cut ? { ...found, state: "more" } : found;
+}
+
+function stateOf(states: readonly Changes["state"][], count: number): Changes["state"] {
+  if (count === 0 && states.includes("unreadable")) return "unreadable";
+  if (states.includes("more") || states.includes("unreadable")) return "more";
+  return count === 0 ? "none" : "all";
+}
+
+/** 土台のブランチと、まだマージされていない PR の変更を、新しい順の 1 つの一覧にする。own: PR だけにあるもの（取り込んだ土台の commit は除く） */
+export function joinedChanges(
+  base: Changes,
+  pushed: Changes,
+): { changes: Changes; own: ReadonlySet<string> } {
+  const known = new Set(base.commits.map(({ sha }) => sha));
+  const own = pushed.commits.filter(({ sha }) => !known.has(sha));
+  const commits = [...base.commits, ...own];
+  commits.sort((a, b) => (b.at ?? "").localeCompare(a.at ?? ""));
+  return {
+    changes: { state: stateOf([base.state, pushed.state], commits.length), commits },
+    own: new Set(own.map(({ sha }) => sha)),
+  };
 }
 
 const filesShape = record({
