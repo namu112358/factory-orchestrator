@@ -206,8 +206,9 @@ const sentFile = (root, branch) =>
 /**
  * 送った先の PR と、その PR の記録の始まり・終わり。同じ名前のブランチで次の PR を作ったとき、前の PR の分を載せない。
  * active は、役とコマンドの種類の始まり・終わり（前の版が書いたファイルには無い）
+ * next は、次の PR の記録の始まり。載せずにおいた自己レビューがあれば、そこから（前の版が書いたファイルには無い）
  * @typedef {{ from: number, to: number }} Range
- * @typedef {Range & { number: number, active: Range }} Sent
+ * @typedef {Range & { number: number, next?: number, active: Range }} Sent
  * @param {string} file
  * @returns {Sent}
  */
@@ -227,12 +228,13 @@ const hasNews = ({ sent, all, active }, activeAt) =>
   (sent.active.to !== active.length && Date.now() - activeAt < ACTIVE_MS);
 
 /**
- * レビュー役の返事より前に、自己レビューの指摘を公開しない（レビュー役は PR のコメントを読める）
+ * ここから後の自己レビューは、まだ載せない（無ければ末尾）。レビュー役は PR のコメントを読めるので、返事より前に公開しない
  * @param {readonly Finding[]} all
  */
-function published(all) {
+function heldFrom(all) {
   const reviewed = all.findLastIndex((f) => f.kind === "review" && f.name === RECORD_NAME);
-  return all.filter((f, i) => f.name !== SELF_REVIEW || i < reviewed);
+  const held = all.findIndex((f, i) => i > reviewed && f.name === SELF_REVIEW);
+  return held === -1 ? all.length : held;
 }
 
 /**
@@ -258,13 +260,16 @@ export function report(root, api = ghApi) {
     if (pulls === null) return true;
     if (pulls.length === 0) return false;
     const { number } = pulls[0];
-    const start = (/** @type {Range} */ range) => (sent.number === number ? range.from : range.to);
-    const [from, activeFrom] = [start(sent), start(sent.active)];
-    const body = commentBody(published(all.slice(from)), marker, active.slice(activeFrom));
+    const isSame = sent.number === number;
+    const from = isSame ? sent.from : (sent.next ?? sent.to);
+    const activeFrom = isSame ? sent.active.from : sent.active.to;
+    const held = heldFrom(all);
+    const shown = all.filter((f, i) => i >= from && (f.name !== SELF_REVIEW || i < held));
+    const body = commentBody(shown, marker, active.slice(activeFrom));
     if (!upsert(api, path, number, { marker, body })) return true;
     mkdirSync(dirname(file), { recursive: true });
-    const next = { from: activeFrom, to: active.length };
-    writeFileSync(file, JSON.stringify({ number, from, to: all.length, active: next }));
+    const range = { from: activeFrom, to: active.length };
+    writeFileSync(file, JSON.stringify({ number, from, to: all.length, next: held, active: range }));
     return false;
   });
 }
