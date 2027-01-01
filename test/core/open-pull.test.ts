@@ -11,10 +11,12 @@ import {
   headFitsIssue,
   openPullBody,
   openPullNumber,
+  openPullNumbers,
   prAppId,
   prAppKey,
   prCreator,
   refusalText,
+  stackStep,
   tooLongArtifact,
 } from "../../src/dispatch/core/open-pull.ts";
 import { DEFAULT_NAMING, parseNaming } from "../../src/repository/core/naming.ts";
@@ -116,12 +118,47 @@ describe("PR を作る本文と答え", () => {
   it("作った PR の番号と、同じブランチの開いた PR の番号を読む", () => {
     assert.equal(createdPullNumber({ number: 12 }), 12);
     assert.equal(openPullNumber([{ number: 12 }, { number: 9 }]), 12);
+    assert.deepEqual(openPullNumbers([{ number: 12 }, {}, null, { number: 9 }]), [12, 9]);
     for (const bad of [undefined, null, {}, { number: "12" }, { number: 0 }, { number: 1.5 }]) {
       assert.equal(createdPullNumber(bad), null, JSON.stringify(bad));
     }
     for (const bad of [undefined, [], {}, [{}]]) {
       assert.equal(openPullNumber(bad), null, JSON.stringify(bad));
+      assert.deepEqual(openPullNumbers(bad), [], JSON.stringify(bad));
     }
+  });
+});
+
+describe("stackStep（積んだ PR のつなぎ方）", () => {
+  const stack = (number: unknown, pulls: unknown[], open: unknown = true) => ({
+    number,
+    open,
+    pull_requests: pulls.map((pull) => ({ number: pull })),
+  });
+
+  const layers = { lower: 10, upper: 11 };
+
+  it("下の PR のスタックに、上の PR がもう入っていればそのまま、無ければ足す", () => {
+    assert.deepEqual(stackStep([stack(5, [10, 11])], layers), { kind: "linked", number: 5 });
+    assert.deepEqual(stackStep([stack(5, [9, 10])], layers), { kind: "add", number: 5 });
+  });
+
+  it("使えるスタックが無ければ、新しく作る", () => {
+    for (const json of [
+      [],
+      undefined,
+      {},
+      [stack(5, [10], false)],
+      [stack(5, [8, 9])],
+      [stack("5", [10])],
+      [{}, null],
+    ]) {
+      assert.deepEqual(stackStep(json, layers), { kind: "create" }, JSON.stringify(json));
+    }
+    const brokenPull = [{ number: 5, open: true, pull_requests: [null, { number: 10 }] }];
+    assert.deepEqual(stackStep(brokenPull, layers), { kind: "add", number: 5 });
+    const closedFirst = [stack(4, [10], false), stack(5, [10])];
+    assert.deepEqual(stackStep(closedFirst, layers), { kind: "add", number: 5 });
   });
 });
 
