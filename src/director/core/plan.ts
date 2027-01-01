@@ -42,6 +42,7 @@ import {
   type WaitKind,
   type WaitReason,
 } from "../../flow/core/types.ts";
+import type { UnansweredFindings } from "../../github/core/findings.ts";
 import type { Observed, ObservedPull } from "../../github/core/observe.ts";
 import { readies, attendedStep, drivenByAi, handsOff } from "./attended.ts";
 import { currentPull } from "./current-pull.ts";
@@ -60,7 +61,7 @@ import {
   regated,
 } from "./next-work.ts";
 import { checksOver, green, halted, headChanged, noLongerPassing, passed } from "./pull-state.ts";
-import { fixWait, makesPull, queueStuck, reasonMark } from "./reassess.ts";
+import { findingsMark, fixWait, makesPull, queueStuck, reasonMark } from "./reassess.ts";
 import { type Requested, requeueStep, type RequeueWrite } from "./requeue.ts";
 import { markPassed, reached, type RunPassed, settledPull } from "./run-passed.ts";
 import { sinceOpened } from "./since-opened.ts";
@@ -69,7 +70,8 @@ import { sinceOpened } from "./since-opened.ts";
  * 台帳の回の行（時刻はどれも Worker の時計）。firedAt: `/fire` が受けた時刻。pr・sha: 頼んだときの PR と頭の commit（直しの回数を
  * 今の PR について数え、同じ頭に直しを 2 度頼まないため）。madePr: PR を作って終えた実装の回が作った PR（/done が渡さなければ、
  * その後に最初に見た開いた PR を結ぶ）。「今の PR」は、これで決める。bodyOnly: 題と本文のチェックの失敗だけを理由に頼んだ。
- * conflictOnly: 土台との衝突だけを理由に頼んだ（前の版の行には無い）。passedSince: 頼んだ後に PR が通った（run-passed.ts）
+ * conflictOnly: 土台との衝突だけを理由に頼んだ（前の版の行には無い）。passedSince: 頼んだ後に PR が通った（run-passed.ts）。
+ * findings: 直しか見直しを頼んだ時点の、返信の無い指摘の ID。空は、読んで 0 件だった。無いのは、不明・読まなかった・前の版の行
  */
 export type RunRow = {
   run: number;
@@ -87,6 +89,7 @@ export type RunRow = {
   bodyOnly?: boolean;
   conflictOnly?: boolean;
   passedSince?: boolean;
+  findings?: UnansweredFindings["ids"];
 };
 
 /**
@@ -178,7 +181,7 @@ const humanReleasable = (reason: WaitReason): boolean => WAIT_DEF[reason].humanR
 export type PlanAction =
   | ({ type: "fire"; issue: number } & Pick<
       RunRow,
-      "run" | "job" | "pr" | "sha" | "bodyOnly" | "conflictOnly"
+      "run" | "job" | "pr" | "sha" | "bodyOnly" | "conflictOnly" | "findings"
     >)
   | {
       type: "end-run";
@@ -719,7 +722,7 @@ function fireOf(job: Job | null, ledger: Ledger, obs: Observed): PlanAction[] {
   const pull = obs.pull?.state === "open" ? obs.pull : null;
   const pr = PULL_JOBS.has(job) ? (pull?.number ?? null) : null;
   const sha = pull?.headSha ?? null;
-  const mark = reasonMark(job, ledger.runs, pull);
+  const mark = { ...reasonMark(job, ledger.runs, pull), ...findingsMark(job, pull) };
   return [{ type: "fire", issue: obs.issue, run: nextRun(ledger), job, pr, sha, ...mark }];
 }
 
