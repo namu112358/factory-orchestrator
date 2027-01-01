@@ -4,7 +4,7 @@
  */
 import { SLACK_DEF, WAIT_DEF } from "../../flow/core/flow.ts";
 import type { GateRetry, Reviewed, SnapshotIssue } from "../../flow/core/issue-snapshot.ts";
-import { LABELS, labelFlags } from "../../flow/core/labels.ts";
+import { hasSignal, LABELS, labelFlags } from "../../flow/core/labels.ts";
 import { PHASE_NAME } from "../../flow/core/phase-words.ts";
 import { autoRefinable, excluded, needsReview } from "../../flow/core/triage.ts";
 import type { Phase } from "../../flow/core/types.ts";
@@ -90,7 +90,7 @@ const AUTO_OFF: Why = {
 };
 const EXCLUDED: Why = {
   reason: "実装しない種類の Issue（Epic・調べもの・改善の記録）",
-  todo: "中の作業を別の Issue にして進める",
+  todo: `中の作業を別の Issue にして進める。調べるだけなら ${LABELS.research} を付ける`,
 };
 const HUMAN: Why = {
   reason: `人が進める印（${LABELS.human}）が付いている`,
@@ -111,10 +111,14 @@ function unpickedWhys({ autoSkip }: SnapshotIssue, autoRefine: boolean): Why[] {
   return autoSkip === null ? [] : [skipped(autoSkip)];
 }
 
+/** 実装しない種類なので始まらない（調査の合図があれば、調査だけは始まる） */
+const unstartable = (labels: readonly string[]): boolean =>
+  excluded(labels) && !labelFlags(labels).research;
+
 /** 自動に回らない理由の全部（片付ける順） */
 function manualWhys(issue: SnapshotIssue, { autoRefine }: Setting): Why[] {
   return [
-    ...(excluded(issue.labels) ? [EXCLUDED] : []),
+    ...(unstartable(issue.labels) ? [EXCLUDED] : []),
     ...(labelFlags(issue.labels).human ? [HUMAN] : []),
     ...(signalled(issue.labels) ? [] : unpickedWhys(issue, autoRefine)),
   ];
@@ -122,7 +126,7 @@ function manualWhys(issue: SnapshotIssue, { autoRefine }: Setting): Why[] {
 
 const NO_SIGNAL: Why = {
   reason: "着手の合図が無い（前の作業が終わった後か、人の PR が開いている）",
-  todo: `AI に続けさせるなら ${LABELS.refine} か ${LABELS.implement} を付け直す`,
+  todo: `AI に続けさせるなら ${LABELS.refine} か ${LABELS.implement} を付け直す（調べさせるなら ${LABELS.research}）`,
 };
 
 const SIGNALLED: Why = {
@@ -136,10 +140,7 @@ const CHANGED: Why = {
   todo: "急ぐなら、Issue のラベルとコメントを見る",
 };
 
-const signalled = (labels: readonly string[]): boolean => {
-  const flags = labelFlags(labels);
-  return flags.refine || flags.implement;
-};
+const signalled = (labels: readonly string[]): boolean => hasSignal(labelFlags(labels));
 
 const manual = (issue: SnapshotIssue, whys: readonly Why[]): Standing => {
   const [first = signalled(issue.labels) ? SIGNALLED : NO_SIGNAL, ...rest] = whys;
@@ -244,12 +245,11 @@ function waitingStart(issue: Listed, phase: Phase): Standing {
 }
 
 function startWait(issue: Listed, setting: Setting, phase: Phase): Standing {
-  // 実装しない種類は、合図があっても始まらない
-  if (excluded(issue.labels)) return manual(issue, manualWhys(issue, setting));
+  if (unstartable(issue.labels)) return manual(issue, manualWhys(issue, setting));
   return waitingStart(issue, phase);
 }
 
-/** 調査は、実装しない種類でも始まる */
+/** 始まった調査の続きは、合図が外れた後も、実装しない種類のまま始まる */
 const researchWait: Read = (issue, _, phase) => waitingStart(issue, phase);
 
 /** 会話の AI が付けた印（docs/jobs/record.md）。人が進める印も付いていれば、そちらを見せる */
@@ -304,7 +304,7 @@ const READ: Readonly<Partial<Record<Phase, Read>>> = {
 /** 自動の側が動かすはずのもの（動かしていないリポジトリでは進まない）。実装しない種類は、動かしても始まらない */
 function automatic(phase: Phase, issue: SnapshotIssue): boolean {
   if (phase === "human-wait") return NOT_STARTED.has(issue.wait);
-  if (READ[phase] === startWait) return !excluded(issue.labels);
+  if (READ[phase] === startWait) return !unstartable(issue.labels);
   // PR の Approve とマージは、動かしていなくても人の番
   return phase !== "approve-wait" && READ[phase] !== undriven;
 }

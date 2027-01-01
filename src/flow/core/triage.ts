@@ -9,7 +9,7 @@
  */
 import { HUMAN_PRIORITY } from "./assessment.ts";
 import { type AutoLine, FLOW, type ScopeLine } from "./flow.ts";
-import { humanHeld, LABELS, labelFlags } from "./labels.ts";
+import { hasSignal, humanHeld, LABELS, labelFlags } from "./labels.ts";
 import { type RefineLane, type ScopedKind, SCOPED_KINDS, type TriageKind } from "./types.ts";
 
 const maxRank = (kind: TriageKind): number =>
@@ -64,12 +64,10 @@ export const assessed = (names: readonly string[]): boolean =>
 export const handsOver = (names: readonly string[], line: AutoLine): boolean =>
   !names.includes(HUMAN_PRIORITY) && !inAutoScope(names, line);
 
-/** 人が持っているか、もう流れに乗っている（next:refine・next:implement は、自動で拾う前に付いた合図） */
+/** 人が持っているか、もう流れに乗っている（合図は、自動で拾う前に付いたもの） */
 function taken(names: readonly string[]): boolean {
   const f = labelFlags(names);
-  return [humanHeld(f), f.human, f.refine, f.implement, names.includes(LABELS.working)].some(
-    Boolean,
-  );
+  return [humanHeld(f), f.human, hasSignal(f), names.includes(LABELS.working)].some(Boolean);
 }
 
 export const autoRefinable = (names: readonly string[]): boolean =>

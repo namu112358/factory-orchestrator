@@ -367,8 +367,9 @@ export function waitsWritten(ledger: Ledger, sync: LabelNames, now: number): Wai
 /**
  *  next:implement を外し終えた（ラベルの写しを書き終えた）。前の見直し（phase）が「人が進めている」で、このまとまりに
  * AI の回があるなら、AI の回の PR がマージされて Issue が開いたままの、仕事のまとまりの終わり（plan が next:implement を外すのは、
- * ほかに閉じたときだけ）なので、ここで台帳のまとまりを閉じる。外し終えた後に人が付け直した next:implement は、次の見直しで
- * 新しいまとまりの合図として読む（もう一度外さない）
+ * ほかに閉じたときと、調査を始めたときだけ）なので、ここで台帳のまとまりを閉じる。外し終えた後に人が付け直した
+ * next:implement は、次の見直しで新しいまとまりの合図として読む（もう一度外さない）。最後の回が調査なら、外したのは調査の始まり（写しを書き終えた知らせが、
+ * 調査の終わりより後に届いた）なので、閉じない
  */
 export function readyCleared(
   ledger: Ledger,
@@ -377,7 +378,8 @@ export function readyCleared(
   at: number,
 ): Ledger {
   const opened = ledger.closedAt ?? Number.NEGATIVE_INFINITY;
-  const ran = ledger.runs.some((r) => r.requestedAt > opened);
+  const last = ledger.runs.findLast((r) => r.requestedAt > opened);
+  const ran = last !== undefined && last.job !== "research";
   if (phase !== "human-driven" || !ran || !removed.includes(LABELS.implement)) return ledger;
   return { ...ledger, closedAt: at };
 }

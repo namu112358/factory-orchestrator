@@ -90,6 +90,7 @@ describe("自動のリファインメントで拾うか（autoRefinable）", () 
       LABELS.help,
       LABELS.human,
       LABELS.refine,
+      LABELS.research,
       LABELS.implement,
       LABELS.working,
     ]) {

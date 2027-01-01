@@ -28,7 +28,7 @@ import {
   dropSettled,
   labelChange,
   noteHanded,
-  removesHuman,
+  removesSignal,
   reopenAssessment,
 } from "./plan-labels.ts";
 import { lineNow, noteBody, noteFiredLine } from "./plan-line.ts";
@@ -411,8 +411,8 @@ export class PlanDecide {
         send({ type: "label", issue, add, remove, seq: labelsSeq });
         this.sql.exec("UPDATE plan_issues SET labels_at = ? WHERE issue = ?", now, issue);
       }
-    } else if (removesHuman(head.labels_key)) {
-      // 受け直しを待っている写しを、番号を進めて古くする（遅れて届くと、この後に人が付けた next:human を外す）
+    } else if (removesSignal(head.labels_key)) {
+      // 受け直しを待っている写しを、番号を進めて古くする（遅れて届くと、この後に人が付け直した合図や next:human を外す）
       this.host.nextLabelSeq(issue);
     }
     return { labelsKey, labelsSeq };

@@ -126,6 +126,9 @@ describe("台帳に載った Issue", () => {
     assert.equal(placeOf("research-wait"), "waiting");
     assert.equal(placeOf("research-wait", "paused"), "waiting");
     assert.equal(placeOf("refine-wait"), "manual");
+    const signal = (labels: string[]) => standingOf(issueOf({ phase: null, labels }), LIVE);
+    assert.equal(signal(["type:spike", "next:research"]).place, "waiting");
+    assert.equal(signal(["type:spike", "next:refine"]).place, "manual");
     const s = standingOf(issueOf({ phase: "research-wait", blockedBy: 1 }), LIVE);
     assert.match(s.reasons[0]!, /前提の Issue が 1 件/u);
   });

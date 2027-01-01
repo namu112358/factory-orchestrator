@@ -1,5 +1,5 @@
 /**
- * 調査の回（仕事 research）を、起動から終わりまで流す。始める合図がまだ無いので、止まった調査の回を台帳に直に置き、
+ * 調査の回（仕事 research）を、起動から終わりまで流す。合図を見ないテストは、止まった調査の回を台帳に直に置き、
  * その続きとして始める。外は偽の /fire と偽の GitHub だけで、値はすべて作り物。
  */
 import { runInDurableObject } from "cloudflare:test";
@@ -10,8 +10,8 @@ import { handleDone } from "../../src/dispatch/routine.ts";
 import { researchedNote } from "../../src/flow/core/interactive-note.ts";
 import { Factory } from "./support/factory.ts";
 import { FakeFire } from "./support/fake-fire.ts";
-import { MIN } from "./support/inputs.ts";
-import { fires, label, poke } from "./support/plan-flow.ts";
+import { issueLabel, MIN } from "./support/inputs.ts";
+import { failOnce, fires, label, poke } from "./support/plan-flow.ts";
 import { clearRecords, rows } from "./support/records.ts";
 
 beforeEach(async () => {
@@ -52,6 +52,23 @@ async function researching(f: Factory, issue: number, labels: string[] = []): Pr
   return token;
 }
 
+/** 人が、問いに答えるコメントを書く */
+async function reply(f: Factory, issue: number): Promise<void> {
+  await f.advance(MIN);
+  const at = new Date(f.now).toISOString();
+  const user = { login: "someone", type: "User" };
+  await f.webhook({
+    event: "issue_comment",
+    payload: {
+      action: "created",
+      issue: { number: issue, updated_at: at, user, assignees: [], labels: [] },
+      comment: { id: 9, created_at: at, user, author_association: "OWNER", body: "答えです" },
+      sender: user,
+    },
+  });
+  await f.settle();
+}
+
 describe("調査の続き", () => {
   it("blocked で終えた調査に人が答えると、調査をもう一度始める", async () => {
     const f = await Factory.create("live");
@@ -59,19 +76,7 @@ describe("調査の続き", () => {
     expect(await f.done(20468, 2, "blocked", token)).toBe(200);
     await f.settle();
     expect(await f.planOf(20468)).toMatchObject({ phase: "human-wait", wait: "answer" });
-    await f.advance(MIN);
-    const at = new Date(f.now).toISOString();
-    const user = { login: "someone", type: "User" };
-    await f.webhook({
-      event: "issue_comment",
-      payload: {
-        action: "created",
-        issue: { number: 20468, updated_at: at, user, assignees: [], labels: [] },
-        comment: { id: 9, created_at: at, user, author_association: "OWNER", body: "答えです" },
-        sender: user,
-      },
-    });
-    await f.settle();
+    await reply(f, 20468);
     expect(f.github.labelsOf(20468)).not.toContain("state:needs-answer");
     expect(fires(f, 20468)).toHaveLength(2);
     await claim(f, 20468, 3);
@@ -218,5 +223,181 @@ describe("調査はリファインメントとして数える", () => {
     await label(f, 20475, ["next:implement"]);
     await f.settle();
     expect(fires(f, 20475)).toHaveLength(1);
+  });
+});
+
+/** 人が画面でラベルを 1 つ足した */
+async function add(f: Factory, issue: number, name: string): Promise<void> {
+  f.github.addLabel(issue, name);
+  await f.webhook(issueLabel(issue, name, f.now, { others: f.github.labelsOf(issue) }));
+  await f.settle();
+}
+
+/** 合図から最初の調査の回を起動し、取る */
+async function signal(f: Factory, issue: number, labels: string[]): Promise<string> {
+  f.github.labels.set(issue, new Set(labels));
+  await add(f, issue, "next:research");
+  return claim(f, issue, 1);
+}
+
+async function answered(f: Factory, issue: number, token: string, run: number): Promise<void> {
+  answer(f, issue, markOf(run));
+  expect(await researched(f, issue, token, run)).toEqual([200, undefined]);
+  await f.settle();
+  expect(f.github.labelsOf(issue)).toContain("next:human");
+}
+
+const removed = (f: Factory, issue: number) =>
+  f.github.writes
+    .filter((w) => w.method === "DELETE" && w.path.includes(`/issues/${issue}/labels/`))
+    .map((w) => decodeURIComponent(w.path.split("/").at(-1) ?? ""));
+
+const MIXED = ["next:implement", "next:refine"];
+
+describe("合図 next:research", () => {
+  it.each(["opened", "labeled"])(
+    "%s の出来事で、リファインメントの口から調査を起動する",
+    async (action) => {
+      const f = await Factory.create("live");
+      f.github.labels.set(20490, new Set(["next:research"]));
+      const event = issueLabel(20490, "next:research", f.now);
+      await f.webhook({ ...event, payload: { ...event.payload, action } });
+      await f.settle();
+      await claim(f, 20490, 1);
+      expect(fires(f, 20490)).toHaveLength(1);
+      expect((await f.planOf(20490))?.slot).toMatch(/^refine/u);
+      expect(f.github.labelsOf(20490)).toEqual(["state:working"]);
+    },
+  );
+
+  it("type:spike では、調査だけを起動する", async () => {
+    const f = await Factory.create("live");
+    await signal(f, 20492, ["type:spike"]);
+    await label(f, 20493, ["type:spike", ...MIXED]);
+    await f.settle();
+    expect(fires(f, 20493)).toHaveLength(0);
+  });
+
+  it("自動のリファインメントに拾われず、Webhook を落としても毎時の突き合わせで起動する", async () => {
+    const f = await Factory.create("live");
+    f.extraVars = { PLAN_AUTO_REFINE: "true" };
+    f.github.labels.set(20494, new Set(["next:research"]));
+    await f.cron();
+    await f.settle();
+    expect(fires(f, 20494)).toHaveLength(1);
+    await claim(f, 20494, 1);
+  });
+
+  it("並んだ合図より先に走り、next:research を最後に外す。終わった後は、next:human を外しても何も始まらない", async () => {
+    const f = await Factory.create("live");
+    const token = await signal(f, 20495, MIXED);
+    expect(f.github.labelsOf(20495)).toEqual(["state:working"]);
+    expect(new Set(removed(f, 20495))).toEqual(new Set([...MIXED, "next:research"]));
+    expect(removed(f, 20495).at(-1)).toBe("next:research");
+    await answered(f, 20495, token, 1);
+    f.github.removeLabel(20495, "next:human");
+    await poke(f, 20495);
+    await f.settle();
+    expect(await f.planOf(20495)).toMatchObject({ phase: "human-driven" });
+    expect(fires(f, 20495)).toHaveLength(1);
+  });
+
+  it("blocked で止まって人が答えたら、並んでいた合図でなく調査に戻る", async () => {
+    const f = await Factory.create("live");
+    const token = await signal(f, 20496, MIXED);
+    expect(await f.done(20496, 1, "blocked", token)).toBe(200);
+    await f.settle();
+    await reply(f, 20496);
+    await claim(f, 20496, 2);
+  });
+
+  it("調査中に人が付けた合図は残す", async () => {
+    const f = await Factory.create("live");
+    await signal(f, 20497, []);
+    await add(f, 20497, "next:implement");
+    expect(f.github.labelsOf(20497)).toEqual(["next:implement", "state:working"]);
+  });
+
+  it("調べ直し: 調査が付けた next:human を外して、もう一度調べる。調査中に付いた next:refine が残っていても同じ", async () => {
+    const f = await Factory.create("live");
+    const first = await signal(f, 20498, []);
+    await answered(f, 20498, first, 1);
+    await add(f, 20498, "next:research");
+    const second = await claim(f, 20498, 2);
+    expect(f.github.labelsOf(20498)).toEqual(["state:working"]);
+    await add(f, 20498, "next:refine");
+    await answered(f, 20498, second, 2);
+    expect(f.github.labelsOf(20498)).toEqual(["next:human", "next:refine"]);
+    await add(f, 20498, "next:research");
+    await claim(f, 20498, 3);
+    expect(f.github.labelsOf(20498)).toEqual(["state:working"]);
+  });
+
+  it.each(["終わった後", "途中"])(
+    "リファインメントが next:human で終わった Issue を、%sに付けた next:research で調べる",
+    async (when) => {
+      const f = await Factory.create("live");
+      await label(f, 20499, ["next:refine"]);
+      await f.settle();
+      const token = (await f.claim(20499, 1, "session-20499")).token as string;
+      await f.settle();
+      if (when === "途中") await add(f, 20499, "next:research");
+      expect(await f.done(20499, 1, "refined-interactive", token)).toBe(200);
+      await f.settle();
+      if (when === "終わった後") await add(f, 20499, "next:research");
+      await claim(f, 20499, 2);
+      expect(f.github.labelsOf(20499)).not.toContain("next:human");
+    },
+  );
+
+  it("整えの途中に付いたら、整えが実装に回しても調査が先に走り、next:implement を残さない", async () => {
+    const f = await Factory.create("live");
+    await label(f, 20500, ["next:refine"]);
+    await f.settle();
+    const token = (await f.claim(20500, 1, "session-20500")).token as string;
+    await f.settle();
+    await add(f, 20500, "next:research");
+    expect(await f.done(20500, 1, "refined", token)).toBe(200);
+    await f.settle();
+    const research = await claim(f, 20500, 2);
+    expect(f.github.labelsOf(20500)).not.toContain("next:implement");
+    expect(await f.done(20500, 2, "blocked", research)).toBe(200);
+    await f.settle();
+    await reply(f, 20500);
+    await claim(f, 20500, 3);
+  });
+
+  it("合図を外す途中で失敗しても、残りを外し直す", async () => {
+    const f = await Factory.create("live");
+    const failed = failOnce(f, {
+      hits: (r) => r.method === "DELETE" && r.url.includes("/issues/20501/labels/"),
+      reached: false,
+      after: () => expect(f.github.labelsOf(20501)).toContain("next:research"),
+    });
+    await signal(f, 20501, MIXED);
+    await f.advance(MIN);
+    await f.settle();
+    expect(failed()).toBe(true);
+    expect(f.github.labelsOf(20501)).toEqual(["state:working"]);
+  });
+
+  it("送り直しを待つ間に人が合図を外して付け直したら、遅れて届いた写しで外さない", async () => {
+    const f = await Factory.create("live");
+    f.github.labels.set(20502, new Set(MIXED));
+    await add(f, 20502, "next:research");
+    const got = await f.claim(20502, 1, "session-20502-1");
+    expect(got).toMatchObject({ claimed: true });
+    const failed = failOnce(f, {
+      hits: (r) => r.method === "DELETE" && r.url.includes("/issues/20502/labels/"),
+      reached: false,
+      after: () => f.github.labels.set(20502, new Set(["state:working"])),
+    });
+    while (!failed()) await f.settle(1);
+    await poke(f, 20502);
+    await f.settle(1);
+    f.github.addLabel(20502, "next:implement");
+    await f.advance(MIN);
+    await f.settle();
+    expect(f.github.labelsOf(20502)).toEqual(["next:implement", "state:working"]);
   });
 });

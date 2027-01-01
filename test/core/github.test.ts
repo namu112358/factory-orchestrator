@@ -396,6 +396,22 @@ describe("toTurnEvent（Issue の本文の変更。Issue #2217）", () => {
 });
 
 describe("toTurnEvent（ラベルが重なった Issue の出来事）", () => {
+  it("next:research は、next:refine と同じ出来事にする", () => {
+    const cases: [string, string | undefined, string[], string | undefined][] = [
+      ["opened", undefined, ["next:research"], "refine"],
+      ["opened", undefined, ["next:research", "state:needs-answer"], undefined],
+      ["labeled", "next:research", ["next:research"], "refine"],
+      ["labeled", "next:research", ["next:research", "state:needs-help"], undefined],
+      ["unlabeled", "next:research", [], "unrefine"],
+      ["unlabeled", "next:research", ["next:refine"], undefined],
+      ["unlabeled", "state:needs-answer", ["next:research", "next:implement"], "refine"],
+    ];
+    for (const [action, label, labels, type] of cases) {
+      const turn = toTurnEvent("issues", issuePayload(action, label, labels), T);
+      assert.equal(turn?.event.type, type, `${action} ${label} ${labels.join(",")}`);
+    }
+  });
+
   it("next:refine・人の番のラベル・着手の合図が重なったときの、判定の順", () => {
     const cases: [string, string | undefined, string[], unknown][] = [
       ["opened", undefined, ["next:refine", "state:needs-answer"], null],

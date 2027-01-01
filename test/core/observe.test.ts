@@ -477,7 +477,7 @@ describe("状態の名前から書くもの（labelOf）", () => {
     assert.deepEqual(labelOf("human-driven", null), { kind: "keep" });
     assert.deepEqual(
       labelOf("done", null),
-      set(null, [LABELS.refine, LABELS.implement, LABELS.human]),
+      set(null, [LABELS.refine, LABELS.research, LABELS.implement, LABELS.human]),
     );
     assert.deepEqual(
       labelDiff(set(LABELS.help) as never, [

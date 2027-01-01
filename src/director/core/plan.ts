@@ -29,7 +29,7 @@ import type { Below } from "../../dispatch/core/stack-target.ts";
  * GitHub の時刻と Worker の時計は比べない（例外は、開き直した PR の見分け（pullPhase）と、Ready の後のチェックの期限（reviewWait））。
  */
 import { JOB_DEF, WAIT_DEF } from "../../flow/core/flow.ts";
-import { LABELS, type LabelFlags, labelFlags } from "../../flow/core/labels.ts";
+import { hasSignal, LABELS, type LabelFlags, labelFlags } from "../../flow/core/labels.ts";
 import { MAX_EXPIRED, OUTSIDE_DEADLINE_MS, START_DEADLINE_MS } from "../../flow/core/rules.ts";
 import { needsReview, queueRank, refineLaneOf } from "../../flow/core/triage.ts";
 import {
@@ -141,8 +141,6 @@ const WAIT_KIND = Object.fromEntries(WAIT_REASONS.map((r) => [r, WAIT_DEF[r].kin
 
 type Now = { pull: ObservedPull | null; flags: LabelFlags; runs: readonly RunRow[] };
 
-const signalled = (f: LabelFlags): boolean => f.refine || f.implement;
-
 /**
  * 原因が今の姿から消えたか（flow.json の waits の unlock を述語にしたもの。時刻は使わない）。null は自動では解かない（人がラベルを
  * 外すまで待つ）
@@ -156,7 +154,7 @@ const UNLOCKS: Readonly<Record<WaitReason, ((row: WaitRow, now: Now) => boolean)
   "fix-limit": (row, n) => passed(n.pull) || headChanged(row, n.pull),
   "ready-failed": (row, n) => n.pull === null || !n.pull.draft || headChanged(row, n.pull),
   "pr-closed": (_, n) => n.pull !== null,
-  missing: (_, n) => signalled(n.flags),
+  missing: (_, n) => hasSignal(n.flags),
   "pr-missing": (_, n) => n.pull !== null,
   // 頭の commit が替わった（Mergify が列に入れ直す）・PR が開いていない・直しが要る（failed）・チェックが止まった（halted）。
   // pending では解かない: 開き直すと CI が同じ頭で走り直すので、pending で解くと、通った後に同じことをもう一度知らせる。
