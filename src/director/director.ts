@@ -66,7 +66,7 @@ import { CheckWindows } from "./core/check-windows.ts";
 import { D1WriteError, Outbox } from "./outbox.ts";
 import { knownGates } from "./plan-gates.ts";
 import { ownerSignals } from "./plan-owner.ts";
-import { claimOwnerOf, withAssessed } from "./plan-views.ts";
+import { claimOwnerOf, lineKept, withAssessed } from "./plan-views.ts";
 import { PlanEngine, type PlanView } from "./plan.ts";
 import type { OutboxRecord } from "./records.ts";
 import { initDirectorSchema } from "./schema.ts";
@@ -211,6 +211,7 @@ export class Director extends DurableObject<Env> {
       canFinish: (issue, run) => self.planner.canFinish(issue, run),
       finish: (done, now) => self.planner.finish(done, now),
       runOwner: (issue) => self.owners.runOwner(issue),
+      autoLine: (issue) => lineKept(self.meter.sql, issue),
       accountRest: () => self.accountRest,
       pulls: () => self.pulls,
       claimOwner: (claim) => claimOwnerOf(self.meter.sql, claim),

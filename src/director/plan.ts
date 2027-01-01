@@ -45,6 +45,7 @@ import {
   handOver,
   settleAssessment,
 } from "./plan-labels.ts";
+import { lineNow } from "./plan-line.ts";
 import { FILES_CAUSE, PlanObserve } from "./plan-observe.ts";
 import { type NextRead, PlanReads } from "./plan-reads.ts";
 import { limitsRaised, planLimits, wakeWaiters } from "./plan-refine.ts";
@@ -344,7 +345,8 @@ export class PlanEngine {
         return;
       }
       this.observer.noteOwner(issue, read.observed, started);
-      handOver(this.sql, this.ensure(issue), read.observed);
+      const line = lineNow(this.settings(), read.observed);
+      handOver(this.sql, this.ensure(issue), read.observed, line);
       this.decider.decide(read, read.observed, { issue, cause, now, timing });
     });
     return read.calls;

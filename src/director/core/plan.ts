@@ -232,7 +232,7 @@ export type PlanOptions = {
   room?: boolean;
   sink?: Sink;
   adding?: readonly string[];
-  /** 合図の無い Issue も自動のリファインメントで拾うか（PLAN_AUTO_REFINE）。切なら、拾った待ちも、起動する前なら外れる */
+  /** 合図の無い Issue も自動のリファインメントで拾うか（flow/core/auto-stage.ts の autoRefines）。切なら、拾った待ちも、起動する前なら外れる */
   autoRefine?: boolean;
   /** 枠を持っていない（担当者が空か、もう待ちの番）ので、出し直し・起こし直しも関門を通す */
   slotless?: boolean;

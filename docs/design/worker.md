@@ -457,7 +457,7 @@ PR の中身を読んで危なさを分ける役を、リポジトリごとの�
 
 `accepts_remaining` は、`/done` の `remaining`（分けた PR の残り。[director.md](director.md) の「分けた PR の残り」）を受けて持てる印です。前の版は黙って捨てるので、送る側が見分けるために置きます。
 
-`merge_mode` は、迷ったときの進め方（`hitl` は慎重型・`hotl` は自律型）です。台帳の `MERGE_MODE`（[console.md](console.md) の「レビューする対象を選ぶ」）が `all`・`behavior` なら `hitl`、`high-risk`・`irreversible` なら `hotl` にします。前の版の手順書を読む回にも通じるように、新しい値はそのまま渡しません。それだけでは `high-risk` と `irreversible`、`all` と `behavior` を見分けられないので、今の設定で待つ区分の一覧を `approval_kinds` で渡します。手順書は、これを見て、承認の問いと解説を付けるかを決めます。`auto_scope` は、自動で進める危険度と手間の上限（`src/flow/core/flow.json` の `scope.auto`）です。実装の回は、コードを読んで見立て直したときに、付いているラベルより重く、この上限も超えていれば、PR を作らずに `blocked` で止まります（Issue #614）。手順の文に値を写さず、答えで渡します（対象のリポジトリには `flow.json` が無いため）。
+`merge_mode` は、迷ったときの進め方（`hitl` は慎重型・`hotl` は自律型）です。台帳の `MERGE_MODE`（[console.md](console.md) の「レビューする対象を選ぶ」）が `all`・`behavior` なら `hitl`、`high-risk`・`irreversible` なら `hotl` にします。前の版の手順書を読む回にも通じるように、新しい値はそのまま渡しません。それだけでは `high-risk` と `irreversible`、`all` と `behavior` を見分けられないので、今の設定で待つ区分の一覧を `approval_kinds` で渡します。手順書は、これを見て、承認の問いと解説を付けるかを決めます。`auto_scope` は、自動で進める危険度と手間の上限（`src/flow/core/flow.json` の `scope.auto`。段階が「広い」なら `scope.wide`。[director.md](director.md) の「見立ての確定」）です。整えの回は、これを線に、実装に回すか人に渡すかを決めます。実装の回は、コードを読んで見立て直したときに、付いているラベルより重く、この上限も超えていれば、PR を作らずに `blocked` で止まります（Issue #614）。手順の文に値を写さず、答えで渡します（対象のリポジトリには `flow.json` が無いため）。
 
 - 取れるのは、台帳のいちばん新しい回で、まだ終わらず取られていないときだけです。取った後は、生存の知らせで最後の生存の時刻を進めます（取ってから・最後の生存から 20 分で、見直しが期限切れとして出し直す）。
 - 合言葉は 32 バイトの乱数（base64url）です。オーケストレーターは SHA-256 だけを持ちます。
