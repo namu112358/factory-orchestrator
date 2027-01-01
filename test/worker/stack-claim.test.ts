@@ -61,6 +61,14 @@ describe("積む相手のある回の /claim", () => {
     expect(await ask(f, 5101)).toMatchObject({ claimed: true, base: "main" });
   });
 
+  it("実装でない回は、積む相手が書かれていても、既定のブランチ", async () => {
+    const f = await fired(5103);
+    await runInDurableObject(f.stub, (_instance, { storage }) => {
+      storage.sql.exec("UPDATE plan_runs SET job = 'fix' WHERE issue = 5103");
+    });
+    expect(await ask(f, 5103)).toMatchObject({ claimed: true, base: "main" });
+  });
+
   it("積む相手が無ければ、既定のブランチ", async () => {
     expect(await ask(await fired(5102, false), 5102)).toMatchObject({ base: "main" });
   });
