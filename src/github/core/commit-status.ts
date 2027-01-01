@@ -16,7 +16,7 @@ import {
 type Uncounted = { creator: string | null; context: string | null };
 
 /**
- * draft の間も数えない commit status（null の欄は、どれでも当たる）。Ready の後か人の Approve の後でしか通らないものだけ。
+ * 数えない commit status（null の欄は、どれでも当たる）。Ready の後か人の Approve の後でしか通らないものだけ。
  * マージの決まりは、付ける人（GitHub Actions か、手で流した人）が決まっていないので、名前で除く
  */
 export const UNCOUNTED_STATUSES: readonly Uncounted[] = [
@@ -48,12 +48,12 @@ const CONCLUSIONS: ReadonlyMap<string | null, string> = new Map([
   ["error", "failure"],
 ]);
 
-/** `pending` と知らない state は、流れている途中にする */
+/** `pending` と知らない state は、流れている途中にする。始まった時刻は無いので、付いた時刻で代える */
 function asCheckRun({ context, state, updated_at }: Status): CheckRun | null {
   const conclusion = CONCLUSIONS.get(state);
   const done = conclusion === undefined ? {} : { conclusion, completed_at: updated_at };
   const status = conclusion === undefined ? "in_progress" : "completed";
-  return read(checkRunShape, { name: context, status, ...done });
+  return read(checkRunShape, { name: context, status, started_at: updated_at, ...done });
 }
 
 /**
@@ -71,7 +71,7 @@ export function statusRunsOf(json: unknown): CheckRun[] {
     .filter(present);
 }
 
-/** draft の PR を見直す合図になる出来事（数える commit status が終わった）なら、その commit */
+/** 開いている PR を見直す合図になる出来事（数える commit status が終わった）なら、その commit */
 export function settledStatusSha(event: string, payload: unknown): string | null {
   if (event !== "status") return null;
   const { sha, state, context, sender } = readEvent(payload);

@@ -197,14 +197,15 @@ describe("レビュー役を使わない", () => {
   it("分けた CI のジョブが付いて、まとめの check がまだ無ければ、ほかの門が先に通っても通さない", () => {
     const gate = checkRun("Socket Security: Pull Request Alerts", "socket-security");
     const others = [TITLE, gate, PULLFROG];
-    for (const conclusion of [null, "success", "failure"]) {
+    for (const conclusion of [null, "success"]) {
       const early = [...others, checkRun("check-worker-1", "github-actions", conclusion)];
       assert.equal(readChecks({ check_runs: early }).ci.state, "pending");
       assert.equal(seen(early, T0 + MIN, DEFAULT_NAMING).phase, "review-wait");
-      assert.equal(seen([...early, CI], T0 + MIN, DEFAULT_NAMING).phase, "approve-wait");
     }
+    const split = checkRun("check-worker-1", "github-actions", "success");
+    assert.equal(seen([...others, split, CI], T0 + MIN, DEFAULT_NAMING).phase, "approve-wait");
     // 同じ形の名前でも、ほかの App のチェックは分けたジョブと読まない
-    const other = [...others, checkRun("check-worker-1", "other-app", null)];
+    const other = [...others, checkRun("check-worker-1", "other-app")];
     assert.equal(readChecks({ check_runs: other }).ci.state, "none");
   });
 

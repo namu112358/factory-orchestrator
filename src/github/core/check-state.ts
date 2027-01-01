@@ -62,6 +62,16 @@ export function withExtra(named: Check, extra: Check): Check {
   return { state, completedAt: done.length === 0 ? null : Math.max(...done) };
 }
 
+/** 通っていないチェックが、最後に始まったか終わった時刻。extra は、名前を設定に書いていないもの */
+export function lastMoveOf(named: CheckRun[], extra: CheckRun[]): number | null {
+  const open = [
+    ...named.filter((r) => stateOf(r) !== "success"),
+    ...extra.filter((r) => extraStateOf(r) !== "success"),
+  ];
+  const times = open.flatMap((r) => [r.started_at, r.completed_at]).filter(present);
+  return times.length === 0 ? null : Math.max(...times);
+}
+
 /** 同じチェック（keyOf が同じ）が何度も流れたら、いちばん新しく始まったものだけを残す */
 export function latest(
   list: CheckRun[],

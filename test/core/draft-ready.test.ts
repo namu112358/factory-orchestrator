@@ -1,11 +1,11 @@
-/** draft の PR は、付いたチェックが全部通ったら Ready にする（設定に無いチェックの読み方） */
+/** 付いたチェックを全部数える（設定に無いチェックの読み方。列に入っている間だけは数えない） */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import { ROUTINE_PR_AUTHOR } from "../../src/flow/core/rules.ts";
 import { readyToReview } from "../../src/github/core/attended.ts";
 import { needsConflictRead, observe, readChecks } from "../../src/github/core/observe.ts";
-import { DEFAULT_NAMING } from "../../src/repository/core/naming.ts";
+import { DEFAULT_NAMING, parseNaming } from "../../src/repository/core/naming.ts";
 
 const T0 = Date.UTC(2026, 11, 30);
 const HEAD = "a".repeat(40);
@@ -33,7 +33,13 @@ const GREEN = [...NAMED, REVIEW];
 const read = (runs: Run[], draft = true) =>
   readChecks({ check_runs: runs }, DEFAULT_NAMING, [], draft);
 
-describe("draft の間に数える、設定に無いチェック", () => {
+/** 列のチェック。Mergify は、列に入っている間は終えない */
+const queue = (conclusion: string | null, title: string) => ({
+  ...check("Mergify Merge Queue", conclusion, { slug: "mergify" }),
+  output: { title },
+});
+
+describe("付いたものを全部数える、設定に無いチェック", () => {
   it("結論ごとの読み方。skipped と neutral は通った、終わっていない・stale はまだ", () => {
     const states: Record<string, string> = {
       success: "success",
@@ -58,10 +64,57 @@ describe("draft の間に数える、設定に無いチェック", () => {
     assert.equal(read([...NAMED, review]).review.state, "pending");
   });
 
-  it("Ready の後は数えない", () => {
-    for (const conclusion of ["failure", "cancelled", null]) {
-      assert.equal(read([...GREEN, check("scan", conclusion)], false).ci.state, "success");
+  it("Ready の後も数える。列で待つ条件がそろわない間・列から外れた後も同じ", () => {
+    const outside = [
+      [],
+      [queue("neutral", "Waiting for queue conditions to match")],
+      [queue("failure", "Dequeued — checks failed")],
+    ];
+    for (const runs of outside) {
+      for (const [conclusion, state] of [
+        ["failure", "failure"],
+        ["cancelled", "cancelled"],
+        [null, "pending"],
+      ] as const) {
+        const { ci } = read([...GREEN, ...runs, check("scan", conclusion)], false);
+        assert.equal(ci.state, state);
+      }
     }
+  });
+
+  it("列に入っている間は、設定に無いチェックと commit status だけを数えない", () => {
+    const queued = [...GREEN, queue(null, "In merge queue")];
+    for (const conclusion of ["failure", "cancelled", null]) {
+      assert.equal(read([...queued, check("scan", conclusion)], false).ci.state, "success");
+    }
+    const statuses = [{ context: "ci/x", state: "failure", creator: { login: "x" } }];
+    const json = { check_runs: queued, statuses };
+    assert.equal(readChecks(json).ci.state, "success");
+    assert.equal(readChecks({ ...json, check_runs: GREEN }).ci.state, "failure");
+    const named = [check("check", "failure"), check("pr-title", "success"), REVIEW];
+    assert.equal(read([...named, queue(null, "In merge queue")], false).ci.state, "failure");
+  });
+
+  it("列のチェックを付けないツール（none）では、列の中かが分からないので数える", () => {
+    const { naming } = parseNaming({ MERGE_QUEUE_CHECK: "none" });
+    const runs = [...GREEN, queue(null, "In merge queue"), check("scan", "failure")];
+    assert.equal(readChecks({ check_runs: runs }, naming).ci.state, "failure");
+  });
+
+  it("checksMovedAt は、Ready の後の、通っていないものが最後に動いた時刻", () => {
+    const runs = [
+      ...GREEN,
+      check("done", "success", { min: 90 }),
+      check("scan", null, { min: 60 }),
+    ];
+    assert.equal(read(runs, false).checksMovedAt, T0 + 60 * 60_000);
+    assert.equal(read(runs).checksMovedAt, null, "draft");
+    assert.equal(read(GREEN, false).checksMovedAt, null, "全部通った");
+    const failed = [check("check", "failure", { min: 5 }), check("pr-title", "success"), REVIEW];
+    assert.equal(read(failed, false).checksMovedAt, T0 + 6 * 60_000);
+    const updated_at = new Date(T0 + 7 * 60_000).toISOString();
+    const statuses = [{ context: "ci/x", state: "pending", creator: { login: "x" }, updated_at }];
+    assert.equal(readChecks({ check_runs: GREEN, statuses }).checksMovedAt, T0 + 7 * 60_000);
   });
 
   it("Mergify と、オーケストレーターの App のチェックは、落ちていても待っていても数えない", () => {
@@ -92,7 +145,8 @@ describe("draft の間に数える、設定に無いチェック", () => {
     const title = [check("check", "success"), check("pr-title", "failure"), REVIEW];
     assert.equal(read(title).bodyOnly, true);
     assert.equal(read([...title, check("scan", "failure")]).bodyOnly, false);
-    assert.equal(read([...title, check("scan", "failure")], false).bodyOnly, true);
+    const queued = [...title, queue(null, "In merge queue"), check("scan", "failure")];
+    assert.equal(read(queued, false).bodyOnly, true, "列に入っている間");
   });
 });
 

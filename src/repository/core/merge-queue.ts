@@ -48,6 +48,13 @@ export const mayUseTrunk = (check: string | undefined): boolean => mergeQueueOf(
 export const isQueueCheck = (name: unknown, queue: MergeQueue | null): boolean =>
   queue !== null && name === queue.check;
 
+/**
+ * 列に入っているか。Mergify は、列に入った時に列のチェックを始め、マージするか外れると終える（条件を待つ間は neutral で終わっている）。
+ * 列のチェックを付けないツール（none）では分からないので、入っていないと読む
+ */
+export const inQueue = (check: { status: string | null } | undefined): boolean =>
+  check !== undefined && check.status !== "completed";
+
 /** null は、列で待っている・列に入っていない・読まない理由で外れた */
 export function queueExit(
   title: string | null | undefined,
