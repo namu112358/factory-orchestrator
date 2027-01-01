@@ -123,10 +123,24 @@ describe("重なり", () => {
     assert.equal(holds(["docs/runbooks/live.md"], ["docs/runbooks/live.md"]), true);
   });
 
+  it("ファイルの置き場の表だけか、設計の文書と合わせた重なりは止めない。ほかのファイルも重なれば止める", () => {
+    const layout = "docs/layout.md";
+    const doc = "docs/design/director.md";
+    assert.equal(holds([layout], [layout]), false);
+    assert.equal(holds([layout, doc], [layout, doc]), false);
+    assert.equal(holds([layout, "src/a.ts"], [layout, "src/b.ts"]), false);
+    assert.equal(holds([layout, "src/a.ts"], [layout, "src/a.ts"]), true);
+    assert.equal(holds([layout, "AGENTS.md"], [layout, "AGENTS.md"]), true);
+    assert.equal(holds(["docs/layout.md.txt"], ["docs/layout.md.txt"]), true, "名前の頭だけ同じ");
+  });
+
   it("片方がディレクトリなら、狭いほうのパスで軽いかを決める", () => {
     const doc = "docs/design/director.md";
     assert.equal(holds(["docs/"], [doc]), false);
     assert.equal(holds([doc], ["docs/"]), false);
+    assert.equal(holds(["docs/"], ["docs/layout.md"]), false);
+    assert.equal(holds(["docs/layout.md"], ["docs/"]), false);
+    assert.equal(holds(["docs/"], ["docs/layout.md", "docs/jobs/fix.md"]), true);
     assert.equal(holds(["docs/"], ["docs/design/"]), false);
     assert.equal(holds(["docs/design/"], ["docs/design/"]), false);
     assert.equal(holds(["docs/"], ["docs/"]), true);
