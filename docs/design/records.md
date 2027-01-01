@@ -72,7 +72,7 @@ PR とその版（頭の commit）を実体の表に、チェックとレビュ�
 
 ## CI の時間の合計（`check_day_totals`・`check_first_ends`・`check_totaled`）
 
-30 日たった `check_results` の行を消しても、`queries/ci-runner-time.sql` の 8 週の答えが変わらないように、答えに要る分だけを D1 に残します（`migrations/0094_check_totals.sql`）。毎日 0 時（UTC）の毎時の仕事が入れます（`src/reconcile/check-totals.ts`）。
+30 日たった `check_results` の行を消しても、`queries/ci-runner-time.sql` の 8 週の答えが変わらないように、答えに要る分だけを D1 に残します（`migrations/20270101124736_check_totals.sql`）。毎日 0 時（UTC）の毎時の仕事が入れます（`src/reconcile/check-totals.ts`）。
 
 | 表                 | 1 行                      | 何のためか                                                                                                 |
 | ------------------ | ------------------------- | ---------------------------------------------------------------------------------------------------------- |
