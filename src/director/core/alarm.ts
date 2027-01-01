@@ -22,15 +22,20 @@ export type AlarmInput = {
   draining: boolean;
   /** 書けない状態から戻った印がある */
   catchUp: boolean;
+  /** チェックの判定の頼みを、次に積み直す時刻（アラームのたびに先へ進むので、failed のときも待たせない） */
+  checkRetry: number | null;
 };
 
 const earlier = (next: number | null, at: number): number =>
   next === null ? at : Math.min(next, at);
 
+export const earliest = (a: number | null, b: number | null): number | null =>
+  b === null ? a : earlier(a, b);
+
 /** 見直しと再通知の早い方。失敗の後は、どちらも見ずに RETRY_MS 後 */
 function plannedAt(i: AlarmInput, retry: number): number | null {
   if (i.failed) return retry;
-  return i.remind === null ? i.nextDue : earlier(i.nextDue, i.remind);
+  return earliest(i.nextDue, i.remind);
 }
 
 /** 残った記録（送り待ち・送っていない知らせ）を書き直す時刻 */
@@ -48,9 +53,8 @@ function leftoverAt(i: AlarmInput, retry: number): number | null {
  */
 export function nextAlarmAt(i: AlarmInput): number | null {
   const retry = i.now + i.retryMs;
-  let next = plannedAt(i, retry);
-  const leftover = leftoverAt(i, retry);
-  if (leftover !== null) next = earlier(next, leftover);
+  let next = earliest(plannedAt(i, retry), i.checkRetry);
+  next = earliest(next, leftoverAt(i, retry));
   // flush が上限で止めたなら、続きをすぐ書く
   if (i.draining) next = earlier(next, i.now + i.drainMs);
   // 書けない状態から戻った印があれば、すぐのアラームで読み直す（読み直しが失敗した回は RETRY_MS 後）
