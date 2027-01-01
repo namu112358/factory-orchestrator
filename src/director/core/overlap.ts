@@ -78,14 +78,16 @@ const MIGRATIONS = "migrations/";
 
 /**
  * Approve 待ちの相手を待たないときに、それでも待たせるファイル。null なら、Approve 待ちの相手でも待つ
- * （「レビューする対象」が「不可逆のみ」でない・PROTECTED_PATHS を読み切れない）
+ * （「レビューする対象」が「不可逆のみ」でなく、待っている Issue に AFK も効かない・PROTECTED_PATHS を読み切れない）。
+ * away: 待っている Issue に AFK が効くか（台帳を読むので、答えが替わるときだけ引く）
  */
 export function relaxedFor(
   scope: ReviewScope | undefined,
   protection: Protection,
+  away: () => boolean,
 ): Protection | null {
   const unsure = protection.unread !== undefined || protection.unreadable.length > 0;
-  if (scope !== "irreversible" || unsure) return null;
+  if (unsure || (scope !== "irreversible" && !away())) return null;
   return { ...protection, paths: [...GUARDED_PATHS, ...protection.paths] };
 }
 

@@ -11,17 +11,12 @@ import { deliver } from "./support/attended.ts";
 import { Factory } from "./support/factory.ts";
 import { HOUR, MIN } from "./support/inputs.ts";
 import { approvable, checks, fires, GO, label, PR, pullOf, SHA } from "./support/plan-flow.ts";
-import { startEachTestClean } from "./support/records.ts";
+import { leave, startEachTestClean } from "./support/records.ts";
 
 const ISSUE = 23041;
 const OTHER = 23042;
 
 startEachTestClean();
-
-const leave = (login: string, since: number, until: number | null = null) =>
-  env.DB.prepare("INSERT INTO afk (login, since, until) VALUES (?, ?, ?)")
-    .bind(login, since, until)
-    .run();
 
 /** マイグレーションを当てる前と同じに、表の無い間に流す */
 async function withoutTable<T>(run: () => Promise<T>): Promise<T> {
@@ -143,6 +138,24 @@ describe("AFK の間に、土台と衝突した PR", () => {
     await f.advance(10 * HOUR);
     await f.settle();
     expect(asked(f), "突き合わせを待たない").toBe(1);
+  });
+
+  it("同じファイルを触る、AFK の人の実装は、置いた PR を待たずに始まる。ほかの人の実装は待つ", async () => {
+    const f = await Factory.create("live");
+    await leave("dev-a", f.now);
+    f.github.files.set(PR(HELD), [{ filename: "src/a.ts", status: "modified" }]);
+    await conflicted(f);
+    for (const [issue, login] of [
+      [ISSUE, "dev-a"],
+      [OTHER, "dev-b"],
+    ] as const) {
+      f.github.bodies.set(issue, "## 触るファイルの見積もり\n\n- `src/a.ts`\n");
+      await begin(f, issue, [login]);
+    }
+    expect(await f.planOf(HELD)).toMatchObject({ phase: "approve-wait" });
+    expect(asked(f), "衝突は直していない").toBe(0);
+    expect([fires(f, ISSUE).length, fires(f, OTHER).length]).toEqual([1, 0]);
+    expect((await f.planOf(OTHER))?.overlapWith).toContain(HELD);
   });
 
   it("AFK でない人の PR・Approve の要らない PR・ほかの App の答えの PR は、今までどおり直す", async () => {

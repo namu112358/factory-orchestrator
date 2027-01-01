@@ -377,12 +377,12 @@ export function parseList<T extends string | number>(raw: string | null): T[] | 
   }
 }
 
-/** 触るファイルの重なりを数える台帳と、数える時刻。relaxed: core/overlap.ts の relaxedFor */
+/** 触るファイルの重なりを数える台帳と、数える時刻。relaxed: 待っている Issue ごとの、core/overlap.ts の relaxedFor */
 export type TouchLedgers = {
   sql: PlanSql;
   pulls: PullLedger;
   now: number;
-  relaxed: Protection | null;
+  relaxed: (waiting: number) => Protection | null;
 };
 
 /** 動いている Issue（除く Issue のほか）と、開いている会話の PR の触るファイル（core/overlap.ts）。会話の PR は、Approve 待ちかが台帳で分からない */
