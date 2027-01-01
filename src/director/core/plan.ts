@@ -45,7 +45,7 @@ import {
 import type { Observed, ObservedPull } from "../../github/core/observe.ts";
 import { readies, attendedStep, drivenByAi, handsOff } from "./attended.ts";
 import { currentPull } from "./current-pull.ts";
-import { releasedNow, waitOfEnd } from "./end-wait.ts";
+import { countsAsTold, releasedNow, waitOfEnd } from "./end-wait.ts";
 import { gateWork, initialState, selectToStart } from "./gate.ts";
 import { handover } from "./handover.ts";
 import { LABEL_SINK, type Sink, type Stake, type Write, writesOf } from "./label-of.ts";
@@ -147,8 +147,8 @@ const UNLOCKS: Readonly<Record<WaitReason, ((row: WaitRow, now: Now) => boolean)
   missing: (_, n) => signalled(n.flags),
   "pr-missing": (_, n) => n.pull !== null,
   // 頭の commit が替わった（Mergify が列に入れ直す）・PR が開いていない・直しが要る（failed）・チェックが止まった（halted）。
-  // pending では解かない: 開き直すと CI が同じ頭で走り直すので、pending で解くと、通った後に同じ頭では出し直されず、
-  // 黙って Approve 待ちで止まる。列のテストで落ちただけで、頼む直しが無い間も解かない（解くと、同じ頭では出し直されず黙って止まる）
+  // pending では解かない: 開き直すと CI が同じ頭で走り直すので、pending で解くと、通った後に同じことをもう一度知らせる。
+  // 列のテストで落ちただけで、頼む直しが無い間も解かない（解くと、人待ちを出しては解くのをくり返す）
   reopened: (row, n) =>
     headChanged(row, n.pull) || (!queueStuck(n.runs, n.pull) && noLongerPassing(n.pull)),
   // 頭が替わっただけでは解かない: 動かし直し（requeue.ts）が頭を替え続けるので、替わるたびに解くと、知らせを繰り返す
@@ -307,7 +307,8 @@ type Ended = Facts & { work: readonly RunRow[]; last: RunRow | null };
 
 /** 最後の回が期限切れ: 出し直すか、人待ち */
 function expiredPhase({ runs, pull, now, raise }: Ended, last: RunRow): Partial_ | null {
-  if (last.end !== "expired") return null;
+  // PR が検査とレビューを通っていれば、出し直さない（担当者か枠を待つ間に人が push して通ると、要らない回が起動する）
+  if (last.end !== "expired" || (passed(pull) && pull?.conflictPending !== true)) return null;
   if (expiredTail(runs) >= MAX_EXPIRED) return raise("expired", last.run, last.sha);
   // AI が作った PR がもう閉じていれば、閉じた PR に向けて出し直さない。人が解いた後は「7.」へ進む
   if (pull?.state === "closed") return closedPullWait(pull, raise);
@@ -521,7 +522,8 @@ function raiser({
     };
     if (UNLOCKS[reason]?.(row, view)) return null;
     const same = (w: WaitRow) => w.reason === reason && w.run === run && w.sha === sha;
-    const alike = waits.filter((w) => w.unfinished !== true);
+    // 回の終わり方から来た人待ち（run を持つ）は、自動で解けた後も出し直さない（終わった回の終わり方は、もう変わらない）
+    const alike = waits.filter((w) => w.unfinished !== true && (run !== null || countsAsTold(w)));
     if (alike.some((w) => same(w) && (w.releasedAt !== null || w === current))) return null;
     const kind = WAIT_KIND[reason];
     // 理由のラベルがもう付いていれば（Routine が先に付けた）、書き終えたものとする（オーケストレーターは書かないので、書き終えた時刻が来ない）。

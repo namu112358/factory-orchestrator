@@ -40,3 +40,25 @@ export const releasedNow = <W extends { releasedAt: number | null }>(
   current: W | null,
   now: number,
 ): W[] => waits.map((w) => (w === current ? { ...w, releasedAt: now } : w));
+
+/** 台帳の人待ちの行（plan.ts の WaitRow） */
+export type Release = {
+  labelWrittenAt: number | null;
+  releasedAt: number | null;
+  labelClearedAt: number | null;
+  answeredAt?: number | null;
+};
+
+/**
+ * 人が解いた行か。人が解くのは、書き終えた理由のラベルを外したときなので、解いた時刻と外し終えた時刻が同じになる（plan.ts の
+ * unwait の labelCleared）。自動で解いた行は、オーケストレーターが後からラベルを外す
+ */
+const freedByHuman = (w: Release): boolean =>
+  (w.answeredAt ?? null) !== null ||
+  (w.labelWrittenAt !== null && w.labelClearedAt === w.releasedAt);
+
+/**
+ * 人に知らせたと数える行か（解いていないか、人が解いた）。自動で解けた行は数えない: 原因が同じ頭で戻ったとき、数えると、
+ * だれにも知らされずに止まる
+ */
+export const countsAsTold = (w: Release): boolean => w.releasedAt === null || freedByHuman(w);
