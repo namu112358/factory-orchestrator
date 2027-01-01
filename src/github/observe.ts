@@ -7,8 +7,10 @@ import { RequestError } from "@octokit/request-error";
 import type { Naming } from "../repository/core/naming.ts";
 import type { GithubClient } from "./client.ts";
 import {
+  awaitsOnlyApproval,
   countedHead,
   leftChecks,
+  maybeHeld,
   maybeLeft,
   maybeReady,
   readAttended,
@@ -37,7 +39,7 @@ import type { OnRateLimit } from "./core/rate-limit.ts";
 import { pageRows } from "./core/schema.ts";
 import { estimateOfIssue, pullFilesOf } from "./core/touches.ts";
 import { withFindings } from "./findings-read.ts";
-import { hasNextPage, ReadError, type ReadOutcome, readAllRows } from "./read-rows.ts";
+import { hasNextPage, ReadError, readKind, type ReadOutcome, readAllRows } from "./read-rows.ts";
 import type { ReadTokenEnv } from "./read-token.ts";
 import { repositoryClient, type RepositoryClient as Reader } from "./repository-client.ts";
 
@@ -89,22 +91,6 @@ function lastPage(link: string | undefined): number | null {
   }
   return null;
 }
-
-// 前から順に見る（PR のレビューの道は /pulls も含むので、/reviews を先に）
-const READ_KINDS = [
-  "check-runs",
-  "statuses",
-  "reviews",
-  "files",
-  "compare",
-  "events",
-  "graphql",
-  "pulls",
-] as const;
-
-/** 読めなかった答えの種類（トークンに足りない権限を、記録から見分ける）。route は Octokit の道の形なので、番号と commit は入らない */
-const readKind = (path: string): string =>
-  READ_KINDS.find((kind) => path.includes(`/${kind}`)) ?? "issues";
 
 function failedOutcome({ status, headers }: NonNullable<RequestError["response"]>): ReadOutcome {
   // 読む権限のあるリポジトリで消された Issue は 410
@@ -459,35 +445,56 @@ type AttendedFrom = Via & {
   knownGates: readonly string[];
   wasReady: (sha: string) => boolean;
   isWriter: (login: string) => Promise<WriterAnswer>;
+  /** 担当者（今読んだもの）に AFK が効くか */
+  isAway: (assignees: readonly string[]) => boolean;
   wantFiles: boolean;
   touchSha: string | null;
 };
+
+type Asking = { naming: Naming; from: AttendedFrom; reader: Reader; count: { calls: number } };
+type SeenPull = { observed: Observed; detail: string | null };
 
 /** Ready の後に、通っていないチェックが残っているか（チェックと commit status をページごとに 1 回読む） */
 async function readLeft(
   observed: Observed & { pull: ObservedPull },
   naming: Naming,
   reader: Reader,
-): Promise<{ observed: Observed; detail: string | null }> {
+): Promise<SeenPull> {
   const { checks, detail } = await readAllChecks(observed.pull, reader);
   const pull = { ...observed.pull, ...leftChecks(checks, naming) };
   return { observed: { ...observed, pull }, detail };
 }
 
-/** 会話で進めた draft の PR を、Ready にしてよいか（チェックと commit status（ページごとに 1 回）とレビュー（1 回）と、権限を聞いた回数だけ読む） */
-async function readReady(
-  observed: Observed,
-  naming: Naming,
-  { isWriter, wasReady, knownGates }: AttendedFrom,
-  { reader, count }: { reader: Reader; count: { calls: number } },
-): Promise<{ observed: Observed; detail: string | null }> {
-  if (maybeLeft(observed)) return readLeft(observed, naming, reader);
-  if (!maybeReady(observed, wasReady)) return { observed, detail: null };
-  const { pull } = observed;
-  const { reads, detail } = await readPullDetail(pull, knownGates, reader);
-  const { writers, asked } = await askReviewWriters(reads.reviews, pull, naming, isWriter);
+/** チェックと commit status（ページごとに 1 回）とレビュー（1 回）と、権限を聞いた回数だけ読む */
+async function readVerdict(pull: ObservedPull, { naming, from, reader, count }: Asking) {
+  const { reads, detail } = await readPullDetail(pull, from.knownGates, reader);
+  const { writers, asked } = await askReviewWriters(reads.reviews, pull, naming, from.isWriter);
   count.calls += asked;
-  const readiness = readyToReview({ ...reads, writers }, pull.headSha, naming);
+  return { reads: { ...reads, writers }, detail };
+}
+
+/** AFK の間に衝突した PR が、持ち主の Approve だけを待っているか。読めなければ、待っていないものとして、今までどおり直す */
+async function readHeld(observed: Observed, pull: ObservedPull, ask: Asking): Promise<SeenPull> {
+  try {
+    const { reads, detail } = await readVerdict(pull, ask);
+    const awaitsApproval = awaitsOnlyApproval(reads, pull, ask.naming);
+    return { observed: { ...observed, pull: { ...pull, awaitsApproval } }, detail };
+  } catch (error) {
+    if (!(error instanceof ReadError) || error.outcome === "rate-limited") throw error;
+    return { observed, detail: error.message };
+  }
+}
+
+/** 会話で進めた PR の姿に、チェックとレビューで決まることを足す（AFK の間の衝突・Ready の後の残り・draft を Ready にしてよいか） */
+async function readReady(observed: Observed, ask: Asking): Promise<SeenPull> {
+  const { naming, from, reader } = ask;
+  if (maybeHeld(observed) && from.isAway(observed.assignees))
+    return readHeld(observed, observed.pull, ask);
+  if (maybeLeft(observed)) return readLeft(observed, naming, reader);
+  if (!maybeReady(observed, from.wasReady)) return { observed, detail: null };
+  const { pull } = observed;
+  const { reads, detail } = await readVerdict(pull, ask);
+  const readiness = readyToReview(reads, pull.headSha, naming);
   const { ready, unfinished, waiting } = readiness;
   const attended = { quietAt: null, ready, unfinished };
   return { observed: { ...observed, pull: { ...pull, ...waiting, attended } }, detail };
@@ -505,7 +512,7 @@ async function readAttendedTouch(
   return { counted: true, files: await readFiles({ number: pr, headSha }, reader) };
 }
 
-/** 会話で進めた PR の今の姿を読む（1 回。Ready にしうる draft ならチェックとレビューも、Ready の後ならチェックも、頭が替わっていれば変更ファイルも読む） */
+/** 会話で進めた PR の今の姿を読む（1 回。Ready にしうる draft ならチェックとレビューも、Ready の後ならチェックも、AFK の間の衝突ならチェックとレビューも、頭が替わっていれば変更ファイルも読む） */
 export function readAttendedPull(
   env: ReadEnv,
   pr: number,
@@ -525,7 +532,7 @@ export function readAttendedPull(
         observed,
       };
     }
-    const seen = await readReady(observed, naming, from, { reader, count });
+    const seen = await readReady(observed, { naming, from, reader, count });
     const attendedTouch = await readAttendedTouch(data, { pr, naming, from }, reader);
     return { outcome: "ok", calls: count.calls, ...seen, attendedTouch };
   });

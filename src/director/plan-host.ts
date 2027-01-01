@@ -104,8 +104,11 @@ export type PlanHost = {
   owners(): OwnerStore;
   /** 起動を待たせるなら、担当者の付け替えを待つ期限か、口が空くいちばん早い時刻（待たせないなら null） */
   fireHold(issue: number, work: FireWork, now: number): number | null;
-  /** その Issue に効いている AFK（見直しの前に D1 から読んだ控えで決める）。効かなければ null */
-  afk(issue: number, now: number): AfkNow | null;
+  /**
+   * その Issue に効いている AFK（見直しの前に D1 から読んだ控えで決める）。効かなければ null。assignees は、台帳に写す前の、今読んだ
+   * 担当者（無ければ台帳のもの）
+   */
+  afk(issue: number, now: number, assignees?: readonly string[]): AfkNow | null;
   pulls(): PullLedger;
   /** その Issue で前に使った回の番号のいちばん大きいもの（台帳を作るとき、起動する回をこれより上にする） */
   runFloor(issue: number): number;
