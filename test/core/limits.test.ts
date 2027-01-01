@@ -3,7 +3,6 @@ import { describe, it } from "node:test";
 
 import { parseLimitChange } from "../../src/console/core/limits.ts";
 import { ATTENDED_QUIET_MS } from "../../src/director/core/attended.ts";
-import { ATTENDED_HEAD_MS, ATTENDED_PULL_MS } from "../../src/director/core/overlap.ts";
 import { MAX_CONFLICT_RECHECKS, planSettings } from "../../src/director/core/plan-ledger.ts";
 import { DEFAULT_FIRE_BUDGET } from "../../src/dispatch/core/fire-budget.ts";
 import LIMITS from "../../src/flow/core/limits.json" with { type: "json" };
@@ -146,38 +145,26 @@ it("起動の回数・突き合わせの網・管理画面で選べる数が、�
   assert.equal(asked(11), null);
 });
 
+// ATTENDED_HEAD_MS・ATTENDED_PULL_MS の数は、test/core/overlap.test.ts が確かめる
 it("見直しと GitHub の読みの上限が、移す前と同じ", () => {
-  assert.deepEqual(
-    {
-      MAX_CONFLICT_RECHECKS,
-      ATTENDED_HEAD_MS,
-      ATTENDED_PULL_MS,
-      ATTENDED_QUIET_MS,
-      INSTALLATION_PAGES,
-      STALE_SESSION_MS,
-      AUTO_SPLIT_WAIT_MS,
-    },
-    {
-      MAX_CONFLICT_RECHECKS: 5,
-      ATTENDED_HEAD_MS: 24 * 60 * MIN,
-      ATTENDED_PULL_MS: 72 * 60 * MIN,
-      ATTENDED_QUIET_MS: 30 * MIN,
-      INSTALLATION_PAGES: 10,
-      STALE_SESSION_MS: 3 * 24 * 60 * MIN,
-      AUTO_SPLIT_WAIT_MS: 5 * MIN,
-    },
-  );
+  assert.equal(MAX_CONFLICT_RECHECKS, 5);
+  assert.equal(ATTENDED_QUIET_MS, 30 * MIN);
+  assert.equal(INSTALLATION_PAGES, 10);
+  assert.equal(STALE_SESSION_MS, 3 * 24 * 60 * MIN);
+  assert.equal(AUTO_SPLIT_WAIT_MS, 5 * MIN);
   assert.match(staleSessionComment(), /^3 日のあいだ/mu);
   assert.match(REVIEW_THREADS_QUERY, /comments\(first: 100\)/u);
-  const { readsPerHour, autoPickPerDay } = planSettings({});
+  const unset = [planSettings({}), planSettings({}, "wide")];
   assert.deepEqual(
-    [readsPerHour, autoPickPerDay, planSettings({}, "wide").autoPickPerDay],
-    [null, null, null],
+    unset.map((s) => [s.readsPerHour, s.autoPickPerDay]),
+    [
+      [null, null],
+      [null, null],
+    ],
   );
 });
 
-// 定数を外に出していないものと、Worker の殻にあるもの
-it("見直しと GitHub の読みの残りの上限は、定義の数で比べる", () => {
+it("定数を外に出していない上限と、Worker の殻にある上限は、定義の数で比べる", () => {
   const expected = {
     "read-attempts": 3,
     "reviews-per-alarm": 20,
@@ -188,9 +175,6 @@ it("見直しと GitHub の読みの残りの上限は、定義の数で比べ�
     "read-page": 100,
     "split-children": 8,
   };
-  const values = new Map(LIMITS.limits.map((l) => [l.id, l.value]));
-  assert.deepEqual(
-    Object.fromEntries(Object.keys(expected).map((id) => [id, values.get(id)])),
-    expected,
-  );
+  const values = Object.fromEntries(LIMITS.limits.map((l) => [l.id, l.value]));
+  assert.deepEqual({ ...values, ...expected }, values);
 });

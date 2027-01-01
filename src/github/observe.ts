@@ -295,7 +295,7 @@ async function askReviewWriters(
  */
 async function readReopenEvents(row: PullRow, { client, repo }: Reader): Promise<unknown[]> {
   const route = "GET /repos/{owner}/{repo}/issues/{issue_number}/events";
-  const params = { ...repo, issue_number: row.number, per_page: PER_PAGE };
+  const params = { ...repo, issue_number: row.number, per_page: 100 };
   const first = await client.request(route, params);
   const events: unknown[] = pageRows(first.data);
   const last = lastPage(first.headers.link);
