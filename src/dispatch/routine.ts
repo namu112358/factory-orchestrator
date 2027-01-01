@@ -92,7 +92,8 @@ async function claimUnlessPaused(
  * merge_mode: 慎重型（hitl）か自律型（hotl）か。迷ったときに、人に聞くか AI が決めるかを分ける（docs/jobs/doubt.md）。
  * approval_kinds: 今の設定で持ち主の Approve を待つ区分。merge_mode では「レビューする対象」の段を見分けられないので、問いと解説を付けるかはこれで決める（docs/jobs/approve.md）。
  * explainer: `/done` の pull_request で explainer（図解の解説）を受けられる印。知らない版は、知らない項目の付いた `/done` を断るので、手順書はこれを見てから送る。
- * accepts_remaining: `/done` の remaining を受けられる印。残りの中身は、別の名前（remaining）で渡せるように空けてある。
+ * accepts_remaining: `/done` の remaining を受けられる印。
+ * remaining: 分けた PR の続きの実装なら、前の回が残した分（形は `/done` の remaining と同じ。続きでなければ無い）。
  * pair: 2 体で実装してよいか。設定と仕事だけで決め、Issue のラベル（pair:*）は手順書が読む（docs/design/routines.md の「2 体で実装する設定」）。
  * pr_creator: app なら、Routine は PR を作らず、`/done` の pull_request で渡す（オーケストレーターの App が作る。src/dispatch/core/open-pull.ts）。
  */
@@ -170,6 +171,7 @@ function workOf(
     pr_creator: prCreator(env as Env & OpenPullEnv),
     explainer: true,
     accepts_remaining: true,
+    ...(result.remaining ? { remaining: result.remaining } : {}),
     // draft でも直さないチェックは、Ready の判定と同じ一覧から渡す（docs/jobs/fix.md）
     tools: {
       ...claimTools(naming),

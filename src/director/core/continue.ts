@@ -4,6 +4,7 @@
  */
 import { ownedPaths } from "../../dispatch/core/codeowners.ts";
 import { type Protection, protectedFiles } from "../../dispatch/core/protected-paths.ts";
+import type { AutoLine } from "../../flow/core/flow.ts";
 import { humanHeld, labelFlags } from "../../flow/core/labels.ts";
 import { inCriteria, reduced, type Remaining, sameScope } from "../../flow/core/remaining.ts";
 import { heavier, inAutoScope } from "../../flow/core/triage.ts";
@@ -11,7 +12,7 @@ import type { AuthorTrust } from "../../github/core/observe.ts";
 import { readMarkdown } from "../../slack/core/fences.ts";
 
 /** 人が合図を付けてから、自動で続ける回数の上限（PR は合わせて 3 本） */
-const MAX_CONTINUES = 2;
+export const MAX_CONTINUES = 2;
 
 /** 自動で始めてよい上限を広げても、続きは人に聞く */
 const ALWAYS_ASK = "risk:critical";
@@ -47,6 +48,8 @@ export type ContinueFacts = {
   /** .github/CODEOWNERS の本文。ファイルが無ければ空、読めなければ null */
   codeowners: string | null;
   protection: Protection;
+  /** 自動で始めてよい上限（flow/core/auto-stage.ts の autoLineOf） */
+  line: AutoLine;
 };
 type Known = ContinueFacts & { remaining: Remaining };
 
@@ -64,9 +67,9 @@ function offScope({ remaining, started, now }: Known): boolean {
   return !sameScope(readMarkdown(started.body ?? ""), lines) || !inCriteria(lines, remaining);
 }
 
-const tooHeavy = ({ started, now }: Known): boolean =>
+const tooHeavy = ({ started, now, line }: Known): boolean =>
   now.labels.includes(ALWAYS_ASK) ||
-  !inAutoScope(now.labels) ||
+  !inAutoScope(now.labels, line) ||
   heavier(now.labels, started.labels);
 
 function guardsTouched({ remaining: { files }, codeowners, protection }: Known): boolean {
@@ -101,8 +104,10 @@ const WAITS = [
   ["limit", ({ continued }: Known) => continued >= MAX_CONTINUES],
 ] as const;
 
+export type ContinueWait = (typeof WAITS)[number][0] | "no-remaining";
+
 /** 人を待つ場合のどれに当たるか。どれにも当たらず、続けてよければ null */
-export function continueWait(facts: ContinueFacts) {
+export function continueWait(facts: ContinueFacts): ContinueWait | null {
   const { remaining } = facts;
   if (remaining === null) return "no-remaining";
   return WAITS.find(([, waits]) => waits({ ...facts, remaining }))?.[0] ?? null;

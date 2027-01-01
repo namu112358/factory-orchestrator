@@ -62,6 +62,7 @@ import {
 import { checksOver, green, halted, headChanged, noLongerPassing, passed } from "./pull-state.ts";
 import { fixWait, makesPull, queueStuck, reasonMark } from "./reassess.ts";
 import { type Requested, requeueStep, type RequeueWrite } from "./requeue.ts";
+import { type Close, continuedPhase, heldResume, type Resume, resumes } from "./resume.ts";
 import { markPassed, reached, type RunPassed, settledPull } from "./run-passed.ts";
 import { sinceOpened } from "./since-opened.ts";
 
@@ -202,7 +203,7 @@ export type PlanAction =
   | { type: "unwait"; issue: number; labelCleared: boolean }
   | { type: "label-cleared"; issue: number; since: number }
   | { type: "see-head"; issue: number; pr: number; sha: string }
-  | { type: "close"; issue: number }
+  | Close
   | { type: "ready"; issue: number; pr: number; sha: string; review: boolean }
   | RequeueWrite
   | { type: "tell"; issue: number; missing: string[] }
@@ -238,6 +239,7 @@ export type PlanOptions = {
   adding?: readonly string[];
   /** 合図の無い Issue も自動のリファインメントで拾うか（flow/core/auto-stage.ts の autoRefines）。切なら、拾った待ちも、起動する前なら外れる */
   autoRefine?: boolean;
+  resume?: Resume;
   /** 枠を持っていない（担当者が空か、もう待ちの番）ので、出し直し・起こし直しも関門を通す */
   slotless?: boolean;
 };
@@ -331,16 +333,19 @@ type PullFacts = Facts & {
   lastMade: RunRow | null;
   headSeenAt: number;
   signalled: boolean;
+  resume: Resume | undefined;
 };
 
 /**
  * AI の回が作った PR がマージされ、Issue が開いたまま（PR の本文が Refs など）: 起動せず、仕事のまとまりを終える。
  * next:implement が今の姿から外れたのを見てから台帳のまとまりを閉じる（外れる前に閉じると、残った合図を新しいまとまりの
  * 着手の合図と読んでしまう）。外し終えたときは、写しを書き終えたところで閉じる（plan-ledger.ts の readyCleared）。
- * 先に人待ち pr-merged に入れて人に知らせる。人が解いた後は、同じ回・頭では出し直さず、下の終わり方へ進む
+ * 先に人待ち pr-merged に入れて人に知らせる。人が解いた後は、同じ回・頭では出し直さず、下の終わり方へ進む。
+ * 分けた PR の残りを続けてよければ（resume）、人待ちに入れない
  */
 function mergedPhase(e: PullFacts, head: string): Partial_ {
   const waited = e.raise("pr-merged", e.lastMade?.run ?? null, head);
+  if (waited && e.resume === "go" && e.signalled) return continuedPhase(e.issue, e.now);
   if (waited) return { ...waited, stake: "merged" };
   return {
     phase: "human-driven",
@@ -371,14 +376,14 @@ function pullFactPhase(e: PullFacts): Partial_ | null {
   return pullPhase(e.runs, e.waits, pull, e.headSeenAt, e.now, raise);
 }
 
-type NextFacts = Pick<Ended, "runs" | "last" | "raise"> & {
-  flags: LabelFlags;
-  autoRefine: boolean;
-  obs: Observed;
-};
+type Starts = { autoRefine: boolean; resume: Resume | undefined };
+type NextFacts = Pick<Ended, "runs" | "last" | "raise"> &
+  Starts & {
+    flags: LabelFlags;
+    obs: Observed;
+  };
 
-/** 「8.」の判定 */
-function nextPhase({ runs, last, raise, flags, autoRefine, obs }: NextFacts): Partial_ {
+function startPhase({ runs, last, raise, flags, autoRefine, obs }: NextFacts): Partial_ {
   // 今の PR でなくても、見えている PR があれば、新しい Issue ではない
   const fresh = runs.length === 0 && obs.pull === null;
   const next = nextWork(flags, last, autoRefine && fresh, obs.labels);
@@ -386,6 +391,9 @@ function nextPhase({ runs, last, raise, flags, autoRefine, obs }: NextFacts): Pa
   const waited = last === null ? null : raise("missing", last.run, null);
   return waited ?? { phase: "human-driven" };
 }
+
+/** 「8.」の判定 */
+const nextPhase = (next: NextFacts): Partial_ => heldResume(next) ?? startPhase(next);
 
 /**
  * 解いた後にまだ外し終えていない理由のラベル（clearing）は、自動で付けたものとして読む（人が止めたと読まない）。
@@ -547,7 +555,7 @@ function currentRun(o: {
   return { ...live, runs: marked.runs, holdingDue: taken.holdingDue, actions };
 }
 
-function derive(ledger: Ledger, obs: Observed, now: number, autoRefine: boolean): Derived {
+function derive(ledger: Ledger, obs: Observed, now: number, starts: Starts): Derived {
   const issue = obs.issue;
   const acts: PlanAction[] = [];
   const result = (d: Partial_): Derived => ({
@@ -621,11 +629,12 @@ function derive(ledger: Ledger, obs: Observed, now: number, autoRefine: boolean)
     lastMade,
     headSeenAt,
     signalled: f.implement,
+    resume: starts.resume,
   });
   if (fact) return result(fact);
 
   // 8. 次の仕事
-  return result(nextPhase({ runs, last, raise, flags: f, autoRefine, obs }));
+  return result(nextPhase({ runs, last, raise, flags: f, obs, ...starts }));
 }
 
 /** 起こし直した回数。宛先違いで断られた回は、着手していないので数えない（人が解いてからも動かなければ、もう一度起こす） */
@@ -729,7 +738,8 @@ export function plan(ledger: Ledger, obs: Observed, now: number, options: PlanOp
   // この見直しで書き足すラベルは、付いたものとして決める（書くことの差分は、本当の今の姿 obs と比べる）
   const adding = (options.adding ?? []).filter((l) => !obs.labels.includes(l));
   const seen: Observed = adding.length === 0 ? obs : { ...obs, labels: [...obs.labels, ...adding] };
-  const derived = derive(ledger, seen, now, autoPick(options, obs));
+  const starts = { autoRefine: autoPick(options, obs), resume: options.resume };
+  const derived = derive(ledger, seen, now, starts);
   const all = requeued(attendedStep(derived, seen, ledger, now), ledger, obs, now);
   // 止めた待ちは job を持たないので、起動せず、関門の枠も取らない。前提が閉じても、この Issue の出来事は届かないので、
   // src/dispatch/dependents.ts が見直しに積む（前提を外したときは src/github/core/dependencies-event.ts）。取りこぼしは毎時の突き合わせが拾う
@@ -771,7 +781,8 @@ const resting = (p: Plan): boolean => p.phase === "fix-wait" && p.job === null;
 
 function turnOf(p: Plan): Turn {
   if (p.phase === "done") return "done";
-  if (p.job !== null) return "waiting";
+  // 残りを続けると決めた見直しは、起動が次の見直しになるだけなので、人の番と数えない
+  if (p.job !== null || resumes(p.actions)) return "waiting";
   if (AI_PHASES.has(p.phase)) return "ai";
   return OUTSIDE_PHASES.has(p.phase) || resting(p) ? "outside" : "human";
 }

@@ -122,6 +122,7 @@ export type AuthorTrust = "trusted" | "outside" | "unverified";
  * splitOrigin: 分割で作った子の、元の Issue を書いた人の信頼（split.ts の splitOriginOf）
  * linkedPull: 枝の形に合わない、同じリポジトリの枝の開いた PR のうち、本文の閉じる言葉でこの Issue を指す、いちばん新しいもの
  * （linked.ts。linked-read.ts の needsLinkedRead のときだけ読む。読まなかった・無ければ null か無い）
+ * codeowners: 向き先のブランチの CODEOWNERS の本文（ファイルが無ければ空。読む権限が無ければ null。読まなければ無い）
  */
 export type Observed = {
   issue: number;
@@ -138,6 +139,7 @@ export type Observed = {
   splitOrigin?: SplitOrigin | null;
   linkedPull?: number | null;
   body?: string | null;
+  codeowners?: string | null;
 };
 
 const STATUS_CATEGORIES = ["backlog", "planned", "started", "completed", "not_planned"] as const;

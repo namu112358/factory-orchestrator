@@ -1,3 +1,4 @@
+import { CODEOWNERS_PATHS } from "../dispatch/core/pull-risk.ts";
 import {
   gatesMissing,
   type Observed,
@@ -17,6 +18,7 @@ import { quietAtOf } from "./core/attended.ts";
 import { linkedWant, noRunsYet } from "./core/next-work.ts";
 import type { PlanSettings } from "./core/plan-ledger.ts";
 import type { Ledger } from "./core/plan.ts";
+import { mayContinue } from "./plan-continue.ts";
 import { knownGates } from "./plan-gates.ts";
 import type { PlanHost } from "./plan-host.ts";
 import { issueRow } from "./plan-store.ts";
@@ -120,6 +122,8 @@ export class PlanObserve {
 
   private readIssue(issue: number, started: number): Promise<ObservedRead> {
     const { host } = this;
+    const row = issueRow(host.sql, issue);
+    const resumes = mayContinue(host.sql, row);
     return readObserved(
       host.env() as unknown as ReadEnv,
       issue,
@@ -131,9 +135,10 @@ export class PlanObserve {
         knownGates: knownGates(host.sql, started),
         isWriter: (name) => host.isWriter(name),
         wantFiles: this.wantFiles(issue),
-        touchSha: issueRow(host.sql, issue)?.touch_sha ?? null,
+        touchSha: row?.touch_sha ?? null,
         askAuthor: this.askAuthor(issue),
-        askAnyAuthor: this.engine.settings().stage === "wide",
+        askAnyAuthor: resumes || this.engine.settings().stage === "wide",
+        codeownersPaths: resumes ? CODEOWNERS_PATHS : undefined,
         wantLinked: linkedWant(this.engine.load(issue)),
         onRateLimit: (rate, source) => this.engine.sawRateLimit(rate, source),
       },

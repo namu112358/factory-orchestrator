@@ -6,6 +6,7 @@ import { RequestError } from "@octokit/request-error";
 
 import type { Naming } from "../repository/core/naming.ts";
 import type { GithubClient } from "./client.ts";
+import { readCodeowners } from "./codeowners-read.ts";
 import {
   countedHead,
   leftChecks,
@@ -35,6 +36,7 @@ import {
 import type { OnRateLimit } from "./core/rate-limit.ts";
 import { pageRows } from "./core/schema.ts";
 import { estimateOfIssue, pullFilesOf } from "./core/touches.ts";
+import { ReadError, type ReadOutcome } from "./read-error.ts";
 import type { ReadTokenEnv } from "./read-token.ts";
 import { repositoryClient, type RepositoryClient as Reader } from "./repository-client.ts";
 
@@ -63,7 +65,7 @@ type AttendedTouch = { counted: boolean; files: ObservedTouch["files"] };
 
 /** 読んだ答え。outcome が ok でなければ observed は null。ok の detail は、読めずに飛ばしたものの記録 */
 export type ObservedRead = {
-  outcome: "ok" | "not-found" | "failed" | "rate-limited" | "skipped";
+  outcome: ReadOutcome;
   detail: string | null;
   calls: number;
   observed: Observed | null;
@@ -103,18 +105,6 @@ const READ_KINDS = [
 /** 読めなかった答えの種類（トークンに足りない権限を、記録から見分ける）。route は Octokit の道の形なので、番号と commit は入らない */
 const readKind = (path: string): string =>
   READ_KINDS.find((kind) => path.includes(`/${kind}`)) ?? "issues";
-
-class ReadError extends Error {
-  readonly outcome: ObservedRead["outcome"];
-  /** 読む権限が無い（上限の 403 は含まない） */
-  readonly denied: boolean;
-
-  constructor(message: string, outcome: ObservedRead["outcome"], denied = false) {
-    super(message);
-    this.outcome = outcome;
-    this.denied = denied;
-  }
-}
 
 function failedOutcome({
   status,
@@ -570,6 +560,7 @@ type ObservedFrom = {
   touchSha?: string | null;
   askAuthor?: boolean;
   askAnyAuthor?: boolean;
+  codeownersPaths?: readonly string[] | undefined;
   wantLinked?: "signal" | "any" | null;
   onRateLimit?: OnRateLimit;
 };
@@ -601,6 +592,8 @@ async function readAround(
       observed: null,
     };
   const touch = await readTouch(issueJson, row, from, reader);
+  const paths = row?.state === "open" ? undefined : from.codeownersPaths;
+  if (paths) observed.codeowners = await readCodeowners(paths, naming.baseBranch, reader);
   return { outcome: "ok", detail, calls: count.calls, observed, touch };
 }
 
@@ -619,6 +612,7 @@ async function readAround(
  * askAuthor（自動のリファインメントで拾う設定）なら、PR の無い、自動で拾いうる Issue を書いた人のうち、内の人にも bot にも
  * 見えない人の権限も isWriter で聞く（core の authorToAsk。答えは Observed.authorTrust）
  * askAnyAuthor（段階が「広い」）なら、自動で進める上限を決めるために、拾いうる Issue でなくても聞く
+ * codeownersPaths（分けた PR の残りを続けるかを決めうる見直し）なら、開いた PR が無いときに CODEOWNERS を読む（見つかるまで 1 つ 1 回）
  * wantLinked（AI の実装の回がまだ無い）なら、閉じる言葉でこの Issue を指す人の PR を、開いた PR の一覧で読む（readLinked。
  * 答えは Observed.linkedPull）
  * onRateLimit には、答え（失敗も）ごとに、読みのトークンの枠の残りと、その出所を渡す（トークンを作る呼び出しは別の枠なので渡さない）

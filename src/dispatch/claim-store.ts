@@ -1,5 +1,6 @@
 import type { SqlExec } from "../d1/sql-meter.ts";
 import type { AutoLine } from "../flow/core/flow.ts";
+import type { Remaining } from "../flow/core/remaining.ts";
 import { START_DEADLINE_MS } from "../flow/core/rules.ts";
 import type { DoneOutcome, Job } from "../flow/core/types.ts";
 import type { RunDone } from "../github/core/pulls.ts";
@@ -32,6 +33,8 @@ export type ClaimResult =
       attendedRef?: string | null;
       /** 自動で進める上限の線（前の版のオーケストレーターの答えには無い） */
       autoLine?: AutoLine;
+      /** 分けた PR の続きの実装なら、前の回が残した分 */
+      remaining?: Remaining | null;
     };
 
 /**
@@ -109,6 +112,8 @@ type ClaimStoreHost = {
   ): void;
   runOwner(issue: number): string | null;
   autoLine(issue: number): AutoLine;
+  /** 続きの実装の回に渡す残り（続きでなければ null） */
+  carried(issue: number): Remaining | null;
   accountRest(): AccountRestStore;
   pulls(): PullLedger;
   /** 取った回が、まだ今の回か（`/owner`） */
@@ -340,16 +345,17 @@ export class ClaimStore {
     );
     // 取る知らせが来た（そのアカウントの休みを解く・続いた期限切れを数え直す）
     this.host.accountRest().runResolved(input.issue, input.run, "claimed", now);
-    return { claimed: true, job, token, ...this.workRefs(input.issue) };
+    return { claimed: true, job, token, ...this.workRefs(input.issue, job) };
   }
 
-  private workRefs(issue: number) {
+  private workRefs(issue: number, job: Job) {
     const pulls = this.host.pulls();
     return {
       owner: this.host.runOwner(issue),
       pullRef: pulls.openPullRef(issue),
       attendedRef: pulls.unboundRef(issue)?.ref ?? null,
       autoLine: this.host.autoLine(issue),
+      remaining: job === "implement" ? this.host.carried(issue) : null,
     };
   }
 
@@ -376,7 +382,7 @@ export class ClaimStore {
       input.run,
       tokenHash,
     );
-    return { claimed: true, job: held.job, token, ...this.workRefs(input.issue) };
+    return { claimed: true, job: held.job, token, ...this.workRefs(input.issue, held.job) };
   }
 
   /** 札のハッシュが、その回のいちばん新しい起動のものか（宛先違いの知らせ。札は使ったことにしない） */

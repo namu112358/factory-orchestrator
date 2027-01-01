@@ -3,7 +3,7 @@ import { autoLineOf, type AutoStage } from "../flow/core/auto-stage.ts";
 import type { AutoLine } from "../flow/core/flow.ts";
 import { interactiveNote, researchedNote } from "../flow/core/interactive-note.ts";
 import { handsOver } from "../flow/core/triage.ts";
-import type { Job } from "../flow/core/types.ts";
+import type { Action, Job } from "../flow/core/types.ts";
 import { wideNote } from "../flow/core/wide-note.ts";
 import type { Observed } from "../github/core/observe.ts";
 import { refinedIn } from "./core/next-work.ts";
@@ -68,8 +68,15 @@ export function notePassed(
   );
 }
 
-/** 整えか調査の回の終わりに、オーケストレーターが書く決まった文 */
-export function noteBody(head: IssueRow, ledger: Ledger, run: number): string {
+/** 整えか調査の回の終わりの決まった文のコメント（その回に 1 回だけ。答えたら印を消す） */
+export function closingNote(sql: PlanSql, head: IssueRow, ledger: Ledger): Action | null {
+  const { issue, note_run: run } = head;
+  if (run === null) return null;
+  sql.exec("UPDATE plan_issues SET note_run = NULL WHERE issue = ?", issue);
+  return { type: "comment", issue, run, body: noteBody(head, ledger, run) };
+}
+
+function noteBody(head: IssueRow, ledger: Ledger, run: number): string {
   if (head.wide_run === run) return wideNote(run);
   const researched = ledger.runs.find((r) => r.run === run)?.end === "researched";
   return researched ? researchedNote(run) : interactiveNote(run);

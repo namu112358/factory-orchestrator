@@ -256,5 +256,11 @@ export type Action =
     }
   /** 実装の札を付けた人を、Issue の担当者にする（src/flow/core/person.ts の handoffOf）。at: 頼んだ時刻（前の版が積んだ頼みには無い） */
   | { type: "assign"; issue: number; login: string; at?: number }
-  /** 整えの回が refined-interactive、調査の回が researched で終えたとき、1 回だけ書く */
-  | { type: "comment"; issue: number; run: number; body: string };
+  /** 整えの回が refined-interactive、調査の回が researched で終えたときと、分けた PR の残りを続けるか決めたとき（note）、1 回だけ書く */
+  | {
+      type: "comment";
+      issue: number;
+      run: number;
+      body: string;
+      note?: "continued" | "continue-held";
+    };

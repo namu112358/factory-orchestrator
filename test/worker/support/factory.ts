@@ -25,6 +25,7 @@ import type { Delivery, FireOutcome, FireResult } from "../../../src/director/co
 import type { Director } from "../../../src/director/director.ts";
 import { type AssignRequest, assignRequestOf } from "../../../src/dispatch/core/assign.ts";
 import {
+  commentRequestOf,
   type FireRequest,
   type LabelSync,
   type ReadyRequest,
@@ -228,7 +229,7 @@ export class Factory {
             else if (a.type === "comment")
               this.statusQueue.push({
                 ...common,
-                body: { kind: "comment", issue: a.issue, run: a.run, body: a.body },
+                body: commentRequestOf(a),
               });
             else
               this.syncQueue.push({

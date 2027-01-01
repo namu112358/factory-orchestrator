@@ -52,7 +52,7 @@ GitHub の時刻（チェックの `completed_at` など）と Worker の時計�
 | `type:epic`・`type:spike`・`type:kaizen` | 人。`type:epic` は、認めた分割でも付く                                                                                                                              | 実装しない Issue と示すとき                                                                                |
 | `pair:use`・`pair:skip`                  | 人だけ                                                                                                                                                              | 2 体で実装するかを Issue ごとに決めるとき（[routines.md](routines.md) の「2 体で実装する設定」）           |
 
-オーケストレーターが番として書くラベルは、`state:working` と `state:needs-*` だけです（`state:needs-*` は人と Routine も付け、人が外すと続く）。`next:*` は、ほかの場面では読むだけにします。例外は、整えの回が終わったら整えの回が決めた進め方（`refined` なら `next:implement`・`refined-interactive` なら `next:human`）を 1 度だけ書く（Issue #353）ことと、調査の回が `researched` で終わったら `next:human` を 1 度だけ書くことと、分割で作った子に `next:refine` を付けることと、`next:refine` をリファインメントを始めたときに外す（頼みを受け取った印）ことと、Issue が閉じたら `next:*` を全部外す（仕事のまとまりの終わり。Issue #155）ことと、AI の回が作った PR がマージされて Issue が開いたままなら `next:implement` を外す（人待ち `pr-merged` の間も外す。仕事のまとまりの終わり。Issue #147・#310）ことと、リファインメントの見立てを確定するときに `risk:*`・`effort:*`・`priority:*` を書くこと（下の「見立ての確定」）です。合図は今の姿のラベルだけで読みます。人が進め方を替えるときは、付けてから外します（外す → 付けるの順だと、間に合図の無い姿が見え、足りないものの人待ちになりうる）。`next:human` と `next:implement` が並んだら、人が進めるほうが勝ちます。`next:human` と `next:refine` も同じですが、整えか調査の回が付けた `next:human` が残ったまま人が `next:refine` を足したときだけは、オーケストレーターが `next:human` を 1 度外し、整え直しに進めます。整えか調査の回が付けたことと、`next:refine` の無い姿で付いていたことを台帳に控えて（`handed_back`）見分け、`next:human` が一度でも外れたら控えを消すので、その後に人が付けた `next:human` は止めたままにします。控えはラベルの出来事でなく見直しで見た姿で進めるので、見直しの間の数秒のうちに人が `next:human` を外して付け直すと見分けられません。逆に、その回が終わった直後の見直しより先に足した `next:refine` は頼みと読まず、付け直すまで動かしません。
+オーケストレーターが番として書くラベルは、`state:working` と `state:needs-*` だけです（`state:needs-*` は人と Routine も付け、人が外すと続く）。`next:*` は、ほかの場面では読むだけにします。例外は、整えの回が終わったら整えの回が決めた進め方（`refined` なら `next:implement`・`refined-interactive` なら `next:human`）を 1 度だけ書く（Issue #353）ことと、調査の回が `researched` で終わったら `next:human` を 1 度だけ書くことと、分割で作った子に `next:refine` を付けることと、`next:refine` をリファインメントを始めたときに外す（頼みを受け取った印）ことと、Issue が閉じたら `next:*` を全部外す（仕事のまとまりの終わり。Issue #155）ことと、AI の回が作った PR がマージされて Issue が開いたままなら `next:implement` を外す（人待ち `pr-merged` の間も外す。仕事のまとまりの終わり。Issue #147・#310。分けた PR の残りを自動で続けるときだけは、次の着手の合図として残す）ことと、リファインメントの見立てを確定するときに `risk:*`・`effort:*`・`priority:*` を書くこと（下の「見立ての確定」）です。合図は今の姿のラベルだけで読みます。人が進め方を替えるときは、付けてから外します（外す → 付けるの順だと、間に合図の無い姿が見え、足りないものの人待ちになりうる）。`next:human` と `next:implement` が並んだら、人が進めるほうが勝ちます。`next:human` と `next:refine` も同じですが、整えか調査の回が付けた `next:human` が残ったまま人が `next:refine` を足したときだけは、オーケストレーターが `next:human` を 1 度外し、整え直しに進めます。整えか調査の回が付けたことと、`next:refine` の無い姿で付いていたことを台帳に控えて（`handed_back`）見分け、`next:human` が一度でも外れたら控えを消すので、その後に人が付けた `next:human` は止めたままにします。控えはラベルの出来事でなく見直しで見た姿で進めるので、見直しの間の数秒のうちに人が `next:human` を外して付け直すと見分けられません。逆に、その回が終わった直後の見直しより先に足した `next:refine` は頼みと読まず、付け直すまで動かしません。
 
 | 状態の名前（`Phase`）                | 番のラベル（`labelOf`）                            |
 | ------------------------------------ | -------------------------------------------------- |
@@ -133,12 +133,23 @@ Routine が動いている間に人が止めたら（`state:needs-*` を付け�
 
 ## 分けた PR の残り
 
-1 つの Issue を何本かの PR に分けた回が、同じ Issue で続ける分を `/done` の `remaining` で送り、オーケストレーターが台帳（`plan_issues.remaining`）に置きます（形は `src/flow/core/remaining.ts`）。続きを自動で始める材料で、今は置くだけです（Issue #2174）。
+1 つの Issue を何本かの PR に分けた回が、同じ Issue で続ける分を `/done` の `remaining` で送り、オーケストレーターが台帳（`plan_issues.remaining`）に置きます（形は `src/flow/core/remaining.ts`）。その PR がマージされ、人を待つ場合（`src/director/core/continue.ts`）のどれにも当たらなければ、人に聞かずに次の実装を始めます（Issue #2174）。
+
+- 続けるときは、`next:implement` を残したまま仕事のまとまりを閉じ、次の見直しで新しい合図として読む。人が付け直したときと同じ道なので、枠・前提・触るファイルの重なりがそのまま効き、同じマージがもう一度届いても続きは 1 つだけになる。
+- 人がマージの前に `next:implement` を外していたら続けない。人が `pr-merged` を解いた後も、続けるかを決め直さない。
+- 自動で続けるのは、人が合図を付けてから 2 回まで。数え直すのは、`pr-merged` に入ったか、`next:implement` が外れたのを見たとき。ほかの人待ちでは数え直さない。人が何もしなくても解ける人待ちがあり、そこで数え直すと、上限が効かなくなるため。
+- 始めたときの控えは、自動の続きでは替えない。続きのたびに替えると、少しずつ重くなった見立てや書き換えを見逃すため。同じ理由で、起動を待つ間も判定し直し、当たれば起動せずに `pr-merged` に入れる。
+- 「受入条件」は、見出しのすぐ下の行だけを読む。`### 前の版` のように残した古い条件と、今の条件を分けた小見出しを、名前から見分けられないため。小見出しで分けた Issue では、続けずに人を待つ。
+- 判定に使う CODEOWNERS と書いた人の権限は、残りがあり、開いた PR が無い見直しでだけ読む。CODEOWNERS を一時的に読めなければ、見直しごとやり直す。
+- 続けたことも、続けずに人を待つ理由も、Issue に 1 回コメントする（残りを送らなかった回では、今までと変わらないので書かない）。理由は `GET /state` の `plan[].continueWait` にも出す。続けたときは、人がすることが無いので DM を送らない。
+- 続けた回数と費用は `queries/auto-continues.sql`（見直しの記録の `actions` の `continued` から数える）。
+
+置き方の決まり:
 
 - 文章の `leftovers` から推し量らない。別の Issue にする仕事や人の判断も混ざり、続けてよいかを機械で決められないため。
 - 直しの回（`fixed`）が何も送らなければ、前の残りのままにする。CI やレビューだけを直す回は残りを知らないため。形の合わないものを送ってきたら消す。古い残りで続けるより、人を待つ側に倒す。
 - 実装を起動したときに消す。前の PR の残りを、新しい PR のものと読まないため。
-- 始めたときの Issue の本文とラベル（`started_body`・`started_labels`）は、仕事のまとまりで最初の実装を起動したときだけ控える。出し直しのたびに控えると、途中の書き換えや見立ての変化が基準になり、見逃すため。
+- 始めたときの Issue の本文とラベル（`started_body`・`started_labels`）は、人が合図を付けた後の最初の実装を起動したときだけ控える。出し直しのたびに控えると、途中の書き換えや見立ての変化が基準になり、見逃すため。
 
 ## 大きい Issue の分割
 
@@ -410,7 +421,7 @@ CodeQL の既定の設定は、PR を開いた push で解析が始まらない�
 ### AI の回の後のラベル（Issue #147）
 
 - 理由のラベルを書かない人待ち（人が止めた・足りないもの）と人が進めているは、台帳にこの仕事のまとまりの回があれば、作業中に自動で書いた `state:working` を外す。台帳に回が無ければ、人が付けたものとして触らない。
-- AI の回が作った PR がマージされ、Issue が開いたままなら、まず人待ち `pr-merged`（`state:needs-help`）に入れて人に知らせる（Issue #310。起動しない・`next:implement` と `state:working` を外す・Issue は閉じない・台帳のまとまりは閉じない。自動では解かない）。人が Issue を閉じたら終わり。人が `state:needs-help` を外したら解き、同じ回・頭の commit では出し直さず、仕事のまとまりを終える。人がすることは `src/flow/core/flow.json` の `waits` の `pr-merged`、テストは `test/core/plan-310.test.ts`。`next:implement` を外し終えたとき（ラベルの写しを書き終えたとき。`src/director/core/plan-ledger.ts` の `readyCleared`。Issue #155）か、外れたのを見た見直しで台帳のまとまりを閉じ、人が着手の合図を付け直したら新しいまとまりとして始める（外し終えた後に付け直した `next:implement` は、もう一度外さない）。
+- AI の回が作った PR がマージされ、Issue が開いたままなら、まず人待ち `pr-merged`（`state:needs-help`）に入れて人に知らせる（分けた PR の残りを自動で続けるときは入れない。上の「分けた PR の残り」。Issue #310。起動しない・`next:implement` と `state:working` を外す・Issue は閉じない・台帳のまとまりは閉じない。自動では解かない）。人が Issue を閉じたら終わり。人が `state:needs-help` を外したら解き、同じ回・頭の commit では出し直さず、仕事のまとまりを終える。人がすることは `src/flow/core/flow.json` の `waits` の `pr-merged`、テストは `test/core/plan-310.test.ts`。`next:implement` を外し終えたとき（ラベルの写しを書き終えたとき。`src/director/core/plan-ledger.ts` の `readyCleared`。Issue #155）か、外れたのを見た見直しで台帳のまとまりを閉じ、人が着手の合図を付け直したら新しいまとまりとして始める（外し終えた後に付け直した `next:implement` は、もう一度外さない）。
 - Issue が閉じたら（終わり）、`next:refine`・`next:implement`・`next:human` を外す（閉じた Issue に進め方のラベルを残さない。開き直したら、人が合図を付け直す。Issue #155）。
 - 形と表は上の「状態の名前とラベル」、テストは `test/core/plan-147.test.ts` と `test/worker/plan-engine-pulls.test.ts` にあります。
 

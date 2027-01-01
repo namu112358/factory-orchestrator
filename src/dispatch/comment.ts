@@ -6,7 +6,7 @@ import { writeOnce, writeTokenFor } from "./github-call.ts";
 import { failedCall, notConfigured, REPOSITORY, type WriteOutcome } from "./write.ts";
 
 /**
- * Issue にコメントを書く頼みを受ける（refined-interactive・researched の決まった文・範囲の外にした仕事の知らせ）。影のときは、書かずに、書くはずだった
+ * Issue にコメントを書く頼みを受ける（refined-interactive・researched の決まった文・範囲の外にした仕事の知らせ・残りを続けるかの知らせ）。影のときは、書かずに、書くはずだった
  * 中身を残して捨てる。同じ Issue・回・種類のコメントを、もう書いていれば（comment_writes）書かない（同じ回で 2 回書かない）。
  * 上限と 5xx は遅らせて受け直し、ほかの失敗はあきらめる。結果は D1 の comment_writes に残す。ほかの処理は止めない
  */
@@ -61,8 +61,8 @@ export async function handleComment(
   } else message.ack();
 }
 
-/** 種類の列を足さずに、同じ回の決まった文のコメントと見分けるための、行の id の頭 */
-const LEFTOVERS_ID = "leftovers:";
+/** 種類の列を足さずに、同じ回のほかの種類のコメントと見分けるための、行の id の頭（refined-interactive などの決まった文では空） */
+const idHead = (note: CommentRequest["note"]): string => (note === undefined ? "" : `${note}:`);
 
 async function recordComment(
   env: Env,
@@ -84,7 +84,7 @@ async function recordComment(
     )
       .bind(
         row.repository,
-        `${row.note === "leftovers" ? LEFTOVERS_ID : ""}${crypto.randomUUID()}`,
+        `${idHead(row.note)}${crypto.randomUUID()}`,
         row.issue,
         row.run,
         row.result,
@@ -104,19 +104,15 @@ async function commentWritten(
   repository: string,
   request: CommentRequest,
 ): Promise<boolean> {
+  // UUID に `:` は無いので、頭の無い種類は `:` の無い行だけを見る
+  const head = idHead(request.note);
   try {
     const row = await env.DB.prepare(
       `SELECT 1 AS found FROM comment_writes
        WHERE repository = ? AND issue = ? AND run = ? AND result = 'written'
-         AND (id LIKE ?) = ? LIMIT 1`,
+         AND substr(id, 1, instr(id, ':')) = ? LIMIT 1`,
     )
-      .bind(
-        repository,
-        request.issue,
-        request.run,
-        `${LEFTOVERS_ID}%`,
-        request.note === "leftovers" ? 1 : 0,
-      )
+      .bind(repository, request.issue, request.run, head)
       .first();
     return row !== null;
   } catch (error) {

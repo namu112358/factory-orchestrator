@@ -460,7 +460,7 @@ PR の中身を読んで危なさを分ける役を、リポジトリごとの�
 
 `explainer` は、`/done` の `pull_request` で `explainer` を受けられる印です。`pull_request` は知らない項目があると断るので、手順書は、この印を見てから送ります（印の無い古い Worker に送ると、PR を作れなくなる）。
 
-`accepts_remaining` は、`/done` の `remaining`（分けた PR の残り。[director.md](director.md) の「分けた PR の残り」）を受けて持てる印です。前の版は黙って捨てるので、送る側が見分けるために置きます。
+`accepts_remaining` は、`/done` の `remaining`（分けた PR の残り。[director.md](director.md) の「分けた PR の残り」）を受けて持てる印です。前の版は黙って捨てるので、送る側が見分けるために置きます。分けた PR の続きの実装では、前の回が残した分を、同じ形の `remaining` で答えに足します。
 
 `merge_mode` は、迷ったときの進め方（`hitl` は慎重型・`hotl` は自律型）です。台帳の `MERGE_MODE`（[console.md](console.md) の「レビューする対象を選ぶ」）が `all`・`behavior` なら `hitl`、`high-risk`・`irreversible` なら `hotl` にします。前の版の手順書を読む回にも通じるように、新しい値はそのまま渡しません。それだけでは `high-risk` と `irreversible`、`all` と `behavior` を見分けられないので、今の設定で待つ区分の一覧を `approval_kinds` で渡します。手順書は、これを見て、承認の問いと解説を付けるかを決めます。`auto_scope` は、自動で進める危険度と手間の上限（`src/flow/core/flow.json` の `scope.auto`。段階が「広い」なら `scope.wide`。[director.md](director.md) の「見立ての確定」）です。整えの回は、これを線に、実装に回すか人に渡すかを決めます。実装の回は、コードを読んで見立て直したときに、付いているラベルより重く、この上限も超えていれば、PR を作らずに `blocked` で止まります（Issue #614）。手順の文に値を写さず、答えで渡します（対象のリポジトリには `flow.json` が無いため）。
 
