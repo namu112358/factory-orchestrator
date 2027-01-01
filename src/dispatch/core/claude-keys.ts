@@ -1,3 +1,5 @@
+import { limitMs } from "../../flow/core/limits.ts";
+
 /**
  * Claude API のキーが使えなかった理由。
  * refused: ほかの理由で断られたが、同じ問いが次のキーでは通った（問いの誤りと同じ 400 で断られ、文でも見分けられないもの）
@@ -6,9 +8,9 @@ type KeyFailure = "bad-key" | "billing" | "spend-limit" | "rate-limited" | "refu
 
 export type KeyTrouble = { failure: KeyFailure; restMs: number };
 
-const HOUR_MS = 60 * 60 * 1000;
+const REST_MS = limitMs("claude-key-rest");
 /** Retry-After の無い 429 */
-const SHORT_REST_MS = 60 * 1000;
+const SHORT_REST_MS = limitMs("claude-key-short-rest");
 
 const TIER_LIMIT = "enforced_spend_limit_reached";
 /** Claude API の符号ではなく、文から見分けたときに使う値 */
@@ -43,13 +45,13 @@ export type ClaudeError = { status: number | null; code: string | null; retryAft
  */
 export function keyTrouble({ status, code, retryAfter }: ClaudeError): KeyTrouble | null {
   if (status === null || !isRefusal(status)) return null;
-  if (isSpendLimit(code)) return { failure: "spend-limit", restMs: HOUR_MS };
+  if (isSpendLimit(code)) return { failure: "spend-limit", restMs: REST_MS };
   return status === 429
     ? {
         failure: "rate-limited",
         restMs: retryAfter === null ? SHORT_REST_MS : retryAfter * 1000,
       }
-    : { failure: BY_STATUS[status] ?? "refused", restMs: HOUR_MS };
+    : { failure: BY_STATUS[status] ?? "refused", restMs: REST_MS };
 }
 
 /** どのキーでも駄目だったとき、待てば通るもの（回数の上限）があれば、それを全体の結果にする */
