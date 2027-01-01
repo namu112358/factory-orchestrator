@@ -58,6 +58,14 @@ describe("作り直しの行", () => {
       newPr: MADE,
     });
   });
+
+  it("更新の番号は、元の PR が違っても 1 つの通しで進む", async () => {
+    const f = await Factory.create("live");
+    await director(f).beginRemake(source(ISSUE));
+    const second = await director(f).beginRemake({ ...source(OTHER), pr: SOURCE + 10 });
+    expect(second.rev).toBe(2);
+    expect(await director(f).moveRemake(SOURCE, { stage: "reopening" })).toMatchObject({ rev: 3 });
+  });
 });
 
 describe("作り直しを終えたとき", () => {

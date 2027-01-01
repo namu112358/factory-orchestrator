@@ -7,6 +7,7 @@ import {
   underway,
 } from "./core/remake.ts";
 import { parseList, type PlanSql } from "./plan-store.ts";
+import type { PlanEngine } from "./plan.ts";
 
 /** 終えた行も消さない（閉じた PR は開き直せるので、承認を待たせ続ける） */
 export function initRemakeTable(sql: PlanSql): void {
@@ -30,23 +31,19 @@ const remakeOf = ({ new_pr, issues, ...row }: RemakeRow): Remake => ({
   newPr: new_pr,
 });
 
-type RemakeHost = {
-  /** オーケストレーターの数える包み */
-  sql: PlanSql;
-  /** Issue をすぐ見直しに積む */
-  review(issue: number, now: number): void;
-};
-
 /** トランザクションは張らない（呼ぶ側の RPC の口が張る） */
 export class RemakeStore {
-  private readonly host: RemakeHost;
+  private readonly sql: PlanSql;
+  private readonly planner: () => Pick<PlanEngine, "signal">;
 
-  constructor(host: RemakeHost) {
-    this.host = host;
+  /** sql は、オーケストレーターの数える包み */
+  constructor(sql: PlanSql, planner: () => Pick<PlanEngine, "signal">) {
+    this.sql = sql;
+    this.planner = planner;
   }
 
   private rows(where: string, ...bindings: unknown[]): Remake[] {
-    return this.host.sql
+    return this.sql
       .exec<RemakeRow>(
         `SELECT pr, branch, base, sha, issues, stage, new_pr, rev FROM remakes WHERE ${where}`,
         ...bindings,
@@ -62,7 +59,7 @@ export class RemakeStore {
   /** いちばん新しい更新の番号 */
   private latest(): number {
     const last = "SELECT COALESCE(MAX(rev), 0) AS rev FROM remakes";
-    return this.host.sql.exec<{ rev: number }>(last).one().rev;
+    return this.sql.exec<{ rev: number }>(last).one().rev;
   }
 
   /** 途中の行。古い順 */
@@ -82,7 +79,7 @@ export class RemakeStore {
       newPr: null,
       rev: this.latest() + 1,
     };
-    this.host.sql.exec(
+    this.sql.exec(
       `INSERT INTO remakes (pr, branch, base, sha, issues, stage, rev, started_at, updated_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       row.pr,
@@ -104,7 +101,7 @@ export class RemakeStore {
     const after = before && movedTo(before, to);
     if (after === null) return null;
     const row = { ...after, rev: this.latest() + 1 };
-    this.host.sql.exec(
+    this.sql.exec(
       "UPDATE remakes SET stage = ?, new_pr = ?, rev = ?, updated_at = ? WHERE pr = ?",
       row.stage,
       row.newPr,
@@ -112,7 +109,8 @@ export class RemakeStore {
       now,
       pr,
     );
-    if (!underway(row)) for (const issue of row.issues) this.host.review(issue, now);
+    if (!underway(row))
+      for (const issue of row.issues) this.planner().signal(issue, "remade", true, now);
     return row;
   }
 }

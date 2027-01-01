@@ -60,12 +60,10 @@ import {
   type FireOutcome,
   type FireResult,
   type RecordStatement,
-  type Remake,
-  type RemakeMove,
-  type RemakeSource,
 } from "./contract.ts";
 import { nextAlarmAt } from "./core/alarm.ts";
 import { CheckWindows } from "./core/check-windows.ts";
+import type { Remake, RemakeMove, RemakeSource } from "./core/remake.ts";
 import { d1StatusOf } from "./d1-status.ts";
 import { D1WriteError, Outbox } from "./outbox.ts";
 import { knownGates } from "./plan-gates.ts";
@@ -176,7 +174,7 @@ export class Director extends DurableObject<Env> {
     this.outbox = Director.outboxOf(this);
     this.axiom = new AxiomCountStore(this.meter.sql);
     this.permissions = new ReviewerPermissions(this.meter.sql);
-    this.remakes = Director.remakesOf(this);
+    this.remakes = new RemakeStore(this.meter.sql, () => this.planner);
     initDirectorSchema(this.sql);
     this.planner.init();
     // 作り直された後の最初の呼び出し（アラームを含む）の前に、見直しの待ちに合うアラームを掛け直す
@@ -227,13 +225,6 @@ export class Director extends DurableObject<Env> {
       accountRest: () => self.accountRest,
       pulls: () => self.pulls,
       claimOwner: (claim) => claimOwnerOf(self.meter.sql, claim),
-    });
-  }
-
-  private static remakesOf(self: Director): RemakeStore {
-    return new RemakeStore({
-      sql: self.meter.sql,
-      review: (issue, now) => self.planner.signal(issue, "remade", true, now),
     });
   }
 
@@ -399,10 +390,7 @@ export class Director extends DurableObject<Env> {
 
   /** `GET /state` の `d1` */
   d1Status(): Promise<D1Status> {
-    return promiseOf(() => {
-      const { outboxLimit } = directorThrottleOf(this.scope.env);
-      return d1StatusOf({ health: this.d1Health, outbox: this.outbox }, outboxLimit, this.now());
-    });
+    return promiseOf(() => d1StatusOf(this.d1Health, this.outbox, this.scope.env, this.now()));
   }
 
   /**
