@@ -65,10 +65,6 @@ export type PlanView = {
   gateRetry: { tries: number; nextAt: number } | null;
 };
 
-/** `/claim` の答えの auto_scope に使う上限 */
-export const lineKept = (sql: PlanSql, issue: number): AutoLine =>
-  issueRow(sql, issue)?.auto_line ?? "auto";
-
 export const occupies = (turn: Turn, passed: boolean) =>
   turn === "ai" || (turn === "outside" && !passed);
 
@@ -203,13 +199,19 @@ export function ownerOf(sql: PlanSql, sessionIds: readonly string[]): OwnerAnswe
 }
 
 /** `/claim` で取った回（無ければ unknown）が、まだ今の回か */
-export function claimOwnerOf(
+function claimOwnerOf(
   sql: PlanSql,
   claim: { issue: number; run: number; outcome: string | null } | null,
 ): OwnerAnswer {
   if (!claim) return "unknown";
   return ownerOfRun(claim, issueRow(sql, claim.issue) ? loadLedger(sql, claim.issue) : null);
 }
+
+/** 取った回について、ClaimStore に渡す読み口。autoLine は `/claim` の答えの auto_scope に使う上限 */
+export const claimViews = (sql: PlanSql) => ({
+  claimOwner: (claim: Parameters<typeof claimOwnerOf>[1]): OwnerAnswer => claimOwnerOf(sql, claim),
+  autoLine: (issue: number): AutoLine => issueRow(sql, issue)?.auto_line ?? "auto",
+});
 
 export function waitingNowOf(sql: PlanSql, issue: number): boolean {
   return issueRow(sql, issue) !== null && waiting(loadLedger(sql, issue));
