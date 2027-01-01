@@ -284,13 +284,13 @@ export class PullLedger {
     );
   }
 
-  /** チェックが終わったら見直す番号（Issue のブランチの開いている PR なら Issue、author の会話で進めた draft の PR なら PR。ほかは null） */
+  /** チェックが終わったら見直す番号（Issue のブランチの開いている PR なら Issue、author の会話で進めた PR なら PR。ほかは null） */
   checkTarget(pr: number, author: string): number | null {
     return (
       this.sql
         .exec<{ target: number }>(
           `SELECT COALESCE(issue, pr) AS target FROM pulls WHERE pr = ? AND open = 1
-             AND (issue IS NOT NULL OR (draft = 1 AND LOWER(author) = LOWER(?)))`,
+             AND (issue IS NOT NULL OR LOWER(author) = LOWER(?))`,
           pr,
           author,
         )
@@ -324,20 +324,6 @@ export class PullLedger {
     return (
       this.sql.exec("SELECT 1 FROM pull_ready_heads WHERE pr = ? AND sha = ?", pr, sha).toArray()
         .length > 0
-    );
-  }
-
-  /** 開いている、Issue に結ばれない author の PR で、今の頭の変更ファイルをまだ読んでいないか */
-  unreadTouch(pr: number, author: string): boolean {
-    return (
-      this.sql
-        .exec(
-          `SELECT 1 FROM pulls WHERE pr = ? AND issue IS NULL AND open = 1 AND head_ref IS NOT NULL
-             AND head_sha IS NOT touch_sha AND (author IS NULL OR LOWER(author) = LOWER(?))`,
-          pr,
-          author,
-        )
-        .toArray().length > 0
     );
   }
 
