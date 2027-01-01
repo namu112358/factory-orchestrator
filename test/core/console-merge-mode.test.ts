@@ -117,6 +117,7 @@ describe("1 日に自動で始める数の上限", () => {
       assert.match(check(value, now, unchecked) ?? "", /支払い先/u, `${value} ${now}`);
     }
     assert.equal(check("high-risk", 21, unchecked), null, "減らす");
+    assert.equal(check("irreversible", 20, unchecked), null, "同じ数");
     assert.equal(
       check("irreversible", 20, { ...unchecked, per_day: null }),
       null,

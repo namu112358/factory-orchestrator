@@ -63,8 +63,7 @@ export function savedTarget(settings: string): SavedTarget & { malformed: boolea
   const value = saved["MERGE_MODE"] ?? null;
   const current = v.safeParse(target, value);
   const perDay = saved["AUTO_START_PER_DAY"];
-  // 本体の Worker（chosenReviewScope）と同じ読み方
-  const scope = value ? reviewScopeOf(approvalModeOf(value, saved["COSTS_CAPPED"])) : undefined;
+  const scope = reviewScopeOf(approvalModeOf(saved["MERGE_MODE"], saved["COSTS_CAPPED"]));
   const found = current.success ? current.output : (FORMER.get(value ?? "") ?? null);
   return {
     value,
