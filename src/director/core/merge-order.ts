@@ -13,21 +13,20 @@ type MergeOrder = { apart: number[]; groups: number[][] };
 const linked = (a: OrderedPull, b: OrderedPull): boolean =>
   a.below === b.pr || b.below === a.pr || overlapHolds(a.files, b.files, null);
 
+/** first につながる PR を left から抜き、1 つの組にする。足した PR につながるものも、続けて足す */
+function takeGroup(first: OrderedPull, left: Set<OrderedPull>): OrderedPull[] {
+  const group = [first];
+  for (const member of group) {
+    const more = [...left].filter((p) => linked(member, p));
+    for (const p of more) left.delete(p);
+    group.push(...more);
+  }
+  return group;
+}
+
 function grouped(pulls: readonly OrderedPull[]): OrderedPull[][] {
   const left = new Set(pulls);
-  const groups: OrderedPull[][] = [];
-  for (const first of pulls) {
-    if (!left.delete(first)) continue;
-    const group = [first];
-    // 足した PR につながるものも、続けて足す
-    for (const member of group) {
-      const more = [...left].filter((p) => linked(member, p));
-      for (const p of more) left.delete(p);
-      group.push(...more);
-    }
-    groups.push(group);
-  }
-  return groups;
+  return pulls.flatMap((first) => (left.delete(first) ? [takeGroup(first, left)] : []));
 }
 
 const bySize = (a: OrderedPull, b: OrderedPull): number =>
