@@ -240,19 +240,18 @@ async function readStatuses(sha: string, { client, repo }: Reader): Promise<unkn
   }
 }
 
-/** チェックの答えに、draft の間だけ数える commit status を足す。detail は、読めなかったことの記録 */
+/** チェックの答えに commit status を足す。detail は、読めなかったことの記録 */
 async function readAllChecks(
-  row: Pick<PullRow, "headSha" | "draft">,
+  row: Pick<PullRow, "headSha">,
   reader: Reader,
 ): Promise<{ checks: unknown; detail: string | null }> {
   const runs = { check_runs: withoutOwn(await readCheckRuns(row.headSha, reader), reader.appId) };
-  if (!row.draft) return { checks: runs, detail: null };
   const statuses = await readStatuses(row.headSha, reader);
   if (statuses === null) return { checks: runs, detail: STATUSES_DENIED };
   return { checks: { ...runs, statuses }, detail: null };
 }
 
-/** 頭の commit に付いたチェックと commit status。draft の PR の見直しと同じ読み方。読めなければ投げる */
+/** 頭の commit に付いたチェックと commit status。PR の見直しと同じ読み方。読めなければ投げる */
 export async function readHeadChecks(
   env: ReadEnv,
   headSha: string,
@@ -260,7 +259,7 @@ export async function readHeadChecks(
 ): Promise<{ checks: unknown; statusesRead: boolean }> {
   let read: Awaited<ReturnType<typeof readAllChecks>> | undefined;
   const { detail } = await reading(env, { fetcher, onRateLimit: undefined }, async (reader) => {
-    read = await readAllChecks({ headSha, draft: true }, reader);
+    read = await readAllChecks({ headSha }, reader);
     return { outcome: "ok", detail: read.detail, calls: 0, observed: null };
   });
   if (read === undefined) throw new Error(detail ?? "頭の commit のチェックを読めません");
@@ -587,7 +586,7 @@ async function readAround(
 
 /**
  * 1 つの Issue の今の姿を読む。Issue（1 回）・その Issue のブランチの PR（`head=` で絞って、ブランチの名前ごとに 1 回。既定の形なら
- * 1 回）と、開いた PR があれば頭の commit のチェック（100 件ごとに 1 回）とレビュー（1 回）。draft なら commit status も読む
+ * 1 回）と、開いた PR があれば頭の commit のチェック（100 件ごとに 1 回）とレビュー（1 回）と commit status
  * （100 件ごとに 1 回。権限が無ければ、数えずに detail に残す）。チェックが通った・設定の名前の CI のチェックがそろわないときは、
  * 土台と衝突しているかを PR 1 つの答えで読む（1 回。一覧の答えには無い。needsConflictRead）。列から外れた・門のチェックが欠けた PR が通っていれば、
  * 土台より遅れているかを比べる答えで読む（1 回。needsBehindRead）。`{login}` を含む形は、回の持ち主（from.logins）と

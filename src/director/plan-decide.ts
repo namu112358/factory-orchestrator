@@ -325,7 +325,7 @@ export class PlanDecide {
   ): { ledger: Ledger; p: Planned; waitingSince: number; pending: StatusLabel[] } {
     const ledger = this.engine.load(issue);
     const { others, owners } = gateInputs(this.sql, this.host, issue, now);
-    // 整えの回の終わりで書くラベル（1 度だけ。今の姿にあるものは書かない）。plan は、これを付いたものとして決める
+    // 整えか調査の回の終わりで書くラベル（1 度だけ。今の姿にあるものは書かない）。plan は、これを付いたものとして決める
     // （書き終える前の見直しでも、整えの後の待ちに進む）
     const pending = addingLeft(parseAdding(head.mode_add), observed.labels);
     const ownerHold = ownerHoldOf(this.host, issue, observed, now);
@@ -414,17 +414,14 @@ export class PlanDecide {
     return { labelsKey, labelsSeq };
   }
 
-  /** 整えの回の終わりの決まった文のコメント（その回に 1 回だけ。送ったら印を消す） */
+  /** 整えか調査の回の終わりの決まった文のコメント（その回に 1 回だけ。送ったら印を消す） */
   private sendNote(c: SendContext): Action | null {
-    const { issue, head, send } = c;
-    const noteAction: Action | null =
-      head.note_run === null
-        ? null
-        : { type: "comment", issue, run: head.note_run, body: noteBody(head, head.note_run) };
-    if (noteAction !== null) {
-      send(noteAction);
-      this.sql.exec("UPDATE plan_issues SET note_run = NULL WHERE issue = ?", issue);
-    }
+    const { issue, head, ledger, send } = c;
+    const run = head.note_run;
+    if (run === null) return null;
+    const noteAction: Action = { type: "comment", issue, run, body: noteBody(head, ledger, run) };
+    send(noteAction);
+    this.sql.exec("UPDATE plan_issues SET note_run = NULL WHERE issue = ?", issue);
     return noteAction;
   }
 

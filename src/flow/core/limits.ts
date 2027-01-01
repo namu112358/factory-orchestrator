@@ -1,0 +1,81 @@
+/**
+ * 上限の定義（limits.json）を読む。コードは種類の一覧だけを持ち、値・理由・当たると起きることは JSON から引く。
+ * 両者の一致と形は limitErrors で確かめる（test/core/limits.test.ts）。載せる線は docs/design/limits.md
+ */
+import * as v from "valibot";
+
+import data from "./limits.json" with { type: "json" };
+
+const LIMIT_IDS = [
+  "start-deadline",
+  "ai-deadline",
+  "outside-deadline",
+  "max-fixes",
+  "conflict-fix-gap",
+  "max-reassess",
+  "wip-per-owner",
+  "max-expired",
+  "max-blocked",
+  "fire-wait",
+  "requeue-hold",
+] as const;
+type LimitId = (typeof LIMIT_IDS)[number];
+
+const VALUES: ReadonlyMap<string, number> = new Map(data.limits.map((l) => [l.id, l.value]));
+
+/** 定義の単位のままの値 */
+export function limitOf(id: LimitId): number {
+  const value = VALUES.get(id);
+  if (value === undefined) throw new Error(`limits.json に ${id} が無い`);
+  return value;
+}
+
+/** 分で持つ上限をミリ秒で */
+export const limitMs = (id: LimitId): number => limitOf(id) * 60_000;
+
+/** 束では使わないので、スキーマは呼ばれたときに作る（flow.ts の flowSchema と同じ） */
+function limitsSchema() {
+  const TEXT = v.pipe(
+    v.string("が文字列でない"),
+    v.check((s) => s.trim() !== "", "が空"),
+  );
+  const row = v.strictObject({
+    id: TEXT,
+    value: v.pipe(
+      v.number("が数でない"),
+      v.integer("が整数でない"),
+      v.minValue(1, "が 1 より小さい"),
+    ),
+    unit: v.picklist(["回", "件", "分", "%"], "が知らない単位"),
+    /** PR・Issue ごとに数えるものは repository とし、何ごとに数えるかは effect に書く */
+    scope: v.picklist(["global", "account", "repository", "owner", "port"], "が知らない範囲"),
+    /** 上書きする環境の値 */
+    env: v.nullable(TEXT),
+    decidedBy: v.picklist(["owner", "external", "ai", "unknown"], "が知らない決めた人"),
+    reason: TEXT,
+    effect: TEXT,
+    /** 当たった回数を数えているか */
+    counted: v.boolean("が真偽でない"),
+    /** 当たったことが出る、ほかの画面か Issue */
+    seenIn: v.nullable(TEXT),
+  });
+  return v.strictObject({ limits: v.array(row, "が配列でない") });
+}
+
+/** envNames: 本体の Worker が読む環境の値の名前 */
+export function limitErrors(raw: unknown, envNames: readonly string[]): string[] {
+  const shape = v.safeParse(limitsSchema(), raw);
+  if (!shape.success) return shape.issues.map((i) => `${v.getDotPath(i) ?? ""} ${i.message}`);
+  const { limits } = shape.output;
+  const ids = limits.map((l) => l.id);
+  return [
+    ...LIMIT_IDS.filter((id) => !ids.includes(id)).map((id) => `${id} が無い`),
+    ...ids
+      .filter((id) => !(LIMIT_IDS as readonly string[]).includes(id))
+      .map((id) => `${id} はコードに無い`),
+    ...ids.filter((id, i) => ids.indexOf(id) !== i).map((id) => `${id} が重なっている`),
+    ...limits
+      .filter((l) => l.env !== null && !envNames.includes(l.env))
+      .map((l) => `${l.id} の env の ${l.env} は env-names.ts に無い`),
+  ];
+}

@@ -228,6 +228,19 @@ describe("判定の要るスレッドを残す", () => {
     expect(await rows()).toEqual([{ thread: "t1", sha: HEAD, last_reply: 0, round: 1 }]);
   });
 
+  it("設定に無いチェックが落ちていても流れていても、対象にする", async () => {
+    for (const conclusion of ["failure", null]) {
+      await clearRecords();
+      const { f, github } = await setUp();
+      github.threads = [{ id: "t1", comments: [finding(1, "dev-b", "User")] }];
+      const scan = { ...run("scan", "extra-app"), conclusion };
+      github.checks = [...PASSED, conclusion === null ? { ...scan, status: "in_progress" } : scan];
+      await pushed(f);
+      await settle(f);
+      expect(await rows(), String(conclusion)).toHaveLength(1);
+    }
+  });
+
   it("push か新しい返信があれば、次の回として残す。App の返信だけでは残さない", async () => {
     const { f, github } = await setUp();
     const comments = [finding(1), reply(2)];

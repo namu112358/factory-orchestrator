@@ -95,6 +95,15 @@
       "meaning": "指摘と落ちた検査を直してブランチを更新した（見直しでは、続けると決めて直した）"
     },
     {
+      "id": "researched",
+      "name": "調べて答えた",
+      "by": "routine",
+      "jobs": ["research"],
+      "wait": null,
+      "adds": ["next:human"],
+      "meaning": "調べた答えを Issue にコメントした（分からなかったと答えたときも）。次にどうするかは人が決める"
+    },
+    {
       "id": "blocked",
       "name": "人に確かめることがあって止まった",
       "by": "routine",
@@ -486,5 +495,31 @@
     "refine": { "risk": "risk:moderate", "effort": "effort:high" },
     "wide": { "risk": "risk:severe", "effort": "effort:high" }
   },
-  "review": { "risk": "risk:severe" }
+  "review": { "risk": "risk:severe" },
+  "afterDeploy": [
+    { "id": "label", "meaning": "流れのラベルの写し（`github_writes` の `kind = 'label'`）" },
+    {
+      "id": "ready",
+      "meaning": "PR を Ready にする書き込み（`github_writes` の `kind = 'ready'`）"
+    },
+    {
+      "id": "comment",
+      "meaning": "オーケストレーターの決まった文のコメント（`comment_writes`。すべてのコメントではない）"
+    },
+    {
+      "id": "assignee",
+      "meaning": "担当者を付ける書き込み（`pull_people_writes` の `kind = 'assignee'`）"
+    },
+    {
+      "id": "reviewer",
+      "meaning": "レビューを頼む書き込み（`pull_people_writes` の `kind = 'reviewer'`）"
+    },
+    {
+      "id": "thread-reply",
+      "meaning": "レビューのスレッドへの判定の返信（`review_thread_targets` の `post`）"
+    },
+    { "id": "issue-label", "meaning": "危険度・手間・優先度のラベル付け（`issue_label_runs`）" },
+    { "id": "issue-split", "meaning": "Issue の分割（`issue_splits`・`issue_split_children`）" },
+    { "id": "人", "meaning": "記録ではなく、人の操作が要るもの" }
+  ]
 }

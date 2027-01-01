@@ -182,6 +182,7 @@ const STATE_KEYS = [
   "catchUp",
   "axiom",
   "claimAuth",
+  "afk",
   "d1Writes",
   "repositories",
   "missingEnv",
@@ -221,6 +222,7 @@ describe("GET /state が「関数が無い」に耐える（Issue #272）", () =
           }),
         claimAuth: () =>
           Promise.resolve({ key: { count: 0, lastAt: null }, token: { count: 0, lastAt: null } }),
+        afkPeople: () => Promise.resolve([]),
         ...overrides,
       }),
     } as unknown as Env["DIRECTOR"],
@@ -301,6 +303,7 @@ describe("GET /state が「関数が無い」に耐える（Issue #272）", () =
   it.each([
     ["d1", "d1Status"],
     ["plan", "planSnapshot"],
+    ["afk", "afkPeople"],
   ])(
     "%s（%s）が「関数が無い」で落ちたら、その項目だけを抜いて unavailable に入れ、残りの並びは変えない",
     async (key, method) => {
