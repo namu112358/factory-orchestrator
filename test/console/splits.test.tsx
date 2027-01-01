@@ -131,6 +131,7 @@ describe("分割の案を読む", () => {
   });
 });
 
+const BUILDING = { stage: "building" };
 const APPROVE = "この案で分ける";
 const CHANGED = "案が変わりました。読み直して、新しい案を確かめてください";
 const press = (name: string) => userEvent.click(screen.getByRole("button", { name }));
@@ -157,23 +158,29 @@ it("開いている間に案が作り直されても、出ている案は替わ�
   expect(dialog.queryByText("1. api を作る")).toBeNull();
   expect(dialog.getByText(/下の新しい案は、まだ認めていません/u)).toBeTruthy();
   expect(plansSent(fake)).toEqual([asked(PLAN)]);
-  fake.on(`POST ${SPLITS}`, { stage: "building" });
+  fake.on(`POST ${SPLITS}`, BUILDING);
   await press(APPROVE);
   await waitFor(() => expect(plansSent(fake)).toEqual([asked(PLAN), asked(NEXT_PLAN)]));
 });
 
+const finish = (fake: FakeApi) =>
+  fake
+    .on(`GET ${SPLITS}`, listOf([]))
+    .on(STATUS, { repositories: [statusOf("Acme/app", [issue(8)])] });
+
 describe("分割の案を認める", () => {
   it("認めると「分けています」になり、分け終えたら知らせて、行を読み直す", async () => {
-    const fake = withSplits([split()]).on(`POST ${SPLITS}`, { stage: "building" });
+    const fake = withSplits([split()]).on(`POST ${SPLITS}`, BUILDING);
     const dialog = await openPlan();
-    fake.on(`GET ${SPLITS}`, listOf([split({ stage: "building" })]));
+    fake.on(`GET ${SPLITS}`, listOf([split(BUILDING)]));
     await press(APPROVE);
     await dialog.findByText(/子の Issue を作っています/u);
+    expect(
+      screen.getByRole("button", { name: `${OPEN}（分けています）`, hidden: true }),
+    ).toBeTruthy();
     expect(await disabled("分けています…")).toBe(true);
     expect(plansSent(fake)).toEqual([asked(PLAN)]);
-    fake
-      .on(`GET ${SPLITS}`, listOf([]))
-      .on(STATUS, { repositories: [statusOf("Acme/app", [issue(8)])] });
+    finish(fake);
     await dialog.findByText(/分ける仕事が終わったか/u, {}, { timeout: 5000 });
     expect(dialog.queryByRole("button", { name: /分け/u })).toBeNull();
     await waitFor(() => expect(screen.queryByText("題 7", { selector: "li *" })).toBeNull());
@@ -199,9 +206,7 @@ describe("分割の案を認める", () => {
   it("もう分け終えていた案を認めたら、知らせて、行を読み直す", async () => {
     const fake = withSplits([split()]).on(`POST ${SPLITS}`, { stage: "finished" });
     const dialog = await openPlan();
-    fake
-      .on(`GET ${SPLITS}`, listOf([]))
-      .on(STATUS, { repositories: [statusOf("Acme/app", [issue(8)])] });
+    finish(fake);
     await press(APPROVE);
     await dialog.findByText(/分ける仕事が終わったか/u);
     await waitFor(() => expect(screen.queryByText("題 7", { selector: "li *" })).toBeNull());
@@ -230,24 +235,16 @@ describe("分割の案を認める", () => {
   });
 
   it("途中で止まった分割は、続きから作れる。直す点のコメントは勧めない", async () => {
-    const fake = withSplits([split({ stage: "stopped" })]).on(`POST ${SPLITS}`, {
-      stage: "building",
-    });
+    const fake = withSplits([split({ stage: "stopped" })]).on(`POST ${SPLITS}`, BUILDING);
     const dialog = await openPlan(`${OPEN}（途中で止まりました）`);
     expect(dialog.queryByText(/直す点をコメント/u)).toBeNull();
     await press("続きから作る");
     await waitFor(() => expect(plansSent(fake)).toEqual([asked(PLAN)]));
   });
-
-  it("分けている途中の案は、開いても押せない", async () => {
-    withSplits([split({ stage: "building" })]);
-    await openPlan(`${OPEN}（分けています）`);
-    expect(await disabled("分けています…")).toBe(true);
-  });
 });
 
 it("キーボードだけで、開く・読む・認める・閉じるができ、フォーカスは開いたボタンに戻る", async () => {
-  const fake = withSplits([split()]).on(`POST ${SPLITS}`, { stage: "building" });
+  const fake = withSplits([split()]).on(`POST ${SPLITS}`, BUILDING);
   await openAt("/status");
   const opener = await screen.findByRole("button", { name: OPEN });
   opener.focus();
