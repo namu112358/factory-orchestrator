@@ -61,6 +61,13 @@ export function callOf(input: Input, env: Record<string, string | undefined>): C
 
 const GUIDE = "docs/jobs/refine.md";
 
+/** origin の head の commit。push 忘れも Worker の答えは 502 で、ほかの失敗と見分けられないので、送る前に確かめる */
+function pushedCommit(head: string, ports: Ports): string {
+  const commit = ports.git("ls-remote", "origin", `refs/heads/${head}`).split("\t")[0];
+  if (!commit) throw new Error(`${head} が origin にありません。push してから流し直します`);
+  return commit;
+}
+
 /** origin の base の commit。引数の文字を git の引数にせず、git の出した一覧から選ぶ（Sonar S8705） */
 function baseCommit(base: string, ports: Ports): string | undefined {
   const refs = ports.git(
@@ -111,9 +118,7 @@ export async function openPull(
   const { title, base, "body-file": file } = values;
   if (title === undefined || file === undefined) throw new Error(USAGE);
   const head = ports.git("symbolic-ref", "--short", "HEAD");
-  // push 忘れも Worker の答えは 502 で、ほかの失敗と見分けられないので、先に確かめる
-  const [pushed = ""] = ports.git("ls-remote", "origin", `refs/heads/${head}`).split("\t");
-  if (pushed === "") throw new Error(`${head} が origin にありません。push してから流し直します`);
+  const pushed = pushedCommit(head, ports);
   const body = readInside(file, tempDir(env));
   const remote = ports.git("remote", "get-url", "origin");
   const call = callOf({ title, body, head, base, remote }, env);
