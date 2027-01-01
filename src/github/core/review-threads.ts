@@ -6,7 +6,7 @@ import * as v from "valibot";
 
 import { record } from "../../flow/core/schema.ts";
 import { isQueueHead } from "./queue-pulls.ts";
-import { present, rows, text } from "./schema.ts";
+import { present, rows, text, time } from "./schema.ts";
 
 /** 1 度に読むスレッドと、スレッドごとのコメントの数（GraphQL の 1 回の節の上限に収める） */
 const THREADS = 50;
@@ -44,8 +44,6 @@ const bigId = v.pipe(
   v.safeInteger(),
   v.minValue(1),
 );
-
-const time = v.pipe(v.string(), v.transform(Date.parse), v.finite());
 
 const commentShape = record({
   fullDatabaseId: bigId,
@@ -121,10 +119,11 @@ type Answer = v.InferOutput<typeof answerShape>["data"]["repository"]["pullReque
 /** 書いた人の種類。gone: 消えたアカウント */
 export type WriterKind = "bot" | "person" | "gone";
 
-/** author: ログイン名（bot と消えたアカウントは null）。at・editedAt（書き換えていなければ null）は UNIX 時刻のミリ秒 */
+/** author: 人のログイン名（bot と消えたアカウントは null）。account: bot も入れた名前（bot は `[bot]` 付き）。at・editedAt（書き換えていなければ null）は UNIX 時刻のミリ秒 */
 type ThreadComment = {
   id: number;
   author: string | null;
+  account: string | null;
   by: WriterKind;
   at: number;
   editedAt: number | null;
@@ -178,6 +177,7 @@ const isMachinePull = ({ author, headRefName: head }: Answer): boolean =>
 const commentOf = (c: v.InferOutput<typeof commentShape>): ThreadComment => ({
   id: c.fullDatabaseId,
   author: person(c.author),
+  account: accountName(c.author),
   by: kindOf(c.author),
   at: c.createdAt,
   editedAt: c.lastEditedAt,

@@ -125,6 +125,20 @@ export const GATE_CHECKS: readonly {
   { name: "pr-size", appSlug: "github-actions", release: false },
 ];
 
+export const CODACY_BOT = "codacy-production[bot]";
+
+/**
+ * 始めたレビューのスレッドを指摘に数える bot。レビュー役（REVIEW_CHECK の App）は、ここに無くても数える。すべての bot にすると、
+ * オーケストレーター自身とマージの列の書き込みまで数え、GATE_CHECKS の App だけにすると、GitHub Advanced Security を落とす
+ */
+export const FINDING_BOTS: readonly string[] = [
+  CODACY_BOT,
+  "codescene-access[bot]",
+  "sonarqubecloud[bot]",
+  "github-advanced-security[bot]",
+  "qltysh[bot]",
+];
+
 /**
  * PR の危なさを Claude に判定させるジョブ（GitHub Actions）。危ないという判定でも成功で終わり、失敗は、判定できなかったことを表す。
  * 続けて落ちたら知らせる（src/reconcile/judge-watch.ts）
