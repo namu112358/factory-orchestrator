@@ -23,6 +23,10 @@ describe("合計の境目を次にどこへ進めるか（nextTotalsUntil）", (
     }
   });
 
+  it("別の Worker の時計が進んでいて境目が先にあっても、戻さない", () => {
+    assert.equal(nextTotalsUntil(LIMIT + DAY, LIMIT + DAY, TODAY), null);
+  });
+
   it("次の日になったら、もう 1 日分進める", () => {
     assert.equal(nextTotalsUntil(LIMIT, LIMIT, TODAY + DAY), LIMIT + DAY);
   });
