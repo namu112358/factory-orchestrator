@@ -369,15 +369,20 @@ function unseenPhase({ lastMade, now, raise }: PullFacts): Partial_ | null {
   return raise("pr-missing", lastMade.run, null);
 }
 
+/** 開いている今の PR。回に任せている間と、AFK で置く間は、検査とレビューの結果で決めない */
+const openPullPhase = (e: PullFacts, pull: ObservedPull): Partial_ =>
+  e.holdingDue === null
+    ? (e.hold ?? pullPhase(e, pull))
+    : { phase: "review-wait", nextAt: e.holdingDue };
+
 /** 「7.」の判定。null なら「8.」へ進む */
 function pullFactPhase(e: PullFacts): Partial_ | null {
-  const { pull, raise } = e;
   if (e.seen?.state === "open" && !e.mine) return { phase: "human-driven" };
-  if (pull === null) return unseenPhase(e);
-  if (pull.state === "merged") return mergedPhase(e, pull.headSha);
-  if (pull.state === "closed") return closedPullWait(pull, raise);
-  if (e.holdingDue !== null) return { phase: "review-wait", nextAt: e.holdingDue };
-  return e.hold ?? pullPhase(e.runs, e.waits, pull, e.headSeenAt, e.now, raise);
+  if (e.pull === null) return unseenPhase(e);
+  if (e.pull.state === "open") return openPullPhase(e, e.pull);
+  return e.pull.state === "merged"
+    ? mergedPhase(e, e.pull.headSha)
+    : closedPullWait(e.pull, e.raise);
 }
 
 type NextFacts = Pick<Ended, "runs" | "last" | "raise"> & {
@@ -674,14 +679,8 @@ function reviewWait({
   return { phase: "review-wait", reissue: "rereview", nextAt: now + OUTSIDE_DEADLINE_MS };
 }
 
-function pullPhase(
-  runs: readonly RunRow[],
-  waits: readonly WaitRow[],
-  pull: ObservedPull,
-  headSeenAt: number,
-  now: number,
-  raise: Raise,
-): Partial_ {
+function pullPhase(e: PullFacts, pull: ObservedPull): Partial_ {
+  const { runs, waits, headSeenAt, now, raise } = e;
   const head = pull.headSha;
   // raise は決めるだけ（書かない）なので、先に当たったものだけを使う
   const halt = halted(pull.ci) || halted(pull.review) ? raise("check-halted", null, head) : null;
