@@ -3,7 +3,8 @@
  *
  *   NODE_USE_ENV_PROXY=1 node --experimental-strip-types --no-warnings scripts/open-pull.ts --title "<題>" --body-file <一時のディレクトリの本文のファイル> [--base <下の層のブランチ>]
  *
- * 今のブランチを push してから流す。draft で作り、番号を標準出力に出す。鍵は環境変数 FACTORY_PULL_KEY から渡す。無くても
+ * 今のブランチを push してから流す。draft で作り、番号を標準出力に出す。docs/jobs/refine.md を変えた PR では、手順書の比べを流す
+ * コマンドを標準エラーに出す。鍵は環境変数 FACTORY_PULL_KEY から渡す。無くても
  * 流すのは、プロキシが鍵をヘッダに足す環境があるため。
  */
 import { realpathSync } from "node:fs";
@@ -45,6 +46,24 @@ export function callOf(input: Input, env: Record<string, string | undefined>): C
   return sessionCall({ path: "/pull", body, remote, notSet: NOT_SET }, env);
 }
 
+const GUIDE = "docs/jobs/refine.md";
+
+/** 変えたか分からなければ true（変えていない PR で流しても、比べるほうが何もせずに終える） */
+function guideChanged(base: string, ports: Ports): boolean {
+  try {
+    return ports.git("diff", "--name-only", `origin/${base}...HEAD`, "--", GUIDE) !== "";
+  } catch {
+    return true;
+  }
+}
+
+/** answer: Worker の答え（`{"pull_request": <番号>}`） */
+function noticeOf(answer: string): string {
+  const number = /"pull_request":\s*(\d+)/u.exec(answer)?.[1] ?? "<PR の番号>";
+  return `${GUIDE} を変えた PR では、レビューが通って直すものが無くなった後に、次を後ろで 1 回流します（AGENTS.md）:
+node --experimental-strip-types --no-warnings scripts/compare-guides-pull.ts --pull ${number}`;
+}
+
 /** 本文のファイルは一時のディレクトリのものだけを読む（PR の本文は公開されるので、思わぬファイルを載せない） */
 export async function openPull(
   args: string[],
@@ -60,7 +79,10 @@ export async function openPull(
     throw new Error(`${head} が origin にありません。push してから流し直します`);
   const body = readInside(file, tempDir(env));
   const remote = ports.git("remote", "get-url", "origin");
-  return await sendCall(callOf({ title, body, head, base, remote }, env), ports);
+  const sent = await sendCall(callOf({ title, body, head, base, remote }, env), ports);
+  return sent.ok && guideChanged(base ?? "main", ports)
+    ? { ...sent, notice: noticeOf(sent.answer) }
+    : sent;
 }
 
 if (process.argv[1] && realpathSync(resolve(process.argv[1])) === import.meta.filename) {

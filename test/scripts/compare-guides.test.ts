@@ -244,6 +244,15 @@ test("表は、流せなかった回を合格率に数えず、費用には数�
   assert.match(text, /- 変更後 Issue 7（1 回め）: コードを変えた/u);
 });
 
+test("額の分からない回を上限まで使ったと数えたことを、表に書く", () => {
+  const run: Run = { issue: 7, version: "before", attempt: 1, problems: [], redone: 0, cost: 0.1 };
+  const unknown: Run = { ...run, version: "after", cost: 0.5, cut: "timeout", error: "時間切れ" };
+  const text = report([run, { ...unknown, guessed: true }]);
+  assert.match(text, /\| 変更後 \| —（—） \| — \| — \| 0\.50 \| 0 \| 1 \|/u);
+  assert.match(text, /額の分からない 1 回は、その回の上限まで/u);
+  assert.doesNotMatch(report([run, { ...run, version: "after" }]), /額の分からない/u);
+});
+
 test("API の誤りは流せなかったことにし、予算切れは手順の結果として数える", () => {
   const answer = (o: object) => answerOf(JSON.stringify({ total_cost_usd: 0.2, ...o }));
   assert.deepEqual(answer({ is_error: false, subtype: "success" }), { cost: 0.2 });
@@ -312,7 +321,7 @@ test("2 つの版を対にして並べる", () => {
 });
 
 test("合計の上限は、動いている回の上限まで足して数え、額の分からない回は上限まで使ったと数える", async () => {
-  const purse = new Purse(1.3);
+  const purse = new Purse(1.5);
   const [first, second] = [await purse.take(0.5), await purse.take(0.5)];
   const order: string[] = [];
   const waiting = purse.take(0.5).then((held) => {
@@ -326,13 +335,29 @@ test("合計の上限は、動いている回の上限まで足して数え、�
   first?.settle(0.1);
   const third = await waiting;
   assert.deepEqual([order, third?.budget], [["空いた", "始めた"], 0.5]);
-  second?.settle(null);
-  third?.settle(0.2);
+  assert.equal(second?.settle(null), 0.5);
+  assert.equal(third?.settle(0.2), 0.2);
   assert.equal(purse.spent.toFixed(2), "0.80");
   const last = await purse.take(0.5);
-  assert.equal(last?.budget.toFixed(2), "0.45");
+  assert.equal(last?.budget.toFixed(2), "0.50");
   last?.settle(0.4);
   assert.equal(await purse.take(0.5), null);
+});
+
+test("どの回も、上限を返事 1 つ分（$0.15）だけ超えて止まっても、合計の上限を超えない", async () => {
+  const purse = new Purse(4);
+  for (let held = await purse.take(0.5); held; held = await purse.take(0.5))
+    held.settle(held.budget + 0.15);
+  assert.ok(purse.spent > 3.5 && purse.spent <= 4 + 1e-9, String(purse.spent));
+});
+
+test("1 回の平均が見込みの $0.19 なら、$4 で 20 回を流せる", async () => {
+  const purse = new Purse(4);
+  for (let i = 0; i < 20; i += 1) {
+    const held = await purse.take(0.5);
+    assert.ok(held && held.budget > 0.19, `${i + 1} 回め`);
+    held.settle(0.19);
+  }
 });
 
 test("1 回ずつの表には、大きな差しか分からないことを書く", () => {
@@ -425,9 +450,9 @@ test("回を端から端まで流し、流せない回があっても残りの�
   // 起こす前に落ちた回は、払ったと数えない
   assert.equal(purse.spent, 0.1);
 
-  // 残り（$0.3）に合わせて上限を下げた回が、そこで止まったら、手順書のせいにしない。次の回は始めない
+  // 残り（$0.4）に合わせて上限を下げた回が、そこで止まったら、手順書のせいにしない。次の回は始めない
   writeFileSync(join(dir, "claude"), CAPPED_CLAUDE, { mode: 0o755 });
-  const small = new Purse(0.3);
+  const small = new Purse(0.4);
   const again = [jobs[0]!, { ...jobs[0]!, attempt: 2 }];
   const capped = await runAll(again, { before: guides, after: guides }, options, small);
   assert.deepEqual(

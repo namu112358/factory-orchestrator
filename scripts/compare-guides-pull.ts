@@ -189,11 +189,15 @@ export async function comparePull(pull: number, ports: Ports): Promise<string> {
 /** PATH から探さない（PATH に置かれた別の gh に、GitHub の認証を渡さないため） */
 const GH_PLACES = ["/usr/bin/gh", "/usr/local/bin/gh", "/opt/homebrew/bin/gh"];
 
+/** gh は `{owner}/{repo}` を埋めるのに、PATH の git を動かし、認証の入った環境を渡す。元からある場所の git だけを使わせる */
+const GH_PATH = "/usr/bin:/bin";
+
 function ghApi(args: readonly string[], input = ""): string {
   const gh = GH_PLACES.find((path) => existsSync(path));
   if (gh === undefined) throw new Error(`gh が無い（探した場所: ${GH_PLACES.join("・")}）`);
   const { status, stdout, stderr } = spawnSync(gh, ["api", ...args], {
     cwd: ROOT,
+    env: { ...process.env, PATH: GH_PATH },
     input,
     encoding: "utf8",
     maxBuffer: 2 ** 28,

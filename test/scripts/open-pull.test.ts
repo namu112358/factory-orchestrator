@@ -64,20 +64,31 @@ describe("流す", () => {
     rmSync(elsewhere, { recursive: true });
   });
 
-  /** 偽の git と Worker。pushed: ブランチが origin にある・status: Worker の答え */
-  const ports = ({ pushed = true, status = 200 } = {}) => {
+  /** 偽の git と Worker。pushed: ブランチが origin にある・status と answer: Worker の答え・diff: refine.md の差分を聞かれたときの答え */
+  const ports = ({
+    pushed = true,
+    status = 200,
+    answer = "answer",
+    diff = (): string => "",
+  } = {}) => {
     const asked: { url: string; body: unknown }[] = [];
     const answers: Record<string, string> = {
       "symbolic-ref": input.head,
       "ls-remote": pushed ? "abc\trefs/heads/someone/feature" : "",
       remote: input.remote,
     };
+    const ranges: string[] = [];
     return {
       asked,
-      git: (command = "") => answers[command] ?? "",
+      ranges,
+      git: (command = "", ...rest: string[]) => {
+        if (command !== "diff") return answers[command] ?? "";
+        ranges.push(rest[1] ?? "");
+        return diff();
+      },
       fetch: ((url: string, init: RequestInit) => {
         asked.push({ url, body: JSON.parse(String(init.body)) });
-        return Promise.resolve(new Response("answer", { status }));
+        return Promise.resolve(new Response(answer, { status }));
       }) as typeof fetch,
     };
   };
@@ -101,6 +112,22 @@ describe("流す", () => {
     ]);
     const refused = await openPull(args(), env, ports({ status: 502 }));
     assert.deepEqual(refused, { ok: false, answer: "HTTP 502: answer" });
+  });
+
+  it("refine.md を変えたか、変えたか分からない PR では、比べを流すコマンドを知らせる", async () => {
+    const answer = '{"pull_request":12,"recorded":true}';
+    for (const diff of [() => "docs/jobs/refine.md", () => assert.fail("土台が手元に無い")]) {
+      const p = ports({ answer, diff });
+      const sent = await openPull([...args(), "--base", "someone/lower"], env, p);
+      assert.deepEqual([sent.ok, sent.answer], [true, answer]);
+      assert.match(sent.notice ?? "", /scripts\/compare-guides-pull\.ts --pull 12$/u);
+      assert.deepEqual(p.ranges, ["origin/someone/lower...HEAD"]);
+    }
+    const unchanged = ports({ answer });
+    assert.equal((await openPull(args(), env, unchanged)).notice, undefined);
+    assert.deepEqual(unchanged.ranges, ["origin/main...HEAD"]);
+    const refused = ports({ status: 502, diff: () => "docs/jobs/refine.md" });
+    assert.equal((await openPull(args(), env, refused)).notice, undefined);
   });
 
   it("push していない・一時のディレクトリの外の本文・足りない引数・値が無いときは、送らない", async () => {

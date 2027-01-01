@@ -193,7 +193,12 @@ test("片方の版しか流せなければ、比べになっていないので�
   const { gh, wrote } = github();
   await run(gh);
   assert.equal(calls(), 2);
-  assert.ok(wrote.at(-1)?.body.startsWith(mark(NEW, "0.60", "no")));
+  const body = wrote.at(-1)?.body ?? "";
+  assert.ok(body.startsWith(mark(NEW, "0.60", "no")));
+  // 額の分からない回を足した表の費用が、使った額と合う
+  const totals = [...body.matchAll(/^\| 変更[前後] \|(?:[^|]*\|){3} (\d+\.\d\d) \|/gmu)];
+  assert.deepEqual(new Set(totals.map(([, cost]) => cost)), new Set(["0.10", "0.50"]));
+  assert.match(body, /額の分からない 1 回は/u);
 });
 
 test("回を始めた後に控えで落ちたら、使った額が 0 に見えても、取り置いた額を戻さない", async (t) => {
@@ -212,13 +217,20 @@ test("回を始めた後に控えで落ちたら、使った額が 0 に見え�
     await setTimeout(20);
 });
 
-test("PATH に置かれた別の gh は動かさない", (t) => {
+test("PATH に置かれた別の gh と git は動かさない", (t) => {
   const dir = tempFolder(t);
   const called = join(dir, "called");
-  writeFileSync(join(dir, "gh"), `#!/bin/sh\ntouch '${called}'\n`, { mode: 0o755 });
+  for (const name of ["gh", "git"])
+    writeFileSync(join(dir, name), `#!/bin/sh\ntouch '${called}'\n`, { mode: 0o755 });
   const script = join(import.meta.dirname, "../../scripts/compare-guides-pull.ts");
-  // 認証を渡さないので、本物の gh は GitHub につなぐ前に落ちる
-  const env = { PATH: `${dir}:/usr/bin:/bin`, HOME: dir, GH_CONFIG_DIR: dir };
+  // 認証が無いと、gh は git を動かす前に落ちる。つながらないプロキシを渡し、GitHub には届かせない
+  const env = {
+    PATH: `${dir}:/usr/bin:/bin`,
+    HOME: dir,
+    GH_CONFIG_DIR: dir,
+    GH_TOKEN: HIDDEN,
+    HTTPS_PROXY: "http://127.0.0.1:1",
+  };
   const args = ["--experimental-strip-types", "--no-warnings", script, "--pull", "5"];
   const { status, stderr } = spawnSync(process.execPath, args, { env, encoding: "utf8" });
   assert.equal(existsSync(called), false);
