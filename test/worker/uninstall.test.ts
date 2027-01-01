@@ -7,7 +7,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { appOwner, forgetReadTokens } from "../../src/github/read-token.ts";
 import worker from "../../src/index.ts";
+import { handleGithub } from "../../src/ingest/ingest.ts";
 import { testAppPem } from "./support/app-key.ts";
+import { sign } from "./support/inputs.ts";
 
 const OWNER = { id: 100, login: "App-Owner" };
 /** env.GITHUB_REPOSITORY の持ち主 */
@@ -194,5 +196,85 @@ describe("毎時の仕事", () => {
     vi.stubGlobal("fetch", github({ installed: strangers(1) }).fetcher);
     await run(0, { GITHUB_REPOSITORY: "", GITHUB_READ_TOKEN: "" });
     expect(await reconciled()).toBe(0);
+  });
+});
+
+describe("App が入った出来事", () => {
+  const STRANGER = { id: 1000, login: "Stranger" };
+  type Sent = { action?: string; account?: unknown; vars?: object };
+
+  const send = async (
+    fetcher: typeof fetch,
+    { action = "created", account = STRANGER, vars }: Sent = {},
+  ) => {
+    const login = (account as { login?: string } | null)?.login ?? "nameless";
+    const repositories = [{ full_name: `${login}/repo` }];
+    const installation = { id: 7, app_id: 42, account };
+    const body = JSON.stringify({ action, installation, repositories });
+    const headers = {
+      "content-type": "application/json",
+      "x-github-event": "installation",
+      "x-github-delivery": `uninstall-${crypto.randomUUID()}`,
+      "x-hub-signature-256": await sign(env.GITHUB_WEBHOOK_SECRET, body),
+    };
+    const request = new Request("https://worker.example/github", { method: "POST", headers, body });
+    const response = await handleGithub(request, await varsOf(vars), fetcher);
+    return { status: response.status, body: await response.json() };
+  };
+  const ledger = async () =>
+    Object.fromEntries(await env.DB.prepare("SELECT repository, mode FROM repositories").raw());
+  const nothing = { status: 200, body: { stored: false, added: [], paused: [] } };
+
+  it("よそのアカウントなら 1 回だけ消してログに残し、後の deleted でも台帳を変えない", async () => {
+    await env.DB.exec(
+      "INSERT INTO repositories (repository, mode, settings, updated_at) VALUES ('stranger/repo', 'live', '{}', 0)",
+    );
+    const api = github();
+    expect(await send(api.fetcher)).toEqual(nothing);
+    expect(api.removals).toEqual([7]);
+    const shown = { installation: 7, account: "stranger", status: 204 };
+    expect(log).toHaveBeenCalledWith(expect.any(String), shown);
+    expect(await send(api.fetcher, { action: "deleted" })).toEqual(nothing);
+    expect(api.removals).toEqual([7]);
+    expect(await ledger()).toEqual({ "stranger/repo": "live" });
+  });
+
+  it("消せなくても 200 を返し、ログに残す", async () => {
+    const api = github({ refuse: () => 500 });
+    expect(await send(api.fetcher)).toEqual(nothing);
+    expect(api.removals).toEqual([7]);
+    const shown = { installation: 7, account: "stranger", status: 500 };
+    expect(error).toHaveBeenCalledWith(expect.any(String), shown);
+  });
+
+  it("App の持ち主は、名前の控えが古くても消さない", async () => {
+    await appOwner(await varsOf(), github().fetcher);
+    const owner = { ...OWNER, login: "New-Name" };
+    const api = github({ app: { owner } });
+    expect((await send(api.fetcher, { account: owner })).status).toBe(200);
+    expect(api.removals).toEqual([]);
+  });
+
+  it("環境変数で指したアカウントは消さず、リポジトリの持ち主なら今までどおり台帳に足す", async () => {
+    const api = github();
+    await send(api.fetcher, { account: ENV_OWNER });
+    expect(await ledger()).toEqual({ "Test-Owner/repo": "shadow" });
+    await send(api.fetcher, { vars: { GITHUB_ACCOUNT: "stranger" } });
+    expect(api.removals).toEqual([]);
+  });
+
+  it("App の持ち主かアカウントを読めない・止め札の間は消さず、影では消す", async () => {
+    for (const app of [null, { owner: { login: "App-Owner" } }]) {
+      const api = github({ app });
+      expect(await send(api.fetcher)).toEqual(nothing);
+      expect(api.removals).toEqual([]);
+    }
+    const api = github();
+    for (const account of [null, { login: "Stranger" }, { id: 1000 }])
+      await send(api.fetcher, { account });
+    await send(api.fetcher, { vars: { DIRECTOR_MODE: "paused" } });
+    expect(api.removals).toEqual([]);
+    await send(api.fetcher, { vars: { DIRECTOR_MODE: "shadow" } });
+    expect(api.removals).toEqual([7]);
   });
 });

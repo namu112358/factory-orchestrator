@@ -80,7 +80,7 @@ export const prAppKey = (env: PrAppEnv): string => {
 
 /**
  * `/claim` の答えの pr_creator。PR を作る App の ID と秘密鍵がそろい、PR を作る先のリポジトリ（GITHUB_REPOSITORY）が読めれば app
- * （Routine は PR を作らず、`/done` の pull_request で渡す）、ほかは routine（Routine が PR を作る）。`/done` で作れない設定で app と答えない
+ * （Routine は PR を作らず、`/done` の pull_request で渡す）、ほかは routine（作る手段が無いので、Routine は PR を作らずに止まる。docs/jobs/implement.md）。`/done` で作れない設定で app と答えない
  */
 export const prCreator = (env: PrAppEnv): "app" | "routine" =>
   prAppId(env) !== "" && prAppKey(env) !== "" && isRepositoryName(env.GITHUB_REPOSITORY)

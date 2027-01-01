@@ -124,7 +124,7 @@ node --experimental-strip-types scripts/estimate-d1-writes.ts migrations/00NN_xx
 
 ## GitHub の Webhook を置く
 
-リポジトリの Webhook の送り先を `https://<Worker の URL>/github`、Content type を `application/json`、Secret を `GITHUB_WEBHOOK_SECRET` と同じ値にします。出来事は、Issues・Pull requests・Pull request reviews・Issue comments・Check runs・Check suites・Sub issues・Statuses を選びます。
+リポジトリの Webhook の送り先を `https://<Worker の URL>/github`、Content type を `application/json`、Secret を `GITHUB_WEBHOOK_SECRET` と同じ値にします。出来事は、Issues・Pull requests・Pull request reviews・Issue comments・Check runs・Check suites・Sub issues・Issue dependencies・Statuses を選びます。
 
 Statuses は、draft の PR の commit status（Qlty や配りのサービスが付ける、チェックでない合否）が終わったときに、見直して Ready にするのに使います（届かなくても、毎時の突き合わせが拾います）。前から動いている Webhook には、持ち主が足します。GitHub App で受けているなら、App の Repository permissions の Commit statuses を Read-only にし、Subscribe to events で Status を選び、App を入れたアカウントで増えた権限を承認します。承認するまで、非公開のリポジトリでは commit status を数えずに、今までどおりチェックだけで Ready にします。読めていないことは、見直しの記録に残ります。
 
@@ -134,6 +134,8 @@ npx wrangler d1 execute routines-metrics --remote --command \
 ```
 
 Sub issues は、閉じた親の Issue に開いた子が足されたときに、自動で閉じた親を開け直すのに使います（届かなくても、毎時の突き合わせが拾います）。前から動いている Webhook には、持ち主が Sub issues を足します（`scripts/provision-repository.ts` は「足りない出来事」と出すだけで直しません）。Webhook を GitHub App で受けているなら、App の Subscribe to events にも Sub issues を足し、Repository permissions の Issues が足りているかを確かめます。足した後、Webhook の Recent Deliveries で `sub_issues` の `sub_issue_added` の実物の本文を開き、`sub_issue`（`number`・`state`）と `parent_issue`（`state`）の欄があることを確かめます（オーケストレーターは GitHub の文書の形で読む）。
+
+Issue dependencies は、Issue の前提（Blocked by）を外したときに、待っていた Issue をすぐに見直すのに使います（届かなくても、毎時の突き合わせが拾います）。前から動いている Webhook には、持ち主が Issue dependencies を足します。Webhook を GitHub App で受けているなら、App の Subscribe to events で Issue dependencies を選びます（要る権限は Repository permissions の Issues の Read だけなので、増やしません）。足した後、別のリポジトリの Issue を前提に付けて外し、Webhook の Recent Deliveries で `issue_dependencies` の `blocked_by_removed` の実物の本文を開いて、`blocked_issue` に `number`・`state`・`repository_url` があり、`repository_url` が `repository` と同じリポジトリを指すことを確かめます（オーケストレーターは GitHub の文書の形で読み、合わなければ何もせずに毎時の突き合わせに任せる）。
 
 ## 秘密の値を置く
 
@@ -158,10 +160,10 @@ Sub issues は、閉じた親の Issue に開いた子が足されたときに�
   - **Pull requests を Read-only にした App を置いている Worker は、配る前に Read and write に上げ、増えた権限を承認します。** `GITHUB_APP_ID` と秘密鍵があれば、オーケストレーターは `/claim` で PR を App に任せると答えます。権限が無いと `/done` が 502 になり、Routine は自分で PR を作らないので、実装の回が失敗で終わります（`GITHUB_WRITE_TOKEN` には倒れません）。
   - PR の作者は `<App の slug>[bot]` になります。見るリポジトリの `.mergify.yml` の `author=` は、この名前に合わせます。Mergify がマージするのは bot の PR だけです。人の名義の PR は、持ち主のものも必須チェックで止まるので、下の「人の名義の PR を、bot の名義で作り直す」のとおりに作り直します。
   - bot の PR が `.github/CODEOWNERS` のパスに当たるか、チェック `merge-approval`（変更の区分。`docs/jobs/classify.md`）が成功でないと、Mergify は持ち主の Approve の後にだけ列に入れます（`.mergify.yml` の `default`）。Approve の後に PR の中身が変わったら、本体の Worker が Approve を外して頼み直します（[worker.md](../design/worker.md) の「Approve の後に中身が変わった PR の承認を外す」。App の Pull requests の Read and write と Contents の Read-only で足ります）。GitHub の「Dismiss stale pull request approvals when new commits are pushed」は要りません。前に main の ruleset（Settings → Rules → Rulesets）で有効にしていれば、切ります（残すと、土台を取り込んだだけでも Approve が消える）。
-  - 危険度の高い Issue の PR で、実装した人（回の持ち主）にレビューを頼むには、App が PR を作る必要があります。Routine が PR を作ると作者が持ち主になり、GitHub は作者その人にレビューを頼ませないので、頼まずに D1 の `pull_people_writes` に `skipped`（`author`）を残します。
+  - 危険度の高い Issue の PR で、実装した人（回の持ち主）にレビューを頼むには、App が PR を作る必要があります。作者が持ち主の PR では、GitHub は作者その人にレビューを頼ませないので、頼まずに D1 の `pull_people_writes` に `skipped`（`author`）を残します。
   - PR を別の App に作らせるときだけ、`GITHUB_PR_APP_ID`（変数）に、その App の ID を置きます。
   - 別の App にするなら、`GITHUB_PR_APP_PRIVATE_KEY`（秘密の値）も置きます。
-  - Routine は、GitHub への呼び出しの資格をクラウドの中継が持ち主のものに差し替えるので、自分で PR を作ると作者が持ち主になります。持ち主は自分の PR を Code Owner として Approve できません。置くと、Routine は push だけして、オーケストレーターがこの App で draft の PR を作ります（作者は `<App の slug>[bot]`）。
+  - Routine は、GitHub への呼び出しの資格をクラウドの中継が持ち主のものに差し替えるので、自分で PR を作ると作者が持ち主になります。持ち主は自分の PR を Code Owner として Approve できません。そのため、Routine は push だけして、オーケストレーターが PR を作る App で draft の PR を作ります（作者は `<App の slug>[bot]`）。App の ID と秘密鍵がそろっていないと、AI の実装は始まる前に止まり、Issue で値を置くよう頼みます。
   - 別の App にするときは、Repository permissions は Pull requests の Read and write と Contents の Read-only だけにし（Contents が無いと、トークンを作れず、`/done` が 502 になる。前に Pull requests だけで作った App は、配る前に足し、増えた権限を承認する）、Webhook は Active を外して作り、オーケストレーターが PR を作るリポジトリにだけ入れます。分けると、PR を作る鍵が漏れても、コードを読めて PR を作れるだけで済みます（トークンは、どちらの形でも使うたびに使い道の権限に絞って作る）。
 - `GITHUB_READ_TOKEN` は、公開のリポジトリなら Issues・Pull requests の read で足ります。リポジトリの Webhooks の read を足すと、オーケストレーターが書けない状態から戻ったときに、落とした Webhook の配達を数えます（無ければ `/state` の `catchUp.last.unreadable` が `forbidden`。`docs/design/director.md`）。Webhook を GitHub App で受けているときは、App の Webhook の配達を App の JWT で読むので、この権限が無くても数えます（App の Webhook の URL が受け口の `/github` を指していること）。
 - `ROUTINE_FIRE_PORTS_<ログイン名>` の形は `docs/design/routines.md` にあります。

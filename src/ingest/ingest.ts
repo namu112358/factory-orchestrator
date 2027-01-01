@@ -7,6 +7,7 @@ import {
   APPROVAL_RECALL_DELAY_SECONDS,
   approvalRecallRequestOf,
 } from "../github/core/approval-recall.ts";
+import { UNBLOCKED_DELAY_SECONDS, unblockedRequestOf } from "../github/core/dependencies-event.ts";
 import {
   EVIDENCE_CHECK_DELAY_SECONDS,
   evidenceCheckRequestOf,
@@ -403,7 +404,7 @@ const delayed = (body: object | null, delaySeconds: number): MessageSendRequest[
 const threadsRequestOf = ({ env, event, payload }: OpenedEvent) =>
   judgesReviewThreads(env) ? reviewThreadsRequestOf(event, payload, namingOf(env)) : null;
 
-/** 作った側の続きの操作（証拠の置き直し・担当者を足す・返信の後の push）を待ってから確かめる頼み */
+/** 作った側の続きの操作（証拠の置き直し・担当者を足す・返信の後の push）か、GitHub の数の計算し直し（外した前提）を待ってから確かめる頼み */
 function followUpsOf(opened: OpenedEvent): MessageSendRequest[] {
   const { event, payload } = opened;
   return [
@@ -411,10 +412,11 @@ function followUpsOf(opened: OpenedEvent): MessageSendRequest[] {
     ...delayed(evidenceCheckRequestOf(event, payload), EVIDENCE_CHECK_DELAY_SECONDS),
     ...delayed(pullAssigneeRequestOf(event, payload), PULL_ASSIGNEE_DELAY_SECONDS),
     ...delayed(threadsRequestOf(opened), REVIEW_THREADS_DELAY_SECONDS),
+    ...delayed(unblockedRequestOf(event, payload), UNBLOCKED_DELAY_SECONDS),
   ];
 }
 
-/** 積めなくても受け口は落とさない（承認の外し直しは次の push か開き直しで、証拠の印は次の push か Ready で、担当者は毎時の突き合わせで、判定の要るスレッドは次の返信か push か検査の終わりで、また積む） */
+/** 積めなくても受け口は落とさない（承認の外し直しは次の push か開き直しで、証拠の印は次の push か Ready で、担当者は毎時の突き合わせで、判定の要るスレッドは次の返信か push か検査の終わりで、また積む。前提の外れた Issue は毎時の突き合わせが拾う） */
 async function askFollowUps(opened: OpenedEvent): Promise<void> {
   const requests = followUpsOf(opened);
   if (requests.length === 0) return;
@@ -422,7 +424,7 @@ async function askFollowUps(opened: OpenedEvent): Promise<void> {
     await opened.env.GITHUB_SYNC_QUEUE.sendBatch(requests);
   } catch (error) {
     console.error(
-      "承認の外し直し・証拠の印・担当者・判定の要るスレッドの確かめを積めませんでした",
+      "承認の外し直し・証拠の印・担当者・判定の要るスレッド・前提の外れた Issue の確かめを積めませんでした",
       opened.delivery,
       requests,
       error,

@@ -95,7 +95,7 @@ const answerShape = record({
 /** 1 つのスレッドの、初めのコメントから（控えに残さなかった文を読み直すとき） */
 export const THREAD_COMMENTS_QUERY = `query($id: ID!) {
   node(id: $id) {
-    ... on PullRequestReviewThread { comments(first: ${COMMENTS}) { nodes { ${COMMENT_FIELDS} } } }
+    ... on PullRequestReviewThread { isResolved comments(first: ${COMMENTS}) { nodes { ${COMMENT_FIELDS} } } }
   }
 }`;
 
@@ -106,7 +106,12 @@ const goneShape = record({
 const commentsAnswerShape = record({
   errors: v.optional(v.undefined()),
   data: record({
-    node: v.nullable(record({ comments: record({ nodes: v.array(commentShape) }) })),
+    node: v.nullable(
+      record({
+        isResolved: v.fallback(v.nullable(v.boolean()), null),
+        comments: record({ nodes: v.array(commentShape) }),
+      }),
+    ),
   }),
 });
 
@@ -180,12 +185,18 @@ const commentOf = (c: v.InferOutput<typeof commentShape>): ThreadComment => ({
   body: c.body,
 });
 
-/** スレッドのコメント。スレッドが消えていれば gone、誤りの付いた答えは null */
-export function threadCommentsOf(answer: unknown): ThreadComment[] | "gone" | null {
+/** resolved: 今、閉じているか。分からなければ null */
+export type ThreadNow = { resolved: boolean | null; comments: ThreadComment[] };
+
+/** 今のスレッド。消えていれば gone、誤りの付いた答えは null */
+export function threadNowOf(answer: unknown): ThreadNow | "gone" | null {
   if (v.is(goneShape, answer)) return "gone";
   const parsed = v.safeParse(commentsAnswerShape, answer);
   if (!parsed.success) return null;
-  return parsed.output.data.node?.comments.nodes.map(commentOf) ?? "gone";
+  const { node } = parsed.output.data;
+  return node === null
+    ? "gone"
+    : { resolved: node.isResolved, comments: node.comments.nodes.map(commentOf) };
 }
 
 /** 差分の左側（消した行）への指摘の line は、変える前のファイルの行なので、頭の commit の行としては使えない */

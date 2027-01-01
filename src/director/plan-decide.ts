@@ -8,6 +8,7 @@ import type { Action, Job, StatusLabel, Turn, Work, WrittenLabel } from "../flow
 import { carryConflict, nextConflictSha, type Observed } from "../github/core/observe.ts";
 import type { PrFact } from "../github/core/pulls.ts";
 import type { ObservedRead } from "../github/observe.ts";
+import { gateWork } from "./core/gate.ts";
 import { addingLeft, encodeAdding, parseAdding } from "./core/label-of.ts";
 import {
   applyPlan,
@@ -103,10 +104,8 @@ const END_KIND: Readonly<Record<"expired" | "fire-failed" | "stopped" | "pr-crea
   };
 
 /** 関門と移りの記録のため */
-const workOf = (p: Plan, ledger: Ledger): Work => {
-  const j = p.job ?? ledger.runs.at(-1)?.job ?? "implement";
-  return j === "rereview" || j === "reassess" ? "fix" : j;
-};
+const workOf = (p: Plan, ledger: Ledger): Work =>
+  gateWork({ phase: null, job: p.job ?? ledger.runs.at(-1)?.job ?? null });
 
 /** 台帳にだけ書く動き（送り先が無い） */
 type QuietType =

@@ -26,6 +26,14 @@ export function installedOf(json: unknown): Installed | null {
   return read.success ? read.output : null;
 }
 
+const Created = v.object({ action: v.literal("created"), installation: v.unknown() });
+
+/** App が入った出来事なら、そのインストール。ほかの出来事と、ID か名前を読めないものは null */
+export function createdInstallOf(event: string, payload: unknown): Installed | null {
+  const read = v.safeParse(Created, payload);
+  return event === "installation" && read.success ? installedOf(read.output.installation) : null;
+}
+
 /** `GET /app` の答えから、App の持ち主の ID を読む。名前の無い持ち主（Enterprise）は、その組織を見分けられないので null */
 export function appOwnerIdOf(json: unknown): number | null {
   const read = v.safeParse(v.object({ owner: Account }), json);
@@ -33,7 +41,7 @@ export function appOwnerIdOf(json: unknown): number | null {
 }
 
 /** App の持ち主は、名前を変えても替わらない ID で比べる。環境変数には名前しか無い */
-const isRemovable = ({ account }: Installed, keepers: Keepers): boolean =>
+export const isRemovable = ({ account }: Installed, keepers: Keepers): boolean =>
   account.id !== keepers.appOwnerId && !keepers.logins.has(account.login);
 
 /**
