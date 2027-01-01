@@ -7,7 +7,7 @@ import {
   sweepsAll,
   unchangedIssues,
 } from "../../src/director/core/sweep-skip.ts";
-import { issueStamp, openList } from "../../src/github/core/issue-stamp.ts";
+import { issueStamp, openList, settledStamp } from "../../src/github/core/issue-stamp.ts";
 
 const NOW = 1_000_000;
 const json = (over: object = {}) => ({
@@ -41,6 +41,14 @@ describe("変わったかを比べる印（issueStamp）", () => {
     assert.equal(issueStamp(json({ updated_at: undefined })), null);
     assert.equal(issueStamp(json({ issue_dependencies_summary: undefined })), null);
     assert.equal(issueStamp(null), null);
+  });
+
+  it("替わった直後に読んだ答えは控えない（同じ秒のうちの次の変化が、同じ印に見える）", () => {
+    const updated = Date.parse(json().updated_at);
+    assert.equal(settledStamp(json(), updated), null);
+    assert.equal(settledStamp(json(), updated + 1_999), null);
+    assert.equal(settledStamp(json(), updated + 2_000), issueStamp(json()));
+    assert.equal(settledStamp(null, updated), null);
   });
 
   it("一覧の行を、Issue の印と開いた PR に分ける。番号の無い行は捨てる", () => {

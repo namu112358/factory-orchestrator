@@ -27,6 +27,18 @@ export function issueStamp(json: unknown): string | null {
   return compared.includes(null) ? null : JSON.stringify(compared);
 }
 
+/** 更新の時刻は秒の単位。GitHub と Worker の時計のずれの分も足す */
+const SAME_TIME_MS = 2_000;
+
+/**
+ * 台帳に控えてよい印。readAt: 読み始めた時刻。替わった直後に読んだ答えは、同じ秒のうちにもう一度替わっても印が同じになるので、
+ * 控えない（null。次の毎時で読み直して控える）
+ */
+export function settledStamp(json: unknown, readAt: number): string | null {
+  const updated = read(stampShape, json)?.updated_at ?? null;
+  return updated === null || readAt - updated < SAME_TIME_MS ? null : issueStamp(json);
+}
+
 /** 開いている Issue の一覧から、台帳と比べるもの。stamps は [番号, 印]、pulls は一覧にある開いた PR */
 type OpenList = { stamps: [issue: number, stamp: string | null][]; pulls: number[] };
 

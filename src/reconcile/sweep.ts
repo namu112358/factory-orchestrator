@@ -130,10 +130,13 @@ type Extras = {
 };
 
 /**
- * 読めない・上限に当たったら例外（読んだ分は使わない）。人待ちのまとめに使う題・担当者・作った人と、土台の CI の落ちでオーケストレーターが
+ * 読めない・GitHub の上限に当たったら例外（読んだ分は使わない）。whole: 一覧の終わりまで読んだ（MAX_ISSUE_PAGES で切れていない）。人待ちのまとめに使う題・担当者・作った人と、土台の CI の落ちでオーケストレーターが
  * 作った Issue（本文の印とラベルだけを読む）と、親を持つ子も、同じ一覧から読む（API を余計に呼ばない）
  */
-async function readOpenIssues(reader: GithubReader, extras: Extras): Promise<IssueView[]> {
+async function readOpenIssues(
+  reader: GithubReader,
+  extras: Extras,
+): Promise<{ issues: IssueView[]; whole: boolean }> {
   const issues: IssueView[] = [];
   for (let page = 1; page <= MAX_ISSUE_PAGES; page++) {
     const json = await openIssuesPage(reader, page);
@@ -141,9 +144,9 @@ async function readOpenIssues(reader: GithubReader, extras: Extras): Promise<Iss
     extras.metas.push(...issueMetas(json));
     extras.mainCi.push(...mainCiIssues(json));
     extras.rows.push(...json);
-    if (json.length < 100) break;
+    if (json.length < 100) return { issues, whole: true };
   }
-  return issues;
+  return { issues, whole: false };
 }
 
 export async function githubConfig(
@@ -172,7 +175,7 @@ type SweepRead = {
   apiCalls: number;
   issues: number | null;
   sweep: number[];
-  /** 台帳と比べる一覧（GitHub と網を読めた回だけ。無ければ、比べずに全部積む） */
+  /** 台帳と比べる一覧（一覧の終わりまでと網を読めた回だけ。無ければ、比べずに全部積む） */
   list?: SweepList;
   /** GitHub を読めた回だけ */
   issueMeta?: IssueMeta[];
@@ -208,8 +211,9 @@ export async function readSweep(
   const reader = new GithubReader(config.token, config.repository, fetcher);
   const extras: Extras = { metas: [], mainCi: [], rows: [] };
   let issues: IssueView[];
+  let whole: boolean;
   try {
-    issues = await readOpenIssues(reader, extras);
+    ({ issues, whole } = await readOpenIssues(reader, extras));
   } catch (error) {
     if (!(error instanceof GithubApiError)) throw error;
     const net = await sweepWithNet(env, [], now);
@@ -222,13 +226,15 @@ export async function readSweep(
     };
   }
   const net = await sweepWithNet(env, sweepIssues(issues, autoRefinesIn(env)), now);
+  // 切れた一覧では、載らなかった開いた PR と Issue が、無いものに見える
+  const compared = whole && net.net !== null ? { ...openList(extras.rows), net: net.net } : null;
   return {
     status: "ok",
     detail: net.note,
     apiCalls: reader.calls,
     issues: issues.length,
     sweep: net.issues,
-    ...(net.net === null ? {} : { list: { ...openList(extras.rows), net: net.net } }),
+    ...(compared === null ? {} : { list: compared }),
     issueMeta: extras.metas,
     issueLabels: issues,
     links: issueLinks(extras.rows, config.repository),

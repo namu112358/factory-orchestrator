@@ -51,17 +51,20 @@ async function quiet(): Promise<Factory> {
 describe("変わっていない Issue を、毎時の突き合わせで読まない", () => {
   it("PR の無い Issue が 50 件で何も変わっていなければ、読むのは一覧だけ", async () => {
     const f = await Factory.create("live");
-    const kinds = [GO, ["state:needs-answer"], ["state:working"], ["next:refine"]];
-    for (let i = 0; i < 50; i++) put(f, 6100 + i, kinds[i % kinds.length] ?? GO, 1);
+    const kinds = [GO, ["state:needs-answer"]];
+    for (let i = 0; i < 50; i++) put(f, 6100 + i, kinds[i % 2] ?? GO, i % 2 === 0 ? 1 : 0);
     const first = await hourly(f);
     expect(first.issues, "初めは全部読む").toHaveLength(50);
     await hourly(f);
     const { result, paths } = await hourly(f);
     expect(result).toMatchObject({ status: "ok", issues: 50, swept: 0 });
     expect(result.detail).toContain("50 件は読み飛ばしました");
+    // 前提の番号は、見直しとは別に、管理画面の控えのために毎回読む（src/reconcile/blockers.ts）
+    const snapshot = (p: string) => p.endsWith("/dependencies/blocked_by");
+    expect(paths.filter(snapshot), "前提のある Issue ごとに 1 回").toHaveLength(25);
     expect(
-      paths.filter((p) => !p.endsWith("/check-runs")),
-      "土台の CI のほかは一覧だけ",
+      paths.filter((p) => !p.endsWith("/check-runs") && !snapshot(p)),
+      "土台の CI と控えのほかは一覧だけ",
     ).toEqual(["/repos/owner/repo/issues"]);
   });
 
@@ -201,5 +204,29 @@ describe("変わっていない Issue を、毎時の突き合わせで読まな
       director.planSweep([6001, 6002, 6003]),
     );
     expect(swept).toEqual({ swept: 3, skipped: 0 });
+  });
+});
+
+describe("比べる材料が足りない回は、読み飛ばさない", () => {
+  it("一覧が上限のページで切れた回は、比べずに全部積む", async () => {
+    const f = await quiet();
+    const page = Array.from({ length: 100 }, (_, i) => ({ number: 7000 + i, pull_request: {} }));
+    const cut: typeof fetch = (input, init) => {
+      const url = new URL(new Request(input, init).url);
+      return url.pathname.endsWith("/issues")
+        ? Promise.resolve(Response.json(page))
+        : f.github.fetch(input, init);
+    };
+    await f.advance(HOUR);
+    const result = await runReconcile(f.workerEnv(), cut);
+    expect(result).toMatchObject({ status: "ok", swept: 2, detail: null });
+  });
+
+  it("替わった直後に見直した Issue は、同じ秒のうちに本文がまた替わっていても、次の回に見直す", async () => {
+    const f = await quiet();
+    f.github.updatedAt.set(6002, f.now + HOUR);
+    expect((await hourly(f)).issues, "替わったその時に読む").toEqual([6002]);
+    expect((await hourly(f)).issues, "更新の時刻が同じでも読み直す").toEqual([6002]);
+    expect((await hourly(f)).issues).toEqual([]);
   });
 });

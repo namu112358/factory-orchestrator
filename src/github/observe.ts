@@ -8,7 +8,7 @@ import type { Naming } from "../repository/core/naming.ts";
 import type { GithubClient } from "./client.ts";
 import { countedHead, maybeReady, readAttended, readyToReview } from "./core/attended.ts";
 import { withoutOwn } from "./core/draft-check.ts";
-import { issueStamp } from "./core/issue-stamp.ts";
+import { settledStamp } from "./core/issue-stamp.ts";
 import { needsLinkedRead } from "./core/linked-read.ts";
 import {
   authorToAsk,
@@ -559,7 +559,7 @@ type ObservedFrom = {
 async function readAround(
   issueJson: unknown,
   { issue, naming, from }: { issue: number; naming: Naming; from: ObservedFrom },
-  { reader, count }: { reader: Reader; count: { calls: number } },
+  { reader, count, readAt }: { reader: Reader; count: { calls: number }; readAt: number },
 ): Promise<ObservedRead> {
   const logins = [...(from.logins ?? []), ...(readIssue(issueJson)?.assignees ?? [])];
   const refs = candidateRefs(issue, naming, logins, from.knownRefs);
@@ -582,7 +582,7 @@ async function readAround(
       observed: null,
     };
   const touch = await readTouch(issueJson, row, from, reader);
-  const stamp = issueStamp(issueJson);
+  const stamp = settledStamp(issueJson, readAt);
   return { outcome: "ok", detail, calls: count.calls, observed, touch, stamp };
 }
 
@@ -613,7 +613,10 @@ export function readObserved(
 ): Promise<ObservedRead> {
   const { onRateLimit } = from;
   return reading(env, { fetcher, onRateLimit }, async (reader, count) => {
+    const readAt = Date.now();
     const issueJson = await readIssueJson(issue, reader);
-    return readAround(issueJson, { issue, naming, from }, { reader, count }).catch(besideIssue);
+    return readAround(issueJson, { issue, naming, from }, { reader, count, readAt }).catch(
+      besideIssue,
+    );
   });
 }
