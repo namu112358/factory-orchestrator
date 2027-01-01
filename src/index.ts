@@ -315,6 +315,22 @@ async function reviewJudgments(
   });
 }
 
+/** 検査とレビューの指摘を、リポジトリごとに足す */
+async function keepAllFindings(
+  env: Env,
+  skip: ReturnType<typeof otherAccountCheck>,
+): Promise<void> {
+  await eachWatched(
+    env,
+    (scoped) => keepFindings(scoped, Date.now()),
+    (repository, error) => {
+      console.error("検査とレビューの指摘を足せませんでした", repository, error);
+      reportCaughtError(error, "scheduled");
+    },
+    skip,
+  );
+}
+
 /** D1 に 1 つの仕事なので、リポジトリごとには回さない */
 async function totalChecks(env: Env, scheduledTime: number): Promise<void> {
   if (!isTotalsHour(scheduledTime)) return;
@@ -388,15 +404,7 @@ export default withCoverage({
       },
       skip,
     );
-    await eachWatched(
-      env,
-      (scoped) => keepFindings(scoped, Date.now()),
-      (repository, error) => {
-        console.error("検査とレビューの指摘を足せませんでした", repository, error);
-        reportCaughtError(error, "scheduled");
-      },
-      skip,
-    );
+    await keepAllFindings(env, skip);
     await reviewJudgments(env, skip);
     await totalChecks(env, controller.scheduledTime);
     // 過去の分を埋める間は長くかかるので、ほかの仕事を待たせないよう、最後に流す
