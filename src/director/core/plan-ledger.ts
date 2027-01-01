@@ -41,6 +41,19 @@ export function lastRun(ledger: Ledger): number {
   return Math.max(0, ...ledger.runs.map((r) => r.run));
 }
 
+/**
+ * いちばん新しい回が、仕事のまとまりの最初の回か（opens）・最初の実装か（implements）。どちらも、起動した直後の台帳で見る。
+ * 出し直しと直しの回で、始めたときの控えを替えないため
+ */
+export function startOf({ runs, closedAt }: Ledger): { opens: boolean; implements: boolean } {
+  const current = runs.filter((r) => r.requestedAt > (closedAt ?? Number.NEGATIVE_INFINITY));
+  const first = current.find((r) => r.job === "implement");
+  return {
+    opens: current.length === 1,
+    implements: first !== undefined && first === current.at(-1),
+  };
+}
+
 /** GitHub に書くものと stop-run は台帳を変えない。owner は fire で作る回の持ち主 */
 export function applyPlan(
   ledger: Ledger,
