@@ -62,6 +62,7 @@ import {
   type RecordStatement,
 } from "./contract.ts";
 import { nextAlarmAt } from "./core/alarm.ts";
+import { CheckWindows } from "./core/check-windows.ts";
 import { D1WriteError, Outbox } from "./outbox.ts";
 import { knownGates } from "./plan-gates.ts";
 import { ownerSignals } from "./plan-owner.ts";
@@ -105,6 +106,7 @@ export class Director extends DurableObject<Env> {
   private readonly outbox: Outbox;
   private readonly axiom: AxiomCountStore;
   private readonly permissions: ReviewerPermissions;
+  private readonly checkWindows = new CheckWindows();
   private readonly scope = new DirectorScope(this.ctx, () => this.env);
 
   constructor(ctx: DurableObjectState, env: Env) {
@@ -303,13 +305,10 @@ export class Director extends DurableObject<Env> {
    */
   async receive(delivery: Delivery): Promise<ReceiveResult> {
     await this.scope.refresh(this.now());
-    const now = this.now();
-    const result = this.ctx.storage.transactionSync((): ReceiveResult => {
+    return this.written((now) => {
       this.planner.wakeIfRaised(now);
       return this.receiveSync(delivery, now);
     });
-    await this.afterWrite(now);
-    return result;
   }
 
   /** receive のトランザクションの中身 */
@@ -355,6 +354,16 @@ export class Director extends DurableObject<Env> {
    */
   async draftCheck(on: Parameters<PlanEngine["draftCheck"]>[0]): Promise<void> {
     if (this.planner.draftCheck(on, this.now())) await this.ensureAlarm();
+  }
+
+  /** この commit の付いたチェックの判定を、受け口が頼むか（もう頼んであれば false） */
+  openCheckWindow(sha: string): Promise<boolean> {
+    return promiseOf(() => this.checkWindows.open(sha, this.now()));
+  }
+
+  /** 受け口が、その頼みを積めなかった */
+  closeCheckWindow(sha: string): Promise<void> {
+    return promiseOf(() => this.checkWindows.close(sha));
   }
 
   /**
@@ -547,9 +556,7 @@ export class Director extends DurableObject<Env> {
    */
   async endLabel(sync: LabelSync, written: boolean, gaveUp = false): Promise<void> {
     const now = this.now();
-    this.ctx.storage.transactionSync(() => {
-      this.labels.end(sync, written, gaveUp, now);
-    });
+    this.ctx.storage.transactionSync(() => this.labels.end(sync, written, gaveUp, now));
     await this.scheduleAlarm(now, false);
   }
 
@@ -572,10 +579,8 @@ export class Director extends DurableObject<Env> {
   /**
    * PR を Ready にする書き込みを、受け手があきらめた。Ready の失敗の人待ちに入り、見直す（今が人待ちなら入らない）
    */
-  async readyFailed(request: ReadyRequest): Promise<void> {
-    const now = this.now();
-    this.ctx.storage.transactionSync(() => this.planner.readyFailed(request, now));
-    await this.afterWrite(now);
+  readyFailed(request: ReadyRequest): Promise<void> {
+    return this.written((now) => this.planner.readyFailed(request, now));
   }
 
   /** 会話で進めた PR の頭の commit が、もう一度は Ready になっているか（Ready の受け手が、書く前に聞く） */

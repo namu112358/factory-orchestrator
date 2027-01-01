@@ -1,4 +1,4 @@
-/** 人の Approve のほかに、付いたチェックが全部通ったかを、App の名前でチェックに書く頼みの受け手（積むのは毎時の突き合わせ） */
+/** 人の Approve のほかに、付いたチェックが全部通ったかを、App の名前でチェックに書く頼みの受け手（積むのは受け口と毎時の突き合わせ） */
 import { isShadow } from "../director/contract.ts";
 import { CHECKS_PASSED_NAME } from "../flow/core/rules.ts";
 import {

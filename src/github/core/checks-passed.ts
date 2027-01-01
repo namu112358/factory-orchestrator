@@ -5,10 +5,12 @@ import { CHECKS_PASSED_NAME } from "../../flow/core/rules.ts";
 import { record } from "../../flow/core/schema.ts";
 import type { Naming } from "../../repository/core/naming.ts";
 import { extraStateOf, gatesOf, stateOf } from "./check-state.ts";
+import { settledStatusSha } from "./commit-status.ts";
+import { countsInDraft, withoutOwn } from "./draft-check.ts";
 import { ownPull } from "./github.ts";
 import { countedRuns } from "./observe.ts";
-import { isQueueHead } from "./queue-pulls.ts";
-import { present, type Pull, pullShape, rows } from "./schema.ts";
+import { isMergifyQueueBranch, isQueueHead } from "./queue-pulls.ts";
+import { present, type Pull, pullShape, readEvent, rows } from "./schema.ts";
 
 /** sha が null なら、開いている PR の頭の commit ごとに頼み直す（毎時の突き合わせ） */
 const ChecksPassedRequestSchema = record({
@@ -20,6 +22,73 @@ export type ChecksPassedRequest = v.InferOutput<typeof ChecksPassedRequestSchema
 
 export const isChecksPassedRequest = (x: unknown): x is ChecksPassedRequest =>
   v.is(ChecksPassedRequestSchema, x);
+
+/** 出来事を受けてから判定するまで。この間の出来事は、1 回の判定にまとめる（src/director/core/check-windows.ts） */
+export const CHECKS_PASSED_DELAY_SECONDS = 60;
+
+type Event = ReturnType<typeof readEvent>;
+type App = { id: number | null; slug: string | null };
+
+/** 自分の App は、名前（PR の作者）だけでなく ID でも見る。PR の作者が bot でない設定でも、自分の書き込みで判定を繰り返さないため */
+type OwnApp = Pick<Naming, "prAuthor"> & { appId: string | undefined };
+
+const counts = (name: string, app: App, own: OwnApp): boolean =>
+  countsInDraft({ name, appSlug: app.slug }, own) &&
+  withoutOwn([{ name, app }], own.appId).length > 0;
+
+const isMain = (branch: string | null, e: Event): boolean =>
+  branch !== null && branch === e.repository.default_branch;
+
+const isOffBranch = (branch: string | null, e: Event): boolean =>
+  isMain(branch, e) || (branch !== null && isMergifyQueueBranch(branch));
+
+/** 列の試しのブランチは元の PR の commit も含むので、この commit を頭に持つブランチだけで見分ける */
+function isOffStatus(e: Event): boolean {
+  const branches = e.branches.filter(present);
+  const tips = branches.filter((b) => b.commit.sha === e.sha);
+  return (
+    branches.some((b) => isMain(b.name, e)) ||
+    (tips.length > 0 && tips.every((b) => isOffBranch(b.name, e)))
+  );
+}
+
+/**
+ * 既定のブランチか、列の試しの commit の出来事。PR の頭ではないので、オーケストレーターに聞く前に捨てる。ブランチが分からなければ
+ * 捨てない
+ */
+function isOffPulls(event: string, e: Event): boolean {
+  if (event === "check_run") return isOffBranch(e.check_run?.check_suite.head_branch ?? null, e);
+  if (event === "check_suite") return isOffBranch(e.check_suite.head_branch, e);
+  // fork のブランチの名前は、だれでも付けられる
+  if (event === "pull_request")
+    return ownPull(e.pull_request) && isOffBranch(e.pull_request.head.ref, e);
+  return isOffStatus(e);
+}
+
+/** 始まりと、通った終わりでは頼まない（通った終わりは、組の終わりで 1 回にまとまる） */
+function changedRunSha({ action, check_run: run }: Event, own: OwnApp): string | null {
+  if (run === null || !counts(run.name ?? "", run.app, own)) return null;
+  return action === "completed" && extraStateOf(run) !== "success" ? run.head_sha : null;
+}
+
+/** 数えないチェックだけの組（Mergify と、この App）では頼まない */
+const endedSuiteSha = ({ action, check_suite: suite }: Event, own: OwnApp): string | null =>
+  action === "completed" && counts(CHECKS_PASSED_NAME, suite.app, own) ? suite.head_sha : null;
+
+const NEW_HEAD: ReadonlySet<string | null> = new Set(["opened", "reopened", "synchronize"]);
+
+function changedSha(event: string, payload: unknown, own: OwnApp): string | null {
+  const read = readEvent(payload);
+  if (event === "check_run") return changedRunSha(read, own);
+  if (event === "check_suite") return endedSuiteSha(read, own);
+  if (event === "pull_request")
+    return NEW_HEAD.has(read.action) ? read.pull_request.head.sha : null;
+  return settledStatusSha(event, payload);
+}
+
+/** 答えが変わりうる出来事なら、その commit。開いている PR の頭かは、受け手が確かめる */
+export const changedChecksSha = (event: string, payload: unknown, own: OwnApp): string | null =>
+  isOffPulls(event, readEvent(payload)) ? null : changedSha(event, payload, own);
 
 /**
  * 版の PR。名前だけで外すと、似せた名前の PR にチェックが付かないので、作者と出所も見る。ほかの作者が作る版の PR には付く
