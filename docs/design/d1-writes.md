@@ -4,7 +4,10 @@ D1 に書く行を減らし、1 日の上限に対する割合を見えるよう
 
 ## 上限と数え方
 
-- D1 の無料の枠は、1 日（UTC の 0 時から）に **10 万行** まで書けます。上限に当たると、その日の 0 時（UTC）まで書けません（受け口は、記録をオーケストレーターの送り待ちに積んで出来事を渡し続けます。Issue #249）。
+- Workers Paid の D1 に日ごとの上限は無く、書いた行は **月 5,000 万行** まで込みで、超えた分は 100 万行あたり $1.00 です（読みは月 250 億行まで込み）。出どころ: <https://developers.cloudflare.com/d1/platform/pricing/>（2026-12-31 の版を、文書の元の原稿 `cloudflare/cloudflare-docs` の `210b004` で読んだ）。
+- 1 日の見積もりの上限（`D1_DAILY_WRITE_LIMIT`）の既定は **150 万行** です（Issue #2338）。31 日続けても 4,650 万行で、込みの枠に収まります。割合の表示にだけ使い、書くのを止めません。今の量は 1 日 10 万行前後（月 約 300 万行）なので、追加の費用は見込みません。
+- 無料の枠は 1 日（UTC の 0 時から）に 10 万行までで、当たるとその日は書けません（受け口は、記録をオーケストレーターの送り待ちに積んで出来事を渡し続けます。Issue #249）。下の 2026-12-16 の割合は、この枠に対するものです。
+- オーケストレーターが D1 へ書く速さの上限（`D1_WRITE_ROWS_PER_HOUR`）の決め方は [director.md](director.md) の「書き戻しのペース」にあります。
 - D1 は、**表の行に加えて、索引に書いた行も数えます**。主キーが `TEXT` の表（`otel_events` の `id` など）には、主キーの索引（`sqlite_autoindex_*`）がもう 1 つあります。1 行入れると、書いた行は「1 + その表の索引の数」です。
 - 行を書き換える（`UPDATE`・`ON CONFLICT DO UPDATE`）と、書き換えた行と、値が変わった列を含む索引の行を数えます。
 
@@ -69,8 +72,8 @@ Issue #271 の数（表の行）: `otel_events` 約 1 万・`github_events` 約 
     "since": 1797292800000,
     "rows": 5210,
     "writes": 14630,
-    "limit": 100000,
-    "ratio": 0.1463,
+    "limit": 1500000,
+    "ratio": 0.0098,
     "tables": [{ "table": "otel_events", "rows": 3000, "indexes": 2, "writes": 9000 }],
     "uncounted": ["check_results", "reviews"]
   }
@@ -81,7 +84,7 @@ Issue #271 の数（表の行）: `otel_events` 約 1 万・`github_events` 約 
 - 読むのは `sqlite_master`・表ごとに 1 行・目印の数行だけで、行の多い表を数え直しません。
 - `rowid` の差で数えられない表は `uncounted` に出し、`rows`・`writes` に入れません。`id INTEGER PRIMARY KEY`（`AUTOINCREMENT` なし）の表は `rowid` がその列の値になり、`check_results`・`reviews` は GitHub の ID（10^10 くらい）を入れるので、1 行で差が数百万になるためです（`src/d1/core/d1-writes.ts` の `ROWID_UNCOUNTED_TABLES`。全部のマイグレーションを当てたスキーマで、この形の表がこの 2 つだけであることを `test/worker/d1-writes.test.ts` が確かめる）。この 2 つの日ごとの数は `queries/d1-writes-by-day.sql` が時刻の列で数えます。
 - `GET /state` の `d1.writtenThisHour` も D1 の書き込みの数ですが、範囲と単位が違います（オーケストレーターが送り待ちからこの時間帯に流した文の数。`src/telemetry/state.ts` の説明）。
-- `ratio` は `writes ÷ limit`（1 で上限）。上限は設定 `D1_DAILY_WRITE_LIMIT`（任意。無ければ 100000。有料の枠なら、その日の分に替える）。
+- `ratio` は `writes ÷ limit`（1 で上限）。上限は設定 `D1_DAILY_WRITE_LIMIT`（任意。無ければ 1500000。無料のプランなら 100000 に替える）。
 - **少なめに出るもの**: 行の書き換え（`runs`・`pull_requests`・`sessions` の書き直し・受け箱の渡せた印など）と、マイグレーションの埋め直し（`UPDATE`）。**多めに出るもの**: 条件付きの索引（全部の行に書いたとみなす）。本当の数は Cloudflare のダッシュボードの D1 の Metrics（Rows written）で見ます。
 - 目印がまだ無い（0029 を当てた直後で、毎時の突き合わせがまだ動いていない）間は、`since` が `null`・`ratio` が `null` です。0029 を当てる前に Worker を配った間は、毎時の突き合わせが `d1_rowids` の列を除いて記録を書くので（記録は落ちない）、目印が無いままです。
 - 過ぎた日の分は `queries/d1-writes-by-day.sql` で見ます（表を全部読むので、1 日に何度も流さない）。
