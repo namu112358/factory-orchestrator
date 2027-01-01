@@ -142,7 +142,6 @@ export class PlanObserve {
         wantFiles: this.wantFiles(issue),
         touchSha: issueRow(host.sql, issue)?.touch_sha ?? null,
         askAuthor: this.askAuthor(issue),
-        askAnyAuthor: this.engine.settings().stage === "wide",
         wantLinked: linkedWant(this.engine.load(issue)),
         onRateLimit: (rate, source) => this.engine.sawRateLimit(rate, source),
       },
@@ -205,7 +204,7 @@ export class PlanObserve {
     );
   }
 
-  /** 新しい Issue を自動で拾うかを決めるために、書いた人を聞くか */
+  /** 書いた人は、新しい Issue を自動で拾うかだけに使う（動いている Issue では聞かない） */
   private askAuthor(issue: number): boolean {
     return this.engine.settings().autoRefine && noRunsYet(this.engine.load(issue));
   }

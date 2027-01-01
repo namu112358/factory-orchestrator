@@ -85,7 +85,6 @@ describe("設定", () => {
       autoRefine: false,
       autoPickPerDay: null,
       overlapGate: true,
-      stage: "standard",
     });
     assert.deepEqual(
       planSettings({
@@ -100,7 +99,6 @@ describe("設定", () => {
         autoRefine: true,
         autoPickPerDay: null,
         overlapGate: true,
-        stage: "standard",
       },
     );
     // 入・切は true だけが入（前の書き方の 1 は切。配りの段で止まる）

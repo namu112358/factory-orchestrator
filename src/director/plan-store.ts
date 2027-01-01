@@ -1,6 +1,5 @@
 import { hourOf } from "../d1/core/d1-pace.ts";
 import type { Protection } from "../dispatch/core/protected-paths.ts";
-import type { AutoLine } from "../flow/core/flow.ts";
 import type { Remaining } from "../flow/core/remaining.ts";
 import type { DoneOutcome, Job, RefineLane, RunEnd, Turn, WaitReason } from "../flow/core/types.ts";
 import type { PullLedger } from "../github/pull-ledger.ts";
@@ -59,8 +58,6 @@ export type IssueRow = {
   remaining: string | null;
   started_body: string | null;
   started_labels: string | null;
-  auto_line: AutoLine | null;
-  wide_run: number | null;
 };
 
 type RunTableRow = {
@@ -219,10 +216,6 @@ const HOLD_COLUMNS: readonly (readonly [name: string, type: string])[] = [
   // 「目的」「受入条件」と危険度・手間が変わっていないかを比べる（core/continue.ts の ContinueFacts.started）
   ["started_body", "TEXT"],
   ["started_labels", "TEXT"],
-  // auto_line: 整え・実装の回が使う、自動で進める上限（flow.json の scope の線。plan-line.ts）。前の版の行は NULL（標準）
-  ["auto_line", "TEXT"],
-  // wide_run: 標準の上限の外の Issue を、広い段階なので人に渡さず実装へ進めた、整えの回
-  ["wide_run", "INTEGER"],
 ];
 
 function addColumns(

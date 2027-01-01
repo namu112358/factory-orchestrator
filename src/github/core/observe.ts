@@ -111,7 +111,7 @@ export type AuthorTrust = "trusted" | "outside" | "unverified";
 /**
  * pull: Issue のブランチの PR のうち、いちばん新しい開いた PR。開いた PR が無ければ、いちばん新しい PR。
  * blockedBy: 開いている前提の Issue（GitHub の Issue の依存の blocked by）の数。無ければ 0 と読む
- * authorTrust: 書いた人の信頼（自動のリファインメントで拾うかと、自動で進める上限に使う）。observe は必ず入れる。無ければ unverified として扱う（拾わない）
+ * authorTrust: 書いた人の信頼（自動のリファインメントで拾うかだけに使う）。observe は必ず入れる。無ければ unverified として扱う（拾わない）
  * splitChild: 分割で作った子（本文の印だけで見る。個人のトークンで作った子もあるので、書いた人の種類では見分けない）
  * linkedPull: 枝の形に合わない、同じリポジトリの枝の開いた PR のうち、本文の閉じる言葉でこの Issue を指す、いちばん新しいもの
  * （linked.ts。linked-read.ts の needsLinkedRead のときだけ読む。読まなかった・無ければ null か無い）
@@ -197,12 +197,11 @@ export function authorStanding(json: unknown): { trusted: boolean; login: string
 
 /**
  * 書き込みの権限を GitHub に聞く、Issue を書いた人（小文字）。自動のリファインメントで拾いうる（autoRefinable）Issue で、
- * 内の人にも bot にも見えないときだけ。ほかは null（聞かない）。any なら、拾いうるかを問わず、開いた Issue で聞く
+ * 内の人にも bot にも見えないときだけ。ほかは null（聞かない）
  */
-export function authorToAsk(json: unknown, any = false): string | null {
+export function authorToAsk(json: unknown): string | null {
   const r = read(issueShape, json);
-  if (r === null || trustedByLook(r)) return null;
-  if (!(any ? r.state === "open" : autoRefinable(r.labels.filter(present)))) return null;
+  if (r === null || trustedByLook(r) || !autoRefinable(r.labels.filter(present))) return null;
   const login = r.user.login;
   return login === null || login === "" ? null : login.toLowerCase();
 }

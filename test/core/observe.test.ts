@@ -597,14 +597,6 @@ describe("Issue を書いた人の信頼（Issue #783）", () => {
     assert.equal(authorToAsk(issue({ login: "", type: "User" }, "NONE")), null, "login が無い");
   });
 
-  it("上限を決めるために聞くときは、人の合図が付いていても、開いた Issue なら聞く", () => {
-    const asked = issue({ login: "x", type: "User" }, "NONE", ["next:refine"]);
-    assert.equal(authorToAsk(asked), null);
-    assert.equal(authorToAsk(asked, true), "x");
-    assert.equal(authorToAsk({ ...asked, state: "closed" }, true), null);
-    assert.equal(authorToAsk(null, true), null);
-  });
-
   it("分割で作った子と読むのは、本文が印で始まる Issue だけ（個人のトークンで作った子も読む）", () => {
     const body = `${childMarker(7, "0123456789ab", "api")}\n本文`;
     const user = issue({ login: "x", type: "User" }, "NONE");

@@ -1,5 +1,4 @@
 import type { SqlExec } from "../d1/sql-meter.ts";
-import type { AutoLine } from "../flow/core/flow.ts";
 import { START_DEADLINE_MS } from "../flow/core/rules.ts";
 import type { DoneOutcome, Job } from "../flow/core/types.ts";
 import type { RunDone } from "../github/core/pulls.ts";
@@ -30,8 +29,6 @@ export type ClaimResult =
       pullRef?: string | null;
       /** 会話で進めた PR の直しなら、そのブランチ（番号は issue と同じ。ほかは null） */
       attendedRef?: string | null;
-      /** 自動で進める上限の線（前の版のオーケストレーターの答えには無い） */
-      autoLine?: AutoLine;
     };
 
 /**
@@ -108,7 +105,6 @@ type ClaimStoreHost = {
     now: number,
   ): void;
   runOwner(issue: number): string | null;
-  autoLine(issue: number): AutoLine;
   accountRest(): AccountRestStore;
   pulls(): PullLedger;
   /** 取った回が、まだ今の回か（`/owner`） */
@@ -349,7 +345,6 @@ export class ClaimStore {
       owner: this.host.runOwner(issue),
       pullRef: pulls.openPullRef(issue),
       attendedRef: pulls.unboundRef(issue)?.ref ?? null,
-      autoLine: this.host.autoLine(issue),
     };
   }
 

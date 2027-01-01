@@ -457,8 +457,8 @@ export type PlanVars = {
  * coalesceMs: 合図から見直すまで待つ長さ（同じ Issue の合図を 1 回の見直しにまとめる）。readsPerHour: 1 時間に GitHub を読む
  * 回数の上限（無い・読めなければ null で、上限無し。効き方は core/read-hold.ts）。conflictRecheckMs: 衝突を
  * 読んだら GitHub が計算中だったとき、もう一度見直すまでの間。autoRefine: 合図の無い Issue も自動のリファインメントで拾うか
- * （flow/core/triage.ts。リポジトリごとに明示して入れるか、stage が wide のとき。既定は切）。autoPickPerDay: その 1 日の件数の
- * 上限（無い・読めなければ null で、上限無し。stage が wide なら AUTO_START_PER_DAY）。overlapGate: 触るファイルが重なる仕事が動いている間、
+ * （flow/core/triage.ts。リポジトリごとに明示して入れるか、段階が wide のとき。既定は切）。autoPickPerDay: その 1 日の件数の
+ * 上限（無い・読めなければ null で、上限無し。段階が wide なら AUTO_START_PER_DAY）。overlapGate: 触るファイルが重なる仕事が動いている間、
  * 実装に着手しないか（core/overlap.ts。既定は入）
  */
 export type PlanSettings = {
@@ -468,7 +468,6 @@ export type PlanSettings = {
   autoRefine: boolean;
   autoPickPerDay: number | null;
   overlapGate: boolean;
-  stage: AutoStage;
 };
 
 export const DEFAULT_COALESCE_MS = 3_000;
@@ -499,7 +498,6 @@ export function planSettings(vars: PlanVars, stage: AutoStage = "standard"): Pla
       null,
     ),
     overlapGate: vars.PLAN_OVERLAP_GATE !== "false",
-    stage,
   };
 }
 

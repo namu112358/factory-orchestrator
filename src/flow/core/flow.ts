@@ -102,7 +102,7 @@ function flowSchema() {
       waits: uniqueRows(WaitRow, "id"),
       slack: uniqueRows(SlackRow, "id"),
       triage: uniqueRows(TriageRow, "name"),
-      scope: row({ auto: Line, refine: Line, wide: Line }),
+      scope: row({ auto: Line, refine: Line }),
       review: row({ risk: TEXT }),
     },
     "がオブジェクトでない",
@@ -137,11 +137,8 @@ type TriageDef = Narrow<Row<"TriageRow">, { kind: TriageKind }>;
 /**
  * 危険度と手間の線（triage のラベルの名前。その rank 以下が内）。auto: AI が実装からマージまで進めてよい範囲。
  * refine: 待ちの並びの順で重さを分ける上限（それより重いものは、並びを分けない）。名前で持つのは、rank の並びを直しても線が静かにずれないため
- * wide: 段階が「広い」（core/auto-stage.ts）のときに、人に聞かずに実装まで進めてよい範囲
  */
-export type ScopeLine = "auto" | "refine" | "wide";
-/** 自動で進める上限になる線 */
-export type AutoLine = Exclude<ScopeLine, "refine">;
+export type ScopeLine = "auto" | "refine";
 type ScopeDef = Readonly<Record<ScopeLine, Readonly<Record<ScopedKind, string>>>>;
 /** AI が作った PR に人のレビューを頼む危険度の線（triage のラベルの名前。その rank 以上が要る） */
 type ReviewDef = Readonly<{ risk: string }>;
@@ -324,12 +321,12 @@ function scopeErrors(f: Flow): string[] {
     return t?.kind === kind ? t.rank : null;
   };
   return SCOPED_KINDS.flatMap((kind) => {
-    const missing = (["auto", "refine", "wide"] as const)
+    const missing = (["auto", "refine"] as const)
       .filter((line) => rankOf(line, kind) === null)
       .map((line) => `scope.${line}.${kind} の ${f.scope[line][kind]} は triage の ${kind} に無い`);
     if (missing.length > 0) return missing;
-    return (["refine", "wide"] as const)
-      .filter((line) => rankOf("auto", kind)! > rankOf(line, kind)!)
-      .map((line) => `scope.auto.${kind} が scope.${line}.${kind} より重い`);
+    return rankOf("auto", kind)! <= rankOf("refine", kind)!
+      ? []
+      : [`scope.auto.${kind} が scope.refine.${kind} より重い`];
   });
 }

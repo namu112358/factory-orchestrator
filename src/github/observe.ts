@@ -395,15 +395,14 @@ async function readFiles(
 
 /**
  * 自動で拾いうる Issue（PR が無い）を書いた人（core の authorToAsk）の書き込みの権限。聞かなければ writer は null。
- * askAnyAuthor なら、拾ったか合図が付いたかを問わず、開いた PR が無い間は聞く
+ * 拾うかだけに使う
  */
 function authorWriter(
   issueJson: unknown,
   row: PullRow | null,
-  from: Pick<ObservedFrom, "askAuthor" | "askAnyAuthor" | "isWriter">,
+  from: { askAuthor?: boolean; isWriter?: (login: string) => Promise<WriterAnswer> },
 ): Promise<WriterAnswer> {
-  const any = from.askAnyAuthor === true && row?.state !== "open";
-  const login = any || (from.askAuthor && row === null) ? authorToAsk(issueJson, any) : null;
+  const login = from.askAuthor && row === null ? authorToAsk(issueJson) : null;
   if (login === null || from.isWriter === undefined)
     return Promise.resolve({ writer: null, asked: false });
   return from.isWriter(login);
@@ -550,7 +549,6 @@ type ObservedFrom = {
   wantFiles?: boolean;
   touchSha?: string | null;
   askAuthor?: boolean;
-  askAnyAuthor?: boolean;
   wantLinked?: "signal" | "any" | null;
   onRateLimit?: OnRateLimit;
 };
@@ -599,7 +597,6 @@ async function readAround(
  * from.wantFiles が真で、開いた PR の頭が from.touchSha（前に変更ファイルを読んだ頭）と違えば、変更ファイルも読む（1 回）
  * askAuthor（自動のリファインメントで拾う設定）なら、PR の無い、自動で拾いうる Issue を書いた人のうち、内の人にも bot にも
  * 見えない人の権限も isWriter で聞く（core の authorToAsk。答えは Observed.authorTrust）
- * askAnyAuthor（段階が「広い」）なら、自動で進める上限を決めるために、拾いうる Issue でなくても聞く
  * wantLinked（AI の実装の回がまだ無い）なら、閉じる言葉でこの Issue を指す人の PR を、開いた PR の一覧で読む（readLinked。
  * 答えは Observed.linkedPull）
  * onRateLimit には、答え（失敗も）ごとに、読みのトークンの枠の残りと、その出所を渡す（トークンを作る呼び出しは別の枠なので渡さない）
