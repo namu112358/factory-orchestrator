@@ -163,7 +163,7 @@ function workOf(
     run: input.run,
     job: result.job,
     ...branchOf(input.issue, result, naming),
-    base: naming.baseBranch,
+    base: result.stackBase ?? naming.baseBranch,
     token: result.token,
     // 呼ばれた `/claim` の隣（リポジトリの頭 `/r/<owner>/<name>` を保つ）
     done_url: new URL("done", url).href,

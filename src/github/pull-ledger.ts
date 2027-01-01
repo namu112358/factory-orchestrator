@@ -95,6 +95,10 @@ export function addPullColumns(
   addColumn("pulls", "touch_sha", "TEXT");
 }
 
+/** 閉じた（マージも）と知っている PR か。知らない PR は false */
+export const knownClosed = (sql: Pick<SqlStorage, "exec">, pr: number): boolean =>
+  sql.exec("SELECT 1 FROM pulls WHERE pr = ? AND open = 0", pr).toArray().length > 0;
+
 /** 差分の大きさが分からない（チェック・レビューから知った版）。0 行の差分と分ける */
 const UNSIZED = { additions: null, deletions: null, changedFiles: null };
 

@@ -1,5 +1,6 @@
 import type { Limits } from "../../dispatch/core/ports.ts";
 import type { Owners } from "../../dispatch/core/slot.ts";
+import type { Below } from "../../dispatch/core/stack-target.ts";
 /**
  * GitHub の今の姿を読んで、次にすることを決める。今の決まり（turn.ts・deadline.ts・run.ts）の隣に置き、置き換えない。
  * 純関数で、台帳（GitHub が知らないことだけ）と今の姿と今の時刻から決める。環境変数も時計も読まない。
@@ -69,7 +70,8 @@ import { sinceOpened } from "./since-opened.ts";
  * 台帳の回の行（時刻はどれも Worker の時計）。firedAt: `/fire` が受けた時刻。pr・sha: 頼んだときの PR と頭の commit（直しの回数を
  * 今の PR について数え、同じ頭に直しを 2 度頼まないため）。madePr: PR を作って終えた実装の回が作った PR（/done が渡さなければ、
  * その後に最初に見た開いた PR を結ぶ）。「今の PR」は、これで決める。bodyOnly: 題と本文のチェックの失敗だけを理由に頼んだ。
- * conflictOnly: 土台との衝突だけを理由に頼んだ（前の版の行には無い）。passedSince: 頼んだ後に PR が通った（run-passed.ts）
+ * conflictOnly: 土台との衝突だけを理由に頼んだ（前の版の行には無い）。passedSince: 頼んだ後に PR が通った（run-passed.ts）。
+ * below: 積む相手（実装の回だけ。無ければ、既定のブランチから始める）。stackLinked: 作った PR を、積む相手の PR とスタックにつなげたか（つなぐ相手でなければ無い）
  */
 export type RunRow = {
   run: number;
@@ -87,6 +89,8 @@ export type RunRow = {
   bodyOnly?: boolean;
   conflictOnly?: boolean;
   passedSince?: boolean;
+  below?: Below;
+  stackLinked?: boolean;
 };
 
 /**

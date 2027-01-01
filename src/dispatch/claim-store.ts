@@ -32,6 +32,8 @@ export type ClaimResult =
       attendedRef?: string | null;
       /** 自動で進める上限の線（前の版のオーケストレーターの答えには無い） */
       autoLine?: AutoLine;
+      /** 積む実装の回が始めるブランチ（下の層。無ければ、既定のブランチから） */
+      stackBase?: string | null;
     };
 
 /**
@@ -109,6 +111,8 @@ type ClaimStoreHost = {
   ): void;
   runOwner(issue: number): string | null;
   autoLine(issue: number): AutoLine;
+  /** 積む実装の回が始めるブランチ（無ければ null） */
+  stackBase(claim: { issue: number; run: number }): string | null;
   accountRest(): AccountRestStore;
   pulls(): PullLedger;
   /** 取った回が、まだ今の回か（`/owner`） */
@@ -340,16 +344,17 @@ export class ClaimStore {
     );
     // 取る知らせが来た（そのアカウントの休みを解く・続いた期限切れを数え直す）
     this.host.accountRest().runResolved(input.issue, input.run, "claimed", now);
-    return { claimed: true, job, token, ...this.workRefs(input.issue) };
+    return { claimed: true, job, token, ...this.workRefs(input) };
   }
 
-  private workRefs(issue: number) {
+  private workRefs({ issue, run }: { issue: number; run: number }) {
     const pulls = this.host.pulls();
     return {
       owner: this.host.runOwner(issue),
       pullRef: pulls.openPullRef(issue),
       attendedRef: pulls.unboundRef(issue)?.ref ?? null,
       autoLine: this.host.autoLine(issue),
+      stackBase: this.host.stackBase({ issue, run }),
     };
   }
 
@@ -376,7 +381,7 @@ export class ClaimStore {
       input.run,
       tokenHash,
     );
-    return { claimed: true, job: held.job, token, ...this.workRefs(input.issue) };
+    return { claimed: true, job: held.job, token, ...this.workRefs(input) };
   }
 
   /** 札のハッシュが、その回のいちばん新しい起動のものか（宛先違いの知らせ。札は使ったことにしない） */
