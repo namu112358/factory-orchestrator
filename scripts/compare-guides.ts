@@ -1,6 +1,6 @@
 /**
- * 手順書（docs/jobs/）の 2 つの版を、過去の Issue の見本で流して比べる。仕事は `refine` だけ。人が頼んだときだけ流す
- * （費用がかかるので CI には入れず、結果で PR を止めない）。
+ * 手順書（docs/jobs/）の 2 つの版を、過去の Issue の見本で流して比べる。仕事は `refine` だけ。費用がかかるので
+ * CI には入れず、結果で PR を止めない。refine.md を変えた PR では scripts/compare-guides-pull.ts が流し、ほかは人が頼んだときだけ流す。
  *
  *   node --experimental-strip-types --no-warnings scripts/compare-guides.ts --before origin/main --after HEAD \
  *     --model <モデル> [--issue 525 --issue 778] [--times 3] [--jobs 3] [--budget 2] [--total <$>] [--go]
