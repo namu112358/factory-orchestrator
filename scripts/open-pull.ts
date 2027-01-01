@@ -72,9 +72,10 @@ function baseCommit(base: string, ports: Ports): string | undefined {
   return found?.split(" ")[0];
 }
 
-/** `:/` は、リポジトリの下のディレクトリで流しても、根からの道として読ませる印。変えたか分からなければ true（変えていない PR で流しても、比べるほうが何もせずに終える） */
-function guideChanged(base: string, ports: Ports): boolean {
+/** `:/` は、リポジトリの下のディレクトリで流しても、根からの道として読ませる印。変えたか分からなければ（origin の頭 pushed が手元と違うときも）true（変えていない PR で流しても、比べるほうが何もせずに終える） */
+function guideChanged(base: string, pushed: string, ports: Ports): boolean {
   try {
+    if (ports.git("rev-parse", "HEAD") !== pushed) return true;
     const commit = baseCommit(base, ports);
     if (commit === undefined) return true;
     return ports.git("diff", "--name-only", `${commit}...HEAD`, "--", `:/${GUIDE}`) !== "";
@@ -111,14 +112,14 @@ export async function openPull(
   if (title === undefined || file === undefined) throw new Error(USAGE);
   const head = ports.git("symbolic-ref", "--short", "HEAD");
   // push 忘れも Worker の答えは 502 で、ほかの失敗と見分けられないので、先に確かめる
-  if (ports.git("ls-remote", "origin", `refs/heads/${head}`) === "")
-    throw new Error(`${head} が origin にありません。push してから流し直します`);
+  const [pushed = ""] = ports.git("ls-remote", "origin", `refs/heads/${head}`).split("\t");
+  if (pushed === "") throw new Error(`${head} が origin にありません。push してから流し直します`);
   const body = readInside(file, tempDir(env));
   const remote = ports.git("remote", "get-url", "origin");
   const call = callOf({ title, body, head, base, remote }, env);
   if (typeof call === "string") throw new Error(`${call}\n${TELL}`);
   const sent = await sendPull(call, ports);
-  return sent.ok && guideChanged(base ?? "main", ports)
+  return sent.ok && guideChanged(base ?? "main", pushed, ports)
     ? { ...sent, notice: noticeOf(sent.answer) }
     : sent;
 }

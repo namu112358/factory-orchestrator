@@ -64,17 +64,19 @@ describe("流す", () => {
     rmSync(elsewhere, { recursive: true });
   });
 
-  /** 偽の git と Worker。pushed: ブランチが origin にある・status と answer: Worker の答え・diff: refine.md の差分を聞かれたときの答え */
+  /** 偽の git と Worker。pushed: ブランチが origin にある・status と answer: Worker の答え・local: 手元の頭（origin の頭は abc）・diff: refine.md の差分を聞かれたときの答え */
   const ports = ({
     pushed = true,
     status = 200,
     answer = "answer",
+    local = "abc",
     diff = (): string => "",
   } = {}) => {
     const asked: { url: string; body: unknown }[] = [];
     const answers: Record<string, string> = {
       "symbolic-ref": input.head,
       "ls-remote": pushed ? "abc\trefs/heads/someone/feature" : "",
+      "rev-parse": local,
       remote: input.remote,
       "for-each-ref": ["other/main", "main", "someone/lower"]
         .map((name) => `<${name}> refs/remotes/origin/${name}`)
@@ -159,6 +161,10 @@ describe("流す", () => {
     const sent = await openPull([...args(), "--base", "gone"], env, missing);
     assert.match(sent.notice ?? "", /--pull 12$/u);
     assert.deepEqual(missing.ranges, []);
+    // origin の頭が手元と違えば、手元の差分では決めない
+    const behind = ports({ answer, local: "def" });
+    assert.match((await openPull(args(), env, behind)).notice ?? "", /--pull 12$/u);
+    assert.deepEqual(behind.ranges, []);
     const refused = ports({ status: 502, diff: () => "docs/jobs/refine.md" });
     assert.equal((await openPull(args(), env, refused)).notice, undefined);
   });

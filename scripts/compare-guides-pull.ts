@@ -159,7 +159,8 @@ export async function comparePull(pull: number, ports: Ports): Promise<string> {
   if (typeof target === "string") return target;
   const { before, after, past } = target;
   const write = writerOf(pull, target, ports.gh);
-  const left = LIMIT - sum(past);
+  // セントに丸める。小数の誤差で、残りがちょうど $0.55 でも足りないと数えないため
+  const left = Math.round((LIMIT - sum(past)) * 100) / 100;
   const reason =
     left >= ENOUGH ? unready(ports, [before, after]) : "この PR で使える額の残りが足りない";
   if (reason !== null)

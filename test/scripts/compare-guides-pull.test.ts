@@ -140,11 +140,15 @@ test("前の版の組と、途中で止まった回の額も足し、残りが�
     assert.ok(body.includes(`$${spent}（上限 $4）`));
   }
 
+  // 残りがちょうど $0.55（4 - 3.45 は、小数の誤差で 0.55 より小さくなる）なら始める
+  await run(github({ comments: [said(mark(OTHER, "3.45", "yes"))] }).gh);
+  assert.equal(calls(), 2);
+
   const some = github({
     comments: [said(mark(OTHER, "3.00", "yes")), said(mark(NEW, "0.40", "no"))],
   });
   await run(some.gh);
-  assert.equal(calls(), 2);
+  assert.equal(calls(), 4);
   assert.ok(some.wrote[0]?.body.startsWith(mark(NEW, "0.60", "no")));
   assert.match(some.wrote[1]?.body ?? "", /\$3\.60（上限 \$4）/u);
 });
