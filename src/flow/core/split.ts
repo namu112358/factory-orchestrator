@@ -139,7 +139,7 @@ export const splitSeed = (issue: number, run: number, plan: SplitPlan): string =
 const PLAN_ID = /^[0-9a-f]{12}$/u;
 const APPROVAL = /^\/split ([0-9a-f]{12})$/u;
 
-const PlanIdSchema = v.pipe(v.string(), v.regex(PLAN_ID));
+export const PlanIdSchema = v.pipe(v.string(), v.regex(PLAN_ID));
 
 /** 認めるコメントなら、認めた案の番号。ほかの文があるコメントは、直してほしい点を書いた答えとして扱う */
 export const approvedPlan = (body: string): string | null =>
