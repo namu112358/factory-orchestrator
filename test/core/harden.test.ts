@@ -686,6 +686,31 @@ describe("不具合を直すとき、同じ形の誤りを探す決まり（docs
   });
 });
 
+describe("PR を作る App の無いリポジトリでは、人の名義の PR を作らずに止まる（docs/jobs/。Issue #2261）", () => {
+  const implement = read("docs/jobs/implement.md");
+  const reassess = read("docs/jobs/reassess.md");
+
+  it("実装の回は、作り始める前に pr_creator を見る", () => {
+    const steps = implement.split("\n## すること\n")[1] ?? "";
+    const before = steps.split("\n2. ")[0] ?? "";
+    assert.match(before, /`pr_creator` を見ます。`app` でなければ（項目が無いときも）/u);
+    assert.match(before, /下の「PR を作る App が無いとき」/u);
+  });
+
+  it("理由と、値を置く文書を Issue に残して blocked で終える", () => {
+    const section = (implement.split("\n## PR を作る App が無いとき\n")[1] ?? "").split("\n## ")[0];
+    assert.match(section, /docs\/runbooks\/setup\.md#秘密の値を置く/u);
+    assert.match(read("docs/runbooks/setup.md"), /^## 秘密の値を置く$/mu);
+    assert.match(section, /`comment_id` に入れ、`blocked` で終えます/u);
+  });
+
+  it("見直しの回は、作り直しを選ばず、今の PR を閉じない", () => {
+    const rule = reassess.split("\n").find((line) => line.includes("- **作り直す**: "));
+    assert.match(rule ?? "", /`pr_creator` が `app` でなければ（項目が無いときも）.*「人に渡す」/u);
+    assert.match(rule ?? "", /今の PR は閉じず/u);
+  });
+});
+
 describe("PR の本文の見出し（.github/pull_request_template.md・docs/jobs/implement.md）", () => {
   it("手順に書いた見出しと順が、ひな形と同じ（手順は、ひな形の無いリポジトリの回にも渡る）", () => {
     const headings = [...read(".github/pull_request_template.md").matchAll(/^## (.+)$/gmu)].map(
