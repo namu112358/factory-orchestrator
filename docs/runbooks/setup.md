@@ -262,7 +262,7 @@ Issue dependencies は、Issue の前提（Blocked by）を外したときに、
 
 3. 環境ごとに、下の「人と進めるセッションを、自動の回とそろえる」の 1 と 2 の鍵と値を置きます。鍵は、どの環境でも同じ値です。環境を使える人は全員、その鍵を読め、この鍵を置いた Worker の台帳にあるリポジトリすべてに draft の PR を作れます。Worker は、だれが頼んだかを確かめません。
 4. 新しいスレッドで `claude plugin list` に `factory-pull@synced` が loaded と出ることと、小さな PR の作者が bot になることを確かめます。
-5. GitHub のコネクタのあるスレッドでは、コネクタで PR を作らせ、止まることも確かめます。当てるのは、名前の終わりが `__create_pull_request` の道具だけです（GitHub の公式の MCP サーバーの名前。コネクタでの名前は確かめていません）。止まらなければ、そのスレッドに出る道具の名前に、`hooks/hooks.json` の matcher と `scripts/guard.mjs` の `PULL_TOOL` を合わせます。
+5. GitHub のコネクタのあるスレッドでは、コネクタで PR を作らせ、止まることも確かめます。当てるのは、名前の終わりが `__create_pull_request` の道具だけです（GitHub の公式の MCP サーバーの名前。コネクタでの名前は確かめていません）。止まらなければ、そのスレッドに出る道具の名前に、`.claude/hooks/factory-pull/hooks/hooks.json` の matcher と `.claude/hooks/factory-pull/scripts/guard.mjs` の `PULL_TOOL` を合わせます。
 
 bot で作れないときに `gh` へ切り替える案内を無くした版（Issue #2260）を配ったら、プラグインの zip を上げ直し、上の 4 と 5 を新しいスレッドで確かめます。上げ直すまでは、前の版が `gh` での作り方を案内し続けます。
 

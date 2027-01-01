@@ -74,6 +74,24 @@ function repositoryOf(input, originOf) {
 }
 
 /**
+ * @param {string} worker
+ * @param {string} repository
+ * @param {typeof fetch} send
+ * @returns {Promise<string | null>} 断る理由
+ */
+async function reasonOf(worker, repository, send) {
+  try {
+    if (!(await isInstalled(worker, repository, send))) return null;
+  } catch (error) {
+    return `${repository} にオーケストレーターが入っているかを確かめられないので、PR を作らない（${error}）。ブランチは残し、時間をおいて同じ操作を流し直す。続くなら、gh や GitHub のコネクタでも作らず、頼んだ人に伝える。`;
+  }
+  const script = join(import.meta.dirname, "open-pull.mjs");
+  return `PR は、オーケストレーターの bot の名前で作る（人の名前で作ると、頼んだ本人がその PR を Approve できなくなる）。push した後に、${repository} の clone の中で次を流す:
+NODE_USE_ENV_PROXY=1 node "${script}" --title "<題>" --body-file <一時のディレクトリの本文のファイル> [--base <ブランチ>]
+作れないときは、スクリプトが、理由と次にすることを答える。gh や GitHub のコネクタでは作らない。`;
+}
+
+/**
  * @param {any} input フックの標準入力の JSON
  * @param {{ env: Record<string, string | undefined>, claimed: boolean, originOf?: (dir: string) => string, fetch?: typeof fetch }} place
  * @returns {Promise<string | null>} 断る理由
@@ -82,18 +100,10 @@ export async function refusal(
   input,
   { env, claimed, originOf = readOrigin, fetch: send = fetch },
 ) {
-  if (!env.FACTORY_WORKER_URL || claimed) return null;
+  const worker = env.FACTORY_WORKER_URL;
+  if (!worker || claimed) return null;
   const repository = repositoryOf(input, originOf);
-  if (!repository) return null;
-  try {
-    if (!(await isInstalled(env.FACTORY_WORKER_URL, repository, send))) return null;
-  } catch (error) {
-    return `${repository} にオーケストレーターが入っているかを確かめられないので、PR を作らない（${error}）。ブランチは残し、時間をおいて同じ操作を流し直す。続くなら、gh や GitHub のコネクタでも作らず、頼んだ人に伝える。`;
-  }
-  const script = join(import.meta.dirname, "open-pull.mjs");
-  return `PR は、オーケストレーターの bot の名前で作る（人の名前で作ると、頼んだ本人がその PR を Approve できなくなる）。push した後に、${repository} の clone の中で次を流す:
-NODE_USE_ENV_PROXY=1 node "${script}" --title "<題>" --body-file <一時のディレクトリの本文のファイル> [--base <ブランチ>]
-作れないときは、スクリプトが、理由と次にすることを答える。gh や GitHub のコネクタでは作らない。`;
+  return repository ? await reasonOf(worker, repository, send) : null;
 }
 
 /**
