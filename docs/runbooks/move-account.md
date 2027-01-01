@@ -19,7 +19,7 @@
    - 配りの値のうち `CLOUDFLARE_API_TOKEN`・`CLOUDFLARE_ACCOUNT_ID` は新しいアカウントのものにします。D1 の ID と Worker の URL は、置かなければ配りが新しいアカウントから引きます（[deploy.md](deploy.md) の「配りの値」「名前の決め方」）。前の環境に `D1_DATABASE_ID`・`WORKER_VAR_WORKER_PUBLIC_URL` を置いていても、新しい環境には写しません（写すなら新しいアカウントの値にする）。
    - `WORKER_VAR_DIRECTOR_MODE` は `shadow` にします。
    - ほかの値は、前の環境と同じものを置きます。GitHub の Secrets は読み出せないので、控えが無い鍵は新しく作り（`SESSION_PULL_KEY` はすべての Worker で同じ値なので、新しく作ったら、[setup.md](setup.md) の「鍵を替えるとき」のとおりに全部を替えます）、同じ値を置く所（[live.md](live.md) の「値の対応」）も 5 で替えます。
-3. **影で配る。** 環境の名前を `DEPLOY_ENVIRONMENTS` に足し、`only` にその名前を入れて Deploy を起動します。`approve` で、空の D1 にすべてのマイグレーションを当てることを承認します。配った後、`GET /state` の `missingEnv` を確かめます。
+3. **影で配る。** 環境の名前を `DEPLOY_ENVIRONMENTS` に足し、`only` にその名前を入れて Deploy を起動します。空の D1 に、すべてのマイグレーションが、途中で承認を待たずに当たります。配った後、`GET /state` の `missingEnv` を確かめます。
 4. **Webhook を足す。** 見ているリポジトリに、新しい Worker 宛ての Webhook を足します（[add-repository.md](add-repository.md) のスクリプト。前の Webhook は残す）。影の Worker が出来事を受け、開いている Issue を決め直すのを、[shadow.md](shadow.md) の「配って確かめる」で確かめます。
 5. **入れ替える。**
    1. 前の環境の `WORKER_VAR_DIRECTOR_MODE` を `shadow` にして、`only` に前の環境を入れて配ります（新しい回を起動しなくなる）。台帳のリポジトリは行の `mode` で動くので、前の D1 の行も `shadow` にします。

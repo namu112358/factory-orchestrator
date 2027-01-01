@@ -2,7 +2,7 @@
 
 Worker を初めて配るまでに、人が用意するものです。配りそのものは [deploy.md](deploy.md)、影から書き込みありに替えるのは [live.md](live.md) にあります。
 
-初めて配るまでの準備（Worker の GitHub の環境・D1）は人の作業です。その後は、版（Release）を出したときに配られます（版の PR を人がマージする。[docs/runbooks/deploy.md](deploy.md) の「いつ配るか」。当てていないマイグレーションがあるときだけ、人の承認を待つ）。
+初めて配るまでの準備（Worker の GitHub の環境・D1）は人の作業です。その後は、版（Release）を出したときに配られます（版の PR を人がマージする。[docs/runbooks/deploy.md](deploy.md) の「いつ配るか」。データベースの変更は、そのマージの前に持ち主が見る。配りの途中では待たない）。
 
 配るのは GitHub Actions の Deploy（`.github/workflows/deploy.yml`）です。Worker の値（下の表の値・秘密の値・任意の設定）は、どれも Worker ごとの GitHub の環境に置きます。手順と名前は [docs/runbooks/deploy.md](deploy.md) にあります。下の表の値は `wrangler.jsonc` では置き換えず、環境に置きます（ワークフローが差し込んだ設定のファイルを作る）。
 
