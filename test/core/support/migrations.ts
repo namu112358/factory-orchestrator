@@ -1,6 +1,7 @@
 /**
- * マイグレーションの番号の重なりの判定。
+ * マイグレーションの番号（名前の先頭の数）の形と、重なりの判定。
  * 並んで進む 2 つの PR が同じ番号のマイグレーションを作ると、名前の順で当たり、番号で順を読む人が取り違える。
+ * 付け方は docs/runbooks/setup.md の「マイグレーションを足すときの番号の取り方」。
  * 検査は test/core/migrations.test.ts が `migrations/` の実際の一覧を読んで流す。
  * 欠番（番号の飛び）は落とさない。
  */
@@ -22,10 +23,35 @@ export type MigrationOverlap = {
   files: string[];
 };
 
-const NUMBERED = /^(\d{4})_.*\.sql$/u;
+/**
+ * 4 桁の最後の番号。これより後は、作成時刻の 14 桁だけを許す。
+ * 4 桁の「次の番号」は、並んで進む PR どうしで重なるので、上げて通さない。
+ */
+export const LAST_SEQUENTIAL = "0089";
+
+const NUMBERED = /^(\d+)_.*\.sql$/u;
+/** deploy-worker.yml が拾う形と同じ。合わない名前は、配りの見積もりと承認の一覧から黙って抜ける */
+const DEPLOYABLE = /^[0-9]+_[A-Za-z0-9_-]+\.sql$/u;
+const TIMESTAMP = /^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})$/u;
 
 export function migrationNumber(file: string): string | null {
   return NUMBERED.exec(file)?.[1] ?? null;
+}
+
+/** Date は 2 月 30 日を 3 月に繰り上げて読むので、書き戻して同じ字になるかで、実在する日時かを見る */
+function isTimestamp(number: string): boolean {
+  const iso = number.replace(TIMESTAMP, "$1-$2-$3T$4:$5:$6.000Z");
+  const time = Date.parse(iso);
+  return !Number.isNaN(time) && new Date(time).toISOString() === iso;
+}
+
+/** 配りが拾える名前で、番号が、今ある 4 桁か、実在する日時の 14 桁か */
+export function isAllowedMigrationName(file: string): boolean {
+  if (!DEPLOYABLE.test(file)) return false;
+  const number = migrationNumber(file);
+  if (number === null) return false;
+  if (number.length === 4) return number <= LAST_SEQUENTIAL;
+  return isTimestamp(number);
 }
 
 /**
