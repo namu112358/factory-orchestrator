@@ -2,6 +2,7 @@
 import type { SnapshotIssue } from "../../flow/core/issue-snapshot.ts";
 import type { Phase } from "../../flow/core/types.ts";
 import { blocksOf } from "./blocks.ts";
+import { goalOf } from "./goals.ts";
 import { type Review, standingOf, withReviews } from "./standing.ts";
 
 type Column = "wait" | "plan" | "build" | "review" | "you" | "merged";
@@ -33,6 +34,13 @@ type Epic = {
   completed: number;
   /** 開いている子のうち、自動に回っていないもの */
   later: number;
+} & ReturnType<typeof goalOf>;
+
+/** 待たせている Issue が今どこにいるか。控えに無ければ、どれも null。PR がマージされたばかりなら、state だけ */
+type Blocking = ReturnType<typeof blocksOf>["blocks"][number] & {
+  place: Standing["place"] | null;
+  state: string | null;
+  todo: string | null;
 };
 
 /** issues: ブランチの名前か本文で結んだ Issue */
@@ -42,6 +50,8 @@ export type MergedPull = {
   issues: readonly number[];
   title: string | null;
 };
+
+const MERGED = "マージ済み";
 
 type Setting = Parameters<typeof standingOf>[1];
 type Listed = Parameters<typeof standingOf>[0];
@@ -121,7 +131,7 @@ function mergedCard(
     title: listed.get(issue)?.title ?? title,
     column: "merged",
     role: null,
-    state: "マージ済み",
+    state: MERGED,
     since: merged_at,
     reason: null,
     todo: null,
@@ -170,13 +180,29 @@ function goingCard({ issue, pr, standing, column }: Going, live: boolean): Card[
 }
 
 /** 全体から終わった数とカードを引いて出すと、終わった数は毎時の控えなので、マージした直後の子まで「これから」に入る */
-function epicsOf(open: readonly Going[]): Epic[] {
+function epicsOf(open: readonly Going[], closed: ReadonlySet<number>): Epic[] {
   const later = open.filter(({ column }) => column === null).map(({ issue }) => issue.parent);
-  return open.flatMap(({ issue: { issue, title, children } }) =>
-    children === null || children.total === 0
-      ? []
-      : [{ issue, title, ...children, later: later.filter((parent) => parent === issue).length }],
-  );
+  const staying = open.filter(({ moved }) => !moved);
+  return open.flatMap(({ issue: { issue, title, children } }) => {
+    if (children === null || children.total === 0) return [];
+    const own = staying.filter((child) => child.issue.parent === issue);
+    return [
+      {
+        issue,
+        title,
+        ...children,
+        later: later.filter((parent) => parent === issue).length,
+        ...goalOf(children, own, closed),
+      },
+    ];
+  });
+}
+
+function blockingOf(going: Going | undefined): Omit<Blocking, "issue" | "title" | "waiting"> {
+  if (going === undefined) return { place: null, state: null, todo: null };
+  if (going.moved) return { place: null, state: MERGED, todo: null };
+  const { place, state, todo } = going.standing;
+  return { place, state, todo };
 }
 
 /**
@@ -193,7 +219,7 @@ export function boardOf(
     pulls: ReadonlyMap<number, number>;
     merged: readonly MergedPull[];
   },
-): { manual: number; cards: Card[]; epics: Epic[] } & ReturnType<typeof blocksOf> {
+): { manual: number; cards: Card[]; epics: Epic[]; blocks: Blocking[]; unknown: number[] } {
   const { readAt, today, setting, reviews, pulls, merged } = read;
   const open = listed.flatMap((before): Going[] => {
     const later = reviews.get(before.issue) ?? [];
@@ -212,13 +238,16 @@ export function boardOf(
   const byNumber = new Map(listed.map((issue) => [issue.issue, issue]));
   const closed = new Set(byNumber.keys());
   for (const { issue } of open) closed.delete(issue.issue);
+  const { blocks, unknown } = blocksOf(
+    open.map(({ issue }) => issue),
+    closed,
+  );
+  const standing = new Map(open.map((one) => [one.issue.issue, one]));
   return {
     manual: going.length - cards.length,
     cards: [...cards, ...mergedCards(ended, columns, byNumber)],
-    epics: epicsOf(open),
-    ...blocksOf(
-      open.map(({ issue }) => issue),
-      closed,
-    ),
+    epics: epicsOf(open, closed),
+    blocks: blocks.map((block) => ({ ...block, ...blockingOf(standing.get(block.issue)) })),
+    unknown,
   };
 }

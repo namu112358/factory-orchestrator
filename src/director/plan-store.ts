@@ -12,6 +12,7 @@ import { startOf } from "./core/plan-ledger.ts";
 import type { Ledger, RunRow, WaitRow } from "./core/plan.ts";
 import { UNDERWAY_SQL } from "./core/remake.ts";
 import { encodeRequested, parseRequested } from "./core/requeue.ts";
+import { addStackColumns, type StackColumns, stackOf, stackValues } from "./stack-columns.ts";
 
 /** 台帳の表（src/director/plan.ts の PlanEngine が持つ）。オーケストレーターの数える包みを受ける */
 export type PlanSql = Pick<SqlStorage, "exec">;
@@ -83,7 +84,7 @@ type RunTableRow = {
   body_only: number | null;
   conflict_only: number | null;
   passed_since: number | null;
-};
+} & StackColumns;
 
 type WaitTableRow = {
   reason: WaitReason;
@@ -277,6 +278,7 @@ function addPlanColumns(sql: PlanSql): void {
   if (!runs.includes("passed_since")) {
     sql.exec("ALTER TABLE plan_runs ADD COLUMN passed_since INTEGER");
   }
+  addStackColumns(sql, runs);
   // taken: 見直しを始めた（読み終えて決めるまで行を残す。途中で落ちても、TAKEN_LEASE_MS 後にもう一度見直す）。
   // 見直しの間に届いた合図は 0 に戻し、見直しの後も行を残す（次の 1 回）
   const pending = sql.exec("SELECT * FROM plan_pending LIMIT 0").columnNames;
@@ -442,6 +444,7 @@ export function loadLedger(sql: PlanSql, issue: number): Ledger {
       bodyOnly: r.body_only === 1,
       ...(r.conflict_only === null ? {} : { conflictOnly: r.conflict_only === 1 }),
       ...(r.passed_since === 1 ? { passedSince: true } : {}),
+      ...stackOf(r),
     }));
   const waits = sql
     .exec<WaitTableRow>("SELECT * FROM plan_waits WHERE issue = ? ORDER BY seq", issue)
@@ -500,8 +503,9 @@ export function saveLedger(sql: PlanSql, ledger: Ledger): void {
   for (const r of ledger.runs) {
     sql.exec(
       `INSERT INTO plan_runs (issue, run, job, owner, pr, sha, requested_at, fired_at, claimed_at,
-         alive_at, end, ended_at, made_pr, body_only, conflict_only, passed_since)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         alive_at, end, ended_at, made_pr, body_only, conflict_only, passed_since,
+         below_issue, below_pr, below_branch, stack_linked)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       issue,
       r.run,
       r.job,
@@ -518,6 +522,7 @@ export function saveLedger(sql: PlanSql, ledger: Ledger): void {
       r.bodyOnly === true ? 1 : null,
       r.conflictOnly === undefined ? null : Number(r.conflictOnly),
       r.passedSince === true ? 1 : null,
+      ...stackValues(r),
     );
   }
   saveWaits(sql, ledger);

@@ -219,3 +219,20 @@ describe("開いている PR で、設定に無いチェックが終わった", 
     expect(await rows("SELECT delivery_id FROM director_inbox")).toEqual([]);
   });
 });
+
+it("この App の merge-approval が通ったら、衝突を置いた PR と、見直しの途中の PR だけを見直しに積む", async () => {
+  const f = await Factory.create("live");
+  const pr = await draftIssue(f, 8108);
+  const pending = async (o: { failed?: boolean } = {}) => {
+    await completed(f, pr, { name: "merge-approval", slug: OWN_APP, ...o });
+    return inDirector(f, "SELECT taken FROM plan_pending WHERE issue = 8108");
+  };
+  await inDirector(f, "DELETE FROM plan_pending");
+  expect(await pending(), "置いていない").toEqual([]);
+  await inDirector(f, "UPDATE plan_issues SET phase = 'approve-wait', conflict_sha = 'a1'");
+  expect(await pending({ failed: true })).toEqual([]);
+  expect(await pending()).toEqual([{ taken: 0 }]);
+  await inDirector(f, "UPDATE plan_issues SET conflict_sha = NULL");
+  await inDirector(f, "UPDATE plan_pending SET taken = 1");
+  expect(await pending(), "見直しの途中").toEqual([{ taken: 0 }]);
+});
