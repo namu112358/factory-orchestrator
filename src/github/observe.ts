@@ -6,7 +6,7 @@ import { RequestError } from "@octokit/request-error";
 
 import type { Naming } from "../repository/core/naming.ts";
 import type { GithubClient } from "./client.ts";
-import { readCodeowners } from "./codeowners-read.ts";
+import { noteCodeowners } from "./codeowners-read.ts";
 import {
   countedHead,
   leftChecks,
@@ -592,8 +592,8 @@ async function readAround(
       observed: null,
     };
   const touch = await readTouch(issueJson, row, from, reader);
-  const paths = row?.state === "open" ? undefined : from.codeownersPaths;
-  if (paths) observed.codeowners = await readCodeowners(paths, naming.baseBranch, reader);
+  const wanted = { row, paths: from.codeownersPaths, ref: naming.baseBranch };
+  await noteCodeowners(observed, wanted, reader);
   return { outcome: "ok", detail, calls: count.calls, observed, touch };
 }
 

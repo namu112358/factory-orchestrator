@@ -345,13 +345,12 @@ type PullFacts = Facts & {
  */
 function mergedPhase(e: PullFacts, head: string): Partial_ {
   const waited = e.raise("pr-merged", e.lastMade?.run ?? null, head);
-  if (waited && e.resume === "go" && e.signalled) return continuedPhase(e.issue, e.now);
-  if (waited) return { ...waited, stake: "merged" };
-  return {
-    phase: "human-driven",
-    stake: "merged",
-    ledger: e.signalled ? [] : [{ type: "close", issue: e.issue }],
-  };
+  if (waited === null) {
+    const ledger: PlanAction[] = e.signalled ? [] : [{ type: "close", issue: e.issue }];
+    return { phase: "human-driven", stake: "merged", ledger };
+  }
+  if (e.resume === "go" && e.signalled) return continuedPhase(e.issue, e.now);
+  return { ...waited, stake: "merged" };
 }
 
 /**
@@ -608,18 +607,17 @@ function derive(ledger: Ledger, obs: Observed, now: number, starts: Starts): Der
   }
   const raise = raiser({ issue, now, view, waits, current, clearing });
 
-  // 5. 進行中の回
-  if (active !== null) return result({ phase: phaseOfJob(active.job), nextAt: runNextAt });
-
-  // 6. 最後に終わった回の終わり方（止めた回は、期限切れに数えず、出し直さない。人が解いたら、合図と関門で決める）
+  // 5. 進行中の回。無ければ、6. 最後に終わった回の終わり方（止めた回は、期限切れに数えず、出し直さない。人が解いたら、合図と関門で決める）
   const work = runs.filter((r) => r.job !== "rereview");
   const last = work.at(-1) ?? null;
   const facts: Facts = { runs, pull, now, raise };
-  const ended = lastEndPhase({ ...facts, work, last });
-  if (ended) return result(ended);
+  const runPhase =
+    active === null
+      ? lastEndPhase({ ...facts, work, last })
+      : { phase: phaseOfJob(active.job), nextAt: runNextAt };
 
   // 7. PR の事実
-  const fact = pullFactPhase({
+  const pullFacts: PullFacts = {
     ...facts,
     issue,
     waits: releasedNow(waits, current, now),
@@ -630,11 +628,11 @@ function derive(ledger: Ledger, obs: Observed, now: number, starts: Starts): Der
     headSeenAt,
     signalled: f.implement,
     resume: starts.resume,
-  });
-  if (fact) return result(fact);
+  };
 
   // 8. 次の仕事
-  return result(nextPhase({ runs, last, raise, flags: f, obs, ...starts }));
+  const next: NextFacts = { runs, last, raise, flags: f, obs, ...starts };
+  return result(runPhase ?? pullFactPhase(pullFacts) ?? nextPhase(next));
 }
 
 /** 起こし直した回数。宛先違いで断られた回は、着手していないので数えない（人が解いてからも動かなければ、もう一度起こす） */

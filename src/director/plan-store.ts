@@ -553,7 +553,8 @@ export function noteStart(
   if (start.opens || fired.job === "implement") {
     sql.exec("UPDATE plan_issues SET remaining = NULL WHERE issue = ?", ledger.issue);
   }
-  if (!seen.continued && (start.opens || start.implements)) {
+  if (seen.continued) return;
+  if (start.opens || start.implements) {
     const { body = null, labels } = seen;
     const look = start.implements ? [body, JSON.stringify(labels)] : [null, null];
     const write = "UPDATE plan_issues SET started_body = ?, started_labels = ? WHERE issue = ?";
