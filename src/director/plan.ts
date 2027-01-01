@@ -57,7 +57,8 @@ import {
   STOPPED_KEY,
   stopChanged,
 } from "./plan-store.ts";
-import { leaveQueue, MAX_READ_ATTEMPTS, noteReadable } from "./plan-unreadable.ts";
+import { releaseExpired, wakeAt } from "./plan-touch.ts";
+import { leaveQueue, MAX_READ_ATTEMPTS, noteReadable, requeueRead } from "./plan-unreadable.ts";
 import {
   approvalsOf,
   awaitingFireOf,
@@ -231,6 +232,10 @@ export class PlanEngine {
     wakeWaiters({ sql: this.sql, host: this.host, engine: this }, { cause, now, at: now });
   }
 
+  nextWakeAt(): number | null {
+    return wakeAt(this.host, this.settings().overlapGate, this.nextDue());
+  }
+
   // ---- 見直し ----
 
   /** 見直しの間に GitHub の答えから読んだ、読みのトークンの枠の残り */
@@ -257,6 +262,7 @@ export class PlanEngine {
   /** 次に読むトークンの残りが少なければ、見直しを枠が戻る時刻まで後に回す（急がないものから。core/read-hold.ts） */
   async runDue(): Promise<number> {
     this.host.transaction(() => this.wakeIfRaised(this.host.now()));
+    this.host.transaction(() => releaseExpired(this.host, this.settings(), this.decider));
     let done = 0;
     let reads = 0;
     for (let i = 0; i < REVIEWS_PER_ALARM && reads < READS_PER_ALARM; i++) {
@@ -352,16 +358,7 @@ export class PlanEngine {
     if (leaveQueue(this.host, issue, { outcome, attempts }, now)) this.wakeNow("unreadable", now);
     const retried = outcome === "failed" || outcome === "rate-limited";
     if (!retried || attempts >= MAX_READ_ATTEMPTS) return;
-    this.sql.exec(
-      `INSERT INTO plan_pending (issue, due_at, urgent, attempts, cause, taken) VALUES (?, ?, ?, ?, ?, 0)
-       ON CONFLICT (issue) DO UPDATE SET due_at = MIN(plan_pending.due_at, excluded.due_at),
-         attempts = MAX(plan_pending.attempts, excluded.attempts)`,
-      issue,
-      now + READ_RETRY_MS * attempts,
-      r.urgent ? 1 : 0,
-      attempts,
-      r.cause,
-    );
+    requeueRead(this.sql, { ...r, attempts }, now + READ_RETRY_MS * attempts);
   }
 
   /** 毎時のまとめ */

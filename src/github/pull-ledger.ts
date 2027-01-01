@@ -389,14 +389,21 @@ export class PullLedger {
     return true;
   }
 
-  /** 開いている会話で進めた PR の変更ファイルと、その頭・その PR を初めて見た時刻 */
-  openTouches(): { pr: number; touch: string; headSeenAt: number; pullSeenAt: number }[] {
+  /**
+   * 開いている会話で進めた PR の変更ファイルと、その頭・その PR を初めて見た時刻。合図のたびに読む所は、閉じた PR まで
+   * 全部読まないように、番号（only）で絞る
+   */
+  openTouches(
+    only: readonly number[] | null = null,
+  ): { pr: number; touch: string; headSeenAt: number; pullSeenAt: number }[] {
     return this.sql
       .exec<{ pr: number; touch: string; headSeenAt: number; pullSeenAt: number }>(
         `SELECT p.pr, p.touch, h.first_seen_at AS headSeenAt,
            (SELECT MIN(r.first_seen_at) FROM pull_revisions r WHERE r.pr = p.pr) AS pullSeenAt
          FROM pulls p JOIN pull_revisions h ON h.pr = p.pr AND h.sha = p.touch_sha
-         WHERE p.issue IS NULL AND p.open = 1 AND p.touch IS NOT NULL`,
+         WHERE p.issue IS NULL AND p.open = 1 AND p.touch IS NOT NULL
+           ${only === null ? "" : "AND p.pr IN (SELECT value FROM json_each(?))"}`,
+        ...(only === null ? [] : [JSON.stringify(only)]),
       )
       .toArray();
   }
