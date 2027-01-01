@@ -17,6 +17,8 @@
  *   無ければPR を作る bot）その人なら、本物と同じに 422。
  * - `POST /repos/{owner}/{repo}/issues/{n}/sub_issues`・`.../dependencies/blocked_by`（番号でなく Issue の id を渡す）: 親（`parents`）・
  *   前提（`dependencies`）を結んで 201。もう結んであれば 422。GET で一覧
+ * - `GET /repos/{owner}/{repo}/issues/{n}/dependencies/blocking`: その Issue を前提にしている Issue の一覧（`dependencies` を逆に
+ *   引いたものと、`foreignDependents` に置いた別のリポジトリのもの）
  *
  * 読む口（毎時の突き合わせが呼ぶ。ラベルは書く口と同じものを返す）:
  * - `GET /repos/{owner}/{repo}/issues?state=open&per_page=&page=`: 開いている Issue とラベル（`bodies` に置いた Issue は本文も）
@@ -164,6 +166,8 @@ export class FakeGithub {
     null;
   /** Issue → 前提（POST /issues/{n}/dependencies/blocked_by で結んだもの） */
   readonly dependencies = new Map<number, number[]>();
+  /** Issue → それを前提にしている、別のリポジトリの Issue の番号 */
+  readonly foreignDependents = new Map<number, number[]>();
   /** 子 → 親 */
   readonly parents = new Map<number, number>();
   /** 置いた Issue だけ、Issue の答えに body が入る */
@@ -699,6 +703,7 @@ export class FakeGithub {
   private belowIssue(issue: number, kind: string | undefined, query: URLSearchParams): Response {
     if (kind === "parent") return this.parentJson(issue);
     if (kind === "timeline") return this.timelineJson(issue);
+    if (kind === "dependencies/blocking") return pageOf(this.dependentsOf(issue), query);
     if (kind === "sub_issues" || kind === "dependencies/blocked_by") {
       const found =
         kind === "sub_issues"
@@ -707,6 +712,18 @@ export class FakeGithub {
       return Response.json(found.map((n) => this.issueJson(n)));
     }
     return this.commentsJson(issue, query.get("since"));
+  }
+
+  private dependentsOf(issue: number) {
+    const own = [...this.dependencies].filter(([, on]) => on.includes(issue)).map(([n]) => n);
+    const row = (n: number, repository: string) => ({
+      ...this.issueJson(n),
+      repository_url: `https://api.github.com/repos/${repository}`,
+    });
+    return [
+      ...own.map((n) => row(n, FAKE_REPOSITORY)),
+      ...(this.foreignDependents.get(issue) ?? []).map((n) => row(n, "owner/other")),
+    ];
   }
 
   private commentsJson(issue: number, since: string | null): Response {
@@ -849,7 +866,7 @@ export class FakeGithub {
     const events = /^\/issues\/(\d+)\/events$/u.exec(path);
     if (events) return pageOf(this.events.get(Number(events[1])) ?? [], query, url);
     const below =
-      /^\/issues\/(\d+)\/(parent|comments|timeline|sub_issues|dependencies\/blocked_by)$/u.exec(
+      /^\/issues\/(\d+)\/(parent|comments|timeline|sub_issues|dependencies\/(?:blocked_by|blocking))$/u.exec(
         path,
       );
     return below ? this.belowIssue(Number(below[1]), below[2], query) : null;
