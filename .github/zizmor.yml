@@ -12,13 +12,13 @@ rules:
     ignore:
       - deploy.yml:94
       - deploy.yml:104
-      - release.yml:71
+      - release.yml:72
   # `./` の形は、今の配りの書き方と、test/core/deploy-workflow.test.ts が読む形に合わせる
   self-repository:
     ignore:
       - deploy.yml:91
       - deploy.yml:103
-      - release.yml:69
+      - release.yml:70
   # pullfrog.yml は Pullfrog が入れたファイルで、手で編集しない（Issue #381）。
   # 指摘は Action を commit の SHA で固定していないことだけで、こちらでは直せないので、このファイルの分だけ除く
   unpinned-uses:

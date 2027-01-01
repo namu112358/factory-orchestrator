@@ -6,8 +6,8 @@ import { ownerLimitsIn, refineLimitsOf } from "../dispatch/ports.ts";
 import { autoPickedRank, urgentRank } from "../flow/core/triage.ts";
 import type { Job, RefineLane, Turn } from "../flow/core/types.ts";
 import { nextAutoPickDayAt } from "./core/auto-pick.ts";
-import { selectToStart } from "./core/gate.ts";
-import { gateWork, type Plan } from "./core/plan.ts";
+import { gateWork, selectToStart } from "./core/gate.ts";
+import type { Plan } from "./core/plan.ts";
 import type { PlanHost } from "./plan-host.ts";
 import { heldWait } from "./plan-owner.ts";
 import {

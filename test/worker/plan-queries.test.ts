@@ -99,6 +99,8 @@ const planRows = () => [
 const PLAN_PHASES = [
   "refine-wait",
   "refining",
+  "research-wait",
+  "researching",
   "implement-wait",
   "implementing",
   "review-wait",
@@ -110,7 +112,7 @@ const PLAN_PHASES = [
 ];
 
 describe("問い合わせ: plan の状態ごとの時間", () => {
-  it("行が 0 件でも、done を除く 10 の状態の行を返す（件数 0・中央値は NULL）", async () => {
+  it("行が 0 件でも、done を除く 12 の状態の行を返す（件数 0・中央値は NULL）", async () => {
     expect(await run(planDurationsByPhase)).toEqual(
       PLAN_PHASES.map((phase) => ({
         phase,
@@ -149,6 +151,8 @@ describe("問い合わせ: plan の状態ごとの時間", () => {
     expect(await run(planDurationsByPhase)).toEqual([
       row("refine-wait", null, 1, 3, 3, 12),
       row("refining", null, 1, 7, 7, 12),
+      row("research-wait", null, 0, null, null, null),
+      row("researching", null, 0, null, null, null),
       // 5・2 分 → 偶数件なので平均。Issue 10 は 2 分の行で分けず、影の行・読めなかった行でも分けない
       row("implement-wait", null, 2, 3.5, 5, 10),
       // 15・18 分。Issue 11 は終わっていない

@@ -168,6 +168,7 @@
         "docs/jobs/**",
         "scripts/check-samples.ts",
         "scripts/compare-guides.ts",
+        "scripts/compare-guides-pull.ts",
         "scripts/compare-models.ts",
         "scripts/guide-trial/**"
       ]
