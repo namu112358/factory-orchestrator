@@ -55,6 +55,7 @@ import {
 import { approveSplit } from "./split-approvals-api.ts";
 import { listSplits } from "./splits-api.ts";
 import { showStatus } from "./status-api.ts";
+import { showStorage } from "./storage-api.ts";
 import { showTimeline } from "./timeline-api.ts";
 import { showTrace } from "./trace-api.ts";
 import { changeTrunk, listTrunk } from "./trunk-api.ts";
@@ -329,6 +330,7 @@ const RESOURCES: Record<string, Handlers> = {
     methods: ["PUT"],
   },
   status: readOnly((env, at, now) => showStatus(env, at.who, at.account, now)),
+  storage: readOnly((env, _at, now) => showStorage(env, now)),
   board: readOnly((env, at, now, query) => showBoard(env, at, { query, now })),
   activity: readOnly((env, at, now, query) => showActivity(env, at, { query, now })),
   timeline: readOnly((env, at, _now, query) => showTimeline(env, at, query)),
