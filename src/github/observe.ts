@@ -4,6 +4,7 @@
  */
 import { RequestError } from "@octokit/request-error";
 
+import { limitOf } from "../flow/core/limits.ts";
 import type { Naming } from "../repository/core/naming.ts";
 import type { GithubClient } from "./client.ts";
 import {
@@ -47,6 +48,9 @@ import { repositoryClient, type RepositoryClient as Reader } from "./repository-
 export type ReadEnv = ReadTokenEnv;
 
 export const READ_TIMEOUT_MS = 10_000;
+
+/** 変更ファイルの全部を読めたかは、director/core/overlap.ts が同じ値で見分ける */
+const PER_PAGE = limitOf("read-page");
 
 /**
  * 書き手の書き込みの権限を答える口。writer は、聞けなければ null。
@@ -168,7 +172,7 @@ async function readBranchPulls(
       ...repo,
       state: "all",
       head: `${repo.owner}:${ref}`,
-      per_page: 100,
+      per_page: PER_PAGE,
     });
     pulls.push(...pageRows(page.data));
   }
@@ -246,7 +250,7 @@ async function readPullDetail(
   const reviews = await client.request("GET /repos/{owner}/{repo}/pulls/{pull_number}/reviews", {
     ...repo,
     pull_number: row.number,
-    per_page: 100,
+    per_page: PER_PAGE,
   });
   const moreReviews = hasNextPage(reviews.headers.link);
   const reads = { knownGates, checks, awaitsApproval, reviews: reviews.data };
@@ -357,7 +361,7 @@ async function readFiles(
     const page = await client.request("GET /repos/{owner}/{repo}/pulls/{pull_number}/files", {
       ...repo,
       pull_number: row.number,
-      per_page: 100,
+      per_page: PER_PAGE,
     });
     return { sha: row.headSha, paths: pullFilesOf(page.data) };
   } catch (error) {
@@ -403,7 +407,7 @@ async function readLinked(
   const page = await client.request("GET /repos/{owner}/{repo}/pulls", {
     ...repo,
     state: "open",
-    per_page: 100,
+    per_page: PER_PAGE,
   });
   return page.data;
 }

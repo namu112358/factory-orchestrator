@@ -3,6 +3,8 @@ import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 
 import { parseLimitChange } from "../../src/console/core/limits.ts";
+import { ATTENDED_QUIET_MS } from "../../src/director/core/attended.ts";
+import { MAX_CONFLICT_RECHECKS, planSettings } from "../../src/director/core/plan-ledger.ts";
 import { DEFAULT_ACCOUNT_REST_MINUTES } from "../../src/dispatch/core/account-rest.ts";
 import { keyTrouble } from "../../src/dispatch/core/claude-keys.ts";
 import { GITHUB_SYNC_MAX_ATTEMPTS, MAX_FIRE_FAILURES } from "../../src/dispatch/core/dispatch.ts";
@@ -13,8 +15,12 @@ import { DEFAULT_REFINE_LIMITS } from "../../src/dispatch/core/ports.ts";
 import { ASK_DEADLINE_MS, MAX_ASK_FIRES } from "../../src/dispatch/core/routine-ask.ts";
 import { parseDoneInput } from "../../src/dispatch/core/run.ts";
 import LIMITS from "../../src/flow/core/limits.json" with { type: "json" };
-import { limitErrors, limitOf } from "../../src/flow/core/limits.ts";
+import { capOf, limitErrors, limitOf } from "../../src/flow/core/limits.ts";
 import * as rules from "../../src/flow/core/rules.ts";
+import { AUTO_SPLIT_WAIT_MS } from "../../src/flow/core/split.ts";
+import { INSTALLATION_PAGES } from "../../src/github/core/app-token.ts";
+import { REVIEW_THREADS_QUERY } from "../../src/github/core/review-threads.ts";
+import { STALE_SESSION_MS, staleSessionComment } from "../../src/github/core/stale-session.ts";
 import { NET_LIMIT } from "../../src/reconcile/core/reconcile.ts";
 import { ENV_NAMES } from "../../src/repository/core/env-names.ts";
 
@@ -85,6 +91,19 @@ describe("limits.json の形", () => {
       errorsOf((rows) => (rows[0]!["env"] = "NO_SUCH_NAME")),
       "start-deadline の env の NO_SUCH_NAME は env-names.ts に無い",
     );
+  });
+
+  it("上限なし（null）は、環境の値で置ける行だけに許す", () => {
+    const withNull = (id: string): string =>
+      errorsOf((rows) => (rows.find((row) => row["id"] === id)!["value"] = null));
+    assert.equal(withNull("max-fixes"), "max-fixes は env が無いので、value を null にできない");
+    assert.equal(withNull("wip-per-owner"), "");
+  });
+
+  it("上限なしの行は、数として読めない", () => {
+    assert.equal(capOf("reads-per-hour"), null);
+    assert.equal(capOf("max-fixes"), 3);
+    assert.throws(() => limitOf("reads-per-hour"), /reads-per-hour は既定が上限なし/u);
   });
 });
 
@@ -185,4 +204,38 @@ describe("起動・受け付け・やり直しの上限が、移す前と同じ"
     assert.equal(JSON.stringify(sent(65_536)).length, 65_536);
     assert.equal(sent(65_537), null);
   });
+});
+
+// ATTENDED_HEAD_MS・ATTENDED_PULL_MS の数は、test/core/overlap.test.ts が確かめる
+it("見直しと GitHub の読みの上限が、移す前と同じ", () => {
+  assert.equal(MAX_CONFLICT_RECHECKS, 5);
+  assert.equal(ATTENDED_QUIET_MS, 30 * MIN);
+  assert.equal(INSTALLATION_PAGES, 10);
+  assert.equal(STALE_SESSION_MS, 3 * 24 * 60 * MIN);
+  assert.equal(AUTO_SPLIT_WAIT_MS, 5 * MIN);
+  assert.match(staleSessionComment(), /^3 日のあいだ/mu);
+  assert.match(REVIEW_THREADS_QUERY, /comments\(first: 100\)/u);
+  const unset = [planSettings({}), planSettings({}, "wide")];
+  assert.deepEqual(
+    unset.map((s) => [s.readsPerHour, s.autoPickPerDay]),
+    [
+      [null, null],
+      [null, null],
+    ],
+  );
+});
+
+it("定数を外に出していない上限と、Worker の殻にある上限は、定義の数で比べる", () => {
+  const expected = {
+    "read-attempts": 3,
+    "reviews-per-alarm": 20,
+    "reads-per-alarm": 30,
+    "flush-batches": 20,
+    "max-continues": 2,
+    "check-ask": 60,
+    "read-page": 100,
+    "split-children": 8,
+  };
+  const values = Object.fromEntries(LIMITS.limits.map((l) => [l.id, l.value]));
+  assert.deepEqual({ ...values, ...expected }, values);
 });
