@@ -2,7 +2,7 @@ import { repositoryOf } from "../repository/repository.ts";
 import type { Kept } from "./core/kept-text.ts";
 import type { WriterKind } from "./core/review-threads.ts";
 import type { KeptTexts } from "./core/thread-judge.ts";
-import type { Reviewed } from "./core/thread-review.ts";
+import { REPLACED, type Reviewed } from "./core/thread-review.ts";
 import type { JudgeFailure } from "./judge-failure.ts";
 import type { JudgedBy } from "./thread-judge-store.ts";
 
@@ -36,9 +36,6 @@ export type ReviewRow = {
 
 export const SAME_JUDGMENT = `j.repository = r.repository AND j.thread = r.thread AND j.sha = r.sha
   AND j.last_reply = r.last_reply AND j.judged_at = r.judged_at`;
-
-/** 選んだ後に控えが消えたか、判定し直されて替わった。判断できなかったもの（unreadable）と分け、選ぶ件数にも、結論の割合にも数えない */
-export const REPLACED = "replaced";
 
 /** 見直して、まだ結論の無いもの */
 export const UNCONCLUDED = "coalesce(conclusion_state, 'asked') = 'asked'";

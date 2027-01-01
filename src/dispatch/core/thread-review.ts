@@ -30,6 +30,9 @@ export function lastWeek(now: number): { from: number; until: number } {
   return { from: jstDayStart(monday - 7), until: jstDayStart(monday) };
 }
 
+/** 選んだ後に控えが消えたか、判定し直されて替わった。判断できなかったもの（unreadable）と分け、選ぶ件数にも、結論の割合にも数えない */
+export const REPLACED = "replaced";
+
 /** code: 指摘の場所の前後の行。ファイルか行が無ければ null */
 export type ReviewText = {
   path: string;
