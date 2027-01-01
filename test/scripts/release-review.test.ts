@@ -479,7 +479,7 @@ describe("DB の変更の一覧", () => {
   const shownRows = (migrations: readonly Migration[]) =>
     reviewComment([], "o/r", 0, migrations)
       .split("\n")
-      .filter((line) => /^\| \S+\.sql \|/u.test(line));
+      .filter((line) => /^- .+\.sql（/u.test(line));
 
   it("見出しのすぐ後に出し、消える・分からない・消えないを言葉で分け、両方あれば両方を書く", () => {
     const migrations = [
@@ -490,16 +490,16 @@ describe("DB の変更の一覧", () => {
       row("5.sql", "-- 注釈だけ", 8),
     ];
     assert.deepEqual(shownRows(migrations), [
-      "| 1.sql | #5 | 消えるデータは無い | 表 a に列 b を足す |",
-      "| 2.sql | PR の番号なし | ⚠️ **消える・書き換わる** | 表 a を消す、表 c を作る |",
-      "| 3.sql | #6 | ❓ **分からない** | 読み取れない文「PRAGMA x」、表 d を作る |",
-      "| 4.sql | #7 | ⚠️ **消える・書き換わる**（ほかに、**分からない**文もある） | 表 a の行を消す、読み取れない文「PRAGMA x」 |",
-      "| 5.sql | #8 | ❓ **分からない** | SQL の文が無い |",
+      "- 消えるデータは無い — 1.sql（#5）: 表 a に列 b を足す",
+      "- ⚠️ **消える・書き換わる** — 2.sql（PR の番号なし）: 表 a を消す、表 c を作る",
+      "- ❓ **分からない** — 3.sql（#6）: 読み取れない文「PRAGMA x」、表 d を作る",
+      "- ⚠️ **消える・書き換わる**（ほかに、**分からない**文もある） — 4.sql（#7）: 表 a の行を消す、読み取れない文「PRAGMA x」",
+      "- ❓ **分からない** — 5.sql（#8）: SQL の文が無い",
     ]);
     const text = reviewComment([], "o/r", 0, migrations);
     assert.ok(text.startsWith(`${MARKER}\n## 配る前に見る変更\n\nDB の変更が 5 件あります`));
     assert.match(text, /書き換わる 2 件、分からない 3 件/u);
-    assert.ok(text.indexOf("| 5.sql |") < text.indexOf("マージの前に聞いてほしかった"));
+    assert.ok(text.indexOf("5.sql（#8）") < text.indexOf("マージの前に聞いてほしかった"));
   });
 
   it("変更が無いときと、一覧を作れなかったときを分けて書く", () => {
@@ -516,7 +516,6 @@ describe("DB の変更の一覧", () => {
     ]);
     assert.deepEqual(others, []);
     assert.doesNotMatch(line!, /@someone|@x|[^\\]<|[^\\]\[/u);
-    assert.equal(line!.split(/(?<!\\)\|/u).length, 6);
   });
 
   it("字数の上限に収まるまで、消えないファイルから縮め、ファイル・PR・消えるかは落とさない", () => {
@@ -532,8 +531,8 @@ describe("DB の変更の一覧", () => {
     assert.ok(text.length <= 65_000, `${text.length} 字`);
     for (const { number } of pulls) assert.ok(text.includes(`#${number}（戻せる）`), `#${number}`);
     for (let i = 0; i < 59; i += 1)
-      assert.ok(text.includes(`| ${1000 + i}.sql | #${2000 + i} | 消えるデータは無い |`));
-    assert.ok(text.includes("| 1059.sql | #2059 | ⚠️ **消える・書き換わる** | 表 gone を消す、"));
+      assert.ok(text.includes(`- 消えるデータは無い — ${1000 + i}.sql（#${2000 + i}）`));
+    assert.ok(text.includes("⚠️ **消える・書き換わる** — 1059.sql（#2059）: 表 gone を消す、"));
     assert.ok(text.includes("（長いので文の数だけ）60 文"));
   });
 });

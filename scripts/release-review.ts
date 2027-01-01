@@ -107,7 +107,7 @@ const plain = (s: string): string =>
     .replaceAll("://", ":\u200B//")
     .replaceAll(/www(?=\.)/giu, "$&\u200B");
 
-/** SQL とファイルの名前は改行も持てるので、表の 1 行に収める */
+/** SQL とファイルの名前は改行も持てるので、1 行に収める */
 const shown = (s: string): string => plain(s.replaceAll(/\s+/gu, " "));
 
 /** マイグレーションの 1 つの文がすること。what は、書式を働かせない形にしてある */
@@ -259,26 +259,25 @@ const whatOf = ({ changes }: Migration): string => {
   return all.length === 0 ? "SQL の文が無い" : [...new Set(all)].join("、");
 };
 
-const migrationTable = (rows: readonly { m: Migration; what: string }[]): string =>
-  [
-    "| ファイル | PR | データ | すること |",
-    "| -- | -- | -- | -- |",
-    ...rows.map(({ m, what }) => {
+/** 表にすると、することが長いときに、ほかの列が 1 文字の幅に潰れる */
+const migrationList = (rows: readonly { m: Migration; what: string }[]): string =>
+  rows
+    .map(({ m, what }) => {
       const pull = m.pull === undefined ? "PR の番号なし" : `#${m.pull}`;
-      return `| ${shown(m.file)} | ${pull} | ${dataMark(m)} | ${what} |`;
-    }),
-  ].join("\n");
+      return `- ${dataMark(m)} — ${shown(m.file)}（${pull}）: ${what}`;
+    })
+    .join("\n");
 
 /** room に収まるまで、することを文の数だけにする。消えるデータの無いファイルから先に縮める */
-const fittedTable = (migrations: readonly Migration[], room: number): string => {
+const fittedList = (migrations: readonly Migration[], room: number): string => {
   const rows = migrations.map((m) => ({ m, what: whatOf(m) }));
   const last = rows.toReversed();
   const safe = last.filter(({ m }) => !has(m, "消える") && !has(m, "分からない"));
   for (const row of [...safe, ...last.filter((r) => !safe.includes(r))]) {
-    if (migrationTable(rows).length <= room) break;
+    if (migrationList(rows).length <= room) break;
     row.what = `（長いので文の数だけ）${row.m.changes.length} 文`;
   }
-  return migrationTable(rows);
+  return migrationList(rows);
 };
 
 const databaseChanges = (migrations: readonly Migration[] | undefined, room: number): string => {
@@ -288,7 +287,7 @@ const databaseChanges = (migrations: readonly Migration[] | undefined, room: num
     return "DB の変更はありません（前の版から足されたマイグレーションが無い）。";
   const count = (data: Change["data"]): number => migrations.filter((m) => has(m, data)).length;
   const intro = `DB の変更が ${migrations.length} 件あります（データが消える・書き換わる ${count("消える")} 件、分からない ${count("分からない")} 件）。「分からない」は、機械で読み取れない文があるという意味なので、ファイルの中身を見てください。\n\n`;
-  return `${intro}${fittedTable(migrations, room - intro.length)}`;
+  return `${intro}${fittedList(migrations, room - intro.length)}`;
 };
 
 /** 押すと、Issue の下書きが開く。コメントの字数の上限があるので、本文は URL に入れず雛形に任せる */
