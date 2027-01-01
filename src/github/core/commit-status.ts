@@ -71,13 +71,9 @@ export function statusRunsOf(json: unknown): CheckRun[] {
     .filter(present);
 }
 
-/** 数える commit status が付いた出来事（流れている途中も）なら、その commit */
-export function countedStatusSha(event: string, payload: unknown): string | null {
-  if (event !== "status") return null;
-  const { sha, context, sender } = readEvent(payload);
-  return counts(context, sender.login) ? sha : null;
-}
-
 /** draft の PR を見直す合図になる出来事（数える commit status が終わった）なら、その commit */
-export const settledStatusSha = (event: string, payload: unknown): string | null =>
-  CONCLUSIONS.has(readEvent(payload).state) ? countedStatusSha(event, payload) : null;
+export function settledStatusSha(event: string, payload: unknown): string | null {
+  if (event !== "status") return null;
+  const { sha, state, context, sender } = readEvent(payload);
+  return CONCLUSIONS.has(state) && counts(context, sender.login) ? sha : null;
+}

@@ -63,6 +63,8 @@ describe("判定し直す出来事", () => {
     const check_run = { ...run(name, conclusion ?? null, slug), head_sha: HEAD };
     return shaOf("check_run", { action, check_run });
   };
+  const ofFailed = (name: string, slug: string) =>
+    ofRun({ action: "completed", conclusion: "failure", name, slug });
   const ofSuite = ({ action, slug }: { action: string; slug: string }) =>
     shaOf("check_suite", { action, check_suite: { head_sha: HEAD, app: { slug } } });
   const ofStatus = (status: { state: string; login: string; context?: string }) => {
@@ -70,9 +72,9 @@ describe("判定し直す出来事", () => {
     return shaOf("status", { sha: HEAD, state, context, sender: { login } });
   };
 
-  it("チェックは、始まりと、通らなかった終わりだけを見る", () => {
-    assert.equal(ofRun({ action: "created" }), HEAD);
-    assert.equal(ofRun({ action: "created", conclusion: "success" }), HEAD);
+  it("チェックは、通らなかった終わりだけを見る", () => {
+    assert.equal(ofRun({ action: "created" }), null);
+    assert.equal(ofRun({ action: "created", conclusion: "failure" }), null);
     for (const failed of ["failure", "timed_out", "cancelled", "action_required"])
       assert.equal(ofRun({ action: "completed", conclusion: failed }), HEAD, failed);
     for (const passed of ["success", "neutral", "skipped"])
@@ -88,16 +90,11 @@ describe("判定し直す出来事", () => {
 
   it("自分と Mergify のチェックと組では、判定し直さない。同じ App のほかのチェックでは、し直す", () => {
     for (const name of ["checks-passed", "merge-approval", "Trunk Merge Protection"])
-      for (const action of ["created", "completed"])
-        assert.equal(
-          ofRun({ action, conclusion: "failure", name, slug: "my-factory" }),
-          null,
-          `${name} ${action}`,
-        );
-    assert.equal(ofRun({ action: "created", name: "Mergify Merge Queue", slug: "mergify" }), null);
+      assert.equal(ofFailed(name, "my-factory"), null, name);
+    assert.equal(ofFailed("Mergify Merge Queue", "mergify"), null);
     assert.equal(ofSuite({ action: "completed", slug: "my-factory" }), null);
     assert.equal(ofSuite({ action: "completed", slug: "mergify" }), null);
-    assert.equal(ofRun({ action: "created", slug: "my-factory" }), HEAD);
+    assert.equal(ofFailed("scan", "my-factory"), HEAD);
   });
 
   it("PR の作者が bot でない設定でも、App の ID で自分のチェックと組を見分ける", () => {
@@ -107,16 +104,21 @@ describe("判定し直す出来事", () => {
       return changedChecksSha("check_suite", { action: "completed", check_suite }, own);
     };
     const ofApp = (id: number, name: string) => {
-      const check_run = { ...run(name, null), app: { id, slug: "my-factory" }, head_sha: HEAD };
-      return changedChecksSha("check_run", { action: "created", check_run }, own);
+      const check_run = {
+        ...run(name, "failure"),
+        app: { id, slug: "my-factory" },
+        head_sha: HEAD,
+      };
+      return changedChecksSha("check_run", { action: "completed", check_run }, own);
     };
     assert.deepEqual([suite(12), suite(13)], [null, HEAD]);
     assert.deepEqual([ofApp(12, "checks-passed"), ofApp(13, "checks-passed")], [null, HEAD]);
     assert.equal(ofApp(12, "scan"), HEAD);
   });
 
-  it("commit status は、流れている途中も見る。数えないものは見ない", () => {
-    for (const state of ["pending", "success", "failure", "error"])
+  it("commit status は、終わったものだけを見る。数えないものは見ない", () => {
+    assert.equal(ofStatus({ state: "pending", login: "someone" }), null);
+    for (const state of ["success", "failure", "error"])
       assert.equal(ofStatus({ state, login: "someone" }), HEAD, state);
     assert.equal(ofStatus({ state: "success", login: "mergify[bot]" }), null);
     assert.equal(
@@ -134,5 +136,54 @@ describe("判定し直す出来事", () => {
       assert.equal(ofPull(action), null, action);
     const pull_request = { head: { sha: HEAD } };
     assert.equal(shaOf("pull_request_review", { action: "submitted", pull_request }), null);
+  });
+
+  const MAIN = { repository: { default_branch: "main" } };
+  const QUEUE = "mergify/merge-queue/0a1b2c";
+
+  it("既定のブランチと列の試しの commit は捨てる。ブランチが分からなければ捨てない", () => {
+    const ofBranch = (head_branch: string | null) => {
+      const check_suite = { head_branch, head_sha: HEAD, app: { slug: "extra" } };
+      const check_run = { ...run("scan", "failure", "extra"), head_sha: HEAD, check_suite };
+      return [
+        shaOf("check_run", { action: "completed", check_run, ...MAIN }),
+        shaOf("check_suite", { action: "completed", check_suite, ...MAIN }),
+      ];
+    };
+    for (const off of ["main", QUEUE]) assert.deepEqual(ofBranch(off), [null, null], off);
+    for (const on of ["topic", "main-2", null])
+      assert.deepEqual(ofBranch(on), [HEAD, HEAD], `${on}`);
+  });
+
+  it("commit status は、付いた commit を頭に持つブランチで、列の試しかを見分ける", () => {
+    const at = (name: string, sha = HEAD) => ({ name, commit: { sha } });
+    const ofBranches = (...branches: object[]) => {
+      const sender = { login: "someone" };
+      return shaOf("status", {
+        sha: HEAD,
+        state: "failure",
+        context: "q",
+        sender,
+        branches,
+        ...MAIN,
+      });
+    };
+    const later = "b2".repeat(20);
+    assert.equal(ofBranches(at("main")), null);
+    assert.equal(ofBranches(at("main", later), at("topic", later)), null);
+    assert.equal(ofBranches(at(QUEUE)), null);
+    assert.equal(ofBranches(at("topic"), at(QUEUE, later)), HEAD);
+    assert.equal(ofBranches(at(QUEUE, later)), HEAD);
+    assert.equal(ofBranches(), HEAD);
+  });
+
+  it("PR は、このリポジトリのブランチから出たものだけを、名前で捨てる", () => {
+    const ofPull = (ref: string, from: string) => {
+      const head = { sha: HEAD, ref, repo: { full_name: from } };
+      const pull_request = { head, base: { repo: { full_name: "o/r" } } };
+      return shaOf("pull_request", { action: "synchronize", pull_request, ...MAIN });
+    };
+    assert.deepEqual([ofPull("main", "o/r"), ofPull(QUEUE, "o/r")], [null, null]);
+    assert.deepEqual([ofPull("main", "fork/r"), ofPull("topic", "o/r")], [HEAD, HEAD]);
   });
 });

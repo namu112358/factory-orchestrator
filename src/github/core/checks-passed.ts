@@ -5,11 +5,11 @@ import { CHECKS_PASSED_NAME } from "../../flow/core/rules.ts";
 import { record } from "../../flow/core/schema.ts";
 import type { Naming } from "../../repository/core/naming.ts";
 import { extraStateOf, gatesOf, stateOf } from "./check-state.ts";
-import { countedStatusSha } from "./commit-status.ts";
+import { settledStatusSha } from "./commit-status.ts";
 import { countsInDraft, withoutOwn } from "./draft-check.ts";
 import { ownPull } from "./github.ts";
 import { countedRuns } from "./observe.ts";
-import { isQueueHead } from "./queue-pulls.ts";
+import { isMergifyQueueBranch, isQueueHead } from "./queue-pulls.ts";
 import { present, type Pull, pullShape, readEvent, rows } from "./schema.ts";
 
 /** sha が null なら、開いている PR の頭の commit ごとに頼み直す（毎時の突き合わせ） */
@@ -36,11 +36,31 @@ const counts = (name: string, app: App, own: OwnApp): boolean =>
   countsInDraft({ name, appSlug: app.slug }, own) &&
   withoutOwn([{ name, app }], own.appId).length > 0;
 
-/** 通った終わりでは頼まない（組の終わりで 1 回にまとまる） */
+/**
+ * 既定のブランチか、列の試しの commit の出来事。PR の頭ではないので、オーケストレーターに聞く前に捨てる。ブランチが分からなければ
+ * 捨てない
+ */
+function isOffPulls(event: string, e: Event): boolean {
+  const isMain = (branch: string | null) =>
+    branch !== null && branch === e.repository.default_branch;
+  const isOff = (branch: string | null) =>
+    isMain(branch) || (branch !== null && isMergifyQueueBranch(branch));
+  if (event === "check_run") return isOff(e.check_run?.check_suite.head_branch ?? null);
+  if (event === "check_suite") return isOff(e.check_suite.head_branch);
+  // fork のブランチの名前は、だれでも付けられる
+  if (event === "pull_request") return ownPull(e.pull_request) && isOff(e.pull_request.head.ref);
+  // 列の試しのブランチは元の PR の commit も含むので、この commit を頭に持つブランチだけで見分ける
+  const tips = e.branches.filter((b) => b?.commit.sha === e.sha);
+  return (
+    e.branches.some((b) => isMain(b?.name ?? null)) ||
+    (tips.length > 0 && tips.every((b) => isOff(b?.name ?? null)))
+  );
+}
+
+/** 始まりと、通った終わりでは頼まない（通った終わりは、組の終わりで 1 回にまとまる） */
 function changedRunSha({ action, check_run: run }: Event, own: OwnApp): string | null {
   if (run === null || !counts(run.name ?? "", run.app, own)) return null;
-  const failed = action === "completed" && extraStateOf(run) !== "success";
-  return action === "created" || failed ? run.head_sha : null;
+  return action === "completed" && extraStateOf(run) !== "success" ? run.head_sha : null;
 }
 
 /** 数えないチェックだけの組（Mergify と、この App）では頼まない */
@@ -49,15 +69,18 @@ const endedSuiteSha = ({ action, check_suite: suite }: Event, own: OwnApp): stri
 
 const NEW_HEAD: ReadonlySet<string | null> = new Set(["opened", "reopened", "synchronize"]);
 
-/** 答えが変わりうる出来事なら、その commit。開いている PR の頭かは、受け手が確かめる */
-export function changedChecksSha(event: string, payload: unknown, own: OwnApp): string | null {
+function changedSha(event: string, payload: unknown, own: OwnApp): string | null {
   const read = readEvent(payload);
   if (event === "check_run") return changedRunSha(read, own);
   if (event === "check_suite") return endedSuiteSha(read, own);
   if (event === "pull_request")
     return NEW_HEAD.has(read.action) ? read.pull_request.head.sha : null;
-  return countedStatusSha(event, payload);
+  return settledStatusSha(event, payload);
 }
+
+/** 答えが変わりうる出来事なら、その commit。開いている PR の頭かは、受け手が確かめる */
+export const changedChecksSha = (event: string, payload: unknown, own: OwnApp): string | null =>
+  isOffPulls(event, readEvent(payload)) ? null : changedSha(event, payload, own);
 
 /**
  * 版の PR。名前だけで外すと、似せた名前の PR にチェックが付かないので、作者と出所も見る。ほかの作者が作る版の PR には付く
