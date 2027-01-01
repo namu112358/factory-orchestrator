@@ -14,9 +14,9 @@ import {
 const T = 10 * HOUR_MS + 15 * 60_000;
 
 describe("d1WriteRowsPerHour（Issue #284）", () => {
-  it("既定は 1 日 10 万行の 5%", () => {
-    assert.equal(DEFAULT_D1_WRITE_ROWS_PER_HOUR, 5_000);
-    assert.equal(d1WriteRowsPerHour({}), 5_000);
+  it("既定は 1 時間 2 万行", () => {
+    assert.equal(DEFAULT_D1_WRITE_ROWS_PER_HOUR, 20_000);
+    assert.equal(d1WriteRowsPerHour({}), 20_000);
   });
 
   it("数なら、その値", () => {
@@ -26,7 +26,7 @@ describe("d1WriteRowsPerHour（Issue #284）", () => {
 
   it("数でない・1 未満の値は既定に戻す", () => {
     for (const raw of ["", "0", "-5", "1.5", "abc", "1e3", "99999999999999999999"]) {
-      assert.equal(d1WriteRowsPerHour({ D1_WRITE_ROWS_PER_HOUR: raw }), 5_000, raw);
+      assert.equal(d1WriteRowsPerHour({ D1_WRITE_ROWS_PER_HOUR: raw }), 20_000, raw);
     }
   });
 });
