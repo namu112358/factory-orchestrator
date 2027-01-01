@@ -16,7 +16,6 @@ import worker from "../../src/index.ts";
 import { forwardPending } from "../../src/ingest/forward.ts";
 import { NET_LIMIT } from "../../src/reconcile/core/reconcile.ts";
 import {
-  MAX_ISSUE_PAGES,
   type ReconcileResult,
   recordReconcile,
   runReconcile,
@@ -65,6 +64,29 @@ function pagedGithub(page: (n: number) => Response | Promise<Response>) {
     })) as typeof fetch;
   return { fetcher, calls };
 }
+
+/** 一覧の 1 ページ。next があれば、本物と同じに `Link` を付ける（道はリポジトリの ID の形） */
+const listPage = (found: Row[], next: number | null, after = `after-${next}`) =>
+  Response.json(
+    found,
+    next === null
+      ? {}
+      : {
+          headers: {
+            link: `<https://api.github.com/repositories/1/issues?state=open&per_page=100&after=${encodeURIComponent(after)}&page=${next}>; rel="next"`,
+          },
+        },
+  );
+
+/** 一覧を読んだページの番号 */
+const pagesOf = (calls: readonly string[]) =>
+  calls
+    .map((c) => new URL(c, "https://x"))
+    .filter((url) => url.pathname.endsWith("/issues"))
+    .map((url) => url.searchParams.get("page"));
+
+const fullPage = (page: number) =>
+  Array.from({ length: 100 }, (_, i) => issueRow(page * 1000 + i, GO));
 
 /** 台帳に、ラベルが外れても見直しに積む Issue を 1 つ作る（実装中の回がある） */
 async function ledgerIssue(f: Factory, issue: number): Promise<void> {
@@ -149,30 +171,6 @@ describe("毎時の突き合わせ", () => {
     ]);
   });
 
-  it("一覧が 100 件ちょうどなら次のページを読み、MAX_ISSUE_PAGES ページで止める", async () => {
-    const f = await Factory.create("live");
-    const full = (page: number) =>
-      Response.json(Array.from({ length: 100 }, (_, i) => issueRow(page * 1000 + i)));
-
-    const two = pagedGithub((page) => (page === 1 ? full(1) : Response.json([issueRow(9999)])));
-    expect(await runReconcile(f.workerEnv(), two.fetcher)).toMatchObject({
-      status: "ok",
-      apiCalls: 3,
-      issues: 101,
-      swept: 0,
-    });
-
-    const endless = pagedGithub(full);
-    const result = await runReconcile(f.workerEnv(), endless.fetcher);
-    expect(result).toMatchObject({
-      status: "ok",
-      apiCalls: MAX_ISSUE_PAGES + 1,
-      issues: 100 * MAX_ISSUE_PAGES,
-    });
-    const pages = endless.calls.map((c) => new URL(c, "https://x").searchParams.get("page"));
-    expect(pages).toEqual([...Array.from({ length: MAX_ISSUE_PAGES }, (_, i) => `${i + 1}`), null]);
-  });
-
   it("GitHub の API が失敗した・上限に当たったら、その回を諦め、台帳の Issue だけを見直しに積む", async () => {
     const f = await Factory.create("live");
     await ledgerIssue(f, 2030);
@@ -219,9 +217,7 @@ describe("毎時の突き合わせ", () => {
     const f = await Factory.create("live");
     await ledgerIssue(f, 2040);
     const github = pagedGithub((page) =>
-      page === 1
-        ? Response.json(Array.from({ length: 100 }, (_, i) => issueRow(4000 + i, GO)))
-        : new Response("x", { status: 502 }),
+      page === 1 ? listPage(fullPage(4), 2) : new Response("x", { status: 502 }),
     );
     const result = await runReconcile(f.workerEnv(), github.fetcher);
     expect(result).toMatchObject({ status: "failed", apiCalls: 2, issues: null, swept: 1 });
@@ -270,6 +266,81 @@ describe("毎時の突き合わせ", () => {
     expect(recorded).toHaveLength(1);
     expect(recorded[0]).toMatchObject({ status: "skipped", api_calls: 0 });
     expect(recorded[0].detail).toContain("GITHUB_READ_TOKEN");
+  });
+});
+
+describe("毎時の突き合わせ: 一覧を最後のページまで読む", () => {
+  it("500 件を超えても、次のページが無くなるまで読む。501 件め以降の Issue も見直しに積む", async () => {
+    const f = await Factory.create("live");
+    const numbers = Array.from({ length: 840 }, (_, i) => 10_000 - i);
+    const oldest = 10_000 - 839;
+    f.github.labels.set(oldest, new Set(GO));
+    const github = pagedGithub((page) =>
+      listPage(
+        numbers.slice((page - 1) * 100, page * 100).map((n) => issueRow(n, n === oldest ? GO : [])),
+        page < 9 ? page + 1 : null,
+      ),
+    );
+    const result = await runReconcile(f.workerEnv(), github.fetcher);
+    expect(result).toMatchObject({ status: "ok", detail: null, issues: 840, swept: 1 });
+    expect(result.issueMeta?.at(-1)).toMatchObject({ issue: oldest });
+    expect(pagesOf(github.calls)).toEqual(["1", "2", "3", "4", "5", "6", "7", "8", "9"]);
+    await f.settle();
+    expect(await planned(f)).toEqual([oldest]);
+  });
+
+  it("次のページは Link の位置の印でたどる。100 件ちょうどでも Link が無ければ終わり、重なった番号は 1 つに数える", async () => {
+    const f = await Factory.create("live");
+    const page1 = Array.from({ length: 100 }, (_, i) => issueRow(4000 - i));
+    const page2 = [issueRow(3901), ...Array.from({ length: 99 }, (_, i) => issueRow(3900 - i))];
+    const github = pagedGithub((page) =>
+      page === 1 ? listPage(page1, 2, "cursor==") : listPage(page2, null),
+    );
+    const result = await runReconcile(f.workerEnv(), github.fetcher);
+    expect(result).toMatchObject({ status: "ok", issues: 199 });
+    const asked = github.calls.slice(0, 2).map((c) => new URL(c, "https://x").searchParams);
+    expect(asked.map((q) => q.get("after"))).toEqual([null, "cursor=="]);
+    expect(github.calls).toHaveLength(3);
+  });
+
+  it.each<[string, () => Response, ReconcileResult["status"], string]>([
+    ["API の失敗", () => new Response("x", { status: 502 }), "failed", "502"],
+    ["読みの上限", () => new Response("x", { status: 429 }), "rate-limited", "429"],
+    ["一覧でない答え", () => Response.json({ message: "何か" }), "failed", "一覧ではありません"],
+    ["空の答え", () => Response.json(null), "failed", "一覧ではありません"],
+    ["終わりと紛らわしい 409", () => new Response("x", { status: 409 }), "failed", "409"],
+    ["同じページの繰り返し", () => listPage(fullPage(5), 7), "failed", "新しい番号がありません"],
+  ])(
+    "6 ページめで読み切れない（%s）と、何ページめかと理由を記録し、読んだ分を使わない",
+    async (_, respond, status, reason) => {
+      const f = await Factory.create("live");
+      await ledgerIssue(f, 2045);
+      const github = pagedGithub((page) =>
+        page <= 5 ? listPage(fullPage(page), page + 1) : respond(),
+      );
+      const result = await runReconcile(f.workerEnv(), github.fetcher);
+      expect(result).toMatchObject({ status, apiCalls: 6, issues: null, swept: 1 });
+      expect(result.issueLabels, "控えを置かせない").toBeUndefined();
+      expect(github.calls, "土台の CI の Issue を作る・閉じる判定もしない").not.toContain(
+        MAIN_CHECKS,
+      );
+      await recordReconcile(f.workerEnv(), Date.now(), Date.now(), result, NO_FORWARD);
+      const [row] = await rows<{ status: string; detail: string }>(
+        "SELECT status, detail FROM reconcile_runs",
+      );
+      expect(row?.status).toBe(status);
+      expect(row?.detail).toContain("一覧を 6 ページめで読み切れませんでした");
+      expect(row?.detail).toContain(reason);
+    },
+  );
+
+  it("次のページがあるのに位置を読めなければ、終わりとは読まず、読み切れなかったとする", async () => {
+    const f = await Factory.create("live");
+    const link = '<https://api.github.com/repositories/1/issues?page=x>; rel="next"';
+    const github = pagedGithub(() => Response.json(fullPage(1), { headers: { link } }));
+    const result = await runReconcile(f.workerEnv(), github.fetcher);
+    expect(result).toMatchObject({ status: "failed", apiCalls: 2, issues: null });
+    expect(result.detail).toContain("一覧を 2 ページめで読み切れませんでした");
   });
 });
 
@@ -625,7 +696,8 @@ describe("突き合わせの記録（recordReconcile）", () => {
     ).toEqual([
       {
         status: "rate-limited",
-        detail: "GitHub の API が 429 を返しました",
+        detail:
+          "開いている Issue と PR の一覧を 1 ページめで読み切れませんでした: GitHub の API が 429 を返しました",
         api_calls: 1,
         issues: null,
         prs: null,

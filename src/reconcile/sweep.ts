@@ -22,12 +22,10 @@ import {
   NET_LIMIT,
   NET_WINDOW_MS,
   parseIssues,
+  unseenRows,
   withNet,
   type IssueView,
 } from "./core/reconcile.ts";
-
-/** 1 ページ 100 件 */
-export const MAX_ISSUE_PAGES = 5;
 
 const REPOSITORY = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u;
 
@@ -100,18 +98,70 @@ async function sweepWithNet(
   return { issues: merged.issues, note };
 }
 
+/** 一覧の続きの位置 */
+type PagePosition = { page?: number; after?: string };
+
+/**
+ * 答えの `Link` の `rel="next"` から、次のページの位置を読む。次のページが無ければ null。
+ * URL そのものは呼ばない（src/github/observe.ts の lastPage と同じ理由）。`after` も読むのは、番号だけで送ると、読んでいる間に
+ * Issue が閉じたときに行がずれ、開いている Issue を飛ばすため
+ */
+function nextPageOf(link: string | undefined): PagePosition | null {
+  const url = /<([^<>]+)>;\s*rel="next"/u.exec(link ?? "")?.[1];
+  if (url === undefined) return null;
+  const query = URL.parse(url)?.searchParams;
+  const page = Number(query?.get("page"));
+  const after = query?.get("after");
+  return {
+    ...(Number.isSafeInteger(page) && page > 0 ? { page } : {}),
+    ...(after ? { after } : {}),
+  };
+}
+
 /** 200 でも配列でなければ、API の失敗としてその回を諦める */
-async function openIssuesPage(reader: GithubReader, page: number): Promise<unknown[]> {
-  const { data } = await reader.client.request("GET /repos/{owner}/{repo}/issues", {
+async function openIssuesPage(
+  reader: GithubReader,
+  at: PagePosition,
+): Promise<{ rows: unknown[]; next: PagePosition | null }> {
+  const { data, headers } = await reader.client.request("GET /repos/{owner}/{repo}/issues", {
     ...reader.repository,
     state: "open",
     per_page: 100,
-    page,
+    ...at,
   });
   const json: unknown = data;
   if (!Array.isArray(json))
     throw new GithubApiError("GitHub の API の答えが一覧ではありません: /issues", false);
-  return json;
+  return { rows: json, next: nextPageOf(headers.link) };
+}
+
+/**
+ * 開いている Issue と PR の行を、次のページが無くなるまで読む。同じ番号は 1 回だけ返す。件数の上限は無い。
+ * 次のページがあるのに新しい番号が 1 つも無ければ、同じページが返り続けていると見て諦める（毎時の仕事が、ほかのリポジトリに
+ * 進まなくなるのを防ぐ）
+ */
+async function openRows(reader: GithubReader): Promise<unknown[]> {
+  const found: unknown[] = [];
+  const seen = new Set<number>();
+  let at: PagePosition | null = { page: 1 };
+  for (let page = 1; at !== null; page++) {
+    try {
+      const read = await openIssuesPage(reader, at);
+      const unseen = unseenRows(read.rows, seen);
+      if (read.next !== null && unseen.length === 0)
+        throw new GithubApiError("次のページがあるのに、新しい番号がありません", false);
+      found.push(...unseen);
+      at = read.next;
+    } catch (error) {
+      if (!(error instanceof GithubApiError)) throw error;
+      throw new GithubApiError(
+        `開いている Issue と PR の一覧を ${page} ページめで読み切れませんでした: ${error.message}`,
+        error.rateLimited,
+        error.status,
+      );
+    }
+  }
+  return found;
 }
 
 /** 一覧から issues のほかに読むもの（読んだ回だけ埋める） */
@@ -126,16 +176,11 @@ type Extras = {
  * 作った Issue（本文の印とラベルだけを読む）と、親を持つ子も、同じ一覧から読む（API を余計に呼ばない）
  */
 async function readOpenIssues(reader: GithubReader, extras: Extras): Promise<IssueView[]> {
-  const issues: IssueView[] = [];
-  for (let page = 1; page <= MAX_ISSUE_PAGES; page++) {
-    const json = await openIssuesPage(reader, page);
-    issues.push(...parseIssues(json));
-    extras.metas.push(...issueMetas(json));
-    extras.mainCi.push(...mainCiIssues(json));
-    extras.rows.push(...json);
-    if (json.length < 100) break;
-  }
-  return issues;
+  const json = await openRows(reader);
+  extras.metas.push(...issueMetas(json));
+  extras.mainCi.push(...mainCiIssues(json));
+  extras.rows.push(...json);
+  return parseIssues(json);
 }
 
 export async function githubConfig(
