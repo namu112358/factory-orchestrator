@@ -122,6 +122,7 @@ const NOT_INHERITED = {
   COSTS_CAPPED: undefined,
   AUTO_START_PER_DAY: undefined,
   LOCAL_CI_MODE: undefined,
+  SELF_REVIEW_LIMIT: undefined,
   PROTECTED_PATHS: undefined,
   TRUNK_MERGE_PROTECTION: undefined,
   TRUNK_AUTO_MERGE: undefined,
