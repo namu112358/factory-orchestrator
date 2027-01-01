@@ -454,7 +454,7 @@ CodeQL の既定の設定は、PR を開いた push で解析が始まらない�
 
 AFK の効く Issue の PR が土台と衝突しても、次を全部満たせば、直しを起動せず、Approve 待ちのまま置きます（`src/director/core/conflict-hold.ts`）。人が見ない間にマージのたびに同じ PR を直し直すのを避けるためです。会話で進めた PR は、今までどおり直します。
 
-- **Approve を待っている**: 頭の commit の `merge-approval` が `neutral` で、この App が書いたもの。無い・読めないときは直します。同じ名前のチェックは、ほかの App も付けられるためです。
+- **Approve を待っている**: 頭の commit の `merge-approval` が `neutral` で、この App が書いたもの。無い・読めないときは直します。同じ名前のチェックは、ほかの App も付けられるためです。番人のパス（`CODEOWNERS`）だけを理由に Approve を待つ PR は、`merge-approval` が `success` なので、対象外です（今までどおり直す）。
 - **衝突のほかは合格**: 検査とレビューが通っている。衝突した PR では CI が起動しないので、見ないと、検査していない PR が Approve 待ちに入り、重なりでも固まった相手と数えられるためです。
 
 置き方と、やめるとき:

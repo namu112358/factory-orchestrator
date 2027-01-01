@@ -303,9 +303,13 @@ function reissuePhase({ pull, now, raise }: Facts, last: RunRow): Partial_ | nul
   return { phase: phaseOfJob(last.job), reissue: last.job, nextAt: now + START_DEADLINE_MS };
 }
 
+/** 「5.」の判定。進行中の回が無ければ null */
+const activePhase = (active: RunRow | null, nextAt: number | null): Partial_ | null =>
+  active === null ? null : { phase: phaseOfJob(active.job), nextAt };
+
 /** 最後の回が期限切れ: 出し直すか、人待ち。続きが要らない PR は、「7.」の PR の事実で決める */
 function expiredPhase(e: Ended, last: RunRow): Partial_ | null {
-  if (last.end !== "expired" || e.hold !== null || settledPull(e.pull, last)) return null;
+  if (last.end !== "expired" || settledPull(e.pull, last)) return null;
   // 一度通った後にまた落ちたときも、上限には数える（数えないと、通っては落ちる PR で、人に知らせずに起動し続ける）
   if (expiredTail(e.runs) >= MAX_EXPIRED) return e.raise("expired", last.run, last.sha);
   // 通って枠を空けた後の直しは、出し直しでなく、新しい直しとして関門を通す
@@ -318,7 +322,9 @@ function lastEndPhase(e: Ended): Partial_ | null {
   // 起こし直しの回が問いで止まった・失敗したときも、ほかの仕事と同じに人待ちにする
   const rereview = lastAny?.job === "rereview" ? endWait(e.runs, lastAny, e.raise) : null;
   if (rereview !== null || e.last === null) return rereview;
-  return expiredPhase(e, e.last) ?? endWait(e.work, e.last, e.raise);
+  // AFK の間に置く PR は、期限切れの直しを出し直さず、人待ちにもしない
+  const expired = e.hold === null ? expiredPhase(e, e.last) : null;
+  return expired ?? endWait(e.work, e.last, e.raise);
 }
 
 /**
@@ -551,6 +557,7 @@ function currentRun(o: {
 }
 
 function derive(ledger: Ledger, obs: Observed, now: number, options: PlanOptions): Derived {
+  const autoRefine = options.autoRefine === true;
   const issue = obs.issue;
   const acts: PlanAction[] = [];
   const result = (d: Partial_): Derived => ({
@@ -603,18 +610,12 @@ function derive(ledger: Ledger, obs: Observed, now: number, options: PlanOptions
   }
   const raise = raiser({ issue, now, view, waits, current, clearing });
 
-  // 5. 進行中の回
-  if (active !== null) return result({ phase: phaseOfJob(active.job), nextAt: runNextAt });
-
   // 6. 最後に終わった回の終わり方（止めた回は、期限切れに数えず、出し直さない。人が解いたら、合図と関門で決める）
   const work = runs.filter((r) => r.job !== "rereview");
   const last = work.at(-1) ?? null;
   const facts: Facts = { runs, pull, hold: conflictHold(openPull, options.afk), now, raise };
-  const ended = lastEndPhase({ ...facts, work, last });
-  if (ended) return result(ended);
-
   // 7. PR の事実
-  const fact = pullFactPhase({
+  const pullFacts: PullFacts = {
     ...facts,
     issue,
     waits: releasedNow(waits, current, now),
@@ -624,12 +625,14 @@ function derive(ledger: Ledger, obs: Observed, now: number, options: PlanOptions
     lastMade,
     headSeenAt,
     signalled: f.implement,
-  });
-  if (fact) return result(fact);
-
+  };
   // 8. 次の仕事
+  const next: NextFacts = { runs, last, raise, flags: f, autoRefine, obs };
   return result(
-    nextPhase({ runs, last, raise, flags: f, autoRefine: options.autoRefine === true, obs }),
+    activePhase(active, runNextAt) ??
+      lastEndPhase({ ...facts, work, last }) ??
+      pullFactPhase(pullFacts) ??
+      nextPhase(next),
   );
 }
 
