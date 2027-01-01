@@ -114,7 +114,7 @@ export class SplitClient {
     issue: number,
     marker: string,
     { author, since }: { author: string; since: number },
-  ): Promise<number | null> {
+  ): Promise<{ id: number; body: string } | null> {
     const from = new Date(since).toISOString();
     for (let page = 1; ; page++) {
       const query = { issue, since: from, per_page: 100, page };

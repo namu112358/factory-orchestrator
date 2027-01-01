@@ -72,10 +72,14 @@ export function writtenComment(json: unknown): { id: number; author: string | nu
   return comment === null ? null : { id: comment.id, author: comment.user.login };
 }
 
-/** 書いた後に答えを失ったコメントの番号。印は誰でも写せるので、書いたアカウントも照らす */
-export function lostComment(json: unknown, marker: string, author: string): number | null {
+/** 書いた後に答えを失ったコメント。印は誰でも写せるので、書いたアカウントも照らす */
+export function lostComment(
+  json: unknown,
+  marker: string,
+  author: string,
+): { id: number; body: string } | null {
   const found = pageRows(json)
     .map((row) => read(commentShape, row))
     .find((comment) => comment?.user.login === author && comment.body?.startsWith(marker));
-  return found?.id ?? null;
+  return found ? { id: found.id, body: found.body ?? "" } : null;
 }
