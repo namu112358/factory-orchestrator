@@ -76,6 +76,9 @@ describe("流す", () => {
       "symbolic-ref": input.head,
       "ls-remote": pushed ? "abc\trefs/heads/someone/feature" : "",
       remote: input.remote,
+      "for-each-ref": ["other/main", "main", "someone/lower"]
+        .map((name) => `<${name}> refs/remotes/origin/${name}`)
+        .join("\n"),
     };
     const ranges: string[] = [];
     return {
@@ -121,11 +124,16 @@ describe("流す", () => {
       const sent = await openPull([...args(), "--base", "someone/lower"], env, p);
       assert.deepEqual([sent.ok, sent.answer], [true, answer]);
       assert.match(sent.notice ?? "", /scripts\/compare-guides-pull\.ts --pull 12$/u);
-      assert.deepEqual(p.ranges, ["origin/someone/lower...HEAD -- :/docs/jobs/refine.md"]);
+      assert.deepEqual(p.ranges, ["<someone/lower>...HEAD -- :/docs/jobs/refine.md"]);
     }
     const unchanged = ports({ answer });
     assert.equal((await openPull(args(), env, unchanged)).notice, undefined);
-    assert.deepEqual(unchanged.ranges, ["origin/main...HEAD -- :/docs/jobs/refine.md"]);
+    assert.deepEqual(unchanged.ranges, ["<main>...HEAD -- :/docs/jobs/refine.md"]);
+    // 手元に無い土台の名前は、git に渡さない
+    const missing = ports({ answer });
+    const sent = await openPull([...args(), "--base", "gone"], env, missing);
+    assert.match(sent.notice ?? "", /--pull 12$/u);
+    assert.deepEqual(missing.ranges, []);
     const refused = ports({ status: 502, diff: () => "docs/jobs/refine.md" });
     assert.equal((await openPull(args(), env, refused)).notice, undefined);
   });

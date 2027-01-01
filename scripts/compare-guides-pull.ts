@@ -23,8 +23,13 @@ const REPO = "repos/{owner}/{repo}";
 const MODEL = "claude-sonnet-5-6";
 /** 1 つの PR で使う額の上限（$）。前の版の組で使った額も足して数える */
 const LIMIT = 4;
-/** 1 回の上限（$）。平均（約 $0.19）の倍を超えても途中で切らない額。PR の残りがこれより少なければ、比べにならないので始めない */
+/** 1 回の上限（$）。平均（約 $0.19）の倍を超えても途中で切らない額 */
 const BUDGET = 0.5;
+/**
+ * PR の残り（$）がこれより少なければ、片方の版しか流せず、比べにならないので始めない。1 回めの平均（約 $0.19）を払っても、
+ * 2 回めを始められる額（guide-trial/purse.ts の LEAST と SLACK の合計の $0.35）が残るようにする
+ */
+const ENOUGH = 0.55;
 
 /** オーケストレーターは `routines-metrics:` の印のあるコメントを、人の答えと数えない（src/github/core/schema.ts） */
 const MARK =
@@ -156,7 +161,7 @@ export async function comparePull(pull: number, ports: Ports): Promise<string> {
   const write = writerOf(pull, target, ports.gh);
   const left = LIMIT - sum(past);
   const reason =
-    left >= BUDGET ? unready(ports, [before, after]) : "この PR で使える額の残りが足りない";
+    left >= ENOUGH ? unready(ports, [before, after]) : "この PR で使える額の残りが足りない";
   if (reason !== null)
     return write({ used: 0, result: false, text: `流せませんでした: ${reason}。` });
   const guides = { before: guidesAt(before), after: guidesAt(after) };

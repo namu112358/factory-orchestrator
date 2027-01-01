@@ -48,10 +48,23 @@ export function callOf(input: Input, env: Record<string, string | undefined>): C
 
 const GUIDE = "docs/jobs/refine.md";
 
+/** origin の base の commit。引数の文字を git の引数にせず、git の出した一覧から選ぶ（Sonar S8705） */
+function baseCommit(base: string, ports: Ports): string | undefined {
+  const refs = ports.git(
+    "for-each-ref",
+    "--format=%(objectname) %(refname)",
+    "refs/remotes/origin/",
+  );
+  const found = refs.split("\n").find((line) => line.endsWith(` refs/remotes/origin/${base}`));
+  return found?.split(" ")[0];
+}
+
 /** `:/` は、リポジトリの下のディレクトリで流しても、根からの道として読ませる印。変えたか分からなければ true（変えていない PR で流しても、比べるほうが何もせずに終える） */
 function guideChanged(base: string, ports: Ports): boolean {
   try {
-    return ports.git("diff", "--name-only", `origin/${base}...HEAD`, "--", `:/${GUIDE}`) !== "";
+    const commit = baseCommit(base, ports);
+    if (commit === undefined) return true;
+    return ports.git("diff", "--name-only", `${commit}...HEAD`, "--", `:/${GUIDE}`) !== "";
   } catch {
     return true;
   }

@@ -130,10 +130,15 @@ test("書き込みの権限が無い人の印と、本文の途中の印は読�
 
 test("前の版の組と、途中で止まった回の額も足し、残りが足りなければ、始めずにそのことを残す", async (t) => {
   const { calls, run } = place(t);
-  const full = github({ comments: [said(mark(OTHER, "3.80", "yes"))] });
-  await run(full.gh);
-  assert.equal(calls(), 0);
-  assert.match(full.wrote[0]?.body ?? "", /残りが足りない[^]*\$3\.80（上限 \$4）/u);
+  // 残り $0.53 は、1 回は始められても、もう片方の版の分が残らない
+  for (const spent of ["3.80", "3.47"]) {
+    const full = github({ comments: [said(mark(OTHER, spent, "yes"))] });
+    await run(full.gh);
+    assert.equal(calls(), 0);
+    const body = full.wrote[0]?.body ?? "";
+    assert.match(body, /残りが足りない/u);
+    assert.ok(body.includes(`$${spent}（上限 $4）`));
+  }
 
   const some = github({
     comments: [said(mark(OTHER, "3.00", "yes")), said(mark(NEW, "0.40", "no"))],
