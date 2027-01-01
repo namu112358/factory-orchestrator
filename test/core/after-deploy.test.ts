@@ -86,8 +86,18 @@ describe("afterDeployOf", () => {
       assert.equal(afterDeployOf(body), undefined, body);
   });
 
-  it("字下げした囲みが閉じた後の行は読む", () => {
-    assert.equal(afterDeployOf("  ```\n配った後: label — 例\n  ```\n配った後: なし"), "なし");
+  it("字下げした囲みと、箇条書きの中の囲みが終わった後の行は読む", () => {
+    for (const before of [
+      "  ```\n配った後: label — 例\n  ```",
+      "  ````\n  ```\n配った後: label — 例\n  ````",
+      "  ```\n  ```text\n配った後: label — 例\n  ```",
+      "```\n  ```text\n配った後: label — 例\n```",
+      "- ```text\n  例\n  ```",
+      "1. ~~~\n   例\n   ~~~",
+      "- ```\n  閉じていない",
+      "  ```1 行の例```",
+    ])
+      assert.equal(afterDeployOf(`${before}\n配った後: なし`), "なし", before);
   });
 
   it("ひな形のままの本文は、書き忘れと同じに読む", () => {
