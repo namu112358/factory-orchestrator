@@ -6,7 +6,6 @@ import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Director } from "../../src/director/director.ts";
-import { handleState } from "../../src/telemetry/state.ts";
 import { Factory } from "./support/factory.ts";
 import { MIN } from "./support/inputs.ts";
 import { fires, GO, label } from "./support/plan-flow.ts";
@@ -64,16 +63,8 @@ const applies = (f: Factory, issue: number) =>
 
 const peopleOf = (f: Factory) => f.stub.afkPeople();
 
-const shownAfk = async (f: Factory) => {
-  const response = await handleState(
-    new Request("https://worker.example/state", {
-      headers: { authorization: `Bearer ${env.STATE_READ_KEY}` },
-    }),
-    f.workerEnv(),
-  );
-  expect(response.status).toBe(200);
-  return (await response.json<{ afk: unknown }>()).afk;
-};
+/** 断られた応答には afk が無いので、[] とも null とも合わない */
+const shownAfk = async (f: Factory) => (await f.state<{ afk: unknown }>()).afk;
 
 describe("着手の判定", () => {
   it("表が空でも、表がまだ無くても、今までどおり起動し、AFK は効かない", async () => {
