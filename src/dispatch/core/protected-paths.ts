@@ -82,6 +82,22 @@ export const protectedFiles = ({ paths }: Protection, { files }: Compared): stri
   ),
 ];
 
+/**
+ * 比べた土台ごとの差分（読めなければ null）から、変えさせないファイルのうち、どの土台から見ても変わったものを返す。
+ * 読めない差分と、全部は読めていない差分に無いことは、変えていない証拠にしない
+ */
+export function protectedInAll(
+  protection: Protection,
+  compared: readonly (Compared | null)[],
+): string[] {
+  const sides = compared
+    .filter((side) => side !== null)
+    .map((side) => ({ partial: side.partial, files: protectedFiles(protection, side) }));
+  return [...new Set(sides.flatMap(({ files }) => files))].filter((file) =>
+    sides.every(({ partial, files }) => partial || files.includes(file)),
+  );
+}
+
 const UNREAD_REASONS: Record<UnreadSettings, string> = {
   malformed: "台帳の settings が JSON のオブジェクトでないので、変えさせないファイルが分からない",
   "not-string": "設定 PROTECTED_PATHS が文字列でないので、変えさせないファイルが分からない",

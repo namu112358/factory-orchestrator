@@ -11,17 +11,17 @@ import {
   artifactBody,
   type ArtifactKey,
   artifactWaitMs,
-  createdPullNumber,
+  createdPull,
   createdStackNumber,
   type Layers,
   OPEN_PULL_PERMISSIONS,
   openPullBody,
-  openPullNumber,
-  openPullNumbers,
+  openPulls,
   type PlacedArtifacts,
   prAppId,
   prAppKey,
   type PrAppEnv,
+  type PullHead,
   type PullRequestInput,
   refusalText,
   type StackLink,
@@ -35,11 +35,13 @@ export type OpenPullEnv = PrAppEnv & { GITHUB_API_URL?: string };
 /**
  * assignment: 担当者を足した結果（足す人を渡したときだけ）。status は GitHub の答え（届かなければ 0）
  * placed: 証拠と解説を PR の Artifacts に置いた結果
- * stack: 下の PR とスタックにつないだ結果（stackOn を渡し、そのブランチの開いた PR があったときだけ）
+ * sha: PR の頭の commit（GitHub の答えから読めなければ null）
+ * stack: 下の PR とスタックにつないだ結果（stackOn を渡し、番号か、そのブランチの開いた PR があったときだけ）
  */
 export type OpenedPull = {
   ok: true;
   number: number;
+  sha: string | null;
   assignment?: { status: number; assigned: boolean };
   placed: PlacedArtifacts;
   stack?: StackLink;
@@ -70,12 +72,12 @@ async function targetOf(env: OpenPullEnv, deps: Deps): Promise<Target | string> 
   return { client: appClient(app, deps.fetch, minted.token), owner, repo };
 }
 
-/** PR を作り、番号を返す。作れなければ理由の文 */
+/** PR を作る。作れなければ理由の文 */
 async function create(
   target: Target,
   input: PullRequestInput,
   base: string,
-): Promise<number | string> {
+): Promise<PullHead | string> {
   const { client, owner, repo } = target;
   const made = await answerOf(() =>
     client.request("POST /repos/{owner}/{repo}/pulls", {
@@ -91,7 +93,7 @@ async function create(
  * PR を作る。同じブランチの PR がもう開いていれば（GitHub は 422 で断る。`/done` の呼び直しなど）、その PR を作ったものとする。
  * reuse なら、向き先が違っても、そのブランチの開いた PR があれば作らずにそれを返す（GitHub は、向き先が違えば 2 つめを作れてしまう）。
  * 作れなければ理由の文を返す（App の値・トークン・GitHub の答え）。assignee を渡せば、作った（開いていた）PR の担当者に足す。
- * stackOn（下の層のブランチ）を渡せば、その開いた PR とスタックにつなぐ。つなげなくても PR は返す
+ * stackOn（下の層のブランチか、下の PR の番号）を渡せば、その PR とスタックにつなぐ。つなげなくても PR は返す
  */
 export async function openPull(
   env: OpenPullEnv,
@@ -102,19 +104,30 @@ export async function openPull(
     assignee = null,
     reuse = false,
     stackOn = null,
-  }: { base: string; assignee?: string | null; reuse?: boolean; stackOn?: string | null },
+  }: { base: string; assignee?: string | null; reuse?: boolean; stackOn?: string | number | null },
 ): Promise<OpenPullResult> {
   const target = await targetOf(env, deps);
   if (typeof target === "string") return { ok: false, reason: target };
   const open = reuse ? await findOpen({ ...target, head: input.head }) : null;
-  const number = open ?? (await create(target, input, base));
-  if (typeof number === "string") return { ok: false, reason: number };
-  const opened: Omit<OpenedPull, "placed"> =
-    assignee === null ? { ok: true, number } : await withAssignee(target, number, assignee);
+  const pull = open ?? (await create(target, input, base));
+  if (typeof pull === "string") return { ok: false, reason: pull };
+  const { number } = pull;
+  const assignment = assignee === null ? null : await addAssignee(target, number, assignee);
   const placed = await placeArtifacts(target, number, input, deps.sleep);
-  const stack = stackOn === null ? null : await linkStack({ ...target, head: stackOn }, number);
-  return { ...opened, placed, ...(stack === null ? {} : { stack }) };
+  const stack = stackOn === null ? null : await linkTo(target, stackOn, number);
+  return {
+    ok: true,
+    ...pull,
+    ...(assignment === null ? {} : { assignment }),
+    placed,
+    ...(stack === null ? {} : { stack }),
+  };
 }
+
+const linkTo = (target: Target, below: string | number, upper: number): Promise<StackLink | null> =>
+  typeof below === "number"
+    ? linkLayers(target, { lower: below, upper })
+    : linkStack({ ...target, head: below }, upper);
 
 /**
  * 下の層（below のブランチ）の開いた PR と、upper の PR をスタックにつなぐ。下の層の開いた PR が無ければ、何もせず null。
@@ -123,7 +136,7 @@ export async function openPull(
 async function linkStack(below: Branch, upper: number): Promise<StackLink | null> {
   const listed = await listOpen(below);
   if (listed.status !== 200) return unlinked(listed);
-  const [lower, ...others] = openPullNumbers(listed.json);
+  const [lower, ...others] = openPulls(listed.json).map(({ number }) => number);
   if (lower === undefined) return null;
   if (others.length > 0) {
     const open = [lower, ...others].map((number) => `#${number}`).join("・");
@@ -229,11 +242,11 @@ async function placeArtifact(
 }
 
 /** 担当者を足す（足すだけなので、何度しても同じ。人が付けた担当者は外さない）。Pull requests の書き込みで、PR にも足せる */
-async function withAssignee(
+async function addAssignee(
   c: Target,
   number: number,
   assignee: string,
-): Promise<Omit<OpenedPull, "placed">> {
+): Promise<NonNullable<OpenedPull["assignment"]>> {
   const added = await answerOf(() =>
     c.client.request("POST /repos/{owner}/{repo}/issues/{issue_number}/assignees", {
       owner: c.owner,
@@ -242,11 +255,7 @@ async function withAssignee(
       assignees: [assignee],
     }),
   );
-  return {
-    ok: true,
-    number,
-    assignment: { status: added.status, assigned: assigned(added.json, assignee) },
-  };
+  return { status: added.status, assigned: assigned(added.json, assignee) };
 }
 
 type Branch = Target & { head: string };
@@ -263,25 +272,25 @@ const listOpen = ({ client, owner, repo, head }: Branch, base?: string) =>
     }),
   );
 
-/** そのブランチの開いた PR の番号（無ければ null）。読めなければ理由の文 */
-async function findOpen(c: Branch, base?: string): Promise<number | string | null> {
+/** そのブランチの開いた PR（無ければ null）。読めなければ理由の文 */
+async function findOpen(c: Branch, base?: string): Promise<PullHead | string | null> {
   const listed = await listOpen(c, base);
   return listed.status === 200
-    ? openPullNumber(listed.json)
+    ? (openPulls(listed.json)[0] ?? null)
     : `開いた PR を読めません（HTTP ${listed.status}）`;
 }
 
-/** 作った PR の番号か、同じブランチの開いた PR の番号。どちらも無ければ理由の文 */
+/** 作った PR か、同じブランチの開いた PR。どちらも無ければ理由の文 */
 async function madeOrOpen(
   made: { status: number; json: unknown; refused?: unknown },
   c: Branch & { base: string },
-): Promise<number | string> {
-  const created = createdPullNumber(made.json);
+): Promise<PullHead | string> {
+  const created = createdPull(made.json);
   if (created !== null) return created;
   const refused = refusalText(made.refused);
   const said = refused === "" ? "" : `。GitHub の答え: ${refused}`;
   if (made.status !== 422) return `PR を作れません（HTTP ${made.status}）${said}`;
   const open = await findOpen(c, c.base);
-  if (typeof open === "number") return open;
+  if (open !== null && typeof open !== "string") return open;
   return `PR を作れません（HTTP 422。${open ?? "同じブランチの開いた PR もありません"}）${said}`;
 }

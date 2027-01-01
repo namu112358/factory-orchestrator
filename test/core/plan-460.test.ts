@@ -579,6 +579,15 @@ describe("受け手の確かめ（updateBranchCheck）", () => {
     assert.equal(updateBranchCheck(gates, pr({ draft: true, state: "closed" })), "stale");
   });
 
+  it("積む回の PR の印がある頼みも、draft でも通す。ほかの確かめは同じ", () => {
+    const stacked = { ...request, stacked: true };
+    assert.ok(isUpdateBranchRequest(stacked));
+    assert.equal(updateBranchCheck(stacked, pr({ draft: true })), "go");
+    assert.equal(updateBranchCheck({ ...request, stacked: false }, pr({ draft: true })), "stale");
+    assert.equal(updateBranchCheck(stacked, pr({ draft: true }, { sha: SHA_B })), "stale");
+    assert.equal(updateBranchCheck(stacked, pr({ draft: true, state: "closed" })), "stale");
+  });
+
   it("422（頭が替わった・もう追いついている・衝突）は古い頼み", () => {
     assert.equal(updateBranchStale(422), true);
     assert.equal(updateBranchStale(202), false);

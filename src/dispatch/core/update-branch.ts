@@ -18,11 +18,13 @@ const UpdateBranchRequestSchema = record({
   empty: v.optional(v.boolean()),
   /** 付かない門のチェックを始めさせ直す頼み。門がそろうまで Ready にしないので、draft でも書く */
   gates: v.optional(v.boolean()),
+  /** 下の層がもうマージされた、積む回の PR の頼み。作ったばかりの PR は draft なので、draft でも書く */
+  stacked: v.optional(v.boolean()),
 });
 
 /**
  * 列から外れた AI が作った PR に土台を取り込む頼み（GitHub への写しのキューの中身。src/director/core/requeue.ts）。受け手は、PR がまだ
- * Issue のブランチで開いていて、頭の commit が sha のとき（gates でなければ、draft でないときも）だけ取り込む
+ * Issue のブランチで開いていて、頭の commit が sha のとき（gates・stacked でなければ、draft でないときも）だけ取り込む
  */
 export type UpdateBranchRequest = v.InferOutput<typeof UpdateBranchRequestSchema>;
 
@@ -49,7 +51,8 @@ export function updateBranchCheck(
 ): "go" | "stale" {
   const r = read(pullShape, pull);
   if (r === null || r.state !== "open" || !ownPull(r)) return "stale";
-  if (r.draft === true && request.gates !== true) return "stale";
+  const draftToo = request.gates === true || request.stacked === true;
+  if (r.draft === true && !draftToo) return "stale";
   if (issueOfBranch(r.head.ref, naming) !== request.issue) return "stale";
   return r.head.sha === request.sha ? "go" : "stale";
 }

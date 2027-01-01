@@ -706,7 +706,7 @@ export class Director extends DurableObject<Env> {
    * 終わりを受ける（`POST /done`）。合言葉が、その回に渡したものと合うかを、時間の差が出ない比べ方で確かめる。
    * 同じ終わり方を 2 回受けても答えは同じ（状態は 1 回しか変えない）。前に違う終わり方を受けていたら断る。回が古ければ断る。
    */
-  async finish(input: DoneInput & { token: string }): Promise<FinishResult> {
+  async finish(input: Parameters<ClaimStore["finish"]>[0]): Promise<FinishResult> {
     const given = await sha256(input.token);
     return this.written((now) => this.claims.finish(input, given, now));
   }

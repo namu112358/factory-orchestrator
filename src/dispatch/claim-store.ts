@@ -11,6 +11,7 @@ import type { OwnerAnswer } from "./core/owner.ts";
 import type { PreReview } from "./core/prereview.ts";
 import type { Refusal } from "./core/refuse.ts";
 import { outcomeFits, type ClaimInput, type DoneInput } from "./core/run.ts";
+import type { Below } from "./core/stack-target.ts";
 
 /**
  * 取れたときだけ、仕事の種類と、その回だけに効く合言葉と、ブランチの名前を決める材料（src/repository/core/naming.ts の claimBranch）を返す
@@ -49,8 +50,15 @@ export type FinishResult =
 
 /** repeated: 前に同じ終わり方を受けた（呼び直し） */
 export type CheckResult =
-  /** owner: 回の持ち主（AI が作った PR の担当者に足す。分からなければ null） */
-  | { ok: true; outcome: DoneOutcome; repeated: boolean; owner: string | null; job: Job | null }
+  /** owner: 回の持ち主（AI が作った PR の担当者に足す。分からなければ null）。below: 積む相手（あるときだけ） */
+  | {
+      ok: true;
+      outcome: DoneOutcome;
+      repeated: boolean;
+      owner: string | null;
+      job: Job | null;
+      below?: Below;
+    }
   | { ok: false; reason: "unauthorized" | "stale" | "conflict" | "mismatch" };
 
 /** assessed: 見立てをもう確定したので、来た見立ては捨てる */
@@ -62,6 +70,9 @@ const resultOf = (verdict: Verdict, outcome: DoneOutcome): FinishResult =>
   verdict === "fresh" || verdict === "duplicate"
     ? { ok: true, outcome }
     : { ok: false, reason: verdict };
+
+/** stackLinked: 作った PR を、積む相手の PR とスタックにつなげたか（つなぐ相手でなければ無い） */
+export type Finish = DoneInput & { stackLinked?: boolean };
 
 /** `/claim` を受けた（取れなかった呼び出しも残す） */
 export type ClaimRecord = {
@@ -109,13 +120,15 @@ type ClaimStoreHost = {
   canFinish(issue: number, run: number): boolean;
   /** 台帳にその回の終わりを書く */
   finish(
-    done: Pick<DoneInput, "issue" | "run" | "outcome" | "assessment" | "remaining">,
+    done: Pick<Finish, "issue" | "run" | "outcome" | "assessment" | "remaining" | "stackLinked">,
     now: number,
   ): void;
   runOwner(issue: number): string | null;
   autoLine(issue: number): AutoLine;
   /** 積む実装の回が始めるブランチ（無ければ null） */
   stackBase(claim: { issue: number; run: number }): string | null;
+  /** 積む実装の回の積む相手（無ければ null） */
+  below(claim: { issue: number; run: number }): Below | null;
   accountRest(): AccountRestStore;
   pulls(): PullLedger;
   /** 取った回が、まだ今の回か（`/owner`） */
@@ -409,7 +422,7 @@ export class ClaimStore {
   }
 
   /** 終わりを受ける。given: 渡された合言葉の SHA-256 */
-  finish(input: DoneInput & { token: string }, given: ArrayBuffer, now: number): FinishResult {
+  finish(input: Finish & { token: string }, given: ArrayBuffer, now: number): FinishResult {
     const verdict = this.judge(input, given);
     if (verdict === "unauthorized") return { ok: false, reason: "unauthorized" };
     this.host.enqueue({
@@ -434,11 +447,13 @@ export class ClaimStore {
     const verdict = this.judge(input, given);
     const result = resultOf(verdict, input.outcome);
     if (!result.ok) return result;
+    const below = this.host.below(input);
     return {
       ...result,
       repeated: verdict === "duplicate",
       owner: this.host.runOwner(input.issue),
       job: this.loadClaim(input.issue, input.run)?.job ?? null,
+      ...(below === null ? {} : { below }),
     };
   }
 
@@ -452,7 +467,7 @@ export class ClaimStore {
     return outcomeFits(row.job, input.outcome) ? "fresh" : "mismatch";
   }
 
-  private accept(input: DoneInput, now: number): void {
+  private accept(input: Finish, now: number): void {
     // 人待ちの入り（src/slack/human-entries.ts の enter）が読むので、見直しに渡す前に書く
     if (input.commentId !== undefined) {
       this.sql.exec(

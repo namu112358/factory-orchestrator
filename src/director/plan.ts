@@ -5,9 +5,9 @@
  * 合図を Issue ごとにまとめ（plan_pending）、アラームで 1 回ずつ、今の姿を読み・決め・台帳を書き、差分を送る口に渡す。
  * 決めることと台帳の書き込みは、1 つのトランザクションの中で済ませる。
  */
+import type { Finish } from "../dispatch/claim-store.ts";
 import type { FireRequest, LabelSync, ReadyRequest } from "../dispatch/core/dispatch.ts";
 import type { OwnerAnswer } from "../dispatch/core/owner.ts";
-import type { DoneInput } from "../dispatch/core/run.ts";
 import { AI_DEADLINE_MS, START_DEADLINE_MS } from "../flow/core/rules.ts";
 import type { Job, TurnEvent } from "../flow/core/types.ts";
 import type { SweepList } from "../github/core/issue-stamp.ts";
@@ -29,6 +29,7 @@ import {
   planSettings,
   readyCleared,
   refused,
+  stackLinkWritten,
   type PlanSettings,
   type PlanVars,
   waitsWritten,
@@ -544,7 +545,7 @@ export class PlanEngine {
 
   /**
    * `/done`。stale: 回が無い・もう終わった・新しい回がある。整えか調査の回の終わりなら、そのラベル（refinedLabels）を 1 度だけ書く
-   * （次の見直しのラベルの書き込みに足す）。見立ては、まだ確定していなければ確定する
+   * （次の見直しのラベルの書き込みに足す）。見立ては、まだ確定していなければ確定する。stackLinked は回の行に残す
    */
   finish(
     {
@@ -553,13 +554,14 @@ export class PlanEngine {
       outcome,
       assessment,
       remaining,
-    }: Pick<DoneInput, "issue" | "run" | "outcome" | "assessment" | "remaining">,
+      stackLinked,
+    }: Pick<Finish, "issue" | "run" | "outcome" | "assessment" | "remaining" | "stackLinked">,
     now: number,
   ): boolean {
     this.ensure(issue);
     const got = finished(this.load(issue), run, outcome, now);
     if (got.stale) return false;
-    this.save(got.ledger);
+    this.save(stackLinkWritten(got.ledger, run, stackLinked));
     const adding = encodeAdding(refinedLabels(outcome));
     if (adding !== null) {
       this.sql.exec("UPDATE plan_issues SET mode_add = ? WHERE issue = ?", adding, issue);

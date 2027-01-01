@@ -132,8 +132,15 @@ export type PlacedArtifacts = Partial<Record<ArtifactKey, "placed" | "failed">>;
 
 const numbered = nested({ number: id });
 
-/** 作った PR の番号（答えが読めなければ null） */
-export const createdPullNumber = (json: unknown): number | null => v.parse(numbered, json).number;
+/** sha: 頭の commit（答えが読めなければ null） */
+export type PullHead = { number: number; sha: string | null };
+
+const pullRow = nested({ number: id, head: nested({ sha: text }) });
+const pullHeadOf = (row: v.InferOutput<typeof pullRow> | null): PullHead | null =>
+  row === null || row.number === null ? null : { number: row.number, sha: row.head.sha };
+
+/** 作った PR（答えが読めなければ null） */
+export const createdPull = (json: unknown): PullHead | null => pullHeadOf(v.parse(pullRow, json));
 
 /** 理由に入れる GitHub の文の上限（ログと `/done` の答えを長くしない） */
 const MAX_REFUSAL = 500;
@@ -205,12 +212,9 @@ export function stackStep(
 /** 作ったスタックの番号（答えが読めなければ null） */
 export const createdStackNumber = (json: unknown): number | null => v.parse(numbered, json).number;
 
-/** `GET /pulls?head=&state=open` の答えの PR の番号の全部（同じブランチでも、向き先が違えば 2 つ以上開ける） */
-export const openPullNumbers = (json: unknown): number[] =>
+/** `GET /pulls?head=&state=open` の答えの PR の全部（同じブランチでも、向き先が違えば 2 つ以上開ける） */
+export const openPulls = (json: unknown): PullHead[] =>
   v
-    .parse(rows(numbered), json)
-    .map((row) => row?.number ?? null)
+    .parse(rows(pullRow), json)
+    .map((row) => pullHeadOf(row))
     .filter(present);
-
-/** `GET /pulls?head=&state=open` の答えの PR の番号（同じブランチの PR がもう開いていたとき。無ければ null） */
-export const openPullNumber = (json: unknown): number | null => openPullNumbers(json)[0] ?? null;

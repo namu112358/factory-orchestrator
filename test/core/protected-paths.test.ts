@@ -7,6 +7,7 @@ import { describe, it } from "node:test";
 import {
   comparedOf,
   protectedFiles,
+  protectedInAll,
   protectedReason,
   protectionOf,
 } from "../../src/dispatch/core/protected-paths.ts";
@@ -91,6 +92,27 @@ describe("protectedFiles（当たり判定）", () => {
     assert.deepEqual(hits("AGENTS.md", moved), ["AGENTS.md"]);
     const into = { filename: ".claude/a.md", previous_filename: ".claude/b.md" };
     assert.deepEqual(hits(".claude", into), [".claude/a.md", ".claude/b.md"]);
+  });
+});
+
+describe("protectedInAll（比べた土台のどれから見ても変わったもの）", () => {
+  const inAll = (...sides: (ReturnType<typeof compared> | null)[]) =>
+    protectedInAll(protectionOf(".claude/,AGENTS.md", undefined), sides);
+  const many = Array.from({ length: 300 }, (_, i) => `src/${i}.ts`);
+
+  it("片方の差分にしか無いものは外し、どれにもあるものだけを返す", () => {
+    const own = compared("AGENTS.md", "src/a.ts");
+    assert.deepEqual(inAll(own, compared("AGENTS.md", ".claude/a.md")), ["AGENTS.md"]);
+    assert.deepEqual(inAll(own, compared("src/a.ts")), []);
+    assert.deepEqual(inAll(own), ["AGENTS.md"]);
+  });
+
+  it("読めない差分・上限で切れた差分に無くても、変えていないとは読まない", () => {
+    const own = compared("AGENTS.md");
+    assert.deepEqual(inAll(own, null), ["AGENTS.md"]);
+    assert.deepEqual(inAll(null, own), ["AGENTS.md"]);
+    assert.deepEqual(inAll(own, compared(...many)), ["AGENTS.md"]);
+    assert.deepEqual(inAll(null, null), []);
   });
 });
 
