@@ -1,6 +1,6 @@
 /**
- * 承認の取り消しと「レビューする対象」の変更で、開いている PR の承認の要否をすぐに判定し直す道。管理画面の API から、本体の
- * Worker の `POST /recheck`・キュー・チェックの書き込みまで通す。GitHub は偽物で、名前はどれも作り物
+ * 承認の取り消し・期限切れと「レビューする対象」の変更で、開いている PR の承認の要否をすぐに判定し直す道。管理画面の API と
+ * 毎時の突き合わせから、本体の Worker の `POST /recheck`・キュー・チェックの書き込みまで通す。GitHub は偽物で、名前はどれも作り物
  */
 import { createExecutionContext, createMessageBatch, runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
@@ -29,6 +29,8 @@ const PR = 41;
 const HEAD = "a1".repeat(20);
 const ID = "0f8fad5b-d9cb-469f-a165-70867728950e";
 const OTHER = "Acme/Second";
+const MINUTE = 60_000;
+const EXPIRES = NOW + 30 * MINUTE;
 const POLICIES = "/api/accounts/acme/policies";
 const MERGE = "/api/accounts/acme/merge";
 const BODY = `区分: 守りを弱める — 検査を外す\n方針: ${ID} の範囲内 — a\n\nCloses #7`;
@@ -139,11 +141,13 @@ class Scene {
   retarget = (change: { target: string; shown: string }) =>
     this.save(MERGE, "PUT", { repository: REPOSITORY, ...change, limits_checked: true });
 
-  /** 積まれた依頼を、本物の受け手に、箱が空になるまで渡す */
+  /** 積まれた依頼のうち、時刻の来たものを、本物の受け手に、無くなるまで渡す */
   async drain(): Promise<string[]> {
     const { statusQueue } = this.f;
     for (;;) {
-      const due = statusQueue.splice(0);
+      const all = statusQueue.splice(0);
+      const due = all.filter(({ notBefore }) => notBefore <= Date.now());
+      statusQueue.push(...all.filter(({ notBefore }) => notBefore > Date.now()));
       if (due.length === 0) return this.conclusions;
       const messages = due.map(({ id, body, attempts }) => ({
         id,
@@ -195,7 +199,7 @@ beforeEach(async () => {
     env.DB.prepare(
       `INSERT INTO policy_approvals (id, repository, issue, text, approved_by, approved_at, expires_at)
        VALUES (?, ?, 7, 'a', 'dev-a', 0, ?)`,
-    ).bind(ID, REPOSITORY.toLowerCase(), NOW + 30 * 60_000),
+    ).bind(ID, REPOSITORY.toLowerCase(), EXPIRES),
   ]);
 });
 afterEach(async () => {
@@ -264,6 +268,83 @@ describe("管理画面の変更の後の判定し直し", () => {
       expect(await scene.hourly()).toEqual(["success", "neutral"]);
     }
     expect(await rows("SELECT id FROM policy_approvals WHERE revoked_at IS NULL")).toEqual([]);
+  });
+});
+
+describe("承認の期限切れの後の判定し直し", () => {
+  const at = (time: number) => {
+    vi.setSystemTime(time);
+    return scene.drain();
+  };
+  const sweeps = () =>
+    scene.f.statusQueue.filter(({ body }) => (body as { kind: string }).kind === "approval-sweep");
+
+  it("期限が切れると、毎時を待たずに、そのリポジトリの PR だけを待つ側に戻す", async () => {
+    expect(await scene.hourly()).toEqual(["success"]);
+    scene.touched.clear();
+    expect(await at(EXPIRES - 1), "期限の前").toEqual(["success"]);
+    expect([...scene.touched]).toEqual([]);
+    expect(await at(EXPIRES + MINUTE)).toEqual(["success", "neutral"]);
+    expect([...scene.touched]).toEqual([REPOSITORY]);
+  });
+
+  it("期限の前に取り消していても、二重に書かない", async () => {
+    expect(await scene.hourly()).toEqual(["success"]);
+    await scene.revoke();
+    expect(await scene.drain()).toEqual(["success", "neutral"]);
+    expect(sweeps()).toHaveLength(1);
+    expect(await at(EXPIRES + MINUTE)).toEqual(["success", "neutral"]);
+    expect(sweeps()).toEqual([]);
+  });
+
+  it("次の回までに切れない承認・取り消した承認・ほかのリポジトリの承認・型を選んでいない間は積まない", async () => {
+    const cases: [string, string, object?][] = [
+      ["先に切れる", `expires_at = ${NOW + 71 * MINUTE}`],
+      ["もう切れた", `expires_at = ${NOW}`],
+      ["取り消した", "revoked_at = 1"],
+      ["ほかのリポジトリ", `repository = '${OTHER.toLowerCase()}'`],
+      ["型を選んでいない", "issue = 7", {}],
+    ];
+    const before = `repository = '${REPOSITORY.toLowerCase()}', revoked_at = NULL, expires_at = ${EXPIRES}`;
+    for (const [name, change, settings] of cases) {
+      await env.DB.exec(`UPDATE policy_approvals SET ${before}`);
+      await env.DB.exec(`UPDATE policy_approvals SET ${change}`);
+      await settle(settings ?? { MERGE_MODE: "high-risk" });
+      await scene.hourly();
+      expect(sweeps(), name).toEqual([]);
+    }
+  });
+
+  it("積めない・承認を読めないときも突き合わせは続き、期限の後の毎時の判定し直しが拾う", async () => {
+    expect(await scene.hourly()).toEqual(["success"]);
+    scene.f.statusQueue.length = 0;
+    scene.f.queueDown = true;
+    await scene.hourly();
+    scene.f.queueDown = false;
+    await env.DB.exec("ALTER TABLE policy_approvals RENAME TO policy_approvals_away");
+    try {
+      await scene.hourly();
+    } finally {
+      await env.DB.exec("ALTER TABLE policy_approvals_away RENAME TO policy_approvals");
+    }
+    expect(sweeps()).toEqual([]);
+    scene.runs.length = 0;
+    expect(await scene.hourly()).toEqual(["success"]);
+    scene.f.statusQueue.length = 0;
+    vi.setSystemTime(EXPIRES + MINUTE);
+    expect(await scene.hourly()).toEqual(["success", "neutral"]);
+  });
+
+  it("積んだ後に影か止め札にすると、書かない", async () => {
+    for (const mode of ["shadow", "paused"]) {
+      vi.setSystemTime(NOW);
+      await settle({ MERGE_MODE: "high-risk" });
+      scene.runs.length = 0;
+      expect(await scene.hourly(), mode).toEqual(["success"]);
+      await settle({ MERGE_MODE: "high-risk" }, mode);
+      expect(await at(EXPIRES + MINUTE), mode).toEqual(["success"]);
+      expect(sweeps(), mode).toEqual([]);
+    }
   });
 });
 
