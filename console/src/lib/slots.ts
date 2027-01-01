@@ -28,8 +28,11 @@ export const isMine = ({ owner }: Pick<Standing, "owner">, me: string): boolean 
 const sum = (counts: readonly Count[]): Count =>
   counts.reduce<Count>((all, n) => (all === null || n === null ? null : all + n), 0);
 
-const atMost = (count: Count, most: number): Count =>
-  count === null ? null : Math.max(0, Math.min(count, most));
+const minus = (count: Count, taken: Count): Count =>
+  count === null || taken === null ? null : count - taken;
+
+const atMost = (count: Count, most: Count): Count =>
+  count === null || most === null ? null : Math.max(0, Math.min(count, most));
 
 type Given = {
   status: RepositoryStatus;
@@ -50,9 +53,13 @@ function limitsOf({ status, limits, own }: Given): (kind: Slot) => Count {
   return (kind) => mine?.[kind] ?? shared?.[kind] ?? null;
 }
 
+/** 一覧と自分の数は読めていて、全体の上限だけがまだ伝わっていない */
+const isChecking = ({ status, limits, own }: Given): boolean =>
+  status.read_at !== null && own !== undefined && limits?.total_known === false;
+
 /** ログインした人の枠。使っている数の数え方は「動かし方と枠」の画面と同じ（API の slot） */
 export function slotsOf(given: Given): Slots {
-  const { status, me, limits, own } = given;
+  const { status, me, limits } = given;
   const running = status.issues.filter((issue) => issue.slot !== null);
   const mine = running.filter((issue) => isMine(issue, me));
   const people = Map.groupBy(
@@ -60,15 +67,14 @@ export function slotsOf(given: Given): Slots {
     (issue) => issue.owner ?? "担当者なし",
   );
   const total = limits?.total ?? null;
-  const left = total === null ? Infinity : total - running.length;
+  const checking = isChecking(given);
+  const left = checking ? null : (total ?? Infinity) - running.length;
   const known = status.read_at !== null;
-  const checking = known && own !== undefined && limits?.total_known === false;
   const limitOf = limitsOf(given);
   const lanes = WORKS.map(({ kind, title }): Lane => {
     const used = known ? mine.filter((issue) => issue.slot === kind).length : null;
     const limit = limitOf(kind);
-    const free = checking || used === null || limit === null ? null : atMost(limit - used, left);
-    return { kind, title, used, limit, free };
+    return { kind, title, used, limit, free: atMost(minus(limit, used), left) };
   });
   return {
     lanes,
