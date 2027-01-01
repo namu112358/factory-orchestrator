@@ -3,6 +3,7 @@ import * as v from "valibot";
 import { ASSESSABLE, type Assessment, needsAssessment } from "../../flow/core/assessment.ts";
 import { END_DEF } from "../../flow/core/flow.ts";
 import { LeftoversSchema } from "../../flow/core/leftovers.ts";
+import { parseRemaining, type Remaining } from "../../flow/core/remaining.ts";
 import { MAX_FIRE_WAIT_MS } from "../../flow/core/rules.ts";
 import { positiveInt, record } from "../../flow/core/schema.ts";
 import { DONE_OUTCOMES, type DoneOutcome, type Job } from "../../flow/core/types.ts";
@@ -70,6 +71,19 @@ function assessmentOf(outcome: DoneOutcome, given: unknown): { assessment?: Asse
   return parsed?.success ? { assessment: parsed.output } : {};
 }
 
+const REMAINING_OUTCOMES: ReadonlySet<DoneOutcome> = new Set(["pr-created", "fixed"]);
+
+/** 台帳の 1 行に書ける長さに抑える（GitHub の Issue の本文の上限と同じなので、受入条件の写しは収まる） */
+const MAX_REMAINING_LENGTH = 65_536;
+
+/** 送られなかったこと（キー無し）と、形が合わないこと（null）を分ける。直しの回が何も送らないときに、前の残りを消さないため */
+function remainingOf(outcome: DoneOutcome, given: unknown): { remaining?: Remaining | null } {
+  if (given === undefined || !REMAINING_OUTCOMES.has(outcome)) return {};
+  const remaining = parseRemaining(given);
+  const fits = JSON.stringify(remaining).length <= MAX_REMAINING_LENGTH;
+  return { remaining: fits ? remaining : null };
+}
+
 /**
  * 合言葉はヘッダで受ける。prereview は、合う項目が 1 つも無ければキーごと持たない。
  * commentId: 問いを書いた Issue のコメントの番号（人の番の DM に文を出すのに使う。文は持たない）。
@@ -78,6 +92,7 @@ function assessmentOf(outcome: DoneOutcome, given: unknown): { assessment?: Asse
  * split: 大きい Issue を分ける案（blocked だけ。中身は flow/core/split.ts で読み、合わないところを答えに書く）。
  * asked: 案と一緒に comment_id が届いた。形が合わず番号を捨てても true（問いが残るかもしれない案を、承認なしで分けない）。
  * leftovers: 範囲の外にした仕事のうち、扱う Issue の無いもの（Issue のコメントで人に知らせる。flow/core/leftovers.ts）。
+ * remaining: 分けた PR の、同じ Issue で続ける分（pr-created・fixed だけ。ほかの終わり方では捨てる）。形が合わなければ null。
  * assessment: リファインメントの見立て。整え終えた終わり方では 3 つとも要る（捨てて受けると、見立ての無いまま実装へ進む）
  */
 const DoneInputSchema = v.pipe(
@@ -90,6 +105,7 @@ const DoneInputSchema = v.pipe(
     pull_request: v.optional(PullRequestInputSchema),
     split: v.optional(v.unknown()),
     leftovers: v.fallback(v.optional(LeftoversSchema), undefined),
+    remaining: v.optional(v.unknown()),
     risk: v.optional(v.unknown()),
     effort: v.optional(v.unknown()),
     priority: v.optional(v.unknown()),
@@ -108,6 +124,7 @@ const DoneInputSchema = v.pipe(
     outcome,
     ...optionalOf(rest),
     ...leftoversOf(rest.leftovers),
+    ...remainingOf(outcome, rest.remaining),
     ...assessmentOf(outcome, rest),
   })),
   v.check(
@@ -123,7 +140,7 @@ export function parseClaimInput(input: unknown): ClaimInput | null {
   return parsed.success ? parsed.output : null;
 }
 
-/** prereview・comment_id・leftovers の形が合わなくても `/done` は断らない（合う項目だけを拾う） */
+/** prereview・comment_id・leftovers・remaining の形が合わなくても `/done` は断らない（合う項目だけを拾う） */
 export function parseDoneInput(input: unknown): DoneInput | null {
   const parsed = v.safeParse(DoneInputSchema, input);
   return parsed.success ? parsed.output : null;
