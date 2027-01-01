@@ -43,7 +43,8 @@ const stored = () =>
     read_at: number;
   }>();
 
-describe("控えを置く", () => {
+/** テストごとに、時刻を偽にして空の表から始め、後片付けをする */
+const freshRecords = () => {
   beforeEach(async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     await clearRecords();
@@ -52,6 +53,10 @@ describe("控えを置く", () => {
     vi.useRealTimers();
     await clean();
   });
+};
+
+describe("控えを置く", () => {
+  freshRecords();
 
   it("一覧に台帳の状態を重ね、流れに関係の無いラベルは入れず、次の回は同じ行を書き直す", async () => {
     const f = await Factory.create("live");
@@ -196,14 +201,7 @@ describe("控えを置く", () => {
 });
 
 describe("一覧を読み切れなかった回の控え", () => {
-  beforeEach(async () => {
-    vi.useFakeTimers({ toFake: ["Date"] });
-    await clearRecords();
-  });
-  afterEach(async () => {
-    vi.useRealTimers();
-    await clean();
-  });
+  freshRecords();
 
   it("一覧を途中で読み切れなかった回は、前の控えと時刻が残り、開いている Issue の案を閉じたと読まない", async () => {
     const f = await Factory.create("live");
