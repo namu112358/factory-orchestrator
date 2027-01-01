@@ -27,6 +27,24 @@ const LIMIT_IDS = [
   "read-floor-urgent",
   "net-per-sweep",
   "console-wip-choice",
+  "fire-failures",
+  "fire-queue-retries",
+  "github-sync-attempts",
+  "judge-attempts",
+  "reclaims",
+  "label-setup-attempts",
+  "account-rest-strikes",
+  "account-rest",
+  "run-ports-keep",
+  "ports-per-owner",
+  "refine-priority-per-owner",
+  "refine-scope-per-owner",
+  "handoff-wait",
+  "claude-key-rest",
+  "claude-key-short-rest",
+  "ask-deadline",
+  "ask-fires",
+  "remaining-length",
 ] as const;
 type LimitId = (typeof LIMIT_IDS)[number];
 
@@ -55,7 +73,7 @@ function limitsSchema() {
       v.integer("が整数でない"),
       v.minValue(1, "が 1 より小さい"),
     ),
-    unit: v.picklist(["回", "件", "分", "%"], "が知らない単位"),
+    unit: v.picklist(["回", "件", "分", "%", "文字"], "が知らない単位"),
     /** PR・Issue ごとに数えるものは repository とし、何ごとに数えるかは effect に書く */
     scope: v.picklist(["global", "account", "repository", "owner", "port"], "が知らない範囲"),
     /** 上書きする環境の値 */
