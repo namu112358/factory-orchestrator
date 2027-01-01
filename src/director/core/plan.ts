@@ -49,6 +49,7 @@ import { readies, attendedStep, drivenByAi, handsOff } from "./attended.ts";
 import { type AfkNow, conflictHold } from "./conflict-hold.ts";
 import { currentPull } from "./current-pull.ts";
 import { expiredTail, releasedByHuman, releasedNow, settledCause, waitOfEnd } from "./end-wait.ts";
+import { fireOf } from "./fire-of.ts";
 import { gateWork, initialState, selectToStart } from "./gate.ts";
 import { handover } from "./handover.ts";
 import { LABEL_SINK, type Sink, type Stake, type Write, writesOf } from "./label-of.ts";
@@ -63,7 +64,7 @@ import {
   regated,
 } from "./next-work.ts";
 import { checksOver, green, halted, headChanged, noLongerPassing, passed } from "./pull-state.ts";
-import { findingsMark, fixWait, makesPull, queueStuck, reasonMark } from "./reassess.ts";
+import { fixWait, makesPull, queueStuck } from "./reassess.ts";
 import { type Requested, requeueStep, type RequeueWrite } from "./requeue.ts";
 import { markPassed, reached, type RunPassed, settledPull } from "./run-passed.ts";
 import { sinceOpened } from "./since-opened.ts";
@@ -705,8 +706,6 @@ function pullPhase(e: PullFacts, pull: ObservedPull): Partial_ {
   return reviewWait({ runs, waits, pull, headSeenAt, now, raise });
 }
 
-const nextRun = (ledger: Ledger): number => (max(...ledger.runs.map((r) => r.run)) ?? 0) + 1;
-
 const missingOf = (f: LabelFlags): string[] => (f.implement ? [] : [LABELS.implement]);
 
 /** 列から外れた・門のチェックが欠けた AI が作った PR（requeue.ts）は、頭を替える・替わるのを待つ・人待ちにする */
@@ -722,19 +721,6 @@ function requeued(d: Derived, ledger: Ledger, obs: Observed, now: number): Deriv
   // この見直しで期限切れの人待ちに決めていたら、requeue.ts の決めたことに替える（人待ちは 1 つだけ）
   const kept = d.ledger.filter((a) => a.type !== "wait");
   return { ...d, ...step, job: null, reissue: null, ledger: [...kept, ...step.ledger] };
-}
-
-/** 今の PR に向けて起動する仕事（PR と頭を渡す） */
-const PULL_JOBS: ReadonlySet<Job> = new Set<Job>(["fix", "rereview", "reassess"]);
-
-/** 起動の書き込み。job が null（起動しない）なら無い */
-function fireOf(job: Job | null, ledger: Ledger, obs: Observed): PlanAction[] {
-  if (job === null) return [];
-  const pull = obs.pull?.state === "open" ? obs.pull : null;
-  const pr = PULL_JOBS.has(job) ? (pull?.number ?? null) : null;
-  const sha = pull?.headSha ?? null;
-  const mark = { ...reasonMark(job, ledger.runs, pull), ...findingsMark(job, pull) };
-  return [{ type: "fire", issue: obs.issue, run: nextRun(ledger), job, pr, sha, ...mark }];
 }
 
 /** 1 つの Issue を決める。関門をまたいで数えるのは planAll。書くことは、今の姿との差分だけ（label-of.ts） */
@@ -753,7 +739,7 @@ export function plan(ledger: Ledger, obs: Observed, now: number, options: PlanOp
   // 閉じる言葉でこの Issue を指す人の PR があれば、新しい着手の job を持たせず、書き込みも人に任せる（derive は Qlty の smell を持つので外で）
   const d = regated(linkedPlan(all, { blockedBy, excluded }, obs, ledger), options.slotless);
   const fire = d.reissue ?? (options.room !== false ? d.job : null);
-  const actions: PlanAction[] = [...d.ledger, ...fireOf(fire, ledger, obs)];
+  const actions: PlanAction[] = [...d.ledger, ...fireOf(fire, ledger.runs, obs)];
   if (obs.pull?.draft && readies(d.phase, labelFlags(seen.labels), obs.pull)) {
     const { number: pr, headSha: sha } = obs.pull;
     actions.push({ type: "ready", issue: obs.issue, pr, sha, review: needsReview(seen.labels) });
