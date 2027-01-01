@@ -8,9 +8,9 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
+import { gateWork } from "../../src/director/core/gate.ts";
 import { emptyLedger } from "../../src/director/core/plan-ledger.ts";
 import {
-  gateWork,
   plan,
   type Ledger,
   type Plan,

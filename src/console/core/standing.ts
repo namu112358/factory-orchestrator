@@ -235,15 +235,22 @@ function startOf(issue: Listed): Start {
   };
 }
 
-function startWait(issue: Listed, setting: Setting, phase: Phase): Standing {
-  // 実装しない種類は、合図があっても始まらない
-  if (excluded(issue.labels)) return manual(issue, manualWhys(issue, setting));
+function waitingStart(issue: Listed, phase: Phase): Standing {
   const state = PHASE_NAME[phase];
   const hold = holdOf(issue);
   if (hold !== null) return held(state, hold, issue.people);
   const { reason, ...start } = startOf(issue);
   return { place: "waiting", ...start, state, reasons: [reason], todo: null, people: [] };
 }
+
+function startWait(issue: Listed, setting: Setting, phase: Phase): Standing {
+  // 実装しない種類は、合図があっても始まらない
+  if (excluded(issue.labels)) return manual(issue, manualWhys(issue, setting));
+  return waitingStart(issue, phase);
+}
+
+/** 調査は、実装しない種類でも始まる */
+const researchWait: Read = (issue, _, phase) => waitingStart(issue, phase);
 
 /** 会話の AI が付けた印（docs/jobs/record.md）。人が進める印も付いていれば、そちらを見せる */
 const inSession = ({ labels }: SnapshotIssue): boolean =>
@@ -290,6 +297,7 @@ const READ: Readonly<Partial<Record<Phase, Read>>> = {
   "human-wait": humanWait,
   "approve-wait": approveWait,
   "refine-wait": startWait,
+  "research-wait": researchWait,
   "implement-wait": startWait,
 };
 

@@ -65,6 +65,8 @@ describe("列と役", () => {
   const LIVE: Record<Phase, [string, string | null] | null> = {
     "refine-wait": ["wait", null],
     refining: ["plan", "plan"],
+    "research-wait": ["wait", null],
+    researching: ["plan", "plan"],
     "implement-wait": ["wait", null],
     implementing: ["build", "build"],
     "review-wait": ["review", "review"],

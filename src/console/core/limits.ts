@@ -103,13 +103,18 @@ export const totalLimitOf = (base: Vars | null): number | null =>
 
 const BUSY: Readonly<Partial<Record<Phase, "refine" | "implement">>> = {
   refining: "refine",
+  researching: "refine",
   implementing: "implement",
   fixing: "implement",
   "review-wait": "implement",
 };
 
 /** 着手の前で、枠を待っている状態 */
-const WAITING: typeof BUSY = { "refine-wait": "refine", "implement-wait": "implement" };
+const WAITING: typeof BUSY = {
+  "refine-wait": "refine",
+  "research-wait": "refine",
+  "implement-wait": "implement",
+};
 
 type SlotIssue = Pick<SnapshotIssue, "phase" | "labels">;
 

@@ -117,6 +117,16 @@ describe("台帳に載った Issue", () => {
     assert.match(s.reasons[0]!, /前提の Issue が 1 件/u);
   });
 
+  it("調査の待ちは、実装しない種類でも着手の待ちに出す（整えの待ちは人が進める側）", () => {
+    const placeOf = (phase: "refine-wait" | "research-wait", mode = "live") =>
+      standingOf(issueOf({ phase, labels: ["type:spike"] }), { ...LIVE, mode }).place;
+    assert.equal(placeOf("research-wait"), "waiting");
+    assert.equal(placeOf("research-wait", "paused"), "waiting");
+    assert.equal(placeOf("refine-wait"), "manual");
+    const s = standingOf(issueOf({ phase: "research-wait", blockedBy: 1 }), LIVE);
+    assert.match(s.reasons[0]!, /前提の Issue が 1 件/u);
+  });
+
   it("PR の結果待ちと直しの待ちは、AI の作業中と言わない", () => {
     const reasonOf = (phase: "review-wait" | "fix-wait") =>
       standingOf(issueOf({ phase }), LIVE).reasons[0]!;

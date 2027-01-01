@@ -39,6 +39,11 @@
   ],
   "jobs": [
     { "id": "refine", "phase": "refining", "meaning": "Issue の本文を着手できる形にする" },
+    {
+      "id": "research",
+      "phase": "researching",
+      "meaning": "調べて、答えを Issue のコメントに残す"
+    },
     { "id": "implement", "phase": "implementing", "meaning": "実装して PR を作る" },
     { "id": "fix", "phase": "fixing", "meaning": "PR の指摘と落ちた検査を直す" },
     {
@@ -93,7 +98,7 @@
       "id": "blocked",
       "name": "人に確かめることがあって止まった",
       "by": "routine",
-      "jobs": ["refine", "implement", "fix", "rereview", "reassess"],
+      "jobs": ["refine", "research", "implement", "fix", "rereview", "reassess"],
       "wait": "answer",
       "adds": [],
       "meaning": "人に確かめることがあって止まった"
@@ -102,7 +107,7 @@
       "id": "failed",
       "name": "続けられない失敗で止まった",
       "by": "routine",
-      "jobs": ["refine", "implement", "fix", "rereview", "reassess"],
+      "jobs": ["refine", "research", "implement", "fix", "rereview", "reassess"],
       "wait": "routine-failed",
       "adds": [],
       "meaning": "続けられない失敗で止まった"

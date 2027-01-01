@@ -41,13 +41,12 @@ import {
   WAIT_REASONS,
   type WaitKind,
   type WaitReason,
-  type Work,
 } from "../../flow/core/types.ts";
 import type { Observed, ObservedPull } from "../../github/core/observe.ts";
 import { readies, attendedStep, drivenByAi, handsOff } from "./attended.ts";
 import { currentPull } from "./current-pull.ts";
 import { releasedNow, waitOfEnd } from "./end-wait.ts";
-import { initialState, selectToStart } from "./gate.ts";
+import { gateWork, initialState, selectToStart } from "./gate.ts";
 import { handover } from "./handover.ts";
 import { LABEL_SINK, type Sink, type Stake, type Write, writesOf } from "./label-of.ts";
 import { liveRun } from "./live-run.ts";
@@ -763,15 +762,12 @@ export function plan(ledger: Ledger, obs: Observed, now: number, options: PlanOp
   return { issue: obs.issue, phase, wait: d.wait, job, actions, nextAt, ...queued, ...stopped };
 }
 
-/** 関門の枠の種類（直し・見直し・レビュー待ちは実装の枠） */
-export function gateWork(p: { phase: string | null; job: Job | null }): Work {
-  if (p.job === "refine" || p.phase === "refining") return "refine";
-  return p.job === "fix" || p.job === "rereview" || p.job === "reassess" || p.phase === "fixing"
-    ? "fix"
-    : "implement";
-}
-
-const AI_PHASES: ReadonlySet<Phase> = new Set<Phase>(["refining", "implementing", "fixing"]);
+const AI_PHASES: ReadonlySet<Phase> = new Set<Phase>([
+  "refining",
+  "researching",
+  "implementing",
+  "fixing",
+]);
 const OUTSIDE_PHASES: ReadonlySet<Phase> = new Set<Phase>(["review-wait", "approve-wait"]);
 
 /** 次の衝突の直しまで空けている（reassess.ts の fixWait）。人待ちにせず、枠を使わない外の番にする */
