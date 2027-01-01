@@ -81,6 +81,28 @@ export function applyPlan(
 /** applyPlan が写した台帳。写しだけを書き換える */
 type Draft = Ledger & { runs: RunRow[]; waits: WaitRow[]; heads: HeadRow[] };
 
+const newRun = (
+  a: Extract<PlanAction, { type: "fire" }>,
+  now: number,
+  owner: string | null,
+): RunRow => ({
+  run: a.run,
+  job: a.job,
+  owner,
+  pr: a.pr,
+  sha: a.sha,
+  requestedAt: now,
+  firedAt: null,
+  claimedAt: null,
+  aliveAt: null,
+  end: null,
+  endedAt: null,
+  madePr: null,
+  bodyOnly: a.bodyOnly === true,
+  conflictOnly: a.conflictOnly === true,
+  ...(a.findings === undefined ? {} : { findings: a.findings }),
+});
+
 function applyAction(
   next: Draft,
   a: Exclude<PlanAction, RequeueWrite | RunWrite>,
@@ -89,22 +111,7 @@ function applyAction(
 ): void {
   switch (a.type) {
     case "fire": {
-      next.runs.push({
-        run: a.run,
-        job: a.job,
-        owner,
-        pr: a.pr,
-        sha: a.sha,
-        requestedAt: now,
-        firedAt: null,
-        claimedAt: null,
-        aliveAt: null,
-        end: null,
-        endedAt: null,
-        madePr: null,
-        bodyOnly: a.bodyOnly === true,
-        conflictOnly: a.conflictOnly === true,
-      });
+      next.runs.push(newRun(a, now, owner));
       break;
     }
     case "wait":

@@ -12,6 +12,7 @@ import { startOf } from "./core/plan-ledger.ts";
 import type { Ledger, RunRow, WaitRow } from "./core/plan.ts";
 import { UNDERWAY_SQL } from "./core/remake.ts";
 import { encodeRequested, parseRequested } from "./core/requeue.ts";
+import { addColumns, RUN_COLUMNS } from "./run-columns.ts";
 import { addStackColumns, type StackColumns, stackOf, stackValues } from "./stack-columns.ts";
 
 /** 台帳の表（src/director/plan.ts の PlanEngine が持つ）。オーケストレーターの数える包みを受ける */
@@ -84,6 +85,7 @@ type RunTableRow = {
   body_only: number | null;
   conflict_only: number | null;
   passed_since: number | null;
+  findings: string | null;
 } & StackColumns;
 
 type WaitTableRow = {
@@ -235,19 +237,9 @@ const HOLD_COLUMNS: readonly (readonly [name: string, type: string])[] = [
   ["split_origin", "TEXT"],
 ];
 
-function addColumns(
-  sql: PlanSql,
-  have: readonly string[],
-  columns: readonly (readonly [string, string])[],
-): void {
-  for (const [name, type] of columns) {
-    if (!have.includes(name)) sql.exec(`ALTER TABLE plan_issues ADD COLUMN ${name} ${type}`);
-  }
-}
-
 function addPlanColumns(sql: PlanSql): void {
   const columns = sql.exec("SELECT * FROM plan_issues LIMIT 0").columnNames;
-  addColumns(sql, columns, PLAN_COLUMNS);
+  addColumns(sql, "plan_issues", columns, PLAN_COLUMNS);
   // touch: 触るファイル（JSON の配列。分からなければ NULL）・touch_sha: PR の変更ファイルを読んだ頭の commit（見積もりなら NULL）・
   // touch_live: 動いている（開いた PR がある・実装の回が動いている）・overlap_with: 重なりで着手を止めている Issue（JSON の配列）。
   // core/overlap.ts
@@ -257,7 +249,7 @@ function addPlanColumns(sql: PlanSql): void {
       ALTER TABLE plan_issues ADD COLUMN touch_live INTEGER NOT NULL DEFAULT 0;
       ALTER TABLE plan_issues ADD COLUMN overlap_with TEXT`);
   }
-  addColumns(sql, columns, HOLD_COLUMNS);
+  addColumns(sql, "plan_issues", columns, HOLD_COLUMNS);
   // answered_at: 答え待ちに、問いより後の人の答えのコメントが届いた時刻（core/plan.ts の WaitRow.answeredAt）
   const waits = sql.exec("SELECT * FROM plan_waits LIMIT 0").columnNames;
   if (!waits.includes("answered_at")) {
@@ -267,17 +259,8 @@ function addPlanColumns(sql: PlanSql): void {
   if (!waits.includes("unfinished")) {
     sql.exec("ALTER TABLE plan_waits ADD COLUMN unfinished INTEGER");
   }
-  // body_only: 題と本文のチェックの失敗だけを理由に頼んだ回（core/plan.ts の RunRow.bodyOnly）。前の版の行は NULL（印なし）
   const runs = sql.exec("SELECT * FROM plan_runs LIMIT 0").columnNames;
-  if (!runs.includes("body_only")) sql.exec("ALTER TABLE plan_runs ADD COLUMN body_only INTEGER");
-  // conflict_only: 土台との衝突だけを理由に頼んだ回（1）か、ほかの理由（0）。前の版の行は NULL（理由が分からない）
-  if (!runs.includes("conflict_only")) {
-    sql.exec("ALTER TABLE plan_runs ADD COLUMN conflict_only INTEGER");
-  }
-  // passed_since: 頼んだ後に PR が通った回（core/run-passed.ts）。前の版の行は NULL（印なし）
-  if (!runs.includes("passed_since")) {
-    sql.exec("ALTER TABLE plan_runs ADD COLUMN passed_since INTEGER");
-  }
+  addColumns(sql, "plan_runs", runs, RUN_COLUMNS);
   addStackColumns(sql, runs);
   // taken: 見直しを始めた（読み終えて決めるまで行を残す。途中で落ちても、TAKEN_LEASE_MS 後にもう一度見直す）。
   // 見直しの間に届いた合図は 0 に戻し、見直しの後も行を残す（次の 1 回）
@@ -423,6 +406,12 @@ export function liveTouches(
   });
 }
 
+/** 読めない行は、0 件でなく、不明と読む */
+function findingsOf(raw: string | null): Pick<RunRow, "findings"> {
+  const findings = parseList<NonNullable<RunRow["findings"]>[number]>(raw);
+  return findings === null ? {} : { findings };
+}
+
 export function loadLedger(sql: PlanSql, issue: number): Ledger {
   const head = issueRow(sql, issue);
   const runs = sql
@@ -444,6 +433,7 @@ export function loadLedger(sql: PlanSql, issue: number): Ledger {
       bodyOnly: r.body_only === 1,
       ...(r.conflict_only === null ? {} : { conflictOnly: r.conflict_only === 1 }),
       ...(r.passed_since === 1 ? { passedSince: true } : {}),
+      ...findingsOf(r.findings),
       ...stackOf(r),
     }));
   const waits = sql
@@ -494,6 +484,9 @@ function saveWaits(sql: PlanSql, { issue, waits }: Ledger): void {
   });
 }
 
+const savedFindings = ({ findings }: RunRow): string | null =>
+  findings === undefined ? null : JSON.stringify(findings);
+
 /** 行は小さいので、差分を取らずに Issue の分を全部入れ直す */
 export function saveLedger(sql: PlanSql, ledger: Ledger): void {
   const issue = ledger.issue;
@@ -503,9 +496,9 @@ export function saveLedger(sql: PlanSql, ledger: Ledger): void {
   for (const r of ledger.runs) {
     sql.exec(
       `INSERT INTO plan_runs (issue, run, job, owner, pr, sha, requested_at, fired_at, claimed_at,
-         alive_at, end, ended_at, made_pr, body_only, conflict_only, passed_since,
+         alive_at, end, ended_at, made_pr, body_only, conflict_only, passed_since, findings,
          below_issue, below_pr, below_branch, stack_linked)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       issue,
       r.run,
       r.job,
@@ -522,6 +515,7 @@ export function saveLedger(sql: PlanSql, ledger: Ledger): void {
       r.bodyOnly === true ? 1 : null,
       r.conflictOnly === undefined ? null : Number(r.conflictOnly),
       r.passedSince === true ? 1 : null,
+      savedFindings(r),
       ...stackValues(r),
     );
   }
