@@ -25,6 +25,7 @@ describe("変わったかを比べる印（issueStamp）", () => {
     for (const over of [
       { updated_at: "2026-12-28T00:00:01Z" },
       { labels: [{ name: "next:implement" }] },
+      { labels: [{ name: "next:implement" }, { name: "priority:p1" }] },
       { issue_dependencies_summary: { blocked_by: 1 } },
     ]) {
       assert.notEqual(issueStamp(json(over)), stamp, JSON.stringify(over));
@@ -120,6 +121,7 @@ describe("読み飛ばす Issue（unchangedIssues）", () => {
   it("期限を過ぎている・回が動いている・書き込みや問い合わせが残る・重なりで数えているものは読み飛ばさない", () => {
     for (const over of [
       { nextAt: NOW },
+      { nextAt: NOW - 1 },
       { running: true },
       { unsettled: true },
       { unasked: true },
