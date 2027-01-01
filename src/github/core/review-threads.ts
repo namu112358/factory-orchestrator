@@ -6,7 +6,7 @@ import * as v from "valibot";
 
 import { record } from "../../flow/core/schema.ts";
 import { isQueueHead } from "./queue-pulls.ts";
-import { present, rows, text, time } from "./schema.ts";
+import { nested, present, read, rows, text, time } from "./schema.ts";
 
 /** 1 度に読むスレッドと、スレッドごとのコメントの数（GraphQL の 1 回の節の上限に収める） */
 const THREADS = 50;
@@ -208,6 +208,14 @@ function threadOf(thread: v.InferOutput<typeof threadShape>) {
   const [finding, ...replies] = comments.nodes.map(commentOf);
   if (finding === undefined) return [];
   return [{ id, path, line: headLineOf(thread), outdated: isOutdated, finding, replies }];
+}
+
+const refusedShape = record({ errors: rows(nested({ type: text })) });
+
+/** 誤りの付いた答えの、初めの種類（上限は RATE_LIMITED、権限の不足は FORBIDDEN など）。決まった語の形でなければ null */
+export function refusalTypeOf(answer: unknown): string | null {
+  const type = read(refusedShape, answer)?.errors[0]?.type ?? "";
+  return /^[A-Z_]{1,40}$/u.test(type) ? type : null;
 }
 
 /** 誤りの付いた答えと、欠けのある答えは null */

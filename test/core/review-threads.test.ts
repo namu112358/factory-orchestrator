@@ -4,7 +4,7 @@ import { describe, it } from "node:test";
 
 import { NO_REPLY, repliersOf, threadTargets } from "../../src/dispatch/core/review-threads.ts";
 import { reviewThreadsRequestOf } from "../../src/github/core/review-threads-request.ts";
-import { threadsPageOf } from "../../src/github/core/review-threads.ts";
+import { refusalTypeOf, threadsPageOf } from "../../src/github/core/review-threads.ts";
 import { DEFAULT_NAMING } from "../../src/repository/core/naming.ts";
 
 const T = Date.UTC(2031, 0, 6, 9, 0);
@@ -127,6 +127,15 @@ describe("スレッドの読み方", () => {
     assert.equal(threadsPageOf(answer([], {}, { hasNextPage: true, endCursor: "c1" }))?.next, "c1");
     assert.equal(threadsPageOf({ ...answer([]), errors: [{ message: "x" }] }), null);
     assert.equal(threadsPageOf({ data: { repository: { pullRequest: null } } }), null);
+  });
+
+  it("誤りの種類は、初めの誤りの、決まった語の形のものだけを読む", () => {
+    const typed = (...types: unknown[]) =>
+      refusalTypeOf({ data: null, errors: types.map((type) => ({ type, message: "x" })) });
+    assert.equal(typed("RATE_LIMITED", "FORBIDDEN"), "RATE_LIMITED");
+    for (const type of [undefined, 3, "", "a b", "A".repeat(41)]) assert.equal(typed(type), null);
+    for (const other of [typed(), refusalTypeOf(answer([])), refusalTypeOf("<html>")])
+      assert.equal(other, null);
   });
 });
 
