@@ -1,6 +1,7 @@
 import { TriangleAlertIcon } from "lucide-react";
 
 import { LimitList } from "@/components/limit-list";
+import { LocalCiChoice } from "@/components/local-ci-choice";
 import { MergeModeChoice } from "@/components/merge-mode-choice";
 import { ModeSwitch } from "@/components/mode-switch";
 import { RepositoryHeading } from "@/components/repository-heading";
@@ -25,6 +26,7 @@ export function RepositorySettings({ account, view }: Props) {
         )}
         {repository !== undefined && <ToolList tools={repository.tools} />}
         <MergeModeChoice account={account} repository={name} />
+        <LocalCiChoice account={account} repository={name} mode={repository?.mode} />
         <TrunkFeatures account={account} repository={name} mode={repository?.mode} />
         <LimitList account={account} repository={name} />
         <Warnings view={view} />
