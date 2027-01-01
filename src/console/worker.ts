@@ -52,6 +52,7 @@ import {
   listSlackUsers,
   testSlack,
 } from "./slack-targets-api.ts";
+import { approveSplit } from "./split-approvals-api.ts";
 import { showStatus } from "./status-api.ts";
 import { showTimeline } from "./timeline-api.ts";
 import { showTrace } from "./trace-api.ts";
@@ -425,6 +426,11 @@ const RESOURCES: Record<string, Handlers> = {
     write: (_request, env, at, given) => resumeRest(env, at.who, at.account, given),
     methods: ["POST"],
   },
+  splits: {
+    list: () => Promise.resolve({ status: 405, body: { error: "使えないメソッドです" } }),
+    write: (_request, env, at, given) => approveSplit(env, at.who, at.account, given),
+    methods: ["POST"],
+  },
   labels: {
     list: (env, at) => listLabelWrites(env, at.who, at.account),
     write: (_request, env, at, given) => changeLabelSetting(env, at.who, at.account, given),
@@ -438,14 +444,17 @@ function refuseWrite(request: Request, methods: Handlers["methods"]): ApiAnswer 
   return null;
 }
 
-/** コラボレーターに任せる書き込み。道を足したときに黙って広がらないよう、許すものを並べる */
-const COLLABORATOR_WRITES = new Set(["ports", "own-limits", "own-port-order"]);
+/**
+ * コラボレーターに任せる書き込み。道を足したときに黙って広がらないよう、許すものを並べる。splits は、本体の Worker が
+ * 書き込みの権限を GitHub に聞く（`/split` のコメントで認められる人と同じにする）
+ */
+const COLLABORATOR_WRITES = new Set(["ports", "own-limits", "own-port-order", "splits"]);
 
 async function refuseCollaborator(env: ConsoleEnv, at: At, name: string) {
   if (COLLABORATOR_WRITES.has(name) || isAdmin(env.CONSOLE_ADMINS, at.who.login)) return null;
   if (!(await collaboratingIn(env, at.who.view)).includes(at.account)) return null;
   const error =
-    "個人のアカウントのコラボレーターが変えられるのは、自分の起動用 API とその使い方と、自分の「同時に進める Issue の数」だけです";
+    "個人のアカウントのコラボレーターが変えられるのは、自分の起動用 API とその使い方と、自分の「同時に進める Issue の数」と、分割の案を認めることだけです";
   return { status: 403, body: { error } };
 }
 

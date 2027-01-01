@@ -1,16 +1,15 @@
+/**
+ * 休みの Claude のアカウントを、本人だけが見て・再開する（docs/design/console.md の「休みのアカウントを再開する」）。
+ * CONSOLE_ADMINS の人にも、ほかの人の休みは出さず、解かせない（起動は、その人の Claude の使用量を使うため）
+ */
+
 import { parseSnapshot } from "../flow/core/issue-snapshot.ts";
-import { notifyWorker, targetOf } from "./ask-worker.ts";
+import { askWorker } from "./ask-worker.ts";
 import { parseResume, type ResumeAsk, restsOf, resumeProblem } from "./core/account-rest.ts";
 import { type ApiAnswer, type PortsEnv, refuse } from "./ports-api.ts";
 import type { Session } from "./session.ts";
 import { whenReady } from "./settings-store.ts";
 import { visible } from "./view.ts";
-
-/**
- * 休みの Claude のアカウントを、本人だけが見て・再開する（docs/design/console.md の「休みのアカウントを再開する」）。
- * CONSOLE_ADMINS の人にも、ほかの人の休みは出さず、解かせない（起動は、その人の Claude の使用量を使うため）
- */
-const TIMEOUT_MS = 20_000;
 
 /** リポジトリ（小文字）ごとの、自分が登録した口のアカウントの名前。1 つも登録していなければ null */
 async function accountsInUse(env: PortsEnv, account: string, me: string) {
@@ -84,14 +83,13 @@ export async function resumeRest(
   const asked = parseResume(given.body);
   if (asked === null) return refuse(400, "再開するアカウントの形が合いません");
   return await whenReady(async () => {
-    const target = await targetOf(env, who, account, asked.repository);
-    if (target === null) return refuse(400, "本体の Worker が見ていないリポジトリです");
-    if (target.url === null) return refuse(409, "本体の Worker が、まだ URL を置いていません");
-    const id = await place(env, who, asked, given.now);
-    await notifyWorker(`${target.url}/r/${target.repository}/resume`, id, {
+    const id = await askWorker(env, who, account, {
+      repository: asked.repository,
+      path: "resume",
+      place: () => place(env, who, asked, given.now),
       fetch: given.fetch,
-      timeoutMs: TIMEOUT_MS,
     });
+    if (typeof id !== "string") return id;
     return resultOf(env, id);
   });
 }
