@@ -76,6 +76,29 @@ describe("オーケストレーターの見直しの読み（readObserved）", (
     expect(read.observed?.pull).toMatchObject({ number: PULL, queueLeft: true });
   });
 
+  it.each([
+    ["既定のブランチ", "main", "main"],
+    ["別のブランチ", "claude/issue-40", "claude/issue-40"],
+    ["読めない値", 1, "main"],
+  ])("向き先が%sの PR の遅れは、%s → %s と比べて読む。読む回数は同じ", async (_name, ref, base) => {
+    const g = passedPull();
+    const list = async () => {
+      const answer = await g.fetch(
+        `https://api.github.com/repos/${FAKE_REPOSITORY}/pulls?head=owner:claude/issue-${ISSUE}&state=all`,
+      );
+      g.calls.length = 0;
+      const pulls = await answer.json<object[]>();
+      const side = { ref, repo: { full_name: FAKE_REPOSITORY } };
+      return Response.json(pulls.map((pull) => ({ ...pull, base: side })));
+    };
+    const fetcher = answering(g, (p) => p.endsWith("/pulls"), list);
+    const read = await readObserved(ENV, ISSUE, DEFAULT_NAMING, fetcher);
+    expect(read).toMatchObject({ outcome: "ok", calls: 8 });
+    expect(paths(g).filter((p) => p.startsWith("/compare/"))).toEqual([
+      `/compare/${base}...${SHA}`,
+    ]);
+  });
+
   it("読みのトークンかリポジトリの名前が無ければ、GitHub を呼ばずに skipped", async () => {
     const g = passedPull();
     for (const env of UNSET)

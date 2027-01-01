@@ -340,7 +340,10 @@ export class PlanEngine {
       this.reads.count(now, read.calls);
       this.noteStopped(next, now);
       this.dropTaken(issue);
-      if (read.observed !== null) noteReadable(this.host, issue);
+      if (read.observed !== null) {
+        noteReadable(this.host, issue);
+        this.observer.noteBase(read.observed, started);
+      }
       if (remakes.movedSince(issue, mark)) {
         const undecided = {
           ...read,

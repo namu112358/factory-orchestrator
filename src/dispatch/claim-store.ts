@@ -30,6 +30,8 @@ export type ClaimResult =
       pullRef?: string | null;
       /** 会話で進めた PR の直しなら、そのブランチ（番号は issue と同じ。ほかは null） */
       attendedRef?: string | null;
+      /** pullRef か attendedRef の PR の、今の向き先（分からなければ null。前の版のオーケストレーターの答えには無い） */
+      pullBase?: string | null;
       /** 自動で進める上限の線（前の版のオーケストレーターの答えには無い） */
       autoLine?: AutoLine;
       /** 積む実装の回が始めるブランチ（下の層。無ければ、既定のブランチから） */
@@ -349,10 +351,13 @@ export class ClaimStore {
 
   private workRefs({ issue, run }: { issue: number; run: number }) {
     const pulls = this.host.pulls();
+    const own = pulls.openPullRef(issue);
+    const attended = pulls.unboundRef(issue);
     return {
       owner: this.host.runOwner(issue),
-      pullRef: pulls.openPullRef(issue),
-      attendedRef: pulls.unboundRef(issue)?.ref ?? null,
+      pullRef: own?.ref ?? null,
+      attendedRef: attended?.ref ?? null,
+      pullBase: (attended ?? own)?.base ?? null,
       autoLine: this.host.autoLine(issue),
       stackBase: this.host.stackBase({ issue, run }),
     };
