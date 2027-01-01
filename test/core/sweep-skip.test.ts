@@ -102,6 +102,7 @@ describe("読み飛ばす Issue（unchangedIssues）", () => {
     unsettled: false,
     unasked: false,
     touchLive: false,
+    pulled: false,
   };
   const skips = (over: Partial<SweepRow>, stamp: string | null = "印", net: number[] = []) =>
     unchangedIssues([{ ...row, ...over }], { stamps: [[7, stamp]], net }, NOW).has(7);
@@ -118,7 +119,7 @@ describe("読み飛ばす Issue（unchangedIssues）", () => {
     assert.equal(unchangedIssues([row], { stamps: [], net: [] }, NOW).size, 0);
   });
 
-  it("期限を過ぎている・回が動いている・書き込みや問い合わせが残る・重なりで数えているものは読み飛ばさない", () => {
+  it("期限を過ぎている・回が動いている・書き込みや問い合わせが残る・重なりで数えている・結ばれた PR が開いているものは読み飛ばさない", () => {
     for (const over of [
       { nextAt: NOW },
       { nextAt: NOW - 1 },
@@ -126,6 +127,7 @@ describe("読み飛ばす Issue（unchangedIssues）", () => {
       { unsettled: true },
       { unasked: true },
       { touchLive: true },
+      { pulled: true },
     ]) {
       assert.equal(skips(over), false, JSON.stringify(over));
     }

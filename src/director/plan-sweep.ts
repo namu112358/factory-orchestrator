@@ -83,10 +83,12 @@ const ROWS = `
       OR i.owner_hold IS 'handoff' AS unsettled,
     EXISTS (SELECT 1 FROM plan_runs r WHERE r.issue = i.issue AND r.end IS NULL
       AND r.requested_at > COALESCE(i.closed_at, -1)) AS running,
-    EXISTS (SELECT 1 FROM plan_answer_checks c WHERE c.issue = i.issue) AS unasked
+    EXISTS (SELECT 1 FROM plan_answer_checks c WHERE c.issue = i.issue) AS unasked,
+    i.issue IN (SELECT p.issue FROM pulls p WHERE p.issue IS NOT NULL
+      AND p.pr IN (SELECT value FROM json_each(?))) AS pulled
   FROM plan_issues i WHERE i.turn != 'done' AND i.seen_stamp IS NOT NULL`;
 
-function sweepRows(sql: PlanSql): SweepRow[] {
+function sweepRows(sql: PlanSql, listed: readonly number[]): SweepRow[] {
   return sql
     .exec<{
       issue: number;
@@ -96,7 +98,8 @@ function sweepRows(sql: PlanSql): SweepRow[] {
       unsettled: number;
       running: number;
       unasked: number;
-    }>(ROWS)
+      pulled: number;
+    }>(ROWS, JSON.stringify(listed))
     .toArray()
     .map((r) => ({
       issue: r.issue,
@@ -106,6 +109,7 @@ function sweepRows(sql: PlanSql): SweepRow[] {
       unsettled: r.unsettled === 1,
       running: r.running === 1,
       unasked: r.unasked === 1,
+      pulled: r.pulled === 1,
     }));
 }
 
@@ -115,5 +119,7 @@ export function unchangedSince(host: PlanHost, list: SweepList, now: number): Se
   const before = kv.get<SweepSeen>(SEEN_KEY) ?? null;
   const seen = { basis: basisOf(host.env()), pulls: unknownPulls(sql, list.pulls) };
   if (JSON.stringify(before) !== JSON.stringify(seen)) kv.put(SEEN_KEY, seen);
-  return sweepsAll(before, seen) ? new Set() : unchangedIssues(sweepRows(sql), list, now);
+  return sweepsAll(before, seen)
+    ? new Set()
+    : unchangedIssues(sweepRows(sql, list.pulls), list, now);
 }

@@ -35,7 +35,8 @@ export function sweepsAll(before: SweepSeen | null, now: SweepSeen): boolean {
 
 /**
  * 台帳に残る、一覧に出ない続き。running: 終わっていない回・unsettled: 書き終えていないラベルか担当者・unasked: 書き手の権限を
- * 聞けていない答え・touchLive: 触るファイルの重なりで、動いている側に数えている
+ * 聞けていない答え・touchLive: 触るファイルの重なりで、動いている側に数えている・pulled: 台帳でこの Issue に結ばれた PR が、一覧に
+ * 開いている（印を控えた後に開き直された。閉じた・開き直したの Webhook が両方落ちると、台帳の知らない PR にはならない）
  */
 export type SweepRow = {
   issue: number;
@@ -45,11 +46,12 @@ export type SweepRow = {
   unsettled: boolean;
   unasked: boolean;
   touchLive: boolean;
+  pulled: boolean;
 };
 
 /** 期限を過ぎたのに見直していなければ、目覚ましを取りこぼしている */
 const quiet = (r: SweepRow, now: number): boolean => {
-  const pending = [r.running, r.unsettled, r.unasked, r.touchLive].includes(true);
+  const pending = [r.running, r.unsettled, r.unasked, r.touchLive, r.pulled].includes(true);
   return !pending && (r.nextAt === null || r.nextAt > now);
 };
 

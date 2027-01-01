@@ -5,8 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { runReconcile } from "../../src/reconcile/reconcile.ts";
 import { Factory } from "./support/factory.ts";
-import { HOUR } from "./support/inputs.ts";
-import { GO, implemented, openPull, SHA, start } from "./support/plan-flow.ts";
+import { HOUR, pullRequest } from "./support/inputs.ts";
+import { GO, implemented, openPull, PR, pullOf, SHA, start } from "./support/plan-flow.ts";
 import { clearRecords } from "./support/records.ts";
 
 beforeEach(async () => {
@@ -110,6 +110,23 @@ describe("変わっていない Issue を、毎時の突き合わせで読まな
     openPull(f, 6003, SHA(6003));
     expect((await hourly(f)).issues).toEqual([6001, 6002, 6003]);
     expect((await hourly(f)).issues, "PR のある Issue だけ").toEqual([6003]);
+  });
+
+  it("閉じた・開き直したの Webhook が両方届かなかった PR の Issue も、見直す", async () => {
+    const f = await Factory.create("live");
+    f.github.listsPulls = true;
+    put(f, 6401, GO);
+    await implemented(f, 6401);
+    await f.webhook(pullRequest(6401, PR(6401), f.now, "opened"));
+    await f.settle();
+    const pull = pullOf(f, 6401);
+    if (pull) pull.state = "closed";
+    for (let i = 0; i < 3; i++) await hourly(f);
+    expect(await f.planOf(6401)).toMatchObject({ phase: "human-wait", wait: "pr-closed" });
+    expect((await hourly(f)).issues, "閉じた PR だけなら読まない").toEqual([]);
+    if (pull) pull.state = "open";
+    expect((await hourly(f)).issues, "開き直した").toEqual([6401]);
+    expect(await f.planOf(6401)).not.toMatchObject({ wait: "pr-closed" });
   });
 
   it("設定が替わった回は、全部見直す", async () => {
