@@ -20,7 +20,6 @@ import { addingLeft, encodeAdding, parseAdding, refinedLabels } from "./core/lab
 import {
   alive,
   answered,
-  applyPlan,
   awaitingFire,
   claimed,
   finished,
@@ -32,7 +31,6 @@ import {
   refused,
   type PlanSettings,
   type PlanVars,
-  waiting,
   waitsWritten,
 } from "./core/plan-ledger.ts";
 import type { Ledger } from "./core/plan.ts";
@@ -48,6 +46,7 @@ import {
 } from "./plan-labels.ts";
 import { PlanObserve } from "./plan-observe.ts";
 import { type NextRead, PlanReads } from "./plan-reads.ts";
+import { waitReady } from "./plan-ready.ts";
 import { limitsRaised, planLimits, wakeWaiters } from "./plan-refine.ts";
 import {
   initPlanTables,
@@ -78,6 +77,7 @@ import {
   waitingNowOf,
   waitingRunOf,
 } from "./plan-views.ts";
+import type { RemakeStore } from "./remake-store.ts";
 
 export type { SweepCount, SweepList } from "./plan-sweep.ts";
 export type { PlanView } from "./plan-views.ts";
@@ -312,9 +312,18 @@ export class PlanEngine {
     return { skip: false, ...due };
   }
 
-  /** 答えは、GitHub を読んだ回数 */
+  /**
+   * 答えは、GitHub を読んだ回数。人の名義の PR を作り直す途中の Issue は、読まず、何も決めない。読む間に作り直しが始まったか
+   * 終わったときも、古い姿なので決めない（終えた行が、もう一度見直しに積む）
+   */
   async review(issue: number, cause: string, attempts = 0, urgent = true): Promise<number> {
     const started = this.host.now();
+    const remakes: RemakeStore = this.host.remakes();
+    const mark = remakes.mark(issue);
+    if (mark === null) {
+      this.dropTaken(issue);
+      return 0;
+    }
     const verifyCalls = await this.verifyAnswers(issue);
     let read: ObservedRead;
     try {
@@ -330,9 +339,18 @@ export class PlanEngine {
     this.host.transaction(() => {
       this.reads.count(now, read.calls);
       this.noteStopped(next, now);
-      // 見直しの間に合図が届いた行は残す
-      this.sql.exec("DELETE FROM plan_pending WHERE issue = ? AND taken = 1", issue);
+      this.dropTaken(issue);
       if (read.observed !== null) noteReadable(this.host, issue);
+      if (remakes.movedSince(issue, mark)) {
+        const undecided = {
+          ...read,
+          detail: "読む間に、人の名義の PR の作り直しが始まったか終わった",
+        };
+        this.host.enqueue(
+          this.decider.reviewRecord(undecided, { issue, cause, now, timing }, null),
+        );
+        return;
+      }
       this.decider.noteRead(issue, read, now);
       const stamp = this.observer.stampOf(issue, read);
       if (read.observed === null || this.observer.untouched(issue, read.observed)) {
@@ -347,6 +365,11 @@ export class PlanEngine {
       keepStamp(this.sql, issue, stamp);
     });
     return read.calls;
+  }
+
+  /** 取った待ちを消す。見直しの間に合図が届いた行は残す */
+  private dropTaken(issue: number): void {
+    this.sql.exec("DELETE FROM plan_pending WHERE issue = ? AND taken = 1", issue);
   }
 
   /** 読めなかった見直しは、何も決めず、少し後にもう一度見直す（上限を超えたら、記録して毎時の突き合わせに任せる） */
@@ -560,31 +583,12 @@ export class PlanEngine {
   }
 
   /**
-   * Ready の失敗の人待ちに入る（plan が理由のラベルを書き、頭の commit が替わるか Ready になれば解く）。今が人待ちなら何もしない
+   * Ready の失敗の人待ちに入る（plan が理由のラベルを書き、頭の commit が替わるか Ready になれば解く）。今が人待ちか、
+   * 作り直しの途中なら、人待ちにしない（作り直しを終えた後の見直しが、もう一度 Ready を頼む）
    */
   readyFailed(r: ReadyRequest, now: number): void {
     this.ensure(r.issue);
-    const ledger = this.load(r.issue);
-    if (!waiting(ledger)) {
-      this.save(
-        applyPlan(
-          ledger,
-          [
-            {
-              type: "wait",
-              issue: r.issue,
-              reason: "ready-failed",
-              labelWritten: false,
-              run: null,
-              sha: r.sha,
-            },
-          ],
-          now,
-        ),
-      );
-      this.host.enterHuman(r.issue, "help", now);
-    }
-    this.sql.exec("UPDATE plan_issues SET ready_key = NULL WHERE issue = ?", r.issue);
+    waitReady(this.host, this, r, now);
     this.signal(r.issue, "ready-failed", true, now);
   }
 

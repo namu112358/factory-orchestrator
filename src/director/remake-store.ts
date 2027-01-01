@@ -1,13 +1,14 @@
 /** 人の名義の PR を作り直す途中の行（判定は core/remake.ts。理由は docs/design/director.md の「人の名義の PR を作り直す途中」） */
 import {
+  concerns,
   movedTo,
   type Remake,
   type RemakeMove,
   type RemakeSource,
   underway,
+  UNDERWAY_SQL,
 } from "./core/remake.ts";
 import { parseList, type PlanSql } from "./plan-store.ts";
-import type { PlanEngine } from "./plan.ts";
 
 /** 終えた行も消さない（閉じた PR は開き直せるので、承認を待たせ続ける） */
 export function initRemakeTable(sql: PlanSql): void {
@@ -19,7 +20,7 @@ export function initRemakeTable(sql: PlanSql): void {
     );
     CREATE UNIQUE INDEX IF NOT EXISTS remakes_rev ON remakes (rev);
     CREATE INDEX IF NOT EXISTS remakes_underway ON remakes (pr)
-      WHERE stage IN ('closing', 'copying', 'reopening');
+      WHERE ${UNDERWAY_SQL};
   `);
 }
 
@@ -31,13 +32,19 @@ const remakeOf = ({ new_pr, issues, ...row }: RemakeRow): Remake => ({
   newPr: new_pr,
 });
 
+/** 見直しの合図の口（src/director/plan.ts の PlanEngine） */
+type Planner = {
+  signal(issue: number, cause: string, urgent: boolean, now: number): void;
+  wakeNow(cause: string, now: number): void;
+};
+
 /** トランザクションは張らない（呼ぶ側の RPC の口が張る） */
 export class RemakeStore {
   private readonly sql: PlanSql;
-  private readonly planner: () => Pick<PlanEngine, "signal">;
+  private readonly planner: Planner;
 
   /** sql は、オーケストレーターの数える包み */
-  constructor(sql: PlanSql, planner: () => Pick<PlanEngine, "signal">) {
+  constructor(sql: PlanSql, planner: Planner) {
     this.sql = sql;
     this.planner = planner;
   }
@@ -64,7 +71,17 @@ export class RemakeStore {
 
   /** 途中の行。古い順 */
   underway(): Remake[] {
-    return this.rows("stage IN ('closing', 'copying', 'reopening') ORDER BY pr");
+    return this.rows(`${UNDERWAY_SQL} ORDER BY pr`);
+  }
+
+  /** 見直しを読み始める前の印（表の更新の番号）。この Issue を指す途中の行があれば null で、見直さない */
+  mark(issue: number): number | null {
+    return concerns(this.underway(), issue) ? null : this.latest();
+  }
+
+  /** 印の後に、この Issue を指す行が書かれたか（途中になった・途中だったのが終わった） */
+  movedSince(issue: number, mark: number): boolean {
+    return concerns(this.rows("rev > ?", mark), issue);
   }
 
   /** 行を書く。同じ元の PR の行がもうあれば（終えた行も）、それを返す */
@@ -92,6 +109,8 @@ export class RemakeStore {
       now,
       now,
     );
+    // 空いた枠に入るはずだった待ちが、この行で見直されなくなると、後ろの待ちを起こすものが無くなる
+    this.planner.wakeNow("remake", now);
     return row;
   }
 
@@ -110,7 +129,7 @@ export class RemakeStore {
       pr,
     );
     if (!underway(row))
-      for (const issue of row.issues) this.planner().signal(issue, "remade", true, now);
+      for (const issue of row.issues) this.planner.signal(issue, "remade", true, now);
     return row;
   }
 }
