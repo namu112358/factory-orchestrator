@@ -332,6 +332,13 @@ export const ENV_NAMES: readonly EnvName[] = [
   },
   { name: "LOCAL_CI_MODE", kind: "var", need: "optional", use: "off/observe", perRepository: true },
   {
+    name: "SELF_REVIEW_LIMIT",
+    kind: "var",
+    need: "optional",
+    use: "書いた本人の自己レビューを、何回たまるまでするか（無ければしない。380 まで）",
+    perRepository: true,
+  },
+  {
     name: "PROTECTED_PATHS",
     kind: "var",
     need: "optional",
