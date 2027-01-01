@@ -49,7 +49,7 @@ const REST = "rest";
 /**
  * rest: もう Epic の子である Issue を分けるとき、元の Issue に残す仕事（孫を作らず、同じ Epic に兄弟を足す）。元の Issue は
  * 足した兄弟がすべて終わってから進める。covers: 元の受入条件を、どの子が満たすか。whole: 分ける前の Issue の見立て（無ければ、
- * 人が認めるのを待つ）
+ * 自動の範囲の外とみなす）
  */
 const PlanSchema = v.strictObject({
   children: v.pipe(v.array(ChildSchema), v.minLength(1), v.maxLength(MAX_CHILDREN)),

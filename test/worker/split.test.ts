@@ -496,6 +496,15 @@ describe("「レビューする対象」の段で、範囲の外も承認を待�
     expect(f.github.created).toEqual([]);
   });
 
+  it("分ける前の見立て（whole）の無い案も分かれる", async () => {
+    await configure(WIDE);
+    const f = await live();
+    const { whole: _, ...plan } = HEAVY;
+    await propose(f, 9874, plan);
+    await later(f);
+    expect(f.github.created).toHaveLength(2);
+  });
+
   it("書き込みの権限を聞けた人の Issue は分かれ、外の人の Issue でも、範囲の内の案は今までどおり分かれる", async () => {
     await configure(WIDE);
     const f = await live();
