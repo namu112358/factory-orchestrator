@@ -12,15 +12,20 @@ import {
   type ArtifactKey,
   artifactWaitMs,
   createdPullNumber,
+  createdStackNumber,
+  type Layers,
   OPEN_PULL_PERMISSIONS,
   openPullBody,
   openPullNumber,
+  openPullNumbers,
   type PlacedArtifacts,
   prAppId,
   prAppKey,
   type PrAppEnv,
   type PullRequestInput,
   refusalText,
+  type StackLink,
+  stackStep,
 } from "./core/open-pull.ts";
 import { assigned } from "./core/pull-people.ts";
 import type { Deps } from "./deps.ts";
@@ -30,12 +35,14 @@ export type OpenPullEnv = PrAppEnv & { GITHUB_API_URL?: string };
 /**
  * assignment: 担当者を足した結果（足す人を渡したときだけ）。status は GitHub の答え（届かなければ 0）
  * placed: 証拠と解説を PR の Artifacts に置いた結果
+ * stack: 下の PR とスタックにつないだ結果（stackOn を渡し、そのブランチの開いた PR があったときだけ）
  */
 export type OpenedPull = {
   ok: true;
   number: number;
   assignment?: { status: number; assigned: boolean };
   placed: PlacedArtifacts;
+  stack?: StackLink;
 };
 type OpenPullResult = OpenedPull | { ok: false; reason: string };
 
@@ -83,7 +90,8 @@ async function create(
 /**
  * PR を作る。同じブランチの PR がもう開いていれば（GitHub は 422 で断る。`/done` の呼び直しなど）、その PR を作ったものとする。
  * reuse なら、向き先が違っても、そのブランチの開いた PR があれば作らずにそれを返す（GitHub は、向き先が違えば 2 つめを作れてしまう）。
- * 作れなければ理由の文を返す（App の値・トークン・GitHub の答え）。assignee を渡せば、作った（開いていた）PR の担当者に足す
+ * 作れなければ理由の文を返す（App の値・トークン・GitHub の答え）。assignee を渡せば、作った（開いていた）PR の担当者に足す。
+ * stackOn（下の層のブランチ）を渡せば、その開いた PR とスタックにつなぐ。つなげなくても PR は返す
  */
 export async function openPull(
   env: OpenPullEnv,
@@ -93,7 +101,8 @@ export async function openPull(
     base,
     assignee = null,
     reuse = false,
-  }: { base: string; assignee?: string | null; reuse?: boolean },
+    stackOn = null,
+  }: { base: string; assignee?: string | null; reuse?: boolean; stackOn?: string | null },
 ): Promise<OpenPullResult> {
   const target = await targetOf(env, deps);
   if (typeof target === "string") return { ok: false, reason: target };
@@ -102,8 +111,78 @@ export async function openPull(
   if (typeof number === "string") return { ok: false, reason: number };
   const opened: Omit<OpenedPull, "placed"> =
     assignee === null ? { ok: true, number } : await withAssignee(target, number, assignee);
-  return { ...opened, placed: await placeArtifacts(target, number, input, deps.sleep) };
+  const placed = await placeArtifacts(target, number, input, deps.sleep);
+  const stack = stackOn === null ? null : await linkStack({ ...target, head: stackOn }, number);
+  return { ...opened, placed, ...(stack === null ? {} : { stack }) };
 }
+
+/**
+ * 下の層（below のブランチ）の開いた PR と、upper の PR をスタックにつなぐ。下の層の開いた PR が無ければ、何もせず null。
+ * 2 つ以上あれば、どれに積んだのか分からないので、選ばずにつなげなかったと答える
+ */
+async function linkStack(below: Branch, upper: number): Promise<StackLink | null> {
+  const listed = await listOpen(below);
+  if (listed.status !== 200) return unlinked(listed);
+  const [lower, ...others] = openPullNumbers(listed.json);
+  if (lower === undefined) return null;
+  if (others.length > 0) {
+    const open = [lower, ...others].map((number) => `#${number}`).join("・");
+    const detail = `下の層のブランチに開いた PR が 2 つ以上あり（${open}）、どれにつなぐか決められません`;
+    return { linked: false, http_status: listed.status, detail };
+  }
+  return await linkLayers(below, { lower, upper });
+}
+
+async function linkLayers(target: Target, layers: Layers): Promise<StackLink> {
+  const { client, owner, repo } = target;
+  const found = await answerOf(() =>
+    client.request("GET /repos/{owner}/{repo}/stacks", { owner, repo, pull_request: layers.lower }),
+  );
+  if (found.status !== 200) return unlinked(found);
+  const step = stackStep(found.json, layers);
+  if (step.kind === "linked") return { linked: true, number: step.number };
+  return step.kind === "add"
+    ? await addToStack(target, { stack: step.number, upper: layers.upper })
+    : await createStack(target, layers);
+}
+
+async function addToStack(
+  { client, owner, repo }: Target,
+  { stack, upper }: { stack: number; upper: number },
+): Promise<StackLink> {
+  const added = await answerOf(() =>
+    client.request("POST /repos/{owner}/{repo}/stacks/{stack_number}/add", {
+      owner,
+      repo,
+      stack_number: stack,
+      pull_requests: [upper],
+    }),
+  );
+  return added.status === 200 ? { linked: true, number: stack } : unlinked(added);
+}
+
+async function createStack(
+  { client, owner, repo }: Target,
+  { lower, upper }: Layers,
+): Promise<StackLink> {
+  const made = await answerOf(() =>
+    client.request("POST /repos/{owner}/{repo}/stacks", {
+      owner,
+      repo,
+      // 下から順
+      pull_requests: [lower, upper],
+    }),
+  );
+  return made.status === 201
+    ? { linked: true, number: createdStackNumber(made.json) }
+    : unlinked(made);
+}
+
+const unlinked = (answer: { status: number; refused?: unknown }): StackLink => ({
+  linked: false,
+  http_status: answer.status,
+  detail: refusalText(answer.refused),
+});
 
 /** 渡されたものを 1 つずつ置く（GitHub は書き込みを並べて送らないよう求めている）。片方を置けなくても、もう片方は置く */
 async function placeArtifacts(
@@ -172,12 +251,9 @@ async function withAssignee(
 
 type Branch = Target & { head: string };
 
-/** そのブランチの開いた PR の番号（無ければ null）。base を渡せば、その向き先のものだけ。読めなければ理由の文 */
-async function findOpen(
-  { client, owner, repo, head }: Branch,
-  base?: string,
-): Promise<number | string | null> {
-  const listed = await answerOf(() =>
+/** そのブランチの開いた PR の一覧の答え。base を渡せば、その向き先のものだけ */
+const listOpen = ({ client, owner, repo, head }: Branch, base?: string) =>
+  answerOf(() =>
     client.request("GET /repos/{owner}/{repo}/pulls", {
       owner,
       repo,
@@ -186,6 +262,10 @@ async function findOpen(
       state: "open",
     }),
   );
+
+/** そのブランチの開いた PR の番号（無ければ null）。読めなければ理由の文 */
+async function findOpen(c: Branch, base?: string): Promise<number | string | null> {
+  const listed = await listOpen(c, base);
   return listed.status === 200
     ? openPullNumber(listed.json)
     : `開いた PR を読めません（HTTP ${listed.status}）`;
