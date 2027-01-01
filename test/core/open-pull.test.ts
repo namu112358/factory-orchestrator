@@ -133,9 +133,11 @@ describe("stackStep（積んだ PR のつなぎ方）", () => {
     pull_requests: pulls.map((pull) => ({ number: pull })),
   });
 
+  const layers = { lower: 10, upper: 11 };
+
   it("下の PR のスタックに、上の PR がもう入っていればそのまま、無ければ足す", () => {
-    assert.deepEqual(stackStep([stack(5, [10, 11])], 10, 11), { kind: "linked", number: 5 });
-    assert.deepEqual(stackStep([stack(5, [9, 10])], 10, 11), { kind: "add", number: 5 });
+    assert.deepEqual(stackStep([stack(5, [10, 11])], layers), { kind: "linked", number: 5 });
+    assert.deepEqual(stackStep([stack(5, [9, 10])], layers), { kind: "add", number: 5 });
   });
 
   it("使えるスタックが無ければ、新しく作る", () => {
@@ -148,10 +150,12 @@ describe("stackStep（積んだ PR のつなぎ方）", () => {
       [stack("5", [10])],
       [{}, null],
     ]) {
-      assert.deepEqual(stackStep(json, 10, 11), { kind: "create" }, JSON.stringify(json));
+      assert.deepEqual(stackStep(json, layers), { kind: "create" }, JSON.stringify(json));
     }
+    const brokenPull = [{ number: 5, open: true, pull_requests: [null, { number: 10 }] }];
+    assert.deepEqual(stackStep(brokenPull, layers), { kind: "add", number: 5 });
     const closedFirst = [stack(4, [10], false), stack(5, [10])];
-    assert.deepEqual(stackStep(closedFirst, 10, 11), { kind: "add", number: 5 });
+    assert.deepEqual(stackStep(closedFirst, layers), { kind: "add", number: 5 });
   });
 });
 

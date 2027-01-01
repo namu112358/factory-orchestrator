@@ -45,54 +45,63 @@ const shown = (world: World, number: number) => ({
   pull_requests: numbers(world.stacks[number] ?? []),
 });
 
-const PLACES: Record<Place, (world: World, call: Call) => Response> = {
-  list: ({ pulls }, { url }) => {
-    const number = pulls[url.searchParams.get("head")?.split(":")[1] ?? ""];
-    return Response.json(number === undefined ? [] : numbers([number]));
-  },
-  find: (world, { url }) => {
-    const asked = Number(url.searchParams.get("pull_request"));
-    const found = Object.keys(world.stacks).map(Number);
-    return Response.json(
-      found.filter((n) => world.stacks[n]?.includes(asked)).map((n) => shown(world, n)),
-    );
-  },
-  create: (world, { body }) => {
-    world.stacks[501] = (body as { pull_requests: number[] }).pull_requests;
-    return Response.json(shown(world, 501), { status: 201 });
-  },
-  add: (world, { url, body }) => {
-    const number = Number(url.pathname.split("/").at(-2));
-    world.stacks[number]?.push(...(body as { pull_requests: number[] }).pull_requests);
-    return Response.json(shown(world, number));
-  },
-};
+/** 断らないときの、その口の答え */
+function served(place: Place, world: World, { url, body }: Call): Response {
+  const { pulls, stacks } = world;
+  switch (place) {
+    case "list": {
+      const number = pulls[url.searchParams.get("head")?.split(":")[1] ?? ""];
+      return Response.json(number === undefined ? [] : numbers([number]));
+    }
+    case "find": {
+      const asked = Number(url.searchParams.get("pull_request"));
+      const found = Object.keys(stacks).map(Number);
+      return Response.json(
+        found.filter((n) => stacks[n]?.includes(asked)).map((n) => shown(world, n)),
+      );
+    }
+    case "create": {
+      stacks[501] = (body as { pull_requests: number[] }).pull_requests;
+      return Response.json(shown(world, 501), { status: 201 });
+    }
+    case "add": {
+      const number = Number(url.pathname.split("/").at(-2));
+      stacks[number]?.push(...(body as { pull_requests: number[] }).pull_requests);
+      return Response.json(shown(world, number));
+    }
+  }
+}
 
 /** スタックを持つ偽の GitHub。refuse: その口だけ、その status で断る（0 なら届かない） */
 function fakeGithub(world: World, refuse: Partial<Record<Place, number>> = {}) {
   const calls: Call[] = [];
-  const ready: Record<string, () => Response> = {
-    [`GET ${ROOT}/installation`]: () => Response.json({ id: 42 }),
-    "POST /app/installations/42/access_tokens": () =>
-      Response.json(
-        { token: "pr-token", expires_at: new Date(Date.now() + 3_600_000).toISOString() },
-        { status: 201 },
-      ),
-    [`GET ${ROOT}/activity`]: () =>
-      Response.json([{ activity_type: "push", actor: { login: "someone" } }]),
-  };
+  const ready = new Map<string, () => Response>([
+    [`GET ${ROOT}/installation`, () => Response.json({ id: 42 })],
+    [
+      "POST /app/installations/42/access_tokens",
+      () =>
+        Response.json(
+          { token: "pr-token", expires_at: new Date(Date.now() + 3_600_000).toISOString() },
+          { status: 201 },
+        ),
+    ],
+    [
+      `GET ${ROOT}/activity`,
+      () => Response.json([{ activity_type: "push", actor: { login: "someone" } }]),
+    ],
+  ]);
   const answer = (call: Call): Response => {
     const { method, url, body } = call;
     const place = placeOf(call);
     if (place !== null) {
       const status = refuse[place];
       if (status === 0) throw new TypeError("network");
-      return status === undefined ? PLACES[place](world, call) : Response.json(REFUSAL, { status });
+      return status === undefined ? served(place, world, call) : Response.json(REFUSAL, { status });
     }
     if (url.pathname === `${ROOT}/pulls`) return makePull(world, (body as { head: string }).head);
     if (url.pathname.endsWith("/assignees"))
       return Response.json({ assignees: [{ login: "someone" }] }, { status: 201 });
-    return ready[`${method} ${url.pathname}`]?.() ?? new Response("{}", { status: 404 });
+    return ready.get(`${method} ${url.pathname}`)?.() ?? new Response("{}", { status: 404 });
   };
   const fetcher = (async (input: RequestInfo | URL, init: RequestInit = {}) => {
     const body: unknown = init.body ? JSON.parse(String(init.body)) : undefined;

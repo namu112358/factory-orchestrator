@@ -13,6 +13,7 @@ import {
   artifactWaitMs,
   createdPullNumber,
   createdStackNumber,
+  type Layers,
   OPEN_PULL_PERMISSIONS,
   openPullBody,
   openPullNumber,
@@ -114,31 +115,30 @@ export async function openPull(
   return { ...opened, placed, ...(stack === null ? {} : { stack }) };
 }
 
-/** 下の層（lower のブランチ）の開いた PR と、upper の PR をスタックにつなぐ。下の層の開いた PR が無ければ、何もせず null */
-async function linkStack(lower: Branch, upper: number): Promise<StackLink | null> {
-  const listed = await listOpen(lower);
+/** 下の層（below のブランチ）の開いた PR と、upper の PR をスタックにつなぐ。下の層の開いた PR が無ければ、何もせず null */
+async function linkStack(below: Branch, upper: number): Promise<StackLink | null> {
+  const listed = await listOpen(below);
   if (listed.status !== 200) return unlinked(listed);
-  const below = openPullNumber(listed.json);
-  return below === null ? null : await linkOnto(lower, below, upper);
+  const lower = openPullNumber(listed.json);
+  return lower === null ? null : await linkLayers(below, { lower, upper });
 }
 
-async function linkOnto(target: Target, below: number, upper: number): Promise<StackLink> {
+async function linkLayers(target: Target, layers: Layers): Promise<StackLink> {
   const { client, owner, repo } = target;
   const found = await answerOf(() =>
-    client.request("GET /repos/{owner}/{repo}/stacks", { owner, repo, pull_request: below }),
+    client.request("GET /repos/{owner}/{repo}/stacks", { owner, repo, pull_request: layers.lower }),
   );
   if (found.status !== 200) return unlinked(found);
-  const step = stackStep(found.json, below, upper);
+  const step = stackStep(found.json, layers);
   if (step.kind === "linked") return { linked: true, number: step.number };
   return step.kind === "add"
-    ? await addToStack(target, step.number, upper)
-    : await createStack(target, [below, upper]);
+    ? await addToStack(target, { stack: step.number, upper: layers.upper })
+    : await createStack(target, layers);
 }
 
 async function addToStack(
   { client, owner, repo }: Target,
-  stack: number,
-  upper: number,
+  { stack, upper }: { stack: number; upper: number },
 ): Promise<StackLink> {
   const added = await answerOf(() =>
     client.request("POST /repos/{owner}/{repo}/stacks/{stack_number}/add", {
@@ -151,13 +151,17 @@ async function addToStack(
   return added.status === 200 ? { linked: true, number: stack } : unlinked(added);
 }
 
-/** pulls は下から順 */
 async function createStack(
   { client, owner, repo }: Target,
-  pulls: [number, number],
+  { lower, upper }: Layers,
 ): Promise<StackLink> {
   const made = await answerOf(() =>
-    client.request("POST /repos/{owner}/{repo}/stacks", { owner, repo, pull_requests: pulls }),
+    client.request("POST /repos/{owner}/{repo}/stacks", {
+      owner,
+      repo,
+      // 下から順
+      pull_requests: [lower, upper],
+    }),
   );
   return made.status === 201
     ? { linked: true, number: createdStackNumber(made.json) }

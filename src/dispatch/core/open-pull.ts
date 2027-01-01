@@ -170,9 +170,17 @@ export type StackLink =
   | { linked: true; number: number | null }
   | { linked: false; http_status: number; detail: string };
 
+/** スタックで隣り合う 2 つの PR の番号（lower が下の層） */
+export type Layers = { lower: number; upper: number };
+
 const stackRows = rows(
   nested({ number: id, open: orNull(v.boolean()), pull_requests: rows(numbered) }),
 );
+
+const holds = (
+  { pull_requests: pulls }: { pull_requests: ({ number: number | null } | null)[] },
+  pr: number,
+): boolean => pulls.some((pull) => pull?.number === pr);
 
 /**
  * `GET /stacks?pull_request=<下の PR>` の答えから決める、積んだ PR のつなぎ方。
@@ -181,13 +189,15 @@ const stackRows = rows(
  */
 export function stackStep(
   json: unknown,
-  lower: number,
-  upper: number,
+  { lower, upper }: Layers,
 ): { kind: "linked" | "add"; number: number } | { kind: "create" } {
-  for (const row of v.parse(stackRows, json).filter(present)) {
-    const pulls = new Set(row.pull_requests.map((pull) => pull?.number));
-    if (row.number === null || row.open === false || !pulls.has(lower)) continue;
-    return { kind: pulls.has(upper) ? "linked" : "add", number: row.number };
+  const usable = v
+    .parse(stackRows, json)
+    .filter(present)
+    .filter(({ open }) => open !== false);
+  for (const row of usable.filter((stack) => holds(stack, lower))) {
+    if (row.number === null) continue;
+    return { kind: holds(row, upper) ? "linked" : "add", number: row.number };
   }
   return { kind: "create" };
 }
