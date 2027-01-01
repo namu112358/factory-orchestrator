@@ -10,8 +10,10 @@ import { handleLocalCi } from "./dispatch/local-ci.ts";
 import { handlePolicyComment } from "./dispatch/policy-comment.ts";
 import { handleRefuse } from "./dispatch/refuse.ts";
 import { handleClaim, handleDone, handleOwner } from "./dispatch/routine.ts";
+import { handleSelfReview } from "./dispatch/self-review.ts";
 import { handleInstalled, handleSessionPull } from "./dispatch/session-pull.ts";
 import { handleSessionWork } from "./dispatch/session-work.ts";
+import { handleSplitApproval } from "./dispatch/split-approval.ts";
 import { recheckStoredApp, withStoredApp } from "./dispatch/stored-app.ts";
 import { connectionsUnknown, withStoredConnections } from "./dispatch/stored-connections.ts";
 import { publishToConsole } from "./dispatch/stored-ports.ts";
@@ -42,6 +44,7 @@ import {
 import { handleSlackPress, handleSlackRequest } from "./slack/slack-action.ts";
 import { handleSlackTest } from "./slack/slack-test.ts";
 import { deferSlackBatch, handleSlackBatch, runDigest } from "./slack/slack.ts";
+import { watchThreadReviews } from "./slack/thread-review-watch.ts";
 import { handleAxiomTest } from "./telemetry/axiom-test.ts";
 import { reportCaughtError, trackRoute, withCoverage } from "./telemetry/coverage.ts";
 import { handleHealth } from "./telemetry/health.ts";
@@ -111,11 +114,13 @@ const ROUTES: Record<string, Route> = {
   "/pull": { method: "POST", handle: (request, env) => handleSessionPull(request, env) },
   "/installed": { method: "GET", handle: (_request, env) => handleInstalled(env) },
   "/local-ci": { method: "GET", handle: (_request, env) => handleLocalCi(env) },
+  "/self-review": { method: "GET", handle: (_request, env) => handleSelfReview(env) },
   "/work": { method: "POST", handle: (request, env) => handleSessionWork(request, env) },
   "/trial": { method: "POST", handle: (request, env) => handleLabelTrial(request, env) },
   "/policy": { method: "POST", handle: (request, env) => handlePolicyComment(request, env) },
   "/recheck": { method: "POST", handle: (_request, env) => handleRecheck(env) },
   "/resume": { method: "POST", handle: (request, env) => handleAccountResume(request, env) },
+  "/split": { method: "POST", handle: (request, env) => handleSplitApproval(request, env) },
   "/slack": {
     method: "POST",
     handle: whenSettingsKnown((request, env) =>
@@ -274,6 +279,7 @@ async function runWatches(scoped: Env, now: number): Promise<void> {
   await Promise.all([
     watchJudges(scoped, now),
     watchThreadPosts(scoped, now),
+    watchThreadReviews(scoped, now),
     watchHooks(scoped, now),
   ]);
 }

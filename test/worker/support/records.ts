@@ -1,4 +1,5 @@
 import { env } from "cloudflare:workers";
+import { beforeEach, vi } from "vitest";
 
 export async function count(sql: string, ...binds: unknown[]): Promise<number> {
   const row = await env.DB.prepare(sql)
@@ -64,6 +65,16 @@ export async function clearRecords(): Promise<void> {
       "routine_asks",
       "issue_splits",
       "issue_split_children",
+      "split_approvals",
+      "afk",
     ].map((table) => env.DB.prepare(`DELETE FROM ${table}`)),
   );
 }
+
+/** 試験ごとに、偽の時計と空の台帳で始める。ファイルの頭で 1 回呼ぶ */
+export const startEachTestClean = (): void =>
+  beforeEach(async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    await clearRecords();
+    return () => vi.useRealTimers();
+  });

@@ -1,6 +1,6 @@
 /**
- * 第三者役の判定を、閉じた役の判定を見せずに別の AI に見直させ、D1 に残す受け手（docs/design/worker.md の「判定の週ごとの見直し」）。
- * 頼みの種類ごとに違う所は thread-review-stages.ts。
+ * 第三者役の判定を、閉じた役の判定を見せずに別の AI に見直させ、次に、理由と後で起きたことを見せて結論を出させ、D1 に残す受け手
+ * （docs/design/worker.md の「判定の週ごとの見直し」と「見直しの結論」）。段ごとに違う所は thread-review-stages.ts。
  * 頼むのは thread-review-pick.ts。GitHub には書かない
  */
 import { judgesReviewThreads } from "../repository/core/feature-settings.ts";
@@ -15,6 +15,7 @@ import { judgeFailureOf } from "./judge-failure.ts";
 import { judgeRoute } from "./judge-route.ts";
 import { riskReader } from "./pull-risk-read.ts";
 import { type ClaudeKey, withClaudeKeys } from "./stored-claude-key.ts";
+import { askNext } from "./thread-review-pick.ts";
 import { keepAnswers, type ReviewRun } from "./thread-review-run.ts";
 import { STAGES } from "./thread-review-stages.ts";
 
@@ -43,7 +44,7 @@ async function reviewByClaude(
       tool,
       read: async (given) => {
         const file = reviewFileOf(given, seen);
-        return file && (await reader.file(file.path, file.ref));
+        return file && (await (file.patch ? reader.patch : reader.file)(file.path, file.ref));
       },
       now: d.now,
       started,
@@ -83,7 +84,7 @@ type At = Pick<Run, "env" | "d" | "batch" | "kind"> & { attempts: number };
 async function endFailed(error: unknown, { env, d, batch, kind, attempts }: At) {
   const { result, httpStatus, delaySeconds } = judgeFailureOf(error, attempts);
   // 誤りの文は、問いの中身を含みうるので出さない
-  console.error("スレッドの判定の見直しが終わりませんでした", batch, httpStatus, result);
+  console.error("スレッドの判定の見直しが終わりませんでした", kind, batch, httpStatus, result);
   if (result === "retry" && attempts < ISSUE_LABEL_MAX_ATTEMPTS) return delaySeconds;
   const failure = result === "retry" ? "gave-up" : result;
   await STAGES[kind].noteFailure(env, { batch, now: d.now() }, failure).catch((error_: unknown) => {
@@ -107,6 +108,10 @@ export async function handleThreadReview(
   const delaySeconds = await githubAsk(env, d, attempts)
     .then((ask) => review({ env, d, ask, batch, kind }, attempts))
     .catch((error: unknown) => endFailed(error, { env, d, batch, kind, attempts }));
-  if (delaySeconds === null) message.ack();
-  else message.retry({ delaySeconds });
+  if (delaySeconds !== null) {
+    message.retry({ delaySeconds });
+    return;
+  }
+  await askNext(env, kind, d.now());
+  message.ack();
 }

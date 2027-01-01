@@ -166,6 +166,7 @@ describe("repositoryEnv（そのリポジトリの仕事で読む環境変数）
       COSTS_CAPPED: undefined,
       AUTO_START_PER_DAY: undefined,
       LOCAL_CI_MODE: undefined,
+      SELF_REVIEW_LIMIT: undefined,
       PROTECTED_PATHS: undefined,
       TRUNK_MERGE_PROTECTION: undefined,
       TRUNK_AUTO_MERGE: undefined,
@@ -220,12 +221,17 @@ it("今の段は、行の値から返す。支払い先の上限を確かめて�
   assert.equal(scopeIn({}), undefined);
 });
 
-it("repositoryEnv は、Worker の LOCAL_CI_MODE を、台帳に行のあるリポジトリに継がない", () => {
-  const env = { GITHUB_REPOSITORY: "owner/one", LOCAL_CI_MODE: "observe" };
-  const modeIn = (...rows: Parameters<typeof watchedRepositories>[0]) =>
-    repositoryEnv(env, findWatched(watchedRepositories(rows, env), "owner/one")!).LOCAL_CI_MODE;
-  assert.equal(modeIn(), "observe");
-  assert.equal(modeIn(row("owner/one", "live", "{}")), undefined);
+it("repositoryEnv は、Worker の LOCAL_CI_MODE と SELF_REVIEW_LIMIT を、台帳に行のあるリポジトリに継がない", () => {
+  const values = { LOCAL_CI_MODE: "observe", SELF_REVIEW_LIMIT: "10" };
+  const env = { GITHUB_REPOSITORY: "owner/one", ...values };
+  const valuesIn = (...rows: Parameters<typeof watchedRepositories>[0]) => {
+    const watched = findWatched(watchedRepositories(rows, env), "owner/one")!;
+    const { LOCAL_CI_MODE, SELF_REVIEW_LIMIT } = repositoryEnv(env, watched);
+    return { LOCAL_CI_MODE, SELF_REVIEW_LIMIT };
+  };
+  const none = { LOCAL_CI_MODE: undefined, SELF_REVIEW_LIMIT: undefined };
+  assert.deepEqual(valuesIn(), values);
+  assert.deepEqual(valuesIn(row("owner/one", "live", "{}")), none);
 });
 
 describe("repositoryEnv の PROTECTED_PATHS", () => {

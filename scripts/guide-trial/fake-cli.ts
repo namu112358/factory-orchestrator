@@ -43,7 +43,7 @@ type Reply = { code: number; out: string; err?: string };
 
 type Read = (path: string) => string;
 
-const REFINE_OUTCOMES = new Set(["refined", "refined-interactive", "blocked", "failed"]);
+export const REFINE_OUTCOMES = new Set(["refined", "refined-interactive", "blocked", "failed"]);
 const IMPLEMENT_OUTCOMES = new Set(["pr-created", "blocked", "failed"]);
 const ASSESSED = new Set(["refined", "refined-interactive"]);
 const ASSESSMENT = {

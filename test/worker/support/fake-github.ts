@@ -17,6 +17,8 @@
  *   無ければPR を作る bot）その人なら、本物と同じに 422。
  * - `POST /repos/{owner}/{repo}/issues/{n}/sub_issues`・`.../dependencies/blocked_by`（番号でなく Issue の id を渡す）: 親（`parents`）・
  *   前提（`dependencies`）を結んで 201。もう結んであれば 422。GET で一覧
+ * - `GET /repos/{owner}/{repo}/issues/{n}/dependencies/blocking`: その Issue を前提にしている Issue の一覧（`dependencies` を逆に
+ *   引いたものと、`foreignDependents` に置いた別のリポジトリのもの）
  *
  * 読む口（毎時の突き合わせが呼ぶ。ラベルは書く口と同じものを返す）:
  * - `GET /repos/{owner}/{repo}/issues?state=open&per_page=&page=`: 開いている Issue とラベル（`bodies` に置いた Issue は本文も）
@@ -29,7 +31,8 @@
  *   `parents` で同じ親を持つ子の数と、そのうち閉じた数。Issue の答えには、閉じた Issue の `state_reason`・`closed_at`
  *   （`closeInfo` に置いたもの）と、親を持つ Issue の `parent_issue_url` も入る
  * - `GET /repos/{owner}/{repo}/issues/{n}/timeline`: `timelines` に置いた出来事と、コメントと、本文に番号のある PR からの参照（ページは分けない）
- * - `GET /repos/{owner}/{repo}/issues/{n}/comments?since=`: コメント（`comments` と、その書いた時刻）。since より前は返さない
+ * - `GET /repos/{owner}/{repo}/issues/{n}/comments?since=`: コメント（`comments` と、その書いた時刻と人）。since より前は返さない。
+ *   per_page があれば、page のページだけを返す
  * - `GET /repos/{owner}/{repo}/issues/comments/{id}`: 1 つのコメント（`issueComments` に置いたもの。知らない番号は 404。
  *   `issue_url` は、置いた `repository`（無ければ呼ばれたリポジトリ）のその Issue。`written` に置いた欄（書いた人・時刻）も入る）
  * - `GET /repos/{owner}/{repo}/pulls`: PR（`pulls` に置いたもの）
@@ -164,6 +167,8 @@ export class FakeGithub {
     null;
   /** Issue → 前提（POST /issues/{n}/dependencies/blocked_by で結んだもの） */
   readonly dependencies = new Map<number, number[]>();
+  /** Issue → それを前提にしている、別のリポジトリの Issue の番号 */
+  readonly foreignDependents = new Map<number, number[]>();
   /** 子 → 親 */
   readonly parents = new Map<number, number>();
   /** 置いた Issue だけ、Issue の答えに body が入る */
@@ -271,11 +276,15 @@ export class FakeGithub {
   /** comments と同じ並びの、書いた時刻（UNIX 時刻のミリ秒） */
   readonly commentedAt = new Map<number, number[]>();
 
+  /** `<Issue>:<comments の並びの番号>` → 書いた人（無ければ bot） */
+  private readonly commentAuthors = new Map<string, string>();
+
   /** 閉じた Issue の閉じ方と時刻 */
   readonly closeInfo = new Map<number, { reason: string; at: number }>();
 
   /** at に書いたコメントを置く（Webhook は送らない） */
-  addComment(issue: number, body: string, at: number = Date.now()): void {
+  addComment(issue: number, body: string, at: number = Date.now(), author = FAKE_BOT): void {
+    this.commentAuthors.set(`${issue}:${this.comments.get(issue)?.length ?? 0}`, author);
     this.comments.set(issue, [...(this.comments.get(issue) ?? []), body]);
     this.commentedAt.set(issue, [...(this.commentedAt.get(issue) ?? []), at]);
   }
@@ -699,6 +708,7 @@ export class FakeGithub {
   private belowIssue(issue: number, kind: string | undefined, query: URLSearchParams): Response {
     if (kind === "parent") return this.parentJson(issue);
     if (kind === "timeline") return this.timelineJson(issue);
+    if (kind === "dependencies/blocking") return pageOf(this.dependentsOf(issue), query);
     if (kind === "sub_issues" || kind === "dependencies/blocked_by") {
       const found =
         kind === "sub_issues"
@@ -706,26 +716,40 @@ export class FakeGithub {
           : (this.dependencies.get(issue) ?? []);
       return Response.json(found.map((n) => this.issueJson(n)));
     }
-    return this.commentsJson(issue, query.get("since"));
+    return this.commentsJson(issue, query);
   }
 
-  private commentsJson(issue: number, since: string | null): Response {
+  private dependentsOf(issue: number) {
+    const own = [...this.dependencies].filter(([, on]) => on.includes(issue)).map(([n]) => n);
+    const row = (n: number, repository: string) => ({
+      ...this.issueJson(n),
+      repository_url: `https://api.github.com/repos/${repository}`,
+    });
+    return [
+      ...own.map((n) => row(n, FAKE_REPOSITORY)),
+      ...(this.foreignDependents.get(issue) ?? []).map((n) => row(n, "owner/other")),
+    ];
+  }
+
+  private commentsJson(issue: number, query: URLSearchParams): Response {
+    const since = query.get("since");
+    const size = Number(query.get("per_page") ?? Infinity);
+    const start = size === Infinity ? 0 : (Number(query.get("page") ?? 1) - 1) * size;
     const from = since === null ? -Infinity : Date.parse(since);
     const at = this.commentedAt.get(issue) ?? [];
-    return Response.json(
-      (this.comments.get(issue) ?? []).flatMap((body, i) =>
-        (at[i] ?? 0) < from
-          ? []
-          : [
-              {
-                id: i + 1,
-                body,
-                created_at: new Date(at[i] ?? 0).toISOString(),
-                user: { login: FAKE_BOT },
-              },
-            ],
-      ),
+    const found = (this.comments.get(issue) ?? []).flatMap((body, i) =>
+      (at[i] ?? 0) < from
+        ? []
+        : [
+            {
+              id: i + 1,
+              body,
+              created_at: new Date(at[i] ?? 0).toISOString(),
+              user: { login: this.commentAuthors.get(`${issue}:${i}`) ?? FAKE_BOT },
+            },
+          ],
     );
+    return Response.json(found.slice(start, start + size));
   }
 
   /** `timelines` に置いた出来事・コメント（どれも bot のもの）・本文に番号のある PR からの参照 */
@@ -849,7 +873,7 @@ export class FakeGithub {
     const events = /^\/issues\/(\d+)\/events$/u.exec(path);
     if (events) return pageOf(this.events.get(Number(events[1])) ?? [], query, url);
     const below =
-      /^\/issues\/(\d+)\/(parent|comments|timeline|sub_issues|dependencies\/blocked_by)$/u.exec(
+      /^\/issues\/(\d+)\/(parent|comments|timeline|sub_issues|dependencies\/(?:blocked_by|blocking))$/u.exec(
         path,
       );
     return below ? this.belowIssue(Number(below[1]), below[2], query) : null;

@@ -13,6 +13,7 @@ import type { Job, TurnEvent } from "../flow/core/types.ts";
 import type { CurrentRun, PrFact } from "../github/core/pulls.ts";
 import type { RateLimit, TokenSource } from "../github/core/rate-limit.ts";
 import type { ObservedRead } from "../github/observe.ts";
+import { autoStageIn } from "../repository/auto-stage.ts";
 import type { QueueStats } from "../slack/core/slack.ts";
 import { addingLeft, encodeAdding, parseAdding, refinedLabels } from "./core/label-of.ts";
 import {
@@ -53,6 +54,7 @@ import {
   type IssueRow,
   issuesWithPull,
   loadLedger,
+  noteRemaining,
   saveLedger,
   STOPPED_KEY,
   stopChanged,
@@ -118,7 +120,7 @@ export class PlanEngine {
   }
 
   settings(): PlanSettings {
-    return planSettings(this.host.env() as unknown as PlanVars);
+    return planSettings(this.host.env() as unknown as PlanVars, autoStageIn(this.host.env()));
   }
 
   // ---- 台帳 ----
@@ -516,7 +518,7 @@ export class PlanEngine {
   }
 
   /**
-   * `/done`。stale: 回が無い・もう終わった・新しい回がある。整えの回の終わりなら、そのラベル（refinedLabels）を 1 度だけ書く
+   * `/done`。stale: 回が無い・もう終わった・新しい回がある。整えか調査の回の終わりなら、そのラベル（refinedLabels）を 1 度だけ書く
    * （次の見直しのラベルの書き込みに足す）。見立ては、まだ確定していなければ確定する
    */
   finish(
@@ -525,7 +527,8 @@ export class PlanEngine {
       run,
       outcome,
       assessment,
-    }: Pick<DoneInput, "issue" | "run" | "outcome" | "assessment">,
+      remaining,
+    }: Pick<DoneInput, "issue" | "run" | "outcome" | "assessment" | "remaining">,
     now: number,
   ): boolean {
     this.ensure(issue);
@@ -536,6 +539,7 @@ export class PlanEngine {
     if (adding !== null) {
       this.sql.exec("UPDATE plan_issues SET mode_add = ? WHERE issue = ?", adding, issue);
     }
+    noteRemaining(this.sql, issue, outcome, remaining);
     settleAssessment(this.sql, issue, assessment, now);
     handBack(this.sql, issue, run, outcome);
     this.signal(issue, `done:${outcome}`, true, now);
@@ -593,7 +597,7 @@ export class PlanEngine {
     // マージの後に next:implement を外し終えたら、ここで仕事のまとまりを閉じる（後で人が付け直したものは、新しい合図）
     const phase = this.issueRow(sync.issue)?.phase ?? null;
     this.save(readyCleared({ ...ledger, waits }, sync.remove, phase, now));
-    // 整えの回の終わりで書くラベルを書き終えたら、控えから消す（後で人が外しても、付け直さない）
+    // 整えか調査の回の終わりで書くラベルを書き終えたら、控えから消す（後で人が外しても、付け直さない）
     const pending = parseAdding(this.issueRow(sync.issue)?.mode_add ?? null);
     const left = addingLeft(pending, sync.add);
     if (left.length !== pending.length) {

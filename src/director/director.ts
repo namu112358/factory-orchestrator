@@ -1,6 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
 
-import { d1DrainEndsAt } from "../d1/core/d1-pace.ts";
 import { usageDay, usageView, type OpRows, type UsageView } from "../d1/core/sql-usage.ts";
 import { D1Health } from "../d1/d1-health.ts";
 import { meterMethods, SqlMeter, type SqlExec } from "../d1/sql-meter.ts";
@@ -51,6 +50,7 @@ import { sendNotices } from "../slack/slack.ts";
 import { AxiomCountStore } from "../telemetry/axiom-counts.ts";
 import type { AxiomCounts } from "../telemetry/core/axiom.ts";
 import { prepareTelemetry, recordCoverage, reportCaughtError } from "../telemetry/coverage.ts";
+import { AfkStore } from "./afk-store.ts";
 import {
   isShadow,
   type BeginFire,
@@ -62,6 +62,7 @@ import {
   type RecordStatement,
 } from "./contract.ts";
 import { nextAlarmAt } from "./core/alarm.ts";
+import { CheckWindows } from "./core/check-windows.ts";
 import { D1WriteError, Outbox } from "./outbox.ts";
 import { knownGates } from "./plan-gates.ts";
 import { ownerSignals } from "./plan-owner.ts";
@@ -105,6 +106,12 @@ export class Director extends DurableObject<Env> {
   private readonly outbox: Outbox;
   private readonly axiom: AxiomCountStore;
   private readonly permissions: ReviewerPermissions;
+  private readonly afk = new AfkStore(() => ({
+    sql: this.sql,
+    db: this.scope.env.DB,
+    owners: this.owners,
+  }));
+  private readonly checkWindows = new CheckWindows();
   private readonly scope = new DirectorScope(this.ctx, () => this.env);
 
   constructor(ctx: DurableObjectState, env: Env) {
@@ -127,6 +134,7 @@ export class Director extends DurableObject<Env> {
       nextLabelSeq: (issue) => this.labels.nextLabelSeq(issue),
       owners: () => this.owners,
       fireHold: (issue, work, now) => this.fires.fireHold(issue, work, now),
+      afkApplies: (issue, now) => this.afk.applies(issue, now),
       pulls: () => this.pulls,
       runFloor: (issue) => this.scope.floors.floor(this.sql, issue),
       enterHuman: (issue, why, now) => this.humans.enter(issue, why, now),
@@ -303,13 +311,10 @@ export class Director extends DurableObject<Env> {
    */
   async receive(delivery: Delivery): Promise<ReceiveResult> {
     await this.scope.refresh(this.now());
-    const now = this.now();
-    const result = this.ctx.storage.transactionSync((): ReceiveResult => {
+    return this.written((now) => {
       this.planner.wakeIfRaised(now);
       return this.receiveSync(delivery, now);
     });
-    await this.afterWrite(now);
-    return result;
   }
 
   /** receive のトランザクションの中身 */
@@ -324,7 +329,7 @@ export class Director extends DurableObject<Env> {
   }
 
   private signalIssue(delivery: Delivery, issue: number, now: number): ReceiveResult {
-    // 見直しが読まないチェック（Pullfrog の実行そのもの・ほかの App のチェック）の終わりでは、見直さない（draft の PR は draftCheck）
+    // 見直しが読まないチェック（Pullfrog の実行そのもの・ほかの App のチェック）の終わりでは、見直さない（設定に無いチェックは draftCheck）
     const { event, pull } = delivery;
     const read = pull?.kind !== "check" || readsCheck(pull, namingOf(this.scope.env));
     // 番に関係のないラベルの付け外し（touch）も、ほかの出来事と同じく見直しの合図にする（まとめで 1 回）
@@ -357,6 +362,16 @@ export class Director extends DurableObject<Env> {
     if (this.planner.draftCheck(on, this.now())) await this.ensureAlarm();
   }
 
+  /** この commit の付いたチェックの判定を、受け口が頼むか（もう頼んであれば false） */
+  openCheckWindow(sha: string): Promise<boolean> {
+    return promiseOf(() => this.checkWindows.open(sha, this.now()));
+  }
+
+  /** 受け口が、その頼みを積めなかった */
+  closeCheckWindow(sha: string): Promise<void> {
+    return promiseOf(() => this.checkWindows.close(sha));
+  }
+
   /**
    * 受け口が D1 に書けなかった記録を、送り待ちに積む。D1 が戻ったら、ほかの記録と同じく古い順に書く。
    * ここでは D1 に書きに行かない（書けなかった直後なので）。送り待ちがあるので、アラームが RETRY_MS 後までに書き直す
@@ -374,23 +389,13 @@ export class Director extends DurableObject<Env> {
       const row = this.d1Health.row();
       const now = this.now();
       const counts = this.outbox.counts();
-      const written = this.d1Health.written(now);
-      const rowsPerHour = this.d1Health.rowsPerHour();
       return {
         failing: row?.failing === 1,
         since: row?.since ?? null,
         error: row?.error ?? null,
         ...counts,
         dead: this.outbox.deadCount(),
-        writtenThisHour: written.rows,
-        rowsPerHour,
-        drainEndsAt: d1DrainEndsAt({
-          pending: counts.pending,
-          written: written.rows,
-          records: written.records,
-          limit: rowsPerHour,
-          now,
-        }),
+        ...this.d1Health.pace(counts.pending, now),
         outboxLimit: directorThrottleOf(this.scope.env).outboxLimit,
         dropped: this.outbox.dropsOf(usageDay(now)),
       };
@@ -408,6 +413,7 @@ export class Director extends DurableObject<Env> {
     let failed = false;
     // 読み書きの行は、見直し・送り待ちの書き戻し・そのほか（次のアラーム）に分けて数える
     this.meter.label("review");
+    await this.afk.load();
     try {
       if (this.scope.floors.blocked) failed = true;
       else await this.planner.runDue();
@@ -547,9 +553,7 @@ export class Director extends DurableObject<Env> {
    */
   async endLabel(sync: LabelSync, written: boolean, gaveUp = false): Promise<void> {
     const now = this.now();
-    this.ctx.storage.transactionSync(() => {
-      this.labels.end(sync, written, gaveUp, now);
-    });
+    this.ctx.storage.transactionSync(() => this.labels.end(sync, written, gaveUp, now));
     await this.scheduleAlarm(now, false);
   }
 
@@ -572,10 +576,8 @@ export class Director extends DurableObject<Env> {
   /**
    * PR を Ready にする書き込みを、受け手があきらめた。Ready の失敗の人待ちに入り、見直す（今が人待ちなら入らない）
    */
-  async readyFailed(request: ReadyRequest): Promise<void> {
-    const now = this.now();
-    this.ctx.storage.transactionSync(() => this.planner.readyFailed(request, now));
-    await this.afterWrite(now);
+  readyFailed(request: ReadyRequest): Promise<void> {
+    return this.written((now) => this.planner.readyFailed(request, now));
   }
 
   /** 会話で進めた PR の頭の commit が、もう一度は Ready になっているか（Ready の受け手が、書く前に聞く） */
@@ -674,6 +676,11 @@ export class Director extends DurableObject<Env> {
       if (!this.claims.launchFits(input)) return "unauthorized";
       return this.planner.refuse(input.issue, input.run, now) ? "refused" : "stale";
     });
+  }
+
+  /** `GET /state` の afk */
+  afkPeople(): ReturnType<AfkStore["people"]> {
+    return this.afk.people(this.now());
   }
 
   /** `GET /state` の claimAuth */

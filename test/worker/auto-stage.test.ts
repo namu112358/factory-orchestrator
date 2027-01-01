@@ -2,7 +2,7 @@
 import { env } from "cloudflare:workers";
 import { afterEach, expect, it } from "vitest";
 
-import { readAutoStage } from "../../src/repository/auto-stage.ts";
+import { autoRefinesIn, autoStageIn, readAutoStage } from "../../src/repository/auto-stage.ts";
 import { scopeFor } from "../../src/repository/scope.ts";
 
 afterEach(() => env.DB.exec("DELETE FROM repositories"));
@@ -40,4 +40,14 @@ it("台帳を読めなければ標準", async () => {
     },
   } as unknown as D1Database;
   expect(await readAutoStage({ ...one, DB })).toBe("standard");
+});
+
+it("仕事の環境変数からも、台帳の行だけで決める。行の無いリポジトリは Worker の値で広げない", async () => {
+  await put("acme/one", WIDE);
+  await put("other/two", { PLAN_AUTO_REFINE: "false" });
+  const one = (await scopeFor(env, "acme/one"))!;
+  const two = (await scopeFor({ ...env, ...WIDE }, "other/two"))!;
+  const without = { ...env, ...WIDE };
+  expect([one, two, without].map(autoStageIn)).toEqual(["wide", "standard", "standard"]);
+  expect([one, two, without].map(autoRefinesIn)).toEqual([true, false, false]);
 });

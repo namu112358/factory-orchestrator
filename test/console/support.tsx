@@ -134,9 +134,11 @@ export const adminApi = (): FakeApi =>
     .on(`GET ${OWN_PORT_ORDER}`, ownPortOrderAnswer())
     .on(`GET ${RESTS}`, { now: 0, repositories: [] })
     .on("GET /api/accounts/acme/merge", { repositories: [] })
+    .on("GET /api/accounts/acme/local-ci", { repositories: [] })
     .on("GET /api/accounts/acme/trunk", { repositories: [] })
     .on("GET /api/accounts/acme/status", { repositories: [] })
     .on("GET /api/accounts/acme/policies", { repositories: [] })
+    .on("GET /api/accounts/acme/splits", { repositories: [] })
     .on("GET /api/accounts/acme/claude", {
       admin: false,
       ready: true,

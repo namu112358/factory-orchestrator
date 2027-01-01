@@ -1,4 +1,5 @@
 import { closingIssues } from "../github/core/linked.ts";
+import { patchIn } from "./core/later-changes.ts";
 import {
   type ChangedFile,
   changedFilesOf,
@@ -16,6 +17,8 @@ export type RiskReader = {
   pull: (pr: number) => Promise<unknown>;
   /** 無いか、文字のファイルでなければ null */
   file: (path: string, ref: string) => Promise<string | null>;
+  /** その commit の、そのファイルの差分。変えていなければ null */
+  patch: (path: string, sha: string) => Promise<string | null>;
   /** 大きすぎて返らなければ null */
   diff: (pr: number) => Promise<string | null>;
   files: (pr: number) => Promise<ChangedFile[]>;
@@ -78,6 +81,8 @@ export async function riskReader(env: Env, d: Deps, attempts: number): Promise<R
   return {
     pull: (pr) => ask("GET /repos/{owner}/{repo}/pulls/{pull_number}", { pull_number: pr }),
     file: (path, ref) => fileAt(ask, path, ref),
+    patch: async (path, sha) =>
+      patchIn(await ask("GET /repos/{owner}/{repo}/commits/{ref}", { ref: sha }), path),
     diff: (pr) => diffOf(ask, pr),
     files: (pr) => filesOf(ask, pr),
     issues: (body) => issuesOf(ask, closingIssues(body, env.GITHUB_REPOSITORY)),

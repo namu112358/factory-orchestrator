@@ -1,8 +1,8 @@
 import * as v from "valibot";
 
 import { positiveInt, record } from "../../flow/core/schema.ts";
+import type { ReviewThread, ThreadsPage, WriterKind } from "../../github/core/review-threads.ts";
 import { masked } from "./masked-text.ts";
-import type { ReviewThread, ThreadsPage, WriterKind } from "./review-threads.ts";
 import { markOf, type Seen, type Settled } from "./thread-judge.ts";
 
 /** 第三者役の判定を、レビューのスレッドに書く頼みと、書く文・書くかどうかの判定（docs/design/worker.md の「判定をスレッドに書く」） */
@@ -130,9 +130,13 @@ export function postBody(
  */
 type PostStep = "reply" | "close" | "written" | "moved";
 
+/** その判定（id）を書いた、App の返信か */
+export const isReplyOf = (id: string, r: { by: WriterKind; body: string }): boolean =>
+  r.by === "bot" && r.body.includes(hidden(id));
+
 /** 自分の返信を除いた返信。印は、返信するまで外に出ないので、ほかの人は先に書けない */
 const othersIn = ({ replies }: ReviewThread, id: string): ReviewThread["replies"] =>
-  replies.filter((r) => !(r.by === "bot" && r.body.includes(hidden(id))));
+  replies.filter((r) => !isReplyOf(id, r));
 
 /** 判定したときと、頭の commit もやり取りも同じか */
 const isUnmoved = (

@@ -1,5 +1,5 @@
+import type { ReviewThread } from "../github/core/review-threads.ts";
 import { repositoryOf } from "../repository/repository.ts";
-import type { ReviewThread } from "./core/review-threads.ts";
 import type { KeptTexts, Settled } from "./core/thread-judge.ts";
 import type { JudgeFailure } from "./judge-failure.ts";
 

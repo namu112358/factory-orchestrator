@@ -6,6 +6,7 @@ import { describe, it } from "node:test";
 
 import {
   appOwnerIdOf,
+  createdInstallOf,
   type Installed,
   installedOf,
   pickRemovals,
@@ -37,6 +38,21 @@ describe("読み方", () => {
       { account: { id: 2, login: "stranger" } },
     ])
       assert.equal(installedOf(item), null, JSON.stringify(item));
+  });
+
+  it("App が入った出来事だけから、インストールを読む", () => {
+    const installation = { id: 1, account: { id: 2, login: "Stranger" } };
+    const created = { action: "created", installation };
+    assert.deepEqual(createdInstallOf("installation", created), on(1, 2, "stranger"));
+    assert.equal(createdInstallOf("installation_repositories", created), null);
+    for (const payload of [
+      null,
+      { action: "created" },
+      { action: "created", installation: { id: 1 } },
+      { action: "deleted", installation },
+      { action: "unsuspend", installation },
+    ])
+      assert.equal(createdInstallOf("installation", payload), null, JSON.stringify(payload));
   });
 
   it("App の持ち主の ID", () => {

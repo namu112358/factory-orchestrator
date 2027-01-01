@@ -113,6 +113,10 @@ const FIXED: Readonly<Record<string, readonly [order: string, end: string]>> = {
     "AIのPRのレビュー待ち > 検査が取り消される > 検査とレビューが通る > 検査が取り消される",
     "human-wait check-halted",
   ],
+  "人が知らせを解いた後に、同じ頭で別の原因が起きたら知らせる": [
+    "AIのPRのレビュー待ち > 検査が取り消される > 人待ちのラベルを外す > 検査とレビューが通る > 時間切れで列から外れる",
+    "human-wait reopened",
+  ],
   "終わりを知らせない起こし直しの回があっても、欠けた門を待つ draft を見直す": [
     "AIのPRのレビュー待ち > 次に見直す時刻になる > 門が欠ける > 検査とレビューが通る > 次に見直す時刻になる",
     "review-wait",

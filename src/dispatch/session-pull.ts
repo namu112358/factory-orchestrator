@@ -13,7 +13,7 @@ import { repositoryOf } from "../repository/repository.ts";
 import { directorOf } from "../repository/scope.ts";
 import { issueOfBranch, parseSessionPull, prCreator, type SessionPull } from "./core/open-pull.ts";
 import { defaultDeps, type Deps } from "./deps.ts";
-import { openPull, type OpenPullEnv } from "./open-pull.ts";
+import { type OpenedPull, openPull, type OpenPullEnv } from "./open-pull.ts";
 import { pullPersonOf } from "./pull-person.ts";
 
 /** 任意の秘密の値なので、生成した Env の型には無い（無ければすべて断る） */
@@ -93,32 +93,50 @@ function mentionTodo(env: SessionPullEnv, pr: number): string | null {
   return `この PR が bot の作った draft で、${LABELS.human} も ${LABELS.answer} も付いていない間は、push するたびに、レビューを頼みます。今の頭の commit は、まだ頼んでいないときだけ頼みます（文は変えず、ほかの文を足さない）: gh api -X POST ${url} -f body="${reviewMention}"`;
 }
 
-/** 同じブランチの PR がもう開いていれば、その番号を返し、呼んだセッションを結ぶ（別のセッションが PR を続けるとき） */
-async function create(env: SessionPullEnv, input: SessionPull, deps: Deps): Promise<Response> {
-  const base = input.base ?? namingOf(env).baseBranch;
+/** 積んだ PR をスタックにつなげなかった答え（つながった・試みなかったなら null）。PR はもうできているので断らない */
+function stackTodo(pr: number, stack: OpenedPull["stack"]): string | null {
+  if (stack === undefined || stack.linked) return null;
+  const { http_status: status, detail } = stack;
+  console.error("積んだ PR をスタックにつなげませんでした", { pr, status, detail });
+  return `PR #${pr} を、下の層の PR とスタック（GitHub の Stacked PR）につなげませんでした（HTTP ${status}）。同じ base を渡して流し直すと、つなぎ直します。続くなら、stack の detail を頼んだ人に伝えます`;
+}
+
+/** PR の向き先と、足す担当者と、スタックにつなぐ下の層のブランチ */
+async function placing(env: SessionPullEnv, input: SessionPull, deps: Deps) {
+  const { baseBranch } = namingOf(env);
+  const base = input.base ?? baseBranch;
   // 向き先を渡さずに続けるとき、積んだ PR を、既定のブランチに向けて作り直さない
   const reuse = input.base === undefined;
-  // 影では、ほかの書き込みと同じく担当者を足さない（routine.ts の openPullForDone と同じ）
-  const assignee = isShadow(env.DIRECTOR_MODE) ? null : await pullPersonOf(env, deps, input.pull);
-  const opened = await openPull(env, deps, input.pull, { base, reuse, assignee });
+  // 影では、ほかの書き込みと同じく、担当者を足さず（routine.ts の openPullForDone と同じ）、スタックにもつながない
+  if (isShadow(env.DIRECTOR_MODE)) return { base, reuse, assignee: null, stackOn: null };
+  const assignee = await pullPersonOf(env, deps, input.pull);
+  return { base, reuse, assignee, stackOn: base === baseBranch ? null : base };
+}
+
+/** 同じブランチの PR がもう開いていれば、その番号を返し、呼んだセッションを結ぶ（別のセッションが PR を続けるとき） */
+async function create(env: SessionPullEnv, input: SessionPull, deps: Deps): Promise<Response> {
+  const placed = await placing(env, input, deps);
+  const opened = await openPull(env, deps, input.pull, placed);
   if (!opened.ok) {
     console.error("人と進めるセッションの PR を作れませんでした", { reason: opened.reason });
     const error = "PR を作れませんでした";
     const body = { error, reason: "pr-create-failed", detail: opened.reason };
     return Response.json(body, { status: 502 });
   }
-  const { number: pr, assignment } = opened;
+  const { number: pr, assignment, stack } = opened;
   const { sessionId, pull } = input;
   const recorded = await recordSession(env, { pr, title: pull.title, sessionId, at: deps.now() });
   const assigned = assignment?.assigned === true;
   const todos = [
     assigned ? null : assignTodo(env, pr, assignment?.status),
+    stackTodo(pr, stack),
     mentionTodo(env, pr),
   ].filter((todo) => todo !== null);
   return Response.json({
     pull_request: pr,
     recorded,
-    assignee: assigned ? assignee : null,
+    assignee: assigned ? placed.assignee : null,
+    ...(stack === undefined ? {} : { stack }),
     ...(todos.length > 0 ? { todo: todos.join("\n") } : {}),
   });
 }

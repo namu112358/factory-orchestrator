@@ -5,6 +5,7 @@
 ## 始めるとき
 
 1. 同じ目的の Issue を探します（`gh api -X GET search/issues -F q='repo:{owner}/{repo} is:issue <語>'`）。あれば使い、無ければ作ります。1 つの目的に 1 つで、PR が増えても同じ Issue に結びます。目的が 2 つになったら、Issue も 2 つに分けます。片方だけをマージしても、だれかの困りごとが 1 つ片付くものが 2 つあれば、目的は 2 つです（同じ目的のためのコード・テスト・文書は、合わせて 1 つ）。
+   - 同じ目的の仕事を、いくつかの Issue に分けるかは、[refine.md](https://github.com/namu112358/factory-orchestrator/blob/main/docs/jobs/refine.md) の「大きい Issue を分ける」と同じ基準で決めます。
 2. 作るときは、「目的」（なぜ始めるか・だれが何に困っているか）と「受入条件」（何が確かめられたら終わりか）の見出しで書きます。誤字のような小さな直しは、どちらも 1 行で足ります。受入条件に「本物の環境で確かめる」と書くときは、だれが・何を見て確かめるかも書きます。
    - ほかの Issue を前提（Blocked by）に結ぶかは、[refine.md](https://github.com/namu112358/factory-orchestrator/blob/main/docs/jobs/refine.md) の「子の切り方」の `after` と同じ基準で決めます。何が無いと始められないかは、後の Issue の「目的」に 1 行で書きます。
 3. **`state:working` を、作る呼び出しの中で付けます。** 会話の AI が進めている印で、AI の回はこの Issue を拾いません。後から付けると、その間にオーケストレーターが拾って、同じものを実装し始めることがあります。
@@ -65,7 +66,7 @@ for p in "issues/comments?per_page=100" "issues?state=all&per_page=100"; do gh a
 
 - PR の目的は 1 つ・400 行以下にします。**作り始める前に、PR をどう分けるかを決め**、続きは前の PR のマージを待たずに積んで出します（Stacked PR）。出す前に行数を数え、400 行を超えて分けられなければ、本文の `### これ以上分けられない根拠` に書きます。数え方と書き方は、[implement.md](https://github.com/namu112358/factory-orchestrator/blob/main/docs/jobs/implement.md) の「PR の大きさ」と同じです。
 - 先に、結ぶ Issue に `risk:` と `effort:` のラベルが付いているかを見ます。自動のラベル付けは、使わないリポジトリと、判定用の Routine でも Claude API でも見立てられないとき（キーが無い・月の上限・障害など）には付きません。無ければ、[assess.md](https://github.com/namu112358/factory-orchestrator/blob/main/docs/jobs/assess.md) の基準で、**実際にかかった手間でなく、始める前に分かっていたことから**選んで付けます（後の実際と比べるため）。そのリポジトリにラベルが無ければ、作らずに飛ばします。
-- PR の本文の終わりに、行の頭から書きます。受入条件をすべて満たすなら `Closes #<番号>`、一部だけか、マージの後に確かめることが残るなら `Refs #<番号>` です。
+- PR の本文の終わりに、行の頭から書きます。受入条件をすべて満たすなら `Closes #<番号>`、一部だけか、マージの後に人の操作が要る確かめが残るなら `Refs #<番号>` です（ほかの確かめの書き方は、[implement.md](https://github.com/namu112358/factory-orchestrator/blob/main/docs/jobs/implement.md) の「配った後に確かめること」）。
 - 結ぶ Issue は 1 つだけにします。1 つの PR に 2 つの目的を入れないためです。親の Epic（`type:epic`）は `Refs` で並べてよく、数えません。関係するだけの Issue は、結ぶ行に書かず（行の中の番号は、すべて結んだと数える）、別の行の文の中で、`Closes` などの閉じる言葉を付けずに触れます（付けると、マージで GitHub が閉じる）。目的が 2 つあるなら、PR を分けます。
 - 結ぶ行が無い・Epic だけに結んだ・Epic でない Issue 2 つ以上に結んだ・結んだ Issue に目的か受入条件が無い PR は、チェック `issue-link` が落ち、マージできません。Issue の側を直したときは、PR の本文を直すか、落ちた実行を流し直すと、確かめ直します。
 - 機械が作る PR（版・依存の更新・マージの列の試し）は、作者で見分けて外します。それ以外を外す印はありません。

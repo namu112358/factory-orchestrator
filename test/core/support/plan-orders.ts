@@ -383,6 +383,11 @@ const waitsOf = (w: World): Wait[] => w.ledger.waits.filter((x) => x.since > beg
 
 const freedWaits = (w: World): Wait[] => waitsOf(w).filter((x) => w.freed.includes(x.since));
 
+/** 解いた後に、新しい人待ちも回も入っていないか（入っていれば、別の原因で止まったかもしれない） */
+const nothingSince = (w: World, { since, releasedAt }: Wait): boolean =>
+  waitsOf(w).every((x) => x.since <= since) &&
+  w.ledger.runs.every((r) => r.requestedAt <= (releasedAt ?? 0));
+
 /** どの欄も合い、when も真なら当たる。書かない欄は問わない */
 type Silent = {
   plan?: Partial<Plan>;
@@ -430,7 +435,8 @@ const SILENT: Readonly<Record<string, Silent>> = {
     pull: { conflictPending: true },
   },
   "同じ頭で人が解いた人待ちは、出し直さない": {
-    when: (w) => freedWaits(w).some((x) => [null, w.pull?.headSha].includes(x.sha)),
+    when: (w) =>
+      freedWaits(w).some((x) => [null, w.pull?.headSha].includes(x.sha) && nothingSince(w, x)),
   },
   "会話の PR では、人待ちの間に替わった頭も、人が解けば出し直さない": {
     world: { talk: true },

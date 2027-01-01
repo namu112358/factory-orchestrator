@@ -1,10 +1,12 @@
 import { hourOf } from "../d1/core/d1-pace.ts";
 import type { Protection } from "../dispatch/core/protected-paths.ts";
-import type { Job, RefineLane, RunEnd, Turn, WaitReason } from "../flow/core/types.ts";
+import type { Remaining } from "../flow/core/remaining.ts";
+import type { DoneOutcome, Job, RefineLane, RunEnd, Turn, WaitReason } from "../flow/core/types.ts";
 import type { PullLedger } from "../github/pull-ledger.ts";
 import { autoPickDay } from "./core/auto-pick.ts";
 import type { HandedBack } from "./core/label-of.ts";
 import { attendedCounts, settledTouch } from "./core/overlap.ts";
+import { startOf } from "./core/plan-ledger.ts";
 import type { Ledger, RunRow, WaitRow } from "./core/plan.ts";
 import { encodeRequested, parseRequested } from "./core/requeue.ts";
 
@@ -53,6 +55,9 @@ export type IssueRow = {
   refine_lane: RefineLane | null;
   unreadable_since: number | null;
   owner_hold: OwnerHold | null;
+  remaining: string | null;
+  started_body: string | null;
+  started_labels: string | null;
 };
 
 type RunTableRow = {
@@ -114,7 +119,7 @@ function createPlanTables(sql: PlanSql): void {
     -- run_floor: 台帳を作った時に、その Issue で前に使っていた回の番号（起動する回をこれより上にする）。
     -- turn・waiting_since・passed: 関門で数える番（待ちの順は、待ちに入った時刻を持つ。#125 と同じ決め方）。
     -- labels_key・labels_seq・ready_key: 送ったばかりの書き込み（同じ書き込みを 2 度送らない）。status_key は使わない（前の版の列）。
-    -- mode_add: 整えの回の終わり（/done の refined・refined-interactive）で 1 度だけ書くラベル（進め方の next:implement か next:human。
+    -- mode_add: 整えか調査の回の終わり（/done の refined・refined-interactive・researched）で 1 度だけ書くラベル（進め方の next:implement か next:human。
     -- カンマでつなぐ。前の名前の値も読める。書き終えるか、今の姿にあれば、そのラベルを消す。Issue #353）
     CREATE TABLE IF NOT EXISTS plan_issues (
       issue INTEGER PRIMARY KEY,
@@ -176,7 +181,7 @@ const PLAN_COLUMNS: readonly (readonly [name: string, type: string])[] = [
   ["conflict_rechecks", "INTEGER NOT NULL DEFAULT 0"],
   // update_key: オーケストレーターが最後に土台の取り込みを頼んだ PR・頭の commit・時刻（core/requeue.ts。消さない）
   ["update_key", "TEXT"],
-  // note_run: refined-interactive を受けた回（決まった文のコメントを 1 回書くまで残す）
+  // note_run: refined-interactive か researched を受けた回（決まった文のコメントを 1 回書くまで残す）
   ["note_run", "INTEGER"],
   // queue_rank: 関門の待ちの並びの順（core/plan.ts の Plan.rank）。前の版の行は NULL（core/gate.ts の UNRANKED として数える）
   ["queue_rank", "INTEGER"],
@@ -196,7 +201,7 @@ const HOLD_COLUMNS: readonly (readonly [name: string, type: string])[] = [
   ["assessed_at", "INTEGER"],
   // assess_labels: 確定した見立てのうち、まだ書き終えていないもの（カンマでつなぐ。書き終えるか、今の姿がそろえば消す）
   ["assess_labels", "TEXT"],
-  // handed_back: 整えの回が付けた next:human が、付いたままか（core/label-of.ts の HandedBack）
+  // handed_back: 整えか調査の回が付けた next:human が、付いたままか（core/label-of.ts の HandedBack）
   ["handed_back", "TEXT"],
   // refine_lane: リファインメントの枠の列。動いている回は、起動したときの列のまま（plan-refine.ts の laneKept）
   ["refine_lane", "TEXT"],
@@ -206,6 +211,12 @@ const HOLD_COLUMNS: readonly (readonly [name: string, type: string])[] = [
   ["owner_hold", "TEXT"],
   // touch_full: touch が、頭 touch_sha の変更ファイルの全部か（core/overlap.ts の TouchRecord.full）。前の版の行は NULL（分からない）
   ["touch_full", "INTEGER"],
+  // remaining: 分けた PR の、同じ Issue で続ける分（flow/core/remaining.ts の Remaining の JSON。無い・形が合わなければ NULL）
+  ["remaining", "TEXT"],
+  // started_body・started_labels: 実装を始めたときの Issue の本文とラベル（JSON の配列）。残りを続けてよいかを決めるとき、
+  // 「目的」「受入条件」と危険度・手間が変わっていないかを比べる（core/continue.ts の ContinueFacts.started）
+  ["started_body", "TEXT"],
+  ["started_labels", "TEXT"],
 ];
 
 function addColumns(
@@ -503,6 +514,43 @@ export function saveLedger(sql: PlanSql, ledger: Ledger): void {
     "UPDATE plan_issues SET closed_at = ?, update_key = COALESCE(?, update_key) WHERE issue = ?",
     ledger.closedAt,
     encodeRequested(ledger.updateRequested),
+    issue,
+  );
+}
+
+/** 起動した直後に、始めたときの控えを置く。前の PR の残りは、新しい PR を作る回には引き継がない */
+export function noteStart(
+  sql: PlanSql,
+  ledger: Ledger,
+  fired: { job: Job } | undefined,
+  seen: { body?: string | null; labels: readonly string[] },
+): void {
+  if (fired === undefined) return;
+  const start = startOf(ledger);
+  if (start.opens || fired.job === "implement") {
+    sql.exec("UPDATE plan_issues SET remaining = NULL WHERE issue = ?", ledger.issue);
+  }
+  if (start.opens || start.implements) {
+    sql.exec(
+      "UPDATE plan_issues SET started_body = ?, started_labels = ? WHERE issue = ?",
+      start.implements ? (seen.body ?? null) : null,
+      start.implements ? JSON.stringify(seen.labels) : null,
+      ledger.issue,
+    );
+  }
+}
+
+/** 受けた終わりの残りを置く。直しの回が何も送らなければ、実装の回が送った残りのまま */
+export function noteRemaining(
+  sql: PlanSql,
+  issue: number,
+  outcome: DoneOutcome,
+  remaining: Remaining | null | undefined,
+): void {
+  if (remaining === undefined && outcome !== "pr-created") return;
+  sql.exec(
+    "UPDATE plan_issues SET remaining = ? WHERE issue = ?",
+    remaining ? JSON.stringify(remaining) : null,
     issue,
   );
 }

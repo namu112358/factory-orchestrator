@@ -49,6 +49,7 @@ import type {
 } from "../../../src/github/core/approval-check.ts";
 import type { ApprovalRecallRequest } from "../../../src/github/core/approval-recall.ts";
 import type { UnblockedRequest } from "../../../src/github/core/dependencies-event.ts";
+import type { DependentsRequest } from "../../../src/github/core/dependents.ts";
 import type { EvidenceCheckRequest } from "../../../src/github/core/evidence-check.ts";
 import type { MainCiRequest } from "../../../src/github/core/main-ci-request.ts";
 import type {
@@ -64,6 +65,7 @@ import {
   type ReconcileResult,
 } from "../../../src/reconcile/reconcile.ts";
 import { handleOtlpLogs, type OtlpEnv } from "../../../src/telemetry/otlp.ts";
+import { handleState } from "../../../src/telemetry/state.ts";
 import { FakeFire } from "./fake-fire.ts";
 import { FAKE_REPOSITORY, FakeGithub } from "./fake-github.ts";
 import { iso, sign, T0 } from "./inputs.ts";
@@ -146,6 +148,7 @@ export class Factory {
     | ApprovalRecallRequest
     | ProposalCheckRequest
     | UnblockedRequest
+    | DependentsRequest
   >[] = [];
   /** 本物では syncQueue と同じキュー（受け手も同じ handleGithubSyncBatch） */
   readonly readyQueue: Queued<ReadyRequest>[] = [];
@@ -291,6 +294,7 @@ export class Factory {
             | ApprovalRecallRequest
             | ProposalCheckRequest
             | UnblockedRequest
+            | DependentsRequest
           >
         >,
       ) =>
@@ -510,6 +514,13 @@ export class Factory {
     });
     const deps = { fetch: this.github.fetch, now: () => Date.now() };
     return (await handleDone(request, this.workerEnv(), deps)).status;
+  }
+
+  async state<T>(): Promise<T> {
+    const headers = { authorization: `Bearer ${env.STATE_READ_KEY}` };
+    const request = new Request("https://worker.example/state", { headers });
+    const response = await handleState(request, this.workerEnv());
+    return response.json<T>();
   }
 
   /** src/index.ts の scheduled と同じ順: 渡し直し → 突き合わせ → 記録 */

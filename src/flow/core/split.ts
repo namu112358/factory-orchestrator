@@ -66,6 +66,9 @@ export type SplitChild = SplitPlan["children"][number];
 /** 人のログインと重ならない、自動で認めた印（issue_splits の approved_by と、頼みの login） */
 export const AUTO_APPROVER = "(auto)";
 
+/** 承認を待たない案が、自動で分かれるのを待つ長さ。過ぎたら、人が答えて次の回に移ったか、失敗したと見る */
+export const AUTO_SPLIT_WAIT_MS = 5 * 60_000;
+
 /** 承認を待たずに分ける理由。scope: 危険度と手間が自動の範囲・wide: 範囲の外だが、設定「レビューする対象」の段で待たない（core/auto-stage.ts） */
 export type AutoReason = "scope" | "wide";
 
@@ -139,7 +142,7 @@ export const splitSeed = (issue: number, run: number, plan: SplitPlan): string =
 const PLAN_ID = /^[0-9a-f]{12}$/u;
 const APPROVAL = /^\/split ([0-9a-f]{12})$/u;
 
-const PlanIdSchema = v.pipe(v.string(), v.regex(PLAN_ID));
+export const PlanIdSchema = v.pipe(v.string(), v.regex(PLAN_ID));
 
 /** 認めるコメントなら、認めた案の番号。ほかの文があるコメントは、直してほしい点を書いた答えとして扱う */
 export const approvedPlan = (body: string): string | null =>
@@ -303,6 +306,24 @@ export type SplitRequest = v.InferOutput<typeof SplitRequestSchema>;
 
 export const isSplitRequest = (x: unknown): x is SplitRequest => v.is(SplitRequestSchema, x);
 
+/** 管理画面が頼みを置いてから、本体の Worker が受けるまでの期限 */
+export const SPLIT_APPROVAL_START_MS = 60_000;
+
+/**
+ * 管理画面から認めた頼みの進み（D1 の split_approvals の result）。requested: 分ける頼みを積んだ（作れたかは issue_splits で見る）・
+ * finished: もう分け終えていた・stale: 画面に出ていた案が、いちばん新しい案でない・permission-unknown: 権限を GitHub に聞けなかった
+ */
+export type SplitApprovalResult =
+  | "queued"
+  | "running"
+  | "requested"
+  | "finished"
+  | "stale"
+  | "no-permission"
+  | "permission-unknown"
+  | "not-live"
+  | "failed";
+
 /** 記録のコメントの頭。案に 1 つなので、認めた人（by）が違っても同じものと見る */
 export const approvalMarker = (issue: number, id: string): string =>
   `<!-- routines-metrics:split-approved issue=${issue} plan=${id} by=`;
@@ -313,6 +334,10 @@ export const approvalComment = (issue: number, id: string, login: string): strin
     `${approvalMarker(issue, id)}${login} -->`,
     `\`${login}\` さんが、分割の案 \`${id}\` を管理画面で認めました。この案のとおりに分けます。`,
   ].join("\n");
+
+/** 記録のコメントの 1 行めにある、認めた人。読めなければ null */
+export const recordedApprover = (body: string): string | null =>
+  /^<!-- routines-metrics:split-approved [^\r\n]* by=([^\s]+) -->/u.exec(body)?.[1] ?? null;
 
 /**
  * 前提を結び終えた子に付ける、着手の合図。合図の無い Issue を自動で拾わないリポジトリでも始めるため。実装の合図にしないのは、

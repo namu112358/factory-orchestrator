@@ -26,7 +26,7 @@ export const attendedCounts = (seen: AttendedSeen, now: number): boolean =>
  * 重なっても着手を待たせない場所。衝突が少なく、文書の食い違いは直しで戻せる（数字と理由は docs/design/director.md の
  * 「触るファイルが重なる仕事」）。空にすれば、どの重なりでも待たせる
  */
-const LIGHT_PLACES: readonly string[] = ["docs/design/"];
+const LIGHT_PLACES: readonly string[] = ["docs/design/", "docs/layout.md"];
 
 /** `/` で終わるものはディレクトリとして、その下を全部触るとみなす */
 function touches(a: string, b: string): boolean {
@@ -38,7 +38,8 @@ function touches(a: string, b: string): boolean {
 /** 重なる 2 つの一方は、もう一方の頭と同じなので、長いほうが狭い（実際に重なる場所） */
 const narrower = (a: string, b: string): string => (a.length >= b.length ? a : b);
 
-const isLight = (path: string): boolean => LIGHT_PLACES.some((place) => path.startsWith(place));
+const isLight = (path: string): boolean =>
+  LIGHT_PLACES.some((place) => path === place || (place.endsWith("/") && path.startsWith(place)));
 
 /**
  * 番人のファイル（末尾の `/` は外す）。`.github/CODEOWNERS` との一致は test/core/overlap.test.ts が確かめる。衝突を直すと承認の

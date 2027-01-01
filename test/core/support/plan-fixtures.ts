@@ -131,7 +131,7 @@ export function afterWrites(o: Observed, p: Plan): Observed {
   return { ...o, labels, pull: ready && o.pull ? { ...o.pull, draft: false } : o.pull };
 }
 
-/** 起動と、ラベルの書き込みを終えた時刻も、now にする */
+/** 起動と、ラベルを書き終えた時刻も、now にする。自動で解いた行のラベルは、本番と同じに、解いた後で外し終える */
 export function afterLedger(l: Ledger, p: Plan, now: number): Ledger {
   const next = applyPlan(l, p.actions, now);
   return {
@@ -140,7 +140,7 @@ export function afterLedger(l: Ledger, p: Plan, now: number): Ledger {
     waits: next.waits.map((w) => ({
       ...w,
       labelWrittenAt: w.labelWrittenAt ?? now,
-      labelClearedAt: w.labelClearedAt ?? w.releasedAt,
+      labelClearedAt: w.labelClearedAt ?? (w.releasedAt === null ? null : now + 1),
     })),
   };
 }

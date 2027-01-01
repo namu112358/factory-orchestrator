@@ -8,6 +8,7 @@ import {
   approvalRecallRequestOf,
 } from "../github/core/approval-recall.ts";
 import { UNBLOCKED_DELAY_SECONDS, unblockedRequestOf } from "../github/core/dependencies-event.ts";
+import { dependentsRequestOf } from "../github/core/dependents.ts";
 import {
   EVIDENCE_CHECK_DELAY_SECONDS,
   evidenceCheckRequestOf,
@@ -49,6 +50,7 @@ import {
   usesTrunkMergeProtection,
 } from "../repository/repository.ts";
 import { directorOf, lookupScope } from "../repository/scope.ts";
+import { askChecksPassed } from "./checks-passed.ts";
 import { writesCheckDirectly } from "./core/checks.ts";
 import { keyReason, type RejectReason } from "./core/rejection.ts";
 import { parseSignal, signalToTurnEvent, type Signal } from "./core/signal.ts";
@@ -203,7 +205,7 @@ function storedAnswer(done: { duplicate: boolean; keep: boolean; deferred: boole
  * POST /github: 署名が合えば、出来事の残す項目だけを D1 に入れる。
  * 署名が合わなければ 401 で、何も入れない。同じ配送の ID は、2 回めは入れずに 200 を返す。
  * 番の出来事に直せるもの・PR の事実は、オーケストレーターへ直に渡す（重複はオーケストレーターが配送の ID で捨てる）。見直しが読まないチェックは渡さず、
- * その記録（check_results）も github_events と同じ batch で書く（core/checks.ts）。draft の PR の見直しの合図だけは渡す（signalDraftCheck。commit status も同じで、signalDraftStatus）。
+ * その記録（check_results）も github_events と同じ batch で書く（core/checks.ts）。開いている PR の見直しの合図だけは渡す（signalDraftCheck。commit status も同じで、signalDraftStatus）。
  * 送り手（sender）では捨てない（人もオーケストレーターも同じアカウントで動く。出来事はオーケストレーターの見直しの合図にするだけ）。
  * 受け口で決まる捨てる理由（src/github/core/github.ts の ignoredReason）は、
  * `ignored` に残す（`own` は残さない。NULL）。
@@ -250,6 +252,7 @@ export async function handleGithub(
   await askApprovalCheck(env, event, payload, delivery);
   await askPullRisk(opened);
   await askProtectionsCheck(env, event, payload, delivery);
+  await askChecksPassed(opened);
   const delivered = { event, payload, delivery, receivedAt };
   const isWriter = (login: string) => askWriter(env, login, fetcher, permissionTimeoutMs);
   await keepFindings(env, delivered, isWriter);
@@ -404,7 +407,7 @@ const delayed = (body: object | null, delaySeconds: number): MessageSendRequest[
 const threadsRequestOf = ({ env, event, payload }: OpenedEvent) =>
   judgesReviewThreads(env) ? reviewThreadsRequestOf(event, payload, namingOf(env)) : null;
 
-/** 作った側の続きの操作（証拠の置き直し・担当者を足す・返信の後の push）か、GitHub の数の計算し直し（外した前提）を待ってから確かめる頼み */
+/** 作った側の続きの操作（証拠の置き直し・担当者を足す・返信の後の push）か、GitHub の数の計算し直し（外した・閉じた前提）を待ってから確かめる頼み */
 function followUpsOf(opened: OpenedEvent): MessageSendRequest[] {
   const { event, payload } = opened;
   return [
@@ -413,10 +416,11 @@ function followUpsOf(opened: OpenedEvent): MessageSendRequest[] {
     ...delayed(pullAssigneeRequestOf(event, payload), PULL_ASSIGNEE_DELAY_SECONDS),
     ...delayed(threadsRequestOf(opened), REVIEW_THREADS_DELAY_SECONDS),
     ...delayed(unblockedRequestOf(event, payload), UNBLOCKED_DELAY_SECONDS),
+    ...delayed(dependentsRequestOf(event, payload), UNBLOCKED_DELAY_SECONDS),
   ];
 }
 
-/** 積めなくても受け口は落とさない（承認の外し直しは次の push か開き直しで、証拠の印は次の push か Ready で、担当者は毎時の突き合わせで、判定の要るスレッドは次の返信か push か検査の終わりで、また積む。前提の外れた Issue は毎時の突き合わせが拾う） */
+/** 積めなくても受け口は落とさない（承認の外し直しは次の push か開き直しで、証拠の印は次の push か Ready で、担当者は毎時の突き合わせで、判定の要るスレッドは次の返信か push か検査の終わりで、また積む。前提の外れた・閉じた Issue は毎時の突き合わせが拾う） */
 async function askFollowUps(opened: OpenedEvent): Promise<void> {
   const requests = followUpsOf(opened);
   if (requests.length === 0) return;
@@ -424,7 +428,7 @@ async function askFollowUps(opened: OpenedEvent): Promise<void> {
     await opened.env.GITHUB_SYNC_QUEUE.sendBatch(requests);
   } catch (error) {
     console.error(
-      "承認の外し直し・証拠の印・担当者・判定の要るスレッド・前提の外れた Issue の確かめを積めませんでした",
+      "承認の外し直し・証拠の印・担当者・判定の要るスレッド・前提の外れた・閉じた Issue の確かめを積めませんでした",
       opened.delivery,
       requests,
       error,

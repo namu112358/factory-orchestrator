@@ -20,12 +20,12 @@ import type { Owners } from "../../dispatch/core/slot.ts";
  *    自動で拾ってよい Issue（flow/core/triage.ts）は、リファインメントの待ちにする。オーケストレーターが着手した後で合図が足りなければ人待ち
  *    （足りないものを 1 回だけ知らせる）。どれも無ければ人が進めている。
  *
- * 整えの回が終わった直後は、自動で 1 度だけ付けるラベル（options.adding）を、今の姿に付いたものとして決める（書き終える前の見直しでも、
+ * 整えか調査の回が終わった直後は、自動で 1 度だけ付けるラベル（options.adding）を、今の姿に付いたものとして決める（書き終える前の見直しでも、
  * 整えの後の待ちに進む）。
  *
  * オーケストレーターが出す人待ちは、同じ理由・回・頭の commit で人が解いたものを、出し直さない。原因がもう今の姿に無ければ出さない。
  * 同じ頭の commit に、直しを 2 度頼まない（例外は、違う理由で頼んだ回と、blocked で止まって人が答えた回。reassess.ts の covers・holdsHead）。
- * GitHub の時刻と Worker の時計は比べない（例外は、開き直した PR の見分け。pullPhase）。
+ * GitHub の時刻と Worker の時計は比べない（例外は、開き直した PR の見分け（pullPhase）と、Ready の後のチェックの期限（reviewWait））。
  */
 import { JOB_DEF, WAIT_DEF } from "../../flow/core/flow.ts";
 import { LABELS, type LabelFlags, labelFlags } from "../../flow/core/labels.ts";
@@ -62,6 +62,7 @@ import {
 import {
   checksOver,
   failingOf,
+  green,
   halted,
   headChanged,
   noLongerPassing,
@@ -235,7 +236,7 @@ export type Plan = {
 };
 
 /**
- * room: 関門に空きがあるか（待ちなら起動する）。adding: この見直しで書き足すラベル（整えの回の終わりの進め方。
+ * room: 関門に空きがあるか（待ちなら起動する）。adding: この見直しで書き足すラベル（整えか調査の回の終わりの進め方。
  * next:implement か next:human）。付いたものとして決める
  */
 export type PlanOptions = {
@@ -668,6 +669,7 @@ function reviewWait({
   const lastMove =
     max(
       headSeenAt,
+      pull.checksMovedAt, // 古い頭で流れ始めたチェックを、すぐ期限切れにしない
       ...onHead.flatMap((r) => [r.requestedAt, r.claimedAt, r.endedAt]),
       ...waits.map((w) => w.releasedAt),
     ) ?? now;
@@ -698,7 +700,7 @@ function pullPhase(
   // いなければ、Approve 待ちにせず人待ちにする。headSeenAt は Worker の時計、reopenedAt は GitHub の時刻なので、
   // ここだけは 2 つの時計を比べる（ずれは秒の単位。開き直しの前後に頭を替えた直後だけ、見分けを誤りうる）
   const reopened = pull.reopenedAt !== null && headSeenAt <= pull.reopenedAt;
-  const settled = passed(pull) ? approvePhase(reopened, head, raise) : null;
+  const settled = green(pull) ? approvePhase(reopened, head, raise) : null;
   const decided = halt ?? fix ?? settled;
   if (decided) return decided;
   return reviewWait({ runs, waits, pull, headSeenAt, now, raise });
@@ -745,7 +747,7 @@ export function plan(ledger: Ledger, obs: Observed, now: number, options: PlanOp
   const derived = derive(ledger, seen, now, autoPick(options, obs));
   const all = requeued(attendedStep(derived, seen, ledger, now), ledger, obs, now);
   // 止めた待ちは job を持たないので、起動せず、関門の枠も取らない。前提が閉じても、この Issue の出来事は届かないので、
-  // 毎時の突き合わせが合図のラベルを見て見直しに積む（前提を外したときは、その出来事で見直す。src/github/core/dependencies-event.ts）
+  // src/dispatch/dependents.ts が見直しに積む（前提を外したときは src/github/core/dependencies-event.ts）。取りこぼしは毎時の突き合わせが拾う
   const blockedBy = blockedStart(all.job, obs.blockedBy);
   // 実装しない種類も同じく job を持たせない。ラベルは書き換えず、人が種類か合図を外すまで止めておく
   const excluded = excludedStart(all.job, seen.labels);

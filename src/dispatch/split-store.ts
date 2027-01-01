@@ -89,12 +89,17 @@ export class SplitStore {
     );
   }
 
-  async approvalCommented(id: string, commentId: number): Promise<void> {
+  /** 記録の番号と、そこに書いた人を一緒に残す。分けて残すと、間で落ちたとき、次に認めた人が、記録と違うまま認めた人になる */
+  async approvalCommented(id: string, commentId: number, login: string, now: number) {
     await this.run(
-      `UPDATE issue_splits SET approval_comment_id = ?4
+      `UPDATE issue_splits SET approval_comment_id = ?4,
+         approved_by = CASE WHEN approved_at IS NULL THEN ?5 ELSE approved_by END,
+         approved_at = coalesce(approved_at, ?6)
        WHERE repository = ?1 AND issue = ?2 AND plan_id = ?3`,
       id,
       commentId,
+      login,
+      now,
     );
   }
 

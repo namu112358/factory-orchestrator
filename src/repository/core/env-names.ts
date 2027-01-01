@@ -332,6 +332,13 @@ export const ENV_NAMES: readonly EnvName[] = [
   },
   { name: "LOCAL_CI_MODE", kind: "var", need: "optional", use: "off/observe", perRepository: true },
   {
+    name: "SELF_REVIEW_LIMIT",
+    kind: "var",
+    need: "optional",
+    use: "書いた本人の自己レビューを、何回たまるまでするか（無ければしない。380 まで）",
+    perRepository: true,
+  },
+  {
     name: "PROTECTED_PATHS",
     kind: "var",
     need: "optional",
@@ -372,7 +379,7 @@ export const ENV_NAMES: readonly EnvName[] = [
     name: "AUTO_START_PER_DAY",
     kind: "var",
     need: "optional",
-    use: "1 日に自動で始める数の上限（まだ件数は止めない。止めるのは Issue #2051 から）。MERGE_MODE が high-risk/irreversible で、1 以上の整数があれば、自動の範囲の外の分割も承認を待たない（台帳の行だけを読む）",
+    use: "1 日に自動で始める数の上限。MERGE_MODE が high-risk/irreversible で、1 以上の整数があれば、合図の無い Issue も拾い、自動の範囲の外の分割も承認を待たない（台帳の行だけを読む）",
     perRepository: true,
   },
   {

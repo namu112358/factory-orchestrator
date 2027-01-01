@@ -27,8 +27,8 @@ const eventShape = record({
 
 type Repository = v.InferOutput<typeof eventShape>["repository"];
 
-/** `repository_url` は、名前（`/repos/<owner>/<repo>`）の形と、GitHub の文書の例にある ID（`/repositories/<id>`）の形がある */
-function isOwnUrl(url: string | null, { id: own, full_name: name }: Repository): boolean {
+/** Issue の `repository_url` が、このリポジトリを指すか。名前（`/repos/<owner>/<repo>`）の形と、GitHub の文書の例にある ID（`/repositories/<id>`）の形がある */
+export function isOwnUrl(url: string | null, { id: own, full_name: name }: Repository): boolean {
   if (url === null) return false;
   const path = url.toLowerCase();
   if (name !== null && path.endsWith(`/repos/${name.toLowerCase()}`)) return true;
