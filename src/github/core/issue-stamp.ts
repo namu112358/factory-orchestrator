@@ -20,10 +20,11 @@ const numberShape = record({ number: id, pull_request: v.optional(v.unknown()) }
  */
 export function issueStamp(json: unknown): string | null {
   const r = read(stampShape, json);
-  const blocked = read(dependenciesShape, r?.issue_dependencies_summary)?.blocked_by ?? null;
-  if (r === null || r.updated_at === null || blocked === null) return null;
+  if (r === null) return null;
+  const blocked = read(dependenciesShape, r.issue_dependencies_summary)?.blocked_by ?? null;
   const labels = r.labels.map((l) => l?.name ?? null).filter(present);
-  return JSON.stringify([r.updated_at, labels.toSorted(byCodeUnit), blocked]);
+  const compared = [r.updated_at, labels.toSorted(byCodeUnit), blocked];
+  return compared.includes(null) ? null : JSON.stringify(compared);
 }
 
 /** 開いている Issue の一覧から、台帳と比べるもの。stamps は [番号, 印]、pulls は一覧にある開いた PR */
