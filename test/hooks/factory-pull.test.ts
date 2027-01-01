@@ -16,14 +16,17 @@ import * as guard from "../../.claude/hooks/factory-pull/scripts/guard.mjs";
 // @ts-expect-error: 同上
 import { openPull } from "../../.claude/hooks/factory-pull/scripts/open-pull.mjs";
 
-const { refusal, USE_GH_MARK } = guard;
+const { refusal } = guard;
 const GUARD = fileURLToPath(
   new URL("../../.claude/hooks/factory-pull/scripts/guard.mjs", import.meta.url),
 );
+const HOOKS = new URL("../../.claude/hooks/factory-pull/hooks/hooks.json", import.meta.url);
 const bash = (command: string) => ({ tool_name: "Bash", tool_input: { command } });
+const MCP_PULL = "mcp__github__create_pull_request";
+const mcp = (tool_input: object, tool_name = MCP_PULL) => ({ tool_name, tool_input });
 /** 作る先。名指しは owner/name、場所はパス、読めなければ "?"、作らなければ null */
 function pullAt(command: string): string | null {
-  const found = findPull(command, "/work", USE_GH_MARK);
+  const found = findPull(command, "/work");
   return found === null ? null : (found.name ?? found.dir ?? "?");
 }
 const createsPull = (command: string) => pullAt(command) !== null;
@@ -177,6 +180,64 @@ describe("案内", () => {
     assert.equal(await at('gh pr create -R "$R"', "git@github.com:o/here.git"), null);
   });
 
+  it("GitHub の MCP の PR 作りも、渡された owner と repo で gh と同じに判定する", async () => {
+    const at = (input: object, status = 200, installed = true) => {
+      const urls: string[] = [];
+      const fetch = (url: string) => {
+        urls.push(url);
+        return Promise.resolve(Response.json({ installed }, { status }));
+      };
+      return refusal(input, { env, claimed: false, fetch }).then((reason: string | null) => ({
+        reason,
+        urls,
+      }));
+    };
+    const pull = mcp({ owner: "o", repo: "r", title: "題", head: "work", base: "main" });
+    const { reason, urls } = await at(pull);
+    assert.match(reason ?? "", /scripts\/open-pull\.mjs/u);
+    assert.deepEqual(urls, ["https://worker.example/r/o/r/installed"]);
+    assert.equal((await at(pull, 200, false)).reason, null);
+    assert.equal((await at(pull, 404)).reason, null);
+    assert.match((await at(pull, 503)).reason ?? "", /時間をおいて/u);
+    const silent = { reason: null, urls: [] };
+    for (const input of [
+      mcp({ repo: "r" }),
+      mcp({ owner: "o", repo: "" }),
+      mcp({ owner: "o", repo: "r/../x" }),
+      mcp({ owner: "o", repo: "r" }, "mcp__github__list_pull_requests"),
+    ])
+      assert.deepEqual(await at(input), silent, JSON.stringify(input));
+  });
+
+  it("matcher は、どの名前のコネクタでも PR を作る道具だけに当たる", () => {
+    const { hooks } = JSON.parse(readFileSync(HOOKS, "utf8")) as {
+      hooks: { PreToolUse: { matcher: string; hooks: { command: string }[] }[] };
+    };
+    const matchers = hooks.PreToolUse.filter((group) =>
+      group.hooks.some((hook) => hook.command.includes("guard.mjs")),
+    ).map((group) => group.matcher);
+    assert.deepEqual(matchers, ["Bash", "^mcp__.*__create_pull_request$"]);
+    const matcher = new RegExp(matchers[1] ?? "", "u");
+    for (const name of [MCP_PULL, "mcp__claude_ai_GitHub__create_pull_request"])
+      assert.ok(matcher.test(name), name);
+    for (const name of ["create_pull_request_with_copilot", "pull_request_read"])
+      assert.equal(matcher.test(`mcp__github__${name}`), false, name);
+  });
+
+  it("Worker に届かない・時間切れ・5xx なら、PR 作りだけを断り、流し直させる", async () => {
+    const failures = [
+      () => Promise.reject(new TypeError("fetch failed")),
+      () => Promise.reject(new DOMException("timeout", "TimeoutError")),
+      () => Promise.resolve(new Response("", { status: 500 })),
+    ];
+    for (const fetch of failures) {
+      const place = { env, claimed: false, fetch };
+      assert.match(await refusal(bash("gh pr create -R o/r"), place), /時間をおいて.*流し直す/u);
+      assert.equal(await refusal(bash("gh pr view 1 -R o/r"), place), null);
+      assert.equal(await refusal(bash("git push"), place), null);
+    }
+  });
+
   it("環境の URL にリポジトリの頭まで入っていても、作る先のリポジトリを聞く", async () => {
     const url = "https://worker.example/r/x/y/";
     const { reason, urls } = await asked({ env: { FACTORY_WORKER_URL: url } });
@@ -203,19 +264,21 @@ describe("フックとして流す", () => {
   });
   after(() => server.close());
 
-  const run = async (command: string, claim = join(scratch(), "none.json")) => {
+  const run = async (from: string | object, claim = join(scratch(), "none.json")) => {
+    const input = typeof from === "string" ? bash(from) : from;
     const child = spawn(process.execPath, [GUARD], {
       env: { ...process.env, FACTORY_WORKER_URL: worker, FACTORY_CLAIM_FILE: claim },
       stdio: ["pipe", "ignore", "ignore"],
     });
-    child.stdin.end(JSON.stringify(bash(command)));
+    child.stdin.end(JSON.stringify(input));
     const [code] = await once(child, "exit");
     return code as number;
   };
 
-  it("終了コード 2 で断り、確かめられなければ通す", async () => {
+  it("終了コード 2 で断り、入っているかを聞けなくても PR 作りだけは断る", async () => {
     assert.equal(await run("gh pr create -R o/r"), 2);
-    assert.equal(await run("gh pr create -R o/broken"), 0);
+    assert.equal(await run("gh pr create -R o/broken"), 2);
+    assert.equal(await run(mcp({ owner: "o", repo: "r" })), 2);
     assert.equal(await run("git status"), 0);
   });
 
@@ -281,7 +344,7 @@ describe("PR を頼む", () => {
     assert.deepEqual([code, sent.length], [0, 2]);
   });
 
-  it("gh で作ってよい失敗（3）と、作ってはいけない失敗（1）を分ける", async () => {
+  it("直せる失敗（1）・この環境では作れない（3）・入っていない（4）を分ける", async () => {
     for (const [status, text, code] of [
       [400, "bad-shape", 1],
       [409, "held-by-ai", 1],
@@ -314,19 +377,30 @@ describe("PR を頼む", () => {
     assert.equal(unknown.code, 4);
   });
 
-  it("clone を読めなければ、gh で作れるようにする", async () => {
+  it("clone を読めなければ、この環境では作れないと答える", async () => {
     assert.equal((await ask([[200, "{}"]], { clone: false })).code, 3);
   });
 
-  it("gh で作ってよいときは、フックを通る形を答える", async () => {
-    const { text } = await ask([[401, ""]]);
-    assert.ok(text.includes(`${USE_GH_MARK} gh pr create`));
-    assert.equal(createsPull(`cd app && ${USE_GH_MARK} gh pr create --fill`), false);
-    assert.equal(createsPull(`${USE_GH_MARK} gh api repos/o/r/pulls -f title=x`), false);
-    assert.equal((await ask([[409, "held-by-ai"]])).text.includes(USE_GH_MARK), false);
+  it("作れなければ、理由と次にすることを答え、gh で作らせない", async () => {
+    const unset = await ask([], { env: {} });
+    assert.match(unset.text, /FACTORY_WORKER_URL.*が無い\n/u);
+    for (const { text } of [
+      unset,
+      await ask([[401, "bad-key"]]),
+      await ask([[409, "held-by-ai"]]),
+      await ask([[502, "director-unavailable"]]),
+      await ask([[502, "pr-create-failed"]]),
+    ])
+      assert.match(text, /gh や GitHub のコネクタで(?:は作らない|も作らず).*頼んだ人に伝える/u);
+    assert.match((await ask([[401, "bad-key"]])).text, /^HTTP 401: bad-key\n/u);
+    assert.match((await ask([[400, "bad-shape"]])).text, /^HTTP 400: bad-shape\n.*直して流し直す/u);
   });
 
-  it("Worker が答えなければ、時間で諦めて gh で作れるようにする", async () => {
+  it("前の版の、gh を通す印を付けても見つける", () => {
+    assert.equal(createsPull("cd app && FACTORY_PULL_USE_GH=1 gh pr create --fill"), true);
+  });
+
+  it("Worker が答えなければ、時間で諦めて、次にすることを答える", async () => {
     const file = join(scratch(), "body.md");
     writeFileSync(file, "本文");
     let signal: unknown;
@@ -339,6 +413,7 @@ describe("PR を頼む", () => {
     });
     assert.ok(signal instanceof AbortSignal);
     assert.equal(result.code, 3);
+    assert.match(result.text, /届かない.*\n.*頼んだ人に伝える/u);
   });
 
   it("本文のファイルが無ければ、直させる", async () => {

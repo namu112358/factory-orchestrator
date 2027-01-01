@@ -36,8 +36,18 @@ type Input = {
   remote: string;
 };
 
-const NOT_SET =
-  "FACTORY_WORKER_URL か CLAUDE_CODE_SESSION_ID が無いので、bot の名前で作れません。gh で draft のまま作り、そのことと、人の名義の PR はマージできないこと（docs/runbooks/setup.md）を、PR を頼んだ人に伝えます。";
+const NOT_SET = "FACTORY_WORKER_URL か CLAUDE_CODE_SESSION_ID が無いので、bot の名前で作れません。";
+
+const TELL =
+  "人の名義の PR は main に入らないので、gh や GitHub のコネクタでは作りません。ブランチは残し、この理由と、直ったら同じコマンドを流し直せることを、PR を頼んだ人に伝えます。";
+const FIX = "渡した値の誤りです。直して流し直します。";
+const RETRY = `一時的な失敗のことがあるので、2 回まで流し直します（PR は重なりません）。それでも続くなら: ${TELL}`;
+
+/** 断られたときに、次にすること */
+function nextOf(status: number): string {
+  if (status === 400) return FIX;
+  return status === 502 ? RETRY : TELL;
+}
 
 /** 送り先と本文。値が足りなければ理由の文 */
 export function callOf(input: Input, env: Record<string, string | undefined>): Call | string {
@@ -55,12 +65,17 @@ export async function openPull(
   const { title, base, "body-file": file } = values;
   if (title === undefined || file === undefined) throw new Error(USAGE);
   const head = ports.git("symbolic-ref", "--short", "HEAD");
-  // push 忘れも Worker の答えは 502 で、gh に倒す理由と見分けられないので、先に確かめる
+  // push 忘れも Worker の答えは 502 で、ほかの失敗と見分けられないので、先に確かめる
   if (ports.git("ls-remote", "origin", `refs/heads/${head}`) === "")
     throw new Error(`${head} が origin にありません。push してから流し直します`);
   const body = readInside(file, tempDir(env));
   const remote = ports.git("remote", "get-url", "origin");
-  return await sendCall(callOf({ title, body, head, base, remote }, env), ports);
+  const call = callOf({ title, body, head, base, remote }, env);
+  if (typeof call === "string") throw new Error(`${call}\n${TELL}`);
+  const sent = await sendCall(call, ports).catch((error: unknown) => {
+    throw new Error(`Worker に届きません（${String(error)}）\n${RETRY}`);
+  });
+  return sent.ok ? sent : { ...sent, answer: `${sent.answer}\n${nextOf(sent.status)}` };
 }
 
 if (process.argv[1] && realpathSync(resolve(process.argv[1])) === import.meta.filename) {

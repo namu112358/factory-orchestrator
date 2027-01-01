@@ -86,7 +86,7 @@ describe("流す", () => {
   it("本文のファイルと今のブランチを送り、答えを返す", async () => {
     const p = ports();
     const sent = await openPull([...args(), "--base", "someone/lower"], env, p);
-    assert.deepEqual(sent, { ok: true, answer: "answer" });
+    assert.deepEqual(sent, { ok: true, status: 200, answer: "answer" });
     assert.deepEqual(p.asked, [
       {
         url: "https://worker.example/r/o/r/pull",
@@ -99,8 +99,25 @@ describe("流す", () => {
         },
       },
     ]);
-    const refused = await openPull(args(), env, ports({ status: 502 }));
-    assert.deepEqual(refused, { ok: false, answer: "HTTP 502: answer" });
+  });
+
+  it("作れなければ、理由の後に次にすることを出し、gh で作らせない", async () => {
+    for (const [status, next] of [
+      [400, /直して流し直します/u],
+      [401, /頼んだ人に伝えます/u],
+      [409, /頼んだ人に伝えます/u],
+      [502, /2 回まで流し直します.*頼んだ人に伝えます/u],
+    ] as const) {
+      const { ok, answer } = await openPull(args(), env, ports({ status }));
+      assert.equal(ok, false);
+      assert.ok(answer.startsWith(`HTTP ${status}: answer\n`), answer);
+      assert.match(answer, next);
+    }
+    const down = { ...ports(), fetch: () => Promise.reject(new TypeError("fetch failed")) };
+    const unreachable = /Worker に届きません.*fetch failed.*\n.*流し直します.*頼んだ人に伝えます/u;
+    await assert.rejects(openPull(args(), env, down), unreachable);
+    const unset = /bot の名前で作れません.*\n.*gh や GitHub のコネクタでは作りません.*伝えます/u;
+    await assert.rejects(openPull(args(), {}, ports()), unset);
   });
 
   it("push していない・一時のディレクトリの外の本文・足りない引数・値が無いときは、送らない", async () => {

@@ -1,6 +1,7 @@
-// gh で PR を作る前に止め、bot の名前で作るスクリプトへ案内する。
+// gh か GitHub の MCP で PR を作る前に止め、bot の名前で作るスクリプトへ案内する。
 // 守りではなく案内なので、シェルを完全には読まない（回り込めても、作者が人になるだけ）。
-// 案内するのは、オーケストレーターの入っているリポジトリだけ。確かめられないときは通す。
+// 案内するのは、オーケストレーターの入っているリポジトリだけ。入っているかを Worker に聞けないときは、PR 作りだけを断る
+// （通すと、Worker の止まっている間だけ、人の名義の PR が生まれる）。入力や作る先を読めないときは通す。
 // 断り方（終了コード 2 と、理由の標準エラー）は https://code.claude.com/docs/en/hooks-reference による。
 
 import { spawnSync } from "node:child_process";
@@ -22,11 +23,9 @@ function isClaimed(env) {
   return stat !== undefined && stat.isFile() && stat.uid === process.getuid?.();
 }
 
-/**
- * スクリプトが断られたときに、gh の頭に付けさせる印。ファイルの印にしないのは、書けない・道具の中とフックで場所が違う環境
- * （Bash のサンドボックス）で、gh まで使えなくなるため
- */
-export const USE_GH_MARK = "FACTORY_PULL_USE_GH=1";
+/** サーバーの名前はコネクタごとに違うので、末尾の道具の名前だけを見る（hooks.json の matcher と同じ） */
+const PULL_TOOL = /^mcp__.*__create_pull_request$/u;
+const NAME_PART = /^[\w.-]+$/u;
 const REMOTE = /[/:](?<name>[\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/u;
 /** @param {string} url */
 export const nameOfRemote = (url) => REMOTE.exec(url.trim())?.groups?.name;
@@ -61,6 +60,20 @@ export async function isInstalled(worker, repository, send) {
 }
 
 /**
+ * PR を作る先の owner/name。PR を作らないか、作る先を読めなければ undefined
+ * @param {any} input
+ * @param {(dir: string) => string} originOf
+ */
+function repositoryOf(input, originOf) {
+  const { command, owner, repo } = input.tool_input ?? {};
+  if (PULL_TOOL.test(input.tool_name))
+    return [owner, repo].every((part) => NAME_PART.test(part ?? "")) ? `${owner}/${repo}` : undefined;
+  const target = findPull(String(command ?? ""), input.cwd ?? process.cwd());
+  if (target === null) return undefined;
+  return "dir" in target ? nameOfRemote(originOf(target.dir)) : target.name;
+}
+
+/**
  * @param {any} input フックの標準入力の JSON
  * @param {{ env: Record<string, string | undefined>, claimed: boolean, originOf?: (dir: string) => string, fetch?: typeof fetch }} place
  * @returns {Promise<string | null>} 断る理由
@@ -70,19 +83,21 @@ export async function refusal(
   { env, claimed, originOf = readOrigin, fetch: send = fetch },
 ) {
   if (!env.FACTORY_WORKER_URL || claimed) return null;
-  const command = String(input.tool_input?.command ?? "");
-  const target = findPull(command, input.cwd ?? process.cwd(), USE_GH_MARK);
-  if (target === null) return null;
-  const repository = "dir" in target ? nameOfRemote(originOf(target.dir)) : target.name;
-  if (!repository || !(await isInstalled(env.FACTORY_WORKER_URL, repository, send))) return null;
+  const repository = repositoryOf(input, originOf);
+  if (!repository) return null;
+  try {
+    if (!(await isInstalled(env.FACTORY_WORKER_URL, repository, send))) return null;
+  } catch (error) {
+    return `${repository} にオーケストレーターが入っているかを確かめられないので、PR を作らない（${error}）。ブランチは残し、時間をおいて同じ操作を流し直す。続くなら、gh や GitHub のコネクタでも作らず、頼んだ人に伝える。`;
+  }
   const script = join(import.meta.dirname, "open-pull.mjs");
   return `PR は、オーケストレーターの bot の名前で作る（人の名前で作ると、頼んだ本人がその PR を Approve できなくなる）。push した後に、${repository} の clone の中で次を流す:
 NODE_USE_ENV_PROXY=1 node "${script}" --title "<題>" --body-file <一時のディレクトリの本文のファイル> [--base <ブランチ>]
-作れない環境なら、スクリプトが、gh で作る形を答える。`;
+作れないときは、スクリプトが、理由と次にすることを答える。gh や GitHub のコネクタでは作らない。`;
 }
 
 /**
- * フックとして流す。確かめられなければ通す
+ * フックとして流す。refuse が投げたら通す
  * @param {typeof refusal} refuse
  */
 export async function runHook(refuse) {
