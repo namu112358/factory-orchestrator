@@ -1,3 +1,4 @@
+import { isPaused } from "../director/contract.ts";
 import { REPLACED } from "../dispatch/core/thread-review.ts";
 import { judgesReviewThreads } from "../repository/core/feature-settings.ts";
 import { repositoryOf } from "../repository/repository.ts";
@@ -26,7 +27,8 @@ const UNSENT = `SELECT r.week, r.closed, r.conclusion, j.pr, j.url,
  * 送る前にもう 1 度積んでも、ID が同じなので、受け手が 2 通めを捨てる
  */
 export async function watchThreadReviews(env: Env, now: number): Promise<void> {
-  if (!judgesReviewThreads(env)) return;
+  // 止め札の間に積むと、送らなかった週として終わり、再開しても送られない
+  if (isPaused(env.DIRECTOR_MODE) || !judgesReviewThreads(env)) return;
   const { results } = await env.DB.prepare(UNSENT)
     .bind(repositoryOf(env), pickedUntil(now))
     .all<Row>();

@@ -45,7 +45,7 @@ describe("見直しの結果を送る時期（weekNotices）", () => {
     assert.equal(weekNotices(rows, PICKED + 3 * WEEK).length, 1);
   });
 
-  it("週ごとに 1 つで、止まっている週は、ほかの週を待たせない", () => {
+  it("週ごとに 1 つで、新しい週が止まっていても、出そろった古い週は送る", () => {
     const next = row({ week: FROM + WEEK });
     const ids = weekNotices([next, waiting, row()], PICKED + WEEK - 1).map(({ id }) => id);
     assert.deepEqual(ids, []);

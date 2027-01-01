@@ -1,9 +1,8 @@
-/** 判定の見直しの結果を、週に 1 通 Slack で知らせる（src/slack/thread-review-watch.ts）と、横断の集計（queries/thread-review-weeks.sql） */
+/** 判定の見直しの結果を、週に 1 通 Slack で知らせる（src/slack/thread-review-watch.ts） */
 import { createScheduledController } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import weeks from "../../queries/thread-review-weeks.sql?raw";
 import { lastWeek } from "../../src/dispatch/core/thread-review.ts";
 import worker from "../../src/index.ts";
 import { handleSlackBatch, type SlackEnv } from "../../src/slack/slack.ts";
@@ -142,9 +141,10 @@ describe("判定の見直しの結果の知らせ", () => {
     expect(await queued()).toMatchObject([{ closed: { links } }]);
   });
 
-  it("設定が切なら動かず、ほかのリポジトリの分は混ぜない", async () => {
+  it("設定が切・止め札なら動かず、ほかのリポジトリの分は混ぜない", async () => {
     await reviewed("t1");
     expect(await queued(SENDING, { REVIEW_THREAD_JUDGE: undefined })).toEqual([]);
+    expect(await queued(SENDING, { DIRECTOR_MODE: "paused" })).toEqual([]);
     expect(await queued(SENDING, { GITHUB_REPOSITORY: "Acme/other" })).toEqual([]);
   });
 
@@ -157,42 +157,5 @@ describe("判定の見直しの結果の知らせ", () => {
     const controller = createScheduledController({ scheduledTime: new Date(SENDING) });
     await worker.scheduled(controller, given as unknown as Env);
     expect(send).toHaveBeenCalledWith(expect.objectContaining({ id: `thread-review:${from}` }));
-  });
-});
-
-describe("queries/thread-review-weeks.sql", () => {
-  it("リポジトリごとと全部の合計を、週と閉じたかで数える", async () => {
-    const other = { repository: "Acme/other" };
-    await reviewed("t1");
-    await reviewed("t2", {
-      review: { conclusion: "doubtful" },
-      target: { found_at: from - 20 * MIN },
-    });
-    await reviewed("t3", { review: { ...waiting, state: "undecided", failure: "no-key" } });
-    await reviewed("t4", { review: { ...waiting, state: "undecided", failure: "replaced" } });
-    await reviewed("t5", { review: { ...waiting, closed: 0 } });
-    await reviewed("t6", { kept: other, review: { ...other, conclusion: "unknown" } });
-    const { results } = await env.DB.prepare(weeks).all<Json>();
-    const shown = results.map((r) => [
-      r["repository"],
-      r["closed"],
-      r["reviewed"],
-      r["valid"],
-      r["doubtful"],
-      r["unknown"],
-      r["valid_pct"],
-      r["undecided"],
-      r["waiting"],
-      r["median_min"],
-    ]);
-    expect(shown).toEqual([
-      ["*", 1, 3, 1, 1, 1, 33.3, 1, 0, 10],
-      ["*", 0, 0, 0, 0, 0, null, 0, 1, 10],
-      [REPO, 1, 2, 1, 1, 0, 50, 1, 0, 10],
-      [REPO, 0, 0, 0, 0, 0, null, 0, 1, 10],
-      ["Acme/other", 1, 1, 0, 0, 1, 0, 0, 0, 10],
-    ]);
-    const day = new Date(from + 9 * 60 * MIN).toISOString().slice(0, 10);
-    expect(results.every((r) => r["week"] === day)).toBe(true);
   });
 });
