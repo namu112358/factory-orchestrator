@@ -12,6 +12,16 @@
         ]
       },
       {
+        "matcher": "^mcp__.*__create_pull_request$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "NODE_USE_ENV_PROXY=1 node --no-warnings \"${CLAUDE_PLUGIN_ROOT}/scripts/guard.mjs\"",
+            "timeout": 10
+          }
+        ]
+      },
+      {
         "matcher": "(post_message|edit_message|request_decision)$",
         "hooks": [
           {

@@ -8,20 +8,20 @@ import { sep } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
 
-import { nameOfRemote, USE_GH_MARK, workerRoot } from "./guard.mjs";
+import { nameOfRemote, workerRoot } from "./guard.mjs";
 
 const USAGE = "--title <題> --body-file <一時のディレクトリのファイル> [--base <ブランチ>]";
-/** gh で作り直しても直らない答え（渡した値の誤り・AI が進めている） */
+/** 渡した値を直せば通りうる答え（値の誤り・AI が進めている） */
 const FINAL = new Set([400, 409]);
-/** Bash の時間切れで止められると、gh で作る形を案内できないので、先に諦める */
+/** Bash の時間切れで止められると、次にすることを案内できないので、先に諦める */
 const TIMEOUT_MS = 20_000;
 const RETRY_WAITS_MS = [3_000, 10_000];
 
 /** 終了コード */
 const OK = 0;
 const STOP = 1;
-const USE_GH = 3;
-/** フックも止めないので、印は要らない */
+/** この環境では作れない。流し直しを繰り返させないため、直せる失敗（1）と分ける */
+const UNAVAILABLE = 3;
 const NOT_INSTALLED = 4;
 
 /**
@@ -29,7 +29,7 @@ const NOT_INSTALLED = 4;
  * @typedef {{ git: (...args: string[]) => string, fetch: typeof fetch, sleep: (ms: number) => Promise<unknown> }} Ports
  */
 
-/** 渡した値の誤り。gh で作り直しても直らないので、ほかの失敗（リポジトリやブランチを読めない）と分ける */
+/** 渡した値の誤り。直して流し直せるので、ほかの失敗（リポジトリやブランチを読めない）と分ける */
 class InputError extends Error {}
 
 /** @param {string[]} args */
@@ -116,14 +116,19 @@ const ABSENT = {
   text: "オーケストレーターの動いていないリポジトリなので、いつもどおり gh で作る",
 };
 
+const FIX =
+  "PR は作られていない。理由を読み、値を直して流し直す。直せないもの（AI がその Issue を進めているなど）は、gh や GitHub のコネクタでも作らず、頼んだ人に伝える";
+const TELL =
+  "bot の名前で PR を作れなかった。人の名義の PR は頼んだ本人が Approve できないので、gh や GitHub のコネクタでは作らない。ブランチは残し、この理由と、直ったら同じコマンドを流し直せること（PR は重ならない）を、頼んだ人に伝える";
+
 /** @param {Answer} answer */
 function verdictOf(answer) {
   if (answer.status === 200) return { code: OK, text: answer.text };
   const text = answer.status === 0 ? answer.text : `HTTP ${answer.status}: ${answer.text}`;
-  if (FINAL.has(answer.status)) return { code: STOP, text };
+  if (FINAL.has(answer.status)) return { code: STOP, text: `${text}\n${FIX}` };
   if (directorDown(answer))
-    return { code: STOP, text: `${text}\nAI が進めているかを確かめられない。頼んだ人に伝える` };
-  return { code: USE_GH, text };
+    return { code: STOP, text: `${text}\nAI が進めているかを確かめられない。gh や GitHub のコネクタでも作らず、ブランチを残して、頼んだ人に伝える。後で同じコマンドを流し直せる` };
+  return { code: UNAVAILABLE, text };
 }
 
 /**
@@ -136,7 +141,7 @@ async function ask(args, env, ports) {
   const { repository, pull } = readInput(args, ports);
   const { FACTORY_WORKER_URL: worker, CLAUDE_CODE_SESSION_ID: session } = env;
   if (!worker || !session)
-    return { code: USE_GH, text: "FACTORY_WORKER_URL か CLAUDE_CODE_SESSION_ID が無い" };
+    return { code: UNAVAILABLE, text: "FACTORY_WORKER_URL か CLAUDE_CODE_SESSION_ID が無い" };
   const key = env.FACTORY_PULL_KEY;
   const send = async () => {
     try {
@@ -166,7 +171,7 @@ async function ask(args, env, ports) {
 }
 
 /**
- * 頼み、gh で作ってよいときは、フックを通る形を案内する
+ * 頼み、この環境で作れないときは、次にすることを添える
  * @param {string[]} args
  * @param {Record<string, string | undefined>} env
  * @param {Ports} ports
@@ -174,12 +179,10 @@ async function ask(args, env, ports) {
  */
 export async function openPull(args, env, ports) {
   const result = await ask(args, env, ports).catch((error) => ({
-    code: error instanceof InputError ? STOP : USE_GH,
+    code: error instanceof InputError ? STOP : UNAVAILABLE,
     text: String(error?.message ?? error),
   }));
-  if (result.code !== USE_GH) return result;
-  const how = `bot の名前で作れないので、頭に ${USE_GH_MARK} を付けた gh（${USE_GH_MARK} gh pr create …）で作り、頼んだ人に伝える`;
-  return { ...result, text: `${result.text}\n${how}` };
+  return result.code === UNAVAILABLE ? { ...result, text: `${result.text}\n${TELL}` } : result;
 }
 
 if (process.argv[1] && realpathSync(process.argv[1]) === import.meta.filename) {
