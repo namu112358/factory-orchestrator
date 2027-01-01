@@ -141,6 +141,8 @@ describe("手元の検査（Local CI）", () => {
             value: "behavior",
             target: "behavior",
             costs_wait: false,
+            per_day: null,
+            auto_start: "standard",
             unread: false,
             changed_by: null,
             changed_at: null,

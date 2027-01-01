@@ -2,12 +2,14 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 
 import { ErrorNote, QueryErrorNote } from "@/components/error-note";
-import { MergeModeConfirm } from "@/components/merge-mode-confirm";
+import { type Asking, MergeModeConfirm } from "@/components/merge-mode-confirm";
+import { Button } from "@/components/ui/button";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 
 import {
   type RepositoryReviewTarget,
   type ReviewTarget,
+  type ReviewTargetRequest,
   type ReviewTargets,
   reviewTargetsQuery,
   saveReviewTarget,
@@ -15,47 +17,53 @@ import {
 import { useSave } from "../lib/use-save.ts";
 import { formatShortTime } from "../lib/words.ts";
 
-/** 人の確認が多い順。limits は、選ぶ前に支払い先の上限の確かめが要る段 */
+const ASKS =
+  "聞かずに始まるのは、小さめの分割・実装だけです（合図の無い Issue を拾うかは、リポジトリの設定によります）。";
+const STARTS =
+  "1 日の上限を入れると、合図の無い Issue の計画・分割・実装も、聞かずに始まります（risk:critical と effort:huge の実装は待ちます）。";
+
+/** 人の確認が多い順。limits は、選ぶ前に支払い先の上限の確かめと、1 日の上限が要る段 */
 const TARGETS = [
   {
     target: "all",
     label: "すべて",
     limits: false,
     sees: "下の段の全部と、動きの変わらない PR（整理・テスト・文書）。",
+    starts: ASKS,
   },
   {
     target: "behavior",
     label: "振る舞いの変更",
     limits: false,
     sees: "下の段の全部と、動きが変わる PR・費用が増える PR。",
+    starts: ASKS,
   },
   {
     target: "high-risk",
     label: "高危険度のみ",
     limits: true,
     sees: "下の段の全部と、守りを弱める PR・リスクの高い PR のうち、取り消しの PR で元に戻るもの。",
+    starts: STARTS,
   },
   {
     target: "irreversible",
     label: "不可逆のみ",
     limits: true,
     sees: "取り消しの PR では元に戻らない PR と、戻ると言い切れない PR。",
+    starts: STARTS,
   },
 ] as const satisfies readonly {
   target: ReviewTarget;
   label: string;
   limits: boolean;
   sees: string;
+  starts: string;
 }[];
 
-type Asked = {
-  repository: string;
-  target: ReviewTarget;
-  shown: string | null;
-  limits_checked: boolean;
-};
-
-const withTarget = (all: ReviewTargets, { repository, target }: Asked): ReviewTargets => ({
+const withTarget = (
+  all: ReviewTargets,
+  { repository, target, per_day: perDay }: ReviewTargetRequest,
+): ReviewTargets => ({
   ...all,
   repositories: all.repositories.map((r) =>
     r.repository === repository
@@ -64,6 +72,8 @@ const withTarget = (all: ReviewTargets, { repository, target }: Asked): ReviewTa
           value: target,
           target,
           costs_wait: false,
+          per_day: perDay ?? r.per_day,
+          auto_start: null,
           unread: false,
           changed_by: null,
           changed_at: null,
@@ -101,26 +111,29 @@ export function MergeModeChoice({ account, repository }: Props) {
 
 type ChoiceProps = Readonly<{ account: string; row: RepositoryReviewTarget; unread: boolean }>;
 
+const limitsOf = (target: string | null): boolean =>
+  TARGETS.some((one) => one.target === target && one.limits);
+
 /** 今の新しい値より確認が多い段へは、確かめずにすぐ戻せる（サーバーの needsLimitsCheck と同じ） */
 function needsConfirm(value: string | null, to: ReviewTarget): boolean {
   const place = (target: string | null) => TARGETS.findIndex((one) => one.target === target);
-  return TARGETS[place(to)]?.limits === true && place(value) <= place(to);
+  return limitsOf(to) && place(value) <= place(to);
 }
 
 function Choice({ account, row, unread }: ChoiceProps) {
-  // shown は、確かめを開いたときの値。開いている間の読み直しで替えると、ほかの人の変更を、断られずに上書きする
-  const [asking, setAsking] = useState<Omit<Asked, "repository" | "limits_checked"> | null>(null);
+  // shown と shown_per_day は、確かめを開いたときの値。開いている間の読み直しで替えると、ほかの人の変更を、断られずに上書きする
+  const [asking, setAsking] = useState<Asking | null>(null);
   const save = useSave({
     queryKey: reviewTargetsQuery(account).queryKey,
-    save: (asked: Asked) => saveReviewTarget(account, asked),
+    save: (asked: ReviewTargetRequest) => saveReviewTarget(account, asked),
     apply: withTarget,
     onDone: () => setAsking(null),
   });
   const { repository, value } = row;
+  const shown = { repository, shown: value, shown_per_day: row.per_day };
   const choose = (target: ReviewTarget) => {
-    const asked = { target, shown: value };
-    if (needsConfirm(value, target)) setAsking(asked);
-    else save.mutate({ repository, ...asked, limits_checked: false });
+    if (needsConfirm(value, target)) setAsking({ ...shown, target });
+    else save.mutate({ ...shown, target, limits_checked: false, per_day: null });
   };
   return (
     <>
@@ -133,16 +146,62 @@ function Choice({ account, row, unread }: ChoiceProps) {
       />
       <ErrorNote error={save.error} />
       <NowNote row={row} unread={unread} />
+      {!unread && (
+        <StartNote
+          row={row}
+          disabled={save.isPending}
+          onChange={(target) => setAsking({ ...shown, target })}
+        />
+      )}
       {asking !== null && (
         <MergeModeConfirm
-          target={asking.target}
-          repository={repository}
+          asking={asking}
           pending={save.isPending}
-          onConfirm={() => save.mutate({ repository, ...asking, limits_checked: true })}
+          onConfirm={(answer) => save.mutate({ ...asking, ...answer })}
           onClose={() => setAsking(null)}
         />
       )}
     </>
+  );
+}
+
+type StartProps = Readonly<{
+  row: RepositoryReviewTarget;
+  disabled: boolean;
+  onChange: (target: ReviewTarget) => void;
+}>;
+
+function startWords(
+  { auto_start: stage, per_day: perDay }: RepositoryReviewTarget,
+  former: boolean,
+) {
+  if (stage === null) return "保存しました。今の動きを読み直しています。";
+  if (stage === "wide") return `計画・分割・実装を、聞かずに始めます（1 日 ${perDay} 件まで）。`;
+  return former
+    ? "自動の開始は「標準」のままです。「高危険度のみ」を選び直して 1 日の上限を入れると、計画・分割・実装が聞かずに始まるようになります。"
+    : "1 日の上限を入れていないので、自動の開始は「標準」のままです。";
+}
+
+/** 計画・分割・実装を聞かずに始めているか。段を変えずに 1 日の上限だけを変えるのも、ここから */
+function StartNote({ row, disabled, onChange }: StartProps) {
+  const { target, value, per_day: perDay } = row;
+  if (target === null || !limitsOf(target)) return null;
+  // 前の値では、上限だけを足しても始まらない
+  const former = target !== value;
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-lg border px-4 py-3 text-sm">
+      <p className="min-w-0 flex-1 basis-56">{startWords(row, former)}</p>
+      {row.admin && !former && (
+        <Button
+          className="h-10 sm:h-8"
+          variant="outline"
+          disabled={disabled}
+          onClick={() => onChange(target)}
+        >
+          {perDay === null ? "1 日の上限を入れる" : "1 日の上限を変える"}
+        </Button>
+      )}
+    </div>
   );
 }
 
@@ -208,10 +267,11 @@ function NowNote({ row, unread }: Omit<ChoiceProps, "account">) {
 function Differences() {
   return (
     <dl className="grid gap-3 rounded-lg border px-4 py-3 text-sm">
-      {TARGETS.map(({ target, label, sees }) => (
+      {TARGETS.map(({ target, label, sees, starts }) => (
         <div key={target}>
           <dt className="font-medium">{label}</dt>
           <dd className="text-muted-foreground">{sees}</dd>
+          <dd className="text-muted-foreground">{starts}</dd>
         </div>
       ))}
     </dl>

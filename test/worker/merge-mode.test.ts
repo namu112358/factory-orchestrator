@@ -4,6 +4,8 @@
 import { env } from "cloudflare:workers";
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
+import { readAutoStage } from "../../src/repository/auto-stage.ts";
+import { scopeFor } from "../../src/repository/scope.ts";
 import {
   call,
   type Call,
@@ -17,6 +19,7 @@ import {
 
 const PATH = "/api/accounts/acme/merge";
 const TABLE = "review_target_changes";
+const LIMITS = "auto_start_changes";
 
 const settle = (settings: string) =>
   env.DB.prepare("UPDATE repositories SET settings = ? WHERE repository = ?")
@@ -28,17 +31,32 @@ const settings = async () =>
       .bind(REPOSITORY)
       .first<{ settings: string }>()
   )?.settings;
-const changes = async () =>
+const changes = async (table = TABLE) =>
   (
     await env.DB.prepare(
-      `SELECT repository, from_value, to_value, changed_by, changed_at FROM ${TABLE} ORDER BY id`,
+      `SELECT repository, from_value, to_value, changed_by, changed_at FROM ${table} ORDER BY id`,
     ).all()
   ).results;
 
-type Asked = { shown?: unknown; checked?: boolean; repository?: string };
+type Asked = {
+  shown?: unknown;
+  checked?: boolean;
+  repository?: string;
+  perDay?: unknown;
+  shownPerDay?: number | null;
+};
 const put = (who: Call, target: unknown, asked: Asked = {}) => {
   const { shown = null, checked = true, repository = "acme/app" } = asked;
-  const body = { repository, target, shown, limits_checked: checked };
+  const capped = target === "high-risk" || target === "irreversible";
+  const { perDay = capped ? 20 : null, shownPerDay = null } = asked;
+  const body = {
+    repository,
+    target,
+    shown,
+    limits_checked: checked,
+    per_day: perDay,
+    shown_per_day: shownPerDay,
+  };
   return call(PATH, { ...who, method: "PUT", body });
 };
 const listed = async (who: Call) => {
@@ -50,7 +68,7 @@ beforeAll(prepareConsole);
 beforeEach(seed);
 afterEach(async () => {
   await cleanConsole();
-  for (const table of [TABLE, "merge_mode_changes", "costs_capped_changes"]) {
+  for (const table of [TABLE, LIMITS, "merge_mode_changes", "costs_capped_changes"]) {
     await env.DB.exec(`DELETE FROM ${table}`);
   }
 });
@@ -65,6 +83,7 @@ describe("レビューする対象を選ぶ", () => {
       expect(JSON.parse((await settings()) ?? "")).toEqual({
         BASE_BRANCH: "develop",
         MERGE_MODE: target,
+        ...(["high-risk", "irreversible"].includes(target) && { AUTO_START_PER_DAY: "20" }),
       });
     },
   );
@@ -78,6 +97,8 @@ describe("レビューする対象を選ぶ", () => {
       value: "hotl",
       target: "high-risk",
       costs_wait: true,
+      per_day: null,
+      auto_start: "standard",
       unread: false,
       changed_by: null,
       changed_at: null,
@@ -87,7 +108,8 @@ describe("レビューする対象を選ぶ", () => {
       changed: false,
       target: "high-risk",
     });
-    expect((await put(boss, "all", { shown: "high-risk", checked: false })).status).toBe(200);
+    const back = { shown: "high-risk", shownPerDay: 20, checked: false };
+    expect((await put(boss, "all", back)).status).toBe(200);
 
     const by = { repository: REPOSITORY, changed_by: "boss", changed_at: NOW };
     expect(await changes()).toEqual([
@@ -113,8 +135,8 @@ describe("レビューする対象を選ぶ", () => {
     expect(await changes()).toEqual([]);
 
     await settle('{"MERGE_MODE":"irreversible"}');
-    const back = await put(boss, "high-risk", { shown: "irreversible", checked: false });
-    expect(back.status).toBe(200);
+    const back = { shown: "irreversible", checked: false, perDay: null };
+    expect((await put(boss, "high-risk", back)).status).toBe(200);
   });
 
   it("最後に変えた人は、前の記録も合わせて、いちばん新しいものを出す", async () => {
@@ -134,6 +156,75 @@ describe("レビューする対象を選ぶ", () => {
   });
 });
 
+describe("1 日に自動で始める数の上限", () => {
+  const HIGH = { shown: "high-risk" };
+  /** 本体の Worker が、今の台帳から読む段階。Worker 全体に置いた値では広がらないことも一緒に見る */
+  const stage = async () => {
+    const shared = { PLAN_AUTO_PICK_PER_DAY: "9", AUTO_START_PER_DAY: "9" };
+    return readAutoStage((await scopeFor({ ...env, ...shared }, REPOSITORY))!);
+  };
+
+  it("もう「高危険度のみ」のリポジトリは、上限だけを入れるまで標準のまま。確認が増える段に戻すと標準になる", async () => {
+    await settle('{"MERGE_MODE":"high-risk","BASE_BRANCH":"develop"}');
+    const boss = await signIn("code-admin");
+    expect(await stage()).toBe("standard");
+    expect(await listed(boss)).toMatchObject({ per_day: null, auto_start: "standard" });
+
+    expect(await (await put(boss, "high-risk", HIGH)).json()).toEqual({
+      changed: true,
+      target: "high-risk",
+    });
+    expect(await stage()).toBe("wide");
+    expect(await listed(boss)).toMatchObject({
+      per_day: 20,
+      auto_start: "wide",
+      changed_by: "boss",
+      changed_at: NOW,
+    });
+    expect(await changes(), "段の記録には混ぜない").toEqual([]);
+
+    const back = { ...HIGH, shownPerDay: 20, checked: false };
+    expect((await put(boss, "behavior", back)).status).toBe(200);
+    expect(await stage()).toBe("standard");
+    expect(await listed(boss), "次に選ぶときの初めの値に残す").toMatchObject({ per_day: 20 });
+  });
+
+  it("だれが、いつ、いくつからいくつに変えたかを残し、送り直しでは増えない。減らすのは確かめずに通す", async () => {
+    await settle('{"MERGE_MODE":"behavior"}');
+    const boss = await signIn("code-admin");
+    const first = { shown: "behavior" };
+    expect((await put(boss, "high-risk", first)).status).toBe(200);
+    expect(await (await put(boss, "high-risk", first)).json(), "送り直し").toMatchObject({
+      changed: false,
+    });
+    const fewer = { ...HIGH, perDay: 3, shownPerDay: 20, checked: false };
+    expect((await put(boss, "high-risk", fewer)).status).toBe(200);
+    const more = { ...HIGH, perDay: 4, shownPerDay: 3, checked: false };
+    expect((await put(boss, "high-risk", more)).status, "増やすのに確かめていない").toBe(400);
+
+    const by = { repository: REPOSITORY, changed_by: "boss", changed_at: NOW };
+    expect(await changes(LIMITS)).toEqual([
+      { ...by, from_value: null, to_value: 20 },
+      { ...by, from_value: 20, to_value: 3 },
+    ]);
+    expect(await changes()).toEqual([{ ...by, from_value: "behavior", to_value: "high-risk" }]);
+  });
+
+  it("画面に出ていた上限と今の上限が違うとき・空や 0 や小数のときは、書かずに断る", async () => {
+    const before = '{"MERGE_MODE":"high-risk","AUTO_START_PER_DAY":"5"}';
+    await settle(before);
+    const boss = await signIn("code-admin");
+    expect((await put(boss, "high-risk", HIGH)).status).toBe(409);
+    expect((await put(boss, "irreversible", HIGH)).status).toBe(409);
+    for (const perDay of ["", 0, -1, 1.5, "20"]) {
+      const asked = { ...HIGH, perDay, shownPerDay: 5 };
+      expect((await put(boss, "high-risk", asked)).status, String(perDay)).toBe(400);
+    }
+    expect(await settings()).toBe(before);
+    expect(await changes(LIMITS)).toEqual([]);
+  });
+});
+
 describe("レビューする対象の API が断るとき", () => {
   it("管理しない人・形の合わない要求・見ていないリポジトリ・壊れた設定は断り、記録も残さない", async () => {
     const member = await signIn("code-a");
@@ -150,15 +241,18 @@ describe("レビューする対象の API が断るとき", () => {
     expect(await changes()).toEqual([]);
   });
 
-  it("記録の表がまだ無い D1 では、理由を出して閉じ、設定も変えない", async () => {
-    const boss = await signIn("code-admin");
-    await env.DB.exec(`ALTER TABLE ${TABLE} RENAME TO ${TABLE}_later`);
-    try {
-      expect((await call(PATH, boss)).status).toBe(503);
-      expect((await put(boss, "all")).status).toBe(503);
-      expect(await settings()).toBe("{}");
-    } finally {
-      await env.DB.exec(`ALTER TABLE ${TABLE}_later RENAME TO ${TABLE}`);
-    }
-  });
+  it.each([TABLE, LIMITS])(
+    "記録の表 %s がまだ無い D1 では、理由を出して閉じ、設定も変えない",
+    async (table) => {
+      const boss = await signIn("code-admin");
+      await env.DB.exec(`ALTER TABLE ${table} RENAME TO ${table}_later`);
+      try {
+        expect((await call(PATH, boss)).status).toBe(503);
+        expect((await put(boss, "high-risk")).status).toBe(503);
+        expect(await settings()).toBe("{}");
+      } finally {
+        await env.DB.exec(`ALTER TABLE ${table}_later RENAME TO ${table}`);
+      }
+    },
+  );
 });

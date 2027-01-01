@@ -199,6 +199,10 @@ const reviewTargetsSchema = v.object({
       target: v.nullable(reviewTarget),
       /** 「高危険度のみ」に当たる前の値で、費用が増える PR がまだ待つ */
       costs_wait: v.boolean(),
+      /** 1 日に自動で始める数の上限。null は、まだ入れていない */
+      per_day: v.nullable(v.number()),
+      /** 計画・分割・実装を聞かずに始めているか（wide）。unread のときは当てにしない。null は、保存した後の読み直しを待つ間 */
+      auto_start: v.nullable(v.picklist(["standard", "wide"])),
       unread: v.boolean(),
       changed_by: v.nullable(v.string()),
       changed_at: v.nullable(v.number()),
@@ -546,12 +550,17 @@ export type OwnLimitRequest = {
 export const saveOwnLimit = (account: string, body: OwnLimitRequest): Promise<unknown> =>
   request(accountPath(account, "own-limits"), { method: "PUT", body });
 
-/** shown: 選んだときに画面に出ていた、台帳の値。limits_checked: 支払い先の上限を確かめ終えたか */
-type ReviewTargetRequest = {
+/**
+ * shown・shown_per_day: 選んだときに画面に出ていた、台帳の値。limits_checked: 支払い先の上限を確かめ終えたか。
+ * per_day: null なら、1 日に自動で始める数の上限を変えない
+ */
+export type ReviewTargetRequest = {
   repository: string;
   target: ReviewTarget;
   shown: string | null;
   limits_checked: boolean;
+  per_day: number | null;
+  shown_per_day: number | null;
 };
 
 export const resumeRest = (

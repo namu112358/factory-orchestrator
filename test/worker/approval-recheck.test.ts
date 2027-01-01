@@ -138,8 +138,13 @@ class Scene {
   }
 
   revoke = () => this.save(POLICIES, "DELETE", { id: ID });
-  retarget = (change: { target: string; shown: string }) =>
-    this.save(MERGE, "PUT", { repository: REPOSITORY, ...change, limits_checked: true });
+  retarget = (change: { target: string; shown: string; per_day: number | null }) =>
+    this.save(MERGE, "PUT", {
+      repository: REPOSITORY,
+      ...change,
+      limits_checked: true,
+      shown_per_day: null,
+    });
 
   /** 積まれた依頼のうち、時刻の来たものを、本物の受け手に、無くなるまで渡す */
   async drain(): Promise<string[]> {
@@ -207,6 +212,7 @@ afterEach(async () => {
   vi.restoreAllMocks();
   vi.useRealTimers();
   await env.DB.exec("DELETE FROM review_target_changes");
+  await env.DB.exec("DELETE FROM auto_start_changes");
   await env.DB.exec("DELETE FROM repositories");
   await cleanConsole();
 });
@@ -243,10 +249,10 @@ describe("管理画面の変更の後の判定し直し", () => {
 
   it("「レビューする対象」を替えると、毎時を待たずに、今の値の答えにする", async () => {
     expect(await scene.hourly()).toEqual(["success"]);
-    await scene.retarget({ target: "behavior", shown: "high-risk" });
+    await scene.retarget({ target: "behavior", shown: "high-risk", per_day: null });
     expect(await scene.drain()).toEqual(["success", "neutral"]);
     vi.setSystemTime(Date.now() + 1);
-    await scene.retarget({ target: "high-risk", shown: "behavior" });
+    await scene.retarget({ target: "high-risk", shown: "behavior", per_day: 20 });
     expect(await scene.drain()).toEqual(["success", "neutral", "success"]);
   });
 

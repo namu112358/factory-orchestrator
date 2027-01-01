@@ -144,7 +144,14 @@ describe("コラボレーターができること", () => {
       [
         "PUT",
         "/api/accounts/acme/merge",
-        { repository, target: "all", shown: null, limits_checked: false },
+        {
+          repository,
+          target: "all",
+          shown: null,
+          limits_checked: false,
+          per_day: null,
+          shown_per_day: null,
+        },
       ],
       ["PUT", "/api/accounts/acme/local-ci", { repository, mode: "observe", shown: "off" }],
       ["PUT", "/api/accounts/acme/trunk", { repository, feature: "merge-protection", on: true }],
