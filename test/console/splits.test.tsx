@@ -71,9 +71,9 @@ const withSplits = (splits: readonly object[]) =>
     .on(`GET ${SPLITS}`, listOf(splits));
 
 const OPEN = "#7 の分割の案を見る";
-const openPlan = async () => {
+const openPlan = async (name = OPEN) => {
   await openAt("/status");
-  await userEvent.click(await screen.findByRole("button", { name: OPEN }));
+  await userEvent.click(await screen.findByRole("button", { name }));
   return within(await screen.findByRole("dialog"));
 };
 
@@ -233,11 +233,7 @@ describe("分割の案を認める", () => {
     const fake = withSplits([split({ stage: "stopped" })]).on(`POST ${SPLITS}`, {
       stage: "building",
     });
-    await openAt("/status");
-    await userEvent.click(
-      await screen.findByRole("button", { name: `${OPEN}（途中で止まりました）` }),
-    );
-    const dialog = within(await screen.findByRole("dialog"));
+    const dialog = await openPlan(`${OPEN}（途中で止まりました）`);
     expect(dialog.queryByText(/直す点をコメント/u)).toBeNull();
     await press("続きから作る");
     await waitFor(() => expect(plansSent(fake)).toEqual([asked(PLAN)]));
@@ -245,8 +241,7 @@ describe("分割の案を認める", () => {
 
   it("分けている途中の案は、開いても押せない", async () => {
     withSplits([split({ stage: "building" })]);
-    await openAt("/status");
-    await userEvent.click(await screen.findByRole("button", { name: `${OPEN}（分けています）` }));
+    await openPlan(`${OPEN}（分けています）`);
     expect(await disabled("分けています…")).toBe(true);
   });
 });
