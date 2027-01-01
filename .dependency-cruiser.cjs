@@ -31,6 +31,7 @@ const EXPOSED = {
     "auto-stage.ts",
     "label-instructions.ts",
     "naming.ts",
+    "pair-mode.ts",
     "registry.ts",
     "repository.ts",
     "scope.ts",
