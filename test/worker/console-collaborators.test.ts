@@ -75,6 +75,18 @@ describe("コラボレーターができること", () => {
     }
   });
 
+  it("分割の案を認める頼みを置ける（書き込みの権限は、本体の Worker が GitHub に聞く）", async () => {
+    await env.DB.prepare("INSERT INTO worker_status (account, facts, checked_at) VALUES (?, ?, 0)")
+      .bind("acme", JSON.stringify({ url: "https://worker.example" }))
+      .run();
+    const helper = await signIn("code-helper");
+    const ask = { repository: "acme/app", issue: 7, plan: "a".repeat(12) };
+    await send(helper, "POST", "/api/accounts/acme/splits", ask);
+    const placed = await env.DB.prepare("SELECT login, repository FROM split_approvals").all();
+    await env.DB.exec("DELETE FROM split_approvals");
+    expect(placed.results).toEqual([{ login: "helper", repository: "acme/app" }]);
+  });
+
   it("招待されていないリポジトリの名前は、どの応答にも出ない", async () => {
     const helper = await signIn("code-helper");
     const paths = [

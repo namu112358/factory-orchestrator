@@ -66,6 +66,27 @@ export async function notifyWorker(
   }
 }
 
+/** 本体の Worker が GitHub に聞く時間も入れて、画面を待たせる長さ */
+const ASK_TIMEOUT_MS = 20_000;
+
+/** 頼みを D1 に置いて本体の Worker に知らせ、頼みの ID を返す。頼めないリポジトリなら、置かずに断る答えを返す */
+export async function askWorker(
+  env: PortsEnv,
+  who: Session,
+  account: string,
+  ask: { repository: string; path: string; place: () => Promise<string>; fetch: typeof fetch },
+): Promise<string | ApiAnswer> {
+  const target = await targetOf(env, who, account, ask.repository);
+  if (target === null) return refuse(400, "本体の Worker が見ていないリポジトリです");
+  if (target.url === null) return refuse(409, "本体の Worker が、まだ URL を置いていません");
+  const id = await ask.place();
+  await notifyWorker(`${target.url}/r/${target.repository}/${ask.path}`, id, {
+    fetch: ask.fetch,
+    timeoutMs: ASK_TIMEOUT_MS,
+  });
+  return id;
+}
+
 /** 画面の保存を長く待たせない */
 const RECHECK_TIMEOUT_MS = 5000;
 

@@ -112,6 +112,9 @@ const PEOPLE: Record<string, GitHubPerson> = {
   "code-lead": { login: "Lead", accounts: ["Acme"], manages: ["Acme/app"] },
   "code-lead-removed": { login: "Lead", accounts: ["Acme"] },
   "code-lead-other": { login: "Lead", accounts: ["other"] },
+  // Factory の台のリポジトリ（FAKE_REPOSITORY）を見られる、書き込みの権限がある人と、無い人
+  "code-writer": { login: "Boss", accounts: ["owner"], sees: { owner: ["owner/repo"] } },
+  "code-viewer": { login: "someone", accounts: ["owner"], sees: { owner: ["owner/repo"] } },
   "code-none": { login: "boss", accounts: [] },
   "code-broken": { login: "broken", accounts: [] },
   "code-a": { login: "Dev-A", accounts: ["Acme"] },
