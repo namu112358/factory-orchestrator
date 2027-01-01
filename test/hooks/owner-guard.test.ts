@@ -13,6 +13,7 @@ import {
   isOutward,
   originRepository,
   ownerBody,
+  splitCommands,
   // @ts-expect-error: フックは依存を持たない .mjs（型の宣言は無い）
 } from "../../.claude/hooks/owner-guard.mjs";
 import { promiseOf } from "../../src/flow/core/promise.ts";
@@ -244,6 +245,64 @@ describe("外へ送るコマンドの見分け（isOutward）", () => {
     ]) {
       assert.equal(isOutward(c), false, c);
     }
+  });
+});
+
+describe("コマンドの分け方（splitCommands）", () => {
+  const splits = (cases: [string, string[][]][]) => {
+    for (const [text, commands] of cases) assert.deepEqual(splitCommands(text), commands, text);
+  };
+
+  it("'…' の中の置き換えは区切らない", () => {
+    splits([
+      ["echo '$(x y)'", [["echo", "$(x y)"]]],
+      ["echo '`x y`'", [["echo", "`x y`"]]],
+    ]);
+  });
+
+  it('"…" の中でも、置き換えは区切る。閉じたら、外の引用符に戻る', () => {
+    splits([
+      ['echo "a $(x y) b"', [["echo", "a "], ["x", "y"], [" b"]]],
+      ['echo "a `x y` b"', [["echo", "a "], ["x", "y"], [" b"]]],
+      [
+        `echo "x$(echo 'y)' )z" w`,
+        [
+          ["echo", "x"],
+          ["echo", "y)"],
+          ["z", "w"],
+        ],
+      ],
+    ]);
+  });
+
+  it("置き換えの中の置き換えも、1 つのコマンドにする", () => {
+    splits([["echo $(echo `x y`)", [["echo"], ["echo"], ["x", "y"]]]]);
+  });
+
+  it(String.raw`逃がした字は語に入れ、行をまたぐ \ は消してつなぐ`, () => {
+    splits([
+      [String.raw`echo a\ b`, [["echo", "a b"]]],
+      [String.raw`echo "a\"b"`, [["echo", 'a"b']]],
+      ["x y\\\nz", [["x", "yz"]]],
+      ["x y\\", [["x", "y\\"]]],
+    ]);
+  });
+
+  it("空の引用符も、1 つの語として残す", () => {
+    splits([["echo ''", [["echo", ""]]]]);
+  });
+
+  it("閉じ忘れや余りの括弧があっても、落ちずに中のコマンドを返す", () => {
+    splits([
+      ["x y)", [["x", "y"]]],
+      [
+        'echo "$(x y',
+        [
+          ["echo", ""],
+          ["x", "y"],
+        ],
+      ],
+    ]);
   });
 });
 
