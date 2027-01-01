@@ -128,7 +128,8 @@ describe("案のコメントと本文", () => {
     for (const rest of [undefined, { goal, tasks, acceptance }]) {
       const o = { issue: 7, id, plan: parsedPlan(plan({ rest })) };
       assert.match(splitComment(o), note);
-      assert.doesNotMatch(splitComment({ ...o, auto: true }), note);
+      for (const auto of ["scope", "wide"] as const)
+        assert.doesNotMatch(splitComment({ ...o, auto }), note);
     }
   });
 
@@ -145,6 +146,19 @@ describe("案のコメントと本文", () => {
       ),
     });
     assert.match(comment, /大きいか、目的が 2 つ以上ある/u);
+  });
+
+  it("設定の段で待たずに分ける案の取り消し方は、Epic にするか、元の Issue を狭めるかで変わる", () => {
+    const { goal, tasks, acceptance } = child("rest");
+    const rest = plan({ rest: { goal, tasks, acceptance } });
+    const wide = (input: unknown) =>
+      splitComment({ issue: 7, id, plan: parsedPlan(input), auto: "wide" });
+    assert.match(wide(plan()), /`type:epic` を外して/u);
+    assert.match(wide(rest), /「分ける前の本文」に戻して/u);
+    assert.doesNotMatch(wide(rest), /type:epic/u);
+    const inside = splitComment({ issue: 7, id, plan: parsedPlan(plan()), auto: "scope" });
+    assert.match(inside, /危険度と手間が自動で進める範囲なので/u);
+    assert.doesNotMatch(inside, /レビューする対象/u);
   });
 
   it("引用や、ほかの文のあるコメントは、認めたと読まない", () => {

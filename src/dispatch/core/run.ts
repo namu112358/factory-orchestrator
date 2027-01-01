@@ -45,7 +45,7 @@ const AssessmentSchema = record({
 
 type DoneExtras = {
   prereview?: PreReview | undefined;
-  comment_id?: number | undefined;
+  comment_id?: unknown;
   pull_request?: PullRequestInput | undefined;
   split?: unknown;
 };
@@ -56,9 +56,9 @@ const optionalOf = ({
   split,
 }: DoneExtras) => ({
   ...(prereview ? { prereview } : {}),
-  ...(commentId === undefined ? {} : { commentId }),
+  ...(v.is(positiveInt, commentId) ? { commentId } : {}),
   ...(pullRequest === undefined ? {} : { pullRequest }),
-  ...(split === undefined ? {} : { split }),
+  ...(split === undefined ? {} : { split, asked: commentId !== undefined }),
 });
 
 const leftoversOf = (leftovers: string[] | undefined): { leftovers?: string[] } =>
@@ -76,6 +76,7 @@ function assessmentOf(outcome: DoneOutcome, given: unknown): { assessment?: Asse
  * pullRequest: オーケストレーターの App に作らせる PR（pr-created だけ。src/dispatch/core/open-pull.ts）。形が合わなければ `/done` ごと断る
  * （捨てると、オーケストレーターが来ない PR を待つ）。
  * split: 大きい Issue を分ける案（blocked だけ。中身は flow/core/split.ts で読み、合わないところを答えに書く）。
+ * asked: 案と一緒に comment_id が届いた。形が合わず番号を捨てても true（問いが残るかもしれない案を、承認なしで分けない）。
  * leftovers: 範囲の外にした仕事のうち、扱う Issue の無いもの（Issue のコメントで人に知らせる。flow/core/leftovers.ts）。
  * assessment: リファインメントの見立て。整え終えた終わり方では 3 つとも要る（捨てて受けると、見立ての無いまま実装へ進む）
  */
@@ -85,7 +86,7 @@ const DoneInputSchema = v.pipe(
     run: positiveInt,
     outcome: v.picklist(DONE_OUTCOMES),
     prereview: v.fallback(v.optional(PreReviewSchema), undefined),
-    comment_id: v.fallback(v.optional(positiveInt), undefined),
+    comment_id: v.optional(v.unknown()),
     pull_request: v.optional(PullRequestInputSchema),
     split: v.optional(v.unknown()),
     leftovers: v.fallback(v.optional(LeftoversSchema), undefined),
