@@ -451,4 +451,21 @@ describe("アカウントの名前の書き方", () => {
       runs: [{ account: "main" }],
     });
   });
+
+  it("起動した口の記録は、7 日を過ぎた行だけを、次に起動できたときに消す", async () => {
+    const f = await Factory.create("live");
+    setup(f);
+    const week = 7 * 24 * 60 * MIN;
+    await runInDurableObject(f.stub, (_instance: Director, ds) => {
+      const add = "INSERT INTO run_ports VALUES (?, 1, 'login:dev-a', 'dev-a', 'a1', ?, 'claimed')";
+      ds.storage.sql.exec(add, 1, f.now - week - 1);
+      // 起動し終えるまでに時計が進む分を空ける
+      ds.storage.sql.exec(add, 2, f.now - week + MIN);
+    });
+    await start(f, 23581);
+    const issues = await runInDurableObject(f.stub, (_instance: Director, ds) =>
+      ds.storage.sql.exec("SELECT issue FROM run_ports ORDER BY issue").toArray(),
+    );
+    expect(issues).toEqual([{ issue: 2 }, { issue: 23581 }]);
+  });
 });
