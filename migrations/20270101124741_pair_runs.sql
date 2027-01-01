@@ -5,7 +5,7 @@ CREATE TABLE IF NOT EXISTS pair_runs (
   repository TEXT NOT NULL,
   issue INTEGER NOT NULL,
   run INTEGER NOT NULL,
-  result TEXT NOT NULL,
+  result TEXT NOT NULL,   -- unreadable は、pair は付いていたが読めなかった
   reason TEXT,            -- 無いか、知らない語だったら NULL
   minutes INTEGER,        -- 2 体を始めてから 1 体に決まるまでの分。無いか、形が合わなければ NULL
   received_at INTEGER NOT NULL,

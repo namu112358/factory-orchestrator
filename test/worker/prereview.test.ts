@@ -185,35 +185,28 @@ describe("POST /done の pair", () => {
     expect(await saved()).toEqual([{ repository: FAKE_REPOSITORY, issue: 6811, run: 1, ...PAIR }]);
   });
 
-  it("形の合わない・無い pair でも受け、行は残さない。受けた後の呼び直しの pair も残さない", async () => {
-    expect(await send(6812, { pair: { result: "won" } }, {}, { pair: PAIR })).toEqual([
-      200, 200, 200,
-    ]);
+  it("無い pair では行を残さず、受けた後の呼び直しの pair も残さない", async () => {
+    expect(await send(6812, {}, { pair: PAIR })).toEqual([200, 200]);
     expect(await saved()).toEqual([]);
   });
 
-  it("一部だけ合わなければ、その列を NULL にして残す", async () => {
+  it("一部だけ合わなければその列を NULL に、result が合わなければ unreadable にして残す", async () => {
     expect(await send(6813, { pair: { ...PAIR, reason: "x", minutes: -1 } })).toEqual([200]);
-    expect(await saved()).toMatchObject([{ result: "picked", reason: null, minutes: null }]);
+    expect(await send(6816, { pair: { ...PAIR, result: "won" } })).toEqual([200]);
+    const left = (result: string) => ({ result, reason: null, minutes: null });
+    expect(await saved()).toMatchObject([left("picked"), left("unreadable")]);
   });
 
   it("pr-created のほかの終わり方と、断った /done の pair は残さない", async () => {
-    const blocked = { outcome: "blocked", pair: PAIR };
-    expect(await send(6814, blocked, { pair: PAIR })).toEqual([200, 409]);
+    const blocked = { outcome: "blocked", pair: "won" };
+    expect(await send(6814, blocked, { pair: PAIR }, { pair: "won" })).toEqual([200, 409, 409]);
     expect(await saved()).toEqual([]);
   });
 
   it("送り待ちから同じ記録を 2 回書いても、行は増えない", async () => {
-    const record = {
-      kind: "done",
-      id: "d",
-      issue: 6815,
-      run: 1,
-      outcome: "pr-created",
-      result: "accepted",
-      pair: { result: "time-limit" },
-      at: 1,
-    } as const;
+    const given = { issue: 6815, run: 1, pair: { result: "time-limit" }, at: 1 } as const;
+    const accepted = { kind: "done", id: "d", outcome: "pr-created", result: "accepted" } as const;
+    const record = { ...given, ...accepted };
     const write = () => env.DB.batch(recordStatements(env.DB, FAKE_REPOSITORY, record, false));
     await write();
     await write();

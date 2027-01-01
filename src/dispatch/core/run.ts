@@ -91,7 +91,7 @@ function remainingOf(outcome: DoneOutcome, given: unknown): { remaining?: Remain
 
 /**
  * 合言葉はヘッダで受ける。prereview は、合う項目が 1 つも無ければキーごと持たない。
- * pair: 2 体で実装した回の結果（pr-created だけ。ほかの終わり方と、形が合わないときは捨てる）。
+ * pair: 2 体で実装した回の結果（pr-created だけ。ほかの終わり方では捨てる）。形が合わなければ result は unreadable。
  * commentId: 問いを書いた Issue のコメントの番号（人の番の DM に文を出すのに使う。文は持たない）。
  * pullRequest: オーケストレーターの App に作らせる PR（pr-created だけ。src/dispatch/core/open-pull.ts）。形が合わなければ `/done` ごと断る
  * （捨てると、オーケストレーターが来ない PR を待つ）。
@@ -107,7 +107,7 @@ const DoneInputSchema = v.pipe(
     run: positiveInt,
     outcome: v.picklist(DONE_OUTCOMES),
     prereview: v.fallback(v.optional(PreReviewSchema), undefined),
-    pair: v.fallback(v.optional(PairSchema), undefined),
+    pair: v.optional(PairSchema),
     comment_id: v.optional(v.unknown()),
     pull_request: v.optional(PullRequestInputSchema),
     split: v.optional(v.unknown()),

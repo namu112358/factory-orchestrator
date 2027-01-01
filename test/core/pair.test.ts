@@ -29,16 +29,18 @@ describe("2 体で実装した回の結果（pair）", () => {
     assert.deepEqual(parsed({ ...pair, minutes: -1 })?.pair, pair);
   });
 
-  it("result が合わなければ丸ごと捨て、/done は受ける（pair のキーを持たない）", () => {
-    for (const bad of [undefined, null, "picked", [], {}, { result: "won", minutes: 1 }]) {
-      assert.deepEqual(parsed(bad), done, JSON.stringify(bad));
+  it("読めない pair は、届いた中身を持たずに unreadable にする。無ければ pair のキーを持たない", () => {
+    const wrong = { result: "won", reason: "label", minutes: 1 };
+    for (const bad of [null, "picked", [], {}, { minutes: 1 }, wrong]) {
+      assert.deepEqual(parsed(bad), { ...done, pair: { result: "unreadable" } });
     }
+    assert.deepEqual(parsed(undefined), done);
   });
 
   it("pr-created のほかの終わり方では読まない", () => {
     for (const outcome of ["blocked", "failed", "fixed"]) {
       const given = { ...done, outcome };
-      assert.deepEqual(parseDoneInput({ ...given, pair: { result: "picked" } }), given);
+      assert.deepEqual(parseDoneInput({ ...given, pair: { result: outcome } }), given);
     }
   });
 });
