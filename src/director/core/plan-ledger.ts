@@ -72,6 +72,7 @@ export function applyPlan(
   };
   for (const a of actions) {
     if (isRequeueWrite(a)) next.updateRequested = requestedAfter(next.updateRequested, a, now);
+    else if (isRunWrite(a)) applyRunAction(next, a);
     else applyAction(next, a, now, owner);
   }
   return next;
@@ -82,7 +83,7 @@ type Draft = Ledger & { runs: RunRow[]; waits: WaitRow[]; heads: HeadRow[] };
 
 function applyAction(
   next: Draft,
-  a: Exclude<PlanAction, RequeueWrite>,
+  a: Exclude<PlanAction, RequeueWrite | RunWrite>,
   now: number,
   owner: string | null,
 ): void {
@@ -104,11 +105,6 @@ function applyAction(
         bodyOnly: a.bodyOnly === true,
         conflictOnly: a.conflictOnly === true,
       });
-      break;
-    }
-    case "end-run":
-    case "bind-pr": {
-      applyRunAction(next, a);
       break;
     }
     case "wait":
@@ -145,13 +141,16 @@ function seeHead(next: Draft, a: Extract<PlanAction, { type: "see-head" }>, now:
   else if (next.closedAt !== null && head.firstSeenAt <= next.closedAt) head.firstSeenAt = now;
 }
 
-function applyRunAction(
-  next: Draft,
-  a: Extract<PlanAction, { type: "end-run" | "bind-pr" }>,
-): void {
+/** もうある回の行を変えるもの */
+type RunWrite = Extract<PlanAction, { type: "end-run" | "bind-pr" | "run-passed" }>;
+const isRunWrite = (a: PlanAction): a is RunWrite =>
+  ["end-run", "bind-pr", "run-passed"].includes(a.type);
+
+function applyRunAction(next: Draft, a: RunWrite): void {
   const r = next.runs.find((x) => x.run === a.run);
   if (r === undefined) return;
   if (a.type === "bind-pr") r.madePr = a.pr;
+  else if (a.type === "run-passed") r.passedSince = true;
   else if (r.end === null) {
     r.end = a.end;
     r.endedAt = a.at;
