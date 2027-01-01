@@ -518,7 +518,7 @@ export class PlanEngine {
   }
 
   /**
-   * `/done`。stale: 回が無い・もう終わった・新しい回がある。整えの回の終わりなら、そのラベル（refinedLabels）を 1 度だけ書く
+   * `/done`。stale: 回が無い・もう終わった・新しい回がある。整えか調査の回の終わりなら、そのラベル（refinedLabels）を 1 度だけ書く
    * （次の見直しのラベルの書き込みに足す）。見立ては、まだ確定していなければ確定する
    */
   finish(
@@ -597,7 +597,7 @@ export class PlanEngine {
     // マージの後に next:implement を外し終えたら、ここで仕事のまとまりを閉じる（後で人が付け直したものは、新しい合図）
     const phase = this.issueRow(sync.issue)?.phase ?? null;
     this.save(readyCleared({ ...ledger, waits }, sync.remove, phase, now));
-    // 整えの回の終わりで書くラベルを書き終えたら、控えから消す（後で人が外しても、付け直さない）
+    // 整えか調査の回の終わりで書くラベルを書き終えたら、控えから消す（後で人が外しても、付け直さない）
     const pending = parseAdding(this.issueRow(sync.issue)?.mode_add ?? null);
     const left = addingLeft(pending, sync.add);
     if (left.length !== pending.length) {

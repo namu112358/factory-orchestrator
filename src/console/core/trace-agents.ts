@@ -59,6 +59,7 @@ const SUCCEEDED: ReadonlySet<string | null> = new Set([
   "refined",
   "refined-interactive",
   "fixed",
+  "researched",
 ]);
 
 const BROKEN_ENDS: ReadonlySet<string | null> = new Set(["expired", "fire-failed"]);

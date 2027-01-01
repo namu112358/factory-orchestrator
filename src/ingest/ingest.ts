@@ -205,7 +205,7 @@ function storedAnswer(done: { duplicate: boolean; keep: boolean; deferred: boole
  * POST /github: 署名が合えば、出来事の残す項目だけを D1 に入れる。
  * 署名が合わなければ 401 で、何も入れない。同じ配送の ID は、2 回めは入れずに 200 を返す。
  * 番の出来事に直せるもの・PR の事実は、オーケストレーターへ直に渡す（重複はオーケストレーターが配送の ID で捨てる）。見直しが読まないチェックは渡さず、
- * その記録（check_results）も github_events と同じ batch で書く（core/checks.ts）。draft の PR の見直しの合図だけは渡す（signalDraftCheck。commit status も同じで、signalDraftStatus）。
+ * その記録（check_results）も github_events と同じ batch で書く（core/checks.ts）。開いている PR の見直しの合図だけは渡す（signalDraftCheck。commit status も同じで、signalDraftStatus）。
  * 送り手（sender）では捨てない（人もオーケストレーターも同じアカウントで動く。出来事はオーケストレーターの見直しの合図にするだけ）。
  * 受け口で決まる捨てる理由（src/github/core/github.ts の ignoredReason）は、
  * `ignored` に残す（`own` は残さない。NULL）。
