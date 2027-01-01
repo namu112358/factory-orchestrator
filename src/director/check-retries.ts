@@ -1,6 +1,7 @@
 import type { ChecksPassedRequest } from "../github/core/checks-passed.ts";
 import { isShadow } from "./contract.ts";
 import {
+  askDelaySeconds,
   nextUnaskedAt,
   retryUnasked,
   type UnaskedCheck,
@@ -42,18 +43,21 @@ export class CheckRetries {
       // 送る前に次の時刻へ進める（途中で落ちても、過ぎた時刻のアラームを詰めて鳴らさない）
       this.keep(next);
       if (isShadow(this.env().DIRECTOR_MODE)) return;
-      for (let i = 0; i < due.length; i += BATCH) await this.ask(due.slice(i, i + BATCH));
+      for (let i = 0; i < due.length; i += BATCH) await this.ask(due.slice(i, i + BATCH), now);
     } catch (error) {
       console.error("付いたチェックの判定を積み直せませんでした", error);
     }
   }
 
-  private async ask(shas: readonly string[]): Promise<void> {
+  private async ask(asked: readonly UnaskedCheck[], now: number): Promise<void> {
     await this.env().GITHUB_SYNC_QUEUE.sendBatch(
-      shas.map((sha) => ({ body: { kind: "checks-passed", sha } satisfies ChecksPassedRequest })),
+      asked.map((u) => ({
+        body: { kind: "checks-passed", sha: u.sha } satisfies ChecksPassedRequest,
+        delaySeconds: askDelaySeconds(u, now),
+      })),
     );
-    // 送る間に missed が足した commit を消さないよう、今の姿から除く
-    this.keep(this.unasked.filter((u) => !shas.includes(u.sha)));
+    // 送る間に missed が足した分も、同じ commit で作り直した分も消さないよう、sha でなく、送った物そのものだけを除く
+    this.keep(this.unasked.filter((u) => !asked.includes(u)));
   }
 
   private keep(unasked: readonly UnaskedCheck[]): void {
