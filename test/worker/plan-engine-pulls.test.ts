@@ -194,7 +194,7 @@ describe("土台と衝突した AI が作った PR（Issue #237）を plan で�
     expect(labelWrites(f, 9703)).toHaveLength(0);
   });
 
-  it("読む回数: CI が流れている途中・落ちた PR では衝突を読まない（draft なら 5 回、Ready なら 4 回）。通った PR と CI のチェックが無い PR でだけ、PR 1 つの答えを 1 回足して読む", async () => {
+  it("読む回数: CI が流れている途中・落ちた PR では衝突を読まない（5 回）。通った PR と CI のチェックが無い PR でだけ、PR 1 つの答えを 1 回足して読む", async () => {
     const f = await Factory.create("live");
     await implemented(f, 9704);
     const step = async (ci: "pending" | "failure" | "success", review = ci) => {
@@ -219,7 +219,7 @@ describe("土台と衝突した AI が作った PR（Issue #237）を plan で�
       "両方が通った（衝突と、開き直した時刻の出来事。Issue #225）",
     ).toBe(7);
     expect(await f.planOf(9704)).toMatchObject({ phase: "approve-wait" });
-    expect(await step("failure", "success"), "落ちた").toBe(4);
+    expect(await step("failure", "success"), "落ちた").toBe(5);
     expect(await f.planOf(9704)).toMatchObject({ job: "fix" });
   });
 });
@@ -453,6 +453,6 @@ describe("閉じて開き直した AI が作った PR（Issue #225）を plan �
     await poke(f, 9804);
     await f.settle();
     expect(eventReads(f, PR(9804)).length - seen, "1 ページめと、いちばん後ろのページ").toBe(2);
-    expect((await reads(9804)) - before, "衝突の 1 回と出来事の 2 ページを足して 7 回").toBe(7);
+    expect((await reads(9804)) - before, "衝突の 1 回と出来事の 2 ページを足して 8 回").toBe(8);
   });
 });

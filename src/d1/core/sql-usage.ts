@@ -155,6 +155,7 @@ const DIRECTOR_OP_OF: Readonly<Record<string, DirectorOp>> = {
   firePorts: "state",
   fireLimits: "state",
   sqlUsage: "state",
+  afkPeople: "state",
   beginFire: "fire",
   fireResult: "fire",
   dropFire: "fire",

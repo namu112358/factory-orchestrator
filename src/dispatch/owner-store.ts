@@ -130,6 +130,11 @@ export class OwnerStore {
     return unassigned(loadOwner(this.sql, issue), assignees);
   }
 
+  /** 担当者の全員（bot も）。分からなければ null */
+  assignees(issue: number): readonly string[] | null {
+    return loadOwner(this.sql, issue)?.assignees ?? null;
+  }
+
   /** 今の持ち主（担当者 → 実装の札を付けた人 → 作った人。分からなければ null） */
   currentOwner(issue: number): string | null {
     return runOwnerOf(loadOwner(this.sql, issue))?.login ?? null;

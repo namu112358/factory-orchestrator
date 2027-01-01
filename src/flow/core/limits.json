@@ -1,0 +1,136 @@
+{
+  "limits": [
+    {
+      "id": "start-deadline",
+      "value": 15,
+      "unit": "分",
+      "scope": "repository",
+      "env": null,
+      "decidedBy": "unknown",
+      "reason": "起動したのに着手しない回を見分けるための長さ。15 分にした根拠は、記録に見つからない（PR #3 で、元の PoC から持ち込んだ）",
+      "effect": "起動が通ってからこの長さの間に Routine が回を取らないと、その回を期限切れで終え、同じ仕事を新しい回で出し直す（続けて max-expired 回で人の番）。回を取る札の期限も同じで、過ぎると取れない。管理画面は、過ぎても取る知らせの無い口を、仕事を取らなかった口として出す",
+      "counted": false,
+      "seenIn": "管理画面の「起動用 API」"
+    },
+    {
+      "id": "ai-deadline",
+      "value": 20,
+      "unit": "分",
+      "scope": "repository",
+      "env": null,
+      "decidedBy": "unknown",
+      "reason": "本物の otel_events で、同じセッションの道具の結果と API の呼び出しの間隔は、中央値約 2 秒・99% 点約 42 秒・作業中の最大約 135 秒だった。前景の道具 1 回の長さの上限（Bash の 10 分）に、生存の間引き（1 分に 1 回）と OTLP の送りの遅れを足しても収まる長さにした（PR #63・docs/results/cloudflare-factory-poc.md）",
+      "effect": "回を取った後、最後の生存の知らせからこの長さだけ何も届かないと、その回を期限切れで終え、同じ仕事を新しい回で出し直す（続けて max-expired 回で人の番）。着手の前から PR がある実装の回では、PR をその回に任せるのをやめる",
+      "counted": false,
+      "seenIn": "管理画面の「動きの記録」"
+    },
+    {
+      "id": "outside-deadline",
+      "value": 240,
+      "unit": "分",
+      "scope": "repository",
+      "env": null,
+      "decidedBy": "unknown",
+      "reason": "本番の開発の流れ（Issue 16 本・PR 16 本）を流し直した実測で、PR で何も起きないいちばん長い間は中央値 160 分・最大 764 分、最初のレビューまでは中央値 5 分・最大 182 分だった。30 分では、ふつうに待っている PR を起こし直してしまう。4 時間なら、最初のレビューの最大（約 3 時間）を 1 回で待て、2 回（8 時間）は、何も起きない間の中央値の 3 倍になる。最大（約 13 時間）の PR は 2 回めで人の番になりうるが、頭の commit でチェックが両方通れば、人待ちを解いて Approve 待ちに進める（Issue #122）",
+      "effect": "レビューと CI を待つ PR が、この長さだけ動かないと、レビューを起こし直し、続けて max-expired 回めで人の番（expired）にする（レビューがもう通っていれば、起こし直さずに人の番）。PR を作ったと終えた回の PR が見えないままなら人の番（pr-missing）、会話で進めた PR のチェックが付かない・終わらないままなら人の番（expired）にする",
+      "counted": false,
+      "seenIn": "Issue の state:needs-help と Slack の DM"
+    },
+    {
+      "id": "max-fixes",
+      "value": 3,
+      "unit": "回",
+      "scope": "repository",
+      "env": null,
+      "decidedBy": "unknown",
+      "reason": "直しても通らない PR に、起動をくり返さないため。土台との衝突だけを理由に頼んだ直しは数えない（土台が進むと起きるもので、PR の中身が直らないことを表さない。Issue #1835）。3 回にした根拠は、記録に見つからない（PR #58）",
+      "effect": "1 つの PR でこの回数だけ直した後にまた落ちると、直しの代わりに見直し（reassess）を頼み、見直しも使い切っていれば人の番（fix-limit）にする。会話で進めた PR は、見直しを頼まずに人の番にする",
+      "counted": false,
+      "seenIn": "Issue の state:needs-help と Slack の DM"
+    },
+    {
+      "id": "conflict-fix-gap",
+      "value": 60,
+      "unit": "分",
+      "scope": "repository",
+      "env": null,
+      "decidedBy": "owner",
+      "reason": "衝突だけの直しは max-fixes に数えないので、代わりに間を空ける。1 日の回数などの上限は置かないことも、合わせて決めた（Issue #1835 の「決めたこと（持ち主）」）",
+      "effect": "土台との衝突だけを理由にした直しを 1 つの PR で続けて頼むとき、前の衝突の直しを頼んだ時刻からこの長さが過ぎるまで、次の直しを起動しない。過ぎた時刻に見直し、まだ衝突していれば頼む",
+      "counted": false,
+      "seenIn": null
+    },
+    {
+      "id": "max-reassess",
+      "value": 1,
+      "unit": "回",
+      "scope": "repository",
+      "env": null,
+      "decidedBy": "unknown",
+      "reason": "何度でも見直して続ける、とならないよう、慎重な側にした。数えるのは、決めて終えた回（続けて直した fixed・作り直した pr-created）だけ。続けると決めても直しの回数は数え直さない（Issue #764）",
+      "effect": "max-fixes に達した後の見直し（reassess）を、1 つの Issue でこの回数だけ終えた後にまた上限に達すると、見直しを頼まずに人の番（fix-limit）にする",
+      "counted": false,
+      "seenIn": "Issue の state:needs-help と Slack の DM"
+    },
+    {
+      "id": "wip-per-owner",
+      "value": 3,
+      "unit": "件",
+      "scope": "owner",
+      "env": "WIP_LIMIT_PER_OWNER",
+      "decidedBy": "unknown",
+      "reason": "人ごとに、同時に進める Issue を抑えるため。Approve 待ちは数えない（数えると、Approve を待つ PR が枠を埋め、何時間も着手が止まる。PR #124）。3 件にした根拠は、記録に見つからない（PR #3 で、元の PoC から持ち込んだ）",
+      "effect": "同じ人の作業中の Issue がこの数に達すると、新しい起動を枠が空くまで待たせる。Approve 待ちから直しに戻るときは、関門を通らずに枠を使うので、一時的に超えることがある",
+      "counted": false,
+      "seenIn": "管理画面のホーム（今の枠・始まらない理由）"
+    },
+    {
+      "id": "max-expired",
+      "value": 2,
+      "unit": "回",
+      "scope": "repository",
+      "env": null,
+      "decidedBy": "unknown",
+      "reason": "1 度の期限切れは出し直して様子を見て、続けば人に見せるため。2 回にした根拠は、記録に見つからない（PR #3 で、元の PoC から持ち込んだ）",
+      "effect": "1 つの Issue で、回の期限切れ（着手しない・着手した後に黙った）が合わせてこの回数だけ続くと、出し直さずに人の番（expired）にする。同じ頭の commit でレビューを待つ期限（outside-deadline）がこの回数めに切れたときも、レビューを起こし直さずに人の番（expired）にする",
+      "counted": false,
+      "seenIn": "Issue の state:needs-help と Slack の DM"
+    },
+    {
+      "id": "max-blocked",
+      "value": 3,
+      "unit": "回",
+      "scope": "repository",
+      "env": null,
+      "decidedBy": "unknown",
+      "reason": "答えても同じ所で止まり続けるのは、問いと答えのやり取りでは片付かないため（Issue #615）。3 回にした根拠は、記録に見つからない",
+      "effect": "1 つの Issue で、同じ仕事の回がこの回数だけ続けて blocked で終わると、答え待ちでなく助けの人待ち（answer-loop）にする。コメントで答えても続かず、人がラベルを外すまで止まる",
+      "counted": false,
+      "seenIn": "Issue の state:needs-help と Slack の DM"
+    },
+    {
+      "id": "fire-wait",
+      "value": 60,
+      "unit": "分",
+      "scope": "repository",
+      "env": null,
+      "decidedBy": "unknown",
+      "reason": "起動の上限（429）や 5xx で起動を遅らせている回は、着手の期限で出し直さずに待つので、待ち続けないための終わりが要る。1 時間にした根拠は、記録に見つからない（Issue #13・PR #15）",
+      "effect": "最初に起動を試みてから（試みていなければ、起動を頼んでから）この長さを過ぎても起動できないと、起動をあきらめて人の番（fire-failed）にする",
+      "counted": false,
+      "seenIn": "Issue の state:needs-help と Slack の DM"
+    },
+    {
+      "id": "requeue-hold",
+      "value": 10,
+      "unit": "分",
+      "scope": "repository",
+      "env": null,
+      "decidedBy": "unknown",
+      "reason": "GitHub の取り込みは数秒で済むので、過ぎても頭の commit が替わらなければ、取り込めなかったと読む（PR #471）",
+      "effect": "土台の取り込み（update-branch）を頼んでからこの長さの間、頭の commit が替わるのを待ち、過ぎても替わらなければ人の番（reopened）にする。付かない検査を始めさせ直すために頼んだときは、その間だけ次の判定を待つ",
+      "counted": false,
+      "seenIn": "Issue の state:needs-help と Slack の DM"
+    }
+  ]
+}

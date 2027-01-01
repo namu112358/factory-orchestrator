@@ -24,7 +24,7 @@ export type Work = Exclude<Job, "research" | "rereview" | "reassess">;
 /** 口・枠・起動の絞りで、リファインメントとして数える仕事 */
 export const countsAsRefine = (job: Job | null): boolean => job === "refine" || job === "research";
 
-/** next:* は人の指示（整えの回の終わりにだけオーケストレーターが 1 度書く）、state:* は自動の表示（人待ちは人も付け外しする） */
+/** next:* は人の指示（整えか調査の回の終わりにだけオーケストレーターが 1 度書く）、state:* は自動の表示（人待ちは人も付け外しする） */
 export type StatusLabel =
   | "next:refine"
   | "next:implement"
@@ -79,6 +79,7 @@ export type DoneOutcome =
   | "refined"
   | "refined-interactive"
   | "fixed"
+  | "researched"
   | "blocked"
   | "failed";
 
@@ -87,6 +88,7 @@ export const DONE_OUTCOMES: readonly DoneOutcome[] = [
   "refined",
   "refined-interactive",
   "fixed",
+  "researched",
   "blocked",
   "failed",
 ];
@@ -97,6 +99,10 @@ export const DIRECTOR_ENDS = ["expired", "fire-failed", "fire-mismatch", "stoppe
 export const RECORD_ENDS = ["superseded"] as const;
 
 export type RunEnd = DoneOutcome | (typeof DIRECTOR_ENDS)[number];
+
+/** 人に渡して終えた回。オーケストレーターが next:human と決まった文を 1 度だけ書き、人が合図を付けるまで次を始めない */
+export const handedToHuman = (end: RunEnd | null): boolean =>
+  end === "refined-interactive" || end === "researched";
 
 /** 台帳に持つ人待ちの理由（定義は flow.json の waits） */
 export const WAIT_REASONS = [
@@ -139,6 +145,21 @@ export const HUMAN_REASONS = [
 ] as const;
 
 export type HumanReason = (typeof HUMAN_REASONS)[number];
+
+/** PR の本文の `配った後:` の行に書く、記録の種類（定義は flow.json の afterDeploy） */
+export const AFTER_DEPLOY_KINDS = [
+  "label",
+  "ready",
+  "comment",
+  "assignee",
+  "reviewer",
+  "thread-reply",
+  "issue-label",
+  "issue-split",
+  "人",
+] as const;
+
+export type AfterDeployKind = (typeof AFTER_DEPLOY_KINDS)[number];
 
 /**
  * 関門で数える Issue の番（plan の見直しの答えから作る。core/plan.ts の gateState）。
@@ -235,5 +256,5 @@ export type Action =
     }
   /** 実装の札を付けた人を、Issue の担当者にする（src/flow/core/person.ts の handoffOf）。at: 頼んだ時刻（前の版が積んだ頼みには無い） */
   | { type: "assign"; issue: number; login: string; at?: number }
-  /** 整えの回が refined-interactive で終えたとき、1 回だけ書く */
+  /** 整えの回が refined-interactive、調査の回が researched で終えたとき、1 回だけ書く */
   | { type: "comment"; issue: number; run: number; body: string };

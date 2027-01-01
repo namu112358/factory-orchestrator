@@ -2,7 +2,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import type { ReviewThread } from "../../src/dispatch/core/review-threads.ts";
 import {
   apiThreadAnswers,
   codeAround,
@@ -15,6 +14,7 @@ import {
   settled,
   threadAnswers,
 } from "../../src/dispatch/core/thread-judge.ts";
+import type { ReviewThread } from "../../src/github/core/review-threads.ts";
 
 const comment = (id: number, body = `文 ${id}`, editedAt: number | null = null) => ({
   id,

@@ -4,10 +4,11 @@ import {
   REVIEW_THREADS_DELAY_SECONDS,
   type ReviewThreadsRequest,
 } from "../github/core/review-threads-request.ts";
+import { type ReviewThread, type ThreadsPage } from "../github/core/review-threads.ts";
 import { ENV_NAMES } from "../repository/core/env-names.ts";
 import { sha256 } from "./claim-store.ts";
 import { secretValues } from "./core/kept-text.ts";
-import { lastReplyOf, type ReviewThread, type ThreadsPage } from "./core/review-threads.ts";
+import { lastReplyOf } from "./core/review-threads.ts";
 import {
   type Answered,
   codeAround,

@@ -60,8 +60,8 @@ describe("commit status を Ready の条件に数える", () => {
     assert.equal(readChecks(only, undefined, [], true).ci.state, "none");
   });
 
-  it("Ready の後は数えない", () => {
-    assert.equal(read([status("failure")], false).ci.state, "success");
+  it("Ready の後も数える", () => {
+    assert.equal(read([status("failure")], false).ci.state, "failure");
   });
 
   it("Mergify が付けたものと Trunk Merge Protection は、待っていても落ちていても数えない", () => {
