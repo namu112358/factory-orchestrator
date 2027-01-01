@@ -93,7 +93,8 @@ export const checkRunShape = record({
   head_sha: text,
   started_at: isoTime,
   completed_at: isoTime,
-  app: nested({ slug: text }),
+  app: nested({ id, slug: text }),
+  check_suite: nested({ head_branch: text }),
   output: nested({ title: text }),
   pull_requests: rows(pullShape),
   details_url: text,
@@ -171,8 +172,9 @@ export const eventShape = record({
   check_run: orNull(checkRunShape),
   check_suite: nested({
     conclusion: text,
+    head_branch: text,
     head_sha: text,
-    app: nested({ slug: text }),
+    app: nested({ id, slug: text }),
     pull_requests: rows(pullShape),
   }),
   review: orEmpty(reviewShape),
@@ -180,7 +182,10 @@ export const eventShape = record({
   sha: text,
   state: text,
   context: text,
+  /** その commit を含むブランチ（10 本まで）。commit は、ブランチの頭 */
+  branches: rows(nested({ name: text, commit: nested({ sha: text }) })),
   sender: nested({ login: text }),
+  repository: nested({ default_branch: text }),
 });
 
 export type GithubEvent = v.InferOutput<typeof eventShape>;
