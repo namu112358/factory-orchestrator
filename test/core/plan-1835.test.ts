@@ -310,3 +310,31 @@ it("見直しの回を衝突だけの PR に出し直しても、衝突の直し
   assert.deepEqual(again.jobs, ["reassess"]);
   assert.equal(again.ledger.runs.at(-1)?.conflictOnly, false);
 });
+
+describe("頼んだ時点の、返信の無い指摘の ID（Issue #1837）", () => {
+  const found = { ids: ["thread:t1", "review:11"], lastAt: T0 } as const;
+  const lastOf = (ledger: Ledger, over: Partial<ObservedPull>) => {
+    const asked = step(ledger, seen("h0", { ci: FAIL, ...over }), NOW);
+    return { jobs: asked.jobs, run: asked.ledger.runs.at(-1) };
+  };
+
+  for (const [job, before] of [
+    ["fix", []],
+    ["reassess", spent(false)],
+  ] as const) {
+    it(`${job} の回の行に残す`, () => {
+      const { jobs, run } = lastOf(ledgerOf(...before), { findings: found });
+      assert.deepEqual([jobs, run?.findings], [[job], found.ids]);
+    });
+  }
+
+  it("0 件は空で残し、不明と、読まなかったときは残さない", () => {
+    const empty = lastOf(ledgerOf(), { findings: { ids: [], lastAt: null } });
+    assert.deepEqual(empty.run?.findings, []);
+    for (const over of [{ findings: null }, {}]) {
+      const { jobs, run } = lastOf(ledgerOf(), over);
+      assert.deepEqual(jobs, ["fix"]);
+      assert.equal(run !== undefined && "findings" in run, false);
+    }
+  });
+});
