@@ -1,4 +1,4 @@
-import { d1WriteRowsPerHour, type D1PaceVars, hourOf } from "./core/d1-pace.ts";
+import { d1DrainEndsAt, d1WriteRowsPerHour, type D1PaceVars, hourOf } from "./core/d1-pace.ts";
 import { errorMessage } from "./core/retry.ts";
 import type { SqlExec } from "./sql-meter.ts";
 
@@ -126,6 +126,17 @@ export class D1Health {
         }>("SELECT rows, records FROM d1_writes WHERE hour = ?", hour)
         .toArray()[0] ?? { rows: 0, records: 0 }
     );
+  }
+
+  /** `GET /state` の `d1` のうち、書き戻しのペース */
+  pace(pending: number, now: number) {
+    const { rows, records } = this.written(now);
+    const limit = this.rowsPerHour();
+    return {
+      writtenThisHour: rows,
+      rowsPerHour: limit,
+      drainEndsAt: d1DrainEndsAt({ pending, written: rows, records, limit, now }),
+    };
   }
 
   noteWritten(now: number, rows: number, records: number): void {

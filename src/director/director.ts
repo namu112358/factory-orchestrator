@@ -1,6 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
 
-import { d1DrainEndsAt } from "../d1/core/d1-pace.ts";
 import { usageDay, usageView, type OpRows, type UsageView } from "../d1/core/sql-usage.ts";
 import { D1Health } from "../d1/d1-health.ts";
 import { meterMethods, SqlMeter, type SqlExec } from "../d1/sql-meter.ts";
@@ -51,6 +50,7 @@ import { sendNotices } from "../slack/slack.ts";
 import { AxiomCountStore } from "../telemetry/axiom-counts.ts";
 import type { AxiomCounts } from "../telemetry/core/axiom.ts";
 import { prepareTelemetry, recordCoverage, reportCaughtError } from "../telemetry/coverage.ts";
+import { CheckRetries } from "./check-retries.ts";
 import {
   isShadow,
   type BeginFire,
@@ -61,7 +61,7 @@ import {
   type FireResult,
   type RecordStatement,
 } from "./contract.ts";
-import { nextAlarmAt } from "./core/alarm.ts";
+import { earliest, nextAlarmAt } from "./core/alarm.ts";
 import { CheckWindows } from "./core/check-windows.ts";
 import { D1WriteError, Outbox } from "./outbox.ts";
 import { knownGates } from "./plan-gates.ts";
@@ -108,6 +108,7 @@ export class Director extends DurableObject<Env> {
   private readonly permissions: ReviewerPermissions;
   private readonly checkWindows = new CheckWindows();
   private readonly scope = new DirectorScope(this.ctx, () => this.env);
+  private readonly checkRetries = new CheckRetries(this.ctx.storage.kv, () => this.scope.env);
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -361,9 +362,11 @@ export class Director extends DurableObject<Env> {
     return promiseOf(() => this.checkWindows.open(sha, this.now()));
   }
 
-  /** 受け口が、その頼みを積めなかった */
-  closeCheckWindow(sha: string): Promise<void> {
-    return promiseOf(() => this.checkWindows.close(sha));
+  /** 受け口が、その頼みを積めなかった。次の出来事でまた頼めるようにし、来なくてもアラームで積み直す */
+  async closeCheckWindow(sha: string): Promise<void> {
+    this.checkWindows.close(sha);
+    this.checkRetries.missed(sha, this.now());
+    await this.ensureAlarm();
   }
 
   /**
@@ -383,23 +386,13 @@ export class Director extends DurableObject<Env> {
       const row = this.d1Health.row();
       const now = this.now();
       const counts = this.outbox.counts();
-      const written = this.d1Health.written(now);
-      const rowsPerHour = this.d1Health.rowsPerHour();
       return {
         failing: row?.failing === 1,
         since: row?.since ?? null,
         error: row?.error ?? null,
         ...counts,
         dead: this.outbox.deadCount(),
-        writtenThisHour: written.rows,
-        rowsPerHour,
-        drainEndsAt: d1DrainEndsAt({
-          pending: counts.pending,
-          written: written.rows,
-          records: written.records,
-          limit: rowsPerHour,
-          now,
-        }),
+        ...this.d1Health.pace(counts.pending, now),
         outboxLimit: directorThrottleOf(this.scope.env).outboxLimit,
         dropped: this.outbox.dropsOf(usageDay(now)),
       };
@@ -427,6 +420,7 @@ export class Director extends DurableObject<Env> {
     }
     this.meter.label("outbox");
     try {
+      await this.checkRetries.run(this.now());
       // 何度書いても落ちる記録の回数は、アラームのときだけ数える（出来事のたびの flush では数えない）
       await this.flushSafely({ countFailures: true });
       // 書けない状態から戻った印があれば、開いている Issue を全部見直しに積む（D1 が戻ったのが今の flush でも）
@@ -834,12 +828,13 @@ export class Director extends DurableObject<Env> {
   }
 
   /**
-   * 見直しの待ち（plan_pending）か会話の PR を数える期限があるのに、アラームが無いか、いちばん近いものより遅ければ、その時刻に掛け直す（早めるだけで、
+   * 見直しの待ち（plan_pending）・会話の PR を数える期限・チェックの判定の積み直しがあるのに、アラームが無いか、いちばん近いものより遅ければ、その時刻に掛け直す（早めるだけで、
    * 外さない・遅らせない）。期限が過ぎた待ちは、すぐ鳴る。オーケストレーターを作ったときと、台帳に書いた直後（D1 に書く前）に呼ぶ
    */
   private async ensureAlarm(): Promise<void> {
     // 追いつき待ちの印が残っていれば（印を立てた後に作り直された）、すぐ鳴らす
-    const next = this.catchUp.mark() !== null ? this.now() : this.planner.nextWakeAt();
+    const due = earliest(this.planner.nextWakeAt(), this.checkRetries.nextAt());
+    const next = this.catchUp.mark() !== null ? this.now() : due;
     if (next === null) return;
     const alarm = await this.ctx.storage.getAlarm();
     if (alarm === null || alarm > next) await this.ctx.storage.setAlarm(next);
@@ -875,6 +870,7 @@ export class Director extends DurableObject<Env> {
       unsent: () => !isShadow(this.scope.env.DIRECTOR_MODE) && this.humans.hasUnsent(),
       draining: this.outbox.draining,
       catchUp: !failed && this.catchUp.mark() !== null,
+      checkRetry: this.checkRetries.nextAt(),
     });
     await (next === null ? this.ctx.storage.deleteAlarm() : this.ctx.storage.setAlarm(next));
   }

@@ -2,7 +2,12 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { CheckWindows } from "../../src/director/core/check-windows.ts";
+import {
+  CheckWindows,
+  nextUnaskedAt,
+  retryUnasked,
+  withUnasked,
+} from "../../src/director/core/check-windows.ts";
 import { CHECKS_PASSED_DELAY_SECONDS } from "../../src/github/core/checks-passed.ts";
 
 const T = 1_000_000;
@@ -33,5 +38,45 @@ describe("付いたチェックの判定をまとめる間", () => {
     windows.close("a");
     assert.equal(windows.open("a", T + 1), true);
     assert.equal(windows.open("b", T + 1), false);
+  });
+});
+
+describe("積めなかった頼みの積み直し", () => {
+  const MINUTE = 60 * SECOND;
+
+  it("60 秒後に積み直し、積めなければ、また 60 秒空ける。時刻の来ていない commit は待たせる", () => {
+    const held = withUnasked(withUnasked([], "a", T), "b", T + SECOND);
+    assert.equal(nextUnaskedAt(held), T + MINUTE);
+    assert.deepEqual(retryUnasked(held, T + MINUTE - 1), { due: [], next: held });
+    const { due, next } = retryUnasked(held, T + MINUTE);
+    assert.deepEqual(due, ["a"]);
+    assert.deepEqual(next, [
+      { sha: "a", since: T, at: T + 2 * MINUTE },
+      { sha: "b", since: T + SECOND, at: T + SECOND + MINUTE },
+    ]);
+  });
+
+  it("アラームが遅れて鳴っても積み直し、次は鳴った時刻から 60 秒空ける。やめる時も過ぎていれば忘れる", () => {
+    const held = withUnasked([], "a", T);
+    const late = T + 2 * MINUTE;
+    assert.deepEqual(retryUnasked(held, late), {
+      due: ["a"],
+      next: [{ sha: "a", since: T, at: late + MINUTE }],
+    });
+    assert.deepEqual(retryUnasked(held, T + 61 * MINUTE), { due: [], next: [] });
+  });
+
+  it("同じ commit がまた積めなくても、積み直しもやめる時も遅らせない", () => {
+    const held = withUnasked([], "a", T);
+    assert.deepEqual(withUnasked(held, "a", T + 30 * SECOND), held);
+  });
+
+  it("最初に積めなかった時から 1 時間でやめる。その後の出来事は、数え直す", () => {
+    const held = withUnasked([], "a", T);
+    assert.deepEqual(retryUnasked(held, T + 60 * MINUTE - 1).due, ["a"]);
+    assert.deepEqual(retryUnasked(held, T + 60 * MINUTE), { due: [], next: [] });
+    assert.equal(nextUnaskedAt([]), null);
+    const again = T + 60 * MINUTE;
+    assert.deepEqual(withUnasked(held, "a", again), withUnasked([], "a", again));
   });
 });

@@ -279,7 +279,27 @@ export class Factory {
     const director = {
       getByName: () => (this.directorDown ? down : watched),
     } as unknown as Env["DIRECTOR"];
-    const syncQueue = {
+    return {
+      ...env,
+      DIRECTOR_MODE: this.mode,
+      DIRECTOR: director,
+      GITHUB_SYNC_QUEUE: this.githubSyncQueue(),
+      ISSUE_LABEL_QUEUE: {
+        send: (body: unknown) => {
+          this.labelRequests.push(body);
+          return Promise.resolve();
+        },
+      } as unknown as Env["ISSUE_LABEL_QUEUE"],
+      DB: this.workerDbDown ? writeFailingD1(env.DB, this.d1Error) : env.DB,
+      GITHUB_READ_TOKEN: "test-read-token",
+      ...this.engineVars(),
+      ...this.extraVars,
+    } as Env & { GITHUB_READ_TOKEN: string };
+  }
+
+  /** 受け口・Cron とオーケストレーターが、判定などの頼みを直に積む口 */
+  private githubSyncQueue(): Env["GITHUB_SYNC_QUEUE"] {
+    return {
       sendBatch: (
         messages: Iterable<
           MessageSendRequest<
@@ -309,22 +329,6 @@ export class Factory {
           }
         }),
     } as unknown as Env["GITHUB_SYNC_QUEUE"];
-    return {
-      ...env,
-      DIRECTOR_MODE: this.mode,
-      DIRECTOR: director,
-      GITHUB_SYNC_QUEUE: syncQueue,
-      ISSUE_LABEL_QUEUE: {
-        send: (body: unknown) => {
-          this.labelRequests.push(body);
-          return Promise.resolve();
-        },
-      } as unknown as Env["ISSUE_LABEL_QUEUE"],
-      DB: this.workerDbDown ? writeFailingD1(env.DB, this.d1Error) : env.DB,
-      GITHUB_READ_TOKEN: "test-read-token",
-      ...this.engineVars(),
-      ...this.extraVars,
-    } as Env & { GITHUB_READ_TOKEN: string };
   }
 
   private directorEnv(): Env {
@@ -332,6 +336,7 @@ export class Factory {
     return {
       ...env,
       DIRECTOR_MODE: this.mode,
+      GITHUB_SYNC_QUEUE: this.githubSyncQueue(),
       DB: db,
       ...this.engineVars(),
       ...this.extraVars,
