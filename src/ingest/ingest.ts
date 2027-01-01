@@ -44,11 +44,7 @@ import { fetchWriter } from "../github/writer.ts";
 import { judgesReviewThreads } from "../repository/core/feature-settings.ts";
 import { isInstallationEvent } from "../repository/core/installation.ts";
 import { namingOf } from "../repository/naming.ts";
-import {
-  checksApproval,
-  repositoryOf,
-  usesTrunkMergeProtection,
-} from "../repository/repository.ts";
+import { repositoryOf, usesTrunkMergeProtection } from "../repository/repository.ts";
 import { directorOf, lookupScope } from "../repository/scope.ts";
 import { askChecksPassed } from "./checks-passed.ts";
 import { writesCheckDirectly } from "./core/checks.ts";
@@ -443,7 +439,6 @@ async function askApprovalCheck(
   payload: unknown,
   delivery: string,
 ): Promise<void> {
-  if (!checksApproval(env)) return;
   const request = approvalCheckRequestOf(event, payload);
   await askWrites(env, [request], "承認の要否の確かめ", delivery);
 }

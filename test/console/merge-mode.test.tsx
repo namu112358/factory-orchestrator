@@ -192,17 +192,32 @@ describe("前の値と、読めない値", () => {
     await button("すべて");
     expect(await pressed()).toEqual([]);
     expect(await text()).toContain("どの段で動いているかは分かりません");
-    expect(await text()).not.toContain("まだ選んでいません");
+    expect(await text()).not.toContain("まだ選んでいない");
     await userEvent.click(await button("すべて"));
     await waitFor(() => expect(fake.sent).toMatchObject([{ body: { shown: "hootl" } }]));
   });
 
-  it("まだ選んでいなければ、そう出す。管理しない人は変えられない", async () => {
-    adminApi().on(`GET ${PATH}`, answer({ admin: false, value: null, target: null }));
+  it("まだ選んでいなければ、既定の段を選ばれた形にし、同じ段を押して選べる", async () => {
+    const fake = adminApi()
+      .on(`GET ${PATH}`, answer({ value: null }))
+      .on(`PUT ${PATH}`, { changed: true, target: "behavior" });
+    await openAt("/settings");
+    await button("振る舞いの変更");
+    expect(await pressed()).toEqual(["振る舞いの変更"]);
+    expect(await text()).toContain("既定の「振る舞いの変更」で動いています");
+    fake.on(`GET ${PATH}`, answer());
+    await userEvent.click(await button("振る舞いの変更"));
+    await waitFor(async () => expect(await text()).not.toContain("まだ選んでいない"));
+    expect(fake.sent).toMatchObject([
+      { body: { target: "behavior", shown: null, limits_checked: false } },
+    ]);
+  });
+
+  it("管理しない人は変えられない", async () => {
+    adminApi().on(`GET ${PATH}`, answer({ admin: false }));
     await openAt("/settings");
     const all = await button("すべて");
     expect(all.disabled || all.getAttribute("aria-disabled") === "true").toBe(true);
-    expect(await text()).toContain("まだ選んでいません");
     expect(await text()).toContain("Admin の権限を持つ人だけ");
   });
 });

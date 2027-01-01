@@ -223,11 +223,13 @@ describe("承認の要否のチェック", () => {
     });
   }
 
-  it("慎重型と、知らない値では、小さい変更も待たせる", async () => {
-    for (const mode of ["hitl", "auto"]) {
+  it("慎重型・知らない値・選んでいないリポジトリでは、小さい変更も待たせ、「変わらない」は待たせない", async () => {
+    for (const mode of ["hitl", "auto", null]) {
       const { f, github } = await setUp("live", mode);
       await receive(f);
-      expect(github.conclusions).toEqual(["neutral"]);
+      github.own = pullOf(PR, "区分: 変わらない — 整理");
+      await receive(f);
+      expect(github.conclusions, String(mode)).toEqual(["neutral", "success"]);
     }
   });
 
@@ -255,12 +257,12 @@ describe("承認の要否のチェック", () => {
     }
   });
 
-  it("Merge Mode を選んでいない・影・fork・版の PR・閉じた PR では書かない", async () => {
-    const unset = await setUp("live", null);
-    await receive(unset.f);
-    const shadow = await setUp("shadow");
-    await receive(shadow.f);
-    expect([...unset.github.runs, ...shadow.github.runs]).toEqual([]);
+  it("影・fork・版の PR・閉じた PR では書かない", async () => {
+    for (const mode of ["hotl", null]) {
+      const shadow = await setUp("shadow", mode);
+      await receive(shadow.f);
+      expect(shadow.github.runs, String(mode)).toEqual([]);
+    }
 
     const skipped = [
       { isCrossRepository: true },
@@ -360,9 +362,9 @@ describe("毎時の判定し直し", () => {
     expect(github.conclusions).toEqual(["neutral"]);
   });
 
-  it("型を選んでいないリポジトリでは積まない", async () => {
+  it("型を選んでいないリポジトリでも、慎重型と同じ答えを書く", async () => {
     const { f, github } = await setUp("live", null);
-    expect(await recheck(f, github)).toEqual([]);
+    expect(await recheck(f, github)).toEqual(["neutral"]);
   });
 });
 

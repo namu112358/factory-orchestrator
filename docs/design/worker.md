@@ -236,7 +236,7 @@ Approve の後に足された commit（衝突の直しも）が、見直され�
 
 PR が持ち主の Approve を待つか（[classify.md](../jobs/classify.md)）を、本体の Worker が判定し、App の名前のチェック `merge-approval` に書きます（`src/dispatch/approval-check.ts`）。Mergify（`.mergify.yml`）は、これが success でない PR を、持ち主の Approve まで列に入れません。
 
-- Worker に置くのは、「レビューする対象」をリポジトリごとの設定 `MERGE_MODE` から読めて、ほかのリポジトリでも、ワークフローを置かずに同じ判定を使えるためです。GitHub Actions で判定していたときと違い、判定に使うのは配った版だけで、PR の中身では変わりません。判定を変えた PR は、配ってから効きます。設定の無いリポジトリには書きません（台帳を読めない間と、`settings` が壊れて Merge Mode も読めないときの AI の回の PR を除く）。Worker に置いた値は、台帳に行の無い環境変数のリポジトリだけに効きます。行があれば行の設定だけを読むので、管理画面の表示とずれません。台帳を読めない間は、行の値が分からないので、慎重型で判定します。
+- Worker に置くのは、「レビューする対象」をリポジトリごとの設定 `MERGE_MODE` から読めて、ほかのリポジトリでも、ワークフローを置かずに同じ判定を使えるためです。GitHub Actions で判定していたときと違い、判定に使うのは配った版だけで、PR の中身では変わりません。判定を変えた PR は、配ってから効きます。選んでいないリポジトリは `behavior`（振る舞いの変更）で判定します。選び忘れたまま、止め方だけが抜けないようにするためです。`settings` が壊れて選んだ値が分からない間は、AI の回の PR にだけ、待たせる答えを書きます。Worker に置いた値は、台帳に行の無い環境変数のリポジトリだけに効きます。行があれば行の設定だけを読むので、管理画面の表示とずれません。台帳を読めない間は、行の値が分からないので、慎重型で判定します。
 - AI の回の PR が、リポジトリの設定 `PROTECTED_PATHS` のファイルを変えていれば、区分によらず待たせます（[repositories.md](repositories.md) の「AI の回に変えさせないファイル」）。
 - `MERGE_MODE` の 4 つの値（`all`・`behavior`・`high-risk`・`irreversible`）と前の値（`hitl`・`hotl`）が、どの区分を待たせるかは、[classify.md](../jobs/classify.md) の「リポジトリの止め方」にあります。前の `hotl` だけは、設定 `COSTS_CAPPED` が `true` になるまで「費用が増える」も待たせます。支払い先の上限を確かめていないためです。
   - 承認のほかの判定が今の段を読む関数（`src/repository/repository.ts` の `chosenReviewScope`）は、上限を確かめていない `hotl` に `behavior` を返します。`high-risk` を返すと、確かめる前に自動が広がるためです。

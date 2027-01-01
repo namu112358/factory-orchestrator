@@ -42,7 +42,7 @@ export type ApprovalMode = ReviewScope | "hotl";
 const isScope = (value: string | undefined): value is ReviewScope =>
   value !== undefined && Object.hasOwn(LIGHTEST_WAITING, value);
 
-/** 前の値の "hitl" と知らない値は behavior に倒す（書き損じで、人が見ないままマージされないように）。上限の印は "hotl" の "true" だけ数える */
+/** 選んでいないときと、前の値の "hitl"・知らない値は behavior に倒す（書き損じで、人が見ないままマージされないように）。上限の印は "hotl" の "true" だけ数える */
 export const approvalModeOf = (
   value: string | undefined,
   capped: string | undefined,
