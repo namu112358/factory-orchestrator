@@ -19,22 +19,27 @@ const closes = (line: string, mark: string): boolean => {
   return text.startsWith(mark) && text === mark.charAt(0).repeat(text.length);
 };
 
-/**
- * visibleLines が残す、字下げした囲みと箇条書きの中の囲みを除く。visibleLines のほうを直すと、
- * `区分:` の読み方も変わる。箇条書きの中の囲みは、閉じる印が無くても、行頭から書いた行で終わる。
- */
+type Fence = { mark: string; inItem: boolean };
+
+const openedBy = (line: string): Fence | undefined => {
+  const [, item, mark] = OPENS.exec(line) ?? [];
+  return mark === undefined ? undefined : { mark, inItem: item !== undefined };
+};
+
+/** 箇条書きの中の囲みは、閉じる印が無くても、行頭から書いた行で終わる */
+const holds = (fence: Fence | undefined, line: string): fence is Fence =>
+  fence !== undefined && !(fence.inItem && /^\S/u.test(line));
+
+/** visibleLines が残す、字下げした囲みと箇条書きの中の囲みを除く。visibleLines のほうを直すと、`区分:` の読み方も変わる */
 const outsideFences = (lines: string[]): string[] => {
-  let open: { mark: string; inItem: boolean } | undefined;
+  let fence: Fence | undefined;
   return lines.filter((line) => {
-    if (open?.inItem && /^\S/u.test(line)) open = undefined;
-    if (open !== undefined) {
-      if (closes(line, open.mark)) open = undefined;
+    if (holds(fence, line)) {
+      if (closes(line, fence.mark)) fence = undefined;
       return false;
     }
-    const [, item, mark] = OPENS.exec(line) ?? [];
-    if (mark === undefined) return true;
-    open = { mark, inItem: item !== undefined };
-    return false;
+    fence = openedBy(line);
+    return fence === undefined;
   });
 };
 
