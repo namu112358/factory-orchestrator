@@ -21,8 +21,9 @@ const parse = (line: string): AfterDeployLine | typeof NONE => {
   const [head, ...rest] = text.split("—");
   const name = head!.trim();
   const expect = rest.join("—").trim();
+  if (name === "" || expect === "") return { type: "malformed", line };
   // 「なし」に文が続く行は、無いのか書き忘れたのかを決められない
-  if (name === "" || name === NONE || expect === "") return { type: "malformed", line };
+  if (name === NONE) return { type: "malformed", line };
   const kind = AFTER_DEPLOY_KINDS.find((id) => id === name);
   return kind === undefined
     ? { type: "unknown-kind", name, expect }
