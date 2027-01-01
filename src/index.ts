@@ -305,6 +305,13 @@ async function reviewJudgments(
   });
 }
 
+/** D1 を共有するリポジトリの分をまとめて入れるので、リポジトリごとには回さない */
+const keepTotals = (env: Env): Promise<unknown> =>
+  keepCostTotals(env, Date.now()).catch((error: unknown) => {
+    console.error("利用記録の合計を残せませんでした", error);
+    reportCaughtError(error, "scheduled");
+  });
+
 export default withCoverage({
   /**
    * 断った応答（4xx）は、返した後で rejected_requests に数を残す（`src/ingest/rejection.ts`。書き込みの失敗は応答を変えない）。
@@ -378,11 +385,7 @@ export default withCoverage({
       skip,
     );
     await reviewJudgments(env, skip);
-    // D1 を共有するリポジトリの分をまとめて入れるので、リポジトリごとには回さない
-    await keepCostTotals(env, Date.now()).catch((error: unknown) => {
-      console.error("利用記録の合計を残せませんでした", error);
-      reportCaughtError(error, "scheduled");
-    });
+    await keepTotals(env);
     // 過去の分を埋める間は長くかかるので、ほかの仕事を待たせないよう、最後に流す
     await eachWatched(
       env,

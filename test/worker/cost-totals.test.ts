@@ -105,8 +105,13 @@ const activity = (kind: string, id: string, word: string) =>
 /** 受けた日 4 日分に散らした、自動の回と人と進めたセッションの見本 */
 const sample = () => [
   // 2 つの回を取ったセッション。日をまたぎ、回のリポジトリと違う記録も混じる
-  ...[run(7, 1, "implement"), run(7, 2, "fix"), session("auto")],
-  ...[claim(7, 1, "auto"), claim(7, 2, "auto"), revision(70, 7, 1, 1), merged(70, 7, NOW)],
+  run(7, 1, "implement"),
+  run(7, 2, "fix"),
+  session("auto"),
+  claim(7, 1, "auto"),
+  claim(7, 2, "auto"),
+  revision(70, 7, 1, 1),
+  merged(70, 7, NOW),
   event("auto", FIRST + 23 * HOUR, { usd: 0.1, model: "model-a", issue: 7 }),
   event("auto", FIRST + 25 * HOUR, { usd: 0.7, model: "model-b" }),
   event("auto", FIRST + 26 * HOUR, { usd: 3, model: "model-c", agent: "a-1" }),
@@ -116,12 +121,10 @@ const sample = () => [
   event("auto", LIMIT + DAY, { usd: 0.3, model: "model-a" }),
   activity("agent", "a-1", "code"),
   // コマンドの記録だけが結べる回。サブエージェントの役は「不明」になる
-  ...[
-    run(8, 1, "implement"),
-    session("bash"),
-    claim(8, 1, "bash"),
-    activity("bash", "t-3", "test"),
-  ],
+  run(8, 1, "implement"),
+  session("bash"),
+  claim(8, 1, "bash"),
+  activity("bash", "t-3", "test"),
   event("bash", FIRST + 2 * DAY, { usd: 0.5, agent: "b-1" }),
   event("bash", FIRST + 2 * DAY, { tool: "t-3", success: 1 }),
   // 回に結べない記録と、セッションの分からない記録
@@ -129,15 +132,22 @@ const sample = () => [
   event(null, FIRST + DAY, { usd: 0.25 }),
   event("unpriced", FIRST + DAY, { usd: null }),
   // 作業を伝えて PR を 2 つ作り、合計に入れた後に再開したセッション
-  ...[work("made", FIRST), made("made", 1, FIRST + 2 * HOUR), merged(1, null, NOW)],
+  work("made", FIRST),
+  made("made", 1, FIRST + 2 * HOUR),
+  merged(1, null, NOW),
   event("made", FIRST + HOUR, { usd: 2 }),
   event("made", FIRST + 3 * HOUR, { usd: 4 }),
-  ...[work("made", FIRST + 30 * HOUR), made("made", 2, FIRST + 32 * HOUR), merged(2, null, NOW)],
+  work("made", FIRST + 30 * HOUR),
+  made("made", 2, FIRST + 32 * HOUR),
+  merged(2, null, NOW),
   event("made", FIRST + 31 * HOUR, { usd: 8 }),
-  ...[work("made", LIMIT + 2 * DAY, 1), event("made", LIMIT + 2 * DAY + HOUR, { usd: 16 })],
+  work("made", LIMIT + 2 * DAY, 1),
+  event("made", LIMIT + 2 * DAY + HOUR, { usd: 16 }),
   // 割り当て先のリポジトリが、記録と違うセッション
-  ...[event("moved", FIRST + 5 * HOUR, { usd: 32, repository: "" }), made("moved", 3, FIRST + DAY)],
-  ...[work("named", FIRST, 4, "o/other"), event("named", FIRST + 5 * HOUR, { usd: 64 })],
+  event("moved", FIRST + 5 * HOUR, { usd: 32, repository: "" }),
+  made("moved", 3, FIRST + DAY),
+  work("named", FIRST, 4, "o/other"),
+  event("named", FIRST + 5 * HOUR, { usd: 64 }),
   // 起きてから何日も遅れて届いた記録
   event("made", FIRST + 4 * HOUR, { usd: 128, received: LIMIT + 3 * DAY }),
   event("talk", FIRST + 4 * HOUR, { usd: 256, received: FIRST + 3 * DAY }),
