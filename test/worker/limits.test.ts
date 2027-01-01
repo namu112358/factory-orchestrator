@@ -124,7 +124,9 @@ describe("同時に進める数の変更", () => {
     expect((await call(LIMITS, await signIn("code-outsider"))).status).toBe(403);
     const boss = await signIn("code-admin");
     for (const limit of [0, -1, 11, 1.5, "3", null]) {
-      expect((await put(boss, limit)).status, String(limit)).toBe(400);
+      const refused = await put(boss, limit);
+      expect(refused.status, String(limit)).toBe(400);
+      expect(await refused.json()).toEqual({ error: "数の形が合いません（1 から 10 の整数）" });
     }
     expect((await put(boss, 2, "refine")).status, "知らない仕事").toBe(400);
     expect(
