@@ -77,10 +77,17 @@ describe("afterDeployOf", () => {
       "```text\n配った後: label — 付く\n```",
       "~~~\n配った後: なし\n~~~",
       "  ```text\n  配った後: label — 付く\n  ```",
+      "  ```\n配った後: なし\n  ```",
+      "   ~~~\r\n配った後: label — 付く\r\n   ~~~",
+      "```\n配った後: なし\n ```",
       " 配った後: なし",
       "\u3000- 配った後: label — 付く",
     ])
       assert.equal(afterDeployOf(body), undefined, body);
+  });
+
+  it("字下げした囲みが閉じた後の行は読む", () => {
+    assert.equal(afterDeployOf("  ```\n配った後: label — 例\n  ```\n配った後: なし"), "なし");
   });
 
   it("ひな形のままの本文は、書き忘れと同じに読む", () => {

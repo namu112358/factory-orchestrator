@@ -12,7 +12,13 @@ type AfterDeployLine =
 
 const NONE = "なし";
 
-/** 行頭の空白は許さない。visibleLines は字下げした囲みを除かないので、許すと囲みの中の例を読む */
+/**
+ * visibleLines は行頭の囲みしか見ない。そちらを変えると `区分:` の読み方も変わるので、
+ * markdown で囲みになる 3 つまでの字下げを、渡す前に外す。
+ */
+const withFlushFences = (body: string): string => body.replaceAll(/^ {1,3}(?=`{3}|~{3})/gmu, "");
+
+/** 行頭の空白は許さない。許すと、字下げで書いたコードの例を読む */
 const LOOKS_LIKE = /^(?!\s)[^\p{L}]*配った後[^\p{L}\p{N}:：]*[:：]/u;
 
 const parse = (line: string): AfterDeployLine | typeof NONE => {
@@ -32,7 +38,7 @@ const parse = (line: string): AfterDeployLine | typeof NONE => {
 
 /** 行が 1 つも無ければ undefined（書き忘れか、この決まりより前の PR）。「なし」は、ほかの行が無いときだけ返す */
 export const afterDeployOf = (body: string): AfterDeployLine[] | typeof NONE | undefined => {
-  const found = visibleLines(body)
+  const found = visibleLines(withFlushFences(body))
     .filter((line) => LOOKS_LIKE.test(line))
     .map(parse);
   if (found.length === 0) return undefined;
