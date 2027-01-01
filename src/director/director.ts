@@ -1,7 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 
-import { d1DrainEndsAt } from "../d1/core/d1-pace.ts";
-import { usageDay, usageView, type OpRows, type UsageView } from "../d1/core/sql-usage.ts";
+import { usageView, type OpRows, type UsageView } from "../d1/core/sql-usage.ts";
 import { D1Health } from "../d1/d1-health.ts";
 import { meterMethods, SqlMeter, type SqlExec } from "../d1/sql-meter.ts";
 import { ThrottleGate, type ThrottleView } from "../d1/throttle-gate.ts";
@@ -60,15 +59,20 @@ import {
   type FireOutcome,
   type FireResult,
   type RecordStatement,
+  type Remake,
+  type RemakeMove,
+  type RemakeSource,
 } from "./contract.ts";
 import { nextAlarmAt } from "./core/alarm.ts";
 import { CheckWindows } from "./core/check-windows.ts";
+import { d1StatusOf } from "./d1-status.ts";
 import { D1WriteError, Outbox } from "./outbox.ts";
 import { knownGates } from "./plan-gates.ts";
 import { ownerSignals } from "./plan-owner.ts";
 import { claimOwnerOf, withAssessed } from "./plan-views.ts";
 import { PlanEngine, type PlanView } from "./plan.ts";
 import type { OutboxRecord } from "./records.ts";
+import { RemakeStore } from "./remake-store.ts";
 import { initDirectorSchema } from "./schema.ts";
 import { DirectorScope } from "./scope.ts";
 
@@ -106,6 +110,7 @@ export class Director extends DurableObject<Env> {
   private readonly outbox: Outbox;
   private readonly axiom: AxiomCountStore;
   private readonly permissions: ReviewerPermissions;
+  private readonly remakes: RemakeStore;
   private readonly checkWindows = new CheckWindows();
   private readonly scope = new DirectorScope(this.ctx, () => this.env);
 
@@ -164,6 +169,7 @@ export class Director extends DurableObject<Env> {
     this.outbox = Director.outboxOf(this);
     this.axiom = new AxiomCountStore(this.meter.sql);
     this.permissions = new ReviewerPermissions(this.meter.sql);
+    this.remakes = Director.remakesOf(this);
     initDirectorSchema(this.sql);
     this.planner.init();
     // 作り直された後の最初の呼び出し（アラームを含む）の前に、見直しの待ちに合うアラームを掛け直す
@@ -214,6 +220,13 @@ export class Director extends DurableObject<Env> {
       accountRest: () => self.accountRest,
       pulls: () => self.pulls,
       claimOwner: (claim) => claimOwnerOf(self.meter.sql, claim),
+    });
+  }
+
+  private static remakesOf(self: Director): RemakeStore {
+    return new RemakeStore({
+      sql: self.meter.sql,
+      review: (issue, now) => self.planner.signal(issue, "remade", true, now),
     });
   }
 
@@ -377,32 +390,11 @@ export class Director extends DurableObject<Env> {
     await this.scheduleAlarm(now, false);
   }
 
-  /** `GET /state` の `d1`。数は、聞かれたときだけ数える */
+  /** `GET /state` の `d1` */
   d1Status(): Promise<D1Status> {
     return promiseOf(() => {
-      const row = this.d1Health.row();
-      const now = this.now();
-      const counts = this.outbox.counts();
-      const written = this.d1Health.written(now);
-      const rowsPerHour = this.d1Health.rowsPerHour();
-      return {
-        failing: row?.failing === 1,
-        since: row?.since ?? null,
-        error: row?.error ?? null,
-        ...counts,
-        dead: this.outbox.deadCount(),
-        writtenThisHour: written.rows,
-        rowsPerHour,
-        drainEndsAt: d1DrainEndsAt({
-          pending: counts.pending,
-          written: written.rows,
-          records: written.records,
-          limit: rowsPerHour,
-          now,
-        }),
-        outboxLimit: directorThrottleOf(this.scope.env).outboxLimit,
-        dropped: this.outbox.dropsOf(usageDay(now)),
-      };
+      const { outboxLimit } = directorThrottleOf(this.scope.env);
+      return d1StatusOf({ health: this.d1Health, outbox: this.outbox }, outboxLimit, this.now());
     });
   }
 
@@ -609,6 +601,21 @@ export class Director extends DurableObject<Env> {
   /** 人待ちを起こした回（承認を待たずに分ける受け手が、案を出した回のままかを確かめる。読むだけ）。人待ちでなければ null */
   waitingRun(issue: number): Promise<number | null> {
     return promiseOf(() => this.planner.waitingRun(issue));
+  }
+
+  /** 人の名義の PR を作り直す行を、元を閉じる前に書く（docs/design/director.md の「人の名義の PR を作り直す途中」） */
+  beginRemake(source: RemakeSource): Promise<Remake> {
+    return this.written((now) => this.remakes.begin(source, now));
+  }
+
+  /** 作り直しの段階を進めるか、終える。進めない段階なら null */
+  moveRemake(pr: number, to: RemakeMove): Promise<Remake | null> {
+    return this.written((now) => this.remakes.move(pr, to, now));
+  }
+
+  /** 作り直しの途中の行（読むだけ） */
+  remakesUnderway(): Promise<Remake[]> {
+    return promiseOf(() => this.remakes.underway());
   }
 
   /**
