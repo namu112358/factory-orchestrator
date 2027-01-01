@@ -78,9 +78,16 @@ describe("変わっていない Issue を、毎時の突き合わせで読まな
 
   it("閉じた Webhook が届かなかった Issue も、終わりになる", async () => {
     const f = await quiet();
-    f.github.close(6001);
-    expect((await hourly(f)).issues).toEqual([6001]);
-    expect(await f.planOf(6001)).toMatchObject({ phase: "done" });
+    for (const [issue, kind] of [
+      [6001, "待ち"],
+      [6002, "人の番"],
+      [6003, "人が進めている"],
+    ] as const) {
+      f.github.close(issue);
+      expect((await hourly(f)).issues, kind).toEqual([issue]);
+      expect(await f.planOf(issue), kind).toMatchObject({ phase: "done" });
+    }
+    expect((await hourly(f)).issues, "終わった後は読まない").toEqual([]);
   });
 
   it("開いた PR のある Issue と、回が動いている Issue は、変わっていなくても読む", async () => {

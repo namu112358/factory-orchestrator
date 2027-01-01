@@ -409,6 +409,7 @@ CodeQL の既定の設定は、PR を開いた push で解析が始まらない�
 - 台帳に終わっていない回・解いていない人待ちがある Issue
 - 前の見直しで、終わり・人が進めている以外だった Issue（レビュー待ち・Approve 待ちなど。マージ・閉じたの Webhook が落ちても拾う）
 - 開いていて、合図のラベル（`next:refine`、または `next:implement`）か、自動で付けるラベル（`state:working`・`state:needs-*`）がある Issue
+- 台帳では終わっていないのに、読めた一覧に無い Issue（閉じた・移された。人が進めている Issue も）
 - 網（Issue #202）: 直近 1 時間に、自分のリポジトリ（`github_events.repository`）で Issue の出来事（受け口で捨てた `ignored` の出来事を除く）を受けたのに、その Issue の最後の出来事より後の見直しの記録（`plan_shadow` の `engine = plan`・同じリポジトリ）が無い Issue。ラベルで拾われない Issue（自動で付けるラベルの無い、人が進めている Issue など）でも拾い、オーケストレーターに届かなかった合図や、見直しの前に落ちた合図を見直します。D1 から読むのは `src/reconcile/sweep.ts` の `readNetIssues`、ラベルで拾った Issue と合わせて上限（`NET_LIMIT`。50 件）で切るのは `src/reconcile/core/reconcile.ts` の `withNet` です。網から足すのは古い出来事の順に上限まで。超えた分は、その回の記録（`reconcile_runs.detail`）に件数を書き、次の回に任せます。
 
 ただし、前の見直しから変わっていない Issue は、読まずに飛ばします（Issue #2222。判定は `src/director/core/sweep-skip.ts`、台帳とのつなぎは `src/director/plan-sweep.ts`）。待ち・人の番・人が進めている Issue を毎時読み直すと、変わっていないのに、見直しの読みの約 18% を使っていたためです（2026-12-28 からの記録）。

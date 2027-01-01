@@ -20,12 +20,29 @@ const OPEN = `
      UNION SELECT issue FROM plan_issues WHERE phase IS NULL OR phase NOT IN ('done', 'human-driven')
      UNION SELECT issue FROM plan_issues WHERE touch_live = 1`;
 
-/** 台帳から見直しに積む Issue（選び方は PlanEngine の sweep） */
-export const openIssues = (sql: PlanSql): number[] =>
+/**
+ * 台帳では終わっていないのに、読めた一覧に無い Issue（閉じた・移された）。OPEN に入らない、人が進めている Issue も、閉じた
+ * Webhook が届かなければここで終わりにする。会話で進めた PR の行は、Issue ではないので除く
+ */
+const goneIssues = (sql: PlanSql, list: SweepList): number[] =>
   sql
+    .exec<{ issue: number }>(
+      `SELECT i.issue FROM plan_issues i WHERE i.turn != 'done'
+         AND NOT EXISTS (SELECT 1 FROM pulls p WHERE p.pr = i.issue)
+         AND i.issue NOT IN (SELECT value FROM json_each(?))`,
+      JSON.stringify(list.stamps.map(([issue]) => issue)),
+    )
+    .toArray()
+    .map((r) => r.issue);
+
+/** 台帳から見直しに積む Issue（選び方は PlanEngine の sweep）。list があれば、一覧に無いものも足す */
+export function openIssues(sql: PlanSql, list: SweepList | null): number[] {
+  const open = sql
     .exec<{ issue: number }>(OPEN)
     .toArray()
     .map((r) => r.issue);
+  return list === null ? open : [...open, ...goneIssues(sql, list)];
+}
 
 /** 変わらない印は書き直さない */
 export function keepStamp(sql: PlanSql, issue: number, stamp: string | null): void {

@@ -185,7 +185,7 @@ export class PlanEngine {
    * list（読めた一覧）があれば、前の見直しから変わっていない Issue は積まない（plan-sweep.ts）。追いつきは渡さない（全部積む）
    */
   sweep(issues: readonly number[], now: number, list: SweepList | null = null): SweepCount {
-    const open = openIssues(this.sql);
+    const open = openIssues(this.sql, list);
     const all = [...new Set([...open, ...this.observer.unbound(), ...issues])].filter((n) => n > 0);
     const unchanged = list === null ? new Set<number>() : unchangedSince(this.host, list, now);
     const swept = all.filter((issue) => !unchanged.has(issue));
