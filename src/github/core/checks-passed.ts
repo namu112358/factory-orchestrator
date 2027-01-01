@@ -36,25 +36,33 @@ const counts = (name: string, app: App, own: OwnApp): boolean =>
   countsInDraft({ name, appSlug: app.slug }, own) &&
   withoutOwn([{ name, app }], own.appId).length > 0;
 
+const isMain = (branch: string | null, e: Event): boolean =>
+  branch !== null && branch === e.repository.default_branch;
+
+const isOffBranch = (branch: string | null, e: Event): boolean =>
+  isMain(branch, e) || (branch !== null && isMergifyQueueBranch(branch));
+
+/** 列の試しのブランチは元の PR の commit も含むので、この commit を頭に持つブランチだけで見分ける */
+function isOffStatus(e: Event): boolean {
+  const branches = e.branches.filter(present);
+  const tips = branches.filter((b) => b.commit.sha === e.sha);
+  return (
+    branches.some((b) => isMain(b.name, e)) ||
+    (tips.length > 0 && tips.every((b) => isOffBranch(b.name, e)))
+  );
+}
+
 /**
  * 既定のブランチか、列の試しの commit の出来事。PR の頭ではないので、オーケストレーターに聞く前に捨てる。ブランチが分からなければ
  * 捨てない
  */
 function isOffPulls(event: string, e: Event): boolean {
-  const isMain = (branch: string | null) =>
-    branch !== null && branch === e.repository.default_branch;
-  const isOff = (branch: string | null) =>
-    isMain(branch) || (branch !== null && isMergifyQueueBranch(branch));
-  if (event === "check_run") return isOff(e.check_run?.check_suite.head_branch ?? null);
-  if (event === "check_suite") return isOff(e.check_suite.head_branch);
+  if (event === "check_run") return isOffBranch(e.check_run?.check_suite.head_branch ?? null, e);
+  if (event === "check_suite") return isOffBranch(e.check_suite.head_branch, e);
   // fork のブランチの名前は、だれでも付けられる
-  if (event === "pull_request") return ownPull(e.pull_request) && isOff(e.pull_request.head.ref);
-  // 列の試しのブランチは元の PR の commit も含むので、この commit を頭に持つブランチだけで見分ける
-  const tips = e.branches.filter((b) => b?.commit.sha === e.sha);
-  return (
-    e.branches.some((b) => isMain(b?.name ?? null)) ||
-    (tips.length > 0 && tips.every((b) => isOff(b?.name ?? null)))
-  );
+  if (event === "pull_request")
+    return ownPull(e.pull_request) && isOffBranch(e.pull_request.head.ref, e);
+  return isOffStatus(e);
 }
 
 /** 始まりと、通った終わりでは頼まない（通った終わりは、組の終わりで 1 回にまとまる） */
