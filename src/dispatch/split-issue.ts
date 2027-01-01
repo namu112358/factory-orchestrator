@@ -5,6 +5,7 @@ import {
   approvalComment,
   approvalMarker,
   AUTO_APPROVER,
+  AUTO_SPLIT_WAIT_MS,
   CHILD_START,
   childBody,
   childMarker,
@@ -123,9 +124,6 @@ async function approve(
   return "split";
 }
 
-/** 自動で分けるときに、答え待ちになるのを待つ長さ。過ぎたら、人が答えて次の回に移ったと見て何もしない */
-const WAIT_MS = 5 * 60_000;
-
 type Seen = { state: string | null; labels: string[] };
 type Look = {
   request: SplitRequest;
@@ -160,7 +158,7 @@ async function autoUnfit(
   if (issue.state !== "open") return "closed";
   const held = humanHeld(labelFlags(issue.labels));
   if (!held || (await directorOf(env).waitingRun(request.issue)) !== row.run) {
-    if (now - row.proposed_at > WAIT_MS) return "not-waiting";
+    if (now - row.proposed_at > AUTO_SPLIT_WAIT_MS) return "not-waiting";
     throw new SplitStopped("案を出した回の答え待ちになっていません", retry);
   }
   const stopped = await stoppedBy(row, plan, issue.labels, env);

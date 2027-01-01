@@ -53,6 +53,7 @@ import {
   testSlack,
 } from "./slack-targets-api.ts";
 import { approveSplit } from "./split-approvals-api.ts";
+import { listSplits } from "./splits-api.ts";
 import { showStatus } from "./status-api.ts";
 import { showTimeline } from "./timeline-api.ts";
 import { showTrace } from "./trace-api.ts";
@@ -427,7 +428,7 @@ const RESOURCES: Record<string, Handlers> = {
     methods: ["POST"],
   },
   splits: {
-    list: () => Promise.resolve({ status: 405, body: { error: "使えないメソッドです" } }),
+    list: (env, at, now) => listSplits(env, at.who, at.account, now),
     write: (_request, env, at, given) => approveSplit(env, at.who, at.account, given),
     methods: ["POST"],
   },

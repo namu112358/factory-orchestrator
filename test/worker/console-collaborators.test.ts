@@ -108,6 +108,7 @@ describe("コラボレーターができること", () => {
       "/api/accounts/acme/own-port-order",
       "/api/accounts/acme/merge",
       "/api/accounts/acme/local-ci",
+      "/api/accounts/acme/splits",
       "/api/accounts/acme/trunk",
       "/api/accounts/acme/instructions",
       "/api/accounts/acme/rests",
