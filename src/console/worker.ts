@@ -17,7 +17,7 @@ import { changeLabelInstructions, listLabelInstructions } from "./label-instruct
 import { tryLabels } from "./label-trial-api.ts";
 import { changeLabelSetting, listLabelWrites } from "./label-write-api.ts";
 import { changeLimit, listLimits } from "./limits-api.ts";
-import { changeLocalCi, listLocalCi } from "./local-ci-api.ts";
+import { localCi } from "./local-ci-api.ts";
 import { changeReviewTarget, listReviewTargets } from "./merge-mode-api.ts";
 import { changeMode, listModes } from "./modes-api.ts";
 import { changeOwnLimit, listOwnLimits } from "./own-limits-api.ts";
@@ -300,6 +300,18 @@ const readOnly = (list: Handlers["list"]): Handlers => ({
   methods: [],
 });
 
+/** 一覧と、PUT で 1 つ選ぶだけの設定 */
+const choosable = (
+  list: (env: ConsoleEnv, who: Session, account: string) => Promise<ApiAnswer>,
+  change: (
+    ...at: [...Parameters<typeof list>, given: Parameters<Handlers["write"]>[3]]
+  ) => Promise<ApiAnswer>,
+): Handlers => ({
+  list: (env, at) => list(env, at.who, at.account),
+  write: (_request, env, at, given) => change(env, at.who, at.account, given),
+  methods: ["PUT"],
+});
+
 /** `/api/accounts/<アカウント>/<名前>` の名前ごとの受け手 */
 const RESOURCES: Record<string, Handlers> = {
   ports: {
@@ -369,36 +381,12 @@ const RESOURCES: Record<string, Handlers> = {
     write: (_request, env, at, given) => testSlack(env, at.who, at.account, given),
     methods: ["POST"],
   },
-  limits: {
-    list: (env, at) => listLimits(env, at.who, at.account),
-    write: (_request, env, at, given) => changeLimit(env, at.who, at.account, given),
-    methods: ["PUT"],
-  },
-  "own-limits": {
-    list: (env, at) => listOwnLimits(env, at.who, at.account),
-    write: (_request, env, at, given) => changeOwnLimit(env, at.who, at.account, given),
-    methods: ["PUT"],
-  },
-  "port-order": {
-    list: (env, at) => listPortOrders(env, at.who, at.account),
-    write: (_request, env, at, given) => changePortOrder(env, at.who, at.account, given),
-    methods: ["PUT"],
-  },
-  "own-port-order": {
-    list: (env, at) => listOwnPortOrders(env, at.who, at.account),
-    write: (_request, env, at, given) => changeOwnPortOrder(env, at.who, at.account, given),
-    methods: ["PUT"],
-  },
-  merge: {
-    list: (env, at) => listReviewTargets(env, at.who, at.account),
-    write: (_request, env, at, given) => changeReviewTarget(env, at.who, at.account, given),
-    methods: ["PUT"],
-  },
-  "local-ci": {
-    list: (env, at) => listLocalCi(env, at.who, at.account),
-    write: (_request, env, at, given) => changeLocalCi(env, at.who, at.account, given),
-    methods: ["PUT"],
-  },
+  limits: choosable(listLimits, changeLimit),
+  "own-limits": choosable(listOwnLimits, changeOwnLimit),
+  "port-order": choosable(listPortOrders, changePortOrder),
+  "own-port-order": choosable(listOwnPortOrders, changeOwnPortOrder),
+  merge: choosable(listReviewTargets, changeReviewTarget),
+  "local-ci": choosable(localCi.list, localCi.change),
   policies: {
     list: (env, at, now) => listPolicies(env, at.who, at.account, now),
     write: (request, env, at, given) => {
