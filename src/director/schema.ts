@@ -47,7 +47,7 @@ export function initDirectorSchema(sql: SqlExec): void {
   initD1StatusTable(sql);
   initThrottleTable(sql);
   initCatchUpTables(sql);
-  initOutboxSideTables(sql);
+  initOutboxSideTables(sql, (table, column, type) => addColumn(sql, table, column, type));
   initD1WritesTable(sql);
   initAxiomCountsTable(sql);
   initRemakeTable(sql);

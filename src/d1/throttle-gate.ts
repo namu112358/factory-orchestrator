@@ -1,3 +1,4 @@
+import { usageDay } from "./core/sql-usage.ts";
 import { isThrottled, nextThrottle, type ThrottleState } from "./core/throttle.ts";
 import type { SqlExec } from "./sql-meter.ts";
 
@@ -27,6 +28,19 @@ export function initThrottleTable(sql: SqlExec): void {
         since INTEGER NOT NULL
       );
     `);
+}
+
+/**
+ * 上限に当たった時刻を、オーケストレーターの表 outbox_drops に残す。書く量を抑えている間に呼ぶので、
+ * その日の最初の 1 回だけ書く（2 回め以降は行を書かない）
+ */
+export function noteLimitHit(sql: SqlExec, column: "throttled_at" | "paced_at", now: number): void {
+  sql.exec(
+    `INSERT INTO outbox_drops (day, ${column}) VALUES (?, ?)
+     ON CONFLICT (day) DO UPDATE SET ${column} = excluded.${column} WHERE ${column} IS NULL`,
+    usageDay(now),
+    now,
+  );
 }
 
 /** 書く量の絞り（表 throttle） */
@@ -96,6 +110,7 @@ export class ThrottleGate {
         writtenLimit: this.host.writtenLimit(),
         throttleRatio: this.host.throttleRatio(),
       });
+      noteLimitHit(this.host.real, "throttled_at", now);
     }
   }
 
