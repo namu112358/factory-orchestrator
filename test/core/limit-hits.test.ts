@@ -59,7 +59,7 @@ describe("控えの limitHits", () => {
     parseSnapshot(JSON.stringify({ autoRefine: true, issues: [], ...over }));
 
   it("書いた形のまま読め、前の版の控え（欄が無い）と知らない形は null で、控えの全部は捨てない", () => {
-    const limitHits = limitHitsOf([day({ over_limit: 1, over_limit_at: 5, paced_at: 6 })]);
+    const limitHits = limitHitsOf([day({ over_limit_at: 5, throttled_at: 4, paced_at: 6 })]);
     assert.deepEqual(read({ limitHits })?.limitHits, limitHits);
     assert.equal(read({})?.limitHits, null);
     const unknown = read({ limitHits: [{ limit: "new-kind" }] });
