@@ -203,11 +203,11 @@ it("支払い先の上限の印は、行の true だけを読み、Worker の値
   for (const value of ["false", "True", "", true, undefined])
     assert.equal(capped(value), "hotl", JSON.stringify(value));
   assert.equal(capped("true", "hitl"), "behavior");
-  assert.equal(modeIn('{"COSTS_CAPPED":"true"}'), undefined, "Merge Mode を選んでいない");
+  assert.equal(modeIn('{"COSTS_CAPPED":"true"}'), "behavior", "Merge Mode を選んでいない");
   assert.equal(modeIn("{"), undefined, "settings が壊れている");
 });
 
-it("今の段は、行の値から返す。支払い先の上限を確かめていない自律型は behavior、選んでいなければ undefined", () => {
+it("今の段は、行の値から返す。支払い先の上限を確かめていない自律型と、選んでいないリポジトリは behavior", () => {
   const env = { GITHUB_REPOSITORY: "owner/one", MERGE_MODE: "irreversible" };
   const scopeIn = (settings: object) => {
     const rows = [row("owner/one", "live", JSON.stringify(settings))];
@@ -218,7 +218,7 @@ it("今の段は、行の値から返す。支払い先の上限を確かめて�
   assert.equal(scopeIn({ MERGE_MODE: "hotl" }), "behavior");
   assert.equal(scopeIn({ MERGE_MODE: "hotl", COSTS_CAPPED: "true" }), "high-risk");
   assert.equal(scopeIn({ MERGE_MODE: "?" }), "behavior");
-  assert.equal(scopeIn({}), undefined);
+  assert.equal(scopeIn({}), "behavior");
 });
 
 it("repositoryEnv は、Worker の LOCAL_CI_MODE と SELF_REVIEW_LIMIT を、台帳に行のあるリポジトリに継がない", () => {

@@ -36,7 +36,7 @@ const peopleShape = record({
 const logins = (list: readonly ({ login: string | null } | null)[]): string[] =>
   list.flatMap((p) => (p?.login ? [p.login] : []));
 
-/** まだ選んでいないリポジトリの全部の PR で、持ち主に頼み始めないように、選んでいなければ狭いほうで見る */
+/** settings が壊れて止め方が分からない間に、全部の PR で持ち主に頼み始めないように、分からなければ狭いほうで見る */
 const awaitsApproval = (body: string, mode: ApprovalMode = "hotl"): boolean =>
   body.includes("区分") && approvalReason(body, [], mode) !== undefined;
 
