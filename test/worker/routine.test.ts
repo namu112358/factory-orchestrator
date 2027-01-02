@@ -16,6 +16,7 @@ import {
   AI_DEADLINE_MS,
   OUTSIDE_DEADLINE_MS,
   ROUTINE_PR_AUTHOR,
+  SONAR_CHECK,
   START_DEADLINE_MS,
 } from "../../src/flow/core/rules.ts";
 import { type Job, JOBS } from "../../src/flow/core/types.ts";
@@ -105,11 +106,12 @@ describe("手順の文（/claim の guides）", () => {
   });
 
   it("ツールの名前を書かない（どのリポジトリにも同じ手順を渡すので、名前は答えの tools で渡す）", () => {
-    // 仕組みのファイルの一覧のパス（refine.md の `.mergify.yml`）は、ツールの読み方ではない
+    // 仕組みのファイルの一覧のパス（refine.md の `.mergify.yml`）は、ツールの読み方ではない。SONAR_CHECK（fix.md の表）は、
+    // どのリポジトリでも同じ名前で、設定で替わらない
+    const fixed = ["`.mergify.yml`", `\`${SONAR_CHECK.name}\``, `\`${SONAR_CHECK.appSlug}\``];
     for (const [name, text] of Object.entries(JOB_GUIDES)) {
-      expect(text.replaceAll("`.mergify.yml`", ""), name).not.toMatch(
-        /pullfrog|mergify|sonar|socket|dequeued/iu,
-      );
+      const rest = fixed.reduce((left, word) => left.replaceAll(word, ""), text);
+      expect(rest, name).not.toMatch(/pullfrog|mergify|sonar|socket|dequeued/iu);
     }
   });
 
