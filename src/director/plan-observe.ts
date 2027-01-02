@@ -68,7 +68,7 @@ export class PlanObserve {
   /**
    * 事実が、会話で進めた PR の見直しになるなら、その番号。PR の出来事ではいつも見直す（変更ファイルと、残ったチェックを数え始める
    * ため）。ほかに、draft の PR は Ready にしてよくなりうる出来事、Ready の PR は見直しが読むチェックの終わり（落ちたことも）で見直す。
-   * AFK の間に置いた衝突の PR は、ほかも落ちたら直すので、レビューと見直しが読むチェックの終わりなら、結果を問わず見直す
+   * AFK の間に置いた衝突の PR は、ほかも落ちたら直し、Approve 待ちの印のある PR は、待たなくなったら外すので、レビューと見直しが読むチェックの終わりなら、結果を問わず見直す
    */
   followed(fact: PrFact): number | null {
     const { pr } = fact;
@@ -77,7 +77,8 @@ export class PlanObserve {
   }
 
   private wakesHeld(fact: PrFact, pr: number): boolean {
-    if (fact.kind === "pull" || !mayHoldAttended(this.host.sql, pr)) return false;
+    if (fact.kind === "pull") return false;
+    if (!mayHoldAttended(this.host.sql, pr) && this.pulls.awaitMark(pr) === null) return false;
     return fact.kind === "review" || this.reads(fact);
   }
 
