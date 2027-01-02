@@ -29,11 +29,17 @@ async function save(settings: Record<string, string>, limit: number): Promise<vo
   ]);
 }
 
-const knock = async (): Promise<unknown> => {
+const starts = (): Promise<Response> => {
   const request = new Request(`https://worker.example/r/${repository}/starts`, { method: "POST" });
-  const response = await worker.fetch(request as never, f.workerEnv(), createExecutionContext());
-  return response.json();
+  return worker.fetch(request as never, f.workerEnv(), createExecutionContext());
 };
+
+const knock = async (): Promise<unknown> => (await starts()).json();
+
+const setMode = (mode: string) =>
+  env.DB.prepare("UPDATE repositories SET mode = ? WHERE repository = ?")
+    .bind(mode, repository)
+    .run();
 
 /** 積まれた頼みを、時刻が来てから本物の受け手に渡す */
 async function deliver(): Promise<void> {
@@ -98,10 +104,37 @@ it("積んだ後に「標準」へ戻すと、拾わない", async () => {
   expect(fires(f, 21704)).toHaveLength(0);
 });
 
+it.each(["shadow", "paused"])(
+  "%s の間は積まず、積んだ後に替えると GitHub も読まない",
+  async (mode) => {
+    await save(SETTINGS, 9);
+    await setMode(mode);
+    expect(await knock()).toEqual({ queued: false });
+    await setMode("live");
+    expect(await knock(), "止めている間の呼び出しは、変更を取っていない").toEqual({ queued: true });
+    await setMode(mode);
+    f.github.calls.length = 0;
+    await deliver();
+    expect(f.github.calls).toEqual([]);
+  },
+);
+
+it("上限を変えた記録の表がまだ無い D1 では、積まずに 503 で断り、表ができれば積む", async () => {
+  await save(SETTINGS, 9);
+  await env.DB.exec("ALTER TABLE auto_start_changes RENAME TO auto_start_changes_later");
+  try {
+    expect((await starts()).status).toBe(503);
+    expect(f.statusQueue).toEqual([]);
+  } finally {
+    await env.DB.exec("ALTER TABLE auto_start_changes_later RENAME TO auto_start_changes");
+  }
+  expect(await knock()).toEqual({ queued: true });
+});
+
 it("オーケストレーターを作り直しても、もう積んだ変更は取らない。承認の判定し直しとは別に数える", async () => {
   const take = (at: number) =>
-    runInDurableObject(f.stub, (instance: Director) => instance.takeStartChange(at));
-  await runInDurableObject(f.stub, (instance: Director) => instance.takeApprovalChange(9));
+    runInDurableObject(f.stub, (instance: Director) => instance.takeChange("start", at));
+  await runInDurableObject(f.stub, (instance: Director) => instance.takeChange("approval", 9));
   expect(await take(5)).toBe(true);
   await f.restart();
   expect([await take(5), await take(6)]).toEqual([false, true]);

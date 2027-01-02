@@ -35,7 +35,7 @@ export async function handleStarts(env: ReconcileEnv): Promise<Response> {
   }
   try {
     const at = await lastChange(env);
-    const queued = at !== null && (await directorOf(env).takeStartChange(at));
+    const queued = at !== null && (await directorOf(env).takeChange("start", at));
     const body: StartSweepRequest = { kind: "start-sweep" };
     if (queued) await env.GITHUB_SYNC_QUEUE.sendBatch([{ body, delaySeconds: DELAY_SECONDS }]);
     return Response.json({ queued });
