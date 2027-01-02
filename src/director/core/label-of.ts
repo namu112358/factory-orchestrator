@@ -84,8 +84,8 @@ export function addingLeft(adding: readonly StatusLabel[], done: readonly string
 
 /**
  * 整えか調査の回が付けた next:human の控え（plan_issues.handed_back）。値は、まだ外し残りかもしれない合図（LEFTOVERS）を表す。
- * wrote: 整えの回が付けると決めた（整えの回は next:research を外さないので、その外し残りは無い）・researched: 調査の回が付けると
- * 決めた・alone: どちらの合図も無い姿を見た・null: 整えか調査の回が付けたものではない（または、もう外れた）
+ * wrote: 整えの回（next:research を外さないので、その外し残りは無い）か、始まりの合図を外し終えた調査の回が付けると決めた・
+ * researched: 合図を外し終えていない調査の回が付けると決めた・alone: どちらの合図も無い姿を見た・null: 整えか調査の回が付けたものではない（または、もう外れた）
  */
 export type HandedBack = keyof typeof LEFTOVERS | null;
 
@@ -96,9 +96,12 @@ const LEFTOVERS = {
   alone: [],
 } as const satisfies Record<string, readonly StatusLabel[]>;
 
-/** 人に渡して終えた回の、控えの始まり */
-export const handedBy = (outcome: DoneOutcome): HandedBack =>
-  outcome === "researched" ? "researched" : "wrote";
+/**
+ * 人に渡して終えた回の、控えの始まり。調査の始まりの合図を外し終えていれば（taking でなければ）、付いている next:research は
+ * 調査中に人が付け直した頼みなので、外し残りに数えない
+ */
+export const handedBy = (outcome: DoneOutcome, taking: boolean): HandedBack =>
+  outcome === "researched" && taking ? "researched" : "wrote";
 
 /** 外し残りかもしれない合図のうち、一度も外れずに付いているものだけを残した控え */
 function seenLeft(handed: keyof typeof LEFTOVERS, labels: readonly string[]): HandedBack {
@@ -214,7 +217,23 @@ const LABEL_OF: Readonly<Record<Exclude<Phase, "human-wait" | "human-driven">, L
 };
 
 /** 調査を始めたら外す合図 */
-const RESEARCH_TAKES: StatusLabel[] = [LABELS.refine, LABELS.implement, LABELS.research];
+const RESEARCH_TAKES: readonly StatusLabel[] = [LABELS.refine, LABELS.implement, LABELS.research];
+
+/**
+ * 調査の始まりの合図を「外し中」か（plan_issues.research_taking）。調査の回を起動した見直し（fired）で立て、next:research の無い
+ * 姿を見たら下ろす。ラベルの有無だけで決めると、外した後に人が付け直した合図まで外すため
+ */
+export function takingNext(taking: boolean, labels: readonly string[], fired: boolean): boolean {
+  return (taking || fired) && labels.includes(LABELS.research);
+}
+
+/**
+ * 外し中に外す合図。並んだ合図も外すのは、残すと、調査が blocked で止まって人が答えた後に、整えか実装が先に始まるため。
+ * 外し終える前に回が終わっても、外し中の間は外し直す
+ */
+export function takenNow(taking: boolean, labels: readonly string[]): StatusLabel[] {
+  return taking ? RESEARCH_TAKES.filter((l) => labels.includes(l)) : [];
+}
 
 export function labelOf(
   phase: Phase,
@@ -262,19 +281,9 @@ export function labelDiff(
 
 type FieldSink = Extract<Sink, { kind: "field" }>;
 
-/**
- * 調査の回が始まったら、並んだ合図も外す（残すと、調査が blocked で止まって人が答えた後に、整えか実装が先に始まる）。
- * next:research が外れた後に付いた合図は、人が後から頼んだものなので残す
- */
-function wantNow({ phase, wait, stake }: Want, labels: readonly string[], sink: Sink): LabelWant {
-  return phase === "researching" && labels.includes(LABELS.research)
-    ? set(LABELS.working, RESEARCH_TAKES)
-    : labelOf(phase, wait, sink, stake);
-}
-
 /** 書き先がラベルなら、進め方も同じ 1 つの書き込みに合わせる */
 function labelWrites(want: Want, current: Current, sink: Sink): Write[] {
-  const diff = labelDiff(wantNow(want, current.labels, sink), current.labels);
+  const diff = labelDiff(labelOf(want.phase, want.wait, sink, want.stake), current.labels);
   if (sink.kind === "labels" && want.mode !== null) {
     const label = sink.mode[want.mode];
     if (!current.labels.includes(label)) diff.add.push(label);

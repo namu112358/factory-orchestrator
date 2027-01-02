@@ -27,7 +27,7 @@ import type { PlanHost, PlanReviewRecord } from "./plan-host.ts";
 import {
   dropSettled,
   labelChange,
-  noteHanded,
+  noteSignals,
   removesSignal,
   reopenAssessment,
 } from "./plan-labels.ts";
@@ -262,8 +262,8 @@ export class PlanDecide {
 
     const reason = `plan:${p.phase}`;
     const send = this.sender(reason, now);
-    const handed = noteHanded(this.sql, head, observed.labels, pending);
-    const change = labelChange(p, { pending, assess, handed }, observed.labels);
+    const marks = noteSignals(this.sql, head, observed.labels, { pending, fired: fire });
+    const change = labelChange(p, { pending, assess, ...marks }, observed.labels);
     const c: SendContext = { issue, head, ledger, owner, now, send };
     const readyKey = this.sendActions(p, c);
     const labels = this.sendLabels(c, change);

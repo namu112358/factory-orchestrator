@@ -10,7 +10,7 @@ import { handleDone } from "../../src/dispatch/routine.ts";
 import { researchedNote } from "../../src/flow/core/interactive-note.ts";
 import { Factory } from "./support/factory.ts";
 import { FakeFire } from "./support/fake-fire.ts";
-import { issueLabel, MIN } from "./support/inputs.ts";
+import { HOUR, issueLabel, MIN } from "./support/inputs.ts";
 import { failOnce, fires, label, poke } from "./support/plan-flow.ts";
 import { clearRecords, rows } from "./support/records.ts";
 
@@ -402,5 +402,69 @@ describe("合図 next:research", () => {
     await f.advance(MIN);
     await f.settle();
     expect(f.github.labelsOf(20502)).toEqual(["next:implement", "state:working"]);
+  });
+});
+
+describe("調査の始まりに合図を外し終えたか", () => {
+  it("外し終えた後に人が付け直した合図は、調査中は残し、終わったら調べ直しの頼みと読む", async () => {
+    const f = await Factory.create("live");
+    const first = await signal({ f, issue: 20503 }, MIXED);
+    await add(first, "next:research");
+    await add(first, "next:implement");
+    const readded = ["next:implement", "next:research", "state:working"];
+    expect(f.github.labelsOf(20503)).toEqual(readded);
+    await poke(f, 20503);
+    await f.settle();
+    expect(f.github.labelsOf(20503)).toEqual(readded);
+    answer(first);
+    expect(await researched(first)).toEqual([200, undefined]);
+    await f.settle();
+    await claim(first, 2);
+    expect(f.github.labelsOf(20503)).toEqual(["state:working"]);
+  });
+
+  it.each(["blocked", "researched"] as const)(
+    "外し終える前に %s で終わっても、並んでいた合図を外し切る",
+    async (outcome) => {
+      const f = await Factory.create("live");
+      const real = f.github.fetch;
+      const removing = (r: Request) =>
+        r.method === "DELETE" && r.url.includes("/issues/20504/labels/");
+      f.github.fetch = (input, init) =>
+        removing(new Request(input, init))
+          ? Promise.resolve(new Response(null, { status: 502 }))
+          : real(input, init);
+      const turn = await signal({ f, issue: 20504 }, MIXED);
+      expect(f.github.labelsOf(20504)).toEqual(expect.arrayContaining([...MIXED, "next:research"]));
+      if (outcome === "blocked") expect(await f.done(20504, 1, outcome, turn.token)).toBe(200);
+      else await answered(turn);
+      await f.settle();
+      f.github.fetch = real;
+      await f.advance(HOUR);
+      await f.cron();
+      await f.settle();
+      const held = outcome === "blocked" ? "state:needs-answer" : "next:human";
+      expect(f.github.labelsOf(20504)).toEqual([held]);
+      if (outcome === "blocked") {
+        await reply(turn);
+        await claim(turn, 2);
+      } else {
+        f.github.removeLabel(20504, "next:human");
+        await poke(f, 20504);
+        await f.settle();
+        expect(fires(f, 20504)).toHaveLength(1);
+      }
+    },
+  );
+
+  it("起動に失敗した調査は始まっていないので、合図を残す", async () => {
+    const f = await Factory.create("live");
+    f.github.labels.set(20505, new Set(MIXED));
+    f.fire.mode = "not-found";
+    await add({ f, issue: 20505 }, "next:research");
+    await f.advance(HOUR);
+    await f.settle();
+    expect(await f.planOf(20505)).toMatchObject({ phase: "human-wait", wait: "fire-failed" });
+    expect(f.github.labelsOf(20505)).toEqual(expect.arrayContaining([...MIXED, "next:research"]));
   });
 });

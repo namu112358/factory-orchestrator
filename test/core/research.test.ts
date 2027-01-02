@@ -2,7 +2,15 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { addingNow, labelOf, removingNow, writesOf } from "../../src/director/core/label-of.ts";
+import {
+  addingNow,
+  handedBy,
+  labelOf,
+  removingNow,
+  takenNow,
+  takingNext,
+  writesOf,
+} from "../../src/director/core/label-of.ts";
 import { readyCleared } from "../../src/director/core/plan-ledger.ts";
 import { plan } from "../../src/director/core/plan.ts";
 import { answerAuthors } from "../../src/dispatch/core/research-answer.ts";
@@ -127,12 +135,27 @@ describe("調査の状態のラベル", () => {
     ]);
   });
 
-  it("next:research が付いている間は、並んだ合図も一緒に外す", () => {
+  it("外し中の間だけ、付いている 3 つの合図を外す", () => {
     const { implement, refine, research, working } = LABELS;
-    const current = { issue: 7, labels: [research, refine, implement, working], fields: {} };
-    const [write] = writesOf({ phase: "researching", wait: null, mode: null }, current);
-    assert.ok(write?.type === "labels");
-    assert.deepEqual(new Set(write.remove), new Set([research, refine, implement]));
+    const all = [research, refine, implement, working];
+    assert.deepEqual(new Set(takenNow(true, all)), new Set([research, refine, implement]));
+    assert.deepEqual(takenNow(true, [research, working]), [research]);
+    assert.deepEqual(takenNow(false, all), []);
+  });
+
+  it("外し中は、next:research の付いた Issue の調査を起動したときに始まり、無い姿を見たら終わる", () => {
+    const { implement, research } = LABELS;
+    assert.equal(takingNext(false, [research], true), true);
+    assert.equal(takingNext(false, [implement], true), false);
+    assert.equal(takingNext(true, [research, implement], false), true);
+    assert.equal(takingNext(true, [implement], false), false);
+    assert.equal(takingNext(false, [research], false), false);
+  });
+
+  it("外し終えた後の調査の終わりは、付いている next:research を外し残りに数えない", () => {
+    assert.equal(handedBy("researched", true), "researched");
+    assert.equal(handedBy("researched", false), "wrote");
+    assert.equal(handedBy("refined-interactive", true), "wrote");
   });
 
   it("整えの終わりの控えに残った next:implement は、調査中だけ捨てる", () => {

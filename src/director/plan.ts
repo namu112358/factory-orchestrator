@@ -41,9 +41,10 @@ import type { PlanHost } from "./plan-host.ts";
 import {
   assessmentWritten,
   handBack,
-  handedWritten,
   handOver,
+  keepSignals,
   settleAssessment,
+  signalsWritten,
 } from "./plan-labels.ts";
 import { PlanObserve } from "./plan-observe.ts";
 import { type NextRead, PlanReads } from "./plan-reads.ts";
@@ -518,6 +519,7 @@ export class PlanEngine {
     const before = this.issueRow(r.issue) ? this.load(r.issue) : null;
     if (before === null || !awaitingFire(before, r.run, r.job)) return false;
     this.save(fireGaveUp(before, r.run, r.job, now));
+    keepSignals(this.sql, r.issue);
     this.host.enqueue({ kind: "run-end", issue: r.issue, run: r.run, end: "fire-failed", at: now });
     this.signal(r.issue, "fire-failed", true, now);
     return true;
@@ -615,7 +617,7 @@ export class PlanEngine {
       );
     }
     assessmentWritten(this.sql, sync);
-    handedWritten(this.sql, sync);
+    signalsWritten(this.sql, sync);
     this.signal(sync.issue, "label-written", true, now);
   }
 
