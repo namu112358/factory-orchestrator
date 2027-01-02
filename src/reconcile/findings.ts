@@ -1,3 +1,4 @@
+import { limitMs, limitOf } from "../flow/core/limits.ts";
 import { PULLFROG_REVIEWER, SONAR_CHECK } from "../flow/core/rules.ts";
 import { GithubApiError, GithubReader } from "../github/reader.ts";
 import {
@@ -15,14 +16,13 @@ import {
 import { outOfCalls } from "./pull-facts.ts";
 import { githubConfig, type ReconcileEnv } from "./sweep.ts";
 
-const DAY = 24 * 60 * 60 * 1000;
 /** 数えるのは 30 日ごとの比べまで。始めた日に、古い分を読みに行かない */
-const KEEP_DAYS = 30;
+const KEEP_MS = limitMs("finding-keep");
 /**
  * 1 回に、出どころごとに読む数。新しい順に読むので、マージの多い日に 1 時間で増える数より少ないと、古い分をいつまでも読めない。
  * Workers の無料の枠（外への呼び出しが 1 回の起動で 50 回）では、使い切ったところで止まり、続きは次の回が読む
  */
-export const MAX_READS = 20;
+export const MAX_READS = limitOf("finding-reads");
 const SONAR_TIMEOUT_MS = 5_000;
 
 interface Reading {
@@ -224,7 +224,7 @@ export async function keepFindings(
   const config = await githubConfig(env, fetcher);
   if ("skipped" in config) return;
   const reader = new GithubReader(config.token, config.repository, fetcher);
-  const at = { env, reader, repository: config.repository, since: now - KEEP_DAYS * DAY, fetcher };
+  const at = { env, reader, repository: config.repository, since: now - KEEP_MS, fetcher };
   try {
     await eachOf([readChecks, readComments, readReviews, readSonar], (readSource) =>
       readSource(at),

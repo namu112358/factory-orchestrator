@@ -1,6 +1,7 @@
 import { keepGithubEvent } from "../d1/core/d1-writes.ts";
 import { withRunColumn } from "../d1/run-column.ts";
 import { type RecordStatement } from "../director/contract.ts";
+import { limitMs } from "../flow/core/limits.ts";
 import { type People, peopleOf } from "../flow/core/person.ts";
 import { approvalCheckRequestOf } from "../github/core/approval-check.ts";
 import {
@@ -490,7 +491,7 @@ function forwardsAllChecks(env: Env): boolean {
  * 書き手の権限を GitHub に聞くのを待つ長さ（ミリ秒）。GitHub の Webhook は 10 秒で切れるので、返らない問い合わせで
  * 出来事ごと落とさないよう、その前に諦めて「聞けなかった（unverified）」にする
  */
-export const PERMISSION_TIMEOUT_MS = 5_000;
+export const PERMISSION_TIMEOUT_MS = limitMs("permission-wait");
 
 /**
  * レビュー・答えのコメントの書き手に、このリポジトリへの書き込みの権限があるか。true・false、聞けなければ null。

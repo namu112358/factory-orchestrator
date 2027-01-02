@@ -5,14 +5,15 @@
  */
 import * as v from "valibot";
 
+import { limitOf } from "../../flow/core/limits.ts";
 import { envValue, positiveNumberText } from "../../flow/core/schema.ts";
 import { usageDay, usageRatio } from "./sql-usage.ts";
 
 /** 溜め置きの上限の既定は、オーケストレーターの 1 日の書き込みの上限に対するこの割合 */
-const OUTBOX_LIMIT_RATIO = 0.1;
+const OUTBOX_LIMIT_RATIO = limitOf("outbox-ratio") / 100;
 
 /** 今日の書き込みの、上限に対する割合。毎時のまとめの alertRatio 0.8 より上にする */
-export const THROTTLE_RATIO_DEFAULT = 0.9;
+export const THROTTLE_RATIO_DEFAULT = limitOf("throttle-ratio") / 100;
 
 /** 上限・絞りで溜めるのを止めてよい記録の種類。番を変える記録はここに入れない */
 const FINE_KINDS: ReadonlySet<string> = new Set(["d1"]);
