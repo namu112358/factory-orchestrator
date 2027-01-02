@@ -1,5 +1,29 @@
 # Changelog
 
+## [0.33.0](https://github.com/namu112358/factory-orchestrator/compare/v0.32.0...v0.33.0) (2027-01-02)
+
+
+### 足したこと
+
+* **console:** ハンドオーバーモードを、リポジトリごとに選ぶ API を足し、GET /installed で答える ([#2460](https://github.com/namu112358/factory-orchestrator/issues/2460)) ([e7b1bef](https://github.com/namu112358/factory-orchestrator/commit/e7b1bef7573c06788022c7303ad99c01b9f4c823))
+* **console:** ハンドオーバーモードを選ぶ API を足し、GET /installed で答える ([e7b1bef](https://github.com/namu112358/factory-orchestrator/commit/e7b1bef7573c06788022c7303ad99c01b9f4c823)), refs [#2319](https://github.com/namu112358/factory-orchestrator/issues/2319)
+* **d1:** 30 日たった利用記録の合計を残し、費用の集計を合わせて読む ([#2432](https://github.com/namu112358/factory-orchestrator/issues/2432)) ([48329b4](https://github.com/namu112358/factory-orchestrator/commit/48329b4a50f28966b3509576adbb6654ff13f63a))
+* **director:** next:research で、Issue を調査に回せるようにする ([#2516](https://github.com/namu112358/factory-orchestrator/issues/2516)) ([061351e](https://github.com/namu112358/factory-orchestrator/commit/061351e8af86b73fe45263e4feee8dffa7e5c17c))
+* **director:** 分けた PR のマージの後、残りの実装を自動で続ける ([#2456](https://github.com/namu112358/factory-orchestrator/issues/2456)) ([495289f](https://github.com/namu112358/factory-orchestrator/commit/495289fc3f4dc329820b072e01b52f9ce00282ad))
+* **dispatch:** 「レビューする対象」を選んでいないリポジトリを、「振る舞いの変更」として扱う ([#2504](https://github.com/namu112358/factory-orchestrator/issues/2504)) ([76af2a6](https://github.com/namu112358/factory-orchestrator/commit/76af2a6a4030b429479f34dc905a58115bbf6d5e))
+* **dispatch:** 2 体で実装した回の結果を /done で受けて残し、1 体の PR と比べられるようにする ([#2418](https://github.com/namu112358/factory-orchestrator/issues/2418)) ([6226e40](https://github.com/namu112358/factory-orchestrator/commit/6226e4025df10e123d2449928502d89e00dc34e8))
+* **dispatch:** 人の名義の PR の作り直しに関わる PR は、区分によらず承認を待たせる ([#2538](https://github.com/namu112358/factory-orchestrator/issues/2538)) ([bb2e55c](https://github.com/namu112358/factory-orchestrator/commit/bb2e55c19015bcf5e034af0943a175e679a9d4ca))
+* **dispatch:** 回から届いた Claude の使用量を、アカウントごとに D1 に残す ([#2474](https://github.com/namu112358/factory-orchestrator/issues/2474)) ([1ad7e1c](https://github.com/namu112358/factory-orchestrator/commit/1ad7e1c6aba9a6612b0e3883afdd7e1b32814bb2))
+* **jobs:** 書き方の検査だけが落ちた直しを、短い手順と安いモデルで進める ([#2479](https://github.com/namu112358/factory-orchestrator/issues/2479)) ([cbf0cc4](https://github.com/namu112358/factory-orchestrator/commit/cbf0cc4b339e90720fe2bb84937acaf84f2ccb7a))
+* **reconcile:** チェックの記録を消しても CI の時間を比べられるように、合計を D1 に残す ([#2415](https://github.com/namu112358/factory-orchestrator/issues/2415)) ([9205570](https://github.com/namu112358/factory-orchestrator/commit/920557092dbdda918acd669602d2a720df170e06))
+* **reconcile:** 自動で始める範囲が広がったら、たまっている Issue をすぐに見直す口を足す ([#2458](https://github.com/namu112358/factory-orchestrator/issues/2458)) ([2037814](https://github.com/namu112358/factory-orchestrator/commit/2037814b98ecb502baed4d034d637fe79405cb29))
+* **release:** 版の PR のコメントの先頭に、DB の変更の一覧を出す ([#2478](https://github.com/namu112358/factory-orchestrator/issues/2478)) ([ae014c7](https://github.com/namu112358/factory-orchestrator/commit/ae014c729f0a8c469e762f636065f9bdae608959))
+
+
+### 直したこと
+
+* **director:** AI の回が作った PR も、next:human が付いている間は Ready にせず、直しも起こさない ([#2437](https://github.com/namu112358/factory-orchestrator/issues/2437)) ([089158f](https://github.com/namu112358/factory-orchestrator/commit/089158ffc4756aab233b8571cc9a4f019579913d))
+
 ## [0.32.0](https://github.com/namu112358/factory-orchestrator/compare/v0.31.0...v0.32.0) (2027-01-02)
 
 
