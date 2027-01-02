@@ -113,6 +113,14 @@ export function nextRemake({ stage }: Pick<Remake, "stage">, seen: RemakeSeen): 
 /** 承認の要否を確かめる PR。sharing: 頭の commit が同じほかの PR（チェックは commit に付くので、互いの success が効く） */
 export type JudgedPull = { pr: number; branch: string; sha: string; sharing: readonly number[] };
 
+const isOwn = (row: Remake, pr: number): boolean => pr === row.pr || pr === row.newPr;
+
+/** 途中か、新しい PR が開いているか */
+function holdsByBranch(row: Remake, closed: (pr: number) => boolean): boolean {
+  if (underway(row)) return true;
+  return row.newPr !== null && !closed(row.newPr);
+}
+
 /**
  * この行があるので、PR を承認なしで通してはいけないか（範囲の理由は docs/design/director.md の「人の名義の PR を作り直す途中」）。
  * closed: 閉じたと知っている PR か（知らなければ false で、止める）
@@ -122,8 +130,8 @@ export function holdsApproval(
   { pr, branch, sha, sharing }: JudgedPull,
   closed: (pr: number) => boolean,
 ): boolean {
-  const isOwn = (number: number) => number === row.pr || number === row.newPr;
-  if (isOwn(pr) || sharing.some((other) => isOwn(other) && !closed(other))) return true;
-  if (row.branch !== branch && row.sha !== sha) return false;
-  return underway(row) || (row.newPr !== null && !closed(row.newPr));
+  if (isOwn(row, pr)) return true;
+  if (sharing.some((other) => isOwn(row, other) && !closed(other))) return true;
+  const isSameWork = row.branch === branch || row.sha === sha;
+  return isSameWork && holdsByBranch(row, closed);
 }
