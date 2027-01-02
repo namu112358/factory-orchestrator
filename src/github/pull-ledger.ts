@@ -324,14 +324,6 @@ export class PullLedger {
       .map((r) => r.pr);
   }
 
-  /** 開いている PR を見直す番号（Issue のブランチの PR なら Issue、author の会話で進めた PR なら PR） */
-  openTargets(author: string): number[] {
-    const issues = this.sql.exec<{ issue: number }>(
-      "SELECT DISTINCT issue FROM pulls WHERE open = 1 AND issue IS NOT NULL ORDER BY issue",
-    );
-    return [...issues.toArray().map((r) => r.issue), ...this.unboundPulls(author)];
-  }
-
   /** unboundPulls のうち、この PR が draft か */
   unboundDraft(pr: number, author: string): boolean {
     return (

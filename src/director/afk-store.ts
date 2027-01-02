@@ -55,11 +55,6 @@ export class AfkStore {
     return { since: afkStartedAt(all, this.known), until: afkEndsAt(all, this.known) };
   }
 
-  /** 今 AFK の人の全員（控えで決める。このリポジトリの担当者に絞らない） */
-  away(now: number): AfkView[] {
-    return afkAmong([...this.known.keys()], this.known, now);
-  }
-
   /** 済んでいない Issue の担当者のうち、今 AFK の人。D1 を読めなければ null（だれもいない [] と分ける） */
   async people(now: number): Promise<AfkView[] | null> {
     const known = await this.read();
@@ -75,9 +70,3 @@ export class AfkStore {
     return afkAmong(logins, known, now);
   }
 }
-
-/** 見直しが、控えで決めた答えを引く口 */
-export const afkViews = (store: AfkStore) => ({
-  afk: (...on: Parameters<AfkStore["now"]>) => store.now(...on),
-  away: (now: number) => store.away(now),
-});

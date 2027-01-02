@@ -11,7 +11,7 @@ import { awaitMarkOf, deliver, ownerApproves } from "./support/attended.ts";
 import { Factory } from "./support/factory.ts";
 import { HOUR, MIN } from "./support/inputs.ts";
 import { approvable, checks, fires, GO, label, PR, pullOf, SHA } from "./support/plan-flow.ts";
-import { count, leave, startEachTestClean } from "./support/records.ts";
+import { leave, startEachTestClean } from "./support/records.ts";
 
 const ISSUE = 23041;
 const OTHER = 23042;
@@ -237,41 +237,26 @@ describe("AFK の間に Approve を待っていた PR の印", () => {
     await f.settle();
   };
 
-  /** dev-a が離れ、関係のない Issue の出来事でアラームが動いた */
+  /** dev-a が離れ、PR が見直された */
   async function away(f: Factory, until: number | null = null): Promise<number> {
     await f.advance(MIN);
     const since = f.now;
     await leave("dev-a", since, until);
-    await begin(f, OTHER, ["dev-b"]);
+    await review(f);
     return since;
   }
 
-  const started = () =>
-    count("SELECT COUNT(*) AS n FROM plan_shadow WHERE issue = ? AND cause = 'afk-started'", HELD);
-
-  it("離れる前から待っていた PR を、始まりを最初に見たアラームで 1 回だけ見直し、印を付ける", async () => {
+  it("担当者の全員が離れている間の見直しで、印を付ける", async () => {
     const f = await waiting();
     await review(f);
     expect(await markOf(f), "だれも離れていない").toBeNull();
-    const since = await away(f);
-    expect([await markOf(f), await started()]).toEqual([since, 1]);
-
-    await f.advance(MIN);
-    await begin(f, ISSUE, ["dev-b"]);
-    expect(await started(), "同じ AFK では積み直さない").toBe(1);
-
-    await f.advance(MIN);
-    await leave("dev-z", f.now);
-    await begin(f, ISSUE, ["dev-b"]);
-    expect(await started(), "担当でない人が離れた").toBe(1);
-  });
-
-  it("担当者が残っている PR は、始まりで見直さない", async () => {
-    const f = await waiting();
-    await assigned(f, HELD, ["dev-a", "dev-b"]);
-    await f.settle();
+    f.github.issueAssignees.set(HELD, ["dev-a", "dev-b"]);
     await away(f);
-    expect([await markOf(f), await started()]).toEqual([null, 0]);
+    expect(await markOf(f), "dev-b が残っている").toBeNull();
+    const since = f.now;
+    await leave("dev-b", since);
+    await review(f);
+    expect(await markOf(f), "遅いほうの始まり").toBe(since);
   });
 
   it("予定の時刻で切れ、D1 を読めず、次の AFK で行が上書きされても、印が残る", async () => {

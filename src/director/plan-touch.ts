@@ -14,7 +14,6 @@ import {
   touchRecord,
   touchReleased,
 } from "./core/overlap.ts";
-import { reviewLeft } from "./merge-order-store.ts";
 import type { PlanHost } from "./plan-host.ts";
 import { type IssueRow, liveTouches, parseList, type TouchLedgers } from "./plan-store.ts";
 
@@ -252,13 +251,11 @@ function attendedExpiryAt({ sql, pulls }: Pick<TouchLedgers, "sql" | "pulls">): 
   return times.length === 0 ? null : Math.min(...times);
 }
 
-type Wake = { wakeReleased: (free: readonly number[], now: number) => void };
-
 /** 会話の PR を数える期限が来ていたら、止めている待ちを判定し直す（GitHub は読まない） */
-function releaseExpired(
+export function releaseExpired(
   host: PlanHost,
   { overlapGate }: { overlapGate: boolean },
-  wake: Wake,
+  wake: { wakeReleased: (free: readonly number[], now: number) => void },
 ): void {
   if (!overlapGate) return;
   const ledgers = touchLedgers(host, host.now());
@@ -266,20 +263,6 @@ function releaseExpired(
   // Issue の番号は 1 からなので、0 を渡して、除く Issue を無しにする
   if (at !== null && at <= ledgers.now)
     releaseBlocked(ledgers, 0, (free) => wake.wakeReleased(free, ledgers.now));
-}
-
-/** アラームのたびに、見直しを取る前に、会話の PR を数える期限と、AFK の始まりで変わる Issue を見直しに積む */
-export function wakeOnAlarm(
-  host: PlanHost,
-  engine: {
-    settings(): { overlapGate: boolean };
-    signal(issue: number, cause: string, urgent: boolean, now: number, at: number): void;
-  },
-  wake: Wake,
-): void {
-  releaseExpired(host, engine.settings(), wake);
-  const now = host.now();
-  reviewLeft(host, (issue) => engine.signal(issue, "afk-started", false, now, now));
 }
 
 /** アラームを掛ける、いちばん近い時刻。会話の PR を数える期限は保存せず、毎回台帳から求める */

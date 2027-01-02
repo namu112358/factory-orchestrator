@@ -49,7 +49,7 @@ import { sendNotices } from "../slack/slack.ts";
 import { AxiomCountStore } from "../telemetry/axiom-counts.ts";
 import type { AxiomCounts } from "../telemetry/core/axiom.ts";
 import { prepareTelemetry, recordCoverage, reportCaughtError } from "../telemetry/coverage.ts";
-import { AfkStore, afkViews } from "./afk-store.ts";
+import { AfkStore } from "./afk-store.ts";
 import { CheckRetries } from "./check-retries.ts";
 import {
   isShadow,
@@ -138,7 +138,7 @@ export class Director extends DurableObject<Env> {
       nextLabelSeq: (issue) => this.labels.nextLabelSeq(issue),
       owners: () => this.owners,
       fireHold: (issue, work, now) => this.fires.fireHold(issue, work, now),
-      ...afkViews(this.afk),
+      afk: (issue, now, assignees) => this.afk.now(issue, now, assignees),
       pulls: () => this.pulls,
       remakes: () => this.remakes,
       runFloor: (issue) => this.scope.floors.floor(this.sql, issue),
