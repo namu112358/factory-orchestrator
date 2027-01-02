@@ -2,11 +2,11 @@
 import { runInDurableObject } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { RemakeMove, RemakeSource } from "../../src/director/contract.ts";
+import type { JudgedPull, RemakeMove, RemakeSource } from "../../src/director/contract.ts";
 import type { Director } from "../../src/director/director.ts";
 import { AI_DEADLINE_MS, MAX_FIRE_WAIT_MS } from "../../src/flow/core/rules.ts";
 import { Factory, PLAN_COALESCE_MS } from "./support/factory.ts";
-import { HOUR } from "./support/inputs.ts";
+import { HOUR, pullRequest } from "./support/inputs.ts";
 import {
   fires,
   GO,
@@ -48,6 +48,7 @@ const director = (f: Factory) => {
   return {
     beginRemake: (given: RemakeSource) => on((d: Director) => d.beginRemake(given)),
     moveRemake: (pr: number, to: RemakeMove) => on((d: Director) => d.moveRemake(pr, to)),
+    remakeHolding: (pull: JudgedPull) => on((d: Director) => d.remakeHolding(pull)),
     remakesUnderway: () => on((d: Director) => d.remakesUnderway()),
   };
 };
@@ -114,6 +115,32 @@ const madePull = {
   author: "someone",
   body: `Closes #${ISSUE}`,
 };
+
+describe("承認を止める行を答える口", () => {
+  const LATER = 902;
+  const onBranch = (pr: number): JudgedPull => ({
+    pr,
+    branch: "someone/work",
+    sha: "h902",
+    sharing: [],
+  });
+
+  it("新しい PR が閉じるまでは同じブランチの PR も、閉じた後は元と新しい PR だけを止める", async () => {
+    const f = await Factory.create("live");
+    const held = () =>
+      Promise.all([SOURCE, MADE, LATER].map((pr) => director(f).remakeHolding(onBranch(pr))));
+    expect(await held(), "行が無い").toEqual([null, null, null]);
+    await director(f).beginRemake(source(ISSUE));
+    expect(await held(), "途中").toEqual([SOURCE, SOURCE, SOURCE]);
+    await remade(f);
+    expect(await held(), "新しい PR をまだ知らない").toEqual([SOURCE, SOURCE, SOURCE]);
+    await f.webhook(pullRequest(ISSUE, MADE, f.now, "opened"));
+    expect(await held(), "開いている").toEqual([SOURCE, SOURCE, SOURCE]);
+    await f.advance(HOUR);
+    await f.webhook(pullRequest(ISSUE, MADE, f.now, "closed"));
+    expect(await held(), "閉じた").toEqual([SOURCE, SOURCE, null]);
+  });
+});
 
 /** 次に GitHub を読んだとき、その読みの間に 1 回だけ act をする（オーケストレーターの中で動くので、口は直に呼ぶ） */
 async function whileReading(f: Factory, act: (d: Director) => Promise<unknown>): Promise<void> {

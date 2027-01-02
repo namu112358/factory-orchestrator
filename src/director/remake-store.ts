@@ -1,6 +1,9 @@
 /** 人の名義の PR を作り直す途中の行（判定は core/remake.ts。理由は docs/design/director.md の「人の名義の PR を作り直す途中」） */
+import { knownClosed } from "../github/pull-ledger.ts";
 import {
   concerns,
+  holdsApproval,
+  type JudgedPull,
   movedTo,
   type Remake,
   type RemakeMove,
@@ -74,6 +77,14 @@ export class RemakeStore {
   /** 途中の行。古い順 */
   underway(): Remake[] {
     return this.rows(`${UNDERWAY_SQL} ORDER BY pr`);
+  }
+
+  /** この PR を承認なしで通してはいけない行の、元の PR の番号。無ければ null */
+  holding(pull: JudgedPull): number | null {
+    const closed = (pr: number) => knownClosed(this.sql, pr);
+    return (
+      this.rows("TRUE ORDER BY pr").find((row) => holdsApproval(row, pull, closed))?.pr ?? null
+    );
   }
 
   /** 見直しを読み始める前の印（表の更新の番号）。この Issue を指す途中の行があれば null で、見直さない */

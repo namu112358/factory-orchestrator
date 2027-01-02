@@ -179,6 +179,7 @@ const DIRECTOR_OP_OF: Readonly<Record<string, DirectorOp>> = {
   beginRemake: "label",
   moveRemake: "label",
   remakesUnderway: "review",
+  remakeHolding: "review",
   approvalEntries: "digest",
   queueStats: "digest",
   humanEntries: "digest",
