@@ -5,6 +5,7 @@ import { FLOW } from "../flow/core/flow.ts";
 import { leftoversNote } from "../flow/core/leftovers.ts";
 import { pairable } from "../flow/core/pair-mode.ts";
 import { parseSplitPlan, type SplitPlan } from "../flow/core/split.ts";
+import type { Job } from "../flow/core/types.ts";
 import { ASSESS_GUIDE, JOB_GUIDES } from "../flow/guides.ts";
 import { UNCOUNTED_STATUSES } from "../github/core/commit-status.ts";
 import { uncountedForFix } from "../github/core/draft-check.ts";
@@ -148,6 +149,20 @@ function branchOf(
     : { branch: claimBranch(issue, naming, { pullRef, login: owner }) };
 }
 
+/** 今の PR を続ける仕事 */
+const CONTINUES_PULL: ReadonlySet<Job> = new Set<Job>(["fix", "rereview", "reassess"]);
+
+/**
+ * 直しの回には、積んだ PR に下の層を飛ばして既定のブランチを取り込まないよう、今の PR の向き先を渡す。積む実装の回には、下の層のブランチを渡す
+ */
+function baseOf(
+  { job, pullBase, stackBase }: Extract<ClaimResult, { claimed: true }>,
+  naming: Naming,
+): string {
+  const base = (CONTINUES_PULL.has(job) ? pullBase : stackBase) ?? null;
+  return safeBranch(base) ? base : naming.baseBranch;
+}
+
 /** 取れた回に返す、仕事の中身 */
 function workOf(
   input: ClaimInput,
@@ -163,7 +178,7 @@ function workOf(
     run: input.run,
     job: result.job,
     ...branchOf(input.issue, result, naming),
-    base: naming.baseBranch,
+    base: baseOf(result, naming),
     token: result.token,
     // 呼ばれた `/claim` の隣（リポジトリの頭 `/r/<owner>/<name>` を保つ）
     done_url: new URL("done", url).href,

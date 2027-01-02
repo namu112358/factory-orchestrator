@@ -244,6 +244,8 @@ const limitPerSlot = v.object({
 const limitsSchema = v.object({
   /** すべての仕事と人を合わせた上限（無ければ null） */
   total: limit,
+  /** false は、本体の Worker の値がまだ伝わっておらず、total の null を「上限なし」と読めない */
+  total_known: v.boolean(),
   repositories: v.array(
     v.object({
       repository: v.string(),

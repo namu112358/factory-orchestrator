@@ -505,7 +505,9 @@ describe("Ready にするトークンの権限", () => {
   const readyResult = async (f: Factory, issue: number) => ({
     writes: (await writesOf(issue)).filter((w) => w.kind === "ready").map((w) => w.result),
     draft: pullOf(f, issue)?.draft,
-    by: f.github.authorizations.filter((a) => a.path === "/graphql").map((a) => a.authorization),
+    by: f.github.authorizations
+      .filter((a) => a.path === "/graphql" && a.method === "POST")
+      .map((a) => a.authorization),
   });
 
   it("非公開のリポジトリの PR は、Contents を書けるトークンで Ready にする", async () => {

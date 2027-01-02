@@ -1,5 +1,6 @@
 import type { Limits } from "../../dispatch/core/ports.ts";
 import type { Owners } from "../../dispatch/core/slot.ts";
+import type { Below } from "../../dispatch/core/stack-target.ts";
 /**
  * GitHub の今の姿を読んで、次にすることを決める。今の決まり（turn.ts・deadline.ts・run.ts）の隣に置き、置き換えない。
  * 純関数で、台帳（GitHub が知らないことだけ）と今の姿と今の時刻から決める。環境変数も時計も読まない。
@@ -42,12 +43,16 @@ import {
   type WaitKind,
   type WaitReason,
 } from "../../flow/core/types.ts";
+import type { UnansweredFindings } from "../../github/core/findings.ts";
 import type { Observed, ObservedPull } from "../../github/core/observe.ts";
 import { readies, attendedStep, drivenByAi, handsOff } from "./attended.ts";
+import { type AfkNow, conflictHold } from "./conflict-hold.ts";
 import { currentPull } from "./current-pull.ts";
 import { expiredTail, releasedByHuman, releasedNow, settledCause, waitOfEnd } from "./end-wait.ts";
+import { fireOf } from "./fire-of.ts";
 import { gateWork, initialState, selectToStart } from "./gate.ts";
 import { handover } from "./handover.ts";
+import { heldStep } from "./held-pull.ts";
 import { LABEL_SINK, type Sink, type Stake, type Write, writesOf } from "./label-of.ts";
 import { liveRun } from "./live-run.ts";
 import {
@@ -60,7 +65,7 @@ import {
   regated,
 } from "./next-work.ts";
 import { checksOver, green, halted, headChanged, noLongerPassing, passed } from "./pull-state.ts";
-import { fixWait, makesPull, queueStuck, reasonMark } from "./reassess.ts";
+import { fixWait, makesPull, queueStuck, rereviewed } from "./reassess.ts";
 import { type Requested, requeueStep, type RequeueWrite } from "./requeue.ts";
 import { markPassed, reached, type RunPassed, settledPull } from "./run-passed.ts";
 import { sinceOpened } from "./since-opened.ts";
@@ -69,7 +74,10 @@ import { sinceOpened } from "./since-opened.ts";
  * 台帳の回の行（時刻はどれも Worker の時計）。firedAt: `/fire` が受けた時刻。pr・sha: 頼んだときの PR と頭の commit（直しの回数を
  * 今の PR について数え、同じ頭に直しを 2 度頼まないため）。madePr: PR を作って終えた実装の回が作った PR（/done が渡さなければ、
  * その後に最初に見た開いた PR を結ぶ）。「今の PR」は、これで決める。bodyOnly: 題と本文のチェックの失敗だけを理由に頼んだ。
- * conflictOnly: 土台との衝突だけを理由に頼んだ（前の版の行には無い）。passedSince: 頼んだ後に PR が通った（run-passed.ts）
+ * conflictOnly: 土台との衝突だけを理由に頼んだ（前の版の行には無い）。passedSince: 頼んだ後に PR が通った（run-passed.ts）。
+ * recalled: 取られる前に、人の名義の PR の作り直しで引き上げた（end は stopped）。着手していないので、AI の回があるかに数えない
+ * findings: 直しか見直しを頼んだ時点の、返信の無い指摘の ID。空は、読んで 0 件だった。無いのは、不明・読まなかった・前の版の行
+ * below: 積む相手（実装の回だけ。無ければ、既定のブランチから始める）。stackLinked: 作った PR を、積む相手の PR とスタックにつなげたか（つなぐ相手でなければ無い）
  */
 export type RunRow = {
   run: number;
@@ -87,6 +95,10 @@ export type RunRow = {
   bodyOnly?: boolean;
   conflictOnly?: boolean;
   passedSince?: boolean;
+  recalled?: boolean;
+  findings?: UnansweredFindings["ids"];
+  below?: Below;
+  stackLinked?: boolean;
 };
 
 /**
@@ -178,7 +190,7 @@ const humanReleasable = (reason: WaitReason): boolean => WAIT_DEF[reason].humanR
 export type PlanAction =
   | ({ type: "fire"; issue: number } & Pick<
       RunRow,
-      "run" | "job" | "pr" | "sha" | "bodyOnly" | "conflictOnly"
+      "run" | "job" | "pr" | "sha" | "bodyOnly" | "conflictOnly" | "findings"
     >)
   | {
       type: "end-run";
@@ -226,6 +238,8 @@ export type Plan = {
   blockedBy: number;
   /** 実装しない種類（flow.json の triage の exclude）なので着手を止めた */
   excluded: boolean;
+  /** PR に next:human が付いていて、動いている回も無い（枠を使わない。held-pull.ts） */
+  parked: boolean;
 };
 
 /**
@@ -240,6 +254,7 @@ export type PlanOptions = {
   autoRefine?: boolean;
   /** 枠を持っていない（担当者が空か、もう待ちの番）ので、出し直し・起こし直しも関門を通す */
   slotless?: boolean;
+  afk?: AfkNow | null;
 };
 
 type Derived = {
@@ -283,10 +298,11 @@ function endWait(runs: readonly RunRow[], ended: RunRow, raise: Raise): Partial_
   return reason === undefined ? null : raise(reason, ended.run, ended.sha);
 }
 
-/** pull: 今の PR */
+/** pull: 今の PR。hold: AFK の間、衝突だけの PR を直さずに置く状態（置かなければ null） */
 type Facts = {
   runs: readonly RunRow[];
   pull: ObservedPull | null;
+  hold: Partial_ | null;
   now: number;
   raise: Raise;
 };
@@ -299,6 +315,10 @@ function reissuePhase({ pull, now, raise }: Facts, last: RunRow): Partial_ | nul
   if (pull?.state === "closed") return closedPullWait(pull, raise);
   return { phase: phaseOfJob(last.job), reissue: last.job, nextAt: now + START_DEADLINE_MS };
 }
+
+/** 「5.」の判定。進行中の回が無ければ null */
+const activePhase = (active: RunRow | null, nextAt: number | null): Partial_ | null =>
+  active === null ? null : { phase: phaseOfJob(active.job), nextAt };
 
 /** 最後の回が期限切れ: 出し直すか、人待ち。続きが要らない PR は、「7.」の PR の事実で決める */
 function expiredPhase(e: Ended, last: RunRow): Partial_ | null {
@@ -315,7 +335,9 @@ function lastEndPhase(e: Ended): Partial_ | null {
   // 起こし直しの回が問いで止まった・失敗したときも、ほかの仕事と同じに人待ちにする
   const rereview = lastAny?.job === "rereview" ? endWait(e.runs, lastAny, e.raise) : null;
   if (rereview !== null || e.last === null) return rereview;
-  return expiredPhase(e, e.last) ?? endWait(e.work, e.last, e.raise);
+  // AFK の間に置く PR は、期限切れの直しを出し直さず、人待ちにもしない
+  const expired = e.hold === null ? expiredPhase(e, e.last) : null;
+  return expired ?? endWait(e.work, e.last, e.raise);
 }
 
 /**
@@ -360,15 +382,20 @@ function unseenPhase({ lastMade, now, raise }: PullFacts): Partial_ | null {
   return raise("pr-missing", lastMade.run, null);
 }
 
+/** 開いている今の PR。回に任せている間と、AFK で置く間は、検査とレビューの結果で決めない */
+const openPullPhase = (e: PullFacts, pull: ObservedPull): Partial_ =>
+  e.holdingDue === null
+    ? (e.hold ?? pullPhase(e, pull))
+    : { phase: "review-wait", nextAt: e.holdingDue };
+
 /** 「7.」の判定。null なら「8.」へ進む */
 function pullFactPhase(e: PullFacts): Partial_ | null {
-  const { pull, raise } = e;
   if (e.seen?.state === "open" && !e.mine) return { phase: "human-driven" };
-  if (pull === null) return unseenPhase(e);
-  if (pull.state === "merged") return mergedPhase(e, pull.headSha);
-  if (pull.state === "closed") return closedPullWait(pull, raise);
-  if (e.holdingDue !== null) return { phase: "review-wait", nextAt: e.holdingDue };
-  return pullPhase(e.runs, e.waits, pull, e.headSeenAt, e.now, raise);
+  if (e.pull === null) return unseenPhase(e);
+  if (e.pull.state === "open") return openPullPhase(e, e.pull);
+  return e.pull.state === "merged"
+    ? mergedPhase(e, e.pull.headSha)
+    : closedPullWait(e.pull, e.raise);
 }
 
 type NextFacts = Pick<Ended, "runs" | "last" | "raise"> & {
@@ -547,7 +574,8 @@ function currentRun(o: {
   return { ...live, runs: marked.runs, holdingDue: taken.holdingDue, actions };
 }
 
-function derive(ledger: Ledger, obs: Observed, now: number, autoRefine: boolean): Derived {
+function derive(ledger: Ledger, obs: Observed, now: number, options: PlanOptions): Derived {
+  const autoRefine = options.autoRefine === true;
   const issue = obs.issue;
   const acts: PlanAction[] = [];
   const result = (d: Partial_): Derived => ({
@@ -600,18 +628,12 @@ function derive(ledger: Ledger, obs: Observed, now: number, autoRefine: boolean)
   }
   const raise = raiser({ issue, now, view, waits, current, clearing });
 
-  // 5. 進行中の回
-  if (active !== null) return result({ phase: phaseOfJob(active.job), nextAt: runNextAt });
-
   // 6. 最後に終わった回の終わり方（止めた回は、期限切れに数えず、出し直さない。人が解いたら、合図と関門で決める）
   const work = runs.filter((r) => r.job !== "rereview");
   const last = work.at(-1) ?? null;
-  const facts: Facts = { runs, pull, now, raise };
-  const ended = lastEndPhase({ ...facts, work, last });
-  if (ended) return result(ended);
-
+  const facts: Facts = { runs, pull, hold: conflictHold(openPull, options.afk), now, raise };
   // 7. PR の事実
-  const fact = pullFactPhase({
+  const pullFacts: PullFacts = {
     ...facts,
     issue,
     waits: releasedNow(waits, current, now),
@@ -621,16 +643,16 @@ function derive(ledger: Ledger, obs: Observed, now: number, autoRefine: boolean)
     lastMade,
     headSeenAt,
     signalled: f.implement,
-  });
-  if (fact) return result(fact);
-
+  };
   // 8. 次の仕事
-  return result(nextPhase({ runs, last, raise, flags: f, autoRefine, obs }));
+  const next: NextFacts = { runs, last, raise, flags: f, autoRefine, obs };
+  return result(
+    activePhase(active, runNextAt) ??
+      lastEndPhase({ ...facts, work, last }) ??
+      pullFactPhase(pullFacts) ??
+      nextPhase(next),
+  );
 }
-
-/** 起こし直した回数。宛先違いで断られた回は、着手していないので数えない（人が解いてからも動かなければ、もう一度起こす） */
-const rereviewed = (onHead: readonly RunRow[]): number =>
-  onHead.filter((r) => r.job === "rereview" && r.end !== "fire-mismatch").length;
 
 /** 検査とレビューが通った PR。開き直しただけなら、Approve を待たずに人待ち */
 function approvePhase(reopened: boolean, head: string, raise: Raise): Partial_ {
@@ -666,14 +688,8 @@ function reviewWait({
   return { phase: "review-wait", reissue: "rereview", nextAt: now + OUTSIDE_DEADLINE_MS };
 }
 
-function pullPhase(
-  runs: readonly RunRow[],
-  waits: readonly WaitRow[],
-  pull: ObservedPull,
-  headSeenAt: number,
-  now: number,
-  raise: Raise,
-): Partial_ {
+function pullPhase(e: PullFacts, pull: ObservedPull): Partial_ {
+  const { runs, waits, headSeenAt, now, raise } = e;
   const head = pull.headSha;
   // raise は決めるだけ（書かない）なので、先に当たったものだけを使う
   const halt = halted(pull.ci) || halted(pull.review) ? raise("check-halted", null, head) : null;
@@ -691,12 +707,10 @@ function pullPhase(
   return reviewWait({ runs, waits, pull, headSeenAt, now, raise });
 }
 
-const nextRun = (ledger: Ledger): number => (max(...ledger.runs.map((r) => r.run)) ?? 0) + 1;
-
 const missingOf = (f: LabelFlags): string[] => (f.implement ? [] : [LABELS.implement]);
 
 /** 列から外れた・門のチェックが欠けた AI が作った PR（requeue.ts）は、頭を替える・替わるのを待つ・人待ちにする */
-function requeued(d: Derived, ledger: Ledger, obs: Observed, now: number): Derived {
+function requeued<D extends Derived>(d: D, ledger: Ledger, obs: Observed, now: number): D {
   const step = requeueStep(
     { ...ledger, phase: d.phase, wait: d.wait, actions: d.ledger },
     obs.pull,
@@ -710,27 +724,15 @@ function requeued(d: Derived, ledger: Ledger, obs: Observed, now: number): Deriv
   return { ...d, ...step, job: null, reissue: null, ledger: [...kept, ...step.ledger] };
 }
 
-/** 今の PR に向けて起動する仕事（PR と頭を渡す） */
-const PULL_JOBS: ReadonlySet<Job> = new Set<Job>(["fix", "rereview", "reassess"]);
-
-/** 起動の書き込み。job が null（起動しない）なら無い */
-function fireOf(job: Job | null, ledger: Ledger, obs: Observed): PlanAction[] {
-  if (job === null) return [];
-  const pull = obs.pull?.state === "open" ? obs.pull : null;
-  const pr = PULL_JOBS.has(job) ? (pull?.number ?? null) : null;
-  const sha = pull?.headSha ?? null;
-  const mark = reasonMark(job, ledger.runs, pull);
-  return [{ type: "fire", issue: obs.issue, run: nextRun(ledger), job, pr, sha, ...mark }];
-}
-
 /** 1 つの Issue を決める。関門をまたいで数えるのは planAll。書くことは、今の姿との差分だけ（label-of.ts） */
 export function plan(ledger: Ledger, obs: Observed, now: number, options: PlanOptions = {}): Plan {
   const sink = options.sink ?? LABEL_SINK;
   // この見直しで書き足すラベルは、付いたものとして決める（書くことの差分は、本当の今の姿 obs と比べる）
   const adding = (options.adding ?? []).filter((l) => !obs.labels.includes(l));
   const seen: Observed = adding.length === 0 ? obs : { ...obs, labels: [...obs.labels, ...adding] };
-  const derived = derive(ledger, seen, now, autoPick(options, obs));
-  const all = requeued(attendedStep(derived, seen, ledger, now), ledger, obs, now);
+  const derived = derive(ledger, seen, now, { ...options, autoRefine: autoPick(options, obs) });
+  const held = heldStep(attendedStep(derived, seen, ledger, now), obs.pull, ledger, now);
+  const all = requeued(held, ledger, obs, now);
   // 止めた待ちは job を持たないので、起動せず、関門の枠も取らない。前提が閉じても、この Issue の出来事は届かないので、
   // src/dispatch/dependents.ts が見直しに積む（前提を外したときは src/github/core/dependencies-event.ts）。取りこぼしは毎時の突き合わせが拾う
   const blockedBy = blockedStart(all.job, obs.blockedBy);
@@ -739,7 +741,7 @@ export function plan(ledger: Ledger, obs: Observed, now: number, options: PlanOp
   // 閉じる言葉でこの Issue を指す人の PR があれば、新しい着手の job を持たせず、書き込みも人に任せる（derive は Qlty の smell を持つので外で）
   const d = regated(linkedPlan(all, { blockedBy, excluded }, obs, ledger), options.slotless);
   const fire = d.reissue ?? (options.room !== false ? d.job : null);
-  const actions: PlanAction[] = [...d.ledger, ...fireOf(fire, ledger, obs)];
+  const actions: PlanAction[] = [...d.ledger, ...fireOf(fire, ledger.runs, obs)];
   if (obs.pull?.draft && readies(d.phase, labelFlags(seen.labels), obs.pull)) {
     const { number: pr, headSha: sha } = obs.pull;
     actions.push({ type: "ready", issue: obs.issue, pr, sha, review: needsReview(seen.labels) });
@@ -754,7 +756,7 @@ export function plan(ledger: Ledger, obs: Observed, now: number, options: PlanOp
   const { phase, job, nextAt } = d;
   const auto = d.auto === true;
   const queued = { rank: queueRank(seen.labels, auto), lane: refineLaneOf(seen.labels), auto };
-  const stopped = { blockedBy, excluded };
+  const stopped = { blockedBy, excluded, parked: d.parked };
   return { issue: obs.issue, phase, wait: d.wait, job, actions, nextAt, ...queued, ...stopped };
 }
 
@@ -787,7 +789,7 @@ export function gateState(p: Plan, ledger: Ledger): IssueState {
     turn,
     waitingSince: turn === "waiting" ? since : null,
     work: gateWork(p),
-    passed: p.phase === "approve-wait" || resting(p),
+    passed: p.phase === "approve-wait" || resting(p) || p.parked,
     rank: p.rank,
     lane: p.lane,
   };

@@ -110,11 +110,23 @@ export const judged = (pull: ApprovalPull): boolean =>
   !pull.isCrossRepository &&
   !UNJUDGED_HEADS.some((head) => pull.headRefName.startsWith(head));
 
-/** AI の回の PR か（Issue のブランチの形で見分ける）。チェックは commit に付くので、同じ頭の commit の PR のどれか 1 つでもそうなら当てる */
-export const byRoutine = (pull: ApprovalPull, naming: Naming): boolean =>
-  [pull, ...pull.commits.nodes[0].commit.associatedPullRequests.nodes].some(
-    (one) => one.headRefOid === pull.headRefOid && issueOfBranch(one.headRefName, naming) !== null,
+/** 頭の commit が同じほかの PR（閉じたものも）。チェックは commit に付くので、1 つの答えがどれにも効く */
+const sharingHead = (pull: ApprovalPull): Pull[] =>
+  pull.commits.nodes[0].commit.associatedPullRequests.nodes.filter(
+    (other) => other.number !== pull.number && other.headRefOid === pull.headRefOid,
   );
+
+/** AI の回の PR か（Issue のブランチの形で見分ける）。同じ頭の commit の PR のどれか 1 つでもそうなら当てる */
+export const byRoutine = (pull: ApprovalPull, naming: Naming): boolean =>
+  [pull, ...sharingHead(pull)].some((one) => issueOfBranch(one.headRefName, naming) !== null);
+
+/** 作り直しに関わるかを、オーケストレーターに聞く形 */
+export const remakeQuery = (pull: ApprovalPull) => ({
+  pr: pull.number,
+  branch: pull.headRefName,
+  sha: pull.headRefOid,
+  sharing: sharingHead(pull).map((other) => other.number),
+});
 
 type Rule = { mode: ApprovalMode; base: string };
 
@@ -183,7 +195,7 @@ export const claimedPolicy = (pull: ApprovalPull, { mode, base }: Rule, place: P
   return id === undefined || issues.length === 0 ? undefined : { id, issues };
 };
 
-/** 待たせる理由。待たせなければ undefined。covered は、この PR の区分を有効な方針で外せたか。チェックは commit に付くので、同じ頭の commit の PR は、閉じたものも全部見る */
+/** 待たせる理由。待たせなければ undefined。covered は、この PR の区分を有効な方針で外せたか */
 export const waitingReason = (
   pull: ApprovalPull,
   rule: Rule,
@@ -193,12 +205,7 @@ export const waitingReason = (
   if (own !== undefined) return own;
   const { associatedPullRequests: sharing } = pull.commits.nodes[0].commit;
   if (sharing.totalCount !== sharing.nodes.length) return "同じ commit の PR を、全部は読めない";
-  const waiting = sharing.nodes.find(
-    (other) =>
-      other.number !== pull.number &&
-      other.headRefOid === pull.headRefOid &&
-      reasonOfOne(other, rule) !== undefined,
-  );
+  const waiting = sharingHead(pull).find((other) => reasonOfOne(other, rule) !== undefined);
   return waiting && `同じ commit の #${waiting.number} が、承認を待っている`;
 };
 

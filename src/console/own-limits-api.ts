@@ -1,6 +1,11 @@
 import { cappedLimit, type OwnerLimit, ownerLimitOf } from "../dispatch/core/owner-limits.ts";
 import type { SlotKind } from "../dispatch/core/slot.ts";
-import { limitsOf, type OwnLimitChange, parseOwnLimitChange } from "./core/limits.ts";
+import {
+  LIMIT_MALFORMED,
+  limitsOf,
+  type OwnLimitChange,
+  parseOwnLimitChange,
+} from "./core/limits.ts";
 import { readLimits } from "./limits-api.ts";
 import { type ApiAnswer, hasPort, type PortsEnv, refuse } from "./ports-api.ts";
 import type { Session } from "./session.ts";
@@ -89,7 +94,7 @@ export async function changeOwnLimit(
   given: { body: unknown; now: number },
 ): Promise<ApiAnswer> {
   const asked = parseOwnLimitChange(given.body);
-  if (asked === null) return refuse(400, "数の形が合いません（1 から 10 の整数）");
+  if (asked === null) return refuse(400, LIMIT_MALFORMED);
   return await whenReady(async () => {
     const { rows, registered, limits, own } = await read(env, who, account);
     const row = rowNamed(rows, asked.repository);

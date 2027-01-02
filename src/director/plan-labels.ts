@@ -86,7 +86,7 @@ export function handBack(sql: Sql, issue: number, run: number, outcome: DoneOutc
 export function handOver(
   sql: Sql,
   head: IssueRow,
-  seen: Pick<Observed, "open" | "labels" | "authorTrust" | "splitOrigin">,
+  seen: Pick<Observed, "open" | "labels" | "authorTrust" | "splitOrigin" | "splitRecorded">,
   settings: Pick<PlanSettings, "stage">,
 ): void {
   const { issue } = head;
