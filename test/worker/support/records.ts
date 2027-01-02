@@ -35,6 +35,7 @@ export async function clearRecords(): Promise<void> {
       "routine_fire_attempts",
       "routine_claims",
       "routine_dones",
+      "pair_runs",
       "github_events",
       "github_writes",
       "pull_requests",

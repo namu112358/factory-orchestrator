@@ -27,10 +27,12 @@ export function recordStatements(
     return record.statements.map((s) => db.prepare(s.sql).bind(...s.params));
   }
   const patch = runPatch(record);
-  const own = statement({ db, repository }, record, shadow);
-  if (!patch) return own === null ? [] : [own];
-  const run = runStatement(db, repository, patch);
-  return own === null ? [run] : [own, run];
+  const target = { db, repository };
+  return [
+    statement(target, record, shadow),
+    record.kind === "done" ? pairStatement(target, record) : null,
+    patch ? runStatement(db, repository, patch) : null,
+  ].filter((s) => s !== null);
 }
 
 type Target = { db: D1Database; repository: string };
@@ -234,6 +236,21 @@ function doneStatement({ db, repository }: Target, record: RecordOf<"done">): D1
       record.prereview?.result ?? null,
       record.prereview?.blocking ?? null,
     );
+}
+
+/** 受けた終わりだけを残す。呼び直し・断った `/done` も、新しい id の記録として積まれるため */
+function pairStatement(
+  { db, repository }: Target,
+  { issue, run, result, pair, at }: RecordOf<"done">,
+): D1PreparedStatement | null {
+  if (pair === undefined || result !== "accepted") return null;
+  return db
+    .prepare(
+      `INSERT INTO pair_runs (repository, issue, run, result, reason, minutes, received_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT (repository, issue, run) DO NOTHING`,
+    )
+    .bind(repository, issue, run, pair.result, pair.reason ?? null, pair.minutes ?? null, at);
 }
 
 function transitionStatement(
