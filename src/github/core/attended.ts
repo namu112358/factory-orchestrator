@@ -14,6 +14,7 @@ import {
   safeBranch,
 } from "../../repository/core/naming.ts";
 import { type Check, queueRunOf } from "./check-state.ts";
+import { stillAwaits } from "./draft-check.ts";
 import { ownPull } from "./github.ts";
 import {
   countedRuns,
@@ -22,7 +23,6 @@ import {
   readChangesRequested,
   readChecks,
   readMergeable,
-  stillAwaits,
 } from "./observe.ts";
 import { nested, present, type Pull, pullShape, read, rows, text } from "./schema.ts";
 
