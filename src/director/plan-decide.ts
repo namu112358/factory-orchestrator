@@ -29,8 +29,8 @@ import type { PlanHost, PlanReviewRecord } from "./plan-host.ts";
 import {
   dropSettled,
   labelChange,
-  noteHanded,
-  removesHuman,
+  noteSignals,
+  removesSignal,
   reopenAssessment,
 } from "./plan-labels.ts";
 import { lineNow, noteFiredLine } from "./plan-line.ts";
@@ -269,8 +269,8 @@ export class PlanDecide {
 
     const reason = `plan:${p.phase}`;
     const send = this.sender(reason, now);
-    const handed = noteHanded(this.sql, head, observed.labels, pending);
-    const change = labelChange(p, { pending, assess, handed }, observed.labels);
+    const marks = noteSignals(this.sql, head, observed.labels, { pending, fired: fire });
+    const change = labelChange(p, { pending, assess, ...marks }, observed.labels);
     const c: SendContext = { issue, head, ledger, owner, now, send };
     const readyKey = this.sendActions(p, c);
     const labels = this.sendLabels(c, change);
@@ -417,8 +417,8 @@ export class PlanDecide {
         send({ type: "label", issue, add, remove, seq: labelsSeq });
         this.sql.exec("UPDATE plan_issues SET labels_at = ? WHERE issue = ?", now, issue);
       }
-    } else if (removesHuman(head.labels_key)) {
-      // 受け直しを待っている写しを、番号を進めて古くする（遅れて届くと、この後に人が付けた next:human を外す）
+    } else if (removesSignal(head.labels_key)) {
+      // 受け直しを待っている写しを、番号を進めて古くする（遅れて届くと、この後に人が付け直した合図や next:human を外す）
       this.host.nextLabelSeq(issue);
     }
     return { labelsKey, labelsSeq };

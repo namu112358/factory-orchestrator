@@ -27,6 +27,7 @@ export const countsAsRefine = (job: Job | null): boolean => job === "refine" || 
 /** next:* は人の指示（整えか調査の回の終わりにだけオーケストレーターが 1 度書く）、state:* は自動の表示（人待ちは人も付け外しする） */
 export type StatusLabel =
   | "next:refine"
+  | "next:research"
   | "next:implement"
   | "next:human"
   | "state:working"

@@ -204,11 +204,21 @@ function signalEvent(flags: LabelFlags, time: number): TurnEvent {
   return { type: startSignal(flags) ? "ready" : "unready", at: time };
 }
 
+/** 整えか調査の合図。どちらも番を動かさない見直しの合図なので、同じ出来事にする（どちらを始めるかは nextWork が決める） */
+const isRefineLabel = (name: string | null): boolean =>
+  name === LABELS.refine || name === LABELS.research;
+const refineSignal = (f: LabelFlags): boolean => f.refine || f.research;
+
 function openedEvent(labels: readonly string[], time: number): TurnEvent | null {
   const flags = labelFlags(labels);
-  // next:refine を先に見る。人待ちで null になったものを、touch の判定に落とさない
-  return flags.refine ? refineEvent(flags, time) : touchEvent("opened", labels, time);
+  // 整えと調査の合図を先に見る。人待ちで null になったものを、touch の判定に落とさない
+  return refineSignal(flags) ? refineEvent(flags, time) : touchEvent("opened", labels, time);
 }
+
+const heldEvent = (label: string, time: number): TurnEvent => ({
+  type: label === LABELS.answer ? "blocked" : "hold",
+  at: time,
+});
 
 function labeledEvent(
   label: string | null,
@@ -216,20 +226,19 @@ function labeledEvent(
   time: number,
 ): TurnEvent | null {
   const flags = labelFlags(labels);
-  if (label === LABELS.refine) return refineEvent(flags, time);
-  if (label === LABELS.answer) return { type: "blocked", at: time };
-  if (label === LABELS.help) return { type: "hold", at: time };
+  if (isRefineLabel(label)) return refineEvent(flags, time);
+  if (label !== null && isHumanLabel(label)) return heldEvent(label, time);
   if (label !== null && isSignalLabel(label)) return signalEvent(flags, time);
   return touchEvent("labeled", labels, time);
 }
 
 /**
- * 人の番のラベルを外した。もう 1 つの人の番のラベルが残っていれば、まだ人の番なので動かさない。next:refine があれば、
- * 着手の合図が並んでいても、整えを先にする（resume にすると、整える前に実装の待ちへ戻る）
+ * 人の番のラベルを外した。もう 1 つの人の番のラベルが残っていれば、まだ人の番なので動かさない。next:refine か next:research があれば、
+ * 着手の合図が並んでいても、そちらを先にする（resume にすると、実装の待ちへ戻る）
  */
 function releasedEvent(flags: LabelFlags, time: number): TurnEvent | null {
   if (humanHeld(flags)) return null;
-  if (flags.refine) return { type: "refine", at: time };
+  if (refineSignal(flags)) return { type: "refine", at: time };
   return { type: "resume", auto: autoImplement(flags), ready: decided(flags), at: time };
 }
 
@@ -239,9 +248,9 @@ function unlabeledEvent(
   time: number,
 ): TurnEvent | null {
   const flags = labelFlags(labels);
-  if (label === LABELS.refine) {
-    // 出来事の後のラベルにまだ refine があれば（付け直しと前後した）、外したと読まない
-    return flags.refine ? null : { type: "unrefine", at: time };
+  if (label !== null && isRefineLabel(label)) {
+    // 出来事の後のラベルにまだあれば（付け直しと前後した）、外したと読まない。もう一方が残っていれば、始めるものが替わるので見直す
+    return labels.includes(label) ? null : { type: "unrefine", at: time };
   }
   if (label !== null && isHumanLabel(label)) return releasedEvent(flags, time);
   if (label !== null && isSignalLabel(label)) return signalEvent(flags, time);

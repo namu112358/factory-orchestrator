@@ -433,7 +433,7 @@ describe("DM の問いの文", () => {
     const dm = dmText({ repository: REPO, issue: 12, title: "直す", reason: "missing", pr: null });
     assert.deepEqual(dm.split("\n").slice(1, 3), [
       "人の番です（続けるのに要る合図（next:implement）が無い）",
-      "すること: AI に続けさせるなら next:implement を付ける（整え直すなら next:refine）。人が進めるなら何もしない",
+      "すること: AI に続けさせるなら next:implement を付ける（整え直すなら next:refine、調べさせるなら next:research）。人が進めるなら何もしない",
     ]);
   });
 

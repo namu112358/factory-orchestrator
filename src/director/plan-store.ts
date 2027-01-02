@@ -69,6 +69,7 @@ export type IssueRow = {
   continues: number;
   carried: string | null;
   continue_wait: string | null;
+  research_taking: number | null;
 };
 
 type RunTableRow = {
@@ -244,6 +245,8 @@ const HOLD_COLUMNS: readonly (readonly [name: string, type: string])[] = [
   ["continues", "INTEGER NOT NULL DEFAULT 0"],
   ["carried", "TEXT"],
   ["continue_wait", "TEXT"],
+  // research_taking: 調査の始まりの合図を外し中なら 1（core/label-of.ts の takingNext）
+  ["research_taking", "INTEGER"],
 ];
 
 function addPlanColumns(sql: PlanSql): void {
