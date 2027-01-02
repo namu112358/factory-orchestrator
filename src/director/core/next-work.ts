@@ -25,7 +25,7 @@ export function refinedIn(ledger: {
 }
 
 /** 最後に閉じた後（今の仕事のまとまり）に、AI の実装の回がある（plan.ts の derive の mine と同じ数え方。引き上げた回は数えない） */
-function implementedYet(ledger: {
+export function implementedYet(ledger: {
   closedAt: number | null;
   runs: readonly { requestedAt: number; job: Job; recalled?: boolean }[];
 }): boolean {

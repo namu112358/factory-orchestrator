@@ -17,6 +17,7 @@ type Delivered =
   | "converted_to_draft"
   | "edited"
   | "ready_for_review"
+  | "labeled"
   | "unlabeled";
 
 /** PR の今の姿を、Webhook として届ける */

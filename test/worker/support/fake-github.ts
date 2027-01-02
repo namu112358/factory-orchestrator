@@ -942,6 +942,7 @@ export class FakeGithub {
         draft: p.draft,
         merged_at: p.mergedAt,
         body: p.body ?? null,
+        labels: this.labelsOf(p.number).map((name) => ({ name })),
         ...this.repos(p),
       })),
     );

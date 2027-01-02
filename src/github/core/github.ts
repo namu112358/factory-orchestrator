@@ -105,6 +105,10 @@ export function ownPull(pull: Pull | null): boolean {
   return head.id !== null && head.id === base.id;
 }
 
+/** PR に、自動で触らせない印（next:human）が付いている */
+export const markedHuman = (pull: Pull): boolean =>
+  pull.labels.some((l) => l?.name === LABELS.human);
+
 /** issue_comment は、PR へのコメントなら PR の番号にする */
 function numbers(event: string, p: GithubEvent): { issue: number | null; pr: number | null } {
   const pr = p.pull_request.number;
