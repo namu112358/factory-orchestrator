@@ -42,7 +42,7 @@ const source = (...issues: number[]) => ({
   issues,
 });
 
-/** オーケストレーターの口。Worker の側には、まだ呼ぶ所が無い */
+/** オーケストレーターの口。行を書く口は、Worker の側にまだ呼ぶ所が無い */
 const director = (f: Factory) => {
   const on = <T>(call: (d: Director) => Promise<T>) => runInDurableObject(f.stub, call);
   return {

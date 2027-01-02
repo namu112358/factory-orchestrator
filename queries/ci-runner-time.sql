@@ -24,6 +24,10 @@
 --   4. 版の PR（release-please--）は、どの数にも入れない。マージせずに閉じた PR と開いている PR は、待ち時間にだけ入れる。
 --   5. 待ち時間には、実行機が空くのを待つ時間も入る。流し直しで check が 2 つ以上あれば、最初に終わったものまで。
 --   6. PR に結べないチェック（check_results.pr が NULL。main への push など）は数えない。
+--   7. 30 日たったチェックは、毎日 0 時（UTC）の仕事が合計（check_day_totals・check_first_ends）に入れる。ここでは合計と、まだ
+--      入れていない行を足して読む。入れた行（check_totaled に ID がある）は、check_results に残っていても生の行からは数えない。
+--   8. 数えるジョブの条件は、合計を入れる側（src/reconcile/core/check-totals.ts の COUNTED_CHECK）と同じにする。条件を変えても、
+--      もう合計に入った分は前の条件のまま。
 WITH
 since(weeks) AS (VALUES (8)),
 from_(t) AS (
@@ -40,9 +44,11 @@ pull AS MATERIALIZED (
 done AS (
   SELECT p.repository, p.queue,
     date(CASE WHEN p.queue THEN p.closed_at ELSE p.merged_at END / 1000, 'unixepoch', 'weekday 0', '-6 days') AS week,
-    (SELECT COALESCE(SUM(MAX(c.completed_at - c.started_at, 0)), 0) FROM check_results AS c
-      WHERE c.repository = p.repository AND c.pr = p.pr AND c.app_slug = 'github-actions'
-        AND (c.name IN ('Dynamic CI', 'check', 'sonar') OR c.name GLOB 'check-*')) / 60000.0 AS minutes
+    ((SELECT COALESCE(SUM(t.ms), 0) FROM check_day_totals AS t WHERE t.repository = p.repository AND t.pr = p.pr)
+      + (SELECT COALESCE(SUM(MAX(c.completed_at - c.started_at, 0)), 0) FROM check_results AS c
+        WHERE c.repository = p.repository AND c.pr = p.pr AND c.app_slug = 'github-actions'
+          AND (c.name IN ('Dynamic CI', 'check', 'sonar') OR c.name GLOB 'check-*')
+          AND NOT EXISTS (SELECT 1 FROM check_totaled AS k WHERE k.id = c.id))) / 60000.0 AS minutes
   FROM pull AS p, from_
   WHERE CASE WHEN p.queue THEN p.closed_at ELSE p.merged_at END >= from_.t
 ),
@@ -55,9 +61,14 @@ spent AS (
 revision AS (
   SELECT v.repository, date(v.first_seen_at / 1000, 'unixepoch', 'weekday 0', '-6 days') AS week,
     -- 版より先にチェックの終わりが届くことがあるので、負にしない
-    MAX((SELECT MIN(c.completed_at) FROM check_results AS c
+    MAX((SELECT MIN(e.completed_at) FROM (
+      SELECT f.completed_at FROM check_first_ends AS f
+      WHERE f.repository = v.repository AND f.pr = v.pr AND f.sha = v.sha
+      UNION ALL
+      SELECT c.completed_at FROM check_results AS c
       WHERE c.repository = v.repository AND c.pr = v.pr AND c.sha = v.sha AND c.name = 'check'
-        AND c.app_slug = 'github-actions' AND c.conclusion IN ('success', 'failure')) - v.first_seen_at, 0) / 1000.0 AS wait_s
+        AND c.app_slug = 'github-actions' AND c.conclusion IN ('success', 'failure')
+        AND NOT EXISTS (SELECT 1 FROM check_totaled AS k WHERE k.id = c.id)) AS e) - v.first_seen_at, 0) / 1000.0 AS wait_s
   FROM pull AS p JOIN pr_revisions AS v ON v.repository = p.repository AND v.pr = p.pr, from_
   WHERE NOT p.queue AND v.first_seen_at >= from_.t
 ),

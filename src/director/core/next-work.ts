@@ -25,7 +25,7 @@ export function refinedIn(ledger: {
 }
 
 /** 最後に閉じた後（今の仕事のまとまり）に、AI の実装の回がある（plan.ts の derive の mine と同じ数え方。引き上げた回は数えない） */
-function implementedYet(ledger: {
+export function implementedYet(ledger: {
   closedAt: number | null;
   runs: readonly { requestedAt: number; job: Job; recalled?: boolean }[];
 }): boolean {
@@ -45,7 +45,14 @@ export function linkedWant(ledger: Parameters<typeof implementedYet>[0]): "signa
 }
 
 /** 人の PR が閉じる言葉で指していれば、止める新しい着手（出し直し・直しは止めない） */
-const startJobs: ReadonlySet<Job | null> = new Set<Job | null>(["refine", "implement"]);
+const startJobs: ReadonlySet<Job | null> = new Set<Job | null>(["refine", "research", "implement"]);
+
+/** 新しい着手の前で待つ状態 */
+const startPhases: ReadonlySet<Phase> = new Set<Phase>([
+  "refine-wait",
+  "research-wait",
+  "implement-wait",
+]);
 
 /** 起動を止める人の PR（閉じる言葉でこの Issue を指す。github/core/linked.ts）の番号。止めなければ null */
 function linkedHolding(
@@ -60,7 +67,7 @@ function linkedHolding(
 }
 
 /**
- * 枝の形に合わない人の PR が閉じる言葉でこの Issue を指すなら、新しい着手（整え・実装）の job を持たせない（blockedStart・
+ * 枝の形に合わない人の PR が閉じる言葉でこの Issue を指すなら、新しい着手（整え・調査・実装）の job を持たせない（blockedStart・
  * excludedStart と同じく、待ちの状態のままにする。毎時の突き合わせが見直すので、PR が閉じれば起動する。書き込みは linkedPlan が human-driven と同じにする）。
  * AI の実装の回があるまとまり・枝の形の開いた PR があるとき・出し直し（reissue）は変えない
  */
@@ -82,7 +89,7 @@ export function linkedHoldOf(
   issue: Parameters<typeof linkedHolding>[0],
   ledger: Parameters<typeof implementedYet>[0],
 ): number | null {
-  if (p.phase !== "refine-wait" && p.phase !== "implement-wait") return null;
+  if (!startPhases.has(p.phase)) return null;
   if (p.job !== null || p.wait !== null) return null;
   return p.blockedBy > 0 || p.excluded ? null : linkedHolding(issue, ledger);
 }
@@ -174,6 +181,9 @@ function afterLast({ job, end }: { job: Job; end: RunEnd | null }): NextWork | n
   return job === "refine" && end !== "refined" ? { phase: "refine-wait", job } : null;
 }
 
+/** 合図の付いた仕事を見る順。調査の答えを見てから、人が整えと実装に進めるか決めるので、調査を先にする */
+const SIGNAL_JOBS = ["research", "refine", "implement"] as const;
+
 /**
  * plan の 8 段め（次の仕事）のうち、合図と最後の回から決まるもの。自動で拾う（flow/core/triage.ts）のは、このまとまりでオーケストレーターが
  * まだ一度も回を起こしておらず、PR も無い Issue だけ（fresh。着手の後で人が合図を外したもの・マージの後も開いたままの Issue を
@@ -185,8 +195,8 @@ export function nextWork(
   fresh: boolean,
   labels: readonly string[],
 ): NextWork | null {
-  if (f.refine) return { phase: "refine-wait", job: "refine" };
-  if (f.implement) return { phase: "implement-wait", job: "implement" };
+  const job = SIGNAL_JOBS.find((j) => f[j]);
+  if (job !== undefined) return { phase: GATE_PHASES[job], job };
   const continued = last === null ? null : afterLast(last);
   if (continued !== null) return continued;
   return fresh && autoRefinable(labels)
@@ -199,15 +209,15 @@ export const firstWork = (next: NextWork, issue: { splitChild?: boolean }): Next
   issue.splitChild === true && next.job === "refine" ? { ...next, auto: true } : next;
 
 /**
- * 前提の Issue（GitHub の Issue の依存の blocked by）が開いている間は、新しく着手しない（リファインメント・実装）。直し・
+ * 前提の Issue（GitHub の Issue の依存の blocked by）が開いている間は、新しく着手しない（リファインメント・調査・実装）。直し・
  * 起こし直し・期限切れの出し直しは止めない（着手した後で前提が足されても、途中で止めない）。答えは止めた前提の数（止めなければ 0）
  */
 export const blockedStart = (job: Job | null, blockedBy = 0): number =>
-  job === "refine" || job === "implement" ? blockedBy : 0;
+  startJobs.has(job) ? blockedBy : 0;
 
 /**
  * 実装しない種類（flow.json の triage の exclude）は、人や回が合図を付けても新しく着手しない（Epic まるごとを 1 本の PR に
- * しない）。直し・起こし直しは止めない（blockedStart と同じ）
+ * しない）。調査は PR を作らないので止めない。直し・起こし直しも止めない（blockedStart と同じ）
  */
 export const excludedStart = (job: Job | null, labels: readonly string[]): boolean =>
   (job === "refine" || job === "implement") && excluded(labels);

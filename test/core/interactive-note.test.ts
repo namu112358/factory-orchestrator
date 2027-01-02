@@ -16,6 +16,7 @@ describe("researchedNote（researched の決まった文）", () => {
       "next:human",
       "next:implement",
       "next:refine",
+      "next:research",
       "type:spike",
       "返信",
       "閉じ",

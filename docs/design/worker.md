@@ -95,7 +95,7 @@ Local CI（`local-ci.json` の検査を手元で流すもの。Issue #1660）の
 
 毎時の Cron は、渡し直しの後で、開いている Issue の一覧（100 件ずつ、最後のページまで）を読み、次の Issue をオーケストレーターの急がない見直しに積みます（`src/reconcile/reconcile.ts`。オーケストレーターの `planSweep`。[docs/design/director.md](director.md) の「毎時の突き合わせ」）。落ちた Webhook は、ここで拾います。
 
-- 開いていて、合図のラベル（`next:refine`、または `next:implement`）か、自動で付けるラベル（`state:working`・`state:needs-*`）がある Issue。
+- 開いていて、合図のラベル（`next:refine`・`next:research`・`next:implement`）か、自動で付けるラベル（`state:working`・`state:needs-*`）がある Issue。
 - オーケストレーターの台帳に、終わっていない回・解いていない人待ちがある Issue と、前の見直しで終わり・人が進めている以外だった Issue。
 - どちらも、前の見直しから変わっていなければ飛ばします（飛ばさないものは director.md の同じ節）。
 - 一覧の答えが 200 でも配列でなければ、API の失敗としてその回を諦めます。GitHub の API が失敗した・上限に当たった（429、または 403 で `x-ratelimit-remaining` が `0`）ときも諦めますが、台帳の Issue は見直しに積みます（見直しが 1 本ずつ読む）。
@@ -238,6 +238,7 @@ PR が持ち主の Approve を待つか（[classify.md](../jobs/classify.md)）�
 
 - Worker に置くのは、「レビューする対象」をリポジトリごとの設定 `MERGE_MODE` から読めて、ほかのリポジトリでも、ワークフローを置かずに同じ判定を使えるためです。GitHub Actions で判定していたときと違い、判定に使うのは配った版だけで、PR の中身では変わりません。判定を変えた PR は、配ってから効きます。設定の無いリポジトリには書きません（台帳を読めない間と、`settings` が壊れて Merge Mode も読めないときの AI の回の PR を除く）。Worker に置いた値は、台帳に行の無い環境変数のリポジトリだけに効きます。行があれば行の設定だけを読むので、管理画面の表示とずれません。台帳を読めない間は、行の値が分からないので、慎重型で判定します。
 - AI の回の PR が、リポジトリの設定 `PROTECTED_PATHS` のファイルを変えていれば、区分によらず待たせます（[repositories.md](repositories.md) の「AI の回に変えさせないファイル」）。
+- 人の名義の PR の作り直しに関わる PR も、区分によらず待たせます（[director.md](director.md) の「人の名義の PR を作り直す途中」）。オーケストレーターに届かず、関わるかが分からない間も待たせます。
 - `MERGE_MODE` の 4 つの値（`all`・`behavior`・`high-risk`・`irreversible`）と前の値（`hitl`・`hotl`）が、どの区分を待たせるかは、[classify.md](../jobs/classify.md) の「リポジトリの止め方」にあります。前の `hotl` だけは、設定 `COSTS_CAPPED` が `true` になるまで「費用が増える」も待たせます。支払い先の上限を確かめていないためです。
   - 承認のほかの判定が今の段を読む関数（`src/repository/repository.ts` の `chosenReviewScope`）は、上限を確かめていない `hotl` に `behavior` を返します。`high-risk` を返すと、確かめる前に自動が広がるためです。
   - 前の版の Worker に戻すと、新しい値は「知らない値」なので慎重型（`behavior` と同じ）で動き、区分「重いが取り消せる」は「表に無い名前」として待ちます。どちらも待つ側です。ただし `all` のリポジトリでは、戻している間と、台帳を読めない間は、「変わらない」を待たせません。

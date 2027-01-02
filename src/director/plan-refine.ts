@@ -217,3 +217,25 @@ export function wakeWaiters(
   for (const h of held.filter((x) => only(x.issue)))
     engine.signal(h.issue, h.cause, h.urgent, now, h.at);
 }
+
+/** 人の PR がマージされたとき、GitHub が閉じる言葉の Issue を閉じ終えるのを待つ長さ（先に見直すと、済んだ調査を始めうる） */
+const MERGED_CLOSE_MS = 60_000;
+
+/**
+ * 人の PR があるので止めている調査を、その PR の出来事で見直しに積む（閉じた・本文の閉じる言葉が消えたら始まる。毎時の突き合わせ
+ * まで待たせない）。まだ止めるかは、見直しが決める。整えと実装の待ちは、今までどおり起こさない。積んだら true
+ */
+export function wakeHeld(
+  sql: PlanSql,
+  engine: Pick<WakeEngine, "signal">,
+  pull: PrFact | undefined,
+  now: number,
+): boolean {
+  if (pull?.kind !== "pull") return false;
+  const query =
+    "SELECT issue FROM plan_issues WHERE linked_hold = ? AND phase = 'research-wait' ORDER BY issue";
+  const held = sql.exec<{ issue: number }>(query, pull.pr).toArray();
+  const at = now + (pull.mergedAt === null ? 0 : MERGED_CLOSE_MS);
+  for (const { issue } of held) engine.signal(issue, "linked-pull", true, now, at);
+  return held.length > 0;
+}

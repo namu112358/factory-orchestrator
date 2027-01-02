@@ -17,6 +17,7 @@ import {
 import type { Phase } from "../../flow/core/types.ts";
 import { gatesMissing, type ObservedPull } from "../../github/core/observe.ts";
 import { countsAsTold, type Release } from "./end-wait.ts";
+import { heldOpen } from "./pull-state.ts";
 import { type FixRun, queueStuck } from "./reassess.ts";
 
 /**
@@ -190,9 +191,11 @@ export function gateMissingDue(pull: ObservedPull): number | null {
   return done.length === 0 ? null : Math.max(...done) + GATE_MISSING_MS;
 }
 
-/** draft は、列から外れた扱いをしない。列のテストで落ちた draft は、直しの流れに任せる */
+const failedDraft = (pull: ObservedPull): boolean => pull.draft && pull.queueFailed;
+
+/** draft は、列から外れた扱いをしない。列のテストで落ちた draft は、直しの流れに任せる。next:human の付いた PR の頭は替えない */
 const movable = (pull: ObservedPull | null): pull is ObservedPull =>
-  pull !== null && pull.state === "open" && !(pull.draft && pull.queueFailed);
+  pull?.state === "open" && !heldOpen(pull) && !failedDraft(pull);
 
 /** 門のチェックを待つ人待ちの間も、動かし直しは続ける */
 const gateWaiting = (input: RequeueInput): boolean =>

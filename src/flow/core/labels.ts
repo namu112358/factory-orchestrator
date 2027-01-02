@@ -4,6 +4,7 @@ import type { StatusLabel } from "./types.ts";
 /** 色・説明・だれが付けるかは flow.json の labels */
 export const LABELS = {
   refine: "next:refine",
+  research: "next:research",
   implement: "next:implement",
   human: "next:human",
   working: "state:working",
@@ -25,6 +26,7 @@ export const LABEL_SPECS: readonly LabelSpec[] = [...FLOW.labels, ...FLOW.triage
 
 export type LabelFlags = {
   refine: boolean;
+  research: boolean;
   implement: boolean;
   human: boolean;
   answer: boolean;
@@ -35,6 +37,7 @@ export function labelFlags(names: readonly string[]): LabelFlags {
   const set = new Set(names);
   return {
     refine: set.has(LABELS.refine),
+    research: set.has(LABELS.research),
     implement: set.has(LABELS.implement),
     human: set.has(LABELS.human),
     answer: set.has(LABELS.answer),
@@ -47,9 +50,13 @@ export function humanHeld(f: LabelFlags): boolean {
   return f.answer || f.help;
 }
 
+/** 人が AI に頼む合図のどれかが付いている（進めてよいかは、人待ち・next:human・種類を別に見る） */
+export const hasSignal = (f: LabelFlags): boolean =>
+  [f.refine, f.research, f.implement].some(Boolean);
+
 /** 答えだけを待っていて、人が止める・進め方を決めるラベルを足していない */
 export function onlyAnswer(f: LabelFlags): boolean {
-  return f.answer && ![f.help, f.human, f.implement, f.refine].some(Boolean);
+  return f.answer && ![f.help, f.human, hasSignal(f)].some(Boolean);
 }
 
 export function autoImplement(f: LabelFlags): boolean {

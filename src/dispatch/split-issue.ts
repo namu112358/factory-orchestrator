@@ -270,7 +270,14 @@ async function build(w: Work, body: string): Promise<void> {
     ? w.github.addLabels(w.issue, ["type:epic"])
     : narrow(w, w.plan.rest, made, body));
   // 止めていたラベルは最後に外す。先に外すと、Epic の印・前提が付く前に、オーケストレーターが次の回を起こす
-  const held = [LABELS.refine, LABELS.implement, LABELS.human, LABELS.answer, LABELS.help];
+  const held = [
+    LABELS.refine,
+    LABELS.research,
+    LABELS.implement,
+    LABELS.human,
+    LABELS.answer,
+    LABELS.help,
+  ];
   for (const name of held.filter((l) => w.labels.includes(l)))
     await w.github.removeLabel(w.issue, name);
   await w.store.finish(w.row.plan_id, w.d.now());

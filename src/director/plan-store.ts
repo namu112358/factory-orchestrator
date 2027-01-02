@@ -66,6 +66,7 @@ export type IssueRow = {
   auto_line: AutoLine | null;
   wide_run: number | null;
   split_origin: SplitOrigin | null;
+  research_taking: number | null;
 };
 
 type RunTableRow = {
@@ -235,6 +236,8 @@ const HOLD_COLUMNS: readonly (readonly [name: string, type: string])[] = [
   ["wide_run", "INTEGER"],
   // split_origin: 分割で作った子の、元の Issue を書いた人の信頼（最初に読んだ値。子でなければ NULL）
   ["split_origin", "TEXT"],
+  // research_taking: 調査の始まりの合図を外し中なら 1（core/label-of.ts の takingNext）
+  ["research_taking", "INTEGER"],
 ];
 
 function addPlanColumns(sql: PlanSql): void {
