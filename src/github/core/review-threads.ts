@@ -4,13 +4,14 @@
  */
 import * as v from "valibot";
 
+import { limitOf } from "../../flow/core/limits.ts";
 import { record } from "../../flow/core/schema.ts";
 import { isQueueHead } from "./queue-pulls.ts";
 import { nested, present, read, rows, text, time } from "./schema.ts";
 
 /** 1 度に読むスレッドと、スレッドごとのコメントの数（GraphQL の 1 回の節の上限に収める） */
 const THREADS = 50;
-const COMMENTS = 100;
+const COMMENTS = limitOf("thread-comments");
 
 const COMMENT_FIELDS =
   "fullDatabaseId createdAt lastEditedAt url body author { type: __typename login }";

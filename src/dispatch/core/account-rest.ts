@@ -8,11 +8,12 @@
  *
  * 見分けは judgeAccountRest の 1 つにまとめる。後から別の材料（OTel の記録など）を足すときは、回の並びの結果の種類を足す。
  */
+import { limitOf } from "../../flow/core/limits.ts";
 import { decimalInt, envValue } from "../../flow/core/schema.ts";
 
-const REST_STRIKES = 2;
+const REST_STRIKES = limitOf("account-rest-strikes");
 
-export const DEFAULT_ACCOUNT_REST_MINUTES = 60;
+export const DEFAULT_ACCOUNT_REST_MINUTES = limitOf("account-rest");
 
 const MAX_ACCOUNT_REST_MINUTES = 24 * 60;
 

@@ -10,6 +10,7 @@ import { SHA } from "./plan-flow.ts";
 export const REF = "someone/thread-x";
 
 type Delivered =
+  | "assigned"
   | "opened"
   | "closed"
   | "converted_to_draft"

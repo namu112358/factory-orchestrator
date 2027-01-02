@@ -19,7 +19,7 @@ import {
   type IssueRow,
   type PlanSql,
 } from "./plan-store.ts";
-import { forgetOverlaps, holdOverlapped, touchLedgers } from "./plan-touch.ts";
+import { closedCounted, forgetOverlaps, holdOverlapped, touchLedgers } from "./plan-touch.ts";
 import { gateStates, queuedOf } from "./plan-views.ts";
 
 /** リファインメントの 2 つの列と実装の枠を分けて数え、人が自分で選んだ数を重ねる */
@@ -33,14 +33,9 @@ const LIMITS_KEY = "plan.limits";
 const grown = (before: number | null, after: number | null): boolean =>
   before !== null && (after === null || after > before);
 
-/**
- * 前に見たときより、枠の上限が増えたか。オーケストレーターは出来事の間に作り直されるので、前の値は控えに残す。
- * 初めて見たときは、増えたとしない
- */
-export function limitsRaised(kv: SyncKvStorage, now: Limits): boolean {
+/** 前に見たときより、枠の上限が増えたか（控えは書き換えない）。初めて見たときは、増えたとしない */
+function limitsGrown(kv: SyncKvStorage, now: Limits): boolean {
   const before = kv.get<Limits>(LIMITS_KEY);
-  if (JSON.stringify(before) === JSON.stringify(now)) return false;
-  kv.put(LIMITS_KEY, now);
   if (before === undefined) return false;
   // 空の文字は、自分で数を選んでいない人
   const owners = ["", ...Object.keys({ ...before.people, ...now.people })];
@@ -50,6 +45,13 @@ export function limitsRaised(kv: SyncKvStorage, now: Limits): boolean {
       SLOT_KINDS.some((kind) => limitFor(now, owner, kind) > limitFor(before, owner, kind)),
     )
   );
+}
+
+/** limitsGrown と同じ答え。オーケストレーターは出来事の間に作り直されるので、見た値を控えに残す */
+export function limitsRaised(kv: SyncKvStorage, now: Limits): boolean {
+  const raised = limitsGrown(kv, now);
+  if (JSON.stringify(kv.get<Limits>(LIMITS_KEY)) !== JSON.stringify(now)) kv.put(LIMITS_KEY, now);
+  return raised;
 }
 
 export const refineSlot = (x: { phase: string | null; job: Job | null }) =>
@@ -156,6 +158,17 @@ function fittingWaiters(c: StartContext & { overlapGate: boolean }, unreadable =
       }),
     ),
   };
+}
+
+/** 出来事を受けると、枠の上限が増えていたか会話の PR が閉じたので、待ちの重なりを判定し直しうるか */
+export function mayRejudge(
+  host: PlanHost,
+  { overlapGate }: { overlapGate: boolean },
+  { pull }: { pull?: PrFact },
+): boolean {
+  if (!overlapGate) return false;
+  if (limitsGrown(host.kv, planLimits(host))) return true;
+  return pull !== undefined && closedCounted(host.pulls(), pull) !== null;
 }
 
 /** 合図の口と設定（src/director/plan.ts の PlanEngine） */

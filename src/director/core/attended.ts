@@ -6,6 +6,7 @@
  */
 import { WAIT_DEF } from "../../flow/core/flow.ts";
 import { LABELS, type LabelFlags } from "../../flow/core/labels.ts";
+import { limitMs } from "../../flow/core/limits.ts";
 import { OUTSIDE_DEADLINE_MS } from "../../flow/core/rules.ts";
 import type { Job, Phase, WaitReason } from "../../flow/core/types.ts";
 import { gatesMissing, type ObservedPull } from "../../github/core/observe.ts";
@@ -14,7 +15,7 @@ import type { Stake } from "./label-of.ts";
 import { gateTellDue, UNWAIT_GAP_MS } from "./requeue.ts";
 
 /** 会話が最後に動いてから、直しの回に任せるまでの長さ（会話が自分で解いている途中に、同じ衝突を解きに行かない） */
-export const ATTENDED_QUIET_MS = 30 * 60_000;
+export const ATTENDED_QUIET_MS = limitMs("attended-quiet");
 
 /** seenAt: 頭の commit を最初に見た時刻。activeAt: PR を作った・続けた会話が最後に動いた時刻（分からなければ null） */
 export const quietAtOf = (seenAt: number, activeAt: number | null): number =>
@@ -237,10 +238,11 @@ export function attendedStep<D extends Step>(
   return stuckStep(conflictStep(d, context), context);
 }
 
-/** 土台との衝突だけを直し、ほかは会話に任せる */
+/** 土台との衝突だけを直し、ほかは会話に任せる。AFK の間に置く衝突（conflict-hold.ts）も会話に任せ、AFK が切れる時刻に見直す */
 function conflictStep<D extends Step>(d: D, { pull, seen, rows, now }: Context): Unwaited<D> {
   const { waits } = rows;
   const idle = handedBack(d, seen, waits);
+  if (d.phase === "approve-wait" && pull.conflict) return { ...idle, nextAt: d.nextAt };
   if (LEFT.has(d.phase)) return idle;
   return d.job !== null || d.reissue !== null || restUntil(d) !== null
     ? askedStep(d, idle, pull, now)

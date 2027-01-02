@@ -23,7 +23,9 @@ export function touchLedgers(host: PlanHost, now: number): TouchLedgers {
   const env = host.env();
   const { PROTECTED_PATHS } = env as { PROTECTED_PATHS?: string };
   const protection = protectionOf(PROTECTED_PATHS, unreadSettingsOf(env));
-  const relaxed = relaxedFor(chosenReviewScope(env), protection);
+  const scope = chosenReviewScope(env);
+  const relaxed = (waiting: number) =>
+    relaxedFor(scope, protection, () => host.afk(waiting, now) !== null);
   return { sql: host.sql, pulls: host.pulls(), now, relaxed };
 }
 
@@ -41,7 +43,7 @@ export function overlapHold(
   return {
     held: (job) => {
       if (job !== "implement" || estimate === null) return false;
-      blocked = blockersOf(issue, estimate, liveTouches(ledgers, issue), ledgers.relaxed);
+      blocked = blockersOf(issue, estimate, liveTouches(ledgers, issue), ledgers.relaxed(issue));
       return blocked.length > 0;
     },
     overlapWith: () => blocked,
@@ -185,11 +187,14 @@ export function noteRead(
   noteAttendedTouch(ledgers, issue, read, released);
 }
 
+/** 触るファイルを数えている会話の PR が閉じた出来事なら、その PR の番号（違えば null） */
+export const closedCounted = (pulls: TouchLedgers["pulls"], pull: PrFact): number | null =>
+  pull.kind === "pull" && !pull.open && pulls.touchOf(pull.pr) !== null ? pull.pr : null;
+
 /** 会話で進めた PR が閉じた出来事なら、止めている待ちを判定し直す（GitHub は読まない） */
 export function noteClosed(ledgers: TouchLedgers, pull: PrFact, released: Released): void {
-  if (pull.kind !== "pull" || pull.open) return;
-  if (ledgers.pulls.touchOf(pull.pr) === null) return;
-  releaseBlocked(ledgers, pull.pr, released);
+  const pr = closedCounted(ledgers.pulls, pull);
+  if (pr !== null) releaseBlocked(ledgers, pr, released);
 }
 
 type WaitRow = { issue: number; touch: string | null; overlap_with: string | null };
@@ -200,7 +205,12 @@ function rejudge(ledgers: TouchLedgers, waits: readonly WaitRow[]): number[] {
   const live = liveTouches(ledgers, 0);
   const free: number[] = [];
   for (const w of waits) {
-    const blockers = blockersOf(w.issue, parseList<string>(w.touch), live, ledgers.relaxed);
+    const blockers = blockersOf(
+      w.issue,
+      parseList<string>(w.touch),
+      live,
+      ledgers.relaxed(w.issue),
+    );
     const next = blockers.length === 0 ? null : JSON.stringify(blockers);
     if (next === null) free.push(w.issue);
     if (next !== w.overlap_with) {

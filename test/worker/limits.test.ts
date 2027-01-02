@@ -71,6 +71,7 @@ describe("同時に進める数の変更", () => {
     const boss = await signIn("code-admin");
     expect(await shown(boss)).toEqual({
       total: 9,
+      total_known: true,
       repositories: [
         {
           repository: REPOSITORY,
@@ -111,7 +112,13 @@ describe("同時に進める数の変更", () => {
     await facts({ app: true });
     expect(await shown(await signIn("code-admin"))).toMatchObject({
       total: null,
+      total_known: false,
       repositories: [{ limits: limits(5, null, null) }],
+    });
+    await facts({ limits: {} });
+    expect(await shown(await signIn("code-admin")), "伝わっていて、上限が無い").toMatchObject({
+      total: null,
+      total_known: true,
     });
   });
 

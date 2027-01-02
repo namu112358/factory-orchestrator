@@ -138,7 +138,7 @@ export class Director extends DurableObject<Env> {
       nextLabelSeq: (issue) => this.labels.nextLabelSeq(issue),
       owners: () => this.owners,
       fireHold: (issue, work, now) => this.fires.fireHold(issue, work, now),
-      afk: (issue, now) => this.afk.now(issue, now),
+      afk: (issue, now, assignees) => this.afk.now(issue, now, assignees),
       pulls: () => this.pulls,
       remakes: () => this.remakes,
       runFloor: (issue) => this.scope.floors.floor(this.sql, issue),
@@ -316,14 +316,13 @@ export class Director extends DurableObject<Env> {
    */
   async receive(delivery: Delivery): Promise<ReceiveResult> {
     await this.scope.refresh(this.now());
-    return this.written((now) => {
-      this.planner.wakeIfRaised(now);
-      return this.receiveSync(delivery, now);
-    });
+    const rejudges = this.planner.mayRejudge(delivery);
+    return this.written((now) => this.receiveSync(delivery, now), rejudges);
   }
 
   /** receive のトランザクションの中身 */
   private receiveSync(delivery: Delivery, now: number): ReceiveResult {
+    this.planner.wakeIfRaised(now);
     if (!this.noteDelivery(delivery, now)) return { duplicate: true, accepted: false };
     const issue = delivery.issue > 0 ? delivery.issue : (delivery.pull?.issue ?? 0);
     const moved = this.planner.moved(delivery, now);
@@ -492,7 +491,7 @@ export class Director extends DurableObject<Env> {
       this.fireFlow.sendAgain(owner, now);
       this.planner.wakeNow("account-resumed", now);
       return "resumed";
-    });
+    }, true);
   }
 
   /** 書けない状態から戻ったときの追いつき（`GET /state` の `catchUp`） */
@@ -609,7 +608,7 @@ export class Director extends DurableObject<Env> {
 
   /** 人の名義の PR を作り直す行を、元を閉じる前に書く（docs/design/director.md の「人の名義の PR を作り直す途中」） */
   beginRemake(source: RemakeSource): Promise<Remake> {
-    return this.written((now) => this.remakes.begin(source, now));
+    return this.written((now) => this.remakes.begin(source, now), true);
   }
 
   /** 作り直しの段階を進めるか、終える。進めない段階なら null */
@@ -823,8 +822,12 @@ export class Director extends DurableObject<Env> {
     await this.outbox.flush(o);
   }
 
-  /** 今の時刻で 1 つのトランザクションに書き、書いた後の始末（afterWrite）をする */
-  private async written<T>(write: (now: number) => T): Promise<T> {
+  /**
+   * 今の時刻で 1 つのトランザクションに書き、書いた後の始末（afterWrite）をする。
+   * rejudges: 待ちの重なりを判定し直しうる口。起き直した後は AFK の控えが空なので、先に読む
+   */
+  private async written<T>(write: (now: number) => T, rejudges = false): Promise<T> {
+    if (rejudges) await this.afk.load();
     const now = this.now();
     const result = this.ctx.storage.transactionSync(() => write(now));
     await this.afterWrite(now);

@@ -5,6 +5,7 @@ import { describe, it } from "node:test";
 import { type Ledger, plan, type PlanOptions, type RunRow } from "../../src/director/core/plan.ts";
 import { afkByLogin, afkEndsAt } from "../../src/flow/core/afk.ts";
 import { MAX_EXPIRED } from "../../src/flow/core/rules.ts";
+import { awaitsOnlyApproval, maybeHeld } from "../../src/github/core/attended.ts";
 import { awaitsApprovalIn } from "../../src/github/core/draft-check.ts";
 import type { Observed, ObservedPull } from "../../src/github/core/observe.ts";
 import * as fix from "./support/plan-fixtures.ts";
@@ -71,6 +72,66 @@ describe("AFK の間に衝突した PR", () => {
         (a) => a.type === "ready",
       );
     assert.deepEqual([ready(true), ready(false)], [false, true]);
+  });
+});
+
+describe("AFK の間に衝突した、会話で進めた PR", () => {
+  const talk = (more: Partial<ObservedPull> = {}) =>
+    conflicted({ attended: { quietAt: T0 }, ...more });
+
+  it("直しを頼まず、会話に任せ、AFK が切れる時刻に見直す", () => {
+    assert.deepEqual(decide(fix.ledger([]), talk()), { ...HELD, phase: "human-driven" });
+    const later = decide(fix.ledger([]), talk(), { afk: null });
+    assert.deepEqual(later.fired, ["fix"], "AFK が切れた");
+    assert.deepEqual(decide(fix.ledger([]), talk({ awaitsApproval: false })).fired, ["fix"]);
+  });
+
+  it("衝突しているか計算中で、受け持つ PR だけを読む", () => {
+    assert.equal(maybeHeld(talk()), true);
+    assert.equal(maybeHeld(talk({ conflict: false, conflictPending: true })), true);
+    assert.equal(maybeHeld(talk({ conflict: false })), false);
+    assert.equal(maybeHeld(talk({ state: "closed" })), false);
+    assert.equal(maybeHeld(talk({ attended: { quietAt: T0, outside: true } })), false);
+    assert.equal(maybeHeld({ ...talk(), labels: ["next:human"] }), false);
+  });
+
+  it("検査とレビューが通り、merge-approval が待ちのときだけ、Approve だけを待つと読む", () => {
+    const run = (name: string, conclusion: string | null, slug = "github-actions") => ({
+      name,
+      status: conclusion === null ? "in_progress" : "completed",
+      conclusion,
+      app: { slug },
+    });
+    const ok = [
+      run("check", "success"),
+      run("pr-title", "success"),
+      run("pullfrog-approval", "success", "pullfrog"),
+    ];
+    const reads = (check_runs: unknown[], more: { reviews?: unknown } = {}) => ({
+      checks: { check_runs },
+      awaitsApproval: true,
+      reviews: [],
+      writers: new Set<string>(),
+      ...more,
+    });
+    const head = { headSha: "a1", draft: false };
+    assert.equal(awaitsOnlyApproval(reads(ok), head), true);
+    assert.equal(awaitsOnlyApproval({ ...reads(ok), awaitsApproval: false }, head), false);
+    assert.equal(awaitsOnlyApproval(reads([]), head), false, "検査が流れていない");
+    assert.equal(awaitsOnlyApproval(reads([...ok, run("extra", "failure")]), head), false);
+    const queued = [...ok, run("extra", "failure"), run("Mergify Merge Queue", null, "mergify")];
+    assert.equal(awaitsOnlyApproval(reads(queued), head), false, "列の中で読まない失敗");
+    const output = { title: "Dequeued — checks failed" };
+    const left = [...ok, { ...run("Mergify Merge Queue", "failure", "mergify"), output }];
+    assert.equal(awaitsOnlyApproval(reads(left), head), false, "列のテストでも落ちている");
+    const asked = {
+      state: "CHANGES_REQUESTED",
+      commit_id: "a1",
+      submitted_at: new Date(T0).toISOString(),
+      user: { login: "dev-a", type: "User" },
+      author_association: "OWNER",
+    };
+    assert.equal(awaitsOnlyApproval(reads(ok, { reviews: [asked] }), head), false);
   });
 });
 

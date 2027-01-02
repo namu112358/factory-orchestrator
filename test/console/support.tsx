@@ -128,7 +128,7 @@ export const adminApi = (): FakeApi =>
     .on(`GET ${PORTS}`, portsAnswer())
     .on(`GET ${MODES}`, modesAnswer())
     .on(`GET ${RECENT}`, { items: [], next: null })
-    .on("GET /api/accounts/acme/limits", { total: null, repositories: [] })
+    .on("GET /api/accounts/acme/limits", { total: null, total_known: true, repositories: [] })
     .on("GET /api/accounts/acme/own-limits", { registered: true, repositories: [] })
     .on(`GET ${PORT_ORDER}`, portOrderAnswer("first"))
     .on(`GET ${OWN_PORT_ORDER}`, ownPortOrderAnswer())

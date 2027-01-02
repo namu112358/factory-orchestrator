@@ -86,7 +86,8 @@ type FieldValues = Readonly<Record<string, string | number | null>>;
  * ready: Ready にしてよい draft（検査とレビューが通り、門のチェックが欠けていない。読まなければ無い）。会話で進めた PR の
  * gateMissing は、検査とレビューが通ったときだけ入れる。unfinished: 検査かレビューが付かない・終わらないので Ready にできない
  * （Ready の後は、落ちたものも含めて通っていないチェックが残った。列に入っている間は立てず、ready だけを false にする）。
- * awaitsApproval: 持ち主の Approve を待つ PR（draft-check.ts の awaitsApprovalIn）。会話で進めた PR には入れない
+ * awaitsApproval: 持ち主の Approve を待つ PR（draft-check.ts の awaitsApprovalIn）。会話で進めた PR では、AFK の間に
+ * 衝突し、検査とレビューが通ったと確かめたときだけ入れる（attended.ts の awaitsOnlyApproval）
  */
 export type ObservedPull = {
   number: number;

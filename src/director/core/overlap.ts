@@ -4,13 +4,14 @@
  */
 import { protectedFiles, type Protection } from "../../dispatch/core/protected-paths.ts";
 import type { ReviewScope } from "../../flow/core/change-class.ts";
+import { limitMs, limitOf } from "../../flow/core/limits.ts";
 
 /** 動いている Issue（開いた PR がある・実装の回が動いている）の触るファイル。settled: settledTouch */
 type LiveTouch = { issue: number; files: readonly string[]; settled?: boolean };
 
 /** 会話の PR を数える上限。頭ごとの上限だけだと、毎日 push される PR が実装を止め続ける */
-export const ATTENDED_HEAD_MS = 24 * 60 * 60_000;
-export const ATTENDED_PULL_MS = 72 * 60 * 60_000;
+export const ATTENDED_HEAD_MS = limitMs("attended-head");
+export const ATTENDED_PULL_MS = limitMs("attended-pull");
 
 type AttendedSeen = { headSeenAt: number; pullSeenAt: number };
 
@@ -77,14 +78,18 @@ const MIGRATIONS = "migrations/";
 
 /**
  * Approve 待ちの相手を待たないときに、それでも待たせるファイル。null なら、Approve 待ちの相手でも待つ
- * （「レビューする対象」が「不可逆のみ」でない・PROTECTED_PATHS を読み切れない）
+ * （「レビューする対象」が「不可逆のみ」でなく、待っている Issue に AFK も効かない・PROTECTED_PATHS を読み切れない）。
+ * away: 待っている Issue に AFK が効くか（台帳を読むので、答えが替わるときだけ引く）
  */
 export function relaxedFor(
   scope: ReviewScope | undefined,
   protection: Protection,
+  away: () => boolean,
 ): Protection | null {
   const unsure = protection.unread !== undefined || protection.unreadable.length > 0;
-  if (scope !== "irreversible" || unsure) return null;
+  if (unsure) return null;
+  const relaxes = scope === "irreversible" || away();
+  if (!relaxes) return null;
   return { ...protection, paths: [...GUARDED_PATHS, ...protection.paths] };
 }
 
@@ -109,8 +114,8 @@ export function overlaps(a: readonly string[], b: readonly string[]): boolean {
   return a.some((x) => b.some((y) => touches(x, y)));
 }
 
-/** 着手を待たせる重なりがあるか。軽い場所だけの重なりは数えない。always: これに当たる重なりだけを数える（null なら全部） */
-function overlapHolds(
+/** 待たせる重なりがあるか。軽い場所だけの重なりは数えない。always: これに当たる重なりだけを数える（null なら全部） */
+export function overlapHolds(
   a: readonly string[],
   b: readonly string[],
   always: Protection | null,
@@ -145,7 +150,7 @@ type TouchRecord = {
 };
 
 /** 1 回で読む変更ファイルの数（github/observe.ts の per_page）。ここまで来たら、残りがあるかを見分けられない */
-const MAX_READ_FILES = 100;
+const MAX_READ_FILES = limitOf("read-page");
 
 /**
  * 見直した Issue の触るファイルと、動いているか。開いた PR があれば、その頭の変更ファイル（今読んだもの。読んでいなければ、

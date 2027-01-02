@@ -1,3 +1,4 @@
+import { limitMs } from "../../flow/core/limits.ts";
 import { CHECKS_PASSED_DELAY_SECONDS } from "../../github/core/checks-passed.ts";
 
 /** 判定より早く閉じる。閉じる間際の出来事が、GitHub の読みに出る前に判定されないように */
@@ -28,7 +29,7 @@ export type UnaskedCheck = { sha: string; since: number; last: number; at: numbe
 const RETRY_MS = 60_000;
 
 /** この間には毎時の突き合わせが 1 回あるので、その後はそちらに任せる */
-const GIVE_UP_MS = 60 * 60_000;
+const GIVE_UP_MS = limitMs("check-ask");
 
 const kept = (unasked: readonly UnaskedCheck[], now: number): UnaskedCheck[] =>
   unasked.filter((u) => now - u.since < GIVE_UP_MS);
