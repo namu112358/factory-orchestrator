@@ -63,6 +63,10 @@ const optionalOf = ({
   ...(split === undefined ? {} : { split, asked: commentId !== undefined }),
 });
 
+/** 調査に回す頼み。条件（段階・書いた人・1 度だけ）は、見直しで確かめる（director/core/auto-research.ts） */
+const researchOf = (research: true | undefined): { research?: true } =>
+  research === undefined ? {} : { research };
+
 const leftoversOf = (leftovers: string[] | undefined): { leftovers?: string[] } =>
   leftovers?.length ? { leftovers } : {};
 
@@ -94,6 +98,7 @@ function remainingOf(outcome: DoneOutcome, given: unknown): { remaining?: Remain
  * asked: 案と一緒に comment_id が届いた。形が合わず番号を捨てても true（問いが残るかもしれない案を、承認なしで分けない）。
  * leftovers: 範囲の外にした仕事のうち、扱う Issue の無いもの（Issue のコメントで人に知らせる。flow/core/leftovers.ts）。
  * remaining: 分けた PR の、同じ Issue で続ける分（pr-created・fixed だけ。ほかの終わり方では捨てる）。形が合わなければ null。
+ * research: 答えを出すだけの Issue なので、人に渡す代わりに調査に回す（refined-interactive だけ。ほかに付けば断る。捨てると実装へ進む）。
  * assessment: リファインメントの見立て。整え終えた終わり方では 3 つとも要る（捨てて受けると、見立ての無いまま実装へ進む）
  */
 const DoneInputSchema = v.pipe(
@@ -107,6 +112,7 @@ const DoneInputSchema = v.pipe(
     split: v.optional(v.unknown()),
     leftovers: v.fallback(v.optional(LeftoversSchema), undefined),
     remaining: v.optional(v.unknown()),
+    research: v.optional(v.literal(true)),
     risk: v.optional(v.unknown()),
     effort: v.optional(v.unknown()),
     priority: v.optional(v.unknown()),
@@ -119,12 +125,17 @@ const DoneInputSchema = v.pipe(
     ({ outcome, split }) => split === undefined || outcome === "blocked",
     "split は blocked だけに付ける",
   ),
+  v.check(
+    ({ outcome, research }) => research === undefined || outcome === "refined-interactive",
+    "research は refined-interactive だけに付ける",
+  ),
   v.transform(({ issue, run, outcome, ...rest }) => ({
     issue,
     run,
     outcome,
     ...optionalOf(rest),
     ...leftoversOf(rest.leftovers),
+    ...researchOf(rest.research),
     ...remainingOf(outcome, rest.remaining),
     ...assessmentOf(outcome, rest),
   })),

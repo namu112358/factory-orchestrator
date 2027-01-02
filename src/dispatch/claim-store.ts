@@ -35,6 +35,8 @@ export type ClaimResult =
       pullBase?: string | null;
       /** 自動で進める上限の線（前の版のオーケストレーターの答えには無い） */
       autoLine?: AutoLine;
+      /** 自動で調査に回せるか（前の版のオーケストレーターの答えには無い） */
+      canResearch?: boolean;
       /** 積む実装の回が始めるブランチ（下の層。無ければ、既定のブランチから） */
       stackBase?: string | null;
     };
@@ -109,11 +111,12 @@ type ClaimStoreHost = {
   canFinish(issue: number, run: number): boolean;
   /** 台帳にその回の終わりを書く */
   finish(
-    done: Pick<DoneInput, "issue" | "run" | "outcome" | "assessment" | "remaining">,
+    done: Pick<DoneInput, "issue" | "run" | "outcome" | "assessment" | "remaining" | "research">,
     now: number,
   ): void;
   runOwner(issue: number): string | null;
   autoLine(issue: number): AutoLine;
+  canResearch(issue: number): boolean;
   /** 積む実装の回が始めるブランチ（無ければ null） */
   stackBase(claim: { issue: number; run: number }): string | null;
   accountRest(): AccountRestStore;
@@ -360,6 +363,7 @@ export class ClaimStore {
       attendedRef: attended?.ref ?? null,
       pullBase: (attended ?? own)?.base ?? null,
       autoLine: this.host.autoLine(issue),
+      canResearch: this.host.canResearch(issue),
       stackBase: this.host.stackBase({ issue, run }),
     };
   }

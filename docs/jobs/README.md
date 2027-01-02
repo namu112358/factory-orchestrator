@@ -61,6 +61,8 @@
 2. Routine が調べ（[research.md](research.md)）、答えを Issue のコメントに書いて `researched` で終える。オーケストレーターは `next:human` を写し、次の進め方を 1 回コメントする。実装にも整えにも、自動では進まない。
 3. もう一度調べさせるときは、`next:human` を残したまま `next:research` を付け直す。
 
+段階が「広い」なら、信頼できる人の書いた Issue は、合図が無くても、リファインメントの回が「答えを出すだけ」と判断すれば調査に回る（[refine.md](refine.md) の「調査に回す」。1 つの Issue で 1 度だけ）。後は 2 と同じ。
+
 ## 直す仕事の流れ（Issue #51）
 
 1. 実装の Routine が、ブランチを送って `/done` を `pr-created` で呼び、オーケストレーターが draft の PR を作る（PR を作る App の値が無いリポジトリでは、作り始める前に `blocked` で止まる。[implement.md](implement.md)）。オーケストレーターは外の番にする（PR を開いた出来事が先に届けば、それで。期限 4 時間。`OUTSIDE_DEADLINE_MS`。切れたらレビューを起こし直す `rereview`。Pullfrog の合否がもう通っていて CI だけを待っているときは、起こし直しても無駄なので起動せず、人の番にする）。

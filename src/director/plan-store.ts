@@ -67,6 +67,7 @@ export type IssueRow = {
   wide_run: number | null;
   split_origin: SplitOrigin | null;
   research_taking: number | null;
+  research_ask: number | null;
 };
 
 type RunTableRow = {
@@ -238,6 +239,8 @@ const HOLD_COLUMNS: readonly (readonly [name: string, type: string])[] = [
   ["split_origin", "TEXT"],
   // research_taking: 調査の始まりの合図を外し中なら 1（core/label-of.ts の takingNext）
   ["research_taking", "INTEGER"],
+  // research_ask: 調査に回すと頼んで終えた整えの回（core/auto-research.ts。調査が始まるか、頼みが消えたら NULL）
+  ["research_ask", "INTEGER"],
 ];
 
 function addPlanColumns(sql: PlanSql): void {
@@ -439,6 +442,7 @@ export function loadLedger(sql: PlanSql, issue: number): Ledger {
       ...(r.conflict_only === null ? {} : { conflictOnly: r.conflict_only === 1 }),
       ...(r.passed_since === 1 ? { passedSince: true } : {}),
       ...(r.recalled === 1 ? { recalled: true } : {}),
+      ...(r.run === head?.research_ask ? { toResearch: true } : {}),
       ...findingsOf(r.findings),
       ...stackOf(r),
     }));
