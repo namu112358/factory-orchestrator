@@ -18,18 +18,16 @@ CREATE TABLE otel_totals (
   agent_id TEXT,
   agent_name TEXT,
   of_subagent INTEGER NOT NULL,      -- 属性に agent_id があった（値を残していない古い記録も 1）
-  work_at INTEGER,                   -- ここから 4 つは、合計に入れたときの session_request_links の割り当て
-  pull_repository TEXT,
-  pr INTEGER,
-  basis TEXT,                        -- NULL は、人と進めたセッションの API の呼び出しでない行
+  recorded_in TEXT,                  -- 道具の ID が local_activities にあったリポジトリの JSON の配列。無ければ NULL
   events INTEGER NOT NULL,
   failures INTEGER NOT NULL,         -- 失敗した道具の数
-  recorded_tools INTEGER NOT NULL,   -- local_activities に結べた道具の数
   input_tokens INTEGER,
   output_tokens INTEGER,
   cache_read_tokens INTEGER,
   cache_creation_tokens INTEGER,
   cost_usd REAL,                     -- 丸めない。値が 1 つも無ければ NULL（トークンも同じ）
+  -- API の呼び出しは、間に伝えた作業（session_works）も作った PR（session_pulls）も無いものだけを 1 行にまとめる。
+  -- どちらの時刻も書いたときの今なので、後から増えても間には入らず、1 行の全部が first_at と同じ PR に結ばれる
   first_at INTEGER NOT NULL,
   last_at INTEGER NOT NULL
 );
@@ -53,7 +51,7 @@ SELECT
   json_extract(attributes, '$.tool_use_id') AS tool_use_id,
   1 AS events,
   COALESCE(name = 'claude_code.tool_result' AND success = 0, 0) AS failures,
-  0 AS recorded_tools,
+  NULL AS recorded_in,
   input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, cost_usd,
   at AS first_at,
   at AS last_at
@@ -63,23 +61,33 @@ UNION ALL
 SELECT
   repository, session_id, ccr_session_id, issue, run, name, model, agent_id, agent_name, of_subagent,
   NULL AS tool_use_id,
-  events, failures, recorded_tools,
+  events, failures, recorded_in,
   input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, cost_usd, first_at, last_at
 FROM otel_totals;
 
--- 1 行 = otel_events に残っている、人と進めるセッションの API の呼び出し 1 回。0075 の session_requests に id と received_at を足したもので、
--- 決め方は変えていない（work_at・pr・basis の意味は 0075 のコメント）。合計に入れた行も、消すまでは出る
+-- 人と進めるセッションの API の呼び出しを、作業と PR に結ぶ。決め方は 0075 の session_requests から変えていない（work_at・pr・basis の
+-- 意味は 0075 のコメント）。残っている記録は 1 回 1 行で、合計に入れた後も消すまで出る。合計の行は id と received_at が NULL で、
+-- requests はまとめた数、at・last_at は最初と最後の時刻。両方が出るので、費用を足すときは session_requests を読む
 CREATE VIEW session_request_links AS
 WITH
 -- 取れなかった起動（claimed = 0）も自動の回なので、/claim を呼んだセッションはすべて除く
 routine AS (SELECT DISTINCT session_id FROM routine_claims WHERE session_id IS NOT NULL),
+spent AS (
+  SELECT id, received_at, 1 AS requests, name, repository, session_id, at, at AS last_at,
+    cost_usd, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens
+  FROM otel_events
+  UNION ALL
+  SELECT NULL, NULL, events, name, repository, session_id, first_at, last_at,
+    cost_usd, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens
+  FROM otel_totals
+),
 asked AS (
   SELECT e.*,
     COALESCE(
       (SELECT MAX(w.at) FROM session_works AS w WHERE w.session_id = e.session_id AND w.at <= e.at),
       (SELECT MIN(w.at) FROM session_works AS w WHERE w.session_id = e.session_id)
     ) AS work_at
-  FROM otel_events AS e
+  FROM spent AS e
   WHERE e.name = 'claude_code.api_request'
     AND e.session_id IS NOT NULL
     AND e.session_id NOT IN (SELECT session_id FROM routine)
@@ -111,10 +119,12 @@ linked AS (
 SELECT
   l.id,
   l.received_at,
+  l.requests,
   CASE WHEN w.pr IS NULL THEN COALESCE(p.repository, w.repository, l.repository) ELSE w.repository END
     AS repository,
   l.session_id,
   l.at,
+  l.last_at,
   l.work_at,
   COALESCE(w.pr, p.pr) AS pr,
   CASE
@@ -134,20 +144,11 @@ FROM linked AS l
 LEFT JOIN session_works AS w ON w.session_id = l.session_id AND w.at = l.work_at
 LEFT JOIN session_pulls AS p ON p.rowid = l.pull;
 
--- 費用の集計が読む、合計と残った記録を合わせた割り当て。合計の行は id が NULL で、requests はまとめた数、at・last_at は最初と最後の時刻
+-- 費用の集計が読む、合計と残った記録を重ねずに合わせた割り当て
 CREATE VIEW session_requests AS
-SELECT
-  id, 1 AS requests, repository, session_id, at, at AS last_at, work_at, pr, basis,
-  cost_usd, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens
+SELECT *
 FROM session_request_links
-WHERE received_at >= COALESCE((SELECT until FROM otel_totals_until), 0)
-UNION ALL
-SELECT
-  NULL, events, pull_repository, session_id, first_at, last_at, work_at, pr, basis,
-  cost_usd, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens
-FROM otel_totals
-WHERE basis IS NOT NULL
-  AND session_id NOT IN (SELECT session_id FROM routine_claims WHERE session_id IS NOT NULL);
+WHERE id IS NULL OR received_at >= COALESCE((SELECT until FROM otel_totals_until), 0);
 
 -- 列の意味は 0075 と同じ
 CREATE VIEW session_pull_costs AS

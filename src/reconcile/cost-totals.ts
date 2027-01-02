@@ -1,7 +1,8 @@
 import { nextTotalsUntil } from "./core/cost-totals.ts";
 
 /**
- * 受けた日 1 日分の記録を otel_totals に足す。割り当ては、境目を進める前の session_request_links の答えをそのまま残す。
+ * 受けた日 1 日分の記録を otel_totals に足す。PR への割り当ては残さず、読むときに決め直せるよう、API の呼び出しを、直前の作業と
+ * 直前の PR が同じものどうしでまとめる（後から作った PR にも結べる。docs/design/records.md の「利用記録の合計」）。
  * received_at に索引が無いので、表の全部を読むのは day の 1 回だけにし、後は ID で引く
  */
 const ADD_DAY = `
@@ -9,52 +10,53 @@ WITH day AS MATERIALIZED (
   SELECT id FROM otel_events
   WHERE received_at >= ?1 AND received_at < ?2 AND (SELECT until FROM otel_totals_until) = ?1
 ),
-links AS MATERIALIZED (
-  SELECT id, work_at, repository, pr, basis FROM session_request_links WHERE id IN (SELECT id FROM day)
-),
--- LEFT JOIN にすると索引なしで総当たりになるので、割り当ての無い記録を足して、ID で引く側にそろえる
-assigned AS (
-  SELECT * FROM links
-  UNION ALL SELECT id, NULL, NULL, NULL, NULL FROM day WHERE id NOT IN (SELECT id FROM links)
-),
 -- 回のリポジトリは記録のものと違うことがあるので、queries/cost-by-model.sql と同じく、セッションを結ぶ回の側で探す
 homes AS MATERIALIZED (
   SELECT session_id, repository FROM sessions
   UNION SELECT session_id, repository FROM routine_claims WHERE session_id IS NOT NULL
 ),
-recorded_tools AS MATERIALIZED (
-  SELECT e.id
+found AS (
+  SELECT DISTINCT e.id, a.repository
   FROM day AS d
   CROSS JOIN otel_events AS e ON e.id = d.id
   CROSS JOIN homes AS h ON h.session_id = e.session_id
   CROSS JOIN local_activities AS a ON a.repository = h.repository AND a.kind = 'bash'
     AND a.id = json_extract(e.attributes, '$.tool_use_id')
   WHERE e.name = 'claude_code.tool_result'
+  ORDER BY 1, 2
+),
+recorded AS MATERIALIZED (SELECT id, json_group_array(repository) AS repositories FROM found GROUP BY id),
+-- LEFT JOIN にすると索引なしで総当たりになるので、結べない記録を足して、ID で引く側にそろえる
+marked AS (
+  SELECT id, repositories FROM recorded
+  UNION ALL SELECT id, NULL FROM day WHERE id NOT IN (SELECT id FROM recorded)
 ),
 events AS (
   SELECT e.*,
     json_extract(e.attributes, '$.agent_id') AS agent_id,
     json_extract(e.attributes, '$."agent.name"') AS agent_name,
     INSTR(e.attribute_keys, '"agent_id"') > 0 AS of_subagent,
-    l.work_at, l.repository AS pull_repository, l.pr, l.basis,
-    e.id IN (SELECT id FROM recorded_tools) AS recorded
-  FROM assigned AS l
-  CROSS JOIN otel_events AS e ON e.id = l.id
+    m.repositories AS recorded_in,
+    CASE WHEN e.name = 'claude_code.api_request' THEN
+      (SELECT MAX(w.at) FROM session_works AS w WHERE w.session_id = e.session_id AND w.at <= e.at) END AS after_work,
+    CASE WHEN e.name = 'claude_code.api_request' THEN
+      (SELECT MAX(p.at) FROM session_pulls AS p WHERE p.session_id = e.session_id AND p.at < e.at) END AS after_pull
+  FROM marked AS m
+  CROSS JOIN otel_events AS e ON e.id = m.id
 )
 INSERT INTO otel_totals
   (received_day, day, repository, session_id, ccr_session_id, issue, run, name, model,
-   agent_id, agent_name, of_subagent, work_at, pull_repository, pr, basis,
-   events, failures, recorded_tools,
+   agent_id, agent_name, of_subagent, recorded_in, events, failures,
    input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, cost_usd, first_at, last_at)
 SELECT
   received_at - received_at % 86400000, at - at % 86400000,
   repository, session_id, ccr_session_id, issue, run, name, model,
-  agent_id, agent_name, of_subagent, work_at, pull_repository, pr, basis,
-  COUNT(*), COALESCE(SUM(name = 'claude_code.tool_result' AND success = 0), 0), SUM(recorded),
+  agent_id, agent_name, of_subagent, recorded_in,
+  COUNT(*), COALESCE(SUM(name = 'claude_code.tool_result' AND success = 0), 0),
   SUM(input_tokens), SUM(output_tokens), SUM(cache_read_tokens), SUM(cache_creation_tokens), SUM(cost_usd),
   MIN(at), MAX(at)
 FROM events
-GROUP BY 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16`;
+GROUP BY 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, after_work, after_pull`;
 
 /**
  * 30 日たった利用記録の合計を、受けた日の 1 日分だけ進める。足す文と境目を進める文は 1 つの batch（全部入るか、全部入らないか）で、

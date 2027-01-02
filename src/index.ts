@@ -314,6 +314,20 @@ async function reviewJudgments(
   });
 }
 
+const keepReportedFindings = (
+  env: Env,
+  skip: ReturnType<typeof otherAccountCheck>,
+): Promise<unknown> =>
+  eachWatched(
+    env,
+    (scoped) => keepFindings(scoped, Date.now()),
+    (repository, error) => {
+      console.error("検査とレビューの指摘を足せませんでした", repository, error);
+      reportCaughtError(error, "scheduled");
+    },
+    skip,
+  );
+
 /** D1 を共有するリポジトリの分をまとめて入れるので、リポジトリごとには回さない */
 const keepTotals = (env: Env): Promise<unknown> =>
   keepCostTotals(env, Date.now()).catch((error: unknown) => {
@@ -385,15 +399,7 @@ export default withCoverage({
       },
       skip,
     );
-    await eachWatched(
-      env,
-      (scoped) => keepFindings(scoped, Date.now()),
-      (repository, error) => {
-        console.error("検査とレビューの指摘を足せませんでした", repository, error);
-        reportCaughtError(error, "scheduled");
-      },
-      skip,
-    );
+    await keepReportedFindings(env, skip);
     await reviewJudgments(env, skip);
     await keepTotals(env);
     // 過去の分を埋める間は長くかかるので、ほかの仕事を待たせないよう、最後に流す

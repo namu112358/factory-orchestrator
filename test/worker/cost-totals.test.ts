@@ -17,7 +17,7 @@ import worker from "../../src/index.ts";
 import { keepCostTotals } from "../../src/reconcile/cost-totals.ts";
 import { FAKE_REPOSITORY as REPO } from "./support/fake-github.ts";
 import { merged, revision, run } from "./support/pull-rows.ts";
-import { count, rows, startEachTestClean } from "./support/records.ts";
+import { clearRecords, count, insert, rows, startEachTestClean } from "./support/records.ts";
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -31,11 +31,6 @@ startEachTestClean();
 beforeEach(() => {
   vi.setSystemTime(NOW);
 });
-
-const insert = (table: string, row: Record<string, string | number | null>) =>
-  env.DB.prepare(
-    `INSERT INTO ${table} (${Object.keys(row).join(", ")}) VALUES (${Object.keys(row).map(() => "?")})`,
-  ).bind(...Object.values(row));
 
 let seq = 0;
 type Event = {
@@ -95,10 +90,10 @@ const made = (o: Made) =>
     title: `題 ${o.pr}`,
     at: o.at,
   });
-type Claim = { issue: number; run: number; session: string };
+type Claim = { issue: number; run: number; session: string; repository?: string };
 const claim = (o: Claim) =>
   insert("routine_claims", {
-    repository: REPO,
+    repository: o.repository ?? REPO,
     id: `c-${++seq}`,
     issue: o.issue,
     run: o.run,
@@ -172,6 +167,8 @@ const QUERIES = {
   estimates,
   runCosts: "SELECT * FROM run_costs ORDER BY repository, issue, run",
   works: "SELECT * FROM work_results ORDER BY repository, first_pr",
+  links: `SELECT session_id, repository, work_at, pr, basis, SUM(requests) AS requests, SUM(cost_usd) AS cost_usd
+    FROM session_requests GROUP BY 1, 2, 3, 4, 5 ORDER BY 1, 2, 3, 4, 5`,
 };
 async function answers(): Promise<Record<string, unknown[]>> {
   const found: Record<string, unknown[]> = {};
@@ -225,14 +222,77 @@ describe("費用の集計の答え", () => {
     }
   });
 
-  it("合計に入れた後に作った PR へは、結び直さない。残った記録は結ぶ", async () => {
-    await env.DB.batch([event("a", FIRST, { usd: 1 }), event("a", LIMIT + DAY, { usd: 2 })]);
+  it("30 日より長く休んでから作った PR に、合計に入った分も、元の記録を消した後も結ぶ", async () => {
+    await env.DB.batch([event("a", FIRST, { usd: 40 }), event("a", LIMIT + DAY, { usd: 10 })]);
     await keepAll();
     await made({ session: "a", pr: 1, at: LIMIT + 2 * DAY }).run();
-    expect(await rows("SELECT pr, cost_usd FROM session_pull_costs ORDER BY pr")).toEqual([
-      { pr: null, cost_usd: 1 },
-      { pr: 1, cost_usd: 2 },
+    const costs = () =>
+      rows("SELECT pr, requests, cost_usd, time_only_usd FROM session_pull_costs");
+    const whole = [{ pr: 1, requests: 2, cost_usd: 50, time_only_usd: 50 }];
+    expect(await costs()).toEqual(whole);
+    await deleteTotaled();
+    expect(await costs()).toEqual(whole);
+  });
+
+  it("合計に入れた後に PR と作業が増えても、合計に入れなかったときと同じ答えを出す", async () => {
+    // どの根拠の行も、合計に入った分にある
+    const paused = () => [
+      event("later", FIRST + HOUR, { usd: 512 }),
+      work({ session: "later", at: FIRST + 2 * HOUR }),
+      event("later", FIRST + 3 * HOUR, { usd: 1024 }),
+      // 同じ日の中で、2 つの PR の前・同じ時刻・間と、作業の前・同じ時刻・後
+      work({ session: "edge", at: FIRST + HOUR }),
+      ...[1, 2, 3, 4, 5].map((h) => event("edge", FIRST + h * HOUR, { usd: 2 ** (10 + h) })),
+      made({ session: "edge", pr: 5, at: FIRST + 2 * HOUR }),
+      made({ session: "edge", pr: 9, at: FIRST + 3.5 * HOUR }),
+      work({ session: "edge", at: FIRST + 4 * HOUR }),
+    ];
+    const resumed = () => [
+      made({ session: "talk", pr: 6, at: NOW - 3 * HOUR }),
+      work({ session: "later", at: NOW - 3 * HOUR }),
+      made({ session: "later", pr: 7, at: NOW - 2 * HOUR }),
+      made({ session: "edge", pr: 8, at: NOW - 2 * HOUR }),
+      work({ session: "unpriced", at: NOW - 2 * HOUR, pr: 1 }),
+    ];
+    await env.DB.batch([...sample(), ...paused(), ...resumed()]);
+    const expected = await answers();
+    expect(new Set(expected["links"]?.map((r) => (r as { basis: string }).basis))).toEqual(
+      new Set(["named", "same-work", "later-work", "time-only"]),
+    );
+
+    await clearRecords();
+    await env.DB.batch([...sample(), ...paused()]);
+    await keepAll();
+    await env.DB.batch(resumed());
+    expect(await answers()).toEqual(expected);
+    await deleteTotaled();
+    expect(await answers()).toEqual(expected);
+  });
+
+  it("2 つのリポジトリの回を取ったセッションで、道具の記録の無いほうの回の役を「不明」にしない", async () => {
+    const other = "o/other";
+    await env.DB.batch([
+      run(7, 1, "implement"),
+      insert("runs", { repository: other, issue: 9, run: 1, job: "fix", requested_at: FIRST }),
+      session("both"),
+      claim({ issue: 7, run: 1, session: "both" }),
+      claim({ issue: 9, run: 1, session: "both", repository: other }),
+      activity({ kind: "bash", id: "t-1", word: "test" }),
+      event("both", FIRST, { usd: 1, agent: "b-1" }),
+      event("both", FIRST, { tool: "t-1", success: 1 }),
+      event("both", FIRST, { tool: "t-2", success: 1 }),
     ]);
+    const roles = async () =>
+      (await rows(costByModel)).map((r) => [r["repository"], r["work_role"], r["cost_usd"]]);
+    const expected = [
+      [other, null, 1],
+      [REPO, "不明", 1],
+    ];
+    expect(await roles()).toEqual(expected);
+    await keepAll();
+    expect(await roles()).toEqual(expected);
+    await deleteTotaled();
+    expect(await roles()).toEqual(expected);
   });
 });
 

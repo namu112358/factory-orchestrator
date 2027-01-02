@@ -76,7 +76,7 @@ async function readClaimedEvents(env: PortsEnv, sessions: string[]): Promise<Eve
 
 /**
  * ビューは PR の番号だけで絞ると otel_events を全部読むので、session_id で先に絞る。費用のビュー session_requests は、合計に入れた
- * 分を 1 件ずつには出さないので、残っている記録を全部出す session_request_links を読む
+ * 分を 1 件ずつには出さないので、残っている記録を全部出す session_request_links を読む（合計の行は id が NULL なので、結ばれない）
  */
 async function readAttendedEvents(
   env: PortsEnv,

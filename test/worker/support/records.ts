@@ -19,6 +19,12 @@ export async function rows<T = Record<string, unknown>>(
   ).results;
 }
 
+/** 1 行を足す文。列の名前は row の鍵のまま */
+export const insert = (table: string, row: Record<string, string | number | null>) =>
+  env.DB.prepare(
+    `INSERT INTO ${table} (${Object.keys(row).join(", ")}) VALUES (${Object.keys(row).map(() => "?")})`,
+  ).bind(...Object.values(row));
+
 /** 集計は表の全部を数えるため、試験ごとに空にする */
 export async function clearRecords(): Promise<void> {
   await env.DB.batch(

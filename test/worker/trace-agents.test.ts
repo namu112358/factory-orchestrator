@@ -14,7 +14,7 @@ import {
   seed,
   signIn,
 } from "./support/console.ts";
-import { clearRecords, rows } from "./support/records.ts";
+import { clearRecords, insert, rows } from "./support/records.ts";
 
 const PR = 7;
 const ISSUE = 70;
@@ -39,11 +39,6 @@ afterEach(async () => {
   await clearRecords();
   await clean();
 });
-
-const insert = (table: string, row: Record<string, string | number | null>) =>
-  env.DB.prepare(
-    `INSERT INTO ${table} (${Object.keys(row).join(", ")}) VALUES (${Object.keys(row).map(() => "?")})`,
-  ).bind(...Object.values(row));
 
 let seq = 0;
 type Event = {
