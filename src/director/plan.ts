@@ -303,7 +303,7 @@ export class PlanEngine {
     if (!due) return null;
     const held = this.reads.hold(due.urgent === 1, next, this.settings().readsPerHour, now);
     if (held !== null) {
-      postpone(this.sql, due.issue, now, held);
+      postpone(this.sql, { issue: due.issue, now, until: held });
       this.noteStopped(next, now);
       return { skip: true };
     }

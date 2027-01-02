@@ -14,7 +14,10 @@ type Told = Record<string, number>;
 export type NextRead = Omit<SourcedToken, "token">;
 
 /** この見直しと、時刻の来た急がない見直しを、until まで後に回す */
-export const postpone = (sql: PlanSql, issue: number, now: number, until: number): unknown =>
+export const postpone = (
+  sql: PlanSql,
+  { issue, now, until }: { issue: number; now: number; until: number },
+): unknown =>
   sql.exec(
     "UPDATE plan_pending SET due_at = ? WHERE issue = ? OR (urgent = 0 AND due_at <= ?)",
     until,
