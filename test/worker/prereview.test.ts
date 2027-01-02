@@ -2,12 +2,14 @@ import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test"
 import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { recordStatements } from "../../src/director/statements.ts";
 import worker from "../../src/index.ts";
 import { Factory } from "./support/factory.ts";
+import { FAKE_REPOSITORY } from "./support/fake-github.ts";
 import { GO, label, openPull, SHA } from "./support/plan-flow.ts";
-import { clearRecords } from "./support/records.ts";
+import { clearRecords, rows } from "./support/records.ts";
 
-// push の前のレビューの結果（/done の任意の項目 prereview）
+// push の前のレビューの結果（/done の任意の項目 prereview）と、2 体で実装した回の結果（pair）
 
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
@@ -161,5 +163,53 @@ describe("POST /done の prereview", () => {
         prereview_blocking: 7,
       },
     ]);
+  });
+});
+
+describe("POST /done の pair", () => {
+  const PAIR = { result: "picked", reason: "effort", minutes: 42 };
+  const saved = () => rows("SELECT repository, issue, run, result, reason, minutes FROM pair_runs");
+
+  /** 1 つの回に続けて送り、答えの状態を返す */
+  async function send(issue: number, ...bodies: Record<string, unknown>[]) {
+    const f = await seed(issue);
+    const token = await claimToken(f, issue);
+    const statuses: number[] = [];
+    for (const body of bodies) statuses.push((await done(f, issue, token, body)).status);
+    return statuses;
+  }
+
+  it("行が 1 つ残り、同じ /done を 2 回受けても増えず、変わらない", async () => {
+    const other = { pair: { ...PAIR, result: "one-failed" } };
+    expect(await send(6811, { pair: PAIR }, { pair: PAIR }, other)).toEqual([200, 200, 200]);
+    expect(await saved()).toEqual([{ repository: FAKE_REPOSITORY, issue: 6811, run: 1, ...PAIR }]);
+  });
+
+  it("無い pair では行を残さず、受けた後の呼び直しの pair も残さない", async () => {
+    expect(await send(6812, {}, { pair: PAIR })).toEqual([200, 200]);
+    expect(await saved()).toEqual([]);
+  });
+
+  it("一部だけ合わなければその列を NULL に、result が合わなければ unreadable にして残す", async () => {
+    expect(await send(6813, { pair: { ...PAIR, reason: "x", minutes: -1 } })).toEqual([200]);
+    expect(await send(6816, { pair: { ...PAIR, result: "won" } })).toEqual([200]);
+    const left = (result: string) => ({ result, reason: null, minutes: null });
+    expect(await saved()).toMatchObject([left("picked"), left("unreadable")]);
+  });
+
+  it("pr-created のほかの終わり方と、断った /done の pair は残さない", async () => {
+    const blocked = { outcome: "blocked", pair: "won" };
+    expect(await send(6814, blocked, { pair: PAIR }, { pair: "won" })).toEqual([200, 409, 409]);
+    expect(await saved()).toEqual([]);
+  });
+
+  it("送り待ちから同じ記録を 2 回書いても、行は増えない", async () => {
+    const given = { issue: 6815, run: 1, pair: { result: "time-limit" }, at: 1 } as const;
+    const accepted = { kind: "done", id: "d", outcome: "pr-created", result: "accepted" } as const;
+    const record = { ...given, ...accepted };
+    const write = () => env.DB.batch(recordStatements(env.DB, FAKE_REPOSITORY, record, false));
+    await write();
+    await write();
+    expect(await saved()).toMatchObject([{ result: "time-limit", reason: null }]);
   });
 });
