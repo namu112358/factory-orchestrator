@@ -3,7 +3,7 @@ import { loginKey } from "../flow/core/person.ts";
 import type { Observed, ObservedPull } from "../github/core/observe.ts";
 import type { PrFact } from "../github/core/pulls.ts";
 import type { ObservedRead } from "../github/observe.ts";
-import type { PullLedger } from "../github/pull-ledger.ts";
+import { hasAwaitMark, type PullLedger } from "../github/pull-ledger.ts";
 import { awaitMark, type HoldSpan } from "./core/conflict-hold.ts";
 import { runningAt } from "./core/live-run.ts";
 import { mergeOrder, waitsTurn } from "./core/merge-order.ts";
@@ -57,8 +57,7 @@ export function tracksOrder(
   target: number,
   assignees?: readonly string[],
 ): boolean {
-  const pulls: PullLedger = host.pulls();
-  return pulls.hasAwaitMark(target) || host.afk(target, host.now(), assignees) !== null;
+  return hasAwaitMark(host.sql, target) || host.afk(target, host.now(), assignees) !== null;
 }
 
 /** files: 変更ファイルの全部（全部は読めていなければ null）。held: 前の見直しで、今の頭の衝突を期限なしに置いた */

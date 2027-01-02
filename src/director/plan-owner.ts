@@ -1,6 +1,7 @@
 /** 担当者が決まるまで、起動を待たせる（docs/design/routines.md の「回の持ち主の決め方」） */
 import type { HandoffStoreHost, OwnerStore } from "../dispatch/owner-store.ts";
 import type { Observed } from "../github/core/observe.ts";
+import { hasAwaitMark } from "../github/pull-ledger.ts";
 import { runningAt } from "./core/live-run.ts";
 import type { Planned } from "./core/plan-ledger.ts";
 import type { PlanHost } from "./plan-host.ts";
@@ -48,10 +49,7 @@ export function holdsConflict(sql: PlanSql, issue: number): boolean {
 
 /** 衝突を置いた PR か、戻った後に入れる順番に数える PR か。issue は、会話で進めた PR ではその番号（担当者が離れている人に替わると、順番から抜け、次の 1 本に移る） */
 const heldOrInOrder = (sql: PlanSql, issue: number): boolean =>
-  holdsConflict(sql, issue) ||
-  sql
-    .exec("SELECT 1 FROM pulls WHERE afk_since IS NOT NULL AND COALESCE(issue, pr) = ?", issue)
-    .toArray().length > 0;
+  holdsConflict(sql, issue) || hasAwaitMark(sql, issue);
 
 /** 見直しの途中か（前の姿を読んだ後かもしれない） */
 export const reviewing = (sql: PlanSql, issue: number): boolean =>

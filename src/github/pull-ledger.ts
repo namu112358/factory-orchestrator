@@ -114,6 +114,12 @@ export const indexAwaiting = (sql: Pick<SqlStorage, "exec">): unknown =>
     "CREATE INDEX IF NOT EXISTS pulls_awaiting ON pulls (afk_since) WHERE afk_since IS NOT NULL",
   );
 
+/** その Issue の PR か、この番号の会話で進めた PR に、AFK の間に Approve だけを待っていた印があるか */
+export const hasAwaitMark = (sql: Pick<SqlStorage, "exec">, target: number): boolean =>
+  sql
+    .exec("SELECT 1 FROM pulls WHERE afk_since IS NOT NULL AND COALESCE(issue, pr) = ?", target)
+    .toArray().length > 0;
+
 /** 閉じた（マージも）と知っている PR か。知らない PR は false */
 export const knownClosed = (sql: Pick<SqlStorage, "exec">, pr: number): boolean =>
   sql.exec("SELECT 1 FROM pulls WHERE pr = ? AND open = 0", pr).toArray().length > 0;
@@ -256,15 +262,6 @@ export class PullLedger {
       this.sql
         .exec<{ afk_since: number | null }>("SELECT afk_since FROM pulls WHERE pr = ?", pr)
         .toArray()[0]?.afk_since ?? null
-    );
-  }
-
-  /** その Issue の PR か、この番号の会話で進めた PR に、印があるか */
-  hasAwaitMark(target: number): boolean {
-    return (
-      this.sql
-        .exec("SELECT 1 FROM pulls WHERE afk_since IS NOT NULL AND COALESCE(issue, pr) = ?", target)
-        .toArray().length > 0
     );
   }
 

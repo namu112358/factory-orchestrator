@@ -48,7 +48,7 @@ import {
   signalsWritten,
 } from "./plan-labels.ts";
 import { PlanObserve } from "./plan-observe.ts";
-import { type NextRead, PlanReads } from "./plan-reads.ts";
+import { type NextRead, PlanReads, postpone } from "./plan-reads.ts";
 import { waitReady } from "./plan-ready.ts";
 import { recallRun, skipReview } from "./plan-recall.ts";
 import { limitsRaised, mayRejudge, planLimits, wakeHeld, wakeWaiters } from "./plan-refine.ts";
@@ -303,12 +303,7 @@ export class PlanEngine {
     if (!due) return null;
     const held = this.reads.hold(due.urgent === 1, next, this.settings().readsPerHour, now);
     if (held !== null) {
-      this.sql.exec(
-        "UPDATE plan_pending SET due_at = ? WHERE issue = ? OR (urgent = 0 AND due_at <= ?)",
-        held,
-        due.issue,
-        now,
-      );
+      postpone(this.sql, due.issue, now, held);
       this.noteStopped(next, now);
       return { skip: true };
     }
