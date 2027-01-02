@@ -1,3 +1,4 @@
+import { limitOf } from "../../flow/core/limits.ts";
 import { byCodeUnit } from "../../flow/core/order.ts";
 import { envValue, positiveNumberText } from "../../flow/core/schema.ts";
 
@@ -21,7 +22,7 @@ export type UsageLimitVars = {
  */
 export const DIRECTOR_USAGE_DEFAULTS: UsageLimits = {
   readLimit: 500_000_000,
-  writtenLimit: 1_000_000,
+  writtenLimit: limitOf("director-rows-per-day"),
   alertRatio: 0.8,
 };
 

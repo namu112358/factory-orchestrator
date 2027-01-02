@@ -1,10 +1,11 @@
+import { limitOf } from "../flow/core/limits.ts";
 import { dependentsOf } from "../github/core/dependents.ts";
 import type { GithubReader } from "../github/reader.ts";
 import type { IssueLinks } from "./core/issue-links.ts";
 import { stopsReading } from "./findings.ts";
 
 /** 1 回の突き合わせで、リポジトリごとに前提の番号を読む Issue の数の上限（1 件で 1 回読む） */
-export const MAX_BLOCKER_READS = 100;
+export const MAX_BLOCKER_READS = limitOf("blocker-reads");
 
 type Read = { issues: number[] | null; stops: boolean };
 

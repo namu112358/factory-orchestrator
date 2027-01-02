@@ -64,6 +64,26 @@ const LIMIT_IDS = [
   "stale-session",
   "split-children",
   "auto-split-wait",
+  "d1-rows-per-hour",
+  "director-rows-per-day",
+  "throttle-ratio",
+  "outbox-ratio",
+  "forward-attempts",
+  "forward-per-run",
+  "d1-dead-after",
+  "missing-method-retries",
+  "uninstalls-per-run",
+  "permission-wait",
+  "net-window",
+  "delivery-pages",
+  "blocker-reads",
+  "approval-recheck-pages",
+  "pull-facts-keep",
+  "pull-facts-per-run",
+  "pull-facts-pages",
+  "finding-keep",
+  "finding-reads",
+  "judgment-keep",
 ] as const;
 type LimitId = (typeof LIMIT_IDS)[number];
 
@@ -83,8 +103,19 @@ export function limitOf(id: LimitId): number {
   return value;
 }
 
-/** 分で持つ上限をミリ秒で */
-export const limitMs = (id: LimitId): number => limitOf(id) * 60_000;
+const UNITS: ReadonlyMap<string, string> = new Map(data.limits.map((l) => [l.id, l.unit]));
+const UNIT_MS: ReadonlyMap<string, number> = new Map([
+  ["秒", 1000],
+  ["分", 60_000],
+  ["日", 86_400_000],
+]);
+
+/** 時間で持つ上限をミリ秒で */
+export function limitMs(id: LimitId): number {
+  const unitMs = UNIT_MS.get(UNITS.get(id) ?? "");
+  if (unitMs === undefined) throw new Error(`${id} は時間の上限でない`);
+  return limitOf(id) * unitMs;
+}
 
 /** 束では使わないので、スキーマは呼ばれたときに作る（flow.ts の flowSchema と同じ） */
 function limitsSchema() {
@@ -98,7 +129,7 @@ function limitsSchema() {
     value: v.nullable(
       v.pipe(v.number("が数でない"), v.integer("が整数でない"), v.minValue(1, "が 1 より小さい")),
     ),
-    unit: v.picklist(["回", "件", "分", "%", "文字"], "が知らない単位"),
+    unit: v.picklist(["回", "件", "分", "%", "文字", "秒", "日", "行", "ページ"], "が知らない単位"),
     /** PR・Issue ごとに数えるものは repository とし、何ごとに数えるかは effect に書く */
     scope: v.picklist(["global", "account", "repository", "owner", "port"], "が知らない範囲"),
     /** 上書きする環境の値 */

@@ -8,6 +8,7 @@
 import * as v from "valibot";
 
 import type { ThrottleState } from "../../d1/core/throttle.ts";
+import { limitOf } from "../../flow/core/limits.ts";
 import { record } from "../../flow/core/schema.ts";
 import { id as idField, isoTime, nested, orNull, rows, text } from "../../github/core/schema.ts";
 
@@ -131,7 +132,7 @@ export function countFailedDeliveries(
 }
 
 /** 1 ページ 100 件 */
-export const MAX_DELIVERY_PAGES = 5;
+export const MAX_DELIVERY_PAGES = limitOf("delivery-pages");
 
 /** complete: since まで読み切ったか */
 export type DeliveryCount =
