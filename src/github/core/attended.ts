@@ -14,6 +14,7 @@ import {
   safeBranch,
 } from "../../repository/core/naming.ts";
 import { type Check, queueRunOf } from "./check-state.ts";
+import { stillAwaits } from "./draft-check.ts";
 import { ownPull } from "./github.ts";
 import {
   countedRuns,
@@ -176,7 +177,7 @@ export function awaitsOnlyApproval(
   pull: Pick<ObservedPull, "headSha" | "draft">,
   naming: Naming = DEFAULT_NAMING,
 ): boolean {
-  if (reads.awaitsApproval !== true) return false;
+  if (!stillAwaits(reads)) return false;
   const { green, ci } = verdictOf(reads, pull, naming);
   return green && ci.unread !== true;
 }

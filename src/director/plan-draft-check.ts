@@ -12,7 +12,7 @@ const MAX_HOLD_MS = 60 * 60_000;
 
 /**
  * 終わったチェックの PR か、終わった commit status の commit（出来事に PR の番号が無い）。approved: この App の merge-approval が
- * 通った PR（AFK の間に衝突を置いた PR だけを見直す。もう Approve を待たないので、直しに戻す）
+ * 通った PR（AFK の間に衝突を置いた PR と、Approve 待ちの印のある PR だけを見直す。もう Approve を待たないので、直しに戻し、印を外す）
  */
 export type DraftSignal = number | { sha: string } | { approved: number };
 
@@ -58,7 +58,7 @@ function targetsOf(host: PlanHost, on: DraftSignal): readonly number[] {
     target === on.approved
       ? mayHoldAttended(host.sql, target)
       : holdsConflict(host.sql, target) || reviewing(host.sql, target);
-  return held ? [on.approved] : [];
+  return held || pulls.awaitMark(on.approved) !== null ? [on.approved] : [];
 }
 
 /** 1 つでも見直しに積んだら true */
