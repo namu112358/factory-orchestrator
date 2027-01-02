@@ -175,7 +175,7 @@ export class Director extends DurableObject<Env> {
     this.outbox = Director.outboxOf(this);
     this.axiom = new AxiomCountStore(this.meter.sql);
     this.permissions = new ReviewerPermissions(this.meter.sql);
-    this.remakes = new RemakeStore(this.meter.sql, this.planner);
+    this.remakes = new RemakeStore(this.meter.sql, this.planner, this.planner.recall);
     initDirectorSchema(this.sql);
     this.planner.init();
     // 作り直された後の最初の呼び出し（アラームを含む）の前に、見直しの待ちに合うアラームを掛け直す

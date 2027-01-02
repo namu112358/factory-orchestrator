@@ -84,6 +84,7 @@ type RunTableRow = {
   body_only: number | null;
   conflict_only: number | null;
   passed_since: number | null;
+  recalled: number | null;
   findings: string | null;
 } & StackColumns;
 
@@ -275,6 +276,11 @@ export function issueRow(sql: PlanSql, issue: number): IssueRow | null {
   );
 }
 
+/** 取った見直しの待ちを消す。見直しの間に合図が届いた行は残す */
+export function dropTaken(sql: PlanSql, issue: number): void {
+  sql.exec("DELETE FROM plan_pending WHERE issue = ? AND taken = 1", issue);
+}
+
 /** 開いた PR のある Issue（前の見直しでレビュー待ち・Approve 待ち） */
 export function issuesWithPull(sql: PlanSql): number[] {
   return sql
@@ -429,6 +435,7 @@ export function loadLedger(sql: PlanSql, issue: number): Ledger {
       bodyOnly: r.body_only === 1,
       ...(r.conflict_only === null ? {} : { conflictOnly: r.conflict_only === 1 }),
       ...(r.passed_since === 1 ? { passedSince: true } : {}),
+      ...(r.recalled === 1 ? { recalled: true } : {}),
       ...findingsOf(r.findings),
       ...stackOf(r),
     }));
@@ -483,6 +490,8 @@ function saveWaits(sql: PlanSql, { issue, waits }: Ledger): void {
 const savedFindings = ({ findings }: RunRow): string | null =>
   findings === undefined ? null : JSON.stringify(findings);
 
+const flagOf = (on: boolean | undefined): number | null => (on === true ? 1 : null);
+
 /** 行は小さいので、差分を取らずに Issue の分を全部入れ直す */
 export function saveLedger(sql: PlanSql, ledger: Ledger): void {
   const issue = ledger.issue;
@@ -492,9 +501,9 @@ export function saveLedger(sql: PlanSql, ledger: Ledger): void {
   for (const r of ledger.runs) {
     sql.exec(
       `INSERT INTO plan_runs (issue, run, job, owner, pr, sha, requested_at, fired_at, claimed_at,
-         alive_at, end, ended_at, made_pr, body_only, conflict_only, passed_since, findings,
+         alive_at, end, ended_at, made_pr, body_only, conflict_only, passed_since, recalled, findings,
          below_issue, below_pr, below_branch, stack_linked)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       issue,
       r.run,
       r.job,
@@ -508,9 +517,10 @@ export function saveLedger(sql: PlanSql, ledger: Ledger): void {
       r.end,
       r.endedAt,
       r.madePr,
-      r.bodyOnly === true ? 1 : null,
+      flagOf(r.bodyOnly),
       r.conflictOnly === undefined ? null : Number(r.conflictOnly),
-      r.passedSince === true ? 1 : null,
+      flagOf(r.passedSince),
+      flagOf(r.recalled),
       savedFindings(r),
       ...stackValues(r),
     );

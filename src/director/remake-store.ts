@@ -42,11 +42,13 @@ type Planner = {
 export class RemakeStore {
   private readonly sql: PlanSql;
   private readonly planner: Planner;
+  private readonly recall: (issue: number, now: number) => void;
 
-  /** sql は、オーケストレーターの数える包み */
-  constructor(sql: PlanSql, planner: Planner) {
+  /** sql は、オーケストレーターの数える包み。recall: まだ取られていない回を引き上げる（src/director/plan-recall.ts） */
+  constructor(sql: PlanSql, planner: Planner, recall: RemakeStore["recall"]) {
     this.sql = sql;
     this.planner = planner;
+    this.recall = recall;
   }
 
   private rows(where: string, ...bindings: unknown[]): Remake[] {
@@ -84,7 +86,7 @@ export class RemakeStore {
     return concerns(this.rows("rev > ?", mark), issue);
   }
 
-  /** 行を書く。同じ元の PR の行がもうあれば（終えた行も）、それを返す */
+  /** 行を書き、指す Issue のまだ取られていない回を引き上げる。同じ元の PR の行がもうあれば（終えた行も）、それを返す */
   begin(source: RemakeSource, now: number): Remake {
     const found = this.find(source.pr);
     if (found !== null) return found;
@@ -109,7 +111,8 @@ export class RemakeStore {
       now,
       now,
     );
-    // 空いた枠に入るはずだった待ちが、この行で見直されなくなると、後ろの待ちを起こすものが無くなる
+    for (const issue of issues) this.recall(issue, now);
+    // 引き上げた回の枠に待ちを入れる。引き上げる回が無くても要る: 空いた枠に入るはずだった待ちが、この行で見直されなくなると、後ろの待ちを起こすものが無くなる
     this.planner.wakeNow("remake", now);
     return row;
   }
