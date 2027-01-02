@@ -254,6 +254,42 @@ describe("続けずに人を待つ", () => {
     await expectHeld(f, 21_914, "too-heavy", 2);
   });
 
+  it.each([
+    ["外す", [], { turn: "human", phase: "human-driven" }],
+    ["整えに替える", ["next:refine"], { turn: "ai", phase: "refine-wait", run: 2 }],
+    ["調査に替える", ["next:research"], { turn: "ai", phase: "research-wait", run: 2 }],
+  ])("起動を待つ間に人が合図を%sと、続きをやめて人の頼みに従う", async (_, signal, after) => {
+    const f = await created(21_915);
+    await built(f, 21_915, 1, { remaining: left("B") });
+    f.github.blockedBy.set(21_915, 1);
+    await merged(f, 21_915);
+    f.github.blockedBy.delete(21_915);
+    await label(f, 21_915, [...signal, "risk:minor", "effort:low"]);
+    await f.settle();
+    expect(await f.planOf(21_915)).toMatchObject({ wait: null, continueWait: null, ...after });
+    expect(notes(f, 21_915).filter((n) => n.includes("continue-held run="))).toEqual([]);
+  });
+
+  it("続きをやめた後に人が合図を付け直した実装には、前の残りを渡さない", async () => {
+    const f = await created(21_916);
+    await built(f, 21_916, 1, { remaining: left("B") });
+    await merged(f, 21_916);
+    const claim = await f.claim(21_916, 2, "session-blocked");
+    expect(claim).toHaveProperty("remaining");
+    expect(await f.done(21_916, 2, "blocked", claim.token as string)).toBe(200);
+    await f.settle();
+    await label(f, 21_916, ["risk:minor", "effort:low"]);
+    await f.settle();
+    f.github.bodies.set(21_916, BODY.replace("- [ ] B\n", ""));
+    await label(f, 21_916, READY);
+    await f.settle();
+    const run = fires(f, 21_916).length;
+    expect(run).toBe(3);
+    const again = await f.claim(21_916, run, "session-again");
+    expect(again).toMatchObject({ claimed: true, job: "implement" });
+    expect(again).not.toHaveProperty("remaining");
+  });
+
   it("残りを送らなかった回は今までどおり。理由のコメントは書かない", async () => {
     const f = await created(21_911);
     await built(f, 21_911, 1, {});

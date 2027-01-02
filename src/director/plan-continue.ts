@@ -59,8 +59,14 @@ function protectionNow(env: Env): Protection {
   return protectionOf(PROTECTED_PATHS, unreadSettingsOf(env));
 }
 
+const signalled = (labels: readonly string[]): boolean => labels.includes(LABELS.implement);
+
 const whyOf = (facts: ContinueFacts): HeldBack | null =>
-  continueWait(facts) ?? (facts.now.labels.includes(LABELS.implement) ? null : "no-signal");
+  continueWait(facts) ?? (signalled(facts.now.labels) ? null : "no-signal");
+
+/** 決めることが無い見直し。起動を待つ間に人が合図を外したら、続きをやめたと読み、人待ちにせず、残った合図に従う */
+const undecided = (waiting: boolean, { pull, labels }: Observed): boolean =>
+  waiting ? !signalled(labels) : pull?.state !== "merged";
 
 /** line: 自動で始めてよい、今の上限 */
 export function continuing(
@@ -70,7 +76,7 @@ export function continuing(
   line: AutoLine,
 ): Continuing {
   const waiting = pending(host.sql, row);
-  if (!waiting && seen.pull?.state !== "merged") return NOTHING;
+  if (undecided(waiting, seen)) return NOTHING;
   const env = host.env();
   const { body = null, labels, authorTrust = "unverified", codeowners = null } = seen;
   const facts: ContinueFacts = {
@@ -128,11 +134,17 @@ function noteContinue(
   return null;
 }
 
-/** まとまりが終わったら控えを消し、人が合図を外したら数え直す（動いている続きの回には、残りを渡したままにする） */
+/** 人の合図で実装を始めた（やめた続きの残りを渡さない） */
+const startsAnew = (row: IssueRow, p: Plan): boolean =>
+  row.continues === 0 && p.actions.some((a) => a.type === "fire" && a.job === "implement");
+
+/**
+ * まとまりが終わるか、人の合図で実装を始めたら控えを消し、人が合図を外したら数え直す（動いている続きの回には、残りを渡したままにする）
+ */
 function recount(sql: PlanSql, row: IssueRow, p: Plan, labels: readonly string[]): void {
-  if (p.actions.some((a) => a.type === "close")) {
+  if (p.actions.some((a) => a.type === "close") || startsAnew(row, p)) {
     keep(sql, row.issue, { continues: 0, carried: null, wait: null });
-  } else if (row.continues > 0 && !labels.includes(LABELS.implement)) {
+  } else if (row.continues > 0 && !signalled(labels)) {
     sql.exec("UPDATE plan_issues SET continues = 0 WHERE issue = ?", row.issue);
   }
 }
