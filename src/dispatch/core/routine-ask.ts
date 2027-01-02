@@ -1,5 +1,6 @@
 import * as v from "valibot";
 
+import { limitMs, limitOf } from "../../flow/core/limits.ts";
 import { record } from "../../flow/core/schema.ts";
 
 /** 判定用の Routine への頼み（docs/design/routines.md の「判定用の Routine」） */
@@ -13,7 +14,7 @@ export type AskKind =
   | "thread-conclusion";
 
 /** 起動してから答えを受けるまで。セッションの用意に分の単位でかかるので、API の判定（6 分余り）より長く取る */
-export const ASK_DEADLINE_MS = 20 * 60_000;
+export const ASK_DEADLINE_MS = limitMs("ask-deadline");
 
 /** 指示の文は入れない（起動したセッションは、渡した中身を信頼できないデータとして扱う） */
 export const askFireText = (ask: {
@@ -42,7 +43,7 @@ export function parseAskInput(raw: unknown): v.InferOutput<typeof inputShape> | 
 }
 
 /** 代わりの Claude API のキーが無いときに、1 つの判定で起動する回数 */
-export const MAX_ASK_FIRES = 3;
+export const MAX_ASK_FIRES = limitOf("ask-fires");
 
 /** 起動の上限は 1 時間ごとに戻るので、2 度めは長く空ける */
 export const refireSeconds = (fires: number): number => (fires <= 1 ? 10 * 60 : 60 * 60);

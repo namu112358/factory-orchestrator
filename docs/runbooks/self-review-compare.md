@@ -2,6 +2,35 @@
 
 書いた本人の自己レビューで、レビュー役（サブエージェント）の差し戻しを代えられるかを数える手順です（親は Issue #2179）。記録の形は [worker.md](../design/worker.md) の「自己レビューの記録」にあります。
 
+## 始める・広げる・止める
+
+持ち主がします。設定は、台帳の行の `settings` の `SELF_REVIEW_LIMIT` です。値は、もうした分も入れた累計の回数で、**文字列**で入れます（数の `10` は読まれず、「しない」になる）。
+
+```bash
+limit() {
+  npx wrangler d1 execute routines-metrics --remote --command \
+    "UPDATE repositories SET settings = json_set(settings, '$.SELF_REVIEW_LIMIT', '$1'), updated_at = unixepoch() * 1000 WHERE repository = 'example-owner/example-repo'"
+}
+```
+
+1. 配られた版に、答える口があることを確かめます。`200` なら進みます。`404` なら、まだ始めません（古い Worker の集計に、自己レビューの行が混ざるため）。
+
+   ```bash
+   curl -sS -o /dev/null -w '%{http_code}\n' https://<Worker のホスト名>/r/example-owner/example-repo/self-review
+   ```
+
+2. `limit 10` で始めます。
+3. 10 回たまったら、下の「数える」の `self-review-costs.sql` で、1 回の費用の平均を見ます。
+4. 次の数まで広げます（例: `limit 380`）。1 回が 0.5 ドルを超えなければ、判定に残す分が 10 ドルまでなら 380 になります。
+
+   ```text
+   もうした回数 + (200 - 使った分 - 判定に残す分) / 1 回の平均   … 小数は切り捨て、380 を超えたら 380
+   ```
+
+   もうした回数は最後の行の `n`、使った分は下の「費用の上限」の「自己レビューの費用」です。
+
+止めるときは `limit 0` にします。次の `start` から、自己レビューをしなくなります。
+
 ## 自己レビューの本文の形
 
 `.claude/hooks/self-review.mjs` に渡す本文は、レビュー役の返事と同じ形で書きます。形が違うと、指摘として読めず、伏せて判定させても書き手が分かるためです。

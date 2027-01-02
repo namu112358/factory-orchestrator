@@ -16,6 +16,7 @@ import {
 } from "../../flow/core/rules.ts";
 import type { Phase } from "../../flow/core/types.ts";
 import { gatesMissing, type ObservedPull } from "../../github/core/observe.ts";
+import { countsAsTold, type Release } from "./end-wait.ts";
 import { type FixRun, queueStuck } from "./reassess.ts";
 
 /**
@@ -79,8 +80,13 @@ type RequeueInput = {
   wait: string | null;
   /** plan がこの見直しで台帳に書くこと（人待ちを解いた見直しでは、同じ見直しで人待ちに戻さない） */
   actions: readonly { type: string; run?: number | null }[];
-  runs: readonly (FixRun & { madePr: number | null; requestedAt: number })[];
-  waits: readonly { reason: string; run: number | null; sha: string | null; since: number }[];
+  runs: readonly (FixRun & { run: number; madePr: number | null; requestedAt: number })[];
+  waits: readonly (Release & {
+    reason: string;
+    run: number | null;
+    sha: string | null;
+    since: number;
+  })[];
   closedAt: number | null;
   updateRequested?: Requested | null;
 };
@@ -96,18 +102,38 @@ const passing = (pull: ObservedPull): boolean =>
   !pull.conflictPending;
 
 /** 最後に閉じた後の回だけ（開き直しは、新しい仕事のまとまり） */
-const openedRuns = (input: RequeueInput): RequeueInput["runs"] =>
+const openedRuns = (input: Pick<RequeueInput, "runs" | "closedAt">): RequeueInput["runs"] =>
   input.runs.filter((r) => r.requestedAt > (input.closedAt ?? Number.NEGATIVE_INFINITY));
+
+/**
+ * 動いている回があるか。終わりを知らせずに落ちた rereview の行は開いたまま残るので、数えない（live-run.ts の liveRun と同じ）。
+ * この見直しで終えた回も数えない（数えると、次に見直す時刻を決めないまま待つ）
+ */
+function working(input: RequeueInput): boolean {
+  const ended = new Set(input.actions.filter((a) => a.type === "end-run").map((a) => a.run));
+  return openedRuns(input).some((r) => r.end === null && r.job !== "rereview" && !ended.has(r.run));
+}
+
+/** PR を作った回。作り直すと決めた見直しの回も入る */
+const makers = (runs: RequeueInput["runs"]): RequeueInput["runs"] =>
+  runs.filter((r) => (r.job === "implement" || r.job === "reassess") && r.end === "pr-created");
+
+/**
+ * 最後に PR を作った回に結ばれた PR か。ownPull と違い、結ばれた記録が無ければ false（回が PR を作らずに終わった後に、人と進める
+ * セッションが同じ名前のブランチで開いた PR を、AI の回のものと読まない）
+ */
+export const madeByAi = (ledger: Pick<RequeueInput, "runs" | "closedAt">, pr: number): boolean =>
+  makers(openedRuns(ledger)).at(-1)?.madePr === pr;
 
 /** AI の回が作った PR か（最後に PR を作った回が、別の PR に結ばれていない） */
 function ownPull(input: RequeueInput, pull: ObservedPull): boolean {
   const runs = openedRuns(input);
-  if (!runs.some((r) => r.job === "implement") || runs.some((r) => r.end === null)) return false;
-  // 作り直すと決めた見直しの回も、PR を作った回
-  const made = runs.findLast(
-    (r) => (r.job === "implement" || r.job === "reassess") && r.end === "pr-created",
-  );
-  return made === undefined || made.madePr === null || made.madePr === pull.number;
+  if (!runs.some((r) => r.job === "implement") || working(input)) return false;
+  const made = makers(runs);
+  const bound = made.at(-1)?.madePr ?? null;
+  if (bound !== null) return bound === pull.number;
+  // ほかの回に結ばれた PR は、最後の回の PR ではない（current-pull.ts と同じ。違えると、人待ちを出しては解くのをくり返す）
+  return !made.some((r) => r.madePr === pull.number);
 }
 
 const waitAction = (
@@ -133,7 +159,7 @@ function toldOnHead(input: RequeueInput, pull: ObservedPull): boolean {
   const asked = pull.queueFailed ? onHead.map((r) => r.requestedAt) : [];
   const from = Math.max(input.closedAt ?? Number.NEGATIVE_INFINITY, ...asked);
   return input.waits
-    .filter((w) => w.since > from && w.reason === "reopened")
+    .filter((w) => w.since > from && w.reason === "reopened" && countsAsTold(w))
     .some((w) => w.run === null && w.sha === pull.headSha);
 }
 

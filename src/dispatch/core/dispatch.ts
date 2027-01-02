@@ -2,6 +2,7 @@ import * as v from "valibot";
 
 import { ASSESS_LABELS } from "../../flow/core/assessment.ts";
 import { MAX_NOTE_LENGTH } from "../../flow/core/interactive-note.ts";
+import { limitOf } from "../../flow/core/limits.ts";
 import { WRITTEN_LABELS } from "../../flow/core/rules.ts";
 import { nonEmptyText, positiveInt, record } from "../../flow/core/schema.ts";
 import { type Action, JOBS, type WrittenLabel } from "../../flow/core/types.ts";
@@ -89,7 +90,7 @@ export const MAX_DELAY_SECONDS = 24 * 60 * 60;
 export const DEFAULT_RETRY_AFTER_SECONDS = 60;
 
 /** 5xx・通信の失敗が、この回数続いたら起動をあきらめ、人の番にする */
-export const MAX_FIRE_FAILURES = 5;
+export const MAX_FIRE_FAILURES = limitOf("fire-failures");
 
 export const MAX_BACKOFF_SECONDS = 15 * 60;
 
@@ -175,7 +176,7 @@ export function graphqlError(body: unknown): GraphqlError | null {
  * max_retries と同じ。test/core/harden.test.ts が確かめる）。この回数めの受け取りでまだ受け直すなら、あきらめたとして残す
  * （キューが黙って捨てる前に、結果を残すため）
  */
-export const GITHUB_SYNC_MAX_ATTEMPTS = 10;
+export const GITHUB_SYNC_MAX_ATTEMPTS = limitOf("github-sync-attempts");
 
 /** D1 の github_writes に残す。unchanged は書くまでもなかった（もう Ready）・retry は遅らせて受け直す */
 export type WriteResult = "written" | "unchanged" | "stale" | "retry" | "gave-up";

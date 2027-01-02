@@ -140,8 +140,27 @@ it("画面に要るものを、リポジトリごとに返す", async () => {
     mode: "live",
     read_at: READ_AT,
     manual: 2,
-    epics: [{ issue: 2, title: "題 2", total: 3, completed: 1, later: 1 }],
-    blocks: [{ issue: 1, title: "題 1", waiting: [3] }],
+    epics: [
+      {
+        issue: 2,
+        title: "題 2",
+        total: 3,
+        completed: 1,
+        later: 1,
+        stage: "stuck",
+        waits: [{ on: "start", numbers: [3] }],
+      },
+    ],
+    blocks: [
+      {
+        issue: 1,
+        title: "題 1",
+        waiting: [3],
+        place: "person",
+        state: expect.any(String),
+        todo: expect.any(String),
+      },
+    ],
     // 1 は前の版の控えの形（欄が無い）、3 は別のリポジトリの前提がある
     unknown: [1, 3],
     cards: [

@@ -1,9 +1,11 @@
 import * as v from "valibot";
 
-import { APPROVAL_CHECK_NAME, CHECKS_PASSED_NAME } from "../../flow/core/rules.ts";
+import { APPROVAL_CHECK_NAME, CHECKS_PASSED_NAME, REVIEW_WRITERS } from "../../flow/core/rules.ts";
 import { record } from "../../flow/core/schema.ts";
 import type { Naming } from "../../repository/core/naming.ts";
+import { latest } from "./check-state.ts";
 import { CHECK_NAME as PROTECTIONS_CHECK_NAME } from "./merge-protections.ts";
+import { checkRunShape, present, read, reviewShape, rows } from "./schema.ts";
 
 const MERGIFY_APP_SLUG = "mergify";
 
@@ -28,6 +30,45 @@ export const withoutOwn = (runs: readonly unknown[], appId: string | undefined):
     const own = v.safeParse(ownRunShape, run);
     return !own.success || String(own.output.app.id) !== appId;
   });
+
+/**
+ * `GET /check-runs` の行で、この App（ID で見る）の merge-approval が、持ち主の Approve を待っているか。同じ名前のチェックは
+ * ほかの App も付けられるので、数えない
+ */
+export function awaitsApprovalIn(runs: readonly unknown[], appId: string | undefined): boolean {
+  const mine = runs
+    .map((run) => read(checkRunShape, run))
+    .filter(present)
+    .filter((run) => run.name === APPROVAL_CHECK_NAME && String(run.app.id) === appId);
+  return latest(mine)[0]?.conclusion === "neutral";
+}
+
+const OPINIONS: ReadonlySet<string | null> = new Set([
+  "APPROVED",
+  "CHANGES_REQUESTED",
+  "DISMISSED",
+]);
+
+/** writers: author_association では数えないが、権限があると分かった人（小文字） */
+type ApprovalReads = { awaitsApproval?: boolean; reviews?: unknown; writers?: ReadonlySet<string> };
+
+/**
+ * 持ち主の Approve をまだ待っているか。merge-approval は Approve されても neutral のままなので、書き込みの権限のある人の、今も効く
+ * Approve（人ごとに、いちばん後の答え）があれば待っていない。土台を取り込んだだけなら Approve は残り、中身が変われば外される
+ * （src/dispatch/approval-recall.ts）ので、どの commit への答えかは見ない
+ */
+export function stillAwaits({ awaitsApproval, reviews, writers }: ApprovalReads): boolean {
+  if (awaitsApproval !== true) return false;
+  const given = (read(rows(reviewShape), reviews) ?? [])
+    .filter(present)
+    .filter((r) => r.user.type === "User" && OPINIONS.has(r.state));
+  const last = new Map(given.map((r) => [(r.user.login ?? "").toLowerCase(), r]));
+  const mayWrite = (login: string, association: string | null): boolean =>
+    REVIEW_WRITERS.includes(association ?? "") || writers?.has(login) === true;
+  return ![...last].some(
+    ([login, r]) => r.state === "APPROVED" && mayWrite(login, r.author_association),
+  );
+}
 
 /** PR を作る bot の App の slug（`<slug>[bot]`）。bot でなければ、App が分からないので null */
 const ownAppSlug = ({ prAuthor }: Pick<Naming, "prAuthor">): string | null =>

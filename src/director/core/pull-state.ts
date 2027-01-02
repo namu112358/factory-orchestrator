@@ -12,7 +12,7 @@ const sentBack = (pull: ObservedPull): boolean =>
 export const green = (pull: ObservedPull | null): boolean =>
   pull !== null && [pull.ci, pull.review].every((c) => c.state === "success") && !sentBack(pull);
 
-/** 人待ちを解いてよいか。列に入っていて読まないだけで解くと、列から外れた後に同じ頭では出し直せず、上限を超えて直しが起動する */
+/** 人待ちを解いてよいか。列に入っていて読まないだけで解くと、原因が残ったまま知らせが消え、列から外れるたびに知らせ直す */
 export const passed = (pull: ObservedPull | null): boolean =>
   green(pull) && pull?.ci.unread !== true;
 
@@ -44,13 +44,17 @@ export const noLongerPassing = (pull: ObservedPull | null): boolean =>
 
 /**
  * 待っていたチェック（欠けていた門を含む）が付き、全部通った。会話で進めた PR の ci と review は、通ったものとして渡されることがあるので、読んだ
- * 答え（ready）で決める。衝突の計算中のほかに読まないのは、人が Ready にしたか draft に戻したときで、もう待つものが無い
+ * 答え（ready）で決める。衝突の計算中のほかに読まないのは、人が draft に戻したときで、もう待つものが無い
  */
 function gatesSettled(pull: ObservedPull | null): boolean {
   if (pull?.attended === undefined) return pull !== null && passed(pull) && !gatesMissing(pull);
   return !pull.conflictPending && pull.attended.ready !== false;
 }
 
-/** チェックを待つ人待ちの原因が消えた: 付いて全部通ったか、合格のまま待つ姿ではなくなった */
-export const checksOver = (pull: ObservedPull | null): boolean =>
-  noLongerPassing(pull) || gatesSettled(pull);
+/** 会話で進めた PR が Ready になった。門を待つのは draft の間だけ */
+const gateWaived = (pull: ObservedPull | null): boolean =>
+  pull?.attended !== undefined && !pull.draft && !pull.conflictPending;
+
+/** チェックを待つ人待ちの原因が消えた: 付いて全部通ったか、合格のまま待つ姿ではなくなった（gate は、門だけを待つ人待ち） */
+export const checksOver = (pull: ObservedPull | null, waiting: "gate" | "any" = "any"): boolean =>
+  noLongerPassing(pull) || gatesSettled(pull) || (waiting === "gate" && gateWaived(pull));

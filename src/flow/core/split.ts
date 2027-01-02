@@ -6,11 +6,12 @@ import * as v from "valibot";
 
 import { ASSESSABLE } from "./assessment.ts";
 import { LABELS } from "./labels.ts";
+import { limitMs, limitOf } from "./limits.ts";
 import { positiveInt, record } from "./schema.ts";
 import { excluded, inAutoScope } from "./triage.ts";
 
 /** 1 回の分割で作る Issue の数の上限 */
-const MAX_CHILDREN = 8;
+const MAX_CHILDREN = limitOf("split-children");
 
 /** GitHub のコメントの上限（65,536 字）より小さくする */
 const MAX_COMMENT = 60_000;
@@ -67,7 +68,7 @@ export type SplitChild = SplitPlan["children"][number];
 export const AUTO_APPROVER = "(auto)";
 
 /** 承認を待たない案が、自動で分かれるのを待つ長さ。過ぎたら、人が答えて次の回に移ったか、失敗したと見る */
-export const AUTO_SPLIT_WAIT_MS = 5 * 60_000;
+export const AUTO_SPLIT_WAIT_MS = limitMs("auto-split-wait");
 
 /** 承認を待たずに分ける理由。scope: 危険度と手間が自動の範囲・wide: 範囲の外だが、設定「レビューする対象」の段で待たない（core/auto-stage.ts） */
 export type AutoReason = "scope" | "wide";
@@ -263,9 +264,27 @@ export const isSplitChild = (body: string): boolean => body.startsWith(CHILD_MAR
 export const childMarker = (issue: number, id: string, childKey: string): string =>
   `${CHILD_MARK}issue=${issue} plan=${id} key=${childKey} -->`;
 
-export const childBody = (issue: number, id: string, child: SplitChild): string =>
+/** 子の本文の 2 行め。元の Issue を書いた人を信頼できた（子を書くのは bot なので、子の書き手からは分からない） */
+const TRUSTED_ORIGIN = "<!-- routines-metrics:split-origin trusted -->";
+
+/** 分割で作った子の、元の Issue を書いた人を信頼できたか */
+export type SplitOrigin = "trusted" | "untrusted";
+
+/**
+ * 子でなければ null。信頼できたと読むのは、作ったときの置き場の印だけ（案の文は外の人の本文から来うるので、ほかの所の同じ文は信じない）。
+ * 整えた後は印が「元の本文」の中に移るので、読んだ最初の値を控えて使う（director/plan-line.ts）
+ */
+export const splitOriginOf = (body: string): SplitOrigin | null => {
+  if (!body.includes(CHILD_MARK)) return null;
+  return isSplitChild(body) && body.split(/\r?\n/u, 2)[1] === TRUSTED_ORIGIN
+    ? "trusted"
+    : "untrusted";
+};
+
+export const childBody = (issue: number, id: string, child: SplitChild, trusted: boolean): string =>
   [
     childMarker(issue, id, child.key),
+    ...(trusted ? [TRUSTED_ORIGIN] : []),
     `#${issue} を分けた Issue です。`,
     "",
     ...workLines(child),

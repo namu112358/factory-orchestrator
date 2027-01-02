@@ -71,10 +71,10 @@ describe("割合としきい値", () => {
   });
 
   it("超えた側だけを、読み・書きの順に返す", () => {
-    const view = usageView("2026-12-16", 4_500_000, 85_000, DIRECTOR_USAGE_DEFAULTS);
+    const view = usageView("2026-12-16", 450_000_000, 850_000, DIRECTOR_USAGE_DEFAULTS);
     assert.deepEqual(usageAlerts(view, 0.8), [
-      { kind: "read", rows: 4_500_000, limit: 5_000_000, ratio: 0.9 },
-      { kind: "written", rows: 85_000, limit: 100_000, ratio: 0.85 },
+      { kind: "read", rows: 450_000_000, limit: 500_000_000, ratio: 0.9 },
+      { kind: "written", rows: 850_000, limit: 1_000_000, ratio: 0.85 },
     ]);
     assert.deepEqual(
       usageAlerts(view, 0.88).map((a) => a.kind),
@@ -90,9 +90,9 @@ describe("割合としきい値", () => {
 describe("上限・しきい値の設定", () => {
   const none = { rowsReadLimit: undefined, rowsWrittenLimit: undefined, alertRatio: undefined };
 
-  it("無ければ既定（Workers Free の 1 日の上限と 0.8）", () => {
+  it("無ければ既定（読み 5 億行・書き 100 万行と 0.8）", () => {
     assert.deepEqual(parseUsageLimits(none, DIRECTOR_USAGE_DEFAULTS, NAMES), {
-      limits: { readLimit: 5_000_000, writtenLimit: 100_000, alertRatio: 0.8 },
+      limits: { readLimit: 500_000_000, writtenLimit: 1_000_000, alertRatio: 0.8 },
       problems: [],
     });
   });
@@ -103,7 +103,7 @@ describe("上限・しきい値の設定", () => {
       DIRECTOR_USAGE_DEFAULTS,
       NAMES,
     );
-    assert.deepEqual(limits, { readLimit: 5_000_000, writtenLimit: 2000, alertRatio: 0.8 });
+    assert.deepEqual(limits, { readLimit: 500_000_000, writtenLimit: 2000, alertRatio: 0.8 });
     assert.deepEqual(problems, [
       "DIRECTOR_ROWS_READ_LIMIT が正の数ではありません",
       "DIRECTOR_ROWS_ALERT_RATIO が正の数ではありません",
@@ -113,12 +113,12 @@ describe("上限・しきい値の設定", () => {
   it("上限を変えると割合が変わる", () => {
     const base = parseUsageLimits(none, DIRECTOR_USAGE_DEFAULTS, NAMES).limits;
     const changed = parseUsageLimits(
-      { ...none, rowsWrittenLimit: "50000" },
+      { ...none, rowsWrittenLimit: "500000" },
       DIRECTOR_USAGE_DEFAULTS,
       NAMES,
     ).limits;
-    assert.equal(usageView("d", 0, 40_000, base).writtenRatio, 0.4);
-    assert.equal(usageView("d", 0, 40_000, changed).writtenRatio, 0.8);
+    assert.equal(usageView("d", 0, 400_000, base).writtenRatio, 0.4);
+    assert.equal(usageView("d", 0, 400_000, changed).writtenRatio, 0.8);
   });
 });
 
@@ -135,14 +135,14 @@ describe("毎時のまとめの 1 行", () => {
 
   it("しきい値を超えたときだけ 1 行（3 桁ごとの区切り・切り捨ての百分率）", () => {
     assert.equal(
-      sqlUsageLine(usage(10, 85_000)),
-      "オーケストレーターの SQLite: 今日の書きの行が上限の 85%（85,000 / 100,000）",
+      sqlUsageLine(usage(10, 850_000)),
+      "オーケストレーターの SQLite: 今日の書きの行が上限の 85%（850,000 / 1,000,000）",
     );
     assert.equal(
-      sqlUsageLine(usage(4_600_000, 85_000)),
-      "オーケストレーターの SQLite: 今日の読みの行が上限の 92%（4,600,000 / 5,000,000）・書きの行が上限の 85%（85,000 / 100,000）",
+      sqlUsageLine(usage(460_000_000, 850_000)),
+      "オーケストレーターの SQLite: 今日の読みの行が上限の 92%（460,000,000 / 500,000,000）・書きの行が上限の 85%（850,000 / 1,000,000）",
     );
-    assert.equal(sqlUsageLine(usage(10, 80_000)), null, "ちょうどしきい値は出さない");
+    assert.equal(sqlUsageLine(usage(10, 800_000)), null, "ちょうどしきい値は出さない");
     assert.equal(sqlUsageLine(usage(0, 0)), null);
   });
 
@@ -150,13 +150,13 @@ describe("毎時のまとめの 1 行", () => {
     const plain = digestText(human(), new Map(), REPO, T);
     const text = (rowsWritten: number) =>
       digestText({ ...human(), sqlUsage: usage(10, rowsWritten) }, new Map(), REPO, T);
-    assert.equal(text(50_000), plain, "超えていなければ文面は同じ");
-    assert.equal(text(80_000), plain, "ちょうどしきい値でも同じ");
-    const over = text(90_000);
+    assert.equal(text(500_000), plain, "超えていなければ文面は同じ");
+    assert.equal(text(800_000), plain, "ちょうどしきい値でも同じ");
+    const over = text(900_000);
     const lines = over.split("\n");
     assert.equal(
       lines[0],
-      "オーケストレーターの SQLite: 今日の書きの行が上限の 90%（90,000 / 100,000）",
+      "オーケストレーターの SQLite: 今日の書きの行が上限の 90%（900,000 / 1,000,000）",
     );
     assert.deepEqual(lines.slice(1), ["", ...plain.split("\n")], "ほかの行は同じ");
   });
@@ -183,6 +183,7 @@ describe("動きの分け方（Issue #309）", () => {
     for (const name of ["planSnapshot", "d1Status", "firePorts", "fireLimits", "sqlUsage"]) {
       assert.equal(directorOpOf(name), "state", name);
     }
+    assert.equal(directorOpOf("limitHits"), "state");
     assert.equal(directorOpOf("afkPeople"), "state");
     assert.equal(directorOpOf("beginFire"), "fire");
     assert.equal(directorOpOf("endLabel"), "label");

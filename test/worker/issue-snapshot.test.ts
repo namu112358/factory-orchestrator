@@ -6,9 +6,12 @@ import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { closedIn } from "../../src/console/policy-proposals-api.ts";
 import type { Director } from "../../src/director/director.ts";
 import { planReviewStatement } from "../../src/director/records.ts";
 import { parseSnapshot } from "../../src/flow/core/issue-snapshot.ts";
+import type { RunStatus } from "../../src/github/reader.ts";
+import { recordReconcile, runReconcile } from "../../src/reconcile/reconcile.ts";
 import { publishIssues } from "../../src/telemetry/issue-snapshot.ts";
 import {
   call,
@@ -31,10 +34,19 @@ const clean = async () => {
   await env.DB.exec("DELETE FROM issue_snapshots");
   await env.DB.exec("DELETE FROM plan_shadow");
   await env.DB.exec("DELETE FROM runs");
+  await env.DB.exec("DELETE FROM reconcile_runs");
   await env.DB.prepare("DELETE FROM repositories WHERE repository = ?").bind(HIDDEN).run();
 };
 
-describe("控えを置く", () => {
+const stored = () =>
+  env.DB.prepare("SELECT repository, snapshot, read_at FROM issue_snapshots").all<{
+    repository: string;
+    snapshot: string;
+    read_at: number;
+  }>();
+
+/** テストごとに、時刻を偽にして空の表から始め、後片付けをする */
+const freshRecords = () => {
   beforeEach(async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     await clearRecords();
@@ -43,13 +55,10 @@ describe("控えを置く", () => {
     vi.useRealTimers();
     await clean();
   });
+};
 
-  const stored = () =>
-    env.DB.prepare("SELECT repository, snapshot, read_at FROM issue_snapshots").all<{
-      repository: string;
-      snapshot: string;
-      read_at: number;
-    }>();
+describe("控えを置く", () => {
+  freshRecords();
 
   it("一覧に台帳の状態を重ね、流れに関係の無いラベルは入れず、次の回は同じ行を書き直す", async () => {
     const f = await Factory.create("live");
@@ -110,23 +119,27 @@ describe("控えを置く", () => {
     expect(await latest()).toMatchObject({ stoppedUntil: 123 });
   });
 
-  it("止まっている時刻の書き直しを頼めなくても、置いた控えは残り、落ちない", async () => {
+  // limitHits は、配り直しの直後に、この関数の無い前の版が答えるとき。null は、当たっていない（空）と分ける
+  it.each([
+    ["restateStopped", "見直しが止まっている時刻の書き直しを頼めませんでした", []],
+    ["limitHits", "書き込みの上限に当たった履歴を読めませんでした", null],
+  ])("%s を呼べなくても、控えは置き、落ちない", async (method, log, hits) => {
     const f = await Factory.create("live");
     const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
     const working = f.workerEnv();
     const director = working.DIRECTOR.getByName("");
     const refusing = new Proxy(director, {
       get: (target, key) =>
-        key === "restateStopped"
+        key === method
           ? () => Promise.reject(new Error("届かない（試験）"))
           : Reflect.get(target, key),
     });
     const DIRECTOR = { getByName: () => refusing } as unknown as Env["DIRECTOR"];
     await publishIssues({ ...working, DIRECTOR }, { issueMeta: [], issueLabels: [] });
-    expect((await stored()).results).toHaveLength(1);
-    expect(logged.mock.calls.map(([message]) => message as string)).toEqual([
-      "見直しが止まっている時刻の書き直しを頼めませんでした",
-    ]);
+    const { results } = await stored();
+    expect(results).toHaveLength(1);
+    expect(parseSnapshot(results[0]?.snapshot ?? null)?.limitHits).toEqual(hits);
+    expect(logged.mock.calls.map(([message]) => message as string)).toEqual([log]);
     logged.mockRestore();
   });
 
@@ -190,6 +203,36 @@ describe("控えを置く", () => {
       await publish(f);
       expect(await until()).toBeNull();
     });
+  });
+});
+
+describe("一覧を読み切れなかった回の控え", () => {
+  freshRecords();
+
+  it("一覧を途中で読み切れなかった回は、前の控えと時刻が残り、開いている Issue の案を閉じたと読まない", async () => {
+    const f = await Factory.create("live");
+    for (let n = 1; n <= 620; n++) f.github.labels.set(n, new Set());
+    const readAt = f.now;
+    await publishIssues(f.workerEnv(), await runReconcile(f.workerEnv(), f.github.fetch));
+    const before = (await stored()).results;
+    const listed = parseSnapshot(before[0]?.snapshot ?? null)?.issues.map(({ issue }) => issue);
+    expect(listed, "501 件め以降も控えに入る").toHaveLength(620);
+    expect(listed).toContain(1);
+
+    vi.setSystemTime(readAt + HOUR);
+    const broken = ((input: RequestInfo | URL, init?: RequestInit) =>
+      new URL(input instanceof Request ? input.url : input).searchParams.get("page") === "6"
+        ? Promise.resolve(new Response(null, { status: 502 }))
+        : f.github.fetch(input, init)) as typeof fetch;
+    const failed = await runReconcile(f.workerEnv(), broken);
+    expect(failed).toMatchObject({ status: "failed", issues: null });
+    await publishIssues(f.workerEnv(), failed);
+    const after = (await stored()).results;
+    expect(after).toEqual(before);
+    const closed = closedIn(after[0]!);
+    expect(closed({ issue: 1, updated_at: readAt - 1 } as Parameters<typeof closed>[0])).toBe(
+      false,
+    );
   });
 });
 
@@ -268,19 +311,62 @@ describe("Issue の状況の API の PR", () => {
   });
 });
 
-describe("Issue の状況の API", () => {
+type Body = { repositories: { repository: string; read_at: number; issues: unknown[] }[] };
+const read = async (code: string) => {
+  const response = await call(STATUS, await signIn(code));
+  expect(response.status).toBe(200);
+  return (await response.json()) as Body;
+};
+
+describe("Issue の状況の API の、一覧を読み切れなかった知らせ", () => {
   beforeAll(prepareConsole);
   afterEach(async () => {
     await cleanConsole();
     await clean();
   });
 
-  type Body = { repositories: { repository: string; read_at: number; issues: unknown[] }[] };
-  const read = async (code: string) => {
-    const response = await call(STATUS, await signIn(code));
-    expect(response.status).toBe(200);
-    return (await response.json()) as Body;
-  };
+  it("直近 3 時間の最後の突き合わせが一覧を読み切れなかったときだけ、控えの有無に関わらず知らせる", async () => {
+    await seed();
+    await live();
+    const ran = (status: RunStatus, ago: number, repository = REPOSITORY) =>
+      recordReconcile(
+        { ...env, GITHUB_REPOSITORY: repository } as unknown as Env,
+        NOW - ago * HOUR,
+        NOW,
+        { status, detail: null, apiCalls: 0, issues: null },
+        { forwarded: 0, failed: 0, skipped: 0, more: false },
+      );
+    const unread = async () => (await read("code-a")).repositories[0];
+    expect(await unread()).toMatchObject({ read_at: null, list_unread: false });
+    await ran("failed", 4);
+    await ran("failed", 0, HIDDEN);
+    expect(await unread(), "古い記録と、ほかのリポジトリの記録").toMatchObject({
+      list_unread: false,
+    });
+    await ran("failed", 2, REPOSITORY.toUpperCase());
+    expect(await unread()).toMatchObject({ read_at: null, list_unread: true });
+    await put(REPOSITORY, [listed(1)]);
+    expect(await unread()).toMatchObject({
+      read_at: NOW,
+      list_unread: true,
+      issues: [{ issue: 1 }],
+    });
+    await ran("ok", 1);
+    expect(await unread(), "次の回で読み切れた").toMatchObject({ list_unread: false });
+    for (const status of ["rate-limited", "skipped"] as const) {
+      await env.DB.exec("DELETE FROM reconcile_runs");
+      await ran(status, 0);
+      expect(await unread(), status).toMatchObject({ list_unread: true });
+    }
+  });
+});
+
+describe("Issue の状況の API", () => {
+  beforeAll(prepareConsole);
+  afterEach(async () => {
+    await cleanConsole();
+    await clean();
+  });
 
   it("見直しが止まっている時刻は、今より後だけを返す。項目が無い・読めない控えでも、一覧は出す", async () => {
     await seed();

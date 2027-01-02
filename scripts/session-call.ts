@@ -36,7 +36,8 @@ export function sessionCall(
   };
 }
 
-export type Sent = { ok: boolean; answer: string };
+/** notice: 送った後にすることの知らせ。答えを読む側の邪魔をしないよう、標準エラーに出す */
+export type Sent = { ok: boolean; status: number; answer: string; notice?: string };
 
 export async function sendCall(call: Call | string, ports: Ports): Promise<Sent> {
   if (typeof call === "string") throw new Error(call);
@@ -47,16 +48,16 @@ export async function sendCall(call: Call | string, ports: Ports): Promise<Sent>
     redirect: "error",
   });
   const answer = await response.text();
-  return response.ok
-    ? { ok: true, answer }
-    : { ok: false, answer: `HTTP ${response.status}: ${answer}` };
+  const { ok, status } = response;
+  return { ok, status, answer: ok ? answer : `HTTP ${status}: ${answer}` };
 }
 
 /** コマンドとして流す。断られたら終了コード 1 */
 export async function runCall(name: string, send: () => Promise<Sent>): Promise<void> {
   try {
-    const { ok, answer } = await send();
+    const { ok, answer, notice } = await send();
     (ok ? process.stdout : process.stderr).write(`${answer}\n`);
+    if (notice !== undefined) process.stderr.write(`${notice}\n`);
     process.exitCode = ok ? 0 : 1;
   } catch (error) {
     process.stderr.write(`${name}: ${error instanceof Error ? error.message : String(error)}\n`);

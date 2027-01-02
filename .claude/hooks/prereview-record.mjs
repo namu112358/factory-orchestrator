@@ -8,7 +8,7 @@ import { isMain, readInput } from "./owner-guard.mjs";
 /** ほかのリポジトリのレビュー役（prereview）と分ける。clone の並ぶスレッドでは、同じ名前の定義は片方しか使われない */
 export const AGENT = "factory-prereview";
 /** D1 に写した前の記録と同じ名前で数えるため、役の名前とは分ける */
-const RECORD_NAME = "prereview";
+export const RECORD_NAME = "prereview";
 const VERDICT = /^prereview: verdict=(pass|stop) head=([0-9a-f]{40})$/u;
 
 /**

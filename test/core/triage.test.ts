@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { LABELS } from "../../src/flow/core/labels.ts";
+import { labelFlags, LABELS } from "../../src/flow/core/labels.ts";
 import {
+  assessed,
   autoRefinable,
+  excluded,
   handsOver,
+  heavier,
   inAutoScope,
   needsReview,
   autoPickedRank,
@@ -46,14 +49,28 @@ describe("自動の範囲に入るか（inAutoScope）", () => {
 
 describe("整えの回が実装に回しても人に渡すか（handsOver）", () => {
   it("範囲の外なら渡し、内なら渡さない", () => {
-    assert.equal(handsOver(["risk:severe", "effort:low"]), true);
-    assert.equal(handsOver(["risk:minor", "effort:high"]), true);
-    assert.equal(handsOver(["risk:moderate", "effort:medium"]), false);
+    assert.equal(handsOver(["risk:severe", "effort:low"], "auto"), true);
+    assert.equal(handsOver(["risk:minor", "effort:high"], "auto"), true);
+    assert.equal(handsOver(["risk:moderate", "effort:medium"], "auto"), false);
   });
 
   it("人だけが付ける priority:p0 は、範囲の外でも渡さない", () => {
-    assert.equal(handsOver(["risk:severe", "effort:low", "priority:p0"]), false);
-    assert.equal(handsOver(["risk:severe", "effort:low", "priority:p1"]), true);
+    assert.equal(handsOver(["risk:severe", "effort:low", "priority:p0"], "auto"), false);
+    assert.equal(handsOver(["risk:severe", "effort:low", "priority:p1"], "auto"), true);
+  });
+});
+
+describe("広い段階の上限（handsOver の wide）", () => {
+  it("危険度は risk:severe まで、手間は effort:high まで進め、その先と見立ての無いものは渡す", () => {
+    const passes = (...names: string[]) => !handsOver(names, "wide");
+    assert.equal(passes("risk:severe", "effort:high"), true);
+    assert.equal(passes("risk:critical", "effort:low"), false);
+    assert.equal(passes("risk:minor", "effort:huge"), false);
+    assert.equal(passes("risk:severe"), false);
+  });
+
+  it("リファインメントの枠は、上限を広げても標準の線で分ける", () => {
+    assert.equal(refineLaneOf(["risk:severe", "effort:high"]), "priority");
   });
 });
 
@@ -170,5 +187,34 @@ describe("AI が作った PR に人のレビューを頼むか（needsReview）"
     assert.equal(needsReview([]), false);
     assert.equal(needsReview(["priority:p0"]), false);
     assert.equal(needsReview(["risk:minor", "risk:severe"]), true);
+  });
+});
+
+describe("2 体で実装するかのラベル（pair:use・pair:skip）", () => {
+  const judge = (names: readonly string[]) => ({
+    flags: labelFlags(names),
+    excluded: excluded(names),
+    assessed: assessed(names),
+    autoRefinable: autoRefinable(names),
+    handsOver: [handsOver(names, "auto"), handsOver(names, "wide")],
+    heavier: heavier(names, ["risk:minor", "effort:low"]),
+    lane: refineLaneOf(names),
+    ranks: [queueRank(names, true), queueRank(names, false)],
+    review: needsReview(names),
+  });
+
+  it("付けても外しても、ラベルから決まる判定は変わらない", () => {
+    for (const names of [
+      [],
+      [LABELS.implement, "priority:p1", "risk:moderate", "effort:medium"],
+      [LABELS.refine, "priority:p3"],
+      [LABELS.human, "risk:critical", "effort:high"],
+      [LABELS.answer, LABELS.implement],
+      ["type:epic"],
+    ]) {
+      for (const pair of [["pair:use"], ["pair:skip"], ["pair:use", "pair:skip"]]) {
+        assert.deepEqual(judge([...names, ...pair]), judge(names), [...names, ...pair].join(" "));
+      }
+    }
   });
 });

@@ -1,18 +1,21 @@
 /**
  * 会話で進めた PR（github/core/attended.ts）の決め方。plan.ts が、AI が作った PR と同じに導いたものを、土台との衝突を解く直しだけに
  * 絞る（列への戻し・レビューの起こし直しはしない。中身は会話が進めている）。検査とレビューが通った draft は Ready にする。
- * チェックが付かない・終わらない間は Ready にせず、頭も替えず（会話の次の push が断られる）、長く続けば人に知らせる
+ * チェックが付かない・終わらない間は Ready にせず、頭も替えず（会話の次の push が断られる）、長く続けば人に知らせる。
+ * Ready の後に、落ちた・終わらないチェックが残ったときも同じ
  */
 import { WAIT_DEF } from "../../flow/core/flow.ts";
 import { LABELS, type LabelFlags } from "../../flow/core/labels.ts";
+import { limitMs } from "../../flow/core/limits.ts";
 import { OUTSIDE_DEADLINE_MS } from "../../flow/core/rules.ts";
 import type { Job, Phase, WaitReason } from "../../flow/core/types.ts";
 import { gatesMissing, type ObservedPull } from "../../github/core/observe.ts";
+import { countsAsTold, type Release } from "./end-wait.ts";
 import type { Stake } from "./label-of.ts";
 import { gateTellDue, UNWAIT_GAP_MS } from "./requeue.ts";
 
 /** 会話が最後に動いてから、直しの回に任せるまでの長さ（会話が自分で解いている途中に、同じ衝突を解きに行かない） */
-export const ATTENDED_QUIET_MS = 30 * 60_000;
+export const ATTENDED_QUIET_MS = limitMs("attended-quiet");
 
 /** seenAt: 頭の commit を最初に見た時刻。activeAt: PR を作った・続けた会話が最後に動いた時刻（分からなければ null） */
 export const quietAtOf = (seenAt: number, activeAt: number | null): number =>
@@ -33,13 +36,18 @@ export const handsOff = (f: LabelFlags, pull: ObservedPull | null): boolean =>
 const attendedReady = (phase: Phase, f: LabelFlags, pull: ObservedPull): boolean =>
   phase === "human-driven" && !f.human && pull.attended?.ready === true;
 
-/** draft を Ready にするか。付くはずの門のチェックが欠けている間はしない（会話で進めた PR では、ready がもう見ている） */
-export const readies = (phase: Phase, f: LabelFlags, pull: ObservedPull): boolean =>
-  (phase === "approve-wait" && !gatesMissing(pull)) || attendedReady(phase, f, pull);
+/**
+ * draft を Ready にするか。付くはずの門のチェックが欠けている間はしない（会話で進めた PR では、ready がもう見ている）。AFK の間に
+ * 衝突したまま置く PR も、衝突が解けるまでしない（マージできない PR を、見てよいものとして人に届けない）
+ */
+export const readies = (phase: Phase, f: LabelFlags, pull: ObservedPull): boolean => {
+  const mergeable = !gatesMissing(pull) && !pull.conflict;
+  return (phase === "approve-wait" && mergeable) || attendedReady(phase, f, pull);
+};
 
 type Unwait = { type: "unwait"; issue: number; labelCleared: boolean };
 
-/** Ready にできないまま長く続いた理由。unfinished: 検査かレビューが付かない・終わらない */
+/** 進めないまま長く続いた理由。unfinished: 検査かレビューが付かない・終わらない（Ready の後は、落ちたままも） */
 type StuckReason = { reason: "gate-missing" } | { reason: "expired"; unfinished: true };
 
 type StuckWait = StuckReason & {
@@ -65,13 +73,7 @@ type Attended = ObservedPull & Required<Pick<ObservedPull, "attended">>;
 type Seen = { issue: number; labels: readonly string[]; pull: ObservedPull | null };
 
 /** 台帳の人待ちの行（plan.ts の WaitRow） */
-type Waits = readonly {
-  reason: WaitReason;
-  since: number;
-  releasedAt: number | null;
-  labelClearedAt: number | null;
-  unfinished?: boolean;
-}[];
+type Waits = readonly (Release & { reason: WaitReason; since: number; unfinished?: boolean })[];
 
 /** 台帳のうち、決めるのに使うもの（plan.ts の Ledger） */
 type Rows = {
@@ -120,7 +122,8 @@ const askedStep = <D extends Step>(d: D, idle: D, pull: Attended, now: number): 
 
 function waitedStep<D extends Step>(d: D, pull: Attended, seen: Seen, waits: Waits): Unwaited<D> {
   const solved = pull.conflict || pull.conflictPending ? null : settledWait(d, waits);
-  if (solved === null) return d;
+  // 起動を待つ間に人が止めると、回の行が無いまま state:working だけが残る
+  if (solved === null) return d.stake === "none" ? { ...d, stake: "ran" } : d;
   const labelCleared = labelGone(solved, seen.labels);
   const unwait: Unwait = { type: "unwait", issue: seen.issue, labelCleared };
   return handedBack({ ...d, ledger: [...d.ledger, unwait] }, seen, waits);
@@ -177,7 +180,7 @@ const sameTell = (w: Waits[number], stuck: StuckReason): boolean =>
  */
 function told(stuck: StuckReason, seenAt: number, { waits, closedAt }: Rows): boolean {
   return waits
-    .filter((w) => sameTell(w, stuck) && w.since > (closedAt ?? -Infinity))
+    .filter((w) => sameTell(w, stuck) && w.since > (closedAt ?? -Infinity) && countsAsTold(w))
     .some((w) => w.releasedAt === null || w.releasedAt >= seenAt);
 }
 
@@ -188,16 +191,17 @@ const headSeenAt = (pull: Attended, { heads, closedAt }: Rows): number | null =>
       h.pr === pull.number && h.sha === pull.headSha && h.firstSeenAt > (closedAt ?? -Infinity),
   )?.firstSeenAt ?? null;
 
-/** Ready にできない理由と、人に知らせる時刻。待つものが無ければ null */
+/** 進めない理由と、人に知らせる時刻。待つものが無ければ null。checksMovedAt は GitHub の時刻（plan.ts の reviewWait と同じ例外） */
 function stuckOn(pull: Attended, seenAt: number): { stuck: StuckReason; due: number } | null {
   if (pull.attended.unfinished === true) {
-    return { stuck: { reason: "expired", unfinished: true }, due: seenAt + OUTSIDE_DEADLINE_MS };
+    const due = Math.max(seenAt, pull.checksMovedAt ?? 0) + OUTSIDE_DEADLINE_MS;
+    return { stuck: { reason: "expired", unfinished: true }, due };
   }
   const due = gateTellDue(pull);
   return due === null ? null : { stuck: { reason: "gate-missing" }, due };
 }
 
-/** チェックを待って Ready にできない PR は、知らせる時刻に見直し、過ぎていれば人待ちにする（next:human では触らない） */
+/** チェックを待って進めない PR は、知らせる時刻に見直し、過ぎていれば人待ちにする（next:human では触らない） */
 function stuckStep<D extends Step>(
   d: Unwaited<D>,
   { pull, seen, rows, now }: Context,
@@ -234,10 +238,11 @@ export function attendedStep<D extends Step>(
   return stuckStep(conflictStep(d, context), context);
 }
 
-/** 土台との衝突だけを直し、ほかは会話に任せる */
+/** 土台との衝突だけを直し、ほかは会話に任せる。AFK の間に置く衝突（conflict-hold.ts）も会話に任せ、AFK が切れる時刻に見直す */
 function conflictStep<D extends Step>(d: D, { pull, seen, rows, now }: Context): Unwaited<D> {
   const { waits } = rows;
   const idle = handedBack(d, seen, waits);
+  if (d.phase === "approve-wait" && pull.conflict) return { ...idle, nextAt: d.nextAt };
   if (LEFT.has(d.phase)) return idle;
   return d.job !== null || d.reissue !== null || restUntil(d) !== null
     ? askedStep(d, idle, pull, now)

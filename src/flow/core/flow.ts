@@ -103,7 +103,7 @@ function flowSchema() {
       waits: uniqueRows(WaitRow, "id"),
       slack: uniqueRows(SlackRow, "id"),
       triage: uniqueRows(TriageRow, "name"),
-      scope: row({ auto: Line, refine: Line }),
+      scope: row({ auto: Line, refine: Line, wide: Line }),
       review: row({ risk: TEXT }),
       afterDeploy: uniqueRows(row({ id: TEXT, meaning: TEXT }), "id"),
     },
@@ -133,14 +133,17 @@ type WaitDef = Narrow<
 >;
 type SlackDef = Narrow<Row<"SlackRow">, { id: HumanReason }>;
 /**
- * リファインメントの枠と並びの順を決めるラベル。人か見立てが付ける。rank は小さいほど先（exclude は null）
+ * リファインメントの枠と並びの順を決めるラベルと、順を持たないラベル（UNRANKED_KINDS）。人か見立てが付ける。rank は小さいほど先
  */
 type TriageDef = Narrow<Row<"TriageRow">, { kind: TriageKind }>;
 /**
  * 危険度と手間の線（triage のラベルの名前。その rank 以下が内）。auto: AI が実装からマージまで進めてよい範囲。
  * refine: 待ちの並びの順で重さを分ける上限（それより重いものは、並びを分けない）。名前で持つのは、rank の並びを直しても線が静かにずれないため
+ * wide: 段階が「広い」（core/auto-stage.ts）のときに、人に聞かずに実装まで進めてよい範囲
  */
-export type ScopeLine = "auto" | "refine";
+export type ScopeLine = "auto" | "refine" | "wide";
+/** 自動で進める上限になる線 */
+export type AutoLine = Exclude<ScopeLine, "refine">;
 type ScopeDef = Readonly<Record<ScopeLine, Readonly<Record<ScopedKind, string>>>>;
 /** AI が作った PR に人のレビューを頼む危険度の線（triage のラベルの名前。その rank 以上が要る） */
 type ReviewDef = Readonly<{ risk: string }>;
@@ -310,12 +313,15 @@ function endErrors(f: Flow, code: CodeLists): string[] {
   ];
 }
 
+/** 順を持たない（rank が null の）kind */
+const UNRANKED_KINDS: readonly TriageKind[] = ["exclude", "pair"];
+
 function triageErrors(f: Flow, labelNames: readonly string[], code: CodeLists): string[] {
   const rows = f.triage.flatMap((t) => [
     ...within(`triage ${t.name} の kind`, [t.kind], code.triageKinds),
-    ...((t.rank === null) === (t.kind === "exclude")
+    ...((t.rank === null) === UNRANKED_KINDS.includes(t.kind)
       ? []
-      : [`triage ${t.name} の rank は、exclude だけ null にする`]),
+      : [`triage ${t.name} の rank は、${UNRANKED_KINDS.join("・")} だけ null にする`]),
     ...(labelNames.includes(t.name) ? [`triage ${t.name} は labels と重なっている`] : []),
   ]);
   return [...rows, ...scopeErrors(f), ...reviewErrors(f)];
@@ -332,12 +338,12 @@ function scopeErrors(f: Flow): string[] {
     return t?.kind === kind ? t.rank : null;
   };
   return SCOPED_KINDS.flatMap((kind) => {
-    const missing = (["auto", "refine"] as const)
+    const missing = (["auto", "refine", "wide"] as const)
       .filter((line) => rankOf(line, kind) === null)
       .map((line) => `scope.${line}.${kind} の ${f.scope[line][kind]} は triage の ${kind} に無い`);
     if (missing.length > 0) return missing;
-    return rankOf("auto", kind)! <= rankOf("refine", kind)!
-      ? []
-      : [`scope.auto.${kind} が scope.refine.${kind} より重い`];
+    return (["refine", "wide"] as const)
+      .filter((line) => rankOf("auto", kind)! > rankOf(line, kind)!)
+      .map((line) => `scope.auto.${kind} が scope.${line}.${kind} より重い`);
   });
 }

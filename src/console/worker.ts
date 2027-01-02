@@ -17,11 +17,12 @@ import { changeLabelInstructions, listLabelInstructions } from "./label-instruct
 import { tryLabels } from "./label-trial-api.ts";
 import { changeLabelSetting, listLabelWrites } from "./label-write-api.ts";
 import { changeLimit, listLimits } from "./limits-api.ts";
-import { changeLocalCi, listLocalCi } from "./local-ci-api.ts";
+import { localCi } from "./local-ci-api.ts";
 import { changeReviewTarget, listReviewTargets } from "./merge-mode-api.ts";
 import { changeMode, listModes } from "./modes-api.ts";
 import { changeOwnLimit, listOwnLimits } from "./own-limits-api.ts";
 import { changeOwnPortOrder, listOwnPortOrders } from "./own-port-order-api.ts";
+import { changePairMode, showPairMode } from "./pair-mode-api.ts";
 import { approvePolicy, revokePolicy } from "./policy-approvals-api.ts";
 import { listPolicies } from "./policy-proposals-api.ts";
 import { changePortOrder, listPortOrders } from "./port-order-api.ts";
@@ -55,6 +56,7 @@ import {
 import { approveSplit } from "./split-approvals-api.ts";
 import { listSplits } from "./splits-api.ts";
 import { showStatus } from "./status-api.ts";
+import { showStorage } from "./storage-api.ts";
 import { showTimeline } from "./timeline-api.ts";
 import { showTrace } from "./trace-api.ts";
 import { changeTrunk, listTrunk } from "./trunk-api.ts";
@@ -300,6 +302,18 @@ const readOnly = (list: Handlers["list"]): Handlers => ({
   methods: [],
 });
 
+/** 一覧と、PUT で 1 つ選ぶだけの設定 */
+const choosable = (
+  list: (env: ConsoleEnv, who: Session, account: string) => Promise<ApiAnswer>,
+  change: (
+    ...at: [...Parameters<typeof list>, given: Parameters<Handlers["write"]>[3]]
+  ) => Promise<ApiAnswer>,
+): Handlers => ({
+  list: (env, at) => list(env, at.who, at.account),
+  write: (_request, env, at, given) => change(env, at.who, at.account, given),
+  methods: ["PUT"],
+});
+
 /** `/api/accounts/<アカウント>/<名前>` の名前ごとの受け手 */
 const RESOURCES: Record<string, Handlers> = {
   ports: {
@@ -317,6 +331,7 @@ const RESOURCES: Record<string, Handlers> = {
     methods: ["PUT"],
   },
   status: readOnly((env, at, now) => showStatus(env, at.who, at.account, now)),
+  storage: readOnly((env, _at, now) => showStorage(env, now)),
   board: readOnly((env, at, now, query) => showBoard(env, at, { query, now })),
   activity: readOnly((env, at, now, query) => showActivity(env, at, { query, now })),
   timeline: readOnly((env, at, _now, query) => showTimeline(env, at, query)),
@@ -354,51 +369,19 @@ const RESOURCES: Record<string, Handlers> = {
     },
     methods: ["PUT", "POST", "DELETE"],
   },
-  "slack-users": {
-    list: (env, at) => listSlackUsers(env, at.who, at.account),
-    write: (_request, env, at, given) => changeSlackUser(env, at.who, at.account, given),
-    methods: ["PUT"],
-  },
-  "slack-channels": {
-    list: (env, at) => listSlackChannels(env, at.who, at.account),
-    write: (_request, env, at, given) => changeSlackChannel(env, at.who, at.account, given),
-    methods: ["PUT"],
-  },
+  "slack-users": choosable(listSlackUsers, changeSlackUser),
+  "slack-channels": choosable(listSlackChannels, changeSlackChannel),
   "slack-tests": {
     list: () => Promise.resolve({ status: 405, body: { error: "使えないメソッドです" } }),
     write: (_request, env, at, given) => testSlack(env, at.who, at.account, given),
     methods: ["POST"],
   },
-  limits: {
-    list: (env, at) => listLimits(env, at.who, at.account),
-    write: (_request, env, at, given) => changeLimit(env, at.who, at.account, given),
-    methods: ["PUT"],
-  },
-  "own-limits": {
-    list: (env, at) => listOwnLimits(env, at.who, at.account),
-    write: (_request, env, at, given) => changeOwnLimit(env, at.who, at.account, given),
-    methods: ["PUT"],
-  },
-  "port-order": {
-    list: (env, at) => listPortOrders(env, at.who, at.account),
-    write: (_request, env, at, given) => changePortOrder(env, at.who, at.account, given),
-    methods: ["PUT"],
-  },
-  "own-port-order": {
-    list: (env, at) => listOwnPortOrders(env, at.who, at.account),
-    write: (_request, env, at, given) => changeOwnPortOrder(env, at.who, at.account, given),
-    methods: ["PUT"],
-  },
-  merge: {
-    list: (env, at) => listReviewTargets(env, at.who, at.account),
-    write: (_request, env, at, given) => changeReviewTarget(env, at.who, at.account, given),
-    methods: ["PUT"],
-  },
-  "local-ci": {
-    list: (env, at) => listLocalCi(env, at.who, at.account),
-    write: (_request, env, at, given) => changeLocalCi(env, at.who, at.account, given),
-    methods: ["PUT"],
-  },
+  limits: choosable(listLimits, changeLimit),
+  "own-limits": choosable(listOwnLimits, changeOwnLimit),
+  "port-order": choosable(listPortOrders, changePortOrder),
+  "own-port-order": choosable(listOwnPortOrders, changeOwnPortOrder),
+  merge: choosable(listReviewTargets, changeReviewTarget),
+  "local-ci": choosable(localCi.list, localCi.change),
   policies: {
     list: (env, at, now) => listPolicies(env, at.who, at.account, now),
     write: (request, env, at, given) => {
@@ -407,11 +390,7 @@ const RESOURCES: Record<string, Handlers> = {
     },
     methods: ["POST", "DELETE"],
   },
-  trunk: {
-    list: (env, at) => listTrunk(env, at.who, at.account),
-    write: (_request, env, at, given) => changeTrunk(env, at.who, at.account, given),
-    methods: ["PUT"],
-  },
+  trunk: choosable(listTrunk, changeTrunk),
   instructions: {
     list: (env, at) => listLabelInstructions(env, at.who, at.account),
     write: (_request, env, at, given) => changeLabelInstructions(env, at.who, at.account, given),
@@ -432,11 +411,7 @@ const RESOURCES: Record<string, Handlers> = {
     write: (_request, env, at, given) => approveSplit(env, at.who, at.account, given),
     methods: ["POST"],
   },
-  labels: {
-    list: (env, at) => listLabelWrites(env, at.who, at.account),
-    write: (_request, env, at, given) => changeLabelSetting(env, at.who, at.account, given),
-    methods: ["PUT"],
-  },
+  labels: choosable(listLabelWrites, changeLabelSetting),
 };
 
 function refuseWrite(request: Request, methods: Handlers["methods"]): ApiAnswer | null {
@@ -517,14 +492,30 @@ async function me(request: Request, env: ConsoleEnv, who: Session): Promise<Resp
   });
 }
 
+/** 全リポジトリに共通の設定なので、アカウントを選ばない。RESOURCES の門（resource）を通らないので、ここで確かめる */
+async function pairMode(
+  request: Request,
+  env: ConsoleEnv,
+  who: Session,
+  d: Deps,
+): Promise<Response> {
+  const answer = await (request.method === "GET"
+    ? showPairMode(env, who)
+    : (refuseWrite(request, ["PUT"]) ??
+      changePairMode(env, who, { body: await readBody(request), now: d.now() })));
+  return json(answer.status, answer.body);
+}
+
 /** アカウントを選ばない道 */
-const OWN: Record<string, (request: Request, env: ConsoleEnv, who: Session) => Promise<Response>> =
-  { "/api/me": me, "/api/apps": apps, "/api/session": logOut };
+const OWN: Record<
+  string,
+  (request: Request, env: ConsoleEnv, who: Session, d: Deps) => Promise<Response>
+> = { "/api/me": me, "/api/apps": apps, "/api/session": logOut, "/api/pair-mode": pairMode };
 
 async function api(request: Request, env: ConsoleEnv, who: Session, d: Deps): Promise<Response> {
   const { pathname } = new URL(request.url);
   const own = Object.hasOwn(OWN, pathname) ? OWN[pathname] : undefined;
-  if (own !== undefined) return own(request, env, who);
+  if (own !== undefined) return own(request, env, who, d);
   const m = /^\/api\/accounts\/([a-z0-9-]+)\/([a-z-]+)$/u.exec(pathname);
   const name = m?.[2] ?? "";
   // constructor など、Object.prototype の名前を受け手として引かない

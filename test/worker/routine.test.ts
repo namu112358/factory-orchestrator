@@ -18,7 +18,7 @@ import {
   ROUTINE_PR_AUTHOR,
   START_DEADLINE_MS,
 } from "../../src/flow/core/rules.ts";
-import { JOBS } from "../../src/flow/core/types.ts";
+import { type Job, JOBS } from "../../src/flow/core/types.ts";
 import { JOB_GUIDES } from "../../src/flow/guides.ts";
 import worker from "../../src/index.ts";
 import { Factory, type Mode } from "./support/factory.ts";
@@ -148,6 +148,81 @@ describe("POST /claim の merge_mode と approval_kinds", () => {
     const response = await claim(f, 4002, 1);
     const expected = { claimed: true, merge_mode, approval_kinds: kinds };
     expect(await response.json()).toMatchObject(expected);
+    await f.settle();
+  });
+});
+
+describe("POST /claim の pair（2 体で実装してよいか）", () => {
+  const setMode = (mode: string) =>
+    env.DB.prepare(
+      "INSERT INTO pair_mode_changes (mode, changed_by, changed_at) VALUES (?, 'boss', 0)",
+    )
+      .bind(mode)
+      .run();
+
+  /** 決まった仕事の回を取らせるオーケストレーターに向けて、/claim を呼ぶ */
+  async function claimJob(job: Job, over: object = {}): Promise<Record<string, unknown>> {
+    const director = { claim: () => Promise.resolve({ claimed: true, job, token: "done-token" }) };
+    const request = new Request("https://worker.example/claim", {
+      method: "POST",
+      headers: bearer(env.ROUTINE_CLAIM_KEY),
+      body: JSON.stringify({ issue: 4002, run: 1 }),
+    });
+    const fake = { ...env, DIRECTOR: { getByName: () => director }, ...over } as unknown as Env;
+    const response = await handleClaim(request, fake);
+    expect(response.status).toBe(200);
+    return response.json();
+  }
+
+  it("行が無い・切・知らない値なら false。いちばん新しい行だけを見て、値を覚えない", async () => {
+    expect(await claimJob("implement")).toMatchObject({ claimed: true, pair: false });
+    for (const [mode, pair] of [
+      ["on", true],
+      ["off", false],
+      ["on", true],
+      ["both", false],
+    ] as const) {
+      await setMode(mode);
+      expect(await claimJob("implement"), mode).toMatchObject({ claimed: true, pair });
+    }
+  });
+
+  it("入なら、どのリポジトリの implement の回でも true。ほかの仕事では false", async () => {
+    await setMode("on");
+    for (const GITHUB_REPOSITORY of ["acme/one", "other/two"]) {
+      for (const job of JOBS) {
+        const answer = await claimJob(job, { GITHUB_REPOSITORY });
+        expect(answer, `${GITHUB_REPOSITORY} ${job}`).toMatchObject({
+          job,
+          pair: job === "implement",
+        });
+      }
+    }
+  });
+
+  it("入にしても、読めなくても、pair のほかの答えは変わらない", async () => {
+    const { pair: off, ...before } = await claimJob("implement");
+    await setMode("on");
+    const { pair: on, ...after } = await claimJob("implement");
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    await env.DB.exec("ALTER TABLE pair_mode_changes RENAME TO pair_mode_later");
+    try {
+      const { pair: unread, ...rest } = await claimJob("implement");
+      expect([off, on, unread]).toEqual([false, true, false]);
+      expect(after).toEqual(before);
+      expect(rest).toEqual(before);
+      expect(errors).toHaveBeenCalledOnce();
+    } finally {
+      await env.DB.exec("ALTER TABLE pair_mode_later RENAME TO pair_mode_changes");
+      vi.restoreAllMocks();
+    }
+  });
+
+  it("オーケストレーターから取った回でも true になり、取れなかった答えには入れない", async () => {
+    await setMode("on");
+    const f = await seed(4002);
+    expect(await (await claim(f, 4002, 1)).json()).toMatchObject({ job: "implement", pair: true });
+    expect(await (await claim(f, 4002, 1)).json()).toEqual({ claimed: false, action: "exit" });
     await f.settle();
   });
 });
@@ -327,6 +402,7 @@ describe("POST /claim の呼び直し", () => {
     const again = await (await asSession("session-a")).json<Claimed>();
     expect(again).toMatchObject({ claimed: true, action: "work", job: "implement" });
     expect(again.token, "合言葉はハッシュしか持たないので、出し直す").not.toBe(first.token);
+    expect(MAX_RECLAIMS).toBe(5);
     for (let i = 1; i < MAX_RECLAIMS; i++) {
       expect(await (await asSession("session-a")).json()).toMatchObject({ claimed: true });
     }

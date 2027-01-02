@@ -1,3 +1,4 @@
+import { recordD1Size } from "./d1/d1-size.ts";
 import { readRowids } from "./d1/d1-usage.ts";
 import { handleAccountResume } from "./dispatch/account-resume.ts";
 import { handleAskClaim, handleAskDone, handleAskFile } from "./dispatch/ask-endpoints.ts";
@@ -275,6 +276,14 @@ async function runHourly(
   await record(result);
 }
 
+/** D1 は全部のリポジトリで 1 つなので、リポジトリごとの繰り返しの外で 1 回だけ呼ぶ */
+async function keepD1Size(env: Env): Promise<void> {
+  await recordD1Size(env.DB, Date.now()).catch((error: unknown) => {
+    console.error("D1 の大きさを残せませんでした", error);
+    reportCaughtError(error, "scheduled");
+  });
+}
+
 /** 毎時の仕事の終わりの見張り */
 async function runWatches(scoped: Env, now: number): Promise<void> {
   await Promise.all([
@@ -328,7 +337,7 @@ export default withCoverage({
   },
 
   /**
-   * 毎時: 表ごとの rowid の最大を読み（1 日の書き込みの見積もりの目印。src/d1/d1-usage.ts）、対象のリポジトリごとに、
+   * 毎時: 表ごとの rowid の最大（1 日の書き込みの見積もりの目印。src/d1/d1-usage.ts）と D1 の大きさを読み、対象のリポジトリごとに、
    * 渡し直し・突き合わせ・人待ちのまとめを回す（runHourly）。1 つのリポジトリで落ちても、ほかのリポジトリは続ける。終わりに、配った後に
    * 失敗が増えていないかを見る（src/reconcile/deploy-watch.ts）
    */
@@ -341,6 +350,7 @@ export default withCoverage({
       reportCaughtError(error, "scheduled");
       return null;
     });
+    await keepD1Size(env);
     // 管理画面の Worker が読む、口を暗号にする公開鍵と、この Worker の様子。置けなくても、毎時の仕事は続ける
     await publishToConsole(placed, fetch, controller.scheduledTime).catch((error: unknown) => {
       console.error("管理画面に渡す公開鍵と様子を置けませんでした", error);
