@@ -170,11 +170,11 @@
    - どちらでもなければ、本文を整えて `refined-interactive`（人へ引き継ぐ）。
 5. それ以外（人の判断が残る・小さい変更に収まらないが分けない）は、`blocked` で質問を残すか、`refined-interactive` で終えます。迷ったら `refined-interactive` にします（AI に任せる側に倒さない）。危険度か手間が重いことだけでは、`auto_scope` 以下なら迷いに数えません。
 
-決めた理由は、リファインメントの後の本文の「触るファイルの見積もり」の後に、1 行で書きます（例: 「`.github/workflows/` に触るので、対話するセッションで進める」）。`refined-interactive` のときは、同じ理由を Issue のコメントにも書きます（次の節）。
+決めた理由は、リファインメントの後の本文の「触るファイルの見積もり」の後に、1 行で書きます（例: 「`.github/workflows/` に触るので、対話するセッションで進める」）。`refined-interactive` のときは（「調査に回す」を除く）、同じ理由を Issue のコメントにも書きます（次の節）。
 
 ### 人が進めるときのコメント
 
-`refined-interactive` で終えるときは、`/done` を呼ぶ前に、次の形のコメントを 1 つ書きます（質問のコメントと同じく `gh api -X POST "repos/{owner}/{repo}/issues/$ISSUE/comments" -F "body=@/tmp/interactive.md"`）。Issue を開いた人が、なぜ自動にしなかったかと、次に何をすればよいかが分かるようにするためです。
+`refined-interactive` で終えるときは（「調査に回す」を除く）、`/done` を呼ぶ前に、次の形のコメントを 1 つ書きます（質問のコメントと同じく `gh api -X POST "repos/{owner}/{repo}/issues/$ISSUE/comments" -F "body=@/tmp/interactive.md"`）。Issue を開いた人が、なぜ自動にしなかったかと、次に何をすればよいかが分かるようにするためです。
 
 ```markdown
 リファインメントを終え、**人と対話するセッションで進める**（`next:human`）としました。
@@ -360,4 +360,4 @@ curl -sS -X POST "$DONE_URL" \
 
 ### オーケストレーターがすること
 
-`refined` を受けると、オーケストレーターは `next:implement` を写し、Issue を実装の待ちに入れます（着手の合図がそろう）。見立てが自動で進める上限より重ければ、`refined-interactive` と同じに扱います（`priority:p0` の付いた Issue を除く）。`refined-interactive` を受けると、`next:human` を写し、人の番にします（オーケストレーターは起動しない）。`blocked` を受けると、人の番にして `state:needs-answer` を写します。人が質問に答えて `state:needs-answer` を外すと、もう一度リファインメントの待ちに入ります。
+`refined` を受けると、オーケストレーターは `next:implement` を写し、Issue を実装の待ちに入れます（着手の合図がそろう）。見立てが自動で進める上限より重ければ、`refined-interactive` と同じに扱います（`priority:p0` の付いた Issue を除く）。`refined-interactive` を受けると、`next:human` を写し、人の番にします（オーケストレーターは起動しない。`research: true` を付けたときは「調査に回す」のとおり）。`blocked` を受けると、人の番にして `state:needs-answer` を写します。人が質問に答えて `state:needs-answer` を外すと、もう一度リファインメントの待ちに入ります。

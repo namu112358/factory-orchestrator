@@ -16,7 +16,7 @@ export function researchAskOf(
   limits: Limits,
 ): "research" | "human" | "drop" {
   const f = labelFlags(seen.labels);
-  const decided = [f.research, f.refine, f.implement, f.human].some(Boolean);
-  if (decided || !seen.open || seen.pull !== null) return "drop";
+  const moot = [f.research, f.refine, f.implement, f.human, !seen.open, seen.pull !== null];
+  if (moot.some(Boolean)) return "drop";
   return canAutoResearch(limits) ? "research" : "human";
 }
