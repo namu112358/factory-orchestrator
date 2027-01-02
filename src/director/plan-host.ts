@@ -2,11 +2,12 @@ import type { RunEndKind } from "../d1/core/runs.ts";
 import type { FireWork } from "../dispatch/core/fire-budget.ts";
 import type { Limits } from "../dispatch/core/ports.ts";
 import type { OwnerStore } from "../dispatch/owner-store.ts";
+import type { AfkView } from "../flow/core/afk.ts";
 import type { Action, HumanReason, Turn, Work } from "../flow/core/types.ts";
 import type { ObservedRead, WriterAnswer } from "../github/observe.ts";
 import type { PullLedger } from "../github/pull-ledger.ts";
 import type { Naming } from "../repository/core/naming.ts";
-import type { AfkNow } from "./core/conflict-hold.ts";
+import type { AfkSpan } from "./afk-store.ts";
 import type { Question } from "./core/plan-ledger.ts";
 import type { RemakeStore } from "./remake-store.ts";
 
@@ -108,7 +109,9 @@ export type PlanHost = {
    * その Issue に効いている AFK（見直しの前に D1 から読んだ控えで決める）。効かなければ null。assignees は、台帳に写す前の、今読んだ
    * 担当者（無ければ台帳のもの）
    */
-  afk(issue: number, now: number, assignees?: readonly string[]): AfkNow | null;
+  afk(issue: number, now: number, assignees?: readonly string[]): AfkSpan | null;
+  /** 今 AFK の人の全員（同じ控えで決める） */
+  away(now: number): readonly AfkView[];
   pulls(): PullLedger;
   /** その Issue で前に使った回の番号のいちばん大きいもの（台帳を作るとき、起動する回をこれより上にする） */
   runFloor(issue: number): number;

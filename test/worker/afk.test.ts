@@ -7,14 +7,17 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { Director } from "../../src/director/director.ts";
 import { testAppPem } from "./support/app-key.ts";
-import { deliver } from "./support/attended.ts";
+import { awaitMarkOf, deliver } from "./support/attended.ts";
 import { Factory } from "./support/factory.ts";
 import { HOUR, MIN } from "./support/inputs.ts";
 import { approvable, checks, fires, GO, label, PR, pullOf, SHA } from "./support/plan-flow.ts";
-import { leave, startEachTestClean } from "./support/records.ts";
+import { count, leave, startEachTestClean } from "./support/records.ts";
 
 const ISSUE = 23041;
 const OTHER = 23042;
+/** PR が Approve を待つ Issue */
+const HELD = 23051;
+const APP = 12345;
 
 startEachTestClean();
 
@@ -47,6 +50,17 @@ async function assigned(f: Factory, issue: number, logins: string[]): Promise<vo
     people: { ...people, at: f.now },
   });
 }
+
+function answer(f: Factory, conclusion: string, app = APP): void {
+  checks(f, SHA(HELD), "success");
+  const named = { name: "merge-approval", status: "completed", conclusion, app: { id: app } };
+  f.github.checks.get(SHA(HELD))!.push(named);
+}
+
+const approved = (f: Factory) => {
+  answer(f, "success");
+  return runInDurableObject(f.stub, (d: Director) => d.draftCheck({ approved: PR(HELD) }));
+};
 
 /** アラームの見直しの前に読んだ控えで決めた答え */
 const applies = (f: Factory, issue: number) =>
@@ -102,9 +116,6 @@ describe("見直しの前に読む控え", () => {
 });
 
 describe("AFK の間に、土台と衝突した PR", () => {
-  const APP = 12345;
-  const HELD = 23051;
-
   /** Approve 待ちの PR が、チェックの通ったまま土台と衝突した。答えは merge-approval の結論と、書いた App */
   async function conflicted(f: Factory, { approval = "neutral", app = APP, draft = false } = {}) {
     f.extraVars = { GITHUB_APP_ID: String(APP), GITHUB_APP_PRIVATE_KEY: await testAppPem() };
@@ -127,12 +138,6 @@ describe("AFK の間に、土台と衝突した PR", () => {
     }
     await conflicted(f);
     return f;
-  }
-
-  function answer(f: Factory, conclusion: string, app = APP): void {
-    checks(f, SHA(HELD), "success");
-    const named = { name: "merge-approval", status: "completed", conclusion, app: { id: app } };
-    f.github.checks.get(SHA(HELD))!.push(named);
   }
 
   /** 実装の回を除いた起動の数 */
@@ -193,10 +198,6 @@ describe("AFK の間に、土台と衝突した PR", () => {
   });
 
   it("置いている間に Approve されるか、担当者が替わると、突き合わせを待たずに直す", async () => {
-    const approved = (f: Factory) => {
-      answer(f, "success");
-      return runInDurableObject(f.stub, (d: Director) => d.draftCheck({ approved: PR(HELD) }));
-    };
     const handed = (f: Factory) => assigned(f, HELD, ["dev-b"]);
     for (const change of [approved, handed]) {
       await env.DB.exec("DELETE FROM afk");
@@ -210,6 +211,99 @@ describe("AFK の間に、土台と衝突した PR", () => {
       await f.settle();
       expect(asked(f), change.name).toBe(1);
     }
+  });
+});
+
+describe("AFK の間に Approve を待っていた PR の印", () => {
+  /** HELD の PR が、衝突せずに Approve を待っている。担当者は dev-a */
+  async function waiting(): Promise<Factory> {
+    const f = await Factory.create("live");
+    f.extraVars = { GITHUB_APP_ID: String(APP), GITHUB_APP_PRIVATE_KEY: await testAppPem() };
+    f.github.issueAssignees.set(HELD, ["dev-a"]);
+    await approvable(f, HELD);
+    answer(f, "neutral");
+    await deliver(f, pullOf(f, HELD)!);
+    await f.settle();
+    return f;
+  }
+
+  const markOf = (f: Factory) => awaitMarkOf(f, PR(HELD));
+
+  const review = async (f: Factory) => {
+    await label(f, HELD, [...f.github.labelsOf(HELD)]);
+    await f.settle();
+  };
+
+  /** dev-a が離れ、関係のない Issue の出来事でアラームが動いた */
+  async function away(f: Factory, until: number | null = null): Promise<number> {
+    await f.advance(MIN);
+    const since = f.now;
+    await leave("dev-a", since, until);
+    await begin(f, OTHER, ["dev-b"]);
+    return since;
+  }
+
+  const started = () =>
+    count("SELECT COUNT(*) AS n FROM plan_shadow WHERE issue = ? AND cause = 'afk-started'", HELD);
+
+  it("離れる前から待っていた PR を、始まりを最初に見たアラームで 1 回だけ見直し、印を付ける", async () => {
+    const f = await waiting();
+    await review(f);
+    expect(await markOf(f), "だれも離れていない").toBeNull();
+    const since = await away(f);
+    expect([await markOf(f), await started()]).toEqual([since, 1]);
+
+    await f.advance(MIN);
+    await begin(f, ISSUE, ["dev-b"]);
+    expect(await started(), "同じ AFK では積み直さない").toBe(1);
+  });
+
+  it("担当者が残っている PR は、始まりで見直さない", async () => {
+    const f = await waiting();
+    await assigned(f, HELD, ["dev-a", "dev-b"]);
+    await f.settle();
+    await away(f);
+    expect([await markOf(f), await started()]).toEqual([null, 0]);
+  });
+
+  it("予定の時刻で切れ、D1 を読めず、次の AFK で行が上書きされても、印が残る", async () => {
+    const f = await waiting();
+    const since = await away(f, f.now + 30 * MIN);
+    await f.advance(HOUR);
+    await review(f);
+    expect(await markOf(f), "時刻で切れた").toBe(since);
+    await withoutTable(() => review(f));
+    expect(await markOf(f), "読めない").toBe(since);
+
+    await env.DB.exec("DELETE FROM afk");
+    await leave("dev-a", f.now);
+    await review(f);
+    expect(await markOf(f), "次の AFK").toBe(since);
+  });
+
+  it("同じ AFK の間に、落ちるか Approve されたら、突き合わせを待たずに外す", async () => {
+    const broken = async (f: Factory) => {
+      checks(f, SHA(HELD), "failure");
+      await review(f);
+    };
+    for (const change of [broken, approved]) {
+      await env.DB.exec("DELETE FROM afk");
+      const f = await waiting();
+      expect(await away(f)).toBe(await markOf(f));
+      await change(f);
+      await f.advance(2 * MIN);
+      await f.settle();
+      expect(await markOf(f), change.name).toBeNull();
+    }
+  });
+
+  it("AFK が終わった後でも、閉じたら、見直しを待たずに外す", async () => {
+    const f = await waiting();
+    const since = await away(f, f.now + 30 * MIN);
+    await f.advance(HOUR);
+    expect(await markOf(f)).toBe(since);
+    await deliver(f, Object.assign(pullOf(f, HELD)!, { state: "closed" }), "closed");
+    expect(await markOf(f)).toBeNull();
   });
 });
 

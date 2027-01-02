@@ -19,7 +19,7 @@ import {
 import type { PrFact } from "../../src/github/core/pulls.ts";
 import { forgetReadTokens } from "../../src/github/read-token.ts";
 import { testAppPem } from "./support/app-key.ts";
-import { deliver, opened, REF } from "./support/attended.ts";
+import { awaitMarkOf, deliver, opened, REF } from "./support/attended.ts";
 import { Factory } from "./support/factory.ts";
 import { FAKE_REPOSITORY, type FakePull } from "./support/fake-github.ts";
 import { approvable, checks, fires, poke, SHA, start } from "./support/plan-flow.ts";
@@ -270,11 +270,14 @@ describe("担当者が離れている間（AFK）に、会話で進めた PR が
     expect(fires(f, 7502)).toHaveLength(1);
   });
 
-  it("検査を読めなければ、今までどおり直す", async () => {
+  it("検査を読めなければ、今までどおり直す。Approve を待っていた印は替えない", async () => {
     const { f } = await held(7503);
+    const mark = await awaitMarkOf(f, 7503);
+    expect(mark).not.toBeNull();
     f.github.statusesAnswer = { status: 500, message: "Server Error" };
     await baseMoves(f);
     expect(fires(f, 7503)).toHaveLength(1);
+    expect(await awaitMarkOf(f, 7503)).toBe(mark);
   });
 
   /** 受け口が読み取った、チェックかレビューの事実 */

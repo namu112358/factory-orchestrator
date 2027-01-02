@@ -1,4 +1,5 @@
 /** 会話で進めた PR（Issue のブランチでない、App が作った PR）を、偽の GitHub と受け口に置く。値はすべて作り物 */
+import { runInDurableObject } from "cloudflare:test";
 import { expect } from "vitest";
 
 import { ROUTINE_PR_AUTHOR } from "../../../src/flow/core/rules.ts";
@@ -58,3 +59,11 @@ export async function opened(
   await deliver(f, pull);
   return pull;
 }
+
+/** PR の台帳に残る、AFK の間に Approve を待っていた印 */
+export const awaitMarkOf = (f: Factory, pr: number) =>
+  runInDurableObject(f.stub, (_director, state) =>
+    state.storage.sql
+      .exec<{ afk_since: number | null }>("SELECT afk_since FROM pulls WHERE pr = ?", pr)
+      .one(),
+  ).then((row) => row.afk_since);

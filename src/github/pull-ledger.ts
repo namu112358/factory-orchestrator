@@ -87,6 +87,8 @@ export function initPullTables(sql: Pick<SqlStorage, "exec">): void {
 // 覚え、同じ頭では読み直さない）
 // pulls.base_ref: 向き先のブランチ（直しの回の /claim に返す。無い行は NULL）・base_at: それがいつの姿か（出来事の updated_at か、
 // 見直しの読み始め）。見直しは at を進めないので、後から届いた古い出来事を見分けるのに、at と別に持つ
+// pulls.afk_since: 持ち主が離れている間（AFK）に Approve だけを待っていた印（その AFK の始まり。無ければ NULL）。D1 の afk は次の
+// AFK で上書きされ、読めないこともあるので、戻った後に入れる順を決める PR を、ここに残す（src/director/core/conflict-hold.ts）
 export function addPullColumns(
   addColumn: (table: string, column: string, type: string) => void,
 ): void {
@@ -97,6 +99,7 @@ export function addPullColumns(
   addColumn("pulls", "touch_sha", "TEXT");
   addColumn("pulls", "base_ref", "TEXT");
   addColumn("pulls", "base_at", "INTEGER");
+  addColumn("pulls", "afk_since", "INTEGER");
 }
 
 /** 閉じた（マージも）と知っている PR か。知らない PR は false */
@@ -200,7 +203,8 @@ export class PullLedger {
              author = COALESCE(excluded.author, pulls.author),
              draft = COALESCE(excluded.draft, pulls.draft),
              base_ref = CASE WHEN ${NEWER_BASE} THEN excluded.base_ref ELSE pulls.base_ref END,
-             base_at = CASE WHEN ${NEWER_BASE} THEN excluded.base_at ELSE pulls.base_at END`,
+             base_at = CASE WHEN ${NEWER_BASE} THEN excluded.base_at ELSE pulls.base_at END,
+             afk_since = CASE WHEN excluded.open = 1 THEN pulls.afk_since END`,
         fact.pr,
         issue,
         fact.headSha,
@@ -225,6 +229,24 @@ export class PullLedger {
       pr,
       at,
       at,
+    );
+  }
+
+  /** AFK の間に Approve だけを待っていた印（その AFK の始まり。無ければ null） */
+  awaitMark(pr: number): number | null {
+    return (
+      this.sql
+        .exec<{ afk_since: number | null }>("SELECT afk_since FROM pulls WHERE pr = ?", pr)
+        .toArray()[0]?.afk_since ?? null
+    );
+  }
+
+  /** 見直しが読む間に閉じた PR には付けない（外すのはいつでも） */
+  markAwaiting(pr: number, since: number | null): void {
+    this.sql.exec(
+      "UPDATE pulls SET afk_since = CASE WHEN open = 1 THEN ? END WHERE pr = ?",
+      since,
+      pr,
     );
   }
 
@@ -300,6 +322,14 @@ export class PullLedger {
       )
       .toArray()
       .map((r) => r.pr);
+  }
+
+  /** 開いている PR を見直す番号（Issue のブランチの PR なら Issue、author の会話で進めた PR なら PR） */
+  openTargets(author: string): number[] {
+    const issues = this.sql.exec<{ issue: number }>(
+      "SELECT DISTINCT issue FROM pulls WHERE open = 1 AND issue IS NOT NULL ORDER BY issue",
+    );
+    return [...issues.toArray().map((r) => r.issue), ...this.unboundPulls(author)];
   }
 
   /** unboundPulls のうち、この PR が draft か */
