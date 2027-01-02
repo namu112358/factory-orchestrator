@@ -2,9 +2,11 @@
  * 分けた PR がマージされた後、残りの実装を人に聞かずに続ける扱い（docs/design/director.md の「分けた PR の残り」）。
  * 続けてよいかの場合ごとの判定は test/core/continue.test.ts が確かめる
  */
+import { runInDurableObject } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import autoContinues from "../../queries/auto-continues.sql?raw";
+import type { Director } from "../../src/director/director.ts";
 import { Factory } from "./support/factory.ts";
 import { iso } from "./support/inputs.ts";
 import { checks, fires, GO, label, poke, SHA } from "./support/plan-flow.ts";
@@ -233,6 +235,23 @@ describe("続けずに人を待つ", () => {
     await label(f, 21_910, [...GO, "risk:critical", "effort:low"]);
     await f.settle();
     await expectHeld(f, 21_910, "too-heavy", 1);
+  });
+
+  it("続きの回が、取られる前に PR の作り直しで引き上げられた後も、見立てが重くなったら人を待つ", async () => {
+    const f = await created(21_914);
+    await built(f, 21_914, 1, { remaining: left("B") });
+    await merged(f, 21_914);
+    expect(fires(f, 21_914)).toHaveLength(2);
+    const pr = 900;
+    const source = { pr, branch: "someone/work", base: "main", sha: "h900", issues: [21_914] };
+    await runInDurableObject(f.stub, (d: Director) => d.beginRemake(source));
+    await label(f, 21_914, [...GO, "risk:critical", "effort:low"]);
+    await runInDurableObject(f.stub, async (d: Director) => {
+      await d.moveRemake(pr, { stage: "reopening" });
+      await d.moveRemake(pr, { stage: "reopened" });
+    });
+    await f.settle();
+    await expectHeld(f, 21_914, "too-heavy", 2);
   });
 
   it("残りを送らなかった回は今までどおり。理由のコメントは書かない", async () => {

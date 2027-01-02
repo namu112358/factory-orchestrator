@@ -229,7 +229,7 @@ describe("Epic の進みと親", () => {
   const children = { total: 5, completed: 2 };
   const epic = issueOf({ issue: 2, title: "目的", labels: ["type:epic"], children });
   const child = (over: Partial<SnapshotIssue>) => issueOf({ parent: 2, ...over });
-  const shown = { issue: 2, title: "目的", ...children };
+  const shown = { issue: 2, title: "目的", ...children, stage: "clear", waits: [] };
   const done: Review = { phase: "done", wait: null, at: 60 };
 
   it("自動に回っていない Epic も返し、列に入らない子だけを「これから」に数える", () => {
@@ -279,10 +279,29 @@ describe("Epic の進みと親", () => {
     ];
     const given: Given = { pulls: [[1, 9]], merged: [pullOf()] };
     assert.deepEqual(board(issues, given).blocks, [
-      { issue: 7, title: null, waiting: [1, 3] },
-      { issue: 1, title: "題", waiting: [3] },
+      { issue: 7, title: null, waiting: [1, 3], place: null, state: null, todo: null },
+      { issue: 1, title: "題", waiting: [3], place: null, state: "マージ済み", todo: null },
     ]);
     const closed = board(issues, { ...given, reviews: [done] });
     assert.deepEqual([closed.blocks, closed.unknown], [[], []]);
+  });
+
+  it("詰まりに、自動に回っていないものも含めて、今の段階とすることを添える", () => {
+    const issues = [
+      issueOf({ phase: "human-wait", wait: "answer" }),
+      issueOf({ issue: 3, phase: "human-driven", labels: ["next:human"] }),
+      issueOf({ issue: 4, blockers: { count: 2, issues: [1, 3] } }),
+    ];
+    const found = board(issues).blocks.map(({ issue, place, todo }) => [issue, place, todo]);
+    assert.deepEqual(found.slice(0, 1), [[1, "person", WAIT_DEF.answer.todo]]);
+    assert.deepEqual([found[1]?.[1], typeof found[1]?.[2]], ["manual", "string"]);
+  });
+
+  it("マージした直後の子は、目的が止まっているかの判定に使わない", () => {
+    const merging = child({ phase: "review-wait" });
+    const answer = child({ issue: 3, phase: "human-wait", wait: "answer" });
+    const stageOf = (given: Given) => board([epic, merging, answer], given).epics[0]?.stage;
+    assert.equal(stageOf({}), "clear");
+    assert.equal(stageOf({ pulls: [[1, 9]], merged: [pullOf()] }), "stuck");
   });
 });

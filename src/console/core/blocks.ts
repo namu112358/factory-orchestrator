@@ -35,7 +35,7 @@ function waitingFor(blocker: number, waiters: ReadonlyMap<number, readonly numbe
 }
 
 /** 前の版の控え・読めなかった・別のリポジトリにある、のどれでも、番号の分からない前提がある */
-const isUnknown = ({ blockers }: SnapshotIssue): boolean =>
+export const isUnknown = ({ blockers }: Pick<SnapshotIssue, "blockers">): boolean =>
   blockers === null || blockers.issues === null || blockers.issues.length < blockers.count;
 
 /** open: 開いている Issue。closed: 控えの後に閉じたと分かった Issue（控えに無いだけの番号は、開いているものとする） */

@@ -100,21 +100,28 @@ describe("形の合わない答え（欄ごとに読む）", () => {
 });
 
 describe("選んだ PR の行（pickPull）", () => {
-  it("選んだ PR の行は、draft・頭の commit・閉じた時刻を持つ。閉じた時刻は、開いていれば null、closed_at が無ければ merged_at", () => {
+  it("選んだ PR の行は、draft・頭の commit・向き先・閉じた時刻を持つ。閉じた時刻は、開いていれば null、closed_at が無ければ merged_at", () => {
     const mergedAt = "2026-12-16T00:00:00Z";
     assert.deepEqual(pickPull([pr(10, "claude/issue-7", { closed_at: mergedAt })], 7), {
       number: 10,
       state: "open",
       draft: true,
       headSha: "sha10",
+      baseRef: null,
       closedAt: null,
     });
-    const merged = pr(11, "claude/issue-7", { state: "closed", draft: false, merged_at: mergedAt });
+    const merged = pr(11, "claude/issue-7", {
+      state: "closed",
+      draft: false,
+      merged_at: mergedAt,
+      base: { ref: "lower", repo },
+    });
     assert.deepEqual(pickPull([merged], 7), {
       number: 11,
       state: "merged",
       draft: false,
       headSha: "sha11",
+      baseRef: "lower",
       closedAt: Date.parse(mergedAt),
     });
     const closedAt = "2026-12-17T00:00:00Z";

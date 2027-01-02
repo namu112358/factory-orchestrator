@@ -1,5 +1,5 @@
 import type { Observed, PullRow } from "./core/observe.ts";
-import { ReadError } from "./read-error.ts";
+import { ReadError } from "./read-rows.ts";
 import type { RepositoryClient as Reader } from "./repository-client.ts";
 
 /**
@@ -23,12 +23,15 @@ async function readCodeowners(
   }
 }
 
-/** paths があり、開いた PR が無いときだけ読み、今の姿に足す */
+/** codeownersPaths: 分けた PR の残りを続けるかを決めうる見直しなら、CODEOWNERS を探す置き場（見つかるまで 1 つ 1 回読む） */
+export type CodeownersFrom = { codeownersPaths?: readonly string[] | undefined };
+
+/** codeownersPaths があり、開いた PR が無いときだけ読み、今の姿に足す */
 export async function noteCodeowners(
   observed: Observed,
-  want: { row: PullRow | null; paths: readonly string[] | undefined; ref: string },
+  want: CodeownersFrom & { row: PullRow | null; ref: string },
   reader: Reader,
 ): Promise<void> {
-  if (want.paths === undefined || want.row?.state === "open") return;
-  observed.codeowners = await readCodeowners(want.paths, want.ref, reader);
+  if (want.codeownersPaths === undefined || want.row?.state === "open") return;
+  observed.codeowners = await readCodeowners(want.codeownersPaths, want.ref, reader);
 }

@@ -49,7 +49,7 @@ import { sendNotices } from "../slack/slack.ts";
 import { AxiomCountStore } from "../telemetry/axiom-counts.ts";
 import type { AxiomCounts } from "../telemetry/core/axiom.ts";
 import { prepareTelemetry, recordCoverage, reportCaughtError } from "../telemetry/coverage.ts";
-import { AfkStore } from "./afk-store.ts";
+import { AfkStore, afkViews } from "./afk-store.ts";
 import { CheckRetries } from "./check-retries.ts";
 import {
   isShadow,
@@ -63,12 +63,12 @@ import {
 } from "./contract.ts";
 import { earliest, nextAlarmAt } from "./core/alarm.ts";
 import { CheckWindows } from "./core/check-windows.ts";
-import type { Remake, RemakeMove, RemakeSource } from "./core/remake.ts";
+import type { JudgedPull, Remake, RemakeMove, RemakeSource } from "./core/remake.ts";
 import { D1WriteError, Outbox } from "./outbox.ts";
 import { knownGates } from "./plan-gates.ts";
 import { ownerSignals } from "./plan-owner.ts";
 import { claimViews, withAssessed } from "./plan-views.ts";
-import { PlanEngine, type PlanView } from "./plan.ts";
+import { PlanEngine, type PlanView, type SweepCount, type SweepList } from "./plan.ts";
 import type { OutboxRecord } from "./records.ts";
 import { RemakeStore } from "./remake-store.ts";
 import { initDirectorSchema } from "./schema.ts";
@@ -138,8 +138,9 @@ export class Director extends DurableObject<Env> {
       nextLabelSeq: (issue) => this.labels.nextLabelSeq(issue),
       owners: () => this.owners,
       fireHold: (issue, work, now) => this.fires.fireHold(issue, work, now),
-      afkApplies: (issue, now) => this.afk.applies(issue, now),
+      ...afkViews(this.afk),
       pulls: () => this.pulls,
+      remakes: () => this.remakes,
       runFloor: (issue) => this.scope.floors.floor(this.sql, issue),
       enterHuman: (issue, why, now) => this.humans.enter(issue, why, now),
       question: (issue, run) => this.claims.question(issue, run),
@@ -174,7 +175,7 @@ export class Director extends DurableObject<Env> {
     this.outbox = Director.outboxOf(this);
     this.axiom = new AxiomCountStore(this.meter.sql);
     this.permissions = new ReviewerPermissions(this.meter.sql);
-    this.remakes = new RemakeStore(this.meter.sql, () => this.planner);
+    this.remakes = new RemakeStore(this.meter.sql, this.planner, this.planner.recall);
     initDirectorSchema(this.sql);
     this.planner.init();
     // 作り直された後の最初の呼び出し（アラームを含む）の前に、見直しの待ちに合うアラームを掛け直す
@@ -243,7 +244,7 @@ export class Director extends DurableObject<Env> {
       now: () => self.now(),
       githubFetch: (input, init) => self.githubFetch(input, init),
       transaction: (fn) => self.ctx.storage.transactionSync(fn),
-      sweep: (issues, now) => self.planner.sweep(issues, now),
+      sweep: (issues, now) => self.planner.sweep(issues, now).swept,
     });
   }
 
@@ -256,10 +257,9 @@ export class Director extends DurableObject<Env> {
       throttleRatio: () => directorThrottleOf(self.scope.env).throttleRatio,
       released: (previous, now) => {
         const mark = throttleRecovery(previous, null, now);
-        if (mark !== null) {
-          self.catchUp.raise(mark);
-          void self.ctx.storage.setAlarm(now);
-        }
+        if (mark === null) return;
+        self.catchUp.raise(mark);
+        void self.ctx.storage.setAlarm(now);
       },
     });
   }
@@ -316,14 +316,13 @@ export class Director extends DurableObject<Env> {
    */
   async receive(delivery: Delivery): Promise<ReceiveResult> {
     await this.scope.refresh(this.now());
-    return this.written((now) => {
-      this.planner.wakeIfRaised(now);
-      return this.receiveSync(delivery, now);
-    });
+    const rejudges = this.planner.mayRejudge(delivery);
+    return this.written((now) => this.receiveSync(delivery, now), rejudges);
   }
 
   /** receive のトランザクションの中身 */
   private receiveSync(delivery: Delivery, now: number): ReceiveResult {
+    this.planner.wakeIfRaised(now);
     if (!this.noteDelivery(delivery, now)) return { duplicate: true, accepted: false };
     const issue = delivery.issue > 0 ? delivery.issue : (delivery.pull?.issue ?? 0);
     const moved = this.planner.moved(delivery, now);
@@ -395,6 +394,11 @@ export class Director extends DurableObject<Env> {
     return promiseOf(() => this.outbox.status());
   }
 
+  /** 書き込みの上限に当たった日の記録（毎時の控えが読む。docs/design/director.md の「上限に当たった履歴」） */
+  limitHits(): Promise<ReturnType<Outbox["limitHits"]>> {
+    return promiseOf(() => this.outbox.limitHits());
+  }
+
   /**
    * 見直しと D1 への書き込みは、別々に例外を受ける（D1 に書けなくても、見直し・起動・期限は止めない）。
    * 見直しが失敗したときだけ、次のアラームを RETRY_MS 後に掛ける。D1 に書けないときは、いちばん近い見直しの時刻と
@@ -442,21 +446,18 @@ export class Director extends DurableObject<Env> {
    * labelGaveUp: ラベルの写しの受け手が書くのをあきらめ、まだ後の写しで書き直していない写し（無ければ null）
    */
   planSnapshot(): Promise<(PlanView & { labelGaveUp: { seq: number; at: number } | null })[]> {
-    return promiseOf(() => {
-      const gaveUp = this.labels.gaveUp();
-      return this.planner.views().map((v) => ({ ...v, labelGaveUp: gaveUp.get(v.issue) ?? null }));
-    });
+    return promiseOf(() => this.labels.withGaveUp(this.planner.views()));
   }
 
   /**
    * 毎時の突き合わせ。台帳に終わっていない回・解いていない人待ちがある Issue と、渡された Issue（開いていて合図のラベルがある）を、
-   * 急がない見直しに積む。積んだ数を返す
+   * 急がない見直しに積む。list（読めた一覧）を渡すと、変わっていない Issue は読み飛ばす
    */
-  async planSweep(issues: readonly number[]): Promise<number> {
+  async planSweep(issues: readonly number[], list?: SweepList): Promise<SweepCount> {
     const now = this.now();
-    const n = this.ctx.storage.transactionSync(() => this.planner.sweep(issues, now));
-    if (n > 0) await this.scheduleAlarm(now, false);
-    return n;
+    const count = this.ctx.storage.transactionSync(() => this.planner.sweep(issues, now, list));
+    if (count.swept > 0) await this.scheduleAlarm(now, false);
+    return count;
   }
 
   /** 毎時の控えに動き出す時刻が無いとき、止まっている間なら書き直す（docs/design/console.md の「見直しが全部止まったこと」） */
@@ -487,7 +488,7 @@ export class Director extends DurableObject<Env> {
       this.fireFlow.sendAgain(owner, now);
       this.planner.wakeNow("account-resumed", now);
       return "resumed";
-    });
+    }, true);
   }
 
   /** 書けない状態から戻ったときの追いつき（`GET /state` の `catchUp`） */
@@ -604,7 +605,7 @@ export class Director extends DurableObject<Env> {
 
   /** 人の名義の PR を作り直す行を、元を閉じる前に書く（docs/design/director.md の「人の名義の PR を作り直す途中」） */
   beginRemake(source: RemakeSource): Promise<Remake> {
-    return this.written((now) => this.remakes.begin(source, now));
+    return this.written((now) => this.remakes.begin(source, now), true);
   }
 
   /** 作り直しの段階を進めるか、終える。進めない段階なら null */
@@ -615,6 +616,11 @@ export class Director extends DurableObject<Env> {
   /** 作り直しの途中の行（読むだけ） */
   remakesUnderway(): Promise<Remake[]> {
     return promiseOf(() => this.remakes.underway());
+  }
+
+  /** この PR が作り直しに関わり、承認なしで通してはいけなければ、元の PR の番号（読むだけ）。無ければ null */
+  remakeHolding(pull: JudgedPull): Promise<number | null> {
+    return promiseOf(() => this.remakes.holding(pull));
   }
 
   /**
@@ -818,8 +824,12 @@ export class Director extends DurableObject<Env> {
     await this.outbox.flush(o);
   }
 
-  /** 今の時刻で 1 つのトランザクションに書き、書いた後の始末（afterWrite）をする */
-  private async written<T>(write: (now: number) => T): Promise<T> {
+  /**
+   * 今の時刻で 1 つのトランザクションに書き、書いた後の始末（afterWrite）をする。
+   * rejudges: 待ちの重なりを判定し直しうる口。起き直した後は AFK の控えが空なので、先に読む
+   */
+  private async written<T>(write: (now: number) => T, rejudges = false): Promise<T> {
+    if (rejudges) await this.afk.load();
     const now = this.now();
     const result = this.ctx.storage.transactionSync(() => write(now));
     await this.afterWrite(now);

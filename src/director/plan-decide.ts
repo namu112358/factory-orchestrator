@@ -338,6 +338,7 @@ export class PlanDecide {
     const pending = addingLeft(parseAdding(head.mode_add), observed.labels);
     const { autoRefine } = this.engine.settings();
     const ownerHold = ownerHoldOf(this.host, issue, observed, now);
+    const afk = this.host.afk(issue, now);
     const { waitingSince, slotless } = waitOf(head, ownerHold, now);
     const held = (first: Plan & { job: Job }) =>
       ownerHold === "unassigned" || overlap.held(first.job) || this.startHeld(first, now);
@@ -347,7 +348,7 @@ export class PlanDecide {
         waitingSince,
         owners,
         limits: planLimits(this.host),
-        options: { adding: pending, autoRefine, slotless, resume },
+        options: { adding: pending, autoRefine, slotless, resume, afk },
         held,
       }),
       Math.max(head.run_floor, 0),

@@ -22,10 +22,11 @@ import { type IssueRow, parseList, type PlanSql } from "./plan-store.ts";
 const remainingIn = (raw: string | null): Remaining | null =>
   raw === null ? null : parseRemaining(JSON.parse(raw));
 
-/** 続けると決めた後、まだ 1 回も起動していない */
+/** 続けると決めた後、まだ 1 回も起動していない（引き上げた回は始まっていないので、数えない） */
 function pending(sql: PlanSql, { issue, continues, closed_at }: IssueRow): boolean {
   if (continues === 0) return false;
-  const started = "SELECT 1 FROM plan_runs WHERE issue = ? AND requested_at > ? LIMIT 1";
+  const started =
+    "SELECT 1 FROM plan_runs WHERE issue = ? AND requested_at > ? AND recalled IS NULL LIMIT 1";
   return sql.exec(started, issue, closed_at ?? -1).toArray().length === 0;
 }
 

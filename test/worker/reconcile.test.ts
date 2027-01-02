@@ -378,7 +378,7 @@ function sweepSpy(f: Factory) {
     planSweep: (issues: readonly number[]) =>
       promiseOf(() => {
         swept.push([...issues]);
-        return issues.length;
+        return { swept: issues.length, skipped: 0 };
       }),
   };
   const workerEnv = {

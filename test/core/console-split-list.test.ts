@@ -39,7 +39,7 @@ const kept = (phase: Phase | null, labels: string[] = HELD, readAt = AT + MIN) =
     blockers: null,
   };
   const snapshot = { autoRefine: false, issues: [issue], stoppedUntil: null, accountRests: [] };
-  return { readAt, snapshot };
+  return { readAt, snapshot: { ...snapshot, limitHits: null } };
 };
 /** ほかの Issue だけが載った控え */
 const closed = (readAt = AT + MIN) => {
