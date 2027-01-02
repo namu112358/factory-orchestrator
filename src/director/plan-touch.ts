@@ -162,13 +162,21 @@ function noteAttendedTouch(
   { outcome, attendedTouch }: ObservedRead,
   released: Released,
 ): void {
-  const { pulls, now } = ledgers;
   if (outcome === "not-found" || attendedTouch?.counted === false) {
-    if (pulls.forgetTouch(pr)) releaseBlocked(ledgers, pr, released);
+    if (ledgers.pulls.forgetTouch(pr)) releaseBlocked(ledgers, pr, released);
     return;
   }
   const files = attendedTouch?.files ?? null;
-  if (files === null) return;
+  if (files !== null) rememberAttended(ledgers, pr, files, released);
+}
+
+function rememberAttended(
+  ledgers: TouchLedgers,
+  pr: number,
+  files: NonNullable<ObservedTouch["files"]>,
+  released: Released,
+): void {
+  const { pulls, now } = ledgers;
   const before = pulls.touchOf(pr);
   const full = readInFull(files.paths);
   pulls.rememberTouch(pr, { ...files, full }, now);
