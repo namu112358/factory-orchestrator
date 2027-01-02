@@ -9,7 +9,9 @@ import { lookupScope } from "../repository/scope.ts";
 import { RunFloors } from "./run-floors.ts";
 
 const SCOPE_NAME_KEY = "scope.name";
-const APPROVAL_CHANGE_KEY = "approval.change";
+
+/** 鍵の無い受け口が取る変更。覚える鍵（`approval.change` など）の頭になるので、名前を変えると、取った変更をもう一度取る */
+export type ChangeKind = "approval" | "start";
 
 /** 台帳の行を読み直す間（動かし方を書き換えてから、オーケストレーターに効くまでの長さ） */
 const RESCOPE_MS = 30_000;
@@ -52,10 +54,11 @@ export class DirectorScope {
   }
 
   /** at（変更の時刻）が、前に取った変更より新しいときだけ取る。鍵の無い受け口が、1 つの変更で何度も積まないため */
-  takeApprovalChange(at: number): boolean {
+  takeChange(kind: ChangeKind, at: number): boolean {
+    const key = `${kind}.change`;
     const { kv } = this.ctx.storage;
-    if ((kv.get<number>(APPROVAL_CHANGE_KEY) ?? 0) >= at) return false;
-    kv.put(APPROVAL_CHANGE_KEY, at);
+    if ((kv.get<number>(key) ?? 0) >= at) return false;
+    kv.put(key, at);
     return true;
   }
 

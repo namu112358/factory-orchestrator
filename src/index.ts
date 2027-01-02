@@ -34,6 +34,7 @@ import { watchJudges } from "./reconcile/judge-watch.ts";
 import { forgetJudgments } from "./reconcile/judgments.ts";
 import { keepPullFacts } from "./reconcile/pull-facts.ts";
 import { recordReconcile, type ReconcileResult, runReconcile } from "./reconcile/reconcile.ts";
+import { handleStarts, handleStartSweep } from "./reconcile/start-sweep.ts";
 import { watchThreadPosts } from "./reconcile/thread-post-watch.ts";
 import { queueKind } from "./repository/core/queues.ts";
 import { scopedRoute } from "./repository/core/registry.ts";
@@ -122,6 +123,7 @@ const ROUTES: Record<string, Route> = {
   "/trial": { method: "POST", handle: (request, env) => handleLabelTrial(request, env) },
   "/policy": { method: "POST", handle: (request, env) => handlePolicyComment(request, env) },
   "/recheck": { method: "POST", handle: (_request, env) => handleRecheck(env) },
+  "/starts": { method: "POST", handle: (_request, env) => handleStarts(env) },
   "/resume": { method: "POST", handle: (request, env) => handleAccountResume(request, env) },
   "/split": { method: "POST", handle: (request, env) => handleSplitApproval(request, env) },
   "/slack": {
@@ -218,6 +220,7 @@ async function handleBatch(batch: MessageBatch<unknown>, env: Env): Promise<void
     return await handleGithubSyncBatch(batch, env, {
       slackPress: (message) => Promise.resolve(handleSlackPress(message)),
       approvalSweep: (message) => handleApprovalSweep(message, env),
+      startSweep: (message) => handleStartSweep(message, env),
     });
   }
   if (kind === "issue-label") return await handleIssueLabelBatch(batch, env);

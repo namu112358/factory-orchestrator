@@ -64,6 +64,7 @@ import {
   runReconcile,
   type ReconcileResult,
 } from "../../../src/reconcile/reconcile.ts";
+import type { StartSweepRequest } from "../../../src/reconcile/start-sweep.ts";
 import { handleOtlpLogs, type OtlpEnv } from "../../../src/telemetry/otlp.ts";
 import { handleState } from "../../../src/telemetry/state.ts";
 import { FakeFire } from "./fake-fire.ts";
@@ -145,6 +146,7 @@ export class Factory {
     | EvidenceCheckRequest
     | ApprovalCheckRequest
     | ApprovalSweepRequest
+    | StartSweepRequest
     | ApprovalRecallRequest
     | ProposalCheckRequest
     | UnblockedRequest
@@ -291,6 +293,7 @@ export class Factory {
             | EvidenceCheckRequest
             | ApprovalCheckRequest
             | ApprovalSweepRequest
+            | StartSweepRequest
             | ApprovalRecallRequest
             | ProposalCheckRequest
             | UnblockedRequest
