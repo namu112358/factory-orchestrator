@@ -72,7 +72,7 @@ import { PlanEngine, type PlanView, type SweepCount, type SweepList } from "./pl
 import type { OutboxRecord } from "./records.ts";
 import { RemakeStore } from "./remake-store.ts";
 import { initDirectorSchema } from "./schema.ts";
-import { DirectorScope } from "./scope.ts";
+import { type ChangeKind, DirectorScope } from "./scope.ts";
 
 /** 記録を D1 に書けなかったとき・アラームの処理が失敗したときに、次のアラームを掛ける間 */
 export const RETRY_MS = 60_000;
@@ -649,9 +649,9 @@ export class Director extends DurableObject<Env> {
     return promiseOf(() => this.permissions.remember(login, writer, this.now()));
   }
 
-  /** 承認の要否が変わる変更を、まだ判定し直していなければ取る（`POST /recheck`） */
-  takeApprovalChange(at: number): Promise<boolean> {
-    return promiseOf(() => this.scope.takeApprovalChange(at));
+  /** 承認の要否が変わる変更（approval。`POST /recheck`）か、自動で始める範囲が広がる変更（start。`POST /starts`）を、まだ取っていなければ取る */
+  takeChange(kind: ChangeKind, at: number): Promise<boolean> {
+    return promiseOf(() => this.scope.takeChange(kind, at));
   }
 
   /** このリポジトリの PR に付くはずの門のチェックの名前（plan-gates.ts） */

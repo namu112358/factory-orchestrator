@@ -132,7 +132,7 @@ async function handleParentKind(message: Message<unknown>, env: Env, d: Deps): P
  * 書き終えないまま時間が過ぎた写しは、次の見直しで送り直す。
  * 結果は、受け取るたびに D1 の github_writes に残す（後回しにした受け取りは残さない）。
  * 同じキューに積まれる Slack の押しは、dispatch が slack を読めない（モジュールの向き）ので、呼ぶ側が `slackPress` で渡す
- * （受けたら true）。開いている PR の承認の要否の判定し直し（reconcile）も、同じ理由で `approvalSweep` で渡す。どちらも、ほかの種類より先に見る。
+ * （受けたら true）。開いている PR の承認の要否の判定し直しと、Issue の見直し（どちらも reconcile）も、同じ理由で `approvalSweep`・`startSweep` で渡す。どれも、ほかの種類より先に見る。
  */
 export async function handleGithubSyncBatch(
   batch: MessageBatch<unknown>,
@@ -149,11 +149,16 @@ export async function handleGithubSyncBatch(
 }
 
 type Taker = (message: Message<unknown>) => Promise<boolean>;
-type Outside = { slackPress?: Taker; approvalSweep?: Taker };
+type Outside = { slackPress?: Taker; approvalSweep?: Taker; startSweep?: Taker };
 
 /** dispatch の読めないモジュールの件を受けたら true */
-const takenOutside = async (message: Message<unknown>, { slackPress, approvalSweep }: Outside) =>
-  (await slackPress?.(message)) === true || (await approvalSweep?.(message)) === true;
+const takenOutside = async (
+  message: Message<unknown>,
+  { slackPress, approvalSweep, startSweep }: Outside,
+) =>
+  (await slackPress?.(message)) === true ||
+  (await approvalSweep?.(message)) === true ||
+  (await startSweep?.(message)) === true;
 
 async function handleLabelSync(
   message: Message<unknown>,

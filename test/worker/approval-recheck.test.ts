@@ -364,7 +364,7 @@ describe("POST /recheck", () => {
 
   it("オーケストレーターを作り直しても、もう積んだ変更と、それより古い変更は取らない", async () => {
     const take = (at: number) =>
-      runInDurableObject(scene.f.stub, (instance: Director) => instance.takeApprovalChange(at));
+      runInDurableObject(scene.f.stub, (instance: Director) => instance.takeChange("approval", at));
     expect(await take(NOW)).toBe(true);
     await scene.f.restart();
     expect(await take(NOW)).toBe(false);

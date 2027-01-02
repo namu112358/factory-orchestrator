@@ -120,7 +120,7 @@ export async function handleRecheck(env: ReconcileEnv): Promise<Response> {
   if (isShadow(env.DIRECTOR_MODE)) return Response.json({ queued: false });
   try {
     const at = await lastChange(env);
-    const queued = at !== null && (await directorOf(env).takeApprovalChange(at));
+    const queued = at !== null && (await directorOf(env).takeChange("approval", at));
     if (queued) await env.GITHUB_SYNC_QUEUE.sendBatch([{ body: SWEEP }]);
     return Response.json({ queued });
   } catch (error) {
