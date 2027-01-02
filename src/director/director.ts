@@ -49,7 +49,7 @@ import { sendNotices } from "../slack/slack.ts";
 import { AxiomCountStore } from "../telemetry/axiom-counts.ts";
 import type { AxiomCounts } from "../telemetry/core/axiom.ts";
 import { prepareTelemetry, recordCoverage, reportCaughtError } from "../telemetry/coverage.ts";
-import { AfkStore } from "./afk-store.ts";
+import { AfkStore, afkViews } from "./afk-store.ts";
 import { CheckRetries } from "./check-retries.ts";
 import {
   isShadow,
@@ -63,7 +63,7 @@ import {
 } from "./contract.ts";
 import { earliest, nextAlarmAt } from "./core/alarm.ts";
 import { CheckWindows } from "./core/check-windows.ts";
-import type { Remake, RemakeMove, RemakeSource } from "./core/remake.ts";
+import type { JudgedPull, Remake, RemakeMove, RemakeSource } from "./core/remake.ts";
 import { D1WriteError, Outbox } from "./outbox.ts";
 import { knownGates } from "./plan-gates.ts";
 import { ownerSignals } from "./plan-owner.ts";
@@ -138,7 +138,7 @@ export class Director extends DurableObject<Env> {
       nextLabelSeq: (issue) => this.labels.nextLabelSeq(issue),
       owners: () => this.owners,
       fireHold: (issue, work, now) => this.fires.fireHold(issue, work, now),
-      afk: (issue, now, assignees) => this.afk.now(issue, now, assignees),
+      ...afkViews(this.afk),
       pulls: () => this.pulls,
       remakes: () => this.remakes,
       runFloor: (issue) => this.scope.floors.floor(this.sql, issue),
@@ -175,7 +175,7 @@ export class Director extends DurableObject<Env> {
     this.outbox = Director.outboxOf(this);
     this.axiom = new AxiomCountStore(this.meter.sql);
     this.permissions = new ReviewerPermissions(this.meter.sql);
-    this.remakes = new RemakeStore(this.meter.sql, this.planner);
+    this.remakes = new RemakeStore(this.meter.sql, this.planner, this.planner.recall);
     initDirectorSchema(this.sql);
     this.planner.init();
     // 作り直された後の最初の呼び出し（アラームを含む）の前に、見直しの待ちに合うアラームを掛け直す
@@ -446,10 +446,7 @@ export class Director extends DurableObject<Env> {
    * labelGaveUp: ラベルの写しの受け手が書くのをあきらめ、まだ後の写しで書き直していない写し（無ければ null）
    */
   planSnapshot(): Promise<(PlanView & { labelGaveUp: { seq: number; at: number } | null })[]> {
-    return promiseOf(() => {
-      const gaveUp = this.labels.gaveUp();
-      return this.planner.views().map((v) => ({ ...v, labelGaveUp: gaveUp.get(v.issue) ?? null }));
-    });
+    return promiseOf(() => this.labels.withGaveUp(this.planner.views()));
   }
 
   /**
@@ -619,6 +616,11 @@ export class Director extends DurableObject<Env> {
   /** 作り直しの途中の行（読むだけ） */
   remakesUnderway(): Promise<Remake[]> {
     return promiseOf(() => this.remakes.underway());
+  }
+
+  /** この PR が作り直しに関わり、承認なしで通してはいけなければ、元の PR の番号（読むだけ）。無ければ null */
+  remakeHolding(pull: JudgedPull): Promise<number | null> {
+    return promiseOf(() => this.remakes.holding(pull));
   }
 
   /**

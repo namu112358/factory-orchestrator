@@ -15,6 +15,7 @@ import {
   touchRecord,
   touchReleased,
 } from "./core/overlap.ts";
+import { reviewLeft } from "./merge-order-store.ts";
 import type { PlanHost } from "./plan-host.ts";
 import { type IssueRow, liveTouches, parseList, type TouchLedgers } from "./plan-store.ts";
 
@@ -136,10 +137,10 @@ function askUnread(sql: PlanSql, issue: number, ask: (issue: number) => void): v
 }
 
 /**
- * 読めない Issue（not-found。消えた・移された）は、動いている側から外す。外さないと、毎時の突き合わせで読み直しても解けず、
- * 重なる待ちが止まり続ける
+ * 読めない Issue（not-found。消えた・移された）と、作り直しの途中に回の終わった Issue は、動いている側から外す。外さないと、
+ * 毎時の突き合わせで読み直しても解けず、重なる待ちが止まり続ける
  */
-function dropTouch(ledgers: TouchLedgers, issue: number, released: Released): void {
+export function dropTouch(ledgers: TouchLedgers, issue: number, released: Released): void {
   const { sql } = ledgers;
   const was = sql
     .exec<{ n: number }>(
@@ -261,11 +262,13 @@ function attendedExpiryAt({ sql, pulls }: Pick<TouchLedgers, "sql" | "pulls">): 
   return times.length === 0 ? null : Math.min(...times);
 }
 
+type Wake = { wakeReleased: (free: readonly number[], now: number) => void };
+
 /** 会話の PR を数える期限が来ていたら、止めている待ちを判定し直す（GitHub は読まない） */
-export function releaseExpired(
+function releaseExpired(
   host: PlanHost,
   { overlapGate }: { overlapGate: boolean },
-  wake: { wakeReleased: (free: readonly number[], now: number) => void },
+  wake: Wake,
 ): void {
   if (!overlapGate) return;
   const ledgers = touchLedgers(host, host.now());
@@ -273,6 +276,16 @@ export function releaseExpired(
   // Issue の番号は 1 からなので、0 を渡して、除く Issue を無しにする
   if (at !== null && at <= ledgers.now)
     releaseBlocked(ledgers, 0, (free) => wake.wakeReleased(free, ledgers.now));
+}
+
+/** アラームのたびに、見直しを取る前に、会話の PR を数える期限と、AFK の始まりで変わる Issue を見直しに積む */
+export function wakeOnAlarm(
+  host: PlanHost,
+  engine: Parameters<typeof reviewLeft>[1] & { settings(): { overlapGate: boolean } },
+  wake: Wake,
+): void {
+  releaseExpired(host, engine.settings(), wake);
+  reviewLeft(host, engine);
 }
 
 /** アラームを掛ける、いちばん近い時刻。会話の PR を数える期限は保存せず、毎回台帳から求める */

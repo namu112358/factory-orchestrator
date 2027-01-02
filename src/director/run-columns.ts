@@ -8,6 +8,8 @@ export const RUN_COLUMNS: readonly (readonly [name: string, type: string])[] = [
   ["passed_since", "INTEGER"],
   // findings: 頼んだ時点の返信の無い指摘の ID（JSON の配列。core/plan.ts の RunRow.findings）。NULL は不明か、読まなかった
   ["findings", "TEXT"],
+  // recalled: 取られる前に、人の名義の PR の作り直しで引き上げた回（core/plan.ts の RunRow.recalled）。NULL は印なし
+  ["recalled", "INTEGER"],
 ];
 
 /** have: table に今ある列 */

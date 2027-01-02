@@ -52,6 +52,7 @@ import { expiredTail, releasedByHuman, releasedNow, settledCause, waitOfEnd } fr
 import { fireOf } from "./fire-of.ts";
 import { gateWork, initialState, selectToStart } from "./gate.ts";
 import { handover } from "./handover.ts";
+import { heldStep } from "./held-pull.ts";
 import { LABEL_SINK, type Sink, type Stake, type Write, writesOf } from "./label-of.ts";
 import { liveRun } from "./live-run.ts";
 import {
@@ -64,7 +65,7 @@ import {
   regated,
 } from "./next-work.ts";
 import { checksOver, green, halted, headChanged, noLongerPassing, passed } from "./pull-state.ts";
-import { fixWait, makesPull, queueStuck } from "./reassess.ts";
+import { fixWait, makesPull, queueStuck, rereviewed } from "./reassess.ts";
 import { type Requested, requeueStep, type RequeueWrite } from "./requeue.ts";
 import { markPassed, reached, type RunPassed, settledPull } from "./run-passed.ts";
 import { sinceOpened } from "./since-opened.ts";
@@ -74,6 +75,7 @@ import { sinceOpened } from "./since-opened.ts";
  * 今の PR について数え、同じ頭に直しを 2 度頼まないため）。madePr: PR を作って終えた実装の回が作った PR（/done が渡さなければ、
  * その後に最初に見た開いた PR を結ぶ）。「今の PR」は、これで決める。bodyOnly: 題と本文のチェックの失敗だけを理由に頼んだ。
  * conflictOnly: 土台との衝突だけを理由に頼んだ（前の版の行には無い）。passedSince: 頼んだ後に PR が通った（run-passed.ts）。
+ * recalled: 取られる前に、人の名義の PR の作り直しで引き上げた（end は stopped）。着手していないので、AI の回があるかに数えない
  * findings: 直しか見直しを頼んだ時点の、返信の無い指摘の ID。空は、読んで 0 件だった。無いのは、不明・読まなかった・前の版の行
  * below: 積む相手（実装の回だけ。無ければ、既定のブランチから始める）。stackLinked: 作った PR を、積む相手の PR とスタックにつなげたか（つなぐ相手でなければ無い）
  */
@@ -93,6 +95,7 @@ export type RunRow = {
   bodyOnly?: boolean;
   conflictOnly?: boolean;
   passedSince?: boolean;
+  recalled?: boolean;
   findings?: UnansweredFindings["ids"];
   below?: Below;
   stackLinked?: boolean;
@@ -235,6 +238,8 @@ export type Plan = {
   blockedBy: number;
   /** 実装しない種類（flow.json の triage の exclude）なので着手を止めた */
   excluded: boolean;
+  /** PR に next:human が付いていて、動いている回も無い（枠を使わない。held-pull.ts） */
+  parked: boolean;
 };
 
 /**
@@ -649,10 +654,6 @@ function derive(ledger: Ledger, obs: Observed, now: number, options: PlanOptions
   );
 }
 
-/** 起こし直した回数。宛先違いで断られた回は、着手していないので数えない（人が解いてからも動かなければ、もう一度起こす） */
-const rereviewed = (onHead: readonly RunRow[]): number =>
-  onHead.filter((r) => r.job === "rereview" && r.end !== "fire-mismatch").length;
-
 /** 検査とレビューが通った PR。開き直しただけなら、Approve を待たずに人待ち */
 function approvePhase(reopened: boolean, head: string, raise: Raise): Partial_ {
   const waited = reopened ? raise("reopened", null, head) : null;
@@ -709,7 +710,7 @@ function pullPhase(e: PullFacts, pull: ObservedPull): Partial_ {
 const missingOf = (f: LabelFlags): string[] => (f.implement ? [] : [LABELS.implement]);
 
 /** 列から外れた・門のチェックが欠けた AI が作った PR（requeue.ts）は、頭を替える・替わるのを待つ・人待ちにする */
-function requeued(d: Derived, ledger: Ledger, obs: Observed, now: number): Derived {
+function requeued<D extends Derived>(d: D, ledger: Ledger, obs: Observed, now: number): D {
   const step = requeueStep(
     { ...ledger, phase: d.phase, wait: d.wait, actions: d.ledger },
     obs.pull,
@@ -730,7 +731,8 @@ export function plan(ledger: Ledger, obs: Observed, now: number, options: PlanOp
   const adding = (options.adding ?? []).filter((l) => !obs.labels.includes(l));
   const seen: Observed = adding.length === 0 ? obs : { ...obs, labels: [...obs.labels, ...adding] };
   const derived = derive(ledger, seen, now, { ...options, autoRefine: autoPick(options, obs) });
-  const all = requeued(attendedStep(derived, seen, ledger, now), ledger, obs, now);
+  const held = heldStep(attendedStep(derived, seen, ledger, now), obs.pull, ledger, now);
+  const all = requeued(held, ledger, obs, now);
   // 止めた待ちは job を持たないので、起動せず、関門の枠も取らない。前提が閉じても、この Issue の出来事は届かないので、
   // src/dispatch/dependents.ts が見直しに積む（前提を外したときは src/github/core/dependencies-event.ts）。取りこぼしは毎時の突き合わせが拾う
   const blockedBy = blockedStart(all.job, obs.blockedBy);
@@ -754,7 +756,7 @@ export function plan(ledger: Ledger, obs: Observed, now: number, options: PlanOp
   const { phase, job, nextAt } = d;
   const auto = d.auto === true;
   const queued = { rank: queueRank(seen.labels, auto), lane: refineLaneOf(seen.labels), auto };
-  const stopped = { blockedBy, excluded };
+  const stopped = { blockedBy, excluded, parked: d.parked };
   return { issue: obs.issue, phase, wait: d.wait, job, actions, nextAt, ...queued, ...stopped };
 }
 
@@ -787,7 +789,7 @@ export function gateState(p: Plan, ledger: Ledger): IssueState {
     turn,
     waitingSince: turn === "waiting" ? since : null,
     work: gateWork(p),
-    passed: p.phase === "approve-wait" || resting(p),
+    passed: p.phase === "approve-wait" || resting(p) || p.parked,
     rank: p.rank,
     lane: p.lane,
   };

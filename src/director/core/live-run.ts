@@ -44,11 +44,15 @@ function runDeadline(run: Run): { at: number; end: Expire["end"] } {
   };
 }
 
-/** 最後の回が、終わらず、期限も過ぎていないか（終わりを知らせずに落ちた rereview の行は開いたまま残るので、期限も見る） */
-export function runningAt(runs: readonly Run[], now: number): boolean {
+/** 最後の回の期限（過ぎた期限も返す）。もう終わったか、回が無ければ null */
+export function runDeadlineOf(runs: readonly Run[]): number | null {
   const last = runs.at(-1);
-  return last?.end === null && now < runDeadline(last).at;
+  return last?.end === null ? runDeadline(last).at : null;
 }
+
+/** 最後の回が、終わらず、期限も過ぎていないか（終わりを知らせずに落ちた rereview の行は開いたまま残るので、期限も見る） */
+export const runningAt = (runs: readonly Run[], now: number): boolean =>
+  now < (runDeadlineOf(runs) ?? Number.NEGATIVE_INFINITY);
 
 /**
  * 最後の回が動いているか・期限が切れたか・人が止めたら降ろすか。runs は古い順で、handover が引き取った後のもの。

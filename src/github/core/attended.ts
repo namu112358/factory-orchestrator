@@ -2,8 +2,8 @@
  * 会話で進めた PR（人と進めるセッションが、オーケストレーターの App に作らせたもの）の今の姿。ブランチの名前から Issue を引けないので、
  * PR の番号をそのまま台帳の番号にする（GitHub の Issue と PR は番号が重ならない）。
  * 中身は会話が進めるので、直しの決め手は土台との衝突だけ（CI とレビューは通ったものとして渡す）。CI とレビューと門のチェックは、
- * draft を Ready にしてよいかと、Ready の後に通っていないものが残っていることを人に知らせるかと、AFK の間に衝突を直さずに置くかを
- * 決めるのにだけ読む
+ * draft を Ready にしてよいかと、Ready の後に通っていないものが残っていることを人に知らせるかと、AFK の間に衝突を直さずに置くか・
+ * Approve 待ちの印を付けるかを決めるのにだけ読む
  */
 import { LABELS } from "../../flow/core/labels.ts";
 import { inQueue } from "../../repository/core/merge-queue.ts";
@@ -15,7 +15,7 @@ import {
 } from "../../repository/core/naming.ts";
 import { type Check, queueRunOf } from "./check-state.ts";
 import { stillAwaits } from "./draft-check.ts";
-import { ownPull } from "./github.ts";
+import { markedHuman, ownPull } from "./github.ts";
 import {
   countedRuns,
   type Observed,
@@ -94,8 +94,11 @@ type WithPull = Observed & { pull: ObservedPull };
 
 const unconflicted = (pull: ObservedPull): boolean => !pull.conflict && !pull.conflictPending;
 
-/** チェックを読みうる PR か。next:human は「自動で触らない」印なので、Ready にも、知らせもしない */
-function watched(observed: Observed): observed is WithPull {
+/**
+ * チェックを読みうる PR か。next:human は「自動で触らない」印なので、Ready にも、知らせもしない。AFK の間は、このどれも、持ち主の
+ * Approve だけを待つかを読む（衝突の計算中も。前の見直しで読んだ衝突を引き継ぐ（carry-conflict.ts）ので、読まないと、置いた PR に直しを頼む）
+ */
+export function watched(observed: Observed): observed is WithPull {
   const { pull, labels } = observed;
   if (pull?.state !== "open" || labels.includes(LABELS.human)) return false;
   return pull.attended?.outside !== true;
@@ -103,13 +106,6 @@ function watched(observed: Observed): observed is WithPull {
 
 const readable = (observed: Observed): observed is WithPull =>
   watched(observed) && unconflicted(observed.pull);
-
-/**
- * 持ち主の Approve だけを待つかを読む PR か。衝突した PR と、衝突の計算中の PR（前の見直しで読んだ衝突を引き継ぐ（carry-conflict.ts）ので、
- * 読まないと、置いた PR に直しを頼む）が当たる
- */
-export const maybeHeld = (observed: Observed): observed is WithPull =>
-  watched(observed) && !unconflicted(observed.pull);
 
 /** Ready の後に、通っていないチェックが残っていないかを読む PR か */
 export const maybeLeft = (observed: Observed): observed is WithPull =>
@@ -198,11 +194,33 @@ export function readyToReview(
   return { ready: false, unfinished, waiting: { ci, review, gateMissing } };
 }
 
+type ApprovalReads = Parameters<typeof awaitsOnlyApproval>[0];
+
+/** 検査とレビューを読んだ draft の姿に足すもの */
+export function draftSeen(
+  reads: ApprovalReads,
+  pull: ObservedPull,
+  naming: Naming = DEFAULT_NAMING,
+): Partial<ObservedPull> {
+  const { ready, unfinished, waiting } = readyToReview(reads, pull.headSha, naming);
+  const attended = { quietAt: null, ready, unfinished };
+  return { ...waiting, attended, awaitsApproval: awaitsOnlyApproval(reads, pull, naming) };
+}
+
+/** AFK の間に、検査とレビューを読んだ Ready の PR の姿に足すもの */
+export const leftAway = (
+  reads: ApprovalReads,
+  pull: ObservedPull,
+  naming: Naming = DEFAULT_NAMING,
+): Partial<ObservedPull> => ({
+  ...leftChecks(reads.checks, naming),
+  awaitsApproval: awaitsOnlyApproval(reads, pull, naming),
+});
+
 /** Ready にする直前に読み直した PR の答えが、まだ受け持てる形で、止める印が無いか */
 export function stillAttended(json: unknown, naming: Naming = DEFAULT_NAMING): boolean {
   const pull = read(pullShape, json);
-  if (pull === null || !attendable(pull, naming)) return false;
-  return !peopleOn(json).labels.includes(LABELS.human);
+  return pull !== null && attendable(pull, naming) && !markedHuman(pull);
 }
 
 function stateOf(pull: Pull): ObservedPull["state"] {

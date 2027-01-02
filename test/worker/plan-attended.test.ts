@@ -23,7 +23,7 @@ import { awaitMarkOf, deliver, opened, ownerApproves, REF } from "./support/atte
 import { Factory } from "./support/factory.ts";
 import { FAKE_REPOSITORY, type FakePull } from "./support/fake-github.ts";
 import { approvable, checks, fires, poke, SHA, start } from "./support/plan-flow.ts";
-import { clearRecords, count, rows } from "./support/records.ts";
+import { clearRecords, count, leave, rows } from "./support/records.ts";
 
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
@@ -212,15 +212,109 @@ describe("会話で進めた PR が土台と衝突した", () => {
   });
 });
 
+const APP = 12345;
+
+function answer(f: Factory, { sha }: Pick<FakePull, "sha">, conclusion: string, app = APP): void {
+  const named = { name: "merge-approval", status: "completed", conclusion, app: { id: app } };
+  f.github.checks.get(sha)!.push(named);
+}
+
+/** 受け口が読み取った、チェックかレビューの事実 */
+const tell = (f: Factory, { number: pr, sha }: FakePull, more: object) => {
+  const fact = { id: 1, pr, issue: null, sha, startedAt: null, completedAt: f.now, ...more };
+  const pull = fact as unknown as PrFact;
+  return f.stub.receive({ deliveryId: crypto.randomUUID(), issue: 0, event: null, pull });
+};
+
+const waived = async (f: Factory, pull: FakePull) => {
+  checks(f, pull.sha, "success");
+  answer(f, pull, "success");
+  await runInDurableObject(f.stub, (d: Director) => d.draftCheck({ approved: pull.number }));
+};
+const broken = async (f: Factory, pull: FakePull) => {
+  checks(f, pull.sha, "failure", "success");
+  answer(f, pull, "neutral");
+  const check = { name: "check", appSlug: "github-actions", conclusion: "failure" };
+  await tell(f, pull, { kind: "check", ...check });
+};
+const asked = async (f: Factory, pull: FakePull) => {
+  const by = { user: { login: "dev-c", type: "User" }, author_association: "OWNER" };
+  const at = { commit_id: pull.sha, submitted_at: new Date(f.now).toISOString() };
+  f.github.reviews.set(pull.number, [{ state: "CHANGES_REQUESTED", ...by, ...at }]);
+  const read = { reviewer: "dev-c", reviewerKind: "human", blocking: null, nonblocking: null };
+  const state = "changes_requested";
+  await tell(f, pull, { kind: "review", ...read, state, parsed: null, submittedAt: f.now });
+};
+
+describe("担当者が離れている間（AFK）に、衝突していない会話の PR が Approve を待っている", () => {
+  /** 検査とレビューが通った PR を開き、見直した。担当者は someone */
+  async function waiting(number: number, over: Partial<FakePull> = {}, away = true) {
+    await env.DB.exec("DELETE FROM afk");
+    forgetReadTokens();
+    const f = await Factory.create("live");
+    f.extraVars = { GITHUB_APP_ID: String(APP), GITHUB_APP_PRIVATE_KEY: await testAppPem() };
+    const since = f.now;
+    if (away) await leave("someone", since);
+    checks(f, SHA(number), "success", "success");
+    answer(f, { sha: SHA(number) }, "neutral");
+    const pull = await opened(f, number, over);
+    await f.settle();
+    return { f, pull, since };
+  }
+
+  const reviewsRead = (f: Factory, pr: number) =>
+    f.github.calls.filter((c) => c.path.includes(`/pulls/${pr}/reviews`)).length;
+
+  it.each([
+    ["Ready の PR", false],
+    ["draft の PR", true],
+  ])("%sに印を付け、直しは起動しない", async (_, draft) => {
+    const { f, since } = await waiting(7511, { draft });
+    expect(await awaitMarkOf(f, 7511)).toBe(since);
+    expect(fires(f, 7511)).toHaveLength(0);
+  });
+
+  it("人が draft に戻した PR も、待っていれば印を付ける", async () => {
+    const { f, pull } = await waiting(7512, {}, false);
+    pull.draft = true;
+    await leave("someone", f.now);
+    await deliver(f, pull, "converted_to_draft");
+    await f.settle();
+    expect(await awaitMarkOf(f, 7512)).not.toBeNull();
+    expect(pull.draft).toBe(true);
+  });
+
+  it("担当者が離れていなければ、印を付けず、Ready の PR のレビューも読まない", async () => {
+    const { f } = await waiting(7513, {}, false);
+    expect([await awaitMarkOf(f, 7513), reviewsRead(f, 7513)]).toEqual([null, 0]);
+  });
+
+  it.each([
+    ["Ready の PR", false],
+    ["draft の PR", true],
+  ])("%sは、待たなくなると、突き合わせを待たずに印を外す", async (_, draft) => {
+    for (const change of [ownerApproves, waived, broken, asked]) {
+      const { f, pull } = await waiting(7514, { draft });
+      expect(await awaitMarkOf(f, 7514), change.name).not.toBeNull();
+      await change(f, pull);
+      await f.advance(2 * 60_000);
+      await f.settle();
+      expect(await awaitMarkOf(f, 7514), change.name).toBeNull();
+    }
+  });
+
+  it("検査を読めなければ、印を替えない", async () => {
+    const { f, pull, since } = await waiting(7515);
+    f.github.statusesAnswer = { status: 500, message: "Server Error" };
+    await broken(f, pull);
+    await f.settle();
+    expect(await awaitMarkOf(f, 7515)).toBe(since);
+  });
+});
+
 describe("担当者が離れている間（AFK）に、会話で進めた PR が土台と衝突した", () => {
-  const APP = 12345;
   const HOUR = 60 * 60_000;
   type Held = { away?: string; approval?: string; app?: number; ci?: "success" | "failure" };
-
-  function answer(f: Factory, { sha }: Pick<FakePull, "sha">, conclusion: string, app = APP): void {
-    const named = { name: "merge-approval", status: "completed", conclusion, app: { id: app } };
-    f.github.checks.get(sha)!.push(named);
-  }
 
   /** 検査とレビューの結果が付いた draft の PR を、衝突したまま開いた。担当者は someone */
   async function held(number: number, o: Held = {}, hours: number | null = null) {
@@ -280,36 +374,10 @@ describe("担当者が離れている間（AFK）に、会話で進めた PR が
     expect(await awaitMarkOf(f, 7503)).toBe(mark);
   });
 
-  /** 受け口が読み取った、チェックかレビューの事実 */
-  const tell = (f: Factory, { number: pr, sha }: FakePull, more: object) => {
-    const fact = { id: 1, pr, issue: null, sha, startedAt: null, completedAt: f.now, ...more };
-    const pull = fact as unknown as PrFact;
-    return f.stub.receive({ deliveryId: crypto.randomUUID(), issue: 0, event: null, pull });
-  };
-
   it("置いている間に Approve されるか、要らなくなるか、ほかも落ちるか、担当者が替わると、突き合わせを待たずに直す", async () => {
-    const waived = async (f: Factory, pull: FakePull) => {
-      checks(f, pull.sha, "success");
-      answer(f, pull, "success");
-      await runInDurableObject(f.stub, (d: Director) => d.draftCheck({ approved: pull.number }));
-    };
     const handed = async (f: Factory, pull: FakePull) => {
       pull.assignees = ["dev-b"];
       await deliver(f, pull, "assigned");
-    };
-    const broken = async (f: Factory, pull: FakePull) => {
-      checks(f, pull.sha, "failure", "success");
-      answer(f, pull, "neutral");
-      const check = { name: "check", appSlug: "github-actions", conclusion: "failure" };
-      await tell(f, pull, { kind: "check", ...check });
-    };
-    const asked = async (f: Factory, pull: FakePull) => {
-      const by = { user: { login: "dev-c", type: "User" }, author_association: "OWNER" };
-      const at = { commit_id: pull.sha, submitted_at: new Date(f.now).toISOString() };
-      f.github.reviews.set(pull.number, [{ state: "CHANGES_REQUESTED", ...by, ...at }]);
-      const read = { reviewer: "dev-c", reviewerKind: "human", blocking: null, nonblocking: null };
-      const state = "changes_requested";
-      await tell(f, pull, { kind: "review", ...read, state, parsed: null, submittedAt: f.now });
     };
     for (const change of [ownerApproves, waived, handed, broken, asked]) {
       const { f, pull } = await held(7504);

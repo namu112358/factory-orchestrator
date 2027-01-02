@@ -20,7 +20,7 @@ import { failedCall, notConfigured, recordWrite, REPOSITORY, type WriteOutcome }
 
 /**
  * PR を Ready for Review にする頼みを受ける（GitHub への写しのキュー）。影のときは書かずに捨てる。
- * PR を読み、まだ Issue のブランチ（このリポジトリのもの。会話で進めた PR は、受け持てる形で next:human が無い）で開いていて、頭の commit が頼みの sha で、draft のときだけ、GraphQL の
+ * PR を読み、まだ Issue のブランチ（このリポジトリのもの。会話で進めた PR は、受け持てる形）で開いていて、next:human が無く、頭の commit が頼みの sha で、draft のときだけ、GraphQL の
  * markPullRequestReadyForReview を呼ぶ（REST では draft を外せない）。もう Ready・古い頼みは、何もせずに受け取る。
  * Ready にできた（もう Ready も）ら、回の持ち主を担当者に足し、危険度の高い Issue なら持ち主にレビューを頼む（pull-people.ts）。
  * 上限と 5xx は遅らせて受け直す。ほかの失敗はやり直しても無駄なので、あきらめる。あきらめたらオーケストレーターに知らせ、人待ちにする

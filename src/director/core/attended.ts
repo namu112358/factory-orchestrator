@@ -12,6 +12,7 @@ import type { Job, Phase, WaitReason } from "../../flow/core/types.ts";
 import { gatesMissing, type ObservedPull } from "../../github/core/observe.ts";
 import { countsAsTold, type Release } from "./end-wait.ts";
 import type { Stake } from "./label-of.ts";
+import { heldOpen } from "./pull-state.ts";
 import { gateTellDue, UNWAIT_GAP_MS } from "./requeue.ts";
 
 /** 会話が最後に動いてから、直しの回に任せるまでの長さ（会話が自分で解いている途中に、同じ衝突を解きに行かない） */
@@ -22,8 +23,11 @@ export const quietAtOf = (seenAt: number, activeAt: number | null): number =>
   Math.max(seenAt, activeAt ?? 0) + ATTENDED_QUIET_MS;
 
 /** 開いた PR を今の PR として進めるか。会話で進めた PR は、実装の回が無くても、衝突だけを直す */
-export const drivenByAi = (runs: readonly { job: Job }[], pull: ObservedPull | null): boolean =>
-  pull?.attended !== undefined || runs.some((r) => r.job === "implement");
+export const drivenByAi = (
+  runs: readonly { job: Job; recalled?: boolean }[],
+  pull: ObservedPull | null,
+): boolean =>
+  pull?.attended !== undefined || runs.some((r) => r.job === "implement" && r.recalled !== true);
 
 /** 会話で進めた PR が、直しを受け持てない形に替わったときも、人が引き取ったのと同じに回を止める */
 export const handsOff = (f: LabelFlags, pull: ObservedPull | null): boolean =>
@@ -36,12 +40,14 @@ export const handsOff = (f: LabelFlags, pull: ObservedPull | null): boolean =>
 const attendedReady = (phase: Phase, f: LabelFlags, pull: ObservedPull): boolean =>
   phase === "human-driven" && !f.human && pull.attended?.ready === true;
 
+const stopped = (pull: ObservedPull): boolean => gatesMissing(pull) || heldOpen(pull);
+
 /**
- * draft を Ready にするか。付くはずの門のチェックが欠けている間はしない（会話で進めた PR では、ready がもう見ている）。AFK の間に
- * 衝突したまま置く PR も、衝突が解けるまでしない（マージできない PR を、見てよいものとして人に届けない）
+ * draft を Ready にするか。付くはずの門のチェックが欠けている間と、PR に next:human が付いている間はしない（会話で進めた PR では、
+ * ready がもう見ている）。AFK の間に衝突したまま置く PR も、衝突が解けるまでしない（マージできない PR を、見てよいものとして人に届けない）
  */
 export const readies = (phase: Phase, f: LabelFlags, pull: ObservedPull): boolean => {
-  const mergeable = !gatesMissing(pull) && !pull.conflict;
+  const mergeable = !stopped(pull) && !pull.conflict;
   return (phase === "approve-wait" && mergeable) || attendedReady(phase, f, pull);
 };
 
