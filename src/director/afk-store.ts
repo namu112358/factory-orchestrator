@@ -7,9 +7,13 @@ import {
   type AfkByLogin,
   afkByLogin,
   afkEndsAt,
+  afkStartedAt,
   type AfkView,
 } from "../flow/core/afk.ts";
 import type { AfkNow } from "./core/conflict-hold.ts";
+
+/** since: 始まり（担当者が複数なら、いちばん遅いもの） */
+export type AfkSpan = AfkNow & { since: number };
 
 type AfkStoreHost = { sql: SqlExec; db: D1Database; owners: OwnerStore };
 
@@ -43,17 +47,12 @@ export class AfkStore {
     this.known = (await this.read()) ?? new Map();
   }
 
-  /** その Issue に AFK が効くか（控えで決める） */
-  applies(issue: number, now: number): boolean {
+  /** その Issue に効いている AFK の始まりと、切れる予定の時刻（控えで決める）。効かなければ null。assignees を渡さなければ、台帳の担当者で決める */
+  now(issue: number, now: number, assignees?: readonly string[]): AfkSpan | null {
     const owners: OwnerStore = this.host().owners;
-    return afkApplies(owners.assignees(issue), this.known, now);
-  }
-
-  /** その Issue に効いている AFK と、切れる予定の時刻。効かなければ null */
-  now(issue: number, now: number): AfkNow | null {
-    if (!this.applies(issue, now)) return null;
-    const owners: OwnerStore = this.host().owners;
-    return { until: afkEndsAt(owners.assignees(issue), this.known) };
+    const all = assignees ?? owners.assignees(issue);
+    if (!afkApplies(all, this.known, now)) return null;
+    return { since: afkStartedAt(all, this.known), until: afkEndsAt(all, this.known) };
   }
 
   /** 済んでいない Issue の担当者のうち、今 AFK の人。D1 を読めなければ null（だれもいない [] と分ける） */

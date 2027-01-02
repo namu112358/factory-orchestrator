@@ -10,11 +10,15 @@ import type { RepositoryStatus, Standing } from "../lib/status-api.ts";
 import { formatShortTime } from "../lib/words.ts";
 
 const UNKNOWN = "不明";
+const CHECKING = "確かめ中";
 const NOT_STARTING = "起動しません";
 /** 環境の値で決めた大きい数は、マス目が細くなりすぎて数えられないので、数だけを出す */
 const MOST_CELLS = 20;
 
 const shown = (count: number | null): string => (count === null ? UNKNOWN : String(count));
+
+const freeWords = (free: number | null, { checking }: Slots): string =>
+  checking ? CHECKING : shown(free);
 
 type Props = Readonly<{
   me: string;
@@ -56,7 +60,7 @@ function SlotsBody({ slots, live }: Readonly<{ slots: Slots; live: boolean }>) {
         <Figure title="動いている AI" value={shown(used)} unit={used === null ? "" : "本"} />
         <Figure
           title="空いている枠"
-          value={live ? shown(free) : NOT_STARTING}
+          value={live ? freeWords(free, slots) : NOT_STARTING}
           unit={`/ ${shown(limit)}`}
         />
       </dl>
@@ -73,7 +77,11 @@ function SlotsBody({ slots, live }: Readonly<{ slots: Slots; live: boolean }>) {
       )}
       <ul className="border-t px-(--card-spacing)">
         {lanes.map((lane) => (
-          <LaneRow key={lane.kind} lane={lane} live={live} />
+          <LaneRow
+            key={lane.kind}
+            lane={lane}
+            free={live ? `空き ${freeWords(lane.free, slots)}` : NOT_STARTING}
+          />
         ))}
       </ul>
     </>
@@ -91,8 +99,8 @@ function Figure({ title, value, unit }: Readonly<{ title: string; value: string;
   );
 }
 
-function LaneRow({ lane, live }: Readonly<{ lane: Lane; live: boolean }>) {
-  const { title, limit, free } = lane;
+function LaneRow({ lane, free }: Readonly<{ lane: Lane; free: string }>) {
+  const { title, limit } = lane;
   return (
     <li
       aria-label={title}
@@ -101,7 +109,7 @@ function LaneRow({ lane, live }: Readonly<{ lane: Lane; live: boolean }>) {
       <h3>{title}</h3>
       <Cells lane={lane} />
       <p className="text-right tabular-nums @3xl/main:col-start-3">
-        <span className="font-medium">{live ? `空き ${shown(free)}` : NOT_STARTING}</span>{" "}
+        <span className="font-medium">{free}</span>{" "}
         <span className="text-muted-foreground">/ {shown(limit)}</span>
       </p>
     </li>

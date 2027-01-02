@@ -33,7 +33,7 @@ import {
   withExtra,
 } from "./check-state.ts";
 import { statusRunsOf } from "./commit-status.ts";
-import { countsInDraft } from "./draft-check.ts";
+import { countsInDraft, stillAwaits } from "./draft-check.ts";
 import type { UnansweredFindings } from "./findings.ts";
 import { markedHuman, ownPull } from "./github.ts";
 import { pickLinkedPull } from "./linked.ts";
@@ -88,7 +88,8 @@ type FieldValues = Readonly<Record<string, string | number | null>>;
  * ready: Ready にしてよい draft（検査とレビューが通り、門のチェックが欠けていない。読まなければ無い）。会話で進めた PR の
  * gateMissing は、検査とレビューが通ったときだけ入れる。unfinished: 検査かレビューが付かない・終わらないので Ready にできない
  * （Ready の後は、落ちたものも含めて通っていないチェックが残った。列に入っている間は立てず、ready だけを false にする）。
- * awaitsApproval: 持ち主の Approve を待つ PR（draft-check.ts の awaitsApprovalIn）。会話で進めた PR には入れない
+ * awaitsApproval: 持ち主の Approve を待つ PR（draft-check.ts の stillAwaits）。会話で進めた PR では、AFK の間に
+ * 衝突し、検査とレビューが通ったと確かめたときだけ入れる（attended.ts の awaitsOnlyApproval）
  */
 export type ObservedPull = {
   number: number;
@@ -631,7 +632,7 @@ function checksOf(
 ): Omit<ReturnType<typeof readChecks>, "unfinished"> & Pick<ObservedPull, "awaitsApproval"> {
   if (reads.checks !== undefined) {
     const { unfinished: _, ...checks } = readChecks(reads.checks, naming, reads.knownGates, draft);
-    return reads.awaitsApproval === true ? { ...checks, awaitsApproval: true } : checks;
+    return stillAwaits(reads) ? { ...checks, awaitsApproval: true } : checks;
   }
   const none: Check = { state: "none", completedAt: null };
   return {

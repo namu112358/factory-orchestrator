@@ -20,8 +20,10 @@ import type { PlanSettings } from "./core/plan-ledger.ts";
 import type { Ledger } from "./core/plan.ts";
 import { madeByAi } from "./core/requeue.ts";
 import { stampToKeep } from "./core/sweep-skip.ts";
+import { noteAwaiting } from "./merge-order-store.ts";
 import { knownGates } from "./plan-gates.ts";
 import type { PlanHost } from "./plan-host.ts";
+import { mayHoldAttended } from "./plan-owner.ts";
 import { issueRow } from "./plan-store.ts";
 import { sessionActiveAt } from "./session-activity.ts";
 import { splitRecorded } from "./split-record.ts";
@@ -65,11 +67,18 @@ export class PlanObserve {
 
   /**
    * 事実が、会話で進めた PR の見直しになるなら、その番号。PR の出来事ではいつも見直す（変更ファイルと、残ったチェックを数え始める
-   * ため）。ほかに、draft の PR は Ready にしてよくなりうる出来事、Ready の PR は見直しが読むチェックの終わり（落ちたことも）で見直す
+   * ため）。ほかに、draft の PR は Ready にしてよくなりうる出来事、Ready の PR は見直しが読むチェックの終わり（落ちたことも）で見直す。
+   * AFK の間に置いた衝突の PR は、ほかも落ちたら直すので、レビューと見直しが読むチェックの終わりなら、結果を問わず見直す
    */
   followed(fact: PrFact): number | null {
     const { pr } = fact;
-    return pr !== null && this.isUnbound(pr) && this.wakes(fact, pr) ? pr : null;
+    if (pr === null || !this.isUnbound(pr)) return null;
+    return this.wakesHeld(fact, pr) || this.wakes(fact, pr) ? pr : null;
+  }
+
+  private wakesHeld(fact: PrFact, pr: number): boolean {
+    if (fact.kind === "pull" || !mayHoldAttended(this.host.sql, pr)) return false;
+    return fact.kind === "review" || this.reads(fact);
   }
 
   private wakes(fact: PrFact, pr: number): boolean {
@@ -122,9 +131,11 @@ export class PlanObserve {
       .notePeople(issue, people, { at: readAsOf(started), now: started, ownMarkAt: null });
   }
 
-  /** 配る前からある行と、Webhook を取りこぼした向き先の替わりを、読んだ姿で埋める */
-  noteBase({ pull }: Observed, started: number): void {
+  /** 配る前からある行と、Webhook を取りこぼした向き先の替わりを、読んだ姿で埋め、AFK の間の Approve 待ちの印を付け外しする */
+  notePull(issue: number, observed: Observed, started: number): void {
+    const { pull } = observed;
     if (pull?.baseRef != null) this.pulls.noteBase(pull.number, pull.baseRef, readAsOf(started));
+    noteAwaiting(this.host, issue, observed);
   }
 
   private isUnbound(number: number): boolean {
@@ -180,6 +191,7 @@ export class PlanObserve {
       knownGates: knownGates(host.sql, started),
       wasReady: (sha) => this.pulls.wasReady(pr, sha),
       isWriter: (name) => host.isWriter(name),
+      isAway: (assignees) => host.afk(pr, host.now(), assignees) !== null,
       wantFiles: this.engine.settings().overlapGate,
       touchSha: this.pulls.touchSha(pr),
     });

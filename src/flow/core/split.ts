@@ -6,11 +6,12 @@ import * as v from "valibot";
 
 import { ASSESSABLE } from "./assessment.ts";
 import { LABELS } from "./labels.ts";
+import { limitMs, limitOf } from "./limits.ts";
 import { positiveInt, record } from "./schema.ts";
 import { excluded, inAutoScope } from "./triage.ts";
 
 /** 1 回の分割で作る Issue の数の上限 */
-const MAX_CHILDREN = 8;
+const MAX_CHILDREN = limitOf("split-children");
 
 /** GitHub のコメントの上限（65,536 字）より小さくする */
 const MAX_COMMENT = 60_000;
@@ -67,7 +68,7 @@ export type SplitChild = SplitPlan["children"][number];
 export const AUTO_APPROVER = "(auto)";
 
 /** 承認を待たない案が、自動で分かれるのを待つ長さ。過ぎたら、人が答えて次の回に移ったか、失敗したと見る */
-export const AUTO_SPLIT_WAIT_MS = 5 * 60_000;
+export const AUTO_SPLIT_WAIT_MS = limitMs("auto-split-wait");
 
 /** 承認を待たずに分ける理由。scope: 危険度と手間が自動の範囲・wide: 範囲の外だが、設定「レビューする対象」の段で待たない（core/auto-stage.ts） */
 export type AutoReason = "scope" | "wide";

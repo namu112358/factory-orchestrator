@@ -8,6 +8,7 @@ import {
   type ReviewFact,
   type RunDone,
 } from "./core/pulls.ts";
+import type { AttendedReach } from "./core/touches.ts";
 
 /** PR の今の姿（D1 の pull_requests。updated_at が新しいときだけ書き直す） */
 export type PullRecord = { kind: "pull"; fact: PullFact };
@@ -85,8 +86,13 @@ export function initPullTables(sql: Pick<SqlStorage, "exec">): void {
 // pulls.draft: draft か（1・0。無い行は NULL）
 // pulls.touch: 会話で進めた PR の変更ファイル（JSON の配列。読めなければ NULL）・touch_sha: それを読んだ頭の commit（読めなくても
 // 覚え、同じ頭では読み直さない）
+// pulls.touch_full_sha: 変更ファイルを全部読めた頭の commit（touch_sha と同じときだけ、touch が全部。真偽で持つと、この列を知らない版に
+// 戻して読んだ後に、古い印を今の頭のものと読む。無い行は NULL で、全部ではない）・touch_last: 今の頭を読めなかったときの、前の頭で
+// 読めた一覧（touch に残すと、AFK の効かない Issue まで待つ）
 // pulls.base_ref: 向き先のブランチ（直しの回の /claim に返す。無い行は NULL）・base_at: それがいつの姿か（出来事の updated_at か、
 // 見直しの読み始め）。見直しは at を進めないので、後から届いた古い出来事を見分けるのに、at と別に持つ
+// pulls.afk_since: 持ち主が離れている間（AFK）に Approve だけを待っていた印（その AFK の始まり。無ければ NULL）。D1 の afk は次の
+// AFK で上書きされ、読めないこともあるので、戻った後に入れる順を決める PR を、ここに残す（src/director/core/conflict-hold.ts）
 export function addPullColumns(
   addColumn: (table: string, column: string, type: string) => void,
 ): void {
@@ -95,8 +101,11 @@ export function addPullColumns(
   addColumn("pulls", "draft", "INTEGER");
   addColumn("pulls", "touch", "TEXT");
   addColumn("pulls", "touch_sha", "TEXT");
+  addColumn("pulls", "touch_full_sha", "TEXT");
+  addColumn("pulls", "touch_last", "TEXT");
   addColumn("pulls", "base_ref", "TEXT");
   addColumn("pulls", "base_at", "INTEGER");
+  addColumn("pulls", "afk_since", "INTEGER");
 }
 
 /** 閉じた（マージも）と知っている PR か。知らない PR は false */
@@ -109,6 +118,12 @@ const NEWER_BASE = `excluded.base_ref IS NOT NULL
 
 /** 差分の大きさが分からない（チェック・レビューから知った版）。0 行の差分と分ける */
 const UNSIZED = { additions: null, deletions: null, changedFiles: null };
+
+/** 会話で進めた PR の、覚えている変更ファイル（JSON の配列）と、どこまで読めているか */
+type AttendedFiles = { touch: string; reach: AttendedReach };
+
+const ATTENDED_FILES = `COALESCE(touch, touch_last) AS touch, CASE WHEN touch IS NULL THEN 'stale'
+           WHEN touch_full_sha = touch_sha THEN 'full' ELSE 'partial' END AS reach`;
 
 type PullRefs = { ref: string | null; base: string | null };
 
@@ -200,7 +215,8 @@ export class PullLedger {
              author = COALESCE(excluded.author, pulls.author),
              draft = COALESCE(excluded.draft, pulls.draft),
              base_ref = CASE WHEN ${NEWER_BASE} THEN excluded.base_ref ELSE pulls.base_ref END,
-             base_at = CASE WHEN ${NEWER_BASE} THEN excluded.base_at ELSE pulls.base_at END`,
+             base_at = CASE WHEN ${NEWER_BASE} THEN excluded.base_at ELSE pulls.base_at END,
+             afk_since = CASE WHEN excluded.open = 1 THEN pulls.afk_since END`,
         fact.pr,
         issue,
         fact.headSha,
@@ -225,6 +241,24 @@ export class PullLedger {
       pr,
       at,
       at,
+    );
+  }
+
+  /** AFK の間に Approve だけを待っていた印（その AFK の始まり。無ければ null） */
+  awaitMark(pr: number): number | null {
+    return (
+      this.sql
+        .exec<{ afk_since: number | null }>("SELECT afk_since FROM pulls WHERE pr = ?", pr)
+        .toArray()[0]?.afk_since ?? null
+    );
+  }
+
+  /** 見直しが読む間に閉じた PR には付けない（外すのはいつでも） */
+  markAwaiting(pr: number, since: number | null): void {
+    this.sql.exec(
+      "UPDATE pulls SET afk_since = CASE WHEN open = 1 THEN ? END WHERE pr = ?",
+      since,
+      pr,
     );
   }
 
@@ -364,31 +398,36 @@ export class PullLedger {
     return this.touchRow(pr)?.touch_sha ?? null;
   }
 
-  /** 会話で進めた PR の、覚えている変更ファイル（JSON の配列。無ければ null） */
-  touchOf(pr: number): string | null {
-    return this.touchRow(pr)?.touch ?? null;
+  /** 会話で進めた PR の、覚えている変更ファイル（一度も読めていなければ null） */
+  touchOf(pr: number): AttendedFiles | null {
+    const row = this.touchRow(pr);
+    return row === undefined || row.touch === null ? null : { touch: row.touch, reach: row.reach };
   }
 
-  private touchRow(pr: number): { touch: string | null; touch_sha: string | null } | undefined {
+  private touchRow(
+    pr: number,
+  ): { touch: string | null; reach: AttendedReach; touch_sha: string | null } | undefined {
     return this.sql
-      .exec<{ touch: string | null; touch_sha: string | null }>(
-        "SELECT touch, touch_sha FROM pulls WHERE pr = ? AND issue IS NULL",
+      .exec<{ touch: string | null; reach: AttendedReach; touch_sha: string | null }>(
+        `SELECT ${ATTENDED_FILES}, touch_sha FROM pulls WHERE pr = ? AND issue IS NULL`,
         pr,
       )
       .toArray()[0];
   }
 
-  /** 会話で進めた PR の変更ファイルを覚える。Webhook を取りこぼした頭は、ここで初めて見たことにする（数える期限の起点） */
+  /** 会話で進めた PR の変更ファイルを覚える（full: paths が全部か）。Webhook を取りこぼした頭は、ここで初めて見たことにする（数える期限の起点） */
   rememberTouch(
     pr: number,
-    { sha, paths }: { sha: string; paths: readonly string[] | null },
+    { sha, paths, full }: { sha: string; paths: readonly string[] | null; full: boolean },
     seenAt: number,
   ): void {
     this.see({ pr, sha }, null, null, seenAt);
     this.sql.exec(
-      "UPDATE pulls SET touch = ?, touch_sha = ? WHERE pr = ? AND issue IS NULL",
+      `UPDATE pulls SET touch_last = CASE WHEN ?1 IS NULL THEN COALESCE(touch, touch_last) END,
+           touch = ?1, touch_sha = ?2, touch_full_sha = ?3 WHERE pr = ?4 AND issue IS NULL`,
       paths === null ? null : JSON.stringify(paths),
       sha,
+      full ? sha : null,
       pr,
     );
   }
@@ -399,11 +438,12 @@ export class PullLedger {
    */
   forgetTouch(pr: number): boolean {
     const had = this.sql.exec(
-      "SELECT 1 FROM pulls WHERE pr = ? AND issue IS NULL AND open = 1 AND touch IS NOT NULL",
+      `SELECT 1 FROM pulls WHERE pr = ? AND issue IS NULL AND open = 1
+         AND COALESCE(touch, touch_last) IS NOT NULL`,
       pr,
     );
     if (had.toArray().length === 0) return false;
-    this.sql.exec("UPDATE pulls SET touch = NULL WHERE pr = ?", pr);
+    this.sql.exec("UPDATE pulls SET touch = NULL, touch_last = NULL WHERE pr = ?", pr);
     return true;
   }
 
@@ -413,13 +453,13 @@ export class PullLedger {
    */
   openTouches(
     only: readonly number[] | null = null,
-  ): { pr: number; touch: string; headSeenAt: number; pullSeenAt: number }[] {
+  ): (AttendedFiles & { pr: number; headSeenAt: number; pullSeenAt: number })[] {
     return this.sql
-      .exec<{ pr: number; touch: string; headSeenAt: number; pullSeenAt: number }>(
-        `SELECT p.pr, p.touch, h.first_seen_at AS headSeenAt,
+      .exec<AttendedFiles & { pr: number; headSeenAt: number; pullSeenAt: number }>(
+        `SELECT p.pr, ${ATTENDED_FILES}, h.first_seen_at AS headSeenAt,
            (SELECT MIN(r.first_seen_at) FROM pull_revisions r WHERE r.pr = p.pr) AS pullSeenAt
          FROM pulls p JOIN pull_revisions h ON h.pr = p.pr AND h.sha = p.touch_sha
-         WHERE p.issue IS NULL AND p.open = 1 AND p.touch IS NOT NULL
+         WHERE p.issue IS NULL AND p.open = 1 AND COALESCE(p.touch, p.touch_last) IS NOT NULL
            ${only === null ? "" : "AND p.pr IN (SELECT value FROM json_each(?))"}`,
         ...(only === null ? [] : [JSON.stringify(only)]),
       )

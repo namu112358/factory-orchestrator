@@ -18,6 +18,22 @@ export class ReadError extends Error {
 export const hasNextPage = (link: string | undefined): boolean =>
   link?.split(",").some((part) => /;\s*rel="next"\s*$/u.test(part)) ?? false;
 
+// 前から順に見る（PR のレビューの道は /pulls も含むので、/reviews を先に）
+const READ_KINDS = [
+  "check-runs",
+  "statuses",
+  "reviews",
+  "files",
+  "compare",
+  "events",
+  "graphql",
+  "pulls",
+] as const;
+
+/** 読めなかった答えの種類（トークンに足りない権限を、記録から見分ける）。route は Octokit の道の形なので、番号と commit は入らない */
+export const readKind = (path: string): string =>
+  READ_KINDS.find((kind) => path.includes(`/${kind}`)) ?? "issues";
+
 type RowsPage = { rows: unknown; link: string | undefined };
 
 /** 一覧を、全部のページ読む（落ちたチェックが後ろのページにあっても見落とさないため） */

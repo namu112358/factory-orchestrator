@@ -1,19 +1,45 @@
-/** 人が離れている間（AFK）、衝突だけの PR を直さずに置く（docs/design/director.md の「人が離れている間（AFK）」） */
-import type { ObservedPull } from "../../github/core/observe.ts";
+/**
+ * 人が離れている間（AFK）、持ち主の Approve だけを待つ PR を、衝突しても直さずに置き、戻った後のために印を付ける
+ * （docs/design/director.md の「人が離れている間（AFK）」）
+ */
+import { LABELS } from "../../flow/core/labels.ts";
+import type { Observed, ObservedPull } from "../../github/core/observe.ts";
 import { passed } from "./pull-state.ts";
 
 /** 効いている AFK。until は切れる予定の時刻（予定が無ければ null） */
 export type AfkNow = { until: number | null };
 
 /**
- * 衝突のほかは合格で、持ち主の Approve を待つ PR か。衝突した PR では CI が起動しないので、検査が流れていない PR を Approve 待ちに
+ * 衝突を除けば合格で、持ち主の Approve を待つ PR か。衝突した PR では CI が起動しないので、検査が流れていない PR を Approve 待ちに
  * 入れないように、衝突を除いても合格かを見る
  */
-const onlyConflicts = (pull: ObservedPull | null): boolean =>
-  pull?.awaitsApproval === true && pull.conflict && passed({ ...pull, conflict: false });
+const awaitsOwner = (pull: ObservedPull): boolean =>
+  pull.awaitsApproval === true && passed({ ...pull, conflict: false });
 
 /**
  * 置くなら、その状態と、AFK が切れて見直す時刻。直しの起動を抑えるだけでは、レビュー待ちの期限切れで人待ちになるので、Approve 待ちにする
  */
 export const conflictHold = (pull: ObservedPull | null, afk: AfkNow | null | undefined) =>
-  afk && onlyConflicts(pull) ? { phase: "approve-wait" as const, nextAt: afk.until } : null;
+  afk && pull?.conflict && awaitsOwner(pull)
+    ? { phase: "approve-wait" as const, nextAt: afk.until }
+    : null;
+
+/** 会話で進めた PR は、衝突していないか、読めなかったときは、Approve を待つかが入らない */
+const unread = (pull: ObservedPull): boolean =>
+  pull.attended !== undefined && pull.awaitsApproval === undefined;
+
+/**
+ * 見直した PR に残す印（AFK の間に Approve を待っていれば、その AFK の始まり）。mark は今の印、since は効いている AFK の始まり。
+ * 前の AFK の印と、AFK が終わった後の印は、マージされるか、閉じるか、人が引き取るまで替えない（次の AFK の間の様子で外すと、
+ * まだ入れていない PR が順番から抜ける）
+ */
+export function awaitMark(
+  { labels, pull }: Pick<Observed, "labels"> & { pull: ObservedPull },
+  mark: number | null,
+  since: number | null,
+): number | null {
+  if (pull.state !== "open" || labels.includes(LABELS.human)) return null;
+  if (mark !== null && mark !== since) return mark;
+  if (since === null || unread(pull)) return mark;
+  return awaitsOwner(pull) ? since : null;
+}
