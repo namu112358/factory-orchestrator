@@ -48,7 +48,7 @@ import {
 import { PlanObserve } from "./plan-observe.ts";
 import { type NextRead, PlanReads } from "./plan-reads.ts";
 import { waitReady } from "./plan-ready.ts";
-import { limitsRaised, planLimits, wakeWaiters } from "./plan-refine.ts";
+import { limitsRaised, mayRejudge, planLimits, wakeWaiters } from "./plan-refine.ts";
 import {
   initPlanTables,
   issueRow,
@@ -225,6 +225,9 @@ export class PlanEngine {
   wakeIfRaised(now: number): void {
     if (limitsRaised(this.host.kv, planLimits(this.host))) this.wakeNow("limit-raised", now);
   }
+
+  /** この出来事を受けると、重なりで止める待ちをアラームの外で判定し直しうるか（先に AFK の控えを読むため） */
+  readonly mayRejudge = (on: { pull?: PrFact }) => mayRejudge(this.host, this.settings(), on);
 
   /** 枠の空きに入る待ちを、すぐに見直す */
   wakeNow(cause: string, now: number): void {

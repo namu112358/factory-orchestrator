@@ -275,9 +275,11 @@ describe("見直した Issue の触るファイル", () => {
   });
 });
 
-describe("Approve 待ちの相手を待たない（不可逆のみ）", () => {
+describe("Approve 待ちの相手を待たない（不可逆のみか、待つ側の人が AFK）", () => {
+  const here = () => false;
+  const away = () => true;
   const plain = protectionOf(undefined, undefined);
-  const relaxed = relaxedFor("irreversible", protectionOf("AGENTS.md,docs/jobs/", undefined));
+  const relaxed = relaxedFor("irreversible", protectionOf("AGENTS.md,docs/jobs/", undefined), here);
   const blockers = (mine: string[], files: string[], settled = true) =>
     blockersOf(1, mine, [{ issue: 2, files, settled }], relaxed);
 
@@ -289,13 +291,33 @@ describe("Approve 待ちの相手を待たない（不可逆のみ）", () => {
     assert.deepEqual(GUARDED_PATHS, listed);
   });
 
-  it("緩めるのは「不可逆のみ」だけ。PROTECTED_PATHS を読み切れなければ緩めない", () => {
-    assert.notEqual(relaxedFor("irreversible", plain), null);
+  it("緩めるのは、「不可逆のみ」か、AFK が効くときだけ。緩めた後も待たせるファイルは同じ", () => {
+    assert.deepEqual(relaxedFor("irreversible", plain, here)?.paths, GUARDED_PATHS);
     for (const scope of ["all", "behavior", "high-risk", undefined] as const) {
-      assert.equal(relaxedFor(scope, plain), null, scope);
+      assert.equal(relaxedFor(scope, plain, here), null, scope);
+      assert.deepEqual(
+        relaxedFor(scope, plain, away),
+        relaxedFor("irreversible", plain, here),
+        scope,
+      );
     }
-    assert.equal(relaxedFor("irreversible", protectionOf("AGENTS.md,/docs", undefined)), null);
-    assert.equal(relaxedFor("irreversible", protectionOf(undefined, "not-string")), null);
+  });
+
+  it("PROTECTED_PATHS を読み切れなければ、どちらでも緩めない", () => {
+    const unsure = [
+      protectionOf("AGENTS.md,/docs", undefined),
+      protectionOf(undefined, "not-string"),
+    ];
+    for (const protection of unsure) {
+      assert.equal(relaxedFor("irreversible", protection, here), null);
+      assert.equal(relaxedFor("high-risk", protection, away), null);
+    }
+  });
+
+  it("AFK が答えを変えないときは、台帳から引かない", () => {
+    const never = () => assert.fail("引いた");
+    assert.notEqual(relaxedFor("irreversible", plain, never), null);
+    assert.equal(relaxedFor("high-risk", protectionOf(undefined, "not-string"), never), null);
   });
 
   it("変更ファイルを全部読めた Approve 待ちだけを、待たない相手にする", () => {
