@@ -346,7 +346,7 @@ export class PlanEngine {
       this.dropTaken(issue);
       if (read.observed !== null) {
         noteReadable(this.host, issue);
-        this.observer.noteBase(read.observed, started);
+        this.observer.notePull(issue, read.observed, started);
       }
       if (remakes.movedSince(issue, mark)) {
         const undecided = {

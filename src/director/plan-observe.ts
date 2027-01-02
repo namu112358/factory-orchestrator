@@ -20,6 +20,7 @@ import type { PlanSettings } from "./core/plan-ledger.ts";
 import type { Ledger } from "./core/plan.ts";
 import { madeByAi } from "./core/requeue.ts";
 import { stampToKeep } from "./core/sweep-skip.ts";
+import { noteAwaiting } from "./merge-order-store.ts";
 import { knownGates } from "./plan-gates.ts";
 import type { PlanHost } from "./plan-host.ts";
 import { mayHoldAttended } from "./plan-owner.ts";
@@ -130,9 +131,11 @@ export class PlanObserve {
       .notePeople(issue, people, { at: readAsOf(started), now: started, ownMarkAt: null });
   }
 
-  /** 配る前からある行と、Webhook を取りこぼした向き先の替わりを、読んだ姿で埋める */
-  noteBase({ pull }: Observed, started: number): void {
+  /** 配る前からある行と、Webhook を取りこぼした向き先の替わりを、読んだ姿で埋め、AFK の間の Approve 待ちの印を付け外しする */
+  notePull(issue: number, observed: Observed, started: number): void {
+    const { pull } = observed;
     if (pull?.baseRef != null) this.pulls.noteBase(pull.number, pull.baseRef, readAsOf(started));
+    noteAwaiting(this.host, issue, observed);
   }
 
   private isUnbound(number: number): boolean {
