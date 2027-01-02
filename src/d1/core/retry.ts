@@ -1,11 +1,13 @@
+import { limitOf } from "../../flow/core/limits.ts";
+
 /** 受け箱の出来事をオーケストレーターへ渡すのに、この回数だけ続けて失敗したら、飛ばして記録に残す */
-export const MAX_FORWARD_ATTEMPTS = 5;
+export const MAX_FORWARD_ATTEMPTS = limitOf("forward-attempts");
 
 /** 毎時の渡し直しの 1 ページの行の数 */
 export const FORWARD_PAGE_SIZE = 100;
 
 /** 毎時の渡し直しで、1 回に試す行の数の上限（ページを読み進めて、ここで止める。残りは次の回） */
-export const FORWARD_MAX_PER_RUN = 1000;
+export const FORWARD_MAX_PER_RUN = limitOf("forward-per-run");
 
 export function afterForwardFailure(attempts: number): { attempts: number; skip: boolean } {
   const next = attempts + 1;
@@ -13,7 +15,7 @@ export function afterForwardFailure(attempts: number): { attempts: number; skip:
 }
 
 /** オーケストレーターの送り待ちの先頭の記録が、D1 の一時的でない誤りで、この回数だけ続けて落ちたら、別の表へ移して先へ進む */
-export const D1_DEAD_AFTER = 5;
+export const D1_DEAD_AFTER = limitOf("d1-dead-after");
 
 /**
  * D1 の誤りが、同じ記録を何度書いても落ちるもの（制約に合わない・表や列が無い・文の誤り・値の型や数が合わない）か。
@@ -35,7 +37,7 @@ export function isMissingMethodError(message: string): boolean {
 }
 
 /** 受け口がオーケストレーターへ渡すとき、「関数が無い」で落ちたらやり直す回数（最初の 1 回を除く） */
-export const MISSING_METHOD_RETRIES = 3;
+export const MISSING_METHOD_RETRIES = limitOf("missing-method-retries");
 
 /** 合わせて MISSING_METHOD_RETRIES 回で 10 秒を超えない */
 export const MISSING_METHOD_RETRY_WAIT_MS = 2_000;

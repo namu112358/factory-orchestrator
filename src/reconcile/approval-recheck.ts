@@ -1,4 +1,5 @@
 import { isShadow } from "../director/contract.ts";
+import { limitOf } from "../flow/core/limits.ts";
 import {
   type ApprovalSweepRequest,
   approvalRechecks,
@@ -12,7 +13,7 @@ import { directorOf } from "../repository/scope.ts";
 import { githubConfig, type ReconcileEnv } from "./sweep.ts";
 
 const PER_PAGE = 100;
-const MAX_PAGES = 10;
+const MAX_PAGES = limitOf("approval-recheck-pages");
 const SWEEP: ApprovalSweepRequest = { kind: "approval-sweep" };
 
 /** 1 ページぶんを積む。続きのページがあり得れば true */

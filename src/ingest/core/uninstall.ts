@@ -4,6 +4,8 @@
  */
 import * as v from "valibot";
 
+import { limitOf } from "../../flow/core/limits.ts";
+
 const Id = v.pipe(v.number(), v.safeInteger(), v.minValue(1));
 const Login = v.pipe(v.string(), v.nonEmpty(), v.toLowerCase());
 
@@ -16,7 +18,7 @@ export type Installed = v.InferOutput<typeof Installation>;
 export type Keepers = { appOwnerId: number; logins: ReadonlySet<string> };
 
 /** 1 回の毎時の仕事で消す数の上限 */
-const UNINSTALLS_PER_RUN = 10;
+const UNINSTALLS_PER_RUN = limitOf("uninstalls-per-run");
 
 const HOUR_MS = 60 * 60_000;
 
