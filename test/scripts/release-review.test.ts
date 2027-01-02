@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { after, describe, it } from "node:test";
 
 import {
+  addedMigrations,
   lastTag,
   MARKER,
   pullNumbers,
@@ -359,6 +360,44 @@ describe("取り消せるかを試す", () => {
       ["5", "不明"],
       ["6", "不明"],
     ]);
+  });
+
+  git("checkout", "-q", "-b", "db");
+  commit("migrations/0002_moved.sql", "CREATE TABLE moved (x);\n", "feat: 前の版 (#11)");
+  git("tag", "v1.0.0");
+  commit("migrations/20270101000000_new.sql", "CREATE TABLE a (x);\n", "feat: a (#12)");
+  commit("migrations/0009_日本 語.sql", "CREATE TABLE z (x);\n", "直接の push");
+  commit("migrations/0001_x.sql", "SELECT 2;\n", "feat: 前からあるファイルの書き換え (#13)");
+  git("mv", "migrations/0002_moved.sql", "migrations/0011_moved.sql");
+  const end = commit("migrations/0010_b.sql", "DROP TABLE a;\n", "feat: c (#14)\n\nRefs #9");
+  commit("migrations/0012_later.sql", "DROP TABLE z;\n", "feat: 一覧の末尾より後 (#15)");
+  git("checkout", "-q", "main");
+
+  it("足されたマイグレーションを、桁数と名前の変更によらず、先頭の数の順に全部、入れた PR と一緒に拾う", () => {
+    const added = addedMigrations("v1.0.0", end, repo)?.map((m) => [m.file, m.pull]);
+    assert.deepEqual(added, [
+      ["0009_日本 語.sql", undefined],
+      ["0010_b.sql", 14],
+      ["0011_moved.sql", 14],
+      ["20270101000000_new.sql", 12],
+    ]);
+    assert.deepEqual(addedMigrations("v1.0.0", git("rev-parse", "v1.0.0"), repo), []);
+    assert.equal(addedMigrations("v9.9.9", end, repo), undefined);
+  });
+
+  it("DB の変更の一覧を作れなくても、今ある中身はそのまま出す", async () => {
+    for (const [sha, words] of [
+      [end, /DB の変更が 4 件あります/u],
+      ["f".repeat(40), /DB の変更の一覧を作れませんでした/u],
+    ] as const) {
+      const { sent, fetcher } = github({
+        "/compare/v1.0.0...main": { commits: [{ sha, commit: { message: "feat: a (#2)" } }] },
+      });
+      await writeReview("o/r", "v1.0.0", "t", { fetcher, cwd: repo });
+      const { body } = JSON.parse(sent[0]!.body) as { body: string };
+      assert.match(body, words);
+      assert.match(body, /\| #2 \|/u);
+    }
   });
 });
 
