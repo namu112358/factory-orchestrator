@@ -20,13 +20,15 @@ const [FIRST, SECOND, THIRD] = [23_061, 23_062, 23_063];
 const APART = 23_064;
 /** 会話で進めた PR */
 const TALK = 7601;
+/** 会話で進めた、TALK と重ならない PR */
+const OTHER_TALK = 7602;
 
 startEachTestClean();
 
 const paths = (...names: string[]) =>
   names.map((name) => ({ filename: `src/${name}.ts`, status: "modified" }));
 
-function answer(f: Factory, sha: string): void {
+function answer(f: Factory, { sha }: Pick<FakePull, "sha">): void {
   checks(f, sha, "success");
   const app = { id: APP };
   f.github.checks
@@ -45,23 +47,25 @@ async function waiting(f: Factory, issue: number, files: string[]): Promise<void
   f.github.issueAssignees.set(issue, ["dev-a"]);
   f.github.files.set(PR(issue), paths(...files));
   await approvable(f, issue);
-  answer(f, SHA(issue));
-  await deliver(f, pullOf(f, issue)!);
+  const pull = pullOf(f, issue)!;
+  answer(f, pull);
+  await deliver(f, pull);
   await f.settle();
 }
 
-const conflicts = (pull: FakePull, yes = true) =>
-  Object.assign(pull, { mergeable: !yes, mergeableState: yes ? "dirty" : "clean" });
+const conflicts = (pull: FakePull) =>
+  Object.assign(pull, { mergeable: false, mergeableState: "dirty" });
+const fits = (pull: FakePull) => Object.assign(pull, { mergeable: true, mergeableState: "clean" });
 
 const review = async (f: Factory, issue: number) => {
   await label(f, issue, [...f.github.labelsOf(issue)]);
   await f.settle();
 };
 
-/** dev-a が hours の予定で離れ、その間に issues の PR が全部、土台と衝突した */
-async function away(f: Factory, issues: number[], hours = 10): Promise<void> {
+/** dev-a が 10 時間の予定で離れ、その間に issues の PR が全部、土台と衝突した */
+async function away(f: Factory, issues: number[]): Promise<void> {
   await f.advance(MIN);
-  await leave("dev-a", f.now, f.now + hours * HOUR);
+  await leave("dev-a", f.now, f.now + 10 * HOUR);
   for (const issue of issues) await review(f, issue);
   for (const issue of issues) {
     conflicts(pullOf(f, issue)!);
@@ -71,8 +75,8 @@ async function away(f: Factory, issues: number[], hours = 10): Promise<void> {
 }
 
 /** 終わりの予定の時刻を過ぎた（出来事は届かない） */
-async function back(f: Factory, hours = 10): Promise<void> {
-  await f.advance(hours * HOUR);
+async function back(f: Factory): Promise<void> {
+  await f.advance(10 * HOUR);
   await f.settle();
 }
 
@@ -93,25 +97,28 @@ const asked = (f: Factory, ...issues: number[]) =>
 /** 直しの回が衝突を解いた */
 async function solved(f: Factory, issue: number): Promise<void> {
   const claim = await f.claim(issue, 2, `fix-${issue}`);
-  const pull = conflicts(pullOf(f, issue)!, false);
+  const pull = fits(pullOf(f, issue)!);
   pull.sha = SHA(issue * 10);
-  answer(f, pull.sha);
+  answer(f, pull);
   await deliver(f, pull);
   expect(await f.done(issue, 2, "fixed", claim.token as string)).toBe(200);
   await f.settle();
 }
 
 /** 閉じたと出来事が届いた。土台は動かない */
-async function closes(f: Factory, issue: number): Promise<void> {
-  await deliver(f, Object.assign(pullOf(f, issue)!, { state: "closed" }), "closed");
-}
+const closes = (f: Factory, pull: FakePull) =>
+  deliver(f, Object.assign(pull, { state: "closed" }), "closed");
 
-async function merges(f: Factory, issue: number): Promise<void> {
-  Object.assign(pullOf(f, issue)!, { mergedAt: new Date(f.now).toISOString() });
-  await closes(f, issue);
-}
+const merges = (f: Factory, pull: FakePull) =>
+  closes(f, Object.assign(pull, { mergedAt: new Date(f.now).toISOString() }));
 
-const takesOver = (f: Factory, issue: number) => label(f, issue, STOP);
+const takesOver = (f: Factory) => label(f, FIRST, STOP);
+
+/** Issue だけが閉じ、PR は開いたまま残る */
+async function dropsIssue(f: Factory): Promise<void> {
+  f.github.closed.add(FIRST);
+  await review(f, FIRST);
+}
 
 describe("離れていた人が戻った後の、重なる PR の衝突", () => {
   it("予定の時刻で切れても、次に入れる 1 本だけを直し、後ろは 100 時間たっても起こさず、人待ちにもしない", async () => {
@@ -128,14 +135,14 @@ describe("離れていた人が戻った後の、重なる PR の衝突", () => 
     }
   });
 
-  it.each([merges, closes, takesOver])(
+  it.each([merges, closes, takesOver, dropsIssue])(
     "先頭が抜けたら、突き合わせを待たずに次の 1 本だけを直す（%o）",
     async (leaves) => {
       const f = await piled();
       await back(f);
       await solved(f, FIRST);
       await f.advance(5 * MIN);
-      await leaves(f, FIRST);
+      await leaves(f, pullOf(f, FIRST)!);
       await f.advance(2 * MIN);
       await f.settle();
       expect(asked(f, FIRST, SECOND, THIRD)).toEqual([1, 1, 0]);
@@ -206,7 +213,7 @@ describe("離れていた人が戻った後の、重なる PR の衝突", () => 
     const rewritten = async (f: Factory) => {
       const pull = Object.assign(pullOf(f, FIRST)!, { sha: SHA(FIRST * 10) });
       f.github.files.set(PR(FIRST), paths("z"));
-      answer(f, pull.sha);
+      answer(f, pull);
       await deliver(f, pull);
     };
     const handed = async (f: Factory) => {
@@ -223,7 +230,7 @@ describe("離れていた人が戻った後の、重なる PR の衝突", () => 
     for (const change of [rewritten, handed]) {
       await env.DB.exec("DELETE FROM afk");
       const f = await piled();
-      conflicts(pullOf(f, FIRST)!, false);
+      fits(pullOf(f, FIRST)!);
       await review(f, FIRST);
       await back(f);
       expect(asked(f, FIRST, SECOND, THIRD), change.name).toEqual([0, 0, 0]);
@@ -248,15 +255,14 @@ describe("離れていた人が戻った後の、重なる PR の衝突", () => 
 
 describe("会話で進めた PR の入った組", () => {
   /** 会話の PR は、離れている間は衝突していない */
-  async function withTalk(
-    files: string[],
-    assignee = "dev-a",
-    gate = "true",
-  ): Promise<{ f: Factory; talk: FakePull }> {
+  async function withTalk({ files = ["a"], assignee = "dev-a", gate = "true" } = {}): Promise<{
+    f: Factory;
+    talk: FakePull;
+  }> {
     const f = await begin();
     f.extraVars = { ...f.extraVars, PLAN_OVERLAP_GATE: gate };
     f.github.files.set(TALK, paths(...files));
-    answer(f, SHA(TALK));
+    answer(f, { sha: SHA(TALK) });
     const talk = await opened(f, TALK, { assignees: [assignee] });
     if (assignee !== "dev-a") await leave(assignee, f.now);
     await waiting(f, SECOND, ["a", "b"]);
@@ -272,7 +278,7 @@ describe("会話で進めた PR の入った組", () => {
   };
 
   it("先頭なら直し、後ろの Issue の PR を待たせる", async () => {
-    const { f, talk } = await withTalk(["a"]);
+    const { f, talk } = await withTalk();
     await back(f);
     expect(asked(f, SECOND), "先頭は衝突していない").toEqual([0]);
     await conflicted(f, talk);
@@ -280,13 +286,13 @@ describe("会話で進めた PR の入った組", () => {
   });
 
   it("重なりの関門が切でも、衝突していない会話の PR を先頭に数える", async () => {
-    const { f } = await withTalk(["a"], "dev-a", "false");
+    const { f } = await withTalk({ gate: "false" });
     await back(f);
     expect(asked(f, SECOND)).toEqual([0]);
   });
 
   it("衝突したことの無い会話の PR も、担当者がまだ離れていれば、順番に入れない", async () => {
-    const { f } = await withTalk(["a"], "dev-b");
+    const { f } = await withTalk({ assignee: "dev-b" });
     await back(f);
     expect(asked(f, SECOND)).toEqual([1]);
   });
@@ -295,13 +301,11 @@ describe("会話で進めた PR の入った組", () => {
     f.github.labels.set(TALK, new Set(STOP));
     return deliver(f, talk, "edited");
   };
-  const closed = (f: Factory, talk: FakePull) =>
-    deliver(f, Object.assign(talk, { state: "closed" }), "closed");
 
-  it.each([human, closed])(
+  it.each([human, closes])(
     "衝突したことの無い先頭が抜けても、突き合わせを待たずに後ろを直す（%o）",
     async (leaves) => {
-      const { f, talk } = await withTalk(["a"]);
+      const { f, talk } = await withTalk();
       await back(f);
       await leaves(f, talk);
       await f.advance(2 * MIN);
@@ -311,15 +315,39 @@ describe("会話で進めた PR の入った組", () => {
   );
 
   it("後ろなら、会話に任せたまま置き、先頭が抜けたら直す", async () => {
-    const { f, talk } = await withTalk(["a", "b", "c"]);
+    const { f, talk } = await withTalk({ files: ["a", "b", "c"] });
     await back(f);
     await conflicted(f, talk);
     expect([fires(f, TALK).length, ...asked(f, SECOND)]).toEqual([0, 1]);
     expect(await f.planOf(TALK)).toMatchObject({ phase: "human-driven", wait: null });
-    await closes(f, SECOND);
+    await closes(f, pullOf(f, SECOND)!);
     await f.advance(2 * MIN);
     await f.settle();
     expect(fires(f, TALK)).toHaveLength(1);
+  });
+
+  it("先頭が 2 本とも、新しい頭の衝突を計算中でも、互いを見直しに積み合わない", async () => {
+    const { f, talk } = await withTalk();
+    f.github.files.set(OTHER_TALK, paths("y"));
+    answer(f, { sha: SHA(OTHER_TALK) });
+    const other = await opened(f, OTHER_TALK, { assignees: ["dev-a"] });
+    await f.settle();
+    for (const pull of [talk, other]) {
+      await conflicted(f, pull);
+      Object.assign(pull, { sha: SHA(pull.number * 10), mergeable: null });
+      Object.assign(pull, { mergeableState: "unknown" });
+      answer(f, pull);
+      await deliver(f, pull);
+      await f.settle();
+    }
+    await back(f);
+    const reads = () => f.github.calls.filter((c) => c.path.endsWith(`/pulls/${TALK}`)).length;
+    const before = reads();
+    for (let i = 0; i < 10; i += 1) {
+      await f.advance(MIN);
+      await f.settle();
+    }
+    expect(reads() - before).toBeLessThanOrEqual(1);
   });
 });
 

@@ -21,13 +21,13 @@ type Signals = {
 export function noteAwaiting(
   host: PlanHost,
   issue: number,
-  { labels, assignees, pull }: Observed,
+  { open, labels, assignees, pull }: Observed,
 ): void {
   if (pull === null) return;
   const pulls: PullLedger = host.pulls();
   const mark = pulls.awaitMark(pull.number);
   const since = host.afk(issue, host.now(), assignees)?.since ?? null;
-  const next = awaitMark({ labels, pull }, mark, since);
+  const next = awaitMark({ open, labels, pull }, mark, since);
   if (next !== mark) pulls.markAwaiting(pull.number, next);
 }
 
@@ -61,7 +61,7 @@ export function tracksOrder(
   return pulls.hasAwaitMark(target) || host.afk(target, host.now(), assignees) !== null;
 }
 
-/** files: 変更ファイルの全部（全部は読めていなければ null）。held: 前の見直しで、衝突を期限なしに置いた */
+/** files: 変更ファイルの全部（全部は読めていなければ null）。held: 前の見直しで、今の頭の衝突を期限なしに置いた */
 type MarkedRow = {
   pr: number;
   target: number;
@@ -71,7 +71,7 @@ type MarkedRow = {
 };
 
 // 積んだ相手は、印のある PR の中だけで探す（印の無い PR は組に入らない）。held に、人が Issue のブランチで進める PR（human-driven）は
-// 入れない（見直しても姿が変わらず、先頭どうしが見直しを積み合い続ける）
+// 入れない。前の頭で読んだ衝突も入れない（どちらも、見直しても姿が変わらず、先頭どうしが見直しを積み合い続ける）
 const MARKED = `
   SELECT p.pr, COALESCE(p.issue, p.pr) AS target,
     CASE WHEN p.issue IS NOT NULL THEN CASE WHEN i.touch_full = 1 THEN i.touch END
@@ -79,7 +79,7 @@ const MARKED = `
     (SELECT MAX(b.pr) FROM pulls b
       WHERE b.afk_since IS NOT NULL AND b.head_ref = p.base_ref AND b.pr != p.pr) AS below,
     i.phase = CASE WHEN p.issue IS NULL THEN 'human-driven' ELSE 'approve-wait' END
-      AND i.conflict_sha IS NOT NULL AND i.next_at IS NULL AS held
+      AND i.conflict_sha = p.head_sha AND i.next_at IS NULL AS held
   FROM pulls p LEFT JOIN plan_issues i ON i.issue = COALESCE(p.issue, p.pr)
   WHERE p.afk_since IS NOT NULL`;
 
@@ -121,9 +121,9 @@ export function holdingOf(
 function releaseTurns(host: PlanHost, engine: Signals, except: number | null): void {
   const { rows, waits } = turnsOf(host);
   const now = host.now();
-  for (const { pr, target, held } of rows) {
-    if (held === 1 && target !== except && !waits(pr))
-      engine.signal(target, "turn", true, now, now);
+  const held = rows.filter((r) => r.held === 1 && r.target !== except);
+  for (const { target } of held.filter((r) => !waits(r.pr))) {
+    engine.signal(target, "turn", true, now, now);
   }
 }
 

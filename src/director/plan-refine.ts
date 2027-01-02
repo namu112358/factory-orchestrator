@@ -6,6 +6,7 @@ import { ownerLimitsIn, refineLimitsOf } from "../dispatch/ports.ts";
 import { autoPickedRank, urgentRank } from "../flow/core/triage.ts";
 import type { Job, RefineLane, Turn } from "../flow/core/types.ts";
 import type { PrFact } from "../github/core/pulls.ts";
+import type { PullLedger } from "../github/pull-ledger.ts";
 import { nextAutoPickDayAt } from "./core/auto-pick.ts";
 import { gateWork, selectToStart } from "./core/gate.ts";
 import type { Plan } from "./core/plan.ts";
@@ -160,13 +161,19 @@ function fittingWaiters(c: StartContext & { overlapGate: boolean }, unreadable =
   };
 }
 
+/** 順番に数える PR が閉じた出来事か */
+function closedInOrder(pulls: PullLedger, pull: PrFact | undefined): boolean {
+  if (pull?.kind !== "pull" || pull.open) return false;
+  return pulls.awaitMark(pull.pr) !== null;
+}
+
 /** 出来事を受けると、枠の上限が増えていたか会話の PR が閉じたので待ちの重なりを、順番に数える PR が閉じたので次の 1 本を、判定し直しうるか */
 export function mayRejudge(
   host: PlanHost,
   { overlapGate }: { overlapGate: boolean },
   { pull }: { pull?: PrFact },
 ): boolean {
-  if (pull?.kind === "pull" && !pull.open && host.pulls().awaitMark(pull.pr) !== null) return true;
+  if (closedInOrder(host.pulls(), pull)) return true;
   if (!overlapGate) return false;
   if (limitsGrown(host.kv, planLimits(host))) return true;
   return pull !== undefined && closedCounted(host.pulls(), pull) !== null;

@@ -42,8 +42,9 @@ export function holdsConflict(sql: PlanSql, issue: number): boolean {
   return row?.phase === "approve-wait" && row.conflict_sha !== null;
 }
 
-/** 戻った後に入れる順番に数える PR の Issue か（担当者が離れている人に替わると、順番から抜け、次の 1 本に移る） */
-const inOrder = (sql: PlanSql, issue: number): boolean =>
+/** 衝突を置いた PR か、戻った後に入れる順番に数える PR の Issue か（担当者が離れている人に替わると、順番から抜け、次の 1 本に移る） */
+const heldOrInOrder = (sql: PlanSql, issue: number): boolean =>
+  holdsConflict(sql, issue) ||
   sql.exec("SELECT 1 FROM pulls WHERE afk_since IS NOT NULL AND issue = ?", issue).toArray()
     .length > 0;
 
@@ -75,7 +76,6 @@ export const ownerSignals = (
   // 担当者で答えが替わりうる待ちと、衝突を置いた PR か順番に数える PR の Issue だけにする（ほかも見直すと、見立ての付く前の Issue を拾う）
   assigned: ({ issue, assignees, now }) => {
     const waits = assignees.length > 0 && turnsOnOwner(sql, issue);
-    if (waits || holdsConflict(sql, issue) || inOrder(sql, issue))
-      engine().signal(issue, "assigned", true, now, now);
+    if (waits || heldOrInOrder(sql, issue)) engine().signal(issue, "assigned", true, now, now);
   },
 });
