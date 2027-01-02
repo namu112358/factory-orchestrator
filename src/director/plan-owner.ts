@@ -54,6 +54,10 @@ export const mayHoldAttended = (sql: PlanSql, pr: number): boolean =>
 const awaitsOwnerOf = (sql: PlanSql, issue: number): boolean =>
   issueRow(sql, issue)?.owner_hold === "unassigned" || reviewing(sql, issue);
 
+/** 担当者が入ると答えが替わりうる待ちか。重なりで止めた待ちは、担当者で AFK が効くか（相手を待つか）が替わる */
+const turnsOnOwner = (sql: PlanSql, issue: number): boolean =>
+  awaitsOwnerOf(sql, issue) || (issueRow(sql, issue)?.overlap_with ?? null) !== null;
+
 /** 回の持ち主の台帳に渡す、回が動いているかと、担当者の付け替えが済んだ・担当者が入ったときの見直しの合図（engine は後から作られるので、呼ぶたびに引く） */
 export const ownerSignals = (
   sql: PlanSql,
@@ -63,10 +67,9 @@ export const ownerSignals = (
 ): Pick<HandoffStoreHost, "review" | "assigned" | "running"> => ({
   running: (issue, now) => runningAt(loadLedger(sql, issue).runs, now),
   review: (issue, now) => engine().signal(issue, "handoff", true, now, now),
-  // 待たせている Issue と、担当者を読んだ後かもしれない見直し中の Issue と、AFK で衝突を置いた PR の Issue（担当者で AFK が効くかが
-  // 替わる）だけにする（ほかも見直すと、見立ての付く前の Issue を拾う）
+  // 担当者で答えが替わりうる待ちと、AFK で衝突を置いた PR の Issue だけにする（ほかも見直すと、見立ての付く前の Issue を拾う）
   assigned: ({ issue, assignees, now }) => {
-    const waits = assignees.length > 0 && awaitsOwnerOf(sql, issue);
+    const waits = assignees.length > 0 && turnsOnOwner(sql, issue);
     if (waits || holdsConflict(sql, issue)) engine().signal(issue, "assigned", true, now, now);
   },
 });

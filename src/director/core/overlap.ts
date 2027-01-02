@@ -87,7 +87,9 @@ export function relaxedFor(
   away: () => boolean,
 ): Protection | null {
   const unsure = protection.unread !== undefined || protection.unreadable.length > 0;
-  if (unsure || (scope !== "irreversible" && !away())) return null;
+  if (unsure) return null;
+  const relaxes = scope === "irreversible" || away();
+  if (!relaxes) return null;
   return { ...protection, paths: [...GUARDED_PATHS, ...protection.paths] };
 }
 

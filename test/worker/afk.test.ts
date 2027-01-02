@@ -117,6 +117,18 @@ describe("AFK の間に、土台と衝突した PR", () => {
     await f.settle();
   }
 
+  /** dev-a が AFK で、衝突したまま置いた PR と同じファイルを触る Issue が 2 つある */
+  async function overlapping(): Promise<Factory> {
+    const f = await Factory.create("live");
+    await leave("dev-a", f.now);
+    f.github.files.set(PR(HELD), [{ filename: "src/a.ts", status: "modified" }]);
+    for (const issue of [HELD, ISSUE, OTHER]) {
+      f.github.bodies.set(issue, "## 触るファイルの見積もり\n\n- `src/a.ts`\n");
+    }
+    await conflicted(f);
+    return f;
+  }
+
   function answer(f: Factory, conclusion: string, app = APP): void {
     checks(f, SHA(HELD), "success");
     const named = { name: "merge-approval", status: "completed", conclusion, app: { id: app } };
@@ -141,21 +153,29 @@ describe("AFK の間に、土台と衝突した PR", () => {
   });
 
   it("同じファイルを触る、AFK の人の実装は、置いた PR を待たずに始まる。ほかの人の実装は待つ", async () => {
-    const f = await Factory.create("live");
-    await leave("dev-a", f.now);
-    f.github.files.set(PR(HELD), [{ filename: "src/a.ts", status: "modified" }]);
-    await conflicted(f);
-    for (const [issue, login] of [
-      [ISSUE, "dev-a"],
-      [OTHER, "dev-b"],
-    ] as const) {
-      f.github.bodies.set(issue, "## 触るファイルの見積もり\n\n- `src/a.ts`\n");
-      await begin(f, issue, [login]);
-    }
+    const f = await overlapping();
+    await begin(f, ISSUE, ["dev-a"]);
+    await begin(f, OTHER, ["dev-b"]);
     expect(await f.planOf(HELD)).toMatchObject({ phase: "approve-wait" });
     expect(asked(f), "衝突は直していない").toBe(0);
     expect([fires(f, ISSUE).length, fires(f, OTHER).length]).toEqual([1, 0]);
     expect((await f.planOf(OTHER))?.overlapWith).toContain(HELD);
+  });
+
+  it("止まっている待ちの担当者が AFK の人だけに替わると、突き合わせを待たずに始まる。残っている人がいれば待つ", async () => {
+    const f = await overlapping();
+    await begin(f, OTHER, ["dev-b"]);
+    for (const [logins, started] of [
+      [["dev-c"], 0],
+      [["dev-a", "dev-c"], 0],
+      [["dev-a"], 1],
+    ] as const) {
+      await f.advance(2 * MIN);
+      await assigned(f, OTHER, [...logins]);
+      await f.settle();
+      expect(fires(f, OTHER), logins.join(",")).toHaveLength(started);
+    }
+    expect((await f.planOf(OTHER))?.overlapWith).toBeNull();
   });
 
   it("AFK でない人の PR・Approve の要らない PR・ほかの App の答えの PR は、今までどおり直す", async () => {

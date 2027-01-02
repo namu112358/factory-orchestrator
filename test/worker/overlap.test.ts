@@ -606,9 +606,9 @@ async function wantsFor(f: Factory, issue: number, logins: string[], ...paths: s
 }
 
 /** 待ちと同じファイルを触る相手の PR が、Approve 待ちで開いている */
-async function settledRival(f: Factory, issue: number, files = ["src/a.ts"]): Promise<void> {
-  await rival(f, { issue, files });
-  await pass(f, { issue });
+async function settledRival(f: Factory, on: Pick<Rival, "issue"> & Partial<Rival>): Promise<void> {
+  await rival(f, { files: ["src/a.ts"], ...on });
+  await pass(f, on);
 }
 
 const started = (f: Factory, ...issues: number[]) => issues.map((i) => fires(f, i).length);
@@ -620,7 +620,7 @@ describe("待つ側の人が AFK なら、Approve 待ちの相手を待たない
       const f = await Factory.create("live");
       f.extraVars = afkVars({ MERGE_MODE: mode });
       await leave(AWAY, f.now);
-      await settledRival(f, 9801);
+      await settledRival(f, { issue: 9801 });
       await wantsFor(f, 9802, [AWAY]);
       expect(started(f, 9802)).toEqual([1]);
       expect(await heldBy(f, 9802)).toBeNull();
@@ -632,7 +632,7 @@ describe("待つ側の人が AFK なら、Approve 待ちの相手を待たない
     const f = await Factory.create("live");
     f.extraVars = afkVars();
     await leave(AWAY, f.now);
-    await settledRival(f, 9803);
+    await settledRival(f, { issue: 9803 });
     await wantsFor(f, 9804, [HERE]);
     await wantsFor(f, 9805, [AWAY, HERE]);
     await wantsFor(f, 9806, []);
@@ -670,7 +670,7 @@ describe("待つ側の人が AFK なら、Approve 待ちの相手を待たない
     const f = await Factory.create("live");
     f.extraVars = afkVars({ PROTECTED_PATHS });
     await leave(AWAY, f.now);
-    await settledRival(f, 9811, [file]);
+    await settledRival(f, { issue: 9811, files: [file] });
     await wantsFor(f, 9812, [AWAY], file);
     expect(started(f, 9812)).toEqual([0]);
     expect(await heldBy(f, 9812)).toEqual([9811]);
@@ -681,7 +681,7 @@ describe("待つ側の人が AFK なら、Approve 待ちの相手を待たない
     f.extraVars = afkVars();
     await leave(AWAY, f.now);
     f.github.filesStatus.set(PR(9813), 500);
-    await settledRival(f, 9813);
+    await settledRival(f, { issue: 9813 });
     await wantsFor(f, 9814, [AWAY]);
     expect(started(f, 9814)).toEqual([0]);
     expect(await heldBy(f, 9814)).toEqual([9813]);
@@ -691,7 +691,7 @@ describe("待つ側の人が AFK なら、Approve 待ちの相手を待たない
     const f = await Factory.create("live");
     f.extraVars = afkVars();
     await leave(AWAY, f.now, f.now + 600_000);
-    await settledRival(f, 9815);
+    await settledRival(f, { issue: 9815 });
     await wantsFor(f, 9816, [AWAY]);
     await f.claim(9816, 1);
     await f.advance(600_000);
@@ -708,7 +708,7 @@ describe("AFK の人の待ちを、アラームの外で判定し直すとき", 
     const f = await Factory.create("live");
     f.extraVars = afkVars({ WIP_LIMIT_PER_OWNER: "1" });
     await leave(AWAY, f.now);
-    await settledRival(f, rivalIssue);
+    await settledRival(f, { issue: rivalIssue });
     await wantsFor(f, 9821, [AWAY], "src/z.ts");
     await wantsFor(f, 9822, [AWAY]);
     expect(started(f, 9821, 9822)).toEqual([1, 0]);
