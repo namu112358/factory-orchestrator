@@ -110,8 +110,8 @@ export function overlaps(a: readonly string[], b: readonly string[]): boolean {
   return a.some((x) => b.some((y) => touches(x, y)));
 }
 
-/** 着手を待たせる重なりがあるか。軽い場所だけの重なりは数えない。always: これに当たる重なりだけを数える（null なら全部） */
-function overlapHolds(
+/** 待たせる重なりがあるか。軽い場所だけの重なりは数えない。always: これに当たる重なりだけを数える（null なら全部） */
+export function overlapHolds(
   a: readonly string[],
   b: readonly string[],
   always: Protection | null,
