@@ -60,18 +60,72 @@ jobs:
         with:
           token: ${{ secrets.TRUNK_API_TOKEN }}
 
+  # main への push で、同じ中身（git の tree）がマージの列の試しで check に通っていれば、その実行の ID を出し、検査とテストを
+  # 流し直さない（Issue #2007）。見つからない・調べられないときは、出力を空にして全部流す。列の試しが終わるのは待たない。
+  # - ブランチの名前は人や AI も名乗れるので、actor も見る
+  # - 実行全体の結論でなくジョブ check を見るのは、Mergify が check の合格ですぐマージし、実行の終わりを待たないため
+  # - カバレッジも見るのは、sonar がその実行のものを読むため（保持は 1 日。過ぎた後の流し直しは全部流れる）
+  # 名前を check- で始めないのは、検査のジョブと読まれないようにするため（下の説明）
+  reuse:
+    name: reuse
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    outputs:
+      run-id: ${{ steps.find.outputs.run-id }}
+    steps:
+      - id: find
+        name: 同じ中身で通った列の試しを探す
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TREE: ${{ github.event.head_commit.tree_id }}
+        run: |
+          api="repos/$GITHUB_REPOSITORY/actions"
+          find_run() {
+            local runs ids id jobs artifacts passed
+            [ -n "$TREE" ] || return 1
+            runs="$(gh api -X GET "$api/workflows/ci.yml/runs" -f event=pull_request -f actor='mergify[bot]' -F per_page=100)" || return 1
+            ids="$(jq -r --arg tree "$TREE" --arg repository "$GITHUB_REPOSITORY" '
+              .workflow_runs[] | select(
+                .event == "pull_request" and .head_repository.full_name == $repository and .actor.login == "mergify[bot]"
+                and (.head_branch | startswith("mergify/merge-queue/")) and .head_commit.tree_id == $tree
+              ) | .id' <<< "$runs")" || return 1
+            for id in $ids; do
+              jobs="$(gh api "$api/runs/$id/jobs?per_page=100")" || return 1
+              artifacts="$(gh api "$api/runs/$id/artifacts?per_page=100")" || return 1
+              passed="$(jq -rs '
+                (.[0].jobs | any(.name == "check" and .conclusion == "success")) and
+                (["coverage-node", "coverage-worker-1", "coverage-worker-2", "coverage-worker-3"]
+                  - [.[1].artifacts[] | select(.expired == false) | .name] == [])
+              ' <<< "$jobs $artifacts")" || return 1
+              if [ "$passed" = true ]; then
+                echo "$id"
+                return 0
+              fi
+            done
+            return 1
+          }
+          if run_id="$(find_run)"; then
+            echo "run-id=$run_id" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::同じ中身で check に通った列の試しが見つからないか、調べられなかったので、検査を全部流します。"
+          fi
+
   # 検査は、待ち時間を縮めるために 3 つのジョブに分けて並べ、結果を check にまとめる。用意（checkout と install）が重なるので、
   # いちばん長いジョブが短くなるときだけ分ける。ジョブの id は check- で始める（CI の時間の集計 queries/pull-stages.sql と、check がまだ無い間を
   # 途中と読むオーケストレーター src/github/core/observe.ts が、名前で拾う）。
-  # 飛ばすのは出力が 'false' のときだけ（空は答えが無いので流す）。!cancelled() が無いと、dynamic-ci が飛んだ（main への push）・
-  # 落ちたときに、GitHub がこのジョブも飛ばす
+  # 飛ばすのは、dynamic-ci の出力が 'false' のとき（空は答えが無いので流す）と、reuse が ID を出したときだけ。!cancelled() が無いと、
+  # dynamic-ci（main への push）か reuse（PR と列の試し）が飛んだ・落ちたときに、GitHub がこのジョブも飛ばす
   check-static:
     name: check-static
-    needs: [dynamic-ci]
+    needs: [dynamic-ci, reuse]
     if: >-
       !cancelled() &&
       !(startsWith(github.head_ref, 'release-please--') && github.event.pull_request.user.login == 'github-actions[bot]') &&
-      needs.dynamic-ci.outputs.check-static != 'false'
+      needs.dynamic-ci.outputs.check-static != 'false' &&
+      needs.reuse.outputs.run-id == ''
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env: &env # wrangler の利用の記録を Cloudflare へ送らない
@@ -203,11 +257,12 @@ jobs:
   # カバレッジ（coverage/）を足したもの）
   check-node:
     name: check-node
-    needs: [dynamic-ci]
+    needs: [dynamic-ci, reuse]
     if: >-
       !cancelled() &&
       !(startsWith(github.head_ref, 'release-please--') && github.event.pull_request.user.login == 'github-actions[bot]') &&
-      needs.dynamic-ci.outputs.check-node != 'false'
+      needs.dynamic-ci.outputs.check-node != 'false' &&
+      needs.reuse.outputs.run-id == ''
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env: *env
@@ -261,11 +316,12 @@ jobs:
   # いちばん長い Worker のテストを、ファイルで分けて並べる。数を変えるときは、sonar-project.properties の場所も合わせる
   check-worker:
     name: check-worker-${{ matrix.shard }}
-    needs: [dynamic-ci]
+    needs: [dynamic-ci, reuse]
     if: >-
       !cancelled() &&
       !(startsWith(github.head_ref, 'release-please--') && github.event.pull_request.user.login == 'github-actions[bot]') &&
-      needs.dynamic-ci.outputs.check-worker != 'false'
+      needs.dynamic-ci.outputs.check-worker != 'false' &&
+      needs.reuse.outputs.run-id == ''
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
@@ -300,12 +356,13 @@ jobs:
           retention-days: 1
 
   # 門（.mergify.yml・オーケストレーター）が見る名前。上のジョブが全部 success のときだけ通す（失敗・取り消し・飛ばしは落とす）。
+  # 例外は、main への push で、reuse が列の試しを見つけて全部を飛ばしたときだけ。
   # 既定の「needs がすべて success」のままだと、分けたジョブが落ちたときに check が飛ばされ（skipped）、落ちたと読まれない。
   # always() にしないのは、人が実行を取り消したときに失敗で終わり、直すものが無いのに AI の直しの回が起動するため
   # 注釈に題を付けないのは、落ちた検査を元のジョブの注釈と二重に数えないため（src/reconcile/core/finding.ts）
   check:
     name: check
-    needs: [check-static, check-node, check-worker]
+    needs: [check-static, check-node, check-worker, reuse]
     if: >-
       !cancelled() &&
       !(startsWith(github.head_ref, 'release-please--') && github.event.pull_request.user.login == 'github-actions[bot]')
@@ -315,27 +372,50 @@ jobs:
       - name: 分けたジョブの結果をまとめる
         env:
           NEEDS: ${{ toJSON(needs) }}
+          TREE: ${{ github.event.head_commit.tree_id }}
         run: |
-          jq -r 'to_entries[] | select(.value.result != "success") | "::error::\(.key) が \(.value.result) で終わりました。落ちた検査は、そのジョブの注釈にあります。"' <<< "$NEEDS"
-          jq -e 'length > 0 and all(.[]; .result == "success")' <<< "$NEEDS"
+          run_id="$(jq -r '.reuse.outputs["run-id"] // ""' <<< "$NEEDS")"
+          checks="$(jq -c 'del(.reuse)' <<< "$NEEDS")"
+          if [ "$GITHUB_EVENT_NAME" = push ] && [ -n "$run_id" ] &&
+            jq -e 'length > 0 and all(.[]; .result == "skipped")' <<< "$checks" > /dev/null; then
+            {
+              echo "## 検査を飛ばしました"
+              echo "同じ中身が、マージの列の試しで check に通っています。"
+              echo "- 比べた tree: \`$TREE\`"
+              echo "- 列の試しの実行: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run_id"
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          jq -r 'to_entries[] | select(.value.result != "success") | "::error::\(.key) が \(.value.result) で終わりました。落ちた検査は、そのジョブの注釈にあります。"' <<< "$checks"
+          jq -e 'length > 0 and all(.[]; .result == "success")' <<< "$checks"
 
   # SonarQube Cloud に解析とカバレッジを送る（Quality Gate の合否は、SonarQube Cloud の App がチェックに付ける）。
   # check と分けるのは、SonarQube Cloud に届かないときに check を落とさないため。SONAR_TOKEN が無ければ送らない。
   # 分けたジョブのカバレッジを読むので、全部が通ったときだけ流す（!cancelled() が needs の既定の「すべて success」を外すため）。
+  # reuse が列の試しを見つけて全部を飛ばした main への push では、その試しのカバレッジを読む（main の解析を push ごとに付けるため）。
   # まとめの check を待たないのは、その起動の待ち（約 10 秒）を足さないため。
   # マージの列の試しでは流さない（解析は元の PR で門を通っていて、列の条件は試しの解析を見ない）
   sonar:
     name: sonar
-    needs: [check-static, check-node, check-worker, dynamic-ci]
+    needs: [check-static, check-node, check-worker, dynamic-ci, reuse]
     if: >-
       !cancelled() &&
       !startsWith(github.head_ref, 'mergify/merge-queue/') &&
       needs.dynamic-ci.outputs.sonar != 'false' &&
-      needs.check-static.result == 'success' &&
+      ((needs.check-static.result == 'success' &&
       needs.check-node.result == 'success' &&
-      needs.check-worker.result == 'success'
+      needs.check-worker.result == 'success') ||
+      (github.event_name == 'push' &&
+      needs.reuse.outputs.run-id != '' &&
+      needs.check-static.result == 'skipped' &&
+      needs.check-node.result == 'skipped' &&
+      needs.check-worker.result == 'skipped'))
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      contents: read
+      # 列の試しの実行のカバレッジを読むため
+      actions: read
     env:
       SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
     steps:
@@ -348,6 +428,9 @@ jobs:
         with:
           pattern: coverage-*
           path: coverage
+          # github-token が空なら、run-id によらず、この実行のものを読む
+          run-id: ${{ needs.reuse.outputs.run-id || github.run_id }}
+          github-token: ${{ needs.reuse.outputs.run-id != '' && github.token || '' }}
       # main の新しいコードを「前の版から」数えるための版（SonarQube Cloud のプロジェクトの New Code が Previous version のときに効く）。
       # 版を送らないと版が変わらず、最初の解析からの全部が新しいコードのまま増え続ける。版の PR が main に入った後の最初の解析で数え直す。
       # PR の解析は版を使わず、PR の差を新しいコードにする

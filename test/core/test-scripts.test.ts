@@ -131,8 +131,8 @@ describe("CI は、検査をジョブに分け、1 つずつ最後まで流す",
   });
 
   it("check と sonar は、分けたジョブの全部を待つ", () => {
-    assert.deepEqual(needsOf("check"), split);
-    assert.deepEqual(needsOf("sonar"), [...split, "dynamic-ci"]);
+    assert.deepEqual(needsOf("check"), [...split, "reuse"]);
+    assert.deepEqual(needsOf("sonar"), [...split, "dynamic-ci", "reuse"]);
     for (const id of split) {
       assert.match(jobOf("sonar"), new RegExp(`needs\\.${id}\\.result == 'success'`, "u"));
     }
@@ -147,7 +147,7 @@ describe("CI は、検査をジョブに分け、1 つずつ最後まで流す",
     assert.equal(jobs.join("\n").split("release-please--").length - 1, split.length + 2);
   });
 
-  it("check は、分けたジョブが落ちても流れ、全部が success のときだけ通る", () => {
+  it("check は、分けたジョブが落ちても流れ、全部が success のときだけ通る（列の試しを使い回す push は test/core/ci-reuse.test.ts）", () => {
     const check = jobOf("check");
     assert.match(check, /\n {4}if: >-\n {6}!cancelled\(\) &&\n {6}!\(startsWith\(.*\)\n {4}\w/u);
     const script = check.slice(check.indexOf("run: |\n") + "run: |\n".length);
