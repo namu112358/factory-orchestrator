@@ -7,6 +7,7 @@ import { RequestError } from "@octokit/request-error";
 import { limitOf } from "../flow/core/limits.ts";
 import type { Naming } from "../repository/core/naming.ts";
 import type { GithubClient } from "./client.ts";
+import { type CodeownersFrom, noteCodeowners } from "./codeowners-read.ts";
 import {
   awaitsOnlyApproval,
   countedHead,
@@ -562,7 +563,7 @@ function watchRequests(client: GithubClient, onRequest: () => void): void {
   });
 }
 
-type ObservedFrom = {
+type ObservedFrom = CodeownersFrom & {
   logins?: readonly string[];
   knownRefs?: readonly string[];
   knownGates?: readonly string[];
@@ -600,13 +601,9 @@ async function readAround(
   const observed =
     row === null ? observe(reads, naming) : await readMore(reads, row, naming, reader);
   if (observed === null)
-    return {
-      outcome: "not-found",
-      detail: "Issue ではありません",
-      calls: count.calls,
-      observed: null,
-    };
+    return { outcome: "not-found", detail: "Issue ではありません", calls: count.calls, observed };
   const touch = await readTouch(issueJson, row, from, reader);
+  await noteCodeowners(observed, { ...from, row, ref: naming.baseBranch }, reader);
   const stamp = settledStamp(issueJson, readAt);
   const around = { reads, moreReviews, naming, ...from };
   const seen = await withFindings({ observed, detail }, around, { reader, count });

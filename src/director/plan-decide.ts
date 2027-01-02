@@ -22,6 +22,8 @@ import {
 } from "./core/plan-ledger.ts";
 import { gateState, type Ledger, type Plan, type PlanAction } from "./core/plan.ts";
 import { forGates, pushesEmpty } from "./core/requeue.ts";
+import type { Resume } from "./core/resume.ts";
+import { continuing, reviewNotes } from "./plan-continue.ts";
 import { noteGates } from "./plan-gates.ts";
 import type { PlanHost, PlanReviewRecord } from "./plan-host.ts";
 import {
@@ -31,7 +33,7 @@ import {
   removesSignal,
   reopenAssessment,
 } from "./plan-labels.ts";
-import { lineNow, noteBody, noteFiredLine } from "./plan-line.ts";
+import { lineNow, noteFiredLine } from "./plan-line.ts";
 import { noteOwnerHold, ownerHoldOf, waitOf } from "./plan-owner.ts";
 import {
   laneKept,
@@ -64,6 +66,7 @@ type ReviewPlan = {
   gate: { turn: Turn; passed: boolean; next: Ledger };
   extra: readonly Action[];
 };
+type PlanAt = { issue: number; now: number; overlap: OverlapHold; resume: Resume };
 type Send = (action: Action, extra?: { owner?: string | null }) => void;
 type SendContext = {
   issue: number;
@@ -249,14 +252,18 @@ export class PlanDecide {
     const overlap = overlapHold(touchLedgers(this.host, now), issue, estimate);
     const assess = assessDiff(head.assess_labels, observed.labels);
     const labeled = { ...observed, labels: assessedLabels(observed.labels, assess) };
-    const at = { issue, now, overlap };
-    const { ledger, p, waitingSince, pending } = this.planIssue(at, labeled, head);
+    const line = lineNow(this.sql, head, this.engine.settings(), observed);
+    const resuming = continuing(this.host, head, labeled, line);
+    const { ledger, p, waitingSince, pending } = this.planIssue(
+      { issue, now, overlap, resume: resuming.resume },
+      labeled,
+      head,
+    );
     const fire = p.actions.find((a) => a.type === "fire");
     const owner = fire ? this.host.owners().fixRunOwner(issue) : null;
     const next = applyPlan(ledger, p.actions, now, owner);
     this.engine.save(next);
-    noteStart(this.sql, next, fire, labeled);
-    const line = lineNow(this.sql, head, this.engine.settings(), observed);
+    noteStart(this.sql, next, fire, { ...labeled, continued: head.continues > 0 });
     noteFiredLine(this.sql, { head, ledger, fire }, line);
     noteAutoPick(this.sql, p, now);
 
@@ -269,7 +276,9 @@ export class PlanDecide {
     const labels = this.sendLabels(c, change);
     dropSettled(this.sql, head, p.phase, assess);
     reopenAssessment(this.sql, head, fire?.job, observed.labels);
-    const noteAction = this.sendNote(c);
+    const decided = { p, ledger, next, labels: labeled.labels };
+    const notes = reviewNotes(this.sql, head, resuming, decided);
+    for (const a of notes) send(a);
     if (!waiting(next)) this.sql.exec("DELETE FROM human_entries WHERE issue = ?", issue);
 
     // 関門で数える番と、移りの記録
@@ -293,11 +302,7 @@ export class PlanDecide {
     this.noteApproval(d, observed);
     this.scheduleNext(d);
     this.host.enqueue(
-      this.reviewRecord(read, meta, {
-        p,
-        gate: { turn, passed, next },
-        extra: noteAction === null ? [] : [noteAction],
-      }),
+      this.reviewRecord(read, meta, { p, gate: { turn, passed, next }, extra: notes }),
     );
   }
 
@@ -322,7 +327,7 @@ export class PlanDecide {
   }
 
   private planIssue(
-    { issue, now, overlap }: { issue: number; now: number; overlap: OverlapHold },
+    { issue, now, overlap, resume }: PlanAt,
     observed: Observed,
     head: IssueRow,
   ): { ledger: Ledger; p: Planned; waitingSince: number; pending: StatusLabel[] } {
@@ -331,6 +336,7 @@ export class PlanDecide {
     // 整えか調査の回の終わりで書くラベル（1 度だけ。今の姿にあるものは書かない）。plan は、これを付いたものとして決める
     // （書き終える前の見直しでも、整えの後の待ちに進む）
     const pending = addingLeft(parseAdding(head.mode_add), observed.labels);
+    const { autoRefine } = this.engine.settings();
     const ownerHold = ownerHoldOf(this.host, issue, observed, now);
     const afk = this.host.afk(issue, now);
     const { waitingSince, slotless } = waitOf(head, ownerHold, now);
@@ -342,7 +348,7 @@ export class PlanDecide {
         waitingSince,
         owners,
         limits: planLimits(this.host),
-        options: { adding: pending, autoRefine: this.engine.settings().autoRefine, slotless, afk },
+        options: { adding: pending, autoRefine, slotless, resume, afk },
         held,
       }),
       Math.max(head.run_floor, 0),
@@ -416,17 +422,6 @@ export class PlanDecide {
       this.host.nextLabelSeq(issue);
     }
     return { labelsKey, labelsSeq };
-  }
-
-  /** 整えか調査の回の終わりの決まった文のコメント（その回に 1 回だけ。送ったら印を消す） */
-  private sendNote(c: SendContext): Action | null {
-    const { issue, head, ledger, send } = c;
-    const run = head.note_run;
-    if (run === null) return null;
-    const noteAction: Action = { type: "comment", issue, run, body: noteBody(head, ledger, run) };
-    send(noteAction);
-    this.sql.exec("UPDATE plan_issues SET note_run = NULL WHERE issue = ?", issue);
-    return noteAction;
   }
 
   private recordTurn(d: Decided, marks: TurnMarks): void {

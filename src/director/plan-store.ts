@@ -66,6 +66,9 @@ export type IssueRow = {
   auto_line: AutoLine | null;
   wide_run: number | null;
   split_origin: SplitOrigin | null;
+  continues: number;
+  carried: string | null;
+  continue_wait: string | null;
   research_taking: number | null;
 };
 
@@ -222,7 +225,8 @@ const HOLD_COLUMNS: readonly (readonly [name: string, type: string])[] = [
   ["owner_hold", "TEXT"],
   // touch_full: touch が、頭 touch_sha の変更ファイルの全部か（core/overlap.ts の TouchRecord.full）。前の版の行は NULL（分からない）
   ["touch_full", "INTEGER"],
-  // remaining: 分けた PR の、同じ Issue で続ける分（flow/core/remaining.ts の Remaining の JSON。無い・形が合わなければ NULL）
+  // remaining: 分けた PR の、同じ Issue で続ける分（flow/core/remaining.ts の Remaining の JSON。形が合わなければ JSON の null・
+  // 送られなければ NULL）
   ["remaining", "TEXT"],
   // started_body・started_labels: 実装を始めたときの Issue の本文とラベル（JSON の配列）。残りを続けてよいかを決めるとき、
   // 「目的」「受入条件」と危険度・手間が変わっていないかを比べる（core/continue.ts の ContinueFacts.started）
@@ -236,6 +240,11 @@ const HOLD_COLUMNS: readonly (readonly [name: string, type: string])[] = [
   ["wide_run", "INTEGER"],
   // split_origin: 分割で作った子の、元の Issue を書いた人の信頼（最初に読んだ値。子でなければ NULL）
   ["split_origin", "TEXT"],
+  // continues: 人が合図を付けてから、分けた PR の残りを自動で続けた回数・carried: 最後に続けると決めたときの残り（続きの回の `/claim` に渡し、
+  // 次の残りと比べる）・continue_wait: 続けずに人を待った理由（plan-continue.ts）
+  ["continues", "INTEGER NOT NULL DEFAULT 0"],
+  ["carried", "TEXT"],
+  ["continue_wait", "TEXT"],
   // research_taking: 調査の始まりの合図を外し中なら 1（core/label-of.ts の takingNext）
   ["research_taking", "INTEGER"],
 ];
@@ -546,25 +555,27 @@ export function saveLedger(sql: PlanSql, ledger: Ledger): void {
   );
 }
 
-/** 起動した直後に、始めたときの控えを置く。前の PR の残りは、新しい PR を作る回には引き継がない */
+/**
+ * 起動した直後に、始めたときの控えを置く。前の PR の残りは、新しい PR を作る回には引き継がない。自動の続き（continued）では控えを
+ * 替えない（人が合図を付けたときから変わったかを比べるため）
+ */
 export function noteStart(
   sql: PlanSql,
   ledger: Ledger,
   fired: { job: Job } | undefined,
-  seen: { body?: string | null; labels: readonly string[] },
+  seen: { body?: string | null; labels: readonly string[]; continued: boolean },
 ): void {
   if (fired === undefined) return;
   const start = startOf(ledger);
   if (start.opens || fired.job === "implement") {
     sql.exec("UPDATE plan_issues SET remaining = NULL WHERE issue = ?", ledger.issue);
   }
+  if (seen.continued) return;
   if (start.opens || start.implements) {
-    sql.exec(
-      "UPDATE plan_issues SET started_body = ?, started_labels = ? WHERE issue = ?",
-      start.implements ? (seen.body ?? null) : null,
-      start.implements ? JSON.stringify(seen.labels) : null,
-      ledger.issue,
-    );
+    const { body = null, labels } = seen;
+    const look = start.implements ? [body, JSON.stringify(labels)] : [null, null];
+    const write = "UPDATE plan_issues SET started_body = ?, started_labels = ? WHERE issue = ?";
+    sql.exec(write, ...look, ledger.issue);
   }
 }
 
@@ -578,7 +589,7 @@ export function noteRemaining(
   if (remaining === undefined && outcome !== "pr-created") return;
   sql.exec(
     "UPDATE plan_issues SET remaining = ? WHERE issue = ?",
-    remaining ? JSON.stringify(remaining) : null,
+    remaining === undefined ? null : JSON.stringify(remaining),
     issue,
   );
 }

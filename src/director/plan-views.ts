@@ -7,6 +7,7 @@ import { type SlotKind, slotKindOf } from "../dispatch/core/slot.ts";
 import type { Below } from "../dispatch/core/stack-target.ts";
 import type { OwnerStore } from "../dispatch/owner-store.ts";
 import type { AutoLine } from "../flow/core/flow.ts";
+import type { Remaining } from "../flow/core/remaining.ts";
 import type { IssueState, Job, RefineLane, Turn } from "../flow/core/types.ts";
 import type { CurrentRun } from "../github/core/pulls.ts";
 import { knownClosed } from "../github/pull-ledger.ts";
@@ -14,6 +15,7 @@ import { type QueueStats, queueStats } from "../slack/core/slack.ts";
 import { gateWork, initialState } from "./core/gate.ts";
 import { awaitingFire, heldByAi, lastRun, ownerOfRun, waiting } from "./core/plan-ledger.ts";
 import { gateRetryMs, parseRequested } from "./core/requeue.ts";
+import { carriedOf } from "./plan-continue.ts";
 import {
   type GateRow,
   gateRows,
@@ -65,6 +67,8 @@ export type PlanView = {
   ownerHold: OwnerHold | null;
   /** 門のチェックが付かず、今の PR を動かし直した回数と、次に動かし直す時刻（core/requeue.ts。していなければ null） */
   gateRetry: { tries: number; nextAt: number } | null;
+  /** 分けた PR の残りを自動で続けず、人待ち pr-merged に入れた理由（core/continue-note.ts の HeldBack。ほかは null） */
+  continueWait: string | null;
 };
 
 export const occupies = (turn: Turn, passed: boolean) =>
@@ -227,6 +231,7 @@ function claimOwnerOf(
 export const claimViews = (sql: PlanSql) => ({
   claimOwner: (claim: Parameters<typeof claimOwnerOf>[1]): OwnerAnswer => claimOwnerOf(sql, claim),
   autoLine: (issue: number): AutoLine => issueRow(sql, issue)?.auto_line ?? "auto",
+  carried: (issue: number): Remaining | null => carriedOf(issueRow(sql, issue)),
   stackBase: (claim: { issue: number; run: number }): string | null => stackBaseOf(sql, claim),
 });
 
@@ -259,6 +264,9 @@ export function approvalsOf(sql: PlanSql): { issue: number; pr: number | null; s
     )
     .toArray();
 }
+
+const heldBackOf = (row: IssueRow): string | null =>
+  row.wait === "pr-merged" ? row.continue_wait : null;
 
 function gateRetryOf(sql: PlanSql, row: IssueRow): PlanView["gateRetry"] {
   const last = parseRequested(row.update_key);
@@ -314,6 +322,7 @@ export function viewsOf(sql: PlanSql): PlanView[] {
       excluded: r.excluded === 1,
       ownerHold: r.owner_hold,
       gateRetry: gateRetryOf(sql, r),
+      continueWait: heldBackOf(r),
     };
   });
 }
