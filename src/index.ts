@@ -1,6 +1,7 @@
 import { recordD1Size } from "./d1/d1-size.ts";
 import { readRowids } from "./d1/d1-usage.ts";
 import { handleAccountResume } from "./dispatch/account-resume.ts";
+import { handleUsage } from "./dispatch/account-usage.ts";
 import { handleAskClaim, handleAskDone, handleAskFile } from "./dispatch/ask-endpoints.ts";
 import { handleEntry } from "./dispatch/entry.ts";
 import { handleFireBatch } from "./dispatch/fire.ts";
@@ -120,6 +121,7 @@ const ROUTES: Record<string, Route> = {
   "/installed": { method: "GET", handle: (_request, env) => handleInstalled(env) },
   "/local-ci": { method: "GET", handle: (_request, env) => handleLocalCi(env) },
   "/self-review": { method: "GET", handle: (_request, env) => handleSelfReview(env) },
+  "/usage": { method: "POST", handle: handleUsage },
   "/work": { method: "POST", handle: (request, env) => handleSessionWork(request, env) },
   "/trial": { method: "POST", handle: (request, env) => handleLabelTrial(request, env) },
   "/policy": { method: "POST", handle: (request, env) => handlePolicyComment(request, env) },
