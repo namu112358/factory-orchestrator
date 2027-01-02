@@ -19,10 +19,14 @@ export function ownerHoldOf(
   return owners.handoffs.until(issue, now) === null ? null : "handoff";
 }
 
-/** 待ち始めた時刻と、枠を持っていないか（担当者が入った後も、起動するまでは待ちの番のままなので、枠を取り直す） */
+/**
+ * 待ち始めた時刻と、枠を持っていないか（担当者が入った後も、起動するまでは待ちの番のままなので、枠を取り直す）。枠を使わない
+ * レビュー待ちは、PR の next:human で止めていたものだけ（core/held-pull.ts）で、外した後の出し直しは枠を取り直す
+ */
 export function waitOf(head: GateRow, hold: OwnerHold | null, now: number) {
   const waiting = head.turn === "waiting";
-  const slotless = waiting || hold === "unassigned";
+  const parked = head.phase === "review-wait" && head.passed === 1;
+  const slotless = waiting || parked || hold === "unassigned";
   return { waitingSince: (waiting ? head.waiting_since : null) ?? now, slotless };
 }
 
