@@ -8,6 +8,7 @@ import { LABELS } from "../flow/core/labels.ts";
 import type { ReadTokenEnv } from "../github/read-token.ts";
 import { checkKey } from "../ingest/ingest.ts";
 import { reject, rejectJson } from "../ingest/rejection.ts";
+import { handoverModeOf } from "../repository/core/handover-mode.ts";
 import { namingOf } from "../repository/naming.ts";
 import { repositoryOf } from "../repository/repository.ts";
 import { directorOf } from "../repository/scope.ts";
@@ -157,8 +158,13 @@ export async function handleSessionPull(
 /**
  * GET /installed: オーケストレーターが入っているリポジトリか。プラグイン（`.claude/hooks/factory-pull/`）が、入っていない
  * リポジトリで何もしないために聞く。台帳に無ければ、ここへ来る前に 404 になる。App を外したリポジトリの行は止め札で残るので、
- * 入っていないと答える。鍵は見ない（分かるのは、台帳にあって止まっていないかだけ）
+ * 入っていないと答える。ハンドオーバーモードは、止めている間も台帳のまま答える。鍵は見ない（分かるのは、台帳にあって
+ * 止まっていないかと、モードだけ）。HANDOVER_MODE は wrangler.jsonc に書かない任意の設定なので、生成した Env の型には無い
  */
 export function handleInstalled(env: Pick<Env, "DIRECTOR_MODE">): Response {
-  return Response.json({ installed: !isPaused(env.DIRECTOR_MODE) });
+  const { HANDOVER_MODE } = env as { HANDOVER_MODE?: string };
+  return Response.json({
+    installed: !isPaused(env.DIRECTOR_MODE),
+    handover: handoverModeOf(HANDOVER_MODE),
+  });
 }

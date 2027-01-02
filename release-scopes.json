@@ -82,6 +82,7 @@
       "paths": [
         "src/repository/*.ts",
         "src/repository/core/feature-settings.ts",
+        "src/repository/core/handover-mode.ts",
         "src/repository/core/naming.ts",
         "src/repository/core/installation.ts",
         "src/repository/core/local-ci.ts",
