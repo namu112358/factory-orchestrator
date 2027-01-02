@@ -642,7 +642,7 @@ describe("書き方の検査だけが落ちた直しの、短い進め方（docs
     assert.match(conditions, /^- 変更を求めるレビューと、まだ直していない止める指摘が無い。$/mu);
     assert.match(conditions, /^- 落ちているチェックが次の表のものだけで.*commit status が無い/mu);
     assert.match(conditions, /安全の指摘.*カバレッジの不足.*人が確かめる指摘.*1 つも無い/u);
-    assert.match(conditions, /取り出せた規則の種類が少ないか、何も出なければ、今までの進め方/u);
+    assert.match(conditions, /種類が少ないか、何も出なければ.*名前が空.*分からなければ今までの/u);
   });
 
   it("表の 3 つの検査は、GATE_CHECKS の名前と App のまま", () => {
