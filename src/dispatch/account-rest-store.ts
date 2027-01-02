@@ -1,5 +1,6 @@
 import type { SqlExec } from "../d1/sql-meter.ts";
 import type { SnapshotRest } from "../flow/core/issue-snapshot.ts";
+import { limitMs } from "../flow/core/limits.ts";
 import { maskAccountName } from "./core/account-name.ts";
 import {
   allAccountsResting,
@@ -13,7 +14,7 @@ import { type AccountRest, ownerAccounts, portAccount, restingPorts } from "./co
 import { accountRestMsOf, portBookOf } from "./ports.ts";
 
 /** 回を起動した口（run_ports）を残す長さ（休みの見分けは、同じアカウントの新しい回だけを見る） */
-const RUN_PORTS_KEEP_MS = 7 * 24 * 60 * 60_000;
+const RUN_PORTS_KEEP_MS = limitMs("run-ports-keep");
 
 /** 休みを決めるときに読む、同じアカウントの新しい回の数 */
 const RUN_PORTS_JUDGE = 10;

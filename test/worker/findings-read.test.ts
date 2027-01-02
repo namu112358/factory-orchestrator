@@ -1,6 +1,9 @@
 /** 見直しが、AI の回の PR に残る返信の無い指摘を読む所（選び方は test/core/unanswered-findings.test.ts）。値はすべて作り物 */
+import { runInDurableObject } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import type { Director } from "../../src/director/director.ts";
+import { initPlanTables, loadLedger, saveLedger } from "../../src/director/plan-store.ts";
 import type { RateLimit } from "../../src/github/core/rate-limit.ts";
 import { readObserved } from "../../src/github/observe.ts";
 import { DEFAULT_NAMING } from "../../src/repository/core/naming.ts";
@@ -230,6 +233,18 @@ describe("読まないときと、読めないとき", () => {
   });
 });
 
+/** 回の行に残した指摘の列（回の順） */
+const savedFindings = (f: Factory, issue: number) =>
+  runInDurableObject(f.stub, (_instance: Director, state) =>
+    state.storage.sql
+      .exec<{ findings: string | null }>(
+        "SELECT findings FROM plan_runs WHERE issue = ? ORDER BY run",
+        issue,
+      )
+      .toArray()
+      .map((r) => r.findings),
+  );
+
 describe("オーケストレーターの見直しで読む", () => {
   beforeEach(async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
@@ -276,6 +291,42 @@ describe("オーケストレーターの見直しで読む", () => {
     await f.settle();
     expect(asksThreads(f.github)).toBeGreaterThan(0);
     expect(fires(f, 9852)).toHaveLength(2);
+    expect(await savedFindings(f, 9852)).toEqual([null, null]);
+  });
+
+  it("直しの回を頼むと、その時点の指摘の ID が回の行に残る。後から付いた指摘は足さない", async () => {
+    const f = await Factory.create("live");
+    await implemented(f, 9855);
+    f.github.reviewThreads.set(PR(9855), [thread("t1", [comment("pullfrog", "Bot")])]);
+    checks(f, SHA(9855), "failure", "success");
+    await poke(f, 9855);
+    await f.settle();
+    expect(fires(f, 9855)).toHaveLength(2);
+    f.github.reviewThreads.get(PR(9855))?.push(thread("t2", [comment("pullfrog", "Bot")]));
+    await poke(f, 9855);
+    await f.settle();
+    expect(await savedFindings(f, 9855)).toEqual([null, '["thread:t1"]']);
+  });
+
+  it("前の版の plan_runs に列を足し、前の行と壊れた行は不明と読む。0 件と ID は、書いて読み戻せる", async () => {
+    const f = await Factory.create("live");
+    await implemented(f, 9856);
+    await runInDurableObject(f.stub, (_instance: Director, state) => {
+      const { sql } = state.storage;
+      sql.exec("ALTER TABLE plan_runs DROP COLUMN findings");
+      initPlanTables(sql);
+      initPlanTables(sql);
+      const before = loadLedger(sql, 9856);
+      expect(before.runs).toHaveLength(1);
+      expect(before.runs[0]).not.toHaveProperty("findings");
+      for (const findings of [[], ["thread:t1", "review:11"]] as const) {
+        const marked = { ...before, runs: before.runs.map((r) => ({ ...r, findings })) };
+        saveLedger(sql, marked);
+        expect(loadLedger(sql, 9856)).toStrictEqual(marked);
+      }
+      sql.exec("UPDATE plan_runs SET findings = '{' WHERE issue = 9856");
+      expect(loadLedger(sql, 9856)).toStrictEqual(before);
+    });
   });
 
   it("実装の回が PR を作らずに終わった後に、人と進めるセッションが開いた PR では読まない", async () => {

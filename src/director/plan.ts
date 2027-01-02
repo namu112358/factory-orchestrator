@@ -8,6 +8,7 @@
 import type { FireRequest, LabelSync, ReadyRequest } from "../dispatch/core/dispatch.ts";
 import type { OwnerAnswer } from "../dispatch/core/owner.ts";
 import type { DoneInput } from "../dispatch/core/run.ts";
+import { limitOf } from "../flow/core/limits.ts";
 import { AI_DEADLINE_MS, START_DEADLINE_MS } from "../flow/core/rules.ts";
 import type { Job, TurnEvent } from "../flow/core/types.ts";
 import type { SweepList } from "../github/core/issue-stamp.ts";
@@ -47,8 +48,10 @@ import {
 import { PlanObserve } from "./plan-observe.ts";
 import { type NextRead, PlanReads } from "./plan-reads.ts";
 import { waitReady } from "./plan-ready.ts";
-import { limitsRaised, planLimits, wakeWaiters } from "./plan-refine.ts";
+import { recallRun, skipReview } from "./plan-recall.ts";
+import { limitsRaised, mayRejudge, planLimits, wakeWaiters } from "./plan-refine.ts";
 import {
+  dropTaken,
   initPlanTables,
   issueRow,
   type IssueRow,
@@ -60,7 +63,7 @@ import {
   stopChanged,
 } from "./plan-store.ts";
 import { keepStamp, openIssues, type SweepCount, unchangedSince } from "./plan-sweep.ts";
-import { releaseExpired, wakeAt } from "./plan-touch.ts";
+import { wakeAt, wakeOnAlarm } from "./plan-touch.ts";
 import { leaveQueue, MAX_READ_ATTEMPTS, noteReadable, requeueRead } from "./plan-unreadable.ts";
 import {
   approvalsOf,
@@ -85,13 +88,13 @@ export type { PlanView } from "./plan-views.ts";
 /** 回数ごとに延ばす */
 export const READ_RETRY_MS = 60_000;
 /** 残りは次のアラーム */
-const REVIEWS_PER_ALARM = 20;
+const REVIEWS_PER_ALARM = limitOf("reviews-per-alarm");
 /**
  * 1 回のアラームで GitHub を読む回数の目安。Workers の無料の枠は、1 回の呼び出しで外へ出せるのが 50 回までで、超えた見直しは
  * 読めずに落ちる。目安に届く前に始めた最後の見直しの分（ふつうは 7 回まで。ブランチの候補とレビューの書き手が多い Issue では
  * それより増える）と、GitHub App のトークンを作る 2 回を残して切り上げる（残りは次のアラーム）
  */
-export const READS_PER_ALARM = 30;
+export const READS_PER_ALARM = limitOf("reads-per-alarm");
 /** 見直しが終わらないまま（オーケストレーターが落ちた）、もう一度見直すまでの間 */
 export const TAKEN_LEASE_MS = 5 * 60_000;
 /**
@@ -225,6 +228,9 @@ export class PlanEngine {
     if (limitsRaised(this.host.kv, planLimits(this.host))) this.wakeNow("limit-raised", now);
   }
 
+  /** この出来事を受けると、重なりで止める待ちをアラームの外で判定し直しうるか（先に AFK の控えを読むため） */
+  readonly mayRejudge = (on: { pull?: PrFact }) => mayRejudge(this.host, this.settings(), on);
+
   /** 枠の空きに入る待ちを、すぐに見直す */
   wakeNow(cause: string, now: number): void {
     wakeWaiters({ sql: this.sql, host: this.host, engine: this }, { cause, now, at: now });
@@ -260,7 +266,7 @@ export class PlanEngine {
   /** 次に読むトークンの残りが少なければ、見直しを枠が戻る時刻まで後に回す（急がないものから。core/read-hold.ts） */
   async runDue(): Promise<number> {
     this.host.transaction(() => this.wakeIfRaised(this.host.now()));
-    this.host.transaction(() => releaseExpired(this.host, this.settings(), this.decider));
+    this.host.transaction(() => wakeOnAlarm(this.host, this, this.decider));
     let done = 0;
     let reads = 0;
     for (let i = 0; i < REVIEWS_PER_ALARM && reads < READS_PER_ALARM; i++) {
@@ -313,17 +319,14 @@ export class PlanEngine {
   }
 
   /**
-   * 答えは、GitHub を読んだ回数。人の名義の PR を作り直す途中の Issue は、読まず、何も決めない。読む間に作り直しが始まったか
-   * 終わったときも、古い姿なので決めない（終えた行が、もう一度見直しに積む）
+   * 答えは、GitHub を読んだ回数。人の名義の PR を作り直す途中の Issue は、読まず、何も決めない（終わった回の枠だけは空ける）。
+   * 読む間に作り直しが始まったか終わったときも、古い姿なので決めない（終えた行が、もう一度見直しに積む）
    */
   async review(issue: number, cause: string, attempts = 0, urgent = true): Promise<number> {
     const started = this.host.now();
     const remakes: RemakeStore = this.host.remakes();
     const mark = remakes.mark(issue);
-    if (mark === null) {
-      this.dropTaken(issue);
-      return 0;
-    }
+    if (mark === null) return skipReview(this.host, this, issue, started);
     const verifyCalls = await this.verifyAnswers(issue);
     let read: ObservedRead;
     try {
@@ -339,10 +342,10 @@ export class PlanEngine {
     this.host.transaction(() => {
       this.reads.count(now, read.calls);
       this.noteStopped(next, now);
-      this.dropTaken(issue);
+      dropTaken(this.sql, issue);
       if (read.observed !== null) {
         noteReadable(this.host, issue);
-        this.observer.noteBase(read.observed, started);
+        this.observer.notePull(issue, read.observed, started);
       }
       if (remakes.movedSince(issue, mark)) {
         const undecided = {
@@ -368,11 +371,6 @@ export class PlanEngine {
       keepStamp(this.sql, issue, stamp);
     });
     return read.calls;
-  }
-
-  /** 取った待ちを消す。見直しの間に合図が届いた行は残す */
-  private dropTaken(issue: number): void {
-    this.sql.exec("DELETE FROM plan_pending WHERE issue = ? AND taken = 1", issue);
   }
 
   /** 読めなかった見直しは、何も決めず、少し後にもう一度見直す（上限を超えたら、記録して毎時の突き合わせに任せる） */
@@ -500,6 +498,9 @@ export class PlanEngine {
       commentId,
     );
   }
+
+  /** 人の名義の PR の作り直しを始めるので、まだ取られていない回を引き上げる */
+  readonly recall = (issue: number, now: number) => recallRun(this.host, this, issue, now);
 
   /** 起動の受け手が /fire を呼ぶ前か */
   awaitingFire(r: FireRequest): boolean {

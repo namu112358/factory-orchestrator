@@ -1,10 +1,11 @@
 /** GitHub で読めない待ちの印（plan_issues の unreadable_since）と、外してよいかの控え（判定は core/unreadable.ts） */
+import { limitOf } from "../flow/core/limits.ts";
 import type { ObservedRead } from "../github/observe.ts";
 import { leavesQueue } from "./core/unreadable.ts";
 import { issueRow, type PlanSql } from "./plan-store.ts";
 
 /** 続けて読み直す回数。超えたら記録して、毎時の突き合わせに任せる */
-export const MAX_READ_ATTEMPTS = 3;
+export const MAX_READ_ATTEMPTS = limitOf("read-attempts");
 
 /** 最後に待ちを候補から外した後に、どれかの Issue を読めたか */
 const READ_OK_KEY = "plan.readOk";

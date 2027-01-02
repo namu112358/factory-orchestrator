@@ -1,5 +1,6 @@
 import * as v from "valibot";
 
+import { limitOf } from "../../flow/core/limits.ts";
 import { byCodeUnit } from "../../flow/core/order.ts";
 import { login, loginKey } from "../../flow/core/person.ts";
 import { WIP_LIMIT } from "../../flow/core/rules.ts";
@@ -48,7 +49,7 @@ export const PORTS_PREFIX = "ROUTINE_FIRE_PORTS_";
 export const DEFAULT_PORTS_NAME = `${PORTS_PREFIX}DEFAULT`;
 
 /** FIRE_PORTS_PER_OWNER の既定 */
-const DEFAULT_PORTS_PER_OWNER = 3;
+const DEFAULT_PORTS_PER_OWNER = limitOf("ports-per-owner");
 
 /** owner: 小文字のログイン名（既定の口は null）・kind: 種類を分けない並びの口は null・index: 0 から */
 type PortRef = { owner: string | null; kind: PortKind | null; index: number };
@@ -530,7 +531,10 @@ export type RefineLimits = Readonly<Record<RefineLane, number>>;
 
 export const DEFAULT_LIMITS: Limits = { perOwner: WIP_LIMIT, total: null };
 
-export const DEFAULT_REFINE_LIMITS: RefineLimits = { priority: 1, scope: 2 };
+export const DEFAULT_REFINE_LIMITS: RefineLimits = {
+  priority: limitOf("refine-priority-per-owner"),
+  scope: limitOf("refine-scope-per-owner"),
+};
 
 export const REFINE_LIMIT_VARS = {
   priority: "WIP_LIMIT_REFINE_PRIORITY_PER_OWNER",

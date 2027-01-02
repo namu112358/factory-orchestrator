@@ -1,5 +1,6 @@
 import * as v from "valibot";
 
+import { limitMs } from "../../flow/core/limits.ts";
 import {
   listed,
   login,
@@ -81,7 +82,7 @@ export function settles(handoff: Handoff | null, name: string | null): boolean {
 }
 
 /** 書き込みが失敗し続けても、起動を止めたままにしない */
-const HANDOFF_WAIT_MS = 5 * 60_000;
+const HANDOFF_WAIT_MS = limitMs("handoff-wait");
 
 /** 起動を待たせる期限を過ぎて届いた頼みか（過ぎた後は、前の担当者の回がもう動いていることがある） */
 export const overdue = ({ at }: AssignRequest, now: number): boolean =>
