@@ -94,7 +94,7 @@ async function claimUnlessPaused(
  * approval_kinds: 今の設定で持ち主の Approve を待つ区分。merge_mode では「レビューする対象」の段を見分けられないので、問いと解説を付けるかはこれで決める（docs/jobs/approve.md）。
  * explainer: `/done` の pull_request で explainer（図解の解説）を受けられる印。知らない版は、知らない項目の付いた `/done` を断るので、手順書はこれを見てから送る。
  * accepts_remaining: `/done` の remaining を受けられる印。残りの中身は、別の名前（remaining）で渡せるように空けてある。
- * can_research: 整えの回が `/done` の research で調査に回せる印（段階が「広い」・書いた人を信頼できる・まだ調査していない）。
+ * can_research: 整えの回が `/done` の research で調査に回せる印（段階が「広い」・書いた人を信頼できる・まだ自動で調査に回していない）。
  * pair: 2 体で実装してよいか。設定と仕事だけで決め、Issue のラベル（pair:*）は手順書が読む（docs/design/routines.md の「2 体で実装する設定」）。
  * pr_creator: app なら、Routine は PR を作らず、`/done` の pull_request で渡す（オーケストレーターの App が作る。src/dispatch/core/open-pull.ts）。
  */

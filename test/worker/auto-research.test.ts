@@ -89,6 +89,19 @@ describe("広い段階", () => {
     expect(fires(f, 20542)).toHaveLength(3);
   });
 
+  it("人が next:research で頼んだ調査の後でも、自動で 1 度は回る", async () => {
+    const f = await factory(WIDE);
+    await opened(f, 20548, MEMBER, ["next:research"]);
+    await research(f, 20548, 1);
+    f.github.addLabel(20548, "next:refine");
+    await poke(f, 20548);
+    await f.settle();
+    const { token, can } = await refining(f, 20548, 2);
+    expect(can).toBe(true);
+    await ask(f, 20548, token, 2);
+    await research(f, 20548, 3);
+  });
+
   it("調査が枠を待つ間に標準へ戻すと、調査を始めずに人に渡す", async () => {
     const slots = (n: string) => ({ WIP_LIMIT_REFINE_PRIORITY_PER_OWNER: n });
     const f = await factory({ ...WIDE, ...slots("2") });

@@ -68,6 +68,7 @@ export type IssueRow = {
   split_origin: SplitOrigin | null;
   research_taking: number | null;
   research_ask: number | null;
+  auto_researched: number | null;
 };
 
 type RunTableRow = {
@@ -241,6 +242,8 @@ const HOLD_COLUMNS: readonly (readonly [name: string, type: string])[] = [
   ["research_taking", "INTEGER"],
   // research_ask: 調査に回すと頼んで終えた整えの回（core/auto-research.ts。調査が始まるか、頼みが消えたら NULL）
   ["research_ask", "INTEGER"],
+  // auto_researched: 自動で調査に回した整えの回（1 つの Issue で 1 度だけにするため、消さない）
+  ["auto_researched", "INTEGER"],
 ];
 
 function addPlanColumns(sql: PlanSql): void {

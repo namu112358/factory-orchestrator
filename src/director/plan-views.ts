@@ -228,8 +228,13 @@ function claimOwnerOf(
 export const claimViews = (sql: PlanSql) => ({
   claimOwner: (claim: Parameters<typeof claimOwnerOf>[1]): OwnerAnswer => claimOwnerOf(sql, claim),
   autoLine: (issue: number): AutoLine => issueRow(sql, issue)?.auto_line ?? "auto",
-  canResearch: (issue: number): boolean =>
-    canAutoResearch(issueRow(sql, issue)?.auto_line ?? "auto", loadLedger(sql, issue).runs),
+  canResearch: (issue: number): boolean => {
+    const head = issueRow(sql, issue);
+    return canAutoResearch({
+      line: head?.auto_line ?? "auto",
+      done: (head?.auto_researched ?? null) !== null,
+    });
+  },
   stackBase: (claim: { issue: number; run: number }): string | null => stackBaseOf(sql, claim),
 });
 

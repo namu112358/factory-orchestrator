@@ -146,18 +146,15 @@ function giveToHuman(sql: Sql, issue: number, run: number): void {
 /** 調査に回す頼みを、今の姿と上限で見直す。人に渡す書き込みの前に呼び、調査に回す間は、その控えを消しておく */
 function settleResearchAsk(
   sql: Sql,
-  { issue, research_ask: asked }: IssueRow,
+  { issue, research_ask: asked, auto_researched: done }: IssueRow,
   seen: Pick<Observed, "open" | "pull" | "labels">,
   line: AutoLine,
 ): void {
   if (asked === null) return;
-  const runs = sql
-    .exec<{ run: number; job: Job }>(
-      "SELECT run, job FROM plan_runs WHERE issue = ? ORDER BY run",
-      issue,
-    )
-    .toArray();
-  const next = researchAskOf(asked, seen, { line, runs });
+  const { last } = sql
+    .exec<{ last: number }>("SELECT MAX(run) AS last FROM plan_runs WHERE issue = ?", issue)
+    .one();
+  const next = researchAskOf(asked, seen, { lastRun: last, line, done: done !== null });
   if (next === "research") {
     sql.exec(
       "UPDATE plan_issues SET mode_add = NULL, note_run = NULL, handed_back = NULL WHERE issue = ?",
@@ -165,6 +162,8 @@ function settleResearchAsk(
     );
     return;
   }
+  if (next === "started")
+    sql.exec("UPDATE plan_issues SET auto_researched = ? WHERE issue = ?", asked, issue);
   setResearchAsk(sql, issue, null);
   if (next === "human") giveToHuman(sql, issue, asked);
 }
