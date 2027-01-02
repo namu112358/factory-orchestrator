@@ -180,6 +180,7 @@ describe("AFK の間に Approve を待っていた PR の印", () => {
       assert.equal(mark(SINCE, since, { more: { state: "merged" } }), null);
       assert.equal(mark(SINCE, since, { more: { state: "closed" } }), null);
       assert.equal(mark(SINCE, since, { labels: ["next:human"] }), null);
+      assert.equal(mark(SINCE, since, { more: { held: true } }), null, "PR に付いた");
     }
   });
 

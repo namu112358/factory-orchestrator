@@ -124,6 +124,23 @@ const merges = (f: Factory, pull: FakePull) =>
 
 const takesOver = (f: Factory) => label(f, FIRST, STOP);
 
+const holdsPull = (f: Factory, pull: FakePull) => {
+  f.github.labels.set(pull.number, new Set(STOP));
+  return deliver(f, pull, "labeled");
+};
+
+/** 担当者が、離れている dev-b に替わった出来事。issue は Issue か、会話で進めた PR の番号 */
+async function handsTo(f: Factory, issue: number): Promise<void> {
+  await leave("dev-b", f.now);
+  const people = { sender: null, assignee: null, author: null, mark: false };
+  await f.stub.receive({
+    deliveryId: `handed-${issue}`,
+    issue,
+    event: null,
+    people: { ...people, assignees: ["dev-b"], at: f.now },
+  });
+}
+
 /** Issue だけが閉じ、PR は開いたまま残る */
 async function dropsIssue(f: Factory): Promise<void> {
   f.github.closed.add(FIRST);
@@ -145,7 +162,7 @@ describe("離れていた人が戻った後の、重なる PR の衝突", () => 
     }
   });
 
-  it.each([merges, closes, takesOver, dropsIssue])(
+  it.each([merges, closes, takesOver, holdsPull, dropsIssue])(
     "先頭が抜けたら、突き合わせを待たずに次の 1 本だけを直す（%o）",
     async (leaves) => {
       const f = await piled();
@@ -227,15 +244,8 @@ describe("離れていた人が戻った後の、重なる PR の衝突", () => 
       await deliver(f, pull);
     };
     const handed = async (f: Factory) => {
-      await leave("dev-b", f.now);
       f.github.issueAssignees.set(FIRST, ["dev-b"]);
-      const people = { sender: null, assignee: null, author: null, mark: false };
-      await f.stub.receive({
-        deliveryId: "handed",
-        issue: FIRST,
-        event: null,
-        people: { ...people, assignees: ["dev-b"], at: f.now },
-      });
+      await handsTo(f, FIRST);
     };
     for (const change of [rewritten, handed]) {
       await env.DB.exec("DELETE FROM afk");
@@ -333,7 +343,12 @@ describe("会話で進めた PR の入った組", () => {
   const retargeted = (f: Factory, talk: FakePull) =>
     deliver(f, Object.assign(talk, { base: "someone/below" }), "edited");
 
-  it.each([human, closes, retargeted])(
+  const handed = (f: Factory, talk: FakePull) => {
+    talk.assignees = ["dev-b"];
+    return handsTo(f, TALK);
+  };
+
+  it.each([human, closes, retargeted, handed])(
     "衝突したことの無い先頭が抜けても、突き合わせを待たずに後ろを直す（%o）",
     async (leaves) => {
       const { f, talk } = await withTalk();

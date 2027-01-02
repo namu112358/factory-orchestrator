@@ -46,11 +46,12 @@ export function holdsConflict(sql: PlanSql, issue: number): boolean {
   return row?.phase === "approve-wait" && row.conflict_sha !== null;
 }
 
-/** 衝突を置いた PR か、戻った後に入れる順番に数える PR の Issue か（担当者が離れている人に替わると、順番から抜け、次の 1 本に移る） */
+/** 衝突を置いた PR か、戻った後に入れる順番に数える PR か。issue は、会話で進めた PR ではその番号（担当者が離れている人に替わると、順番から抜け、次の 1 本に移る） */
 const heldOrInOrder = (sql: PlanSql, issue: number): boolean =>
   holdsConflict(sql, issue) ||
-  sql.exec("SELECT 1 FROM pulls WHERE afk_since IS NOT NULL AND issue = ?", issue).toArray()
-    .length > 0;
+  sql
+    .exec("SELECT 1 FROM pulls WHERE afk_since IS NOT NULL AND COALESCE(issue, pr) = ?", issue)
+    .toArray().length > 0;
 
 /** 見直しの途中か（前の姿を読んだ後かもしれない） */
 export const reviewing = (sql: PlanSql, issue: number): boolean =>

@@ -4,7 +4,7 @@
  */
 import { LABELS } from "../../flow/core/labels.ts";
 import type { Observed, ObservedPull } from "../../github/core/observe.ts";
-import { passed } from "./pull-state.ts";
+import { heldOpen, passed } from "./pull-state.ts";
 
 /** 衝突を置く間。until は切れる予定の時刻（予定が無い AFK と、順番待ちは null） */
 export type HoldSpan = { until: number | null };
@@ -29,11 +29,11 @@ const unread = (pull: ObservedPull): boolean =>
   pull.attended !== undefined && pull.awaitsApproval === undefined;
 
 /**
- * 閉じた PR のほか、会話で進めた PR は、向き先が替わるなどで直しを受け持てなくなったときも、順番から外す（残すと、だれも直さない
- * 先頭になり、組の後ろが知らせも無く止まる）
+ * 閉じた PR のほか、PR に next:human が付いたときと、会話で進めた PR の向き先が替わるなどで直しを受け持てなくなったときも、順番から
+ * 外す（残すと、だれも直さない先頭になり、組の後ろが知らせも無く止まる）
  */
 const leftOrder = (pull: ObservedPull): boolean =>
-  pull.state !== "open" || pull.attended?.outside === true;
+  pull.state !== "open" || heldOpen(pull) || pull.attended?.outside === true;
 
 /**
  * 見直した PR に残す印（AFK の間に Approve を待っていれば、その AFK の始まり）。mark は今の印、since は効いている AFK の始まり。
