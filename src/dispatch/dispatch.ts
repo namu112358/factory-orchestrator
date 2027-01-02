@@ -2,6 +2,7 @@ import type { Action } from "../flow/core/types.ts";
 import { type AssignRequest, assignRequestOf } from "./core/assign.ts";
 import {
   type CommentRequest,
+  commentRequestOf,
   type FireRequest,
   type LabelSync,
   type ReadyRequest,
@@ -23,7 +24,7 @@ const SYNC_MESSAGES: {
   [T in SyncAction["type"]]: (a: Extract<SyncAction, { type: T }>) => SyncMessage | null;
 } = {
   ready: readyRequestOf,
-  comment: (a) => ({ kind: "comment", issue: a.issue, run: a.run, body: a.body }),
+  comment: commentRequestOf,
   "update-branch": updateBranchRequestOf,
   assign: assignRequestOf,
   label: (a) => {

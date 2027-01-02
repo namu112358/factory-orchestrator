@@ -313,7 +313,7 @@
       "slack": "pr-merged",
       "humanRelease": true,
       "unlock": null,
-      "cause": "AI の回が作った PR が、Issue を閉じる結び方をせずにマージされ、Issue が開いたまま（受入条件を満たしたかは自動では分からない）",
+      "cause": "AI の回が作った PR が、Issue を閉じる結び方をせずにマージされ、Issue が開いたまま（受入条件を満たしたかは自動では分からない）。残りを自動で続けてよいときは入れない（docs/design/director.md の「分けた PR の残り」）",
       "todo": "PR の差分が受入条件を満たしていれば Issue を閉じる。残りがあれば Issue に書いて state:needs-help を外す（AI に続けさせるなら、その後に next:implement を付け直す）"
     }
   ],

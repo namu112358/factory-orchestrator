@@ -1,3 +1,4 @@
+import { CODEOWNERS_PATHS } from "../dispatch/core/pull-risk.ts";
 import { autoRefinable } from "../flow/core/triage.ts";
 import {
   gatesMissing,
@@ -21,6 +22,7 @@ import type { Ledger } from "./core/plan.ts";
 import { madeByAi } from "./core/requeue.ts";
 import { stampToKeep } from "./core/sweep-skip.ts";
 import { noteAwaiting } from "./merge-order-store.ts";
+import { mayContinue } from "./plan-continue.ts";
 import { knownGates } from "./plan-gates.ts";
 import type { PlanHost } from "./plan-host.ts";
 import { mayHoldAttended } from "./plan-owner.ts";
@@ -145,6 +147,8 @@ export class PlanObserve {
 
   private async readIssue(issue: number, started: number): Promise<ObservedRead> {
     const { host } = this;
+    const row = issueRow(host.sql, issue);
+    const resumes = mayContinue(host.sql, row);
     const read = await readObserved(
       host.env() as unknown as ReadEnv,
       issue,
@@ -156,9 +160,10 @@ export class PlanObserve {
         knownGates: knownGates(host.sql, started),
         isWriter: (name) => host.isWriter(name),
         wantFiles: this.wantFiles(issue),
-        touchSha: issueRow(host.sql, issue)?.touch_sha ?? null,
+        touchSha: row?.touch_sha ?? null,
         askAuthor: this.askAuthor(issue),
-        askAnyAuthor: this.engine.settings().stage === "wide",
+        askAnyAuthor: resumes || this.engine.settings().stage === "wide",
+        codeownersPaths: resumes ? CODEOWNERS_PATHS : undefined,
         wantLinked: linkedWant(this.engine.load(issue)),
         aiPull: (pr) => madeByAi(this.engine.load(issue), pr),
         onRateLimit: (rate, source) => this.engine.sawRateLimit(rate, source),
