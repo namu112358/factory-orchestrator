@@ -5,9 +5,18 @@
 import { protectedFiles, type Protection } from "../../dispatch/core/protected-paths.ts";
 import type { ReviewScope } from "../../flow/core/change-class.ts";
 import { limitMs, limitOf } from "../../flow/core/limits.ts";
+import type { AttendedReach } from "../../github/core/touches.ts";
 
-/** 動いている Issue（開いた PR がある・実装の回が動いている）の触るファイル。settled: settledTouch */
-type LiveTouch = { issue: number; files: readonly string[]; settled?: boolean };
+/**
+ * 動いている Issue（開いた PR がある・実装の回が動いている）か、会話の PR の触るファイル。settled: settledTouch・
+ * attended: 会話の PR なら、どこまで読めているか
+ */
+export type LiveTouch = {
+  issue: number;
+  files: readonly string[];
+  settled?: boolean;
+  attended?: AttendedReach;
+};
 
 /** 会話の PR を数える上限。頭ごとの上限だけだと、毎日 push される PR が実装を止め続ける */
 export const ATTENDED_HEAD_MS = limitMs("attended-head");
@@ -93,6 +102,24 @@ export function relaxedFor(
   return { ...protection, paths: [...GUARDED_PATHS, ...protection.paths] };
 }
 
+/** 待っている Issue の緩め方。settled: Approve 待ちの相手に使う relaxedFor・attended: 会話の PR に使う relaxedFor・away: AFK が効くか */
+type Easing = {
+  settled: Protection | null;
+  attended: () => Protection | null;
+  away: () => boolean;
+};
+
+export const easingFor = (
+  scope: ReviewScope | undefined,
+  protection: Protection,
+  away: () => boolean,
+): Easing => ({
+  settled: relaxedFor(scope, protection, away),
+  // 段は渡さない（渡すと、「不可逆のみ」のリポジトリで、AFK の効かない Issue まで会話の PR を待たなくなる）
+  attended: () => relaxedFor(undefined, protection, away),
+  away,
+});
+
 /** ディレクトリどうしの重なりは、中に待たせるファイルがあるか分からないので、待たせる */
 const alwaysHolds = (path: string, always: Protection): boolean =>
   path.endsWith("/") ||
@@ -124,16 +151,38 @@ export function overlapHolds(
   return a.some((x) => b.some((y) => touches(x, y) && holds(narrower(x, y))));
 }
 
-/** 着手を止めている Issue の番号（小さい順）。自分の見積もりが無ければ止めない。relaxed: relaxedFor */
+/**
+ * 会話の PR は、中身が固まったかを見分けられないので、AFK の効く Issue だけが、全部読めた相手を待たない。今の頭を読めなかった相手は、
+ * 前の一覧で重なりが分かっても、ほかの Issue では数えない
+ */
+function attendedHolds(
+  mine: readonly string[],
+  files: readonly string[],
+  reach: AttendedReach,
+  easing: Easing,
+): boolean {
+  if (reach === "stale") return easing.away();
+  return reach === "partial" || overlapHolds(mine, files, easing.attended());
+}
+
+function holdsBack(mine: readonly string[], live: LiveTouch, easing: Easing): boolean {
+  const { files, settled, attended } = live;
+  // 重ならない相手のために、AFK を台帳から引かない
+  if (!overlapHolds(mine, files, null)) return false;
+  if (attended !== undefined) return attendedHolds(mine, files, attended, easing);
+  return !settled || overlapHolds(mine, files, easing.settled);
+}
+
+/** 着手を止めている Issue と会話の PR の番号（小さい順）。自分の見積もりが無ければ止めない */
 export function blockersOf(
   issue: number,
   mine: readonly string[] | null,
   live: readonly LiveTouch[],
-  relaxed: Protection | null,
+  easing: Easing,
 ): number[] {
   if (mine === null || mine.length === 0) return [];
   return live
-    .filter((l) => l.issue !== issue && overlapHolds(mine, l.files, l.settled ? relaxed : null))
+    .filter((l) => l.issue !== issue && holdsBack(mine, l, easing))
     .map((l) => l.issue)
     .toSorted((a, b) => a - b);
 }
@@ -152,6 +201,10 @@ type TouchRecord = {
 /** 1 回で読む変更ファイルの数（github/observe.ts の per_page）。ここまで来たら、残りがあるかを見分けられない */
 const MAX_READ_FILES = limitOf("read-page");
 
+/** 読んだ変更ファイルが、その頭の全部か（読めなければ null） */
+export const readInFull = (files: readonly string[] | null): boolean =>
+  files !== null && files.length < MAX_READ_FILES;
+
 /**
  * 見直した Issue の触るファイルと、動いているか。開いた PR があれば、その頭の変更ファイル（今読んだもの。読んでいなければ、
  * 同じ頭で前に読んだもの）。読めなかった・読んでいない頭なら見積もり。動いているのは、開いた PR があるか、実装の回が動いている（起動を含む）とき
@@ -167,7 +220,7 @@ export function touchRecord(input: {
   if (pull !== null) {
     // 読めなかった・空だったときも頭を覚える（同じ頭で読み直さない。見積もりで数える）
     if (read !== null && read.sha === pull.headSha) {
-      const full = read.files !== null && read.files.length < MAX_READ_FILES;
+      const full = readInFull(read.files);
       return { files: read.files ?? estimate, sha: pull.headSha, full, live: true };
     }
     if (before.sha === pull.headSha && before.files !== null) {
@@ -178,7 +231,10 @@ export function touchRecord(input: {
   return { files: estimate, sha: null, full: false, live: implementing };
 }
 
-/** 重なりで止めている待ちの Issue を見直させるか（動かなくなった・触るファイルが替わった・Approve 待ちに入った） */
+/**
+ * 重なりで止めている待ちの Issue を見直させるか（動かなくなった・触るファイルが替わった・待たない相手になりうる）。
+ * settled: 待たない相手になりうるか（Issue なら settledTouch、会話の PR なら全部読めた）
+ */
 export function touchReleased(
   before: { files: readonly string[] | null; live: boolean; settled: boolean },
   after: { files: readonly string[] | null; live: boolean; settled: boolean },

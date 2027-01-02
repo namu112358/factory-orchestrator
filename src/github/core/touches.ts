@@ -3,6 +3,12 @@ import * as v from "valibot";
 import { record } from "../../flow/core/schema.ts";
 import { present, read, rows, text } from "./schema.ts";
 
+/**
+ * 会話の PR の触るファイルを、どこまで読めているか。full: 今の頭の変更ファイルの全部・partial: 今の頭を読めたが、全部とは言えない
+ * （1 回で読む数に届いた・分からない）・stale: 今の頭を読めず、前の頭で読めた一覧
+ */
+export type AttendedReach = "full" | "partial" | "stale";
+
 /** リファインメントが本文に書く節の見出し（docs/jobs/refine.md） */
 const ESTIMATE_HEADING = /^##\s+触るファイルの見積もり\s*$/u;
 const SECTION_END = /^(?:#{1,2}\s|<details)/u;
