@@ -25,12 +25,14 @@ function capped(items: string[]): string[] {
   return [...shown, `ほか ${items.length - shown.length} 件（Issue か PR の本文を見てください）`];
 }
 
+/** AI の書いた文を、コメントに並べられる形にする。空の項目は捨てる */
+export const noteItems = (items: readonly string[]): string[] =>
+  capped(items.flatMap((item) => oneLine(item) || []));
+
 /** `/done` の leftovers。文でない項目と空の項目は捨てる */
 export const LeftoversSchema = v.pipe(
   v.array(v.unknown()),
-  v.transform((items) =>
-    capped(items.flatMap((item) => (typeof item === "string" ? oneLine(item) : "") || [])),
-  ),
+  v.transform((items) => noteItems(items.filter((item) => typeof item === "string"))),
 );
 
 /** 回が範囲の外にした仕事を、Issue の担当者に知らせるコメントの文 */

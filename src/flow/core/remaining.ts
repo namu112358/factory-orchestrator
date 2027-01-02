@@ -60,9 +60,16 @@ export const sameScope = (before: readonly BodyLine[], now: readonly BodyLine[])
     return is?.[0]?.[0] !== undefined && JSON.stringify(was) === JSON.stringify(is);
   });
 
-/** 残りの受入条件が、どれも Issue の「受入条件」の見える行か。同じ名前の見出しが後ろにもあれば、前の版の写しとみて読まない */
+/**
+ * 残りの受入条件が、どれも Issue の「受入条件」の見える行か。見出しのすぐ下の行だけを今の条件とみて、次の見出しからは、深くても読まない
+ * （`### 前の版` のような名前で残した古い条件と、今の条件を分けた小見出しを、名前から見分けられないため）
+ */
 export function inCriteria(lines: readonly BodyLine[], { criteria }: Remaining): boolean {
-  const known = new Set(sectionsOf(lines, "受入条件")[0]);
+  const heads = lines.map(headingOf);
+  const from = heads.findIndex(({ name }) => name === "受入条件");
+  const end = heads.findIndex(({ level }, i) => i > from && level > 0);
+  const now = from === -1 ? [] : lines.slice(from + 1, end === -1 ? lines.length : end);
+  const known = new Set(now.map((l) => wordsOf(l.shown)).filter((words) => words !== ""));
   return criteria.every((criterion) => known.has(wordsOf(criterion)));
 }
 
