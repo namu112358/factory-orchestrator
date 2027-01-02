@@ -53,3 +53,77 @@ export function movedTo(row: Remake, { stage, newPr }: RemakeMove): Remake | nul
 /** 行のどれかが、この Issue を指すか */
 export const concerns = (rows: readonly Pick<Remake, "issues">[], issue: number): boolean =>
   rows.some((r) => r.issues.includes(issue));
+
+/**
+ * 作り直しの受け手が GitHub にすること。copy: 担当者などを写し、元の PR に新しい番号を書く・tell: 元を開き直したことを担当者に知らせる・
+ * hand-over: 開き直せないので、指す Issue を人に渡して知らせる
+ */
+type RemakeAct = "close" | "create" | "copy" | "reopen" | "tell" | "hand-over";
+
+/**
+ * GitHub の今の姿。made: 元と同じブランチ・向き先の、開いている bot の PR（元の PR は入れない）。
+ * tried: 同じ受け取りの中で、直前にし終えたこと。refused は、受け直しても変わらない断りだけで、一時的な失敗なら判定せずに受け直す
+ */
+export type RemakeSeen = {
+  source: "open" | "closed" | "merged";
+  made: number | null;
+  tried?: { act: RemakeAct; refused: boolean };
+};
+
+export type RemakeNext = { act: RemakeAct } | { move: RemakeMove };
+
+const triedTo = ({ tried }: RemakeSeen, act: RemakeAct): boolean => tried?.act === act;
+const refusedTo = (seen: RemakeSeen, act: RemakeAct): boolean =>
+  triedTo(seen, act) && seen.tried?.refused === true;
+
+function whileClosing(seen: RemakeSeen): RemakeNext {
+  if (seen.source === "closed" && seen.made !== null)
+    return { move: { stage: "copying", newPr: seen.made } };
+  if (refusedTo(seen, "close") || refusedTo(seen, "create"))
+    return { move: { stage: "reopening" } };
+  return { act: seen.source === "open" ? "close" : "create" };
+}
+
+/** 元も新しい PR も開いていないとき */
+function whileNoneOpen(seen: RemakeSeen): RemakeNext | null {
+  // 人に渡せないまま終えると、開いた PR の無い Issue で別の実装が始まる
+  if (triedTo(seen, "hand-over"))
+    return refusedTo(seen, "hand-over") ? null : { move: { stage: "left" } };
+  return { act: refusedTo(seen, "reopen") ? "hand-over" : "reopen" };
+}
+
+function whileReopening(seen: RemakeSeen): RemakeNext | null {
+  // 知らせを断られても終える。元の PR は開いているので、続きは人に見える
+  if (triedTo(seen, "tell")) return { move: { stage: "reopened" } };
+  if (seen.source === "open") return { act: "tell" };
+  if (seen.made !== null) return { move: { stage: "copying", newPr: seen.made } };
+  return whileNoneOpen(seen);
+}
+
+/** 次の一手。null なら、今はすることが無い（終えた行か、人に渡せなかったので後で積み直す行） */
+export function nextRemake({ stage }: Pick<Remake, "stage">, seen: RemakeSeen): RemakeNext | null {
+  if (!underway({ stage })) return null;
+  // 写しを断られても終える。新しい PR はもうあり、待っても写せるようにはならない
+  if (stage === "copying")
+    return triedTo(seen, "copy") ? { move: { stage: "made" } } : { act: "copy" };
+  if (seen.source === "merged") return { move: { stage: "merged" } };
+  return stage === "closing" ? whileClosing(seen) : whileReopening(seen);
+}
+
+/** 承認の要否を確かめる PR。sharing: 頭の commit が同じほかの PR（チェックは commit に付くので、互いの success が効く） */
+export type JudgedPull = { pr: number; branch: string; sha: string; sharing: readonly number[] };
+
+/**
+ * この行があるので、PR を承認なしで通してはいけないか（範囲の理由は docs/design/director.md の「人の名義の PR を作り直す途中」）。
+ * closed: 閉じたと知っている PR か（知らなければ false で、止める）
+ */
+export function holdsApproval(
+  row: Remake,
+  { pr, branch, sha, sharing }: JudgedPull,
+  closed: (pr: number) => boolean,
+): boolean {
+  const isOwn = (number: number) => number === row.pr || number === row.newPr;
+  if (isOwn(pr) || sharing.some((other) => isOwn(other) && !closed(other))) return true;
+  if (row.branch !== branch && row.sha !== sha) return false;
+  return underway(row) || (row.newPr !== null && !closed(row.newPr));
+}

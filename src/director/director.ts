@@ -63,7 +63,7 @@ import {
 } from "./contract.ts";
 import { earliest, nextAlarmAt } from "./core/alarm.ts";
 import { CheckWindows } from "./core/check-windows.ts";
-import type { Remake, RemakeMove, RemakeSource } from "./core/remake.ts";
+import type { JudgedPull, Remake, RemakeMove, RemakeSource } from "./core/remake.ts";
 import { D1WriteError, Outbox } from "./outbox.ts";
 import { knownGates } from "./plan-gates.ts";
 import { ownerSignals } from "./plan-owner.ts";
@@ -446,10 +446,7 @@ export class Director extends DurableObject<Env> {
    * labelGaveUp: ラベルの写しの受け手が書くのをあきらめ、まだ後の写しで書き直していない写し（無ければ null）
    */
   planSnapshot(): Promise<(PlanView & { labelGaveUp: { seq: number; at: number } | null })[]> {
-    return promiseOf(() => {
-      const gaveUp = this.labels.gaveUp();
-      return this.planner.views().map((v) => ({ ...v, labelGaveUp: gaveUp.get(v.issue) ?? null }));
-    });
+    return promiseOf(() => this.labels.withGaveUp(this.planner.views()));
   }
 
   /**
@@ -619,6 +616,11 @@ export class Director extends DurableObject<Env> {
   /** 作り直しの途中の行（読むだけ） */
   remakesUnderway(): Promise<Remake[]> {
     return promiseOf(() => this.remakes.underway());
+  }
+
+  /** この PR が作り直しに関わり、承認なしで通してはいけなければ、元の PR の番号（読むだけ）。無ければ null */
+  remakeHolding(pull: JudgedPull): Promise<number | null> {
+    return promiseOf(() => this.remakes.holding(pull));
   }
 
   /**
