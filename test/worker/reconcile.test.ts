@@ -118,7 +118,7 @@ describe("毎時の突き合わせ", () => {
     expect(result).toMatchObject({
       status: "ok",
       detail: null,
-      apiCalls: 2,
+      apiCalls: 3,
       issues: 3,
       swept: 2,
     });
@@ -146,6 +146,7 @@ describe("毎時の突き合わせ", () => {
     expect(result.issueMeta).toEqual([{ issue: 2021, title: "題 2021", people: [], open: true }]);
     expect(github.calls).toEqual([
       `/repos/${FAKE_REPOSITORY}/issues?state=open&per_page=100&page=1`,
+      `/repos/${FAKE_REPOSITORY}/pulls?state=open&per_page=100&page=1`,
       MAIN_CHECKS,
     ]);
   });
@@ -181,7 +182,7 @@ describe("毎時の突き合わせ", () => {
       const result = await runReconcile(f.workerEnv(), github.fetcher);
       expect(result, c.detail).toMatchObject({
         status: c.status,
-        apiCalls: 1,
+        apiCalls: 2,
         issues: null,
         swept: 1,
       });
@@ -199,7 +200,7 @@ describe("毎時の突き合わせ", () => {
       page === 1 ? listPage({ rows: fullPage(4), next: 2 }) : new Response("x", { status: 502 }),
     );
     const result = await runReconcile(f.workerEnv(), github.fetcher);
-    expect(result).toMatchObject({ status: "failed", apiCalls: 2, issues: null, swept: 1 });
+    expect(result).toMatchObject({ status: "failed", apiCalls: 3, issues: null, swept: 1 });
     await f.settle();
     expect(await planned(f)).toEqual([2040]);
   });
@@ -209,7 +210,7 @@ describe("毎時の突き合わせ", () => {
     await ledgerIssue(f, 2050);
     const github = pagedGithub(() => Response.json({ message: "何か" }));
     const result = await runReconcile(f.workerEnv(), github.fetcher);
-    expect(result).toMatchObject({ status: "failed", apiCalls: 1, issues: null, swept: 1 });
+    expect(result).toMatchObject({ status: "failed", apiCalls: 2, issues: null, swept: 1 });
     expect(result.detail).toContain("一覧ではありません");
   });
 
@@ -283,7 +284,7 @@ describe("毎時の突き合わせ: 一覧を最後のページまで読む", ()
     expect(result).toMatchObject({ status: "ok", issues: 199 });
     const asked = github.calls.slice(0, 2).map((c) => new URL(c, "https://x").searchParams);
     expect(asked.map((q) => q.get("after"))).toEqual([null, "cursor=="]);
-    expect(github.calls).toHaveLength(3);
+    expect(github.calls).toHaveLength(4);
   });
 
   it.each<[string, () => Response, ReconcileResult["status"], string]>([
@@ -307,7 +308,7 @@ describe("毎時の突き合わせ: 一覧を最後のページまで読む", ()
         page <= 5 ? listPage({ rows: fullPage(page), next: page + 1 }) : respond(),
       );
       const result = await runReconcile(f.workerEnv(), github.fetcher);
-      expect(result).toMatchObject({ status, apiCalls: 6, issues: null, swept: 1 });
+      expect(result).toMatchObject({ status, apiCalls: 7, issues: null, swept: 1 });
       expect(result.issueLabels, "控えを置かせない").toBeUndefined();
       expect(github.calls, "土台の CI の Issue を作る・閉じる判定もしない").not.toContain(
         MAIN_CHECKS,
@@ -327,7 +328,7 @@ describe("毎時の突き合わせ: 一覧を最後のページまで読む", ()
     const link = '<https://api.github.com/repositories/1/issues?page=x>; rel="next"';
     const github = pagedGithub(() => Response.json(fullPage(1), { headers: { link } }));
     const result = await runReconcile(f.workerEnv(), github.fetcher);
-    expect(result).toMatchObject({ status: "failed", apiCalls: 2, issues: null });
+    expect(result).toMatchObject({ status: "failed", apiCalls: 3, issues: null });
     expect(result.detail).toContain("一覧を 2 ページめで読み切れませんでした");
   });
 });
@@ -583,7 +584,7 @@ describe("土台のブランチの CI の落ちを Issue にする（Issue #617�
         : github.fetcher(input, init);
     }) as typeof fetch;
     const result = await runReconcile(f.workerEnv(), fetcher);
-    expect(result).toMatchObject({ status: "ok", apiCalls: 2, issues: 1, swept: 1 });
+    expect(result).toMatchObject({ status: "ok", apiCalls: 3, issues: 1, swept: 1 });
     expect(f.statusQueue).toEqual([]);
   });
 });
@@ -642,7 +643,7 @@ describe("突き合わせの記録（recordReconcile）", () => {
     const result: ReconcileResult = {
       status: "ok",
       detail: null,
-      apiCalls: 2,
+      apiCalls: 3,
       issues: 150,
       swept: 4,
       issueMeta: [],
@@ -658,7 +659,7 @@ describe("突き合わせの記録（recordReconcile）", () => {
         finished_at: started + 5_000,
         status: "ok",
         detail: null,
-        api_calls: 2,
+        api_calls: 3,
         issues: 150,
         prs: null,
         fixes: 0,
@@ -686,7 +687,7 @@ describe("突き合わせの記録（recordReconcile）", () => {
         status: "rate-limited",
         detail:
           "開いている Issue と PR の一覧を 1 ページめで読み切れませんでした: GitHub の API が 429 を返しました",
-        api_calls: 1,
+        api_calls: 2,
         issues: null,
         prs: null,
       },
@@ -707,7 +708,7 @@ describe("突き合わせの記録（recordReconcile）", () => {
     expect(result).toMatchObject({ status: "ok", issues: 2, swept: 1 });
     expect(
       await rows("SELECT status, api_calls, issues, forwarded, forward_failed FROM reconcile_runs"),
-    ).toEqual([{ status: "ok", api_calls: 2, issues: 2, forwarded: 1, forward_failed: 0 }]);
+    ).toEqual([{ status: "ok", api_calls: 3, issues: 2, forwarded: 1, forward_failed: 0 }]);
     await f.settle();
     expect(f.fire.fired, "渡し直しと突き合わせが同じ Issue でも、起動は 1 回").toBe(1);
   });
@@ -737,12 +738,14 @@ describe("毎時の突き合わせの既定の fetch", () => {
     vi.stubGlobal("fetch", strictFetch);
 
     const result = await runReconcile(f.workerEnv());
-    expect(result).toMatchObject({ status: "ok", detail: null, apiCalls: 2, issues: 0 });
+    expect(result).toMatchObject({ status: "ok", detail: null, apiCalls: 3, issues: 0 });
     expect(calls.map((c) => new URL(c).pathname)).toEqual([
       `/repos/${FAKE_REPOSITORY}/issues`,
+      `/repos/${FAKE_REPOSITORY}/pulls`,
       `/repos/${FAKE_REPOSITORY}/commits/main/check-runs`,
     ]);
     expect(versions, "API の版をどの呼び出しにも付ける").toEqual([
+      GITHUB_API_VERSION,
       GITHUB_API_VERSION,
       GITHUB_API_VERSION,
     ]);

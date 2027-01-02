@@ -7,7 +7,7 @@ import {
   isApprovalSweepRequest,
 } from "../github/core/approval-check.ts";
 import { GithubApiError, GithubReader } from "../github/reader.ts";
-import { checksApproval, repositoryOf } from "../repository/repository.ts";
+import { repositoryOf } from "../repository/repository.ts";
 import { directorOf } from "../repository/scope.ts";
 import { githubConfig, type ReconcileEnv } from "./sweep.ts";
 
@@ -40,7 +40,6 @@ async function enqueuePage(
  * 読めなくても呼んだ側は止めない（次の毎時にまた読む）
  */
 export async function recheckApprovals(env: ReconcileEnv, reader: GithubReader): Promise<void> {
-  if (!checksApproval(env)) return;
   try {
     let page = 1;
     while (page <= MAX_PAGES && (await enqueuePage(env, reader, page))) page++;
@@ -57,7 +56,6 @@ export async function recheckApprovals(env: ReconcileEnv, reader: GithubReader):
  * その前に取り消されていても困らない。積めなくても突き合わせは止めない（期限の後の毎時の判定し直しが拾う）
  */
 export async function scheduleExpirySweeps(env: ReconcileEnv, now: number): Promise<void> {
-  if (!checksApproval(env)) return;
   try {
     const { results } = await env.DB.prepare(
       `SELECT expires_at FROM policy_approvals
@@ -119,7 +117,7 @@ const lastChange = (env: ReconcileEnv): Promise<number | null> =>
  * 鍵が無いので、要求の中身は読まず、D1 に残った変更 1 つにつき 1 回だけ積む
  */
 export async function handleRecheck(env: ReconcileEnv): Promise<Response> {
-  if (isShadow(env.DIRECTOR_MODE) || !checksApproval(env)) return Response.json({ queued: false });
+  if (isShadow(env.DIRECTOR_MODE)) return Response.json({ queued: false });
   try {
     const at = await lastChange(env);
     const queued = at !== null && (await directorOf(env).takeApprovalChange(at));

@@ -19,11 +19,13 @@ export function repositoryOf(env: { GITHUB_REPOSITORY?: string }): string {
 }
 
 /**
- * 承認の判定に使う止め方。選んでいなければ undefined。wrangler.jsonc に書かない任意の設定なので、生成した Env の型には無い
+ * 承認の判定に使う止め方。選んでいなければ behavior。settings が壊れて、選んだ値が分からない間だけ undefined。
+ * wrangler.jsonc に書かない任意の設定なので、生成した Env の型には無い
  */
 export const chosenApprovalMode = (env: object): ApprovalMode | undefined => {
   const { MERGE_MODE, COSTS_CAPPED } = env as { MERGE_MODE?: string; COSTS_CAPPED?: string };
-  return MERGE_MODE ? approvalModeOf(MERGE_MODE, COSTS_CAPPED) : undefined;
+  if (!MERGE_MODE && unreadSettingsOf(env) === "malformed") return undefined;
+  return approvalModeOf(MERGE_MODE, COSTS_CAPPED);
 };
 
 /** 今の「レビューする対象」の段。承認の要否は、支払い先の上限を確かめていない自律型を分ける chosenApprovalMode で決める */
@@ -42,14 +44,7 @@ export const chosenMergeMode = (env: object): MergeMode | undefined => {
 export const unreadSettingsOf = (env: object): UnreadSettings | undefined =>
   (env as { unreadSettings?: UnreadSettings }).unreadSettings;
 
-/**
- * 承認の要否のチェックを書くリポジトリか。settings が壊れると Merge Mode も読めないので、選んでいないのと取り違えない
- * （そのときは AI の回の PR にだけ書く。src/dispatch/approval-check.ts）
- */
-export const checksApproval = (env: object): boolean =>
-  chosenMergeMode(env) !== undefined || unreadSettingsOf(env) === "malformed";
-
-/** Trunk Merge Protection を入れたか。chosenMergeMode と同じく、任意の設定 */
+/** Trunk Merge Protection を入れたか。MERGE_MODE と同じく、任意の設定 */
 export const usesTrunkMergeProtection = (env: object): boolean =>
   (env as { TRUNK_MERGE_PROTECTION?: string }).TRUNK_MERGE_PROTECTION === "true";
 

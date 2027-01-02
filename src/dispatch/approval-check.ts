@@ -11,7 +11,7 @@ import { APPROVAL_CHECK_NAME } from "../flow/core/rules.ts";
 import type { ApprovalCheckRequest } from "../github/core/approval-check.ts";
 import type { Naming } from "../repository/core/naming.ts";
 import { namingOf } from "../repository/naming.ts";
-import { checksApproval, chosenApprovalMode, repositoryOf } from "../repository/repository.ts";
+import { chosenApprovalMode, repositoryOf } from "../repository/repository.ts";
 import { directorOf } from "../repository/scope.ts";
 import { appGithub, RETRY, Unanswered } from "./app-github.ts";
 import {
@@ -44,7 +44,7 @@ import { askReviewOnce } from "./review-ask.ts";
 /** 書いた後に読み直して、答えが替わっていれば書き直す回数。これでも替わり続ければ、後で受け直す */
 const PASSES = 2;
 
-/** mode: 選んでいなければ undefined（settings が壊れて読めないときだけ、ここまで来る） */
+/** mode: settings が壊れて読めなければ undefined */
 type Rules = {
   mode: ApprovalMode | undefined;
   naming: Naming;
@@ -57,7 +57,7 @@ type Rules = {
 };
 
 /**
- * Merge Mode を選んでいないリポジトリと、影では書かない。上限と 5xx は遅らせて受け直し、ほかの失敗はあきらめる
+ * 影では書かない。上限と 5xx は遅らせて受け直し、ほかの失敗はあきらめる
  * （チェックが付かなければ、Mergify は持ち主を待つ）
  */
 export async function handleApprovalCheck(
@@ -67,7 +67,7 @@ export async function handleApprovalCheck(
   d: Deps,
 ): Promise<void> {
   const { pr } = request;
-  if (!checksApproval(env) || isShadow(env.DIRECTOR_MODE)) {
+  if (isShadow(env.DIRECTOR_MODE)) {
     message.ack();
     return;
   }

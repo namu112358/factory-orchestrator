@@ -297,19 +297,18 @@ describe("承認の期限切れの後の判定し直し", () => {
     expect(sweeps()).toEqual([]);
   });
 
-  it("次の回までに切れない承認・取り消した承認・ほかのリポジトリの承認・型を選んでいない間は積まない", async () => {
-    const cases: [string, string, object?][] = [
+  it("次の回までに切れない承認・取り消した承認・ほかのリポジトリの承認は積まない", async () => {
+    const cases: [string, string][] = [
       ["先に切れる", `expires_at = ${NOW + 71 * MINUTE}`],
       ["もう切れた", `expires_at = ${NOW}`],
       ["取り消した", "revoked_at = 1"],
       ["ほかのリポジトリ", `repository = '${OTHER.toLowerCase()}'`],
-      ["型を選んでいない", "issue = 7", {}],
     ];
     const before = `repository = '${REPOSITORY.toLowerCase()}', revoked_at = NULL, expires_at = ${EXPIRES}`;
-    for (const [name, change, settings] of cases) {
+    for (const [name, change] of cases) {
       await env.DB.exec(`UPDATE policy_approvals SET ${before}`);
       await env.DB.exec(`UPDATE policy_approvals SET ${change}`);
-      await settle(settings ?? { MERGE_MODE: "high-risk" });
+      await settle({ MERGE_MODE: "high-risk" });
       await scene.hourly();
       expect(sweeps(), name).toEqual([]);
     }
@@ -384,17 +383,16 @@ describe("POST /recheck", () => {
     }
   });
 
-  it("影・止め札・型を選んでいない間は積まない", async () => {
+  it("影・止め札の間は積まず、型を選んでいなくても積む", async () => {
     await env.DB.exec("UPDATE policy_approvals SET revoked_at = 1");
     for (const [settings, mode] of [
       [{ MERGE_MODE: "high-risk" }, "shadow"],
       [{ MERGE_MODE: "high-risk" }, "paused"],
-      [{}, "live"],
     ] as const) {
       await settle(settings, mode);
       expect(await queued(), mode).toEqual([200, false]);
     }
-    await settle({ MERGE_MODE: "high-risk" });
+    await settle({});
     expect(await queued()).toEqual([200, true]);
   });
 });

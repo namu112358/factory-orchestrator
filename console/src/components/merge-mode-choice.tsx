@@ -189,10 +189,10 @@ function NowNote({ row, unread }: Omit<ChoiceProps, "account">) {
       </p>
     );
   }
-  if (row.target === null) {
+  if (row.value === null) {
     return (
       <p className="text-sm text-muted-foreground">
-        まだ選んでいません。選ぶまで、「振る舞いの変更」として動きます。
+        まだ選んでいないので、既定の「振る舞いの変更」で動いています。
       </p>
     );
   }
