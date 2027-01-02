@@ -346,11 +346,7 @@ export class Director extends DurableObject<Env> {
     const id = delivery.deliveryId;
     const seen = this.sql.exec("SELECT 1 FROM deliveries WHERE delivery_id = ?", id);
     if (seen.toArray().length > 0) return false;
-    this.sql.exec(
-      "INSERT INTO deliveries (delivery_id, received_at) VALUES (?, ?)",
-      delivery.deliveryId,
-      now,
-    );
+    this.sql.exec("INSERT INTO deliveries (delivery_id, received_at) VALUES (?, ?)", id, now);
     if (delivery.pull) this.pulls.note(delivery.pull, delivery.receivedAt ?? now);
     this.owners.noteDelivery(delivery, { now, ownMarkAt: this.labels.markAt(delivery.issue) });
     return true;
