@@ -332,6 +332,13 @@ export const ENV_NAMES: readonly EnvName[] = [
   },
   { name: "LOCAL_CI_MODE", kind: "var", need: "optional", use: "off/observe", perRepository: true },
   {
+    name: "HANDOVER_MODE",
+    kind: "var",
+    need: "optional",
+    use: "有人セッションに実装させず、Routine に渡させるか（on/off。無ければ on）",
+    perRepository: true,
+  },
+  {
     name: "SELF_REVIEW_LIMIT",
     kind: "var",
     need: "optional",

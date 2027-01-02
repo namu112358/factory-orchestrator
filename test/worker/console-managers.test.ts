@@ -28,6 +28,7 @@ const CHANGES: Change[] = [
   { path: "/api/accounts/acme/port-order", body: { order: "rotate", shown: null } },
   { path: "/api/accounts/acme/merge", body: { target: "all", shown: null, limits_checked: false } },
   { path: "/api/accounts/acme/local-ci", body: { mode: "observe", shown: "off" } },
+  { path: "/api/accounts/acme/handover", body: { mode: "off", shown: "on" } },
   { path: "/api/accounts/acme/trunk", body: { feature: "merge-protection", on: true } },
   { path: "/api/accounts/acme/labels", body: { write: true } },
   {
@@ -42,6 +43,7 @@ const TABLES = [
   "limit_changes",
   "review_target_changes",
   "local_ci_mode_changes",
+  "handover_mode_changes",
   "trunk_feature_changes",
   "label_write_changes",
   "label_instructions",
