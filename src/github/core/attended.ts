@@ -15,7 +15,7 @@ import {
 } from "../../repository/core/naming.ts";
 import { type Check, queueRunOf } from "./check-state.ts";
 import { stillAwaits } from "./draft-check.ts";
-import { ownPull } from "./github.ts";
+import { markedHuman, ownPull } from "./github.ts";
 import {
   countedRuns,
   type Observed,
@@ -220,8 +220,7 @@ export const leftAway = (
 /** Ready にする直前に読み直した PR の答えが、まだ受け持てる形で、止める印が無いか */
 export function stillAttended(json: unknown, naming: Naming = DEFAULT_NAMING): boolean {
   const pull = read(pullShape, json);
-  if (pull === null || !attendable(pull, naming)) return false;
-  return !peopleOn(json).labels.includes(LABELS.human);
+  return pull !== null && attendable(pull, naming) && !markedHuman(pull);
 }
 
 function stateOf(pull: Pull): ObservedPull["state"] {

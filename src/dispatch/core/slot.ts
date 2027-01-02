@@ -15,6 +15,6 @@ export const slotKindOf = (state: Pick<IssueState, "work" | "lane">): SlotKind =
  */
 export type Owners = ReadonlyMap<number, string | null>;
 
-/** Approve 待ちと、次の衝突の直しまで空けている間（外の番で passed）は枠を使わない。人ごとの枠も全体の枠も、同じ数え方 */
+/** Approve 待ち・次の衝突の直しまで空けている間・PR の next:human で止めている間（外の番で passed）は枠を使わない。人ごとの枠も全体の枠も、同じ数え方 */
 export const occupiesSlot = (state: IssueState): boolean =>
   state.turn === "ai" || (state.turn === "outside" && !state.passed);
