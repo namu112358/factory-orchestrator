@@ -118,6 +118,35 @@ it("使用量を、起動した口の持ち主とアカウントごとに残し�
   expect((await kept())[0]).toMatchObject({ utilization: 0.5 });
 });
 
+it("先に届いた知らせの確かめが、後に届いた知らせより遅く終わっても、後に届いた値が残る", async () => {
+  const f = await create();
+  const a = await claimed(f, 21950, "dev-a");
+  const run = { issue: 21950, run: 1 };
+  const { stub } = f;
+  const asked = Promise.withResolvers<void>();
+  const gate = Promise.withResolvers<void>();
+  const runAccount = async (query: Parameters<typeof stub.runAccount>[0]) => {
+    asked.resolve();
+    await gate.promise;
+    return stub.runAccount(query);
+  };
+  f.stub = new Proxy(stub, {
+    get: (target, key) => (key === "runAccount" ? runAccount : Reflect.get(target, key)),
+  });
+  const earlier = send(f, a, { ...run, windows: windows(0.2) });
+  await asked.promise;
+  f.stub = stub;
+
+  vi.setSystemTime(Date.now() + MIN);
+  const both = { recorded: ["five_hour", "seven_day"] };
+  expect((await send(f, a, { ...run, windows: windows(0.9) })).body).toEqual(both);
+  const latest = await kept();
+  gate.resolve();
+  expect(await earlier).toEqual({ status: 200, body: { recorded: [] } });
+  expect(await kept()).toEqual(latest);
+  expect(latest[0]).toMatchObject({ utilization: 0.9, read_at: Date.now() });
+});
+
 it("起動した口のアカウントは、その回の合言葉で聞いたときだけ答える", async () => {
   const f = await create();
   const a = await claimed(f, 21949, "dev-a");

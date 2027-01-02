@@ -68,6 +68,8 @@ async function record(
  * 合言葉は `/done` と同じ。どの答えでも、番・期限・回の終わりには触らない
  */
 export async function handleUsage(request: Request, env: Env): Promise<Response> {
+  // 待った後に取ると、先に届いた古い知らせが、後に届いた値を上書きする
+  const now = Date.now();
   const token = credential(request, DONE_TOKEN_HEADER);
   if (!token) return rejectJson("認められません", 401, "no-key");
   const raw = await readJson(request);
@@ -77,5 +79,5 @@ export async function handleUsage(request: Request, env: Env): Promise<Response>
   if (account instanceof Response) return account;
   return account === null
     ? Response.json({ recorded: [] })
-    : record(env, account, input.windows, Date.now());
+    : record(env, account, input.windows, now);
 }
