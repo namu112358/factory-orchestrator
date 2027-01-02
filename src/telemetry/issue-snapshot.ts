@@ -53,6 +53,7 @@ export async function publishIssues(
   // 台帳を読む間に終わった見直しを、画面が「控えより後」と読めるよう、読む前の時刻にする
   const readAt = Date.now();
   const views = new Map((await directorOf(env).planSnapshot()).map((view) => [view.issue, view]));
+  const limitHits = await limitHitsIn(env);
   const labels = new Map(issueLabels.map((row) => [row.issue, row.labels]));
   const links = new Map(issueLinks.map((row) => [row.issue, row]));
   const issues = issueMeta.map(({ issue, title, people }): SnapshotIssue => ({
@@ -67,6 +68,7 @@ export async function publishIssues(
     autoRefine: autoRefinesIn(env),
     issues,
     stoppedUntil: null,
+    limitHits,
   };
   // 止まっている時刻と休みはオーケストレーターが同じ行に書くので、読んでから書き直さず、1 つの文で引き継ぐ
   const row = await env.DB.prepare(
@@ -82,6 +84,17 @@ export async function publishIssues(
     .first<{ until: number | null; rests: string | null }>();
   if ((row?.until ?? null) === null) await restateStopped(env);
   if (row?.rests !== NO_RESTS) await restateRests(env);
+}
+
+/** 配り直しの直後は、この関数の無い前の版のオーケストレーターが答えることがある。読めなくても、控えは置く */
+async function limitHitsIn(env: Env): Promise<IssueSnapshot["limitHits"]> {
+  try {
+    return await directorOf(env).limitHits();
+  } catch (error) {
+    console.error("書き込みの上限に当たった履歴を読めませんでした", error);
+    reportCaughtError(error, "scheduled");
+    return null;
+  }
 }
 
 /** 休みの無い控えの accountRests（json_extract は、並びを JSON の文字列で返す） */

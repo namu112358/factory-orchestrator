@@ -26,7 +26,7 @@ export function interactiveNote(run: number): string {
  * （`routines-metrics:research run=`。docs/jobs/research.md）と別の名前にして、この文を答えと数えさせない
  */
 export function researchedNote(run: number): string {
-  const [human, implement, refine] = [LABELS.human, LABELS.implement, LABELS.refine];
+  const { human, implement, refine, research } = LABELS;
   return [
     `<!-- routines-metrics:answered-note run=${run} -->`,
     `調査を終え、**答えをこの Issue のコメントに書きました**（\`${human}\`）。このコメントに返信するだけでは、何も始まりません。`,
@@ -35,9 +35,11 @@ export function researchedNote(run: number): string {
     "",
     `- AI に実装させる: \`${implement}\` を付けてから \`${human}\` を外します。`,
     `- 答えをもとに Issue を整え直させる: \`${refine}\` を付けます（もう付いていれば、外して付け直す）。\`${human}\` は自動で外れます。`,
+    `- もう一度調べさせる: 知りたいことを Issue に書き足してから、\`${research}\` を付けます（もう付いていれば、外して付け直す）。\`${human}\` は自動で外れます。`,
     "- もう要らない: Issue を閉じます。",
     "",
-    "`type:spike` が付いていれば、先に外してください。付いたままでは、実装にも整え直しにも進みません。",
+    "`type:spike` が付いていれば、先に外してください。付いたままでは、実装にも整え直しにも進みません（もう一度調べさせるときは、付いたままで構いません）。",
+    `調査を始めたときに並んで付いていた \`${implement}\`・\`${refine}\` は、外してあります。続けるなら、付け直してください。`,
   ].join("\n");
 }
 

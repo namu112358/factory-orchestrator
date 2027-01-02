@@ -1,10 +1,11 @@
 /** 見直しを、GitHub の読みの残りのために後に回すか（docs/design/director.md の「読みの残りで止める」） */
 import { nextHourAt } from "../../d1/core/d1-pace.ts";
+import { limitOf } from "../../flow/core/limits.ts";
 import type { RateLimit } from "../../github/core/rate-limit.ts";
 
 /** 残りが上限のこの割合（%）を切ったら後に回す。急がない見直しから先に止める */
-const CALM_FLOOR_PERCENT = 40;
-const URGENT_FLOOR_PERCENT = 10;
+const CALM_FLOOR_PERCENT = limitOf("read-floor-calm");
+const URGENT_FLOOR_PERCENT = limitOf("read-floor-urgent");
 
 /**
  * 個人のトークンに倒れて止まっている間、App のトークンを作れるかを確かめ直す間隔。作れなかった後に作り直さない間

@@ -21,7 +21,7 @@
    ```
 
    - 何も出ず、`next:*` も `state:needs-*` も付いていない: `state:working` を付けます。
-   - それ以外: `next:human` を付けてから（付いていればそのまま）`next:implement`・`next:refine` を外し、会話で進めていることをコメントに書きます。回のあった Issue では、オーケストレーターが `state:working` を外し、回を起動し直すことがあるためです。
+   - それ以外: `next:human` を付けてから（付いていればそのまま）`next:implement`・`next:refine`・`next:research` を外し、会話で進めていることをコメントに書きます。回のあった Issue では、オーケストレーターが `state:working` を外し、回を起動し直すことがあるためです。
 
    担当者（Assignees）が空なら、オーケストレーターが、`next:implement` を最後に付けた人か、Issue を作った人（bot が作ったなら、作成を指示した人）を入れます（`state:working` を付けた人は見ません）。だれも入れられなければ `state:working` を外して `next:human` を付け、コメントで知らせるので、担当者を決めてから付け直します。ほかの人が対応するときは、担当者を替えます。
 

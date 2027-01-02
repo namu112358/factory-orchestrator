@@ -1,5 +1,6 @@
 import * as v from "valibot";
 
+import { limitMs, limitOf } from "../../flow/core/limits.ts";
 import { byCodeUnit } from "../../flow/core/order.ts";
 import { decimalInt, envValue } from "../../flow/core/schema.ts";
 import { urgentRank } from "../../flow/core/triage.ts";
@@ -7,11 +8,11 @@ import { countsAsRefine, type Job, type RefineLane } from "../../flow/core/types
 /**
  * 起動の口ごとの回数の見積もり（docs/design/routines.md の「起動の回数を数える」）。
  *
- * Routine の起動の API は、1 つの口で 1 時間に約 30 回まで。上限に当たるまで残りが分からないので、オーケストレーターが口ごとに
- * 呼んだ回数を自分で数え、残りが少なくなったら仕事の重さの順に絞る（直し・レビューの起こし直しは絞らない）。
+ * Routine の起動の API は、上限に当たるまで残りが分からないので、オーケストレーターが口ごとに呼んだ回数を自分で数え、
+ * 残りが少なくなったら仕事の重さの順に絞る（直し・レビューの起こし直しは絞らない）。既定の値の根拠は limits.json にある。
  * 待たせた起動は、枠の待ちと同じに、空く時刻に見直しで起動し直す（人待ちにしない）。
- * 起動の API は、アカウントごとにも 1 時間に約 100 回まで。同じアカウントの名前（core/ports.ts の portAccounts）の口の回数を
- * 合わせて数え、「口の残り」と「アカウントの残り」の小さいほうで絞る。アカウントの名前の無い口は、口ごとの上限だけ。
+ * 上限はアカウントごとにもあるので、同じアカウントの名前（core/ports.ts の portAccounts）の口の回数を合わせて数え、
+ * 「口の残り」と「アカウントの残り」の小さいほうで絞る。アカウントの名前の無い口は、口ごとの上限だけ。
  */
 import { maskAccountName } from "./account-name.ts";
 import { isFallbackPort, type PortAccounts } from "./ports.ts";
@@ -29,11 +30,11 @@ export type FireBudget = {
 };
 
 export const DEFAULT_FIRE_BUDGET: FireBudget = {
-  limit: 30,
-  windowMs: 60 * 60_000,
-  holdRefineAt: 10,
-  holdImplementAt: 4,
-  accountLimit: 100,
+  limit: limitOf("fire-per-port"),
+  windowMs: limitMs("fire-window"),
+  holdRefineAt: limitOf("fire-hold-refine"),
+  holdImplementAt: limitOf("fire-hold-implement"),
+  accountLimit: limitOf("fire-per-account"),
 };
 
 /** どれも秘密でない。空・無しなら既定 */

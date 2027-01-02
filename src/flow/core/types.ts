@@ -27,6 +27,7 @@ export const countsAsRefine = (job: Job | null): boolean => job === "refine" || 
 /** next:* は人の指示（整えか調査の回の終わりにだけオーケストレーターが 1 度書く）、state:* は自動の表示（人待ちは人も付け外しする） */
 export type StatusLabel =
   | "next:refine"
+  | "next:research"
   | "next:implement"
   | "next:human"
   | "state:working"
@@ -166,7 +167,7 @@ export type AfterDeployKind = (typeof AFTER_DEPLOY_KINDS)[number];
  * 関門が読むのは issue・turn・waitingSince・passed と work・lane（枠の種類）だけ。ほかの欄は使わない埋め草（core/gate.ts の
  * initialState の値）。時刻は UNIX 時刻のミリ秒。
  * 待ちの順は、waitingSince の古い順（同じなら番号の小さい順）。
- * passed: 枠を使わない外の番か。Approve 待ち（PR の頭の commit で両方が通り、Ready にした後）と、次の衝突の直しまで空けている間。
+ * passed: 枠を使わない外の番か。Approve 待ち（PR の頭の commit で両方が通り、Ready にした後）・次の衝突の直しまで空けている間・PR の next:human で止めている間。
  */
 export type IssueState = {
   issue: number;

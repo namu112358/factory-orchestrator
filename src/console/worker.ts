@@ -22,6 +22,7 @@ import { changeReviewTarget, listReviewTargets } from "./merge-mode-api.ts";
 import { changeMode, listModes } from "./modes-api.ts";
 import { changeOwnLimit, listOwnLimits } from "./own-limits-api.ts";
 import { changeOwnPortOrder, listOwnPortOrders } from "./own-port-order-api.ts";
+import { changePairMode, showPairMode } from "./pair-mode-api.ts";
 import { approvePolicy, revokePolicy } from "./policy-approvals-api.ts";
 import { listPolicies } from "./policy-proposals-api.ts";
 import { changePortOrder, listPortOrders } from "./port-order-api.ts";
@@ -55,6 +56,7 @@ import {
 import { approveSplit } from "./split-approvals-api.ts";
 import { listSplits } from "./splits-api.ts";
 import { showStatus } from "./status-api.ts";
+import { showStorage } from "./storage-api.ts";
 import { showTimeline } from "./timeline-api.ts";
 import { showTrace } from "./trace-api.ts";
 import { changeTrunk, listTrunk } from "./trunk-api.ts";
@@ -329,6 +331,7 @@ const RESOURCES: Record<string, Handlers> = {
     methods: ["PUT"],
   },
   status: readOnly((env, at, now) => showStatus(env, at.who, at.account, now)),
+  storage: readOnly((env, _at, now) => showStorage(env, now)),
   board: readOnly((env, at, now, query) => showBoard(env, at, { query, now })),
   activity: readOnly((env, at, now, query) => showActivity(env, at, { query, now })),
   timeline: readOnly((env, at, _now, query) => showTimeline(env, at, query)),
@@ -366,16 +369,8 @@ const RESOURCES: Record<string, Handlers> = {
     },
     methods: ["PUT", "POST", "DELETE"],
   },
-  "slack-users": {
-    list: (env, at) => listSlackUsers(env, at.who, at.account),
-    write: (_request, env, at, given) => changeSlackUser(env, at.who, at.account, given),
-    methods: ["PUT"],
-  },
-  "slack-channels": {
-    list: (env, at) => listSlackChannels(env, at.who, at.account),
-    write: (_request, env, at, given) => changeSlackChannel(env, at.who, at.account, given),
-    methods: ["PUT"],
-  },
+  "slack-users": choosable(listSlackUsers, changeSlackUser),
+  "slack-channels": choosable(listSlackChannels, changeSlackChannel),
   "slack-tests": {
     list: () => Promise.resolve({ status: 405, body: { error: "使えないメソッドです" } }),
     write: (_request, env, at, given) => testSlack(env, at.who, at.account, given),
@@ -395,11 +390,7 @@ const RESOURCES: Record<string, Handlers> = {
     },
     methods: ["POST", "DELETE"],
   },
-  trunk: {
-    list: (env, at) => listTrunk(env, at.who, at.account),
-    write: (_request, env, at, given) => changeTrunk(env, at.who, at.account, given),
-    methods: ["PUT"],
-  },
+  trunk: choosable(listTrunk, changeTrunk),
   instructions: {
     list: (env, at) => listLabelInstructions(env, at.who, at.account),
     write: (_request, env, at, given) => changeLabelInstructions(env, at.who, at.account, given),
@@ -420,11 +411,7 @@ const RESOURCES: Record<string, Handlers> = {
     write: (_request, env, at, given) => approveSplit(env, at.who, at.account, given),
     methods: ["POST"],
   },
-  labels: {
-    list: (env, at) => listLabelWrites(env, at.who, at.account),
-    write: (_request, env, at, given) => changeLabelSetting(env, at.who, at.account, given),
-    methods: ["PUT"],
-  },
+  labels: choosable(listLabelWrites, changeLabelSetting),
 };
 
 function refuseWrite(request: Request, methods: Handlers["methods"]): ApiAnswer | null {
@@ -505,14 +492,30 @@ async function me(request: Request, env: ConsoleEnv, who: Session): Promise<Resp
   });
 }
 
+/** 全リポジトリに共通の設定なので、アカウントを選ばない。RESOURCES の門（resource）を通らないので、ここで確かめる */
+async function pairMode(
+  request: Request,
+  env: ConsoleEnv,
+  who: Session,
+  d: Deps,
+): Promise<Response> {
+  const answer = await (request.method === "GET"
+    ? showPairMode(env, who)
+    : (refuseWrite(request, ["PUT"]) ??
+      changePairMode(env, who, { body: await readBody(request), now: d.now() })));
+  return json(answer.status, answer.body);
+}
+
 /** アカウントを選ばない道 */
-const OWN: Record<string, (request: Request, env: ConsoleEnv, who: Session) => Promise<Response>> =
-  { "/api/me": me, "/api/apps": apps, "/api/session": logOut };
+const OWN: Record<
+  string,
+  (request: Request, env: ConsoleEnv, who: Session, d: Deps) => Promise<Response>
+> = { "/api/me": me, "/api/apps": apps, "/api/session": logOut, "/api/pair-mode": pairMode };
 
 async function api(request: Request, env: ConsoleEnv, who: Session, d: Deps): Promise<Response> {
   const { pathname } = new URL(request.url);
   const own = Object.hasOwn(OWN, pathname) ? OWN[pathname] : undefined;
-  if (own !== undefined) return own(request, env, who);
+  if (own !== undefined) return own(request, env, who, d);
   const m = /^\/api\/accounts\/([a-z0-9-]+)\/([a-z-]+)$/u.exec(pathname);
   const name = m?.[2] ?? "";
   // constructor など、Object.prototype の名前を受け手として引かない

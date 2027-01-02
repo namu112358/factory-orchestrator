@@ -3,6 +3,7 @@ import type { Limits } from "../../dispatch/core/ports.ts";
 import type { Owners } from "../../dispatch/core/slot.ts";
 import { autoRefines, type AutoStage } from "../../flow/core/auto-stage.ts";
 import { LABELS } from "../../flow/core/labels.ts";
+import { capOf, limitOf } from "../../flow/core/limits.ts";
 import type { DoneOutcome, IssueState, Job } from "../../flow/core/types.ts";
 import type { Observed } from "../../github/core/observe.ts";
 /**
@@ -44,10 +45,11 @@ export function lastRun(ledger: Ledger): number {
 
 /**
  * いちばん新しい回が、仕事のまとまりの最初の回か（opens）・最初の実装か（implements）。どちらも、起動した直後の台帳で見る。
- * 出し直しと直しの回で、始めたときの控えを替えないため
+ * 出し直しと直しの回で、始めたときの控えを替えないため。引き上げた回は始まっていないので、次の回を最初と数える
  */
 export function startOf({ runs, closedAt }: Ledger): { opens: boolean; implements: boolean } {
-  const current = runs.filter((r) => r.requestedAt > (closedAt ?? Number.NEGATIVE_INFINITY));
+  const opened = closedAt ?? Number.NEGATIVE_INFINITY;
+  const current = runs.filter((r) => r.requestedAt > opened && r.recalled !== true);
   const first = current.find((r) => r.job === "implement");
   return {
     opens: current.length === 1,
@@ -81,6 +83,28 @@ export function applyPlan(
 /** applyPlan が写した台帳。写しだけを書き換える */
 type Draft = Ledger & { runs: RunRow[]; waits: WaitRow[]; heads: HeadRow[] };
 
+const newRun = (
+  a: Extract<PlanAction, { type: "fire" }>,
+  now: number,
+  owner: string | null,
+): RunRow => ({
+  run: a.run,
+  job: a.job,
+  owner,
+  pr: a.pr,
+  sha: a.sha,
+  requestedAt: now,
+  firedAt: null,
+  claimedAt: null,
+  aliveAt: null,
+  end: null,
+  endedAt: null,
+  madePr: null,
+  bodyOnly: a.bodyOnly === true,
+  conflictOnly: a.conflictOnly === true,
+  ...(a.findings === undefined ? {} : { findings: a.findings }),
+});
+
 function applyAction(
   next: Draft,
   a: Exclude<PlanAction, RequeueWrite | RunWrite>,
@@ -89,22 +113,7 @@ function applyAction(
 ): void {
   switch (a.type) {
     case "fire": {
-      next.runs.push({
-        run: a.run,
-        job: a.job,
-        owner,
-        pr: a.pr,
-        sha: a.sha,
-        requestedAt: now,
-        firedAt: null,
-        claimedAt: null,
-        aliveAt: null,
-        end: null,
-        endedAt: null,
-        madePr: null,
-        bodyOnly: a.bodyOnly === true,
-        conflictOnly: a.conflictOnly === true,
-      });
+      next.runs.push(newRun(a, now, owner));
       break;
     }
     case "wait":
@@ -261,6 +270,17 @@ export function refused(ledger: Ledger, run: number, at: number): Ledger | null 
   return patchRun(ledger, run, (x) => ({ ...x, end: "fire-mismatch", endedAt: at }));
 }
 
+/**
+ * まだ取られていない、いちばん新しい回を引き上げる（人の名義の PR の作り直しを始めるとき）。終えた回なので、積まれた起動は
+ * /fire を呼ばず、起動済みのセッションも取れない。期限切れにも起動の失敗にも数えない。引き上げる回が無ければ null
+ */
+export function recalled(ledger: Ledger, at: number): { ledger: Ledger; run: number } | null {
+  const run = lastRun(ledger);
+  if (claimable(ledger, run) === null) return null;
+  const end = { end: "stopped", endedAt: at, recalled: true } as const;
+  return { run, ledger: patchRun(ledger, run, (r) => ({ ...r, ...end })) };
+}
+
 /** `/claim`。起動の結果より先に届いたら、取った時刻を起動した時刻にもする */
 export function claimed(
   ledger: Ledger,
@@ -360,8 +380,9 @@ export function waitsWritten(ledger: Ledger, sync: LabelNames, now: number): Wai
 /**
  *  next:implement を外し終えた（ラベルの写しを書き終えた）。前の見直し（phase）が「人が進めている」で、このまとまりに
  * AI の回があるなら、AI の回の PR がマージされて Issue が開いたままの、仕事のまとまりの終わり（plan が next:implement を外すのは、
- * ほかに閉じたときだけ）なので、ここで台帳のまとまりを閉じる。外し終えた後に人が付け直した next:implement は、次の見直しで
- * 新しいまとまりの合図として読む（もう一度外さない）
+ * ほかに閉じたときと、調査を始めたときだけ）なので、ここで台帳のまとまりを閉じる。外し終えた後に人が付け直した
+ * next:implement は、次の見直しで新しいまとまりの合図として読む（もう一度外さない）。最後の回が調査なら、外したのは調査の始まり
+ * （写しを書き終えた知らせが、調査の終わりより後に届いた）なので、閉じない
  */
 export function readyCleared(
   ledger: Ledger,
@@ -370,7 +391,8 @@ export function readyCleared(
   at: number,
 ): Ledger {
   const opened = ledger.closedAt ?? Number.NEGATIVE_INFINITY;
-  const ran = ledger.runs.some((r) => r.requestedAt > opened);
+  const last = ledger.runs.findLast((r) => r.requestedAt > opened);
+  const ran = last !== undefined && last.job !== "research";
   if (phase !== "human-driven" || !ran || !removed.includes(LABELS.implement)) return ledger;
   return { ...ledger, closedAt: at };
 }
@@ -378,14 +400,14 @@ export function readyCleared(
 /**
  * AI がこの Issue を進めているか（人の PR を同じブランチから作らせない）。回が終わった後も、実装の回のあるまとまりは、
  * 人が引き取る（human-driven）まで、AI が PR の直しと人待ちの続きを受け持つ。引き取った後は、終わりを知らせずに落ちた
- * rereview の回の行が開いたまま残っていても、数えない（この行は期限でも引き取りでも閉じない）
+ * rereview の回の行が開いたまま残っていても、数えない（この行は期限でも引き取りでも閉じない）。引き上げた回も数えない
  */
 export function heldByAi(ledger: Ledger, phase: string | null): boolean {
   const opened = ledger.closedAt ?? Number.NEGATIVE_INFINITY;
   if (phase === "human-driven") return false;
-  return ledger.runs.some(
-    (r) => r.requestedAt > opened && (r.end === null || r.job === "implement"),
-  );
+  return ledger.runs
+    .filter((r) => r.requestedAt > opened && r.recalled !== true)
+    .some((r) => r.end === null || r.job === "implement");
 }
 
 /** `/owner` の答え。人が止めた回は stale になり、セッションは外へ送る前に降りる */
@@ -473,7 +495,7 @@ export type PlanSettings = {
 export const DEFAULT_COALESCE_MS = 3_000;
 export const DEFAULT_CONFLICT_RECHECK_MS = 45_000;
 /** 衝突が計算中で続けて読み直す回数の上限（超えたら、毎時の突き合わせに任せる） */
-export const MAX_CONFLICT_RECHECKS = 5;
+export const MAX_CONFLICT_RECHECKS = limitOf("conflict-rechecks");
 
 const nonNegative = <T>(raw: string | undefined, fallback: T): number | T => {
   const v = (raw ?? "").trim();
@@ -484,7 +506,7 @@ const nonNegative = <T>(raw: string | undefined, fallback: T): number | T => {
 
 /** 読めない値は既定 */
 export function planSettings(vars: PlanVars, stage: AutoStage = "standard"): PlanSettings {
-  const readsPerHour = nonNegative(vars.PLAN_READS_PER_HOUR, null);
+  const readsPerHour = nonNegative(vars.PLAN_READS_PER_HOUR, capOf("reads-per-hour"));
   return {
     coalesceMs: nonNegative(vars.PLAN_COALESCE_MS, DEFAULT_COALESCE_MS),
     readsPerHour: readsPerHour === null ? null : Math.max(1, readsPerHour),
@@ -493,10 +515,10 @@ export function planSettings(vars: PlanVars, stage: AutoStage = "standard"): Pla
       nonNegative(vars.PLAN_CONFLICT_RECHECK_MS, DEFAULT_CONFLICT_RECHECK_MS),
     ),
     autoRefine: autoRefines(stage, vars.PLAN_AUTO_REFINE),
-    autoPickPerDay: nonNegative(
-      stage === "wide" ? vars.AUTO_START_PER_DAY : vars.PLAN_AUTO_PICK_PER_DAY,
-      null,
-    ),
+    autoPickPerDay:
+      stage === "wide"
+        ? nonNegative(vars.AUTO_START_PER_DAY, capOf("auto-start-per-day"))
+        : nonNegative(vars.PLAN_AUTO_PICK_PER_DAY, capOf("auto-pick-per-day")),
     overlapGate: vars.PLAN_OVERLAP_GATE !== "false",
     stage,
   };

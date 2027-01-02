@@ -16,13 +16,14 @@ import {
   ROUTINE_PR_AUTHOR,
   START_DEADLINE_MS,
 } from "../../src/flow/core/rules.ts";
+import type { PrFact } from "../../src/github/core/pulls.ts";
 import { forgetReadTokens } from "../../src/github/read-token.ts";
 import { testAppPem } from "./support/app-key.ts";
-import { deliver, opened, REF } from "./support/attended.ts";
+import { awaitMarkOf, deliver, opened, ownerApproves, REF } from "./support/attended.ts";
 import { Factory } from "./support/factory.ts";
 import { FAKE_REPOSITORY, type FakePull } from "./support/fake-github.ts";
 import { approvable, checks, fires, poke, SHA, start } from "./support/plan-flow.ts";
-import { clearRecords, count, rows } from "./support/records.ts";
+import { clearRecords, count, leave, rows } from "./support/records.ts";
 
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
@@ -211,7 +212,202 @@ describe("会話で進めた PR が土台と衝突した", () => {
   });
 });
 
+const APP = 12345;
+
+function answer(f: Factory, { sha }: Pick<FakePull, "sha">, conclusion: string, app = APP): void {
+  const named = { name: "merge-approval", status: "completed", conclusion, app: { id: app } };
+  f.github.checks.get(sha)!.push(named);
+}
+
+/** 受け口が読み取った、チェックかレビューの事実 */
+const tell = (f: Factory, { number: pr, sha }: FakePull, more: object) => {
+  const fact = { id: 1, pr, issue: null, sha, startedAt: null, completedAt: f.now, ...more };
+  const pull = fact as unknown as PrFact;
+  return f.stub.receive({ deliveryId: crypto.randomUUID(), issue: 0, event: null, pull });
+};
+
+const waived = async (f: Factory, pull: FakePull) => {
+  checks(f, pull.sha, "success");
+  answer(f, pull, "success");
+  await runInDurableObject(f.stub, (d: Director) => d.draftCheck({ approved: pull.number }));
+};
+const broken = async (f: Factory, pull: FakePull) => {
+  checks(f, pull.sha, "failure", "success");
+  answer(f, pull, "neutral");
+  const check = { name: "check", appSlug: "github-actions", conclusion: "failure" };
+  await tell(f, pull, { kind: "check", ...check });
+};
+const asked = async (f: Factory, pull: FakePull) => {
+  const by = { user: { login: "dev-c", type: "User" }, author_association: "OWNER" };
+  const at = { commit_id: pull.sha, submitted_at: new Date(f.now).toISOString() };
+  f.github.reviews.set(pull.number, [{ state: "CHANGES_REQUESTED", ...by, ...at }]);
+  const read = { reviewer: "dev-c", reviewerKind: "human", blocking: null, nonblocking: null };
+  const state = "changes_requested";
+  await tell(f, pull, { kind: "review", ...read, state, parsed: null, submittedAt: f.now });
+};
+
+describe("担当者が離れている間（AFK）に、衝突していない会話の PR が Approve を待っている", () => {
+  /** 検査とレビューが通った PR を開き、見直した。担当者は someone */
+  async function waiting(number: number, over: Partial<FakePull> = {}, away = true) {
+    await env.DB.exec("DELETE FROM afk");
+    forgetReadTokens();
+    const f = await Factory.create("live");
+    f.extraVars = { GITHUB_APP_ID: String(APP), GITHUB_APP_PRIVATE_KEY: await testAppPem() };
+    const since = f.now;
+    if (away) await leave("someone", since);
+    checks(f, SHA(number), "success", "success");
+    answer(f, { sha: SHA(number) }, "neutral");
+    const pull = await opened(f, number, over);
+    await f.settle();
+    return { f, pull, since };
+  }
+
+  const reviewsRead = (f: Factory, pr: number) =>
+    f.github.calls.filter((c) => c.path.includes(`/pulls/${pr}/reviews`)).length;
+
+  it.each([
+    ["Ready の PR", false],
+    ["draft の PR", true],
+  ])("%sに印を付け、直しは起動しない", async (_, draft) => {
+    const { f, since } = await waiting(7511, { draft });
+    expect(await awaitMarkOf(f, 7511)).toBe(since);
+    expect(fires(f, 7511)).toHaveLength(0);
+  });
+
+  it("人が draft に戻した PR も、待っていれば印を付ける", async () => {
+    const { f, pull } = await waiting(7512, {}, false);
+    pull.draft = true;
+    await leave("someone", f.now);
+    await deliver(f, pull, "converted_to_draft");
+    await f.settle();
+    expect(await awaitMarkOf(f, 7512)).not.toBeNull();
+    expect(pull.draft).toBe(true);
+  });
+
+  it("担当者が離れていなければ、印を付けず、Ready の PR のレビューも読まない", async () => {
+    const { f } = await waiting(7513, {}, false);
+    expect([await awaitMarkOf(f, 7513), reviewsRead(f, 7513)]).toEqual([null, 0]);
+  });
+
+  it.each([
+    ["Ready の PR", false],
+    ["draft の PR", true],
+  ])("%sは、待たなくなると、突き合わせを待たずに印を外す", async (_, draft) => {
+    for (const change of [ownerApproves, waived, broken, asked]) {
+      const { f, pull } = await waiting(7514, { draft });
+      expect(await awaitMarkOf(f, 7514), change.name).not.toBeNull();
+      await change(f, pull);
+      await f.advance(2 * 60_000);
+      await f.settle();
+      expect(await awaitMarkOf(f, 7514), change.name).toBeNull();
+    }
+  });
+
+  it("検査を読めなければ、印を替えない", async () => {
+    const { f, pull, since } = await waiting(7515);
+    f.github.statusesAnswer = { status: 500, message: "Server Error" };
+    await broken(f, pull);
+    await f.settle();
+    expect(await awaitMarkOf(f, 7515)).toBe(since);
+  });
+});
+
+describe("担当者が離れている間（AFK）に、会話で進めた PR が土台と衝突した", () => {
+  const HOUR = 60 * 60_000;
+  type Held = { away?: string; approval?: string; app?: number; ci?: "success" | "failure" };
+
+  /** 検査とレビューの結果が付いた draft の PR を、衝突したまま開いた。担当者は someone */
+  async function held(number: number, o: Held = {}, hours: number | null = null) {
+    const { away = "someone", approval = "neutral", app = APP, ci = "success" } = o;
+    await env.DB.exec("DELETE FROM afk");
+    forgetReadTokens();
+    const f = await Factory.create("live");
+    f.extraVars = { GITHUB_APP_ID: String(APP), GITHUB_APP_PRIVATE_KEY: await testAppPem() };
+    const until = hours === null ? null : f.now + hours * HOUR;
+    await env.DB.prepare("INSERT INTO afk (login, since, until) VALUES (?, ?, ?)")
+      .bind(away, f.now, until)
+      .run();
+    checks(f, SHA(number), ci, "success");
+    answer(f, { sha: SHA(number) }, approval, app);
+    const conflict = { mergeable: false, mergeableState: "dirty" };
+    const pull = await opened(f, number, { draft: true, ...conflict });
+    await f.settle();
+    await f.advance(ATTENDED_QUIET_MS);
+    return { f, pull, until };
+  }
+
+  it("衝突だけなら、計算中を挟んでも直さず、会話に任せたまま置き、終わりの予定を過ぎると直す", async () => {
+    const { f, pull, until } = await held(7501, {}, 10);
+    await baseMoves(f);
+    Object.assign(pull, { mergeable: null, mergeableState: "unknown" });
+    await baseMoves(f);
+    conflicts(pull, true);
+    await f.advance(until! - 60_000 - f.now);
+    await f.settle();
+    expect(await f.planOf(7501)).toMatchObject({ phase: "human-driven", wait: null });
+    expect(f.github.labelsOf(7501)).toEqual([]);
+    expect([fires(f, 7501).length, pull.draft]).toEqual([0, true]);
+
+    await f.advance(60_000);
+    await f.settle();
+    expect(fires(f, 7501), "突き合わせを待たない").toHaveLength(1);
+  });
+
+  it.each<[string, Held]>([
+    ["担当者が離れていない", { away: "dev-z" }],
+    ["Approve が要らない", { approval: "success" }],
+    ["ほかの App の答え", { app: APP + 1 }],
+    ["検査も落ちている", { ci: "failure" }],
+  ])("%sなら、今までどおり直す", async (_, o) => {
+    const { f } = await held(7502, o);
+    await baseMoves(f);
+    expect(fires(f, 7502)).toHaveLength(1);
+  });
+
+  it("検査を読めなければ、今までどおり直す。Approve を待っていた印は替えない", async () => {
+    const { f } = await held(7503);
+    const mark = await awaitMarkOf(f, 7503);
+    expect(mark).not.toBeNull();
+    f.github.statusesAnswer = { status: 500, message: "Server Error" };
+    await baseMoves(f);
+    expect(fires(f, 7503)).toHaveLength(1);
+    expect(await awaitMarkOf(f, 7503)).toBe(mark);
+  });
+
+  it("置いている間に Approve されるか、要らなくなるか、ほかも落ちるか、担当者が替わると、突き合わせを待たずに直す", async () => {
+    const handed = async (f: Factory, pull: FakePull) => {
+      pull.assignees = ["dev-b"];
+      await deliver(f, pull, "assigned");
+    };
+    for (const change of [ownerApproves, waived, handed, broken, asked]) {
+      const { f, pull } = await held(7504);
+      await baseMoves(f);
+      expect(fires(f, 7504), change.name).toHaveLength(0);
+      await change(f, pull);
+      await f.advance(2 * 60_000);
+      await f.settle();
+      expect(fires(f, 7504), change.name).toHaveLength(1);
+    }
+  });
+});
+
 describe("会話で進めた PR の直しが始まった後", () => {
+  it("起動した後に向き先が替わったら、その PR の今の向き先を土台として渡す", async () => {
+    const f = await Factory.create("live");
+    const pull = await opened(f, 7115);
+    await f.advance(ATTENDED_QUIET_MS);
+    conflicts(pull, true);
+    await baseMoves(f);
+    pull.base = "someone/lower";
+    await deliver(f, pull, "edited");
+    expect(await f.claim(7115, 1, "session-fix")).toMatchObject({
+      claimed: true,
+      job: "fix",
+      branch: REF,
+      base: "someone/lower",
+    });
+  });
+
   it("PR に書いた問いに、人が PR へのコメントで答えたら、直しを続ける", async () => {
     const f = await Factory.create("live");
     const pull = await opened(f, 7110);

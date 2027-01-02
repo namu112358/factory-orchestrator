@@ -55,6 +55,12 @@
 - オーケストレーターが写した `next:implement` の Webhook が戻ってきても、実装の待ち・実装の AI の番は動きません。
 - 毎時の突き合わせは、Webhook を落としたときのために、`next:refine` を見ます。まだ着手していない人の番の Issue に `next:refine` があれば整えの待ちへ、整えの待ちで `next:refine` が無ければ人の番へ、合図がそろっていれば実装の待ちへ直します。オーケストレーターが写した `next:implement`・`next:refine` を GitHub にまだ書いていない間（影の間・キューの遅れ）は、無くても人の番に戻さず、記録（`ready-unwritten`・`refine-unwritten`）だけにします。
 
+## 調べる仕事の流れ
+
+1. 人が、知りたいことを書いた Issue に `next:research` を付ける。`type:spike` などの実装しない種類でもよい。並んだ `next:refine`・`next:implement` より先に始まり、始まると、どれも外れる。
+2. Routine が調べ（[research.md](research.md)）、答えを Issue のコメントに書いて `researched` で終える。オーケストレーターは `next:human` を写し、次の進め方を 1 回コメントする。実装にも整えにも、自動では進まない。
+3. もう一度調べさせるときは、`next:human` を残したまま `next:research` を付け直す。
+
 ## 直す仕事の流れ（Issue #51）
 
 1. 実装の Routine が、ブランチを送って `/done` を `pr-created` で呼び、オーケストレーターが draft の PR を作る（PR を作る App の値が無いリポジトリでは、作り始める前に `blocked` で止まる。[implement.md](implement.md)）。オーケストレーターは外の番にする（PR を開いた出来事が先に届けば、それで。期限 4 時間。`OUTSIDE_DEADLINE_MS`。切れたらレビューを起こし直す `rereview`。Pullfrog の合否がもう通っていて CI だけを待っているときは、起こし直しても無駄なので起動せず、人の番にする）。

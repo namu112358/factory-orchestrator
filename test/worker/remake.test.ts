@@ -2,10 +2,11 @@
 import { runInDurableObject } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { RemakeMove, RemakeSource } from "../../src/director/contract.ts";
+import type { JudgedPull, RemakeMove, RemakeSource } from "../../src/director/contract.ts";
 import type { Director } from "../../src/director/director.ts";
+import { AI_DEADLINE_MS, MAX_FIRE_WAIT_MS } from "../../src/flow/core/rules.ts";
 import { Factory, PLAN_COALESCE_MS } from "./support/factory.ts";
-import { HOUR } from "./support/inputs.ts";
+import { HOUR, pullRequest } from "./support/inputs.ts";
 import {
   fires,
   GO,
@@ -41,12 +42,13 @@ const source = (...issues: number[]) => ({
   issues,
 });
 
-/** オーケストレーターの口。Worker の側には、まだ呼ぶ所が無い */
+/** オーケストレーターの口。行を書く口は、Worker の側にまだ呼ぶ所が無い */
 const director = (f: Factory) => {
   const on = <T>(call: (d: Director) => Promise<T>) => runInDurableObject(f.stub, call);
   return {
     beginRemake: (given: RemakeSource) => on((d: Director) => d.beginRemake(given)),
     moveRemake: (pr: number, to: RemakeMove) => on((d: Director) => d.moveRemake(pr, to)),
+    remakeHolding: (pull: JudgedPull) => on((d: Director) => d.remakeHolding(pull)),
     remakesUnderway: () => on((d: Director) => d.remakesUnderway()),
   };
 };
@@ -114,6 +116,32 @@ const madePull = {
   body: `Closes #${ISSUE}`,
 };
 
+describe("承認を止める行を答える口", () => {
+  const LATER = 902;
+  const onBranch = (pr: number): JudgedPull => ({
+    pr,
+    branch: "someone/work",
+    sha: "h902",
+    sharing: [],
+  });
+
+  it("新しい PR が閉じるまでは同じブランチの PR も、閉じた後は元と新しい PR だけを止める", async () => {
+    const f = await Factory.create("live");
+    const held = () =>
+      Promise.all([SOURCE, MADE, LATER].map((pr) => director(f).remakeHolding(onBranch(pr))));
+    expect(await held(), "行が無い").toEqual([null, null, null]);
+    await director(f).beginRemake(source(ISSUE));
+    expect(await held(), "途中").toEqual([SOURCE, SOURCE, SOURCE]);
+    await remade(f);
+    expect(await held(), "新しい PR をまだ知らない").toEqual([SOURCE, SOURCE, SOURCE]);
+    await f.webhook(pullRequest(ISSUE, MADE, f.now, "opened"));
+    expect(await held(), "開いている").toEqual([SOURCE, SOURCE, SOURCE]);
+    await f.advance(HOUR);
+    await f.webhook(pullRequest(ISSUE, MADE, f.now, "closed"));
+    expect(await held(), "閉じた").toEqual([SOURCE, SOURCE, null]);
+  });
+});
+
 /** 次に GitHub を読んだとき、その読みの間に 1 回だけ act をする（オーケストレーターの中で動くので、口は直に呼ぶ） */
 async function whileReading(f: Factory, act: (d: Director) => Promise<unknown>): Promise<void> {
   await runInDurableObject(f.stub, (d: Director) => {
@@ -175,6 +203,58 @@ describe("作り直しの途中の Issue", () => {
   });
 });
 
+describe("行を書く前に頼んだ、まだ取られていない回", () => {
+  const ends = () => rows("SELECT run, end_kind FROM runs ORDER BY run");
+
+  /** 期限を全部過ぎても何も起きず、終えて新しい PR が Issue を指していれば、別の実装を始めない */
+  async function staysQuiet(f: Factory, already: number): Promise<void> {
+    await f.advance(MAX_FIRE_WAIT_MS + HOUR);
+    await f.cron();
+    await f.settle();
+    expect(fires(f, ISSUE).length).toBe(already);
+    expect(await f.planOf(ISSUE)).toMatchObject({ wait: null, run: null });
+    expect(await ends()).toEqual([{ run: 1, end_kind: "superseded" }]);
+    f.github.pulls.push(madePull);
+    await remade(f);
+    await f.settle();
+    expect(fires(f, ISSUE).length).toBe(already);
+    expect(await f.planOf(ISSUE)).toMatchObject({ wait: null, job: null, linkedHold: MADE });
+  }
+
+  it("積まれた起動は /fire を呼ばない", async () => {
+    const f = await Factory.create("live");
+    await label(f, ISSUE, GO);
+    await f.advance(PLAN_COALESCE_MS);
+    expect(f.fireQueue.length, "積まれている").toBe(1);
+    await director(f).beginRemake(source(ISSUE));
+    await f.settle();
+    await staysQuiet(f, 0);
+  });
+
+  it("起動済みの回は取れない", async () => {
+    const f = await Factory.create("live");
+    await label(f, ISSUE, GO);
+    await f.settle();
+    expect(fires(f, ISSUE).length).toBe(1);
+    await director(f).beginRemake(source(ISSUE));
+    expect(await f.claim(ISSUE, 1, "late")).toMatchObject({ claimed: false });
+    await staysQuiet(f, 1);
+  });
+
+  it("元の PR を開き直して終えたら、新しい番号の回で選び直す", async () => {
+    const f = await Factory.create("live");
+    await put(f, [ISSUE, OTHER], GO);
+    await director(f).beginRemake(source(ISSUE, OTHER));
+    await director(f).moveRemake(SOURCE, { stage: "reopening" });
+    await director(f).moveRemake(SOURCE, { stage: "left" });
+    await f.settle();
+    for (const issue of [ISSUE, OTHER]) {
+      expect(fires(f, issue).length, "2 つとも引き上げ、どちらも起動し直す").toBe(2);
+      expect(await f.claim(issue, 2, `again-${issue}`)).toMatchObject({ claimed: true });
+    }
+  });
+});
+
 describe("見直しが GitHub を読む間に、作り直しが動いたとき", () => {
   const judged = () => rows("SELECT outcome, phase FROM plan_shadow ORDER BY at");
 
@@ -204,10 +284,73 @@ describe("見直しが GitHub を読む間に、作り直しが動いたとき",
 });
 
 describe("枠の取り合い", () => {
+  const LAST = 22623;
+  const turns = () =>
+    rows("SELECT from_turn, to_turn, reason FROM turn_transitions WHERE reason = 'plan:remake'");
+
+  async function oneSlot(): Promise<Factory> {
+    const f = await Factory.create("live");
+    f.extraVars = { WIP_LIMIT_PER_OWNER: "1" };
+    return f;
+  }
+
+  it("引き上げた回の枠には、後ろの待ちが入る", async () => {
+    const f = await oneSlot();
+    await put(f, [ISSUE, LAST], GO);
+    expect([fires(f, ISSUE).length, fires(f, LAST).length]).toEqual([1, 0]);
+    await director(f).beginRemake(source(ISSUE));
+    await f.settle();
+    expect(fires(f, LAST).length).toBe(1);
+    expect(await turns()).toEqual([{ from_turn: "ai", to_turn: "waiting", reason: "plan:remake" }]);
+  });
+
+  it("引き上げた実装と触るファイルの重なっていた待ちも始まる", async () => {
+    const f = await Factory.create("live");
+    f.extraVars = { WIP_LIMIT_PER_OWNER: "2" };
+    const body = "## 触るファイルの見積もり\n\n- `src/a.ts`（直す）\n";
+    for (const issue of [ISSUE, LAST]) f.github.bodies.set(issue, body);
+    await put(f, [ISSUE, LAST], GO);
+    expect(await f.planOf(LAST), "重なりで待つ").toMatchObject({ overlapWith: [ISSUE] });
+    await director(f).beginRemake(source(ISSUE));
+    await f.settle();
+    expect(fires(f, LAST).length).toBe(1);
+  });
+
+  it("途中に終わった回の枠には、後ろの待ちが入る", async () => {
+    const f = await oneSlot();
+    const token = await start(f, ISSUE);
+    await put(f, [LAST], GO);
+    await director(f).beginRemake(source(ISSUE));
+    await f.settle();
+    expect(fires(f, LAST).length, "動いている間は空けない").toBe(0);
+    await f.done(ISSUE, 1, "blocked", token);
+    await f.settle();
+    expect(fires(f, LAST).length).toBe(1);
+    await remade(f);
+    await f.settle();
+    expect(await f.planOf(ISSUE), "終わり方は残る").toMatchObject({ wait: "answer" });
+  });
+
+  it("途中に期限を過ぎた回の枠には後ろの待ちが入り、終えた後の出し直しは枠を待つ", async () => {
+    const f = await oneSlot();
+    await start(f, ISSUE);
+    await put(f, [LAST], GO);
+    await director(f).beginRemake(source(ISSUE));
+    await sweepOver(f, ISSUE);
+    await f.advance(AI_DEADLINE_MS);
+    await f.settle();
+    expect(fires(f, LAST).length, "毎時の突き合わせを待たない").toBe(1);
+    expect(await f.claim(LAST, 1, "last")).toMatchObject({ claimed: true });
+    await director(f).moveRemake(SOURCE, { stage: "reopening" });
+    await director(f).moveRemake(SOURCE, { stage: "left" });
+    await f.settle();
+    expect(fires(f, ISSUE).length).toBe(1);
+    expect(await f.planOf(ISSUE)).toMatchObject({ turn: "waiting", job: "implement" });
+  });
+
   it("途中の Issue の待ちは、空いた枠をふさがない", async () => {
     const f = await Factory.create("live");
     f.extraVars = { WIP_LIMIT_PER_OWNER: "1" };
-    const LAST = 22623;
     const token = await start(f, 22620);
     await put(f, [ISSUE, LAST], GO);
     await director(f).beginRemake(source(ISSUE));
@@ -220,7 +363,6 @@ describe("枠の取り合い", () => {
     for (const reading of [false, true]) {
       const f = await Factory.create("live");
       f.extraVars = { WIP_LIMIT_PER_OWNER: "1" };
-      const LAST = 22623;
       const token = await start(f, 22620);
       await put(f, [ISSUE, LAST], GO);
       await f.done(22620, 1, "blocked", token);

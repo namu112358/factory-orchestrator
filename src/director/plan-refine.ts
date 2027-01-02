@@ -5,6 +5,7 @@ import type { Limits } from "../dispatch/core/ports.ts";
 import { ownerLimitsIn, refineLimitsOf } from "../dispatch/ports.ts";
 import { autoPickedRank, urgentRank } from "../flow/core/triage.ts";
 import type { Job, RefineLane, Turn } from "../flow/core/types.ts";
+import type { PrFact } from "../github/core/pulls.ts";
 import { nextAutoPickDayAt } from "./core/auto-pick.ts";
 import { gateWork, selectToStart } from "./core/gate.ts";
 import type { Plan } from "./core/plan.ts";
@@ -18,7 +19,7 @@ import {
   type IssueRow,
   type PlanSql,
 } from "./plan-store.ts";
-import { forgetOverlaps, holdOverlapped, touchLedgers } from "./plan-touch.ts";
+import { closedCounted, forgetOverlaps, holdOverlapped, touchLedgers } from "./plan-touch.ts";
 import { gateStates, queuedOf } from "./plan-views.ts";
 
 /** リファインメントの 2 つの列と実装の枠を分けて数え、人が自分で選んだ数を重ねる */
@@ -32,14 +33,9 @@ const LIMITS_KEY = "plan.limits";
 const grown = (before: number | null, after: number | null): boolean =>
   before !== null && (after === null || after > before);
 
-/**
- * 前に見たときより、枠の上限が増えたか。オーケストレーターは出来事の間に作り直されるので、前の値は控えに残す。
- * 初めて見たときは、増えたとしない
- */
-export function limitsRaised(kv: SyncKvStorage, now: Limits): boolean {
+/** 前に見たときより、枠の上限が増えたか（控えは書き換えない）。初めて見たときは、増えたとしない */
+function limitsGrown(kv: SyncKvStorage, now: Limits): boolean {
   const before = kv.get<Limits>(LIMITS_KEY);
-  if (JSON.stringify(before) === JSON.stringify(now)) return false;
-  kv.put(LIMITS_KEY, now);
   if (before === undefined) return false;
   // 空の文字は、自分で数を選んでいない人
   const owners = ["", ...Object.keys({ ...before.people, ...now.people })];
@@ -49,6 +45,13 @@ export function limitsRaised(kv: SyncKvStorage, now: Limits): boolean {
       SLOT_KINDS.some((kind) => limitFor(now, owner, kind) > limitFor(before, owner, kind)),
     )
   );
+}
+
+/** limitsGrown と同じ答え。オーケストレーターは出来事の間に作り直されるので、見た値を控えに残す */
+export function limitsRaised(kv: SyncKvStorage, now: Limits): boolean {
+  const raised = limitsGrown(kv, now);
+  if (JSON.stringify(kv.get<Limits>(LIMITS_KEY)) !== JSON.stringify(now)) kv.put(LIMITS_KEY, now);
+  return raised;
 }
 
 export const refineSlot = (x: { phase: string | null; job: Job | null }) =>
@@ -157,6 +160,17 @@ function fittingWaiters(c: StartContext & { overlapGate: boolean }, unreadable =
   };
 }
 
+/** 出来事を受けると、枠の上限が増えていたか会話の PR が閉じたので、待ちの重なりを判定し直しうるか */
+export function mayRejudge(
+  host: PlanHost,
+  { overlapGate }: { overlapGate: boolean },
+  { pull }: { pull?: PrFact },
+): boolean {
+  if (!overlapGate) return false;
+  if (limitsGrown(host.kv, planLimits(host))) return true;
+  return pull !== undefined && closedCounted(host.pulls(), pull) !== null;
+}
+
 /** 合図の口と設定（src/director/plan.ts の PlanEngine） */
 type WakeEngine = {
   settings(): { autoPickPerDay: number | null; overlapGate: boolean };
@@ -194,4 +208,26 @@ export function wakeWaiters(
   for (const issue of ready.filter(only)) engine.signal(issue, cause, true, now, at);
   for (const h of held.filter((x) => only(x.issue)))
     engine.signal(h.issue, h.cause, h.urgent, now, h.at);
+}
+
+/** 人の PR がマージされたとき、GitHub が閉じる言葉の Issue を閉じ終えるのを待つ長さ（先に見直すと、済んだ調査を始めうる） */
+const MERGED_CLOSE_MS = 60_000;
+
+/**
+ * 人の PR があるので止めている調査を、その PR の出来事で見直しに積む（閉じた・本文の閉じる言葉が消えたら始まる。毎時の突き合わせ
+ * まで待たせない）。まだ止めるかは、見直しが決める。整えと実装の待ちは、今までどおり起こさない。積んだら true
+ */
+export function wakeHeld(
+  sql: PlanSql,
+  engine: Pick<WakeEngine, "signal">,
+  pull: PrFact | undefined,
+  now: number,
+): boolean {
+  if (pull?.kind !== "pull") return false;
+  const query =
+    "SELECT issue FROM plan_issues WHERE linked_hold = ? AND phase = 'research-wait' ORDER BY issue";
+  const held = sql.exec<{ issue: number }>(query, pull.pr).toArray();
+  const at = now + (pull.mergedAt === null ? 0 : MERGED_CLOSE_MS);
+  for (const { issue } of held) engine.signal(issue, "linked-pull", true, now, at);
+  return held.length > 0;
 }
