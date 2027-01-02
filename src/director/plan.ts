@@ -61,7 +61,7 @@ import {
   stopChanged,
 } from "./plan-store.ts";
 import { keepStamp, openIssues, type SweepCount, unchangedSince } from "./plan-sweep.ts";
-import { releaseExpired, wakeAt } from "./plan-touch.ts";
+import { wakeAt, wakeOnAlarm } from "./plan-touch.ts";
 import { leaveQueue, MAX_READ_ATTEMPTS, noteReadable, requeueRead } from "./plan-unreadable.ts";
 import {
   approvalsOf,
@@ -264,7 +264,7 @@ export class PlanEngine {
   /** 次に読むトークンの残りが少なければ、見直しを枠が戻る時刻まで後に回す（急がないものから。core/read-hold.ts） */
   async runDue(): Promise<number> {
     this.host.transaction(() => this.wakeIfRaised(this.host.now()));
-    this.host.transaction(() => releaseExpired(this.host, this.settings(), this.decider));
+    this.host.transaction(() => wakeOnAlarm(this.host, this, this.decider));
     let done = 0;
     let reads = 0;
     for (let i = 0; i < REVIEWS_PER_ALARM && reads < READS_PER_ALARM; i++) {

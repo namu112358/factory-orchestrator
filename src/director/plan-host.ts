@@ -2,6 +2,7 @@ import type { RunEndKind } from "../d1/core/runs.ts";
 import type { FireWork } from "../dispatch/core/fire-budget.ts";
 import type { Limits } from "../dispatch/core/ports.ts";
 import type { OwnerStore } from "../dispatch/owner-store.ts";
+import type { AfkView } from "../flow/core/afk.ts";
 import type { Action, HumanReason, Turn, Work } from "../flow/core/types.ts";
 import type { ObservedRead, WriterAnswer } from "../github/observe.ts";
 import type { PullLedger } from "../github/pull-ledger.ts";
@@ -109,6 +110,8 @@ export type PlanHost = {
    * 担当者（無ければ台帳のもの）
    */
   afk(issue: number, now: number, assignees?: readonly string[]): AfkSpan | null;
+  /** 今 AFK の人の全員（同じ控えで決める） */
+  away(now: number): readonly AfkView[];
   pulls(): PullLedger;
   /** その Issue で前に使った回の番号のいちばん大きいもの（台帳を作るとき、起動する回をこれより上にする） */
   runFloor(issue: number): number;
