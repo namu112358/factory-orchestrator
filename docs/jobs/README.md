@@ -36,7 +36,7 @@
 2. オーケストレーターは、その Issue を待ちの番にし、次の仕事を `refine` にする。枠は、実装と同じ人ごとの 3 つを分け合う（待ち始めた順に通す。[../routines.md](../design/routines.md)）。
 3. 関門を通ると、オーケストレーターが Routine を起動する。`/claim` の答えの `job` は `refine`。
 4. Routine は Issue の本文を整える（[refine.md](refine.md)）。回を取ると、オーケストレーターは `next:refine` を外す（`state:working` だけにする）。決められない点が残れば、質問をコメントして `blocked` で終える。オーケストレーターは人の番にし、`state:needs-answer` を写す。人が Issue にコメントで答えると（`state:needs-answer` を外してもよい）、整えの待ちに戻す（`next:refine` は付け直さない。台帳で、整えの回が整い終えていないと分かるため）。
-5. 整え終えたら、AI の実装を勧めるときは `refined` で終える。オーケストレーターは `next:implement` を写し、待ちの番・次の仕事を `implement` にする（見立てが自動の範囲より重ければ、人の番にする）。後は今までの流れ（関門 → 実装 → `pr-created`）。仕組みのファイルに触るときなどは、理由と次の手を Issue にコメントで書いてから `refined-interactive` で終える（コメントの雛形は [refine.md](refine.md)。書き忘れに備え、オーケストレーターが決まった文を 1 回書く）。オーケストレーターは `next:human` を写し、人の番にする（起動しない）。線の引き方は [refine.md](refine.md) の「実装の進め方を決める」。
+5. 整え終えたら、AI の実装を勧めるときは `refined` で終える。オーケストレーターは `next:implement` を写し、待ちの番・次の仕事を `implement` にする（見立てが自動で進める上限より重ければ、人の番にする）。後は今までの流れ（関門 → 実装 → `pr-created`）。仕組みのファイルに触るときなどは、理由と次の手を Issue にコメントで書いてから `refined-interactive` で終える（コメントの雛形は [refine.md](refine.md)。書き忘れに備え、オーケストレーターが決まった文を 1 回書く）。オーケストレーターは `next:human` を写し、人の番にする（起動しない）。線の引き方は [refine.md](refine.md) の「実装の進め方を決める」。
 
 回の番号・着手の合言葉・期限・古い回を受け流す決まりは、実装と同じに働きます。整えの期限は、実装と同じ値（着手まで 15 分・取った後は 20 分で、生存の知らせで延びる。#48）です。整えは実装より短く終わる見込みですが、値を分ける根拠がまだ無いので、同じにしています（測ってから変えます）。
 
@@ -54,6 +54,12 @@
 - 整えの AI の番の間に、PR やレビューの出来事が来ても、番を動かしません（整えは PR を作らない）。
 - オーケストレーターが写した `next:implement` の Webhook が戻ってきても、実装の待ち・実装の AI の番は動きません。
 - 毎時の突き合わせは、Webhook を落としたときのために、`next:refine` を見ます。まだ着手していない人の番の Issue に `next:refine` があれば整えの待ちへ、整えの待ちで `next:refine` が無ければ人の番へ、合図がそろっていれば実装の待ちへ直します。オーケストレーターが写した `next:implement`・`next:refine` を GitHub にまだ書いていない間（影の間・キューの遅れ）は、無くても人の番に戻さず、記録（`ready-unwritten`・`refine-unwritten`）だけにします。
+
+## 調べる仕事の流れ
+
+1. 人が、知りたいことを書いた Issue に `next:research` を付ける。`type:spike` などの実装しない種類でもよい。並んだ `next:refine`・`next:implement` より先に始まり、始まると、どれも外れる。
+2. Routine が調べ（[research.md](research.md)）、答えを Issue のコメントに書いて `researched` で終える。オーケストレーターは `next:human` を写し、次の進め方を 1 回コメントする。実装にも整えにも、自動では進まない。
+3. もう一度調べさせるときは、`next:human` を残したまま `next:research` を付け直す。
 
 ## 直す仕事の流れ（Issue #51）
 

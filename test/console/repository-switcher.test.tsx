@@ -25,6 +25,7 @@ const status = (name: string) => ({
   read_at: Date.now(),
   last_fired_at: null,
   stopped_until: null,
+  list_unread: false,
   issues: [],
 });
 const write = (name: string) => ({

@@ -35,6 +35,7 @@ const answer = (over: Record<string, unknown> = {}) => ({
       read_at: Date.now(),
       last_fired_at: null,
       stopped_until: null,
+      list_unread: false,
       issues: [issue()],
       ...over,
     },
@@ -53,6 +54,36 @@ it("PR のある Issue から、その PR のトレースを開ける", async ()
   const link = await screen.findByRole("link", { name: "PR #30 のトレース" });
   expect(link.getAttribute("href")).toBe("/trace?repository=Acme%2Fapp&pr=30");
   expect(screen.getAllByText(/のトレース$/u)).toHaveLength(2);
+});
+
+describe("一覧を読み切れなかった知らせ", () => {
+  it("直近の読み取りで一覧を読み切れなかったことを、読み切れるまで出す", async () => {
+    const api = adminApi().on(STATUS, answer({ list_unread: true }));
+    await openAt("/status");
+    const shown = await screen.findByText(/最後まで読めませんでした/u);
+    expect(shown.textContent).toContain("前に読んだときのもの");
+    cleanup();
+    api.on(STATUS, answer());
+    await openAt("/status");
+    await screen.findByRole("region", { name: "人の番" });
+    expect(screen.queryByText(/最後まで読めませんでした/u)).toBeNull();
+  });
+
+  it("控えがまだ無くても、読み切れなかったことを出す。止めた間は出さない", async () => {
+    const empty = { list_unread: true, read_at: null, issues: [] };
+    const api = adminApi().on(STATUS, answer(empty));
+    await openAt("/status");
+    const shown = await screen.findByText(/最後まで読めませんでした/u);
+    expect(shown.textContent).not.toContain("下の一覧");
+    expect(screen.getByText(/まだ読み取っていません/u)).toBeTruthy();
+    for (const over of [empty, { list_unread: true }]) {
+      cleanup();
+      api.on(STATUS, answer({ ...over, mode: "paused" }));
+      await openAt("/status");
+      await screen.findByText(/止めているので/u);
+      expect(screen.queryByText(/最後まで読めませんでした/u)).toBeNull();
+    }
+  });
 });
 
 describe("Issue の状況", () => {

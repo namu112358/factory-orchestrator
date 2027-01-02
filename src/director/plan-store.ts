@@ -1,14 +1,18 @@
 import { hourOf } from "../d1/core/d1-pace.ts";
-import type { Protection } from "../dispatch/core/protected-paths.ts";
+import type { AutoLine } from "../flow/core/flow.ts";
 import type { Remaining } from "../flow/core/remaining.ts";
+import type { SplitOrigin } from "../flow/core/split.ts";
 import type { DoneOutcome, Job, RefineLane, RunEnd, Turn, WaitReason } from "../flow/core/types.ts";
 import type { PullLedger } from "../github/pull-ledger.ts";
 import { autoPickDay } from "./core/auto-pick.ts";
 import type { HandedBack } from "./core/label-of.ts";
-import { attendedCounts, settledTouch } from "./core/overlap.ts";
+import { attendedCounts, type easingFor, type LiveTouch, settledTouch } from "./core/overlap.ts";
 import { startOf } from "./core/plan-ledger.ts";
 import type { Ledger, RunRow, WaitRow } from "./core/plan.ts";
+import { UNDERWAY_SQL } from "./core/remake.ts";
 import { encodeRequested, parseRequested } from "./core/requeue.ts";
+import { addColumns, RUN_COLUMNS } from "./run-columns.ts";
+import { addStackColumns, type StackColumns, stackOf, stackValues } from "./stack-columns.ts";
 
 /** 台帳の表（src/director/plan.ts の PlanEngine が持つ）。オーケストレーターの数える包みを受ける */
 export type PlanSql = Pick<SqlStorage, "exec">;
@@ -58,6 +62,11 @@ export type IssueRow = {
   remaining: string | null;
   started_body: string | null;
   started_labels: string | null;
+  seen_stamp: string | null;
+  auto_line: AutoLine | null;
+  wide_run: number | null;
+  split_origin: SplitOrigin | null;
+  research_taking: number | null;
 };
 
 type RunTableRow = {
@@ -76,7 +85,9 @@ type RunTableRow = {
   body_only: number | null;
   conflict_only: number | null;
   passed_since: number | null;
-};
+  recalled: number | null;
+  findings: string | null;
+} & StackColumns;
 
 type WaitTableRow = {
   reason: WaitReason;
@@ -217,21 +228,21 @@ const HOLD_COLUMNS: readonly (readonly [name: string, type: string])[] = [
   // 「目的」「受入条件」と危険度・手間が変わっていないかを比べる（core/continue.ts の ContinueFacts.started）
   ["started_body", "TEXT"],
   ["started_labels", "TEXT"],
+  // seen_stamp: 最後に成功した見直しで読んだ Issue の印（core/sweep-skip.ts の stampToKeep。毎時の突き合わせで、一覧と比べる）
+  ["seen_stamp", "TEXT"],
+  // auto_line: 整え・実装の回が使う、自動で進める上限（flow.json の scope の線。plan-line.ts）。前の版の行は NULL（標準）
+  ["auto_line", "TEXT"],
+  // wide_run: 標準の上限の外の Issue を、広い段階なので人に渡さず実装へ進めた、整えの回
+  ["wide_run", "INTEGER"],
+  // split_origin: 分割で作った子の、元の Issue を書いた人の信頼（最初に読んだ値。子でなければ NULL）
+  ["split_origin", "TEXT"],
+  // research_taking: 調査の始まりの合図を外し中なら 1（core/label-of.ts の takingNext）
+  ["research_taking", "INTEGER"],
 ];
-
-function addColumns(
-  sql: PlanSql,
-  have: readonly string[],
-  columns: readonly (readonly [string, string])[],
-): void {
-  for (const [name, type] of columns) {
-    if (!have.includes(name)) sql.exec(`ALTER TABLE plan_issues ADD COLUMN ${name} ${type}`);
-  }
-}
 
 function addPlanColumns(sql: PlanSql): void {
   const columns = sql.exec("SELECT * FROM plan_issues LIMIT 0").columnNames;
-  addColumns(sql, columns, PLAN_COLUMNS);
+  addColumns(sql, "plan_issues", columns, PLAN_COLUMNS);
   // touch: 触るファイル（JSON の配列。分からなければ NULL）・touch_sha: PR の変更ファイルを読んだ頭の commit（見積もりなら NULL）・
   // touch_live: 動いている（開いた PR がある・実装の回が動いている）・overlap_with: 重なりで着手を止めている Issue（JSON の配列）。
   // core/overlap.ts
@@ -241,7 +252,7 @@ function addPlanColumns(sql: PlanSql): void {
       ALTER TABLE plan_issues ADD COLUMN touch_live INTEGER NOT NULL DEFAULT 0;
       ALTER TABLE plan_issues ADD COLUMN overlap_with TEXT`);
   }
-  addColumns(sql, columns, HOLD_COLUMNS);
+  addColumns(sql, "plan_issues", columns, HOLD_COLUMNS);
   // answered_at: 答え待ちに、問いより後の人の答えのコメントが届いた時刻（core/plan.ts の WaitRow.answeredAt）
   const waits = sql.exec("SELECT * FROM plan_waits LIMIT 0").columnNames;
   if (!waits.includes("answered_at")) {
@@ -251,17 +262,9 @@ function addPlanColumns(sql: PlanSql): void {
   if (!waits.includes("unfinished")) {
     sql.exec("ALTER TABLE plan_waits ADD COLUMN unfinished INTEGER");
   }
-  // body_only: 題と本文のチェックの失敗だけを理由に頼んだ回（core/plan.ts の RunRow.bodyOnly）。前の版の行は NULL（印なし）
   const runs = sql.exec("SELECT * FROM plan_runs LIMIT 0").columnNames;
-  if (!runs.includes("body_only")) sql.exec("ALTER TABLE plan_runs ADD COLUMN body_only INTEGER");
-  // conflict_only: 土台との衝突だけを理由に頼んだ回（1）か、ほかの理由（0）。前の版の行は NULL（理由が分からない）
-  if (!runs.includes("conflict_only")) {
-    sql.exec("ALTER TABLE plan_runs ADD COLUMN conflict_only INTEGER");
-  }
-  // passed_since: 頼んだ後に PR が通った回（core/run-passed.ts）。前の版の行は NULL（印なし）
-  if (!runs.includes("passed_since")) {
-    sql.exec("ALTER TABLE plan_runs ADD COLUMN passed_since INTEGER");
-  }
+  addColumns(sql, "plan_runs", runs, RUN_COLUMNS);
+  addStackColumns(sql, runs);
   // taken: 見直しを始めた（読み終えて決めるまで行を残す。途中で落ちても、TAKEN_LEASE_MS 後にもう一度見直す）。
   // 見直しの間に届いた合図は 0 に戻し、見直しの後も行を残す（次の 1 回）
   const pending = sql.exec("SELECT * FROM plan_pending LIMIT 0").columnNames;
@@ -276,6 +279,11 @@ export function issueRow(sql: PlanSql, issue: number): IssueRow | null {
   );
 }
 
+/** 取った見直しの待ちを消す。見直しの間に合図が届いた行は残す */
+export function dropTaken(sql: PlanSql, issue: number): void {
+  sql.exec("DELETE FROM plan_pending WHERE issue = ? AND taken = 1", issue);
+}
+
 /** 開いた PR のある Issue（前の見直しでレビュー待ち・Approve 待ち） */
 export function issuesWithPull(sql: PlanSql): number[] {
   return sql
@@ -286,7 +294,10 @@ export function issuesWithPull(sql: PlanSql): number[] {
     .map((r) => r.issue);
 }
 
-/** 関門の入力に読む、済んでいない Issue の控え（除く Issue のほか） */
+/**
+ * 関門の入力に読む、済んでいない Issue の控え（除く Issue のほか）。作り直しの途中の PR が指す待ちは、見直さず起動もしないので
+ * 読まない（空きに入ると数えると、後ろの待ちをふさぐ）
+ */
 export type GateRow = Pick<
   IssueRow,
   | "issue"
@@ -305,7 +316,9 @@ export type GateRow = Pick<
 export function gateRows(sql: PlanSql, except: number): GateRow[] {
   return sql
     .exec<GateRow>(
-      "SELECT issue, turn, waiting_since, passed, phase, job, queue_rank, refine_lane, overlap_with, unreadable_since, owner_hold FROM plan_issues WHERE turn != 'done' AND issue != ?",
+      `SELECT issue, turn, waiting_since, passed, phase, job, queue_rank, refine_lane, overlap_with, unreadable_since, owner_hold FROM plan_issues
+       WHERE turn != 'done' AND issue != ? AND NOT (turn = 'waiting' AND issue IN (
+         SELECT j.value FROM remakes r, json_each(r.issues) j WHERE r.${UNDERWAY_SQL}))`,
       except,
     )
     .toArray();
@@ -372,19 +385,16 @@ export function parseList<T extends string | number>(raw: string | null): T[] | 
   }
 }
 
-/** 触るファイルの重なりを数える台帳と、数える時刻。relaxed: core/overlap.ts の relaxedFor */
+/** 触るファイルの重なりを数える台帳と、数える時刻。easing: 待っている Issue ごとの、core/overlap.ts の easingFor */
 export type TouchLedgers = {
   sql: PlanSql;
   pulls: PullLedger;
   now: number;
-  relaxed: Protection | null;
+  easing: (waiting: number) => ReturnType<typeof easingFor>;
 };
 
-/** 動いている Issue（除く Issue のほか）と、開いている会話の PR の触るファイル（core/overlap.ts）。会話の PR は、Approve 待ちかが台帳で分からない */
-export function liveTouches(
-  { sql, pulls, now }: TouchLedgers,
-  except: number,
-): { issue: number; files: string[]; settled: boolean }[] {
+/** 動いている Issue（除く Issue のほか）と、開いている会話の PR の触るファイル（core/overlap.ts） */
+export function liveTouches({ sql, pulls, now }: TouchLedgers, except: number): LiveTouch[] {
   const issues = sql
     .exec<{ issue: number; touch: string; phase: string | null; touch_full: number | null }>(
       "SELECT issue, touch, phase, touch_full FROM plan_issues WHERE touch_live = 1 AND touch IS NOT NULL AND issue != ?",
@@ -394,11 +404,17 @@ export function liveTouches(
   const attended = pulls.openTouches().filter((p) => attendedCounts(p, now));
   return [
     ...issues.map((r) => ({ ...r, settled: settledTouch(r.phase, r.touch_full === 1) })),
-    ...attended.map((p) => ({ issue: p.pr, touch: p.touch, settled: false })),
-  ].flatMap(({ issue, touch, settled }) => {
+    ...attended.map((p) => ({ issue: p.pr, touch: p.touch, attended: p.reach })),
+  ].flatMap(({ issue, touch, ...kind }) => {
     const files = parseList<string>(touch);
-    return files === null ? [] : [{ issue, files, settled }];
+    return files === null ? [] : [{ issue, files, ...kind }];
   });
+}
+
+/** 読めない行は、0 件でなく、不明と読む */
+function findingsOf(raw: string | null): Pick<RunRow, "findings"> {
+  const findings = parseList<NonNullable<RunRow["findings"]>[number]>(raw);
+  return findings === null ? {} : { findings };
 }
 
 export function loadLedger(sql: PlanSql, issue: number): Ledger {
@@ -422,6 +438,9 @@ export function loadLedger(sql: PlanSql, issue: number): Ledger {
       bodyOnly: r.body_only === 1,
       ...(r.conflict_only === null ? {} : { conflictOnly: r.conflict_only === 1 }),
       ...(r.passed_since === 1 ? { passedSince: true } : {}),
+      ...(r.recalled === 1 ? { recalled: true } : {}),
+      ...findingsOf(r.findings),
+      ...stackOf(r),
     }));
   const waits = sql
     .exec<WaitTableRow>("SELECT * FROM plan_waits WHERE issue = ? ORDER BY seq", issue)
@@ -471,6 +490,11 @@ function saveWaits(sql: PlanSql, { issue, waits }: Ledger): void {
   });
 }
 
+const savedFindings = ({ findings }: RunRow): string | null =>
+  findings === undefined ? null : JSON.stringify(findings);
+
+const flagOf = (on: boolean | undefined): number | null => (on === true ? 1 : null);
+
 /** 行は小さいので、差分を取らずに Issue の分を全部入れ直す */
 export function saveLedger(sql: PlanSql, ledger: Ledger): void {
   const issue = ledger.issue;
@@ -480,8 +504,9 @@ export function saveLedger(sql: PlanSql, ledger: Ledger): void {
   for (const r of ledger.runs) {
     sql.exec(
       `INSERT INTO plan_runs (issue, run, job, owner, pr, sha, requested_at, fired_at, claimed_at,
-         alive_at, end, ended_at, made_pr, body_only, conflict_only, passed_since)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         alive_at, end, ended_at, made_pr, body_only, conflict_only, passed_since, recalled, findings,
+         below_issue, below_pr, below_branch, stack_linked)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       issue,
       r.run,
       r.job,
@@ -495,9 +520,12 @@ export function saveLedger(sql: PlanSql, ledger: Ledger): void {
       r.end,
       r.endedAt,
       r.madePr,
-      r.bodyOnly === true ? 1 : null,
+      flagOf(r.bodyOnly),
       r.conflictOnly === undefined ? null : Number(r.conflictOnly),
-      r.passedSince === true ? 1 : null,
+      flagOf(r.passedSince),
+      flagOf(r.recalled),
+      savedFindings(r),
+      ...stackValues(r),
     );
   }
   saveWaits(sql, ledger);

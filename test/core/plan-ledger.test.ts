@@ -19,6 +19,8 @@ import {
   ownerOfRun,
   planOne,
   planSettings,
+  recalled,
+  startOf,
   waiting,
 } from "../../src/director/core/plan-ledger.ts";
 import {
@@ -29,8 +31,8 @@ import {
   type WaitRow,
 } from "../../src/director/core/plan.ts";
 import { LABELS } from "../../src/flow/core/labels.ts";
-import { MAX_FIRE_WAIT_MS } from "../../src/flow/core/rules.ts";
-import type { Observed } from "../../src/github/core/observe.ts";
+import { MAX_FIRE_WAIT_MS, OUTSIDE_DEADLINE_MS } from "../../src/flow/core/rules.ts";
+import type { Observed, ObservedPull } from "../../src/github/core/observe.ts";
 
 const T0 = Date.UTC(2026, 11, 16, 0, 0, 0);
 const MIN = 60_000;
@@ -85,6 +87,7 @@ describe("設定", () => {
       autoRefine: false,
       autoPickPerDay: null,
       overlapGate: true,
+      stage: "standard",
     });
     assert.deepEqual(
       planSettings({
@@ -99,6 +102,7 @@ describe("設定", () => {
         autoRefine: true,
         autoPickPerDay: null,
         overlapGate: true,
+        stage: "standard",
       },
     );
     // 入・切は true だけが入（前の書き方の 1 は切。配りの段で止まる）
@@ -490,10 +494,75 @@ describe("AI がその Issue を進めているか（heldByAi）", () => {
       false,
     ],
     ["閉じて開き直した前のまとまりの回は数えない", [made], T0 + MIN, "implement-wait", false],
+    [
+      "取られる前に引き上げた実装の回は数えない",
+      [runRow({ run: 1, job: "implement", end: "stopped", recalled: true })],
+      null,
+      "implement-wait",
+      false,
+    ],
   ];
   for (const [name, runs, closedAt, phase, held] of cases) {
     it(name, () => {
       assert.equal(heldByAi({ ...emptyLedger(ISSUE), runs, closedAt }, phase), held);
     });
   }
+});
+
+describe("取られていない回の引き上げ", () => {
+  const AT = T0 + MIN;
+
+  it("いちばん新しい、終わりも取りもしていない回だけを、stopped で終える", () => {
+    const last = runRow({ run: 2, job: "fix", firedAt: T0 });
+    const got = recalled(withRuns(runRow({ run: 1, job: "implement", end: "blocked" }), last), AT);
+    assert.equal(got?.run, 2);
+    assert.deepEqual(got?.ledger.runs[1], {
+      ...last,
+      end: "stopped",
+      endedAt: AT,
+      recalled: true,
+    });
+    assert.equal(got?.ledger.runs[0]?.recalled, undefined);
+    for (const o of [{ claimedAt: T0 }, { end: "expired" as const }])
+      assert.equal(recalled(withRuns(runRow({ run: 1, job: "fix", ...o })), AT), null);
+    assert.equal(recalled(emptyLedger(ISSUE), AT), null);
+  });
+
+  it("引き上げた回の後の実装を、このまとまりの最初の回と数える", () => {
+    const first = runRow({ run: 1, job: "implement", end: "stopped", recalled: true });
+    const next = runRow({ run: 2, job: "implement", requestedAt: AT });
+    assert.deepEqual(startOf(withRuns(first, next)), { opens: true, implements: true });
+  });
+
+  it("引き上げた起こし直しは数えず、期限が過ぎたらもう一度起こす", () => {
+    const idle = { state: "pending", failedAt: null } as unknown as ObservedPull["ci"];
+    const pull: ObservedPull = {
+      number: 51,
+      state: "open",
+      draft: true,
+      headSha: "s1",
+      closedAt: null,
+      ci: idle,
+      review: idle,
+      changesRequestedAt: null,
+      conflict: false,
+      reopenedAt: null,
+      conflictPending: false,
+      queueFailed: false,
+      queueLeft: false,
+      behind: false,
+    };
+    const made = runRow({ run: 1, job: "implement", end: "pr-created", madePr: pull.number });
+    const asked = { run: 2, job: "rereview", pr: pull.number, sha: pull.headSha } as const;
+    const decide = (o: Partial<RunRow>) => {
+      const ledger: Ledger = {
+        ...withRuns(made, runRow({ ...asked, end: "stopped", endedAt: T0, ...o })),
+        heads: [{ pr: pull.number, sha: pull.headSha, firstSeenAt: T0 }],
+      };
+      const p = plan(ledger, observed({ pull }), T0 + OUTSIDE_DEADLINE_MS);
+      return [p.wait, p.actions.find((a) => a.type === "fire")?.job];
+    };
+    assert.deepEqual(decide({ recalled: true }), [null, "rereview"]);
+    assert.deepEqual(decide({}), ["expired", undefined]);
+  });
 });

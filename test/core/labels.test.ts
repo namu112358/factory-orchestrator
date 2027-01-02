@@ -55,6 +55,7 @@ describe("ラベルの読み方（core/labels.ts）", () => {
   it("前の名前のラベル（refine:auto・status:blocked-question・status:needs-human）は、今の名前として読まない", () => {
     assert.deepEqual(labelFlags(OLD_NAMES), {
       refine: false,
+      research: false,
       implement: false,
       human: false,
       answer: false,

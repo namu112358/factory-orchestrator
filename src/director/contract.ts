@@ -3,6 +3,8 @@ import type { People } from "../flow/core/person.ts";
 import type { TurnEvent } from "../flow/core/types.ts";
 import type { PrFact } from "../github/core/pulls.ts";
 
+export type { JudgedPull, RemakeMove, RemakeSource } from "./core/remake.ts";
+
 /**
  * deliveryId で重複を捨てる。出来事は「この Issue を見直せ」という合図としてだけ使う（docs/design/director.md）。
  * event が null のときは、事実だけを書く（番の出来事にならない出来事。issue は、引けなければ 0）。

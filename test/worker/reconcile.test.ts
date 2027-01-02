@@ -77,7 +77,7 @@ async function ledgerIssue(f: Factory, issue: number): Promise<void> {
 const planned = async (f: Factory) => (await f.stub.planSnapshot()).map((v) => v.issue);
 
 describe("見直しに積む Issue（sweepIssues）", () => {
-  it("合図のラベル（next:refine・next:implement）か自動で付けるラベル（state:working・state:needs-*）がある Issue と、PLAN_AUTO_REFINE が true なら自動のリファインメントで拾う Issue だけ", () => {
+  it("合図のラベル（next:refine・next:research・next:implement）か自動で付けるラベル（state:working・state:needs-*）がある Issue と、PLAN_AUTO_REFINE が true なら自動のリファインメントで拾う Issue だけ", () => {
     expect(
       sweepIssues([
         { issue: 1, labels: ["next:refine"] },
@@ -91,8 +91,9 @@ describe("見直しに積む Issue（sweepIssues）", () => {
         { issue: 9, labels: [] },
         { issue: 10, labels: ["priority:p1"] },
         { issue: 11, labels: ["priority:p1", "risk:severe"] },
+        { issue: 15, labels: ["type:spike", "next:research"] },
       ]),
-    ).toEqual([1, 2, 5, 6, 7]);
+    ).toEqual([1, 2, 5, 6, 7, 15]);
     const auto = [
       { issue: 10, labels: ["priority:p1"] },
       { issue: 11, labels: ["priority:p1", "risk:severe"] },
@@ -378,7 +379,7 @@ function sweepSpy(f: Factory) {
     planSweep: (issues: readonly number[]) =>
       promiseOf(() => {
         swept.push([...issues]);
-        return issues.length;
+        return { swept: issues.length, skipped: 0 };
       }),
   };
   const workerEnv = {

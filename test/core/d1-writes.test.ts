@@ -124,7 +124,7 @@ describe("dailyWrites", () => {
     assert.equal(got.writes, 30);
     assert.equal(got.ratio, 0.0003);
     assert.deepEqual(got.uncounted, ["check_results", "reviews"]);
-    assert.deepEqual(ROWID_UNCOUNTED_TABLES, ["check_results", "reviews"]);
+    assert.deepEqual(ROWID_UNCOUNTED_TABLES, ["check_results", "check_totaled", "reviews"]);
     assert.equal(countsByRowid("check_results"), false);
     assert.equal(countsByRowid("session_signals"), true, "AUTOINCREMENT の表は数える");
   });

@@ -26,6 +26,16 @@ export function afkApplies(
   return humans.length > 0 && humans.every((name) => isAfk(known.get(loginKey(name)), now));
 }
 
+/** 効いている AFK が切れる予定の時刻。1 人が戻れば切れるので、いちばん早いもの（予定が無ければ null） */
+export function afkEndsAt(assignees: readonly string[] | null, known: AfkByLogin): number | null {
+  const ends = humansOf(assignees ?? []).flatMap((name) => known.get(loginKey(name))?.until ?? []);
+  return ends.length === 0 ? null : Math.min(...ends);
+}
+
+/** 効いている AFK の始まり。全員がそろって離れた時なので、いちばん遅いもの */
+export const afkStartedAt = (assignees: readonly string[] | null, known: AfkByLogin): number =>
+  Math.max(...humansOf(assignees ?? []).flatMap((name) => known.get(loginKey(name))?.since ?? []));
+
 /** 担当者（重なってよい。bot も）のうち、今 AFK の人。名前の順 */
 export function afkAmong(assignees: readonly string[], known: AfkByLogin, now: number): AfkView[] {
   const names = new Set(humansOf(assignees).map(loginKey));

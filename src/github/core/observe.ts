@@ -2,7 +2,7 @@ import * as v from "valibot";
 
 import { REVIEW_WRITERS } from "../../flow/core/rules.ts";
 import { intAtLeast, record } from "../../flow/core/schema.ts";
-import { isSplitChild } from "../../flow/core/split.ts";
+import { isSplitChild, type SplitOrigin, splitOriginOf } from "../../flow/core/split.ts";
 import { autoRefinable } from "../../flow/core/triage.ts";
 import { isQueueCheck, queueExit } from "../../repository/core/merge-queue.ts";
 import {
@@ -28,12 +28,14 @@ import {
   gatesOf,
   lastMoveOf,
   latest,
+  queueRunOf,
   stateOf,
   withExtra,
 } from "./check-state.ts";
 import { statusRunsOf } from "./commit-status.ts";
-import { countsInDraft } from "./draft-check.ts";
-import { ownPull } from "./github.ts";
+import { countsInDraft, stillAwaits } from "./draft-check.ts";
+import type { UnansweredFindings } from "./findings.ts";
+import { markedHuman, ownPull } from "./github.ts";
 import { pickLinkedPull } from "./linked.ts";
 import { ciMissingOf, ciOf, ciRunsOf, namesWhole, othersHold } from "./named-checks.ts";
 import {
@@ -78,16 +80,24 @@ type FieldValues = Readonly<Record<string, string | number | null>>;
  * 出ないので、別に持つ。
  * bodyOnly: 落ちた CI・門のチェックが、題と本文のチェック（BODY_CHECKS）だけ（ci のまとめは内訳を持たないので、別に持つ）。
  * checksMovedAt: Ready の後に、通っていないチェックが最後に動いた（始まった・終わった）GitHub の時刻。無ければ null（draft では入れない）。
+ * held: Issue のブランチの PR に next:human が付いている（付いたときだけ入れる）。Issue のラベルには混ぜない（混ぜると、動いている回まで
+ * 降ろす）。会話で進めた PR では入れない（PR のラベルを、そのまま labels に持つ）。
+ * findings: 返信の無い指摘（findings.ts。findings-read.ts の needsFindingsRead のときだけ読む。読まなければ無い）。null は、読めなかった（0 件と混ぜない）。
  * attended: 会話で進めた PR（attended.ts）。土台との衝突だけを直す。quietAt は会話が手を離したと見る時刻（衝突しているときだけ、
  * オーケストレーターが入れる）。outside: 直しを受け持てない PR（向き先が土台でないなど。直しの途中で積み直されることもある）。
  * ready: Ready にしてよい draft（検査とレビューが通り、門のチェックが欠けていない。読まなければ無い）。会話で進めた PR の
  * gateMissing は、検査とレビューが通ったときだけ入れる。unfinished: 検査かレビューが付かない・終わらないので Ready にできない
+ * （Ready の後は、落ちたものも含めて通っていないチェックが残った。列に入っている間は立てず、ready だけを false にする）。
+ * awaitsApproval: 持ち主の Approve を待つ PR（draft-check.ts の stillAwaits）。会話で進めた PR では、AFK の間か、
+ * Ready にしうる draft の検査とレビューを読めたときだけ入れる（attended.ts の awaitsOnlyApproval）
  */
 export type ObservedPull = {
   number: number;
   state: "open" | "closed" | "merged";
   draft: boolean;
   headSha: string;
+  /** 向き先のブランチ。答えから読めなければ null */
+  baseRef?: string | null;
   closedAt: number | null;
   ci: Check;
   review: Check;
@@ -103,6 +113,9 @@ export type ObservedPull = {
   ciMissing?: boolean;
   bodyOnly?: boolean;
   checksMovedAt?: number | null;
+  held?: boolean;
+  awaitsApproval?: boolean;
+  findings?: UnansweredFindings | null;
   attended?: { quietAt: number | null; outside?: boolean; ready?: boolean; unfinished?: boolean };
 };
 
@@ -115,8 +128,10 @@ export type AuthorTrust = "trusted" | "outside" | "unverified";
 /**
  * pull: Issue のブランチの PR のうち、いちばん新しい開いた PR。開いた PR が無ければ、いちばん新しい PR。
  * blockedBy: 開いている前提の Issue（GitHub の Issue の依存の blocked by）の数。無ければ 0 と読む
- * authorTrust: 書いた人の信頼（自動のリファインメントで拾うかだけに使う）。observe は必ず入れる。無ければ unverified として扱う（拾わない）
+ * authorTrust: 書いた人の信頼（自動のリファインメントで拾うかと、自動で進める上限に使う）。observe は必ず入れる。無ければ unverified として扱う（拾わない）
  * splitChild: 分割で作った子（本文の印だけで見る。個人のトークンで作った子もあるので、書いた人の種類では見分けない）
+ * splitOrigin: 分割で作った子の、元の Issue を書いた人の信頼（split.ts の splitOriginOf）
+ * splitRecorded: 分割の記録（D1）に、分割で作った子として載っているか（director/plan-observe.ts が足す。読まなかった・読めなければ無い）
  * linkedPull: 枝の形に合わない、同じリポジトリの枝の開いた PR のうち、本文の閉じる言葉でこの Issue を指す、いちばん新しいもの
  * （linked.ts。linked-read.ts の needsLinkedRead のときだけ読む。読まなかった・無ければ null か無い）
  */
@@ -132,6 +147,8 @@ export type Observed = {
   pull: ObservedPull | null;
   authorTrust?: AuthorTrust;
   splitChild?: boolean;
+  splitOrigin?: SplitOrigin | null;
+  splitRecorded?: boolean;
   linkedPull?: number | null;
   body?: string | null;
 };
@@ -201,11 +218,12 @@ export function authorStanding(json: unknown): { trusted: boolean; login: string
 
 /**
  * 書き込みの権限を GitHub に聞く、Issue を書いた人（小文字）。自動のリファインメントで拾いうる（autoRefinable）Issue で、
- * 内の人にも bot にも見えないときだけ。ほかは null（聞かない）
+ * 内の人にも bot にも見えないときだけ。ほかは null（聞かない）。any なら、拾いうるかを問わず、開いた Issue で聞く
  */
-export function authorToAsk(json: unknown): string | null {
+export function authorToAsk(json: unknown, any = false): string | null {
   const r = read(issueShape, json);
-  if (r === null || trustedByLook(r) || !autoRefinable(r.labels.filter(present))) return null;
+  if (r === null || trustedByLook(r)) return null;
+  if (!(any ? r.state === "open" : autoRefinable(r.labels.filter(present)))) return null;
   const login = r.user.login;
   return login === null || login === "" ? null : login.toLowerCase();
 }
@@ -246,6 +264,7 @@ export function readIssue(json: unknown): Omit<Observed, "pull"> | null {
     fields: readFields(r.issue_field_values),
     blockedBy: read(dependenciesShape, r.issue_dependencies_summary)?.blocked_by ?? 0,
     splitChild: isSplitChild(r.body ?? ""),
+    splitOrigin: splitOriginOf(r.body ?? ""),
   };
 }
 
@@ -268,6 +287,8 @@ export type PullRow = Omit<
   | "ciMissing"
   | "bodyOnly"
   | "checksMovedAt"
+  | "awaitsApproval"
+  | "findings"
   | "attended"
 >;
 
@@ -284,19 +305,19 @@ export function pickPull(
 ): PullRow | null {
   const readable = v.parse(rows(pullShape), json).filter(present);
   const pulls = readable.flatMap((r): PullRow[] => {
-    const { number } = r;
-    const { sha } = r.head;
-    if (number === null || sha === null || !ownPull(r)) return [];
+    const { number, merged_at: mergedAt } = r;
+    if (number === null || r.head.sha === null || !ownPull(r)) return [];
     if (matchBranch(r.head.ref, naming)?.issue !== issue) return [];
-    const mergedAt = r.merged_at;
     const state = pullStateOf(r.state, mergedAt);
     return [
       {
         number,
         state,
         draft: r.draft === true,
-        headSha: sha,
+        headSha: r.head.sha,
+        baseRef: r.base.ref,
         closedAt: state === "open" ? null : (r.closed_at ?? mergedAt),
+        ...(markedHuman(r) ? { held: true } : {}),
       },
     ];
   });
@@ -379,9 +400,8 @@ export function readChecks(
   gateMissing: string[];
   bodyOnly: boolean;
 } {
-  const counted = countedRuns(json, naming);
-  const { runs } = counted;
-  const queue = latest(runs.filter((r) => isQueueCheck(r.name, naming.mergeQueue)))[0];
+  const { runs, ...counted } = countedRuns(json, naming);
+  const queue = queueRunOf(runs, naming.mergeQueue);
   const exit = queueExit(queue?.output.title, naming.mergeQueue);
   const named = ciOf(runs, naming);
   const [extraRuns, unread] = countsExtra(draft, queue) ? [counted.extra, []] : [[], counted.extra];
@@ -504,27 +524,6 @@ export function readMergeable(json: unknown, headSha: string): "conflict" | "cle
 }
 
 /**
- * GitHub が計算中で衝突を読めなかった見直しで、前の見直しが同じ頭の commit に衝突を読んでいれば、衝突のままとする。直しの待ちに
- * いた PR を、計算中だけを理由にレビュー待ち・Approve 待ちへ戻さない
- */
-export function carryConflict(observed: Observed, knownConflictSha: string | null): Observed {
-  const pull = observed.pull;
-  if (pull?.state !== "open" || !pull.conflictPending) return observed;
-  if (knownConflictSha === null || knownConflictSha !== pull.headSha) return observed;
-  return { ...observed, pull: { ...pull, conflict: true } };
-}
-
-/** 次の見直しの carryConflict に渡す控え。計算中は、衝突が無くなったとは言えないので、前の控えを残す */
-export function nextConflictSha(
-  pull: ObservedPull | null,
-  knownConflictSha: string | null,
-): string | null {
-  if (pull?.state !== "open") return null;
-  if (pull.conflictPending) return knownConflictSha;
-  return pull.conflict ? pull.headSha : null;
-}
-
-/**
  * 土台と衝突しているかを読むか。PR の一覧の答え（`pull-request-simple`）には `mergeable` が無く、1 つの PR の答え
  * （`GET /pulls/{n}`）にしか無いので、衝突が決め手になりうるときだけ読む。開いた PR で、変更を求めるレビューが無く、次のどれか:
  * - CI とレビューの合否が通った（読まなければ Approve 待ち）
@@ -564,7 +563,7 @@ export function needsReopenRead(
 }
 
 /**
- * 土台より遅れているかを読むか。列から外れた・門のチェックが付かない AI が作った PR を、土台の取り込みで動かすか決めるのにだけ使う
+ * 向き先のブランチ（土台）より遅れているかを読むか。列から外れた・門のチェックが付かない AI が作った PR を、土台の取り込みで動かすか決めるのにだけ使う
  * （director/core/requeue.ts）ので、開いた PR が列から外れた（draft でないときだけ）・門のチェックが欠け、チェックが通り、
  * 衝突していない（計算中でもない）ときだけ読む。
  * `GET /pulls/{n}` の `mergeable_state` は、土台に追いつくことを求める保護の規則が無いリポジトリでは、遅れていても `clean` を
@@ -602,6 +601,8 @@ export type Reads = {
   issue: unknown;
   pulls: unknown;
   checks?: unknown;
+  /** checks から除いた、この App の merge-approval が待っているか（draft-check.ts の awaitsApprovalIn） */
+  awaitsApproval?: boolean;
   reviews?: unknown;
   /** `GET /pulls/{n}` の答え（needsConflictRead のときだけ読む） */
   pull?: unknown;
@@ -628,10 +629,10 @@ function checksOf(
   reads: Reads,
   naming: Naming,
   draft: boolean,
-): Omit<ReturnType<typeof readChecks>, "unfinished"> {
+): Omit<ReturnType<typeof readChecks>, "unfinished"> & Pick<ObservedPull, "awaitsApproval"> {
   if (reads.checks !== undefined) {
     const { unfinished: _, ...checks } = readChecks(reads.checks, naming, reads.knownGates, draft);
-    return checks;
+    return stillAwaits(reads) ? { ...checks, awaitsApproval: true } : checks;
   }
   const none: Check = { state: "none", completedAt: null };
   return {

@@ -212,6 +212,7 @@ describe("開いた PR の一覧を読むか（needsLinkedRead）", () => {
   it("着手の合図か next:refine があり、枝の形の開いた PR が無いときだけ読む", () => {
     assert.equal(needsLinkedRead(issue(GO), null, "signal", false), true);
     assert.equal(needsLinkedRead(issue([LABELS.refine]), null, "signal", false), true);
+    assert.equal(needsLinkedRead(issue([LABELS.research]), null, "signal", false), true);
     assert.equal(needsLinkedRead(issue(GO), { state: "closed" }, "signal", false), true);
     assert.equal(needsLinkedRead(issue(GO), { state: "open" }, "signal", false), false);
     assert.equal(needsLinkedRead(issue(GO, false), null, "signal", false), false);
@@ -281,6 +282,11 @@ describe("人の PR が閉じる言葉で指す Issue は起動しない", () =>
     assert.equal(p.phase, "refine-wait");
     assert.equal(p.job, null);
     assert.equal(p.linkedHold, 50);
+  });
+
+  it("next:research も起動しない", () => {
+    const p = plan1(ledger(), observed({ labels: [LABELS.research], linkedPull: 50 }));
+    assert.deepEqual([p.phase, p.job, p.linkedHold], ["research-wait", null, 50]);
   });
 
   it("自動で拾いうる Issue も拾わない", () => {

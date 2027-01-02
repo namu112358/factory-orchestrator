@@ -28,6 +28,7 @@ import { DEFAULT_RETRY_AFTER_SECONDS, writeResult } from "./core/dispatch.ts";
 import type { Deps } from "./deps.ts";
 import { CALL_TIMEOUT_MS } from "./github-call.ts";
 import { SplitClient, SplitStopped } from "./split-client.ts";
+import { trusts } from "./split-propose.ts";
 import { type SplitChildRow, type SplitRow, SplitStore } from "./split-store.ts";
 
 const retry = { kind: "retry", delaySeconds: DEFAULT_RETRY_AFTER_SECONDS } as const;
@@ -39,6 +40,8 @@ type Work = {
   labels: string[];
   /** 子の担当者にする人を、試す順に（分割を認めた人は、手を取ってから先頭に足す） */
   owners: string[];
+  /** 元の Issue を書いた人を信頼できるか（子の、自動で進める上限に使う） */
+  trusted: boolean;
   env: Env;
   github: SplitClient;
   store: SplitStore;
@@ -119,7 +122,8 @@ async function approve(
   const unfit = await unfitReason({ request, row, issue, plan, github }, env, d.now());
   if (unfit !== null) return unfit;
   const owners = assigneeCandidates([...issue.assignees, login(issue.author)]);
-  const work = { issue: request.issue, row, plan, labels: issue.labels, owners, env };
+  const trusted = await trusts(issue, env, d);
+  const work = { issue: request.issue, row, plan, labels: issue.labels, owners, trusted, env };
   await buildAlone({ ...work, github, store, d }, issue.body ?? "", request);
   return "split";
 }
@@ -266,7 +270,14 @@ async function build(w: Work, body: string): Promise<void> {
     ? w.github.addLabels(w.issue, ["type:epic"])
     : narrow(w, w.plan.rest, made, body));
   // 止めていたラベルは最後に外す。先に外すと、Epic の印・前提が付く前に、オーケストレーターが次の回を起こす
-  const held = [LABELS.refine, LABELS.implement, LABELS.human, LABELS.answer, LABELS.help];
+  const held = [
+    LABELS.refine,
+    LABELS.research,
+    LABELS.implement,
+    LABELS.human,
+    LABELS.answer,
+    LABELS.help,
+  ];
   for (const name of held.filter((l) => w.labels.includes(l)))
     await w.github.removeLabel(w.issue, name);
   await w.store.finish(w.row.plan_id, w.d.now());
@@ -286,7 +297,7 @@ async function create(w: Work, child: SplitChild): Promise<SplitChildRow> {
     lost ??
     (await w.github.create({
       title: child.title,
-      body: childBody(w.issue, id, child),
+      body: childBody(w.issue, id, child, w.trusted),
       labels: [child.risk, child.effort, CHILD_HOLD],
     }));
   await w.store.addChild(id, child.key, made);

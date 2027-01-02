@@ -1,11 +1,11 @@
 import type { RunEndKind } from "../d1/core/runs.ts";
 import { assessDiff, assessedLabels } from "../flow/core/assessment.ts";
 import { WAIT_DEF } from "../flow/core/flow.ts";
-import { interactiveNote, researchedNote } from "../flow/core/interactive-note.ts";
 import { byCodeUnit } from "../flow/core/order.ts";
 import { MAX_FIRE_WAIT_MS } from "../flow/core/rules.ts";
 import type { Action, Job, StatusLabel, Turn, Work, WrittenLabel } from "../flow/core/types.ts";
-import { carryConflict, nextConflictSha, type Observed } from "../github/core/observe.ts";
+import { carryConflict, nextConflictSha } from "../github/core/carry-conflict.ts";
+import type { Observed } from "../github/core/observe.ts";
 import type { PrFact } from "../github/core/pulls.ts";
 import type { ObservedRead } from "../github/observe.ts";
 import { gateWork } from "./core/gate.ts";
@@ -27,10 +27,11 @@ import type { PlanHost, PlanReviewRecord } from "./plan-host.ts";
 import {
   dropSettled,
   labelChange,
-  noteHanded,
-  removesHuman,
+  noteSignals,
+  removesSignal,
   reopenAssessment,
 } from "./plan-labels.ts";
+import { lineNow, noteBody, noteFiredLine } from "./plan-line.ts";
 import { noteOwnerHold, ownerHoldOf, waitOf } from "./plan-owner.ts";
 import {
   laneKept,
@@ -255,12 +256,14 @@ export class PlanDecide {
     const next = applyPlan(ledger, p.actions, now, owner);
     this.engine.save(next);
     noteStart(this.sql, next, fire, labeled);
+    const line = lineNow(this.sql, head, this.engine.settings(), observed);
+    noteFiredLine(this.sql, { head, ledger, fire }, line);
     noteAutoPick(this.sql, p, now);
 
     const reason = `plan:${p.phase}`;
     const send = this.sender(reason, now);
-    const handed = noteHanded(this.sql, head, observed.labels, pending);
-    const change = labelChange(p, { pending, assess, handed }, observed.labels);
+    const marks = noteSignals(this.sql, head, observed.labels, { pending, fired: fire });
+    const change = labelChange(p, { pending, assess, ...marks }, observed.labels);
     const c: SendContext = { issue, head, ledger, owner, now, send };
     const readyKey = this.sendActions(p, c);
     const labels = this.sendLabels(c, change);
@@ -329,6 +332,7 @@ export class PlanDecide {
     // （書き終える前の見直しでも、整えの後の待ちに進む）
     const pending = addingLeft(parseAdding(head.mode_add), observed.labels);
     const ownerHold = ownerHoldOf(this.host, issue, observed, now);
+    const afk = this.host.afk(issue, now);
     const { waitingSince, slotless } = waitOf(head, ownerHold, now);
     const held = (first: Plan & { job: Job }) =>
       ownerHold === "unassigned" || overlap.held(first.job) || this.startHeld(first, now);
@@ -338,7 +342,7 @@ export class PlanDecide {
         waitingSince,
         owners,
         limits: planLimits(this.host),
-        options: { adding: pending, autoRefine: this.engine.settings().autoRefine, slotless },
+        options: { adding: pending, autoRefine: this.engine.settings().autoRefine, slotless, afk },
         held,
       }),
       Math.max(head.run_floor, 0),
@@ -407,21 +411,19 @@ export class PlanDecide {
         send({ type: "label", issue, add, remove, seq: labelsSeq });
         this.sql.exec("UPDATE plan_issues SET labels_at = ? WHERE issue = ?", now, issue);
       }
-    } else if (removesHuman(head.labels_key)) {
-      // 受け直しを待っている写しを、番号を進めて古くする（遅れて届くと、この後に人が付けた next:human を外す）
+    } else if (removesSignal(head.labels_key)) {
+      // 受け直しを待っている写しを、番号を進めて古くする（遅れて届くと、この後に人が付け直した合図や next:human を外す）
       this.host.nextLabelSeq(issue);
     }
     return { labelsKey, labelsSeq };
   }
 
-  /** refined-interactive・researched の決まった文のコメント（その回に 1 回だけ。送ったら印を消す） */
+  /** 整えか調査の回の終わりの決まった文のコメント（その回に 1 回だけ。送ったら印を消す） */
   private sendNote(c: SendContext): Action | null {
     const { issue, head, ledger, send } = c;
     const run = head.note_run;
     if (run === null) return null;
-    const researched = ledger.runs.find((r) => r.run === run)?.end === "researched";
-    const body = researched ? researchedNote(run) : interactiveNote(run);
-    const noteAction: Action = { type: "comment", issue, run, body };
+    const noteAction: Action = { type: "comment", issue, run, body: noteBody(head, ledger, run) };
     send(noteAction);
     this.sql.exec("UPDATE plan_issues SET note_run = NULL WHERE issue = ?", issue);
     return noteAction;

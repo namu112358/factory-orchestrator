@@ -55,6 +55,10 @@ const checkRun = (
 const TITLE = checkRun("pr-title", "completed", "success");
 
 describe("形の合わない答え（欄ごとに読む）", () => {
+  it("フィールドの無い答えは、空と読む", () => {
+    assert.deepEqual(readFields(null), {});
+  });
+
   it("形の合わない欄だけを捨て、ほかの欄は読む（ラベルは名前の object でも文字列でも読む）", () => {
     const issue = readIssue({
       number: 7,
@@ -79,6 +83,7 @@ describe("形の合わない答え（欄ごとに読む）", () => {
       fields: { n: null, m: "t" },
       blockedBy: 0,
       splitChild: false,
+      splitOrigin: null,
     });
     assert.equal(readIssue({ number: 7, pull_request: null }), null, "PR の行は値を問わない");
     assert.equal(readIssue([{ number: 7 }]), null);
@@ -95,21 +100,28 @@ describe("形の合わない答え（欄ごとに読む）", () => {
 });
 
 describe("選んだ PR の行（pickPull）", () => {
-  it("選んだ PR の行は、draft・頭の commit・閉じた時刻を持つ。閉じた時刻は、開いていれば null、closed_at が無ければ merged_at", () => {
+  it("選んだ PR の行は、draft・頭の commit・向き先・閉じた時刻を持つ。閉じた時刻は、開いていれば null、closed_at が無ければ merged_at", () => {
     const mergedAt = "2026-12-16T00:00:00Z";
     assert.deepEqual(pickPull([pr(10, "claude/issue-7", { closed_at: mergedAt })], 7), {
       number: 10,
       state: "open",
       draft: true,
       headSha: "sha10",
+      baseRef: null,
       closedAt: null,
     });
-    const merged = pr(11, "claude/issue-7", { state: "closed", draft: false, merged_at: mergedAt });
+    const merged = pr(11, "claude/issue-7", {
+      state: "closed",
+      draft: false,
+      merged_at: mergedAt,
+      base: { ref: "lower", repo },
+    });
     assert.deepEqual(pickPull([merged], 7), {
       number: 11,
       state: "merged",
       draft: false,
       headSha: "sha11",
+      baseRef: "lower",
       closedAt: Date.parse(mergedAt),
     });
     const closedAt = "2026-12-17T00:00:00Z";
@@ -156,13 +168,13 @@ describe("今の姿の読み（observe）", () => {
       fields: { Priority: "High", Estimate: 3 },
       blockedBy: 2,
       splitChild: false,
+      splitOrigin: null,
     });
     assert.equal(readIssue({ number: 8, pull_request: {} }), null);
     assert.equal(
       readIssue({ number: 9, state: "open", status: { name: "X", category: "weird" } })?.status,
       null,
     );
-    assert.deepEqual(readFields(null), {});
   });
 
   it("Issue のブランチの PR を選ぶ（開いたもののいちばん新しいもの。無ければいちばん新しいもの。fork と別の Issue は数えない）", () => {
@@ -465,7 +477,7 @@ describe("状態の名前から書くもの（labelOf）", () => {
     assert.deepEqual(labelOf("human-driven", null), { kind: "keep" });
     assert.deepEqual(
       labelOf("done", null),
-      set(null, [LABELS.refine, LABELS.implement, LABELS.human]),
+      set(null, [LABELS.refine, LABELS.research, LABELS.implement, LABELS.human]),
     );
     assert.deepEqual(
       labelDiff(set(LABELS.help) as never, [
@@ -595,6 +607,14 @@ describe("Issue を書いた人の信頼（Issue #783）", () => {
       "拾わない Issue",
     );
     assert.equal(authorToAsk(issue({ login: "", type: "User" }, "NONE")), null, "login が無い");
+  });
+
+  it("上限を決めるために聞くときは、人の合図が付いていても、開いた Issue なら聞く", () => {
+    const asked = issue({ login: "x", type: "User" }, "NONE", ["next:refine"]);
+    assert.equal(authorToAsk(asked), null);
+    assert.equal(authorToAsk(asked, true), "x");
+    assert.equal(authorToAsk({ ...asked, state: "closed" }, true), null);
+    assert.equal(authorToAsk(null, true), null);
   });
 
   it("分割で作った子と読むのは、本文が印で始まる Issue だけ（個人のトークンで作った子も読む）", () => {

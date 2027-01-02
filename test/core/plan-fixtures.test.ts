@@ -19,6 +19,7 @@ const planOf = (actions: PlanAction[]): Plan => ({
   auto: false,
   blockedBy: 0,
   excluded: false,
+  parked: false,
 });
 
 const after = (l: Ledger, ...actions: PlanAction[]): Ledger => afterLedger(l, planOf(actions), NOW);

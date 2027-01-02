@@ -5,6 +5,7 @@ import { FLOW } from "../flow/core/flow.ts";
 import { leftoversNote } from "../flow/core/leftovers.ts";
 import { pairable } from "../flow/core/pair-mode.ts";
 import { parseSplitPlan, type SplitPlan } from "../flow/core/split.ts";
+import type { Job } from "../flow/core/types.ts";
 import { ASSESS_GUIDE, JOB_GUIDES } from "../flow/guides.ts";
 import { UNCOUNTED_STATUSES } from "../github/core/commit-status.ts";
 import { uncountedForFix } from "../github/core/draft-check.ts";
@@ -88,7 +89,7 @@ async function claimUnlessPaused(
  * 取れなくても 200（「何もせずに終える」を返す）。
  * 取れたら、手順の文（`guides`。docs/jobs/ のファイル名 → 中身）も返す。Routine は、リポジトリの docs/jobs/ ではなく、これを読む。
  * 仕事の手順は互いを参照するので、仕事ごとに絞らず全部を返す（Routine は答えをファイルに置き、要る手順だけを取り出して読む）。
- * auto_scope: 自動で進める危険度・手間の上限。実装の回が、見立てより重いと分かったときに止まる線にする（docs/jobs/implement.md）。
+ * auto_scope: 自動で進める危険度・手間の上限。整えの回が人に渡す線と、実装の回が、見立てより重いと分かったときに止まる線にする（docs/jobs/refine.md・implement.md）。
  * merge_mode: 慎重型（hitl）か自律型（hotl）か。迷ったときに、人に聞くか AI が決めるかを分ける（docs/jobs/doubt.md）。
  * approval_kinds: 今の設定で持ち主の Approve を待つ区分。merge_mode では「レビューする対象」の段を見分けられないので、問いと解説を付けるかはこれで決める（docs/jobs/approve.md）。
  * explainer: `/done` の pull_request で explainer（図解の解説）を受けられる印。知らない版は、知らない項目の付いた `/done` を断るので、手順書はこれを見てから送る。
@@ -148,6 +149,20 @@ function branchOf(
     : { branch: claimBranch(issue, naming, { pullRef, login: owner }) };
 }
 
+/** 今の PR を続ける仕事 */
+const CONTINUES_PULL: ReadonlySet<Job> = new Set<Job>(["fix", "rereview", "reassess"]);
+
+/**
+ * 直しの回には、積んだ PR に下の層を飛ばして既定のブランチを取り込まないよう、今の PR の向き先を渡す。積む実装の回には、下の層のブランチを渡す
+ */
+function baseOf(
+  { job, pullBase, stackBase }: Extract<ClaimResult, { claimed: true }>,
+  naming: Naming,
+): string {
+  const base = (CONTINUES_PULL.has(job) ? pullBase : stackBase) ?? null;
+  return safeBranch(base) ? base : naming.baseBranch;
+}
+
 /** 取れた回に返す、仕事の中身 */
 function workOf(
   input: ClaimInput,
@@ -163,7 +178,7 @@ function workOf(
     run: input.run,
     job: result.job,
     ...branchOf(input.issue, result, naming),
-    base: naming.baseBranch,
+    base: baseOf(result, naming),
     token: result.token,
     // 呼ばれた `/claim` の隣（リポジトリの頭 `/r/<owner>/<name>` を保つ）
     done_url: new URL("done", url).href,
@@ -176,7 +191,7 @@ function workOf(
       uncounted: uncountedForFix(naming, (env as OpenPullEnv).GITHUB_APP_ID),
       uncounted_statuses: UNCOUNTED_STATUSES,
     },
-    auto_scope: FLOW.scope.auto,
+    auto_scope: FLOW.scope[result.autoLine ?? "auto"],
     merge_mode: chosenMergeMode(env) ?? "hitl",
     approval_kinds: waitingKinds(chosenApprovalMode(env) ?? "behavior"),
   };

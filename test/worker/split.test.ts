@@ -369,7 +369,8 @@ describe("自動で進める範囲の Issue", () => {
     expect(f.github.labelsOf(9856)).toContain("state:needs-answer");
   });
 
-  it.each(["state:needs-help", "next:human", "next:implement", "risk:severe", "type:spike"])(
+  const ADDED = ["state:needs-help", "next:human", "next:implement", "next:research"];
+  it.each([...ADDED, "risk:severe", "type:spike"])(
     "分ける前に人が %s を付けたら、作らずに知らせ、人のラベルを外さない",
     async (added) => {
       const f = await live();

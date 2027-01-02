@@ -57,6 +57,7 @@ const statusOf = (issues: unknown[], over: Record<string, unknown> = {}) => ({
       read_at: Date.now(),
       last_fired_at: null,
       stopped_until: null,
+      list_unread: false,
       issues,
       ...over,
     },
@@ -67,6 +68,7 @@ const SHARED = { implement: 3, "refine-scope": 2, "refine-priority": 1 };
 const NONE = { implement: null, "refine-scope": null, "refine-priority": null };
 const limitsOf = (limits: Record<string, number | null>, total: number | null = null) => ({
   total,
+  total_known: true,
   repositories: [
     { repository: "Acme/app", admin: true, limits, changed_by: null, changed_at: null },
   ],
@@ -204,6 +206,44 @@ describe("ホームの「今の枠」", () => {
     expect(await summary()).not.toContain("枠は空いています");
   });
 
+  it("全体の上限が伝わるまでは、人ごとの上限が分かっていても、空きを「確かめ中」と出す", async () => {
+    const untold = { ...limitsOf(SHARED), total_known: false };
+    const issues = [
+      issue({ issue: 1, slot: "implement" }),
+      waiting({ issue: 2, hold: "order" }),
+      waiting({ issue: 3, hold: "blocked" }),
+    ];
+    api(issues).on(LIMITS, untold);
+    await openAt("/");
+    expect(await figure("今の枠", "空いている枠")).toBe("空いている枠確かめ中 / 6");
+    expect(await lane("実装")).toBe("実装空き 確かめ中 / 3");
+    expect(await lane("リファインメント（自動で進められる Issue）")).toContain("空き 確かめ中 / 2");
+    expect(await lane("リファインメント（人の判断が要る Issue）")).toContain("空き 確かめ中 / 1");
+    const words = await summary();
+    expect(words).toContain("2 件、始まるのを待っています");
+    expect(words).not.toContain("枠は空いています");
+    expect(words).not.toContain("枠が空くのを待っている");
+    cleanup();
+    api(issues).on(LIMITS, { ...limitsOf(NONE), total_known: false });
+    await openAt("/");
+    expect(await lane("実装"), "人ごとの上限も伝わっていない").toBe("実装空き 確かめ中 / 不明");
+  });
+
+  it("全体の上限が伝わる前でも、読めないときの「不明」と「起動しません」は変えない", async () => {
+    const untold = { ...limitsOf(SHARED), total_known: false };
+    api().on(LIMITS, untold).on(OWN, { error: "読めません" }, 500);
+    await openAt("/");
+    expect(await lane("実装")).toContain("空き 不明 / 不明");
+    cleanup();
+    api([], { read_at: null }).on(LIMITS, untold);
+    await openAt("/");
+    expect(await lane("実装")).toContain("空き 不明 / 3");
+    cleanup();
+    api([], { mode: "paused" }).on(LIMITS, untold);
+    await openAt("/");
+    expect(await lane("実装")).toContain("起動しません / 3");
+  });
+
   it("自分の数か、今の一覧を読めなければ、空きを言い切らない", async () => {
     api([issue({ issue: 1, slot: "implement" })]).on(OWN, { error: "読めません" }, 500);
     await openAt("/");
@@ -273,6 +313,22 @@ describe("ホームの「ひとことの状況」", () => {
     api([], { mode: "shadow" });
     await openAt("/");
     expect(await summary()).toContain("起動も書き込みもしません");
+  });
+
+  it("一覧を読み切れなかったことを、控えの有無に関わらず出す。止めた間と、読み切れた後は出さない", async () => {
+    const words = "開いている Issue を最後まで読めませんでした";
+    for (const over of [{}, { read_at: null }]) {
+      api([], { list_unread: true, ...over });
+      await openAt("/");
+      expect(await summary(), JSON.stringify(over)).toContain(words);
+      cleanup();
+    }
+    for (const over of [{ list_unread: false }, { list_unread: true, mode: "paused" }]) {
+      api([], over);
+      await openAt("/");
+      expect(await summary(), JSON.stringify(over)).not.toContain(words);
+      cleanup();
+    }
   });
 
   it("見直しの停止と、自分のアカウントの休みを、動いている数より先に出す", async () => {

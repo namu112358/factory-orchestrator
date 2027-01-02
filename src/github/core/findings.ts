@@ -13,6 +13,14 @@ import { present, read, text, time, userShape } from "./schema.ts";
 /** id: 種類の付いた ID（スレッドは GraphQL の ID、レビューは REST の数の ID）。at: 付いた時刻 */
 type Finding = { id: `thread:${string}` | `review:${number}`; at: number };
 
+/** 今の PR に残る、返信の無い指摘。lastAt: 最後に付いた時刻（0 件なら null） */
+export type UnansweredFindings = { ids: readonly Finding["id"][]; lastAt: number | null };
+
+export const unansweredFindings = (found: readonly Finding[]): UnansweredFindings => ({
+  ids: found.map((f) => f.id),
+  lastAt: found.length === 0 ? null : Math.max(...found.map((f) => f.at)),
+});
+
 type Writers = ReadonlySet<string>;
 
 /** 直しの回は持ち主と同じアカウントで書くので、名前でなく、末尾の署名で見分ける */

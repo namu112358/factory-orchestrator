@@ -59,14 +59,32 @@ const restSchema = v.object({
 });
 export type SnapshotRest = v.InferOutput<typeof restSchema>;
 
+/** 書き込みの上限に当たった日の記録（docs/design/director.md の「上限に当たった履歴」） */
+const limitHitSchema = v.object({
+  /** UTC の日付 */
+  day: v.string(),
+  /** throttle: 書く量の絞り・outbox: 溜め置きの上限・pace: 1 時間に D1 へ書く行の上限 */
+  limit: v.picklist(["throttle", "outbox", "pace"]),
+  /** その日に最初に当たった時刻（記録を始める前の日は null） */
+  at: v.nullable(v.number()),
+  /** dropped: 捨てた・delayed: 待たせただけで、後で書く */
+  effect: v.picklist(["dropped", "delayed"]),
+  targets: v.array(v.picklist(["fine-records", "sql-usage", "d1-writes"])),
+  /** 捨てた細かい記録の数 */
+  dropped: v.number(),
+});
+export type LimitHit = v.InferOutput<typeof limitHitSchema>;
+
 const snapshotSchema = v.object({
-  /** 合図の無い Issue も自動のリファインメントで拾う設定（PLAN_AUTO_REFINE）か */
+  /** 合図の無い Issue も自動のリファインメントで拾うか（core/auto-stage.ts の autoRefines） */
   autoRefine: v.boolean(),
   issues: v.array(issueSchema),
   /** 見直しが GitHub の読みの残りか任意の上限で全部止まっているとき、動き出す見込みの時刻（過ぎた時刻も残る。前の版の控えには無い） */
   stoppedUntil: v.optional(v.fallback(v.nullable(v.number()), null), null),
   /** 全員の休みが入るので、画面には本人の分だけを出す（前の版の控えには無い。知らない形は、休み無しと読む） */
   accountRests: v.optional(v.fallback(v.array(restSchema), []), []),
+  /** 新しい日の順。当たった日が無ければ空、オーケストレーターから読めなかった回は null */
+  limitHits: added(v.array(limitHitSchema)),
 });
 export type IssueSnapshot = v.InferOutput<typeof snapshotSchema>;
 

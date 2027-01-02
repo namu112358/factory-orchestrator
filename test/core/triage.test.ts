@@ -49,14 +49,28 @@ describe("自動の範囲に入るか（inAutoScope）", () => {
 
 describe("整えの回が実装に回しても人に渡すか（handsOver）", () => {
   it("範囲の外なら渡し、内なら渡さない", () => {
-    assert.equal(handsOver(["risk:severe", "effort:low"]), true);
-    assert.equal(handsOver(["risk:minor", "effort:high"]), true);
-    assert.equal(handsOver(["risk:moderate", "effort:medium"]), false);
+    assert.equal(handsOver(["risk:severe", "effort:low"], "auto"), true);
+    assert.equal(handsOver(["risk:minor", "effort:high"], "auto"), true);
+    assert.equal(handsOver(["risk:moderate", "effort:medium"], "auto"), false);
   });
 
   it("人だけが付ける priority:p0 は、範囲の外でも渡さない", () => {
-    assert.equal(handsOver(["risk:severe", "effort:low", "priority:p0"]), false);
-    assert.equal(handsOver(["risk:severe", "effort:low", "priority:p1"]), true);
+    assert.equal(handsOver(["risk:severe", "effort:low", "priority:p0"], "auto"), false);
+    assert.equal(handsOver(["risk:severe", "effort:low", "priority:p1"], "auto"), true);
+  });
+});
+
+describe("広い段階の上限（handsOver の wide）", () => {
+  it("危険度は risk:severe まで、手間は effort:high まで進め、その先と見立ての無いものは渡す", () => {
+    const passes = (...names: string[]) => !handsOver(names, "wide");
+    assert.equal(passes("risk:severe", "effort:high"), true);
+    assert.equal(passes("risk:critical", "effort:low"), false);
+    assert.equal(passes("risk:minor", "effort:huge"), false);
+    assert.equal(passes("risk:severe"), false);
+  });
+
+  it("リファインメントの枠は、上限を広げても標準の線で分ける", () => {
+    assert.equal(refineLaneOf(["risk:severe", "effort:high"]), "priority");
   });
 });
 
@@ -76,6 +90,7 @@ describe("自動のリファインメントで拾うか（autoRefinable）", () 
       LABELS.help,
       LABELS.human,
       LABELS.refine,
+      LABELS.research,
       LABELS.implement,
       LABELS.working,
     ]) {
@@ -182,7 +197,7 @@ describe("2 体で実装するかのラベル（pair:use・pair:skip）", () => 
     excluded: excluded(names),
     assessed: assessed(names),
     autoRefinable: autoRefinable(names),
-    handsOver: handsOver(names),
+    handsOver: [handsOver(names, "auto"), handsOver(names, "wide")],
     heavier: heavier(names, ["risk:minor", "effort:low"]),
     lane: refineLaneOf(names),
     ranks: [queueRank(names, true), queueRank(names, false)],

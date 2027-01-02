@@ -1,12 +1,12 @@
-import { humanHeld, labelFlags } from "../../flow/core/labels.ts";
+import { hasSignal, humanHeld, labelFlags } from "../../flow/core/labels.ts";
 import { autoRefinable } from "../../flow/core/triage.ts";
 
 /**
- * 開いた PR の一覧を読むか。読んだ答えで変わるのは「オーケストレーターがまだ実装していない Issue に、新しく整え・実装を起動するか」だけなので、
+ * 開いた PR の一覧を読むか。読んだ答えで変わるのは「オーケストレーターがまだ実装していない Issue に、新しく整え・調査・実装を起動するか」だけなので、
  * 開いた Issue に枝の形の開いた PR が無く（あれば、もう起動しない）、next:human が無いときで、次のどれかのときだけ読む。
  * - want が any: このまとまりに AI の回がもうある（整えの後の実装・答えの後の整えの出し直しは、合図のラベルが GitHub に無くても
  *   起動するため）
- * - 人待ちのラベルが無く、着手の合図か next:refine があるか、自動で拾いうる（autoPick: 自動で拾う設定で、まだ AI の回が無い）
+ * - 人待ちのラベルが無く、合図（labels.ts の hasSignal）があるか、自動で拾いうる（autoPick: 自動で拾う設定で、まだ AI の回が無い）
  */
 export function needsLinkedRead(
   issue: { open: boolean; labels: readonly string[] } | null,
@@ -24,5 +24,5 @@ export function needsLinkedRead(
 function signalled(labels: readonly string[], autoPick: boolean): boolean {
   const f = labelFlags(labels);
   if (humanHeld(f)) return false;
-  return f.implement || f.refine || (autoPick && autoRefinable(labels));
+  return hasSignal(f) || (autoPick && autoRefinable(labels));
 }

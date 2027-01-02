@@ -1,6 +1,7 @@
 /**
  * 見直しのラベルの書き込みに足すもの（整えか調査の回の終わりのラベルと、確定した見立て）と、見立ての控え
- * （plan_issues の assessed_at・assess_labels）・整えか調査の回が付けた next:human の控え（handed_back）の読み書き。決まりは docs/design/director.md
+ * （plan_issues の assessed_at・assess_labels）・整えか調査の回が付けた next:human の控え（handed_back）・調査の始まりの合図を
+ * 外し中の印（research_taking）の読み書き。決まりは docs/design/director.md
  */
 import type { LabelSync } from "../dispatch/core/dispatch.ts";
 import {
@@ -29,19 +30,32 @@ import {
   askedAgain,
   encodeAdding,
   type HandedBack,
+  handedBy,
   handedNext,
   parseAdding,
   refinedLabels,
+  removingNow,
+  takenNow,
+  takingNext,
 } from "./core/label-of.ts";
+import type { PlanSettings } from "./core/plan-ledger.ts";
 import type { Plan } from "./core/plan.ts";
+import { handLine, lineNow, notePassed } from "./plan-line.ts";
 import type { IssueRow } from "./plan-store.ts";
 
 type Sql = Pick<SqlStorage, "exec">;
 
-/** plan のラベルの書き込みに、整えか調査の回の終わりで書くラベルと、確定した見立ての差分を足す */
+type Extra = {
+  pending: StatusLabel[];
+  assess: AssessDiff;
+  handed: HandedBack;
+  taking: boolean;
+};
+
+/** plan のラベルの書き込みに、整えか調査の回の終わりで書くラベルと、調査の始まりに外す合図と、確定した見立ての差分を足す */
 export function labelChange(
   p: Plan,
-  { pending, assess, handed }: { pending: StatusLabel[]; assess: AssessDiff; handed: HandedBack },
+  { pending, assess, handed, taking }: Extra,
   labels: Observed["labels"],
 ): { add: WrittenLabel[]; remove: WrittenLabel[]; adding: StatusLabel[] } {
   const labelWrite = p.actions.find((a) => a.type === "labels");
@@ -52,6 +66,7 @@ export function labelChange(
           WRITTEN_LABELS.includes(l as StatusLabel),
         ) as StatusLabel[])
       : [];
+  remove.push(...takenNow(taking, labels));
   // 閉じた Issue には書かない（控えも捨てる）
   const adding = addingNow(p.phase, pending, labels);
   for (const label of adding) if (!add.includes(label)) add.push(label);
@@ -62,30 +77,62 @@ export function labelChange(
   // 起動はここで決めず、next:human を外すだけにする。外れた後は、人が外したときと同じ決まりで進み、外れた後に人が
   // 付け直した next:human は、いつもどおり止める
   if (p.phase === "human-driven" && askedAgain(handed, labels)) remove.push(LABELS.human);
-  return { add, remove, adding };
+  return { add, remove: removingNow(p.phase, pending, remove), adding };
 }
 
 const setHanded = (sql: Sql, issue: number, handed: HandedBack): void => {
   sql.exec("UPDATE plan_issues SET handed_back = ? WHERE issue = ?", handed, issue);
 };
 
+const setTaking = (sql: Sql, issue: number, taking: boolean): void => {
+  sql.exec("UPDATE plan_issues SET research_taking = ? WHERE issue = ?", taking ? 1 : null, issue);
+};
+
+const isTaking = (sql: Sql, issue: number): boolean =>
+  sql.exec("SELECT 1 FROM plan_issues WHERE issue = ? AND research_taking = 1", issue).toArray()
+    .length > 0;
+
+/**
+ * 今の姿で「外し中」の印を進める。答えは、この見直しで合図を外すか。調査を起動した見直しでは外さない（起動に失敗したら、
+ * 調査は始まらない）
+ */
+function noteTaking(
+  sql: Sql,
+  head: IssueRow,
+  labels: Observed["labels"],
+  fired: { job: Job } | undefined,
+): boolean {
+  const before = head.research_taking === 1;
+  const after = takingNext(before, labels, fired?.job === "research");
+  if (after !== before) setTaking(sql, head.issue, after);
+  return before && after;
+}
+
+/** 調査を起動できなかったので、合図を残す */
+export const keepSignals = (sql: Sql, issue: number): void => setTaking(sql, issue, false);
+
 /** 整えか調査の回が人に渡して終わったら、付ける next:human とコメントを控える。ほかの終わり方なら、前の回の控えを捨てる */
 export function handBack(sql: Sql, issue: number, run: number, outcome: DoneOutcome): void {
   const handed = handedToHuman(outcome);
-  setHanded(sql, issue, handed ? "wrote" : null);
+  setHanded(sql, issue, handed ? handedBy(outcome, isTaking(sql, issue)) : null);
   if (handed) sql.exec("UPDATE plan_issues SET note_run = ? WHERE issue = ?", run, issue);
 }
 
 /**
- * 整えの回が実装に回した Issue の、確定した見立て（確定の後に人が替えたラベルも含む）が自動の範囲の外なら、人に渡した終わり方に
+ * 整えの回が実装に回した Issue の、確定した見立て（確定の後に人が替えたラベルも含む）が自動で進める上限（lineNow）の外なら、人に渡した終わり方に
  * 書き替える。next:implement を書く前の 1 度だけ見る（後から人が付けた next:implement には従うため）。閉じた Issue には何も
  * 書かないので、渡さない
  */
-export function handOver(sql: Sql, head: IssueRow, seen: Pick<Observed, "open" | "labels">): void {
+export function handOver(
+  sql: Sql,
+  head: IssueRow,
+  seen: Pick<Observed, "open" | "labels" | "authorTrust" | "splitOrigin" | "splitRecorded">,
+  settings: Pick<PlanSettings, "stage">,
+): void {
   const { issue } = head;
+  const line = lineNow(sql, head, settings, seen);
   if (!seen.open || !addingLeft(parseAdding(head.mode_add), seen.labels).includes(LABELS.implement))
     return;
-  if (!handsOver(assessedLabels(seen.labels, assessDiff(head.assess_labels, seen.labels)))) return;
   const [last] = sql
     .exec<{ run: number; end: string | null }>(
       "SELECT run, end FROM plan_runs WHERE issue = ? ORDER BY run DESC LIMIT 1",
@@ -93,6 +140,12 @@ export function handOver(sql: Sql, head: IssueRow, seen: Pick<Observed, "open" |
     )
     .toArray();
   if (last?.end !== "refined") return;
+  const labels = assessedLabels(seen.labels, assessDiff(head.assess_labels, seen.labels));
+  const judged = handLine(head, last.run, line);
+  if (!handsOver(labels, judged)) {
+    notePassed(sql, head, { run: last.run, line: judged, labels });
+    return;
+  }
   const outcome = "refined-interactive";
   sql.exec("UPDATE plan_runs SET end = ? WHERE issue = ? AND run = ?", outcome, issue, last.run);
   sql.exec(
@@ -103,28 +156,32 @@ export function handOver(sql: Sql, head: IssueRow, seen: Pick<Observed, "open" |
   handBack(sql, issue, last.run, outcome);
 }
 
-/** 前の見直しが送った写し（labels_key）が、next:human を外すものか */
-export function removesHuman(labelsKey: string | null): boolean {
+/** 前の見直しが送った写し（labels_key）が、next:human か、調査の始まりの合図（いつも next:research を含む）を外すものか */
+export function removesSignal(labelsKey: string | null): boolean {
   if (labelsKey === null) return false;
   const { remove } = JSON.parse(labelsKey) as { remove: string[] };
-  return remove.includes(LABELS.human);
+  return remove.includes(LABELS.human) || remove.includes(LABELS.research);
 }
 
-/** 今の姿で控えを進める。答えは進めた後の控え */
-export function noteHanded(
+/** 今の姿で、next:human の控えと「外し中」の印を進める */
+export function noteSignals(
   sql: Sql,
   head: IssueRow,
   labels: Observed["labels"],
-  pending: StatusLabel[],
-): HandedBack {
+  { pending, fired }: { pending: StatusLabel[]; fired: { job: Job } | undefined },
+): Pick<Extra, "handed" | "taking"> {
   const handed = handedNext(head.handed_back, labels, pending);
   if (handed !== head.handed_back) setHanded(sql, head.issue, handed);
-  return handed;
+  return { handed, taking: noteTaking(sql, head, labels, fired) };
 }
 
-/** next:human を外し終えたら控えを消す（外した直後に人が付け直しても、整えか調査の回が付けたものと読まない） */
-export function handedWritten(sql: Sql, sync: LabelSync): void {
+/**
+ * next:human か next:research を外し終えたら、その控えか印を消す（外した直後に人が付け直しても、整えか調査の回が付けたもの・
+ * 外し残りと読まない）
+ */
+export function signalsWritten(sql: Sql, sync: LabelSync): void {
   if (sync.remove.includes(LABELS.human)) setHanded(sql, sync.issue, null);
+  if (sync.remove.includes(LABELS.research)) setTaking(sql, sync.issue, false);
 }
 
 /** `/done` の見立てを確定する。もう確定していれば、来た値は捨てる */
