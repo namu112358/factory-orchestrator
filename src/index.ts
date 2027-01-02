@@ -27,6 +27,7 @@ import { uninstallForeign } from "./ingest/uninstall.ts";
 import { handleApprovalSweep, handleRecheck } from "./reconcile/approval-recheck.ts";
 import { keepCheckTotals } from "./reconcile/check-totals.ts";
 import { isTotalsHour } from "./reconcile/core/check-totals.ts";
+import { keepCostTotals } from "./reconcile/cost-totals.ts";
 import { watchDeploy } from "./reconcile/deploy-watch.ts";
 import { keepFindings } from "./reconcile/findings.ts";
 import { watchHooks } from "./reconcile/hook-watch.ts";
@@ -343,6 +344,14 @@ async function totalChecks(env: Env, scheduledTime: number): Promise<void> {
   });
 }
 
+/** D1 を共有するリポジトリの分をまとめて入れるので、リポジトリごとには回さない */
+async function totalCosts(env: Env): Promise<void> {
+  await keepCostTotals(env, Date.now()).catch((error: unknown) => {
+    console.error("利用記録の合計を残せませんでした", error);
+    reportCaughtError(error, "scheduled");
+  });
+}
+
 export default withCoverage({
   /**
    * 断った応答（4xx）は、返した後で rejected_requests に数を残す（`src/ingest/rejection.ts`。書き込みの失敗は応答を変えない）。
@@ -410,6 +419,7 @@ export default withCoverage({
     await keepAllFindings(env, skip);
     await reviewJudgments(env, skip);
     await totalChecks(env, controller.scheduledTime);
+    await totalCosts(env);
     // 過去の分を埋める間は長くかかるので、ほかの仕事を待たせないよう、最後に流す
     await eachWatched(
       env,
