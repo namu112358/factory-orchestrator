@@ -10,10 +10,10 @@ import {
   afkStartedAt,
   type AfkView,
 } from "../flow/core/afk.ts";
-import type { AfkNow } from "./core/conflict-hold.ts";
+import type { HoldSpan } from "./core/conflict-hold.ts";
 
 /** since: 始まり（担当者が複数なら、いちばん遅いもの） */
-export type AfkSpan = AfkNow & { since: number };
+export type AfkSpan = HoldSpan & { since: number };
 
 type AfkStoreHost = { sql: SqlExec; db: D1Database; owners: OwnerStore };
 

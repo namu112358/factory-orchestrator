@@ -35,6 +35,7 @@ import {
   waitsWritten,
 } from "./core/plan-ledger.ts";
 import type { Ledger } from "./core/plan.ts";
+import { noteLeft, noteReviewed } from "./merge-order-store.ts";
 import { PlanDecide } from "./plan-decide.ts";
 import { type DraftSignal, signalDraftCheck } from "./plan-draft-check.ts";
 import type { PlanHost } from "./plan-host.ts";
@@ -47,7 +48,7 @@ import {
   signalsWritten,
 } from "./plan-labels.ts";
 import { PlanObserve } from "./plan-observe.ts";
-import { type NextRead, PlanReads } from "./plan-reads.ts";
+import { type NextRead, PlanReads, postpone } from "./plan-reads.ts";
 import { waitReady } from "./plan-ready.ts";
 import { recallRun, skipReview } from "./plan-recall.ts";
 import { limitsRaised, mayRejudge, planLimits, wakeHeld, wakeWaiters } from "./plan-refine.ts";
@@ -214,6 +215,7 @@ export class PlanEngine {
     const based = baseMoved === true && this.baseMoved(now) > 0;
     const others = wakeHeld(this.sql, this, pull, now) || based;
     if (pull !== undefined) this.decider.notePull(pull, now);
+    noteLeft(this.host, this, pull);
     const to = pull === undefined ? null : this.observer.followed(pull);
     if (to !== null) this.signal(to, "pull", true, now);
     return to !== null || others;
@@ -301,12 +303,7 @@ export class PlanEngine {
     if (!due) return null;
     const held = this.reads.hold(due.urgent === 1, next, this.settings().readsPerHour, now);
     if (held !== null) {
-      this.sql.exec(
-        "UPDATE plan_pending SET due_at = ? WHERE issue = ? OR (urgent = 0 AND due_at <= ?)",
-        held,
-        due.issue,
-        now,
-      );
+      postpone(this.sql, { issue: due.issue, now, until: held });
       this.noteStopped(next, now);
       return { skip: true };
     }
@@ -371,6 +368,7 @@ export class PlanEngine {
       this.decider.decide(read, read.observed, { issue, cause, now, timing });
       keepStamp(this.sql, issue, stamp);
     });
+    this.host.transaction(() => noteReviewed(this.host, this, issue, read));
     return read.calls;
   }
 

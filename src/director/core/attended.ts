@@ -44,7 +44,7 @@ const stopped = (pull: ObservedPull): boolean => gatesMissing(pull) || heldOpen(
 
 /**
  * draft を Ready にするか。付くはずの門のチェックが欠けている間と、PR に next:human が付いている間はしない（会話で進めた PR では、
- * ready がもう見ている）。AFK の間に衝突したまま置く PR も、衝突が解けるまでしない（マージできない PR を、見てよいものとして人に届けない）
+ * ready がもう見ている）。衝突したまま置く PR も、衝突が解けるまでしない（マージできない PR を、見てよいものとして人に届けない）
  */
 export const readies = (phase: Phase, f: LabelFlags, pull: ObservedPull): boolean => {
   const mergeable = !stopped(pull) && !pull.conflict;
@@ -244,7 +244,7 @@ export function attendedStep<D extends Step>(
   return stuckStep(conflictStep(d, context), context);
 }
 
-/** 土台との衝突だけを直し、ほかは会話に任せる。AFK の間に置く衝突（conflict-hold.ts）も会話に任せ、AFK が切れる時刻に見直す */
+/** 土台との衝突だけを直し、ほかは会話に任せる。直さずに置く衝突（conflict-hold.ts）も会話に任せ、切れる時刻に見直す */
 function conflictStep<D extends Step>(d: D, { pull, seen, rows, now }: Context): Unwaited<D> {
   const { waits } = rows;
   const idle = handedBack(d, seen, waits);

@@ -3,7 +3,7 @@ import { latestRateLimit, type RateLimit, type TokenSource } from "../github/cor
 import { type ReadTokenEnv, type SourcedToken, sourcedReadToken } from "../github/read-token.ts";
 import { type ReadHold, readHold, recheckAt } from "./core/read-hold.ts";
 import type { PlanHost } from "./plan-host.ts";
-import { countReads, readsThisHour } from "./plan-store.ts";
+import { countReads, type PlanSql, readsThisHour } from "./plan-store.ts";
 
 /** 急ぐ見直しを後に回したとログに出した、理由（残りなら、トークンの出所も）ごとの動き出す時刻（それまでは、もう出さない） */
 const TOLD_KEY = "plan.readHoldTold";
@@ -12,6 +12,18 @@ type Told = Record<string, number>;
 
 /** 次に読むトークンの出所と、App から倒れたものか */
 export type NextRead = Omit<SourcedToken, "token">;
+
+/** この見直しと、時刻の来た急がない見直しを、until まで後に回す */
+export const postpone = (
+  sql: PlanSql,
+  { issue, now, until }: { issue: number; now: number; until: number },
+): unknown =>
+  sql.exec(
+    "UPDATE plan_pending SET due_at = ? WHERE issue = ? OR (urgent = 0 AND due_at <= ?)",
+    until,
+    issue,
+    now,
+  );
 
 type Host = Pick<PlanHost, "sql" | "kv" | "env" | "now" | "githubFetch">;
 

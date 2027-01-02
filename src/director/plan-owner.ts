@@ -1,6 +1,7 @@
 /** 担当者が決まるまで、起動を待たせる（docs/design/routines.md の「回の持ち主の決め方」） */
 import type { HandoffStoreHost, OwnerStore } from "../dispatch/owner-store.ts";
 import type { Observed } from "../github/core/observe.ts";
+import { hasAwaitMark } from "../github/pull-ledger.ts";
 import { runningAt } from "./core/live-run.ts";
 import type { Planned } from "./core/plan-ledger.ts";
 import type { PlanHost } from "./plan-host.ts";
@@ -46,6 +47,10 @@ export function holdsConflict(sql: PlanSql, issue: number): boolean {
   return row?.phase === "approve-wait" && row.conflict_sha !== null;
 }
 
+/** 衝突を置いた PR か、戻った後に入れる順番に数える PR か。issue は、会話で進めた PR ではその番号（担当者が離れている人に替わると、順番から抜け、次の 1 本に移る） */
+const heldOrInOrder = (sql: PlanSql, issue: number): boolean =>
+  holdsConflict(sql, issue) || hasAwaitMark(sql, issue);
+
 /** 見直しの途中か（前の姿を読んだ後かもしれない） */
 export const reviewing = (sql: PlanSql, issue: number): boolean =>
   sql.exec("SELECT 1 FROM plan_pending WHERE issue = ? AND taken = 1", issue).toArray().length > 0;
@@ -71,9 +76,9 @@ export const ownerSignals = (
 ): Pick<HandoffStoreHost, "review" | "assigned" | "running"> => ({
   running: (issue, now) => runningAt(loadLedger(sql, issue).runs, now),
   review: (issue, now) => engine().signal(issue, "handoff", true, now, now),
-  // 担当者で答えが替わりうる待ちと、AFK で衝突を置いた PR の Issue だけにする（ほかも見直すと、見立ての付く前の Issue を拾う）
+  // 担当者で答えが替わりうる待ちと、衝突を置いた PR か順番に数える PR の Issue だけにする（ほかも見直すと、見立ての付く前の Issue を拾う）
   assigned: ({ issue, assignees, now }) => {
     const waits = assignees.length > 0 && turnsOnOwner(sql, issue);
-    if (waits || holdsConflict(sql, issue)) engine().signal(issue, "assigned", true, now, now);
+    if (waits || heldOrInOrder(sql, issue)) engine().signal(issue, "assigned", true, now, now);
   },
 });
