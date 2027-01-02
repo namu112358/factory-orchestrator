@@ -10,12 +10,13 @@ import type { GithubClient } from "./client.ts";
 import {
   awaitsOnlyApproval,
   countedHead,
+  draftSeen,
+  leftAway,
   leftChecks,
-  maybeHeld,
   maybeLeft,
   maybeReady,
   readAttended,
-  readyToReview,
+  watched,
 } from "./core/attended.ts";
 import { awaitsApprovalIn, withoutOwn } from "./core/draft-check.ts";
 import { settledStamp } from "./core/issue-stamp.ts";
@@ -456,18 +457,15 @@ type AttendedFrom = Via & {
 };
 
 type Asking = { naming: Naming; from: AttendedFrom; reader: Reader; count: { calls: number } };
+type Seen = Observed & { pull: ObservedPull };
 type SeenPull = { observed: Observed; detail: string | null };
 
-/** Ready の後に、通っていないチェックが残っているか（チェックと commit status をページごとに 1 回読む） */
-async function readLeft(
-  observed: Observed & { pull: ObservedPull },
-  naming: Naming,
-  reader: Reader,
-): Promise<SeenPull> {
-  const { checks, detail } = await readAllChecks(observed.pull, reader);
-  const pull = { ...observed.pull, ...leftChecks(checks, naming) };
-  return { observed: { ...observed, pull }, detail };
-}
+type More = Partial<ObservedPull> | null;
+
+const added = (seen: Seen, more: More, detail: string | null): SeenPull => ({
+  observed: { ...seen, pull: { ...seen.pull, ...more } },
+  detail,
+});
 
 /** チェックと commit status（ページごとに 1 回）とレビュー（1 回）と、権限を聞いた回数だけ読む */
 async function readVerdict(pull: ObservedPull, { naming, from, reader, count }: Asking) {
@@ -477,31 +475,41 @@ async function readVerdict(pull: ObservedPull, { naming, from, reader, count }: 
   return { reads: { ...reads, writers }, detail };
 }
 
-/** AFK の間に衝突した PR が、持ち主の Approve だけを待っているか。読めなければ、待っていないものとして、今までどおり直す */
-async function readHeld(observed: Observed, pull: ObservedPull, ask: Asking): Promise<SeenPull> {
+/**
+ * Ready の後に、通っていないチェックが残っているか（チェックと commit status をページごとに 1 回読む）。AFK の間は、レビューも
+ * 読み、持ち主の Approve だけを待っているかも足す
+ */
+async function readLeft(observed: Seen, away: boolean, ask: Asking): Promise<SeenPull> {
+  const { pull } = observed;
+  if (away) {
+    const { reads, detail } = await readVerdict(pull, ask);
+    return added(observed, leftAway(reads, pull, ask.naming), detail);
+  }
+  const { checks, detail } = await readAllChecks(pull, ask.reader);
+  return added(observed, leftChecks(checks, ask.naming), detail);
+}
+
+/** AFK の間に、衝突した PR か、人が draft に戻した PR が、持ち主の Approve だけを待っているか。読めなければ、分からないままにする（衝突は今までどおり直す） */
+async function readHeld(observed: Seen, ask: Asking): Promise<SeenPull> {
+  const { pull } = observed;
   try {
     const { reads, detail } = await readVerdict(pull, ask);
-    const awaitsApproval = awaitsOnlyApproval(reads, pull, ask.naming);
-    return { observed: { ...observed, pull: { ...pull, awaitsApproval } }, detail };
+    return added(observed, { awaitsApproval: awaitsOnlyApproval(reads, pull, ask.naming) }, detail);
   } catch (error) {
     if (!(error instanceof ReadError) || error.outcome === "rate-limited") throw error;
     return { observed, detail: error.message };
   }
 }
 
-/** 会話で進めた PR の姿に、チェックとレビューで決まることを足す（AFK の間の衝突・Ready の後の残り・draft を Ready にしてよいか） */
+/** 会話で進めた PR の姿に、チェックとレビューで決まることを足す（Ready の後の残り・draft を Ready にしてよいか・AFK の間に Approve だけを待つか） */
 async function readReady(observed: Observed, ask: Asking): Promise<SeenPull> {
-  const { naming, from, reader } = ask;
-  if (maybeHeld(observed) && from.isAway(observed.assignees))
-    return readHeld(observed, observed.pull, ask);
-  if (maybeLeft(observed)) return readLeft(observed, naming, reader);
-  if (!maybeReady(observed, from.wasReady)) return { observed, detail: null };
-  const { pull } = observed;
-  const { reads, detail } = await readVerdict(pull, ask);
-  const readiness = readyToReview(reads, pull.headSha, naming);
-  const { ready, unfinished, waiting } = readiness;
-  const attended = { quietAt: null, ready, unfinished };
-  return { observed: { ...observed, pull: { ...pull, ...waiting, attended } }, detail };
+  const away = ask.from.isAway(observed.assignees);
+  if (maybeLeft(observed)) return readLeft(observed, away, ask);
+  if (maybeReady(observed, ask.from.wasReady)) {
+    const { reads, detail } = await readVerdict(observed.pull, ask);
+    return added(observed, draftSeen(reads, observed.pull, ask.naming), detail);
+  }
+  return away && watched(observed) ? readHeld(observed, ask) : { observed, detail: null };
 }
 
 /** 重なりに数える PR か。wantFiles で、頭が touchSha と違えば、変更ファイルも読む（1 回） */
@@ -516,7 +524,7 @@ async function readAttendedTouch(
   return { counted: true, files: await readFiles({ number: pr, headSha }, reader) };
 }
 
-/** 会話で進めた PR の今の姿を読む（1 回。Ready にしうる draft ならチェックとレビューも、Ready の後ならチェックも、AFK の間の衝突ならチェックとレビューも、頭が替わっていれば変更ファイルも読む） */
+/** 会話で進めた PR の今の姿を読む（1 回。Ready にしうる draft ならチェックとレビューも、Ready の後ならチェックも、AFK の間ならどれもチェックとレビューも、頭が替わっていれば変更ファイルも読む） */
 export function readAttendedPull(
   env: ReadEnv,
   pr: number,
