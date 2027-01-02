@@ -88,8 +88,8 @@ models AS (
     ROW_NUMBER() OVER (PARTITION BY t.repository, t.pr ORDER BY SUM(COALESCE(e.cost_usd, 0)) DESC, e.model) AS n
   FROM target AS t
   JOIN linked AS l ON l.repository = t.repository AND l.issue = t.run_issue AND l.run = t.run
-  JOIN otel_events AS e ON e.session_id = l.session_id
-  WHERE e.name = 'claude_code.api_request' AND e.model IS NOT NULL AND INSTR(e.attribute_keys, '"agent_id"') = 0
+  JOIN otel_costs AS e ON e.session_id = l.session_id
+  WHERE e.name = 'claude_code.api_request' AND e.model IS NOT NULL AND e.of_subagent = 0
   GROUP BY t.repository, t.pr, e.model
 ),
 work AS (
