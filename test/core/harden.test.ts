@@ -622,6 +622,56 @@ describe("G. 直す仕事が PR を探す形（docs/jobs/fix.md）", () => {
   });
 });
 
+describe("書き方の検査だけが落ちた直しの、短い進め方（docs/jobs/fix.md。Issue #2455）", () => {
+  const fix = read("docs/jobs/fix.md");
+  const section = (fix.split("\n## 書き方の検査だけが落ちたときの短い進め方\n")[1] ?? "").split(
+    "\n## ",
+  )[0];
+  const [conditions = "", steps = ""] = section.split("\n### 進め方\n");
+
+  it("直しの回だけが、ブランチを取った後・直すものを読む前に分かれる", () => {
+    const [before = ""] = (fix.split("\n## すること\n")[1] ?? "").split("\n3. ");
+    const gate = before.split("\n2. ")[1] ?? "";
+    assert.match(gate, /`job` が `fix` で `pull` が無ければ、コードを読み込む前に/u);
+    assert.match(gate, /「書き方の検査だけが落ちたときの短い進め方」の「使う条件」/u);
+  });
+
+  it("ほかの理由が 1 つでもあれば、今までの進め方で直す", () => {
+    assert.match(conditions, /1 つでも欠けるか迷ったら、今までの進め方/u);
+    assert.match(conditions, /^- 土台と衝突していない。マージの列のテストで落ちていない。$/mu);
+    assert.match(conditions, /^- 変更を求めるレビューと、まだ直していない止める指摘が無い。$/mu);
+    assert.match(conditions, /^- 落ちているチェックが次の表のものだけで.*commit status が無い/mu);
+    assert.match(conditions, /安全の指摘.*カバレッジの不足.*人が確かめる指摘.*1 つも無い/u);
+    assert.match(conditions, /種類が少ないか、何も出なければ.*名前が空.*分からなければ今までの/u);
+  });
+
+  it("表の 3 つの検査は、GATE_CHECKS の名前と App のまま", () => {
+    const rows = [...conditions.matchAll(/^ {2}\| `([^`]+)` +\| `([^`]+)` +\|/gmu)].map(
+      ([, name, appSlug]) => `${name} ${appSlug}`,
+    );
+    const gates = GATE_CHECKS.filter(({ appSlug }) =>
+      ["codescene-access", "codacy-production", "sonarqubecloud"].includes(appSlug),
+    ).map(({ name, appSlug }) => `${name} ${appSlug}`);
+    assert.equal(rows.length, 3);
+    assert.deepEqual(new Set(rows), new Set(gates));
+  });
+
+  it("sonnet を名前で指定し、呼べなければ本体が直す。確かめとレビューは本体に残る", () => {
+    assert.match(steps, /`model` に `sonnet` を指定して 1 体呼び/u);
+    assert.match(steps, /どちらの種類でも呼べないときは、本体が今までの進め方で直します/u);
+    assert.match(steps, /`AGENTS\.md` の「コマンド」の 4 つを本体が流し/u);
+    assert.match(steps, /「すること」の 5（push の前のレビューから）・6・7 に進みます/u);
+    assert.match(steps, /この PR が変えたほかの関数.*も同じ規則に当たらないかを見て/u);
+  });
+
+  it("commit に残す行を、次の回が読んで、同じ検査なら今までの進め方に戻る", () => {
+    const mark = "直し方: 軽いモデル（<チェックの名前>）";
+    assert.ok(steps.includes(`commit の本文に、落ちていた検査ごとに \`${mark}\` の 1 行を`));
+    const rule = conditions.split("\n").find((line) => line.includes(`\`${mark}\``)) ?? "";
+    assert.match(rule, /`git log --format=%B origin\/<base>\.\.HEAD`.*行があれば、使わない/u);
+  });
+});
+
 describe("G. 実装の PR が Issue に結ぶ形（docs/jobs/implement.md・fix.md。Issue #239）", () => {
   const implement = read("docs/jobs/implement.md");
   const fix = read("docs/jobs/fix.md");
