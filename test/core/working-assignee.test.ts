@@ -55,7 +55,7 @@ describe("workingAssigneeRequestOf", () => {
   });
 
   it("着手の合図か作業中のラベルが付いたときに積む", () => {
-    for (const name of ["next:implement", "next:refine", "state:working"])
+    for (const name of ["next:implement", "next:refine", "next:research", "state:working"])
       assert.deepEqual(workingAssigneeRequestOf("issues", event({ label: { name } })), request);
   });
 
