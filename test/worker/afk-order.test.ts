@@ -248,11 +248,17 @@ describe("離れていた人が戻った後の、重なる PR の衝突", () => 
 
 describe("会話で進めた PR の入った組", () => {
   /** 会話の PR は、離れている間は衝突していない */
-  async function withTalk(files: string[]): Promise<{ f: Factory; talk: FakePull }> {
+  async function withTalk(
+    files: string[],
+    assignee = "dev-a",
+    gate = "true",
+  ): Promise<{ f: Factory; talk: FakePull }> {
     const f = await begin();
+    f.extraVars = { ...f.extraVars, PLAN_OVERLAP_GATE: gate };
     f.github.files.set(TALK, paths(...files));
     answer(f, SHA(TALK));
-    const talk = await opened(f, TALK, { assignees: ["dev-a"] });
+    const talk = await opened(f, TALK, { assignees: [assignee] });
+    if (assignee !== "dev-a") await leave(assignee, f.now);
     await waiting(f, SECOND, ["a", "b"]);
     await away(f, [SECOND]);
     expect(await awaitMarkOf(f, TALK)).not.toBeNull();
@@ -271,6 +277,18 @@ describe("会話で進めた PR の入った組", () => {
     expect(asked(f, SECOND), "先頭は衝突していない").toEqual([0]);
     await conflicted(f, talk);
     expect([fires(f, TALK).length, ...asked(f, SECOND)]).toEqual([1, 0]);
+  });
+
+  it("重なりの関門が切でも、衝突していない会話の PR を先頭に数える", async () => {
+    const { f } = await withTalk(["a"], "dev-a", "false");
+    await back(f);
+    expect(asked(f, SECOND)).toEqual([0]);
+  });
+
+  it("衝突したことの無い会話の PR も、担当者がまだ離れていれば、順番に入れない", async () => {
+    const { f } = await withTalk(["a"], "dev-b");
+    await back(f);
+    expect(asked(f, SECOND)).toEqual([1]);
   });
 
   const human = (f: Factory, talk: FakePull) => {

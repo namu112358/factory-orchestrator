@@ -160,12 +160,13 @@ function fittingWaiters(c: StartContext & { overlapGate: boolean }, unreadable =
   };
 }
 
-/** 出来事を受けると、枠の上限が増えていたか会話の PR が閉じたので、待ちの重なりを判定し直しうるか */
+/** 出来事を受けると、枠の上限が増えていたか会話の PR が閉じたので待ちの重なりを、順番に数える PR が閉じたので次の 1 本を、判定し直しうるか */
 export function mayRejudge(
   host: PlanHost,
   { overlapGate }: { overlapGate: boolean },
   { pull }: { pull?: PrFact },
 ): boolean {
+  if (pull?.kind === "pull" && !pull.open && host.pulls().awaitMark(pull.pr) !== null) return true;
   if (!overlapGate) return false;
   if (limitsGrown(host.kv, planLimits(host))) return true;
   return pull !== undefined && closedCounted(host.pulls(), pull) !== null;

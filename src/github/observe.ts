@@ -452,7 +452,8 @@ type AttendedFrom = Via & {
   isWriter: (login: string) => Promise<WriterAnswer>;
   /** 持ち主の Approve だけを待つかを読む PR か（assignees: 今読んだ担当者） */
   readsApproval: (assignees: readonly string[]) => boolean;
-  wantFiles: boolean;
+  /** 変更ファイルを読むか（assignees: 今読んだ担当者） */
+  wantFiles: (assignees: readonly string[]) => boolean;
   touchSha: string | null;
 };
 
@@ -515,13 +516,14 @@ async function readReady(observed: Observed, ask: Asking): Promise<SeenPull> {
 /** 重なりに数える PR か。wantFiles で、頭が touchSha と違えば、変更ファイルも読む（1 回） */
 async function readAttendedTouch(
   json: unknown,
-  { pr, naming, from }: { pr: number; naming: Naming; from: AttendedFrom },
+  { observed, naming, from }: { observed: Observed; naming: Naming; from: AttendedFrom },
   reader: Reader,
 ): Promise<AttendedTouch> {
   const headSha = countedHead(json, naming);
   if (headSha === null) return { counted: false, files: null };
-  if (!from.wantFiles || headSha === from.touchSha) return { counted: true, files: null };
-  return { counted: true, files: await readFiles({ number: pr, headSha }, reader) };
+  const known = headSha === from.touchSha || !from.wantFiles(observed.assignees);
+  const files = known ? null : await readFiles({ number: observed.issue, headSha }, reader);
+  return { counted: true, files };
 }
 
 /** 会話で進めた PR の今の姿を読む（1 回。Ready にしうる draft ならチェックとレビューも、Ready の後ならチェックも、AFK の間と順番を決める間はどれもチェックとレビューも、頭が替わっていれば変更ファイルも読む） */
@@ -545,7 +547,7 @@ export function readAttendedPull(
       };
     }
     const seen = await readReady(observed, { naming, from, reader, count });
-    const attendedTouch = await readAttendedTouch(data, { pr, naming, from }, reader);
+    const attendedTouch = await readAttendedTouch(data, { observed, naming, from }, reader);
     return { outcome: "ok", calls: count.calls, ...seen, attendedTouch };
   });
 }

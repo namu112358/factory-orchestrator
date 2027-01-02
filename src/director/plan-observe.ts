@@ -137,6 +137,10 @@ export class PlanObserve {
     const { pull } = observed;
     if (pull?.baseRef != null) this.pulls.noteBase(pull.number, pull.baseRef, readAsOf(started));
     noteAwaiting(this.host, issue, observed);
+    // 衝突したことの無い会話の PR は台帳に行を作らずに終わるが、順番を決めるときに、担当者がまだ離れているかを台帳で見る
+    if (pull?.attended !== undefined && tracksOrder(this.host, issue, observed.assignees)) {
+      this.noteOwner(issue, observed, started);
+    }
   }
 
   private isUnbound(number: number): boolean {
@@ -193,7 +197,7 @@ export class PlanObserve {
       wasReady: (sha) => this.pulls.wasReady(pr, sha),
       isWriter: (name) => host.isWriter(name),
       readsApproval: (assignees) => tracksOrder(host, pr, assignees),
-      wantFiles: this.engine.settings().overlapGate || tracksOrder(host, pr),
+      wantFiles: (on) => this.engine.settings().overlapGate || tracksOrder(host, pr, on),
       touchSha: this.pulls.touchSha(pr),
     });
     const pull = read.observed?.pull ?? null;
