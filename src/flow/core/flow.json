@@ -7,6 +7,12 @@
       "addedBy": ["human", "director"]
     },
     {
+      "name": "next:research",
+      "color": "bfdadc",
+      "description": "調べて答えを書くよう頼む（実装はしない。始まると、ほかの next:* と一緒に外れる）",
+      "addedBy": ["human"]
+    },
+    {
       "name": "next:implement",
       "color": "0e8a16",
       "description": "整っていて、AI に実装させてよい（閉じるまで残る）",
@@ -270,9 +276,9 @@
       "kind": null,
       "slack": "missing",
       "humanRelease": false,
-      "unlock": "合図がある（next:refine か next:implement）",
+      "unlock": "合図がある（next:refine・next:research・next:implement のどれか）",
       "cause": "着手した後で、続けるのに要る合図が足りなくなった（ふつうは人が next:implement を外したとき）",
-      "todo": "続けさせるなら next:refine か next:implement を付ける。人が進めるなら何もしない"
+      "todo": "続けさせるなら next:refine か next:implement を付ける（調べさせるなら next:research）。人が進めるなら何もしない"
     },
     {
       "id": "pr-missing",
@@ -360,7 +366,7 @@
     {
       "id": "missing",
       "text": "続けるのに要る合図（next:implement）が無い",
-      "action": "AI に続けさせるなら next:implement を付ける（整え直すなら next:refine）。人が進めるなら何もしない"
+      "action": "AI に続けさせるなら next:implement を付ける（整え直すなら next:refine、調べさせるなら next:research）。人が進めるなら何もしない"
     },
     {
       "id": "reopened",
@@ -452,7 +458,7 @@
       "kind": "exclude",
       "rank": null,
       "color": "d4c5f9",
-      "description": "調べるだけで、マージしない。合図があってもリファインメント・実装を起動しない"
+      "description": "調べるだけで、マージしない。合図があってもリファインメント・実装は起動せず、next:research なら調査だけ起動する"
     },
     {
       "name": "type:kaizen",

@@ -6,8 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { byCodeUnit } from "../../src/flow/core/order.ts";
 import { ASSESSED, Factory } from "./support/factory.ts";
-import { HOUR } from "./support/inputs.ts";
-import { GO, label, poke } from "./support/plan-flow.ts";
+import { HOUR, MIN, pullRequest } from "./support/inputs.ts";
+import { fires, GO, label, poke } from "./support/plan-flow.ts";
 import { clearRecords } from "./support/records.ts";
 
 beforeEach(async () => {
@@ -85,6 +85,37 @@ describe("閉じる言葉で Issue を指す人の PR（Issue #868）", () => {
     expect(f.fire.fired).toBe(1);
     expect((await view(f, ISSUE))?.linkedHold).toBeNull();
   });
+
+  it.each(["closed", "merged", "edited"] as const)(
+    "人の PR を待つ調査は、その PR の出来事（%s）で見直す",
+    async (kind) => {
+      const f = await Factory.create("live");
+      const pull = humanPull();
+      f.github.pulls.push(pull);
+      await label(f, ISSUE, ["next:research"]);
+      await f.settle();
+      expect((await view(f, ISSUE))?.linkedHold).toBe(900);
+      if (kind === "edited") pull.body = "作りました";
+      else pull.state = "closed";
+      const { event, payload } = pullRequest(
+        ISSUE,
+        900,
+        f.now,
+        kind === "merged" ? kind : "closed",
+      );
+      const head = { ...payload.pull_request.head, ref: pull.ref };
+      const pull_request = { ...payload.pull_request, state: pull.state, head };
+      const action = kind === "edited" ? kind : "closed";
+      await f.webhook({ event, payload: { ...payload, action, pull_request } });
+      // マージの直後は、GitHub がまだ Issue を閉じていないことがある
+      await f.settle(2);
+      expect(fires(f, ISSUE)).toHaveLength(kind === "merged" ? 0 : 1);
+      if (kind === "merged") f.github.close(ISSUE);
+      await f.advance(MIN);
+      await f.settle();
+      expect(fires(f, ISSUE)).toHaveLength(kind === "merged" ? 0 : 1);
+    },
+  );
 
   it("合図のある Issue だけ、開いた PR の一覧を読む", async () => {
     const f = await Factory.create("live");
