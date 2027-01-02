@@ -1,4 +1,4 @@
--- モデルごとに、自動の回が作った PR が、どれだけ通り、どれだけ突き返されたか（1 行 = リポジトリ・週・本体のモデル・手間の組）
+-- モデルごとに、自動の回が作った PR が、どれだけ通り、どれだけ突き返されたか（1 行 = リポジトリ・週・本体のモデル・コードを書いた役のモデル・手間の組）
 --
 -- 何が分かるか:
 --   どのモデルに任せてよいか。費用だけでなく、作業の通過率と、レビューの突き返し率で比べる。
@@ -14,6 +14,8 @@
 -- 読み方（week の新しい順。同じ週はリポジトリ・手間ごとに、PR の多い順）:
 --   week         PR を開いた週の始まり（月曜。UTC。'YYYY-MM-DD'）
 --   model        その PR を最初に積んだ回の、本体のモデル（費用がいちばん多いもの）。OTel の記録が無ければ NULL
+--   code_model   その PR を最初に積んだ回で、コードを書いた役のモデル。軽いモデルに任せた回（docs/jobs/delegate.md）ならそのモデル、
+--                役の記録があるのにコードを書く役が動いていない回なら main（本体が書いた）、役の記録が無い回なら NULL（分からない）
 --   effort       PR の終わり（開いていれば今）の時点の、Issue の手間のラベル。無ければ NULL
 --   prs = merged + closed + open
 --                PR の数と、マージした・マージせずに閉じた・まだ開いている内訳
@@ -38,7 +40,7 @@
 -- 前提:
 --   1. 入れるのは、回の付いた最初の版を積んだ回の仕事が implement か reassess の PR（queries/pull-kpi.sql の unattended と同じ）。人と進めた
 --      PR は、直しの回が後で積んでも入らない。版・依存の更新・マージの列の PR は除く。
---   2. 直しの回が別のモデルで動いても、その PR の数は、すべて最初に積んだ回のモデルに入る。
+--   2. 直しの回が別のモデルで動いても、その PR の数は、すべて最初に積んだ回のモデル（model も code_model も）に入る。
 --   3. 本体のモデルを選ぶとき、サブエージェント（属性の名前に agent_id がある）の費用は数えない。回との結び方は、ビュー run_costs の
 --      run_sessions と同じ。
 --   4. push の後の突き返しは、queries/pull-stages.sql の ci_stops・pullfrog_stops・sonar_stops と同じ数え方。チェックの名前は、このリポジトリの
@@ -48,6 +50,11 @@
 --   6. 費用は、queries/pull-ledger.sql の自動の回の分と同じ（Issue のすべての回を足し、同じ Issue からマージした PR で等分する。
 --      サブエージェントも入る）。人のセッションの費用は、結び付けに推定が入るので足さない。そのため、台帳の cost_from が both の PR では、
 --      台帳の cost_usd より小さい。マージせずに終わった Issue の費用は出ないので、失敗の多いモデルは安く見えることがある。
+--   7. コードを書く役は、種類の名前（factory-code）で見分ける。種類を general-purpose で呼んだ回は、ほかの頼みごとと見分けられず、任せて
+--      いても main に入る。
+--   8. 軽いモデルが途中で止まり、本体が引き取った PR も、code_model は軽いモデルになる。引き取ったかは、PR の本文の「実装:」の行で見る。
+--   9. 役の記録があるかは、役かコマンドの記録（local_activities）が 1 行でも回と結べることで見る。残らない場合は queries/cost-by-model.sql の
+--      前提にある。
 WITH
 span(ms) AS (VALUES (14 * 86400000)),
 now_(t) AS (SELECT CAST(strftime('%s', 'now') AS INTEGER) * 1000),
@@ -91,6 +98,19 @@ models AS (
   JOIN otel_costs AS e ON e.session_id = l.session_id
   WHERE e.name = 'claude_code.api_request' AND e.model IS NOT NULL AND e.of_subagent = 0
   GROUP BY t.repository, t.pr, e.model
+),
+-- 役の記録がある PR だけの行。コードを書く役が動いていれば、そのモデルを先にする
+writers AS (
+  SELECT t.repository, t.pr, CASE WHEN a.word = 'code' THEN e.model ELSE 'main' END AS code_model,
+    ROW_NUMBER() OVER (PARTITION BY t.repository, t.pr ORDER BY a.word = 'code' DESC, SUM(COALESCE(e.cost_usd, 0)) DESC, e.model) AS n
+  FROM target AS t
+  JOIN linked AS l ON l.repository = t.repository AND l.issue = t.run_issue AND l.run = t.run
+  JOIN otel_events AS e ON e.session_id = l.session_id
+  JOIN local_activities AS a ON a.repository = t.repository
+    AND a.kind = CASE e.name WHEN 'claude_code.api_request' THEN 'agent' ELSE 'bash' END
+    AND a.id = json_extract(e.attributes, CASE e.name WHEN 'claude_code.api_request' THEN '$.agent_id' ELSE '$.tool_use_id' END)
+  WHERE e.name IN ('claude_code.api_request', 'claude_code.tool_result')
+  GROUP BY t.repository, t.pr, a.word = 'code', e.model
 ),
 work AS (
   SELECT repository, pr, SUM(COALESCE(job = 'fix', 0)) AS fix_runs, MIN(claimed_at) AS claimed_at
@@ -136,7 +156,7 @@ after_merge AS (
   GROUP BY t.repository, t.pr
 ),
 facts AS (
-  SELECT t.repository, date(t.opened_at / 1000, 'unixepoch', 'weekday 0', '-6 days') AS week, m.model, t.effort, t.state,
+  SELECT t.repository, date(t.opened_at / 1000, 'unixepoch', 'weekday 0', '-6 days') AS week, m.model, b.code_model, t.effort, t.state,
     k.stopped, w.fix_runs, r.rounds, r.rejections, o.reverted, o.caused_fix,
     t.merged_at + span.ms <= now_.t AS settled, c.cost_usd, c.missing_runs,
     MAX(0, t.merged_at - w.claimed_at) / 60000.0 AS lead_minutes
@@ -145,6 +165,7 @@ facts AS (
   JOIN now_
   JOIN work AS w ON w.repository = t.repository AND w.pr = t.pr
   LEFT JOIN models AS m ON m.repository = t.repository AND m.pr = t.pr AND m.n = 1
+  LEFT JOIN writers AS b ON b.repository = t.repository AND b.pr = t.pr AND b.n = 1
   LEFT JOIN checks AS k ON k.repository = t.repository AND k.pr = t.pr
   LEFT JOIN prereviews AS r ON r.repository = t.repository AND r.pr = t.pr
   LEFT JOIN costs AS c ON c.repository = t.repository AND c.pr = t.pr
@@ -153,14 +174,14 @@ facts AS (
 -- 中央値のための順番。値の無い PR は後ろに置き、数に入れない
 ranked AS (
   SELECT *,
-    ROW_NUMBER() OVER (PARTITION BY repository, week, model, effort ORDER BY cost_usd IS NULL, cost_usd) AS cost_n,
-    COUNT(cost_usd) OVER (PARTITION BY repository, week, model, effort) AS cost_prs,
-    ROW_NUMBER() OVER (PARTITION BY repository, week, model, effort ORDER BY lead_minutes IS NULL, lead_minutes) AS lead_n,
-    COUNT(lead_minutes) OVER (PARTITION BY repository, week, model, effort) AS lead_prs
+    ROW_NUMBER() OVER (PARTITION BY repository, week, model, code_model, effort ORDER BY cost_usd IS NULL, cost_usd) AS cost_n,
+    COUNT(cost_usd) OVER (PARTITION BY repository, week, model, code_model, effort) AS cost_prs,
+    ROW_NUMBER() OVER (PARTITION BY repository, week, model, code_model, effort ORDER BY lead_minutes IS NULL, lead_minutes) AS lead_n,
+    COUNT(lead_minutes) OVER (PARTITION BY repository, week, model, code_model, effort) AS lead_prs
   FROM facts
 ),
 totals AS (
-  SELECT repository, week, model, effort,
+  SELECT repository, week, model, code_model, effort,
     COUNT(*) AS prs,
     SUM(state = 'merged') AS merged,
     SUM(state = 'closed') AS closed,
@@ -181,9 +202,9 @@ totals AS (
     AVG(CASE WHEN lead_n IN ((lead_prs + 1) / 2, (lead_prs + 2) / 2) THEN lead_minutes END) AS lead_minutes_median,
     MAX(lead_prs) AS lead_prs
   FROM ranked
-  GROUP BY repository, week, model, effort
+  GROUP BY repository, week, model, code_model, effort
 )
-SELECT repository, week, model, effort, prs, merged, closed, open,
+SELECT repository, week, model, code_model, effort, prs, merged, closed, open,
   first_pass, ended_checked, ROUND(100.0 * first_pass / NULLIF(ended_checked, 0), 1) AS first_pass_pct,
   prereview_rejections, prereview_rounds,
   ROUND(100.0 * prereview_rejections / NULLIF(prereview_rounds, 0), 1) AS prereview_rejected_pct,
@@ -192,4 +213,4 @@ SELECT repository, week, model, effort, prs, merged, closed, open,
   ROUND(cost_usd_median, 6) AS cost_usd_median, cost_prs, cost_partial_prs,
   ROUND(lead_minutes_median, 1) AS lead_minutes_median, lead_prs
 FROM totals
-ORDER BY week DESC, repository, effort, prs DESC, model
+ORDER BY week DESC, repository, effort, prs DESC, model, code_model

@@ -183,6 +183,7 @@ describe("queries/pull-quality-by-model.sql", () => {
       {
         ...group,
         model: BIG,
+        code_model: null,
         prs: 4,
         merged: 2,
         closed: 1,
@@ -209,6 +210,7 @@ describe("queries/pull-quality-by-model.sql", () => {
       {
         ...group,
         model: SMALL,
+        code_model: null,
         prs: 2,
         merged: 2,
         closed: 0,
@@ -344,6 +346,93 @@ describe("queries/pull-quality-by-model.sql: 入れる PR と、行の分け方"
       { week: recent, effort: "low", prs: 1, settled: 0 },
       { week: old, effort: "low", prs: 1, settled: 1, reverted: 0 },
     ]);
+  });
+});
+
+/** 役かコマンドの記録（local_activities）と、それを結ぶ OTel の行 */
+const activity = (
+  session: string,
+  kind: "agent" | "bash",
+  word: string,
+  [model, usd]: [string | null, number | null] = [null, null],
+) => {
+  const id = nextId();
+  return [
+    insert("local_activities", {
+      repository: REPO,
+      pr: 1,
+      clone: "c",
+      kind,
+      id,
+      word,
+      received_at: 1,
+    }),
+    insert("otel_events", {
+      repository: REPO,
+      id: nextId(),
+      received_at: 1,
+      session_id: session,
+      at: RECENT,
+      name: kind === "agent" ? "claude_code.api_request" : "claude_code.tool_result",
+      model,
+      cost_usd: usd,
+      resource: "{}",
+      resource_keys: "[]",
+      attributes: JSON.stringify(kind === "agent" ? { agent_id: id } : { tool_use_id: id }),
+      attribute_keys: kind === "agent" ? '["agent_id"]' : '["tool_use_id"]',
+    }),
+  ];
+};
+
+describe("queries/pull-quality-by-model.sql: コードを書いた役のモデル", () => {
+  const made = (pr: number) => [
+    pull(pr, { merged: RECENT + pr * MIN }),
+    ...claimed([pr, 1], "implement", [[BIG, pr]]),
+    revision(pr, pr, 1, 1),
+  ];
+
+  it("軽いモデルが書いた PR・本体が書いた PR・役の記録が無い PR を、別の行にする", async () => {
+    await env.DB.batch([
+      ...[1, 2, 3, 4, 5].flatMap(made),
+      // PR 1・2: コードを書く役が動いた。ほかの役の費用のほうが高くても、書いた役のモデルにする
+      ...activity("r1-1", "agent", "code", [SMALL, 0.1]),
+      ...activity("r1-1", "agent", "review", [BIG, 9]),
+      ...activity("r2-1", "agent", "code", [SMALL, 0.1]),
+      // PR 3: レビュー役だけ。PR 4: コマンドの記録だけ
+      ...activity("r3-1", "agent", "review", [BIG, 9]),
+      ...activity("r4-1", "bash", "test"),
+      // PR 5: 記録が無い
+    ]);
+    const rows = await quality();
+    expect(rows).toHaveLength(3);
+    expect(rows).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          model: BIG,
+          code_model: SMALL,
+          prs: 2,
+          lead_minutes_median: 1.5,
+        }),
+        expect.objectContaining({
+          model: BIG,
+          code_model: "main",
+          prs: 2,
+          lead_minutes_median: 3.5,
+        }),
+        expect.objectContaining({ model: BIG, code_model: null, prs: 1, lead_minutes_median: 5 }),
+      ]),
+    );
+  });
+
+  it("直しの回で動いた、コードを書く役は見ない", async () => {
+    await env.DB.batch([
+      ...made(1),
+      ...claimed([1, 2], "fix", [[BIG, 1]]),
+      revision(1, 1, 2, 2),
+      ...activity("r1-1", "bash", "test"),
+      ...activity("r1-2", "agent", "code", [SMALL, 1]),
+    ]);
+    expect(await quality()).toMatchObject([{ model: BIG, code_model: "main", prs: 1 }]);
   });
 });
 
