@@ -174,8 +174,11 @@ export function autoSkipOf(
   return idle && issue.open && issue.pull === null && noRunsYet(ledger) ? trust : null;
 }
 
+type LastRun = { job: Job; end: RunEnd | null; toResearch?: boolean };
+
 /** 合図が無いとき、最後の回から決まる次の仕事。人に渡して終えた回の後は、人が合図を付けるまで始めない */
-function afterLast({ job, end }: { job: Job; end: RunEnd | null }): NextWork | null {
+function afterLast({ job, end, toResearch }: LastRun): NextWork | null {
+  if (toResearch === true) return { phase: "research-wait", job: "research" };
   if (handedToHuman(end)) return { phase: "human-driven" };
   if (job === "research") return { phase: "research-wait", job };
   return job === "refine" && end !== "refined" ? { phase: "refine-wait", job } : null;
@@ -191,7 +194,7 @@ const SIGNAL_JOBS = ["research", "refine", "implement"] as const;
  */
 export function nextWork(
   f: LabelFlags,
-  last: { job: Job; end: RunEnd | null } | null,
+  last: LastRun | null,
   fresh: boolean,
   labels: readonly string[],
 ): NextWork | null {

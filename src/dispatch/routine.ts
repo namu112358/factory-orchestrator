@@ -44,7 +44,7 @@ const DONE_TOKEN_HEADER = "x-factory-done-token";
 
 // 見立てを求める前の手順書で動いている回も、答えを読んで足せるようにする
 const BAD_DONE =
-  "本文の形が合いません（refined・refined-interactive には risk・effort・priority のラベルの名前が要ります。priority は p1〜p3）";
+  "本文の形が合いません（refined・refined-interactive には risk・effort・priority のラベルの名前が要ります。priority は p1〜p3。research は refined-interactive だけに、true で付けます）";
 
 const BAD_BODY = Symbol("bad-body");
 export async function readJson(request: Request): Promise<unknown> {
@@ -94,6 +94,7 @@ async function claimUnlessPaused(
  * approval_kinds: 今の設定で持ち主の Approve を待つ区分。merge_mode では「レビューする対象」の段を見分けられないので、問いと解説を付けるかはこれで決める（docs/jobs/approve.md）。
  * explainer: `/done` の pull_request で explainer（図解の解説）を受けられる印。知らない版は、知らない項目の付いた `/done` を断るので、手順書はこれを見てから送る。
  * accepts_remaining: `/done` の remaining を受けられる印。残りの中身は、別の名前（remaining）で渡せるように空けてある。
+ * can_research: 整えの回が `/done` の research で調査に回せる印（段階が「広い」・書いた人を信頼できる・まだ自動で調査に回していない）。
  * pair: 2 体で実装してよいか。設定と仕事だけで決め、Issue のラベル（pair:*）は手順書が読む（docs/design/routines.md の「2 体で実装する設定」）。
  * pr_creator: app なら、Routine は PR を作らず、`/done` の pull_request で渡す（オーケストレーターの App が作る。src/dispatch/core/open-pull.ts）。
  */
@@ -185,6 +186,7 @@ function workOf(
     pr_creator: prCreator(env as Env & OpenPullEnv),
     explainer: true,
     accepts_remaining: true,
+    can_research: result.job === "refine" && result.canResearch === true,
     // draft でも直さないチェックは、Ready の判定と同じ一覧から渡す（docs/jobs/fix.md）
     tools: {
       ...claimTools(naming),
@@ -360,6 +362,7 @@ async function unanswered(
  * 400（回は終わらないので、足して呼び直せる）。確定した後に届いた見立ては、受けて捨てる。ほかの終わり方では読まない。
  * 任意の `pull_request`（`{ head, title, body, evidence?, explainer? }`。pr-created だけ）があれば、受ける前にオーケストレーターの App が PR を作る（openPullForDone）。
  * `researched` は、その回の答えのコメントが Issue にあるときだけ受ける（unanswered）。
+ * 任意の `research`（true。refined-interactive だけ）は、人に渡す代わりに調査に回す頼み。条件が外れていれば、人に渡す。
  * 任意の `split`（リファインメントの blocked だけ）は、大きい Issue を分ける案（splitForDone）。
  * 任意の `leftovers`（範囲の外にした仕事のうち、扱う Issue の無いもの）は、終わりを受けた後に Issue のコメントで人に知らせる（announceLeftovers）。
  * 任意の `remaining`（`{ criteria, next, files, human }`。pr-created・fixed だけ）は、分けた PR の残りとして台帳に置く。形が合わなければ、残りは無いものにする。

@@ -556,7 +556,8 @@ export class PlanEngine {
       outcome,
       assessment,
       remaining,
-    }: Pick<DoneInput, "issue" | "run" | "outcome" | "assessment" | "remaining">,
+      research,
+    }: Pick<DoneInput, "issue" | "run" | "outcome" | "assessment" | "remaining" | "research">,
     now: number,
   ): boolean {
     this.ensure(issue);
@@ -569,7 +570,7 @@ export class PlanEngine {
     }
     noteRemaining(this.sql, issue, outcome, remaining);
     settleAssessment(this.sql, issue, assessment, now);
-    handBack(this.sql, issue, run, outcome);
+    handBack(this.sql, issue, { run, outcome, research });
     this.signal(issue, `done:${outcome}`, true, now);
     return true;
   }
