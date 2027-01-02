@@ -8,7 +8,7 @@ import { afkByLogin, afkEndsAt, afkStartedAt } from "../../src/flow/core/afk.ts"
 import { MAX_EXPIRED } from "../../src/flow/core/rules.ts";
 import { awaitsOnlyApproval, maybeHeld } from "../../src/github/core/attended.ts";
 import { awaitsApprovalIn } from "../../src/github/core/draft-check.ts";
-import type { Observed, ObservedPull } from "../../src/github/core/observe.ts";
+import { type Observed, type ObservedPull, stillAwaits } from "../../src/github/core/observe.ts";
 import * as fix from "./support/plan-fixtures.ts";
 
 const { check, FAIL, HOUR, PASS, T0 } = fix;
@@ -133,6 +133,8 @@ describe("AFK の間に衝突した、会話で進めた PR", () => {
       author_association: "OWNER",
     };
     assert.equal(awaitsOnlyApproval(reads(ok, { reviews: [asked] }), head), false);
+    const given = { ...asked, state: "APPROVED" };
+    assert.equal(awaitsOnlyApproval(reads(ok, { reviews: [given] }), head), false);
   });
 });
 
@@ -182,6 +184,22 @@ describe("AFK の間に Approve を待っていた PR の印", () => {
 });
 
 describe("Approve を待つかを、この App の merge-approval から読む", () => {
+  it("書き込みの権限のある人の Approve が今も効いていれば、待っていない", () => {
+    const by = (state: string, login = "dev-a", association = "OWNER", type = "User") => ({
+      ...{ state, commit_id: "before-merge", submitted_at: null, user: { login, type } },
+      author_association: association,
+    });
+    const waits = (...reviews: unknown[]) =>
+      stillAwaits({ awaitsApproval: true, reviews, writers: new Set(["dev-w"]) });
+    assert.equal(waits(), true);
+    assert.equal(waits(by("APPROVED"), by("COMMENTED")), false);
+    assert.equal(waits(by("APPROVED", "Dev-W", "NONE")), false);
+    assert.equal(waits(by("APPROVED", "dev-x", "NONE")), true, "権限が無い");
+    assert.equal(waits(by("APPROVED", "helper[bot]", "MEMBER", "Bot")), true);
+    assert.equal(waits(by("DISMISSED")), true, "外された");
+    assert.equal(waits(by("APPROVED"), by("CHANGES_REQUESTED")), true, "後で変更を求めた");
+  });
+
   const answer = (conclusion: string, over: Record<string, unknown> = {}) => ({
     name: "merge-approval",
     status: "completed",

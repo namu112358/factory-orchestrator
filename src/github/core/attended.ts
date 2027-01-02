@@ -22,6 +22,7 @@ import {
   readChangesRequested,
   readChecks,
   readMergeable,
+  stillAwaits,
 } from "./observe.ts";
 import { nested, present, type Pull, pullShape, read, rows, text } from "./schema.ts";
 
@@ -176,7 +177,7 @@ export function awaitsOnlyApproval(
   pull: Pick<ObservedPull, "headSha" | "draft">,
   naming: Naming = DEFAULT_NAMING,
 ): boolean {
-  if (reads.awaitsApproval !== true) return false;
+  if (!stillAwaits(reads)) return false;
   const { green, ci } = verdictOf(reads, pull, naming);
   return green && ci.unread !== true;
 }

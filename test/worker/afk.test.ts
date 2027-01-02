@@ -7,7 +7,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { Director } from "../../src/director/director.ts";
 import { testAppPem } from "./support/app-key.ts";
-import { awaitMarkOf, deliver } from "./support/attended.ts";
+import { awaitMarkOf, deliver, ownerApproves } from "./support/attended.ts";
 import { Factory } from "./support/factory.ts";
 import { HOUR, MIN } from "./support/inputs.ts";
 import { approvable, checks, fires, GO, label, PR, pullOf, SHA } from "./support/plan-flow.ts";
@@ -57,7 +57,10 @@ function answer(f: Factory, conclusion: string, app = APP): void {
   f.github.checks.get(SHA(HELD))!.push(named);
 }
 
-const approved = (f: Factory) => {
+const approved = (f: Factory) => ownerApproves(f, pullOf(f, HELD)!);
+
+/** 区分が軽く書き替わるなどして、Approve が要らなくなった */
+const waived = (f: Factory) => {
   answer(f, "success");
   return runInDurableObject(f.stub, (d: Director) => d.draftCheck({ approved: PR(HELD) }));
 };
@@ -197,9 +200,9 @@ describe("AFK の間に、土台と衝突した PR", () => {
     }
   });
 
-  it("置いている間に Approve されるか、担当者が替わると、突き合わせを待たずに直す", async () => {
+  it("置いている間に Approve されるか、要らなくなるか、担当者が替わると、突き合わせを待たずに直す", async () => {
     const handed = (f: Factory) => assigned(f, HELD, ["dev-b"]);
-    for (const change of [approved, handed]) {
+    for (const change of [approved, waived, handed]) {
       await env.DB.exec("DELETE FROM afk");
       const f = await Factory.create("live");
       await leave("dev-a", f.now);
@@ -256,6 +259,11 @@ describe("AFK の間に Approve を待っていた PR の印", () => {
     await f.advance(MIN);
     await begin(f, ISSUE, ["dev-b"]);
     expect(await started(), "同じ AFK では積み直さない").toBe(1);
+
+    await f.advance(MIN);
+    await leave("dev-z", f.now);
+    await begin(f, ISSUE, ["dev-b"]);
+    expect(await started(), "担当でない人が離れた").toBe(1);
   });
 
   it("担当者が残っている PR は、始まりで見直さない", async () => {
@@ -281,12 +289,12 @@ describe("AFK の間に Approve を待っていた PR の印", () => {
     expect(await markOf(f), "次の AFK").toBe(since);
   });
 
-  it("同じ AFK の間に、落ちるか Approve されたら、突き合わせを待たずに外す", async () => {
+  it("同じ AFK の間に、落ちるか、Approve されるか、要らなくなったら、突き合わせを待たずに外す", async () => {
     const broken = async (f: Factory) => {
       checks(f, SHA(HELD), "failure");
       await review(f);
     };
-    for (const change of [broken, approved]) {
+    for (const change of [broken, approved, waived]) {
       await env.DB.exec("DELETE FROM afk");
       const f = await waiting();
       expect(await away(f)).toBe(await markOf(f));

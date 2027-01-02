@@ -19,7 +19,7 @@ import {
 import type { PrFact } from "../../src/github/core/pulls.ts";
 import { forgetReadTokens } from "../../src/github/read-token.ts";
 import { testAppPem } from "./support/app-key.ts";
-import { awaitMarkOf, deliver, opened, REF } from "./support/attended.ts";
+import { awaitMarkOf, deliver, opened, ownerApproves, REF } from "./support/attended.ts";
 import { Factory } from "./support/factory.ts";
 import { FAKE_REPOSITORY, type FakePull } from "./support/fake-github.ts";
 import { approvable, checks, fires, poke, SHA, start } from "./support/plan-flow.ts";
@@ -287,8 +287,8 @@ describe("担当者が離れている間（AFK）に、会話で進めた PR が
     return f.stub.receive({ deliveryId: crypto.randomUUID(), issue: 0, event: null, pull });
   };
 
-  it("置いている間に Approve されるか、ほかも落ちるか、担当者が替わると、突き合わせを待たずに直す", async () => {
-    const approved = async (f: Factory, pull: FakePull) => {
+  it("置いている間に Approve されるか、要らなくなるか、ほかも落ちるか、担当者が替わると、突き合わせを待たずに直す", async () => {
+    const waived = async (f: Factory, pull: FakePull) => {
       checks(f, pull.sha, "success");
       answer(f, pull, "success");
       await runInDurableObject(f.stub, (d: Director) => d.draftCheck({ approved: pull.number }));
@@ -311,7 +311,7 @@ describe("担当者が離れている間（AFK）に、会話で進めた PR が
       const state = "changes_requested";
       await tell(f, pull, { kind: "review", ...read, state, parsed: null, submittedAt: f.now });
     };
-    for (const change of [approved, handed, broken, asked]) {
+    for (const change of [ownerApproves, waived, handed, broken, asked]) {
       const { f, pull } = await held(7504);
       await baseMoves(f);
       expect(fires(f, 7504), change.name).toHaveLength(0);

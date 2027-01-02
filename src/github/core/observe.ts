@@ -86,7 +86,7 @@ type FieldValues = Readonly<Record<string, string | number | null>>;
  * ready: Ready にしてよい draft（検査とレビューが通り、門のチェックが欠けていない。読まなければ無い）。会話で進めた PR の
  * gateMissing は、検査とレビューが通ったときだけ入れる。unfinished: 検査かレビューが付かない・終わらないので Ready にできない
  * （Ready の後は、落ちたものも含めて通っていないチェックが残った。列に入っている間は立てず、ready だけを false にする）。
- * awaitsApproval: 持ち主の Approve を待つ PR（draft-check.ts の awaitsApprovalIn）。会話で進めた PR では、AFK の間に
+ * awaitsApproval: 持ち主の Approve を待つ PR（stillAwaits）。会話で進めた PR では、AFK の間に
  * 衝突し、検査とレビューが通ったと確かめたときだけ入れる（attended.ts の awaitsOnlyApproval）
  */
 export type ObservedPull = {
@@ -493,6 +493,34 @@ export function readChangesRequested(
   return times.length === 0 ? null : Math.max(...times);
 }
 
+const OPINIONS: ReadonlySet<string | null> = new Set([
+  "APPROVED",
+  "CHANGES_REQUESTED",
+  "DISMISSED",
+]);
+
+/**
+ * 持ち主の Approve をまだ待っているか。merge-approval は Approve されても neutral のままなので、書き込みの権限のある人の、今も効く
+ * Approve（人ごとに、いちばん後の答え）があれば待っていない。土台を取り込んだだけなら Approve は残り、中身が変われば外される
+ * （src/dispatch/approval-recall.ts）ので、どの commit への答えかは見ない
+ */
+export function stillAwaits({
+  awaitsApproval,
+  reviews,
+  writers,
+}: Pick<Reads, "awaitsApproval" | "reviews" | "writers">): boolean {
+  if (awaitsApproval !== true) return false;
+  const given = (read(rows(reviewShape), reviews) ?? [])
+    .filter(present)
+    .filter((r) => r.user.type === "User" && OPINIONS.has(r.state));
+  const last = new Map(given.map((r) => [(r.user.login ?? "").toLowerCase(), r]));
+  return ![...last].some(
+    ([login, r]) =>
+      r.state === "APPROVED" &&
+      (countedAssociation(r.author_association) || writers?.has(login) === true),
+  );
+}
+
 /**
  * 書き込みの権限を聞く人（小文字のログイン名）を集める。聞いて権限があると分かった人を Reads.writers で渡すと、
  * readChangesRequested が数える
@@ -630,7 +658,7 @@ function checksOf(
 ): Omit<ReturnType<typeof readChecks>, "unfinished"> & Pick<ObservedPull, "awaitsApproval"> {
   if (reads.checks !== undefined) {
     const { unfinished: _, ...checks } = readChecks(reads.checks, naming, reads.knownGates, draft);
-    return reads.awaitsApproval === true ? { ...checks, awaitsApproval: true } : checks;
+    return stillAwaits(reads) ? { ...checks, awaitsApproval: true } : checks;
   }
   const none: Check = { state: "none", completedAt: null };
   return {

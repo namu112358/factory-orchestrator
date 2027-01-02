@@ -24,6 +24,10 @@ export const conflictHold = (pull: ObservedPull | null, afk: AfkNow | null | und
     ? { phase: "approve-wait" as const, nextAt: afk.until }
     : null;
 
+/** 会話で進めた PR は、衝突していないか、読めなかったときは、Approve を待つかが入らない */
+const unread = (pull: ObservedPull): boolean =>
+  pull.attended !== undefined && pull.awaitsApproval === undefined;
+
 /**
  * 見直した PR に残す印（AFK の間に Approve を待っていれば、その AFK の始まり）。mark は今の印、since は効いている AFK の始まり。
  * 前の AFK の印と、AFK が終わった後の印は、マージされるか、閉じるか、人が引き取るまで替えない（次の AFK の間の様子で外すと、
@@ -35,9 +39,7 @@ export function awaitMark(
   since: number | null,
 ): number | null {
   if (pull.state !== "open" || labels.includes(LABELS.human)) return null;
-  const earlier = mark !== null && mark !== since;
-  // 会話で進めた PR は、衝突していないか、読めなかったときは、Approve を待つかが入らない
-  const unread = pull.attended !== undefined && pull.awaitsApproval === undefined;
-  if (since === null || earlier || unread) return mark;
+  if (mark !== null && mark !== since) return mark;
+  if (since === null || unread(pull)) return mark;
   return awaitsOwner(pull) ? since : null;
 }

@@ -461,14 +461,14 @@ CodeQL の既定の設定は、PR を開いた push で解析が始まらない�
 
 AFK の効く Issue の PR が土台と衝突しても、次を全部満たせば、直しを起動せず、Approve 待ちのまま置きます（`src/director/core/conflict-hold.ts`）。人が見ない間にマージのたびに同じ PR を直し直すのを避けるためです。
 
-- **Approve を待っている**: 頭の commit の `merge-approval` が `neutral` で、この App が書いたもの。無い・読めないときは直します。同じ名前のチェックは、ほかの App も付けられるためです。番人のパス（`CODEOWNERS`）だけを理由に Approve を待つ PR は、`merge-approval` が `success` なので、対象外です（今までどおり直す）。
+- **Approve を待っている**: 頭の commit の `merge-approval` が `neutral` で、この App が書いたもの。無い・読めないときは直します。同じ名前のチェックは、ほかの App も付けられるためです。番人のパス（`CODEOWNERS`）だけを理由に Approve を待つ PR は、`merge-approval` が `success` なので、対象外です（今までどおり直す）。`merge-approval` は Approve されても `neutral` のままなので、書き込みの権限のある人の Approve が今も効いていれば、待っていないと読みます（`src/github/core/observe.ts` の `stillAwaits`）。
 - **衝突のほかは合格**: 検査とレビューが通っている。衝突した PR では CI が起動しないので、見ないと、検査していない PR が Approve 待ちに入り、重なりでも固まった相手と数えられるためです。
 
 置き方と、やめるとき:
 
 - 直しの起動を抑えるだけにしません。レビュー待ちに落ち、期限切れの起こし直しと人待ちが起きるためです。衝突の直しが期限切れで終わっていても、出し直しません。
 - draft の PR は、衝突が解けるまで Ready にしません。マージできない PR が、見てよいものとして人に届くためです。
-- 見直すのは、AFK の終わりの予定の時刻・`merge-approval` が通ったとき・担当者が替わったときです。毎時の突き合わせを待たせないためです。
+- 見直すのは、AFK の終わりの予定の時刻・Approve されたとき・`merge-approval` が通ったとき・担当者が替わったときです。毎時の突き合わせを待たせないためです。
 
 会話で進めた PR（Issue #1267）も、PR の担当者で決めて、同じ条件で置きます。違うのは次のとおりです。
 
