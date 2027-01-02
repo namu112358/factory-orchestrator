@@ -1,5 +1,4 @@
 import { hourOf } from "../d1/core/d1-pace.ts";
-import type { Protection } from "../dispatch/core/protected-paths.ts";
 import type { AutoLine } from "../flow/core/flow.ts";
 import type { Remaining } from "../flow/core/remaining.ts";
 import type { SplitOrigin } from "../flow/core/split.ts";
@@ -7,7 +6,7 @@ import type { DoneOutcome, Job, RefineLane, RunEnd, Turn, WaitReason } from "../
 import type { PullLedger } from "../github/pull-ledger.ts";
 import { autoPickDay } from "./core/auto-pick.ts";
 import type { HandedBack } from "./core/label-of.ts";
-import { attendedCounts, settledTouch } from "./core/overlap.ts";
+import { attendedCounts, type easingFor, type LiveTouch, settledTouch } from "./core/overlap.ts";
 import { startOf } from "./core/plan-ledger.ts";
 import type { Ledger, RunRow, WaitRow } from "./core/plan.ts";
 import { UNDERWAY_SQL } from "./core/remake.ts";
@@ -85,6 +84,7 @@ type RunTableRow = {
   body_only: number | null;
   conflict_only: number | null;
   passed_since: number | null;
+  recalled: number | null;
   findings: string | null;
 } & StackColumns;
 
@@ -276,6 +276,11 @@ export function issueRow(sql: PlanSql, issue: number): IssueRow | null {
   );
 }
 
+/** 取った見直しの待ちを消す。見直しの間に合図が届いた行は残す */
+export function dropTaken(sql: PlanSql, issue: number): void {
+  sql.exec("DELETE FROM plan_pending WHERE issue = ? AND taken = 1", issue);
+}
+
 /** 開いた PR のある Issue（前の見直しでレビュー待ち・Approve 待ち） */
 export function issuesWithPull(sql: PlanSql): number[] {
   return sql
@@ -377,19 +382,16 @@ export function parseList<T extends string | number>(raw: string | null): T[] | 
   }
 }
 
-/** 触るファイルの重なりを数える台帳と、数える時刻。relaxed: 待っている Issue ごとの、core/overlap.ts の relaxedFor */
+/** 触るファイルの重なりを数える台帳と、数える時刻。easing: 待っている Issue ごとの、core/overlap.ts の easingFor */
 export type TouchLedgers = {
   sql: PlanSql;
   pulls: PullLedger;
   now: number;
-  relaxed: (waiting: number) => Protection | null;
+  easing: (waiting: number) => ReturnType<typeof easingFor>;
 };
 
-/** 動いている Issue（除く Issue のほか）と、開いている会話の PR の触るファイル（core/overlap.ts）。会話の PR は、Approve 待ちかが台帳で分からない */
-export function liveTouches(
-  { sql, pulls, now }: TouchLedgers,
-  except: number,
-): { issue: number; files: string[]; settled: boolean }[] {
+/** 動いている Issue（除く Issue のほか）と、開いている会話の PR の触るファイル（core/overlap.ts） */
+export function liveTouches({ sql, pulls, now }: TouchLedgers, except: number): LiveTouch[] {
   const issues = sql
     .exec<{ issue: number; touch: string; phase: string | null; touch_full: number | null }>(
       "SELECT issue, touch, phase, touch_full FROM plan_issues WHERE touch_live = 1 AND touch IS NOT NULL AND issue != ?",
@@ -399,10 +401,10 @@ export function liveTouches(
   const attended = pulls.openTouches().filter((p) => attendedCounts(p, now));
   return [
     ...issues.map((r) => ({ ...r, settled: settledTouch(r.phase, r.touch_full === 1) })),
-    ...attended.map((p) => ({ issue: p.pr, touch: p.touch, settled: false })),
-  ].flatMap(({ issue, touch, settled }) => {
+    ...attended.map((p) => ({ issue: p.pr, touch: p.touch, attended: p.reach })),
+  ].flatMap(({ issue, touch, ...kind }) => {
     const files = parseList<string>(touch);
-    return files === null ? [] : [{ issue, files, settled }];
+    return files === null ? [] : [{ issue, files, ...kind }];
   });
 }
 
@@ -433,6 +435,7 @@ export function loadLedger(sql: PlanSql, issue: number): Ledger {
       bodyOnly: r.body_only === 1,
       ...(r.conflict_only === null ? {} : { conflictOnly: r.conflict_only === 1 }),
       ...(r.passed_since === 1 ? { passedSince: true } : {}),
+      ...(r.recalled === 1 ? { recalled: true } : {}),
       ...findingsOf(r.findings),
       ...stackOf(r),
     }));
@@ -487,6 +490,8 @@ function saveWaits(sql: PlanSql, { issue, waits }: Ledger): void {
 const savedFindings = ({ findings }: RunRow): string | null =>
   findings === undefined ? null : JSON.stringify(findings);
 
+const flagOf = (on: boolean | undefined): number | null => (on === true ? 1 : null);
+
 /** 行は小さいので、差分を取らずに Issue の分を全部入れ直す */
 export function saveLedger(sql: PlanSql, ledger: Ledger): void {
   const issue = ledger.issue;
@@ -496,9 +501,9 @@ export function saveLedger(sql: PlanSql, ledger: Ledger): void {
   for (const r of ledger.runs) {
     sql.exec(
       `INSERT INTO plan_runs (issue, run, job, owner, pr, sha, requested_at, fired_at, claimed_at,
-         alive_at, end, ended_at, made_pr, body_only, conflict_only, passed_since, findings,
+         alive_at, end, ended_at, made_pr, body_only, conflict_only, passed_since, recalled, findings,
          below_issue, below_pr, below_branch, stack_linked)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       issue,
       r.run,
       r.job,
@@ -512,9 +517,10 @@ export function saveLedger(sql: PlanSql, ledger: Ledger): void {
       r.end,
       r.endedAt,
       r.madePr,
-      r.bodyOnly === true ? 1 : null,
+      flagOf(r.bodyOnly),
       r.conflictOnly === undefined ? null : Number(r.conflictOnly),
-      r.passedSince === true ? 1 : null,
+      flagOf(r.passedSince),
+      flagOf(r.recalled),
       savedFindings(r),
       ...stackValues(r),
     );

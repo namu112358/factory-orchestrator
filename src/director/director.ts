@@ -49,7 +49,7 @@ import { sendNotices } from "../slack/slack.ts";
 import { AxiomCountStore } from "../telemetry/axiom-counts.ts";
 import type { AxiomCounts } from "../telemetry/core/axiom.ts";
 import { prepareTelemetry, recordCoverage, reportCaughtError } from "../telemetry/coverage.ts";
-import { AfkStore } from "./afk-store.ts";
+import { AfkStore, afkViews } from "./afk-store.ts";
 import { CheckRetries } from "./check-retries.ts";
 import {
   isShadow,
@@ -138,7 +138,7 @@ export class Director extends DurableObject<Env> {
       nextLabelSeq: (issue) => this.labels.nextLabelSeq(issue),
       owners: () => this.owners,
       fireHold: (issue, work, now) => this.fires.fireHold(issue, work, now),
-      afk: (issue, now, assignees) => this.afk.now(issue, now, assignees),
+      ...afkViews(this.afk),
       pulls: () => this.pulls,
       remakes: () => this.remakes,
       runFloor: (issue) => this.scope.floors.floor(this.sql, issue),
@@ -175,7 +175,7 @@ export class Director extends DurableObject<Env> {
     this.outbox = Director.outboxOf(this);
     this.axiom = new AxiomCountStore(this.meter.sql);
     this.permissions = new ReviewerPermissions(this.meter.sql);
-    this.remakes = new RemakeStore(this.meter.sql, this.planner);
+    this.remakes = new RemakeStore(this.meter.sql, this.planner, this.planner.recall);
     initDirectorSchema(this.sql);
     this.planner.init();
     // 作り直された後の最初の呼び出し（アラームを含む）の前に、見直しの待ちに合うアラームを掛け直す

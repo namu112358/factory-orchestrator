@@ -22,8 +22,11 @@ export const quietAtOf = (seenAt: number, activeAt: number | null): number =>
   Math.max(seenAt, activeAt ?? 0) + ATTENDED_QUIET_MS;
 
 /** 開いた PR を今の PR として進めるか。会話で進めた PR は、実装の回が無くても、衝突だけを直す */
-export const drivenByAi = (runs: readonly { job: Job }[], pull: ObservedPull | null): boolean =>
-  pull?.attended !== undefined || runs.some((r) => r.job === "implement");
+export const drivenByAi = (
+  runs: readonly { job: Job; recalled?: boolean }[],
+  pull: ObservedPull | null,
+): boolean =>
+  pull?.attended !== undefined || runs.some((r) => r.job === "implement" && r.recalled !== true);
 
 /** 会話で進めた PR が、直しを受け持てない形に替わったときも、人が引き取ったのと同じに回を止める */
 export const handsOff = (f: LabelFlags, pull: ObservedPull | null): boolean =>

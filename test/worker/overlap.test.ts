@@ -702,6 +702,141 @@ describe("待つ側の人が AFK なら、Approve 待ちの相手を待たない
   });
 });
 
+describe("待つ側の人が AFK なら、変更ファイルを全部読めた会話の PR を待たない", () => {
+  const many = changed("src/a.ts", ...Array.from({ length: 99 }, (_, i) => `src/many/${i}.ts`));
+
+  async function awayScene(over: Record<string, string> = {}): Promise<Factory> {
+    const f = await Factory.create("live");
+    f.extraVars = afkVars(over);
+    await leave(AWAY, f.now);
+    return f;
+  }
+
+  it.each(["high-risk", "irreversible"])(
+    "AFK の人の Issue だけが起動し、ほかの人の Issue は待つ（%s）。変更ファイルは 1 回しか読まない",
+    async (mode) => {
+      const f = await awayScene({ MERGE_MODE: mode });
+      f.github.files.set(7251, changed("src/a.ts", "src/b.ts"));
+      await opened(f, 7251);
+      await f.settle();
+      await wantsFor(f, 9831, [AWAY]);
+      await wantsFor(f, 9832, [HERE], "src/b.ts");
+      expect(started(f, 9831, 9832)).toEqual([1, 0]);
+      expect([await heldBy(f, 9831), await heldBy(f, 9832)]).toEqual([null, [7251]]);
+      expect(filesReads(f, 7251)).toBe(1);
+    },
+  );
+
+  it("PROTECTED_PATHS のファイルで重なれば、AFK でも待つ", async () => {
+    const f = await awayScene({ PROTECTED_PATHS: "src/a.ts" });
+    await talk(f, 7253);
+    await wantsFor(f, 9834, [AWAY]);
+    expect(await heldBy(f, 9834)).toEqual([7253]);
+  });
+
+  it("読めていた会話の PR が次の頭で読めなくなると、ほかの人の待ちだけが解ける。読み直さない", async () => {
+    const f = await awayScene({ PROTECTED_PATHS: "src/a.ts" });
+    f.github.files.set(7254, changed("src/a.ts", "src/b.ts"));
+    const pull = await opened(f, 7254);
+    await f.settle();
+    await wantsFor(f, 9835, [HERE], "src/b.ts");
+    await wantsFor(f, 9836, [AWAY]);
+    expect([await heldBy(f, 9835), await heldBy(f, 9836)]).toEqual([[7254], [7254]]);
+    f.github.filesStatus.set(7254, 500);
+    await push(f, pull, { sha: SHA(72_540) });
+    await hourly(f);
+    expect(started(f, 9835, 9836)).toEqual([1, 0]);
+    expect(await heldBy(f, 9836)).toEqual([7254]);
+    expect(filesReads(f, 7254)).toBe(2);
+  });
+
+  it.each<[string, (f: Factory, pull: FakePull) => Promise<unknown>]>([
+    [
+      "閉じる",
+      async (f, pull) => {
+        pull.state = "closed";
+        await deliver(f, pull, "closed");
+        await f.settle();
+      },
+    ],
+    [
+      "閉じた出来事を取りこぼして毎時の見直しで気付く",
+      async (f, pull) => {
+        pull.state = "closed";
+        await hourly(f);
+      },
+    ],
+    [
+      "次の頭で読めて重ならなくなる",
+      async (f, pull) => {
+        f.github.files.set(pull.number, changed("src/b.ts"));
+        await push(f, pull, { sha: SHA(72_562) });
+      },
+    ],
+    ["次の頭で全部読める", (f, pull) => push(f, pull, { sha: SHA(72_563) })],
+    [
+      "数える期限が過ぎる",
+      async (f) => {
+        await f.advance(ATTENDED_HEAD_MS + 60_000);
+        await f.settle();
+      },
+    ],
+  ])("読めなかった会話の PR が、%sと、AFK の人の待ちも解ける", async (_, free) => {
+    const f = await awayScene();
+    const pull = await talk(f, 7256);
+    f.github.filesStatus.set(7256, 500);
+    await push(f, pull, { sha: SHA(72_560) });
+    f.github.filesStatus.clear();
+    await wantsFor(f, 9837, [AWAY]);
+    expect(await heldBy(f, 9837)).toEqual([7256]);
+    await free(f, pull);
+    expect(started(f, 9837)).toEqual([1]);
+    expect(await heldBy(f, 9837)).toBeNull();
+  });
+
+  it("一度も読めていない会話の PR では、AFK の人の Issue も待たない", async () => {
+    const f = await awayScene();
+    f.github.filesStatus.set(7257, 500);
+    await talk(f, 7257);
+    await wantsFor(f, 9838, [AWAY]);
+    expect(started(f, 9838)).toEqual([1]);
+  });
+
+  it.each([
+    ["列を足す前に読んだ行", "NULL"],
+    ["列を知らない版が、次の頭を読んだ行", "'older-head'"],
+  ])(
+    "全部読めたかが分からない行（%s）は AFK の人の Issue を待たせ、次の頭で一覧が同じまま全部読めると解ける",
+    async (_, full) => {
+      const f = await awayScene();
+      const pull = await talk(f, 7258);
+      await runInDurableObject(f.stub, (_d, { storage }) => {
+        storage.sql.exec(`UPDATE pulls SET touch_full_sha = ${full} WHERE pr = 7258`);
+      });
+      await wantsFor(f, 9839, [AWAY]);
+      expect(started(f, 9839)).toEqual([0]);
+      expect(await heldBy(f, 9839)).toEqual([7258]);
+      await push(f, pull, { sha: SHA(72_580) });
+      expect(started(f, 9839)).toEqual([1]);
+    },
+  );
+
+  it("枠を待つ間に会話の PR の変更ファイルが 100 件に届いたら、AFK の人の待ちは、枠が空いても待つ", async () => {
+    const f = await awayScene({ WIP_LIMIT_PER_OWNER: "1" });
+    const pull = await talk(f, 7259);
+    await wantsFor(f, 9840, [AWAY], "src/z.ts");
+    await wantsFor(f, 9841, [AWAY]);
+    expect(await f.planOf(9841)).toMatchObject({ turn: "waiting", overlapWith: null });
+    f.github.files.set(7259, many);
+    await push(f, pull, { sha: SHA(72_590) });
+    f.extraVars = afkVars({ WIP_LIMIT_PER_OWNER: "2" });
+    await poke(f, 9840);
+    await f.settle();
+    expect(started(f, 9840, 9841)).toEqual([1, 0]);
+    expect(await heldBy(f, 9841)).toEqual([7259]);
+  });
+});
+
 describe("AFK の人の待ちを、アラームの外で判定し直すとき", () => {
   /** AFK の人の枠が埋まり、Approve 待ちの相手（rivalIssue）と重なる 9822 が枠を待っている */
   async function queued(rivalIssue: number): Promise<Factory> {
