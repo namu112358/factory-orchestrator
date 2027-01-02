@@ -136,6 +136,9 @@ const simple = (sql: string): Simple => {
 
 const DROP_TABLE = /^DROP TABLE (\w+) $/iu;
 const RENAME_TABLE = /^ALTER TABLE (\w+) RENAME TO (\w+) $/iu;
+const CREATE_TABLE = /^CREATE TABLE (\w+) /iu;
+const CREATE_TRIGGER = /^CREATE TRIGGER (\w+) .*?\bON (\w+) .*\bEND $/iu;
+const INSERT = /^INSERT (?:OR (?:IGNORE|ABORT|FAIL|ROLLBACK) )?INTO (\w+) /iu;
 type Form = readonly [RegExp, (a: string, b: string) => string];
 
 const LOSING: readonly Form[] = [
@@ -152,14 +155,11 @@ const LOSING: readonly Form[] = [
 
 /** 消えないと分かる形だけを並べる。危ない語を探す形にすると、想定外の文が「消えるデータは無い」に入る */
 const KEEPING: readonly Form[] = [
-  [/^INSERT (?:OR (?:IGNORE|ABORT|FAIL|ROLLBACK) )?INTO (\w+) /iu, (t) => `表 ${t} に行を入れる`],
-  [/^CREATE TABLE (\w+) /iu, (t) => `表 ${t} を作る`],
+  [INSERT, (t) => `表 ${t} に行を入れる`],
+  [CREATE_TABLE, (t) => `表 ${t} を作る`],
   [/^CREATE (?:UNIQUE )?INDEX (\w+) ON (\w+) /iu, (i, t) => `表 ${t} に索引 ${i} を作る`],
   [/^CREATE VIEW (\w+) /iu, (v) => `ビュー ${v} を作る`],
-  [
-    /^CREATE TRIGGER (\w+) .*?\bON (\w+) .*\bEND $/iu,
-    (g, t) => `トリガー ${g} を作る（当てた後の、表 ${t} への書き込みで動く）`,
-  ],
+  [CREATE_TRIGGER, (g, t) => `トリガー ${g} を作る（当てた後の、表 ${t} への書き込みで動く）`],
   [/^ALTER TABLE (\w+) ADD COLUMN (\w+) /iu, (t, c) => `表 ${t} に列 ${c} を足す`],
   [RENAME_TABLE, (t, to) => `表 ${t} の名前を ${to} に変える`],
   [
@@ -181,28 +181,50 @@ const whatIn = (forms: readonly Form[], { text, named }: Simple): string | undef
   return undefined;
 };
 
-/** 消した表の名前に、後で別の表の名前を変えているか。SQLite の名前は、大文字と小文字を区別しない */
-const rebuilt = (dropped: string, later: readonly Simple[]): boolean =>
-  later.some(({ text, named }) => {
-    const to = RENAME_TABLE.exec(text)?.[2];
-    return to !== undefined && named(to).toLowerCase() === dropped.toLowerCase();
-  });
+/** 文の中の名前が、その表か。SQLite の名前は、大文字と小文字を区別しない */
+const isTable = (table: string, word: string | undefined, { named }: Simple): boolean =>
+  word !== undefined && named(word).toLowerCase() === table.toLowerCase();
 
-const changeOf = (read: Simple, later: readonly Simple[]): Change => {
+/** 消した表の名前に、後で別の表の名前を変えているか */
+const rebuilt = (dropped: string, later: readonly Simple[]): boolean =>
+  later.some((s) => isTable(dropped, RENAME_TABLE.exec(s.text)?.[2], s));
+
+/**
+ * 前の文で作った、行を入れても今あるデータに響かない表か。IF NOT EXISTS は前からある表のことがあり、
+ * 名前を変えて来た表とトリガーを付けた表は、行を入れたときに何が起きるかを言い切れない
+ */
+const fresh = (table: string, earlier: readonly Simple[]): boolean => {
+  const created = earlier.some(
+    (s) => isTable(table, CREATE_TABLE.exec(s.text)?.[1], s) && !/\bIF\s+NOT\b/iu.test(s.sql),
+  );
+  const unsure = earlier.some((s) =>
+    [RENAME_TABLE, CREATE_TRIGGER].some((form) => isTable(table, form.exec(s.text)?.[2], s)),
+  );
+  return created && !unsure;
+};
+
+const unsureInsert = (read: Simple, earlier: readonly Simple[]): string | undefined => {
+  const word = INSERT.exec(read.text)?.[1];
+  if (word === undefined || fresh(read.named(word), earlier)) return undefined;
+  return `表 ${shown(read.named(word))} に行を入れる（表の制約とトリガーの働きまでは見ていない）`;
+};
+
+const changeOf = (read: Simple, earlier: readonly Simple[], later: readonly Simple[]): Change => {
   const dropped = read.named(DROP_TABLE.exec(read.text)?.[1] ?? "");
   if (dropped !== "" && rebuilt(dropped, later))
     return { data: "消える", what: `表 ${shown(dropped)} を作り直す（元の表は消す）` };
   const losing = whatIn(LOSING, read);
   if (losing !== undefined) return { data: "消える", what: losing };
-  const keeping = whatIn(KEEPING, read);
+  const unsure = unsureInsert(read, earlier);
+  const keeping = unsure === undefined ? whatIn(KEEPING, read) : undefined;
   if (keeping !== undefined) return { data: "消えない", what: keeping };
   const start = Array.from(read.sql.replaceAll(/\s+/gu, " ")).slice(0, 40).join("");
-  return { data: "分からない", what: `読み取れない文「${shown(start)}」` };
+  return { data: "分からない", what: unsure ?? `読み取れない文「${shown(start)}」` };
 };
 
 export const changesOf = (sql: string): Change[] => {
   const statements = splitStatements(sql).map((s) => simple(s.masked));
-  return statements.map((s, i) => changeOf(s, statements.slice(i + 1)));
+  return statements.map((s, i) => changeOf(s, statements.slice(0, i), statements.slice(i + 1)));
 };
 
 /** 名前の先頭の数。4 桁の番号の後に、14 桁の作成時刻が並ぶ */
@@ -285,7 +307,7 @@ const databaseChanges = (migrations: readonly Migration[] | undefined, room: num
   if (migrations.length === 0)
     return "DB の変更はありません（前の版から足されたマイグレーションが無い）。";
   const count = (data: Change["data"]): number => migrations.filter((m) => has(m, data)).length;
-  const intro = `DB の変更が ${migrations.length} 件あります（データが消える・書き換わる ${count("消える")} 件、分からない ${count("分からない")} 件）。「分からない」は、機械で読み取れない文があるという意味なので、ファイルの中身を見てください。\n\n`;
+  const intro = `DB の変更が ${migrations.length} 件あります（データが消える・書き換わる ${count("消える")} 件、分からない ${count("分からない")} 件）。「分からない」は、機械で読み取れない文か、このファイルで作ったと言い切れない表に行を入れる文（表の制約とトリガーで今ある行が消えるかまでは見ていない）があるという意味なので、ファイルの中身を見てください。\n\n`;
   return `${intro}${fittedList(migrations, room - intro.length)}`;
 };
 

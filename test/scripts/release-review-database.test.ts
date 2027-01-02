@@ -37,8 +37,6 @@ describe("DB の変更の一覧", () => {
       ["CREATE TABLE 日本(x)", "表 日本 を作る"],
       ["DROP VIEW IF EXISTS v", "ビュー v を消す"],
       ["DROP TRIGGER g", "トリガー g を消す"],
-      ["INSERT OR IGNORE INTO a VALUES ('DO UPDATE')", "表 a に行を入れる"],
-      ["INSERT INTO a (x) VALUES (1) ON CONFLICT (x) DO NOTHING", "表 a に行を入れる"],
     ];
     for (const [sql, what] of cases)
       assert.deepEqual(changesOf(sql), [{ data: "消えない", what }], sql);
@@ -86,6 +84,7 @@ describe("DB の変更の一覧", () => {
       ["3.sql", "PRAGMA x; CREATE TABLE d (x)", 6],
       ["4.sql", "DELETE FROM a; PRAGMA x", 7],
       ["5.sql", "-- 注釈だけ", 8],
+      ["6.sql", "CREATE TABLE d (x); INSERT INTO d VALUES (1); INSERT INTO a VALUES (1)", 9],
     ]);
     assert.deepEqual(shownRows(migrations), [
       "- 消えるデータは無い — 1.sql（#5）: 表 a に列 b を足す",
@@ -93,10 +92,11 @@ describe("DB の変更の一覧", () => {
       "- ❓ **分からない** — 3.sql（#6）: 読み取れない文「PRAGMA x」、表 d を作る",
       "- ⚠️ **消える・書き換わる**（ほかに、**分からない**文もある） — 4.sql（#7）: 表 a の行を消す、読み取れない文「PRAGMA x」",
       "- ❓ **分からない** — 5.sql（#8）: SQL の文が無い",
+      "- ❓ **分からない** — 6.sql（#9）: 表 a に行を入れる（表の制約とトリガーの働きまでは見ていない）、表 d を作る、表 d に行を入れる",
     ]);
     const text = reviewComment([], "o/r", 0, migrations);
-    assert.ok(text.startsWith(`${MARKER}\n## 配る前に見る変更\n\nDB の変更が 5 件あります`));
-    assert.match(text, /書き換わる 2 件、分からない 3 件/u);
+    assert.ok(text.startsWith(`${MARKER}\n## 配る前に見る変更\n\nDB の変更が 6 件あります`));
+    assert.match(text, /書き換わる 2 件、分からない 4 件/u);
     assert.ok(text.indexOf("5.sql（#8）") < text.indexOf("マージの前に聞いてほしかった"));
   });
 
@@ -134,5 +134,39 @@ describe("DB の変更の一覧", () => {
       assert.ok(text.includes(`- 消えるデータは無い — ${1000 + i}.sql（#${2000 + i}）`));
     assert.ok(text.includes("⚠️ **消える・書き換わる** — 1059.sql（#2059）: 表 gone を消す、"));
     assert.ok(text.includes("（長いので文の数だけ）60 文"));
+  });
+});
+
+describe("DB の変更の一覧の INSERT", () => {
+  const INSERTS = [
+    "INSERT INTO a (x) VALUES (1)",
+    "INSERT OR IGNORE INTO a VALUES ('DO UPDATE')",
+    "INSERT INTO a (x) VALUES (1) ON CONFLICT (x) DO NOTHING",
+  ];
+
+  it("同じファイルで前に作った表への INSERT は「消えない」にする", () => {
+    for (const insert of INSERTS)
+      assert.deepEqual(
+        changesOf(`CREATE TABLE "A" (x); CREATE TABLE b (x); ${insert}`).at(-1),
+        { data: "消えない", what: "表 a に行を入れる" },
+        insert,
+      );
+  });
+
+  it("今あるデータに響かないと言い切れない表への INSERT は「分からない」にする", () => {
+    const unknown = {
+      data: "分からない",
+      what: "表 a に行を入れる（表の制約とトリガーの働きまでは見ていない）",
+    };
+    const befores = [
+      "",
+      "CREATE TABLE b (x);",
+      "CREATE TABLE IF NOT EXISTS a (x);",
+      "CREATE TABLE a (x); CREATE TRIGGER g AFTER INSERT ON a BEGIN DELETE FROM b; END;",
+      "CREATE TABLE a (x); ALTER TABLE a RENAME TO c; ALTER TABLE b RENAME TO a;",
+    ];
+    for (const sql of [...INSERTS, ...befores.map((before) => `${before}${INSERTS[0]}`)])
+      assert.deepEqual(changesOf(sql).at(-1), unknown, sql);
+    assert.deepEqual(changesOf(`${INSERTS[0]}; CREATE TABLE a (x)`)[0], unknown);
   });
 });
