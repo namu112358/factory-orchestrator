@@ -56,7 +56,7 @@ SELECT
   at AS first_at,
   at AS last_at
 FROM otel_events
-WHERE received_at >= COALESCE((SELECT until FROM otel_totals_until), 0)
+WHERE received_at >= COALESCE((SELECT u.until FROM otel_totals_until AS u), 0)
 UNION ALL
 SELECT
   repository, session_id, ccr_session_id, issue, run, name, model, agent_id, agent_name, of_subagent,
@@ -90,7 +90,7 @@ asked AS (
   FROM spent AS e
   WHERE e.name = 'claude_code.api_request'
     AND e.session_id IS NOT NULL
-    AND e.session_id NOT IN (SELECT session_id FROM routine)
+    AND e.session_id NOT IN (SELECT r.session_id FROM routine AS r)
 ),
 bounded AS (
   SELECT a.*,
@@ -148,7 +148,7 @@ LEFT JOIN session_pulls AS p ON p.rowid = l.pull;
 CREATE VIEW session_requests AS
 SELECT *
 FROM session_request_links
-WHERE id IS NULL OR received_at >= COALESCE((SELECT until FROM otel_totals_until), 0);
+WHERE id IS NULL OR received_at >= COALESCE((SELECT u.until FROM otel_totals_until AS u), 0);
 
 -- 列の意味は 0075 と同じ
 CREATE VIEW session_pull_costs AS
