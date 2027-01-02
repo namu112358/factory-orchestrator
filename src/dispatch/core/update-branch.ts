@@ -2,8 +2,8 @@ import * as v from "valibot";
 
 import { positiveInt, record } from "../../flow/core/schema.ts";
 import type { Action } from "../../flow/core/types.ts";
-import { issueOfBranch, ownPull } from "../../github/core/github.ts";
-import { pullShape, read } from "../../github/core/schema.ts";
+import { issueOfBranch, markedHuman, ownPull } from "../../github/core/github.ts";
+import { type Pull, pullShape, read } from "../../github/core/schema.ts";
 import { DEFAULT_NAMING, type Naming } from "../../repository/core/naming.ts";
 
 const createdShape = v.object({ sha: v.string() });
@@ -22,7 +22,7 @@ const UpdateBranchRequestSchema = record({
 
 /**
  * 列から外れた AI が作った PR に土台を取り込む頼み（GitHub への写しのキューの中身。src/director/core/requeue.ts）。受け手は、PR がまだ
- * Issue のブランチで開いていて、頭の commit が sha のとき（gates でなければ、draft でないときも）だけ取り込む
+ * Issue のブランチで開いていて、頭の commit が sha のとき（gates でなければ、draft でないときも）で、next:human が無いときだけ取り込む
  */
 export type UpdateBranchRequest = v.InferOutput<typeof UpdateBranchRequestSchema>;
 
@@ -41,6 +41,8 @@ export function isUpdateBranchRequest(x: unknown): x is UpdateBranchRequest {
   return v.is(UpdateBranchRequestSchema, x);
 }
 
+const touchable = (r: Pull): boolean => r.state === "open" && ownPull(r) && !markedHuman(r);
+
 /** `GET /repos/{owner}/{repo}/pulls/{n}` の答えから、取り込んでよいかを決める。stale は古い頼み（取り込まずに捨てる） */
 export function updateBranchCheck(
   request: UpdateBranchRequest,
@@ -48,7 +50,7 @@ export function updateBranchCheck(
   naming: Naming = DEFAULT_NAMING,
 ): "go" | "stale" {
   const r = read(pullShape, pull);
-  if (r === null || r.state !== "open" || !ownPull(r)) return "stale";
+  if (r === null || !touchable(r)) return "stale";
   if (r.draft === true && request.gates !== true) return "stale";
   if (issueOfBranch(r.head.ref, naming) !== request.issue) return "stale";
   return r.head.sha === request.sha ? "go" : "stale";

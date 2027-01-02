@@ -1,7 +1,7 @@
 /**
  * PR が持ち主の Approve を待つかを判定し、App の名前でチェックを書く頼みの受け手（積むのは受け口。判定は core/approval.ts）
  */
-import { isShadow } from "../director/contract.ts";
+import { isShadow, type JudgedPull } from "../director/contract.ts";
 import {
   type ApprovalAnswer,
   type ApprovalMode,
@@ -11,7 +11,8 @@ import { APPROVAL_CHECK_NAME } from "../flow/core/rules.ts";
 import type { ApprovalCheckRequest } from "../github/core/approval-check.ts";
 import type { Naming } from "../repository/core/naming.ts";
 import { namingOf } from "../repository/naming.ts";
-import { checksApproval, chosenApprovalMode, repositoryOf } from "../repository/repository.ts";
+import { chosenApprovalMode, repositoryOf } from "../repository/repository.ts";
+import { directorOf } from "../repository/scope.ts";
 import { appGithub, RETRY, Unanswered } from "./app-github.ts";
 import {
   alreadyAnswered,
@@ -24,6 +25,7 @@ import {
   EXCEPTION_LIST,
   judged,
   listChange,
+  remakeQuery,
   waitingReason,
 } from "./core/approval.ts";
 import { type GithubVerdict, writeResult } from "./core/dispatch.ts";
@@ -42,7 +44,7 @@ import { askReviewOnce } from "./review-ask.ts";
 /** 書いた後に読み直して、答えが替わっていれば書き直す回数。これでも替わり続ければ、後で受け直す */
 const PASSES = 2;
 
-/** mode: 選んでいなければ undefined（settings が壊れて読めないときだけ、ここまで来る） */
+/** mode: settings が壊れて読めなければ undefined */
 type Rules = {
   mode: ApprovalMode | undefined;
   naming: Naming;
@@ -50,10 +52,12 @@ type Rules = {
   repository: string;
   /** 方針の Issue。承認が無い・取り消された・期限が切れた・別のリポジトリのものなら null */
   policyIssue: (id: string) => Promise<number | null>;
+  /** 人の名義の PR の作り直しに関わるなら、元の PR の番号。無ければ null */
+  remadeFrom: (pull: JudgedPull) => Promise<number | null>;
 };
 
 /**
- * Merge Mode を選んでいないリポジトリと、影では書かない。上限と 5xx は遅らせて受け直し、ほかの失敗はあきらめる
+ * 影では書かない。上限と 5xx は遅らせて受け直し、ほかの失敗はあきらめる
  * （チェックが付かなければ、Mergify は持ち主を待つ）
  */
 export async function handleApprovalCheck(
@@ -63,7 +67,7 @@ export async function handleApprovalCheck(
   d: Deps,
 ): Promise<void> {
   const { pr } = request;
-  if (!checksApproval(env) || isShadow(env.DIRECTOR_MODE)) {
+  if (isShadow(env.DIRECTOR_MODE)) {
     message.ack();
     return;
   }
@@ -100,6 +104,7 @@ async function judgeAndAsk(
     protection: protectionIn(env),
     repository: repositoryOf(env),
     policyIssue: (id: string) => policyIssue(env, id, d.now()),
+    remadeFrom: (pull: JudgedPull) => directorOf(env).remakeHolding(pull),
   };
   const issue = (await settle(github, rules, request))?.askFor ?? null;
   return issue === null ? { kind: "ok" } : await askReviewOnce(env, d, { issue, pr, attempts });
@@ -229,6 +234,40 @@ async function coveringPolicy(
 /** 読めた頭の commit と、確かめ終えられなければ neutral を書いてよいか */
 type Seen = { sha: string; writable: boolean };
 
+/**
+ * 作り直しに関わる PR を待たせる理由。関わるか、行を読めずに投げるときは、Merge Mode を読めなくても neutral を書かせる
+ * （元の PR の commit に付いた success が、作り直した PR にも効くため）
+ */
+async function remakeReason(
+  { remadeFrom }: Rules,
+  pull: ApprovalPull,
+  seen: Seen,
+): Promise<string | undefined> {
+  const { writable } = seen;
+  seen.writable = true;
+  const source = await remadeFrom(remakeQuery(pull));
+  if (source !== null)
+    return `人の名義の #${source} の作り直しに関わる PR なので、区分によらず待つ`;
+  seen.writable = writable;
+  return undefined;
+}
+
+/** 区分と、複雑度の例外の一覧での答え。Merge Mode を読めなければ null */
+async function classAnswer(
+  github: Github,
+  rules: Rules,
+  pull: ApprovalPull,
+): Promise<Judged | null> {
+  if (rules.mode === undefined) return null;
+  const sha = pull.headRefOid;
+  const { baseBranch: base } = rules.naming;
+  const rule = { mode: rules.mode, base };
+  const claimed = claimedPolicy(pull, rule, rules);
+  const policy = await coveringPolicy(github, rules, claimed);
+  const waiting = waitingReason(pull, rule, policy !== undefined);
+  return { sha, reason: waiting ?? (await listReason(github, base, sha)), policy };
+}
+
 /** 今の答え。判定しない PR なら null。読めた頭の commit を seen に残す */
 async function answerNow(github: Github, rules: Rules, seen: Seen): Promise<Judged | null> {
   const pull = approvalPullOf(bodyOf(await github.read()));
@@ -236,19 +275,15 @@ async function answerNow(github: Github, rules: Rules, seen: Seen): Promise<Judg
   if (!judged(pull)) return null;
   const sha = pull.headRefOid;
   seen.sha = sha;
-  // ほかの理由より先に見て、当たったファイルを必ず理由に出す
+  // 差分を読めずに投げても前の success を残さないように、行を先に読む
+  const remade = await remakeReason(rules, pull, seen);
+  // ほかの理由より先に返して、当たったファイルを必ず理由に出す
   const guarded = await guardReason(github, rules, pull);
   if (guarded !== undefined) {
     seen.writable = true;
     return { sha, reason: guarded, askFor: issueOfBranch(pull.headRefName, rules.naming) };
   }
-  if (rules.mode === undefined) return null;
-  const { baseBranch: base } = rules.naming;
-  const rule = { mode: rules.mode, base };
-  const claimed = claimedPolicy(pull, rule, rules);
-  const policy = await coveringPolicy(github, rules, claimed);
-  const waiting = waitingReason(pull, rule, policy !== undefined);
-  return { sha, reason: waiting ?? (await listReason(github, base, sha)), policy };
+  return remade === undefined ? await classAnswer(github, rules, pull) : { sha, reason: remade };
 }
 
 const sameAnswer = (next: Judged | null, { sha, reason, policy }: Judged): boolean =>
@@ -277,8 +312,8 @@ async function writeUntilSame(
 }
 
 /**
- * 確かめ終えずに抜けるときは、前に書いた success を残さないように neutral を書く。Merge Mode を読めないときは、AI の回の PR と
- * 分かるまで書かない（ほかの PR には何も書かない）
+ * 確かめ終えずに抜けるときは、前に書いた success を残さないように neutral を書く。Merge Mode を読めないときは、AI の回の PR か
+ * 作り直しに関わる PR と分かるか、作り直しの行を読めないときだけ書く（ほかの PR には何も書かない）
  */
 async function settle(
   github: Github,

@@ -73,6 +73,12 @@ export async function clearRecords(): Promise<void> {
   );
 }
 
+/** その人を AFK にする（until が null なら、終わりの予定が無い） */
+export const leave = (login: string, since: number, until: number | null = null) =>
+  env.DB.prepare("INSERT INTO afk (login, since, until) VALUES (?, ?, ?)")
+    .bind(login, since, until)
+    .run();
+
 /** 試験ごとに、偽の時計と空の台帳で始める。ファイルの頭で 1 回呼ぶ */
 export const startEachTestClean = (): void =>
   beforeEach(async () => {

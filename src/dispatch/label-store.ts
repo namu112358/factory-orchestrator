@@ -121,8 +121,16 @@ export class LabelStore {
     }
   }
 
+  /** 答えの控えに、Issue ごとの gaveUp（無ければ null）を足す */
+  withGaveUp<T extends { issue: number }>(
+    views: readonly T[],
+  ): (T & { labelGaveUp: { seq: number; at: number } | null })[] {
+    const gaveUp = this.gaveUp();
+    return views.map((v) => ({ ...v, labelGaveUp: gaveUp.get(v.issue) ?? null }));
+  }
+
   /** 受け手が書くのをあきらめ、まだ後の写しで書き直していない写し（Issue ごと） */
-  gaveUp(): Map<number, { seq: number; at: number }> {
+  private gaveUp(): Map<number, { seq: number; at: number }> {
     return new Map(
       this.sql
         .exec<{ issue: number; gave_up_seq: number; gave_up_at: number }>(

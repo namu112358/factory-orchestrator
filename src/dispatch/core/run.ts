@@ -3,6 +3,7 @@ import * as v from "valibot";
 import { ASSESSABLE, type Assessment, needsAssessment } from "../../flow/core/assessment.ts";
 import { END_DEF } from "../../flow/core/flow.ts";
 import { LeftoversSchema } from "../../flow/core/leftovers.ts";
+import { limitOf } from "../../flow/core/limits.ts";
 import { parseRemaining, type Remaining } from "../../flow/core/remaining.ts";
 import { MAX_FIRE_WAIT_MS } from "../../flow/core/rules.ts";
 import { positiveInt, record } from "../../flow/core/schema.ts";
@@ -74,7 +75,7 @@ function assessmentOf(outcome: DoneOutcome, given: unknown): { assessment?: Asse
 const REMAINING_OUTCOMES: ReadonlySet<DoneOutcome> = new Set(["pr-created", "fixed"]);
 
 /** 台帳の 1 行に書ける長さに抑える（GitHub の Issue の本文の上限と同じなので、受入条件の写しは収まる） */
-const MAX_REMAINING_LENGTH = 65_536;
+const MAX_REMAINING_LENGTH = limitOf("remaining-length");
 
 /** 送られなかったこと（キー無し）と、形が合わないこと（null）を分ける。直しの回が何も送らないときに、前の残りを消さないため */
 function remainingOf(outcome: DoneOutcome, given: unknown): { remaining?: Remaining | null } {

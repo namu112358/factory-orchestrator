@@ -9,6 +9,7 @@ import {
   parseTargetChange,
   savedTarget,
 } from "../../src/console/core/merge-mode.ts";
+import { chosenReviewScope } from "../../src/repository/repository.ts";
 
 const TARGETS = ["all", "behavior", "high-risk", "irreversible"] as const;
 const read = (settings: unknown) => savedTarget(JSON.stringify(settings));
@@ -41,8 +42,10 @@ describe("台帳の値から、当たる段を読む", () => {
     ]);
   });
 
-  it("選んでいないのと、読めないのを取り違えない", () => {
-    assert.deepEqual([read({}).target, read({}).unread], [null, false]);
+  it("選んでいなければ既定の段にし、読めないのと取り違えない", () => {
+    const unset = { value: null, target: "behavior", costs_wait: false, unread: false };
+    assert.deepEqual(read({}), { ...unset, malformed: false });
+    assert.equal(chosenReviewScope({}), unset.target, "本体の Worker の既定と同じ");
     for (const settings of [{ MERGE_MODE: "hootl" }, { MERGE_MODE: 1 }, []]) {
       const { target, unread } = read(settings);
       assert.deepEqual([target, unread], [null, true], JSON.stringify(settings));

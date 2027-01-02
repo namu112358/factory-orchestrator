@@ -25,14 +25,17 @@ export function parseTargetChange(body: unknown): TargetChange | null {
 }
 
 export type SavedTarget = {
-  /** 台帳の値そのまま */
+  /** 台帳の値そのまま。null は、まだ選んでいないか、読めない（unread） */
   value: string | null;
-  /** 当たる段。null は、まだ選んでいないか、読めない（unread） */
+  /** 当たる段。まだ選んでいなければ既定の段。null は、読めない（unread） */
   target: ReviewTarget | null;
   /** 前の値の自律型で、支払い先の上限を確かめていないので、「高危険度のみ」でも費用が増える PR が待つ */
   costs_wait: boolean;
   unread: boolean;
 };
+
+/** 選んでいないリポジトリの段。本体の Worker（approvalModeOf）の既定と同じ（一致は test/core/console-merge-mode.test.ts が確かめる） */
+const DEFAULT_TARGET: ReviewTarget = "behavior";
 
 /** 前の Merge Mode の値（慎重型と自律型）が当たる段 */
 const FORMER: ReadonlyMap<string, ReviewTarget> = new Map([
@@ -43,14 +46,15 @@ const FORMER: ReadonlyMap<string, ReviewTarget> = new Map([
 export function savedTarget(settings: string): SavedTarget & { malformed: boolean } {
   const { settings: saved, ignored, malformed } = parseSettings(settings);
   const value = saved["MERGE_MODE"] ?? null;
-  const current = v.safeParse(target, value);
+  const unreadable = malformed || ignored.includes("MERGE_MODE");
+  const current = v.safeParse(target, value ?? (unreadable ? null : DEFAULT_TARGET));
   const found = current.success ? current.output : (FORMER.get(value ?? "") ?? null);
   return {
     value,
     target: found,
     // 本体の Worker（approvalModeOf）と同じく、"true" だけを入と読む
     costs_wait: value === "hotl" && saved["COSTS_CAPPED"] !== "true",
-    unread: malformed || ignored.includes("MERGE_MODE") || (value !== null && found === null),
+    unread: found === null,
     malformed,
   };
 }

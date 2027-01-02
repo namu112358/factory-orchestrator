@@ -44,6 +44,7 @@ function unassigned(issue: v.InferOutput<typeof issueShape>): boolean {
 const STARTS: ReadonlySet<string | null> = new Set([
   LABELS.implement,
   LABELS.refine,
+  LABELS.research,
   LABELS.working,
 ]);
 

@@ -1,6 +1,7 @@
 import * as v from "valibot";
 
 import { ASSESSABLE, type Assessment } from "../../flow/core/assessment.ts";
+import { limitOf } from "../../flow/core/limits.ts";
 import { envValue, record } from "../../flow/core/schema.ts";
 import { id, nested, present, read, rows, text } from "../../github/core/schema.ts";
 import { type ClaudeError, isSpendLimit } from "./claude-keys.ts";
@@ -45,7 +46,7 @@ export const UNFINISHED: readonly string[] = [
 export const isFinished = (result: string): boolean => !UNFINISHED.includes(result);
 
 /** wrangler.jsonc の routines-metrics-issue-label の max_retries と同じ（test/core/issue-label.test.ts が確かめる） */
-export const ISSUE_LABEL_MAX_ATTEMPTS = 10;
+export const ISSUE_LABEL_MAX_ATTEMPTS = limitOf("judge-attempts");
 
 /** 管理画面で選べるモデル。答えの深さ（effort）をいつも送るので、受けるモデルだけを並べる */
 export const LABEL_MODELS = ["claude-sonnet-5-6", "claude-opus-5-6", "claude-haiku-5-5"] as const;

@@ -195,7 +195,7 @@ const reviewTargetsSchema = v.object({
       admin,
       /** 台帳の値そのまま（前の Merge Mode の値や、知らない値のこともある） */
       value: v.nullable(v.string()),
-      /** 当たる段。null は、まだ選んでいないか、読めない（unread） */
+      /** 当たる段。まだ選んでいなければ（value が null）既定の段。null は、読めない（unread） */
       target: v.nullable(reviewTarget),
       /** 「高危険度のみ」に当たる前の値で、費用が増える PR がまだ待つ */
       costs_wait: v.boolean(),
@@ -244,6 +244,8 @@ const limitPerSlot = v.object({
 const limitsSchema = v.object({
   /** すべての仕事と人を合わせた上限（無ければ null） */
   total: limit,
+  /** false は、本体の Worker の値がまだ伝わっておらず、total の null を「上限なし」と読めない */
+  total_known: v.boolean(),
   repositories: v.array(
     v.object({
       repository: v.string(),

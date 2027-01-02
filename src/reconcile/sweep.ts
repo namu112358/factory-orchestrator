@@ -1,4 +1,4 @@
-import { LABELS, labelFlags } from "../flow/core/labels.ts";
+import { hasSignal, humanHeld, LABELS, labelFlags } from "../flow/core/labels.ts";
 import { autoRefinable } from "../flow/core/triage.ts";
 import { openList, type SweepList } from "../github/core/issue-stamp.ts";
 import { mainCiIssues } from "../github/core/main-ci-request.ts";
@@ -44,14 +44,12 @@ export function sweepIssues(issues: readonly IssueView[], autoRefine = false): n
   return issues
     .filter((v) => {
       const f = labelFlags(v.labels);
-      return (
-        f.refine ||
-        f.implement ||
-        f.answer ||
-        f.help ||
-        v.labels.includes(LABELS.working) ||
-        (autoRefine && autoRefinable(v.labels))
-      );
+      return [
+        hasSignal(f),
+        humanHeld(f),
+        v.labels.includes(LABELS.working),
+        autoRefine && autoRefinable(v.labels),
+      ].some(Boolean);
     })
     .map((v) => v.issue);
 }
