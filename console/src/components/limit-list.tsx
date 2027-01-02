@@ -6,6 +6,7 @@ import { ErrorNote, QueryErrorNote } from "@/components/error-note";
 import { OwnLimit, OwnLimitNote } from "@/components/own-limit";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 
+import { limitOf } from "../../../src/flow/core/limits.ts";
 import {
   type LimitRequest,
   type Limits,
@@ -20,7 +21,7 @@ import { useSave } from "../lib/use-save.ts";
 import { formatShortTime } from "../lib/words.ts";
 import { type Work, WORKS } from "../lib/works.ts";
 
-const CHOICES = Array.from({ length: 10 }, (_, i) => i + 1);
+const CHOICES = Array.from({ length: limitOf("console-wip-choice") }, (_, i) => i + 1);
 
 const withLimit = (all: Limits, { repository, kind, limit }: LimitRequest): Limits => ({
   ...all,
@@ -175,7 +176,7 @@ function Limit({ title, limit, disabled, onChoose }: LimitProps) {
       <p className="text-sm tabular-nums">{limit === null ? "既定 不明" : `既定 ${limit} 件`}</p>
     );
   }
-  // 環境の値で決めた 10 より大きい数も、今の数として出す
+  // 環境の値で決めた、選べる数より大きい数も、今の数として出す
   const listed = limit === null || CHOICES.includes(limit) ? CHOICES : [...CHOICES, limit];
   return (
     <label className="flex items-center gap-1.5 text-sm">

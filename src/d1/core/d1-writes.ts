@@ -83,7 +83,11 @@ export type RowidSnapshot = Record<string, number>;
  * `INTEGER PRIMARY KEY` で AUTOINCREMENT の無い表がここにあるかを見る）。AUTOINCREMENT の表（session_signals）は、
  * rowid が 1 ずつ増えるので数える。
  */
-export const ROWID_UNCOUNTED_TABLES: readonly string[] = ["check_results", "reviews"];
+export const ROWID_UNCOUNTED_TABLES: readonly string[] = [
+  "check_results",
+  "check_totaled",
+  "reviews",
+];
 const UNCOUNTED: ReadonlySet<string> = new Set(ROWID_UNCOUNTED_TABLES);
 
 export function countsByRowid(table: string): boolean {

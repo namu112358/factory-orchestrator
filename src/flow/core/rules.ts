@@ -47,6 +47,7 @@ export const STATUS_LABELS: readonly StatusLabel[] = [
   LABELS.answer,
   LABELS.help,
   LABELS.refine,
+  LABELS.research,
 ];
 
 /** 送り手がオーケストレーターのこれらのラベルの出来事は、番の出来事にしない */

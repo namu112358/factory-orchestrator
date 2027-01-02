@@ -1,5 +1,6 @@
 import { CONFLICT_FIX_GAP_MS, MAX_FIXES, MAX_REASSESS } from "../../flow/core/rules.ts";
 import type { Job, RunEnd } from "../../flow/core/types.ts";
+import type { UnansweredFindings } from "../../github/core/findings.ts";
 import type { ObservedPull } from "../../github/core/observe.ts";
 import { type Failing, failingOf, noLongerPassing } from "./pull-state.ts";
 
@@ -11,6 +12,7 @@ export type FixRun = {
   end: RunEnd | null;
   bodyOnly?: boolean;
   conflictOnly?: boolean;
+  recalled?: boolean;
 };
 
 /** PR を作る回（実装と、作り直すと決めた見直し） */
@@ -31,6 +33,11 @@ const NOT_ASKED: ReadonlySet<RunEnd | null> = new Set([
 /** 見直しの回のうち、決めて終えたもの（続けて直した・作り直した）の数。Issue ごと（PR をまたぐ） */
 const decided = (runs: readonly FixRun[]): number =>
   runs.filter((r) => r.job === "reassess" && (r.end === "fixed" || r.end === "pr-created")).length;
+
+/** 起こし直した回数。宛先違いで断られた回と引き上げた回は、着手していないので数えない（人が解いてからも動かなければ、もう一度起こす） */
+export const rereviewed = (onHead: readonly FixRun[]): number =>
+  onHead.filter((r) => r.job === "rereview" && r.end !== "fire-mismatch" && r.recalled !== true)
+    .length;
 
 /** この PR に頼んだ回 */
 const askedOn = <R extends FixRun>(runs: readonly R[], pr: number): R[] =>
@@ -143,4 +150,13 @@ export function reasonMark(
   if (reason === "body") return { bodyOnly: true };
   // 見直しの回は、衝突だけを理由には頼まない（出し直しの間に衝突だけになっても、衝突の直しに数えない）
   return job === "fix" && reason === "conflict" ? { conflictOnly: true } : {};
+}
+
+/** 起動する回に残す、頼んだ時点の返信の無い指摘の ID。不明と、読まなかったときは残さない（0 件と混ぜない） */
+export function findingsMark(
+  job: Job,
+  pull: ObservedPull | null,
+): { findings?: UnansweredFindings["ids"] } {
+  const ids = marksReason(job) ? pull?.findings?.ids : undefined;
+  return ids === undefined ? {} : { findings: ids };
 }

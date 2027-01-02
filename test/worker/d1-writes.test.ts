@@ -110,7 +110,7 @@ describe("1 日の書き込みの見積もり（d1Usage）", () => {
 
     const usage = await d1Usage(env, now);
     expect(usage.tables.map((t) => t.table)).not.toContain("check_results");
-    expect(usage.uncounted).toEqual(["check_results", "reviews"]);
+    expect(usage.uncounted).toEqual(["check_results", "check_totaled", "reviews"]);
     expect(usage.ratio, "大きい ID の行で割合が跳ねない").toBeLessThan(0.01);
     expect(usage.tables.find((t) => t.table === "otel_events")?.rows).toBe(1);
   });

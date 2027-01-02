@@ -123,7 +123,7 @@ ORDER BY c.issue, c.run, e.name;
 3. live に替える前に、次を確かめます。
 
    - **待っている Issue に `next:implement` を付ける（Issue #66）。** 着手の合図は `next:implement` なので、それが無いまま待ち・AI の番に入っている Issue は、デプロイ後の毎時の突き合わせで人の番に戻ります（待ち・まだ取られていない回）。動かし続けたい Issue には、デプロイの前に `next:implement` を付けておきます。AI の番・外の番にいる Issue も、後で人の番（`state:needs-*`）になったときに、人が `state:needs-*` を外して AI に続けさせるには `next:implement` が要るので、同じく付けておきます。
-   - **ラベルを作る。** オーケストレーターが付けるラベル（`next:refine`・`next:implement`・`next:human`・`state:needs-answer`・`state:needs-help`・`state:working`）を、新しいリポジトリの一式を作るスクリプト（[add-repository.md](add-repository.md)）で作っておきます（無いと、GitHub が既定の色で作ってしまう）。
+   - **ラベルを作る。** 人だけが付ける `next:research` と、オーケストレーターが付けるラベル（`next:refine`・`next:implement`・`next:human`・`state:needs-answer`・`state:needs-help`・`state:working`）を、新しいリポジトリの一式を作るスクリプト（[add-repository.md](add-repository.md)）で作っておきます（無いと、GitHub が既定の色で作ってしまう）。
    - **ラベルで起動する古い Routine を止める。** `status:ready` のラベルで起動する Routine（前の PoC の形）が残っていると、オーケストレーターの起動と重なって、同じ Issue に 2 つのセッションが着手します。トリガーを無効にします。
    - **`GET /state` で、待ち・AI の番・外の番の Issue を確かめる。** 影の間に AI の番・外の番になっている Issue は、live に替えた後、次の期限切れ（着手までの 15 分・外の番の 30 分）で出し直すときに、本物の Routine を起動します。待ちの Issue は、枠が空いたときに起動します。動かしたくない Issue は、先に `next:implement` を外しておきます。
 

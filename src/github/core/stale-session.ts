@@ -1,6 +1,7 @@
 import * as v from "valibot";
 
 import { LABELS } from "../../flow/core/labels.ts";
+import { limitMs } from "../../flow/core/limits.ts";
 import { loginKey } from "../../flow/core/person.ts";
 import { REVIEW_WRITERS } from "../../flow/core/rules.ts";
 import { positiveInt, record } from "../../flow/core/schema.ts";
@@ -19,9 +20,9 @@ export const isStaleSessionRequest = (x: unknown): x is StaleSessionRequest =>
   v.is(StaleSessionRequestSchema, x);
 
 /** 週末をまたいでも外れない長さ。外れた後は、整えの回がその Issue を拾いうる */
-const DAYS = 3;
+export const STALE_SESSION_MS = limitMs("stale-session");
 
-export const STALE_SESSION_MS = DAYS * 86_400_000;
+const DAYS = STALE_SESSION_MS / 86_400_000;
 
 const issueShape = record({
   number: id,

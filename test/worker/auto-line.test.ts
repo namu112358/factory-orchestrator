@@ -1,9 +1,12 @@
 /** 「レビューする対象」の段で、合図の無い Issue を拾ってから実装の起動まで、人に聞かずに進めるところ（Issue #2051） */
+import { runInDurableObject } from "cloudflare:test";
+import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { wideNote } from "../../src/flow/core/wide-note.ts";
 import { factory, MEMBER, opened, STANDARD, STRANGER, WIDE } from "./support/auto-stage.ts";
 import type { Factory } from "./support/factory.ts";
+import { FAKE_REPOSITORY } from "./support/fake-github.ts";
 import { HOUR } from "./support/inputs.ts";
 import { fires, label, poke, sweepOver } from "./support/plan-flow.ts";
 import { clearRecords } from "./support/records.ts";
@@ -126,6 +129,78 @@ describe("分割で作った子", () => {
       expect(fires(f, child)).toHaveLength(started);
     },
   );
+});
+
+/** 前の版が作った子として、分割の記録にだけ載せる（台帳に控えは無い） */
+async function recordChild(child: number): Promise<void> {
+  await env.DB.prepare(
+    `INSERT INTO issue_split_children (repository, issue, plan_id, key, child, child_id)
+     VALUES (?, 20540, '0123456789ab', 'a', ?, 1)`,
+  )
+    .bind(FAKE_REPOSITORY, child)
+    .run();
+}
+
+/** 台帳に控えた、元の Issue を書いた人の信頼 */
+const splitOriginIn = (f: Factory, issue: number) =>
+  runInDurableObject(
+    f.stub,
+    (_, state) =>
+      state.storage.sql.exec("SELECT split_origin FROM plan_issues WHERE issue = ?", issue).one()[
+        "split_origin"
+      ],
+  );
+
+/** 表を隠している間だけ、分割の記録を読めなくする */
+async function withoutRecord(during: () => Promise<void>): Promise<void> {
+  await env.DB.exec("ALTER TABLE issue_split_children RENAME TO hidden_children");
+  try {
+    await during();
+  } finally {
+    await env.DB.exec("ALTER TABLE hidden_children RENAME TO issue_split_children");
+  }
+}
+
+describe("本文から分割の印が消えた子", () => {
+  it.each([
+    { name: "bot", author: { login: "helper[bot]", type: "Bot", association: "NONE" } },
+    { name: "人のアカウント", author: MEMBER },
+  ])("$name が作った子でも、分割の記録に載っていれば標準の上限で人に渡す", async ({ author }) => {
+    const f = await factory(WIDE);
+    await recordChild(20541);
+    await opened(f, 20541, author, ["next:refine"]);
+    expect(await refined(f, 20541)).toEqual(AUTO);
+    expect(f.github.labelsOf(20541)).toContain("next:human");
+    expect(fires(f, 20541), "実装は起動しない").toHaveLength(1);
+    expect(await splitOriginIn(f, 20541)).toBe("untrusted");
+  });
+
+  it("記録を読めない間は標準の上限で見て、読めるようになれば、子でない Issue は広い上限に戻る", async () => {
+    const f = await factory(WIDE);
+    let token = "";
+    await withoutRecord(async () => {
+      await opened(f, 20542);
+      const claim = await f.claim(20542, 1);
+      expect(claim).toMatchObject({ job: "refine", auto_scope: AUTO });
+      token = claim.token ?? "";
+      expect(await splitOriginIn(f, 20542), "控えない").toBeNull();
+    });
+    expect(await f.done(20542, 1, "refined", token, HEAVY)).toBe(200);
+    await f.settle();
+    expect(f.github.labelsOf(20542)).not.toContain("next:human");
+    expect(await f.claim(20542, 2)).toMatchObject({ job: "implement", auto_scope: WIDER });
+  });
+
+  it("整え終えた見直しで記録を読めなければ、広い上限では進めず人に渡す", async () => {
+    const f = await factory(WIDE);
+    await withoutRecord(async () => {
+      await opened(f, 20543);
+      expect(await refined(f, 20543)).toEqual(AUTO);
+      expect(f.github.labelsOf(20543)).toContain("next:human");
+      expect(fires(f, 20543)).toHaveLength(1);
+      expect(await splitOriginIn(f, 20543), "控えない").toBeNull();
+    });
+  });
 });
 
 describe("標準に戻す・標準と読む", () => {

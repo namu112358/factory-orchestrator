@@ -7,7 +7,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Director } from "../../src/director/director.ts";
 import { initPlanTables, loadLedger, saveLedger } from "../../src/director/plan-store.ts";
 import { promiseOf } from "../../src/flow/core/promise.ts";
+import { PullLedger } from "../../src/github/pull-ledger.ts";
 import type { DmNotice } from "../../src/slack/core/slack.ts";
+import { deliver } from "./support/attended.ts";
 import { Factory } from "./support/factory.ts";
 import { HOUR, MIN, T0 } from "./support/inputs.ts";
 import {
@@ -221,6 +223,126 @@ describe("土台と衝突した AI が作った PR（Issue #237）を plan で�
     expect(await f.planOf(9704)).toMatchObject({ phase: "approve-wait" });
     expect(await step("failure", "success"), "落ちた").toBe(5);
     expect(await f.planOf(9704)).toMatchObject({ job: "fix" });
+  });
+});
+
+describe("直しの回に渡す土台（Issue #2313）", () => {
+  const LOWER = "claude/issue-9700";
+
+  /** 向き先が base の PR が落ち、直しの回を起動したところまで */
+  async function fixing(issue: number, base: string) {
+    const f = await Factory.create("live");
+    await implemented(f, issue);
+    const pull = pullOf(f, issue);
+    if (pull === undefined) throw new Error("PR がありません");
+    pull.base = base;
+    await deliver(f, pull);
+    checks(f, SHA(issue), "failure");
+    await poke(f, issue);
+    await f.settle();
+    expect(await f.planOf(issue)).toMatchObject({ turn: "ai", run: 2, job: "fix" });
+    return { f, pull, claim: () => f.claim(issue, 2, `session-${issue}-2`) };
+  }
+
+  /** オーケストレーターの台帳を直に触る */
+  const ledger = (f: Factory, act: (pulls: PullLedger, sql: SqlStorage) => void) =>
+    runInDurableObject(f.stub, (_instance: Director, { storage: { sql } }) => {
+      const host = { sql, enqueue: () => {}, currentRun: () => null, lastDone: () => null };
+      act(new PullLedger(host), sql);
+    });
+
+  it("PR の向き先を渡す。起動した後に替わったら、呼び直しでも替わった後の向き先を返す", async () => {
+    const { f, pull, claim } = await fixing(9721, LOWER);
+    expect(await claim()).toMatchObject({
+      claimed: true,
+      job: "fix",
+      branch: pull.ref,
+      base: LOWER,
+    });
+    pull.base = "main";
+    await f.advance(MIN);
+    await deliver(f, pull, "edited");
+    expect(await claim()).toMatchObject({ claimed: true, base: "main" });
+  });
+
+  it("起動した後、取る前に既定のブランチへ替わったら、替わった後の向き先を返す", async () => {
+    const { f, pull, claim } = await fixing(9722, LOWER);
+    pull.base = "main";
+    await f.advance(MIN);
+    await deliver(f, pull, "edited");
+    expect(await claim()).toMatchObject({ claimed: true, job: "fix", base: "main" });
+  });
+
+  it.each([
+    ["既定のブランチ", 9723, "main"],
+    ["安全な名前でない", 9724, "lower.x"],
+  ])("向き先が%sなら、既定のブランチを渡す", async (_name, issue, base) => {
+    const { claim } = await fixing(issue, base);
+    expect(await claim()).toMatchObject({ claimed: true, job: "fix", base: "main" });
+  });
+
+  it("向き先を覚えていない行では既定のブランチを渡し、次の見直しが読んだ向き先で埋める", async () => {
+    const { f, claim } = await fixing(9725, LOWER);
+    await ledger(f, (_pulls, sql) => sql.exec("UPDATE pulls SET base_ref = NULL, base_at = NULL"));
+    expect(await claim()).toMatchObject({ claimed: true, base: "main" });
+    await f.advance(MIN);
+    await poke(f, 9725);
+    await f.settle();
+    expect(await claim()).toMatchObject({ claimed: true, base: LOWER });
+  });
+
+  it("続ける PR があっても、実装の回には既定のブランチを渡す", async () => {
+    const f = await Factory.create("live");
+    await label(f, 9726, GO);
+    await f.settle();
+    openPull(f, 9726, SHA(9726));
+    const pull = pullOf(f, 9726);
+    if (pull) await deliver(f, { ...pull, base: LOWER });
+    const claim = await f.claim(9726, 1, "session-9726");
+    expect(claim).toMatchObject({ claimed: true, job: "implement", base: "main" });
+  });
+
+  it("向き先の無い事実・後から届いた古い出来事・古い見直しの読みは、覚えた向き先を変えない", async () => {
+    const f = await Factory.create("live");
+    const issue = 9727;
+    openPull(f, issue, SHA(issue));
+    const pull = pullOf(f, issue);
+    if (pull === undefined) throw new Error("PR がありません");
+    await deliver(f, { ...pull, base: "main" }, "opened", T0);
+    await ledger(f, (pulls) => {
+      const base = () => pulls.openPullRef(issue)?.base;
+      pulls.noteBase(pull.number, LOWER, T0 + 3 * MIN);
+      expect(base(), "見直しの読み").toBe(LOWER);
+      pulls.noteBase(pull.number, "main", T0 + 2 * MIN);
+      expect(base(), "古い見直しの読み").toBe(LOWER);
+      const fact = {
+        kind: "pull" as const,
+        pr: pull.number,
+        issue,
+        headRef: pull.ref,
+        headSha: pull.sha,
+        author: null,
+        open: true,
+        openedAt: T0,
+        readyAt: null,
+        mergedAt: null,
+        closedAt: null,
+        mergeSha: null,
+        additions: null,
+        deletions: null,
+        changedFiles: null,
+      };
+      pulls.note({ ...fact, baseRef: "main", updatedAt: T0 + MIN }, T0 + 4 * MIN);
+      expect(base(), "見直しより前に起き、後から届いた出来事").toBe(LOWER);
+      pulls.note({ ...fact, updatedAt: T0 + 5 * MIN }, T0 + 5 * MIN);
+      expect(base(), "向き先の無い事実").toBe(LOWER);
+      pulls.noteBase(pull.number, "main", T0 + 4 * MIN);
+      expect(base(), "新しい出来事が書いた行").toBe(LOWER);
+      pulls.note({ ...fact, baseRef: "main", updatedAt: T0 + 6 * MIN }, T0 + 6 * MIN);
+      expect(base(), "新しい出来事").toBe("main");
+      pulls.note({ ...fact, baseRef: LOWER, updatedAt: T0 + 5 * MIN }, T0 + 7 * MIN);
+      expect(base(), "順が入れ替わった出来事").toBe("main");
+    });
   });
 });
 

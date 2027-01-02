@@ -43,9 +43,9 @@ const FULL: Current = {
 const EMPTY: Current = { queues: [], labels: [], webhooks: [] };
 
 describe("desiredSet", () => {
-  it("キュー 4 つ・ラベル 23 個（流れの 6 つと拾い方の 15 個と 2 体で実装するかの 2 個）・Webhook 1 つ", () => {
+  it("キュー 4 つ・ラベル 24 個（流れの 7 つと拾い方の 15 個と 2 体で実装するかの 2 個）・Webhook 1 つ", () => {
     assert.equal(desired.queues.length, 4);
-    assert.equal(desired.labels.length, 23);
+    assert.equal(desired.labels.length, 24);
     assert.deepEqual(
       desired.queues,
       QUEUE_SUFFIXES.map((s) => `${PREFIX}${s}`),
@@ -103,7 +103,7 @@ describe("diffProvision", () => {
     );
     assert.deepEqual(d.labels.fix, []);
     assert.equal(d.webhook.state, "create");
-    assert.equal(pendingCount(d), 4 + 23 + 1);
+    assert.equal(pendingCount(d), 4 + 24 + 1);
   });
 
   it("全部ある: 作る・直すものはない", () => {

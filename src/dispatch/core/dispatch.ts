@@ -2,12 +2,20 @@ import * as v from "valibot";
 
 import { ASSESS_LABELS } from "../../flow/core/assessment.ts";
 import { MAX_NOTE_LENGTH } from "../../flow/core/interactive-note.ts";
+import { limitOf } from "../../flow/core/limits.ts";
 import { WRITTEN_LABELS } from "../../flow/core/rules.ts";
 import { nonEmptyText, positiveInt, record } from "../../flow/core/schema.ts";
 import { type Action, JOBS, type WrittenLabel } from "../../flow/core/types.ts";
 import { stillAttended } from "../../github/core/attended.ts";
-import { issueOfBranch, ownPull } from "../../github/core/github.ts";
-import { nested, orNull, pullShape, read as readShape, rows } from "../../github/core/schema.ts";
+import { issueOfBranch, markedHuman, ownPull } from "../../github/core/github.ts";
+import {
+  nested,
+  orNull,
+  type Pull,
+  pullShape,
+  read as readShape,
+  rows,
+} from "../../github/core/schema.ts";
 import { DEFAULT_NAMING, type Naming } from "../../repository/core/naming.ts";
 
 /** GitHub の login の上限は 39 字 */
@@ -89,7 +97,7 @@ export const MAX_DELAY_SECONDS = 24 * 60 * 60;
 export const DEFAULT_RETRY_AFTER_SECONDS = 60;
 
 /** 5xx・通信の失敗が、この回数続いたら起動をあきらめ、人の番にする */
-export const MAX_FIRE_FAILURES = 5;
+export const MAX_FIRE_FAILURES = limitOf("fire-failures");
 
 export const MAX_BACKOFF_SECONDS = 15 * 60;
 
@@ -112,20 +120,19 @@ export function isReadyRequest(x: unknown): x is ReadyRequest {
 /** `GET /repos/{owner}/{repo}/pulls/{n}` の答えから、Ready にしてよいかを決める。stale は古い頼み */
 export type ReadyCheck = { kind: "go"; nodeId: string } | { kind: "done" } | { kind: "stale" };
 
+/** まだ頼みの Issue のブランチ（会話で進めた PR なら、受け持てる形）で、next:human が無い */
+const stillBound = (request: ReadyRequest, json: unknown, pull: Pull, naming: Naming): boolean =>
+  request.issue === request.pr
+    ? stillAttended(json, naming)
+    : issueOfBranch(pull.head.ref, naming) === request.issue && !markedHuman(pull);
+
 export function readyCheck(
   request: ReadyRequest,
   pull: unknown,
   naming: Naming = DEFAULT_NAMING,
 ): ReadyCheck {
   const r = readShape(pullShape, pull);
-  if (
-    r === null ||
-    r.state !== "open" ||
-    !ownPull(r) ||
-    !(request.issue === request.pr
-      ? stillAttended(pull, naming)
-      : issueOfBranch(r.head.ref, naming) === request.issue)
-  ) {
+  if (r === null || r.state !== "open" || !ownPull(r) || !stillBound(request, pull, r, naming)) {
     return { kind: "stale" };
   }
   if (r.head.sha !== request.sha) return { kind: "stale" };
@@ -175,7 +182,7 @@ export function graphqlError(body: unknown): GraphqlError | null {
  * max_retries と同じ。test/core/harden.test.ts が確かめる）。この回数めの受け取りでまだ受け直すなら、あきらめたとして残す
  * （キューが黙って捨てる前に、結果を残すため）
  */
-export const GITHUB_SYNC_MAX_ATTEMPTS = 10;
+export const GITHUB_SYNC_MAX_ATTEMPTS = limitOf("github-sync-attempts");
 
 /** D1 の github_writes に残す。unchanged は書くまでもなかった（もう Ready）・retry は遅らせて受け直す */
 export type WriteResult = "written" | "unchanged" | "stale" | "retry" | "gave-up";

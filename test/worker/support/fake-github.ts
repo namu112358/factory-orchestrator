@@ -5,6 +5,7 @@
  * - `DELETE /repos/{owner}/{repo}/issues/{n}/labels/{name}`: 付いていれば外して 200、無ければ 404（本物と同じ）。
  * - `POST /repos/{owner}/{repo}/issues/{n}/labels`（`{ labels: [...] }`）: 足して 200。付いていても同じ。
  * - `POST /graphql`（`markPullRequestReadyForReview`。変数 id は PR の node_id `PR_<番号>`）: その PR の draft を外す。
+ *   reviewThreads の問い合わせ（読むだけなので、method を QUERY と残し、writes に入れない）には、`reviewThreads` に置いたスレッドを返す。
  * - `PATCH /repos/{owner}/{repo}/issues/{n}`（知らない番号は 404）: `{ state: "closed" }` なら閉じ（`state_reason` と閉じた時刻を残す）、`{ state: "open" }` なら開ける。
  * - `POST /repos/{owner}/{repo}/issues`（`{ title, body, labels }`）: 次の番号で Issue を作り、`created` に積んで 201。
  * - `PUT /repos/{owner}/{repo}/pulls/{n}/update-branch`（`{ expected_head_sha }`）: 本物と同じに、頭が expected_head_sha と違う・
@@ -135,6 +136,8 @@ export type FakeLabelChange = {
   at: number;
 };
 
+type GraphqlBody = { query: string; variables: { id: string; number?: number } };
+
 export class FakeGithub {
   /** テストが取り出して、Webhook として届ける */
   readonly echoes: FakeLabelChange[] = [];
@@ -150,7 +153,7 @@ export class FakeGithub {
       name: string;
       status: string;
       conclusion: string | null;
-      app?: { slug: string };
+      app?: { slug?: string; id?: number };
       started_at?: string;
       completed_at?: string;
       output?: { title: string | null };
@@ -180,6 +183,9 @@ export class FakeGithub {
   readonly blockedBy = new Map<number, number>();
   /** PR の番号 → `GET /pulls/{n}/reviews` の答え */
   readonly reviews = new Map<number, unknown[]>();
+
+  /** PR の番号 → GraphQL の reviewThreads の nodes */
+  readonly reviewThreads = new Map<number, unknown[]>();
   /** PR の番号 → `GET /pulls/{n}/files` の答え */
   readonly files = new Map<number, unknown[]>();
   /** PR の番号 → `GET /pulls/{n}/files` が失敗して返す status */
@@ -302,7 +308,7 @@ export class FakeGithub {
 
   /** GET でないもの */
   get writes(): { method: string; path: string }[] {
-    return this.calls.filter((c) => c.method !== "GET");
+    return this.calls.filter((c) => c.method !== "GET" && c.method !== "QUERY");
   }
 
   /** Webhook は送らない。送るかはテストが決める */
@@ -385,7 +391,8 @@ export class FakeGithub {
 
   /** 番号を持たない POST の口（graphql・App のトークン・Issue の作成）。ほかの口なら null */
   private postShared(pathname: string, request: Request): Promise<Response> | Response | null {
-    if (pathname === "/graphql") return this.graphql(request);
+    if (pathname === "/graphql")
+      return this.graphql(request, [this.calls.at(-1), this.authorizations.at(-1)]);
     if (pathname === ACCESS_TOKENS_PATH) return this.mintToken(request);
     return /^\/repos\/[^/]+\/[^/]+\/issues$/u.test(pathname) ? this.createIssue(request) : null;
   }
@@ -490,8 +497,19 @@ export class FakeGithub {
     this.echoes.push({ issue, label, action, labels: this.labelsOf(issue), at: Date.now() });
   }
 
-  private async graphql(request: Request): Promise<Response> {
-    const body = await request.json<{ query: string; variables: { id: string } }>();
+  private async graphql(
+    request: Request,
+    recorded: ({ method: string } | undefined)[],
+  ): Promise<Response> {
+    const body = await request.json<GraphqlBody>();
+    if (body.query.includes("reviewThreads")) {
+      for (const r of recorded) if (r) r.method = "QUERY";
+      return this.threadsJson(body.variables.number ?? 0);
+    }
+    return this.markReady(body, request);
+  }
+
+  private markReady(body: GraphqlBody, request: Request): Response {
     const pull = this.pulls.find((p) => `PR_${p.number}` === body.variables.id);
     if (this.graphqlErrors) return Response.json({ data: null, errors: this.graphqlErrors });
     if (this.readyNeedsContents && lacksWrite(request, "contents")) {
@@ -505,6 +523,27 @@ export class FakeGithub {
     return Response.json({
       data: { markPullRequestReadyForReview: { pullRequest: { isDraft: false } } },
     });
+  }
+
+  private threadsJson(number: number): Response {
+    const pull = this.pulls.find((p) => p.number === number);
+    if (this.graphqlErrors || !pull) {
+      return Response.json({ data: null, errors: this.graphqlErrors ?? [{ type: "NOT_FOUND" }] });
+    }
+    const nodes = this.reviewThreads.get(number) ?? [];
+    const pullRequest = {
+      state: pull.state.toUpperCase(),
+      isDraft: pull.draft,
+      isCrossRepository: false,
+      title: "",
+      body: "",
+      headRefName: pull.ref,
+      headRefOid: pull.sha,
+      baseRefOid: "b".repeat(40),
+      author: { type: "Bot", login: "factory" },
+      reviewThreads: { pageInfo: { hasNextPage: false, endCursor: null }, nodes },
+    };
+    return Response.json({ data: { repository: { pullRequest } } });
   }
 
   /** PR の頭を替える口。ほかの口なら null */
@@ -903,6 +942,7 @@ export class FakeGithub {
         draft: p.draft,
         merged_at: p.mergedAt,
         body: p.body ?? null,
+        labels: this.labelsOf(p.number).map((name) => ({ name })),
         ...this.repos(p),
       })),
     );

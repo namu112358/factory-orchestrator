@@ -37,6 +37,13 @@ describe("残りの見出しを読む", () => {
     }
     assert.equal(rateLimitOf(new Headers({ ...headers, "x-ratelimit-limit": "0" })), null);
   });
+
+  it("REST の枠だけを読む。GraphQL の残りは別の枠なので null", () => {
+    const of = (resource: string) =>
+      rateLimitOf(new Headers({ ...headers, "x-ratelimit-resource": resource }));
+    assert.deepEqual(of("core"), rate(0));
+    assert.equal(of("graphql"), null);
+  });
 });
 
 describe("残りの控えを新しくする", () => {
