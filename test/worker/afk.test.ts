@@ -7,11 +7,11 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { Director } from "../../src/director/director.ts";
 import { testAppPem } from "./support/app-key.ts";
-import { awaitMarkOf, deliver, ownerApproves } from "./support/attended.ts";
+import { awaitMarkOf, deliver, opened, ownerApproves } from "./support/attended.ts";
 import { Factory } from "./support/factory.ts";
 import { HOUR, MIN } from "./support/inputs.ts";
 import { approvable, checks, fires, GO, label, PR, pullOf, SHA } from "./support/plan-flow.ts";
-import { leave, startEachTestClean } from "./support/records.ts";
+import { count, leave, startEachTestClean } from "./support/records.ts";
 
 const ISSUE = 23041;
 const OTHER = 23042;
@@ -297,6 +297,86 @@ describe("AFK の間に Approve を待っていた PR の印", () => {
     expect(await markOf(f)).toBe(since);
     await deliver(f, Object.assign(pullOf(f, HELD)!, { state: "closed" }), "closed");
     expect(await markOf(f)).toBeNull();
+  });
+});
+
+describe("AFK の始まりの見直し", () => {
+  /** 衝突せずに Approve を待っている PR があり、離れる前の見直しが済んでいる。担当者は logins */
+  async function waiting(logins: string[]): Promise<Factory> {
+    const f = await Factory.create("live");
+    f.extraVars = { GITHUB_APP_ID: String(APP), GITHUB_APP_PRIVATE_KEY: await testAppPem() };
+    await approvable(f, HELD);
+    answer(f, "neutral");
+    await deliver(f, pullOf(f, HELD)!);
+    await assigned(f, HELD, logins);
+    await f.settle();
+    return f;
+  }
+
+  /** HELD とは関係のない Issue の出来事で、アラームを動かす */
+  async function alarm(f: Factory): Promise<void> {
+    await f.advance(MIN);
+    await begin(f, OTHER, ["dev-c"]);
+  }
+
+  async function goes(f: Factory, login: string): Promise<number> {
+    await f.advance(MIN);
+    const since = f.now;
+    await leave(login, since);
+    return since;
+  }
+
+  const started = (issue = HELD) =>
+    count("SELECT COUNT(*) AS n FROM plan_shadow WHERE issue = ? AND cause = 'afk-started'", issue);
+
+  it("離れる前から待っていた PR を、始まりを最初に見たアラームで 1 回だけ見直し、印を付ける", async () => {
+    const f = await waiting(["dev-a"]);
+    await alarm(f);
+    expect(await started(), "だれも離れていない").toBe(0);
+
+    const since = await goes(f, "dev-a");
+    await alarm(f);
+    expect([await awaitMarkOf(f, PR(HELD)), await started()]).toEqual([since, 1]);
+
+    await alarm(f);
+    expect(await started(), "同じ AFK では積み直さない").toBe(1);
+    await goes(f, "dev-z");
+    await alarm(f);
+    expect(await started(), "担当でない人が離れた").toBe(1);
+
+    await withoutTable(() => alarm(f));
+    await alarm(f);
+    expect(await started(), "D1 を読めない間に、見たことを忘れない").toBe(1);
+
+    await env.DB.exec("DELETE FROM afk");
+    await goes(f, "dev-a");
+    await alarm(f);
+    expect(await started(), "次の AFK").toBe(2);
+  });
+
+  it("担当者が残っている PR は積まず、最後の 1 人が離れたときに積む", async () => {
+    const f = await waiting(["dev-a", "dev-b"]);
+    await goes(f, "dev-a");
+    await alarm(f);
+    expect([await awaitMarkOf(f, PR(HELD)), await started()]).toEqual([null, 0]);
+    const since = await goes(f, "dev-b");
+    await alarm(f);
+    expect([await awaitMarkOf(f, PR(HELD)), await started()]).toEqual([since, 1]);
+  });
+
+  it("会話で進めた PR は、担当者が離れたときと、台帳で分からないときに積み、ほかの人が担当なら積まない", async () => {
+    const f = await Factory.create("live");
+    const [mine, unknown, others] = [72_001, 72_002, 72_003];
+    await opened(f, mine, { assignees: ["dev-a"] });
+    await opened(f, unknown, { assignees: [] });
+    await opened(f, others, { assignees: ["dev-c"] });
+    await f.settle();
+    await runInDurableObject(f.stub, (_director, { storage }) => {
+      storage.sql.exec("DELETE FROM issue_owners WHERE issue = ?", unknown);
+    });
+    await goes(f, "dev-a");
+    await alarm(f);
+    expect([await started(mine), await started(unknown), await started(others)]).toEqual([1, 1, 0]);
   });
 });
 
