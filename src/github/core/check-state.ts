@@ -1,5 +1,5 @@
 import { GATE_CHECKS } from "../../flow/core/rules.ts";
-import { inQueue } from "../../repository/core/merge-queue.ts";
+import { inQueue, isQueueCheck, type MergeQueue } from "../../repository/core/merge-queue.ts";
 import { conclusionOf } from "../../repository/core/naming.ts";
 import { type CheckRun, present } from "./schema.ts";
 
@@ -63,6 +63,10 @@ export function withExtra(named: Check, extra: Check, unread: CheckRun[]): Check
   const done = [named.completedAt, extra.completedAt].filter(present);
   return { state, completedAt: done.length === 0 ? null : Math.max(...done) };
 }
+
+/** マージの列のチェック（付いていなければ undefined） */
+export const queueRunOf = (runs: CheckRun[], queue: MergeQueue | null): CheckRun | undefined =>
+  latest(runs.filter((r) => isQueueCheck(r.name, queue)))[0];
 
 /** 名前を知らないチェックも数えるか（draft の渡し方は observe.ts の readChecks） */
 export const countsExtra = (draft: boolean | null, queue: CheckRun | undefined): boolean =>

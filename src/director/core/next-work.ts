@@ -14,6 +14,16 @@ export function noRunsYet(ledger: {
   return !ledger.runs.some((r) => r.requestedAt > opened);
 }
 
+/** 最後に閉じた後（今の仕事のまとまり）の、いちばん新しい整えの回が、実装に回して終わったか */
+export function refinedIn(ledger: {
+  closedAt: number | null;
+  runs: readonly { requestedAt: number; job: Job; end: RunEnd | null }[];
+}): boolean {
+  const opened = ledger.closedAt ?? Number.NEGATIVE_INFINITY;
+  const last = ledger.runs.findLast((r) => r.requestedAt > opened && r.job === "refine");
+  return last?.end === "refined";
+}
+
 /** 最後に閉じた後（今の仕事のまとまり）に、AI の実装の回がある（plan.ts の derive の mine と同じ数え方） */
 function implementedYet(ledger: {
   closedAt: number | null;

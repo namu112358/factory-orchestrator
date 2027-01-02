@@ -1,4 +1,6 @@
 import type { SqlExec } from "../d1/sql-meter.ts";
+import type { AutoLine } from "../flow/core/flow.ts";
+import { limitOf } from "../flow/core/limits.ts";
 import { START_DEADLINE_MS } from "../flow/core/rules.ts";
 import type { DoneOutcome, Job } from "../flow/core/types.ts";
 import type { RunDone } from "../github/core/pulls.ts";
@@ -29,6 +31,12 @@ export type ClaimResult =
       pullRef?: string | null;
       /** 会話で進めた PR の直しなら、そのブランチ（番号は issue と同じ。ほかは null） */
       attendedRef?: string | null;
+      /** pullRef か attendedRef の PR の、今の向き先（分からなければ null。前の版のオーケストレーターの答えには無い） */
+      pullBase?: string | null;
+      /** 自動で進める上限の線（前の版のオーケストレーターの答えには無い） */
+      autoLine?: AutoLine;
+      /** 積む実装の回が始めるブランチ（下の層。無ければ、既定のブランチから） */
+      stackBase?: string | null;
     };
 
 /**
@@ -105,6 +113,9 @@ type ClaimStoreHost = {
     now: number,
   ): void;
   runOwner(issue: number): string | null;
+  autoLine(issue: number): AutoLine;
+  /** 積む実装の回が始めるブランチ（無ければ null） */
+  stackBase(claim: { issue: number; run: number }): string | null;
   accountRest(): AccountRestStore;
   pulls(): PullLedger;
   /** 取った回が、まだ今の回か（`/owner`） */
@@ -152,7 +163,7 @@ export type OwnerByToken = { issue: number; run: number; given: ArrayBuffer };
 /**
  * 同じセッションの呼び直しで足せる合言葉の数。呼び直し続けるセッションでも、合言葉の行が際限なく増えないように
  */
-export const MAX_RECLAIMS = 5;
+export const MAX_RECLAIMS = limitOf("reclaims");
 
 // claims.session_id: 回を取ったセッションが名乗った ID（生存の知らせを、Issue と回に結ぶ）
 export function addClaimSessionColumn(
@@ -336,15 +347,20 @@ export class ClaimStore {
     );
     // 取る知らせが来た（そのアカウントの休みを解く・続いた期限切れを数え直す）
     this.host.accountRest().runResolved(input.issue, input.run, "claimed", now);
-    return { claimed: true, job, token, ...this.workRefs(input.issue) };
+    return { claimed: true, job, token, ...this.workRefs(input) };
   }
 
-  private workRefs(issue: number) {
+  private workRefs({ issue, run }: { issue: number; run: number }) {
     const pulls = this.host.pulls();
+    const own = pulls.openPullRef(issue);
+    const attended = pulls.unboundRef(issue);
     return {
       owner: this.host.runOwner(issue),
-      pullRef: pulls.openPullRef(issue),
-      attendedRef: pulls.unboundRef(issue)?.ref ?? null,
+      pullRef: own?.ref ?? null,
+      attendedRef: attended?.ref ?? null,
+      pullBase: (attended ?? own)?.base ?? null,
+      autoLine: this.host.autoLine(issue),
+      stackBase: this.host.stackBase({ issue, run }),
     };
   }
 
@@ -371,7 +387,7 @@ export class ClaimStore {
       input.run,
       tokenHash,
     );
-    return { claimed: true, job: held.job, token, ...this.workRefs(input.issue) };
+    return { claimed: true, job: held.job, token, ...this.workRefs(input) };
   }
 
   /** 札のハッシュが、その回のいちばん新しい起動のものか（宛先違いの知らせ。札は使ったことにしない） */

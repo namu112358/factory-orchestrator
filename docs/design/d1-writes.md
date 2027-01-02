@@ -97,6 +97,28 @@ Issue #271 の数（表の行）: `otel_events` 約 1 万・`github_events` 約 
 - **書く行**: 控えに P 行、`check_day_totals` に PR と日の組ごとに 1 行、`check_first_ends` に版ごとに 1 行です。後の 2 つは主キーの索引があるので、新しい行は 2 行に数えます。1 つの版で 10 個のジョブが終わるなら、版ごとに 10 + 2 + 2 で 14 行まで、P の 1.4 倍です。
 - **初めの分**: たまっている分は、1 回に 2 万行（5,000 行 × 4 つの batch）までで、残りは次の日に続けます。全部の行が別の PR の `check` という最悪でも 1 日 10 万行で、上の例なら約 2 万 8 千行です。
 
+## 上限に当たった履歴を見る
+
+自分で決めた書き込みの上限に、いつ当たり、何を絞り、いくつ捨てたかは、毎時の控えの `limitHits` で見ます（Issue #2338。残し方は [director.md](director.md) の「溜め置きの上限と書く量の絞り」）。
+
+```sql
+SELECT s.repository,
+       json_extract(h.value, '$.day') AS day,
+       json_extract(h.value, '$.limit') AS hit,
+       datetime(json_extract(h.value, '$.at') / 1000, 'unixepoch') AS first_at_utc,
+       json_extract(h.value, '$.effect') AS effect,
+       json_extract(h.value, '$.targets') AS targets,
+       json_extract(h.value, '$.dropped') AS dropped
+FROM issue_snapshots s, json_each(s.snapshot, '$.limitHits') h
+WHERE json_type(s.snapshot, '$.limitHits') = 'array'
+ORDER BY day DESC, s.repository;
+```
+
+- `limit`（`hit`）は、`throttle`（1 日の書きの上限の 90% を超えて絞った）・`outbox`（溜め置きの上限）・`pace`（1 時間に D1 へ書く行の上限）です。`pace` は待たせただけなので、`effect` が `delayed`・`dropped` が 0 です。
+- `dropped` は捨てた細かい記録の数です。絞っている間に書かなかった数え（`targets` の `sql-usage`）は、数えていないので入りません。
+- `first_at_utc` が空の日は、時刻を残し始める前に捨てた日です。
+- 行が出ないのは、当たった日が無いか、控えを置いた回に履歴を読めなかった（`limitHits` が `null`。次の毎時の控えで戻る）ときです。GitHub を読めない回は控えを置かないので、1 時間より遅れることがあります。
+
 ## マイグレーションの前に見積もる
 
 当てる前に書く行の見積もりは、`scripts/estimate-d1-writes.ts` と `queries/table-row-counts.sql` で出します（Issue #299。手順は [setup.md](../runbooks/setup.md) の「D1 の表を作る」と `docs/runbooks/live.md`）。今日の残りは、`GET /state` の `d1Writes`（`limit − writes`。書き換えの分は入っていないので余らせる）か、Cloudflare のダッシュボードの D1 の Metrics（Rows written）で見ます。

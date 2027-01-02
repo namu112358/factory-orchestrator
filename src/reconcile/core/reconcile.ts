@@ -1,5 +1,6 @@
 import * as v from "valibot";
 
+import { limitOf } from "../../flow/core/limits.ts";
 import { record } from "../../flow/core/schema.ts";
 import { id, nested, present, rows, text } from "../../github/core/schema.ts";
 
@@ -38,7 +39,7 @@ export function unseenRows(json: readonly unknown[], seen: Set<number>): unknown
 }
 
 /** 網（出来事があったのに見直しの記録が無い Issue）から、1 回の突き合わせで足す数の上限 */
-export const NET_LIMIT = 50;
+export const NET_LIMIT = limitOf("net-per-sweep");
 
 export const NET_WINDOW_MS = 3_600_000;
 

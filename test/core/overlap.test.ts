@@ -8,7 +8,9 @@ import {
   attendedCounts,
   attendedUntil,
   blockersOf,
+  easingFor,
   GUARDED_PATHS,
+  type LiveTouch,
   overlaps,
   relaxedFor,
   settledTouch,
@@ -43,8 +45,14 @@ const REFINED = `## 目的
 </details>
 `;
 
+const here = () => false;
+const away = () => true;
+const plain = protectionOf(undefined, undefined);
+/** AFK も「不可逆のみ」も効かない */
+const strict = easingFor(undefined, plain, here);
+
 const holds = (mine: string[], files: string[]): boolean =>
-  blockersOf(1, mine, [{ issue: 2, files }], null).length > 0;
+  blockersOf(1, mine, [{ issue: 2, files }], strict).length > 0;
 
 describe("触るファイルの見積もり（本文）", () => {
   it("節の箇条書きの、各行の最初の `パス` を読む。./ は外し、重ねて書いたものは 1 つ。節の後と元の本文は読まない", () => {
@@ -108,10 +116,10 @@ describe("重なり", () => {
       { issue: 20, files: ["src/"] },
       { issue: 5, files: ["src/a.ts"] },
     ];
-    assert.deepEqual(blockersOf(5, ["src/a.ts"], live, null), [10, 20]);
-    assert.deepEqual(blockersOf(5, ["test/a.ts"], live, null), []);
-    assert.deepEqual(blockersOf(5, null, live, null), []);
-    assert.deepEqual(blockersOf(5, [], live, null), []);
+    assert.deepEqual(blockersOf(5, ["src/a.ts"], live, strict), [10, 20]);
+    assert.deepEqual(blockersOf(5, ["test/a.ts"], live, strict), []);
+    assert.deepEqual(blockersOf(5, null, live, strict), []);
+    assert.deepEqual(blockersOf(5, [], live, strict), []);
   });
 
   it("設計の文書だけの重なりは止めない。ほかのファイルも重なれば止める", () => {
@@ -153,8 +161,8 @@ describe("重なり", () => {
       { issue: 10, files: [doc] },
       { issue: 20, files: [doc, "src/a.ts"] },
     ];
-    assert.deepEqual(blockersOf(5, [doc, "src/a.ts"], live, null), [20]);
-    assert.deepEqual(blockersOf(5, [doc], live, null), []);
+    assert.deepEqual(blockersOf(5, [doc, "src/a.ts"], live, strict), [20]);
+    assert.deepEqual(blockersOf(5, [doc], live, strict), []);
   });
 });
 
@@ -257,7 +265,7 @@ describe("見直した Issue の触るファイル", () => {
         estimate,
         implementing: false,
       }).full;
-    assert.deepEqual([full(99), full(100)], [true, false]);
+    assert.deepEqual([full(99), full(100), full(101)], [true, false, false]);
   });
 
   it("動いていた Issue が動かなくなった・触るファイルが替わった・Approve 待ちに入ったら、止めている待ちを見直させる", () => {
@@ -275,11 +283,10 @@ describe("見直した Issue の触るファイル", () => {
   });
 });
 
-describe("Approve 待ちの相手を待たない（不可逆のみ）", () => {
-  const plain = protectionOf(undefined, undefined);
-  const relaxed = relaxedFor("irreversible", protectionOf("AGENTS.md,docs/jobs/", undefined));
+describe("Approve 待ちの相手を待たない（不可逆のみか、待つ側の人が AFK）", () => {
+  const eased = easingFor("irreversible", protectionOf("AGENTS.md,docs/jobs/", undefined), here);
   const blockers = (mine: string[], files: string[], settled = true) =>
-    blockersOf(1, mine, [{ issue: 2, files, settled }], relaxed);
+    blockersOf(1, mine, [{ issue: 2, files, settled }], eased);
 
   it("番人のファイルの一覧は .github/CODEOWNERS と同じ", () => {
     const listed = readFileSync(new URL("../../.github/CODEOWNERS", import.meta.url), "utf8")
@@ -289,13 +296,33 @@ describe("Approve 待ちの相手を待たない（不可逆のみ）", () => {
     assert.deepEqual(GUARDED_PATHS, listed);
   });
 
-  it("緩めるのは「不可逆のみ」だけ。PROTECTED_PATHS を読み切れなければ緩めない", () => {
-    assert.notEqual(relaxedFor("irreversible", plain), null);
+  it("緩めるのは、「不可逆のみ」か、AFK が効くときだけ。緩めた後も待たせるファイルは同じ", () => {
+    assert.deepEqual(relaxedFor("irreversible", plain, here)?.paths, GUARDED_PATHS);
     for (const scope of ["all", "behavior", "high-risk", undefined] as const) {
-      assert.equal(relaxedFor(scope, plain), null, scope);
+      assert.equal(relaxedFor(scope, plain, here), null, scope);
+      assert.deepEqual(
+        relaxedFor(scope, plain, away),
+        relaxedFor("irreversible", plain, here),
+        scope,
+      );
     }
-    assert.equal(relaxedFor("irreversible", protectionOf("AGENTS.md,/docs", undefined)), null);
-    assert.equal(relaxedFor("irreversible", protectionOf(undefined, "not-string")), null);
+  });
+
+  it("PROTECTED_PATHS を読み切れなければ、どちらでも緩めない", () => {
+    const unsure = [
+      protectionOf("AGENTS.md,/docs", undefined),
+      protectionOf(undefined, "not-string"),
+    ];
+    for (const protection of unsure) {
+      assert.equal(relaxedFor("irreversible", protection, here), null);
+      assert.equal(relaxedFor("high-risk", protection, away), null);
+    }
+  });
+
+  it("AFK が答えを変えないときは、台帳から引かない", () => {
+    const never = () => assert.fail("引いた");
+    assert.notEqual(relaxedFor("irreversible", plain, never), null);
+    assert.equal(relaxedFor("high-risk", protectionOf(undefined, "not-string"), never), null);
   });
 
   it("変更ファイルを全部読めた Approve 待ちだけを、待たない相手にする", () => {
@@ -305,7 +332,7 @@ describe("Approve 待ちの相手を待たない（不可逆のみ）", () => {
     assert.deepEqual(blockers(["src/a.ts"], ["src/a.ts"]), []);
     assert.deepEqual(blockers(["src/a.ts"], ["src/a.ts"], false), [2]);
     assert.deepEqual(
-      blockersOf(1, ["src/a.ts"], [{ issue: 2, files: ["src/a.ts"], settled: true }], null),
+      blockersOf(1, ["src/a.ts"], [{ issue: 2, files: ["src/a.ts"], settled: true }], strict),
       [2],
     );
   });
@@ -334,6 +361,50 @@ describe("Approve 待ちの相手を待たない（不可逆のみ）", () => {
       "重ならない所の番人",
     );
     assert.deepEqual(blockers(["src/"], ["src/"]), [2], "中に何があるか分からない");
+  });
+});
+
+describe("待つ側の人が AFK なら、変更ファイルを全部読めた会話の PR を待たない", () => {
+  const scopes = ["all", "behavior", "high-risk", "irreversible", undefined] as const;
+  type Reach = NonNullable<LiveTouch["attended"]>;
+  const talking = (attended: Reach, files: string[]) => [{ issue: 7, files, attended }];
+
+  it("AFK が効けば、全部読めた相手だけを待たない。効かなければ、どの段でも、今の頭を読めた相手を待つ", () => {
+    const blocked = (reach: Reach, isAway: () => boolean) =>
+      scopes.map(
+        (scope) =>
+          blockersOf(1, ["src/a.ts"], talking(reach, ["src/a.ts"]), easingFor(scope, plain, isAway))
+            .length > 0,
+      );
+    const every = (value: boolean) => scopes.map(() => value);
+    assert.deepEqual(blocked("full", away), every(false));
+    assert.deepEqual(blocked("partial", away), every(true));
+    assert.deepEqual(blocked("stale", away), every(true));
+    assert.deepEqual(blocked("full", here), every(true));
+    assert.deepEqual(blocked("partial", here), every(true));
+    assert.deepEqual(blocked("stale", here), every(false), "今の頭を読めない相手は数えない");
+  });
+
+  it("番人のファイル・migrations/・PROTECTED_PATHS で重なるか、PROTECTED_PATHS を読み切れなければ待つ", () => {
+    const easing = easingFor("high-risk", protectionOf("AGENTS.md", undefined), away);
+    for (const file of [".mergify.yml", "migrations/0031_a.sql", "AGENTS.md"]) {
+      assert.deepEqual(blockersOf(1, [file], talking("full", [file]), easing), [7], file);
+    }
+    const unsure = easingFor("high-risk", protectionOf(undefined, "not-string"), away);
+    assert.deepEqual(blockersOf(1, ["src/a.ts"], talking("full", ["src/a.ts"]), unsure), [7]);
+  });
+
+  it("軽い場所だけで重なる相手は、どこまで読めていても待たない", () => {
+    const doc = ["docs/layout.md"];
+    const easing = easingFor("high-risk", plain, away);
+    for (const reach of ["full", "partial", "stale"] as const)
+      assert.deepEqual(blockersOf(1, doc, talking(reach, doc), easing), [], reach);
+  });
+
+  it("重なる会話の PR が無ければ、AFK を台帳から引かない", () => {
+    const never = () => assert.fail("引いた");
+    const easing = easingFor("irreversible", plain, never);
+    assert.deepEqual(blockersOf(1, ["src/a.ts"], talking("full", ["src/b.ts"]), easing), []);
   });
 });
 

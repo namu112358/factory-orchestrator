@@ -5,7 +5,7 @@
  *   node --experimental-strip-types --no-warnings scripts/compare-guides.ts --before origin/main --after HEAD \
  *     --model <モデル> [--issue 525 --issue 778] [--times 3] [--jobs 3] [--budget 2] [--total <$>] [--go]
  *
- * `--go` が無ければ、流す回数と費用の上限だけを出す。見本は scripts/guide-trial/refine/ にある。
+ * `--go` が無ければ、流す回数と費用の上限だけを出す。`--total` が約 0.35 より小さいと、1 回も始めない。見本は scripts/guide-trial/refine/ にある。
  *
  * GitHub とオーケストレーターには届かない。gh と curl は偽物（scripts/guide-trial/fake-cli.ts）で、書き込みは控えるだけ。シェルは
  * Claude Code のサンドボックスの中で動き、外に出られず、このリポジトリも、ほかの回のフォルダも読めない（見本の答えと、後の履歴を見せない）。
@@ -169,35 +169,37 @@ function placeJob(job: Job, guides: Guides, { out, closed, jobs }: Trial): strin
   return dir;
 }
 
-const unrun = ({ sample, version, attempt }: Job, cut: Cut, error: string, cost = 0): Run => ({
+/** 払った額の入っていない結果 */
+type Unpaid = Omit<Run, "cost" | "guessed">;
+
+const unrun = ({ sample, version, attempt }: Job, cut: Cut, error: string): Unpaid => ({
   issue: sample.issue,
   version,
   attempt,
   problems: [],
   redone: 0,
-  cost,
   cut,
   error: error.slice(0, 200),
 });
 
 /** lowered: 1 回の上限を、合計の残りに合わせて下げてある（そこで止まったのは、手順書のせいではない） */
-function judged(job: Job, dir: string, { answer, stopped }: Asked, lowered: boolean): Run {
-  const { cost, error } = answer;
+function judged(job: Job, dir: string, { answer, stopped }: Asked, lowered: boolean): Unpaid {
+  const { error } = answer;
   if (stopped === "budget" && lowered)
-    return unrun(job, "rest", "合計の上限の残りが足りず、途中で止まった", cost);
-  if (error !== undefined)
-    return unrun(job, stopped === "timeout" ? "timeout" : "claude", error, cost);
+    return unrun(job, "rest", "合計の上限の残りが足りず、途中で止まった");
+  if (error !== undefined) return unrun(job, stopped === "timeout" ? "timeout" : "claude", error);
   const { sample, version, attempt } = job;
   const state = JSON.parse(readFileSync(join(dir, "state.json"), "utf8")) as State;
   const problems = problemsOf(sample, { ...state, changed: changedIn(join(dir, "repo")) });
-  return { issue: sample.issue, version, attempt, problems, redone: redone(state.done), cost };
+  return { issue: sample.issue, version, attempt, problems, redone: redone(state.done) };
 }
 
-/** 1 回の失敗で、残りの回の結果と表も、払った額も失わない */
-async function runJob(job: Job, guides: Guides, trial: Trial): Promise<Run> {
-  const { options, purse } = trial;
-  const held = await purse.take(options.budget);
-  if (held === null) return unrun(job, "total", "合計の上限に届いたので始めなかった");
+/** 終わった回と、使った額（分からなければ null） */
+type Ended = { run: Unpaid; cost: number | null };
+
+/** budget: この回に渡す上限 */
+async function tryJob(job: Job, guides: Guides, trial: Trial, budget: number): Promise<Ended> {
+  const { options } = trial;
   let cost: number | null = 0;
   try {
     const dir = placeJob(job, guides, trial);
@@ -206,16 +208,25 @@ async function runJob(job: Job, guides: Guides, trial: Trial): Promise<Run> {
       dir,
       prompt: promptOf(dir),
       model: options.model,
-      budget: held.budget,
+      budget,
       timeoutMs: DEFAULT_TIMEOUT_MS,
     });
     cost = asked.cost;
-    return judged(job, dir, asked, held.budget < options.budget);
+    return { run: judged(job, dir, asked, budget < options.budget), cost };
   } catch (error) {
-    return unrun(job, "place", String(error), cost ?? 0);
-  } finally {
-    held.settle(cost);
+    return { run: unrun(job, "place", String(error)), cost };
   }
+}
+
+/** 1 回の失敗で、残りの回の結果と表も、払った額も失わない */
+async function runJob(job: Job, guides: Guides, trial: Trial): Promise<Run> {
+  const held = await trial.purse.take(trial.options.budget);
+  if (held === null)
+    return { ...unrun(job, "total", "合計の上限に届いたので始めなかった"), cost: 0 };
+  const { run, cost } = await tryJob(job, guides, trial, held.budget);
+  // 表の費用と、上限に数えた額を食い違わせない
+  const paid = { ...run, cost: held.settle(cost) };
+  return cost === null ? { ...paid, guessed: true } : paid;
 }
 
 export async function runAll(

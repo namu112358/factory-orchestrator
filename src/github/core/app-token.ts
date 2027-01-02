@@ -2,6 +2,7 @@
  * GitHub App のインストールのトークンを作るための、形の決め方（期限・鍵の形・答えの読み方）。
  * 署名と通信は殻（src/github/read-token.ts）がする。
  */
+import { limitOf } from "../../flow/core/limits.ts";
 
 /** GitHub は 10 分までしか受けない。時計のずれの分、始まりを 1 分戻し、終わりを 9 分後にする（秒） */
 const JWT_BACKDATE_S = 60;
@@ -103,7 +104,7 @@ export const installationPermissionsOf = (
 export const INSTALLATIONS_PER_PAGE = 100;
 
 /** 読むページの上限（外への呼び出しの上限のため） */
-export const INSTALLATION_PAGES = 10;
+export const INSTALLATION_PAGES = limitOf("installation-pages");
 
 /**
  * 終わりまで読んだインストールの一覧から、App の入っているアカウント（小文字）を読む。

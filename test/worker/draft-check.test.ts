@@ -106,7 +106,7 @@ describe("開いている PR で、設定に無いチェックが終わった", 
     expect(await reviews(issue), "後の完了は、次の 1 回").toBe(before + 2);
   });
 
-  it("会話で進めた draft の PR も見直す。Ready なら見直さない", async () => {
+  it("会話で進めた PR も、draft でも Ready でも見直す", async () => {
     const f = await Factory.create("live");
     for (const [pr, draft] of [
       [8111, true],
@@ -119,7 +119,7 @@ describe("開いている PR で、設定に無いチェックが終わった", 
       const before = await reviews(pr);
       await completed(f, pr, { failed: true });
       await f.advance(2 * MIN);
-      expect((await reviews(pr)) - before, String(pr)).toBe(draft ? 1 : 0);
+      expect((await reviews(pr)) - before, String(pr)).toBe(1);
     }
   });
 
@@ -218,4 +218,21 @@ describe("開いている PR で、設定に無いチェックが終わった", 
     expect(await rows("SELECT id FROM check_results WHERE pr = ?", pr)).toHaveLength(1);
     expect(await rows("SELECT delivery_id FROM director_inbox")).toEqual([]);
   });
+});
+
+it("この App の merge-approval が通ったら、衝突を置いた PR と、見直しの途中の PR だけを見直しに積む", async () => {
+  const f = await Factory.create("live");
+  const pr = await draftIssue(f, 8108);
+  const pending = async (o: { failed?: boolean } = {}) => {
+    await completed(f, pr, { name: "merge-approval", slug: OWN_APP, ...o });
+    return inDirector(f, "SELECT taken FROM plan_pending WHERE issue = 8108");
+  };
+  await inDirector(f, "DELETE FROM plan_pending");
+  expect(await pending(), "置いていない").toEqual([]);
+  await inDirector(f, "UPDATE plan_issues SET phase = 'approve-wait', conflict_sha = 'a1'");
+  expect(await pending({ failed: true })).toEqual([]);
+  expect(await pending()).toEqual([{ taken: 0 }]);
+  await inDirector(f, "UPDATE plan_issues SET conflict_sha = NULL");
+  await inDirector(f, "UPDATE plan_pending SET taken = 1");
+  expect(await pending(), "見直しの途中").toEqual([{ taken: 0 }]);
 });

@@ -12,6 +12,7 @@ const STATUS = "/api/accounts/acme/status";
 
 const limitsAnswer = (over: Record<string, unknown> = {}, row: Record<string, unknown> = {}) => ({
   total: null,
+  total_known: true,
   repositories: [
     {
       repository: "Acme/app",
@@ -49,6 +50,7 @@ const statusAnswer = (issues: unknown[], read_at: number | null = 1_800_000_000_
       read_at,
       last_fired_at: null,
       stopped_until: null,
+      list_unread: false,
       issues,
     },
   ],
@@ -133,6 +135,12 @@ describe("同時に進める Issue の数", () => {
     expect(screen.queryByRole("alertdialog")).toBeNull();
     expect(fake.sent).toMatchObject([{ body: { limit: 1 } }]);
     expect((await choice()).value).toBe("3");
+  });
+
+  it("選べるのは 1 から 10 件まで", async () => {
+    api();
+    await openAt("/settings");
+    expect([...(await choice()).options].map((o) => o.value)).toEqual([..."123456789", "10"]);
   });
 
   it("今の数が分からないときは、不明と出し、選ぶと確かめる。10 より多い今の数も、そのまま出す", async () => {

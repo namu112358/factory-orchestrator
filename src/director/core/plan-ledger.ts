@@ -3,6 +3,7 @@ import type { Limits } from "../../dispatch/core/ports.ts";
 import type { Owners } from "../../dispatch/core/slot.ts";
 import { autoRefines, type AutoStage } from "../../flow/core/auto-stage.ts";
 import { LABELS } from "../../flow/core/labels.ts";
+import { capOf, limitOf } from "../../flow/core/limits.ts";
 import type { DoneOutcome, IssueState, Job } from "../../flow/core/types.ts";
 import type { Observed } from "../../github/core/observe.ts";
 /**
@@ -81,6 +82,28 @@ export function applyPlan(
 /** applyPlan が写した台帳。写しだけを書き換える */
 type Draft = Ledger & { runs: RunRow[]; waits: WaitRow[]; heads: HeadRow[] };
 
+const newRun = (
+  a: Extract<PlanAction, { type: "fire" }>,
+  now: number,
+  owner: string | null,
+): RunRow => ({
+  run: a.run,
+  job: a.job,
+  owner,
+  pr: a.pr,
+  sha: a.sha,
+  requestedAt: now,
+  firedAt: null,
+  claimedAt: null,
+  aliveAt: null,
+  end: null,
+  endedAt: null,
+  madePr: null,
+  bodyOnly: a.bodyOnly === true,
+  conflictOnly: a.conflictOnly === true,
+  ...(a.findings === undefined ? {} : { findings: a.findings }),
+});
+
 function applyAction(
   next: Draft,
   a: Exclude<PlanAction, RequeueWrite | RunWrite>,
@@ -89,22 +112,7 @@ function applyAction(
 ): void {
   switch (a.type) {
     case "fire": {
-      next.runs.push({
-        run: a.run,
-        job: a.job,
-        owner,
-        pr: a.pr,
-        sha: a.sha,
-        requestedAt: now,
-        firedAt: null,
-        claimedAt: null,
-        aliveAt: null,
-        end: null,
-        endedAt: null,
-        madePr: null,
-        bodyOnly: a.bodyOnly === true,
-        conflictOnly: a.conflictOnly === true,
-      });
+      next.runs.push(newRun(a, now, owner));
       break;
     }
     case "wait":
@@ -456,8 +464,8 @@ export type PlanVars = {
  * coalesceMs: 合図から見直すまで待つ長さ（同じ Issue の合図を 1 回の見直しにまとめる）。readsPerHour: 1 時間に GitHub を読む
  * 回数の上限（無い・読めなければ null で、上限無し。効き方は core/read-hold.ts）。conflictRecheckMs: 衝突を
  * 読んだら GitHub が計算中だったとき、もう一度見直すまでの間。autoRefine: 合図の無い Issue も自動のリファインメントで拾うか
- * （flow/core/triage.ts。リポジトリごとに明示して入れるか、段階が wide のとき。既定は切）。autoPickPerDay: その 1 日の件数の
- * 上限（無い・読めなければ null で、上限無し。段階が wide なら AUTO_START_PER_DAY）。overlapGate: 触るファイルが重なる仕事が動いている間、
+ * （flow/core/triage.ts。リポジトリごとに明示して入れるか、stage が wide のとき。既定は切）。autoPickPerDay: その 1 日の件数の
+ * 上限（無い・読めなければ null で、上限無し。stage が wide なら AUTO_START_PER_DAY）。overlapGate: 触るファイルが重なる仕事が動いている間、
  * 実装に着手しないか（core/overlap.ts。既定は入）
  */
 export type PlanSettings = {
@@ -467,12 +475,13 @@ export type PlanSettings = {
   autoRefine: boolean;
   autoPickPerDay: number | null;
   overlapGate: boolean;
+  stage: AutoStage;
 };
 
 export const DEFAULT_COALESCE_MS = 3_000;
 export const DEFAULT_CONFLICT_RECHECK_MS = 45_000;
 /** 衝突が計算中で続けて読み直す回数の上限（超えたら、毎時の突き合わせに任せる） */
-export const MAX_CONFLICT_RECHECKS = 5;
+export const MAX_CONFLICT_RECHECKS = limitOf("conflict-rechecks");
 
 const nonNegative = <T>(raw: string | undefined, fallback: T): number | T => {
   const v = (raw ?? "").trim();
@@ -483,7 +492,7 @@ const nonNegative = <T>(raw: string | undefined, fallback: T): number | T => {
 
 /** 読めない値は既定 */
 export function planSettings(vars: PlanVars, stage: AutoStage = "standard"): PlanSettings {
-  const readsPerHour = nonNegative(vars.PLAN_READS_PER_HOUR, null);
+  const readsPerHour = nonNegative(vars.PLAN_READS_PER_HOUR, capOf("reads-per-hour"));
   return {
     coalesceMs: nonNegative(vars.PLAN_COALESCE_MS, DEFAULT_COALESCE_MS),
     readsPerHour: readsPerHour === null ? null : Math.max(1, readsPerHour),
@@ -492,11 +501,12 @@ export function planSettings(vars: PlanVars, stage: AutoStage = "standard"): Pla
       nonNegative(vars.PLAN_CONFLICT_RECHECK_MS, DEFAULT_CONFLICT_RECHECK_MS),
     ),
     autoRefine: autoRefines(stage, vars.PLAN_AUTO_REFINE),
-    autoPickPerDay: nonNegative(
-      stage === "wide" ? vars.AUTO_START_PER_DAY : vars.PLAN_AUTO_PICK_PER_DAY,
-      null,
-    ),
+    autoPickPerDay:
+      stage === "wide"
+        ? nonNegative(vars.AUTO_START_PER_DAY, capOf("auto-start-per-day"))
+        : nonNegative(vars.PLAN_AUTO_PICK_PER_DAY, capOf("auto-pick-per-day")),
     overlapGate: vars.PLAN_OVERLAP_GATE !== "false",
+    stage,
   };
 }
 
