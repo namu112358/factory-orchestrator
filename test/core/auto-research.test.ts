@@ -10,26 +10,25 @@ import { ledger, MIN, observed, run, T0 } from "./support/plan-fixtures.ts";
 
 const refine = { run: 1, job: "refine" } as const;
 const issue = { open: true, pull: null, labels: [] as string[] };
-const wide = { line: "wide", done: false, lastRun: 1 } as const;
+const wide = { line: "wide", done: false } as const;
 
 describe("調査に回す頼みの扱い", () => {
   it("広い上限で、まだ調べていなければ調査に回し、標準の上限なら人に渡す", () => {
-    assert.equal(researchAskOf(1, issue, wide), "research");
-    assert.equal(researchAskOf(1, issue, { ...wide, line: "auto" }), "human");
+    assert.equal(researchAskOf(issue, wide), "research");
+    assert.equal(researchAskOf(issue, { ...wide, line: "auto" }), "human");
   });
 
   it("前に自動で調査に回していれば、人に渡す", () => {
-    assert.equal(researchAskOf(1, issue, { ...wide, done: true }), "human");
+    assert.equal(researchAskOf(issue, { ...wide, done: true }), "human");
     assert.equal(canAutoResearch({ line: "wide", done: true }), false);
   });
 
   it("人が合図か next:human を付けた・閉じた・PR があるなら、頼みを消すだけにする", () => {
     for (const label of [LABELS.research, LABELS.refine, LABELS.implement, LABELS.human]) {
-      assert.equal(researchAskOf(1, { ...issue, labels: [label] }, wide), "drop", label);
+      assert.equal(researchAskOf({ ...issue, labels: [label] }, wide), "drop", label);
     }
-    assert.equal(researchAskOf(1, { ...issue, open: false }, wide), "drop");
-    assert.equal(researchAskOf(1, { ...issue, pull: {} }, wide), "drop");
-    assert.equal(researchAskOf(1, issue, { ...wide, lastRun: 2 }), "started");
+    assert.equal(researchAskOf({ ...issue, open: false }, wide), "drop");
+    assert.equal(researchAskOf({ ...issue, pull: {} }, wide), "drop");
   });
 });
 

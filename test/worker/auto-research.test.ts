@@ -102,7 +102,24 @@ describe("広い段階", () => {
     await research(f, 20548, 3);
   });
 
-  it("調査が枠を待つ間に標準へ戻すと、調査を始めずに人に渡す", async () => {
+  it("調査の起動の後に Issue を読めないまま調査が終わっても、2 度めは回らない", async () => {
+    const f = await factory(WIDE);
+    await opened(f, 20549);
+    await ask(f, 20549, (await refining(f, 20549)).token);
+    f.github.unreadable.set(20549, { status: 502 });
+    await research(f, 20549);
+    f.github.unreadable.delete(20549);
+    await sweepOver(f, 20549);
+    f.github.addLabel(20549, "next:refine");
+    await poke(f, 20549);
+    await f.settle();
+    expect((await refining(f, 20549, 3)).can).toBe(false);
+  });
+
+  it.each([
+    { name: "枠が空けば、調査を始める", vars: WIDE, started: 2 },
+    { name: "標準へ戻せば、調査を始めずに人に渡す", vars: STANDARD, started: 1 },
+  ])("調査が枠を待つ間に、$name", async ({ vars, started }) => {
     const slots = (n: string) => ({ WIP_LIMIT_REFINE_PRIORITY_PER_OWNER: n });
     const f = await factory({ ...WIDE, ...slots("2") });
     await opened(f, 20543);
@@ -113,9 +130,10 @@ describe("広い段階", () => {
     await ask(f, 20543, token);
     expect(await f.planOf(20543)).toMatchObject({ phase: "research-wait", turn: "waiting" });
     expect(f.github.labelsOf(20543)).not.toContain("next:human");
-    f.extraVars = { ...STANDARD, ...slots("1") };
+    f.extraVars = { ...vars, ...slots("2") };
     await sweepOver(f, 20543);
-    await expectHuman(f, 20543);
+    expect(fires(f, 20543)).toHaveLength(started);
+    expect(f.github.labelsOf(20543).includes("next:human")).toBe(started === 1);
   });
 
   it("回の途中で標準へ戻しても、人に渡す", async () => {

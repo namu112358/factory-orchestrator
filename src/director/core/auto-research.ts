@@ -8,15 +8,13 @@ type Limits = { line: AutoLine; done: boolean };
 export const canAutoResearch = ({ line, done }: Limits): boolean => line === "wide" && !done;
 
 /**
- * 見直しのたびに決める頼みの扱い。research: 調査を始める（待つ）・started: もう始めた（頼みの後に回がある。人の合図なら、その前に
- * drop になる）・human: 条件が外れたので人に渡す・drop: 頼みを消すだけ（閉じた・PR ができた・人が合図か next:human を付けた）
+ * 見直しのたびに決める頼みの扱い。research: 調査を始める（待つ）・human: 条件が外れたので人に渡す・drop: 頼みを消すだけ
+ * （閉じた・PR ができた・人が合図か next:human を付けた）
  */
 export function researchAskOf(
-  asked: number,
   seen: { open: boolean; pull: unknown; labels: readonly string[] },
-  { lastRun, ...limits }: Limits & { lastRun: number },
-): "research" | "started" | "human" | "drop" {
-  if (lastRun !== asked) return "started";
+  limits: Limits,
+): "research" | "human" | "drop" {
   const f = labelFlags(seen.labels);
   const decided = [f.research, f.refine, f.implement, f.human].some(Boolean);
   if (decided || !seen.open || seen.pull !== null) return "drop";

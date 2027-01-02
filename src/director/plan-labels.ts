@@ -151,10 +151,7 @@ function settleResearchAsk(
   line: AutoLine,
 ): void {
   if (asked === null) return;
-  const { last } = sql
-    .exec<{ last: number }>("SELECT MAX(run) AS last FROM plan_runs WHERE issue = ?", issue)
-    .one();
-  const next = researchAskOf(asked, seen, { lastRun: last, line, done: done !== null });
+  const next = researchAskOf(seen, { line, done: done !== null });
   if (next === "research") {
     sql.exec(
       "UPDATE plan_issues SET mode_add = NULL, note_run = NULL, handed_back = NULL WHERE issue = ?",
@@ -162,8 +159,6 @@ function settleResearchAsk(
     );
     return;
   }
-  if (next === "started")
-    sql.exec("UPDATE plan_issues SET auto_researched = ? WHERE issue = ?", asked, issue);
   setResearchAsk(sql, issue, null);
   if (next === "human") giveToHuman(sql, issue, asked);
 }
@@ -215,13 +210,24 @@ export function removesSignal(labelsKey: string | null): boolean {
   return remove.includes(LABELS.human) || remove.includes(LABELS.research);
 }
 
-/** 今の姿で、next:human の控えと「外し中」の印を進める */
+/** 頼みから調査を起動したら、ここで控える（後の見直しに任せると、先に調査が終わったとき、回した印が残らない） */
+function noteAutoResearch(sql: Sql, issue: number, fired: { job: Job } | undefined): void {
+  if (fired?.job !== "research") return;
+  sql.exec(
+    `UPDATE plan_issues SET auto_researched = research_ask, research_ask = NULL
+     WHERE issue = ? AND research_ask IS NOT NULL`,
+    issue,
+  );
+}
+
+/** 今の姿で、next:human の控えと「外し中」の印を進め、自動で始めた調査を控える */
 export function noteSignals(
   sql: Sql,
   head: IssueRow,
   labels: Observed["labels"],
   { pending, fired }: { pending: StatusLabel[]; fired: { job: Job } | undefined },
 ): Pick<Extra, "handed" | "taking"> {
+  noteAutoResearch(sql, head.issue, fired);
   const handed = handedNext(head.handed_back, labels, pending);
   if (handed !== head.handed_back) setHanded(sql, head.issue, handed);
   return { handed, taking: noteTaking(sql, head, labels, fired) };
