@@ -6,7 +6,12 @@ import { awaitMark } from "../../src/director/core/conflict-hold.ts";
 import { type Ledger, plan, type PlanOptions, type RunRow } from "../../src/director/core/plan.ts";
 import { afkByLogin, afkEndsAt, afkStartedAt } from "../../src/flow/core/afk.ts";
 import { MAX_EXPIRED } from "../../src/flow/core/rules.ts";
-import { awaitsOnlyApproval, maybeHeld } from "../../src/github/core/attended.ts";
+import {
+  awaitsOnlyApproval,
+  draftSeen,
+  leftAway,
+  watched,
+} from "../../src/github/core/attended.ts";
 import { awaitsApprovalIn, stillAwaits } from "../../src/github/core/draft-check.ts";
 import type { Observed, ObservedPull } from "../../src/github/core/observe.ts";
 import * as fix from "./support/plan-fixtures.ts";
@@ -87,13 +92,13 @@ describe("AFK の間に衝突した、会話で進めた PR", () => {
     assert.deepEqual(decide(fix.ledger([]), talk({ awaitsApproval: false })).fired, ["fix"]);
   });
 
-  it("衝突しているか計算中で、受け持つ PR だけを読む", () => {
-    assert.equal(maybeHeld(talk()), true);
-    assert.equal(maybeHeld(talk({ conflict: false, conflictPending: true })), true);
-    assert.equal(maybeHeld(talk({ conflict: false })), false);
-    assert.equal(maybeHeld(talk({ state: "closed" })), false);
-    assert.equal(maybeHeld(talk({ attended: { quietAt: T0, outside: true } })), false);
-    assert.equal(maybeHeld({ ...talk(), labels: ["next:human"] }), false);
+  it("衝突しているかによらず、開いていて受け持つ PR だけを読む", () => {
+    assert.equal(watched(talk()), true);
+    assert.equal(watched(talk({ conflict: false, conflictPending: true })), true);
+    assert.equal(watched(talk({ conflict: false })), true);
+    assert.equal(watched(talk({ state: "closed" })), false);
+    assert.equal(watched(talk({ attended: { quietAt: T0, outside: true } })), false);
+    assert.equal(watched({ ...talk(), labels: ["next:human"] }), false);
   });
 
   it("検査とレビューが通り、merge-approval が待ちのときだけ、Approve だけを待つと読む", () => {
@@ -119,6 +124,14 @@ describe("AFK の間に衝突した、会話で進めた PR", () => {
     assert.equal(awaitsOnlyApproval(reads(ok), head), true);
     assert.equal(awaitsOnlyApproval({ ...reads(ok), awaitsApproval: false }, head), false);
     assert.equal(awaitsOnlyApproval(reads([]), head), false, "検査が流れていない");
+    const pull = fix.pull(head);
+    assert.deepEqual(leftAway(reads(ok), pull), { awaitsApproval: true });
+    const failing = leftAway(reads([...ok, run("extra", "failure")]), pull);
+    assert.deepEqual([failing.awaitsApproval, failing.attended?.unfinished], [false, true]);
+    const ready = { quietAt: null, ready: true, unfinished: false };
+    const draft = { ...pull, draft: true };
+    assert.deepEqual(draftSeen(reads(ok), draft), { attended: ready, awaitsApproval: true });
+    assert.equal(draftSeen(reads([]), draft).awaitsApproval, false);
     assert.equal(awaitsOnlyApproval(reads([...ok, run("extra", "failure")]), head), false);
     const queued = [...ok, run("extra", "failure"), run("Mergify Merge Queue", null, "mergify")];
     assert.equal(awaitsOnlyApproval(reads(queued), head), false, "列の中で読まない失敗");

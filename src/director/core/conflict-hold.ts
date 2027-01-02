@@ -24,7 +24,7 @@ export const conflictHold = (pull: ObservedPull | null, afk: AfkNow | null | und
     ? { phase: "approve-wait" as const, nextAt: afk.until }
     : null;
 
-/** 会話で進めた PR は、衝突していないか、読めなかったときは、Approve を待つかが入らない */
+/** 会話で進めた PR は、検査とレビューを読めなかったときは、Approve を待つかが入らない */
 const unread = (pull: ObservedPull): boolean =>
   pull.attended !== undefined && pull.awaitsApproval === undefined;
 
