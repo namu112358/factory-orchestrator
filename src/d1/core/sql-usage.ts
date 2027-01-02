@@ -177,6 +177,7 @@ const DIRECTOR_OP_OF: Readonly<Record<string, DirectorOp>> = {
   sessionRun: "routine",
   heldByAi: "routine",
   waitingRun: "routine",
+  runAccount: "routine",
   beginRemake: "label",
   moveRemake: "label",
   remakesUnderway: "review",
