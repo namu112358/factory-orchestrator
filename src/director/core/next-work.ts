@@ -24,13 +24,15 @@ export function refinedIn(ledger: {
   return last?.end === "refined";
 }
 
-/** 最後に閉じた後（今の仕事のまとまり）に、AI の実装の回がある（plan.ts の derive の mine と同じ数え方） */
+/** 最後に閉じた後（今の仕事のまとまり）に、AI の実装の回がある（plan.ts の derive の mine と同じ数え方。引き上げた回は数えない） */
 export function implementedYet(ledger: {
   closedAt: number | null;
-  runs: readonly { requestedAt: number; job: Job }[];
+  runs: readonly { requestedAt: number; job: Job; recalled?: boolean }[];
 }): boolean {
   const opened = ledger.closedAt ?? Number.NEGATIVE_INFINITY;
-  return ledger.runs.some((r) => r.requestedAt > opened && r.job === "implement");
+  return ledger.runs.some(
+    (r) => r.requestedAt > opened && r.job === "implement" && r.recalled !== true,
+  );
 }
 
 /**

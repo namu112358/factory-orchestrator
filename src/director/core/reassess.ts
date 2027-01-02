@@ -12,6 +12,7 @@ export type FixRun = {
   end: RunEnd | null;
   bodyOnly?: boolean;
   conflictOnly?: boolean;
+  recalled?: boolean;
 };
 
 /** PR を作る回（実装と、作り直すと決めた見直し） */
@@ -33,9 +34,10 @@ const NOT_ASKED: ReadonlySet<RunEnd | null> = new Set([
 const decided = (runs: readonly FixRun[]): number =>
   runs.filter((r) => r.job === "reassess" && (r.end === "fixed" || r.end === "pr-created")).length;
 
-/** 起こし直した回数。宛先違いで断られた回は、着手していないので数えない（人が解いてからも動かなければ、もう一度起こす） */
+/** 起こし直した回数。宛先違いで断られた回と引き上げた回は、着手していないので数えない（人が解いてからも動かなければ、もう一度起こす） */
 export const rereviewed = (onHead: readonly FixRun[]): number =>
-  onHead.filter((r) => r.job === "rereview" && r.end !== "fire-mismatch").length;
+  onHead.filter((r) => r.job === "rereview" && r.end !== "fire-mismatch" && r.recalled !== true)
+    .length;
 
 /** この PR に頼んだ回 */
 const askedOn = <R extends FixRun>(runs: readonly R[], pr: number): R[] =>

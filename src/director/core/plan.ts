@@ -75,6 +75,7 @@ import { sinceOpened } from "./since-opened.ts";
  * 今の PR について数え、同じ頭に直しを 2 度頼まないため）。madePr: PR を作って終えた実装の回が作った PR（/done が渡さなければ、
  * その後に最初に見た開いた PR を結ぶ）。「今の PR」は、これで決める。bodyOnly: 題と本文のチェックの失敗だけを理由に頼んだ。
  * conflictOnly: 土台との衝突だけを理由に頼んだ（前の版の行には無い）。passedSince: 頼んだ後に PR が通った（run-passed.ts）。
+ * recalled: 取られる前に、人の名義の PR の作り直しで引き上げた（end は stopped）。着手していないので、AI の回があるかに数えない
  * findings: 直しか見直しを頼んだ時点の、返信の無い指摘の ID。空は、読んで 0 件だった。無いのは、不明・読まなかった・前の版の行
  * below: 積む相手（実装の回だけ。無ければ、既定のブランチから始める）。stackLinked: 作った PR を、積む相手の PR とスタックにつなげたか（つなぐ相手でなければ無い）
  */
@@ -94,6 +95,7 @@ export type RunRow = {
   bodyOnly?: boolean;
   conflictOnly?: boolean;
   passedSince?: boolean;
+  recalled?: boolean;
   findings?: UnansweredFindings["ids"];
   below?: Below;
   stackLinked?: boolean;
