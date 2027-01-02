@@ -22,6 +22,7 @@ import {
 } from "./core/plan-ledger.ts";
 import { gateState, type Ledger, type Plan, type PlanAction } from "./core/plan.ts";
 import { forGates, pushesEmpty } from "./core/requeue.ts";
+import { holdingOf } from "./merge-order-store.ts";
 import { noteGates } from "./plan-gates.ts";
 import type { PlanHost, PlanReviewRecord } from "./plan-host.ts";
 import {
@@ -138,14 +139,7 @@ const sends = (a: PlanAction): a is Exclude<PlanAction, { type: QuietType }> => 
 
 function planDetail(plan: ReviewPlan | null) {
   if (plan === null) {
-    return {
-      phase: null,
-      wait: null,
-      job: null,
-      actions: null,
-      nextAt: null,
-      run: null,
-    };
+    return { phase: null, wait: null, job: null, actions: null, nextAt: null, run: null };
   }
   const { p, gate, extra } = plan;
   return {
@@ -332,7 +326,7 @@ export class PlanDecide {
     // （書き終える前の見直しでも、整えの後の待ちに進む）
     const pending = addingLeft(parseAdding(head.mode_add), observed.labels);
     const ownerHold = ownerHoldOf(this.host, issue, observed, now);
-    const afk = this.host.afk(issue, now);
+    const holding = holdingOf(this.host, issue, observed.pull);
     const { waitingSince, slotless } = waitOf(head, ownerHold, now);
     const held = (first: Plan & { job: Job }) =>
       ownerHold === "unassigned" || overlap.held(first.job) || this.startHeld(first, now);
@@ -342,7 +336,12 @@ export class PlanDecide {
         waitingSince,
         owners,
         limits: planLimits(this.host),
-        options: { adding: pending, autoRefine: this.engine.settings().autoRefine, slotless, afk },
+        options: {
+          adding: pending,
+          autoRefine: this.engine.settings().autoRefine,
+          slotless,
+          holding,
+        },
         held,
       }),
       Math.max(head.run_floor, 0),

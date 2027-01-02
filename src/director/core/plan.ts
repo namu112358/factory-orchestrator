@@ -46,7 +46,7 @@ import {
 import type { UnansweredFindings } from "../../github/core/findings.ts";
 import type { Observed, ObservedPull } from "../../github/core/observe.ts";
 import { readies, attendedStep, drivenByAi, handsOff } from "./attended.ts";
-import { type AfkNow, conflictHold } from "./conflict-hold.ts";
+import { conflictHold, type HoldSpan } from "./conflict-hold.ts";
 import { currentPull } from "./current-pull.ts";
 import { expiredTail, releasedByHuman, releasedNow, settledCause, waitOfEnd } from "./end-wait.ts";
 import { fireOf } from "./fire-of.ts";
@@ -251,7 +251,8 @@ export type PlanOptions = {
   autoRefine?: boolean;
   /** 枠を持っていない（担当者が空か、もう待ちの番）ので、出し直し・起こし直しも関門を通す */
   slotless?: boolean;
-  afk?: AfkNow | null;
+  /** AFK の間か、戻った後に入れる順番を待つ間（衝突だけの PR を直さずに置く） */
+  holding?: HoldSpan | null;
 };
 
 type Derived = {
@@ -295,7 +296,7 @@ function endWait(runs: readonly RunRow[], ended: RunRow, raise: Raise): Partial_
   return reason === undefined ? null : raise(reason, ended.run, ended.sha);
 }
 
-/** pull: 今の PR。hold: AFK の間、衝突だけの PR を直さずに置く状態（置かなければ null） */
+/** pull: 今の PR。hold: 衝突だけの PR を直さずに置く状態（置かなければ null） */
 type Facts = {
   runs: readonly RunRow[];
   pull: ObservedPull | null;
@@ -332,7 +333,7 @@ function lastEndPhase(e: Ended): Partial_ | null {
   // 起こし直しの回が問いで止まった・失敗したときも、ほかの仕事と同じに人待ちにする
   const rereview = lastAny?.job === "rereview" ? endWait(e.runs, lastAny, e.raise) : null;
   if (rereview !== null || e.last === null) return rereview;
-  // AFK の間に置く PR は、期限切れの直しを出し直さず、人待ちにもしない
+  // 衝突を置く PR は、期限切れの直しを出し直さず、人待ちにもしない
   const expired = e.hold === null ? expiredPhase(e, e.last) : null;
   return expired ?? endWait(e.work, e.last, e.raise);
 }
@@ -379,7 +380,7 @@ function unseenPhase({ lastMade, now, raise }: PullFacts): Partial_ | null {
   return raise("pr-missing", lastMade.run, null);
 }
 
-/** 開いている今の PR。回に任せている間と、AFK で置く間は、検査とレビューの結果で決めない */
+/** 開いている今の PR。回に任せている間と、衝突を置く間は、検査とレビューの結果で決めない */
 const openPullPhase = (e: PullFacts, pull: ObservedPull): Partial_ =>
   e.holdingDue === null
     ? (e.hold ?? pullPhase(e, pull))
@@ -628,7 +629,7 @@ function derive(ledger: Ledger, obs: Observed, now: number, options: PlanOptions
   // 6. 最後に終わった回の終わり方（止めた回は、期限切れに数えず、出し直さない。人が解いたら、合図と関門で決める）
   const work = runs.filter((r) => r.job !== "rereview");
   const last = work.at(-1) ?? null;
-  const facts: Facts = { runs, pull, hold: conflictHold(openPull, options.afk), now, raise };
+  const facts: Facts = { runs, pull, hold: conflictHold(openPull, options.holding), now, raise };
   // 7. PR の事実
   const pullFacts: PullFacts = {
     ...facts,

@@ -450,8 +450,8 @@ type AttendedFrom = Via & {
   knownGates: readonly string[];
   wasReady: (sha: string) => boolean;
   isWriter: (login: string) => Promise<WriterAnswer>;
-  /** 担当者（今読んだもの）に AFK が効くか */
-  isAway: (assignees: readonly string[]) => boolean;
+  /** 持ち主の Approve だけを待つかを読む PR か（assignees: 今読んだ担当者） */
+  readsApproval: (assignees: readonly string[]) => boolean;
   wantFiles: boolean;
   touchSha: string | null;
 };
@@ -476,12 +476,12 @@ async function readVerdict(pull: ObservedPull, { naming, from, reader, count }: 
 }
 
 /**
- * Ready の後に、通っていないチェックが残っているか（チェックと commit status をページごとに 1 回読む）。AFK の間は、レビューも
+ * Ready の後に、通っていないチェックが残っているか（チェックと commit status をページごとに 1 回読む）。asks なら、レビューも
  * 読み、持ち主の Approve だけを待っているかも足す
  */
-async function readLeft(observed: Seen, away: boolean, ask: Asking): Promise<SeenPull> {
+async function readLeft(observed: Seen, asks: boolean, ask: Asking): Promise<SeenPull> {
   const { pull } = observed;
-  if (away) {
+  if (asks) {
     const { reads, detail } = await readVerdict(pull, ask);
     return added(observed, leftAway(reads, pull, ask.naming), detail);
   }
@@ -489,7 +489,7 @@ async function readLeft(observed: Seen, away: boolean, ask: Asking): Promise<See
   return added(observed, leftChecks(checks, ask.naming), detail);
 }
 
-/** AFK の間に、衝突した PR か、人が draft に戻した PR が、持ち主の Approve だけを待っているか。読めなければ、分からないままにする（衝突は今までどおり直す） */
+/** 衝突した PR か、人が draft に戻した PR が、持ち主の Approve だけを待っているか。読めなければ、分からないままにする（衝突は今までどおり直す） */
 async function readHeld(observed: Seen, ask: Asking): Promise<SeenPull> {
   const { pull } = observed;
   try {
@@ -501,15 +501,15 @@ async function readHeld(observed: Seen, ask: Asking): Promise<SeenPull> {
   }
 }
 
-/** 会話で進めた PR の姿に、チェックとレビューで決まることを足す（Ready の後の残り・draft を Ready にしてよいか・AFK の間に Approve だけを待つか） */
+/** 会話で進めた PR の姿に、チェックとレビューで決まることを足す（Ready の後の残り・draft を Ready にしてよいか・Approve だけを待つか） */
 async function readReady(observed: Observed, ask: Asking): Promise<SeenPull> {
-  const away = ask.from.isAway(observed.assignees);
-  if (maybeLeft(observed)) return readLeft(observed, away, ask);
+  const asks = ask.from.readsApproval(observed.assignees);
+  if (maybeLeft(observed)) return readLeft(observed, asks, ask);
   if (maybeReady(observed, ask.from.wasReady)) {
     const { reads, detail } = await readVerdict(observed.pull, ask);
     return added(observed, draftSeen(reads, observed.pull, ask.naming), detail);
   }
-  return away && watched(observed) ? readHeld(observed, ask) : { observed, detail: null };
+  return asks && watched(observed) ? readHeld(observed, ask) : { observed, detail: null };
 }
 
 /** 重なりに数える PR か。wantFiles で、頭が touchSha と違えば、変更ファイルも読む（1 回） */
@@ -524,7 +524,7 @@ async function readAttendedTouch(
   return { counted: true, files: await readFiles({ number: pr, headSha }, reader) };
 }
 
-/** 会話で進めた PR の今の姿を読む（1 回。Ready にしうる draft ならチェックとレビューも、Ready の後ならチェックも、AFK の間ならどれもチェックとレビューも、頭が替わっていれば変更ファイルも読む） */
+/** 会話で進めた PR の今の姿を読む（1 回。Ready にしうる draft ならチェックとレビューも、Ready の後ならチェックも、AFK の間と順番を決める間はどれもチェックとレビューも、頭が替わっていれば変更ファイルも読む） */
 export function readAttendedPull(
   env: ReadEnv,
   pr: number,

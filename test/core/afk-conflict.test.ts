@@ -30,7 +30,7 @@ const conflicted = (more: Partial<ObservedPull> = {}): Observed => {
   return fix.observed({ labels: fix.WORKING, pull });
 };
 
-const AFK: PlanOptions = { afk: { until: UNTIL } };
+const AFK: PlanOptions = { holding: { until: UNTIL } };
 const decide = (l: Ledger, o: Observed, options: PlanOptions = AFK) => {
   const p = plan(l, o, NOW, options);
   const fired = p.actions.flatMap((a) => (a.type === "fire" ? [a.job] : []));
@@ -41,7 +41,7 @@ const HELD = { phase: "approve-wait", wait: null, nextAt: UNTIL, fired: [] };
 describe("AFK の間に衝突した PR", () => {
   it("衝突だけなら、直しも期限切れの見直しも起動せず、Approve 待ちに置き、AFK が切れる時刻に見直す", () => {
     assert.deepEqual(decide(ledger(), conflicted()), HELD);
-    const open = decide(ledger(), conflicted(), { afk: { until: null } });
+    const open = decide(ledger(), conflicted(), { holding: { until: null } });
     assert.deepEqual(open, { ...HELD, nextAt: null }, "終わりの予定が無い");
   });
 
@@ -55,7 +55,7 @@ describe("AFK の間に衝突した PR", () => {
   });
 
   it("AFK でなければ、今までどおり直す", () => {
-    assert.deepEqual(decide(ledger(), conflicted(), { afk: null }).fired, ["fix"]);
+    assert.deepEqual(decide(ledger(), conflicted(), { holding: null }).fired, ["fix"]);
   });
 
   const fixed: Record<string, Partial<ObservedPull>> = {
@@ -87,7 +87,7 @@ describe("AFK の間に衝突した、会話で進めた PR", () => {
 
   it("直しを頼まず、会話に任せ、AFK が切れる時刻に見直す", () => {
     assert.deepEqual(decide(fix.ledger([]), talk()), { ...HELD, phase: "human-driven" });
-    const later = decide(fix.ledger([]), talk(), { afk: null });
+    const later = decide(fix.ledger([]), talk(), { holding: null });
     assert.deepEqual(later.fired, ["fix"], "AFK が切れた");
     assert.deepEqual(decide(fix.ledger([]), talk({ awaitsApproval: false })).fired, ["fix"]);
   });

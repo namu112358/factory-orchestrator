@@ -20,7 +20,7 @@ import type { PlanSettings } from "./core/plan-ledger.ts";
 import type { Ledger } from "./core/plan.ts";
 import { madeByAi } from "./core/requeue.ts";
 import { stampToKeep } from "./core/sweep-skip.ts";
-import { noteAwaiting } from "./merge-order-store.ts";
+import { noteAwaiting, tracksOrder } from "./merge-order-store.ts";
 import { knownGates } from "./plan-gates.ts";
 import type { PlanHost } from "./plan-host.ts";
 import { mayHoldAttended } from "./plan-owner.ts";
@@ -192,8 +192,8 @@ export class PlanObserve {
       knownGates: knownGates(host.sql, started),
       wasReady: (sha) => this.pulls.wasReady(pr, sha),
       isWriter: (name) => host.isWriter(name),
-      isAway: (assignees) => host.afk(pr, host.now(), assignees) !== null,
-      wantFiles: this.engine.settings().overlapGate,
+      readsApproval: (assignees) => tracksOrder(host, pr, assignees),
+      wantFiles: this.engine.settings().overlapGate || tracksOrder(host, pr),
       touchSha: this.pulls.touchSha(pr),
     });
     const pull = read.observed?.pull ?? null;
@@ -227,8 +227,9 @@ export class PlanObserve {
     }
   }
 
-  /** PR の変更ファイルは、重なりを確かめる実装の待ちがあるときだけ読む（頭ごとに 1 回。無ければ見積もりで数える） */
+  /** PR の変更ファイルは、入れる順を決める PR か、重なりを確かめる実装の待ちがあるときだけ読む（頭ごとに 1 回。無ければ見積もりで数える） */
   private wantFiles(issue: number): boolean {
+    if (tracksOrder(this.host, issue)) return true;
     if (!this.engine.settings().overlapGate) return false;
     return (
       this.host.sql

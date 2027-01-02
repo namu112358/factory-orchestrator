@@ -35,6 +35,7 @@ import {
   waitsWritten,
 } from "./core/plan-ledger.ts";
 import type { Ledger } from "./core/plan.ts";
+import { noteLeft, noteReviewed } from "./merge-order-store.ts";
 import { PlanDecide } from "./plan-decide.ts";
 import { type DraftSignal, signalDraftCheck } from "./plan-draft-check.ts";
 import type { PlanHost } from "./plan-host.ts";
@@ -212,6 +213,7 @@ export class PlanEngine {
   moved({ baseMoved, pull }: { baseMoved?: true; pull?: PrFact }, now: number): boolean {
     const others = baseMoved === true && this.baseMoved(now) > 0;
     if (pull !== undefined) this.decider.notePull(pull, now);
+    noteLeft(this.host, this, pull);
     const to = pull === undefined ? null : this.observer.followed(pull);
     if (to === null) return others;
     this.signal(to, "pull", true, now);
@@ -370,6 +372,7 @@ export class PlanEngine {
       this.decider.decide(read, read.observed, { issue, cause, now, timing });
       keepStamp(this.sql, issue, stamp);
     });
+    this.host.transaction(() => noteReviewed(this.host, this, issue, read));
     return read.calls;
   }
 

@@ -11,7 +11,7 @@ import {
 import { addFireColumns, initFirePortTables, initFiresTable } from "../dispatch/fire-store.ts";
 import { addLabelColumns, initLabelsTable } from "../dispatch/label-store.ts";
 import { addOwnerColumns, initOwnerTables } from "../dispatch/owner-store.ts";
-import { addPullColumns, initPullTables } from "../github/pull-ledger.ts";
+import { addPullColumns, indexAwaiting, initPullTables } from "../github/pull-ledger.ts";
 import { initReviewerPermissionsTable } from "../github/reviewer-permissions.ts";
 import { initCatchUpTables } from "../reconcile/catch-up-store.ts";
 import {
@@ -64,6 +64,7 @@ function addColumns(sql: SqlExec): void {
   addLabelColumns(add);
   addOutboxColumns(sql, add);
   addPullColumns(add);
+  indexAwaiting(sql);
   addClaimAuthColumn(add);
   addOwnerColumns(add);
 }
