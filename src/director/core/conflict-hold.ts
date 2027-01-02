@@ -30,15 +30,16 @@ const unread = (pull: ObservedPull): boolean =>
 
 /**
  * 見直した PR に残す印（AFK の間に Approve を待っていれば、その AFK の始まり）。mark は今の印、since は効いている AFK の始まり。
- * 前の AFK の印と、AFK が終わった後の印は、マージされるか、PR か Issue が閉じるか、人が引き取るまで替えない（次の AFK の間の様子で
- * 外すと、まだ入れていない PR が順番から抜ける。Issue だけが閉じた PR はもう直さないので、残すと、組の後ろが知らせも無く止まる）
+ * 前の AFK の印と、AFK が終わった後の印は、マージされるか、閉じるか、人が引き取るまで替えない（次の AFK の間の様子で外すと、
+ * まだ入れていない PR が順番から抜ける）。会話で進めた PR は、向き先が替わるなどで直しを受け持てなくなったときも外す（残すと、
+ * だれも直さない先頭になり、組の後ろが知らせも無く止まる）
  */
 export function awaitMark(
-  { open, labels, pull }: Pick<Observed, "open" | "labels"> & { pull: ObservedPull },
+  { labels, pull }: Pick<Observed, "labels"> & { pull: ObservedPull },
   mark: number | null,
   since: number | null,
 ): number | null {
-  const left = !open || pull.state !== "open";
+  const left = pull.state !== "open" || pull.attended?.outside === true;
   if (left || labels.includes(LABELS.human)) return null;
   if (mark !== null && mark !== since) return mark;
   if (since === null || unread(pull)) return mark;

@@ -21,13 +21,13 @@ type Signals = {
 export function noteAwaiting(
   host: PlanHost,
   issue: number,
-  { open, labels, assignees, pull }: Observed,
+  { labels, assignees, pull }: Observed,
 ): void {
   if (pull === null) return;
   const pulls: PullLedger = host.pulls();
   const mark = pulls.awaitMark(pull.number);
   const since = host.afk(issue, host.now(), assignees)?.since ?? null;
-  const next = awaitMark({ open, labels, pull }, mark, since);
+  const next = awaitMark({ labels, pull }, mark, since);
   if (next !== mark) pulls.markAwaiting(pull.number, next);
 }
 
@@ -70,8 +70,10 @@ type MarkedRow = {
   held: number;
 };
 
-// 積んだ相手は、印のある PR の中だけで探す（印の無い PR は組に入らない）。held に、人が Issue のブランチで進める PR（human-driven）は
-// 入れない。前の頭で読んだ衝突も入れない（どちらも、見直しても姿が変わらず、先頭どうしが見直しを積み合い続ける）
+// 順番に入れるのは、オーケストレーターが直しを受け持つ PR だけ。人が Issue のブランチで進める PR（human-driven）と、Issue だけが閉じた
+// PR（done）が先頭になると、だれも直さず、知らせも出ないまま、後ろが止まる。会話で進めた PR の human-driven は、ふだんの姿。
+// 積んだ相手は、印のある PR の中だけで探す（印の無い PR は組に入らない）。held に、前の頭で読んだ衝突は入れない（見直しても姿が
+// 変わらず、先頭どうしが見直しを積み合い続ける）
 const MARKED = `
   SELECT p.pr, COALESCE(p.issue, p.pr) AS target,
     CASE WHEN p.issue IS NOT NULL THEN CASE WHEN i.touch_full = 1 THEN i.touch END
@@ -81,7 +83,8 @@ const MARKED = `
     i.phase = CASE WHEN p.issue IS NULL THEN 'human-driven' ELSE 'approve-wait' END
       AND i.conflict_sha = p.head_sha AND i.next_at IS NULL AS held
   FROM pulls p LEFT JOIN plan_issues i ON i.issue = COALESCE(p.issue, p.pr)
-  WHERE p.afk_since IS NOT NULL`;
+  WHERE p.afk_since IS NOT NULL
+    AND (p.issue IS NULL OR COALESCE(i.phase, '') NOT IN ('human-driven', 'done'))`;
 
 /** 衝突の直しが動いているか */
 function fixingConflict(host: PlanHost, target: number, now: number): boolean {

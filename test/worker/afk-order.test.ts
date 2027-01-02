@@ -10,7 +10,17 @@ import { awaitMarkOf, deliver, opened, ownerApproves } from "./support/attended.
 import { Factory } from "./support/factory.ts";
 import type { FakePull } from "./support/fake-github.ts";
 import { HOUR, MIN } from "./support/inputs.ts";
-import { approvable, checks, fires, label, PR, pullOf, SHA, STOP } from "./support/plan-flow.ts";
+import {
+  approvable,
+  checks,
+  fires,
+  label,
+  openPull,
+  PR,
+  pullOf,
+  SHA,
+  STOP,
+} from "./support/plan-flow.ts";
 import { leave, startEachTestClean } from "./support/records.ts";
 
 const APP = 12345;
@@ -241,6 +251,24 @@ describe("離れていた人が戻った後の、重なる PR の衝突", () => 
     }
   });
 
+  it("人が Issue のブランチで進める PR は順番に入れない", async () => {
+    const f = await begin();
+    await waiting(f, SECOND, ["a", "b"]);
+    openPull(f, FIRST, SHA(FIRST), false);
+    f.github.issueAssignees.set(FIRST, ["dev-a"]);
+    f.github.files.set(PR(FIRST), paths("a"));
+    const pull = pullOf(f, FIRST)!;
+    answer(f, pull);
+    await deliver(f, pull);
+    await f.settle();
+    await away(f, [FIRST, SECOND]);
+    expect(await f.planOf(FIRST)).toMatchObject({ phase: "human-driven" });
+    expect(await awaitMarkOf(f, PR(FIRST))).not.toBeNull();
+    await back(f);
+    expect(asked(f, SECOND)).toEqual([1]);
+    expect(fires(f, FIRST)).toEqual([]);
+  });
+
   it("まだ離れている人の PR は順番に入れない", async () => {
     const f = await begin();
     await waiting(f, FIRST, ["a"]);
@@ -302,7 +330,10 @@ describe("会話で進めた PR の入った組", () => {
     return deliver(f, talk, "edited");
   };
 
-  it.each([human, closes])(
+  const retargeted = (f: Factory, talk: FakePull) =>
+    deliver(f, Object.assign(talk, { base: "someone/below" }), "edited");
+
+  it.each([human, closes, retargeted])(
     "衝突したことの無い先頭が抜けても、突き合わせを待たずに後ろを直す（%o）",
     async (leaves) => {
       const { f, talk } = await withTalk();

@@ -153,15 +153,11 @@ describe("AFK の間に衝突した、会話で進めた PR", () => {
 
 describe("AFK の間に Approve を待っていた PR の印", () => {
   const SINCE = T0 + 1;
-  type Seen = { more?: Partial<ObservedPull>; labels?: string[]; open?: boolean };
-  const mark = (
-    now: number | null,
-    since: number | null,
-    { more, labels, open = true }: Seen = {},
-  ) => {
+  type Seen = { more?: Partial<ObservedPull>; labels?: string[] };
+  const mark = (now: number | null, since: number | null, { more, labels }: Seen = {}) => {
     const { labels: on, pull } = conflicted(more);
     assert.ok(pull);
-    return awaitMark({ open, labels: labels ?? on, pull }, now, since);
+    return awaitMark({ labels: labels ?? on, pull }, now, since);
   };
   const broken = { ci: FAIL(T0) };
 
@@ -179,24 +175,30 @@ describe("AFK の間に Approve を待っていた PR の印", () => {
     assert.equal(mark(SINCE, SINCE + 1), SINCE);
   });
 
-  it("マージされるか、PR か Issue が閉じるか、人が引き取ったら、いつでも外す", () => {
+  it("マージされるか、閉じるか、人が引き取ったら、いつでも外す", () => {
     for (const since of [null, SINCE, SINCE + 1]) {
       assert.equal(mark(SINCE, since, { more: { state: "merged" } }), null);
       assert.equal(mark(SINCE, since, { more: { state: "closed" } }), null);
-      assert.equal(mark(SINCE, since, { open: false }), null);
       assert.equal(mark(SINCE, since, { labels: ["next:human"] }), null);
+    }
+  });
+
+  it("会話で進めた PR が、直しを受け持てない形に替わったら、いつでも外す", () => {
+    for (const since of [null, SINCE, SINCE + 1]) {
+      const outside = { attended: { quietAt: null, outside: true } };
+      assert.equal(mark(SINCE, since, { more: outside }), null);
     }
   });
 
   it("会話で進めた PR は、Approve を待つかを読めなければ替えない", () => {
     const green = { ci: PASS(T0), review: PASS(T0), attended: { quietAt: T0 } };
-    const unread = { open: true, labels: [], pull: fix.pull(green) };
+    const unread = { labels: [], pull: fix.pull(green) };
     assert.equal(awaitMark(unread, SINCE, SINCE), SINCE);
     assert.equal(awaitMark(unread, null, SINCE), null);
     const read = { more: { attended: { quietAt: T0 }, awaitsApproval: false } };
     assert.equal(mark(SINCE, SINCE, read), null, "待っていないと読めた");
     assert.equal(mark(null, SINCE, { more: { attended: { quietAt: T0 } } }), SINCE);
-    const issue = { open: true, labels: [], pull: fix.pull({ ci: PASS(T0), review: PASS(T0) }) };
+    const issue = { labels: [], pull: fix.pull({ ci: PASS(T0), review: PASS(T0) }) };
     assert.equal(awaitMark(issue, SINCE, SINCE), null, "Issue の PR は、無ければ待っていない");
   });
 });
