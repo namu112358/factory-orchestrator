@@ -12,7 +12,14 @@ const SCOPE = ["priority:p2", "risk:minor", "effort:low"];
 describe("管理画面で、今どの数に入っているか（slotOf）", () => {
   it("どの状態でも、オーケストレーターの枠の数え方と同じ", () => {
     for (const phase of PHASES) {
-      const plan = { issue: 1, phase, job: null, rank: 0, lane: "scope" } as unknown as Plan;
+      const plan = {
+        issue: 1,
+        phase,
+        job: null,
+        rank: 0,
+        lane: "scope",
+        actions: [],
+      } as unknown as Plan;
       const state = gateState(plan, { runs: [], waits: [] } as never);
       // 待ちの状態は、台帳では仕事（job）が付いて待ちの番になり、枠を使わない
       const want = occupiesSlot(state) ? slotKindOf(state) : null;
@@ -40,7 +47,7 @@ describe("着手を待っている Issue が、始まるとどの数に入るか
       const refine = phase === "refine-wait" || phase === "research-wait";
       const waiting = phase === "research-wait" ? "research" : "refine";
       const job = refine ? waiting : "implement";
-      const plan = { issue: 1, phase, job, rank: 0, lane: "scope" } as unknown as Plan;
+      const plan = { issue: 1, phase, job, rank: 0, lane: "scope", actions: [] } as unknown as Plan;
       const state = gateState(plan, { runs: [], waits: [] } as never);
       const want = refine || phase === "implement-wait" ? slotKindOf(state) : null;
       assert.equal(waitSlotOf({ phase, labels: SCOPE }, LIVE), want, phase);

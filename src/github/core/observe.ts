@@ -134,6 +134,7 @@ export type AuthorTrust = "trusted" | "outside" | "unverified";
  * splitRecorded: 分割の記録（D1）に、分割で作った子として載っているか（director/plan-observe.ts が足す。読まなかった・読めなければ無い）
  * linkedPull: 枝の形に合わない、同じリポジトリの枝の開いた PR のうち、本文の閉じる言葉でこの Issue を指す、いちばん新しいもの
  * （linked.ts。linked-read.ts の needsLinkedRead のときだけ読む。読まなかった・無ければ null か無い）
+ * codeowners: 向き先のブランチの CODEOWNERS の本文（ファイルが無ければ空。読む権限が無ければ null。読まなければ無い）
  */
 export type Observed = {
   issue: number;
@@ -151,6 +152,7 @@ export type Observed = {
   splitRecorded?: boolean;
   linkedPull?: number | null;
   body?: string | null;
+  codeowners?: string | null;
 };
 
 const STATUS_CATEGORIES = ["backlog", "planned", "started", "completed", "not_planned"] as const;

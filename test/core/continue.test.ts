@@ -30,6 +30,7 @@ const FACTS: ContinueFacts = {
   authorTrust: "trusted",
   codeowners: "/.github/ @owner\n/src/guard.ts @owner\n",
   protection: protectionOf("migrations/", undefined),
+  line: "auto",
 };
 const left = (part: Partial<typeof remaining>): Change => ({
   remaining: { ...remaining, ...part },
@@ -88,6 +89,14 @@ answers(
   labels("risk:minor", LIGHT),
   labels("effort:low", LIGHT),
 );
+answers(null, "段階が「広い」なら、広げた上限まで", {
+  line: "wide",
+  ...labels("risk:severe effort:high"),
+});
+answers("too-heavy", "3. 段階が「広い」でも risk:critical は聞く", {
+  line: "wide",
+  ...labels("risk:critical effort:low"),
+});
 answers("guarded-files", "4. files が空", files(""));
 answers("guarded-files", "4. 番人", files("src/a.ts src/guard.ts"), files(".github/a.yml"));
 answers("guarded-files", "4. 仕組みのファイル", files(".claude/a.json"), files("docs/jobs/a.md"));

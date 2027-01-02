@@ -78,14 +78,23 @@ const CommentRequestSchema = record({
   run: positiveInt,
   body: nonEmptyText(MAX_NOTE_LENGTH),
   /** 無ければ、refined-interactive・researched の決まった文 */
-  note: v.optional(v.literal("leftovers")),
+  note: v.optional(v.picklist(["leftovers", "continued", "continue-held"])),
 });
 
 /**
- * refined-interactive・researched の決まった文か、範囲の外にした仕事の知らせ。受け手は、同じ Issue・回・種類のコメントをもう書いていれば
+ * refined-interactive・researched の決まった文か、範囲の外にした仕事の知らせか、分けた PR の残りを続けるか人を待つかの知らせ。受け手は、同じ Issue・回・種類のコメントをもう書いていれば
  * 書かない。影のときは書かずに捨てる
  */
 export type CommentRequest = v.InferOutput<typeof CommentRequestSchema>;
+
+export function commentRequestOf({
+  issue,
+  run,
+  body,
+  note,
+}: Extract<Action, { type: "comment" }>): CommentRequest {
+  return { kind: "comment", issue, run, body, ...(note === undefined ? {} : { note }) };
+}
 
 export function isCommentRequest(x: unknown): x is CommentRequest {
   return v.is(CommentRequestSchema, x);

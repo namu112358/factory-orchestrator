@@ -524,7 +524,7 @@
       "env": null,
       "decidedBy": "owner",
       "reason": "自動の続きを 2 回まで（PR は合わせて 3 本）とする（Issue #2174 の「決めたこと」）。計画の時点で、7 日の間に 3 回続けた Issue は無かった",
-      "effect": "分けた PR の残りを、1 つの Issue でこの回数だけ自動で続けた後は、続けずに人を待つと答える。答える関数（src/director/core/continue.ts）だけがあり、マージの後の流れにはまだつないでいないので、今は当たらない（Issue #2184）",
+      "effect": "分けた PR の残りを、1 つの Issue でこの回数だけ自動で続けた後は、続けずに人待ち（pr-merged）にし、理由を Issue のコメントと GET /state の continueWait に出す。人が合図を付け直すと、0 から数え直す",
       "counted": false,
       "seenIn": null
     },
