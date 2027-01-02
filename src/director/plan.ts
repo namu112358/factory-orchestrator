@@ -212,9 +212,8 @@ export class PlanEngine {
     const others = wakeHeld(this.sql, this, pull, now) || based;
     if (pull !== undefined) this.decider.notePull(pull, now);
     const to = pull === undefined ? null : this.observer.followed(pull);
-    if (to === null) return others;
-    this.signal(to, "pull", true, now);
-    return true;
+    if (to !== null) this.signal(to, "pull", true, now);
+    return to !== null || others;
   }
 
   /** 見直しが読まないチェックか commit status が終わった。見直しに積んだら true */
