@@ -1,3 +1,4 @@
+import { limitMs, limitOf } from "../flow/core/limits.ts";
 import { SONAR_CHECK } from "../flow/core/rules.ts";
 import { GithubApiError, GithubReader } from "../github/reader.ts";
 import { namingOf } from "../repository/naming.ts";
@@ -11,12 +12,11 @@ import {
 } from "./core/pull-facts.ts";
 import { githubConfig, type ReconcileEnv } from "./sweep.ts";
 
-const DAY = 24 * 60 * 60 * 1000;
 /** 30 日ずつの 2 つの期間を、7 日前とも比べられる長さ */
-const KEEP_DAYS = 67;
+const KEEP_MS = limitMs("pull-facts-keep");
 /** 1 件に GitHub を「3 + commit の数」回読む。過去の分は、毎時少しずつ埋める */
-const MAX_PULLS = 60;
-const MAX_PAGES = 30;
+const MAX_PULLS = limitOf("pull-facts-per-run");
+const MAX_PAGES = limitOf("pull-facts-pages");
 const PER_PAGE = 100;
 
 type Check = { name: string; appSlug: string };
@@ -160,7 +160,7 @@ async function fill(env: ReconcileEnv, now: number, fetcher: typeof fetch): Prom
   if ("skipped" in config) return;
   const reader = new GithubReader(config.token, config.repository, fetcher);
   const { baseBranch, reviewCheck } = namingOf(env);
-  const pulls = await unrecorded(env, reader, now - KEEP_DAYS * DAY, baseBranch);
+  const pulls = await unrecorded(env, reader, now - KEEP_MS, baseBranch);
   let failed: GithubApiError | undefined;
   for (const pull of pulls) {
     try {

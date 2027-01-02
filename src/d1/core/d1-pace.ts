@@ -3,11 +3,12 @@
  * 溜めた送り待ち（outbox）を、月の込みの枠を一度に使わないよう、時間をかけて書く。
  * 行は D1 に送る文の数で数える（影の記録も数える。索引の分は数えない）。
  */
+import { limitOf } from "../../flow/core/limits.ts";
 
 export const HOUR_MS = 3_600_000;
 
 /** 1 時間にオーケストレーターが D1 に書く行の既定の上限（値の決め方は docs/design/director.md の「書き戻しのペース」） */
-export const DEFAULT_D1_WRITE_ROWS_PER_HOUR = 20_000;
+export const DEFAULT_D1_WRITE_ROWS_PER_HOUR = limitOf("d1-rows-per-hour");
 
 /** 任意。秘密でない */
 export type D1PaceVars = { D1_WRITE_ROWS_PER_HOUR?: string };
