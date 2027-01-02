@@ -137,10 +137,10 @@ function askUnread(sql: PlanSql, issue: number, ask: (issue: number) => void): v
 }
 
 /**
- * 読めない Issue（not-found。消えた・移された）は、動いている側から外す。外さないと、毎時の突き合わせで読み直しても解けず、
- * 重なる待ちが止まり続ける
+ * 読めない Issue（not-found。消えた・移された）と、作り直しの途中に回の終わった Issue は、動いている側から外す。外さないと、
+ * 毎時の突き合わせで読み直しても解けず、重なる待ちが止まり続ける
  */
-function dropTouch(ledgers: TouchLedgers, issue: number, released: Released): void {
+export function dropTouch(ledgers: TouchLedgers, issue: number, released: Released): void {
   const { sql } = ledgers;
   const was = sql
     .exec<{ n: number }>(
