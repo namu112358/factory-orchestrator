@@ -65,7 +65,7 @@ export function parseD1WriteLimit(raw: string | undefined): number {
   return /^[1-9]\d{0,9}$/u.test(v) ? Number(v) : DEFAULT_D1_DAILY_WRITE_LIMIT;
 }
 
-const DAY_MS = 24 * 60 * 60_000;
+export const DAY_MS = 24 * 60 * 60_000;
 
 /** 1 日の見積もりは UTC の 0 時から数える */
 export function utcDayStart(now: number): number {

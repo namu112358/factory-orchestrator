@@ -30,20 +30,21 @@ WITH linked AS (
 parts AS (
   SELECT
     r.repository, r.issue, r.run, r.job,
-    COALESCE(json_extract(e.attributes, '$."agent.name"'), 'main') AS role,
-    json_extract(e.attributes, '$.agent_id') AS agent,
+    COALESCE(e.agent_name, 'main') AS role,
+    e.agent_id AS agent,
     e.model,
-    COUNT(*) FILTER (WHERE e.name = 'claude_code.api_request') AS api_requests,
+    SUM(e.events) FILTER (WHERE e.name = 'claude_code.api_request') AS api_requests,
     SUM(COALESCE(e.output_tokens, 0)) FILTER (WHERE e.name = 'claude_code.api_request') AS output_tokens,
     SUM(COALESCE(e.cost_usd, 0)) FILTER (WHERE e.name = 'claude_code.api_request') AS cost_usd,
     MAX(a.word) FILTER (WHERE a.kind = 'agent') AS word,
-    COUNT(a.id) AS recorded
+    -- 合計に入れた道具の結果は ID が残らないので、結べたリポジトリの一覧で見る
+    COUNT(a.id) + COALESCE(SUM(INSTR(e.recorded_in, json_quote(r.repository)) > 0), 0) AS recorded
   FROM runs AS r
   JOIN linked AS l ON l.repository = r.repository AND l.issue = r.issue AND l.run = r.run
-  JOIN otel_events AS e ON e.session_id = l.session_id
+  JOIN otel_costs AS e ON e.session_id = l.session_id
   LEFT JOIN local_activities AS a ON a.repository = r.repository
     AND a.kind = CASE e.name WHEN 'claude_code.api_request' THEN 'agent' ELSE 'bash' END
-    AND a.id = json_extract(e.attributes, CASE e.name WHEN 'claude_code.api_request' THEN '$.agent_id' ELSE '$.tool_use_id' END)
+    AND a.id = CASE e.name WHEN 'claude_code.api_request' THEN e.agent_id ELSE e.tool_use_id END
   WHERE e.name IN ('claude_code.api_request', 'claude_code.tool_result')
   GROUP BY r.repository, r.issue, r.run, r.job, role, agent, e.model
 ),
