@@ -1,7 +1,7 @@
 -- OTel の記録から、Issue と回ごとの費用とトークン
 --
 -- 何が分かるか:
---   claude_code.api_request のイベント（otel_events）を、Issue と回ごとに足し合わせる。
+--   claude_code.api_request のイベント（30 日たった分は合計。ビュー otel_costs）を、Issue と回ごとに足し合わせる。
 --
 -- 読み方（列は issue・run・sessions・requests・cost_usd・input_tokens・output_tokens・cache_read_tokens・cache_creation_tokens・first_at・last_at）:
 --   issue・run は resource の factory.issue・factory.round（列 run）。届かなかった記録は NULL の行にまとめる。
@@ -19,15 +19,15 @@ SELECT
   issue,
   run,
   COUNT(DISTINCT COALESCE(ccr_session_id, session_id)) AS sessions,
-  COUNT(*) AS requests,
+  SUM(events) AS requests,
   ROUND(COALESCE(SUM(cost_usd), 0), 6) AS cost_usd,
   COALESCE(SUM(input_tokens), 0) AS input_tokens,
   COALESCE(SUM(output_tokens), 0) AS output_tokens,
   COALESCE(SUM(cache_read_tokens), 0) AS cache_read_tokens,
   COALESCE(SUM(cache_creation_tokens), 0) AS cache_creation_tokens,
-  MIN(at) AS first_at,
-  MAX(at) AS last_at
-FROM otel_events
+  MIN(first_at) AS first_at,
+  MAX(last_at) AS last_at
+FROM otel_costs
 WHERE name = 'claude_code.api_request'
 GROUP BY repository, issue, run
 ORDER BY repository, issue, run

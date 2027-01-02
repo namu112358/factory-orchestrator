@@ -19,6 +19,12 @@ export async function rows<T = Record<string, unknown>>(
   ).results;
 }
 
+/** 1 行を足す文。列の名前は row の鍵のまま */
+export const insert = (table: string, row: Record<string, string | number | null>) =>
+  env.DB.prepare(
+    `INSERT INTO ${table} (${Object.keys(row).join(", ")}) VALUES (${Object.keys(row).map(() => "?")})`,
+  ).bind(...Object.values(row));
+
 /** 集計は表の全部を数えるため、試験ごとに空にする */
 export async function clearRecords(): Promise<void> {
   await env.DB.batch(
@@ -45,6 +51,7 @@ export async function clearRecords(): Promise<void> {
       "runs",
       "sessions",
       "otel_events",
+      "otel_totals",
       "plan_shadow",
       "comment_writes",
       "pull_people_writes",
@@ -69,7 +76,9 @@ export async function clearRecords(): Promise<void> {
       "split_approvals",
       "pair_mode_changes",
       "afk",
-    ].map((table) => env.DB.prepare(`DELETE FROM ${table}`)),
+    ]
+      .map((table) => env.DB.prepare(`DELETE FROM ${table}`))
+      .concat(env.DB.prepare("UPDATE otel_totals_until SET until = 0")),
   );
 }
 

@@ -1,4 +1,4 @@
-/** 人と進めたセッションの出来事を、時刻で PR に分ける。決め方は、費用のビュー session_requests（migrations/0050_session_works.sql）と同じ */
+/** 人と進めたセッションの出来事を、時刻で PR に分ける。決め方は、費用のビュー session_request_links（migrations/20270101113730_otel_totals.sql）と同じ */
 
 export type WorkRow = { session_id: string; at: number; repository: string; pr: number | null };
 export type MadeRow = { session_id: string; at: number; repository: string; pr: number };
