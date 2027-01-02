@@ -16,7 +16,8 @@
 --      findings は GitHub や SonarQube Cloud の時刻（終わった・出した・付いた時刻）、runs は依頼の時刻、sessions は最初の記録の時刻なので、入れた日とずれることがある。
 --   2. 行を書き換えた分（UPDATE・ON CONFLICT DO UPDATE。runs・pull_requests・sessions の書き直し・受け箱の渡せた印など）は入らない。
 --      消した行（削除・作り直した表の前の行）も入らない。本当の数は Cloudflare のダッシュボードの D1 の Metrics（Rows written）で見る。
---      時刻の列が無い表（finding_reads）も入らない。
+--      時刻の列が無い表（finding_reads・check_totaled）と、行を足した時刻を持たない合計の表（check_day_totals・
+--      check_first_ends）も入らない。
 --   3. 索引は、今ある索引で数える（消す前の日の分も、今の索引の数を掛ける）。条件付きの索引（WHERE の付いたもの）も、全部の行に
 --      書いたとみなす（多めに出る）。
 --   4. 表を全部読む（行の多い表は読む行が多い）。1 日に何度も流さない。今日の分だけなら GET /state の d1Writes が軽い。

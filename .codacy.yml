@@ -6,3 +6,11 @@ engines:
   metric:
     exclude_paths:
       - "test/**"
+  # SQLint は PostgreSQL の文法で読み、D1（SQLite）の正しい文を誤りにする。Opengrep は、このリポジトリに無い
+  # 「RAC_* の表だけを使う」決まりで SQL を止める。ほかの道具は SQL を見続けるので、全体の exclude_paths は使わない
+  SQLint:
+    exclude_paths:
+      - "**/*.sql"
+  opengrep:
+    exclude_paths:
+      - "**/*.sql"
