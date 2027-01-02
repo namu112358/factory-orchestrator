@@ -1,10 +1,14 @@
 /**
- * CI の実行機の時間と、PR の CI の待ち時間（queries/ci-runner-time.sql）
+ * CI の実行機の時間と、PR の CI の待ち時間（queries/ci-runner-time.sql）と、古いチェックをその合計に入れる仕事
  */
+import { createScheduledController } from "cloudflare:test";
 import { env } from "cloudflare:workers";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import ciRunnerTime from "../../queries/ci-runner-time.sql?raw";
+import worker from "../../src/index.ts";
+import { keepCheckTotals } from "../../src/reconcile/check-totals.ts";
+import { COUNTED_CHECK, totalsUntil } from "../../src/reconcile/core/check-totals.ts";
 import { MIN, run } from "./support/queries.ts";
 
 const REPOSITORY = "owner/repo";
@@ -15,8 +19,21 @@ const MONDAY = Math.floor((Date.now() + 3 * DAY) / WEEK) * WEEK - 3 * DAY;
 const LAST = MONDAY - WEEK;
 const day = (at: number) => new Date(at).toISOString().slice(0, 10);
 
-const TABLES = ["pull_requests", "pr_revisions", "check_results"];
-afterEach(() => env.DB.batch(TABLES.map((table) => env.DB.prepare(`DELETE FROM ${table}`))));
+const TABLES = [
+  "pull_requests",
+  "pr_revisions",
+  "check_results",
+  "check_day_totals",
+  "check_first_ends",
+  "check_totaled",
+];
+const clear = (tables: string[]) =>
+  env.DB.batch(tables.map((table) => env.DB.prepare(`DELETE FROM ${table}`)));
+afterEach(async () => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  await clear(TABLES);
+});
 
 const pull = (pr: number, headRef: string, merged: number | null, closed: number | null = merged) =>
   env.DB.prepare(
@@ -29,11 +46,11 @@ const revision = (pr: number, sha: string, at: number) =>
   ).bind(REPOSITORY, pr, sha, at);
 
 let id = 0;
-type Job = { conclusion?: string; app?: string };
+type Job = { conclusion?: string; app?: string | null; id?: number; unstarted?: true };
 
 /** from から minutes 分かかったジョブ */
 const job = (
-  [pr, sha]: [number, string],
+  [pr, sha]: [number | null, string],
   name: string,
   [from, minutes]: [number, number],
   o: Job = {},
@@ -43,13 +60,13 @@ const job = (
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).bind(
     REPOSITORY,
-    ++id,
+    o.id ?? ++id,
     pr,
     sha,
     name,
-    o.app ?? "github-actions",
+    o.app === undefined ? "github-actions" : o.app,
     o.conclusion ?? "success",
-    from,
+    o.unstarted ? null : from,
     from + minutes * MIN,
   );
 
@@ -152,4 +169,177 @@ it("週は UTC の月曜で分け、8 週より前は読まない。マージの
     { week: day(LAST), merged_prs: 0, queue_minutes: 4, queue_minutes_per_merged: null },
     { week: day(MONDAY - 7 * WEEK), merged_prs: 1, pr_minutes_per_merged: 0 },
   ]);
+});
+
+describe("30 日たったチェックの合計", () => {
+  const NOW = Date.now();
+  const UNTIL = totalsUntil(NOW);
+  /** 境目の前だが、8 週の中 */
+  const OLD = UNTIL - 5 * DAY;
+  const RECENT = UNTIL + 5 * DAY;
+  const A: [number, string] = [1, "a"];
+
+  const sample = () => {
+    id = 0;
+    return env.DB.batch([
+      // 版がいくつもあり、チェックが境目をまたぐ PR
+      pull(1, "claude/issue-1", RECENT + DAY),
+      revision(1, "a", OLD),
+      job(A, "check-static", [OLD, 3]),
+      // 流し直し。ID の小さいほうが、後に終わる
+      job(A, "check", [OLD + 6 * MIN, 1]),
+      job(A, "check", [OLD + 4 * MIN, 1]),
+      // 境目ちょうどまでと、その 1 ミリ秒後
+      revision(1, "b", UNTIL - 2 * MIN),
+      job([1, "b"], "Dynamic CI", [UNTIL - 2 * MIN, 2]),
+      job([1, "b"], "check", [UNTIL - MIN + 1, 1]),
+      revision(1, "c", RECENT),
+      job([1, "c"], "check", [RECENT, 4]),
+      // 流し直しが境目をまたぐ
+      revision(1, "d", UNTIL - 9 * MIN),
+      job([1, "d"], "check", [UNTIL - 3 * MIN, 1]),
+      job([1, "d"], "check", [UNTIL, 1]),
+      revision(1, "none", OLD),
+      job([1, "none"], "check", [OLD, 1], { conclusion: "cancelled" }),
+      // 時間が 0 になる行
+      job(A, "sonar", [OLD, 30], { unstarted: true }),
+      job(A, "sonar", [OLD, -4], { conclusion: "skipped" }),
+      // 数えない行
+      job(A, "check", [OLD, 2], { app: null }),
+      job(A, "pr-title", [OLD, 50]),
+      job(A, "check", [OLD, 2], { app: "other" }),
+      job([null, "main"], "check", [OLD, 50]),
+      // 30 日より前に済んだ PR
+      pull(2, "feature", OLD + DAY),
+      revision(2, "f", OLD),
+      job([2, "f"], "check", [OLD, 6]),
+      job([2, "f"], "check-node", [OLD - DAY, 8]),
+      pull(3, "mergify/merge-queue/x", null, OLD + DAY),
+      job([3, "q"], "check-static", [OLD, 11]),
+      pull(4, "trunk-merge/y", null, RECENT),
+      job([4, "r"], "check-static", [OLD, 13]),
+      job([4, "r"], "check-static", [RECENT - DAY, 17]),
+    ]);
+  };
+  const TOTALED = [1, 2, 3, 4, 7, 9, 10, 11, 16, 17, 18, 19];
+
+  const totals = async () => ({
+    days: await run("SELECT pr, day, ms FROM check_day_totals ORDER BY pr, day"),
+    firsts: await run("SELECT pr, sha, completed_at AS at FROM check_first_ends ORDER BY pr, sha"),
+    ids: (await run<{ id: number }>("SELECT id FROM check_totaled ORDER BY id")).map((r) => r.id),
+  });
+  /** docs/design/records.md の「CI の時間の合計」が許す行を、全部消す */
+  const removeOld = async () => {
+    await run(`DELETE FROM check_results WHERE completed_at <= ${UNTIL}
+      AND (id IN (SELECT id FROM check_totaled) OR ${COUNTED_CHECK} IS NOT TRUE)`);
+    expect(await run(`SELECT id FROM check_results WHERE completed_at <= ${UNTIL}`)).toEqual([]);
+  };
+
+  it("入れた後も、30 日より前の行を消した後も、8 週の答えが変わらない", async () => {
+    await sample();
+    const before = await read();
+    const sum = (key: string) => before.reduce((n, row) => n + Number(row[key]), 0);
+    // どれも 0 なら、変わらなくて当たり前なので、見本が答えに出ていることを先に見る
+    expect(["pr_minutes", "queue_minutes", "waited", "no_check"].map(sum)).toEqual([29, 41, 5, 1]);
+
+    await keepCheckTotals(env, NOW);
+    expect((await totals()).ids).toEqual(TOTALED);
+    expect(await read(), "合計と生の行が両方ある間").toEqual(before);
+    await removeOld();
+    expect(await read(), "古い行を消した後").toEqual(before);
+  });
+
+  it("日（UTC）と PR ごとに足し、版ごとに最初の合否のある check の終わりを残す", async () => {
+    const midnight = Date.UTC(2026, 0, 2);
+    await env.DB.batch([
+      job(A, "check", [midnight - 2 * MIN, 2]),
+      job(A, "sonar", [midnight - 3 * MIN - 1, 3]),
+      job(A, "check", [midnight - DAY, 0]),
+    ]);
+    await keepCheckTotals(env, NOW);
+    expect(await totals()).toMatchObject({
+      days: [
+        { pr: 1, day: "2026-01-01", ms: 3 * MIN },
+        { pr: 1, day: "2026-01-02", ms: 2 * MIN },
+      ],
+      firsts: [{ pr: 1, sha: "a", at: midnight - DAY }],
+    });
+  });
+
+  it("2 回流しても、途中の batch で落ちてやり直しても、数が変わらない", async () => {
+    await sample();
+    await keepCheckTotals(env, NOW);
+    const once = await totals();
+    await keepCheckTotals(env, NOW);
+    expect(await totals(), "2 回め").toEqual(once);
+
+    await clear(["check_day_totals", "check_first_ends", "check_totaled"]);
+    let calls = 0;
+    const broken = env.DB.prepare("INSERT INTO check_totaled (id) VALUES (1), (1)");
+    const failing = {
+      prepare: (sql: string) => env.DB.prepare(sql),
+      batch: (all: D1PreparedStatement[]) => env.DB.batch(++calls === 2 ? [...all, broken] : all),
+    } as unknown as D1Database;
+    const limits = { rows: 5, batches: 9 };
+    await expect(keepCheckTotals({ DB: failing }, NOW, limits)).rejects.toThrow();
+    expect((await totals()).ids, "落ちた batch は残らない").toEqual(TOTALED.slice(0, 5));
+    await keepCheckTotals(env, NOW, limits);
+    expect(await totals(), "やり直した後").toEqual(once);
+  });
+
+  it("1 回の上限で止まり、残りは次の回が続ける。その間も答えは変わらない", async () => {
+    await sample();
+    const before = await read();
+    await keepCheckTotals(env, NOW, { rows: 2, batches: 3 });
+    expect((await totals()).ids).toEqual(TOTALED.slice(0, 6));
+    expect(await read()).toEqual(before);
+    await keepCheckTotals(env, NOW);
+    expect((await totals()).ids).toEqual(TOTALED);
+  });
+
+  it("遅れて届いた古い行は次の回で 1 回だけ足し、消した行がもう一度入っても増えない", async () => {
+    await sample();
+    await keepCheckTotals(env, NOW);
+    await removeOld();
+    // 前に入れた check より先に終わっていた分
+    const late = job(A, "check", [OLD + 2 * MIN, 2], { id: 99 });
+    await late.run();
+    const counted = await read();
+    await keepCheckTotals(env, NOW);
+    const after = await totals();
+    expect(after.ids).toEqual([...TOTALED, 99]);
+    expect(after.firsts).toContainEqual({ pr: 1, sha: "a", at: OLD + 4 * MIN });
+    expect(await read(), "入れる前と後").toEqual(counted);
+
+    await removeOld();
+    await env.DB.batch([late, job(A, "check", [OLD + 6 * MIN, 1], { id: 2 })]);
+    expect(await read(), "入り直した行は数えない").toEqual(counted);
+    await keepCheckTotals(env, NOW);
+    expect(await totals()).toEqual(after);
+  });
+
+  it("毎時の仕事のうち UTC の 0 時の回だけが入れ、落ちても、記録して終わりまで進む", async () => {
+    vi.stubGlobal("fetch", () => Promise.resolve(Response.json([])));
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const hourly = (hour: number, db = env.DB) => {
+      const scheduledTime = new Date(Date.UTC(2027, 0, 31, hour));
+      const controller = createScheduledController({ scheduledTime, cron: "0 * * * *" });
+      return worker.scheduled(controller, { ...env, DB: db });
+    };
+    await job(A, "check", [Date.UTC(2026, 11, 1), 1], { id: 1 }).run();
+    const broken = new Proxy(env.DB, {
+      get: (db, key) => {
+        if (key === "prepare")
+          return (sql: string) => db.prepare(sql.replace("INTO check_totaled", "INTO no_table"));
+        const value: unknown = Reflect.get(db, key);
+        return typeof value === "function" ? value.bind(db) : value;
+      },
+    });
+    await hourly(0, broken);
+    expect(errors).toHaveBeenCalledWith("CI の時間の合計を足せませんでした", expect.any(Error));
+    await hourly(1);
+    expect(await totals()).toEqual({ days: [], firsts: [], ids: [] });
+    await hourly(0);
+    expect((await totals()).ids).toEqual([1]);
+  });
 });
