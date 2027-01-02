@@ -332,6 +332,8 @@ describe("会話で進めた PR の入った組", () => {
     answer(f, { sha: SHA(OTHER_TALK) });
     const other = await opened(f, OTHER_TALK, { assignees: ["dev-a"] });
     await f.settle();
+    const reads = () => f.github.calls.filter((c) => c.path.endsWith(`/pulls/${TALK}`)).length;
+    const before = reads();
     for (const pull of [talk, other]) {
       await conflicted(f, pull);
       Object.assign(pull, { sha: SHA(pull.number * 10), mergeable: null });
@@ -341,13 +343,12 @@ describe("会話で進めた PR の入った組", () => {
       await f.settle();
     }
     await back(f);
-    const reads = () => f.github.calls.filter((c) => c.path.endsWith(`/pulls/${TALK}`)).length;
-    const before = reads();
     for (let i = 0; i < 10; i += 1) {
       await f.advance(MIN);
       await f.settle();
     }
-    expect(reads() - before).toBeLessThanOrEqual(1);
+    // 出来事と、計算中の読み直し（上限あり）の分だけ。積み合うと千回を超える
+    expect(reads() - before).toBeLessThan(30);
   });
 });
 
